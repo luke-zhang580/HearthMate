@@ -758,7 +758,7 @@ function registerIpc(): void {
     const destDir = res.filePaths[0];
     const userData = app.getPath('userData');
     const copied: string[] = [];
-    for (const name of ['matches.json', 'decks.json', 'settings.json']) {
+    for (const name of ['matches.json', 'decks.json', 'settings.json', 'arena.json']) {
       const src = path.join(userData, name);
       if (!fs.existsSync(src)) continue;
       fs.copyFileSync(src, path.join(destDir, name));
