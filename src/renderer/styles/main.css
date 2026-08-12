@@ -473,6 +473,100 @@ input[type='text']:focus {
   margin-top: 0;
 }
 
+.matches-actions {
+  margin-bottom: 14px;
+  align-items: center;
+}
+
+.matches-actions .hint {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.matches-actions .hint.ok {
+  color: var(--green);
+}
+
+.matches-trend {
+  margin-bottom: 16px;
+}
+
+.trend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.trend-head h2 {
+  margin-bottom: 0;
+}
+
+.streak-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.streak-badge.win {
+  color: var(--green);
+}
+
+.streak-badge.loss {
+  color: var(--red);
+}
+
+.trend-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-height: 120px;
+  padding: 4px 2px 0;
+}
+
+.trend-col {
+  flex: 1;
+  min-width: 18px;
+  max-width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 120px;
+}
+
+.trend-bar {
+  width: 70%;
+  min-height: 6px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.trend-fill {
+  min-height: 0;
+  width: 100%;
+}
+
+.trend-fill.win {
+  background: linear-gradient(180deg, #3d9a5f, var(--green));
+}
+
+.trend-fill.loss {
+  background: linear-gradient(180deg, #a84848, var(--red));
+}
+
+.trend-label {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -903,4 +997,37 @@ input[type='range'] {
   background: var(--panel2);
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+/* ---------- 剪贴板卡组码横幅 ---------- */
+.hidden {
+  display: none !important;
+}
+
+.clipboard-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(36, 30, 55, 0.96);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.clipboard-banner-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn.ghost {
+  background: transparent;
+  opacity: 0.85;
 }

@@ -145,6 +145,91 @@ function renderMatchCharts(recs: MatchRecord[]): void {
   }
   renderBarStats($('#stats-by-class'), byClass, (k) => (k === '_' ? t('misc.unknown') : tEnum('class', k)));
   renderBarStats($('#stats-vs-class'), vsClass, (k) => (k === '_' ? t('misc.unknown') : tEnum('class', k)));
+  renderMatchTrend(recs);
+}
+
+/** ts → YYYY-MM（本地时区） */
+function monthKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 从最新记录往回数同结果（WON/LOST）次数 */
+function computeStreak(recs: MatchRecord[]): { kind: 'WON' | 'LOST'; n: number } | null {
+  const sorted = [...recs].sort((a, b) => b.ts - a.ts);
+  if (!sorted.length) return null;
+  const first = sorted[0]!.result;
+  if (first !== 'WON' && first !== 'LOST') return null;
+  let n = 0;
+  for (const m of sorted) {
+    if (m.result !== first) break;
+    n++;
+  }
+  return n > 0 ? { kind: first, n } : null;
+}
+
+/** 按月柱状趋势：柱高=场次，柱内绿/红比例=胜率 */
+function renderMatchTrend(recs: MatchRecord[]): void {
+  const chart = $('#matches-trend-chart');
+  const streakEl = $('#matches-streak');
+  if (!chart || !streakEl) return;
+  chart.innerHTML = '';
+
+  const streak = computeStreak(recs);
+  if (streak) {
+    streakEl.textContent = fmt(streak.kind === 'WON' ? 'matches.streakWin' : 'matches.streakLoss', {
+      n: streak.n,
+    });
+    streakEl.className = 'streak-badge ' + (streak.kind === 'WON' ? 'win' : 'loss');
+    streakEl.style.display = '';
+  } else {
+    streakEl.textContent = '';
+    streakEl.className = 'streak-badge';
+    streakEl.style.display = 'none';
+  }
+
+  const byMonth = new Map<string, MatchRecord[]>();
+  for (const m of recs) {
+    const k = monthKey(m.ts);
+    if (!byMonth.has(k)) byMonth.set(k, []);
+    byMonth.get(k)!.push(m);
+  }
+  const months = [...byMonth.keys()].sort();
+  if (!months.length) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = t('matches.noStats');
+    chart.append(hint);
+    return;
+  }
+
+  const maxN = Math.max(...months.map((k) => byMonth.get(k)!.length), 1);
+  for (const ym of months) {
+    const list = byMonth.get(ym)!;
+    const { rate, total } = wlOf(list);
+    const col = document.createElement('div');
+    col.className = 'trend-col';
+    col.title = fmt('matches.monthBar', { ym, n: total, rate });
+
+    const bar = document.createElement('div');
+    bar.className = 'trend-bar';
+    bar.style.height = `${Math.max(6, Math.round((list.length / maxN) * 100))}%`;
+
+    const lossFill = document.createElement('div');
+    lossFill.className = 'trend-fill loss';
+    lossFill.style.flex = String(Math.max(0, 100 - rate));
+    const winFill = document.createElement('div');
+    winFill.className = 'trend-fill win';
+    winFill.style.flex = String(rate);
+    bar.append(lossFill, winFill);
+
+    const lab = document.createElement('div');
+    lab.className = 'trend-label';
+    lab.textContent = ym.slice(5); // MM
+
+    col.append(bar, lab);
+    chart.append(col);
+  }
 }
 
 /* ---------- 状态页 ---------- */
@@ -171,6 +256,14 @@ function renderStatus(): void {
   else setV('#st-cards', t('cards.idle'));
 
   $('#btn-preview').textContent = state.settings.overlayPreview ? t('btn.overlayPreview.on') : t('btn.overlayPreview.off');
+
+  const updateRow = $('#st-update-row');
+  if (hs.updateAvailable) {
+    updateRow.classList.remove('hidden');
+    setV('#st-update', fmt('status.updateAvailable', { v: hs.updateAvailable }), 'ok');
+  } else {
+    updateRow.classList.add('hidden');
+  }
 }
 
 /* ---------- 卡组页 ---------- */
@@ -778,11 +871,26 @@ function renderSettings(): void {
   ($('#set-showopp') as HTMLInputElement).checked = s.showOpponentPanel;
   ($('#set-autodetect') as HTMLInputElement).checked = s.autoDetectDeck;
   ($('#set-clickthrough') as HTMLInputElement).checked = s.clickThroughLocked;
+  ($('#set-show-secrets') as HTMLInputElement).checked = s.showSecrets;
+  ($('#set-show-opphand') as HTMLInputElement).checked = s.showOppHand;
+  ($('#set-show-counters') as HTMLInputElement).checked = s.showCounters;
+  ($('#set-show-grave') as HTMLInputElement).checked = s.showGrave;
+  ($('#set-show-timer') as HTMLInputElement).checked = s.showTimer;
+  ($('#set-show-oppdeckguess') as HTMLInputElement).checked = s.showOppDeckGuess;
+  ($('#set-show-effects') as HTMLInputElement).checked = s.showEffects;
+  ($('#set-notify-turn') as HTMLInputElement).checked = s.notifyTurnFlash;
+  ($('#set-tray') as HTMLInputElement).checked = s.minimizeToTray;
+  ($('#set-autolaunch') as HTMLInputElement).checked = s.autoLaunch;
+  ($('#set-clipboard') as HTMLInputElement).checked = s.clipboardWatch;
+  ($('#set-updates') as HTMLInputElement).checked = s.checkUpdates;
+  setIfIdle($('#set-hotkey') as HTMLInputElement, s.hotkeyToggleOverlay);
   setIfIdle($('#set-scale') as HTMLInputElement, String(s.overlayScale));
   setIfIdle($('#set-opacity') as HTMLInputElement, String(s.overlayOpacity));
+  setIfIdle($('#set-font-scale') as HTMLInputElement, String(s.overlayFontScale));
   setIfIdle($('#set-hspath') as HTMLInputElement, s.hsPath);
   $('#set-scale-v').textContent = `${Math.round(s.overlayScale * 100)}%`;
   $('#set-opacity-v').textContent = `${Math.round(s.overlayOpacity * 100)}%`;
+  $('#set-font-scale-v').textContent = `${Math.round(s.overlayFontScale * 100)}%`;
 }
 
 function render(): void {
@@ -862,6 +970,25 @@ function bindEvents(): void {
     $(id).addEventListener('change', () => renderMatches());
   }
 
+  const setIoMsg = (ok: boolean, text: string) => {
+    const msg = $('#matches-io-msg');
+    msg.textContent = text;
+    msg.className = ok ? 'hint ok' : 'hint';
+  };
+
+  $('#btn-export-csv').addEventListener('click', async () => {
+    const res = await window.api.exportMatchesCsv();
+    if (res.ok && res.path) setIoMsg(true, fmt('matches.export.ok', { path: res.path }));
+    else setIoMsg(false, t('matches.export.cancel'));
+  });
+
+  $('#btn-backup').addEventListener('click', async () => {
+    const res = await window.api.backupData();
+    if (res.ok && res.copied.length) setIoMsg(true, fmt('matches.backup.ok', { files: res.copied.join(', ') }));
+    else if (res.ok) setIoMsg(false, t('matches.backup.empty'));
+    else setIoMsg(false, t('matches.backup.cancel'));
+  });
+
   ($('#set-lang') as HTMLSelectElement).addEventListener('change', (e) => {
     void window.api.setLang((e.target as HTMLSelectElement).value);
   });
@@ -874,12 +1001,31 @@ function bindEvents(): void {
   bindCheck('#set-showopp', 'showOpponentPanel');
   bindCheck('#set-autodetect', 'autoDetectDeck');
   bindCheck('#set-clickthrough', 'clickThroughLocked');
+  bindCheck('#set-show-secrets', 'showSecrets');
+  bindCheck('#set-show-opphand', 'showOppHand');
+  bindCheck('#set-show-counters', 'showCounters');
+  bindCheck('#set-show-grave', 'showGrave');
+  bindCheck('#set-show-timer', 'showTimer');
+  bindCheck('#set-show-oppdeckguess', 'showOppDeckGuess');
+  bindCheck('#set-show-effects', 'showEffects');
+  bindCheck('#set-notify-turn', 'notifyTurnFlash');
+  bindCheck('#set-tray', 'minimizeToTray');
+  bindCheck('#set-autolaunch', 'autoLaunch');
+  bindCheck('#set-clipboard', 'clipboardWatch');
+  bindCheck('#set-updates', 'checkUpdates');
+
+  ($('#set-hotkey') as HTMLInputElement).addEventListener('change', (e) => {
+    void window.api.setSetting({ hotkeyToggleOverlay: (e.target as HTMLInputElement).value.trim() });
+  });
 
   ($('#set-scale') as HTMLInputElement).addEventListener('input', (e) => {
     void window.api.setSetting({ overlayScale: parseFloat((e.target as HTMLInputElement).value) });
   });
   ($('#set-opacity') as HTMLInputElement).addEventListener('input', (e) => {
     void window.api.setSetting({ overlayOpacity: parseFloat((e.target as HTMLInputElement).value) });
+  });
+  ($('#set-font-scale') as HTMLInputElement).addEventListener('input', (e) => {
+    void window.api.setSetting({ overlayFontScale: parseFloat((e.target as HTMLInputElement).value) });
   });
   ($('#set-hspath') as HTMLInputElement).addEventListener('change', (e) => {
     void window.api.setSetting({ hsPath: (e.target as HTMLInputElement).value.trim() });
@@ -897,6 +1043,20 @@ function bindEvents(): void {
   bindDeckHover();
 }
 
+let pendingClipboardCode = '';
+
+function hideClipboardBanner(): void {
+  pendingClipboardCode = '';
+  $('#clipboard-banner').classList.add('hidden');
+}
+
+function showClipboardBanner(code: string): void {
+  pendingClipboardCode = code;
+  const preview = code.length > 12 ? `${code.slice(0, 12)}…` : code;
+  $('#clipboard-banner-text').textContent = fmt('clipboard.banner', { code: preview });
+  $('#clipboard-banner').classList.remove('hidden');
+}
+
 async function main(): Promise<void> {
   state = await window.api.getState();
   bindEvents();
@@ -907,6 +1067,16 @@ async function main(): Promise<void> {
     state = s;
     render();
   });
+  window.api.onClipboardDeck((code) => {
+    showClipboardBanner(code);
+  });
+  $('#clipboard-import').addEventListener('click', async () => {
+    if (!pendingClipboardCode) return;
+    const code = pendingClipboardCode;
+    hideClipboardBanner();
+    await window.api.importDeck(code);
+  });
+  $('#clipboard-dismiss').addEventListener('click', () => hideClipboardBanner());
 }
 
 void main();

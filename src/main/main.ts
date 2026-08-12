@@ -14,10 +14,12 @@ import {
 import { exec } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { ArenaStore } from './arenaStore';
 import { ArchetypeDb } from './archetypes';
 import { CardsDb } from './cards';
 import { DeckLibrary } from './deckLibrary';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
+import { ArenaLogParser } from './hs/arenaLog';
 import { ensureLogConfig } from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
 import { I18n } from './i18n';
@@ -53,6 +55,8 @@ let cardsDb: CardsDb;
 let tracker: Tracker;
 let matches: MatchStore;
 let deckLib: DeckLibrary;
+let arenaStore: ArenaStore;
+let arenaParser: ArenaLogParser;
 let watcher: LogWatcher;
 let hsProcessRunning = false;
 let logConfigChanged = false;
@@ -129,6 +133,7 @@ function buildState(): AppState {
       scene: tracker?.scene,
       processRunning: hsProcessRunning,
       logConfigChanged,
+      updateAvailable,
     },
     cardsDb: {
       status: cardsDb.status,
@@ -143,6 +148,7 @@ function buildState(): AppState {
     grave: tracker.graveVM(),
     counters: tracker.countersVM(),
     effects: tracker.effectsVM(),
+    bg: tracker.bgVM(),
   };
 }
 
@@ -151,12 +157,165 @@ function broadcast(): void {
   if (broadcastTimer) return;
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null;
+    maybeFlashTurn();
     const state = buildState();
     for (const w of [mainWin, overlayWin]) {
       if (w && !w.isDestroyed()) w.webContents.send('state', state);
     }
     updateOverlayVisibility();
   }, 80);
+}
+
+/** inGame 且 myTurn 从 false→true 时任务栏闪烁 */
+function maybeFlashTurn(): void {
+  const game = tracker?.gameVM();
+  const myTurn = !!(game?.inGame && game.myTurn);
+  if (settings?.all.notifyTurnFlash && myTurn && !lastMyTurn) {
+    mainWin?.flashFrame(true);
+  }
+  lastMyTurn = myTurn;
+}
+
+function readAppVersion(): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    return String(pkg.version ?? '0.0.0');
+  } catch {
+    return '0.0.0';
+  }
+}
+
+function registerOverlayHotkey(): void {
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+    /* ignore */
+  }
+  const accel = settings.all.hotkeyToggleOverlay?.trim();
+  if (!accel) return;
+  try {
+    const ok = globalShortcut.register(accel, () => {
+      settings.set({ overlayEnabled: !settings.all.overlayEnabled });
+      broadcast();
+    });
+    if (!ok) console.warn('[hotkey] register failed:', accel);
+  } catch (err) {
+    console.warn('[hotkey] register error:', accel, err);
+  }
+}
+
+function showMainWindow(): void {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  if (mainWin.isMinimized()) mainWin.restore();
+  mainWin.show();
+  mainWin.focus();
+}
+
+function createTray(): void {
+  if (tray) return;
+  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
+  tray.setToolTip('HearthMate');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: i18n.t('tray.show'),
+        click: () => showMainWindow(),
+      },
+      {
+        label: i18n.t('tray.quit'),
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+  tray.on('double-click', () => showMainWindow());
+}
+
+function destroyTray(): void {
+  if (!tray) return;
+  tray.destroy();
+  tray = null;
+}
+
+function syncTray(): void {
+  if (settings.all.minimizeToTray) {
+    createTray();
+  } else {
+    destroyTray();
+    if (mainWin && !mainWin.isDestroyed() && !mainWin.isVisible() && !SMOKE) {
+      mainWin.show();
+    }
+  }
+}
+
+function applyAutoLaunch(): void {
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!settings.all.autoLaunch });
+  } catch (err) {
+    console.warn('[autoLaunch]', err);
+  }
+}
+
+function syncClipboardWatch(): void {
+  if (clipboardTimer) {
+    clearInterval(clipboardTimer);
+    clipboardTimer = null;
+  }
+  if (!settings.all.clipboardWatch) return;
+  clipboardTimer = setInterval(() => {
+    try {
+      const text = clipboard.readText();
+      if (text === lastClipboardText) return;
+      lastClipboardText = text;
+      const code = extractDeckstring(text);
+      if (!code) return;
+      const current = tracker?.deckVM()?.code;
+      const currentNorm = current ? extractDeckstring(current) ?? current : '';
+      if (code === lastClipboardDeck || code === currentNorm) return;
+      lastClipboardDeck = code;
+      if (mainWin && !mainWin.isDestroyed()) {
+        mainWin.webContents.send('clipboard-deck', code);
+      }
+    } catch {
+      /* 剪贴板读取失败静默忽略 */
+    }
+  }, 2000);
+}
+
+async function checkForUpdates(): Promise<void> {
+  if (!UPDATE_REPO || !settings.all.checkUpdates) return;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HearthMate' },
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { tag_name?: string };
+    const tag = String(data.tag_name ?? '').trim();
+    if (!tag) return;
+    const remote = tag.replace(/^v/i, '');
+    const local = readAppVersion().replace(/^v/i, '');
+    if (!remote || remote === local) return;
+    const ver = tag.startsWith('v') || tag.startsWith('V') ? `v${remote}` : `v${remote}`;
+    console.log(`[update] new version available: ${ver} (current ${local})`);
+    updateAvailable = ver;
+    broadcast();
+  } catch {
+    /* 更新检查失败静默 */
+  }
+}
+
+function scheduleUpdateCheck(): void {
+  if (!settings.all.checkUpdates || updateCheckScheduled) return;
+  updateCheckScheduled = true;
+  setTimeout(() => {
+    updateCheckScheduled = false;
+    void checkForUpdates();
+  }, 10000);
 }
 
 function overlayShouldShow(): boolean {
@@ -205,6 +364,17 @@ function createMainWindow(): void {
   mainWin.webContents.on('before-input-event', (_e, input) => {
     if (input.key === 'F12' && input.type === 'keyDown') {
       mainWin?.webContents.toggleDevTools();
+    }
+  });
+  // 获得焦点时停止任务栏闪烁
+  mainWin.on('focus', () => {
+    mainWin?.flashFrame(false);
+  });
+  // 托盘模式下关闭改为隐藏
+  mainWin.on('close', (e) => {
+    if (!isQuitting && settings.all.minimizeToTray) {
+      e.preventDefault();
+      mainWin?.hide();
     }
   });
   mainWin.on('closed', () => {
@@ -257,16 +427,29 @@ function registerIpc(): void {
   ipcMain.handle('set-lang', async (_e, lang: 'zh-CN' | 'en-US') => {
     settings.set({ lang });
     i18n.load(lang);
+    // 语言变更后重建托盘菜单文案
+    if (tray) {
+      destroyTray();
+      createTray();
+    }
     broadcast();
     void cardsDb.load(CardsDb.localeOf(lang)).then(() => broadcast());
   });
 
   ipcMain.handle('set-setting', (_e, patch: Record<string, unknown>) => {
+    const prevHotkey = settings.all.hotkeyToggleOverlay;
     settings.set(patch);
     if ('clickThroughLocked' in patch) {
       overlayIgnoring = !patch.clickThroughLocked; // 强制刷新
       applyOverlayIgnore(true);
     }
+    if ('hotkeyToggleOverlay' in patch && patch.hotkeyToggleOverlay !== prevHotkey) {
+      registerOverlayHotkey();
+    }
+    if ('minimizeToTray' in patch) syncTray();
+    if ('autoLaunch' in patch) applyAutoLaunch();
+    if ('clipboardWatch' in patch) syncClipboardWatch();
+    if ('checkUpdates' in patch && patch.checkUpdates) scheduleUpdateCheck();
     broadcast();
   });
 
@@ -300,6 +483,37 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('get-matches', () => matches.list());
+
+  /** 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L */
+  ipcMain.handle('get-arena-runs', () => {
+    const runs = arenaStore.list();
+    const arenaMatches = matches
+      .list()
+      .filter((m) => m.gameType === 'GT_ARENA' || m.gameType === 'GT_UNDERGROUND_ARENA');
+    const out = runs.map((run, i) => {
+      const nextStart = i + 1 < runs.length ? runs[i + 1].startTs : Number.POSITIVE_INFINITY;
+      let wins = 0;
+      let losses = 0;
+      for (const m of arenaMatches) {
+        if (m.ts < run.startTs || m.ts >= nextStart) continue;
+        if (m.result === 'WON') wins++;
+        else if (m.result === 'LOST') losses++;
+      }
+      const heroName = run.heroCardId
+        ? cardsDb.get(run.heroCardId)?.name ?? run.heroCardId
+        : undefined;
+      const picks = run.picks.map((p) => {
+        const c = cardsDb.get(p.cardId);
+        return {
+          cardId: p.cardId,
+          name: p.name || c?.name || p.cardId,
+          cost: c?.cost ?? 0,
+        };
+      });
+      return { ...run, heroName, picks, wins, losses };
+    });
+    return out.reverse();
+  });
 
   ipcMain.handle('set-match-note', (_e, payload: { ts: number; note: string }) => {
     return matches.setNote(Number(payload?.ts), String(payload?.note ?? ''));
@@ -403,19 +617,25 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('export-matches-csv', async () => {
-    const res = await dialog.showSaveDialog(mainWin ?? undefined!, {
+    const opts = {
       defaultPath: 'hearthmate-matches.csv',
       filters: [{ name: 'CSV', extensions: ['csv'] }],
-    });
+    };
+    const res =
+      mainWin && !mainWin.isDestroyed()
+        ? await dialog.showSaveDialog(mainWin, opts)
+        : await dialog.showSaveDialog(opts);
     if (res.canceled || !res.filePath) return { ok: false };
     fs.writeFileSync(res.filePath, matchesToCsv(matches.list()), 'utf8');
     return { ok: true, path: res.filePath };
   });
 
   ipcMain.handle('backup-data', async () => {
-    const res = await dialog.showOpenDialog(mainWin ?? undefined!, {
-      properties: ['openDirectory', 'createDirectory'],
-    });
+    const opts = { properties: ['openDirectory', 'createDirectory'] as const };
+    const res =
+      mainWin && !mainWin.isDestroyed()
+        ? await dialog.showOpenDialog(mainWin, { ...opts, properties: [...opts.properties] })
+        : await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
     if (res.canceled || !res.filePaths[0]) return { ok: false, copied: [] as string[] };
     const destDir = res.filePaths[0];
     const userData = app.getPath('userData');
@@ -448,6 +668,21 @@ app.whenReady().then(() => {
   ]);
   matches = new MatchStore(path.join(userData, 'matches.json'));
   deckLib = new DeckLibrary(path.join(userData, 'decks.json'));
+  arenaStore = new ArenaStore(path.join(userData, 'arena.json'));
+  arenaParser = new ArenaLogParser();
+  arenaParser.onEvent = (ev) => {
+    if (ev.type === 'begin') {
+      arenaStore.beginRun();
+    } else if (ev.type === 'hero') {
+      arenaStore.setHero(ev.heroCardId);
+    } else if (ev.type === 'pick') {
+      const name = ev.name || cardsDb.get(ev.cardId)?.name || ev.cardId;
+      arenaStore.addPick(ev.cardId, name);
+    } else if (ev.type === 'contains') {
+      arenaStore.syncContains([ev.cardId]);
+    }
+    broadcast();
+  };
   // 对手原型：优先用户目录，其次应用内置快照（社区可直接编辑）
   const archetypes = new ArchetypeDb();
   archetypes.loadFromFiles([
@@ -484,10 +719,14 @@ app.whenReady().then(() => {
   watcher = new LogWatcher(() => resolveHsDir());
   watcher.on('session', () => {
     tracker.resetSession();
+    arenaParser.reset();
     broadcast();
   });
   watcher.on('decks-lines', (lines: string[]) => tracker.feedDecks(lines));
   watcher.on('loading-lines', (lines: string[]) => tracker.feedLoading(lines));
+  watcher.on('arena-lines', (lines: string[]) => {
+    for (const line of lines) arenaParser.handleLine(line);
+  });
   watcher.on('power-lines', (lines: string[], catchup: boolean) => tracker.feedPower(lines, catchup));
   watcher.on('status', () => broadcast());
 
@@ -495,6 +734,12 @@ app.whenReady().then(() => {
   createMainWindow();
   createOverlayWindow();
   watcher.start();
+
+  registerOverlayHotkey();
+  syncTray();
+  applyAutoLaunch();
+  syncClipboardWatch();
+  scheduleUpdateCheck();
 
   setInterval(checkHsProcess, 8000);
   checkHsProcess();
@@ -524,6 +769,22 @@ app.whenReady().then(() => {
   }
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+    /* ignore */
+  }
+  if (clipboardTimer) {
+    clearInterval(clipboardTimer);
+    clipboardTimer = null;
+  }
+  destroyTray();
+});
+
 app.on('window-all-closed', () => {
+  // 托盘驻留时不因窗口关闭而退出
+  if (tray && !isQuitting) return;
   app.quit();
 });

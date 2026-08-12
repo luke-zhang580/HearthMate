@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 /**
  * 监控炉石日志目录：
  * - 客户端每次启动会新建 Logs\Hearthstone_YYYY_MM_DD_HH_MM_SS\ 目录
- * - 我们跟踪最新目录下的 Power.log / Decks.log / LoadingScreen.log 增量内容
+ * - 我们跟踪最新目录下的 Power.log / Decks.log / LoadingScreen.log / Arena.log 增量内容
  * - 新会话开始时对已有内容做一次"追赶"解析（catchup=true）
  */
 
@@ -71,6 +71,7 @@ export interface SessionFiles {
   power: string;
   decks: string;
   loading: string;
+  arena: string;
 }
 
 export class LogWatcher extends EventEmitter {
@@ -129,12 +130,14 @@ export class LogWatcher extends EventEmitter {
       return;
     }
 
-    // 增量读取（顺序：decks -> loading -> power，保证卡组信息先于对局事件）
-    const [powerTail, decksTail, loadingTail] = this.tails;
+    // 增量读取（顺序：decks -> loading -> arena -> power，保证卡组信息先于对局事件）
+    const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
     const decksLines = decksTail.readNew();
     if (decksLines.length) this.emit('decks-lines', decksLines, false);
     const loadingLines = loadingTail.readNew();
     if (loadingLines.length) this.emit('loading-lines', loadingLines, false);
+    const arenaLines = arenaTail.readNew();
+    if (arenaLines.length) this.emit('arena-lines', arenaLines, false);
     const powerLines = powerTail.readNew();
     if (powerLines.length) this.emit('power-lines', powerLines, false);
   }
@@ -144,7 +147,8 @@ export class LogWatcher extends EventEmitter {
     const powerFile = path.join(dir, 'Power.log');
     const decksFile = path.join(dir, 'Decks.log');
     const loadingFile = path.join(dir, 'LoadingScreen.log');
-    this.tails = [new Tail(powerFile), new Tail(decksFile), new Tail(loadingFile)];
+    const arenaFile = path.join(dir, 'Arena.log');
+    this.tails = [new Tail(powerFile), new Tail(decksFile), new Tail(loadingFile), new Tail(arenaFile)];
     this.emit('session', dir);
 
     const readAll = (f: string): string => {
@@ -160,6 +164,9 @@ export class LogWatcher extends EventEmitter {
 
     const loadingAll = readAll(loadingFile);
     if (loadingAll) this.emit('loading-lines', loadingAll.split(/\r?\n/).filter(Boolean), true);
+
+    const arenaAll = readAll(arenaFile);
+    if (arenaAll) this.emit('arena-lines', arenaAll.split(/\r?\n/).filter(Boolean), true);
 
     // Power.log 可能非常大：只从最后一局 CREATE_GAME 开始追赶
     const powerAll = readAll(powerFile);

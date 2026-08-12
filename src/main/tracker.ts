@@ -8,6 +8,8 @@ import { normalizeSecretId, SecretTrigger, secretsEliminatedBy } from './hs/secr
 import { QualityStore } from './quality';
 import type {
   AppSettings,
+  BgHeroVM,
+  BgVM,
   CardVM,
   CountersVM,
   CreatedCardVM,
@@ -47,6 +49,20 @@ interface EffectEntry {
   kind: 'weapon' | 'quest' | 'location';
   progress?: number;
   total?: number;
+}
+
+/** 战棋英雄内部状态 */
+interface BgHeroEntry {
+  entityId: number;
+  playerId: number;
+  heroCardId: string;
+  health: number;
+  armor: number;
+  damage: number;
+  techLevel?: number;
+  place?: number;
+  isNextOpponent?: boolean;
+  lastBoard?: { cardId: string; name: string; cost: number }[];
 }
 
 const GRAVE_KIND_ORDER: Record<GraveKind, number> = { died: 0, discarded: 1, milled: 2 };
@@ -131,6 +147,24 @@ export class Tracker {
   private effects = new Map<number, EffectEntry>();
   /** 任务进度标签缓存（FULL_ENTITY 内 tag 可能先于 zone 事件到达） */
   private questTagCache = new Map<number, { progress?: number; total?: number }>();
+
+  /** 是否酒馆战棋对局 */
+  private bgMode = false;
+  /** 战棋英雄：entityId → 状态 */
+  private heroesBg = new Map<number, BgHeroEntry>();
+  /** playerId → 英雄 entityId（PLAYER_* tag 挂在玩家实体上） */
+  private bgPlayerHero = new Map<number, number>();
+  /** 我方主英雄 entityId（避免重复注册） */
+  private bgMyHeroEid = 0;
+  /** NEXT_OPPONENT_PLAYER_ID 原始值（对手 playerId） */
+  private bgNextOppPid = 0;
+  /**
+   * 上次交手阵容缓冲。战斗开始时清空；对手随从入 PLAY 时追加。
+   * 归属：优先挂到 isNextOpponent 英雄，否则挂 controller 对应英雄，再否则全局槽。
+   */
+  private bgBoardBuf: { cardId: string; name: string; cost: number }[] = [];
+  private bgBoardCollecting = false;
+  private bgLastBoardGlobal: { cardId: string; name: string; cost: number }[] = [];
 
   private activeCode: string | null = null;
   private activeName = '';
@@ -291,7 +325,34 @@ export class Tracker {
     this.turnStartWall = 0;
     this.effects.clear();
     this.questTagCache.clear();
+    this.resetBg();
     this.applyActiveDeck();
+  }
+
+  private resetBg(): void {
+    this.bgMode = false;
+    this.heroesBg.clear();
+    this.bgPlayerHero.clear();
+    this.bgMyHeroEid = 0;
+    this.bgNextOppPid = 0;
+    this.bgBoardBuf = [];
+    this.bgBoardCollecting = false;
+    this.bgLastBoardGlobal = [];
+  }
+
+  private isBattlegroundsType(gt?: string): boolean {
+    return gt === 'GT_BATTLEGROUNDS' || gt === 'GT_BATTLEGROUNDS_FRIENDLY';
+  }
+
+  /** cardId 是否像战棋英雄（Bob / 玩家英雄等） */
+  private looksLikeBgHero(cardId: string): boolean {
+    if (!cardId) return false;
+    return (
+      cardId.startsWith('TB_BaconShop') ||
+      cardId.startsWith('BG_') ||
+      cardId.startsWith('BGDUO_') ||
+      /^BG\d/.test(cardId)
+    );
   }
 
   private onPower(ev: PowerEvent): void {
@@ -309,6 +370,7 @@ export class Tracker {
         this.meta = { gameType: ev.gameType, formatType: ev.formatType, scenarioId: ev.scenarioId };
         this.game.gameType = ev.gameType;
         this.game.formatType = ev.formatType;
+        if (this.isBattlegroundsType(ev.gameType)) this.bgMode = true;
         break;
       }
       case 'localPlayer': {
@@ -336,6 +398,10 @@ export class Tracker {
         }
         this.game.myTurn = nowMyTurn;
         if (wasMyTurn && !this.game.myTurn) this.fireSecretTrigger('END_MY_TURN');
+        // 战棋：我方回合结束 → 进入对战阶段，开始收集对手场上随从快照
+        if (this.bgMode && wasMyTurn && !nowMyTurn) this.beginBgBoardSnap();
+        // 战棋：我方回合开始 → 结束收集，把缓冲提交到交手英雄 / 全局槽
+        if (this.bgMode && !wasMyTurn && nowMyTurn) this.commitBgBoardSnap();
         this.onChange();
         break;
       }
@@ -457,10 +523,13 @@ export class Tracker {
         if (ev.to === 'GRAVEYARD' && ev.cardId) this.collectGrave(mine, ev);
         // 场上持续物：武器 / 任务 / 地标（双方）
         this.trackEffectsZone(ev);
+        // 酒馆战棋：英雄注册 + 对手阵容快照
+        if (this.bgMode) this.trackBgZone(ev);
         this.onChange();
         break;
       }
       case 'entityTag': {
+        if (this.bgMode) this.applyBgTag(ev);
         this.applyEffectTag(ev);
         this.onChange();
         break;
@@ -702,6 +771,176 @@ export class Tracker {
       if (cached.total != null) entry.total = cached.total;
       if (ev.cardId) entry.cardId = ev.cardId;
     }
+  }
+
+  /** 注册 / 更新战棋英雄；跳过我方主英雄重复实体 */
+  private ensureBgHero(entityId: number, cardId: string, playerId: number): BgHeroEntry | null {
+    if (!entityId) return null;
+    const existing = this.heroesBg.get(entityId);
+    if (existing) {
+      if (cardId && !existing.heroCardId) existing.heroCardId = cardId;
+      if (playerId && !existing.playerId) {
+        existing.playerId = playerId;
+        this.bgPlayerHero.set(playerId, entityId);
+      }
+      return existing;
+    }
+    // 我方已有主英雄时，同 playerId 的后续 HERO 视为重复（如切换皮肤），跳过
+    if (playerId && playerId === this.myPlayerId && this.bgMyHeroEid && this.bgMyHeroEid !== entityId) {
+      return null;
+    }
+    const entry: BgHeroEntry = {
+      entityId,
+      playerId,
+      heroCardId: cardId,
+      health: 0,
+      armor: 0,
+      damage: 0,
+      isNextOpponent: playerId > 0 && playerId === this.bgNextOppPid,
+    };
+    this.heroesBg.set(entityId, entry);
+    if (playerId) this.bgPlayerHero.set(playerId, entityId);
+    if (playerId === this.myPlayerId && !this.bgMyHeroEid) this.bgMyHeroEid = entityId;
+    return entry;
+  }
+
+  private beginBgBoardSnap(): void {
+    this.bgBoardBuf = [];
+    this.bgBoardCollecting = true;
+  }
+
+  private commitBgBoardSnap(): void {
+    if (!this.bgBoardCollecting && this.bgBoardBuf.length === 0) return;
+    this.bgBoardCollecting = false;
+    if (this.bgBoardBuf.length === 0) return;
+    const snap = this.bgBoardBuf.slice();
+    this.bgBoardBuf = [];
+    // 优先挂到「下个对手」标记的英雄
+    let target = [...this.heroesBg.values()].find((h) => h.isNextOpponent);
+    if (!target && this.bgNextOppPid) {
+      const eid = this.bgPlayerHero.get(this.bgNextOppPid);
+      if (eid) target = this.heroesBg.get(eid);
+    }
+    if (target) target.lastBoard = snap;
+    else this.bgLastBoardGlobal = snap;
+  }
+
+  private attachBgBoardLive(): void {
+    const snap = this.bgBoardBuf.slice();
+    if (snap.length === 0) return;
+    let target = [...this.heroesBg.values()].find((h) => h.isNextOpponent);
+    if (!target && this.bgNextOppPid) {
+      const eid = this.bgPlayerHero.get(this.bgNextOppPid);
+      if (eid) target = this.heroesBg.get(eid);
+    }
+    if (target) target.lastBoard = snap;
+    else this.bgLastBoardGlobal = snap;
+  }
+
+  private refreshBgNextOppFlags(): void {
+    for (const h of this.heroesBg.values()) {
+      h.isNextOpponent = h.playerId > 0 && h.playerId === this.bgNextOppPid;
+    }
+  }
+
+  /** zone：英雄入场注册；对手随从入 PLAY → lastBoard 缓冲 */
+  private trackBgZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    if (ev.to === 'PLAY' && ev.cardId && this.looksLikeBgHero(ev.cardId)) {
+      this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
+      return;
+    }
+    // 对手随从首次成批出现：若尚未在收集，也开启一轮（保守：不依赖回合信号）
+    if (
+      ev.to === 'PLAY' &&
+      ev.cardId &&
+      ev.controller !== this.myPlayerId &&
+      !this.looksLikeBgHero(ev.cardId)
+    ) {
+      const card = this.cardsDb.get(ev.cardId);
+      // 无卡库时仍按随从处理（测试合成 id）；有卡库则排除非随从
+      if (card && card.type && card.type !== 'MINION') return;
+      if (!this.bgBoardCollecting) this.beginBgBoardSnap();
+      const name = card?.name ?? ev.cardId;
+      const cost = card?.cost ?? 0;
+      this.bgBoardBuf.push({ cardId: ev.cardId, name, cost });
+      // 战斗中实时刷新，便于 UI 在回合切回前也能看到
+      this.attachBgBoardLive();
+    }
+  }
+
+  /** entityTag：血/甲/伤/等级/名次/下个对手 */
+  private applyBgTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
+    switch (ev.tag) {
+      case 'HEALTH':
+      case 'ARMOR':
+      case 'DAMAGE': {
+        // HEALTH 等仅对 HERO 发出；由此注册英雄（含非 TB_BaconShop 前缀的宽松路径）
+        const h = this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
+        if (!h) break;
+        if (ev.tag === 'HEALTH') h.health = ev.value;
+        else if (ev.tag === 'ARMOR') h.armor = ev.value;
+        else h.damage = ev.value;
+        break;
+      }
+      case 'PLAYER_TECH_LEVEL':
+      case 'PLAYER_LEADERBOARD_PLACE': {
+        // 这些 tag 通常挂在 Player 实体上；用 controller(=playerId) 找英雄
+        let heroEid = this.bgPlayerHero.get(ev.controller);
+        let h = heroEid ? this.heroesBg.get(heroEid) : undefined;
+        // 兜底：若 tag 直接打在英雄实体上
+        if (!h) h = this.heroesBg.get(ev.entityId);
+        if (!h && ev.controller) {
+          // 英雄尚未注册时先占位（等 zone/HEALTH 补 cardId）
+          h = this.ensureBgHero(ev.entityId, ev.cardId, ev.controller) ?? undefined;
+        }
+        if (!h) break;
+        if (ev.tag === 'PLAYER_TECH_LEVEL') h.techLevel = ev.value;
+        else h.place = ev.value;
+        break;
+      }
+      case 'NEXT_OPPONENT_PLAYER_ID': {
+        // 日志挂在我方玩家实体；值=对手 playerId。拿不准映射时仅记录，不强行猜
+        this.bgNextOppPid = ev.value;
+        this.refreshBgNextOppFlags();
+        break;
+      }
+    }
+  }
+
+  bgVM(): BgVM | null {
+    if (!this.bgMode) return null;
+    const heroes: BgHeroVM[] = [];
+    for (const h of this.heroesBg.values()) {
+      if (!h.heroCardId) continue;
+      // 过滤酒馆老板 Bob（常见 id）；仍保留其它 TB_BaconShop 英雄
+      if (h.heroCardId === 'TB_BaconShop_HERO_PH' || h.heroCardId === 'TB_BaconShopBob') continue;
+      const card = this.cardsDb.get(h.heroCardId);
+      const hp = Math.max(0, h.health - h.damage);
+      const vm: BgHeroVM = {
+        heroCardId: h.heroCardId,
+        name: card?.name ?? h.heroCardId,
+        health: hp,
+        armor: h.armor,
+      };
+      if (h.techLevel != null) vm.techLevel = h.techLevel;
+      if (h.place != null) vm.place = h.place;
+      if (h.isNextOpponent) vm.isNextOpponent = true;
+      if (h.lastBoard && h.lastBoard.length) vm.lastBoard = h.lastBoard;
+      heroes.push(vm);
+    }
+    // 无人能挂 lastBoard 时，把全局槽附到第一个带 isNextOpponent 的，否则第一个对手英雄
+    if (this.bgLastBoardGlobal.length > 0 && !heroes.some((x) => x.lastBoard?.length)) {
+      const host =
+        heroes.find((x) => x.isNextOpponent) ??
+        heroes.find((x) => {
+          const eid = [...this.heroesBg.values()].find((h) => h.heroCardId === x.heroCardId);
+          return eid && eid.playerId !== this.myPlayerId;
+        }) ??
+        heroes[0];
+      if (host) host.lastBoard = this.bgLastBoardGlobal;
+    }
+    heroes.sort((a, b) => (a.place ?? 99) - (b.place ?? 99) || a.name.localeCompare(b.name));
+    return { heroes };
   }
 
   effectsVM(): EffectsVM | null {

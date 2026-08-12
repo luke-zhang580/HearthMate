@@ -100,10 +100,14 @@ interface AppSettings {
   showOppDeckGuess: boolean;
   /** 悬浮层模块：场上持续物（武器/任务/地标） */
   showEffects: boolean;
+  /** 悬浮层模块：酒馆战棋面板 */
+  showBgPanel: boolean;
   autoDetectDeck: boolean;
   hsPath: string;
   overlayPosDeck: { x: number; y: number };
   overlayPosOpp: { x: number; y: number };
+  /** 战棋面板位置；{-1,-1} 表示用默认角落 */
+  overlayPosBg: { x: number; y: number };
   overlaySizeDeck: { w: number; h: number };
   overlaySizeOpp: { w: number; h: number };
   /** 我方回合开始时任务栏闪烁提醒 */
@@ -118,6 +122,12 @@ interface AppSettings {
   clipboardWatch: boolean;
   /** 启动后检查 GitHub Releases 更新 */
   checkUpdates: boolean;
+  /** HDT 式独立面板窗口（双屏）；开启时隐藏全屏悬浮层 */
+  extraWindows: boolean;
+  /** 我方卡组独立窗口 bounds */
+  extraWinDeckBounds: { x: number; y: number; w: number; h: number };
+  /** 对手独立窗口 bounds */
+  extraWinOppBounds: { x: number; y: number; w: number; h: number };
 }
 
 interface SecretCardVM {
@@ -168,6 +178,23 @@ interface EffectVM {
 interface EffectsVM {
   mine: EffectVM[];
   opp: EffectVM[];
+}
+
+/** 酒馆战棋：单个英雄行 */
+interface BgHeroVM {
+  heroCardId: string;
+  name: string;
+  health: number;
+  armor: number;
+  techLevel?: number;
+  place?: number;
+  isNextOpponent?: boolean;
+  lastBoard?: { cardId: string; name: string; cost: number }[];
+}
+
+/** 酒馆战棋面板；非战棋对局为 null */
+interface BgVM {
+  heroes: BgHeroVM[];
 }
 
 interface CardLiteVM {
@@ -226,6 +253,23 @@ interface SavedDeck {
   updatedAt: number;
 }
 
+interface ArenaPickVM {
+  cardId: string;
+  name: string;
+  cost: number;
+}
+
+interface ArenaRunVM {
+  id: string;
+  startTs: number;
+  heroCardId?: string;
+  heroName?: string;
+  picks: ArenaPickVM[];
+  done?: boolean;
+  wins: number;
+  losses: number;
+}
+
 interface AppState {
   lang: string;
   i18n: Record<string, string>;
@@ -252,6 +296,7 @@ interface AppState {
   grave: GraveVM | null;
   counters: CountersVM | null;
   effects: EffectsVM | null;
+  bg: BgVM | null;
 }
 
 interface Window {
@@ -266,6 +311,7 @@ interface Window {
     clearOppDeck(): Promise<void>;
     refreshCards(): Promise<void>;
     getMatches(): Promise<MatchRecord[]>;
+    getArenaRuns(): Promise<ArenaRunVM[]>;
     setMatchNote(ts: number, note: string): Promise<boolean>;
     exportMatchesCsv(): Promise<{ ok: boolean; path?: string }>;
     backupData(): Promise<{ ok: boolean; copied: string[] }>;

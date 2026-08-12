@@ -19,10 +19,12 @@ export function defaultSettings(osLocale: string): AppSettings {
     showTimer: true,
     showOppDeckGuess: true,
     showEffects: true,
+    showBgPanel: true,
     autoDetectDeck: true,
     hsPath: '',
     overlayPosDeck: { x: -1, y: -1 },
     overlayPosOpp: { x: -1, y: -1 },
+    overlayPosBg: { x: -1, y: -1 },
     overlaySizeDeck: { w: 280, h: -1 },
     overlaySizeOpp: { w: 280, h: -1 },
     notifyTurnFlash: true,
@@ -31,6 +33,9 @@ export function defaultSettings(osLocale: string): AppSettings {
     autoLaunch: false,
     clipboardWatch: false,
     checkUpdates: false,
+    extraWindows: false,
+    extraWinDeckBounds: { x: -1, y: -1, w: 300, h: 600 },
+    extraWinOppBounds: { x: -1, y: -1, w: 300, h: 600 },
   };
 }
 

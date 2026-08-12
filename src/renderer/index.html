@@ -8,6 +8,13 @@
   <link rel="stylesheet" href="./styles/main.css" />
 </head>
 <body>
+  <div id="clipboard-banner" class="clipboard-banner hidden" role="status">
+    <span id="clipboard-banner-text"></span>
+    <div class="clipboard-banner-actions">
+      <button type="button" id="clipboard-import" class="btn" data-i18n="clipboard.import"></button>
+      <button type="button" id="clipboard-dismiss" class="btn ghost" data-i18n="clipboard.dismiss"></button>
+    </div>
+  </div>
   <div id="app">
     <aside id="sidebar">
       <div id="logo">
@@ -19,6 +26,7 @@
         <button class="nav-btn" data-tab="deck" data-i18n="nav.deck">卡组</button>
         <button class="nav-btn" data-tab="decklib" data-i18n="nav.decklib">卡组库</button>
         <button class="nav-btn" data-tab="matches" data-i18n="nav.matches">战绩</button>
+        <button class="nav-btn" data-tab="arena" data-i18n="nav.arena">竞技场</button>
         <button class="nav-btn" data-tab="settings" data-i18n="nav.settings">设置</button>
       </nav>
       <div id="sidebar-footer">
@@ -38,6 +46,7 @@
             <div class="kv"><span class="k" data-i18n="status.scene"></span><span class="v" id="st-scene">—</span></div>
             <div class="kv"><span class="k" data-i18n="status.logConfig"></span><span class="v" id="st-logconfig">—</span></div>
             <div class="kv"><span class="k" data-i18n="status.cards"></span><span class="v" id="st-cards">—</span></div>
+            <div class="kv hidden" id="st-update-row"><span class="k" data-i18n="status.update"></span><span class="v ok" id="st-update">—</span></div>
           </div>
           <div class="card">
             <div class="btn-row">
@@ -119,6 +128,18 @@
             </label>
           </div>
           <div id="winrate" class="winrate"></div>
+          <div class="matches-actions btn-row">
+            <button type="button" id="btn-export-csv" class="btn" data-i18n="btn.exportCsv"></button>
+            <button type="button" id="btn-backup" class="btn" data-i18n="btn.backup"></button>
+            <span id="matches-io-msg" class="hint"></span>
+          </div>
+          <div class="card stats-card matches-trend">
+            <div class="trend-head">
+              <h2 data-i18n="matches.trend"></h2>
+              <span id="matches-streak" class="streak-badge" style="display: none"></span>
+            </div>
+            <div id="matches-trend-chart" class="trend-chart"></div>
+          </div>
           <div class="stats-grid">
             <div class="card stats-card">
               <h2 data-i18n="matches.byClass"></h2>
@@ -146,6 +167,13 @@
           <p class="hint" data-i18n="matches.clickHint">点击对局行可展开出牌明细与笔记</p>
           <p id="matches-empty" class="hint" data-i18n="matches.empty"></p>
         </div>
+      </section>
+
+      <!-- 竞技场 -->
+      <section id="tab-arena" class="tab">
+        <h1 data-i18n="arena.title">竞技场轮抽</h1>
+        <div id="arena-list"></div>
+        <p id="arena-empty" class="hint" data-i18n="arena.empty"></p>
       </section>
 
       <!-- 设置 -->
@@ -219,6 +247,31 @@
           <label class="row col">
             <span data-i18n="settings.hsPath"></span>
             <input type="text" id="set-hspath" spellcheck="false" />
+          </label>
+          <h2 data-i18n="settings.system">系统集成</h2>
+          <label class="row">
+            <span data-i18n="settings.notifyTurnFlash"></span>
+            <input type="checkbox" id="set-notify-turn" />
+          </label>
+          <label class="row col">
+            <span data-i18n="settings.hotkey"></span>
+            <input type="text" id="set-hotkey" spellcheck="false" placeholder="Alt+H" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.tray"></span>
+            <input type="checkbox" id="set-tray" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.autoLaunch"></span>
+            <input type="checkbox" id="set-autolaunch" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.clipboardWatch"></span>
+            <input type="checkbox" id="set-clipboard" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.checkUpdates"></span>
+            <input type="checkbox" id="set-updates" />
           </label>
           <div class="btn-row" style="margin-top: 10px">
             <button id="btn-reset-overlay" class="btn" data-i18n="btn.resetOverlay"></button>

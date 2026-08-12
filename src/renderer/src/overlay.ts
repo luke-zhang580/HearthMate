@@ -1,5 +1,8 @@
 export {};
 
+/** 独立窗口单面板：?panel=deck|opp；全屏悬浮层为空 */
+const soloPanel = new URLSearchParams(location.search).get('panel');
+
 let state: AppState | null = null;
 let lastIgnoreSent: boolean | null = null;
 let drag: { el: HTMLElement; key: 'overlayPosDeck' | 'overlayPosOpp'; dx: number; dy: number } | null = null;
@@ -286,6 +289,10 @@ function render(): void {
   applySize(oppPanel, s.overlaySizeOpp);
   deckPanel.style.transform = `scale(${s.overlayScale})`;
   oppPanel.style.transform = `scale(${s.overlayScale})`;
+  // 根字号驱动面板内 em 文字缩放（布局尺寸仍用 px）
+  const fontPx = `${Math.round(13 * (s.overlayFontScale ?? 1))}px`;
+  deckPanel.style.fontSize = fontPx;
+  oppPanel.style.fontSize = fontPx;
 
   renderDeckPanel();
   renderOppPanel();
@@ -484,7 +491,7 @@ function renderDeckPanel(): void {
   } else {
     turnLine.className = 'panel-turn';
   }
-  if (game.inGame && game.turnStartedAt) {
+  if (state.settings.showTimer && game.inGame && game.turnStartedAt) {
     const elapsed = document.createElement('span');
     elapsed.id = 'turn-elapsed';
     turnLine.append(elapsed);
@@ -496,25 +503,33 @@ function renderDeckPanel(): void {
   body.innerHTML = '';
 
   // 对手面板被关闭时，奥秘助手退而显示在卡组面板顶部
-  if (!state.settings.showOpponentPanel) {
+  if (state.settings.showSecrets && !state.settings.showOpponentPanel) {
     const sec = secretSection();
     if (sec) body.append(sec);
   }
 
-  const fxMine = effectsSection('mine');
-  if (fxMine) body.append(fxMine);
+  if (state.settings.showEffects) {
+    const fxMine = effectsSection('mine');
+    if (fxMine) body.append(fxMine);
+  }
 
   if (!deck || deck.cards.length === 0) {
     const ph = document.createElement('div');
     ph.className = 'placeholder';
     ph.textContent = t('overlay.noDeck');
     body.append(ph);
-    const gEmpty = graveSection('mine');
-    if (gEmpty) body.append(gEmpty);
-    renderCounters('deck-counters', 'mine');
+    if (state.settings.showGrave) {
+      const gEmpty = graveSection('mine');
+      if (gEmpty) body.append(gEmpty);
+    }
+    if (state.settings.showCounters) renderCounters('deck-counters', 'mine');
+    else {
+      const host = document.getElementById('deck-counters');
+      if (host) host.innerHTML = '';
+    }
     const footEmpty = $('#deck-footer');
     footEmpty.innerHTML = '';
-    fillFooterThink(footEmpty);
+    if (state.settings.showTimer) fillFooterThink(footEmpty);
     return;
   }
 
@@ -549,9 +564,15 @@ function renderDeckPanel(): void {
       body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
     }
   }
-  const g = graveSection('mine');
-  if (g) body.append(g);
-  renderCounters('deck-counters', 'mine');
+  if (state.settings.showGrave) {
+    const g = graveSection('mine');
+    if (g) body.append(g);
+  }
+  if (state.settings.showCounters) renderCounters('deck-counters', 'mine');
+  else {
+    const host = document.getElementById('deck-counters');
+    if (host) host.innerHTML = '';
+  }
   const foot = $('#deck-footer');
   foot.innerHTML = '';
   const row = document.createElement('div');
@@ -564,7 +585,7 @@ function renderDeckPanel(): void {
   right.textContent = `${t('overlay.hand')} ${deck.handSize}`;
   row.append(left, right);
   foot.append(row);
-  fillFooterThink(foot);
+  if (state.settings.showTimer) fillFooterThink(foot);
 }
 
 function renderOppPanel(): void {
@@ -590,15 +611,19 @@ function renderOppPanel(): void {
   const body = $('#opp-body');
   body.innerHTML = '';
 
-  const sec = secretSection();
-  if (sec) body.append(sec);
+  if (s.showSecrets) {
+    const sec = secretSection();
+    if (sec) body.append(sec);
+  }
 
-  const fxOpp = effectsSection('opp');
-  if (fxOpp) body.append(fxOpp);
+  if (s.showEffects) {
+    const fxOpp = effectsSection('opp');
+    if (fxOpp) body.append(fxOpp);
+  }
 
   // 对手手牌 chips（在「已使用的牌」之前）
   const hand = opp.hand ?? [];
-  if (hand.length > 0 || opp.mulliganCount > 0) {
+  if (s.showOppHand && (hand.length > 0 || opp.mulliganCount > 0)) {
     const head = document.createElement('div');
     head.className = 'sep hand-head';
     const title = document.createElement('span');
@@ -649,7 +674,7 @@ function renderOppPanel(): void {
     }
   }
 
-  if (opp.deckImported) {
+  if (s.showOppDeckGuess && opp.deckImported) {
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.oppDeckGuess');
@@ -684,9 +709,15 @@ function renderOppPanel(): void {
       body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId, premium: c.premium }));
     }
   }
-  const gOpp = graveSection('opp');
-  if (gOpp) body.append(gOpp);
-  renderCounters('opp-counters', 'opp');
+  if (s.showGrave) {
+    const gOpp = graveSection('opp');
+    if (gOpp) body.append(gOpp);
+  }
+  if (s.showCounters) renderCounters('opp-counters', 'opp');
+  else {
+    const host = document.getElementById('opp-counters');
+    if (host) host.innerHTML = '';
+  }
   $('#opp-footer').innerHTML = '';
   const left = document.createElement('span');
   left.textContent = `${t('overlay.hand')} ${opp.handSize}`;

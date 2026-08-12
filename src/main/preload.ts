@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   clearOppDeck: () => ipcRenderer.invoke('clear-opp-deck'),
   refreshCards: () => ipcRenderer.invoke('refresh-cards'),
   getMatches: () => ipcRenderer.invoke('get-matches'),
+  getArenaRuns: () => ipcRenderer.invoke('get-arena-runs'),
   setMatchNote: (ts: number, note: string) => ipcRenderer.invoke('set-match-note', { ts, note }),
   exportMatchesCsv: () => ipcRenderer.invoke('export-matches-csv'),
   backupData: () => ipcRenderer.invoke('backup-data'),
@@ -27,4 +28,7 @@ contextBridge.exposeInMainWorld('api', {
   openLogsDir: () => ipcRenderer.invoke('open-logs-dir'),
   getCardDetails: (cardId: string, premium?: number) => ipcRenderer.invoke('get-card-details', cardId, premium),
   toggleSecret: (cardId: string) => ipcRenderer.invoke('toggle-secret', cardId),
+  onClipboardDeck: (cb: (code: string) => void) => {
+    ipcRenderer.on('clipboard-deck', (_e, code: string) => cb(code));
+  },
 });

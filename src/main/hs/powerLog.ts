@@ -374,8 +374,20 @@ export class PowerLogParser {
         break;
       }
       case 'QUEST_PROGRESS':
-      case 'QUEST_PROGRESS_TOTAL': {
-        // 任务/衍生任务进度：controller 取实体 CONTROLLER tag
+      case 'QUEST_PROGRESS_TOTAL':
+      case 'PLAYER_LEADERBOARD_PLACE':
+      case 'PLAYER_TECH_LEVEL':
+      case 'NEXT_OPPONENT_PLAYER_ID':
+      case 'HEALTH':
+      case 'ARMOR':
+      case 'DAMAGE': {
+        // HEALTH/ARMOR/DAMAGE 仅对英雄实体发出，避免随从等造成事件洪水
+        if (
+          (tag === 'HEALTH' || tag === 'ARMOR' || tag === 'DAMAGE') &&
+          e.tags.get('CARDTYPE') !== 'HERO'
+        ) {
+          break;
+        }
         const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
         this.onEvent({
           type: 'entityTag',
