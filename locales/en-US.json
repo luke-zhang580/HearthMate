@@ -44,6 +44,8 @@
   "deck.remaining": "{n} cards left",
   "deck.hand": "{n} in hand",
   "deck.cards": "{n} cards",
+  "deck.sideboard": "Sideboard",
+  "deck.unknown": "Unknown cards",
   "quality.1": "Golden",
   "quality.2": "Diamond",
   "quality.3": "Signature",
@@ -202,6 +204,9 @@
   "pop.related": "Generated",
   "pop.sources": "Created by",
   "pop.possiblePool": "Possible cards",
+  "pop.sideboard": "Sideboard",
+  "pop.affected": "Affected cards",
+  "pop.affectedUnknown": "Unknown enemy copies ×{n}",
   "pop.more": "+{n} more",
   "btn.resetOverlay": "Reset overlay layout",
 

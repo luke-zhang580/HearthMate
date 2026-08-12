@@ -146,6 +146,8 @@ test('opp deck: play + mill deduct remaining; import-after-play; clear + gameSta
         'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=31 zone=DECK zonePos=0 cardId= player=2] CardID=CS2_029',
       ),
       P('    tag=ZONE value=GRAVEYARD'),
+      // SHOW 块内的 zone 变化在块结束时才发出，补一行触发
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
   );

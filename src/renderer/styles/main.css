@@ -1081,3 +1081,7 @@ input[type='range'] {
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 4px 8px;
 }
+
+/* 未知牌行（裂魂者敌方复制等） */
+.deck-row.unknown .name { color: #9a94b0; font-style: italic; }
+.deck-row.unknown .gem { background: #4a4660; }

@@ -390,6 +390,42 @@ function popRelGroup(title: string, cards: CardLiteVM[], twoCol: boolean): HTMLE
   return [head, grid];
 }
 
+/** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */
+function unknownDeckRow(count: number): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'deck-row unknown';
+  const shade = document.createElement('div');
+  shade.className = 'shade';
+  const gem = document.createElement('div');
+  gem.className = 'gem';
+  gem.textContent = '?';
+  const name = document.createElement('div');
+  name.className = 'name';
+  name.textContent = t('deck.unknown');
+  const cnt = document.createElement('div');
+  cnt.className = 'cnt';
+  cnt.textContent = `×${count}`;
+  row.append(shade, gem, name, cnt);
+  return row;
+}
+
+/** 对局动态关联区块：备牌区内容（ETC/千变机甲）或"受影响的牌"（神秘访客） */
+function dynamicSection(det: CardDetailVM): HTMLElement | null {
+  const dyn = det.dynamic;
+  if (!dyn || (dyn.cards.length === 0 && !(dyn.unknownCount && dyn.unknownCount > 0))) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'pop-related-wrap';
+  const title = dyn.kind === 'sideboard' ? t('pop.sideboard') : t('pop.affected');
+  wrap.append(...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX), dyn.cards.length > 8));
+  if (dyn.unknownCount && dyn.unknownCount > 0) {
+    const u = document.createElement('div');
+    u.className = 'pop-rel-more';
+    u.textContent = fmt('pop.affectedUnknown', { n: dyn.unknownCount });
+    wrap.append(u);
+  }
+  return wrap;
+}
+
 /** 衍生/相关卡区块：来源（母卡）与衍生物分组展示，长列表自动双列并截断 */
 function relatedSection(det: CardDetailVM): HTMLElement | null {
   const parents = det.parents;
@@ -458,6 +494,8 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   mainCardPop.querySelector('.pop-related-wrap')?.remove();
   const rel = relatedSection(det);
   if (rel) mainCardPop.append(rel);
+  const dyn = dynamicSection(det);
+  if (dyn) mainCardPop.append(dyn);
   positionMainPop(anchor);
 }
 
@@ -533,7 +571,17 @@ function renderDeck(): void {
       }),
     );
   }
-  if (deck.createdCards.length) {
+  // 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）
+  for (const g of deck.sideboards) {
+    const sep = document.createElement('div');
+    sep.className = 'deck-sep';
+    sep.textContent = `${g.ownerName} · ${t('deck.sideboard')}`;
+    list.append(sep);
+    for (const c of g.cards) {
+      list.append(mkDeckRow({ cost: c.cost, name: c.name, right: `×${c.remaining}`, cardId: c.cardId, rarity: c.rarity }));
+    }
+  }
+  if (deck.createdCards.length || deck.unknownCount > 0) {
     const sep = document.createElement('div');
     sep.className = 'deck-sep';
     sep.textContent = t('overlay.created');
@@ -541,6 +589,7 @@ function renderDeck(): void {
     for (const c of deck.createdCards) {
       list.append(mkDeckRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
     }
+    if (deck.unknownCount > 0) list.append(unknownDeckRow(deck.unknownCount));
   }
 }
 

@@ -44,6 +44,8 @@
   "deck.remaining": "剩余 {n} 张",
   "deck.hand": "手牌 {n} 张",
   "deck.cards": "共 {n} 张",
+  "deck.sideboard": "备牌",
+  "deck.unknown": "未知牌",
   "quality.1": "金色",
   "quality.2": "钻石",
   "quality.3": "异画",
@@ -202,6 +204,9 @@
   "pop.related": "衍生牌",
   "pop.sources": "来源",
   "pop.possiblePool": "可能的牌",
+  "pop.sideboard": "备牌",
+  "pop.affected": "受影响的牌",
+  "pop.affectedUnknown": "未知的敌方复制 ×{n}",
   "pop.more": "还有 {n} 张",
   "btn.resetOverlay": "重置悬浮层布局",
 

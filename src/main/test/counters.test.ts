@@ -143,6 +143,8 @@ test('counters: DECK→HAND draws exclude mulligan', () => {
         'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_062',
       ),
       P('    tag=ZONE value=HAND'),
+      // SHOW 块内的 zone 变化在块结束时才发出，补一行触发
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
   );

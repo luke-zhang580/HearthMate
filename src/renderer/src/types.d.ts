@@ -17,6 +17,13 @@ interface CreatedCardVM {
   count: number;
 }
 
+interface SideboardGroupVM {
+  ownerDbfId: number;
+  ownerCardId: string;
+  ownerName: string;
+  cards: CardVM[];
+}
+
 interface DeckVM {
   name: string;
   source: 'auto' | 'manual' | 'none';
@@ -25,6 +32,10 @@ interface DeckVM {
   handSize: number;
   cards: CardVM[];
   createdCards: CreatedCardVM[];
+  /** 牌库中身份未知的牌数（裂魂者敌方复制、隐藏洗入等） */
+  unknownCount: number;
+  /** 备牌区（乐队经理 ETC / 千变机甲）分组 */
+  sideboards: SideboardGroupVM[];
 }
 
 interface OppCardVM {
@@ -205,6 +216,12 @@ interface CardLiteVM {
   rarity?: string;
 }
 
+interface DynamicRelatedVM {
+  kind: 'sideboard' | 'affected';
+  cards: CardLiteVM[];
+  unknownCount?: number;
+}
+
 interface CardDetailVM {
   card: CardLiteVM | null;
   /** 会产生这张牌的母卡（本卡为衍生物时） */
@@ -213,6 +230,8 @@ interface CardDetailVM {
   related: CardLiteVM[];
   /** 官网金色卡图（请求时带 premium=1 且官网有图时返回） */
   goldImage?: string;
+  /** 对局动态关联：备牌区内容 / 受影响的牌 */
+  dynamic?: DynamicRelatedVM | null;
 }
 
 interface MatchPlayedCard {

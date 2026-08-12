@@ -23,8 +23,19 @@ export type PowerEvent =
       premium: number;
       /** 创建者卡牌 id（由 CREATOR 实体标签解析；拿不到则为 undefined） */
       creatorCardId?: string;
+      /** 创建者卡牌 dbfId（CREATOR_DBID 标签，如裂魂者的敌方复制会携带） */
+      creatorDbfId?: number;
     }
-  | { type: 'reveal'; entityId: number; cardId: string; controller: number; zone: string; premium: number }
+  | {
+      type: 'reveal';
+      entityId: number;
+      cardId: string;
+      controller: number;
+      zone: string;
+      premium: number;
+      /** 创建者卡牌 dbfId（CREATOR_DBID 标签） */
+      creatorDbfId?: number;
+    }
   | { type: 'counts'; hand: Record<number, number>; deck: Record<number, number> }
   | { type: 'hero'; playerId: number; heroCardId: string }
   | {
@@ -86,6 +97,8 @@ export class PowerLogParser {
   private pendingDefId: number | null = null;
   private pendingIsCreate = false;
   private pendingRevealed = false;
+  /** 定义块内推迟发出的 zone 变化（等全部标签就位） */
+  private pendingZone: { from: string; to: string } | null = null;
   private heroWanted = new Map<number, number>(); // heroEntityId -> playerId
   private heroEmitted = new Set<number>(); // playerId
   private localPlayerId = 0;
@@ -314,7 +327,14 @@ export class PowerLogParser {
     switch (tag) {
       case 'ZONE':
         if (!silentZone && old !== value && old !== undefined) {
-          this.emitZoneChange(e, old, value);
+          // 实体定义/更新块（SHOW_ENTITY 等）内部：ZONE 行可能先于 CREATOR_DBID/PREMIUM
+          // 等标签出现，推迟到块结束（closePending）再发出，保证事件携带完整标签
+          if (this.pendingDefId === e.id) {
+            if (!this.pendingZone) this.pendingZone = { from: old, to: value };
+            else this.pendingZone.to = value;
+          } else {
+            this.emitZoneChange(e, old, value);
+          }
         }
         break;
       case 'TURN':
@@ -413,12 +433,20 @@ export class PowerLogParser {
     if (this.pendingDefId == null) return;
     const e = this.entities.get(this.pendingDefId);
     this.pendingDefId = null;
-    if (!e) return;
+    if (!e) {
+      this.pendingZone = null;
+      return;
+    }
 
     if (this.pendingIsCreate) {
       this.pendingIsCreate = false;
       const zone = e.tags.get('ZONE') ?? '';
       this.emitZoneChange(e, 'CREATED', zone);
+    }
+    if (this.pendingZone) {
+      const z = this.pendingZone;
+      this.pendingZone = null;
+      this.emitZoneChange(e, z.from, z.to);
     }
     if (this.pendingRevealed) {
       this.pendingRevealed = false;
@@ -435,6 +463,7 @@ export class PowerLogParser {
         controller,
         zone,
         premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
+        creatorDbfId: parseInt(e.tags.get('CREATOR_DBID') ?? '0', 10) || undefined,
       });
     }
     // 英雄实体揭示
@@ -455,7 +484,7 @@ export class PowerLogParser {
   private emitZoneChange(e: HsEntity, from: string, to: string): void {
     const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
     const beingPlayed = this.playStack.some((b) => b.blockType === 'PLAY' && b.entityId === e.id);
-    // CREATOR 标签值为创建者实体 id；解析其 cardId（CREATOR_DBID 不处理）
+    // CREATOR 标签值为创建者实体 id；解析其 cardId。CREATOR_DBID 直接透传 dbfId
     let creatorCardId: string | undefined;
     const creatorRaw = e.tags.get('CREATOR');
     if (creatorRaw) {
@@ -465,6 +494,7 @@ export class PowerLogParser {
         if (creator?.cardId) creatorCardId = creator.cardId;
       }
     }
+    const creatorDbfId = parseInt(e.tags.get('CREATOR_DBID') ?? '0', 10) || undefined;
     this.onEvent({
       type: 'zone',
       entityId: e.id,
@@ -477,6 +507,7 @@ export class PowerLogParser {
       setupPhase: this.setupPhase,
       premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
       creatorCardId,
+      creatorDbfId,
     });
     this.emitCounts();
   }
@@ -541,15 +572,16 @@ export class PowerLogParser {
     const myName = this.localPlayerId ? this.players.get(this.localPlayerId)?.name : undefined;
     let result = 'UNKNOWN';
     const mine = this.localPlayerId ? this.resultsByPid.get(this.localPlayerId) : undefined;
-    if (mine) {
+    if (mine && mine !== 'PLAYING' && mine !== 'INVALID') {
       result = mine === 'CONCEDED' ? 'LOST' : mine;
     } else {
-      // 反推：用对手的结果取反
+      // 反推：用对手的结果取反（对手投降/离开 = 我方胜）
       for (const [pid, v] of this.resultsByPid) {
-        if (pid !== this.localPlayerId && (v === 'WON' || v === 'LOST' || v === 'TIED')) {
-          result = v === 'WON' ? 'LOST' : v === 'LOST' ? 'WON' : 'TIED';
-          break;
-        }
+        if (pid === this.localPlayerId) continue;
+        if (v === 'WON') result = 'LOST';
+        else if (v === 'LOST' || v === 'CONCEDED') result = 'WON';
+        else if (v === 'TIED') result = 'TIED';
+        if (result !== 'UNKNOWN') break;
       }
     }
     let oppName: string | undefined;
@@ -566,6 +598,7 @@ export class PowerLogParser {
     this.pendingDefId = null;
     this.pendingIsCreate = false;
     this.pendingRevealed = false;
+    this.pendingZone = null;
     this.heroWanted.clear();
     this.heroEmitted.clear();
     this.localPlayerId = 0;

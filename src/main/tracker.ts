@@ -1,5 +1,5 @@
 import type { ArchetypeDb } from './archetypes';
-import { CardsDb } from './cards';
+import { CardsDb, type CardData } from './cards';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { DecksLogParser } from './hs/decksLog';
 import { LoadingScreenParser } from './hs/loadingScreen';
@@ -117,6 +117,13 @@ export class Tracker {
     }
   >();
   private mulliganCount = 0;
+  /** 备牌区（乐队经理 ETC / 千变机甲）：owner dbfId → (card dbfId → count) */
+  private sideboards = new Map<number, Map<number, number>>();
+  /**
+   * 我方手牌中"获得"的牌，供动态受影响牌提示：entityId → { cardId, foreign }。
+   * foreign=true 表示从牌库抽到但不在卡组码内（裂魂者的敌方复制，来源确定）。
+   */
+  private myHandGained = new Map<number, { cardId: string; foreign: boolean }>();
   private heroes = new Map<number, string>(); // playerId -> heroCardId
   private counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
   private game: GameVM = emptyGame(false);
@@ -305,6 +312,7 @@ export class Tracker {
     this.oppDeckImported = false;
     this.oppHand.clear();
     this.mulliganCount = 0;
+    this.myHandGained.clear();
     this.heroes.clear();
     this.counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
     this.game = emptyGame(false);
@@ -444,11 +452,15 @@ export class Tracker {
     switch (ev.type) {
       case 'zone': {
         const mine = ev.controller === this.myPlayerId;
-        // 开局发牌阶段生成的牌库不计（以卡组码为准）
-        if (ev.setupPhase && ev.to === 'DECK' && ev.from === 'CREATED') return;
+        // 裂魂者的敌方复制带 CREATOR/CREATOR_DBID 指向 JAIL_430：即使与卡组同名也不算卡组牌
+        const azCopy = this.isAzalinaCopy(ev.creatorCardId, ev.creatorDbfId);
+        // 开局发牌阶段生成的牌库不计（以卡组码为准）；
+        // 例外：裂魂者的敌方复制就是在开局阶段带完整身份创建的，须计入"获得的牌"
+        if (ev.setupPhase && ev.to === 'DECK' && ev.from === 'CREATED' && !azCopy) return;
         if (mine) {
           if (ev.from === 'DECK' && ev.to !== 'DECK') {
-            this.decRemaining(ev.cardId);
+            if (azCopy) this.decCreatedOnly(ev.cardId);
+            else this.decRemaining(ev.cardId);
           } else if (ev.to === 'DECK' && ev.from === 'HAND') {
             this.incRemaining(ev.cardId);
           } else if (ev.to === 'DECK' && ev.from !== 'DECK') {
@@ -457,6 +469,16 @@ export class Tracker {
           // 调度阶段抽牌不计
           if (ev.from === 'DECK' && ev.to === 'HAND' && !ev.duringMulligan && !ev.setupPhase) {
             this.myCardsDrawn++;
+          }
+          // 我方手牌"获得"跟踪：非抽牌入手（发现/偷取/复制），
+          // 以及从牌库抽到但不在卡组码内的牌（裂魂者的敌方复制被抽到手）
+          // 裂魂者复制即使在起手/调度阶段入手也要标记
+          if (ev.to === 'HAND' && ev.cardId && (azCopy || (!ev.setupPhase && !ev.duringMulligan))) {
+            const fromDeck = ev.from === 'DECK';
+            const foreign = azCopy || (fromDeck && this.dbfOf(ev.cardId) == null);
+            if (!fromDeck || foreign) this.myHandGained.set(ev.entityId, { cardId: ev.cardId, foreign });
+          } else if (ev.from === 'HAND' && ev.to !== 'HAND') {
+            this.myHandGained.delete(ev.entityId);
           }
           // 品质学习：我的牌带 PREMIUM 标签（金色/钻石/异画）
           if (ev.cardId && ev.premium > 0) this.learnPremium(ev.cardId, ev.premium);
@@ -573,6 +595,19 @@ export class Tracker {
       case 'reveal': {
         // 奥秘被揭示（触发/破坏）：从跟踪中移除
         this.activeSecrets.delete(ev.entityId);
+        // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制等）：不在卡组码内、
+        // 或创建者为裂魂者（镜像内战同名也算）的记入"获得的牌"。
+        // 若此前作为隐藏洗入计过 '?'，先转正（'?' 减一）避免重复计数。
+        if (
+          ev.controller === this.myPlayerId &&
+          ev.zone === 'DECK' &&
+          ev.cardId &&
+          (this.isAzalinaCopy(undefined, ev.creatorDbfId) || this.dbfOf(ev.cardId) == null)
+        ) {
+          const unk = this.created.get('?') ?? 0;
+          if (unk > 0) this.created.set('?', unk - 1);
+          this.incCreated(ev.cardId);
+        }
         // 对手手牌被明示（如死鱼/展示效果）
         if (ev.controller !== this.myPlayerId && ev.zone === 'HAND' && ev.cardId) {
           const rec = this.oppHand.get(ev.entityId);
@@ -1013,8 +1048,26 @@ export class Tracker {
         return;
       }
     }
+    this.decCreatedOnly(cardId);
+  }
+
+  /** 只从"获得的牌"或未知桶扣（不动卡组码条目）：用于确知非卡组牌离开牌库 */
+  private decCreatedOnly(cardId: string): void {
     const cur = this.created.get(cardId) ?? 0;
-    if (cur > 0) this.created.set(cardId, cur - 1);
+    if (cur > 0) {
+      this.created.set(cardId, cur - 1);
+      return;
+    }
+    // 隐藏洗入的牌离开牌库时才揭示身份：从未知桶扣
+    const unk = this.created.get('?') ?? 0;
+    if (unk > 0) this.created.set('?', unk - 1);
+  }
+
+  /** 创建者是否为裂魂者阿扎莉娜（JAIL_430）：其"敌方卡牌复制"不属于卡组码 */
+  private isAzalinaCopy(creatorCardId?: string, creatorDbfId?: number): boolean {
+    const byDbf = creatorDbfId ? this.cardsDb.getByDbf(creatorDbfId)?.id : undefined;
+    const id = byDbf ?? creatorCardId ?? '';
+    return id.replace(/^CORE_/, '') === 'JAIL_430';
   }
 
   private incRemaining(cardId: string): void {
@@ -1057,6 +1110,7 @@ export class Tracker {
     this.activeName = name;
     this.activeSource = source;
     this.entries.clear();
+    this.sideboards.clear();
     if (!code) {
       this.activeQualityKey = '';
       return;
@@ -1070,6 +1124,12 @@ export class Tracker {
         if (cur) cur.initial += count, (cur.remaining += count);
         else this.entries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
       }
+      // 备牌区（乐队经理 ETC 的乐队、千变机甲的模块）按 owner 分组
+      for (const sb of def.sideboards) {
+        const m = this.sideboards.get(sb.owner) ?? new Map<number, number>();
+        m.set(sb.card, (m.get(sb.card) ?? 0) + sb.count);
+        this.sideboards.set(sb.owner, m);
+      }
       // 套用已学习到的品质档案（金色/钻石/异画）
       const stored = this.quality.get(this.activeQualityKey);
       if (stored) {
@@ -1082,6 +1142,8 @@ export class Tracker {
       this.activeCode = null;
       this.activeSource = 'none';
       this.activeQualityKey = '';
+      this.entries.clear();
+      this.sideboards.clear();
     }
   }
 
@@ -1154,16 +1216,40 @@ export class Tracker {
 
     const createdCards: CreatedCardVM[] = [];
     for (const [cardId, count] of this.created) {
-      if (count <= 0) continue;
-      const card = cardId === '?' ? undefined : this.cardsDb.get(cardId);
+      // '?'（隐藏洗入）并入下方 unknownCount 统一展示
+      if (count <= 0 || cardId === '?') continue;
+      const card = this.cardsDb.get(cardId);
       createdCards.push({
-        cardId: cardId === '?' ? '' : cardId,
-        name: card?.name ?? (cardId === '?' ? '?' : cardId),
+        cardId,
+        name: card?.name ?? cardId,
         cost: card?.cost ?? 0,
         count,
       });
     }
     createdCards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+
+    const sideboards = [...this.sideboards.entries()].map(([ownerDbf, cardMap]) => {
+      const owner = this.cardsDb.getByDbf(ownerDbf);
+      const sbCards: CardVM[] = [...cardMap.entries()].map(([dbf, count]) => {
+        const card = this.cardsDb.getByDbf(dbf);
+        return {
+          cardId: card?.id ?? '',
+          dbfId: dbf,
+          name: card?.name ?? `#${dbf}`,
+          cost: card?.cost ?? 0,
+          rarity: card?.rarity,
+          initial: count,
+          remaining: count,
+        };
+      });
+      sbCards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      return {
+        ownerDbfId: ownerDbf,
+        ownerCardId: owner?.id ?? '',
+        ownerName: owner?.name ?? `#${ownerDbf}`,
+        cards: sbCards,
+      };
+    });
 
     const sumRemaining = cards.reduce((s, c) => s + c.remaining, 0) + createdCards.reduce((s, c) => s + c.count, 0);
     return {
@@ -1174,7 +1260,78 @@ export class Tracker {
       handSize: this.counts.myHand,
       cards,
       createdCards,
+      unknownCount: this.unknownInDeckCount(),
+      sideboards,
     };
+  }
+
+  /**
+   * 牌库中身份未知的牌数 = 实时牌库计数 − 已知卡组牌剩余 − 已知获得牌。
+   * 覆盖：裂魂者阿扎莉娜的敌方复制（开局直接生成，卡组码不含）、隐藏洗入的牌等。
+   */
+  private unknownInDeckCount(): number {
+    if (!this.game.inGame && !this.game.result) return 0;
+    let known = 0;
+    for (const e of this.entries.values()) known += e.remaining;
+    for (const [id, n] of this.created) if (id !== '?') known += n;
+    return Math.max(0, this.counts.myDeck - known);
+  }
+
+  /**
+   * 对局相关的动态关联（静态衍生数据之外）：
+   * - 备牌区主人（乐队经理 ETC / 千变机甲）→ 组进去的牌
+   * - 神秘访客（REV_246）→ 推断"从对手处复制"的牌：异职业获得牌 + 牌库未知复制数（近似判定）
+   */
+  dynamicRelated(
+    cardId: string,
+  ): { kind: 'sideboard' | 'affected'; cards: CardData[]; unknownCount?: number } | null {
+    const card = this.cardsDb.get(cardId);
+    if (card) {
+      let ownerDbf: number | null = card.dbfId && this.sideboards.has(card.dbfId) ? card.dbfId : null;
+      if (ownerDbf == null) {
+        // 变体（核心系列/金色版）按名字兜底
+        for (const dbf of this.sideboards.keys()) {
+          const c = this.cardsDb.getByDbf(dbf);
+          if (c && c.name === card.name) {
+            ownerDbf = dbf;
+            break;
+          }
+        }
+      }
+      if (ownerDbf != null) {
+        const cards: CardData[] = [];
+        for (const dbf of this.sideboards.get(ownerDbf)!.keys()) {
+          const c = this.cardsDb.getByDbf(dbf);
+          if (c) cards.push(c);
+        }
+        cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+        return { kind: 'sideboard', cards };
+      }
+    }
+    if (cardId.replace(/^CORE_/, '') === 'REV_246') {
+      const myKlass = this.classOfPlayer(this.myPlayerId);
+      // 来源确定的敌方复制（从牌库抽到且不在卡组码内），不做职业过滤（内战同职业也算）
+      const certain = new Set<string>();
+      // 来源模糊的获得牌（发现/偷取/牌库内揭示）：用异职业启发式
+      const fuzzy = new Set<string>();
+      for (const g of this.myHandGained.values()) (g.foreign ? certain : fuzzy).add(g.cardId);
+      for (const [id, n] of this.created) if (id !== '?' && n > 0) fuzzy.add(id);
+      const cards: CardData[] = [];
+      for (const id of certain) {
+        const c = this.cardsDb.get(id);
+        if (c) cards.push(c);
+      }
+      for (const id of fuzzy) {
+        if (certain.has(id)) continue;
+        const c = this.cardsDb.get(id);
+        if (c && c.cardClass && c.cardClass !== 'NEUTRAL' && c.cardClass !== myKlass) cards.push(c);
+      }
+      cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      const unknownCount = this.unknownInDeckCount();
+      if (cards.length === 0 && unknownCount === 0) return null;
+      return { kind: 'affected', cards, unknownCount };
+    }
+    return null;
   }
 
   oppVM(): OppVM {

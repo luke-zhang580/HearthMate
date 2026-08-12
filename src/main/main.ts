@@ -722,11 +722,13 @@ function registerIpc(): void {
       const imgs = await officialImages(card.dbfId, card.name, settings.all.lang);
       goldImage = imgs?.imageGold;
     }
+    const dyn = tracker.dynamicRelated(String(cardId));
     return {
       card: card ? lite(card) : null,
       parents: rel.parents.map(lite),
       related: rel.tokens.map(lite),
       goldImage,
+      dynamic: dyn ? { kind: dyn.kind, cards: dyn.cards.map(lite), unknownCount: dyn.unknownCount } : null,
     };
   });
 

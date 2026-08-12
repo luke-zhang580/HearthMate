@@ -758,3 +758,7 @@ body.solo-panel .resize-grip {
 .bg-last-board.hidden {
   display: none;
 }
+
+/* 未知牌行（裂魂者敌方复制等） */
+.row.unknown .name { color: #9a94b0; font-style: italic; }
+.row.unknown .gem { background: #4a4660; }
