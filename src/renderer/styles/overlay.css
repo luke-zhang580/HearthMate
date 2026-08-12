@@ -682,7 +682,7 @@ body.solo-panel .resize-grip {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- æ∆π›’Ω∆Â”¢–€–– ---------- */
+/* ---------- ÔøΩ∆πÔøΩ’ΩÔøΩÔøΩ”¢ÔøΩÔøΩÔøΩÔøΩ ---------- */
 .bg-hero-row {
   position: relative;
   display: flex;
@@ -758,8 +758,129 @@ body.solo-panel .resize-grip {
 .bg-last-board.hidden {
   display: none;
 }
+.bg-board-turn {
+  font-size: 10.5px;
+  margin-top: 4px;
+  color: #9a94b0;
+}
 
-/* ---------- ÊàòÊ£ãÈöè‰ªéÊ±†ÊµèËßàÂô® ---------- */
+.bg-board-names {
+  font-size: 10.5px;
+  color: #c8c2d8;
+  line-height: 1.35;
+  padding: 0 2px 2px;
+  word-break: break-word;
+}
+
+.bg-encounters {
+  font-size: 10px;
+  color: #7a748f;
+  margin-top: 4px;
+  padding: 0 2px;
+}
+
+.bg-combat-block {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bg-combat-head {
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.bg-combat-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.bg-combat-col-title {
+  font-size: 10.5px;
+  color: #9a94b0;
+}
+
+.bg-combat-col .row {
+  height: 22px;
+  font-size: 11px;
+}
+
+.bg-combat-col .row .gem {
+  width: 18px;
+  font-size: 10px;
+}
+
+.bg-combat-col .row .name {
+  font-size: 11px;
+}
+
+/* ---------- ??????? / ?? / ???? ---------- */
+.bg-env {
+  margin: 0 0 6px;
+  padding: 4px 2px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bg-env-label {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: #9a94b0;
+  margin-right: 6px;
+}
+
+.bg-env-anomaly {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  cursor: default;
+}
+
+.bg-env-anomaly .name {
+  font-size: 12px;
+  color: #ecd9ae;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bg-env-trinkets,
+.bg-env-races {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.bg-env-trinket {
+  font-size: 11px;
+  color: #c8c2d8;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  padding: 1px 5px;
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.bg-env-race-chip {
+  font-size: 10.5px;
+  color: #c8c2d8;
+  background: rgba(212, 175, 106, 0.12);
+  border: 1px solid rgba(212, 175, 106, 0.28);
+  border-radius: 3px;
+  padding: 1px 5px;
+}
+
+/* ---------- ???????? ---------- */
 .bg-pool-block {
   margin-top: 8px;
   padding-top: 4px;
@@ -821,6 +942,6 @@ body.solo-panel .resize-grip {
   font-size: 11px;
 }
 
-/* Œ¥÷™≈∆––£®¡—ªÍ’ﬂµ–∑Ω∏¥÷∆µ»£© */
+/* Œ¥÷™ÔøΩÔøΩÔøΩ–£ÔøΩÔøΩ—ªÔøΩÔøΩﬂµ–∑ÔøΩÔøΩÔøΩÔøΩ∆µ»£ÔøΩ */
 .row.unknown .name { color: #9a94b0; font-style: italic; }
 .row.unknown .gem { background: #4a4660; }

@@ -207,6 +207,8 @@ export class Tracker {
    */
   private bgBoardBuf: { cardId: string; name: string; cost: number }[] = [];
   private bgBoardCollecting = false;
+  /** 本轮战斗快照所属回合（begin 时冻结，避免 commit 时 TURN 已前进） */
+  private bgBoardSnapTurn = 0;
   private bgLastBoardGlobal: { cardId: string; name: string; cost: number }[] = [];
   /** 无归属英雄时的交手历史（与 bgLastBoardGlobal 同步） */
   private bgBoardsGlobal: BgBoardSnap[] = [];
@@ -396,6 +398,7 @@ export class Tracker {
     this.bgNextOppPid = 0;
     this.bgBoardBuf = [];
     this.bgBoardCollecting = false;
+    this.bgBoardSnapTurn = 0;
     this.bgLastBoardGlobal = [];
     this.bgBoardsGlobal = [];
     this.bgMyPlayMinions.clear();
@@ -601,11 +604,10 @@ export class Tracker {
         if (ev.to === 'GRAVEYARD' && ev.cardId) this.collectGrave(mine, ev);
         // 场上持续物：武器 / 任务 / 地标（双方）
         this.trackEffectsZone(ev);
-        // 酒馆战棋：英雄注册 + 对手阵容快照；异常/饰品/已见种族
-        if (this.bgMode) {
-          this.trackBgZone(ev);
-          this.trackBgEnvZone(ev);
-        }
+        // 酒馆战棋：英雄注册 + 对手阵容快照
+        if (this.bgMode) this.trackBgZone(ev);
+        // 环境信息：异常可能出现在 GameType 之前，故不依赖 bgMode 门闩
+        this.trackBgEnvZone(ev);
         this.onChange();
         break;
       }
@@ -901,6 +903,8 @@ export class Tracker {
   private beginBgBoardSnap(): void {
     this.bgBoardBuf = [];
     this.bgBoardCollecting = true;
+    // 冻结战斗回合号：commit 时 TURN 可能已前进
+    this.bgBoardSnapTurn = this.game.turn;
     // 战斗开始：同步快照我方场上随从
     this.snapshotMyCombatBoard();
   }
@@ -908,14 +912,14 @@ export class Tracker {
   /** 把当前我方 PLAY 区随从复制为 myCombatBoard */
   private snapshotMyCombatBoard(): void {
     this.myCombatBoard = {
-      turn: this.game.turn,
+      turn: this.bgBoardSnapTurn || this.game.turn,
       cards: [...this.bgMyPlayMinions.values()].map((c) => ({ ...c })),
     };
   }
 
   /** 同 turn 覆盖写入；超出上限丢弃最旧 */
   private appendBoardsHistory(list: BgBoardSnap[], cards: { cardId: string; name: string; cost: number }[]): void {
-    const turn = this.game.turn;
+    const turn = this.bgBoardSnapTurn || this.game.turn;
     const entry: BgBoardSnap = { turn, cards: cards.map((c) => ({ ...c })) };
     const idx = list.findIndex((b) => b.turn === turn);
     if (idx >= 0) list[idx] = entry;
@@ -1008,8 +1012,9 @@ export class Tracker {
 
   /**
    * 战棋对局环境：异常 + 饰品 + 已见种族。
-   * 异常/饰品：进入 PLAY 或 SETASIDE 时按卡类型识别。
+   * 异常/饰品：进入 PLAY 或 SETASIDE 时按卡类型识别（可在 GameType/bgMode 之前记录）。
    * 对手饰品：若 zone 事件带 controller，挂到对应 BgHeroEntry；日志不可见则仅我方。
+   * 已见种族：仅 bgMode 下渐进收集。
    */
   private trackBgEnvZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
     if (!ev.cardId) return;
@@ -1026,10 +1031,10 @@ export class Tracker {
       }
     }
 
-    // 已见种族：任意带 cardId 的随从（英雄/异常/饰品已在上方 return）
+    // 已见种族仅在战棋局收集（避免普通对局污染）
+    if (!this.bgMode) return;
     if (this.looksLikeBgHero(ev.cardId)) return;
     if (card && card.type && card.type !== 'MINION') return;
-    // 无卡库时仍尝试；有 races 才记
     const races = card?.races;
     if (!races || races.length === 0) return;
     for (const r of races) {

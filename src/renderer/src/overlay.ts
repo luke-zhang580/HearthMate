@@ -897,6 +897,67 @@ function renderBgPanel(): void {
   renderBgPoolSection(body);
 }
 
+/** 战棋环境信息：异常名（悬停大图）+ 饰品小行 + 种族 chips；无数据不渲染 */
+function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
+  const hasAnomaly = !!bg.anomaly;
+  const hasTrinkets = !!(bg.myTrinkets && bg.myTrinkets.length > 0);
+  const hasRaces = !!(bg.seenRaces && bg.seenRaces.length > 0);
+  if (!hasAnomaly && !hasTrinkets && !hasRaces) return;
+
+  const env = document.createElement('div');
+  env.className = 'bg-env';
+
+  if (hasAnomaly && bg.anomaly) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-anomaly';
+    row.dataset.cardId = bg.anomaly.cardId;
+    const lab = document.createElement('span');
+    lab.className = 'bg-env-label';
+    lab.textContent = t('bg.anomaly');
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = bg.anomaly.name;
+    row.append(lab, name);
+    env.append(row);
+  }
+
+  if (hasTrinkets && bg.myTrinkets) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-trinkets';
+    const lab = document.createElement('span');
+    lab.className = 'bg-env-label';
+    lab.textContent = t('bg.trinkets');
+    row.append(lab);
+    for (const tr of bg.myTrinkets) {
+      const chip = document.createElement('span');
+      chip.className = 'bg-env-trinket';
+      chip.dataset.cardId = tr.cardId;
+      chip.textContent = tr.name;
+      chip.title = tr.name;
+      row.append(chip);
+    }
+    env.append(row);
+  }
+
+  if (hasRaces && bg.seenRaces) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-races';
+    const lab = document.createElement('span');
+    lab.className = 'bg-env-label';
+    lab.textContent = t('bg.races');
+    row.append(lab);
+    for (const race of bg.seenRaces) {
+      const chip = document.createElement('span');
+      chip.className = 'bg-env-race-chip';
+      chip.textContent = tEnum('race', race) || race;
+      row.append(chip);
+    }
+    env.append(row);
+  }
+
+  body.append(env);
+}
+
 /** 挑选下个对手 / 最近对手的最新 boards 条目 */
 function pickOppCombatBoard(bg: BgVM): { turn: number; cards: { cardId: string; name: string; cost: number }[]; label: string } | null {
   const next = bg.heroes.find((h) => h.isNextOpponent);
