@@ -55,13 +55,13 @@ test('ArenaLogParser: 回显去重 / 英雄技能过滤 / 快照行携带英雄 
   parser.handleLine(L('Client chooses: 荒野新星 (WW_818)'));
   parser.handleLine(L('SetDraftMode - ACTIVE_DRAFT_DECK'));
   parser.handleLine(L('Client chooses: 荒野新星 (WW_818)'));
-  // 恢复中的轮抽：快照行自带英雄
+  // 恢复中的轮抽：快照行自带英雄；contains 行带同一前缀（真实日志形态）
   parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'));
-  parser.handleLine(L('Draft deck contains card AAA_1'));
+  parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft deck contains card AAA_1'));
   // 重抽后新快照
   parser.handleLine(L('DraftManager.OnRedraftBegin - Got new redraft deck with ID: 1000'));
   parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'));
-  parser.handleLine(L('Draft deck contains card BBB_2'));
+  parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft deck contains card BBB_2'));
   parser.handleLine(L('SetDraftMode - IN_REWARDS'));
 
   assert.deepEqual(events, [

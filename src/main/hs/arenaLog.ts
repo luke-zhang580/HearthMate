@@ -26,6 +26,8 @@ const RE_LOG_LINE = /^[DIWE] [\d:.]+\s+(.*)$/;
 const RE_CLIENT_CHOOSE = /^Client chooses:\s*(.+?)\s*\((\S+)\)\s*$/;
 const RE_HERO_CARD = /Hero Card\s*=\s*(\S+)/i;
 const RE_CONTAINS = /^Draft deck contains card\s+(\S+)\s*$/i;
+/** contains 行可能带 `DraftManager.OnChoicesAndContents - ` 前缀（真实日志形态） */
+const RE_CONTAINS_ANY = /Draft deck contains card\s+(\S+)\s*$/i;
 const RE_DRAFT_MODE = /^SetDraftMode\s*-\s*(\S+)/;
 
 /** 英雄技能 id（HERO_06bp / HERO_03bp2 之类）：不是英雄也不是卡组牌 */
@@ -86,7 +88,17 @@ export class ArenaLogParser {
     }
 
     if (t.includes('DraftManager.OnChoicesAndContents')) {
-      // 英雄挂在本行（Draft Deck ID: N, Hero Card = HERO_xx）
+      // 快照的每一行都带同一前缀：可能是「Deck ID + Hero」头行，也可能是 contains 行
+      const cm = RE_CONTAINS_ANY.exec(t);
+      if (cm) {
+        if (!this.replaying) {
+          this.onEvent?.({ type: 'containsBegin' });
+          this.replaying = true;
+        }
+        this.onEvent?.({ type: 'contains', cardId: cm[1].trim() });
+        return;
+      }
+      // 头行：英雄挂在本行（Draft Deck ID: N, Hero Card = HERO_xx）
       const hm = RE_HERO_CARD.exec(t);
       if (hm?.[1] && !isHeroPowerId(hm[1])) {
         this.onEvent?.({ type: 'hero', heroCardId: hm[1] });
