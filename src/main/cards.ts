@@ -162,6 +162,19 @@ export class CardsDb {
   /* ---------- 衍生卡关系（官网数据 + 启发式兜底） ---------- */
 
   private related: RelatedData = emptyRelatedData();
+  /** 反向索引：衍生卡 dbfId -> 所有会产生它的母卡 dbfId（由 children 推导） */
+  private relatedReverse = new Map<number, number[]>();
+
+  private buildRelatedReverse(): void {
+    this.relatedReverse.clear();
+    for (const [parentDbf, kids] of Object.entries(this.related.children)) {
+      for (const k of kids) {
+        const arr = this.relatedReverse.get(k) ?? [];
+        arr.push(Number(parentDbf));
+        this.relatedReverse.set(k, arr);
+      }
+    }
+  }
 
   /** 按优先级加载衍生关系数据（用户目录的最新版 > 应用内置快照） */
   loadRelated(files: string[]): void {
@@ -169,6 +182,7 @@ export class CardsDb {
       try {
         if (fs.existsSync(f)) {
           this.related = JSON.parse(fs.readFileSync(f, 'utf8'));
+          this.buildRelatedReverse();
           return;
         }
       } catch {
@@ -183,6 +197,7 @@ export class CardsDb {
       const data = await fetchRelatedFromBlizzard();
       if (Object.keys(data.children).length === 0) return false;
       this.related = data;
+      this.buildRelatedReverse();
       fs.mkdirSync(path.dirname(saveTo), { recursive: true });
       fs.writeFileSync(saveTo, JSON.stringify(data));
       return true;
@@ -192,29 +207,43 @@ export class CardsDb {
   }
 
   /**
-   * 一张卡的"相关衍生卡"，多数据源合并：
-   * 1. 母卡（本卡是衍生物时，官方 parentId 反查，排在最前）
-   * 2. 官方 childIds（官网卡牌库数据，如 动物伙伴 → 迅猛豹/雷欧克/米沙）
-   * 3. entourage 字段（HearthstoneJSON，历史数据）
-   * 4. 炉石 token 命名约定（衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）
+   * 一张卡的"相关衍生卡"，按角色分组，多数据源合并：
+   * - parents：母卡（本卡是衍生物时，官方 parentId + childIds 反向索引，"这张牌从哪来"）
+   * - tokens：衍生物/相关卡，来源依次为
+   *   1. 官方 childIds（官网卡牌库数据，如 动物伙伴 → 迅猛豹/雷欧克/米沙）
+   *   2. entourage 字段（HearthstoneJSON，历史数据）
+   *   3. 炉石 token 命名约定（衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）
    */
-  relatedOf(cardId: string): CardData[] {
+  relatedGroupsOf(cardId: string): { parents: CardData[]; tokens: CardData[] } {
     const out = new Map<string, CardData>();
     const base = this.byId.get(cardId);
 
-    let parent: CardData | undefined;
+    // 1) 母卡：官方 parentId + childIds 反向索引（"哪些卡会产生这张牌"），按名称去重
+    const parentsByName = new Map<string, CardData>();
     if (base?.dbfId) {
-      const parentDbf = this.related.parents[String(base.dbfId)];
-      if (parentDbf) parent = this.byDbf.get(parentDbf);
+      const parentDbfs: number[] = [];
+      const direct = this.related.parents[String(base.dbfId)];
+      if (direct) parentDbfs.push(direct);
+      parentDbfs.push(...(this.relatedReverse.get(base.dbfId) ?? []));
+      for (const dbf of parentDbfs) {
+        const c = this.byDbf.get(dbf);
+        if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
+          parentsByName.set(c.name, c);
+        }
+        if (parentsByName.size >= 8) break;
+      }
+      // 2) 官方 childIds（衍生物）
       for (const dbf of this.related.children[String(base.dbfId)] ?? []) {
         const c = this.byDbf.get(dbf);
         if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
       }
     }
+    // 3) entourage（历史数据）
     for (const eid of base?.entourage ?? []) {
       const c = this.byId.get(eid);
       if (c) out.set(c.id, c);
     }
+    // 4) token 命名约定兜底
     const prefixes = new Set([`${cardId}t`]);
     const stripped = cardId.replace(/^CORE_/, '');
     prefixes.add(`${stripped}t`);
@@ -227,10 +256,18 @@ export class CardsDb {
         }
       }
     }
-    const list = [...out.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
-    if (parent && parent.id !== cardId) {
-      return [parent, ...list.filter((c) => c.id !== parent!.id)];
-    }
-    return list;
+
+    const parents = [...parentsByName.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    const parentIds = new Set(parents.map((c) => c.id));
+    const tokens = [...out.values()]
+      .filter((c) => !parentIds.has(c.id))
+      .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    return { parents, tokens };
+  }
+
+  /** relatedGroupsOf 的扁平形式（母卡排在最前） */
+  relatedOf(cardId: string): CardData[] {
+    const { parents, tokens } = this.relatedGroupsOf(cardId);
+    return [...parents, ...tokens];
   }
 }

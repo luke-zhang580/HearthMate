@@ -19,8 +19,10 @@ export type PowerEvent =
       duringMulligan: boolean;
       beingPlayed: boolean;
       setupPhase: boolean;
+      /** 品质：0 普通 / 1 金色 / 2 钻石 / 3 异画 */
+      premium: number;
     }
-  | { type: 'reveal'; entityId: number; cardId: string; controller: number; zone: string }
+  | { type: 'reveal'; entityId: number; cardId: string; controller: number; zone: string; premium: number }
   | { type: 'counts'; hand: Record<number, number>; deck: Record<number, number> }
   | { type: 'hero'; playerId: number; heroCardId: string }
   | {
@@ -390,7 +392,14 @@ export class PowerLogParser {
       if (!this.localPlayerId && controller && (zone === 'HAND' || zone === 'DECK') && this.lastTurn <= 1) {
         this.setLocalPlayer(controller);
       }
-      this.onEvent({ type: 'reveal', entityId: e.id, cardId: e.cardId, controller, zone });
+      this.onEvent({
+        type: 'reveal',
+        entityId: e.id,
+        cardId: e.cardId,
+        controller,
+        zone,
+        premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
+      });
     }
     // 英雄实体揭示
     const heroPid = this.heroWanted.get(e.id);
@@ -420,6 +429,7 @@ export class PowerLogParser {
       duringMulligan: this.mulliganPhase,
       beingPlayed,
       setupPhase: this.setupPhase,
+      premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
     });
     this.emitCounts();
   }

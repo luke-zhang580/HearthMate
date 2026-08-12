@@ -1,13 +1,14 @@
 /**
  * Decks.log 解析：排队进入对局时游戏会打印当前使用的套牌（含卡组码），
  * 这是"自动检测当前卡组"的数据来源（构筑/竞技场都适用）。
+ * 在收藏界面编辑卡组点"完成"时会打印 Finished Editing Deck，用于收藏界面的卡组同步。
  */
 
 export interface DeckBlock {
   name: string;
   deckId: string;
   code: string;
-  trigger: 'queue' | 'library';
+  trigger: 'queue' | 'edit' | 'library';
   seq: number;
 }
 
@@ -18,7 +19,9 @@ const QUEUE_TRIGGERS = [
   'Starting Duels Game With Deck:',
 ];
 
-const LIBRARY_TRIGGERS = ['Deck Contents Received:', 'Finished Editing Deck:'];
+const EDIT_TRIGGERS = ['Finished Editing Deck:'];
+
+const LIBRARY_TRIGGERS = ['Deck Contents Received:'];
 
 const RE_LOG_LINE = /^[DIWE] [\d:.]+\s+(.*)$/;
 const RE_DECK_NAME = /^### ?(.*)$/;
@@ -26,11 +29,15 @@ const RE_DECK_ID = /^# Deck ID: (\d+)/;
 const RE_DECK_CODE = /^([A-Za-z0-9+/=]{16,})\s*$/;
 
 export class DecksLogParser {
+  /** 最近一次排队进对局使用的卡组 */
   lastQueued?: DeckBlock;
+  /** 最近一次在收藏界面编辑保存的卡组 */
+  lastEdited?: DeckBlock;
   onQueued?: (block: DeckBlock) => void;
+  onEdited?: (block: DeckBlock) => void;
 
   private seq = 0;
-  private mode: 'queue' | 'library' | null = null;
+  private mode: 'queue' | 'edit' | 'library' | null = null;
   private curName = '';
   private curDeckId = '';
 
@@ -39,14 +46,15 @@ export class DecksLogParser {
     const t = (lm ? lm[1] : raw).trim();
     if (!t) return;
 
-    if (QUEUE_TRIGGERS.some((s) => t.includes(s))) {
-      this.mode = 'queue';
-      this.curName = '';
-      this.curDeckId = '';
-      return;
-    }
-    if (LIBRARY_TRIGGERS.some((s) => t.includes(s))) {
-      this.mode = 'library';
+    const modeOf = (): 'queue' | 'edit' | 'library' | null => {
+      if (QUEUE_TRIGGERS.some((s) => t.includes(s))) return 'queue';
+      if (EDIT_TRIGGERS.some((s) => t.includes(s))) return 'edit';
+      if (LIBRARY_TRIGGERS.some((s) => t.includes(s))) return 'library';
+      return null;
+    };
+    const newMode = modeOf();
+    if (newMode) {
+      this.mode = newMode;
       this.curName = '';
       this.curDeckId = '';
       return;
@@ -75,6 +83,9 @@ export class DecksLogParser {
       if (this.mode === 'queue') {
         this.lastQueued = block;
         this.onQueued?.(block);
+      } else if (this.mode === 'edit') {
+        this.lastEdited = block;
+        this.onEdited?.(block);
       }
       // 同一个列表里可能连续多套卡组，保持 mode，重置块内字段
       this.curName = '';

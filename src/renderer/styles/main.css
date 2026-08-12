@@ -251,6 +251,59 @@ h2 {
   filter: grayscale(0.7);
 }
 
+/* ---------- 卡牌品质（1 金色 / 2 钻石 / 3 异画） ---------- */
+.deck-row.q-1 {
+  border-color: rgba(255, 205, 100, 0.5);
+}
+
+.deck-row.q-2 {
+  border-color: rgba(150, 225, 255, 0.55);
+}
+
+.deck-row.q-3 {
+  border-color: rgba(255, 145, 220, 0.5);
+}
+
+.deck-row.q-1 .gem {
+  box-shadow: inset 0 0 0 2px rgba(255, 213, 120, 0.95);
+}
+
+.deck-row.q-2 .gem {
+  box-shadow: inset 0 0 0 2px rgba(170, 230, 255, 0.95);
+}
+
+.deck-row.q-3 .gem {
+  box-shadow: inset 0 0 0 2px rgba(255, 160, 225, 0.95);
+}
+
+.qmark {
+  position: relative;
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  font-size: 10px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.qmark.qm-1 { color: #ffd76e; }
+.qmark.qm-2 { color: #aee4ff; }
+.qmark.qm-3 { color: #ff9fdd; }
+
+.pop-quality {
+  padding: 2px 8px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.pop-quality.qm-1 { color: #ffd76e; }
+.pop-quality.qm-2 { color: #aee4ff; }
+.pop-quality.qm-3 { color: #ff9fdd; }
+
+.pop-art.pq-1 img { filter: drop-shadow(0 0 6px rgba(255, 205, 100, 0.45)); }
+.pop-art.pq-2 img { filter: drop-shadow(0 0 6px rgba(150, 225, 255, 0.5)); }
+.pop-art.pq-3 img { filter: drop-shadow(0 0 6px rgba(255, 145, 220, 0.45)); }
+
 .deck-row .gem {
   position: relative;
   width: 26px;
@@ -665,12 +718,77 @@ input[type='range'] {
   padding: 2px 2px 0;
 }
 
+#main-card-pop .pop-related-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#main-card-pop .pop-rel-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 3px;
+}
+
+#main-card-pop .pop-rel-grid.two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 #main-card-pop .pop-rel-row {
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: var(--panel2);
-  font-size: 12.5px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 5px;
+  overflow: hidden;
+  background-color: var(--panel2);
+  background-size: cover;
+  background-position: right 0 top 32%;
+}
+
+#main-card-pop .pop-rel-row .shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(24, 21, 38, 0.97) 32%, rgba(24, 21, 38, 0.5) 70%, rgba(24, 21, 38, 0.18));
+}
+
+#main-card-pop .pop-rel-row .gem {
+  position: relative;
+  width: 22px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 11.5px;
+  color: #fff;
+  background: linear-gradient(180deg, #3b6fb5, #274b7e);
+  flex-shrink: 0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+#main-card-pop .pop-rel-row .gem.r-LEGENDARY { background: linear-gradient(180deg, #e8a03e, #a06018); }
+#main-card-pop .pop-rel-row .gem.r-EPIC { background: linear-gradient(180deg, #a45ac9, #6d3390); }
+#main-card-pop .pop-rel-row .gem.r-RARE { background: linear-gradient(180deg, #4a83d4, #2d5799); }
+
+#main-card-pop .pop-rel-row .name {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
   color: var(--text);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+}
+
+#main-card-pop .pop-rel-more {
+  color: var(--text-dim);
+  font-size: 11.5px;
+  text-align: center;
+  padding: 1px 0 2px;
 }
 
 #main-card-pop .pop-fallback {

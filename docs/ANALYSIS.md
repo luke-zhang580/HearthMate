@@ -96,7 +96,7 @@ GameState.DebugPrintGame() - GameType=GT_RANKED / PlayerID=1, PlayerName=xxx   �
 | 对手用牌/手牌数 | 日志 | ✅ v0.1 已实现 |
 | 战绩统计 | 日志 + 云端 | ✅ 本地版已实现，可扩展图表 |
 | 奥秘助手（排除法提示） | 日志 + 规则库 | ✅ v0.2 已实现：候选池取自卡牌数据库（SECRET 机制），触发排除规则见 `src/main/hs/secrets.ts`，新奥秘只需往表里加一行 |
-| 卡牌衍生物查看 | 自家整理的关联数据 | ✅ v0.2 已实现：entourage 字段 + token 命名规则（`母卡id + t` 前缀）自动匹配；个别卡（如动物伙伴）数据源无关联信息，需要后续人工补充表 |
+| 卡牌衍生物查看 | 自家整理的关联数据 | ✅ v0.3 完整实现：**炉石官网卡牌库 API**（hearthstone.blizzard.com/en-us/api/cards，免认证，与 battle.net Game Data API 同构）提供官方 `childIds`/`parentId` 关系；配合反向索引（衍生物→所有来源卡）与 token 命名规则兜底。快照内置于 `data/related-cards.json`，应用内"刷新卡牌数据"或 `npm run fetch-related` 可更新 |
 | 酒馆战棋英雄/伙伴胜率 | 自家云端 meta API | 需要外部数据源；对局内的战棋阵容跟踪可用日志做 |
 | 竞技场选牌评分 | 云端 | 可接第三方公开数据或不做 |
 | 收藏/开包跟踪 | Overwolf 内存读取插件 | 最难：需要读 Unity 进程内存（社区方案 HearthMirror）；建议放最后或放弃 |

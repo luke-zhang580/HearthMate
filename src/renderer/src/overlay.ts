@@ -8,12 +8,15 @@ let graveMineCollapsed = true;
 let graveOppCollapsed = true;
 let resize: {
   el: HTMLElement;
-  body: HTMLElement;
   key: 'overlaySizeDeck' | 'overlaySizeOpp';
   startX: number;
   startY: number;
   startW: number;
   startH: number;
+  /** 本次拖拽是否调整过高度（纯横向拖拽时保持原高度设置，不锁定为固定高） */
+  hTouched: boolean;
+  /** 拖拽开始时面板是否已是固定高度（此时横向拖动也需要实时重算内容缩放） */
+  fixedH: boolean;
 } | null = null;
 
 let hoverTimer: ReturnType<typeof setTimeout> | null = null;
@@ -46,6 +49,8 @@ function artLocale(): string {
   return state?.lang === 'en-US' ? 'enUS' : 'zhCN';
 }
 
+const QUALITY_GLYPH: Record<number, string> = { 1: '★', 2: '◆', 3: '✦' };
+
 function mkRow(opts: {
   cost: number;
   name: string;
@@ -54,6 +59,7 @@ function mkRow(opts: {
   cardId?: string;
   rarity?: string;
   depleted?: boolean;
+  premium?: number;
 }): HTMLElement {
   const row = document.createElement('div');
   row.className = 'row' + (opts.depleted ? ' depleted' : '');
@@ -73,10 +79,23 @@ function mkRow(opts: {
   const cnt = document.createElement('div');
   cnt.className = 'cnt';
   cnt.textContent = opts.right;
+  row.append(shade, gem, name, cnt);
+  // 品质标识（1 金色 / 2 钻石 / 3 异画）
+  const p = opts.premium ?? 0;
+  if (p > 0) {
+    row.classList.add(`q-${p}`);
+    row.dataset.premium = String(p);
+    const qm = document.createElement('div');
+    qm.className = `qmark qm-${p}`;
+    qm.textContent = QUALITY_GLYPH[p] ?? '★';
+    qm.title = t(`quality.${p}`);
+    row.append(qm);
+    name.title = `${opts.name}（${t(`quality.${p}`)}）`;
+  }
   const pct = document.createElement('div');
   pct.className = 'pct';
   pct.textContent = opts.pct ?? '';
-  row.append(shade, gem, name, cnt, pct);
+  row.append(pct);
   return row;
 }
 
@@ -90,10 +109,57 @@ function positionPanel(panel: HTMLElement, pos: { x: number; y: number }, defX: 
 function applySize(panel: HTMLElement, size: { w: number; h: number }): void {
   const w = size.w > 0 ? size.w : 280;
   panel.style.width = `${w}px`;
+  // h>0：面板整体固定高（内容随之缩放）；h<=0：自动高度（随内容，CSS 上限 82vh）
+  if (size.h > 0) {
+    const scale = state?.settings.overlayScale ?? 1;
+    const maxH = (innerHeight - panel.offsetTop) / scale;
+    panel.style.height = `${Math.max(160, Math.min(size.h, maxH))}px`;
+    panel.style.maxHeight = 'none';
+  } else {
+    panel.style.height = '';
+    panel.style.maxHeight = '';
+  }
+}
+
+/** 内容区自然高度（首尾子元素跨度 + 上下内边距）。scrollHeight 不会小于容器高，不能用于"内容比面板矮"的场景 */
+function measureContentH(body: HTMLElement): number {
+  const first = body.firstElementChild as HTMLElement | null;
+  const last = body.lastElementChild as HTMLElement | null;
+  if (!first || !last) return 0;
+  const cs = getComputedStyle(body);
+  const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  return last.offsetTop + last.offsetHeight - first.offsetTop + pad;
+}
+
+/**
+ * 面板为固定高度时，缩放内容区（卡牌行/字号，经 CSS 变量 --body-zoom）使其恰好填满：
+ * 拉高 → 行变大铺满；压矮 → 行缩小，缩到下限后再滚动。自动高度模式则恢复 1:1。
+ */
+function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
   const body = panel.querySelector('.panel-body') as HTMLElement | null;
   if (!body) return;
-  if (size.h > 0) body.style.maxHeight = `${size.h}px`;
-  else body.style.maxHeight = '';
+  if (!explicitH) {
+    panel.style.removeProperty('--body-zoom');
+    return;
+  }
+  const MIN = 0.7;
+  const MAX = 2.2;
+  const clampZ = (v: number): number => Math.max(MIN, Math.min(v, MAX));
+  panel.style.setProperty('--body-zoom', '1');
+  const natural = measureContentH(body);
+  const avail = body.clientHeight;
+  if (natural <= 0 || avail <= 0) {
+    panel.style.removeProperty('--body-zoom');
+    return;
+  }
+  let z = clampZ(avail / natural);
+  panel.style.setProperty('--body-zoom', z.toFixed(3));
+  // 内容区里仍有少量不随缩放的固定尺寸，按实际渲染结果再校正一次
+  const now = measureContentH(body);
+  if (now > 0 && Math.abs(now - avail) > 2) {
+    z = clampZ((z * avail) / now);
+    panel.style.setProperty('--body-zoom', z.toFixed(3));
+  }
 }
 
 function render(): void {
@@ -112,6 +178,8 @@ function render(): void {
 
   renderDeckPanel();
   renderOppPanel();
+  fitBodyZoom(deckPanel, s.overlaySizeDeck.h > 0);
+  fitBodyZoom(oppPanel, s.overlaySizeOpp.h > 0);
 }
 
 /** 奥秘助手区块（左键排除/恢复） */
@@ -328,6 +396,7 @@ function renderDeckPanel(): void {
         cardId: c.cardId,
         rarity: c.rarity,
         depleted: c.remaining === 0,
+        premium: c.premium,
       }),
     );
   }
@@ -445,7 +514,7 @@ function renderOppPanel(): void {
     sep.textContent = t('overlay.played');
     body.append(sep);
     for (const c of opp.played) {
-      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId, premium: c.premium }));
     }
   }
   const gOpp = graveSection('opp');
@@ -492,15 +561,72 @@ function fallbackText(name: string, cost: number | string): HTMLElement {
   return fb;
 }
 
+/** 弹窗一次最多展示的相关卡数量（弹窗不可滚动，超出部分以"还有 N 张"提示） */
+const POP_REL_MAX = 16;
+
+/** 相关卡"卡条"：卡图背景 + 法力水晶（稀有度配色）+ 卡名 */
+function popRelRow(c: CardLiteVM): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'pop-rel-row';
+  row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(c.cardId)}.png)`;
+  const shade = document.createElement('div');
+  shade.className = 'shade';
+  const gem = document.createElement('div');
+  gem.className = 'gem' + (c.rarity ? ` r-${c.rarity}` : '');
+  gem.textContent = String(c.cost);
+  const name = document.createElement('div');
+  name.className = 'name';
+  name.textContent = c.name;
+  row.append(shade, gem, name);
+  return row;
+}
+
+function popRelGroup(title: string, cards: CardLiteVM[], twoCol: boolean): HTMLElement[] {
+  if (cards.length === 0) return [];
+  const head = document.createElement('div');
+  head.className = 'pop-title';
+  head.textContent = title;
+  const grid = document.createElement('div');
+  grid.className = 'pop-rel-grid' + (twoCol ? ' two-col' : '');
+  for (const c of cards) grid.append(popRelRow(c));
+  return [head, grid];
+}
+
+/** 衍生/相关卡区块：来源（母卡）与衍生物分组展示，长列表自动双列并截断 */
+function relatedSection(det: CardDetailVM): HTMLElement | null {
+  const parents = det.parents;
+  const tokens = det.related;
+  const total = parents.length + tokens.length;
+  if (total === 0) return null;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'pop-related-wrap';
+  const twoCol = total > 8;
+  const shownParents = parents.slice(0, POP_REL_MAX);
+  const shownTokens = tokens.slice(0, POP_REL_MAX - shownParents.length);
+  wrap.append(...popRelGroup(t('pop.sources'), shownParents, twoCol));
+  const tokenTitle = tokens.length > 1 ? `${t('pop.related')} ×${tokens.length}` : t('pop.related');
+  wrap.append(...popRelGroup(tokenTitle, shownTokens, twoCol));
+  const hidden = total - shownParents.length - shownTokens.length;
+  if (hidden > 0) {
+    const more = document.createElement('div');
+    more.className = 'pop-rel-more';
+    more.textContent = fmt('pop.more', { n: hidden });
+    wrap.append(more);
+  }
+  return wrap;
+}
+
 async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   hoverCardId = cardId;
   hoverAnchor = anchor;
   const rowName = anchor.querySelector('.name')?.textContent ?? cardId;
   const rowCost = anchor.querySelector('.gem')?.textContent ?? '?';
+  const premium = parseInt(anchor.dataset.premium ?? '0', 10) || 0;
 
   cardPop.innerHTML = '';
   const art = document.createElement('div');
-  art.className = 'pop-art';
+  art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
   const img = document.createElement('img');
   img.src = `https://art.hearthstonejson.com/v1/render/latest/${artLocale()}/256x/${encodeURIComponent(cardId)}.png`;
   img.alt = rowName;
@@ -510,11 +636,19 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   };
   art.append(img);
   cardPop.append(art);
+  if (premium > 0) {
+    const q = document.createElement('div');
+    q.className = `pop-quality qm-${premium}`;
+    q.textContent = `${QUALITY_GLYPH[premium] ?? '★'} ${t(`quality.${premium}`)}`;
+    cardPop.append(q);
+  }
   cardPop.classList.remove('hidden');
   positionPop(anchor);
 
-  const det = await window.api.getCardDetails(cardId);
+  const det = await window.api.getCardDetails(cardId, premium);
   if (hoverCardId !== cardId) return;
+  // 金色卡：官网提供金色卡图时替换
+  if (premium === 1 && det.goldImage) img.src = det.goldImage;
 
   const name = det.card?.name ?? rowName;
   const cost = det.card?.cost ?? rowCost;
@@ -524,23 +658,9 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   };
   img.alt = name;
 
-  const oldRel = cardPop.querySelector('.pop-related-wrap');
-  oldRel?.remove();
-  if (det.related.length) {
-    const wrap = document.createElement('div');
-    wrap.className = 'pop-related-wrap';
-    const title = document.createElement('div');
-    title.className = 'pop-title';
-    title.textContent = t('pop.related');
-    wrap.append(title);
-    for (const r of det.related) {
-      const line = document.createElement('div');
-      line.className = 'pop-rel-row';
-      line.textContent = `${r.cost} ${r.name}`;
-      wrap.append(line);
-    }
-    cardPop.append(wrap);
-  }
+  cardPop.querySelector('.pop-related-wrap')?.remove();
+  const rel = relatedSection(det);
+  if (rel) cardPop.append(rel);
   positionPop(anchor);
 }
 
@@ -593,17 +713,15 @@ function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlaySizeOpp
   grip.addEventListener('mousedown', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    const body = panel.querySelector('.panel-body') as HTMLElement;
-    const cur = key === 'overlaySizeDeck' ? state?.settings.overlaySizeDeck : state?.settings.overlaySizeOpp;
-    const startH = cur && cur.h > 0 ? cur.h : body.clientHeight;
     resize = {
       el: panel,
-      body,
       key,
       startX: e.clientX,
       startY: e.clientY,
       startW: panel.offsetWidth,
-      startH,
+      startH: panel.offsetHeight,
+      hTouched: false,
+      fixedH: panel.style.height !== '',
     };
   });
   panel.append(grip);
@@ -622,9 +740,16 @@ document.addEventListener('mousemove', (e) => {
     const dw = (e.clientX - resize.startX) / scale;
     const dh = (e.clientY - resize.startY) / scale;
     const w = Math.max(220, Math.min(resize.startW + dw, 420));
-    const h = Math.max(200, resize.startH + dh);
     resize.el.style.width = `${w}px`;
-    resize.body.style.maxHeight = `${h}px`;
+    if (Math.abs(dh) >= 3) resize.hTouched = true;
+    if (resize.hTouched) {
+      const maxH = (innerHeight - resize.el.offsetTop) / scale;
+      const h = Math.max(160, Math.min(resize.startH + dh, maxH));
+      resize.el.style.height = `${h}px`;
+      resize.el.style.maxHeight = 'none';
+    }
+    // 固定高度下拖拽时实时缩放内容，跟手
+    if (resize.hTouched || resize.fixedH) fitBodyZoom(resize.el, true);
     return;
   }
   const el = document.elementFromPoint(e.clientX, e.clientY);
@@ -640,11 +765,11 @@ document.addEventListener('mouseup', () => {
     return;
   }
   if (resize) {
-    const { el, body, key } = resize;
+    const { el, key, hTouched } = resize;
     resize = null;
     const w = Math.max(220, Math.min(el.offsetWidth, 420));
-    const mh = parseInt(body.style.maxHeight, 10);
-    const h = Number.isFinite(mh) && mh > 0 ? Math.max(200, mh) : -1;
+    const prev = key === 'overlaySizeDeck' ? state?.settings.overlaySizeDeck : state?.settings.overlaySizeOpp;
+    const h = hTouched ? Math.max(160, el.offsetHeight) : (prev?.h ?? -1);
     void window.api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
   }
 });

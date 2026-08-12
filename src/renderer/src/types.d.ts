@@ -6,6 +6,8 @@ interface CardVM {
   rarity?: string;
   initial: number;
   remaining: number;
+  /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
+  premium?: number;
 }
 
 interface CreatedCardVM {
@@ -30,6 +32,8 @@ interface OppCardVM {
   name: string;
   cost: number;
   count: number;
+  /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
+  premium?: number;
 }
 
 interface OppHandCardVM {
@@ -126,7 +130,12 @@ interface CardLiteVM {
 
 interface CardDetailVM {
   card: CardLiteVM | null;
+  /** 会产生这张牌的母卡（本卡为衍生物时） */
+  parents: CardLiteVM[];
+  /** 本卡产生的衍生物 / 相关卡 */
   related: CardLiteVM[];
+  /** 官网金色卡图（请求时带 premium=1 且官网有图时返回） */
+  goldImage?: string;
 }
 
 interface MatchRecord {
@@ -207,7 +216,7 @@ interface Window {
     deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
     overlaySetIgnore(ignore: boolean): Promise<void>;
     openLogsDir(): Promise<void>;
-    getCardDetails(cardId: string): Promise<CardDetailVM>;
+    getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
     toggleSecret(cardId: string): Promise<void>;
   };
 }

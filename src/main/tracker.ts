@@ -4,6 +4,7 @@ import { DecksLogParser } from './hs/decksLog';
 import { LoadingScreenParser } from './hs/loadingScreen';
 import { PowerLogParser, PowerEvent } from './hs/powerLog';
 import { normalizeSecretId, SecretTrigger, secretsEliminatedBy } from './hs/secrets';
+import { QualityStore } from './quality';
 import type {
   AppSettings,
   CardVM,
@@ -23,6 +24,8 @@ interface DeckEntry {
   dbfId: number;
   initial: number;
   remaining: number;
+  /** 品质：0 普通 / 1 金色 / 2 钻石 / 3 异画 */
+  premium?: number;
 }
 
 type GraveKind = 'died' | 'discarded' | 'milled';
@@ -66,6 +69,7 @@ export class Tracker {
   private entries = new Map<number, DeckEntry>(); // dbfId -> entry
   private created = new Map<string, number>(); // cardId -> count（对局中获得、洗入的牌）
   private oppPlayed = new Map<string, number>(); // cardId -> count
+  private oppPremium = new Map<string, number>(); // cardId -> 对手用牌的最高品质
   /** 手动导入的对手卡组（预组/已知套路推算） */
   private oppEntries = new Map<number, DeckEntry>();
   private oppDeckImported = false;
@@ -106,23 +110,44 @@ export class Tracker {
   private activeSource: 'auto' | 'manual' | 'none' = 'none';
   private manualCode: string | null = null;
   private manualBaselineSeq = 0;
+  /** 品质档案的键：优先卡组槽位 id（编辑后不变），其次卡组码 */
+  private activeQualityKey = '';
 
   private catchup = false;
   private gameStartWall = 0;
   private matchRecorded = false;
 
-  constructor(private cardsDb: CardsDb, private getSettings: () => AppSettings) {
+  constructor(
+    private cardsDb: CardsDb,
+    private getSettings: () => AppSettings,
+    private quality: QualityStore = new QualityStore(),
+  ) {
     this.power.onEvent = (ev) => this.onPower(ev);
     this.loading.onChange = (s) => {
+      const prev = this.scene;
       this.scene = s;
+      // 对局结束离开战斗场景：清空上一局的残留状态
+      if (prev === 'GAMEPLAY' && s !== 'GAMEPLAY') this.resetAfterGame();
       this.onChange();
     };
+    // 排队 / 在收藏界面保存卡组时，立即同步当前卡组（对局中不切换）
+    const syncDeck = () => {
+      if (this.game.inGame) return;
+      this.applyActiveDeck();
+      this.onChange();
+    };
+    this.decks.onQueued = syncDeck;
+    this.decks.onEdited = syncDeck;
   }
 
   feedPower(lines: string[], catchup: boolean): void {
     this.catchup = catchup;
     for (const l of lines) this.power.handleLine(l);
     this.catchup = false;
+    // 追赶解析结束时若已不在对局场景，清掉重放出来的上一局状态
+    if (catchup && this.scene && this.scene !== 'GAMEPLAY') {
+      this.resetAfterGame();
+    }
     this.onChange();
   }
 
@@ -142,12 +167,21 @@ export class Tracker {
     this.onChange();
   }
 
+  /** 自动检测候选：排队卡组与收藏编辑保存的卡组中较新者 */
+  private autoCandidate() {
+    if (!this.getSettings().autoDetectDeck) return undefined;
+    const q = this.decks.lastQueued;
+    const e = this.decks.lastEdited;
+    if (q && e) return e.seq > q.seq ? e : q;
+    return q ?? e;
+  }
+
   /** 手动导入卡组码，返回错误消息（成功返回 null） */
   importDeck(text: string): string | null {
     const code = extractDeckstring(text);
     if (!code) return 'invalid';
     this.manualCode = code;
-    this.manualBaselineSeq = this.decks.lastQueued?.seq ?? 0;
+    this.manualBaselineSeq = this.autoCandidate()?.seq ?? 0;
     this.applyActiveDeck();
     this.onChange();
     return null;
@@ -194,39 +228,49 @@ export class Tracker {
     this.onChange();
   }
 
+  /**
+   * 清空一局对局的全部状态（残留计数、对手信息、奥秘、墓地、计数器…），
+   * 当前卡组保留并恢复满编。用于：新对局开始前、对局结束离开战斗场景后。
+   */
+  private resetAfterGame(): void {
+    this.myPlayerId = 0;
+    this.pending = [];
+    this.created.clear();
+    this.oppPlayed.clear();
+    this.oppPremium.clear();
+    this.oppEntries.clear();
+    this.oppDeckImported = false;
+    this.oppHand.clear();
+    this.mulliganCount = 0;
+    this.heroes.clear();
+    this.counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
+    this.game = emptyGame(false);
+    this.meta = {};
+    this.oppName = undefined;
+    this.activeSecrets.clear();
+    this.secretManualExcluded.clear();
+    this.myGrave.clear();
+    this.oppGrave.clear();
+    this.fatigue.clear();
+    this.myMinionsDied = 0;
+    this.oppMinionsDied = 0;
+    this.mySpellSchools.clear();
+    this.oppSpellSchools.clear();
+    this.myCardsDrawn = 0;
+    this.myThinkMs = 0;
+    this.oppThinkMs = 0;
+    this.turnStartWall = 0;
+    this.applyActiveDeck();
+  }
+
   private onPower(ev: PowerEvent): void {
     switch (ev.type) {
       case 'gameStart': {
-        this.myPlayerId = 0;
-        this.pending = [];
-        this.created.clear();
-        this.oppPlayed.clear();
-        this.oppEntries.clear();
-        this.oppDeckImported = false;
-        this.oppHand.clear();
-        this.mulliganCount = 0;
-        this.heroes.clear();
-        this.counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
+        this.resetAfterGame();
         this.game = emptyGame(true);
-        this.meta = {};
         this.myName = undefined;
-        this.oppName = undefined;
         this.matchRecorded = false;
-        this.activeSecrets.clear();
-        this.secretManualExcluded.clear();
-        this.myGrave.clear();
-        this.oppGrave.clear();
-        this.fatigue.clear();
-        this.myMinionsDied = 0;
-        this.oppMinionsDied = 0;
-        this.mySpellSchools.clear();
-        this.oppSpellSchools.clear();
-        this.myCardsDrawn = 0;
-        this.myThinkMs = 0;
-        this.oppThinkMs = 0;
-        this.turnStartWall = 0;
         this.gameStartWall = Date.now();
-        this.applyActiveDeck();
         this.onChange();
         break;
       }
@@ -317,6 +361,8 @@ export class Tracker {
           if (ev.from === 'DECK' && ev.to === 'HAND' && !ev.duringMulligan && !ev.setupPhase) {
             this.myCardsDrawn++;
           }
+          // 品质学习：我的牌带 PREMIUM 标签（金色/钻石/异画）
+          if (ev.cardId && ev.premium > 0) this.learnPremium(ev.cardId, ev.premium);
           // 奥秘排除：我打出随从/法术而奥秘未触发
           if (ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET') && ev.cardId) {
             const card = this.cardsDb.get(ev.cardId);
@@ -334,6 +380,9 @@ export class Tracker {
           const played = ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET');
           if (played && ev.cardId) {
             this.oppPlayed.set(ev.cardId, (this.oppPlayed.get(ev.cardId) ?? 0) + 1);
+            if (ev.premium > 0) {
+              this.oppPremium.set(ev.cardId, Math.max(this.oppPremium.get(ev.cardId) ?? 0, ev.premium));
+            }
             this.oppDecRemaining(ev.cardId);
             const card = this.cardsDb.get(ev.cardId);
             if (card?.type === 'SPELL' && card.spellSchool) {
@@ -418,6 +467,10 @@ export class Tracker {
         if (ev.controller !== this.myPlayerId && ev.zone === 'HAND' && ev.cardId) {
           const rec = this.oppHand.get(ev.entityId);
           if (rec) rec.cardId = ev.cardId;
+        }
+        // 品质学习：我的牌被揭示时携带 PREMIUM
+        if (ev.controller === this.myPlayerId && ev.cardId && ev.premium > 0) {
+          this.learnPremium(ev.cardId, ev.premium);
         }
         this.onChange();
         break;
@@ -599,8 +652,17 @@ export class Tracker {
     this.created.set(key, (this.created.get(key) ?? 0) + 1);
   }
 
+  /** 学习我方卡牌品质并持久化（金色/钻石/异画） */
+  private learnPremium(cardId: string, premium: number): void {
+    const dbf = this.dbfOf(cardId);
+    if (dbf == null) return;
+    const entry = this.entries.get(dbf)!;
+    if ((entry.premium ?? 0) < premium) entry.premium = premium;
+    this.quality.set(this.activeQualityKey, dbf, premium);
+  }
+
   private applyActiveDeck(): void {
-    const auto = this.getSettings().autoDetectDeck ? this.decks.lastQueued : undefined;
+    const auto = this.autoCandidate();
     let code: string | null = null;
     let name = '';
     let source: 'auto' | 'manual' | 'none' = 'none';
@@ -616,7 +678,12 @@ export class Tracker {
     this.activeName = name;
     this.activeSource = source;
     this.entries.clear();
-    if (!code) return;
+    if (!code) {
+      this.activeQualityKey = '';
+      return;
+    }
+    this.activeQualityKey =
+      source === 'auto' && auto?.deckId ? `id:${auto.deckId}` : `code:${code}`;
     try {
       const def = decodeDeckstring(code);
       for (const [dbf, count] of def.cards) {
@@ -624,9 +691,18 @@ export class Tracker {
         if (cur) cur.initial += count, (cur.remaining += count);
         else this.entries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
       }
+      // 套用已学习到的品质档案（金色/钻石/异画）
+      const stored = this.quality.get(this.activeQualityKey);
+      if (stored) {
+        for (const [dbfStr, premium] of Object.entries(stored)) {
+          const e = this.entries.get(Number(dbfStr));
+          if (e) e.premium = premium;
+        }
+      }
     } catch {
       this.activeCode = null;
       this.activeSource = 'none';
+      this.activeQualityKey = '';
     }
   }
 
@@ -670,6 +746,7 @@ export class Tracker {
         rarity: card?.rarity,
         initial: e.initial,
         remaining: e.remaining,
+        premium: e.premium,
       });
     }
     cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
@@ -702,7 +779,13 @@ export class Tracker {
   oppVM(): OppVM {
     const played = [...this.oppPlayed.entries()].map(([cardId, count]) => {
       const card = this.cardsDb.get(cardId);
-      return { cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0, count };
+      return {
+        cardId,
+        name: card?.name ?? cardId,
+        cost: card?.cost ?? 0,
+        count,
+        premium: this.oppPremium.get(cardId),
+      };
     });
     played.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
     const hand = [...this.oppHand.values()].map((rec) => {

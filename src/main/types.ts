@@ -6,6 +6,8 @@ export interface CardVM {
   rarity?: string;
   initial: number;
   remaining: number;
+  /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
+  premium?: number;
 }
 
 export interface CreatedCardVM {
@@ -30,6 +32,8 @@ export interface OppCardVM {
   name: string;
   cost: number;
   count: number;
+  /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
+  premium?: number;
 }
 
 export interface OppHandCardVM {

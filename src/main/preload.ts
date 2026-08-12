@@ -22,6 +22,6 @@ contextBridge.exposeInMainWorld('api', {
   deckLibSaveCurrent: () => ipcRenderer.invoke('deck-lib-save-current'),
   overlaySetIgnore: (ignore: boolean) => ipcRenderer.invoke('overlay-set-ignore', ignore),
   openLogsDir: () => ipcRenderer.invoke('open-logs-dir'),
-  getCardDetails: (cardId: string) => ipcRenderer.invoke('get-card-details', cardId),
+  getCardDetails: (cardId: string, premium?: number) => ipcRenderer.invoke('get-card-details', cardId, premium),
   toggleSecret: (cardId: string) => ipcRenderer.invoke('toggle-secret', cardId),
 });

@@ -40,6 +40,10 @@
   "deck.import.err": "无法识别卡组码，请检查后重试",
   "deck.remaining": "剩余 {n} 张",
   "deck.hand": "手牌 {n} 张",
+  "deck.cards": "共 {n} 张",
+  "quality.1": "金色",
+  "quality.2": "钻石",
+  "quality.3": "异画",
 
   "oppdeck.title": "对手卡组（可选）",
   "oppdeck.placeholder": "粘贴对手预组/已知套路的卡组码（AAEB…）或整段分享文本",
@@ -129,6 +133,8 @@
   "grave.discarded": "被弃",
   "grave.milled": "被磨",
   "pop.related": "衍生牌",
+  "pop.sources": "来源",
+  "pop.more": "还有 {n} 张",
   "btn.resetOverlay": "重置悬浮层布局",
 
   "class.MAGE": "法师",

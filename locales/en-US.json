@@ -40,6 +40,10 @@
   "deck.import.err": "Could not parse that deck code, please check and retry",
   "deck.remaining": "{n} cards left",
   "deck.hand": "{n} in hand",
+  "deck.cards": "{n} cards",
+  "quality.1": "Golden",
+  "quality.2": "Diamond",
+  "quality.3": "Signature",
 
   "oppdeck.title": "Opponent deck (optional)",
   "oppdeck.placeholder": "Paste an opponent preset/known deck code (AAEB…) or the full share text",
@@ -128,7 +132,9 @@
   "grave.died": "Died",
   "grave.discarded": "Discarded",
   "grave.milled": "Milled",
-  "pop.related": "Related",
+  "pop.related": "Generated",
+  "pop.sources": "Created by",
+  "pop.more": "+{n} more",
   "btn.resetOverlay": "Reset overlay layout",
 
   "class.MAGE": "Mage",

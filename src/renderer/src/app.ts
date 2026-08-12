@@ -180,6 +180,8 @@ function artLocale(): string {
   return state?.lang === 'en-US' ? 'enUS' : 'zhCN';
 }
 
+const QUALITY_GLYPH: Record<number, string> = { 1: '★', 2: '◆', 3: '✦' };
+
 function mkDeckRow(opts: {
   cost: number;
   name: string;
@@ -188,6 +190,7 @@ function mkDeckRow(opts: {
   cardId?: string;
   rarity?: string;
   depleted?: boolean;
+  premium?: number;
 }): HTMLElement {
   const row = document.createElement('div');
   row.className = 'deck-row' + (opts.depleted ? ' depleted' : '');
@@ -207,6 +210,18 @@ function mkDeckRow(opts: {
   cnt.className = 'cnt';
   cnt.textContent = opts.right;
   row.append(shade, gem, name, cnt);
+  // 品质标识（1 金色 / 2 钻石 / 3 异画）
+  const p = opts.premium ?? 0;
+  if (p > 0) {
+    row.classList.add(`q-${p}`);
+    row.dataset.premium = String(p);
+    const qm = document.createElement('div');
+    qm.className = `qmark qm-${p}`;
+    qm.textContent = QUALITY_GLYPH[p] ?? '★';
+    qm.title = t(`quality.${p}`);
+    row.append(qm);
+    name.title = `${opts.name}（${t(`quality.${p}`)}）`;
+  }
   const pct = document.createElement('div');
   pct.className = 'pct';
   pct.textContent = opts.pct ?? '';
@@ -246,14 +261,71 @@ function fallbackText(name: string, cost: number | string): HTMLElement {
   return fb;
 }
 
+/** 弹窗一次最多展示的相关卡数量（弹窗不可滚动，超出部分以"还有 N 张"提示） */
+const POP_REL_MAX = 16;
+
+/** 相关卡"卡条"：卡图背景 + 法力水晶（稀有度配色）+ 卡名 */
+function popRelRow(c: CardLiteVM): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'pop-rel-row';
+  row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(c.cardId)}.png)`;
+  const shade = document.createElement('div');
+  shade.className = 'shade';
+  const gem = document.createElement('div');
+  gem.className = 'gem' + (c.rarity ? ` r-${c.rarity}` : '');
+  gem.textContent = String(c.cost);
+  const name = document.createElement('div');
+  name.className = 'name';
+  name.textContent = c.name;
+  row.append(shade, gem, name);
+  return row;
+}
+
+function popRelGroup(title: string, cards: CardLiteVM[], twoCol: boolean): HTMLElement[] {
+  if (cards.length === 0) return [];
+  const head = document.createElement('div');
+  head.className = 'pop-title';
+  head.textContent = title;
+  const grid = document.createElement('div');
+  grid.className = 'pop-rel-grid' + (twoCol ? ' two-col' : '');
+  for (const c of cards) grid.append(popRelRow(c));
+  return [head, grid];
+}
+
+/** 衍生/相关卡区块：来源（母卡）与衍生物分组展示，长列表自动双列并截断 */
+function relatedSection(det: CardDetailVM): HTMLElement | null {
+  const parents = det.parents;
+  const tokens = det.related;
+  const total = parents.length + tokens.length;
+  if (total === 0) return null;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'pop-related-wrap';
+  const twoCol = total > 8;
+  const shownParents = parents.slice(0, POP_REL_MAX);
+  const shownTokens = tokens.slice(0, POP_REL_MAX - shownParents.length);
+  wrap.append(...popRelGroup(t('pop.sources'), shownParents, twoCol));
+  const tokenTitle = tokens.length > 1 ? `${t('pop.related')} ×${tokens.length}` : t('pop.related');
+  wrap.append(...popRelGroup(tokenTitle, shownTokens, twoCol));
+  const hidden = total - shownParents.length - shownTokens.length;
+  if (hidden > 0) {
+    const more = document.createElement('div');
+    more.className = 'pop-rel-more';
+    more.textContent = fmt('pop.more', { n: hidden });
+    wrap.append(more);
+  }
+  return wrap;
+}
+
 async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   hoverCardId = cardId;
   const rowName = anchor.querySelector('.name')?.textContent ?? cardId;
   const rowCost = anchor.querySelector('.gem')?.textContent ?? '?';
+  const premium = parseInt(anchor.dataset.premium ?? '0', 10) || 0;
 
   mainCardPop.innerHTML = '';
   const art = document.createElement('div');
-  art.className = 'pop-art';
+  art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
   const img = document.createElement('img');
   img.src = `https://art.hearthstonejson.com/v1/render/latest/${artLocale()}/256x/${encodeURIComponent(cardId)}.png`;
   img.alt = rowName;
@@ -263,11 +335,19 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   };
   art.append(img);
   mainCardPop.append(art);
+  if (premium > 0) {
+    const q = document.createElement('div');
+    q.className = `pop-quality qm-${premium}`;
+    q.textContent = `${QUALITY_GLYPH[premium] ?? '★'} ${t(`quality.${premium}`)}`;
+    mainCardPop.append(q);
+  }
   mainCardPop.classList.remove('hidden');
   positionMainPop(anchor);
 
-  const det = await window.api.getCardDetails(cardId);
+  const det = await window.api.getCardDetails(cardId, premium);
   if (hoverCardId !== cardId) return;
+  // 金色卡：官网提供金色卡图时替换
+  if (premium === 1 && det.goldImage) img.src = det.goldImage;
 
   const name = det.card?.name ?? rowName;
   const cost = det.card?.cost ?? rowCost;
@@ -277,23 +357,9 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   };
   img.alt = name;
 
-  const oldRel = mainCardPop.querySelector('.pop-related-wrap');
-  oldRel?.remove();
-  if (det.related.length) {
-    const wrap = document.createElement('div');
-    wrap.className = 'pop-related-wrap';
-    const title = document.createElement('div');
-    title.className = 'pop-title';
-    title.textContent = t('pop.related');
-    wrap.append(title);
-    for (const r of det.related) {
-      const line = document.createElement('div');
-      line.className = 'pop-rel-row';
-      line.textContent = `${r.cost} ${r.name}`;
-      wrap.append(line);
-    }
-    mainCardPop.append(wrap);
-  }
+  mainCardPop.querySelector('.pop-related-wrap')?.remove();
+  const rel = relatedSection(det);
+  if (rel) mainCardPop.append(rel);
   positionMainPop(anchor);
 }
 
@@ -341,9 +407,16 @@ function renderDeck(): void {
   const nameB = document.createElement('b');
   nameB.textContent = deck.name || t('overlay.myDeck');
   const rest = document.createElement('span');
-  rest.textContent = `　${sourceLabel} · ${fmt('deck.remaining', { n: deck.totalRemaining })} · ${fmt('deck.hand', {
-    n: deck.handSize,
-  })}`;
+  const inGame = state.game.inGame || !!state.game.result;
+  const metaParts = [sourceLabel];
+  if (inGame) {
+    // 对局中：显示实时剩余与手牌
+    metaParts.push(fmt('deck.remaining', { n: deck.totalRemaining }), fmt('deck.hand', { n: deck.handSize }));
+  } else {
+    // 非对局：显示卡组总张数
+    metaParts.push(fmt('deck.cards', { n: deck.cards.reduce((s, c) => s + c.initial, 0) }));
+  }
+  rest.textContent = `　${metaParts.join(' · ')}`;
   meta.append(nameB, rest);
 
   const total = deck.cards.reduce((s, c) => s + c.remaining, 0);
@@ -358,6 +431,7 @@ function renderDeck(): void {
         cardId: c.cardId,
         rarity: c.rarity,
         depleted: c.remaining === 0,
+        premium: c.premium,
       }),
     );
   }

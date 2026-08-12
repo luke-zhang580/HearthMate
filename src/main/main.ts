@@ -8,6 +8,8 @@ import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { ensureLogConfig } from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
 import { I18n } from './i18n';
+import { officialImages } from './officialCards';
+import { QualityStore } from './quality';
 import { defaultSettings, SettingsStore } from './settings';
 import { MatchStore } from './stats';
 import { Tracker } from './tracker';
@@ -312,7 +314,7 @@ function registerIpc(): void {
     if (dir) void shell.openPath(dir);
   });
 
-  ipcMain.handle('get-card-details', (_e, cardId: string) => {
+  ipcMain.handle('get-card-details', async (_e, cardId: string, premium?: number) => {
     const lite = (c: { id: string; name: string; cost: number; type?: string; rarity?: string }) => ({
       cardId: c.id,
       name: c.name,
@@ -321,9 +323,18 @@ function registerIpc(): void {
       rarity: c.rarity,
     });
     const card = cardsDb.get(String(cardId));
+    const rel = cardsDb.relatedGroupsOf(String(cardId));
+    // 金色卡：尝试取官网的金色卡图（带缓存，失败静默回退普通图）
+    let goldImage: string | undefined;
+    if (premium === 1 && card?.dbfId) {
+      const imgs = await officialImages(card.dbfId, card.name, settings.all.lang);
+      goldImage = imgs?.imageGold;
+    }
     return {
       card: card ? lite(card) : null,
-      related: cardsDb.relatedOf(String(cardId)).map(lite),
+      parents: rel.parents.map(lite),
+      related: rel.tokens.map(lite),
+      goldImage,
     };
   });
 
@@ -350,7 +361,7 @@ app.whenReady().then(() => {
   ]);
   matches = new MatchStore(path.join(userData, 'matches.json'));
   deckLib = new DeckLibrary(path.join(userData, 'decks.json'));
-  tracker = new Tracker(cardsDb, () => settings.all);
+  tracker = new Tracker(cardsDb, () => settings.all, new QualityStore(path.join(userData, 'quality.json')));
   tracker.onChange = broadcast;
   tracker.onMatch = (m) => {
     matches.append(m);
