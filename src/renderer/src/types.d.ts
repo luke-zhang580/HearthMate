@@ -453,6 +453,34 @@ interface Window {
     openLogsDir(): Promise<void>;
     getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
     toggleSecret(cardId: string): Promise<void>;
+    /** 战棋本地战斗模拟（重摆时重跑） */
+    simulateBgBattle(payload: {
+      mine: {
+        cardId: string;
+        atk: number;
+        health: number;
+        cost?: number;
+        taunt?: boolean;
+        divineShield?: boolean;
+        poisonous?: boolean;
+        windfury?: boolean;
+        reborn?: boolean;
+      }[];
+      opp: {
+        cardId: string;
+        atk: number;
+        health: number;
+        cost?: number;
+        taunt?: boolean;
+        divineShield?: boolean;
+        poisonous?: boolean;
+        windfury?: boolean;
+        reborn?: boolean;
+      }[];
+      myTier?: number;
+      oppTier?: number;
+      iterations?: number;
+    }): Promise<{ win: number; tie: number; loss: number }>;
     /** 剪贴板检测到卡组码时回调 */
     onClipboardDeck(cb: (code: string) => void): void;
   };

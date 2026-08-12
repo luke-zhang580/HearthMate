@@ -30,6 +30,13 @@ contextBridge.exposeInMainWorld('api', {
   openLogsDir: () => ipcRenderer.invoke('open-logs-dir'),
   getCardDetails: (cardId: string, premium?: number) => ipcRenderer.invoke('get-card-details', cardId, premium),
   toggleSecret: (cardId: string) => ipcRenderer.invoke('toggle-secret', cardId),
+  simulateBgBattle: (payload: {
+    mine: unknown[];
+    opp: unknown[];
+    myTier?: number;
+    oppTier?: number;
+    iterations?: number;
+  }) => ipcRenderer.invoke('simulate-bg-battle', payload),
   onClipboardDeck: (cb: (code: string) => void) => {
     ipcRenderer.on('clipboard-deck', (_e, code: string) => cb(code));
   },

@@ -27,6 +27,7 @@ test('ArenaLogParser: begin / hero / pick(中文名) / contains', () => {
     { type: 'hero', heroCardId: 'HERO_08' },
     { type: 'pick', cardId: 'CS2_029', name: '火球术' },
     { type: 'hero', heroCardId: 'HERO_08' },
+    { type: 'containsBegin' },
     { type: 'contains', cardId: 'EX1_116' },
     { type: 'contains', cardId: 'CS2_029' },
   ]);
@@ -38,7 +39,7 @@ test('ArenaLogParser: begin / hero / pick(中文名) / contains', () => {
   assert.equal(events.length, 0);
 });
 
-test('ArenaStore: CRUD、syncContains 去重与重载', () => {
+test('ArenaStore: CRUD、contains 快照与重载', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-'));
   const file = path.join(dir, 'arena.json');
   const store = new ArenaStore(file);
@@ -53,13 +54,17 @@ test('ArenaStore: CRUD、syncContains 去重与重载', () => {
   assert.equal(store.current()?.heroCardId, 'HERO_08');
   assert.equal(store.current()?.picks.length, 2);
 
-  // contains 合并去重：已有 CS2_029，追加 NEW_CARD
-  store.syncContains(['CS2_029', 'NEW_CARD']);
-  const picks = store.current()!.picks;
-  assert.equal(picks.length, 3);
-  assert.equal(picks[0].cardId, 'CS2_029');
-  assert.equal(picks[2].cardId, 'NEW_CARD');
-  assert.equal(picks[2].name, '');
+  // OnChoicesAndContents 快照：整体替换为权威牌集
+  store.beginContains();
+  store.addContains('CS2_029');
+  store.addContains('CS2_029');
+  store.addContains('NEW_CARD');
+  store.list(); // flush 暂存快照
+  const deck = store.current()!.deck;
+  assert.ok(deck);
+  assert.equal(deck!.find((c) => c.cardId === 'CS2_029')?.count, 2);
+  assert.equal(deck!.find((c) => c.cardId === 'NEW_CARD')?.count, 1);
+  assert.equal(store.current()!.picks.length, 2);
 
   // 新 begin 应把旧 run 标 done
   const run2 = store.beginRun();
@@ -72,6 +77,7 @@ test('ArenaStore: CRUD、syncContains 去重与重载', () => {
   const reloaded = new ArenaStore(file);
   assert.equal(reloaded.list().length, 2);
   assert.equal(reloaded.list()[0].id, run1.id);
-  assert.equal(reloaded.list()[0].picks.length, 3);
+  assert.equal(reloaded.list()[0].picks.length, 2);
+  assert.equal(reloaded.list()[0].deck?.length, 2);
   assert.equal(reloaded.current()?.id, run2.id);
 });

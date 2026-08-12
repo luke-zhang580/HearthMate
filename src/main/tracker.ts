@@ -1200,7 +1200,7 @@ export class Tracker {
 
   /**
    * 双方阵容就绪且 showBgSim 时跑本地模拟，写入百分比胜率。
-   * TODO(复盘重摆)：悬浮层重排后应走 IPC 重跑；当前仅自动模拟。
+   * 悬浮层「重摆」通过 IPC simulate-bg-battle 重跑，不改动此处快照。
    */
   private refreshBgSim(): void {
     if (!this.bgMode || this.getSettings().showBgSim === false) {

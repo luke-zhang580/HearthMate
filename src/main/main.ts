@@ -33,6 +33,7 @@ import { ObsClient } from './obs';
 import { MatchStore, matchesToCsv } from './stats';
 import { Tracker } from './tracker';
 import { TwitchBot } from './twitchBot';
+import { simulateBattle, type SimMinion } from './bgSim';
 import type { AppState, OppVM } from './types';
 
 const SMOKE = process.argv.includes('--smoke');
@@ -782,14 +783,22 @@ function registerIpc(): void {
       const heroName = run.heroCardId
         ? cardsDb.get(run.heroCardId)?.name ?? run.heroCardId
         : undefined;
-      const picks = run.picks.map((p) => {
-        const c = cardsDb.get(p.cardId);
-        return {
-          cardId: p.cardId,
-          name: p.name || c?.name || p.cardId,
-          cost: c?.cost ?? 0,
-        };
-      });
+      // 有权威牌集快照（OnChoicesAndContents/重抽后）时优先展示；否则用选牌历史
+      const picks = run.deck?.length
+        ? run.deck.flatMap((d) => {
+            const c = cardsDb.get(d.cardId);
+            const row = { cardId: d.cardId, name: c?.name ?? d.cardId, cost: c?.cost ?? 0 };
+            return Array.from({ length: d.count }, () => row);
+          })
+        : run.picks.map((p) => {
+            const c = cardsDb.get(p.cardId);
+            return {
+              cardId: p.cardId,
+              name: p.name || c?.name || p.cardId,
+              cost: c?.cost ?? 0,
+            };
+          });
+      picks.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
       return { ...run, heroName, picks, wins, losses };
     });
     return out.reverse();
@@ -911,6 +920,33 @@ function registerIpc(): void {
     tracker.toggleSecret(String(cardId));
   });
 
+  /** 战棋本地战斗模拟（悬浮层「重摆」重跑） */
+  ipcMain.handle(
+    'simulate-bg-battle',
+    (
+      _e,
+      payload: {
+        mine: SimMinion[];
+        opp: SimMinion[];
+        myTier?: number;
+        oppTier?: number;
+        iterations?: number;
+      },
+    ) => {
+      const mine = Array.isArray(payload?.mine) ? payload.mine : [];
+      const opp = Array.isArray(payload?.opp) ? payload.opp : [];
+      const r = simulateBattle(
+        mine,
+        opp,
+        Math.max(1, payload?.myTier ?? 1),
+        Math.max(1, payload?.oppTier ?? 1),
+        payload?.iterations,
+      );
+      const pct = (n: number) => Math.round((n / r.iterations) * 100);
+      return { win: pct(r.win), tie: pct(r.tie), loss: pct(r.loss) };
+    },
+  );
+
   ipcMain.handle('export-matches-csv', async () => {
     const opts = {
       defaultPath: 'hearthmate-matches.csv',
@@ -998,13 +1034,19 @@ app.whenReady().then(() => {
   arenaParser.onEvent = (ev) => {
     if (ev.type === 'begin') {
       arenaStore.beginRun();
+    } else if (ev.type === 'redraftBegin') {
+      // 重抽：随后的 OnChoicesAndContents 快照会整体替换牌集，此处无需动作
     } else if (ev.type === 'hero') {
       arenaStore.setHero(ev.heroCardId);
     } else if (ev.type === 'pick') {
       const name = ev.name || cardsDb.get(ev.cardId)?.name || ev.cardId;
       arenaStore.addPick(ev.cardId, name);
+    } else if (ev.type === 'containsBegin') {
+      arenaStore.beginContains();
     } else if (ev.type === 'contains') {
-      arenaStore.syncContains([ev.cardId]);
+      arenaStore.addContains(ev.cardId);
+    } else if (ev.type === 'mode') {
+      if (ev.mode === 'IN_REWARDS' || ev.mode === 'NO_ACTIVE_DRAFT') arenaStore.markDone();
     }
     broadcast();
   };
