@@ -41,6 +41,13 @@
   "deck.remaining": "{n} cards left",
   "deck.hand": "{n} in hand",
 
+  "oppdeck.title": "Opponent deck (optional)",
+  "oppdeck.placeholder": "Paste an opponent preset/known deck code (AAEB…) or the full share text",
+  "btn.importOpp": "Import opponent deck",
+  "btn.clearOpp": "Clear opponent deck",
+  "oppdeck.ok": "Opponent deck imported",
+  "oppdeck.err": "Could not parse that opponent deck code, please check and retry",
+
   "matches.title": "Match history",
   "matches.time": "Time",
   "matches.mode": "Mode",
@@ -104,6 +111,7 @@
   "overlay.myDeck": "My deck",
   "overlay.opponent": "Opponent",
   "overlay.played": "Cards played",
+  "overlay.oppDeckGuess": "Deck (estimated)",
   "overlay.hand": "Hand",
   "overlay.oppHand": "Hand ×{n}",
   "overlay.oppMulligan": "Mulligan {n}",

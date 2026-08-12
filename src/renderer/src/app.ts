@@ -298,6 +298,16 @@ function bindEvents(): void {
   });
   $('#btn-clear-manual').addEventListener('click', () => void window.api.clearDeck());
 
+  $('#btn-import-opp').addEventListener('click', async () => {
+    const ta = $('#opp-deck-import') as HTMLTextAreaElement;
+    const res = await window.api.importOppDeck(ta.value);
+    const msg = $('#opp-import-msg');
+    msg.textContent = res.ok ? t('oppdeck.ok') : t('oppdeck.err');
+    msg.className = res.ok ? 'ok' : 'err';
+    if (res.ok) ta.value = '';
+  });
+  $('#btn-clear-opp').addEventListener('click', () => void window.api.clearOppDeck());
+
   ($('#set-lang') as HTMLSelectElement).addEventListener('change', (e) => {
     void window.api.setLang((e.target as HTMLSelectElement).value);
   });

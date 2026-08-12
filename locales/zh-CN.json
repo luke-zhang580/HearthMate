@@ -41,6 +41,13 @@
   "deck.remaining": "剩余 {n} 张",
   "deck.hand": "手牌 {n} 张",
 
+  "oppdeck.title": "对手卡组（可选）",
+  "oppdeck.placeholder": "粘贴对手预组/已知套路的卡组码（AAEB…）或整段分享文本",
+  "btn.importOpp": "导入对手卡组",
+  "btn.clearOpp": "清除对手卡组",
+  "oppdeck.ok": "对手卡组已导入",
+  "oppdeck.err": "无法识别对手卡组码，请检查后重试",
+
   "matches.title": "对局记录",
   "matches.time": "时间",
   "matches.mode": "模式",
@@ -104,6 +111,7 @@
   "overlay.myDeck": "我的卡组",
   "overlay.opponent": "对手",
   "overlay.played": "已使用的牌",
+  "overlay.oppDeckGuess": "牌库（推算）",
   "overlay.hand": "手牌",
   "overlay.oppHand": "手牌 ×{n}",
   "overlay.oppMulligan": "换牌 {n}",
