@@ -244,6 +244,8 @@ export class Tracker {
   private myCombatBoard: BgBoardSnap | null = null;
   /** 本地战斗模拟胜率（百分比）；无数据或关闭设置为 null */
   private bgSimResult: { win: number; tie: number; loss: number } | null = null;
+  /** 最近一次模拟使用的酒馆等级 */
+  private bgSimTiers: { mine: number; opp: number } | null = null;
   /** 本局异常 cardId（一局通常 0~1，偶发两个时保留先见到的） */
   private bgAnomalyCardId: string | null = null;
   /** 我方饰品：entityId → cardId（去重） */
@@ -434,6 +436,7 @@ export class Tracker {
     this.bgMinionCombat.clear();
     this.myCombatBoard = null;
     this.bgSimResult = null;
+    this.bgSimTiers = null;
     this.bgAnomalyCardId = null;
     this.bgMyTrinkets.clear();
     this.bgSeenRaces.clear();
@@ -1205,17 +1208,20 @@ export class Tracker {
   private refreshBgSim(): void {
     if (!this.bgMode || this.getSettings().showBgSim === false) {
       this.bgSimResult = null;
+      this.bgSimTiers = null;
       return;
     }
     const mine = this.myCombatBoard?.cards;
     const opp = this.latestOppBoardCards();
     if (!mine?.length || !opp?.length) {
       this.bgSimResult = null;
+      this.bgSimTiers = null;
       return;
     }
     const myTier = this.bgTechLevelForPlayer(this.myPlayerId);
     const oppPid = this.bgNextOppPid || 0;
     const oppTier = oppPid ? this.bgTechLevelForPlayer(oppPid) : 1;
+    this.bgSimTiers = { mine: myTier, opp: oppTier };
     const r = simulateBattle(
       mine.map((c) => this.cardToSim(c)),
       opp.map((c) => this.cardToSim(c)),
@@ -1505,6 +1511,7 @@ export class Tracker {
     }
     if (this.bgSimResult) out.simResult = { ...this.bgSimResult };
     else if (this.getSettings().showBgSim === false) out.simResult = null;
+    if (this.bgSimTiers) out.simTiers = { ...this.bgSimTiers };
     if (this.bgAnomalyCardId) {
       out.anomaly = {
         cardId: this.bgAnomalyCardId,

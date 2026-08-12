@@ -39,6 +39,70 @@ test('ArenaLogParser: begin / hero / pick(中文名) / contains', () => {
   assert.equal(events.length, 0);
 });
 
+test('ArenaLogParser: 回显去重 / 英雄技能过滤 / 快照行携带英雄 / 重抽 / 模式（真实日志场景）', () => {
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+
+  parser.handleLine(L('DraftManager.OnBegin - Got new draft deck with ID: 123'));
+  parser.handleLine(L('SetDraftMode - DRAFTING'));
+  // 英雄技能选择（bp 结尾）忽略；英雄选择回显两次只算一次
+  parser.handleLine(L('Client chooses: 变形 (HERO_06bp)'));
+  parser.handleLine(L('Client chooses: 玛法里奥·怒风 (HERO_06)'));
+  parser.handleLine(L('Client chooses: 玛法里奥·怒风 (HERO_06)'));
+  // 普通选牌回显只算一次；隔了其他行之后的相同选择是合法的第二张
+  parser.handleLine(L('Client chooses: 荒野新星 (WW_818)'));
+  parser.handleLine(L('Client chooses: 荒野新星 (WW_818)'));
+  parser.handleLine(L('SetDraftMode - ACTIVE_DRAFT_DECK'));
+  parser.handleLine(L('Client chooses: 荒野新星 (WW_818)'));
+  // 恢复中的轮抽：快照行自带英雄
+  parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'));
+  parser.handleLine(L('Draft deck contains card AAA_1'));
+  // 重抽后新快照
+  parser.handleLine(L('DraftManager.OnRedraftBegin - Got new redraft deck with ID: 1000'));
+  parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'));
+  parser.handleLine(L('Draft deck contains card BBB_2'));
+  parser.handleLine(L('SetDraftMode - IN_REWARDS'));
+
+  assert.deepEqual(events, [
+    { type: 'begin' },
+    { type: 'mode', mode: 'DRAFTING' },
+    { type: 'hero', heroCardId: 'HERO_06' },
+    { type: 'pick', cardId: 'WW_818', name: '荒野新星' },
+    { type: 'mode', mode: 'ACTIVE_DRAFT_DECK' },
+    { type: 'pick', cardId: 'WW_818', name: '荒野新星' },
+    { type: 'hero', heroCardId: 'HERO_09' },
+    { type: 'containsBegin' },
+    { type: 'contains', cardId: 'AAA_1' },
+    { type: 'redraftBegin' },
+    { type: 'hero', heroCardId: 'HERO_09' },
+    { type: 'containsBegin' },
+    { type: 'contains', cardId: 'BBB_2' },
+    { type: 'mode', mode: 'IN_REWARDS' },
+  ]);
+});
+
+test('ArenaStore: 重抽快照整体替换 + markDone 结束当前轮', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena2-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  store.beginRun();
+  store.beginContains();
+  store.addContains('OLD_1');
+  store.addContains('OLD_2');
+  store.list();
+  assert.equal(store.current()!.deck?.length, 2);
+
+  // 重抽后的新快照整体替换旧牌集
+  store.beginContains();
+  store.addContains('REDRAFTED');
+  store.list();
+  assert.deepEqual(store.current()!.deck, [{ cardId: 'REDRAFTED', count: 1 }]);
+
+  // IN_REWARDS → 当前轮结束
+  store.markDone();
+  assert.equal(store.current(), undefined);
+});
+
 test('ArenaStore: CRUD、contains 快照与重载', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-'));
   const file = path.join(dir, 'arena.json');

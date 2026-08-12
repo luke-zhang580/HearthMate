@@ -266,6 +266,8 @@ interface BgVM {
   myCombatBoard?: BgBoardSnapVM;
   /** 本地战斗模拟胜率（百分比 0–100）；不足或关闭时为 null */
   simResult?: { win: number; tie: number; loss: number } | null;
+  /** 模拟用酒馆等级（我方 / 对手） */
+  simTiers?: { mine: number; opp: number };
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
   anomaly?: { cardId: string; name: string };
   /** 我方已获得饰品 */

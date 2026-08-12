@@ -1071,8 +1071,8 @@ function pickOppCombatBoard(bg: BgVM): { turn: number; cards: BgBoardCardVM[]; l
 }
 
 function bgTierFromHeroes(bg: BgVM, mine: boolean): number {
+  if (bg.simTiers) return mine ? bg.simTiers.mine : bg.simTiers.opp;
   if (mine) {
-    // 我方：无 isNextOpponent 的、带 techLevel 的英雄里取最高/第一个
     const me = bg.heroes.find((h) => !h.isNextOpponent && h.techLevel != null);
     return me?.techLevel && me.techLevel > 0 ? me.techLevel : 1;
   }

@@ -220,6 +220,8 @@ export interface BgVM {
    * 简化估算，非完整 Bob's Buddy。
    */
   simResult?: { win: number; tie: number; loss: number } | null;
+  /** 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC */
+  simTiers?: { mine: number; opp: number };
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
   anomaly?: { cardId: string; name: string };
   /** 我方已获得饰品 */
