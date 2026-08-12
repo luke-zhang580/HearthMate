@@ -1,3 +1,4 @@
+import { simulateBattle, type SimMinion } from './bgSim';
 import type { ArchetypeDb } from './archetypes';
 import { CardsDb, type CardData } from './cards';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
@@ -9,6 +10,7 @@ import { normalizeSecretId, SecretTrigger, secretsEliminatedBy } from './hs/secr
 import { QualityStore } from './quality';
 import type {
   AppSettings,
+  BgBoardCardVM,
   BgHeroVM,
   BgPoolVM,
   BgVM,
@@ -55,10 +57,24 @@ interface EffectEntry {
   total?: number;
 }
 
-/** 战棋单次阵容快照（内部） */
+/** 战棋单次阵容快照（内部；含战斗属性） */
 interface BgBoardSnap {
   turn: number;
-  cards: { cardId: string; name: string; cost: number }[];
+  cards: BgBoardCardVM[];
+}
+
+/** 战棋随从战斗标签缓存（entityId → 实时 tag） */
+interface BgMinionCombat {
+  atk: number;
+  /** HEALTH 最大值 */
+  health: number;
+  /** DAMAGE 已受伤，有效生命 = health - damage */
+  damage: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
 }
 
 /** 战棋英雄内部状态 */
@@ -72,7 +88,7 @@ interface BgHeroEntry {
   techLevel?: number;
   place?: number;
   isNextOpponent?: boolean;
-  lastBoard?: { cardId: string; name: string; cost: number }[];
+  lastBoard?: BgBoardCardVM[];
   /** 交手阵容历史；同 turn 覆盖；最多保留最近 6 条 */
   boards?: BgBoardSnap[];
   /** 该英雄已获得的饰品（entityId 去重） */
@@ -213,17 +229,21 @@ export class Tracker {
    * 上次交手阵容缓冲。战斗开始时清空；对手随从入 PLAY 时追加。
    * 归属：优先挂到 isNextOpponent 英雄，否则挂 controller 对应英雄，再否则全局槽。
    */
-  private bgBoardBuf: { cardId: string; name: string; cost: number }[] = [];
+  private bgBoardBuf: BgBoardCardVM[] = [];
   private bgBoardCollecting = false;
   /** 本轮战斗快照所属回合（begin 时冻结，避免 commit 时 TURN 已前进） */
   private bgBoardSnapTurn = 0;
-  private bgLastBoardGlobal: { cardId: string; name: string; cost: number }[] = [];
+  private bgLastBoardGlobal: BgBoardCardVM[] = [];
   /** 无归属英雄时的交手历史（与 bgLastBoardGlobal 同步） */
   private bgBoardsGlobal: BgBoardSnap[] = [];
   /** 我方场上随从：entityId → 卡面信息（进 PLAY 加、出 PLAY 删） */
   private bgMyPlayMinions = new Map<number, { cardId: string; name: string; cost: number }>();
+  /** 战棋随从战斗属性（双方；随 entityTag 更新） */
+  private bgMinionCombat = new Map<number, BgMinionCombat>();
   /** 战斗开始时我方阵容快照 */
   private myCombatBoard: BgBoardSnap | null = null;
+  /** 本地战斗模拟胜率（百分比）；无数据或关闭设置为 null */
+  private bgSimResult: { win: number; tie: number; loss: number } | null = null;
   /** 本局异常 cardId（一局通常 0~1，偶发两个时保留先见到的） */
   private bgAnomalyCardId: string | null = null;
   /** 我方饰品：entityId → cardId（去重） */
@@ -411,7 +431,9 @@ export class Tracker {
     this.bgLastBoardGlobal = [];
     this.bgBoardsGlobal = [];
     this.bgMyPlayMinions.clear();
+    this.bgMinionCombat.clear();
     this.myCombatBoard = null;
+    this.bgSimResult = null;
     this.bgAnomalyCardId = null;
     this.bgMyTrinkets.clear();
     this.bgSeenRaces.clear();
@@ -1059,16 +1081,45 @@ export class Tracker {
     this.snapshotMyCombatBoard();
   }
 
+  /** 从战斗标签缓存组装阵容随从条目 */
+  private makeBgBoardCard(
+    entityId: number,
+    cardId: string,
+    name: string,
+    cost: number,
+  ): BgBoardCardVM {
+    const st = this.bgMinionCombat.get(entityId);
+    const maxHp = st?.health ?? 0;
+    const dmg = st?.damage ?? 0;
+    const card: BgBoardCardVM = {
+      cardId,
+      name,
+      cost,
+      atk: st?.atk ?? 0,
+      health: Math.max(0, maxHp - dmg),
+    };
+    if (st?.taunt) card.taunt = true;
+    if (st?.divineShield) card.divineShield = true;
+    if (st?.poisonous) card.poisonous = true;
+    if (st?.windfury) card.windfury = true;
+    if (st?.reborn) card.reborn = true;
+    return card;
+  }
+
   /** 把当前我方 PLAY 区随从复制为 myCombatBoard */
   private snapshotMyCombatBoard(): void {
+    const cards: BgBoardCardVM[] = [];
+    for (const [eid, info] of this.bgMyPlayMinions) {
+      cards.push(this.makeBgBoardCard(eid, info.cardId, info.name, info.cost));
+    }
     this.myCombatBoard = {
       turn: this.bgBoardSnapTurn || this.game.turn,
-      cards: [...this.bgMyPlayMinions.values()].map((c) => ({ ...c })),
+      cards,
     };
   }
 
   /** 同 turn 覆盖写入；超出上限丢弃最旧 */
-  private appendBoardsHistory(list: BgBoardSnap[], cards: { cardId: string; name: string; cost: number }[]): void {
+  private appendBoardsHistory(list: BgBoardSnap[], cards: BgBoardCardVM[]): void {
     const turn = this.bgBoardSnapTurn || this.game.turn;
     const entry: BgBoardSnap = { turn, cards: cards.map((c) => ({ ...c })) };
     const idx = list.findIndex((b) => b.turn === turn);
@@ -1078,7 +1129,7 @@ export class Tracker {
   }
 
   /** 归属成功：更新 lastBoard + boards 历史 */
-  private applyBgBoardSnap(snap: { cardId: string; name: string; cost: number }[]): void {
+  private applyBgBoardSnap(snap: BgBoardCardVM[]): void {
     if (snap.length === 0) return;
     let target = [...this.heroesBg.values()].find((h) => h.isNextOpponent);
     if (!target && this.bgNextOppPid) {
@@ -1093,6 +1144,7 @@ export class Tracker {
       this.bgLastBoardGlobal = snap;
       this.appendBoardsHistory(this.bgBoardsGlobal, snap);
     }
+    this.refreshBgSim();
   }
 
   private commitBgBoardSnap(): void {
@@ -1110,6 +1162,70 @@ export class Tracker {
     this.applyBgBoardSnap(snap);
   }
 
+  /** 我方/对手酒馆等级（缺省 1） */
+  private bgTechLevelForPlayer(playerId: number): number {
+    const eid = this.bgPlayerHero.get(playerId);
+    const h = eid ? this.heroesBg.get(eid) : undefined;
+    return h?.techLevel && h.techLevel > 0 ? h.techLevel : 1;
+  }
+
+  private latestOppBoardCards(): BgBoardCardVM[] | null {
+    const next = [...this.heroesBg.values()].find((h) => h.isNextOpponent);
+    if (next?.lastBoard?.length) return next.lastBoard;
+    if (next?.boards?.length) {
+      const latest = [...next.boards].sort((a, b) => b.turn - a.turn)[0];
+      if (latest?.cards.length) return latest.cards;
+    }
+    for (const h of this.heroesBg.values()) {
+      if (h.lastBoard?.length) return h.lastBoard;
+    }
+    if (this.bgLastBoardGlobal.length) return this.bgLastBoardGlobal;
+    return null;
+  }
+
+  private cardToSim(c: BgBoardCardVM): SimMinion {
+    const s: SimMinion = {
+      cardId: c.cardId,
+      atk: c.atk ?? 0,
+      health: c.health ?? 0,
+      cost: c.cost,
+    };
+    if (c.taunt) s.taunt = true;
+    if (c.divineShield) s.divineShield = true;
+    if (c.poisonous) s.poisonous = true;
+    if (c.windfury) s.windfury = true;
+    if (c.reborn) s.reborn = true;
+    return s;
+  }
+
+  /**
+   * 双方阵容就绪且 showBgSim 时跑本地模拟，写入百分比胜率。
+   * TODO(复盘重摆)：悬浮层重排后应走 IPC 重跑；当前仅自动模拟。
+   */
+  private refreshBgSim(): void {
+    if (!this.bgMode || this.getSettings().showBgSim === false) {
+      this.bgSimResult = null;
+      return;
+    }
+    const mine = this.myCombatBoard?.cards;
+    const opp = this.latestOppBoardCards();
+    if (!mine?.length || !opp?.length) {
+      this.bgSimResult = null;
+      return;
+    }
+    const myTier = this.bgTechLevelForPlayer(this.myPlayerId);
+    const oppPid = this.bgNextOppPid || 0;
+    const oppTier = oppPid ? this.bgTechLevelForPlayer(oppPid) : 1;
+    const r = simulateBattle(
+      mine.map((c) => this.cardToSim(c)),
+      opp.map((c) => this.cardToSim(c)),
+      myTier,
+      oppTier,
+    );
+    const pct = (n: number) => Math.round((n / r.iterations) * 100);
+    this.bgSimResult = { win: pct(r.win), tie: pct(r.tie), loss: pct(r.loss) };
+  }
+
   /** 维护我方场上随从 Map（MINION 判定复用对手快照模式） */
   private trackBgMyPlayMinion(ev: Extract<PowerEvent, { type: 'zone' }>): void {
     if (ev.controller !== this.myPlayerId || !ev.cardId) return;
@@ -1124,6 +1240,7 @@ export class Tracker {
       });
     } else if (ev.from === 'PLAY') {
       this.bgMyPlayMinions.delete(ev.entityId);
+      this.bgMinionCombat.delete(ev.entityId);
     }
   }
 
@@ -1154,9 +1271,11 @@ export class Tracker {
       if (!this.bgBoardCollecting) this.beginBgBoardSnap();
       const name = card?.name ?? ev.cardId;
       const cost = card?.cost ?? 0;
-      this.bgBoardBuf.push({ cardId: ev.cardId, name, cost });
+      this.bgBoardBuf.push(this.makeBgBoardCard(ev.entityId, ev.cardId, name, cost));
       // 战斗中实时刷新，便于 UI 在回合切回前也能看到
       this.attachBgBoardLive();
+    } else if (ev.from === 'PLAY' && ev.controller !== this.myPlayerId) {
+      this.bgMinionCombat.delete(ev.entityId);
     }
   }
 
@@ -1215,18 +1334,38 @@ export class Tracker {
     hero.trinkets.push({ entityId, cardId });
   }
 
-  /** entityTag：血/甲/伤/等级/名次/下个对手 */
+  /** entityTag：血/甲/伤/等级/名次/下个对手；战棋下随从战斗属性 */
   private applyBgTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
     switch (ev.tag) {
       case 'HEALTH':
       case 'ARMOR':
       case 'DAMAGE': {
-        // HEALTH 等仅对 HERO 发出；由此注册英雄（含非 TB_BaconShop 前缀的宽松路径）
-        const h = this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
-        if (!h) break;
-        if (ev.tag === 'HEALTH') h.health = ev.value;
-        else if (ev.tag === 'ARMOR') h.armor = ev.value;
-        else h.damage = ev.value;
+        // 已登记英雄 / 英雄卡 / ARMOR → 走英雄路径；其余视为随从战斗属性
+        const asHero =
+          ev.tag === 'ARMOR' ||
+          this.heroesBg.has(ev.entityId) ||
+          (!!ev.cardId && this.looksLikeBgHero(ev.cardId));
+        if (asHero) {
+          const h = this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
+          if (!h) break;
+          if (ev.tag === 'HEALTH') h.health = ev.value;
+          else if (ev.tag === 'ARMOR') h.armor = ev.value;
+          else h.damage = ev.value;
+        } else {
+          this.applyBgMinionCombatTag(ev);
+        }
+        break;
+      }
+      case 'ATK':
+      case 'TAUNT':
+      case 'DIVINE_SHIELD':
+      case 'POISONOUS':
+      case 'VENOMOUS':
+      case 'WINDFURY':
+      case 'REBORN':
+      case 'DEATHRATTLE': {
+        // DEATHRATTLE 仅接收（模拟器不使用）；其余写入战斗缓存
+        if (ev.tag !== 'DEATHRATTLE') this.applyBgMinionCombatTag(ev);
         break;
       }
       case 'PLAYER_TECH_LEVEL':
@@ -1251,6 +1390,48 @@ export class Tracker {
         this.refreshBgNextOppFlags();
         break;
       }
+    }
+  }
+
+  /** 更新随从 ATK/HEALTH/DAMAGE/关键字缓存 */
+  private applyBgMinionCombatTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
+    let st = this.bgMinionCombat.get(ev.entityId);
+    if (!st) {
+      st = { atk: 0, health: 0, damage: 0 };
+      this.bgMinionCombat.set(ev.entityId, st);
+    }
+    const on = ev.value > 0;
+    switch (ev.tag) {
+      case 'ATK':
+        st.atk = ev.value;
+        break;
+      case 'HEALTH':
+        st.health = ev.value;
+        break;
+      case 'DAMAGE':
+        st.damage = ev.value;
+        break;
+      case 'TAUNT':
+        if (on) st.taunt = true;
+        else delete st.taunt;
+        break;
+      case 'DIVINE_SHIELD':
+        if (on) st.divineShield = true;
+        else delete st.divineShield;
+        break;
+      case 'POISONOUS':
+      case 'VENOMOUS':
+        if (on) st.poisonous = true;
+        else delete st.poisonous;
+        break;
+      case 'WINDFURY':
+        if (on) st.windfury = true;
+        else delete st.windfury;
+        break;
+      case 'REBORN':
+        if (on) st.reborn = true;
+        else delete st.reborn;
+        break;
     }
   }
 
@@ -1322,6 +1503,8 @@ export class Tracker {
         cards: this.myCombatBoard.cards.map((c) => ({ ...c })),
       };
     }
+    if (this.bgSimResult) out.simResult = { ...this.bgSimResult };
+    else if (this.getSettings().showBgSim === false) out.simResult = null;
     if (this.bgAnomalyCardId) {
       out.anomaly = {
         cardId: this.bgAnomalyCardId,

@@ -441,14 +441,33 @@ export class PowerLogParser {
       case 'NEXT_OPPONENT_PLAYER_ID':
       case 'HEALTH':
       case 'ARMOR':
-      case 'DAMAGE': {
-        // HEALTH/ARMOR/DAMAGE 仅对英雄实体发出，避免随从等造成事件洪水
-        if (
-          (tag === 'HEALTH' || tag === 'ARMOR' || tag === 'DAMAGE') &&
-          e.tags.get('CARDTYPE') !== 'HERO'
-        ) {
-          break;
+      case 'DAMAGE':
+      // 战棋随从战斗属性（仅 GT_BATTLEGROUNDS* 下对 MINION 发出，避免构筑对局洪水）
+      case 'ATK':
+      case 'TAUNT':
+      case 'DIVINE_SHIELD':
+      case 'POISONOUS':
+      case 'VENOMOUS':
+      case 'WINDFURY':
+      case 'REBORN':
+      case 'DEATHRATTLE': {
+        const cardType = e.tags.get('CARDTYPE') ?? '';
+        const isHero = cardType === 'HERO';
+        const isMinion = cardType === 'MINION';
+        const bg =
+          this.meta.gameType === 'GT_BATTLEGROUNDS' ||
+          this.meta.gameType === 'GT_BATTLEGROUNDS_FRIENDLY';
+
+        // HEALTH/ARMOR/DAMAGE：英雄始终发出；战棋下随从也发出（战斗快照需要）
+        if (tag === 'HEALTH' || tag === 'ARMOR' || tag === 'DAMAGE') {
+          if (!isHero && !(bg && isMinion && tag !== 'ARMOR')) break;
+        } else if (tag === 'ATK' || tag === 'TAUNT' || tag === 'DIVINE_SHIELD' ||
+          tag === 'POISONOUS' || tag === 'VENOMOUS' || tag === 'WINDFURY' ||
+          tag === 'REBORN' || tag === 'DEATHRATTLE') {
+          // 其余战斗关键字：仅战棋 MINION
+          if (!bg || !isMinion) break;
         }
+
         const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
         this.onEvent({
           type: 'entityTag',

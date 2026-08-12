@@ -9,8 +9,9 @@ function m(partial: Partial<SimMinion> & Pick<SimMinion, 'atk' | 'health'>): Sim
 }
 
 test('bgSim: 1v1 剧毒必胜（固定种子）', () => {
+  // 对手 0 攻：避免同时结算时双方互换打死导致平局
   const mine = [m({ cardId: 'POISON', atk: 1, health: 5, poisonous: true })];
-  const opp = [m({ cardId: 'FAT', atk: 10, health: 50 })];
+  const opp = [m({ cardId: 'FAT', atk: 0, health: 50 })];
   const r = simulateBattle(mine, opp, 1, 1, 200, SEED);
   assert.equal(r.iterations, 200);
   assert.equal(r.win, 200);

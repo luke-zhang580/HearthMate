@@ -321,6 +321,181 @@ function renderMatchTrend(recs: MatchRecord[]): void {
   }
 }
 
+/** 离屏 canvas 绘制 900×500 战绩分享图（深色底 + 金色描边） */
+function buildShareImageDataUrl(recs: MatchRecord[]): string {
+  const W = 900;
+  const H = 500;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  const gold = '#d4af6a';
+  const goldDim = '#a8874b';
+  const bg = '#131120';
+  const panel = '#1c1830';
+  const text = '#f0e6d2';
+  const muted = '#9a8f7a';
+
+  // 背景
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // 金色描边
+  ctx.strokeStyle = gold;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(12, 12, W - 24, H - 24);
+  ctx.strokeStyle = goldDim;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(20, 20, W - 40, H - 40);
+
+  // 标题
+  ctx.fillStyle = gold;
+  ctx.font = 'bold 36px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText('HearthMate', 48, 68);
+
+  const { w, l, total, rate } = wlOf(recs);
+  let rangeText = t('share.noData');
+  if (recs.length) {
+    const times = recs.map((m) => m.ts).sort((a, b) => a - b);
+    const fmtD = (ts: number) =>
+      new Date(ts).toLocaleDateString(state?.lang ?? 'zh-CN', { year: 'numeric', month: 'short', day: 'numeric' });
+    rangeText = fmt('share.range', { from: fmtD(times[0]!), to: fmtD(times[times.length - 1]!) });
+  }
+  ctx.fillStyle = muted;
+  ctx.font = '16px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(rangeText, 48, 98);
+
+  // 大数字：场次 / 胜率
+  ctx.fillStyle = panel;
+  roundRect(ctx, 48, 120, 240, 110, 10);
+  ctx.fill();
+  ctx.strokeStyle = goldDim;
+  ctx.stroke();
+  ctx.fillStyle = muted;
+  ctx.font = '14px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(t('share.games'), 68, 148);
+  ctx.fillStyle = text;
+  ctx.font = 'bold 48px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(String(total), 68, 204);
+
+  ctx.fillStyle = panel;
+  roundRect(ctx, 308, 120, 240, 110, 10);
+  ctx.fill();
+  ctx.strokeStyle = goldDim;
+  ctx.stroke();
+  ctx.fillStyle = muted;
+  ctx.font = '14px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(t('share.winrate'), 328, 148);
+  ctx.fillStyle = gold;
+  ctx.font = 'bold 48px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(`${rate}%`, 328, 204);
+  ctx.fillStyle = muted;
+  ctx.font = '14px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(`${w}-${l}`, 328 + ctx.measureText(`${rate}%`).width + 16, 204);
+
+  // 分职业胜率前 5
+  ctx.fillStyle = gold;
+  ctx.font = 'bold 16px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(t('share.byClass'), 48, 270);
+
+  const byClass = new Map<string, MatchRecord[]>();
+  for (const m of recs) {
+    const k = m.myClass || '_';
+    if (!byClass.has(k)) byClass.set(k, []);
+    byClass.get(k)!.push(m);
+  }
+  const topClasses = [...byClass.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 5);
+  let y = 292;
+  for (const [klass, list] of topClasses) {
+    const st = wlOf(list);
+    const label = klass === '_' ? t('misc.unknown') : tEnum('class', klass);
+    ctx.fillStyle = text;
+    ctx.font = '13px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.fillText(label, 48, y + 12);
+    // 条背景
+    ctx.fillStyle = '#2a2440';
+    roundRect(ctx, 160, y, 280, 14, 4);
+    ctx.fill();
+    // 胜率填充
+    if (st.rate > 0) {
+      ctx.fillStyle = gold;
+      roundRect(ctx, 160, y, Math.max(4, (280 * st.rate) / 100), 14, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = muted;
+    ctx.fillText(fmt('matches.barLine', { w: st.w, l: st.l, rate: st.rate }), 450, y + 12);
+    y += 28;
+  }
+  if (!topClasses.length) {
+    ctx.fillStyle = muted;
+    ctx.font = '13px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.fillText(t('share.noData'), 48, y + 12);
+  }
+
+  // 月度趋势迷你条
+  ctx.fillStyle = gold;
+  ctx.font = 'bold 16px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(t('share.trend'), 580, 270);
+
+  const byMonth = new Map<string, MatchRecord[]>();
+  for (const m of recs) {
+    const k = monthKey(m.ts);
+    if (!byMonth.has(k)) byMonth.set(k, []);
+    byMonth.get(k)!.push(m);
+  }
+  const months = [...byMonth.keys()].sort().slice(-8);
+  const maxN = Math.max(...months.map((k) => byMonth.get(k)!.length), 1);
+  const barW = 28;
+  const gap = 10;
+  const baseX = 580;
+  const baseY = 430;
+  const maxH = 120;
+  months.forEach((ym, i) => {
+    const list = byMonth.get(ym)!;
+    const st = wlOf(list);
+    const h = Math.max(6, Math.round((list.length / maxN) * maxH));
+    const x = baseX + i * (barW + gap);
+    const barY = baseY - h;
+    // 负部分（红）在下、胜部分（金）在上 —— 简化为整柱金色按胜率混合
+    ctx.fillStyle = '#3a2a2a';
+    roundRect(ctx, x, barY, barW, h, 3);
+    ctx.fill();
+    const winH = Math.round((h * st.rate) / 100);
+    if (winH > 0) {
+      ctx.fillStyle = gold;
+      roundRect(ctx, x, baseY - winH, barW, winH, 3);
+      ctx.fill();
+    }
+    ctx.fillStyle = muted;
+    ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.fillText(ym.slice(5), x + 4, baseY + 16);
+  });
+  if (!months.length) {
+    ctx.fillStyle = muted;
+    ctx.font = '13px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.fillText(t('share.noData'), 580, 300);
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
 /* ---------- 状态页 ---------- */
 function renderStatus(): void {
   if (!state) return;
@@ -344,7 +519,43 @@ function renderStatus(): void {
   else if (db.status === 'error') setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err');
   else setV('#st-cards', t('cards.idle'));
 
+  const obsRow = $('#st-obs-row');
+  if (state.settings.obsEnabled) {
+    obsRow.classList.remove('hidden');
+    setV(
+      '#st-obs',
+      hs.obsConnected ? t('status.obsConnected') : t('status.obsDisconnected'),
+      hs.obsConnected ? 'ok' : 'warn',
+    );
+  } else {
+    setV('#st-obs', t('status.obsDisabled'));
+  }
+
   $('#btn-preview').textContent = state.settings.overlayPreview ? t('btn.overlayPreview.on') : t('btn.overlayPreview.off');
+
+  const twitchRow = $('#st-twitch-row');
+  if (state.settings.twitchEnabled) {
+    twitchRow.classList.remove('hidden');
+    setV(
+      '#st-twitch',
+      hs.twitchConnected ? t('status.twitch.connected') : t('status.twitch.disconnected'),
+      hs.twitchConnected ? 'ok' : 'warn',
+    );
+  } else {
+    twitchRow.classList.add('hidden');
+  }
+
+  const httpRow = $('#st-http-overlay-row');
+  if (state.settings.httpOverlayEnabled) {
+    httpRow.classList.remove('hidden');
+    if (hs.httpOverlayUrl) {
+      setV('#st-http-overlay', hs.httpOverlayUrl, 'ok');
+    } else {
+      setV('#st-http-overlay', t('status.httpOverlay.failed'), 'err');
+    }
+  } else {
+    httpRow.classList.add('hidden');
+  }
 
   const updateRow = $('#st-update-row');
   if (hs.updateAvailable) {
@@ -717,6 +928,104 @@ function setDeckLibMsg(ok: boolean, text: string): void {
   msg.className = ok ? 'ok' : 'err';
 }
 
+/** 迷你法力曲线柱图 */
+function mkCurveChart(curve: number[]): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'deck-analysis-curve';
+  const title = document.createElement('div');
+  title.className = 'deck-analysis-label';
+  title.textContent = t('analysis.curve');
+  const bars = document.createElement('div');
+  bars.className = 'deck-analysis-bars';
+  const max = Math.max(1, ...curve);
+  for (let i = 0; i < 8; i++) {
+    const col = document.createElement('div');
+    col.className = 'deck-analysis-bar-col';
+    const track = document.createElement('div');
+    track.className = 'deck-analysis-bar-track';
+    const bar = document.createElement('div');
+    bar.className = 'deck-analysis-bar';
+    bar.style.height = `${Math.round((curve[i] / max) * 100)}%`;
+    bar.title = `${i === 7 ? '7+' : i}: ${curve[i]}`;
+    track.append(bar);
+    const lab = document.createElement('span');
+    lab.className = 'deck-analysis-bar-lab';
+    lab.textContent = i === 7 ? '7+' : String(i);
+    col.append(track, lab);
+    bars.append(col);
+  }
+  wrap.append(title, bars);
+  return wrap;
+}
+
+/** 类型分布徽章 */
+function mkTypeBadges(types: DeckAnalysis['types']): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'deck-analysis-types';
+  const title = document.createElement('div');
+  title.className = 'deck-analysis-label';
+  title.textContent = t('analysis.types');
+  const row = document.createElement('div');
+  row.className = 'deck-analysis-type-row';
+  const entries: [string, number][] = [
+    [t('analysis.minion'), types.minion],
+    [t('analysis.spell'), types.spell],
+    [t('analysis.weapon'), types.weapon],
+    [t('analysis.location'), types.location],
+  ];
+  for (const [label, n] of entries) {
+    if (!n) continue;
+    const badge = document.createElement('span');
+    badge.className = 'deck-analysis-type-badge';
+    badge.textContent = `${label} ${n}`;
+    row.append(badge);
+  }
+  wrap.append(title, row);
+  return wrap;
+}
+
+/** DK 符文色块行（仅当有需求时） */
+function mkRuneRow(runes: DeckAnalysis['runes']): HTMLElement | null {
+  if (runes.blood <= 0 && runes.frost <= 0 && runes.unholy <= 0) return null;
+  const row = document.createElement('div');
+  row.className = 'deck-analysis-runes';
+  const items: [string, string, number][] = [
+    ['blood', t('rune.blood'), runes.blood],
+    ['frost', t('rune.frost'), runes.frost],
+    ['unholy', t('rune.unholy'), runes.unholy],
+  ];
+  for (const [cls, label, n] of items) {
+    if (n <= 0) continue;
+    const chip = document.createElement('span');
+    chip.className = `deck-analysis-rune rune-${cls}`;
+    chip.textContent = `${label} ${n}`;
+    row.append(chip);
+  }
+  return row;
+}
+
+/** 卡组分析展开区内容 */
+function renderAnalysisPanel(a: DeckAnalysis | null | undefined): HTMLElement {
+  const panel = document.createElement('div');
+  panel.className = 'deck-analysis';
+  if (!a) {
+    const fail = document.createElement('div');
+    fail.className = 'hint';
+    fail.textContent = t('analysis.fail');
+    panel.append(fail);
+    return panel;
+  }
+  panel.append(mkCurveChart(a.curve), mkTypeBadges(a.types));
+  const dust = document.createElement('div');
+  dust.className = 'deck-analysis-dust';
+  dust.textContent = `💨 ${a.dust}`;
+  dust.title = t('analysis.dust');
+  panel.append(dust);
+  const runes = mkRuneRow(a.runes);
+  if (runes) panel.append(runes);
+  return panel;
+}
+
 function renderDeckLib(): void {
   if (!state) return;
   const list = $('#decklib-list');
@@ -791,6 +1100,23 @@ function renderDeckLib(): void {
       }
     });
 
+    const btnAnalyze = document.createElement('button');
+    btnAnalyze.className = 'btn';
+    btnAnalyze.textContent = t('decklib.analyze');
+    btnAnalyze.addEventListener('click', async () => {
+      if (expandedAnalyzeIds.has(d.id)) {
+        expandedAnalyzeIds.delete(d.id);
+        renderDeckLib();
+        return;
+      }
+      expandedAnalyzeIds.add(d.id);
+      if (!deckAnalysisCache.has(d.code)) {
+        const a = await window.api.analyzeDeck(d.code);
+        deckAnalysisCache.set(d.code, a);
+      }
+      renderDeckLib();
+    });
+
     const btnEdit = document.createElement('button');
     btnEdit.className = 'btn';
     btnEdit.textContent = t('decklib.edit');
@@ -806,11 +1132,16 @@ function renderDeckLib(): void {
       if (!confirm(t('decklib.deleteConfirm'))) return;
       await window.api.deckLibDelete(d.id);
       if (editingDeckId === d.id) editingDeckId = null;
+      expandedAnalyzeIds.delete(d.id);
       await reloadDeckLib();
     });
 
-    actions.append(btnUse, btnCopy, btnEdit, btnDel);
+    actions.append(btnUse, btnCopy, btnAnalyze, btnEdit, btnDel);
     body.append(actions);
+
+    if (expandedAnalyzeIds.has(d.id)) {
+      body.append(renderAnalysisPanel(deckAnalysisCache.get(d.code)));
+    }
 
     if (editingDeckId === d.id) {
       const form = document.createElement('div');
@@ -1123,18 +1454,38 @@ function renderSettings(): void {
   ($('#set-show-effects') as HTMLInputElement).checked = s.showEffects;
   ($('#set-show-bg') as HTMLInputElement).checked = s.showBgPanel;
   ($('#set-notify-turn') as HTMLInputElement).checked = s.notifyTurnFlash;
+  ($('#set-turn-sound') as HTMLInputElement).checked = s.turnSound;
   ($('#set-tray') as HTMLInputElement).checked = s.minimizeToTray;
   ($('#set-autolaunch') as HTMLInputElement).checked = s.autoLaunch;
   ($('#set-clipboard') as HTMLInputElement).checked = s.clipboardWatch;
   ($('#set-updates') as HTMLInputElement).checked = s.checkUpdates;
+  ($('#set-obs-enabled') as HTMLInputElement).checked = s.obsEnabled;
+  ($('#set-twitch') as HTMLInputElement).checked = !!s.twitchEnabled;
+  ($('#set-http-overlay') as HTMLInputElement).checked = !!s.httpOverlayEnabled;
   setIfIdle($('#set-hotkey') as HTMLInputElement, s.hotkeyToggleOverlay);
   setIfIdle($('#set-scale') as HTMLInputElement, String(s.overlayScale));
   setIfIdle($('#set-opacity') as HTMLInputElement, String(s.overlayOpacity));
   setIfIdle($('#set-font-scale') as HTMLInputElement, String(s.overlayFontScale));
   setIfIdle($('#set-hspath') as HTMLInputElement, s.hsPath);
+  setIfIdle($('#set-obs-url') as HTMLInputElement, s.obsUrl);
+  setIfIdle($('#set-obs-password') as HTMLInputElement, s.obsPassword);
+  setIfIdle($('#set-twitch-channel') as HTMLInputElement, s.twitchChannel ?? '');
+  setIfIdle($('#set-twitch-oauth') as HTMLInputElement, s.twitchOauth ?? '');
+  setIfIdle($('#set-http-overlay-port') as HTMLInputElement, String(s.httpOverlayPort ?? 9666));
   $('#set-scale-v').textContent = `${Math.round(s.overlayScale * 100)}%`;
   $('#set-opacity-v').textContent = `${Math.round(s.overlayOpacity * 100)}%`;
   $('#set-font-scale-v').textContent = `${Math.round(s.overlayFontScale * 100)}%`;
+  const urlEl = $('#set-http-overlay-url');
+  if (s.httpOverlayEnabled && state.hs.httpOverlayUrl) {
+    urlEl.textContent = state.hs.httpOverlayUrl;
+    urlEl.className = 'v ok';
+  } else if (s.httpOverlayEnabled) {
+    urlEl.textContent = t('status.httpOverlay.failed');
+    urlEl.className = 'v err';
+  } else {
+    urlEl.textContent = '—';
+    urlEl.className = 'v';
+  }
 }
 
 function render(): void {
@@ -1235,6 +1586,18 @@ function bindEvents(): void {
     else setIoMsg(false, t('matches.backup.cancel'));
   });
 
+  $('#btn-share-image').addEventListener('click', async () => {
+    try {
+      const dataURL = buildShareImageDataUrl(filteredMatches());
+      const res = await window.api.saveShareImage(dataURL);
+      if (res.ok && res.path) setIoMsg(true, fmt('matches.share.ok', { path: res.path }));
+      else if (res.error === 'cancel') setIoMsg(false, t('matches.share.cancel'));
+      else setIoMsg(false, t('matches.share.err'));
+    } catch {
+      setIoMsg(false, t('matches.share.err'));
+    }
+  });
+
   ($('#set-lang') as HTMLSelectElement).addEventListener('change', (e) => {
     void window.api.setLang((e.target as HTMLSelectElement).value);
   });
@@ -1257,10 +1620,14 @@ function bindEvents(): void {
   bindCheck('#set-show-effects', 'showEffects');
   bindCheck('#set-show-bg', 'showBgPanel');
   bindCheck('#set-notify-turn', 'notifyTurnFlash');
+  bindCheck('#set-turn-sound', 'turnSound');
   bindCheck('#set-tray', 'minimizeToTray');
   bindCheck('#set-autolaunch', 'autoLaunch');
   bindCheck('#set-clipboard', 'clipboardWatch');
   bindCheck('#set-updates', 'checkUpdates');
+  bindCheck('#set-obs-enabled', 'obsEnabled');
+  bindCheck('#set-twitch', 'twitchEnabled');
+  bindCheck('#set-http-overlay', 'httpOverlayEnabled');
 
   ($('#set-hotkey') as HTMLInputElement).addEventListener('change', (e) => {
     void window.api.setSetting({ hotkeyToggleOverlay: (e.target as HTMLInputElement).value.trim() });
@@ -1277,6 +1644,22 @@ function bindEvents(): void {
   });
   ($('#set-hspath') as HTMLInputElement).addEventListener('change', (e) => {
     void window.api.setSetting({ hsPath: (e.target as HTMLInputElement).value.trim() });
+  });
+  ($('#set-obs-url') as HTMLInputElement).addEventListener('change', (e) => {
+    void window.api.setSetting({ obsUrl: (e.target as HTMLInputElement).value.trim() });
+  });
+  ($('#set-obs-password') as HTMLInputElement).addEventListener('change', (e) => {
+    void window.api.setSetting({ obsPassword: (e.target as HTMLInputElement).value });
+  });
+  ($('#set-twitch-channel') as HTMLInputElement).addEventListener('change', (e) => {
+    void window.api.setSetting({ twitchChannel: (e.target as HTMLInputElement).value.trim() });
+  });
+  ($('#set-twitch-oauth') as HTMLInputElement).addEventListener('change', (e) => {
+    void window.api.setSetting({ twitchOauth: (e.target as HTMLInputElement).value.trim() });
+  });
+  ($('#set-http-overlay-port') as HTMLInputElement).addEventListener('change', (e) => {
+    const n = parseInt((e.target as HTMLInputElement).value, 10);
+    void window.api.setSetting({ httpOverlayPort: Number.isFinite(n) ? n : 9666 });
   });
 
   $('#btn-reset-overlay').addEventListener('click', () => {

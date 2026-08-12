@@ -113,6 +113,8 @@ interface AppSettings {
   showEffects: boolean;
   /** 悬浮层模块：酒馆战棋面板 */
   showBgPanel: boolean;
+  /** 战棋本地战斗模拟（简化估算） */
+  showBgSim: boolean;
   autoDetectDeck: boolean;
   hsPath: string;
   overlayPosDeck: { x: number; y: number };
@@ -147,6 +149,16 @@ interface AppSettings {
   obsPassword: string;
   /** 我方回合开始时播放轻提示音 */
   turnSound: boolean;
+  /** Twitch 聊天机器人开关 */
+  twitchEnabled: boolean;
+  /** Twitch 频道名（不含 #） */
+  twitchChannel: string;
+  /** Twitch OAuth token（明文存本地 settings.json） */
+  twitchOauth: string;
+  /** OBS 浏览器源 HTTP 服务开关 */
+  httpOverlayEnabled: boolean;
+  /** OBS 浏览器源监听端口（仅 127.0.0.1） */
+  httpOverlayPort: number;
 }
 
 interface SecretCardVM {
@@ -211,10 +223,24 @@ interface EffectsVM {
   opp: EffectVM[];
 }
 
+/** 酒馆战棋：阵容中的单张随从（含战斗属性） */
+interface BgBoardCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  atk?: number;
+  health?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+}
+
 /** 酒馆战棋：单次交手阵容快照 */
 interface BgBoardSnapVM {
   turn: number;
-  cards: { cardId: string; name: string; cost: number }[];
+  cards: BgBoardCardVM[];
 }
 
 /** 酒馆战棋：单个英雄行 */
@@ -226,7 +252,7 @@ interface BgHeroVM {
   techLevel?: number;
   place?: number;
   isNextOpponent?: boolean;
-  lastBoard?: { cardId: string; name: string; cost: number }[];
+  lastBoard?: BgBoardCardVM[];
   /** 与该英雄的交手阵容历史（最近若干次） */
   boards?: BgBoardSnapVM[];
   /** 该英雄已获得的饰品（若日志可见） */
@@ -238,6 +264,8 @@ interface BgVM {
   heroes: BgHeroVM[];
   /** 上次战斗开始时我方场上随从快照 */
   myCombatBoard?: BgBoardSnapVM;
+  /** 本地战斗模拟胜率（百分比 0–100）；不足或关闭时为 null */
+  simResult?: { win: number; tie: number; loss: number } | null;
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
   anomaly?: { cardId: string; name: string };
   /** 我方已获得饰品 */
@@ -364,6 +392,10 @@ interface AppState {
     updateAvailable?: string;
     /** OBS WebSocket 是否已连接 */
     obsConnected?: boolean;
+    /** Twitch IRC 机器人是否已连接 */
+    twitchConnected?: boolean;
+    /** OBS 浏览器源地址；启动失败时为 undefined */
+    httpOverlayUrl?: string;
   };
   cardsDb: {
     status: 'idle' | 'downloading' | 'ready' | 'error';
@@ -380,6 +412,8 @@ interface AppState {
   effects: EffectsVM | null;
   bg: BgVM | null;
   bgPool: BgPoolVM | null;
+  /** 本地 meta 卡牌表现；无数据时为 null */
+  metaStats: Record<string, { wr?: number; mullKeep?: number; mullWr?: number }> | null;
 }
 
 interface Window {

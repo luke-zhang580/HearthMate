@@ -33,7 +33,7 @@ body {
   height: 100vh;
 }
 
-/* ---------- 侧边栏 ---------- */
+/* ---------- ??? ---------- */
 #sidebar {
   width: 190px;
   background: var(--bg2);
@@ -98,7 +98,7 @@ nav {
   padding: 8px;
 }
 
-/* ---------- 内容区 ---------- */
+/* ---------- ??? ---------- */
 #content {
   flex: 1;
   overflow-y: auto;
@@ -209,7 +209,7 @@ h2 {
   line-height: 1.6;
 }
 
-/* ---------- 卡组 ---------- */
+/* ---------- ?? ---------- */
 #deck-meta {
   margin-bottom: 12px;
   color: var(--text-dim);
@@ -251,7 +251,7 @@ h2 {
   filter: grayscale(0.7);
 }
 
-/* ---------- 卡牌品质（1 金色 / 2 钻石 / 3 异画） ---------- */
+/* ---------- ?????1 ?? / 2 ?? / 3 ??? ---------- */
 .deck-row.q-1 {
   border-color: rgba(255, 205, 100, 0.5);
 }
@@ -384,7 +384,7 @@ input[type='text']:focus {
 #import-msg.ok { color: var(--green); }
 #import-msg.err { color: var(--red); }
 
-/* ---------- 战绩 ---------- */
+/* ---------- ?? ---------- */
 .winrate {
   font-size: 15px;
   color: var(--gold);
@@ -651,7 +651,7 @@ td {
 td.win { color: var(--green); font-weight: 600; }
 td.loss { color: var(--red); font-weight: 600; }
 
-/* 战绩行：可点击展开明细 */
+/* ??????????? */
 tr.match-row {
   cursor: pointer;
 }
@@ -750,7 +750,7 @@ tr.match-detail-row td {
   }
 }
 
-/* ---------- 卡组库 ---------- */
+/* ---------- ??? ---------- */
 .decklib-form input,
 .decklib-form textarea {
   margin-bottom: 8px;
@@ -867,13 +867,113 @@ tr.match-detail-row td {
   margin-bottom: 8px;
 }
 
+/* ---------- ??????? ---------- */
+.deck-analysis {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.deck-analysis-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+
+.deck-analysis-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 56px;
+}
+
+.deck-analysis-bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  gap: 3px;
+  min-width: 0;
+}
+
+.deck-analysis-bar-track {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+
+.deck-analysis-bar {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, var(--gold) 0%, rgba(212, 175, 106, 0.45) 100%);
+}
+
+.deck-analysis-bar-lab {
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-analysis-type-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.deck-analysis-type-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.deck-analysis-dust {
+  font-size: 13px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-analysis-runes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.deck-analysis-rune {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-analysis-rune.rune-blood {
+  background: #8b2a2a;
+}
+
+.deck-analysis-rune.rune-frost {
+  background: #3a6a9a;
+}
+
+.deck-analysis-rune.rune-unholy {
+  background: #3a7a4a;
+}
+
 @media (max-width: 900px) {
   .stats-grid {
     grid-template-columns: 1fr;
   }
 }
 
-/* ---------- 设置 ---------- */
+/* ---------- ?? ---------- */
 .settings .row {
   display: flex;
   justify-content: space-between;
@@ -940,7 +1040,7 @@ input[type='range'] {
   outline: 1px solid rgba(212, 175, 106, 0.55);
 }
 
-/* ---------- 悬停卡牌大图 ---------- */
+/* ---------- ?????? ---------- */
 #main-card-pop {
   position: fixed;
   z-index: 50;
@@ -1061,7 +1161,7 @@ input[type='range'] {
   border-radius: 8px;
 }
 
-/* ---------- 剪贴板卡组码横幅 ---------- */
+/* ---------- ???????? ---------- */
 .hidden {
   display: none !important;
 }
@@ -1094,7 +1194,7 @@ input[type='range'] {
   opacity: 0.85;
 }
 
-/* ---------- 竞技场轮抽 ---------- */
+/* ---------- ????? ---------- */
 .arena-run {
   margin-bottom: 12px;
 }
@@ -1144,6 +1244,6 @@ input[type='range'] {
   gap: 4px 8px;
 }
 
-/* δ֪���У��ѻ��ߵз����Ƶȣ� */
+/* ???????????????????? */
 .deck-row.unknown .name { color: #9a94b0; font-style: italic; }
 .deck-row.unknown .gem { background: #4a4660; }

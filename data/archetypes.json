@@ -1,75 +1,181 @@
 {
   "version": 1,
-  "_comment": "原型定义需随天梯环境手工维护，社区可直接编辑此文件。内置条目仅为演示示例，使用经典/专家卡 id。",
+  "_comment": "原型库维护方法：1) 随天梯环境增删 archetypes 条目；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（可用 .cache/cards-zhCN.json 或 HearthstoneJSON 核对），宁缺毋滥，勿编造；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
   "archetypes": [
     {
-      "id": "mage-tempo-example",
+      "id": "mage-tempo-classic",
       "klass": "MAGE",
-      "name": { "zh": "节奏法（示例）", "en": "Tempo Mage (example)" },
+      "name": { "zh": "节奏法", "en": "Tempo Mage" },
+      "_comment": "经典节奏法：火妖+法反+寒冰箭体系",
       "coreCards": ["NEW1_012", "EX1_608", "CS2_024", "CS2_029", "EX1_294"],
       "minMatches": 2
     },
     {
-      "id": "mage-freeze-example",
+      "id": "mage-freeze-classic",
       "klass": "MAGE",
-      "name": { "zh": "冰冻法（示例）", "en": "Freeze Mage (example)" },
+      "name": { "zh": "冰冻法", "en": "Freeze Mage" },
+      "_comment": "经典冰冻法：冰枪/暴风雪/寒冰屏障",
       "coreCards": ["CS2_024", "EX1_275", "CS2_028", "EX1_295", "CS2_031", "EX1_279"],
       "minMatches": 2
     },
     {
-      "id": "hunter-face-example",
+      "id": "mage-secret-classic",
+      "klass": "MAGE",
+      "name": { "zh": "奥秘法", "en": "Secret Mage" },
+      "_comment": "经典奥秘法：法术反制+寒冰屏障+镜像实体",
+      "coreCards": ["EX1_294", "EX1_295", "EX1_287", "EX1_289", "CS2_023"],
+      "minMatches": 2
+    },
+    {
+      "id": "hunter-face-classic",
       "klass": "HUNTER",
-      "name": { "zh": "打脸猎（示例）", "en": "Face Hunter (example)" },
+      "name": { "zh": "打脸猎", "en": "Face Hunter" },
+      "_comment": "经典打脸猎：猎人印记+鹰角弓+杀戮命令",
       "coreCards": ["CS2_084", "EX1_536", "EX1_539", "NEW1_031", "EX1_610"],
       "minMatches": 2
     },
     {
-      "id": "warrior-control-example",
+      "id": "hunter-midrange-classic",
+      "klass": "HUNTER",
+      "name": { "zh": "中速猎", "en": "Midrange Hunter" },
+      "_comment": "经典中速猎：长鬃草原狮+关门放狗",
+      "coreCards": ["EX1_534", "EX1_531", "EX1_538", "NEW1_031", "EX1_539"],
+      "minMatches": 2
+    },
+    {
+      "id": "warrior-control-classic",
       "klass": "WARRIOR",
-      "name": { "zh": "控制战（示例）", "en": "Control Warrior (example)" },
+      "name": { "zh": "控制战", "en": "Control Warrior" },
+      "_comment": "经典控制战：铸甲师+盾牌格挡+斩杀+血吼",
       "coreCards": ["EX1_402", "EX1_606", "CS2_108", "EX1_391", "EX1_407", "EX1_411"],
       "minMatches": 2
     },
     {
-      "id": "warlock-zoo-example",
+      "id": "warrior-patron-classic",
+      "klass": "WARRIOR",
+      "name": { "zh": "恩典战", "en": "Patron Warrior" },
+      "_comment": "古墓惊魂恩典战核心：暴乱狂战士+旋风斩+格罗玛什",
+      "coreCards": ["EX1_604", "EX1_400", "EX1_414", "EX1_392", "EX1_603"],
+      "minMatches": 2
+    },
+    {
+      "id": "warlock-zoo-classic",
       "klass": "WARLOCK",
-      "name": { "zh": "动物园（示例）", "en": "Zoo Warlock (example)" },
+      "name": { "zh": "动物园", "en": "Zoo Warlock" },
+      "_comment": "经典动物园：烈焰小鬼+虚空行者+灵魂燃烧",
       "coreCards": ["EX1_319", "CS2_065", "EX1_302", "EX1_316", "CS2_062"],
       "minMatches": 2
     },
     {
-      "id": "paladin-midrange-example",
+      "id": "warlock-hand-classic",
+      "klass": "WARLOCK",
+      "name": { "zh": "手牌术", "en": "Handlock" },
+      "_comment": "经典手牌术：暮光幼龙+山岭巨人+加拉克苏斯",
+      "coreCards": ["EX1_043", "EX1_105", "EX1_620", "EX1_323", "EX1_312"],
+      "minMatches": 2
+    },
+    {
+      "id": "paladin-midrange-classic",
       "klass": "PALADIN",
-      "name": { "zh": "中速骑（示例）", "en": "Midrange Paladin (example)" },
+      "name": { "zh": "中速骑", "en": "Midrange Paladin" },
+      "_comment": "经典中速骑：力量祝福+王者祝福+提里奥",
       "coreCards": ["CS2_087", "CS2_092", "CS2_093", "EX1_349", "EX1_383"],
       "minMatches": 2
     },
     {
-      "id": "rogue-miracle-example",
+      "id": "paladin-secret-classic",
+      "klass": "PALADIN",
+      "name": { "zh": "奥秘骑", "en": "Secret Paladin" },
+      "_comment": "经典奥秘骑：崇高牺牲+忏悔+救赎",
+      "coreCards": ["EX1_130", "EX1_132", "EX1_136", "EX1_379", "EX1_383"],
+      "minMatches": 2
+    },
+    {
+      "id": "rogue-miracle-classic",
       "klass": "ROGUE",
-      "name": { "zh": "奇迹贼（示例）", "en": "Miracle Rogue (example)" },
+      "name": { "zh": "奇迹贼", "en": "Miracle Rogue" },
+      "_comment": "经典奇迹贼：背刺+伺机待发+刺骨+刀扇",
       "coreCards": ["CS2_072", "EX1_145", "EX1_124", "EX1_144", "EX1_129"],
       "minMatches": 2
     },
     {
-      "id": "druid-ramp-example",
+      "id": "rogue-oil-classic",
+      "klass": "ROGUE",
+      "name": { "zh": "油贼", "en": "Oil Rogue" },
+      "_comment": "经典油贼：军情七处+范克里夫+剑刃乱舞",
+      "coreCards": ["EX1_134", "EX1_613", "CS2_233", "CS2_074", "EX1_124"],
+      "minMatches": 2
+    },
+    {
+      "id": "druid-ramp-classic",
       "klass": "DRUID",
-      "name": { "zh": "跳费德（示例）", "en": "Ramp Druid (example)" },
+      "name": { "zh": "跳费德", "en": "Ramp Druid" },
+      "_comment": "经典跳费德：激活+野性成长+滋养+变形",
       "coreCards": ["EX1_169", "CS2_013", "EX1_164", "CS2_012", "EX1_165"],
       "minMatches": 2
     },
     {
-      "id": "priest-control-example",
+      "id": "druid-token-classic",
+      "klass": "DRUID",
+      "name": { "zh": "衍生物德", "en": "Token Druid" },
+      "_comment": "经典铺场德：野性之力+自然之力+野蛮咆哮",
+      "coreCards": ["EX1_160", "EX1_571", "CS2_011", "EX1_158", "EX1_573"],
+      "minMatches": 2
+    },
+    {
+      "id": "priest-control-classic",
       "klass": "PRIEST",
-      "name": { "zh": "控制牧（示例）", "en": "Control Priest (example)" },
+      "name": { "zh": "控制牧", "en": "Control Priest" },
+      "_comment": "经典控制牧：心灵震爆+神圣新星+消失",
       "coreCards": ["CS1_130", "CS1_112", "EX1_622", "EX1_339", "EX1_091"],
       "minMatches": 2
     },
     {
-      "id": "shaman-aggro-example",
+      "id": "priest-velen-classic",
+      "klass": "PRIEST",
+      "name": { "zh": "维伦牧", "en": "Velen Priest" },
+      "_comment": "经典维伦爆发牧：先知维伦+心灵震爆+控心术",
+      "coreCards": ["EX1_350", "CS1_112", "EX1_345", "EX1_622", "EX1_339"],
+      "minMatches": 2
+    },
+    {
+      "id": "shaman-aggro-classic",
       "klass": "SHAMAN",
-      "name": { "zh": "打脸萨（示例）", "en": "Aggro Shaman (example)" },
+      "name": { "zh": "打脸萨", "en": "Aggro Shaman" },
+      "_comment": "经典打脸萨：石化武器+妖术+闪电风暴+嗜血",
       "coreCards": ["CS2_045", "EX1_246", "EX1_248", "EX1_259", "CS2_046"],
+      "minMatches": 2
+    },
+    {
+      "id": "shaman-totem-classic",
+      "klass": "SHAMAN",
+      "name": { "zh": "图腾萨", "en": "Totem Shaman" },
+      "_comment": "经典图腾萨：火舌图腾+法力之潮+视界术",
+      "coreCards": ["EX1_565", "EX1_575", "CS2_053", "EX1_246", "EX1_259"],
+      "minMatches": 2
+    },
+    {
+      "id": "shaman-control-classic",
+      "klass": "SHAMAN",
+      "name": { "zh": "控制萨", "en": "Control Shaman" },
+      "_comment": "经典控制萨：土元素+奥拉基尔+熔岩爆裂",
+      "coreCards": ["EX1_250", "NEW1_010", "EX1_241", "EX1_245", "EX1_259"],
+      "minMatches": 2
+    },
+    {
+      "id": "neutral-murloc-classic",
+      "klass": "PALADIN",
+      "name": { "zh": "鱼人骑", "en": "Murloc Paladin" },
+      "_comment": "经典鱼人体系（常配圣骑士）：鱼人领军+招潮者+猎潮者",
+      "coreCards": ["EX1_507", "EX1_509", "EX1_506", "CS2_173", "EX1_103"],
+      "minMatches": 2
+    },
+    {
+      "id": "warrior-pirate-classic",
+      "klass": "WARRIOR",
+      "name": { "zh": "海盗战", "en": "Pirate Warrior" },
+      "_comment": "经典海盗战：老瞎眼+战歌指挥官+炽炎战斧",
+      "coreCards": ["EX1_062", "EX1_084", "CS2_106", "EX1_409", "NEW1_011"],
       "minMatches": 2
     }
   ]

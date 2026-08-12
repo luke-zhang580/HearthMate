@@ -20,6 +20,7 @@ export function defaultSettings(osLocale: string): AppSettings {
     showOppDeckGuess: true,
     showEffects: true,
     showBgPanel: true,
+    showBgSim: true,
     autoDetectDeck: true,
     hsPath: '',
     overlayPosDeck: { x: -1, y: -1 },
@@ -40,6 +41,11 @@ export function defaultSettings(osLocale: string): AppSettings {
     obsUrl: 'ws://127.0.0.1:4455',
     obsPassword: '',
     turnSound: false,
+    twitchEnabled: false,
+    twitchChannel: '',
+    twitchOauth: '',
+    httpOverlayEnabled: false,
+    httpOverlayPort: 9666,
   };
 }
 

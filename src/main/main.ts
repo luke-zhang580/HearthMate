@@ -24,12 +24,15 @@ import { ArenaLogParser } from './hs/arenaLog';
 import { ensureLogConfig } from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
 import { I18n } from './i18n';
+import { MetaStatsDb } from './metaStats';
 import { officialImages } from './officialCards';
 import { QualityStore } from './quality';
 import { defaultSettings, SettingsStore } from './settings';
+import { HttpOverlayServer } from './httpOverlay';
 import { ObsClient } from './obs';
 import { MatchStore, matchesToCsv } from './stats';
 import { Tracker } from './tracker';
+import { TwitchBot } from './twitchBot';
 import type { AppState, OppVM } from './types';
 
 const SMOKE = process.argv.includes('--smoke');
@@ -57,6 +60,7 @@ let extraOppWin: BrowserWindow | null = null;
 let settings: SettingsStore;
 let i18n: I18n;
 let cardsDb: CardsDb;
+let metaStats: MetaStatsDb;
 let tracker: Tracker;
 let matches: MatchStore;
 let deckLib: DeckLibrary;
@@ -80,6 +84,10 @@ let lastClipboardDeck = '';
 let updateCheckScheduled = false;
 let obsClient: ObsClient | null = null;
 let obsStopTimer: ReturnType<typeof setTimeout> | null = null;
+let twitchBot: TwitchBot | null = null;
+let httpOverlay: HttpOverlayServer | null = null;
+/** HTTP overlay 启动失败标记（端口占用等） */
+let httpOverlayFailed = false;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -144,6 +152,12 @@ function buildState(): AppState {
       logConfigChanged,
       updateAvailable,
       obsConnected: settings.all.obsEnabled ? !!obsClient?.isConnected : undefined,
+      twitchConnected: settings.all.twitchEnabled ? !!twitchBot?.connected : undefined,
+      httpOverlayUrl: settings.all.httpOverlayEnabled
+        ? httpOverlayFailed
+          ? undefined
+          : httpOverlay?.url
+        : undefined,
     },
     cardsDb: {
       status: cardsDb.status,
@@ -160,6 +174,7 @@ function buildState(): AppState {
     effects: tracker.effectsVM(),
     bg: tracker.bgVM(),
     bgPool: tracker.bgPoolVM(),
+    metaStats: metaStats.isEmpty() ? null : metaStats.toMap(),
   };
 }
 
@@ -236,6 +251,82 @@ function syncObsClient(): void {
     });
   } catch (err) {
     console.warn('[obs] syncObsClient', err);
+  }
+}
+
+/** 今日战绩：按本地日历日过滤 matches.list() */
+function todayRecord(): { w: number; l: number } {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const startTs = start.getTime();
+  let w = 0;
+  let l = 0;
+  for (const m of matches.list()) {
+    if (m.ts < startTs) continue;
+    if (m.result === 'WON') w++;
+    else if (m.result === 'LOST') l++;
+  }
+  return { w, l };
+}
+
+function syncTwitchBot(): void {
+  try {
+    if (!twitchBot) {
+      twitchBot = new TwitchBot(
+        () => {
+          const d = tracker?.deckVM();
+          if (!d) return null;
+          return { name: d.name, code: d.code };
+        },
+        () => todayRecord(),
+      );
+      twitchBot.setStatusListener(() => broadcast());
+    }
+    twitchBot.sync(
+      !!settings.all.twitchEnabled,
+      settings.all.twitchChannel ?? '',
+      settings.all.twitchOauth ?? '',
+    );
+  } catch (err) {
+    console.warn('[twitch] syncTwitchBot', err);
+  }
+}
+
+function overlayDeckJson() {
+  const d = tracker?.deckVM();
+  if (!d) return null;
+  return {
+    name: d.name,
+    totalRemaining: d.totalRemaining,
+    cards: d.cards.map((c) => ({ name: c.name, remaining: c.remaining })),
+  };
+}
+
+function syncHttpOverlay(): void {
+  try {
+    if (!httpOverlay) httpOverlay = new HttpOverlayServer();
+    if (!settings.all.httpOverlayEnabled) {
+      httpOverlay.stop();
+      httpOverlayFailed = false;
+      return;
+    }
+    const port = Number(settings.all.httpOverlayPort) || 9666;
+    httpOverlayFailed = false;
+    httpOverlay.start(port, () => overlayDeckJson());
+    // listen 是异步的：短暂轮询后把失败/URL 刷到状态页
+    setTimeout(() => {
+      if (!settings.all.httpOverlayEnabled) return;
+      if (httpOverlay?.failed || !httpOverlay?.url) {
+        httpOverlayFailed = true;
+        console.warn('[httpOverlay] port busy or listen failed:', port);
+      } else {
+        httpOverlayFailed = false;
+      }
+      broadcast();
+    }, 150);
+  } catch (err) {
+    httpOverlayFailed = true;
+    console.warn('[httpOverlay] syncHttpOverlay', err);
   }
 }
 
@@ -626,6 +717,14 @@ function registerIpc(): void {
     if ('checkUpdates' in patch && patch.checkUpdates) scheduleUpdateCheck();
     if ('extraWindows' in patch) syncExtraWindows();
     if ('obsEnabled' in patch || 'obsUrl' in patch || 'obsPassword' in patch) syncObsClient();
+    if (
+      'twitchEnabled' in patch ||
+      'twitchChannel' in patch ||
+      'twitchOauth' in patch
+    ) {
+      syncTwitchBot();
+    }
+    if ('httpOverlayEnabled' in patch || 'httpOverlayPort' in patch) syncHttpOverlay();
     broadcast();
   });
 
@@ -655,6 +754,11 @@ function registerIpc(): void {
         if (ok) broadcast();
       });
     await cardsDb.load(CardsDb.localeOf(settings.all.lang), true);
+    // 重新加载本地 meta 表现（用户目录优先）
+    metaStats.loadFromFiles([
+      path.join(app.getPath('userData'), 'meta-stats.json'),
+      path.join(app.getAppPath(), 'data', 'meta-stats.json'),
+    ]);
     broadcast();
   });
 
@@ -910,6 +1014,12 @@ app.whenReady().then(() => {
     path.join(userData, 'archetypes.json'),
     path.join(app.getAppPath(), 'data', 'archetypes.json'),
   ]);
+  // 本地 meta 表现：用户目录优先，内置模板兜底（cards 为空则功能隐藏）
+  metaStats = new MetaStatsDb();
+  metaStats.loadFromFiles([
+    path.join(userData, 'meta-stats.json'),
+    path.join(app.getAppPath(), 'data', 'meta-stats.json'),
+  ]);
   tracker = new Tracker(
     cardsDb,
     () => settings.all,
@@ -963,6 +1073,8 @@ app.whenReady().then(() => {
   syncClipboardWatch();
   scheduleUpdateCheck();
   syncObsClient();
+  syncTwitchBot();
+  syncHttpOverlay();
 
   setInterval(checkHsProcess, 8000);
   checkHsProcess();
@@ -1009,6 +1121,16 @@ app.on('before-quit', () => {
   }
   try {
     obsClient?.disconnect();
+  } catch {
+    /* ignore */
+  }
+  try {
+    twitchBot?.stop();
+  } catch {
+    /* ignore */
+  }
+  try {
+    httpOverlay?.stop();
   } catch {
     /* ignore */
   }

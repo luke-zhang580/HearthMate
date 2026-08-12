@@ -34,6 +34,8 @@ let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 let hoverCardId: string | null = null;
 let hoverAnchor: HTMLElement | null = null;
 let turnElapsedTimer: ReturnType<typeof setInterval> | null = null;
+/** 上一帧 myTurn（对局中），用于回合提示音 */
+let lastOverlayMyTurn = false;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 const deckPanel = $('#deck-panel');
@@ -49,6 +51,23 @@ function fmt(key: string, vars: Record<string, string | number>): string {
   let s = t(key);
   for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s;
+}
+
+/** 本地 meta 查询（CORE_ 归一化，与主进程 MetaStatsDb.get 一致） */
+function metaOf(cardId: string): { wr?: number; mullKeep?: number; mullWr?: number } | undefined {
+  const map = state?.metaStats;
+  if (!map) return undefined;
+  if (map[cardId]) return map[cardId];
+  const norm = cardId.replace(/^CORE_/, '');
+  if (map[norm]) return map[norm];
+  const withCore = `CORE_${norm}`;
+  if (map[withCore]) return map[withCore];
+  return undefined;
+}
+
+/** 数值展示：去掉多余尾零 */
+function metaNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
 }
 
 function tEnum(prefix: string, raw?: string): string {
@@ -114,6 +133,11 @@ function mkRow(opts: {
   rarity?: string;
   depleted?: boolean;
   premium?: number;
+  /** 调度期留牌率徽章文案（如 61%）；有值才渲染 */
+  mullKeepBadge?: string;
+  mullKeepTitle?: string;
+  /** high≥55 / mid / low≤45 */
+  mullKeepTone?: 'high' | 'mid' | 'low';
 }): HTMLElement {
   const row = document.createElement('div');
   row.className = 'row' + (opts.depleted ? ' depleted' : '');
@@ -151,6 +175,14 @@ function mkRow(opts: {
   pct.textContent = opts.pct ?? '';
   if (opts.pctTitle) pct.title = opts.pctTitle;
   row.append(pct);
+  // 调度指导：本地 meta 留牌率小徽章
+  if (opts.mullKeepBadge) {
+    const badge = document.createElement('div');
+    badge.className = `meta-keep-badge meta-keep-${opts.mullKeepTone ?? 'mid'}`;
+    badge.textContent = opts.mullKeepBadge;
+    if (opts.mullKeepTitle) badge.title = opts.mullKeepTitle;
+    row.append(badge);
+  }
   return row;
 }
 
@@ -606,9 +638,28 @@ function renderDeckPanel(): void {
 
   const N = deck.totalRemaining;
   const total = deck.cards.reduce((sum, c) => sum + c.remaining, 0);
+  // 调度阶段：对局中且回合 ≤1（换牌/起手揭示期）
+  const mullPhase = !!(state.game.inGame && state.game.turn <= 1);
   for (const c of deck.cards) {
     const pct = state.game.inGame && c.remaining > 0 && total > 0 ? `${Math.round((c.remaining / total) * 100)}%` : '';
-    const pctTitle = state.game.inGame && c.remaining > 0 && N > 0 ? drawCumHint(N, c.remaining) : undefined;
+    let pctTitle = state.game.inGame && c.remaining > 0 && N > 0 ? drawCumHint(N, c.remaining) : undefined;
+    const meta = metaOf(c.cardId);
+    if (meta?.wr != null) {
+      const wrHint = fmt('meta.wr', { wr: metaNum(meta.wr) });
+      pctTitle = pctTitle ? `${pctTitle}\n${wrHint}` : wrHint;
+    }
+    let mullKeepBadge: string | undefined;
+    let mullKeepTitle: string | undefined;
+    let mullKeepTone: 'high' | 'mid' | 'low' | undefined;
+    if (mullPhase && meta?.mullKeep != null) {
+      const k = meta.mullKeep;
+      mullKeepBadge = `${metaNum(k)}%`;
+      mullKeepTitle = fmt('meta.keep', {
+        mullKeep: metaNum(k),
+        mullWr: meta.mullWr != null ? metaNum(meta.mullWr) : '—',
+      });
+      mullKeepTone = k >= 55 ? 'high' : k <= 45 ? 'low' : 'mid';
+    }
     body.append(
       mkRow({
         cost: c.cost,
@@ -620,6 +671,9 @@ function renderDeckPanel(): void {
         rarity: c.rarity,
         depleted: c.remaining === 0,
         premium: c.premium,
+        mullKeepBadge,
+        mullKeepTitle,
+        mullKeepTone,
       }),
     );
   }
@@ -1345,6 +1399,18 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   }
   const dyn = dynamicSection(det);
   if (dyn) cardPop.append(dyn);
+  // 本地 meta 表现（有数据才显示）
+  cardPop.querySelector('.pop-meta')?.remove();
+  const meta = metaOf(cardId);
+  if (meta && (meta.wr != null || meta.mullKeep != null)) {
+    const line = document.createElement('div');
+    line.className = 'pop-meta';
+    line.textContent = fmt('meta.line', {
+      wr: meta.wr != null ? metaNum(meta.wr) : '—',
+      mullKeep: meta.mullKeep != null ? metaNum(meta.mullKeep) : '—',
+    });
+    cardPop.append(line);
+  }
   positionPop(anchor);
 }
 
@@ -1472,6 +1538,7 @@ async function main(): Promise<void> {
     else deckPanel.classList.add('hidden');
   }
   state = await window.api.getState();
+  lastOverlayMyTurn = !!(state.game.inGame && state.game.myTurn);
   bindDrag(deckPanel, 'overlayPosDeck');
   bindDrag(oppPanel, 'overlayPosOpp');
   if (bgPanel) bindDrag(bgPanel, 'overlayPosBg');
@@ -1486,10 +1553,41 @@ async function main(): Promise<void> {
   ensureTurnElapsedTimer();
   render();
   window.api.onState((s) => {
+    const prevTurn = lastOverlayMyTurn;
     state = s;
+    const myTurn = !!(s.game.inGame && s.game.myTurn);
+    if (s.settings.turnSound && myTurn && !prevTurn) playTurnChime();
+    lastOverlayMyTurn = myTurn;
     render();
     updateTurnElapsed();
   });
+}
+
+/** WebAudio 两声轻提示：880Hz / 1320Hz 各 120ms，音量 0.1 */
+function playTurnChime(): void {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    const beep = (freq: number, when: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.value = 0.1;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(when);
+      osc.stop(when + 0.12);
+    };
+    const t0 = ctx.currentTime;
+    beep(880, t0);
+    beep(1320, t0 + 0.14);
+    window.setTimeout(() => {
+      void ctx.close();
+    }, 500);
+  } catch {
+    /* 音频失败静默 */
+  }
 }
 
 void main();

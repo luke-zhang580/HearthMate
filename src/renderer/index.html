@@ -47,6 +47,8 @@
             <div class="kv"><span class="k" data-i18n="status.logConfig"></span><span class="v" id="st-logconfig">—</span></div>
             <div class="kv"><span class="k" data-i18n="status.cards"></span><span class="v" id="st-cards">—</span></div>
             <div class="kv" id="st-obs-row"><span class="k" data-i18n="status.obs"></span><span class="v" id="st-obs">—</span></div>
+            <div class="kv" id="st-twitch-row"><span class="k" data-i18n="status.twitch"></span><span class="v" id="st-twitch">—</span></div>
+            <div class="kv" id="st-http-overlay-row"><span class="k" data-i18n="status.httpOverlay"></span><span class="v" id="st-http-overlay" style="user-select:all">—</span></div>
             <div class="kv hidden" id="st-update-row"><span class="k" data-i18n="status.update"></span><span class="v ok" id="st-update">—</span></div>
           </div>
           <div class="card">
@@ -318,6 +320,32 @@
             <input type="password" id="set-obs-password" spellcheck="false" />
           </label>
           <p class="hint" data-i18n="settings.obsHint"></p>
+          <h2 data-i18n="settings.streamer.title">主播工具</h2>
+          <label class="row">
+            <span data-i18n="settings.streamer.twitchEnabled"></span>
+            <input type="checkbox" id="set-twitch" />
+          </label>
+          <label class="row col">
+            <span data-i18n="settings.streamer.twitchChannel"></span>
+            <input type="text" id="set-twitch-channel" spellcheck="false" />
+          </label>
+          <label class="row col">
+            <span data-i18n="settings.streamer.twitchOauth"></span>
+            <input type="password" id="set-twitch-oauth" spellcheck="false" autocomplete="off" />
+          </label>
+          <p class="hint" data-i18n="settings.streamer.twitchOauthHint"></p>
+          <label class="row">
+            <span data-i18n="settings.streamer.httpOverlayEnabled"></span>
+            <input type="checkbox" id="set-http-overlay" />
+          </label>
+          <label class="row col">
+            <span data-i18n="settings.streamer.httpOverlayPort"></span>
+            <input type="number" id="set-http-overlay-port" min="1024" max="65535" step="1" />
+          </label>
+          <div class="kv">
+            <span class="k" data-i18n="settings.streamer.httpOverlayUrl"></span>
+            <span class="v" id="set-http-overlay-url" style="user-select:all">—</span>
+          </div>
           <div class="btn-row" style="margin-top: 10px">
             <button id="btn-reset-overlay" class="btn" data-i18n="btn.resetOverlay"></button>
           </div>
