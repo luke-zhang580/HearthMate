@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import { ArenaStore } from './arenaStore';
 import { ArchetypeDb } from './archetypes';
 import { CardsDb } from './cards';
+import { analyzeDeck } from './deckAnalysis';
 import { DeckLibrary } from './deckLibrary';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { ArenaLogParser } from './hs/arenaLog';
@@ -26,6 +27,7 @@ import { I18n } from './i18n';
 import { officialImages } from './officialCards';
 import { QualityStore } from './quality';
 import { defaultSettings, SettingsStore } from './settings';
+import { ObsClient } from './obs';
 import { MatchStore, matchesToCsv } from './stats';
 import { Tracker } from './tracker';
 import type { AppState, OppVM } from './types';
@@ -69,11 +71,15 @@ let isQuitting = false;
 let tray: Tray | null = null;
 /** 上一帧 myTurn，用于回合闪烁检测 */
 let lastMyTurn = false;
+/** 上一帧 inGame，用于 OBS 自动录制起停 */
+let lastInGame = false;
 let updateAvailable: string | undefined;
 let clipboardTimer: ReturnType<typeof setInterval> | null = null;
 let lastClipboardText = '';
 let lastClipboardDeck = '';
 let updateCheckScheduled = false;
+let obsClient: ObsClient | null = null;
+let obsStopTimer: ReturnType<typeof setTimeout> | null = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -137,6 +143,7 @@ function buildState(): AppState {
       processRunning: hsProcessRunning,
       logConfigChanged,
       updateAvailable,
+      obsConnected: settings.all.obsEnabled ? !!obsClient?.isConnected : undefined,
     },
     cardsDb: {
       status: cardsDb.status,
@@ -162,6 +169,7 @@ function broadcast(): void {
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null;
     maybeFlashTurn();
+    maybeObsRecord();
     const state = buildState();
     const targets = [mainWin, overlayWin, extraDeckWin, extraOppWin].filter(
       (w): w is BrowserWindow => !!w && !w.isDestroyed(),
@@ -181,6 +189,54 @@ function maybeFlashTurn(): void {
     mainWin?.flashFrame(true);
   }
   lastMyTurn = myTurn;
+}
+
+/** 对局开始 StartRecord；对局结束且有 result 时延迟 3s StopRecord */
+function maybeObsRecord(): void {
+  try {
+    if (!settings?.all.obsEnabled || !obsClient) {
+      lastInGame = !!(tracker?.gameVM()?.inGame);
+      return;
+    }
+    const game = tracker?.gameVM();
+    const inGame = !!game?.inGame;
+    if (!lastInGame && inGame) {
+      if (obsStopTimer) {
+        clearTimeout(obsStopTimer);
+        obsStopTimer = null;
+      }
+      obsClient.startRecord();
+    } else if (lastInGame && !inGame && game?.result) {
+      if (obsStopTimer) clearTimeout(obsStopTimer);
+      obsStopTimer = setTimeout(() => {
+        obsStopTimer = null;
+        try {
+          obsClient?.stopRecord();
+        } catch (err) {
+          console.warn('[obs] stopRecord', err);
+        }
+      }, 3000);
+    }
+    lastInGame = inGame;
+  } catch (err) {
+    console.warn('[obs] maybeObsRecord', err);
+  }
+}
+
+function syncObsClient(): void {
+  try {
+    if (!obsClient) {
+      obsClient = new ObsClient();
+      obsClient.onStatusChange = () => broadcast();
+    }
+    obsClient.configure({
+      enabled: !!settings.all.obsEnabled,
+      url: settings.all.obsUrl,
+      password: settings.all.obsPassword,
+    });
+  } catch (err) {
+    console.warn('[obs] syncObsClient', err);
+  }
 }
 
 function readAppVersion(): string {
@@ -569,6 +625,7 @@ function registerIpc(): void {
     if ('clipboardWatch' in patch) syncClipboardWatch();
     if ('checkUpdates' in patch && patch.checkUpdates) scheduleUpdateCheck();
     if ('extraWindows' in patch) syncExtraWindows();
+    if ('obsEnabled' in patch || 'obsUrl' in patch || 'obsPassword' in patch) syncObsClient();
     broadcast();
   });
 
@@ -639,6 +696,19 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('deck-lib-list', () => deckLib.list());
+
+  /** 卡组分析：解码卡组码后计算曲线/类型/尘/符文；失败返回 null */
+  ipcMain.handle('analyze-deck', (_e, code: string) => {
+    try {
+      const raw = String(code ?? '');
+      const extracted = extractDeckstring(raw) ?? raw.trim();
+      if (!extracted) return null;
+      const def = decodeDeckstring(extracted);
+      return analyzeDeck(def, cardsDb);
+    } catch {
+      return null;
+    }
+  });
 
   ipcMain.handle('deck-lib-save', (_e, payload: { name: string; code: string; tags?: string[]; notes?: string }) => {
     try {
@@ -769,6 +839,36 @@ function registerIpc(): void {
     }
     return { ok: true, copied };
   });
+
+  /** 保存战绩分享图：弹保存对话框写 PNG，并复制到剪贴板 */
+  ipcMain.handle('save-share-image', async (_e, dataURL: string) => {
+    try {
+      const raw = String(dataURL ?? '');
+      if (!raw.startsWith('data:image/')) return { ok: false, error: 'baddata' };
+      const img = nativeImage.createFromDataURL(raw);
+      if (img.isEmpty()) return { ok: false, error: 'baddata' };
+      try {
+        clipboard.writeImage(img);
+      } catch (err) {
+        console.warn('[share] clipboard', err);
+      }
+      const opts = {
+        defaultPath: `hearthmate-share-${new Date().toISOString().slice(0, 10)}.png`,
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+      };
+      const res =
+        mainWin && !mainWin.isDestroyed()
+          ? await dialog.showSaveDialog(mainWin, opts)
+          : await dialog.showSaveDialog(opts);
+      if (res.canceled || !res.filePath) return { ok: false, error: 'cancel' };
+      const buf = img.toPNG();
+      fs.writeFileSync(res.filePath, buf);
+      return { ok: true, path: res.filePath };
+    } catch (err) {
+      console.warn('[share] save', err);
+      return { ok: false, error: 'error' };
+    }
+  });
 }
 
 app.whenReady().then(() => {
@@ -862,6 +962,7 @@ app.whenReady().then(() => {
   applyAutoLaunch();
   syncClipboardWatch();
   scheduleUpdateCheck();
+  syncObsClient();
 
   setInterval(checkHsProcess, 8000);
   checkHsProcess();
@@ -901,6 +1002,15 @@ app.on('before-quit', () => {
   if (clipboardTimer) {
     clearInterval(clipboardTimer);
     clipboardTimer = null;
+  }
+  if (obsStopTimer) {
+    clearTimeout(obsStopTimer);
+    obsStopTimer = null;
+  }
+  try {
+    obsClient?.disconnect();
+  } catch {
+    /* ignore */
   }
   destroyExtraWindows();
   destroyTray();

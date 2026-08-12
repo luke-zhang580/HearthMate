@@ -8,6 +8,10 @@ const expandedMatchTs = new Set<number>();
 let deckLibCache: SavedDeck[] = [];
 let deckLibLoaded = false;
 let editingDeckId: string | null = null;
+/** 卡组库中已展开分析面板的卡组 id */
+const expandedAnalyzeIds = new Set<string>();
+/** 卡组码 → 分析结果缓存（避免 render 重复 IPC） */
+const deckAnalysisCache = new Map<string, DeckAnalysis | null>();
 let arenaCache: ArenaRunVM[] = [];
 let arenaKey = '';
 let arenaLoaded = false;
@@ -634,6 +638,30 @@ function renderDeck(): void {
     // 非对局：显示卡组总张数
     metaParts.push(fmt('deck.cards', { n: deck.cards.reduce((s, c) => s + c.initial, 0) }));
   }
+
+  // 有卡组码时追加尘成本与 DK 符文（模块级缓存，避免每次 render 重复 IPC）
+  const code = deck.code;
+  if (code) {
+    if (deckAnalysisCache.has(code)) {
+      const a = deckAnalysisCache.get(code);
+      if (a) {
+        metaParts.push(`💨 ${a.dust}`);
+        if (a.runes.blood > 0 || a.runes.frost > 0 || a.runes.unholy > 0) {
+          const runeBits: string[] = [];
+          if (a.runes.blood > 0) runeBits.push(`${t('rune.blood')}${a.runes.blood}`);
+          if (a.runes.frost > 0) runeBits.push(`${t('rune.frost')}${a.runes.frost}`);
+          if (a.runes.unholy > 0) runeBits.push(`${t('rune.unholy')}${a.runes.unholy}`);
+          metaParts.push(runeBits.join(' '));
+        }
+      }
+    } else {
+      void window.api.analyzeDeck(code).then((a) => {
+        deckAnalysisCache.set(code, a);
+        if (state?.deck?.code === code) renderDeck();
+      });
+    }
+  }
+
   rest.textContent = `　${metaParts.join(' · ')}`;
   meta.append(nameB, rest);
 

@@ -16,6 +16,8 @@ export interface CardData {
   mechanics?: string[];
   entourage?: string[];
   spellSchool?: string;
+  /** 死亡骑士符文消耗（HearthstoneJSON runeCost） */
+  runeCost?: { blood?: number; frost?: number; unholy?: number };
   /** 酒馆战棋：酒馆等级（HearthstoneJSON techLevel） */
   techLevel?: number;
   /** 酒馆战棋：种族列表（HearthstoneJSON races；无则回退 race） */
@@ -78,8 +80,8 @@ export class CardsDb {
   }
 
   private cachePath(locale: string): string {
-    // v4：在 v3（spellSchool）基础上增加战棋字段 techLevel/races/bgPool
-    return path.join(this.cacheDir, `cards-${locale}-v4.json`);
+    // v5：在 v4（techLevel/races/bgPool）基础上增加死亡骑士 runeCost
+    return path.join(this.cacheDir, `cards-${locale}-v5.json`);
   }
 
   hasCache(locale: string): boolean {
@@ -122,6 +124,14 @@ export class CardsDb {
             entourage: c.entourage as string[] | undefined,
             spellSchool: c.spellSchool as string | undefined,
           };
+          if (c.runeCost != null && typeof c.runeCost === 'object') {
+            const rc = c.runeCost as { blood?: number; frost?: number; unholy?: number };
+            mapped.runeCost = {
+              blood: Number(rc.blood ?? 0),
+              frost: Number(rc.frost ?? 0),
+              unholy: Number(rc.unholy ?? 0),
+            };
+          }
           if (c.techLevel != null) mapped.techLevel = Number(c.techLevel);
           if (races) mapped.races = races;
           if (c.isBattlegroundsPoolMinion != null) mapped.bgPool = Boolean(c.isBattlegroundsPoolMinion);

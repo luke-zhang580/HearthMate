@@ -38,6 +38,15 @@ export interface DeckVM {
   sideboards: SideboardGroupVM[];
 }
 
+/** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */
+export interface DeckAnalysis {
+  curve: number[];
+  types: { minion: number; spell: number; weapon: number; location: number };
+  rarity: { common: number; rare: number; epic: number; legendary: number };
+  dust: number;
+  runes: { blood: number; frost: number; unholy: number };
+}
+
 export interface OppCardVM {
   cardId: string;
   name: string;
@@ -95,9 +104,23 @@ export interface GraveCardVM {
   kind: 'died' | 'discarded' | 'milled';
 }
 
+/** 墓地机制池徽章（我方）：数量 + 前几张牌名供 title */
+export interface GravePoolBadgeVM {
+  count: number;
+  names: string[];
+}
+
+export interface GravePoolsVM {
+  resurrect: GravePoolBadgeVM;
+  deathrattle: GravePoolBadgeVM;
+  murloc: GravePoolBadgeVM;
+}
+
 export interface GraveVM {
   mine: GraveCardVM[];
   opp: GraveCardVM[];
+  /** 我方机制池统计（可复活 / 亡语 / 鱼人） */
+  pools?: GravePoolsVM;
 }
 
 export interface CardLiteVM {
@@ -216,6 +239,8 @@ export interface HsVM {
   logConfigChanged?: boolean;
   /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
   updateAvailable?: string;
+  /** OBS WebSocket 是否已连接（Identified） */
+  obsConnected?: boolean;
 }
 
 export interface CardsDbVM {
@@ -295,6 +320,14 @@ export interface AppSettings {
   extraWinDeckBounds: ExtraWinBounds;
   /** 对手独立窗口 bounds */
   extraWinOppBounds: ExtraWinBounds;
+  /** 对局自动联动 OBS 录制（obs-websocket v5） */
+  obsEnabled: boolean;
+  /** OBS WebSocket 地址 */
+  obsUrl: string;
+  /** OBS WebSocket 密码（可空） */
+  obsPassword: string;
+  /** 我方回合开始时播放轻提示音 */
+  turnSound: boolean;
 }
 
 /** 对局中打出的牌（写入战绩时已解析好 name） */

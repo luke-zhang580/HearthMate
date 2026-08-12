@@ -405,6 +405,30 @@ function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   });
   wrap.append(head);
 
+  // 我方机制池徽章（可复活 / 亡语 / 鱼人）；仅 N>0 显示
+  if (side === 'mine' && state?.grave?.pools) {
+    const pools = state.grave.pools;
+    const badges = document.createElement('div');
+    badges.className = 'grave-pool-badges';
+    const specs: { key: 'resurrect' | 'deathrattle' | 'murloc'; locale: string }[] = [
+      { key: 'resurrect', locale: 'grave.pool.resurrect' },
+      { key: 'deathrattle', locale: 'grave.pool.deathrattle' },
+      { key: 'murloc', locale: 'grave.pool.murloc' },
+    ];
+    let any = false;
+    for (const s of specs) {
+      const p = pools[s.key];
+      if (!p || p.count <= 0) continue;
+      any = true;
+      const b = document.createElement('span');
+      b.className = 'grave-pool-badge';
+      b.textContent = fmt(s.locale, { n: p.count });
+      if (p.names.length) b.title = p.names.join(' · ');
+      badges.append(b);
+    }
+    if (any) wrap.append(badges);
+  }
+
   if (!collapsed) {
     const died = cards.filter((c) => c.kind === 'died');
     const discarded = cards.filter((c) => c.kind === 'discarded');

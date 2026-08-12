@@ -4,6 +4,7 @@ import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { DecksLogParser } from './hs/decksLog';
 import { LoadingScreenParser } from './hs/loadingScreen';
 import { PowerLogParser, PowerEvent } from './hs/powerLog';
+import { POOL_RULES, type PoolKind } from './hs/poolRules';
 import { normalizeSecretId, SecretTrigger, secretsEliminatedBy } from './hs/secrets';
 import { QualityStore } from './quality';
 import type {
@@ -19,6 +20,8 @@ import type {
   EffectsVM,
   GameVM,
   GraveCardVM,
+  GravePoolBadgeVM,
+  GravePoolsVM,
   GraveVM,
   MatchRecord,
   OppHandCardVM,
@@ -849,11 +852,75 @@ export class Tracker {
     return list;
   }
 
+  /**
+   * 我方墓地机制池：仅 kind='died' 的随从，按 filter 筛选。
+   * 返回 CardData 列表（按费用/名排序；同 id 多死一次仍只出现一次）。
+   */
+  private mechanicPoolCards(filter: (card: CardData) => boolean): CardData[] {
+    const seen = new Set<string>();
+    const cards: CardData[] = [];
+    for (const e of this.myGrave.values()) {
+      if (e.kind !== 'died') continue;
+      if (seen.has(e.cardId)) continue;
+      const card = this.cardsDb.get(e.cardId);
+      if (!card || card.type !== 'MINION') continue;
+      if (!filter(card)) continue;
+      seen.add(e.cardId);
+      cards.push(card);
+    }
+    cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    return cards;
+  }
+
+  /** 复活池：我方已阵亡随从 */
+  private resurrectPool(): CardData[] {
+    return this.mechanicPoolCards(() => true);
+  }
+
+  /** 亡语池：我方已阵亡且带 DEATHRATTLE 的随从 */
+  private deathrattlePool(): CardData[] {
+    return this.mechanicPoolCards((c) => !!c.mechanics?.includes('DEATHRATTLE'));
+  }
+
+  /** 鱼人池：我方已阵亡且种族含 MURLOC 的随从 */
+  private murlocPool(): CardData[] {
+    return this.mechanicPoolCards((c) => !!c.races?.includes('MURLOC'));
+  }
+
+  private poolByKind(kind: PoolKind): CardData[] {
+    if (kind === 'resurrect') return this.resurrectPool();
+    if (kind === 'deathrattle') return this.deathrattlePool();
+    return this.murlocPool();
+  }
+
+  /** 徽章：数量按死亡次数累加；names 取费用序前几张 */
+  private poolBadge(cards: CardData[], titleLimit = 5): GravePoolBadgeVM {
+    let count = 0;
+    for (const c of cards) {
+      const e = this.myGrave.get(`${c.id}\0died`);
+      count += e?.count ?? 1;
+    }
+    return {
+      count,
+      names: cards.slice(0, titleLimit).map((c) => c.name),
+    };
+  }
+
+  private myPoolsVM(): GravePoolsVM | undefined {
+    const resurrect = this.poolBadge(this.resurrectPool());
+    const deathrattle = this.poolBadge(this.deathrattlePool());
+    const murloc = this.poolBadge(this.murlocPool());
+    if (resurrect.count === 0 && deathrattle.count === 0 && murloc.count === 0) return undefined;
+    return { resurrect, deathrattle, murloc };
+  }
+
   graveVM(): GraveVM | null {
     if (this.myGrave.size === 0 && this.oppGrave.size === 0) return null;
+    const pools = this.myPoolsVM();
     return {
       mine: this.sideGraveVM(this.myGrave),
       opp: this.sideGraveVM(this.oppGrave),
+      ...(pools ? { pools } : {}),
     };
   }
 
@@ -1610,6 +1677,7 @@ export class Tracker {
    * 对局相关的动态关联（静态衍生数据之外）：
    * - 备牌区主人（乐队经理 ETC / 千变机甲）→ 组进去的牌
    * - 神秘访客（REV_246）→ 推断"从对手处复制"的牌：异职业获得牌 + 牌库未知复制数（近似判定）
+   * - 机制池规则表（POOL_RULES）→ 复活/亡语/鱼人结算目标池
    */
   dynamicRelated(
     cardId: string,
@@ -1637,7 +1705,8 @@ export class Tracker {
         return { kind: 'sideboard', cards };
       }
     }
-    if (cardId.replace(/^CORE_/, '') === 'REV_246') {
+    const baseId = cardId.replace(/^CORE_/, '');
+    if (baseId === 'REV_246') {
       const myKlass = this.classOfPlayer(this.myPlayerId);
       // 来源确定的敌方复制（从牌库抽到且不在卡组码内），不做职业过滤（内战同职业也算）
       const certain = new Set<string>();
@@ -1659,6 +1728,13 @@ export class Tracker {
       const unknownCount = this.unknownInDeckCount();
       if (cards.length === 0 && unknownCount === 0) return null;
       return { kind: 'affected', cards, unknownCount };
+    }
+    // 墓地机制池：按 POOL_RULES 表驱动（id 已去 CORE_）
+    const poolKind = POOL_RULES[baseId];
+    if (poolKind) {
+      const cards = this.poolByKind(poolKind);
+      if (cards.length === 0) return null;
+      return { kind: 'affected', cards };
     }
     return null;
   }

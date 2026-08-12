@@ -36,6 +36,10 @@ export function defaultSettings(osLocale: string): AppSettings {
     extraWindows: false,
     extraWinDeckBounds: { x: -1, y: -1, w: 300, h: 600 },
     extraWinOppBounds: { x: -1, y: -1, w: 300, h: 600 },
+    obsEnabled: false,
+    obsUrl: 'ws://127.0.0.1:4455',
+    obsPassword: '',
+    turnSound: false,
   };
 }
 

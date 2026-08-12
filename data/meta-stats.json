@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "_comment": "卡牌表现数据：社区可手工维护或由外部工具生成放入用户目录 meta-stats.json；无数据时功能自动隐藏",
+  "updatedAt": "",
+  "cards": {}
+}

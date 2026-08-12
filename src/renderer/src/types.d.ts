@@ -139,6 +139,14 @@ interface AppSettings {
   extraWinDeckBounds: { x: number; y: number; w: number; h: number };
   /** 对手独立窗口 bounds */
   extraWinOppBounds: { x: number; y: number; w: number; h: number };
+  /** 对局自动联动 OBS 录制 */
+  obsEnabled: boolean;
+  /** OBS WebSocket 地址 */
+  obsUrl: string;
+  /** OBS WebSocket 密码 */
+  obsPassword: string;
+  /** 我方回合开始时播放轻提示音 */
+  turnSound: boolean;
 }
 
 interface SecretCardVM {
@@ -161,9 +169,21 @@ interface GraveCardVM {
   kind: 'died' | 'discarded' | 'milled';
 }
 
+interface GravePoolBadgeVM {
+  count: number;
+  names: string[];
+}
+
+interface GravePoolsVM {
+  resurrect: GravePoolBadgeVM;
+  deathrattle: GravePoolBadgeVM;
+  murloc: GravePoolBadgeVM;
+}
+
 interface GraveVM {
   mine: GraveCardVM[];
   opp: GraveCardVM[];
+  pools?: GravePoolsVM;
 }
 
 interface CountersVM {
@@ -304,6 +324,15 @@ interface SavedDeck {
   updatedAt: number;
 }
 
+/** 卡组分析结果（analyzeDeck IPC） */
+interface DeckAnalysis {
+  curve: number[];
+  types: { minion: number; spell: number; weapon: number; location: number };
+  rarity: { common: number; rare: number; epic: number; legendary: number };
+  dust: number;
+  runes: { blood: number; frost: number; unholy: number };
+}
+
 interface ArenaPickVM {
   cardId: string;
   name: string;
@@ -333,6 +362,8 @@ interface AppState {
     logConfigChanged?: boolean;
     /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
     updateAvailable?: string;
+    /** OBS WebSocket 是否已连接 */
+    obsConnected?: boolean;
   };
   cardsDb: {
     status: 'idle' | 'downloading' | 'ready' | 'error';
@@ -367,7 +398,11 @@ interface Window {
     setMatchNote(ts: number, note: string): Promise<boolean>;
     exportMatchesCsv(): Promise<{ ok: boolean; path?: string }>;
     backupData(): Promise<{ ok: boolean; copied: string[] }>;
+    /** 保存并复制战绩分享图（dataURL → PNG） */
+    saveShareImage(dataURL: string): Promise<{ ok: boolean; path?: string; error?: string }>;
     deckLibList(): Promise<SavedDeck[]>;
+    /** 分析卡组码：曲线/类型/尘/符文；解析失败返回 null */
+    analyzeDeck(code: string): Promise<DeckAnalysis | null>;
     deckLibSave(payload: {
       name: string;
       code: string;

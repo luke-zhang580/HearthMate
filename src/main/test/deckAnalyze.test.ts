@@ -1,0 +1,145 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CardsDb, CardData } from '../cards';
+import { analyzeDeck } from '../deckAnalysis';
+import { DeckDefinition } from '../deckstring';
+
+function fakeDb(cards: CardData[]): CardsDb {
+  const db = new CardsDb('/tmp/hm-deck-analyze-test');
+  db.loadFromArray(cards);
+  return db;
+}
+
+test('analyzeDeck: 曲线 / 类型 / 尘 / 符文', () => {
+  const db = fakeDb([
+    {
+      id: 'MIN_1',
+      dbfId: 1,
+      name: '一费随从',
+      cost: 1,
+      type: 'MINION',
+      rarity: 'COMMON',
+      set: 'EXPERT1',
+    },
+    {
+      id: 'SPL_7',
+      dbfId: 2,
+      name: '七费法术',
+      cost: 7,
+      type: 'SPELL',
+      rarity: 'RARE',
+      set: 'EXPERT1',
+    },
+    {
+      id: 'WEP_3',
+      dbfId: 3,
+      name: '三费武器',
+      cost: 3,
+      type: 'WEAPON',
+      rarity: 'EPIC',
+      set: 'EXPERT1',
+    },
+    {
+      id: 'LOC_4',
+      dbfId: 4,
+      name: '四费地标',
+      cost: 4,
+      type: 'LOCATION',
+      rarity: 'COMMON',
+      set: 'EXPERT1',
+    },
+    {
+      id: 'CORE_LEG',
+      dbfId: 5,
+      name: '核心传说',
+      cost: 5,
+      type: 'MINION',
+      rarity: 'LEGENDARY',
+      set: 'CORE',
+    },
+    {
+      id: 'DK_B2',
+      dbfId: 6,
+      name: '血2卡',
+      cost: 2,
+      type: 'SPELL',
+      rarity: 'COMMON',
+      set: 'EXPERT1',
+      runeCost: { blood: 2, frost: 0, unholy: 0 },
+    },
+    {
+      id: 'DK_F1U1',
+      dbfId: 7,
+      name: '霜1邪1',
+      cost: 8,
+      type: 'MINION',
+      rarity: 'LEGENDARY',
+      set: 'EXPERT1',
+      runeCost: { blood: 0, frost: 1, unholy: 1 },
+    },
+    {
+      id: 'DK_U2',
+      dbfId: 8,
+      name: '邪2卡',
+      cost: 0,
+      type: 'SPELL',
+      rarity: 'RARE',
+      set: 'EXPERT1',
+      runeCost: { blood: 1, frost: 0, unholy: 2 },
+    },
+  ]);
+
+  const def: DeckDefinition = {
+    format: 2,
+    heroes: [0],
+    cards: [
+      [1, 2], // 1费随从 ×2 → COMMON 40*2
+      [2, 1], // 7费法术 ×1 → RARE 100；曲线桶7
+      [3, 1], // 武器 EPIC 400
+      [4, 1], // 地标 COMMON 40
+      [5, 1], // CORE 传说 → 0 尘
+      [6, 1], // 血2
+      [7, 1], // 霜1邪1；8费→桶7
+      [8, 2], // 邪2；血1；0费 ×2 → RARE 100*2
+    ],
+    sideboards: [],
+  };
+
+  const a = analyzeDeck(def, db);
+
+  // 曲线：0费=2, 1费=2, 2费=1, 3费=1, 4费=1, 5费=1, 6费=0, 7+=1+1=2
+  assert.deepEqual(a.curve, [2, 2, 1, 1, 1, 1, 0, 2]);
+
+  assert.equal(a.types.minion, 2 + 1 + 1); // MIN_1×2 + CORE + DK_F1U1
+  assert.equal(a.types.spell, 1 + 1 + 2); // SPL_7 + DK_B2 + DK_U2×2
+  assert.equal(a.types.weapon, 1);
+  assert.equal(a.types.location, 1);
+
+  assert.equal(a.rarity.common, 2 + 1 + 1); // MIN_1×2 + LOC + DK_B2
+  assert.equal(a.rarity.rare, 1 + 2); // SPL_7 + DK_U2×2
+  assert.equal(a.rarity.epic, 1);
+  assert.equal(a.rarity.legendary, 1 + 1); // CORE + DK_F1U1（仍计入稀有度）
+
+  // 尘：40*2 + 100 + 400 + 40 + 0 + 40 + 1600 + 100*2 = 80+100+400+40+40+1600+200 = 2460
+  assert.equal(a.dust, 2460);
+
+  // 符文：各系取最大值 → 血2 / 霜1 / 邪2
+  assert.deepEqual(a.runes, { blood: 2, frost: 1, unholy: 2 });
+});
+
+test('analyzeDeck: 空卡组与未知卡', () => {
+  const db = fakeDb([]);
+  const empty = analyzeDeck({ format: 1, heroes: [], cards: [], sideboards: [] }, db);
+  assert.deepEqual(empty.curve, [0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(empty.dust, 0);
+  assert.deepEqual(empty.runes, { blood: 0, frost: 0, unholy: 0 });
+
+  const unknown = analyzeDeck(
+    { format: 1, heroes: [], cards: [[99999, 3]], sideboards: [] },
+    db,
+  );
+  // 未知卡按 0 费计入曲线，不计类型/尘/符文
+  assert.equal(unknown.curve[0], 3);
+  assert.equal(unknown.dust, 0);
+  assert.equal(unknown.types.minion, 0);
+});
