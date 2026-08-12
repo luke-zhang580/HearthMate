@@ -6,7 +6,7 @@
 > A local Hearthstone deck tracker & companion for Windows — no Overwolf launcher, no subscription.
 > Native Chinese/English UI and card names. See the English section at the bottom.
 
-## 功能（v0.8）
+## 功能（v0.9）
 
 - **游戏内悬浮层**：置顶透明窗口显示
   - 我的卡组：逐张剩余数量、法力值宝石（按稀有度着色）、卡牌条图、下一抽概率、已获得/洗入的牌
@@ -36,9 +36,11 @@
 - **系统集成**：轮到你时任务栏闪烁提醒、全局热键显示/隐藏悬浮层、最小化到托盘、开机自启、剪贴板卡组码自动识别、启动时检查更新（均可在设置中开关）
 - **墓地机制池**：我方墓地自动统计可复活随从 / 亡语随从 / 鱼人池，复活类卡牌悬停直接显示当前目标池（`poolRules.ts` 表驱动可扩充）
 - **卡组分析**：法力曲线、类型分布、合成尘成本、死亡骑士符文需求（卡组库与当前卡组页）
-- **战棋战斗模拟器（估算）**：战斗开始自动本地模拟 2000 次给出胜/平/负概率，支持重摆站位重算（简化规则：嘲讽/圣盾/剧毒/风怒/复生；不含亡语召唤与英雄技能，结果仅供参考）
+- **战棋战斗模拟器**：接入 [Firestone 官方开源引擎](https://www.npmjs.com/package/@firestone-hs/simulate-bgs-battle)（MIT，含逐卡结算与亡语召唤），worker 线程本地模拟给出胜/平/负概率，支持重摆站位重算；引擎不可用时回退内置简化引擎（附加魔法/磁力/英雄技能等仍为缺省，见弹层说明）
 - **主播套件**：OBS 自动录制联动（obs-websocket v5）、Twitch 聊天机器人（`!deck` / `!wr`）、OBS 浏览器源（本地 HTTP 卡组覆盖页）、回合提示音、一键生成战绩分享图
 - **本地 meta 数据层**：放入 `meta-stats.json`（社区/自制数据）即可在卡组行显示卡牌胜率与调度期留牌率徽章，无数据时自动隐藏
+- **云端环境数据（可选，默认关闭）**：一键接入 Firestone 公开统计（数据来源致谢 [Firestone / Zero-to-Heroes](https://github.com/Zero-to-Heroes)）——战棋英雄场均名次/前四率、竞技场卡牌胜率与选率、构筑原型环境胜率；12 小时磁盘缓存，离线自动回落
+- **实验性内存读取（可选，默认关闭）**：C# 只读侧车进程（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），读取当前场景等信息；Windows 自带 csc 编译，零额外依赖
 - **中英双语**：界面文案与卡牌名独立切换（卡牌数据来自 [HearthstoneJSON](https://hearthstonejson.com)，本地缓存）
 - **纯本地**：读取炉石官方输出的日志文件工作，不读写游戏内存、不注入、不自动操作，机制与 HDT/Firestone 的日志部分相同
 
