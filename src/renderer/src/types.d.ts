@@ -58,12 +58,23 @@ interface OppHandCardVM {
   creatorName?: string;
 }
 
+interface OppSummonedVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+  /** 创建者卡名（如「由 兽群呼唤 生成」） */
+  creatorName?: string;
+}
+
 interface OppVM {
   klass?: string;
   name?: string;
   handSize: number;
   deckCount: number;
   played: OppCardVM[];
+  /** 衍生/召唤进场的牌（非从手牌打出） */
+  summoned: OppSummonedVM[];
   hand: OppHandCardVM[];
   mulliganCount: number;
   deck: CardVM[];

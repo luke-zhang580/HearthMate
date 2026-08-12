@@ -67,12 +67,23 @@ export interface OppHandCardVM {
   creatorName?: string;
 }
 
+export interface OppSummonedVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+  /** 创建者卡名（如「由 兽群呼唤 生成」），拿不到时为空 */
+  creatorName?: string;
+}
+
 export interface OppVM {
   klass?: string;
   name?: string;
   handSize: number;
   deckCount: number;
   played: OppCardVM[];
+  /** 衍生/召唤进场的牌（非从手牌打出：token/复活/从牌库拉出） */
+  summoned: OppSummonedVM[];
   hand: OppHandCardVM[];
   mulliganCount: number;
   /** 导入的对手卡组剩余推算；未导入时为空数组 */

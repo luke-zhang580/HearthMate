@@ -246,6 +246,7 @@
   "overlay.opponent": "Opponent",
   "overlay.rematch": "vs you {w}W-{l}L",
   "overlay.played": "Cards played",
+  "overlay.oppSummoned": "Summoned / tokens",
   "overlay.oppDeckGuess": "Deck (estimated)",
   "overlay.hand": "Hand",
   "overlay.oppHand": "Hand ×{n}",

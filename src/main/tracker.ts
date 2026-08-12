@@ -158,6 +158,8 @@ export class Tracker {
   private myPlayed = new Map<string, number>(); // cardId -> count（我方已打出）
   private oppPlayed = new Map<string, number>(); // cardId -> count
   private oppPremium = new Map<string, number>(); // cardId -> 对手用牌的最高品质
+  /** 对手衍生/召唤进场的牌（非从手牌打出：token/复活/从牌库拉出）：cardId → 计数与创建者 */
+  private oppSummoned = new Map<string, { count: number; creatorCardId?: string }>();
   /** 手动导入的对手卡组（预组/已知套路推算） */
   private oppEntries = new Map<number, DeckEntry>();
   private oppDeckImported = false;
@@ -399,6 +401,7 @@ export class Tracker {
     this.myPlayed.clear();
     this.oppPlayed.clear();
     this.oppPremium.clear();
+    this.oppSummoned.clear();
     this.oppEntries.clear();
     this.oppDeckImported = false;
     this.oppHand.clear();
@@ -640,6 +643,29 @@ export class Tracker {
             const card = this.cardsDb.get(ev.cardId);
             if (card?.type === 'SPELL' && card.spellSchool) {
               this.oppSpellSchools.set(card.spellSchool, (this.oppSpellSchools.get(card.spellSchool) ?? 0) + 1);
+            }
+          }
+          // 衍生/召唤进场提醒：非从手牌打出的入场（token 生成、复活、从牌库拉出）
+          if (
+            ev.to === 'PLAY' &&
+            ev.from !== 'HAND' &&
+            ev.from !== 'PLAY' &&
+            ev.cardId &&
+            !ev.setupPhase &&
+            !this.bgMode
+          ) {
+            const t = this.cardsDb.get(ev.cardId)?.type;
+            if (t === 'MINION' || t === 'WEAPON' || t === 'LOCATION' || t === undefined) {
+              const cur = this.oppSummoned.get(ev.cardId);
+              if (cur) {
+                cur.count++;
+                if (!cur.creatorCardId && ev.creatorCardId) cur.creatorCardId = ev.creatorCardId;
+              } else {
+                this.oppSummoned.set(ev.cardId, {
+                  count: 1,
+                  ...(ev.creatorCardId ? { creatorCardId: ev.creatorCardId } : {}),
+                });
+              }
             }
           }
           // 奥秘检测：对手场上出现隐藏的奥秘实体
@@ -1969,6 +1995,18 @@ export class Tracker {
       };
     });
     played.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    const summoned = [...this.oppSummoned.entries()].map(([cardId, s]) => {
+      const card = this.cardsDb.get(cardId);
+      const creator = s.creatorCardId ? this.cardsDb.get(s.creatorCardId) : undefined;
+      return {
+        cardId,
+        name: card?.name ?? cardId,
+        cost: card?.cost ?? 0,
+        count: s.count,
+        creatorName: creator?.name,
+      };
+    });
+    summoned.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
     const hand = [...this.oppHand.values()].map((rec) => {
       const vm: OppHandCardVM = { turn: rec.turn, origin: rec.origin };
       if (rec.cardId) {
@@ -2012,6 +2050,7 @@ export class Tracker {
       handSize: this.counts.oppHand,
       deckCount: this.counts.oppDeck,
       played,
+      summoned,
       hand,
       mulliganCount: this.mulliganCount,
       deck,

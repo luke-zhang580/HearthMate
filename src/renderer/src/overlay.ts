@@ -891,6 +891,18 @@ function renderOppPanel(): void {
       body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId, premium: c.premium }));
     }
   }
+  // 衍生/召唤进场的牌（非从手牌打出）：token、复活、从牌库拉出
+  if (opp.summoned.length) {
+    const sep = document.createElement('div');
+    sep.className = 'sep';
+    sep.textContent = t('overlay.oppSummoned');
+    body.append(sep);
+    for (const c of opp.summoned) {
+      const row = mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId });
+      if (c.creatorName) row.title = fmt('overlay.createdBy', { name: c.creatorName });
+      body.append(row);
+    }
+  }
   if (s.showGrave) {
     const gOpp = graveSection('opp');
     if (gOpp) body.append(gOpp);
