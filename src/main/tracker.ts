@@ -160,6 +160,11 @@ export class Tracker {
    * foreign=true 表示从牌库抽到但不在卡组码内（裂魂者的敌方复制，来源确定）。
    */
   private myHandGained = new Map<number, { cardId: string; foreign: boolean }>();
+  /**
+   * 隐藏离库挂账：实体离开牌库时身份未知（日志先移区、后在独立 SHOW 块揭示），
+   * 等 reveal 事件到达再按身份扣减对应卡组条目。entityId → 来源方。
+   */
+  private pendingDeckExit = new Map<number, { mine: boolean }>();
   private heroes = new Map<number, string>(); // playerId -> heroCardId
   private counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
   private game: GameVM = emptyGame(false);
@@ -366,6 +371,7 @@ export class Tracker {
     this.oppHand.clear();
     this.mulliganCount = 0;
     this.myHandGained.clear();
+    this.pendingDeckExit.clear();
     this.heroes.clear();
     this.counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
     this.game = emptyGame(false);
@@ -493,6 +499,7 @@ export class Tracker {
       }
       case 'fatigue':
       case 'zone':
+      case 'controlChange':
       case 'counts':
       case 'reveal':
       case 'hero':
@@ -512,38 +519,66 @@ export class Tracker {
     switch (ev.type) {
       case 'zone': {
         const mine = ev.controller === this.myPlayerId;
+        // 移动前的控制者：换控+换区同块发生时与 controller 不同（如"洗进对手牌库"）
+        const fromCtrl = ev.fromController ?? ev.controller;
+        const fromMine = fromCtrl === this.myPlayerId;
         // 裂魂者的敌方复制带 CREATOR/CREATOR_DBID 指向 JAIL_430：即使与卡组同名也不算卡组牌
         const azCopy = this.isAzalinaCopy(ev.creatorCardId, ev.creatorDbfId);
         // 开局发牌阶段生成的牌库不计（以卡组码为准）；
         // 例外：裂魂者的敌方复制就是在开局阶段带完整身份创建的，须计入"获得的牌"
         if (ev.setupPhase && ev.to === 'DECK' && ev.from === 'CREATED' && !azCopy) return;
-        if (mine) {
-          if (ev.from === 'DECK' && ev.to !== 'DECK') {
+
+        /* ---- 来源方结算（按移动前控制者分边） ---- */
+        if (ev.from === 'DECK' && ev.to !== 'DECK') {
+          if (!ev.cardId) {
+            // 身份未知（日志先移区、后揭示）：挂账，等 reveal 到达再扣
+            this.pendingDeckExit.set(ev.entityId, { mine: fromMine });
+          } else if (fromMine) {
             if (azCopy) this.decCreatedOnly(ev.cardId);
             else this.decRemaining(ev.cardId);
-          } else if (ev.to === 'DECK' && ev.from === 'HAND') {
-            this.incRemaining(ev.cardId);
-          } else if (ev.to === 'DECK' && ev.from !== 'DECK') {
-            this.incCreated(ev.cardId);
+          } else {
+            // 对手的牌离开其牌库：磨牌 / 抽后揭示 / 从牌库直接打出 / 被我方拉走
+            this.oppDecRemaining(ev.cardId);
           }
-          // 调度阶段抽牌不计
-          if (ev.from === 'DECK' && ev.to === 'HAND' && !ev.duringMulligan && !ev.setupPhase) {
+        }
+        // 隐藏挂账的实体又回到牌库：销账（净变化为零）
+        if (ev.to === 'DECK') this.pendingDeckExit.delete(ev.entityId);
+        if (ev.from === 'HAND' && ev.to !== 'HAND') {
+          if (fromMine) {
+            this.myHandGained.delete(ev.entityId);
+          } else {
+            if (ev.duringMulligan && ev.to === 'DECK') this.mulliganCount++;
+            this.oppHand.delete(ev.entityId);
+          }
+        }
+
+        /* ---- 去向方结算（按移动后控制者分边） ---- */
+        if (mine) {
+          if (ev.to === 'DECK' && ev.from !== 'DECK') {
+            // 自己的手牌洗回恢复计数；获得的牌（复制/他人的牌/裂魂者复制）记入"获得"
+            if (ev.from === 'HAND' && fromMine && !azCopy) this.incRemaining(ev.cardId);
+            else this.incCreated(ev.cardId);
+          }
+          // 调度阶段抽牌不计；从对手牌库拉来的不算"抽牌"
+          if (ev.from === 'DECK' && ev.to === 'HAND' && fromMine && !ev.duringMulligan && !ev.setupPhase) {
             this.myCardsDrawn++;
           }
-          // 我方手牌"获得"跟踪：非抽牌入手（发现/偷取/复制），
-          // 以及从牌库抽到但不在卡组码内的牌（裂魂者的敌方复制被抽到手）
-          // 裂魂者复制即使在起手/调度阶段入手也要标记
+          // 我方手牌"获得"跟踪：非本人牌库抽牌入手（发现/偷取/复制/从对手牌库拉取），
+          // 以及从本人牌库抽到但不在卡组码内的牌；裂魂者复制在起手/调度阶段也标记
           if (ev.to === 'HAND' && ev.cardId && (azCopy || (!ev.setupPhase && !ev.duringMulligan))) {
-            const fromDeck = ev.from === 'DECK';
-            const foreign = azCopy || (fromDeck && this.dbfOf(ev.cardId) == null);
-            if (!fromDeck || foreign) this.myHandGained.set(ev.entityId, { cardId: ev.cardId, foreign });
-          } else if (ev.from === 'HAND' && ev.to !== 'HAND') {
-            this.myHandGained.delete(ev.entityId);
+            const ownDraw = ev.from === 'DECK' && fromMine;
+            const foreign = azCopy || (ownDraw && this.dbfOf(ev.cardId) == null);
+            if (!ownDraw || foreign) this.myHandGained.set(ev.entityId, { cardId: ev.cardId, foreign });
           }
           // 品质学习：我的牌带 PREMIUM 标签（金色/钻石/异画）
           if (ev.cardId && ev.premium > 0) this.learnPremium(ev.cardId, ev.premium);
-          // 我方已打出：与对手判定一致（手牌→场上/奥秘，含 beingPlayed）
-          if (ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET') && ev.cardId) {
+          // 我方已打出：从我方手牌打出到场上/奥秘（含 beingPlayed）
+          if (
+            fromMine &&
+            ev.from === 'HAND' &&
+            (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET') &&
+            ev.cardId
+          ) {
             this.myPlayed.set(ev.cardId, (this.myPlayed.get(ev.cardId) ?? 0) + 1);
             const card = this.cardsDb.get(ev.cardId);
             const type = card?.type;
@@ -558,7 +593,8 @@ export class Tracker {
             this.myMinionsDied++;
           }
         } else {
-          const played = ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET');
+          const played =
+            !fromMine && ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET');
           if (played && ev.cardId) {
             this.oppPlayed.set(ev.cardId, (this.oppPlayed.get(ev.cardId) ?? 0) + 1);
             if (ev.premium > 0) {
@@ -570,10 +606,6 @@ export class Tracker {
               this.oppSpellSchools.set(card.spellSchool, (this.oppSpellSchools.get(card.spellSchool) ?? 0) + 1);
             }
           }
-          // 磨牌 / 抽后揭示 / 从牌库直接打出：离开牌库且已知 cardId
-          if (ev.from === 'DECK' && ev.to !== 'DECK' && ev.cardId) {
-            this.oppDecRemaining(ev.cardId);
-          }
           // 奥秘检测：对手场上出现隐藏的奥秘实体
           if (ev.to === 'SECRET' && !ev.cardId) {
             this.activeSecrets.set(ev.entityId, new Set());
@@ -584,10 +616,10 @@ export class Tracker {
             this.oppMinionsDied++;
             this.fireSecretTrigger('OPP_MINION_DIED');
           }
-          // 对手手牌逐张追踪
+          // 对手手牌逐张追踪（入手）
           if (ev.to === 'HAND') {
             const origin =
-              ev.duringMulligan || ev.setupPhase ? 'start' : ev.from === 'DECK' ? 'drawn' : 'created';
+              ev.duringMulligan || ev.setupPhase ? 'start' : ev.from === 'DECK' && !fromMine ? 'drawn' : 'created';
             this.oppHand.set(ev.entityId, {
               entityId: ev.entityId,
               turn: this.game.turn,
@@ -595,9 +627,6 @@ export class Tracker {
               ...(ev.cardId ? { cardId: ev.cardId } : {}),
               ...(ev.creatorCardId ? { creatorCardId: ev.creatorCardId } : {}),
             });
-          } else if (ev.from === 'HAND') {
-            if (ev.duringMulligan && ev.to === 'DECK') this.mulliganCount++;
-            this.oppHand.delete(ev.entityId);
           }
         }
         // 墓地收集（双方）：阵亡 / 被弃 / 被磨
@@ -608,6 +637,38 @@ export class Tracker {
         if (this.bgMode) this.trackBgZone(ev);
         // 环境信息：异常可能出现在 GameType 之前，故不依赖 bgMode 门闩
         this.trackBgEnvZone(ev);
+        this.onChange();
+        break;
+      }
+      case 'controlChange': {
+        // 控制权变更（精神控制/偷手牌/换手牌/换库），zone 未变
+        const toMe = ev.toController === this.myPlayerId;
+        const fromMe = ev.fromController === this.myPlayerId;
+        if (ev.zone === 'HAND') {
+          if (toMe) {
+            // 对手手牌被偷/换到我手：从对手手牌移除，计入我方"获得"
+            this.oppHand.delete(ev.entityId);
+            if (ev.cardId) this.myHandGained.set(ev.entityId, { cardId: ev.cardId, foreign: false });
+          } else if (fromMe) {
+            // 我的手牌被偷/换到对手手：反向登记
+            this.myHandGained.delete(ev.entityId);
+            this.oppHand.set(ev.entityId, {
+              entityId: ev.entityId,
+              turn: this.game.turn,
+              origin: 'created',
+              ...(ev.cardId ? { cardId: ev.cardId } : {}),
+            });
+          }
+        } else if (ev.zone === 'DECK') {
+          // 换库（如旧版伊露希亚）通常成对且临时：不动逐张模型，
+          // 实时计数由随后的 counts 事件刷新，"未知牌"行自动吸收差额。
+          // 对手牌库的牌被永久转到我方：从对手牌库推算中扣除
+          if (!fromMe && toMe && ev.cardId) this.oppDecRemaining(ev.cardId);
+        } else if (ev.zone === 'PLAY') {
+          // 精神控制类：场上持续物（武器/地标）换边
+          const eff = this.effects.get(ev.entityId);
+          if (eff) eff.controller = ev.toController;
+        }
         this.onChange();
         break;
       }
@@ -674,6 +735,28 @@ export class Tracker {
         if (ev.controller !== this.myPlayerId && ev.zone === 'HAND' && ev.cardId) {
           const rec = this.oppHand.get(ev.entityId);
           if (rec) rec.cardId = ev.cardId;
+        }
+        // 我方手牌变形（狂欢混合怪/微调师等 CHANGE_ENTITY）：同步获得牌的最新身份
+        if (ev.controller === this.myPlayerId && ev.zone === 'HAND' && ev.cardId) {
+          const gained = this.myHandGained.get(ev.entityId);
+          if (gained) gained.cardId = ev.cardId;
+        }
+        // 隐藏离库的挂账实体现在揭示了身份：补记扣减
+        const px = this.pendingDeckExit.get(ev.entityId);
+        if (px && ev.cardId) {
+          this.pendingDeckExit.delete(ev.entityId);
+          const az = this.isAzalinaCopy(undefined, ev.creatorDbfId);
+          if (px.mine) {
+            if (az) this.decCreatedOnly(ev.cardId);
+            else this.decRemaining(ev.cardId);
+            // 补记"获得"标记（抽到手的裂魂者复制 / 不在卡组码内的牌）
+            if (ev.zone === 'HAND' && ev.controller === this.myPlayerId) {
+              const foreign = az || this.dbfOf(ev.cardId) == null;
+              if (foreign) this.myHandGained.set(ev.entityId, { cardId: ev.cardId, foreign });
+            }
+          } else {
+            this.oppDecRemaining(ev.cardId);
+          }
         }
         // 品质学习：我的牌被揭示时携带 PREMIUM
         if (ev.controller === this.myPlayerId && ev.cardId && ev.premium > 0) {

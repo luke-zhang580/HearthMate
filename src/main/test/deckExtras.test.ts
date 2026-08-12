@@ -198,6 +198,62 @@ test('REV_246 神秘访客：动态"受影响的牌"含异职业获得牌与未�
   assert.ok(tracker.dynamicRelated('CORE_REV_246'));
 });
 
+test('先移区后揭示的抽牌：隐藏离库挂账，揭示时补扣条目', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.importDeck(makeCode({ heroes: [930], x1: [101, 102] }));
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
+      ...fullEntity(21, '', 'DECK', 1, 'INVALID'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      // 隐藏移区（独立 TAG_CHANGE，cardId 尚未揭示）
+      P('TAG_CHANGE Entity=20 tag=ZONE value=HAND '),
+    ],
+    false,
+  );
+  let deck = tracker.deckVM()!;
+  // 未揭示：条目不动（不知道该扣哪张），实时计数已减
+  assert.equal(deck.cards.find((c) => c.cardId === 'A1')?.remaining, 1);
+  assert.equal(deck.totalRemaining, 1);
+
+  // 随后独立 SHOW 块揭示为 A1 → 补扣对应条目
+  tracker.feedPower(
+    [
+      P('SHOW_ENTITY - Updating Entity=[entityName=甲 id=20 zone=HAND zonePos=1 cardId= player=1] CardID=A1'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  deck = tracker.deckVM()!;
+  assert.equal(deck.cards.find((c) => c.cardId === 'A1')?.remaining, 0);
+  assert.equal(deck.unknownCount, 0);
+
+  // 隐藏离库后又隐藏洗回：销账，条目保持不变
+  tracker.feedPower([P('TAG_CHANGE Entity=21 tag=ZONE value=HAND ')], false);
+  tracker.feedPower([P('TAG_CHANGE Entity=21 tag=ZONE value=DECK ')], false);
+  tracker.feedPower(
+    [
+      P('SHOW_ENTITY - Updating Entity=[entityName=乙 id=21 zone=DECK zonePos=1 cardId= player=1] CardID=B2'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  deck = tracker.deckVM()!;
+  assert.equal(deck.cards.find((c) => c.cardId === 'B2')?.remaining, 1);
+});
+
 test('裂魂者镜像内战：同名敌方复制凭 CREATOR_DBID 精确归属', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.importDeck(makeCode({ heroes: [930], x1: [101] })); // 卡组只有一张 A1

@@ -25,6 +25,17 @@ export type PowerEvent =
       creatorCardId?: string;
       /** 创建者卡牌 dbfId（CREATOR_DBID 标签，如裂魂者的敌方复制会携带） */
       creatorDbfId?: number;
+      /** 移动前的控制者（换控+换区同块发生时与 controller 不同，如"洗进对手牌库"） */
+      fromController?: number;
+    }
+  | {
+      /** 控制权变更（精神控制/偷手牌/换手牌等），zone 不变 */
+      type: 'controlChange';
+      entityId: number;
+      cardId: string;
+      fromController: number;
+      toController: number;
+      zone: string;
     }
   | {
       type: 'reveal';
@@ -98,7 +109,9 @@ export class PowerLogParser {
   private pendingIsCreate = false;
   private pendingRevealed = false;
   /** 定义块内推迟发出的 zone 变化（等全部标签就位） */
-  private pendingZone: { from: string; to: string } | null = null;
+  private pendingZone: { from: string; to: string; fromController: number } | null = null;
+  /** 定义块内推迟发出的控制权变化（若同块还有 zone 变化则并入 zone 事件） */
+  private pendingCtrl: { from: number; to: number } | null = null;
   private heroWanted = new Map<number, number>(); // heroEntityId -> playerId
   private heroEmitted = new Set<number>(); // playerId
   private localPlayerId = 0;
@@ -330,13 +343,41 @@ export class PowerLogParser {
           // 实体定义/更新块（SHOW_ENTITY 等）内部：ZONE 行可能先于 CREATOR_DBID/PREMIUM
           // 等标签出现，推迟到块结束（closePending）再发出，保证事件携带完整标签
           if (this.pendingDefId === e.id) {
-            if (!this.pendingZone) this.pendingZone = { from: old, to: value };
-            else this.pendingZone.to = value;
+            if (!this.pendingZone) {
+              // 移动前控制者：若本块已有控制权变化取其旧值，否则取当前值
+              const fromCtrl =
+                this.pendingCtrl?.from ?? parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
+              this.pendingZone = { from: old, to: value, fromController: fromCtrl };
+            } else {
+              this.pendingZone.to = value;
+            }
           } else {
             this.emitZoneChange(e, old, value);
           }
         }
         break;
+      case 'CONTROLLER': {
+        // 控制权变更（精神控制/偷手牌/换库等）。创建块（silentZone）与初始赋值不算
+        if (silentZone || old === undefined || old === value) break;
+        const fromC = parseInt(old, 10);
+        const toC = parseInt(value, 10);
+        if (!fromC || !toC || fromC === toC) break;
+        if (this.pendingDefId === e.id) {
+          if (!this.pendingCtrl) this.pendingCtrl = { from: fromC, to: toC };
+          else this.pendingCtrl.to = toC;
+        } else {
+          this.onEvent({
+            type: 'controlChange',
+            entityId: e.id,
+            cardId: e.cardId,
+            fromController: fromC,
+            toController: toC,
+            zone: e.tags.get('ZONE') ?? '',
+          });
+          this.emitCounts();
+        }
+        break;
+      }
       case 'TURN':
         if (e.id === this.gameEntityId) {
           this.lastTurn = parseInt(value, 10) || this.lastTurn;
@@ -435,6 +476,7 @@ export class PowerLogParser {
     this.pendingDefId = null;
     if (!e) {
       this.pendingZone = null;
+      this.pendingCtrl = null;
       return;
     }
 
@@ -446,7 +488,20 @@ export class PowerLogParser {
     if (this.pendingZone) {
       const z = this.pendingZone;
       this.pendingZone = null;
-      this.emitZoneChange(e, z.from, z.to);
+      this.pendingCtrl = null; // 换控信息并入 zone 事件的 fromController
+      this.emitZoneChange(e, z.from, z.to, z.fromController || undefined);
+    } else if (this.pendingCtrl) {
+      const c = this.pendingCtrl;
+      this.pendingCtrl = null;
+      this.onEvent({
+        type: 'controlChange',
+        entityId: e.id,
+        cardId: e.cardId,
+        fromController: c.from,
+        toController: c.to,
+        zone: e.tags.get('ZONE') ?? '',
+      });
+      this.emitCounts();
     }
     if (this.pendingRevealed) {
       this.pendingRevealed = false;
@@ -481,7 +536,7 @@ export class PowerLogParser {
     this.onEvent({ type: 'turn', turn: this.lastTurn, currentPlayerId: this.currentPlayerId });
   }
 
-  private emitZoneChange(e: HsEntity, from: string, to: string): void {
+  private emitZoneChange(e: HsEntity, from: string, to: string, fromController?: number): void {
     const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
     const beingPlayed = this.playStack.some((b) => b.blockType === 'PLAY' && b.entityId === e.id);
     // CREATOR 标签值为创建者实体 id；解析其 cardId。CREATOR_DBID 直接透传 dbfId
@@ -508,6 +563,7 @@ export class PowerLogParser {
       premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
       creatorCardId,
       creatorDbfId,
+      fromController: fromController && fromController !== controller ? fromController : undefined,
     });
     this.emitCounts();
   }
@@ -599,6 +655,7 @@ export class PowerLogParser {
     this.pendingIsCreate = false;
     this.pendingRevealed = false;
     this.pendingZone = null;
+    this.pendingCtrl = null;
     this.heroWanted.clear();
     this.heroEmitted.clear();
     this.localPlayerId = 0;
