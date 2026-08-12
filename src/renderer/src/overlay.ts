@@ -190,31 +190,73 @@ function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   return wrap;
 }
 
+function formatMmSs(totalSec: number): string {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
 function updateTurnElapsed(): void {
   const el = document.getElementById('turn-elapsed');
-  if (!el || !state?.game.turnStartedAt) {
-    if (el) el.textContent = '';
+  if (!el) return;
+  const started = state?.game.turnStartedAt;
+  if (!started || !state?.game.inGame) {
+    el.textContent = '';
     return;
   }
-  const sec = Math.max(0, Math.floor((Date.now() - state.game.turnStartedAt) / 1000));
-  el.textContent = ` · ${sec}s`;
+  el.textContent = ` ⏱ ${formatMmSs((Date.now() - started) / 1000)}`;
 }
 
 function ensureTurnElapsedTimer(): void {
   if (turnElapsedTimer) return;
-  turnElapsedTimer = setInterval(() => updateTurnElapsed(), 1000);
+  turnElapsedTimer = setInterval(updateTurnElapsed, 1000);
 }
 
-function renderCounters(hostId: string, _side: 'mine' | 'opp'): void {
+function badge(text: string): HTMLElement {
+  const el = document.createElement('span');
+  el.className = 'counter-badge';
+  el.textContent = text;
+  return el;
+}
+
+function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: 'mine' | 'opp'): void {
   const host = document.getElementById(hostId);
-  if (host) host.innerHTML = '';
+  if (!host) return;
+  host.innerHTML = '';
+  const c = state?.counters;
+  if (!c) return;
+
+  const fatigue = side === 'mine' ? c.myFatigue : c.oppFatigue;
+  const died = side === 'mine' ? c.myMinionsDied : c.oppMinionsDied;
+  const schools = side === 'mine' ? c.mySpellSchools : c.oppSpellSchools;
+  const deckLeft = side === 'mine' ? (state?.deck?.totalRemaining ?? 99) : (state?.opp.deckCount ?? 99);
+  // 疲劳：下次伤害 = value+1；任一方疲劳>0 或牌库≤6 时显示
+  const showFatigue = c.myFatigue > 0 || c.oppFatigue > 0 || deckLeft <= 6;
+  if (showFatigue && (fatigue > 0 || deckLeft <= 6)) {
+    host.append(badge(`${t('counter.fatigue')} ${fatigue + 1}`));
+  }
+  if (died > 0) host.append(badge(`${t('counter.died')} ${died}`));
+  if (side === 'mine' && c.myCardsDrawn > 0) {
+    host.append(badge(`${t('counter.drawn')} ${c.myCardsDrawn}`));
+  }
+  if (schools.length > 0) {
+    const parts = schools.map((s) => `${tEnum('school', s.school)}×${s.count}`).join(' ');
+    host.append(badge(`${t('counter.schools')} ${parts}`));
+  }
 }
 
 function fillFooterThink(foot: HTMLElement): void {
-  if (!state?.game.inGame) return;
+  const game = state?.game;
+  if (!game || (!game.inGame && !game.result)) return;
+  if ((game.myThinkSec ?? 0) === 0 && (game.oppThinkSec ?? 0) === 0 && !game.inGame) return;
   const think = document.createElement('div');
-  think.className = 'footer-think';
-  think.textContent = `${state.game.myThinkSec}s / ${state.game.oppThinkSec}s`;
+  think.className = 'think-line';
+  think.textContent = fmt('counter.think', {
+    my: formatMmSs(game.myThinkSec ?? 0),
+    opp: formatMmSs(game.oppThinkSec ?? 0),
+  });
+  foot.title = think.textContent;
   foot.append(think);
 }
 

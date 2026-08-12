@@ -128,6 +128,7 @@
   "grave.died": "阵亡",
   "grave.discarded": "被弃",
   "grave.milled": "被磨",
+  "pop.related": "衍生牌",
   "btn.resetOverlay": "重置悬浮层布局",
 
   "class.MAGE": "法师",

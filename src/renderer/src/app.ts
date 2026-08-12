@@ -3,6 +3,9 @@ export {};
 let state: AppState | null = null;
 let matchesCache: MatchRecord[] = [];
 let matchesKey = '';
+let deckLibCache: SavedDeck[] = [];
+let deckLibLoaded = false;
+let editingDeckId: string | null = null;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -32,6 +35,116 @@ function applyI18n(): void {
   });
 }
 
+function wlOf(recs: MatchRecord[]): { w: number; l: number; total: number; rate: number } {
+  const w = recs.filter((m) => m.result === 'WON').length;
+  const l = recs.filter((m) => m.result === 'LOST').length;
+  const total = recs.length;
+  const decided = w + l;
+  return { w, l, total, rate: decided ? Math.round((w / decided) * 100) : 0 };
+}
+
+function filteredMatches(): MatchRecord[] {
+  const mode = ($('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '';
+  const klass = ($('#match-filter-class') as HTMLSelectElement | null)?.value ?? '';
+  const result = ($('#match-filter-result') as HTMLSelectElement | null)?.value ?? '';
+  return matchesCache.filter((m) => {
+    if (mode && m.gameType !== mode) return false;
+    if (klass && m.myClass !== klass) return false;
+    if (result && m.result !== result) return false;
+    return true;
+  });
+}
+
+function fillSelect(sel: HTMLSelectElement, options: { value: string; label: string }[], keep: string): void {
+  const prev = keep || sel.value;
+  sel.innerHTML = '';
+  for (const o of options) {
+    const opt = document.createElement('option');
+    opt.value = o.value;
+    opt.textContent = o.label;
+    sel.append(opt);
+  }
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+}
+
+function refreshMatchFilters(): void {
+  const modeSel = $('#match-filter-mode') as HTMLSelectElement;
+  const classSel = $('#match-filter-class') as HTMLSelectElement;
+  const modes = [...new Set(matchesCache.map((m) => m.gameType).filter(Boolean) as string[])].sort();
+  const classes = [...new Set(matchesCache.map((m) => m.myClass).filter(Boolean) as string[])].sort();
+  fillSelect(
+    modeSel,
+    [{ value: '', label: t('matches.filter.all') }, ...modes.map((v) => ({ value: v, label: tEnum('gt', v) }))],
+    modeSel.value,
+  );
+  fillSelect(
+    classSel,
+    [{ value: '', label: t('matches.filter.all') }, ...classes.map((v) => ({ value: v, label: tEnum('class', v) }))],
+    classSel.value,
+  );
+  // 结果下拉的「全部/胜/负」文案随语言刷新
+  const resultSel = $('#match-filter-result') as HTMLSelectElement;
+  const cur = resultSel.value;
+  resultSel.innerHTML = '';
+  for (const [value, key] of [
+    ['', 'matches.filter.all'],
+    ['WON', 'matches.filter.won'],
+    ['LOST', 'matches.filter.lost'],
+  ] as const) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = t(key);
+    resultSel.append(opt);
+  }
+  resultSel.value = cur;
+}
+
+function renderBarStats(container: HTMLElement, groups: Map<string, MatchRecord[]>, labelOf: (k: string) => string): void {
+  container.innerHTML = '';
+  const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  if (!entries.length) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = t('matches.noStats');
+    container.append(hint);
+    return;
+  }
+  for (const [key, recs] of entries) {
+    const { w, l, rate } = wlOf(recs);
+    const row = document.createElement('div');
+    row.className = 'bar-row';
+    const lab = document.createElement('div');
+    lab.className = 'bar-label';
+    lab.textContent = labelOf(key);
+    const track = document.createElement('div');
+    track.className = 'bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'bar-fill';
+    fill.style.width = `${rate}%`;
+    track.append(fill);
+    const text = document.createElement('div');
+    text.className = 'bar-text';
+    text.textContent = fmt('matches.barLine', { w, l, rate });
+    row.append(lab, track, text);
+    container.append(row);
+  }
+}
+
+function renderMatchCharts(recs: MatchRecord[]): void {
+  const byClass = new Map<string, MatchRecord[]>();
+  const vsClass = new Map<string, MatchRecord[]>();
+  for (const m of recs) {
+    const mine = m.myClass || '_';
+    const opp = m.oppClass || '_';
+    if (!byClass.has(mine)) byClass.set(mine, []);
+    byClass.get(mine)!.push(m);
+    if (!vsClass.has(opp)) vsClass.set(opp, []);
+    vsClass.get(opp)!.push(m);
+  }
+  renderBarStats($('#stats-by-class'), byClass, (k) => (k === '_' ? t('misc.unknown') : tEnum('class', k)));
+  renderBarStats($('#stats-vs-class'), vsClass, (k) => (k === '_' ? t('misc.unknown') : tEnum('class', k)));
+}
+
 /* ---------- 状态页 ---------- */
 function renderStatus(): void {
   if (!state) return;
@@ -59,6 +172,14 @@ function renderStatus(): void {
 }
 
 /* ---------- 卡组页 ---------- */
+let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+let hoverCardId: string | null = null;
+const mainCardPop = $('#main-card-pop');
+
+function artLocale(): string {
+  return state?.lang === 'en-US' ? 'enUS' : 'zhCN';
+}
+
 function mkDeckRow(opts: {
   cost: number;
   name: string;
@@ -71,6 +192,7 @@ function mkDeckRow(opts: {
   const row = document.createElement('div');
   row.className = 'deck-row' + (opts.depleted ? ' depleted' : '');
   if (opts.cardId) {
+    row.dataset.cardId = opts.cardId;
     row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(opts.cardId)}.png)`;
   }
   const shade = document.createElement('div');
@@ -89,73 +211,123 @@ function mkDeckRow(opts: {
   pct.className = 'pct';
   pct.textContent = opts.pct ?? '';
   row.append(pct);
-  if (opts.cardId) {
-    row.classList.add('clickable');
-    row.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void showCardPop(opts.cardId!, e.clientX, e.clientY);
-    });
-  }
   return row;
 }
 
-/* ---------- 卡牌详情弹层（大图 + 衍生卡） ---------- */
-function popCardImg(cardId: string, name: string, big: boolean): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.className = big ? 'pop-main' : 'pop-rel-card';
-  const img = document.createElement('img');
-  const locale = state?.cardsDb.locale ?? 'zhCN';
-  img.src = `https://art.hearthstonejson.com/v1/render/latest/${locale}/256x/${encodeURIComponent(cardId)}.png`;
-  img.title = name;
-  img.alt = name;
-  img.onerror = () => {
-    wrap.innerHTML = '';
-    const fb = document.createElement('div');
-    fb.className = 'pop-fallback';
-    fb.textContent = name;
-    wrap.append(fb);
-  };
-  if (!big) {
-    img.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void showCardPop(cardId, e.clientX, e.clientY);
-    });
+/* ---------- 悬停卡牌大图 ---------- */
+function hideCardPop(): void {
+  if (hoverTimer) {
+    clearTimeout(hoverTimer);
+    hoverTimer = null;
   }
-  wrap.append(img);
-  return wrap;
+  hoverCardId = null;
+  mainCardPop.classList.add('hidden');
+  mainCardPop.innerHTML = '';
 }
 
-async function showCardPop(cardId: string, x: number, y: number): Promise<void> {
-  const pop = $('#main-card-pop');
-  if (pop.dataset.cardId === cardId && !pop.classList.contains('hidden')) {
-    pop.classList.add('hidden');
-    pop.dataset.cardId = '';
-    return;
-  }
+function positionMainPop(anchor: HTMLElement): void {
+  const ar = anchor.getBoundingClientRect();
+  const popW = mainCardPop.offsetWidth || 270;
+  const popH = mainCardPop.offsetHeight || 360;
+  let x = ar.right + 10;
+  if (x + popW > innerWidth - 8) x = ar.left - popW - 10;
+  if (x < 8) x = Math.max(8, innerWidth - popW - 8);
+  let y = ar.top;
+  if (y + popH > innerHeight - 8) y = Math.max(8, innerHeight - popH - 8);
+  if (y < 8) y = 8;
+  mainCardPop.style.left = `${x}px`;
+  mainCardPop.style.top = `${y}px`;
+}
+
+function fallbackText(name: string, cost: number | string): HTMLElement {
+  const fb = document.createElement('div');
+  fb.className = 'pop-fallback';
+  fb.textContent = `${cost} ${name}`;
+  return fb;
+}
+
+async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
+  hoverCardId = cardId;
+  const rowName = anchor.querySelector('.name')?.textContent ?? cardId;
+  const rowCost = anchor.querySelector('.gem')?.textContent ?? '?';
+
+  mainCardPop.innerHTML = '';
+  const art = document.createElement('div');
+  art.className = 'pop-art';
+  const img = document.createElement('img');
+  img.src = `https://art.hearthstonejson.com/v1/render/latest/${artLocale()}/256x/${encodeURIComponent(cardId)}.png`;
+  img.alt = rowName;
+  img.onerror = () => {
+    art.innerHTML = '';
+    art.append(fallbackText(rowName, rowCost));
+  };
+  art.append(img);
+  mainCardPop.append(art);
+  mainCardPop.classList.remove('hidden');
+  positionMainPop(anchor);
+
   const det = await window.api.getCardDetails(cardId);
-  pop.dataset.cardId = cardId;
-  pop.innerHTML = '';
-  pop.append(popCardImg(cardId, det.card?.name ?? cardId, true));
+  if (hoverCardId !== cardId) return;
+
+  const name = det.card?.name ?? rowName;
+  const cost = det.card?.cost ?? rowCost;
+  img.onerror = () => {
+    art.innerHTML = '';
+    art.append(fallbackText(name, cost));
+  };
+  img.alt = name;
+
+  const oldRel = mainCardPop.querySelector('.pop-related-wrap');
+  oldRel?.remove();
   if (det.related.length) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pop-related-wrap';
     const title = document.createElement('div');
     title.className = 'pop-title';
-    title.textContent = t('overlay.related');
-    const grid = document.createElement('div');
-    grid.className = 'pop-related';
-    for (const r of det.related.slice(0, 12)) grid.append(popCardImg(r.cardId, r.name, false));
-    const box = document.createElement('div');
-    box.append(title, grid);
-    pop.append(box);
+    title.textContent = t('pop.related');
+    wrap.append(title);
+    for (const r of det.related) {
+      const line = document.createElement('div');
+      line.className = 'pop-rel-row';
+      line.textContent = `${r.cost} ${r.name}`;
+      wrap.append(line);
+    }
+    mainCardPop.append(wrap);
   }
-  pop.classList.remove('hidden');
-  const w = Math.min(pop.offsetWidth || 420, 620);
-  const h = pop.offsetHeight || 380;
-  pop.style.left = `${Math.max(8, Math.min(x + 16, innerWidth - w - 8))}px`;
-  pop.style.top = `${Math.max(8, Math.min(y - 40, innerHeight - h - 8))}px`;
+  positionMainPop(anchor);
+}
+
+function bindDeckHover(): void {
+  const list = $('#deck-cards');
+  list.addEventListener('mouseover', (e) => {
+    const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+    if (!row || !list.contains(row)) return;
+    const from = e.relatedTarget as HTMLElement | null;
+    if (from && row.contains(from)) return;
+    const cardId = row.dataset.cardId!;
+    if (hoverTimer) clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      void showCardPop(cardId, row);
+    }, 250);
+  });
+  list.addEventListener('mouseout', (e) => {
+    const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+    if (!row || !list.contains(row)) return;
+    const to = e.relatedTarget as HTMLElement | null;
+    if (to && row.contains(to)) return;
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    if (!to?.closest?.('[data-card-id]')) hideCardPop();
+  });
+  list.addEventListener('scroll', () => hideCardPop(), { passive: true });
+  document.getElementById('content')?.addEventListener('scroll', () => hideCardPop(), { passive: true });
 }
 
 function renderDeck(): void {
   if (!state) return;
+  hideCardPop();
   const meta = $('#deck-meta');
   const list = $('#deck-cards');
   list.innerHTML = '';
@@ -200,19 +372,184 @@ function renderDeck(): void {
   }
 }
 
+/* ---------- 卡组库 ---------- */
+function deckRecordText(code: string): string {
+  const recs = matchesCache.filter((m) => m.deckCode === code);
+  if (!recs.length) return t('decklib.noRecord');
+  const { w, l, rate } = wlOf(recs);
+  return fmt('decklib.record', { w, l, rate });
+}
+
+function setDeckLibMsg(ok: boolean, text: string): void {
+  const msg = $('#decklib-msg');
+  msg.textContent = text;
+  msg.className = ok ? 'ok' : 'err';
+}
+
+function renderDeckLib(): void {
+  if (!state) return;
+  const list = $('#decklib-list');
+  const empty = $('#decklib-empty');
+  list.innerHTML = '';
+  empty.style.display = deckLibCache.length ? 'none' : '';
+
+  for (const d of [...deckLibCache].reverse()) {
+    const item = document.createElement('div');
+    item.className = 'decklib-item';
+
+    const bar = document.createElement('div');
+    bar.className = 'decklib-klass-bar' + (d.klass ? ` k-${d.klass}` : '');
+
+    const body = document.createElement('div');
+    body.className = 'decklib-body';
+
+    const head = document.createElement('div');
+    head.className = 'decklib-head';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'decklib-name';
+    nameEl.textContent = d.name;
+    const klassEl = document.createElement('div');
+    klassEl.className = 'decklib-klass';
+    klassEl.textContent = tEnum('class', d.klass);
+    const recEl = document.createElement('div');
+    recEl.className = 'decklib-record';
+    recEl.textContent = deckRecordText(d.code);
+    head.append(nameEl, klassEl, recEl);
+
+    body.append(head);
+
+    if (d.tags.length) {
+      const tags = document.createElement('div');
+      tags.className = 'decklib-tags';
+      for (const tag of d.tags) {
+        const badge = document.createElement('span');
+        badge.className = 'decklib-tag';
+        badge.textContent = tag;
+        tags.append(badge);
+      }
+      body.append(tags);
+    }
+
+    if (d.notes) {
+      const notes = document.createElement('div');
+      notes.className = 'decklib-notes';
+      notes.textContent = d.notes;
+      body.append(notes);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'decklib-actions';
+
+    const btnUse = document.createElement('button');
+    btnUse.className = 'btn primary';
+    btnUse.textContent = t('decklib.use');
+    btnUse.addEventListener('click', async () => {
+      const res = await window.api.importDeck(d.code);
+      setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
+    });
+
+    const btnCopy = document.createElement('button');
+    btnCopy.className = 'btn';
+    btnCopy.textContent = t('decklib.copy');
+    btnCopy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(d.code);
+        setDeckLibMsg(true, t('decklib.copied'));
+      } catch {
+        setDeckLibMsg(false, t('decklib.err'));
+      }
+    });
+
+    const btnEdit = document.createElement('button');
+    btnEdit.className = 'btn';
+    btnEdit.textContent = t('decklib.edit');
+    btnEdit.addEventListener('click', () => {
+      editingDeckId = editingDeckId === d.id ? null : d.id;
+      renderDeckLib();
+    });
+
+    const btnDel = document.createElement('button');
+    btnDel.className = 'btn';
+    btnDel.textContent = t('decklib.delete');
+    btnDel.addEventListener('click', async () => {
+      if (!confirm(t('decklib.deleteConfirm'))) return;
+      await window.api.deckLibDelete(d.id);
+      if (editingDeckId === d.id) editingDeckId = null;
+      await reloadDeckLib();
+    });
+
+    actions.append(btnUse, btnCopy, btnEdit, btnDel);
+    body.append(actions);
+
+    if (editingDeckId === d.id) {
+      const form = document.createElement('div');
+      form.className = 'decklib-edit-form';
+
+      const labName = document.createElement('label');
+      labName.textContent = t('decklib.editName');
+      const inpName = document.createElement('input');
+      inpName.type = 'text';
+      inpName.value = d.name;
+
+      const labTags = document.createElement('label');
+      labTags.textContent = t('decklib.tags');
+      const inpTags = document.createElement('input');
+      inpTags.type = 'text';
+      inpTags.value = d.tags.join(', ');
+
+      const labNotes = document.createElement('label');
+      labNotes.textContent = t('decklib.notes');
+      const inpNotes = document.createElement('textarea');
+      inpNotes.rows = 2;
+      inpNotes.value = d.notes;
+
+      const saveBtn = document.createElement('button');
+      saveBtn.className = 'btn primary';
+      saveBtn.textContent = t('decklib.save');
+      saveBtn.addEventListener('click', async () => {
+        const tags = inpTags.value
+          .split(/[,，]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        await window.api.deckLibUpdate({
+          id: d.id,
+          patch: { name: inpName.value.trim() || d.name, tags, notes: inpNotes.value },
+        });
+        editingDeckId = null;
+        await reloadDeckLib();
+      });
+
+      form.append(labName, inpName, labTags, inpTags, labNotes, inpNotes, saveBtn);
+      body.append(form);
+    }
+
+    item.append(bar, body);
+    list.append(item);
+  }
+}
+
+async function reloadDeckLib(): Promise<void> {
+  deckLibCache = await window.api.deckLibList();
+  deckLibLoaded = true;
+  renderDeckLib();
+}
+
 /* ---------- 战绩页 ---------- */
 function renderMatches(): void {
   if (!state) return;
+  refreshMatchFilters();
   const body = $('#matches-body');
   body.innerHTML = '';
   const empty = $('#matches-empty');
   const wr = $('#winrate');
-  const recs = [...matchesCache].reverse();
+  const filtered = filteredMatches();
+  const recs = [...filtered].reverse();
   empty.style.display = recs.length ? 'none' : '';
 
-  const total = matchesCache.length;
-  const won = matchesCache.filter((m) => m.result === 'WON').length;
+  const won = filtered.filter((m) => m.result === 'WON').length;
+  const total = filtered.length;
   wr.textContent = total ? fmt('matches.winrate', { rate: Math.round((won / total) * 100), won, total }) : '';
+  renderMatchCharts(filtered);
 
   for (const m of recs.slice(0, 200)) {
     const tr = document.createElement('tr');
@@ -242,6 +579,7 @@ async function maybeRefetchMatches(): Promise<void> {
   matchesKey = key;
   matchesCache = await window.api.getMatches();
   renderMatches();
+  if (deckLibLoaded) renderDeckLib();
 }
 
 /* ---------- 设置页 ---------- */
@@ -269,6 +607,7 @@ function render(): void {
   renderDeck();
   renderSettings();
   renderMatches();
+  if (deckLibLoaded) renderDeckLib();
   void maybeRefetchMatches();
 }
 
@@ -279,6 +618,7 @@ function bindEvents(): void {
       document.querySelectorAll('.tab').forEach((s) => s.classList.remove('active'));
       btn.classList.add('active');
       $(`#tab-${btn.dataset.tab}`).classList.add('active');
+      if (btn.dataset.tab === 'decklib' && !deckLibLoaded) void reloadDeckLib();
     });
   });
 
@@ -307,6 +647,36 @@ function bindEvents(): void {
     if (res.ok) ta.value = '';
   });
   $('#btn-clear-opp').addEventListener('click', () => void window.api.clearOppDeck());
+
+  $('#btn-decklib-add').addEventListener('click', async () => {
+    const name = ($('#decklib-name') as HTMLInputElement).value.trim();
+    const code = ($('#decklib-code') as HTMLTextAreaElement).value;
+    const res = await window.api.deckLibSave({ name, code });
+    if (res.ok) {
+      ($('#decklib-name') as HTMLInputElement).value = '';
+      ($('#decklib-code') as HTMLTextAreaElement).value = '';
+      setDeckLibMsg(true, t('decklib.saved'));
+      await reloadDeckLib();
+    } else {
+      const errKey = res.error === 'badcode' ? 'decklib.err.badcode' : 'decklib.err';
+      setDeckLibMsg(false, t(errKey));
+    }
+  });
+
+  $('#btn-decklib-save-current').addEventListener('click', async () => {
+    const res = await window.api.deckLibSaveCurrent();
+    if (res.ok) {
+      setDeckLibMsg(true, t('decklib.saved'));
+      await reloadDeckLib();
+    } else {
+      const errKey = res.error === 'nodeck' ? 'decklib.err.nodeck' : 'decklib.err';
+      setDeckLibMsg(false, t(errKey));
+    }
+  });
+
+  for (const id of ['#match-filter-mode', '#match-filter-class', '#match-filter-result']) {
+    $(id).addEventListener('change', () => renderMatches());
+  }
 
   ($('#set-lang') as HTMLSelectElement).addEventListener('change', (e) => {
     void window.api.setLang((e.target as HTMLSelectElement).value);
@@ -340,14 +710,7 @@ function bindEvents(): void {
     });
   });
 
-  document.addEventListener('click', (e) => {
-    const target = e.target as HTMLElement;
-    if (!target.closest('#main-card-pop, .deck-row')) {
-      const pop = $('#main-card-pop');
-      pop.classList.add('hidden');
-      pop.dataset.cardId = '';
-    }
-  });
+  bindDeckHover();
 }
 
 async function main(): Promise<void> {

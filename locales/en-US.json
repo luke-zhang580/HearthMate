@@ -128,6 +128,7 @@
   "grave.died": "Died",
   "grave.discarded": "Discarded",
   "grave.milled": "Milled",
+  "pop.related": "Related",
   "btn.resetOverlay": "Reset overlay layout",
 
   "class.MAGE": "Mage",

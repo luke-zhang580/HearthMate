@@ -201,6 +201,8 @@ export class Tracker {
         this.pending = [];
         this.created.clear();
         this.oppPlayed.clear();
+        this.oppEntries.clear();
+        this.oppDeckImported = false;
         this.oppHand.clear();
         this.mulliganCount = 0;
         this.heroes.clear();
@@ -332,10 +334,15 @@ export class Tracker {
           const played = ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET');
           if (played && ev.cardId) {
             this.oppPlayed.set(ev.cardId, (this.oppPlayed.get(ev.cardId) ?? 0) + 1);
+            this.oppDecRemaining(ev.cardId);
             const card = this.cardsDb.get(ev.cardId);
             if (card?.type === 'SPELL' && card.spellSchool) {
               this.oppSpellSchools.set(card.spellSchool, (this.oppSpellSchools.get(card.spellSchool) ?? 0) + 1);
             }
+          }
+          // 磨牌 / 抽后揭示 / 从牌库直接打出：离开牌库且已知 cardId
+          if (ev.from === 'DECK' && ev.to !== 'DECK' && ev.cardId) {
+            this.oppDecRemaining(ev.cardId);
           }
           // 奥秘检测：对手场上出现隐藏的奥秘实体
           if (ev.to === 'SECRET' && !ev.cardId) {
@@ -544,6 +551,27 @@ export class Tracker {
     return null;
   }
 
+  /** 对手卡组条目查找：优先 dbfId，变体按名字兜底 */
+  private oppDbfOf(cardId: string): number | null {
+    if (!cardId || !this.oppDeckImported) return null;
+    const card = this.cardsDb.get(cardId);
+    if (card?.dbfId && this.oppEntries.has(card.dbfId)) return card.dbfId;
+    if (card) {
+      for (const [dbf] of this.oppEntries) {
+        const c = this.cardsDb.getByDbf(dbf);
+        if (c && c.name === card.name) return dbf;
+      }
+    }
+    return null;
+  }
+
+  private oppDecRemaining(cardId: string): void {
+    const dbf = this.oppDbfOf(cardId);
+    if (dbf == null) return;
+    const e = this.oppEntries.get(dbf)!;
+    if (e.remaining > 0) e.remaining--;
+  }
+
   private decRemaining(cardId: string): void {
     const dbf = this.dbfOf(cardId);
     if (dbf != null) {
@@ -689,6 +717,22 @@ export class Tracker {
       }
       return vm;
     });
+    const deck: CardVM[] = [];
+    if (this.oppDeckImported) {
+      for (const e of this.oppEntries.values()) {
+        const card = this.cardsDb.getByDbf(e.dbfId);
+        deck.push({
+          cardId: card?.id ?? '',
+          dbfId: e.dbfId,
+          name: card?.name ?? `#${e.dbfId}`,
+          cost: card?.cost ?? 0,
+          rarity: card?.rarity,
+          initial: e.initial,
+          remaining: e.remaining,
+        });
+      }
+      deck.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    }
     const heroCard = this.heroes.get(this.oppId());
     return {
       klass: heroCard ? this.cardsDb.classOf(heroCard) : undefined,
@@ -698,6 +742,8 @@ export class Tracker {
       played,
       hand,
       mulliganCount: this.mulliganCount,
+      deck,
+      deckImported: this.oppDeckImported,
     };
   }
 
