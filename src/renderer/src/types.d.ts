@@ -120,6 +120,21 @@ interface CountersVM {
   myCardsDrawn: number;
 }
 
+/** 场上持续物：武器 / 任务进度 / 地标 */
+interface EffectVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  kind: 'weapon' | 'quest' | 'location';
+  progress?: number;
+  total?: number;
+}
+
+interface EffectsVM {
+  mine: EffectVM[];
+  opp: EffectVM[];
+}
+
 interface CardLiteVM {
   cardId: string;
   name: string;
@@ -187,6 +202,7 @@ interface AppState {
   secrets: SecretVM | null;
   grave: GraveVM | null;
   counters: CountersVM | null;
+  effects: EffectsVM | null;
 }
 
 interface Window {

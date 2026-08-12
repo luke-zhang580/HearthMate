@@ -33,6 +33,14 @@ export type PowerEvent =
       targetIsHero: boolean;
     }
   | { type: 'fatigue'; playerId: number; value: number }
+  | {
+      type: 'entityTag';
+      entityId: number;
+      controller: number;
+      cardId: string;
+      tag: string;
+      value: number;
+    }
   | { type: 'gameOver'; result: string; turns: number; myName?: string; oppName?: string };
 
 interface HsEntity {
@@ -361,6 +369,20 @@ export class PowerLogParser {
         if (pid) {
           this.onEvent({ type: 'fatigue', playerId: pid, value: parseInt(value, 10) || 0 });
         }
+        break;
+      }
+      case 'QUEST_PROGRESS':
+      case 'QUEST_PROGRESS_TOTAL': {
+        // 任务/衍生任务进度：controller 取实体 CONTROLLER tag
+        const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
+        this.onEvent({
+          type: 'entityTag',
+          entityId: e.id,
+          controller,
+          cardId: e.cardId,
+          tag,
+          value: parseInt(value, 10) || 0,
+        });
         break;
       }
     }

@@ -105,6 +105,21 @@ export interface CountersVM {
   myCardsDrawn: number;
 }
 
+/** 场上持续物：武器 / 任务进度 / 地标 */
+export interface EffectVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  kind: 'weapon' | 'quest' | 'location';
+  progress?: number;
+  total?: number;
+}
+
+export interface EffectsVM {
+  mine: EffectVM[];
+  opp: EffectVM[];
+}
+
 export interface GameVM {
   inGame: boolean;
   turn: number;
@@ -188,4 +203,5 @@ export interface AppState {
   secrets: SecretVM | null;
   grave: GraveVM | null;
   counters: CountersVM | null;
+  effects: EffectsVM | null;
 }

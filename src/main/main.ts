@@ -87,6 +87,7 @@ function buildState(): AppState {
     secrets: tracker.secretVM(),
     grave: tracker.graveVM(),
     counters: tracker.countersVM(),
+    effects: tracker.effectsVM(),
   };
 }
 

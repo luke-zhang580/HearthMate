@@ -6,6 +6,8 @@ let drag: { el: HTMLElement; key: 'overlayPosDeck' | 'overlayPosOpp'; dx: number
 /** 墓地区块折叠状态（默认折叠，不进设置） */
 let graveMineCollapsed = true;
 let graveOppCollapsed = true;
+/** 抽牌概率区块折叠状态（默认展开，不进设置） */
+let drawStatsCollapsed = false;
 let resize: {
   el: HTMLElement;
   key: 'overlaySizeDeck' | 'overlaySizeOpp';
@@ -51,11 +53,53 @@ function artLocale(): string {
 
 const QUALITY_GLYPH: Record<number, string> = { 1: '★', 2: '◆', 3: '✦' };
 
+/**
+ * 超几何：牌库剩 N 张、该牌剩 r 张，抽 k 张至少抽到 1 张的概率。
+ * P = 1 − C(N−r,k)/C(N,k)；N<k 时按抽完牌库计；N=0 / r=0 / k≤0 返回 0。
+ */
+function drawAtLeastOneProb(N: number, r: number, k: number): number {
+  if (N <= 0 || r <= 0 || k <= 0) return 0;
+  const kk = k > N ? N : k;
+  const rr = r > N ? N : r;
+  // 非目标牌不足 kk 张 → 必然抽到
+  if (N - rr < kk) return 1;
+  let miss = 1;
+  for (let i = 0; i < kk; i++) miss *= (N - rr - i) / (N - i);
+  return 1 - miss;
+}
+
+/** 累计抽到提示：「2 张内 X% · 3 张内 Y%」 */
+function drawCumHint(N: number, r: number): string {
+  if (N <= 0 || r <= 0) return '';
+  const p2 = Math.round(drawAtLeastOneProb(N, r, 2) * 100);
+  const p3 = Math.round(drawAtLeastOneProb(N, r, 3) * 100);
+  return `${fmt('overlay.drawWithin', { k: 2, p: p2 })} · ${fmt('overlay.drawWithin', { k: 3, p: p3 })}`;
+}
+
+/** 费用桶：0-1 / 2 / 3 / 4 / 5 / 6 / 7+ */
+const COST_BUCKETS: { label: string; min: number; max: number }[] = [
+  { label: '0-1', min: 0, max: 1 },
+  { label: '2', min: 2, max: 2 },
+  { label: '3', min: 3, max: 3 },
+  { label: '4', min: 4, max: 4 },
+  { label: '5', min: 5, max: 5 },
+  { label: '6', min: 6, max: 6 },
+  { label: '7+', min: 7, max: 99 },
+];
+
+function costBucketIndex(cost: number): number {
+  const c = Math.max(0, Math.floor(cost));
+  if (c <= 1) return 0;
+  if (c >= 7) return 6;
+  return c - 1; // 2→1 … 6→5
+}
+
 function mkRow(opts: {
   cost: number;
   name: string;
   right: string;
   pct?: string;
+  pctTitle?: string;
   cardId?: string;
   rarity?: string;
   depleted?: boolean;
@@ -95,8 +139,75 @@ function mkRow(opts: {
   const pct = document.createElement('div');
   pct.className = 'pct';
   pct.textContent = opts.pct ?? '';
+  if (opts.pctTitle) pct.title = opts.pctTitle;
   row.append(pct);
   return row;
+}
+
+/** 我方面板：top-deck 费用段概率 + 剩余法力曲线（可折叠） */
+function drawStatsSection(deck: DeckVM): HTMLElement | null {
+  const N = deck.totalRemaining;
+  if (!state?.game.inGame || N <= 0) return null;
+
+  // 牌库剩余按费用桶（top-deck 概率只用牌库 remaining）
+  const deckBuckets = new Array(COST_BUCKETS.length).fill(0) as number[];
+  for (const c of deck.cards) {
+    if (c.remaining > 0) deckBuckets[costBucketIndex(c.cost)] += c.remaining;
+  }
+  // 法力曲线：牌库 remaining + createdCards
+  const curveBuckets = deckBuckets.slice();
+  for (const c of deck.createdCards) {
+    if (c.count > 0) curveBuckets[costBucketIndex(c.cost)] += c.count;
+  }
+  const curveMax = Math.max(1, ...curveBuckets);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'draw-stats-block';
+
+  const head = document.createElement('div');
+  head.className = 'sep draw-stats-head';
+  head.style.cursor = 'pointer';
+  head.textContent = `${drawStatsCollapsed ? '▸' : '▾'} ${t('overlay.drawStats')}`;
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    drawStatsCollapsed = !drawStatsCollapsed;
+    render();
+  });
+  wrap.append(head);
+
+  if (!drawStatsCollapsed) {
+    const badges = document.createElement('div');
+    badges.className = 'draw-stats-badges';
+    for (let i = 0; i < COST_BUCKETS.length; i++) {
+      const sum = deckBuckets[i];
+      const pct = Math.round((sum / N) * 100);
+      const b = document.createElement('span');
+      b.className = 'draw-stats-badge';
+      b.textContent = `${COST_BUCKETS[i].label} ${pct}%`;
+      b.title = fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n: sum });
+      badges.append(b);
+    }
+    wrap.append(badges);
+
+    const curve = document.createElement('div');
+    curve.className = 'mana-curve';
+    for (let i = 0; i < COST_BUCKETS.length; i++) {
+      const n = curveBuckets[i];
+      const col = document.createElement('div');
+      col.className = 'mana-curve-col';
+      col.title = fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n });
+      const bar = document.createElement('div');
+      bar.className = 'mana-curve-bar';
+      bar.style.height = `${Math.max(n > 0 ? 8 : 2, Math.round((n / curveMax) * 36))}px`;
+      const lab = document.createElement('div');
+      lab.className = 'mana-curve-lab';
+      lab.textContent = COST_BUCKETS[i].label;
+      col.append(bar, lab);
+      curve.append(col);
+    }
+    wrap.append(curve);
+  }
+  return wrap;
 }
 
 function positionPanel(panel: HTMLElement, pos: { x: number; y: number }, defX: number, defY: number): void {
@@ -384,15 +495,21 @@ function renderDeckPanel(): void {
     return;
   }
 
+  const stats = drawStatsSection(deck);
+  if (stats) body.append(stats);
+
+  const N = deck.totalRemaining;
   const total = deck.cards.reduce((sum, c) => sum + c.remaining, 0);
   for (const c of deck.cards) {
     const pct = state.game.inGame && c.remaining > 0 && total > 0 ? `${Math.round((c.remaining / total) * 100)}%` : '';
+    const pctTitle = state.game.inGame && c.remaining > 0 && N > 0 ? drawCumHint(N, c.remaining) : undefined;
     body.append(
       mkRow({
         cost: c.cost,
         name: c.name,
         right: `×${c.remaining}`,
         pct,
+        pctTitle,
         cardId: c.cardId,
         rarity: c.rarity,
         depleted: c.remaining === 0,
