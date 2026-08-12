@@ -15,6 +15,10 @@ let drawStatsCollapsed = false;
 let bgPoolCollapsed = true;
 /** 战棋「上次战斗」区块折叠状态（默认折叠） */
 let bgCombatCollapsed = true;
+/** 战棋「重摆」模式：本地调整我方顺序并重跑模拟 */
+let bgResimMode = false;
+let bgResimMine: BgBoardCardVM[] | null = null;
+let bgResimOdds: { win: number; tie: number; loss: number } | null = null;
 /** 战棋随从池种族筛选：null/'ALL' = 全部 */
 let bgPoolRaceFilter: string | null = null;
 let resize: {
@@ -1037,7 +1041,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 }
 
 /** 挑选下个对手 / 最近对手的最新 boards 条目 */
-function pickOppCombatBoard(bg: BgVM): { turn: number; cards: { cardId: string; name: string; cost: number }[]; label: string } | null {
+function pickOppCombatBoard(bg: BgVM): { turn: number; cards: BgBoardCardVM[]; label: string } | null {
   const next = bg.heroes.find((h) => h.isNextOpponent);
   const withBoards = bg.heroes
     .filter((h) => h.boards && h.boards.length > 0)
@@ -1066,7 +1070,47 @@ function pickOppCombatBoard(bg: BgVM): { turn: number; cards: { cardId: string; 
   };
 }
 
-/** 可折叠「上次战斗」：我方 myCombatBoard + 对手最新 boards */
+function bgTierFromHeroes(bg: BgVM, mine: boolean): number {
+  if (mine) {
+    // 我方：无 isNextOpponent 的、带 techLevel 的英雄里取最高/第一个
+    const me = bg.heroes.find((h) => !h.isNextOpponent && h.techLevel != null);
+    return me?.techLevel && me.techLevel > 0 ? me.techLevel : 1;
+  }
+  const opp = bg.heroes.find((h) => h.isNextOpponent);
+  return opp?.techLevel && opp.techLevel > 0 ? opp.techLevel : 1;
+}
+
+function toSimPayload(cards: BgBoardCardVM[]) {
+  return cards.map((c) => ({
+    cardId: c.cardId,
+    atk: c.atk ?? 0,
+    health: c.health ?? 0,
+    cost: c.cost,
+    taunt: c.taunt,
+    divineShield: c.divineShield,
+    poisonous: c.poisonous,
+    windfury: c.windfury,
+    reborn: c.reborn,
+  }));
+}
+
+async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> {
+  if (!bgResimMine?.length || !oppCards.length || !window.api.simulateBgBattle) return;
+  try {
+    const r = await window.api.simulateBgBattle({
+      mine: toSimPayload(bgResimMine),
+      opp: toSimPayload(oppCards),
+      myTier: bgTierFromHeroes(bg, true),
+      oppTier: bgTierFromHeroes(bg, false),
+    });
+    bgResimOdds = r;
+    renderBgPanel();
+  } catch {
+    // IPC 失败时保持原百分比
+  }
+}
+
+/** 可折叠「上次战斗」：我方 myCombatBoard + 对手最新 boards + 胜率估算 / 重摆 */
 function renderBgLastCombatSection(body: HTMLElement): void {
   if (!state?.bg) return;
   const bg = state.bg;
@@ -1080,7 +1124,15 @@ function renderBgLastCombatSection(body: HTMLElement): void {
   const head = document.createElement('div');
   head.className = 'sep bg-combat-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${bgCombatCollapsed ? '▸' : '▾'} ${t('bg.lastCombat')}`;
+  const odds = bgResimMode && bgResimOdds ? bgResimOdds : bg.simResult;
+  let headText = `${bgCombatCollapsed ? '▸' : '▾'} ${t('bg.lastCombat')}`;
+  if (odds && state.settings.showBgSim !== false) {
+    headText +=
+      ' · ' +
+      fmt('bg.simEstimate', { w: odds.win, t: odds.tie, l: odds.loss });
+  }
+  head.textContent = headText;
+  head.title = t('bg.simNote');
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     bgCombatCollapsed = !bgCombatCollapsed;
@@ -1088,13 +1140,47 @@ function renderBgLastCombatSection(body: HTMLElement): void {
   });
   wrap.append(head);
 
+  // 重摆按钮（有我方阵容且开启模拟时）
+  if (
+    !bgCombatCollapsed &&
+    mine?.cards.length &&
+    opp?.cards.length &&
+    state.settings.showBgSim !== false
+  ) {
+    const tools = document.createElement('div');
+    tools.className = 'bg-combat-tools';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bg-resim-btn';
+    btn.textContent = bgResimMode ? t('bg.resimDone') : t('bg.resim');
+    btn.title = t('bg.simNote');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (bgResimMode) {
+        bgResimMode = false;
+        bgResimMine = null;
+        bgResimOdds = null;
+        renderBgPanel();
+      } else {
+        bgResimMode = true;
+        bgCombatCollapsed = false;
+        bgResimMine = mine.cards.map((c) => ({ ...c }));
+        bgResimOdds = bg.simResult ? { ...bg.simResult } : null;
+        renderBgPanel();
+      }
+    });
+    tools.append(btn);
+    wrap.append(tools);
+  }
+
   if (!bgCombatCollapsed) {
     const cols = document.createElement('div');
     cols.className = 'bg-combat-cols';
 
     const mkCol = (
       title: string,
-      snap: { turn: number; cards: { cardId: string; name: string; cost: number }[] } | null | undefined,
+      snap: { turn: number; cards: BgBoardCardVM[] } | null | undefined,
+      opts?: { reorder?: boolean },
     ) => {
       const col = document.createElement('div');
       col.className = 'bg-combat-col';
@@ -1103,10 +1189,51 @@ function renderBgLastCombatSection(body: HTMLElement): void {
       th.textContent =
         snap && snap.turn > 0 ? `${title} · ${fmt('bg.turnLabel', { n: snap.turn })}` : title;
       col.append(th);
-      if (snap && snap.cards.length) {
-        for (const c of snap.cards) {
-          col.append(mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
-        }
+      const cards = opts?.reorder && bgResimMine ? bgResimMine : snap?.cards;
+      if (cards && cards.length) {
+        cards.forEach((c, idx) => {
+          const row = mkRow({
+            cost: c.cost,
+            name: c.name,
+            right: c.atk != null && c.health != null ? `${c.atk}/${c.health}` : '',
+            cardId: c.cardId,
+          });
+          if (opts?.reorder && bgResimMine) {
+            const moves = document.createElement('span');
+            moves.className = 'bg-resim-moves';
+            const up = document.createElement('button');
+            up.type = 'button';
+            up.textContent = '▲';
+            up.title = t('bg.resimUp');
+            up.disabled = idx === 0;
+            up.addEventListener('click', (e) => {
+              e.stopPropagation();
+              if (idx <= 0 || !bgResimMine) return;
+              const tmp = bgResimMine[idx - 1];
+              bgResimMine[idx - 1] = bgResimMine[idx];
+              bgResimMine[idx] = tmp;
+              void rerunBgResim(bg, opp?.cards ?? []);
+              renderBgPanel();
+            });
+            const down = document.createElement('button');
+            down.type = 'button';
+            down.textContent = '▼';
+            down.title = t('bg.resimDown');
+            down.disabled = idx >= bgResimMine.length - 1;
+            down.addEventListener('click', (e) => {
+              e.stopPropagation();
+              if (!bgResimMine || idx >= bgResimMine.length - 1) return;
+              const tmp = bgResimMine[idx + 1];
+              bgResimMine[idx + 1] = bgResimMine[idx];
+              bgResimMine[idx] = tmp;
+              void rerunBgResim(bg, opp?.cards ?? []);
+              renderBgPanel();
+            });
+            moves.append(up, down);
+            row.append(moves);
+          }
+          col.append(row);
+        });
       } else {
         const empty = document.createElement('div');
         empty.className = 'bg-board-names';
@@ -1117,7 +1244,7 @@ function renderBgLastCombatSection(body: HTMLElement): void {
     };
 
     cols.append(
-      mkCol(t('bg.myBoard'), mine),
+      mkCol(t('bg.myBoard'), mine, { reorder: bgResimMode }),
       mkCol(opp ? `${t('bg.oppBoard')} · ${opp.label}` : t('bg.oppBoard'), opp),
     );
     wrap.append(cols);
