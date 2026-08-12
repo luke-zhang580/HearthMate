@@ -348,7 +348,6 @@ function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
 
 function render(): void {
   if (!state) return;
-  hideCardPop();
   const s = state.settings;
   document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
 
@@ -397,6 +396,24 @@ function render(): void {
   } else {
     fitBodyZoom(deckPanel, s.overlaySizeDeck.h > 0);
     fitBodyZoom(oppPanel, s.overlaySizeOpp.h > 0);
+  }
+  reconcileCardPop();
+}
+
+/**
+ * 重渲染后维持卡牌大图弹窗：面板 body 每次重建会让原悬停行失效，
+ * 若仍在悬停同一张牌就重新锚定并保持显示（对局中状态频繁广播时不再闪烁/秒消），
+ * 该牌已从列表消失才隐藏。真正的鼠标移开由 mouseout 处理。
+ */
+function reconcileCardPop(): void {
+  if (!hoverCardId || cardPop.classList.contains('hidden')) return;
+  const sel = `[data-card-id="${(window.CSS?.escape ?? ((s: string) => s))(hoverCardId)}"]`;
+  const row = document.querySelector(sel) as HTMLElement | null;
+  if (row) {
+    hoverAnchor = row;
+    positionPop(row);
+  } else {
+    hideCardPop();
   }
 }
 
