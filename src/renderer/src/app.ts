@@ -149,6 +149,88 @@ function renderMatchCharts(recs: MatchRecord[]): void {
   renderBarStats($('#stats-by-class'), byClass, (k) => (k === '_' ? t('misc.unknown') : tEnum('class', k)));
   renderBarStats($('#stats-vs-class'), vsClass, (k) => (k === '_' ? t('misc.unknown') : tEnum('class', k)));
   renderMatchTrend(recs);
+  renderBgStats(recs);
+}
+
+function isBattlegroundsMatch(m: MatchRecord): boolean {
+  return m.gameType === 'GT_BATTLEGROUNDS' || m.gameType === 'GT_BATTLEGROUNDS_FRIENDLY';
+}
+
+/** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏 */
+function renderBgStats(filtered: MatchRecord[]): void {
+  const wrap = $('#matches-bg-stats') as HTMLElement | null;
+  if (!wrap) return;
+  const mode = ($('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '';
+  const bgRecs = filtered.filter(isBattlegroundsMatch);
+  const modeIsNonBg = !!mode && mode !== 'GT_BATTLEGROUNDS' && mode !== 'GT_BATTLEGROUNDS_FRIENDLY';
+  if (!bgRecs.length || modeIsNonBg) {
+    wrap.style.display = 'none';
+    return;
+  }
+  wrap.style.display = '';
+
+  const withPlace = bgRecs.filter((m) => m.bgPlace != null);
+  const n = withPlace.length;
+  const avgPlace = n ? withPlace.reduce((s, m) => s + (m.bgPlace ?? 0), 0) / n : 0;
+  const top4 = n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0;
+  const top1 = n ? withPlace.filter((m) => m.bgPlace === 1).length : 0;
+  const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+
+  const overview = $('#matches-bg-overview');
+  overview.innerHTML = '';
+  const stats: [string, string][] = [
+    [t('matches.bgGames'), String(bgRecs.length)],
+    [t('matches.bgAvgPlace'), n ? avgPlace.toFixed(1) : '—'],
+    [t('matches.bgTop4'), n ? `${pct(top4, n)}%` : '—'],
+    [t('matches.bgTop1'), n ? `${pct(top1, n)}%` : '—'],
+  ];
+  for (const [label, value] of stats) {
+    const cell = document.createElement('div');
+    cell.className = 'bg-stat';
+    const lab = document.createElement('div');
+    lab.className = 'bg-stat-label';
+    lab.textContent = label;
+    const val = document.createElement('div');
+    val.className = 'bg-stat-value';
+    val.textContent = value;
+    cell.append(lab, val);
+    overview.append(cell);
+  }
+
+  // 按英雄聚合
+  const byHero = new Map<string, { name: string; recs: MatchRecord[] }>();
+  for (const m of bgRecs) {
+    const id = m.bgHeroCardId;
+    if (!id) continue;
+    if (!byHero.has(id)) byHero.set(id, { name: m.bgHeroName || id, recs: [] });
+    byHero.get(id)!.recs.push(m);
+  }
+  const heroBody = $('#matches-bg-heroes-body');
+  heroBody.innerHTML = '';
+  const rows = [...byHero.entries()].sort((a, b) => b[1].recs.length - a[1].recs.length);
+  for (const [cardId, { name, recs }] of rows) {
+    const places = recs.filter((m) => m.bgPlace != null);
+    const pn = places.length;
+    const avg = pn ? places.reduce((s, m) => s + (m.bgPlace ?? 0), 0) / pn : 0;
+    const t4 = pn ? places.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0;
+    const t1 = pn ? places.filter((m) => m.bgPlace === 1).length : 0;
+    const tr = document.createElement('tr');
+    tr.dataset.cardId = cardId;
+    const mk = (text: string, num = false) => {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (num) td.className = 'num';
+      return td;
+    };
+    tr.append(
+      mk(name),
+      mk(String(recs.length), true),
+      mk(pn ? avg.toFixed(1) : '—', true),
+      mk(pn ? `${pct(t4, pn)}%` : '—', true),
+      mk(pn ? `${pct(t1, pn)}%` : '—', true),
+    );
+    heroBody.append(tr);
+  }
 }
 
 /** ts → YYYY-MM（本地时区） */
@@ -860,12 +942,21 @@ function renderMatches(): void {
     if (hasNote) tr.classList.add('has-note');
     if (expandedMatchTs.has(m.ts)) tr.classList.add('expanded');
 
+    const isBg = isBattlegroundsMatch(m);
+    const resultText =
+      isBg && m.bgPlace != null ? fmt('matches.bgPlace', { n: m.bgPlace }) : tEnum('result', m.result);
+    const resultCls =
+      m.result === 'WON' ? 'win' : m.result === 'LOST' ? 'loss' : '';
+    const oppText = isBg
+      ? t('matches.bgLobby')
+      : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
+
     const cells: [string, string?][] = [
       [new Date(m.ts).toLocaleString(state.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })],
       [tEnum('gt', m.gameType)],
       [tEnum('class', m.myClass)],
-      [`${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`],
-      [tEnum('result', m.result), m.result === 'WON' ? 'win' : m.result === 'LOST' ? 'loss' : ''],
+      [oppText],
+      [resultText, resultCls],
       [String(m.turns)],
       [m.durationSec ? `${Math.floor(m.durationSec / 60)}:${String(m.durationSec % 60).padStart(2, '0')}` : '—'],
     ];

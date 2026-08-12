@@ -11,6 +11,12 @@ let graveMineCollapsed = true;
 let graveOppCollapsed = true;
 /** 抽牌概率区块折叠状态（默认展开，不进设置） */
 let drawStatsCollapsed = false;
+/** 战棋随从池区块折叠状态（默认折叠） */
+let bgPoolCollapsed = true;
+/** 战棋「上次战斗」区块折叠状态（默认折叠） */
+let bgCombatCollapsed = true;
+/** 战棋随从池种族筛选：null/'ALL' = 全部 */
+let bgPoolRaceFilter: string | null = null;
 let resize: {
   el: HTMLElement;
   key: 'overlaySizeDeck' | 'overlaySizeOpp';
@@ -799,6 +805,9 @@ function renderBgPanel(): void {
   const body = $('#bg-body');
   body.innerHTML = '';
 
+  // 头部下方：异常 / 饰品 / 本局种族（无数据不渲染）
+  renderBgEnvRow(body, bg);
+
   for (const h of bg.heroes) {
     const row = document.createElement('div');
     row.className = 'bg-hero-row' + (h.isNextOpponent ? ' next-opp' : '');
@@ -835,16 +844,44 @@ function renderBgPanel(): void {
 
     row.append(shade, mark, name, meta);
 
-    // 悬停展开上次交手阵容（行内展开，避免再造浮层）
-    if (h.lastBoard && h.lastBoard.length > 0) {
+    // 悬停展开交手阵容：最近一次 + 最近 2–3 次历史 + 交手次数
+    const hasLast = !!(h.lastBoard && h.lastBoard.length > 0);
+    const boards = h.boards && h.boards.length > 0 ? h.boards : undefined;
+    if (hasLast || boards) {
       const board = document.createElement('div');
       board.className = 'bg-last-board hidden';
       const head = document.createElement('div');
       head.className = 'sep';
       head.textContent = t('bg.lastBoard');
       board.append(head);
-      for (const c of h.lastBoard) {
-        board.append(mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
+      const latestCards = h.lastBoard?.length
+        ? h.lastBoard
+        : [...(boards ?? [])].sort((a, b) => b.turn - a.turn)[0]?.cards;
+      if (latestCards) {
+        for (const c of latestCards) {
+          board.append(mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
+        }
+      }
+      // 多条历史：按回合倒序展示最近 2–3 次（紧凑：标题 + 随从名）
+      if (boards && boards.length > 1) {
+        const recent = [...boards].sort((a, b) => b.turn - a.turn).slice(0, 3);
+        for (const snap of recent) {
+          const turnHead = document.createElement('div');
+          turnHead.className = 'sep bg-board-turn';
+          turnHead.textContent = fmt('bg.turnLabel', { n: snap.turn });
+          board.append(turnHead);
+          const names = document.createElement('div');
+          names.className = 'bg-board-names';
+          names.textContent = snap.cards.map((c) => c.name).join(' · ') || '—';
+          board.append(names);
+        }
+      }
+      const nEnc = boards?.length ?? (hasLast ? 1 : 0);
+      if (nEnc > 0) {
+        const foot = document.createElement('div');
+        foot.className = 'bg-encounters';
+        foot.textContent = fmt('bg.encounters', { n: nEnc });
+        board.append(foot);
       }
       row.addEventListener('mouseenter', () => board.classList.remove('hidden'));
       row.addEventListener('mouseleave', () => board.classList.add('hidden'));
@@ -853,6 +890,183 @@ function renderBgPanel(): void {
       body.append(row);
     }
   }
+
+  // 可折叠「上次战斗」双方快照
+  renderBgLastCombatSection(body);
+  // 可折叠「随从池」浏览器（纯卡牌库）
+  renderBgPoolSection(body);
+}
+
+/** 挑选下个对手 / 最近对手的最新 boards 条目 */
+function pickOppCombatBoard(bg: BgVM): { turn: number; cards: { cardId: string; name: string; cost: number }[]; label: string } | null {
+  const next = bg.heroes.find((h) => h.isNextOpponent);
+  const withBoards = bg.heroes
+    .filter((h) => h.boards && h.boards.length > 0)
+    .map((h) => {
+      const latest = [...h.boards!].sort((a, b) => b.turn - a.turn)[0];
+      return { hero: h, latest };
+    })
+    .sort((a, b) => b.latest.turn - a.latest.turn);
+  const pick =
+    (next?.boards && next.boards.length
+      ? { hero: next, latest: [...next.boards].sort((a, b) => b.turn - a.turn)[0] }
+      : null) ??
+    withBoards[0] ??
+    (next?.lastBoard?.length
+      ? { hero: next, latest: { turn: 0, cards: next.lastBoard } }
+      : null) ??
+    (() => {
+      const h = bg.heroes.find((x) => x.lastBoard && x.lastBoard.length > 0);
+      return h?.lastBoard ? { hero: h, latest: { turn: 0, cards: h.lastBoard } } : null;
+    })();
+  if (!pick) return null;
+  return {
+    turn: pick.latest.turn,
+    cards: pick.latest.cards,
+    label: pick.hero.name,
+  };
+}
+
+/** 可折叠「上次战斗」：我方 myCombatBoard + 对手最新 boards */
+function renderBgLastCombatSection(body: HTMLElement): void {
+  if (!state?.bg) return;
+  const bg = state.bg;
+  const mine = bg.myCombatBoard;
+  const opp = pickOppCombatBoard(bg);
+  if (!mine && !opp) return;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'bg-combat-block';
+
+  const head = document.createElement('div');
+  head.className = 'sep bg-combat-head';
+  head.style.cursor = 'pointer';
+  head.textContent = `${bgCombatCollapsed ? '▸' : '▾'} ${t('bg.lastCombat')}`;
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    bgCombatCollapsed = !bgCombatCollapsed;
+    renderBgPanel();
+  });
+  wrap.append(head);
+
+  if (!bgCombatCollapsed) {
+    const cols = document.createElement('div');
+    cols.className = 'bg-combat-cols';
+
+    const mkCol = (
+      title: string,
+      snap: { turn: number; cards: { cardId: string; name: string; cost: number }[] } | null | undefined,
+    ) => {
+      const col = document.createElement('div');
+      col.className = 'bg-combat-col';
+      const th = document.createElement('div');
+      th.className = 'sep bg-combat-col-title';
+      th.textContent =
+        snap && snap.turn > 0 ? `${title} · ${fmt('bg.turnLabel', { n: snap.turn })}` : title;
+      col.append(th);
+      if (snap && snap.cards.length) {
+        for (const c of snap.cards) {
+          col.append(mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
+        }
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'bg-board-names';
+        empty.textContent = '—';
+        col.append(empty);
+      }
+      return col;
+    };
+
+    cols.append(
+      mkCol(t('bg.myBoard'), mine),
+      mkCol(opp ? `${t('bg.oppBoard')} · ${opp.label}` : t('bg.oppBoard'), opp),
+    );
+    wrap.append(cols);
+  }
+
+  body.append(wrap);
+}
+
+/** 战棋随从池：种族 chips + 按酒馆等级分组列表 */
+function renderBgPoolSection(body: HTMLElement): void {
+  if (!state?.bgPool) return;
+  const pool = state.bgPool;
+
+  const raceSet = new Set<string>();
+  for (const t of pool.tiers) {
+    for (const m of t.minions) for (const r of m.races) raceSet.add(r);
+  }
+  const races = [...raceSet].sort((a, b) => a.localeCompare(b));
+  const selected = bgPoolRaceFilter && bgPoolRaceFilter !== 'ALL' ? bgPoolRaceFilter : null;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'bg-pool-block';
+
+  const head = document.createElement('div');
+  head.className = 'sep bg-pool-head';
+  head.style.cursor = 'pointer';
+  head.textContent = `${bgPoolCollapsed ? '▸' : '▾'} ${t('overlay.bgPool')}`;
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    bgPoolCollapsed = !bgPoolCollapsed;
+    renderBgPanel();
+  });
+  wrap.append(head);
+
+  if (!bgPoolCollapsed) {
+    const chips = document.createElement('div');
+    chips.className = 'bg-pool-chips';
+    const allChip = document.createElement('button');
+    allChip.type = 'button';
+    allChip.className = 'bg-pool-chip' + (selected == null ? ' active' : '');
+    allChip.textContent = t('race.ALL');
+    allChip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      bgPoolRaceFilter = 'ALL';
+      renderBgPanel();
+    });
+    chips.append(allChip);
+    for (const race of races) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'bg-pool-chip' + (selected === race ? ' active' : '');
+      chip.textContent = tEnum('race', race) || race;
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        bgPoolRaceFilter = race;
+        renderBgPanel();
+      });
+      chips.append(chip);
+    }
+    wrap.append(chips);
+
+    for (const group of pool.tiers) {
+      const minions =
+        selected == null
+          ? group.minions
+          : group.minions.filter((m) => m.races.includes(selected));
+      if (minions.length === 0) continue;
+
+      const tierHead = document.createElement('div');
+      tierHead.className = 'sep bg-pool-tier';
+      tierHead.textContent = fmt('bg.tier', { n: group.tier });
+      wrap.append(tierHead);
+
+      for (const m of minions) {
+        // gem 显示酒馆等级（战棋随从 cost 多为 0）
+        wrap.append(
+          mkRow({
+            cost: group.tier,
+            name: m.name,
+            right: '',
+            cardId: m.cardId,
+          }),
+        );
+      }
+    }
+  }
+
+  body.append(wrap);
 }
 
 /* ---------- 悬停卡牌大图 ---------- */

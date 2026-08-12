@@ -487,6 +487,68 @@ input[type='text']:focus {
   color: var(--green);
 }
 
+.matches-bg-stats {
+  margin-bottom: 16px;
+}
+
+.bg-overview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.bg-overview .bg-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 72px;
+}
+
+.bg-overview .bg-stat-label {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.bg-overview .bg-stat-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+.bg-heroes-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.bg-heroes-table th,
+.bg-heroes-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.bg-heroes-table th {
+  color: var(--text-dim);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.bg-heroes-table tbody tr[data-card-id] {
+  cursor: default;
+}
+
+.bg-heroes-table tbody tr[data-card-id]:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.bg-heroes-table .num {
+  font-variant-numeric: tabular-nums;
+}
+
 .matches-trend {
   margin-bottom: 16px;
 }

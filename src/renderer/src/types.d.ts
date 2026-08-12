@@ -191,6 +191,12 @@ interface EffectsVM {
   opp: EffectVM[];
 }
 
+/** 酒馆战棋：单次交手阵容快照 */
+interface BgBoardSnapVM {
+  turn: number;
+  cards: { cardId: string; name: string; cost: number }[];
+}
+
 /** 酒馆战棋：单个英雄行 */
 interface BgHeroVM {
   heroCardId: string;
@@ -201,11 +207,31 @@ interface BgHeroVM {
   place?: number;
   isNextOpponent?: boolean;
   lastBoard?: { cardId: string; name: string; cost: number }[];
+  /** 与该英雄的交手阵容历史（最近若干次） */
+  boards?: BgBoardSnapVM[];
+  /** 该英雄已获得的饰品（若日志可见） */
+  trinkets?: { cardId: string; name: string }[];
 }
 
 /** 酒馆战棋面板；非战棋对局为 null */
 interface BgVM {
   heroes: BgHeroVM[];
+  /** 上次战斗开始时我方场上随从快照 */
+  myCombatBoard?: BgBoardSnapVM;
+  /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
+  anomaly?: { cardId: string; name: string };
+  /** 我方已获得饰品 */
+  myTrinkets?: { cardId: string; name: string }[];
+  /**
+   * 本局已见随从种族集合（渐进近似：日志无可靠「可用种族」tag 时，
+   * 从本局出现过的随从卡 races 推导）。
+   */
+  seenRaces?: string[];
+}
+
+/** 战棋随从池浏览器；非战棋对局为 null */
+interface BgPoolVM {
+  tiers: { tier: number; minions: { cardId: string; name: string; races: string[] }[] }[];
 }
 
 interface CardLiteVM {
@@ -259,6 +285,12 @@ interface MatchRecord {
   oppPlayed?: MatchPlayedCard[];
   /** 用户笔记（文字版战斗回顾） */
   note?: string;
+  /** 战棋：我方最终名次（1–8）；非战棋或缺省时不填 */
+  bgPlace?: number;
+  /** 战棋：我方英雄 cardId */
+  bgHeroCardId?: string;
+  /** 战棋：我方英雄名（cardsDb 解析） */
+  bgHeroName?: string;
 }
 
 interface SavedDeck {
@@ -316,6 +348,7 @@ interface AppState {
   counters: CountersVM | null;
   effects: EffectsVM | null;
   bg: BgVM | null;
+  bgPool: BgPoolVM | null;
 }
 
 interface Window {

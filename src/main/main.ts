@@ -152,6 +152,7 @@ function buildState(): AppState {
     counters: tracker.countersVM(),
     effects: tracker.effectsVM(),
     bg: tracker.bgVM(),
+    bgPool: tracker.bgPoolVM(),
   };
 }
 

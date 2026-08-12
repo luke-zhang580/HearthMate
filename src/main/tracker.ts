@@ -9,6 +9,7 @@ import { QualityStore } from './quality';
 import type {
   AppSettings,
   BgHeroVM,
+  BgPoolVM,
   BgVM,
   CardVM,
   CountersVM,
@@ -51,6 +52,12 @@ interface EffectEntry {
   total?: number;
 }
 
+/** 战棋单次阵容快照（内部） */
+interface BgBoardSnap {
+  turn: number;
+  cards: { cardId: string; name: string; cost: number }[];
+}
+
 /** 战棋英雄内部状态 */
 interface BgHeroEntry {
   entityId: number;
@@ -63,11 +70,40 @@ interface BgHeroEntry {
   place?: number;
   isNextOpponent?: boolean;
   lastBoard?: { cardId: string; name: string; cost: number }[];
+  /** 交手阵容历史；同 turn 覆盖；最多保留最近 6 条 */
+  boards?: BgBoardSnap[];
+  /** 该英雄已获得的饰品（entityId 去重） */
+  trinkets?: { entityId: number; cardId: string }[];
 }
+
+/** 每英雄 boards 历史上限 */
+const BG_BOARDS_MAX = 6;
 
 const GRAVE_KIND_ORDER: Record<GraveKind, number> = { died: 0, discarded: 1, milled: 2 };
 const EFFECT_KIND_ORDER: Record<EffectEntry['kind'], number> = { weapon: 0, quest: 1, location: 2 };
 const QUEST_MECHANICS = new Set(['QUEST', 'QUESTLINE', 'SIDEQUEST']);
+
+/**
+ * 是否战棋异常卡。真实数据：type=BATTLEGROUND_ANOMALY，id 形如 BG27_Anomaly_000。
+ * 有 type 时以卡库为准；无卡数据时用 id 启发式（排除 _e 附魔）。
+ */
+function isBgAnomalyCard(card: CardData | undefined, cardId: string): boolean {
+  if (!cardId) return false;
+  if (card?.type === 'BATTLEGROUND_ANOMALY') return true;
+  if (card?.type) return false;
+  return /^(?:BG\d+|BGDUO)_Anomaly_\d+$/i.test(cardId);
+}
+
+/**
+ * 是否战棋饰品卡。真实数据：type=BATTLEGROUND_TRINKET，
+ * id 形如 BG30_MagicItem_301 / BG30_Trinket_xxx（无 BGT_ 前缀）。
+ */
+function isBgTrinketCard(card: CardData | undefined, cardId: string): boolean {
+  if (!cardId) return false;
+  if (card?.type === 'BATTLEGROUND_TRINKET') return true;
+  if (card?.type) return false;
+  return /_(?:MagicItem|Trinket)_/i.test(cardId);
+}
 
 function emptyGame(inGame: boolean): GameVM {
   return { inGame, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 };
@@ -172,6 +208,21 @@ export class Tracker {
   private bgBoardBuf: { cardId: string; name: string; cost: number }[] = [];
   private bgBoardCollecting = false;
   private bgLastBoardGlobal: { cardId: string; name: string; cost: number }[] = [];
+  /** 无归属英雄时的交手历史（与 bgLastBoardGlobal 同步） */
+  private bgBoardsGlobal: BgBoardSnap[] = [];
+  /** 我方场上随从：entityId → 卡面信息（进 PLAY 加、出 PLAY 删） */
+  private bgMyPlayMinions = new Map<number, { cardId: string; name: string; cost: number }>();
+  /** 战斗开始时我方阵容快照 */
+  private myCombatBoard: BgBoardSnap | null = null;
+  /** 本局异常 cardId（一局通常 0~1，偶发两个时保留先见到的） */
+  private bgAnomalyCardId: string | null = null;
+  /** 我方饰品：entityId → cardId（去重） */
+  private bgMyTrinkets = new Map<number, string>();
+  /**
+   * 本局已见随从种族。日志无可靠「本局可用种族」GameEntity tag 可解析时，
+   * 用本局出现过的随从 races 渐进推导（近似，非开局权威列表）。
+   */
+  private bgSeenRaces = new Set<string>();
 
   private activeCode: string | null = null;
   private activeName = '';
@@ -346,6 +397,12 @@ export class Tracker {
     this.bgBoardBuf = [];
     this.bgBoardCollecting = false;
     this.bgLastBoardGlobal = [];
+    this.bgBoardsGlobal = [];
+    this.bgMyPlayMinions.clear();
+    this.myCombatBoard = null;
+    this.bgAnomalyCardId = null;
+    this.bgMyTrinkets.clear();
+    this.bgSeenRaces.clear();
   }
 
   private isBattlegroundsType(gt?: string): boolean {
@@ -544,8 +601,11 @@ export class Tracker {
         if (ev.to === 'GRAVEYARD' && ev.cardId) this.collectGrave(mine, ev);
         // 场上持续物：武器 / 任务 / 地标（双方）
         this.trackEffectsZone(ev);
-        // 酒馆战棋：英雄注册 + 对手阵容快照
-        if (this.bgMode) this.trackBgZone(ev);
+        // 酒馆战棋：英雄注册 + 对手阵容快照；异常/饰品/已见种族
+        if (this.bgMode) {
+          this.trackBgZone(ev);
+          this.trackBgEnvZone(ev);
+        }
         this.onChange();
         break;
       }
@@ -841,6 +901,44 @@ export class Tracker {
   private beginBgBoardSnap(): void {
     this.bgBoardBuf = [];
     this.bgBoardCollecting = true;
+    // 战斗开始：同步快照我方场上随从
+    this.snapshotMyCombatBoard();
+  }
+
+  /** 把当前我方 PLAY 区随从复制为 myCombatBoard */
+  private snapshotMyCombatBoard(): void {
+    this.myCombatBoard = {
+      turn: this.game.turn,
+      cards: [...this.bgMyPlayMinions.values()].map((c) => ({ ...c })),
+    };
+  }
+
+  /** 同 turn 覆盖写入；超出上限丢弃最旧 */
+  private appendBoardsHistory(list: BgBoardSnap[], cards: { cardId: string; name: string; cost: number }[]): void {
+    const turn = this.game.turn;
+    const entry: BgBoardSnap = { turn, cards: cards.map((c) => ({ ...c })) };
+    const idx = list.findIndex((b) => b.turn === turn);
+    if (idx >= 0) list[idx] = entry;
+    else list.push(entry);
+    while (list.length > BG_BOARDS_MAX) list.shift();
+  }
+
+  /** 归属成功：更新 lastBoard + boards 历史 */
+  private applyBgBoardSnap(snap: { cardId: string; name: string; cost: number }[]): void {
+    if (snap.length === 0) return;
+    let target = [...this.heroesBg.values()].find((h) => h.isNextOpponent);
+    if (!target && this.bgNextOppPid) {
+      const eid = this.bgPlayerHero.get(this.bgNextOppPid);
+      if (eid) target = this.heroesBg.get(eid);
+    }
+    if (target) {
+      target.lastBoard = snap;
+      if (!target.boards) target.boards = [];
+      this.appendBoardsHistory(target.boards, snap);
+    } else {
+      this.bgLastBoardGlobal = snap;
+      this.appendBoardsHistory(this.bgBoardsGlobal, snap);
+    }
   }
 
   private commitBgBoardSnap(): void {
@@ -849,26 +947,30 @@ export class Tracker {
     if (this.bgBoardBuf.length === 0) return;
     const snap = this.bgBoardBuf.slice();
     this.bgBoardBuf = [];
-    // 优先挂到「下个对手」标记的英雄
-    let target = [...this.heroesBg.values()].find((h) => h.isNextOpponent);
-    if (!target && this.bgNextOppPid) {
-      const eid = this.bgPlayerHero.get(this.bgNextOppPid);
-      if (eid) target = this.heroesBg.get(eid);
-    }
-    if (target) target.lastBoard = snap;
-    else this.bgLastBoardGlobal = snap;
+    this.applyBgBoardSnap(snap);
   }
 
   private attachBgBoardLive(): void {
     const snap = this.bgBoardBuf.slice();
     if (snap.length === 0) return;
-    let target = [...this.heroesBg.values()].find((h) => h.isNextOpponent);
-    if (!target && this.bgNextOppPid) {
-      const eid = this.bgPlayerHero.get(this.bgNextOppPid);
-      if (eid) target = this.heroesBg.get(eid);
+    this.applyBgBoardSnap(snap);
+  }
+
+  /** 维护我方场上随从 Map（MINION 判定复用对手快照模式） */
+  private trackBgMyPlayMinion(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    if (ev.controller !== this.myPlayerId || !ev.cardId) return;
+    if (this.looksLikeBgHero(ev.cardId)) return;
+    const card = this.cardsDb.get(ev.cardId);
+    if (card && card.type && card.type !== 'MINION') return;
+    if (ev.to === 'PLAY') {
+      this.bgMyPlayMinions.set(ev.entityId, {
+        cardId: ev.cardId,
+        name: card?.name ?? ev.cardId,
+        cost: card?.cost ?? 0,
+      });
+    } else if (ev.from === 'PLAY') {
+      this.bgMyPlayMinions.delete(ev.entityId);
     }
-    if (target) target.lastBoard = snap;
-    else this.bgLastBoardGlobal = snap;
   }
 
   private refreshBgNextOppFlags(): void {
@@ -877,12 +979,14 @@ export class Tracker {
     }
   }
 
-  /** zone：英雄入场注册；对手随从入 PLAY → lastBoard 缓冲 */
+  /** zone：英雄入场注册；对手随从入 PLAY → lastBoard 缓冲；我方场上随从 Map */
   private trackBgZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
     if (ev.to === 'PLAY' && ev.cardId && this.looksLikeBgHero(ev.cardId)) {
       this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
       return;
     }
+    // 我方随从进/出 PLAY → 维护场上 Map（战斗开始时复制）
+    this.trackBgMyPlayMinion(ev);
     // 对手随从首次成批出现：若尚未在收集，也开启一轮（保守：不依赖回合信号）
     if (
       ev.to === 'PLAY' &&
@@ -900,6 +1004,60 @@ export class Tracker {
       // 战斗中实时刷新，便于 UI 在回合切回前也能看到
       this.attachBgBoardLive();
     }
+  }
+
+  /**
+   * 战棋对局环境：异常 + 饰品 + 已见种族。
+   * 异常/饰品：进入 PLAY 或 SETASIDE 时按卡类型识别。
+   * 对手饰品：若 zone 事件带 controller，挂到对应 BgHeroEntry；日志不可见则仅我方。
+   */
+  private trackBgEnvZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    if (!ev.cardId) return;
+    const card = this.cardsDb.get(ev.cardId);
+
+    if (ev.to === 'PLAY' || ev.to === 'SETASIDE') {
+      if (isBgAnomalyCard(card, ev.cardId)) {
+        if (!this.bgAnomalyCardId) this.bgAnomalyCardId = ev.cardId;
+        return;
+      }
+      if (isBgTrinketCard(card, ev.cardId)) {
+        this.recordBgTrinket(ev.entityId, ev.cardId, ev.controller);
+        return;
+      }
+    }
+
+    // 已见种族：任意带 cardId 的随从（英雄/异常/饰品已在上方 return）
+    if (this.looksLikeBgHero(ev.cardId)) return;
+    if (card && card.type && card.type !== 'MINION') return;
+    // 无卡库时仍尝试；有 races 才记
+    const races = card?.races;
+    if (!races || races.length === 0) return;
+    for (const r of races) {
+      if (r && r !== 'ALL') this.bgSeenRaces.add(r);
+    }
+  }
+
+  /** 记录饰品：我方进 bgMyTrinkets；对手尝试挂到英雄条目 */
+  private recordBgTrinket(entityId: number, cardId: string, controller: number): void {
+    if (this.myPlayerId > 0 && controller === this.myPlayerId) {
+      if (!this.bgMyTrinkets.has(entityId)) this.bgMyTrinkets.set(entityId, cardId);
+      // 我方也挂到英雄条目，便于与对手结构一致
+      const myEid = this.bgPlayerHero.get(this.myPlayerId) ?? this.bgMyHeroEid;
+      const mine = myEid ? this.heroesBg.get(myEid) : undefined;
+      if (mine) this.pushHeroTrinket(mine, entityId, cardId);
+      return;
+    }
+    // 对手：按 controller(=playerId) 找英雄；找不到则跳过
+    // （悬停对手价值大，但日志未必暴露对手饰品实体）
+    const heroEid = this.bgPlayerHero.get(controller);
+    const hero = heroEid ? this.heroesBg.get(heroEid) : undefined;
+    if (hero) this.pushHeroTrinket(hero, entityId, cardId);
+  }
+
+  private pushHeroTrinket(hero: BgHeroEntry, entityId: number, cardId: string): void {
+    if (!hero.trinkets) hero.trinkets = [];
+    if (hero.trinkets.some((t) => t.entityId === entityId)) return;
+    hero.trinkets.push({ entityId, cardId });
   }
 
   /** entityTag：血/甲/伤/等级/名次/下个对手 */
@@ -960,6 +1118,18 @@ export class Tracker {
       if (h.place != null) vm.place = h.place;
       if (h.isNextOpponent) vm.isNextOpponent = true;
       if (h.lastBoard && h.lastBoard.length) vm.lastBoard = h.lastBoard;
+      if (h.boards && h.boards.length) {
+        vm.boards = h.boards.map((b) => ({
+          turn: b.turn,
+          cards: b.cards.map((c) => ({ ...c })),
+        }));
+      }
+      if (h.trinkets && h.trinkets.length) {
+        vm.trinkets = h.trinkets.map((t) => ({
+          cardId: t.cardId,
+          name: this.cardsDb.get(t.cardId)?.name ?? t.cardId,
+        }));
+      }
       heroes.push(vm);
     }
     // 无人能挂 lastBoard 时，把全局槽附到第一个带 isNextOpponent 的，否则第一个对手英雄
@@ -973,8 +1143,63 @@ export class Tracker {
         heroes[0];
       if (host) host.lastBoard = this.bgLastBoardGlobal;
     }
+    // 全局 boards 历史同理挂到宿主英雄
+    if (this.bgBoardsGlobal.length > 0 && !heroes.some((x) => x.boards?.length)) {
+      const host =
+        heroes.find((x) => x.isNextOpponent) ??
+        heroes.find((x) => {
+          const eid = [...this.heroesBg.values()].find((h) => h.heroCardId === x.heroCardId);
+          return eid && eid.playerId !== this.myPlayerId;
+        }) ??
+        heroes[0];
+      if (host) {
+        host.boards = this.bgBoardsGlobal.map((b) => ({
+          turn: b.turn,
+          cards: b.cards.map((c) => ({ ...c })),
+        }));
+      }
+    }
     heroes.sort((a, b) => (a.place ?? 99) - (b.place ?? 99) || a.name.localeCompare(b.name));
-    return { heroes };
+    const out: BgVM = { heroes };
+    if (this.myCombatBoard) {
+      out.myCombatBoard = {
+        turn: this.myCombatBoard.turn,
+        cards: this.myCombatBoard.cards.map((c) => ({ ...c })),
+      };
+    }
+    if (this.bgAnomalyCardId) {
+      out.anomaly = {
+        cardId: this.bgAnomalyCardId,
+        name: this.cardsDb.get(this.bgAnomalyCardId)?.name ?? this.bgAnomalyCardId,
+      };
+    }
+    if (this.bgMyTrinkets.size > 0) {
+      out.myTrinkets = [...this.bgMyTrinkets.values()].map((id) => ({
+        cardId: id,
+        name: this.cardsDb.get(id)?.name ?? id,
+      }));
+    }
+    if (this.bgSeenRaces.size > 0) {
+      out.seenRaces = [...this.bgSeenRaces].sort((a, b) => a.localeCompare(b));
+    }
+    return out;
+  }
+
+  /** 战棋随从池（纯卡牌库）；仅战棋局非空 */
+  bgPoolVM(): BgPoolVM | null {
+    if (!this.bgMode) return null;
+    const byTier = this.cardsDb.bgMinionsByTier();
+    const tiers = [...byTier.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([tier, cards]) => ({
+        tier,
+        minions: cards.map((c) => ({
+          cardId: c.id,
+          name: c.name,
+          races: c.races ?? [],
+        })),
+      }));
+    return { tiers };
   }
 
   effectsVM(): EffectsVM | null {
@@ -1168,7 +1393,7 @@ export class Tracker {
   }
 
   private buildMatchRecord(result: string, turns: number): MatchRecord {
-    return {
+    const rec: MatchRecord = {
       ts: Date.now(),
       gameType: this.meta.gameType,
       formatType: this.meta.formatType,
@@ -1185,6 +1410,22 @@ export class Tracker {
       myPlayed: this.playedList(this.myPlayed),
       oppPlayed: this.playedList(this.oppPlayed),
     };
+
+    // 战棋：从 heroesBg 取我方英雄的名次与 cardId
+    if (this.bgMode) {
+      const myHero = [...this.heroesBg.values()].find((h) => h.playerId === this.myPlayerId);
+      if (myHero?.heroCardId) {
+        rec.bgHeroCardId = myHero.heroCardId;
+        rec.bgHeroName = this.cardsDb.get(myHero.heroCardId)?.name ?? myHero.heroCardId;
+      }
+      if (myHero?.place != null) {
+        rec.bgPlace = myHero.place;
+        // 战棋以前四为胜，沿用现有胜率统计口径（WON/LOST 对 8 人局语义弱）
+        rec.result = myHero.place <= 4 ? 'WON' : 'LOST';
+      }
+    }
+
+    return rec;
   }
 
   private oppId(): number {

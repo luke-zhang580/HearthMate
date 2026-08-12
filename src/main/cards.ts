@@ -16,6 +16,12 @@ export interface CardData {
   mechanics?: string[];
   entourage?: string[];
   spellSchool?: string;
+  /** 酒馆战棋：酒馆等级（HearthstoneJSON techLevel） */
+  techLevel?: number;
+  /** 酒馆战棋：种族列表（HearthstoneJSON races；无则回退 race） */
+  races?: string[];
+  /** 是否当前随从池成员（HearthstoneJSON isBattlegroundsPoolMinion） */
+  bgPool?: boolean;
 }
 
 export type CardsDbStatus = 'idle' | 'downloading' | 'ready' | 'error';
@@ -72,8 +78,8 @@ export class CardsDb {
   }
 
   private cachePath(locale: string): string {
-    // v3：在 v2（mechanics/entourage）基础上增加 spellSchool（法术学派计数）
-    return path.join(this.cacheDir, `cards-${locale}-v3.json`);
+    // v4：在 v3（spellSchool）基础上增加战棋字段 techLevel/races/bgPool
+    return path.join(this.cacheDir, `cards-${locale}-v4.json`);
   }
 
   hasCache(locale: string): boolean {
@@ -97,20 +103,30 @@ export class CardsDb {
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as Record<string, unknown>[];
-        raw = json.map((c) => ({
-          id: String(c.id),
-          dbfId: Number(c.dbfId ?? 0),
-          name: String(c.name ?? c.id),
-          cost: Number(c.cost ?? 0),
-          type: c.type as string | undefined,
-          rarity: c.rarity as string | undefined,
-          cardClass: c.cardClass as string | undefined,
-          set: c.set as string | undefined,
-          collectible: Boolean(c.collectible),
-          mechanics: c.mechanics as string[] | undefined,
-          entourage: c.entourage as string[] | undefined,
-          spellSchool: c.spellSchool as string | undefined,
-        }));
+        raw = json.map((c) => {
+          const racesRaw = c.races as string[] | undefined;
+          const raceSingle = c.race as string | undefined;
+          const races =
+            racesRaw && racesRaw.length > 0 ? racesRaw : raceSingle ? [raceSingle] : undefined;
+          const mapped: CardData = {
+            id: String(c.id),
+            dbfId: Number(c.dbfId ?? 0),
+            name: String(c.name ?? c.id),
+            cost: Number(c.cost ?? 0),
+            type: c.type as string | undefined,
+            rarity: c.rarity as string | undefined,
+            cardClass: c.cardClass as string | undefined,
+            set: c.set as string | undefined,
+            collectible: Boolean(c.collectible),
+            mechanics: c.mechanics as string[] | undefined,
+            entourage: c.entourage as string[] | undefined,
+            spellSchool: c.spellSchool as string | undefined,
+          };
+          if (c.techLevel != null) mapped.techLevel = Number(c.techLevel);
+          if (races) mapped.races = races;
+          if (c.isBattlegroundsPoolMinion != null) mapped.bgPool = Boolean(c.isBattlegroundsPoolMinion);
+          return mapped;
+        });
         fs.mkdirSync(this.cacheDir, { recursive: true });
         fs.writeFileSync(cache, JSON.stringify(raw));
       }
@@ -146,6 +162,7 @@ export class CardsDb {
     this.byId.clear();
     this.byDbf.clear();
     this.secretPool.clear();
+    this.bgMinionsCache = null;
     for (const c of raw) {
       this.byId.set(c.id, c);
       if (c.dbfId) this.byDbf.set(c.dbfId, c);
@@ -170,6 +187,30 @@ export class CardsDb {
   }
 
   private secretPool = new Map<string, CardData[]>();
+  /** 战棋随从池按酒馆等级分组缓存 */
+  private bgMinionsCache: Map<number, CardData[]> | null = null;
+
+  /**
+   * 当前战棋随从池：仅 isBattlegroundsPoolMinion / bgPool 为真的随从，
+   * 按 techLevel（酒馆等级）分组，组内按 cost→name 排序；结果带缓存。
+   */
+  bgMinionsByTier(): Map<number, CardData[]> {
+    if (this.bgMinionsCache) return this.bgMinionsCache;
+    const buckets = new Map<number, CardData[]>();
+    for (const c of this.byId.values()) {
+      if (!c.bgPool) continue;
+      const tier = c.techLevel;
+      if (tier == null || !Number.isFinite(tier)) continue;
+      const arr = buckets.get(tier) ?? [];
+      arr.push(c);
+      buckets.set(tier, arr);
+    }
+    for (const [, arr] of buckets) {
+      arr.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    }
+    this.bgMinionsCache = buckets;
+    return buckets;
+  }
 
   /** 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列 */
   secretsOfClass(klass: string, format?: 'standard' | 'wild'): CardData[] {
