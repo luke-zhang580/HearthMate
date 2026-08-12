@@ -344,15 +344,14 @@ export class Tracker {
     return gt === 'GT_BATTLEGROUNDS' || gt === 'GT_BATTLEGROUNDS_FRIENDLY';
   }
 
-  /** cardId 是否像战棋英雄（Bob / 玩家英雄等） */
+  /** cardId 是否像战棋英雄（排除 BG22_xxx 等随从 id） */
   private looksLikeBgHero(cardId: string): boolean {
     if (!cardId) return false;
-    return (
-      cardId.startsWith('TB_BaconShop') ||
-      cardId.startsWith('BG_') ||
-      cardId.startsWith('BGDUO_') ||
-      /^BG\d/.test(cardId)
-    );
+    // 明确英雄：BaconShop 英雄 / 含 _HERO_ 段 / BGDUO 英雄
+    if (cardId.startsWith('TB_BaconShop_HERO') || cardId.startsWith('TB_BaconShopBob')) return true;
+    if (cardId.includes('_HERO_') || /_HERO\d*$/.test(cardId)) return true;
+    if (cardId.startsWith('BGDUO_HERO') || cardId.startsWith('BG_Hero')) return true;
+    return false;
   }
 
   private onPower(ev: PowerEvent): void {

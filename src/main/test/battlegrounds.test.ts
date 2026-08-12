@@ -90,6 +90,8 @@ function bgFixtureLines(): string[] {
     P('TAG_CHANGE Entity=RivalA#1 tag=CURRENT_PLAYER value=1'),
     ...fullEntity(50, 'BG22_401', 'PLAY', 2, 'MINION'),
     ...fullEntity(51, 'BGS_017', 'PLAY', 2, 'MINION'),
+    // 关闭最后一个 FULL_ENTITY 的 pending，否则 CREATED→PLAY 不会发出
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
   ];
 }
 
