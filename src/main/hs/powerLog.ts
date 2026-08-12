@@ -21,6 +21,8 @@ export type PowerEvent =
       setupPhase: boolean;
       /** 品质：0 普通 / 1 金色 / 2 钻石 / 3 异画 */
       premium: number;
+      /** 创建者卡牌 id（由 CREATOR 实体标签解析；拿不到则为 undefined） */
+      creatorCardId?: string;
     }
   | { type: 'reveal'; entityId: number; cardId: string; controller: number; zone: string; premium: number }
   | { type: 'counts'; hand: Record<number, number>; deck: Record<number, number> }
@@ -441,6 +443,16 @@ export class PowerLogParser {
   private emitZoneChange(e: HsEntity, from: string, to: string): void {
     const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
     const beingPlayed = this.playStack.some((b) => b.blockType === 'PLAY' && b.entityId === e.id);
+    // CREATOR 标签值为创建者实体 id；解析其 cardId（CREATOR_DBID 不处理）
+    let creatorCardId: string | undefined;
+    const creatorRaw = e.tags.get('CREATOR');
+    if (creatorRaw) {
+      const creatorEid = parseInt(creatorRaw, 10);
+      if (creatorEid) {
+        const creator = this.entities.get(creatorEid);
+        if (creator?.cardId) creatorCardId = creator.cardId;
+      }
+    }
     this.onEvent({
       type: 'zone',
       entityId: e.id,
@@ -452,6 +464,7 @@ export class PowerLogParser {
       beingPlayed,
       setupPhase: this.setupPhase,
       premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
+      creatorCardId,
     });
     this.emitCounts();
   }

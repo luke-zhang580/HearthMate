@@ -495,6 +495,105 @@ td {
 td.win { color: var(--green); font-weight: 600; }
 td.loss { color: var(--red); font-weight: 600; }
 
+/* 战绩行：可点击展开明细 */
+tr.match-row {
+  cursor: pointer;
+}
+
+tr.match-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+tr.match-row.expanded {
+  background: rgba(212, 175, 55, 0.06);
+}
+
+.match-note-mark {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--gold);
+  font-size: 12px;
+  opacity: 0.9;
+  vertical-align: middle;
+}
+
+tr.match-detail-row td {
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.match-detail {
+  padding: 14px 12px 16px !important;
+}
+
+.match-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 16px;
+}
+
+.match-detail-grid h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gold);
+  margin: 0 0 8px;
+}
+
+.match-played-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.match-played-list li {
+  padding: 3px 0;
+  color: var(--text);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.match-detail .hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.match-note-wrap textarea.match-note {
+  width: 100%;
+  min-height: 100px;
+  resize: vertical;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.match-note-wrap textarea.match-note:focus {
+  outline: none;
+  border-color: var(--gold-dim);
+}
+
+.match-note-hint {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--green);
+  min-height: 1.2em;
+}
+
+@media (max-width: 900px) {
+  .match-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---------- 卡组库 ---------- */
 .decklib-form input,
 .decklib-form textarea {

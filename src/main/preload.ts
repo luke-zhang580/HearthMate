@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   clearOppDeck: () => ipcRenderer.invoke('clear-opp-deck'),
   refreshCards: () => ipcRenderer.invoke('refresh-cards'),
   getMatches: () => ipcRenderer.invoke('get-matches'),
+  setMatchNote: (ts: number, note: string) => ipcRenderer.invoke('set-match-note', { ts, note }),
   deckLibList: () => ipcRenderer.invoke('deck-lib-list'),
   deckLibSave: (payload: { name: string; code: string; tags?: string[]; notes?: string }) =>
     ipcRenderer.invoke('deck-lib-save', payload),

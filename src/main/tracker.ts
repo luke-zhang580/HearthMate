@@ -11,6 +11,8 @@ import type {
   CountersVM,
   CreatedCardVM,
   DeckVM,
+  EffectVM,
+  EffectsVM,
   GameVM,
   GraveCardVM,
   GraveVM,
@@ -36,7 +38,19 @@ interface GraveEntry {
   kind: GraveKind;
 }
 
+/** 场上持续物内部条目（按 entityId 跟踪） */
+interface EffectEntry {
+  entityId: number;
+  cardId: string;
+  controller: number;
+  kind: 'weapon' | 'quest' | 'location';
+  progress?: number;
+  total?: number;
+}
+
 const GRAVE_KIND_ORDER: Record<GraveKind, number> = { died: 0, discarded: 1, milled: 2 };
+const EFFECT_KIND_ORDER: Record<EffectEntry['kind'], number> = { weapon: 0, quest: 1, location: 2 };
+const QUEST_MECHANICS = new Set(['QUEST', 'QUESTLINE', 'SIDEQUEST']);
 
 function emptyGame(inGame: boolean): GameVM {
   return { inGame, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 };
@@ -68,15 +82,22 @@ export class Tracker {
   private pending: PowerEvent[] = [];
   private entries = new Map<number, DeckEntry>(); // dbfId -> entry
   private created = new Map<string, number>(); // cardId -> count（对局中获得、洗入的牌）
+  private myPlayed = new Map<string, number>(); // cardId -> count（我方已打出）
   private oppPlayed = new Map<string, number>(); // cardId -> count
   private oppPremium = new Map<string, number>(); // cardId -> 对手用牌的最高品质
   /** 手动导入的对手卡组（预组/已知套路推算） */
   private oppEntries = new Map<number, DeckEntry>();
   private oppDeckImported = false;
-  /** 对手手牌逐张：entityId → 入手回合/来源/已知 cardId */
+  /** 对手手牌逐张：entityId → 入手回合/来源/已知 cardId/创建者 */
   private oppHand = new Map<
     number,
-    { entityId: number; turn: number; origin: 'start' | 'drawn' | 'created'; cardId?: string }
+    {
+      entityId: number;
+      turn: number;
+      origin: 'start' | 'drawn' | 'created';
+      cardId?: string;
+      creatorCardId?: string;
+    }
   >();
   private mulliganCount = 0;
   private heroes = new Map<number, string>(); // playerId -> heroCardId
@@ -104,6 +125,11 @@ export class Tracker {
   private oppThinkMs = 0;
   /** 当前回合墙钟起点；0 表示尚未开始计时 */
   private turnStartWall = 0;
+
+  /** 双方场上持续物：武器 / 任务 / 地标 */
+  private effects = new Map<number, EffectEntry>();
+  /** 任务进度标签缓存（FULL_ENTITY 内 tag 可能先于 zone 事件到达） */
+  private questTagCache = new Map<number, { progress?: number; total?: number }>();
 
   private activeCode: string | null = null;
   private activeName = '';
@@ -236,6 +262,7 @@ export class Tracker {
     this.myPlayerId = 0;
     this.pending = [];
     this.created.clear();
+    this.myPlayed.clear();
     this.oppPlayed.clear();
     this.oppPremium.clear();
     this.oppEntries.clear();
@@ -260,6 +287,8 @@ export class Tracker {
     this.myThinkMs = 0;
     this.oppThinkMs = 0;
     this.turnStartWall = 0;
+    this.effects.clear();
+    this.questTagCache.clear();
     this.applyActiveDeck();
   }
 
@@ -332,7 +361,8 @@ export class Tracker {
       case 'counts':
       case 'reveal':
       case 'hero':
-      case 'attack': {
+      case 'attack':
+      case 'entityTag': {
         if (!this.myPlayerId) {
           if (this.pending.length < MAX_PENDING) this.pending.push(ev);
           return;
@@ -363,10 +393,12 @@ export class Tracker {
           }
           // 品质学习：我的牌带 PREMIUM 标签（金色/钻石/异画）
           if (ev.cardId && ev.premium > 0) this.learnPremium(ev.cardId, ev.premium);
-          // 奥秘排除：我打出随从/法术而奥秘未触发
+          // 我方已打出：与对手判定一致（手牌→场上/奥秘，含 beingPlayed）
           if (ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET') && ev.cardId) {
+            this.myPlayed.set(ev.cardId, (this.myPlayed.get(ev.cardId) ?? 0) + 1);
             const card = this.cardsDb.get(ev.cardId);
             const type = card?.type;
+            // 奥秘排除：我打出随从/法术而奥秘未触发
             if (type === 'MINION') this.fireSecretTrigger('MINION_PLAYED');
             else if (type === 'SPELL') this.fireSecretTrigger('SPELL_PLAYED');
             if (type === 'SPELL' && card?.spellSchool) {
@@ -412,6 +444,7 @@ export class Tracker {
               turn: this.game.turn,
               origin,
               ...(ev.cardId ? { cardId: ev.cardId } : {}),
+              ...(ev.creatorCardId ? { creatorCardId: ev.creatorCardId } : {}),
             });
           } else if (ev.from === 'HAND') {
             if (ev.duringMulligan && ev.to === 'DECK') this.mulliganCount++;
@@ -420,6 +453,13 @@ export class Tracker {
         }
         // 墓地收集（双方）：阵亡 / 被弃 / 被磨
         if (ev.to === 'GRAVEYARD' && ev.cardId) this.collectGrave(mine, ev);
+        // 场上持续物：武器 / 任务 / 地标（双方）
+        this.trackEffectsZone(ev);
+        this.onChange();
+        break;
+      }
+      case 'entityTag': {
+        this.applyEffectTag(ev);
         this.onChange();
         break;
       }
@@ -592,6 +632,103 @@ export class Tracker {
     };
   }
 
+  /** 根据 zone 事件维护武器 / 任务 / 地标 */
+  private trackEffectsZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    // 离场：武器 / 地标离开 PLAY
+    if (ev.from === 'PLAY' && ev.to !== 'PLAY') {
+      const cur = this.effects.get(ev.entityId);
+      if (cur && (cur.kind === 'weapon' || cur.kind === 'location')) {
+        this.effects.delete(ev.entityId);
+      }
+    }
+    // 离场：任务离开 SECRET（与隐藏奥秘共存：奥秘 cardId 为空，任务有 cardId）
+    if (ev.from === 'SECRET' && ev.to !== 'SECRET') {
+      const cur = this.effects.get(ev.entityId);
+      if (cur?.kind === 'quest') {
+        this.effects.delete(ev.entityId);
+        this.questTagCache.delete(ev.entityId);
+      }
+    }
+
+    if (!ev.cardId) return;
+    const card = this.cardsDb.get(ev.cardId);
+
+    // 入场：武器 / 地标进入 PLAY
+    if (ev.to === 'PLAY') {
+      if (card?.type === 'WEAPON') {
+        this.effects.set(ev.entityId, {
+          entityId: ev.entityId,
+          cardId: ev.cardId,
+          controller: ev.controller,
+          kind: 'weapon',
+        });
+      } else if (card?.type === 'LOCATION') {
+        this.effects.set(ev.entityId, {
+          entityId: ev.entityId,
+          cardId: ev.cardId,
+          controller: ev.controller,
+          kind: 'location',
+        });
+      }
+    }
+
+    // 入场：任务进入 SECRET（mechanics 含 QUEST / QUESTLINE / SIDEQUEST）
+    if (ev.to === 'SECRET' && card?.mechanics?.some((m) => QUEST_MECHANICS.has(m))) {
+      const cached = this.questTagCache.get(ev.entityId);
+      this.effects.set(ev.entityId, {
+        entityId: ev.entityId,
+        cardId: ev.cardId,
+        controller: ev.controller,
+        kind: 'quest',
+        progress: cached?.progress,
+        total: cached?.total,
+      });
+    }
+  }
+
+  /** 应用 QUEST_PROGRESS / QUEST_PROGRESS_TOTAL */
+  private applyEffectTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
+    const cached = this.questTagCache.get(ev.entityId) ?? {};
+    if (ev.tag === 'QUEST_PROGRESS') cached.progress = ev.value;
+    else if (ev.tag === 'QUEST_PROGRESS_TOTAL') cached.total = ev.value;
+    else return;
+    this.questTagCache.set(ev.entityId, cached);
+
+    const entry = this.effects.get(ev.entityId);
+    if (entry?.kind === 'quest') {
+      if (cached.progress != null) entry.progress = cached.progress;
+      if (cached.total != null) entry.total = cached.total;
+      if (ev.cardId) entry.cardId = ev.cardId;
+    }
+  }
+
+  effectsVM(): EffectsVM | null {
+    if (this.effects.size === 0) return null;
+    const mine: EffectVM[] = [];
+    const opp: EffectVM[] = [];
+    for (const e of this.effects.values()) {
+      const card = this.cardsDb.get(e.cardId);
+      const vm: EffectVM = {
+        cardId: e.cardId,
+        name: card?.name ?? e.cardId,
+        cost: card?.cost ?? 0,
+        kind: e.kind,
+      };
+      if (e.kind === 'quest') {
+        vm.progress = e.progress ?? 0;
+        vm.total = e.total ?? 0;
+      }
+      if (e.controller === this.myPlayerId) mine.push(vm);
+      else opp.push(vm);
+    }
+    const sortFn = (a: EffectVM, b: EffectVM) =>
+      EFFECT_KIND_ORDER[a.kind] - EFFECT_KIND_ORDER[b.kind] || a.cost - b.cost || a.name.localeCompare(b.name);
+    mine.sort(sortFn);
+    opp.sort(sortFn);
+    if (mine.length === 0 && opp.length === 0) return null;
+    return { mine, opp };
+  }
+
   private dbfOf(cardId: string): number | null {
     if (!cardId) return null;
     const card = this.cardsDb.get(cardId);
@@ -708,6 +845,26 @@ export class Tracker {
     }
   }
 
+  /** 把已打牌 Map 转成战绩条目（name 在记录时刻从卡库补齐） */
+  private playedList(map: Map<string, number>): { cardId: string; name: string; count: number }[] {
+    const list = [...map.entries()].map(([cardId, count]) => {
+      const card = this.cardsDb.get(cardId);
+      return {
+        cardId,
+        name: card?.name ?? cardId,
+        count,
+      };
+    });
+    // count 降序，同 count 按费用再按名
+    list.sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      const ca = this.cardsDb.get(a.cardId)?.cost ?? 0;
+      const cb = this.cardsDb.get(b.cardId)?.cost ?? 0;
+      return ca - cb || a.name.localeCompare(b.name);
+    });
+    return list;
+  }
+
   private buildMatchRecord(result: string, turns: number): MatchRecord {
     return {
       ts: Date.now(),
@@ -723,6 +880,8 @@ export class Tracker {
       deckName: this.activeName || undefined,
       deckCode: this.activeCode ?? undefined,
       durationSec: this.gameStartWall ? Math.round((Date.now() - this.gameStartWall) / 1000) : 0,
+      myPlayed: this.playedList(this.myPlayed),
+      oppPlayed: this.playedList(this.oppPlayed),
     };
   }
 
@@ -799,6 +958,10 @@ export class Tracker {
           vm.name = card.name;
           vm.cost = card.cost;
         }
+      }
+      if (rec.creatorCardId) {
+        vm.creatorCardId = rec.creatorCardId;
+        vm.creatorName = this.cardsDb.get(rec.creatorCardId)?.name;
       }
       return vm;
     });

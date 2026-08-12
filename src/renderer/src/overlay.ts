@@ -318,6 +318,26 @@ function secretSection(): HTMLElement | null {
   return wrap;
 }
 
+/** 场上持续物：武器 / 任务进度 / 地标（紧凑小区块） */
+function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
+  const list = side === 'mine' ? state?.effects?.mine : state?.effects?.opp;
+  if (!list || list.length === 0) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'effects-block';
+  const head = document.createElement('div');
+  head.className = 'sep effects-head';
+  head.textContent = t('overlay.effects');
+  wrap.append(head);
+  for (const e of list) {
+    const right =
+      e.kind === 'quest'
+        ? fmt('overlay.questProgress', { x: e.progress ?? 0, y: e.total ?? 0 })
+        : '';
+    wrap.append(mkRow({ cost: e.cost, name: e.name, right, cardId: e.cardId }));
+  }
+  return wrap;
+}
+
 /** 面板末尾的可折叠墓地区块 */
 function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const cards = side === 'mine' ? state?.grave?.mine : state?.grave?.opp;
@@ -481,6 +501,9 @@ function renderDeckPanel(): void {
     if (sec) body.append(sec);
   }
 
+  const fxMine = effectsSection('mine');
+  if (fxMine) body.append(fxMine);
+
   if (!deck || deck.cards.length === 0) {
     const ph = document.createElement('div');
     ph.className = 'placeholder';
@@ -562,6 +585,9 @@ function renderOppPanel(): void {
   const sec = secretSection();
   if (sec) body.append(sec);
 
+  const fxOpp = effectsSection('opp');
+  if (fxOpp) body.append(fxOpp);
+
   // 对手手牌 chips（在「已使用的牌」之前）
   const hand = opp.hand ?? [];
   if (hand.length > 0 || opp.mulliganCount > 0) {
@@ -586,9 +612,25 @@ function renderOppPanel(): void {
         chip.className = 'hand-chip';
         if (c.origin === 'created') chip.classList.add('origin-created');
         else if (c.origin === 'start') chip.classList.add('origin-start');
-        if (c.cardId) {
+        if (c.origin === 'created') {
+          // 生成牌：title 标明创建者；悬停复用 #card-pop
+          chip.title = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
+          if (c.cardId) {
+            chip.classList.add('known');
+            chip.dataset.cardId = c.cardId;
+            chip.textContent = String(c.cost ?? '?');
+          } else {
+            chip.textContent = String(Math.ceil(c.turn / 2));
+            // 未知生成牌：展示创建者大图 + related 作为可能牌池
+            if (c.creatorCardId) {
+              chip.dataset.cardId = c.creatorCardId;
+              chip.dataset.possiblePool = '1';
+            }
+          }
+        } else if (c.cardId) {
           chip.classList.add('known');
           chip.title = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
+          chip.dataset.cardId = c.cardId;
           chip.textContent = String(c.cost ?? '?');
         } else {
           chip.textContent = String(Math.ceil(c.turn / 2));
@@ -776,8 +818,28 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   img.alt = name;
 
   cardPop.querySelector('.pop-related-wrap')?.remove();
-  const rel = relatedSection(det);
-  if (rel) cardPop.append(rel);
+  // 未知生成牌：用创建者的 related 作为「可能的牌」池
+  if (anchor.dataset.possiblePool === '1') {
+    const pool = det.related;
+    if (pool.length > 0) {
+      const wrap = document.createElement('div');
+      wrap.className = 'pop-related-wrap';
+      const twoCol = pool.length > 8;
+      const shown = pool.slice(0, POP_REL_MAX);
+      wrap.append(...popRelGroup(t('pop.possiblePool'), shown, twoCol));
+      const hidden = pool.length - shown.length;
+      if (hidden > 0) {
+        const more = document.createElement('div');
+        more.className = 'pop-rel-more';
+        more.textContent = fmt('pop.more', { n: hidden });
+        wrap.append(more);
+      }
+      cardPop.append(wrap);
+    }
+  } else {
+    const rel = relatedSection(det);
+    if (rel) cardPop.append(rel);
+  }
   positionPop(anchor);
 }
 

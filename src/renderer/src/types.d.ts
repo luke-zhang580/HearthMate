@@ -42,6 +42,9 @@ interface OppHandCardVM {
   cardId?: string;
   name?: string;
   cost?: number;
+  /** 生成该牌的创建者卡牌 id（来自日志 CREATOR） */
+  creatorCardId?: string;
+  creatorName?: string;
 }
 
 interface OppVM {
@@ -153,6 +156,12 @@ interface CardDetailVM {
   goldImage?: string;
 }
 
+interface MatchPlayedCard {
+  cardId: string;
+  name: string;
+  count: number;
+}
+
 interface MatchRecord {
   ts: number;
   gameType?: string;
@@ -166,6 +175,12 @@ interface MatchRecord {
   deckName?: string;
   deckCode?: string;
   durationSec: number;
+  /** 我方本局打出的牌；旧记录可能缺失 */
+  myPlayed?: MatchPlayedCard[];
+  /** 对手本局打出的牌；旧记录可能缺失 */
+  oppPlayed?: MatchPlayedCard[];
+  /** 用户笔记（文字版战斗回顾） */
+  note?: string;
 }
 
 interface SavedDeck {
@@ -217,6 +232,7 @@ interface Window {
     clearOppDeck(): Promise<void>;
     refreshCards(): Promise<void>;
     getMatches(): Promise<MatchRecord[]>;
+    setMatchNote(ts: number, note: string): Promise<boolean>;
     deckLibList(): Promise<SavedDeck[]>;
     deckLibSave(payload: {
       name: string;

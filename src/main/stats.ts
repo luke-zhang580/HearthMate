@@ -26,6 +26,19 @@ export class MatchStore {
     if (this.records.length > MAX_RECORDS) {
       this.records = this.records.slice(-MAX_RECORDS);
     }
+    this.persist();
+  }
+
+  /** 按 ts 精确定位并更新笔记；成功返回 true */
+  setNote(ts: number, note: string): boolean {
+    const rec = this.records.find((r) => r.ts === ts);
+    if (!rec) return false;
+    rec.note = note;
+    this.persist();
+    return true;
+  }
+
+  private persist(): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify(this.records, null, 1));
   }

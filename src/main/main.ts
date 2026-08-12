@@ -246,6 +246,10 @@ function registerIpc(): void {
 
   ipcMain.handle('get-matches', () => matches.list());
 
+  ipcMain.handle('set-match-note', (_e, payload: { ts: number; note: string }) => {
+    return matches.setNote(Number(payload?.ts), String(payload?.note ?? ''));
+  });
+
   ipcMain.handle('deck-lib-list', () => deckLib.list());
 
   ipcMain.handle('deck-lib-save', (_e, payload: { name: string; code: string; tags?: string[]; notes?: string }) => {

@@ -3,6 +3,8 @@ export {};
 let state: AppState | null = null;
 let matchesCache: MatchRecord[] = [];
 let matchesKey = '';
+/** 战绩表展开中的对局 ts（renderMatches 重建时保留） */
+const expandedMatchTs = new Set<number>();
 let deckLibCache: SavedDeck[] = [];
 let deckLibLoaded = false;
 let editingDeckId: string | null = null;
@@ -609,6 +611,86 @@ async function reloadDeckLib(): Promise<void> {
 }
 
 /* ---------- 战绩页 ---------- */
+const MATCH_COL_COUNT = 7;
+
+/** 出牌列表；旧记录无数据时显示占位 */
+function renderPlayedList(cards: { cardId: string; name: string; count: number }[] | undefined): HTMLElement {
+  if (!cards || cards.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = t('matches.noDetail');
+    return p;
+  }
+  const ul = document.createElement('ul');
+  ul.className = 'match-played-list';
+  for (const c of cards) {
+    const li = document.createElement('li');
+    li.textContent = `${c.name} ×${c.count}`;
+    ul.append(li);
+  }
+  return ul;
+}
+
+function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
+  const tr = document.createElement('tr');
+  tr.className = 'match-detail-row';
+  tr.dataset.ts = String(m.ts);
+  const td = document.createElement('td');
+  td.colSpan = MATCH_COL_COUNT;
+  td.className = 'match-detail';
+
+  const grid = document.createElement('div');
+  grid.className = 'match-detail-grid';
+
+  const myCol = document.createElement('div');
+  const myTitle = document.createElement('h3');
+  myTitle.textContent = t('matches.myPlayed');
+  myCol.append(myTitle, renderPlayedList(m.myPlayed));
+
+  const oppCol = document.createElement('div');
+  const oppTitle = document.createElement('h3');
+  oppTitle.textContent = t('matches.oppPlayed');
+  oppCol.append(oppTitle, renderPlayedList(m.oppPlayed));
+
+  const noteCol = document.createElement('div');
+  noteCol.className = 'match-note-wrap';
+  const noteTitle = document.createElement('h3');
+  noteTitle.textContent = t('matches.note');
+  const ta = document.createElement('textarea');
+  ta.className = 'match-note';
+  ta.rows = 4;
+  ta.placeholder = t('matches.notePlaceholder');
+  ta.value = m.note ?? '';
+  const hint = document.createElement('span');
+  hint.className = 'match-note-hint';
+  ta.addEventListener('blur', () => {
+    void (async () => {
+      const ok = await window.api.setMatchNote(m.ts, ta.value);
+      if (!ok) return;
+      const rec = matchesCache.find((r) => r.ts === m.ts);
+      if (rec) rec.note = ta.value;
+      hint.textContent = t('matches.noteSaved');
+      window.setTimeout(() => {
+        if (hint.textContent === t('matches.noteSaved')) hint.textContent = '';
+      }, 1600);
+      // 同步摘要行的笔记标记
+      const summary = document.querySelector(`tr.match-row[data-ts="${m.ts}"]`);
+      const mark = summary?.querySelector('.match-note-mark');
+      const has = !!ta.value.trim();
+      summary?.classList.toggle('has-note', has);
+      if (mark) (mark as HTMLElement).style.display = has ? '' : 'none';
+    })();
+  });
+  // 明细内点击不触发行折叠
+  td.addEventListener('click', (e) => e.stopPropagation());
+  noteCol.append(noteTitle, ta, hint);
+
+  grid.append(myCol, oppCol, noteCol);
+  td.append(grid);
+  tr.append(td);
+  return tr;
+}
+
 function renderMatches(): void {
   if (!state) return;
   refreshMatchFilters();
@@ -627,6 +709,12 @@ function renderMatches(): void {
 
   for (const m of recs.slice(0, 200)) {
     const tr = document.createElement('tr');
+    tr.className = 'match-row';
+    tr.dataset.ts = String(m.ts);
+    const hasNote = !!(m.note && m.note.trim());
+    if (hasNote) tr.classList.add('has-note');
+    if (expandedMatchTs.has(m.ts)) tr.classList.add('expanded');
+
     const cells: [string, string?][] = [
       [new Date(m.ts).toLocaleString(state.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })],
       [tEnum('gt', m.gameType)],
@@ -636,13 +724,35 @@ function renderMatches(): void {
       [String(m.turns)],
       [m.durationSec ? `${Math.floor(m.durationSec / 60)}:${String(m.durationSec % 60).padStart(2, '0')}` : '—'],
     ];
-    for (const [text, cls] of cells) {
+    cells.forEach(([text, cls], i) => {
       const td = document.createElement('td');
-      td.textContent = text;
+      if (i === 0) {
+        const span = document.createElement('span');
+        span.textContent = text;
+        td.append(span);
+        const mark = document.createElement('span');
+        mark.className = 'match-note-mark';
+        mark.title = t('matches.hasNote');
+        mark.textContent = '✎';
+        mark.style.display = hasNote ? '' : 'none';
+        td.append(mark);
+      } else {
+        td.textContent = text;
+      }
       if (cls) td.className = cls;
       tr.append(td);
-    }
+    });
+
+    tr.addEventListener('click', () => {
+      if (expandedMatchTs.has(m.ts)) expandedMatchTs.delete(m.ts);
+      else expandedMatchTs.add(m.ts);
+      renderMatches();
+    });
     body.append(tr);
+
+    if (expandedMatchTs.has(m.ts)) {
+      body.append(renderMatchDetailRow(m));
+    }
   }
 }
 

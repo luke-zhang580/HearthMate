@@ -353,6 +353,25 @@ body {
   text-decoration: line-through;
 }
 
+/* ---------- 场上持续物（武器 / 任务 / 地标） ---------- */
+.effects-block {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1px * var(--body-zoom, 1));
+  padding-bottom: calc(3px * var(--body-zoom, 1));
+  margin-bottom: calc(3px * var(--body-zoom, 1));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.effects-head {
+  color: #b8d4c8;
+  font-weight: 600;
+  font-size: calc(10.5px * var(--body-zoom, 1));
+  padding-top: calc(3px * var(--body-zoom, 1));
+  padding-bottom: calc(1px * var(--body-zoom, 1));
+}
+
 /* ---------- 抽牌概率 / 法力曲线 ---------- */
 .draw-stats-block {
   display: flex;
