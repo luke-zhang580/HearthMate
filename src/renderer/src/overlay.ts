@@ -923,6 +923,14 @@ function renderBgPanel(): void {
       tier.title = fmt('bg.tier', { n: h.techLevel });
       meta.append(tier);
     }
+    // Firestone 公开场均（设置开启且有数据时）
+    if (h.cloudAvgPlace != null && Number.isFinite(h.cloudAvgPlace)) {
+      const cloud = document.createElement('span');
+      cloud.className = 'bg-cloud-avg';
+      cloud.textContent = fmt('bg.cloudAvg', { n: h.cloudAvgPlace.toFixed(2) });
+      if (h.cloudTop4 != null) cloud.title = fmt('bg.cloudTop4', { n: h.cloudTop4.toFixed(1) });
+      meta.append(cloud);
+    }
 
     row.append(shade, mark, name, meta);
 

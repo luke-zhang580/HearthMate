@@ -74,3 +74,23 @@ test('loadFromFiles: 坏 JSON / 缺失文件容错后读到有效文件', () => 
   assert.equal(db.get('NEW1_012')?.wr, 51);
   assert.equal(db.isEmpty(), false);
 });
+
+test('mergeExternal: 合入外部字段并保留本地独有', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-'));
+  const file = writeMeta(dir, 'meta.json', {
+    CS2_029: { wr: 50, mullKeep: 60 },
+    LOCAL_ONLY: { wr: 40 },
+  });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  db.mergeExternal({
+    CS2_029: { wr: 55, mullWr: 52 },
+    CLOUD_NEW: { wr: 48, mullKeep: 44, mullWr: 46 },
+  });
+  assert.equal(db.get('CS2_029')?.wr, 55);
+  assert.equal(db.get('CS2_029')?.mullKeep, 60);
+  assert.equal(db.get('CS2_029')?.mullWr, 52);
+  assert.equal(db.get('LOCAL_ONLY')?.wr, 40);
+  assert.equal(db.get('CLOUD_NEW')?.mullKeep, 44);
+  assert.equal(db.get('CORE_CS2_029')?.wr, 55);
+});

@@ -71,6 +71,24 @@ export class MetaStatsDb {
     return Object.keys(this.cards).length === 0;
   }
 
+  /**
+   * 合入外部统计（如 Firestone 公开 API）。
+   * 按 cardId 合并字段：外部非空字段覆盖同名字段；本地独有条目保留。
+   */
+  mergeExternal(map: Record<string, MetaCardStats>): void {
+    if (!map || typeof map !== 'object') return;
+    for (const [id, st] of Object.entries(map)) {
+      if (!id || !st || typeof st !== 'object') continue;
+      const cur: MetaCardStats = { ...(this.cards[id] ?? {}) };
+      if (typeof st.wr === 'number' && Number.isFinite(st.wr)) cur.wr = st.wr;
+      if (typeof st.mullKeep === 'number' && Number.isFinite(st.mullKeep)) cur.mullKeep = st.mullKeep;
+      if (typeof st.mullWr === 'number' && Number.isFinite(st.mullWr)) cur.mullWr = st.mullWr;
+      if (cur.wr === undefined && cur.mullKeep === undefined && cur.mullWr === undefined) continue;
+      this.cards[id] = cur;
+      this.byNorm.set(normalizeCardId(id), cur);
+    }
+  }
+
   /** 供 AppState 广播的原始 map（量小，直接拷贝） */
   toMap(): Record<string, MetaCardStats> {
     return { ...this.cards };

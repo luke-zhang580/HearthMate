@@ -159,6 +159,8 @@ interface AppSettings {
   httpOverlayEnabled: boolean;
   /** OBS 浏览器源监听端口（仅 127.0.0.1） */
   httpOverlayPort: number;
+  /** 联网拉取 Firestone 公开环境统计（默认关闭） */
+  cloudStatsEnabled: boolean;
 }
 
 interface SecretCardVM {
@@ -257,6 +259,10 @@ interface BgHeroVM {
   boards?: BgBoardSnapVM[];
   /** 该英雄已获得的饰品（若日志可见） */
   trinkets?: { cardId: string; name: string }[];
+  /** Firestone 公开统计：场均名次（可选） */
+  cloudAvgPlace?: number;
+  /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  cloudTop4?: number;
 }
 
 /** 酒馆战棋面板；非战棋对局为 null */
@@ -367,6 +373,8 @@ interface ArenaPickVM {
   cardId: string;
   name: string;
   cost: number;
+  /** Firestone 公开抽牌胜率 0–100（进行中 run 且数据可用时） */
+  wr?: number;
 }
 
 interface ArenaRunVM {
@@ -398,6 +406,8 @@ interface AppState {
     twitchConnected?: boolean;
     /** OBS 浏览器源地址；启动失败时为 undefined */
     httpOverlayUrl?: string;
+    /** Firestone 公开统计最近成功更新时间（epoch ms） */
+    cloudStatsUpdatedAt?: number;
   };
   cardsDb: {
     status: 'idle' | 'downloading' | 'ready' | 'error';

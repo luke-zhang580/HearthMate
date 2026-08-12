@@ -25,6 +25,12 @@ import { ensureLogConfig } from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
 import { I18n } from './i18n';
 import { MetaStatsDb } from './metaStats';
+import {
+  CloudStatsService,
+  CLOUD_CACHE_TTL_MS,
+  type ArenaCardCloudStat,
+  type BgHeroCloudStat,
+} from './cloudStats';
 import { officialImages } from './officialCards';
 import { QualityStore } from './quality';
 import { defaultSettings, SettingsStore } from './settings';
@@ -62,6 +68,14 @@ let settings: SettingsStore;
 let i18n: I18n;
 let cardsDb: CardsDb;
 let metaStats: MetaStatsDb;
+/** Firestone 公开统计服务（可选） */
+let cloudStats: CloudStatsService | null = null;
+let cloudBgHeroes: Map<string, BgHeroCloudStat> | null = null;
+let cloudArenaCards: Map<string, ArenaCardCloudStat> | null = null;
+let cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
+let cloudStatsUpdatedAt: number | undefined;
+let cloudRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let cloudStartupTimer: ReturnType<typeof setTimeout> | null = null;
 let tracker: Tracker;
 let matches: MatchStore;
 let deckLib: DeckLibrary;
@@ -141,6 +155,18 @@ function buildOppState(): OppVM {
 }
 
 function buildState(): AppState {
+  let bg = tracker.bgVM();
+  // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
+  if (bg && cloudBgHeroes && cloudBgHeroes.size > 0) {
+    bg = {
+      ...bg,
+      heroes: bg.heroes.map((h) => {
+        const st = cloudBgHeroes!.get(h.heroCardId);
+        if (!st) return h;
+        return { ...h, cloudAvgPlace: st.avgPlace, cloudTop4: st.top4 };
+      }),
+    };
+  }
   return {
     lang: settings.all.lang,
     i18n: i18n.all,
@@ -159,6 +185,7 @@ function buildState(): AppState {
           ? undefined
           : httpOverlay?.url
         : undefined,
+      cloudStatsUpdatedAt,
     },
     cardsDb: {
       status: cardsDb.status,
@@ -173,7 +200,7 @@ function buildState(): AppState {
     grave: tracker.graveVM(),
     counters: tracker.countersVM(),
     effects: tracker.effectsVM(),
-    bg: tracker.bgVM(),
+    bg,
     bgPool: tracker.bgPoolVM(),
     metaStats: metaStats.isEmpty() ? null : metaStats.toMap(),
   };
@@ -329,6 +356,77 @@ function syncHttpOverlay(): void {
     httpOverlayFailed = true;
     console.warn('[httpOverlay] syncHttpOverlay', err);
   }
+}
+
+/** 停止云统计定时器并清空内存态 */
+function stopCloudStats(): void {
+  if (cloudStartupTimer) {
+    clearTimeout(cloudStartupTimer);
+    cloudStartupTimer = null;
+  }
+  if (cloudRefreshTimer) {
+    clearInterval(cloudRefreshTimer);
+    cloudRefreshTimer = null;
+  }
+  cloudBgHeroes = null;
+  cloudArenaCards = null;
+  cloudArenaUgCards = null;
+  cloudStatsUpdatedAt = undefined;
+}
+
+/** 拉取并注入 BG / 竞技场 / 构筑云统计 */
+async function refreshCloudStats(): Promise<void> {
+  if (!settings.all.cloudStatsEnabled || !cloudStats) return;
+  try {
+    const [bg, arena, arenaUg, constructed] = await Promise.all([
+      cloudStats.getBgHeroStats(),
+      cloudStats.getArenaCardStats('arena'),
+      cloudStats.getArenaCardStats('underground'),
+      cloudStats.getConstructedCardStats(),
+    ]);
+    if (!settings.all.cloudStatsEnabled) return;
+    cloudBgHeroes = bg.size ? bg : null;
+    cloudArenaCards = arena.size ? arena : null;
+    cloudArenaUgCards = arenaUg.size ? arenaUg : null;
+    // 先重载本地 meta，再合入云端（避免重复叠加）
+    metaStats.loadFromFiles([
+      path.join(app.getPath('userData'), 'meta-stats.json'),
+      path.join(app.getAppPath(), 'data', 'meta-stats.json'),
+    ]);
+    if (constructed && Object.keys(constructed).length > 0) {
+      metaStats.mergeExternal(constructed);
+    }
+    cloudStatsUpdatedAt = cloudStats.updatedAt ?? Date.now();
+    broadcast();
+  } catch {
+    /* 静默：网络失败不影响主流程 */
+  }
+}
+
+/**
+ * 设置开关驱动：开启后延迟 5s 拉取，并每 12h 刷新；关闭则清空。
+ * smoke 模式下不等待，避免拖慢退出。
+ */
+function syncCloudStats(): void {
+  stopCloudStats();
+  if (!settings.all.cloudStatsEnabled || !cloudStats) {
+    // 关闭时恢复纯本地 meta
+    if (metaStats) {
+      metaStats.loadFromFiles([
+        path.join(app.getPath('userData'), 'meta-stats.json'),
+        path.join(app.getAppPath(), 'data', 'meta-stats.json'),
+      ]);
+    }
+    return;
+  }
+  const delay = SMOKE ? 0 : 5000;
+  cloudStartupTimer = setTimeout(() => {
+    cloudStartupTimer = null;
+    void refreshCloudStats();
+  }, delay);
+  cloudRefreshTimer = setInterval(() => {
+    void refreshCloudStats();
+  }, CLOUD_CACHE_TTL_MS);
 }
 
 function readAppVersion(): string {
@@ -726,6 +824,7 @@ function registerIpc(): void {
       syncTwitchBot();
     }
     if ('httpOverlayEnabled' in patch || 'httpOverlayPort' in patch) syncHttpOverlay();
+    if ('cloudStatsEnabled' in patch) syncCloudStats();
     broadcast();
   });
 
@@ -775,28 +874,45 @@ function registerIpc(): void {
       const nextStart = i + 1 < runs.length ? runs[i + 1].startTs : Number.POSITIVE_INFINITY;
       let wins = 0;
       let losses = 0;
+      let useUnderground = false;
       for (const m of arenaMatches) {
         if (m.ts < run.startTs || m.ts >= nextStart) continue;
         if (m.result === 'WON') wins++;
         else if (m.result === 'LOST') losses++;
+        if (m.gameType === 'GT_UNDERGROUND_ARENA') useUnderground = true;
       }
       const heroName = run.heroCardId
         ? cardsDb.get(run.heroCardId)?.name ?? run.heroCardId
         : undefined;
+      // 进行中 run 且云统计可用时，给 picks 挂抽牌胜率
+      const cloudMap = !run.done
+        ? useUnderground
+          ? cloudArenaUgCards ?? cloudArenaCards
+          : cloudArenaCards
+        : null;
+      const withWr = (cardId: string, name: string, cost: number) => {
+        const row: { cardId: string; name: string; cost: number; wr?: number } = {
+          cardId,
+          name,
+          cost,
+        };
+        if (cloudMap) {
+          const st = cloudMap.get(cardId);
+          const wr = st?.drawnWr ?? st?.deckWr;
+          if (wr != null && Number.isFinite(wr)) row.wr = wr;
+        }
+        return row;
+      };
       // 有权威牌集快照（OnChoicesAndContents/重抽后）时优先展示；否则用选牌历史
       const picks = run.deck?.length
         ? run.deck.flatMap((d) => {
             const c = cardsDb.get(d.cardId);
-            const row = { cardId: d.cardId, name: c?.name ?? d.cardId, cost: c?.cost ?? 0 };
+            const row = withWr(d.cardId, c?.name ?? d.cardId, c?.cost ?? 0);
             return Array.from({ length: d.count }, () => row);
           })
         : run.picks.map((p) => {
             const c = cardsDb.get(p.cardId);
-            return {
-              cardId: p.cardId,
-              name: p.name || c?.name || p.cardId,
-              cost: c?.cost ?? 0,
-            };
+            return withWr(p.cardId, p.name || c?.name || p.cardId, c?.cost ?? 0);
           });
       picks.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
       return { ...run, heroName, picks, wins, losses };
@@ -1062,6 +1178,8 @@ app.whenReady().then(() => {
     path.join(userData, 'meta-stats.json'),
     path.join(app.getAppPath(), 'data', 'meta-stats.json'),
   ]);
+  // Firestone 公开统计（默认关闭；缓存目录 cloud-cache）
+  cloudStats = new CloudStatsService(path.join(userData, 'cloud-cache'));
   tracker = new Tracker(
     cardsDb,
     () => settings.all,
@@ -1117,6 +1235,7 @@ app.whenReady().then(() => {
   syncObsClient();
   syncTwitchBot();
   syncHttpOverlay();
+  syncCloudStats();
 
   setInterval(checkHsProcess, 8000);
   checkHsProcess();
@@ -1176,6 +1295,7 @@ app.on('before-quit', () => {
   } catch {
     /* ignore */
   }
+  stopCloudStats();
   destroyExtraWindows();
   destroyTray();
 });

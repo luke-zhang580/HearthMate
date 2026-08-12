@@ -49,6 +49,7 @@
             <div class="kv" id="st-obs-row"><span class="k" data-i18n="status.obs"></span><span class="v" id="st-obs">—</span></div>
             <div class="kv" id="st-twitch-row"><span class="k" data-i18n="status.twitch"></span><span class="v" id="st-twitch">—</span></div>
             <div class="kv" id="st-http-overlay-row"><span class="k" data-i18n="status.httpOverlay"></span><span class="v" id="st-http-overlay" style="user-select:all">—</span></div>
+            <div class="kv hidden" id="st-cloud-row"><span class="k" data-i18n="status.cloudStats"></span><span class="v" id="st-cloud">—</span></div>
             <div class="kv hidden" id="st-update-row"><span class="k" data-i18n="status.update"></span><span class="v ok" id="st-update">—</span></div>
           </div>
           <div class="card">
@@ -309,6 +310,10 @@
           <label class="row">
             <span data-i18n="settings.checkUpdates"></span>
             <input type="checkbox" id="set-updates" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.cloudStats"></span>
+            <input type="checkbox" id="set-cloud-stats" />
           </label>
           <h2 data-i18n="settings.obs">OBS 联动</h2>
           <label class="row">

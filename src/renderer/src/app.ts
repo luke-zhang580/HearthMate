@@ -564,6 +564,22 @@ function renderStatus(): void {
   } else {
     updateRow.classList.add('hidden');
   }
+
+  const cloudRow = $('#st-cloud-row');
+  if (state.settings.cloudStatsEnabled) {
+    cloudRow.classList.remove('hidden');
+    if (hs.cloudStatsUpdatedAt) {
+      setV(
+        '#st-cloud',
+        new Date(hs.cloudStatsUpdatedAt).toLocaleString(state.lang),
+        'ok',
+      );
+    } else {
+      setV('#st-cloud', t('status.cloudStats.pending'), 'warn');
+    }
+  } else {
+    cloudRow.classList.add('hidden');
+  }
 }
 
 /* ---------- 卡组页 ---------- */
@@ -1412,7 +1428,7 @@ function renderArena(): void {
         mkDeckRow({
           cost: p.cost,
           name: p.name || p.cardId,
-          right: '',
+          right: p.wr != null && Number.isFinite(p.wr) ? `${p.wr.toFixed(0)}%` : '',
           cardId: p.cardId,
         }),
       );
@@ -1463,6 +1479,7 @@ function renderSettings(): void {
   ($('#set-obs-enabled') as HTMLInputElement).checked = s.obsEnabled;
   ($('#set-twitch') as HTMLInputElement).checked = !!s.twitchEnabled;
   ($('#set-http-overlay') as HTMLInputElement).checked = !!s.httpOverlayEnabled;
+  ($('#set-cloud-stats') as HTMLInputElement).checked = !!s.cloudStatsEnabled;
   setIfIdle($('#set-hotkey') as HTMLInputElement, s.hotkeyToggleOverlay);
   setIfIdle($('#set-scale') as HTMLInputElement, String(s.overlayScale));
   setIfIdle($('#set-opacity') as HTMLInputElement, String(s.overlayOpacity));
@@ -1630,6 +1647,7 @@ function bindEvents(): void {
   bindCheck('#set-obs-enabled', 'obsEnabled');
   bindCheck('#set-twitch', 'twitchEnabled');
   bindCheck('#set-http-overlay', 'httpOverlayEnabled');
+  bindCheck('#set-cloud-stats', 'cloudStatsEnabled');
 
   ($('#set-hotkey') as HTMLInputElement).addEventListener('change', (e) => {
     void window.api.setSetting({ hotkeyToggleOverlay: (e.target as HTMLInputElement).value.trim() });

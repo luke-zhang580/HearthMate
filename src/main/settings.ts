@@ -46,6 +46,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     twitchOauth: '',
     httpOverlayEnabled: false,
     httpOverlayPort: 9666,
+    /** 联网拉取 Firestone 公开环境统计（默认关闭） */
+    cloudStatsEnabled: false,
   };
 }
 

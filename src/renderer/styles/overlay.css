@@ -797,6 +797,12 @@ body.solo-panel .resize-grip {
   font-size: 10px;
 }
 
+.bg-hero-row .bg-cloud-avg {
+  font-size: 10px;
+  color: #9aa3b5;
+  opacity: 0.9;
+}
+
 .bg-hero-row.next-opp .name {
   color: #ecd9ae;
   font-weight: 600;

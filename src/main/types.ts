@@ -208,6 +208,10 @@ export interface BgHeroVM {
   boards?: BgBoardSnapVM[];
   /** 该英雄已获得的饰品（若日志可见） */
   trinkets?: { cardId: string; name: string }[];
+  /** Firestone 公开统计：场均名次（可选） */
+  cloudAvgPlace?: number;
+  /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  cloudTop4?: number;
 }
 
 /** 酒馆战棋面板；非战棋对局为 null */
@@ -266,6 +270,8 @@ export interface HsVM {
   twitchConnected?: boolean;
   /** OBS 浏览器源地址（如 http://127.0.0.1:9666/deck）；启动失败时为 undefined */
   httpOverlayUrl?: string;
+  /** Firestone 公开统计最近成功更新时间（epoch ms）；未启用或尚无数据时缺省 */
+  cloudStatsUpdatedAt?: number;
 }
 
 export interface CardsDbVM {
@@ -365,6 +371,8 @@ export interface AppSettings {
   httpOverlayEnabled: boolean;
   /** OBS 浏览器源监听端口（仅 127.0.0.1） */
   httpOverlayPort: number;
+  /** 联网拉取 Firestone 公开环境统计（默认关闭） */
+  cloudStatsEnabled: boolean;
 }
 
 /** 对局中打出的牌（写入战绩时已解析好 name） */
