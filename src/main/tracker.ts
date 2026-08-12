@@ -539,6 +539,7 @@ export class Tracker {
       case 'fatigue':
       case 'zone':
       case 'controlChange':
+      case 'creatorUpdate':
       case 'counts':
       case 'reveal':
       case 'hero':
@@ -734,6 +735,21 @@ export class Tracker {
         this.onChange();
         break;
       }
+      case 'creatorUpdate': {
+        // 创建者信息后补：对手手牌衍生牌的「由 X 生成」标记与可能池
+        // （不改 origin：抽到的复制类牌来源仍是 drawn，标记独立于来源）
+        const cc =
+          ev.creatorCardId ??
+          (ev.creatorDbfId ? this.cardsDb.getByDbf(ev.creatorDbfId)?.id : undefined);
+        if (cc) {
+          const rec = this.oppHand.get(ev.entityId);
+          if (rec && !rec.creatorCardId) {
+            rec.creatorCardId = cc;
+            this.onChange();
+          }
+        }
+        break;
+      }
       case 'entityTag': {
         if (this.bgMode) this.applyBgTag(ev);
         this.applyEffectTag(ev);
@@ -793,10 +809,18 @@ export class Tracker {
           if (unk > 0) this.created.set('?', unk - 1);
           this.incCreated(ev.cardId);
         }
-        // 对手手牌被明示（如死鱼/展示效果）
+        // 对手手牌被明示（如死鱼/展示效果）；顺带补录创建者信息
         if (ev.controller !== this.myPlayerId && ev.zone === 'HAND' && ev.cardId) {
           const rec = this.oppHand.get(ev.entityId);
-          if (rec) rec.cardId = ev.cardId;
+          if (rec) {
+            rec.cardId = ev.cardId;
+            if (!rec.creatorCardId) {
+              const cc =
+                ev.creatorCardId ??
+                (ev.creatorDbfId ? this.cardsDb.getByDbf(ev.creatorDbfId)?.id : undefined);
+              if (cc) rec.creatorCardId = cc;
+            }
+          }
         }
         // 我方手牌变形（狂欢混合怪/微调师等 CHANGE_ENTITY）：同步获得牌的最新身份
         if (ev.controller === this.myPlayerId && ev.zone === 'HAND' && ev.cardId) {

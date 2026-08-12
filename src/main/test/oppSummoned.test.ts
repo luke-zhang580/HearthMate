@@ -98,6 +98,47 @@ test('对手衍生/召唤进场：token 计数、创建者标注、手牌打出�
   assert.ok(opp.played.some((p) => p.cardId === 'MIN1'));
 });
 
+test('对手手牌衍生标记：CREATOR 后补更新与揭示补录', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...header(),
+      ...fullEntity(40, 'SRC1', 'PLAY', 2, 'SPELL'),
+      // 隐藏牌生成进对手手牌，创建时没有 CREATOR 标签
+      ...fullEntity(80, '', 'HAND', 2, 'INVALID'),
+      CLOSE,
+    ],
+    false,
+  );
+  let rec = tracker.oppVM().hand.find((h) => h.turn >= 0);
+  assert.ok(rec);
+  assert.equal(rec!.creatorCardId, undefined);
+
+  // 独立 TAG_CHANGE 后补 CREATOR → 标记更新
+  tracker.feedPower(
+    [P('TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=80 zone=HAND zonePos=1 cardId= player=2] tag=CREATOR value=40 ')],
+    false,
+  );
+  rec = tracker.oppVM().hand[0];
+  assert.equal(rec.creatorCardId, 'SRC1');
+  assert.equal(rec.creatorName, '兽群呼唤');
+
+  // 另一张隐藏手牌：SHOW 揭示时带 CREATOR_DBID → 补录创建者
+  tracker.feedPower(
+    [
+      ...fullEntity(81, '', 'HAND', 2, 'INVALID'),
+      CLOSE,
+      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=81 zone=HAND zonePos=2 cardId= player=2] CardID=TOK2'),
+      P('    tag=CREATOR_DBID value=903'),
+      CLOSE,
+    ],
+    false,
+  );
+  const rec2 = tracker.oppVM().hand.find((h) => h.cardId === 'TOK2');
+  assert.ok(rec2);
+  assert.equal(rec2!.creatorCardId, 'SRC1');
+});
+
 test('对手衍生：复活（GRAVEYARD→PLAY）计入，新对局清空', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(

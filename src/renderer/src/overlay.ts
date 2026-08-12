@@ -811,6 +811,14 @@ function renderOppPanel(): void {
     const title = document.createElement('span');
     title.textContent = fmt('overlay.oppHand', { n: hand.length });
     head.append(title);
+    // 生成/衍生牌计数徽章（含带创建者标记的抽到复制）
+    const createdN = hand.filter((c) => c.origin === 'created' || c.creatorCardId).length;
+    if (createdN > 0) {
+      const cr = document.createElement('span');
+      cr.className = 'hand-created-count';
+      cr.textContent = fmt('overlay.oppCreatedCount', { n: createdN });
+      head.append(cr);
+    }
     if (opp.mulliganCount > 0) {
       const mul = document.createElement('span');
       mul.className = 'hand-mulligan';
@@ -822,31 +830,34 @@ function renderOppPanel(): void {
     if (hand.length > 0) {
       const chips = document.createElement('div');
       chips.className = 'hand-chips';
+      const tileBg = (cardId: string) =>
+        `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png)`;
       for (const c of hand) {
         const chip = document.createElement('div');
         chip.className = 'hand-chip';
         if (c.origin === 'created') chip.classList.add('origin-created');
         else if (c.origin === 'start') chip.classList.add('origin-start');
-        if (c.origin === 'created') {
-          // 生成牌：title 标明创建者；悬停复用 #card-pop
+        // 衍生标记独立于来源：生成入手 或 带创建者的抽到复制 都要提醒
+        const derived = c.origin === 'created' || !!c.creatorCardId;
+        if (derived) {
+          chip.classList.add('derived');
           chip.title = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
-          if (c.cardId) {
-            chip.classList.add('known');
-            chip.dataset.cardId = c.cardId;
-            chip.textContent = String(c.cost ?? '?');
-          } else {
-            chip.textContent = String(Math.ceil(c.turn / 2));
-            // 未知生成牌：展示创建者大图 + related 作为可能牌池
-            if (c.creatorCardId) {
-              chip.dataset.cardId = c.creatorCardId;
-              chip.dataset.possiblePool = '1';
-            }
-          }
-        } else if (c.cardId) {
+        }
+        if (c.cardId) {
           chip.classList.add('known');
-          chip.title = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
+          const own = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
+          chip.title = derived ? `${own} · ${chip.title}` : own;
           chip.dataset.cardId = c.cardId;
           chip.textContent = String(c.cost ?? '?');
+          chip.style.backgroundImage = tileBg(c.cardId);
+        } else if (derived) {
+          // 未知生成牌：✦ 标记 + 创建者卡图背景；悬停展示创建者大图与可能牌池
+          chip.textContent = '✦';
+          if (c.creatorCardId) {
+            chip.style.backgroundImage = tileBg(c.creatorCardId);
+            chip.dataset.cardId = c.creatorCardId;
+            chip.dataset.possiblePool = '1';
+          }
         } else {
           chip.textContent = String(Math.ceil(c.turn / 2));
         }

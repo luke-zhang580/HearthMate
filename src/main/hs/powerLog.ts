@@ -38,6 +38,15 @@ export type PowerEvent =
       zone: string;
     }
   | {
+      /** 创建者信息后补（实体入区后才收到 CREATOR/CREATOR_DBID 标签） */
+      type: 'creatorUpdate';
+      entityId: number;
+      controller: number;
+      zone: string;
+      creatorCardId?: string;
+      creatorDbfId?: number;
+    }
+  | {
       type: 'reveal';
       entityId: number;
       cardId: string;
@@ -46,6 +55,8 @@ export type PowerEvent =
       premium: number;
       /** 创建者卡牌 dbfId（CREATOR_DBID 标签） */
       creatorDbfId?: number;
+      /** 创建者卡牌 id（由 CREATOR 实体标签解析） */
+      creatorCardId?: string;
     }
   | { type: 'counts'; hand: Record<number, number>; deck: Record<number, number> }
   | { type: 'hero'; playerId: number; heroCardId: string }
@@ -356,6 +367,26 @@ export class PowerLogParser {
           }
         }
         break;
+      case 'CREATOR':
+      case 'CREATOR_DBID': {
+        // 创建者标签在实体入区之后才补到（如对手手牌的衍生牌）：
+        // 定义块内的由 zone/reveal 事件自带，这里只处理块外的独立 TAG_CHANGE
+        if (silentZone || this.pendingDefId === e.id || old === value) break;
+        const creatorCardId =
+          tag === 'CREATOR' ? this.entities.get(parseInt(value, 10))?.cardId || undefined : undefined;
+        const creatorDbfId = tag === 'CREATOR_DBID' ? parseInt(value, 10) || undefined : undefined;
+        if (creatorCardId || creatorDbfId) {
+          this.onEvent({
+            type: 'creatorUpdate',
+            entityId: e.id,
+            controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
+            zone: e.tags.get('ZONE') ?? '',
+            creatorCardId,
+            creatorDbfId,
+          });
+        }
+        break;
+      }
       case 'CONTROLLER': {
         // 控制权变更（精神控制/偷手牌/换库等）。创建块（silentZone）与初始赋值不算
         if (silentZone || old === undefined || old === value) break;
@@ -530,6 +561,7 @@ export class PowerLogParser {
       if (!this.localPlayerId && controller && (zone === 'HAND' || zone === 'DECK') && this.lastTurn <= 1) {
         this.setLocalPlayer(controller);
       }
+      const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
       this.onEvent({
         type: 'reveal',
         entityId: e.id,
@@ -538,6 +570,7 @@ export class PowerLogParser {
         zone,
         premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
         creatorDbfId: parseInt(e.tags.get('CREATOR_DBID') ?? '0', 10) || undefined,
+        creatorCardId: creatorEid ? this.entities.get(creatorEid)?.cardId || undefined : undefined,
       });
     }
     // 英雄实体揭示

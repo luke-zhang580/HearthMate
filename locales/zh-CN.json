@@ -247,6 +247,7 @@
   "overlay.rematch": "交手 {w}胜{l}负",
   "overlay.played": "已使用的牌",
   "overlay.oppSummoned": "衍生 / 召唤",
+  "overlay.oppCreatedCount": "生成 {n}",
   "overlay.oppDeckGuess": "牌库（推算）",
   "overlay.hand": "手牌",
   "overlay.oppHand": "手牌 ×{n}",
