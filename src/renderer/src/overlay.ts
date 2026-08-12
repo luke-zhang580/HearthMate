@@ -1457,7 +1457,40 @@ function hideCardPop(): void {
   cardPop.innerHTML = '';
 }
 
+/**
+ * 把弹窗内容压进视口高度：弹窗鼠标穿透无法滚动，故超高时
+ * 先把相关卡网格切成双列，再从尾部逐行裁掉并累加到「还有 N 张」提示。
+ */
+function fitPopToViewport(): void {
+  const limit = innerHeight - 16;
+  if (cardPop.offsetHeight <= limit) return;
+  // 1) 所有相关卡网格切双列（行数减半）
+  cardPop.querySelectorAll('.pop-rel-grid:not(.two-col)').forEach((g) => g.classList.add('two-col'));
+  if (cardPop.offsetHeight <= limit) return;
+  // 2) 仍超高：从最后一个网格尾部逐行删，计入 more 提示
+  const grids = [...cardPop.querySelectorAll('.pop-rel-grid')] as HTMLElement[];
+  let trimmed = 0;
+  for (let gi = grids.length - 1; gi >= 0 && cardPop.offsetHeight > limit; gi--) {
+    const grid = grids[gi];
+    while (grid.lastElementChild && cardPop.offsetHeight > limit) {
+      grid.removeChild(grid.lastElementChild);
+      trimmed++;
+    }
+  }
+  if (trimmed > 0) {
+    const wrap = cardPop.querySelector('.pop-related-wrap') ?? cardPop;
+    let more = wrap.querySelector('.pop-rel-more.fit-more') as HTMLElement | null;
+    if (!more) {
+      more = document.createElement('div');
+      more.className = 'pop-rel-more fit-more';
+      wrap.append(more);
+    }
+    more.textContent = fmt('pop.more', { n: trimmed });
+  }
+}
+
 function positionPop(anchor: HTMLElement): void {
+  fitPopToViewport();
   const ar = anchor.getBoundingClientRect();
   const popW = cardPop.offsetWidth || 270;
   const popH = cardPop.offsetHeight || 360;
@@ -1583,6 +1616,10 @@ async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
   const img = document.createElement('img');
   img.src = `https://art.hearthstonejson.com/v1/render/latest/${artLocale()}/256x/${encodeURIComponent(cardId)}.png`;
   img.alt = rowName;
+  // 卡图异步加载：加载完尺寸才确定，需重新按视口裁剪+定位（否则加载前测得偏矮而溢出）
+  img.onload = () => {
+    if (hoverCardId === cardId && hoverAnchor) positionPop(hoverAnchor);
+  };
   img.onerror = () => {
     art.innerHTML = '';
     art.append(fallbackText(rowName, rowCost));

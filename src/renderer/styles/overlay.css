@@ -16,7 +16,7 @@ body {
 .panel {
   position: absolute;
   width: 280px;
-  /* 自动高度模式的上限；用户手动拉高后由 JS 设置固定 height 并解除此限制 */
+  /* ?????????????????? JS ???? height ?????? */
   max-height: 82vh;
   display: flex;
   flex-direction: column;
@@ -25,7 +25,7 @@ body {
   border-radius: 10px;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.55);
   color: #e8e4f0;
-  /* 根字号：JS 按 overlayFontScale 覆盖；内部文字用 em 随其缩放 */
+  /* ????JS ? overlayFontScale ???????? em ???? */
   font-size: 13px;
   transform-origin: top left;
   overflow: hidden;
@@ -51,7 +51,7 @@ body {
   cursor: grabbing;
 }
 
-/* 独立面板窗口：单面板填满窗口，标题栏拖动窗口本身 */
+/* ???????????????????????? */
 body.solo-panel {
   background: #131120;
 }
@@ -112,7 +112,7 @@ body.solo-panel .resize-grip {
   color: #8fd99c;
 }
 
-/* --body-zoom：面板被手动拉高/压矮时的内容缩放系数（JS 按填满高度计算，默认 1） */
+/* --body-zoom????????/???????????JS ?????????? 1? */
 .panel-body {
   overflow-y: auto;
   padding: calc(6px * var(--body-zoom, 1)) 6px;
@@ -214,7 +214,7 @@ body.solo-panel .resize-grip {
   flex-shrink: 0;
 }
 
-/* 调度期留牌率徽章（本地 meta） */
+/* ??????????? meta? */
 .meta-keep-badge {
   flex-shrink: 0;
   margin-right: calc(4px * var(--body-zoom, 1));
@@ -327,7 +327,7 @@ body.solo-panel .resize-grip {
   border-radius: 4px;
 }
 
-/* ---------- 卡牌品质（1 金色 / 2 钻石 / 3 异画） ---------- */
+/* ---------- ?????1 ?? / 2 ?? / 3 ??? ---------- */
 .row.q-1 {
   box-shadow: inset 0 0 0 1px rgba(255, 205, 100, 0.5);
 }
@@ -380,7 +380,7 @@ body.solo-panel .resize-grip {
 .pop-art.pq-2 img { filter: drop-shadow(0 0 6px rgba(150, 225, 255, 0.5)); }
 .pop-art.pq-3 img { filter: drop-shadow(0 0 6px rgba(255, 145, 220, 0.45)); }
 
-/* ---------- 奥秘助手 ---------- */
+/* ---------- ???? ---------- */
 .secret-block {
   display: flex;
   flex-direction: column;
@@ -413,7 +413,7 @@ body.solo-panel .resize-grip {
   text-decoration: line-through;
 }
 
-/* ---------- 场上持续物（武器 / 任务 / 地标） ---------- */
+/* ---------- ???????? / ?? / ??? ---------- */
 .effects-block {
   display: flex;
   flex-direction: column;
@@ -432,7 +432,7 @@ body.solo-panel .resize-grip {
   padding-bottom: calc(1px * var(--body-zoom, 1));
 }
 
-/* ---------- 抽牌概率 / 法力曲线 ---------- */
+/* ---------- ???? / ???? ---------- */
 .draw-stats-block {
   display: flex;
   flex-direction: column;
@@ -502,7 +502,7 @@ body.solo-panel .resize-grip {
   white-space: nowrap;
 }
 
-/* ---------- 墓地 ---------- */
+/* ---------- ?? ---------- */
 .grave-block {
   display: flex;
   flex-direction: column;
@@ -546,7 +546,7 @@ body.solo-panel .resize-grip {
   outline: 1px solid rgba(212, 175, 106, 0.45);
 }
 
-/* ---------- 右下角尺寸手柄 ---------- */
+/* ---------- ??????? ---------- */
 .resize-grip {
   position: absolute;
   right: 0;
@@ -569,12 +569,15 @@ body.solo-panel .resize-grip {
   border-radius: 1px;
 }
 
-/* ---------- 悬停卡牌大图（不参与鼠标命中，避免干扰穿透） ---------- */
+/* ---------- ?????????????????????? ---------- */
 #card-pop {
   position: fixed;
   z-index: 50;
   pointer-events: none;
   max-width: 280px;
+  /* ?????????????????????? JS fitPopToViewport ??? */
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
   background: rgba(15, 12, 24, 0.97);
   border: 1px solid rgba(212, 175, 106, 0.45);
   border-radius: 10px;
@@ -592,7 +595,12 @@ body.solo-panel .resize-grip {
 #card-pop .pop-art img {
   width: 256px;
   max-width: 100%;
+  /* ?????????????????? */
+  max-height: 52vh;
+  height: auto;
+  object-fit: contain;
   display: block;
+  margin: 0 auto;
   border-radius: 6px;
 }
 
@@ -699,7 +707,7 @@ body.solo-panel .resize-grip {
   border-radius: 8px;
 }
 
-/* ---------- 机制计数器徽章 ---------- */
+/* ---------- ??????? ---------- */
 .panel-counters {
   flex-shrink: 0;
   padding: 4px 10px 6px;
@@ -737,7 +745,7 @@ body.solo-panel .resize-grip {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- �ƹ�ս��Ӣ���� ---------- */
+/* ---------- ??????????? ---------- */
 .bg-hero-row {
   position: relative;
   display: flex;
@@ -1055,16 +1063,16 @@ body.solo-panel .resize-grip {
   white-space: nowrap;
 }
 
-/* δ֪���У��ѻ��ߵз����Ƶȣ� */
+/* ???????????????????? */
 .row.unknown .name { color: #9a94b0; font-style: italic; }
 .row.unknown .gem { background: #4a4660; }
 
-/* ��������������ǿ����� */
+/* ???????????????????? */
 .hand-chip.derived { border-color: #7ad98f; color: #c9f2d2; font-weight: 700; background-size: cover; background-position: right center; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
 .hand-chip.known { background-size: cover; background-position: right center; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
 .hand-created-count { color: #7ad98f; font-size: 0.85em; margin-left: 6px; }
 
-/* �������Ʊ��������Ϸ���涥������׼�����������Σ� */
+/* ????????????????????????????????????????? */
 .hand-marks-strip {
   display: flex;
   /* ?? .panel ??? column???????????????????? */
@@ -1083,7 +1091,7 @@ body.solo-panel .resize-grip {
 .hand-marks-strip:active { cursor: grabbing; }
 .hand-marks-strip .hand-chip { width: 26px; height: 34px; font-size: 13px; flex: 0 0 auto; }
 
-/* �������������Ӿ�ǿ�� */
+/* ?????????????????? */
 .secret-head { color: #c9a8f0 !important; font-weight: 700; }
 .secret-head::before { content: '? '; color: #b07ce8; font-weight: 900; }
 .secret-block { border-left: 2px solid rgba(176,124,232,.55); }
