@@ -205,7 +205,7 @@ function updateTurnElapsed(): void {
     el.textContent = '';
     return;
   }
-  el.textContent = ` ⏱ ${formatMmSs((Date.now() - started) / 1000)}`;
+  el.textContent = ` \u23F1 ${formatMmSs((Date.now() - started) / 1000)}`;
 }
 
 function ensureTurnElapsedTimer(): void {
