@@ -3,6 +3,9 @@ export {};
 let state: AppState | null = null;
 let lastIgnoreSent: boolean | null = null;
 let drag: { el: HTMLElement; key: 'overlayPosDeck' | 'overlayPosOpp'; dx: number; dy: number } | null = null;
+/** 墓地区块折叠状态（默认折叠，不进设置） */
+let graveMineCollapsed = true;
+let graveOppCollapsed = true;
 let resize: {
   el: HTMLElement;
   body: HTMLElement;
@@ -16,6 +19,7 @@ let resize: {
 let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 let hoverCardId: string | null = null;
 let hoverAnchor: HTMLElement | null = null;
+let turnElapsedTimer: ReturnType<typeof setInterval> | null = null;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 const deckPanel = $('#deck-panel');
@@ -135,6 +139,85 @@ function secretSection(): HTMLElement | null {
   return wrap;
 }
 
+/** 面板末尾的可折叠墓地区块 */
+function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
+  const cards = side === 'mine' ? state?.grave?.mine : state?.grave?.opp;
+  if (!cards || cards.length === 0) return null;
+  const collapsed = side === 'mine' ? graveMineCollapsed : graveOppCollapsed;
+  const total = cards.reduce((s, c) => s + c.count, 0);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'grave-block';
+
+  const head = document.createElement('div');
+  head.className = 'sep grave-head';
+  head.style.cursor = 'pointer';
+  head.textContent = `${collapsed ? '▸' : '▾'} ${fmt('overlay.graveyard', { n: total })}`;
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (side === 'mine') graveMineCollapsed = !graveMineCollapsed;
+    else graveOppCollapsed = !graveOppCollapsed;
+    render();
+  });
+  wrap.append(head);
+
+  if (!collapsed) {
+    const died = cards.filter((c) => c.kind === 'died');
+    const discarded = cards.filter((c) => c.kind === 'discarded');
+    const milled = cards.filter((c) => c.kind === 'milled');
+    for (const c of died) {
+      wrap.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+    }
+    if (discarded.length) {
+      const sub = document.createElement('div');
+      sub.className = 'sep grave-sub';
+      sub.textContent = t('grave.discarded');
+      wrap.append(sub);
+      for (const c of discarded) {
+        wrap.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+      }
+    }
+    if (milled.length) {
+      const sub = document.createElement('div');
+      sub.className = 'sep grave-sub';
+      sub.textContent = t('grave.milled');
+      wrap.append(sub);
+      for (const c of milled) {
+        wrap.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+      }
+    }
+  }
+  return wrap;
+}
+
+function updateTurnElapsed(): void {
+  const el = document.getElementById('turn-elapsed');
+  if (!el || !state?.game.turnStartedAt) {
+    if (el) el.textContent = '';
+    return;
+  }
+  const sec = Math.max(0, Math.floor((Date.now() - state.game.turnStartedAt) / 1000));
+  el.textContent = ` · ${sec}s`;
+}
+
+function ensureTurnElapsedTimer(): void {
+  if (turnElapsedTimer) return;
+  turnElapsedTimer = setInterval(() => updateTurnElapsed(), 1000);
+}
+
+function renderCounters(hostId: string, _side: 'mine' | 'opp'): void {
+  const host = document.getElementById(hostId);
+  if (host) host.innerHTML = '';
+}
+
+function fillFooterThink(foot: HTMLElement): void {
+  if (!state?.game.inGame) return;
+  const think = document.createElement('div');
+  think.className = 'footer-think';
+  think.textContent = `${state.game.myThinkSec}s / ${state.game.oppThinkSec}s`;
+  foot.append(think);
+}
+
 function renderDeckPanel(): void {
   if (!state) return;
   const deck = state.deck;
@@ -144,17 +227,28 @@ function renderDeckPanel(): void {
   $('#deck-sub').textContent = game.myClass ? tEnum('class', game.myClass) : '';
 
   const turnLine = $('#turn-line');
+  turnLine.innerHTML = '';
   if (game.result) {
-    turnLine.textContent = tEnum('result', game.result);
+    turnLine.append(document.createTextNode(tEnum('result', game.result)));
     turnLine.className = 'panel-turn ' + (game.result === 'WON' ? 'my-turn' : '');
   } else if (game.inGame && game.turn > 0) {
-    turnLine.textContent = `${fmt('overlay.turn', { n: Math.ceil(game.turn / 2) })} · ${
-      game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn')
-    }`;
+    turnLine.append(
+      document.createTextNode(
+        `${fmt('overlay.turn', { n: Math.ceil(game.turn / 2) })} · ${
+          game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn')
+        }`,
+      ),
+    );
     turnLine.className = 'panel-turn' + (game.myTurn ? ' my-turn' : '');
   } else {
-    turnLine.textContent = '';
     turnLine.className = 'panel-turn';
+  }
+  if (game.inGame && game.turnStartedAt) {
+    const elapsed = document.createElement('span');
+    elapsed.id = 'turn-elapsed';
+    turnLine.append(elapsed);
+    updateTurnElapsed();
+    ensureTurnElapsedTimer();
   }
 
   const body = $('#deck-body');
@@ -171,7 +265,12 @@ function renderDeckPanel(): void {
     ph.className = 'placeholder';
     ph.textContent = t('overlay.noDeck');
     body.append(ph);
-    $('#deck-footer').textContent = '';
+    const gEmpty = graveSection('mine');
+    if (gEmpty) body.append(gEmpty);
+    renderCounters('deck-counters', 'mine');
+    const footEmpty = $('#deck-footer');
+    footEmpty.innerHTML = '';
+    fillFooterThink(footEmpty);
     return;
   }
 
@@ -199,12 +298,22 @@ function renderDeckPanel(): void {
       body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
     }
   }
-  $('#deck-footer').innerHTML = '';
+  const g = graveSection('mine');
+  if (g) body.append(g);
+  renderCounters('deck-counters', 'mine');
+  const foot = $('#deck-footer');
+  foot.innerHTML = '';
+  const row = document.createElement('div');
+  row.style.display = 'flex';
+  row.style.justifyContent = 'space-between';
+  row.style.width = '100%';
   const left = document.createElement('span');
   left.textContent = `${t('overlay.deck')} ${deck.totalRemaining}`;
   const right = document.createElement('span');
   right.textContent = `${t('overlay.hand')} ${deck.handSize}`;
-  $('#deck-footer').append(left, right);
+  row.append(left, right);
+  foot.append(row);
+  fillFooterThink(foot);
 }
 
 function renderOppPanel(): void {
@@ -262,6 +371,27 @@ function renderOppPanel(): void {
     }
   }
 
+  if (opp.deckImported) {
+    const sep = document.createElement('div');
+    sep.className = 'sep';
+    sep.textContent = t('overlay.oppDeckGuess');
+    body.append(sep);
+    const alive = opp.deck.filter((c) => c.remaining > 0);
+    const gone = opp.deck.filter((c) => c.remaining === 0);
+    for (const c of [...alive, ...gone]) {
+      body.append(
+        mkRow({
+          cost: c.cost,
+          name: c.name,
+          right: `×${c.remaining}`,
+          cardId: c.cardId,
+          rarity: c.rarity,
+          depleted: c.remaining === 0,
+        }),
+      );
+    }
+  }
+
   if (opp.played.length === 0) {
     const ph = document.createElement('div');
     ph.className = 'placeholder';
@@ -276,6 +406,9 @@ function renderOppPanel(): void {
       body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
     }
   }
+  const gOpp = graveSection('opp');
+  if (gOpp) body.append(gOpp);
+  renderCounters('opp-counters', 'opp');
   $('#opp-footer').innerHTML = '';
   const left = document.createElement('span');
   left.textContent = `${t('overlay.hand')} ${opp.handSize}`;
@@ -484,10 +617,12 @@ async function main(): Promise<void> {
   bindResize(oppPanel, 'overlaySizeOpp');
   bindCardHover($('#deck-body'));
   bindCardHover($('#opp-body'));
+  ensureTurnElapsedTimer();
   render();
   window.api.onState((s) => {
     state = s;
     render();
+    updateTurnElapsed();
   });
 }
 
