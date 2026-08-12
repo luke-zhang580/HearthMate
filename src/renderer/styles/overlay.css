@@ -1068,3 +1068,8 @@ body.solo-panel .resize-grip {
 .hand-marks-strip { display: flex; gap: 4px; padding: 4px 8px; width: auto; max-height: none; background: rgba(19,16,30,.55); border: 1px solid rgba(212,175,106,.3); border-radius: 8px; cursor: grab; }
 .hand-marks-strip:active { cursor: grabbing; }
 .hand-marks-strip .hand-chip { width: 26px; height: 34px; font-size: 13px; }
+
+/* 奥秘助手区块视觉强化 */
+.secret-head { color: #c9a8f0 !important; font-weight: 700; }
+.secret-head::before { content: '? '; color: #b07ce8; font-weight: 900; }
+.secret-block { border-left: 2px solid rgba(176,124,232,.55); }

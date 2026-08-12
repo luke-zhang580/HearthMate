@@ -401,16 +401,31 @@ function render(): void {
 }
 
 /** 奥秘助手区块（左键排除/恢复） */
+/** 预览模式的奥秘演示数据（不在对局中且开了预览时展示，便于确认样式与位置） */
+function demoSecrets(): SecretVM {
+  return {
+    count: 1,
+    candidates: [
+      { cardId: 'CORE_EX1_294', name: t('overlay.secretsDemoMirror'), cost: 3, possible: true },
+      { cardId: 'CORE_EX1_289', name: t('overlay.secretsDemoBarrier'), cost: 3, possible: true },
+      { cardId: 'CORE_LOOT_101', name: t('overlay.secretsDemoRunes'), cost: 3, possible: false },
+    ],
+  };
+}
+
 function secretSection(): HTMLElement | null {
-  if (!state?.secrets) return null;
-  const sec = state.secrets;
+  if (!state) return null;
+  const preview = !state.game.inGame && state.settings.overlayPreview && !state.secrets;
+  const sec = preview ? demoSecrets() : state.secrets;
+  if (!sec) return null;
   const wrap = document.createElement('div');
   wrap.className = 'secret-block';
   const head = document.createElement('div');
   head.className = 'sep secret-head';
   // 竞技场未建模轮换池，助手用狂野全集——标题追加小注避免误导
   let secretsTitle = `${t('overlay.secrets')} ×${sec.count}`;
-  if (isArenaGameType(state?.game.gameType)) {
+  if (preview) secretsTitle += ` ${t('overlay.secretsDemoNote')}`;
+  else if (isArenaGameType(state?.game.gameType)) {
     secretsTitle += ` ${t('overlay.secretsArenaNote')}`;
   }
   head.textContent = secretsTitle;
