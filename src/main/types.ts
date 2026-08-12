@@ -58,6 +58,10 @@ export interface OppVM {
   /** 导入的对手卡组剩余推算；未导入时为空数组 */
   deck: CardVM[];
   deckImported: boolean;
+  /** 本地原型匹配结果（疑似套路） */
+  archetype?: { name: string; matchedCount: number };
+  /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
+  history?: { wins: number; losses: number };
 }
 
 export interface SecretCardVM {
@@ -143,6 +147,8 @@ export interface HsVM {
   scene?: string;
   processRunning: boolean;
   logConfigChanged?: boolean;
+  /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
+  updateAvailable?: string;
 }
 
 export interface CardsDbVM {
@@ -168,14 +174,42 @@ export interface AppSettings {
   overlayPreview: boolean;
   overlayScale: number;
   overlayOpacity: number;
+  /** 悬浮层根字号缩放（相对 13px，范围约 0.85–1.3） */
+  overlayFontScale: number;
   clickThroughLocked: boolean;
   showOpponentPanel: boolean;
+  /** 悬浮层模块：奥秘助手 */
+  showSecrets: boolean;
+  /** 悬浮层模块：对手手牌 chips */
+  showOppHand: boolean;
+  /** 悬浮层模块：机制计数器 */
+  showCounters: boolean;
+  /** 悬浮层模块：墓地 */
+  showGrave: boolean;
+  /** 悬浮层模块：回合计时 / 思考时间 */
+  showTimer: boolean;
+  /** 悬浮层模块：对手牌库推算 */
+  showOppDeckGuess: boolean;
+  /** 悬浮层模块：场上持续物（武器/任务/地标） */
+  showEffects: boolean;
   autoDetectDeck: boolean;
   hsPath: string;
   overlayPosDeck: OverlayPos;
   overlayPosOpp: OverlayPos;
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
+  /** 我方回合开始时任务栏闪烁提醒 */
+  notifyTurnFlash: boolean;
+  /** 切换悬浮层的全局热键；空字符串=禁用 */
+  hotkeyToggleOverlay: string;
+  /** 关闭主窗口时最小化到托盘而非退出 */
+  minimizeToTray: boolean;
+  /** 开机自启 */
+  autoLaunch: boolean;
+  /** 监听剪贴板中的卡组码 */
+  clipboardWatch: boolean;
+  /** 启动后检查 GitHub Releases 更新 */
+  checkUpdates: boolean;
 }
 
 /** 对局中打出的牌（写入战绩时已解析好 name） */

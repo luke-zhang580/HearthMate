@@ -577,7 +577,15 @@ function renderOppPanel(): void {
   $('#opp-title').textContent = t('overlay.opponent');
   const klass = opp.klass ? tEnum('class', opp.klass) : '';
   const name = opp.name ? opp.name.split('#')[0] : '';
-  $('#opp-sub').textContent = [klass, name].filter(Boolean).join(' · ');
+  const parts = [klass, name].filter(Boolean);
+  if (opp.archetype) {
+    const label = `${fmt('overlay.archetype', { name: opp.archetype.name })}（${opp.archetype.matchedCount}）`;
+    parts.push(label);
+  }
+  if (opp.history) {
+    parts.push(`⚔ ${fmt('overlay.rematch', { w: opp.history.wins, l: opp.history.losses })}`);
+  }
+  $('#opp-sub').textContent = parts.join(' · ');
 
   const body = $('#opp-body');
   body.innerHTML = '';

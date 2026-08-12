@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "_comment": "原型定义需随天梯环境手工维护，社区可直接编辑此文件。内置条目仅为演示示例，使用经典/专家卡 id。",
+  "archetypes": [
+    {
+      "id": "mage-tempo-example",
+      "klass": "MAGE",
+      "name": { "zh": "节奏法（示例）", "en": "Tempo Mage (example)" },
+      "coreCards": ["NEW1_012", "EX1_608", "CS2_024", "CS2_029", "EX1_294"],
+      "minMatches": 2
+    },
+    {
+      "id": "mage-freeze-example",
+      "klass": "MAGE",
+      "name": { "zh": "冰冻法（示例）", "en": "Freeze Mage (example)" },
+      "coreCards": ["CS2_024", "EX1_275", "CS2_028", "EX1_295", "CS2_031", "EX1_279"],
+      "minMatches": 2
+    },
+    {
+      "id": "hunter-face-example",
+      "klass": "HUNTER",
+      "name": { "zh": "打脸猎（示例）", "en": "Face Hunter (example)" },
+      "coreCards": ["CS2_084", "EX1_536", "EX1_539", "NEW1_031", "EX1_610"],
+      "minMatches": 2
+    },
+    {
+      "id": "warrior-control-example",
+      "klass": "WARRIOR",
+      "name": { "zh": "控制战（示例）", "en": "Control Warrior (example)" },
+      "coreCards": ["EX1_402", "EX1_606", "CS2_108", "EX1_391", "EX1_407", "EX1_411"],
+      "minMatches": 2
+    },
+    {
+      "id": "warlock-zoo-example",
+      "klass": "WARLOCK",
+      "name": { "zh": "动物园（示例）", "en": "Zoo Warlock (example)" },
+      "coreCards": ["EX1_319", "CS2_065", "EX1_302", "EX1_316", "CS2_062"],
+      "minMatches": 2
+    },
+    {
+      "id": "paladin-midrange-example",
+      "klass": "PALADIN",
+      "name": { "zh": "中速骑（示例）", "en": "Midrange Paladin (example)" },
+      "coreCards": ["CS2_087", "CS2_092", "CS2_093", "EX1_349", "EX1_383"],
+      "minMatches": 2
+    },
+    {
+      "id": "rogue-miracle-example",
+      "klass": "ROGUE",
+      "name": { "zh": "奇迹贼（示例）", "en": "Miracle Rogue (example)" },
+      "coreCards": ["CS2_072", "EX1_145", "EX1_124", "EX1_144", "EX1_129"],
+      "minMatches": 2
+    },
+    {
+      "id": "druid-ramp-example",
+      "klass": "DRUID",
+      "name": { "zh": "跳费德（示例）", "en": "Ramp Druid (example)" },
+      "coreCards": ["EX1_169", "CS2_013", "EX1_164", "CS2_012", "EX1_165"],
+      "minMatches": 2
+    },
+    {
+      "id": "priest-control-example",
+      "klass": "PRIEST",
+      "name": { "zh": "控制牧（示例）", "en": "Control Priest (example)" },
+      "coreCards": ["CS1_130", "CS1_112", "EX1_622", "EX1_339", "EX1_091"],
+      "minMatches": 2
+    },
+    {
+      "id": "shaman-aggro-example",
+      "klass": "SHAMAN",
+      "name": { "zh": "打脸萨（示例）", "en": "Aggro Shaman (example)" },
+      "coreCards": ["CS2_045", "EX1_246", "EX1_248", "EX1_259", "CS2_046"],
+      "minMatches": 2
+    }
+  ]
+}

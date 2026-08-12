@@ -1,7 +1,20 @@
-import { app, BrowserWindow, ipcMain, screen, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  screen,
+  shell,
+  Tray,
+} from 'electron';
 import { exec } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { ArchetypeDb } from './archetypes';
 import { CardsDb } from './cards';
 import { DeckLibrary } from './deckLibrary';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
@@ -11,11 +24,18 @@ import { I18n } from './i18n';
 import { officialImages } from './officialCards';
 import { QualityStore } from './quality';
 import { defaultSettings, SettingsStore } from './settings';
-import { MatchStore } from './stats';
+import { MatchStore, matchesToCsv } from './stats';
 import { Tracker } from './tracker';
-import type { AppState } from './types';
+import type { AppState, OppVM } from './types';
 
 const SMOKE = process.argv.includes('--smoke');
+
+/** 填 owner/repo 后生效（如 yourname/hearthmate）；为空则跳过更新检查 */
+const UPDATE_REPO = '';
+
+/** 16×16 金色方块托盘图标（内联 dataURL，避免依赖额外资源文件） */
+const TRAY_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR42mO4sj7rPyWYYdSAUQNGDRguBgAAnxHsH5bn4tsAAAAASUVORK5CYII=';
 
 const HS_CANDIDATES = [
   'C:\\Program Files (x86)\\Hearthstone',
@@ -37,6 +57,16 @@ let watcher: LogWatcher;
 let hsProcessRunning = false;
 let logConfigChanged = false;
 let overlayIgnoring = true;
+/** 真正退出中（避免托盘 hide 与 quit 互相死循环） */
+let isQuitting = false;
+let tray: Tray | null = null;
+/** 上一帧 myTurn，用于回合闪烁检测 */
+let lastMyTurn = false;
+let updateAvailable: string | undefined;
+let clipboardTimer: ReturnType<typeof setInterval> | null = null;
+let lastClipboardText = '';
+let lastClipboardDeck = '';
+let updateCheckScheduled = false;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -63,6 +93,31 @@ function resolveHsDir(): string {
   return '';
 }
 
+/** 对手重逢战绩缓存：仅在 oppName 变化或新战绩写入时重算 */
+let rematchCache: { name: string; history?: { wins: number; losses: number } } | null = null;
+
+function rematchHistory(oppName: string): { wins: number; losses: number } | undefined {
+  if (rematchCache?.name === oppName) return rematchCache.history;
+  let wins = 0;
+  let losses = 0;
+  // matches.list() 仅含已结束对局，天然排除进行中对局
+  for (const m of matches.list()) {
+    if (m.oppName !== oppName) continue;
+    if (m.result === 'WON') wins++;
+    else if (m.result === 'LOST') losses++;
+  }
+  const history = wins || losses ? { wins, losses } : undefined;
+  rematchCache = { name: oppName, history };
+  return history;
+}
+
+function buildOppState(): OppVM {
+  const opp = tracker.oppVM();
+  if (!opp.name) return opp;
+  const history = rematchHistory(opp.name);
+  return history ? { ...opp, history } : opp;
+}
+
 function buildState(): AppState {
   return {
     lang: settings.all.lang,
@@ -82,7 +137,7 @@ function buildState(): AppState {
       error: cardsDb.error,
     },
     deck: tracker.deckVM(),
-    opp: tracker.oppVM(),
+    opp: buildOppState(),
     game: tracker.gameVM(),
     secrets: tracker.secretVM(),
     grave: tracker.graveVM(),
@@ -346,6 +401,33 @@ function registerIpc(): void {
   ipcMain.handle('toggle-secret', (_e, cardId: string) => {
     tracker.toggleSecret(String(cardId));
   });
+
+  ipcMain.handle('export-matches-csv', async () => {
+    const res = await dialog.showSaveDialog(mainWin ?? undefined!, {
+      defaultPath: 'hearthmate-matches.csv',
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false };
+    fs.writeFileSync(res.filePath, matchesToCsv(matches.list()), 'utf8');
+    return { ok: true, path: res.filePath };
+  });
+
+  ipcMain.handle('backup-data', async () => {
+    const res = await dialog.showOpenDialog(mainWin ?? undefined!, {
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (res.canceled || !res.filePaths[0]) return { ok: false, copied: [] as string[] };
+    const destDir = res.filePaths[0];
+    const userData = app.getPath('userData');
+    const copied: string[] = [];
+    for (const name of ['matches.json', 'decks.json', 'settings.json']) {
+      const src = path.join(userData, name);
+      if (!fs.existsSync(src)) continue;
+      fs.copyFileSync(src, path.join(destDir, name));
+      copied.push(name);
+    }
+    return { ok: true, copied };
+  });
 }
 
 app.whenReady().then(() => {
@@ -366,10 +448,22 @@ app.whenReady().then(() => {
   ]);
   matches = new MatchStore(path.join(userData, 'matches.json'));
   deckLib = new DeckLibrary(path.join(userData, 'decks.json'));
-  tracker = new Tracker(cardsDb, () => settings.all, new QualityStore(path.join(userData, 'quality.json')));
+  // 对手原型：优先用户目录，其次应用内置快照（社区可直接编辑）
+  const archetypes = new ArchetypeDb();
+  archetypes.loadFromFiles([
+    path.join(userData, 'archetypes.json'),
+    path.join(app.getAppPath(), 'data', 'archetypes.json'),
+  ]);
+  tracker = new Tracker(
+    cardsDb,
+    () => settings.all,
+    new QualityStore(path.join(userData, 'quality.json')),
+    archetypes,
+  );
   tracker.onChange = broadcast;
   tracker.onMatch = (m) => {
     matches.append(m);
+    rematchCache = null;
     broadcast();
   };
   cardsDb.onChange = () => {

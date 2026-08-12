@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('api', {
   refreshCards: () => ipcRenderer.invoke('refresh-cards'),
   getMatches: () => ipcRenderer.invoke('get-matches'),
   setMatchNote: (ts: number, note: string) => ipcRenderer.invoke('set-match-note', { ts, note }),
+  exportMatchesCsv: () => ipcRenderer.invoke('export-matches-csv'),
+  backupData: () => ipcRenderer.invoke('backup-data'),
   deckLibList: () => ipcRenderer.invoke('deck-lib-list'),
   deckLibSave: (payload: { name: string; code: string; tags?: string[]; notes?: string }) =>
     ipcRenderer.invoke('deck-lib-save', payload),

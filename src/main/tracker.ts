@@ -1,3 +1,4 @@
+import type { ArchetypeDb } from './archetypes';
 import { CardsDb } from './cards';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { DecksLogParser } from './hs/decksLog';
@@ -147,6 +148,7 @@ export class Tracker {
     private cardsDb: CardsDb,
     private getSettings: () => AppSettings,
     private quality: QualityStore = new QualityStore(),
+    private archetypes?: ArchetypeDb,
   ) {
     this.power.onEvent = (ev) => this.onPower(ev);
     this.loading.onChange = (s) => {
@@ -982,8 +984,12 @@ export class Tracker {
       deck.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
     }
     const heroCard = this.heroes.get(this.oppId());
+    const klass = heroCard ? this.cardsDb.classOf(heroCard) : undefined;
+    const lang = this.getSettings().lang.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    const archetype =
+      this.archetypes?.match(klass, [...this.oppPlayed.keys()], lang) ?? undefined;
     return {
-      klass: heroCard ? this.cardsDb.classOf(heroCard) : undefined,
+      klass,
       name: this.oppName,
       handSize: this.counts.oppHand,
       deckCount: this.counts.oppDeck,
@@ -992,6 +998,7 @@ export class Tracker {
       mulliganCount: this.mulliganCount,
       deck,
       deckImported: this.oppDeckImported,
+      ...(archetype ? { archetype } : {}),
     };
   }
 
