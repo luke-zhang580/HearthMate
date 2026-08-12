@@ -8,6 +8,9 @@ const expandedMatchTs = new Set<number>();
 let deckLibCache: SavedDeck[] = [];
 let deckLibLoaded = false;
 let editingDeckId: string | null = null;
+let arenaCache: ArenaRunVM[] = [];
+let arenaKey = '';
+let arenaLoaded = false;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -857,6 +860,77 @@ async function maybeRefetchMatches(): Promise<void> {
   matchesCache = await window.api.getMatches();
   renderMatches();
   if (deckLibLoaded) renderDeckLib();
+  void maybeRefetchArena(true);
+}
+
+/* ---------- 竞技场页 ---------- */
+function renderArena(): void {
+  if (!state) return;
+  const list = $('#arena-list');
+  const empty = $('#arena-empty');
+  list.innerHTML = '';
+  empty.style.display = arenaCache.length ? 'none' : '';
+
+  for (const run of arenaCache) {
+    const card = document.createElement('div');
+    card.className = 'card arena-run';
+
+    const head = document.createElement('div');
+    head.className = 'arena-run-head';
+    const time = document.createElement('div');
+    time.className = 'arena-run-time';
+    time.textContent = new Date(run.startTs).toLocaleString(state.lang, {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const hero = document.createElement('div');
+    hero.className = 'arena-run-hero';
+    hero.textContent = run.heroName || run.heroCardId || t('arena.hero');
+    const rec = document.createElement('div');
+    rec.className = 'arena-run-record';
+    rec.textContent = fmt('arena.record', { w: run.wins, l: run.losses });
+    if (!run.done) {
+      const badge = document.createElement('span');
+      badge.className = 'arena-run-badge';
+      badge.textContent = t('arena.inProgress');
+      head.append(time, hero, rec, badge);
+    } else {
+      head.append(time, hero, rec);
+    }
+    card.append(head);
+
+    const picksTitle = document.createElement('div');
+    picksTitle.className = 'arena-picks-title';
+    picksTitle.textContent = fmt('arena.picks', { n: run.picks.length });
+    card.append(picksTitle);
+
+    const picks = document.createElement('div');
+    picks.className = 'deck-list arena-picks';
+    for (const p of run.picks) {
+      picks.append(
+        mkDeckRow({
+          cost: p.cost,
+          name: p.name || p.cardId,
+          right: '',
+          cardId: p.cardId,
+        }),
+      );
+    }
+    card.append(picks);
+    list.append(card);
+  }
+}
+
+async function maybeRefetchArena(force = false): Promise<void> {
+  if (!state) return;
+  const key = `${state.game.inGame}|${state.game.result ?? ''}|${matchesCache.length}`;
+  if (!force && key === arenaKey && arenaLoaded) return;
+  arenaKey = key;
+  arenaCache = await window.api.getArenaRuns();
+  arenaLoaded = true;
+  renderArena();
 }
 
 /* ---------- 设置页 ---------- */
@@ -868,6 +942,7 @@ function renderSettings(): void {
   };
   setIfIdle($('#set-lang') as HTMLSelectElement, s.lang);
   ($('#set-overlay') as HTMLInputElement).checked = s.overlayEnabled;
+  ($('#set-extra-windows') as HTMLInputElement).checked = s.extraWindows;
   ($('#set-showopp') as HTMLInputElement).checked = s.showOpponentPanel;
   ($('#set-autodetect') as HTMLInputElement).checked = s.autoDetectDeck;
   ($('#set-clickthrough') as HTMLInputElement).checked = s.clickThroughLocked;
@@ -878,6 +953,7 @@ function renderSettings(): void {
   ($('#set-show-timer') as HTMLInputElement).checked = s.showTimer;
   ($('#set-show-oppdeckguess') as HTMLInputElement).checked = s.showOppDeckGuess;
   ($('#set-show-effects') as HTMLInputElement).checked = s.showEffects;
+  ($('#set-show-bg') as HTMLInputElement).checked = s.showBgPanel;
   ($('#set-notify-turn') as HTMLInputElement).checked = s.notifyTurnFlash;
   ($('#set-tray') as HTMLInputElement).checked = s.minimizeToTray;
   ($('#set-autolaunch') as HTMLInputElement).checked = s.autoLaunch;
@@ -900,6 +976,7 @@ function render(): void {
   renderSettings();
   renderMatches();
   if (deckLibLoaded) renderDeckLib();
+  if (arenaLoaded) renderArena();
   void maybeRefetchMatches();
 }
 
@@ -911,6 +988,7 @@ function bindEvents(): void {
       btn.classList.add('active');
       $(`#tab-${btn.dataset.tab}`).classList.add('active');
       if (btn.dataset.tab === 'decklib' && !deckLibLoaded) void reloadDeckLib();
+      if (btn.dataset.tab === 'arena') void maybeRefetchArena(true);
     });
   });
 
@@ -998,6 +1076,7 @@ function bindEvents(): void {
     });
   };
   bindCheck('#set-overlay', 'overlayEnabled');
+  bindCheck('#set-extra-windows', 'extraWindows');
   bindCheck('#set-showopp', 'showOpponentPanel');
   bindCheck('#set-autodetect', 'autoDetectDeck');
   bindCheck('#set-clickthrough', 'clickThroughLocked');
@@ -1008,6 +1087,7 @@ function bindEvents(): void {
   bindCheck('#set-show-timer', 'showTimer');
   bindCheck('#set-show-oppdeckguess', 'showOppDeckGuess');
   bindCheck('#set-show-effects', 'showEffects');
+  bindCheck('#set-show-bg', 'showBgPanel');
   bindCheck('#set-notify-turn', 'notifyTurnFlash');
   bindCheck('#set-tray', 'minimizeToTray');
   bindCheck('#set-autolaunch', 'autoLaunch');
@@ -1035,6 +1115,7 @@ function bindEvents(): void {
     void window.api.setSetting({
       overlayPosDeck: { x: -1, y: -1 },
       overlayPosOpp: { x: -1, y: -1 },
+      overlayPosBg: { x: -1, y: -1 },
       overlaySizeDeck: { w: 280, h: -1 },
       overlaySizeOpp: { w: 280, h: -1 },
     });

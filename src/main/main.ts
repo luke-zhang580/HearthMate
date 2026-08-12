@@ -49,6 +49,9 @@ const HS_CANDIDATES = [
 
 let mainWin: BrowserWindow | null = null;
 let overlayWin: BrowserWindow | null = null;
+/** HDT 式独立面板窗口（双屏） */
+let extraDeckWin: BrowserWindow | null = null;
+let extraOppWin: BrowserWindow | null = null;
 let settings: SettingsStore;
 let i18n: I18n;
 let cardsDb: CardsDb;
@@ -159,8 +162,11 @@ function broadcast(): void {
     broadcastTimer = null;
     maybeFlashTurn();
     const state = buildState();
-    for (const w of [mainWin, overlayWin]) {
-      if (w && !w.isDestroyed()) w.webContents.send('state', state);
+    const targets = [mainWin, overlayWin, extraDeckWin, extraOppWin].filter(
+      (w): w is BrowserWindow => !!w && !w.isDestroyed(),
+    );
+    for (const w of targets) {
+      w.webContents.send('state', state);
     }
     updateOverlayVisibility();
   }, 80);
@@ -327,8 +333,18 @@ function overlayShouldShow(): boolean {
 }
 
 function updateOverlayVisibility(): void {
-  if (!overlayWin || overlayWin.isDestroyed()) return;
+  // 独立面板窗口：同步显隐；全屏 overlay 强制隐藏
   const show = overlayShouldShow();
+  for (const w of [extraDeckWin, extraOppWin]) {
+    if (!w || w.isDestroyed()) continue;
+    if (show && !w.isVisible()) w.showInactive();
+    else if (!show && w.isVisible()) w.hide();
+  }
+  if (!overlayWin || overlayWin.isDestroyed()) return;
+  if (settings.all.extraWindows) {
+    if (overlayWin.isVisible()) overlayWin.hide();
+    return;
+  }
   if (show && !overlayWin.isVisible()) overlayWin.showInactive();
   else if (!show && overlayWin.isVisible()) overlayWin.hide();
 }
@@ -380,6 +396,7 @@ function createMainWindow(): void {
   mainWin.on('closed', () => {
     mainWin = null;
     if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy();
+    destroyExtraWindows();
   });
 }
 
@@ -408,6 +425,106 @@ function createOverlayWindow(): void {
   overlayWin.setIgnoreMouseEvents(true, { forward: true });
   overlayIgnoring = true;
   overlayWin.loadFile(path.join(__dirname, '../renderer/overlay.html'));
+}
+
+/** 从设置恢复独立窗口 bounds；x=-1 时相对主屏工作区居中并加横向偏移 */
+function resolveExtraBounds(
+  saved: { x: number; y: number; w: number; h: number },
+  offsetX: number,
+): { x: number; y: number; width: number; height: number } {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const width = Math.max(240, saved.w > 0 ? saved.w : 300);
+  const height = Math.max(300, saved.h > 0 ? saved.h : 600);
+  let x = saved.x;
+  let y = saved.y;
+  if (x < 0 || y < 0) {
+    x = wa.x + Math.floor((wa.width - width) / 2) + offsetX;
+    y = wa.y + Math.floor((wa.height - height) / 2);
+  }
+  return { x, y, width, height };
+}
+
+function createExtraPanelWindow(
+  panel: 'deck' | 'opp',
+  boundsKey: 'extraWinDeckBounds' | 'extraWinOppBounds',
+  offsetX: number,
+): BrowserWindow {
+  const b = resolveExtraBounds(settings.all[boundsKey], offsetX);
+  const win = new BrowserWindow({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    minWidth: 240,
+    minHeight: 300,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    resizable: true,
+    backgroundColor: '#131120',
+    show: false,
+    title: panel === 'deck' ? 'HearthMate — Deck' : 'HearthMate — Opponent',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.loadFile(path.join(__dirname, '../renderer/overlay.html'), {
+    search: `panel=${panel}`,
+  });
+
+  // move/resize 防抖写回设置
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleSaveBounds = () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      if (!win || win.isDestroyed()) return;
+      const bounds = win.getBounds();
+      settings.set({
+        [boundsKey]: { x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height },
+      });
+    }, 500);
+  };
+  win.on('move', scheduleSaveBounds);
+  win.on('resize', scheduleSaveBounds);
+  // 关闭其一不退出应用；仅清空引用
+  win.on('closed', () => {
+    if (panel === 'deck') extraDeckWin = null;
+    else extraOppWin = null;
+  });
+  return win;
+}
+
+function destroyExtraWindows(): void {
+  for (const w of [extraDeckWin, extraOppWin]) {
+    if (w && !w.isDestroyed()) {
+      try {
+        w.destroy();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  extraDeckWin = null;
+  extraOppWin = null;
+}
+
+/** 按 extraWindows 设置创建或销毁两个独立面板窗口 */
+function syncExtraWindows(): void {
+  if (settings.all.extraWindows) {
+    if (!extraDeckWin || extraDeckWin.isDestroyed()) {
+      extraDeckWin = createExtraPanelWindow('deck', 'extraWinDeckBounds', -170);
+    }
+    if (!extraOppWin || extraOppWin.isDestroyed()) {
+      extraOppWin = createExtraPanelWindow('opp', 'extraWinOppBounds', 170);
+    }
+  } else {
+    destroyExtraWindows();
+  }
+  updateOverlayVisibility();
 }
 
 function checkHsProcess(): void {
@@ -450,6 +567,7 @@ function registerIpc(): void {
     if ('autoLaunch' in patch) applyAutoLaunch();
     if ('clipboardWatch' in patch) syncClipboardWatch();
     if ('checkUpdates' in patch && patch.checkUpdates) scheduleUpdateCheck();
+    if ('extraWindows' in patch) syncExtraWindows();
     broadcast();
   });
 
@@ -733,6 +851,7 @@ app.whenReady().then(() => {
   registerIpc();
   createMainWindow();
   createOverlayWindow();
+  if (settings.all.extraWindows) syncExtraWindows();
   watcher.start();
 
   registerOverlayHotkey();
@@ -780,6 +899,7 @@ app.on('before-quit', () => {
     clearInterval(clipboardTimer);
     clipboardTimer = null;
   }
+  destroyExtraWindows();
   destroyTray();
 });
 

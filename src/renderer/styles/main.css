@@ -1031,3 +1031,53 @@ input[type='range'] {
   background: transparent;
   opacity: 0.85;
 }
+
+/* ---------- 竞技场轮抽 ---------- */
+.arena-run {
+  margin-bottom: 12px;
+}
+
+.arena-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 16px;
+  margin-bottom: 8px;
+}
+
+.arena-run-time {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.arena-run-hero {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.arena-run-record {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent, #e8b84a);
+  font-weight: 600;
+}
+
+.arena-run-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(232, 184, 74, 0.15);
+  color: var(--accent, #e8b84a);
+}
+
+.arena-picks-title {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+.arena-picks {
+  max-width: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 4px 8px;
+}

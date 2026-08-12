@@ -51,6 +51,36 @@ body {
   cursor: grabbing;
 }
 
+/* 独立面板窗口：单面板填满窗口，标题栏拖动窗口本身 */
+body.solo-panel {
+  background: #131120;
+}
+
+body.solo-panel .panel {
+  position: static;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+body.solo-panel .panel-header {
+  -webkit-app-region: drag;
+  cursor: default;
+}
+
+body.solo-panel .panel-header button,
+body.solo-panel .panel-header .no-drag,
+body.solo-panel .no-drag {
+  -webkit-app-region: no-drag;
+}
+
+body.solo-panel .resize-grip {
+  display: none;
+}
+
 .panel-title {
   font-weight: 700;
   font-size: 1.038em;
@@ -650,4 +680,81 @@ body {
 .panel-turn #turn-elapsed {
   color: #9a94b0;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- �ƹ�ս��Ӣ���� ---------- */
+.bg-hero-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 2px 0;
+  padding: 0 6px 0 4px;
+  background-size: cover;
+  background-position: right center;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.bg-hero-row .shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(19, 16, 30, 0.92) 40%, rgba(19, 16, 30, 0.55) 75%, rgba(19, 16, 30, 0.25));
+  pointer-events: none;
+}
+
+.bg-hero-row .bg-mark,
+.bg-hero-row .name,
+.bg-hero-row .bg-meta {
+  position: relative;
+  z-index: 1;
+}
+
+.bg-hero-row .bg-mark {
+  width: 12px;
+  color: #ecd9ae;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.bg-hero-row .name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bg-hero-row .bg-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: #c8c2d8;
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-hero-row .bg-tier {
+  letter-spacing: -1px;
+  color: #ecd9ae;
+  font-size: 10px;
+}
+
+.bg-hero-row.next-opp .name {
+  color: #ecd9ae;
+  font-weight: 600;
+}
+
+.bg-last-board {
+  margin: 0 0 6px;
+  padding: 2px 0 4px;
+  border-left: 2px solid rgba(212, 175, 106, 0.35);
+  padding-left: 6px;
+}
+
+.bg-last-board.hidden {
+  display: none;
 }

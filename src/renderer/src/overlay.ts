@@ -5,7 +5,7 @@ const soloPanel = new URLSearchParams(location.search).get('panel');
 
 let state: AppState | null = null;
 let lastIgnoreSent: boolean | null = null;
-let drag: { el: HTMLElement; key: 'overlayPosDeck' | 'overlayPosOpp'; dx: number; dy: number } | null = null;
+let drag: { el: HTMLElement; key: 'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg'; dx: number; dy: number } | null = null;
 /** 墓地区块折叠状态（默认折叠，不进设置） */
 let graveMineCollapsed = true;
 let graveOppCollapsed = true;
@@ -32,6 +32,7 @@ let turnElapsedTimer: ReturnType<typeof setInterval> | null = null;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 const deckPanel = $('#deck-panel');
 const oppPanel = $('#opp-panel');
+const bgPanel = $('#bg-panel');
 const cardPop = $('#card-pop');
 
 function t(key: string): string {
@@ -288,12 +289,14 @@ function render(): void {
   const fontPx = `${Math.round(13 * (s.overlayFontScale ?? 1))}px`;
   deckPanel.style.fontSize = fontPx;
   oppPanel.style.fontSize = fontPx;
+  if (bgPanel) bgPanel.style.fontSize = fontPx;
 
   if (soloPanel === 'deck' || soloPanel === 'opp') {
     // 单面板填满独立窗口：不做绝对定位 / 缩放
     const active = soloPanel === 'deck' ? deckPanel : oppPanel;
     const other = soloPanel === 'deck' ? oppPanel : deckPanel;
     other.classList.add('hidden');
+    if (bgPanel) bgPanel.classList.add('hidden');
     active.classList.remove('hidden');
     active.style.transform = '';
     active.style.width = '100%';
@@ -306,6 +309,11 @@ function render(): void {
     const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
     positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
     positionPanel(oppPanel, s.overlayPosOpp, 28, 110);
+    if (bgPanel) {
+      positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, 28, 110);
+      bgPanel.style.width = '280px';
+      bgPanel.style.transform = `scale(${s.overlayScale})`;
+    }
     applySize(deckPanel, s.overlaySizeDeck);
     applySize(oppPanel, s.overlaySizeOpp);
     deckPanel.style.transform = `scale(${s.overlayScale})`;
@@ -314,6 +322,7 @@ function render(): void {
 
   renderDeckPanel();
   renderOppPanel();
+  renderBgPanel();
   if (soloPanel === 'deck' || soloPanel === 'opp') {
     const active = soloPanel === 'deck' ? deckPanel : oppPanel;
     fitBodyZoom(active, true);
@@ -491,6 +500,12 @@ function fillFooterThink(foot: HTMLElement): void {
 
 function renderDeckPanel(): void {
   if (!state) return;
+  // 战棋对局：卡组面板无意义，隐藏
+  if (state.bg && !soloPanel) {
+    deckPanel.classList.add('hidden');
+    return;
+  }
+  if (!soloPanel) deckPanel.classList.remove('hidden');
   const deck = state.deck;
   const game = state.game;
 
@@ -756,6 +771,79 @@ function renderOppPanel(): void {
   $('#opp-footer').append(left, right);
 }
 
+/** 酒馆战棋英雄面板 */
+function renderBgPanel(): void {
+  if (!bgPanel || !state) return;
+  if (soloPanel) {
+    bgPanel.classList.add('hidden');
+    return;
+  }
+  const bg = state.bg;
+  const show = !!bg && state.settings.showBgPanel !== false;
+  bgPanel.classList.toggle('hidden', !show);
+  if (!show || !bg) return;
+
+  $('#bg-title').textContent = t('overlay.bgTitle');
+  $('#bg-sub').textContent = '';
+  const body = $('#bg-body');
+  body.innerHTML = '';
+
+  for (const h of bg.heroes) {
+    const row = document.createElement('div');
+    row.className = 'bg-hero-row' + (h.isNextOpponent ? ' next-opp' : '');
+    if (h.heroCardId) {
+      row.dataset.cardId = h.heroCardId;
+      row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(h.heroCardId)}.png)`;
+    }
+    const shade = document.createElement('div');
+    shade.className = 'shade';
+
+    const mark = document.createElement('div');
+    mark.className = 'bg-mark';
+    mark.textContent = h.isNextOpponent ? '▶' : '';
+    mark.title = h.isNextOpponent ? t('bg.nextOpp') : '';
+
+    const name = document.createElement('div');
+    name.className = 'name';
+    const placeStr = h.place != null ? `#${h.place} ` : '';
+    name.textContent = `${placeStr}${h.name}`;
+    name.title = h.name;
+
+    const meta = document.createElement('div');
+    meta.className = 'bg-meta';
+    const hp = document.createElement('span');
+    hp.textContent = h.armor > 0 ? `${h.health}+${h.armor}` : String(h.health);
+    meta.append(hp);
+    if (h.techLevel != null) {
+      const tier = document.createElement('span');
+      tier.className = 'bg-tier';
+      tier.textContent = '⭐'.repeat(Math.max(1, Math.min(h.techLevel, 7)));
+      tier.title = fmt('bg.tier', { n: h.techLevel });
+      meta.append(tier);
+    }
+
+    row.append(shade, mark, name, meta);
+
+    // 悬停展开上次交手阵容（行内展开，避免再造浮层）
+    if (h.lastBoard && h.lastBoard.length > 0) {
+      const board = document.createElement('div');
+      board.className = 'bg-last-board hidden';
+      const head = document.createElement('div');
+      head.className = 'sep';
+      head.textContent = t('bg.lastBoard');
+      board.append(head);
+      for (const c of h.lastBoard) {
+        board.append(mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
+      }
+      row.addEventListener('mouseenter', () => board.classList.remove('hidden'));
+      row.addEventListener('mouseleave', () => board.classList.add('hidden'));
+      body.append(row, board);
+    } else {
+      body.append(row);
+    }
+  }
+}
+
 /* ---------- 悬停卡牌大图 ---------- */
 function hideCardPop(): void {
   if (hoverTimer) {
@@ -941,13 +1029,17 @@ function bindCardHover(container: HTMLElement): void {
 
 /* ---------- 拖拽 / 拉伸 / 鼠标穿透 ---------- */
 function setIgnore(ignore: boolean): void {
+  // 独立窗口不走鼠标穿透
+  if (soloPanel) return;
   const finalIgnore = state?.settings.clickThroughLocked ? true : ignore;
   if (finalIgnore === lastIgnoreSent) return;
   lastIgnoreSent = finalIgnore;
   void window.api.overlaySetIgnore(finalIgnore);
 }
 
-function bindDrag(panel: HTMLElement, key: 'overlayPosDeck' | 'overlayPosOpp'): void {
+function bindDrag(panel: HTMLElement, key: 'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg'): void {
+  // 独立窗口用标题栏拖动窗口本身（-webkit-app-region），禁用面板绝对拖拽
+  if (soloPanel) return;
   const header = panel.querySelector('.panel-header') as HTMLElement;
   header.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -1025,13 +1117,24 @@ document.addEventListener('mouseup', () => {
 document.addEventListener('mouseleave', () => setIgnore(true));
 
 async function main(): Promise<void> {
+  // 单面板独立窗口：隐藏另一侧，标题栏可拖动窗口
+  if (soloPanel === 'deck' || soloPanel === 'opp') {
+    document.body.classList.add('solo-panel');
+    if (soloPanel === 'deck') oppPanel.classList.add('hidden');
+    else deckPanel.classList.add('hidden');
+  }
   state = await window.api.getState();
   bindDrag(deckPanel, 'overlayPosDeck');
   bindDrag(oppPanel, 'overlayPosOpp');
-  bindResize(deckPanel, 'overlaySizeDeck');
-  bindResize(oppPanel, 'overlaySizeOpp');
+  if (bgPanel) bindDrag(bgPanel, 'overlayPosBg');
+  // 独立窗口由 OS 缩放，不再绑面板内拉伸把手
+  if (!soloPanel) {
+    bindResize(deckPanel, 'overlaySizeDeck');
+    bindResize(oppPanel, 'overlaySizeOpp');
+  }
   bindCardHover($('#deck-body'));
   bindCardHover($('#opp-body'));
+  if (bgPanel) bindCardHover($('#bg-body'));
   ensureTurnElapsedTimer();
   render();
   window.api.onState((s) => {
