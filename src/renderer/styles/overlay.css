@@ -1065,9 +1065,23 @@ body.solo-panel .resize-grip {
 .hand-created-count { color: #7ad98f; font-size: 0.85em; margin-left: 6px; }
 
 /* 对手手牌标记条（游戏画面顶部，对准对手手牌扇形） */
-.hand-marks-strip { display: flex; gap: 4px; padding: 4px 8px; width: auto; max-height: none; background: rgba(19,16,30,.55); border: 1px solid rgba(212,175,106,.3); border-radius: 8px; cursor: grab; }
+.hand-marks-strip {
+  display: flex;
+  /* ?? .panel ??? column???????????????????? */
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  width: auto;
+  max-height: none;
+  background: rgba(19, 16, 30, 0.55);
+  border: 1px solid rgba(212, 175, 106, 0.3);
+  border-radius: 8px;
+  cursor: grab;
+}
 .hand-marks-strip:active { cursor: grabbing; }
-.hand-marks-strip .hand-chip { width: 26px; height: 34px; font-size: 13px; }
+.hand-marks-strip .hand-chip { width: 26px; height: 34px; font-size: 13px; flex: 0 0 auto; }
 
 /* 奥秘助手区块视觉强化 */
 .secret-head { color: #c9a8f0 !important; font-weight: 700; }
