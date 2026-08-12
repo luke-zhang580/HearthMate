@@ -1,0 +1,184 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { normalizeSecretId, SECRET_TRIGGERS } from './hs/secrets';
+
+export interface CardData {
+  id: string;
+  dbfId: number;
+  name: string;
+  cost: number;
+  type?: string;
+  rarity?: string;
+  cardClass?: string;
+  set?: string;
+  collectible?: boolean;
+  mechanics?: string[];
+  entourage?: string[];
+}
+
+export type CardsDbStatus = 'idle' | 'downloading' | 'ready' | 'error';
+
+/** 卡牌数据库：来自 HearthstoneJSON（https://hearthstonejson.com），按语言缓存到本地 */
+export class CardsDb {
+  private byId = new Map<string, CardData>();
+  private byDbf = new Map<number, CardData>();
+  status: CardsDbStatus = 'idle';
+  locale = 'zhCN';
+  count = 0;
+  error?: string;
+  onChange?: () => void;
+
+  constructor(private cacheDir: string) {}
+
+  static localeOf(lang: string): string {
+    return lang.toLowerCase().startsWith('zh') ? 'zhCN' : 'enUS';
+  }
+
+  private cachePath(locale: string): string {
+    // v2：缓存包含 mechanics/entourage 字段（奥秘助手、衍生卡功能需要）
+    return path.join(this.cacheDir, `cards-${locale}-v2.json`);
+  }
+
+  hasCache(locale: string): boolean {
+    return fs.existsSync(this.cachePath(locale));
+  }
+
+  /** 优先读本地缓存；无缓存或强制刷新时从 HearthstoneJSON 下载 */
+  async load(locale: string, forceDownload = false): Promise<void> {
+    this.locale = locale;
+    const cache = this.cachePath(locale);
+    try {
+      let raw: CardData[];
+      if (!forceDownload && fs.existsSync(cache)) {
+        this.status = 'downloading';
+        this.onChange?.();
+        raw = JSON.parse(fs.readFileSync(cache, 'utf8'));
+      } else {
+        this.status = 'downloading';
+        this.onChange?.();
+        const url = `https://api.hearthstonejson.com/v1/latest/${locale}/cards.json`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as Record<string, unknown>[];
+        raw = json.map((c) => ({
+          id: String(c.id),
+          dbfId: Number(c.dbfId ?? 0),
+          name: String(c.name ?? c.id),
+          cost: Number(c.cost ?? 0),
+          type: c.type as string | undefined,
+          rarity: c.rarity as string | undefined,
+          cardClass: c.cardClass as string | undefined,
+          set: c.set as string | undefined,
+          collectible: Boolean(c.collectible),
+          mechanics: c.mechanics as string[] | undefined,
+          entourage: c.entourage as string[] | undefined,
+        }));
+        fs.mkdirSync(this.cacheDir, { recursive: true });
+        fs.writeFileSync(cache, JSON.stringify(raw));
+      }
+      this.index(raw);
+      this.status = 'ready';
+      this.error = undefined;
+    } catch (e) {
+      // 下载失败但有旧缓存时仍然可用
+      if (fs.existsSync(cache) && this.count === 0) {
+        try {
+          this.index(JSON.parse(fs.readFileSync(cache, 'utf8')));
+          this.status = 'ready';
+          this.onChange?.();
+          return;
+        } catch {
+          /* fallthrough */
+        }
+      }
+      this.status = this.count > 0 ? 'ready' : 'error';
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+    this.onChange?.();
+  }
+
+  /** 测试/离线场景：不经网络与缓存，直接注入卡牌数据 */
+  loadFromArray(raw: CardData[]): void {
+    this.index(raw);
+    this.status = 'ready';
+    this.onChange?.();
+  }
+
+  private index(raw: CardData[]): void {
+    this.byId.clear();
+    this.byDbf.clear();
+    this.secretPool.clear();
+    for (const c of raw) {
+      this.byId.set(c.id, c);
+      if (c.dbfId) this.byDbf.set(c.dbfId, c);
+    }
+    this.count = raw.length;
+  }
+
+  get(cardId: string): CardData | undefined {
+    return this.byId.get(cardId);
+  }
+
+  getByDbf(dbfId: number): CardData | undefined {
+    return this.byDbf.get(dbfId);
+  }
+
+  nameOf(cardId: string): string {
+    return this.byId.get(cardId)?.name ?? cardId;
+  }
+
+  classOf(cardId: string): string | undefined {
+    return this.byId.get(cardId)?.cardClass;
+  }
+
+  private secretPool = new Map<string, CardData[]>();
+
+  /** 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重 */
+  secretsOfClass(klass: string): CardData[] {
+    const cached = this.secretPool.get(klass);
+    if (cached) return cached;
+    const byName = new Map<string, CardData>();
+    for (const c of this.byId.values()) {
+      if (!c.collectible || c.type !== 'SPELL' || c.cardClass !== klass || !c.mechanics?.includes('SECRET')) continue;
+      if (c.set === 'VANILLA') continue; // 经典模式专用系列
+      const prev = byName.get(c.name);
+      if (!prev) {
+        byName.set(c.name, c);
+        continue;
+      }
+      // 同名多版本（经典/核心）：优先保留触发规则表覆盖的版本，便于自动排除
+      const prevKnown = !!SECRET_TRIGGERS[normalizeSecretId(prev.id)];
+      const curKnown = !!SECRET_TRIGGERS[normalizeSecretId(c.id)];
+      if (curKnown && !prevKnown) byName.set(c.name, c);
+    }
+    const out = [...byName.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    this.secretPool.set(klass, out);
+    return out;
+  }
+
+  /**
+   * 一张卡的"相关衍生卡"：entourage 字段（如动物伙伴）∪ 按炉石 token 命名约定
+   * （衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）匹配到的卡。
+   */
+  relatedOf(cardId: string): CardData[] {
+    const out = new Map<string, CardData>();
+    const base = this.byId.get(cardId);
+    for (const eid of base?.entourage ?? []) {
+      const c = this.byId.get(eid);
+      if (c) out.set(c.id, c);
+    }
+    const prefixes = new Set([`${cardId}t`]);
+    const stripped = cardId.replace(/^CORE_/, '');
+    prefixes.add(`${stripped}t`);
+    for (const c of this.byId.values()) {
+      if (c.type === 'ENCHANTMENT' || c.id === cardId) continue;
+      for (const p of prefixes) {
+        if (c.id.startsWith(p)) {
+          out.set(c.id, c);
+          break;
+        }
+      }
+    }
+    return [...out.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  }
+}

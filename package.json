@@ -1,0 +1,44 @@
+{
+  "name": "hearthmate",
+  "version": "0.2.0",
+  "description": "炉石传说卡组跟踪与对局助手（类 Firestone，无 Overwolf）/ Hearthstone deck tracker & companion, no Overwolf required",
+  "main": "dist/main/main.js",
+  "author": "you",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test \"dist/main/test/*.test.js\"",
+    "replay": "node dist/main/tools/replay.js",
+    "dist": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.hearthmate.app",
+    "productName": "HearthMate",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "locales/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.2.0",
+    "electron": "^43.4.0",
+    "electron-builder": "^26.15.3",
+    "typescript": "^7.0.2"
+  }
+}

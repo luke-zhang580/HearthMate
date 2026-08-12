@@ -1,0 +1,51 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { AppSettings } from './types';
+
+export function defaultSettings(osLocale: string): AppSettings {
+  return {
+    lang: osLocale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US',
+    overlayEnabled: true,
+    overlayPreview: false,
+    overlayScale: 1,
+    overlayOpacity: 0.94,
+    clickThroughLocked: false,
+    showOpponentPanel: true,
+    autoDetectDeck: true,
+    hsPath: '',
+    overlayPosDeck: { x: -1, y: -1 },
+    overlayPosOpp: { x: -1, y: -1 },
+    overlaySizeDeck: { w: 280, h: -1 },
+    overlaySizeOpp: { w: 280, h: -1 },
+  };
+}
+
+export class SettingsStore {
+  private data: AppSettings;
+
+  constructor(private file: string, defaults: AppSettings) {
+    this.data = defaults;
+    try {
+      if (fs.existsSync(file)) {
+        this.data = { ...defaults, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+      }
+    } catch {
+      // 配置损坏时回退默认值
+    }
+  }
+
+  get all(): AppSettings {
+    return this.data;
+  }
+
+  set(patch: Partial<AppSettings>): AppSettings {
+    this.data = { ...this.data, ...patch };
+    this.save();
+    return this.data;
+  }
+
+  private save(): void {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
+  }
+}

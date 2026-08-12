@@ -1,0 +1,97 @@
+# HearthMate 炉石助手
+
+本地运行的《炉石传说》卡组跟踪与对局助手（类 Firestone / HDT），**无需 Overwolf、无订阅、开源自用**。
+原生支持 **简体中文 / English** 界面与卡牌名。
+
+> A local Hearthstone deck tracker & companion for Windows — no Overwolf launcher, no subscription.
+> Native Chinese/English UI and card names. See the English section at the bottom.
+
+## 功能（v0.1）
+
+- **游戏内悬浮层**：置顶透明窗口显示
+  - 我的卡组：逐张剩余数量、法力值宝石（按稀有度着色）、卡牌条图、下一抽概率、已获得/洗入的牌
+  - 对手面板：对手职业与 ID、已使用的牌、手牌数、牌库剩余
+  - 回合指示（我的回合/对方回合）、对局结果
+  - 面板可拖动、可缩放、可调透明度，支持完全鼠标穿透锁定
+- **卡组自动检测**：排队进入对局时自动从游戏日志识别当前套牌（构筑 / 竞技场 / 地下竞技场都支持），也可手动粘贴卡组码
+- **战绩记录**：模式、双方职业、对手 ID、胜负、回合数、时长，本地保存并统计胜率
+- **中英双语**：界面文案与卡牌名独立切换（卡牌数据来自 [HearthstoneJSON](https://hearthstonejson.com)，本地缓存）
+- **纯本地**：读取炉石官方输出的日志文件工作，不读写游戏内存、不注入、不自动操作，机制与 HDT/Firestone 的日志部分相同
+
+## 快速开始
+
+```powershell
+npm install
+# 如果 electron 二进制没有自动下载（国内网络常见）：
+# $env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'; node node_modules/electron/install.js
+
+npm start        # 开发模式运行
+npm test         # 单元测试
+npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
+```
+
+首次启动会：
+
+1. 自动探测炉石安装目录（也可在设置中手动指定）
+2. 检查并补全 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 日志开关（**修改后需重启炉石客户端生效**；如果你之前用过 Firestone/HDT，通常已配置好）
+3. 下载中/英文卡牌数据库并缓存到 `%APPDATA%\hearthmate\cards\`
+
+## 使用说明
+
+- 悬浮层只在**对局中**自动出现；想先看效果可在「状态」页点击**预览悬浮层**
+- 鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」后完全穿透、不响应鼠标
+- 炉石请使用**窗口化或无边框全屏**运行——独占全屏模式下任何软件的悬浮层都无法显示在游戏上方
+- 战绩保存在 `%APPDATA%\hearthmate\matches.json`，设置在 `settings.json`
+
+## 离线回放调试
+
+拿任意一份 `Power.log` 验证解析器（开发用）：
+
+```powershell
+npm run build
+node dist/main/tools/replay.js "C:\Program Files (x86)\Hearthstone\Logs\Hearthstone_xxxx\Power.log" `
+  --decks "C:\Program Files (x86)\Hearthstone\Logs\Hearthstone_xxxx\Decks.log" `
+  --cards .cache --locale zhCN
+```
+
+## 目录结构
+
+```
+src/main/            Electron 主进程（无 UI 的核心逻辑均可独立测试）
+  hs/logWatcher.ts   日志目录监控与增量读取
+  hs/powerLog.ts     Power.log 实体/标签状态机解析器
+  hs/decksLog.ts     Decks.log 卡组码检测
+  hs/loadingScreen.ts 场景检测
+  hs/logConfig.ts    log.config 自动配置
+  tracker.ts         事件聚合 → UI 视图状态
+  deckstring.ts      卡组码解码
+  cards.ts           HearthstoneJSON 卡牌数据库（双语缓存）
+  stats.ts           战绩存储
+  tools/replay.ts    离线日志回放验证工具
+src/renderer/        主窗口 + 悬浮层界面（原生 TS，无框架）
+locales/             zh-CN / en-US 界面文案
+docs/ANALYSIS.md     实现原理与路线图分析
+```
+
+## 已知限制
+
+- 收藏/开包跟踪、酒馆战棋英雄胜率推荐等 Firestone 功能依赖内存读取或云端数据，v0.1 未实现（见 `docs/ANALYSIS.md` 路线图）
+- 断线重连的对局中，逐张剩余计数可能出现少量偏差（总数以实时牌库计数为准）
+- 炉石大版本更新偶尔会调整日志格式，届时需要小幅适配
+
+## 免责声明
+
+本工具仅读取炉石官方写出的本地日志文件与公开的 HearthstoneJSON 数据，不修改游戏、不读写游戏内存、不代替玩家操作。请遵守暴雪服务条款，自行承担使用风险。
+
+---
+
+## English
+
+HearthMate is a local Hearthstone deck tracker for Windows, built with Electron + TypeScript. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
+
+- In-game overlay: your deck with live remaining counts and draw odds, opponent's played cards, turn indicator; draggable, scalable, click-through lock
+- Automatic deck detection when queueing (Constructed / Arena / Underground Arena), manual deck-code import
+- Match history with win-rate stats, stored locally
+- Bilingual UI and card names (zh-CN / en-US via HearthstoneJSON)
+
+`npm install && npm start` to run, `npm run dist` to build the installer (output in `release/`). Run Hearthstone in windowed/borderless mode so the overlay can appear above it.

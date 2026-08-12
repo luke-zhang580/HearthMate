@@ -1,0 +1,362 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  background: transparent;
+  overflow: hidden;
+  height: 100%;
+  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+  user-select: none;
+}
+
+.panel {
+  position: absolute;
+  width: 280px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(19, 16, 30, var(--panel-alpha, 0.94));
+  border: 1px solid rgba(212, 175, 106, 0.35);
+  border-radius: 10px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.55);
+  color: #e8e4f0;
+  transform-origin: top left;
+  overflow: hidden;
+}
+
+.panel.hidden {
+  display: none;
+}
+
+.panel-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px 7px;
+  background: linear-gradient(180deg, rgba(212, 175, 106, 0.22), rgba(212, 175, 106, 0.06));
+  border-bottom: 1px solid rgba(212, 175, 106, 0.25);
+  cursor: grab;
+}
+
+.panel-header:active {
+  cursor: grabbing;
+}
+
+.panel-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #ecd9ae;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-sub {
+  font-size: 11.5px;
+  color: #9a94b0;
+  white-space: nowrap;
+}
+
+.panel-turn {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #b7b0cc;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.panel-turn:empty {
+  display: none;
+}
+
+.panel-turn.my-turn {
+  color: #8fd99c;
+}
+
+.panel-body {
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+}
+
+.panel-footer {
+  padding: 7px 12px;
+  font-size: 12px;
+  color: #b7b0cc;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  justify-content: space-between;
+}
+
+.panel-footer:empty {
+  display: none;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 27px;
+  border-radius: 5px;
+  overflow: hidden;
+  background-color: #221e36;
+  background-size: cover;
+  background-position: right 0 top 32%;
+  flex-shrink: 0;
+}
+
+.row .shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(22, 18, 34, 0.97) 36%, rgba(22, 18, 34, 0.5) 72%, rgba(22, 18, 34, 0.2));
+}
+
+.row.depleted {
+  opacity: 0.35;
+  filter: grayscale(0.8);
+}
+
+.row .gem {
+  position: relative;
+  width: 24px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #fff;
+  background: linear-gradient(180deg, #3b6fb5, #274b7e);
+  flex-shrink: 0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.row .gem.r-LEGENDARY { background: linear-gradient(180deg, #e8a03e, #a06018); }
+.row .gem.r-EPIC { background: linear-gradient(180deg, #a45ac9, #6d3390); }
+.row .gem.r-RARE { background: linear-gradient(180deg, #4a83d4, #2d5799); }
+
+.row .name {
+  position: relative;
+  flex: 1;
+  padding: 0 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+}
+
+.row .cnt {
+  position: relative;
+  min-width: 20px;
+  text-align: center;
+  font-weight: 700;
+  color: #d4af6a;
+  font-size: 12.5px;
+  flex-shrink: 0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.row .pct {
+  position: relative;
+  width: 38px;
+  text-align: right;
+  padding-right: 7px;
+  color: #8d87a5;
+  font-size: 10.5px;
+  flex-shrink: 0;
+}
+
+.sep {
+  padding: 5px 8px 2px;
+  color: #9a94b0;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.placeholder {
+  padding: 14px 12px;
+  color: #9a94b0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.result-banner {
+  padding: 6px 12px;
+  font-weight: 700;
+  font-size: 13px;
+  text-align: center;
+}
+
+.result-banner.won { color: #8fd99c; }
+.result-banner.lost { color: #e08585; }
+
+.panel-body::-webkit-scrollbar {
+  width: 7px;
+}
+
+.panel-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+}
+
+/* ---------- 奥秘助手 ---------- */
+.secret-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(212, 175, 106, 0.25);
+  flex-shrink: 0;
+}
+
+.secret-head {
+  color: #ecd9ae;
+  font-weight: 700;
+}
+
+.row.secret-row {
+  cursor: pointer;
+}
+
+.row.secret-row:hover {
+  outline: 1px solid rgba(212, 175, 106, 0.5);
+}
+
+.row.secret-row.excluded {
+  opacity: 0.32;
+  filter: grayscale(0.85);
+}
+
+.row.secret-row.excluded .name {
+  text-decoration: line-through;
+}
+
+/* ---------- 可点击的卡牌行 ---------- */
+.row.clickable {
+  cursor: pointer;
+}
+
+.row.clickable:hover {
+  outline: 1px solid rgba(212, 175, 106, 0.5);
+}
+
+/* ---------- 拉伸手柄 ---------- */
+.grip-s,
+.grip-e,
+.grip-se {
+  position: absolute;
+  z-index: 5;
+}
+
+.grip-s {
+  left: 8px;
+  right: 18px;
+  bottom: -3px;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.grip-e {
+  top: 8px;
+  bottom: 18px;
+  right: -3px;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.grip-se {
+  right: -3px;
+  bottom: -3px;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+}
+
+.grip-se::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid rgba(212, 175, 106, 0.55);
+  border-bottom: 2px solid rgba(212, 175, 106, 0.55);
+  border-radius: 2px;
+}
+
+/* ---------- 卡牌详情弹层 ---------- */
+#card-pop {
+  position: fixed;
+  z-index: 50;
+  max-width: 600px;
+  max-height: 92vh;
+  overflow-y: auto;
+  background: rgba(15, 12, 24, 0.97);
+  border: 1px solid rgba(212, 175, 106, 0.45);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+  padding: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+#card-pop.hidden {
+  display: none;
+}
+
+#card-pop .pop-main img {
+  width: 220px;
+  display: block;
+}
+
+#card-pop .pop-related {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 320px;
+}
+
+#card-pop .pop-related img {
+  width: 150px;
+  display: block;
+  cursor: pointer;
+}
+
+#card-pop .pop-title {
+  width: 100%;
+  color: #9a94b0;
+  font-size: 11.5px;
+  padding: 0 2px;
+}
+
+#card-pop .pop-fallback {
+  width: 150px;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px;
+  color: #e8e4f0;
+  font-size: 12.5px;
+  background: #221e36;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+}
+
+#card-pop .pop-main .pop-fallback {
+  width: 220px;
+  min-height: 180px;
+}

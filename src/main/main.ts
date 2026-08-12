@@ -1,0 +1,333 @@
+import { app, BrowserWindow, ipcMain, screen, shell } from 'electron';
+import { exec } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { CardsDb } from './cards';
+import { ensureLogConfig } from './hs/logConfig';
+import { LogWatcher } from './hs/logWatcher';
+import { I18n } from './i18n';
+import { defaultSettings, SettingsStore } from './settings';
+import { MatchStore } from './stats';
+import { Tracker } from './tracker';
+import type { AppState } from './types';
+
+const SMOKE = process.argv.includes('--smoke');
+
+const HS_CANDIDATES = [
+  'C:\\Program Files (x86)\\Hearthstone',
+  'C:\\Program Files\\Hearthstone',
+  'D:\\Program Files (x86)\\Hearthstone',
+  'D:\\Hearthstone',
+  'E:\\Hearthstone',
+];
+
+let mainWin: BrowserWindow | null = null;
+let overlayWin: BrowserWindow | null = null;
+let settings: SettingsStore;
+let i18n: I18n;
+let cardsDb: CardsDb;
+let tracker: Tracker;
+let matches: MatchStore;
+let watcher: LogWatcher;
+let hsProcessRunning = false;
+let logConfigChanged = false;
+let overlayIgnoring = true;
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWin) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.show();
+      mainWin.focus();
+    }
+  });
+}
+
+function resolveHsDir(): string {
+  const custom = settings.all.hsPath?.trim();
+  const candidates = custom ? [custom, ...HS_CANDIDATES] : HS_CANDIDATES;
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(path.join(c, 'Hearthstone.exe')) || fs.existsSync(path.join(c, 'Logs'))) return c;
+    } catch {
+      /* ignore */
+    }
+  }
+  return '';
+}
+
+function buildState(): AppState {
+  return {
+    lang: settings.all.lang,
+    i18n: i18n.all,
+    settings: settings.all,
+    hs: {
+      hsPath: resolveHsDir() || undefined,
+      logsDir: watcher?.logsDir,
+      scene: tracker?.scene,
+      processRunning: hsProcessRunning,
+      logConfigChanged,
+    },
+    cardsDb: {
+      status: cardsDb.status,
+      locale: cardsDb.locale,
+      count: cardsDb.count,
+      error: cardsDb.error,
+    },
+    deck: tracker.deckVM(),
+    opp: tracker.oppVM(),
+    game: tracker.gameVM(),
+    secrets: tracker.secretVM(),
+  };
+}
+
+let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
+function broadcast(): void {
+  if (broadcastTimer) return;
+  broadcastTimer = setTimeout(() => {
+    broadcastTimer = null;
+    const state = buildState();
+    for (const w of [mainWin, overlayWin]) {
+      if (w && !w.isDestroyed()) w.webContents.send('state', state);
+    }
+    updateOverlayVisibility();
+  }, 80);
+}
+
+function overlayShouldShow(): boolean {
+  const s = settings.all;
+  if (!s.overlayEnabled) return false;
+  if (s.overlayPreview) return true;
+  const game = tracker.gameVM();
+  return game.inGame || tracker.scene === 'GAMEPLAY';
+}
+
+function updateOverlayVisibility(): void {
+  if (!overlayWin || overlayWin.isDestroyed()) return;
+  const show = overlayShouldShow();
+  if (show && !overlayWin.isVisible()) overlayWin.showInactive();
+  else if (!show && overlayWin.isVisible()) overlayWin.hide();
+}
+
+function applyOverlayIgnore(ignore: boolean): void {
+  if (!overlayWin || overlayWin.isDestroyed()) return;
+  const finalIgnore = settings.all.clickThroughLocked ? true : ignore;
+  if (finalIgnore === overlayIgnoring) return;
+  overlayIgnoring = finalIgnore;
+  overlayWin.setIgnoreMouseEvents(finalIgnore, { forward: true });
+}
+
+function createMainWindow(): void {
+  mainWin = new BrowserWindow({
+    width: 1000,
+    height: 700,
+    minWidth: 820,
+    minHeight: 600,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#131120',
+    title: 'HearthMate',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  mainWin.loadFile(path.join(__dirname, '../renderer/index.html'));
+  mainWin.once('ready-to-show', () => {
+    if (!SMOKE) mainWin?.show();
+  });
+  mainWin.webContents.on('before-input-event', (_e, input) => {
+    if (input.key === 'F12' && input.type === 'keyDown') {
+      mainWin?.webContents.toggleDevTools();
+    }
+  });
+  mainWin.on('closed', () => {
+    mainWin = null;
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy();
+  });
+}
+
+function createOverlayWindow(): void {
+  const wa = screen.getPrimaryDisplay().workArea;
+  overlayWin = new BrowserWindow({
+    x: wa.x,
+    y: wa.y,
+    width: wa.width,
+    height: wa.height,
+    transparent: true,
+    frame: false,
+    resizable: false,
+    movable: false,
+    skipTaskbar: true,
+    focusable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  overlayWin.setAlwaysOnTop(true, 'screen-saver');
+  overlayWin.setIgnoreMouseEvents(true, { forward: true });
+  overlayIgnoring = true;
+  overlayWin.loadFile(path.join(__dirname, '../renderer/overlay.html'));
+}
+
+function checkHsProcess(): void {
+  if (process.platform !== 'win32') return;
+  exec('tasklist /FI "IMAGENAME eq Hearthstone.exe" /NH', { windowsHide: true }, (_err, stdout) => {
+    const running = (stdout || '').toLowerCase().includes('hearthstone.exe');
+    if (running !== hsProcessRunning) {
+      hsProcessRunning = running;
+      broadcast();
+    }
+  });
+}
+
+function registerIpc(): void {
+  ipcMain.handle('get-state', () => buildState());
+
+  ipcMain.handle('set-lang', async (_e, lang: 'zh-CN' | 'en-US') => {
+    settings.set({ lang });
+    i18n.load(lang);
+    broadcast();
+    void cardsDb.load(CardsDb.localeOf(lang)).then(() => broadcast());
+  });
+
+  ipcMain.handle('set-setting', (_e, patch: Record<string, unknown>) => {
+    settings.set(patch);
+    if ('clickThroughLocked' in patch) {
+      overlayIgnoring = !patch.clickThroughLocked; // 强制刷新
+      applyOverlayIgnore(true);
+    }
+    broadcast();
+  });
+
+  ipcMain.handle('import-deck', (_e, text: string) => {
+    const err = tracker.importDeck(String(text ?? ''));
+    return { ok: !err, error: err };
+  });
+
+  ipcMain.handle('clear-deck', () => {
+    tracker.clearManualDeck();
+  });
+
+  ipcMain.handle('refresh-cards', async () => {
+    await cardsDb.load(CardsDb.localeOf(settings.all.lang), true);
+    broadcast();
+  });
+
+  ipcMain.handle('get-matches', () => matches.list());
+
+  ipcMain.handle('overlay-set-ignore', (_e, ignore: boolean) => {
+    applyOverlayIgnore(Boolean(ignore));
+  });
+
+  ipcMain.handle('open-logs-dir', () => {
+    const dir = watcher.logsDir ?? resolveHsDir();
+    if (dir) void shell.openPath(dir);
+  });
+
+  ipcMain.handle('get-card-details', (_e, cardId: string) => {
+    const lite = (c: { id: string; name: string; cost: number; type?: string; rarity?: string }) => ({
+      cardId: c.id,
+      name: c.name,
+      cost: c.cost,
+      type: c.type,
+      rarity: c.rarity,
+    });
+    const card = cardsDb.get(String(cardId));
+    return {
+      card: card ? lite(card) : null,
+      related: cardsDb.relatedOf(String(cardId)).map(lite),
+    };
+  });
+
+  ipcMain.handle('toggle-secret', (_e, cardId: string) => {
+    tracker.toggleSecret(String(cardId));
+  });
+}
+
+app.whenReady().then(() => {
+  const userData = app.getPath('userData');
+  settings = new SettingsStore(path.join(userData, 'settings.json'), defaultSettings(app.getLocale()));
+  i18n = new I18n(path.join(app.getAppPath(), 'locales'));
+  try {
+    i18n.load(settings.all.lang);
+  } catch {
+    i18n.load('en-US');
+  }
+
+  cardsDb = new CardsDb(path.join(userData, 'cards'));
+  matches = new MatchStore(path.join(userData, 'matches.json'));
+  tracker = new Tracker(cardsDb, () => settings.all);
+  tracker.onChange = broadcast;
+  tracker.onMatch = (m) => {
+    matches.append(m);
+    broadcast();
+  };
+  cardsDb.onChange = () => {
+    tracker.refreshNames();
+    broadcast();
+  };
+
+  // 确保炉石日志开关打开（修改后需重启炉石生效）
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    try {
+      logConfigChanged = ensureLogConfig(localAppData).changed;
+    } catch {
+      /* 权限等问题不阻塞启动 */
+    }
+  }
+
+  watcher = new LogWatcher(() => resolveHsDir());
+  watcher.on('session', () => {
+    tracker.resetSession();
+    broadcast();
+  });
+  watcher.on('decks-lines', (lines: string[]) => tracker.feedDecks(lines));
+  watcher.on('loading-lines', (lines: string[]) => tracker.feedLoading(lines));
+  watcher.on('power-lines', (lines: string[], catchup: boolean) => tracker.feedPower(lines, catchup));
+  watcher.on('status', () => broadcast());
+
+  registerIpc();
+  createMainWindow();
+  createOverlayWindow();
+  watcher.start();
+
+  setInterval(checkHsProcess, 8000);
+  checkHsProcess();
+
+  const locale = CardsDb.localeOf(settings.all.lang);
+  if (!SMOKE || cardsDb.hasCache(locale)) {
+    void cardsDb.load(locale).then(() => broadcast());
+  }
+
+  if (SMOKE) {
+    for (const w of [mainWin, overlayWin]) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (w?.webContents as any)?.on('console-message', (...args: unknown[]) => {
+        const d = args[1] as { level?: unknown; message?: unknown } | unknown;
+        if (d && typeof d === 'object' && 'message' in (d as object)) {
+          const dd = d as { level?: unknown; message?: unknown };
+          console.log(`[renderer:${String(dd.level)}] ${String(dd.message)}`);
+        } else {
+          console.log('[renderer]', args.slice(1, 3).map(String).join(' '));
+        }
+      });
+    }
+    setTimeout(() => {
+      console.log('SMOKE_OK');
+      app.exit(0);
+    }, 4500);
+  }
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});

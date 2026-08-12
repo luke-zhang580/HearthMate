@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>HearthMate Overlay</title>
+  <link rel="stylesheet" href="./styles/overlay.css" />
+</head>
+<body>
+  <div id="deck-panel" class="panel">
+    <div class="panel-header">
+      <span class="panel-title" id="deck-title">我的卡组</span>
+      <span class="panel-sub" id="deck-sub"></span>
+    </div>
+    <div class="panel-turn" id="turn-line"></div>
+    <div class="panel-body" id="deck-body"></div>
+    <div class="panel-footer" id="deck-footer"></div>
+  </div>
+
+  <div id="opp-panel" class="panel">
+    <div class="panel-header">
+      <span class="panel-title" id="opp-title">对手</span>
+      <span class="panel-sub" id="opp-sub"></span>
+    </div>
+    <div class="panel-body" id="opp-body"></div>
+    <div class="panel-footer" id="opp-footer"></div>
+  </div>
+
+  <div id="card-pop" class="hidden"></div>
+
+  <script type="module" src="./js/overlay.js"></script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>HearthMate</title>
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div id="logo">
+        <div class="logo-gem"></div>
+        <span data-i18n="app.title">HearthMate</span>
+      </div>
+      <nav>
+        <button class="nav-btn active" data-tab="status" data-i18n="nav.status">状态</button>
+        <button class="nav-btn" data-tab="deck" data-i18n="nav.deck">卡组</button>
+        <button class="nav-btn" data-tab="matches" data-i18n="nav.matches">战绩</button>
+        <button class="nav-btn" data-tab="settings" data-i18n="nav.settings">设置</button>
+      </nav>
+      <div id="sidebar-footer">
+        <span id="version">v0.2.0</span>
+      </div>
+    </aside>
+
+    <main id="content">
+      <!-- 状态 -->
+      <section id="tab-status" class="tab active">
+        <h1 data-i18n="status.title">运行状态</h1>
+        <div class="grid">
+          <div class="card">
+            <div class="kv"><span class="k" data-i18n="status.hsPath"></span><span class="v" id="st-hspath">—</span></div>
+            <div class="kv"><span class="k" data-i18n="status.logsDir"></span><span class="v" id="st-logsdir">—</span></div>
+            <div class="kv"><span class="k" data-i18n="status.process"></span><span class="v" id="st-process">—</span></div>
+            <div class="kv"><span class="k" data-i18n="status.scene"></span><span class="v" id="st-scene">—</span></div>
+            <div class="kv"><span class="k" data-i18n="status.logConfig"></span><span class="v" id="st-logconfig">—</span></div>
+            <div class="kv"><span class="k" data-i18n="status.cards"></span><span class="v" id="st-cards">—</span></div>
+          </div>
+          <div class="card">
+            <div class="btn-row">
+              <button id="btn-preview" class="btn"></button>
+              <button id="btn-refresh-cards" class="btn" data-i18n="btn.refreshCards"></button>
+              <button id="btn-open-logs" class="btn" data-i18n="btn.openLogs"></button>
+            </div>
+            <p class="hint" data-i18n="status.tip"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 卡组 -->
+      <section id="tab-deck" class="tab">
+        <h1 data-i18n="deck.title">当前卡组</h1>
+        <div class="card" id="deck-info">
+          <div id="deck-meta">—</div>
+          <div id="deck-cards" class="deck-list"></div>
+        </div>
+        <div class="card">
+          <h2 data-i18n="deck.import.title"></h2>
+          <textarea id="deck-import" rows="3" data-i18n-placeholder="deck.import.placeholder"></textarea>
+          <div class="btn-row">
+            <button id="btn-import" class="btn primary" data-i18n="btn.import"></button>
+            <button id="btn-clear-manual" class="btn" data-i18n="btn.clearManual"></button>
+            <span id="import-msg"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 战绩 -->
+      <section id="tab-matches" class="tab">
+        <h1 data-i18n="matches.title">对局记录</h1>
+        <div class="card">
+          <div id="winrate" class="winrate"></div>
+          <table id="matches-table">
+            <thead>
+              <tr>
+                <th data-i18n="matches.time"></th>
+                <th data-i18n="matches.mode"></th>
+                <th data-i18n="matches.my"></th>
+                <th data-i18n="matches.opp"></th>
+                <th data-i18n="matches.result"></th>
+                <th data-i18n="matches.turns"></th>
+                <th data-i18n="matches.duration"></th>
+              </tr>
+            </thead>
+            <tbody id="matches-body"></tbody>
+          </table>
+          <p id="matches-empty" class="hint" data-i18n="matches.empty"></p>
+        </div>
+      </section>
+
+      <!-- 设置 -->
+      <section id="tab-settings" class="tab">
+        <h1 data-i18n="settings.title">设置</h1>
+        <div class="card settings">
+          <label class="row">
+            <span data-i18n="settings.language"></span>
+            <select id="set-lang">
+              <option value="zh-CN">简体中文</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
+          <label class="row">
+            <span data-i18n="settings.overlayEnabled"></span>
+            <input type="checkbox" id="set-overlay" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.showOpp"></span>
+            <input type="checkbox" id="set-showopp" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.autoDetect"></span>
+            <input type="checkbox" id="set-autodetect" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.clickThrough"></span>
+            <input type="checkbox" id="set-clickthrough" />
+          </label>
+          <label class="row">
+            <span data-i18n="settings.overlayScale"></span>
+            <span class="range-wrap"><input type="range" id="set-scale" min="0.7" max="1.6" step="0.05" /><em id="set-scale-v"></em></span>
+          </label>
+          <label class="row">
+            <span data-i18n="settings.overlayOpacity"></span>
+            <span class="range-wrap"><input type="range" id="set-opacity" min="0.4" max="1" step="0.02" /><em id="set-opacity-v"></em></span>
+          </label>
+          <label class="row col">
+            <span data-i18n="settings.hsPath"></span>
+            <input type="text" id="set-hspath" spellcheck="false" />
+          </label>
+          <div class="btn-row" style="margin-top: 10px">
+            <button id="btn-reset-overlay" class="btn" data-i18n="btn.resetOverlay"></button>
+          </div>
+          <p class="hint" data-i18n="settings.hint"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="main-card-pop" class="hidden"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
