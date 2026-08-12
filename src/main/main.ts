@@ -3,6 +3,8 @@ import { exec } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { CardsDb } from './cards';
+import { DeckLibrary } from './deckLibrary';
+import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { ensureLogConfig } from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
 import { I18n } from './i18n';
@@ -28,6 +30,7 @@ let i18n: I18n;
 let cardsDb: CardsDb;
 let tracker: Tracker;
 let matches: MatchStore;
+let deckLib: DeckLibrary;
 let watcher: LogWatcher;
 let hsProcessRunning = false;
 let logConfigChanged = false;
@@ -80,6 +83,8 @@ function buildState(): AppState {
     opp: tracker.oppVM(),
     game: tracker.gameVM(),
     secrets: tracker.secretVM(),
+    grave: tracker.graveVM(),
+    counters: tracker.countersVM(),
   };
 }
 
@@ -216,12 +221,81 @@ function registerIpc(): void {
     tracker.clearManualDeck();
   });
 
+  ipcMain.handle('import-opp-deck', (_e, text: string) => {
+    const err = tracker.importOpponentDeck(String(text ?? ''));
+    return { ok: !err, error: err };
+  });
+
+  ipcMain.handle('clear-opp-deck', () => {
+    tracker.clearOpponentDeck();
+  });
+
   ipcMain.handle('refresh-cards', async () => {
     await cardsDb.load(CardsDb.localeOf(settings.all.lang), true);
     broadcast();
   });
 
   ipcMain.handle('get-matches', () => matches.list());
+
+  ipcMain.handle('deck-lib-list', () => deckLib.list());
+
+  ipcMain.handle('deck-lib-save', (_e, payload: { name: string; code: string; tags?: string[]; notes?: string }) => {
+    try {
+      const code = extractDeckstring(String(payload?.code ?? ''));
+      if (!code) return { ok: false, error: 'badcode' };
+      const def = decodeDeckstring(code);
+      const hero = def.heroes[0];
+      const klass = hero != null ? cardsDb.getByDbf(hero)?.cardClass : undefined;
+      deckLib.save({
+        name: String(payload?.name ?? '').trim() || new Date().toLocaleString(),
+        code,
+        klass,
+        tags: Array.isArray(payload?.tags) ? payload.tags.map(String) : [],
+        notes: String(payload?.notes ?? ''),
+      });
+      return { ok: true, error: null };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'error' };
+    }
+  });
+
+  ipcMain.handle(
+    'deck-lib-update',
+    (_e, payload: { id: string; patch: { name?: string; tags?: string[]; notes?: string; code?: string; klass?: string } }) => {
+      const id = String(payload?.id ?? '');
+      const updated = deckLib.update(id, payload?.patch ?? {});
+      return { ok: !!updated, error: updated ? null : 'notfound' };
+    },
+  );
+
+  ipcMain.handle('deck-lib-delete', (_e, id: string) => {
+    return { ok: deckLib.remove(String(id ?? '')), error: null };
+  });
+
+  ipcMain.handle('deck-lib-save-current', () => {
+    try {
+      const deck = tracker.deckVM();
+      if (!deck?.code) return { ok: false, error: 'nodeck' };
+      const code = extractDeckstring(deck.code) ?? deck.code;
+      let klass = tracker.gameVM().myClass;
+      if (!klass) {
+        try {
+          const hero = decodeDeckstring(code).heroes[0];
+          klass = hero != null ? cardsDb.getByDbf(hero)?.cardClass : undefined;
+        } catch {
+          /* 解码失败时仍保存卡组，仅职业为空 */
+        }
+      }
+      deckLib.save({
+        name: deck.name?.trim() || new Date().toLocaleString(),
+        code,
+        klass,
+      });
+      return { ok: true, error: null };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'error' };
+    }
+  });
 
   ipcMain.handle('overlay-set-ignore', (_e, ignore: boolean) => {
     applyOverlayIgnore(Boolean(ignore));
@@ -264,6 +338,7 @@ app.whenReady().then(() => {
 
   cardsDb = new CardsDb(path.join(userData, 'cards'));
   matches = new MatchStore(path.join(userData, 'matches.json'));
+  deckLib = new DeckLibrary(path.join(userData, 'decks.json'));
   tracker = new Tracker(cardsDb, () => settings.all);
   tracker.onChange = broadcast;
   tracker.onMatch = (m) => {

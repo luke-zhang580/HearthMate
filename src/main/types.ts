@@ -32,12 +32,25 @@ export interface OppCardVM {
   count: number;
 }
 
+export interface OppHandCardVM {
+  turn: number;
+  origin: 'start' | 'drawn' | 'created';
+  cardId?: string;
+  name?: string;
+  cost?: number;
+}
+
 export interface OppVM {
   klass?: string;
   name?: string;
   handSize: number;
   deckCount: number;
   played: OppCardVM[];
+  hand: OppHandCardVM[];
+  mulliganCount: number;
+  /** 导入的对手卡组剩余推算；未导入时为空数组 */
+  deck: CardVM[];
+  deckImported: boolean;
 }
 
 export interface SecretCardVM {
@@ -50,6 +63,19 @@ export interface SecretCardVM {
 export interface SecretVM {
   count: number;
   candidates: SecretCardVM[];
+}
+
+export interface GraveCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+  kind: 'died' | 'discarded' | 'milled';
+}
+
+export interface GraveVM {
+  mine: GraveCardVM[];
+  opp: GraveCardVM[];
 }
 
 export interface CardLiteVM {
@@ -65,6 +91,16 @@ export interface CardDetailVM {
   related: CardLiteVM[];
 }
 
+export interface CountersVM {
+  myFatigue: number;
+  oppFatigue: number;
+  myMinionsDied: number;
+  oppMinionsDied: number;
+  mySpellSchools: { school: string; count: number }[];
+  oppSpellSchools: { school: string; count: number }[];
+  myCardsDrawn: number;
+}
+
 export interface GameVM {
   inGame: boolean;
   turn: number;
@@ -73,6 +109,10 @@ export interface GameVM {
   formatType?: string;
   myClass?: string;
   result?: string;
+  /** 当前回合开始墙钟时间（epoch ms）；catchup / 非对局时 undefined */
+  turnStartedAt?: number;
+  myThinkSec: number;
+  oppThinkSec: number;
 }
 
 export interface HsVM {
@@ -142,4 +182,6 @@ export interface AppState {
   opp: OppVM;
   game: GameVM;
   secrets: SecretVM | null;
+  grave: GraveVM | null;
+  counters: CountersVM | null;
 }

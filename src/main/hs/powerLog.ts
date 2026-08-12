@@ -30,6 +30,7 @@ export type PowerEvent =
       targetController: number;
       targetIsHero: boolean;
     }
+  | { type: 'fatigue'; playerId: number; value: number }
   | { type: 'gameOver'; result: string; turns: number; myName?: string; oppName?: string };
 
 interface HsEntity {
@@ -350,6 +351,13 @@ export class PowerLogParser {
           const slot = this.players.get(pid) ?? { playerId: pid, entityId: e.id };
           slot.entityId = e.id;
           this.players.set(pid, slot);
+        }
+        break;
+      }
+      case 'FATIGUE': {
+        const pid = this.playerIdOfEntity(e.id);
+        if (pid) {
+          this.onEvent({ type: 'fatigue', playerId: pid, value: parseInt(value, 10) || 0 });
         }
         break;
       }

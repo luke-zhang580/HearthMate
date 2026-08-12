@@ -9,8 +9,17 @@ contextBridge.exposeInMainWorld('api', {
   setSetting: (patch: Record<string, unknown>) => ipcRenderer.invoke('set-setting', patch),
   importDeck: (text: string) => ipcRenderer.invoke('import-deck', text),
   clearDeck: () => ipcRenderer.invoke('clear-deck'),
+  importOppDeck: (text: string) => ipcRenderer.invoke('import-opp-deck', text),
+  clearOppDeck: () => ipcRenderer.invoke('clear-opp-deck'),
   refreshCards: () => ipcRenderer.invoke('refresh-cards'),
   getMatches: () => ipcRenderer.invoke('get-matches'),
+  deckLibList: () => ipcRenderer.invoke('deck-lib-list'),
+  deckLibSave: (payload: { name: string; code: string; tags?: string[]; notes?: string }) =>
+    ipcRenderer.invoke('deck-lib-save', payload),
+  deckLibUpdate: (payload: { id: string; patch: Record<string, unknown> }) =>
+    ipcRenderer.invoke('deck-lib-update', payload),
+  deckLibDelete: (id: string) => ipcRenderer.invoke('deck-lib-delete', id),
+  deckLibSaveCurrent: () => ipcRenderer.invoke('deck-lib-save-current'),
   overlaySetIgnore: (ignore: boolean) => ipcRenderer.invoke('overlay-set-ignore', ignore),
   openLogsDir: () => ipcRenderer.invoke('open-logs-dir'),
   getCardDetails: (cardId: string) => ipcRenderer.invoke('get-card-details', cardId),

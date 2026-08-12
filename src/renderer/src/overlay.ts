@@ -5,13 +5,17 @@ let lastIgnoreSent: boolean | null = null;
 let drag: { el: HTMLElement; key: 'overlayPosDeck' | 'overlayPosOpp'; dx: number; dy: number } | null = null;
 let resize: {
   el: HTMLElement;
+  body: HTMLElement;
   key: 'overlaySizeDeck' | 'overlaySizeOpp';
-  mode: 's' | 'e' | 'se';
   startX: number;
   startY: number;
   startW: number;
   startH: number;
 } | null = null;
+
+let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+let hoverCardId: string | null = null;
+let hoverAnchor: HTMLElement | null = null;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 const deckPanel = $('#deck-panel');
@@ -33,8 +37,9 @@ function tEnum(prefix: string, raw?: string): string {
   return state?.i18n[`${prefix}.${raw}`] ?? raw;
 }
 
-function dbLocale(): string {
-  return state?.cardsDb.locale ?? 'zhCN';
+/** state.lang → 卡图 CDN 路径段 */
+function artLocale(): string {
+  return state?.lang === 'en-US' ? 'enUS' : 'zhCN';
 }
 
 function mkRow(opts: {
@@ -45,11 +50,11 @@ function mkRow(opts: {
   cardId?: string;
   rarity?: string;
   depleted?: boolean;
-  clickable?: boolean;
 }): HTMLElement {
   const row = document.createElement('div');
   row.className = 'row' + (opts.depleted ? ' depleted' : '');
   if (opts.cardId) {
+    row.dataset.cardId = opts.cardId;
     row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(opts.cardId)}.png)`;
   }
   const shade = document.createElement('div');
@@ -68,13 +73,6 @@ function mkRow(opts: {
   pct.className = 'pct';
   pct.textContent = opts.pct ?? '';
   row.append(shade, gem, name, cnt, pct);
-  if (opts.clickable && opts.cardId) {
-    row.classList.add('clickable');
-    row.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void showCardPop(opts.cardId!, row);
-    });
-  }
   return row;
 }
 
@@ -86,23 +84,22 @@ function positionPanel(panel: HTMLElement, pos: { x: number; y: number }, defX: 
 }
 
 function applySize(panel: HTMLElement, size: { w: number; h: number }): void {
-  panel.style.width = `${size.w > 0 ? size.w : 280}px`;
-  if (size.h > 0) {
-    panel.style.height = `${size.h}px`;
-    panel.style.maxHeight = 'none';
-  } else {
-    panel.style.height = '';
-    panel.style.maxHeight = '';
-  }
+  const w = size.w > 0 ? size.w : 280;
+  panel.style.width = `${w}px`;
+  const body = panel.querySelector('.panel-body') as HTMLElement | null;
+  if (!body) return;
+  if (size.h > 0) body.style.maxHeight = `${size.h}px`;
+  else body.style.maxHeight = '';
 }
 
 function render(): void {
   if (!state) return;
+  hideCardPop();
   const s = state.settings;
   document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
 
-  const deckW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
-  positionPanel(deckPanel, s.overlayPosDeck, innerWidth - deckW - 28, 110);
+  const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
+  positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
   positionPanel(oppPanel, s.overlayPosOpp, 28, 110);
   applySize(deckPanel, s.overlaySizeDeck);
   applySize(oppPanel, s.overlaySizeOpp);
@@ -113,7 +110,7 @@ function render(): void {
   renderOppPanel();
 }
 
-/** 奥秘助手区块（左键排除/恢复，右键查看卡牌详情） */
+/** 奥秘助手区块（左键排除/恢复） */
 function secretSection(): HTMLElement | null {
   if (!state?.secrets) return null;
   const sec = state.secrets;
@@ -132,11 +129,6 @@ function secretSection(): HTMLElement | null {
     row.addEventListener('click', (e) => {
       e.stopPropagation();
       void window.api.toggleSecret(c.cardId);
-    });
-    row.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      void showCardPop(c.cardId, row);
     });
     wrap.append(row);
   }
@@ -195,7 +187,6 @@ function renderDeckPanel(): void {
         cardId: c.cardId,
         rarity: c.rarity,
         depleted: c.remaining === 0,
-        clickable: true,
       }),
     );
   }
@@ -205,7 +196,7 @@ function renderDeckPanel(): void {
     sep.textContent = t('overlay.created');
     body.append(sep);
     for (const c of deck.createdCards) {
-      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId, clickable: true }));
+      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
     }
   }
   $('#deck-footer').innerHTML = '';
@@ -234,6 +225,43 @@ function renderOppPanel(): void {
   const sec = secretSection();
   if (sec) body.append(sec);
 
+  // 对手手牌 chips（在「已使用的牌」之前）
+  const hand = opp.hand ?? [];
+  if (hand.length > 0 || opp.mulliganCount > 0) {
+    const head = document.createElement('div');
+    head.className = 'sep hand-head';
+    const title = document.createElement('span');
+    title.textContent = fmt('overlay.oppHand', { n: hand.length });
+    head.append(title);
+    if (opp.mulliganCount > 0) {
+      const mul = document.createElement('span');
+      mul.className = 'hand-mulligan';
+      mul.textContent = fmt('overlay.oppMulligan', { n: opp.mulliganCount });
+      head.append(mul);
+    }
+    body.append(head);
+
+    if (hand.length > 0) {
+      const chips = document.createElement('div');
+      chips.className = 'hand-chips';
+      for (const c of hand) {
+        const chip = document.createElement('div');
+        chip.className = 'hand-chip';
+        if (c.origin === 'created') chip.classList.add('origin-created');
+        else if (c.origin === 'start') chip.classList.add('origin-start');
+        if (c.cardId) {
+          chip.classList.add('known');
+          chip.title = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
+          chip.textContent = String(c.cost ?? '?');
+        } else {
+          chip.textContent = String(Math.ceil(c.turn / 2));
+        }
+        chips.append(chip);
+      }
+      body.append(chips);
+    }
+  }
+
   if (opp.played.length === 0) {
     const ph = document.createElement('div');
     ph.className = 'placeholder';
@@ -245,7 +273,7 @@ function renderOppPanel(): void {
     sep.textContent = t('overlay.played');
     body.append(sep);
     for (const c of opp.played) {
-      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId, clickable: true }));
+      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
     }
   }
   $('#opp-footer').innerHTML = '';
@@ -256,71 +284,116 @@ function renderOppPanel(): void {
   $('#opp-footer').append(left, right);
 }
 
-/* ---------- 卡牌详情弹层（大图 + 衍生卡） ---------- */
-function cardImg(cardId: string, name: string, big: boolean): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.className = big ? 'pop-main' : 'pop-rel-card';
-  const img = document.createElement('img');
-  img.src = `https://art.hearthstonejson.com/v1/render/latest/${dbLocale()}/256x/${encodeURIComponent(cardId)}.png`;
-  img.title = name;
-  img.alt = name;
-  img.onerror = () => {
-    wrap.innerHTML = '';
-    const fb = document.createElement('div');
-    fb.className = 'pop-fallback';
-    fb.textContent = name;
-    wrap.append(fb);
-  };
-  if (!big) {
-    img.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void showCardPop(cardId, wrap);
-    });
+/* ---------- 悬停卡牌大图 ---------- */
+function hideCardPop(): void {
+  if (hoverTimer) {
+    clearTimeout(hoverTimer);
+    hoverTimer = null;
   }
-  wrap.append(img);
-  return wrap;
+  hoverCardId = null;
+  hoverAnchor = null;
+  cardPop.classList.add('hidden');
+  cardPop.innerHTML = '';
 }
 
-async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
-  if (cardPop.dataset.cardId === cardId && !cardPop.classList.contains('hidden')) {
-    hideCardPop();
-    return;
-  }
-  const det = await window.api.getCardDetails(cardId);
-  cardPop.dataset.cardId = cardId;
-  cardPop.innerHTML = '';
-
-  cardPop.append(cardImg(cardId, det.card?.name ?? cardId, true));
-  if (det.related.length) {
-    const title = document.createElement('div');
-    title.className = 'pop-title';
-    title.textContent = t('overlay.related');
-    const grid = document.createElement('div');
-    grid.className = 'pop-related';
-    for (const r of det.related.slice(0, 12)) grid.append(cardImg(r.cardId, r.name, false));
-    const box = document.createElement('div');
-    box.append(title, grid);
-    cardPop.append(box);
-  }
-  cardPop.classList.remove('hidden');
-
-  // 定位：优先贴在面板外侧
-  const panel = anchor.closest('.panel') as HTMLElement | null;
-  const pr = panel?.getBoundingClientRect() ?? anchor.getBoundingClientRect();
+function positionPop(anchor: HTMLElement): void {
   const ar = anchor.getBoundingClientRect();
-  const popW = Math.min(cardPop.offsetWidth || 420, 600);
+  const popW = cardPop.offsetWidth || 270;
   const popH = cardPop.offsetHeight || 360;
-  let x = pr.left - popW - 12;
-  if (x < 8) x = pr.right + 12;
+  let x = ar.left - popW - 10;
+  if (x < 8) x = ar.right + 10;
   if (x + popW > innerWidth - 8) x = Math.max(8, innerWidth - popW - 8);
-  const y = Math.max(8, Math.min(ar.top - 60, innerHeight - popH - 8));
+  let y = ar.top;
+  if (y + popH > innerHeight - 8) y = Math.max(8, innerHeight - popH - 8);
+  if (y < 8) y = 8;
   cardPop.style.left = `${x}px`;
   cardPop.style.top = `${y}px`;
 }
 
-function hideCardPop(): void {
-  cardPop.classList.add('hidden');
-  cardPop.dataset.cardId = '';
+function fallbackText(name: string, cost: number | string): HTMLElement {
+  const fb = document.createElement('div');
+  fb.className = 'pop-fallback';
+  fb.textContent = `${cost} ${name}`;
+  return fb;
+}
+
+async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
+  hoverCardId = cardId;
+  hoverAnchor = anchor;
+  const rowName = anchor.querySelector('.name')?.textContent ?? cardId;
+  const rowCost = anchor.querySelector('.gem')?.textContent ?? '?';
+
+  cardPop.innerHTML = '';
+  const art = document.createElement('div');
+  art.className = 'pop-art';
+  const img = document.createElement('img');
+  img.src = `https://art.hearthstonejson.com/v1/render/latest/${artLocale()}/256x/${encodeURIComponent(cardId)}.png`;
+  img.alt = rowName;
+  img.onerror = () => {
+    art.innerHTML = '';
+    art.append(fallbackText(rowName, rowCost));
+  };
+  art.append(img);
+  cardPop.append(art);
+  cardPop.classList.remove('hidden');
+  positionPop(anchor);
+
+  const det = await window.api.getCardDetails(cardId);
+  if (hoverCardId !== cardId) return;
+
+  const name = det.card?.name ?? rowName;
+  const cost = det.card?.cost ?? rowCost;
+  img.onerror = () => {
+    art.innerHTML = '';
+    art.append(fallbackText(name, cost));
+  };
+  img.alt = name;
+
+  const oldRel = cardPop.querySelector('.pop-related-wrap');
+  oldRel?.remove();
+  if (det.related.length) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pop-related-wrap';
+    const title = document.createElement('div');
+    title.className = 'pop-title';
+    title.textContent = t('pop.related');
+    wrap.append(title);
+    for (const r of det.related) {
+      const line = document.createElement('div');
+      line.className = 'pop-rel-row';
+      line.textContent = `${r.cost} ${r.name}`;
+      wrap.append(line);
+    }
+    cardPop.append(wrap);
+  }
+  positionPop(anchor);
+}
+
+function bindCardHover(container: HTMLElement): void {
+  container.addEventListener('mouseover', (e) => {
+    const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+    if (!row || !container.contains(row)) return;
+    const from = e.relatedTarget as HTMLElement | null;
+    if (from && row.contains(from)) return;
+    const cardId = row.dataset.cardId!;
+    if (hoverTimer) clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      void showCardPop(cardId, row);
+    }, 250);
+  });
+  container.addEventListener('mouseout', (e) => {
+    const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+    if (!row || !container.contains(row)) return;
+    const to = e.relatedTarget as HTMLElement | null;
+    if (to && row.contains(to)) return;
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    // 移入另一张带 cardId 的行时由对方 mouseover 接管
+    if (!to?.closest?.('[data-card-id]')) hideCardPop();
+  });
+  container.addEventListener('scroll', () => hideCardPop(), { passive: true });
 }
 
 /* ---------- 拖拽 / 拉伸 / 鼠标穿透 ---------- */
@@ -340,24 +413,25 @@ function bindDrag(panel: HTMLElement, key: 'overlayPosDeck' | 'overlayPosOpp'): 
 }
 
 function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlaySizeOpp'): void {
-  for (const mode of ['s', 'e', 'se'] as const) {
-    const grip = document.createElement('div');
-    grip.className = `grip-${mode}`;
-    grip.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      resize = {
-        el: panel,
-        key,
-        mode,
-        startX: e.clientX,
-        startY: e.clientY,
-        startW: panel.offsetWidth,
-        startH: panel.offsetHeight,
-      };
-    });
-    panel.append(grip);
-  }
+  const grip = document.createElement('div');
+  grip.className = 'resize-grip';
+  grip.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const body = panel.querySelector('.panel-body') as HTMLElement;
+    const cur = key === 'overlaySizeDeck' ? state?.settings.overlaySizeDeck : state?.settings.overlaySizeOpp;
+    const startH = cur && cur.h > 0 ? cur.h : body.clientHeight;
+    resize = {
+      el: panel,
+      body,
+      key,
+      startX: e.clientX,
+      startY: e.clientY,
+      startW: panel.offsetWidth,
+      startH,
+    };
+  });
+  panel.append(grip);
 }
 
 document.addEventListener('mousemove', (e) => {
@@ -372,19 +446,15 @@ document.addEventListener('mousemove', (e) => {
     const scale = state?.settings.overlayScale ?? 1;
     const dw = (e.clientX - resize.startX) / scale;
     const dh = (e.clientY - resize.startY) / scale;
-    if (resize.mode === 'e' || resize.mode === 'se') {
-      const w = Math.max(220, Math.min(resize.startW + dw, 640));
-      resize.el.style.width = `${w}px`;
-    }
-    if (resize.mode === 's' || resize.mode === 'se') {
-      const h = Math.max(200, Math.min(resize.startH + dh, innerHeight - 24));
-      resize.el.style.height = `${h}px`;
-      resize.el.style.maxHeight = 'none';
-    }
+    const w = Math.max(220, Math.min(resize.startW + dw, 420));
+    const h = Math.max(200, resize.startH + dh);
+    resize.el.style.width = `${w}px`;
+    resize.body.style.maxHeight = `${h}px`;
     return;
   }
   const el = document.elementFromPoint(e.clientX, e.clientY);
-  setIgnore(!el?.closest('.panel, #card-pop'));
+  // 可交互元素必须在 .panel 内；#card-pop 为 pointer-events:none
+  setIgnore(!el?.closest('.panel'));
 });
 
 document.addEventListener('mouseup', () => {
@@ -395,18 +465,16 @@ document.addEventListener('mouseup', () => {
     return;
   }
   if (resize) {
-    const { el, key } = resize;
+    const { el, body, key } = resize;
     resize = null;
-    void window.api.setSetting({ [key]: { w: el.offsetWidth, h: el.offsetHeight } } as Partial<AppSettings>);
+    const w = Math.max(220, Math.min(el.offsetWidth, 420));
+    const mh = parseInt(body.style.maxHeight, 10);
+    const h = Number.isFinite(mh) && mh > 0 ? Math.max(200, mh) : -1;
+    void window.api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
   }
 });
 
 document.addEventListener('mouseleave', () => setIgnore(true));
-
-document.addEventListener('click', (e) => {
-  const target = e.target as HTMLElement;
-  if (!target.closest('#card-pop, .row')) hideCardPop();
-});
 
 async function main(): Promise<void> {
   state = await window.api.getState();
@@ -414,6 +482,8 @@ async function main(): Promise<void> {
   bindDrag(oppPanel, 'overlayPosOpp');
   bindResize(deckPanel, 'overlaySizeDeck');
   bindResize(oppPanel, 'overlaySizeOpp');
+  bindCardHover($('#deck-body'));
+  bindCardHover($('#opp-body'));
   render();
   window.api.onState((s) => {
     state = s;

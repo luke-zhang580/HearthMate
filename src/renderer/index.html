@@ -17,6 +17,7 @@
       <nav>
         <button class="nav-btn active" data-tab="status" data-i18n="nav.status">状态</button>
         <button class="nav-btn" data-tab="deck" data-i18n="nav.deck">卡组</button>
+        <button class="nav-btn" data-tab="decklib" data-i18n="nav.decklib">卡组库</button>
         <button class="nav-btn" data-tab="matches" data-i18n="nav.matches">战绩</button>
         <button class="nav-btn" data-tab="settings" data-i18n="nav.settings">设置</button>
       </nav>
@@ -67,11 +68,58 @@
         </div>
       </section>
 
+      <!-- 卡组库 -->
+      <section id="tab-decklib" class="tab">
+        <h1 data-i18n="nav.decklib">卡组库</h1>
+        <div class="card">
+          <h2 data-i18n="decklib.add"></h2>
+          <div class="decklib-form">
+            <input type="text" id="decklib-name" data-i18n-placeholder="decklib.namePlaceholder" />
+            <textarea id="decklib-code" rows="2" data-i18n-placeholder="decklib.codePlaceholder"></textarea>
+            <div class="btn-row">
+              <button id="btn-decklib-add" class="btn primary" data-i18n="decklib.save"></button>
+              <button id="btn-decklib-save-current" class="btn" data-i18n="decklib.saveCurrent"></button>
+              <span id="decklib-msg"></span>
+            </div>
+          </div>
+        </div>
+        <div id="decklib-list"></div>
+        <p id="decklib-empty" class="hint" data-i18n="decklib.empty"></p>
+      </section>
+
       <!-- 战绩 -->
       <section id="tab-matches" class="tab">
         <h1 data-i18n="matches.title">对局记录</h1>
         <div class="card">
+          <div class="matches-filters">
+            <label>
+              <span data-i18n="matches.filter.mode"></span>
+              <select id="match-filter-mode"></select>
+            </label>
+            <label>
+              <span data-i18n="matches.filter.myClass"></span>
+              <select id="match-filter-class"></select>
+            </label>
+            <label>
+              <span data-i18n="matches.filter.result"></span>
+              <select id="match-filter-result">
+                <option value="" data-i18n="matches.filter.all"></option>
+                <option value="WON" data-i18n="matches.filter.won"></option>
+                <option value="LOST" data-i18n="matches.filter.lost"></option>
+              </select>
+            </label>
+          </div>
           <div id="winrate" class="winrate"></div>
+          <div class="stats-grid">
+            <div class="card stats-card">
+              <h2 data-i18n="matches.byClass"></h2>
+              <div id="stats-by-class" class="bar-stats"></div>
+            </div>
+            <div class="card stats-card">
+              <h2 data-i18n="matches.vsClass"></h2>
+              <div id="stats-vs-class" class="bar-stats"></div>
+            </div>
+          </div>
           <table id="matches-table">
             <thead>
               <tr>

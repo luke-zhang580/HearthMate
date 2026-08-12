@@ -32,12 +32,24 @@ interface OppCardVM {
   count: number;
 }
 
+interface OppHandCardVM {
+  turn: number;
+  origin: 'start' | 'drawn' | 'created';
+  cardId?: string;
+  name?: string;
+  cost?: number;
+}
+
 interface OppVM {
   klass?: string;
   name?: string;
   handSize: number;
   deckCount: number;
   played: OppCardVM[];
+  hand: OppHandCardVM[];
+  mulliganCount: number;
+  deck: CardVM[];
+  deckImported: boolean;
 }
 
 interface GameVM {
@@ -48,6 +60,9 @@ interface GameVM {
   formatType?: string;
   myClass?: string;
   result?: string;
+  turnStartedAt?: number;
+  myThinkSec: number;
+  oppThinkSec: number;
 }
 
 interface AppSettings {
@@ -78,6 +93,29 @@ interface SecretVM {
   candidates: SecretCardVM[];
 }
 
+interface GraveCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+  kind: 'died' | 'discarded' | 'milled';
+}
+
+interface GraveVM {
+  mine: GraveCardVM[];
+  opp: GraveCardVM[];
+}
+
+interface CountersVM {
+  myFatigue: number;
+  oppFatigue: number;
+  myMinionsDied: number;
+  oppMinionsDied: number;
+  mySpellSchools: { school: string; count: number }[];
+  oppSpellSchools: { school: string; count: number }[];
+  myCardsDrawn: number;
+}
+
 interface CardLiteVM {
   cardId: string;
   name: string;
@@ -106,6 +144,17 @@ interface MatchRecord {
   durationSec: number;
 }
 
+interface SavedDeck {
+  id: string;
+  name: string;
+  code: string;
+  klass?: string;
+  tags: string[];
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 interface AppState {
   lang: string;
   i18n: Record<string, string>;
@@ -127,6 +176,8 @@ interface AppState {
   opp: OppVM;
   game: GameVM;
   secrets: SecretVM | null;
+  grave: GraveVM | null;
+  counters: CountersVM | null;
 }
 
 interface Window {
@@ -137,8 +188,23 @@ interface Window {
     setSetting(patch: Partial<AppSettings>): Promise<void>;
     importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
     clearDeck(): Promise<void>;
+    importOppDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+    clearOppDeck(): Promise<void>;
     refreshCards(): Promise<void>;
     getMatches(): Promise<MatchRecord[]>;
+    deckLibList(): Promise<SavedDeck[]>;
+    deckLibSave(payload: {
+      name: string;
+      code: string;
+      tags?: string[];
+      notes?: string;
+    }): Promise<{ ok: boolean; error: string | null }>;
+    deckLibUpdate(payload: {
+      id: string;
+      patch: Partial<Pick<SavedDeck, 'name' | 'code' | 'klass' | 'tags' | 'notes'>>;
+    }): Promise<{ ok: boolean; error: string | null }>;
+    deckLibDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
+    deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
     overlaySetIgnore(ignore: boolean): Promise<void>;
     openLogsDir(): Promise<void>;
     getCardDetails(cardId: string): Promise<CardDetailVM>;

@@ -339,6 +339,87 @@ input[type='text']:focus {
   font-weight: 600;
 }
 
+.matches-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+}
+
+.matches-filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stats-card {
+  margin-bottom: 0;
+  padding: 14px;
+}
+
+.stats-card h2 {
+  font-size: 13px;
+  color: var(--text-dim);
+  margin-bottom: 10px;
+  font-weight: 500;
+}
+
+.bar-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 72px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.bar-row .bar-label {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-track {
+  height: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold-dim), var(--gold));
+  border-radius: 5px;
+  min-width: 0;
+}
+
+.bar-row .bar-text {
+  color: var(--text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-stats .hint {
+  margin-top: 0;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -360,6 +441,129 @@ td {
 
 td.win { color: var(--green); font-weight: 600; }
 td.loss { color: var(--red); font-weight: 600; }
+
+/* ---------- 卡组库 ---------- */
+.decklib-form input,
+.decklib-form textarea {
+  margin-bottom: 8px;
+}
+
+#decklib-msg.ok { color: var(--green); }
+#decklib-msg.err { color: var(--red); }
+
+.decklib-item {
+  display: flex;
+  gap: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+
+.decklib-klass-bar {
+  width: 5px;
+  flex-shrink: 0;
+  background: var(--gold-dim);
+}
+
+.decklib-klass-bar.k-MAGE { background: #69bccf; }
+.decklib-klass-bar.k-HUNTER { background: #699e45; }
+.decklib-klass-bar.k-PALADIN { background: #c8a84b; }
+.decklib-klass-bar.k-WARRIOR { background: #b05a3c; }
+.decklib-klass-bar.k-DRUID { background: #8b5e3c; }
+.decklib-klass-bar.k-WARLOCK { background: #7a5a9a; }
+.decklib-klass-bar.k-SHAMAN { background: #2f6f9e; }
+.decklib-klass-bar.k-ROGUE { background: #6a6e3c; }
+.decklib-klass-bar.k-PRIEST { background: #c8c4c0; }
+.decklib-klass-bar.k-DEMONHUNTER { background: #3a8a4a; }
+.decklib-klass-bar.k-DEATHKNIGHT { background: #4a7a8a; }
+
+.decklib-body {
+  flex: 1;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.decklib-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  margin-bottom: 6px;
+}
+
+.decklib-name {
+  font-weight: 600;
+  color: var(--gold);
+  font-size: 15px;
+}
+
+.decklib-klass {
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.decklib-record {
+  margin-left: auto;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.decklib-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.decklib-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(212, 175, 106, 0.12);
+  color: var(--gold);
+  border: 1px solid rgba(212, 175, 106, 0.25);
+}
+
+.decklib-notes {
+  color: var(--text-dim);
+  font-size: 12.5px;
+  margin-bottom: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.decklib-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.decklib-edit-form {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.06);
+}
+
+.decklib-edit-form label {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.decklib-edit-form input,
+.decklib-edit-form textarea {
+  margin-bottom: 8px;
+}
+
+@media (max-width: 900px) {
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+}
 
 /* ---------- 设置 ---------- */
 .settings .row {

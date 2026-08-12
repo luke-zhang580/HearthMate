@@ -14,6 +14,7 @@ export interface CardData {
   collectible?: boolean;
   mechanics?: string[];
   entourage?: string[];
+  spellSchool?: string;
 }
 
 export type CardsDbStatus = 'idle' | 'downloading' | 'ready' | 'error';
@@ -35,8 +36,8 @@ export class CardsDb {
   }
 
   private cachePath(locale: string): string {
-    // v2：缓存包含 mechanics/entourage 字段（奥秘助手、衍生卡功能需要）
-    return path.join(this.cacheDir, `cards-${locale}-v2.json`);
+    // v3：在 v2（mechanics/entourage）基础上增加 spellSchool（法术学派计数）
+    return path.join(this.cacheDir, `cards-${locale}-v3.json`);
   }
 
   hasCache(locale: string): boolean {
@@ -72,6 +73,7 @@ export class CardsDb {
           collectible: Boolean(c.collectible),
           mechanics: c.mechanics as string[] | undefined,
           entourage: c.entourage as string[] | undefined,
+          spellSchool: c.spellSchool as string | undefined,
         }));
         fs.mkdirSync(this.cacheDir, { recursive: true });
         fs.writeFileSync(cache, JSON.stringify(raw));

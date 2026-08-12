@@ -4,12 +4,45 @@ import { DecksLogParser } from './hs/decksLog';
 import { LoadingScreenParser } from './hs/loadingScreen';
 import { PowerLogParser, PowerEvent } from './hs/powerLog';
 import { normalizeSecretId, SecretTrigger, secretsEliminatedBy } from './hs/secrets';
-import type { AppSettings, CardVM, CreatedCardVM, DeckVM, GameVM, MatchRecord, OppVM, SecretVM } from './types';
+import type {
+  AppSettings,
+  CardVM,
+  CountersVM,
+  CreatedCardVM,
+  DeckVM,
+  GameVM,
+  GraveCardVM,
+  GraveVM,
+  MatchRecord,
+  OppHandCardVM,
+  OppVM,
+  SecretVM,
+} from './types';
 
 interface DeckEntry {
   dbfId: number;
   initial: number;
   remaining: number;
+}
+
+type GraveKind = 'died' | 'discarded' | 'milled';
+
+interface GraveEntry {
+  cardId: string;
+  count: number;
+  kind: GraveKind;
+}
+
+const GRAVE_KIND_ORDER: Record<GraveKind, number> = { died: 0, discarded: 1, milled: 2 };
+
+function emptyGame(inGame: boolean): GameVM {
+  return { inGame, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 };
+}
+
+function schoolsToList(m: Map<string, number>): { school: string; count: number }[] {
+  return [...m.entries()]
+    .map(([school, count]) => ({ school, count }))
+    .sort((a, b) => a.school.localeCompare(b.school));
 }
 
 const MAX_PENDING = 4000;
@@ -33,9 +66,15 @@ export class Tracker {
   private entries = new Map<number, DeckEntry>(); // dbfId -> entry
   private created = new Map<string, number>(); // cardId -> count（对局中获得、洗入的牌）
   private oppPlayed = new Map<string, number>(); // cardId -> count
+  /** 对手手牌逐张：entityId → 入手回合/来源/已知 cardId */
+  private oppHand = new Map<
+    number,
+    { entityId: number; turn: number; origin: 'start' | 'drawn' | 'created'; cardId?: string }
+  >();
+  private mulliganCount = 0;
   private heroes = new Map<number, string>(); // playerId -> heroCardId
   private counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
-  private game: GameVM = { inGame: false, turn: 0, myTurn: false };
+  private game: GameVM = emptyGame(false);
   private meta: { gameType?: string; formatType?: string; scenarioId?: number } = {};
   private myName?: string;
   private oppName?: string;
@@ -43,6 +82,21 @@ export class Tracker {
   /** 对手场上的隐藏奥秘：entityId -> 已被排除的候选（归一化 cardId） */
   private activeSecrets = new Map<number, Set<string>>();
   private secretManualExcluded = new Set<string>();
+
+  /** 双方墓地：key = cardId\\0kind，同卡同 kind 累加 */
+  private myGrave = new Map<string, GraveEntry>();
+  private oppGrave = new Map<string, GraveEntry>();
+
+  private fatigue = new Map<number, number>();
+  private myMinionsDied = 0;
+  private oppMinionsDied = 0;
+  private mySpellSchools = new Map<string, number>();
+  private oppSpellSchools = new Map<string, number>();
+  private myCardsDrawn = 0;
+  private myThinkMs = 0;
+  private oppThinkMs = 0;
+  /** 当前回合墙钟起点；0 表示尚未开始计时 */
+  private turnStartWall = 0;
 
   private activeCode: string | null = null;
   private activeName = '';
@@ -81,7 +135,7 @@ export class Tracker {
     this.decks.reset();
     this.loading.reset();
     this.scene = undefined;
-    this.game = { inGame: false, turn: 0, myTurn: false };
+    this.game = emptyGame(false);
     this.onChange();
   }
 
@@ -114,15 +168,28 @@ export class Tracker {
         this.pending = [];
         this.created.clear();
         this.oppPlayed.clear();
+        this.oppHand.clear();
+        this.mulliganCount = 0;
         this.heroes.clear();
         this.counts = { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 };
-        this.game = { inGame: true, turn: 0, myTurn: false };
+        this.game = emptyGame(true);
         this.meta = {};
         this.myName = undefined;
         this.oppName = undefined;
         this.matchRecorded = false;
         this.activeSecrets.clear();
         this.secretManualExcluded.clear();
+        this.myGrave.clear();
+        this.oppGrave.clear();
+        this.fatigue.clear();
+        this.myMinionsDied = 0;
+        this.oppMinionsDied = 0;
+        this.mySpellSchools.clear();
+        this.oppSpellSchools.clear();
+        this.myCardsDrawn = 0;
+        this.myThinkMs = 0;
+        this.oppThinkMs = 0;
+        this.turnStartWall = 0;
         this.gameStartWall = Date.now();
         this.applyActiveDeck();
         this.onChange();
@@ -146,14 +213,32 @@ export class Tracker {
       case 'turn': {
         const wasMyTurn = this.game.myTurn;
         this.game.turn = ev.turn;
-        this.game.myTurn = this.myPlayerId > 0 && ev.currentPlayerId === this.myPlayerId;
+        const nowMyTurn = this.myPlayerId > 0 && ev.currentPlayerId === this.myPlayerId;
+        // 仅在 currentPlayer 已知时计时，避免 TURN 与 CURRENT_PLAYER 双发把时间记错边
+        if (!this.catchup && ev.currentPlayerId > 0) {
+          if (this.turnStartWall > 0 && wasMyTurn !== nowMyTurn) {
+            const dt = Date.now() - this.turnStartWall;
+            if (wasMyTurn) this.myThinkMs += dt;
+            else this.oppThinkMs += dt;
+          }
+          this.turnStartWall = Date.now();
+          this.game.turnStartedAt = this.turnStartWall;
+        }
+        this.game.myTurn = nowMyTurn;
         if (wasMyTurn && !this.game.myTurn) this.fireSecretTrigger('END_MY_TURN');
         this.onChange();
         break;
       }
       case 'gameOver': {
+        if (!this.catchup && this.turnStartWall > 0) {
+          const dt = Date.now() - this.turnStartWall;
+          if (this.game.myTurn) this.myThinkMs += dt;
+          else this.oppThinkMs += dt;
+          this.turnStartWall = 0;
+        }
         this.game.inGame = false;
         this.game.result = ev.result;
+        this.game.turnStartedAt = undefined;
         this.myName = ev.myName ?? this.myName;
         this.oppName = ev.oppName ?? this.oppName;
         if (!this.catchup && !this.matchRecorded) {
@@ -163,6 +248,7 @@ export class Tracker {
         this.onChange();
         break;
       }
+      case 'fatigue':
       case 'zone':
       case 'counts':
       case 'reveal':
@@ -192,16 +278,31 @@ export class Tracker {
           } else if (ev.to === 'DECK' && ev.from !== 'DECK') {
             this.incCreated(ev.cardId);
           }
+          // 调度阶段抽牌不计
+          if (ev.from === 'DECK' && ev.to === 'HAND' && !ev.duringMulligan && !ev.setupPhase) {
+            this.myCardsDrawn++;
+          }
           // 奥秘排除：我打出随从/法术而奥秘未触发
           if (ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET') && ev.cardId) {
-            const type = this.cardsDb.get(ev.cardId)?.type;
+            const card = this.cardsDb.get(ev.cardId);
+            const type = card?.type;
             if (type === 'MINION') this.fireSecretTrigger('MINION_PLAYED');
             else if (type === 'SPELL') this.fireSecretTrigger('SPELL_PLAYED');
+            if (type === 'SPELL' && card?.spellSchool) {
+              this.mySpellSchools.set(card.spellSchool, (this.mySpellSchools.get(card.spellSchool) ?? 0) + 1);
+            }
+          }
+          if (ev.from === 'PLAY' && ev.to === 'GRAVEYARD' && this.cardsDb.get(ev.cardId)?.type === 'MINION') {
+            this.myMinionsDied++;
           }
         } else {
           const played = ev.from === 'HAND' && (ev.beingPlayed || ev.to === 'PLAY' || ev.to === 'SECRET');
           if (played && ev.cardId) {
             this.oppPlayed.set(ev.cardId, (this.oppPlayed.get(ev.cardId) ?? 0) + 1);
+            const card = this.cardsDb.get(ev.cardId);
+            if (card?.type === 'SPELL' && card.spellSchool) {
+              this.oppSpellSchools.set(card.spellSchool, (this.oppSpellSchools.get(card.spellSchool) ?? 0) + 1);
+            }
           }
           // 奥秘检测：对手场上出现隐藏的奥秘实体
           if (ev.to === 'SECRET' && !ev.cardId) {
@@ -210,9 +311,31 @@ export class Tracker {
             this.activeSecrets.delete(ev.entityId);
           }
           if (ev.from === 'PLAY' && ev.to === 'GRAVEYARD' && this.cardsDb.get(ev.cardId)?.type === 'MINION') {
+            this.oppMinionsDied++;
             this.fireSecretTrigger('OPP_MINION_DIED');
           }
+          // 对手手牌逐张追踪
+          if (ev.to === 'HAND') {
+            const origin =
+              ev.duringMulligan || ev.setupPhase ? 'start' : ev.from === 'DECK' ? 'drawn' : 'created';
+            this.oppHand.set(ev.entityId, {
+              entityId: ev.entityId,
+              turn: this.game.turn,
+              origin,
+              ...(ev.cardId ? { cardId: ev.cardId } : {}),
+            });
+          } else if (ev.from === 'HAND') {
+            if (ev.duringMulligan && ev.to === 'DECK') this.mulliganCount++;
+            this.oppHand.delete(ev.entityId);
+          }
         }
+        // 墓地收集（双方）：阵亡 / 被弃 / 被磨
+        if (ev.to === 'GRAVEYARD' && ev.cardId) this.collectGrave(mine, ev);
+        this.onChange();
+        break;
+      }
+      case 'fatigue': {
+        this.fatigue.set(ev.playerId, ev.value);
         this.onChange();
         break;
       }
@@ -248,11 +371,17 @@ export class Tracker {
         this.onChange();
         break;
       }
-      case 'reveal':
+      case 'reveal': {
         // 奥秘被揭示（触发/破坏）：从跟踪中移除
         this.activeSecrets.delete(ev.entityId);
+        // 对手手牌被明示（如死鱼/展示效果）
+        if (ev.controller !== this.myPlayerId && ev.zone === 'HAND' && ev.cardId) {
+          const rec = this.oppHand.get(ev.entityId);
+          if (rec) rec.cardId = ev.cardId;
+        }
         this.onChange();
         break;
+      }
       default:
         break;
     }
@@ -292,6 +421,80 @@ export class Tracker {
       };
     });
     return { count: this.activeSecrets.size, candidates };
+  }
+
+  private collectGrave(
+    mine: boolean,
+    ev: Extract<PowerEvent, { type: 'zone' }>,
+  ): void {
+    let kind: GraveKind | null = null;
+    if (ev.from === 'PLAY' && this.cardsDb.get(ev.cardId)?.type === 'MINION') {
+      kind = 'died';
+    } else if (ev.from === 'HAND' && !ev.beingPlayed) {
+      kind = 'discarded';
+    } else if (ev.from === 'DECK') {
+      kind = 'milled';
+    }
+    if (!kind) return;
+    const map = mine ? this.myGrave : this.oppGrave;
+    const key = `${ev.cardId}\0${kind}`;
+    const cur = map.get(key);
+    if (cur) cur.count++;
+    else map.set(key, { cardId: ev.cardId, count: 1, kind });
+  }
+
+  private sideGraveVM(map: Map<string, GraveEntry>): GraveCardVM[] {
+    const list: GraveCardVM[] = [];
+    for (const e of map.values()) {
+      const card = this.cardsDb.get(e.cardId);
+      list.push({
+        cardId: e.cardId,
+        name: card?.name ?? e.cardId,
+        cost: card?.cost ?? 0,
+        count: e.count,
+        kind: e.kind,
+      });
+    }
+    list.sort(
+      (a, b) =>
+        GRAVE_KIND_ORDER[a.kind] - GRAVE_KIND_ORDER[b.kind] ||
+        a.cost - b.cost ||
+        a.name.localeCompare(b.name),
+    );
+    return list;
+  }
+
+  graveVM(): GraveVM | null {
+    if (this.myGrave.size === 0 && this.oppGrave.size === 0) return null;
+    return {
+      mine: this.sideGraveVM(this.myGrave),
+      opp: this.sideGraveVM(this.oppGrave),
+    };
+  }
+
+  countersVM(): CountersVM | null {
+    const myFatigue = this.fatigue.get(this.myPlayerId) ?? 0;
+    const oppFatigue = this.fatigue.get(this.oppId()) ?? 0;
+    const mySpellSchools = schoolsToList(this.mySpellSchools);
+    const oppSpellSchools = schoolsToList(this.oppSpellSchools);
+    const empty =
+      myFatigue === 0 &&
+      oppFatigue === 0 &&
+      this.myMinionsDied === 0 &&
+      this.oppMinionsDied === 0 &&
+      mySpellSchools.length === 0 &&
+      oppSpellSchools.length === 0 &&
+      this.myCardsDrawn === 0;
+    if (!this.game.inGame && empty) return null;
+    return {
+      myFatigue,
+      oppFatigue,
+      myMinionsDied: this.myMinionsDied,
+      oppMinionsDied: this.oppMinionsDied,
+      mySpellSchools,
+      oppSpellSchools,
+      myCardsDrawn: this.myCardsDrawn,
+    };
   }
 
   private dbfOf(cardId: string): number | null {
@@ -441,6 +644,18 @@ export class Tracker {
       return { cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0, count };
     });
     played.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    const hand = [...this.oppHand.values()].map((rec) => {
+      const vm: OppHandCardVM = { turn: rec.turn, origin: rec.origin };
+      if (rec.cardId) {
+        vm.cardId = rec.cardId;
+        const card = this.cardsDb.get(rec.cardId);
+        if (card) {
+          vm.name = card.name;
+          vm.cost = card.cost;
+        }
+      }
+      return vm;
+    });
     const heroCard = this.heroes.get(this.oppId());
     return {
       klass: heroCard ? this.cardsDb.classOf(heroCard) : undefined,
@@ -448,10 +663,18 @@ export class Tracker {
       handSize: this.counts.oppHand,
       deckCount: this.counts.oppDeck,
       played,
+      hand,
+      mulliganCount: this.mulliganCount,
     };
   }
 
   gameVM(): GameVM {
-    return { ...this.game, myClass: this.classOfPlayer(this.myPlayerId) };
+    return {
+      ...this.game,
+      myClass: this.classOfPlayer(this.myPlayerId),
+      turnStartedAt: this.game.inGame && this.turnStartWall > 0 ? this.turnStartWall : undefined,
+      myThinkSec: Math.floor(this.myThinkMs / 1000),
+      oppThinkSec: Math.floor(this.oppThinkMs / 1000),
+    };
   }
 }

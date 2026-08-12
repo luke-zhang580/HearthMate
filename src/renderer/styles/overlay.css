@@ -182,6 +182,59 @@ body {
   flex-shrink: 0;
 }
 
+.hand-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hand-mulligan {
+  color: #8d87a5;
+  font-size: 10.5px;
+}
+
+.hand-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 6px 6px;
+  flex-shrink: 0;
+}
+
+.hand-chip {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e8e4f0;
+  background: rgba(40, 36, 58, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.hand-chip.origin-start {
+  color: #9a94b0;
+  border-color: rgba(154, 148, 176, 0.45);
+  background: rgba(50, 46, 64, 0.9);
+}
+
+.hand-chip.origin-created {
+  color: #8fd99c;
+  border-color: rgba(143, 217, 156, 0.55);
+  background: rgba(36, 58, 42, 0.95);
+}
+
+.hand-chip.known {
+  border-color: rgba(212, 175, 106, 0.85);
+  color: #ecd9ae;
+  box-shadow: 0 0 0 1px rgba(212, 175, 106, 0.25);
+}
+
 .placeholder {
   padding: 14px 12px;
   color: #9a94b0;
@@ -239,6 +292,28 @@ body {
 
 .row.secret-row.excluded .name {
   text-decoration: line-through;
+}
+
+/* ---------- 墓地 ---------- */
+.grave-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(212, 175, 106, 0.2);
+  flex-shrink: 0;
+}
+
+.grave-head {
+  color: #b7b0cc;
+  font-weight: 600;
+}
+
+.grave-sub {
+  color: #8d87a5;
+  font-size: 10.5px;
+  padding-top: 4px;
 }
 
 /* ---------- 可点击的卡牌行 ---------- */
@@ -359,4 +434,41 @@ body {
 #card-pop .pop-main .pop-fallback {
   width: 220px;
   min-height: 180px;
+}
+
+/* ---------- 机制计数器徽章 ---------- */
+.panel-counters {
+  padding: 4px 10px 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.panel-counters:empty {
+  display: none;
+}
+
+.counter-badge {
+  font-size: 10.5px;
+  color: #8d87a5;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 1px 6px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.panel-footer .think-line {
+  width: 100%;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: #7a748f;
+  text-align: center;
+}
+
+.panel-turn #turn-elapsed {
+  color: #9a94b0;
+  font-variant-numeric: tabular-nums;
 }

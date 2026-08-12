@@ -21,38 +21,56 @@ export const SECRET_TRIGGERS: Record<string, SecretTrigger[]> = {
   EX1_294: ['MINION_PLAYED'], // 镜像实体
   EX1_287: ['SPELL_PLAYED'], // 法术反制
   LOOT_101: ['MINION_PLAYED'], // 爆炸符文
-  ICC_082: ['MINION_PLAYED'], // 冰冻复制品
+  ICC_082: ['MINION_PLAYED'], // 寒冰克隆
   CFM_620: ['MINION_PLAYED'], // 变形药水
-  EX1_289: ['ATTACK_HERO'], // 寒冰屏障
+  MAW_006: ['MINION_PLAYED'], // 异议
+  EX1_289: ['ATTACK_HERO'], // 寒冰护体
   EX1_594: ['ATTACK_HERO_BY_MINION'], // 蒸发
-  DAL_575: ['ATTACK_HERO_BY_MINION'], // 火焰结界
-  DRG_270: ['SPELL_PLAYED'], // 虚灵之风传送门
+  ULD_239: ['ATTACK_HERO_BY_MINION'], // 火焰结界
+  REV_516: ['ATTACK_HERO_BY_MINION'], // 复仇之像
+  BT_003: ['SPELL_PLAYED'], // 虚空之风传送门
+  UNG_024: ['SPELL_PLAYED'], // 法术共鸣
   FP1_018: ['OPP_MINION_DIED'], // 复制
+  AT_002: ['OPP_MINION_DIED'], // 轮回
+  BAR_812: ['ATTACK_MINION'], // 绿洲盟军
+  TRL_400: ['ATTACK_MINION'], // 裂魂残像
   // ---- 猎人 ----
   EX1_611: ['ATTACK_BY_MINION'], // 冰冻陷阱
   EX1_610: ['ATTACK_HERO'], // 爆炸陷阱
-  EX1_554: ['ATTACK_MINION'], // 蛇形陷阱
-  ICC_200: ['ATTACK_MINION'], // 毒击陷阱
+  EX1_554: ['ATTACK_MINION'], // 毒蛇陷阱
+  ICC_200: ['ATTACK_MINION'], // 眼镜蛇陷阱
+  BT_203: ['ATTACK_MINION'], // 集群战术
+  TTN_504: ['ATTACK_MINION'], // 诱骗诡计
   LOOT_079: ['ATTACK_HERO'], // 游荡怪物
   EX1_533: ['ATTACK_HERO'], // 误导
-  AT_060: ['ATTACK_HERO'], // 熊怪陷阱
+  AT_060: ['ATTACK_HERO'], // 捕熊陷阱
   EX1_609: ['MINION_PLAYED'], // 狙击
-  KAR_004: ['SPELL_PLAYED'], // 猫的把戏
-  BAR_034: ['ATTACK_MINION'], // 群体战术
+  CFM_026: ['MINION_PLAYED'], // 军备宝箱
+  NX2_013: ['MINION_PLAYED'], // 僵尸蜂群
+  KAR_004: ['SPELL_PLAYED'], // 豹子戏法
+  ULD_152: ['SPELL_PLAYED'], // 压感陷阱
+  AV_226: ['SPELL_PLAYED'], // 冰霜陷阱
   // ---- 圣骑士 ----
   EX1_379: ['MINION_PLAYED'], // 忏悔
-  EX1_130: ['ATTACK_ANY'], // 高贵的牺牲
+  EX1_130: ['ATTACK_ANY'], // 崇高牺牲
   EX1_136: ['OPP_MINION_DIED'], // 救赎
   FP1_020: ['OPP_MINION_DIED'], // 复仇
-  DAL_570: ['SPELL_PLAYED'], // 永不投降！
-  CFM_800: ['OPP_MINION_DIED'], // 逃跑的科多兽
-  BOT_908: ['ATTACK_MINION'], // 自卫矩阵
-  BAR_871: ['ATTACK_MINION'], // 绿洲盟友
+  DAL_570: ['SPELL_PLAYED'], // 永不屈服
+  CFM_800: ['OPP_MINION_DIED'], // 战术撤离
+  BOT_908: ['ATTACK_MINION'], // 自动防御矩阵
+  WC_033: ['ATTACK_BY_MINION'], // 公正审判
+  EX1_132: ['ATTACK_HERO'], // 以眼还眼
   // ---- 潜行者 ----
-  CS3_016: ['MINION_PLAYED'], // 伏兵！
-  LOOT_204: ['OPP_MINION_DIED'], // 逢凶化吉
-  BT_042: ['ATTACK_MINION'], // 花言巧语
-  TSC_233: ['MINION_PLAYED'], // 绑架
+  BT_707: ['MINION_PLAYED'], // 伏击
+  REV_828: ['MINION_PLAYED'], // 绑架
+  LOOT_204: ['OPP_MINION_DIED'], // 诈死
+  BT_042: ['ATTACK_MINION'], // 偷天换日
+  LOOT_210: ['ATTACK_HERO_BY_MINION'], // 叛变
+  DMF_513: ['ATTACK_HERO_BY_MINION'], // 暗影克隆
+  LOOT_214: ['ATTACK_HERO'], // 闪避
+  BT_709: ['SPELL_PLAYED'], // 邪恶计谋
+  REV_827: ['SPELL_PLAYED'], // 缠人处境
+  SCH_706: ['END_MY_TURN'], // 抄袭
 };
 
 /** 核心系列/复刻卡归一化到基础 id */
