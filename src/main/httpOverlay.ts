@@ -7,7 +7,22 @@ export interface OverlayDeckJson {
 }
 
 /** 生成 OBS 浏览器源用的自包含 HTML（深色透明底、金色系） */
-export function buildDeckHtml(): string {
+export function buildDeckHtml(initial?: OverlayDeckJson | null): string {
+  const deck = initial ?? { name: '', totalRemaining: 0, cards: [] };
+  const safeJson = JSON.stringify(deck).replace(/</g, '\\u003c');
+  const rows =
+    deck.cards.length > 0
+      ? deck.cards
+          .map(
+            (c) =>
+              `<div class="row"><span class="name">${escapeHtml(c.name)}</span>` +
+              `<span class="cnt">×${escapeHtml(String(c.remaining))}</span></div>`,
+          )
+          .join('')
+      : '<div class="empty">—</div>';
+  const title = deck.name ? escapeHtml(deck.name) : '暂无卡组 / No deck';
+  const meta = deck.name ? `剩余 ${deck.totalRemaining || 0}` : '';
+
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -72,15 +87,16 @@ export function buildDeckHtml(): string {
 </head>
 <body>
 <div id="wrap">
-  <div id="title">—</div>
-  <div id="meta"></div>
-  <div id="list"></div>
+  <div id="title">${title}</div>
+  <div id="meta">${meta}</div>
+  <div id="list">${rows}</div>
 </div>
 <script>
 (function () {
   var title = document.getElementById('title');
   var meta = document.getElementById('meta');
   var list = document.getElementById('list');
+  var boot = ${safeJson};
   function esc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
@@ -110,12 +126,20 @@ export function buildDeckHtml(): string {
   function refresh() {
     fetch('/deck.json').then(function (r) { return r.json(); }).then(render).catch(function () {});
   }
-  refresh();
+  render(boot);
   setInterval(refresh, 2000);
 })();
 </script>
 </body>
 </html>`;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 export class HttpOverlayServer {
@@ -208,7 +232,8 @@ export class HttpOverlayServer {
       return;
     }
     if (req.method === 'GET' && (url === '/deck' || url === '/deck/')) {
-      const html = buildDeckHtml();
+      const deck = this.getDeck?.() ?? null;
+      const html = buildDeckHtml(deck);
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',

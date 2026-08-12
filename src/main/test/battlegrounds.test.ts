@@ -111,18 +111,50 @@ test('parser: emits BG entityTag whitelist (hero HP/armor + player place/tier)',
   assert.ok(by('PLAYER_TECH_LEVEL').some((e) => e.value === 3));
   assert.ok(by('PLAYER_LEADERBOARD_PLACE').some((e) => e.value === 1));
   assert.ok(by('NEXT_OPPONENT_PLAYER_ID').some((e) => e.value === 2));
-  // 随从 HEALTH 不应发出（本 fixture 未给随从 HEALTH；显式验证过滤）
+  // 战棋模式下随从战斗属性应发出（战斗快照需要）
   const minionHp: string[] = [
     P('FULL_ENTITY - Creating ID=99 CardID=BG22_401'),
     P('    tag=ZONE value=PLAY'),
     P('    tag=CONTROLLER value=2'),
     P('    tag=CARDTYPE value=MINION'),
     P('    tag=HEALTH value=7'),
+    P('    tag=ATK value=3'),
+    P('    tag=TAUNT value=1'),
   ];
   const before = tags.length;
   for (const line of minionHp) parser.handleLine(line);
-  const after = events.filter((e) => e.type === 'entityTag').length;
-  assert.equal(after, before, 'MINION HEALTH must not emit entityTag');
+  const afterTags = events.filter((e) => e.type === 'entityTag') as Extract<
+    PowerEvent,
+    { type: 'entityTag' }
+  >[];
+  assert.ok(afterTags.length > before, 'BG MINION HEALTH should emit entityTag');
+  assert.ok(afterTags.some((e) => e.entityId === 99 && e.tag === 'HEALTH' && e.value === 7));
+  assert.ok(afterTags.some((e) => e.entityId === 99 && e.tag === 'ATK' && e.value === 3));
+  assert.ok(afterTags.some((e) => e.entityId === 99 && e.tag === 'TAUNT' && e.value === 1));
+});
+
+test('parser: ranked game still filters MINION combat entityTags', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const line of [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    G('GameType=GT_RANKED'),
+    P('FULL_ENTITY - Creating ID=99 CardID=EX1_001'),
+    P('    tag=ZONE value=PLAY'),
+    P('    tag=CONTROLLER value=2'),
+    P('    tag=CARDTYPE value=MINION'),
+    P('    tag=HEALTH value=7'),
+    P('    tag=ATK value=3'),
+  ]) {
+    parser.handleLine(line);
+  }
+  const combatTags = events.filter(
+    (e) => e.type === 'entityTag' && (e.tag === 'HEALTH' || e.tag === 'ATK'),
+  );
+  assert.equal(combatTags.length, 0, 'ranked MINION combat tags must not emit');
 });
 
 test('tracker: bgVM heroes hp/armor/tier/place + lastBoard; ranked null', () => {

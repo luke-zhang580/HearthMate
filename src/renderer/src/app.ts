@@ -1453,6 +1453,7 @@ function renderSettings(): void {
   ($('#set-show-oppdeckguess') as HTMLInputElement).checked = s.showOppDeckGuess;
   ($('#set-show-effects') as HTMLInputElement).checked = s.showEffects;
   ($('#set-show-bg') as HTMLInputElement).checked = s.showBgPanel;
+  ($('#set-show-bgsim') as HTMLInputElement).checked = s.showBgSim !== false;
   ($('#set-notify-turn') as HTMLInputElement).checked = s.notifyTurnFlash;
   ($('#set-turn-sound') as HTMLInputElement).checked = s.turnSound;
   ($('#set-tray') as HTMLInputElement).checked = s.minimizeToTray;
@@ -1619,6 +1620,7 @@ function bindEvents(): void {
   bindCheck('#set-show-oppdeckguess', 'showOppDeckGuess');
   bindCheck('#set-show-effects', 'showEffects');
   bindCheck('#set-show-bg', 'showBgPanel');
+  bindCheck('#set-show-bgsim', 'showBgSim');
   bindCheck('#set-notify-turn', 'notifyTurnFlash');
   bindCheck('#set-turn-sound', 'turnSound');
   bindCheck('#set-tray', 'minimizeToTray');
