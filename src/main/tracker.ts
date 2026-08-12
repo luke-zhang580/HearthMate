@@ -66,6 +66,9 @@ export class Tracker {
   private entries = new Map<number, DeckEntry>(); // dbfId -> entry
   private created = new Map<string, number>(); // cardId -> count（对局中获得、洗入的牌）
   private oppPlayed = new Map<string, number>(); // cardId -> count
+  /** 手动导入的对手卡组（预组/已知套路推算） */
+  private oppEntries = new Map<number, DeckEntry>();
+  private oppDeckImported = false;
   /** 对手手牌逐张：entityId → 入手回合/来源/已知 cardId */
   private oppHand = new Map<
     number,
@@ -153,6 +156,36 @@ export class Tracker {
   clearManualDeck(): void {
     this.manualCode = null;
     this.applyActiveDeck();
+    this.onChange();
+  }
+
+  /** 导入对手卡组码；失败返回 'invalid'，成功 null */
+  importOpponentDeck(text: string): string | null {
+    const code = extractDeckstring(text);
+    if (!code) return 'invalid';
+    try {
+      const def = decodeDeckstring(code);
+      this.oppEntries.clear();
+      for (const [dbf, count] of def.cards) {
+        const cur = this.oppEntries.get(dbf);
+        if (cur) cur.initial += count, (cur.remaining += count);
+        else this.oppEntries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
+      }
+      this.oppDeckImported = true;
+      // 对局中导入：把已打出的牌立即结算进 remaining
+      for (const [cardId, n] of this.oppPlayed) {
+        for (let i = 0; i < n; i++) this.oppDecRemaining(cardId);
+      }
+      this.onChange();
+      return null;
+    } catch {
+      return 'invalid';
+    }
+  }
+
+  clearOpponentDeck(): void {
+    this.oppEntries.clear();
+    this.oppDeckImported = false;
     this.onChange();
   }
 
