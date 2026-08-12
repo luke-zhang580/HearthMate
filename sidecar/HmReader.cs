@@ -1014,6 +1014,14 @@ internal static class Snapshot
                         if (scene.HasValue) sb.Append(",\"scene\":").Append(scene.Value);
                         if (rankJson != null) sb.Append(",\"rank\":").Append(rankJson);
                         if (bg.HasValue) sb.Append(",\"bgRating\":").Append(bg.Value);
+                        // 诊断：有类表但读不出场景时标一下（便于实机对照字段/偏移）
+                        if (!scene.HasValue && classes.ContainsKey("SceneMgr"))
+                        {
+                            var sm = classes["SceneMgr"];
+                            sb.Append(",\"l3note\":\"SceneMgr fields=").Append(sm.Fields.Count)
+                              .Append(" vtable=").Append(sm.VTable != IntPtr.Zero ? "1" : "0")
+                              .Append(" vtsz=").Append(sm.VTableSize).Append('"');
+                        }
                     }
                     catch
                     {
