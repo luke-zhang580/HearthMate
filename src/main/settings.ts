@@ -48,6 +48,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     httpOverlayPort: 9666,
     /** 联网拉取 Firestone 公开环境统计（默认关闭） */
     cloudStatsEnabled: false,
+    /** 实验性只读内存侧车（默认关闭） */
+    memoryReaderEnabled: false,
   };
 }
 

@@ -227,7 +227,7 @@ export interface BgVM {
    * 本地战斗模拟胜率（百分比 0–100 取整）；关闭设置或数据不足时为 null/缺省。
    * 简化估算，非完整 Bob's Buddy。
    */
-  simResult?: { win: number; tie: number; loss: number } | null;
+  simResult?: { win: number; tie: number; loss: number; engine?: 'pro' | 'basic' } | null;
   /** 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC */
   simTiers?: { mine: number; opp: number };
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
@@ -276,6 +276,14 @@ export interface HsVM {
   httpOverlayUrl?: string;
   /** Firestone 公开统计最近成功更新时间（epoch ms）；未启用或尚无数据时缺省 */
   cloudStatsUpdatedAt?: number;
+  /** 实验性只读内存侧车状态；未启用时缺省 */
+  memReader?: {
+    attached: boolean;
+    scene?: number;
+    rank?: string;
+    bgRating?: number;
+    error?: string;
+  };
 }
 
 export interface CardsDbVM {
@@ -377,6 +385,11 @@ export interface AppSettings {
   httpOverlayPort: number;
   /** 联网拉取 Firestone 公开环境统计（默认关闭） */
   cloudStatsEnabled: boolean;
+  /**
+   * 实验性只读内存侧车（unityspy 风格）。
+   * 只读进程内存、不注入、不修改游戏；默认关闭。
+   */
+  memoryReaderEnabled: boolean;
 }
 
 /** 对局中打出的牌（写入战绩时已解析好 name） */

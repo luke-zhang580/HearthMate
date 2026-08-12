@@ -1,4 +1,5 @@
 import { simulateBattle, type SimMinion } from './bgSim';
+import { simulateBattlePro } from './bgSimPro';
 import type { ArchetypeDb } from './archetypes';
 import { CardsDb, type CardData } from './cards';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
@@ -243,9 +244,16 @@ export class Tracker {
   /** 战斗开始时我方阵容快照 */
   private myCombatBoard: BgBoardSnap | null = null;
   /** 本地战斗模拟胜率（百分比）；无数据或关闭设置为 null */
-  private bgSimResult: { win: number; tie: number; loss: number } | null = null;
+  private bgSimResult: {
+    win: number;
+    tie: number;
+    loss: number;
+    engine?: 'pro' | 'basic';
+  } | null = null;
   /** 最近一次模拟使用的酒馆等级 */
   private bgSimTiers: { mine: number; opp: number } | null = null;
+  /** 异步 pro 模拟序号：过期结果丢弃 */
+  private bgSimProSeq = 0;
   /** 本局异常 cardId（一局通常 0~1，偶发两个时保留先见到的） */
   private bgAnomalyCardId: string | null = null;
   /** 我方饰品：entityId → cardId（去重） */
@@ -1203,17 +1211,19 @@ export class Tracker {
 
   /**
    * 双方阵容就绪且 showBgSim 时跑本地模拟，写入百分比胜率。
-   * 悬浮层「重摆」通过 IPC simulate-bg-battle 重跑，不改动此处快照。
+   * 先同步 basic 兜底，再异步 Firestone pro 覆盖；悬浮层「重摆」走 IPC。
    */
   private refreshBgSim(): void {
     if (!this.bgMode || this.getSettings().showBgSim === false) {
+      this.bgSimProSeq++;
       this.bgSimResult = null;
       this.bgSimTiers = null;
       return;
     }
-    const mine = this.myCombatBoard?.cards;
-    const opp = this.latestOppBoardCards();
-    if (!mine?.length || !opp?.length) {
+    const mineCards = this.myCombatBoard?.cards;
+    const oppCards = this.latestOppBoardCards();
+    if (!mineCards?.length || !oppCards?.length) {
+      this.bgSimProSeq++;
       this.bgSimResult = null;
       this.bgSimTiers = null;
       return;
@@ -1222,14 +1232,32 @@ export class Tracker {
     const oppPid = this.bgNextOppPid || 0;
     const oppTier = oppPid ? this.bgTechLevelForPlayer(oppPid) : 1;
     this.bgSimTiers = { mine: myTier, opp: oppTier };
-    const r = simulateBattle(
-      mine.map((c) => this.cardToSim(c)),
-      opp.map((c) => this.cardToSim(c)),
-      myTier,
-      oppTier,
-    );
-    const pct = (n: number) => Math.round((n / r.iterations) * 100);
-    this.bgSimResult = { win: pct(r.win), tie: pct(r.tie), loss: pct(r.loss) };
+    const mine = mineCards.map((c) => this.cardToSim(c));
+    const opp = oppCards.map((c) => this.cardToSim(c));
+    const basic = simulateBattle(mine, opp, myTier, oppTier);
+    const pct = (n: number, iters: number) => Math.round((n / iters) * 100);
+    this.bgSimResult = {
+      win: pct(basic.win, basic.iterations),
+      tie: pct(basic.tie, basic.iterations),
+      loss: pct(basic.loss, basic.iterations),
+      engine: 'basic',
+    };
+
+    const myHero = [...this.heroesBg.values()].find((h) => h.playerId === this.myPlayerId)?.heroCardId;
+    const oppHeroEid = oppPid ? this.bgPlayerHero.get(oppPid) : undefined;
+    const oppHero = oppHeroEid ? this.heroesBg.get(oppHeroEid)?.heroCardId : undefined;
+    const seq = ++this.bgSimProSeq;
+    void simulateBattlePro(mine, opp, { myHero, oppHero, myTier, oppTier }).then((pro) => {
+      if (seq !== this.bgSimProSeq) return;
+      if (!pro) return;
+      this.bgSimResult = {
+        win: pct(pro.win, pro.iterations),
+        tie: pct(pro.tie, pro.iterations),
+        loss: pct(pro.loss, pro.iterations),
+        engine: 'pro',
+      };
+      this.onChange();
+    });
   }
 
   /** 维护我方场上随从 Map（MINION 判定复用对手快照模式） */
@@ -2002,3 +2030,4 @@ export class Tracker {
     };
   }
 }
+

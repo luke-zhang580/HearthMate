@@ -36,11 +36,13 @@ import { officialImages } from './officialCards';
 import { QualityStore } from './quality';
 import { defaultSettings, SettingsStore } from './settings';
 import { HttpOverlayServer } from './httpOverlay';
+import { MemoryReaderService } from './memoryReader';
 import { ObsClient } from './obs';
 import { MatchStore, matchesToCsv } from './stats';
 import { Tracker } from './tracker';
 import { TwitchBot } from './twitchBot';
 import { simulateBattle, type SimMinion } from './bgSim';
+import { setBgSimProCacheDir, setBgSimProEnabled, simulateBattlePro } from './bgSimPro';
 import type { AppState, OppVM } from './types';
 
 const SMOKE = process.argv.includes('--smoke');
@@ -77,6 +79,8 @@ let cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
 let cloudArchetypes: Map<string, ConstructedArchetypeCloudStat> | null = null;
 let cloudStatsUpdatedAt: number | undefined;
 let cloudRefreshTimer: ReturnType<typeof setInterval> | null = null;
+/** 实验性只读内存侧车 */
+let memoryReader: MemoryReaderService | null = null;
 let cloudStartupTimer: ReturnType<typeof setTimeout> | null = null;
 let tracker: Tracker;
 let matches: MatchStore;
@@ -202,6 +206,9 @@ function buildState(): AppState {
           : httpOverlay?.url
         : undefined,
       cloudStatsUpdatedAt,
+      memReader: settings.all.memoryReaderEnabled
+        ? memoryReader?.current ?? { attached: false }
+        : undefined,
     },
     cardsDb: {
       status: cardsDb.status,
@@ -451,6 +458,14 @@ function syncCloudStats(): void {
   cloudRefreshTimer = setInterval(() => {
     void refreshCloudStats();
   }, CLOUD_CACHE_TTL_MS);
+}
+
+function syncMemoryReader(): void {
+  if (!memoryReader) {
+    memoryReader = new MemoryReaderService();
+    memoryReader.onChange = () => broadcast();
+  }
+  memoryReader.setEnabled(!!settings.all.memoryReaderEnabled);
 }
 
 function readAppVersion(): string {
@@ -849,6 +864,7 @@ function registerIpc(): void {
     }
     if ('httpOverlayEnabled' in patch || 'httpOverlayPort' in patch) syncHttpOverlay();
     if ('cloudStatsEnabled' in patch) syncCloudStats();
+    if ('memoryReaderEnabled' in patch) syncMemoryReader();
     broadcast();
   });
 
@@ -1060,10 +1076,10 @@ function registerIpc(): void {
     tracker.toggleSecret(String(cardId));
   });
 
-  /** 战棋本地战斗模拟（悬浮层「重摆」重跑） */
+  /** 战棋本地战斗模拟（悬浮层「重摆」重跑；pro 优先，失败回退 basic） */
   ipcMain.handle(
     'simulate-bg-battle',
-    (
+    async (
       _e,
       payload: {
         mine: SimMinion[];
@@ -1071,19 +1087,45 @@ function registerIpc(): void {
         myTier?: number;
         oppTier?: number;
         iterations?: number;
+        myHero?: string;
+        oppHero?: string;
       },
     ) => {
       const mine = Array.isArray(payload?.mine) ? payload.mine : [];
       const opp = Array.isArray(payload?.opp) ? payload.opp : [];
-      const r = simulateBattle(
-        mine,
-        opp,
-        Math.max(1, payload?.myTier ?? 1),
-        Math.max(1, payload?.oppTier ?? 1),
-        payload?.iterations,
-      );
-      const pct = (n: number) => Math.round((n / r.iterations) * 100);
-      return { win: pct(r.win), tie: pct(r.tie), loss: pct(r.loss) };
+      const myTier = Math.max(1, payload?.myTier ?? 1);
+      const oppTier = Math.max(1, payload?.oppTier ?? 1);
+      const pct = (n: number, iters: number) => Math.round((n / iters) * 100);
+      try {
+        const pro = await simulateBattlePro(
+          mine,
+          opp,
+          {
+            myHero: payload?.myHero,
+            oppHero: payload?.oppHero,
+            myTier,
+            oppTier,
+          },
+          payload?.iterations,
+        );
+        if (pro) {
+          return {
+            win: pct(pro.win, pro.iterations),
+            tie: pct(pro.tie, pro.iterations),
+            loss: pct(pro.loss, pro.iterations),
+            engine: 'pro' as const,
+          };
+        }
+      } catch (e) {
+        console.warn('[simulate-bg-battle] pro failed', e);
+      }
+      const r = simulateBattle(mine, opp, myTier, oppTier, payload?.iterations);
+      return {
+        win: pct(r.win, r.iterations),
+        tie: pct(r.tie, r.iterations),
+        loss: pct(r.loss, r.iterations),
+        engine: 'basic' as const,
+      };
     },
   );
 
@@ -1162,6 +1204,8 @@ app.whenReady().then(() => {
   }
 
   cardsDb = new CardsDb(path.join(userData, 'cards'));
+  setBgSimProCacheDir(path.join(userData, 'cards'));
+  setBgSimProEnabled(true);
   // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）
   cardsDb.loadRelated([
     path.join(userData, 'cards', 'related-cards.json'),
@@ -1262,6 +1306,7 @@ app.whenReady().then(() => {
   syncTwitchBot();
   syncHttpOverlay();
   syncCloudStats();
+  syncMemoryReader();
 
   setInterval(checkHsProcess, 8000);
   checkHsProcess();
@@ -1322,6 +1367,11 @@ app.on('before-quit', () => {
     /* ignore */
   }
   stopCloudStats();
+  try {
+    memoryReader?.stop();
+  } catch {
+    /* ignore */
+  }
   destroyExtraWindows();
   destroyTray();
 });

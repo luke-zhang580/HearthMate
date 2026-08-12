@@ -4,3 +4,5 @@ release/
 .cache/
 *.log
 .DS_Store
+sidecar/*.exe
+sidecar/*.pdb

@@ -161,6 +161,11 @@ interface AppSettings {
   httpOverlayPort: number;
   /** 联网拉取 Firestone 公开环境统计（默认关闭） */
   cloudStatsEnabled: boolean;
+  /**
+   * 实验性只读内存侧车（unityspy 风格）。
+   * 只读进程内存、不注入、不修改游戏；默认关闭。
+   */
+  memoryReaderEnabled: boolean;
 }
 
 interface SecretCardVM {
@@ -275,7 +280,7 @@ interface BgVM {
   /** 上次战斗开始时我方场上随从快照 */
   myCombatBoard?: BgBoardSnapVM;
   /** 本地战斗模拟胜率（百分比 0–100）；不足或关闭时为 null */
-  simResult?: { win: number; tie: number; loss: number } | null;
+  simResult?: { win: number; tie: number; loss: number; engine?: 'pro' | 'basic' } | null;
   /** 模拟用酒馆等级（我方 / 对手） */
   simTiers?: { mine: number; opp: number };
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
@@ -412,6 +417,14 @@ interface AppState {
     httpOverlayUrl?: string;
     /** Firestone 公开统计最近成功更新时间（epoch ms） */
     cloudStatsUpdatedAt?: number;
+    /** 实验性只读内存侧车状态；未启用时缺省 */
+    memReader?: {
+      attached: boolean;
+      scene?: number;
+      rank?: string;
+      bgRating?: number;
+      error?: string;
+    };
   };
   cardsDb: {
     status: 'idle' | 'downloading' | 'ready' | 'error';
@@ -498,7 +511,7 @@ interface Window {
       myTier?: number;
       oppTier?: number;
       iterations?: number;
-    }): Promise<{ win: number; tie: number; loss: number }>;
+    }): Promise<{ win: number; tie: number; loss: number; engine?: 'pro' | 'basic' }>;
     /** 剪贴板检测到卡组码时回调 */
     onClipboardDeck(cb: (code: string) => void): void;
   };

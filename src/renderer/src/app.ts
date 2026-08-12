@@ -609,6 +609,27 @@ function renderStatus(): void {
   } else {
     setV('#st-cloud', t('status.cloudStats.off'), '');
   }
+
+  const memRow = $('#st-mem-row');
+  if (state.settings.memoryReaderEnabled) {
+    memRow.classList.remove('hidden');
+    const mr = hs.memReader;
+    if (!mr) {
+      setV('#st-mem', t('status.memReader.pending'), 'warn');
+    } else if (mr.error) {
+      setV('#st-mem', mr.error, 'err');
+    } else if (!mr.attached) {
+      setV('#st-mem', t('status.memReader.detached'), 'warn');
+    } else {
+      const bits: string[] = [t('status.memReader.attached')];
+      if (typeof mr.scene === 'number') bits.push(`scene=${mr.scene}`);
+      if (mr.rank) bits.push(mr.rank);
+      if (typeof mr.bgRating === 'number') bits.push(`BG ${mr.bgRating}`);
+      setV('#st-mem', bits.join(' · '), 'ok');
+    }
+  } else {
+    memRow.classList.add('hidden');
+  }
 }
 
 /* ---------- 卡组页 ---------- */
@@ -1547,6 +1568,7 @@ function renderSettings(): void {
   ($('#set-twitch') as HTMLInputElement).checked = !!s.twitchEnabled;
   ($('#set-http-overlay') as HTMLInputElement).checked = !!s.httpOverlayEnabled;
   ($('#set-cloud-stats') as HTMLInputElement).checked = !!s.cloudStatsEnabled;
+  ($('#set-memory-reader') as HTMLInputElement).checked = !!s.memoryReaderEnabled;
   setIfIdle($('#set-hotkey') as HTMLInputElement, s.hotkeyToggleOverlay);
   setIfIdle($('#set-scale') as HTMLInputElement, String(s.overlayScale));
   setIfIdle($('#set-opacity') as HTMLInputElement, String(s.overlayOpacity));
@@ -1715,6 +1737,7 @@ function bindEvents(): void {
   bindCheck('#set-twitch', 'twitchEnabled');
   bindCheck('#set-http-overlay', 'httpOverlayEnabled');
   bindCheck('#set-cloud-stats', 'cloudStatsEnabled');
+  bindCheck('#set-memory-reader', 'memoryReaderEnabled');
 
   ($('#set-hotkey') as HTMLInputElement).addEventListener('change', (e) => {
     void window.api.setSetting({ hotkeyToggleOverlay: (e.target as HTMLInputElement).value.trim() });

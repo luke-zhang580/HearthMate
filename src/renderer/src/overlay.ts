@@ -18,7 +18,7 @@ let bgCombatCollapsed = true;
 /** 战棋「重摆」模式：本地调整我方顺序并重跑模拟 */
 let bgResimMode = false;
 let bgResimMine: BgBoardCardVM[] | null = null;
-let bgResimOdds: { win: number; tie: number; loss: number } | null = null;
+let bgResimOdds: { win: number; tie: number; loss: number; engine?: 'pro' | 'basic' } | null = null;
 /** 战棋随从池种族筛选：null/'ALL' = 全部 */
 let bgPoolRaceFilter: string | null = null;
 let resize: {
@@ -1178,9 +1178,8 @@ function renderBgLastCombatSection(body: HTMLElement): void {
   const odds = bgResimMode && bgResimOdds ? bgResimOdds : bg.simResult;
   let headText = `${bgCombatCollapsed ? '▸' : '▾'} ${t('bg.lastCombat')}`;
   if (odds && state.settings.showBgSim !== false) {
-    headText +=
-      ' · ' +
-      fmt('bg.simEstimate', { w: odds.win, t: odds.tie, l: odds.loss });
+    const simKey = odds.engine === 'pro' ? 'bg.simPro' : 'bg.simEstimate';
+    headText += ' · ' + fmt(simKey, { w: odds.win, t: odds.tie, l: odds.loss });
   }
   head.textContent = headText;
   head.title = t('bg.simNote');

@@ -1,0 +1,1103 @@
+// HearthMate 只读内存侧车（unityspy 风格）
+// 不注入、不调用远程函数；仅 OpenProcess + ReadProcessMemory。
+// 算法参考：https://github.com/hackf5/unityspy（MIT）AssemblyImageFactory / MonoLibraryOffsets。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+internal static class Native
+{
+    public const uint PROCESS_VM_READ = 0x0010;
+    public const uint PROCESS_QUERY_INFORMATION = 0x0400;
+    public const uint LIST_MODULES_ALL = 0x03;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr h);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool ReadProcessMemory(
+        IntPtr hProcess, IntPtr address, byte[] buffer, int size, out int read);
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern bool EnumProcessModulesEx(
+        IntPtr hProcess, IntPtr[] modules, int cb, out int needed, uint filter);
+
+    [DllImport("psapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern uint GetModuleFileNameEx(
+        IntPtr hProcess, IntPtr hModule, StringBuilder baseName, uint size);
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern bool GetModuleInformation(
+        IntPtr hProcess, IntPtr hModule, out MODULEINFO info, uint cb);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MODULEINFO
+    {
+        public IntPtr BaseOfDll;
+        public uint SizeOfImage;
+        public IntPtr EntryPoint;
+    }
+}
+
+/// <summary>Mono 结构偏移（摘自 unityspy MonoLibraryOffsets，x64 PE）。</summary>
+internal sealed class MonoOffsets
+{
+    public int AssemblyImage;
+    public int ReferencedAssemblies;
+    public int ImageClassCache;
+    public int HashTableSize;
+    public int HashTableTable;
+    public int TypeDefinitionFieldSize;
+    public int TypeDefinitionBitFields;
+    public int TypeDefinitionClassKind;
+    public int TypeDefinitionParent;
+    public int TypeDefinitionNestedIn;
+    public int TypeDefinitionName;
+    public int TypeDefinitionNamespace;
+    public int TypeDefinitionVTableSize;
+    public int TypeDefinitionSize;
+    public int TypeDefinitionFields;
+    public int TypeDefinitionByValArg;
+    public int TypeDefinitionRuntimeInfo;
+    public int TypeDefinitionFieldCount;
+    public int TypeDefinitionNextClassCache;
+    public int TypeDefinitionRuntimeInfoDomainVTables;
+    public int VTable;
+
+    public static MonoOffsets Unity2021_2022_x64()
+    {
+        return new MonoOffsets
+        {
+            AssemblyImage = 0x60,
+            ReferencedAssemblies = 0xa0,
+            ImageClassCache = 0x4d0,
+            HashTableSize = 0x18,
+            HashTableTable = 0x20,
+            TypeDefinitionFieldSize = 0x20,
+            TypeDefinitionBitFields = 0x20,
+            TypeDefinitionClassKind = 0x1b,
+            TypeDefinitionParent = 0x30,
+            TypeDefinitionNestedIn = 0x38,
+            TypeDefinitionName = 0x48,
+            TypeDefinitionNamespace = 0x50,
+            TypeDefinitionVTableSize = 0x5C,
+            TypeDefinitionSize = 0x90,
+            TypeDefinitionFields = 0x98,
+            TypeDefinitionByValArg = 0xB8,
+            TypeDefinitionRuntimeInfo = 0xD0,
+            TypeDefinitionFieldCount = 0xE0,
+            TypeDefinitionNextClassCache = 0xE4,
+            TypeDefinitionRuntimeInfoDomainVTables = 0x8,
+            VTable = 0x48,
+        };
+    }
+
+    public static MonoOffsets Unity2019_2020_x64()
+    {
+        return new MonoOffsets
+        {
+            AssemblyImage = 0x60,
+            ReferencedAssemblies = 0xc8,
+            ImageClassCache = 0x4c0,
+            HashTableSize = 0x18,
+            HashTableTable = 0x20,
+            TypeDefinitionFieldSize = 0x20,
+            TypeDefinitionBitFields = 0x20,
+            TypeDefinitionClassKind = 0x2a,
+            TypeDefinitionParent = 0x30,
+            TypeDefinitionNestedIn = 0x38,
+            TypeDefinitionName = 0x48,
+            TypeDefinitionNamespace = 0x50,
+            TypeDefinitionVTableSize = 0x5c,
+            TypeDefinitionSize = 0x90,
+            TypeDefinitionFields = 0x98,
+            TypeDefinitionByValArg = 0xb8,
+            TypeDefinitionRuntimeInfo = 0xd0,
+            TypeDefinitionFieldCount = 0xe0,
+            TypeDefinitionNextClassCache = 0xe4,
+            TypeDefinitionRuntimeInfoDomainVTables = 0x8,
+            VTable = 0x40,
+        };
+    }
+}
+
+internal sealed class ProcMem : IDisposable
+{
+    public IntPtr Handle { get; private set; }
+    public int Pid { get; private set; }
+    public const int PtrSize = 8;
+
+    public ProcMem(int pid)
+    {
+        Pid = pid;
+        Handle = Native.OpenProcess(Native.PROCESS_VM_READ | Native.PROCESS_QUERY_INFORMATION, false, pid);
+        if (Handle == IntPtr.Zero)
+            throw new InvalidOperationException("OpenProcess failed: " + Marshal.GetLastWin32Error());
+    }
+
+    public void Dispose()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            Native.CloseHandle(Handle);
+            Handle = IntPtr.Zero;
+        }
+    }
+
+    public bool TryRead(IntPtr addr, byte[] buf)
+    {
+        if (addr == IntPtr.Zero || buf == null || buf.Length == 0) return false;
+        int read;
+        if (!Native.ReadProcessMemory(Handle, addr, buf, buf.Length, out read)) return false;
+        return read == buf.Length;
+    }
+
+    public bool TryReadInt32(IntPtr addr, out int value)
+    {
+        value = 0;
+        var b = new byte[4];
+        if (!TryRead(addr, b)) return false;
+        value = BitConverter.ToInt32(b, 0);
+        return true;
+    }
+
+    public bool TryReadUInt32(IntPtr addr, out uint value)
+    {
+        value = 0;
+        var b = new byte[4];
+        if (!TryRead(addr, b)) return false;
+        value = BitConverter.ToUInt32(b, 0);
+        return true;
+    }
+
+    public bool TryReadPtr(IntPtr addr, out IntPtr value)
+    {
+        value = IntPtr.Zero;
+        var b = new byte[PtrSize];
+        if (!TryRead(addr, b)) return false;
+        value = new IntPtr(BitConverter.ToInt64(b, 0));
+        return true;
+    }
+
+    public bool TryReadAscii(IntPtr addr, out string s, int max = 256)
+    {
+        s = null;
+        if (addr == IntPtr.Zero) return false;
+        var b = new byte[max];
+        if (!TryRead(addr, b)) return false;
+        int n = 0;
+        while (n < b.Length && b[n] != 0) n++;
+        s = Encoding.ASCII.GetString(b, 0, n);
+        return true;
+    }
+
+    public byte[] ReadBytes(IntPtr addr, int size)
+    {
+        var b = new byte[size];
+        if (!TryRead(addr, b)) return null;
+        return b;
+    }
+}
+
+internal struct ModuleInfo
+{
+    public string Name;
+    public IntPtr Base;
+    public int Size;
+    public string Path;
+}
+
+internal static class ProcessFinder
+{
+    public const string ProcName = "Hearthstone";
+    public const string MonoDll = "mono-2.0-bdwgc.dll";
+
+    public static bool TryFind(out int pid, out ModuleInfo mono)
+    {
+        pid = 0;
+        mono = default(ModuleInfo);
+        Process[] procs;
+        try { procs = Process.GetProcessesByName(ProcName); }
+        catch { return false; }
+        if (procs == null || procs.Length == 0) return false;
+
+        foreach (var p in procs)
+        {
+            try
+            {
+                using (var mem = new ProcMem(p.Id))
+                {
+                    ModuleInfo found;
+                    if (TryFindMono(mem, out found))
+                    {
+                        pid = p.Id;
+                        mono = found;
+                        return true;
+                    }
+                }
+            }
+            catch { /* 下一进程 */ }
+            finally
+            {
+                try { p.Dispose(); } catch { }
+            }
+        }
+        // 进程在但尚未加载 mono
+        try
+        {
+            pid = procs[0].Id;
+            foreach (var p in procs) try { p.Dispose(); } catch { }
+        }
+        catch { }
+        return false;
+    }
+
+    public static bool TryFindMono(ProcMem mem, out ModuleInfo mono)
+    {
+        mono = default(ModuleInfo);
+        var mods = new IntPtr[1024];
+        int needed;
+        if (!Native.EnumProcessModulesEx(mem.Handle, mods, mods.Length * IntPtr.Size, out needed, Native.LIST_MODULES_ALL))
+            return false;
+        int count = needed / IntPtr.Size;
+        for (int i = 0; i < count && i < mods.Length; i++)
+        {
+            var sb = new StringBuilder(1024);
+            if (Native.GetModuleFileNameEx(mem.Handle, mods[i], sb, (uint)sb.Capacity) == 0) continue;
+            string path = sb.ToString();
+            string name = Path.GetFileName(path);
+            if (!string.Equals(name, MonoDll, StringComparison.OrdinalIgnoreCase)) continue;
+            Native.MODULEINFO mi;
+            if (!Native.GetModuleInformation(mem.Handle, mods[i], out mi, (uint)Marshal.SizeOf(typeof(Native.MODULEINFO))))
+                continue;
+            mono = new ModuleInfo
+            {
+                Name = name,
+                Base = mi.BaseOfDll,
+                Size = (int)mi.SizeOfImage,
+                Path = path,
+            };
+            return true;
+        }
+        return false;
+    }
+}
+
+/// <summary>PE 导出表：定位 mono_get_root_domain（纯读，不调用）。</summary>
+internal static class PeExport
+{
+    public static bool TryGetRootDomainFn(ProcMem mem, ModuleInfo mono, out IntPtr fn)
+    {
+        fn = IntPtr.Zero;
+        // 只读导出目录相关头部，避免整模块拷贝过大；失败再读完整 Size
+        byte[] dump = mem.ReadBytes(mono.Base, Math.Min(mono.Size, 8 * 1024 * 1024));
+        if (dump == null || dump.Length < 0x100) return false;
+
+        int lfanew = BitConverter.ToInt32(dump, 0x3c);
+        if (lfanew <= 0 || lfanew + 0x90 >= dump.Length) return false;
+        // PE32+ export directory RVA @ optional header + 0x88
+        int exportRva = BitConverter.ToInt32(dump, lfanew + 0x88);
+        if (exportRva <= 0 || exportRva + 0x28 >= dump.Length) return false;
+
+        int numNames = BitConverter.ToInt32(dump, exportRva + 0x18);
+        int funcsRva = BitConverter.ToInt32(dump, exportRva + 0x1c);
+        int namesRva = BitConverter.ToInt32(dump, exportRva + 0x20);
+        int ordsRva = BitConverter.ToInt32(dump, exportRva + 0x24);
+        if (numNames <= 0 || funcsRva <= 0 || namesRva <= 0) return false;
+
+        for (int i = 0; i < numNames; i++)
+        {
+            int nameRvaOff = namesRva + i * 4;
+            if (nameRvaOff + 4 > dump.Length) break;
+            int nameRva = BitConverter.ToInt32(dump, nameRvaOff);
+            if (nameRva <= 0 || nameRva >= dump.Length) continue;
+            string name = ReadAscii(dump, nameRva);
+            if (name != "mono_get_root_domain") continue;
+
+            int ordOff = ordsRva + i * 2;
+            if (ordOff + 2 > dump.Length) break;
+            ushort ord = BitConverter.ToUInt16(dump, ordOff);
+            int funcOff = funcsRva + ord * 4;
+            if (funcOff + 4 > dump.Length) break;
+            int funcRva = BitConverter.ToInt32(dump, funcOff);
+            fn = new IntPtr(mono.Base.ToInt64() + funcRva);
+            return fn != IntPtr.Zero;
+        }
+        return false;
+    }
+
+    static string ReadAscii(byte[] dump, int start)
+    {
+        int n = start;
+        while (n < dump.Length && dump[n] != 0) n++;
+        return Encoding.ASCII.GetString(dump, start, n - start);
+    }
+}
+
+/// <summary>从 mono_get_root_domain 机器码解析根域指针（unityspy x64 PE）。</summary>
+internal static class MonoDomain
+{
+    public static bool TryGetRootDomain(ProcMem mem, IntPtr rootDomainFn, out IntPtr domain)
+    {
+        domain = IntPtr.Zero;
+        // mov rax,[rip+disp32]; ret  →  48 8B 05 xx xx xx xx  C3
+        // rip 相对：fn+3 处 disp32，有效地址 = fn+7+disp32
+        int disp;
+        if (!mem.TryReadInt32(new IntPtr(rootDomainFn.ToInt64() + 3), out disp)) return false;
+        IntPtr slot = new IntPtr(rootDomainFn.ToInt64() + 7 + disp);
+        return mem.TryReadPtr(slot, out domain) && domain != IntPtr.Zero;
+    }
+
+    public static bool TryFindAssemblyImage(
+        ProcMem mem, IntPtr domain, MonoOffsets off, string assemblyName,
+        out IntPtr image, out int assemblyCount, out bool found)
+    {
+        image = IntPtr.Zero;
+        assemblyCount = 0;
+        found = false;
+        IntPtr list;
+        if (!mem.TryReadPtr(new IntPtr(domain.ToInt64() + off.ReferencedAssemblies), out list))
+            return false;
+
+        for (IntPtr node = list; node != IntPtr.Zero; )
+        {
+            IntPtr assembly;
+            if (!mem.TryReadPtr(node, out assembly)) break;
+            if (assembly != IntPtr.Zero)
+            {
+                assemblyCount++;
+                IntPtr namePtr;
+                if (mem.TryReadPtr(new IntPtr(assembly.ToInt64() + ProcMem.PtrSize * 2), out namePtr))
+                {
+                    string name;
+                    if (mem.TryReadAscii(namePtr, out name) && name == assemblyName)
+                    {
+                        if (mem.TryReadPtr(new IntPtr(assembly.ToInt64() + off.AssemblyImage), out image)
+                            && image != IntPtr.Zero)
+                        {
+                            found = true;
+                            return true;
+                        }
+                    }
+                }
+            }
+            if (!mem.TryReadPtr(new IntPtr(node.ToInt64() + ProcMem.PtrSize), out node)) break;
+            if (assemblyCount > 512) break;
+        }
+        return true;
+    }
+}
+
+internal sealed class FieldInfo
+{
+    public string Name;
+    public int Offset;
+    public bool IsStatic;
+    public byte TypeCode; // mono type attrs >> 16
+}
+
+internal sealed class ClassInfo
+{
+    public IntPtr Address;
+    public string Name;
+    public string Namespace;
+    public string FullName;
+    public IntPtr VTable;
+    public int VTableSize;
+    public int FieldCount;
+    public List<FieldInfo> Fields = new List<FieldInfo>();
+    public IntPtr Parent;
+}
+
+internal static class MonoImage
+{
+    public static Dictionary<string, ClassInfo> LoadClasses(ProcMem mem, IntPtr image, MonoOffsets off)
+    {
+        var byName = new Dictionary<string, ClassInfo>(StringComparer.Ordinal);
+        uint cacheSize;
+        IntPtr table;
+        if (!mem.TryReadUInt32(new IntPtr(image.ToInt64() + off.ImageClassCache + off.HashTableSize), out cacheSize))
+            return byName;
+        if (!mem.TryReadPtr(new IntPtr(image.ToInt64() + off.ImageClassCache + off.HashTableTable), out table))
+            return byName;
+        if (cacheSize == 0 || cacheSize > 100000 || table == IntPtr.Zero) return byName;
+
+        for (uint i = 0; i < cacheSize; i++)
+        {
+            IntPtr def;
+            if (!mem.TryReadPtr(new IntPtr(table.ToInt64() + (long)i * ProcMem.PtrSize), out def)) continue;
+            while (def != IntPtr.Zero)
+            {
+                ClassInfo ci;
+                if (TryReadClass(mem, def, off, out ci))
+                {
+                    if (!string.IsNullOrEmpty(ci.Name) && !byName.ContainsKey(ci.Name))
+                        byName[ci.Name] = ci;
+                    if (!string.IsNullOrEmpty(ci.FullName) && !byName.ContainsKey(ci.FullName))
+                        byName[ci.FullName] = ci;
+                }
+                if (!mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionNextClassCache), out def))
+                    break;
+            }
+        }
+        return byName;
+    }
+
+    static bool TryReadClass(ProcMem mem, IntPtr def, MonoOffsets off, out ClassInfo ci)
+    {
+        ci = null;
+        IntPtr namePtr, nsPtr;
+        if (!mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionName), out namePtr)) return false;
+        if (!mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionNamespace), out nsPtr)) return false;
+        string name, ns;
+        if (!mem.TryReadAscii(namePtr, out name) || string.IsNullOrEmpty(name)) return false;
+        mem.TryReadAscii(nsPtr, out ns);
+        if (ns == null) ns = "";
+
+        IntPtr runtimeInfo;
+        mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionRuntimeInfo), out runtimeInfo);
+        IntPtr vtable = IntPtr.Zero;
+        int vtableSize = 0;
+        if (runtimeInfo != IntPtr.Zero)
+        {
+            mem.TryReadInt32(new IntPtr(def.ToInt64() + off.TypeDefinitionVTableSize), out vtableSize);
+            foreach (int dv in new[] { off.TypeDefinitionRuntimeInfoDomainVTables, 0x8, 0x4, 0x0 })
+            {
+                IntPtr vt;
+                if (mem.TryReadPtr(new IntPtr(runtimeInfo.ToInt64() + dv), out vt) && vt != IntPtr.Zero)
+                {
+                    vtable = vt;
+                    break;
+                }
+            }
+        }
+
+        int fieldCount = 0;
+        IntPtr firstField = IntPtr.Zero;
+        // 多组 field_count / fields 偏移试探（不同 Unity/Mono 布局）
+        int[] countOffs = { off.TypeDefinitionFieldCount, 0xE0, 0xF0, 0x100, 0xD8, 0xA4, 0x94 };
+        int[] fieldsOffs = { off.TypeDefinitionFields, 0x98, 0xA0, 0x90, 0x88, 0x60 };
+        foreach (int cOff in countOffs)
+        {
+            int fc;
+            if (!mem.TryReadInt32(new IntPtr(def.ToInt64() + cOff), out fc)) continue;
+            if (fc <= 0 || fc > 512) continue;
+            foreach (int fOff in fieldsOffs)
+            {
+                IntPtr fp;
+                if (!mem.TryReadPtr(new IntPtr(def.ToInt64() + fOff), out fp) || fp == IntPtr.Zero) continue;
+                // 探针：第一个 MonoClassField 的 name 是否像合法 ASCII
+                IntPtr nameProbe;
+                if (!mem.TryReadPtr(new IntPtr(fp.ToInt64() + ProcMem.PtrSize), out nameProbe)) continue;
+                string probe;
+                if (!mem.TryReadAscii(nameProbe, out probe) || string.IsNullOrEmpty(probe) || probe.Length > 80)
+                    continue;
+                bool ok = true;
+                for (int k = 0; k < probe.Length; k++)
+                {
+                    char ch = probe[k];
+                    if (!(char.IsLetterOrDigit(ch) || ch == '_' || ch == '<' || ch == '>' || ch == '`'))
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) continue;
+                fieldCount = fc;
+                firstField = fp;
+                break;
+            }
+            if (firstField != IntPtr.Zero) break;
+        }
+
+        IntPtr parent;
+        mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionParent), out parent);
+
+        var fields = new List<FieldInfo>();
+        if (fieldCount > 0 && firstField != IntPtr.Zero)
+        {
+            for (int i = 0; i < fieldCount; i++)
+            {
+                IntPtr fieldAddr = new IntPtr(firstField.ToInt64() + i * off.TypeDefinitionFieldSize);
+                // 也试 0x10 field size（老布局）
+                IntPtr typePtr, fnamePtr;
+                if (!mem.TryReadPtr(fieldAddr, out typePtr) || typePtr == IntPtr.Zero)
+                {
+                    fieldAddr = new IntPtr(firstField.ToInt64() + i * 0x10);
+                    if (!mem.TryReadPtr(fieldAddr, out typePtr) || typePtr == IntPtr.Zero) break;
+                }
+                if (!mem.TryReadPtr(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize), out fnamePtr)) break;
+                string fname;
+                if (!mem.TryReadAscii(fnamePtr, out fname) || string.IsNullOrEmpty(fname)) continue;
+                int foff;
+                if (!mem.TryReadInt32(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize * 3), out foff)) continue;
+                uint attrs;
+                if (!mem.TryReadUInt32(new IntPtr(typePtr.ToInt64() + ProcMem.PtrSize), out attrs)) continue;
+                fields.Add(new FieldInfo
+                {
+                    Name = fname,
+                    Offset = foff,
+                    IsStatic = (attrs & 0x10) == 0x10,
+                    TypeCode = (byte)(0xff & (attrs >> 16)),
+                });
+            }
+        }
+
+        string full = string.IsNullOrEmpty(ns) ? name : (ns + "." + name);
+        ci = new ClassInfo
+        {
+            Address = def,
+            Name = name,
+            Namespace = ns,
+            FullName = full,
+            VTable = vtable,
+            VTableSize = vtableSize,
+            FieldCount = fieldCount,
+            Fields = fields,
+            Parent = parent,
+        };
+        return true;
+    }
+
+    public static FieldInfo FindField(ClassInfo ci, string fieldName)
+    {
+        if (ci == null) return null;
+        foreach (var f in ci.Fields)
+            if (f.Name == fieldName) return f;
+        return null;
+    }
+
+    /// <summary>静态字段数据区指针（unityspy：VTable + VTable偏移 + vtableSize*ptr）。</summary>
+    public static bool TryGetStaticData(ProcMem mem, ClassInfo ci, MonoOffsets off, out IntPtr data)
+    {
+        data = IntPtr.Zero;
+        if (ci == null || ci.VTable == IntPtr.Zero) return false;
+        // 兼容不同 Unity 的 MonoVTable.vtable 偏移
+        foreach (int vtOff in new[] { off.VTable, 0x48, 0x40, 0x28 })
+        {
+            long addr = ci.VTable.ToInt64() + vtOff + (long)ProcMem.PtrSize * Math.Max(ci.VTableSize, 0);
+            IntPtr p;
+            if (mem.TryReadPtr(new IntPtr(addr), out p) && p != IntPtr.Zero)
+            {
+                data = p;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static bool TryReadStaticPtr(ProcMem mem, ClassInfo ci, MonoOffsets off, string field, out IntPtr value)
+    {
+        value = IntPtr.Zero;
+        var f = FindField(ci, field);
+        if (f == null) return false;
+        IntPtr data;
+        if (!TryGetStaticData(mem, ci, off, out data)) return false;
+        return mem.TryReadPtr(new IntPtr(data.ToInt64() + f.Offset), out value) && value != IntPtr.Zero;
+    }
+
+    public static bool TryReadInstanceInt32(ProcMem mem, IntPtr obj, ClassInfo ci, string field, out int value)
+    {
+        value = 0;
+        var f = FindField(ci, field);
+        if (f == null || f.IsStatic || obj == IntPtr.Zero) return false;
+        return mem.TryReadInt32(new IntPtr(obj.ToInt64() + f.Offset), out value);
+    }
+
+    public static bool TryReadInstancePtr(ProcMem mem, IntPtr obj, ClassInfo ci, string field, out IntPtr value)
+    {
+        value = IntPtr.Zero;
+        var f = FindField(ci, field);
+        if (f == null || f.IsStatic || obj == IntPtr.Zero) return false;
+        return mem.TryReadPtr(new IntPtr(obj.ToInt64() + f.Offset), out value);
+    }
+
+    public static string TypeNameOfObject(ProcMem mem, IntPtr obj, MonoOffsets off)
+    {
+        if (obj == IntPtr.Zero) return null;
+        IntPtr vtable, klass, namePtr;
+        if (!mem.TryReadPtr(obj, out vtable) || vtable == IntPtr.Zero) return null;
+        if (!mem.TryReadPtr(vtable, out klass) || klass == IntPtr.Zero) return null;
+        if (!mem.TryReadPtr(new IntPtr(klass.ToInt64() + off.TypeDefinitionName), out namePtr)) return null;
+        string name;
+        return mem.TryReadAscii(namePtr, out name) ? name : null;
+    }
+}
+
+/// <summary>L3：SceneMgr.m_mode + NetCache MedalInfo / BaconRating（尽力）。</summary>
+internal static class HsData
+{
+    public static void TryRead(
+        ProcMem mem, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        out int? scene, out string rankJson, out int? bgRating)
+    {
+        scene = null;
+        rankJson = null;
+        bgRating = null;
+
+        ClassInfo sceneMgr;
+        if (classes.TryGetValue("SceneMgr", out sceneMgr))
+        {
+            IntPtr inst = IntPtr.Zero;
+            foreach (var fname in new[] { "s_instance", "sInstance", "<s_instance>k__BackingField", "m_instance" })
+            {
+                if (MonoImage.TryReadStaticPtr(mem, sceneMgr, off, fname, out inst) && inst != IntPtr.Zero)
+                    break;
+            }
+            if (inst != IntPtr.Zero)
+            {
+                int mode;
+                foreach (var fname in new[] { "m_mode", "mode", "<m_mode>k__BackingField" })
+                {
+                    if (MonoImage.TryReadInstanceInt32(mem, inst, sceneMgr, fname, out mode))
+                    {
+                        scene = mode;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // NetCache.s_instance → m_netCache（字典）→ 找 MedalInfo / BaconRating
+        ClassInfo netCache;
+        if (!classes.TryGetValue("NetCache", out netCache)) return;
+        IntPtr ncInst;
+        if (!MonoImage.TryReadStaticPtr(mem, netCache, off, "s_instance", out ncInst) || ncInst == IntPtr.Zero)
+            return;
+
+        IntPtr mapObj;
+        if (!MonoImage.TryReadInstancePtr(mem, ncInst, netCache, "m_netCache", out mapObj) || mapObj == IntPtr.Zero)
+            return;
+
+        // 字典对象：用其 vtable 找类型，再找 _entries / entries 字段
+        IntPtr mapVtable, mapKlass;
+        if (!mem.TryReadPtr(mapObj, out mapVtable) || !mem.TryReadPtr(mapVtable, out mapKlass)) return;
+
+        ClassInfo mapClass;
+        if (!TryBuildClass(mem, mapKlass, off, out mapClass)) return;
+
+        IntPtr entriesArr = IntPtr.Zero;
+        foreach (var fname in new[] { "_entries", "entries" })
+        {
+            if (MonoImage.TryReadInstancePtr(mem, mapObj, mapClass, fname, out entriesArr) && entriesArr != IntPtr.Zero)
+                break;
+        }
+        if (entriesArr == IntPtr.Zero) return;
+
+        // MonoArray: header 2ptr + bounds + max_length(nint) + data
+        int count;
+        if (!mem.TryReadInt32(new IntPtr(entriesArr.ToInt64() + ProcMem.PtrSize * 3), out count)) return;
+        if (count < 0 || count > 4096) return;
+        IntPtr dataStart = new IntPtr(entriesArr.ToInt64() + ProcMem.PtrSize * 4);
+
+        // Entry 布局粗估：hashCode(4)+next(4)+padding + key(ptr) + value(ptr) ≈ 0x18 或 0x20
+        // 用多种 stride 尝试匹配类型名
+        int? stdLeague = null, stdStars = null, stdLegend = null;
+        int? wildLeague = null, wildStars = null, wildLegend = null;
+
+        foreach (int stride in new[] { 0x18, 0x20, 0x28 })
+        {
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr entry = new IntPtr(dataStart.ToInt64() + i * stride);
+                int hash;
+                if (!mem.TryReadInt32(entry, out hash)) continue;
+                if (hash < 0) continue; // 空槽
+
+                // value 通常在 entry + 0x10 或 0x18
+                foreach (int valOff in new[] { 0x10, 0x18 })
+                {
+                    IntPtr val;
+                    if (!mem.TryReadPtr(new IntPtr(entry.ToInt64() + valOff), out val) || val == IntPtr.Zero)
+                        continue;
+                    string tname = MonoImage.TypeNameOfObject(mem, val, off);
+                    if (string.IsNullOrEmpty(tname)) continue;
+
+                    if (tname.IndexOf("MedalInfo", StringComparison.OrdinalIgnoreCase) >= 0
+                        && tname.IndexOf("Bacon", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        TryReadMedal(mem, val, classes, off,
+                            ref stdLeague, ref stdStars, ref stdLegend,
+                            ref wildLeague, ref wildStars, ref wildLegend);
+                    }
+                    else if (tname.IndexOf("BaconRating", StringComparison.OrdinalIgnoreCase) >= 0
+                             || tname.IndexOf("Bacon", StringComparison.OrdinalIgnoreCase) >= 0
+                                && tname.IndexOf("Rating", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        int r;
+                        if (TryReadBgRating(mem, val, classes, off, out r))
+                            bgRating = r;
+                    }
+                }
+            }
+            if (stdLeague.HasValue || wildLeague.HasValue || bgRating.HasValue) break;
+        }
+
+        if (stdLeague.HasValue || wildLeague.HasValue || stdLegend.HasValue || wildLegend.HasValue)
+        {
+            var sb = new StringBuilder();
+            sb.Append('{');
+            sb.Append("\"standard\":{");
+            sb.Append("\"league\":").Append(stdLeague.HasValue ? stdLeague.Value.ToString() : "null").Append(',');
+            sb.Append("\"stars\":").Append(stdStars.HasValue ? stdStars.Value.ToString() : "null").Append(',');
+            sb.Append("\"legend\":").Append(stdLegend.HasValue ? stdLegend.Value.ToString() : "null");
+            sb.Append("},\"wild\":{");
+            sb.Append("\"league\":").Append(wildLeague.HasValue ? wildLeague.Value.ToString() : "null").Append(',');
+            sb.Append("\"stars\":").Append(wildStars.HasValue ? wildStars.Value.ToString() : "null").Append(',');
+            sb.Append("\"legend\":").Append(wildLegend.HasValue ? wildLegend.Value.ToString() : "null");
+            sb.Append("}}");
+            rankJson = sb.ToString();
+        }
+    }
+
+    static bool TryBuildClass(ProcMem mem, IntPtr def, MonoOffsets off, out ClassInfo ci)
+    {
+        // 复用 MonoImage 私有逻辑：临时字典加载单个类
+        ci = null;
+        var tmp = new Dictionary<string, ClassInfo>();
+        // 直接读字段列表
+        IntPtr namePtr;
+        if (!mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionName), out namePtr)) return false;
+        string name;
+        if (!mem.TryReadAscii(namePtr, out name)) return false;
+
+        int fieldCount = 0;
+        mem.TryReadInt32(new IntPtr(def.ToInt64() + off.TypeDefinitionFieldCount), out fieldCount);
+        var fields = new List<FieldInfo>();
+        IntPtr firstField;
+        if (fieldCount > 0 && fieldCount < 512
+            && mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionFields), out firstField)
+            && firstField != IntPtr.Zero)
+        {
+            for (int i = 0; i < fieldCount; i++)
+            {
+                IntPtr fieldAddr = new IntPtr(firstField.ToInt64() + i * off.TypeDefinitionFieldSize);
+                IntPtr typePtr, fnamePtr;
+                if (!mem.TryReadPtr(fieldAddr, out typePtr) || typePtr == IntPtr.Zero) break;
+                if (!mem.TryReadPtr(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize), out fnamePtr)) break;
+                string fname;
+                if (!mem.TryReadAscii(fnamePtr, out fname)) continue;
+                int foff;
+                mem.TryReadInt32(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize * 3), out foff);
+                uint attrs;
+                mem.TryReadUInt32(new IntPtr(typePtr.ToInt64() + ProcMem.PtrSize), out attrs);
+                fields.Add(new FieldInfo
+                {
+                    Name = fname,
+                    Offset = foff,
+                    IsStatic = (attrs & 0x10) == 0x10,
+                    TypeCode = (byte)(0xff & (attrs >> 16)),
+                });
+            }
+        }
+        // 合并父类字段（一层即可）
+        IntPtr parent;
+        if (mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionParent), out parent) && parent != IntPtr.Zero)
+        {
+            ClassInfo parentCi;
+            if (TryBuildClassShallow(mem, parent, off, out parentCi))
+                fields.AddRange(parentCi.Fields);
+        }
+
+        ci = new ClassInfo { Address = def, Name = name, Fields = fields };
+        return true;
+    }
+
+    static bool TryBuildClassShallow(ProcMem mem, IntPtr def, MonoOffsets off, out ClassInfo ci)
+    {
+        ci = null;
+        int fieldCount = 0;
+        mem.TryReadInt32(new IntPtr(def.ToInt64() + off.TypeDefinitionFieldCount), out fieldCount);
+        var fields = new List<FieldInfo>();
+        IntPtr firstField;
+        if (fieldCount > 0 && fieldCount < 512
+            && mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionFields), out firstField)
+            && firstField != IntPtr.Zero)
+        {
+            for (int i = 0; i < fieldCount; i++)
+            {
+                IntPtr fieldAddr = new IntPtr(firstField.ToInt64() + i * off.TypeDefinitionFieldSize);
+                IntPtr typePtr, fnamePtr;
+                if (!mem.TryReadPtr(fieldAddr, out typePtr) || typePtr == IntPtr.Zero) break;
+                if (!mem.TryReadPtr(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize), out fnamePtr)) break;
+                string fname;
+                if (!mem.TryReadAscii(fnamePtr, out fname)) continue;
+                int foff;
+                mem.TryReadInt32(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize * 3), out foff);
+                uint attrs;
+                mem.TryReadUInt32(new IntPtr(typePtr.ToInt64() + ProcMem.PtrSize), out attrs);
+                fields.Add(new FieldInfo
+                {
+                    Name = fname,
+                    Offset = foff,
+                    IsStatic = (attrs & 0x10) == 0x10,
+                    TypeCode = (byte)(0xff & (attrs >> 16)),
+                });
+            }
+        }
+        ci = new ClassInfo { Address = def, Fields = fields };
+        return true;
+    }
+
+    static void TryReadMedal(
+        ProcMem mem, IntPtr medalObj, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        ref int? stdLeague, ref int? stdStars, ref int? stdLegend,
+        ref int? wildLeague, ref int? wildStars, ref int? wildLegend)
+    {
+        ClassInfo medalCi;
+        if (!classes.TryGetValue("NetCacheMedalInfo", out medalCi)
+            && !classes.TryGetValue("MedalInfo", out medalCi))
+        {
+            // 从对象自身类型构建
+            IntPtr vt, klass;
+            if (!mem.TryReadPtr(medalObj, out vt) || !mem.TryReadPtr(vt, out klass)) return;
+            if (!TryBuildClass(mem, klass, off, out medalCi)) return;
+        }
+
+        // 常见字段：Standard / Wild 为嵌套对象，或扁平 StarLevel* 等
+        IntPtr stdPtr, wildPtr;
+        if (MonoImage.TryReadInstancePtr(mem, medalObj, medalCi, "Standard", out stdPtr) && stdPtr != IntPtr.Zero)
+            ReadMedalFormat(mem, stdPtr, classes, off, ref stdLeague, ref stdStars, ref stdLegend);
+        if (MonoImage.TryReadInstancePtr(mem, medalObj, medalCi, "Wild", out wildPtr) && wildPtr != IntPtr.Zero)
+            ReadMedalFormat(mem, wildPtr, classes, off, ref wildLeague, ref wildStars, ref wildLegend);
+
+        // 扁平后备
+        if (!stdLeague.HasValue)
+        {
+            int v;
+            if (MonoImage.TryReadInstanceInt32(mem, medalObj, medalCi, "Standard", out v)) { /* enum skip */ }
+            foreach (var n in new[] { "StarLevel", "LeagueId", "LegendRank" })
+            {
+                if (MonoImage.TryReadInstanceInt32(mem, medalObj, medalCi, n, out v))
+                {
+                    if (n == "LeagueId") stdLeague = v;
+                    else if (n == "StarLevel") stdStars = v;
+                    else if (n == "LegendRank") stdLegend = v;
+                }
+            }
+        }
+    }
+
+    static void ReadMedalFormat(
+        ProcMem mem, IntPtr fmtObj, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        ref int? league, ref int? stars, ref int? legend)
+    {
+        IntPtr vt, klass;
+        if (!mem.TryReadPtr(fmtObj, out vt) || !mem.TryReadPtr(vt, out klass)) return;
+        ClassInfo ci;
+        if (!TryBuildClass(mem, klass, off, out ci)) return;
+        int v;
+        if (MonoImage.TryReadInstanceInt32(mem, fmtObj, ci, "LeagueId", out v)) league = v;
+        else if (MonoImage.TryReadInstanceInt32(mem, fmtObj, ci, "League", out v)) league = v;
+        if (MonoImage.TryReadInstanceInt32(mem, fmtObj, ci, "StarLevel", out v)) stars = v;
+        else if (MonoImage.TryReadInstanceInt32(mem, fmtObj, ci, "Stars", out v)) stars = v;
+        if (MonoImage.TryReadInstanceInt32(mem, fmtObj, ci, "LegendRank", out v)) legend = v;
+    }
+
+    static bool TryReadBgRating(
+        ProcMem mem, IntPtr obj, Dictionary<string, ClassInfo> classes, MonoOffsets off, out int rating)
+    {
+        rating = 0;
+        ClassInfo ci;
+        if (!classes.TryGetValue("NetCacheBaconRatingInfo", out ci))
+        {
+            IntPtr vt, klass;
+            if (!mem.TryReadPtr(obj, out vt) || !mem.TryReadPtr(vt, out klass)) return false;
+            if (!TryBuildClass(mem, klass, off, out ci)) return false;
+        }
+        foreach (var n in new[] { "Rating", "m_rating", "BaconRating" })
+        {
+            if (MonoImage.TryReadInstanceInt32(mem, obj, ci, n, out rating)) return true;
+        }
+        return false;
+    }
+}
+
+internal static class Snapshot
+{
+    public static string Capture()
+    {
+        try
+        {
+            int pid;
+            ModuleInfo mono;
+            bool attached = ProcessFinder.TryFind(out pid, out mono);
+
+            var sb = new StringBuilder(512);
+            sb.Append('{');
+            sb.Append("\"ok\":true,");
+            sb.Append("\"attached\":").Append(attached ? "true" : "false").Append(',');
+            if (pid != 0) sb.Append("\"pid\":").Append(pid).Append(',');
+            else sb.Append("\"pid\":null,");
+            if (attached)
+                sb.Append("\"module\":\"").Append(ProcessFinder.MonoDll).Append(" found\"");
+            else
+                sb.Append("\"module\":null");
+
+            if (!attached || mono.Base == IntPtr.Zero)
+            {
+                sb.Append('}');
+                return sb.ToString();
+            }
+
+            using (var mem = new ProcMem(pid))
+            {
+                // 刷新 mono 基址（以防句柄新建）
+                ModuleInfo m2;
+                if (!ProcessFinder.TryFindMono(mem, out m2))
+                {
+                    sb.Append('}');
+                    return sb.ToString();
+                }
+                mono = m2;
+
+                IntPtr rootFn;
+                if (!PeExport.TryGetRootDomainFn(mem, mono, out rootFn))
+                {
+                    sb.Append(",\"assemblies\":0,\"assemblyCSharp\":false");
+                    sb.Append('}');
+                    return sb.ToString();
+                }
+
+                IntPtr domain;
+                if (!MonoDomain.TryGetRootDomain(mem, rootFn, out domain))
+                {
+                    sb.Append(",\"assemblies\":0,\"assemblyCSharp\":false");
+                    sb.Append('}');
+                    return sb.ToString();
+                }
+
+                // 先试 2021/2022 偏移，再回退 2019/2020
+                MonoOffsets[] candidates = { MonoOffsets.Unity2021_2022_x64(), MonoOffsets.Unity2019_2020_x64() };
+                IntPtr image = IntPtr.Zero;
+                int assemblies = 0;
+                bool foundAsm = false;
+                MonoOffsets used = candidates[0];
+                foreach (var off in candidates)
+                {
+                    IntPtr img;
+                    int cnt;
+                    bool found;
+                    if (MonoDomain.TryFindAssemblyImage(mem, domain, off, "Assembly-CSharp", out img, out cnt, out found))
+                    {
+                        assemblies = cnt;
+                        if (found)
+                        {
+                            image = img;
+                            foundAsm = true;
+                            used = off;
+                            break;
+                        }
+                    }
+                }
+
+                sb.Append(",\"assemblies\":").Append(assemblies);
+                sb.Append(",\"assemblyCSharp\":").Append(foundAsm ? "true" : "false");
+
+                if (foundAsm && image != IntPtr.Zero)
+                {
+                    try
+                    {
+                        var classes = MonoImage.LoadClasses(mem, image, used);
+                        sb.Append(",\"classCount\":").Append(classes.Count);
+                        int? scene;
+                        string rankJson;
+                        int? bg;
+                        HsData.TryRead(mem, classes, used, out scene, out rankJson, out bg);
+                        if (scene.HasValue) sb.Append(",\"scene\":").Append(scene.Value);
+                        if (rankJson != null) sb.Append(",\"rank\":").Append(rankJson);
+                        if (bg.HasValue) sb.Append(",\"bgRating\":").Append(bg.Value);
+                        // 诊断：有类表但读不出场景时标一下（便于实机对照字段/偏移）
+                        if (!scene.HasValue && classes.ContainsKey("SceneMgr"))
+                        {
+                            var sm = classes["SceneMgr"];
+                            sb.Append(",\"l3note\":\"SceneMgr fields=").Append(sm.Fields.Count)
+                              .Append(" vtable=").Append(sm.VTable != IntPtr.Zero ? "1" : "0")
+                              .Append(" vtsz=").Append(sm.VTableSize).Append('"');
+                        }
+                    }
+                    catch
+                    {
+                        // L3 失败不影响 L1/L2
+                    }
+                }
+            }
+
+            sb.Append('}');
+            return sb.ToString();
+        }
+        catch (Exception ex)
+        {
+            return Err(ex.Message);
+        }
+    }
+
+    public static string Err(string msg)
+    {
+        if (msg == null) msg = "unknown";
+        msg = msg.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
+        return "{\"ok\":false,\"err\":\"" + msg + "\"}";
+    }
+}
+
+internal static class Program
+{
+    static volatile bool _exit;
+
+    static int Main()
+    {
+        try
+        {
+            Console.OutputEncoding = Encoding.UTF8;
+            var stdinThread = new Thread(ReadStdin) { IsBackground = true };
+            stdinThread.Start();
+
+            while (!_exit)
+            {
+                try
+                {
+                    Console.WriteLine(Snapshot.Capture());
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine(Snapshot.Err(ex.Message));
+                }
+                for (int i = 0; i < 20 && !_exit; i++)
+                    Thread.Sleep(100);
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try { Console.WriteLine(Snapshot.Err(ex.Message)); } catch { }
+            return 1;
+        }
+    }
+
+    static void ReadStdin()
+    {
+        try
+        {
+            string line;
+            while ((line = Console.ReadLine()) != null)
+            {
+                if (string.Equals(line.Trim(), "exit", StringComparison.OrdinalIgnoreCase))
+                {
+                    _exit = true;
+                    break;
+                }
+            }
+        }
+        catch
+        {
+            _exit = true;
+        }
+    }
+}

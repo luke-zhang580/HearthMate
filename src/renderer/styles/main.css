@@ -691,6 +691,13 @@ tr.match-detail-row td {
   padding: 14px 12px 16px !important;
 }
 
+.match-deck-name {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gold);
+}
+
 .match-detail-grid {
   display: grid;
   grid-template-columns: 1fr 1fr 1.2fr;
@@ -981,7 +988,22 @@ tr.match-detail-row td {
   }
 }
 
-/* ---------- ?? ---------- */
+/* ---------- 设置 ---------- */
+.settings .settings-group {
+  margin: 18px 0 6px;
+  padding-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gold);
+  border-top: 1px solid rgba(212, 175, 106, 0.18);
+}
+
+.settings .settings-group:first-child {
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
 .settings .row {
   display: flex;
   justify-content: space-between;
@@ -1252,6 +1274,12 @@ input[type='range'] {
   gap: 4px 8px;
 }
 
-/* ???????????????????? */
+.arena-show-more {
+  display: block;
+  width: 100%;
+  margin: 8px 0 16px;
+}
+
+/* 未知牌行（已获/洗入等） */
 .deck-row.unknown .name { color: #9a94b0; font-style: italic; }
 .deck-row.unknown .gem { background: #4a4660; }

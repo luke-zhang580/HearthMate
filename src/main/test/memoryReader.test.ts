@@ -1,0 +1,161 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+  parseSidecarLine,
+  lineToMemState,
+  MemoryReaderService,
+} from '../memoryReader';
+
+/** 写入临时假侧车脚本（测试不依赖真实内存 / csc） */
+function writeFakeSidecar(mode: 'ok' | 'fail' | 'crash'): string {
+  const file = path.join(os.tmpdir(), `hm-fake-sidecar-${mode}-${process.pid}.js`);
+  const body = `
+const mode = ${JSON.stringify(mode)};
+function line(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+if (mode === 'fail') {
+  line({ ok: false, err: 'simulated failure' });
+} else if (mode === 'crash') {
+  line({ ok: true, attached: false, pid: null, module: null });
+  setTimeout(() => process.exit(1), 50);
+} else {
+  line({
+    ok: true,
+    attached: true,
+    pid: 12345,
+    module: 'mono-2.0-bdwgc.dll found',
+    assemblies: 42,
+    assemblyCSharp: true,
+    scene: 3,
+    rank: {
+      standard: { league: 5, stars: 2, legend: 0 },
+      wild: { league: 4, stars: 1, legend: 0 },
+    },
+    bgRating: 4500,
+  });
+}
+process.stdin.setEncoding('utf8');
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  if (buf.toLowerCase().includes('exit')) process.exit(0);
+});
+process.stdin.resume();
+// 测试兜底：12s 后自动退出，避免孤儿进程拖住 npm test
+setTimeout(() => process.exit(0), 12000);
+`;
+  fs.writeFileSync(file, body, 'utf8');
+  return file;
+}
+
+test('parseSidecarLine: 合法 JSON / 非法行', () => {
+  assert.equal(parseSidecarLine(''), null);
+  assert.equal(parseSidecarLine('not json'), null);
+  assert.deepEqual(parseSidecarLine('{"ok":true,"attached":false}'), {
+    ok: true,
+    attached: false,
+  });
+  const rich = parseSidecarLine(
+    '{"ok":true,"attached":true,"pid":1,"module":"mono-2.0-bdwgc.dll found","scene":2,"rank":{"standard":{"league":5,"stars":3,"legend":0}},"bgRating":4000}',
+  );
+  assert.ok(rich);
+  assert.equal(rich!.attached, true);
+  assert.equal(rich!.scene, 2);
+  assert.equal(rich!.bgRating, 4000);
+});
+
+test('lineToMemState: 错误行与天梯格式化', () => {
+  assert.deepEqual(lineToMemState({ ok: false, err: 'boom' }), {
+    attached: false,
+    error: 'boom',
+  });
+  const st = lineToMemState({
+    ok: true,
+    attached: true,
+    scene: 3,
+    rank: {
+      standard: { league: 5, stars: 2, legend: 0 },
+      wild: { league: 0, stars: 0, legend: 120 },
+    },
+    bgRating: 4500,
+  });
+  assert.equal(st.attached, true);
+  assert.equal(st.scene, 3);
+  assert.equal(st.bgRating, 4500);
+  assert.ok(st.rank?.includes('标准'));
+  assert.ok(st.rank?.includes('狂野传奇#120'));
+});
+
+test('MemoryReaderService: 假 sidecar spawn/解析', async () => {
+  const fake = writeFakeSidecar('ok');
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [fake],
+    restartDelayMs: 50,
+  });
+  let hits = 0;
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout waiting sidecar line')), 5000);
+    svc.onChange = () => {
+      hits++;
+      if (svc.current.attached) {
+        clearTimeout(t);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  assert.equal(svc.current.attached, true);
+  assert.equal(svc.current.scene, 3);
+  assert.equal(svc.current.bgRating, 4500);
+  assert.ok(svc.current.rank);
+  assert.ok(hits >= 1);
+  svc.setEnabled(false);
+  assert.equal(svc.current.attached, false);
+  try {
+    fs.unlinkSync(fake);
+  } catch {
+    /* ignore */
+  }
+});
+
+test('MemoryReaderService: 错误 JSON 降级路径', async () => {
+  const fake = writeFakeSidecar('fail');
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [fake],
+    restartDelayMs: 50,
+  });
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout')), 5000);
+    svc.onChange = () => {
+      if (svc.current.error) {
+        clearTimeout(t);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  assert.equal(svc.current.attached, false);
+  assert.equal(svc.current.error, 'simulated failure');
+  svc.stop();
+  try {
+    fs.unlinkSync(fake);
+  } catch {
+    /* ignore */
+  }
+});
+
+test('MemoryReaderService: 缺失 exe 静默降级（不调用真实 csc）', () => {
+  const missing = path.join(os.tmpdir(), `hm-missing-${process.pid}.exe`);
+  const svc = new MemoryReaderService({
+    spawnCommand: missing,
+    spawnArgs: [],
+    restartDelayMs: 10,
+  });
+  svc.setEnabled(true);
+  assert.equal(svc.current.attached, false);
+  svc.stop();
+});
