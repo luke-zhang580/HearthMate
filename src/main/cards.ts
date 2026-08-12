@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { normalizeSecretId, SECRET_TRIGGERS } from './hs/secrets';
+import { emptyRelatedData, fetchRelatedFromBlizzard, RelatedData } from './relatedData';
 
 export interface CardData {
   id: string;
@@ -158,13 +159,58 @@ export class CardsDb {
     return out;
   }
 
+  /* ---------- 衍生卡关系（官网数据 + 启发式兜底） ---------- */
+
+  private related: RelatedData = emptyRelatedData();
+
+  /** 按优先级加载衍生关系数据（用户目录的最新版 > 应用内置快照） */
+  loadRelated(files: string[]): void {
+    for (const f of files) {
+      try {
+        if (fs.existsSync(f)) {
+          this.related = JSON.parse(fs.readFileSync(f, 'utf8'));
+          return;
+        }
+      } catch {
+        /* 尝试下一个 */
+      }
+    }
+  }
+
+  /** 从官网卡牌库 API 重新抓取衍生关系并缓存；失败时保留旧数据 */
+  async refreshRelated(saveTo: string): Promise<boolean> {
+    try {
+      const data = await fetchRelatedFromBlizzard();
+      if (Object.keys(data.children).length === 0) return false;
+      this.related = data;
+      fs.mkdirSync(path.dirname(saveTo), { recursive: true });
+      fs.writeFileSync(saveTo, JSON.stringify(data));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
-   * 一张卡的"相关衍生卡"：entourage 字段（如动物伙伴）∪ 按炉石 token 命名约定
-   * （衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）匹配到的卡。
+   * 一张卡的"相关衍生卡"，多数据源合并：
+   * 1. 母卡（本卡是衍生物时，官方 parentId 反查，排在最前）
+   * 2. 官方 childIds（官网卡牌库数据，如 动物伙伴 → 迅猛豹/雷欧克/米沙）
+   * 3. entourage 字段（HearthstoneJSON，历史数据）
+   * 4. 炉石 token 命名约定（衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）
    */
   relatedOf(cardId: string): CardData[] {
     const out = new Map<string, CardData>();
     const base = this.byId.get(cardId);
+
+    let parent: CardData | undefined;
+    if (base?.dbfId) {
+      const parentDbf = this.related.parents[String(base.dbfId)];
+      if (parentDbf) parent = this.byDbf.get(parentDbf);
+      for (const dbf of this.related.children[String(base.dbfId)] ?? []) {
+        const c = this.byDbf.get(dbf);
+        if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
+      }
+    }
     for (const eid of base?.entourage ?? []) {
       const c = this.byId.get(eid);
       if (c) out.set(c.id, c);
@@ -181,6 +227,10 @@ export class CardsDb {
         }
       }
     }
-    return [...out.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    const list = [...out.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    if (parent && parent.id !== cardId) {
+      return [parent, ...list.filter((c) => c.id !== parent!.id)];
+    }
+    return list;
   }
 }

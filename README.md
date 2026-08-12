@@ -11,12 +11,17 @@
 - **游戏内悬浮层**：置顶透明窗口显示
   - 我的卡组：逐张剩余数量、法力值宝石（按稀有度着色）、卡牌条图、下一抽概率、已获得/洗入的牌
   - 对手面板：对手职业与 ID、已使用的牌、手牌数、牌库剩余
-  - 回合指示（我的回合/对方回合）、对局结果
+  - **对手手牌逐张追踪**：每张手牌的入手回合、来源标记（起手 / 抽到 / 生成），被揭示的已知牌高亮显示，并统计调度换牌数
+  - 回合指示（我的回合/对方回合）、**当前回合秒表与双方累计思考时间**、对局结果
   - 面板可拖动、**可拖拽边缘自由调整大小**、可缩放、可调透明度，支持完全鼠标穿透锁定
 - **奥秘助手**：对手盖下奥秘后自动列出该职业所有可能的奥秘；你的行动（下随从/施法/攻击英雄或随从等）会按规则表自动排除不可能的奥秘；也可左键手动排除/恢复，右键查看卡牌大图
-- **点击卡牌查看衍生卡**：点击悬浮层或主窗口中的任意卡牌行，弹出卡牌大图及其衍生物/相关卡（来自 HearthstoneJSON 的 entourage 数据 + 炉石 token 命名规则自动匹配）
+- **机制计数器**：双方疲劳（下次疲劳伤害）、阵亡随从数、法术学派统计、抽牌计数
+- **墓地面板**：双方阵亡随从 / 被弃 / 被磨的牌分类可折叠查看
+- **对手卡组导入**：对局中粘贴对手卡组码（已知套路 / 预组卡组时），悬浮层实时推算其牌库剩余
+- **卡牌大图与衍生卡**：悬停或点击悬浮层、主窗口中的任意卡牌行，弹出整卡大图及其衍生物/相关卡（来自 HearthstoneJSON 的 entourage 数据 + 炉石 token 命名规则自动匹配）
 - **卡组自动检测**：排队进入对局时自动从游戏日志识别当前套牌（构筑 / 竞技场 / 地下竞技场都支持），也可手动粘贴卡组码
-- **战绩记录**：模式、双方职业、对手 ID、胜负、回合数、时长，本地保存并统计胜率
+- **卡组库**：保存常用卡组（标签 / 备注），一键设为当前卡组、复制卡组码，按卡组统计胜率
+- **战绩记录**：模式、双方职业、对手 ID、胜负、回合数、时长，本地保存；支持按模式 / 职业 / 结果筛选，并有分职业与对阵职业的胜率图表
 - **中英双语**：界面文案与卡牌名独立切换（卡牌数据来自 [HearthstoneJSON](https://hearthstonejson.com)，本地缓存）
 - **纯本地**：读取炉石官方输出的日志文件工作，不读写游戏内存、不注入、不自动操作，机制与 HDT/Firestone 的日志部分相同
 
@@ -77,7 +82,7 @@ docs/ANALYSIS.md     实现原理与路线图分析
 
 ## 已知限制
 
-- 收藏/开包跟踪、酒馆战棋英雄胜率推荐等 Firestone 功能依赖内存读取或云端数据，v0.1 未实现（见 `docs/ANALYSIS.md` 路线图）
+- 收藏/开包跟踪、酒馆战棋英雄胜率推荐等 Firestone 功能依赖内存读取或云端数据，目前未实现（见 `docs/ANALYSIS.md` 路线图）
 - 断线重连的对局中，逐张剩余计数可能出现少量偏差（总数以实时牌库计数为准）
 - 炉石大版本更新偶尔会调整日志格式，届时需要小幅适配
 
@@ -91,9 +96,11 @@ docs/ANALYSIS.md     实现原理与路线图分析
 
 HearthMate is a local Hearthstone deck tracker for Windows, built with Electron + TypeScript. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
 
-- In-game overlay: your deck with live remaining counts and draw odds, opponent's played cards, turn indicator; draggable, scalable, click-through lock
+- In-game overlay: your deck with live remaining counts and draw odds, opponent's played cards, turn indicator; draggable, resizable, scalable, click-through lock
+- Opponent hand tracking (turn drawn, origin, revealed cards, mulligan count), secret helper with rule-based auto-exclusion, graveyard panels, mechanic counters (fatigue / deaths / spell schools) and turn timers
+- Opponent deck-code import with live remaining-cards estimation; card hover preview with related/token cards
 - Automatic deck detection when queueing (Constructed / Arena / Underground Arena), manual deck-code import
-- Match history with win-rate stats, stored locally
+- Deck library (tags, notes, per-deck win rate) and match history with filters and per-class win-rate charts, stored locally
 - Bilingual UI and card names (zh-CN / en-US via HearthstoneJSON)
 
 `npm install && npm start` to run, `npm run dist` to build the installer (output in `release/`). Run Hearthstone in windowed/borderless mode so the overlay can appear above it.

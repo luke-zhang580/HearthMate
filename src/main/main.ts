@@ -231,6 +231,12 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('refresh-cards', async () => {
+    // 后台同步刷新衍生卡关系（官网卡牌库 API；失败保留旧数据）
+    void cardsDb
+      .refreshRelated(path.join(app.getPath('userData'), 'cards', 'related-cards.json'))
+      .then((ok) => {
+        if (ok) broadcast();
+      });
     await cardsDb.load(CardsDb.localeOf(settings.all.lang), true);
     broadcast();
   });
@@ -337,6 +343,11 @@ app.whenReady().then(() => {
   }
 
   cardsDb = new CardsDb(path.join(userData, 'cards'));
+  // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）
+  cardsDb.loadRelated([
+    path.join(userData, 'cards', 'related-cards.json'),
+    path.join(app.getAppPath(), 'data', 'related-cards.json'),
+  ]);
   matches = new MatchStore(path.join(userData, 'matches.json'));
   deckLib = new DeckLibrary(path.join(userData, 'decks.json'));
   tracker = new Tracker(cardsDb, () => settings.all);

@@ -11,6 +11,7 @@
     "start": "npm run build && electron .",
     "test": "npm run build && node --test \"dist/main/test/*.test.js\"",
     "replay": "node dist/main/tools/replay.js",
+    "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
     "dist": "npm run build && electron-builder --win"
   },
   "build": {
@@ -22,6 +23,7 @@
     "files": [
       "dist/**/*",
       "locales/**/*",
+      "data/**/*",
       "package.json"
     ],
     "win": {
