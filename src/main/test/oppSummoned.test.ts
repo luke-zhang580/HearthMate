@@ -139,6 +139,29 @@ test('对手手牌衍生标记：CREATOR 后补更新与揭示补录', () => {
   assert.equal(rec2!.creatorCardId, 'SRC1');
 });
 
+test('对局结束后延迟自动清空残留（不等场景切换）', async () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.postGameClearMs = 20; // 测试压缩延迟
+  tracker.feedPower(
+    [
+      ...header(),
+      ...fullEntity(50, 'TOK1', 'PLAY', 2, 'MINION'),
+      CLOSE,
+      P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON '),
+      P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+    ],
+    false,
+  );
+  // 刚结束：结果在、残留在
+  assert.equal(tracker.gameVM().result, 'WON');
+  assert.equal(tracker.oppVM().summoned.length, 1);
+
+  await new Promise((r) => setTimeout(r, 80));
+  // 延迟后：残留清空、结果复位
+  assert.equal(tracker.gameVM().result, undefined);
+  assert.equal(tracker.oppVM().summoned.length, 0);
+});
+
 test('对手手牌按 ZONE_POSITION 实际顺序排列', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(

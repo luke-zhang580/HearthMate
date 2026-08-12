@@ -251,5 +251,8 @@ test('tracker: catchup does not record matches', () => {
   tracker.onMatch = (m) => recorded.push(m);
   tracker.feedPower(fixtureLines(), true);
   assert.equal(recorded.length, 0);
-  assert.equal(tracker.gameVM().result, 'WON');
+  // 追赶回放到"对局已结束"状态：残留立即清空（应用重启在结算画面时给干净界面）
+  assert.equal(tracker.gameVM().result, undefined);
+  assert.equal(tracker.gameVM().inGame, false);
+  assert.equal(tracker.oppVM().played.length, 0);
 });

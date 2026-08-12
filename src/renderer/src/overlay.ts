@@ -1806,9 +1806,10 @@ async function main(): Promise<void> {
   });
 }
 
-/** WebAudio 两声轻提示：880Hz / 1320Hz 各 120ms，音量 0.1 */
+/** WebAudio 两声提示：880Hz / 1320Hz 各 120ms，音量随设置（默认 0.5） */
 function playTurnChime(): void {
   try {
+    const vol = Math.min(1, Math.max(0.05, state?.settings.turnSoundVolume ?? 0.5));
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
     const beep = (freq: number, when: number) => {
@@ -1816,7 +1817,7 @@ function playTurnChime(): void {
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.value = freq;
-      gain.gain.value = 0.1;
+      gain.gain.value = vol;
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(when);

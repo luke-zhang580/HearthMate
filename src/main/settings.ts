@@ -43,6 +43,7 @@ export function defaultSettings(osLocale: string): AppSettings {
     obsUrl: 'ws://127.0.0.1:4455',
     obsPassword: '',
     turnSound: false,
+    turnSoundVolume: 0.5,
     twitchEnabled: false,
     twitchChannel: '',
     twitchOauth: '',

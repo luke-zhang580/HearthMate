@@ -279,6 +279,9 @@ export class Tracker {
   private catchup = false;
   private gameStartWall = 0;
   private matchRecorded = false;
+  /** 对局结束后自动清空残留的延迟（结果先展示片刻）；测试可调小 */
+  postGameClearMs = 10000;
+  private postGameTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private cardsDb: CardsDb,
@@ -308,8 +311,8 @@ export class Tracker {
     this.catchup = catchup;
     for (const l of lines) this.power.handleLine(l);
     this.catchup = false;
-    // 追赶解析结束时若已不在对局场景，清掉重放出来的上一局状态
-    if (catchup && this.scene && this.scene !== 'GAMEPLAY') {
+    // 追赶解析结束时：已离开对局场景，或重放出的对局已结束（结算画面/停留期）→ 清残留
+    if (catchup && ((this.scene && this.scene !== 'GAMEPLAY') || (!this.game.inGame && this.game.result))) {
       this.resetAfterGame();
     }
     this.onChange();
@@ -397,6 +400,10 @@ export class Tracker {
    * 当前卡组保留并恢复满编。用于：新对局开始前、对局结束离开战斗场景后。
    */
   private resetAfterGame(): void {
+    if (this.postGameTimer) {
+      clearTimeout(this.postGameTimer);
+      this.postGameTimer = null;
+    }
     this.myPlayerId = 0;
     this.pending = [];
     this.created.clear();
@@ -535,6 +542,17 @@ export class Tracker {
         if (!this.catchup && !this.matchRecorded) {
           this.matchRecorded = true;
           this.onMatch(this.buildMatchRecord(ev.result, ev.turns));
+        }
+        // 结果展示片刻后自动清空残留（不等回主菜单的场景切换）
+        if (!this.catchup) {
+          if (this.postGameTimer) clearTimeout(this.postGameTimer);
+          this.postGameTimer = setTimeout(() => {
+            this.postGameTimer = null;
+            if (!this.game.inGame && this.game.result) {
+              this.resetAfterGame();
+              this.onChange();
+            }
+          }, this.postGameClearMs);
         }
         this.onChange();
         break;

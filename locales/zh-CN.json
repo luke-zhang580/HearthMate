@@ -249,6 +249,7 @@
   "overlay.oppSummoned": "衍生 / 召唤",
   "overlay.oppCreatedCount": "生成 {n}",
   "settings.showOppHandMarks": "对手手牌标记条（游戏手牌上方，可拖动）",
+  "settings.turnSoundVolume": "提示音量",
   "overlay.secretsDemoNote": "(预览示例)",
   "overlay.secretsDemoMirror": "镜像实体",
   "overlay.secretsDemoBarrier": "寒冰屏障",

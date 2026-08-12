@@ -1561,6 +1561,8 @@ function renderSettings(): void {
   ($('#set-show-bgsim') as HTMLInputElement).checked = s.showBgSim !== false;
   ($('#set-notify-turn') as HTMLInputElement).checked = s.notifyTurnFlash;
   ($('#set-turn-sound') as HTMLInputElement).checked = s.turnSound;
+  setIfIdle($('#set-turn-volume') as HTMLInputElement, String(s.turnSoundVolume ?? 0.5));
+  $('#set-turn-volume-v').textContent = `${Math.round((s.turnSoundVolume ?? 0.5) * 100)}%`;
   ($('#set-tray') as HTMLInputElement).checked = s.minimizeToTray;
   ($('#set-autolaunch') as HTMLInputElement).checked = s.autoLaunch;
   ($('#set-clipboard') as HTMLInputElement).checked = s.clipboardWatch;
@@ -1731,6 +1733,9 @@ function bindEvents(): void {
   bindCheck('#set-show-bgsim', 'showBgSim');
   bindCheck('#set-notify-turn', 'notifyTurnFlash');
   bindCheck('#set-turn-sound', 'turnSound');
+  ($('#set-turn-volume') as HTMLInputElement).addEventListener('input', (e) => {
+    void window.api.setSetting({ turnSoundVolume: parseFloat((e.target as HTMLInputElement).value) });
+  });
   bindCheck('#set-tray', 'minimizeToTray');
   bindCheck('#set-autolaunch', 'autoLaunch');
   bindCheck('#set-clipboard', 'clipboardWatch');

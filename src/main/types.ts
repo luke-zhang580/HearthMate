@@ -390,6 +390,8 @@ export interface AppSettings {
   obsPassword: string;
   /** 我方回合开始时播放轻提示音 */
   turnSound: boolean;
+  /** 回合提示音量 0.1-1 */
+  turnSoundVolume: number;
   /** Twitch 聊天机器人开关 */
   twitchEnabled: boolean;
   /** Twitch 频道名（不含 #） */

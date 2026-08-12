@@ -249,6 +249,7 @@
   "overlay.oppSummoned": "Summoned / tokens",
   "overlay.oppCreatedCount": "Created {n}",
   "settings.showOppHandMarks": "Opponent hand marks strip (above their cards, draggable)",
+  "settings.turnSoundVolume": "Chime volume",
   "overlay.secretsDemoNote": "(preview sample)",
   "overlay.secretsDemoMirror": "Mirror Entity",
   "overlay.secretsDemoBarrier": "Ice Barrier",
