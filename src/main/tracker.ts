@@ -501,7 +501,9 @@ export class Tracker {
   secretVM(): SecretVM | null {
     if (this.activeSecrets.size === 0) return null;
     const klass = this.classOfPlayer(this.oppId());
-    const pool = klass ? this.cardsDb.secretsOfClass(klass) : [];
+    // 仅 FT_STANDARD 用标准池；FT_WILD/竞技场/未知先用狂野全集（竞技场卡池特殊，暂不单独建模）
+    const format = this.game.formatType === 'FT_STANDARD' ? 'standard' : 'wild';
+    const pool = klass ? this.cardsDb.secretsOfClass(klass, format) : [];
     const sets = [...this.activeSecrets.values()];
     const candidates = pool.map((c) => {
       const nid = normalizeSecretId(c.id);

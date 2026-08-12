@@ -20,6 +20,41 @@ export interface CardData {
 
 export type CardsDbStatus = 'idle' | 'downloading' | 'ready' | 'error';
 
+/**
+ * 已退环境、仅狂野可用的系列代码（黑名单）。
+ * 随退环境轮换更新此表；未知新系列默认视为标准。
+ */
+export const WILD_ONLY_SETS: Set<string> = new Set([
+  'EXPERT1',
+  'NAXX',
+  'GVG',
+  'TGT',
+  'OG',
+  'KARA',
+  'GANGS',
+  'UNGORO',
+  'ICECROWN',
+  'LOOTAPALOOZA',
+  'GILNEAS',
+  'BOOMSDAY',
+  'TROLL',
+  'DALARAN',
+  'ULDUM',
+  'DRAGONS',
+  'BLACK_TEMPLE',
+  'SCHOLOMANCE',
+  'DARKMOON_FAIRE',
+  'THE_BARRENS',
+  'STORMWIND',
+  'ALTERAC_VALLEY',
+  'THE_SUNKEN_CITY',
+  'REVENDRETH',
+  'RETURN_OF_THE_LICH_KING',
+  'BATTLE_OF_THE_BANDS',
+  'TITANS',
+  'WILD_WEST',
+]);
+
 /** 卡牌数据库：来自 HearthstoneJSON（https://hearthstonejson.com），按语言缓存到本地 */
 export class CardsDb {
   private byId = new Map<string, CardData>();
@@ -136,14 +171,16 @@ export class CardsDb {
 
   private secretPool = new Map<string, CardData[]>();
 
-  /** 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重 */
-  secretsOfClass(klass: string): CardData[] {
-    const cached = this.secretPool.get(klass);
+  /** 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列 */
+  secretsOfClass(klass: string, format?: 'standard' | 'wild'): CardData[] {
+    const cacheKey = `${klass}|${format ?? 'wild'}`;
+    const cached = this.secretPool.get(cacheKey);
     if (cached) return cached;
     const byName = new Map<string, CardData>();
     for (const c of this.byId.values()) {
       if (!c.collectible || c.type !== 'SPELL' || c.cardClass !== klass || !c.mechanics?.includes('SECRET')) continue;
       if (c.set === 'VANILLA') continue; // 经典模式专用系列
+      if (format === 'standard' && c.set && WILD_ONLY_SETS.has(c.set)) continue;
       const prev = byName.get(c.name);
       if (!prev) {
         byName.set(c.name, c);
@@ -155,7 +192,7 @@ export class CardsDb {
       if (curKnown && !prevKnown) byName.set(c.name, c);
     }
     const out = [...byName.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
-    this.secretPool.set(klass, out);
+    this.secretPool.set(cacheKey, out);
     return out;
   }
 
