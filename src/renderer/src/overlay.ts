@@ -38,6 +38,18 @@ let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 let hoverCardId: string | null = null;
 let hoverAnchor: HTMLElement | null = null;
 let turnElapsedTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 按本地原型名查找云端胜率（精确 / 忽略大小写 / slug 化） */
+function lookupArchetypeWr(name: string, map: Record<string, number>): number | undefined {
+  if (!name || !map) return undefined;
+  if (typeof map[name] === 'number') return map[name];
+  const lower = name.toLowerCase();
+  if (typeof map[lower] === 'number') return map[lower];
+  const slug = lower.replace(/\s+/g, '-');
+  if (typeof map[slug] === 'number') return map[slug];
+  // 反向：云端 slug 含本地英文词时（如 pure-paladin ↔ Paladin）不强制猜，避免误配
+  return undefined;
+}
 /** 上一帧 myTurn（对局中），用于回合提示音 */
 let lastOverlayMyTurn = false;
 
@@ -77,6 +89,18 @@ function metaNum(n: number): string {
 function tEnum(prefix: string, raw?: string): string {
   if (!raw) return '';
   return state?.i18n[`${prefix}.${raw}`] ?? raw;
+}
+
+function isArenaGameType(gt?: string): boolean {
+  return gt === 'GT_ARENA' || gt === 'GT_UNDERGROUND_ARENA';
+}
+
+/** 卡组名展示：竞技场/地下竞技场 Decks.log ### 行无名字时用模式名兜底 */
+function displayDeckName(name: string | undefined | null, gameType?: string, emptyFallback = ''): string {
+  const trimmed = (name ?? '').trim();
+  if (trimmed) return trimmed;
+  if (isArenaGameType(gameType)) return tEnum('gt', gameType);
+  return emptyFallback;
 }
 
 /** state.lang → 卡图 CDN 路径段 */
@@ -382,7 +406,12 @@ function secretSection(): HTMLElement | null {
   wrap.className = 'secret-block';
   const head = document.createElement('div');
   head.className = 'sep secret-head';
-  head.textContent = `${t('overlay.secrets')} ×${sec.count}`;
+  // 竞技场未建模轮换池，助手用狂野全集——标题追加小注避免误导
+  let secretsTitle = `${t('overlay.secrets')} ×${sec.count}`;
+  if (isArenaGameType(state?.game.gameType)) {
+    secretsTitle += ` ${t('overlay.secretsArenaNote')}`;
+  }
+  head.textContent = secretsTitle;
   head.title = t('overlay.secretHint');
   wrap.append(head);
   for (const c of sec.candidates) {
@@ -575,7 +604,7 @@ function renderDeckPanel(): void {
   const deck = state.deck;
   const game = state.game;
 
-  $('#deck-title').textContent = deck?.name || t('overlay.myDeck');
+  $('#deck-title').textContent = displayDeckName(deck?.name, game.gameType, t('overlay.myDeck'));
   $('#deck-sub').textContent = game.myClass ? tEnum('class', game.myClass) : '';
 
   const turnLine = $('#turn-line');
@@ -750,7 +779,16 @@ function renderOppPanel(): void {
   if (opp.history) {
     parts.push(`⚔ ${fmt('overlay.rematch', { w: opp.history.wins, l: opp.history.losses })}`);
   }
-  $('#opp-sub').textContent = parts.join(' · ');
+  const oppSub = $('#opp-sub');
+  oppSub.textContent = parts.join(' · ');
+  // 云端原型环境胜率 → title（按英文 slug / 本地名双向尝试）
+  oppSub.removeAttribute('title');
+  if (opp.archetype && state.cloud?.archetypes) {
+    const wr = lookupArchetypeWr(opp.archetype.name, state.cloud.archetypes);
+    if (wr != null) {
+      oppSub.title = fmt('cloud.archetypeWr', { n: wr.toFixed(1) });
+    }
+  }
 
   const body = $('#opp-body');
   body.innerHTML = '';
@@ -924,11 +962,13 @@ function renderBgPanel(): void {
       meta.append(tier);
     }
     // Firestone 公开场均（设置开启且有数据时）
-    if (h.cloudAvgPlace != null && Number.isFinite(h.cloudAvgPlace)) {
+    const avg = h.avgPlace ?? h.cloudAvgPlace;
+    const top4 = h.top4Pct ?? h.cloudTop4;
+    if (avg != null && Number.isFinite(avg)) {
       const cloud = document.createElement('span');
       cloud.className = 'bg-cloud-avg';
-      cloud.textContent = fmt('bg.cloudAvg', { n: h.cloudAvgPlace.toFixed(2) });
-      if (h.cloudTop4 != null) cloud.title = fmt('bg.cloudTop4', { n: h.cloudTop4.toFixed(1) });
+      cloud.textContent = fmt('cloud.avgPlace', { n: avg.toFixed(2) });
+      if (top4 != null) cloud.title = fmt('cloud.top4', { n: top4.toFixed(1) });
       meta.append(cloud);
     }
 
@@ -1035,6 +1075,9 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
     lab.textContent = t('bg.races');
+    // 种族由已见随从渐进推导，可能不全
+    lab.title = t('bg.racesApprox');
+    row.title = t('bg.racesApprox');
     row.append(lab);
     for (const race of bg.seenRaces) {
       const chip = document.createElement('span');

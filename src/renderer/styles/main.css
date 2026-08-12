@@ -355,6 +355,14 @@ h2 {
   flex-shrink: 0;
 }
 
+.deck-row .pct.wr-high {
+  color: #5dcc7a;
+}
+
+.deck-row .pct.wr-low {
+  color: #e07070;
+}
+
 .deck-sep {
   margin: 8px 0 4px;
   color: var(--text-dim);

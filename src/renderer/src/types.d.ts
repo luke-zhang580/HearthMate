@@ -260,8 +260,12 @@ interface BgHeroVM {
   /** 该英雄已获得的饰品（若日志可见） */
   trinkets?: { cardId: string; name: string }[];
   /** Firestone 公开统计：场均名次（可选） */
-  cloudAvgPlace?: number;
+  avgPlace?: number;
   /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  top4Pct?: number;
+  /** @deprecated 使用 avgPlace */
+  cloudAvgPlace?: number;
+  /** @deprecated 使用 top4Pct */
   cloudTop4?: number;
 }
 
@@ -426,6 +430,8 @@ interface AppState {
   bgPool: BgPoolVM | null;
   /** 本地 meta 卡牌表现；无数据时为 null */
   metaStats: Record<string, { wr?: number; mullKeep?: number; mullWr?: number }> | null;
+  /** Firestone 云端统计；未启用或无数据时为 null */
+  cloud: { archetypes?: Record<string, number> } | null;
 }
 
 interface Window {

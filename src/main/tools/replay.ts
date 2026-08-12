@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { loadReplayCardsDb } from './replayCards';
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -25,9 +26,11 @@ async function main(): Promise<void> {
   const locale = flag(args, '--locale') ?? 'zhCN';
 
   const db = new CardsDb(cardsDir ?? process.cwd());
-  if (cardsDir && db.hasCache(locale)) {
-    await db.load(locale);
+  const mode = await loadReplayCardsDb(db, cardsDir, locale);
+  if (mode === 'v5') {
     console.log(`cards db: ${db.count} cards (${locale})`);
+  } else if (mode === 'legacy') {
+    console.log(`cards db: ${db.count} cards (legacy cache in ${cardsDir})`);
   } else {
     console.log('cards db: none (card names will show as ids)');
   }

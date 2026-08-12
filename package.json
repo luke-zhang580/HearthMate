@@ -42,5 +42,8 @@
     "electron": "^43.4.0",
     "electron-builder": "^26.15.3",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@firestone-hs/simulate-bgs-battle": "^1.1.737"
   }
 }

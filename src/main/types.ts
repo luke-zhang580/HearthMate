@@ -209,8 +209,12 @@ export interface BgHeroVM {
   /** 该英雄已获得的饰品（若日志可见） */
   trinkets?: { cardId: string; name: string }[];
   /** Firestone 公开统计：场均名次（可选） */
-  cloudAvgPlace?: number;
+  avgPlace?: number;
   /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  top4Pct?: number;
+  /** @deprecated 使用 avgPlace */
+  cloudAvgPlace?: number;
+  /** @deprecated 使用 top4Pct */
   cloudTop4?: number;
 }
 
@@ -430,4 +434,9 @@ export interface AppState {
    * 来自用户目录或内置 data/meta-stats.json。
    */
   metaStats: Record<string, { wr?: number; mullKeep?: number; mullWr?: number }> | null;
+  /**
+   * Firestone 公开云端统计摘要；未启用或无数据时为 null。
+   * archetypes: 原型名 → 环境胜率（0–100）。
+   */
+  cloud: { archetypes?: Record<string, number> } | null;
 }

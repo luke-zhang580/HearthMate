@@ -15,6 +15,9 @@ const deckAnalysisCache = new Map<string, DeckAnalysis | null>();
 let arenaCache: ArenaRunVM[] = [];
 let arenaKey = '';
 let arenaLoaded = false;
+/** 竞技场列表折叠：默认只渲染前 50 条，点「显示更多」后展开 */
+let arenaShowAll = false;
+const ARENA_LIST_LIMIT = 50;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -32,6 +35,18 @@ function fmt(key: string, vars: Record<string, string | number>): string {
 function tEnum(prefix: string, raw?: string): string {
   if (!raw) return t('misc.unknown');
   return state?.i18n[`${prefix}.${raw}`] ?? raw;
+}
+
+function isArenaGameType(gt?: string): boolean {
+  return gt === 'GT_ARENA' || gt === 'GT_UNDERGROUND_ARENA';
+}
+
+/** 卡组名展示：竞技场/地下竞技场无名字时用模式名兜底（不改主进程存储） */
+function displayDeckName(name: string | undefined | null, gameType?: string, emptyFallback = ''): string {
+  const trimmed = (name ?? '').trim();
+  if (trimmed) return trimmed;
+  if (isArenaGameType(gameType)) return tEnum('gt', gameType);
+  return emptyFallback;
 }
 
 function applyI18n(): void {
@@ -140,6 +155,18 @@ function renderBarStats(container: HTMLElement, groups: Map<string, MatchRecord[
 }
 
 function renderMatchCharts(recs: MatchRecord[]): void {
+  // 0 记录：整体隐藏趋势/职业图表空壳，避免只剩标题框
+  const trendCard = document.querySelector('.matches-trend') as HTMLElement | null;
+  const statsGrid = document.querySelector('.stats-grid') as HTMLElement | null;
+  if (!recs.length) {
+    if (trendCard) trendCard.style.display = 'none';
+    if (statsGrid) statsGrid.style.display = 'none';
+    renderBgStats(recs);
+    return;
+  }
+  if (trendCard) trendCard.style.display = '';
+  if (statsGrid) statsGrid.style.display = '';
+
   const byClass = new Map<string, MatchRecord[]>();
   const vsClass = new Map<string, MatchRecord[]>();
   for (const m of recs) {
@@ -566,19 +593,21 @@ function renderStatus(): void {
   }
 
   const cloudRow = $('#st-cloud-row');
+  cloudRow.classList.remove('hidden');
   if (state.settings.cloudStatsEnabled) {
-    cloudRow.classList.remove('hidden');
     if (hs.cloudStatsUpdatedAt) {
       setV(
         '#st-cloud',
-        new Date(hs.cloudStatsUpdatedAt).toLocaleString(state.lang),
+        fmt('status.cloudStats.on', {
+          t: new Date(hs.cloudStatsUpdatedAt).toLocaleString(state.lang),
+        }),
         'ok',
       );
     } else {
       setV('#st-cloud', t('status.cloudStats.pending'), 'warn');
     }
   } else {
-    cloudRow.classList.add('hidden');
+    setV('#st-cloud', t('status.cloudStats.off'), '');
   }
 }
 
@@ -602,6 +631,8 @@ function mkDeckRow(opts: {
   rarity?: string;
   depleted?: boolean;
   premium?: number;
+  /** pct 附加 class（如竞技场胜率着色） */
+  pctClass?: string;
 }): HTMLElement {
   const row = document.createElement('div');
   row.className = 'deck-row' + (opts.depleted ? ' depleted' : '');
@@ -634,7 +665,7 @@ function mkDeckRow(opts: {
     name.title = `${opts.name}（${t(`quality.${p}`)}）`;
   }
   const pct = document.createElement('div');
-  pct.className = 'pct';
+  pct.className = 'pct' + (opts.pctClass ? ` ${opts.pctClass}` : '');
   pct.textContent = opts.pct ?? '';
   row.append(pct);
   return row;
@@ -854,7 +885,7 @@ function renderDeck(): void {
   const sourceLabel = deck.source === 'manual' ? t('deck.source.manual') : t('deck.source.auto');
   meta.innerHTML = '';
   const nameB = document.createElement('b');
-  nameB.textContent = deck.name || t('overlay.myDeck');
+  nameB.textContent = displayDeckName(deck.name, state.game.gameType, t('overlay.myDeck'));
   const rest = document.createElement('span');
   const inGame = state.game.inGame || !!state.game.result;
   const metaParts = [sourceLabel];
@@ -1241,6 +1272,15 @@ function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   td.colSpan = MATCH_COL_COUNT;
   td.className = 'match-detail';
 
+  // 卡组名（竞技场空名 → 模式名）；无名字且非竞技场则不占行
+  const deckLabel = displayDeckName(m.deckName, m.gameType);
+  if (deckLabel) {
+    const deckLine = document.createElement('div');
+    deckLine.className = 'match-deck-name';
+    deckLine.textContent = deckLabel;
+    td.append(deckLine);
+  }
+
   const grid = document.createElement('div');
   grid.className = 'match-detail-grid';
 
@@ -1386,7 +1426,13 @@ function renderArena(): void {
   list.innerHTML = '';
   empty.style.display = arenaCache.length ? 'none' : '';
 
-  for (const run of arenaCache) {
+  // 列表很长时默认只渲染前 N 条，减轻 DOM 压力
+  const runs =
+    arenaShowAll || arenaCache.length <= ARENA_LIST_LIMIT
+      ? arenaCache
+      : arenaCache.slice(0, ARENA_LIST_LIMIT);
+
+  for (const run of runs) {
     const card = document.createElement('div');
     card.className = 'card arena-run';
 
@@ -1424,17 +1470,38 @@ function renderArena(): void {
     const picks = document.createElement('div');
     picks.className = 'deck-list arena-picks';
     for (const p of run.picks) {
+      let pctClass = '';
+      let pct = '';
+      if (p.wr != null && Number.isFinite(p.wr)) {
+        pct = fmt('cloud.wr', { n: p.wr.toFixed(0) });
+        if (p.wr >= 53) pctClass = 'wr-high';
+        else if (p.wr <= 47) pctClass = 'wr-low';
+      }
       picks.append(
         mkDeckRow({
           cost: p.cost,
           name: p.name || p.cardId,
-          right: p.wr != null && Number.isFinite(p.wr) ? `${p.wr.toFixed(0)}%` : '',
+          right: '',
+          pct,
+          pctClass,
           cardId: p.cardId,
         }),
       );
     }
     card.append(picks);
     list.append(card);
+  }
+
+  if (!arenaShowAll && arenaCache.length > ARENA_LIST_LIMIT) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'btn arena-show-more';
+    more.textContent = t('arena.showMore');
+    more.addEventListener('click', () => {
+      arenaShowAll = true;
+      renderArena();
+    });
+    list.append(more);
   }
 }
 

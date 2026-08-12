@@ -9,21 +9,34 @@ export const CLOUD_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 const BASE = 'https://static.zerotoheroes.com/api';
 
-/** 战棋英雄环境统计 */
+/**
+ * 战棋英雄环境统计。
+ * 来源：bgs/hero-stats/.../overview-from-hourly.gz.json
+ * placementDistribution: { rank, percentage }[]，percentage 已是 0–100。
+ */
 export interface BgHeroCloudStat {
   avgPlace: number;
-  games: number;
-  /** top4 百分比（0–100） */
   top4: number;
-  /** top1 百分比（0–100） */
   top1: number;
+  n: number;
 }
 
-/** 竞技场卡牌环境统计（比率已换算为 0–100） */
+/**
+ * 竞技场卡牌环境统计（比率已换算为 0–100）。
+ * 实测 arena/stats/cards/{mode}/last-patch/global.gz.json：
+ *   { lastUpdated, context, stats: [{ cardId, stats: { drawn, drawnThenWin, decksWithCard, decksWithCardThenWin, ... } }] }
+ * draft 端点 arena/stats/draft/... 提供 pickRate（statsByWins['0'].picked/offered）。
+ */
 export interface ArenaCardCloudStat {
   drawnWr?: number;
   deckWr?: number;
   pickRate?: number;
+}
+
+/** 构筑原型胜率（wr 为 0–100；n 为场次） */
+export interface ConstructedArchetypeCloudStat {
+  wr: number;
+  n: number;
 }
 
 interface CacheEnvelope<T> {
@@ -38,6 +51,8 @@ export interface CloudStatsServiceOptions {
   fetchFn?: FetchFn;
   /** 可注入时钟（测试 TTL） */
   now?: () => number;
+  /** 初始开关；默认 false，关闭时全部公开方法返回 null */
+  enabled?: boolean;
 }
 
 /** 判断缓存是否仍在 TTL 内 */
@@ -60,7 +75,7 @@ export function unwrapCache<T>(raw: unknown, now: number, ttlMs = CLOUD_CACHE_TT
 
 /**
  * 战棋英雄 JSON → Map。
- * placementDistribution: { rank, percentage }；top1/top4 为百分比之和。
+ * top1/top4 = placementDistribution 中 rank===1 / rank≤4 的 percentage 之和。
  */
 export function parseBgHeroStats(json: unknown): Map<string, BgHeroCloudStat> {
   const out = new Map<string, BgHeroCloudStat>();
@@ -78,7 +93,7 @@ export function parseBgHeroStats(json: unknown): Map<string, BgHeroCloudStat> {
     const id = typeof row.heroCardId === 'string' ? row.heroCardId : '';
     if (!id) continue;
     const avgPlace = typeof row.averagePosition === 'number' ? row.averagePosition : NaN;
-    const games = typeof row.dataPoints === 'number' ? row.dataPoints : 0;
+    const n = typeof row.dataPoints === 'number' ? row.dataPoints : 0;
     if (!Number.isFinite(avgPlace)) continue;
     let top1 = 0;
     let top4 = 0;
@@ -92,7 +107,7 @@ export function parseBgHeroStats(json: unknown): Map<string, BgHeroCloudStat> {
         if (rank <= 4) top4 += pct;
       }
     }
-    out.set(id, { avgPlace, games, top1, top4 });
+    out.set(id, { avgPlace, top1, top4, n });
   }
   return out;
 }
@@ -162,7 +177,32 @@ export function parseArenaCardStats(matchJson: unknown, draftJson?: unknown): Ma
   return out;
 }
 
-/** 构筑 archetype 明细中的单卡统计 */
+/**
+ * 构筑原型概览 → Map。
+ * 实测 standard/legend-diamond/last-patch/overview-from-hourly.gz.json：
+ *   archetypeStats: [{ name, winrate(0–1), totalGames, ... }]
+ */
+export function parseConstructedArchetypes(json: unknown): Map<string, ConstructedArchetypeCloudStat> {
+  const out = new Map<string, ConstructedArchetypeCloudStat>();
+  if (!json || typeof json !== 'object') return out;
+  const list = (json as { archetypeStats?: unknown }).archetypeStats;
+  if (!Array.isArray(list)) return out;
+  for (const a of list) {
+    if (!a || typeof a !== 'object') continue;
+    const row = a as { name?: unknown; winrate?: unknown; totalGames?: unknown };
+    const name = typeof row.name === 'string' ? row.name : '';
+    if (!name) continue;
+    const wrRaw = typeof row.winrate === 'number' ? row.winrate : NaN;
+    const n = typeof row.totalGames === 'number' ? row.totalGames : 0;
+    if (!Number.isFinite(wrRaw)) continue;
+    // API 为 0–1；统一输出 0–100（避免 0.55*100 浮点毛刺）
+    const wr = wrRaw <= 1 ? Math.round(wrRaw * 10000) / 100 : wrRaw;
+    out.set(name, { wr, n });
+  }
+  return out;
+}
+
+/** 构筑 archetype 明细中的单卡统计（可选：合入本地 metaStats） */
 export interface ConstructedCardDataRow {
   cardId?: string;
   inStartingDeck?: number;
@@ -227,11 +267,14 @@ export function parseConstructedCardStats(
 
 /**
  * Firestone 公开静态统计服务（S3 gzip JSON，无需鉴权）。
- * 磁盘缓存：cacheDir/<name>.json，TTL 12h。
+ * 磁盘缓存：cacheDir/<key>.json，TTL 12h；网络失败静默回落缓存或 null。
+ * 数据来源致谢：Firestone / Zero-to-Heroes。
  */
 export class CloudStatsService {
   private readonly fetchFn: FetchFn;
   private readonly now: () => number;
+  /** 设置开关；false 时公开方法一律返回 null */
+  enabled: boolean;
   /** 最近一次成功拉取的时间戳（任一数据集） */
   updatedAt: number | undefined;
 
@@ -241,23 +284,39 @@ export class CloudStatsService {
   ) {
     this.fetchFn = opts.fetchFn ?? fetch;
     this.now = opts.now ?? (() => Date.now());
+    this.enabled = opts.enabled ?? false;
   }
 
-  /** 拉取 gzip/明文 JSON；超时或失败返回 null（静默） */
+  /**
+   * 拉取 JSON：先按明文解析 arrayBuffer；失败再 zlib.gunzipSync。
+   * （部分 CDN 已在传输层解压，body 实为明文；也有仍带 gzip 魔数的情况。）
+   */
   async fetchJsonGz(url: string): Promise<unknown | null> {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await this.fetchFn(url, { signal: ac.signal });
+      const res = await this.fetchFn(url, {
+        signal: ac.signal,
+        headers: { 'Accept-Encoding': 'gzip, deflate, identity' },
+      });
       if (!res.ok) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
-      let txt: string;
+      // 优先尝试 Response.json()（明文或运行时已解压时）
       try {
-        txt = zlib.gunzipSync(buf).toString('utf8');
+        const cloned = res.clone();
+        return (await cloned.json()) as unknown;
       } catch {
-        txt = buf.toString('utf8');
+        /* 再走 buffer + gunzip 兜底 */
       }
-      return JSON.parse(txt) as unknown;
+      const buf = Buffer.from(await res.arrayBuffer());
+      try {
+        return JSON.parse(buf.toString('utf8')) as unknown;
+      } catch {
+        try {
+          return JSON.parse(zlib.gunzipSync(buf).toString('utf8')) as unknown;
+        } catch {
+          return null;
+        }
+      }
     } catch {
       return null;
     } finally {
@@ -265,17 +324,31 @@ export class CloudStatsService {
     }
   }
 
-  /** 读缓存；过期或不存在返回 null。命中时同步 updatedAt。 */
+  /** 读新鲜缓存；过期或不存在返回 null。命中时同步 updatedAt。 */
   readCache<T>(name: string): T | null {
+    const env = this.readEnvelope<T>(name);
+    if (!env || !isCacheFresh(env.fetchedAt, this.now())) return null;
+    this.updatedAt = env.fetchedAt;
+    return env.data;
+  }
+
+  /** 读任意缓存（含过期），供网络失败回落 */
+  readCacheStale<T>(name: string): T | null {
+    const env = this.readEnvelope<T>(name);
+    if (!env) return null;
+    this.updatedAt = env.fetchedAt;
+    return env.data;
+  }
+
+  private readEnvelope<T>(name: string): CacheEnvelope<T> | null {
     try {
       const file = path.join(this.cacheDir, `${name}.json`);
       if (!fs.existsSync(file)) return null;
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
       if (!raw || typeof raw !== 'object') return null;
-      const env = raw as { fetchedAt?: number; data?: T };
-      if (typeof env.fetchedAt !== 'number' || !isCacheFresh(env.fetchedAt, this.now())) return null;
-      this.updatedAt = env.fetchedAt;
-      return (env.data ?? null) as T | null;
+      const env = raw as CacheEnvelope<T>;
+      if (typeof env.fetchedAt !== 'number') return null;
+      return env;
     } catch {
       return null;
     }
@@ -293,30 +366,38 @@ export class CloudStatsService {
     }
   }
 
-  /** 缓存命中或网络拉取原始 JSON */
+  /** 缓存命中或网络拉取原始 JSON；失败回落过期缓存 */
   private async loadRaw(name: string, url: string): Promise<unknown | null> {
     const cached = this.readCache<unknown>(name);
     if (cached != null) return cached;
     const json = await this.fetchJsonGz(url);
-    if (json == null) return null;
-    this.writeCache(name, json);
-    this.updatedAt = this.now();
-    return json;
-  }
-
-  /** 战棋英雄场均/前四（mmr-100 / last-patch） */
-  async getBgHeroStats(): Promise<Map<string, BgHeroCloudStat>> {
-    const url = `${BASE}/bgs/hero-stats/mmr-100/last-patch/overview-from-hourly.gz.json`;
-    const json = await this.loadRaw('bg-hero-stats', url);
-    return parseBgHeroStats(json);
+    if (json != null) {
+      this.writeCache(name, json);
+      this.updatedAt = this.now();
+      return json;
+    }
+    return this.readCacheStale<unknown>(name);
   }
 
   /**
-   * 竞技场卡牌统计。
-   * mode: arena → arena；underground → arena-underground。
-   * context=global，timePeriod=last-patch。
+   * 战棋英雄场均 / 前四 / 冠军率（mmr-100 / last-patch）。
+   * URL: /api/bgs/hero-stats/mmr-100/last-patch/overview-from-hourly.gz.json
    */
-  async getArenaCardStats(mode: 'arena' | 'underground'): Promise<Map<string, ArenaCardCloudStat>> {
+  async bgHeroStats(): Promise<Map<string, BgHeroCloudStat> | null> {
+    if (!this.enabled) return null;
+    const url = `${BASE}/bgs/hero-stats/mmr-100/last-patch/overview-from-hourly.gz.json`;
+    const json = await this.loadRaw('bg-hero-stats', url);
+    if (json == null) return null;
+    const map = parseBgHeroStats(json);
+    return map.size ? map : null;
+  }
+
+  /**
+   * 地下竞技场卡牌统计（modeFilter=arena-underground, context=global, time=last-patch）。
+   * Firestone 默认也偏地下模式；普通竞技场可用 arena。
+   */
+  async arenaCardStats(mode: 'arena' | 'underground' = 'underground'): Promise<Map<string, ArenaCardCloudStat> | null> {
+    if (!this.enabled) return null;
     const modeFilter = mode === 'underground' ? 'arena-underground' : 'arena';
     const matchUrl = `${BASE}/arena/stats/cards/${modeFilter}/last-patch/global.gz.json`;
     const draftUrl = `${BASE}/arena/stats/draft/${modeFilter}/last-patch/global.gz.json`;
@@ -326,15 +407,30 @@ export class CloudStatsService {
       this.loadRaw(matchName, matchUrl),
       this.loadRaw(draftName, draftUrl),
     ]);
-    return parseArenaCardStats(matchJson, draftJson ?? undefined);
+    if (matchJson == null) return null;
+    const map = parseArenaCardStats(matchJson, draftJson ?? undefined);
+    return map.size ? map : null;
   }
 
   /**
-   * 构筑卡牌 meta：拉取标准传说档原型概览 + 场次最多的若干原型明细，加权合并 cardsData。
+   * 标准构筑原型胜率（format=standard, rank=legend-diamond, time=last-patch）。
+   * URL: /api/constructed/stats/archetypes/standard/legend-diamond/last-patch/overview-from-hourly.gz.json
+   */
+  async constructedArchetypes(): Promise<Map<string, ConstructedArchetypeCloudStat> | null> {
+    if (!this.enabled) return null;
+    const url = `${BASE}/constructed/stats/archetypes/standard/legend-diamond/last-patch/overview-from-hourly.gz.json`;
+    const json = await this.loadRaw('constructed-archetypes', url);
+    if (json == null) return null;
+    const map = parseConstructedArchetypes(json);
+    return map.size ? map : null;
+  }
+
+  /**
+   * 构筑卡牌 meta（可选增强）：拉取标准传说档原型概览 + 场次最多的若干原型明细，加权合并 cardsData。
    * 结构不可用时返回 null。
    */
   async getConstructedCardStats(): Promise<Record<string, MetaCardStats> | null> {
-    // 优先读已聚合缓存，避免每次刷明细
+    if (!this.enabled) return null;
     const aggregated = this.readCache<Record<string, MetaCardStats>>('constructed-cards-agg');
     if (aggregated && typeof aggregated === 'object') {
       return aggregated;
@@ -368,5 +464,15 @@ export class CloudStatsService {
     this.writeCache('constructed-cards-agg', map);
     this.updatedAt = this.now();
     return map;
+  }
+
+  /** @deprecated 使用 bgHeroStats */
+  async getBgHeroStats(): Promise<Map<string, BgHeroCloudStat>> {
+    return (await this.bgHeroStats()) ?? new Map();
+  }
+
+  /** @deprecated 使用 arenaCardStats */
+  async getArenaCardStats(mode: 'arena' | 'underground'): Promise<Map<string, ArenaCardCloudStat>> {
+    return (await this.arenaCardStats(mode)) ?? new Map();
   }
 }

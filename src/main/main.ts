@@ -30,6 +30,7 @@ import {
   CLOUD_CACHE_TTL_MS,
   type ArenaCardCloudStat,
   type BgHeroCloudStat,
+  type ConstructedArchetypeCloudStat,
 } from './cloudStats';
 import { officialImages } from './officialCards';
 import { QualityStore } from './quality';
@@ -73,6 +74,7 @@ let cloudStats: CloudStatsService | null = null;
 let cloudBgHeroes: Map<string, BgHeroCloudStat> | null = null;
 let cloudArenaCards: Map<string, ArenaCardCloudStat> | null = null;
 let cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
+let cloudArchetypes: Map<string, ConstructedArchetypeCloudStat> | null = null;
 let cloudStatsUpdatedAt: number | undefined;
 let cloudRefreshTimer: ReturnType<typeof setInterval> | null = null;
 let cloudStartupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -163,9 +165,23 @@ function buildState(): AppState {
       heroes: bg.heroes.map((h) => {
         const st = cloudBgHeroes!.get(h.heroCardId);
         if (!st) return h;
-        return { ...h, cloudAvgPlace: st.avgPlace, cloudTop4: st.top4 };
+        return {
+          ...h,
+          avgPlace: st.avgPlace,
+          top4Pct: st.top4,
+          // 兼容旧字段名
+          cloudAvgPlace: st.avgPlace,
+          cloudTop4: st.top4,
+        };
       }),
     };
+  }
+  // 云端原型胜率 → AppState.cloud（供悬浮层 #opp-sub title）
+  let cloud: AppState['cloud'] = null;
+  if (settings.all.cloudStatsEnabled && cloudArchetypes && cloudArchetypes.size > 0) {
+    const archetypes: Record<string, number> = {};
+    for (const [name, st] of cloudArchetypes) archetypes[name] = st.wr;
+    cloud = { archetypes };
   }
   return {
     lang: settings.all.lang,
@@ -203,6 +219,7 @@ function buildState(): AppState {
     bg,
     bgPool: tracker.bgPoolVM(),
     metaStats: metaStats.isEmpty() ? null : metaStats.toMap(),
+    cloud,
   };
 }
 
@@ -371,24 +388,28 @@ function stopCloudStats(): void {
   cloudBgHeroes = null;
   cloudArenaCards = null;
   cloudArenaUgCards = null;
+  cloudArchetypes = null;
   cloudStatsUpdatedAt = undefined;
 }
 
-/** 拉取并注入 BG / 竞技场 / 构筑云统计 */
+/** 拉取并注入 BG / 竞技场 / 原型云统计 */
 async function refreshCloudStats(): Promise<void> {
   if (!settings.all.cloudStatsEnabled || !cloudStats) return;
+  cloudStats.enabled = true;
   try {
-    const [bg, arena, arenaUg, constructed] = await Promise.all([
-      cloudStats.getBgHeroStats(),
-      cloudStats.getArenaCardStats('arena'),
-      cloudStats.getArenaCardStats('underground'),
+    const [bg, arena, arenaUg, archetypes, constructed] = await Promise.all([
+      cloudStats.bgHeroStats(),
+      cloudStats.arenaCardStats('arena'),
+      cloudStats.arenaCardStats('underground'),
+      cloudStats.constructedArchetypes(),
       cloudStats.getConstructedCardStats(),
     ]);
     if (!settings.all.cloudStatsEnabled) return;
-    cloudBgHeroes = bg.size ? bg : null;
-    cloudArenaCards = arena.size ? arena : null;
-    cloudArenaUgCards = arenaUg.size ? arenaUg : null;
-    // 先重载本地 meta，再合入云端（避免重复叠加）
+    cloudBgHeroes = bg;
+    cloudArenaCards = arena;
+    cloudArenaUgCards = arenaUg;
+    cloudArchetypes = archetypes;
+    // 先重载本地 meta，再合入云端卡牌表现（避免重复叠加）
     metaStats.loadFromFiles([
       path.join(app.getPath('userData'), 'meta-stats.json'),
       path.join(app.getAppPath(), 'data', 'meta-stats.json'),
@@ -404,12 +425,13 @@ async function refreshCloudStats(): Promise<void> {
 }
 
 /**
- * 设置开关驱动：开启后延迟 5s 拉取，并每 12h 刷新；关闭则清空。
- * smoke 模式下不等待，避免拖慢退出。
+ * 设置开关驱动：开启后立即预热（smoke 无延迟），并每 12h 刷新；关闭则清空。
  */
 function syncCloudStats(): void {
   stopCloudStats();
-  if (!settings.all.cloudStatsEnabled || !cloudStats) {
+  if (!cloudStats) return;
+  if (!settings.all.cloudStatsEnabled) {
+    cloudStats.enabled = false;
     // 关闭时恢复纯本地 meta
     if (metaStats) {
       metaStats.loadFromFiles([
@@ -417,9 +439,11 @@ function syncCloudStats(): void {
         path.join(app.getAppPath(), 'data', 'meta-stats.json'),
       ]);
     }
+    broadcast();
     return;
   }
-  const delay = SMOKE ? 0 : 5000;
+  cloudStats.enabled = true;
+  const delay = 0; // 启动后立即预热
   cloudStartupTimer = setTimeout(() => {
     cloudStartupTimer = null;
     void refreshCloudStats();
@@ -884,11 +908,11 @@ function registerIpc(): void {
       const heroName = run.heroCardId
         ? cardsDb.get(run.heroCardId)?.name ?? run.heroCardId
         : undefined;
-      // 进行中 run 且云统计可用时，给 picks 挂抽牌胜率
+      // 进行中 run：优先地下竞技场统计，回落普通竞技场
       const cloudMap = !run.done
         ? useUnderground
           ? cloudArenaUgCards ?? cloudArenaCards
-          : cloudArenaCards
+          : cloudArenaCards ?? cloudArenaUgCards
         : null;
       const withWr = (cardId: string, name: string, cost: number) => {
         const row: { cardId: string; name: string; cost: number; wr?: number } = {
@@ -1179,7 +1203,9 @@ app.whenReady().then(() => {
     path.join(app.getAppPath(), 'data', 'meta-stats.json'),
   ]);
   // Firestone 公开统计（默认关闭；缓存目录 cloud-cache）
-  cloudStats = new CloudStatsService(path.join(userData, 'cloud-cache'));
+  cloudStats = new CloudStatsService(path.join(userData, 'cloud-cache'), {
+    enabled: !!settings.all.cloudStatsEnabled,
+  });
   tracker = new Tracker(
     cardsDb,
     () => settings.all,
