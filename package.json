@@ -1,6 +1,6 @@
 {
   "name": "hearthmate",
-  "version": "0.5.0",
+  "version": "0.8.0",
   "description": "炉石传说卡组跟踪与对局助手（类 Firestone，无 Overwolf）/ Hearthstone deck tracker & companion, no Overwolf required",
   "main": "dist/main/main.js",
   "author": "you",
