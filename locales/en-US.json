@@ -93,6 +93,13 @@
   "matches.hasNote": "Has note",
   "matches.clickHint": "Click a match row to expand played cards and notes",
 
+  "arena.title": "Arena drafts",
+  "arena.empty": "No arena drafts recorded yet — go pick a run!",
+  "arena.picks": "Picks ({n})",
+  "arena.record": "{w}-{l}",
+  "arena.hero": "Hero",
+  "arena.inProgress": "In progress",
+
   "decklib.add": "Add deck",
   "decklib.namePlaceholder": "Deck name",
   "decklib.codePlaceholder": "Paste a deck code (AAEB…) or full share text",
@@ -136,6 +143,7 @@
   "settings.showTimer": "Show turn timer & think time",
   "settings.showOppDeckGuess": "Show opponent deck guess",
   "settings.showEffects": "Show board effects",
+  "settings.showBgPanel": "Show Battlegrounds panel",
   "settings.fontScale": "Overlay font size",
   "settings.autoDetect": "Auto-detect current deck",
   "settings.hsPath": "Hearthstone install folder (leave empty to auto-detect)",

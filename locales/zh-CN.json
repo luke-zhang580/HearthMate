@@ -93,6 +93,13 @@
   "matches.hasNote": "有笔记",
   "matches.clickHint": "点击对局行可展开出牌明细与笔记",
 
+  "arena.title": "竞技场轮抽",
+  "arena.empty": "还没有竞技场轮抽记录——去开一局选秀吧！",
+  "arena.picks": "选牌（{n}）",
+  "arena.record": "{w}-{l}",
+  "arena.hero": "英雄",
+  "arena.inProgress": "进行中",
+
   "decklib.add": "新增卡组",
   "decklib.namePlaceholder": "卡组名称",
   "decklib.codePlaceholder": "粘贴卡组码（AAEB…）或整段分享文本",
@@ -136,6 +143,7 @@
   "settings.showTimer": "显示回合计时与思考时间",
   "settings.showOppDeckGuess": "显示对手牌库推算",
   "settings.showEffects": "显示场上持续物",
+  "settings.showBgPanel": "显示酒馆战棋面板",
   "settings.fontScale": "悬浮层字号",
   "settings.autoDetect": "自动检测当前卡组",
   "settings.hsPath": "炉石安装目录（留空则自动探测）",

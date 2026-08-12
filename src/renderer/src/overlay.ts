@@ -214,6 +214,8 @@ function drawStatsSection(deck: DeckVM): HTMLElement | null {
 }
 
 function positionPanel(panel: HTMLElement, pos: { x: number; y: number }, defX: number, defY: number): void {
+  // 独立窗口单面板：由窗口本身定位，禁用绝对定位
+  if (soloPanel) return;
   const x = pos.x >= 0 ? pos.x : defX;
   const y = pos.y >= 0 ? pos.y : defY;
   panel.style.left = `${Math.max(0, Math.min(x, innerWidth - 60))}px`;
@@ -282,22 +284,43 @@ function render(): void {
   const s = state.settings;
   document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
 
-  const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
-  positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
-  positionPanel(oppPanel, s.overlayPosOpp, 28, 110);
-  applySize(deckPanel, s.overlaySizeDeck);
-  applySize(oppPanel, s.overlaySizeOpp);
-  deckPanel.style.transform = `scale(${s.overlayScale})`;
-  oppPanel.style.transform = `scale(${s.overlayScale})`;
   // 根字号驱动面板内 em 文字缩放（布局尺寸仍用 px）
   const fontPx = `${Math.round(13 * (s.overlayFontScale ?? 1))}px`;
   deckPanel.style.fontSize = fontPx;
   oppPanel.style.fontSize = fontPx;
 
+  if (soloPanel === 'deck' || soloPanel === 'opp') {
+    // 单面板填满独立窗口：不做绝对定位 / 缩放
+    const active = soloPanel === 'deck' ? deckPanel : oppPanel;
+    const other = soloPanel === 'deck' ? oppPanel : deckPanel;
+    other.classList.add('hidden');
+    active.classList.remove('hidden');
+    active.style.transform = '';
+    active.style.width = '100%';
+    active.style.height = '100%';
+    active.style.maxHeight = 'none';
+    active.style.left = '';
+    active.style.top = '';
+    active.style.position = 'static';
+  } else {
+    const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
+    positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
+    positionPanel(oppPanel, s.overlayPosOpp, 28, 110);
+    applySize(deckPanel, s.overlaySizeDeck);
+    applySize(oppPanel, s.overlaySizeOpp);
+    deckPanel.style.transform = `scale(${s.overlayScale})`;
+    oppPanel.style.transform = `scale(${s.overlayScale})`;
+  }
+
   renderDeckPanel();
   renderOppPanel();
-  fitBodyZoom(deckPanel, s.overlaySizeDeck.h > 0);
-  fitBodyZoom(oppPanel, s.overlaySizeOpp.h > 0);
+  if (soloPanel === 'deck' || soloPanel === 'opp') {
+    const active = soloPanel === 'deck' ? deckPanel : oppPanel;
+    fitBodyZoom(active, true);
+  } else {
+    fitBodyZoom(deckPanel, s.overlaySizeDeck.h > 0);
+    fitBodyZoom(oppPanel, s.overlaySizeOpp.h > 0);
+  }
 }
 
 /** 奥秘助手区块（左键排除/恢复） */
@@ -592,8 +615,15 @@ function renderOppPanel(): void {
   if (!state) return;
   const s = state.settings;
   const opp = state.opp;
-  oppPanel.classList.toggle('hidden', !s.showOpponentPanel);
-  if (!s.showOpponentPanel) return;
+  // 独立对手窗口始终显示本面板；全屏模式仍尊重 showOpponentPanel
+  if (soloPanel === 'opp') {
+    oppPanel.classList.remove('hidden');
+  } else if (soloPanel === 'deck') {
+    return;
+  } else {
+    oppPanel.classList.toggle('hidden', !s.showOpponentPanel);
+    if (!s.showOpponentPanel) return;
+  }
 
   $('#opp-title').textContent = t('overlay.opponent');
   const klass = opp.klass ? tEnum('class', opp.klass) : '';
