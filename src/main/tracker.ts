@@ -160,6 +160,8 @@ export class Tracker {
   private oppPremium = new Map<string, number>(); // cardId -> 对手用牌的最高品质
   /** 对手衍生/召唤进场的牌（非从手牌打出：token/复活/从牌库拉出）：cardId → 计数与创建者 */
   private oppSummoned = new Map<string, { count: number; creatorCardId?: string }>();
+  /** 实体区内位置（ZONE_POSITION）：手牌标记条按实际左右顺序排列用 */
+  private entityPos = new Map<number, number>();
   /** 手动导入的对手卡组（预组/已知套路推算） */
   private oppEntries = new Map<number, DeckEntry>();
   private oppDeckImported = false;
@@ -402,6 +404,7 @@ export class Tracker {
     this.oppPlayed.clear();
     this.oppPremium.clear();
     this.oppSummoned.clear();
+    this.entityPos.clear();
     this.oppEntries.clear();
     this.oppDeckImported = false;
     this.oppHand.clear();
@@ -751,6 +754,11 @@ export class Tracker {
         break;
       }
       case 'entityTag': {
+        if (ev.tag === 'ZONE_POSITION') {
+          this.entityPos.set(ev.entityId, ev.value);
+          this.onChange();
+          break;
+        }
         if (this.bgMode) this.applyBgTag(ev);
         this.applyEffectTag(ev);
         this.onChange();
@@ -2033,6 +2041,8 @@ export class Tracker {
     summoned.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
     const hand = [...this.oppHand.values()].map((rec) => {
       const vm: OppHandCardVM = { turn: rec.turn, origin: rec.origin };
+      const pos = this.entityPos.get(rec.entityId);
+      if (pos != null) vm.pos = pos;
       if (rec.cardId) {
         vm.cardId = rec.cardId;
         const card = this.cardsDb.get(rec.cardId);
@@ -2047,6 +2057,8 @@ export class Tracker {
       }
       return vm;
     });
+    // 按实际手牌左右顺序（ZONE_POSITION）排列，无位置信息的按入手先后垫底
+    hand.sort((a, b) => (a.pos ?? 99) - (b.pos ?? 99) || a.turn - b.turn);
     const deck: CardVM[] = [];
     if (this.oppDeckImported) {
       for (const e of this.oppEntries.values()) {

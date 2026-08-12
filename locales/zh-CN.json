@@ -248,6 +248,7 @@
   "overlay.played": "已使用的牌",
   "overlay.oppSummoned": "衍生 / 召唤",
   "overlay.oppCreatedCount": "生成 {n}",
+  "settings.showOppHandMarks": "对手手牌标记条（游戏手牌上方，可拖动）",
   "overlay.oppDeckGuess": "牌库（推算）",
   "overlay.hand": "手牌",
   "overlay.oppHand": "手牌 ×{n}",

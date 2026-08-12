@@ -59,6 +59,8 @@ export interface OppCardVM {
 export interface OppHandCardVM {
   turn: number;
   origin: 'start' | 'drawn' | 'created';
+  /** 实际手牌左右位置（ZONE_POSITION，1 起） */
+  pos?: number;
   cardId?: string;
   name?: string;
   cost?: number;
@@ -336,6 +338,8 @@ export interface AppSettings {
   showSecrets: boolean;
   /** 悬浮层模块：对手手牌 chips */
   showOppHand: boolean;
+  /** 游戏画面顶部的对手手牌标记条 */
+  showOppHandMarks: boolean;
   /** 悬浮层模块：机制计数器 */
   showCounters: boolean;
   /** 悬浮层模块：墓地 */
@@ -356,6 +360,8 @@ export interface AppSettings {
   overlayPosOpp: OverlayPos;
   /** 战棋面板位置；{-1,-1} 表示用默认角落 */
   overlayPosBg: OverlayPos;
+  /** 对手手牌标记条位置 */
+  overlayPosHandMarks: OverlayPos;
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
   /** 我方回合开始时任务栏闪烁提醒 */

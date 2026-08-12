@@ -139,6 +139,34 @@ test('对手手牌衍生标记：CREATOR 后补更新与揭示补录', () => {
   assert.equal(rec2!.creatorCardId, 'SRC1');
 });
 
+test('对手手牌按 ZONE_POSITION 实际顺序排列', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...header(),
+      // 三张手牌，入手顺序 80→81→82，但实际位置 3→1→2
+      ...fullEntity(80, '', 'HAND', 2, 'INVALID', ['tag=ZONE_POSITION value=3']),
+      ...fullEntity(81, '', 'HAND', 2, 'INVALID', ['tag=ZONE_POSITION value=1']),
+      ...fullEntity(82, '', 'HAND', 2, 'INVALID', ['tag=ZONE_POSITION value=2']),
+      CLOSE,
+    ],
+    false,
+  );
+  let hand = tracker.oppVM().hand;
+  assert.deepEqual(hand.map((h) => h.pos), [1, 2, 3]);
+
+  // 手牌重排（独立 TAG_CHANGE）：80 移到位置 1，81 移到 3
+  tracker.feedPower(
+    [
+      P('TAG_CHANGE Entity=80 tag=ZONE_POSITION value=1 '),
+      P('TAG_CHANGE Entity=81 tag=ZONE_POSITION value=3 '),
+    ],
+    false,
+  );
+  hand = tracker.oppVM().hand;
+  assert.deepEqual(hand.map((h) => h.pos), [1, 2, 3]);
+});
+
 test('对手衍生：复活（GRAVEYARD→PLAY）计入，新对局清空', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(

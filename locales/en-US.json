@@ -248,6 +248,7 @@
   "overlay.played": "Cards played",
   "overlay.oppSummoned": "Summoned / tokens",
   "overlay.oppCreatedCount": "Created {n}",
+  "settings.showOppHandMarks": "Opponent hand marks strip (above their cards, draggable)",
   "overlay.oppDeckGuess": "Deck (estimated)",
   "overlay.hand": "Hand",
   "overlay.oppHand": "Hand ×{n}",

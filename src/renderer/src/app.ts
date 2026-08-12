@@ -1551,6 +1551,7 @@ function renderSettings(): void {
   ($('#set-clickthrough') as HTMLInputElement).checked = s.clickThroughLocked;
   ($('#set-show-secrets') as HTMLInputElement).checked = s.showSecrets;
   ($('#set-show-opphand') as HTMLInputElement).checked = s.showOppHand;
+  ($('#set-show-handmarks') as HTMLInputElement).checked = s.showOppHandMarks;
   ($('#set-show-counters') as HTMLInputElement).checked = s.showCounters;
   ($('#set-show-grave') as HTMLInputElement).checked = s.showGrave;
   ($('#set-show-timer') as HTMLInputElement).checked = s.showTimer;
@@ -1720,6 +1721,7 @@ function bindEvents(): void {
   bindCheck('#set-clickthrough', 'clickThroughLocked');
   bindCheck('#set-show-secrets', 'showSecrets');
   bindCheck('#set-show-opphand', 'showOppHand');
+  bindCheck('#set-show-handmarks', 'showOppHandMarks');
   bindCheck('#set-show-counters', 'showCounters');
   bindCheck('#set-show-grave', 'showGrave');
   bindCheck('#set-show-timer', 'showTimer');
@@ -1777,6 +1779,7 @@ function bindEvents(): void {
       overlayPosDeck: { x: -1, y: -1 },
       overlayPosOpp: { x: -1, y: -1 },
       overlayPosBg: { x: -1, y: -1 },
+      overlayPosHandMarks: { x: -1, y: -1 },
       overlaySizeDeck: { w: 280, h: -1 },
       overlaySizeOpp: { w: 280, h: -1 },
     });

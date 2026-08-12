@@ -5,7 +5,8 @@ const soloPanel = new URLSearchParams(location.search).get('panel');
 
 let state: AppState | null = null;
 let lastIgnoreSent: boolean | null = null;
-let drag: { el: HTMLElement; key: 'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg'; dx: number; dy: number } | null = null;
+type DragPosKey = 'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosHandMarks';
+let drag: { el: HTMLElement; key: DragPosKey; dx: number; dy: number } | null = null;
 /** 墓地区块折叠状态（默认折叠，不进设置） */
 let graveMineCollapsed = true;
 let graveOppCollapsed = true;
@@ -389,6 +390,7 @@ function render(): void {
   renderDeckPanel();
   renderOppPanel();
   renderBgPanel();
+  renderHandMarks();
   if (soloPanel === 'deck' || soloPanel === 'opp') {
     const active = soloPanel === 'deck' ? deckPanel : oppPanel;
     fitBodyZoom(active, true);
@@ -754,6 +756,58 @@ function renderDeckPanel(): void {
   if (state.settings.showTimer) fillFooterThink(foot);
 }
 
+/** 构造一个对手手牌标记 chip（面板内与顶部标记条共用） */
+function buildHandChip(c: OppHandCardVM): HTMLElement {
+  const tileBg = (cardId: string) =>
+    `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png)`;
+  const chip = document.createElement('div');
+  chip.className = 'hand-chip';
+  if (c.origin === 'created') chip.classList.add('origin-created');
+  else if (c.origin === 'start') chip.classList.add('origin-start');
+  // 衍生标记独立于来源：生成入手 或 带创建者的抽到复制 都要提醒
+  const derived = c.origin === 'created' || !!c.creatorCardId;
+  if (derived) {
+    chip.classList.add('derived');
+    chip.title = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
+  }
+  if (c.cardId) {
+    chip.classList.add('known');
+    const own = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
+    chip.title = derived ? `${own} · ${chip.title}` : own;
+    chip.dataset.cardId = c.cardId;
+    chip.textContent = String(c.cost ?? '?');
+    chip.style.backgroundImage = tileBg(c.cardId);
+  } else if (derived) {
+    // 未知生成牌：✦ 标记 + 创建者卡图背景；悬停展示创建者大图与可能牌池
+    chip.textContent = '✦';
+    if (c.creatorCardId) {
+      chip.style.backgroundImage = tileBg(c.creatorCardId);
+      chip.dataset.cardId = c.creatorCardId;
+      chip.dataset.possiblePool = '1';
+    }
+  } else {
+    chip.textContent = String(Math.ceil(c.turn / 2));
+  }
+  return chip;
+}
+
+/** 游戏画面顶部的对手手牌标记条：按实际手牌左右顺序（ZONE_POSITION）逐张对应 */
+function renderHandMarks(): void {
+  const strip = document.getElementById('hand-marks');
+  if (!strip || !state) return;
+  const s = state.settings;
+  const hand = state.opp.hand ?? [];
+  const show = !soloPanel && s.overlayEnabled && s.showOppHandMarks && state.game.inGame && hand.length > 0;
+  strip.classList.toggle('hidden', !show);
+  if (!show) return;
+  strip.innerHTML = '';
+  for (const c of hand) strip.append(buildHandChip(c));
+  // 默认位置：顶部中央（对准对手手牌扇形），可拖动校准
+  const w = strip.offsetWidth || hand.length * 30;
+  positionPanel(strip as HTMLElement, s.overlayPosHandMarks ?? { x: -1, y: -1 }, Math.max(0, (innerWidth - w) / 2), 6);
+  (strip as HTMLElement).style.transform = `scale(${s.overlayScale})`;
+}
+
 function renderOppPanel(): void {
   if (!state) return;
   const s = state.settings;
@@ -830,39 +884,7 @@ function renderOppPanel(): void {
     if (hand.length > 0) {
       const chips = document.createElement('div');
       chips.className = 'hand-chips';
-      const tileBg = (cardId: string) =>
-        `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png)`;
-      for (const c of hand) {
-        const chip = document.createElement('div');
-        chip.className = 'hand-chip';
-        if (c.origin === 'created') chip.classList.add('origin-created');
-        else if (c.origin === 'start') chip.classList.add('origin-start');
-        // 衍生标记独立于来源：生成入手 或 带创建者的抽到复制 都要提醒
-        const derived = c.origin === 'created' || !!c.creatorCardId;
-        if (derived) {
-          chip.classList.add('derived');
-          chip.title = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
-        }
-        if (c.cardId) {
-          chip.classList.add('known');
-          const own = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
-          chip.title = derived ? `${own} · ${chip.title}` : own;
-          chip.dataset.cardId = c.cardId;
-          chip.textContent = String(c.cost ?? '?');
-          chip.style.backgroundImage = tileBg(c.cardId);
-        } else if (derived) {
-          // 未知生成牌：✦ 标记 + 创建者卡图背景；悬停展示创建者大图与可能牌池
-          chip.textContent = '✦';
-          if (c.creatorCardId) {
-            chip.style.backgroundImage = tileBg(c.creatorCardId);
-            chip.dataset.cardId = c.creatorCardId;
-            chip.dataset.possiblePool = '1';
-          }
-        } else {
-          chip.textContent = String(Math.ceil(c.turn / 2));
-        }
-        chips.append(chip);
-      }
+      for (const c of hand) chips.append(buildHandChip(c));
       body.append(chips);
     }
   }
@@ -1651,10 +1673,11 @@ function setIgnore(ignore: boolean): void {
   void window.api.overlaySetIgnore(finalIgnore);
 }
 
-function bindDrag(panel: HTMLElement, key: 'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg'): void {
+function bindDrag(panel: HTMLElement, key: DragPosKey): void {
   // 独立窗口用标题栏拖动窗口本身（-webkit-app-region），禁用面板绝对拖拽
   if (soloPanel) return;
-  const header = panel.querySelector('.panel-header') as HTMLElement;
+  // 无标题栏的元素（如手牌标记条）整体可拖
+  const header = (panel.querySelector('.panel-header') as HTMLElement) ?? panel;
   header.addEventListener('mousedown', (e) => {
     e.preventDefault();
     drag = { el: panel, key, dx: e.clientX - panel.offsetLeft, dy: e.clientY - panel.offsetTop };
@@ -1742,6 +1765,11 @@ async function main(): Promise<void> {
   bindDrag(deckPanel, 'overlayPosDeck');
   bindDrag(oppPanel, 'overlayPosOpp');
   if (bgPanel) bindDrag(bgPanel, 'overlayPosBg');
+  const handMarks = document.getElementById('hand-marks');
+  if (handMarks) {
+    bindDrag(handMarks, 'overlayPosHandMarks');
+    bindCardHover(handMarks);
+  }
   // 独立窗口由 OS 缩放，不再绑面板内拉伸把手
   if (!soloPanel) {
     bindResize(deckPanel, 'overlaySizeDeck');

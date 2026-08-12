@@ -465,6 +465,18 @@ export class PowerLogParser {
         }
         break;
       }
+      case 'ZONE_POSITION': {
+        // 区内位置（对手手牌标记条按实际手牌左右顺序排列需要）
+        this.onEvent({
+          type: 'entityTag',
+          entityId: e.id,
+          controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
+          cardId: e.cardId,
+          tag,
+          value: parseInt(value, 10) || 0,
+        });
+        break;
+      }
       case 'QUEST_PROGRESS':
       case 'QUEST_PROGRESS_TOTAL':
       case 'PLAYER_LEADERBOARD_PLACE':
