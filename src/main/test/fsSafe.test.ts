@@ -1,0 +1,299 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+  BACKUP_USER_DATA_FILES,
+  backupDestDir,
+  backupDirStamp,
+  backupStagingDir,
+  backupOpenDialogOpts,
+  backupCopyUserDataFiles,
+  backupManifestJson,
+  backupIpcCanceled,
+  backupIpcFailed,
+  backupIpcOk,
+  BACKUP_MANIFEST_NOTE,
+  relatedCardsJsonPaths,
+  userDataFile,
+  userThenBundledJson,
+  writeFileAtomic,
+  writeJsonAtomic,
+  readJsonArraySafe,
+  readJsonObjectSafe,
+} from '../fsSafe';
+
+function tmpDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'hm-fssafe-'));
+}
+
+test('writeFileAtomic: 覆盖已存在目标且不残留 tmp 文件', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'a.json');
+  fs.writeFileSync(file, 'old');
+  writeFileAtomic(file, 'new');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+  const leftovers = fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'));
+  assert.deepEqual(leftovers, [], '不应残留临时文件');
+});
+
+test('writeFileAtomic: 目标目录不存在时自动创建', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'sub', 'deep', 'b.txt');
+  writeFileAtomic(file, 'x');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'x');
+});
+
+test('writeJsonAtomic + readJsonArraySafe: 正常写读回环', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'list.json');
+  writeJsonAtomic(file, [{ a: 1 }, { a: 2 }], 1);
+  const back = readJsonArraySafe<{ a: number }>(file);
+  assert.deepEqual(back, [{ a: 1 }, { a: 2 }]);
+});
+
+test('readJsonArraySafe: 瞬时 EIO 重试成功且不把合法文件改名为 corrupt', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'transient.json');
+  fs.writeFileSync(file, '[{"ok":true}]');
+  const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
+  const original = mutableFs.readFileSync;
+  let failed = false;
+  mutableFs.readFileSync = ((target, ...args) => {
+    if (!failed && String(target) === file) {
+      failed = true;
+      const error = new Error('transient EIO') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return (original as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  try {
+    assert.deepEqual(readJsonArraySafe(file), [{ ok: true }]);
+  } finally {
+    mutableFs.readFileSync = original;
+  }
+  assert.equal(fs.existsSync(file), true);
+  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+});
+
+test('同毫秒并发写同一文件：tmp 随机后缀不互相覆盖，末次写入生效', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'c.json');
+  for (let i = 0; i < 20; i++) writeFileAtomic(file, `v${i}`);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'v19');
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), []);
+});
+
+test('readJsonArraySafe: 损坏 JSON 回退 fallback 并备份 .corrupt-* 文件', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'bad.json');
+  fs.writeFileSync(file, '[{"a":1}');
+  const back = readJsonArraySafe(file, [{ ok: true }]);
+  assert.deepEqual(back, [{ ok: true }]);
+  const backups = fs.readdirSync(dir).filter((n) => n.startsWith('bad.json.corrupt-'));
+  assert.equal(backups.length, 1, '应把坏文件改名备份');
+  assert.ok(!fs.existsSync(file), '原路径应已让位');
+});
+
+test('readJsonArraySafe: 根不是数组视为损坏（备份 + fallback）', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'obj.json');
+  fs.writeFileSync(file, '{"not":"array"}');
+  assert.deepEqual(readJsonArraySafe(file), []);
+  assert.equal(
+    fs.readdirSync(dir).filter((n) => n.startsWith('obj.json.corrupt-')).length,
+    1,
+  );
+});
+
+test('readJsonObjectSafe: 根为 null/数组回退 fallback；缺失文件不建备份', () => {
+  const dir = tmpDir();
+  const nullFile = path.join(dir, 'null.json');
+  fs.writeFileSync(nullFile, 'null');
+  assert.deepEqual(readJsonObjectSafe(nullFile, { d: 1 }), { d: 1 });
+
+  const arrFile = path.join(dir, 'arr.json');
+  fs.writeFileSync(arrFile, '[1,2]');
+  assert.deepEqual(readJsonObjectSafe(arrFile, { d: 2 }), { d: 2 });
+
+  const missing = path.join(dir, 'missing.json');
+  assert.deepEqual(readJsonObjectSafe(missing, { d: 3 }), { d: 3 });
+  assert.equal(fs.readdirSync(dir).filter((n) => n.includes('missing')).length, 0);
+});
+
+test('备份让位后可立即原子写回同一路径', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'store.json');
+  fs.writeFileSync(file, '{corrupt');
+  assert.deepEqual(readJsonArraySafe(file), []);
+  writeJsonAtomic(file, [{ fresh: true }]);
+  assert.deepEqual(readJsonArraySafe(file), [{ fresh: true }]);
+});
+
+function renameError(code: string): NodeJS.ErrnoException {
+  const error = new Error(`mock rename ${code}`) as NodeJS.ErrnoException;
+  error.code = code;
+  return error;
+}
+
+test('writeFileAtomic: fsync EPERM 不把已写入打成失败', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'fsync.json');
+  const mutableFs = require('node:fs') as { fsyncSync: typeof fs.fsyncSync };
+  const original = mutableFs.fsyncSync;
+  mutableFs.fsyncSync = (() => {
+    const error = new Error('mock fsync EPERM') as NodeJS.ErrnoException;
+    error.code = 'EPERM';
+    throw error;
+  }) as typeof fs.fsyncSync;
+  try {
+    writeFileAtomic(file, 'kept');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'kept');
+  } finally {
+    mutableFs.fsyncSync = original;
+  }
+});
+
+test('writeFileAtomic: rename 提交后最终文件重开失败不误报回滚', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'committed.json');
+  fs.writeFileSync(file, 'old');
+  const mutableFs = require('node:fs') as { openSync: typeof fs.openSync };
+  const original = mutableFs.openSync;
+  mutableFs.openSync = ((target, flags, mode) => {
+    if (String(target) === file && flags === 'r+') {
+      const error = new Error('post-commit open failed') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return original(target, flags, mode);
+  }) as typeof fs.openSync;
+  try {
+    assert.doesNotThrow(() => writeFileAtomic(file, 'new'));
+    assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+  } finally {
+    mutableFs.openSync = original;
+  }
+});
+
+test('writeFileAtomic: Windows 短暂 rename 失败会有限重试后原子成功', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'retry.json');
+  fs.writeFileSync(file, 'old');
+  const mutableFs = require('node:fs') as { renameSync: typeof fs.renameSync };
+  const original = mutableFs.renameSync;
+  let attempts = 0;
+  mutableFs.renameSync = ((from, to) => {
+    if (String(to) === file && attempts++ < 2) throw renameError('EACCES');
+    return original(from, to);
+  }) as typeof fs.renameSync;
+  try {
+    writeFileAtomic(file, 'new');
+    assert.equal(attempts, 3);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+  } finally {
+    mutableFs.renameSync = original;
+  }
+});
+
+test('writeFileAtomic: rename 重试耗尽时抛错、保留旧目标且清理临时文件', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'preserve.json');
+  fs.writeFileSync(file, 'old-complete');
+  const mutableFs = require('node:fs') as { renameSync: typeof fs.renameSync };
+  const original = mutableFs.renameSync;
+  let attempts = 0;
+  mutableFs.renameSync = ((from, to) => {
+    if (String(to) === file) {
+      attempts++;
+      throw renameError('EPERM');
+    }
+    return original(from, to);
+  }) as typeof fs.renameSync;
+  try {
+    assert.throws(() => writeFileAtomic(file, 'new-partial'), /mock rename EPERM/);
+    assert.equal(attempts, 4, '重试次数必须有限');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old-complete');
+    assert.deepEqual(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')), []);
+  } finally {
+    mutableFs.renameSync = original;
+  }
+});
+
+test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WAL 与 token', () => {
+  assert.equal(backupDirStamp('2026-08-15T06:10:00.123Z'), '2026-08-15T06-10-00-123Z');
+  assert.equal(BACKUP_USER_DATA_FILES.includes('matches.json.wal'), true);
+  assert.equal(BACKUP_USER_DATA_FILES.includes('http-overlay.token'), true);
+  assert.equal((BACKUP_USER_DATA_FILES as readonly string[]).includes('package.json'), false);
+});
+
+test('userThenBundledJson / relatedCardsJsonPaths：用户目录优先；拒绝路径穿越', () => {
+  assert.deepEqual(userThenBundledJson('U', 'A', 'meta-stats.json'), [
+    path.join('U', 'meta-stats.json'),
+    path.join('A', 'data', 'meta-stats.json'),
+  ]);
+  assert.deepEqual(userThenBundledJson('U', 'A', '../evil.json'), []);
+  assert.deepEqual(userThenBundledJson('U', 'A', 'sub/meta.json'), []);
+  assert.deepEqual(relatedCardsJsonPaths('U', 'A'), [
+    path.join('U', 'cards', 'related-cards.json'),
+    path.join('A', 'data', 'related-cards.json'),
+  ]);
+});
+
+test('userDataFile：单层名才拼接；拒绝穿越', () => {
+  assert.equal(userDataFile('U', 'settings.json'), path.join('U', 'settings.json'));
+  assert.equal(userDataFile('U', 'cards'), path.join('U', 'cards'));
+  assert.throws(() => userDataFile('U', '../evil.json'));
+  assert.throws(() => userDataFile('U', 'sub/meta.json'));
+  assert.throws(() => userDataFile('U', ''));
+});
+
+test('backupDestDir / backupStagingDir：固定前缀，不拼用户输入到中间段', () => {
+  assert.equal(backupDestDir('P', '2026-08-15T06-10-00-123Z'), path.join('P', 'hearthmate-backup-2026-08-15T06-10-00-123Z'));
+  assert.equal(backupStagingDir('P', 12, 99), path.join('P', '.hearthmate-backup-12-99.tmp'));
+  assert.deepEqual(backupOpenDialogOpts(), {
+    properties: ['openDirectory', 'createDirectory'],
+  });
+});
+
+test('backupCopyUserDataFiles：只复制存在的用户文件', () => {
+  const copied = backupCopyUserDataFiles(
+    ['matches.json', 'missing.json', 'settings.json'],
+    'U',
+    'T',
+    {
+      exists: (p) => p.endsWith('matches.json') || p.endsWith('settings.json'),
+      copy: () => undefined,
+    },
+  );
+  assert.deepEqual(copied, ['matches.json', 'settings.json']);
+});
+
+test('backupManifestJson：含版本、文件列表与密钥提示', () => {
+  const text = backupManifestJson({
+    version: '0.9.0',
+    createdAt: '2026-08-15T06:40:00.000Z',
+    files: ['matches.json'],
+  });
+  const parsed = JSON.parse(text) as { version: string; files: string[]; note: string };
+  assert.equal(parsed.version, '0.9.0');
+  assert.deepEqual(parsed.files, ['matches.json']);
+  assert.equal(parsed.note, BACKUP_MANIFEST_NOTE);
+  assert.equal(text.endsWith('\n'), true);
+});
+
+test('backupIpcCanceled / backupIpcOk / backupIpcFailed', () => {
+  assert.deepEqual(backupIpcCanceled(['matches.json']), {
+    ok: false,
+    copied: ['matches.json'],
+    error: 'cancel',
+  });
+  assert.deepEqual(backupIpcOk(['settings.json'], 'D:\\bak'), {
+    ok: true,
+    copied: ['settings.json'],
+    path: 'D:\\bak',
+  });
+  assert.deepEqual(backupIpcFailed(), { ok: false, copied: [], error: 'write' });
+});

@@ -162,6 +162,30 @@ test('对局结束后延迟自动清空残留（不等场景切换）', async ()
   assert.equal(tracker.oppVM().summoned.length, 0);
 });
 
+test('dispose 取消 postGame 清场定时器（退出路径），且可重入', async () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.postGameClearMs = 20;
+  tracker.feedPower(
+    [
+      ...header(),
+      ...fullEntity(50, 'TOK1', 'PLAY', 2, 'MINION'),
+      CLOSE,
+      P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON '),
+      P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().result, 'WON');
+
+  tracker.dispose();
+  tracker.dispose(); // 可重入不抛
+
+  await new Promise((r) => setTimeout(r, 80));
+  // 对照上面的用例：未 dispose 时 80ms 后残留已被清空；dispose 后定时器取消，状态保持
+  assert.equal(tracker.gameVM().result, 'WON');
+  assert.equal(tracker.oppVM().summoned.length, 1);
+});
+
 test('对手手牌按 ZONE_POSITION 实际顺序排列', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(

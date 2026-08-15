@@ -1,181 +1,165 @@
 {
-  "version": 1,
-  "_comment": "原型库维护方法：1) 随天梯环境增删 archetypes 条目；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（可用 .cache/cards-zhCN.json 或 HearthstoneJSON 核对），宁缺毋滥，勿编造；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
+  "version": 2,
+  "_comment": "2026-08（圣甲虫年，逃离紫罗兰监狱 / Escape from Violet Hold，补丁 36.2）标准环境原型库。数据来源：vS Data Reaper Report #353-354（vicioussyndicate.com）+ metastats.net 天梯卡表（2026-08-12），coreCards 全部经 HearthstoneJSON latest cards.collectible.json 校验存在。维护方法：1) 随天梯环境增删 archetypes 条目；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（用 HearthstoneJSON 核对），宁缺毋滥，勿编造；4) minMatches 为命中阈值（任务卡这类唯一信号可单卡 minMatches=1）；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
   "archetypes": [
     {
-      "id": "mage-tempo-classic",
-      "klass": "MAGE",
-      "name": { "zh": "节奏法", "en": "Tempo Mage" },
-      "_comment": "经典节奏法：火妖+法反+寒冰箭体系",
-      "coreCards": ["NEW1_012", "EX1_608", "CS2_024", "CS2_029", "EX1_294"],
+      "id": "dh-void-2608",
+      "klass": "DEMONHUNTER",
+      "name": { "zh": "虚空瞎", "en": "Void Demon Hunter" },
+      "_comment": "36.2 版本头号强权（vS T1）：虚空之魂+虚空爆发+星尘镰刀体系",
+      "coreCards": ["JAIL_732", "JAIL_891", "JAIL_733", "JAIL_730", "JAIL_721", "CATA_528"],
       "minMatches": 2
     },
     {
-      "id": "mage-freeze-classic",
-      "klass": "MAGE",
-      "name": { "zh": "冰冻法", "en": "Freeze Mage" },
-      "_comment": "经典冰冻法：冰枪/暴风雪/寒冰屏障",
-      "coreCards": ["CS2_024", "EX1_275", "CS2_028", "EX1_295", "CS2_031", "EX1_279"],
+      "id": "rogue-troublemaker-2608",
+      "klass": "ROGUE",
+      "name": { "zh": "滋事贼", "en": "Troublemaker Rogue" },
+      "_comment": "vS 称 Two Rogue：大量 2 费卡喂青莲滋事者与翡翠守卫（Vanessa 削弱后被裁）",
+      "coreCards": ["JAIL_470", "JAIL_474", "TLC_515", "JAIL_720", "CATA_614", "CATA_785"],
       "minMatches": 2
     },
     {
-      "id": "mage-secret-classic",
-      "klass": "MAGE",
-      "name": { "zh": "奥秘法", "en": "Secret Mage" },
-      "_comment": "经典奥秘法：法术反制+寒冰屏障+镜像实体",
-      "coreCards": ["EX1_294", "EX1_295", "EX1_287", "EX1_289", "CS2_023"],
-      "minMatches": 2
-    },
-    {
-      "id": "hunter-face-classic",
+      "id": "hunter-face-2608",
       "klass": "HUNTER",
       "name": { "zh": "打脸猎", "en": "Face Hunter" },
-      "_comment": "经典打脸猎：猎人印记+鹰角弓+杀戮命令",
-      "coreCards": ["CS2_084", "EX1_536", "EX1_539", "NEW1_031", "EX1_610"],
+      "_comment": "T1-2 快攻：低费直伤+走私铁锹+城下水道网络（metastats #40517 卡表）",
+      "coreCards": ["TLC_249", "JAIL_380", "JAIL_877", "TLC_427", "TIME_606", "CORE_BAR_801"],
       "minMatches": 2
     },
     {
-      "id": "hunter-midrange-classic",
+      "id": "hunter-tripwire-2608",
       "klass": "HUNTER",
-      "name": { "zh": "中速猎", "en": "Midrange Hunter" },
-      "_comment": "经典中速猎：长鬃草原狮+关门放狗",
-      "coreCards": ["EX1_534", "EX1_531", "EX1_538", "NEW1_031", "EX1_539"],
+      "name": { "zh": "绊网猎", "en": "Tripwire Hunter" },
+      "_comment": "奥术/野兽绊网+灵语者+捕鼠机器人中速体系",
+      "coreCards": ["JAIL_881", "JAIL_879", "MEND_301", "JAIL_882", "JAIL_831", "CATA_560"],
       "minMatches": 2
     },
     {
-      "id": "warrior-control-classic",
-      "klass": "WARRIOR",
-      "name": { "zh": "控制战", "en": "Control Warrior" },
-      "_comment": "经典控制战：铸甲师+盾牌格挡+斩杀+血吼",
-      "coreCards": ["EX1_402", "EX1_606", "CS2_108", "EX1_391", "EX1_407", "EX1_411"],
+      "id": "hunter-quest-2608",
+      "klass": "HUNTER",
+      "name": { "zh": "任务猎", "en": "Quest Hunter" },
+      "_comment": "失落之城任务《食物链》为唯一信号，见到即判定",
+      "coreCards": ["TLC_830"],
+      "minMatches": 1
+    },
+    {
+      "id": "shaman-zee-2608",
+      "klass": "SHAMAN",
+      "name": { "zh": "泽萨（随从萨）", "en": "Zee Shaman" },
+      "_comment": "vS T1：Mug'Zee+熔渣爪+终末使者随从阵，带小龙包（metastats #47544 卡表）",
+      "coreCards": ["JAIL_800", "TLC_482", "CATA_722", "CATA_565", "JAIL_457", "CATA_153"],
       "minMatches": 2
     },
     {
-      "id": "warrior-patron-classic",
-      "klass": "WARRIOR",
-      "name": { "zh": "恩典战", "en": "Patron Warrior" },
-      "_comment": "古墓惊魂恩典战核心：暴乱狂战士+旋风斩+格罗玛什",
-      "coreCards": ["EX1_604", "EX1_400", "EX1_414", "EX1_392", "EX1_603"],
+      "id": "shaman-mug-2608",
+      "klass": "SHAMAN",
+      "name": { "zh": "玛格萨（法术萨）", "en": "Mug Shaman" },
+      "_comment": "法术爆发流：熔化黄金+升腾+风暴之怒+穆拉丁的坚守（metastats #64602 卡表）",
+      "coreCards": ["JAIL_801", "CATA_567", "JAIL_805", "CATA_568", "TLC_464", "CATA_561"],
       "minMatches": 2
     },
     {
-      "id": "warlock-zoo-classic",
-      "klass": "WARLOCK",
-      "name": { "zh": "动物园", "en": "Zoo Warlock" },
-      "_comment": "经典动物园：烈焰小鬼+虚空行者+灵魂燃烧",
-      "coreCards": ["EX1_319", "CS2_065", "EX1_302", "EX1_316", "CS2_062"],
+      "id": "dk-corpse-2608",
+      "klass": "DEATHKNIGHT",
+      "name": { "zh": "尸体DK", "en": "Corpse Death Knight" },
+      "_comment": "尸体加农炮+食尸鬼之塔+坟墓之力铺场体系（metastats #867707 卡表）",
+      "coreCards": ["JAIL_450", "JAIL_440", "RLK_707", "CORE_RLK_121", "RLK_061", "TLC_436"],
       "minMatches": 2
     },
     {
-      "id": "warlock-hand-classic",
-      "klass": "WARLOCK",
-      "name": { "zh": "手牌术", "en": "Handlock" },
-      "_comment": "经典手牌术：暮光幼龙+山岭巨人+加拉克苏斯",
-      "coreCards": ["EX1_043", "EX1_105", "EX1_620", "EX1_323", "EX1_312"],
+      "id": "dk-egg-2608",
+      "klass": "DEATHKNIGHT",
+      "name": { "zh": "蛋DK", "en": "Egg Death Knight" },
+      "_comment": "vS #354：Sawbones+克赫洛斯之卵新兴构筑，高分段抬头",
+      "coreCards": ["JAIL_444", "DINO_410", "CATA_210", "EDR_816"],
       "minMatches": 2
     },
     {
-      "id": "paladin-midrange-classic",
+      "id": "paladin-aura-2608",
       "klass": "PALADIN",
-      "name": { "zh": "中速骑", "en": "Midrange Paladin" },
-      "_comment": "经典中速骑：力量祝福+王者祝福+提里奥",
-      "coreCards": ["CS2_087", "CS2_092", "CS2_093", "EX1_349", "EX1_383"],
+      "name": { "zh": "光环骑（纯正骑）", "en": "Aura Paladin" },
+      "_comment": "Pure Paladin 的 Beatrix 变体：增援光环+绯红新兵/斗殴者+紫罗兰宝腮鱼",
+      "coreCards": ["JAIL_327", "JAIL_516", "JAIL_328", "TLC_438", "JAIL_397", "END_011"],
       "minMatches": 2
     },
     {
-      "id": "paladin-secret-classic",
+      "id": "paladin-aggro-2608",
       "klass": "PALADIN",
-      "name": { "zh": "奥秘骑", "en": "Secret Paladin" },
-      "_comment": "经典奥秘骑：崇高牺牲+忏悔+救赎",
-      "coreCards": ["EX1_130", "EX1_132", "EX1_136", "EX1_379", "EX1_383"],
+      "name": { "zh": "快攻骑", "en": "Aggro Paladin" },
+      "_comment": "vS #354：典狱官玛维配一费海+神圣流星锤的快攻构筑",
+      "coreCards": ["JAIL_850", "JAIL_377", "CORE_ICC_038", "CATA_479"],
       "minMatches": 2
     },
     {
-      "id": "rogue-miracle-classic",
-      "klass": "ROGUE",
-      "name": { "zh": "奇迹贼", "en": "Miracle Rogue" },
-      "_comment": "经典奇迹贼：背刺+伺机待发+刺骨+刀扇",
-      "coreCards": ["CS2_072", "EX1_145", "EX1_124", "EX1_144", "EX1_129"],
+      "id": "mage-quest-2608",
+      "klass": "MAGE",
+      "name": { "zh": "任务法", "en": "Quest Mage" },
+      "_comment": "失落之城任务《禁忌序列》为唯一信号（vS：当前法师唯一主流选择）",
+      "coreCards": ["TLC_460"],
+      "minMatches": 1
+    },
+    {
+      "id": "mage-leyline-2608",
+      "klass": "MAGE",
+      "name": { "zh": "地脉法", "en": "Leyline Mage" },
+      "_comment": "大地的裂变地脉包：地脉行者+地脉核心+激涌尖针",
+      "coreCards": ["MEND_501", "MEND_504", "MEND_500", "MEND_503", "MEND_502", "MEND_505"],
       "minMatches": 2
     },
     {
-      "id": "rogue-oil-classic",
-      "klass": "ROGUE",
-      "name": { "zh": "油贼", "en": "Oil Rogue" },
-      "_comment": "经典油贼：军情七处+范克里夫+剑刃乱舞",
-      "coreCards": ["EX1_134", "EX1_613", "CS2_233", "CS2_074", "EX1_124"],
-      "minMatches": 2
-    },
-    {
-      "id": "druid-ramp-classic",
-      "klass": "DRUID",
-      "name": { "zh": "跳费德", "en": "Ramp Druid" },
-      "_comment": "经典跳费德：激活+野性成长+滋养+变形",
-      "coreCards": ["EX1_169", "CS2_013", "EX1_164", "CS2_012", "EX1_165"],
-      "minMatches": 2
-    },
-    {
-      "id": "druid-token-classic",
-      "klass": "DRUID",
-      "name": { "zh": "衍生物德", "en": "Token Druid" },
-      "_comment": "经典铺场德：野性之力+自然之力+野蛮咆哮",
-      "coreCards": ["EX1_160", "EX1_571", "CS2_011", "EX1_158", "EX1_573"],
-      "minMatches": 2
-    },
-    {
-      "id": "priest-control-classic",
+      "id": "priest-thief-2608",
       "klass": "PRIEST",
-      "name": { "zh": "控制牧", "en": "Control Priest" },
-      "_comment": "经典控制牧：心灵震爆+神圣新星+消失",
-      "coreCards": ["CS1_130", "CS1_112", "EX1_622", "EX1_339", "EX1_091"],
+      "name": { "zh": "偷窃牧", "en": "Thief Priest" },
+      "_comment": "vS #354：Azalina 增益后的主流牧师；夺魂者阿扎丽娜+偷牌包",
+      "coreCards": ["JAIL_430", "JAIL_432", "JAIL_434", "JAIL_433", "TIME_432", "EDR_476"],
       "minMatches": 2
     },
     {
-      "id": "priest-velen-classic",
+      "id": "priest-quest-2608",
       "klass": "PRIEST",
-      "name": { "zh": "维伦牧", "en": "Velen Priest" },
-      "_comment": "经典维伦爆发牧：先知维伦+心灵震爆+控心术",
-      "coreCards": ["EX1_350", "CS1_112", "EX1_345", "EX1_622", "EX1_339"],
+      "name": { "zh": "任务牧", "en": "Quest Priest" },
+      "_comment": "失落之城任务《达致平衡》为唯一信号，见到即判定",
+      "coreCards": ["TLC_817"],
+      "minMatches": 1
+    },
+    {
+      "id": "warlock-herald-2608",
+      "klass": "WARLOCK",
+      "name": { "zh": "先驱术（大恶魔术）", "en": "Herald Warlock" },
+      "_comment": "vS #354：唯一尚可的术士构筑；牢笼颅骨（必带）+戈弗雷+孤寂尖塔/莫拉格",
+      "coreCards": ["JAIL_513", "JAIL_509", "JAIL_511", "JAIL_510", "JAIL_514", "JAIL_906"],
       "minMatches": 2
     },
     {
-      "id": "shaman-aggro-classic",
-      "klass": "SHAMAN",
-      "name": { "zh": "打脸萨", "en": "Aggro Shaman" },
-      "_comment": "经典打脸萨：石化武器+妖术+闪电风暴+嗜血",
-      "coreCards": ["CS2_045", "EX1_246", "EX1_248", "EX1_259", "CS2_046"],
+      "id": "druid-chef-2608",
+      "klass": "DRUID",
+      "name": { "zh": "厨师德", "en": "Chef Druid" },
+      "_comment": "怨毒大厨+奈斯雷克主厨+致命食谱的菜谱体系",
+      "coreCards": ["JAIL_507", "JAIL_860", "JAIL_866", "JAIL_201", "JAIL_861"],
       "minMatches": 2
     },
     {
-      "id": "shaman-totem-classic",
-      "klass": "SHAMAN",
-      "name": { "zh": "图腾萨", "en": "Totem Shaman" },
-      "_comment": "经典图腾萨：火舌图腾+法力之潮+视界术",
-      "coreCards": ["EX1_565", "EX1_575", "CS2_053", "EX1_246", "EX1_259"],
+      "id": "druid-merithra-2608",
+      "klass": "DRUID",
+      "name": { "zh": "梅里瑟拉德（跳费德）", "en": "Merithra Druid" },
+      "_comment": "vS #354 高分段回潮：跳费拍梦境的梅里瑟拉，不带新版本卡",
+      "coreCards": ["CATA_140", "TIME_701", "EDR_270", "EDR_273"],
       "minMatches": 2
     },
     {
-      "id": "shaman-control-classic",
-      "klass": "SHAMAN",
-      "name": { "zh": "控制萨", "en": "Control Shaman" },
-      "_comment": "经典控制萨：土元素+奥拉基尔+熔岩爆裂",
-      "coreCards": ["EX1_250", "NEW1_010", "EX1_241", "EX1_245", "EX1_259"],
-      "minMatches": 2
-    },
-    {
-      "id": "neutral-murloc-classic",
-      "klass": "PALADIN",
-      "name": { "zh": "鱼人骑", "en": "Murloc Paladin" },
-      "_comment": "经典鱼人体系（常配圣骑士）：鱼人领军+招潮者+猎潮者",
-      "coreCards": ["EX1_507", "EX1_509", "EX1_506", "CS2_173", "EX1_103"],
-      "minMatches": 2
-    },
-    {
-      "id": "warrior-pirate-classic",
+      "id": "warrior-dragon-2608",
       "klass": "WARRIOR",
-      "name": { "zh": "海盗战", "en": "Pirate Warrior" },
-      "_comment": "经典海盗战：老瞎眼+战歌指挥官+炽炎战斧",
-      "coreCards": ["EX1_062", "EX1_084", "CS2_106", "EX1_409", "NEW1_011"],
+      "name": { "zh": "龙战", "en": "Dragon Warrior" },
+      "_comment": "vS：Warptooth（类职业必带）+断链霍格复制+运输幼龙/奥特兰克郡龙包",
+      "coreCards": ["JAIL_421", "JAIL_384", "CATA_556", "CATA_497", "CATA_150"],
+      "minMatches": 2
+    },
+    {
+      "id": "warrior-egg-2608",
+      "klass": "WARRIOR",
+      "name": { "zh": "蛋战", "en": "Egg Warrior" },
+      "_comment": "克赫洛斯之卵+终结使者乌姆布拉复读蛋+人群控制生存包",
+      "coreCards": ["DINO_410", "TLC_106", "JAIL_307"],
       "minMatches": 2
     }
   ]

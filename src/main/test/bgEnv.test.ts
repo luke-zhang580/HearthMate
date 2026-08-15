@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
-import { Tracker } from '../tracker';
+import { isBgAnomalyCard, isBgTrinketCard, Tracker } from '../tracker';
 
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
@@ -136,6 +136,12 @@ test('tracker: BG env anomaly + myTrinkets + seenRaces + opp hero trinkets', () 
 
   const bg = tracker.bgVM();
   assert.ok(bg);
+  assert.equal(isBgAnomalyCard({ type: 'BATTLEGROUND_ANOMALY' }, 'BG27_Anomaly_000'), true);
+  assert.equal(isBgAnomalyCard(undefined, 'BG27_Anomaly_000'), true);
+  assert.equal(isBgAnomalyCard({ type: 'MINION' }, 'BG27_Anomaly_000'), false);
+  assert.equal(isBgTrinketCard({ type: 'BATTLEGROUND_TRINKET' }, 'BG30_MagicItem_301'), true);
+  assert.equal(isBgTrinketCard(undefined, 'BG30_MagicItem_301'), true);
+  assert.equal(isBgTrinketCard({ type: 'MINION' }, 'BG30_MagicItem_301'), false);
   assert.ok(bg!.anomaly);
   assert.equal(bg!.anomaly!.cardId, 'BG27_Anomaly_000');
   assert.equal(bg!.anomaly!.name, '假异常·金钱大战');
@@ -152,6 +158,171 @@ test('tracker: BG env anomaly + myTrinkets + seenRaces + opp hero trinkets', () 
   assert.ok(opp);
   assert.ok(opp!.trinkets && opp!.trinkets.length >= 1);
   assert.equal(opp!.trinkets![0].cardId, 'BG30_MagicItem_301');
+  assert.equal(
+    bg!.simUnsupportedReason,
+    'trinket',
+    '引擎未建模已知饰品时必须隐藏概率而非输出伪精确结果',
+  );
+});
+
+test('tracker: 对手饰品早于英雄实体时暂存并在注册后触发 fail-close', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CONTROLLER value=1'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=1'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CONTROLLER value=2'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=2'),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Rival#1'),
+      ...fullEntity(23, 'BG30_MagicItem_301', 'PLAY', 2, 'BATTLEGROUND_TRINKET'),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+      P('TAG_CHANGE Entity=2 tag=NEXT_OPPONENT_PLAYER_ID value=2 '),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  const bg = tracker.bgVM()!;
+  assert.equal(
+    bg.heroes.find((hero) => hero.heroCardId === 'TB_BaconShop_HERO_02')?.trinkets?.[0]?.cardId,
+    'BG30_MagicItem_301',
+  );
+  assert.equal(bg.simUnsupportedReason, 'trinket');
+});
+
+test('tracker: 真英雄先匿名建实体再揭示时仍迁移 Player 等级与饰品', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CONTROLLER value=1'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=1'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CONTROLLER value=2'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=2'),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Rival#1'),
+      P('TAG_CHANGE Entity=3 tag=PLAYER_TECH_LEVEL value=4'),
+      ...fullEntity(23, 'BG30_MagicItem_301', 'PLAY', 2, 'BATTLEGROUND_TRINKET'),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      ...fullEntity(11, '', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=HERO] id=11 zone=PLAY zonePos=0 cardId= player=2] CardID=TB_BaconShop_HERO_02',
+      ),
+      P('TAG_CHANGE Entity=2 tag=NEXT_OPPONENT_PLAYER_ID value=2 '),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  const bg = tracker.bgVM()!;
+  assert.equal(bg.heroes.length, 2, 'Player 占位不得作为第三个空英雄残留');
+  const opp = bg.heroes.find((hero) => hero.heroCardId === 'TB_BaconShop_HERO_02');
+  assert.equal(opp?.techLevel, 4);
+  assert.equal(opp?.trinkets?.[0]?.cardId, 'BG30_MagicItem_301');
+  assert.equal(bg.simUnsupportedReason, 'trinket');
+});
+
+test('tracker: 本地 Player 占位不阻挡匿名真英雄记录生命与护甲', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CONTROLLER value=1'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=1'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CONTROLLER value=2'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=2'),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Rival#1'),
+      P('TAG_CHANGE Entity=2 tag=PLAYER_TECH_LEVEL value=4'),
+      ...fullEntity(10, '', 'PLAY', 1, 'HERO', { HEALTH: 40, ARMOR: 7, DAMAGE: 3 }),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=HERO] id=10 zone=PLAY zonePos=0 cardId= player=1] CardID=TB_BaconShop_HERO_01',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  const bg = tracker.bgVM()!;
+  assert.equal(bg.heroes.length, 1, 'Player 占位必须迁移并删除');
+  const mine = bg.heroes.find((hero) => hero.isMine);
+  assert.equal(mine?.heroCardId, 'TB_BaconShop_HERO_01');
+  assert.equal(mine?.health, 37);
+  assert.equal(mine?.armor, 7);
+  assert.equal(mine?.techLevel, 4);
+});
+
+test('tracker: Season 14 Dark Gift 附魔出现后模拟 fail-close', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CONTROLLER value=1'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CONTROLLER value=2'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Rival#1'),
+      ...fullEntity(
+        70,
+        '',
+        'SETASIDE',
+        1,
+        'ENCHANTMENT',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=70 zone=SETASIDE zonePos=0 cardId= player=1] CardID=BG36_MidGameEffect_000t16e',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(tracker.bgVM()?.simUnsupportedReason, 'dark-gift');
+});
+
+test('tracker: 36.2 Season 14 build 即使尚未看见附魔也全局 fail-close', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CONTROLLER value=1'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      G('BuildNumber=248348'),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+    ],
+    false,
+  );
+  assert.equal(tracker.bgVM()?.simUnsupportedReason, 'dark-gift');
 });
 
 test('tracker: ranked game bgVM null (no env)', () => {

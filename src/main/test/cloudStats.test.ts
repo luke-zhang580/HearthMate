@@ -5,16 +5,56 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import {
+  ARENA_MIN_WR_SAMPLE,
   CLOUD_CACHE_TTL_MS,
+  CLOUD_STATS_RETRY_MS,
+  CLOUD_DECK_REFRESH_MS,
+  CONSTRUCTED_MIN_CARD_SAMPLE,
   CloudStatsService,
   isCacheFresh,
   parseArenaCardStats,
   parseBgHeroStats,
   parseConstructedArchetypes,
   parseConstructedCardStats,
+  payloadSourceUpdatedAt,
+  pickConstructedSliceRows,
+  constructedDeckCardIds,
+  constructedMulliganSliceFrom,
+  buildConstructedRefreshKey,
+  cloudFetchHasAny,
+  cloudFetchIncomplete,
+  cloudRefreshAllowed,
+  cloudRefreshStillCurrent,
+  constructedStatsNonEmpty,
+  cloudMapIfNonEmpty,
+  cloudKeepIfNonEmpty,
+  cloudMapSize,
+  arenaCloudShouldBumpRevision,
+  cloudServicePresent,
+  cloudStatsShouldEnable,
+  mergeBgHeroCloudStats,
+  withMergedBgHeroCloud,
+  cloudArchetypesRecord,
+  cloudConstructedView,
+  cloudStateShouldAttach,
+  cloudConstructedSliceShouldAttach,
+  cloudSliceFromSettings,
+  cloudRetryShouldSchedule,
+  constructedDeckKeyUnchanged,
+  topArenaCardsForClass,
   unwrapCache,
   wrapCache,
+  type ArenaCardCloudStat,
 } from '../cloudStats';
+
+test('payloadSourceUpdatedAt: 数据源时间与本地抓取时间可独立解析', () => {
+  assert.equal(
+    payloadSourceUpdatedAt({ lastUpdated: '2026-08-01T12:00:00.000Z' }),
+    Date.parse('2026-08-01T12:00:00.000Z'),
+  );
+  assert.equal(payloadSourceUpdatedAt({ lastUpdated: 1_700_000_000 }), 1_700_000_000_000);
+  assert.equal(payloadSourceUpdatedAt({}), undefined);
+});
 
 test('parseBgHeroStats: averagePosition + top1/top4 from placementDistribution', () => {
   const map = parseBgHeroStats({
@@ -71,8 +111,12 @@ test('parseArenaCardStats: drawnWr / deckWr / pickRate 百分比', () => {
     },
   );
   assert.equal(map.get('CS2_029')?.drawnWr, 55);
+  assert.equal(map.get('CS2_029')?.drawnN, 100);
   assert.equal(map.get('CS2_029')?.deckWr, 55);
+  assert.equal(map.get('CS2_029')?.deckN, 200);
   assert.equal(map.get('CS2_029')?.pickRate, 25);
+  assert.equal(map.get('CS2_029')?.offeredN, 80);
+  assert.equal(map.get('CS2_029')?.pickedN, 20);
   assert.equal(map.get('EX1_294')?.drawnWr, undefined);
   assert.equal(map.get('EX1_294')?.deckWr, 50);
   assert.equal(map.get('EX1_294')?.pickRate, 25);
@@ -119,25 +163,55 @@ test('parseConstructedCardStats: 多原型加权合并为 meta 形状', () => {
         cardId: 'EX1_294',
         drawn: 80,
         drawnThenWin: 40,
-        drawnBeforeMulligan: 20,
-        keptInMulligan: 10,
-        inHandAfterMulligan: 16,
-        inHandAfterMulliganThenWin: 8,
+        drawnBeforeMulligan: 40,
+        keptInMulligan: 20,
+        inHandAfterMulligan: 40,
+        inHandAfterMulliganThenWin: 20,
       },
     ],
   ]);
   assert.equal(cards.CS2_029?.wr, 50);
   assert.equal(cards.CS2_029?.mullKeep, 50);
   assert.equal(cards.CS2_029?.mullWr, 50);
+  assert.equal(cards.CS2_029?.wrN, 200);
+  assert.equal(cards.CS2_029?.mullKeepN, 100);
+  assert.equal(cards.CS2_029?.mullWrN, 80);
+  assert.equal(cards.CS2_029?.wrReliable, true);
   assert.equal(cards.EX1_294?.wr, 50);
   assert.equal(cards.EX1_294?.mullKeep, 50);
   assert.equal(cards.EX1_294?.mullWr, 50);
+});
+
+test('parseConstructedCardStats: 低样本保留分母/可靠性，但不输出确定比例', () => {
+  const cards = parseConstructedCardStats([
+    [
+      {
+        cardId: 'TINY',
+        drawn: CONSTRUCTED_MIN_CARD_SAMPLE - 1,
+        drawnThenWin: CONSTRUCTED_MIN_CARD_SAMPLE - 1,
+        drawnBeforeMulligan: 1,
+        keptInMulligan: 1,
+        inHandAfterMulligan: 1,
+        inHandAfterMulliganThenWin: 1,
+      },
+    ],
+  ]);
+  assert.equal(cards.TINY.wrN, CONSTRUCTED_MIN_CARD_SAMPLE - 1);
+  assert.equal(cards.TINY.mullKeepN, 1);
+  assert.equal(cards.TINY.mullWrN, 1);
+  assert.equal(cards.TINY.wrReliable, false);
+  assert.equal(cards.TINY.mullKeepReliable, false);
+  assert.equal(cards.TINY.mullWrReliable, false);
+  assert.equal(cards.TINY.wr, undefined);
+  assert.equal(cards.TINY.mullKeep, undefined);
+  assert.equal(cards.TINY.mullWr, undefined);
 });
 
 test('cache TTL: isCacheFresh / wrap / unwrap', () => {
   const now = 1_700_000_000_000;
   assert.equal(isCacheFresh(now - 1000, now), true);
   assert.equal(isCacheFresh(now - CLOUD_CACHE_TTL_MS - 1, now), false);
+  assert.equal(isCacheFresh(now + 1, now), false);
   const wrapped = wrapCache({ ok: 1 }, now - 1000);
   assert.deepEqual(unwrapCache(wrapped, now), { ok: 1 });
   assert.equal(unwrapCache(wrapped, now + CLOUD_CACHE_TTL_MS), null);
@@ -233,6 +307,227 @@ test('CloudStatsService：gzip body 兜底解压', async () => {
   assert.equal(map!.get('zoo-warlock')?.n, 9);
 });
 
+test('CloudStatsService：空/错结构 200 与网络失败保留有效 stale 缓存', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-stale-'));
+  const now = 1_700_000_000_000;
+  const payload = {
+    heroStats: [
+      {
+        heroCardId: 'BG_STALE',
+        averagePosition: 4.25,
+        dataPoints: 500,
+        placementDistribution: [{ rank: 1, percentage: 10 }],
+      },
+    ],
+  };
+  const oldEnvelope = wrapCache(payload, now - CLOUD_CACHE_TTL_MS - 1);
+  const cacheFile = path.join(dir, 'bg-hero-stats-mmr-100-last-patch.json');
+  fs.writeFileSync(cacheFile, JSON.stringify(oldEnvelope));
+  const responses = [
+    () => new Response('', { status: 200 }),
+    () => new Response('{}', { status: 200 }),
+    () => new Response('down', { status: 503 }),
+  ];
+  let attempt = 0;
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    now: () => now,
+    fetchFn: async () => responses[attempt++](),
+  });
+
+  for (let i = 0; i < responses.length; i++) {
+    const map = await svc.bgHeroStats();
+    assert.equal(map?.get('BG_STALE')?.avgPlace, 4.25);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cacheFile, 'utf8')), oldEnvelope);
+  }
+});
+
+test('CloudStatsService：未来 fetchedAt 缓存既不算 fresh 也不作 stale 回落', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-future-'));
+  const now = 1_700_000_000_000;
+  fs.writeFileSync(
+    path.join(dir, 'future.json'),
+    JSON.stringify(wrapCache({ validShape: true }, now + 60_000)),
+  );
+  const svc = new CloudStatsService(dir, { enabled: true, now: () => now });
+  assert.equal(svc.readCache('future'), null);
+  assert.equal(svc.readCacheStale('future'), null);
+});
+
+test('CloudStatsService：构筑聚合覆盖率不足保留旧缓存，达到 9/12 才替换', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-coverage-'));
+  const now = 1_700_000_000_000;
+  const aggregateFile = path.join(dir, 'constructed-cards-agg-legend-diamond-last-patch.json');
+  const oldData = { OLD: { wr: 55, wrN: 500, wrReliable: true } };
+  const oldEnvelope = wrapCache(oldData, now - CLOUD_CACHE_TTL_MS - 1);
+  fs.writeFileSync(aggregateFile, JSON.stringify(oldEnvelope));
+  const overview = {
+    archetypeStats: Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      name: `arch-${i + 1}`,
+      winrate: 0.5,
+      totalGames: 1200 - i,
+    })),
+  };
+  const detail = {
+    cardsData: [{ cardId: 'NEW', drawn: 100, drawnThenWin: 60 }],
+  };
+  // 2..12 只有过期但有效的端点缓存：可用于回落，不能冒充本轮拉取成功。
+  for (let id = 2; id <= 12; id++) {
+    fs.writeFileSync(
+      path.join(dir, `constructed-archetype-legend-diamond-last-patch-${id}.json`),
+      JSON.stringify(wrapCache(detail, now - CLOUD_CACHE_TTL_MS - 1)),
+    );
+  }
+  const detailId = (url: string): number =>
+    Number(/\/archetype\/(\d+)\.gz\.json$/.exec(url)?.[1] ?? 0);
+
+  const oneOfTwelve = new CloudStatsService(dir, {
+    enabled: true,
+    now: () => now,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        return new Response(JSON.stringify(overview), { status: 200 });
+      }
+      return new Response(JSON.stringify(detailId(url) === 1 ? detail : {}), { status: 200 });
+    },
+  });
+  const retained = await oneOfTwelve.getConstructedCardStats();
+  assert.deepEqual(retained, oldData);
+  assert.deepEqual(JSON.parse(fs.readFileSync(aggregateFile, 'utf8')), oldEnvelope);
+
+  const nineOfTwelve = new CloudStatsService(dir, {
+    enabled: true,
+    now: () => now,
+    fetchFn: async (url: string) =>
+      new Response(JSON.stringify(detailId(url) <= 9 ? detail : {}), { status: 200 }),
+  });
+  const replaced = await nineOfTwelve.getConstructedCardStats();
+  assert.equal(replaced?.NEW?.wr, 60);
+  assert.equal(replaced?.NEW?.wrN, 1200);
+  assert.equal(replaced?.OLD, undefined);
+  const saved = JSON.parse(fs.readFileSync(aggregateFile, 'utf8')) as {
+    fetchedAt: number;
+    data: { stats: Record<string, unknown>; sourceUpdatedAt?: number };
+  };
+  assert.equal(
+    saved.fetchedAt,
+    now - CLOUD_CACHE_TTL_MS - 1,
+    '聚合缓存必须继承最旧输入的抓取时间，不能把 stale 明细重新盖章为当前时刻',
+  );
+  assert.ok('NEW' in saved.data.stats);
+});
+
+test('CloudStatsService：当前卡组命中时返回单一原型切片而非跨原型聚合', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-archetype-'));
+  const overview = {
+    archetypeStats: Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      name: i === 1 ? 'matched-deck' : `arch-${i + 1}`,
+      winrate: 0.5,
+      totalGames: 2000 - i,
+    })),
+  };
+  const row = (cardId: string, wr: number) => ({
+    cardId,
+    drawn: 1000,
+    drawnThenWin: wr * 10,
+    mulligan: 1000,
+    keptInMulligan: 500,
+    keptInMulliganThenWin: wr * 5,
+  });
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        return new Response(JSON.stringify(overview), { status: 200 });
+      }
+      const id = Number(/\/archetype\/(\d+)\.gz\.json$/.exec(url)?.[1] ?? 0);
+      if (id === 2) {
+        return new Response(
+          JSON.stringify({
+            cardsData: [row('A', 80), row('B', 80), row('C', 80), row('D', 80), row('E', 80)],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ cardsData: [row(`OTHER_${id}_1`, 20), row(`OTHER_${id}_2`, 20)] }),
+        { status: 200 },
+      );
+    },
+  });
+
+  const cards = await svc.getConstructedCardStats(['CORE_A', 'B', 'C', 'D', 'E']);
+  assert.equal(cards?.A?.wr, 80);
+  assert.equal(cards?.OTHER_1_1, undefined);
+  assert.deepEqual(svc.constructedSelection, {
+    aggregate: false,
+    archetypeId: 2,
+    archetypeName: 'matched-deck',
+    matchedCards: 5,
+  });
+});
+
+test('CloudStatsService：过期原型即使命中当前卡组也不得作为单原型建议', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-stale-selected-'));
+  const now = 1_700_000_000_000;
+  const overview = {
+    archetypeStats: Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      name: i === 0 ? 'stale-match' : `fresh-${i + 1}`,
+      winrate: 0.5,
+      totalGames: 2000 - i,
+    })),
+  };
+  const row = (cardId: string) => ({ cardId, drawn: 1000, drawnThenWin: 550 });
+  fs.writeFileSync(
+    path.join(dir, 'constructed-archetype-legend-diamond-last-patch-1.json'),
+    JSON.stringify(
+      wrapCache(
+        { cardsData: ['A', 'B', 'C', 'D', 'E'].map(row) },
+        now - CLOUD_CACHE_TTL_MS - 1,
+      ),
+    ),
+  );
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    now: () => now,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        return new Response(JSON.stringify(overview), { status: 200 });
+      }
+      const id = Number(/\/archetype\/(\d+)\.gz\.json$/.exec(url)?.[1] ?? 0);
+      if (id === 1) return new Response('{}', { status: 200 });
+      return new Response(JSON.stringify({ cardsData: [row(`OTHER_${id}`)] }), { status: 200 });
+    },
+  });
+  const cards = await svc.getConstructedCardStats(['A', 'B', 'C', 'D', 'E']);
+  assert.ok(cards?.A);
+  assert.deepEqual(svc.constructedSelection, { aggregate: true });
+  assert.equal(svc.constructedUpdatedAt, now - CLOUD_CACHE_TTL_MS - 1);
+});
+
+test('CloudStatsService：构筑更新时间不被其它数据集缓存命中覆盖', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-constructed-time-'));
+  const now = 1_700_000_000_000;
+  const constructedAt = now - 2_000;
+  const otherAt = now - 1_000;
+  fs.writeFileSync(
+    path.join(dir, 'constructed-cards-agg-legend-diamond-last-patch.json'),
+    JSON.stringify(
+      wrapCache({ CARD: { wr: 55, wrN: 500, wrReliable: true } }, constructedAt),
+    ),
+  );
+  fs.writeFileSync(path.join(dir, 'other.json'), JSON.stringify(wrapCache({ ok: true }, otherAt)));
+  const svc = new CloudStatsService(dir, { enabled: true, now: () => now });
+  assert.ok(await svc.getConstructedCardStats());
+  assert.equal(svc.constructedUpdatedAt, constructedAt);
+  assert.deepEqual(svc.readCache<{ ok: boolean }>('other'), { ok: true });
+  assert.equal(svc.updatedAt, otherAt);
+  assert.equal(svc.constructedUpdatedAt, constructedAt);
+});
+
 test('parseBgHeroStats / parseArenaCardStats: 空/损坏输入返回空 Map', () => {
   assert.equal(parseBgHeroStats(null).size, 0);
   assert.equal(parseBgHeroStats({}).size, 0);
@@ -240,4 +535,651 @@ test('parseBgHeroStats / parseArenaCardStats: 空/损坏输入返回空 Map', ()
   assert.equal(parseArenaCardStats({ stats: 'nope' }).size, 0);
   assert.equal(parseConstructedArchetypes(null).size, 0);
   assert.deepEqual(parseConstructedCardStats([]), {});
+});
+
+const arenaLookupDb: Record<
+  string,
+  { name?: string; cost?: number; cardClass?: string; classes?: string[] }
+> = {
+  MAGE_HI: { name: '火球术', cost: 4, cardClass: 'MAGE' },
+  NEU_MID: { name: '黑铁矮人', cost: 4, cardClass: 'NEUTRAL' },
+  WAR_TOP: { name: '斩杀', cost: 1, cardClass: 'WARRIOR' },
+  MULTI_HP: {
+    name: '多职业卡',
+    cost: 2,
+    cardClass: 'NEUTRAL',
+    classes: ['HUNTER', 'PALADIN'],
+  },
+};
+
+test('topArenaCardsForClass: 职业+中立过滤', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['MAGE_HI', { deckWr: 60, deckN: 100, offeredN: 200 }],
+    ['NEU_MID', { drawnWr: 55, drawnN: 100, offeredN: 200 }],
+    ['WAR_TOP', { deckWr: 90, deckN: 100, offeredN: 200 }],
+    ['ONLY_PR', { pickRate: 80, offeredN: 100 }],
+  ]);
+  const rows = topArenaCardsForClass(stats, (id) => arenaLookupDb[id], 'MAGE');
+  assert.deepEqual(
+    rows.map((r) => r.cardId),
+    ['MAGE_HI', 'NEU_MID'],
+  );
+  assert.equal(rows[0].klass, 'MAGE');
+  assert.equal(rows[1].klass, 'NEUTRAL');
+});
+
+test('topArenaCardsForClass: 多职业卡只进入 classes 明列职业', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['MULTI_HP', { deckWr: 60, deckN: 100, offeredN: 200 }],
+  ]);
+  assert.deepEqual(
+    topArenaCardsForClass(stats, (id) => arenaLookupDb[id], 'HUNTER').map((row) => row.cardId),
+    ['MULTI_HP'],
+  );
+  assert.deepEqual(
+    topArenaCardsForClass(stats, (id) => arenaLookupDb[id], 'DRUID').map((row) => row.cardId),
+    [],
+  );
+});
+
+test('topArenaCardsForClass: wr 按 deckWr ?? drawnWr 降序', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['A', { drawnWr: 80, drawnN: 100, offeredN: 100 }],
+    ['B', { deckWr: 70, deckN: 100, drawnWr: 99, drawnN: 100, offeredN: 100 }],
+    ['C', { deckWr: 85, deckN: 100, offeredN: 100 }],
+    ['D', { deckWr: 50, deckN: 100, offeredN: 100 }],
+  ]);
+  const rows = topArenaCardsForClass(
+    stats,
+    () => ({ name: 'x', cost: 1, cardClass: 'MAGE' }),
+    undefined,
+    3,
+  );
+  assert.deepEqual(
+    rows.map((r) => r.cardId),
+    ['C', 'A', 'B'],
+  );
+  assert.equal(rows[0].wr, 85);
+  assert.equal(rows[1].wr, 80);
+  assert.equal(rows[2].wr, 70);
+  assert.equal(rows[0].wrKind, 'deck');
+  assert.equal(rows[1].wrKind, 'drawn');
+  assert.equal(rows[2].wrKind, 'deck');
+  assert.equal(rows[0].n, 100);
+  assert.equal(rows[0].offeredN, 100);
+  assert.ok(rows[0].wrLowerBound < rows[0].wr);
+});
+
+test('topArenaCardsForClass: n=1 的 100% 不压过 n=500 的 60%', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['TINY_100', { deckWr: 100, deckN: 1, offeredN: 10 }],
+    ['STABLE_60', { deckWr: 60, deckN: 500, offeredN: 1000 }],
+  ]);
+  const rows = topArenaCardsForClass(
+    stats,
+    () => ({ name: 'x', cost: 1, cardClass: 'MAGE', type: 'SPELL' }),
+    'MAGE',
+  );
+  assert.deepEqual(rows.map((r) => r.cardId), ['STABLE_60']);
+  assert.equal(rows[0].n, 500);
+  assert.ok(rows[0].n >= ARENA_MIN_WR_SAMPLE);
+});
+
+test('topArenaCardsForClass: 无 offered、英雄与极小样本均排除', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['NO_OFFER', { deckWr: 80, deckN: 500 }],
+    ['HERO_08', { deckWr: 80, deckN: 500, offeredN: 100 }],
+    ['HERO_BY_TYPE', { deckWr: 80, deckN: 500, offeredN: 100 }],
+    ['TOO_SMALL', { deckWr: 99, deckN: ARENA_MIN_WR_SAMPLE - 1, offeredN: 100 }],
+    ['VALID', { deckWr: 55, deckN: 500, offeredN: 100 }],
+  ]);
+  const rows = topArenaCardsForClass(
+    stats,
+    (id) => ({
+      name: id,
+      cost: 1,
+      cardClass: 'MAGE',
+      type: id === 'HERO_BY_TYPE' ? 'HERO' : 'SPELL',
+    }),
+    'MAGE',
+  );
+  assert.deepEqual(rows.map((r) => r.cardId), ['VALID']);
+});
+
+test('topArenaCardsForClass: klass undefined 不过滤', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['MAGE_HI', { deckWr: 60, deckN: 100, offeredN: 100 }],
+    ['NEU_MID', { drawnWr: 55, drawnN: 100, offeredN: 100 }],
+    ['WAR_TOP', { deckWr: 90, deckN: 100, offeredN: 100 }],
+  ]);
+  const rows = topArenaCardsForClass(stats, (id) => arenaLookupDb[id], undefined);
+  assert.deepEqual(
+    rows.map((r) => r.cardId),
+    ['WAR_TOP', 'MAGE_HI', 'NEU_MID'],
+  );
+});
+
+test('topArenaCardsForClass: 空 Map 返回空数组', () => {
+  assert.deepEqual(topArenaCardsForClass(new Map(), () => undefined, 'MAGE'), []);
+});
+
+test('topArenaCardsForClass: 缺 name/cost 兜底为 cardId / 0', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['XYZ', { deckWr: 51, deckN: 100, offeredN: 50, pickRate: 12 }],
+  ]);
+  const rows = topArenaCardsForClass(stats, () => undefined, undefined);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].cardId, 'XYZ');
+  assert.equal(rows[0].name, 'XYZ');
+  assert.equal(rows[0].cost, 0);
+  assert.equal(rows[0].klass, 'NEUTRAL');
+  assert.equal(rows[0].wr, 51);
+  assert.equal(rows[0].pickRate, 12);
+});
+
+test('CloudStatsService：构筑 overview 与明细走同一天梯切片，overview 只拉一次', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-'));
+  const urls: string[] = [];
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async (url: string) => {
+      urls.push(url);
+      if (url.includes('overview-from-hourly')) {
+        return new Response(
+          JSON.stringify({
+            lastUpdated: '2026-08-01T12:00:00.000Z',
+            archetypeStats: [{ id: 7, name: 'pure-paladin', winrate: 0.5, totalGames: 10 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          lastUpdated: '2026-08-01T12:00:00.000Z',
+          cardsData: [{ cardId: 'CS2_029', drawn: 100, drawnThenWin: 50 }],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+
+  const archetypes = await svc.constructedArchetypes();
+  assert.ok(archetypes);
+  const cards = await svc.getConstructedCardStats();
+  assert.ok(cards);
+  assert.equal(cards!.CS2_029?.wr, 50);
+  assert.equal(
+    svc.constructedSourceUpdatedAt,
+    Date.parse('2026-08-01T12:00:00.000Z'),
+  );
+  assert.notEqual(svc.constructedUpdatedAt, svc.constructedSourceUpdatedAt);
+  const cached = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async () => {
+      throw new Error('fresh aggregate cache should avoid network');
+    },
+  });
+  assert.ok(await cached.getConstructedCardStats());
+  assert.equal(
+    cached.constructedSourceUpdatedAt,
+    Date.parse('2026-08-01T12:00:00.000Z'),
+  );
+
+  const constructed = urls.filter((u) => u.includes('/constructed/stats/archetypes/'));
+  assert.ok(constructed.length >= 2);
+  for (const u of constructed) {
+    assert.match(u, /\/standard\/legend-diamond\/last-patch\//);
+  }
+  // overview 与 constructedArchetypes 复用同一 URL/缓存键，不应重复拉取
+  assert.equal(urls.filter((u) => u.includes('overview-from-hourly')).length, 1);
+});
+
+test('CloudStatsService：并发消费者共享同一 overview 在途请求', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-single-flight-'));
+  let overviewRequests = 0;
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        overviewRequests++;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return new Response(
+          JSON.stringify({
+            archetypeStats: [{ id: 7, name: 'shared', winrate: 0.5, totalGames: 100 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          cardsData: [{ cardId: 'CS2_029', drawn: 100, drawnThenWin: 50 }],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  const [archetypes, cards] = await Promise.all([
+    svc.constructedArchetypes(),
+    svc.getConstructedCardStats(),
+  ]);
+  assert.ok(archetypes);
+  assert.ok(cards);
+  assert.equal(overviewRequests, 1);
+});
+
+test('CloudStatsService：fetchFn 同步重入也共享已登记的 overview Promise', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-reentrant-flight-'));
+  let overviewRequests = 0;
+  let nested: ReturnType<CloudStatsService['constructedArchetypes']> | undefined;
+  let svc!: CloudStatsService;
+  svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        overviewRequests++;
+        if (!nested) nested = svc.constructedArchetypes();
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              archetypeStats: [{ id: 7, name: 'reentrant', winrate: 0.5, totalGames: 100 }],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    },
+  });
+  const first = await svc.constructedArchetypes();
+  assert.ok(first);
+  assert.ok(nested);
+  assert.ok(await nested);
+  assert.equal(overviewRequests, 1);
+});
+
+test('CloudStatsService：失败的 single-flight 会清理，下一次可重新请求成功', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-flight-retry-'));
+  let attempts = 0;
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: (url: string) => {
+      if (!url.includes('overview-from-hourly')) {
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }
+      attempts++;
+      if (attempts === 1) return Promise.reject(new Error('temporary network failure'));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            archetypeStats: [{ id: 8, name: 'retry-success', winrate: 0.52, totalGames: 50 }],
+          }),
+          { status: 200 },
+        ),
+      );
+    },
+  });
+  assert.equal(await svc.constructedArchetypes(), null);
+  const retried = await svc.constructedArchetypes();
+  assert.ok(retried?.has('retry-success'));
+  assert.equal(attempts, 2);
+});
+
+test('CloudStatsService：configureSlice 后 URL 与缓存键随切片变化', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-slice-'));
+  const urls: string[] = [];
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ heroStats: [] }), { status: 200 });
+    },
+  });
+  svc.configureSlice({ constructedRank: 'legend', constructedTime: 'past-seven', bgTimeSlice: 'past-three' });
+  await svc.constructedArchetypes();
+  await svc.bgHeroStats();
+  assert.ok(urls.some((u) => u.includes('/standard/legend/past-seven/')));
+  assert.ok(urls.some((u) => u.includes('/bgs/hero-stats/mmr-100/past-three/')));
+  assert.equal(svc.currentSlice().constructedRank, 'legend');
+});
+
+test('pickConstructedSliceRows：对阵+先后手优先，缺失回退顶层', () => {
+  const top = [{ cardId: 'A', drawn: 100, drawnThenWin: 50 }];
+  const play = [{ cardId: 'A', drawn: 100, drawnThenWin: 80 }];
+  const coin = [{ cardId: 'A', drawn: 100, drawnThenWin: 20 }];
+  const mage = [{ cardId: 'A', drawn: 100, drawnThenWin: 70 }];
+  const mageCoin = [{ cardId: 'A', drawn: 100, drawnThenWin: 10 }];
+  const detail = {
+    cardsData: top,
+    coinPlayInfo: [
+      { coinPlay: 'play', cardsData: play },
+      { coinPlay: 'coin', cardsData: coin },
+    ],
+    matchupInfo: [
+      {
+        opponentClass: 'mage',
+        cardsData: mage,
+        coinPlayInfo: [{ coinPlay: 'coin', cardsData: mageCoin }],
+      },
+    ],
+  };
+  assert.equal(pickConstructedSliceRows(detail).rows, top);
+  assert.deepEqual(pickConstructedSliceRows(detail, { coinPlay: 'play' }).applied, {
+    coinPlay: 'play',
+  });
+  assert.equal(pickConstructedSliceRows(detail, { coinPlay: 'play' }).rows[0]?.drawnThenWin, 80);
+  assert.equal(pickConstructedSliceRows(detail, { coinPlay: 'coin' }).rows[0]?.drawnThenWin, 20);
+  assert.equal(
+    pickConstructedSliceRows(detail, { opponentClass: 'MAGE' }).rows[0]?.drawnThenWin,
+    70,
+  );
+  assert.equal(
+    pickConstructedSliceRows(detail, { opponentClass: 'DEATHKNIGHT', coinPlay: 'coin' }).rows[0]
+      ?.drawnThenWin,
+    20,
+  );
+  assert.deepEqual(
+    pickConstructedSliceRows(detail, { opponentClass: 'DEATHKNIGHT', coinPlay: 'coin' }).applied,
+    { coinPlay: 'coin' },
+  );
+  assert.equal(
+    pickConstructedSliceRows(detail, { opponentClass: 'deathknight' }).rows[0]?.drawnThenWin,
+    50,
+  );
+  const vsMageCoin = pickConstructedSliceRows(detail, {
+    opponentClass: 'MAGE',
+    coinPlay: 'coin',
+  });
+  assert.equal(vsMageCoin.rows[0]?.drawnThenWin, 10);
+  assert.deepEqual(vsMageCoin.applied, { opponentClass: 'mage', coinPlay: 'coin' });
+});
+
+test('pickConstructedSliceRows：空嵌套 cardsData 回退，不把空切片当结论', () => {
+  const top = [{ cardId: 'A', drawn: 100, drawnThenWin: 50 }];
+  const detail = {
+    cardsData: top,
+    coinPlayInfo: [{ coinPlay: 'play', cardsData: [] }],
+    matchupInfo: [{ opponentClass: 'mage', cardsData: [] }],
+  };
+  assert.equal(pickConstructedSliceRows(detail, { coinPlay: 'play' }).rows[0]?.drawnThenWin, 50);
+  assert.deepEqual(pickConstructedSliceRows(detail, { coinPlay: 'play' }).applied, {});
+  assert.equal(
+    pickConstructedSliceRows(detail, { opponentClass: 'mage' }).rows[0]?.drawnThenWin,
+    50,
+  );
+});
+
+test('CloudStatsService：命中单一原型后按明细内 coinPlay/matchup 切片，不另拉 URL', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-mull-slice-'));
+  const overview = {
+    archetypeStats: Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      name: i === 1 ? 'matched-deck' : `arch-${i + 1}`,
+      winrate: 0.5,
+      totalGames: 2000 - i,
+    })),
+  };
+  const row = (cardId: string, wr: number) => ({
+    cardId,
+    drawn: 1000,
+    drawnThenWin: wr * 10,
+    drawnBeforeMulligan: 1000,
+    keptInMulligan: 500,
+    keptInMulliganThenWin: wr * 5,
+  });
+  const urls: string[] = [];
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async (url: string) => {
+      urls.push(url);
+      if (url.includes('overview-from-hourly')) {
+        return new Response(JSON.stringify(overview), { status: 200 });
+      }
+      const id = Number(/\/archetype\/(\d+)\.gz\.json$/.exec(url)?.[1] ?? 0);
+      if (id === 2) {
+        return new Response(
+          JSON.stringify({
+            cardsData: [row('A', 50), row('B', 50), row('C', 50), row('D', 50), row('E', 50)],
+            coinPlayInfo: [
+              {
+                coinPlay: 'play',
+                cardsData: [row('A', 80), row('B', 80), row('C', 80), row('D', 80), row('E', 80)],
+              },
+              {
+                coinPlay: 'coin',
+                cardsData: [row('A', 20), row('B', 20), row('C', 20), row('D', 20), row('E', 20)],
+              },
+            ],
+            matchupInfo: [
+              {
+                opponentClass: 'mage',
+                cardsData: [row('A', 70), row('B', 70), row('C', 70), row('D', 70), row('E', 70)],
+                coinPlayInfo: [
+                  {
+                    coinPlay: 'coin',
+                    cardsData: [row('A', 10), row('B', 10), row('C', 10), row('D', 10), row('E', 10)],
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ cardsData: [row(`OTHER_${id}_1`, 20), row(`OTHER_${id}_2`, 20)] }),
+        { status: 200 },
+      );
+    },
+  });
+
+  const preferred = ['CORE_A', 'B', 'C', 'D', 'E'];
+  const unsliced = await svc.getConstructedCardStats(preferred);
+  assert.equal(unsliced?.A?.wr, 50);
+  assert.deepEqual(svc.constructedSelection, {
+    aggregate: false,
+    archetypeId: 2,
+    archetypeName: 'matched-deck',
+    matchedCards: 5,
+  });
+
+  const goingFirst = await svc.getConstructedCardStats(preferred, undefined, { coinPlay: 'play' });
+  assert.equal(goingFirst?.A?.wr, 80);
+  assert.equal(
+    (svc.constructedSelection && !svc.constructedSelection.aggregate
+      ? svc.constructedSelection.coinPlay
+      : undefined),
+    'play',
+  );
+
+  const vsMageCoin = await svc.getConstructedCardStats(preferred, undefined, {
+    coinPlay: 'coin',
+    opponentClass: 'MAGE',
+  });
+  assert.equal(vsMageCoin?.A?.wr, 10);
+  assert.deepEqual(svc.constructedSelection, {
+    aggregate: false,
+    archetypeId: 2,
+    archetypeName: 'matched-deck',
+    matchedCards: 5,
+    coinPlay: 'coin',
+    opponentClass: 'mage',
+  });
+
+  const missingClass = await svc.getConstructedCardStats(preferred, undefined, {
+    opponentClass: 'WARRIOR',
+  });
+  assert.equal(missingClass?.A?.wr, 50);
+  assert.equal(
+    svc.constructedSelection && !svc.constructedSelection.aggregate
+      ? svc.constructedSelection.opponentClass
+      : 'missing',
+    undefined,
+  );
+
+  const detailUrls = urls.filter((u) => u.includes('/archetype/'));
+  assert.ok(detailUrls.every((u) => /\/archetype\/\d+\.gz\.json$/.test(u)));
+  assert.equal(
+    detailUrls.some((u) => /coin|matchup|play/.test(u)),
+    false,
+  );
+});
+
+test('constructedMulliganSliceFrom：只收 coin/play 与非空职业', () => {
+  assert.deepEqual(constructedMulliganSliceFrom(), {});
+  assert.deepEqual(constructedMulliganSliceFrom('maybe', ''), {});
+  assert.deepEqual(constructedMulliganSliceFrom('play', 'MAGE'), {
+    coinPlay: 'play',
+    opponentClass: 'MAGE',
+  });
+  assert.deepEqual(constructedMulliganSliceFrom('coin', null), { coinPlay: 'coin' });
+});
+
+test('constructedDeckCardIds / buildConstructedRefreshKey：只计 initial>0，切片变化则键变化', () => {
+  assert.deepEqual(constructedDeckCardIds(null), []);
+  assert.deepEqual(constructedDeckCardIds(undefined), []);
+  assert.deepEqual(
+    constructedDeckCardIds([
+      { initial: 2, cardId: 'B' },
+      { initial: 0, cardId: 'SKIP' },
+      { initial: 1, cardId: 'A' },
+    ]),
+    ['A', 'B'],
+  );
+  const ids = ['A', 'B'];
+  const base = buildConstructedRefreshKey(ids);
+  assert.notEqual(buildConstructedRefreshKey(ids, { coinPlay: 'play' }), base);
+  assert.notEqual(buildConstructedRefreshKey(ids, { opponentClass: 'MAGE' }), base);
+  assert.equal(
+    buildConstructedRefreshKey(ids, { coinPlay: 'coin', opponentClass: 'mage' }),
+    buildConstructedRefreshKey(ids, { coinPlay: 'coin', opponentClass: 'mage' }),
+  );
+});
+
+test('mergeBgHeroCloudStats：按 heroCardId 贴场均/前四；无云数据保留原数组', () => {
+  const heroes = [{ heroCardId: 'TB_BaconShop_HERO_01', name: 'A' }];
+  assert.equal(mergeBgHeroCloudStats(heroes, null), heroes);
+  assert.equal(mergeBgHeroCloudStats(heroes, new Map()), heroes);
+  const cloud = new Map([
+    ['TB_BaconShop_HERO_01', { avgPlace: 3.2, top4: 55, top1: 10, n: 100 }],
+  ]);
+  const merged = mergeBgHeroCloudStats(heroes, cloud);
+  assert.equal(merged[0].avgPlace, 3.2);
+  assert.equal(merged[0].top4Pct, 55);
+  assert.equal(merged[0].cloudN, 100);
+  assert.equal(merged[0].cloudAvgPlace, 3.2);
+  assert.equal(merged[0].cloudTop4, 55);
+  assert.equal('avgPlace' in heroes[0], false);
+  const bg = { heroes, extra: 1 };
+  assert.equal(withMergedBgHeroCloud(bg, heroes), bg);
+  const patched = withMergedBgHeroCloud(bg, merged);
+  assert.equal(patched.extra, 1);
+  assert.equal(patched.heroes, merged);
+});
+
+test('cloudFetchHasAny / cloudFetchIncomplete：全失败重试；缺任一片也重试', () => {
+  const empty = { bg: 0, arena: 0, arenaUg: 0, archetypes: 0, constructed: false };
+  assert.equal(cloudFetchHasAny(empty), false);
+  assert.equal(cloudFetchIncomplete(empty), true);
+  const full = { bg: 1, arena: 1, arenaUg: 1, archetypes: 1, constructed: true };
+  assert.equal(cloudFetchHasAny(full), true);
+  assert.equal(cloudFetchIncomplete(full), false);
+  assert.equal(cloudFetchHasAny({ ...empty, constructed: true }), true);
+  assert.equal(cloudFetchIncomplete({ ...full, arenaUg: 0 }), true);
+  assert.equal(CLOUD_STATS_RETRY_MS, 60_000);
+  assert.equal(cloudRefreshAllowed(true, {}), true);
+  assert.equal(cloudRefreshAllowed(true, null), false);
+  assert.equal(cloudRefreshAllowed(false, {}), false);
+  assert.equal(cloudRefreshStillCurrent(true, 2, 2), true);
+  assert.equal(cloudRefreshStillCurrent(true, 2, 3), false);
+  assert.equal(cloudRefreshStillCurrent(false, 2, 2), false);
+  assert.equal(constructedStatsNonEmpty({ A: 1 }), true);
+  assert.equal(constructedStatsNonEmpty({}), false);
+  assert.equal(constructedStatsNonEmpty(null), false);
+  const filled = new Map([['h', 1]]);
+  assert.equal(cloudMapIfNonEmpty(filled), filled);
+  assert.equal(cloudMapIfNonEmpty(new Map()), undefined);
+  const kept = new Map([['old', 2]]);
+  assert.equal(cloudKeepIfNonEmpty(filled, kept), filled);
+  assert.equal(cloudKeepIfNonEmpty(new Map(), kept), kept);
+  assert.equal(cloudKeepIfNonEmpty(undefined, kept), kept);
+  assert.equal(cloudMapSize(filled), 1);
+  assert.equal(cloudMapSize(new Map()), 0);
+  assert.equal(cloudMapSize(undefined), 0);
+  assert.equal(arenaCloudShouldBumpRevision(1, 0), true);
+  assert.equal(arenaCloudShouldBumpRevision(0, 0), false);
+  assert.equal(cloudServicePresent({}), true);
+  assert.equal(cloudServicePresent(null), false);
+  assert.equal(cloudStatsShouldEnable(true), true);
+  assert.equal(cloudStatsShouldEnable(false), false);
+});
+
+test('cloudArchetypesRecord / cloudConstructedView：聚合不下发原型切片', () => {
+  assert.deepEqual(
+    cloudArchetypesRecord(new Map([['Secret Mage', { wr: 54.2, n: 900 }]])),
+    { 'Secret Mage': { wr: 54.2, n: 900 } },
+  );
+  assert.deepEqual(
+    cloudConstructedView({ format: 'standard', rank: 'legend', time: 'last-patch' }),
+    { source: 'Firestone', format: 'standard', rank: 'legend', time: 'last-patch', aggregate: true },
+  );
+  assert.deepEqual(
+    cloudConstructedView({
+      format: 'standard',
+      rank: 'legend',
+      time: 'last-patch',
+      updatedAt: 10,
+      fetchedAt: 20,
+      selection: {
+        aggregate: false,
+        archetypeId: 1,
+        archetypeName: 'Secret Mage',
+        matchedCards: 8,
+        coinPlay: 'play',
+        opponentClass: 'mage',
+      },
+    }),
+    {
+      source: 'Firestone',
+      format: 'standard',
+      rank: 'legend',
+      time: 'last-patch',
+      aggregate: false,
+      updatedAt: 10,
+      fetchedAt: 20,
+      archetypeId: 1,
+      archetypeName: 'Secret Mage',
+      matchedCards: 8,
+      coinPlay: 'play',
+      opponentClass: 'mage',
+    },
+  );
+});
+
+test('cloudStateShouldAttach / CLOUD_DECK_REFRESH_MS：关统计或空数据不下发', () => {
+  assert.equal(CLOUD_DECK_REFRESH_MS, 500);
+  assert.equal(cloudStateShouldAttach(true, 1, false), true);
+  assert.equal(cloudStateShouldAttach(true, 0, true), true);
+  assert.equal(cloudStateShouldAttach(true, 0, false), false);
+  assert.equal(cloudStateShouldAttach(false, 8, true), false);
+  assert.equal(cloudConstructedSliceShouldAttach(true), true);
+  assert.equal(cloudConstructedSliceShouldAttach(false), false);
+  assert.deepEqual(
+    cloudSliceFromSettings({
+      constructedRank: 'legend',
+      constructedTime: 'last-patch',
+      bgMmrSlice: 'mmr-100',
+      bgTimeSlice: 'past-seven',
+    }),
+    {
+      constructedRank: 'legend',
+      constructedTime: 'last-patch',
+      bgMmrSlice: 'mmr-100',
+      bgTimeSlice: 'past-seven',
+    },
+  );
+  assert.equal(cloudRetryShouldSchedule(false, true), true);
+  assert.equal(cloudRetryShouldSchedule(true, true), false);
+  assert.equal(cloudRetryShouldSchedule(false, false), false);
+  assert.equal(constructedDeckKeyUnchanged('a', 'a'), true);
+  assert.equal(constructedDeckKeyUnchanged('a', 'b'), false);
 });

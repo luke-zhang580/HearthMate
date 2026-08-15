@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { simulateBattle, type SimMinion } from '../bgSim';
+import {
+  getBgDamageCap,
+  MAX_SIM_ITERATIONS,
+  setBgSimPlaceholderMode,
+  simulateBattle,
+  summarizeSimResult,
+  type SimMinion,
+} from '../bgSim';
 
 const SEED = 42;
 
@@ -70,6 +77,29 @@ test('bgSim: 风怒连续攻击两次', () => {
   assert.equal(r.loss, 0);
 });
 
+test('bgSim: VENOMOUS 只消费一次，不能按永久 POISONOUS 连杀', () => {
+  const board = (keyword: Partial<SimMinion>) => [
+    m({ cardId: 'TOXIC_WF', atk: 1, health: 10, windfury: true, ...keyword }),
+    m({ cardId: 'FILLER_A', atk: 0, health: 1 }),
+    m({ cardId: 'FILLER_B', atk: 0, health: 1 }),
+  ];
+  const opp = [
+    m({ cardId: 'WALL_A', atk: 0, health: 100_000, taunt: true }),
+    m({ cardId: 'WALL_B', atk: 0, health: 100_000, taunt: true }),
+  ];
+  const venomous = simulateBattle(board({ venomous: true }), opp, 1, 1, 50, SEED);
+  assert.equal(venomous.win, 0, '首次穿盾伤害后毒性应失效，第二个高血目标不能被秒杀');
+  assert.equal(venomous.loss, 0);
+  assert.equal(
+    (venomous.unknown ?? 0) + venomous.tie,
+    50,
+    '打不完大体格记平或截断，不得记胜',
+  );
+
+  const poisonous = simulateBattle(board({ poisonous: true }), opp, 1, 1, 50, SEED);
+  assert.equal(poisonous.win, 50, '永久剧毒的两次风怒仍可分别摧毁目标');
+});
+
 test('bgSim: 双方空场为平局；多随从方先手可验证', () => {
   const empty = simulateBattle([], [], 3, 3, 50, SEED);
   assert.equal(empty.win, 0);
@@ -101,4 +131,178 @@ test('bgSim: 默认 iterations=2000 且结果可复现', () => {
     { win: b.win, tie: b.tie, loss: b.loss, avgDmgDealt: b.avgDmgDealt, avgDmgTaken: b.avgDmgTaken },
   );
   assert.equal(a.win + a.tie + a.loss, 2000);
+});
+
+test('bgSim: 超级风怒一轮攻击 4 次（普通风怒打不完）', () => {
+  // 我方带 4 个 0 攻白板保证先手且攻击指针从超风怒随从开始；
+  // 对手 3 嘲讽 + 1 打手：只有 4 连击能在对手行动前清场（第 4 刀吃反击）。
+  const mkMine = (kw: Partial<SimMinion>) => [
+    m({ cardId: 'WF', atk: 1, health: 1, ...kw }),
+    m({ cardId: 'F1', atk: 0, health: 1 }),
+    m({ cardId: 'F2', atk: 0, health: 1 }),
+    m({ cardId: 'F3', atk: 0, health: 1 }),
+    m({ cardId: 'F4', atk: 0, health: 1 }),
+  ];
+  const opp = [
+    m({ cardId: 'T1', atk: 0, health: 1, taunt: true }),
+    m({ cardId: 'T2', atk: 0, health: 1, taunt: true }),
+    m({ cardId: 'T3', atk: 0, health: 1, taunt: true }),
+    m({ cardId: 'K', atk: 2, health: 1 }),
+  ];
+  const mega = simulateBattle(mkMine({ megaWindfury: true }), opp, 1, 1, 200, SEED);
+  assert.equal(mega.win, 200, '4 连击一回合内清场必胜');
+  // 普通风怒只打 2 次：对手打手先动，存在非全胜分支
+  const wf = simulateBattle(mkMine({ windfury: true }), opp, 1, 1, 200, SEED);
+  assert.ok(wf.win < 200, `风怒 2 次不应全胜: W${wf.win}`);
+  assert.equal(wf.win + wf.tie + wf.loss, 200);
+});
+
+test('bgSim: 顺劈溅射目标相邻随从', () => {
+  const mkMine = (cleave: boolean) => [
+    m({ cardId: 'CLV', atk: 2, health: 1, cleave }),
+    m({ cardId: 'F1', atk: 0, health: 1 }),
+    m({ cardId: 'F2', atk: 0, health: 1 }),
+  ];
+  const opp = [
+    m({ cardId: 'TA', atk: 3, health: 2, taunt: true }),
+    m({ cardId: 'TB', atk: 3, health: 2, taunt: true }),
+  ];
+  // 顺劈：一刀连带溅死相邻嘲讽 → 清场必胜
+  const withCleave = simulateBattle(mkMine(true), opp, 1, 1, 200, SEED);
+  assert.equal(withCleave.win, 200);
+  // 无顺劈：只换掉一只，剩余 3/2 屠光我方 0 攻白板 → 必败
+  const noCleave = simulateBattle(mkMine(false), opp, 1, 1, 200, SEED);
+  assert.equal(noCleave.loss, 200);
+});
+
+test('bgSim: 英雄伤害的随从等级优先 techLevel，缺失退回 cost', () => {
+  const opp = [m({ cardId: 'LO', atk: 0, health: 1 })];
+  const withTech = simulateBattle(
+    [m({ cardId: 'HI', atk: 5, health: 5, cost: 6, techLevel: 2 })],
+    opp,
+    3,
+    1,
+    100,
+    SEED,
+  );
+  assert.equal(withTech.win, 100);
+  // 英雄伤害 = 我方酒馆 3 + 存活随从 techLevel 2（而非 cost 6）
+  assert.equal(withTech.avgDmgDealt, 5);
+
+  const fallback = simulateBattle(
+    [m({ cardId: 'HI', atk: 5, health: 5, cost: 6 })],
+    opp,
+    3,
+    1,
+    100,
+    SEED,
+  );
+  assert.equal(fallback.avgDmgDealt, 9, '无 techLevel 时仍退回 cost 兜底');
+});
+
+test('bgSim: 伤害范围与致死率只在真实生命已知时输出', () => {
+  const mine = [m({ cardId: 'WINNER', atk: 5, health: 5, techLevel: 1 })];
+  const opp = [m({ cardId: 'ZERO', atk: 0, health: 1, techLevel: 1 })];
+  const r = simulateBattle(mine, opp, 2, 1, 100, SEED, {
+    myHealth: 10,
+    oppHealth: 3,
+    damageCapKnown: true,
+    damageCap: null,
+  });
+  assert.equal(r.win, 100);
+  assert.equal(r.minDmgDealt, 3);
+  assert.equal(r.maxDmgDealt, 3);
+  assert.equal(r.lethalWin, 100, '伤害 3 对有效生命 3 应为必杀');
+  assert.equal(r.lethalLoss, 0);
+
+  const summary = summarizeSimResult(r, { mine: true, opp: true });
+  assert.equal(summary.lethalFor, 100);
+  assert.equal(summary.lethalAgainst, 0);
+  assert.equal(summary.avgDamageDealt, 3);
+  assert.equal(summary.minDamageDealt, 3);
+  assert.equal(summary.maxDamageDealt, 3);
+
+  const unknown = simulateBattle(mine, opp, 2, 1, 20, SEED);
+  const unknownSummary = summarizeSimResult(unknown);
+  assert.equal(unknownSummary.lethalFor, undefined, '生命未知时不得按默认生命展示伪致死率');
+  assert.equal(unknownSummary.lethalAgainst, undefined);
+});
+
+test('bgSim: 伤害上限参与区间与致死判定', () => {
+  assert.equal(getBgDamageCap(2, 8), 5);
+  assert.equal(getBgDamageCap(5, 8), 10);
+  assert.equal(getBgDamageCap(9, 8), 15);
+  assert.equal(getBgDamageCap(9, 4), null);
+  assert.equal(getBgDamageCap(undefined, 8), undefined);
+
+  const r = simulateBattle(
+    [m({ cardId: 'BIG', atk: 10, health: 10, techLevel: 6 })],
+    [m({ cardId: 'ZERO', atk: 0, health: 1 })],
+    6,
+    1,
+    20,
+    SEED,
+    { oppHealth: 6, damageCapKnown: true, damageCap: 5 },
+  );
+  assert.equal(r.minDmgDealt, 5);
+  assert.equal(r.maxDmgDealt, 5);
+  assert.equal(r.lethalWin, 0, '裸伤害超过生命但封顶后不足时不得报致死');
+});
+
+test('bgSim: 达到步数上限的样本标为未判定，不伪报平局', () => {
+  const result = simulateBattle(
+    [m({ cardId: 'A', atk: 1, health: 100_000 })],
+    [m({ cardId: 'B', atk: 1, health: 100_000 })],
+    1,
+    1,
+    1,
+  );
+  assert.equal(result.tie, 0);
+  assert.equal(result.unknown, 1);
+  assert.equal(summarizeSimResult(result).unknown, 100);
+});
+
+test('bgSim: 结果带 engine=basic 标记；占位模式仅降低缺省迭代', () => {
+  const mine = [m({ atk: 1, health: 1 })];
+  const opp = [m({ atk: 1, health: 1 })];
+  assert.equal(simulateBattle(mine, opp, 1, 1, 50, SEED).engine, 'basic');
+  try {
+    setBgSimPlaceholderMode(true);
+    const placeholder = simulateBattle(mine, opp, 1, 1, undefined, SEED);
+    assert.equal(placeholder.iterations, 500, 'pro 可用时缺省迭代降为占位档');
+    assert.equal(placeholder.engine, 'basic');
+    const explicit = simulateBattle(mine, opp, 1, 1, 123, SEED);
+    assert.equal(explicit.iterations, 123, '显式 iterations 不受占位模式影响');
+  } finally {
+    setBgSimPlaceholderMode(false);
+  }
+  assert.equal(simulateBattle(mine, opp, 1, 1, undefined, SEED).iterations, 2000, '关闭后恢复缺省');
+  assert.equal(
+    simulateBattle(mine, opp, 1, 1, MAX_SIM_ITERATIONS * 10, SEED).iterations,
+    MAX_SIM_ITERATIONS,
+    '引擎入口自身必须限制迭代数',
+  );
+});
+
+test('summarizeSimResult: 极小非零概率保留 0.01% 精度且总和保持 100%', () => {
+  const summary = summarizeSimResult(
+    {
+      win: 1999,
+      tie: 1,
+      loss: 0,
+      avgDmgDealt: 1,
+      avgDmgTaken: 0,
+      lethalWin: 1,
+      lethalLoss: 1999,
+      iterations: 2000,
+      engine: 'pro',
+    },
+    { mine: true, opp: true },
+  );
+  assert.equal(summary.win, 99.95);
+  assert.equal(summary.tie, 0.05);
+  assert.equal(summary.loss, 0);
+  assert.equal(summary.win + summary.tie + summary.loss, 100);
+  assert.equal(summary.lethalFor, 0.05);
+  assert.equal(summary.lethalAgainst, 99.95);
 });

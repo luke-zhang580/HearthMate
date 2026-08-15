@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ArenaStore } from '../arenaStore';
-import { ArenaLogParser, ArenaEvent } from '../hs/arenaLog';
+import { ArenaStore, MAX_ARENA_RUNS, arenaFlushOk, arenaHeroDisplayName, arenaMatchesOf, arenaModeDidChange, arenaModeFromGameType, arenaModeKnown, arenaModeShouldApplyOnMatch, arenaPickDisplayName, arenaRunHeroClass, arenaRunListExtras, arenaRunNextStartTs, arenaRunPickRows, arenaRunRefCards, arenaRunsNewestFirst, arenaRunWindowRecord, arenaStatsModeField, isArenaMatchGameType, sortArenaRunsChronologically } from '../arenaStore';
+import { ArenaLogParser, ArenaEvent, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEndsRun, arenaEventIs, arenaShouldFlushContainsOnEvent } from '../hs/arenaLog';
 
 const L = (s: string) => `D 12:34:56.0000000 ${s}`;
 
@@ -39,6 +40,189 @@ test('ArenaLogParser: begin / hero / pick(中文名) / contains', () => {
   assert.equal(events.length, 0);
 });
 
+test('ArenaStore: 兼容旧版裸数组存档格式', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-legacy-'));
+  const file = path.join(dir, 'arena.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify([{ id: 'r1', heroCardId: 'HERO_08', picks: [], deck: [], done: true }]),
+  );
+  const store = new ArenaStore(file);
+  assert.equal(store.list().length, 1);
+  assert.equal(store.list()[0].id, 'r1');
+  store.dispose();
+});
+
+test('ArenaStore: 历史对局时间早于进行中轮次时不得覆写模式', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-mode-time-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  const run = store.beginRun('active');
+  assert.equal(store.setCurrentMode('normal', run.startTs), true);
+  assert.equal(store.setCurrentMode('underground', run.startTs - 1), false);
+  assert.equal(store.current()?.mode, 'normal');
+  assert.equal(store.setCurrentMode('underground', run.startTs + 1), true);
+  assert.equal(store.current()?.mode, 'underground');
+  store.dispose();
+});
+
+test('ArenaStore: 显式模式选择按 run id 定位且可纠正首次草稿', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-mode-choice-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  const first = store.beginRun('first');
+  store.markDone();
+  const current = store.beginRun('current');
+  assert.equal(store.setRunMode(first.id, 'underground'), true);
+  assert.equal(store.setRunMode(current.id, 'normal'), true);
+  assert.equal(store.list().find((run) => run.id === first.id)?.mode, 'underground');
+  assert.equal(store.current()?.mode, 'normal');
+  assert.equal(store.setRunMode('missing', 'normal'), false);
+  store.dispose();
+});
+
+test('ArenaStore: 合法存档瞬时 EIO 重试后加载且不生成 corrupt 备份', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-read-eio-'));
+  const file = path.join(dir, 'arena.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ runs: [{ id: 'kept', startTs: 1, picks: [] }] }),
+  );
+  const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
+  const original = mutableFs.readFileSync;
+  let failed = false;
+  mutableFs.readFileSync = ((target, ...args) => {
+    if (!failed && String(target) === file) {
+      failed = true;
+      const error = new Error('transient EIO') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return (original as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  let store: ArenaStore | undefined;
+  try {
+    store = new ArenaStore(file);
+    assert.equal(store.list()[0]?.id, 'kept');
+  } finally {
+    mutableFs.readFileSync = original;
+    store?.dispose();
+  }
+  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+});
+
+test('ArenaStore: 持续 EIO 后进入只读保护，不以新空状态覆盖合法存档', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-read-eio-persistent-'));
+  const file = path.join(dir, 'arena.json');
+  const originalText = JSON.stringify({ runs: [{ id: 'kept', startTs: 1, picks: [] }] });
+  fs.writeFileSync(file, originalText);
+  const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
+  const original = mutableFs.readFileSync;
+  mutableFs.readFileSync = ((target, ...args) => {
+    if (String(target) === file) {
+      const error = new Error('persistent EIO') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return (original as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  let store: ArenaStore;
+  try {
+    store = new ArenaStore(file, { persistDebounceMs: 0 });
+  } finally {
+    mutableFs.readFileSync = original;
+  }
+  store!.beginRun('new');
+  assert.equal(store!.flush(), false);
+  store!.dispose();
+  assert.equal(fs.readFileSync(file, 'utf8'), originalText);
+  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+});
+
+test('ArenaStore: 损坏档案回退空并备份 .corrupt-*', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-corrupt-'));
+  const file = path.join(dir, 'arena.json');
+  fs.writeFileSync(file, '{"runs": [{"id"');
+  const store = new ArenaStore(file);
+  assert.deepEqual(store.list(), []);
+  const backups = fs.readdirSync(dir).filter((n) => n.startsWith('arena.json.corrupt-'));
+  assert.equal(backups.length, 1);
+  store.dispose();
+});
+
+test('ArenaStore: runs 中 null/异型条目隔离，合法轮次仍可继续使用', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-items-'));
+  const file = path.join(dir, 'arena.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      runs: [
+        null,
+        { id: 'bad', startTs: 'x', picks: [] },
+        { id: 'ok', startTs: 1, picks: [{ cardId: 'A', name: 'Card' }] },
+      ],
+    }),
+  );
+  const store = new ArenaStore(file);
+  assert.equal(store.list().length, 1);
+  assert.equal(store.current()?.id, 'ok');
+  store.markDone();
+  assert.equal(store.list()[0].done, true);
+  assert.ok(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')));
+  store.dispose();
+});
+
+test('ArenaStore: 部分损坏净化写失败时保留原文件', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-repair-fail-'));
+  const file = path.join(dir, 'arena.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] }),
+  );
+  const mutableFs = fsDefault as unknown as { renameSync: typeof fs.renameSync };
+  const originalRename = mutableFs.renameSync;
+  mutableFs.renameSync = ((oldPath: fs.PathLike, newPath: fs.PathLike) => {
+    if (String(newPath) === file) {
+      const error = new Error('denied') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalRename(oldPath, newPath);
+  }) as typeof fs.renameSync;
+  try {
+    const store = new ArenaStore(file);
+    assert.equal(store.list().length, 1);
+    store.dispose();
+  } finally {
+    mutableFs.renameSync = originalRename;
+  }
+  const original = JSON.parse(fs.readFileSync(file, 'utf8')) as { runs: unknown[] };
+  assert.equal(original.runs.length, 2, '原始含坏条目的文件不得在净化失败时消失');
+  assert.ok(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')));
+});
+
+test('ArenaStore: 部分损坏但备份复制失败时绝不覆盖原件', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-backup-fail-'));
+  const file = path.join(dir, 'arena.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] }),
+  );
+  const mutableFs = fsDefault as unknown as { copyFileSync: typeof fs.copyFileSync };
+  const originalCopy = mutableFs.copyFileSync;
+  mutableFs.copyFileSync = (() => {
+    throw new Error('backup denied');
+  }) as typeof fs.copyFileSync;
+  try {
+    const store = new ArenaStore(file);
+    assert.equal(store.list().length, 1);
+    store.dispose();
+  } finally {
+    mutableFs.copyFileSync = originalCopy;
+  }
+  const original = JSON.parse(fs.readFileSync(file, 'utf8')) as { runs: unknown[] };
+  assert.equal(original.runs.length, 2);
+  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+});
+
 test('ArenaLogParser: 回显去重 / 英雄技能过滤 / 快照行携带英雄 / 重抽 / 模式（真实日志场景）', () => {
   const parser = new ArenaLogParser();
   const events: ArenaEvent[] = [];
@@ -63,23 +247,43 @@ test('ArenaLogParser: 回显去重 / 英雄技能过滤 / 快照行携带英雄 
   parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'));
   parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft deck contains card BBB_2'));
   parser.handleLine(L('SetDraftMode - IN_REWARDS'));
+  parser.handleLine(L('SetDraftMode - NO_ACTIVE_DRAFT'));
 
   assert.deepEqual(events, [
-    { type: 'begin' },
+    { type: 'begin', runKey: 'draft:123' },
     { type: 'mode', mode: 'DRAFTING' },
     { type: 'hero', heroCardId: 'HERO_06' },
     { type: 'pick', cardId: 'WW_818', name: '荒野新星' },
     { type: 'mode', mode: 'ACTIVE_DRAFT_DECK' },
     { type: 'pick', cardId: 'WW_818', name: '荒野新星' },
-    { type: 'hero', heroCardId: 'HERO_09' },
-    { type: 'containsBegin' },
+    { type: 'containsBegin', runKey: 'draft:999', relatedRunKey: 'draft:123' },
+    { type: 'hero', heroCardId: 'HERO_09', snapshot: true },
     { type: 'contains', cardId: 'AAA_1' },
     { type: 'redraftBegin' },
-    { type: 'hero', heroCardId: 'HERO_09' },
-    { type: 'containsBegin' },
+    { type: 'containsBegin', runKey: 'draft:999' },
+    { type: 'hero', heroCardId: 'HERO_09', snapshot: true },
     { type: 'contains', cardId: 'BBB_2' },
     { type: 'mode', mode: 'IN_REWARDS' },
+    { type: 'mode', mode: 'NO_ACTIVE_DRAFT' },
   ]);
+});
+
+test('ArenaLogParser: 连续两轮选同一张卡（无间隔行）不被回显去重误吞', () => {
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+
+  // 真实回显：同一选择连打两行；紧接着下一轮又选了同一张普通卡（中间无其他行）
+  parser.handleLine(L('Client chooses: 火球术 (CS2_029)'));
+  parser.handleLine(L('Client chooses: 火球术 (CS2_029)')); // 回显
+  parser.handleLine(L('Client chooses: 火球术 (CS2_029)')); // 第二轮合法 pick
+  parser.handleLine(L('Client chooses: 火球术 (CS2_029)')); // 第二轮回显
+  parser.handleLine(L('Client chooses: 变形 (HERO_03bp2)')); // 英雄技能过滤
+
+  const picks = events.filter((e) => e.type === 'pick');
+  assert.equal(picks.length, 2);
+  assert.ok(picks.every((e) => e.type === 'pick' && e.cardId === 'CS2_029'));
+  assert.ok(!events.some((e) => e.type === 'hero'));
 });
 
 test('ArenaStore: 重抽快照整体替换 + markDone 结束当前轮', () => {
@@ -89,18 +293,19 @@ test('ArenaStore: 重抽快照整体替换 + markDone 结束当前轮', () => {
   store.beginContains();
   store.addContains('OLD_1');
   store.addContains('OLD_2');
-  store.list();
+  store.finishContains();
   assert.equal(store.current()!.deck?.length, 2);
 
   // 重抽后的新快照整体替换旧牌集
   store.beginContains();
   store.addContains('REDRAFTED');
-  store.list();
+  store.finishContains();
   assert.deepEqual(store.current()!.deck, [{ cardId: 'REDRAFTED', count: 1 }]);
 
   // IN_REWARDS → 当前轮结束
   store.markDone();
   assert.equal(store.current(), undefined);
+  store.dispose();
 });
 
 test('ArenaStore: CRUD、contains 快照与重载', () => {
@@ -118,17 +323,18 @@ test('ArenaStore: CRUD、contains 快照与重载', () => {
   assert.equal(store.current()?.heroCardId, 'HERO_08');
   assert.equal(store.current()?.picks.length, 2);
 
-  // OnChoicesAndContents 快照：整体替换为权威牌集
+  // OnChoicesAndContents 快照：整体替换为权威牌集（正常恢复重放包含全部已选牌）
   store.beginContains();
   store.addContains('CS2_029');
   store.addContains('CS2_029');
+  store.addContains('EX1_116');
   store.addContains('NEW_CARD');
-  store.list(); // flush 暂存快照
+  store.finishContains();
   const deck = store.current()!.deck;
   assert.ok(deck);
   assert.equal(deck!.find((c) => c.cardId === 'CS2_029')?.count, 2);
   assert.equal(deck!.find((c) => c.cardId === 'NEW_CARD')?.count, 1);
-  assert.equal(store.current()!.picks.length, 2);
+  assert.equal(store.current()!.picks.length, 4);
 
   // 新 begin 应把旧 run 标 done
   const run2 = store.beginRun();
@@ -137,11 +343,606 @@ test('ArenaStore: CRUD、contains 快照与重载', () => {
   assert.equal(store.current()?.id, run2.id);
 
   // 落盘重载
+  store.flush();
   assert.ok(fs.existsSync(file));
   const reloaded = new ArenaStore(file);
   assert.equal(reloaded.list().length, 2);
   assert.equal(reloaded.list()[0].id, run1.id);
-  assert.equal(reloaded.list()[0].picks.length, 2);
-  assert.equal(reloaded.list()[0].deck?.length, 2);
+  assert.equal(reloaded.list()[0].picks.length, 4);
+  assert.equal(reloaded.list()[0].deck?.length, 3);
   assert.equal(reloaded.current()?.id, run2.id);
+  store.dispose();
+  reloaded.dispose();
+});
+
+test('ArenaStore: 重抽快照按权威牌集裁剪 picks（被移除的牌不留在选牌历史）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-redraft-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  store.beginRun();
+  store.addPick('KEEP_1', '保留一');
+  store.addPick('GONE_1', '被重抽走');
+  store.addPick('KEEP_1', '保留一'); // 同名两张
+  // 恢复重放：快照包含全部已选牌 → picks 原样保留
+  store.beginContains();
+  store.addContains('KEEP_1');
+  store.addContains('KEEP_1');
+  store.addContains('GONE_1');
+  store.finishContains();
+  assert.equal(store.current()!.picks.length, 3);
+  // 重抽：GONE_1 被移除，快照只剩 KEEP_1 x2 + 新补的牌
+  store.beginContains();
+  store.addContains('KEEP_1');
+  store.addContains('KEEP_1');
+  store.addContains('NEW_A');
+  store.finishContains();
+  assert.deepEqual(
+    store.current()!.picks.map((p) => p.cardId),
+    ['KEEP_1', 'KEEP_1', 'NEW_A'],
+  );
+  assert.deepEqual(
+    store.current()!.deck!.map((c) => c.cardId).sort(),
+    ['KEEP_1', 'NEW_A'].sort(),
+  );
+  store.dispose();
+});
+
+test('ArenaStore: persist 防抖，flush 立即落盘', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-deb-'));
+  const file = path.join(dir, 'arena.json');
+  const store = new ArenaStore(file, { persistDebounceMs: 60_000 });
+  store.beginRun();
+  store.addPick('CS2_029', '火球术');
+  const premature = new ArenaStore(file);
+  assert.equal(premature.list().length, 0);
+  store.flush();
+  const reloaded = new ArenaStore(file);
+  assert.equal(reloaded.list().length, 1);
+  assert.equal(reloaded.list()[0].picks.length, 1);
+  store.dispose();
+  premature.dispose();
+  reloaded.dispose();
+});
+
+test('ArenaStore: beginRedraft 显式置位当前 run，快照替换牌集时清除', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-redraft-flag-'));
+  const file = path.join(dir, 'arena.json');
+  const store = new ArenaStore(file);
+  store.beginRun();
+  store.addPick('OLD_1', '旧卡');
+  assert.equal(store.current()!.redrafting, undefined);
+
+  // OnRedraftBegin → 当前 run 置位（幂等：重复调用不变）
+  store.beginRedraft();
+  store.beginRedraft();
+  assert.equal(store.current()!.redrafting, true);
+
+  // 重抽期间落盘重载：标记持久化（进行中状态不因重启丢失）
+  store.flush();
+  const midway = new ArenaStore(file);
+  assert.equal(midway.current()!.redrafting, true);
+
+  // 重抽后的 OnChoicesAndContents 权威快照整体替换牌集 → 标记清除
+  store.beginContains();
+  store.addContains('NEW_1');
+  store.finishContains();
+  const run = store.current()!;
+  assert.equal(run.redrafting, undefined);
+  assert.ok(!('redrafting' in run), '清除时删除键，避免残留 false 落盘');
+  assert.deepEqual(run.deck, [{ cardId: 'NEW_1', count: 1 }]);
+
+  // 无未完成 run 时 beginRedraft 自动开新 run（与 setHero/addPick 兜底语义一致）
+  store.markDone();
+  store.beginRedraft();
+  assert.equal(store.current()!.redrafting, true);
+  store.dispose();
+  midway.dispose();
+});
+
+test('ArenaStore: list/current 穿插读取不会隐式切分 contains 批次', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-read-pure-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  store.beginRun();
+  store.beginContains();
+  store.addContains('OLD');
+  store.finishContains();
+
+  store.beginContains();
+  store.addContains('NEW_A');
+  assert.deepEqual(store.list()[0].deck, [{ cardId: 'OLD', count: 1 }]);
+  assert.deepEqual(store.current()!.deck, [{ cardId: 'OLD', count: 1 }]);
+  store.addContains('NEW_B');
+  assert.deepEqual(store.list()[0].deck, [{ cardId: 'OLD', count: 1 }]);
+
+  store.finishContains();
+  assert.deepEqual(store.current()!.deck, [
+    { cardId: 'NEW_A', count: 1 },
+    { cardId: 'NEW_B', count: 1 },
+  ]);
+  store.dispose();
+});
+
+test('ArenaStore.flush: 写失败返回 false 且恢复后可重试', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-flush-fail-'));
+  const file = path.join(dir, 'arena.json');
+  const store = new ArenaStore(file, { persistDebounceMs: 60_000 });
+  store.beginRun();
+  const mutableFs = fsDefault as unknown as { renameSync: typeof fs.renameSync };
+  const originalRename = mutableFs.renameSync;
+  mutableFs.renameSync = ((from, to) => {
+    if (String(to) === file) throw new Error('flush denied');
+    return originalRename(from, to);
+  }) as typeof fs.renameSync;
+  try {
+    assert.equal(store.flush(), false);
+  } finally {
+    mutableFs.renameSync = originalRename;
+  }
+  assert.equal(store.flush(), true);
+  assert.equal(fs.existsSync(file), true);
+  store.dispose();
+});
+
+test('ArenaStore: 空重抽快照清空旧 deck/picks 并解除 redrafting', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-empty-redraft-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  store.beginRun();
+  store.addPick('OLD', '旧牌');
+  store.beginContains();
+  store.addContains('OLD');
+  store.finishContains();
+  store.beginRedraft();
+
+  store.beginContains();
+  store.finishContains();
+
+  assert.deepEqual(store.current()!.deck, []);
+  assert.deepEqual(store.current()!.picks, []);
+  assert.equal(store.current()!.redrafting, undefined);
+  store.dispose();
+});
+
+test('ArenaStore: beginContains 显式提交上一批并保持下一批独立', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-batches-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  store.beginRun();
+  store.beginContains();
+  store.addContains('BATCH_A');
+
+  store.beginContains();
+  assert.deepEqual(store.current()!.deck, [{ cardId: 'BATCH_A', count: 1 }]);
+  store.addContains('BATCH_B');
+  store.finishContains();
+  assert.deepEqual(store.current()!.deck, [{ cardId: 'BATCH_B', count: 1 }]);
+  store.dispose();
+});
+
+test('ArenaStore: flush、dispose 与 exit 钩子都会提交 staging', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-exit-flush-'));
+  const readDeck = (file: string) =>
+    (JSON.parse(fs.readFileSync(file, 'utf8')) as { runs: { deck?: unknown }[] }).runs[0].deck;
+
+  const flushFile = path.join(dir, 'flush.json');
+  const flushStore = new ArenaStore(flushFile, { persistDebounceMs: 60_000 });
+  flushStore.beginRun();
+  flushStore.beginContains();
+  flushStore.addContains('FLUSHED');
+  flushStore.flush();
+  assert.deepEqual(readDeck(flushFile), [{ cardId: 'FLUSHED', count: 1 }]);
+  flushStore.dispose();
+
+  const disposeFile = path.join(dir, 'dispose.json');
+  const disposeStore = new ArenaStore(disposeFile, { persistDebounceMs: 60_000 });
+  disposeStore.beginRun();
+  disposeStore.beginContains();
+  disposeStore.addContains('DISPOSED');
+  disposeStore.dispose();
+  assert.deepEqual(readDeck(disposeFile), [{ cardId: 'DISPOSED', count: 1 }]);
+
+  const before = new Set(process.listeners('exit'));
+  const exitFile = path.join(dir, 'exit.json');
+  const exitStore = new ArenaStore(exitFile, { persistDebounceMs: 60_000 });
+  exitStore.beginRun();
+  exitStore.beginContains();
+  exitStore.addContains('EXITED');
+  const exitHook = process.listeners('exit').find((listener) => !before.has(listener));
+  assert.ok(exitHook);
+  (exitHook as () => void)();
+  assert.deepEqual(readDeck(exitFile), [{ cardId: 'EXITED', count: 1 }]);
+  exitStore.dispose();
+});
+
+test('Arena parser/store: Draft Deck ID 跨重载 upsert，同一 catchup 不重复建轮次', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-idempotent-'));
+  const file = path.join(dir, 'arena.json');
+  const replay = (store: ArenaStore, includeBegin = true) => {
+    const parser = new ArenaLogParser();
+    parser.onEvent = (ev) => {
+      if (ev.type === 'begin') store.beginRun(ev.runKey);
+      else if (ev.type === 'hero') store.setHero(ev.heroCardId, ev.snapshot);
+      else if (ev.type === 'pick') store.addPick(ev.cardId, ev.name);
+      else if (ev.type === 'containsBegin') store.beginContains(ev.runKey, ev.relatedRunKey);
+      else if (ev.type === 'contains') store.addContains(ev.cardId);
+      else if (ev.type === 'mode' && arenaDraftModeEndsRun(ev.mode)) {
+        store.markDone();
+      }
+    };
+    if (includeBegin) {
+      parser.handleLine(L('DraftManager.OnBegin - Got new draft deck with ID: 4242'));
+    }
+    parser.handleLine(L('Client chooses: 火球术 (CS2_029)'));
+    parser.handleLine(
+      L('DraftManager.OnChoicesAndContents - Draft Deck ID: 4242, Hero Card = HERO_08'),
+    );
+    parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft deck contains card CS2_029'));
+    parser.handleLine(L('SetDraftMode - IN_REWARDS'));
+  };
+
+  const first = new ArenaStore(file, { persistDebounceMs: 60_000 });
+  replay(first);
+  first.flush();
+  const originalId = first.list()[0].id;
+  first.dispose();
+
+  const reloaded = new ArenaStore(file, { persistDebounceMs: 60_000 });
+  replay(reloaded);
+  replay(reloaded, false); // 仅快照恢复：hero 事件先到，也不得留下瞬时匿名重复 run
+  assert.equal(reloaded.list().length, 1);
+  assert.equal(reloaded.list()[0].id, originalId);
+  assert.equal(reloaded.list()[0].runKey, 'draft:4242');
+  assert.equal(reloaded.list()[0].picks.length, 1);
+  assert.equal(reloaded.list()[0].done, true);
+  reloaded.dispose();
+});
+
+test('Arena runKey 旧轮重放置尾后，统计窗口仍按 startTs 排序', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-window-order-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:A');
+  a.startTs = 1000;
+  store.markDone();
+  const b = store.beginRun('draft:B');
+  b.startTs = 2000;
+  store.markDone();
+  store.beginRun('draft:A');
+  assert.deepEqual(
+    store.list().map((run) => run.runKey),
+    ['draft:B', 'draft:A'],
+    '操作顺序允许把当前 run 置尾',
+  );
+  assert.deepEqual(
+    sortArenaRunsChronologically(store.list()).map((run) => run.runKey),
+    ['draft:A', 'draft:B'],
+    'W/L 归因必须恢复真实时间序',
+  );
+  store.dispose();
+});
+
+test('ArenaStore: OnBegin 与快照头 ID 不同时保持同一当前轮次', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-key-alias-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'));
+  store.beginRun('draft:begin-id');
+  store.beginContains('draft:snapshot-id', 'draft:begin-id');
+  store.addContains('CARD');
+  store.finishContains();
+  assert.equal(store.list().length, 1);
+  assert.equal(store.current()?.runKey, 'draft:begin-id');
+  assert.deepEqual(store.current()?.runKeyAliases, ['draft:snapshot-id']);
+  assert.deepEqual(store.current()?.deck, [{ cardId: 'CARD', count: 1 }]);
+  store.dispose();
+});
+
+test('ArenaStore: 延迟旧快照只更新其 keyed run，不串改或结束当前新轮', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-delayed-snapshot-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:A');
+  store.setHero('HERO_A');
+  store.markDone();
+  const b = store.beginRun('draft:B');
+  store.setHero('HERO_B');
+
+  store.beginContains('draft:A');
+  store.setHero('HERO_A_NEW', true);
+  store.addContains('CARD_A');
+  store.finishContains();
+
+  assert.equal(a.heroCardId, 'HERO_A_NEW');
+  assert.deepEqual(a.deck, [{ cardId: 'CARD_A', count: 1 }]);
+  assert.equal(b.heroCardId, 'HERO_B');
+  assert.equal(b.done, undefined);
+  assert.equal(store.current()?.id, b.id);
+  store.dispose();
+});
+
+test('ArenaStore: 延迟旧快照后的 mode 结束绑定轮次而非当前新轮', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-delayed-mode-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:A');
+  const b = store.beginRun('draft:B');
+  store.beginContains('draft:A');
+  store.addContains('CARD_A');
+  store.markDone();
+  assert.equal(a.done, true);
+  assert.equal(b.done, undefined);
+  assert.equal(store.current()?.id, b.id);
+  store.dispose();
+});
+
+test('ArenaStore: 延迟旧快照已静默提交后 mode 仍结束绑定轮次', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-delayed-committed-mode-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:A');
+  const b = store.beginRun('draft:B');
+  store.beginContains('draft:A');
+  store.addContains('CARD_A');
+  store.finishContains();
+  assert.equal(store.current()?.id, b.id);
+  store.markDone();
+  assert.equal(a.done, true);
+  assert.equal(b.done, undefined);
+  assert.equal(store.current()?.id, b.id);
+  store.dispose();
+});
+
+test('ArenaStore: 连续静默 keyed 快照按队列消费 mode，并合并同轮双结束信号', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-mode-queue-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:A');
+  const b = store.beginRun('draft:B');
+  store.beginContains('draft:A');
+  store.addContains('CARD_A');
+  store.finishContains();
+  store.beginContains('draft:B');
+  store.addContains('CARD_B');
+  store.finishContains();
+
+  store.markDone('IN_REWARDS');
+  assert.equal(a.done, true);
+  assert.equal(b.done, undefined, '第一条延迟 mode 只能消费 A');
+  assert.equal(store.current()?.id, b.id);
+
+  store.markDone('NO_ACTIVE_DRAFT');
+  assert.equal(b.done, undefined, '同轮紧邻的 NO_ACTIVE_DRAFT 不得再消费 B');
+
+  store.markDone('IN_REWARDS');
+  assert.equal(b.done, true, '第二条 mode 再消费 B');
+  assert.equal(store.current(), undefined);
+  store.dispose();
+});
+
+test('ArenaStore: 相邻两轮相同结束信号必须各消费一个 queued run', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-same-mode-queue-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:A');
+  const b = store.beginRun('draft:B');
+  for (const [key, card] of [
+    ['draft:A', 'CARD_A'],
+    ['draft:B', 'CARD_B'],
+  ]) {
+    store.beginContains(key);
+    store.addContains(card);
+    store.finishContains();
+  }
+
+  store.markDone('NO_ACTIVE_DRAFT');
+  assert.equal(a.done, true);
+  store.markDone('NO_ACTIVE_DRAFT');
+  assert.equal(b.done, true, '相同 mode 也可能属于下一轮，不能全局去重');
+
+  const c = store.beginRun('draft:C');
+  store.beginContains('draft:C');
+  store.addContains('CARD_C');
+  store.finishContains();
+  store.markDone('NO_ACTIVE_DRAFT');
+  assert.equal(c.done, true);
+  assert.equal(store.current(), undefined);
+  store.dispose();
+});
+
+test('ArenaStore: 队列耗尽后的同轮重复 mode 不得回退结束无快照新 run', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-mode-fallback-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:A');
+  store.beginContains('draft:A');
+  store.addContains('CARD_A');
+  store.finishContains();
+  const b = store.beginRun('draft:B');
+
+  store.markDone('NO_ACTIVE_DRAFT');
+  assert.equal(b.done, undefined);
+  store.markDone('NO_ACTIVE_DRAFT');
+  assert.equal(b.done, undefined, 'A 的重复 mode 不得回退 current() 误结束 B');
+  assert.equal(store.current()?.id, b.id);
+  store.dispose();
+});
+
+test('ArenaStore: 无关联证据的新快照 key 新建轮次而非污染当前 alias', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-new-snapshot-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:A');
+  store.beginContains('draft:B');
+  store.addContains('CARD_B');
+  store.finishContains();
+  assert.equal(store.list().length, 2);
+  assert.deepEqual(a.runKeyAliases, undefined);
+  assert.equal(store.current()?.runKey, 'draft:B');
+  store.dispose();
+});
+
+test('ArenaStore: 超过 MAX_ARENA_RUNS 时滚动丢弃最旧', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-cap-'));
+  const file = path.join(dir, 'arena.json');
+  // 长防抖（unref 定时器）：断言只看内存列表，免去 501 次同步落盘
+  const store = new ArenaStore(file, { persistDebounceMs: 60_000 });
+  let firstId = '';
+  for (let i = 0; i < MAX_ARENA_RUNS + 1; i++) {
+    const run = store.beginRun();
+    if (i === 0) firstId = run.id;
+  }
+  assert.equal(store.list().length, MAX_ARENA_RUNS);
+  assert.equal(store.list().some((r) => r.id === firstId), false);
+  store.dispose();
+});
+
+test('arenaRunWindowRecord：普通/地下不混记；双模式窗口且无存档 mode 则不记', () => {
+  assert.equal(arenaModeFromGameType('GT_ARENA'), 'normal');
+  assert.equal(arenaModeFromGameType('GT_UNDERGROUND_ARENA'), 'underground');
+  assert.equal(arenaModeFromGameType('GT_RANKED'), undefined);
+  assert.equal(arenaModeKnown('normal'), true);
+  assert.equal(arenaModeKnown('underground'), true);
+  assert.equal(arenaModeKnown(undefined), false);
+  assert.equal(isArenaMatchGameType('GT_ARENA'), true);
+  assert.equal(isArenaMatchGameType('GT_UNDERGROUND_ARENA'), true);
+  assert.equal(isArenaMatchGameType('GT_RANKED'), false);
+  assert.equal(isArenaMatchGameType(undefined), false);
+  assert.equal(arenaModeShouldApplyOnMatch(false), true);
+  assert.equal(arenaModeShouldApplyOnMatch(true), false);
+  assert.equal(arenaModeDidChange(true), true);
+  assert.equal(arenaModeDidChange(false), false);
+  assert.equal(arenaFlushOk(true), true);
+  assert.equal(arenaFlushOk(false), false);
+  assert.deepEqual(
+    arenaMatchesOf([
+      { gameType: 'GT_ARENA', id: 1 },
+      { gameType: 'GT_RANKED', id: 2 },
+      { gameType: 'GT_UNDERGROUND_ARENA', id: 3 },
+    ]).map((m) => m.id),
+    [1, 3],
+  );
+  assert.deepEqual(arenaRunsNewestFirst([{ id: 'old' }, { id: 'new' }]), [{ id: 'new' }, { id: 'old' }]);
+  assert.equal(arenaRunNextStartTs(undefined), Number.POSITIVE_INFINITY);
+  assert.equal(arenaRunNextStartTs({ startTs: 40 }), 40);
+  const matches = [
+    { ts: 10, gameType: 'GT_ARENA', result: 'WON' },
+    { ts: 20, gameType: 'GT_ARENA', result: 'LOST' },
+    { ts: 30, gameType: 'GT_UNDERGROUND_ARENA', result: 'WON' },
+    { ts: 100, gameType: 'GT_ARENA', result: 'WON' },
+  ];
+  assert.deepEqual(arenaRunWindowRecord(10, 30, undefined, matches), {
+    wins: 1,
+    losses: 1,
+    observedMode: 'normal',
+  });
+  assert.deepEqual(arenaRunWindowRecord(10, 40, undefined, matches), {
+    wins: 0,
+    losses: 0,
+    observedMode: undefined,
+  });
+  assert.deepEqual(arenaRunWindowRecord(10, 40, 'underground', matches), {
+    wins: 1,
+    losses: 0,
+    observedMode: 'underground',
+  });
+});
+
+test('arenaShouldFlushContainsOnEvent：静默窗内非 contains 事件才提交', () => {
+  assert.equal(ARENA_CONTAINS_SETTLE_MS, 1500);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'contains' }, true), false);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'containsBegin' }, true), false);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'mode' }, true), false);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'hero', snapshot: true }, true), false);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'hero' }, true), true);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'pick' }, true), true);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'begin' }, true), true);
+  assert.equal(arenaShouldFlushContainsOnEvent({ type: 'pick' }, false), false);
+});
+
+test('arenaDraftModeEndsRun：仅奖励/无草稿结束本轮', () => {
+  assert.equal(arenaDraftModeEndsRun('IN_REWARDS'), true);
+  assert.equal(arenaDraftModeEndsRun('NO_ACTIVE_DRAFT'), true);
+  assert.equal(arenaDraftModeEndsRun('DRAFTING'), false);
+  assert.equal(arenaDraftModeEndsRun(''), false);
+  const begin = { type: 'begin' as const, runKey: 'draft:1' };
+  const pick = { type: 'pick' as const, cardId: 'CS2_029', name: 'Fireball' };
+  assert.equal(arenaEventIs(begin, 'begin'), true);
+  assert.equal(arenaEventIs(begin, 'pick'), false);
+  assert.equal(arenaEventIs(pick, 'pick'), true);
+});
+
+test('arenaHeroDisplayName：有库名用库名，否则回退 cardId', () => {
+  const lookup = (id: string) => (id === 'HERO_08' ? { name: 'Jaina' } : undefined);
+  assert.equal(arenaHeroDisplayName('HERO_08', lookup), 'Jaina');
+  assert.equal(arenaHeroDisplayName('HERO_99', lookup), 'HERO_99');
+  assert.equal(arenaHeroDisplayName(undefined, lookup), undefined);
+  assert.equal(arenaHeroDisplayName('', lookup), undefined);
+});
+
+test('arenaRunPickRows：有 picks 用历史顺序；否则按 deck count 展开', () => {
+  const rowOf = (cardId: string, nameHint: string) => `${cardId}:${nameHint}`;
+  assert.deepEqual(
+    arenaRunPickRows({
+      picks: [
+        { cardId: 'CS2_029', name: '火球术' },
+        { cardId: 'EX1_116', name: '' },
+      ],
+      deck: [{ cardId: 'CS2_029', count: 9 }],
+      rowOf,
+    }),
+    ['CS2_029:火球术', 'EX1_116:'],
+  );
+  assert.deepEqual(
+    arenaRunPickRows({
+      picks: [],
+      deck: [
+        { cardId: 'CS2_029', count: 2 },
+        { cardId: 'EX1_116', count: 0 },
+      ],
+      rowOf,
+    }),
+    ['CS2_029:', 'CS2_029:'],
+  );
+  assert.deepEqual(arenaRunPickRows({ picks: [], deck: undefined, rowOf }), []);
+});
+
+test('arenaRunHeroClass：缺英雄或库未命中则无职业', () => {
+  const lookup = (id: string) => (id === 'HERO_08' ? { cardClass: 'MAGE' } : undefined);
+  assert.equal(arenaRunHeroClass('HERO_08', lookup), 'MAGE');
+  assert.equal(arenaRunHeroClass('HERO_99', lookup), undefined);
+  assert.equal(arenaRunHeroClass(undefined, lookup), undefined);
+  assert.equal(arenaRunHeroClass('', lookup), undefined);
+});
+
+test('arenaRunRefCards：结束/无表/无职业都不构造参考榜', () => {
+  let made = 0;
+  const make = (map: Map<string, number>, klass: string) => {
+    made += 1;
+    return `${klass}:${map.size}`;
+  };
+  const map = new Map([['A', 1]]);
+  assert.equal(arenaRunRefCards(false, map, 'MAGE', make), 'MAGE:1');
+  assert.equal(made, 1);
+  assert.equal(arenaRunRefCards(true, map, 'MAGE', make), undefined);
+  assert.equal(arenaRunRefCards(false, null, 'MAGE', make), undefined);
+  assert.equal(arenaRunRefCards(false, map, undefined, make), undefined);
+  assert.equal(made, 1);
+});
+
+test('arenaPickDisplayName：hint 优先，否则库名，再否则 cardId', () => {
+  assert.equal(arenaPickDisplayName('火球术', 'Fireball', 'CS2_029'), '火球术');
+  assert.equal(arenaPickDisplayName('', 'Fireball', 'CS2_029'), 'Fireball');
+  assert.equal(arenaPickDisplayName('', undefined, 'CS2_029'), 'CS2_029');
+});
+
+test('arenaRunListExtras：有云表才带 statsMode；空参考榜仍下发', () => {
+  assert.deepEqual(
+    arenaRunListExtras({
+      cloudMap: new Map(),
+      observedMode: 'normal' as const,
+      refCards: [],
+      offer: { cards: 3 },
+    }),
+    { statsMode: 'normal', refCards: [], offer: { cards: 3 } },
+  );
+  assert.deepEqual(
+    arenaRunListExtras({
+      cloudMap: null,
+      observedMode: 'normal' as const,
+      refCards: undefined,
+      offer: undefined,
+    }),
+    {},
+  );
+  assert.deepEqual(arenaStatsModeField('normal'), { statsMode: 'normal' });
+  assert.deepEqual(arenaStatsModeField('underground', false), {});
+  assert.deepEqual(arenaStatsModeField(undefined), {});
 });

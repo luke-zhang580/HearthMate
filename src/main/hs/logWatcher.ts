@@ -1,28 +1,350 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
+import { StringDecoder } from 'node:string_decoder';
 
 /**
  * 监控炉石日志目录：
  * - 客户端每次启动会新建 Logs\Hearthstone_YYYY_MM_DD_HH_MM_SS\ 目录
  * - 我们跟踪最新目录下的 Power.log / Decks.log / LoadingScreen.log / Arena.log 增量内容
  * - 新会话开始时对已有内容做一次"追赶"解析（catchup=true）
+ *
+ * 轮询自适应：有日志增长时 400ms；炉石未运行或日志静默一段时间后降到 1800ms。
+ * 会话目录列表短暂缓存，避免每 tick readdir；文件 stat 仍每 tick。
  */
 
-const POLL_MS = 400;
+const ACTIVE_POLL_MS = 400;
+const IDLE_POLL_MS = 1800;
+/** 无增长超过此时长则视为静默 */
+const IDLE_AFTER_MS = 8000;
+/** 会话目录列表缓存时长（文件 stat 不受此限制） */
+const DIR_CACHE_MS = 4000;
+
 const CREATE_GAME_MARK = 'GameState.DebugPrintPower() - CREATE_GAME';
+/** 重连恢复锚点：GameEntity 定义行只出现在每局实体快照头部（无 CREATE_GAME 的续写日志） */
+const GAME_ENTITY_MARK = 'GameEntity EntityID=';
+/** 观战标记（独立行，无 GameState 前缀；见 powerLog 观战识别） */
+const SPECTATE_BEGIN_MARK = '==== Begin Spectat';
+const SPECTATE_END_MARK = '==== End Spectator';
+/** 会话追赶阶段的分块读取大小（Power.log 反向扫描 / 行首回溯共用） */
+const CATCHUP_CHUNK = 64 * 1024;
+/** 主线程反向定位的最大窗口；更老上下文按“不可信 catchup”保守处理。 */
+const MAX_REVERSE_SCAN_BYTES = 64 * 1024 * 1024;
+/** 防止损坏/稀疏文件中无换行的超长“行”让流式缓存无界增长 */
+const MAX_CATCHUP_LINE_CHARS = 1024 * 1024;
+const MAX_TAIL_READ_BYTES = 4 * 1024 * 1024;
+const MAX_TAIL_LINE_BYTES = 1024 * 1024;
+const RE_LOADING_TRANSITION =
+  /LoadingScreen\.OnSceneLoaded\(\)\s+-\s+prevMode=(\w+)\s+currMode=(\w+)/;
+const RE_LOG_TIME = /^[DWEI] (\d{2}):(\d{2}):(\d{2})\.(\d+)/;
+const DAY_TICKS = 24 * 60 * 60 * 10_000_000;
+
+type TimedLogKind = 'power-lines' | 'loading-lines';
+type TimedLine<K extends TimedLogKind = TimedLogKind> = {
+  kind: K;
+  line: string;
+  /** 行自身的时间；null 表示 ticks 仅由同文件邻行回填。 */
+  rawTicks: number | null;
+  ticks: number | null;
+  timeSource: 'raw' | 'previous' | 'next' | 'none';
+  absoluteMs: number | null;
+};
+
+function logTimeTicks(line: string): number | null {
+  const m = RE_LOG_TIME.exec(line);
+  if (!m) return null;
+  const fraction = Number(m[4].slice(0, 7).padEnd(7, '0'));
+  return (
+    (Number(m[1]) * 60 * 60 + Number(m[2]) * 60 + Number(m[3])) * 10_000_000 +
+    fraction
+  );
+}
+
+function anchoredLogTime(line: string, anchorMs: number): number | null {
+  const ticks = logTimeTicks(line);
+  if (ticks == null || !Number.isFinite(anchorMs) || anchorMs <= 0) return null;
+  const anchor = new Date(anchorMs);
+  let value =
+    new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate()).getTime() +
+    ticks / 10_000;
+  if (value > anchorMs + 6 * 60 * 60 * 1000) value -= 24 * 60 * 60 * 1000;
+  return value;
+}
+
+function anchoredTicks(ticks: number | null, anchorMs: number): number | null {
+  if (ticks == null || !Number.isFinite(anchorMs) || anchorMs <= 0) return null;
+  const anchor = new Date(anchorMs);
+  let value =
+    new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate()).getTime() +
+    ticks / 10_000;
+  if (value > anchorMs + 6 * 60 * 60 * 1000) value -= 24 * 60 * 60 * 1000;
+  return value;
+}
+
+/** 完整日志按文件内顺序展开日期；无时间行继承邻行，跨多日时不全部挤到 mtime 当天。 */
+function unfoldedAnchoredLogTimes(lines: readonly string[], anchorMs: number): (number | null)[] {
+  const ticks = lines.map(logTimeTicks);
+  let previous: number | null = null;
+  for (let i = 0; i < ticks.length; i++) {
+    if (ticks[i] == null && previous != null) ticks[i] = previous;
+    else if (ticks[i] != null) previous = ticks[i];
+  }
+  let next: number | null = null;
+  for (let i = ticks.length - 1; i >= 0; i--) {
+    if (ticks[i] == null && next != null) ticks[i] = next;
+    else if (ticks[i] != null) next = ticks[i];
+  }
+  const out: (number | null)[] = Array(ticks.length).fill(null);
+  let nextAbsolute: number | null = null;
+  for (let i = ticks.length - 1; i >= 0; i--) {
+    const tick = ticks[i];
+    if (tick == null) continue;
+    if (nextAbsolute == null) {
+      nextAbsolute = anchoredTicks(tick, anchorMs);
+      out[i] = nextAbsolute;
+      continue;
+    }
+    const date: Date = new Date(nextAbsolute);
+    let value: number =
+      new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() +
+      tick / 10_000;
+    while (value > nextAbsolute) value -= 24 * 60 * 60 * 1000;
+    out[i] = value;
+    nextAbsolute = value;
+  }
+  return out;
+}
+
+function sameTimePriority(kind: TimedLogKind, line: string): number {
+  if (kind === 'loading-lines') {
+    const transition = RE_LOADING_TRANSITION.exec(line);
+    if (transition?.[1] === 'GAMEPLAY' && transition[2] !== 'GAMEPLAY') return 20;
+    if (transition?.[2] === 'GAMEPLAY' && transition[1] !== 'GAMEPLAY') return 30;
+    return 25;
+  }
+  if (line.includes('tag=STATE value=COMPLETE')) return 10;
+  if (line.includes('CREATE_GAME')) return 40;
+  return 15;
+}
+
+/** 无时间戳的续行继承同文件邻近时间，并保留继承方向供跨文件排序。 */
+function timedLines<K extends TimedLogKind>(
+  kind: K,
+  lines: readonly string[],
+  anchorMs = 0,
+): TimedLine<K>[] {
+  const out: TimedLine<K>[] = lines.map((line): TimedLine<K> => {
+    const rawTicks = logTimeTicks(line);
+    return {
+      kind,
+      line,
+      rawTicks,
+      ticks: rawTicks,
+      timeSource: rawTicks == null ? 'none' : 'raw',
+      absoluteMs: null,
+    };
+  });
+  let previous: number | null = null;
+  for (const item of out) {
+    if (item.ticks == null && previous != null) {
+      item.ticks = previous;
+      item.timeSource = 'previous';
+    } else {
+      previous = item.ticks;
+    }
+  }
+  let next: number | null = null;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const item = out[i];
+    if (item.ticks == null && next != null) {
+      item.ticks = next;
+      item.timeSource = 'next';
+    } else {
+      next = item.ticks;
+    }
+  }
+  for (const item of out) item.absoluteMs = anchoredTicks(item.ticks, anchorMs);
+  return out;
+}
+
+/** Power/Loading 来自独立文件；同一 poll 必须按日志时间稳定交错，避免旧离场清掉新局。 */
+export function mergePowerLoadingLines(
+  powerLines: readonly string[],
+  loadingLines: readonly string[],
+  powerAnchorMs = 0,
+  loadingAnchorMs = 0,
+): { kind: TimedLogKind; lines: string[] }[] {
+  if (powerLines.length === 0) {
+    return loadingLines.length ? [{ kind: 'loading-lines', lines: [...loadingLines] }] : [];
+  }
+  if (loadingLines.length === 0) return [{ kind: 'power-lines', lines: [...powerLines] }];
+  const useAbsolute =
+    Number.isFinite(powerAnchorMs) &&
+    powerAnchorMs > 0 &&
+    Number.isFinite(loadingAnchorMs) &&
+    loadingAnchorMs > 0;
+  const power = timedLines('power-lines', powerLines, useAbsolute ? powerAnchorMs : 0);
+  const loading = timedLines('loading-lines', loadingLines, useAbsolute ? loadingAnchorMs : 0);
+  let streamWrap = false;
+  for (const group of [power, loading]) {
+    let previousRaw: number | null = null;
+    for (const item of group) {
+      if (item.rawTicks == null) continue;
+      if (previousRaw != null && previousRaw > (DAY_TICKS * 3) / 4 && item.rawTicks < DAY_TICKS / 4) {
+        streamWrap = true;
+      }
+      previousRaw = item.rawTicks;
+    }
+  }
+  // 没有文件日期锚点时只信同一文件内实际观察到的深夜→凌晨回绕；
+  // 事件类型优先级只能打破同刻平局，不能用于猜日期。
+  const crossesMidnight = !useAbsolute && streamWrap;
+  const orderedTicks = (ticks: number | null) =>
+    ticks == null
+      ? Number.POSITIVE_INFINITY
+      : ticks + (crossesMidnight && ticks < DAY_TICKS / 2 ? DAY_TICKS : 0);
+  const items: TimedLine[] = [];
+  let pi = 0;
+  let li = 0;
+  while (pi < power.length || li < loading.length) {
+    const p = power[pi];
+    const l = loading[li];
+    if (!p) {
+      items.push(l);
+      li++;
+      continue;
+    }
+    if (!l) {
+      items.push(p);
+      pi++;
+      continue;
+    }
+    let pOrder = useAbsolute ? p.absoluteMs : orderedTicks(p.ticks);
+    let lOrder = useAbsolute ? l.absoluteMs : orderedTicks(l.ticks);
+    const rawPOrder = pOrder;
+    const rawLOrder = lOrder;
+    // 仅“前缀无时间、向后继承”或整批无锚点的行借用对侧当前时间；
+    // 已从前行继承的续行必须保留同文件顺序。
+    if (p.timeSource === 'next' || p.timeSource === 'none') pOrder = rawLOrder;
+    if (l.timeSource === 'next' || l.timeSource === 'none') lOrder = rawPOrder;
+    const pValue = pOrder ?? Number.POSITIVE_INFINITY;
+    const lValue = lOrder ?? Number.POSITIVE_INFINITY;
+    const cmp =
+      pValue - lValue ||
+      sameTimePriority(p.kind, p.line) - sameTimePriority(l.kind, l.line);
+    if (cmp <= 0) {
+      items.push(p);
+      pi++;
+    } else {
+      items.push(l);
+      li++;
+    }
+  }
+  const batches: { kind: TimedLogKind; lines: string[] }[] = [];
+  for (const item of items) {
+    const last = batches[batches.length - 1];
+    if (last?.kind === item.kind) last.lines.push(item.line);
+    else batches.push({ kind: item.kind, lines: [item.line] });
+  }
+  return batches;
+}
+
+/** 读取 fd 的 [start, end) 字节区间（end 之后的新写入不会被读到） */
+function readRange(fd: number, start: number, end: number): Buffer {
+  const len = Math.max(0, end - start);
+  const buf = Buffer.alloc(len);
+  let off = 0;
+  while (off < len) {
+    const n = fs.readSync(fd, buf, off, len - off, start + off);
+    if (n <= 0) break;
+    off += n;
+  }
+  return off === len ? buf : buf.subarray(0, off);
+}
+
+/**
+ * 从文件末尾向前分块扫描 marker（ASCII），返回其最后一次出现的字节偏移；不存在返回 -1。
+ * 相邻窗口重叠 marker.length-1 字节，覆盖跨块边界的匹配，同时保证单次读取不超过分块上限。
+ * minPos 限定扫描下界（含），用于给回溯扫描设上限，避免超大文件全量反扫。
+ */
+function findLastMarker(fd: number, size: number, marker: string, minPos = 0): number {
+  const mark = Buffer.from(marker, 'utf8');
+  if (size - minPos < mark.length) return -1;
+  const overlap = mark.length - 1;
+  let end = size;
+  while (end > minPos) {
+    const start = Math.max(minPos, end - CATCHUP_CHUNK);
+    const buf = readRange(fd, start, end);
+    const idx = buf.lastIndexOf(mark);
+    if (idx >= 0) return start + idx;
+    if (start === minPos) break;
+    end = start + overlap;
+  }
+  return -1;
+}
+
+/** 一次反扫同时找最近的任一 marker，避免观战 Begin/End 各扫描一遍。 */
+function findLastAnyMarker(
+  fd: number,
+  size: number,
+  markers: readonly string[],
+  minPos = 0,
+): { marker: string; pos: number } | null {
+  const marks = markers.map((marker) => ({ marker, bytes: Buffer.from(marker, 'utf8') }));
+  let longest = 0;
+  for (const item of marks) longest = Math.max(longest, item.bytes.length);
+  const overlap = longest - 1;
+  let end = size;
+  while (end > minPos) {
+    const start = Math.max(minPos, end - CATCHUP_CHUNK);
+    const buf = readRange(fd, start, end);
+    let best: { marker: string; pos: number } | null = null;
+    for (const item of marks) {
+      const idx = buf.lastIndexOf(item.bytes);
+      if (idx >= 0 && (!best || start + idx > best.pos)) {
+        best = { marker: item.marker, pos: start + idx };
+      }
+    }
+    if (best) return best;
+    if (start === minPos) break;
+    end = start + overlap;
+  }
+  return null;
+}
+
+/** pos 所在行的行首字节偏移；有界扫描下界可额外回看一个分块以补全跨界行首。 */
+export function findLineStart(fd: number, pos: number, minPos = 0): number | null {
+  const lineMin = minPos > 0 ? Math.max(0, minPos - CATCHUP_CHUNK) : 0;
+  let end = pos;
+  while (end > lineMin) {
+    const start = Math.max(lineMin, end - CATCHUP_CHUNK);
+    const buf = readRange(fd, start, end);
+    const nl = buf.lastIndexOf(0x0a);
+    if (nl >= 0) return start + nl + 1;
+    end = start;
+  }
+  return lineMin === 0 ? 0 : null;
+}
 
 class Tail {
   private offset = 0;
   private remainder: Buffer = Buffer.alloc(0);
+  private droppingOversizedLine = false;
+  /** 最近一次 stat 的文件 mtime，用于把无日期日志时间锚到绝对日期。 */
+  anchorMs = 0;
+  /** 最近一次 readNew 是否观察到文件变长/截断 */
+  grew = false;
 
   constructor(public file: string) {}
 
   /** 返回新增的完整行 */
   readNew(): string[] {
+    this.grew = false;
     let size = 0;
     try {
-      size = fs.statSync(this.file).size;
+      const stat = fs.statSync(this.file);
+      size = stat.size;
+      this.anchorMs = stat.mtimeMs;
     } catch {
       return [];
     }
@@ -30,40 +352,73 @@ class Tail {
       // 文件被截断，从头开始
       this.offset = 0;
       this.remainder = Buffer.alloc(0);
+      this.droppingOversizedLine = false;
+      this.grew = true;
     }
     if (size === this.offset) return [];
+    this.grew = true;
 
-    const fd = fs.openSync(this.file, 'r');
+    let fd: number | undefined;
     try {
-      const len = size - this.offset;
-      const buf = Buffer.alloc(len);
-      fs.readSync(fd, buf, 0, len, this.offset);
-      this.offset = size;
-      let data = Buffer.concat([this.remainder, buf]);
+      fd = fs.openSync(this.file, 'r');
+      const len = Math.min(size - this.offset, MAX_TAIL_READ_BYTES);
+      const buf = Buffer.allocUnsafe(len);
+      const read = fs.readSync(fd, buf, 0, len, this.offset);
+      if (read <= 0) return [];
+      this.offset += read;
+      const chunk = buf.subarray(0, read);
+      let data = Buffer.concat([this.remainder, chunk]);
+      this.remainder = Buffer.alloc(0);
+      if (this.droppingOversizedLine) {
+        const firstNl = data.indexOf(0x0a);
+        if (firstNl < 0) return [];
+        data = data.subarray(firstNl + 1);
+        this.droppingOversizedLine = false;
+      }
       const lastNl = data.lastIndexOf(0x0a);
       if (lastNl < 0) {
-        this.remainder = data;
+        if (data.length > MAX_TAIL_LINE_BYTES || data.includes(0)) {
+          this.droppingOversizedLine = true;
+        } else {
+          this.remainder = Buffer.from(data);
+        }
         return [];
       }
-      this.remainder = data.subarray(lastNl + 1);
+      const trailing = data.subarray(lastNl + 1);
+      if (trailing.length > MAX_TAIL_LINE_BYTES || trailing.includes(0)) {
+        this.droppingOversizedLine = true;
+      } else {
+        this.remainder = Buffer.from(trailing);
+      }
       data = data.subarray(0, lastNl);
       return data
         .toString('utf8')
         .split('\n')
         .map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))
-        .filter((l) => l.length > 0);
+        .filter(
+          (l) =>
+            l.length > 0 &&
+            l.length <= MAX_TAIL_LINE_BYTES &&
+            !l.includes('\0'),
+        );
+    } catch {
+      return [];
     } finally {
-      fs.closeSync(fd);
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          /* ignore */
+        }
+      }
     }
   }
 
-  seekEnd(): void {
-    try {
-      this.offset = fs.statSync(this.file).size;
-    } catch {
-      this.offset = 0;
-    }
+  /** 把增量读取起点定位到指定字节偏移（追赶解析结束的行边界） */
+  seekTo(offset: number): void {
+    this.offset = Math.max(0, offset);
     this.remainder = Buffer.alloc(0);
+    this.droppingOversizedLine = false;
   }
 }
 
@@ -78,15 +433,33 @@ export class LogWatcher extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | null = null;
   private currentDir: string | null = null;
   private tails: Tail[] = [];
+  private pollMs = ACTIVE_POLL_MS;
+  private lastGrowthAt = 0;
+  private dirCache: { root: string; latest: string | null; at: number } | null = null;
+  private powerCatchupPending = false;
+  private decksCatchupPending = false;
+  private loadingCatchupPending = false;
+  private arenaCatchupPending = false;
+  private pendingDecksLines: string[] = [];
+  private pendingDecksAnchor = 0;
   logsDir?: string;
 
-  constructor(private getHsDir: () => string) {
+  /**
+   * @param getHsDir 炉石安装目录（含 Logs）
+   * @param isHsRunning 可选。返回 false 时降频；未提供或返回 true 时仅按日志静默降频。
+   *                    保持可选以兼容既有 `new LogWatcher(getHsDir)` 测试。
+   */
+  constructor(
+    private getHsDir: () => string,
+    private isHsRunning?: () => boolean,
+  ) {
     super();
   }
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), POLL_MS);
+    this.pollMs = this.desiredPollMs();
+    this.timer = setInterval(() => this.tick(), this.pollMs);
     this.tick();
   }
 
@@ -95,7 +468,57 @@ export class LogWatcher extends EventEmitter {
     this.timer = null;
   }
 
+  private desiredPollMs(): number {
+    const now = Date.now();
+    // 刚有增长：即使进程检测滞后，也保持高频以免漏行
+    if (this.lastGrowthAt > 0 && now - this.lastGrowthAt < IDLE_AFTER_MS) {
+      return ACTIVE_POLL_MS;
+    }
+    if (this.isHsRunning?.() === false) return IDLE_POLL_MS;
+    if (this.lastGrowthAt > 0 && now - this.lastGrowthAt >= IDLE_AFTER_MS) {
+      return IDLE_POLL_MS;
+    }
+    return ACTIVE_POLL_MS;
+  }
+
+  private syncPollInterval(): void {
+    if (!this.timer) return;
+    const ms = this.desiredPollMs();
+    if (ms === this.pollMs) return;
+    clearInterval(this.timer);
+    this.pollMs = ms;
+    this.timer = setInterval(() => this.tick(), ms);
+  }
+
+  /** 当前日志根失效时彻底解除旧会话，避免路径恢复/切换后继续使用旧 Tail。 */
+  private detachSession(): void {
+    const hadSession =
+      this.currentDir !== null || this.tails.length > 0 || this.logsDir !== undefined;
+    this.currentDir = null;
+    this.tails = [];
+    this.logsDir = undefined;
+    this.dirCache = null;
+    this.lastGrowthAt = 0;
+    this.powerCatchupPending = false;
+    this.decksCatchupPending = false;
+    this.loadingCatchupPending = false;
+    this.arenaCatchupPending = false;
+    this.pendingDecksLines = [];
+    this.pendingDecksAnchor = 0;
+    if (hadSession) this.emit('status');
+  }
+
   private latestSessionDir(logsRoot: string): string | null {
+    const now = Date.now();
+    // 已锁定会话后才缓存目录列表；尚未找到会话时每 tick 重扫，避免启动漏检
+    if (
+      this.currentDir &&
+      this.dirCache &&
+      this.dirCache.root === logsRoot &&
+      now - this.dirCache.at < DIR_CACHE_MS
+    ) {
+      return this.dirCache.latest;
+    }
     let dirs: string[];
     try {
       dirs = fs
@@ -103,83 +526,470 @@ export class LogWatcher extends EventEmitter {
         .filter((d) => d.startsWith('Hearthstone_'))
         .sort();
     } catch {
+      this.dirCache = { root: logsRoot, latest: null, at: now };
       return null;
     }
-    if (dirs.length === 0) return null;
-    return path.join(logsRoot, dirs[dirs.length - 1]);
+    const latest = dirs.length === 0 ? null : path.join(logsRoot, dirs[dirs.length - 1]);
+    this.dirCache = { root: logsRoot, latest, at: now };
+    return latest;
   }
 
   private tick(): void {
-    const hsDir = this.getHsDir();
-    if (!hsDir) return;
+    try {
+      this.tickInner();
+    } catch {
+      /* 单次失败不中断轮询 */
+    } finally {
+      this.syncPollInterval();
+    }
+  }
+
+  private tickInner(): void {
+    let hsDir = '';
+    try {
+      hsDir = this.getHsDir();
+    } catch {
+      this.detachSession();
+      return;
+    }
+    if (!hsDir) {
+      this.detachSession();
+      return;
+    }
     const logsRoot = path.join(hsDir, 'Logs');
     if (!fs.existsSync(logsRoot)) {
-      if (this.logsDir !== undefined) {
-        this.logsDir = undefined;
-        this.emit('status');
-      }
+      this.detachSession();
       return;
     }
     const latest = this.latestSessionDir(logsRoot);
-    if (!latest) return;
+    if (!latest) {
+      this.detachSession();
+      return;
+    }
 
     if (latest !== this.currentDir) {
       this.currentDir = latest;
       this.logsDir = latest;
+      this.lastGrowthAt = Date.now();
       this.initSession(latest);
       return;
     }
 
-    // 增量读取（顺序：decks -> loading -> arena -> power，保证卡组信息先于对局事件）
+    // 增量读取。Power/Loading 是独立文件：按各行日志时间稳定归并，
+    // 不能因一个离场事件把整批 Loading 延后，否则同批的新局会被旧离场清空。
     const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
+    if (!powerTail || !decksTail || !loadingTail || !arenaTail) return;
+    if (
+      this.decksCatchupPending ||
+      this.loadingCatchupPending ||
+      this.arenaCatchupPending ||
+      this.powerCatchupPending
+    ) {
+      this.retryInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
+      return;
+    }
+
     const decksLines = decksTail.readNew();
-    if (decksLines.length) this.emit('decks-lines', decksLines, false);
     const loadingLines = loadingTail.readNew();
-    if (loadingLines.length) this.emit('loading-lines', loadingLines, false);
     const arenaLines = arenaTail.readNew();
-    if (arenaLines.length) this.emit('arena-lines', arenaLines, false);
     const powerLines = powerTail.readNew();
-    if (powerLines.length) this.emit('power-lines', powerLines, false);
+
+    if (decksLines.length) this.emit('decks-lines', decksLines, false);
+    if (arenaLines.length) this.emit('arena-lines', arenaLines, false);
+    for (const batch of mergePowerLoadingLines(
+      powerLines,
+      loadingLines,
+      powerTail.anchorMs,
+      loadingTail.anchorMs,
+    )) {
+      this.emit(batch.kind, batch.lines, false);
+    }
+
+    if (powerTail.grew || decksTail.grew || loadingTail.grew || arenaTail.grew) {
+      this.lastGrowthAt = Date.now();
+    }
   }
 
-  /** 新会话：对已有内容做一次追赶解析，然后进入增量模式 */
+  /**
+   * 新会话：对已有内容做一次追赶解析，然后进入增量模式。
+   *
+   * 两条不变式（修复历史丢行/大文件问题）：
+   * 1. 每个文件先记录读取时刻的大小，追赶后把增量偏移设到"已解析的最后一个行边界"，
+   *    而不是无条件 seek 到当前文件末尾——追赶期间炉石新写入的字节留给增量轮询，
+   *    否则这些行会被永久跳过；
+   * 2. Power.log 长会话可达数百 MB，不整读进内存：从文件末尾分块反向扫描
+   *    最近一局 CREATE_GAME，只读取该行到记录大小之间的尾部。
+   */
   private initSession(dir: string): void {
     const powerFile = path.join(dir, 'Power.log');
     const decksFile = path.join(dir, 'Decks.log');
     const loadingFile = path.join(dir, 'LoadingScreen.log');
     const arenaFile = path.join(dir, 'Arena.log');
     this.tails = [new Tail(powerFile), new Tail(decksFile), new Tail(loadingFile), new Tail(arenaFile)];
+    const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
     this.emit('session', dir);
 
-    const readAll = (f: string): string => {
-      try {
-        return fs.readFileSync(f, 'utf8');
-      } catch {
-        return '';
+    this.decksCatchupPending = true;
+    this.loadingCatchupPending = true;
+    this.arenaCatchupPending = true;
+    this.powerCatchupPending = true;
+    this.pendingDecksLines = [];
+    this.pendingDecksAnchor = 0;
+    this.retryInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
+    this.emit('status');
+  }
+
+  /** 初始化追赶按 Decks→Loading→Arena→Power 有序重试；任一 EIO 都不得降级成实时重放。 */
+  private retryInitialCatchup(
+    powerTail: Tail,
+    decksTail: Tail,
+    loadingTail: Tail,
+    arenaTail: Tail,
+  ): void {
+    if (this.decksCatchupPending) {
+      const result = this.readCatchupWholeFile(decksTail);
+      if (!result.completed) return;
+      this.decksCatchupPending = false;
+      this.pendingDecksLines = result.lines;
+      this.pendingDecksAnchor = decksTail.anchorMs;
+    }
+    if (this.loadingCatchupPending) {
+      if (!this.catchupWholeFile(loadingTail, 'loading-lines')) return;
+      this.loadingCatchupPending = false;
+    }
+    if (this.arenaCatchupPending) {
+      if (!this.catchupWholeFile(arenaTail, 'arena-lines')) return;
+      this.arenaCatchupPending = false;
+    }
+    if (this.powerCatchupPending) {
+      if (
+        !this.catchupPowerLog(
+          powerTail,
+          this.pendingDecksLines,
+          this.pendingDecksAnchor,
+        )
+      ) {
+        return;
       }
+      this.powerCatchupPending = false;
+      this.pendingDecksLines = [];
+      this.pendingDecksAnchor = 0;
+    }
+  }
+
+  /**
+   * 把 buf 中的完整行以 catchup=true 发出，返回最后一个换行符之后的相对字节偏移
+   * （即未完成行的起点；无完整行时为 0）
+   */
+  private emitCatchupLines(event: string, buf: Buffer): number {
+    const lastNl = buf.lastIndexOf(0x0a);
+    if (lastNl < 0) return 0;
+    const lines = buf
+      .subarray(0, lastNl)
+      .toString('utf8')
+      .split('\n')
+      .map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))
+      .filter((l) => l.length > 0);
+    if (lines.length) this.emit(event, lines, true);
+    return lastNl + 1;
+  }
+
+  /**
+   * 固定大小分块流式回放 Power.log 的 [start, end)。
+   * 只发出以 LF 结束的完整行，返回最后一个完整行后的绝对字节偏移；
+   * 尾部半行不缓存于此，Tail 会从该偏移重新读取并在后续写完时拼接。
+   */
+  private streamCatchupPower(
+    fd: number,
+    start: number,
+    end: number,
+    decksLines: readonly string[] = [],
+    decksAnchor = 0,
+    powerAnchor = 0,
+  ): number {
+    if (end <= start) return start;
+    const readBuf = Buffer.allocUnsafe(CATCHUP_CHUNK);
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    let droppingOversizedLine = false;
+    let pos = start;
+    let lineBoundary = start;
+    let deckIndex = 0;
+    const deckTimes = unfoldedAnchoredLogTimes(decksLines, decksAnchor);
+    const decks = decksLines.map((line, index) => ({
+      line,
+      at: deckTimes[index],
+    }));
+    const emitDecksThrough = (at: number | null) => {
+      const due: string[] = [];
+      while (deckIndex < decks.length) {
+        const deck = decks[deckIndex];
+        if (at != null && deck.at != null && deck.at > at) break;
+        if (at == null && deck.at != null) break;
+        due.push(deck.line);
+        deckIndex++;
+      }
+      if (due.length) this.emit('decks-lines', due, true);
     };
 
-    const decksAll = readAll(decksFile);
-    if (decksAll) this.emit('decks-lines', decksAll.split(/\r?\n/).filter(Boolean), true);
+    while (pos < end) {
+      const wanted = Math.min(readBuf.length, end - pos);
+      const n = fs.readSync(fd, readBuf, 0, wanted, pos);
+      if (n <= 0) break;
+      const chunk = readBuf.subarray(0, n);
+      const lastNlByte = chunk.lastIndexOf(0x0a);
+      if (lastNlByte >= 0) lineBoundary = pos + lastNlByte + 1;
 
-    const loadingAll = readAll(loadingFile);
-    if (loadingAll) this.emit('loading-lines', loadingAll.split(/\r?\n/).filter(Boolean), true);
+      const text = decoder.write(chunk);
+      const lines: string[] = [];
+      let cursor = 0;
+      while (cursor < text.length) {
+        const nl = text.indexOf('\n', cursor);
+        const terminated = nl >= 0;
+        const segment = text.slice(cursor, terminated ? nl : text.length);
 
-    const arenaAll = readAll(arenaFile);
-    if (arenaAll) this.emit('arena-lines', arenaAll.split(/\r?\n/).filter(Boolean), true);
+        if (droppingOversizedLine) {
+          if (terminated) droppingOversizedLine = false;
+        } else if (
+          segment.includes('\0') ||
+          pending.length + segment.length > MAX_CATCHUP_LINE_CHARS
+        ) {
+          // 正常 Power.log 不含 NUL，单行也远小于 1MiB；损坏行整行丢弃而不拆成伪行。
+          pending = '';
+          droppingOversizedLine = !terminated;
+        } else {
+          pending += segment;
+          if (terminated) {
+            const line = pending.endsWith('\r') ? pending.slice(0, -1) : pending;
+            if (line.length > 0) lines.push(line);
+            pending = '';
+          }
+        }
 
-    // Power.log 可能非常大：只从最后一局 CREATE_GAME 开始追赶
-    const powerAll = readAll(powerFile);
-    if (powerAll) {
-      const idx = powerAll.lastIndexOf(CREATE_GAME_MARK);
-      if (idx >= 0) {
-        const lineStart = powerAll.lastIndexOf('\n', idx) + 1;
-        const slice = powerAll.slice(lineStart);
-        this.emit('power-lines', slice.split(/\r?\n/).filter(Boolean), true);
+        if (!terminated) break;
+        cursor = nl + 1;
       }
+      if (lines.length) {
+        let pendingPower: string[] = [];
+        const flushPower = () => {
+          if (!pendingPower.length) return;
+          this.emit('power-lines', pendingPower, true, false);
+          pendingPower = [];
+        };
+        for (const line of lines) {
+          const at = anchoredLogTime(line, powerAnchor);
+          const nextDeck = decks[deckIndex];
+          const hasDueDeck =
+            !!nextDeck &&
+            (at == null ? nextDeck.at == null : nextDeck.at == null || nextDeck.at <= at);
+          if (hasDueDeck) {
+            flushPower();
+            emitDecksThrough(at);
+          }
+          pendingPower.push(line);
+        }
+        flushPower();
+      }
+      pos += n;
+    }
+    if (deckIndex < decks.length) {
+      this.emit(
+        'decks-lines',
+        decks.slice(deckIndex).map((item) => item.line),
+        true,
+      );
     }
 
-    for (const t of this.tails) t.seekEnd();
-    this.emit('status');
+    return lineBoundary;
+  }
+
+  private readCatchupWholeFile(tail: Tail): { completed: boolean; lines: string[] } {
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(tail.file, 'r');
+      const stat = fs.fstatSync(fd);
+      const size = stat.size;
+      tail.anchorMs = stat.mtimeMs;
+      const buf = readRange(fd, 0, size);
+      const lastNl = buf.lastIndexOf(0x0a);
+      if (lastNl < 0) {
+        tail.seekTo(0);
+        return { completed: true, lines: [] };
+      }
+      tail.seekTo(lastNl + 1);
+      return {
+        completed: true,
+        lines: buf
+          .subarray(0, lastNl)
+          .toString('utf8')
+          .split('\n')
+          .map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
+          .filter(Boolean),
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        tail.seekTo(0);
+        return { completed: true, lines: [] };
+      }
+      return { completed: false, lines: [] };
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  /** 小日志（Decks/LoadingScreen/Arena）：整读到记录大小，偏移设到行边界 */
+  private catchupWholeFile(tail: Tail, event: string): boolean {
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(tail.file, 'r');
+      const stat = fs.fstatSync(fd);
+      const size = stat.size;
+      tail.anchorMs = stat.mtimeMs;
+      const buf = readRange(fd, 0, size);
+      tail.seekTo(this.emitCatchupLines(event, buf));
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        tail.seekTo(0); // 文件尚不存在：从头开始增量
+        return true;
+      }
+      return false;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  /** Power.log：反向定位当前局锚点，再从行首固定分块流式追赶 */
+  private catchupPowerLog(
+    tail: Tail,
+    decksLines: readonly string[] = [],
+    decksAnchor = 0,
+  ): boolean {
+    let fd: number | undefined;
+    let untrustedCatchupGuard = false;
+    let completed = false;
+    try {
+      fd = fs.openSync(tail.file, 'r');
+      const stat = fs.fstatSync(fd);
+      const size = stat.size;
+      const powerAnchor = stat.mtimeMs;
+      const scanMin = Math.max(0, size - MAX_REVERSE_SCAN_BYTES);
+      const markPos = findLastMarker(fd, size, CREATE_GAME_MARK, scanMin);
+      if (markPos < 0) {
+        // 无 CREATE_GAME。崩溃重连的新会话目录可能直接以对局中的实体快照续写
+        // （GameEntity/FULL_ENTITY 段）：从最后一个 GameEntity 所在行流式追赶，
+        // powerLog 会合成伪对局开始接管（该局按 catchup/合成语义不记战绩）。
+        const gameEntityPos =
+          size > 0 ? findLastMarker(fd, size, GAME_ENTITY_MARK, scanMin) : -1;
+        if (gameEntityPos >= 0) {
+          untrustedCatchupGuard = this.replaySpectateMarker(fd, gameEntityPos);
+          const lineStart = findLineStart(fd, gameEntityPos, scanMin);
+          if (lineStart == null) {
+            tail.seekTo(size);
+            if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
+            completed = true;
+            return true;
+          }
+          tail.seekTo(
+            this.streamCatchupPower(
+              fd,
+              lineStart,
+              size,
+              decksLines,
+              decksAnchor,
+              powerAnchor,
+            ),
+          );
+          completed = true;
+          return true;
+        }
+        // 纯噪声（本会话尚无对局）：跳过存量内容，但只跳到记录的大小，
+        // 扫描期间新写入的字节仍会被增量轮询读到
+        tail.seekTo(size);
+        if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
+        completed = true;
+        return true;
+      }
+      untrustedCatchupGuard = this.replaySpectateMarker(fd, markPos);
+      const lineStart = findLineStart(fd, markPos, scanMin);
+      if (lineStart == null) {
+        tail.seekTo(size);
+        if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
+        completed = true;
+        return true;
+      }
+      tail.seekTo(
+        this.streamCatchupPower(fd, lineStart, size, decksLines, decksAnchor, powerAnchor),
+      );
+      completed = true;
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        tail.seekTo(0);
+        if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
+        completed = true;
+        return true;
+      }
+      return false;
+    } finally {
+      if (completed && untrustedCatchupGuard) this.endUntrustedCatchup();
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (completed) this.emit('power-catchup-end');
+    }
+  }
+
+  /**
+   * CREATE_GAME 追赶窗口不含更早的"==== Begin Spectating ===="标记：
+   * 观战会话第二局起、应用中途启动时会漏识别观战。分块反扫到文件开头，
+   * 找最近一个 Begin/End 标记；若为未关闭的 Begin，则先单独回放该标记行，
+   * 让 powerLog 的观战状态在追赶开始前就正确（观战局不记战绩）。
+   */
+  private replaySpectateMarker(fd: number, beforePos: number): boolean {
+    const minPos = Math.max(0, beforePos - MAX_REVERSE_SCAN_BYTES);
+    const latest = findLastAnyMarker(fd, beforePos, [
+      SPECTATE_BEGIN_MARK,
+      SPECTATE_END_MARK,
+    ], minPos);
+    if (!latest) {
+      if (minPos > 0) {
+        // 更老观战状态无法在主线程有界确认：只禁用本次 catchup 记战绩，随后恢复实时解析。
+        this.emit('power-lines', ['D 00:00:00.0000000 ==== Begin Spectating ===='], true);
+        return true;
+      }
+      return false;
+    }
+    if (latest.marker === SPECTATE_END_MARK) return false;
+    const lineStart = findLineStart(fd, latest.pos, minPos);
+    if (lineStart == null) {
+      this.emit('power-lines', ['D 00:00:00.0000000 ==== Begin Spectating ===='], true);
+      return true;
+    }
+    const chunk = readRange(fd, lineStart, Math.min(beforePos, lineStart + 512));
+    const nl = chunk.indexOf(0x0a);
+    const line = (nl >= 0 ? chunk.subarray(0, nl) : chunk).toString('utf8').replace(/\r$/, '');
+    if (line) this.emit('power-lines', [line], true);
+    return false;
+  }
+
+  private endUntrustedCatchup(): void {
+    this.emit('power-lines', ['D 00:00:00.0000000 ==== End Spectator Mode ===='], true);
   }
 }

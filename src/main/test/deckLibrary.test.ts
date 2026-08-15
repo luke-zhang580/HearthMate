@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { DeckLibrary } from '../deckLibrary';
+import { DeckLibrary, MAX_SAVED_DECKS, deckHeroClassFromDbf, deckLibDisplayName } from '../deckLibrary';
 
 function tmpFile(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-decklib-'));
@@ -51,4 +52,77 @@ test('save / list / update / remove and reload from disk', () => {
 
   const afterRemove = new DeckLibrary(file);
   assert.equal(afterRemove.list().length, 0);
+});
+
+test('损坏文件（根不是数组）回退空库、备份坏文件，之后可正常保存', () => {
+  const file = tmpFile();
+  fs.writeFileSync(file, '{"oops":1}', 'utf8');
+  const lib = new DeckLibrary(file);
+  assert.deepEqual(lib.list(), []);
+  // 坏文件被备份为 <file>.corrupt-<ts>
+  assert.ok(fs.readdirSync(path.dirname(file)).some((n) => n.includes('.corrupt-')));
+
+  lib.save({ name: 'A', code: 'AAEBTEST' });
+  const reloaded = new DeckLibrary(file);
+  assert.equal(reloaded.list().length, 1);
+  assert.equal(reloaded.list()[0].name, 'A');
+});
+
+test('写盘失败时 update/remove 不污染内存状态', () => {
+  const file = tmpFile();
+  const lib = new DeckLibrary(file);
+  const saved = lib.save({ name: 'Original', code: 'AAEBTEST' });
+  const mutableFs = fsDefault as unknown as { renameSync: typeof fs.renameSync };
+  const originalRename = mutableFs.renameSync;
+  mutableFs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to) === file) {
+      const err = new Error('denied') as NodeJS.ErrnoException;
+      err.code = 'EACCES';
+      throw err;
+    }
+    return originalRename(from, to);
+  }) as typeof fs.renameSync;
+  try {
+    assert.throws(() => lib.update(saved.id, { name: 'Not persisted' }));
+    assert.equal(lib.list()[0].name, 'Original');
+    assert.throws(() => lib.remove(saved.id));
+    assert.equal(lib.list().length, 1);
+  } finally {
+    mutableFs.renameSync = originalRename;
+  }
+  assert.equal(new DeckLibrary(file).list()[0].name, 'Original');
+});
+
+test('超上限旧库完整保留；删除一条不会顺带丢弃隐藏记录', () => {
+  const file = tmpFile();
+  const decks = Array.from({ length: MAX_SAVED_DECKS + 1 }, (_, i) => ({
+    id: `id-${i}`,
+    name: `Deck ${i}`,
+    code: `CODE-${i}`,
+    tags: [],
+    notes: '',
+    createdAt: i,
+    updatedAt: i,
+  }));
+  fs.writeFileSync(file, JSON.stringify(decks), 'utf8');
+  const lib = new DeckLibrary(file);
+  assert.equal(lib.list().length, MAX_SAVED_DECKS + 1);
+  assert.throws(() => lib.save({ name: 'blocked', code: 'NEW' }), /limit/);
+  assert.equal(lib.remove(`id-${MAX_SAVED_DECKS}`), true);
+  const reloaded = new DeckLibrary(file);
+  assert.equal(reloaded.list().length, MAX_SAVED_DECKS);
+  assert.ok(reloaded.list().some((deck) => deck.id === 'id-0'));
+});
+
+test('deckLibDisplayName：空白回退 fallback', () => {
+  assert.equal(deckLibDisplayName('  Midrange  ', 'now'), 'Midrange');
+  assert.equal(deckLibDisplayName('   ', 'now'), 'now');
+  assert.equal(deckLibDisplayName(undefined, 'now'), 'now');
+});
+
+test('deckHeroClassFromDbf：缺 dbf 或库未命中则无职业', () => {
+  const lookup = (dbf: number) => (dbf === 637 ? { cardClass: 'MAGE' } : undefined);
+  assert.equal(deckHeroClassFromDbf(637, lookup), 'MAGE');
+  assert.equal(deckHeroClassFromDbf(1, lookup), undefined);
+  assert.equal(deckHeroClassFromDbf(undefined, lookup), undefined);
 });

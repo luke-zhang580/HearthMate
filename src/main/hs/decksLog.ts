@@ -2,6 +2,7 @@
  * Decks.log 解析：排队进入对局时游戏会打印当前使用的套牌（含卡组码），
  * 这是"自动检测当前卡组"的数据来源（构筑/竞技场都适用）。
  * 在收藏界面编辑卡组点"完成"时会打印 Finished Editing Deck，用于收藏界面的卡组同步。
+ * 登录时的 Deck Contents Received 产出 trigger:'library'（不绑定当前卡组）。
  */
 
 export interface DeckBlock {
@@ -29,17 +30,36 @@ const RE_DECK_ID = /^# Deck ID: (\d+)/;
 const RE_DECK_CODE = /^([A-Za-z0-9+/=]{16,})\s*$/;
 
 export class DecksLogParser {
-  /** 最近一次排队进对局使用的卡组 */
+  /** 最近一次排队进对局使用的卡组（跨会话保留 seq，供乱斗守卫） */
   lastQueued?: DeckBlock;
   /** 最近一次在收藏界面编辑保存的卡组 */
   lastEdited?: DeckBlock;
+  /** 登录收藏列表最近解析到的一套（不参与当前卡组绑定） */
+  lastLibrary?: DeckBlock;
   onQueued?: (block: DeckBlock) => void;
   onEdited?: (block: DeckBlock) => void;
+  onLibrary?: (block: DeckBlock) => void;
+
+  /**
+   * 会话重建后、尚未出现新的排队事件：lastQueued 仍保留（乱斗守卫 / seq），
+   * 但不得拿来绑定当前卡组，避免换会话短暂显示上一局卡组。
+   */
+  private queuedStale = false;
 
   private seq = 0;
   private mode: 'queue' | 'edit' | 'library' | null = null;
   private curName = '';
   private curDeckId = '';
+
+  /** 可供自动绑定的排队卡组；会话重置后、新排队前为 undefined */
+  get bindableQueued(): DeckBlock | undefined {
+    return this.queuedStale ? undefined : this.lastQueued;
+  }
+
+  /** 崩溃重连合成局：对局仍是上次排队的卡组，一次性放行 stale lastQueued */
+  allowStaleBind(): void {
+    this.queuedStale = false;
+  }
 
   handleLine(raw: string): void {
     const lm = RE_LOG_LINE.exec(raw);
@@ -80,10 +100,14 @@ export class DecksLogParser {
         trigger: this.mode,
         seq: ++this.seq,
       };
-      if (this.mode === 'queue') {
+      if (this.mode === 'library') {
+        this.lastLibrary = block;
+        this.onLibrary?.(block);
+      } else if (this.mode === 'queue') {
+        this.queuedStale = false;
         this.lastQueued = block;
         this.onQueued?.(block);
-      } else if (this.mode === 'edit') {
+      } else {
         this.lastEdited = block;
         this.onEdited?.(block);
       }
@@ -101,5 +125,8 @@ export class DecksLogParser {
     this.mode = null;
     this.curName = '';
     this.curDeckId = '';
+    this.lastEdited = undefined;
+    this.lastLibrary = undefined;
+    this.queuedStale = true;
   }
 }

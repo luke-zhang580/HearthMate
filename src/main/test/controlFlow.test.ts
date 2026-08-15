@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
-import { Tracker } from '../tracker';
+import { isUnrecordedGameType, isBattlegroundsType, MAX_PENDING, Tracker } from '../tracker';
 
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
@@ -53,6 +53,7 @@ function makeDb(): CardsDb {
     { id: 'OPPX', dbfId: 555, name: '对手的牌', cost: 3, type: 'MINION', cardClass: 'MAGE', collectible: true },
     { id: 'WEAP1', dbfId: 600, name: '我的武器', cost: 3, type: 'WEAPON', cardClass: 'ROGUE', collectible: true },
     { id: 'REV_246', dbfId: 77298, name: '神秘访客', cost: 2, type: 'MINION', cardClass: 'ROGUE', collectible: true },
+    { id: 'CS2_029', dbfId: 315, name: '火球术', cost: 4, type: 'SPELL', spellSchool: 'FIRE', collectible: true },
   ]);
   return db;
 }
@@ -74,6 +75,81 @@ function header(): string[] {
     P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
   ];
 }
+
+test('TURN 在 localPlayer 前到达时按原序缓冲并恢复 myTurn', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
+  onPower({ type: 'gameStart' });
+  onPower({ type: 'turn', turn: 3, currentPlayerId: 1 });
+  assert.equal(tracker.gameVM().turn, 0, '身份未解析前不得把回合误记成对手回合');
+  onPower({ type: 'localPlayer', playerId: 1, name: 'Me#123' });
+  assert.equal(tracker.gameVM().turn, 3);
+  assert.equal(tracker.gameVM().myTurn, true);
+});
+
+test('所有 AI/教程模式均禁止写入正式战绩', () => {
+  for (const gt of [
+    'GT_VS_AI',
+    'GT_TUTORIAL',
+    'GT_BATTLEGROUNDS_AI',
+    'GT_BATTLEGROUNDS_DUO_VS_AI',
+    'GT_MERCENARIES_AI_VS_AI',
+  ]) {
+    assert.equal(isUnrecordedGameType(gt), true, gt);
+  }
+  assert.equal(isUnrecordedGameType('GT_RANKED'), false);
+  assert.equal(isBattlegroundsType('GT_BATTLEGROUNDS'), true);
+  assert.equal(isBattlegroundsType('GT_BATTLEGROUNDS_DUO'), true);
+  assert.equal(isBattlegroundsType('GT_RANKED'), false);
+  assert.equal(isBattlegroundsType(undefined), false);
+});
+
+test('实时长会话跨日时日志时钟锚到当前日期而非会话首日 mtime', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  const raw = tracker as unknown as {
+    catchup: boolean;
+    logSessionAnchorTs: number;
+    logTimestamp: (time: string) => number | undefined;
+  };
+  raw.catchup = false;
+  raw.logSessionAnchorTs = new Date(2026, 7, 13, 18, 0, 0).getTime();
+  const originalNow = Date.now;
+  Date.now = () => new Date(2026, 7, 14, 14, 30, 0).getTime();
+  try {
+    assert.equal(
+      raw.logTimestamp('14:00:00.0000000'),
+      new Date(2026, 7, 14, 14, 0, 0).getTime(),
+    );
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test('战绩首次持久化失败后保留完整记录并自动重试', async () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.matchRetryMs = 1;
+  let calls = 0;
+  const saved: unknown[] = [];
+  tracker.onMatch = (record) => {
+    calls++;
+    if (calls === 1) throw new Error('mock ENOSPC');
+    saved.push(record);
+  };
+  const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
+  onPower({ type: 'gameStart', logTime: '10:00:00.0000000' });
+  onPower({ type: 'gameMeta', gameType: 'GT_RANKED', formatType: 'FT_STANDARD' });
+  onPower({
+    type: 'gameOver',
+    result: 'WON',
+    turns: 5,
+    localResolved: true,
+    logTime: '10:05:00.0000000',
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls, 2);
+  assert.equal(saved.length, 1);
+  tracker.dispose();
+});
 
 test('偷对手手牌：CONTROLLER 翻转（HAND）双向登记与计数', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
@@ -151,10 +227,13 @@ test('洗进对手牌库：同块 ZONE+CONTROLLER，卡组条目不受影响', (
 
 test('从对手牌库拉牌到我手：oppEntries 扣减、不计我方抽牌', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
-  tracker.feedPower(
-    [...header(), ...fullEntity(30, '', 'DECK', 2, 'INVALID'), CLOSE],
-    false,
+  const setup = header();
+  setup.splice(
+    setup.findIndex((line) => line.includes('tag=STEP value=MAIN_READY')),
+    0,
+    ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
   );
+  tracker.feedPower([...setup, CLOSE], false);
   tracker.importOpponentDeck(makeCode([555]));
   assert.equal(tracker.oppVM().deck.find((c) => c.cardId === 'OPPX')?.remaining, 1);
 
@@ -234,6 +313,62 @@ test('换库（旧版伊露希亚式）：条目不动、计数跟随、换回�
   assert.equal(deck.createdCards.length, 0);
 });
 
+test('精神控制后随从死亡计入新控制者', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...header(),
+      ...fullEntity(80, 'A1', 'PLAY', 2, 'MINION'),
+      CLOSE,
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()?.oppMinionsDied ?? 0, 0);
+  assert.equal(tracker.countersVM()?.myMinionsDied ?? 0, 0);
+
+  // 我偷走场上随从，随后它阵亡 → 计入我方亡随从
+  tracker.feedPower(
+    [
+      P('TAG_CHANGE Entity=[entityName=甲卡 id=80 zone=PLAY zonePos=1 cardId=A1 player=2] tag=CONTROLLER value=1 '),
+      P('TAG_CHANGE Entity=[entityName=甲卡 id=80 zone=PLAY zonePos=1 cardId=A1 player=1] tag=ZONE value=GRAVEYARD '),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.equal(c?.myMinionsDied, 1);
+  assert.equal(c?.oppMinionsDied ?? 0, 0);
+});
+
+test('偷来的法术打出计入我方法术学派，不计入抽牌', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...header(),
+      ...fullEntity(81, 'CS2_029', 'HAND', 2, 'SPELL'),
+      CLOSE,
+    ],
+    false,
+  );
+  tracker.feedPower(
+    [P('TAG_CHANGE Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=2] tag=CONTROLLER value=1 ')],
+    false,
+  );
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P('TAG_CHANGE Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY '),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.deepEqual(c?.mySpellSchools, [{ school: 'FIRE', count: 1 }]);
+  assert.equal(c?.oppSpellSchools.length ?? 0, 0);
+  assert.equal(c?.myCardsDrawn ?? 0, 0);
+});
+
 test('手牌变形（CHANGE_ENTITY）：获得牌身份同步更新', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower([...header(), ...fullEntity(70, 'A1', 'HAND', 1, 'MINION'), CLOSE], false);
@@ -250,4 +385,71 @@ test('手牌变形（CHANGE_ENTITY）：获得牌身份同步更新', () => {
   dyn = tracker.dynamicRelated('REV_246');
   assert.ok(dyn && dyn.cards.some((c) => c.id === 'B2'));
   assert.ok(dyn && !dyn.cards.some((c) => c.id === 'A1'));
+});
+
+test('PLAY 区 CHANGE_ENTITY 同步随从/持续物身份与类型', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower([...header(), ...fullEntity(71, 'A1', 'PLAY', 2, 'MINION'), CLOSE], false);
+  assert.equal(tracker.boardVM()?.opp[0]?.cardId, 'A1');
+
+  tracker.feedPower(
+    [
+      P(
+        'CHANGE_ENTITY - Updating Entity=[entityName=甲卡 id=71 zone=PLAY zonePos=1 cardId=A1 player=2] CardID=WEAP1',
+      ),
+      P('    tag=CARDTYPE value=WEAPON'),
+      CLOSE,
+    ],
+    false,
+  );
+  assert.equal(tracker.boardVM(), null);
+  assert.equal(tracker.effectsVM()?.opp[0]?.cardId, 'WEAP1');
+
+  tracker.feedPower(
+    [
+      P(
+        'CHANGE_ENTITY - Updating Entity=[entityName=我的武器 id=71 zone=PLAY zonePos=1 cardId=WEAP1 player=2] CardID=B2',
+      ),
+      P('    tag=CARDTYPE value=MINION'),
+      CLOSE,
+    ],
+    false,
+  );
+  assert.equal(tracker.effectsVM(), null);
+  assert.equal(tracker.boardVM()?.opp[0]?.cardId, 'B2');
+});
+
+test('pending 环形缓冲：溢出丢最旧（非丢最新），容量钉在 MAX_PENDING', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  const lines = [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+    P('        tag=CARDTYPE value=PLAYER'),
+  ];
+  const firstId = 100;
+  const lastId = 100 + MAX_PENDING + 4;
+  for (let id = firstId; id <= lastId; id++) {
+    lines.push(
+      P(`FULL_ENTITY - Creating ID=${id} CardID=A1`),
+      P('    tag=ZONE value=PLAY'),
+      P('    tag=CONTROLLER value=1'),
+      P('    tag=CARDTYPE value=MINION'),
+    );
+  }
+  lines.push(P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'));
+  tracker.feedPower(lines, false);
+  assert.equal(tracker.debugCollectionSizes().pending, MAX_PENDING);
+
+  // 玩家名到达 → localPlayer 解析 → 回放缓冲。丢的是最旧：最早的入场事件不复存在，
+  // 最新的入场事件保留（若误改为丢最新，则断言反转）
+  tracker.feedPower([G('PlayerID=1, PlayerName=Me#123'), G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER')], false);
+  const board = tracker.boardVM();
+  assert.ok(board, '回放后场上有随从');
+  const ids = new Set(board!.mine.map((m) => m.entityId));
+  assert.ok(!ids.has(firstId), '最旧的入场事件已被丢弃');
+  assert.ok(ids.has(lastId), '最新的入场事件保留');
 });

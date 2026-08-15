@@ -108,6 +108,51 @@ test('Tracker 对局结束 MatchRecord 含 myPlayed/oppPlayed 且 name 正确', 
   assert.equal(rec.oppPlayed![0].name, '对手假法术');
   assert.equal(rec.oppPlayed![0].count, 1);
   assert.equal(rec.result, 'WON');
+  assert.ok(rec.timeline);
+  assert.deepEqual(rec.timeline, [
+    { turn: 1, side: 'me', cardId: 'MY_SPELL', name: '我的假法术' },
+    { turn: 1, side: 'opp', cardId: 'OPP_SPELL', name: '对手假法术' },
+  ]);
+});
+
+test('MatchStore 清洗 timeline：丢非法项、同局晚到可补全', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-timeline-'));
+  const file = path.join(dir, 'matches.json');
+  const store = new MatchStore(file);
+  store.append({
+    ts: 1_700_000_111_000,
+    sourceKey: 'tl-1',
+    result: 'WON',
+    turns: 2,
+    durationSec: 90,
+    timeline: [
+      { turn: 1, side: 'me', cardId: 'MY_SPELL', name: '我的假法术' },
+      { turn: 1, side: 'nope', cardId: 'X', name: 'bad' },
+      { turn: 'x', side: 'opp', cardId: 'Y', name: 'bad' },
+    ],
+  } as unknown as MatchRecord);
+  assert.deepEqual(store.list()[0].timeline, [
+    { turn: 1, side: 'me', cardId: 'MY_SPELL', name: '我的假法术' },
+  ]);
+
+  assert.equal(
+    store.appendUnique({
+      ts: 1_700_000_111_000,
+      sourceKey: 'tl-1',
+      result: 'WON',
+      turns: 2,
+      durationSec: 90,
+      timeline: [
+        { turn: 1, side: 'me', cardId: 'MY_SPELL', name: '我的假法术' },
+        { turn: 2, side: 'opp', cardId: 'OPP_SPELL', name: '对手假法术' },
+      ],
+    }),
+    false,
+  );
+  assert.deepEqual(store.list()[0].timeline, [
+    { turn: 1, side: 'me', cardId: 'MY_SPELL', name: '我的假法术' },
+    { turn: 2, side: 'opp', cardId: 'OPP_SPELL', name: '对手假法术' },
+  ]);
 });
 
 test('MatchStore.setNote 落盘后新实例读回', () => {
@@ -122,8 +167,8 @@ test('MatchStore.setNote 落盘后新实例读回', () => {
     durationSec: 120,
   });
 
-  assert.equal(store.setNote(ts, '这局关键了'), true);
-  assert.equal(store.setNote(999, 'missing'), false);
+  assert.equal(store.setNote(`ts:${ts}`, '这局关键了'), true);
+  assert.equal(store.setNote('ts:999', 'missing'), false);
 
   const reloaded = new MatchStore(file);
   assert.equal(reloaded.list().length, 1);

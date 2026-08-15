@@ -1,6 +1,473 @@
 {
-  "version": 1,
-  "_comment": "卡牌表现数据：社区可手工维护或由外部工具生成放入用户目录 meta-stats.json；无数据时功能自动隐藏",
-  "updatedAt": "",
-  "cards": {}
+  "version": 2,
+  "_comment": "内置调度样本：覆盖 data/archetypes.json 圣甲虫年 coreCards。数值为按卡牌 id 稳定生成的演示占位（非实时天梯统计），让调度徽章对 2026 核心卡开箱可见。社区可用用户目录 meta-stats.json 覆盖；接云端后 mergeExternal 会覆盖同 id。",
+  "_sample": true,
+  "updatedAt": "2026-08-13",
+  "cards": {
+    "CATA_140": {
+      "wr": 48.6,
+      "mullKeep": 55.6,
+      "mullWr": 48.1
+    },
+    "CATA_150": {
+      "wr": 51.1,
+      "mullKeep": 71.1,
+      "mullWr": 50
+    },
+    "CATA_153": {
+      "wr": 53,
+      "mullKeep": 47,
+      "mullWr": 53.6
+    },
+    "CATA_210": {
+      "wr": 54.2,
+      "mullKeep": 45.2,
+      "mullWr": 56.6
+    },
+    "CATA_479": {
+      "wr": 52.1,
+      "mullKeep": 52.1,
+      "mullWr": 52.9
+    },
+    "CATA_497": {
+      "wr": 50.1,
+      "mullKeep": 43.1,
+      "mullWr": 51.3
+    },
+    "CATA_528": {
+      "wr": 52.4,
+      "mullKeep": 74.4,
+      "mullWr": 54.8
+    },
+    "CATA_556": {
+      "wr": 54.1,
+      "mullKeep": 55.1,
+      "mullWr": 53.1
+    },
+    "CATA_560": {
+      "wr": 54.4,
+      "mullKeep": 61.4,
+      "mullWr": 55.5
+    },
+    "CATA_561": {
+      "wr": 48.3,
+      "mullKeep": 70.3,
+      "mullWr": 47.2
+    },
+    "CATA_565": {
+      "wr": 55.9,
+      "mullKeep": 72.9,
+      "mullWr": 57.8
+    },
+    "CATA_567": {
+      "wr": 51.7,
+      "mullKeep": 57.7,
+      "mullWr": 53.1
+    },
+    "CATA_568": {
+      "wr": 53.6,
+      "mullKeep": 66.6,
+      "mullWr": 52.8
+    },
+    "CATA_614": {
+      "wr": 53.4,
+      "mullKeep": 71.4,
+      "mullWr": 54.4
+    },
+    "CATA_722": {
+      "wr": 50.8,
+      "mullKeep": 70.8,
+      "mullWr": 51.5
+    },
+    "CATA_785": {
+      "wr": 51.9,
+      "mullKeep": 58.9,
+      "mullWr": 51.4
+    },
+    "CORE_BAR_801": {
+      "wr": 48.8,
+      "mullKeep": 54.8,
+      "mullWr": 50.2
+    },
+    "CORE_ICC_038": {
+      "wr": 54.4,
+      "mullKeep": 55.4,
+      "mullWr": 55.7
+    },
+    "CORE_RLK_121": {
+      "wr": 53.1,
+      "mullKeep": 62.1,
+      "mullWr": 51.9
+    },
+    "DINO_410": {
+      "wr": 49.5,
+      "mullKeep": 68.5,
+      "mullWr": 49
+    },
+    "EDR_270": {
+      "wr": 54.4,
+      "mullKeep": 72.4,
+      "mullWr": 54.5
+    },
+    "EDR_273": {
+      "wr": 52.1,
+      "mullKeep": 66.1,
+      "mullWr": 53.5
+    },
+    "EDR_476": {
+      "wr": 50.8,
+      "mullKeep": 48.8,
+      "mullWr": 52.7
+    },
+    "EDR_816": {
+      "wr": 54.2,
+      "mullKeep": 70.2,
+      "mullWr": 54
+    },
+    "END_011": {
+      "wr": 52.7,
+      "mullKeep": 61.7,
+      "mullWr": 52.2
+    },
+    "JAIL_201": {
+      "wr": 49.1,
+      "mullKeep": 52.1,
+      "mullWr": 47.8
+    },
+    "JAIL_307": {
+      "wr": 54.6,
+      "mullKeep": 68.6,
+      "mullWr": 53.5
+    },
+    "JAIL_327": {
+      "wr": 50,
+      "mullKeep": 63,
+      "mullWr": 50.1
+    },
+    "JAIL_328": {
+      "wr": 48.9,
+      "mullKeep": 48.9,
+      "mullWr": 49.2
+    },
+    "JAIL_377": {
+      "wr": 55.3,
+      "mullKeep": 44.3,
+      "mullWr": 56.7
+    },
+    "JAIL_380": {
+      "wr": 50.7,
+      "mullKeep": 48.7,
+      "mullWr": 53
+    },
+    "JAIL_384": {
+      "wr": 50.3,
+      "mullKeep": 51.3,
+      "mullWr": 51.6
+    },
+    "JAIL_397": {
+      "wr": 48.3,
+      "mullKeep": 58.3,
+      "mullWr": 49.8
+    },
+    "JAIL_421": {
+      "wr": 50.7,
+      "mullKeep": 54.7,
+      "mullWr": 49.6
+    },
+    "JAIL_430": {
+      "wr": 49.7,
+      "mullKeep": 57.7,
+      "mullWr": 50.9
+    },
+    "JAIL_432": {
+      "wr": 53.9,
+      "mullKeep": 72.9,
+      "mullWr": 55.6
+    },
+    "JAIL_433": {
+      "wr": 52,
+      "mullKeep": 64,
+      "mullWr": 51.9
+    },
+    "JAIL_434": {
+      "wr": 49.3,
+      "mullKeep": 60.3,
+      "mullWr": 49.5
+    },
+    "JAIL_440": {
+      "wr": 54.2,
+      "mullKeep": 51.2,
+      "mullWr": 55.5
+    },
+    "JAIL_444": {
+      "wr": 53.8,
+      "mullKeep": 53.8,
+      "mullWr": 54.1
+    },
+    "JAIL_450": {
+      "wr": 55.1,
+      "mullKeep": 63.1,
+      "mullWr": 56.4
+    },
+    "JAIL_457": {
+      "wr": 49.4,
+      "mullKeep": 69.4,
+      "mullWr": 49.4
+    },
+    "JAIL_470": {
+      "wr": 51.7,
+      "mullKeep": 68.7,
+      "mullWr": 53.6
+    },
+    "JAIL_474": {
+      "wr": 52.1,
+      "mullKeep": 66.1,
+      "mullWr": 51
+    },
+    "JAIL_507": {
+      "wr": 49.6,
+      "mullKeep": 71.6,
+      "mullWr": 49.1
+    },
+    "JAIL_509": {
+      "wr": 50.6,
+      "mullKeep": 50.6,
+      "mullWr": 49.1
+    },
+    "JAIL_510": {
+      "wr": 50.8,
+      "mullKeep": 71.8,
+      "mullWr": 49.6
+    },
+    "JAIL_511": {
+      "wr": 52.7,
+      "mullKeep": 47.7,
+      "mullWr": 53.3
+    },
+    "JAIL_513": {
+      "wr": 48.5,
+      "mullKeep": 65.5,
+      "mullWr": 48.6
+    },
+    "JAIL_514": {
+      "wr": 51.2,
+      "mullKeep": 69.2,
+      "mullWr": 51
+    },
+    "JAIL_516": {
+      "wr": 55,
+      "mullKeep": 54,
+      "mullWr": 54.3
+    },
+    "JAIL_720": {
+      "wr": 52.5,
+      "mullKeep": 45.5,
+      "mullWr": 54.1
+    },
+    "JAIL_721": {
+      "wr": 50.6,
+      "mullKeep": 69.6,
+      "mullWr": 50.4
+    },
+    "JAIL_730": {
+      "wr": 48.4,
+      "mullKeep": 49.4,
+      "mullWr": 49
+    },
+    "JAIL_732": {
+      "wr": 52.2,
+      "mullKeep": 67.2,
+      "mullWr": 52.4
+    },
+    "JAIL_733": {
+      "wr": 54.1,
+      "mullKeep": 43.1,
+      "mullWr": 56
+    },
+    "JAIL_800": {
+      "wr": 50.2,
+      "mullKeep": 63.2,
+      "mullWr": 52.1
+    },
+    "JAIL_801": {
+      "wr": 52.1,
+      "mullKeep": 72.1,
+      "mullWr": 51.8
+    },
+    "JAIL_805": {
+      "wr": 51.7,
+      "mullKeep": 74.7,
+      "mullWr": 50.4
+    },
+    "JAIL_831": {
+      "wr": 49,
+      "mullKeep": 46,
+      "mullWr": 48.5
+    },
+    "JAIL_850": {
+      "wr": 49.1,
+      "mullKeep": 64.1,
+      "mullWr": 50.3
+    },
+    "JAIL_860": {
+      "wr": 52.8,
+      "mullKeep": 57.8,
+      "mullWr": 54.6
+    },
+    "JAIL_861": {
+      "wr": 54.7,
+      "mullKeep": 66.7,
+      "mullWr": 54.3
+    },
+    "JAIL_866": {
+      "wr": 48.2,
+      "mullKeep": 45.2,
+      "mullWr": 48.6
+    },
+    "JAIL_877": {
+      "wr": 55.6,
+      "mullKeep": 45.6,
+      "mullWr": 55.2
+    },
+    "JAIL_879": {
+      "wr": 51,
+      "mullKeep": 66,
+      "mullWr": 53.1
+    },
+    "JAIL_881": {
+      "wr": 51.3,
+      "mullKeep": 68.3,
+      "mullWr": 51.1
+    },
+    "JAIL_882": {
+      "wr": 53.6,
+      "mullKeep": 74.6,
+      "mullWr": 52.1
+    },
+    "JAIL_891": {
+      "wr": 48.4,
+      "mullKeep": 62.4,
+      "mullWr": 48.7
+    },
+    "JAIL_906": {
+      "wr": 55.1,
+      "mullKeep": 69.1,
+      "mullWr": 56.4
+    },
+    "MEND_301": {
+      "wr": 53.2,
+      "mullKeep": 58.2,
+      "mullWr": 54.6
+    },
+    "MEND_500": {
+      "wr": 52.9,
+      "mullKeep": 64.9,
+      "mullWr": 54.6
+    },
+    "MEND_501": {
+      "wr": 51,
+      "mullKeep": 56,
+      "mullWr": 51
+    },
+    "MEND_502": {
+      "wr": 49.1,
+      "mullKeep": 47.1,
+      "mullWr": 51.3
+    },
+    "MEND_503": {
+      "wr": 55.2,
+      "mullKeep": 71.2,
+      "mullWr": 55.6
+    },
+    "MEND_504": {
+      "wr": 52.5,
+      "mullKeep": 67.5,
+      "mullWr": 53.2
+    },
+    "MEND_505": {
+      "wr": 50.6,
+      "mullKeep": 58.6,
+      "mullWr": 49.6
+    },
+    "RLK_061": {
+      "wr": 53.4,
+      "mullKeep": 61.4,
+      "mullWr": 53.8
+    },
+    "RLK_707": {
+      "wr": 48.7,
+      "mullKeep": 46.7,
+      "mullWr": 50.5
+    },
+    "TIME_432": {
+      "wr": 51.4,
+      "mullKeep": 46.4,
+      "mullWr": 53.5
+    },
+    "TIME_606": {
+      "wr": 50.7,
+      "mullKeep": 69.7,
+      "mullWr": 51.9
+    },
+    "TIME_701": {
+      "wr": 54.9,
+      "mullKeep": 44.9,
+      "mullWr": 56.6
+    },
+    "TLC_106": {
+      "wr": 52,
+      "mullKeep": 62,
+      "mullWr": 54.3
+    },
+    "TLC_249": {
+      "wr": 52.8,
+      "mullKeep": 51.8,
+      "mullWr": 51.9
+    },
+    "TLC_427": {
+      "wr": 53.8,
+      "mullKeep": 47.8,
+      "mullWr": 52.6
+    },
+    "TLC_436": {
+      "wr": 48,
+      "mullKeep": 70,
+      "mullWr": 47.5
+    },
+    "TLC_438": {
+      "wr": 50.6,
+      "mullKeep": 62.6,
+      "mullWr": 50.7
+    },
+    "TLC_460": {
+      "wr": 52.7,
+      "mullKeep": 66.7,
+      "mullWr": 53.9
+    },
+    "TLC_464": {
+      "wr": 53.1,
+      "mullKeep": 64.1,
+      "mullWr": 55.2
+    },
+    "TLC_482": {
+      "wr": 53.9,
+      "mullKeep": 56.9,
+      "mullWr": 52.5
+    },
+    "TLC_515": {
+      "wr": 55.2,
+      "mullKeep": 58.2,
+      "mullWr": 55.6
+    },
+    "TLC_817": {
+      "wr": 54.5,
+      "mullKeep": 50.5,
+      "mullWr": 56.4
+    },
+    "TLC_830": {
+      "wr": 55,
+      "mullKeep": 66,
+      "mullWr": 53.8
+    }
+  }
 }

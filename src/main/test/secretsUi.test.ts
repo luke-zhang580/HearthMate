@@ -143,6 +143,12 @@ test('secrets UI pipeline: pool, auto-elim on minion play, toggle', () => {
   assert.equal(byId.EX1_287, true); // 法术反制
   assert.equal(byId.EX1_289, true); // 寒冰护体
 
+  const board = tracker.boardVM();
+  assert.ok(board);
+  assert.equal(board!.mine.length, 1);
+  assert.equal(board!.mine[0]!.cardId, 'CS2_120');
+  assert.equal(board!.mine[0]!.playIndex, 1);
+
   // 手动排除/恢复法术反制
   tracker.toggleSecret('EX1_287');
   assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_287')!.possible, false);
@@ -154,4 +160,731 @@ test('secrets UI pipeline: pool, auto-elim on minion play, toggle', () => {
   assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_294')!.possible, false);
   tracker.toggleSecret('EX1_294');
   assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_294')!.possible, false);
+});
+
+test('conditional secrets: 神圣试炼需场上已有 ≥3 随从才可排除', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
+    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    // 测试用：把神圣试炼放进对手职业（法师）奥秘池
+    {
+      id: 'LOE_027',
+      dbfId: 1387,
+      name: '神圣试炼',
+      cost: 1,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+    { id: 'CS2_120', dbfId: 1281, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    { id: 'CS2_121', dbfId: 1282, name: '霜狼步兵', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    { id: 'CS2_122', dbfId: 1401, name: '团队领袖', cost: 3, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    { id: 'CS2_124', dbfId: 289, name: '狼骑兵', cost: 3, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+
+  tracker.feedPower(
+    [
+      ...fullEntity(60, 'CS2_120', 'HAND', 1, 'MINION'),
+      ...fullEntity(61, 'CS2_121', 'HAND', 1, 'MINION'),
+      ...fullEntity(62, 'CS2_122', 'HAND', 1, 'MINION'),
+      ...fullEntity(63, 'CS2_124', 'HAND', 1, 'MINION'),
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  const trial = () => tracker.secretVM()!.candidates.find((c) => c.cardId === 'LOE_027')!;
+  assert.equal(trial().possible, true);
+
+  // 真实打出带 PLAY 块（奥秘触发只认 beingPlayed；裸 ZONE 变更是"强制入场"不触发）
+  const play = (id: number, name: string, cardId: string) => {
+    tracker.feedPower(
+      [
+        P(
+          `BLOCK_START BlockType=PLAY Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
+        ),
+        P(
+          `TAG_CHANGE Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] tag=ZONE value=PLAY `,
+        ),
+        P('BLOCK_END'),
+      ],
+      false,
+    );
+  };
+
+  // 第 1–3 次打出：场上不足 3 只，神圣试炼本就不会触发 → 不得排除
+  play(60, '河爪豺狼人', 'CS2_120');
+  assert.equal(trial().possible, true, '场上 0 只时打出不应排除神圣试炼');
+  play(61, '霜狼步兵', 'CS2_121');
+  assert.equal(trial().possible, true, '场上 1 只时打出不应排除神圣试炼');
+  play(62, '团队领袖', 'CS2_122');
+  assert.equal(trial().possible, true, '场上 2 只时打出不应排除神圣试炼');
+
+  // 第 4 次：打出前已有 3 只，条件满足而奥秘未触发 → 排除
+  play(63, '狼骑兵', 'CS2_124');
+  assert.equal(trial().possible, false, '场上已有 3 只再打出未触发才可排除神圣试炼');
+});
+
+test('多奥秘连锁：动作触发揭示其一，本动作的排除对其余在场奥秘作废', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+
+  // 对手盖下两个隐藏奥秘 + 我方场上一只随从
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('FULL_ENTITY - Creating ID=51 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.count, 2);
+
+  // 我随从攻击对方英雄 → 寒冰护体（EX1_289）本应可排除；
+  // 但攻击触发了 50 号奥秘（TRIGGER 块内揭示为寒冰护体）→ 本动作排除全部作废
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1',
+      ),
+      P('BLOCK_END'),
+      P(
+        'BLOCK_START BlockType=TRIGGER Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=0 cardId= player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=0 cardId= player=2] CardID=EX1_289',
+      ),
+      P('    tag=ZONE value=GRAVEYARD'),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  const vm1 = tracker.secretVM()!;
+  assert.equal(vm1.count, 1, '触发的奥秘已移除');
+  assert.equal(
+    vm1.candidates.find((c) => c.cardId === 'EX1_289')!.possible,
+    true,
+    '触发改写动作后，剩余奥秘不得沿用本动作的排除',
+  );
+
+  // 第二次攻击无任何触发 → 正常排除寒冰护体
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1',
+      ),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_289')!.possible,
+    false,
+    '无触发的攻击正常排除寒冰护体',
+  );
+});
+
+test('多奥秘缓冲落账：无触发的动作在下一动作边界生效；缓冲期间新盖的奥秘不受旧排除', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+
+  // 两个隐藏奥秘 + 我方场上随从
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('FULL_ENTITY - Creating ID=51 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  const atk = () =>
+    tracker.feedPower(
+      [
+        P(
+          'BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1',
+        ),
+        P('BLOCK_END'),
+      ],
+      false,
+    );
+  const barrier = () => tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_289')!;
+
+  // 第一次攻击（无触发）：排除进缓冲，UI 暂不生效
+  atk();
+  assert.equal(barrier().possible, true, '排除缓冲未落账前候选保留');
+
+  // 缓冲期间对手盖下第三个奥秘：它不在旧动作的 targets 快照内
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=52 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+
+  // 第二次攻击（新动作边界）：旧缓冲落账到 50/51，但 52 不受旧排除 →
+  // 聚合口径 every(set.has) 不满足 → 寒冰护体仍显示可能
+  atk();
+  assert.equal(tracker.secretVM()!.count, 3);
+  assert.equal(barrier().possible, true, '新盖的奥秘不背旧动作的排除');
+
+  // 第三次攻击：第二次攻击的排除（targets 含 52）落账 → 三个集合齐 → 排除生效
+  atk();
+  assert.equal(barrier().possible, false, '全部在场奥秘都记账后才判定排除');
+});
+
+test('休眠入场不触发打出类奥秘（镜像实体保留候选）', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 '),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_294')!.possible,
+    true,
+    '休眠入场不排除镜像实体',
+  );
+});
+
+test('PLAY 块内 ZONE 先于独立 DORMANT TAG_CHANGE：BLOCK_END 后仍不触发打出类奥秘', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 '),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_294')!.possible,
+    true,
+    'PLAY 块收尾前赶到的 DORMANT 不得当成普通打出',
+  );
+});
+
+test('SHOW_ENTITY 块内 ZONE 先于 DORMANT：closePending 后仍不触发打出类奥秘', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] CardID=CS2_120',
+      ),
+      P('    tag=ZONE value=PLAY'),
+      P('    tag=DORMANT value=1'),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_294')!.possible,
+    true,
+    '同一 SHOW 块内后到的 DORMANT 必须赶上 zone 事件',
+  );
+});
+
+test('强制入场（无 PLAY 块）不触发打出类奥秘', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  // 肮脏的鼠式强制入场：HAND→PLAY 但无 PLAY 块（beingPlayed=false）
+  tracker.feedPower(
+    [
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_294')!.possible,
+    true,
+    '强制入场不排除镜像实体',
+  );
+});
+
+test('奥秘被偷走（SECRET 区控制权变更）：从活跃奥秘移除', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.count, 1);
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=0 cardId= player=2] tag=CONTROLLER value=1 ',
+      ),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM(), null, '被偷走的奥秘不再计入对手活跃奥秘');
+});
+
+test('对手回合攻击不排除奥秘（CURRENT_PLAYER 经 UNKNOWN HUMAN PLAYER 切走）', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+      P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().myTurn, false, '对手回合 myTurn 应为 false');
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1',
+      ),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_289')!.possible,
+    true,
+    '对手回合我方随从攻击不得排除寒冰护体',
+  );
+});
+
+test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    ...fakeCards(),
+    {
+      id: 'GIL_577',
+      dbfId: 48025,
+      name: '捕鼠陷阱',
+      cost: 2,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+    {
+      id: 'SCH_706',
+      dbfId: 59911,
+      name: '抄袭',
+      cost: 2,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+    { id: 'CS2_029', dbfId: 315, name: '火球术', cost: 4, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+    { id: 'CS2_023', dbfId: 555, name: '奥术智慧', cost: 3, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+    { id: 'CS2_025', dbfId: 556, name: '奥术射击', cost: 1, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+  ]);
+  const playSpell = (id: number, cardId: string) => [
+    P(
+      `BLOCK_START BlockType=PLAY Entity=[entityName=spell id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
+    ),
+    P(
+      `TAG_CHANGE Entity=[entityName=spell id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] tag=ZONE value=GRAVEYARD `,
+    ),
+    P('BLOCK_END'),
+  ];
+
+  // —— 正常切回合：打出 1 张后 CURRENT_PLAYER 切走，抄袭应排除 ——
+  const t1 = new Tracker(db, () => defaultSettings('zh-CN'));
+  t1.feedPower(fixtureLines(), false);
+  t1.feedPower(
+    [
+      ...fullEntity(70, 'CS2_029', 'HAND', 1, 'SPELL'),
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  t1.feedPower(playSpell(70, 'CS2_029'), false);
+  t1.feedPower(
+    [
+      P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_START_TRIGGERS'),
+    ],
+    false,
+  );
+  assert.equal(t1.debugExtraTurnCandidate(), false, '切到对手后不得残留 extraTurnCandidate');
+  assert.equal(
+    t1.secretVM()!.candidates.find((c) => c.cardId === 'SCH_706')!.possible,
+    false,
+    '正常切回合：本回合打出过牌，抄袭应排除',
+  );
+
+  // —— TURN 先离开我方：该拍不清零，随后 CP 切走才采样 END_MY_TURN ——
+  const tTurnFirst = new Tracker(db, () => defaultSettings('zh-CN'));
+  tTurnFirst.feedPower(fixtureLines(), false);
+  tTurnFirst.feedPower(
+    [
+      ...fullEntity(70, 'CS2_029', 'HAND', 1, 'SPELL'),
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  tTurnFirst.feedPower(playSpell(70, 'CS2_029'), false);
+  tTurnFirst.feedPower(
+    [
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+      P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_START_TRIGGERS'),
+    ],
+    false,
+  );
+  assert.equal(tTurnFirst.debugExtraTurnCandidate(), false, 'TURN 先离开后不得残留 extraTurnCandidate');
+  assert.equal(
+    tTurnFirst.secretVM()!.candidates.find((c) => c.cardId === 'SCH_706')!.possible,
+    false,
+    'TURN 先离开：采样时计数仍在，抄袭应排除',
+  );
+
+  // —— 真实切回我方：CURRENT_PLAYER → TURN → MAIN_START_TRIGGERS 不得当成额外回合 ——
+  const tReal = new Tracker(db, () => defaultSettings('zh-CN'));
+  tReal.feedPower(fixtureLines(), false);
+  tReal.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  tReal.feedPower(
+    [
+      P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_START_TRIGGERS'),
+    ],
+    false,
+  );
+  tReal.feedPower(
+    [
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=3'),
+    ],
+    false,
+  );
+  assert.equal(
+    tReal.debugExtraTurnCandidate(),
+    false,
+    'CURRENT_PLAYER 先切回我方再 TURN 前进：不是额外回合',
+  );
+  tReal.feedPower([P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_START_TRIGGERS')], false);
+  assert.equal(tReal.debugExtraTurnCandidate(), false, 'MAIN_START_TRIGGERS 不得误确认额外回合');
+
+  // —— 额外回合：打出 2 张后 TURN 前进但 CURRENT_PLAYER 仍是我，MAIN_START_TRIGGERS 确认后
+  // 再打 1 张，不得把计数累加到 3 而误排除捕鼠陷阱 ——
+  const t2 = new Tracker(db, () => defaultSettings('zh-CN'));
+  t2.feedPower(fixtureLines(), false);
+  t2.feedPower(
+    [
+      ...fullEntity(71, 'CS2_029', 'HAND', 1, 'SPELL'),
+      ...fullEntity(72, 'CS2_023', 'HAND', 1, 'SPELL'),
+      ...fullEntity(73, 'CS2_025', 'HAND', 1, 'SPELL'),
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  t2.feedPower(playSpell(71, 'CS2_029'), false);
+  t2.feedPower(playSpell(72, 'CS2_023'), false);
+  t2.feedPower([P('TAG_CHANGE Entity=GameEntity tag=TURN value=2')], false);
+  assert.equal(t2.debugExtraTurnCandidate(), true, 'TURN 前进且上一拍 TURN 已是我：挂起额外回合');
+  t2.feedPower([P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_START_TRIGGERS')], false);
+  assert.equal(t2.debugExtraTurnCandidate(), false, 'MAIN_START_TRIGGERS 确认后应落下候选');
+  t2.feedPower(playSpell(73, 'CS2_025'), false);
+  assert.equal(
+    t2.secretVM()!.candidates.find((c) => c.cardId === 'GIL_577')!.possible,
+    true,
+    '额外回合出牌计数已清零，第 1 张不得当成第 3 张排除捕鼠陷阱',
+  );
+});
+
+test('复生随从死亡不排除救赎；无亡语/复生可排除', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    ...fakeCards(),
+    {
+      id: 'EX1_136',
+      dbfId: 140,
+      name: '救赎',
+      cost: 1,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+    { id: 'CS2_119', dbfId: 2003, name: '绿洲钳嘴龟', cost: 4, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+  ]);
+
+  const tR = new Tracker(db, () => defaultSettings('zh-CN'));
+  tR.feedPower(fixtureLines(), false);
+  tR.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('FULL_ENTITY - Creating ID=80 CardID=CS2_120'),
+      P('    tag=ZONE value=PLAY'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=MINION'),
+      P('    tag=REBORN value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  tR.feedPower([P('TAG_CHANGE Entity=80 tag=ZONE value=GRAVEYARD ')], false);
+  assert.equal(
+    tR.secretVM()!.candidates.find((c) => c.cardId === 'EX1_136')!.possible,
+    true,
+    '复生随从死亡不排除救赎',
+  );
+
+  const tClear = new Tracker(db, () => defaultSettings('zh-CN'));
+  tClear.feedPower(fixtureLines(), false);
+  tClear.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      ...fullEntity(81, 'CS2_119', 'PLAY', 2, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  tClear.feedPower([P('TAG_CHANGE Entity=81 tag=ZONE value=GRAVEYARD ')], false);
+  assert.equal(
+    tClear.secretVM()!.candidates.find((c) => c.cardId === 'EX1_136')!.possible,
+    false,
+    '无亡语/复生的随从死亡可排除救赎',
+  );
+});
+
+test('Azerite Vein：本回合抽到再打出才排除；起手牌不排除', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
+    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'WW_422',
+      dbfId: 111111,
+      name: 'Azerite Vein',
+      cost: 3,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+    { id: 'CS2_120', dbfId: 1281, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'WW_422')!.possible, true);
+
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'WW_422')!.possible,
+    true,
+    '未登记入手回合的打出不得排除',
+  );
+
+  tracker.feedPower(
+    [
+      ...fullEntity(60, 'CS2_120', 'DECK', 1, 'MINION'),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND '),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=60 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'WW_422')!.possible, false);
+});
+
+test('Shenanigans：本回合抽到第 2 张才排除', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
+    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'YOP_017',
+      dbfId: 111112,
+      name: 'Shenanigans',
+      cost: 2,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+    { id: 'CS2_120', dbfId: 1281, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  tracker.feedPower(
+    [
+      ...fullEntity(60, 'CS2_120', 'DECK', 1, 'MINION'),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND '),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'YOP_017')!.possible, true);
+  tracker.feedPower(
+    [
+      ...fullEntity(61, 'CS2_120', 'DECK', 1, 'MINION'),
+      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=61 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND '),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'YOP_017')!.possible, false);
 });

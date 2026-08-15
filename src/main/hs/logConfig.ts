@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { writeFileAtomic } from '../fsSafe';
 
 /**
  * 确保 %LOCALAPPDATA%\Blizzard\Hearthstone\log.config 打开了我们需要的日志开关。
@@ -58,11 +59,14 @@ export function ensureLogConfig(localAppData: string): { path: string; changed: 
     for (const [k, v] of Object.entries(keys)) {
       const existing = sec.get(k);
       // 大小写不敏感比较（true/True 均可）
-      if (existing === undefined || existing.toLowerCase() !== v.toLowerCase()) {
-        if (k === 'LogLevel' && existing !== undefined) continue; // 保留用户已有的 LogLevel
-        sec.set(k, v);
-        changed = true;
+      if (existing !== undefined && existing.toLowerCase() === v.toLowerCase()) continue;
+      if (k === 'LogLevel' && existing !== undefined) {
+        // 保留用户配置的更高 LogLevel；但低于所需最小值（如 0=静默无日志）或非数字时强制提升
+        const cur = Number(existing);
+        if (Number.isFinite(cur) && cur >= Number(v)) continue;
       }
+      sec.set(k, v);
+      changed = true;
     }
   }
 
@@ -73,8 +77,25 @@ export function ensureLogConfig(localAppData: string): { path: string; changed: 
       for (const [k, v] of keys) out.push(`${k}=${v}`);
       out.push('');
     }
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, out.join('\r\n'));
+    writeFileAtomic(file, out.join('\r\n'));
   }
   return { path: file, changed };
+}
+
+/** 日志配置失败文案截断后下发，避免超长异常塞进 AppState */
+export function clipLogConfigError(err: unknown, max = 300): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.slice(0, max);
+}
+
+export const LOG_CONFIG_NO_LOCALAPPDATA = 'LOCALAPPDATA unavailable';
+
+export function logConfigHasLocalAppData(
+  localAppData: string | undefined,
+): localAppData is string {
+  return !!localAppData;
+}
+
+export function logConfigShouldEnsure(smoke: boolean): boolean {
+  return !smoke;
 }

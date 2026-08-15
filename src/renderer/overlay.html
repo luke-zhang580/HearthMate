@@ -3,14 +3,25 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
   <title>HearthMate Overlay</title>
   <link rel="stylesheet" href="./styles/overlay.css" />
 </head>
 <body>
-  <div id="deck-panel" class="panel">
+  <!-- 标题由 render() 按 state.lang 填充；HTML 内保持中性占位，避免 enUS 首帧闪中文。
+       面板初始 hidden，首次 render 后按状态揭示（带淡入） -->
+
+  <!-- 主播模式遮罩贴片：完全不透明，盖住游戏画面内对手名。
+       压层不走 DOM 序：z-index 高于所有 .panel（半透明面板压上来会透出名字）、
+       低于 #card-pop，常量与设计见 overlay.css :root -->
+  <div id="streamer-mask" class="panel streamer-mask hidden"></div>
+  <div id="streamer-mask-bg" class="panel streamer-mask streamer-mask-bg hidden"></div>
+
+  <div id="deck-panel" class="panel hidden">
     <div class="panel-header">
-      <span class="panel-title" id="deck-title">我的卡组</span>
+      <span class="panel-title" id="deck-title" data-i18n="overlay.myDeck"></span>
+      <!-- DK 符文色块（deck.runes 存在时由 renderDeckRunes 填充；空时 :empty 折叠） -->
+      <span class="deck-runes" id="deck-runes"></span>
       <span class="panel-sub" id="deck-sub"></span>
     </div>
     <div class="panel-turn" id="turn-line"></div>
@@ -19,9 +30,9 @@
     <div class="panel-footer" id="deck-footer"></div>
   </div>
 
-  <div id="opp-panel" class="panel">
+  <div id="opp-panel" class="panel hidden">
     <div class="panel-header">
-      <span class="panel-title" id="opp-title">对手</span>
+      <span class="panel-title" id="opp-title" data-i18n="overlay.opponent"></span>
       <span class="panel-sub" id="opp-sub"></span>
     </div>
     <div class="panel-body" id="opp-body"></div>
@@ -29,16 +40,32 @@
     <div class="panel-footer" id="opp-footer"></div>
   </div>
 
-  <div id="bg-panel" class="panel hidden">
+  <div id="arena-draft-panel" class="panel hidden">
     <div class="panel-header">
-      <span class="panel-title" id="bg-title">酒馆战棋</span>
-      <span class="panel-sub" id="bg-sub"></span>
+      <span class="panel-title" id="arena-draft-title" data-i18n="overlay.arenaDraft"></span>
+      <span class="panel-sub" id="arena-draft-sub"></span>
     </div>
-    <div class="panel-body" id="bg-body"></div>
+    <div class="panel-body" id="arena-draft-body"></div>
   </div>
 
-  <!-- 对手手牌标记条：贴在游戏画面顶部对手手牌处，按实际左右顺序 -->
-  <div id="hand-marks" class="panel hand-marks-strip hidden"></div>
+  <div id="bg-panel" class="panel hidden">
+    <div class="panel-header">
+      <span class="panel-title" id="bg-title" data-i18n="overlay.bgTitle"></span>
+      <span class="panel-sub" id="bg-sub"></span>
+    </div>
+    <!-- 主区（英雄/战斗）与随从池分属两个稳定宿主，各自按独立指纹重建 -->
+    <div class="panel-body" id="bg-body">
+      <div id="bg-main"></div>
+      <div id="bg-pool-host"></div>
+    </div>
+  </div>
+
+  <!-- 对手手牌标记条：贴在游戏画面顶部对手手牌处，按实际左右顺序。
+       仅左侧手柄可拖动（或 Alt+左键整条拖），chip 区域不抢交互 -->
+  <div id="hand-marks" class="panel hand-marks-strip hidden">
+    <div class="hand-marks-handle" id="hand-marks-handle" aria-hidden="true">⠿</div>
+    <div class="hand-marks-chips" id="hand-marks-chips"></div>
+  </div>
 
   <div id="card-pop" class="hidden"></div>
 

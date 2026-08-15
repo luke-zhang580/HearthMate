@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { CardsDb } from '../cards';
-import { QualityStore } from '../quality';
+import { MAX_QUALITY_DECKS, QualityStore } from '../quality';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 
@@ -64,6 +64,7 @@ test('对局中从 PREMIUM 标签学习品质并持久化，重启后仍生效',
   assert.ok(deck1);
   assert.equal(deck1!.cards[0].cardId, 'CS2_029');
   assert.equal(deck1!.cards[0].premium, 1);
+  t1.dispose();
 
   // 模拟重启：同一个档案文件，新 Tracker，同一套卡组 → 静态展示也带品质
   const t2 = new Tracker(db, () => defaultSettings('zh-CN'), new QualityStore(file));
@@ -72,6 +73,7 @@ test('对局中从 PREMIUM 标签学习品质并持久化，重启后仍生效',
   assert.ok(deck2);
   assert.equal(deck2!.cards[0].premium, 1);
 
+  t2.dispose();
   fs.rmSync(file, { force: true });
 });
 
@@ -81,4 +83,41 @@ test('品质只升不降（金色不会被普通覆盖）', () => {
   assert.equal(store.set('code:x', 1001, 1), false);
   assert.equal(store.get('code:x')!['1001'], 3);
   assert.equal(store.set('', 1001, 1), false);
+});
+
+test('QualityStore: 损坏档案（根为 null）回退空对象且可继续记录', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-'));
+  const file = path.join(dir, 'quality.json');
+  fs.writeFileSync(file, 'null', 'utf8');
+
+  const store = new QualityStore(file);
+  assert.equal(store.get('any'), undefined);
+  assert.equal(store.set('deck:a', 1001, 1), true);
+  store.flush();
+
+  const again = new QualityStore(file);
+  assert.equal(again.get('deck:a')!['1001'], 1);
+});
+
+test('QualityStore: 热路径变更先合并，flush 时一次落盘', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-debounce-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'quality.json');
+  const store = new QualityStore(file, { persistDebounceMs: 60_000 });
+  store.set('deck:a', 1, 1);
+  store.set('deck:a', 2, 2);
+  assert.equal(fs.existsSync(file), false);
+  store.flush();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
+    'deck:a': { '1': 1, '2': 2 },
+  });
+});
+
+test('QualityStore: 超过 MAX_QUALITY_DECKS 时淘汰最旧 deckKey', () => {
+  const store = new QualityStore();
+  for (let i = 0; i < MAX_QUALITY_DECKS + 1; i++) {
+    assert.equal(store.set(`deck:${i}`, 1, 1), true);
+  }
+  assert.equal(store.get('deck:0'), undefined);
+  assert.ok(store.get(`deck:${MAX_QUALITY_DECKS}`));
 });

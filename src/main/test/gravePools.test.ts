@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as os from 'node:os';
 import { CardsDb } from '../cards';
-import { POOL_RULES } from '../hs/poolRules';
+import { poolKindOf, POOL_RULES } from '../hs/poolRules';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 
@@ -49,7 +49,14 @@ function fixtureHeader(): string[] {
 function loadFakeCards(db: CardsDb): void {
   db.loadFromArray([
     // 普通随从（可复活）
-    { id: 'MIN_PLAIN', dbfId: 201, name: 'Plain Minion', cost: 2, type: 'MINION' },
+    {
+      id: 'MIN_PLAIN',
+      dbfId: 201,
+      name: 'Plain Minion',
+      cost: 2,
+      type: 'MINION',
+      mechanics: ['TAUNT'],
+    },
     // 亡语随从
     {
       id: 'MIN_DR',
@@ -58,6 +65,7 @@ function loadFakeCards(db: CardsDb): void {
       cost: 3,
       type: 'MINION',
       mechanics: ['DEATHRATTLE'],
+      races: ['MECHANICAL'],
     },
     // 鱼人（无亡语）
     {
@@ -86,6 +94,8 @@ function loadFakeCards(db: CardsDb): void {
     { id: 'ICC_213', dbfId: 303, name: 'Eternal Servitude', cost: 4, type: 'SPELL' },
     { id: 'OG_133', dbfId: 304, name: "N'Zoth, the Corruptor", cost: 10, type: 'MINION' },
     { id: 'LOE_026', dbfId: 305, name: 'Anyfin Can Happen', cost: 10, type: 'SPELL' },
+    { id: 'BOT_912', dbfId: 306, name: "Kangor's Endless Army", cost: 7, type: 'SPELL' },
+    { id: 'ICC_835', dbfId: 307, name: 'Hadronox', cost: 9, type: 'MINION' },
   ]);
 }
 
@@ -93,6 +103,17 @@ test('grave pools: resurrect / deathrattle / murloc + POOL_RULES dynamicRelated'
   assert.equal(POOL_RULES['BRM_017'], 'resurrect');
   assert.equal(POOL_RULES['OG_133'], 'deathrattle');
   assert.equal(POOL_RULES['LOE_026'], 'murloc');
+  assert.equal(POOL_RULES['BOT_912'], 'mech');
+  assert.equal(POOL_RULES['ICC_835'], 'taunt');
+  assert.equal(poolKindOf('TRL_514'), undefined, 'Belligerent Gnome 不查询墓地');
+  assert.equal(poolKindOf('YOD_013'), undefined, '龙鳞祭司不查询墓地');
+  assert.equal(poolKindOf('CORE_BRM_017'), 'resurrect');
+  assert.equal(poolKindOf('LOOT_507'), 'resurrect');
+  assert.equal(poolKindOf('LOOT_507t'), 'resurrect');
+  assert.equal(poolKindOf('LOOT_507t2'), 'resurrect');
+  assert.equal(poolKindOf('OG_999', '恩佐斯，深渊之神'), 'deathrattle');
+  assert.equal(poolKindOf('X_1', 'Anyfin Can Happen'), 'murloc');
+  assert.equal(poolKindOf('X_2', '复生鱼人'), undefined, '「复生」随从不应命中复活查询');
 
   const db = new CardsDb(os.tmpdir());
   loadFakeCards(db);
@@ -130,10 +151,12 @@ test('grave pools: resurrect / deathrattle / murloc + POOL_RULES dynamicRelated'
     'Plain Minion',
     'Deathrattle Minion',
     'Murloc Deathrattle',
-  ].slice(0, 5));
+  ]);
 
   // 亡语池：MIN_DR + MIN_MUR_DR
   assert.equal(grave!.pools!.deathrattle.count, 2);
+  assert.ok(grave!.pools!.resurrect.cards?.some((c) => c.cardId === 'MIN_PLAIN' && c.count === 2));
+  assert.equal(grave!.pools!.deathrattle.cards?.length, 2);
   assert.deepEqual(
     grave!.pools!.deathrattle.names.sort(),
     ['Deathrattle Minion', 'Murloc Deathrattle'].sort(),
@@ -178,4 +201,7 @@ test('grave pools: resurrect / deathrattle / murloc + POOL_RULES dynamicRelated'
     anyfin!.cards.map((c) => c.id).sort(),
     ['MIN_MUR', 'MIN_MUR_DR'].sort(),
   );
+
+  assert.deepEqual(tracker.dynamicRelated('BOT_912')?.cards.map((c) => c.id), ['MIN_DR']);
+  assert.deepEqual(tracker.dynamicRelated('ICC_835')?.cards.map((c) => c.id), ['MIN_PLAIN']);
 });

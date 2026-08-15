@@ -23,9 +23,25 @@ const DUST_COST: Record<string, number> = {
   LEGENDARY: 1600,
 };
 
+/** 卡组分析 / 竞技场已选牌：0–6 各一桶，7+ 进索引 7；非法或负费按 0 */
+export function manaCurveBucket(cost: number): number {
+  const c = Number(cost);
+  if (!Number.isFinite(c) || c < 0) return 0;
+  return Math.min(7, Math.floor(c));
+}
+
+/** 已选牌费用汇总为 0–7+ 八档（与 analyzeDeck.curve 同桶） */
+export function picksToCurve(picks: readonly { cost: number }[]): number[] {
+  const curve = [0, 0, 0, 0, 0, 0, 0, 0];
+  for (const p of picks) curve[manaCurveBucket(p.cost)]++;
+  return curve;
+}
+
 /**
  * 根据已解码卡组与卡牌库计算分析数据。
  * 未知 dbfId 仍计入曲线（按 0 费），其余字段忽略。
+ * 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）与主卡组一并计入曲线/类型/稀有度/尘/符文：
+ * 组这套牌同样要合成备牌区的卡，符文限制对备牌区也生效。
  */
 export function analyzeDeck(def: DeckDefinition, cardsDb: CardsDb): DeckAnalysis {
   const curve = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -34,12 +50,12 @@ export function analyzeDeck(def: DeckDefinition, cardsDb: CardsDb): DeckAnalysis
   let dust = 0;
   const runes = { blood: 0, frost: 0, unholy: 0 };
 
-  for (const [dbfId, count] of def.cards) {
+  const addCard = (dbfId: number, count: number): void => {
     const n = Math.max(0, Number(count) || 0);
-    if (!n) continue;
+    if (!n) return;
     const c = cardsDb.getByDbf(dbfId);
     const cost = c?.cost ?? 0;
-    const bucket = Math.min(7, Math.max(0, Math.floor(cost)));
+    const bucket = manaCurveBucket(cost);
     curve[bucket] += n;
 
     switch (c?.type) {
@@ -73,7 +89,10 @@ export function analyzeDeck(def: DeckDefinition, cardsDb: CardsDb): DeckAnalysis
       runes.frost = Math.max(runes.frost, Number(c.runeCost.frost ?? 0) || 0);
       runes.unholy = Math.max(runes.unholy, Number(c.runeCost.unholy ?? 0) || 0);
     }
-  }
+  };
+
+  for (const [dbfId, count] of def.cards) addCard(dbfId, count);
+  for (const sb of def.sideboards) addCard(sb.card, sb.count);
 
   return { curve, types, rarity, dust, runes };
 }

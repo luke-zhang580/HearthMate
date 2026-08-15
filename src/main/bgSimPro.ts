@@ -13,6 +13,14 @@
  * - 用 `AllCardsService.initializeCardsDb()` 拉 Firestone CDN 完整 ReferenceCard；
  *   成功后写入本地 `firestone-cards-enUS.json`，之后离线优先读缓存。
  * - Worker 内懒加载一次，主进程只做映射 + 派发，避免阻塞 80ms 广播节流。
+ *
+ * 【结果标记】本模块出口的 SimResult.engine 恒为 'pro'；简化引擎为 'basic'。
+ * Solo tracker 先展示 basic 占位（UI 显示「估算中」），pro 完成后覆盖；
+ * pro 失败/超时返回 null：Solo 可回退 full basic，Duo 必须隐藏结果，不能伪装 1v1。
+ *
+ * 【线程治理】worker 超时采用 generation 代次方案：先递增代次使旧线程
+ * 全部后续事件失效，terminate 完成后才放行队列，过期结果一律丢弃，
+ * 避免新旧线程并存时 inflight 结果串扰（见 armJobTimeout / ensureWorker）。
  */
 
 import { Worker } from 'node:worker_threads';
@@ -22,19 +30,42 @@ import type { BoardEntity } from '@firestone-hs/simulate-bgs-battle/dist/board-e
 import type { BgsBattleInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-battle-info';
 import type { BgsBoardInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-board-info';
 import type { BgsPlayerEntity } from '@firestone-hs/simulate-bgs-battle/dist/bgs-player-entity';
-import type { SimMinion, SimResult } from './bgSim';
+import { setBgSimPlaceholderMode, type SimMinion, type SimResult } from './bgSim';
+import { writeFileAtomic } from './fsSafe';
+
+export const BG_SIM_PRO_TIMEOUT_MS = 2500;
 
 const DEFAULT_ITERS = 2000;
 /** 缺省英雄（无英雄快照时占位；英雄技能/任务未建模） */
 const DEFAULT_HERO = 'TB_BaconShop_HERO_08';
 const DEFAULT_HP = 40;
 const CARDS_CACHE_NAME = 'firestone-cards-enUS.json';
+/** 单次模拟超时：略高于引擎 maxAcceptableDuration，防止 promise/线程挂死 */
+const DEFAULT_JOB_TIMEOUT_MS = 90_000;
 
 export interface SimProContext {
   myHero?: string;
   oppHero?: string;
   myTier?: number;
   oppTier?: number;
+  /** 当前有效生命（生命 + 护甲）；缺省时只用于胜率，不对外宣称致死率 */
+  myHealth?: number;
+  oppHealth?: number;
+  currentTurn?: number;
+  numberOfPlayersAlive?: number;
+  damageCapKnown?: boolean;
+  myTeammate?: {
+    board: SimMinion[];
+    hero?: string;
+    tier?: number;
+    health?: number;
+  };
+  oppTeammate?: {
+    board: SimMinion[];
+    hero?: string;
+    tier?: number;
+    health?: number;
+  };
 }
 
 let cacheDir = path.join(process.cwd(), '.hm-bg-sim-cache');
@@ -46,12 +77,20 @@ let nextJobId = 0;
 let activeJobId = 0;
 let worker: Worker | null = null;
 let workerBusy = false;
+/**
+ * worker 代次。不变量：任何「放弃」一个 worker 的路径（超时终止 / 崩溃 /
+ * shutdown）都必须先递增代次；每个 worker 的事件回调闭包记住自己的代次，
+ * 与当前代次不符的事件一律视为过期 → 旧线程迟到的结果不可能串扰新任务。
+ */
+let workerGeneration = 0;
+let jobTimeoutMs = DEFAULT_JOB_TIMEOUT_MS;
 let queued: {
   jobId: number;
   battleInfo: BgsBattleInfo;
   resolve: (r: SimResult | null) => void;
 } | null = null;
 const inflight = new Map<number, (r: SimResult | null) => void>();
+const jobTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 /** 由 main 在启动时注入 userData/cards，便于与 CardsDb 同目录缓存 */
 export function setBgSimProCacheDir(dir: string): void {
@@ -60,6 +99,13 @@ export function setBgSimProCacheDir(dir: string): void {
 
 export function setBgSimProEnabled(on: boolean): void {
   proEnabled = on;
+  // 双轨成本：pro 可用时 basic 只作「估算中」即时占位，缺省迭代数联动降低
+  setBgSimPlaceholderMode(on);
+}
+
+/** 测试可注入更短超时；生产保持默认 */
+export function setBgSimProJobTimeoutMs(ms: number): void {
+  jobTimeoutMs = Math.max(1, ms | 0);
 }
 
 export function getBgSimProCardsCachePath(): string {
@@ -88,31 +134,36 @@ export function simMinionToBoardEntity(
     friendly,
     taunt: !!m.taunt,
     divineShield: !!m.divineShield,
-    // 日志侧把 VENOMOUS 折叠为 poisonous；官方引擎二者皆可秒杀
     poisonous: !!m.poisonous,
-    venomous: !!m.poisonous,
+    venomous: !!m.venomous,
     reborn: !!m.reborn,
-    windfury: !!m.windfury,
+    // 该版本引擎按 windfury 固定打 2 次且 BoardEntity 无 megaWindfury 字段：
+    // 超级风怒折叠为风怒——第 3/4 次攻击是官方引擎侧的已知缺口（简化引擎已建模 4 次）
+    windfury: !!m.windfury || !!m.megaWindfury,
     definitelyDead: false,
     stealth: false,
-    cleave: false,
-    tavernTier: Math.max(1, (m.cost ?? 0) | 0) || 1,
+    cleave: !!m.cleave,
+    // 优先真实酒馆等级；旧快照无 techLevel 时退回 cost 兜底
+    tavernTier: Math.max(1, (m.techLevel ?? m.cost ?? 0) | 0) || 1,
   };
 }
 
 function buildPlayer(
   heroCardId: string | undefined,
   tier: number,
+  health: number | undefined,
   friendly: boolean,
 ): BgsPlayerEntity {
   return {
     cardId: heroCardId && heroCardId.length > 0 ? heroCardId : DEFAULT_HERO,
-    hpLeft: DEFAULT_HP,
+    hpLeft: Number.isFinite(health) ? Math.max(0, Number(health) | 0) : DEFAULT_HP,
     tavernTier: Math.max(1, tier | 0) || 1,
     heroPowers: [],
     questEntities: [],
     friendly,
     globalInfo: {},
+    // Tracker 冻结的是首攻前实战盘面，开战效果已经结算；禁止官方引擎再次触发。
+    startOfCombatDone: true,
   };
 }
 
@@ -120,6 +171,7 @@ function buildBoard(
   minions: SimMinion[],
   heroCardId: string | undefined,
   tier: number,
+  health: number | undefined,
   friendly: boolean,
   idStart: number,
 ): { board: BgsBoardInfo; nextId: number } {
@@ -131,7 +183,7 @@ function buildBoard(
   }
   return {
     board: {
-      player: buildPlayer(heroCardId, tier, friendly),
+      player: buildPlayer(heroCardId, tier, health, friendly),
       board,
       secrets: [],
     },
@@ -146,59 +198,145 @@ export function buildBattleInfo(
   ctx: SimProContext = {},
   iterations: number = DEFAULT_ITERS,
 ): BgsBattleInfo {
-  const my = buildBoard(mine, ctx.myHero, ctx.myTier ?? 1, true, 1);
-  const their = buildBoard(opp, ctx.oppHero, ctx.oppTier ?? 1, false, my.nextId);
+  // 当前引擎在 Duo 主盘为空时会直接结束该侧，忽略仍有随从的 teammateBoard。
+  // 将仍能出战的队友完整提升为主盘（连同英雄/等级/生命），原空盘降为 teammate。
+  const myPromote =
+    !!ctx.myTeammate &&
+    !mine.some((minion) => (minion.health | 0) > 0) &&
+    ctx.myTeammate.board.some((minion) => (minion.health | 0) > 0);
+  const oppPromote =
+    !!ctx.oppTeammate &&
+    !opp.some((minion) => (minion.health | 0) > 0) &&
+    ctx.oppTeammate.board.some((minion) => (minion.health | 0) > 0);
+  const myMain = myPromote ? ctx.myTeammate!.board : mine;
+  const oppMain = oppPromote ? ctx.oppTeammate!.board : opp;
+  const my = buildBoard(
+    myMain,
+    myPromote ? ctx.myTeammate!.hero : ctx.myHero,
+    myPromote ? (ctx.myTeammate!.tier ?? 1) : (ctx.myTier ?? 1),
+    myPromote ? ctx.myTeammate!.health : ctx.myHealth,
+    true,
+    1,
+  );
+  const their = buildBoard(
+    oppMain,
+    oppPromote ? ctx.oppTeammate!.hero : ctx.oppHero,
+    oppPromote ? (ctx.oppTeammate!.tier ?? 1) : (ctx.oppTier ?? 1),
+    oppPromote ? ctx.oppTeammate!.health : ctx.oppHealth,
+    false,
+    my.nextId,
+  );
+  const myMateInput = myPromote
+    ? { board: mine, hero: ctx.myHero, tier: ctx.myTier, health: ctx.myHealth }
+    : ctx.myTeammate;
+  const oppMateInput = oppPromote
+    ? { board: opp, hero: ctx.oppHero, tier: ctx.oppTier, health: ctx.oppHealth }
+    : ctx.oppTeammate;
+  const myTeammate = myMateInput
+    ? buildBoard(
+        myMateInput.board,
+        myMateInput.hero,
+        myMateInput.tier ?? 1,
+        myMateInput.health,
+        true,
+        their.nextId,
+      )
+    : undefined;
+  const oppTeammate = oppMateInput
+    ? buildBoard(
+        oppMateInput.board,
+        oppMateInput.hero,
+        oppMateInput.tier ?? 1,
+        oppMateInput.health,
+        false,
+        myTeammate?.nextId ?? their.nextId,
+      )
+    : undefined;
   return {
     playerBoard: my.board,
     opponentBoard: their.board,
+    ...(myTeammate ? { playerTeammateBoard: myTeammate.board } : {}),
+    ...(oppTeammate ? { opponentTeammateBoard: oppTeammate.board } : {}),
     options: {
       numberOfSimulations: Math.max(1, iterations | 0),
       skipInfoLogs: true,
       includeOutcomeSamples: false,
       intermediateResults: 0,
+      // 静音引擎自带的超时长警告。引擎把 hide 标志与 60s 早停绑在同一条件上，
+      // 因此这里的 maxAcceptableDuration 不会真正截断；实际上限是下方 90s worker 超时。
       hideMaxSimulationDurationWarning: true,
       maxAcceptableDuration: 60_000,
+      applyDamageCap: ctx.damageCapKnown === true,
     },
     gameState: {
-      currentTurn: 1,
+      currentTurn: Math.max(1, ctx.currentTurn ?? 1),
       anomalies: [],
+      ...(ctx.numberOfPlayersAlive != null
+        ? { numberOfPlayersAlive: Math.max(1, ctx.numberOfPlayersAlive | 0) }
+        : {}),
     },
   };
+}
+
+function settleJob(jobId: number, result: SimResult | null): void {
+  const t = jobTimers.get(jobId);
+  if (t) {
+    clearTimeout(t);
+    jobTimers.delete(jobId);
+  }
+  const resolve = inflight.get(jobId);
+  inflight.delete(jobId);
+  if (!resolve) return;
+  // 已被更新的任务：丢弃结果
+  if (jobId !== activeJobId) resolve(null);
+  else resolve(result);
+}
+
+function rejectAll(result: SimResult | null): void {
+  for (const id of [...inflight.keys()]) settleJob(id, result);
+  if (queued) {
+    queued.resolve(null);
+    queued = null;
+  }
 }
 
 function ensureWorker(): Worker {
   if (worker) return worker;
   shuttingDown = false;
   const workerPath = path.join(__dirname, 'bgSimPro.worker.js');
-  worker = new Worker(workerPath);
-  worker.on('message', (msg: { jobId: number; result: SimResult | null }) => {
-    const resolve = inflight.get(msg.jobId);
-    inflight.delete(msg.jobId);
-    workerBusy = false;
-    if (resolve) {
-      // 已被更新的任务：丢弃结果
-      if (msg.jobId !== activeJobId) resolve(null);
-      else resolve(msg.result);
+  const w = new Worker(workerPath);
+  // 本线程的代次；见 workerGeneration 注释的不变量
+  const gen = ++workerGeneration;
+  worker = w;
+  w.on('message', (msg: { jobId: number; result: SimResult | null }) => {
+    if (gen !== workerGeneration) {
+      // 过期代次（已超时终止/被替换）的迟到结果：丢弃，不得覆盖新任务
+      settleJob(msg.jobId, null);
+      return;
     }
+    // 归一 engine 标记：官方引擎结果必须与 basic 占位可区分
+    settleJob(msg.jobId, msg.result ? { ...msg.result, engine: 'pro' as const } : null);
+    workerBusy = false;
     flushQueue();
   });
-  worker.on('error', (err) => {
+  w.on('error', (err) => {
     console.warn('[bgSimPro] worker error', err);
-    for (const [, resolve] of inflight) resolve(null);
-    inflight.clear();
-    workerBusy = false;
+    if (gen !== workerGeneration) return;
+    workerGeneration++; // 废弃该代次：其后续 message/exit 全部失效
     worker = null;
-    if (queued) {
-      queued.resolve(null);
-      queued = null;
-    }
+    workerBusy = false;
+    rejectAll(null);
   });
-  worker.on('exit', (code) => {
+  w.on('exit', (code) => {
     if (!shuttingDown && code !== 0) console.warn('[bgSimPro] worker exit', code);
+    if (gen !== workerGeneration) return;
+    workerGeneration++;
     worker = null;
     workerBusy = false;
+    // exit 不一定伴随 error：必须把挂起的 promise 结掉，否则永不 resolve
+    rejectAll(null);
   });
-  return worker;
+  return w;
 }
 
 function flushQueue(): void {
@@ -206,6 +344,49 @@ function flushQueue(): void {
   const job = queued;
   queued = null;
   dispatch(job.jobId, job.battleInfo, job.resolve);
+}
+
+function armJobTimeout(jobId: number): void {
+  const prev = jobTimers.get(jobId);
+  if (prev) clearTimeout(prev);
+  const t = setTimeout(() => {
+    jobTimers.delete(jobId);
+    // 调用方立即拿到 null；Tracker 的 Solo 可回退 basic，Duo 必须 fail-closed。
+    settleJob(jobId, null);
+    // 视为卡住。先递增代次使旧线程一切后续事件失效；workerBusy 保持 true，
+    // terminate 完成后才 flushQueue —— 新任务此间只排队，绝不与旧线程并存，
+    // 旧线程 inflight 的迟到结果按代次丢弃（修复超时竞态串扰）。
+    const staleGen = ++workerGeneration;
+    const hung = worker;
+    worker = null;
+    if (!hung) {
+      workerBusy = false;
+      flushQueue();
+      return;
+    }
+    // terminate 理论上可能永不 settle（原生线程卡死）：加 5s 看门狗兜底放行队列，
+    // 二者谁先到都只放行一次；迟到的另一方因 released 标志跳过。
+    let released = false;
+    const releaseStale = (): void => {
+      if (released) return;
+      released = true;
+      // 等待期间代次又变了（如 shutdown / 崩溃路径）：由新状态自行管理
+      if (workerGeneration !== staleGen) return;
+      workerBusy = false;
+      flushQueue();
+    };
+    const guard = setTimeout(releaseStale, 5000);
+    guard.unref?.();
+    void hung
+      .terminate()
+      .catch(() => undefined)
+      .then(() => {
+        clearTimeout(guard);
+        releaseStale();
+      });
+  }, jobTimeoutMs);
+  t.unref?.();
+  jobTimers.set(jobId, t);
 }
 
 function dispatch(
@@ -217,6 +398,7 @@ function dispatch(
     const w = ensureWorker();
     workerBusy = true;
     inflight.set(jobId, resolve);
+    armJobTimeout(jobId);
     w.postMessage({
       type: 'run',
       jobId,
@@ -225,14 +407,17 @@ function dispatch(
     });
   } catch (e) {
     console.warn('[bgSimPro] dispatch failed', e);
-    resolve(null);
+    // inflight 已登记则 settleJob 负责 resolve；未登记（ensureWorker 抛错）才直接 resolve
+    if (inflight.has(jobId)) settleJob(jobId, null);
+    else resolve(null);
     workerBusy = false;
   }
 }
 
 /**
- * 官方引擎模拟。失败 / 丢弃旧任务 → null。
- * 默认 2000 次；在 worker_threads 中执行。
+ * 官方引擎模拟。失败 / 超时 / 丢弃旧任务 → null；由调用方按模式决定：
+ * Tracker Solo 回退 full basic，Duo 隐藏结果并 fail-closed。
+ * 成功结果恒带 engine:'pro'。默认 2000 次；在 worker_threads 中执行。
  */
 export function simulateBattlePro(
   mine: SimMinion[],
@@ -270,7 +455,8 @@ export async function ensureBgSimProCards(): Promise<boolean> {
   try {
     if (fs.existsSync(cachePath)) {
       const raw = fs.readFileSync(cachePath, 'utf8');
-      const arr = JSON.parse(raw) as unknown[];
+      const parsed = JSON.parse(raw) as unknown[] | { cards?: unknown[] };
+      const arr = Array.isArray(parsed) ? parsed : parsed.cards;
       if (Array.isArray(arr) && arr.length > 0) return true;
     }
   } catch {
@@ -282,8 +468,11 @@ export async function ensureBgSimProCards(): Promise<boolean> {
     await cards.initializeCardsDb();
     const all = cards.getCards();
     if (!all?.length) return false;
-    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-    fs.writeFileSync(cachePath, JSON.stringify(all));
+    // 原子写（内部会建目录）：防中途崩溃留下半截 JSON 毒化缓存
+    writeFileAtomic(
+      cachePath,
+      JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }),
+    );
     return true;
   } catch (e) {
     console.warn('[bgSimPro] ensureBgSimProCards failed', e);
@@ -295,12 +484,10 @@ export async function ensureBgSimProCards(): Promise<boolean> {
 export async function shutdownBgSimPro(): Promise<void> {
   shuttingDown = true;
   activeJobId = 0;
-  if (queued) {
-    queued.resolve(null);
-    queued = null;
-  }
-  for (const [, resolve] of inflight) resolve(null);
-  inflight.clear();
+  workerGeneration++; // 使一切在途 worker 事件 / 迟到结果失效
+  rejectAll(null);
+  for (const t of jobTimers.values()) clearTimeout(t);
+  jobTimers.clear();
   if (worker) {
     const w = worker;
     worker = null;

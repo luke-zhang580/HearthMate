@@ -1,5 +1,5 @@
 /**
- * 回放工具卡牌缓存加载：优先标准 v5 路径，失败则兼容旧 cards-*.json。
+ * 回放工具卡牌缓存加载：优先标准 CardsDb 缓存路径，失败则兼容旧 cards-*.json。
  * 从 replay.ts 拆出以便单测，避免 import 工具入口时执行 CLI main。
  */
 import * as fs from 'node:fs';
@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { CardsDb, type CardData } from '../cards';
 
 /**
- * 加载回放用卡牌库：优先 CardsDb 标准路径（cards-{locale}-v5.json），
+ * 加载回放用卡牌库：优先 CardsDb 标准路径（cards-{locale}-v6.json），
  * 失败则尝试目录下任意 cards-*.json（兼容旧缓存文件名）并用 loadFromArray 注入。
  */
 export async function loadReplayCardsDb(

@@ -1,0 +1,82 @@
+/**
+ * 发行版本比较（无 electron 依赖，便于单测）。
+ * 只认 major.minor.patch，可选 v 前缀与 -pre 标识；解析失败视为不更新。
+ */
+export function isNewerVersion(remote: string, local: string): boolean {
+  const parse = (v: string): [number, number, number, string] | null => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v.trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ''] : null;
+  };
+  const r = parse(remote);
+  const l = parse(local);
+  if (!r || !l) return false;
+  for (let i = 0; i < 3; i++) {
+    const rv = r[i] as number;
+    const lv = l[i] as number;
+    if (rv !== lv) return rv > lv;
+  }
+  // 同核心版本：稳定版高于预发行；两个预发行按标识符字典序做保守比较。
+  if (!r[3] && l[3]) return true;
+  if (r[3] && !l[3]) return false;
+  return r[3] > l[3];
+}
+
+/** GitHub latest tag：比本地新则返回规范化 `vX.Y.Z`；否则 undefined */
+export function newerReleaseTag(tagName: unknown, localVersion: string): string | undefined {
+  const tag = typeof tagName === 'string' ? tagName.trim() : '';
+  if (!tag) return undefined;
+  const remote = tag.replace(/^v/i, '');
+  const local = localVersion.replace(/^v/i, '');
+  if (!remote || !isNewerVersion(remote, local)) return undefined;
+  return `v${remote}`;
+}
+
+/** GitHub latest 发行接口；仅放行 `owner/repo`，空串与脏路径不发网 */
+export function githubReleasesLatestUrl(ownerRepo: string): string | undefined {
+  const repo = ownerRepo.trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return undefined;
+  return `https://api.github.com/repos/${repo}/releases/latest`;
+}
+
+export function githubReleaseTagName(data: unknown): unknown {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
+  return (data as { tag_name?: unknown }).tag_name;
+}
+
+export function updateCheckAllowed(
+  url: string | undefined,
+  checkUpdates: boolean,
+): url is string {
+  return !!url && checkUpdates;
+}
+
+export function githubReleaseFetchOk(ok: boolean): boolean {
+  return ok;
+}
+
+export function githubReleaseShouldNotify(tag: string | undefined): tag is string {
+  return !!tag;
+}
+
+export const GITHUB_RELEASES_USER_AGENT = 'HearthMate';
+
+export function githubReleasesFetchHeaders(): { Accept: string; 'User-Agent': string } {
+  return { Accept: 'application/vnd.github+json', 'User-Agent': GITHUB_RELEASES_USER_AGENT };
+}
+
+export function updateSourceConfigured(ownerRepo: string): boolean {
+  return !!githubReleasesLatestUrl(ownerRepo);
+}
+
+/** package.json 的 version 字段；缺省/非法回退 0.0.0 */
+export function readPackageVersion(json: string): string {
+  try {
+    const pkg = JSON.parse(json) as { version?: unknown };
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/** 启动后延迟检查，避免抢启动带宽 */
+export const UPDATE_CHECK_DELAY_MS = 10_000;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CardsDb, CardData } from '../cards';
-import { analyzeDeck } from '../deckAnalysis';
+import { analyzeDeck, manaCurveBucket, picksToCurve } from '../deckAnalysis';
 import { DeckDefinition } from '../deckstring';
 
 function fakeDb(cards: CardData[]): CardsDb {
@@ -125,6 +125,66 @@ test('analyzeDeck: 曲线 / 类型 / 尘 / 符文', () => {
 
   // 符文：各系取最大值 → 血2 / 霜1 / 邪2
   assert.deepEqual(a.runes, { blood: 2, frost: 1, unholy: 2 });
+});
+
+test('analyzeDeck: 备牌区计入曲线/类型/尘/符文', () => {
+  const db = fakeDb([
+    {
+      id: 'MAIN_1',
+      dbfId: 1,
+      name: '一费随从',
+      cost: 1,
+      type: 'MINION',
+      rarity: 'COMMON',
+      set: 'EXPERT1',
+    },
+    {
+      id: 'SB_WEP',
+      dbfId: 3,
+      name: '三费武器',
+      cost: 3,
+      type: 'WEAPON',
+      rarity: 'EPIC',
+      set: 'EXPERT1',
+    },
+    {
+      id: 'SB_DK',
+      dbfId: 6,
+      name: '血2卡',
+      cost: 2,
+      type: 'SPELL',
+      rarity: 'COMMON',
+      set: 'EXPERT1',
+      runeCost: { blood: 2, frost: 0, unholy: 0 },
+    },
+  ]);
+
+  const def: DeckDefinition = {
+    format: 2,
+    heroes: [0],
+    cards: [[1, 2]],
+    sideboards: [
+      { card: 3, owner: 1, count: 1 },
+      { card: 6, owner: 1, count: 1 },
+    ],
+  };
+
+  const a = analyzeDeck(def, db);
+  // 曲线：主卡组 1 费 ×2；备牌区 2 费 ×1、3 费 ×1
+  assert.deepEqual(a.curve, [0, 2, 1, 1, 0, 0, 0, 0]);
+  assert.equal(manaCurveBucket(7), 7);
+  assert.equal(manaCurveBucket(12), 7);
+  assert.equal(manaCurveBucket(-1), 0);
+  assert.deepEqual(picksToCurve([{ cost: 0 }, { cost: 1 }, { cost: 7 }, { cost: 8 }]), [1, 1, 0, 0, 0, 0, 0, 2]);
+  assert.equal(a.types.minion, 2);
+  assert.equal(a.types.spell, 1);
+  assert.equal(a.types.weapon, 1);
+  assert.equal(a.rarity.common, 3);
+  assert.equal(a.rarity.epic, 1);
+  // 尘：40×2 + 400 + 40 = 520（备牌区的卡同样要合成）
+  assert.equal(a.dust, 520);
+  // 符文限制对备牌区同样生效
+  assert.deepEqual(a.runes, { blood: 2, frost: 0, unholy: 0 });
 });
 
 test('analyzeDeck: 空卡组与未知卡', () => {

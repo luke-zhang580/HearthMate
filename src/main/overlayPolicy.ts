@@ -1,0 +1,363 @@
+/** overlay / 剪贴板轮询策略，无 electron 依赖。 */
+
+export function clipboardPollIntervalMs(hiddenToTray: boolean, hsRunning: boolean): number {
+  if (hiddenToTray && !hsRunning) return 8000;
+  return 2000;
+}
+
+export function clipboardHiddenToTray(
+  minimizeToTray: boolean,
+  windowOpen: boolean,
+  visible: boolean,
+): boolean {
+  return minimizeToTray && windowOpen && !visible;
+}
+
+export function clipboardWatchEnabled(enabled: boolean | undefined): boolean {
+  return !!enabled;
+}
+
+export function instancePresent<T extends object>(
+  instance: T | null | undefined,
+): instance is T {
+  return !!instance;
+}
+
+export function trayShouldCreate(minimizeToTray: boolean): boolean {
+  return !!minimizeToTray;
+}
+
+export function trayIconNeedsEmptyFallback(empty: boolean): boolean {
+  return empty;
+}
+
+export function trayDisabledShouldRevealMain(
+  windowOpen: boolean,
+  visible: boolean,
+  smoke: boolean,
+): boolean {
+  return windowOpen && !visible && !smoke;
+}
+
+export function gameIsMyTurn(game: { inGame?: boolean; myTurn?: boolean } | null | undefined): boolean {
+  return !!(game?.inGame && game.myTurn);
+}
+
+export function gameIsInProgress(game: { inGame?: boolean } | null | undefined): boolean {
+  return !!game?.inGame;
+}
+
+export function gameHasResult(game: { result?: unknown } | null | undefined): boolean {
+  return !!game?.result;
+}
+
+export function settingEnabled(enabled: boolean | undefined): boolean {
+  return !!enabled;
+}
+
+export function overlayShouldShow(opts: {
+  overlayEnabled: boolean;
+  overlayPreview: boolean;
+  hideWhenHsExited: boolean;
+  inGame: boolean;
+  sceneGameplay: boolean;
+  /** LoadingScreen DRAFT 或内存侧车读到三张候选 */
+  arenaDrafting?: boolean;
+}): boolean {
+  if (!opts.overlayEnabled) return false;
+  if (opts.overlayPreview) return true;
+  if (opts.hideWhenHsExited) return false;
+  return opts.inGame || opts.sceneGameplay || !!opts.arenaDrafting;
+}
+
+export type OppDeckRowPctKind = 'draw' | 'holdKnown' | 'none';
+
+/**
+ * overlay 对手卡组百分比列只表达一种含义：
+ * 有剩余且模型可信 → 下一抽；已揭示在手 → 短标记；持有%只进 tooltip，不与抽牌%并列。
+ */
+export function oppDeckRowPctKind(opts: {
+  remaining: number;
+  deckModelReliable: boolean;
+  holdChance?: number;
+}): OppDeckRowPctKind {
+  if (opts.remaining > 0 && opts.deckModelReliable) return 'draw';
+  if (opts.remaining === 0 && opts.holdChance === 100) return 'holdKnown';
+  return 'none';
+}
+
+/** 仅本地 file:// 页面允许写入已净化剪贴板；其它权限一律拒绝 */
+export function rendererClipboardWriteAllowed(url: string, permission: string): boolean {
+  return url.startsWith('file://') && permission === 'clipboard-sanitized-write';
+}
+
+export function webContentsUrlOrEmpty(url: string | undefined | null): string {
+  return url ?? '';
+}
+
+/** 主窗口 / overlay / 独立面板共用：沙箱 + 隔离 + 禁 node；打包后关 DevTools */
+export function rendererWebPreferences(preload: string, packaged: boolean): {
+  preload: string;
+  contextIsolation: true;
+  nodeIntegration: false;
+  sandbox: true;
+  devTools: boolean;
+} {
+  return {
+    preload,
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    devTools: !packaged,
+  };
+}
+
+/**
+ * 独立面板与全屏 overlay 互斥；主播遮罩只能画在全屏层，因此 streamerMode 时仍显示全屏。
+ */
+export function fullscreenOverlayShouldShow(opts: {
+  extraWindows: boolean;
+  streamerMode: boolean;
+  overlayShouldShow: boolean;
+}): boolean {
+  if (opts.extraWindows && !opts.streamerMode) return false;
+  return opts.overlayShouldShow;
+}
+
+/** 锁定穿透时永远忽略鼠标；否则跟 hover 请求走 */
+export function overlayClickThroughIgnore(locked: boolean, ignore: boolean): boolean {
+  return locked || ignore;
+}
+
+export function overlayIgnoreUnchanged(next: boolean, current: boolean): boolean {
+  return next === current;
+}
+
+/** 强制刷新穿透：先写成与锁定态相反，applyOverlayIgnore 才会真正 setIgnoreMouseEvents */
+export function overlayIgnoringForceRefreshSeed(locked: boolean): boolean {
+  return !locked;
+}
+
+export function isDevToolsToggleKey(input: { key?: string; type?: string }): boolean {
+  return input.key === 'F12' && input.type === 'keyDown';
+}
+
+export function devToolsToggleShouldBind(packaged: boolean): boolean {
+  return !packaged;
+}
+
+/** 托盘模式：非退出关闭改隐藏 */
+export function mainWindowCloseShouldHide(isQuitting: boolean, minimizeToTray: boolean): boolean {
+  return !isQuitting && minimizeToTray;
+}
+
+/** inGame 且 myTurn 从 false→true 时任务栏闪烁 */
+export function shouldFlashTurn(notifyEnabled: boolean, myTurn: boolean, lastMyTurn: boolean): boolean {
+  return notifyEnabled && myTurn && !lastMyTurn;
+}
+
+/** 独立面板 URL：只放行 deck / opp，避免把任意字符串写进 search */
+export function extraPanelSearch(panel: 'deck' | 'opp'): string {
+  return panel === 'opp' ? 'panel=opp' : 'panel=deck';
+}
+
+export function extraWindowsShouldOpen(enabled: boolean): boolean {
+  return !!enabled;
+}
+
+export function extraWindowsShouldClose(enabled: boolean): boolean {
+  return !enabled;
+}
+
+/** 广播去重：剥离每次必变的 seq 后再序列化 */
+export function stateContentKey<T extends { seq: number }>(state: T): string {
+  return JSON.stringify({ ...state, seq: 0 });
+}
+
+/** 热键加速键：空白视为未配置 */
+export function overlayHotkeyAccel(raw: string | undefined | null): string {
+  return raw?.trim() ?? '';
+}
+
+export function overlayHotkeyShouldRegister(accel: string): boolean {
+  return !!accel;
+}
+
+export function lastSentStateMissing(state: unknown): boolean {
+  return !state;
+}
+
+export function overlayHotkeyRegisterFailed(ok: boolean): boolean {
+  return !ok;
+}
+
+export function runningPackagedBuild(packaged: boolean): boolean {
+  return packaged;
+}
+
+export function hasActiveTimer<T>(timer: T | null | undefined): timer is T {
+  return timer != null;
+}
+
+export function timerShouldUnref<T extends { unref?: () => unknown }>(
+  timer: T | null | undefined,
+): timer is T & { unref: () => unknown } {
+  return typeof timer?.unref === 'function';
+}
+
+export function broadcastAlreadyScheduled(timer: unknown): boolean {
+  return hasActiveTimer(timer);
+}
+
+export function shutdownAlreadyDone(didShutdown: boolean): boolean {
+  return didShutdown;
+}
+
+export function processIsQuitting(isQuitting: boolean): boolean {
+  return isQuitting;
+}
+
+export function extraPanelNeedsCreate(open: boolean): boolean {
+  return !open;
+}
+
+export function extraPanelIsDeck(panel: 'deck' | 'opp'): boolean {
+  return panel === 'deck';
+}
+
+export function extraPanelTitleKey(panel: 'deck' | 'opp'): 'win.extraDeckTitle' | 'win.extraOppTitle' {
+  return extraPanelIsDeck(panel) ? 'win.extraDeckTitle' : 'win.extraOppTitle';
+}
+
+export function extraPanelTitleFallback(panel: 'deck' | 'opp'): string {
+  return extraPanelIsDeck(panel) ? 'HearthMate — Deck' : 'HearthMate — Opponent';
+}
+
+export function extraPanelBoundsSettingKey(
+  panel: 'deck' | 'opp',
+): 'extraWinDeckBounds' | 'extraWinOppBounds' {
+  return extraPanelIsDeck(panel) ? 'extraWinDeckBounds' : 'extraWinOppBounds';
+}
+
+export function overlayBoundsNeedFit(match: boolean): boolean {
+  return !match;
+}
+
+export function mainWindowNeedsRestore(minimized: boolean): boolean {
+  return minimized;
+}
+
+export function stateContentKeyReady(json: string | undefined): json is string {
+  return json !== undefined;
+}
+
+/** 开关关闭时不下发该状态字段（obs/twitch/http overlay/内存侧车） */
+export function whenEnabled<T>(enabled: boolean, value: T): T | undefined {
+  return enabled ? value : undefined;
+}
+
+/** 托盘驻留：有托盘且非退出时，窗口全关也不退出 */
+export function shouldStayAliveForTray(hasTray: boolean, isQuitting: boolean): boolean {
+  return hasTray && !isQuitting;
+}
+
+export function extraWindowReady(exists: boolean, destroyed: boolean): boolean {
+  return exists && !destroyed;
+}
+
+export const OVERLAY_ALWAYS_ON_TOP_LEVEL = 'screen-saver' as const;
+
+export function overlayIgnoreMouseOpts(): { forward: true } {
+  return { forward: true };
+}
+
+export function windowOpenHandlerDeny(): { action: 'deny' } {
+  return { action: 'deny' };
+}
+
+export function mainWindowReadyShouldShow(smoke: boolean): boolean {
+  return !smoke;
+}
+
+export function serviceWorkStillWanted(isQuitting: boolean, enabled: boolean): boolean {
+  return !isQuitting && enabled;
+}
+
+export function stateContentUnchanged(json: string | undefined, lastJson: string): boolean {
+  return json !== undefined && json === lastJson;
+}
+
+export function skipUnchangedStatePush(unchanged: boolean, alreadyPushed: boolean): boolean {
+  return unchanged && alreadyPushed;
+}
+
+export function updateCheckShouldSchedule(checkUpdates: boolean, alreadyScheduled: boolean): boolean {
+  return checkUpdates && !alreadyScheduled;
+}
+
+export function clipboardPollIntervalUnchanged(
+  hasTimer: boolean,
+  currentMs: number,
+  nextMs: number,
+): boolean {
+  return hasTimer && currentMs === nextMs;
+}
+
+export function generationStillCurrent(generation: number, current: number): boolean {
+  return generation === current;
+}
+
+export function windowIsOpen<T extends { isDestroyed(): boolean }>(
+  win: T | null | undefined,
+): win is T {
+  return extraWindowReady(!!win, !!win?.isDestroyed());
+}
+
+export function windowIsVisible(visible: boolean | undefined): boolean {
+  return !!visible;
+}
+
+export function nativeDialogParent<T extends { isDestroyed(): boolean }>(
+  win: T | null | undefined,
+): T | undefined {
+  return windowIsOpen(win) ? win : undefined;
+}
+
+export function windowContentsSendable<
+  T extends { isDestroyed(): boolean; webContents: { isDestroyed(): boolean } },
+>(win: T | null | undefined): win is T {
+  return windowIsOpen(win) && !win.webContents.isDestroyed();
+}
+
+/** 独立面板 / 全屏 overlay 的 showInactive / hide，避免无变化时反复调用 */
+export function windowVisibilityAction(shouldShow: boolean, isVisible: boolean): 'show' | 'hide' | 'none' {
+  if (shouldShow && !isVisible) return 'show';
+  if (!shouldShow && isVisible) return 'hide';
+  return 'none';
+}
+
+export function windowVisibilityShouldShow(action: 'show' | 'hide' | 'none'): boolean {
+  return action === 'show';
+}
+
+export function windowVisibilityShouldHide(action: 'show' | 'hide' | 'none'): boolean {
+  return action === 'hide';
+}
+
+/** 多窗口 state 推送合并窗口 */
+export const BROADCAST_DEBOUNCE_MS = 80;
+
+/** Windows 上炉石已退出则隐藏 overlay；其它平台不跟进程走 */
+export function hideOverlayWhenHsExited(platform: string, hsProcessRunning: boolean): boolean {
+  return platform === 'win32' && !hsProcessRunning;
+}
+
+export function overlaySceneFlags(
+  scene: string | undefined,
+  hasArenaChoices: boolean,
+): { sceneGameplay: boolean; arenaDrafting: boolean } {
+  return {
+    sceneGameplay: scene === 'GAMEPLAY',
+    arenaDrafting: scene === 'DRAFT' || hasArenaChoices,
+  };
+}

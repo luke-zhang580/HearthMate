@@ -236,3 +236,71 @@ test('tracker: same-turn board overwrite (live attach grows then replaces)', () 
     ['BG_MY_A'],
   );
 });
+
+test('tracker: 战棋快照按 ZONE_POSITION 保留真实左右顺序', () => {
+  const tracker = new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHeader(),
+      ...fullEntity(20, 'BG_MY_A', 'PLAY', 1, 'MINION', { ZONE_POSITION: 2 }),
+      ...fullEntity(21, 'BG_MY_B', 'PLAY', 1, 'MINION', { ZONE_POSITION: 1 }),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=3'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=0'),
+      P('TAG_CHANGE Entity=RivalA#1 tag=CURRENT_PLAYER value=1'),
+      ...fullEntity(50, 'BG_OPP_A', 'PLAY', 2, 'MINION', { ZONE_POSITION: 2 }),
+      ...fullEntity(51, 'BG_OPP_B', 'PLAY', 2, 'MINION', { ZONE_POSITION: 1 }),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=4'),
+      P('TAG_CHANGE Entity=RivalA#1 tag=CURRENT_PLAYER value=0'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    ],
+    false,
+  );
+  const bg = tracker.bgVM()!;
+  assert.deepEqual(bg.myCombatBoard?.cards.map((c) => c.cardId), ['BG_MY_B', 'BG_MY_A']);
+  assert.deepEqual(
+    bg.heroes.find((h) => h.isNextOpponent)?.lastBoard?.map((c) => c.cardId),
+    ['BG_OPP_B', 'BG_OPP_A'],
+  );
+});
+
+test('tracker: 首次攻击后冻结初始阵容，亡语召唤与死者移区不污染历史', () => {
+  const tracker = new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHeader(),
+      ...fullEntity(20, 'BG_MY_A', 'PLAY', 1, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=3'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=0'),
+      P('TAG_CHANGE Entity=RivalA#1 tag=CURRENT_PLAYER value=1'),
+      ...fullEntity(50, 'BG_OPP_A', 'PLAY', 2, 'MINION'),
+      ...fullEntity(51, 'BG_OPP_B', 'PLAY', 2, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=20 tag=ATK value=17'),
+      P(
+        'BLOCK_START BlockType=ATTACK Entity=[entityName=A id=50 zone=PLAY zonePos=1 cardId=BG_OPP_A player=2] EffectCardId= EffectIndex=-1 Target=[entityName=Mine id=20 zone=PLAY zonePos=1 cardId=BG_MY_A player=1] SubOption=-1',
+      ),
+      P('BLOCK_END'),
+      P(
+        'TAG_CHANGE Entity=[entityName=A id=50 zone=PLAY zonePos=1 cardId=BG_OPP_A player=2] tag=ZONE value=GRAVEYARD ',
+      ),
+      ...fullEntity(52, 'BG_DEATHRATTLE_TOKEN', 'PLAY', 2, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=4'),
+      P('TAG_CHANGE Entity=RivalA#1 tag=CURRENT_PLAYER value=0'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    ],
+    false,
+  );
+  assert.deepEqual(
+    tracker
+      .bgVM()!
+      .heroes.find((h) => h.isNextOpponent)
+      ?.lastBoard?.map((c) => c.cardId)
+      .sort(),
+    ['BG_OPP_A', 'BG_OPP_B'],
+  );
+  assert.equal(tracker.bgVM()!.myCombatBoard?.cards[0]?.atk, 17);
+});

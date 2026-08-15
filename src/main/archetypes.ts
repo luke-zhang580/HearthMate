@@ -14,9 +14,44 @@ interface ArchetypesFile {
   archetypes?: Archetype[];
 }
 
+const MAX_ARCHETYPES = 1000;
+const MAX_CORE_CARDS = 100;
+
+function isValidArchetype(v: unknown): v is Archetype {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const a = v as Record<string, unknown>;
+  const name = a.name;
+  if (!name || typeof name !== 'object' || Array.isArray(name)) return false;
+  const names = name as Record<string, unknown>;
+  if (
+    typeof a.id !== 'string' ||
+    a.id.length === 0 ||
+    a.id.length > 128 ||
+    typeof a.klass !== 'string' ||
+    a.klass.length === 0 ||
+    a.klass.length > 64 ||
+    typeof names.zh !== 'string' ||
+    names.zh.length === 0 ||
+    names.zh.length > 200 ||
+    typeof names.en !== 'string' ||
+    names.en.length === 0 ||
+    names.en.length > 200 ||
+    !Array.isArray(a.coreCards) ||
+    a.coreCards.length === 0 ||
+    a.coreCards.length > MAX_CORE_CARDS ||
+    !a.coreCards.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128) ||
+    !Number.isInteger(a.minMatches) ||
+    (a.minMatches as number) < 1 ||
+    (a.minMatches as number) > a.coreCards.length
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** 去掉 CORE_ 前缀，便于核心系列与经典 id 对齐比较 */
 export function normalizeCardId(cardId: string): string {
-  return cardId.replace(/^CORE_/, '');
+  return cardId.replace(/^(CORE_|VAN_)/i, '');
 }
 
 /**
@@ -28,20 +63,21 @@ export class ArchetypeDb {
 
   /** 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试 */
   loadFromFiles(paths: string[]): void {
+    this.list = [];
     for (const f of paths) {
       try {
         if (!fs.existsSync(f)) continue;
-        const raw = JSON.parse(fs.readFileSync(f, 'utf8')) as ArchetypesFile;
-        if (!Array.isArray(raw.archetypes)) continue;
-        this.list = raw.archetypes.filter(
-          (a) =>
-            a &&
-            typeof a.id === 'string' &&
-            typeof a.klass === 'string' &&
-            a.name &&
-            Array.isArray(a.coreCards) &&
-            typeof a.minMatches === 'number',
-        );
+        const maxBytes = 5 * 1024 * 1024;
+        const inAsar = /\.asar(?:[\\/]|$)/i.test(f);
+        if (!inAsar && fs.statSync(f).size > maxBytes) continue;
+        const text = fs.readFileSync(f, 'utf8');
+        if (Buffer.byteLength(text, 'utf8') > maxBytes) continue;
+        const raw = JSON.parse(text) as ArchetypesFile | null;
+        if (!raw || !Array.isArray(raw.archetypes)) continue;
+        const valid = raw.archetypes.slice(0, MAX_ARCHETYPES).filter(isValidArchetype);
+        // 空文件或只有半合法条目的高优先级文件不能遮蔽后续内置数据。
+        if (valid.length === 0) continue;
+        this.list = valid;
         return;
       } catch {
         /* 损坏则尝试下一个 */
@@ -51,7 +87,7 @@ export class ArchetypeDb {
 
   /** 测试注入：不经文件直接设置原型列表 */
   loadFromArray(archetypes: Archetype[]): void {
-    this.list = archetypes.slice();
+    this.list = archetypes.slice(0, MAX_ARCHETYPES).filter(isValidArchetype);
   }
 
   /**

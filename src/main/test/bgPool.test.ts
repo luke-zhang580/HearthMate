@@ -133,4 +133,18 @@ test('tracker: bgPoolVM null outside BG; non-empty in GT_BATTLEGROUNDS', () => {
   assert.equal(t1!.minions.length, 1);
   assert.equal(t1!.minions[0].cardId, 'BG_M1');
   assert.deepEqual(t1!.minions[0].races, ['BEAST']);
+
+  // memo：输入不变（同一 byTier 缓存）时返回同一 VM 引用（buildState 每拍调用不重建）
+  assert.equal(bg.bgPoolVM(), pool, '卡库未重载时应复用同一 VM 对象');
+
+  // 卡库重载（换语言/刷新会走 index()）→ byTier 换新引用 → memo 失效重建且内容正确
+  db.loadFromArray([
+    card({ id: 'BG_M2', name: '新池随从', techLevel: 2, races: ['MURLOC'], bgPool: true, cost: 1 }),
+  ]);
+  const pool2 = bg.bgPoolVM();
+  assert.ok(pool2);
+  assert.notEqual(pool2, pool, '卡库重载后应重建 VM');
+  assert.equal(pool2!.tiers.length, 1);
+  assert.equal(pool2!.tiers[0].tier, 2);
+  assert.equal(pool2!.tiers[0].minions[0].cardId, 'BG_M2');
 });

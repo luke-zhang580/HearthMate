@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.12.0', '24.x']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm install --global npm@11.17.0
+      - run: npm --version
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - if: matrix.node == '22.12.0'
+        run: npm run build:sidecar
+
+  package:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+          cache: npm
+      - run: npm install --global npm@11.17.0
+      - run: npm ci
+      - run: npm run dist
+      - name: Smoke packaged app and verify sidecar
+        shell: pwsh
+        run: |
+          function Invoke-HearthMateSmoke([string]$Exe, [string]$Label) {
+            $safeLabel = $Label -replace '[^A-Za-z0-9_-]', '_'
+            $stdoutFile = Join-Path $env:RUNNER_TEMP "$safeLabel.stdout.log"
+            $stderrFile = Join-Path $env:RUNNER_TEMP "$safeLabel.stderr.log"
+            $resultFile = Join-Path $env:RUNNER_TEMP "$safeLabel.$([guid]::NewGuid().ToString('N')).result"
+            $process = Start-Process `
+              -FilePath $Exe `
+              -ArgumentList '--smoke', "--smoke-result=$resultFile" `
+              -PassThru `
+              -RedirectStandardOutput $stdoutFile `
+              -RedirectStandardError $stderrFile
+            $null = $process.Handle
+            if (-not $process.WaitForExit(45000)) {
+              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+              throw "$Label smoke timed out after 45 seconds"
+            }
+            $process.WaitForExit()
+            $process.Refresh()
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            while (-not (Test-Path $resultFile) -and [DateTime]::UtcNow -lt $deadline) {
+              Start-Sleep -Milliseconds 200
+            }
+            $stdout = if (Test-Path $stdoutFile) { Get-Content $stdoutFile -Raw } else { '' }
+            $stderr = if (Test-Path $stderrFile) { Get-Content $stderrFile -Raw } else { '' }
+            $result = if (Test-Path $resultFile) { (Get-Content $resultFile -Raw).Trim() } else { '' }
+            Write-Output $stdout
+            if ($stderr) { Write-Output $stderr }
+            if ($process.ExitCode -ne 0 -or $result -ne 'SMOKE_OK') {
+              throw "$Label smoke failed with exit code $($process.ExitCode)"
+            }
+          }
+
+          Invoke-HearthMateSmoke '.\release\win-unpacked\HearthMate.exe' 'win-unpacked'
+          $sidecarDir = '.\release\win-unpacked\resources\sidecar'
+          $manifest = Get-Content (Join-Path $sidecarDir 'current.json') -Raw | ConvertFrom-Json
+          if ($manifest.file -notmatch '^HmReader\.[a-f0-9]{16}\.exe$') {
+            throw 'invalid packaged sidecar manifest'
+          }
+          if ($manifest.binaryHash -notmatch '^[a-f0-9]{64}$') {
+            throw 'packaged sidecar manifest has no full SHA-256'
+          }
+          $nameHashPrefix = ($manifest.file -replace '^HmReader\.([a-f0-9]{16})\.exe$', '$1')
+          if ($nameHashPrefix.ToLowerInvariant() -ne $manifest.binaryHash.Substring(0, 16).ToLowerInvariant()) {
+            throw 'packaged sidecar filename/hash prefix mismatch'
+          }
+          $sidecarExe = Join-Path $sidecarDir $manifest.file
+          if (-not (Test-Path $sidecarExe)) {
+            throw 'packaged sidecar artifact is missing'
+          }
+          $actualHash = (Get-FileHash -LiteralPath $sidecarExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $manifest.binaryHash.ToLowerInvariant()) {
+            throw 'packaged sidecar SHA-256 mismatch'
+          }
+          $sidecarStart = New-Object System.Diagnostics.ProcessStartInfo
+          $sidecarStart.FileName = (Resolve-Path $sidecarExe).Path
+          $sidecarStart.UseShellExecute = $false
+          $sidecarStart.RedirectStandardOutput = $true
+          $sidecarStart.RedirectStandardInput = $true
+          $sidecarStart.CreateNoWindow = $true
+          $sidecarProcess = New-Object System.Diagnostics.Process
+          $sidecarProcess.StartInfo = $sidecarStart
+          if (-not $sidecarProcess.Start()) { throw 'sidecar failed to start' }
+          $lineTask = $sidecarProcess.StandardOutput.ReadLineAsync()
+          if (-not $lineTask.Wait(10000)) {
+            $sidecarProcess.Kill()
+            throw 'sidecar handshake timed out'
+          }
+          $sidecarLine = $lineTask.Result
+          try { $sidecarJson = $sidecarLine | ConvertFrom-Json } catch {
+            $sidecarProcess.Kill()
+            throw "sidecar emitted invalid JSON: $sidecarLine"
+          }
+          if ($sidecarJson.ok -ne $true) {
+            $sidecarProcess.Kill()
+            throw "sidecar handshake failed: $sidecarLine"
+          }
+          $sidecarProcess.StandardInput.WriteLine('exit')
+          if (-not $sidecarProcess.WaitForExit(10000)) {
+            $sidecarProcess.Kill()
+            throw 'sidecar exit timed out'
+          }
+          $sidecarProcess.Refresh()
+          if ($sidecarProcess.ExitCode -ne 0) {
+            throw "sidecar exit failed with code $($sidecarProcess.ExitCode)"
+          }
+
+          $portable = Get-ChildItem '.\release' -Filter '*.exe' |
+            Where-Object { $_.Name -notmatch 'Setup' } |
+            Select-Object -First 1
+          if (-not $portable) { throw 'portable artifact not found' }
+          Invoke-HearthMateSmoke $portable.FullName 'portable'
+
+          $installer = Get-ChildItem '.\release' -Filter '*Setup*.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'NSIS installer not found' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'HearthMate-Nsis-Smoke'
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -PassThru
+          $null = $install.Handle
+          if (-not $install.WaitForExit(120000)) {
+            Stop-Process -Id $install.Id -Force -ErrorAction SilentlyContinue
+            throw 'NSIS silent install timed out'
+          }
+          $install.Refresh()
+          if ($install.ExitCode -ne 0) { throw "NSIS install failed with exit code $($install.ExitCode)" }
+          $installedExe = Join-Path $installDir 'HearthMate.exe'
+          if (-not (Test-Path $installedExe)) { throw 'installed HearthMate.exe missing' }
+          Invoke-HearthMateSmoke $installedExe 'nsis-installed'
+          $uninstaller = Join-Path $installDir 'Uninstall HearthMate.exe'
+          if (-not (Test-Path $uninstaller)) { throw 'NSIS uninstaller missing' }
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
+          $null = $uninstall.Handle
+          if (-not $uninstall.WaitForExit(60000)) {
+            Stop-Process -Id $uninstall.Id -Force -ErrorAction SilentlyContinue
+            throw 'NSIS uninstall timed out'
+          }
+          $uninstall.Refresh()
+          if ($uninstall.ExitCode -ne 0) {
+            throw "NSIS uninstall failed with exit code $($uninstall.ExitCode)"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hearthmate-windows
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/win-unpacked/**

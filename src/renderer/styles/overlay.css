@@ -1,3 +1,42 @@
+/* HearthMate 游戏内悬浮层 — Apple 风格皮肤
+   布局尺寸 / display / flex 方向 / --body-zoom 相关计算值保持原样，
+   仅重塑配色、圆角、边框、阴影、字体与交互过渡。 */
+
+/* ===== 设计令牌 ===== */
+:root {
+  --hm-font: -apple-system, 'SF Pro Text', 'SF Pro Display', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --hm-accent: #0A84FF;
+  --hm-green: #30D158;
+  --hm-red: #FF453A;
+  --hm-yellow: #FFD60A;
+  --hm-orange: #FF9F0A;
+  --hm-purple: #BF5AF2;
+  --hm-teal: #64D2FF;
+  --hm-pink: #FF375F;
+  --hm-label: #F5F5F7;
+  --hm-secondary: #A1A1A6;
+  --hm-tertiary: #8E8E93;
+  --hm-fill: rgba(255, 255, 255, 0.06);
+  --hm-fill-hover: rgba(255, 255, 255, 0.10);
+  --hm-hairline: rgba(255, 255, 255, 0.10);
+  --hm-divider: rgba(255, 255, 255, 0.08);
+  --hm-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --hm-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --hm-ease: 150ms ease;
+  --hm-radius-panel: 13px;
+  --hm-radius: 7px;
+  --hm-radius-sm: 6px;
+
+  /* ===== 压层设计（三档，由低到高） =====
+     1. .panel（z-index: auto）          跟踪面板 deck/opp/bg/手牌标记条：按 DOM 序互叠，半透明可拖
+     2. .streamer-mask（--z-streamer-mask）主播遮罩贴片：必须完全不透明地盖住游戏画面内对手名，
+                                          半透明面板不得压在其上（否则名字从面板下透出）→ 高于所有 .panel
+     3. #card-pop（--z-card-pop）        悬停卡牌大图：纯信息层、鼠标穿透，始终最顶 */
+  --z-streamer-mask: 30;
+  --z-card-pop: 50;
+}
+
+/* ===== 全局重置 ===== */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -9,30 +48,54 @@ body {
   background: transparent;
   overflow: hidden;
   height: 100%;
-  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+  font-family: var(--hm-font);
+  color: var(--hm-label);
   user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: dark;
 }
 
+[role='button']:focus-visible,
+button:focus-visible {
+  outline: 2px solid #0a84ff;
+  outline-offset: 2px;
+}
+
+/* ===== 面板基础 ===== */
 .panel {
   position: absolute;
   width: 280px;
-  /* ?????????????????? JS ???? height ?????? */
+  /* 自动高度上限；JS 固定高度时会覆盖 height / max-height */
   max-height: 82vh;
   display: flex;
   flex-direction: column;
-  background: rgba(19, 16, 30, var(--panel-alpha, 0.94));
-  border: 1px solid rgba(212, 175, 106, 0.35);
-  border-radius: 10px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.55);
-  color: #e8e4f0;
-  /* ????JS ? overlayFontScale ???????? em ???? */
+  /* 底色设下限 0.4：透明度调到最低时文字仍有可读衬底 */
+  background-color: rgba(22, 22, 26, max(var(--panel-alpha, 0.86), 0.4));
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 40px);
+  border: 1px solid var(--hm-hairline);
+  border-radius: var(--hm-radius-panel);
+  box-shadow: var(--hm-shadow), var(--hm-inset);
+  color: var(--hm-label);
+  /* 根字号由 JS overlayFontScale 写入，子级用 em 跟随 */
   font-size: 13px;
+  font-family: var(--hm-font);
   transform-origin: top left;
   overflow: hidden;
 }
 
 .panel.hidden {
   display: none;
+}
+
+/* 面板由隐到显时短淡入：构筑↔战棋等模式硬切不再突兀跳变 */
+.panel:not(.hidden) {
+  animation: hm-fade-in 150ms ease-out;
+}
+
+@keyframes hm-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .panel-header {
@@ -42,18 +105,20 @@ body {
   gap: 8px;
   flex-shrink: 0;
   padding: 9px 12px 7px;
-  background: linear-gradient(180deg, rgba(212, 175, 106, 0.22), rgba(212, 175, 106, 0.06));
-  border-bottom: 1px solid rgba(212, 175, 106, 0.25);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015));
+  border-bottom: 1px solid var(--hm-divider);
   cursor: grab;
+  /* 指针捕获拖拽：避免浏览器手势接管 */
+  touch-action: none;
 }
 
 .panel-header:active {
   cursor: grabbing;
 }
 
-/* ???????????????????????? */
+/* 独立窗口单面板：填满窗口，标题栏拖动由 Electron 处理 */
 body.solo-panel {
-  background: #131120;
+  background: #16161a;
 }
 
 body.solo-panel .panel {
@@ -82,9 +147,10 @@ body.solo-panel .resize-grip {
 }
 
 .panel-title {
-  font-weight: 700;
+  font-weight: 600;
   font-size: 1.038em;
-  color: #ecd9ae;
+  letter-spacing: -0.02em;
+  color: var(--hm-label);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -92,16 +158,58 @@ body.solo-panel .resize-grip {
 
 .panel-sub {
   font-size: 0.885em;
-  color: #9a94b0;
+  font-weight: 500;
+  color: var(--hm-secondary);
   white-space: nowrap;
+  /* 长副标题（职业+昵称+套路+战绩）省略号截断，完整信息在 title */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
+
+/* ===== 卡组面板顶栏 DK 符文（血红/霜蓝/邪绿小色块 + 数量） ===== */
+.deck-runes {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  /* 吸附到右侧与职业名同簇：auto margin 吃掉 space-between 的自由空间 */
+  margin-left: auto;
+}
+
+.deck-runes:empty {
+  display: none;
+}
+
+.rune-chip {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  /* 色块自身不透明 + 深色描边/文字阴影：低面板透明度压在明亮画面上仍可读 */
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.rune-chip.rune-blood { background: #d32f2f; }
+.rune-chip.rune-frost { background: #0a84ff; }
+.rune-chip.rune-unholy { background: #1e9e4a; }
 
 .panel-turn {
   flex-shrink: 0;
   padding: 4px 12px;
   font-size: 0.923em;
-  color: #b7b0cc;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  font-weight: 500;
+  color: var(--hm-secondary);
+  border-bottom: 1px solid var(--hm-divider);
+  font-variant-numeric: tabular-nums;
 }
 
 .panel-turn:empty {
@@ -109,10 +217,10 @@ body.solo-panel .resize-grip {
 }
 
 .panel-turn.my-turn {
-  color: #8fd99c;
+  color: var(--hm-green);
 }
 
-/* --body-zoom????????/???????????JS ?????????? 1? */
+/* --body-zoom：固定高度时由 JS fitBodyZoom 写入，默认 1 */
 .panel-body {
   overflow-y: auto;
   padding: calc(6px * var(--body-zoom, 1)) 6px;
@@ -121,31 +229,36 @@ body.solo-panel .resize-grip {
   gap: calc(2px * var(--body-zoom, 1));
   flex: 1;
   min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
 .panel-footer {
   flex-shrink: 0;
   padding: 7px 12px;
   font-size: 0.923em;
-  color: #b7b0cc;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-weight: 500;
+  color: var(--hm-secondary);
+  border-top: 1px solid var(--hm-divider);
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  font-variant-numeric: tabular-nums;
 }
 
 .panel-footer:empty {
   display: none;
 }
 
+/* ===== 卡牌行 ===== */
 .row {
   position: relative;
   display: flex;
   align-items: center;
   height: calc(27px * var(--body-zoom, 1));
-  border-radius: 5px;
+  border-radius: var(--hm-radius);
   overflow: hidden;
-  background-color: #221e36;
+  background-color: #2c2c2e;
   background-size: cover;
   background-position: right 0 top 32%;
   flex-shrink: 0;
@@ -154,12 +267,19 @@ body.solo-panel .resize-grip {
 .row .shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, rgba(22, 18, 34, 0.97) 36%, rgba(22, 18, 34, 0.5) 72%, rgba(22, 18, 34, 0.2));
+  background: linear-gradient(90deg, rgba(22, 22, 26, 0.97) 36%, rgba(22, 22, 26, 0.52) 72%, rgba(22, 22, 26, 0.18));
 }
 
+/* 耗尽的牌：不再压到 0.35（低面板透明度下几乎不可见），用划线 + 降饱和表达 */
 .row.depleted {
-  opacity: 0.35;
+  opacity: 0.55;
   filter: grayscale(0.8);
+}
+
+.row.depleted .name {
+  text-decoration: line-through;
+  text-decoration-color: rgba(245, 245, 247, 0.6);
+  color: var(--hm-secondary);
 }
 
 .row .gem {
@@ -171,15 +291,18 @@ body.solo-panel .resize-grip {
   justify-content: center;
   font-weight: 700;
   font-size: calc(0.962em * var(--body-zoom, 1));
+  font-variant-numeric: tabular-nums;
   color: #fff;
-  background: linear-gradient(180deg, #3b6fb5, #274b7e);
+  background: linear-gradient(180deg, #5b9cf5, #2f6ec4);
   flex-shrink: 0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
-.row .gem.r-LEGENDARY { background: linear-gradient(180deg, #e8a03e, #a06018); }
-.row .gem.r-EPIC { background: linear-gradient(180deg, #a45ac9, #6d3390); }
-.row .gem.r-RARE { background: linear-gradient(180deg, #4a83d4, #2d5799); }
+.row .gem.r-FREE,
+.row .gem.r-COMMON { background: linear-gradient(180deg, #8e95a8, #5c6374); }
+.row .gem.r-RARE { background: linear-gradient(180deg, #5aa0ea, #2d6bb8); }
+.row .gem.r-EPIC { background: linear-gradient(180deg, #c084fc, #7c3aed); }
+.row .gem.r-LEGENDARY { background: linear-gradient(180deg, #f0b44a, #c47a14); }
 
 .row .name {
   position: relative;
@@ -190,6 +313,8 @@ body.solo-panel .resize-grip {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: calc(0.962em * var(--body-zoom, 1));
+  font-weight: 500;
+  color: var(--hm-label);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 
@@ -198,8 +323,9 @@ body.solo-panel .resize-grip {
   min-width: calc(20px * var(--body-zoom, 1));
   text-align: center;
   font-weight: 700;
-  color: #d4af6a;
+  color: var(--hm-label);
   font-size: calc(0.962em * var(--body-zoom, 1));
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
@@ -209,45 +335,55 @@ body.solo-panel .resize-grip {
   width: calc(38px * var(--body-zoom, 1));
   text-align: right;
   padding-right: calc(7px * var(--body-zoom, 1));
-  color: #8d87a5;
+  color: var(--hm-tertiary);
   font-size: calc(0.808em * var(--body-zoom, 1));
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
   flex-shrink: 0;
 }
 
-/* ??????????? meta? */
+/* 调度留牌率 meta 徽章 */
 .meta-keep-badge {
   flex-shrink: 0;
   margin-right: calc(4px * var(--body-zoom, 1));
   padding: 0 calc(4px * var(--body-zoom, 1));
   font-size: calc(0.731em * var(--body-zoom, 1));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
-  border-radius: 2px;
+  border-radius: var(--hm-radius-sm);
   border: 1px solid transparent;
   white-space: nowrap;
 }
+
 .meta-keep-high {
-  color: #6dca8a;
-  background: rgba(109, 202, 138, 0.12);
-  border-color: rgba(109, 202, 138, 0.35);
+  color: var(--hm-green);
+  background: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.32);
 }
+
 .meta-keep-mid {
-  color: #9a94b0;
-  background: rgba(154, 148, 176, 0.1);
-  border-color: rgba(154, 148, 176, 0.28);
+  color: var(--hm-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
 }
+
 .meta-keep-low {
-  color: #e07a7a;
-  background: rgba(224, 122, 122, 0.12);
-  border-color: rgba(224, 122, 122, 0.35);
+  color: var(--hm-red);
+  background: rgba(255, 69, 58, 0.14);
+  border-color: rgba(255, 69, 58, 0.32);
 }
 
 .sep {
   padding: calc(5px * var(--body-zoom, 1)) 8px calc(2px * var(--body-zoom, 1));
-  color: #9a94b0;
+  color: var(--hm-secondary);
   font-size: calc(0.846em * var(--body-zoom, 1));
+  font-weight: 600;
+  letter-spacing: -0.01em;
   flex-shrink: 0;
 }
 
+/* ===== 对手手牌 ===== */
 .hand-head {
   display: flex;
   align-items: baseline;
@@ -256,8 +392,9 @@ body.solo-panel .resize-grip {
 }
 
 .hand-mulligan {
-  color: #8d87a5;
+  color: var(--hm-tertiary);
   font-size: 0.808em;
+  font-variant-numeric: tabular-nums;
 }
 
 .hand-chips {
@@ -275,81 +412,85 @@ body.solo-panel .resize-grip {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: var(--hm-radius);
   font-size: calc(0.846em * var(--body-zoom, 1));
   font-weight: 700;
-  color: #e8e4f0;
-  background: rgba(40, 36, 58, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-label);
+  background: rgba(44, 44, 46, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: background var(--hm-ease), border-color var(--hm-ease), opacity var(--hm-ease);
 }
 
 .hand-chip.origin-start {
-  color: #9a94b0;
-  border-color: rgba(154, 148, 176, 0.45);
-  background: rgba(50, 46, 64, 0.9);
+  color: var(--hm-secondary);
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(58, 58, 60, 0.9);
 }
 
 .hand-chip.origin-created {
-  color: #8fd99c;
-  border-color: rgba(143, 217, 156, 0.55);
-  background: rgba(36, 58, 42, 0.95);
+  color: var(--hm-green);
+  border-color: rgba(48, 209, 88, 0.45);
+  background: rgba(20, 48, 28, 0.95);
 }
 
 .hand-chip.known {
-  border-color: rgba(212, 175, 106, 0.85);
-  color: #ecd9ae;
-  box-shadow: 0 0 0 1px rgba(212, 175, 106, 0.25);
+  border-color: rgba(10, 132, 255, 0.55);
+  color: var(--hm-label);
+  box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.18);
+  background-size: cover;
+  background-position: right center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 
 .placeholder {
   padding: calc(14px * var(--body-zoom, 1)) 12px;
-  color: #9a94b0;
+  color: var(--hm-secondary);
   font-size: calc(0.962em * var(--body-zoom, 1));
   line-height: 1.5;
 }
 
-.result-banner {
-  padding: 6px 12px;
-  font-weight: 700;
-  font-size: 1em;
-  text-align: center;
+/* ===== 滚动条 ===== */
+.panel-body::-webkit-scrollbar {
+  width: 6px;
 }
 
-.result-banner.won { color: #8fd99c; }
-.result-banner.lost { color: #e08585; }
-
-.panel-body::-webkit-scrollbar {
-  width: 7px;
+.panel-body::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .panel-body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
 }
 
-/* ---------- ?????1 ?? / 2 ?? / 3 ??? ---------- */
+.panel-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+/* ===== 金卡 / 钻石卡 / 签名卡框 ===== */
 .row.q-1 {
-  box-shadow: inset 0 0 0 1px rgba(255, 205, 100, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(255, 214, 10, 0.55);
 }
 
 .row.q-2 {
-  box-shadow: inset 0 0 0 1px rgba(150, 225, 255, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(100, 210, 255, 0.55);
 }
 
 .row.q-3 {
-  box-shadow: inset 0 0 0 1px rgba(255, 145, 220, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(255, 55, 95, 0.5);
 }
 
 .row.q-1 .gem {
-  box-shadow: inset 0 0 0 2px rgba(255, 213, 120, 0.95);
+  box-shadow: inset 0 0 0 2px rgba(255, 214, 10, 0.95);
 }
 
 .row.q-2 .gem {
-  box-shadow: inset 0 0 0 2px rgba(170, 230, 255, 0.95);
+  box-shadow: inset 0 0 0 2px rgba(100, 210, 255, 0.95);
 }
 
 .row.q-3 .gem {
-  box-shadow: inset 0 0 0 2px rgba(255, 160, 225, 0.95);
+  box-shadow: inset 0 0 0 2px rgba(255, 55, 95, 0.95);
 }
 
 .qmark {
@@ -361,9 +502,9 @@ body.solo-panel .resize-grip {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 
-.qmark.qm-1 { color: #ffd76e; }
-.qmark.qm-2 { color: #aee4ff; }
-.qmark.qm-3 { color: #ff9fdd; }
+.qmark.qm-1 { color: var(--hm-yellow); }
+.qmark.qm-2 { color: var(--hm-teal); }
+.qmark.qm-3 { color: var(--hm-pink); }
 
 .pop-quality {
   padding: 2px 8px 4px;
@@ -372,28 +513,38 @@ body.solo-panel .resize-grip {
   text-align: center;
 }
 
-.pop-quality.qm-1 { color: #ffd76e; }
-.pop-quality.qm-2 { color: #aee4ff; }
-.pop-quality.qm-3 { color: #ff9fdd; }
+.pop-quality.qm-1 { color: var(--hm-yellow); }
+.pop-quality.qm-2 { color: var(--hm-teal); }
+.pop-quality.qm-3 { color: var(--hm-pink); }
 
-.pop-art.pq-1 img { filter: drop-shadow(0 0 6px rgba(255, 205, 100, 0.45)); }
-.pop-art.pq-2 img { filter: drop-shadow(0 0 6px rgba(150, 225, 255, 0.5)); }
-.pop-art.pq-3 img { filter: drop-shadow(0 0 6px rgba(255, 145, 220, 0.45)); }
+.pop-art.pq-1 img { filter: drop-shadow(0 0 6px rgba(255, 214, 10, 0.4)); }
+.pop-art.pq-2 img { filter: drop-shadow(0 0 6px rgba(100, 210, 255, 0.45)); }
+.pop-art.pq-3 img { filter: drop-shadow(0 0 6px rgba(255, 55, 95, 0.4)); }
 
-/* ---------- ???? ---------- */
+/* ===== 奥秘助手 ===== */
 .secret-block {
   display: flex;
   flex-direction: column;
   gap: calc(2px * var(--body-zoom, 1));
   padding-bottom: calc(4px * var(--body-zoom, 1));
   margin-bottom: calc(4px * var(--body-zoom, 1));
-  border-bottom: 1px solid rgba(212, 175, 106, 0.25);
+  border-bottom: 1px solid var(--hm-divider);
+  border-left: 2px solid rgba(191, 90, 242, 0.55);
   flex-shrink: 0;
 }
 
 .secret-head {
-  color: #ecd9ae;
+  color: #e0c4ff;
   font-weight: 700;
+}
+
+.secret-head::before {
+  content: '● ';
+  color: var(--hm-purple);
+  font-size: 0.7em;
+  font-weight: 900;
+  margin-right: 0.15em;
+  vertical-align: 0.12em;
 }
 
 .row.secret-row {
@@ -401,7 +552,7 @@ body.solo-panel .resize-grip {
 }
 
 .row.secret-row:hover {
-  outline: 1px solid rgba(212, 175, 106, 0.5);
+  outline: 1px solid rgba(10, 132, 255, 0.5);
 }
 
 .row.secret-row.excluded {
@@ -413,39 +564,44 @@ body.solo-panel .resize-grip {
   text-decoration: line-through;
 }
 
-/* ---------- ???????? / ?? / ??? ---------- */
+/* ===== 场上持续物 / 武器 / 任务 ===== */
 .effects-block {
   display: flex;
   flex-direction: column;
   gap: calc(1px * var(--body-zoom, 1));
   padding-bottom: calc(3px * var(--body-zoom, 1));
   margin-bottom: calc(3px * var(--body-zoom, 1));
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--hm-divider);
   flex-shrink: 0;
 }
 
 .effects-head {
-  color: #b8d4c8;
+  color: var(--hm-teal);
   font-weight: 600;
   font-size: calc(0.808em * var(--body-zoom, 1));
   padding-top: calc(3px * var(--body-zoom, 1));
   padding-bottom: calc(1px * var(--body-zoom, 1));
 }
 
-/* ---------- ???? / ???? ---------- */
+/* ===== 抽牌统计 / 法力曲线 ===== */
 .draw-stats-block {
   display: flex;
   flex-direction: column;
   gap: calc(4px * var(--body-zoom, 1));
   padding-bottom: calc(6px * var(--body-zoom, 1));
   margin-bottom: calc(4px * var(--body-zoom, 1));
-  border-bottom: 1px solid rgba(212, 175, 106, 0.2);
+  border-bottom: 1px solid var(--hm-divider);
   flex-shrink: 0;
 }
 
 .draw-stats-head {
-  color: #ecd9ae;
+  color: var(--hm-label);
   font-weight: 600;
+  transition: color var(--hm-ease), opacity var(--hm-ease);
+}
+
+.draw-stats-head:hover {
+  color: #ffffff;
 }
 
 .draw-stats-badges {
@@ -457,10 +613,12 @@ body.solo-panel .resize-grip {
 
 .draw-stats-badge {
   font-size: calc(0.769em * var(--body-zoom, 1));
-  color: #d4af6a;
-  background: rgba(212, 175, 106, 0.08);
-  border: 1px solid rgba(212, 175, 106, 0.28);
-  border-radius: 3px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-secondary);
+  background: var(--hm-fill);
+  border: 1px solid var(--hm-hairline);
+  border-radius: var(--hm-radius-sm);
   padding: 1px 5px;
   line-height: 1.45;
   white-space: nowrap;
@@ -490,32 +648,38 @@ body.solo-panel .resize-grip {
   width: 70%;
   max-width: 14px;
   min-height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: linear-gradient(180deg, rgba(232, 196, 120, 0.85), rgba(180, 130, 50, 0.55));
-  box-shadow: 0 0 0 1px rgba(212, 175, 106, 0.25);
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, rgba(10, 132, 255, 0.92), rgba(10, 132, 255, 0.38));
+  box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.22);
 }
 
 .mana-curve-lab {
   font-size: calc(0.692em * var(--body-zoom, 1));
-  color: #8d87a5;
+  color: var(--hm-tertiary);
   line-height: 1;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-/* ---------- ?? ---------- */
+/* ===== 墓地 ===== */
 .grave-block {
   display: flex;
   flex-direction: column;
   gap: calc(2px * var(--body-zoom, 1));
   margin-top: calc(4px * var(--body-zoom, 1));
   padding-top: calc(4px * var(--body-zoom, 1));
-  border-top: 1px solid rgba(212, 175, 106, 0.2);
+  border-top: 1px solid var(--hm-divider);
   flex-shrink: 0;
 }
 
 .grave-head {
-  color: #b7b0cc;
+  color: var(--hm-secondary);
   font-weight: 600;
+  transition: color var(--hm-ease), opacity var(--hm-ease);
+}
+
+.grave-head:hover {
+  color: var(--hm-label);
 }
 
 .grave-pool-badges {
@@ -527,26 +691,38 @@ body.solo-panel .resize-grip {
 
 .grave-pool-badge {
   font-size: calc(0.769em * var(--body-zoom, 1));
-  color: #9ec5a0;
-  background: rgba(120, 160, 120, 0.1);
-  border: 1px solid rgba(120, 160, 120, 0.3);
-  border-radius: 3px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-green);
+  background: rgba(48, 209, 88, 0.12);
+  border: 1px solid rgba(48, 209, 88, 0.28);
+  border-radius: var(--hm-radius-sm);
   padding: 1px 5px;
   line-height: 1.45;
   white-space: nowrap;
 }
 
+.play-order-block .play-order-head {
+  color: var(--hm-secondary);
+}
+
+.bg-tier-ups {
+  font-size: calc(0.769em * var(--body-zoom, 1));
+  color: var(--hm-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
 .grave-sub {
-  color: #8d87a5;
+  color: var(--hm-tertiary);
   font-size: calc(0.808em * var(--body-zoom, 1));
   padding-top: calc(4px * var(--body-zoom, 1));
 }
 
 .row[data-card-id]:hover {
-  outline: 1px solid rgba(212, 175, 106, 0.45);
+  outline: 1px solid rgba(255, 255, 255, 0.18);
 }
 
-/* ---------- ??????? ---------- */
+/* ===== 拉伸把手 ===== */
 .resize-grip {
   position: absolute;
   right: 0;
@@ -555,6 +731,7 @@ body.solo-panel .resize-grip {
   height: 16px;
   cursor: nwse-resize;
   z-index: 5;
+  touch-action: none;
 }
 
 .resize-grip::after {
@@ -564,24 +741,26 @@ body.solo-panel .resize-grip {
   bottom: 4px;
   width: 8px;
   height: 8px;
-  border-right: 2px solid rgba(212, 175, 106, 0.55);
-  border-bottom: 2px solid rgba(212, 175, 106, 0.55);
+  border-right: 2px solid rgba(255, 255, 255, 0.32);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.32);
   border-radius: 1px;
 }
 
-/* ---------- ?????????????????????? ---------- */
+/* ===== 卡牌大图弹层 ===== */
 #card-pop {
   position: fixed;
-  z-index: 50;
+  z-index: var(--z-card-pop);
   pointer-events: none;
   max-width: 280px;
-  /* ?????????????????????? JS fitPopToViewport ??? */
+  /* 超高时由 JS fitPopToViewport 裁切相关卡 */
   max-height: calc(100vh - 16px);
   overflow: hidden;
-  background: rgba(15, 12, 24, 0.97);
-  border: 1px solid rgba(212, 175, 106, 0.45);
-  border-radius: 10px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+  background: rgba(22, 22, 26, 0.92);
+  backdrop-filter: blur(20px) saturate(1.35);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  border: 1px solid var(--hm-hairline);
+  border-radius: 12px;
+  box-shadow: var(--hm-shadow), 0 16px 48px rgba(0, 0, 0, 0.28), var(--hm-inset);
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -595,18 +774,20 @@ body.solo-panel .resize-grip {
 #card-pop .pop-art img {
   width: 256px;
   max-width: 100%;
-  /* ?????????????????? */
+  /* 限制卡图高度，避免弹层溢出视口 */
   max-height: 52vh;
   height: auto;
   object-fit: contain;
   display: block;
   margin: 0 auto;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 #card-pop .pop-title {
-  color: #9a94b0;
+  color: var(--hm-secondary);
   font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   padding: 2px 2px 0;
 }
 
@@ -631,9 +812,9 @@ body.solo-panel .resize-grip {
   display: flex;
   align-items: center;
   height: 26px;
-  border-radius: 5px;
+  border-radius: var(--hm-radius);
   overflow: hidden;
-  background-color: #221e36;
+  background-color: #2c2c2e;
   background-size: cover;
   background-position: right 0 top 32%;
 }
@@ -641,7 +822,7 @@ body.solo-panel .resize-grip {
 #card-pop .pop-rel-row .shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, rgba(22, 18, 34, 0.97) 32%, rgba(22, 18, 34, 0.5) 70%, rgba(22, 18, 34, 0.18));
+  background: linear-gradient(90deg, rgba(22, 22, 26, 0.97) 32%, rgba(22, 22, 26, 0.5) 70%, rgba(22, 22, 26, 0.16));
 }
 
 #card-pop .pop-rel-row .gem {
@@ -653,15 +834,18 @@ body.solo-panel .resize-grip {
   justify-content: center;
   font-weight: 700;
   font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
   color: #fff;
-  background: linear-gradient(180deg, #3b6fb5, #274b7e);
+  background: linear-gradient(180deg, #5b9cf5, #2f6ec4);
   flex-shrink: 0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
-#card-pop .pop-rel-row .gem.r-LEGENDARY { background: linear-gradient(180deg, #e8a03e, #a06018); }
-#card-pop .pop-rel-row .gem.r-EPIC { background: linear-gradient(180deg, #a45ac9, #6d3390); }
-#card-pop .pop-rel-row .gem.r-RARE { background: linear-gradient(180deg, #4a83d4, #2d5799); }
+#card-pop .pop-rel-row .gem.r-FREE,
+#card-pop .pop-rel-row .gem.r-COMMON { background: linear-gradient(180deg, #8e95a8, #5c6374); }
+#card-pop .pop-rel-row .gem.r-RARE { background: linear-gradient(180deg, #5aa0ea, #2d6bb8); }
+#card-pop .pop-rel-row .gem.r-EPIC { background: linear-gradient(180deg, #c084fc, #7c3aed); }
+#card-pop .pop-rel-row .gem.r-LEGENDARY { background: linear-gradient(180deg, #f0b44a, #c47a14); }
 
 #card-pop .pop-rel-row .name {
   position: relative;
@@ -672,24 +856,85 @@ body.solo-panel .resize-grip {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
-  color: #e8e4f0;
+  font-weight: 500;
+  color: var(--hm-label);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 
 #card-pop .pop-rel-more {
-  color: #8d87a5;
+  color: var(--hm-tertiary);
   font-size: 11px;
   text-align: center;
   padding: 1px 0 2px;
 }
 
+#card-pop .pop-cost-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 0 4px;
+}
+
+#card-pop .pop-cost-chip {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hm-tertiary, #c8c8cc);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+
+#card-pop .pop-cost-chip.active {
+  background: rgba(232, 168, 70, 0.22);
+  border-color: rgba(232, 168, 70, 0.55);
+  color: #f3d39a;
+}
+
+#card-pop .pop-gen-search,
+#card-pop .pop-cost-chips,
+#card-pop .pop-gen-pager,
+#card-pop .pop-cost-chip {
+  pointer-events: auto;
+}
+
+#card-pop .pop-gen-search {
+  width: 100%;
+  box-sizing: border-box;
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hm-label, #e8e8ea);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 5px 8px;
+  outline: none;
+}
+
+#card-pop .pop-gen-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 0 4px;
+}
+
+#card-pop .pop-gen-pager .pop-cost-chip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 #card-pop .pop-meta {
   margin-top: 4px;
   padding: 2px 4px 0;
-  color: #9a94b0;
+  color: var(--hm-secondary);
   font-size: 11px;
   line-height: 1.35;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 #card-pop .pop-fallback {
@@ -700,52 +945,57 @@ body.solo-panel .resize-grip {
   justify-content: center;
   text-align: center;
   padding: 12px;
-  color: #e8e4f0;
+  color: var(--hm-label);
   font-size: 13px;
-  background: #221e36;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #2c2c2e;
+  border: 1px solid var(--hm-hairline);
   border-radius: 8px;
 }
 
-/* ---------- ??????? ---------- */
+/* ===== 计数器 ===== */
 .panel-counters {
   flex-shrink: 0;
   padding: 4px 10px 6px;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  border-top: 1px solid var(--hm-divider);
 }
 
 .panel-counters:empty {
   display: none;
 }
 
+/* 计数徽章：自带较实的深色衬底 + 文字阴影，低面板透明度压在明亮画面上仍可读 */
 .counter-badge {
   font-size: 0.808em;
-  color: #8d87a5;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-label);
+  background: rgba(30, 30, 34, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--hm-radius-sm);
   padding: 1px 6px;
   line-height: 1.5;
   white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .panel-footer .think-line {
   width: 100%;
   margin-top: 3px;
   font-size: 0.808em;
-  color: #7a748f;
+  color: var(--hm-tertiary);
   text-align: center;
-}
-
-.panel-turn #turn-elapsed {
-  color: #9a94b0;
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- ??????????? ---------- */
+.panel-turn #turn-elapsed {
+  color: var(--hm-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 战棋英雄行 ===== */
 .bg-hero-row {
   position: relative;
   display: flex;
@@ -756,14 +1006,14 @@ body.solo-panel .resize-grip {
   padding: 0 6px 0 4px;
   background-size: cover;
   background-position: right center;
-  border-radius: 3px;
+  border-radius: var(--hm-radius);
   overflow: hidden;
 }
 
 .bg-hero-row .shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, rgba(19, 16, 30, 0.92) 40%, rgba(19, 16, 30, 0.55) 75%, rgba(19, 16, 30, 0.25));
+  background: linear-gradient(90deg, rgba(22, 22, 26, 0.92) 40%, rgba(22, 22, 26, 0.55) 75%, rgba(22, 22, 26, 0.22));
   pointer-events: none;
 }
 
@@ -776,7 +1026,7 @@ body.solo-panel .resize-grip {
 
 .bg-hero-row .bg-mark {
   width: 12px;
-  color: #ecd9ae;
+  color: var(--hm-accent);
   font-size: 11px;
   flex-shrink: 0;
 }
@@ -785,6 +1035,7 @@ body.solo-panel .resize-grip {
   flex: 1;
   min-width: 0;
   font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -796,46 +1047,63 @@ body.solo-panel .resize-grip {
   gap: 6px;
   flex-shrink: 0;
   font-size: 11.5px;
-  color: #c8c2d8;
+  color: var(--hm-secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .bg-hero-row .bg-tier {
   letter-spacing: -1px;
-  color: #ecd9ae;
+  color: var(--hm-yellow);
   font-size: 10px;
 }
 
 .bg-hero-row .bg-cloud-avg {
   font-size: 10px;
-  color: #9aa3b5;
+  color: var(--hm-tertiary);
   opacity: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-hero-row.next-opp {
+  box-shadow: inset 2px 0 0 var(--hm-accent);
 }
 
 .bg-hero-row.next-opp .name {
-  color: #ecd9ae;
+  color: var(--hm-label);
   font-weight: 600;
+}
+
+/* hero 行 + 交手阵容的共同 hover 容器：鼠标在两者之间移动不触发收起 */
+.bg-hero-group {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
 }
 
 .bg-last-board {
   margin: 0 0 6px;
   padding: 2px 0 4px;
-  border-left: 2px solid rgba(212, 175, 106, 0.35);
+  border-left: 2px solid rgba(10, 132, 255, 0.45);
   padding-left: 6px;
 }
 
 .bg-last-board.hidden {
   display: none;
 }
+
+.bg-last-board:not(.hidden) {
+  animation: hm-fade-in 120ms ease-out;
+}
+
 .bg-board-turn {
   font-size: 10.5px;
   margin-top: 4px;
-  color: #9a94b0;
+  color: var(--hm-secondary);
 }
 
 .bg-board-names {
   font-size: 10.5px;
-  color: #c8c2d8;
+  color: var(--hm-secondary);
   line-height: 1.35;
   padding: 0 2px 2px;
   word-break: break-word;
@@ -843,7 +1111,7 @@ body.solo-panel .resize-grip {
 
 .bg-encounters {
   font-size: 10px;
-  color: #7a748f;
+  color: var(--hm-tertiary);
   margin-top: 4px;
   padding: 0 2px;
 }
@@ -851,12 +1119,26 @@ body.solo-panel .resize-grip {
 .bg-combat-block {
   margin-top: 8px;
   padding-top: 4px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--hm-divider);
 }
 
 .bg-combat-head {
   font-size: 11.5px;
   user-select: none;
+  font-variant-numeric: tabular-nums;
+  transition: color var(--hm-ease), opacity var(--hm-ease);
+}
+
+.bg-combat-head:hover {
+  color: var(--hm-label);
+}
+
+.bg-sim-detail {
+  margin: 2px 2px 4px;
+  color: var(--hm-secondary);
+  font-size: 10.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
 }
 
 .bg-combat-cols {
@@ -868,7 +1150,7 @@ body.solo-panel .resize-grip {
 
 .bg-combat-col-title {
   font-size: 10.5px;
-  color: #9a94b0;
+  color: var(--hm-secondary);
 }
 
 .bg-combat-col .row {
@@ -896,17 +1178,25 @@ body.solo-panel .resize-grip {
 }
 
 .bg-resim-btn {
+  font-family: inherit;
   font-size: 0.808em;
+  font-weight: 600;
   padding: 1px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(0, 0, 0, 0.25);
-  color: #d8d2e8;
-  border-radius: 3px;
+  border: 1px solid rgba(10, 132, 255, 0.35);
+  background: rgba(10, 132, 255, 0.14);
+  color: #7ab8ff;
+  border-radius: var(--hm-radius-sm);
   cursor: pointer;
+  transition: background var(--hm-ease), border-color var(--hm-ease), opacity var(--hm-ease);
 }
 
 .bg-resim-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(10, 132, 255, 0.24);
+  border-color: rgba(10, 132, 255, 0.55);
+}
+
+.bg-resim-btn:active {
+  opacity: 0.72;
 }
 
 .bg-resim-moves {
@@ -922,8 +1212,13 @@ body.solo-panel .resize-grip {
   padding: 0 3px;
   border: none;
   background: transparent;
-  color: #9a94b0;
+  color: var(--hm-secondary);
   cursor: pointer;
+  transition: color var(--hm-ease), opacity var(--hm-ease);
+}
+
+.bg-resim-moves button:hover:not(:disabled) {
+  color: var(--hm-accent);
 }
 
 .bg-resim-moves button:disabled {
@@ -931,11 +1226,11 @@ body.solo-panel .resize-grip {
   cursor: default;
 }
 
-/* ---------- ??????? / ?? / ???? ---------- */
+/* ===== 战棋环境 / 饰品 / 种族 ===== */
 .bg-env {
   margin: 0 0 6px;
   padding: 4px 2px 6px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--hm-divider);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -944,7 +1239,8 @@ body.solo-panel .resize-grip {
 .bg-env-label {
   flex-shrink: 0;
   font-size: 10.5px;
-  color: #9a94b0;
+  font-weight: 600;
+  color: var(--hm-tertiary);
   margin-right: 6px;
 }
 
@@ -960,14 +1256,16 @@ body.solo-panel .resize-grip {
   flex: 1;
   min-width: 0;
   font-size: 0.923em;
-  color: #ecd9ae;
+  font-weight: 600;
+  color: var(--hm-label);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .bg-env-trinkets,
-.bg-env-races {
+.bg-env-races,
+.bg-env-triples {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -976,37 +1274,59 @@ body.solo-panel .resize-grip {
 
 .bg-env-trinket {
   font-size: 11px;
-  color: #c8c2d8;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 3px;
+  color: var(--hm-secondary);
+  background: var(--hm-fill);
+  border: 1px solid var(--hm-hairline);
+  border-radius: var(--hm-radius-sm);
   padding: 1px 5px;
   max-width: 120px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: default;
+  transition: background var(--hm-ease), border-color var(--hm-ease);
+}
+
+.bg-env-trinket:hover {
+  background: var(--hm-fill-hover);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .bg-env-race-chip {
   font-size: 10.5px;
-  color: #c8c2d8;
-  background: rgba(212, 175, 106, 0.12);
-  border: 1px solid rgba(212, 175, 106, 0.28);
-  border-radius: 3px;
+  font-weight: 600;
+  color: #9cc7ff;
+  background: rgba(10, 132, 255, 0.14);
+  border: 1px solid rgba(10, 132, 255, 0.28);
+  border-radius: var(--hm-radius-sm);
   padding: 1px 5px;
 }
 
-/* ---------- ???????? ---------- */
+/* ===== 战棋随从池 ===== */
+/* 主区与随从池的稳定宿主：沿用 panel-body 的列布局与间距，重建互不影响 */
+#bg-main,
+#bg-pool-host {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--body-zoom, 1));
+  flex-shrink: 0;
+  min-height: 0;
+}
+
 .bg-pool-block {
   margin-top: 8px;
   padding-top: 4px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--hm-divider);
 }
 
 .bg-pool-head {
   font-size: 11.5px;
   user-select: none;
+  transition: color var(--hm-ease), opacity var(--hm-ease);
+}
+
+.bg-pool-head:hover {
+  color: var(--hm-label);
 }
 
 .bg-pool-chips {
@@ -1018,31 +1338,44 @@ body.solo-panel .resize-grip {
 
 .bg-pool-chip {
   appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #c8c2d8;
+  font-family: inherit;
+  border: 1px solid var(--hm-hairline);
+  background: var(--hm-fill);
+  color: var(--hm-secondary);
   font-size: 10px;
+  font-weight: 600;
   line-height: 1.2;
   padding: 2px 6px;
-  border-radius: 3px;
+  border-radius: var(--hm-radius-sm);
   cursor: pointer;
+  transition: background var(--hm-ease), border-color var(--hm-ease), color var(--hm-ease), opacity var(--hm-ease);
 }
 
 .bg-pool-chip:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #eeeaf8;
+  background: var(--hm-fill-hover);
+  color: var(--hm-label);
+}
+
+.bg-pool-chip:active {
+  opacity: 0.72;
 }
 
 .bg-pool-chip.active {
-  border-color: rgba(212, 175, 106, 0.55);
-  background: rgba(212, 175, 106, 0.18);
-  color: #ecd9ae;
+  border-color: rgba(10, 132, 255, 0.55);
+  background: rgba(10, 132, 255, 0.2);
+  color: #9cc7ff;
 }
 
 .bg-pool-tier {
   font-size: 10.5px;
   margin-top: 4px;
-  color: #9a94b0;
+  color: var(--hm-secondary);
+  user-select: none;
+  transition: color var(--hm-ease);
+}
+
+.bg-pool-tier:hover {
+  color: var(--hm-label);
 }
 
 .bg-pool-block .row {
@@ -1063,35 +1396,212 @@ body.solo-panel .resize-grip {
   white-space: nowrap;
 }
 
-/* ???????????????????? */
-.row.unknown .name { color: #9a94b0; font-style: italic; }
-.row.unknown .gem { background: #4a4660; }
+/* 未知牌（无 cardId 的复制 / 隐藏洗入） */
+.row.unknown .name { color: var(--hm-secondary); font-style: italic; }
+.row.unknown .gem { background: #48484a; }
 
-/* ???????????????????? */
-.hand-chip.derived { border-color: #7ad98f; color: #c9f2d2; font-weight: 700; background-size: cover; background-position: right center; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
-.hand-chip.known { background-size: cover; background-position: right center; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
-.hand-created-count { color: #7ad98f; font-size: 0.85em; margin-left: 6px; }
+/* 衍生入手：绿边优先于 known 蓝边（选择器写在 known 之后） */
+.hand-chip.derived {
+  border-color: rgba(48, 209, 88, 0.7);
+  color: #c8f5d4;
+  font-weight: 700;
+  background-size: cover;
+  background-position: right center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  box-shadow: none;
+}
 
-/* ????????????????????????????????????????? */
+.hand-created-count {
+  color: var(--hm-green);
+  font-size: 0.85em;
+  font-weight: 600;
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 对手手牌标记条：贴在游戏画面顶部，覆盖 .panel 的 column 布局。
+   拖动收敛到左侧手柄（或 Alt+左键整条），条本体不再是抓取热区 */
 .hand-marks-strip {
   display: flex;
-  /* ?? .panel ??? column???????????????????? */
   flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: 4px 8px 4px 4px;
   width: auto;
   max-height: none;
-  background: rgba(19, 16, 30, 0.55);
-  border: 1px solid rgba(212, 175, 106, 0.3);
-  border-radius: 8px;
-  cursor: grab;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 18px),
+    rgba(22, 22, 26, max(calc(var(--panel-alpha, 0.86) * 0.78), 0.35));
+  border: 1px solid var(--hm-hairline);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32), var(--hm-inset);
+  cursor: default;
 }
-.hand-marks-strip:active { cursor: grabbing; }
+
+.hand-marks-handle {
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  padding: 0 1px;
+  border-radius: 6px;
+  color: var(--hm-tertiary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  transition: color var(--hm-ease), background var(--hm-ease);
+}
+
+.hand-marks-handle:hover {
+  color: var(--hm-secondary);
+  background: var(--hm-fill);
+}
+
+.hand-marks-handle:active {
+  cursor: grabbing;
+}
+
+.hand-marks-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 .hand-marks-strip .hand-chip { width: 26px; height: 34px; font-size: 13px; flex: 0 0 auto; }
 
-/* ?????????????????? */
-.secret-head { color: #c9a8f0 !important; font-weight: 700; }
-.secret-head::before { content: '? '; color: #b07ce8; font-weight: 900; }
-.secret-block { border-left: 2px solid rgba(176,124,232,.55); }
+/* ===== 主播模式遮罩贴片 ===== */
+/* 仿炉石名牌：深色木底 + 金色描边 + 圆角。必须完全不透明（遮住游戏内对手名），
+   故不吃 --panel-alpha；尺寸按视口比例（16:9 全屏下约对准 VS 画面名牌）。
+   压层高于所有 .panel、低于 #card-pop（层级常量见 :root 压层设计） */
+.streamer-mask {
+  z-index: var(--z-streamer-mask);
+  width: 20vw;
+  height: 9vh;
+  max-height: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: #241c10;
+  background-image:
+    radial-gradient(ellipse at 50% 40%, rgba(128, 100, 46, 0.5), rgba(36, 28, 16, 0) 72%),
+    linear-gradient(180deg, #3e321f 0%, #2b2113 55%, #1b1408 100%);
+  border: 2px solid #c9a227;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.85),
+    inset 0 0 18px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(58, 44, 16, 0.9),
+    0 3px 12px rgba(0, 0, 0, 0.6);
+  color: #f6e7b2;
+  font-weight: 700;
+  font-size: clamp(14px, 1.5vw, 30px);
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 0 #000, 0 0 6px rgba(0, 0, 0, 0.9), 0 0 2px #000;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.streamer-mask:active {
+  cursor: grabbing;
+}
+
+/* 战棋排行榜遮罩：左侧竖条，盖住 8 名玩家名字浮窗出现的区域 */
+.streamer-mask-bg {
+  width: 13vw;
+  height: 62vh;
+  font-size: clamp(12px, 1vw, 20px);
+}
+
+/* ===== 减弱动态 ===== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ===== 调度助手 ===== */
+.mull-block {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--body-zoom, 1));
+  padding-bottom: calc(6px * var(--body-zoom, 1));
+  margin-bottom: calc(4px * var(--body-zoom, 1));
+  border-bottom: 1px solid var(--hm-divider);
+  flex-shrink: 0;
+}
+
+.mull-head {
+  color: var(--hm-accent);
+  font-weight: 700;
+}
+
+.mull-row .cnt,
+.mull-row .pct {
+  display: none;
+}
+
+.mull-adv {
+  position: relative;
+  flex-shrink: 0;
+  margin-right: calc(6px * var(--body-zoom, 1));
+  padding: 0 calc(5px * var(--body-zoom, 1));
+  font-size: calc(0.731em * var(--body-zoom, 1));
+  font-weight: 600;
+  line-height: 1.35;
+  border-radius: var(--hm-radius-sm);
+  border: 1px solid var(--hm-hairline);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mull-adv-keep {
+  color: var(--hm-green);
+  background: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.32);
+}
+
+.mull-adv-swap {
+  color: var(--hm-red);
+  background: rgba(255, 69, 58, 0.14);
+  border-color: rgba(255, 69, 58, 0.32);
+}
+
+.mull-adv-mid {
+  color: var(--hm-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.mull-adv-none {
+  color: var(--hm-tertiary);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+#arena-draft-panel .row.arena-offer-best {
+  outline: 1px solid var(--hm-green);
+}
+
+#arena-draft-panel .pct.wr-high { color: var(--hm-green); }
+#arena-draft-panel .pct.wr-mid { color: var(--hm-yellow); }
+#arena-draft-panel .pct.wr-low { color: var(--hm-red); }
+
+#arena-draft-panel .empty-state {
+  padding: 10px 12px 14px;
+  font-size: 0.92em;
+  color: var(--hm-secondary);
+  line-height: 1.4;
+}

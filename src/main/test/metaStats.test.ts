@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { MetaStatsDb } from '../metaStats';
+import { MetaStatsDb, metaStatsOrNull, metaStatsSampleFlag } from '../metaStats';
 
 function writeMeta(dir: string, name: string, cards: Record<string, unknown>): string {
   const file = path.join(dir, name);
@@ -29,6 +29,7 @@ test('loadFromFiles: 用户目录优先于内置', () => {
   assert.equal(db.get('CS2_029')?.wr, 60);
   assert.equal(db.get('EX1_294'), undefined);
   assert.equal(db.isEmpty(), false);
+  assert.equal(db.isSample(), false, '用户文件无 _sample 标志');
 });
 
 test('get: CORE_ 前缀归一化匹配', () => {
@@ -51,6 +52,22 @@ test('get: CORE_ 前缀归一化匹配', () => {
   assert.equal(db2.get('CORE_EX1_294')?.mullKeep, 44);
 });
 
+test('loadFromFiles: CORE/VAN 别名重复时按完整指标组替换', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-alias-bundle-'));
+  const file = writeMeta(dir, 'meta.json', {
+    CORE_DUP: { wr: 55, wrN: 100, wrReliable: true },
+    DUP: { wr: 60 },
+    REVERSE: { mullKeep: 40, mullKeepN: 200, mullKeepReliable: true },
+    VAN_REVERSE: { mullKeep: 45 },
+  });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  assert.deepEqual(db.get('CORE_DUP'), { wr: 60 });
+  assert.deepEqual(db.get('VAN_REVERSE'), { mullKeep: 45 });
+  assert.deepEqual(db.toSourceMap().DUP, { wr: 'local' });
+  assert.deepEqual(db.toSourceMap().REVERSE, { mullKeep: 'local' });
+});
+
 test('isEmpty: 空 cards / 未加载', () => {
   const db = new MetaStatsDb();
   assert.equal(db.isEmpty(), true);
@@ -60,6 +77,18 @@ test('isEmpty: 空 cards / 未加载', () => {
   db.loadFromFiles([empty]);
   assert.equal(db.isEmpty(), true);
   assert.deepEqual(db.toMap(), {});
+});
+
+test('loadFromFiles: 空 cards 的用户文件不短路，回退后续内置样本', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-'));
+  const emptyUser = writeMeta(dir, 'empty-user.json', {});
+  // 条目全部无效（无任何数值字段）同样视为未命中
+  const invalidUser = writeMeta(dir, 'invalid-user.json', { CS2_029: {} });
+  const builtin = writeMeta(dir, 'builtin-meta.json', { EX1_294: { wr: 50 } });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([emptyUser, invalidUser, builtin]);
+  assert.equal(db.get('EX1_294')?.wr, 50);
+  assert.equal(db.isEmpty(), false);
 });
 
 test('loadFromFiles: 坏 JSON / 缺失文件容错后读到有效文件', () => {
@@ -78,19 +107,133 @@ test('loadFromFiles: 坏 JSON / 缺失文件容错后读到有效文件', () => 
 test('mergeExternal: 合入外部字段并保留本地独有', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-'));
   const file = writeMeta(dir, 'meta.json', {
-    CS2_029: { wr: 50, mullKeep: 60 },
+    CS2_029: { wr: 50, mullKeep: 60, mullKeepN: 77, mullKeepReliable: true },
     LOCAL_ONLY: { wr: 40 },
   });
   const db = new MetaStatsDb();
   db.loadFromFiles([file]);
   db.mergeExternal({
-    CS2_029: { wr: 55, mullWr: 52 },
+    CS2_029: {
+      wr: 55,
+      mullWr: 52,
+      wrN: 4321,
+      mullKeepN: 999,
+      mullWrN: 1234,
+      wrReliable: true,
+    },
     CLOUD_NEW: { wr: 48, mullKeep: 44, mullWr: 46 },
   });
   assert.equal(db.get('CS2_029')?.wr, 55);
   assert.equal(db.get('CS2_029')?.mullKeep, 60);
+  assert.equal(db.get('CS2_029')?.mullKeepN, 77, '无 mullKeep 值的云端 N 不得污染本地指标');
+  assert.equal(db.get('CS2_029')?.mullKeepReliable, true);
   assert.equal(db.get('CS2_029')?.mullWr, 52);
+  assert.equal(db.get('CS2_029')?.wrN, 4321);
+  assert.equal(db.get('CS2_029')?.mullWrN, 1234);
+  assert.equal(db.get('CS2_029')?.wrReliable, true);
   assert.equal(db.get('LOCAL_ONLY')?.wr, 40);
   assert.equal(db.get('CLOUD_NEW')?.mullKeep, 44);
   assert.equal(db.get('CORE_CS2_029')?.wr, 55);
+  assert.deepEqual(db.toSourceMap().CS2_029, {
+    wr: 'cloud',
+    mullKeep: 'local',
+    mullWr: 'cloud',
+  });
+  assert.deepEqual(db.toSourceMap().LOCAL_ONLY, { wr: 'local' });
+  assert.deepEqual(db.toSourceMap().CLOUD_NEW, {
+    wr: 'cloud',
+    mullKeep: 'cloud',
+    mullWr: 'cloud',
+  });
+});
+
+test('mergeExternal: CORE/VAN 别名重复时新 value 不继承旧指标元数据', () => {
+  const db = new MetaStatsDb();
+  db.mergeExternal({
+    CORE_DUP: { wr: 50, wrN: 100, wrReliable: true },
+    DUP: { wr: 60 },
+  });
+  assert.deepEqual(db.get('DUP'), { wr: 60 });
+  assert.deepEqual(db.toSourceMap().DUP, { wr: 'cloud' });
+});
+
+test('内置 data/meta-stats.json 覆盖圣甲虫年原型核心卡，不再是经典演示 8 张', () => {
+  const file = path.join(__dirname, '..', '..', '..', 'data', 'meta-stats.json');
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  assert.equal(db.isEmpty(), false);
+  assert.ok(db.get('JAIL_732')?.mullKeep != null, '虚空瞎核心卡应有调度样本');
+  assert.ok(db.get('TLC_830')?.mullKeep != null, '任务猎核心卡应有调度样本');
+  assert.equal(db.get('CS2_029'), undefined, '旧经典演示卡已撤出内置样本');
+  assert.equal(db.isSample(), true, '内置样本必须带 _sample 标志（UI 标注示例数据）');
+});
+
+test('isSample: 合入云端真实统计后翻转为 false', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-sample-'));
+  const file = path.join(dir, 'sample.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ version: 1, _sample: true, cards: { CS2_029: { wr: 50 } } }),
+    'utf8',
+  );
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  assert.equal(db.isSample(), true);
+  db.mergeExternal({ CLOUD_1: { wr: 52 } });
+  assert.equal(db.isSample(), false, '云端统计合入后不再是纯样本');
+});
+
+test('mergeExternal: 部分真实数据清理未覆盖样本及样本残留字段', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-provenance-'));
+  const file = path.join(dir, 'sample.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      _sample: true,
+      cards: {
+        CORE_CARD_A: { wr: 40, mullKeep: 99 },
+        SAMPLE_ONLY: { wr: 41, mullKeep: 98 },
+      },
+    }),
+  );
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  db.mergeExternal({
+    CARD_A: { wr: 55 },
+    CORE_CLOUD_NEW: { mullKeep: 47 },
+  });
+
+  assert.deepEqual(db.get('CORE_CARD_A'), { wr: 55 }, '样本 mullKeep 不得混入真实条目');
+  assert.equal(db.get('SAMPLE_ONLY'), undefined, '未被云端覆盖的样本必须清理');
+  assert.deepEqual(db.get('CLOUD_NEW'), { mullKeep: 47 });
+  assert.deepEqual(db.toSourceMap(), {
+    CARD_A: { wr: 'cloud' },
+    CLOUD_NEW: { mullKeep: 'cloud' },
+  });
+  assert.equal(db.isSample(), false);
+  assert.deepEqual(Object.keys(db.toMap()).sort(), ['CARD_A', 'CLOUD_NEW']);
+});
+
+test('mergeExternal: 无有效云字段时保留样本 provenance', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-invalid-cloud-'));
+  const file = path.join(dir, 'sample.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ version: 1, _sample: true, cards: { CORE_CARD_A: { wr: 40 } } }),
+  );
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  db.mergeExternal({ CARD_A: { wr: Number.NaN } });
+  assert.equal(db.isSample(), true);
+  assert.equal(db.get('CARD_A')?.wr, 40);
+  assert.deepEqual(Object.keys(db.toMap()), ['CARD_A'], '加载时即应规范化 CORE_ cardId');
+});
+
+test('metaStatsOrNull / metaStatsSampleFlag：空库不下发', () => {
+  assert.equal(metaStatsOrNull(true, { A: { wr: 1 } }), null);
+  assert.deepEqual(metaStatsOrNull(false, { A: { wr: 1 } }), { A: { wr: 1 } });
+  assert.equal(metaStatsSampleFlag(false, true), true);
+  assert.equal(metaStatsSampleFlag(true, true), false);
+  assert.equal(metaStatsSampleFlag(false, false), false);
 });
