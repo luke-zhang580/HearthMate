@@ -1472,9 +1472,9 @@ function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: 'mine' |
   if (counterVis('relic', side, !bg && (relic > 0 || relicSynergy))) {
     host.append(badge(`${t('counter.relic')} ${relic}`));
   }
-  const abyssal = side === 'mine' ? (c.myAbyssalCurse ?? 0) : (c.oppAbyssalCurse ?? 0);
-  // 与 overlayCounters.abyssalAutoVisible 同口径：只认该侧手牌伤害，不用邪教徒协同亮 0
-  if (counterVis('abyssalCurse', side, !bg && abyssal > 0)) {
+  const abyssal = side === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse;
+  // 与 overlayCounters.abyssalAutoVisible 同口径；缺 TAG_SCRIPT_DATA_NUM_1 整侧隐藏（含 Always）
+  if (abyssal != null && counterVis('abyssalCurse', side, !bg && abyssal > 0)) {
     host.append(badge(`${t('counter.abyssalCurse')} ${abyssal}`));
   }
   const imbue = side === 'mine' ? (c.myImbue ?? 0) : (c.oppImbue ?? 0);
@@ -1486,6 +1486,20 @@ function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: 'mine' |
   const starshipSynergy = side === 'mine' ? !!c.myStarshipSynergy : !!c.oppStarshipSynergy;
   if (counterVis('starship', side, !bg && (starship > 0 || starshipSynergy))) {
     host.append(badge(`${t('counter.starship')} ${starship}`));
+  }
+  const secrets = side === 'mine' ? (c.mySecrets ?? 0) : (c.oppSecrets ?? 0);
+  const secretsSynergy = side === 'mine' ? !!c.mySecretsSynergy : !!c.oppSecretsSynergy;
+  if (counterVis('secrets', side, !bg && (secrets > 0 || secretsSynergy))) {
+    host.append(badge(`${t('counter.secrets')} ${secrets}`));
+  }
+  const holy = side === 'mine' ? (c.myHoly ?? 0) : (c.oppHoly ?? 0);
+  const holySynergy = side === 'mine' ? !!c.myHolySynergy : !!c.oppHolySynergy;
+  if (counterVis('holy', side, !bg && (holy > 0 || holySynergy))) {
+    host.append(badge(`${t('counter.holy')} ${holy}`));
+  }
+  const starshipPieces = side === 'mine' ? (c.myStarshipPieces ?? 0) : (c.oppStarshipPieces ?? 0);
+  if (counterVis('starshipPieces', side, !bg && (starshipPieces > 0 || starshipSynergy))) {
+    host.append(badge(`${t('counter.starshipPieces')} ${starshipPieces}`));
   }
 }
 

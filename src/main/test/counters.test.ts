@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
-import { schoolsToList, Tracker } from '../tracker';
+import { constructedHeroVitalField, schoolsToList, Tracker } from '../tracker';
 
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
@@ -94,6 +94,23 @@ function makeTracker(): Tracker {
     { id: 'BT_025', dbfId: 56554, name: 'Libram of Wisdom', cost: 2, type: 'SPELL' },
     { id: 'TSC_955t', dbfId: 73470, name: 'Abyssal Curse', cost: 2, type: 'SPELL' },
     { id: 'BAR_074', dbfId: 63080, name: 'Far Watch Post', cost: 2, type: 'MINION' },
+    {
+      id: 'EX1_130',
+      dbfId: 584,
+      name: 'Noble Sacrifice',
+      cost: 1,
+      type: 'SPELL',
+      mechanics: ['SECRET'],
+    },
+    { id: 'CS2_089', dbfId: 291, name: 'Holy Light', cost: 2, type: 'SPELL', spellSchool: 'HOLY' },
+    {
+      id: 'SC_403a',
+      dbfId: 111001,
+      name: 'Starship Piece',
+      cost: 2,
+      type: 'MINION',
+      mechanics: ['STARSHIP'],
+    },
   ]);
   return new Tracker(db, () => defaultSettings('zh-CN'));
 }
@@ -893,6 +910,73 @@ test('counters: 克苏恩/青玉/祈求/碎片标签 + 弹跳/圣契打出 + 手
   assert.equal(c.myLibram, 1);
   assert.equal(c.oppAbyssalCurse, 5, '多张诅咒回合开始伤害加总，不是取最高');
   assert.equal(c.myAbyssalCurse, 0);
+});
+
+test('constructedHeroVitalField：只认 HEALTH/DAMAGE/ARMOR', () => {
+  assert.equal(constructedHeroVitalField('HEALTH'), 'health');
+  assert.equal(constructedHeroVitalField('DAMAGE'), 'damage');
+  assert.equal(constructedHeroVitalField('ARMOR'), 'armor');
+  assert.equal(constructedHeroVitalField('ATK'), undefined);
+  assert.equal(constructedHeroVitalField('PREMIUM'), undefined);
+});
+
+test('counters: 手牌诅咒缺 TAG_SCRIPT_DATA_NUM_1 时整侧隐藏', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(80, 'TSC_955t', 'HAND', 2, 'SPELL'),
+      ...fullEntity(81, 'TSC_955t', 'HAND', 2, 'SPELL'),
+      P('TAG_CHANGE Entity=81 tag=TAG_SCRIPT_DATA_NUM_1 value=2'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.ok(c);
+  assert.equal(c.oppAbyssalCurse, undefined, '一侧缺数则整侧降级，不默认 1 去加总');
+  assert.equal(c.myAbyssalCurse, 0);
+});
+
+test('counters: 奥秘打出 / 神圣法术 / 场上星舰零件', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(90, 'EX1_130', 'HAND', 1, 'SPELL'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=Secret id=90 zone=HAND zonePos=1 cardId=EX1_130 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Secret id=90 zone=HAND zonePos=1 cardId=EX1_130 player=1] tag=ZONE value=SECRET ',
+      ),
+      P('BLOCK_END'),
+      ...fullEntity(91, 'CS2_089', 'HAND', 1, 'SPELL'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=Holy id=91 zone=HAND zonePos=1 cardId=CS2_089 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Holy id=91 zone=HAND zonePos=1 cardId=CS2_089 player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+      ...fullEntity(92, 'SC_403a', 'HAND', 1, 'MINION'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=Piece id=92 zone=HAND zonePos=1 cardId=SC_403a player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Piece id=92 zone=HAND zonePos=1 cardId=SC_403a player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.ok(c);
+  assert.equal(c.mySecrets, 1);
+  assert.equal(c.myHoly, 1);
+  assert.equal(c.myStarshipPieces, 1);
+  assert.equal(c.oppSecrets, 0);
+  assert.equal(c.oppHoly, 0);
+  assert.equal(c.oppStarshipPieces, 0);
 });
 
 test('gameVM：佣兵模式标记 unsupportedMode', () => {

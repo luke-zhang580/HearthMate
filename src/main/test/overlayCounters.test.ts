@@ -578,6 +578,8 @@ test('heroPower / menagerie auto 显隐', () => {
   assert.equal(abyssalAutoVisible(0, false), false);
   assert.equal(abyssalAutoVisible(3, false), true);
   assert.equal(abyssalAutoVisible(3, true), false);
+  assert.equal(abyssalAutoVisible(undefined, false), false);
+  assert.equal(abyssalAutoVisible(null, false), false);
   assert.deepEqual(cthunBodyStats(0, 0), { atk: 6, hp: 6 });
   assert.deepEqual(cthunBodyStats(4, 2), { atk: 10, hp: 8 });
   assert.equal(nextJadeSize(0), 1);

@@ -291,6 +291,18 @@ test('stateContentKey：seq 不参与内容去重', () => {
   assert.notEqual(stateContentKey({ seq: 1, lang: 'zh-CN' }), stateContentKey({ seq: 1, lang: 'en-US' }));
 });
 
+test('stateContentKey：i18n 全字典不参与去重，lang 仍区分', () => {
+  assert.equal(
+    stateContentKey({ seq: 1, lang: 'zh-CN', i18n: { a: '1' } }),
+    stateContentKey({ seq: 2, lang: 'zh-CN', i18n: { a: '2', b: '3' } }),
+  );
+  assert.notEqual(
+    stateContentKey({ seq: 1, lang: 'zh-CN', i18n: { a: '1' } }),
+    stateContentKey({ seq: 1, lang: 'en-US', i18n: { a: '1' } }),
+  );
+  assert.ok(!stateContentKey({ seq: 1, i18n: { hello: '你好' } }).includes('hello'));
+});
+
 test('overlayHotkeyAccel / whenEnabled：空白热键忽略；关则不下发', () => {
   assert.equal(overlayHotkeyAccel(' Alt+H '), 'Alt+H');
   assert.equal(overlayHotkeyAccel('  '), '');

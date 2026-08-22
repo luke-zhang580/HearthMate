@@ -22,6 +22,9 @@ import {
   WATCH_POST_CARDS,
   WATCH_POST_COUNTER_CARDS,
   countPlayedAgainst,
+  countPlayedWithMechanic,
+  countPlayedSpellSchool,
+  countInPlayWithMechanic,
   cthunPiecesCount,
   bgPoolBaseId,
   bgPoolRemaining,
@@ -37,9 +40,9 @@ import {
   uniqueMinionRaces,
 } from '../hs/specialCounters';
 
-test('defaultCounterModes: 28 项双方均为 auto', () => {
+test('defaultCounterModes: 31 项双方均为 auto', () => {
   const modes = defaultCounterModes();
-  assert.equal(SPECIAL_COUNTER_IDS.length, 28);
+  assert.equal(SPECIAL_COUNTER_IDS.length, 31);
   assert.ok(SPECIAL_COUNTER_IDS.includes('classPlayed'));
   assert.ok(SPECIAL_COUNTER_IDS.includes('cthun'));
   assert.ok(SPECIAL_COUNTER_IDS.includes('jade'));
@@ -47,6 +50,9 @@ test('defaultCounterModes: 28 项双方均为 auto', () => {
   assert.ok(SPECIAL_COUNTER_IDS.includes('abyssalCurse'));
   assert.ok(SPECIAL_COUNTER_IDS.includes('imbue'));
   assert.ok(SPECIAL_COUNTER_IDS.includes('starship'));
+  assert.ok(SPECIAL_COUNTER_IDS.includes('secrets'));
+  assert.ok(SPECIAL_COUNTER_IDS.includes('holy'));
+  assert.ok(SPECIAL_COUNTER_IDS.includes('starshipPieces'));
   for (const id of SPECIAL_COUNTER_IDS) {
     assert.deepEqual(modes[id], { mine: 'auto', opp: 'auto' });
   }
@@ -146,6 +152,27 @@ test('克苏恩/青玉那串：白名单、CORE_ 归一化、碎片计数', () =
   ]);
   assert.equal(countPlayedAgainst(played, POGO_COUNTER_CARDS), 3);
   assert.equal(countPlayedAgainst(['BAR_074', 'BAR_075', 'CS2_029'], WATCH_POST_CARDS), 2);
+  const byId = (id: string) => {
+    if (id === 'EX1_130' || id === 'CORE_EX1_130') return { mechanics: ['SECRET'] };
+    if (id === 'CS2_089') return { type: 'SPELL', spellSchool: 'HOLY' };
+    if (id === 'SC_403a') return { mechanics: ['STARSHIP'] };
+    return undefined;
+  };
+  assert.equal(countPlayedWithMechanic(new Map([['EX1_130', 1], ['CORE_EX1_130', 1]]), 'SECRET', byId), 2);
+  assert.equal(countPlayedSpellSchool(new Map([['CS2_089', 2], ['CS2_029', 1]]), 'HOLY', byId), 2);
+  assert.equal(
+    countInPlayWithMechanic(
+      [
+        { controller: 1, cardId: 'SC_403a' },
+        { controller: 2, cardId: 'SC_403a' },
+        { controller: 1, cardId: 'CS2_120' },
+      ],
+      1,
+      'STARSHIP',
+      byId,
+    ),
+    1,
+  );
   assert.equal(bgPoolBaseId('BG26_001_G'), 'BG26_001');
   assert.equal(bgPoolRemaining(3), 13);
   assert.equal(bgPoolRemaining(20), 0);

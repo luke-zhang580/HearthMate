@@ -562,9 +562,9 @@ export function cardSpecificCounterAuto(bg: boolean, value: number, synergy: boo
   return !bg && (value > 0 || synergy);
 }
 
-/** 深渊诅咒：只按该侧手牌伤害自动显示。邪教徒在我方、诅咒在对方手里，不能凭协同亮自己的 0。 */
-export function abyssalAutoVisible(damage: number, bg: boolean): boolean {
-  return !bg && damage > 0;
+/** 深渊诅咒：只按该侧手牌伤害自动显示。邪教徒在我方、诅咒在对方手里，不能凭协同亮自己的 0。缺数隐藏。 */
+export function abyssalAutoVisible(damage: number | undefined | null, bg: boolean): boolean {
+  return !bg && damage != null && damage > 0;
 }
 
 export const CTHUN_BASE_ATK = 6;

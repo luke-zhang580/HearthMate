@@ -217,7 +217,10 @@ type SpecialCounterId =
   | 'relic'
   | 'abyssalCurse'
   | 'imbue'
-  | 'starship';
+  | 'starship'
+  | 'secrets'
+  | 'holy'
+  | 'starshipPieces';
 type CounterSideModes = { mine: CounterVis; opp: CounterVis };
 type CounterModes = Record<SpecialCounterId, CounterSideModes>;
 
@@ -469,12 +472,23 @@ interface CountersVM {
   oppLibram: number;
   myRelic: number;
   oppRelic: number;
-  myAbyssalCurse: number;
-  oppAbyssalCurse: number;
+  /** 缺 TAG_SCRIPT_DATA_NUM_1 时缺省（整侧隐藏） */
+  myAbyssalCurse?: number;
+  oppAbyssalCurse?: number;
   myImbue: number;
   oppImbue: number;
   myStarship: number;
   oppStarship: number;
+  mySecrets: number;
+  oppSecrets: number;
+  mySecretsSynergy?: boolean;
+  oppSecretsSynergy?: boolean;
+  myHoly: number;
+  oppHoly: number;
+  myHolySynergy?: boolean;
+  oppHolySynergy?: boolean;
+  myStarshipPieces: number;
+  oppStarshipPieces: number;
   myMinionsDiedThisTurn: number;
   oppMinionsDiedThisTurn: number;
   myCardsDrawnThisTurn: number;

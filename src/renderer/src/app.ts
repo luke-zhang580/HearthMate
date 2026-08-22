@@ -229,6 +229,9 @@ const COUNTER_MODE_IDS = [
   'abyssalCurse',
   'imbue',
   'starship',
+  'secrets',
+  'holy',
+  'starshipPieces',
 ] as const;
 
 /** 与 specialCounters.isSpecialCounterId 同口径（dataset 回读时收窄为已知计数器 id） */

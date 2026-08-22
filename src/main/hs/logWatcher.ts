@@ -34,6 +34,29 @@ const MAX_REVERSE_SCAN_BYTES = 64 * 1024 * 1024;
 const MAX_CATCHUP_LINE_CHARS = 1024 * 1024;
 const MAX_TAIL_READ_BYTES = 4 * 1024 * 1024;
 const MAX_TAIL_LINE_BYTES = 1024 * 1024;
+/** Decks/LoadingScreen/Arena 整读上限；超限只追赶尾部（与 Power.log 64MB 反扫同哲学） */
+export const MAX_WHOLE_CATCHUP_BYTES = 8 * 1024 * 1024;
+
+/** 超限整读从尾部窗口开始（行首对齐由调用方 findLineStart） */
+export function wholeCatchupStart(size: number, maxBytes = MAX_WHOLE_CATCHUP_BYTES): number {
+  if (!Number.isFinite(size) || size <= 0) return 0;
+  if (size <= maxBytes) return 0;
+  return size - maxBytes;
+}
+
+/** 与增量 Tail 同口径：丢空行、NUL、超长行 */
+export function splitCatchupLogLines(
+  text: string,
+  maxChars = MAX_CATCHUP_LINE_CHARS,
+): string[] {
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (!line || line.length > maxChars || line.includes('\0')) continue;
+    out.push(line);
+  }
+  return out;
+}
 const RE_LOADING_TRANSITION =
   /LoadingScreen\.OnSceneLoaded\(\)\s+-\s+prevMode=(\w+)\s+currMode=(\w+)/;
 const RE_LOG_TIME = /^[DWEI] (\d{2}):(\d{2}):(\d{2})\.(\d+)/;
@@ -678,23 +701,6 @@ export class LogWatcher extends EventEmitter {
   }
 
   /**
-   * 把 buf 中的完整行以 catchup=true 发出，返回最后一个换行符之后的相对字节偏移
-   * （即未完成行的起点；无完整行时为 0）
-   */
-  private emitCatchupLines(event: string, buf: Buffer): number {
-    const lastNl = buf.lastIndexOf(0x0a);
-    if (lastNl < 0) return 0;
-    const lines = buf
-      .subarray(0, lastNl)
-      .toString('utf8')
-      .split('\n')
-      .map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))
-      .filter((l) => l.length > 0);
-    if (lines.length) this.emit(event, lines, true);
-    return lastNl + 1;
-  }
-
-  /**
    * 固定大小分块流式回放 Power.log 的 [start, end)。
    * 只发出以 LF 结束的完整行，返回最后一个完整行后的绝对字节偏移；
    * 尾部半行不缓存于此，Tail 会从该偏移重新读取并在后续写完时拼接。
@@ -810,21 +816,21 @@ export class LogWatcher extends EventEmitter {
       const stat = fs.fstatSync(fd);
       const size = stat.size;
       tail.anchorMs = stat.mtimeMs;
-      const buf = readRange(fd, 0, size);
+      const hinted = wholeCatchupStart(size);
+      const start =
+        hinted > 0
+          ? (findLineStart(fd, hinted, Math.max(0, hinted - CATCHUP_CHUNK)) ?? hinted)
+          : 0;
+      const buf = readRange(fd, start, size);
       const lastNl = buf.lastIndexOf(0x0a);
       if (lastNl < 0) {
-        tail.seekTo(0);
+        tail.seekTo(start);
         return { completed: true, lines: [] };
       }
-      tail.seekTo(lastNl + 1);
+      tail.seekTo(start + lastNl + 1);
       return {
         completed: true,
-        lines: buf
-          .subarray(0, lastNl)
-          .toString('utf8')
-          .split('\n')
-          .map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
-          .filter(Boolean),
+        lines: splitCatchupLogLines(buf.subarray(0, lastNl).toString('utf8')),
       };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -843,32 +849,12 @@ export class LogWatcher extends EventEmitter {
     }
   }
 
-  /** 小日志（Decks/LoadingScreen/Arena）：整读到记录大小，偏移设到行边界 */
+  /** 小日志（Decks/LoadingScreen/Arena）：有上限的整读，偏移设到行边界 */
   private catchupWholeFile(tail: Tail, event: string): boolean {
-    let fd: number | undefined;
-    try {
-      fd = fs.openSync(tail.file, 'r');
-      const stat = fs.fstatSync(fd);
-      const size = stat.size;
-      tail.anchorMs = stat.mtimeMs;
-      const buf = readRange(fd, 0, size);
-      tail.seekTo(this.emitCatchupLines(event, buf));
-      return true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        tail.seekTo(0); // 文件尚不存在：从头开始增量
-        return true;
-      }
-      return false;
-    } finally {
-      if (fd !== undefined) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          /* ignore */
-        }
-      }
-    }
+    const result = this.readCatchupWholeFile(tail);
+    if (!result.completed) return false;
+    if (result.lines.length) this.emit(event, result.lines, true);
+    return true;
   }
 
   /** Power.log：反向定位当前局锚点，再从行首固定分块流式追赶 */

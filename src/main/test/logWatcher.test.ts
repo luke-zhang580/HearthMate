@@ -4,7 +4,14 @@ import * as fs from 'node:fs';
 import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { findLineStart, LogWatcher, mergePowerLoadingLines } from '../hs/logWatcher';
+import {
+  findLineStart,
+  LogWatcher,
+  mergePowerLoadingLines,
+  splitCatchupLogLines,
+  wholeCatchupStart,
+  MAX_WHOLE_CATCHUP_BYTES,
+} from '../hs/logWatcher';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
@@ -386,6 +393,30 @@ test('initSession: 观战 Begin 距最新 CREATE_GAME 超过 8MiB 仍保守识�
   const { power } = startCapturing(hsDir);
   assert.ok(power[0]?.lines[0]?.includes('Begin Spectating'));
   assert.ok(power.flatMap((batch) => batch.lines).some((line) => line.includes(CREATE_GAME)));
+});
+
+test('wholeCatchupStart / splitCatchupLogLines：整读上限与 NUL/超长行过滤', () => {
+  assert.equal(wholeCatchupStart(100), 0);
+  assert.equal(wholeCatchupStart(MAX_WHOLE_CATCHUP_BYTES), 0);
+  assert.equal(wholeCatchupStart(MAX_WHOLE_CATCHUP_BYTES + 10), 10);
+  assert.equal(wholeCatchupStart(0), 0);
+  assert.deepEqual(splitCatchupLogLines('a\r\nb\n\nc'), ['a', 'b', 'c']);
+  assert.deepEqual(splitCatchupLogLines('ok\nbad\0line\nnext'), ['ok', 'next']);
+  assert.deepEqual(splitCatchupLogLines(`ok\n${'x'.repeat(1024 * 1024 + 1)}\nnext`), ['ok', 'next']);
+});
+
+test('initSession: Decks 追赶丢弃 NUL 行且保留后续增量', () => {
+  const { hsDir, sess } = makeSession();
+  fs.writeFileSync(
+    path.join(sess, 'Decks.log'),
+    P('Finding Game With Deck...') + '\r\n' + 'bad\0deck-line\r\n' + P('### 我的卡组') + '\r\n',
+  );
+  const { decks } = startCapturing(hsDir);
+  const lines = decks.flatMap((batch) => batch.lines);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((line) => !line.includes('\0')));
+  assert.ok(lines[0].includes('Finding Game'));
+  assert.ok(lines[1].includes('我的卡组'));
 });
 
 test('initSession: 其余日志整档追赶；缺失文件容错并可后续增量', () => {

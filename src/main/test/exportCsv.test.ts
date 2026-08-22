@@ -73,6 +73,26 @@ test('matchesToCsv: 控制字符或空白后的公式前缀仍强制纯文本', 
   assert.ok(csv.includes(`"'\r@IMPORTDATA(""x"")"`));
 });
 
+test('MatchStore: 非法 result 不进统计，只保留 WON/LOST/TIED', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-result-'));
+  const file = path.join(dir, 'matches.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify([
+      { ts: 1, result: 'WON', turns: 1, durationSec: 1 },
+      { ts: 2, result: 'HACKED', turns: 1, durationSec: 1 },
+      { ts: 3, result: 'DRAW', turns: 1, durationSec: 1 },
+      { ts: 4, result: 'LOST', turns: 1, durationSec: 1 },
+      { ts: 5, result: 'TIED', turns: 1, durationSec: 1 },
+    ]),
+  );
+  const store = new MatchStore(file);
+  assert.deepEqual(
+    store.list().map((r) => r.result),
+    ['WON', 'LOST', 'TIED'],
+  );
+});
+
 test('MatchStore: 根不是数组的存档回退为空并可继续追加', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-'));
   const file = path.join(dir, 'matches.json');

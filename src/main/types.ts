@@ -355,14 +355,30 @@ export interface CountersVM {
   oppLibram: number;
   myRelic: number;
   oppRelic: number;
-  /** 该侧手牌里深渊诅咒伤害合计（回合开始结算） */
-  myAbyssalCurse: number;
-  oppAbyssalCurse: number;
+  /**
+   * 该侧手牌里深渊诅咒伤害合计（回合开始结算）。
+   * 手牌有诅咒但缺 TAG_SCRIPT_DATA_NUM_1 时缺省（整侧隐藏，不默认 1）。
+   */
+  myAbyssalCurse?: number;
+  oppAbyssalCurse?: number;
   myImbue: number;
   oppImbue: number;
   /** 星舰发射减费（STARSHIP_LAUNCH_COST_DISCOUNT） */
   myStarship: number;
   oppStarship: number;
+  /** 本局已打出奥秘（SECRET mechanic） */
+  mySecrets: number;
+  oppSecrets: number;
+  mySecretsSynergy?: boolean;
+  oppSecretsSynergy?: boolean;
+  /** 本局已打出神圣法术 */
+  myHoly: number;
+  oppHoly: number;
+  myHolySynergy?: boolean;
+  oppHolySynergy?: boolean;
+  /** 场上星舰零件（STARSHIP mechanic 随从） */
+  myStarshipPieces: number;
+  oppStarshipPieces: number;
   myMinionsDiedThisTurn: number;
   oppMinionsDiedThisTurn: number;
   myCardsDrawnThisTurn: number;

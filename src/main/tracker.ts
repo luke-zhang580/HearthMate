@@ -41,7 +41,10 @@ import {
   bgPoolBaseId,
   bgPoolRemaining,
   BG_POOL_DEFAULT_COPIES,
+  countInPlayWithMechanic,
   countPlayedAgainst,
+  countPlayedSpellSchool,
+  countPlayedWithMechanic,
   cthunPiecesCount,
   idsTouchCounter,
   PLAYER_COUNTER_TAGS,
@@ -166,6 +169,16 @@ export {
   schoolsToList,
   shouldPersistMatch,
 } from './trackerModel';
+
+/** 构筑英雄生命标签白名单：其它 tag 不得写入护甲。 */
+export function constructedHeroVitalField(
+  tag: string,
+): 'health' | 'damage' | 'armor' | undefined {
+  if (tag === 'HEALTH') return 'health';
+  if (tag === 'DAMAGE') return 'damage';
+  if (tag === 'ARMOR') return 'armor';
+  return undefined;
+}
 
 /**
  * Tracker：把三个日志解析器的事件聚合成 UI 需要的视图状态
@@ -346,6 +359,10 @@ export class Tracker {
   private cthunMaw = new Map<number, number>();
   private cthunHeart = new Map<number, number>();
   private scriptDataNum1 = new Map<number, number>();
+  /** cardId → 当前卡组 dbf；entries 变更时清空 */
+  private dbfByCardId = new Map<string, number | null>();
+  /** cardId → 对手导入卡组 dbf；oppEntries 变更时清空 */
+  private oppDbfByCardId = new Map<string, number | null>();
   private imbue = new Map<number, number>();
   private starshipDiscount = new Map<number, number>();
   private titanUsed1 = new Map<number, number>();
@@ -686,6 +703,7 @@ export class Tracker {
     try {
       const def = decodeDeckstring(code);
       this.oppEntries.clear();
+      this.oppDbfByCardId.clear();
       for (const [dbf, count] of def.cards) {
         const cur = this.oppEntries.get(dbf);
         if (cur) ((cur.initial += count), (cur.remaining += count));
@@ -725,6 +743,7 @@ export class Tracker {
 
   clearOpponentDeck(): void {
     this.oppEntries.clear();
+    this.oppDbfByCardId.clear();
     this.oppDeckImported = false;
     this.onChange();
   }
@@ -812,6 +831,7 @@ export class Tracker {
       this.postGameTimer = null;
     }
     applySessionReset(this, emptyConstructedSession());
+    this.oppDbfByCardId.clear();
     this.resetBg();
     this.applyActiveDeck();
   }
@@ -1435,10 +1455,7 @@ export class Tracker {
           });
         }
         if (this.bgMode) this.applyBgTag(ev);
-        else if (
-          (ev.tag === 'HEALTH' || ev.tag === 'ARMOR' || ev.tag === 'DAMAGE') &&
-          ev.cardType === 'HERO'
-        ) {
+        else if (ev.cardType === 'HERO' && constructedHeroVitalField(ev.tag)) {
           this.applyConstructedHeroTag(ev);
         }
         this.applyEffectTag(ev);
@@ -2452,6 +2469,23 @@ export class Tracker {
     const oppImbue = this.imbue.get(oppPid) ?? 0;
     const myStarship = this.starshipDiscount.get(this.myPlayerId) ?? 0;
     const oppStarship = this.starshipDiscount.get(oppPid) ?? 0;
+    const lookup = (id: string) => this.cardsDb.getByAlias(id);
+    const mySecrets = countPlayedWithMechanic(this.myPlayed, 'SECRET', lookup);
+    const oppSecrets = countPlayedWithMechanic(this.oppPlayed, 'SECRET', lookup);
+    const myHoly = countPlayedSpellSchool(this.myPlayed, 'HOLY', lookup);
+    const oppHoly = countPlayedSpellSchool(this.oppPlayed, 'HOLY', lookup);
+    const myStarshipPieces = countInPlayWithMechanic(
+      this.minionsInPlay.values(),
+      this.myPlayerId,
+      'STARSHIP',
+      lookup,
+    );
+    const oppStarshipPieces = countInPlayWithMechanic(
+      this.minionsInPlay.values(),
+      oppPid,
+      'STARSHIP',
+      lookup,
+    );
     const empty =
       myFatigue === 0 &&
       oppFatigue === 0 &&
@@ -2515,12 +2549,18 @@ export class Tracker {
       oppLibram === 0 &&
       myRelic === 0 &&
       oppRelic === 0 &&
-      myAbyssalCurse === 0 &&
-      oppAbyssalCurse === 0 &&
+      (myAbyssalCurse ?? 0) === 0 &&
+      (oppAbyssalCurse ?? 0) === 0 &&
       myImbue === 0 &&
       oppImbue === 0 &&
       myStarship === 0 &&
-      oppStarship === 0;
+      oppStarship === 0 &&
+      mySecrets === 0 &&
+      oppSecrets === 0 &&
+      myHoly === 0 &&
+      oppHoly === 0 &&
+      myStarshipPieces === 0 &&
+      oppStarshipPieces === 0;
     if (!this.game.inGame && empty) return null;
     return {
       myFatigue,
@@ -2627,26 +2667,45 @@ export class Tracker {
       oppImbue,
       myStarship,
       oppStarship,
+      mySecrets,
+      oppSecrets,
+      myHoly,
+      oppHoly,
+      myStarshipPieces,
+      oppStarshipPieces,
       myImbueSynergy: this.deckTouchesMechanic('IMBUE'),
       oppImbueSynergy: this.oppTouchesMechanic('IMBUE'),
       myStarshipSynergy: this.deckTouchesMechanic('STARSHIP'),
       oppStarshipSynergy: this.oppTouchesMechanic('STARSHIP'),
+      mySecretsSynergy: this.deckTouchesMechanic('SECRET'),
+      oppSecretsSynergy: this.oppTouchesMechanic('SECRET'),
+      myHolySynergy: this.deckTouchesSpellSchool('HOLY'),
+      oppHolySynergy: this.oppTouchesSpellSchool('HOLY'),
     };
   }
 
-  private abyssalCurseInHand(mine: boolean): number {
+  /**
+   * 该侧手牌深渊诅咒回合开始伤害合计。
+   * 缺 TAG_SCRIPT_DATA_NUM_1 时整侧降级为 undefined（不默认 1，避免合计失真）。
+   */
+  private abyssalCurseInHand(mine: boolean): number | undefined {
     let total = 0;
+    let any = false;
+    let missing = false;
+    const add = (eid: number, cardId: string | undefined): void => {
+      if (!cardId || !idsTouchCounter([cardId], ABYSSAL_CURSE_TOKENS)) return;
+      any = true;
+      const n = this.scriptDataNum1.get(eid);
+      if (n == null) missing = true;
+      else total += n;
+    };
     if (mine) {
-      for (const [eid, cardId] of this.myHand) {
-        if (!idsTouchCounter([cardId], ABYSSAL_CURSE_TOKENS)) continue;
-        total += this.scriptDataNum1.get(eid) ?? 1;
-      }
+      for (const [eid, cardId] of this.myHand) add(eid, cardId);
     } else {
-      for (const [eid, h] of this.oppHand) {
-        if (!h.cardId || !idsTouchCounter([h.cardId], ABYSSAL_CURSE_TOKENS)) continue;
-        total += this.scriptDataNum1.get(eid) ?? 1;
-      }
+      for (const [eid, h] of this.oppHand) add(eid, h.cardId);
     }
+    if (!any) return 0;
+    if (missing) return undefined;
     return total;
   }
 
@@ -2674,7 +2733,14 @@ export class Tracker {
     return idsTouchCounter(ids, table);
   }
 
-  private eachDeckCard(fn: (card: { mechanics?: string[]; races?: string[] }) => boolean): boolean {
+  private eachDeckCard(
+    fn: (card: {
+      mechanics?: string[];
+      races?: string[];
+      type?: string;
+      spellSchool?: string;
+    }) => boolean,
+  ): boolean {
     const visit = (dbf: number): boolean => {
       const card = this.cardsDb.getByDbf(dbf);
       return !!card && fn(card);
@@ -2699,6 +2765,14 @@ export class Tracker {
     return this.eachDeckCard((c) => !!c.races?.some((r) => r.toUpperCase() === want));
   }
 
+  private deckTouchesSpellSchool(school: string): boolean {
+    const want = school.toUpperCase();
+    return this.eachDeckCard(
+      (c) =>
+        (c.type ?? '').toUpperCase() === 'SPELL' && (c.spellSchool ?? '').toUpperCase() === want,
+    );
+  }
+
   private oppTouchesMechanic(mechanic: string): boolean {
     for (const id of this.oppPlayed.keys()) {
       if (cardHasMechanic(this.cardsDb.get(id), mechanic)) return true;
@@ -2706,6 +2780,21 @@ export class Tracker {
     if (!this.oppDeckImported) return false;
     for (const e of this.oppEntries.values()) {
       if (cardHasMechanic(this.cardsDb.getByDbf(e.dbfId), mechanic)) return true;
+    }
+    return false;
+  }
+
+  private oppTouchesSpellSchool(school: string): boolean {
+    const want = school.toUpperCase();
+    const hit = (card: { type?: string; spellSchool?: string } | undefined): boolean =>
+      (card?.type ?? '').toUpperCase() === 'SPELL' &&
+      (card?.spellSchool ?? '').toUpperCase() === want;
+    for (const id of this.oppPlayed.keys()) {
+      if (hit(this.cardsDb.get(id))) return true;
+    }
+    if (!this.oppDeckImported) return false;
+    for (const e of this.oppEntries.values()) {
+      if (hit(this.cardsDb.getByDbf(e.dbfId))) return true;
     }
     return false;
   }
@@ -3595,6 +3684,8 @@ export class Tracker {
   }
 
   private applyConstructedHeroTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
+    const field = constructedHeroVitalField(ev.tag);
+    if (!field) return;
     const pid = ev.controller;
     if (!pid) return;
     let v = this.heroVitals.get(pid);
@@ -3602,8 +3693,8 @@ export class Tracker {
       v = { damage: 0, armor: 0 };
       this.heroVitals.set(pid, v);
     }
-    if (ev.tag === 'HEALTH') v.health = ev.value;
-    else if (ev.tag === 'DAMAGE') v.damage = ev.value;
+    if (field === 'health') v.health = ev.value;
+    else if (field === 'damage') v.damage = ev.value;
     else v.armor = ev.value;
   }
 
@@ -4125,25 +4216,29 @@ export class Tracker {
 
   private dbfOf(cardId: string): number | null {
     if (!cardId) return null;
-    const card = this.cardsDb.getByAlias(cardId);
-    if (card?.dbfId && this.entries.has(card.dbfId)) return card.dbfId;
-    // 变体卡（如核心系列/签名版）兜底：按名字匹配
-    if (card) {
-      for (const [dbf] of this.entries) {
-        const c = this.cardsDb.getByDbf(dbf);
-        if (c && c.name === card.name) return dbf;
-      }
-    }
-    return null;
+    const cached = this.dbfByCardId.get(cardId);
+    if (cached !== undefined) return cached;
+    const found = this.lookupDbfIn(cardId, this.entries);
+    this.dbfByCardId.set(cardId, found);
+    return found;
   }
 
   /** 对手卡组条目查找：优先 dbfId，变体按名字兜底 */
   private oppDbfOf(cardId: string): number | null {
     if (!cardId || !this.oppDeckImported) return null;
+    const cached = this.oppDbfByCardId.get(cardId);
+    if (cached !== undefined) return cached;
+    const found = this.lookupDbfIn(cardId, this.oppEntries);
+    this.oppDbfByCardId.set(cardId, found);
+    return found;
+  }
+
+  private lookupDbfIn(cardId: string, entries: Map<number, DeckEntry>): number | null {
     const card = this.cardsDb.getByAlias(cardId);
-    if (card?.dbfId && this.oppEntries.has(card.dbfId)) return card.dbfId;
+    if (card?.dbfId && entries.has(card.dbfId)) return card.dbfId;
+    // 变体卡（如核心系列/签名版）兜底：按名字匹配
     if (card) {
-      for (const [dbf] of this.oppEntries) {
+      for (const [dbf] of entries) {
         const c = this.cardsDb.getByDbf(dbf);
         if (c && c.name === card.name) return dbf;
       }
@@ -4240,6 +4335,7 @@ export class Tracker {
     this.activeName = name;
     this.activeSource = source;
     this.entries.clear();
+    this.dbfByCardId.clear();
     this.sideboards.clear();
     if (!code) {
       this.activeQualityKey = '';
@@ -4276,6 +4372,7 @@ export class Tracker {
       this.activeSource = 'none';
       this.activeQualityKey = '';
       this.entries.clear();
+      this.dbfByCardId.clear();
       this.sideboards.clear();
     }
   }
@@ -4295,6 +4392,7 @@ export class Tracker {
     this.activeSource = 'none';
     this.activeQualityKey = '';
     this.entries.clear();
+    this.dbfByCardId.clear();
     this.sideboards.clear();
   }
 

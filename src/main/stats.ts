@@ -26,6 +26,12 @@ function cleanString(value: unknown, max = 10_000): string | undefined {
   return typeof value === 'string' ? value.slice(0, max) : undefined;
 }
 
+const MATCH_RESULTS = new Set(['WON', 'LOST', 'TIED']);
+
+function sanitizeMatchResult(raw: string): 'WON' | 'LOST' | 'TIED' | undefined {
+  return MATCH_RESULTS.has(raw) ? (raw as 'WON' | 'LOST' | 'TIED') : undefined;
+}
+
 function sanitizeMatchRecord(raw: unknown): MatchRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const v = raw as Record<string, unknown>;
@@ -92,10 +98,12 @@ function sanitizeMatchRecord(raw: unknown): MatchRecord | null {
   const note = cleanString(v.note, 100_000);
   const bgHeroCardId = cleanString(v.bgHeroCardId, 200);
   const bgHeroName = cleanString(v.bgHeroName, 500);
+  const result = sanitizeMatchResult(v.result);
+  if (!result) return null;
   return {
     ts: v.ts,
     ...(sourceKey !== undefined ? { sourceKey } : {}),
-    result: v.result.slice(0, 100),
+    result,
     turns: Math.max(0, Math.floor(finite(v.turns))),
     durationSec: Math.max(0, Math.floor(finite(v.durationSec))),
     ...(gameType !== undefined ? { gameType } : {}),

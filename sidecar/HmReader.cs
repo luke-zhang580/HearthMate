@@ -11,6 +11,11 @@ using System.Threading;
 
 internal static class Native
 {
+    // 只读访问掩码，佐证 README「不注入、不写内存」：
+    // 0x0010 PROCESS_VM_READ — ReadProcessMemory
+    // 0x0400 PROCESS_QUERY_INFORMATION — EnumProcessModulesEx / 模块信息
+    // 不含 0x0008 PROCESS_VM_OPERATION、0x0020 PROCESS_VM_WRITE、
+    // 0x0002 PROCESS_CREATE_THREAD、0x0800 PROCESS_SUSPEND_RESUME。
     public const uint PROCESS_VM_READ = 0x0010;
     public const uint PROCESS_QUERY_INFORMATION = 0x0400;
     public const uint LIST_MODULES_ALL = 0x03;
@@ -137,6 +142,7 @@ internal sealed class ProcMem : IDisposable
     public ProcMem(int pid)
     {
         Pid = pid;
+        // 仅 VM_READ | QUERY_INFORMATION，无法 WriteProcessMemory / 远程线程注入。
         Handle = Native.OpenProcess(Native.PROCESS_VM_READ | Native.PROCESS_QUERY_INFORMATION, false, pid);
         if (Handle == IntPtr.Zero)
             throw new InvalidOperationException("OpenProcess failed: " + Marshal.GetLastWin32Error());

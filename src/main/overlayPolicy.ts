@@ -216,9 +216,12 @@ export function extraWindowsShouldClose(enabled: boolean): boolean {
   return !enabled;
 }
 
-/** 广播去重：剥离每次必变的 seq 后再序列化 */
-export function stateContentKey<T extends { seq: number }>(state: T): string {
-  return JSON.stringify({ ...state, seq: 0 });
+/**
+ * 广播去重：剥离每次必变的 seq，以及仅随语言切换的 i18n 全字典。
+ * 语言仍由 state.lang 参与比对；实际发送仍带完整 i18n。
+ */
+export function stateContentKey<T extends { seq: number; i18n?: unknown }>(state: T): string {
+  return JSON.stringify({ ...state, seq: 0, i18n: undefined });
 }
 
 /** 热键加速键：空白视为未配置 */

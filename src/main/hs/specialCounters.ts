@@ -40,7 +40,10 @@ export type SpecialCounterId =
   | 'relic'
   | 'abyssalCurse'
   | 'imbue'
-  | 'starship';
+  | 'starship'
+  | 'secrets'
+  | 'holy'
+  | 'starshipPieces';
 
 export const SPECIAL_COUNTER_IDS: readonly SpecialCounterId[] = [
   'fatigue',
@@ -71,6 +74,9 @@ export const SPECIAL_COUNTER_IDS: readonly SpecialCounterId[] = [
   'abyssalCurse',
   'imbue',
   'starship',
+  'secrets',
+  'holy',
+  'starshipPieces',
 ] as const;
 
 export type CounterSideModes = { mine: CounterVis; opp: CounterVis };
@@ -352,6 +358,66 @@ export function countPlayedAgainst(
   }
   for (const id of played) {
     if (table.has(stripSetPrefix(id))) n++;
+  }
+  return n;
+}
+
+/** 已打牌次：按卡库 mechanics（奥秘等），id 不做表驱动白名单 */
+export function countPlayedWithMechanic(
+  played: Iterable<string> | Map<string, number>,
+  mechanic: string,
+  lookup: (id: string) => { mechanics?: readonly string[] } | undefined,
+): number {
+  let n = 0;
+  if (played instanceof Map) {
+    for (const [id, count] of played) {
+      if (cardHasMechanic(lookup(id), mechanic)) n += count;
+    }
+    return n;
+  }
+  for (const id of played) {
+    if (cardHasMechanic(lookup(id), mechanic)) n++;
+  }
+  return n;
+}
+
+/** 已打出指定学派法术张数 */
+export function countPlayedSpellSchool(
+  played: Iterable<string> | Map<string, number>,
+  school: string,
+  lookup: (id: string) => { type?: string; spellSchool?: string } | undefined,
+): number {
+  const want = school.toUpperCase();
+  const hit = (id: string): boolean => {
+    const c = lookup(id);
+    return (
+      (c?.type ?? '').toUpperCase() === 'SPELL' && (c?.spellSchool ?? '').toUpperCase() === want
+    );
+  };
+  let n = 0;
+  if (played instanceof Map) {
+    for (const [id, count] of played) {
+      if (hit(id)) n += count;
+    }
+    return n;
+  }
+  for (const id of played) {
+    if (hit(id)) n++;
+  }
+  return n;
+}
+
+/** 场上指定 controller 带某 mechanic 的随从数（星舰零件） */
+export function countInPlayWithMechanic(
+  minions: Iterable<{ controller: number; cardId: string }>,
+  controller: number,
+  mechanic: string,
+  lookup: (id: string) => { mechanics?: readonly string[] } | undefined,
+): number {
+  let n = 0;
+  for (const m of minions) {
+    if (m.controller !== controller) continue;
+    if (cardHasMechanic(lookup(m.cardId), mechanic)) n++;
   }
   return n;
 }
