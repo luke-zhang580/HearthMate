@@ -1,455 +1,1027 @@
 <!doctype html>
 <html>
-<head>
-  <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
-  <title>HearthMate</title>
-  <link rel="stylesheet" href="./styles/main.css" />
-</head>
-<body>
-  <div id="clipboard-banner" class="clipboard-banner hidden" role="status">
-    <span id="clipboard-banner-text"></span>
-    <div class="clipboard-banner-actions">
-      <button type="button" id="clipboard-import" class="btn primary" data-i18n="clipboard.import"></button>
-      <button type="button" id="clipboard-dismiss" class="btn ghost" data-i18n="clipboard.dismiss"></button>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
+    />
+    <title>HearthMate</title>
+    <link rel="stylesheet" href="./styles/main.css" />
+  </head>
+  <body>
+    <div id="clipboard-banner" class="clipboard-banner hidden" role="status">
+      <span id="clipboard-banner-text"></span>
+      <div class="clipboard-banner-actions">
+        <button
+          type="button"
+          id="clipboard-import"
+          class="btn primary"
+          data-i18n="clipboard.import"
+        ></button>
+        <button
+          type="button"
+          id="clipboard-dismiss"
+          class="btn ghost"
+          data-i18n="clipboard.dismiss"
+        ></button>
+      </div>
     </div>
-  </div>
-  <div id="app">
-    <aside id="sidebar">
-      <div id="logo">
-        <div class="logo-gem"></div>
-        <span data-i18n="app.title">HearthMate</span>
-      </div>
-      <nav>
-        <button type="button" class="nav-btn active" data-tab="status" data-i18n="nav.status">状态</button>
-        <button type="button" class="nav-btn" data-tab="deck" data-i18n="nav.deck">卡组</button>
-        <button type="button" class="nav-btn" data-tab="decklib" data-i18n="nav.decklib">卡组库</button>
-        <button type="button" class="nav-btn" data-tab="matches" data-i18n="nav.matches">战绩</button>
-        <button type="button" class="nav-btn" data-tab="arena" data-i18n="nav.arena">竞技场</button>
-        <button type="button" class="nav-btn" data-tab="settings" data-i18n="nav.settings">设置</button>
-      </nav>
-      <div id="sidebar-footer">
-        <span id="version">v0.9.0</span>
-      </div>
-    </aside>
+    <div id="app">
+      <aside id="sidebar">
+        <div id="logo">
+          <div class="logo-gem"></div>
+          <span data-i18n="app.title">HearthMate</span>
+        </div>
+        <nav>
+          <button type="button" class="nav-btn active" data-tab="status" data-i18n="nav.status">
+            Status
+          </button>
+          <button type="button" class="nav-btn" data-tab="deck" data-i18n="nav.deck">Deck</button>
+          <button type="button" class="nav-btn" data-tab="decklib" data-i18n="nav.decklib">
+            Library
+          </button>
+          <button type="button" class="nav-btn" data-tab="collection" data-i18n="nav.collection">
+            Collection
+          </button>
+          <button type="button" class="nav-btn" data-tab="matches" data-i18n="nav.matches">
+            Matches
+          </button>
+          <button type="button" class="nav-btn" data-tab="arena" data-i18n="nav.arena">
+            Arena
+          </button>
+          <button type="button" class="nav-btn" data-tab="settings" data-i18n="nav.settings">
+            Settings
+          </button>
+        </nav>
+        <div id="sidebar-footer">
+          <span id="version">v0.9.0</span>
+        </div>
+      </aside>
 
-    <main id="content">
-      <!-- 状态 -->
-      <section id="tab-status" class="tab active">
-        <h1 data-i18n="status.title">运行状态</h1>
-        <div class="grid">
-          <div class="card">
-            <div class="kv"><span class="k" data-i18n="status.hsPath"></span><span class="v" id="st-hspath">—</span></div>
-            <div class="kv"><span class="k" data-i18n="status.logsDir"></span><span class="v" id="st-logsdir">—</span></div>
-            <div class="kv"><span class="k" data-i18n="status.process"></span><span class="v" id="st-process">—</span></div>
-            <div class="kv"><span class="k" data-i18n="status.scene"></span><span class="v" id="st-scene">—</span></div>
-            <div class="kv"><span class="k" data-i18n="status.logConfig"></span><span class="v" id="st-logconfig">—</span></div>
-            <div class="kv"><span class="k" data-i18n="status.cards"></span><span class="v" id="st-cards">—</span></div>
-            <div class="kv hidden" id="st-related-row"><span class="k" data-i18n="status.related"></span><span class="v" id="st-related">—</span></div>
-            <div class="kv hidden" id="st-obs-row"><span class="k" data-i18n="status.obs"></span><span class="v" id="st-obs">—</span></div>
-            <div class="kv hidden" id="st-twitch-row"><span class="k" data-i18n="status.twitch"></span><span class="v" id="st-twitch">—</span></div>
-            <div class="kv hidden" id="st-http-overlay-row"><span class="k" data-i18n="status.httpOverlay"></span><span class="v" id="st-http-overlay" style="user-select:all">—</span></div>
-            <div class="kv" id="st-cloud-row"><span class="k" data-i18n="status.cloudStats"></span><span class="v" id="st-cloud">—</span></div>
-            <div class="kv hidden" id="st-mem-row"><span class="k" data-i18n="status.memReader"></span><span class="v" id="st-mem">—</span></div>
-            <div class="kv hidden" id="st-update-row"><span class="k" data-i18n="status.update"></span><span class="v ok" id="st-update">—</span></div>
-          </div>
-          <div class="card">
-            <div class="btn-row">
-              <button type="button" id="btn-preview" class="btn primary"></button>
-              <button type="button" id="btn-refresh-cards" class="btn" data-i18n="btn.refreshCards"></button>
-              <button type="button" id="btn-open-logs" class="btn" data-i18n="btn.openLogs"></button>
+      <main id="content">
+        <!-- 状态 -->
+        <section id="tab-status" class="tab active">
+          <h1 data-i18n="status.title">Status</h1>
+          <div class="grid">
+            <div class="card">
+              <div class="kv">
+                <span class="k" data-i18n="status.hsPath"></span
+                ><span class="v" id="st-hspath">—</span>
+              </div>
+              <div class="kv">
+                <span class="k" data-i18n="status.logsDir"></span
+                ><span class="v" id="st-logsdir">—</span>
+              </div>
+              <div class="kv">
+                <span class="k" data-i18n="status.process"></span
+                ><span class="v" id="st-process">—</span>
+              </div>
+              <div class="kv">
+                <span class="k" data-i18n="status.scene"></span
+                ><span class="v" id="st-scene">—</span>
+              </div>
+              <div class="kv">
+                <span class="k" data-i18n="status.logConfig"></span
+                ><span class="v" id="st-logconfig">—</span>
+              </div>
+              <div class="kv">
+                <span class="k" data-i18n="status.cards"></span
+                ><span class="v" id="st-cards">—</span>
+              </div>
+              <div class="kv hidden" id="st-related-row">
+                <span class="k" data-i18n="status.related"></span
+                ><span class="v" id="st-related">—</span>
+              </div>
+              <div class="kv hidden" id="st-obs-row">
+                <span class="k" data-i18n="status.obs"></span><span class="v" id="st-obs">—</span>
+              </div>
+              <div class="kv hidden" id="st-twitch-row">
+                <span class="k" data-i18n="status.twitch"></span
+                ><span class="v" id="st-twitch">—</span>
+              </div>
+              <div class="kv hidden" id="st-http-overlay-row">
+                <span class="k" data-i18n="status.httpOverlay"></span
+                ><span class="v" id="st-http-overlay" style="user-select: all">—</span>
+              </div>
+              <div class="kv" id="st-cloud-row">
+                <span class="k" data-i18n="status.cloudStats"></span
+                ><span class="v" id="st-cloud">—</span>
+              </div>
+              <div class="kv hidden" id="st-mem-row">
+                <span class="k" data-i18n="status.memReader"></span
+                ><span class="v" id="st-mem">—</span>
+              </div>
+              <div class="kv hidden" id="st-update-row">
+                <span class="k" data-i18n="status.update"></span
+                ><span class="v ok" id="st-update">—</span>
+              </div>
+              <div class="kv" id="st-session-row">
+                <span class="k" data-i18n="session.title"></span
+                ><span class="v" id="st-session">—</span>
+              </div>
             </div>
-            <p class="hint" data-i18n="status.tip"></p>
-          </div>
-        </div>
-      </section>
-
-      <!-- 卡组 -->
-      <section id="tab-deck" class="tab">
-        <h1 data-i18n="deck.title">当前卡组</h1>
-        <div class="card" id="deck-info">
-          <div id="deck-meta">—</div>
-          <div id="deck-cards" class="deck-list"></div>
-        </div>
-        <div class="card">
-          <h2 data-i18n="deck.import.title"></h2>
-          <textarea id="deck-import" rows="3" data-i18n-placeholder="deck.import.placeholder"></textarea>
-          <div class="btn-row">
-            <button type="button" id="btn-import" class="btn primary" data-i18n="btn.import"></button>
-            <button type="button" id="btn-clear-manual" class="btn" data-i18n="btn.clearManual"></button>
-            <span id="import-msg" class="form-msg"></span>
-          </div>
-        </div>
-        <div class="card">
-          <h2 data-i18n="oppdeck.title"></h2>
-          <textarea id="opp-deck-import" rows="3" data-i18n-placeholder="oppdeck.placeholder"></textarea>
-          <div class="btn-row">
-            <button type="button" id="btn-import-opp" class="btn primary" data-i18n="btn.importOpp"></button>
-            <button type="button" id="btn-clear-opp" class="btn" data-i18n="btn.clearOpp"></button>
-            <span id="opp-import-msg" class="form-msg"></span>
-          </div>
-        </div>
-      </section>
-
-      <!-- 卡组库 -->
-      <section id="tab-decklib" class="tab">
-        <h1 data-i18n="nav.decklib">卡组库</h1>
-        <div class="card">
-          <h2 data-i18n="decklib.add"></h2>
-          <div class="decklib-form">
-            <input type="text" id="decklib-name" data-i18n-placeholder="decklib.namePlaceholder" />
-            <textarea id="decklib-code" rows="2" data-i18n-placeholder="decklib.codePlaceholder"></textarea>
-            <div class="btn-row">
-              <button type="button" id="btn-decklib-add" class="btn primary" data-i18n="decklib.save"></button>
-              <button type="button" id="btn-decklib-save-current" class="btn" data-i18n="decklib.saveCurrent"></button>
-              <span id="decklib-msg" class="form-msg"></span>
+            <div class="card">
+              <div class="btn-row">
+                <button type="button" id="btn-preview" class="btn primary"></button>
+                <button
+                  type="button"
+                  id="btn-refresh-cards"
+                  class="btn"
+                  data-i18n="btn.refreshCards"
+                ></button>
+                <button
+                  type="button"
+                  id="btn-open-logs"
+                  class="btn"
+                  data-i18n="btn.openLogs"
+                ></button>
+              </div>
+              <p class="hint" data-i18n="status.tip"></p>
             </div>
           </div>
-        </div>
-        <div id="decklib-list"></div>
-        <p id="decklib-empty" class="empty-state" data-i18n="decklib.empty"></p>
-      </section>
+        </section>
 
-      <!-- 战绩 -->
-      <section id="tab-matches" class="tab">
-        <h1 data-i18n="matches.title">对局记录</h1>
-        <div class="card">
-          <div class="matches-filters">
-            <label>
-              <span data-i18n="matches.filter.mode"></span>
-              <select id="match-filter-mode"></select>
+        <!-- 卡组 -->
+        <section id="tab-deck" class="tab">
+          <h1 data-i18n="deck.title">Current deck</h1>
+          <div class="card" id="deck-info">
+            <div id="deck-meta">—</div>
+            <div id="deck-matchup" class="bar-stats"></div>
+            <div id="deck-cards" class="deck-list"></div>
+          </div>
+          <div class="card">
+            <h2 data-i18n="deck.import.title"></h2>
+            <textarea
+              id="deck-import"
+              rows="3"
+              data-i18n-placeholder="deck.import.placeholder"
+            ></textarea>
+            <div class="btn-row">
+              <button
+                type="button"
+                id="btn-import"
+                class="btn primary"
+                data-i18n="btn.import"
+              ></button>
+              <button
+                type="button"
+                id="btn-clear-manual"
+                class="btn"
+                data-i18n="btn.clearManual"
+              ></button>
+              <span id="import-msg" class="form-msg"></span>
+            </div>
+          </div>
+          <div class="card">
+            <h2 data-i18n="oppdeck.title"></h2>
+            <textarea
+              id="opp-deck-import"
+              rows="3"
+              data-i18n-placeholder="oppdeck.placeholder"
+            ></textarea>
+            <div class="btn-row">
+              <button
+                type="button"
+                id="btn-import-opp"
+                class="btn primary"
+                data-i18n="btn.importOpp"
+              ></button>
+              <button
+                type="button"
+                id="btn-clear-opp"
+                class="btn"
+                data-i18n="btn.clearOpp"
+              ></button>
+              <span id="opp-import-msg" class="form-msg"></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 卡组库 -->
+        <section id="tab-decklib" class="tab">
+          <h1 data-i18n="nav.decklib">Library</h1>
+          <div class="card">
+            <h2 data-i18n="decklib.add"></h2>
+            <div class="decklib-form">
+              <input
+                type="text"
+                id="decklib-name"
+                data-i18n-placeholder="decklib.namePlaceholder"
+              />
+              <textarea
+                id="decklib-code"
+                rows="2"
+                data-i18n-placeholder="decklib.codePlaceholder"
+              ></textarea>
+              <div class="btn-row">
+                <button
+                  type="button"
+                  id="btn-decklib-add"
+                  class="btn primary"
+                  data-i18n="decklib.save"
+                ></button>
+                <button
+                  type="button"
+                  id="btn-decklib-save-current"
+                  class="btn"
+                  data-i18n="decklib.saveCurrent"
+                ></button>
+                <span id="decklib-msg" class="form-msg"></span>
+              </div>
+            </div>
+          </div>
+          <div id="decklib-list"></div>
+          <p id="decklib-empty" class="empty-state" data-i18n="decklib.empty"></p>
+          <div class="card">
+            <h2 data-i18n="builder.title"></h2>
+            <p class="hint" data-i18n="builder.hint"></p>
+            <div class="decklib-form">
+              <div class="matches-filters">
+                <label>
+                  <span data-i18n="builder.hero"></span>
+                  <select id="builder-hero"></select>
+                </label>
+                <label>
+                  <span data-i18n="builder.format"></span>
+                  <select id="builder-format">
+                    <option value="2" data-i18n="ft.FT_STANDARD"></option>
+                    <option value="1" data-i18n="ft.FT_WILD"></option>
+                  </select>
+                </label>
+                <label>
+                  <span data-i18n="builder.type"></span>
+                  <select id="builder-type">
+                    <option value="" data-i18n="matches.filter.all"></option>
+                    <option value="MINION" data-i18n="analysis.minion"></option>
+                    <option value="SPELL" data-i18n="analysis.spell"></option>
+                    <option value="WEAPON" data-i18n="analysis.weapon"></option>
+                    <option value="LOCATION" data-i18n="analysis.location"></option>
+                  </select>
+                </label>
+                <label>
+                  <span data-i18n="builder.rarity"></span>
+                  <select id="builder-rarity">
+                    <option value="" data-i18n="matches.filter.all"></option>
+                    <option value="COMMON" data-i18n="analysis.rarity.common"></option>
+                    <option value="RARE" data-i18n="analysis.rarity.rare"></option>
+                    <option value="EPIC" data-i18n="analysis.rarity.epic"></option>
+                    <option value="LEGENDARY" data-i18n="analysis.rarity.legendary"></option>
+                  </select>
+                </label>
+                <label>
+                  <span data-i18n="builder.cost"></span>
+                  <select id="builder-cost">
+                    <option value="" data-i18n="matches.filter.all"></option>
+                    <option value="0">0</option>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="4">4</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                    <option value="7+" data-i18n="builder.cost7"></option>
+                  </select>
+                </label>
+              </div>
+              <input
+                type="search"
+                id="builder-search"
+                data-i18n-placeholder="builder.searchPlaceholder"
+              />
+              <div id="builder-results" class="deck-list"></div>
+              <div id="builder-meta"></div>
+              <div id="builder-list" class="deck-list"></div>
+              <div class="btn-row">
+                <button
+                  type="button"
+                  id="btn-builder-encode"
+                  class="btn primary"
+                  data-i18n="builder.encode"
+                ></button>
+                <button
+                  type="button"
+                  id="btn-builder-save"
+                  class="btn"
+                  data-i18n="builder.saveLib"
+                ></button>
+                <button
+                  type="button"
+                  id="btn-builder-copy"
+                  class="btn"
+                  data-i18n="builder.copy"
+                ></button>
+                <span id="builder-msg" class="form-msg"></span>
+              </div>
+              <textarea id="builder-code" rows="2" readonly></textarea>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-collection" class="tab">
+          <h1 data-i18n="nav.collection">Collection</h1>
+          <div class="card">
+            <p class="hint" data-i18n="collection.hint"></p>
+            <div id="collection-meta" class="hint"></div>
+            <div class="matches-filters">
+              <input
+                type="search"
+                id="collection-search"
+                autocomplete="off"
+                data-i18n-placeholder="collection.searchPh"
+              />
+              <label>
+                <span data-i18n="collection.class"></span>
+                <select id="collection-class"></select>
+              </label>
+              <label>
+                <span data-i18n="collection.rarity"></span>
+                <select id="collection-rarity">
+                  <option value="" data-i18n="matches.filter.all"></option>
+                  <option value="COMMON" data-i18n="analysis.rarity.common"></option>
+                  <option value="RARE" data-i18n="analysis.rarity.rare"></option>
+                  <option value="EPIC" data-i18n="analysis.rarity.epic"></option>
+                  <option value="LEGENDARY" data-i18n="analysis.rarity.legendary"></option>
+                </select>
+              </label>
+              <label>
+                <span data-i18n="collection.type"></span>
+                <select id="collection-type">
+                  <option value="" data-i18n="matches.filter.all"></option>
+                  <option value="MINION" data-i18n="analysis.minion"></option>
+                  <option value="SPELL" data-i18n="analysis.spell"></option>
+                  <option value="WEAPON" data-i18n="analysis.weapon"></option>
+                  <option value="LOCATION" data-i18n="analysis.location"></option>
+                </select>
+              </label>
+            </div>
+            <div id="collection-list" class="deck-list"></div>
+          </div>
+        </section>
+
+        <!-- 战绩 -->
+        <section id="tab-matches" class="tab">
+          <h1 data-i18n="matches.title">Matches</h1>
+          <div class="card">
+            <div class="matches-filters">
+              <label>
+                <span data-i18n="matches.filter.mode"></span>
+                <select id="match-filter-mode"></select>
+              </label>
+              <label>
+                <span data-i18n="matches.filter.myClass"></span>
+                <select id="match-filter-class"></select>
+              </label>
+              <label>
+                <span data-i18n="matches.filter.oppClass"></span>
+                <select id="match-filter-oppclass"></select>
+              </label>
+              <label>
+                <span data-i18n="matches.filter.format"></span>
+                <select id="match-filter-format"></select>
+              </label>
+              <label>
+                <span data-i18n="matches.filter.month"></span>
+                <select id="match-filter-month"></select>
+              </label>
+              <label>
+                <span data-i18n="matches.filter.result"></span>
+                <select id="match-filter-result">
+                  <option value="" data-i18n="matches.filter.all"></option>
+                  <option value="WON" data-i18n="matches.filter.won"></option>
+                  <option value="LOST" data-i18n="matches.filter.lost"></option>
+                  <option value="TIED" data-i18n="matches.filter.tied"></option>
+                </select>
+              </label>
+              <label>
+                <span data-i18n="matches.filter.oppName"></span>
+                <input
+                  id="match-filter-opp"
+                  type="search"
+                  autocomplete="off"
+                  spellcheck="false"
+                  data-i18n-placeholder="matches.filter.oppNamePh"
+                />
+              </label>
+              <label>
+                <span data-i18n="matches.filter.note"></span>
+                <input
+                  id="match-filter-note"
+                  type="search"
+                  autocomplete="off"
+                  spellcheck="false"
+                  data-i18n-placeholder="matches.filter.notePh"
+                />
+              </label>
+              <label>
+                <span data-i18n="matches.filter.coinPlay"></span>
+                <select id="match-filter-coinplay">
+                  <option value="" data-i18n="matches.filter.all"></option>
+                  <option value="play" data-i18n="matches.filter.play"></option>
+                  <option value="coin" data-i18n="matches.filter.coin"></option>
+                </select>
+              </label>
+              <label>
+                <span data-i18n="matches.filter.duration"></span>
+                <select id="match-filter-duration">
+                  <option value="" data-i18n="matches.filter.all"></option>
+                  <option value="short" data-i18n="matches.filter.durShort"></option>
+                  <option value="mid" data-i18n="matches.filter.durMid"></option>
+                  <option value="long" data-i18n="matches.filter.durLong"></option>
+                </select>
+              </label>
+            </div>
+            <div id="winrate" class="winrate"></div>
+            <div class="matches-actions btn-row">
+              <button
+                type="button"
+                id="btn-export-csv"
+                class="btn"
+                data-i18n="btn.exportCsv"
+              ></button>
+              <button type="button" id="btn-backup" class="btn" data-i18n="btn.backup"></button>
+              <button
+                type="button"
+                id="btn-share-image"
+                class="btn"
+                data-i18n="matches.shareImage"
+              ></button>
+              <span id="matches-io-msg" class="hint"></span>
+            </div>
+            <div class="card stats-card matches-trend">
+              <div class="trend-head">
+                <h2 data-i18n="matches.trend"></h2>
+                <span id="matches-streak" class="streak-badge" style="display: none"></span>
+              </div>
+              <div id="matches-trend-chart" class="trend-chart"></div>
+              <div id="matches-rank-chart" class="rank-chart" style="display: none"></div>
+            </div>
+            <div class="stats-grid">
+              <div class="card stats-card">
+                <h2 data-i18n="matches.byClass"></h2>
+                <div id="stats-by-class" class="bar-stats"></div>
+              </div>
+              <div class="card stats-card">
+                <h2 data-i18n="matches.vsClass"></h2>
+                <div id="stats-vs-class" class="bar-stats"></div>
+              </div>
+              <div class="card stats-card">
+                <h2 data-i18n="matches.byCoin"></h2>
+                <div id="stats-by-coin" class="bar-stats"></div>
+              </div>
+              <div class="card stats-card">
+                <h2 data-i18n="matches.byDuration"></h2>
+                <div id="stats-by-duration" class="bar-stats"></div>
+              </div>
+            </div>
+            <div
+              id="matches-bg-stats"
+              class="card stats-card matches-bg-stats"
+              style="display: none"
+            >
+              <h2 data-i18n="matches.bgTitle"></h2>
+              <div id="matches-bg-overview" class="bg-overview"></div>
+              <table id="matches-bg-heroes" class="bg-heroes-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="matches.bgHero"></th>
+                    <th data-i18n="matches.bgGames"></th>
+                    <th data-i18n="matches.bgAvgPlace"></th>
+                    <th data-i18n="matches.bgTop4"></th>
+                    <th data-i18n="matches.bgTop1"></th>
+                  </tr>
+                </thead>
+                <tbody id="matches-bg-heroes-body"></tbody>
+              </table>
+            </div>
+            <p id="matches-cap" class="hint hidden"></p>
+            <div class="table-scroll">
+              <table id="matches-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="matches.time"></th>
+                    <th data-i18n="matches.mode"></th>
+                    <th data-i18n="matches.my"></th>
+                    <th data-i18n="matches.opp"></th>
+                    <th data-i18n="matches.result"></th>
+                    <th data-i18n="matches.turns"></th>
+                    <th data-i18n="matches.duration"></th>
+                  </tr>
+                </thead>
+                <tbody id="matches-body"></tbody>
+              </table>
+            </div>
+            <p id="matches-click-hint" class="hint" data-i18n="matches.clickHint">
+              点击对局行可展开出牌明细与笔记
+            </p>
+            <button
+              type="button"
+              id="btn-matches-more"
+              class="btn"
+              data-i18n="matches.loadOlder"
+            ></button>
+            <p id="matches-empty" class="empty-state" data-i18n="matches.empty"></p>
+          </div>
+        </section>
+
+        <!-- 竞技场：进行中 run 的曲线/参考面板由 app.ts 插入 #arena-list 卡片内 -->
+        <section id="tab-arena" class="tab">
+          <h1 data-i18n="arena.title">竞技场轮抽</h1>
+          <div id="arena-legend" class="arena-legend hidden">
+            <span class="arena-legend-label" data-i18n="arena.wrLegend"></span>
+            <span class="arena-legend-item wr-high" data-i18n="arena.wrHigh"></span>
+            <span class="arena-legend-item wr-mid" data-i18n="arena.wrMid"></span>
+            <span class="arena-legend-item wr-low" data-i18n="arena.wrLow"></span>
+          </div>
+          <div id="arena-list"></div>
+          <p id="arena-empty" class="empty-state" data-i18n="arena.empty"></p>
+        </section>
+
+        <!-- 设置 -->
+        <section id="tab-settings" class="tab">
+          <h1 data-i18n="settings.title">设置</h1>
+          <div class="card settings">
+            <h2 class="settings-group" data-i18n="settings.group.overlay">悬浮层</h2>
+            <label class="row">
+              <span data-i18n="settings.overlayEnabled"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-overlay" data-setting="overlayEnabled" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
             </label>
-            <label>
-              <span data-i18n="matches.filter.myClass"></span>
-              <select id="match-filter-class"></select>
+            <label class="row">
+              <span data-i18n="settings.extraWindows"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-extra-windows" data-setting="extraWindows" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
             </label>
-            <label>
-              <span data-i18n="matches.filter.result"></span>
-              <select id="match-filter-result">
-                <option value="" data-i18n="matches.filter.all"></option>
-                <option value="WON" data-i18n="matches.filter.won"></option>
-                <option value="LOST" data-i18n="matches.filter.lost"></option>
+            <p class="hint" data-i18n="settings.extraWindowsHint"></p>
+            <label class="row">
+              <span data-i18n="settings.showOpp"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-showopp" data-setting="showOpponentPanel" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.clickThrough"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-clickthrough"
+                  data-setting="clickThroughLocked" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.overlayScale"></span>
+              <span class="range-wrap"
+                ><input
+                  type="range"
+                  id="set-scale"
+                  data-setting="overlayScale"
+                  min="0.7"
+                  max="1.6"
+                  step="0.05" /><em id="set-scale-v"></em
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.overlayOpacity"></span>
+              <span class="range-wrap"
+                ><input
+                  type="range"
+                  id="set-opacity"
+                  data-setting="overlayOpacity"
+                  min="0.4"
+                  max="1"
+                  step="0.02" /><em id="set-opacity-v"></em
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.fontScale"></span>
+              <span class="range-wrap"
+                ><input
+                  type="range"
+                  id="set-font-scale"
+                  data-setting="overlayFontScale"
+                  min="0.85"
+                  max="1.3"
+                  step="0.05" /><em id="set-font-scale-v"></em
+              ></span>
+            </label>
+
+            <h2 class="settings-group" data-i18n="settings.group.modules">模块开关</h2>
+            <label class="row">
+              <span data-i18n="settings.showSecrets"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-secrets" data-setting="showSecrets" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showOppHand"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-opphand" data-setting="showOppHand" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showOppHandMarks"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-show-handmarks"
+                  data-setting="showOppHandMarks" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showCounters"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-counters" data-setting="showCounters" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <p class="hint" data-i18n="settings.counterModesHint"></p>
+            <div id="counter-modes" class="counter-modes"></div>
+            <label class="row">
+              <span data-i18n="settings.showGrave"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-grave" data-setting="showGrave" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showTimer"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-timer" data-setting="showTimer" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showOppDeckGuess"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-show-oppdeckguess"
+                  data-setting="showOppDeckGuess" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showEffects"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-effects" data-setting="showEffects" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showPlayOrder"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-playorder" data-setting="showPlayOrder" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showBgPanel"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-bg" data-setting="showBgPanel" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showDiscover"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-discover" data-setting="showDiscover" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showSession"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-session" data-setting="showSession" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.showBgSim"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-show-bgsim" data-setting="showBgSim" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+
+            <h2 class="settings-group" data-i18n="settings.group.system">系统</h2>
+            <label class="row">
+              <span data-i18n="settings.language"></span>
+              <select id="set-lang">
+                <option value="zh-CN">简体中文</option>
+                <option value="en-US">English</option>
               </select>
             </label>
-          </div>
-          <div id="winrate" class="winrate"></div>
-          <div class="matches-actions btn-row">
-            <button type="button" id="btn-export-csv" class="btn" data-i18n="btn.exportCsv"></button>
-            <button type="button" id="btn-backup" class="btn" data-i18n="btn.backup"></button>
-            <button type="button" id="btn-share-image" class="btn" data-i18n="matches.shareImage"></button>
-            <span id="matches-io-msg" class="hint"></span>
-          </div>
-          <div class="card stats-card matches-trend">
-            <div class="trend-head">
-              <h2 data-i18n="matches.trend"></h2>
-              <span id="matches-streak" class="streak-badge" style="display: none"></span>
+            <label class="row">
+              <span data-i18n="settings.autoDetect"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-autodetect" data-setting="autoDetectDeck" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row col">
+              <span data-i18n="settings.hsPath"></span>
+              <input type="text" id="set-hspath" data-setting="hsPath" spellcheck="false" />
+            </label>
+            <label class="row">
+              <span data-i18n="settings.notifyTurnFlash"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-notify-turn" data-setting="notifyTurnFlash" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.turnSound"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-turn-sound" data-setting="turnSound" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.turnSoundVolume"></span>
+              <span class="range-wrap"
+                ><input
+                  type="range"
+                  id="set-turn-volume"
+                  data-setting="turnSoundVolume"
+                  min="0.1"
+                  max="1"
+                  step="0.05" /><em id="set-turn-volume-v"></em
+              ></span>
+            </label>
+            <label class="row col">
+              <span data-i18n="settings.hotkey"></span>
+              <input
+                type="text"
+                id="set-hotkey"
+                data-setting="hotkeyToggleOverlay"
+                spellcheck="false"
+                placeholder="Alt+H"
+              />
+            </label>
+            <label class="row">
+              <span data-i18n="settings.tray"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-tray" data-setting="minimizeToTray" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.autoLaunch"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-autolaunch" data-setting="autoLaunch" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.clipboardWatch"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-clipboard" data-setting="clipboardWatch" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.checkUpdates"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-updates" data-setting="checkUpdates" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <!-- 更新源未配置时的提示，文案由 renderSettings 以 tOr 填充 -->
+            <p class="hint hidden" id="set-updates-nosource"></p>
+            <label class="row">
+              <span data-i18n="settings.cloudStats"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-cloud-stats"
+                  data-setting="cloudStatsEnabled" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.constructedRank"></span>
+              <select id="set-constructed-rank" data-setting="constructedRank">
+                <option value="legend-diamond" data-i18n="slice.legend-diamond"></option>
+                <option value="legend" data-i18n="slice.legend"></option>
+              </select>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.constructedTime"></span>
+              <select id="set-constructed-time" data-setting="constructedTime">
+                <option value="last-patch" data-i18n="slice.last-patch"></option>
+                <option value="past-seven" data-i18n="slice.past-seven"></option>
+                <option value="past-three" data-i18n="slice.past-three"></option>
+              </select>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.bgTimeSlice"></span>
+              <select id="set-bg-time" data-setting="bgTimeSlice">
+                <option value="last-patch" data-i18n="slice.last-patch"></option>
+                <option value="past-seven" data-i18n="slice.past-seven"></option>
+                <option value="past-three" data-i18n="slice.past-three"></option>
+              </select>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.arenaTimeSlice"></span>
+              <select id="set-arena-time" data-setting="arenaTimeSlice">
+                <option value="last-patch" data-i18n="slice.last-patch"></option>
+                <option value="current-season" data-i18n="slice.current-season"></option>
+                <option value="past-3" data-i18n="slice.past-3"></option>
+                <option value="past-7" data-i18n="slice.past-7"></option>
+                <option value="past-20" data-i18n="slice.past-20"></option>
+              </select>
+            </label>
+            <p class="hint" data-i18n="settings.arenaTimeSliceHint"></p>
+            <p class="hint" data-i18n="settings.bgMmrHint"></p>
+            <p class="hint" data-i18n="settings.cloudStatsHint"></p>
+            <label class="row">
+              <span data-i18n="settings.memoryReader"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-memory-reader"
+                  data-setting="memoryReaderEnabled" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <p class="hint" data-i18n="settings.memoryReaderHint"></p>
+
+            <h2 class="settings-group" data-i18n="settings.group.streamer">主播工具</h2>
+            <label class="row">
+              <span data-i18n="settings.streamerMode"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-streamer-mode" data-setting="streamerMode" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row">
+              <span data-i18n="settings.streamerMaskAlways"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-streamer-mask-always"
+                  data-setting="streamerMaskAlways" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <p class="hint" data-i18n="settings.streamerModeHint"></p>
+            <label class="row">
+              <span data-i18n="settings.obsEnabled"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-obs-enabled" data-setting="obsEnabled" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row col">
+              <span data-i18n="settings.obsUrl"></span>
+              <input
+                type="text"
+                id="set-obs-url"
+                data-setting="obsUrl"
+                spellcheck="false"
+                placeholder="ws://127.0.0.1:4455"
+              />
+            </label>
+            <label class="row col">
+              <span data-i18n="settings.obsPassword"></span>
+              <input
+                type="password"
+                id="set-obs-password"
+                data-setting="obsPassword"
+                spellcheck="false"
+              />
+            </label>
+            <p class="hint" data-i18n="settings.obsHint"></p>
+            <label class="row">
+              <span data-i18n="settings.streamer.twitchEnabled"></span>
+              <span class="switch"
+                ><input type="checkbox" id="set-twitch" data-setting="twitchEnabled" /><span
+                  class="switch-knob"
+                ></span
+              ></span>
+            </label>
+            <label class="row col">
+              <span data-i18n="settings.streamer.twitchChannel"></span>
+              <input
+                type="text"
+                id="set-twitch-channel"
+                data-setting="twitchChannel"
+                spellcheck="false"
+              />
+            </label>
+            <label class="row col">
+              <span data-i18n="settings.streamer.twitchNick"></span>
+              <input
+                type="text"
+                id="set-twitch-nick"
+                data-setting="twitchNick"
+                spellcheck="false"
+              />
+            </label>
+            <p class="hint" data-i18n="settings.streamer.twitchNickHint"></p>
+            <label class="row col">
+              <span data-i18n="settings.streamer.twitchOauth"></span>
+              <input
+                type="password"
+                id="set-twitch-oauth"
+                data-setting="twitchOauth"
+                spellcheck="false"
+                autocomplete="off"
+              />
+            </label>
+            <p class="hint" data-i18n="settings.streamer.twitchOauthHint"></p>
+            <label class="row">
+              <span data-i18n="settings.streamer.httpOverlayEnabled"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-http-overlay"
+                  data-setting="httpOverlayEnabled" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <label class="row col">
+              <span data-i18n="settings.streamer.httpOverlayPort"></span>
+              <input
+                type="number"
+                id="set-http-overlay-port"
+                data-setting="httpOverlayPort"
+                data-setting-default="9666"
+                min="1024"
+                max="65535"
+                step="1"
+              />
+            </label>
+            <div class="kv">
+              <span class="k" data-i18n="settings.streamer.httpOverlayUrl"></span>
+              <span class="v" id="set-http-overlay-url">—</span>
             </div>
-            <div id="matches-trend-chart" class="trend-chart"></div>
-          </div>
-          <div class="stats-grid">
-            <div class="card stats-card">
-              <h2 data-i18n="matches.byClass"></h2>
-              <div id="stats-by-class" class="bar-stats"></div>
+            <div class="row actions">
+              <button
+                type="button"
+                class="btn"
+                id="btn-http-overlay-copy"
+                data-i18n="settings.httpOverlay.copy"
+              ></button>
+              <button
+                type="button"
+                class="btn danger"
+                id="btn-http-overlay-rotate"
+                data-i18n="settings.httpOverlay.rotate"
+              ></button>
             </div>
-            <div class="card stats-card">
-              <h2 data-i18n="matches.vsClass"></h2>
-              <div id="stats-vs-class" class="bar-stats"></div>
+
+            <h2 class="settings-group" data-i18n="settings.group.data">数据</h2>
+            <!-- 战绩相关：好友对战是否计入战绩；文案由 renderSettings 以 tOr 填充 -->
+            <label class="row">
+              <span id="set-record-friendly-label"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-record-friendly"
+                  data-setting="recordFriendlyMatches" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <p class="hint" id="set-record-friendly-hint"></p>
+            <div class="btn-row" style="margin-top: 10px">
+              <button
+                type="button"
+                id="btn-reset-overlay"
+                class="btn"
+                data-i18n="btn.resetOverlay"
+              ></button>
             </div>
+            <p class="hint" data-i18n="settings.hint"></p>
           </div>
-          <div id="matches-bg-stats" class="card stats-card matches-bg-stats" style="display: none">
-            <h2 data-i18n="matches.bgTitle"></h2>
-            <div id="matches-bg-overview" class="bg-overview"></div>
-            <table id="matches-bg-heroes" class="bg-heroes-table">
-              <thead>
-                <tr>
-                  <th data-i18n="matches.bgHero"></th>
-                  <th data-i18n="matches.bgGames"></th>
-                  <th data-i18n="matches.bgAvgPlace"></th>
-                  <th data-i18n="matches.bgTop4"></th>
-                  <th data-i18n="matches.bgTop1"></th>
-                </tr>
-              </thead>
-              <tbody id="matches-bg-heroes-body"></tbody>
-            </table>
-          </div>
-          <p id="matches-cap" class="hint hidden"></p>
-          <div class="table-scroll">
-            <table id="matches-table">
-              <thead>
-                <tr>
-                  <th data-i18n="matches.time"></th>
-                  <th data-i18n="matches.mode"></th>
-                  <th data-i18n="matches.my"></th>
-                  <th data-i18n="matches.opp"></th>
-                  <th data-i18n="matches.result"></th>
-                  <th data-i18n="matches.turns"></th>
-                  <th data-i18n="matches.duration"></th>
-                </tr>
-              </thead>
-              <tbody id="matches-body"></tbody>
-            </table>
-          </div>
-          <p id="matches-click-hint" class="hint" data-i18n="matches.clickHint">点击对局行可展开出牌明细与笔记</p>
-          <button type="button" id="btn-matches-more" class="btn" data-i18n="matches.loadOlder"></button>
-          <p id="matches-empty" class="empty-state" data-i18n="matches.empty"></p>
-        </div>
-      </section>
-
-      <!-- 竞技场：进行中 run 的曲线/参考面板由 app.ts 插入 #arena-list 卡片内 -->
-      <section id="tab-arena" class="tab">
-        <h1 data-i18n="arena.title">竞技场轮抽</h1>
-        <div id="arena-legend" class="arena-legend hidden">
-          <span class="arena-legend-label" data-i18n="arena.wrLegend"></span>
-          <span class="arena-legend-item wr-high" data-i18n="arena.wrHigh"></span>
-          <span class="arena-legend-item wr-mid" data-i18n="arena.wrMid"></span>
-          <span class="arena-legend-item wr-low" data-i18n="arena.wrLow"></span>
-        </div>
-        <div id="arena-list"></div>
-        <p id="arena-empty" class="empty-state" data-i18n="arena.empty"></p>
-      </section>
-
-      <!-- 设置 -->
-      <section id="tab-settings" class="tab">
-        <h1 data-i18n="settings.title">设置</h1>
-        <div class="card settings">
-          <h2 class="settings-group" data-i18n="settings.group.overlay">悬浮层</h2>
-          <label class="row">
-            <span data-i18n="settings.overlayEnabled"></span>
-            <span class="switch"><input type="checkbox" id="set-overlay" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.extraWindows"></span>
-            <span class="switch"><input type="checkbox" id="set-extra-windows" /><span class="switch-knob"></span></span>
-          </label>
-          <p class="hint" data-i18n="settings.extraWindowsHint"></p>
-          <label class="row">
-            <span data-i18n="settings.showOpp"></span>
-            <span class="switch"><input type="checkbox" id="set-showopp" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.clickThrough"></span>
-            <span class="switch"><input type="checkbox" id="set-clickthrough" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.overlayScale"></span>
-            <span class="range-wrap"><input type="range" id="set-scale" min="0.7" max="1.6" step="0.05" /><em id="set-scale-v"></em></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.overlayOpacity"></span>
-            <span class="range-wrap"><input type="range" id="set-opacity" min="0.4" max="1" step="0.02" /><em id="set-opacity-v"></em></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.fontScale"></span>
-            <span class="range-wrap"><input type="range" id="set-font-scale" min="0.85" max="1.3" step="0.05" /><em id="set-font-scale-v"></em></span>
-          </label>
-
-          <h2 class="settings-group" data-i18n="settings.group.modules">模块开关</h2>
-          <label class="row">
-            <span data-i18n="settings.showSecrets"></span>
-            <span class="switch"><input type="checkbox" id="set-show-secrets" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showOppHand"></span>
-            <span class="switch"><input type="checkbox" id="set-show-opphand" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showOppHandMarks"></span>
-            <span class="switch"><input type="checkbox" id="set-show-handmarks" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showCounters"></span>
-            <span class="switch"><input type="checkbox" id="set-show-counters" /><span class="switch-knob"></span></span>
-          </label>
-          <p class="hint" data-i18n="settings.counterModesHint"></p>
-          <div id="counter-modes" class="counter-modes"></div>
-          <label class="row">
-            <span data-i18n="settings.showGrave"></span>
-            <span class="switch"><input type="checkbox" id="set-show-grave" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showTimer"></span>
-            <span class="switch"><input type="checkbox" id="set-show-timer" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showOppDeckGuess"></span>
-            <span class="switch"><input type="checkbox" id="set-show-oppdeckguess" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showEffects"></span>
-            <span class="switch"><input type="checkbox" id="set-show-effects" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showPlayOrder"></span>
-            <span class="switch"><input type="checkbox" id="set-show-playorder" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showBgPanel"></span>
-            <span class="switch"><input type="checkbox" id="set-show-bg" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.showBgSim"></span>
-            <span class="switch"><input type="checkbox" id="set-show-bgsim" /><span class="switch-knob"></span></span>
-          </label>
-
-          <h2 class="settings-group" data-i18n="settings.group.system">系统</h2>
-          <label class="row">
-            <span data-i18n="settings.language"></span>
-            <select id="set-lang">
-              <option value="zh-CN">简体中文</option>
-              <option value="en-US">English</option>
-            </select>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.autoDetect"></span>
-            <span class="switch"><input type="checkbox" id="set-autodetect" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row col">
-            <span data-i18n="settings.hsPath"></span>
-            <input type="text" id="set-hspath" spellcheck="false" />
-          </label>
-          <label class="row">
-            <span data-i18n="settings.notifyTurnFlash"></span>
-            <span class="switch"><input type="checkbox" id="set-notify-turn" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.turnSound"></span>
-            <span class="switch"><input type="checkbox" id="set-turn-sound" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.turnSoundVolume"></span>
-            <span class="range-wrap"><input type="range" id="set-turn-volume" min="0.1" max="1" step="0.05" /><em id="set-turn-volume-v"></em></span>
-          </label>
-          <label class="row col">
-            <span data-i18n="settings.hotkey"></span>
-            <input type="text" id="set-hotkey" spellcheck="false" placeholder="Alt+H" />
-          </label>
-          <label class="row">
-            <span data-i18n="settings.tray"></span>
-            <span class="switch"><input type="checkbox" id="set-tray" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.autoLaunch"></span>
-            <span class="switch"><input type="checkbox" id="set-autolaunch" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.clipboardWatch"></span>
-            <span class="switch"><input type="checkbox" id="set-clipboard" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.checkUpdates"></span>
-            <span class="switch"><input type="checkbox" id="set-updates" /><span class="switch-knob"></span></span>
-          </label>
-          <!-- 更新源未配置时的提示，文案由 renderSettings 以 tOr 填充 -->
-          <p class="hint hidden" id="set-updates-nosource"></p>
-          <label class="row">
-            <span data-i18n="settings.cloudStats"></span>
-            <span class="switch"><input type="checkbox" id="set-cloud-stats" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.constructedRank"></span>
-            <select id="set-constructed-rank">
-              <option value="legend-diamond">legend-diamond</option>
-              <option value="legend">legend</option>
-            </select>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.constructedTime"></span>
-            <select id="set-constructed-time">
-              <option value="last-patch">last-patch</option>
-              <option value="past-seven">past-seven</option>
-              <option value="past-three">past-three</option>
-            </select>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.bgTimeSlice"></span>
-            <select id="set-bg-time">
-              <option value="last-patch">last-patch</option>
-              <option value="past-seven">past-seven</option>
-              <option value="past-three">past-three</option>
-            </select>
-          </label>
-          <p class="hint" data-i18n="settings.cloudStatsHint"></p>
-          <label class="row">
-            <span data-i18n="settings.memoryReader"></span>
-            <span class="switch"><input type="checkbox" id="set-memory-reader" /><span class="switch-knob"></span></span>
-          </label>
-          <p class="hint" data-i18n="settings.memoryReaderHint"></p>
-
-          <h2 class="settings-group" data-i18n="settings.group.streamer">主播工具</h2>
-          <label class="row">
-            <span data-i18n="settings.streamerMode"></span>
-            <span class="switch"><input type="checkbox" id="set-streamer-mode" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row">
-            <span data-i18n="settings.streamerMaskAlways"></span>
-            <span class="switch"><input type="checkbox" id="set-streamer-mask-always" /><span class="switch-knob"></span></span>
-          </label>
-          <p class="hint" data-i18n="settings.streamerModeHint"></p>
-          <label class="row">
-            <span data-i18n="settings.obsEnabled"></span>
-            <span class="switch"><input type="checkbox" id="set-obs-enabled" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row col">
-            <span data-i18n="settings.obsUrl"></span>
-            <input type="text" id="set-obs-url" spellcheck="false" placeholder="ws://127.0.0.1:4455" />
-          </label>
-          <label class="row col">
-            <span data-i18n="settings.obsPassword"></span>
-            <input type="password" id="set-obs-password" spellcheck="false" />
-          </label>
-          <p class="hint" data-i18n="settings.obsHint"></p>
-          <label class="row">
-            <span data-i18n="settings.streamer.twitchEnabled"></span>
-            <span class="switch"><input type="checkbox" id="set-twitch" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row col">
-            <span data-i18n="settings.streamer.twitchChannel"></span>
-            <input type="text" id="set-twitch-channel" spellcheck="false" />
-          </label>
-          <label class="row col">
-            <span data-i18n="settings.streamer.twitchNick"></span>
-            <input type="text" id="set-twitch-nick" spellcheck="false" />
-          </label>
-          <p class="hint" data-i18n="settings.streamer.twitchNickHint"></p>
-          <label class="row col">
-            <span data-i18n="settings.streamer.twitchOauth"></span>
-            <input type="password" id="set-twitch-oauth" spellcheck="false" autocomplete="off" />
-          </label>
-          <p class="hint" data-i18n="settings.streamer.twitchOauthHint"></p>
-          <label class="row">
-            <span data-i18n="settings.streamer.httpOverlayEnabled"></span>
-            <span class="switch"><input type="checkbox" id="set-http-overlay" /><span class="switch-knob"></span></span>
-          </label>
-          <label class="row col">
-            <span data-i18n="settings.streamer.httpOverlayPort"></span>
-            <input type="number" id="set-http-overlay-port" min="1024" max="65535" step="1" />
-          </label>
-          <div class="kv">
-            <span class="k" data-i18n="settings.streamer.httpOverlayUrl"></span>
-            <span class="v" id="set-http-overlay-url">—</span>
-          </div>
-          <div class="row actions">
-            <button type="button" class="btn" id="btn-http-overlay-copy" data-i18n="settings.httpOverlay.copy"></button>
-            <button type="button" class="btn danger" id="btn-http-overlay-rotate" data-i18n="settings.httpOverlay.rotate"></button>
-          </div>
-
-          <h2 class="settings-group" data-i18n="settings.group.data">数据</h2>
-          <!-- 战绩相关：好友对战是否计入战绩；文案由 renderSettings 以 tOr 填充 -->
-          <label class="row">
-            <span id="set-record-friendly-label"></span>
-            <span class="switch"><input type="checkbox" id="set-record-friendly" /><span class="switch-knob"></span></span>
-          </label>
-          <p class="hint" id="set-record-friendly-hint"></p>
-          <div class="btn-row" style="margin-top: 10px">
-            <button type="button" id="btn-reset-overlay" class="btn" data-i18n="btn.resetOverlay"></button>
-          </div>
-          <p class="hint" data-i18n="settings.hint"></p>
-        </div>
-      </section>
-    </main>
-  </div>
-  <div id="main-card-pop" class="hidden"></div>
-  <script type="module" src="./js/app.js"></script>
-</body>
+        </section>
+      </main>
+    </div>
+    <div id="main-card-pop" class="hidden"></div>
+    <script type="module" src="./js/app.js"></script>
+  </body>
 </html>

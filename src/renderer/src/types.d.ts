@@ -29,6 +29,7 @@ interface DeckVM {
   name: string;
   source: 'auto' | 'manual' | 'none';
   code?: string;
+  heroDbf?: number;
   totalRemaining: number;
   handSize: number;
   cards: CardVM[];
@@ -39,8 +40,16 @@ interface DeckVM {
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
   mulliganHand?: { cardId: string; name: string; cost: number }[];
+  hand?: { cardId: string; name: string; cost: number; pos?: number }[];
+  secrets?: { cardId: string; name: string; cost: number }[];
   /** DK 符文需求（血/霜/邪，总计≤3）；非 DK 卡组缺省 */
   runes?: { blood: number; frost: number; unholy: number };
+  /**
+   * 乱斗异形计数已观测（P3-26，超大手牌/牌库变体）：抽牌概率模型失真，
+   * 渲染层应隐藏下一抽概率列（顶牌 % 与费用段概率）。本局粘性。
+   */
+  drawOddsUnreliable?: boolean;
+  record?: { w: number; l: number; rate: number };
 }
 
 interface OppCardVM {
@@ -50,6 +59,12 @@ interface OppCardVM {
   count: number;
   /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
   premium?: number;
+}
+
+interface PossibleCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
 }
 
 interface OppHandCardVM {
@@ -63,6 +78,14 @@ interface OppHandCardVM {
   /** 生成该牌的创建者卡牌 id（来自日志 CREATOR） */
   creatorCardId?: string;
   creatorName?: string;
+  turnsInHand?: number;
+  forged?: boolean;
+  stolen?: boolean;
+  possibleCards?: PossibleCardVM[];
+  gift?: boolean;
+  markers?: string[];
+  buffs?: { cardId: string; name: string }[];
+  poolKey?: string;
 }
 
 interface OppSummonedVM {
@@ -70,8 +93,12 @@ interface OppSummonedVM {
   name: string;
   cost: number;
   count: number;
+  creatorCardId?: string;
   /** 创建者卡名（如「由 兽群呼唤 生成」） */
   creatorName?: string;
+  possibleCards?: PossibleCardVM[];
+  gift?: boolean;
+  markers?: string[];
 }
 
 interface OppVM {
@@ -91,7 +118,8 @@ interface OppVM {
   holdUnknownHand: number;
   holdPool: number;
   /** 本地原型匹配结果（疑似套路） */
-  archetype?: { name: string; matchedCount: number };
+  archetype?: { name: string; matchedCount: number; confidence?: number; ambiguous?: boolean };
+  guess?: { cardId: string; name: string; cost: number; seen: boolean }[];
   /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
   history?: { wins: number; losses: number };
 }
@@ -107,7 +135,91 @@ interface GameVM {
   turnStartedAt?: number;
   myThinkSec: number;
   oppThinkSec: number;
+  /** 开局先后手：coin=后手，play=先手；调度窗口未看全手牌时缺省，不猜 */
+  coinPlay?: 'coin' | 'play';
+  /**
+   * 本局 pending 事件缓冲曾溢出丢最旧（P3-25，超长 catchup + 极晚 localPlayer）：
+   * 回放后的对局视图可能不完整，渲染层应显示警示。
+   */
+  pendingOverflow?: boolean;
+  unsupportedMode?: 'mercenaries';
+  myHeroHp?: number;
+  myHeroArmor?: number;
+  oppHeroHp?: number;
+  oppHeroArmor?: number;
+  myMana?: number;
+  oppMana?: number;
+  myManaMax?: number;
+  oppManaMax?: number;
+  myHeroAtk?: number;
+  oppHeroAtk?: number;
+  mySpellPower?: number;
+  oppSpellPower?: number;
+  matchStartedAt?: number;
 }
+
+interface DiscoverCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  inArenaPool?: boolean;
+  wr?: number;
+  wrN?: number;
+}
+
+interface DiscoverVM {
+  sourceCardId?: string;
+  sourceName?: string;
+  cards: DiscoverCardVM[];
+}
+
+interface SessionRecapVM {
+  wins: number;
+  losses: number;
+  tied: number;
+  streak?: { result: 'WON' | 'LOST'; count: number };
+  bgGames: number;
+  bgAvgPlace?: number;
+  bgPlaces?: number[];
+  bgTop1?: number;
+  bgTop4?: number;
+  bgRatingDelta?: number;
+}
+
+/* ---- 计数器显隐模式（与 hs/specialCounters 同口径；typecheck 契约锁定） ---- */
+type CounterVis = 'auto' | 'always' | 'never';
+type CounterSide = 'mine' | 'opp';
+type SpecialCounterId =
+  | 'fatigue'
+  | 'died'
+  | 'drawn'
+  | 'played'
+  | 'atk'
+  | 'schools'
+  | 'corpses'
+  | 'corpsesSpent'
+  | 'excavate'
+  | 'dragons'
+  | 'maxResources'
+  | 'overload'
+  | 'spells'
+  | 'elementals'
+  | 'heroPower'
+  | 'menagerie'
+  | 'classPlayed'
+  | 'cthun'
+  | 'jade'
+  | 'galakrond'
+  | 'cthunShattered'
+  | 'pogo'
+  | 'watchPost'
+  | 'libram'
+  | 'relic'
+  | 'abyssalCurse'
+  | 'imbue'
+  | 'starship';
+type CounterSideModes = { mine: CounterVis; opp: CounterVis };
+type CounterModes = Record<SpecialCounterId, CounterSideModes>;
 
 interface AppSettings {
   lang: 'zh-CN' | 'en-US';
@@ -127,8 +239,8 @@ interface AppSettings {
   showOppHandMarks: boolean;
   /** 悬浮层模块：机制计数器 */
   showCounters: boolean;
-  /** 各计数器双方 Auto/Always/Never */
-  counterModes?: Record<string, { mine?: 'auto' | 'always' | 'never'; opp?: 'auto' | 'always' | 'never' }>;
+  /** 各计数器双方 Auto/Always/Never；缺省全 auto */
+  counterModes: CounterModes;
   /** 悬浮层模块：墓地 */
   showGrave: boolean;
   /** 悬浮层模块：回合计时 / 思考时间 */
@@ -143,6 +255,8 @@ interface AppSettings {
   showBgPanel: boolean;
   /** 战棋本地战斗模拟（简化估算） */
   showBgSim: boolean;
+  showDiscover: boolean;
+  showSession: boolean;
   autoDetectDeck: boolean;
   hsPath: string;
   overlayPosDeck: { x: number; y: number };
@@ -172,6 +286,8 @@ interface AppSettings {
   extraWinDeckBounds: { x: number; y: number; w: number; h: number };
   /** 对手独立窗口 bounds */
   extraWinOppBounds: { x: number; y: number; w: number; h: number };
+  extraWinBgBounds: { x: number; y: number; w: number; h: number };
+  extraWinArenaBounds: { x: number; y: number; w: number; h: number };
   /** 对局自动联动 OBS 录制 */
   obsEnabled: boolean;
   /** OBS WebSocket 地址 */
@@ -200,6 +316,8 @@ interface AppSettings {
   constructedTime: 'last-patch' | 'past-seven' | 'past-three';
   bgMmrSlice: 'mmr-100';
   bgTimeSlice: 'last-patch' | 'past-seven' | 'past-three';
+  /** 竞技场云统计时间窗（白名单；上游实测仅这两档，见 cloudSlices.ARENA_TIME_SLICES） */
+  arenaTimeSlice: 'last-patch' | 'current-season' | 'past-3' | 'past-7' | 'past-20';
   /**
    * 实验性只读内存侧车（unityspy 风格）。
    * 只读进程内存、不注入、不修改游戏；默认关闭。
@@ -268,6 +386,21 @@ interface BoardMinionVM {
   name: string;
   cost: number;
   playIndex: number;
+  atk?: number;
+  health?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  reborn?: boolean;
+  windfury?: boolean;
+  stealth?: boolean;
+  frozen?: boolean;
+  dormant?: boolean;
+  lifesteal?: boolean;
+  silenced?: boolean;
+  immune?: boolean;
+  cantAttack?: boolean;
+  titanUsed?: number;
 }
 
 interface BoardVM {
@@ -283,29 +416,109 @@ interface CountersVM {
   mySpellSchools: { school: string; count: number }[];
   oppSpellSchools: { school: string; count: number }[];
   myCardsDrawn: number;
-  oppCardsDrawn?: number;
+  oppCardsDrawn: number;
+  /** 双方场上随从总攻击力（不含英雄） */
   myBoardAtk: number;
   oppBoardAtk: number;
+  /** 我方本回合已打出的牌数（PLAY 块内；抄袭/捕鼠同源） */
   myCardsPlayedThisTurn: number;
-  oppCardsPlayedThisTurn?: number;
-  myCorpses?: number;
-  oppCorpses?: number;
-  myCorpsesSpent?: number;
-  oppCorpsesSpent?: number;
-  myExcavate?: number;
-  oppExcavate?: number;
-  myDragonsPlayed?: number;
-  oppDragonsPlayed?: number;
-  myMaxResources?: number;
-  oppMaxResources?: number;
+  oppCardsPlayedThisTurn: number;
+  myCorpses: number;
+  oppCorpses: number;
+  myCorpsesSpent: number;
+  oppCorpsesSpent: number;
+  myExcavate: number;
+  oppExcavate: number;
+  myDragonsPlayed: number;
+  oppDragonsPlayed: number;
+  myMaxResources: number;
+  oppMaxResources: number;
+  myOverloadOwed: number;
+  oppOverloadOwed: number;
+  myOverloadLocked: number;
+  oppOverloadLocked: number;
+  mySpellsThisTurn: number;
+  oppSpellsThisTurn: number;
+  mySpellsLastTurn: number;
+  oppSpellsLastTurn: number;
+  myElementalsThisTurn: number;
+  oppElementalsThisTurn: number;
+  myElementalsLastTurn: number;
+  oppElementalsLastTurn: number;
+  myHeroPower: number;
+  oppHeroPower: number;
+  myTribes: string[];
+  oppTribes: string[];
+  myClassPlayed: number;
+  oppClassPlayed: number;
+  myCthunAtk: number;
+  myCthunHp: number;
+  oppCthunAtk: number;
+  oppCthunHp: number;
+  myJade: number;
+  oppJade: number;
+  myGalakrond: number;
+  oppGalakrond: number;
+  myCthunPieces: number;
+  oppCthunPieces: number;
+  myPogo: number;
+  oppPogo: number;
+  myWatchPost: number;
+  oppWatchPost: number;
+  myLibram: number;
+  oppLibram: number;
+  myRelic: number;
+  oppRelic: number;
+  myAbyssalCurse: number;
+  oppAbyssalCurse: number;
+  myImbue: number;
+  oppImbue: number;
+  myStarship: number;
+  oppStarship: number;
+  myMinionsDiedThisTurn: number;
+  oppMinionsDiedThisTurn: number;
+  myCardsDrawnThisTurn: number;
+  oppCardsDrawnThisTurn: number;
+  myOverloadSynergy?: boolean;
+  oppOverloadSynergy?: boolean;
+  myElementalsSynergy?: boolean;
+  oppElementalsSynergy?: boolean;
+  /** 卡组含已核实龙协同卡（Kazakusan / Zarimi） */
   myDragonsSynergy?: boolean;
+  /** 对手已打出或已导入卡组含龙协同卡，不按职业猜测 */
   oppDragonsSynergy?: boolean;
+  /** 卡组含已核实挖掘协同卡 */
   myExcavateSynergy?: boolean;
+  /** 对手已打出或已导入卡组含挖掘协同卡 */
   oppExcavateSynergy?: boolean;
+  /** 卡组含已核实非 DK 尸体协同卡（Bygone Echoes）；DK 仍按职业 Auto */
   myCorpsesSynergy?: boolean;
   oppCorpsesSynergy?: boolean;
+  /** 卡组含已核实学派协同卡（本局已施放学系） */
   mySchoolsSynergy?: boolean;
   oppSchoolsSynergy?: boolean;
+  myCthunSynergy?: boolean;
+  oppCthunSynergy?: boolean;
+  myJadeSynergy?: boolean;
+  oppJadeSynergy?: boolean;
+  myGalakrondSynergy?: boolean;
+  oppGalakrondSynergy?: boolean;
+  myCthunShatteredSynergy?: boolean;
+  oppCthunShatteredSynergy?: boolean;
+  myPogoSynergy?: boolean;
+  oppPogoSynergy?: boolean;
+  myWatchPostSynergy?: boolean;
+  oppWatchPostSynergy?: boolean;
+  myLibramSynergy?: boolean;
+  oppLibramSynergy?: boolean;
+  myRelicSynergy?: boolean;
+  oppRelicSynergy?: boolean;
+  myAbyssalSynergy?: boolean;
+  oppAbyssalSynergy?: boolean;
+  myImbueSynergy?: boolean;
+  oppImbueSynergy?: boolean;
+  myStarshipSynergy?: boolean;
+  oppStarshipSynergy?: boolean;
 }
 
 /** 场上持续物：武器 / 任务进度 / 地标 */
@@ -316,11 +529,30 @@ interface EffectVM {
   kind: 'weapon' | 'quest' | 'location';
   progress?: number;
   total?: number;
+  durability?: number;
+  damage?: number;
+  atk?: number;
+  cooldown?: number;
+  uses?: number;
 }
 
 interface EffectsVM {
   mine: EffectVM[];
   opp: EffectVM[];
+}
+
+type GameChangerReason = 'quest' | 'location' | 'legendary' | 'titan' | 'objective';
+
+interface GameChangerVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  reason: GameChangerReason;
+}
+
+interface GameChangersVM {
+  mine: GameChangerVM[];
+  opp: GameChangerVM[];
 }
 
 /** 酒馆战棋：阵容中的单张随从（含战斗属性） */
@@ -387,6 +619,12 @@ interface BgSimResultVM {
   damageRangeKind?: 'min-max' | 'p10-p90';
   lethalFor?: number;
   lethalAgainst?: number;
+  /**
+   * 对手饰品在日志中不可见、无法证明其不存在：结果按「无对手饰品」模拟，
+   * 存在乐观偏差（P3-31）。UI 应据此加提示标注。
+   */
+  trinketsUnknown?: boolean;
+  bestMine?: { cardId: string; atk: number; health: number }[];
 }
 
 /** 酒馆战棋：单个英雄行 */
@@ -401,6 +639,8 @@ interface BgHeroVM {
   isNextOpponent?: boolean;
   isLastCombatOpponent?: boolean;
   lastBoard?: BgBoardCardVM[];
+  /** 战网名（日志 PlayerName）；未解析时缺省 */
+  playerName?: string;
   /** 与该英雄的交手阵容历史（最近若干次） */
   boards?: BgBoardSnapVM[];
   /** 该英雄已获得的饰品（若日志可见） */
@@ -427,7 +667,11 @@ interface BgVM {
   duoBoards?: { myTeammate?: BgDuoBoardVM; oppTeammate?: BgDuoBoardVM };
   /** 本地战斗模拟胜率（百分比 0–100）；不足或关闭时为 null */
   simResult?: BgSimResultVM | null;
-  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift';
+  /**
+   * 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆。
+   * 'anomaly' = 本局异常不在官方引擎白名单内（P0-2 fail-close）。
+   */
+  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly';
   simContext?: { currentTurn: number; numberOfPlayersAlive: number };
   /** 模拟用酒馆等级（我方 / 对手） */
   simTiers?: { mine: number; opp: number };
@@ -440,13 +684,25 @@ interface BgVM {
    * 从本局出现过的随从卡 races 推导）。
    */
   seenRaces?: string[];
+  /** 本局可用部落（日志 BACON_SUBSET_* / 内存）；有则覆盖 seenRaces */
+  availableRaces?: string[];
   /** 差一张三连（场+手，不含商店） */
   triplesNear?: { cardId: string; name: string }[];
+  gold?: number;
+  goldNext?: number;
+  bloodGemAtk?: number;
+  bloodGemHealth?: number;
+  hpCurve?: { turn: number; mine: number; opp?: number }[];
+  shop?: { cardId: string; name: string; cost: number }[];
+  oppMmr?: { name: string; rating: number; rank?: number }[];
 }
 
 /** 战棋随从池浏览器；非战棋对局为 null */
 interface BgPoolVM {
-  tiers: { tier: number; minions: { cardId: string; name: string; races: string[] }[] }[];
+  tiers: {
+    tier: number;
+    minions: { cardId: string; name: string; races: string[]; seen?: number; remaining?: number }[];
+  }[];
 }
 
 interface CardLiteVM {
@@ -463,6 +719,7 @@ interface CardLiteVM {
 interface DynamicRelatedVM {
   kind: 'sideboard' | 'affected' | 'drawpool' | 'oracle' | 'genpool';
   oracleKind?: 'tess' | 'mixtape' | 'held3' | 'fizzle' | 'macaw';
+  affectKind?: 'costReduce' | 'buff';
   cards: CardLiteVM[];
   unknownCount?: number;
   costBuckets?: Record<string, number>;
@@ -505,6 +762,32 @@ interface MatchTimelinePlay {
   name: string;
 }
 
+interface MatchBgCombatMinion {
+  cardId: string;
+  name?: string;
+  atk: number;
+  health: number;
+  cost?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  venomous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+  techLevel?: number;
+  cleave?: boolean;
+  megaWindfury?: boolean;
+}
+
+interface MatchBgCombat {
+  mine: MatchBgCombatMinion[];
+  opp: MatchBgCombatMinion[];
+  myHero?: string;
+  oppHero?: string;
+  myTier?: number;
+  oppTier?: number;
+}
+
 interface MatchRecord {
   ts: number;
   /** 主进程生成的稳定 UI/笔记定位键；旧调用方可能缺失 */
@@ -536,6 +819,10 @@ interface MatchRecord {
   bgHeroCardId?: string;
   /** 战棋：我方英雄名（cardsDb 解析） */
   bgHeroName?: string;
+  bgRating?: number;
+  bgLastCombat?: MatchBgCombat;
+  rank?: { league?: number; stars?: number; legend?: number };
+  coinPlay?: 'coin' | 'play';
 }
 
 interface MatchSummaryBucket {
@@ -550,7 +837,17 @@ interface MatchSummary extends MatchSummaryBucket {
   vsClass: Record<string, MatchSummaryBucket>;
   months: Record<string, MatchSummaryBucket>;
   byDeck: Record<string, MatchSummaryBucket>;
-  facets: { gameTypes: string[]; myClasses: string[] };
+  byCoin: Record<string, MatchSummaryBucket>;
+  byDuration: Record<string, MatchSummaryBucket>;
+  byDeckList: Record<string, MatchSummaryBucket>;
+  deckListKeys: Record<string, string>;
+  facets: {
+    gameTypes: string[];
+    myClasses: string[];
+    formatTypes: string[];
+    months: string[];
+    oppClasses: string[];
+  };
   firstTs?: number;
   lastTs?: number;
   streak?: { result: 'WON' | 'LOST'; count: number };
@@ -595,28 +892,57 @@ interface ArenaOfferCardVM {
   wrKind?: 'deck' | 'drawn';
   n?: number;
   pickRate?: number;
+  pickRateHighWins?: number;
+  pickRateImpact?: number;
   offeredN?: number;
   wrLowerBound?: number;
+  playedWr?: number;
+  playedN?: number;
+  deckImpact?: number;
+  drawnImpact?: number;
+  projectedDeckScore?: number;
   deckAdj?: number;
   rankScore?: number;
   recommended?: boolean;
   synergies?: string[];
+  lowData?: boolean;
+  isPackageCard?: boolean;
+  packageOf?: string;
 }
 
 interface ArenaOfferVM {
   cards: ArenaOfferCardVM[];
   source: 'memory';
   statsMode?: 'normal' | 'underground';
+  statsContext?:
+    | 'global'
+    | 'deathknight'
+    | 'demonhunter'
+    | 'druid'
+    | 'hunter'
+    | 'mage'
+    | 'paladin'
+    | 'priest'
+    | 'rogue'
+    | 'shaman'
+    | 'warlock'
+    | 'warrior';
+  classWr?: number;
 }
 
 interface ArenaPickVM {
   cardId: string;
   name: string;
   cost: number;
-  /** Firestone 公开抽牌胜率 0–100（进行中 run 且数据可用时） */
   wr?: number;
   wrN?: number;
+  n?: number;
   wrKind?: 'deck' | 'drawn';
+  wrLowerBound?: number;
+  deckAdj?: number;
+  rankScore?: number;
+  pickRate?: number;
+  synergies?: string[];
 }
 
 interface ArenaRunVM {
@@ -631,6 +957,8 @@ interface ArenaRunVM {
   statsMode?: 'normal' | 'underground';
   wins: number;
   losses: number;
+  /** 本地三选一投影套分均值；无评分缺省 */
+  score?: number;
   /** 地下竞技场重抽（redraft）进行中 */
   redrafting?: boolean;
   /** 权威卡组快照；旧存档可缺省。 */
@@ -677,6 +1005,11 @@ interface AppState {
     updateSourceConfigured: boolean;
     /** OBS WebSocket 是否已连接 */
     obsConnected?: boolean;
+    /**
+     * OBS 端存在非本端启动的录像（P3-28）：本应用想录但按所有权对账不认领、不打断，
+     * 用户可能误以为在录——true 时 UI 应提示。未启用 OBS 时缺省。
+     */
+    obsForeignRecording?: boolean;
     extraDeckWindowReady?: boolean;
     /** Twitch IRC 机器人是否已连接 */
     twitchConnected?: boolean;
@@ -691,7 +1024,26 @@ interface AppState {
       rank?: string;
       bgRating?: number;
       arenaChoices?: string[];
+      arenaPackages?: string[][];
+      arenaPackagePopup?: string[];
       error?: string;
+      offsetsSuspect?: boolean;
+      hoverCardId?: string;
+      bgShop?: string[];
+      bgRaces?: string[];
+      rankDetail?: {
+        standard?: { league?: number; stars?: number; legend?: number };
+        wild?: { league?: number; stars?: number; legend?: number };
+      };
+    };
+    arenaSeason?: {
+      games: number;
+      wins: number;
+      losses: number;
+      avgWins?: number;
+      avgScore?: number;
+      highWins: number;
+      startTs: number;
     };
     arenaOffer?: ArenaOfferVM;
   };
@@ -701,6 +1053,7 @@ interface AppState {
     count: number;
     error?: string;
     relatedError?: { message: string; page?: number; attempts?: number };
+    firestone?: { version: string; related: number };
   };
   deck: DeckVM | null;
   opp: OppVM;
@@ -710,6 +1063,9 @@ interface AppState {
   board: BoardVM | null;
   counters: CountersVM | null;
   effects: EffectsVM | null;
+  gameChangers: GameChangersVM | null;
+  discover: DiscoverVM | null;
+  session: SessionRecapVM | null;
   bg: BgVM | null;
   bgPool: BgPoolVM | null;
   /** 本地 meta 卡牌表现；无数据时为 null */
@@ -739,6 +1095,9 @@ interface AppState {
   metaStatsSample: boolean;
   /** Firestone 云端统计；未启用或无数据时为 null */
   cloud: {
+    /** 任一云端点降级（网络/结构校验失败）：UI 挂「数据源异常」徽标（P2-20c）。
+     *  即使全部端点无数据，云开启且降级时本对象也会以 { degraded: true } 形态存在 */
+    degraded?: boolean;
     archetypes?: Record<string, { wr: number; n: number }>;
     constructed?: {
       source: 'Firestone';
@@ -754,78 +1113,166 @@ interface AppState {
       coinPlay?: 'coin' | 'play';
       opponentClass?: string;
     };
+    arenaClasses?: {
+      underground?: { playerClass: string; games: number; wins: number; wr: number }[];
+      normal?: { playerClass: string; games: number; wins: number; wr: number }[];
+    };
   } | null;
 }
 
-interface Window {
-  api: {
-    getState(): Promise<AppState>;
-    rendererReady(): void;
-    /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
-    onState(cb: (s: AppState) => void): () => void;
-    setLang(lang: string): Promise<void>;
-    setSetting(patch: Partial<AppSettings>): Promise<{ ok: boolean; error: string | null }>;
-    importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
-    clearDeck(): Promise<void>;
-    importOppDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
-    clearOppDeck(): Promise<void>;
-    refreshCards(): Promise<void>;
-    getMatchPage(query: {
-      offset?: number;
-      limit?: number;
-      gameType?: string;
-      myClass?: string;
-      result?: string;
-    }): Promise<{ records: MatchRecord[]; total: number }>;
-    getMatchSummary(query: {
-      gameType?: string;
-      myClass?: string;
-      result?: string;
-    }): Promise<MatchSummary>;
-    getArenaRuns(): Promise<ArenaRunVM[]>;
-    setArenaMode(runId: string, mode: 'normal' | 'underground'): Promise<boolean>;
-    setMatchNote(key: string, note: string): Promise<boolean>;
-    exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
-    backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
-    /** 保存并复制战绩分享图（dataURL → PNG） */
-    saveShareImage(dataURL: string): Promise<{ ok: boolean; path?: string; error?: string }>;
-    deckLibList(): Promise<SavedDeck[]>;
-    /** 分析卡组码：曲线/类型/尘/符文；解析失败返回 null */
-    analyzeDeck(code: string): Promise<DeckAnalysis | null>;
-    deckLibSave(payload: {
+/**
+ * 主窗口 preload（preload.ts）的真实暴露面。
+ * toggleSecret / simulateBgBattle 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
+ */
+interface MainApi {
+  getState(): Promise<AppState>;
+  rendererReady(): void;
+  /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
+  onState(cb: (s: AppState) => void): () => void;
+  setLang(lang: string): Promise<void>;
+  setSetting(patch: Partial<AppSettings>): Promise<{ ok: boolean; error: string | null }>;
+  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+  clearDeck(): Promise<void>;
+  importOppDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+  clearOppDeck(): Promise<void>;
+  refreshCards(): Promise<void>;
+  getMatchPage(query: {
+    offset?: number;
+    limit?: number;
+    gameType?: string;
+    myClass?: string;
+    result?: string;
+    oppName?: string;
+    formatType?: string;
+    month?: string;
+    oppClass?: string;
+    note?: string;
+    coinPlay?: string;
+    duration?: string;
+  }): Promise<{ records: MatchRecord[]; total: number }>;
+  getMatchSummary(query: {
+    gameType?: string;
+    myClass?: string;
+    result?: string;
+    oppName?: string;
+    formatType?: string;
+    month?: string;
+    oppClass?: string;
+    note?: string;
+    coinPlay?: string;
+    duration?: string;
+  }): Promise<MatchSummary>;
+  getArenaRuns(): Promise<ArenaRunVM[]>;
+  setArenaMode(runId: string, mode: 'normal' | 'underground'): Promise<boolean>;
+  setMatchNote(key: string, note: string): Promise<boolean>;
+  exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
+  backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
+  /** 保存并复制战绩分享图（dataURL → PNG） */
+  encodeDeck(payload: {
+    format: number;
+    heroes: number[];
+    cards: [number, number][];
+    sideboards?: { card: number; owner: number; count: number }[];
+  }): Promise<{ ok: boolean; code?: string; error?: string | null }>;
+  importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
+  exportMatchReplay(key: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  searchCards(
+    query:
+      | string
+      | { query?: string; cardClass?: string; rarity?: string; type?: string; cost?: string },
+  ): Promise<
+    {
+      cardId: string;
       name: string;
-      code: string;
-      tags?: string[];
-      notes?: string;
-    }): Promise<{ ok: boolean; error: string | null }>;
-    deckLibUpdate(payload: {
-      id: string;
-      patch: Partial<Pick<SavedDeck, 'name' | 'code' | 'klass' | 'tags' | 'notes'>>;
-    }): Promise<{ ok: boolean; error: string | null }>;
-    deckLibDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
-    deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
-    overlaySetIgnore(ignore: boolean): Promise<void>;
-    openLogsDir(): Promise<{ ok: boolean }>;
-    /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
-    getHttpOverlayUrl(): Promise<string | null>;
-    rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
-    getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
-    toggleSecret(cardId: string): Promise<void>;
-    /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */
-    simulateBgBattle(payload: {
-      mine: SimPayloadMinion[];
-      opp: SimPayloadMinion[];
-      myTier?: number;
-      oppTier?: number;
-      iterations?: number;
-      myHero?: string;
-      oppHero?: string;
-      myHealth?: number;
-      oppHealth?: number;
-      currentTurn?: number;
-      numberOfPlayersAlive?: number;
-    }): Promise<BgSimResultVM>;
-    /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 preload 实现一致） */
-    onClipboardDeck(cb: (code: string) => void): () => void;
-  };
+      cost: number;
+      dbfId?: number;
+      rarity?: string;
+      cardClass?: string;
+      type?: string;
+    }[]
+  >;
+  getCollection(): Promise<{
+    cards: {
+      cardId: string;
+      name: string;
+      cost: number;
+      dbfId?: number;
+      cardClass?: string;
+      rarity?: string;
+      type?: string;
+      fromDecks: number;
+      fromMatches: number;
+    }[];
+    deckCount: number;
+    matchCount: number;
+  }>;
+  saveShareImage(dataURL: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  deckLibList(): Promise<SavedDeck[]>;
+  /** 分析卡组码：曲线/类型/尘/符文；解析失败返回 null */
+  analyzeDeck(code: string): Promise<DeckAnalysis | null>;
+  deckLibSave(payload: {
+    name: string;
+    code: string;
+    tags?: string[];
+    notes?: string;
+  }): Promise<{ ok: boolean; error: string | null }>;
+  deckLibUpdate(payload: {
+    id: string;
+    patch: Partial<Pick<SavedDeck, 'name' | 'code' | 'klass' | 'tags' | 'notes'>>;
+  }): Promise<{ ok: boolean; error: string | null }>;
+  deckLibDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
+  deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
+  overlaySetIgnore(ignore: boolean): Promise<void>;
+  openLogsDir(): Promise<{ ok: boolean }>;
+  /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
+  getHttpOverlayUrl(): Promise<string | null>;
+  rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
+  getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
+  /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 preload 实现一致） */
+  onClipboardDeck(cb: (code: string) => void): () => void;
+}
+
+/**
+ * 悬浮层 / 独立面板窗口 preload（preload-overlay.ts）的最小暴露面。
+ * 文件对话框、CSV 导出、卡组库 CRUD、剪贴板订阅等特权 API 不在此面上，
+ * 类型层面即不可调用（消除旧「并集声明」的误导）。
+ */
+interface OverlayApi {
+  getState(): Promise<AppState>;
+  rendererReady(): void;
+  /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
+  onState(cb: (s: AppState) => void): () => void;
+  /**
+   * 仅 overlayPos* / overlaySize* 键会透传（preload 层过滤）；
+   * patch 全部被过滤时不发 IPC，返回 undefined。
+   */
+  setSetting(
+    patch: Partial<AppSettings>,
+  ): Promise<{ ok: boolean; error: string | null } | undefined>;
+  overlaySetIgnore(ignore: boolean): Promise<void>;
+  getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
+  toggleSecret(cardId: string): Promise<void>;
+  /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */
+  simulateBgBattle(payload: {
+    mine: SimPayloadMinion[];
+    opp: SimPayloadMinion[];
+    myTier?: number;
+    oppTier?: number;
+    iterations?: number;
+    myHero?: string;
+    oppHero?: string;
+    myHealth?: number;
+    oppHealth?: number;
+    currentTurn?: number;
+    numberOfPlayersAlive?: number;
+    searchBest?: boolean;
+  }): Promise<BgSimResultVM>;
+}
+
+interface Window {
+  /**
+   * 运行时每个窗口只有其中一个面（由加载的 preload 决定）：
+   * app.ts 在模块顶部收窄为 MainApi，overlay.ts 收窄为 OverlayApi。
+   */
+  api: MainApi | OverlayApi;
 }

@@ -1,9 +1,24 @@
-export {};
+import { initSharedState } from './shared/context.js';
+import { t, fmt, tOr, fmtOr, tEnumOr, isArenaGameType, displayDeckName } from './shared/i18n.js';
+import { contentFp, makeRenderScheduler } from './shared/schedule.js';
+import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import {
+  buildCardRow,
+  buildUnknownRow,
+  type CardRowOpts,
+  type CardRowStyle,
+} from './shared/cardRow.js';
+import { createCardPop } from './shared/cardPop.js';
 
 /** 独立窗口单面板：?panel=deck|opp；全屏悬浮层为空 */
 const soloPanel = new URLSearchParams(location.search).get('panel');
 
 let state: AppState | null = null;
+// 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
+initSharedState(() => state);
+
+/** 本窗口由 preload-overlay.ts 注入，暴露面为 OverlayApi 最小面（一次性收窄，见 types.d.ts Window.api） */
+const api = window.api as OverlayApi;
 let lastIgnoreSent: boolean | null = null;
 type DragPosKey =
   | 'overlayPosDeck'
@@ -30,6 +45,31 @@ let drag: {
 /** 墓地区块折叠状态（默认折叠，不进设置） */
 let graveMineCollapsed = true;
 let graveOppCollapsed = true;
+/** 悬浮层分区折叠（默认展开） */
+const overlayFold = {
+  secrets: false,
+  gcMine: false,
+  gcOpp: false,
+  fxMine: false,
+  fxOpp: false,
+  poMine: false,
+  poOpp: false,
+};
+type OverlayFoldKey = keyof typeof overlayFold;
+
+function bindOverlayFold(head: HTMLElement, key: OverlayFoldKey): void {
+  head.style.cursor = 'pointer';
+  makeKeyboardClickable(head);
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    overlayFold[key] = !overlayFold[key];
+    render();
+  });
+}
+
+function overlayFoldMark(key: OverlayFoldKey): string {
+  return overlayFold[key] ? '▸' : '▾';
+}
 /** 抽牌概率区块折叠状态（默认展开，不进设置） */
 let drawStatsCollapsed = false;
 /** 战棋随从池区块折叠状态（默认折叠） */
@@ -39,10 +79,14 @@ let bgCombatCollapsed = true;
 /** 战棋「重摆」模式：本地调整我方顺序并重跑模拟 */
 let bgResimMode = false;
 let bgResimMine: BgBoardCardVM[] | null = null;
+let bgResimOpp: BgBoardCardVM[] | null = null;
 let bgResimOdds: BgSimResultVM | null = null;
 let bgResimStatus: 'idle' | 'loading' | 'error' = 'idle';
 let bgResimSignature = '';
 let bgResimRequestSeq = 0;
+let bgBoardIoOpen = false;
+let bgBoardIoText = '';
+let bgBoardIoMsg = '';
 /** 战棋随从池种族筛选：null/'ALL' = 全部 */
 let bgPoolRaceFilter: string | null = null;
 /** 战棋随从池：已展开的酒馆等级（手风琴，默认全收起） */
@@ -62,12 +106,9 @@ let resize: {
   captureEl?: HTMLElement;
 } | null = null;
 
-let hoverTimer: ReturnType<typeof setTimeout> | null = null;
-let hoverCardId: string | null = null;
-let hoverAnchor: HTMLElement | null = null;
 let turnElapsedTimer: ReturnType<typeof setInterval> | null = null;
 
-/** 按本地原型名查找云端胜率与样本（精确 / 忽略大小写 / slug 化） */
+/** 按本地原型名查找云端胜率与样本（精确 / 忽略大小写 / slug 化；与 archetypes.lookupArchetypeStat 同口径） */
 function lookupArchetypeStat(
   name: string,
   map: Record<string, { wr: number; n: number }>,
@@ -99,8 +140,6 @@ const lastContentFp = { deck: '', opp: '', bg: '', hand: '', bgPool: '', streame
 /** 各面板上次参与内容缩放的布局键（字号/尺寸/视口） */
 const lastZoomKey = { deck: '', opp: '' };
 
-/** IPC 突发时合并到下一帧再渲染；始终读最新 state */
-let renderRaf = 0;
 /** 卡图 load 后待重测缩放的面板 */
 const zoomDirty = new Set<HTMLElement>();
 let zoomRaf = 0;
@@ -116,7 +155,7 @@ const streamerMask = document.getElementById('streamer-mask');
 const streamerMaskBg = document.getElementById('streamer-mask-bg');
 
 /* ---------- 主播模式遮罩 ---------- */
-/** 默认档显示时长：对局开始起约 20 秒，覆盖 VS 加载画面时段 */
+/** 与 streamerMode.STREAMER_MASK_SHOW_MS 同口径：对局开始起约 20 秒，覆盖 VS 加载画面 */
 const STREAMER_MASK_SHOW_MS = 20_000;
 /** 主遮罩默认位置（屏幕比例，16:9 全屏 VS 画面对手名牌区域） */
 const STREAMER_MASK_DEF = { x: 0.72, y: 0.58 };
@@ -129,19 +168,32 @@ let streamerMaskTimer: ReturnType<typeof setTimeout> | null = null;
 /** 上一帧 streamerMode 开关值（null = 尚未收到首帧），用于检测「对局中途才开启」的上升沿 */
 let lastStreamerModeOn: boolean | null = null;
 
+/** 与 streamerMode.streamerMaskGameStartAction 同口径 */
+function streamerMaskGameStartAction(
+  inGame: boolean,
+  hasStart: boolean,
+  streamerModeOn: boolean,
+  lastOn: boolean | null,
+): 'set' | 'reset' | 'clear' | 'keep' {
+  if (!inGame) return 'clear';
+  if (!hasStart) return 'set';
+  if (streamerModeOn && lastOn === false) return 'reset';
+  return 'keep';
+}
+
 /** 跟踪 inGame 与 streamerMode 的上升/下降沿，驱动「对局开始约 20 秒」窗口 */
 function noteStreamerGameFlow(inGame: boolean, streamerModeOn: boolean): void {
-  if (inGame) {
-    if (!streamerMaskGameStart) {
-      streamerMaskGameStart = Date.now();
-    } else if (streamerModeOn && lastStreamerModeOn === false) {
-      // 对局中途把 streamerMode 由关切开：重置窗口起点（视为新窗口开始），
-      // 即使已过 20 秒，非常驻档也立即可见可拖，而非本局直接不显示
-      streamerMaskGameStart = Date.now();
-    }
-  } else {
+  const action = streamerMaskGameStartAction(
+    inGame,
+    streamerMaskGameStart > 0,
+    streamerModeOn,
+    lastStreamerModeOn,
+  );
+  if (action === 'set' || action === 'reset') {
+    // reset：对局中途把 streamerMode 由关切开，即使已过 20 秒也立即可见可拖
+    streamerMaskGameStart = Date.now();
+  } else if (action === 'clear') {
     streamerMaskGameStart = 0;
-    // 对局结束：窗口期定时器随之作废，不在局外再触发多余重绘
     if (streamerMaskTimer) {
       clearTimeout(streamerMaskTimer);
       streamerMaskTimer = null;
@@ -150,29 +202,7 @@ function noteStreamerGameFlow(inGame: boolean, streamerModeOn: boolean): void {
   lastStreamerModeOn = streamerModeOn;
 }
 
-function t(key: string): string {
-  return state?.i18n[key] ?? key;
-}
-
-function fmt(key: string, vars: Record<string, string | number>): string {
-  let s = t(key);
-  for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
-  return s;
-}
-
-/** t() 变体：locales 尚未收录该 key 时回退到给定文案（避免界面出现原始 key 名） */
-function tOr(key: string, fallback: string): string {
-  return state?.i18n[key] ?? fallback;
-}
-
-/** fmt() 变体：key 缺失时用回退模板做占位替换 */
-function fmtOr(key: string, fallback: string, vars: Record<string, string | number>): string {
-  let s = state?.i18n[key] ?? fallback;
-  for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
-  return s;
-}
-
-/** 本地 meta 查询（CORE_ 归一化，与主进程 MetaStatsDb.get 一致） */
+/** 本地 meta 查询（CORE_ 归一化，与 archetypes.lookupCoreVan 同口径） */
 type MetaCardVM = NonNullable<AppState['metaStats']>[string];
 function metaOf(cardId: string): MetaCardVM | undefined {
   const map = state?.metaStats;
@@ -186,6 +216,7 @@ function metaOf(cardId: string): MetaCardVM | undefined {
 }
 
 type MetaMetric = 'wr' | 'mullKeep' | 'mullWr';
+/** 与 archetypes.lookupCoreVan 同口径后再取 metric */
 function metaSourceOf(
   cardId: string,
   metric: MetaMetric,
@@ -204,6 +235,7 @@ function metaNum(n: number): string {
 
 /** metaStats 为内置演示样本时，tooltip 追加「示例数据」尾注 */
 function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): string {
+  // 与 metaStats.metaSampleNeedsTag 同口径
   if (metricSource === 'sample' || (metricSource == null && state?.metaStatsSample)) {
     return `\n${t('meta.sampleTag')}`;
   }
@@ -251,7 +283,7 @@ function constructedSliceSuffix(
     const klass = source.opponentClass.replace(/[^a-z]/gi, '').toUpperCase();
     bits.push(fmt('meta.cloudSliceVs', { class: t(`class.${klass}`) }));
   }
-  return bits.length ? ` · ${bits.join(' · ')}` : '';
+  return bits.length ? ` · ${bits.join(' · ')}` : ''; // 与 cloudSlices.constructedSliceSuffixText 同口径
 }
 
 /** 战棋玩家感知的酒馆轮数（与 overlayCounters.bgRound 同口径：TURN tag 双方各计一步，除 2 上取整） */
@@ -259,31 +291,10 @@ function bgRound(turn: number): number {
   return Math.ceil(turn / 2);
 }
 
+/** 与 overlayCounters.i18nEnumValue 同口径（缺 raw 回退空串，与主窗 misc.unknown 不同） */
 function tEnum(prefix: string, raw?: string): string {
-  if (!raw) return '';
-  return state?.i18n[`${prefix}.${raw}`] ?? raw;
+  return tEnumOr(prefix, raw, t('misc.unknown'));
 }
-
-/** 与 arenaStore.isArenaMatchGameType 同口径：renderer 不能 import main */
-function isArenaGameType(gt?: string): boolean {
-  return gt === 'GT_ARENA' || gt === 'GT_UNDERGROUND_ARENA';
-}
-
-/** 卡组名展示：竞技场/地下竞技场 Decks.log ### 行无名字时用模式名兜底（与 overlayCounters.overlayDeckDisplayName 同口径） */
-function displayDeckName(name: string | undefined | null, gameType?: string, emptyFallback = ''): string {
-  const trimmed = (name ?? '').trim();
-  if (trimmed) return trimmed;
-  if (isArenaGameType(gameType)) return tEnum('gt', gameType);
-  return emptyFallback;
-}
-
-/** state.lang → 卡图 CDN 路径段（与 overlayCounters.overlayArtLocale 同口径） */
-function artLocale(): string {
-  return state?.lang === 'en-US' ? 'enUS' : 'zhCN';
-}
-
-/** 与 overlayCounters.qualityGlyph 同口径：1/缺省 ★，2 ◆，3 ✦ */
-const QUALITY_GLYPH: Record<number, string> = { 1: '★', 2: '◆', 3: '✦' };
 
 /**
  * 超几何：牌库剩 N 张、该牌剩 r 张，抽 k 张至少抽到 1 张的概率。
@@ -327,76 +338,99 @@ function costBucketIndex(cost: number): number {
   return c - 1; // 2→1 … 6→5
 }
 
-function mkRow(opts: {
-  cost: number;
-  name: string;
-  right: string;
-  pct?: string;
-  pctTitle?: string;
+/** 悬浮层卡牌行样式：行根 class 与品质卡名 title 文案（与主窗 mkDeckRow 的差异点） */
+const ROW_STYLE: CardRowStyle = {
+  rowClass: 'row',
+  premiumNameTitle: (name, quality) =>
+    fmtOr('overlay.premiumName', '{name} ({quality})', { name, quality }),
+};
+
+/* ---------- 卡行 tile 背景懒加载（P2-15c，战棋池方案共享化） ---------- */
+/** 各重建容器一只加载器：容器重建前 reset() 断开旧观察目标 */
+const deckTiles = makeTileLazyLoader();
+const oppTiles = makeTileLazyLoader();
+const bgPoolTiles = makeTileLazyLoader();
+/**
+ * 当前面板构建期间生效的懒加载器：面板 build 开始时指到自己的 loader、
+ * 出口清空；期间所有 mkRow（含各区块构建器）自动走懒加载。
+ * 为 null 时 mkRow 保持同步写背景（战棋主区、弹层等小列表）。
+ */
+let activeTileLoader: TileLazyLoader | null = null;
+
+function mkRow(opts: CardRowOpts): HTMLElement {
+  return buildCardRow(ROW_STYLE, opts, activeTileLoader);
+}
+
+/** 与 overlayCounters.stripCoreVanPrefix 同口径 */
+function stripCoreVanPrefix(cardId: string): string {
+  return cardId.replace(/^(CORE_|VAN_)/i, '');
+}
+
+type OppLinkCard = {
+  origin?: string;
   cardId?: string;
-  rarity?: string;
-  depleted?: boolean;
-  premium?: number;
-  /** 调度期留牌率徽章文案（如 61%）；有值才渲染 */
-  mullKeepBadge?: string;
-  mullKeepTitle?: string;
-  /** high≥55 / mid / low≤45 */
-  mullKeepTone?: 'high' | 'mid' | 'low';
-}): HTMLElement {
-  const row = document.createElement('div');
-  row.className = 'row' + (opts.depleted ? ' depleted' : '');
-  if (opts.cardId) {
-    row.dataset.cardId = opts.cardId;
-    row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(opts.cardId)}.png)`;
+  creatorCardId?: string;
+  possibleCards?: readonly { cardId: string }[];
+};
+
+/** 与 overlayCounters.oppCreatedLinkKeys 同口径 */
+function oppCreatedLinkKeys(opp: {
+  hand?: readonly OppLinkCard[];
+  summoned?: readonly OppLinkCard[];
+}): string[] {
+  const keys = new Set<string>();
+  const add = (id?: string) => {
+    if (id) keys.add(stripCoreVanPrefix(id));
+  };
+  const visit = (c: OppLinkCard, created: boolean) => {
+    if (!created && !c.creatorCardId && !(c.possibleCards && c.possibleCards.length)) return;
+    add(c.cardId);
+    add(c.creatorCardId);
+    for (const p of c.possibleCards ?? []) add(p.cardId);
+  };
+  for (const h of opp.hand ?? []) visit(h, h.origin === 'created');
+  for (const s of opp.summoned ?? []) visit(s, true);
+  return [...keys];
+}
+
+/** 与 overlayCounters.remainingDeckLinkKeys 同口径 */
+function remainingDeckLinkKeys(
+  cards: readonly { cardId: string; remaining: number }[] | undefined,
+): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const c of cards ?? []) {
+    if (c.remaining <= 0) continue;
+    const k = stripCoreVanPrefix(c.cardId);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    keys.push(k);
   }
-  const shade = document.createElement('div');
-  shade.className = 'shade';
-  const gem = document.createElement('div');
-  gem.className = 'gem' + (opts.rarity ? ` r-${opts.rarity}` : '');
-  gem.textContent = String(opts.cost);
-  const name = document.createElement('div');
-  name.className = 'name';
-  name.textContent = opts.name;
-  name.title = opts.name;
-  const cnt = document.createElement('div');
-  cnt.className = 'cnt';
-  cnt.textContent = opts.right;
-  row.append(shade, gem, name, cnt);
-  // 品质标识（1 金色 / 2 钻石 / 3 异画）
-  const p = opts.premium ?? 0;
-  if (p > 0) {
-    row.classList.add(`q-${p}`);
-    row.dataset.premium = String(p);
-    const qm = document.createElement('div');
-    qm.className = `qmark qm-${p}`;
-    qm.textContent = QUALITY_GLYPH[p] ?? '★';
-    qm.title = t(`quality.${p}`);
-    row.append(qm);
-    name.title = fmtOr('overlay.premiumName', '{name}（{quality}）', {
-      name: opts.name,
-      quality: t(`quality.${p}`),
-    });
-  }
-  const pct = document.createElement('div');
-  pct.className = 'pct';
-  pct.textContent = opts.pct ?? '';
-  if (opts.pctTitle) pct.title = opts.pctTitle;
-  row.append(pct);
-  // 调度指导：本地 meta 留牌率小徽章
-  if (opts.mullKeepBadge) {
-    const badge = document.createElement('div');
-    badge.className = `meta-keep-badge meta-keep-${opts.mullKeepTone ?? 'mid'}`;
-    badge.textContent = opts.mullKeepBadge;
-    if (opts.mullKeepTitle) badge.title = opts.mullKeepTitle;
-    row.append(badge);
-  }
-  return row;
+  return keys;
+}
+
+/** 与 overlayCounters.cardLinkedToOpp 同口径 */
+function cardLinkedToOpp(cardId: string, linkKeys: readonly string[]): boolean {
+  const key = stripCoreVanPrefix(cardId);
+  return !!key && linkKeys.includes(key);
+}
+
+/** 与 overlayCounters.chipLinkedToDeck 同口径 */
+function chipLinkedToDeck(card: OppLinkCard, deckKeys: readonly string[]): boolean {
+  if (deckKeys.length === 0) return false;
+  const set = new Set(deckKeys);
+  const hits = [
+    card.cardId,
+    card.creatorCardId,
+    ...(card.possibleCards ?? []).map((p) => p.cardId),
+  ];
+  return hits.some((id) => !!id && set.has(stripCoreVanPrefix(id)));
 }
 
 /** 我方面板：top-deck 费用段概率 + 剩余法力曲线（可折叠） */
 function drawStatsSection(deck: DeckVM): HTMLElement | null {
   const N = deck.totalRemaining;
-  if (!state?.game.inGame || N <= 0) return null;
+  if (!state?.game.inGame || N <= 0 || deck.drawOddsUnreliable) return null; // drawStatsVisible
 
   // 牌库剩余按费用桶（top-deck 概率只用牌库 remaining）
   const deckBuckets = new Array(COST_BUCKETS.length).fill(0) as number[];
@@ -430,7 +464,7 @@ function drawStatsSection(deck: DeckVM): HTMLElement | null {
     badges.className = 'draw-stats-badges';
     for (let i = 0; i < COST_BUCKETS.length; i++) {
       const sum = deckBuckets[i];
-      const pct = Math.round((sum / N) * 100);
+      const pct = Math.round((sum / N) * 100); // drawBucketPct
       const b = document.createElement('span');
       b.className = 'draw-stats-badge';
       b.textContent = `${COST_BUCKETS[i].label} ${pct}%`;
@@ -460,27 +494,21 @@ function drawStatsSection(deck: DeckVM): HTMLElement | null {
   return wrap;
 }
 
-function contentFp(slice: unknown): string {
-  try {
-    return JSON.stringify(slice);
-  } catch {
-    // 不可序列化时返回稳定哨兵：不再用 Date.now() 令该面板每帧 dirty 空转
-    return 'fp:err';
-  }
-}
+/**
+ * 内容指纹直接用共享 contentFp（默认稳定哨兵 fp:err，不再令面板每帧 dirty 空转）。
+ * IPC 连续 'state' 合并成一帧一次 render，始终以最新 state 为准（共享 rAF 合并基建）。
+ */
+const { render, scheduleRender } = makeRenderScheduler(renderOverlayFrame);
 
-/** IPC 连续 'state' 合并成一帧一次 render，始终以最新 state 为准 */
-function scheduleRender(): void {
-  if (renderRaf) return;
-  renderRaf = requestAnimationFrame(() => {
-    renderRaf = 0;
-    render();
-  });
-}
-
-function positionPanel(panel: HTMLElement, pos: { x: number; y: number }, defX: number, defY: number): { x: number; y: number } | null {
+function positionPanel(
+  panel: HTMLElement,
+  pos: { x: number; y: number },
+  defX: number,
+  defY: number,
+): { x: number; y: number } | null {
   // 独立窗口单面板：由窗口本身定位，禁用绝对定位
   if (soloPanel) return null;
+  // 与 overlayCounters.clampOverlayPanelPos 同口径
   const x = Math.max(0, Math.min(pos.x >= 0 ? pos.x : defX, innerWidth - 60));
   const y = Math.max(0, Math.min(pos.y >= 0 ? pos.y : defY, innerHeight - 60));
   panel.style.left = `${x}px`;
@@ -488,6 +516,7 @@ function positionPanel(panel: HTMLElement, pos: { x: number; y: number }, defX: 
   return { x, y };
 }
 
+/** 宽默认 280；固定高夹进视口（与 overlayCounters.overlayPanelWidth / overlayPanelFixedHeight 同口径） */
 function applySize(panel: HTMLElement, size: { w: number; h: number }, top?: number): void {
   const w = size.w > 0 ? size.w : 280;
   panel.style.width = `${w}px`;
@@ -511,7 +540,7 @@ function measureContentH(body: HTMLElement): number {
   if (!first || !last) return 0;
   const cs = getComputedStyle(body);
   const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-  return last.offsetTop + last.offsetHeight - first.offsetTop + pad;
+  return last.offsetTop + last.offsetHeight - first.offsetTop + pad; // measureContentSpan
 }
 
 /** 与 overlayCounters.clampBodyZoom 同口径：夹在 0.7–2.2 */
@@ -551,6 +580,7 @@ function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]): void
       m.panel.style.removeProperty('--body-zoom');
       continue;
     }
+    // 与 overlayCounters.bodyZoomFromMeasure 同口径
     const z = clampBodyZoom(m.avail / m.natural);
     m.panel.style.setProperty('--body-zoom', z.toFixed(3));
     second.push({ panel: m.panel, body: m.body, z, avail: m.avail });
@@ -559,6 +589,7 @@ function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]): void
   const fixes: { panel: HTMLElement; z: number }[] = [];
   for (const m of second) {
     const now = measureContentH(m.body);
+    // 与 overlayCounters.bodyZoomNeedsFix 同口径（偏差 > 2px 才二次校正）
     if (now > 0 && Math.abs(now - m.avail) > 2) {
       fixes.push({ panel: m.panel, z: clampBodyZoom((m.z * m.avail) / now) });
     }
@@ -570,12 +601,19 @@ function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
   fitBodiesZoom([{ panel, explicitH }]);
 }
 
+/** 与 overlayCounters.overlayPanelZoomKey 同口径 */
 function panelZoomKey(panel: HTMLElement, explicitH: boolean): string {
   const s = state?.settings;
   return `${explicitH ? 1 : 0}|${s?.overlayFontScale ?? 1}|${s?.overlayScale ?? 1}|${panel.style.width}|${panel.style.height}|${innerWidth}x${innerHeight}`;
 }
 
-function enqueueZoom(panel: HTMLElement, key: 'deck' | 'opp', dirty: boolean, explicitH: boolean, jobs: { panel: HTMLElement; explicitH: boolean }[]): void {
+function enqueueZoom(
+  panel: HTMLElement,
+  key: 'deck' | 'opp',
+  dirty: boolean,
+  explicitH: boolean,
+  jobs: { panel: HTMLElement; explicitH: boolean }[],
+): void {
   if (panel.classList.contains('hidden')) return;
   const zk = panelZoomKey(panel, explicitH);
   if (!dirty && zk === lastZoomKey[key]) return;
@@ -619,11 +657,7 @@ function bindBodyLoadRefit(panel: HTMLElement): void {
   );
 }
 
-function render(): void {
-  if (renderRaf) {
-    cancelAnimationFrame(renderRaf);
-    renderRaf = 0;
-  }
+function renderOverlayFrame(): void {
   if (!state) return;
   const s = state.settings;
   document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
@@ -650,7 +684,7 @@ function render(): void {
       if (chipsHost?.childElementCount) chipsHost.innerHTML = '';
       lastContentFp.hand = '';
     }
-    if (hoverCardId) hideCardPop();
+    if (cardPopCtl.activeCardId()) hideCardPop();
     renderStreamerMasks();
     return;
   }
@@ -658,21 +692,28 @@ function render(): void {
   let deckExplicitH = false;
   let oppExplicitH = false;
 
-  if (soloPanel === 'deck' || soloPanel === 'opp') {
-    // 单面板填满独立窗口：不做绝对定位 / 缩放
-    const active = soloPanel === 'deck' ? deckPanel : oppPanel;
-    const other = soloPanel === 'deck' ? oppPanel : deckPanel;
-    other.classList.add('hidden');
-    if (bgPanel) bgPanel.classList.add('hidden');
-    if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
-    active.classList.remove('hidden');
-    active.style.transform = '';
-    active.style.width = '100%';
-    active.style.height = '100%';
-    active.style.maxHeight = 'none';
-    active.style.left = '';
-    active.style.top = '';
-    active.style.position = 'static';
+  if (soloPanel === 'deck' || soloPanel === 'opp' || soloPanel === 'bg' || soloPanel === 'arena') {
+    const byPanel: Record<string, HTMLElement | null> = {
+      deck: deckPanel,
+      opp: oppPanel,
+      bg: bgPanel,
+      arena: arenaDraftPanel,
+    };
+    for (const [name, el] of Object.entries(byPanel)) {
+      if (!el) continue;
+      if (name === soloPanel) {
+        el.classList.remove('hidden');
+        el.style.transform = '';
+        el.style.width = '100%';
+        el.style.height = '100%';
+        el.style.maxHeight = 'none';
+        el.style.left = '';
+        el.style.top = '';
+        el.style.position = 'static';
+      } else {
+        el.classList.add('hidden');
+      }
+    }
     deckExplicitH = soloPanel === 'deck';
     oppExplicitH = soloPanel === 'opp';
   } else {
@@ -685,7 +726,12 @@ function render(): void {
       bgPanel.style.transform = `scale(${s.overlayScale})`;
     }
     if (arenaDraftPanel) {
-      positionPanel(arenaDraftPanel, s.overlayPosArena ?? { x: -1, y: -1 }, Math.max(28, (innerWidth - 280) / 2), 28);
+      positionPanel(
+        arenaDraftPanel,
+        s.overlayPosArena ?? { x: -1, y: -1 },
+        Math.max(28, (innerWidth - 280) / 2),
+        28,
+      );
       arenaDraftPanel.style.width = '280px';
       arenaDraftPanel.style.transform = `scale(${s.overlayScale})`;
     }
@@ -708,6 +754,7 @@ function render(): void {
   patchFooterThink($('#deck-footer'));
   // 先刷新徽章再测缩放：徽章在 .panel-body 外，增减会改变内容区可用高度
   const counterRefit = patchCounters();
+  patchHeroHp();
 
   const zoomJobs: { panel: HTMLElement; explicitH: boolean }[] = [];
   if (soloPanel === 'deck' || soloPanel === 'opp') {
@@ -721,6 +768,7 @@ function render(): void {
   if (zoomJobs.length) fitBodiesZoom(zoomJobs);
 
   if (deckDirty || oppDirty || bgDirty || handDirty) reconcileCardPop();
+  void applyMemHover();
 }
 
 /**
@@ -740,18 +788,12 @@ function findCardRow(cardId: string): HTMLElement | null {
 }
 
 function reconcileCardPop(): void {
-  if (!hoverCardId || cardPop.classList.contains('hidden')) return;
-  const row = findCardRow(hoverCardId);
-  if (row) {
-    hoverAnchor = row;
-    positionPop(row);
-  } else {
-    hideCardPop();
-  }
+  cardPopCtl.reconcile();
 }
 
 /** 奥秘助手区块（左键排除/恢复） */
 /** 预览模式的奥秘演示数据（不在对局中且开了预览时展示，便于确认样式与位置） */
+/** 演示奥秘 ID 与 overlayCounters.DEMO_SECRET_IDS 同口径（不新造） */
 function demoSecrets(): SecretVM {
   return {
     count: 1,
@@ -765,7 +807,7 @@ function demoSecrets(): SecretVM {
 
 function secretSection(): HTMLElement | null {
   if (!state) return null;
-  const preview = !state.game.inGame && state.settings.overlayPreview && !state.secrets;
+  const preview = !state.game.inGame && state.settings.overlayPreview && !state.secrets; // 与 overlayCounters.secretsUseDemo 同口径
   const sec = preview ? demoSecrets() : state.secrets;
   if (!sec) return null;
   const wrap = document.createElement('div');
@@ -778,9 +820,11 @@ function secretSection(): HTMLElement | null {
   else if (isArenaGameType(state?.game.gameType)) {
     secretsTitle += ` ${t('overlay.secretsArenaNote')}`;
   }
-  head.textContent = secretsTitle;
+  head.textContent = `${overlayFoldMark('secrets')} ${secretsTitle}`;
   head.title = t('overlay.secretHint');
+  bindOverlayFold(head, 'secrets');
   wrap.append(head);
+  if (overlayFold.secrets) return wrap;
   for (const c of sec.candidates) {
     const row = mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
     row.classList.add('secret-row');
@@ -791,10 +835,47 @@ function secretSection(): HTMLElement | null {
       e.stopPropagation();
       // 乐观更新：点击即本地切换排除态，state 回推后以服务端结果为准重建
       row.classList.toggle('excluded');
-      window.api.toggleSecret(c.cardId).catch(() => {
+      api.toggleSecret(c.cardId).catch(() => {
         // IPC 失败不会有 state 回推：回滚本地切换，避免显示与主进程排除态背离
         row.classList.toggle('excluded');
       });
+    });
+    wrap.append(row);
+  }
+  return wrap;
+}
+
+/** 与 overlayCounters.tribesForDisplay 同口径 */
+function tribesForDisplay(
+  available: readonly string[] | undefined,
+  seen: readonly string[] | undefined,
+): { races: string[]; approx: boolean } {
+  const fromAvailable = (available ?? []).filter(Boolean);
+  if (fromAvailable.length) {
+    return { races: [...fromAvailable].sort((a, b) => a.localeCompare(b)), approx: false };
+  }
+  const fromSeen = (seen ?? []).filter(Boolean);
+  return { races: [...fromSeen].sort((a, b) => a.localeCompare(b)), approx: fromSeen.length > 0 };
+}
+
+function gameChangersSection(side: 'mine' | 'opp'): HTMLElement | null {
+  const list = side === 'mine' ? state?.gameChangers?.mine : state?.gameChangers?.opp;
+  if (!list || list.length === 0) return null;
+  const foldKey: OverlayFoldKey = side === 'mine' ? 'gcMine' : 'gcOpp';
+  const wrap = document.createElement('div');
+  wrap.className = 'effects-block game-changers-block';
+  const head = document.createElement('div');
+  head.className = 'sep effects-head';
+  head.textContent = `${overlayFoldMark(foldKey)} ${t('overlay.gameChangers')}`;
+  bindOverlayFold(head, foldKey);
+  wrap.append(head);
+  if (overlayFold[foldKey]) return wrap;
+  for (const e of list) {
+    const row = mkRow({
+      cost: e.cost,
+      name: e.name,
+      right: t(`overlay.gameChanger.${e.reason}`),
+      cardId: e.cardId,
     });
     wrap.append(row);
   }
@@ -805,17 +886,36 @@ function secretSection(): HTMLElement | null {
 function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
   const list = side === 'mine' ? state?.effects?.mine : state?.effects?.opp;
   if (!list || list.length === 0) return null;
+  const foldKey: OverlayFoldKey = side === 'mine' ? 'fxMine' : 'fxOpp';
   const wrap = document.createElement('div');
   wrap.className = 'effects-block';
   const head = document.createElement('div');
   head.className = 'sep effects-head';
-  head.textContent = t('overlay.effects');
+  head.textContent = `${overlayFoldMark(foldKey)} ${t('overlay.effects')}`;
+  bindOverlayFold(head, foldKey);
   wrap.append(head);
+  if (overlayFold[foldKey]) return wrap;
   for (const e of list) {
     const right =
       e.kind === 'quest'
         ? fmt('overlay.questProgress', { x: e.progress ?? 0, y: e.total ?? 0 })
-        : '';
+        : e.kind === 'weapon'
+          ? (() => {
+              const dur =
+                e.durability != null ? Math.max(0, e.durability - (e.damage ?? 0)) : undefined;
+              if (e.atk != null && dur != null) return `${e.atk}/${dur}`;
+              if (e.atk != null) return String(e.atk);
+              if (dur != null) return fmt('overlay.weaponDurability', { n: dur });
+              return '';
+            })()
+          : e.kind === 'location'
+            ? [
+                e.uses != null ? fmt('overlay.locationUses', { n: e.uses }) : '',
+                e.cooldown != null ? fmt('overlay.locationCooldown', { n: e.cooldown }) : '',
+              ]
+                .filter(Boolean)
+                .join(' ')
+            : '';
     wrap.append(mkRow({ cost: e.cost, name: e.name, right, cardId: e.cardId }));
   }
   return wrap;
@@ -825,21 +925,168 @@ function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
 function playOrderSection(side: 'mine' | 'opp'): HTMLElement | null {
   const list = side === 'mine' ? state?.board?.mine : state?.board?.opp;
   if (!list || list.length === 0) return null;
+  const foldKey: OverlayFoldKey = side === 'mine' ? 'poMine' : 'poOpp';
   const wrap = document.createElement('div');
   wrap.className = 'play-order-block';
   const head = document.createElement('div');
   head.className = 'sep play-order-head';
-  head.textContent = t(side === 'mine' ? 'overlay.playOrderMine' : 'overlay.playOrderOpp');
+  head.textContent = `${overlayFoldMark(foldKey)} ${t(side === 'mine' ? 'overlay.playOrderMine' : 'overlay.playOrderOpp')}`;
+  bindOverlayFold(head, foldKey);
   wrap.append(head);
+  if (overlayFold[foldKey]) return wrap;
   for (const m of list) {
-    wrap.append(
-      mkRow({
-        cost: m.cost,
-        name: m.name,
-        right: `#${m.playIndex}`,
-        cardId: m.cardId,
-      }),
-    );
+    const atkHp = m.atk != null || m.health != null ? `${m.atk ?? '?'}/${m.health ?? '?'}` : '';
+    const marks = [
+      m.taunt ? t('overlay.boardTaunt') : '',
+      m.divineShield ? t('overlay.boardShield') : '',
+      m.poisonous ? t('overlay.boardPoison') : '',
+      m.reborn ? t('overlay.boardReborn') : '',
+      m.windfury ? t('overlay.boardWindfury') : '',
+      m.stealth ? t('overlay.boardStealth') : '',
+      m.frozen ? t('overlay.boardFrozen') : '',
+      m.dormant ? t('overlay.boardDormant') : '',
+      m.lifesteal ? t('overlay.boardLifesteal') : '',
+      m.silenced ? t('overlay.boardSilence') : '',
+      m.immune ? t('overlay.boardImmune') : '',
+      m.cantAttack ? t('overlay.boardCantAttack') : '',
+    ].filter(Boolean);
+    const titan = m.titanUsed != null ? fmt('overlay.titanAbilities', { n: m.titanUsed }) : '';
+    const rightBits = [
+      atkHp ? `${atkHp} #${m.playIndex}` : `#${m.playIndex}`,
+      titan,
+      ...marks,
+    ].filter(Boolean);
+    const row = mkRow({
+      cost: m.cost,
+      name: m.name,
+      right: rightBits.join(' '),
+      cardId: m.cardId,
+    });
+    if (marks.length || titan) row.title = rightBits.join(' · ');
+    wrap.append(row);
+  }
+  return wrap;
+}
+
+function discoverSection(): HTMLElement | null {
+  if (!state?.settings.showDiscover) return null;
+  const d = state.discover;
+  if (!d?.cards.length) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'discover-block';
+  const head = document.createElement('div');
+  head.className = 'sep discover-head';
+  head.textContent = d.sourceName
+    ? fmt('overlay.discoverFrom', { name: d.sourceName })
+    : t('overlay.discover');
+  wrap.append(head);
+  for (const c of d.cards) {
+    // 只信主进程 attachDiscoverWr 挂上的 wr；不回退 metaStats（样本库会把演示胜率画成真数）
+    const wr = c.wr != null && Number.isFinite(c.wr) ? c.wr : undefined;
+    const right = [
+      c.inArenaPool ? t('overlay.discoverInPool') : '',
+      wr != null ? fmt('overlay.discoverWr', { n: Math.round(wr) }) : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const row = mkRow({
+      cost: c.cost,
+      name: c.name,
+      right,
+      cardId: c.cardId,
+    });
+    if (c.inArenaPool) row.classList.add('arena-offer-best');
+    if (wr != null) {
+      row.title = c.wrN
+        ? fmt('overlay.discoverWrSample', { n: Math.round(wr), s: c.wrN })
+        : fmt('overlay.discoverWr', { n: Math.round(wr) });
+    }
+    wrap.append(row);
+  }
+  return wrap;
+}
+
+function patchHeroHp(): void {
+  const g = state?.game;
+  const fillHud = (
+    id: 'deck-hp' | 'opp-hp',
+    opts: {
+      hp?: number;
+      armor?: number;
+      atk?: number;
+      spellPower?: number;
+      mana?: number;
+      manaMax?: number;
+    },
+  ): void => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!state?.game.inGame) {
+      el.textContent = '';
+      el.removeAttribute('title');
+      return;
+    }
+    const hpText =
+      opts.hp == null ? '' : (opts.armor ?? 0) > 0 ? `${opts.hp}+${opts.armor}` : String(opts.hp);
+    const atkText = opts.atk && opts.atk > 0 ? `${t('overlay.heroAtk')} ${opts.atk}` : '';
+    const spText =
+      opts.spellPower && opts.spellPower > 0 ? `${t('overlay.spellPower')} ${opts.spellPower}` : '';
+    const manaText =
+      opts.mana == null && (opts.manaMax == null || opts.manaMax <= 0)
+        ? ''
+        : opts.mana == null
+          ? String(opts.manaMax)
+          : opts.manaMax == null || opts.manaMax <= 0
+            ? String(opts.mana)
+            : `${opts.mana}/${opts.manaMax}`;
+    el.textContent = [hpText, atkText, spText, manaText].filter(Boolean).join(' · ');
+    el.title = el.textContent;
+  };
+  fillHud('deck-hp', {
+    hp: g?.myHeroHp,
+    armor: g?.myHeroArmor,
+    atk: g?.myHeroAtk,
+    spellPower: g?.mySpellPower,
+    mana: g?.myMana,
+    manaMax: g?.myManaMax ?? state?.counters?.myMaxResources,
+  });
+  fillHud('opp-hp', {
+    hp: g?.oppHeroHp,
+    armor: g?.oppHeroArmor,
+    atk: g?.oppHeroAtk,
+    spellPower: g?.oppSpellPower,
+    mana: g?.oppMana,
+    manaMax: g?.oppManaMax ?? state?.counters?.oppMaxResources,
+  });
+}
+
+function mySecretsSection(): HTMLElement | null {
+  const list = state?.deck?.secrets;
+  if (!list?.length) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'hand-block';
+  const head = document.createElement('div');
+  head.className = 'sep mull-head';
+  head.textContent = t('overlay.mySecrets');
+  wrap.append(head);
+  for (const c of list) {
+    wrap.append(mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
+  }
+  return wrap;
+}
+
+function currentHandSection(): HTMLElement | null {
+  if (!state?.game.inGame || state.game.turn <= 1) return null;
+  const hand = state.deck?.hand;
+  if (!hand?.length) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'hand-block';
+  const head = document.createElement('div');
+  head.className = 'sep mull-head';
+  head.textContent = t('overlay.hand');
+  wrap.append(head);
+  for (const c of hand) {
+    wrap.append(mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
   }
   return wrap;
 }
@@ -847,7 +1094,7 @@ function playOrderSection(side: 'mine' | 'opp'): HTMLElement | null {
 /** 调度助手：对局中 turn≤1 且有我方手牌时，列在卡组面板顶部 */
 function mulliganSection(): HTMLElement | null {
   if (!state) return null;
-  const mullPhase = !!(state.game.inGame && state.game.turn <= 1);
+  const mullPhase = !!(state.game.inGame && state.game.turn <= 1); // mulliganPhase
   const hand = state.deck?.mulliganHand;
   if (!mullPhase || !hand?.length) return null;
 
@@ -891,7 +1138,7 @@ function mulliganSection(): HTMLElement | null {
             : 'overlay.mullAggregate';
         advCls = 'mull-adv-none';
       } else {
-        mullKeepTone = k >= 55 ? 'high' : k <= 45 ? 'low' : 'mid';
+        mullKeepTone = k >= 55 ? 'high' : k <= 45 ? 'low' : 'mid'; // mullKeepTone（不是 arenaOfferWrTone）
         if (k >= 55) {
           advKey = 'overlay.mullAdvKeep';
           advCls = 'mull-adv-keep';
@@ -930,7 +1177,7 @@ function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const cards = side === 'mine' ? state?.grave?.mine : state?.grave?.opp;
   if (!cards || cards.length === 0) return null;
   const collapsed = side === 'mine' ? graveMineCollapsed : graveOppCollapsed;
-  const total = cards.reduce((s, c) => s + c.count, 0);
+  const total = cards.reduce((s, c) => s + c.count, 0); // graveTotalCount
 
   const wrap = document.createElement('div');
   wrap.className = 'grave-block';
@@ -938,7 +1185,7 @@ function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const head = document.createElement('div');
   head.className = 'sep grave-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${collapsed ? '▸' : '▾'} ${fmt('overlay.graveyard', { n: total })}`;
+  head.textContent = `${collapsed ? '▸' : '▾'} ${fmt('overlay.graveyard', { n: total })}`; // collapseChevron
   makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -988,7 +1235,9 @@ function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
         sub.textContent = fmt(s.locale, { n: p.count });
         wrap.append(sub);
         for (const c of p.cards) {
-          wrap.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+          wrap.append(
+            mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }),
+          ); // timesCountLabel
         }
       }
     }
@@ -1020,23 +1269,28 @@ function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   return wrap;
 }
 
-/** 与 overlayCounters.formatMmSs 同口径：m:ss，分钟不补零 */
+/** 与 overlayCounters.formatMmSs 同口径：满小时 h:mm:ss，否则 m:ss */
 function formatMmSs(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
-  const m = Math.floor(sec / 60);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
+  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
 function updateTurnElapsed(): void {
   const el = document.getElementById('turn-elapsed');
   if (!el) return;
-  const started = state?.game.turnStartedAt;
-  if (!started || !state?.game.inGame) {
+  const g = state?.game;
+  if (!g?.inGame) {
     el.textContent = '';
     return;
   }
-  el.textContent = ` \u23F1 ${formatMmSs((Date.now() - started) / 1000)}`;
+  const bits: string[] = [];
+  if (g.matchStartedAt) bits.push(formatMmSs((Date.now() - g.matchStartedAt) / 1000));
+  if (g.turnStartedAt) bits.push(`\u23F1 ${formatMmSs((Date.now() - g.turnStartedAt) / 1000)}`);
+  el.textContent = bits.length ? ` ${bits.join(' · ')}` : '';
 }
 
 function ensureTurnElapsedTimer(): void {
@@ -1051,7 +1305,7 @@ function badge(text: string): HTMLElement {
   return el;
 }
 
-function counterVis(id: string, side: 'mine' | 'opp', auto: boolean): boolean {
+function counterVis(id: SpecialCounterId, side: 'mine' | 'opp', auto: boolean): boolean {
   const mode = state?.settings.counterModes?.[id]?.[side];
   // 与 specialCounters.shouldShowCounter 同口径
   if (mode === 'never') return false;
@@ -1069,19 +1323,30 @@ function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: 'mine' |
   const fatigue = side === 'mine' ? c.myFatigue : c.oppFatigue;
   const died = side === 'mine' ? c.myMinionsDied : c.oppMinionsDied;
   const schools = side === 'mine' ? c.mySpellSchools : c.oppSpellSchools;
-  const deckLeft = side === 'mine' ? (state?.deck?.totalRemaining ?? 99) : (state?.opp.deckCount ?? 99);
+  const deckLeft =
+    side === 'mine' ? (state?.deck?.totalRemaining ?? 99) : (state?.opp.deckCount ?? 99);
   const klass = side === 'mine' ? state?.game.myClass : state?.opp.klass;
   const isDk = klass === 'DEATHKNIGHT';
   const bg = String(state?.game.gameType ?? '').startsWith('GT_BATTLEGROUNDS'); // 与 tracker.isBattlegroundsType 同口径
-  // 疲劳：下次伤害 = value+1；任一方疲劳>0 或牌库≤6 时显示
+  // 与 overlayCounters.fatigueAutoVisible 同口径：任一方疲劳>0 或牌库≤6
   const showFatigue = c.myFatigue > 0 || c.oppFatigue > 0 || deckLeft <= 6;
   if (counterVis('fatigue', side, showFatigue && (fatigue > 0 || deckLeft <= 6))) {
-    host.append(badge(`${t('counter.fatigue')} ${fatigue + 1}`));
+    host.append(badge(`${t('counter.fatigue')} ${fatigue + 1}`)); // 下次伤害 = overlayCounters.fatigueNextDamage
   }
-  if (counterVis('died', side, died > 0)) host.append(badge(`${t('counter.died')} ${died}`));
+  const diedTurn =
+    side === 'mine' ? (c.myMinionsDiedThisTurn ?? 0) : (c.oppMinionsDiedThisTurn ?? 0);
+  if (counterVis('died', side, died > 0 || diedTurn > 0)) {
+    host.append(
+      badge(`${t('counter.died')} ${diedTurn > 0 ? `${died} (${diedTurn})` : String(died)}`),
+    );
+  }
   const drawn = side === 'mine' ? c.myCardsDrawn : (c.oppCardsDrawn ?? 0);
-  if (counterVis('drawn', side, drawn > 0)) {
-    host.append(badge(`${t('counter.drawn')} ${drawn}`));
+  const drawnTurn =
+    side === 'mine' ? (c.myCardsDrawnThisTurn ?? 0) : (c.oppCardsDrawnThisTurn ?? 0);
+  if (counterVis('drawn', side, drawn > 0 || drawnTurn > 0)) {
+    host.append(
+      badge(`${t('counter.drawn')} ${drawnTurn > 0 ? `${drawn} (${drawnTurn})` : String(drawn)}`),
+    );
   }
   const played = side === 'mine' ? c.myCardsPlayedThisTurn : (c.oppCardsPlayedThisTurn ?? 0);
   // 与 overlayCounters.playedThisTurnVisible 同口径：结算画面不残留本回合出牌
@@ -1089,13 +1354,7 @@ function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: 'mine' |
     host.append(badge(`${t('counter.played')} ${played}`));
   }
   const atk = side === 'mine' ? (c.myBoardAtk ?? 0) : (c.oppBoardAtk ?? 0);
-  if (
-    counterVis(
-      'atk',
-      side,
-      !!state?.game.inGame && !bg && atk > 0,
-    )
-  ) {
+  if (counterVis('atk', side, !!state?.game.inGame && !bg && atk > 0)) {
     host.append(badge(`${t('counter.atk')} ${atk}`));
   }
   const corpses = side === 'mine' ? (c.myCorpses ?? 0) : (c.oppCorpses ?? 0);
@@ -1121,12 +1380,112 @@ function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: 'mine' |
   if (counterVis('maxResources', side, !!state?.game.inGame && !bg && maxRes > 0)) {
     host.append(badge(`${t('counter.maxResources')} ${maxRes}`));
   }
-  if (counterVis('schools', side, schools.length > 0 || !!(side === 'mine' ? c.mySchoolsSynergy : c.oppSchoolsSynergy))) {
+  if (
+    counterVis(
+      'schools',
+      side,
+      schools.length > 0 || !!(side === 'mine' ? c.mySchoolsSynergy : c.oppSchoolsSynergy),
+    )
+  ) {
     const parts =
       schools.length > 0
         ? schools.map((s) => `${tEnum('school', s.school)}×${s.count}`).join(' ')
         : '0';
     host.append(badge(`${t('counter.schools')} ${parts}`));
+  }
+  const owed = side === 'mine' ? (c.myOverloadOwed ?? 0) : (c.oppOverloadOwed ?? 0);
+  const locked = side === 'mine' ? (c.myOverloadLocked ?? 0) : (c.oppOverloadLocked ?? 0);
+  const overloadSynergy = side === 'mine' ? !!c.myOverloadSynergy : !!c.oppOverloadSynergy;
+  if (
+    counterVis('overload', side, owed > 0 || locked > 0 || overloadSynergy || klass === 'SHAMAN')
+  ) {
+    host.append(badge(`${t('counter.overload')} ${owed}${locked ? `/${locked}` : ''}`));
+  }
+  const spellsNow = side === 'mine' ? (c.mySpellsThisTurn ?? 0) : (c.oppSpellsThisTurn ?? 0);
+  const spellsLast = side === 'mine' ? (c.mySpellsLastTurn ?? 0) : (c.oppSpellsLastTurn ?? 0);
+  if (counterVis('spells', side, spellsNow > 0 || spellsLast > 0)) {
+    host.append(badge(`${t('counter.spells')} ${spellsNow}/${spellsLast}`));
+  }
+  const elNow = side === 'mine' ? (c.myElementalsThisTurn ?? 0) : (c.oppElementalsThisTurn ?? 0);
+  const elLast = side === 'mine' ? (c.myElementalsLastTurn ?? 0) : (c.oppElementalsLastTurn ?? 0);
+  const elSynergy = side === 'mine' ? !!c.myElementalsSynergy : !!c.oppElementalsSynergy;
+  if (counterVis('elementals', side, elNow > 0 || elLast > 0 || elSynergy)) {
+    host.append(badge(`${t('counter.elementals')} ${elNow}/${elLast}`));
+  }
+  const hpUsed = side === 'mine' ? (c.myHeroPower ?? 0) : (c.oppHeroPower ?? 0);
+  if (counterVis('heroPower', side, hpUsed > 0)) {
+    host.append(badge(`${t('counter.heroPower')} ${hpUsed}`));
+  }
+  const tribes = side === 'mine' ? (c.myTribes ?? []) : (c.oppTribes ?? []);
+  if (counterVis('menagerie', side, tribes.length >= 2)) {
+    host.append(
+      badge(`${t('counter.menagerie')} ${tribes.map((r) => tEnum('race', r)).join(' ')}`),
+    );
+  }
+  const classPlayed = side === 'mine' ? (c.myClassPlayed ?? 0) : (c.oppClassPlayed ?? 0);
+  // 与 overlayCounters.classPlayedAutoVisible 同口径，现走 Auto/Always/Never
+  if (counterVis('classPlayed', side, !bg && classPlayed > 0)) {
+    host.append(badge(`${t('counter.classPlayed')} ${classPlayed}`));
+  }
+  const cthunAtk = side === 'mine' ? (c.myCthunAtk ?? 0) : (c.oppCthunAtk ?? 0);
+  const cthunHp = side === 'mine' ? (c.myCthunHp ?? 0) : (c.oppCthunHp ?? 0);
+  const cthunSynergy = side === 'mine' ? !!c.myCthunSynergy : !!c.oppCthunSynergy;
+  if (counterVis('cthun', side, !bg && (cthunAtk > 0 || cthunHp > 0 || cthunSynergy))) {
+    const atk = 6 + Math.max(0, cthunAtk); // overlayCounters.cthunBodyStats
+    const hp = 6 + Math.max(0, cthunHp);
+    host.append(badge(`${t('counter.cthun')} ${atk}/${hp}`));
+  }
+  const jade = side === 'mine' ? (c.myJade ?? 0) : (c.oppJade ?? 0);
+  const jadeSynergy = side === 'mine' ? !!c.myJadeSynergy : !!c.oppJadeSynergy;
+  if (counterVis('jade', side, !bg && (jade > 0 || jadeSynergy))) {
+    const n = Math.max(0, jade) + 1; // overlayCounters.nextJadeSize
+    host.append(badge(`${t('counter.jade')} ${n}/${n}`));
+  }
+  const galakrond = side === 'mine' ? (c.myGalakrond ?? 0) : (c.oppGalakrond ?? 0);
+  const galakrondSynergy = side === 'mine' ? !!c.myGalakrondSynergy : !!c.oppGalakrondSynergy;
+  if (counterVis('galakrond', side, !bg && (galakrond > 0 || galakrondSynergy))) {
+    host.append(badge(`${t('counter.galakrond')} ${galakrond}`));
+  }
+  const pieces = side === 'mine' ? (c.myCthunPieces ?? 0) : (c.oppCthunPieces ?? 0);
+  const shatteredSynergy =
+    side === 'mine' ? !!c.myCthunShatteredSynergy : !!c.oppCthunShatteredSynergy;
+  if (counterVis('cthunShattered', side, !bg && (pieces > 0 || shatteredSynergy))) {
+    host.append(badge(`${t('counter.cthunShattered')} ${pieces}/4`));
+  }
+  const pogo = side === 'mine' ? (c.myPogo ?? 0) : (c.oppPogo ?? 0);
+  const pogoSynergy = side === 'mine' ? !!c.myPogoSynergy : !!c.oppPogoSynergy;
+  if (counterVis('pogo', side, !bg && (pogo > 0 || pogoSynergy))) {
+    host.append(badge(`${t('counter.pogo')} ${pogo}`));
+  }
+  const watchPost = side === 'mine' ? (c.myWatchPost ?? 0) : (c.oppWatchPost ?? 0);
+  const watchPostSynergy = side === 'mine' ? !!c.myWatchPostSynergy : !!c.oppWatchPostSynergy;
+  if (counterVis('watchPost', side, !bg && (watchPost > 0 || watchPostSynergy))) {
+    host.append(badge(`${t('counter.watchPost')} ${watchPost}`));
+  }
+  const libram = side === 'mine' ? (c.myLibram ?? 0) : (c.oppLibram ?? 0);
+  const libramSynergy = side === 'mine' ? !!c.myLibramSynergy : !!c.oppLibramSynergy;
+  if (counterVis('libram', side, !bg && (libram > 0 || libramSynergy))) {
+    host.append(badge(`${t('counter.libram')} ${libram}`));
+  }
+  const relic = side === 'mine' ? (c.myRelic ?? 0) : (c.oppRelic ?? 0);
+  const relicSynergy = side === 'mine' ? !!c.myRelicSynergy : !!c.oppRelicSynergy;
+  if (counterVis('relic', side, !bg && (relic > 0 || relicSynergy))) {
+    host.append(badge(`${t('counter.relic')} ${relic}`));
+  }
+  const abyssal = side === 'mine' ? (c.myAbyssalCurse ?? 0) : (c.oppAbyssalCurse ?? 0);
+  // 与 overlayCounters.abyssalAutoVisible 同口径：只认该侧手牌伤害，不用邪教徒协同亮 0
+  if (counterVis('abyssalCurse', side, !bg && abyssal > 0)) {
+    host.append(badge(`${t('counter.abyssalCurse')} ${abyssal}`));
+  }
+  const imbue = side === 'mine' ? (c.myImbue ?? 0) : (c.oppImbue ?? 0);
+  const imbueSynergy = side === 'mine' ? !!c.myImbueSynergy : !!c.oppImbueSynergy;
+  if (counterVis('imbue', side, !bg && (imbue > 0 || imbueSynergy))) {
+    host.append(badge(`${t('counter.imbue')} ${imbue}`));
+  }
+  const starship = side === 'mine' ? (c.myStarship ?? 0) : (c.oppStarship ?? 0);
+  const starshipSynergy = side === 'mine' ? !!c.myStarshipSynergy : !!c.oppStarshipSynergy;
+  if (counterVis('starship', side, !bg && (starship > 0 || starshipSynergy))) {
+    host.append(badge(`${t('counter.starship')} ${starship}`));
   }
 }
 
@@ -1201,34 +1560,18 @@ function metaSourcesForIds(ids: string[]): unknown {
   return Object.keys(out).length > 0 ? out : null;
 }
 
-function countersSlice(side: 'mine' | 'opp'): unknown {
-  const c = state?.counters;
-  if (!c) return null;
-  // 场攻不进切片：光环/buff 的 ATK 跳变不得让卡组/对手列表整表重建。
-  // 徽章由 patchCounters 单独刷新。
-  if (side === 'mine') {
-    return {
-      fatigue: c.myFatigue,
-      oppFatigue: c.oppFatigue,
-      died: c.myMinionsDied,
-      drawn: c.myCardsDrawn,
-      schools: c.mySpellSchools,
-      deckLeft: state?.deck?.totalRemaining ?? 99,
-    };
-  }
-  return {
-    fatigue: c.oppFatigue,
-    myFatigue: c.myFatigue,
-    died: c.oppMinionsDied,
-    schools: c.oppSpellSchools,
-    deckLeft: state?.opp.deckCount ?? 99,
-  };
-}
-
-/** 跳过整面板重建时只刷新计数器徽章（场攻高频变，不进内容指纹） */
+/**
+ * 跳过整面板重建时只刷新计数器徽章。
+ * 计数器数值（含场攻、疲劳、亡语数等）一律不进面板内容指纹：
+ * 徽章位于 .panel-body 之外，每帧在此独立刷新，面板 body 不读 counters。
+ */
 function patchCounters(): { deck: boolean; opp: boolean } {
   const changed = { deck: false, opp: false };
-  const patchHost = (hostId: 'deck-counters' | 'opp-counters', side: 'mine' | 'opp', key: 'deck' | 'opp') => {
+  const patchHost = (
+    hostId: 'deck-counters' | 'opp-counters',
+    side: 'mine' | 'opp',
+    key: 'deck' | 'opp',
+  ) => {
     const host = document.getElementById(hostId);
     if (!host) return;
     const prev = { count: host.childElementCount, height: host.offsetHeight };
@@ -1243,7 +1586,16 @@ function patchCounters(): { deck: boolean; opp: boolean } {
   return changed;
 }
 
-function deckContentSlice(): unknown {
+/**
+ * 卡组面板两级指纹（P2-15b）：
+ * - 结构指纹：行集合/顺序与静态展示位（名称/费用/稀有度/品质）、各区块显隐、
+ *   语言与 meta 数据——变化走整面板重建；
+ * - 数值指纹：每行 remaining、totalRemaining、handSize——变化走原位 patch
+ *   （改行内文本与 depleted 类，DOM 不重建，滚动/悬停锚点天然保持）。
+ * 原 slice 中的 counters 子切片已移除：徽章位于 .panel-body 之外，
+ * 每帧由 patchCounters 独立刷新，面板 body 内容不读 counters，无需随其重建。
+ */
+function deckStructureSlice(): unknown {
   const s = state!;
   const st = s.settings;
   const deck = s.deck;
@@ -1253,16 +1605,47 @@ function deckContentSlice(): unknown {
     for (const c of deck.createdCards) ids.push(c.cardId);
     for (const g of deck.sideboards) for (const c of g.cards) ids.push(c.cardId);
     if (deck.mulliganHand) for (const c of deck.mulliganHand) ids.push(c.cardId);
+    if (deck.hand) for (const c of deck.hand) ids.push(c.cardId);
+    if (deck.secrets) for (const c of deck.secrets) ids.push(c.cardId);
   }
   if (st.showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
   if (st.showEffects && s.effects?.mine) for (const e of s.effects.mine) ids.push(e.cardId);
+  if (st.showEffects && s.gameChangers?.mine)
+    for (const e of s.gameChangers.mine) ids.push(e.cardId);
   const secretsOnDeck = st.showSecrets && !st.showOpponentPanel;
   if (secretsOnDeck && s.secrets) for (const c of s.secrets.candidates) ids.push(c.cardId);
 
   return {
     lang: s.lang,
     solo: soloPanel,
-    deck,
+    deck: deck
+      ? {
+          name: deck.name,
+          source: deck.source,
+          code: deck.code ?? null,
+          unknownCount: deck.unknownCount,
+          runes: deck.runes ?? null,
+          drawOddsUnreliable: deck.drawOddsUnreliable ?? null,
+          sideboards: deck.sideboards,
+          createdCards: deck.createdCards,
+          mulliganHand: deck.mulliganHand ?? null,
+          hand: deck.hand ?? null,
+          secrets: deck.secrets ?? null,
+          // 主列表行的结构面：id/名称/费用/稀有度/品质/初始张数（remaining 走数值指纹）
+          cards: deck.cards.map((c) => [
+            c.cardId,
+            c.name,
+            c.cost,
+            c.rarity ?? '',
+            c.premium ?? 0,
+            c.initial,
+          ]),
+          // 抽牌概率区块显隐是结构性的（区块内数值变化由原位 patch 整块换新）
+          hasDrawStats: !!(s.game.inGame && deck.totalRemaining > 0 && !deck.drawOddsUnreliable),
+          pendingOverflow: !!s.game.pendingOverflow,
+          record: deck.record ?? null,
+        }
+      : null,
     game: {
       inGame: s.game.inGame,
       turn: s.game.turn,
@@ -1275,16 +1658,17 @@ function deckContentSlice(): unknown {
     secrets: secretsOnDeck ? s.secrets : null,
     preview: st.overlayPreview,
     effects: st.showEffects ? (s.effects?.mine ?? null) : null,
+    gameChangers: st.showEffects ? (s.gameChangers?.mine ?? null) : null,
+    session: st.showSession ? (s.session ?? null) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
     grave: st.showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
-    counters: st.showCounters ? countersSlice('mine') : null,
     showTimer: st.showTimer,
     showSecrets: st.showSecrets,
     showOpponentPanel: st.showOpponentPanel,
     showEffects: st.showEffects,
     showPlayOrder: st.showPlayOrder,
     showGrave: st.showGrave,
-    showCounters: st.showCounters,
+    overlayFold: { ...overlayFold },
     metaSample: s.metaStatsSample,
     metaSources: metaSourcesForIds(ids),
     cloudConstructed: s.cloud?.constructed ?? null,
@@ -1293,6 +1677,21 @@ function deckContentSlice(): unknown {
     meta: metaForIds(ids),
   };
 }
+
+/** 卡组面板数值指纹切片：行序由结构指纹锁定，remaining 按下标对应 */
+function deckValueSlice(): unknown {
+  const deck = state?.deck;
+  if (!deck) return null;
+  return {
+    r: deck.cards.map((c) => c.remaining),
+    total: deck.totalRemaining,
+    hand: deck.handSize,
+    // 对手生成/衍生物可能牌变化时原位刷新「卡组联动」高亮
+    link: state?.opp ? oppCreatedLinkKeys(state.opp) : [],
+  };
+}
+/** 卡组面板上次数值指纹 */
+let lastDeckValueFp = '';
 
 function oppContentSlice(): unknown {
   const s = state!;
@@ -1322,6 +1721,7 @@ function oppContentSlice(): unknown {
       holdUnknownHand: opp.holdUnknownHand,
       holdPool: opp.holdPool,
       archetype: opp.archetype,
+      guess: st.showOppDeckGuess ? opp.guess : null,
       history: opp.history,
     },
     inGame: s.game.inGame,
@@ -1329,9 +1729,9 @@ function oppContentSlice(): unknown {
     secrets: st.showSecrets ? s.secrets : null,
     preview: st.overlayPreview,
     effects: st.showEffects ? (s.effects?.opp ?? null) : null,
+    gameChangers: st.showEffects ? (s.gameChangers?.opp ?? null) : null,
     board: st.showPlayOrder ? (s.board?.opp ?? null) : null,
     grave: st.showGrave ? (s.grave?.opp ?? null) : null,
-    counters: st.showCounters ? countersSlice('opp') : null,
     showOpponentPanel: st.showOpponentPanel,
     showSecrets: st.showSecrets,
     showEffects: st.showEffects,
@@ -1341,6 +1741,7 @@ function oppContentSlice(): unknown {
     showGrave: st.showGrave,
     showCounters: st.showCounters,
     graveCollapsed: graveOppCollapsed,
+    overlayFold: { ...overlayFold },
     archStat: archStat ?? null,
   };
 }
@@ -1357,7 +1758,11 @@ function bgContentSlice(): unknown {
     bgCombatCollapsed,
     bgResimMode,
     bgResimMine,
+    bgResimOpp,
     bgResimOdds,
+    bgBoardIoOpen,
+    bgBoardIoText,
+    bgBoardIoMsg,
   };
 }
 
@@ -1369,6 +1774,7 @@ let bgPoolFpMemo = '';
  * 随从池结构签名：对每 tier 的 cardId 序列做 31 进制滚动 hash（mod 2^32）。
  * 旧版只取 tier:count:首:末，中段替换且数量不变时签名不变、池 UI 停滞；
  * 现签名覆盖整段序列，O(池大小)，且按 bgPool 引用 memo，只在引用变化时重算。
+ * 签名本体与 overlayCounters.bgPoolSignature 同口径。
  */
 function bgPoolFp(pool: BgPoolVM): string {
   if (pool === bgPoolFpRef) return bgPoolFpMemo;
@@ -1387,7 +1793,7 @@ function bgPoolFp(pool: BgPoolVM): string {
   return sig;
 }
 
-/** 卡组面板顶栏 DK 符文色块：血=红 / 霜=蓝 / 邪=绿，各带数量（总计≤3）；非 DK 卡组清空 */
+/** 卡组面板顶栏 DK 符文色块：血=红 / 霜=蓝 / 邪=绿，各带数量（总计≤3）；非 DK 卡组清空（可见性与 overlayCounters.deckRunesVisible 同口径） */
 function renderDeckRunes(deck: DeckVM | null): void {
   const host = document.getElementById('deck-runes');
   if (!host) return;
@@ -1397,7 +1803,7 @@ function renderDeckRunes(deck: DeckVM | null): void {
     host.removeAttribute('title');
     return;
   }
-  host.title = tOr('deck.runes', '符文');
+  host.title = tOr('deck.runes', 'Runes');
   const items: [cls: 'blood' | 'frost' | 'unholy', n: number][] = [
     ['blood', runes.blood],
     ['frost', runes.frost],
@@ -1421,9 +1827,10 @@ function arenaOfferWrTone(wr: number): string {
 
 /** 选秀中显示三选一评分，并隐藏对局面板。返回是否处于选秀。 */
 function renderArenaDraftPanel(): boolean {
-  if (!arenaDraftPanel || !state || soloPanel) return false;
+  if (!arenaDraftPanel || !state) return false;
+  if (soloPanel && soloPanel !== 'arena') return false;
   const offer = state.hs.arenaOffer;
-  const drafting = state.hs.scene === 'DRAFT' || !!offer?.cards.length;
+  const drafting = state.hs.scene === 'DRAFT' || !!offer?.cards.length; // arenaDraftActive
   if (!drafting || state.game.inGame) {
     arenaDraftPanel.classList.add('hidden');
     lastContentFp.arena = '';
@@ -1447,7 +1854,19 @@ function renderArenaDraftPanel(): boolean {
 
   $('#arena-draft-title').textContent = t('overlay.arenaDraft');
   const sub = $('#arena-draft-sub');
-  sub.textContent = offer?.statsMode === 'normal' ? t('arena.mode.normal') : offer?.statsMode === 'underground' ? t('arena.mode.underground') : '';
+  const modeLabel =
+    offer?.statsMode === 'normal'
+      ? t('arena.mode.normal')
+      : offer?.statsMode === 'underground'
+        ? t('arena.mode.underground')
+        : '';
+  const ctxLabel =
+    offer?.statsContext && offer.statsContext !== 'global'
+      ? fmt('arena.statsClass', { klass: t(`class.${offer.statsContext.toUpperCase()}`) })
+      : offer?.cards.length
+        ? t('arena.statsGlobal')
+        : '';
+  sub.textContent = [modeLabel, ctxLabel].filter(Boolean).join(' · ');
   const body = $('#arena-draft-body');
   body.innerHTML = '';
   if (!offer?.cards.length) {
@@ -1463,7 +1882,11 @@ function renderArenaDraftPanel(): boolean {
     const row = mkRow({
       cost: p.cost,
       name: p.name || p.cardId,
-      right: p.recommended ? t('arena.offerRecommended') : '',
+      right: p.recommended
+        ? t('arena.offerRecommended')
+        : p.rankScore != null
+          ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) })
+          : '',
       pct: p.wr != null ? fmt('cloud.wr', { n: Math.round(p.wr) }) : '',
       cardId: p.cardId,
     });
@@ -1473,14 +1896,48 @@ function renderArenaDraftPanel(): boolean {
         pct.classList.add(arenaOfferWrTone(p.wr));
         pct.title = [
           p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
+          p.n != null ? fmt('meta.sampleN', { n: p.n }) : '',
+          p.playedWr != null
+            ? `${t('arena.refPlayedWr')} ${Math.round(p.playedWr)}%${p.playedN != null ? ` (${p.playedN})` : ''}`
+            : '',
           p.pickRate != null ? `${t('arena.refPickRate')} ${Math.round(p.pickRate)}%` : '',
+          p.pickRateHighWins != null
+            ? `${t('arena.refPickRateHigh')} ${Math.round(p.pickRateHighWins)}%`
+            : '',
+          p.pickRateImpact != null
+            ? fmt('arena.offerPickRateImpact', { n: p.pickRateImpact.toFixed(1) })
+            : '',
+          p.deckImpact != null ? fmt('arena.offerDeckImpact', { n: p.deckImpact.toFixed(1) }) : '',
+          p.projectedDeckScore != null
+            ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) })
+            : '',
+          p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
           p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
+          p.synergies?.length
+            ? fmt('arena.offerSynergy', {
+                n: p.synergies
+                  .map((s) => {
+                    const tr = t(`arena.synergy.${s}`);
+                    return tr === `arena.synergy.${s}` ? s : tr;
+                  })
+                  .join(', '),
+              })
+            : '',
+          p.lowData ? t('arena.offerLowData') : '',
         ]
           .filter(Boolean)
           .join(' · ');
       }
     }
     if (p.recommended) row.classList.add('arena-offer-best');
+    if (p.lowData) row.classList.add('arena-offer-low-data');
+    if (p.isPackageCard) {
+      row.classList.add('arena-offer-package');
+      const mark = document.createElement('span');
+      mark.className = 'arena-offer-package-mark';
+      mark.textContent = t('arena.offerPackage');
+      row.append(mark);
+    }
     body.append(row);
   }
   return true;
@@ -1488,22 +1945,42 @@ function renderArenaDraftPanel(): boolean {
 
 function renderDeckPanel(): boolean {
   if (!state) return false;
-  if (soloPanel === 'opp') return false;
+  if (soloPanel && soloPanel !== 'deck') return false;
   // 战棋对局：卡组面板无意义，隐藏（不更新指纹，回来时若 VM 未变可直接复用 DOM）
   if (state.bg && !soloPanel) {
+    // deckPanelHiddenForBg
     deckPanel.classList.add('hidden');
     return false;
   }
   if (!soloPanel) deckPanel.classList.remove('hidden');
 
-  const fp = contentFp(deckContentSlice());
-  if (fp === lastContentFp.deck) return false;
+  const fp = contentFp(deckStructureSlice());
+  const valueFp = contentFp(deckValueSlice());
+  if (fp === lastContentFp.deck) {
+    if (valueFp === lastDeckValueFp) return false;
+    // 结构未变、仅 remaining/pct/计数数值变：原位 patch，不整面板重建
+    // （行高不变，无需 refit/reconcile；patch 失败则落回整建兜底）
+    if (state.deck && patchDeckPanelValues(state.deck)) {
+      lastDeckValueFp = valueFp;
+      return false;
+    }
+  }
 
   const deck = state.deck;
   const game = state.game;
 
   $('#deck-title').textContent = displayDeckName(deck?.name, game.gameType, t('overlay.myDeck'));
-  $('#deck-sub').textContent = game.myClass ? tEnum('class', game.myClass) : '';
+  const subBits: string[] = [];
+  if (game.myClass) subBits.push(tEnum('class', game.myClass));
+  if (game.formatType) subBits.push(tEnum('ft', game.formatType));
+  if (game.coinPlay === 'play') subBits.push(t('overlay.goesFirst'));
+  if (game.coinPlay === 'coin') subBits.push(t('overlay.goesSecond'));
+  if (deck?.record) {
+    subBits.push(
+      fmt('decklib.record', { w: deck.record.w, l: deck.record.l, rate: deck.record.rate }),
+    );
+  }
+  $('#deck-sub').textContent = subBits.join(' · ');
   renderDeckRunes(deck);
 
   const turnLine = $('#turn-line');
@@ -1523,28 +2000,78 @@ function renderDeckPanel(): boolean {
   } else {
     turnLine.className = 'panel-turn';
   }
-  if (state.settings.showTimer && game.inGame && game.turnStartedAt) {
+  if (state.settings.showTimer && game.inGame && (game.turnStartedAt || game.matchStartedAt)) {
+    // turnElapsedShouldShow / matchStartedAt
     const elapsed = document.createElement('span');
     elapsed.id = 'turn-elapsed';
     turnLine.append(elapsed);
     updateTurnElapsed();
     ensureTurnElapsedTimer();
   }
-
   const body = $('#deck-body');
+  // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、各出口恢复（P2-15a）
+  const prevScroll = body.scrollTop;
   body.innerHTML = '';
+  // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）；各出口清空
+  deckTiles.reset();
+  activeTileLoader = deckTiles;
 
-  // 调度助手置顶：空卡组占位路径也会走到这里，避免被 early-return 吞掉
+  if (game.unsupportedMode) {
+    const warn = document.createElement('div');
+    warn.className = 'placeholder';
+    warn.textContent = t(`overlay.unsupported.${game.unsupportedMode}`);
+    body.append(warn);
+  }
+  if (game.inGame && game.pendingOverflow) {
+    // pendingOverflowShouldShow
+    const warn = document.createElement('div');
+    warn.className = 'placeholder';
+    warn.textContent = t('overlay.pendingOverflow');
+    body.append(warn);
+  }
+  if (deck?.drawOddsUnreliable) {
+    const warn = document.createElement('div');
+    warn.className = 'placeholder';
+    warn.textContent = t('overlay.drawOddsUnreliable');
+    body.append(warn);
+  }
+
   const mull = mulliganSection();
   if (mull) body.append(mull);
+  const handNow = currentHandSection();
+  if (handNow) body.append(handNow);
+  const mineSecrets = mySecretsSection();
+  if (mineSecrets) body.append(mineSecrets);
+  const disc = discoverSection();
+  if (disc) body.append(disc);
+  if (state.settings.showSession && state.session) {
+    const recap = document.createElement('div');
+    recap.className = 'sep session-recap';
+    const bits = [
+      fmt('session.today', { w: state.session.wins, l: state.session.losses }),
+      state.session.bgAvgPlace != null ? fmt('session.bgAvg', { n: state.session.bgAvgPlace }) : '',
+      state.session.bgTop1 != null ? fmt('session.bgTop1', { n: state.session.bgTop1 }) : '',
+      state.session.bgTop4 != null ? fmt('session.bgTop4', { n: state.session.bgTop4 }) : '',
+      state.session.bgRatingDelta != null
+        ? fmt('session.bgRating', {
+            n: `${state.session.bgRatingDelta > 0 ? '+' : ''}${state.session.bgRatingDelta}`,
+          })
+        : '',
+    ].filter(Boolean);
+    recap.textContent = bits.join(' · ');
+    body.append(recap);
+  }
 
   // 对手面板被关闭时，奥秘助手退而显示在卡组面板顶部
   if (state.settings.showSecrets && !state.settings.showOpponentPanel) {
+    // secretsFallbackToDeck
     const sec = secretSection();
     if (sec) body.append(sec);
   }
 
   if (state.settings.showEffects) {
+    const gcMine = gameChangersSection('mine');
+    if (gcMine) body.append(gcMine);
     const fxMine = effectsSection('mine');
     if (fxMine) body.append(fxMine);
   }
@@ -1565,7 +2092,10 @@ function renderDeckPanel(): boolean {
     const footEmpty = $('#deck-footer');
     footEmpty.innerHTML = '';
     if (state.settings.showTimer) fillFooterThink(footEmpty);
+    activeTileLoader = null;
+    restoreScrollTop(body, prevScroll);
     lastContentFp.deck = fp;
+    lastDeckValueFp = valueFp;
     return true;
   }
 
@@ -1575,20 +2105,11 @@ function renderDeckPanel(): boolean {
   const N = deck.totalRemaining;
   // 调度阶段：对局中且回合 ≤1（换牌/起手揭示期）
   const mullPhase = !!(state.game.inGame && state.game.turn <= 1);
+  const linkKeys = oppCreatedLinkKeys(state.opp);
   for (const c of deck.cards) {
-    // 顶牌概率用实时牌库张数 N（含未知/获得牌），不用「仅列表 remaining 之和」
-    const pct = state.game.inGame && c.remaining > 0 && N > 0 ? `${Math.round((c.remaining / N) * 100)}%` : '';
-    let pctTitle = state.game.inGame && c.remaining > 0 && N > 0 ? drawCumHint(N, c.remaining) : undefined;
+    const { pct, pctTitle } = deckRowPct(c, N);
     const meta = metaOf(c.cardId);
-    const wrSource = metaSourceOf(c.cardId, 'wr');
     const keepSource = metaSourceOf(c.cardId, 'mullKeep');
-    if (meta?.wr != null) {
-      const wrHint =
-        fmt('meta.wr', { wr: metaNum(meta.wr) }) +
-        metaSampleSuffix(wrSource) +
-        (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : '');
-      pctTitle = pctTitle ? `${pctTitle}\n${wrHint}` : wrHint;
-    }
     let mullKeepBadge: string | undefined;
     let mullKeepTitle: string | undefined;
     let mullKeepTone: 'high' | 'mid' | 'low' | undefined;
@@ -1602,6 +2123,7 @@ function renderDeckPanel(): boolean {
         }) +
         metaSampleSuffix(keepSource) +
         (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
+      // 可信时走 overlayCounters.mullKeepTone（≥55/≤45）；演示或聚合压成 mid
       mullKeepTone =
         state.metaStatsSample ||
         (keepSource === 'cloud' &&
@@ -1613,22 +2135,27 @@ function renderDeckPanel(): boolean {
               ? 'low'
               : 'mid';
     }
-    body.append(
-      mkRow({
-        cost: c.cost,
-        name: c.name,
-        right: `×${c.remaining}`,
-        pct,
-        pctTitle,
-        cardId: c.cardId,
-        rarity: c.rarity,
-        depleted: c.remaining === 0,
-        premium: c.premium,
-        mullKeepBadge,
-        mullKeepTitle,
-        mullKeepTone,
-      }),
-    );
+    const rowEl = mkRow({
+      cost: c.cost,
+      name: c.name,
+      right: `×${c.remaining}`,
+      pct,
+      pctTitle,
+      cardId: c.cardId,
+      rarity: c.rarity,
+      depleted: c.remaining === 0,
+      premium: c.premium,
+      mullKeepBadge,
+      mullKeepTitle,
+      mullKeepTone,
+    });
+    // 主列表行标记：数值指纹变化时按此定位做原位 patch（区别于备牌/衍生/墓地行）
+    rowEl.dataset.deckMain = '1';
+    if (c.remaining > 0 && cardLinkedToOpp(c.cardId, linkKeys)) {
+      rowEl.classList.add('linked');
+      rowEl.title = rowEl.title ? `${t('overlay.linked')} · ${rowEl.title}` : t('overlay.linked');
+    }
+    body.append(rowEl);
   }
   // 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）
   for (const g of deck.sideboards) {
@@ -1637,7 +2164,15 @@ function renderDeckPanel(): boolean {
     sep.textContent = `${g.ownerName} · ${t('deck.sideboard')}`;
     body.append(sep);
     for (const c of g.cards) {
-      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.remaining}`, cardId: c.cardId, rarity: c.rarity }));
+      body.append(
+        mkRow({
+          cost: c.cost,
+          name: c.name,
+          right: `×${c.remaining}`,
+          cardId: c.cardId,
+          rarity: c.rarity,
+        }),
+      );
     }
   }
   if (deck.createdCards.length || deck.unknownCount > 0) {
@@ -1654,6 +2189,35 @@ function renderDeckPanel(): boolean {
     const g = graveSection('mine');
     if (g) body.append(g);
   }
+  renderDeckFooter(deck);
+  activeTileLoader = null;
+  restoreScrollTop(body, prevScroll);
+  lastContentFp.deck = fp;
+  lastDeckValueFp = valueFp;
+  return true;
+}
+
+/** 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致） */
+function deckRowPct(c: CardVM, N: number): { pct: string; pctTitle?: string } {
+  const inGame = !!state?.game.inGame;
+  const oddsOk = inGame && !state?.deck?.drawOddsUnreliable; // drawOddsColumnVisible
+  // 顶牌概率用实时牌库张数 N（含未知/获得牌），不用「仅列表 remaining 之和」
+  const pct = oddsOk && c.remaining > 0 && N > 0 ? `${Math.round((c.remaining / N) * 100)}%` : '';
+  let pctTitle = oddsOk && c.remaining > 0 && N > 0 ? drawCumHint(N, c.remaining) : undefined;
+  const meta = metaOf(c.cardId);
+  const wrSource = metaSourceOf(c.cardId, 'wr');
+  if (meta?.wr != null) {
+    const wrHint =
+      fmt('meta.wr', { wr: metaNum(meta.wr) }) +
+      metaSampleSuffix(wrSource) +
+      (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : '');
+    pctTitle = pctTitle ? `${pctTitle}\n${wrHint}` : wrHint;
+  }
+  return { pct, pctTitle };
+}
+
+/** 卡组面板底栏（整建与原位 patch 共用） */
+function renderDeckFooter(deck: DeckVM): void {
   const foot = $('#deck-footer');
   foot.innerHTML = '';
   const row = document.createElement('div');
@@ -1666,42 +2230,149 @@ function renderDeckPanel(): boolean {
   right.textContent = `${t('overlay.hand')} ${deck.handSize}`;
   row.append(left, right);
   foot.append(row);
-  if (state.settings.showTimer) fillFooterThink(foot);
-  lastContentFp.deck = fp;
+  if (state?.settings.showTimer) fillFooterThink(foot);
+}
+
+/**
+ * 数值指纹变化时的原位 patch（P2-15b）：行集合与顺序由结构指纹保证不变，
+ * 只回写每行 ×remaining / pct / depleted、抽牌概率区块与底栏计数。
+ * DOM 与 VM 对不上（防御性兜底）时返回 false，调用方落回整面板重建。
+ */
+function patchDeckPanelValues(deck: DeckVM): boolean {
+  // 空卡组走占位分支（底栏为空），与主列表路径结构不同：交回整建处理
+  if (deck.cards.length === 0) return false;
+  const body = $('#deck-body');
+  const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
+  if (rows.length !== deck.cards.length) return false;
+  const N = deck.totalRemaining;
+  for (let i = 0; i < deck.cards.length; i++) {
+    const c = deck.cards[i]!;
+    const row = rows[i]!;
+    if (row.dataset.cardId !== c.cardId) return false;
+    const cnt = row.querySelector<HTMLElement>('.cnt');
+    const pctEl = row.querySelector<HTMLElement>('.pct');
+    if (!cnt || !pctEl) return false;
+    cnt.textContent = `×${c.remaining}`;
+    const { pct, pctTitle } = deckRowPct(c, N);
+    pctEl.textContent = pct;
+    if (pctTitle) pctEl.title = pctTitle;
+    else pctEl.removeAttribute('title');
+    row.classList.toggle('depleted', c.remaining === 0);
+    const linkKeys = state?.opp ? oppCreatedLinkKeys(state.opp) : [];
+    const linked = c.remaining > 0 && cardLinkedToOpp(c.cardId, linkKeys);
+    row.classList.toggle('linked', linked);
+  }
+  // 抽牌概率区块依赖 remaining 分布：整块原位换新（元素结构固定，高度不变）。
+  // 显隐翻转属结构指纹（hasDrawStats），此处新旧必然同侧。
+  const oldStats = body.querySelector<HTMLElement>('.draw-stats-block');
+  if (oldStats) {
+    const fresh = drawStatsSection(deck);
+    if (fresh) oldStats.replaceWith(fresh);
+  }
+  renderDeckFooter(deck);
   return true;
 }
 
 /** 构造一个对手手牌标记 chip（面板内与顶部标记条共用） */
 function buildHandChip(c: OppHandCardVM): HTMLElement {
+  // 卡图 URL 与 overlayCounters.hsArtTileUrl 同口径
   const tileBg = (cardId: string) =>
     `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png)`;
   const chip = document.createElement('div');
   chip.className = 'hand-chip';
   if (c.origin === 'created') chip.classList.add('origin-created');
   else if (c.origin === 'start') chip.classList.add('origin-start');
-  // 衍生标记独立于来源：生成入手 或 带创建者的抽到复制 都要提醒
+  // 与 overlayCounters.handChipDerived 同口径：生成入手或带创建者的抽到复制
   const derived = c.origin === 'created' || !!c.creatorCardId;
   if (derived) {
     chip.classList.add('derived');
     chip.title = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
   }
+  if (c.pos != null && c.pos > 0) {
+    // handChipSlotLabel
+    chip.dataset.slot = String(c.pos);
+    const slot = fmt('overlay.oppHandSlot', { n: c.pos });
+    chip.title = chip.title ? `${slot} · ${chip.title}` : slot;
+  }
+  if (c.turnsInHand && c.turnsInHand > 0) {
+    const held = fmt('overlay.turnsInHand', { n: c.turnsInHand });
+    chip.title = chip.title ? `${held} · ${chip.title}` : held;
+  }
+  if (c.forged) {
+    chip.classList.add('forged');
+    const tag = t('overlay.forged');
+    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+  }
+  if (c.stolen) {
+    chip.classList.add('stolen');
+    const tag = t('overlay.stolen');
+    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+  }
+  if (c.gift) {
+    chip.classList.add('gift');
+    const tag = t('overlay.gift');
+    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+  }
+  if (c.poolKey) {
+    chip.classList.add('pool');
+    const tag = tOr(`pool.${c.poolKey}`, c.poolKey);
+    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+  }
+  if (c.buffs?.length) {
+    chip.classList.add('buffed');
+    const tag = c.buffs.map((b) => b.name).join(' · ');
+    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+  }
+  if (c.possibleCards?.length) {
+    chip.dataset.possiblePool = '1';
+    chip.dataset.possibleIds = c.possibleCards.map((p) => p.cardId).join(',');
+    chip.dataset.possibleJson = JSON.stringify(c.possibleCards);
+    const pool = fmt('overlay.possibleCount', { n: c.possibleCards.length });
+    chip.title = chip.title ? `${pool} · ${chip.title}` : pool;
+  }
+  if (c.markers?.length) {
+    const labels = c.markers.map((m) => t(`marker.${m}`)).join(' ');
+    chip.title = chip.title ? `${labels} · ${chip.title}` : labels;
+  }
+  const deckKeys = remainingDeckLinkKeys(state?.deck?.cards);
+  if (chipLinkedToDeck(c, deckKeys)) {
+    chip.classList.add('linked');
+    const tag = t('overlay.linked');
+    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+  }
+  let label: string;
   if (c.cardId) {
     chip.classList.add('known');
     const own = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
-    chip.title = derived ? `${own} · ${chip.title}` : own;
+    chip.title = chip.title ? `${own} · ${chip.title}` : own;
     chip.dataset.cardId = c.cardId;
-    chip.textContent = String(c.cost ?? '?');
+    label = String(c.cost ?? '?');
     chip.style.backgroundImage = tileBg(c.cardId);
   } else if (derived) {
-    // 未知生成牌：✦ 标记 + 创建者卡图背景；悬停展示创建者大图与可能牌池
-    chip.textContent = '✦';
-    if (c.creatorCardId) {
+    // 未知生成牌：✦ + 可能张数；悬停展示创建者大图与可能牌池
+    const n = c.possibleCards?.length ?? 0;
+    label = n > 0 ? `✦${n}` : '✦';
+    if (c.creatorCardId && !chip.dataset.cardId) {
       chip.style.backgroundImage = tileBg(c.creatorCardId);
       chip.dataset.cardId = c.creatorCardId;
       chip.dataset.possiblePool = '1';
     }
   } else {
-    chip.textContent = String(Math.ceil(c.turn / 2));
+    label = String(Math.ceil(c.turn / 2)); // handChipTurnLabel / bgRound
+  }
+  const main = document.createElement('span');
+  main.className = 'chip-label';
+  main.textContent = label;
+  chip.append(main);
+  const markBits: string[] = [];
+  if (c.markers?.length) markBits.push(...c.markers.map((m) => t(`marker.${m}`)));
+  if (c.poolKey) markBits.push(tOr(`pool.${c.poolKey}`, c.poolKey));
+  if (c.buffs?.length) markBits.push(fmt('overlay.handBuffs', { n: c.buffs.length }));
+  if (markBits.length) {
+    const marks = document.createElement('span');
+    marks.className = 'chip-marks';
+    marks.textContent = markBits.join('');
+    chip.append(marks);
   }
   return chip;
 }
@@ -1714,7 +2385,8 @@ function renderHandMarks(): boolean {
   const chipsHost = document.getElementById('hand-marks-chips') ?? strip;
   const s = state.settings;
   const hand = state.opp.hand ?? [];
-  const show = !soloPanel && s.overlayEnabled && s.showOppHandMarks && state.game.inGame && hand.length > 0;
+  const show =
+    !soloPanel && s.overlayEnabled && s.showOppHandMarks && state.game.inGame && hand.length > 0; // handMarksShouldShow
   strip.classList.toggle('hidden', !show);
   if (!show) {
     if (chipsHost.childElementCount) chipsHost.innerHTML = '';
@@ -1727,6 +2399,7 @@ function renderHandMarks(): boolean {
     inGame: state.game.inGame,
     overlayEnabled: s.overlayEnabled,
     showOppHandMarks: s.showOppHandMarks,
+    deckLink: remainingDeckLinkKeys(state.deck?.cards),
   });
   const skipped = fp === lastContentFp.hand;
   if (!skipped) {
@@ -1738,13 +2411,23 @@ function renderHandMarks(): boolean {
   }
   // 位置/缩放每次都应用（开销小）；默认顶部中央对准对手手牌扇形
   const w = strip.offsetWidth || hand.length * 30;
-  positionPanel(strip, s.overlayPosHandMarks ?? { x: -1, y: -1 }, Math.max(0, (innerWidth - w) / 2), 6);
+  positionPanel(
+    strip,
+    s.overlayPosHandMarks ?? { x: -1, y: -1 },
+    Math.max(0, (innerWidth - w) / 2),
+    6,
+  ); // handMarksDefaultX
   strip.style.transform = `scale(${s.overlayScale})`;
   return !skipped;
 }
 
 /** 遮罩贴片定位：位置为屏幕比例（0–1），-1 用默认；夹紧到视口内 */
-function positionMaskTile(el: HTMLElement, pos: { x: number; y: number } | undefined, def: { x: number; y: number }): void {
+function positionMaskTile(
+  el: HTMLElement,
+  pos: { x: number; y: number } | undefined,
+  def: { x: number; y: number },
+): void {
+  // 与 overlayCounters.maskTileRatio / maskTilePixel 同口径
   const xr = pos && pos.x >= 0 && pos.x <= 1 ? pos.x : def.x;
   const yr = pos && pos.y >= 0 && pos.y <= 1 ? pos.y : def.y;
   el.style.left = `${Math.max(0, Math.min(Math.round(xr * innerWidth), innerWidth - 48))}px`;
@@ -1763,15 +2446,18 @@ function renderStreamerMasks(): void {
   const inGame = state.game.inGame;
   const enabled = !soloPanel && s.overlayEnabled && !!s.streamerMode;
   const preview = !inGame && !!s.overlayPreview;
+  // 与 streamerMode.streamerMaskWithinWindow / streamerMaskMainVisible / streamerMaskBgVisible 同口径
+  const now = Date.now();
   const withinWindow =
-    streamerMaskGameStart > 0 && Date.now() - streamerMaskGameStart < STREAMER_MASK_SHOW_MS;
+    streamerMaskGameStart > 0 && now - streamerMaskGameStart < STREAMER_MASK_SHOW_MS;
   const showMain = enabled && (preview || (inGame && (!!s.streamerMaskAlways || withinWindow)));
   const showBg = enabled && (preview || (inGame && !!state.bg));
   streamerMask.classList.toggle('hidden', !showMain);
   streamerMaskBg.classList.toggle('hidden', !showBg);
   // 默认档：窗口期内挂一只到期重绘的定时器把遮罩收起（render 自愈重挂，幂等）
   if (showMain && inGame && !s.streamerMaskAlways && !streamerMaskTimer) {
-    const left = Math.max(250, streamerMaskGameStart + STREAMER_MASK_SHOW_MS - Date.now() + 250);
+    // 与 streamerMode.streamerMaskTimerDelay 同口径
+    const left = Math.max(250, streamerMaskGameStart + STREAMER_MASK_SHOW_MS - now + 250);
     streamerMaskTimer = setTimeout(() => {
       streamerMaskTimer = null;
       scheduleRender();
@@ -1802,7 +2488,7 @@ function renderOppPanel(): boolean {
   // 独立对手窗口始终显示本面板；全屏模式仍尊重 showOpponentPanel
   if (soloPanel === 'opp') {
     oppPanel.classList.remove('hidden');
-  } else if (soloPanel === 'deck') {
+  } else if (soloPanel) {
     return false;
   } else {
     oppPanel.classList.toggle('hidden', !s.showOpponentPanel);
@@ -1814,10 +2500,10 @@ function renderOppPanel(): boolean {
 
   $('#opp-title').textContent = t('overlay.opponent');
   const klass = opp.klass ? tEnum('class', opp.klass) : '';
-  const name = opp.name ? opp.name.split('#')[0] : '';
+  const name = opp.name ? opp.name.split('#')[0] : ''; // battleTagNick
   const parts = [klass, name].filter(Boolean);
   if (opp.archetype) {
-    const label = fmtOr('overlay.archetypeCount', '{label}（{n}）', {
+    const label = fmtOr('overlay.archetypeCount', '{label} ({n})', {
       label: fmt('overlay.archetype', { name: opp.archetype.name }),
       n: opp.archetype.matchedCount,
     });
@@ -1859,7 +2545,12 @@ function renderOppPanel(): boolean {
   else oppSub.removeAttribute('title');
 
   const body = $('#opp-body');
+  // 重建前记录滚动位置，重建后恢复（P2-15a）
+  const prevScroll = body.scrollTop;
   body.innerHTML = '';
+  // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）
+  oppTiles.reset();
+  activeTileLoader = oppTiles;
 
   if (s.showSecrets) {
     const sec = secretSection();
@@ -1867,6 +2558,8 @@ function renderOppPanel(): boolean {
   }
 
   if (s.showEffects) {
+    const gcOpp = gameChangersSection('opp');
+    if (gcOpp) body.append(gcOpp);
     const fxOpp = effectsSection('opp');
     if (fxOpp) body.append(fxOpp);
   }
@@ -1878,13 +2571,14 @@ function renderOppPanel(): boolean {
   // 对手手牌 chips（在「已使用的牌」之前）
   const hand = opp.hand ?? [];
   if (s.showOppHand && (hand.length > 0 || opp.mulliganCount > 0)) {
+    // oppHandSectionVisible
     const head = document.createElement('div');
     head.className = 'sep hand-head';
     const title = document.createElement('span');
     title.textContent = fmt('overlay.oppHand', { n: hand.length });
     head.append(title);
     // 生成/衍生牌计数徽章（含带创建者标记的抽到复制）
-    const createdN = hand.filter((c) => c.origin === 'created' || c.creatorCardId).length;
+    const createdN = hand.filter((c) => c.origin === 'created' || c.creatorCardId).length; // oppCreatedHandCount
     if (createdN > 0) {
       const cr = document.createElement('span');
       cr.className = 'hand-created-count';
@@ -1907,65 +2601,90 @@ function renderOppPanel(): boolean {
     }
   }
 
-  if (s.showOppDeckGuess && opp.deckImported) {
+  if (s.showOppDeckGuess && (opp.deckImported || (opp.guess?.length ?? 0) > 0)) {
+    // oppDeckGuessVisible
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.oppDeckGuess');
-    if (!opp.deckModelReliable) sep.title = t('overlay.oppDrawChanceUnreliable');
+    if (opp.archetype?.confidence != null) {
+      sep.title = fmt('overlay.archetypeConfidence', {
+        n: Math.round(opp.archetype.confidence * 100),
+      });
+    }
+    if (opp.deckImported && !opp.deckModelReliable)
+      sep.title = t('overlay.oppDrawChanceUnreliable');
     body.append(sep);
-    if (!opp.deckModelReliable) {
+    if (opp.guess?.length && !opp.deckImported) {
+      for (const g of opp.guess) {
+        const row = mkRow({
+          cost: g.cost,
+          name: g.name,
+          right: g.seen ? t('overlay.guessSeen') : t('overlay.guessUnseen'),
+          cardId: g.cardId,
+          depleted: g.seen,
+        });
+        body.append(row);
+      }
+    }
+    if (opp.deckImported && !opp.deckModelReliable) {
       const warning = document.createElement('div');
       warning.className = 'placeholder';
       warning.textContent = t('overlay.oppDrawChanceUnreliable');
       body.append(warning);
     }
-    const holdOf = (c: CardVM) => (opp.holdModelReliable ? c.holdChance : undefined);
-    const alive = opp.deck.filter((c) => c.remaining > 0);
-    const inHand = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) === 100);
-    const gone = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) !== 100);
-    for (const c of [...alive, ...inHand, ...gone]) {
-      const drawChance =
-        opp.deckModelReliable && opp.deckCount > 0 && c.remaining > 0
-          ? Math.min(100, Math.round((c.remaining / opp.deckCount) * 100))
-          : 0;
-      const holdChance = holdOf(c);
-      // 格子只放一种含义（与 overlayPolicy.oppDeckRowPctKind 一致）：有剩余显示下一抽，已揭示在手用短标记，持有%只进 tooltip
-      const pct =
-        c.remaining > 0 && opp.deckModelReliable
-          ? `${drawChance}%`
-          : c.remaining === 0 && holdChance === 100
-            ? t('overlay.oppHoldInHandShort')
-            : '';
-      let pctTitle: string | undefined;
-      if (opp.deckModelReliable && c.remaining > 0 && holdChance != null) {
-        pctTitle = fmt('overlay.oppDrawHoldChance', {
-          draw: drawChance,
-          count: opp.deckCount,
-          hold: holdChance,
-        });
-      } else if (opp.deckModelReliable && c.remaining > 0) {
-        pctTitle = fmt('overlay.oppDrawChance', { n: drawChance, count: opp.deckCount });
-      } else if (holdChance === 100 && c.remaining === 0) {
-        pctTitle = t('overlay.oppHoldChanceKnown');
-      } else if (holdChance != null) {
-        pctTitle = fmt('overlay.oppHoldChance', {
-          n: holdChance,
-          hand: opp.holdUnknownHand,
-          pool: opp.holdPool,
-        });
+    if (opp.deckImported) {
+      const holdOf = (c: CardVM) => (opp.holdModelReliable ? c.holdChance : undefined);
+      const alive = opp.deck.filter((c) => c.remaining > 0);
+      const inHand = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) === 100);
+      const gone = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) !== 100);
+      for (const c of [...alive, ...inHand, ...gone]) {
+        const drawChance =
+          opp.deckModelReliable && opp.deckCount > 0 && c.remaining > 0
+            ? Math.min(100, Math.round((c.remaining / opp.deckCount) * 100))
+            : 0; // oppDeckDrawPct
+        const holdChance = holdOf(c);
+        // 格子只放一种含义（与 overlayPolicy.oppDeckRowPctKind 一致）：有剩余显示下一抽，已揭示在手用短标记，持有%只进 tooltip
+        const pct =
+          c.remaining > 0 && opp.deckModelReliable
+            ? `${drawChance}%`
+            : c.remaining === 0 && holdChance === 100
+              ? t('overlay.oppHoldInHandShort')
+              : '';
+        let pctTitle: string | undefined;
+        if (opp.deckModelReliable && c.remaining > 0 && holdChance != null) {
+          pctTitle = fmt('overlay.oppDrawHoldChance', {
+            draw: drawChance,
+            count: opp.deckCount,
+            hold: holdChance,
+          });
+        } else if (opp.deckModelReliable && c.remaining > 0) {
+          pctTitle = fmt('overlay.oppDrawChance', { n: drawChance, count: opp.deckCount });
+        } else if (holdChance === 100 && c.remaining === 0) {
+          pctTitle = t('overlay.oppHoldChanceKnown');
+        } else if (holdChance != null) {
+          pctTitle = fmt('overlay.oppHoldChance', {
+            n: holdChance,
+            hand: opp.holdUnknownHand,
+            pool: opp.holdPool,
+          });
+        }
+        body.append(
+          mkRow({
+            cost: c.cost,
+            name: c.name,
+            right: opp.deckModelReliable
+              ? `×${c.remaining}`
+              : c.remaining > 0
+                ? `≤${c.remaining}`
+                : '',
+            cardId: c.cardId,
+            rarity: c.rarity,
+            depleted: opp.deckModelReliable && c.remaining === 0 && holdChance !== 100,
+            pct,
+            pctTitle,
+          }),
+        );
       }
-      body.append(
-        mkRow({
-          cost: c.cost,
-          name: c.name,
-          right: opp.deckModelReliable ? `×${c.remaining}` : c.remaining > 0 ? `≤${c.remaining}` : '',
-          cardId: c.cardId,
-          rarity: c.rarity,
-          depleted: opp.deckModelReliable && c.remaining === 0 && holdChance !== 100,
-          pct,
-          pctTitle,
-        }),
-      );
     }
   }
 
@@ -1980,7 +2699,15 @@ function renderOppPanel(): boolean {
     sep.textContent = t('overlay.played');
     body.append(sep);
     for (const c of opp.played) {
-      body.append(mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId, premium: c.premium }));
+      body.append(
+        mkRow({
+          cost: c.cost,
+          name: c.name,
+          right: `×${c.count}`,
+          cardId: c.cardId,
+          premium: c.premium,
+        }),
+      );
     }
   }
   // 衍生/召唤进场的牌（非从手牌打出）：token、复活、从牌库拉出
@@ -1990,8 +2717,22 @@ function renderOppPanel(): boolean {
     sep.textContent = t('overlay.oppSummoned');
     body.append(sep);
     for (const c of opp.summoned) {
-      const row = mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId });
-      if (c.creatorName) row.title = fmt('overlay.createdBy', { name: c.creatorName });
+      const marks = (c.markers ?? []).map((m) => t(`marker.${m}`)).join('');
+      const right = [c.gift ? t('overlay.gift') : '', marks, `×${c.count}`]
+        .filter(Boolean)
+        .join(' ');
+      const row = mkRow({ cost: c.cost, name: c.name, right, cardId: c.cardId });
+      if (c.possibleCards?.length) {
+        row.dataset.possiblePool = '1';
+        row.dataset.possibleIds = c.possibleCards.map((p) => p.cardId).join(',');
+        row.dataset.possibleJson = JSON.stringify(c.possibleCards);
+      }
+      if (c.gift) row.classList.add('gift');
+      const bits = [
+        c.creatorName ? fmt('overlay.createdBy', { name: c.creatorName }) : '',
+        marks,
+      ].filter(Boolean);
+      if (bits.length) row.title = bits.join(' · ');
       body.append(row);
     }
   }
@@ -2005,6 +2746,8 @@ function renderOppPanel(): boolean {
   const right = document.createElement('span');
   right.textContent = `${t('overlay.deck')} ${opp.deckCount}`;
   $('#opp-footer').append(left, right);
+  activeTileLoader = null;
+  restoreScrollTop(body, prevScroll);
   lastContentFp.opp = fp;
   return true;
 }
@@ -2012,24 +2755,27 @@ function renderOppPanel(): boolean {
 /** 酒馆战棋英雄面板 */
 function renderBgPanel(): boolean {
   if (!bgPanel || !state) return false;
-  if (soloPanel) {
+  if (soloPanel && soloPanel !== 'bg') {
     bgPanel.classList.add('hidden');
     return false;
   }
   const bg = state.bg;
-  const show = !!bg && state.settings.showBgPanel !== false;
+  const show = !!bg && state.settings.showBgPanel !== false; // bgPanelShouldShow
   bgPanel.classList.toggle('hidden', !show);
   if (!show || !bg) {
     lastContentFp.bg = '';
     lastContentFp.bgPool = '';
     // 离开战棋：断开 tile 懒加载观察器并清空随从池 DOM，不留 detached 观察目标
-    bgTileObserver?.disconnect();
+    bgPoolTiles.reset();
     const poolHost = $('#bg-pool-host');
     if (poolHost.childElementCount) poolHost.innerHTML = '';
     return false;
   }
 
   let dirty = false;
+  // 主区或随从池任一重建都会把 #bg-body 滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
+  const bgBody = $('#bg-body');
+  const prevScroll = bgBody.scrollTop;
   const fp = contentFp(bgContentSlice());
   if (fp !== lastContentFp.bg) {
     dirty = true;
@@ -2037,6 +2783,7 @@ function renderBgPanel(): boolean {
     lastContentFp.bg = fp;
   }
   if (renderBgPoolIfChanged()) dirty = true;
+  if (dirty) restoreScrollTop(bgBody, prevScroll);
   return dirty;
 }
 
@@ -2075,7 +2822,7 @@ function renderBgMain(bg: BgVM): void {
 
     const name = document.createElement('div');
     name.className = 'name';
-    const placeStr = h.place != null ? `#${h.place} ` : '';
+    const placeStr = h.place != null ? `#${h.place} ` : ''; // bgHeroPlacePrefix
     name.textContent = `${placeStr}${h.name}`;
     name.title = h.name;
 
@@ -2089,12 +2836,12 @@ function renderBgMain(bg: BgVM): void {
     const meta = document.createElement('div');
     meta.className = 'bg-meta';
     const hp = document.createElement('span');
-    hp.textContent = h.armor > 0 ? `${h.health}+${h.armor}` : String(h.health);
+    hp.textContent = h.armor > 0 ? `${h.health}+${h.armor}` : String(h.health); // bgHeroHpText
     meta.append(hp);
     if (h.techLevel != null) {
       const tier = document.createElement('span');
       tier.className = 'bg-tier';
-      tier.textContent = '⭐'.repeat(Math.max(1, Math.min(h.techLevel, 7)));
+      tier.textContent = '⭐'.repeat(Math.max(1, Math.min(h.techLevel, 7))); // bgTierStars
       tier.title = fmt('bg.tier', { n: h.techLevel });
       meta.append(tier);
     }
@@ -2103,7 +2850,9 @@ function renderBgMain(bg: BgVM): void {
       up.className = 'bg-tier-ups';
       const last = h.tierUps[h.tierUps.length - 1]!;
       up.textContent = fmt('bg.tierUp', { tier: last.tier, turn: bgRound(last.turn) });
-      up.title = h.tierUps.map((u) => fmt('bg.tierUp', { tier: u.tier, turn: bgRound(u.turn) })).join('\n');
+      up.title = h.tierUps
+        .map((u) => fmt('bg.tierUp', { tier: u.tier, turn: bgRound(u.turn) }))
+        .join('\n');
       meta.append(up);
     }
     // Firestone 公开场均（设置开启且有数据时）
@@ -2116,7 +2865,13 @@ function renderBgMain(bg: BgVM): void {
       const details: string[] = [];
       if (top4 != null) details.push(fmt('cloud.top4', { n: top4.toFixed(1) }));
       if (h.cloudN != null) details.push(fmt('meta.sampleN', { n: h.cloudN }));
-      details.push(fmt('cloud.bgSlice', { source: 'Firestone', mmr: 'mmr-100', time: 'last-patch' }));
+      details.push(
+        fmt('cloud.bgSlice', {
+          source: 'Firestone',
+          mmr: state?.settings.bgMmrSlice ?? 'mmr-100',
+          time: state?.settings.bgTimeSlice ?? 'last-patch',
+        }),
+      );
       cloud.title = details.join('\n');
       meta.append(cloud);
     }
@@ -2143,7 +2898,7 @@ function renderBgMain(bg: BgVM): void {
       }
       // 多条历史：按回合倒序展示最近 2–3 次（紧凑：标题 + 随从名）
       if (boards && boards.length > 1) {
-        const recent = [...boards].sort((a, b) => b.turn - a.turn).slice(0, 3);
+        const recent = [...boards].sort((a, b) => b.turn - a.turn).slice(0, 3); // bgRecentBoards
         for (const snap of recent) {
           const turnHead = document.createElement('div');
           turnHead.className = 'sep bg-board-turn';
@@ -2199,7 +2954,7 @@ function renderBgPoolIfChanged(): boolean {
   if (!pool) {
     lastContentFp.bgPool = '';
     if (poolHost.childElementCount) {
-      bgTileObserver?.disconnect();
+      bgPoolTiles.reset();
       poolHost.innerHTML = '';
       return true;
     }
@@ -2211,20 +2966,51 @@ function renderBgPoolIfChanged(): boolean {
     bgPoolRaceFilter ?? '',
     [...bgPoolOpenTiers].sort((a, b) => a - b).join(','),
     bgPoolFp(pool),
-  ].join('|');
+  ].join('|'); // bgPoolRenderKey
   if (pfp === lastContentFp.bgPool) return false;
   renderBgPoolSection(poolHost, pool);
   lastContentFp.bgPool = pfp;
   return true;
 }
 
+/** 与 overlayCounters.bgBaseMinionId / bgShopCompletesTriple 同口径 */
+function bgBaseMinionId(cardId: string): string {
+  return cardId.replace(/^(CORE_|VAN_)/i, '').replace(/_G$/i, '');
+}
+function bgShopCompletesTriple(
+  shopCardId: string,
+  near: readonly { cardId: string }[] | undefined,
+): boolean {
+  if (!shopCardId || !near?.length) return false;
+  const want = bgBaseMinionId(shopCardId);
+  if (!want) return false;
+  return near.some((n) => n.cardId && bgBaseMinionId(n.cardId) === want);
+}
+
 /** 战棋环境信息：异常名（悬停大图）+ 饰品小行 + 种族 chips；无数据不渲染 */
 function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   const hasAnomaly = !!bg.anomaly;
   const hasTrinkets = !!(bg.myTrinkets && bg.myTrinkets.length > 0);
-  const hasRaces = !!(bg.seenRaces && bg.seenRaces.length > 0);
+  const tribes = tribesForDisplay(bg.availableRaces, bg.seenRaces);
+  const hasRaces = tribes.races.length > 0;
   const hasTriples = !!(bg.triplesNear && bg.triplesNear.length > 0);
-  if (!hasAnomaly && !hasTrinkets && !hasRaces && !hasTriples) return;
+  const hasGold =
+    bg.gold != null || bg.goldNext != null || bg.bloodGemAtk != null || bg.bloodGemHealth != null;
+  const hasCurve = !!(bg.hpCurve && bg.hpCurve.length);
+  const hasShop = !!(bg.shop && bg.shop.length);
+  const hasMmr = !!(bg.oppMmr && bg.oppMmr.length);
+  if (
+    !hasAnomaly &&
+    !hasTrinkets &&
+    !hasRaces &&
+    !hasTriples &&
+    !hasGold &&
+    !hasCurve &&
+    !hasShop &&
+    !hasMmr
+  ) {
+    return;
+  } // bgEnvRowShouldShow
 
   const env = document.createElement('div');
   env.className = 'bg-env';
@@ -2261,17 +3047,18 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     env.append(row);
   }
 
-  if (hasRaces && bg.seenRaces) {
+  if (hasRaces) {
     const row = document.createElement('div');
-    row.className = 'bg-env-races';
+    row.className = 'bg-env-races bg-env-tribes' + (tribes.approx ? ' approx' : '');
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
-    lab.textContent = t('bg.races');
-    // 种族由已见随从渐进推导，可能不全
-    lab.title = t('bg.racesApprox');
-    row.title = t('bg.racesApprox');
+    lab.textContent = t(tribes.approx ? 'bg.races' : 'bg.tribes');
+    if (tribes.approx) {
+      lab.title = t('bg.racesApprox');
+      row.title = t('bg.racesApprox');
+    }
     row.append(lab);
-    for (const race of bg.seenRaces) {
+    for (const race of tribes.races) {
       const chip = document.createElement('span');
       chip.className = 'bg-env-race-chip';
       chip.textContent = tEnum('race', race) || race;
@@ -2300,11 +3087,77 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     env.append(row);
   }
 
+  if (hasGold) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-races';
+    const bits = [
+      bg.gold != null ? fmt('bg.gold', { n: bg.gold }) : '',
+      bg.goldNext != null ? fmt('bg.goldNext', { n: bg.goldNext }) : '',
+      bg.bloodGemAtk != null || bg.bloodGemHealth != null
+        ? fmt('bg.bloodGem', { atk: bg.bloodGemAtk ?? 0, hp: bg.bloodGemHealth ?? 0 })
+        : '',
+    ].filter(Boolean);
+    row.textContent = bits.join(' · ');
+    env.append(row);
+  }
+  if (hasCurve && bg.hpCurve) {
+    const row = document.createElement('div');
+    row.className = 'bg-hp-curve';
+    row.title = t('bg.hpCurve');
+    const maxHp = Math.max(1, ...bg.hpCurve.map((p) => Math.max(p.mine, p.opp ?? 0)));
+    for (const p of bg.hpCurve) {
+      const col = document.createElement('span');
+      col.className = 'bg-hp-col';
+      const mineBar = document.createElement('i');
+      mineBar.className = 'mine';
+      mineBar.style.height = `${Math.round((p.mine / maxHp) * 100)}%`;
+      col.append(mineBar);
+      if (p.opp != null) {
+        const oppBar = document.createElement('i');
+        oppBar.className = 'opp';
+        oppBar.style.height = `${Math.round((p.opp / maxHp) * 100)}%`;
+        col.append(oppBar);
+      }
+      row.append(col);
+    }
+    env.append(row);
+  }
+  if (hasShop && bg.shop) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-triples';
+    const lab = document.createElement('span');
+    lab.className = 'bg-env-label';
+    lab.textContent = t('bg.shop');
+    row.append(lab);
+    for (const m of bg.shop) {
+      const chip = document.createElement('span');
+      chip.className = 'bg-env-trinket';
+      chip.dataset.cardId = m.cardId;
+      chip.textContent = m.name;
+      if (bgShopCompletesTriple(m.cardId, bg.triplesNear)) {
+        chip.classList.add('want');
+        chip.title = t('bg.shopTriple');
+      }
+      row.append(chip);
+    }
+    env.append(row);
+  }
+  if (hasMmr && bg.oppMmr) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-races';
+    row.textContent = bg.oppMmr
+      .map((m) => fmt('bg.oppMmr', { name: m.name, n: m.rating }))
+      .join(' · ');
+    env.append(row);
+  }
+
   body.append(env);
 }
 
-/** 挑选下个对手 / 最近对手的最新 boards 条目 */
-function pickOppCombatBoard(bg: BgVM): { turn: number; cards: BgBoardCardVM[]; label: string } | null {
+/** 与 overlayCounters.pickOppCombatBoard 同口径（最新盘用 latestHeroBoard） */
+function pickOppCombatBoard(
+  bg: BgVM,
+): { turn: number; cards: BgBoardCardVM[]; label: string } | null {
   const next = bg.heroes.find((h) => h.isNextOpponent);
   const lastCombat = bg.heroes.find((h) => h.isLastCombatOpponent);
   const withBoards = bg.heroes
@@ -2325,9 +3178,7 @@ function pickOppCombatBoard(bg: BgVM): { turn: number; cards: BgBoardCardVM[]; l
       ? { hero: next, latest: [...next.boards].sort((a, b) => b.turn - a.turn)[0] }
       : null) ??
     withBoards[0] ??
-    (next?.lastBoard?.length
-      ? { hero: next, latest: { turn: 0, cards: next.lastBoard } }
-      : null) ??
+    (next?.lastBoard?.length ? { hero: next, latest: { turn: 0, cards: next.lastBoard } } : null) ??
     (() => {
       const h = bg.heroes.find((x) => x.lastBoard && x.lastBoard.length > 0);
       return h?.lastBoard ? { hero: h, latest: { turn: 0, cards: h.lastBoard } } : null;
@@ -2340,6 +3191,7 @@ function pickOppCombatBoard(bg: BgVM): { turn: number; cards: BgBoardCardVM[]; l
   };
 }
 
+/** 整段指纹与 overlayCounters.bgCombatSignature 同口径；字段序走 bgCombatCardFields */
 function bgCombatSignature(
   bg: BgVM,
   mine: BgBoardSnapVM | null | undefined,
@@ -2347,8 +3199,7 @@ function bgCombatSignature(
 ): string {
   const me = bg.heroes.find((h) => h.isMine);
   const opponent =
-    bg.heroes.find((h) => h.isLastCombatOpponent) ??
-    bg.heroes.find((h) => h.isNextOpponent);
+    bg.heroes.find((h) => h.isLastCombatOpponent) ?? bg.heroes.find((h) => h.isNextOpponent);
   const cards = (list: BgBoardCardVM[] | undefined) =>
     (list ?? []).map((c) => [
       c.cardId,
@@ -2391,26 +3242,79 @@ function bgCombatSignature(
   });
 }
 
+/** 与 overlayCounters.bgHeroMine 同口径 */
 function bgHeroMine(bg: BgVM): BgHeroVM | undefined {
   return bg.heroes.find((h) => h.isMine);
 }
 
+/** 与 overlayCounters.bgHeroOpp 同口径 */
 function bgHeroOpp(bg: BgVM): BgHeroVM | undefined {
   return bg.heroes.find((h) => h.isLastCombatOpponent) ?? bg.heroes.find((h) => h.isNextOpponent);
 }
 
-/** 与 tracker.bgEffectiveHealthForPlayer 同口径：HEALTH 未见（≤0）则生命未知 */
+/** overlay VM 剩余生命+护甲（与 overlayCounters.bgHeroEffectiveHealth 同口径；不是 tracker 的 tag 公式） */
 function bgHeroEffectiveHealth(h: BgHeroVM | undefined): number | undefined {
   if (!h || h.health <= 0) return undefined;
   return h.health + h.armor;
 }
 
+/** 与 overlayCounters.bgTierFromHeroes 同口径 */
 function bgTierFromHeroes(bg: BgVM, mine: boolean): number {
   if (bg.simTiers) return mine ? bg.simTiers.mine : bg.simTiers.opp;
   const hero = mine ? bgHeroMine(bg) : bgHeroOpp(bg);
   return hero?.techLevel && hero.techLevel > 0 ? hero.techLevel : 1;
 }
 
+/** overlay 侧盘面 JSON（主进程 simulate-bg-battle 仍会再 sanitize） */
+function parseOverlayBoardJson(
+  text: string,
+): { mine: BgBoardCardVM[]; opp: BgBoardCardVM[] } | null {
+  const t = text.trim();
+  if (!t || t[0] !== '{') return null;
+  let src: unknown;
+  try {
+    src = JSON.parse(t) as unknown;
+  } catch {
+    return null;
+  }
+  if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
+  const obj = src as Record<string, unknown>;
+  const mapBoard = (raw: unknown): BgBoardCardVM[] => {
+    if (!Array.isArray(raw)) return [];
+    const out: BgBoardCardVM[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.cardId !== 'string' || !row.cardId) continue;
+      const atk = Number(row.atk);
+      const health = Number(row.health);
+      out.push({
+        cardId: row.cardId.slice(0, 80),
+        name: typeof row.name === 'string' && row.name ? row.name.slice(0, 200) : row.cardId,
+        cost: Number.isFinite(Number(row.cost)) ? Number(row.cost) : 0,
+        atk: Number.isFinite(atk) ? atk : 0,
+        health: Number.isFinite(health) ? health : 0,
+        taunt: row.taunt === true,
+        divineShield: row.divineShield === true,
+        poisonous: row.poisonous === true,
+        venomous: row.venomous === true,
+        windfury: row.windfury === true,
+        reborn: row.reborn === true,
+        techLevel: Number.isFinite(Number(row.techLevel)) ? Number(row.techLevel) : undefined,
+        cleave: row.cleave === true,
+        megaWindfury: row.megaWindfury === true,
+      });
+      if (out.length >= 7) break;
+    }
+    return out;
+  };
+  const mine = mapBoard(obj.mine);
+  const opp = mapBoard(obj.opp);
+  if (!mine.length && !opp.length) return null;
+  return { mine, opp };
+}
+
+/** 与 bgSimSanitize.boardToSimPayload 同口径（主进程仍会再 sanitize） */
 function toSimPayload(cards: BgBoardCardVM[]) {
   return cards.map((c) => ({
     cardId: c.cardId,
@@ -2430,13 +3334,14 @@ function toSimPayload(cards: BgBoardCardVM[]) {
   }));
 }
 
+/** 与 overlayCounters.bgResimAllowed 同口径 */
 async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> {
   if (
     bg.simUnsupportedReason ||
     bg.duoBoards ||
     !bgResimMine?.length ||
-    !oppCards.length ||
-    !window.api.simulateBgBattle
+    !(bgResimOpp ?? oppCards).length ||
+    !api.simulateBgBattle
   ) {
     return;
   }
@@ -2448,9 +3353,9 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
   try {
     const mine = bgHeroMine(bg);
     const opponent = bgHeroOpp(bg);
-    const r = await window.api.simulateBgBattle({
+    const r = await api.simulateBgBattle({
       mine: toSimPayload(bgResimMine),
-      opp: toSimPayload(oppCards),
+      opp: toSimPayload(bgResimOpp ?? oppCards),
       myTier: bgTierFromHeroes(bg, true),
       oppTier: bgTierFromHeroes(bg, false),
       // 英雄上下文：pro 引擎可用英雄技能/特性提高重摆精度
@@ -2479,15 +3384,19 @@ function renderBgLastCombatSection(body: HTMLElement): void {
   const bg = state.bg;
   const mine = bg.myCombatBoard;
   const opp = pickOppCombatBoard(bg);
-  if (!mine && !opp) return;
+  if (!mine && !opp) return; // bgLastCombatShouldShow
   const signature = bgCombatSignature(bg, mine, opp);
   if (signature !== bgResimSignature) {
     bgResimSignature = signature;
     bgResimRequestSeq++;
     bgResimMode = false;
     bgResimMine = null;
+    bgResimOpp = null;
     bgResimOdds = null;
     bgResimStatus = 'idle';
+    bgBoardIoOpen = false;
+    bgBoardIoText = '';
+    bgBoardIoMsg = '';
   }
 
   const wrap = document.createElement('div');
@@ -2499,9 +3408,11 @@ function renderBgLastCombatSection(body: HTMLElement): void {
   const odds = bgResimMode ? bgResimOdds : bg.simResult;
   let headText = `${bgCombatCollapsed ? '▸' : '▾'} ${t('bg.lastCombat')}`;
   if (odds && state.settings.showBgSim !== false) {
+    // bgSimUiEnabled
     const simKey = odds.engine === 'pro' ? 'bg.simPro' : 'bg.simEstimate';
     headText += ' · ' + fmt(simKey, { w: odds.win, t: odds.tie, l: odds.loss });
     if (odds.unknown) headText += ` · ${fmt('bg.simUnknown', { n: odds.unknown })}`;
+    if (odds.trinketsUnknown) headText += ` · ${t('bg.simTrinketsUnknown')}`;
   } else if (bg.simUnsupportedReason && state.settings.showBgSim !== false) {
     headText += ` · ${t(`bg.simUnsupported.${bg.simUnsupportedReason}`)}`;
   }
@@ -2509,8 +3420,17 @@ function renderBgLastCombatSection(body: HTMLElement): void {
   else if (bgResimMode && bgResimStatus === 'error') headText += ` · ${t('bg.resimError')}`;
   head.textContent = headText;
   head.title = bg.simUnsupportedReason
-    ? t(`bg.simUnsupported.${bg.simUnsupportedReason}`)
-    : t(odds?.engine === 'pro' ? 'bg.simNotePro' : 'bg.simNoteBasic');
+    ? t(
+        bg.simUnsupportedReason === 'duo' ||
+          bg.simUnsupportedReason === 'trinket' ||
+          bg.simUnsupportedReason === 'dark-gift' ||
+          bg.simUnsupportedReason === 'anomaly'
+          ? `bg.simUnsupported.${bg.simUnsupportedReason}`
+          : 'bg.simUnsupported.unknown',
+      )
+    : odds?.trinketsUnknown
+      ? t('bg.simTrinketsUnknown')
+      : t(odds?.engine === 'pro' ? 'bg.simNotePro' : 'bg.simNoteBasic');
   makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2524,9 +3444,7 @@ function renderBgLastCombatSection(body: HTMLElement): void {
     if (odds.unknown) parts.push(fmt('bg.simUnknown', { n: odds.unknown }));
     if (odds.avgDamageDealt != null) {
       const key =
-        odds.damageRangeKind === 'p10-p90'
-          ? 'bg.simDamageDealtPctl'
-          : 'bg.simDamageDealt';
+        odds.damageRangeKind === 'p10-p90' ? 'bg.simDamageDealtPctl' : 'bg.simDamageDealt';
       parts.push(
         fmt(key, {
           avg: odds.avgDamageDealt,
@@ -2538,9 +3456,7 @@ function renderBgLastCombatSection(body: HTMLElement): void {
     if (odds.lethalFor != null) parts.push(fmt('bg.simLethalFor', { n: odds.lethalFor }));
     if (odds.avgDamageTaken != null) {
       const key =
-        odds.damageRangeKind === 'p10-p90'
-          ? 'bg.simDamageTakenPctl'
-          : 'bg.simDamageTaken';
+        odds.damageRangeKind === 'p10-p90' ? 'bg.simDamageTakenPctl' : 'bg.simDamageTaken';
       parts.push(
         fmt(key, {
           avg: odds.avgDamageTaken,
@@ -2569,6 +3485,7 @@ function renderBgLastCombatSection(body: HTMLElement): void {
     !bg.duoBoards &&
     state.settings.showBgSim !== false
   ) {
+    // bgResimButtonVisible
     const tools = document.createElement('div');
     tools.className = 'bg-combat-tools';
     const btn = document.createElement('button');
@@ -2595,7 +3512,129 @@ function renderBgLastCombatSection(body: HTMLElement): void {
       }
     });
     tools.append(btn);
+    const best = document.createElement('button');
+    best.type = 'button';
+    best.className = 'bg-resim-btn';
+    best.textContent = t('bg.bestPos');
+    best.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!api.simulateBgBattle || !mine?.cards.length || !opp?.cards.length) return;
+      bgResimMode = true;
+      bgResimMine = mine.cards.map((c) => ({ ...c }));
+      bgResimStatus = 'loading';
+      render();
+      try {
+        const r = await api.simulateBgBattle({
+          mine: toSimPayload(bgResimMine),
+          opp: toSimPayload(bgResimOpp ?? opp.cards),
+          myTier: bgTierFromHeroes(bg, true),
+          oppTier: bgTierFromHeroes(bg, false),
+          myHero: bgHeroMine(bg)?.heroCardId,
+          oppHero: bgHeroOpp(bg)?.heroCardId,
+          myHealth: bgHeroEffectiveHealth(bgHeroMine(bg)),
+          oppHealth: bgHeroEffectiveHealth(bgHeroOpp(bg)),
+          currentTurn: bg.simContext?.currentTurn,
+          numberOfPlayersAlive: bg.simContext?.numberOfPlayersAlive,
+          searchBest: true,
+        });
+        bgResimOdds = r;
+        bgResimStatus = r ? 'idle' : 'error';
+        if (r?.bestMine?.length) {
+          const unused = bgResimMine.slice();
+          bgResimMine = r.bestMine.map((m) => {
+            const idx = unused.findIndex((c) => c.cardId === m.cardId);
+            const prev = idx >= 0 ? unused.splice(idx, 1)[0] : undefined;
+            return prev
+              ? { ...prev, atk: m.atk, health: m.health }
+              : {
+                  cardId: m.cardId,
+                  name: m.cardId,
+                  cost: 0,
+                  atk: m.atk,
+                  health: m.health,
+                };
+          });
+        }
+      } catch {
+        bgResimStatus = 'error';
+      }
+      render();
+    });
+    tools.append(best);
+    const exp = document.createElement('button');
+    exp.type = 'button';
+    exp.className = 'bg-resim-btn';
+    exp.textContent = t('bg.exportBoard');
+    exp.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const named = {
+        v: 1,
+        mine: (bgResimMine ?? mine.cards).map((c) => ({ ...toSimPayload([c])[0], name: c.name })),
+        opp: (bgResimOpp ?? opp.cards).map((c) => ({ ...toSimPayload([c])[0], name: c.name })),
+        myHero: bgHeroMine(bg)?.heroCardId,
+        oppHero: bgHeroOpp(bg)?.heroCardId,
+        myTier: bgTierFromHeroes(bg, true),
+        oppTier: bgTierFromHeroes(bg, false),
+      };
+      bgBoardIoText = JSON.stringify(named);
+      bgBoardIoOpen = true;
+      bgBoardIoMsg = t('bg.exportOk');
+      void navigator.clipboard.writeText(bgBoardIoText).catch(() => {
+        /* 剪贴板失败仍保留文本框 */
+      });
+      render();
+    });
+    tools.append(exp);
+    const imp = document.createElement('button');
+    imp.type = 'button';
+    imp.className = 'bg-resim-btn';
+    imp.textContent = t('bg.importBoard');
+    imp.addEventListener('click', (e) => {
+      e.stopPropagation();
+      bgBoardIoOpen = !bgBoardIoOpen;
+      bgBoardIoMsg = '';
+      render();
+    });
+    tools.append(imp);
     wrap.append(tools);
+    if (bgBoardIoOpen) {
+      const io = document.createElement('div');
+      io.className = 'bg-board-io';
+      const ta = document.createElement('textarea');
+      ta.value = bgBoardIoText;
+      ta.addEventListener('click', (e) => e.stopPropagation());
+      ta.addEventListener('input', () => {
+        bgBoardIoText = ta.value;
+      });
+      const apply = document.createElement('button');
+      apply.type = 'button';
+      apply.className = 'bg-resim-btn';
+      apply.textContent = t('bg.importApply');
+      apply.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const parsed = parseOverlayBoardJson(bgBoardIoText || ta.value);
+        if (!parsed) {
+          bgBoardIoMsg = t('bg.importFail');
+          render();
+          return;
+        }
+        bgResimMode = true;
+        bgCombatCollapsed = false;
+        bgResimMine = parsed.mine;
+        bgResimOpp = parsed.opp;
+        bgBoardIoMsg = '';
+        void rerunBgResim(bg, parsed.opp);
+        render();
+      });
+      io.append(ta, apply);
+      if (bgBoardIoMsg) {
+        const msg = document.createElement('div');
+        msg.className = 'bg-sim-detail';
+        msg.textContent = bgBoardIoMsg;
+        io.append(msg);
+      }
+      wrap.append(io);
+    }
   }
 
   if (!bgCombatCollapsed) {
@@ -2612,7 +3651,9 @@ function renderBgLastCombatSection(body: HTMLElement): void {
       const th = document.createElement('div');
       th.className = 'sep bg-combat-col-title';
       th.textContent =
-        snap && snap.turn > 0 ? `${title} · ${fmt('bg.turnLabel', { n: bgRound(snap.turn) })}` : title;
+        snap && snap.turn > 0
+          ? `${title} · ${fmt('bg.turnLabel', { n: bgRound(snap.turn) })}`
+          : title;
       col.append(th);
       const cards = opts?.reorder && bgResimMine ? bgResimMine : snap?.cards;
       if (cards && cards.length) {
@@ -2620,7 +3661,7 @@ function renderBgLastCombatSection(body: HTMLElement): void {
           const row = mkRow({
             cost: c.cost,
             name: c.name,
-            right: c.atk != null && c.health != null ? `${c.atk}/${c.health}` : '',
+            right: c.atk != null && c.health != null ? `${c.atk}/${c.health}` : '', // bgCombatAtkHp
             cardId: c.cardId,
           });
           if (opts?.reorder && bgResimMine) {
@@ -2678,7 +3719,10 @@ function renderBgLastCombatSection(body: HTMLElement): void {
             ),
           ]
         : []),
-      mkCol(opp ? `${t('bg.oppBoard')} · ${opp.label}` : t('bg.oppBoard'), opp),
+      mkCol(
+        opp ? `${t('bg.oppBoard')} · ${opp.label}` : t('bg.oppBoard'),
+        bgResimOpp ? { turn: opp?.turn ?? 0, cards: bgResimOpp } : opp,
+      ),
       ...(bg.duoBoards?.oppTeammate
         ? [
             mkCol(
@@ -2694,33 +3738,10 @@ function renderBgLastCombatSection(body: HTMLElement): void {
   body.append(wrap);
 }
 
-/** 随从池 tile 图懒加载：行进入可视区（含 120px 预读）才写 background-image */
-let bgTileObserver: IntersectionObserver | null = null;
-
-function ensureBgTileObserver(): IntersectionObserver | null {
-  if (typeof IntersectionObserver === 'undefined') return null;
-  if (bgTileObserver) return bgTileObserver;
-  bgTileObserver = new IntersectionObserver(
-    (entries) => {
-      for (const en of entries) {
-        if (!en.isIntersecting) continue;
-        const el = en.target as HTMLElement;
-        const id = el.dataset.tileSrc;
-        if (id) {
-          el.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(id)}.png)`;
-          delete el.dataset.tileSrc;
-        }
-        bgTileObserver?.unobserve(el);
-      }
-    },
-    { root: $('#bg-body'), rootMargin: '120px' },
-  );
-  return bgTileObserver;
-}
-
 /** 战棋随从池：种族 chips + 按酒馆等级手风琴（默认收起，展开的 tier 才建行 DOM） */
 function renderBgPoolSection(host: HTMLElement, pool: BgPoolVM): void {
-  bgTileObserver?.disconnect();
+  // tile 懒加载走共享 bgPoolTiles（P2-15c）：重建前断开旧观察目标
+  bgPoolTiles.reset();
   host.innerHTML = '';
 
   const raceSet = new Set<string>();
@@ -2728,7 +3749,7 @@ function renderBgPoolSection(host: HTMLElement, pool: BgPoolVM): void {
     for (const m of t.minions) for (const r of m.races) raceSet.add(r);
   }
   const races = [...raceSet].sort((a, b) => a.localeCompare(b));
-  const selected = bgPoolRaceFilter && bgPoolRaceFilter !== 'ALL' ? bgPoolRaceFilter : null;
+  const selected = bgPoolRaceFilter && bgPoolRaceFilter !== 'ALL' ? bgPoolRaceFilter : null; // bgPoolSelectedRace
 
   const wrap = document.createElement('div');
   wrap.className = 'bg-pool-block';
@@ -2772,12 +3793,10 @@ function renderBgPoolSection(host: HTMLElement, pool: BgPoolVM): void {
     }
     wrap.append(chips);
 
-    const obs = ensureBgTileObserver();
+    activeTileLoader = bgPoolTiles;
     for (const group of pool.tiers) {
       const minions =
-        selected == null
-          ? group.minions
-          : group.minions.filter((m) => m.races.includes(selected));
+        selected == null ? group.minions : group.minions.filter((m) => m.races.includes(selected));
       if (minions.length === 0) continue;
 
       // tier 手风琴：只有展开的等级才生成随从行，避免整池全量 DOM
@@ -2797,45 +3816,139 @@ function renderBgPoolSection(host: HTMLElement, pool: BgPoolVM): void {
       if (!opened) continue;
 
       for (const m of minions) {
-        // gem 显示酒馆等级（战棋随从 cost 多为 0）
-        const row = mkRow({
-          cost: group.tier,
-          name: m.name,
-          right: '',
-          cardId: m.cardId,
-        });
-        if (obs) {
-          // 懒加载：清掉 mkRow 同步写入的 background-image，进入视口再回填
-          row.style.backgroundImage = '';
-          row.dataset.tileSrc = m.cardId;
-          obs.observe(row);
-        }
-        wrap.append(row);
+        // gem 显示酒馆等级（战棋随从 cost 多为 0）；tile 背景经 activeTileLoader 懒加载
+        wrap.append(
+          mkRow({
+            cost: group.tier,
+            name: m.name,
+            right:
+              m.remaining != null
+                ? fmt('overlay.bgPoolLeft', { n: m.remaining, seen: m.seen ?? 0 })
+                : '',
+            cardId: m.cardId,
+          }),
+        );
       }
     }
   }
+  activeTileLoader = null;
 
   host.append(wrap);
 }
 
-/* ---------- 悬停卡牌大图 ---------- */
-function hideCardPop(): void {
-  if (hoverTimer) {
-    clearTimeout(hoverTimer);
-    hoverTimer = null;
-  }
-  hoverCardId = null;
-  hoverAnchor = null;
-  cardPop.classList.add('hidden');
-  cardPop.innerHTML = '';
+/* ---------- 悬停卡牌大图（共享控制器；悬浮层差异经配置注入） ---------- */
+/** 弹层底部本地 meta 行（有数据才显示） */
+function buildPopMetaLine(cardId: string): HTMLElement | null {
+  const meta = metaOf(cardId);
+  if (!meta || (meta.wr == null && meta.mullKeep == null)) return null;
+  const line = document.createElement('div');
+  line.className = 'pop-meta';
+  const sample = state?.metaStatsSample ? ` · ${t('meta.sampleTag')}` : '';
+  line.textContent =
+    fmt('meta.line', {
+      wr: meta.wr != null ? metaNum(meta.wr) : '—',
+      mullKeep: meta.mullKeep != null ? metaNum(meta.mullKeep) : '—',
+    }) + sample;
+  return line;
 }
 
-cardPop.addEventListener('mouseleave', (e) => {
-  const to = e.relatedTarget as HTMLElement | null;
-  if (to?.closest?.('[data-card-id]')) return;
-  if (to?.closest?.('#card-pop')) return;
-  hideCardPop();
+function applyDeckSynergy(
+  cardId: string,
+  det: {
+    related: { cardId: string }[];
+    parents: { cardId: string }[];
+    dynamic?: { cards?: { cardId: string }[] } | null;
+  },
+  possibleIds: string,
+  opts?: { includeSelf?: boolean },
+): void {
+  const keyOf = (id: string) => id.replace(/^(CORE_|VAN_)/i, '');
+  const hoverKey = keyOf(cardId);
+  const ids = new Set<string>([hoverKey]);
+  for (const c of det.related) ids.add(keyOf(c.cardId));
+  for (const c of det.parents) ids.add(keyOf(c.cardId));
+  for (const c of det.dynamic?.cards ?? []) ids.add(keyOf(c.cardId));
+  for (const id of possibleIds.split(',')) {
+    if (id) ids.add(keyOf(id));
+  }
+  document.querySelectorAll<HTMLElement>('[data-card-id]').forEach((el) => {
+    const id = el.dataset.cardId;
+    if (!id) {
+      el.classList.remove('synergy');
+      return;
+    }
+    const poolKeys = (el.dataset.possibleIds ?? '').split(',').filter(Boolean).map(keyOf);
+    const selfOk = opts?.includeSelf || keyOf(id) !== hoverKey;
+    const linked = (ids.has(keyOf(id)) && selfOk) || poolKeys.includes(hoverKey);
+    el.classList.toggle('synergy', linked);
+  });
+}
+
+let lastMemHover = '';
+let lastMemHoverDet: {
+  related: { cardId: string }[];
+  parents: { cardId: string }[];
+  dynamic?: { cards?: { cardId: string }[] } | null;
+} | null = null;
+
+const cardPopCtl = createCardPop({
+  pop: cardPop,
+  popSelector: '#card-pop',
+  guardPopLeave: true,
+  position: positionPop,
+  findAnchor: findCardRow,
+  getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
+  onDetails: (cardId, det, anchor) => {
+    applyDeckSynergy(cardId, det, anchor.dataset.possibleIds ?? '');
+  },
+  onHide: () => {
+    document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
+    lastMemHover = '';
+    lastMemHoverDet = null;
+  },
+  // 卡图异步加载：onload 后重新按视口裁剪+定位（否则加载前测得偏矮而溢出）
+  asyncArt: true,
+  // 未知生成牌（✦ chip）：用创建者 related 作「可能的牌」池
+  possiblePool: true,
+  buildMetaLine: buildPopMetaLine,
+  // 详情返回时锚点已脱离 DOM：收起，避免大图按旧矩形跳位
+  hideWhenDetailAnchorLost: true,
 });
+
+function hideCardPop(): void {
+  cardPopCtl.hide();
+}
+
+async function applyMemHover(): Promise<void> {
+  if (!state || cardPopCtl.activeCardId()) return;
+  const id = state.hs.memReader?.hoverCardId;
+  if (!id) {
+    if (lastMemHover) {
+      lastMemHover = '';
+      lastMemHoverDet = null;
+      document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
+    }
+    return;
+  }
+  // DOM 重建后 .synergy 会丢：同一张卡用缓存重涂，避免每帧 IPC
+  if (id === lastMemHover && lastMemHoverDet) {
+    applyDeckSynergy(id, lastMemHoverDet, '', { includeSelf: true });
+    return;
+  }
+  if (id !== lastMemHover) {
+    document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
+    lastMemHoverDet = null;
+    lastMemHover = id;
+  }
+  try {
+    const det = await api.getCardDetails(id, 0);
+    if (lastMemHover !== id || cardPopCtl.activeCardId()) return;
+    lastMemHoverDet = det;
+    applyDeckSynergy(id, det, '', { includeSelf: true });
+  } catch {
+    if (lastMemHover === id) lastMemHoverDet = null;
+  }
+}
 
 /**
  * 把弹窗内容压进视口高度：弹窗大体鼠标穿透无法滚动，故超高时
@@ -2847,13 +3960,18 @@ function fitPopToViewport(): void {
   let h = cardPop.offsetHeight;
   if (h <= limit) return;
   // 1) 所有相关卡网格切双列（行数减半）
-  cardPop.querySelectorAll('.pop-rel-grid:not(.two-col)').forEach((g) => g.classList.add('two-col'));
+  cardPop
+    .querySelectorAll('.pop-rel-grid:not(.two-col)')
+    .forEach((g) => g.classList.add('two-col'));
   h = cardPop.offsetHeight;
   if (h <= limit) return;
   const genHost = cardPop.querySelector('.pop-gen-search');
-  const isGenGrid = (grid: HTMLElement): boolean => !!genHost && !!grid.closest('.pop-related-wrap')?.contains(genHost);
+  const isGenGrid = (grid: HTMLElement): boolean =>
+    !!genHost && !!grid.closest('.pop-related-wrap')?.contains(genHost);
   // 2) 仍超高：按行高估算需删行数后批量删（不在 while 里反复读 offsetHeight 强制同步布局）
-  const grids = [...cardPop.querySelectorAll('.pop-rel-grid')].filter((g) => !isGenGrid(g as HTMLElement)) as HTMLElement[];
+  const grids = [...cardPop.querySelectorAll('.pop-rel-grid')].filter(
+    (g) => !isGenGrid(g as HTMLElement),
+  ) as HTMLElement[];
   let trimmed = 0;
   for (let gi = grids.length - 1; gi >= 0 && h > limit; gi--) {
     const grid = grids[gi];
@@ -2862,6 +3980,7 @@ function fitPopToViewport(): void {
     const cols = grid.classList.contains('two-col') ? 2 : 1;
     const firstRow = grid.firstElementChild as HTMLElement | null;
     const rowH = (firstRow?.offsetHeight || 26) + 3; // 3 = 网格 gap
+    // 与 overlayCounters.fitPopKeepItems 同口径
     const rows = Math.ceil(items / cols);
     const needRows = Math.min(rows, Math.ceil((h - limit) / rowH));
     const keepItems = Math.max(0, Math.min(items, (rows - needRows) * cols));
@@ -2912,6 +4031,7 @@ function positionPop(anchor: HTMLElement): void {
   const ar = anchor.getBoundingClientRect();
   const popW = cardPop.offsetWidth || 270;
   const popH = cardPop.offsetHeight || 360;
+  // 与 overlayCounters.cardPopPosition(prefer: 'left') 同口径
   let x = ar.left - popW - 10;
   if (x < 8) x = ar.right + 10;
   if (x + popW > innerWidth - 8) x = Math.max(8, innerWidth - popW - 8);
@@ -2922,542 +4042,9 @@ function positionPop(anchor: HTMLElement): void {
   cardPop.style.top = `${y}px`;
 }
 
-function fallbackText(name: string, cost: number | string): HTMLElement {
-  const fb = document.createElement('div');
-  fb.className = 'pop-fallback';
-  fb.textContent = `${cost} ${name}`;
-  return fb;
-}
-
-/** 弹窗一次最多展示的相关卡数量（弹窗不可滚动，超出部分以"还有 N 张"提示） */
-const POP_REL_MAX = 16;
-const GEN_PAGE = 16;
-
-/** 与 overlayCounters.genPoolHeadingKey 同口径 */
-function genPoolHeading(dyn: NonNullable<CardDetailVM['dynamic']>): string {
-  switch (dyn.poolSource) {
-    case 'deck':
-      return t('pop.genPoolDeck');
-    case 'hand':
-      return t('pop.genPoolHand');
-    case 'died':
-      return t('pop.genPoolDied');
-    case 'oppDied':
-      return t('pop.genPoolOppDied');
-    case 'oppDeck':
-      return t('pop.genPoolOppDeck');
-    case 'oppClass':
-      return t('pop.genPoolOppClass');
-    case 'played':
-      return t('pop.genPoolPlayed');
-    case 'oppPlayed':
-      return t('pop.genPoolOppPlayed');
-    case 'discarded':
-      return t('pop.genPoolDiscarded');
-    default:
-      return t('pop.genPool');
-  }
-}
-
-function genPoolBranchLabel(label: string): string {
-  const key = `pop.pool_${label}`;
-  const translated = t(key);
-  return translated === key ? label : translated;
-}
-
-/** 与 overlayCounters.genPoolEmptyKey 同口径 */
-function genPoolEmptyText(dyn: NonNullable<CardDetailVM['dynamic']>): string {
-  if (dyn.poolSource === 'oppDeck') return t('pop.genPoolNeedOppDeck');
-  if (dyn.poolSource === 'oppClass') return t('pop.genPoolNeedOppClass');
-  if (dyn.poolSource === 'played') return t('pop.genPoolPlayedEmpty');
-  if (dyn.poolSource === 'oppPlayed') return t('pop.genPoolOppPlayedEmpty');
-  if (dyn.poolSource === 'discarded') return t('pop.genPoolDiscardedEmpty');
-  return t('pop.genPoolEmpty');
-}
-
-function appendChip(
-  host: HTMLElement,
-  label: string,
-  key: string,
-  selected: string | null,
-  onPick: (next: string | null) => void,
-): void {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'pop-cost-chip' + (selected === key ? ' active' : '');
-  btn.textContent = label;
-  btn.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    onPick(selected === key ? null : key);
-  });
-  host.append(btn);
-}
-
-/** 相关卡"卡条"：卡图背景 + 法力水晶（稀有度配色）+ 卡名 */
-function popRelRow(c: CardLiteVM): HTMLElement {
-  const row = document.createElement('div');
-  row.className = 'pop-rel-row';
-  row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(c.cardId)}.png)`;
-  const shade = document.createElement('div');
-  shade.className = 'shade';
-  const gem = document.createElement('div');
-  gem.className = 'gem' + (c.rarity ? ` r-${c.rarity}` : '');
-  gem.textContent = String(c.cost);
-  const name = document.createElement('div');
-  name.className = 'name';
-  name.textContent = c.name;
-  row.append(shade, gem, name);
-  return row;
-}
-
-function popRelGroup(title: string, cards: CardLiteVM[], twoCol: boolean): HTMLElement[] {
-  if (cards.length === 0) return [];
-  const head = document.createElement('div');
-  head.className = 'pop-title';
-  head.textContent = title;
-  const grid = document.createElement('div');
-  grid.className = 'pop-rel-grid' + (twoCol ? ' two-col' : '');
-  for (const c of cards) grid.append(popRelRow(c));
-  return [head, grid];
-}
-
-function appendGenPoolSection(wrap: HTMLElement, dyn: NonNullable<CardDetailVM['dynamic']>): void {
-  const branches = dyn.branches ?? [];
-  let branchIdx = 0;
-  let selectedCost: string | null = null;
-  let selectedType: string | null = null;
-  let selectedAtk: string | null = null;
-  let selectedHp: string | null = null;
-  let selectedMech: string | null = null;
-  let query = '';
-  let page = 0;
-
-  const tabs = document.createElement('div');
-  tabs.className = 'pop-cost-chips';
-  const search = document.createElement('input');
-  search.type = 'search';
-  search.className = 'pop-gen-search';
-  search.placeholder = t('pop.genPoolSearch');
-  search.addEventListener('input', () => {
-    query = search.value.trim();
-    page = 0;
-    paint();
-  });
-  search.addEventListener('click', (e) => e.stopPropagation());
-  const chips = document.createElement('div');
-  chips.className = 'pop-cost-chips';
-  const listHost = document.createElement('div');
-  const pager = document.createElement('div');
-  pager.className = 'pop-gen-pager';
-
-  const activeCards = (): CardLiteVM[] =>
-    branches.length > 0 ? (branches[branchIdx]?.cards ?? []) : dyn.cards;
-
-  const paint = (): void => {
-    const cards = activeCards();
-    let shown = cards;
-    if (query) {
-      const q = query.toLowerCase();
-      shown = shown.filter(
-        (c) => c.name.toLowerCase().includes(q) || c.cardId.toLowerCase().includes(q),
-      );
-    }
-    if (selectedCost != null) {
-      shown = shown.filter((c) => String(Math.max(0, Math.floor(c.cost))) === selectedCost);
-    }
-    if (selectedType) shown = shown.filter((c) => (c.type ?? '') === selectedType);
-    if (selectedAtk) {
-      shown = shown.filter((c) =>
-        selectedAtk === '6+' ? (c.attack ?? -1) >= 6 : String(c.attack ?? '') === selectedAtk,
-      );
-    }
-    if (selectedHp) {
-      shown = shown.filter((c) =>
-        selectedHp === '6+' ? (c.health ?? -1) >= 6 : String(c.health ?? '') === selectedHp,
-      );
-    }
-    if (selectedMech) shown = shown.filter((c) => (c.mechanics ?? []).includes(selectedMech!));
-
-    const pages = Math.max(1, Math.ceil(shown.length / GEN_PAGE));
-    if (page >= pages) page = pages - 1;
-    if (page < 0) page = 0;
-    const slice = shown.slice(page * GEN_PAGE, page * GEN_PAGE + GEN_PAGE);
-    const heading = `${genPoolHeading(dyn)} ×${shown.length}`;
-    listHost.replaceChildren();
-    if (slice.length > 0) {
-      listHost.append(...popRelGroup(heading, slice, slice.length > 8));
-    } else {
-      const head = document.createElement('div');
-      head.className = 'pop-title';
-      head.textContent = heading;
-      const empty = document.createElement('div');
-      empty.className = 'pop-rel-more';
-      empty.textContent = genPoolEmptyText(dyn);
-      listHost.append(head, empty);
-    }
-
-    chips.replaceChildren();
-    const costs = [...new Set(cards.map((c) => String(Math.max(0, Math.floor(c.cost)))))].sort(
-      (a, b) => Number(a) - Number(b),
-    );
-    if (costs.length > 1) {
-      appendChip(chips, t('pop.genPoolAll'), '', selectedCost ?? '', (next) => {
-        selectedCost = next === '' ? null : next;
-        page = 0;
-        paint();
-      });
-      for (const cost of costs) {
-        const n = cards.filter((c) => String(Math.max(0, Math.floor(c.cost))) === cost).length;
-        appendChip(chips, `${cost}×${n}`, cost, selectedCost, (next) => {
-          selectedCost = next;
-          page = 0;
-          paint();
-        });
-      }
-    }
-    const types = [...new Set(cards.map((c) => c.type).filter((x): x is string => !!x))].sort();
-    if (types.length > 1) {
-      for (const tp of types) {
-        appendChip(chips, genPoolBranchLabel(tp.toLowerCase()), tp, selectedType, (next) => {
-          selectedType = next;
-          page = 0;
-          paint();
-        });
-      }
-    }
-    const atks = [...new Set(cards.map((c) => c.attack).filter((n): n is number => n != null))];
-    if (atks.length > 1) {
-      const compact = atks.filter((n) => n < 6).sort((a, b) => a - b);
-      for (const n of compact) {
-        appendChip(chips, `ATK ${n}`, String(n), selectedAtk, (next) => {
-          selectedAtk = next;
-          page = 0;
-          paint();
-        });
-      }
-      if (atks.some((n) => n >= 6)) {
-        appendChip(chips, 'ATK 6+', '6+', selectedAtk, (next) => {
-          selectedAtk = next;
-          page = 0;
-          paint();
-        });
-      }
-    }
-    const hps = [...new Set(cards.map((c) => c.health).filter((n): n is number => n != null))];
-    if (hps.length > 1) {
-      const compact = hps.filter((n) => n < 6).sort((a, b) => a - b);
-      for (const n of compact) {
-        appendChip(chips, `HP ${n}`, String(n), selectedHp, (next) => {
-          selectedHp = next;
-          page = 0;
-          paint();
-        });
-      }
-      if (hps.some((n) => n >= 6)) {
-        appendChip(chips, 'HP 6+', '6+', selectedHp, (next) => {
-          selectedHp = next;
-          page = 0;
-          paint();
-        });
-      }
-    }
-    const mechCount = new Map<string, number>();
-    for (const c of cards) {
-      for (const m of c.mechanics ?? []) mechCount.set(m, (mechCount.get(m) ?? 0) + 1);
-    }
-    const mechs = [...mechCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
-    for (const [m, n] of mechs) {
-      appendChip(chips, `${m}×${n}`, m, selectedMech, (next) => {
-        selectedMech = next;
-        page = 0;
-        paint();
-      });
-    }
-
-    pager.replaceChildren();
-    if (shown.length > GEN_PAGE) {
-      const prev = document.createElement('button');
-      prev.type = 'button';
-      prev.className = 'pop-cost-chip';
-      prev.textContent = t('pop.genPoolPrev');
-      prev.disabled = page <= 0;
-      prev.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        page -= 1;
-        paint();
-      });
-      const info = document.createElement('span');
-      info.className = 'pop-rel-more';
-      info.textContent = fmt('pop.genPoolPage', { page: page + 1, pages });
-      const next = document.createElement('button');
-      next.type = 'button';
-      next.className = 'pop-cost-chip';
-      next.textContent = t('pop.genPoolNext');
-      next.disabled = page >= pages - 1;
-      next.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        page += 1;
-        paint();
-      });
-      pager.append(prev, info, next);
-    }
-
-    if (branches.length > 1) {
-      tabs.replaceChildren();
-      branches.forEach((b, i) => {
-        appendChip(tabs, `${genPoolBranchLabel(b.label)} ×${b.cards.length}`, String(i), String(branchIdx), (next) => {
-          branchIdx = Number(next ?? 0);
-          selectedCost = null;
-          selectedType = null;
-          selectedAtk = null;
-          selectedHp = null;
-          selectedMech = null;
-          page = 0;
-          paint();
-        });
-      });
-    }
-  };
-
-  if (branches.length > 1) wrap.append(tabs);
-  wrap.append(search, chips, listHost, pager);
-  paint();
-}
-
 /** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */
 function unknownRow(count: number): HTMLElement {
-  const row = document.createElement('div');
-  row.className = 'row unknown';
-  const shade = document.createElement('div');
-  shade.className = 'shade';
-  const gem = document.createElement('div');
-  gem.className = 'gem';
-  gem.textContent = '?';
-  const name = document.createElement('div');
-  name.className = 'name';
-  name.textContent = t('deck.unknown');
-  const cnt = document.createElement('div');
-  cnt.className = 'cnt';
-  cnt.textContent = `×${count}`;
-  row.append(shade, gem, name, cnt);
-  return row;
-}
-
-/** 与 overlayCounters.oraclePopKeys 同口径 */
-function oraclePopKeys(kind?: DynamicRelatedVM['oracleKind']): { title: string; empty: string; unknown: string } {
-  switch (kind) {
-    case 'mixtape':
-      return { title: 'pop.oracleMixtape', empty: 'pop.oracleMixtapeEmpty', unknown: 'pop.oracleMixtapeUnknown' };
-    case 'held3':
-      return { title: 'pop.oracleHeld', empty: 'pop.oracleHeldEmpty', unknown: 'pop.oracleIdUnknown' };
-    case 'fizzle':
-      return { title: 'pop.oracleFizzle', empty: 'pop.oracleFizzleEmpty', unknown: 'pop.oracleIdUnknown' };
-    case 'macaw':
-      return { title: 'pop.oracleMacaw', empty: 'pop.oracleMacawEmpty', unknown: 'pop.oracleIdUnknown' };
-    default:
-      return { title: 'pop.oracle', empty: 'pop.oracleEmpty', unknown: 'pop.oracleUnknown' };
-  }
-}
-
-/** 对局动态关联区块：备牌区 / 受影响的牌 / 已知抽牌池 */
-function dynamicSection(det: CardDetailVM): HTMLElement | null {
-  const dyn = det.dynamic;
-  if (!dyn) return null;
-  const emptyOk =
-    dyn.kind === 'drawpool' ||
-    dyn.kind === 'oracle' ||
-    dyn.kind === 'genpool' ||
-    !!(dyn.unknownCount && dyn.unknownCount > 0);
-  if (dyn.cards.length === 0 && !emptyOk) return null;
-  const wrap = document.createElement('div');
-  wrap.className = 'pop-related-wrap';
-  const oracleKeys = oraclePopKeys(dyn.oracleKind);
-  const title =
-    dyn.kind === 'sideboard'
-      ? t('pop.sideboard')
-      : dyn.kind === 'drawpool'
-        ? t('pop.drawPool')
-        : dyn.kind === 'genpool'
-          ? dyn.cards.length > 0
-            ? `${t('pop.genPool')} ×${dyn.cards.length}`
-            : t('pop.genPool')
-          : dyn.kind === 'oracle'
-            ? t(oracleKeys.title)
-            : t('pop.affected');
-  if (dyn.kind === 'genpool') {
-    appendGenPoolSection(wrap, dyn);
-  } else if (dyn.cards.length > 0) {
-    wrap.append(...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX), dyn.cards.length > 8));
-  } else if (dyn.kind === 'drawpool' || dyn.kind === 'oracle') {
-    const head = document.createElement('div');
-    head.className = 'pop-title';
-    head.textContent = title;
-    wrap.append(head);
-    // 已观测但全部无法识别时只显示 unknown 行，避免与绝对空态并列
-    if (!(dyn.unknownCount && dyn.unknownCount > 0)) {
-      const empty = document.createElement('div');
-      empty.className = 'pop-rel-more';
-      empty.textContent = t(dyn.kind === 'oracle' ? oracleKeys.empty : 'pop.drawPoolEmpty');
-      wrap.append(empty);
-    }
-  }
-  if (dyn.unknownCount && dyn.unknownCount > 0) {
-    const u = document.createElement('div');
-    u.className = 'pop-rel-more';
-    const unknownKey =
-      dyn.kind === 'oracle' ? oracleKeys.unknown : 'pop.affectedUnknown';
-    u.textContent = fmt(unknownKey, { n: dyn.unknownCount });
-    wrap.append(u);
-  }
-  return wrap;
-}
-
-/** 衍生/相关卡区块：来源（母卡）与衍生物分组展示，长列表自动双列并截断 */
-function relatedSection(det: CardDetailVM): HTMLElement | null {
-  const parents = det.parents;
-  const tokens = det.related;
-  const total = parents.length + tokens.length;
-  if (total === 0) return null;
-
-  const wrap = document.createElement('div');
-  wrap.className = 'pop-related-wrap';
-  const twoCol = total > 8;
-  const shownParents = parents.slice(0, POP_REL_MAX);
-  const shownTokens = tokens.slice(0, POP_REL_MAX - shownParents.length);
-  wrap.append(...popRelGroup(t('pop.sources'), shownParents, twoCol));
-  const tokenTitle = tokens.length > 1 ? `${t('pop.related')} ×${tokens.length}` : t('pop.related');
-  wrap.append(...popRelGroup(tokenTitle, shownTokens, twoCol));
-  const hidden = total - shownParents.length - shownTokens.length;
-  if (hidden > 0) {
-    const more = document.createElement('div');
-    more.className = 'pop-rel-more';
-    more.textContent = fmt('pop.more', { n: hidden });
-    wrap.append(more);
-  }
-  return wrap;
-}
-
-async function showCardPop(cardId: string, anchor: HTMLElement): Promise<void> {
-  hoverCardId = cardId;
-  hoverAnchor = anchor;
-  const rowName = anchor.querySelector('.name')?.textContent ?? cardId;
-  const rowCost = anchor.querySelector('.gem')?.textContent ?? '?';
-  const premium = parseInt(anchor.dataset.premium ?? '0', 10) || 0;
-
-  cardPop.innerHTML = '';
-  const art = document.createElement('div');
-  art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
-  const img = document.createElement('img');
-  img.decoding = 'async';
-  img.src = `https://art.hearthstonejson.com/v1/render/latest/${artLocale()}/256x/${encodeURIComponent(cardId)}.png`;
-  img.alt = rowName;
-  // 卡图异步加载：加载完尺寸才确定，需重新按视口裁剪+定位（否则加载前测得偏矮而溢出）
-  img.onload = () => {
-    if (hoverCardId === cardId && hoverAnchor && document.contains(hoverAnchor)) positionPop(hoverAnchor);
-  };
-  img.onerror = () => {
-    art.innerHTML = '';
-    art.append(fallbackText(rowName, rowCost));
-  };
-  art.append(img);
-  cardPop.append(art);
-  if (premium > 0) {
-    const q = document.createElement('div');
-    q.className = `pop-quality qm-${premium}`;
-    q.textContent = `${QUALITY_GLYPH[premium] ?? '★'} ${t(`quality.${premium}`)}`;
-    cardPop.append(q);
-  }
-  cardPop.classList.remove('hidden');
-  positionPop(anchor);
-
-  const det = await window.api.getCardDetails(cardId, premium);
-  if (hoverCardId !== cardId) return;
-  // 金色卡：官网提供金色卡图时替换
-  if (premium === 1 && det.goldImage) img.src = det.goldImage;
-
-  const name = det.card?.name ?? rowName;
-  const cost = det.card?.cost ?? rowCost;
-  img.onerror = () => {
-    art.innerHTML = '';
-    art.append(fallbackText(name, cost));
-  };
-  img.alt = name;
-
-  cardPop.querySelector('.pop-related-wrap')?.remove();
-  // 未知生成牌：用创建者的 related 作为「可能的牌」池
-  if (anchor.dataset.possiblePool === '1') {
-    const pool = det.related;
-    if (pool.length > 0) {
-      const wrap = document.createElement('div');
-      wrap.className = 'pop-related-wrap';
-      const twoCol = pool.length > 8;
-      const shown = pool.slice(0, POP_REL_MAX);
-      wrap.append(...popRelGroup(t('pop.possiblePool'), shown, twoCol));
-      const hidden = pool.length - shown.length;
-      if (hidden > 0) {
-        const more = document.createElement('div');
-        more.className = 'pop-rel-more';
-        more.textContent = fmt('pop.more', { n: hidden });
-        wrap.append(more);
-      }
-      cardPop.append(wrap);
-    }
-  } else {
-    const rel = relatedSection(det);
-    if (rel) cardPop.append(rel);
-  }
-  const dyn = dynamicSection(det);
-  if (dyn) cardPop.append(dyn);
-  // 本地 meta 表现（有数据才显示）
-  cardPop.querySelector('.pop-meta')?.remove();
-  const meta = metaOf(cardId);
-  if (meta && (meta.wr != null || meta.mullKeep != null)) {
-    const line = document.createElement('div');
-    line.className = 'pop-meta';
-    const sample = state?.metaStatsSample ? ` · ${t('meta.sampleTag')}` : '';
-    line.textContent =
-      fmt('meta.line', {
-        wr: meta.wr != null ? metaNum(meta.wr) : '—',
-        mullKeep: meta.mullKeep != null ? metaNum(meta.mullKeep) : '—',
-      }) + sample;
-    cardPop.append(line);
-  }
-  // 等待详情期间面板可能已重建：闭包捕获的 anchor 可能已脱离 DOM（reconcileCardPop 已换新锚点），
-  // 用最新 hoverAnchor 定位（对齐主窗口做法）；锚点丢失则收起，避免大图按旧矩形跳位
-  if (hoverAnchor && document.contains(hoverAnchor)) positionPop(hoverAnchor);
-  else hideCardPop();
-}
-
-function bindCardHover(container: HTMLElement): void {
-  // 委托绑在稳定容器上（#deck-body 等），重建 innerHTML 不会累积监听器
-  container.addEventListener('mouseover', (e) => {
-    const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
-    if (!row || !container.contains(row)) return;
-    const from = e.relatedTarget as HTMLElement | null;
-    if (from && row.contains(from)) return;
-    const cardId = row.dataset.cardId!;
-    if (hoverTimer) clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => {
-      void showCardPop(cardId, row);
-    }, 250);
-  });
-  container.addEventListener('mouseout', (e) => {
-    const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
-    if (!row || !container.contains(row)) return;
-    const to = e.relatedTarget as HTMLElement | null;
-    if (to && row.contains(to)) return;
-    if (hoverTimer) {
-      clearTimeout(hoverTimer);
-      hoverTimer = null;
-    }
-    // 移入另一张带 cardId 的行时由对方 mouseover 接管；移入池浏览器控件则保持弹层
-    if (to?.closest?.('#card-pop')) return;
-    if (!to?.closest?.('[data-card-id]')) hideCardPop();
-  });
-  container.addEventListener('scroll', () => hideCardPop(), { passive: true });
+  return buildUnknownRow('row', count);
 }
 
 /* ---------- 拖拽 / 拉伸 / 鼠标穿透 ---------- */
@@ -3467,11 +4054,16 @@ function setIgnore(ignore: boolean): void {
   const finalIgnore = state?.settings.clickThroughLocked ? true : ignore;
   if (finalIgnore === lastIgnoreSent) return;
   lastIgnoreSent = finalIgnore;
-  void window.api.overlaySetIgnore(finalIgnore);
+  void api.overlaySetIgnore(finalIgnore);
 }
 
 /** 以指针捕获开始拖拽：指针移出窗口仍持续收到 move/up，不会卡在拖拽态 */
-function startDrag(panel: HTMLElement, key: DragPosKey, captureEl: HTMLElement, e: PointerEvent): void {
+function startDrag(
+  panel: HTMLElement,
+  key: DragPosKey,
+  captureEl: HTMLElement,
+  e: PointerEvent,
+): void {
   try {
     captureEl.setPointerCapture(e.pointerId);
   } catch {
@@ -3491,7 +4083,7 @@ function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLElement): vo
   // 独立窗口用标题栏拖动窗口本身（-webkit-app-region），禁用面板绝对拖拽
   if (soloPanel) return;
   // 默认用标题栏作把手；显式传入 handle（如手牌标记条的专属手柄）时只有手柄可拖
-  const header = handle ?? ((panel.querySelector('.panel-header') as HTMLElement) ?? panel);
+  const header = handle ?? (panel.querySelector('.panel-header') as HTMLElement) ?? panel;
   header.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -3549,7 +4141,7 @@ function commitDrag(): void {
         y: Math.max(0, Math.min(1, el.offsetTop / Math.max(1, innerHeight))),
       }
     : { x: el.offsetLeft, y: el.offsetTop };
-  void window.api.setSetting({ [key]: pos } as Partial<AppSettings>);
+  void api.setSetting({ [key]: pos } as Partial<AppSettings>);
 }
 
 /** 提交拉伸（保存尺寸），与 commitDrag 同为统一出口 */
@@ -3559,9 +4151,10 @@ function commitResize(): void {
   resize = null;
   releaseCapture(pointerId, captureEl);
   const w = Math.max(220, Math.min(el.offsetWidth, 420));
-  const prev = key === 'overlaySizeDeck' ? state?.settings.overlaySizeDeck : state?.settings.overlaySizeOpp;
+  const prev =
+    key === 'overlaySizeDeck' ? state?.settings.overlaySizeDeck : state?.settings.overlaySizeOpp;
   const h = hTouched ? Math.max(160, el.offsetHeight) : (prev?.h ?? -1);
-  void window.api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
+  void api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
 }
 
 function commitPointerOps(): void {
@@ -3571,8 +4164,10 @@ function commitPointerOps(): void {
 
 function updateIgnoreAt(x: number, y: number): void {
   const el = document.elementFromPoint(x, y);
-  // 可交互元素必须在 .panel 内；池浏览器控件挂在 #card-pop 上，单独放行点击
-  setIgnore(!el?.closest('.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip'));
+  // 与 overlayCounters.OVERLAY_IGNORE_CLOSEST_SEL 同口径
+  setIgnore(
+    !el?.closest('.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip'),
+  );
 }
 
 document.addEventListener('pointermove', (e) => {
@@ -3584,6 +4179,7 @@ document.addEventListener('pointermove', (e) => {
     }
   }
   if (drag) {
+    // 与 overlayCounters.overlayDragPos 同口径（边距 60）
     const x = Math.max(0, Math.min(e.clientX - drag.dx, innerWidth - 60));
     const y = Math.max(0, Math.min(e.clientY - drag.dy, innerHeight - 60));
     drag.el.style.left = `${x}px`;
@@ -3594,6 +4190,7 @@ document.addEventListener('pointermove', (e) => {
     const scale = state?.settings.overlayScale ?? 1;
     const dw = (e.clientX - resize.startX) / scale;
     const dh = (e.clientY - resize.startY) / scale;
+    // 与 overlayCounters.overlayResizeWidth 同口径（220–420）
     const w = Math.max(220, Math.min(resize.startW + dw, 420));
     resize.el.style.width = `${w}px`;
     if (Math.abs(dh) >= 3) resize.hTouched = true;
@@ -3635,7 +4232,7 @@ async function main(): Promise<void> {
     if (soloPanel === 'deck') oppPanel.classList.add('hidden');
     else deckPanel.classList.add('hidden');
   }
-  state = await window.api.getState();
+  state = await api.getState();
   lastOverlayMyTurn = !!(state.game.inGame && state.game.myTurn);
   noteStreamerGameFlow(state.game.inGame, !!state.settings.streamerMode);
   bindDrag(deckPanel, 'overlayPosDeck');
@@ -3659,17 +4256,18 @@ async function main(): Promise<void> {
       // chip 悬停/按下不触发拖拽；按住 Alt 时放行给标记条的整体拖拽
       if (!e.altKey) e.stopPropagation();
     });
-    bindCardHover(handMarksStrip);
+    cardPopCtl.bindHoverContainer(handMarksStrip);
   }
   // 独立窗口由 OS 缩放，不再绑面板内拉伸把手
   if (!soloPanel) {
     bindResize(deckPanel, 'overlaySizeDeck');
     bindResize(oppPanel, 'overlaySizeOpp');
   }
-  bindCardHover($('#deck-body'));
-  bindCardHover($('#opp-body'));
-  if (bgPanel) bindCardHover($('#bg-body'));
-  if (arenaDraftPanel) bindCardHover($('#arena-draft-body'));
+  // 悬停大图：事件委托绑在各稳定 body 容器上（滚动时收起）
+  cardPopCtl.bindHoverContainer($('#deck-body'));
+  cardPopCtl.bindHoverContainer($('#opp-body'));
+  if (bgPanel) cardPopCtl.bindHoverContainer($('#bg-body'));
+  if (arenaDraftPanel) cardPopCtl.bindHoverContainer($('#arena-draft-body'));
   // 捕获阶段监听 img load：卡条若改为 <img> 或弹窗外图片撑高时重测缩放（只绑一次）
   bindBodyLoadRefit(deckPanel);
   bindBodyLoadRefit(oppPanel);
@@ -3677,7 +4275,7 @@ async function main(): Promise<void> {
   window.addEventListener('resize', () => scheduleRender());
   ensureTurnElapsedTimer();
   render();
-  window.api.onState((s) => {
+  api.onState((s) => {
     if (state && s.seq <= state.seq) return;
     const prevTurn = lastOverlayMyTurn;
     state = s;
@@ -3691,7 +4289,7 @@ async function main(): Promise<void> {
     scheduleRender();
     updateTurnElapsed();
   });
-  window.api.rendererReady();
+  api.rendererReady();
 }
 
 /** WebAudio 两声提示：880Hz / 1320Hz 各 120ms，音量随设置（默认 0.5） */
@@ -3699,10 +4297,13 @@ let chimeCtx: AudioContext | null = null;
 
 function playTurnChime(): void {
   try {
+    // 与 overlayCounters.turnChimeVolume 同口径（缺省 0.5，夹在 0.05–1）
     const vol = Math.min(1, Math.max(0.05, state?.settings.turnSoundVolume ?? 0.5));
     // 复用单例 AudioContext：每回合 new + close 会反复建销音频线程
     if (!chimeCtx) {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       chimeCtx = new Ctx();
     }
     const ctx = chimeCtx;

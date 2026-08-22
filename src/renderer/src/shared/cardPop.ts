@@ -1,0 +1,661 @@
+/**
+ * 悬停卡牌大图弹层（app.ts / overlay.ts 共用）：
+ * - 相关卡/衍生卡/动态关联区块（含约 200 行的生成池浏览器）为两窗口逐字同款，直接共享；
+ * - showCardPop / hideCardPop / reconcile / hover 委托的两窗口差异
+ *   （定位函数、锚点查找范围、异步卡图重定位、possiblePool、meta 行、
+ *   详情返回时锚点丢失的策略）经 CardPopConfig 注入，行为与原实现逐点等价。
+ */
+
+import { t, fmt, artLocale } from './i18n.js';
+import { hsArtTileUrl, hsArtRenderUrl } from './dom.js';
+import { QUALITY_GLYPH, rarityClass, premiumTier } from './cardRow.js';
+
+/** 弹窗一次最多展示的相关卡数量（弹窗不可滚动，超出部分以"还有 N 张"提示） */
+/** 与 overlayCounters.POP_REL_MAX / GEN_PAGE 同口径 */
+export const POP_REL_MAX = 16;
+export const GEN_PAGE = 16;
+
+export function fallbackText(name: string, cost: number | string): HTMLElement {
+  const fb = document.createElement('div');
+  fb.className = 'pop-fallback';
+  fb.textContent = `${cost} ${name}`;
+  return fb;
+}
+
+/** 与 overlayCounters.genPoolHeadingKey 同口径 */
+function genPoolHeading(dyn: NonNullable<CardDetailVM['dynamic']>): string {
+  switch (dyn.poolSource) {
+    case 'deck':
+      return t('pop.genPoolDeck');
+    case 'hand':
+      return t('pop.genPoolHand');
+    case 'died':
+      return t('pop.genPoolDied');
+    case 'oppDied':
+      return t('pop.genPoolOppDied');
+    case 'oppDeck':
+      return t('pop.genPoolOppDeck');
+    case 'oppClass':
+      return t('pop.genPoolOppClass');
+    case 'played':
+      return t('pop.genPoolPlayed');
+    case 'oppPlayed':
+      return t('pop.genPoolOppPlayed');
+    case 'discarded':
+      return t('pop.genPoolDiscarded');
+    default:
+      return t('pop.genPool');
+  }
+}
+
+/** 与 overlayCounters.i18nKeyOrRaw 同口径 */
+function genPoolBranchLabel(label: string): string {
+  const key = `pop.pool_${label}`;
+  const translated = t(key);
+  return translated === key ? label : translated;
+}
+
+/** 与 overlayCounters.genPoolEmptyKey 同口径 */
+function genPoolEmptyText(dyn: NonNullable<CardDetailVM['dynamic']>): string {
+  if (dyn.poolSource === 'oppDeck') return t('pop.genPoolNeedOppDeck');
+  if (dyn.poolSource === 'oppClass') return t('pop.genPoolNeedOppClass');
+  if (dyn.poolSource === 'played') return t('pop.genPoolPlayedEmpty');
+  if (dyn.poolSource === 'oppPlayed') return t('pop.genPoolOppPlayedEmpty');
+  if (dyn.poolSource === 'discarded') return t('pop.genPoolDiscardedEmpty');
+  return t('pop.genPoolEmpty');
+}
+
+function appendChip(
+  host: HTMLElement,
+  label: string,
+  key: string,
+  selected: string | null,
+  onPick: (next: string | null) => void,
+): void {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pop-cost-chip' + (selected === key ? ' active' : '');
+  btn.textContent = label;
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onPick(selected === key ? null : key);
+  });
+  host.append(btn);
+}
+
+/** 相关卡"卡条"：卡图背景 + 法力水晶（稀有度配色）+ 卡名 */
+function popRelRow(c: CardLiteVM): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'pop-rel-row';
+  row.style.backgroundImage = `url(${hsArtTileUrl(c.cardId)})`;
+  const shade = document.createElement('div');
+  shade.className = 'shade';
+  const gem = document.createElement('div');
+  gem.className = 'gem' + rarityClass(c.rarity);
+  gem.textContent = String(c.cost);
+  const name = document.createElement('div');
+  name.className = 'name';
+  name.textContent = c.name;
+  row.append(shade, gem, name);
+  return row;
+}
+
+export function popRelGroup(title: string, cards: CardLiteVM[], twoCol: boolean): HTMLElement[] {
+  if (cards.length === 0) return [];
+  const head = document.createElement('div');
+  head.className = 'pop-title';
+  head.textContent = title;
+  const grid = document.createElement('div');
+  grid.className = 'pop-rel-grid' + (twoCol ? ' two-col' : '');
+  for (const c of cards) grid.append(popRelRow(c));
+  return [head, grid];
+}
+
+export function appendGenPoolSection(
+  wrap: HTMLElement,
+  dyn: NonNullable<CardDetailVM['dynamic']>,
+): void {
+  const branches = dyn.branches ?? [];
+  let branchIdx = 0;
+  let selectedCost: string | null = null;
+  let selectedType: string | null = null;
+  let selectedAtk: string | null = null;
+  let selectedHp: string | null = null;
+  let selectedMech: string | null = null;
+  let query = '';
+  let page = 0;
+
+  const tabs = document.createElement('div');
+  tabs.className = 'pop-cost-chips';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.className = 'pop-gen-search';
+  search.placeholder = t('pop.genPoolSearch');
+  search.addEventListener('input', () => {
+    query = search.value.trim();
+    page = 0;
+    paint();
+  });
+  search.addEventListener('click', (e) => e.stopPropagation());
+  const chips = document.createElement('div');
+  chips.className = 'pop-cost-chips';
+  const listHost = document.createElement('div');
+  const pager = document.createElement('div');
+  pager.className = 'pop-gen-pager';
+
+  const activeCards = (): CardLiteVM[] =>
+    branches.length > 0 ? (branches[branchIdx]?.cards ?? []) : dyn.cards;
+
+  const paint = (): void => {
+    const cards = activeCards();
+    let shown = cards;
+    if (query) {
+      const q = query.toLowerCase();
+      shown = shown.filter(
+        (c) => c.name.toLowerCase().includes(q) || c.cardId.toLowerCase().includes(q), // genPoolQueryMatch
+      );
+    }
+    if (selectedCost != null) {
+      shown = shown.filter((c) => String(Math.max(0, Math.floor(c.cost))) === selectedCost);
+    }
+    if (selectedType) shown = shown.filter((c) => (c.type ?? '') === selectedType);
+    if (selectedAtk) {
+      shown = shown.filter(
+        (c) =>
+          selectedAtk === '6+' ? (c.attack ?? -1) >= 6 : String(c.attack ?? '') === selectedAtk, // genPoolStatMatch
+      );
+    }
+    if (selectedHp) {
+      shown = shown.filter((c) =>
+        selectedHp === '6+' ? (c.health ?? -1) >= 6 : String(c.health ?? '') === selectedHp,
+      );
+    }
+    if (selectedMech) shown = shown.filter((c) => (c.mechanics ?? []).includes(selectedMech!));
+
+    const pages = Math.max(1, Math.ceil(shown.length / GEN_PAGE));
+    if (page >= pages) page = pages - 1;
+    if (page < 0) page = 0;
+    const slice = shown.slice(page * GEN_PAGE, page * GEN_PAGE + GEN_PAGE);
+    const heading = `${genPoolHeading(dyn)} ×${shown.length}`;
+    listHost.replaceChildren();
+    if (slice.length > 0) {
+      listHost.append(...popRelGroup(heading, slice, slice.length > 8));
+    } else {
+      const head = document.createElement('div');
+      head.className = 'pop-title';
+      head.textContent = heading;
+      const empty = document.createElement('div');
+      empty.className = 'pop-rel-more';
+      empty.textContent = genPoolEmptyText(dyn);
+      listHost.append(head, empty);
+    }
+
+    chips.replaceChildren();
+    const costs = [...new Set(cards.map((c) => String(Math.max(0, Math.floor(c.cost)))))].sort(
+      (a, b) => Number(a) - Number(b),
+    );
+    if (costs.length > 1) {
+      appendChip(chips, t('pop.genPoolAll'), '', selectedCost ?? '', (next) => {
+        selectedCost = next === '' ? null : next;
+        page = 0;
+        paint();
+      });
+      for (const cost of costs) {
+        const n = cards.filter((c) => String(Math.max(0, Math.floor(c.cost))) === cost).length;
+        appendChip(chips, `${cost}×${n}`, cost, selectedCost, (next) => {
+          selectedCost = next;
+          page = 0;
+          paint();
+        });
+      }
+    }
+    const types = [...new Set(cards.map((c) => c.type).filter((x): x is string => !!x))].sort();
+    if (types.length > 1) {
+      for (const tp of types) {
+        appendChip(chips, genPoolBranchLabel(tp.toLowerCase()), tp, selectedType, (next) => {
+          selectedType = next;
+          page = 0;
+          paint();
+        });
+      }
+    }
+    const atks = [...new Set(cards.map((c) => c.attack).filter((n): n is number => n != null))];
+    if (atks.length > 1) {
+      const compact = atks.filter((n) => n < 6).sort((a, b) => a - b);
+      for (const n of compact) {
+        appendChip(chips, fmt('pop.atkN', { n }), String(n), selectedAtk, (next) => {
+          selectedAtk = next;
+          page = 0;
+          paint();
+        });
+      }
+      if (atks.some((n) => n >= 6)) {
+        appendChip(chips, t('pop.atk6plus'), '6+', selectedAtk, (next) => {
+          selectedAtk = next;
+          page = 0;
+          paint();
+        });
+      }
+    }
+    const hps = [...new Set(cards.map((c) => c.health).filter((n): n is number => n != null))];
+    if (hps.length > 1) {
+      const compact = hps.filter((n) => n < 6).sort((a, b) => a - b);
+      for (const n of compact) {
+        appendChip(chips, fmt('pop.hpN', { n }), String(n), selectedHp, (next) => {
+          selectedHp = next;
+          page = 0;
+          paint();
+        });
+      }
+      if (hps.some((n) => n >= 6)) {
+        appendChip(chips, t('pop.hp6plus'), '6+', selectedHp, (next) => {
+          selectedHp = next;
+          page = 0;
+          paint();
+        });
+      }
+    }
+    const mechCount = new Map<string, number>();
+    for (const c of cards) {
+      for (const m of c.mechanics ?? []) mechCount.set(m, (mechCount.get(m) ?? 0) + 1);
+    }
+    const mechs = [...mechCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    for (const [m, n] of mechs) {
+      appendChip(chips, `${m}×${n}`, m, selectedMech, (next) => {
+        selectedMech = next;
+        page = 0;
+        paint();
+      });
+    }
+
+    pager.replaceChildren();
+    if (shown.length > GEN_PAGE) {
+      const prev = document.createElement('button');
+      prev.type = 'button';
+      prev.className = 'pop-cost-chip';
+      prev.textContent = t('pop.genPoolPrev');
+      prev.disabled = page <= 0;
+      prev.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        page -= 1;
+        paint();
+      });
+      const info = document.createElement('span');
+      info.className = 'pop-rel-more';
+      info.textContent = fmt('pop.genPoolPage', { page: page + 1, pages });
+      const next = document.createElement('button');
+      next.type = 'button';
+      next.className = 'pop-cost-chip';
+      next.textContent = t('pop.genPoolNext');
+      next.disabled = page >= pages - 1;
+      next.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        page += 1;
+        paint();
+      });
+      pager.append(prev, info, next);
+    }
+
+    if (branches.length > 1) {
+      tabs.replaceChildren();
+      branches.forEach((b, i) => {
+        appendChip(
+          tabs,
+          `${genPoolBranchLabel(b.label)} ×${b.cards.length}`,
+          String(i),
+          String(branchIdx),
+          (next) => {
+            branchIdx = Number(next ?? 0);
+            selectedCost = null;
+            selectedType = null;
+            selectedAtk = null;
+            selectedHp = null;
+            selectedMech = null;
+            page = 0;
+            paint();
+          },
+        );
+      });
+    }
+  };
+
+  if (branches.length > 1) wrap.append(tabs);
+  wrap.append(search, chips, listHost, pager);
+  paint();
+}
+
+/** 与 overlayCounters.oraclePopKeys 同口径 */
+function oraclePopKeys(kind?: DynamicRelatedVM['oracleKind']): {
+  title: string;
+  empty: string;
+  unknown: string;
+} {
+  switch (kind) {
+    case 'mixtape':
+      return {
+        title: 'pop.oracleMixtape',
+        empty: 'pop.oracleMixtapeEmpty',
+        unknown: 'pop.oracleMixtapeUnknown',
+      };
+    case 'held3':
+      return {
+        title: 'pop.oracleHeld',
+        empty: 'pop.oracleHeldEmpty',
+        unknown: 'pop.oracleIdUnknown',
+      };
+    case 'fizzle':
+      return {
+        title: 'pop.oracleFizzle',
+        empty: 'pop.oracleFizzleEmpty',
+        unknown: 'pop.oracleIdUnknown',
+      };
+    case 'macaw':
+      return {
+        title: 'pop.oracleMacaw',
+        empty: 'pop.oracleMacawEmpty',
+        unknown: 'pop.oracleIdUnknown',
+      };
+    default:
+      return { title: 'pop.oracle', empty: 'pop.oracleEmpty', unknown: 'pop.oracleUnknown' };
+  }
+}
+
+/** 对局动态关联区块：备牌区 / 受影响的牌 / 已知抽牌池 */
+export function dynamicSection(det: CardDetailVM): HTMLElement | null {
+  const dyn = det.dynamic;
+  if (!dyn) return null;
+  const emptyOk =
+    dyn.kind === 'drawpool' ||
+    dyn.kind === 'oracle' ||
+    dyn.kind === 'genpool' ||
+    !!(dyn.unknownCount && dyn.unknownCount > 0); // dynamicEmptyOk
+  if (dyn.cards.length === 0 && !emptyOk) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'pop-related-wrap';
+  const oracleKeys = oraclePopKeys(dyn.oracleKind);
+  const affectTitle =
+    dyn.affectKind === 'costReduce'
+      ? t('pop.costReduce')
+      : dyn.affectKind === 'buff'
+        ? t('pop.deckBuff')
+        : '';
+  const title =
+    dyn.kind === 'sideboard'
+      ? t('pop.sideboard')
+      : affectTitle
+        ? affectTitle
+        : dyn.kind === 'drawpool'
+          ? t('pop.drawPool')
+          : dyn.kind === 'genpool'
+            ? dyn.cards.length > 0
+              ? `${t('pop.genPool')} ×${dyn.cards.length}`
+              : t('pop.genPool')
+            : dyn.kind === 'oracle'
+              ? t(oracleKeys.title)
+              : t('pop.affected');
+  if (dyn.kind === 'genpool') {
+    appendGenPoolSection(wrap, dyn);
+  } else if (dyn.cards.length > 0) {
+    wrap.append(...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX), dyn.cards.length > 8)); // popRelTwoCol
+  } else if (dyn.kind === 'drawpool' || dyn.kind === 'oracle') {
+    const head = document.createElement('div');
+    head.className = 'pop-title';
+    head.textContent = title;
+    wrap.append(head);
+    // 已观测但全部无法识别时只显示 unknown 行，避免与绝对空态并列
+    if (!(dyn.unknownCount && dyn.unknownCount > 0)) {
+      const empty = document.createElement('div');
+      empty.className = 'pop-rel-more';
+      empty.textContent = t(dyn.kind === 'oracle' ? oracleKeys.empty : 'pop.drawPoolEmpty');
+      wrap.append(empty);
+    }
+  }
+  if (dyn.unknownCount && dyn.unknownCount > 0) {
+    const u = document.createElement('div');
+    u.className = 'pop-rel-more';
+    const unknownKey = dyn.kind === 'oracle' ? oracleKeys.unknown : 'pop.affectedUnknown';
+    u.textContent = fmt(unknownKey, { n: dyn.unknownCount });
+    wrap.append(u);
+  }
+  return wrap;
+}
+
+/** 衍生/相关卡区块：来源（母卡）与衍生物分组展示，长列表自动双列并截断 */
+export function relatedSection(det: CardDetailVM): HTMLElement | null {
+  const parents = det.parents;
+  const tokens = det.related;
+  const total = parents.length + tokens.length;
+  if (total === 0) return null;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'pop-related-wrap';
+  const twoCol = total > 8;
+  const shownParents = parents.slice(0, POP_REL_MAX);
+  const shownTokens = tokens.slice(0, POP_REL_MAX - shownParents.length);
+  wrap.append(...popRelGroup(t('pop.sources'), shownParents, twoCol));
+  const tokenTitle = tokens.length > 1 ? `${t('pop.related')} ×${tokens.length}` : t('pop.related');
+  wrap.append(...popRelGroup(tokenTitle, shownTokens, twoCol));
+  const hidden = total - shownParents.length - shownTokens.length; // relatedHiddenCount
+  if (hidden > 0) {
+    const more = document.createElement('div');
+    more.className = 'pop-rel-more';
+    more.textContent = fmt('pop.more', { n: hidden });
+    wrap.append(more);
+  }
+  return wrap;
+}
+
+/* ---------- 悬停弹层控制器 ---------- */
+
+export interface CardPopConfig {
+  /** 弹层根元素（#main-card-pop / #card-pop） */
+  pop: HTMLElement;
+  /** 弹层选择器：mouseout 落点在弹层内时保持显示 */
+  popSelector: string;
+  /** 悬浮层专用：mouseleave 弹层时落点仍在弹层内则保持（主窗无此守卫） */
+  guardPopLeave?: boolean;
+  /** 定位函数（主窗 positionMainPop / 悬浮层 positionPop 含视口裁剪） */
+  position: (anchor: HTMLElement) => void;
+  /** 重建后按 cardId 找回锚点（主窗限当前 tab；悬浮层全文档 + 无 CSS.escape 回退） */
+  findAnchor: (cardId: string) => HTMLElement | null;
+  getCardDetails: (cardId: string, premium?: number) => Promise<CardDetailVM>;
+  /** 悬浮层：img.decoding='async' + onload 后重定位（加载前测得偏矮会溢出） */
+  asyncArt?: boolean;
+  /** 悬浮层：anchor.dataset.possiblePool==='1' 时用创建者 related 作「可能的牌」池 */
+  possiblePool?: boolean;
+  /** 悬浮层：详情就绪后追加本地 meta 行（无数据返回 null） */
+  buildMetaLine?: (cardId: string) => HTMLElement | null;
+  /** 详情返回时锚点已脱离 DOM：true=收起（悬浮层），false=退回旧锚定位（主窗） */
+  hideWhenDetailAnchorLost: boolean;
+  /** 详情到达后回调（协同高亮；anchor 用于读取 possibleIds） */
+  onDetails?: (cardId: string, det: CardDetailVM, anchor: HTMLElement) => void;
+  onHide?: () => void;
+}
+
+export interface CardPopController {
+  show(cardId: string, anchor: HTMLElement): Promise<void>;
+  hide(): void;
+  /**
+   * 重渲染后维持弹层：同一张牌仍在时重新锚定并跟随新行位置，
+   * 已消失才隐藏（对局中状态频繁广播时不再闪烁/秒消）。
+   */
+  reconcile(): void;
+  /** 当前悬停中的 cardId；无悬停为 null */
+  activeCardId(): string | null;
+  /** hover 事件委托绑到稳定容器上（重建 innerHTML 不会累积监听器） */
+  bindHoverContainer(container: HTMLElement): void;
+}
+
+export function createCardPop(cfg: CardPopConfig): CardPopController {
+  let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+  let hoverCardId: string | null = null;
+  let hoverAnchor: HTMLElement | null = null;
+  const pop = cfg.pop;
+
+  function hide(): void {
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    hoverCardId = null;
+    hoverAnchor = null;
+    pop.classList.add('hidden');
+    pop.innerHTML = '';
+    cfg.onHide?.();
+  }
+
+  function reconcile(): void {
+    if (!hoverCardId || pop.classList.contains('hidden')) return;
+    const row = cfg.findAnchor(hoverCardId);
+    if (row) {
+      hoverAnchor = row;
+      cfg.position(row);
+    } else {
+      hide();
+    }
+  }
+
+  async function show(cardId: string, anchor: HTMLElement): Promise<void> {
+    hoverCardId = cardId;
+    hoverAnchor = anchor;
+    const rowName = anchor.querySelector('.name')?.textContent ?? cardId;
+    const rowCost = anchor.querySelector('.gem')?.textContent ?? '?';
+    // dataset 回读过 premium 白名单：越界值不进 pq-/qm- className（纵深防御）
+    const premium = premiumTier(parseInt(anchor.dataset.premium ?? '0', 10) || 0);
+
+    pop.innerHTML = '';
+    const art = document.createElement('div');
+    art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
+    const img = document.createElement('img');
+    if (cfg.asyncArt) {
+      img.decoding = 'async';
+      // 卡图异步加载：加载完尺寸才确定，需重新按视口裁剪+定位
+      img.onload = () => {
+        if (hoverCardId === cardId && hoverAnchor && document.contains(hoverAnchor))
+          cfg.position(hoverAnchor);
+      };
+    }
+    img.src = hsArtRenderUrl(artLocale(), cardId); // hsArtRenderUrl
+    img.alt = rowName;
+    img.onerror = () => {
+      art.innerHTML = '';
+      art.append(fallbackText(rowName, rowCost));
+    };
+    art.append(img);
+    pop.append(art);
+    if (premium > 0) {
+      const q = document.createElement('div');
+      q.className = `pop-quality qm-${premium}`;
+      q.textContent = `${QUALITY_GLYPH[premium] ?? '★'} ${t(`quality.${premium}`)}`;
+      pop.append(q);
+    }
+    pop.classList.remove('hidden');
+    cfg.position(anchor);
+
+    const det = await cfg.getCardDetails(cardId, premium);
+    if (hoverCardId !== cardId) return;
+    cfg.onDetails?.(cardId, det, hoverAnchor ?? anchor);
+    // 金色卡：官网提供金色卡图时替换
+    if (premium === 1 && det.goldImage) img.src = det.goldImage;
+
+    const name = det.card?.name ?? rowName;
+    const cost = det.card?.cost ?? rowCost;
+    img.onerror = () => {
+      art.innerHTML = '';
+      art.append(fallbackText(name, cost));
+    };
+    img.alt = name;
+
+    pop.querySelector('.pop-related-wrap')?.remove();
+    if (cfg.possiblePool && anchor.dataset.possiblePool === '1') {
+      // 未知生成 / 衍生物：dataset.possibleJson 优先，否则用创建者 related
+      let poolCards = det.related;
+      const raw = anchor.dataset.possibleJson;
+      if (raw) {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            poolCards = parsed as CardDetailVM['related'];
+          }
+        } catch {
+          /* 损坏的 dataset 回退 related */
+        }
+      }
+      if (poolCards.length > 0) {
+        const wrap = document.createElement('div');
+        wrap.className = 'pop-related-wrap';
+        const twoCol = poolCards.length > 8;
+        const shown = poolCards.slice(0, POP_REL_MAX);
+        wrap.append(...popRelGroup(t('pop.possiblePool'), shown, twoCol));
+        const hidden = poolCards.length - shown.length;
+        if (hidden > 0) {
+          const more = document.createElement('div');
+          more.className = 'pop-rel-more';
+          more.textContent = fmt('pop.more', { n: hidden });
+          wrap.append(more);
+        }
+        pop.append(wrap);
+      }
+    } else {
+      const rel = relatedSection(det);
+      if (rel) pop.append(rel);
+    }
+    const dyn = dynamicSection(det);
+    if (dyn) pop.append(dyn);
+    if (cfg.buildMetaLine) {
+      // 本地 meta 表现（有数据才显示）
+      pop.querySelector('.pop-meta')?.remove();
+      const line = cfg.buildMetaLine(cardId);
+      if (line) pop.append(line);
+    }
+    // 等待详情期间列表可能已重建：闭包捕获的 anchor 可能已脱离 DOM
+    // （reconcile 已换新锚点），优先用最新 hoverAnchor 定位
+    if (cfg.hideWhenDetailAnchorLost) {
+      if (hoverAnchor && document.contains(hoverAnchor)) cfg.position(hoverAnchor);
+      else hide();
+    } else {
+      cfg.position(hoverAnchor ?? anchor);
+    }
+  }
+
+  // 弹层 mouseleave：移回带 cardId 的行时由对方 mouseover 接管
+  pop.addEventListener('mouseleave', (e) => {
+    const to = e.relatedTarget as HTMLElement | null;
+    if (to?.closest?.('[data-card-id]')) return;
+    if (cfg.guardPopLeave && to?.closest?.(cfg.popSelector)) return;
+    hide();
+  });
+
+  function bindHoverContainer(container: HTMLElement): void {
+    container.addEventListener('mouseover', (e) => {
+      const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+      if (!row || !container.contains(row)) return;
+      const from = e.relatedTarget as HTMLElement | null;
+      if (from && row.contains(from)) return;
+      const cardId = row.dataset.cardId!;
+      if (hoverTimer) clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => {
+        void show(cardId, row);
+      }, 250);
+    });
+    container.addEventListener('mouseout', (e) => {
+      const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+      if (!row || !container.contains(row)) return;
+      const to = e.relatedTarget as HTMLElement | null;
+      if (to && row.contains(to)) return;
+      if (hoverTimer) {
+        clearTimeout(hoverTimer);
+        hoverTimer = null;
+      }
+      // 移入另一张带 cardId 的行时由对方 mouseover 接管；移入弹层（池浏览器控件）则保持
+      if (to?.closest?.(cfg.popSelector)) return;
+      if (!to?.closest?.('[data-card-id]')) hide();
+    });
+    container.addEventListener('scroll', () => hide(), { passive: true });
+  }
+
+  return { show, hide, reconcile, activeCardId: () => hoverCardId, bindHoverContainer };
+}

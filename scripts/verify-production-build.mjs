@@ -36,10 +36,52 @@ for (const [relativePath, description] of [
   ['dist/renderer/overlay.html', 'overlay HTML'],
   ['dist/renderer/js/app.js', '主窗口脚本'],
   ['dist/renderer/js/overlay.js', 'overlay 脚本'],
+  ['dist/renderer/js/shared/cardPop.js', '共享卡图弹层'],
+  ['dist/renderer/js/shared/cardRow.js', '共享卡行'],
+  ['dist/renderer/js/shared/context.js', '共享窗口状态'],
+  ['dist/renderer/js/shared/dom.js', '共享 DOM 工具'],
+  ['dist/renderer/js/shared/i18n.js', '共享 i18n'],
+  ['dist/renderer/js/shared/schedule.js', '共享渲染调度'],
   ['dist/renderer/styles/main.css', '主窗口样式'],
   ['dist/renderer/styles/overlay.css', 'overlay 样式'],
 ]) {
   assert.ok(existsSync(path.join(projectRoot, relativePath)), `生产构建缺少${description}`);
+}
+
+const rendererJsRoot = path.join(projectRoot, 'dist', 'renderer', 'js');
+const walkJs = (dir) => {
+  const files = [];
+  if (!existsSync(dir)) return files;
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (statSync(full).isDirectory()) files.push(...walkJs(full));
+    else if (name.endsWith('.js')) files.push(full);
+  }
+  return files;
+};
+const IMPORT_RE = /(?:from|import)\s+['"](\.[^'"]+)['"]/g;
+const missingImports = [];
+for (const file of walkJs(rendererJsRoot)) {
+  const src = readFileSync(file, 'utf8');
+  for (const match of src.matchAll(IMPORT_RE)) {
+    const resolved = path.normalize(path.join(path.dirname(file), match[1]));
+    if (!existsSync(resolved)) {
+      missingImports.push(`${path.relative(projectRoot, file)} -> ${match[1]}`);
+    }
+  }
+}
+assert.equal(missingImports.length, 0, `渲染层相对 import 无法解析: ${missingImports.join(', ')}`);
+
+for (const htmlRel of ['dist/renderer/index.html', 'dist/renderer/overlay.html']) {
+  const htmlPath = path.join(projectRoot, htmlRel);
+  const html = readFileSync(htmlPath, 'utf8');
+  for (const tag of html.matchAll(/<script\b[^>]*>/gi)) {
+    const src = /(?:^|\s)src=["']([^"']+)["']/i.exec(tag[0])?.[1];
+    if (!src) continue;
+    const resolved = path.normalize(path.join(path.dirname(htmlPath), src));
+    assert.ok(existsSync(resolved), `${htmlRel} 引用的脚本不存在: ${src}`);
+    assert.match(tag[0], /type=["']module["']/i, `${htmlRel} 的 ${src} 必须是 type=module`);
+  }
 }
 assert.equal(
   existsSync(path.join(projectRoot, 'dist', 'main', 'test')),
