@@ -5,19 +5,40 @@ import {
   arenaOfferWrTone,
   isArenaCardId,
   lookupArenaStat,
+  lookupArenaStatForOffer,
   parseArenaDraftChoices,
+  parseArenaDraftPackages,
+  parseArenaPackagePopup,
   pickArenaCloudMap,
   scoreArenaOffer,
   withArenaCloudWr,
   arenaListCloudMap,
   arenaCurrentOffer,
+  arenaOfferPreferLive,
   arenaOfferLookupFromCard,
   arenaCardCost,
   arenaPickedCardIds,
   arenaActiveDraftRun,
   arenaOfferCanBuild,
   arenaCloudStatsOrEmpty,
+  arenaStatsAsMeta,
+  mergeArenaMetaInto,
+  scoreArenaPicksSequential,
   arenaHasDraftChoices,
+  arenaLiveDeckCardIds,
+  arenaHeroCardClass,
+  arenaClassContext,
+  arenaStatIdKeys,
+  pickArenaStatBundle,
+  arenaCurveBin,
+  arenaRefKlass,
+  arenaDraftActive,
+  arenaDraftPanelVisible,
+  resolveArenaLiveOffer,
+  ARENA_LIST_LIMIT,
+  arenaRunsToShow,
+  arenaShowMoreVisible,
+  arenaHeroLabel,
   type ArenaOfferLookupCard,
 } from '../arenaPickScore';
 import { ARENA_MIN_WR_SAMPLE, type ArenaCardCloudStat } from '../cloudStats';
@@ -45,12 +66,33 @@ test('parseArenaDraftChoices: 恰好 3 张合法 id', () => {
   assert.equal(parseArenaDraftChoices(['CS2_029', 'EX1_116', '']), null);
   assert.equal(parseArenaDraftChoices(['CS2_029', 'EX1_116', 1]), null);
   assert.equal(parseArenaDraftChoices(null), null);
+  assert.deepEqual(parseArenaDraftPackages([['CS2_029'], [], ['EX1_116', 'NEW1_019']]), [
+    ['CS2_029'],
+    [],
+    ['EX1_116', 'NEW1_019'],
+  ]);
+  assert.equal(parseArenaDraftPackages([['CS2_029'], []]), null);
+  assert.deepEqual(parseArenaDraftPackages([['x'], [], ['CS2_029']]), [[], [], ['CS2_029']]);
+  assert.deepEqual(parseArenaPackagePopup(['CS2_029', 'EX1_116']), ['CS2_029', 'EX1_116']);
+  assert.equal(parseArenaPackagePopup([]), null);
   assert.equal(arenaHasDraftChoices(['CS2_029', 'EX1_116', 'NEW1_019']), true);
   assert.equal(arenaHasDraftChoices(['CS2_029', 'EX1_116']), false);
   assert.equal(arenaHasDraftChoices(null), false);
   assert.equal(arenaOfferCanBuild(['CS2_029', 'EX1_116', 'NEW1_019'], {}), true);
   assert.equal(arenaOfferCanBuild(null, {}), false);
   assert.equal(arenaOfferCanBuild(['CS2_029', 'EX1_116', 'NEW1_019'], null), false);
+  assert.equal(arenaRefKlass([{ klass: 'NEUTRAL' }, { klass: 'MAGE' }]), 'MAGE');
+  assert.equal(arenaRefKlass([{ klass: 'NEUTRAL' }]), undefined);
+  assert.equal(arenaDraftActive('DRAFT', 0), true);
+  assert.equal(arenaDraftActive('TOURNAMENT', 3), true);
+  assert.equal(arenaDraftActive('TOURNAMENT', 0), false);
+  assert.equal(arenaDraftPanelVisible(true, true), false);
+  assert.equal(arenaDraftPanelVisible(true, false), true);
+  assert.equal(ARENA_LIST_LIMIT, 50);
+  assert.equal(arenaRunsToShow([1, 2, 3], false, 2).length, 2);
+  assert.equal(arenaRunsToShow([1, 2, 3], true, 2).length, 3);
+  assert.equal(arenaShowMoreVisible(false, 51), true);
+  assert.equal(arenaHeroLabel(undefined, 'HERO_08'), 'HERO_08');
   assert.equal(arenaCloudStatsOrEmpty(undefined).size, 0);
   const filled = new Map([['CS2_029', { wr: 50, n: 100 }]]);
   assert.equal(arenaCloudStatsOrEmpty(filled), filled);
@@ -92,6 +134,31 @@ test('arenaCurrentOffer：仅当前未结束 run 才构造 offer', () => {
   assert.equal(arenaCurrentOffer(false, 'r1', 'r2', make), undefined);
   assert.equal(arenaCurrentOffer(false, 'r1', undefined, make), undefined);
   assert.equal(made, 1);
+  assert.deepEqual(arenaOfferPreferLive({ cards: 1 }, { cards: 2 }), { cards: 1 });
+  assert.deepEqual(arenaOfferPreferLive(undefined, { cards: 2 }), { cards: 2 });
+  assert.equal(arenaOfferPreferLive(undefined, undefined), undefined);
+});
+
+test('resolveArenaLiveOffer：离开 DRAFT 清空；DRAFT 内允许回放上一帧', () => {
+  const live = { cards: 1 };
+  assert.deepEqual(
+    resolveArenaLiveOffer({
+      computed: { cards: 2 },
+      liveOffer: live,
+      hasMemoryDraft: true,
+      scene: 'DRAFT',
+    }),
+    { cards: 2 },
+  );
+  assert.deepEqual(
+    resolveArenaLiveOffer({ liveOffer: live, hasMemoryDraft: false, scene: 'DRAFT' }),
+    live,
+  );
+  assert.equal(
+    resolveArenaLiveOffer({ liveOffer: live, hasMemoryDraft: false, scene: 'HUB' }),
+    undefined,
+  );
+  assert.equal(resolveArenaLiveOffer({ liveOffer: live, hasMemoryDraft: false }), undefined);
 });
 
 test('arenaOfferLookupFromCard：缺卡不下发', () => {
@@ -103,7 +170,14 @@ test('arenaOfferLookupFromCard：缺卡不下发', () => {
       cardClass: 'MAGE',
       type: 'SPELL',
     }),
-    { name: 'Fireball', cost: 4, cardClass: 'MAGE', classes: undefined, type: 'SPELL', races: undefined },
+    {
+      name: 'Fireball',
+      cost: 4,
+      cardClass: 'MAGE',
+      classes: undefined,
+      type: 'SPELL',
+      races: undefined,
+    },
   );
 });
 
@@ -144,7 +218,10 @@ test('lookupArenaStat: CORE_/VAN_ 归一化后命中', () => {
 
 test('withArenaCloudWr：deck 优先；样本不足不下分；CORE_ 可命中', () => {
   const stats = new Map<string, ArenaCardCloudStat>([
-    ['CS2_029', { deckWr: 61, deckN: ARENA_MIN_WR_SAMPLE, drawnWr: 40, drawnN: ARENA_MIN_WR_SAMPLE }],
+    [
+      'CS2_029',
+      { deckWr: 61, deckN: ARENA_MIN_WR_SAMPLE, drawnWr: 40, drawnN: ARENA_MIN_WR_SAMPLE },
+    ],
     ['EX1_116', { drawnWr: 52, drawnN: ARENA_MIN_WR_SAMPLE }],
     ['NEW1_019', { deckWr: 99, deckN: ARENA_MIN_WR_SAMPLE - 1 }],
   ]);
@@ -174,11 +251,14 @@ test('scoreArenaOffer: 无样本不推荐、不造分', () => {
     lookup,
   });
   assert.equal(cards.length, 3);
-  assert.equal(cards.every((c) => c.wr == null && !c.recommended), true);
+  assert.equal(
+    cards.every((c) => c.wr == null && !c.recommended),
+    true,
+  );
   assert.equal(cards[0].name, 'Fireball');
 });
 
-test('scoreArenaOffer: Wilson 下界最高者推荐；小样本 100% 不压过稳定 60%', () => {
+test('scoreArenaOffer: overlay 展示小样本，但不推荐压过稳定入组胜率', () => {
   const stats = new Map<string, ArenaCardCloudStat>([
     ['CS2_029', { deckWr: 100, deckN: 1, offeredN: 10 }],
     ['EX1_116', { deckWr: 60, deckN: 500, offeredN: 200, pickRate: 40 }],
@@ -190,31 +270,79 @@ test('scoreArenaOffer: Wilson 下界最高者推荐；小样本 100% 不压过�
     stats,
     lookup,
   });
-  assert.equal(cards[0].wr, undefined);
+  assert.equal(cards[0].wr, 100);
+  assert.equal(cards[0].lowData, true);
+  assert.equal(cards[0].recommended, undefined);
   assert.equal(cards[1].recommended, true);
   assert.equal(cards[1].wrKind, 'deck');
   assert.equal(cards[1].pickRate, 40);
+  const withHigh = scoreArenaOffer({
+    cardIds: ['EX1_116'],
+    pickedCardIds: [],
+    stats: new Map([['EX1_116', { deckWr: 60, deckN: 500, pickRate: 40, pickRateHighWins: 55 }]]),
+    lookup,
+  });
+  assert.equal(withHigh[0].pickRateImpact, 15);
   assert.equal(cards[2].wrKind, 'drawn');
   assert.equal(cards.filter((c) => c.recommended).length, 1);
 });
 
-test('arenaDeckAdj: 曲线缺口 / 同族 / 重复', () => {
+test('lookupArenaStat: Firestone getRootCardId 命中 reprint', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([['CS2_029', { deckWr: 61, deckN: 200 }]]);
+  assert.equal(lookupArenaStat(stats, 'LEG_FB', 'CS2_029')?.deckWr, 61);
+  assert.equal(lookupArenaStatForOffer('LEG_FB', stats, null, 'CS2_029').stat?.deckWr, 61);
+});
+
+test('arenaDeckAdj: 空卡组不修正；重复第二张轻扣、第三张重扣；同族递进', () => {
   assert.equal(arenaDeckAdj('NEW1_019', lookup('NEW1_019'), [], lookup).adj, 0);
-  const curve = arenaDeckAdj('NEW1_019', lookup('NEW1_019'), ['CS2_029'], lookup);
-  assert.equal(curve.adj, 1.5);
+  const second = arenaDeckAdj('CS2_029', lookup('CS2_029'), ['CS2_029'], lookup);
+  assert.ok(second.adj < 0);
+  assert.ok(second.adj >= -2.5);
+  const third = arenaDeckAdj('CS2_029', lookup('CS2_029'), ['CS2_029', 'CORE_CS2_029'], lookup);
+  assert.ok(third.adj < second.adj);
   const tribe = arenaDeckAdj(
     'EX1_116',
     lookup('EX1_116'),
     ['DRAGON_A', 'DRAGON_B', 'DRAGON_C'],
     lookup,
   );
-  assert.ok(tribe.adj >= 2);
+  assert.ok(tribe.adj > 0);
   assert.deepEqual(tribe.synergies, ['DRAGON']);
-  const dup = arenaDeckAdj('CS2_029', lookup('CS2_029'), ['CS2_029', 'CORE_CS2_029'], lookup);
-  assert.equal(dup.adj, -3);
+  assert.ok(Math.abs(tribe.adj) <= 2.5);
 });
 
-test('scoreArenaOffer: 卡组修正可改变推荐', () => {
+test('scoreArenaOffer: Firestone related 协同进 synergies', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 56, deckN: 200, offeredN: 100 }],
+    ['EX1_116', { deckWr: 55, deckN: 200, offeredN: 100 }],
+    ['NEW1_019', { deckWr: 54, deckN: 200, offeredN: 100 }],
+  ]);
+  const cards = scoreArenaOffer({
+    cardIds: ['CS2_029', 'EX1_116', 'NEW1_019'],
+    pickedCardIds: ['RELATED_SRC'],
+    stats,
+    lookup,
+    relatedIdsOf: (id) => (id === 'RELATED_SRC' ? ['EX1_116'] : []),
+  });
+  assert.ok(cards[1]?.synergies?.includes('RELATED'));
+  assert.equal(cards[0]?.synergies?.includes('RELATED') ?? false, false);
+});
+
+test('lookupArenaStatForOffer：职业表有卡不因 drawn<200 回退；缺卡才用 global', () => {
+  const mage = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 52, deckN: 180, drawnN: 50, drawnWr: 48 }],
+  ]);
+  const global = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 58, deckN: 400, drawnN: 300, drawnWr: 55 }],
+    ['EX1_116', { deckWr: 57, deckN: 400 }],
+  ]);
+  assert.equal(lookupArenaStatForOffer('CS2_029', mage, global).usedGlobal, false);
+  assert.equal(lookupArenaStatForOffer('CS2_029', mage, global).stat?.deckWr, 52);
+  assert.equal(lookupArenaStatForOffer('EX1_116', mage, global).usedGlobal, true);
+  assert.equal(lookupArenaStatForOffer('EX1_116', mage, global).stat?.deckWr, 57);
+});
+
+test('scoreArenaOffer: Firestone 推荐跟入组胜率；卡组修正只作展示', () => {
   const stats = new Map<string, ArenaCardCloudStat>([
     ['CS2_029', { deckWr: 56, deckN: 200, offeredN: 100 }],
     ['EX1_116', { deckWr: 55, deckN: 200, offeredN: 100 }],
@@ -232,7 +360,120 @@ test('scoreArenaOffer: 卡组修正可改变推荐', () => {
     pickedCardIds: ['DRAGON_A', 'DRAGON_B', 'DRAGON_C'],
     stats,
     lookup,
+    classWinrate: 50,
   });
-  assert.equal(withTribe[1].recommended, true);
+  assert.equal(withTribe[0].recommended, true);
   assert.ok((withTribe[1].deckAdj ?? 0) > 0);
+  assert.equal(withTribe[0].deckImpact, 6);
+  assert.ok((withTribe[0].projectedDeckScore ?? 0) > 50);
+});
+
+test('arenaStatsAsMeta / mergeArenaMetaInto：样本不足不下 wr，合入不丢旧字段', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 62, deckN: 120 }],
+    ['EX1_116', { deckWr: 99, deckN: 2 }],
+  ]);
+  const meta = arenaStatsAsMeta(stats);
+  assert.equal(meta.CS2_029?.wr, 62);
+  assert.equal(meta.CS2_029?.wrKind, 'deck');
+  assert.equal(meta.EX1_116, undefined);
+  const merged = mergeArenaMetaInto({ CS2_029: { wr: 10, mullKeep: 70 } }, meta);
+  assert.equal(merged?.CS2_029?.wr, 62);
+  assert.equal(merged?.CS2_029?.mullKeep, 70);
+});
+
+test('scoreArenaPicksSequential：第 2 张看见第 1 张，重复牌扣分且不标推荐', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 60, deckN: 200, offeredN: 100 }],
+    ['EX1_116', { deckWr: 58, deckN: 200, offeredN: 100 }],
+  ]);
+  const rows = scoreArenaPicksSequential({
+    picks: [
+      { cardId: 'CS2_029', name: 'Fireball' },
+      { cardId: 'CS2_029', name: 'Fireball' },
+      { cardId: 'EX1_116', name: 'Leeroy' },
+    ],
+    stats,
+    lookup,
+  });
+  assert.equal(rows.length, 3);
+  assert.equal(
+    rows.every((r) => r.recommended !== true),
+    true,
+  );
+  assert.equal(rows[0].deckAdj, undefined);
+  assert.ok((rows[1].deckAdj ?? 0) < 0);
+  assert.equal(rows[1].wr, rows[0].wr);
+});
+
+test('arenaLiveDeckCardIds：牌集快照优先于 picks', () => {
+  assert.deepEqual(arenaLiveDeckCardIds(undefined), []);
+  assert.deepEqual(
+    arenaLiveDeckCardIds({ picks: [{ cardId: 'A' }], deck: [{ cardId: 'B', count: 2 }] }),
+    ['B', 'B'],
+  );
+  assert.deepEqual(arenaLiveDeckCardIds({ picks: [{ cardId: 'A' }, { cardId: 'C' }] }), ['A', 'C']);
+});
+
+test('arenaHeroCardClass / arenaClassContext：卡库优先，HERO_08 兜底', () => {
+  assert.equal(arenaHeroCardClass('HERO_08'), 'MAGE');
+  assert.equal(arenaHeroCardClass('HERO_11a'), 'DEATHKNIGHT');
+  assert.equal(
+    arenaHeroCardClass('HERO_08', () => 'PRIEST'),
+    'PRIEST',
+  );
+  assert.equal(arenaClassContext('MAGE'), 'mage');
+  assert.equal(arenaClassContext('demon hunter'), 'demonhunter');
+  assert.equal(arenaClassContext('NEUTRAL'), undefined);
+});
+
+test('arenaStatIdKeys：CORE_/VAN_ 互查', () => {
+  assert.ok(arenaStatIdKeys('CORE_CS2_029').includes('CS2_029'));
+  assert.ok(arenaStatIdKeys('CS2_029').includes('CORE_CS2_029'));
+});
+
+test('pickArenaStatBundle：职业分表优先，缺表回退 global', () => {
+  const global = new Map([['A', { wr: 1 }]]);
+  const mage = new Map([['A', { wr: 2 }]]);
+  const byClass = new Map([['mage', mage]]);
+  const maps = {
+    normal: { global, byClass },
+    underground: { global: null, byClass: new Map() },
+  };
+  const classHit = pickArenaStatBundle({ runMode: 'normal', heroClass: 'MAGE', maps });
+  assert.equal(classHit.map, mage);
+  assert.equal(classHit.statsContext, 'mage');
+  const fallback = pickArenaStatBundle({ runMode: 'normal', heroClass: 'WARRIOR', maps });
+  assert.equal(fallback.map, global);
+  assert.equal(fallback.statsContext, 'global');
+});
+
+test('scoreArenaOffer：职业分表可改变推荐；平分看样本', () => {
+  const global = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 58, deckN: 200 }],
+    ['EX1_116', { deckWr: 57, deckN: 200 }],
+    ['NEW1_019', { deckWr: 50, deckN: 200 }],
+  ]);
+  const mage = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 52, deckN: 180 }],
+    ['EX1_116', { deckWr: 59, deckN: 180 }],
+    ['NEW1_019', { deckWr: 50, deckN: 180 }],
+  ]);
+  const g = scoreArenaOffer({
+    cardIds: ['CS2_029', 'EX1_116', 'NEW1_019'],
+    pickedCardIds: [],
+    stats: global,
+    lookup,
+  });
+  assert.equal(g[0].recommended, true);
+  const m = scoreArenaOffer({
+    cardIds: ['CS2_029', 'EX1_116', 'NEW1_019'],
+    pickedCardIds: [],
+    stats: mage,
+    lookup,
+  });
+  assert.equal(m[1].recommended, true);
+  assert.equal(arenaCurveBin(0), 0);
+  assert.equal(arenaCurveBin(2), 1);
+  assert.equal(arenaCurveBin(7), 6);
 });

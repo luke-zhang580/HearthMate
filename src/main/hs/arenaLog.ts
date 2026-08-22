@@ -10,16 +10,27 @@
  * - `Client chooses: 名字 (CARD_ID)` 会被回显重复打印（相邻重复需去重）；
  *   英雄技能的 id 以 `bp` 结尾（如 HERO_06bp），既不是英雄也不是卡组牌
  * - `SetDraftMode - IN_REWARDS / NO_ACTIVE_DRAFT` 表示本轮结束
+ *
+ * 【事件时间戳 · P1-5】行内只有时间无日期，与 tracker.logTimestamp 同口径锚定：
+ * - 实时行锚到当前墙钟 Date.now()（会话可跨日，会话初始 mtime 会逐渐过期）；
+ * - catchup 重放锚到 reset(sessionDir) 时记录的 Arena.log mtime
+ *   （回退：会话目录名中的日期取正午），保证重启后同一日志得到稳定日期；
+ * - 候选时间 > 锚点 + 6h 视为前一天（跨午夜回卷，与 logWatcher 归并口径一致）；
+ * - 另加单调防御：同一解析器生命周期内事件时间不回退（防多日 catchup 折叠回绕）。
+ * 拿不到锚点/无时间前缀时事件不带 ts，由 ArenaStore 回退 Date.now()。
  */
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
 export type ArenaEvent =
-  | { type: 'begin'; runKey?: string }
-  | { type: 'redraftBegin' }
-  | { type: 'hero'; heroCardId: string; snapshot?: boolean }
-  | { type: 'pick'; cardId: string; name: string }
-  | { type: 'containsBegin'; runKey?: string; relatedRunKey?: string }
-  | { type: 'contains'; cardId: string }
-  | { type: 'mode'; mode: string };
+  | { type: 'begin'; runKey?: string; ts?: number }
+  | { type: 'redraftBegin'; ts?: number }
+  | { type: 'hero'; heroCardId: string; snapshot?: boolean; ts?: number }
+  | { type: 'pick'; cardId: string; name: string; ts?: number }
+  | { type: 'containsBegin'; runKey?: string; relatedRunKey?: string; ts?: number }
+  | { type: 'contains'; cardId: string; ts?: number }
+  | { type: 'mode'; mode: string; ts?: number };
 
 /** OnChoicesAndContents 没有结束行；静默窗内其它事件要先提交快照 */
 export const ARENA_CONTAINS_SETTLE_MS = 1500;
@@ -46,7 +57,9 @@ export function arenaEventIs<T extends ArenaEvent['type']>(
   return ev.type === type;
 }
 
-const RE_LOG_LINE = /^[DIWE] [\d:.]+\s+(.*)$/;
+const RE_LOG_LINE = /^[DIWE] ([\d:.]+)\s+(.*)$/;
+/** 行内时间（与 tracker.logTimestamp 同一解析口径；只有时分秒，无日期） */
+const RE_LINE_TIME = /^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?$/;
 /** Client chooses: 名字 (CARD_ID) —— 名字可能含中文/空格 */
 const RE_CLIENT_CHOOSE = /^Client chooses:\s*(.+?)\s*\((\S+)\)\s*$/;
 const RE_HERO_CARD = /Hero Card\s*=\s*(\S+)/i;
@@ -56,6 +69,8 @@ const RE_CONTAINS_ANY = /Draft deck contains card\s+(\S+)\s*$/i;
 const RE_DRAFT_MODE = /^SetDraftMode\s*-\s*(\S+)/;
 /** OnBegin / OnChoicesAndContents 中稳定的服务端 draft deck id */
 const RE_DRAFT_DECK_ID = /(?:Draft Deck ID|draft deck with ID)\s*[:=]?\s*([A-Za-z0-9_-]+)/i;
+/** 会话目录名中的日期（Hearthstone_YYYY_MM_DD_HH_MM_SS），锚点兜底 */
+const RE_SESSION_DIR_DATE = /(20\d{2})[_-](\d{2})[_-](\d{2})/;
 
 function draftRunKey(line: string): string | undefined {
   const id = RE_DRAFT_DECK_ID.exec(line)?.[1];
@@ -76,17 +91,78 @@ export class ArenaLogParser {
   private pendingBeginRunKey?: string;
   /** 上一条 Client chooses 原始内容（日志会相邻回显重复，需去重） */
   private lastChoose = '';
+  /** catchup 重放的日期锚（Arena.log mtime / 目录名日期）；0 = 不可用 */
+  private sessionAnchorMs = 0;
+  /** 单调防御：本解析器生命周期内已发出的最大事件时间 */
+  private lastTs = 0;
+  /** 当前行解析出的绝对时间；handleLine 每行重算，emit 附到事件上 */
+  private currentLineTs: number | undefined;
 
-  reset(): void {
+  /**
+   * 会话重建时调用；传入日志会话目录可为 catchup 重放建立日期锚
+   * （与 tracker.resetSession 捕获 Power.log mtime 的先例同口径）。
+   */
+  reset(sessionDir?: string): void {
     this.replaying = false;
     this.pendingBeginRunKey = undefined;
     this.lastChoose = '';
+    this.lastTs = 0;
+    this.currentLineTs = undefined;
+    this.sessionAnchorMs = 0;
+    if (!sessionDir) return;
+    try {
+      this.sessionAnchorMs = fs.statSync(path.join(sessionDir, 'Arena.log')).mtimeMs;
+    } catch {
+      // Arena.log 尚不存在（本会话未进过竞技场）：目录名日期取正午兜底
+      const date = RE_SESSION_DIR_DATE.exec(path.basename(path.normalize(sessionDir)));
+      if (date) {
+        this.sessionAnchorMs = new Date(
+          Number(date[1]),
+          Number(date[2]) - 1,
+          Number(date[3]),
+          12,
+        ).getTime();
+      }
+    }
   }
 
-  handleLine(raw: string): void {
+  /** 行内时间 → 绝对 ms（口径见文件头注释）；不可得返回 undefined */
+  private resolveLineTs(timePart: string | undefined, catchup: boolean): number | undefined {
+    const time = RE_LINE_TIME.exec(timePart ?? '');
+    if (!time) return undefined;
+    // 实时行必须锚到当前墙钟（会话可跨日）；catchup 才用会话锚保证重放日期稳定
+    const anchor = catchup ? this.sessionAnchorMs : Date.now();
+    if (!anchor) return undefined;
+    const base = new Date(anchor);
+    const millis = Number(`0.${time[4] ?? '0'}`) * 1000;
+    let candidate = new Date(
+      base.getFullYear(),
+      base.getMonth(),
+      base.getDate(),
+      Number(time[1]),
+      Number(time[2]),
+      Number(time[3]),
+      Math.floor(millis),
+    ).getTime();
+    // 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天（跨午夜回卷）
+    if (candidate > anchor + 6 * 60 * 60 * 1000) candidate -= 24 * 60 * 60 * 1000;
+    // 单调防御：文件内行序即时间序；折叠错误（如超 24h 会话）不得让事件回退，
+    // 否则 W/L 窗口会把对局绑去更早的轮次
+    if (candidate < this.lastTs) candidate = this.lastTs;
+    this.lastTs = candidate;
+    return candidate;
+  }
+
+  private emit(ev: ArenaEvent): void {
+    if (this.currentLineTs !== undefined) ev = { ...ev, ts: this.currentLineTs };
+    this.onEvent?.(ev);
+  }
+
+  handleLine(raw: string, catchup = false): void {
     const lm = RE_LOG_LINE.exec(raw);
-    const t = (lm ? lm[1] : raw).trim();
+    const t = (lm ? lm[2] : raw).trim();
     if (!t) return;
+    this.currentLineTs = this.resolveLineTs(lm?.[1], catchup);
 
     let m: RegExpExecArray | null;
 
@@ -106,9 +182,9 @@ export class ArenaLogParser {
       this.replaying = false;
       if (isHeroPowerId(cardId)) return; // 英雄技能选择，忽略
       if (cardId.startsWith('HERO_')) {
-        this.onEvent?.({ type: 'hero', heroCardId: cardId });
+        this.emit({ type: 'hero', heroCardId: cardId });
       } else {
-        this.onEvent?.({ type: 'pick', cardId, name });
+        this.emit({ type: 'pick', cardId, name });
       }
       return;
     }
@@ -117,7 +193,7 @@ export class ArenaLogParser {
 
     if (t.includes('DraftManager.OnRedraftBegin')) {
       this.replaying = false;
-      this.onEvent?.({ type: 'redraftBegin' });
+      this.emit({ type: 'redraftBegin' });
       return;
     }
 
@@ -125,7 +201,7 @@ export class ArenaLogParser {
       this.replaying = false;
       const runKey = draftRunKey(t);
       this.pendingBeginRunKey = runKey;
-      this.onEvent?.({ type: 'begin', ...(runKey ? { runKey } : {}) });
+      this.emit({ type: 'begin', ...(runKey ? { runKey } : {}) });
       return;
     }
 
@@ -134,10 +210,10 @@ export class ArenaLogParser {
       const cm = RE_CONTAINS_ANY.exec(t);
       if (cm) {
         if (!this.replaying) {
-          this.onEvent?.({ type: 'containsBegin' });
+          this.emit({ type: 'containsBegin' });
           this.replaying = true;
         }
-        this.onEvent?.({ type: 'contains', cardId: cm[1].trim() });
+        this.emit({ type: 'contains', cardId: cm[1].trim() });
         return;
       }
       // 头行必须先按稳定 key 选中轮次，再写英雄，避免延迟快照串改当前轮。
@@ -146,7 +222,7 @@ export class ArenaLogParser {
         runKey && this.pendingBeginRunKey && runKey !== this.pendingBeginRunKey
           ? this.pendingBeginRunKey
           : undefined;
-      this.onEvent?.({
+      this.emit({
         type: 'containsBegin',
         ...(runKey ? { runKey } : {}),
         ...(relatedRunKey ? { relatedRunKey } : {}),
@@ -154,7 +230,7 @@ export class ArenaLogParser {
       this.pendingBeginRunKey = undefined;
       const hm = RE_HERO_CARD.exec(t);
       if (hm?.[1] && !isHeroPowerId(hm[1])) {
-        this.onEvent?.({ type: 'hero', heroCardId: hm[1], snapshot: true });
+        this.emit({ type: 'hero', heroCardId: hm[1], snapshot: true });
       }
       this.replaying = true;
       return;
@@ -163,7 +239,7 @@ export class ArenaLogParser {
     if (t.includes('DraftManager.OnHeroChosen') || (!this.replaying && RE_HERO_CARD.test(t))) {
       const hm = RE_HERO_CARD.exec(t);
       if (hm?.[1] && !isHeroPowerId(hm[1])) {
-        this.onEvent?.({ type: 'hero', heroCardId: hm[1] });
+        this.emit({ type: 'hero', heroCardId: hm[1] });
       }
       return;
     }
@@ -173,12 +249,12 @@ export class ArenaLogParser {
       if (arenaDraftModeEndsRun(m[1])) {
         this.pendingBeginRunKey = undefined;
       }
-      this.onEvent?.({ type: 'mode', mode: m[1] });
+      this.emit({ type: 'mode', mode: m[1] });
       return;
     }
 
     if (this.replaying && (m = RE_CONTAINS.exec(t))) {
-      this.onEvent?.({ type: 'contains', cardId: m[1].trim() });
+      this.emit({ type: 'contains', cardId: m[1].trim() });
     }
     // 无法识别的行忽略
   }

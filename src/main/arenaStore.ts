@@ -238,11 +238,24 @@ export function arenaRunWindowRecord(
 
 /** 竞技场轮抽记录（arena.json） */
 export class ArenaStore {
+  /** 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。 */
+  private _liveOffer?: import('./arenaPickScore').ArenaOfferVM;
+
+  liveOffer(): import('./arenaPickScore').ArenaOfferVM | undefined {
+    return this._liveOffer;
+  }
+
+  setLiveOffer(offer: import('./arenaPickScore').ArenaOfferVM | undefined): void {
+    this._liveOffer = offer;
+  }
+
   private runs: ArenaRun[] = [];
   /** OnChoicesAndContents 快照暂存；null 表示没有批次，[] 表示权威空快照 */
   private staging: string[] | null = null;
   /** 当前快照明确绑定的 run；不能借用 current()，延迟旧快照不得切走活跃新轮。 */
   private stagingRunId: string | null = null;
+  /** 当前快照批次的日志时间；finishContains 兜底新建 run 时作 startTs */
+  private stagingTs: number | undefined;
   /** 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。 */
   private modeRunIds: string[] = [];
   /** 相邻 IN_REWARDS→NO_ACTIVE_DRAFT 属于同一结束边沿，不能消费两个 run。 */
@@ -343,13 +356,22 @@ export class ArenaStore {
     return undefined;
   }
 
+  /**
+   * startTs 口径（P1-5）：优先日志事件时间——W/L 窗口按对局日志时间 m.ts 过滤，
+   * 两者必须同钟，否则冷启动 catchup 快放历史日志时轮次窗口整体错位、W/L 绑错轮。
+   * 拿不到可靠日志时间（无时间前缀 / 无日期锚 / 非法值）时回退墙钟 Date.now()。
+   */
+  private runStartTs(ts?: number): number {
+    return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : Date.now();
+  }
+
   /** 新建 run 的内部原语；调用方负责处理旧 run 和持久化 */
-  private appendRun(runKey?: string): ArenaRun {
+  private appendRun(runKey?: string, startTs?: number): ArenaRun {
     const key = runKey?.trim() || undefined;
     const run: ArenaRun = {
       id: newId(),
       ...(key ? { runKey: key } : {}),
-      startTs: Date.now(),
+      startTs: this.runStartTs(startTs),
       picks: [],
     };
     this.runs.push(run);
@@ -366,8 +388,9 @@ export class ArenaStore {
   /**
    * 开始新一轮；若传入稳定 runKey，则对已有轮次 upsert。
    * 不传 key 保持旧 API 语义：总是开始新轮并结束此前未完成轮次。
+   * ts = 日志事件时间（新建轮次的 startTs；已有轮次不改写历史，见 runStartTs 口径）。
    */
-  beginRun(runKey?: string): ArenaRun {
+  beginRun(runKey?: string, ts?: number): ArenaRun {
     this.noteRunActivity();
     this.finishContains();
     const key = runKey?.trim() || undefined;
@@ -406,7 +429,7 @@ export class ArenaStore {
     if (cur) {
       cur.done = true;
     }
-    const run = this.appendRun(key);
+    const run = this.appendRun(key, ts);
     this.persist();
     return run;
   }
@@ -437,24 +460,24 @@ export class ArenaStore {
     this.persist();
   }
 
-  setHero(heroCardId: string, withinContains = false): void {
+  setHero(heroCardId: string, withinContains = false, ts?: number): void {
     this.noteRunActivity();
     if (!withinContains) this.finishContains();
     let run =
       withinContains && this.stagingRunId
         ? this.runs.find((item) => item.id === this.stagingRunId)
         : this.current();
-    if (!run) run = this.beginRun();
+    if (!run) run = this.beginRun(undefined, ts);
     if (run.heroCardId === heroCardId) return;
     run.heroCardId = heroCardId;
     this.persist();
   }
 
-  addPick(cardId: string, name: string): void {
+  addPick(cardId: string, name: string, ts?: number): void {
     this.noteRunActivity();
     this.finishContains();
     let run = this.current();
-    if (!run) run = this.beginRun();
+    if (!run) run = this.beginRun(undefined, ts);
     const safeCardId = String(cardId ?? '').slice(0, 128);
     if (!safeCardId || run.picks.length >= 100) return;
     run.picks.push({ cardId: safeCardId, name: String(name ?? '').slice(0, 500) });
@@ -462,11 +485,11 @@ export class ArenaStore {
   }
 
   /** 重抽开始（OnRedraftBegin）：当前 run 显式置位；快照替换牌集时自动清除 */
-  beginRedraft(): void {
+  beginRedraft(ts?: number): void {
     this.noteRunActivity();
     this.finishContains();
     let run = this.current();
-    if (!run) run = this.beginRun();
+    if (!run) run = this.beginRun(undefined, ts);
     run.mode = 'underground';
     if (run.redrafting) {
       this.persist();
@@ -502,10 +525,12 @@ export class ArenaStore {
   /**
    * 开始一批牌集快照（OnChoicesAndContents）。
    * 新批次会显式提交上一批；可选 runKey 供调用方把仅有快照的恢复日志绑定到稳定轮次。
+   * ts = 日志事件时间（本批兜底新建 run 时作 startTs）。
    */
-  beginContains(runKey?: string, relatedRunKey?: string): void {
+  beginContains(runKey?: string, relatedRunKey?: string, ts?: number): void {
     this.noteRunActivity();
     this.finishContains();
+    this.stagingTs = ts;
     const key = runKey?.trim() || undefined;
     if (key) {
       let keyed: ArenaRun | undefined;
@@ -543,10 +568,10 @@ export class ArenaStore {
           this.stagingRunId = cur.id;
           this.persist();
         } else if (!cur) {
-          this.stagingRunId = this.beginRun(key).id;
+          this.stagingRunId = this.beginRun(key, ts).id;
         } else if (!this.hasRunKey(cur, key)) {
           // 无 parser 同轮关联证据的新 key 必须新建轮次，不能污染当前 run 的 alias。
-          this.stagingRunId = this.beginRun(key).id;
+          this.stagingRunId = this.beginRun(key, ts).id;
         }
       }
     }
@@ -569,13 +594,15 @@ export class ArenaStore {
     if (this.staging === null) return;
     const ids = this.staging;
     this.staging = null;
+    const stagingTs = this.stagingTs;
+    this.stagingTs = undefined;
     let run = this.stagingRunId
       ? this.runs.find((item) => item.id === this.stagingRunId)
       : undefined;
     if (run && !this.modeRunIds.includes(run.id)) this.modeRunIds.push(run.id);
     this.stagingRunId = null;
     if (!run) run = this.current();
-    if (!run) run = this.appendRun();
+    if (!run) run = this.appendRun(undefined, stagingTs);
     const counts = new Map<string, number>();
     for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
     run.deck = [...counts.entries()].map(([cardId, count]) => ({ cardId, count }));

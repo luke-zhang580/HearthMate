@@ -9,6 +9,10 @@ import { ArenaLogParser, ArenaEvent, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEnd
 
 const L = (s: string) => `D 12:34:56.0000000 ${s}`;
 
+/** 事件时间戳为墙钟/锚点派生（非确定值）：结构断言前剥离，另行单独断言 ts */
+const stripTs = (events: ArenaEvent[]): Omit<ArenaEvent, 'ts'>[] =>
+  events.map(({ ts: _ts, ...rest }) => rest);
+
 test('ArenaLogParser: begin / hero / pick(中文名) / contains', () => {
   const parser = new ArenaLogParser();
   const events: ArenaEvent[] = [];
@@ -23,7 +27,7 @@ test('ArenaLogParser: begin / hero / pick(中文名) / contains', () => {
   parser.handleLine(L('Draft deck contains card EX1_116'));
   parser.handleLine(L('Draft deck contains card CS2_029'));
 
-  assert.deepEqual(events, [
+  assert.deepEqual(stripTs(events), [
     { type: 'begin' },
     { type: 'hero', heroCardId: 'HERO_08' },
     { type: 'pick', cardId: 'CS2_029', name: '火球术' },
@@ -32,6 +36,16 @@ test('ArenaLogParser: begin / hero / pick(中文名) / contains', () => {
     { type: 'contains', cardId: 'EX1_116' },
     { type: 'contains', cardId: 'CS2_029' },
   ]);
+  // 实时行（非 catchup）锚到当前墙钟：ts 为当天 12:34:56（P1-5）
+  const expected = new Date();
+  expected.setHours(12, 34, 56, 0);
+  for (const ev of events) {
+    assert.ok(typeof ev.ts === 'number', '带时间前缀的行必须产出事件时间戳');
+    assert.ok(
+      Math.abs(ev.ts! - expected.getTime()) <= 24 * 60 * 60 * 1000,
+      '实时口径：锚到当天（跨午夜最多回卷一天）',
+    );
+  }
 
   parser.reset();
   events.length = 0;
@@ -249,7 +263,7 @@ test('ArenaLogParser: 回显去重 / 英雄技能过滤 / 快照行携带英雄 
   parser.handleLine(L('SetDraftMode - IN_REWARDS'));
   parser.handleLine(L('SetDraftMode - NO_ACTIVE_DRAFT'));
 
-  assert.deepEqual(events, [
+  assert.deepEqual(stripTs(events), [
     { type: 'begin', runKey: 'draft:123' },
     { type: 'mode', mode: 'DRAFTING' },
     { type: 'hero', heroCardId: 'HERO_06' },
@@ -945,4 +959,175 @@ test('arenaRunListExtras：有云表才带 statsMode；空参考榜仍下发', (
   assert.deepEqual(arenaStatsModeField('normal'), { statsMode: 'normal' });
   assert.deepEqual(arenaStatsModeField('underground', false), {});
   assert.deepEqual(arenaStatsModeField(undefined), {});
+});
+
+// ============ P1-5：竞技场时间轴（startTs 用日志时间，与战绩 m.ts 同钟） ============
+
+/** 带指定时间前缀的日志行（区别于文件头常量 L 的固定 12:34:56） */
+const LT = (time: string, s: string) => `D ${time} ${s}`;
+
+test('ArenaLogParser: catchup 锚到 Arena.log mtime；跨午夜回卷；时间单调不回退（P1-5）', (t) => {
+  // 造一个真实会话目录：Arena.log 的 mtime 是 2026-08-11 00:30（刚过午夜）
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-ts-Hearthstone_2026_08_10_20_00_00-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const logFile = path.join(dir, 'Arena.log');
+  fs.writeFileSync(logFile, 'placeholder\n');
+  const anchor = new Date(2026, 7, 11, 0, 30, 0);
+  fs.utimesSync(logFile, anchor, anchor);
+
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(dir);
+
+  // 23:59 的行应归到锚点前一天（2026-08-10），00:05 的行归到锚点当天（08-11）
+  parser.handleLine(LT('23:59:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 7'), true);
+  parser.handleLine(LT('00:05:00.0000000', 'Client chooses: 火球术 (CS2_029)'), true);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].ts, new Date(2026, 7, 10, 23, 59, 0).getTime(), '跨午夜回卷：23:59 归前一天');
+  assert.equal(events[1].ts, new Date(2026, 7, 11, 0, 5, 0).getTime(), '00:05 归锚点当天');
+  assert.ok(events[0].ts! < events[1].ts!, '文件行序即时间序');
+
+  // 单调防御：折叠错误导致的时间回退被钳到上一事件时间，不得回退
+  parser.handleLine(LT('12:00:00.0000000', 'Client chooses: 乙牌 (EX1_116)'), true);
+  const third = events[2].ts!;
+  assert.ok(third >= events[1].ts!, '异常折叠不得让事件时间回退（W/L 窗口防串轮）');
+});
+
+test('ArenaLogParser: 无 Arena.log 时锚回退会话目录名日期；无锚 catchup 不出 ts（P1-5）', (t) => {
+  // 目录名含日期但没有 Arena.log：取目录日期正午为锚
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-anchor-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sessionDir = path.join(dir, 'Hearthstone_2026_08_10_09_00_00');
+  fs.mkdirSync(sessionDir);
+
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(sessionDir);
+  parser.handleLine(LT('09:15:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 8'), true);
+  assert.equal(events[0].ts, new Date(2026, 7, 10, 9, 15, 0).getTime(), '目录名日期 + 行内时间');
+
+  // 完全无锚（reset 无目录）的 catchup：宁缺勿错，不出 ts（store 回退 Date.now）
+  const bare = new ArenaLogParser();
+  const bareEvents: ArenaEvent[] = [];
+  bare.onEvent = (ev) => bareEvents.push(ev);
+  bare.reset();
+  bare.handleLine(LT('09:15:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 9'), true);
+  assert.equal(bareEvents[0].ts, undefined, 'catchup 无日期锚时不猜日期');
+
+  // 无时间前缀的行（实时）同样不出 ts
+  const live = new ArenaLogParser();
+  const liveEvents: ArenaEvent[] = [];
+  live.onEvent = (ev) => liveEvents.push(ev);
+  live.handleLine('DraftManager.OnBegin - Got new draft deck with ID: 10');
+  assert.equal(liveEvents[0].ts, undefined, '无时间前缀不猜时间');
+});
+
+test('ArenaStore: beginRun 接受日志时间戳，非法/缺省回退墙钟（P1-5）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-begints-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 60_000 });
+  t.after(() => store.dispose());
+
+  const logTs = new Date(2026, 7, 10, 13, 0, 0).getTime();
+  const run = store.beginRun('draft:ts1', logTs);
+  assert.equal(run.startTs, logTs, '新建轮次的 startTs 必须用日志事件时间');
+
+  // upsert 已有轮次：不改写历史 startTs
+  const again = store.beginRun('draft:ts1', logTs + 999);
+  assert.equal(again.id, run.id);
+  assert.equal(again.startTs, logTs, '已有轮次不得改写 startTs');
+
+  // 非法 ts 回退墙钟
+  const before = Date.now();
+  const fallback = store.beginRun('draft:ts2', Number.NaN);
+  const after = Date.now();
+  assert.ok(fallback.startTs >= before && fallback.startTs <= after, '非法 ts 回退 Date.now');
+
+  // 无 ts 的旧 API 语义保留
+  const legacyBefore = Date.now();
+  const legacy = store.beginRun();
+  assert.ok(legacy.startTs >= legacyBefore && legacy.startTs <= Date.now());
+});
+
+test('ArenaStore: hero/pick/redraft/快照兜底建轮时沿用日志时间（P1-5）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-tsflow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mk = (): ArenaStore => new ArenaStore(path.join(dir, `arena-${Math.random()}.json`), { persistDebounceMs: 60_000 });
+  const logTs = new Date(2026, 7, 10, 14, 0, 0).getTime();
+
+  const byHero = mk();
+  byHero.setHero('HERO_08', false, logTs);
+  assert.equal(byHero.current()?.startTs, logTs, 'hero 事件兜底建轮用日志时间');
+  byHero.dispose();
+
+  const byPick = mk();
+  byPick.addPick('CS2_029', '火球术', logTs);
+  assert.equal(byPick.current()?.startTs, logTs, 'pick 事件兜底建轮用日志时间');
+  byPick.dispose();
+
+  const byRedraft = mk();
+  byRedraft.beginRedraft(logTs);
+  assert.equal(byRedraft.current()?.startTs, logTs, 'redraft 事件兜底建轮用日志时间');
+  byRedraft.dispose();
+
+  const bySnapshot = mk();
+  bySnapshot.beginContains(undefined, undefined, logTs);
+  bySnapshot.addContains('CS2_029');
+  bySnapshot.finishContains();
+  assert.equal(bySnapshot.current()?.startTs, logTs, '仅快照恢复的兜底建轮用日志时间');
+  bySnapshot.dispose();
+});
+
+test('回归（P1-5）：冷启动 catchup 快放历史日志时 W/L 窗口不错位', (t) => {
+  // 场景：8/10 打了一轮竞技场（含一场胜利），8/15 冷启动重放日志。
+  // 旧行为：startTs = Date.now()（8/15）→ 8/10 的对局 ts 落在窗口之外 → W/L 绑丢。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-catchup-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sessionDir = path.join(dir, 'Hearthstone_2026_08_10_12_00_00');
+  fs.mkdirSync(sessionDir);
+  const logFile = path.join(sessionDir, 'Arena.log');
+  fs.writeFileSync(logFile, 'placeholder\n');
+  const mtime = new Date(2026, 7, 10, 15, 0, 0);
+  fs.utimesSync(logFile, mtime, mtime);
+
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 60_000 });
+  t.after(() => store.dispose());
+  const parser = new ArenaLogParser();
+  // 与 main.ts 相同的接线（事件时间透传 store）
+  parser.onEvent = (ev) => {
+    if (ev.type === 'begin') store.beginRun(ev.runKey, ev.ts);
+    else if (ev.type === 'hero') store.setHero(ev.heroCardId, ev.snapshot, ev.ts);
+    else if (ev.type === 'pick') store.addPick(ev.cardId, ev.name, ev.ts);
+    else if (ev.type === 'containsBegin') store.beginContains(ev.runKey, ev.relatedRunKey, ev.ts);
+    else if (ev.type === 'contains') store.addContains(ev.cardId);
+    else if (ev.type === 'mode' && arenaDraftModeEndsRun(ev.mode)) store.markDone(ev.mode);
+  };
+  parser.reset(sessionDir);
+  // catchup 快放：轮抽开始于 8/10 13:00
+  parser.handleLine(LT('13:00:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 55'), true);
+  parser.handleLine(LT('13:00:05.0000000', 'Client chooses: 玛法里奥·怒风 (HERO_06)'), true);
+  parser.handleLine(LT('13:00:10.0000000', 'Client chooses: 火球术 (CS2_029)'), true);
+
+  const run = store.current();
+  assert.ok(run);
+  assert.equal(run!.startTs, new Date(2026, 7, 10, 13, 0, 0).getTime(), 'startTs 用日志时间');
+
+  // 该轮期间（8/10 14:00）的竞技场对局：日志时间口径的 m.ts
+  const matches = [
+    { ts: new Date(2026, 7, 10, 14, 0, 0).getTime(), gameType: 'GT_ARENA', result: 'WON' },
+  ];
+  const { wins, losses } = arenaRunWindowRecord(
+    run!.startTs,
+    Number.POSITIVE_INFINITY,
+    undefined,
+    matches,
+  );
+  assert.equal(wins, 1, '历史对局必须落进本轮窗口（旧墙钟行为下为 0，即回归点）');
+  assert.equal(losses, 0);
+
+  // 反证：墙钟 startTs（重放时刻 ≈ 现在）会把 8/10 的对局挤出窗口
+  const wallClock = arenaRunWindowRecord(Date.now(), Number.POSITIVE_INFINITY, undefined, matches);
+  assert.equal(wallClock.wins, 0, '墙钟口径确实错位（证明本回归测试有判别力）');
 });
