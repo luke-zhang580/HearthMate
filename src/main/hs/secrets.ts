@@ -20,7 +20,8 @@ export type SecretTrigger =
   | 'OPP_MINION_DIED' // 对方随从死亡
   | 'END_MY_TURN' // 我方回合结束
   | 'CARD_DRAWN' // 我方从牌库抽牌（Shenanigans 第二张）
-  | 'CARD_PLAYED'; // 我方打出任意牌（Azerite Vein：本回合入手）
+  | 'CARD_PLAYED' // 我方打出任意牌（Azerite Vein：本回合入手）
+  | 'MINION_DEALT_DAMAGE'; // 我方随从单次造成伤害（powerLog damage 事件；清算 CS3_016 用）
 
 export const SECRET_TRIGGERS: Record<string, SecretTrigger[]> = {
   // ---- 法师 ----
@@ -86,6 +87,10 @@ export const SECRET_TRIGGERS: Record<string, SecretTrigger[]> = {
   DMF_236: ['SPELL_PLAYED'], // 我的天啊 Oh My Yogg!：对方施放法术时改为随机同费
   GIL_903: ['MINION_PLAYED', 'SPELL_PLAYED'], // Hidden Wisdom：一回合打出第 3 张牌抽 2
   BAR_550: ['MINION_PLAYED', 'SPELL_PLAYED'], // Galloping Savior：一回合打出第 3 张牌召唤嘲讽
+  // 清算 Reckoning：敌方（=动作方）随从单次造成 ≥3 伤害则摧毁之（条件见下表；
+  // 伤害口径为 powerLog damage 事件 = DAMAGE 标签单次增量，2026-08 与 HDT
+  // TagChangeActions（value-prevValue）核实同源）
+  CS3_016: ['MINION_DEALT_DAMAGE'],
   // ---- 潜行者 ----
   BT_707: ['MINION_PLAYED'], // 伏击
   REV_828: ['MINION_PLAYED'], // 绑架
@@ -103,6 +108,27 @@ export const SECRET_TRIGGERS: Record<string, SecretTrigger[]> = {
   WW_422: ['CARD_PLAYED'], // Azerite Vein：打出本回合刚入手的牌
   YOP_017: ['CARD_DRAWN'], // Shenanigans：一回合抽到第 2 张牌
 };
+
+/*
+ * ---- 伤害维度评估后仍维持「不自动排除」的奥秘（2026-08 逐条复核，宁可漏排除）----
+ *
+ * 寒冰屏障 Ice Block（EX1_295）：评估后明确放弃自动排除。
+ *   「宣告致死伤害（PREDAMAGE ≥ 剩余生命+护甲）而奥秘未触发」的各分支：
+ *   a) 英雄真死 → 对局结束，排除无意义；
+ *   b) 寒冰屏障真在场 → 必然触发揭示，现有「触发揭示作废整批排除」机制已覆盖；
+ *   c) 英雄存活且无揭示 → 只可能是免疫/伤害被其他效果改写/多段结算错位——
+ *      恰好全部是必须防御「不排除」的歧义场景。
+ *   即该排除唯一可达的信息分支就是它必须放弃的分支，收益为零、误排除风险为正。
+ *   旁证：现版 HDT（master，2026-08 核实 Secrets/SecretsEventHandler.cs 全文）
+ *   也没有 Ice Block 自动排除，PREDAMAGE 标签仅用于其自伤计数器的增量校验。
+ *   因此本项目不解析 PREDAMAGE、不做寒冰屏障排除（仅手动）。
+ *
+ * 扰咒术 Spellbender（tt_010）：需「法术指定随从目标」信息（HDT 依赖 CARD_TARGET
+ *   标签且要等 50ms 才稳定）；本项目不跟踪法术目标，不做。
+ * 英雄技能奥秘（如 Dart Trap LOE_021）：无英雄技能语义事件流，不做。
+ * Rigged Faire Game：需「奥秘方本回合是否受过伤」的 DAMAGE 增量+护甲减量合并口径，
+ *   还需先后手回合号修正（HDT 用 FIRST_PLAYER 差一回合），未经真实日志实证，不做。
+ */
 
 /**
  * 触发条件上下文：由 tracker 在触发时刻采集。
@@ -139,6 +165,12 @@ export interface SecretTriggerCtx {
    * 「恰好 N 个随从」类条件在未知实体存在时不得用下界计数下结论。
    */
   ownerHasUnknownInPlay?: boolean;
+  /**
+   * MINION_DEALT_DAMAGE：我方随从本次单笔造成的伤害量（DAMAGE 标签一次增量）。
+   * 护甲吸收的部分不产生 DAMAGE 增量、多段/多目标不累加——单笔口径是真实
+   * 造成量的下界，只会低估（漏排除方向安全）。未知时省略，清算不得排除。
+   */
+  minionDamageDealt?: number;
 }
 
 /** 奥秘方场上有空位（召唤类触发前提）：优先占格口径（随从+地标），缺省回退随从数 */
@@ -237,6 +269,13 @@ export const SECRET_TRIGGER_CONDITIONS: Record<string, (ctx: SecretTriggerCtx) =
   // 救赎/轮回：死亡随从腾出自己的场位，但亡语召唤 / 复生先结算可能抢占——带亡语或复生时不排除
   EX1_136: (c) => c.diedHasDeathrattle === false,
   AT_002: (c) => c.diedHasDeathrattle === false,
+  // 清算：敌方（=动作方）随从单次造成 ≥3 伤害才触发。
+  // isActorTurn 总闸：奥秘不在其控制者回合触发——Hysteria 式对手回合强迫我方随从
+  // 攻击不得排除（HDT 未做此闸，本项目更严；闸门先例见绿洲盟军 BAR_812）。
+  // 「该随从结算后仍存活」无法进纯 ctx（是落账时刻的状态），由 tracker 在落账边界用
+  // requireInPlayEntityId 把关：清算要摧毁该随从，随从已阵亡/离场则可能未触发
+  // （HDT 同口径：等待结算后查 dealer.Health>0 且未进坟场）。
+  CS3_016: (c) => c.minionDamageDealt != null && c.minionDamageDealt >= 3 && c.isActorTurn === true,
   // 军备宝箱：需要奥秘方手牌里有随从——日志不可知，永不自动排除（仅手动）
   CFM_026: () => false,
   // 复仇：需要死亡结算后仍有存活友方随从；群体死亡按事件逐条到达，
@@ -267,5 +306,46 @@ export function secretsEliminatedBy(trigger: SecretTrigger, ctx?: SecretTriggerC
     if (cond && !cond(ctx ?? {})) continue;
     out.push(id);
   }
+  return out;
+}
+
+/**
+ * 创建者 RELATED 全是奥秘时，返回归一化 id；混有非奥秘或空池则不下结论。
+ */
+export function secretIdsFromRelatedCards(
+  related: readonly { id: string; type?: string; mechanics?: readonly string[] }[],
+): string[] | undefined {
+  if (!related.length) return undefined;
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const c of related) {
+    if (!c?.id) continue;
+    if (c.type === 'ENCHANTMENT') continue;
+    const isSecret = c.type === 'SPELL' && !!c.mechanics?.includes('SECRET');
+    if (!isSecret) return undefined;
+    const nid = normalizeSecretId(c.id);
+    if (!nid || seen.has(nid)) continue;
+    seen.add(nid);
+    ids.push(nid);
+  }
+  return ids.length ? ids : undefined;
+}
+
+/**
+ * 在职业池上把「来源不可能」的奥秘标成排除。
+ * 允许集与职业池无交集时整表放弃（fail-close，不把候选洗空）。
+ */
+export function secretSourceEliminations(
+  poolIds: readonly string[],
+  allowed: readonly string[] | undefined,
+): string[] {
+  if (!allowed?.length || poolIds.length === 0) return [];
+  const allow = new Set(allowed.map(normalizeSecretId));
+  const out: string[] = [];
+  for (const id of poolIds) {
+    const nid = normalizeSecretId(id);
+    if (!allow.has(nid)) out.push(nid);
+  }
+  if (out.length === poolIds.length) return [];
   return out;
 }

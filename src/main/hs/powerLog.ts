@@ -6,7 +6,13 @@
 
 export type PowerEvent =
   | { type: 'gameStart'; synthesized?: boolean; logTime?: string }
-  | { type: 'gameMeta'; buildNumber?: number; gameType?: string; formatType?: string; scenarioId?: number }
+  | {
+      type: 'gameMeta';
+      buildNumber?: number;
+      gameType?: string;
+      formatType?: string;
+      scenarioId?: number;
+    }
   | { type: 'localPlayer'; playerId: number; name?: string }
   | { type: 'turn'; turn: number; currentPlayerId: number }
   | {
@@ -85,9 +91,43 @@ export type PowerEvent =
       /** 目标当前带圣盾（自动防御矩阵不触发）；目标信息不足时 undefined */
       targetHasDivineShield?: boolean;
     }
+  | {
+      /**
+       * 实体受到伤害：TAG_CHANGE DAMAGE 累计标签的正增量（与 HDT TagChangeActions
+       * 的 value-prevValue 同口径）。仅构筑发出（战棋战斗的伤害洪水且奥秘助手不用）；
+       * 定义块（FULL_ENTITY/SHOW 等，含重连/合成快照）内的 DAMAGE 走静默通道不发，
+       * 防止快照差值伪造成伤害。护甲吸收不产生 DAMAGE 增量，故 amount 只会低估。
+       * 英雄恒发；随从仅在可归因的攻击块内发（控制事件量）。
+       */
+      type: 'damage';
+      entityId: number;
+      controller: number;
+      cardId: string;
+      isHero: boolean;
+      /** 本次伤害量（DAMAGE 标签单次增量，恒 >0） */
+      amount: number;
+      /**
+       * 攻击归因：伤害发生在 ATTACK 块自身层级（非嵌套子块）、受击者是该块当前目标
+       * （PROPOSED_DEFENDER 跟随重定向）、且 LAST_AFFECTED_BY 不矛盾时才给出。
+       */
+      attackerEntityId?: number;
+      attackerController?: number;
+      /** 攻击者 CARDTYPE 已确认为 MINION 才为 true；CARDTYPE 未知时缺省（不下结论） */
+      attackerIsMinion?: boolean;
+    }
   | { type: 'fatigue'; playerId: number; value: number }
   | {
-      /** 玩家实体计数器标签（尸体/挖掘/最大法力） */
+      /** 发现/三选：EntityChoices 候选（ChoiceType=GENERAL） */
+      type: 'discover';
+      choiceId: number;
+      playerId?: number;
+      sourceCardId?: string;
+      sourceEntityId?: number;
+      cards: { entityId: number; cardId: string }[];
+    }
+  | { type: 'discoverEnd'; choiceId?: number }
+  | {
+      /** 玩家实体计数器标签（尸体/挖掘/最大法力/过载/英雄技能/克苏恩/青玉/祈求/碎片） */
       type: 'playerTag';
       playerId: number;
       tag: string;
@@ -107,6 +147,12 @@ export type PowerEvent =
       type: 'playerTeam';
       playerId: number;
       teamId: number;
+    }
+  | {
+      /** DebugPrintGame 玩家战网名（UNKNOWN HUMAN PLAYER 不下发） */
+      type: 'playerName';
+      playerId: number;
+      name: string;
     }
   | {
       type: 'gameOver';
@@ -142,7 +188,8 @@ export function entityIsHero(e: { cardId: string; tags: Map<string, string> }): 
   const id = e.cardId;
   if (!id) return false;
   if (/_Buddy(?:_G)?$/i.test(id)) return false;
-  if (id.startsWith('HERO_') || id.startsWith('TB_BaconShop_HERO') || id.startsWith('BGDUO_HERO')) return true;
+  if (id.startsWith('HERO_') || id.startsWith('TB_BaconShop_HERO') || id.startsWith('BGDUO_HERO'))
+    return true;
   if (id.startsWith('BG_Hero')) return true;
   return id.includes('_HERO_') || /_HERO\d*$/.test(id);
 }
@@ -163,6 +210,12 @@ const UNKNOWN_PLAYER = 'UNKNOWN HUMAN PLAYER';
 const RE_LINE = /^[DWEI] [\d:.]+\s+(.*)$/;
 const RE_POWER = /^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$/;
 const RE_GAME_INFO = /^GameState\.DebugPrintGame\(\)\s+-\s+(.*)$/;
+const RE_CHOICES_HEAD =
+  /^GameState\.DebugPrintEntityChoices\(\)\s+-\s+id=(\d+)\s+Player=(.+?)\s+.*?ChoiceType=(\w+)/;
+const RE_CHOICES_SOURCE = /^GameState\.DebugPrintEntityChoices\(\)\s+-\s+Source=(.+)$/;
+const RE_CHOICES_ENTITY = /^GameState\.DebugPrintEntityChoices\(\)\s+-\s+Entities\[(\d+)\]=(.+)$/;
+const RE_CHOSEN_HEAD = /^GameState\.DebugPrintEntitiesChosen\(\)\s+-\s+id=(\d+)/;
+const RE_REF_CARDID = /\bcardId=(\S*?)(?:\s|\])/;
 const RE_GAME_ENTITY = /^GameEntity EntityID=(\d+)/;
 const RE_PLAYER_ENTITY = /^Player EntityID=(\d+) PlayerID=(\d+)/;
 const RE_TAG = /^tag=(\S+) value=(.+?)\s*$/;
@@ -171,10 +224,12 @@ const RE_FULL_UPDATE = /^FULL_ENTITY - Updating (.+?) CardID=(\S*)\s*$/;
 const RE_SHOW = /^SHOW_ENTITY - Updating (.+?) CardID=(\S*)\s*$/;
 const RE_CHANGE = /^CHANGE_ENTITY - Updating Entity=(.+?) CardID=(\S*)\s*$/;
 /** TRANSFORMING_ENTITY：变形过程中的 cardId 更新，语义同 CHANGE_ENTITY */
-const RE_TRANSFORM = /^TRANSFORMING_ENTITY - (?:Updating (?:Entity=)?)?(?:Entity=|Id=)?(.+?) CardID=(\S*)\s*$/;
+const RE_TRANSFORM =
+  /^TRANSFORMING_ENTITY - (?:Updating (?:Entity=)?)?(?:Entity=|Id=)?(.+?) CardID=(\S*)\s*$/;
 const RE_HIDE = /^HIDE_ENTITY - Entity=(.+?) tag=(\S+) value=(\S+)/;
 const RE_TAG_CHANGE = /^TAG_CHANGE Entity=(.+?) tag=(\S+) value=(\S+)/;
-const RE_BLOCK_START = /^BLOCK_START BlockType=(\w+) Entity=(.+?)(?: EffectCardId=| EffectIndex=|$)/;
+const RE_BLOCK_START =
+  /^BLOCK_START BlockType=(\w+) Entity=(.+?)(?: EffectCardId=| EffectIndex=|$)/;
 const RE_REF_BRACKET_ID = /\bid=(\d+)/;
 const RE_REF_BRACKET_CARD = /\bcardId=(\S*?)(?:\s|\])/;
 const RE_REF_BRACKET_PLAYER = /\bplayer=(\d+)/;
@@ -198,6 +253,13 @@ const DEFERRED_COMBAT_TAGS = new Set([
   'CLEAVE',
   'REBORN',
   'DEATHRATTLE',
+  'STEALTH',
+  'FROZEN',
+  'DORMANT',
+  'LIFESTEAL',
+  'SILENCED',
+  'IMMUNE',
+  'CANT_ATTACK',
 ]);
 
 export class PowerLogParser {
@@ -244,9 +306,15 @@ export class PowerLogParser {
   private setupPhase = true;
   private lastTurn = 0;
   private currentPlayerId = 0;
-  private playStack: { blockType: string; entityId: number }[] = [];
+  /** targetEntityId 仅 ATTACK 块使用：伤害归因的当前目标（PROPOSED_DEFENDER 可改写） */
+  private playStack: { blockType: string; entityId: number; targetEntityId?: number }[] = [];
   private resultsByPid = new Map<number, string>();
-  private meta: { buildNumber?: number; gameType?: string; formatType?: string; scenarioId?: number } = {};
+  private meta: {
+    buildNumber?: number;
+    gameType?: string;
+    formatType?: string;
+    scenarioId?: number;
+  } = {};
   private running = false;
   private gameOverEmitted = false;
   /**
@@ -293,7 +361,98 @@ export class PowerLogParser {
     if (rest.startsWith('GameState.DebugPrintGame()')) {
       const gm = RE_GAME_INFO.exec(rest);
       if (gm) this.handleGameInfo(gm[1].trim());
+      return;
     }
+    if (rest.startsWith('GameState.DebugPrintEntityChoices()')) {
+      this.handleEntityChoices(rest);
+      return;
+    }
+    if (rest.startsWith('GameState.DebugPrintEntitiesChosen()')) {
+      this.handleEntitiesChosen(rest);
+    }
+  }
+
+  private pendingDiscover: {
+    id: number;
+    playerId?: number;
+    choiceType: string;
+    sourceCardId?: string;
+    sourceEntityId?: number;
+    cards: { entityId: number; cardId: string }[];
+  } | null = null;
+
+  private handleEntityChoices(rest: string): void {
+    const head = RE_CHOICES_HEAD.exec(rest);
+    if (head) {
+      this.flushDiscover();
+      const playerRef = head[2].trim();
+      const pid = this.resolvePlayerRef(playerRef);
+      this.pendingDiscover = {
+        id: parseInt(head[1], 10),
+        ...(pid ? { playerId: pid } : {}),
+        choiceType: head[3],
+        cards: [],
+      };
+      return;
+    }
+    if (!this.pendingDiscover) return;
+    const src = RE_CHOICES_SOURCE.exec(rest);
+    if (src) {
+      const e = this.resolveRef(src[1]);
+      const cardM = RE_REF_CARDID.exec(src[1]);
+      if (e) this.pendingDiscover.sourceEntityId = e.id;
+      if (cardM?.[1]) this.pendingDiscover.sourceCardId = cardM[1];
+      else if (e?.cardId) this.pendingDiscover.sourceCardId = e.cardId;
+      return;
+    }
+    const ent = RE_CHOICES_ENTITY.exec(rest);
+    if (ent) {
+      const e = this.resolveRef(ent[2]);
+      const cardM = RE_REF_CARDID.exec(ent[2]);
+      const cardId = cardM?.[1] || e?.cardId || '';
+      const entityId = e?.id ?? 0;
+      if (entityId && cardId) this.pendingDiscover.cards.push({ entityId, cardId });
+      this.emitDiscoverSnapshot();
+    }
+  }
+
+  private handleEntitiesChosen(rest: string): void {
+    const head = RE_CHOSEN_HEAD.exec(rest);
+    if (head) {
+      this.flushDiscover();
+      this.onEvent({ type: 'discoverEnd', choiceId: parseInt(head[1], 10) });
+    }
+  }
+
+  private emitDiscoverSnapshot(): void {
+    const d = this.pendingDiscover;
+    if (!d || d.choiceType.toUpperCase() !== 'GENERAL' || d.cards.length === 0) return;
+    this.onEvent({
+      type: 'discover',
+      choiceId: d.id,
+      ...(d.playerId ? { playerId: d.playerId } : {}),
+      ...(d.sourceCardId ? { sourceCardId: d.sourceCardId } : {}),
+      ...(d.sourceEntityId ? { sourceEntityId: d.sourceEntityId } : {}),
+      cards: d.cards.map((c) => ({ ...c })),
+    });
+  }
+
+  private flushDiscover(): void {
+    this.emitDiscoverSnapshot();
+    this.pendingDiscover = null;
+  }
+
+  private resolvePlayerRef(ref: string): number {
+    const byName = [...this.players.values()].find((p) => p.name && ref.includes(p.name));
+    if (byName) return byName.playerId;
+    const idM = /\bplayer=(\d+)/i.exec(ref) || /\bid=(\d+)/.exec(ref);
+    if (idM) {
+      const eid = parseInt(idM[1], 10);
+      const pid = this.playerIdOfEntity(eid);
+      if (pid) return pid;
+      if (this.players.has(eid)) return eid;
+    }
+    return 0;
   }
 
   private handlePower(payload: string, logTime?: string): void {
@@ -428,11 +587,16 @@ export class PowerLogParser {
         this.synthesizedSnapshotActive = false;
         const blockType = m[1];
         const actor = this.resolveRef(m[2].replace(/^Entity=/, ''));
-        this.playStack.push({ blockType, entityId: actor?.id ?? 0 });
+        const frame: { blockType: string; entityId: number; targetEntityId?: number } = {
+          blockType,
+          entityId: actor?.id ?? 0,
+        };
+        this.playStack.push(frame);
         if (blockType === 'ATTACK' && actor) {
           const tm = /\bTarget=(.+?)(?: SubOption=|$)/.exec(t);
           const tgt = tm && tm[1] !== '0' ? this.resolveRef(tm[1]) : null;
           if (tgt) {
+            frame.targetEntityId = tgt.id;
             this.onEvent({
               type: 'attack',
               attackerController: parseInt(actor.tags.get('CONTROLLER') ?? '0', 10),
@@ -475,7 +639,10 @@ export class PowerLogParser {
       const pid = parseInt(m[1], 10);
       const name = m[2].trim();
       const slot = this.players.get(pid) ?? { playerId: pid, entityId: 0 };
-      if (name && name !== UNKNOWN_PLAYER) slot.name = name;
+      if (name && name !== UNKNOWN_PLAYER) {
+        slot.name = name;
+        this.onEvent({ type: 'playerName', playerId: pid, name });
+      }
       this.players.set(pid, slot);
       this.tryResolveLocalFromNames();
     }
@@ -617,6 +784,19 @@ export class PowerLogParser {
       return;
     }
 
+    if (tag.startsWith('BACON_SUBSET_') && e.id === this.gameEntityId) {
+      this.onEvent({
+        type: 'entityTag',
+        entityId: e.id,
+        controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
+        cardId: e.cardId,
+        tag,
+        value: parseInt(value, 10) || 0,
+        cardType: e.tags.get('CARDTYPE') || undefined,
+      });
+      return;
+    }
+
     switch (tag) {
       case 'CARDTYPE':
         if (countChanged) {
@@ -644,7 +824,9 @@ export class PowerLogParser {
             }
           } else {
             if (this.pendingPlayZone?.entityId === e.id) this.flushPendingPlayZone();
-            const playActor = this.playStack.some((b) => b.blockType === 'PLAY' && b.entityId === e.id);
+            const playActor = this.playStack.some(
+              (b) => b.blockType === 'PLAY' && b.entityId === e.id,
+            );
             if (playActor && value === 'PLAY' && fromZone !== 'PLAY') {
               this.pendingPlayZone = {
                 entityId: e.id,
@@ -654,7 +836,8 @@ export class PowerLogParser {
               };
             } else {
               this.emitZoneChange(e, fromZone, value);
-              if (value === 'PLAY') this.emitCachedConstructedPlayAtk(e);
+              if (value === 'PLAY') this.emitCachedConstructedPlayCombat(e);
+              if (value === 'HAND') this.emitCachedHandCost(e);
             }
           }
         }
@@ -665,7 +848,9 @@ export class PowerLogParser {
         // 定义块内的由 zone/reveal 事件自带，这里只处理块外的独立 TAG_CHANGE
         if (silentZone || this.pendingDefId === e.id || old === value) break;
         const creatorCardId =
-          tag === 'CREATOR' ? this.entities.get(parseInt(value, 10))?.cardId || undefined : undefined;
+          tag === 'CREATOR'
+            ? this.entities.get(parseInt(value, 10))?.cardId || undefined
+            : undefined;
         const creatorDbfId = tag === 'CREATOR_DBID' ? parseInt(value, 10) || undefined : undefined;
         if (creatorCardId || creatorDbfId) {
           this.onEvent({
@@ -712,6 +897,21 @@ export class PowerLogParser {
         if (pid && value === '1') {
           this.currentPlayerId = pid;
           this.emitTurn();
+        }
+        break;
+      }
+      case 'PROPOSED_DEFENDER': {
+        // 攻击目标被改写（误导/崇高牺牲等重定向）：伤害归因必须跟随真实防御者。
+        // 该标签挂在 GameEntity 上；更新最近一层 ATTACK 块的目标
+        if (e.id === this.gameEntityId) {
+          const tid = parseInt(value, 10);
+          for (let i = this.playStack.length - 1; i >= 0; i--) {
+            const b = this.playStack[i]!;
+            if (b.blockType === 'ATTACK') {
+              if (tid > 0) b.targetEntityId = tid;
+              break;
+            }
+          }
         }
         break;
       }
@@ -777,7 +977,18 @@ export class PowerLogParser {
       case 'CORPSES':
       case 'CORPSES_SPENT_THIS_GAME':
       case 'CURRENT_EXCAVATE_TIER':
-      case 'MAXRESOURCES': {
+      case 'MAXRESOURCES':
+      case 'OVERLOAD_OWED':
+      case 'OVERLOAD_LOCKED':
+      case 'NUM_TIMES_HERO_POWER_USED_THIS_GAME':
+      case 'RESOURCES':
+      case 'RESOURCES_USED':
+      case 'BACON_NUM_GOLD_NEXT_TURN':
+      case 'BACON_GOLD_NEXT_TURN':
+      case 'BACON_BLOODGEMBUFFATKVALUE':
+      case 'BACON_BLOODGEMBUFFHEALTHVALUE':
+      case 'BLOOD_GEM_ATK':
+      case 'BLOOD_GEM_HEALTH': {
         const pid = this.playerIdOfEntity(e.id);
         if (pid) {
           this.onEvent({
@@ -789,8 +1000,65 @@ export class PowerLogParser {
         }
         break;
       }
-      case 'ZONE_POSITION': {
-        // 区内位置（对手手牌标记条按实际手牌左右顺序排列需要）
+      case 'JADE_GOLEM':
+      case 'PLAYED_CTHUN_EYE':
+      case 'PLAYED_CTHUN_BODY':
+      case 'PLAYED_CTHUN_MAW':
+      case 'PLAYED_CTHUN_HEART': {
+        // 只认玩家实体。青玉魔像随从若带 JADE_GOLEM，用 CONTROLLER 会盖掉玩家计数。
+        const pid = this.playerIdOfEntity(e.id);
+        if (pid) {
+          this.onEvent({
+            type: 'playerTag',
+            playerId: pid,
+            tag,
+            value: parseInt(value, 10) || 0,
+          });
+        }
+        break;
+      }
+      case 'INVOKE_COUNTER':
+      case 'CTHUN_ATTACK_BUFF':
+      case 'CTHUN_HEALTH_BUFF':
+      case 'IMBUES_THIS_GAME':
+      case 'STARSHIP_LAUNCH_COST_DISCOUNT': {
+        // 祈求/灌注/星舰可能挂在英雄上；克苏恩加成常挂在 SETASIDE 代理随从上。
+        const pid = this.playerIdOfEntity(e.id) || parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
+        if (pid) {
+          this.onEvent({
+            type: 'playerTag',
+            playerId: pid,
+            tag,
+            value: parseInt(value, 10) || 0,
+          });
+        }
+        break;
+      }
+      case 'CURRENT_SPELLPOWER': {
+        // 玩家实体优先；部分客户端把合计法伤挂在英雄上，用 CONTROLLER 兜底。
+        const pid =
+          this.playerIdOfEntity(e.id) ||
+          (e.tags.get('CARDTYPE') === 'HERO' ? parseInt(e.tags.get('CONTROLLER') ?? '0', 10) : 0);
+        if (pid) {
+          this.onEvent({
+            type: 'playerTag',
+            playerId: pid,
+            tag,
+            value: parseInt(value, 10) || 0,
+          });
+        }
+        break;
+      }
+      case 'ZONE_POSITION':
+      case 'DURABILITY':
+      case 'LOCATION_ACTION_COOLDOWN':
+      case 'FORGED':
+      case 'NUM_TURNS_IN_HAND':
+      case 'ATTACHED':
+      case 'TAG_SCRIPT_DATA_NUM_1':
+      case 'TITAN_ABILITY_USED_1':
+      case 'TITAN_ABILITY_USED_2':
+      case 'TITAN_ABILITY_USED_3': {
         this.onEvent({
           type: 'entityTag',
           entityId: e.id,
@@ -798,7 +1066,13 @@ export class PowerLogParser {
           cardId: e.cardId,
           tag,
           value: parseInt(value, 10) || 0,
+          cardType: e.tags.get('CARDTYPE') || undefined,
         });
+        break;
+      }
+      case 'COST': {
+        if (this.pendingDefId === e.id) break;
+        if (e.tags.get('ZONE') === 'HAND') this.emitEntityTag(e, tag, value);
         break;
       }
       case 'PREMIUM': {
@@ -821,9 +1095,16 @@ export class PowerLogParser {
         this.emitEntityTag(e, tag, value);
         break;
       }
+      case 'DAMAGE': {
+        // 语义伤害事件只走独立 TAG_CHANGE 到达的路径：定义块内的 DAMAGE 在上方
+        // DEFERRED_COMBAT_TAGS 分支已提前返回，收尾重放（closePending→emitCombatTag）
+        // 也不经过本 case，快照/重连差值不会伪造伤害
+        this.maybeEmitDamageTaken(e, old, value);
+        this.emitCombatTag(e, tag, value);
+        break;
+      }
       case 'HEALTH':
       case 'ARMOR':
-      case 'DAMAGE':
       case 'ATK':
       case 'TAUNT':
       case 'DIVINE_SHIELD':
@@ -833,7 +1114,14 @@ export class PowerLogParser {
       case 'MEGA_WINDFURY':
       case 'CLEAVE':
       case 'REBORN':
-      case 'DEATHRATTLE': {
+      case 'DEATHRATTLE':
+      case 'STEALTH':
+      case 'FROZEN':
+      case 'DORMANT':
+      case 'LIFESTEAL':
+      case 'SILENCED':
+      case 'IMMUNE':
+      case 'CANT_ATTACK': {
         this.emitCombatTag(e, tag, value);
         break;
       }
@@ -859,31 +1147,116 @@ export class PowerLogParser {
     const isMinion = cardType === 'MINION';
     const bg = isBattlegroundsType(this.meta.gameType);
 
-    // HEALTH/ARMOR/DAMAGE：英雄始终发出；战棋下随从也发出（战斗快照需要）
+    // HEALTH/ARMOR/DAMAGE：英雄始终发出；战棋下随从也发出（战斗快照需要）；
+    // 构筑武器 DAMAGE 用于耐久展示；构筑 PLAY 随从 HEALTH/DAMAGE 用于场面攻血。
+    const zone = e.tags.get('ZONE') ?? '';
+    const constructedPlayMinion = !bg && isMinion && zone === 'PLAY';
     if (tag === 'HEALTH' || tag === 'ARMOR' || tag === 'DAMAGE') {
-      if (!isHero && !(bg && isMinion && tag !== 'ARMOR')) return;
+      const isWeapon = cardType === 'WEAPON';
+      if (
+        !isHero &&
+        !(bg && isMinion && tag !== 'ARMOR') &&
+        !(tag === 'DAMAGE' && isWeapon) &&
+        !(constructedPlayMinion && tag !== 'ARMOR')
+      ) {
+        return;
+      }
     } else if (tag === 'ATK') {
-      if (!isMinion) return;
-      const zone = e.tags.get('ZONE') ?? '';
-      // 战棋：全部随从 ATK（战斗快照，含 SETASIDE）；构筑：仅 PLAY 区（场攻计数器，避免手牌/牌库洪水）
-      if (!bg && zone !== 'PLAY') return;
+      if (bg) {
+        if (!isMinion) return;
+      } else {
+        const isWeapon = cardType === 'WEAPON';
+        if (!isMinion && !isHero && !isWeapon) return;
+        if (zone !== 'PLAY') return;
+      }
     } else {
-      // 其余战斗关键字：仅战棋 MINION
-      if (!bg || !isMinion) return;
+      // 其余战斗关键字：战棋随从；构筑仅 PLAY 区（入场序展示嘲讽/圣盾）
+      if (!isMinion) return;
+      if (!bg && zone !== 'PLAY') return;
     }
 
     this.emitEntityTag(e, tag, value);
   }
 
   /**
-   * 构筑手牌中的 ATK 会被有意过滤；实体之后只以 ZONE 变化入场时，
-   * 需用缓存值初始化场攻。战棋 ATK 在任意区域都会发出，不在这里重复。
+   * 「实体受到 X 点伤害」语义事件（构筑奥秘助手的伤害维度）。
+   * 口径：DAMAGE 累计标签的单次正增量（HDT TagChangeActions 同源：value-prevValue）；
+   * 护甲吸收不产生增量、治疗为负增量，均不发事件——只低估、不高估。
+   * 战棋不发（战斗伤害洪水且奥秘助手仅构筑）。归因三重防御：
+   * 1) 栈顶必须是 ATTACK 块本身（嵌套 TRIGGER/POWER 子块的伤害不是本次挥击）；
+   * 2) 受击者必须是该块当前目标（PROPOSED_DEFENDER 已跟随重定向）；
+   * 3) 受击者的 LAST_AFFECTED_BY 已知且与攻击者矛盾时放弃归因。
+   * 英雄恒发（含无归因形态）；随从仅在归因成立时发（不确定则不发，宁可漏排除）。
    */
-  private emitCachedConstructedPlayAtk(e: HsEntity): void {
+  private maybeEmitDamageTaken(e: HsEntity, old: string | undefined, value: string): void {
     if (isBattlegroundsType(this.meta.gameType)) return;
-    if (e.tags.get('CARDTYPE') !== 'MINION' || e.tags.get('ZONE') !== 'PLAY') return;
-    const value = e.tags.get('ATK');
-    if (value !== undefined) this.emitEntityTag(e, 'ATK', value);
+    const amount = (parseInt(value, 10) || 0) - (old !== undefined ? parseInt(old, 10) || 0 : 0);
+    if (amount <= 0) return;
+    const cardType = e.tags.get('CARDTYPE');
+    const isHero = cardType === 'HERO';
+    const top = this.playStack[this.playStack.length - 1];
+    let attacker: HsEntity | undefined;
+    if (top && top.blockType === 'ATTACK' && top.targetEntityId === e.id && top.entityId > 0) {
+      const a = this.entities.get(top.entityId);
+      const lab = parseInt(e.tags.get('LAST_AFFECTED_BY') ?? '0', 10);
+      if (a && (!lab || lab === a.id)) attacker = a;
+    }
+    if (!isHero && !(cardType === 'MINION' && attacker)) return;
+    this.onEvent({
+      type: 'damage',
+      entityId: e.id,
+      controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
+      cardId: e.cardId,
+      isHero,
+      amount,
+      ...(attacker
+        ? {
+            attackerEntityId: attacker.id,
+            attackerController: parseInt(attacker.tags.get('CONTROLLER') ?? '0', 10),
+            ...(attacker.tags.has('CARDTYPE')
+              ? { attackerIsMinion: attacker.tags.get('CARDTYPE') === 'MINION' }
+              : {}),
+          }
+        : {}),
+    });
+  }
+
+  private static readonly CONSTRUCTED_PLAY_COMBAT_TAGS = [
+    'ATK',
+    'HEALTH',
+    'DAMAGE',
+    'TAUNT',
+    'DIVINE_SHIELD',
+    'POISONOUS',
+    'VENOMOUS',
+    'REBORN',
+    'WINDFURY',
+    'MEGA_WINDFURY',
+    'STEALTH',
+    'FROZEN',
+    'DORMANT',
+    'LIFESTEAL',
+    'SILENCED',
+    'IMMUNE',
+    'CANT_ATTACK',
+  ] as const;
+
+  /**
+   * 构筑手牌中的战斗标签会被有意过滤；实体之后只以 ZONE 变化入场时，
+   * 需用缓存值初始化场攻/血/关键词。战棋战斗标签在任意区域都会发出，不在这里重复。
+   */
+  private emitCachedConstructedPlayCombat(e: HsEntity): void {
+    if (isBattlegroundsType(this.meta.gameType)) return;
+    for (const tag of PowerLogParser.CONSTRUCTED_PLAY_COMBAT_TAGS) {
+      const value = e.tags.get(tag);
+      if (value !== undefined) this.emitCombatTag(e, tag, value);
+    }
+  }
+
+  private emitCachedHandCost(e: HsEntity): void {
+    if (e.tags.get('ZONE') !== 'HAND') return;
+    const value = e.tags.get('COST');
+    if (value !== undefined) this.emitEntityTag(e, 'COST', value);
   }
 
   private playerIdOfEntity(entityId: number): number {
@@ -908,7 +1281,8 @@ export class PowerLogParser {
     const e = this.entities.get(pending.entityId);
     if (!e) return;
     this.emitZoneChange(e, pending.from, pending.to, pending.fromController);
-    if (pending.to === 'PLAY') this.emitCachedConstructedPlayAtk(e);
+    if (pending.to === 'PLAY') this.emitCachedConstructedPlayCombat(e);
+    if (pending.to === 'HAND') this.emitCachedHandCost(e);
   }
 
   private closePending(): void {
@@ -933,6 +1307,18 @@ export class PowerLogParser {
     for (const tag of combatTags) {
       const value = e.tags.get(tag);
       if (value !== undefined) this.emitCombatTag(e, tag, value);
+    }
+    const attached = e.tags.get('ATTACHED');
+    if (attached && e.tags.get('CARDTYPE') === 'ENCHANTMENT') {
+      this.onEvent({
+        type: 'entityTag',
+        entityId: e.id,
+        controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
+        cardId: e.cardId,
+        tag: 'ATTACHED',
+        value: parseInt(attached, 10) || 0,
+        cardType: 'ENCHANTMENT',
+      });
     }
 
     let enteredPlay = false;
@@ -972,7 +1358,12 @@ export class PowerLogParser {
       const zone = e.tags.get('ZONE') ?? '';
       // 本地玩家判定兜底（弱启发）：调度阶段只有"我"的手牌会被揭示。
       // 观战时被揭示的是"被观战者"，故此路径解析的 local 不可用于战绩（localViaNames=false）
-      if (!this.localPlayerId && controller && (zone === 'HAND' || zone === 'DECK') && this.lastTurn <= 1) {
+      if (
+        !this.localPlayerId &&
+        controller &&
+        (zone === 'HAND' || zone === 'DECK') &&
+        this.lastTurn <= 1
+      ) {
         this.setLocalPlayer(controller, false);
       }
       const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
@@ -991,7 +1382,14 @@ export class PowerLogParser {
     // 英雄实体揭示
     const heroPid = this.heroWanted.get(e.id);
     if (heroPid && e.cardId) this.emitHero(heroPid, e.cardId);
-    if (enteredPlay && !combatTags.includes('ATK')) this.emitCachedConstructedPlayAtk(e);
+    if (enteredPlay) {
+      for (const tag of PowerLogParser.CONSTRUCTED_PLAY_COMBAT_TAGS) {
+        if (combatTags.includes(tag)) continue;
+        const value = e.tags.get(tag);
+        if (value !== undefined) this.emitCombatTag(e, tag, value);
+      }
+    }
+    if ((e.tags.get('ZONE') ?? '') === 'HAND') this.emitCachedHandCost(e);
     if (countDirty && !countsPublished) this.emitCounts();
   }
 
@@ -1216,6 +1614,7 @@ export class PowerLogParser {
     this.localViaNames = false;
     this.synthesizedStart = false;
     this.synthesizedSnapshotActive = false;
+    this.pendingDiscover = null;
     // spectating 有意保留：观战会话跨多局，由 ==== 标记行 / resetSpectating() 控制
   }
 }

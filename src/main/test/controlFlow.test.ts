@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
-import { isUnrecordedGameType, isBattlegroundsType, MAX_PENDING, Tracker } from '../tracker';
+import { isUnrecordedGameType, isBattlegroundsType, bgTagEffectiveHealth, MAX_PENDING, Tracker } from '../tracker';
 
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
@@ -102,6 +102,9 @@ test('所有 AI/教程模式均禁止写入正式战绩', () => {
   assert.equal(isBattlegroundsType('GT_BATTLEGROUNDS_DUO'), true);
   assert.equal(isBattlegroundsType('GT_RANKED'), false);
   assert.equal(isBattlegroundsType(undefined), false);
+  assert.equal(bgTagEffectiveHealth(30, 10, 4, true), 24);
+  assert.equal(bgTagEffectiveHealth(30, 10, 4, false), undefined);
+  assert.equal(bgTagEffectiveHealth(0, 0, 5, true), undefined);
 });
 
 test('实时长会话跨日时日志时钟锚到当前日期而非会话首日 mtime', () => {
@@ -165,7 +168,8 @@ test('偷对手手牌：CONTROLLER 翻转（HAND）双向登记与计数', () =>
   );
   assert.equal(tracker.oppVM().hand.length, 1);
   assert.equal(tracker.oppVM().handSize, 1);
-  assert.equal(tracker.deckVM(), null); // 无卡组不影响本测试
+  assert.equal(tracker.deckVM()?.source, 'none');
+  assert.ok(tracker.deckVM()?.mulliganHand?.some((c) => c.cardId === 'A1'));
 
   // 我偷走对手那张（揭示 + 换控，同块）
   tracker.feedPower(
@@ -452,4 +456,126 @@ test('pending 环形缓冲：溢出丢最旧（非丢最新），容量钉在 MA
   const ids = new Set(board!.mine.map((m) => m.entityId));
   assert.ok(!ids.has(firstId), '最旧的入场事件已被丢弃');
   assert.ok(ids.has(lastId), '最新的入场事件保留');
+
+  // P3-25：溢出丢事件必须透出 GameVM 警示（本局视图可能不完整），不再只有 console.warn
+  assert.equal(tracker.gameVM().pendingOverflow, true, '溢出后 GameVM 必须带 pendingOverflow 警示');
+
+  // 新一局开始（resetAfterGame）后警示清除，不得跨局残留
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().pendingOverflow, undefined, '新一局必须清除上一局的溢出警示');
+});
+
+test('pending 未溢出的常规局：GameVM 不带 pendingOverflow 字段', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('FULL_ENTITY - Creating ID=100 CardID=A1'),
+      P('    tag=ZONE value=PLAY'),
+      P('    tag=CONTROLLER value=1'),
+      P('    tag=CARDTYPE value=MINION'),
+      CLOSE,
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().pendingOverflow, undefined);
+});
+
+/** P3-26 乱斗异形夹具：起手超大牌库（80 张隐藏牌）/超大手牌变体 */
+function brawlBigDeckLines(gameType: string, deckCards: number, handCards: number): string[] {
+  const lines = [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=PLAYER_ID value=1'),
+    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=PLAYER_ID value=2'),
+    G(`GameType=${gameType}`),
+    G('FormatType=FT_WILD'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+  ];
+  let id = 100;
+  // 隐藏牌库实体（真实日志形态：无 CardID）
+  for (let i = 0; i < deckCards; i++) {
+    lines.push(
+      P(`FULL_ENTITY - Creating ID=${id++} CardID=`),
+      P('    tag=ZONE value=DECK'),
+      P('    tag=CONTROLLER value=1'),
+    );
+  }
+  for (let i = 0; i < handCards; i++) {
+    lines.push(
+      P(`FULL_ENTITY - Creating ID=${id++} CardID=`),
+      P('    tag=ZONE value=HAND'),
+      P('    tag=CONTROLLER value=1'),
+    );
+  }
+  lines.push(CLOSE);
+  return lines;
+}
+
+test('乱斗异形防御（P3-26）：80 张起手牌库 → 降级隐藏下一抽概率列，正常模式不误伤', () => {
+  // 超大牌库乱斗（如 80 张起手变体）
+  const brawl = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  brawl.importDeck(makeCode([101, 102]));
+  brawl.feedPower(brawlBigDeckLines('GT_TAVERNBRAWL', 80, 4), false);
+  const brawlDeck = brawl.deckVM();
+  assert.ok(brawlDeck, '手动导入后 deckVM 非空');
+  assert.equal(brawlDeck!.drawOddsUnreliable, true, '超大牌库乱斗必须降级隐藏概率列');
+  assert.equal(brawlDeck!.totalRemaining, 80, '实时计数本身保留（clamp 只防负数，不改语义）');
+
+  // 对照 1：同样 80 张但非乱斗 GameType → 不触发（避免正规模式误伤）
+  const ranked = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  ranked.importDeck(makeCode([101, 102]));
+  ranked.feedPower(brawlBigDeckLines('GT_RANKED', 80, 4), false);
+  assert.equal(ranked.deckVM()!.drawOddsUnreliable, undefined, '降级门控仅限 GT_TAVERNBRAWL');
+
+  // 对照 2：正常规模的乱斗（30 张库 / 4 张手）→ 不触发
+  const normalBrawl = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  normalBrawl.importDeck(makeCode([101, 102]));
+  normalBrawl.feedPower(brawlBigDeckLines('GT_TAVERNBRAWL', 30, 4), false);
+  assert.equal(
+    normalBrawl.deckVM()!.drawOddsUnreliable,
+    undefined,
+    '常规计数的乱斗不降级（大量乱斗用标准卡组）',
+  );
+});
+
+test('乱斗异形防御（P3-26）：超大手牌触发 + 粘性（计数回落后本局不闪回）', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.importDeck(makeCode([101, 102]));
+  // 12 张手牌（>10）触发；牌库保持常规
+  tracker.feedPower(brawlBigDeckLines('GT_TAVERNBRAWL', 20, 12), false);
+  assert.equal(tracker.deckVM()!.drawOddsUnreliable, true, '超大手牌同样触发降级');
+  // 手牌回落到常规区间（移 6 张去 SETASIDE）：标志必须粘住，避免概率列闪烁复现
+  const drop: string[] = [];
+  for (let id = 120; id < 126; id++) {
+    drop.push(P(`TAG_CHANGE Entity=${id} tag=ZONE value=SETASIDE `));
+  }
+  tracker.feedPower(drop, false);
+  assert.equal(tracker.deckVM()!.handSize <= 10, true, '手牌已回落');
+  assert.equal(tracker.deckVM()!.drawOddsUnreliable, true, '本局粘性保持，不得闪回概率列');
 });

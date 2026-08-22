@@ -159,3 +159,27 @@ test('tracker: reveal marks known card still in hand', () => {
   assert.equal(hand[0].name, '苦痛侍僧');
   assert.equal(hand[0].cost, 3);
 });
+
+test('tracker: ATTACHED 附魔出现在对手手牌 buffs', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'EX1_012', dbfId: 12, name: '血法师萨尔诺斯', cost: 2, type: 'MINION', cardClass: 'NEUTRAL' },
+    { id: 'CS2_030', dbfId: 30, name: '冰霜新星', cost: 3, type: 'SPELL', cardClass: 'MAGE' },
+    { id: 'EX1_009e', dbfId: 13, name: '激怒', cost: 0, type: 'ENCHANTMENT' },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...fixtureLines(),
+      P('FULL_ENTITY - Creating ID=80 CardID=EX1_009e'),
+      P('    tag=ZONE value=PLAY'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=ENCHANTMENT'),
+      P('    tag=ATTACHED value=40'),
+    ],
+    false,
+  );
+  const created = tracker.oppVM().hand.find((h) => h.cardId === 'EX1_012');
+  assert.ok(created);
+  assert.equal(created!.buffs?.[0]?.cardId, 'EX1_009e');
+});

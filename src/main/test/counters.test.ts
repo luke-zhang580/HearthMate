@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -61,7 +67,15 @@ function fixtureHeader(): string[] {
 function makeTracker(): Tracker {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'CS2_029', dbfId: 1001, name: '火球术', cost: 4, type: 'SPELL', spellSchool: 'FIRE' },
+    {
+      id: 'CS2_029',
+      dbfId: 1001,
+      name: '火球术',
+      cost: 4,
+      type: 'SPELL',
+      spellSchool: 'FIRE',
+      cardClass: 'MAGE',
+    },
     { id: 'CS2_023', dbfId: 1002, name: '奥术智慧', cost: 3, type: 'SPELL', spellSchool: 'ARCANE' },
     { id: 'CS2_062', dbfId: 1003, name: '地狱烈焰', cost: 4, type: 'SPELL', spellSchool: 'FIRE' },
     { id: 'CS2_120', dbfId: 2001, name: '河爪豺狼人', cost: 2, type: 'MINION' },
@@ -69,12 +83,17 @@ function makeTracker(): Tracker {
     { id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' },
     { id: 'HERO_01', dbfId: 8, name: 'Garrosh', cost: 0, type: 'HERO', cardClass: 'WARRIOR' },
     { id: 'TST_DRAGON', dbfId: 9001, name: '测试龙', cost: 3, type: 'MINION', races: ['DRAGON'] },
+    { id: 'TST_BEAST', dbfId: 9002, name: '测试兽', cost: 2, type: 'MINION', races: ['BEAST'] },
     { id: 'ONY_005', dbfId: 71684, name: 'Kazakusan', cost: 8, type: 'MINION' },
     { id: 'CORE_TOY_385', dbfId: 103529, name: 'Timewinder Zarimi', cost: 5, type: 'MINION' },
     { id: 'WW_001', dbfId: 98762, name: 'Kobold Miner', cost: 2, type: 'MINION' },
     { id: 'LOE_111', dbfId: 2999, name: 'Excavated Evil', cost: 5, type: 'SPELL' },
     { id: 'END_005', dbfId: 121060, name: 'Bygone Echoes', cost: 4, type: 'SPELL' },
     { id: 'DED_524', dbfId: 65704, name: 'Multicaster', cost: 4, type: 'MINION' },
+    { id: 'BOT_283', dbfId: 48472, name: 'Pogo-Hopper', cost: 1, type: 'MINION' },
+    { id: 'BT_025', dbfId: 56554, name: 'Libram of Wisdom', cost: 2, type: 'SPELL' },
+    { id: 'TSC_955t', dbfId: 73470, name: 'Abyssal Curse', cost: 2, type: 'SPELL' },
+    { id: 'BAR_074', dbfId: 63080, name: 'Far Watch Post', cost: 2, type: 'MINION' },
   ]);
   return new Tracker(db, () => defaultSettings('zh-CN'));
 }
@@ -100,8 +119,12 @@ test('counters: minion PLAY→GRAVEYARD both sides', () => {
   tracker.feedPower(
     [
       ...fixtureHeader(),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=GRAVEYARD '),
-      P('TAG_CHANGE Entity=[entityName=霜狼步兵 id=41 zone=PLAY zonePos=1 cardId=CS2_121 player=2] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=霜狼步兵 id=41 zone=PLAY zonePos=1 cardId=CS2_121 player=2] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -109,6 +132,169 @@ test('counters: minion PLAY→GRAVEYARD both sides', () => {
   assert.ok(c);
   assert.equal(c!.myMinionsDied, 1);
   assert.equal(c!.oppMinionsDied, 1);
+  assert.equal(c!.myMinionsDiedThisTurn, 1);
+  assert.equal(c!.oppMinionsDiedThisTurn, 1);
+  tracker.feedPower(
+    [
+      P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myMinionsDied, 1);
+  assert.equal(tracker.countersVM()!.myMinionsDiedThisTurn, 0, '翻边后本回合阵亡清零');
+});
+
+test('gameVM：构筑英雄 HEALTH/DAMAGE/ARMOR', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=10 tag=HEALTH value=30 '),
+      P('TAG_CHANGE Entity=10 tag=DAMAGE value=5 '),
+      P('TAG_CHANGE Entity=10 tag=ARMOR value=2 '),
+      P('TAG_CHANGE Entity=11 tag=HEALTH value=30 '),
+      P('TAG_CHANGE Entity=11 tag=DAMAGE value=0 '),
+    ],
+    false,
+  );
+  const g = tracker.gameVM();
+  assert.equal(g.myHeroHp, 25);
+  assert.equal(g.myHeroArmor, 2);
+  assert.equal(g.oppHeroHp, 30);
+  assert.equal(g.oppHeroArmor, 0);
+});
+
+test('boardVM：构筑场上随从 ATK/HP/嘲讽', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=40 tag=ATK value=4 '),
+      P('TAG_CHANGE Entity=40 tag=HEALTH value=5 '),
+      P('TAG_CHANGE Entity=40 tag=DAMAGE value=1 '),
+      P('TAG_CHANGE Entity=40 tag=TAUNT value=1 '),
+      P('TAG_CHANGE Entity=40 tag=STEALTH value=1 '),
+      P('TAG_CHANGE Entity=40 tag=WINDFURY value=1 '),
+    ],
+    false,
+  );
+  const mine = tracker.boardVM()?.mine.find((m) => m.entityId === 40);
+  assert.ok(mine);
+  assert.equal(mine!.atk, 4);
+  assert.equal(mine!.health, 4);
+  assert.equal(mine!.taunt, true);
+  assert.equal(mine!.stealth, true);
+  assert.equal(mine!.windfury, true);
+});
+
+test('boardVM：沉默/免疫/无法攻击/超级风怒/泰坦技能', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=40 tag=SILENCED value=1 '),
+      P('TAG_CHANGE Entity=40 tag=IMMUNE value=1 '),
+      P('TAG_CHANGE Entity=40 tag=CANT_ATTACK value=1 '),
+      P('TAG_CHANGE Entity=40 tag=MEGA_WINDFURY value=1 '),
+      P('TAG_CHANGE Entity=40 tag=TITAN_ABILITY_USED_1 value=1 '),
+      P('TAG_CHANGE Entity=40 tag=TITAN_ABILITY_USED_3 value=1 '),
+    ],
+    false,
+  );
+  const mine = tracker.boardVM()?.mine.find((m) => m.entityId === 40);
+  assert.ok(mine);
+  assert.equal(mine!.silenced, true);
+  assert.equal(mine!.immune, true);
+  assert.equal(mine!.cantAttack, true);
+  assert.equal(mine!.windfury, true);
+  assert.equal(mine!.titanUsed, 2);
+});
+
+test('counters: 灌注与星舰减费', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=2 tag=IMBUES_THIS_GAME value=4'),
+      P('TAG_CHANGE Entity=2 tag=STARSHIP_LAUNCH_COST_DISCOUNT value=3'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.ok(c);
+  assert.equal(c.myImbue, 4);
+  assert.equal(c.myStarship, 3);
+});
+
+test('gameVM：构筑当前法力 RESOURCES − RESOURCES_USED', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=2 tag=RESOURCES value=4 '),
+      P('TAG_CHANGE Entity=2 tag=RESOURCES_USED value=1 '),
+      P('TAG_CHANGE Entity=2 tag=MAXRESOURCES value=10 '),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().myMana, 3);
+  assert.equal(tracker.gameVM().myManaMax, 4);
+  assert.equal(tracker.countersVM()!.myMaxResources, 10);
+});
+
+test('gameVM：构筑英雄 ATK 与法术伤害', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=10 tag=ATK value=5 '),
+      P('TAG_CHANGE Entity=2 tag=CURRENT_SPELLPOWER value=2 '),
+      P('TAG_CHANGE Entity=10 tag=CURRENT_SPELLPOWER value=3 '),
+      P('TAG_CHANGE Entity=11 tag=ATK value=3 '),
+    ],
+    false,
+  );
+  const g = tracker.gameVM();
+  assert.equal(g.myHeroAtk, 5);
+  assert.equal(g.mySpellPower, 3, '英雄实体后到的法伤覆盖玩家实体');
+  assert.equal(g.oppHeroAtk, 3);
+  assert.equal(tracker.countersVM()!.myBoardAtk, 0, '英雄攻击不得灌入场面攻');
+  assert.ok(g.matchStartedAt && g.matchStartedAt <= Date.now() + 5000);
+});
+
+test('deckVM：我方盖下奥秘列出名字', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(80, 'EX1_294', 'HAND', 1, 'SPELL'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=镜像实体 id=80 zone=HAND zonePos=1 cardId=EX1_294 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=镜像实体 id=80 zone=HAND zonePos=1 cardId=EX1_294 player=1] tag=ZONE value=SECRET ',
+      ),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.ok(tracker.deckVM()?.secrets?.some((c) => c.cardId === 'EX1_294'));
+});
+
+test('deckVM：turn>1 输出当前手牌', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().turn, 2);
+  assert.equal(tracker.deckVM()?.mulliganHand, undefined);
+  assert.ok(tracker.deckVM()?.hand?.some((c) => c.cardId === 'CS2_029'));
 });
 
 test('counters: spell schools on play (mine + opp)', () => {
@@ -120,7 +306,9 @@ test('counters: spell schools on play (mine + opp)', () => {
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
       // 对手打出奥术智慧
       P(
@@ -138,12 +326,42 @@ test('counters: spell schools on play (mine + opp)', () => {
   assert.ok(c);
   assert.deepEqual(c!.mySpellSchools, [{ school: 'FIRE', count: 1 }]);
   assert.deepEqual(c!.oppSpellSchools, [{ school: 'ARCANE', count: 1 }]);
-  assert.deepEqual(schoolsToList(new Map([['FIRE', 1], ['ARCANE', 2]])), [
-    { school: 'ARCANE', count: 2 },
-    { school: 'FIRE', count: 1 },
-  ]);
+  assert.equal(c!.myClassPlayed, 1, '法师打出火球计入职业牌');
+  assert.equal(c!.oppClassPlayed, 0, '对手奥术智慧无 cardClass 不计');
+  assert.deepEqual(
+    schoolsToList(
+      new Map([
+        ['FIRE', 1],
+        ['ARCANE', 2],
+      ]),
+    ),
+    [
+      { school: 'ARCANE', count: 2 },
+      { school: 'FIRE', count: 1 },
+    ],
+  );
   assert.deepEqual(schoolsToList(new Map()), []);
   assert.equal(c!.myCardsPlayedThisTurn, 1, 'PLAY 块内打出计入本回合出牌');
+});
+
+test('counters: CORE_ 复刻打出仍计入职业牌', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(60, 'CORE_CS2_029', 'HAND', 1, 'SPELL'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=Fireball id=60 zone=HAND zonePos=1 cardId=CORE_CS2_029 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=60 zone=HAND zonePos=1 cardId=CORE_CS2_029 player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myClassPlayed, 1);
+  assert.deepEqual(tracker.countersVM()!.mySpellSchools, [{ school: 'FIRE', count: 1 }]);
 });
 
 test('counters: 本回合出牌数在切到对手时清零', () => {
@@ -154,7 +372,9 @@ test('counters: 本回合出牌数在切到对手时清零', () => {
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -453,7 +673,9 @@ test('counters: 无 PLAY 块的召唤龙不计打出；尸体标签在无英雄�
     [
       ...fixtureHeader(),
       ...fullEntity(60, 'TST_DRAGON', 'SETASIDE', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=召唤龙 id=60 zone=SETASIDE zonePos=0 cardId=TST_DRAGON player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=召唤龙 id=60 zone=SETASIDE zonePos=0 cardId=TST_DRAGON player=1] tag=ZONE value=PLAY ',
+      ),
     ],
     false,
   );
@@ -561,10 +783,127 @@ test('counters: gameOver 清零本回合出牌，结算画面不残留', () => {
   );
   assert.equal(tracker.countersVM()!.myCardsPlayedThisTurn, 1);
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON '), P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE')],
+    [
+      P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON '),
+      P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+    ],
     false,
   );
   assert.equal(tracker.gameVM().inGame, false);
   assert.equal(tracker.countersVM()?.myCardsPlayedThisTurn ?? 0, 0);
   assert.equal(tracker.countersVM()?.oppCardsPlayedThisTurn ?? 0, 0);
+});
+
+test('counters：过载标签进入 VM', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' },
+    { id: 'HERO_01', dbfId: 8, name: 'Garrosh', cost: 0, type: 'HERO', cardClass: 'WARRIOR' },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=2 tag=OVERLOAD_OWED value=2 '),
+      P('TAG_CHANGE Entity=2 tag=OVERLOAD_LOCKED value=1 '),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.ok(c);
+  assert.equal(c!.myOverloadOwed, 2);
+  assert.equal(c!.myOverloadLocked, 1);
+});
+
+test('counters：英雄技能次数与万灵节种族', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=2 tag=NUM_TIMES_HERO_POWER_USED_THIS_GAME value=2 '),
+      ...fullEntity(70, 'TST_BEAST', 'HAND', 1, 'MINION'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=测试兽 id=70 zone=HAND zonePos=1 cardId=TST_BEAST player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=测试兽 id=70 zone=HAND zonePos=1 cardId=TST_BEAST player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+      ...fullEntity(71, 'TST_DRAGON', 'HAND', 1, 'MINION'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=测试龙 id=71 zone=HAND zonePos=1 cardId=TST_DRAGON player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=测试龙 id=71 zone=HAND zonePos=1 cardId=TST_DRAGON player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.ok(c);
+  assert.equal(c!.myHeroPower, 2);
+  assert.deepEqual(c!.myTribes, ['BEAST', 'DRAGON']);
+});
+
+test('counters: 克苏恩/青玉/祈求/碎片标签 + 弹跳/圣契打出 + 手牌诅咒', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=2 tag=CTHUN_ATTACK_BUFF value=4'),
+      P('TAG_CHANGE Entity=2 tag=CTHUN_HEALTH_BUFF value=2'),
+      P('TAG_CHANGE Entity=2 tag=JADE_GOLEM value=3'),
+      P('TAG_CHANGE Entity=2 tag=INVOKE_COUNTER value=2'),
+      P('TAG_CHANGE Entity=2 tag=PLAYED_CTHUN_EYE value=1'),
+      P('TAG_CHANGE Entity=2 tag=PLAYED_CTHUN_BODY value=1'),
+      P('TAG_CHANGE Entity=3 tag=JADE_GOLEM value=1'),
+      ...fullEntity(70, 'BOT_283', 'HAND', 1, 'MINION'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=Pogo id=70 zone=HAND zonePos=1 cardId=BOT_283 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Pogo id=70 zone=HAND zonePos=1 cardId=BOT_283 player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+      ...fullEntity(71, 'BT_025', 'HAND', 1, 'SPELL'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=Libram id=71 zone=HAND zonePos=1 cardId=BT_025 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Libram id=71 zone=HAND zonePos=1 cardId=BT_025 player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+      ...fullEntity(80, 'TSC_955t', 'HAND', 2, 'SPELL'),
+      P('TAG_CHANGE Entity=80 tag=TAG_SCRIPT_DATA_NUM_1 value=3'),
+      ...fullEntity(81, 'TSC_955t', 'HAND', 2, 'SPELL'),
+      P('TAG_CHANGE Entity=81 tag=TAG_SCRIPT_DATA_NUM_1 value=2'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM();
+  assert.ok(c);
+  assert.equal(c.myCthunAtk, 4);
+  assert.equal(c.myCthunHp, 2);
+  assert.equal(c.myJade, 3);
+  assert.equal(c.oppJade, 1);
+  assert.equal(c.myGalakrond, 2);
+  assert.equal(c.myCthunPieces, 2);
+  assert.equal(c.myPogo, 1);
+  assert.equal(c.myLibram, 1);
+  assert.equal(c.oppAbyssalCurse, 5, '多张诅咒回合开始伤害加总，不是取最高');
+  assert.equal(c.myAbyssalCurse, 0);
+});
+
+test('gameVM：佣兵模式标记 unsupportedMode', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [P('CREATE_GAME'), P('    GameEntity EntityID=1'), G('GameType=GT_MERCENARIES')],
+    false,
+  );
+  assert.equal(tracker.gameVM().unsupportedMode, 'mercenaries');
 });

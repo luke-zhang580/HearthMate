@@ -14,7 +14,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -68,7 +74,9 @@ function fixtureLines(): string[] {
     P(
       'BLOCK_START BlockType=PLAY Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1',
     ),
-    P('TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY '),
+    P(
+      'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY ',
+    ),
     P('BLOCK_END'),
     // 对手打出：block 内先揭示再入场
     P(
@@ -106,13 +114,17 @@ test('parser: local player, zones, plays, result', () => {
     ],
   );
 
-  const myDraw = events.find((e) => e.type === 'zone' && e.entityId === 20 && e.from === 'DECK' && e.to === 'HAND');
+  const myDraw = events.find(
+    (e) => e.type === 'zone' && e.entityId === 20 && e.from === 'DECK' && e.to === 'HAND',
+  );
   assert.ok(myDraw && myDraw.type === 'zone');
   assert.equal(myDraw.cardId, 'CS2_029');
   assert.equal(myDraw.controller, 1);
   assert.ok(myDraw.duringMulligan);
 
-  const oppPlay = events.find((e) => e.type === 'zone' && e.entityId === 30 && e.from === 'HAND' && e.to === 'PLAY');
+  const oppPlay = events.find(
+    (e) => e.type === 'zone' && e.entityId === 30 && e.from === 'HAND' && e.to === 'PLAY',
+  );
   assert.ok(oppPlay && oppPlay.type === 'zone');
   assert.equal(oppPlay.cardId, 'CS2_030');
   assert.ok(oppPlay.beingPlayed);
@@ -221,15 +233,25 @@ test('secrets: trigger table & id normalization', () => {
 
   // 复仇：无法确认"死亡后仍有存活友方随从"（群体死亡逐条到达），永不自动排除
   assert.ok(
-    !secretsEliminatedBy('OPP_MINION_DIED', { ownerMinionsInPlay: 5, ownerHandSize: 0 }).includes('FP1_020'),
+    !secretsEliminatedBy('OPP_MINION_DIED', { ownerMinionsInPlay: 5, ownerHandSize: 0 }).includes(
+      'FP1_020',
+    ),
   );
   // 救赎无场面条件，照常排除
   // 救赎/轮回：死亡随从带亡语（可能补满场）时不排除；无亡语时可排除
-  assert.ok(secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: false }).includes('EX1_136'));
-  assert.ok(!secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: true }).includes('EX1_136'));
+  assert.ok(
+    secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: false }).includes('EX1_136'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: true }).includes('EX1_136'),
+  );
   assert.ok(!secretsEliminatedBy('OPP_MINION_DIED').includes('EX1_136'));
-  assert.ok(secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: false }).includes('AT_002'));
-  assert.ok(!secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: true }).includes('AT_002'));
+  assert.ok(
+    secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: false }).includes('AT_002'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: true }).includes('AT_002'),
+  );
   // 战术撤离：手牌满时不排除
   assert.ok(secretsEliminatedBy('OPP_MINION_DIED', { ownerHandSize: 9 }).includes('CFM_800'));
   assert.ok(!secretsEliminatedBy('OPP_MINION_DIED', { ownerHandSize: 10 }).includes('CFM_800'));
@@ -250,13 +272,23 @@ test('secrets: trigger table & id normalization', () => {
     ['NX2_013', 'MINION_PLAYED'],
     ['DMF_513', 'ATTACK_HERO_BY_MINION'],
   ] as const) {
-    assert.ok(secretsEliminatedBy(trig, { ownerMinionsInPlay: 6 }).includes(id), `${id} 未满场可排除`);
-    assert.ok(!secretsEliminatedBy(trig, { ownerMinionsInPlay: 7 }).includes(id), `${id} 满场不可排除`);
+    assert.ok(
+      secretsEliminatedBy(trig, { ownerMinionsInPlay: 6 }).includes(id),
+      `${id} 未满场可排除`,
+    );
+    assert.ok(
+      !secretsEliminatedBy(trig, { ownerMinionsInPlay: 7 }).includes(id),
+      `${id} 满场不可排除`,
+    );
     assert.ok(!secretsEliminatedBy(trig).includes(id), `${id} 无上下文不排除`);
   }
   // 叛变：攻击者需有相邻随从（我方 ≥2）
-  assert.ok(secretsEliminatedBy('ATTACK_HERO_BY_MINION', { actorMinionsInPlay: 2 }).includes('LOOT_210'));
-  assert.ok(!secretsEliminatedBy('ATTACK_HERO_BY_MINION', { actorMinionsInPlay: 1 }).includes('LOOT_210'));
+  assert.ok(
+    secretsEliminatedBy('ATTACK_HERO_BY_MINION', { actorMinionsInPlay: 2 }).includes('LOOT_210'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('ATTACK_HERO_BY_MINION', { actorMinionsInPlay: 1 }).includes('LOOT_210'),
+  );
   // 压感陷阱：动作方需有随从
   assert.ok(secretsEliminatedBy('SPELL_PLAYED', { actorMinionsInPlay: 1 }).includes('ULD_152'));
   assert.ok(!secretsEliminatedBy('SPELL_PLAYED', { actorMinionsInPlay: 0 }).includes('ULD_152'));
@@ -267,14 +299,28 @@ test('secrets: trigger table & id normalization', () => {
   assert.ok(secretsEliminatedBy('OPP_MINION_DIED', { ownerHandSize: 9 }).includes('LOOT_204'));
   assert.ok(!secretsEliminatedBy('OPP_MINION_DIED', { ownerHandSize: 10 }).includes('LOOT_204'));
   // 军备宝箱：条件（手牌内有随从）日志不可知 → 永不自动排除
-  assert.ok(!secretsEliminatedBy('MINION_PLAYED', { actorMinionsInPlay: 5, ownerMinionsInPlay: 0, ownerHandSize: 5 }).includes('CFM_026'));
+  assert.ok(
+    !secretsEliminatedBy('MINION_PLAYED', {
+      actorMinionsInPlay: 5,
+      ownerMinionsInPlay: 0,
+      ownerHandSize: 5,
+    }).includes('CFM_026'),
+  );
   // 抄袭：动作方本回合打出过牌才可排除
-  assert.ok(secretsEliminatedBy('END_MY_TURN', { actorCardsPlayedThisTurn: 2 }).includes('SCH_706'));
-  assert.ok(!secretsEliminatedBy('END_MY_TURN', { actorCardsPlayedThisTurn: 0 }).includes('SCH_706'));
+  assert.ok(
+    secretsEliminatedBy('END_MY_TURN', { actorCardsPlayedThisTurn: 2 }).includes('SCH_706'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('END_MY_TURN', { actorCardsPlayedThisTurn: 0 }).includes('SCH_706'),
+  );
   assert.ok(!secretsEliminatedBy('END_MY_TURN', { ownerMinionsInPlay: 3 }).includes('SCH_706'));
   // 自动防御矩阵：目标已带圣盾则不触发 → 不排除；无盾可排除；未知不排除
-  assert.ok(secretsEliminatedBy('ATTACK_MINION', { targetHasDivineShield: false }).includes('BOT_908'));
-  assert.ok(!secretsEliminatedBy('ATTACK_MINION', { targetHasDivineShield: true }).includes('BOT_908'));
+  assert.ok(
+    secretsEliminatedBy('ATTACK_MINION', { targetHasDivineShield: false }).includes('BOT_908'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('ATTACK_MINION', { targetHasDivineShield: true }).includes('BOT_908'),
+  );
   assert.ok(!secretsEliminatedBy('ATTACK_MINION').includes('BOT_908'));
   // 误导：英雄攻击（可能无第三方目标）不排除；随从攻击可排除
   assert.ok(secretsEliminatedBy('ATTACK_HERO', { attackerIsHero: false }).includes('EX1_533'));
@@ -285,37 +331,102 @@ test('secrets: trigger table & id normalization', () => {
   assert.ok(secretsEliminatedBy('SPELL_PLAYED', { ownerHandSize: 9 }).includes('BT_709'));
   assert.ok(!secretsEliminatedBy('SPELL_PLAYED', { ownerHandSize: 10 }).includes('BT_709'));
   // 绿洲盟军：需奥秘方有空位 + 动作方回合（Hysteria 式敌回合攻击不排除）
-  assert.ok(secretsEliminatedBy('ATTACK_MINION', { ownerMinionsInPlay: 3, isActorTurn: true }).includes('BAR_812'));
-  assert.ok(!secretsEliminatedBy('ATTACK_MINION', { ownerMinionsInPlay: 3, isActorTurn: false }).includes('BAR_812'));
-  assert.ok(!secretsEliminatedBy('ATTACK_MINION', { ownerMinionsInPlay: 7, isActorTurn: true }).includes('BAR_812'));
+  assert.ok(
+    secretsEliminatedBy('ATTACK_MINION', { ownerMinionsInPlay: 3, isActorTurn: true }).includes(
+      'BAR_812',
+    ),
+  );
+  assert.ok(
+    !secretsEliminatedBy('ATTACK_MINION', { ownerMinionsInPlay: 3, isActorTurn: false }).includes(
+      'BAR_812',
+    ),
+  );
+  assert.ok(
+    !secretsEliminatedBy('ATTACK_MINION', { ownerMinionsInPlay: 7, isActorTurn: true }).includes(
+      'BAR_812',
+    ),
+  );
   // 占格口径：随从 6 + 地标 1 = 满场，召唤类不排除（缺占格字段时回退随从数）
-  assert.ok(!secretsEliminatedBy('MINION_PLAYED', { ownerMinionsInPlay: 6, ownerBoardOccupancy: 7 }).includes('EX1_294'));
-  assert.ok(secretsEliminatedBy('MINION_PLAYED', { ownerMinionsInPlay: 6, ownerBoardOccupancy: 6 }).includes('EX1_294'));
+  assert.ok(
+    !secretsEliminatedBy('MINION_PLAYED', {
+      ownerMinionsInPlay: 6,
+      ownerBoardOccupancy: 7,
+    }).includes('EX1_294'),
+  );
+  assert.ok(
+    secretsEliminatedBy('MINION_PLAYED', {
+      ownerMinionsInPlay: 6,
+      ownerBoardOccupancy: 6,
+    }).includes('EX1_294'),
+  );
 
   // 2026 标准新奥秘：秘法误导（敌方随从攻击，无条件）
   assert.ok(secretsEliminatedBy('ATTACK_BY_MINION').includes('JAIL_315'));
   assert.ok(!secretsEliminatedBy('MINION_PLAYED').includes('JAIL_315'));
   // 捕鼠陷阱：一回合第 3 张牌 + 奥秘方有空位
   assert.ok(
-    secretsEliminatedBy('SPELL_PLAYED', { actorCardsPlayedThisTurn: 3, ownerMinionsInPlay: 2 }).includes('GIL_577'),
+    secretsEliminatedBy('SPELL_PLAYED', {
+      actorCardsPlayedThisTurn: 3,
+      ownerMinionsInPlay: 2,
+    }).includes('GIL_577'),
   );
   assert.ok(
-    !secretsEliminatedBy('SPELL_PLAYED', { actorCardsPlayedThisTurn: 2, ownerMinionsInPlay: 2 }).includes('GIL_577'),
+    !secretsEliminatedBy('SPELL_PLAYED', {
+      actorCardsPlayedThisTurn: 2,
+      ownerMinionsInPlay: 2,
+    }).includes('GIL_577'),
   );
   assert.ok(
-    !secretsEliminatedBy('SPELL_PLAYED', { actorCardsPlayedThisTurn: 3, ownerMinionsInPlay: 7 }).includes('GIL_577'),
+    !secretsEliminatedBy('SPELL_PLAYED', {
+      actorCardsPlayedThisTurn: 3,
+      ownerMinionsInPlay: 7,
+    }).includes('GIL_577'),
   );
   // 否决动议：出牌计数门，无场地条件
-  assert.ok(secretsEliminatedBy('MINION_PLAYED', { actorCardsPlayedThisTurn: 3 }).includes('MAW_010'));
-  assert.ok(!secretsEliminatedBy('MINION_PLAYED', { actorCardsPlayedThisTurn: 2 }).includes('MAW_010'));
+  assert.ok(
+    secretsEliminatedBy('MINION_PLAYED', { actorCardsPlayedThisTurn: 3 }).includes('MAW_010'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('MINION_PLAYED', { actorCardsPlayedThisTurn: 2 }).includes('MAW_010'),
+  );
   // Hidden Wisdom：第 3 张牌，无场地；Galloping Savior 还需空位
-  assert.ok(secretsEliminatedBy('SPELL_PLAYED', { actorCardsPlayedThisTurn: 3, ownerMinionsInPlay: 2 }).includes('GIL_903'));
-  assert.ok(!secretsEliminatedBy('SPELL_PLAYED', { actorCardsPlayedThisTurn: 2, ownerMinionsInPlay: 2 }).includes('GIL_903'));
-  assert.ok(secretsEliminatedBy('MINION_PLAYED', { actorCardsPlayedThisTurn: 3, ownerMinionsInPlay: 2 }).includes('BAR_550'));
-  assert.ok(!secretsEliminatedBy('MINION_PLAYED', { actorCardsPlayedThisTurn: 3, ownerMinionsInPlay: 7 }).includes('BAR_550'));
+  assert.ok(
+    secretsEliminatedBy('SPELL_PLAYED', {
+      actorCardsPlayedThisTurn: 3,
+      ownerMinionsInPlay: 2,
+    }).includes('GIL_903'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('SPELL_PLAYED', {
+      actorCardsPlayedThisTurn: 2,
+      ownerMinionsInPlay: 2,
+    }).includes('GIL_903'),
+  );
+  assert.ok(
+    secretsEliminatedBy('MINION_PLAYED', {
+      actorCardsPlayedThisTurn: 3,
+      ownerMinionsInPlay: 2,
+    }).includes('BAR_550'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('MINION_PLAYED', {
+      actorCardsPlayedThisTurn: 3,
+      ownerMinionsInPlay: 7,
+    }).includes('BAR_550'),
+  );
   // Emergency Maneuvers：空位且死亡随从无亡语
-  assert.ok(secretsEliminatedBy('OPP_MINION_DIED', { ownerMinionsInPlay: 3, diedHasDeathrattle: false }).includes('TSC_929'));
-  assert.ok(!secretsEliminatedBy('OPP_MINION_DIED', { ownerMinionsInPlay: 3, diedHasDeathrattle: true }).includes('TSC_929'));
+  assert.ok(
+    secretsEliminatedBy('OPP_MINION_DIED', {
+      ownerMinionsInPlay: 3,
+      diedHasDeathrattle: false,
+    }).includes('TSC_929'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('OPP_MINION_DIED', {
+      ownerMinionsInPlay: 3,
+      diedHasDeathrattle: true,
+    }).includes('TSC_929'),
+  );
   // Perjury / Bargain Bin：满手不排除
   assert.ok(secretsEliminatedBy('END_MY_TURN', { ownerHandSize: 9 }).includes('MAW_018'));
   assert.ok(!secretsEliminatedBy('END_MY_TURN', { ownerHandSize: 10 }).includes('MAW_018'));
@@ -331,22 +442,46 @@ test('secrets: trigger table & id normalization', () => {
   assert.ok(secretsEliminatedBy('END_MY_TURN', { ownerMinionsInPlay: 2 }).includes('DMF_123'));
   assert.ok(!secretsEliminatedBy('END_MY_TURN', { ownerMinionsInPlay: 3 }).includes('DMF_123'));
   assert.ok(
-    !secretsEliminatedBy('END_MY_TURN', { ownerMinionsInPlay: 2, ownerHasUnknownInPlay: true }).includes('DMF_123'),
+    !secretsEliminatedBy('END_MY_TURN', {
+      ownerMinionsInPlay: 2,
+      ownerHasUnknownInPlay: true,
+    }).includes('DMF_123'),
   );
   // 失时往生/暗藏深意/双面生意：条件不可知，永不自动排除
-  assert.ok(!secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: false }).includes('TIME_620'));
-  assert.ok(!secretsEliminatedBy('END_MY_TURN', { ownerMinionsInPlay: 2, actorCardsPlayedThisTurn: 5 }).includes('JAM_003'));
-  assert.ok(!secretsEliminatedBy('END_MY_TURN', { ownerMinionsInPlay: 2, actorCardsPlayedThisTurn: 5 }).includes('REV_825'));
-  // Azerite Vein：本回合入手才排除；满手 / 未知入手回合不排除
   assert.ok(
-    secretsEliminatedBy('CARD_PLAYED', { playedEnteredHandThisTurn: true, ownerHandSize: 5 }).includes('WW_422'),
+    !secretsEliminatedBy('OPP_MINION_DIED', { diedHasDeathrattle: false }).includes('TIME_620'),
   );
   assert.ok(
-    !secretsEliminatedBy('CARD_PLAYED', { playedEnteredHandThisTurn: false, ownerHandSize: 5 }).includes('WW_422'),
+    !secretsEliminatedBy('END_MY_TURN', {
+      ownerMinionsInPlay: 2,
+      actorCardsPlayedThisTurn: 5,
+    }).includes('JAM_003'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('END_MY_TURN', {
+      ownerMinionsInPlay: 2,
+      actorCardsPlayedThisTurn: 5,
+    }).includes('REV_825'),
+  );
+  // Azerite Vein：本回合入手才排除；满手 / 未知入手回合不排除
+  assert.ok(
+    secretsEliminatedBy('CARD_PLAYED', {
+      playedEnteredHandThisTurn: true,
+      ownerHandSize: 5,
+    }).includes('WW_422'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('CARD_PLAYED', {
+      playedEnteredHandThisTurn: false,
+      ownerHandSize: 5,
+    }).includes('WW_422'),
   );
   assert.ok(!secretsEliminatedBy('CARD_PLAYED', { ownerHandSize: 5 }).includes('WW_422'));
   assert.ok(
-    !secretsEliminatedBy('CARD_PLAYED', { playedEnteredHandThisTurn: true, ownerHandSize: 10 }).includes('WW_422'),
+    !secretsEliminatedBy('CARD_PLAYED', {
+      playedEnteredHandThisTurn: true,
+      ownerHandSize: 10,
+    }).includes('WW_422'),
   );
   // Shenanigans：本回合第 2 张抽牌
   assert.ok(secretsEliminatedBy('CARD_DRAWN', { actorCardsDrawnThisTurn: 2 }).includes('YOP_017'));
@@ -385,7 +520,11 @@ test('parser: 实体未定义时的首个 TAG_CHANGE ZONE 按 CREATED→value �
   assert.equal(zev.to, 'HAND');
   assert.equal(zev.controller, 2);
   // GameEntity / 玩家实体的初始 ZONE 不应产生 zone 事件
-  assert.ok(!events.some((e) => e.type === 'zone' && (e.entityId === 1 || e.entityId === 2 || e.entityId === 3)));
+  assert.ok(
+    !events.some(
+      (e) => e.type === 'zone' && (e.entityId === 1 || e.entityId === 2 || e.entityId === 3),
+    ),
+  );
 });
 
 test('parser attack event + tracker secret lifecycle', () => {
@@ -399,7 +538,10 @@ test('parser attack event + tracker secret lifecycle', () => {
   };
 
   // 开局部分（复用主 fixture 到 MAIN_READY）
-  const header = fixtureLines().slice(0, fixtureLines().findIndex((l) => l.includes('BLOCK_START')) );
+  const header = fixtureLines().slice(
+    0,
+    fixtureLines().findIndex((l) => l.includes('BLOCK_START')),
+  );
   tracker.feedPower(header, false);
 
   // 对手盖下一个隐藏奥秘
@@ -737,7 +879,10 @@ test('重连恢复：无 CREATE_GAME 的实体快照合成伪对局开始，可�
     ],
     true,
   );
-  assert.ok(events.some((e) => e.type === 'gameStart'), '快照头应合成 gameStart');
+  assert.ok(
+    events.some((e) => e.type === 'gameStart'),
+    '快照头应合成 gameStart',
+  );
   assert.equal(tracker.gameVM().inGame, true, '重连局恢复跟踪');
   assert.equal(tracker.gameVM().turn, 7);
   assert.equal(tracker.oppVM().deckCount, 1, '快照中的牌库计数可用');
@@ -969,21 +1114,33 @@ test('counts 增量缓存与全表重算恒等（抽/打出/洗回/换控/变形
     ...fullEntity(33, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(34, '', 'DECK', 2, 'INVALID'),
     // 我明抽（SHOW 定义块内 ZONE 推迟发出）
-    P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_029'),
+    P(
+      'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_029',
+    ),
     P('    tag=ZONE value=HAND'),
     // 对手暗抽（独立 TAG_CHANGE）
-    P('TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=DECK zonePos=0 cardId= player=2] tag=ZONE value=HAND '),
+    P(
+      'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=DECK zonePos=0 cardId= player=2] tag=ZONE value=HAND ',
+    ),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
     P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
     P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
     // 打出
-    P('BLOCK_START BlockType=PLAY Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1'),
-    P('TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY '),
+    P(
+      'BLOCK_START BlockType=PLAY Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+    ),
+    P(
+      'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY ',
+    ),
     P('BLOCK_END'),
   ]) {
     parser.handleLine(l);
   }
-  assert.deepEqual(lastGot(), { hand: { 1: 0, 2: 1 }, deck: { 1: 4, 2: 4 } }, '基础抽牌/打出后的绝对值');
+  assert.deepEqual(
+    lastGot(),
+    { hand: { 1: 0, 2: 1 }, deck: { 1: 4, 2: 4 } },
+    '基础抽牌/打出后的绝对值',
+  );
 
   // —— 第二段：洗回、附魔排除、CARDTYPE 翻转、换控（手牌/牌库）、
   //     变形、HIDE、bracket 隐式补写、CONTROLLER=0、战棋战斗 tag 洪水、快照重放 ——
@@ -998,9 +1155,13 @@ test('counts 增量缓存与全表重算恒等（抽/打出/洗回/换控/变形
     CLOSE,
     P('TAG_CHANGE Entity=61 tag=CARDTYPE value=ENCHANTMENT '),
     // 偷手牌：controller 2→1，zone 不变（计数在两个玩家间迁移）
-    P('TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=1 cardId= player=2] tag=CONTROLLER value=1 '),
+    P(
+      'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=1 cardId= player=2] tag=CONTROLLER value=1 ',
+    ),
     // 洗进我方牌库：SHOW 块内仅换控（DECK 不变）
-    P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=32 zone=DECK zonePos=0 cardId= player=2] CardID=CS2_031'),
+    P(
+      'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=32 zone=DECK zonePos=0 cardId= player=2] CardID=CS2_031',
+    ),
     P('    tag=CONTROLLER value=1'),
     CLOSE,
     // CHANGE_ENTITY / TRANSFORMING_ENTITY：cardId 与 CARDTYPE/战斗属性更新
@@ -1014,7 +1175,9 @@ test('counts 增量缓存与全表重算恒等（抽/打出/洗回/换控/变形
     P('TAG_CHANGE Entity=23 tag=ZONE value=HAND '),
     P('HIDE_ENTITY - Entity=23 tag=ZONE value=DECK'),
     // 未定义实体经 bracket 引用隐式补写 ZONE/CONTROLLER（进对手手牌计数）
-    P('TAG_CHANGE Entity=[entityName=Mystery id=70 zone=HAND zonePos=2 cardId= player=2] tag=COST value=3 '),
+    P(
+      'TAG_CHANGE Entity=[entityName=Mystery id=70 zone=HAND zonePos=2 cardId= player=2] tag=COST value=3 ',
+    ),
     // CONTROLLER=0：不计
     ...fullEntity(71, '', 'HAND', 0, 'INVALID'),
     // 战棋战斗 tag 洪水（MINION 在场，不影响计数）
@@ -1046,7 +1209,9 @@ test('counts 增量缓存与全表重算恒等（抽/打出/洗回/换控/变形
     P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
     ...header,
     ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
-    P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_029'),
+    P(
+      'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_029',
+    ),
     P('    tag=ZONE value=HAND'),
     CLOSE,
   ]) {
@@ -1178,7 +1343,7 @@ test('parser: zone 事件透传 deathrattle / reborn / cardType', () => {
   assert.equal(zone.cardType, 'MINION');
 });
 
-test('parser: 构筑 PLAY 区随从 ATK 发出，手牌 ATK / 构筑 HEALTH 仍过滤', () => {
+test('parser: 构筑 PLAY 区随从 ATK/HEALTH/关键词发出，手牌战斗标签仍过滤', () => {
   const parser = new PowerLogParser();
   const events: PowerEvent[] = [];
   parser.onEvent = (e) => events.push(e);
@@ -1206,17 +1371,24 @@ test('parser: 构筑 PLAY 区随从 ATK 发出，手牌 ATK / 构筑 HEALTH 仍�
   ]) {
     parser.handleLine(l);
   }
-  const tags = events.filter((e) => e.type === 'entityTag') as Extract<PowerEvent, { type: 'entityTag' }>[];
+  const tags = events.filter((e) => e.type === 'entityTag') as Extract<
+    PowerEvent,
+    { type: 'entityTag' }
+  >[];
   assert.equal(
     tags.filter((e) => e.entityId === 91 && e.tag === 'ATK' && e.value === 2).length,
     1,
     '构筑场上随从 ATK 应且只应发出一次',
   );
   assert.ok(
-    !tags.some((e) => e.entityId === 91 && e.tag === 'HEALTH'),
-    '构筑随从 HEALTH 仍过滤',
+    tags.some((e) => e.entityId === 91 && e.tag === 'HEALTH' && e.value === 3),
+    '构筑场上随从 HEALTH 发出',
   );
-  assert.deepEqual(tags.filter((e) => e.entityId === 92), [], '构筑手牌战斗标签不发，避免洪水');
+  assert.deepEqual(
+    tags.filter((e) => e.entityId === 92),
+    [],
+    '构筑手牌战斗标签不发，避免洪水',
+  );
 
   parser.handleLine(P('TAG_CHANGE Entity=92 tag=ZONE value=PLAY'));
   const enteredPlay = events.filter(
@@ -1225,8 +1397,46 @@ test('parser: 构筑 PLAY 区随从 ATK 发出，手牌 ATK / 构筑 HEALTH 仍�
   );
   assert.deepEqual(
     enteredPlay.map((e) => [e.tag, e.value]),
-    [['ATK', 2]],
-    '之后仅以 ZONE 变化入场时，应从缓存补一次构筑场攻',
+    [
+      ['ATK', 2],
+      ['HEALTH', 3],
+      ['TAUNT', 1],
+      ['DIVINE_SHIELD', 1],
+    ],
+    'ZONE 入场时从缓存补构筑场攻/血/关键词',
+  );
+
+  parser.handleLine(P('FULL_ENTITY - Creating ID=10 CardID=HERO_08'));
+  parser.handleLine(P('    tag=ZONE value=PLAY'));
+  parser.handleLine(P('    tag=CONTROLLER value=1'));
+  parser.handleLine(P('    tag=CARDTYPE value=HERO'));
+  parser.handleLine(P('    tag=ATK value=5'));
+  parser.handleLine(P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'));
+  const heroAtk = events.filter(
+    (e): e is Extract<PowerEvent, { type: 'entityTag' }> =>
+      e.type === 'entityTag' && e.entityId === 10 && e.tag === 'ATK',
+  );
+  assert.equal(heroAtk.length, 1, '构筑 PLAY 英雄 ATK 发出');
+  assert.equal(heroAtk[0]?.value, 5);
+
+  parser.handleLine(P('TAG_CHANGE Entity=10 tag=CURRENT_SPELLPOWER value=3'));
+  assert.ok(
+    events.some(
+      (e) =>
+        e.type === 'playerTag' &&
+        e.playerId === 1 &&
+        e.tag === 'CURRENT_SPELLPOWER' &&
+        e.value === 3,
+    ),
+    '英雄实体上的 CURRENT_SPELLPOWER 按 CONTROLLER 发 playerTag',
+  );
+
+  parser.handleLine(P('TAG_CHANGE Entity=91 tag=STEALTH value=1'));
+  assert.ok(
+    events.some(
+      (e) => e.type === 'entityTag' && e.entityId === 91 && e.tag === 'STEALTH' && e.value === 1,
+    ),
+    '构筑场上随从 STEALTH 发出',
   );
 });
 
@@ -1266,9 +1476,124 @@ test('parser: 战棋真实 tag 序中战斗标签早于身份标签，块收尾�
     ],
   );
   assert.ok(combat.every((e) => e.controller === 2 && e.cardType === 'MINION'));
-  const zonePlay = events.findIndex((e) => e.type === 'zone' && e.entityId === 93 && e.to === 'PLAY');
-  const firstAtk = events.findIndex((e) => e.type === 'entityTag' && e.entityId === 93 && e.tag === 'ATK');
-  assert.ok(zonePlay >= 0 && firstAtk >= 0 && firstAtk < zonePlay, '战斗 tag 必须早于 zone PLAY，否则阵容快照拷白板');
+  const zonePlay = events.findIndex(
+    (e) => e.type === 'zone' && e.entityId === 93 && e.to === 'PLAY',
+  );
+  const firstAtk = events.findIndex(
+    (e) => e.type === 'entityTag' && e.entityId === 93 && e.tag === 'ATK',
+  );
+  assert.ok(
+    zonePlay >= 0 && firstAtk >= 0 && firstAtk < zonePlay,
+    '战斗 tag 必须早于 zone PLAY，否则阵容快照拷白板',
+  );
+});
+
+test('parser: 克苏恩加成 / 青玉 / 祈求 / 碎片发 playerTag；CONTROLLER 兜底', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CONTROLLER value=1'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+    P('        tag=CONTROLLER value=2'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('FULL_ENTITY - Creating ID=10 CardID=HERO_08'),
+    P('    tag=ZONE value=PLAY'),
+    P('    tag=CONTROLLER value=1'),
+    P('    tag=CARDTYPE value=HERO'),
+    P('FULL_ENTITY - Creating ID=50 CardID=OG_280'),
+    P('    tag=ZONE value=SETASIDE'),
+    P('    tag=CONTROLLER value=1'),
+    P('    tag=CARDTYPE value=MINION'),
+    P('FULL_ENTITY - Creating ID=60 CardID=CFM_712_t01'),
+    P('    tag=ZONE value=PLAY'),
+    P('    tag=CONTROLLER value=1'),
+    P('    tag=CARDTYPE value=MINION'),
+    P('TAG_CHANGE Entity=2 tag=JADE_GOLEM value=3'),
+    P('TAG_CHANGE Entity=60 tag=JADE_GOLEM value=9'),
+    P('TAG_CHANGE Entity=10 tag=INVOKE_COUNTER value=2'),
+    P('TAG_CHANGE Entity=2 tag=PLAYED_CTHUN_EYE value=1'),
+    P('TAG_CHANGE Entity=50 tag=CTHUN_ATTACK_BUFF value=4'),
+    P('TAG_CHANGE Entity=50 tag=CTHUN_HEALTH_BUFF value=2'),
+    P('TAG_CHANGE Entity=50 tag=TAG_SCRIPT_DATA_NUM_1 value=3'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const tags = events.filter((e) => e.type === 'playerTag') as Extract<
+    PowerEvent,
+    { type: 'playerTag' }
+  >[];
+  assert.deepEqual(
+    tags.map((e) => [e.playerId, e.tag, e.value]),
+    [
+      [1, 'JADE_GOLEM', 3],
+      [1, 'INVOKE_COUNTER', 2],
+      [1, 'PLAYED_CTHUN_EYE', 1],
+      [1, 'CTHUN_ATTACK_BUFF', 4],
+      [1, 'CTHUN_HEALTH_BUFF', 2],
+    ],
+  );
+  assert.equal(
+    tags.some((e) => e.tag === 'JADE_GOLEM' && e.value === 9),
+    false,
+    '青玉魔像随从上的 JADE_GOLEM 不得盖掉玩家计数',
+  );
+  const script = events.filter(
+    (e) => e.type === 'entityTag' && e.tag === 'TAG_SCRIPT_DATA_NUM_1',
+  ) as Extract<PowerEvent, { type: 'entityTag' }>[];
+  assert.equal(script.length, 1);
+  assert.equal(script[0]!.value, 3);
+});
+
+test('parser: 灌注/星舰玩家标签；沉默/泰坦 entityTag', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CONTROLLER value=1'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('FULL_ENTITY - Creating ID=40 CardID=TTN_092'),
+    P('    tag=ZONE value=PLAY'),
+    P('    tag=CONTROLLER value=1'),
+    P('    tag=CARDTYPE value=MINION'),
+    P('TAG_CHANGE Entity=2 tag=IMBUES_THIS_GAME value=3'),
+    P('TAG_CHANGE Entity=2 tag=STARSHIP_LAUNCH_COST_DISCOUNT value=2'),
+    P('TAG_CHANGE Entity=40 tag=SILENCED value=1'),
+    P('TAG_CHANGE Entity=40 tag=IMMUNE value=1'),
+    P('TAG_CHANGE Entity=40 tag=CANT_ATTACK value=1'),
+    P('TAG_CHANGE Entity=40 tag=TITAN_ABILITY_USED_1 value=1'),
+    P('TAG_CHANGE Entity=40 tag=TITAN_ABILITY_USED_2 value=1'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const player = events.filter((e) => e.type === 'playerTag') as Extract<
+    PowerEvent,
+    { type: 'playerTag' }
+  >[];
+  assert.deepEqual(
+    player.map((e) => [e.tag, e.value]),
+    [
+      ['IMBUES_THIS_GAME', 3],
+      ['STARSHIP_LAUNCH_COST_DISCOUNT', 2],
+    ],
+  );
+  const tags = events.filter((e) => e.type === 'entityTag') as Extract<
+    PowerEvent,
+    { type: 'entityTag' }
+  >[];
+  assert.ok(tags.some((e) => e.tag === 'SILENCED' && e.value === 1));
+  assert.ok(tags.some((e) => e.tag === 'IMMUNE' && e.value === 1));
+  assert.ok(tags.some((e) => e.tag === 'CANT_ATTACK' && e.value === 1));
+  assert.ok(tags.some((e) => e.tag === 'TITAN_ABILITY_USED_1' && e.value === 1));
 });
 
 test('parser: 玩家实体 CORPSES / CURRENT_EXCAVATE_TIER / MAXRESOURCES 发 playerTag', () => {
@@ -1287,6 +1612,7 @@ test('parser: 玩家实体 CORPSES / CURRENT_EXCAVATE_TIER / MAXRESOURCES 发 pl
     P('        tag=CARDTYPE value=PLAYER'),
     P('TAG_CHANGE Entity=2 tag=CORPSES value=5'),
     P('TAG_CHANGE Entity=2 tag=CURRENT_EXCAVATE_TIER value=2'),
+    P('TAG_CHANGE Entity=2 tag=NUM_TIMES_HERO_POWER_USED_THIS_GAME value=3'),
     P('TAG_CHANGE Entity=3 tag=MAXRESOURCES value=10'),
   ]) {
     parser.handleLine(l);
@@ -1297,9 +1623,75 @@ test('parser: 玩家实体 CORPSES / CURRENT_EXCAVATE_TIER / MAXRESOURCES 发 pl
     [
       [1, 'CORPSES', 5],
       [1, 'CURRENT_EXCAVATE_TIER', 2],
+      [1, 'NUM_TIMES_HERO_POWER_USED_THIS_GAME', 3],
       [2, 'MAXRESOURCES', 10],
     ],
   );
+});
+
+test('parser: RESOURCES / BACON 金币与血宝石发 playerTag；ATTACHED 发 entityTag', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CONTROLLER value=1'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    P('TAG_CHANGE Entity=2 tag=RESOURCES value=7'),
+    P('TAG_CHANGE Entity=2 tag=RESOURCES_USED value=2'),
+    P('TAG_CHANGE Entity=2 tag=CURRENT_SPELLPOWER value=1'),
+    P('TAG_CHANGE Entity=2 tag=BACON_NUM_GOLD_NEXT_TURN value=8'),
+    P('FULL_ENTITY - Creating ID=80 CardID=EX1_009e'),
+    P('    tag=ZONE value=PLAY'),
+    P('    tag=CONTROLLER value=1'),
+    P('    tag=CARDTYPE value=ENCHANTMENT'),
+    P('    tag=ATTACHED value=40'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const names = events.filter((e) => e.type === 'playerName');
+  assert.equal(names.length, 1);
+  assert.equal(names[0] && names[0].type === 'playerName' ? names[0].name : '', 'Me#123');
+  const tags = events.filter((e) => e.type === 'playerTag') as Extract<
+    PowerEvent,
+    { type: 'playerTag' }
+  >[];
+  assert.ok(tags.some((e) => e.tag === 'RESOURCES' && e.value === 7));
+  assert.ok(tags.some((e) => e.tag === 'RESOURCES_USED' && e.value === 2));
+  assert.ok(tags.some((e) => e.tag === 'CURRENT_SPELLPOWER' && e.value === 1));
+  assert.ok(tags.some((e) => e.tag === 'BACON_NUM_GOLD_NEXT_TURN' && e.value === 8));
+  const attached = events.filter(
+    (e): e is Extract<PowerEvent, { type: 'entityTag' }> =>
+      e.type === 'entityTag' && e.tag === 'ATTACHED',
+  );
+  assert.ok(
+    attached.some((e) => e.entityId === 80 && e.value === 40 && e.cardType === 'ENCHANTMENT'),
+  );
+});
+
+test('parser: GameEntity BACON_SUBSET_* 发 entityTag', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_MURLOC value=1'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const subset = events.filter(
+    (e): e is Extract<PowerEvent, { type: 'entityTag' }> =>
+      e.type === 'entityTag' && e.tag === 'BACON_SUBSET_MURLOC',
+  );
+  assert.ok(subset.some((e) => e.entityId === 1 && e.value === 1));
 });
 
 test('parser: PLAY 块内 ZONE 先于独立 DORMANT，嵌套 TRIGGER 不提前发出', () => {
@@ -1317,10 +1709,14 @@ test('parser: PLAY 块内 ZONE 先于独立 DORMANT，嵌套 TRIGGER 不提前�
     P(
       'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=40 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
     ),
-    P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=40 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+    P(
+      'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=40 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY ',
+    ),
     P('BLOCK_START BlockType=TRIGGER Entity=1 EffectCardId= EffectIndex=0 Target=0 SubOption=-1'),
     P('BLOCK_END'),
-    P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 '),
+    P(
+      'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 ',
+    ),
     P('BLOCK_END'),
   ]) {
     parser.handleLine(l);
@@ -1359,4 +1755,239 @@ test('parser: 定义块内 ZONE 先于 DORMANT，closePending 仍带 dormant', (
   assert.equal(z.from, 'CREATED');
   assert.equal(z.to, 'PLAY');
   assert.equal(z.dormant, true, '起始休眠标签在同一 FULL_ENTITY 块内，推迟发出后必须带上');
+});
+
+// ---- 伤害语义事件（damage）：DAMAGE 标签增量 + 攻击块归因 ----
+
+/** 伤害事件测试用构筑对局头：双方英雄 + 我方随从 40 + 对方随从 60（不含对局结束） */
+function damageFixtureLines(gameType = 'GT_RANKED'): string[] {
+  return [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('        tag=ZONE value=PLAY'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CONTROLLER value=1'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=HERO_ENTITY value=10'),
+    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+    P('        tag=CONTROLLER value=2'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=HERO_ENTITY value=11'),
+    ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
+    ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
+    ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
+    ...fullEntity(60, 'CS2_121', 'PLAY', 2, 'MINION'),
+    G(`GameType=${gameType}`),
+    G('FormatType=FT_STANDARD'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
+    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+  ];
+}
+
+function damageEventsOf(events: PowerEvent[]): Extract<PowerEvent, { type: 'damage' }>[] {
+  return events.filter((e): e is Extract<PowerEvent, { type: 'damage' }> => e.type === 'damage');
+}
+
+/** 我方随从 40 攻击对方英雄 11 的攻击块（dmgLines 在块内） */
+function attackHeroBlock(dmgLines: string[]): string[] {
+  return [
+    P(
+      'BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=敌方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_01 player=2] SubOption=-1',
+    ),
+    P('TAG_CHANGE Entity=GameEntity tag=PROPOSED_ATTACKER value=40'),
+    P('TAG_CHANGE Entity=GameEntity tag=PROPOSED_DEFENDER value=11'),
+    ...dmgLines,
+    P('BLOCK_END'),
+  ];
+}
+
+test('parser: damage 事件——攻击块内英雄伤害带归因，累计标签取增量，治疗不发', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    ...damageFixtureLines(),
+    ...attackHeroBlock([
+      P('TAG_CHANGE Entity=11 tag=LAST_AFFECTED_BY value=40'),
+      P('TAG_CHANGE Entity=11 tag=DAMAGE value=6'),
+    ]),
+    // 第二次攻击：DAMAGE 6→8，事件只报增量 2
+    ...attackHeroBlock([P('TAG_CHANGE Entity=11 tag=DAMAGE value=8')]),
+    // 治疗（8→5）不是伤害
+    P('TAG_CHANGE Entity=11 tag=DAMAGE value=5'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const dmg = damageEventsOf(events);
+  assert.deepEqual(
+    dmg.map((d) => [
+      d.entityId,
+      d.amount,
+      d.isHero,
+      d.attackerEntityId,
+      d.attackerController,
+      d.attackerIsMinion,
+    ]),
+    [
+      [11, 6, true, 40, 1, true],
+      [11, 2, true, 40, 1, true],
+    ],
+  );
+  assert.ok(dmg.every((d) => d.controller === 2));
+});
+
+test('parser: damage 事件——嵌套子块/非目标/LAST_AFFECTED_BY 矛盾时不归因或不发', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    ...damageFixtureLines(),
+    // 攻击英雄的块内：嵌套 TRIGGER 子块里英雄再受伤（如反伤类效果）→ 不是本次挥击，不得归因
+    ...attackHeroBlock([
+      P('TAG_CHANGE Entity=11 tag=DAMAGE value=3'),
+      P(
+        'BLOCK_START BlockType=TRIGGER Entity=[entityName=某效果 id=90 zone=PLAY zonePos=0 cardId=XX_000 player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
+      ),
+      P('TAG_CHANGE Entity=11 tag=DAMAGE value=4'),
+      // 子块内对非目标随从的伤害（如溅射）：随从无归因则不发事件
+      P('TAG_CHANGE Entity=60 tag=DAMAGE value=2'),
+      P('BLOCK_END'),
+    ]),
+    // 攻击随从 60 但受击者 LAST_AFFECTED_BY 指向他人 → 放弃归因 → 随从不发事件
+    P(
+      'BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=敌方随从 id=60 zone=PLAY zonePos=1 cardId=CS2_121 player=2] SubOption=-1',
+    ),
+    P('TAG_CHANGE Entity=60 tag=LAST_AFFECTED_BY value=99'),
+    P('TAG_CHANGE Entity=60 tag=DAMAGE value=5'),
+    P('BLOCK_END'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const dmg = damageEventsOf(events);
+  assert.deepEqual(
+    dmg.map((d) => [d.entityId, d.amount, d.attackerEntityId ?? null]),
+    [
+      [11, 3, 40], // 挥击本体：归因
+      [11, 1, null], // 嵌套子块：英雄照发但不归因
+    ],
+    '随从的非归因伤害（溅射/矛盾归因）不得发事件',
+  );
+});
+
+test('parser: damage 事件——PROPOSED_DEFENDER 重定向跟随；英雄攻击者标记非随从', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    ...damageFixtureLines(),
+    // 宣告攻击英雄 11，块内被重定向到随从 60（如崇高牺牲类换目标但未揭示的形态）
+    ...attackHeroBlock([
+      P('TAG_CHANGE Entity=GameEntity tag=PROPOSED_DEFENDER value=60'),
+      P('TAG_CHANGE Entity=60 tag=DAMAGE value=4'),
+    ]),
+    // 我方英雄（武器）攻击随从 60：归因存在但 attackerIsMinion=false
+    P(
+      'BLOCK_START BlockType=ATTACK Entity=[entityName=我方英雄 id=10 zone=PLAY zonePos=0 cardId=HERO_08 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=敌方随从 id=60 zone=PLAY zonePos=1 cardId=CS2_121 player=2] SubOption=-1',
+    ),
+    P('TAG_CHANGE Entity=60 tag=DAMAGE value=7'),
+    P('BLOCK_END'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const dmg = damageEventsOf(events);
+  assert.deepEqual(
+    dmg.map((d) => [d.entityId, d.amount, d.attackerEntityId, d.attackerIsMinion]),
+    [
+      [60, 4, 40, true], // 重定向后随从伤害仍可归因到攻击者
+      [60, 3, 10, false], // 英雄攻击者：CARDTYPE=HERO → 明确非随从
+    ],
+  );
+});
+
+test('parser: damage 事件——定义块（重连快照）静默，其后按新基线取增量；战棋不发', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    ...damageFixtureLines(),
+    // 重连快照式 FULL_ENTITY Updating：DAMAGE=10 不得伪造成伤害事件
+    P(
+      'FULL_ENTITY - Updating [entityName=敌方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_01 player=2] CardID=HERO_01',
+    ),
+    P('    tag=DAMAGE value=10'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    // 快照后的独立 TAG_CHANGE：按快照基线 10 取增量
+    P('TAG_CHANGE Entity=11 tag=DAMAGE value=13'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const dmg = damageEventsOf(events);
+  assert.deepEqual(
+    dmg.map((d) => [d.entityId, d.amount, d.attackerEntityId ?? null]),
+    [[11, 3, null]],
+    '定义块内 DAMAGE 静默；仅块外增量发事件',
+  );
+
+  // 战棋：同样的英雄 DAMAGE 变化不发 damage 事件（战斗伤害洪水，奥秘助手仅构筑）
+  const bgParser = new PowerLogParser();
+  const bgEvents: PowerEvent[] = [];
+  bgParser.onEvent = (e) => bgEvents.push(e);
+  for (const l of [
+    ...damageFixtureLines('GT_BATTLEGROUNDS'),
+    P('TAG_CHANGE Entity=11 tag=DAMAGE value=6'),
+  ]) {
+    bgParser.handleLine(l);
+  }
+  assert.equal(damageEventsOf(bgEvents).length, 0);
+});
+
+test('parser: damage 事件——护甲吸收（仅 ARMOR 减少）不发事件（宁可低估）', () => {
+  const parser = new PowerLogParser();
+  const events: PowerEvent[] = [];
+  parser.onEvent = (e) => events.push(e);
+  for (const l of [
+    ...damageFixtureLines(),
+    P('TAG_CHANGE Entity=11 tag=ARMOR value=5'),
+    // 3 点伤害全被护甲吸收：只有 ARMOR 5→2，无 DAMAGE 增量
+    ...attackHeroBlock([P('TAG_CHANGE Entity=11 tag=ARMOR value=2')]),
+  ]) {
+    parser.handleLine(l);
+  }
+  assert.equal(damageEventsOf(events).length, 0);
+});
+
+test('secrets: 清算 CS3_016 伤害阈值条件（MINION_DEALT_DAMAGE）+ 回合闸 + 归一化', () => {
+  // 正例：单次 ≥3 且我方回合
+  assert.ok(
+    secretsEliminatedBy('MINION_DEALT_DAMAGE', {
+      minionDamageDealt: 3,
+      isActorTurn: true,
+    }).includes('CS3_016'),
+  );
+  // 反例：<3 / 伤害量未知 / 对手回合（Hysteria 式强迫攻击）/ 回合未知
+  assert.ok(
+    !secretsEliminatedBy('MINION_DEALT_DAMAGE', {
+      minionDamageDealt: 2,
+      isActorTurn: true,
+    }).includes('CS3_016'),
+  );
+  assert.ok(!secretsEliminatedBy('MINION_DEALT_DAMAGE', { isActorTurn: true }).includes('CS3_016'));
+  assert.ok(
+    !secretsEliminatedBy('MINION_DEALT_DAMAGE', {
+      minionDamageDealt: 5,
+      isActorTurn: false,
+    }).includes('CS3_016'),
+  );
+  assert.ok(
+    !secretsEliminatedBy('MINION_DEALT_DAMAGE', { minionDamageDealt: 5 }).includes('CS3_016'),
+  );
+  // 攻击维度依旧不排除清算（伤害才是它的触发维度，L358 既有断言的补充）
+  assert.ok(
+    !secretsEliminatedBy('ATTACK_HERO_BY_MINION', { isActorTurn: true }).includes('CS3_016'),
+  );
+  // 核心系列复刻归一化
+  assert.equal(normalizeSecretId('CORE_CS3_016'), 'CS3_016');
 });

@@ -263,17 +263,25 @@ test('shouldFlashTurn：仅在回合从对手切到我方时闪', () => {
   assert.equal(shouldFlashTurn(false, true, false), false);
 });
 
-test('extraPanelSearch：只产出 deck/opp', () => {
+test('extraPanelSearch：只产出登记面板', () => {
   assert.equal(extraPanelSearch('deck'), 'panel=deck');
   assert.equal(extraPanelSearch('opp'), 'panel=opp');
+  assert.equal(extraPanelSearch('bg'), 'panel=bg');
+  assert.equal(extraPanelSearch('arena'), 'panel=arena');
   assert.equal(extraPanelIsDeck('deck'), true);
   assert.equal(extraPanelIsDeck('opp'), false);
   assert.equal(extraPanelTitleKey('deck'), 'win.extraDeckTitle');
   assert.equal(extraPanelTitleKey('opp'), 'win.extraOppTitle');
+  assert.equal(extraPanelTitleKey('bg'), 'win.extraBgTitle');
+  assert.equal(extraPanelTitleKey('arena'), 'win.extraArenaTitle');
   assert.equal(extraPanelTitleFallback('deck'), 'HearthMate — Deck');
   assert.equal(extraPanelTitleFallback('opp'), 'HearthMate — Opponent');
+  assert.equal(extraPanelTitleFallback('bg'), 'HearthMate — Battlegrounds');
+  assert.equal(extraPanelTitleFallback('arena'), 'HearthMate — Arena');
   assert.equal(extraPanelBoundsSettingKey('deck'), 'extraWinDeckBounds');
   assert.equal(extraPanelBoundsSettingKey('opp'), 'extraWinOppBounds');
+  assert.equal(extraPanelBoundsSettingKey('bg'), 'extraWinBgBounds');
+  assert.equal(extraPanelBoundsSettingKey('arena'), 'extraWinArenaBounds');
   assert.equal(extraPanelNeedsCreate(false), true);
   assert.equal(extraPanelNeedsCreate(true), false);
 });

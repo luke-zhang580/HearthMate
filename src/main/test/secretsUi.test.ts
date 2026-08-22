@@ -888,3 +888,181 @@ test('Shenanigans：本回合抽到第 2 张才排除', () => {
   );
   assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'YOP_017')!.possible, false);
 });
+
+// ---- 清算（CS3_016）：伤害维度排除的端到端正反例 ----
+
+/** 清算测试卡池：基础法师三奥秘 + 清算（测试用放进对手职业池） */
+function reckoningCards(): CardData[] {
+  return [
+    ...fakeCards(),
+    {
+      id: 'CS3_016',
+      dbfId: 62895,
+      name: '清算',
+      cost: 1,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+  ];
+}
+
+/** 对手盖下一个隐藏奥秘（id 可指定，末行 TURN 收尾 closePending） */
+function hiddenSecretLines(id: number): string[] {
+  return [
+    P(`FULL_ENTITY - Creating ID=${id} CardID=`),
+    P('    tag=ZONE value=SECRET'),
+    P('    tag=CONTROLLER value=2'),
+    P('    tag=CARDTYPE value=SPELL'),
+    P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+  ];
+}
+
+/** 我方随从 40 攻击对方英雄 11，块内可注入伤害行 */
+function minionAttackHero(dmgLines: string[]): string[] {
+  return [
+    P(
+      'BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1',
+    ),
+    P('TAG_CHANGE Entity=GameEntity tag=PROPOSED_DEFENDER value=11'),
+    ...dmgLines,
+    P('BLOCK_END'),
+  ];
+}
+
+function reckoningTracker(): Tracker {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(reckoningCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'), ...hiddenSecretLines(50)],
+    false,
+  );
+  return tracker;
+}
+
+const reckOf = (tracker: Tracker) =>
+  tracker.secretVM()!.candidates.find((c) => c.cardId === 'CS3_016')!;
+
+test('清算：随从单次 3 伤且存活，下一动作边界落账后排除（正例）', () => {
+  const tracker = reckoningTracker();
+  assert.equal(reckOf(tracker).possible, true);
+
+  tracker.feedPower(
+    minionAttackHero([
+      P('TAG_CHANGE Entity=11 tag=LAST_AFFECTED_BY value=40'),
+      P('TAG_CHANGE Entity=11 tag=DAMAGE value=3'),
+    ]),
+    false,
+  );
+  // 存活门：攻击者是否活过本动作要等死亡结算，未到下一动作边界不得先落账
+  assert.equal(reckOf(tracker).possible, true, '落账边界前缓冲不得生效');
+
+  tracker.feedPower(minionAttackHero([]), false);
+  assert.equal(reckOf(tracker).possible, false, '单次 3 伤未触发清算 → 排除');
+});
+
+test('清算：单次 2 伤不排除；护甲全吸收（无 DAMAGE 增量）不排除', () => {
+  const tracker = reckoningTracker();
+  // 2 点伤害：低于阈值
+  tracker.feedPower(minionAttackHero([P('TAG_CHANGE Entity=11 tag=DAMAGE value=2')]), false);
+  tracker.feedPower(minionAttackHero([]), false);
+  assert.equal(reckOf(tracker).possible, true, '2 伤低于清算阈值不得排除');
+
+  // 对方英雄获得 5 甲后被打 3 点：只掉甲（5→2），DAMAGE 无增量 → 无伤害事件
+  // （护甲吸收也可能触发真实清算——本项目低估口径只会漏排除，不误排除）
+  tracker.feedPower([P('TAG_CHANGE Entity=11 tag=ARMOR value=5')], false);
+  tracker.feedPower(minionAttackHero([P('TAG_CHANGE Entity=11 tag=ARMOR value=2')]), false);
+  tracker.feedPower(minionAttackHero([]), false);
+  assert.equal(reckOf(tracker).possible, true, '护甲吸收边界：无 DAMAGE 增量不得排除');
+});
+
+test('清算：攻击者同动作阵亡则不排除（存活门，HDT 同口径）', () => {
+  const tracker = reckoningTracker();
+  tracker.feedPower(
+    [
+      ...minionAttackHero([P('TAG_CHANGE Entity=11 tag=DAMAGE value=4')]),
+      // 攻击结算后我方随从阵亡（反伤/亡语等）：清算可能因无摧毁目标而未触发
+      P('TAG_CHANGE Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=GRAVEYARD '),
+    ],
+    false,
+  );
+  // 用我方抽牌作为下一动作边界（beginSecretAction）
+  tracker.feedPower(
+    [P('TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] tag=ZONE value=HAND ')],
+    false,
+  );
+  assert.equal(reckOf(tracker).possible, true, '攻击者已离场：清算未必触发过，不得排除');
+});
+
+test('清算：对手回合（Hysteria 式强迫攻击）不排除（控制者回合总闸）', () => {
+  const tracker = reckoningTracker();
+  // 切到对手回合（经 UNKNOWN HUMAN PLAYER 认领）
+  tracker.feedPower([P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1')], false);
+  assert.equal(tracker.gameVM().myTurn, false);
+  tracker.feedPower(minionAttackHero([P('TAG_CHANGE Entity=11 tag=DAMAGE value=5')]), false);
+  tracker.feedPower(minionAttackHero([]), false);
+  assert.equal(reckOf(tracker).possible, true, '奥秘在其控制者回合不触发，不得排除');
+});
+
+test('清算：英雄（武器）造成的伤害不排除（仅随从触发）', () => {
+  const tracker = reckoningTracker();
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=ATTACK Entity=[entityName=我方英雄 id=10 zone=PLAY zonePos=0 cardId=HERO_01 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1',
+      ),
+      P('TAG_CHANGE Entity=11 tag=DAMAGE value=4'),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  tracker.feedPower(minionAttackHero([]), false);
+  assert.equal(reckOf(tracker).possible, true, '英雄不是随从：清算不触发，不得排除');
+});
+
+test('清算：多奥秘期间动作触发揭示其一 → 本动作的伤害排除整体作废', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(reckoningCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('FULL_ENTITY - Creating ID=51 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.count, 2);
+  // 攻击造成 3 伤，但同一动作内 50 号奥秘触发揭示（寒冰护体）→ 缓冲排除全部作废
+  tracker.feedPower(
+    [
+      ...minionAttackHero([P('TAG_CHANGE Entity=11 tag=DAMAGE value=3')]),
+      P(
+        'BLOCK_START BlockType=TRIGGER Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=0 cardId= player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=0 cardId= player=2] CardID=EX1_289',
+      ),
+      P('    tag=ZONE value=GRAVEYARD'),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  tracker.feedPower(minionAttackHero([]), false);
+  assert.equal(
+    reckOf(tracker).possible,
+    true,
+    '触发改写动作后，剩余奥秘不得沿用本动作的伤害排除',
+  );
+});

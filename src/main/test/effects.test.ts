@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -92,6 +98,53 @@ test('effects: equip weapon → appears in effectsVM', () => {
   assert.equal(fx!.mine[0].cardId, 'CS2_106');
   assert.equal(fx!.mine[0].name, '炽炎战斧');
   assert.equal(fx!.opp.length, 0);
+});
+
+test('effects: 武器耐久与地标冷却进入 VM', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=炽炎战斧 id=50 zone=HAND zonePos=1 cardId=CS2_106 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=炽炎战斧 id=50 zone=HAND zonePos=1 cardId=CS2_106 player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+      P(
+        'TAG_CHANGE Entity=[entityName=炽炎战斧 id=50 zone=PLAY zonePos=0 cardId=CS2_106 player=1] tag=ATK value=3 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=炽炎战斧 id=50 zone=PLAY zonePos=0 cardId=CS2_106 player=1] tag=DURABILITY value=2 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=炽炎战斧 id=50 zone=PLAY zonePos=0 cardId=CS2_106 player=1] tag=DAMAGE value=1 ',
+      ),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=墓地 id=52 zone=HAND zonePos=1 cardId=REV_290 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=墓地 id=52 zone=HAND zonePos=1 cardId=REV_290 player=1] tag=ZONE value=PLAY ',
+      ),
+      P('BLOCK_END'),
+      P(
+        'TAG_CHANGE Entity=[entityName=墓地 id=52 zone=PLAY zonePos=0 cardId=REV_290 player=1] tag=LOCATION_ACTION_COOLDOWN value=2 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=墓地 id=52 zone=PLAY zonePos=0 cardId=REV_290 player=1] tag=TAG_SCRIPT_DATA_NUM_1 value=3 ',
+      ),
+    ],
+    false,
+  );
+  const fx = tracker.effectsVM();
+  const weapon = fx!.mine.find((e) => e.kind === 'weapon');
+  const loc = fx!.mine.find((e) => e.kind === 'location');
+  assert.equal(weapon?.atk, 3);
+  assert.equal(weapon?.durability, 2);
+  assert.equal(weapon?.damage, 1);
+  assert.equal(loc?.cooldown, 2);
+  assert.equal(loc?.uses, 3);
 });
 
 test('effects: quest HAND→SECRET + QUEST_PROGRESS updates progress', () => {

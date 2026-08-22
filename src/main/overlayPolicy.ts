@@ -156,9 +156,56 @@ export function shouldFlashTurn(notifyEnabled: boolean, myTurn: boolean, lastMyT
   return notifyEnabled && myTurn && !lastMyTurn;
 }
 
-/** 独立面板 URL：只放行 deck / opp，避免把任意字符串写进 search */
-export function extraPanelSearch(panel: 'deck' | 'opp'): string {
-  return panel === 'opp' ? 'panel=opp' : 'panel=deck';
+export const EXTRA_PANELS = ['deck', 'opp', 'bg', 'arena'] as const;
+export type ExtraPanel = (typeof EXTRA_PANELS)[number];
+
+export function isExtraPanel(v: string | null | undefined): v is ExtraPanel {
+  return v === 'deck' || v === 'opp' || v === 'bg' || v === 'arena';
+}
+
+const EXTRA_PANEL_META: Record<
+  ExtraPanel,
+  {
+    search: string;
+    titleKey: 'win.extraDeckTitle' | 'win.extraOppTitle' | 'win.extraBgTitle' | 'win.extraArenaTitle';
+    titleFallback: string;
+    boundsKey: 'extraWinDeckBounds' | 'extraWinOppBounds' | 'extraWinBgBounds' | 'extraWinArenaBounds';
+    offsetX: number;
+  }
+> = {
+  deck: {
+    search: 'panel=deck',
+    titleKey: 'win.extraDeckTitle',
+    titleFallback: 'HearthMate — Deck',
+    boundsKey: 'extraWinDeckBounds',
+    offsetX: -170,
+  },
+  opp: {
+    search: 'panel=opp',
+    titleKey: 'win.extraOppTitle',
+    titleFallback: 'HearthMate — Opponent',
+    boundsKey: 'extraWinOppBounds',
+    offsetX: 170,
+  },
+  bg: {
+    search: 'panel=bg',
+    titleKey: 'win.extraBgTitle',
+    titleFallback: 'HearthMate — Battlegrounds',
+    boundsKey: 'extraWinBgBounds',
+    offsetX: -340,
+  },
+  arena: {
+    search: 'panel=arena',
+    titleKey: 'win.extraArenaTitle',
+    titleFallback: 'HearthMate — Arena',
+    boundsKey: 'extraWinArenaBounds',
+    offsetX: 340,
+  },
+};
+
+/** 独立面板 URL：只放行登记过的面板名 */
+export function extraPanelSearch(panel: ExtraPanel): string {
+  return EXTRA_PANEL_META[panel].search;
 }
 
 export function extraWindowsShouldOpen(enabled: boolean): boolean {
@@ -221,22 +268,28 @@ export function extraPanelNeedsCreate(open: boolean): boolean {
   return !open;
 }
 
-export function extraPanelIsDeck(panel: 'deck' | 'opp'): boolean {
+export function extraPanelIsDeck(panel: ExtraPanel): boolean {
   return panel === 'deck';
 }
 
-export function extraPanelTitleKey(panel: 'deck' | 'opp'): 'win.extraDeckTitle' | 'win.extraOppTitle' {
-  return extraPanelIsDeck(panel) ? 'win.extraDeckTitle' : 'win.extraOppTitle';
+export function extraPanelTitleKey(
+  panel: ExtraPanel,
+): 'win.extraDeckTitle' | 'win.extraOppTitle' | 'win.extraBgTitle' | 'win.extraArenaTitle' {
+  return EXTRA_PANEL_META[panel].titleKey;
 }
 
-export function extraPanelTitleFallback(panel: 'deck' | 'opp'): string {
-  return extraPanelIsDeck(panel) ? 'HearthMate — Deck' : 'HearthMate — Opponent';
+export function extraPanelTitleFallback(panel: ExtraPanel): string {
+  return EXTRA_PANEL_META[panel].titleFallback;
 }
 
 export function extraPanelBoundsSettingKey(
-  panel: 'deck' | 'opp',
-): 'extraWinDeckBounds' | 'extraWinOppBounds' {
-  return extraPanelIsDeck(panel) ? 'extraWinDeckBounds' : 'extraWinOppBounds';
+  panel: ExtraPanel,
+): 'extraWinDeckBounds' | 'extraWinOppBounds' | 'extraWinBgBounds' | 'extraWinArenaBounds' {
+  return EXTRA_PANEL_META[panel].boundsKey;
+}
+
+export function extraPanelOffsetXOf(panel: ExtraPanel): number {
+  return EXTRA_PANEL_META[panel].offsetX;
 }
 
 export function overlayBoundsNeedFit(match: boolean): boolean {
