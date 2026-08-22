@@ -50,16 +50,47 @@ contextBridge.exposeInMainWorld('api', {
     gameType?: string;
     myClass?: string;
     result?: string;
+    oppName?: string;
+    formatType?: string;
+    month?: string;
+    oppClass?: string;
+    note?: string;
+    coinPlay?: string;
+    duration?: string;
   }) =>
     ipcRenderer.invoke('get-match-page', query),
-  getMatchSummary: (query: { gameType?: string; myClass?: string; result?: string }) =>
-    ipcRenderer.invoke('get-match-summary', query),
+  getMatchSummary: (query: {
+    gameType?: string;
+    myClass?: string;
+    result?: string;
+    oppName?: string;
+    formatType?: string;
+    month?: string;
+    oppClass?: string;
+    note?: string;
+    coinPlay?: string;
+    duration?: string;
+  }) => ipcRenderer.invoke('get-match-summary', query),
   getArenaRuns: () => ipcRenderer.invoke('get-arena-runs'),
   setArenaMode: (runId: string, mode: 'normal' | 'underground') =>
     ipcRenderer.invoke('set-arena-mode', { runId, mode }),
   setMatchNote: (key: string, note: string) => ipcRenderer.invoke('set-match-note', { key, note }),
   exportMatchesCsv: () => ipcRenderer.invoke('export-matches-csv'),
   backupData: () => ipcRenderer.invoke('backup-data'),
+  encodeDeck: (payload: {
+    format: number;
+    heroes: number[];
+    cards: [number, number][];
+    sideboards?: { card: number; owner: number; count: number }[];
+  }) => ipcRenderer.invoke('encode-deck', payload),
+  importOppFromMatch: (key: string) => ipcRenderer.invoke('import-opp-from-match', key),
+  exportMatchReplay: (key: string) => ipcRenderer.invoke('export-match-replay', key),
+  getCollection: () => ipcRenderer.invoke('get-collection'),
+  searchCards: (
+    query:
+      | string
+      | { query?: string; cardClass?: string; rarity?: string; type?: string; cost?: string },
+  ) => ipcRenderer.invoke('search-cards', query),
   saveShareImage: (dataURL: string) => {
     const raw = String(dataURL ?? '');
     if (!raw.startsWith('data:image/png;base64,') || raw.length > 12 * 1024 * 1024) {

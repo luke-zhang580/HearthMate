@@ -14,13 +14,17 @@ import {
   type SettingsSecretCodec,
 } from '../settings';
 import {
+  clampSettingNum,
   MAX_SETTING_NUM,
   MAX_SETTING_STR_LEN,
+  overlaySettingKeyWritable,
   redactSettings,
+  restrictSettingsPatchToOverlayKeys,
   sanitizeHsPath,
   sanitizeSettingsPatch,
   sanitizeStoredSettings,
   SECRET_PLACEHOLDER,
+  SETTING_NUM_RANGES,
   SETTING_SCHEMA,
   autoLaunchLoginSettings,
   settingsPatchHasAny,
@@ -74,10 +78,10 @@ test('sanitizeSettingsPatch: 类型不符 / 非有限数 / 超大数丢弃', () 
   const out = sanitizeSettingsPatch({
     lang: 'fr-FR', // 语言白名单外
     overlayEnabled: 'yes', // bool 收到字符串
-    overlayScale: '1.2', // num 收到字符串
+    overlayScale: '1.2', // num 收到字符串（语义 clamp 只救有限数，不救类型错误）
     overlayOpacity: Number.NaN,
     overlayFontScale: Number.POSITIVE_INFINITY,
-    turnSoundVolume: MAX_SETTING_NUM * 10, // 超大数
+    overlayPosDeck: { x: MAX_SETTING_NUM * 10, y: 0 }, // pos 分量超大数（无语义范围键仍走 1e9 上限）
     hsPath: 123, // str 收到数字
     recordFriendlyMatches: 1, // bool 收到数字
   });
@@ -95,6 +99,73 @@ test('sanitizeSettingsPatch: 类型不符 / 非有限数 / 超大数丢弃', () 
     overlayScale: 1.2,
     recordFriendlyMatches: false,
   });
+});
+
+test('sanitizeSettingsPatch: 数值语义范围 clamp 而非拒绝（P3-27，与 index.html input 对齐）', () => {
+  // 越界有限数：clamp 进范围（拒绝会静默回退默认值、丢掉用户/磁盘意图）
+  assert.deepEqual(sanitizeSettingsPatch({ overlayScale: 99 }), { overlayScale: 1.6 });
+  assert.deepEqual(sanitizeSettingsPatch({ overlayScale: 0 }), { overlayScale: 0.7 });
+  assert.deepEqual(sanitizeSettingsPatch({ overlayOpacity: -3 }), { overlayOpacity: 0.4 });
+  assert.deepEqual(sanitizeSettingsPatch({ overlayOpacity: 40 }), { overlayOpacity: 1 });
+  assert.deepEqual(sanitizeSettingsPatch({ overlayFontScale: 2 }), { overlayFontScale: 1.3 });
+  assert.deepEqual(sanitizeSettingsPatch({ turnSoundVolume: MAX_SETTING_NUM * 10 }), {
+    turnSoundVolume: 1,
+  });
+  // 端口整数键：clamp 后取整；1024 以下（特权端口）拍到下限
+  assert.deepEqual(sanitizeSettingsPatch({ httpOverlayPort: 80 }), { httpOverlayPort: 1024 });
+  assert.deepEqual(sanitizeSettingsPatch({ httpOverlayPort: 70000 }), { httpOverlayPort: 65535 });
+  assert.deepEqual(sanitizeSettingsPatch({ httpOverlayPort: 9666.7 }), { httpOverlayPort: 9667 });
+  // 界内值原样保留（含边界）
+  assert.deepEqual(sanitizeSettingsPatch({ overlayScale: 0.7 }), { overlayScale: 0.7 });
+  assert.deepEqual(sanitizeSettingsPatch({ turnSoundVolume: 0.55 }), { turnSoundVolume: 0.55 });
+  // 磁盘入盘同口径（越界入盘值被 clamp 修复，而非回退默认）
+  assert.deepEqual(sanitizeStoredSettings({ overlayOpacity: 0.01 }), { overlayOpacity: 0.4 });
+  assert.deepEqual(sanitizeStoredSettings({ httpOverlayPort: 1 }), { httpOverlayPort: 1024 });
+  // 类型错误 / 非有限数仍整体丢弃
+  assert.equal(clampSettingNum('overlayScale', Number.NaN), undefined);
+  assert.equal(clampSettingNum('overlayScale', '1.2'), undefined);
+  assert.equal(clampSettingNum('httpOverlayPort', Number.NEGATIVE_INFINITY), undefined);
+  // 防新增 num 键漏登记范围：SETTING_SCHEMA 里每个 'num' 键都必须有语义范围
+  for (const [key, kind] of Object.entries(SETTING_SCHEMA)) {
+    if (kind === 'num') {
+      assert.ok(key in SETTING_NUM_RANGES, `num 键 ${key} 缺 SETTING_NUM_RANGES 登记`);
+    }
+  }
+  for (const [key, range] of Object.entries(SETTING_NUM_RANGES)) {
+    assert.ok(range.min < range.max, key);
+    assert.equal((SETTING_SCHEMA as Record<string, string>)[key], 'num', key);
+  }
+});
+
+test('restrictSettingsPatchToOverlayKeys：非主窗角色只能写 overlayPos*/overlaySize*（main 侧纵深）', () => {
+  assert.deepEqual(restrictSettingsPatchToOverlayKeys(null), {});
+  assert.deepEqual(restrictSettingsPatchToOverlayKeys('overlayPosDeck'), {});
+  assert.deepEqual(restrictSettingsPatchToOverlayKeys([{ overlayPosDeck: { x: 1, y: 2 } }]), {});
+  // 敏感键（密钥 / 集成开关 / 侧车开关）从悬浮层补丁里剥掉，位置尺寸键放行
+  assert.deepEqual(
+    restrictSettingsPatchToOverlayKeys({
+      overlayPosDeck: { x: 1, y: 2 },
+      overlaySizeOpp: { w: 280, h: -1 },
+      overlayPosStreamerMask: { x: 0.4, y: 0.1 },
+      obsPassword: 'steal',
+      twitchOauth: 'steal',
+      memoryReaderEnabled: true,
+      httpOverlayEnabled: true,
+      hsPath: 'C:\\evil',
+      lang: 'en-US',
+    }),
+    {
+      overlayPosDeck: { x: 1, y: 2 },
+      overlaySizeOpp: { w: 280, h: -1 },
+      overlayPosStreamerMask: { x: 0.4, y: 0.1 },
+    },
+  );
+  assert.equal(overlaySettingKeyWritable('overlayPosBg'), true);
+  assert.equal(overlaySettingKeyWritable('overlaySizeDeck'), true);
+  // overlayScale/overlayEnabled 属主窗设置页管辖，悬浮层不可写（overlayPos/overlaySize 前缀均不命中）
+  assert.equal(overlaySettingKeyWritable('overlayScale'), false);
+  assert.equal(overlaySettingKeyWritable('overlayEnabled'), false);
+  assert.equal(overlaySettingKeyWritable('obsPassword'), false);
 });
 
 test('sanitizeSettingsPatch: 密钥占位符不回写 obsPassword/twitchOauth', () => {

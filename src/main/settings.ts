@@ -52,6 +52,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     showPlayOrder: true,
     showBgPanel: true,
     showBgSim: true,
+    showDiscover: true,
+    showSession: true,
     autoDetectDeck: true,
     hsPath: '',
     overlayPosDeck: { x: -1, y: -1 },
@@ -71,6 +73,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     extraWindows: false,
     extraWinDeckBounds: { x: -1, y: -1, w: 300, h: 600 },
     extraWinOppBounds: { x: -1, y: -1, w: 300, h: 600 },
+    extraWinBgBounds: { x: -1, y: -1, w: 300, h: 600 },
+    extraWinArenaBounds: { x: -1, y: -1, w: 300, h: 600 },
     obsEnabled: false,
     obsUrl: 'ws://127.0.0.1:4455',
     obsPassword: '',
@@ -88,6 +92,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     constructedTime: 'last-patch',
     bgMmrSlice: 'mmr-100',
     bgTimeSlice: 'last-patch',
+    /** 竞技场云统计时间窗（上游实测仅 last-patch / current-season 两档） */
+    arenaTimeSlice: 'last-patch',
     /** 实验性只读内存侧车（默认关闭） */
     memoryReaderEnabled: false,
     /** 主播模式（对手名遮罩 + 输出脱敏），默认关闭 */

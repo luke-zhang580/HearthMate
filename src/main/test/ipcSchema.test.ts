@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import {
+  IPC_CHANNEL_POLICY,
+  ipcForbidden,
+  ipcSenderAllowed,
+  ipcSenderIsMain,
   MAX_IPC_DECK_TEXT,
   MAX_IPC_FILTER_STR,
   MAX_IPC_NOTE,
@@ -13,6 +19,7 @@ import {
   parseDeckLibUpdate,
   parseDeckText,
   parseMatchFilter,
+  parseCardSearch,
   parseMatchNotePayload,
   parseMatchPageQuery,
   parseOverlayIgnore,
@@ -48,15 +55,45 @@ import {
 } from '../ipcSchema';
 
 test('parseMatchFilter：只放行 WON/LOST/TIED，超长截断，非对象回空', () => {
-  assert.deepEqual(parseMatchFilter(undefined), { gameType: '', myClass: '', result: '' });
-  assert.deepEqual(parseMatchFilter('GT_RANKED'), { gameType: '', myClass: '', result: '' });
+  assert.deepEqual(parseMatchFilter(undefined), {
+    gameType: '',
+    myClass: '',
+    result: '',
+    oppName: '',
+    formatType: '',
+    month: '',
+    oppClass: '',
+    note: '',
+    coinPlay: '',
+    duration: '',
+  });
+  assert.deepEqual(parseMatchFilter('GT_RANKED'), {
+    gameType: '',
+    myClass: '',
+    result: '',
+    oppName: '',
+    formatType: '',
+    month: '',
+    oppClass: '',
+    note: '',
+    coinPlay: '',
+    duration: '',
+  });
   assert.deepEqual(parseMatchFilter({ gameType: 'GT_RANKED', myClass: 'MAGE', result: 'WON' }), {
     gameType: 'GT_RANKED',
     myClass: 'MAGE',
     result: 'WON',
+    oppName: '',
+    formatType: '',
+    month: '',
+    oppClass: '',
+    note: '',
+    coinPlay: '',
+    duration: '',
   });
   assert.equal(parseMatchFilter({ result: 'DRAW' }).result, '');
   assert.equal(parseMatchFilter({ gameType: 'x'.repeat(200) }).gameType.length, MAX_IPC_FILTER_STR);
+  assert.equal(parseMatchFilter({ oppName: '  Foo#1  ' }).oppName, 'Foo#1');
 });
 
 test('parseMatchPageQuery：缺省 offset/limit；非法数字回退', () => {
@@ -64,9 +101,18 @@ test('parseMatchPageQuery：缺省 offset/limit；非法数字回退', () => {
     gameType: '',
     myClass: '',
     result: '',
+    oppName: '',
+    formatType: '',
+    month: '',
+    oppClass: '',
+    note: '',
+    coinPlay: '',
+    duration: '',
     offset: 0,
     limit: 500,
   });
+  assert.equal(parseMatchFilter({ month: '2026-08', formatType: 'FT_STANDARD' }).month, '2026-08');
+  assert.equal(parseMatchFilter({ month: 'nope' }).month, '');
   const q = parseMatchPageQuery({ offset: 20, limit: 50, result: 'LOST' });
   assert.equal(q.offset, 20);
   assert.equal(q.limit, 50);
@@ -75,6 +121,26 @@ test('parseMatchPageQuery：缺省 offset/limit；非法数字回退', () => {
   assert.equal(parseMatchPageQuery({ offset: -8, limit: 0 }).offset, 0);
   assert.equal(parseMatchPageQuery({ offset: -8, limit: 0 }).limit, 1);
   assert.equal(parseMatchPageQuery({ limit: 1e9 }).limit, MAX_IPC_PAGE_LIMIT);
+});
+
+test('parseCardSearch：字符串与对象；非法职业/费用丢弃', () => {
+  assert.deepEqual(parseCardSearch('  fire  '), {
+    query: 'fire',
+    cardClass: '',
+    rarity: '',
+    type: '',
+    cost: '',
+  });
+  assert.deepEqual(
+    parseCardSearch({ query: 'bolt', cardClass: 'mage', rarity: 'rare', type: 'spell', cost: '3' }),
+    { query: 'bolt', cardClass: 'MAGE', rarity: 'RARE', type: 'SPELL', cost: '3' },
+  );
+  assert.equal(parseCardSearch({ cardClass: 'pirate', cost: '9', rarity: 'gold' }).cardClass, '');
+  assert.equal(parseCardSearch({ cost: '7+' }).cost, '7+');
+  assert.equal(parseMatchFilter({ coinPlay: 'play' }).coinPlay, 'play');
+  assert.equal(parseMatchFilter({ coinPlay: 'first' }).coinPlay, '');
+  assert.equal(parseMatchFilter({ duration: 'short' }).duration, 'short');
+  assert.equal(parseMatchFilter({ duration: 'hour' }).duration, '');
 });
 
 test('parseArenaModePayload / parseMatchNotePayload / parseCardId / parsePremium', () => {
@@ -195,4 +261,124 @@ test('saveDialogFilePath / openDialogDir / ipcCaughtError', () => {
   assert.equal(ipcHasDeckCode(null), false);
   assert.deepEqual(ipcOpenDirResult(true), { ok: true });
   assert.deepEqual(ipcOpenDirResult(false), { ok: false });
+});
+
+/* ---------------- IPC 通道策略表（P1-7 sender ACL / P1-11 校验器登记） ---------------- */
+
+/** 编译产物在 .test-dist/main/test 下，回溯三层到仓库根读源码 */
+const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+
+/** 宽化后的表视图：测试按 string 键遍历（源类型是字面量键的冻结表） */
+const POLICY: Record<
+  string,
+  { kind: 'handle' | 'on'; roles: readonly string[]; validators: 'none' | readonly unknown[] }
+> = IPC_CHANNEL_POLICY;
+
+function extractChannels(source: string, fnName: string): string[] {
+  const re = new RegExp(`\\b${fnName}\\(\\s*'([^']+)'`, 'g');
+  return [...source.matchAll(re)].map((m) => m[1]);
+}
+
+function channelsWithRole(role: string): string[] {
+  return Object.entries(POLICY)
+    .filter(([, p]) => p.roles.includes(role))
+    .map(([c]) => c)
+    .sort();
+}
+
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（34 handle + 1 on）', () => {
+  const entries = Object.entries(POLICY);
+  for (const [channel, policy] of entries) {
+    assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
+    assert.ok(Array.isArray(policy.roles) && policy.roles.length > 0, `${channel} 缺角色声明`);
+    for (const role of policy.roles) {
+      assert.ok(role === 'main' || role === 'overlay' || role === 'extra', `${channel} 非法角色 ${role}`);
+    }
+    if (policy.validators !== 'none') {
+      assert.ok(
+        Array.isArray(policy.validators) && policy.validators.length > 0,
+        `${channel} 校验器登记为空（无入参请显式 'none'）`,
+      );
+      for (const v of policy.validators) {
+        assert.equal(typeof v, 'function', `${channel} 校验器必须是函数`);
+      }
+    }
+  }
+  // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 34);
+  assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
+});
+
+test('main.ts：IPC 注册全部走 handleIpc/onIpc，且通道集合与策略表一致（防新增漏登记）', () => {
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'main.ts'), 'utf8');
+  // 不允许绕过包装函数用字面量通道名直接注册（包装函数内部以变量注册，不会命中本正则）
+  assert.equal(
+    /ipcMain\.(handle|on)\(\s*['"`]/.test(src),
+    false,
+    '发现绕过 handleIpc/onIpc 的直接 ipcMain 注册',
+  );
+  const handles = extractChannels(src, 'handleIpc');
+  const ons = extractChannels(src, 'onIpc');
+  assert.equal(new Set(handles).size, handles.length, 'handleIpc 重复注册同一通道');
+  const tableHandles = Object.entries(POLICY)
+    .filter(([, p]) => p.kind === 'handle')
+    .map(([c]) => c);
+  const tableOns = Object.entries(POLICY)
+    .filter(([, p]) => p.kind === 'on')
+    .map(([c]) => c);
+  assert.deepEqual([...handles].sort(), [...tableHandles].sort());
+  assert.deepEqual([...ons].sort(), [...tableOns].sort());
+});
+
+test('preload 暴露面与角色授权一致：overlay/extra 仅拿到 preload-overlay 的最小通道集', () => {
+  const invokeRe = /ipcRenderer\.(?:invoke|send)\(\s*'([^']+)'/g;
+  const overlaySrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'preload-overlay.ts'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'preload.ts'), 'utf8');
+  const overlayChannels = [...new Set([...overlaySrc.matchAll(invokeRe)].map((m) => m[1]))].sort();
+  const mainChannels = [...new Set([...mainSrc.matchAll(invokeRe)].map((m) => m[1]))].sort();
+
+  // preload 调用的每个通道都必须已登记且授权对应角色（extra 面板复用 preload-overlay.ts）
+  for (const ch of overlayChannels) {
+    const policy = POLICY[ch];
+    assert.ok(policy, `preload-overlay 通道 ${ch} 未在策略表登记`);
+    assert.ok(policy.roles.includes('overlay'), `${ch} 未授权 overlay`);
+    assert.ok(policy.roles.includes('extra'), `${ch} 未授权 extra`);
+  }
+  for (const ch of mainChannels) {
+    const policy = POLICY[ch];
+    assert.ok(policy, `preload 通道 ${ch} 未在策略表登记`);
+    assert.ok(policy.roles.includes('main'), `${ch} 未授权 main`);
+  }
+
+  // 反向锁定（白名单最小化）：授权 overlay/extra 的通道不得超出 preload-overlay 实际暴露面
+  assert.deepEqual(channelsWithRole('overlay'), overlayChannels);
+  assert.deepEqual(channelsWithRole('extra'), overlayChannels);
+
+  // 特权面（密钥 / 文件对话框 / 导出备份 / 库 CRUD / 语言）永远只有主窗口
+  for (const ch of [
+    'get-http-overlay-url',
+    'rotate-http-overlay-token',
+    'backup-data',
+    'export-matches-csv',
+    'save-share-image',
+    'set-lang',
+    'deck-lib-save',
+    'deck-lib-update',
+    'deck-lib-delete',
+    'open-logs-dir',
+  ]) {
+    assert.deepEqual([...POLICY[ch].roles], ['main'], ch);
+  }
+});
+
+test('ipcSenderAllowed / ipcSenderIsMain / ipcForbidden：未登记角色一律拒绝', () => {
+  assert.equal(ipcSenderAllowed('main', ['main']), true);
+  assert.equal(ipcSenderAllowed('overlay', ['main']), false);
+  assert.equal(ipcSenderAllowed('extra', ['overlay', 'extra']), true);
+  assert.equal(ipcSenderAllowed(undefined, ['main', 'overlay', 'extra']), false);
+  assert.equal(ipcSenderIsMain('main'), true);
+  assert.equal(ipcSenderIsMain('overlay'), false);
+  assert.equal(ipcSenderIsMain('extra'), false);
+  assert.equal(ipcSenderIsMain(undefined), false);
+  assert.deepEqual(ipcForbidden(), { ok: false, error: 'forbidden' });
 });

@@ -1,5 +1,6 @@
 import * as http from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { ENCRYPTED_SECRET_PREFIX } from './settings';
 import { SECRET_PLACEHOLDER } from './settingsSchema';
 
 export interface OverlayDeckCardJson {
@@ -135,6 +136,36 @@ export function httpOverlayPersistedToken(raw: string | undefined | null): strin
   return raw?.trim() ?? '';
 }
 
+/**
+ * token 落盘编码：safeStorage 可用时走密文（复用 settings.ts 的 safeStorage:v1: 前缀与降级
+ * 语义）；加密不可用（无 DPAPI / 密钥环）时保留现状明文——token 只保护本机 127.0.0.1 服务，
+ * 明文是既有边界内的降级而非新增暴露。与 settings.ts 对新密钥"拒写"不同，这里不拒：
+ * 拒写会让 token 每次重启重新生成，OBS 浏览器源地址随之漂移。
+ */
+export function encodeHttpOverlayTokenForDisk(
+  token: string,
+  encrypt: (value: string) => string | undefined,
+): string {
+  return encrypt(token) ?? token;
+}
+
+/** token 磁盘读取：safeStorage:v1: 前缀走解密（失败视为无 token，上层重新生成）；旧明文原样返回 */
+export function decodeHttpOverlayTokenFromDisk(
+  raw: string,
+  decrypt: (value: string) => string | undefined,
+): string {
+  if (!raw.startsWith(ENCRYPTED_SECRET_PREFIX)) return raw;
+  return decrypt(raw) ?? '';
+}
+
+/** 旧明文 token 在加密可用时迁移为密文（对齐 settings.ts 旧明文密钥的加载即迁移语义） */
+export function httpOverlayTokenNeedsEncryptMigration(
+  rawOnDisk: string,
+  encryptAvailable: boolean,
+): boolean {
+  return encryptAvailable && !!rawOnDisk && !rawOnDisk.startsWith(ENCRYPTED_SECRET_PREFIX);
+}
+
 export function httpOverlayTokenFileReadable(
   path: string | undefined | null,
 ): path is string {
@@ -161,9 +192,17 @@ function safeTokenEqual(a: string, b: string): boolean {
 }
 
 /** 生成 OBS 浏览器源用的自包含 HTML（深色透明底、金色系）；token 内嵌供页面轮询 deck.json */
-export function buildDeckHtml(initial?: OverlayDeckJson | null, token?: string): string {
+export function buildDeckHtml(
+  initial?: OverlayDeckJson | null,
+  token?: string,
+  lang: 'zh-CN' | 'en-US' = 'zh-CN',
+): string {
   const deck: OverlayDeckJson = initial ?? { name: '', totalRemaining: 0, cards: [] };
   const safeJson = JSON.stringify(deck).replace(/</g, '\\u003c');
+  const en = lang === 'en-US';
+  const tNoDeck = en ? 'No deck' : '暂无卡组';
+  const tRemaining = en ? 'Remaining ' : '剩余 ';
+  const tSideboard = en ? 'Sideboard · ' : '备牌 · ';
   const cardRow = (c: OverlayDeckCardJson) =>
     `<div class="row">${
       c.cost != null ? `<span class="gem">${escapeHtml(String(c.cost))}</span>` : ''
@@ -174,7 +213,7 @@ export function buildDeckHtml(initial?: OverlayDeckJson | null, token?: string):
   const sbHtml = (deck.sideboards ?? [])
     .map(
       (g) =>
-        `<div class="sb-group"><div class="sb-owner">备牌 / Sideboard · ${escapeHtml(g.owner)}</div>` +
+        `<div class="sb-group"><div class="sb-owner">${tSideboard}${escapeHtml(g.owner)}</div>` +
         g.cards
           .map(
             (c) =>
@@ -185,13 +224,17 @@ export function buildDeckHtml(initial?: OverlayDeckJson | null, token?: string):
         '</div>',
     )
     .join('');
-  const title = deck.name ? escapeHtml(deck.name) : '暂无卡组 / No deck';
-  const meta = deck.name ? `剩余 ${deck.totalRemaining || 0}` : '';
+  const title = deck.name ? escapeHtml(deck.name) : tNoDeck;
+  const meta = deck.name ? `${tRemaining}${deck.totalRemaining || 0}` : '';
 
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${lang === 'en-US' ? 'en' : 'zh-CN'}">
 <head>
 <meta charset="utf-8" />
+<!-- CSP 纵深（内容均已转义，此处兜底）：default-src 'none' 基线；页面自身为内联样式/脚本
+     故放行 unsafe-inline；connect-src 'self' 仅允许轮询同源 /deck.json；base-uri/form-action
+     不随 default-src 回退，显式关死 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>HearthMate Deck</title>
 <style>
@@ -307,20 +350,20 @@ export function buildDeckHtml(initial?: OverlayDeckJson | null, token?: string):
         return '<div class="row"><span class="name">' + esc(c.name) +
           '</span><span class="cnt">×' + esc(c.count) + '</span></div>';
       }).join('');
-      return '<div class="sb-group"><div class="sb-owner">备牌 / Sideboard · ' +
+      return '<div class="sb-group"><div class="sb-owner">${tSideboard}' +
         esc(g.owner) + '</div>' + rows + '</div>';
     }).join('');
   }
   function render(d) {
     if (!d || !d.name) {
-      title.textContent = '暂无卡组 / No deck';
+      title.textContent = ${JSON.stringify(tNoDeck)};
       meta.textContent = '';
       list.innerHTML = '<div class="empty">—</div>';
       sb.innerHTML = '';
       return;
     }
     title.textContent = d.name;
-    meta.textContent = '剩余 ' + (d.totalRemaining || 0);
+    meta.textContent = ${JSON.stringify(tRemaining)} + (d.totalRemaining || 0);
     var cards = Array.isArray(d.cards) ? d.cards : [];
     list.innerHTML = cards.length
       ? cards.map(cardRow).join('')
@@ -354,6 +397,7 @@ export class HttpOverlayServer {
   private _url: string | undefined;
   private _failed = false;
   private getDeck: (() => OverlayDeckJson | null) | null = null;
+  lang: 'zh-CN' | 'en-US' = 'zh-CN';
   /** 跨 start/stop 稳定；由主进程持久化，deck/deck.json 均须携带。 */
   private token: string;
 
@@ -504,7 +548,7 @@ export class HttpOverlayServer {
         return;
       }
       const deck = this.getDeck?.() ?? null;
-      const html = buildDeckHtml(deck, this.token);
+      const html = buildDeckHtml(deck, this.token, this.lang);
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',

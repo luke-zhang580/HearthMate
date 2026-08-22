@@ -97,6 +97,11 @@ export function obsClientConnected(connected: boolean | undefined): boolean {
   return !!connected;
 }
 
+/** buildState 挂点用：client 缺席（未启用/未创建）视为无他人录像 */
+export function obsForeignRecordingFlag(foreign: boolean | undefined): boolean {
+  return !!foreign;
+}
+
 export function obsRecordTransition(
   lastInGame: boolean,
   inGame: boolean,
@@ -167,6 +172,11 @@ export class ObsClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelayMs = RECONNECT_MIN_MS;
   private connected = false;
+  /**
+   * OBS 端存在录像但非本端启动（P3-28）：所有权对账有意不认领也不打断他人录像，
+   * 但用户此时可能误以为本应用在录——置位后随 onStatusChange 广播链路透出提示。
+   */
+  private foreignRecording = false;
   private reqSeq = 0;
   private desiredRecording = false;
   /** 外部 start/stop 意图版本；内部端点迁移不得覆盖更新的用户/对局意图。 */
@@ -199,6 +209,10 @@ export class ObsClient {
 
   get isConnected(): boolean {
     return this.connected;
+  }
+
+  get isForeignRecording(): boolean {
+    return this.foreignRecording;
   }
 
   /**
@@ -535,8 +549,11 @@ export class ObsClient {
           this.recordingStarting = false;
           this.recordingStartingStopAttempts = 0;
         }
+        // 想录但正在跑的录像不是本端启动的：维持不认领/不打断，仅置位提示（P3-28）
+        this.setForeignRecording(!this.recordingOwned);
         return;
       }
+      this.setForeignRecording(false);
       this.recordingStarting = false;
       this.recordingEndpoint = this.url;
       this.recordingStarting = true;
@@ -556,6 +573,8 @@ export class ObsClient {
       }
       return;
     }
+    // 本端已不求录：他人录像与提示无关，撤销
+    this.setForeignRecording(false);
     if (
       (active && this.recordingOwned) ||
       (this.recordingStarting && this.recordingEndpoint === this.url)
@@ -639,8 +658,21 @@ export class ObsClient {
   private setConnected(v: boolean): void {
     if (this.connected === v) return;
     this.connected = v;
+    // 断线后无法观察对端录像状态：不保留可能过时的他人录像提示（直接赋值，通知随本次一并发出）
+    if (!v) this.foreignRecording = false;
     try {
       this.onStatusChange?.(v);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** 他人录像提示位；变化时复用 onStatusChange 广播链路（与连接状态同链） */
+  private setForeignRecording(v: boolean): void {
+    if (this.foreignRecording === v) return;
+    this.foreignRecording = v;
+    try {
+      this.onStatusChange?.(this.connected);
     } catch {
       /* ignore */
     }

@@ -108,7 +108,9 @@ test('extraPanelBoundsPatch：width/height 写成设置里的 w/h', () => {
   assert.equal(EXTRA_PANEL_BOUNDS_SAVE_MS, 500);
 });
 
-test('extraPanelOffsetX：卡组左偏、对手右偏', () => {
+test('extraPanelOffsetX：卡组左偏、对手右偏，战棋/竞技场更远', () => {
   assert.equal(extraPanelOffsetX('deck'), -170);
   assert.equal(extraPanelOffsetX('opp'), 170);
+  assert.equal(extraPanelOffsetX('bg'), -340);
+  assert.equal(extraPanelOffsetX('arena'), 340);
 });

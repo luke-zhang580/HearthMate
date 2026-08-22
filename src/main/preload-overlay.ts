@@ -75,5 +75,6 @@ contextBridge.exposeInMainWorld('api', {
     oppHealth?: number;
     currentTurn?: number;
     numberOfPlayersAlive?: number;
+    searchBest?: boolean;
   }) => ipcRenderer.invoke('simulate-bg-battle', payload),
 });

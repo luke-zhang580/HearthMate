@@ -23,7 +23,10 @@ export function streamerShouldMaskState(enabled: boolean): boolean {
 /** maskOpponentNames 需要触达的 state 结构子集（AppState 结构兼容） */
 export interface MaskableState {
   opp: { name?: string };
-  bg: { heroes: { name: string }[] } | null;
+  bg: {
+    heroes: { name: string; playerName?: string }[];
+    oppMmr?: { name: string; rating: number; rank?: number }[];
+  } | null;
 }
 
 /**
@@ -33,6 +36,11 @@ export interface MaskableState {
  */
 export function looksLikeBattleTag(name: string): boolean {
   return /#\d+/.test(name);
+}
+
+/** 展示用昵称：剥掉 #数字 */
+export function battleTagNick(name: string): string {
+  return name.split('#')[0];
 }
 
 /** i18n 模板 `对手 {n}` → `对手 2` */
@@ -52,18 +60,31 @@ export function maskOpponentNames<T extends MaskableState>(state: T, labels: Mas
   if (state.opp?.name) {
     out = { ...out, opp: { ...out.opp, name: labels.opponent } };
   }
-  const heroes = state.bg?.heroes;
-  if (heroes?.length && heroes.some((h) => shouldMaskBgName(h.name, labels.myName))) {
+  const bg = state.bg;
+  const heroes = bg?.heroes;
+  if (
+    bg &&
+    heroes?.length &&
+    (bg.oppMmr?.length ||
+      heroes.some((h) => h.playerName || shouldMaskBgName(h.name, labels.myName)))
+  ) {
     let n = 0;
     out = {
       ...out,
       bg: {
-        ...out.bg,
+        ...bg,
         heroes: heroes.map((h) => {
-          if (!shouldMaskBgName(h.name, labels.myName)) return h;
-          n += 1;
-          return { ...h, name: labels.opponentN ? labels.opponentN(n) : labels.opponent };
+          const maskName = shouldMaskBgName(h.name, labels.myName);
+          if (!maskName && !h.playerName) return h;
+          const next = { ...h };
+          delete next.playerName;
+          if (maskName) {
+            n += 1;
+            next.name = labels.opponentN ? labels.opponentN(n) : labels.opponent;
+          }
+          return next;
         }),
+        oppMmr: undefined,
       },
     };
   }
@@ -92,4 +113,58 @@ export function visibleMatchRecords<T extends { oppName?: string }>(
   opponentLabel: string,
 ): T[] {
   return streamerMode ? maskMatchOpponentNames(records, opponentLabel) : records;
+}
+
+/** 默认档遮罩显示时长：对局开始起约 20 秒，覆盖 VS 加载画面 */
+export const STREAMER_MASK_SHOW_MS = 20_000;
+
+export type StreamerMaskStartAction = 'set' | 'reset' | 'clear' | 'keep';
+
+/** inGame / streamerMode 沿：无起点则记、中途开开关则重置、离局则清 */
+export function streamerMaskGameStartAction(
+  inGame: boolean,
+  hasStart: boolean,
+  streamerModeOn: boolean,
+  lastStreamerModeOn: boolean | null,
+): StreamerMaskStartAction {
+  if (!inGame) return 'clear';
+  if (!hasStart) return 'set';
+  if (streamerModeOn && lastStreamerModeOn === false) return 'reset';
+  return 'keep';
+}
+
+export function streamerMaskWithinWindow(
+  startTs: number,
+  now: number,
+  windowMs = STREAMER_MASK_SHOW_MS,
+): boolean {
+  return startTs > 0 && now - startTs < windowMs;
+}
+
+export function streamerMaskMainVisible(opts: {
+  enabled: boolean;
+  preview: boolean;
+  inGame: boolean;
+  always: boolean;
+  withinWindow: boolean;
+}): boolean {
+  return opts.enabled && (opts.preview || (opts.inGame && (opts.always || opts.withinWindow)));
+}
+
+export function streamerMaskBgVisible(opts: {
+  enabled: boolean;
+  preview: boolean;
+  inGame: boolean;
+  hasBg: boolean;
+}): boolean {
+  return opts.enabled && (opts.preview || (opts.inGame && opts.hasBg));
+}
+
+export function streamerMaskTimerDelay(
+  startTs: number,
+  now: number,
+  windowMs = STREAMER_MASK_SHOW_MS,
+  pad = 250,
+): number {
+  return Math.max(pad, startTs + windowMs - now + pad);
 }

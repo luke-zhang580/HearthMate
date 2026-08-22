@@ -1,7 +1,11 @@
 /**
- * 主进程 IPC 入参净化（无 electron 依赖）。
+ * 主进程 IPC 入参净化 + 通道策略表（无 electron 依赖）。
  * 渲染进程不可信：类型、长度、白名单在这里收口，调用方再碰 store / 文件系统。
+ * 文件末尾的 IPC_CHANNEL_POLICY 是全部 IPC 通道的强制登记面（sender 角色 ACL × 入参校验器）。
  */
+import { parseSimBattlePayload } from './bgSimSanitize';
+import { normalizeLang } from './i18n';
+import { sanitizeSettingsPatch } from './settingsSchema';
 
 export const MAX_IPC_FILTER_STR = 100;
 export const MAX_IPC_ID = 128;
@@ -21,6 +25,13 @@ export interface ParsedMatchFilter {
   gameType: string;
   myClass: string;
   result: MatchResultFilter;
+  oppName: string;
+  formatType: string;
+  month: string;
+  oppClass: string;
+  note: string;
+  coinPlay: string;
+  duration: string;
 }
 
 export interface ParsedMatchPageQuery extends ParsedMatchFilter {
@@ -40,17 +51,41 @@ export function boundedString(raw: unknown, max: number): string {
   return typeof raw === 'string' ? raw.slice(0, max) : '';
 }
 
+const MONTH_KEY = /^\d{4}-\d{2}$/;
+
 export function parseMatchFilter(raw: unknown): ParsedMatchFilter {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { gameType: '', myClass: '', result: '' };
+    return {
+      gameType: '',
+      myClass: '',
+      result: '',
+      oppName: '',
+      formatType: '',
+      month: '',
+      oppClass: '',
+      note: '',
+      coinPlay: '',
+      duration: '',
+    };
   }
   const src = raw as Record<string, unknown>;
   const result: MatchResultFilter =
     src.result === 'WON' || src.result === 'LOST' || src.result === 'TIED' ? src.result : '';
+  const monthRaw = boundedString(src.month, 7);
+  const coinPlay = src.coinPlay === 'coin' || src.coinPlay === 'play' ? src.coinPlay : '';
+  const duration =
+    src.duration === 'short' || src.duration === 'mid' || src.duration === 'long' ? src.duration : '';
   return {
     gameType: boundedString(src.gameType, MAX_IPC_FILTER_STR),
     myClass: boundedString(src.myClass, MAX_IPC_FILTER_STR),
     result,
+    oppName: boundedString(src.oppName, MAX_IPC_FILTER_STR).trim(),
+    formatType: boundedString(src.formatType, MAX_IPC_FILTER_STR),
+    month: MONTH_KEY.test(monthRaw) ? monthRaw : '',
+    oppClass: boundedString(src.oppClass, MAX_IPC_FILTER_STR),
+    note: boundedString(src.note, MAX_IPC_FILTER_STR).trim(),
+    coinPlay,
+    duration,
   };
 }
 
@@ -76,6 +111,107 @@ export function parseArenaModePayload(
   const mode = src.mode === 'normal' || src.mode === 'underground' ? src.mode : undefined;
   if (!runId || !mode) return null;
   return { runId, mode };
+}
+
+export function parseSearchQuery(raw: unknown): string {
+  return parseCardSearch(raw).query;
+}
+
+const CARD_SEARCH_CLASSES = new Set([
+  'WARRIOR',
+  'SHAMAN',
+  'ROGUE',
+  'PALADIN',
+  'HUNTER',
+  'DRUID',
+  'WARLOCK',
+  'MAGE',
+  'PRIEST',
+  'DEMONHUNTER',
+  'DEATHKNIGHT',
+  'NEUTRAL',
+]);
+const CARD_SEARCH_RARITIES = new Set(['COMMON', 'RARE', 'EPIC', 'LEGENDARY']);
+const CARD_SEARCH_TYPES = new Set(['MINION', 'SPELL', 'WEAPON', 'LOCATION']);
+const CARD_SEARCH_COST = /^(?:[0-6]|7\+)$/;
+
+export interface ParsedCardSearch {
+  query: string;
+  cardClass: string;
+  rarity: string;
+  type: string;
+  cost: string;
+}
+
+export function parseCardSearch(raw: unknown): ParsedCardSearch {
+  const empty: ParsedCardSearch = { query: '', cardClass: '', rarity: '', type: '', cost: '' };
+  if (typeof raw === 'string') return { ...empty, query: boundedString(raw, 80).trim() };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
+  const src = raw as Record<string, unknown>;
+  const cardClass = boundedString(src.cardClass, MAX_IPC_FILTER_STR).toUpperCase();
+  const rarity = boundedString(src.rarity, 20).toUpperCase();
+  const type = boundedString(src.type, 20).toUpperCase();
+  const costRaw = boundedString(src.cost, 8);
+  return {
+    query: boundedString(src.query, 80).trim(),
+    cardClass: CARD_SEARCH_CLASSES.has(cardClass) ? cardClass : '',
+    rarity: CARD_SEARCH_RARITIES.has(rarity) ? rarity : '',
+    type: CARD_SEARCH_TYPES.has(type) ? type : '',
+    cost: CARD_SEARCH_COST.test(costRaw) ? costRaw : '',
+  };
+}
+
+export function parseEncodeDeck(raw: unknown): {
+  format: number;
+  heroes: number[];
+  cards: [number, number][];
+  sideboards: { card: number; owner: number; count: number }[];
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const format = Number(src.format);
+  if (!Number.isFinite(format) || format <= 0) return null;
+  if (!Array.isArray(src.heroes) || !src.heroes.length || src.heroes.length > 4) return null;
+  const heroes: number[] = [];
+  for (const h of src.heroes) {
+    const n = Number(h);
+    if (!Number.isInteger(n) || n <= 0) return null;
+    heroes.push(n);
+  }
+  if (!Array.isArray(src.cards) || src.cards.length > 120) return null;
+  const cards: [number, number][] = [];
+  for (const row of src.cards) {
+    if (!Array.isArray(row) || row.length < 2) return null;
+    const id = Number(row[0]);
+    const count = Number(row[1]);
+    if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(count) || count <= 0 || count > 40) {
+      return null;
+    }
+    cards.push([id, count]);
+  }
+  const sideboards: { card: number; owner: number; count: number }[] = [];
+  if (src.sideboards !== undefined) {
+    if (!Array.isArray(src.sideboards) || src.sideboards.length > 120) return null;
+    for (const row of src.sideboards) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+      const rec = row as Record<string, unknown>;
+      const card = Number(rec.card);
+      const owner = Number(rec.owner);
+      const count = Number(rec.count);
+      if (
+        !Number.isInteger(card) ||
+        card <= 0 ||
+        !Number.isInteger(owner) ||
+        owner <= 0 ||
+        !Number.isInteger(count) ||
+        count <= 0
+      ) {
+        return null;
+      }
+      sideboards.push({ card, owner, count });
+    }
+  }
+  return { format, heroes, cards, sideboards };
 }
 
 export function parseMatchNotePayload(raw: unknown): { key: string; note: string } | null {
@@ -292,4 +428,97 @@ export function ipcOkOrNotFound(updated: unknown): { ok: true; error: null } | {
 
 export function ipcOpenDirResult(found: boolean): { ok: true } | { ok: false } {
   return found ? { ok: true } : { ok: false };
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * IPC 通道注册表：sender 角色 ACL × 入参校验器（P1-7 / P1-11，一张表解决）
+ * ---------------------------------------------------------------------------------------------- */
+
+/** 窗口角色：main=主窗口（全量 API）；overlay=全屏悬浮层；extra=独立面板（双屏，复用悬浮层 preload） */
+export type IpcRole = 'main' | 'overlay' | 'extra';
+
+/** 入参校验器登记：按位置对应 handler 各入参，登记的必须是 handler 内实际调用的同一函数；无入参通道显式 'none' */
+export type IpcValidators = 'none' | readonly ((raw: unknown) => unknown)[];
+
+export interface IpcChannelPolicy {
+  kind: 'handle' | 'on';
+  /** 允许调用的窗口角色白名单；sender 未登记角色（未知 webContents）一律拒绝 */
+  roles: readonly IpcRole[];
+  validators: IpcValidators;
+}
+
+const ALL_WINDOWS = ['main', 'overlay', 'extra'] as const;
+const MAIN_ONLY = ['main'] as const;
+/** 悬浮层与独立面板共用 preload-overlay.ts，最小暴露面一致 */
+const OVERLAY_WINDOWS = ['overlay', 'extra'] as const;
+
+/**
+ * 通道策略表：channel → { 注册方式, 允许角色, 入参校验器 }。
+ * - 新增通道必须先在此登记：main.ts 的 handleIpc/onIpc 只接受本表键（编译期 keyof 约束），
+ *   测试再扫描 main.ts / preload* 源码锁定集合一致，防"注册了通道却漏登记/漏校验"。
+ * - overlay/extra 的授权面与 preload-overlay.ts 的 7 个 API 一一对应，其余通道仅主窗口可调
+ *   （文件对话框、CSV 导出、备份、卡组库 CRUD、httpOverlay token 等特权面不下发悬浮层）。
+ * - set-setting 虽对悬浮层开放，但 main 侧还会按角色过滤键（settingsSchema.ts
+ *   restrictSettingsPatchToOverlayKeys：仅 overlayPos* 与 overlaySize*），与 preload 过滤构成纵深。
+ */
+export const IPC_CHANNEL_POLICY = {
+  'get-state': { kind: 'handle', roles: ALL_WINDOWS, validators: 'none' },
+  'renderer-ready': { kind: 'on', roles: ALL_WINDOWS, validators: 'none' },
+  'set-lang': { kind: 'handle', roles: MAIN_ONLY, validators: [normalizeLang] },
+  'set-setting': { kind: 'handle', roles: ALL_WINDOWS, validators: [sanitizeSettingsPatch] },
+  'import-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
+  'clear-deck': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'import-opp-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
+  'clear-opp-deck': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'refresh-cards': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'get-match-page': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchPageQuery] },
+  'get-match-summary': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchFilter] },
+  'get-arena-runs': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'set-arena-mode': { kind: 'handle', roles: MAIN_ONLY, validators: [parseArenaModePayload] },
+  'set-match-note': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchNotePayload] },
+  'deck-lib-list': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'analyze-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
+  'deck-lib-save': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckLibSave] },
+  'deck-lib-update': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckLibUpdate] },
+  'deck-lib-delete': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardId] },
+  'deck-lib-save-current': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'overlay-set-ignore': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseOverlayIgnore] },
+  'open-logs-dir': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'get-card-details': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseCardId, parsePremium] },
+  'toggle-secret': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseCardId] },
+  'get-http-overlay-url': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'rotate-http-overlay-token': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'simulate-bg-battle': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseSimBattlePayload] },
+  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },
+  'encode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseEncodeDeck] },
+  'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardId] },
+  'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardId] },
+  'get-collection': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },
+} as const satisfies Record<string, IpcChannelPolicy>;
+
+export type IpcChannelName = keyof typeof IPC_CHANNEL_POLICY;
+/** ipcMain.handle 类通道（编译期约束 handleIpc 只能包 handle 通道，onIpc 同理） */
+export type IpcHandleChannel = {
+  [K in IpcChannelName]: (typeof IPC_CHANNEL_POLICY)[K]['kind'] extends 'handle' ? K : never;
+}[IpcChannelName];
+export type IpcOnChannel = Exclude<IpcChannelName, IpcHandleChannel>;
+
+/** sender ACL 判定：未登记角色（未知/已销毁窗口）一律 false——fail-close */
+export function ipcSenderAllowed(
+  role: IpcRole | undefined,
+  allowed: readonly IpcRole[],
+): role is IpcRole {
+  return role !== undefined && allowed.includes(role);
+}
+
+export function ipcSenderIsMain(role: IpcRole | undefined): boolean {
+  return role === 'main';
+}
+
+/** 未授权 sender 的统一错误（handle 通道返回值；on 通道无返回值直接丢弃） */
+export function ipcForbidden(): { ok: false; error: string } {
+  return ipcErr('forbidden');
 }

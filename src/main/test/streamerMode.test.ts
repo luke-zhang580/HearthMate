@@ -2,9 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatMaskOpponentN,
+  battleTagNick,
   looksLikeBattleTag,
   maskMatchOpponentNames,
   maskOpponentNames,
+  STREAMER_MASK_SHOW_MS,
+  streamerMaskBgVisible,
+  streamerMaskGameStartAction,
+  streamerMaskMainVisible,
+  streamerMaskTimerDelay,
+  streamerMaskWithinWindow,
   streamerShouldMaskState,
   visibleMatchRecords,
   type MaskableState,
@@ -61,6 +68,25 @@ test('maskOpponentNames: 战棋多玩家 BattleTag 依次脱敏，保留自己�
   );
 });
 
+test('maskOpponentNames: 战网名与官方榜 MMR 在主播模式剥掉', () => {
+  const state: MaskableState = {
+    opp: {},
+    bg: {
+      heroes: [
+        { name: '尤格-萨隆', playerName: 'Me#1001' },
+        { name: '拉格纳罗斯', playerName: 'Sniper#2002' },
+      ],
+      oppMmr: [{ name: 'Sniper#2002', rating: 9000, rank: 12 }],
+    },
+  };
+  const out = maskOpponentNames(state, { ...LABELS, myName: 'Me#1001' });
+  assert.equal(out.bg!.heroes[0]?.playerName, undefined);
+  assert.equal(out.bg!.heroes[1]?.playerName, undefined);
+  assert.equal(out.bg!.oppMmr, undefined);
+  assert.equal(state.bg!.heroes[1]?.playerName, 'Sniper#2002');
+  assert.equal(state.bg!.oppMmr?.[0]?.rating, 9000);
+});
+
 test('maskOpponentNames: 全部为英雄卡名时 bg 分支原样返回（不做无谓拷贝）', () => {
   const state: MaskableState = {
     opp: {},
@@ -97,9 +123,26 @@ test('looksLikeBattleTag: BattleTag 形态识别', () => {
   assert.equal(looksLikeBattleTag('玩家#5678'), true);
   assert.equal(looksLikeBattleTag('拉格纳罗斯'), false);
   assert.equal(looksLikeBattleTag('The Innkeeper'), false);
+  assert.equal(battleTagNick('Player#1234'), 'Player');
+  assert.equal(battleTagNick('拉格纳罗斯'), '拉格纳罗斯');
 });
 
 test('formatMaskOpponentN：替换全部 {n} 占位', () => {
   assert.equal(formatMaskOpponentN('对手 {n}', 2), '对手 2');
   assert.equal(formatMaskOpponentN('Opp {n} ({n})', 3), 'Opp 3 (3)');
+  assert.equal(STREAMER_MASK_SHOW_MS, 20_000);
+  assert.equal(streamerMaskGameStartAction(false, true, true, true), 'clear');
+  assert.equal(streamerMaskGameStartAction(true, false, false, null), 'set');
+  assert.equal(streamerMaskGameStartAction(true, true, true, false), 'reset');
+  assert.equal(streamerMaskGameStartAction(true, true, true, true), 'keep');
+  assert.equal(streamerMaskWithinWindow(1000, 20_999), true);
+  assert.equal(streamerMaskWithinWindow(1000, 21_000), false);
+  assert.equal(streamerMaskWithinWindow(0, 1000), false);
+  assert.equal(streamerMaskMainVisible({ enabled: true, preview: true, inGame: false, always: false, withinWindow: false }), true);
+  assert.equal(streamerMaskMainVisible({ enabled: true, preview: false, inGame: true, always: false, withinWindow: false }), false);
+  assert.equal(streamerMaskMainVisible({ enabled: true, preview: false, inGame: true, always: true, withinWindow: false }), true);
+  assert.equal(streamerMaskBgVisible({ enabled: true, preview: false, inGame: true, hasBg: true }), true);
+  assert.equal(streamerMaskBgVisible({ enabled: true, preview: false, inGame: true, hasBg: false }), false);
+  assert.equal(streamerMaskTimerDelay(1000, 20_800), 450);
+  assert.equal(streamerMaskTimerDelay(1000, 21_000), 250);
 });

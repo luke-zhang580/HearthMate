@@ -1,5 +1,6 @@
 import { defaultCounterModes, sanitizeCounterModes } from './hs/specialCounters';
 import {
+  parseArenaTimeSlice,
   parseBgMmrSlice,
   parseBgTimeSlice,
   parseConstructedRank,
@@ -24,7 +25,7 @@ export const SECRET_PLACEHOLDER = '••••••';
 /** set-setting 白名单：AppSettings 全键 → 校验类别（Record 保证键增删时编译期报错） */
 export type SettingKind = 'lang' | 'bool' | 'num' | 'str' | 'pos' | 'size' | 'bounds' | 'counterModes';
 
-export const SETTING_SCHEMA: Record<keyof AppSettings, SettingKind> = {
+export const SETTING_SCHEMA = {
   lang: 'lang',
   overlayEnabled: 'bool',
   overlayPreview: 'bool',
@@ -45,6 +46,8 @@ export const SETTING_SCHEMA: Record<keyof AppSettings, SettingKind> = {
   showPlayOrder: 'bool',
   showBgPanel: 'bool',
   showBgSim: 'bool',
+  showDiscover: 'bool',
+  showSession: 'bool',
   autoDetectDeck: 'bool',
   hsPath: 'str',
   overlayPosDeck: 'pos',
@@ -64,6 +67,8 @@ export const SETTING_SCHEMA: Record<keyof AppSettings, SettingKind> = {
   extraWindows: 'bool',
   extraWinDeckBounds: 'bounds',
   extraWinOppBounds: 'bounds',
+  extraWinBgBounds: 'bounds',
+  extraWinArenaBounds: 'bounds',
   obsEnabled: 'bool',
   obsUrl: 'str',
   obsPassword: 'str',
@@ -80,12 +85,13 @@ export const SETTING_SCHEMA: Record<keyof AppSettings, SettingKind> = {
   constructedTime: 'str',
   bgMmrSlice: 'str',
   bgTimeSlice: 'str',
+  arenaTimeSlice: 'str',
   memoryReaderEnabled: 'bool',
   streamerMode: 'bool',
   streamerMaskAlways: 'bool',
   overlayPosStreamerMask: 'pos',
   overlayPosStreamerMaskBg: 'pos',
-};
+} as const satisfies Record<keyof AppSettings, SettingKind>;
 
 export const MAX_SETTING_STR_LEN = 4096;
 export const MAX_SETTING_NUM = 1e9;
@@ -94,6 +100,41 @@ function finiteNum(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_SETTING_NUM
     ? v
     : undefined;
+}
+
+/** SETTING_SCHEMA 里登记为 'num' 的键集合（下方 Record 强制每个 num 键都声明语义范围） */
+export type NumSettingKey = {
+  [K in keyof AppSettings]: (typeof SETTING_SCHEMA)[K] extends 'num' ? K : never;
+}[keyof AppSettings];
+
+export interface SettingNumRange {
+  min: number;
+  max: number;
+  /** 端口等整数键：clamp 后再取整 */
+  integer?: boolean;
+}
+
+/**
+ * 数值设置的语义范围（P3-27），与 renderer/index.html 对应 input 的 min/max 对齐
+ * （2026-08-15 核实：#set-scale 0.7-1.6 / #set-opacity 0.4-1 / #set-font-scale 0.85-1.3 /
+ * #set-turn-volume 0.1-1 / #set-http-overlay-port 1024-65535）。
+ * 越界的有限数 clamp 进范围而非拒绝：拒绝会静默回退默认值、丢掉用户/磁盘意图；
+ * NaN / Infinity / 非数值仍整体丢弃（类型错误没有可挽救的意图）。
+ */
+export const SETTING_NUM_RANGES: Record<NumSettingKey, SettingNumRange> = {
+  overlayScale: { min: 0.7, max: 1.6 },
+  overlayOpacity: { min: 0.4, max: 1 },
+  overlayFontScale: { min: 0.85, max: 1.3 },
+  turnSoundVolume: { min: 0.1, max: 1 },
+  httpOverlayPort: { min: 1024, max: 65535, integer: true },
+};
+
+/** 数值设置净化：有限数 clamp 进语义范围；类型错误 / 非有限数返回 undefined（丢弃） */
+export function clampSettingNum(key: NumSettingKey, value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const range = SETTING_NUM_RANGES[key];
+  const clamped = Math.min(range.max, Math.max(range.min, value));
+  return range.integer ? Math.round(clamped) : clamped;
 }
 
 /** Hearthstone 安装目录仅允许本地盘符绝对路径；空串表示自动探测。 */
@@ -131,7 +172,8 @@ function sanitizeSettings(raw: unknown, dropSecretPlaceholders: boolean): Partia
         v = typeof value === 'boolean' ? value : undefined;
         break;
       case 'num':
-        v = finiteNum(value);
+        // SETTING_SCHEMA[k]==='num' ⇒ k 必在 SETTING_NUM_RANGES（Record<NumSettingKey> 编译期保证）
+        v = clampSettingNum(k as NumSettingKey, value);
         break;
       case 'str':
         v =
@@ -145,9 +187,11 @@ function sanitizeSettings(raw: unknown, dropSecretPlaceholders: boolean): Partia
                   ? parseBgMmrSlice(value)
                   : k === 'bgTimeSlice'
                     ? parseBgTimeSlice(value)
-                    : typeof value === 'string' && value.length <= MAX_SETTING_STR_LEN
-                      ? value
-                      : undefined;
+                    : k === 'arenaTimeSlice'
+                      ? parseArenaTimeSlice(value)
+                      : typeof value === 'string' && value.length <= MAX_SETTING_STR_LEN
+                        ? value
+                        : undefined;
         break;
       case 'pos': {
         const o = value as { x?: unknown; y?: unknown } | null;
@@ -210,6 +254,28 @@ export function redactSettings(s: AppSettings): AppSettings {
   };
 }
 
+/**
+ * 悬浮层 / 独立面板窗口允许写入的设置键前缀（与 preload-overlay.ts 的过滤同口径）。
+ * preload 过滤只是第一道门：主进程不信任 preload（P1-7 纵深），set-setting 对非主窗
+ * 角色再按本白名单过滤一次，敏感键（密钥 / 集成开关 / memoryReaderEnabled 等）
+ * 即使悬浮层渲染进程被攻破也写不进来。
+ */
+export const OVERLAY_SETTING_KEY_PREFIXES = ['overlayPos', 'overlaySize'] as const;
+
+export function overlaySettingKeyWritable(key: string): boolean {
+  return OVERLAY_SETTING_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/** 非主窗角色的 set-setting 补丁：只保留悬浮层可写键，其余静默丢弃（与 preload 行为一致） */
+export function restrictSettingsPatchToOverlayKeys(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (overlaySettingKeyWritable(key)) out[key] = value;
+  }
+  return out;
+}
+
 /** Portable 安装用 PORTABLE_EXECUTABLE_FILE 登记开机自启，避免指向临时解压目录 */
 export function autoLaunchLoginSettings(
   autoLaunch: boolean,
@@ -231,6 +297,7 @@ export const SETTINGS_CLOUD_SYNC_KEYS = [
   'constructedTime',
   'bgMmrSlice',
   'bgTimeSlice',
+  'arenaTimeSlice',
 ] as const;
 
 export function settingsPatchHasAny(patch: object, keys: readonly string[]): boolean {

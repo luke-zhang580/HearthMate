@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as http from 'node:http';
 import * as net from 'node:net';
-import { buildDeckHtml, HttpOverlayServer, deckToOverlayJson, overlayDeckFromTracker, HTTP_OVERLAY_READY_POLL_MS, httpOverlayCanRotate, httpOverlayListenLooksFailed, httpOverlayListenPort, httpOverlayListenReady, httpOverlayPersistedToken, httpOverlayRotateOk, httpOverlayShouldListen, httpOverlayTokenFileBody, httpOverlayTokenFileReadable, httpOverlayTokenNeedsPersist, httpOverlayUrlIfReady, isAllowedHostHeader, maskedHttpOverlayUrl } from '../httpOverlay';
+import { buildDeckHtml, HttpOverlayServer, deckToOverlayJson, overlayDeckFromTracker, decodeHttpOverlayTokenFromDisk, encodeHttpOverlayTokenForDisk, HTTP_OVERLAY_READY_POLL_MS, httpOverlayCanRotate, httpOverlayListenLooksFailed, httpOverlayListenPort, httpOverlayListenReady, httpOverlayPersistedToken, httpOverlayRotateOk, httpOverlayShouldListen, httpOverlayTokenFileBody, httpOverlayTokenFileReadable, httpOverlayTokenNeedsEncryptMigration, httpOverlayTokenNeedsPersist, httpOverlayUrlIfReady, isAllowedHostHeader, maskedHttpOverlayUrl } from '../httpOverlay';
+import { ENCRYPTED_SECRET_PREFIX, unwrapEncryptedSecret, wrapEncryptedSecret } from '../settings';
 import { SECRET_PLACEHOLDER } from '../settingsSchema';
 import {
   MAX_IRC_BUF,
@@ -153,8 +154,8 @@ test('HttpOverlayServer: /deck.json + /deck HTML（携带 token；含费用与�
     // 卡行左侧渲染费用宝石数字
     assert.match(html, /<span class="gem">4<\/span><span class="name">火球术<\/span>/);
     assert.match(html, /<span class="gem">1<\/span><span class="name">冰枪术<\/span>/);
-    // 列表底部渲染备牌区分组（沿用内联双语文案）
-    assert.match(html, /备牌 \/ Sideboard · 乐队经理精英牛头人酋长/);
+    // 列表底部渲染备牌区分组（按设置语言，默认中文）
+    assert.match(html, /备牌 · 乐队经理精英牛头人酋长/);
     assert.match(html, /乐队成员甲/);
     assert.match(html, /乐队成员乙/);
     // 页面内嵌 token 供自身轮询 deck.json
@@ -222,9 +223,53 @@ test('buildDeckHtml: 无 cost/sideboards 的旧形态数据兼容渲染 + 新字
   });
   assert.ok(!evil.includes('<img src=x'), '卡名转义');
   assert.match(evil, /<span class="gem">2<\/span><span class="name">&lt;img src=x onerror=1&gt;<\/span>/);
-  assert.match(evil, /备牌 \/ Sideboard · &lt;script&gt;/);
+  assert.match(evil, /备牌 · &lt;script&gt;/);
   assert.ok(!evil.includes('<b>粗</b>'), '备牌卡名转义');
   assert.ok(evil.includes('&lt;b&gt;粗&lt;/b&gt;'));
+});
+
+test('buildDeckHtml: CSP meta（default-src none 基线；仅放行内联样式/脚本与同源接口）', () => {
+  const html = buildDeckHtml(null);
+  assert.match(html, /<meta http-equiv="Content-Security-Policy"/);
+  assert.ok(html.includes("default-src 'none'"));
+  assert.ok(html.includes("script-src 'unsafe-inline'"));
+  assert.ok(html.includes("style-src 'unsafe-inline'"));
+  assert.ok(html.includes("connect-src 'self'"));
+  assert.ok(html.includes("base-uri 'none'"));
+  assert.ok(html.includes("form-action 'none'"));
+  // 不放行任何外部资源域（img/font/frame 均落在 default-src 'none'）
+  assert.ok(!html.includes('img-src http'));
+  // 带数据的页面同样携带 CSP（模板共用，防回归拆分）
+  assert.match(
+    buildDeckHtml({ name: 'x', totalRemaining: 1, cards: [{ name: 'y', remaining: 1 }] }),
+    /Content-Security-Policy/,
+  );
+});
+
+test('httpOverlay token 落盘编解码：safeStorage 可用走密文，不可用保留明文；坏密文触发重置', () => {
+  const encryptOk = (v: string) => wrapEncryptedSecret(Buffer.from(v, 'utf8').toString('base64'));
+  const decryptOk = (v: string) => {
+    const payload = unwrapEncryptedSecret(v);
+    return payload === undefined ? undefined : Buffer.from(payload, 'base64').toString('utf8');
+  };
+  const unavailable = () => undefined;
+  const token = 'ab'.repeat(16);
+
+  const encoded = encodeHttpOverlayTokenForDisk(token, encryptOk);
+  assert.ok(encoded.startsWith(ENCRYPTED_SECRET_PREFIX), '可用时密文落盘');
+  assert.equal(decodeHttpOverlayTokenFromDisk(encoded, decryptOk), token, '密文可往返');
+  // 加密不可用：保留现状明文（拒写会让 token 每次重启漂移，OBS 源地址随之失效）
+  assert.equal(encodeHttpOverlayTokenForDisk(token, unavailable), token);
+  // 旧明文原样读回（升级前的文件）
+  assert.equal(decodeHttpOverlayTokenFromDisk(token, decryptOk), token);
+  // 密文解不开（换机器 / DPAPI 失效）→ 空串 → 上层按无 token 重新生成
+  assert.equal(decodeHttpOverlayTokenFromDisk(`${ENCRYPTED_SECRET_PREFIX}broken`, unavailable), '');
+
+  // 迁移判定：仅「加密可用 + 磁盘是明文」需要重写为密文（对齐 settings.ts 加载即迁移）
+  assert.equal(httpOverlayTokenNeedsEncryptMigration(token, true), true);
+  assert.equal(httpOverlayTokenNeedsEncryptMigration(token, false), false);
+  assert.equal(httpOverlayTokenNeedsEncryptMigration(encoded, true), false);
+  assert.equal(httpOverlayTokenNeedsEncryptMigration('', true), false);
 });
 
 test('HttpOverlayServer: 无 token/错 token → 401；伪造 Host → 403', async () => {

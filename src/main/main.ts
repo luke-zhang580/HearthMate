@@ -4,7 +4,6 @@ import {
   clipboard,
   dialog,
   globalShortcut,
-  ipcMain,
   Menu,
   nativeImage,
   safeStorage,
@@ -18,14 +17,51 @@ import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ArenaStore, sortArenaRunsChronologically, arenaRunWindowRecord, arenaModeFromGameType, arenaModeKnown, arenaModeShouldApplyOnMatch, arenaModeDidChange, arenaFlushOk, arenaStatsModeField, arenaRunNextStartTs, arenaHeroDisplayName, arenaRunPickRows, arenaRunHeroClass, arenaRunRefCards, arenaPickDisplayName, arenaRunListExtras, arenaMatchesOf, arenaRunsNewestFirst } from './arenaStore';
+import {
+  ArenaStore,
+  sortArenaRunsChronologically,
+  arenaRunWindowRecord,
+  arenaModeFromGameType,
+  arenaModeKnown,
+  arenaModeShouldApplyOnMatch,
+  arenaModeDidChange,
+  arenaFlushOk,
+  arenaRunNextStartTs,
+  arenaHeroDisplayName,
+  arenaRunRefCards,
+  arenaPickDisplayName,
+  arenaRunListExtras,
+  arenaMatchesOf,
+  arenaRunsNewestFirst,
+} from './arenaStore';
 import { ArchetypeDb } from './archetypes';
 import { CardsDb, cardDetailsPayload, cardDetailsDynamic, cardsLoadOnReady } from './cards';
 import { analyzeDeck } from './deckAnalysis';
 import { DeckLibrary, deckLibDisplayName, deckHeroClassFromDbf } from './deckLibrary';
-import { decodeDeckstring, extractDeckstring, clipboardDeckIfChanged, clipboardDeckShouldNotify, preferredDeckstring, preferredDeckstringOrNull } from './deckstring';
-import { ArenaLogParser, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEndsRun, arenaEventIs, arenaShouldFlushContainsOnEvent } from './hs/arenaLog';
-import { ensureLogConfig, clipLogConfigError, logConfigHasLocalAppData, logConfigShouldEnsure, LOG_CONFIG_NO_LOCALAPPDATA } from './hs/logConfig';
+import {
+  decodeDeckstring,
+  encodeDeckstring,
+  extractDeckstring,
+  clipboardDeckIfChanged,
+  clipboardDeckShouldNotify,
+  preferredDeckstring,
+  preferredDeckstringOrNull,
+  matchesShareDeckList,
+} from './deckstring';
+import {
+  ArenaLogParser,
+  ARENA_CONTAINS_SETTLE_MS,
+  arenaDraftModeEndsRun,
+  arenaEventIs,
+  arenaShouldFlushContainsOnEvent,
+} from './hs/arenaLog';
+import {
+  ensureLogConfig,
+  clipLogConfigError,
+  logConfigHasLocalAppData,
+  logConfigShouldEnsure,
+  LOG_CONFIG_NO_LOCALAPPDATA,
+} from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
 import { I18n, normalizeLang } from './i18n';
 import { MetaStatsDb, metaStatsOrNull, metaStatsSampleFlag } from './metaStats';
@@ -47,6 +83,13 @@ import {
   cloudStateShouldAttach,
   cloudConstructedSliceShouldAttach,
   cloudSliceFromSettings,
+  resolveArenaCloudSlice,
+  loadCloudEndpointsConfig,
+  cloudEndpointsFromFirestonePack,
+  mergeCloudEndpoints,
+  firestonePatchesUrl,
+  DEFAULT_CLOUD_ENDPOINTS,
+  CLOUD_ENDPOINTS_FILE,
   cloudRetryShouldSchedule,
   constructedDeckKeyUnchanged,
   cloudRefreshAllowed,
@@ -59,15 +102,40 @@ import {
   cloudServicePresent,
   cloudStatsShouldEnable,
   topArenaCardsForClass,
+  arenaClassWinrate,
+  arenaClassLadderOf,
   type ArenaCardCloudStat,
+  type ArenaClassCloudStat,
   type BgHeroCloudStat,
   type ConstructedArchetypeCloudStat,
   type ConstructedMulliganSlice,
 } from './cloudStats';
 import { officialGoldImageShouldFetch, officialImages } from './officialCards';
 import { QualityStore } from './quality';
-import { defaultSettings, SettingsStore, wrapEncryptedSecret, unwrapEncryptedSecret, secretDecryptReady, secretEncryptAvailable } from './settings';
-import { redactSettings, sanitizeSettingsPatch, autoLaunchLoginSettings, settingsPatchEmpty, settingsPatchHasAny, settingsPatchHasKey, settingsPatchHotkeyChanged, settingsPatchShouldScheduleUpdates, settingsPatchStreamerFlush, SETTINGS_OBS_SYNC_KEYS, SETTINGS_TWITCH_SYNC_KEYS, SETTINGS_HTTP_OVERLAY_SYNC_KEYS, SETTINGS_CLOUD_SYNC_KEYS } from './settingsSchema';
+import {
+  defaultSettings,
+  SettingsStore,
+  wrapEncryptedSecret,
+  unwrapEncryptedSecret,
+  secretDecryptReady,
+  secretEncryptAvailable,
+} from './settings';
+import {
+  redactSettings,
+  restrictSettingsPatchToOverlayKeys,
+  sanitizeSettingsPatch,
+  autoLaunchLoginSettings,
+  settingsPatchEmpty,
+  settingsPatchHasAny,
+  settingsPatchHasKey,
+  settingsPatchHotkeyChanged,
+  settingsPatchShouldScheduleUpdates,
+  settingsPatchStreamerFlush,
+  SETTINGS_OBS_SYNC_KEYS,
+  SETTINGS_TWITCH_SYNC_KEYS,
+  SETTINGS_HTTP_OVERLAY_SYNC_KEYS,
+  SETTINGS_CLOUD_SYNC_KEYS,
+} from './settingsSchema';
 import {
   parseArenaModePayload,
   parseCardId,
@@ -80,6 +148,8 @@ import {
   parseOverlayIgnore,
   parsePremium,
   parseShareImageDataUrl,
+  parseEncodeDeck,
+  parseCardSearch,
   sharePngSaveDialogOpts,
   matchesCsvSaveDialogOpts,
   saveDialogFilePath,
@@ -104,27 +174,171 @@ import {
   ipcNonEmpty,
   ipcHasDeckCode,
   shareImageRejectReason,
+  ipcSenderIsMain,
 } from './ipcSchema';
-import { HttpOverlayServer, deckToOverlayJson, overlayDeckFromTracker, httpOverlayCanRotate, httpOverlayListenLooksFailed, httpOverlayListenPort, httpOverlayListenReady, httpOverlayPersistedToken, httpOverlayRotateOk, httpOverlayShouldListen, httpOverlayTokenFileBody, httpOverlayTokenFileReadable, httpOverlayTokenNeedsPersist, httpOverlayUrlIfReady, HTTP_OVERLAY_READY_POLL_MS } from './httpOverlay';
-import { MemoryReaderService, memoryReaderStateOrDetached, resolveSidecarManifest } from './memoryReader';
-import { parseArenaDraftChoices, pickArenaCloudMap, scoreArenaOffer, withArenaCloudWr, arenaListCloudMap, arenaCurrentOffer, arenaOfferLookupFromCard, arenaPickedCardIds, arenaActiveDraftRun, arenaOfferCanBuild, arenaCloudStatsOrEmpty, arenaHasDraftChoices, arenaCardCost, type ArenaOfferVM } from './arenaPickScore';
-import { OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS, ObsClient, obsClientConfigFromSettings, obsClientConnected, obsEffectiveInGame, obsHoldQuitShouldBlock, obsProcessAllowsRecording, obsRecordClientReady, obsRecordShouldStart, obsRecordShouldStop, obsRecordShouldStopDelayed, obsRecordTransition, obsShouldClearAwaitingFresh } from './obs';
-import { BACKUP_USER_DATA_FILES, backupCopyUserDataFiles, backupDestDir, backupDirStamp, backupIpcCanceled, backupIpcFailed, backupIpcOk, backupManifestJson, backupOpenDialogOpts, backupStagingDir, relatedCardsJsonPaths, userDataFile, userThenBundledJson, writeFileAtomic } from './fsSafe';
+import {
+  HttpOverlayServer,
+  deckToOverlayJson,
+  overlayDeckFromTracker,
+  decodeHttpOverlayTokenFromDisk,
+  encodeHttpOverlayTokenForDisk,
+  httpOverlayCanRotate,
+  httpOverlayListenLooksFailed,
+  httpOverlayListenPort,
+  httpOverlayListenReady,
+  httpOverlayPersistedToken,
+  httpOverlayRotateOk,
+  httpOverlayShouldListen,
+  httpOverlayTokenFileBody,
+  httpOverlayTokenFileReadable,
+  httpOverlayTokenNeedsEncryptMigration,
+  httpOverlayTokenNeedsPersist,
+  httpOverlayUrlIfReady,
+  HTTP_OVERLAY_READY_POLL_MS,
+} from './httpOverlay';
+import {
+  MemoryReaderService,
+  memoryReaderStateOrDetached,
+  rankForFormat,
+  resolveSidecarManifest,
+} from './memoryReader';
+import {
+  pickArenaStatBundle,
+  arenaHeroCardClass,
+  arenaClassContext,
+  arenaCurrentOffer,
+  arenaOfferLookupFromCard,
+  arenaStatsAsMeta,
+  mergeArenaMetaInto,
+  resolveArenaLiveOffer,
+  type ArenaOfferVM,
+} from './arenaPickScore';
+import { buildArenaOfferFrom, scoreArenaRunPicks } from './arenaLive';
+import { arenaPatchDateMs, arenaRunScoreAvg, arenaSeasonRecap, arenaSeasonStartTs } from './arenaSeason';
+import { searchBestBgLineup } from './bgBestPos';
+import {
+  BG_LEADERBOARD_REGIONS,
+  bgLeaderboardUrl,
+  lookupOppMmr,
+  parseBgLeaderboardRows,
+  type BgLeaderboardRow,
+} from './bgLeaderboard';
+import {
+  applyOverlayDisplayForPoint,
+  applyOverlayIgnore,
+  createMainWindow,
+  createOverlayWindow,
+  destroyExtraWindows,
+  extraDeckWindowReady,
+  hsWindowCenter,
+  initMainWindows,
+  liveAppWindows,
+  mainWin,
+  overlayWin,
+  seedOverlayIgnoring,
+  syncExtraWindows,
+  syncOverlayToHearthstoneDisplay,
+  updateOverlayVisibility,
+} from './mainWindows';
+import { handleIpc, ipcSenderRole, onIpc, registerIpcSenderRole } from './mainIpc';
+import {
+  OBS_SETTLE_QUIT_MS,
+  OBS_STOP_DELAY_MS,
+  ObsClient,
+  obsClientConfigFromSettings,
+  obsClientConnected,
+  obsEffectiveInGame,
+  obsForeignRecordingFlag,
+  obsHoldQuitShouldBlock,
+  obsProcessAllowsRecording,
+  obsRecordClientReady,
+  obsRecordShouldStart,
+  obsRecordShouldStop,
+  obsRecordShouldStopDelayed,
+  obsRecordTransition,
+  obsShouldClearAwaitingFresh,
+} from './obs';
+import {
+  BACKUP_USER_DATA_FILES,
+  backupCopyUserDataFiles,
+  backupDestDir,
+  backupDirStamp,
+  backupIpcCanceled,
+  backupIpcFailed,
+  backupIpcOk,
+  backupManifestJson,
+  backupOpenDialogOpts,
+  backupStagingDir,
+  firestonePackJsonPaths,
+  relatedCardsJsonPaths,
+  userDataFile,
+  userThenBundledJson,
+  writeFileAtomic,
+  writeJsonAtomic,
+} from './fsSafe';
+import {
+  compareFirestoneVersion,
+  extractFirestonePackFromInstall,
+  findLocalFirestone,
+  type FirestonePack,
+} from './firestoneExtract';
+import { loadFirestonePack } from './firestonePack';
+import { fetchJsonLimited, HEARTHMATE_USER_AGENT, readJsonResponseLimited } from './fetchSafe';
 import { MatchStore, matchRecordKey, matchesToCsv } from './stats';
-import { formatMaskOpponentN, maskOpponentNames, streamerShouldMaskState, visibleMatchRecords } from './streamerMode';
-import { pickHsInstallDir, hsInstallCandidates, hsLogsDirKnown, hsPathIfKnown, hsProcessAllowsAction, hsProcessCheckAllowed, hsProcessErrorShouldAnnounce, hsProcessExecFailed, hsProcessJustExited, hsProcessListedInTasklist, hsProcessStateShouldBroadcast, overlayDisplaySyncAllowed, overlayHsCenterCallbackOk, overlayShouldFollowHsProcess, stdoutOrEmpty, HS_POWERSHELL_TIMEOUT_MS, HS_PROCESS_CHECK_MS, HS_TASKLIST_TIMEOUT_MS, powershellExePath, resolveHsLogsDir, tasklistExePath } from './hsPath';
+import {
+  formatMaskOpponentN,
+  maskOpponentNames,
+  streamerShouldMaskState,
+  visibleMatchRecords,
+} from './streamerMode';
+import {
+  pickHsInstallDir,
+  hsInstallCandidates,
+  hsLogsDirKnown,
+  hsPathIfKnown,
+  hsProcessAllowsAction,
+  hsProcessCheckAllowed,
+  hsProcessErrorShouldAnnounce,
+  hsProcessExecFailed,
+  hsProcessJustExited,
+  hsProcessListedInTasklist,
+  hsProcessStateShouldBroadcast,
+  overlayShouldFollowHsProcess,
+  stdoutOrEmpty,
+  HS_PROCESS_CHECK_MS,
+  HS_TASKLIST_TIMEOUT_MS,
+  resolveHsLogsDir,
+  tasklistExePath,
+} from './hsPath';
 import { powerCatchupFinal, shouldPersistMatch, Tracker } from './tracker';
 import { TwitchBot, twitchBotConnected, twitchBotSyncArgs, twitchDeckShare } from './twitchBot';
 import { getBgDamageCap, simulateBattle, summarizeSimResult } from './bgSim';
-import { parseSimBattlePayload, simDamageCapKnown, simKnownHealth, simProAllowed, simProResultReady } from './bgSimSanitize';
 import {
-  BG_SIM_PRO_TIMEOUT_MS,
+  parseSimBattlePayload,
+  simBasicFallbackAllowed,
+  simDamageCapKnown,
+  simKnownHealth,
+  simProAllowed,
+  simProResultReady,
+} from './bgSimSanitize';
+import {
   setBgSimProCacheDir,
   setBgSimProEnabled,
   shutdownBgSimPro,
-  simulateBattlePro,
+  simulateBattleProRaced,
 } from './bgSimPro';
-import { rematchHistoryFrom, rematchCacheHit, todayRecordFrom, matchPageFilterOf, matchPagePayload, withOptionalHistory, oppHasName } from './matchRecord';
+import {
+  rematchHistoryFrom,
+  rematchCacheHit,
+  todayRecordFrom,
+  matchPageFilterOf,
+  matchPagePayload,
+  withOptionalHistory,
+  oppHasName,
+  matchWlOf,
+} from './matchRecord';
+import { sessionRecapFrom } from './sessionRecap';
+import { buildCollectionLedger, heroDbfForClass, playedToDeckCards } from './collectionLedger';
 import {
   clipboardPollIntervalMs,
   clipboardHiddenToTray,
@@ -137,20 +351,11 @@ import {
   gameIsInProgress,
   gameHasResult,
   settingEnabled,
-  fullscreenOverlayShouldShow,
-  isDevToolsToggleKey,
-  devToolsToggleShouldBind,
-  mainWindowCloseShouldHide,
-  overlayClickThroughIgnore,
   overlayIgnoringForceRefreshSeed,
-  overlayShouldShow as overlayShouldShowPolicy,
   rendererClipboardWriteAllowed,
   webContentsUrlOrEmpty,
-  rendererWebPreferences,
   shouldFlashTurn,
-  extraPanelSearch,
   extraWindowsShouldOpen,
-  extraWindowsShouldClose,
   stateContentKey,
   overlayHotkeyAccel,
   overlayHotkeyShouldRegister,
@@ -162,31 +367,15 @@ import {
   broadcastAlreadyScheduled,
   shutdownAlreadyDone,
   processIsQuitting,
-  extraPanelNeedsCreate,
-  extraPanelIsDeck,
-  extraPanelTitleKey,
-  extraPanelTitleFallback,
-  extraPanelBoundsSettingKey,
-  overlayBoundsNeedFit,
   mainWindowNeedsRestore,
   stateContentKeyReady,
-  overlayIgnoreUnchanged,
   whenEnabled,
   shouldStayAliveForTray,
   windowIsOpen,
   windowIsVisible,
   windowContentsSendable,
   nativeDialogParent,
-  windowVisibilityAction,
-  windowVisibilityShouldShow,
-  windowVisibilityShouldHide,
   BROADCAST_DEBOUNCE_MS,
-  hideOverlayWhenHsExited,
-  overlaySceneFlags,
-  OVERLAY_ALWAYS_ON_TOP_LEVEL,
-  overlayIgnoreMouseOpts,
-  windowOpenHandlerDeny,
-  mainWindowReadyShouldShow,
   serviceWorkStillWanted,
   stateContentUnchanged,
   skipUnchangedStatePush,
@@ -194,9 +383,41 @@ import {
   clipboardPollIntervalUnchanged,
   generationStillCurrent,
 } from './overlayPolicy';
-import { parseSmokeResultFile, smokeCleanupScript, smokeConsoleMessagePayload, smokeExitLogLine, smokeFailLoadIsMainFrame, smokeFinishShouldSkip, smokePackagedSidecarMissing, smokePendingCleared, smokeProcessExitCode, smokeResultFileBody, smokeResultFilePresent, smokeSingleInstanceExitCode, smokeUserDataParent, appRuntimeShouldStart, smokeShouldNoteRenderer, smokeCleanupHasTarget, singleInstanceLockAcquired, smokeTimeoutPendingCount, smokeRendererNeedsPending, SMOKE_RENDERER_TIMEOUT_MS } from './smokeArgs';
-import { githubReleaseTagName, githubReleasesFetchHeaders, githubReleasesLatestUrl, githubReleaseFetchOk, githubReleaseShouldNotify, newerReleaseTag, readPackageVersion, UPDATE_CHECK_DELAY_MS, updateCheckAllowed, updateSourceConfigured } from './version';
-import { EXTRA_PANEL_BOUNDS_SAVE_MS, EXTRA_WIN_MIN_HEIGHT, EXTRA_WIN_MIN_WIDTH, extraPanelBoundsPatch, extraPanelOffsetX, extraPanelRequestedSize, extraPanelSavedIsSentinel, overlayBoundsMatchWorkArea, parseHsWindowCenter, hsWindowCenterKnown, resolveExtraPanelBounds } from './windowBounds';
+import {
+  parseSmokeResultFile,
+  smokeCleanupScript,
+  smokeConsoleMessagePayload,
+  smokeExitLogLine,
+  smokeFailLoadIsMainFrame,
+  smokeFinishShouldSkip,
+  smokePackagedSidecarMissing,
+  smokePendingCleared,
+  smokeProcessExitCode,
+  smokeResultFileBody,
+  smokeResultFilePresent,
+  smokeSingleInstanceExitCode,
+  smokeUserDataParent,
+  appRuntimeShouldStart,
+  smokeShouldNoteRenderer,
+  smokeCleanupHasTarget,
+  singleInstanceLockAcquired,
+  smokeTimeoutPendingCount,
+  smokeRendererNeedsPending,
+  SMOKE_RENDERER_TIMEOUT_MS,
+} from './smokeArgs';
+import {
+  githubReleaseTagName,
+  githubReleasesFetchHeaders,
+  githubReleasesLatestUrl,
+  githubReleaseFetchOk,
+  githubReleaseShouldNotify,
+  newerReleaseTag,
+  readPackageVersion,
+  UPDATE_CHECK_DELAY_MS,
+  updateCheckAllowed,
+  updateSourceConfigured,
+} from './version';
+import { hsWindowCenterKnown } from './windowBounds';
 import type { AppSettings, AppState, DeckVM, OppVM } from './types';
 
 const SMOKE = process.argv.includes('--smoke');
@@ -239,24 +460,42 @@ if (smokeShouldNoteRenderer(SMOKE)) {
 /** 填 owner/repo 后生效（如 yourname/hearthmate）；为空则跳过更新检查 */
 const UPDATE_REPO = '';
 
+/** 更新检查响应上限：releases/latest 正常几 KB，2MB 已含超长 release notes 余量（P3-27） */
+const UPDATE_CHECK_MAX_BYTES = 2 * 1024 * 1024;
+
 /** 16×16 金色方块托盘图标（内联 dataURL，避免依赖额外资源文件） */
 const TRAY_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR42mO4sj7rPyWYYdSAUQNGDRguBgAAnxHsH5bn4tsAAAAASUVORK5CYII=';
 
-let mainWin: BrowserWindow | null = null;
-let overlayWin: BrowserWindow | null = null;
-/** HDT 式独立面板窗口（双屏） */
-let extraDeckWin: BrowserWindow | null = null;
-let extraOppWin: BrowserWindow | null = null;
 let settings: SettingsStore;
 let i18n: I18n;
 let cardsDb: CardsDb;
 let metaStats: MetaStatsDb;
 /** Firestone 公开统计服务（可选） */
 let cloudStats: CloudStatsService | null = null;
+let firestonePack: FirestonePack | undefined;
 let cloudBgHeroes: Map<string, BgHeroCloudStat> | null = null;
+let bgLeaderboardRows: BgLeaderboardRow[] = [];
+let bgLeaderboardFetchedAt = 0;
+let arenaPatchStartMs: number | undefined;
+let arenaSeasonCache:
+  | {
+      games: number;
+      wins: number;
+      losses: number;
+      avgWins?: number;
+      avgScore?: number;
+      highWins: number;
+      startTs: number;
+    }
+  | undefined;
 let cloudArenaCards: Map<string, ArenaCardCloudStat> | null = null;
 let cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
+let cloudArenaClassNormal = new Map<string, Map<string, ArenaCardCloudStat>>();
+let cloudArenaClassUg = new Map<string, Map<string, ArenaCardCloudStat>>();
+let cloudArenaClassOverviewNormal: Map<string, ArenaClassCloudStat> | null = null;
+let cloudArenaClassOverviewUg: Map<string, ArenaClassCloudStat> | null = null;
+let arenaClassFetchKey: string | null = null;
 let cloudArchetypes: Map<string, ConstructedArchetypeCloudStat> | null = null;
 let cloudConstructedLoaded = false;
 let cloudConstructedSelection: CloudStatsService['constructedSelection'];
@@ -282,11 +521,8 @@ let watcher: LogWatcher | null = null;
 let hsProcessRunning = false;
 let hsProcessCheckInFlight = false;
 let hsProcessDetectionError = false;
-let hsBoundsCheckInFlight = false;
-let hsWindowCenter: { x: number; y: number } | null = null;
 let logConfigChanged = false;
 let logConfigError: string | undefined;
-let overlayIgnoring = true;
 /** 真正退出中（避免托盘 hide 与 quit 互相死循环） */
 let isQuitting = false;
 let tray: Tray | null = null;
@@ -389,7 +625,11 @@ function redactedSettings(): AppSettings {
 }
 
 /** 主播模式脱敏文案（i18n 解析后交给纯函数；{n} 为序号占位） */
-function streamerMaskLabels(): { opponent: string; opponentN: (n: number) => string; myName?: string } {
+function streamerMaskLabels(): {
+  opponent: string;
+  opponentN: (n: number) => string;
+  myName?: string;
+} {
   const opponent = i18n.t('mask.opponent', '对手');
   const tpl = i18n.t('mask.opponentN', '对手 {n}');
   return {
@@ -402,18 +642,87 @@ function streamerMaskLabels(): { opponent: string; opponentN: (n: number) => str
 /** state 单调序号：渲染端/preload 用它丢弃乱序到达的旧快照（防"旧盖新"） */
 let stateSeq = 0;
 
+async function refreshBgLeaderboard(): Promise<void> {
+  const now = Date.now();
+  if (now - bgLeaderboardFetchedAt < 30 * 60 * 1000) return;
+  bgLeaderboardFetchedAt = now;
+  try {
+    const pages = await Promise.allSettled(
+      BG_LEADERBOARD_REGIONS.map((region) =>
+        fetchJsonLimited(bgLeaderboardUrl(region, 1), {
+          maxBytes: 512_000,
+          timeoutMs: 8000,
+          userAgent: HEARTHMATE_USER_AGENT,
+        }),
+      ),
+    );
+    const merged: BgLeaderboardRow[] = [];
+    const seen = new Set<string>();
+    for (const page of pages) {
+      if (page.status !== 'fulfilled') continue;
+      for (const row of parseBgLeaderboardRows(page.value)) {
+        const key = row.name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(row);
+      }
+    }
+    if (merged.length) {
+      bgLeaderboardRows = merged;
+      broadcast();
+    }
+  } catch {
+    /* 官方榜失败不下伪分 */
+  }
+}
+
+function withDeckRecord(deck: DeckVM | null): DeckVM | null {
+  if (!deck?.code) return deck;
+  const recs = matches.list().filter((m) => matchesShareDeckList(m.deckCode, deck.code));
+  const wl = matchWlOf(recs);
+  if (!wl.total) return deck;
+  return { ...deck, record: { w: wl.w, l: wl.l, rate: wl.rate } };
+}
+
 function buildState(): AppState {
-  const deck = tracker.deckVM();
+  const deck = withDeckRecord(tracker.deckVM());
   scheduleConstructedDeckRefresh(deck);
   let bg = tracker.bgVM();
   // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
   if (instancePresent(bg)) {
     bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, cloudBgHeroes));
+    const memShop = memoryReader?.current?.bgShop;
+    if (memShop?.length) {
+      bg = {
+        ...bg,
+        shop: memShop.map((id) => {
+          const card = cardsDb.getByAlias(id);
+          return { cardId: id, name: card?.name ?? id, cost: card?.cost ?? 0 };
+        }),
+      };
+    }
+    const memRaces = memoryReader?.current?.bgRaces;
+    if (memRaces?.length && !bg.availableRaces?.length) {
+      bg = { ...bg, availableRaces: memRaces };
+    }
+    if (bgLeaderboardRows.length) {
+      const names = bg.heroes.filter((h) => !h.isMine).map((h) => h.playerName);
+      const mmr = lookupOppMmr(bgLeaderboardRows, names);
+      if (mmr.length) bg = { ...bg, oppMmr: mmr };
+    }
+    void refreshBgLeaderboard();
   }
   // 云端原型胜率 → AppState.cloud（供悬浮层 #opp-sub title）
   let cloud: AppState['cloud'] = null;
+  // 数据源降级徽标（P2-20c）：云开启且任一端点降级时必须可见——
+  // 即使全部端点无数据（cloud 本会是 null），也要挂出 degraded 供 UI 提示
+  const cloudIsDegraded = settings.all.cloudStatsEnabled && !!cloudStats?.cloudDegraded();
   if (
-    cloudStateShouldAttach(settings.all.cloudStatsEnabled, cloudMapSize(cloudArchetypes), cloudConstructedLoaded)
+    cloudStateShouldAttach(
+      settings.all.cloudStatsEnabled,
+      cloudMapSize(cloudArchetypes),
+      cloudConstructedLoaded,
+    )
   ) {
     cloud = {};
     const archetypesMap = cloudMapIfNonEmpty(cloudArchetypes);
@@ -430,6 +739,19 @@ function buildState(): AppState {
         selection: cloudConstructedSelection,
       });
     }
+  }
+  if (settings.all.cloudStatsEnabled) {
+    const ugLadder = arenaClassLadderOf(cloudArenaClassOverviewUg);
+    const nrmLadder = arenaClassLadderOf(cloudArenaClassOverviewNormal);
+    if (ugLadder.length || nrmLadder.length) {
+      (cloud ??= {}).arenaClasses = {
+        ...(ugLadder.length ? { underground: ugLadder } : {}),
+        ...(nrmLadder.length ? { normal: nrmLadder } : {}),
+      };
+    }
+  }
+  if (cloudIsDegraded) {
+    (cloud ??= {}).degraded = true;
   }
   const state: AppState = {
     seq: ++stateSeq,
@@ -449,9 +771,20 @@ function buildState(): AppState {
       logConfigError,
       updateAvailable,
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
-      obsConnected: whenEnabled(settings.all.obsEnabled, obsClientConnected(obsClient?.isConnected)),
-      extraDeckWindowReady: windowIsOpen(extraDeckWin),
-      twitchConnected: whenEnabled(settings.all.twitchEnabled, twitchBotConnected(twitchBot?.connected)),
+      obsConnected: whenEnabled(
+        settings.all.obsEnabled,
+        obsClientConnected(obsClient?.isConnected),
+      ),
+      // 他人已在 OBS 录像（本端不认领不打断，P3-28）：仅提示位，未启用 OBS 时缺省
+      obsForeignRecording: whenEnabled(
+        settings.all.obsEnabled,
+        obsForeignRecordingFlag(obsClient?.isForeignRecording),
+      ),
+      extraDeckWindowReady: extraDeckWindowReady(),
+      twitchConnected: whenEnabled(
+        settings.all.twitchEnabled,
+        twitchBotConnected(twitchBot?.connected),
+      ),
       // 带 token 的地址不再广播（悬浮层窗口/截图无需知道）；就绪态供状态页展示，
       // 主窗口用 get-http-overlay-url 按需取完整 URL
       httpOverlayReady: whenEnabled(
@@ -464,6 +797,7 @@ function buildState(): AppState {
         memoryReaderStateOrDetached(memoryReader?.current),
       ),
       arenaOffer: buildArenaOffer(),
+      arenaSeason: arenaSeasonCache,
     },
     cardsDb: {
       status: cardsDb.status,
@@ -471,6 +805,14 @@ function buildState(): AppState {
       count: cardsDb.count,
       error: cardsDb.error,
       relatedError: cardsDb.lastRelatedError,
+      ...(cardsDb.firestoneVersion
+        ? {
+            firestone: {
+              version: cardsDb.firestoneVersion,
+              related: cardsDb.firestoneRelatedCount,
+            },
+          }
+        : {}),
     },
     deck,
     opp: buildOppState(),
@@ -480,9 +822,31 @@ function buildState(): AppState {
     board: tracker.boardVM(),
     counters: tracker.countersVM(),
     effects: tracker.effectsVM(),
+    gameChangers: tracker.gameChangersVM(),
+    discover: (() => {
+      const d = tracker.discoverVM();
+      if (!d) return null;
+      return { ...d, cards: metaStats.attachDiscoverWr(d.cards) };
+    })(),
+    session: settings.all.showSession ? sessionRecapFrom(matches.list()) : null,
     bg,
     bgPool: tracker.bgPoolVM(),
-    metaStats: metaStatsOrNull(metaStats.isEmpty(), metaStats.toMap()),
+    metaStats: (() => {
+      const base = metaStatsOrNull(metaStats.isEmpty(), metaStats.toMap());
+      const gt = tracker.gameVM().gameType;
+      const mode = arenaModeFromGameType(gt);
+      if (!mode) return base;
+      return mergeArenaMetaInto(
+        base,
+        arenaStatsAsMeta(
+          pickArenaStatBundle({
+            runMode: mode,
+            heroClass: tracker.gameVM().myClass,
+            maps: arenaStatMaps(),
+          }).map,
+        ),
+      );
+    })(),
     metaStatsSources: metaStatsOrNull(metaStats.isEmpty(), metaStats.toSourceMap()),
     metaStatsSample: metaStatsSampleFlag(metaStats.isEmpty(), metaStats.isSample()),
     cloud,
@@ -501,9 +865,7 @@ let lastSentState: AppState | null = null;
 const statePushedTo = new WeakSet<WebContents>();
 
 function liveWindows(): BrowserWindow[] {
-  return [mainWin, overlayWin, extraDeckWin, extraOppWin].filter(
-    (w): w is BrowserWindow => windowIsOpen(w),
-  );
+  return liveAppWindows();
 }
 
 function sendStateToWindow(win: BrowserWindow, state: AppState): void {
@@ -576,8 +938,8 @@ function broadcast(): void {
 
 /** inGame 且 myTurn 从 false→true 时任务栏闪烁 */
 function maybeFlashTurn(): void {
-    const game = tracker?.gameVM();
-    const myTurn = gameIsMyTurn(game);
+  const game = tracker?.gameVM();
+  const myTurn = gameIsMyTurn(game);
   if (shouldFlashTurn(settingEnabled(settings?.all.notifyTurnFlash), myTurn, lastMyTurn)) {
     if (windowIsOpen(mainWin)) mainWin.flashFrame(true);
   }
@@ -668,20 +1030,58 @@ function overlayDeckJson() {
   return deckToOverlayJson(overlayDeckFromTracker(tracker));
 }
 
+/**
+ * settings 密钥与 httpOverlay token 共用的 safeStorage 编解码（前缀 safeStorage:v1:）。
+ * encrypt：加密不可用返回 undefined（SettingsStore 对新密钥拒写；httpOverlay token 降级保留明文）。
+ * decrypt：非密文前缀 / 解密器不可用 / 解密失败一律 undefined，由调用方决定回退语义。
+ */
+function encryptSecretForDisk(value: string): string | undefined {
+  if (!secretEncryptAvailable(safeStorage.isEncryptionAvailable())) return undefined;
+  return wrapEncryptedSecret(safeStorage.encryptString(value).toString('base64'));
+}
+
+function decryptSecretFromDisk(value: string): string | undefined {
+  const payload = unwrapEncryptedSecret(value);
+  if (!secretDecryptReady(safeStorage.isEncryptionAvailable(), payload)) {
+    return undefined;
+  }
+  try {
+    return safeStorage.decryptString(Buffer.from(payload, 'base64'));
+  } catch {
+    return undefined;
+  }
+}
+
 function syncHttpOverlay(): void {
   try {
     if (!instancePresent(httpOverlay)) {
+      let persistedRaw = '';
       let persistedToken = '';
       try {
-        persistedToken = httpOverlayPersistedToken(
-          httpOverlayTokenFileReadable(httpOverlayTokenFile) ? fs.readFileSync(httpOverlayTokenFile, 'utf8') : '',
+        persistedRaw = httpOverlayPersistedToken(
+          httpOverlayTokenFileReadable(httpOverlayTokenFile)
+            ? fs.readFileSync(httpOverlayTokenFile, 'utf8')
+            : '',
         );
+        // 磁盘形态：safeStorage 密文（safeStorage:v1:）或旧明文；解不开视为无 token 重新生成
+        persistedToken = decodeHttpOverlayTokenFromDisk(persistedRaw, decryptSecretFromDisk);
       } catch {
         persistedToken = '';
       }
       const candidate = new HttpOverlayServer(persistedToken);
-      if (httpOverlayTokenNeedsPersist(httpOverlayTokenFile, persistedToken, candidate.accessToken)) {
-        writeFileAtomic(httpOverlayTokenFile, httpOverlayTokenFileBody(candidate.accessToken));
+      if (
+        httpOverlayTokenNeedsPersist(httpOverlayTokenFile, persistedToken, candidate.accessToken) ||
+        httpOverlayTokenNeedsEncryptMigration(
+          persistedRaw,
+          secretEncryptAvailable(safeStorage.isEncryptionAvailable()),
+        )
+      ) {
+        writeFileAtomic(
+          httpOverlayTokenFile,
+          httpOverlayTokenFileBody(
+            encodeHttpOverlayTokenForDisk(candidate.accessToken, encryptSecretForDisk),
+          ),
+        );
       }
       // token 已成功持久化后才发布实例；失败时下次 sync 会重新尝试。
       httpOverlay = candidate;
@@ -693,6 +1093,7 @@ function syncHttpOverlay(): void {
     }
     const port = httpOverlayListenPort(settings.all.httpOverlayPort);
     httpOverlayFailed = false;
+    httpOverlay.lang = settings.all.lang;
     httpOverlay.start(port, () => overlayDeckJson());
     // listen 是异步的：短暂轮询后把失败/URL 刷到状态页
     if (hasActiveTimer(httpOverlayReadyTimer)) clearTimeout(httpOverlayReadyTimer);
@@ -731,6 +1132,11 @@ function stopCloudStats(): void {
   cloudBgHeroes = null;
   cloudArenaCards = null;
   cloudArenaUgCards = null;
+  cloudArenaClassNormal = new Map();
+  cloudArenaClassUg = new Map();
+  cloudArenaClassOverviewNormal = null;
+  cloudArenaClassOverviewUg = null;
+  arenaClassFetchKey = null;
   cloudArchetypes = null;
   cloudConstructedLoaded = false;
   cloudConstructedSelection = undefined;
@@ -740,7 +1146,13 @@ function stopCloudStats(): void {
 }
 
 function scheduleCloudStatsRetry(): void {
-  if (!cloudRetryShouldSchedule(hasActiveTimer(cloudStartupTimer), cloudStatsShouldEnable(settings.all.cloudStatsEnabled))) return;
+  if (
+    !cloudRetryShouldSchedule(
+      hasActiveTimer(cloudStartupTimer),
+      cloudStatsShouldEnable(settings.all.cloudStatsEnabled),
+    )
+  )
+    return;
   cloudStartupTimer = setTimeout(() => {
     cloudStartupTimer = null;
     void refreshCloudStats();
@@ -755,7 +1167,10 @@ function constructedMulliganSlice(): ConstructedMulliganSlice {
 
 function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   if (!cloudRefreshAllowed(settings.all.cloudStatsEnabled, cloudStats)) return;
-  const key = buildConstructedRefreshKey(constructedDeckCardIds(deck?.cards), constructedMulliganSlice());
+  const key = buildConstructedRefreshKey(
+    constructedDeckCardIds(deck?.cards),
+    constructedMulliganSlice(),
+  );
   if (constructedDeckKeyUnchanged(cloudConstructedDeckKey, key)) return;
   // 卡组变化立刻使旧异步请求和旧建议失效；500ms 仅合并新请求，不继续展示 A 卡组切片。
   cloudRefreshGeneration++;
@@ -768,7 +1183,8 @@ function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   if (hasActiveTimer(cloudDeckRefreshTimer)) clearTimeout(cloudDeckRefreshTimer);
   cloudDeckRefreshTimer = setTimeout(() => {
     cloudDeckRefreshTimer = null;
-    if (serviceWorkStillWanted(isQuitting, settings.all.cloudStatsEnabled)) void refreshCloudStats();
+    if (serviceWorkStillWanted(isQuitting, settings.all.cloudStatsEnabled))
+      void refreshCloudStats();
   }, CLOUD_DECK_REFRESH_MS);
   if (timerShouldUnref(cloudDeckRefreshTimer)) cloudDeckRefreshTimer.unref();
 }
@@ -786,13 +1202,32 @@ async function refreshCloudStats(): Promise<void> {
     let constructedSelection: CloudStatsService['constructedSelection'];
     let constructedSourceUpdatedAt: number | undefined;
     let constructedFetchedAt: number | undefined;
-    const [bg, arena, arenaUg, archetypes] = await Promise.all([
-      cloudStats.bgHeroStats(),
-      cloudStats.arenaCardStats('arena'),
-      cloudStats.arenaCardStats('underground'),
-      cloudStats.constructedArchetypes(),
-    ]);
-    if (!cloudRefreshStillCurrent(settings.all.cloudStatsEnabled, generation, cloudRefreshGeneration)) return;
+    const svc = cloudStats;
+    svc.configureSlice(
+      await resolveArenaCloudSlice(settings.all, async () => {
+        const p = await svc.loadArenaMetaPatch();
+        const ms = arenaPatchDateMs(p?.date, Date.now());
+        if (ms != null && ms !== arenaPatchStartMs) {
+          arenaPatchStartMs = ms;
+          arenaRevision++;
+        }
+        return p;
+      }),
+    );
+    const [bg, arena, arenaUg, archetypes, arenaClass, arenaClassUg, arenaDiscover] =
+      await Promise.all([
+        svc.bgHeroStats(),
+        svc.arenaCardStats('arena'),
+        svc.arenaCardStats('underground'),
+        svc.constructedArchetypes(),
+        svc.arenaClassStats('arena'),
+        svc.arenaClassStats('underground'),
+        svc.arenaDiscoverPool(),
+      ]);
+    if (
+      !cloudRefreshStillCurrent(settings.all.cloudStatsEnabled, generation, cloudRefreshGeneration)
+    )
+      return;
     // overview 已由 constructedArchetypes 写入缓存；复用它，避免冷缓存并发请求两次同一端点。
     const constructed = await cloudStats.getConstructedCardStats(
       preferredCardIds,
@@ -803,7 +1238,10 @@ async function refreshCloudStats(): Promise<void> {
       },
       mulliganSlice,
     );
-    if (!cloudRefreshStillCurrent(settings.all.cloudStatsEnabled, generation, cloudRefreshGeneration)) return;
+    if (
+      !cloudRefreshStillCurrent(settings.all.cloudStatsEnabled, generation, cloudRefreshGeneration)
+    )
+      return;
     const hasConstructed = constructedStatsNonEmpty(constructed);
     const sizes = {
       bg: cloudMapSize(bg),
@@ -821,7 +1259,14 @@ async function refreshCloudStats(): Promise<void> {
     cloudBgHeroes = cloudKeepIfNonEmpty(bg, cloudBgHeroes);
     cloudArenaCards = cloudKeepIfNonEmpty(arena, cloudArenaCards);
     cloudArenaUgCards = cloudKeepIfNonEmpty(arenaUg, cloudArenaUgCards);
+    if (arenaClass?.size) cloudArenaClassOverviewNormal = arenaClass;
+    if (arenaClassUg?.size) cloudArenaClassOverviewUg = arenaClassUg;
+    if (arenaDiscover?.length) tracker?.setArenaDiscoverIds(arenaDiscover);
+    cloudArenaClassNormal = new Map();
+    cloudArenaClassUg = new Map();
+    arenaClassFetchKey = null;
     if (arenaCloudShouldBumpRevision(cloudMapSize(arena), cloudMapSize(arenaUg))) arenaRevision++;
+    void ensureArenaClassStats(currentArenaHeroClass());
     cloudArchetypes = cloudKeepIfNonEmpty(archetypes, cloudArchetypes);
     if (constructedStatsNonEmpty(constructed)) {
       // 仅有有效新数据时重载本地再合并；部分网络失败保留上次有效 meta。
@@ -945,7 +1390,13 @@ function syncTray(): void {
     createTray();
   } else {
     destroyTray();
-    if (trayDisabledShouldRevealMain(windowIsOpen(mainWin), windowIsVisible(mainWin?.isVisible()), SMOKE)) {
+    if (
+      trayDisabledShouldRevealMain(
+        windowIsOpen(mainWin),
+        windowIsVisible(mainWin?.isVisible()),
+        SMOKE,
+      )
+    ) {
       mainWin?.show();
     }
   }
@@ -953,7 +1404,12 @@ function syncTray(): void {
 
 function applyAutoLaunch(): void {
   try {
-    app.setLoginItemSettings(autoLaunchLoginSettings(settingEnabled(settings.all.autoLaunch), process.env.PORTABLE_EXECUTABLE_FILE));
+    app.setLoginItemSettings(
+      autoLaunchLoginSettings(
+        settingEnabled(settings.all.autoLaunch),
+        process.env.PORTABLE_EXECUTABLE_FILE,
+      ),
+    );
   } catch (err) {
     console.warn('[autoLaunch]', err);
   }
@@ -993,7 +1449,8 @@ function syncClipboardWatch(): void {
     return;
   }
   const ms = clipboardPollMs();
-  if (clipboardPollIntervalUnchanged(hasActiveTimer(clipboardTimer), clipboardPollInterval, ms)) return;
+  if (clipboardPollIntervalUnchanged(hasActiveTimer(clipboardTimer), clipboardPollInterval, ms))
+    return;
   if (hasActiveTimer(clipboardTimer)) clearInterval(clipboardTimer);
   clipboardPollInterval = ms;
   clipboardTimer = setInterval(pollClipboard, ms);
@@ -1007,7 +1464,11 @@ async function checkForUpdates(): Promise<void> {
       headers: githubReleasesFetchHeaders(),
     });
     if (!githubReleaseFetchOk(res.ok)) return;
-    const ver = newerReleaseTag(githubReleaseTagName(await res.json()), readAppVersion());
+    // res.json() 无字节上限：改走 fetchSafe 的流式限字节读取（超限抛错→静默放弃本次检查）
+    const ver = newerReleaseTag(
+      githubReleaseTagName(await readJsonResponseLimited(res, UPDATE_CHECK_MAX_BYTES)),
+      readAppVersion(),
+    );
     if (!githubReleaseShouldNotify(ver)) return;
     console.log(`[update] new version available: ${ver} (current ${readAppVersion()})`);
     updateAvailable = ver;
@@ -1028,340 +1489,82 @@ function scheduleUpdateCheck(): void {
   }, UPDATE_CHECK_DELAY_MS);
 }
 
-function arenaCloudMaps(): {
-  normal: Map<string, ArenaCardCloudStat> | null;
-  underground: Map<string, ArenaCardCloudStat> | null;
+function arenaStatMaps(): {
+  normal: {
+    global: Map<string, ArenaCardCloudStat> | null;
+    byClass: Map<string, Map<string, ArenaCardCloudStat>>;
+  };
+  underground: {
+    global: Map<string, ArenaCardCloudStat> | null;
+    byClass: Map<string, Map<string, ArenaCardCloudStat>>;
+  };
 } {
-  return { normal: cloudArenaCards, underground: cloudArenaUgCards };
+  return {
+    normal: { global: cloudArenaCards, byClass: cloudArenaClassNormal },
+    underground: { global: cloudArenaUgCards, byClass: cloudArenaClassUg },
+  };
 }
 
-function arenaCloudMapForRun(run?: { mode?: 'normal' | 'underground' }): {
-  map: Map<string, ArenaCardCloudStat> | null;
-  statsMode?: 'normal' | 'underground';
-} {
-  return pickArenaCloudMap(run?.mode, arenaCloudMaps(), { fallbackWhenUnknown: true });
+function currentArenaHeroClass(run = arenaStore?.current()): string | undefined {
+  return arenaHeroCardClass(run?.heroCardId, (id) => cardsDb.get(id)?.cardClass);
+}
+
+async function ensureArenaClassStats(heroClass?: string): Promise<void> {
+  const ctx = arenaClassContext(heroClass);
+  if (!ctx || !cloudStats || !settings.all.cloudStatsEnabled) return;
+  if (cloudArenaClassNormal.has(ctx) || cloudArenaClassUg.has(ctx)) return;
+  const slice = cloudStats.currentSlice().arenaTimeSlice ?? 'last-patch';
+  const key = `${ctx}@${slice}`;
+  if (arenaClassFetchKey === key) return;
+  arenaClassFetchKey = key;
+  try {
+    const [normal, underground] = await Promise.all([
+      cloudStats.arenaCardStats('arena', ctx),
+      cloudStats.arenaCardStats('underground', ctx),
+    ]);
+    if (normal?.size) cloudArenaClassNormal.set(ctx, normal);
+    if (underground?.size) cloudArenaClassUg.set(ctx, underground);
+    if ((normal?.size ?? 0) > 0 || (underground?.size ?? 0) > 0) {
+      arenaRevision++;
+      broadcast();
+    }
+  } catch {
+    /* 职业表失败保持 global，不打断选秀 */
+  } finally {
+    if (arenaClassFetchKey === key) arenaClassFetchKey = null;
+  }
 }
 
 function buildArenaOffer(): ArenaOfferVM | undefined {
-  const cardIds = parseArenaDraftChoices(memoryReader?.current.arenaChoices);
-  if (!arenaOfferCanBuild(cardIds, cardsDb)) return undefined;
   const run = arenaStore?.current();
-  const active = arenaActiveDraftRun(run);
-  const { map, statsMode } = arenaCloudMapForRun(active);
-  const picked = arenaPickedCardIds(active?.picks);
-  return {
-    cards: scoreArenaOffer({
-      cardIds,
-      pickedCardIds: picked,
-      stats: arenaCloudStatsOrEmpty(map),
-      lookup: (id) => arenaOfferLookupFromCard(cardsDb.get(id)),
-    }),
-    source: 'memory',
-    ...arenaStatsModeField(statsMode),
-  };
-}
-
-function overlayShouldShow(): boolean {
-  const s = settings.all;
-  const game = tracker.gameVM();
-  const scene = overlaySceneFlags(
-    tracker.scene,
-    arenaHasDraftChoices(memoryReader?.current.arenaChoices),
-  );
-  return overlayShouldShowPolicy({
-    overlayEnabled: s.overlayEnabled,
-    overlayPreview: s.overlayPreview,
-    hideWhenHsExited: hideOverlayWhenHsExited(process.platform, hsProcessRunning),
-    inGame: game.inGame,
-    ...scene,
-  });
-}
-
-function applyWindowVisibility(win: BrowserWindow, shouldShow: boolean): void {
-  const action = windowVisibilityAction(shouldShow, win.isVisible());
-  if (windowVisibilityShouldShow(action)) win.showInactive();
-  else if (windowVisibilityShouldHide(action)) win.hide();
-}
-
-function updateOverlayVisibility(): void {
-  // 独立面板窗口：同步显隐
-  const show = overlayShouldShow();
-  for (const w of [extraDeckWin, extraOppWin]) {
-    if (!windowIsOpen(w)) continue;
-    applyWindowVisibility(w, show);
-  }
-  if (!windowIsOpen(overlayWin)) return;
-  // 双屏独立面板与全屏 overlay 互斥——唯主播模式例外：遮罩贴片只能画在全屏
-  // overlay 上，此时保持其可见（renderer 在该场景只渲染遮罩、隐藏其他面板）。
-  // show 已含 overlayEnabled 判定；穿透/点击逻辑（applyOverlayIgnore）不变。
-  const overlayShow = fullscreenOverlayShouldShow({
-    extraWindows: settings.all.extraWindows,
-    streamerMode: settings.all.streamerMode,
-    overlayShouldShow: show,
-  });
-  applyWindowVisibility(overlayWin, overlayShow);
-}
-
-function applyOverlayIgnore(ignore: boolean): void {
-  if (!windowIsOpen(overlayWin)) return;
-  const finalIgnore = overlayClickThroughIgnore(settings.all.clickThroughLocked, ignore);
-  if (overlayIgnoreUnchanged(finalIgnore, overlayIgnoring)) return;
-  overlayIgnoring = finalIgnore;
-  overlayWin.setIgnoreMouseEvents(finalIgnore, overlayIgnoreMouseOpts());
-}
-
-/**
- * 窗口硬约束：拒绝渲染层新开窗口；拒绝一切整页导航。
- * 初始 loadFile 不触发 will-navigate，应用内也无任何合法整页跳转，
- * 因此一律 preventDefault——比"放行 file:"更严格（file://UNC、任意本地
- * HTML 均可携带同 session 的 preload 权限，不能放行）。
- */
-function hardenWindow(win: BrowserWindow): void {
-  win.webContents.setWindowOpenHandler(() => windowOpenHandlerDeny());
-  win.webContents.on('will-navigate', (e) => {
-    e.preventDefault();
-  });
-}
-
-function createMainWindow(): void {
-  mainWin = new BrowserWindow({
-    width: 1000,
-    height: 700,
-    minWidth: 820,
-    minHeight: 600,
-    show: false,
-    autoHideMenuBar: true,
-    backgroundColor: '#131120',
-    title: 'HearthMate',
-    webPreferences: rendererWebPreferences(path.join(__dirname, 'preload.js'), app.isPackaged),
-  });
-  hardenWindow(mainWin);
-  mainWin.loadFile(path.join(__dirname, '../renderer/index.html'));
-  attachRendererSync(mainWin);
-  mainWin.once('ready-to-show', () => {
-    if (mainWindowReadyShouldShow(SMOKE)) mainWin?.show();
-  });
-  // 托盘显隐时调整剪贴板轮询；显示时立即扫一次以免漏卡组码
-  mainWin.on('show', () => {
-    if (clipboardWatchEnabled(settings.all.clipboardWatch)) pollClipboard();
-    syncClipboardWatch();
-  });
-  mainWin.on('hide', () => {
-    syncClipboardWatch();
-  });
-  // 开发环境：F12 开关 DevTools。打包后 webPreferences.devTools=false，
-  // 默认菜单也已移除，Ctrl+Shift+I / F12 均无效。
-  if (devToolsToggleShouldBind(app.isPackaged)) {
-    mainWin.webContents.on('before-input-event', (_e, input) => {
-      if (isDevToolsToggleKey(input)) {
-        mainWin?.webContents.toggleDevTools();
-      }
-    });
-  }
-  // 获得焦点时停止任务栏闪烁
-  mainWin.on('focus', () => {
-    mainWin?.flashFrame(false);
-  });
-  // 托盘模式下关闭改为隐藏
-  mainWin.on('close', (e) => {
-    if (mainWindowCloseShouldHide(isQuitting, settings.all.minimizeToTray)) {
-      e.preventDefault();
-      mainWin?.hide();
-    }
-  });
-  mainWin.on('closed', () => {
-    mainWin = null;
-    if (windowIsOpen(overlayWin)) overlayWin.destroy();
-    overlayWin = null;
-    destroyExtraWindows();
-  });
-}
-
-function createOverlayWindow(): void {
-  const wa = screen.getPrimaryDisplay().workArea;
-  overlayWin = new BrowserWindow({
-    x: wa.x,
-    y: wa.y,
-    width: wa.width,
-    height: wa.height,
-    transparent: true,
-    frame: false,
-    resizable: false,
-    movable: false,
-    skipTaskbar: true,
-    focusable: false,
-    hasShadow: false,
-    show: false,
-    webPreferences: rendererWebPreferences(path.join(__dirname, 'preload-overlay.js'), app.isPackaged),
-  });
-  hardenWindow(overlayWin);
-  overlayWin.setAlwaysOnTop(true, OVERLAY_ALWAYS_ON_TOP_LEVEL);
-  overlayWin.setIgnoreMouseEvents(true, overlayIgnoreMouseOpts());
-  overlayIgnoring = true;
-  overlayWin.loadFile(path.join(__dirname, '../renderer/overlay.html'));
-  attachRendererSync(overlayWin);
-  overlayWin.on('closed', () => {
-    overlayWin = null;
-  });
-}
-
-function applyOverlayDisplayForPoint(point: { x: number; y: number }): void {
-  if (!windowIsOpen(overlayWin)) return;
-  const wa = screen.getDisplayNearestPoint(point).workArea;
-  const current = overlayWin.getBounds();
-  if (overlayBoundsNeedFit(overlayBoundsMatchWorkArea(current, wa))) {
-    overlayWin.setBounds(wa, false);
-  }
-}
-
-/** 获取炉石主窗口中心，用其所在 display 的 workArea 承载覆盖层（多屏/DPI 热插拔安全）。 */
-function syncOverlayToHearthstoneDisplay(): void {
-  if (!overlayDisplaySyncAllowed(process.platform, hsBoundsCheckInFlight, isQuitting)) return;
-  hsBoundsCheckInFlight = true;
-  const powershell = powershellExePath(process.env.SystemRoot);
-  const script =
-    '$sig=\'using System; using System.Runtime.InteropServices; public static class HMWin { ' +
-    '[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; } ' +
-    '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); }\';' +
-    'Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue;' +
-    '$p=Get-Process Hearthstone -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1;' +
-    'if($p){$r=New-Object HMWin+RECT;if([HMWin]::GetWindowRect($p.MainWindowHandle,[ref]$r)){' +
-    '@{x=[int](($r.L+$r.R)/2);y=[int](($r.T+$r.B)/2)}|ConvertTo-Json -Compress}}';
-  execFile(
-    powershell,
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { windowsHide: true, timeout: HS_POWERSHELL_TIMEOUT_MS },
-    (error, stdout) => {
-      hsBoundsCheckInFlight = false;
-      if (!overlayHsCenterCallbackOk(error, isQuitting)) return;
-      try {
-        const center = parseHsWindowCenter(String(stdout));
-        if (!hsWindowCenterKnown(center)) return;
-        hsWindowCenter = center;
-        applyOverlayDisplayForPoint(hsWindowCenter);
-      } catch {
-        /* 无可见主窗口时保留上次 display */
-      }
+  const heroClass = currentArenaHeroClass(run);
+  void ensureArenaClassStats(heroClass);
+  const computed = buildArenaOfferFrom({
+    rawChoices: memoryReader?.current.arenaChoices,
+    rawPackages: memoryReader?.current.arenaPackages,
+    rawPackagePopup: memoryReader?.current.arenaPackagePopup,
+    lookupCard: (id) => cardsDb.get(id),
+    cardsDbPresent: !!cardsDb,
+    currentRun: run,
+    maps: arenaStatMaps(),
+    classOverview: {
+      normal: cloudArenaClassOverviewNormal,
+      underground: cloudArenaClassOverviewUg,
     },
-  );
-}
-
-/** 从设置恢复独立窗口 bounds；x=-1 时相对主屏工作区居中并加横向偏移 */
-function resolveExtraBounds(
-  saved: { x: number; y: number; w: number; h: number },
-  offsetX: number,
-): { x: number; y: number; width: number; height: number } {
-  const { width: requestedWidth, height: requestedHeight } = extraPanelRequestedSize(saved);
-  const wa = extraPanelSavedIsSentinel(saved)
-    ? screen.getPrimaryDisplay().workArea
-    : screen.getDisplayMatching({
-        x: saved.x,
-        y: saved.y,
-        width: requestedWidth,
-        height: requestedHeight,
-      }).workArea;
-  return resolveExtraPanelBounds(saved, offsetX, wa);
-}
-
-function createExtraPanelWindow(panel: 'deck' | 'opp'): BrowserWindow {
-  const boundsKey = extraPanelBoundsSettingKey(panel);
-  const b = resolveExtraBounds(settings.all[boundsKey], extraPanelOffsetX(panel));
-  const win = new BrowserWindow({
-    x: b.x,
-    y: b.y,
-    width: b.width,
-    height: b.height,
-    minWidth: EXTRA_WIN_MIN_WIDTH,
-    minHeight: EXTRA_WIN_MIN_HEIGHT,
-    frame: false,
-    alwaysOnTop: true,
-    skipTaskbar: false,
-    resizable: true,
-    backgroundColor: '#131120',
-    show: false,
-    title: i18n.t(extraPanelTitleKey(panel), extraPanelTitleFallback(panel)),
-    webPreferences: rendererWebPreferences(path.join(__dirname, 'preload-overlay.js'), app.isPackaged),
+    heroClass,
+    rootOf: (id) => cardsDb.getRootCardId(id),
+    relatedIdsOf: (id) => cardsDb.firestoneRelatedIds(id),
   });
-  hardenWindow(win);
-  win.setAlwaysOnTop(true, OVERLAY_ALWAYS_ON_TOP_LEVEL);
-  win.loadFile(path.join(__dirname, '../renderer/overlay.html'), {
-    search: extraPanelSearch(panel),
+  const offer = resolveArenaLiveOffer({
+    computed,
+    liveOffer: arenaStore?.liveOffer(),
+    hasMemoryDraft: !!(
+      memoryReader?.current.arenaChoices?.length || memoryReader?.current.arenaPackagePopup?.length
+    ),
+    scene: tracker?.scene,
   });
-
-  // move/resize 防抖写回设置
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  const scheduleSaveBounds = () => {
-    if (hasActiveTimer(saveTimer)) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      if (!windowIsOpen(win)) return;
-      const bounds = win.getBounds();
-      settings.set({
-        [boundsKey]: extraPanelBoundsPatch(bounds),
-      });
-    }, EXTRA_PANEL_BOUNDS_SAVE_MS);
-  };
-  win.on('move', scheduleSaveBounds);
-  win.on('resize', scheduleSaveBounds);
-  win.on('close', () => {
-    if (hasActiveTimer(saveTimer)) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
-    const bounds = win.getBounds();
-    settings.set({
-      [boundsKey]: extraPanelBoundsPatch(bounds),
-    });
-  });
-  attachRendererSync(win);
-  // 关闭其一不退出应用；仅清空引用
-  win.on('closed', () => {
-    if (hasActiveTimer(saveTimer)) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
-    if (extraPanelIsDeck(panel)) extraDeckWin = null;
-    else extraOppWin = null;
-    broadcast();
-  });
-  return win;
-}
-
-function destroyExtraWindows(): void {
-  const windows: Array<[BrowserWindow | null, 'deck' | 'opp']> = [
-    [extraDeckWin, 'deck'],
-    [extraOppWin, 'opp'],
-  ];
-  for (const [w, panel] of windows) {
-    if (windowIsOpen(w)) {
-      try {
-        const bounds = w.getBounds();
-        settings.set({
-          [extraPanelBoundsSettingKey(panel)]: extraPanelBoundsPatch(bounds),
-        });
-        w.destroy();
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  extraDeckWin = null;
-  extraOppWin = null;
-}
-
-/** 按 extraWindows 设置创建或销毁两个独立面板窗口 */
-function syncExtraWindows(): void {
-  if (extraWindowsShouldClose(settings.all.extraWindows)) {
-    destroyExtraWindows();
-  } else {
-    if (extraPanelNeedsCreate(windowIsOpen(extraDeckWin))) {
-      extraDeckWin = createExtraPanelWindow('deck');
-    }
-    if (extraPanelNeedsCreate(windowIsOpen(extraOppWin))) {
-      extraOppWin = createExtraPanelWindow('opp');
-    }
-  }
-  updateOverlayVisibility();
+  arenaStore?.setLiveOffer(offer);
+  return offer;
 }
 
 function checkHsProcess(): void {
@@ -1374,38 +1577,38 @@ function checkHsProcess(): void {
       ['/FI', 'IMAGENAME eq Hearthstone.exe', '/NH'],
       { windowsHide: true, timeout: HS_TASKLIST_TIMEOUT_MS },
       (error, stdout) => {
-      hsProcessCheckInFlight = false;
-      if (processIsQuitting(isQuitting)) return;
-      try {
-        if (hsProcessExecFailed(error)) {
-          console.warn('[hs] tasklist failed; retaining last known process state', error.message);
-          if (hsProcessErrorShouldAnnounce(hsProcessDetectionError)) {
-            hsProcessDetectionError = true;
+        hsProcessCheckInFlight = false;
+        if (processIsQuitting(isQuitting)) return;
+        try {
+          if (hsProcessExecFailed(error)) {
+            console.warn('[hs] tasklist failed; retaining last known process state', error.message);
+            if (hsProcessErrorShouldAnnounce(hsProcessDetectionError)) {
+              hsProcessDetectionError = true;
+              broadcast();
+            }
+            return;
+          }
+          const hadDetectionError = hsProcessDetectionError;
+          hsProcessDetectionError = false;
+          const running = hsProcessListedInTasklist(stdoutOrEmpty(stdout));
+          if (hsProcessStateShouldBroadcast(running, hsProcessRunning, hadDetectionError)) {
+            const wasRunning = hsProcessRunning;
+            hsProcessRunning = running;
+            if (hsProcessJustExited(wasRunning, running)) {
+              obsAwaitingFreshGameState = true;
+              if (hasActiveTimer(obsStopTimer)) {
+                clearTimeout(obsStopTimer);
+                obsStopTimer = null;
+              }
+              obsClient?.stopRecord();
+            }
+            syncClipboardWatch();
             broadcast();
           }
-          return;
+          if (overlayShouldFollowHsProcess(running)) syncOverlayToHearthstoneDisplay();
+        } catch (err) {
+          console.warn('[hs] checkHsProcess', err);
         }
-        const hadDetectionError = hsProcessDetectionError;
-        hsProcessDetectionError = false;
-        const running = hsProcessListedInTasklist(stdoutOrEmpty(stdout));
-        if (hsProcessStateShouldBroadcast(running, hsProcessRunning, hadDetectionError)) {
-          const wasRunning = hsProcessRunning;
-          hsProcessRunning = running;
-          if (hsProcessJustExited(wasRunning, running)) {
-            obsAwaitingFreshGameState = true;
-            if (hasActiveTimer(obsStopTimer)) {
-              clearTimeout(obsStopTimer);
-              obsStopTimer = null;
-            }
-            obsClient?.stopRecord();
-          }
-          syncClipboardWatch();
-          broadcast();
-        }
-        if (overlayShouldFollowHsProcess(running)) syncOverlayToHearthstoneDisplay();
-      } catch (err) {
-        console.warn('[hs] checkHsProcess', err);
-      }
       },
     );
   } catch (err) {
@@ -1415,12 +1618,12 @@ function checkHsProcess(): void {
 }
 
 function registerIpc(): void {
-  ipcMain.handle('get-state', () => buildState());
-  ipcMain.on('renderer-ready', (event) => {
+  handleIpc('get-state', () => buildState());
+  onIpc('renderer-ready', (event) => {
     if (smokeShouldNoteRenderer(SMOKE)) noteSmokeRendererReady(event.sender);
   });
 
-  ipcMain.handle('set-lang', async (_e, lang: unknown) => {
+  handleIpc('set-lang', async (_e, lang: unknown) => {
     // 白名单归一化：非法值回退默认语言，不抛异常、不拼路径
     const safe = normalizeLang(lang);
     settings.set({ lang: safe });
@@ -1434,14 +1637,21 @@ function registerIpc(): void {
     void cardsDb.load(CardsDb.localeOf(safe)).then(() => broadcast());
   });
 
-  ipcMain.handle('set-setting', (_e, rawPatch: Record<string, unknown>) => {
-    const patch = sanitizeSettingsPatch(rawPatch);
+  handleIpc('set-setting', (e, rawPatch: Record<string, unknown>) => {
+    // P1-7 纵深：preload-overlay.ts 已过滤一次，但主进程不信任 preload——非主窗角色
+    // （overlay / extra）只允许写 overlayPos* / overlaySize*，其余键（含密钥/集成开关）丢弃。
+    const scopedPatch = ipcSenderIsMain(ipcSenderRole(e))
+      ? rawPatch
+      : restrictSettingsPatchToOverlayKeys(rawPatch);
+    const patch = sanitizeSettingsPatch(scopedPatch);
     if (settingsPatchEmpty(patch)) return ipcInvalid();
     try {
       const prevHotkey = settings.all.hotkeyToggleOverlay;
       settings.set(patch);
       if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
-        overlayIgnoring = overlayIgnoringForceRefreshSeed(settingEnabled(patch.clickThroughLocked));
+        seedOverlayIgnoring(
+          overlayIgnoringForceRefreshSeed(settingEnabled(patch.clickThroughLocked)),
+        );
         applyOverlayIgnore(true);
       }
       if (settingsPatchHotkeyChanged(patch, prevHotkey)) {
@@ -1479,25 +1689,25 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('import-deck', (_e, text: unknown) => {
+  handleIpc('import-deck', (_e, text: unknown) => {
     const err = tracker.importDeck(parseDeckText(text));
     return ipcImportResult(err);
   });
 
-  ipcMain.handle('clear-deck', () => {
+  handleIpc('clear-deck', () => {
     tracker.clearManualDeck();
   });
 
-  ipcMain.handle('import-opp-deck', (_e, text: unknown) => {
+  handleIpc('import-opp-deck', (_e, text: unknown) => {
     const err = tracker.importOpponentDeck(parseDeckText(text));
     return ipcImportResult(err);
   });
 
-  ipcMain.handle('clear-opp-deck', () => {
+  handleIpc('clear-opp-deck', () => {
     tracker.clearOpponentDeck();
   });
 
-  ipcMain.handle('refresh-cards', async () => {
+  handleIpc('refresh-cards', async () => {
     // 后台同步刷新衍生卡关系（官网卡牌库 API；失败保留旧数据）
     void cardsDb
       .refreshRelated(relatedCardsJsonPaths(app.getPath('userData'), app.getAppPath())[0])
@@ -1508,7 +1718,7 @@ function registerIpc(): void {
     broadcast();
   });
 
-  ipcMain.handle('get-match-page', (_e, raw?: unknown) => {
+  handleIpc('get-match-page', (_e, raw?: unknown) => {
     const query = parseMatchPageQuery(raw);
     const page = matches.page(query.offset, query.limit, matchPageFilterOf(query));
     const visibleRecords = visibleMatchRecords(
@@ -1518,10 +1728,10 @@ function registerIpc(): void {
     );
     return matchPagePayload(page, visibleRecords, matchRecordKey);
   });
-  ipcMain.handle('get-match-summary', (_e, raw?: unknown) => matches.summary(parseMatchFilter(raw)));
+  handleIpc('get-match-summary', (_e, raw?: unknown) => matches.summary(parseMatchFilter(raw)));
 
   /** 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L */
-  ipcMain.handle('get-arena-runs', () => {
+  handleIpc('get-arena-runs', () => {
     const runs = sortArenaRunsChronologically(arenaStore.list());
     const arenaMatches = arenaMatchesOf(matches.list());
     const out = runs.map((run, i) => {
@@ -1534,30 +1744,58 @@ function registerIpc(): void {
       );
       const heroName = arenaHeroDisplayName(run.heroCardId, (id) => cardsDb.get(id));
       // 普通/地下竞技场口径不可互相回退；缺对应数据时明确无统计。
-      const cloudMap = arenaListCloudMap(run.done, observedMode, arenaCloudMaps());
-      const withWr = (cardId: string, name: string, cost: number) =>
-        withArenaCloudWr(cardId, name, cost, cloudMap);
-      // 有权威牌集快照（OnChoicesAndContents/重抽后）时优先展示；否则用选牌历史
-      const picks = arenaRunPickRows({
-        picks: run.picks,
+      // 参考榜仍只给进行中；每抓评分对已结束 run 同样计算（历史选牌回顾）。
+      const heroClass = arenaHeroCardClass(run.heroCardId, (id) => cardsDb.get(id)?.cardClass);
+      const scored = pickArenaStatBundle({
+        runMode: observedMode,
+        heroClass,
+        maps: arenaStatMaps(),
+      });
+      const listMap = run.done ? null : scored.map;
+      const scoreMap = scored.map;
+      const cloudMap = listMap;
+      const lookup = (id: string) => arenaOfferLookupFromCard(cardsDb.get(id));
+      // 有权威牌集快照时优先展示；每抓相对「选它当时已有的牌」打分（不是事后全套）。
+      const namedPicks = run.picks.map((p) => ({
+        cardId: p.cardId,
+        name: arenaPickDisplayName(p.name, cardsDb.get(p.cardId)?.name, p.cardId),
+      }));
+      const picks = scoreArenaRunPicks({
+        picks: namedPicks,
         deck: run.deck,
-        rowOf: (cardId, nameHint) => {
-          const c = cardsDb.get(cardId);
-          return withWr(cardId, arenaPickDisplayName(nameHint, c?.name, cardId), arenaCardCost(c?.cost));
-        },
+        stats: scoreMap,
+        globalStats:
+          scored.statsContext && scored.statsContext !== 'global'
+            ? scored.statsMode === 'underground'
+              ? cloudArenaUgCards
+              : cloudArenaCards
+            : undefined,
+        classWinrate: arenaClassWinrate(
+          scored.statsMode === 'underground'
+            ? cloudArenaClassOverviewUg
+            : cloudArenaClassOverviewNormal,
+          heroClass,
+        ),
+        lookup,
+        rootOf: (id) => cardsDb.getRootCardId(id),
+        relatedIdsOf: (id) => cardsDb.firestoneRelatedIds(id),
       });
       // 进行中 run 附带职业+中立高胜率参考；云端 Map 缺失则不带 refCards（前端空态）
-      const runClass = arenaRunHeroClass(run.heroCardId, (id) => cardsDb.get(id));
+      const runClass = heroClass;
       const refCards = arenaRunRefCards(run.done, cloudMap, runClass, (map, klass) =>
         topArenaCardsForClass(map, (id) => cardsDb.get(id), klass),
       );
-      const offer = arenaCurrentOffer(run.done, run.id, arenaStore.current()?.id, () => buildArenaOffer());
+      const offer = arenaCurrentOffer(run.done, run.id, arenaStore.current()?.id, () =>
+        buildArenaOffer(),
+      );
+      const score = arenaRunScoreAvg(picks);
       return {
         ...run,
         heroName,
         picks,
         wins,
         losses,
+        ...(score != null ? { score } : {}),
         ...arenaRunListExtras({
           cloudMap,
           observedMode,
@@ -1566,10 +1804,21 @@ function registerIpc(): void {
         }),
       };
     });
-    return arenaRunsNewestFirst(out);
+    const newest = arenaRunsNewestFirst(out);
+    arenaSeasonCache = arenaSeasonRecap(
+      newest.map((r) => ({
+        startTs: r.startTs,
+        wins: r.wins,
+        losses: r.losses,
+        done: r.done,
+        score: r.score,
+      })),
+      arenaSeasonStartTs(Date.now(), arenaPatchStartMs),
+    );
+    return newest;
   });
 
-  ipcMain.handle('set-arena-mode', (_e, raw: unknown) => {
+  handleIpc('set-arena-mode', (_e, raw: unknown) => {
     const parsed = parseArenaModePayload(raw);
     if (!ipcPayloadParsed(parsed)) return false;
     const changed = arenaStore.setRunMode(parsed.runId, parsed.mode);
@@ -1580,16 +1829,16 @@ function registerIpc(): void {
     return changed;
   });
 
-  ipcMain.handle('set-match-note', (_e, payload: unknown) => {
+  handleIpc('set-match-note', (_e, payload: unknown) => {
     const parsed = parseMatchNotePayload(payload);
     if (!ipcPayloadParsed(parsed)) return false;
     return matches.setNote(parsed.key, parsed.note);
   });
 
-  ipcMain.handle('deck-lib-list', () => deckLib.list());
+  handleIpc('deck-lib-list', () => deckLib.list());
 
   /** 卡组分析：解码卡组码后计算曲线/类型/尘/符文；失败返回 null */
-  ipcMain.handle('analyze-deck', (_e, code: unknown) => {
+  handleIpc('analyze-deck', (_e, code: unknown) => {
     try {
       const raw = parseDeckText(code);
       const extracted = preferredDeckstringOrNull(raw);
@@ -1601,7 +1850,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('deck-lib-save', (_e, payload: unknown) => {
+  handleIpc('deck-lib-save', (_e, payload: unknown) => {
     try {
       const parsed = parseDeckLibSave(payload);
       if (!ipcPayloadParsed(parsed)) return ipcBadCode();
@@ -1623,7 +1872,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('deck-lib-update', (_e, payload: unknown) => {
+  handleIpc('deck-lib-update', (_e, payload: unknown) => {
     try {
       const parsed = parseDeckLibUpdate(payload);
       if (!ipcPayloadParsed(parsed)) return ipcNotFound();
@@ -1634,7 +1883,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('deck-lib-delete', (_e, id: unknown) => {
+  handleIpc('deck-lib-delete', (_e, id: unknown) => {
     try {
       return ipcOkFlag(deckLib.remove(parseCardId(id)));
     } catch {
@@ -1642,7 +1891,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('deck-lib-save-current', () => {
+  handleIpc('deck-lib-save-current', () => {
     try {
       const deck = tracker.deckVM();
       if (!ipcHasDeckCode(deck)) return ipcNoDeck();
@@ -1667,11 +1916,11 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('overlay-set-ignore', (_e, ignore: boolean) => {
+  handleIpc('overlay-set-ignore', (_e, ignore: boolean) => {
     applyOverlayIgnore(parseOverlayIgnore(ignore));
   });
 
-  ipcMain.handle('open-logs-dir', () => {
+  handleIpc('open-logs-dir', () => {
     // 优先 watcher 已定位的日志目录；否则回退炉石安装目录下的 Logs 子目录（而非炉石根目录）
     const dir = resolveHsLogsDir(watcher?.logsDir, resolveHsDir(), (p) => fs.existsSync(p));
     if (hsLogsDirKnown(dir)) {
@@ -1687,7 +1936,7 @@ function registerIpc(): void {
     return ipcOpenDirResult(false);
   });
 
-  ipcMain.handle('get-card-details', async (_e, cardId: unknown, premium?: unknown) => {
+  handleIpc('get-card-details', async (_e, cardId: unknown, premium?: unknown) => {
     const id = parseCardId(cardId);
     const quality = parsePremium(premium);
     const card = cardsDb.get(id);
@@ -1708,7 +1957,7 @@ function registerIpc(): void {
     });
   });
 
-  ipcMain.handle('toggle-secret', (_e, cardId: unknown) => {
+  handleIpc('toggle-secret', (_e, cardId: unknown) => {
     const id = parseCardId(cardId);
     if (!ipcNonEmpty(id)) return;
     tracker.toggleSecret(id);
@@ -1719,19 +1968,22 @@ function registerIpc(): void {
    * 流向悬浮层窗口与状态截图），仅主窗口 preload 暴露、用户点击复制时按需获取。
    * 未启用 / 启动失败 / 尚未监听时返回 null。
    */
-  ipcMain.handle('get-http-overlay-url', () => {
+  handleIpc('get-http-overlay-url', () => {
     return httpOverlayUrlIfReady(
       settings.all.httpOverlayEnabled,
       httpOverlayFailed,
       httpOverlay?.url,
     );
   });
-  ipcMain.handle('rotate-http-overlay-token', () => {
+  handleIpc('rotate-http-overlay-token', () => {
     if (!httpOverlayCanRotate(httpOverlay, httpOverlayTokenFile)) return ipcUnavailable();
     const previousToken = httpOverlay.accessToken;
     try {
       const token = httpOverlay.rotateToken();
-      writeFileAtomic(httpOverlayTokenFile, httpOverlayTokenFileBody(token));
+      writeFileAtomic(
+        httpOverlayTokenFile,
+        httpOverlayTokenFileBody(encodeHttpOverlayTokenForDisk(token, encryptSecretForDisk)),
+      );
       broadcast();
       return httpOverlayRotateOk(httpOverlay.url);
     } catch {
@@ -1741,56 +1993,81 @@ function registerIpc(): void {
   });
 
   /** 战棋本地战斗模拟（悬浮层「重摆」重跑；pro 优先，失败回退 basic） */
-  ipcMain.handle('simulate-bg-battle', async (_e, payload: unknown) => {
-      const parsed = parseSimBattlePayload(payload);
-      const { mine, opp, myTier, oppTier, iterations, myHealth, oppHealth, currentTurn, numberOfPlayersAlive } =
-        parsed;
-      const damageCap = getBgDamageCap(currentTurn, numberOfPlayersAlive, false);
-      const damageCapKnown = simDamageCapKnown(damageCap);
-      const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
-      try {
-        const pro = simProAllowed(mine, opp)
-          ? await Promise.race([
-              simulateBattlePro(
-                mine,
-                opp,
-                {
-                  myHero: parsed.myHero,
-                  oppHero: parsed.oppHero,
-                  myTier,
-                  oppTier,
-                  myHealth,
-                  oppHealth,
-                  currentTurn,
-                  numberOfPlayersAlive,
-                  damageCapKnown,
-                },
-                iterations,
-              ),
-              new Promise<null>((resolve) => {
-                const timer = setTimeout(() => resolve(null), BG_SIM_PRO_TIMEOUT_MS);
-                if (timerShouldUnref(timer)) timer.unref();
-              }),
-            ])
-          : null;
-        if (simProResultReady(pro)) {
-          return summarizeSimResult(pro, knownHealth);
-        }
-      } catch (e) {
-        console.warn('[simulate-bg-battle] pro failed', e);
-      }
-      const r = simulateBattle(mine, opp, myTier, oppTier, iterations, undefined, {
-        myHealth,
-        oppHealth,
-        damageCapKnown,
-        damageCap,
+  handleIpc('simulate-bg-battle', async (_e, payload: unknown) => {
+    const parsed = parseSimBattlePayload(payload);
+    let {
+      mine,
+      opp,
+      myTier,
+      oppTier,
+      iterations,
+      myHealth,
+      oppHealth,
+      currentTurn,
+      numberOfPlayersAlive,
+    } = parsed;
+    let bestMine: { cardId: string; atk: number; health: number }[] | undefined;
+    if (parsed.searchBest) {
+      const found = searchBestBgLineup(mine, opp, (m, o) => {
+        const r = simulateBattle(m, o, myTier, oppTier, 80, undefined, {
+          myHealth,
+          oppHealth,
+          damageCapKnown: false,
+        });
+        return { win: r.win, tie: r.tie, loss: r.loss };
       });
-      return summarizeSimResult(r, knownHealth);
+      if (found) {
+        mine = found.mine;
+        bestMine = found.mine.map((m) => ({ cardId: m.cardId, atk: m.atk, health: m.health }));
+      }
+    }
+    const damageCap = getBgDamageCap(currentTurn, numberOfPlayersAlive, false);
+    const damageCapKnown = simDamageCapKnown(damageCap);
+    const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
+    try {
+      // 交互线超时（默认 2.5s）由 simulateBattleProRaced 内部处理：超时即升代次
+      // 作废底层作业，绝不让被放弃的作业空占 worker 至 90s 兜底线（P1-4）。
+      const pro = simProAllowed(mine, opp)
+        ? await simulateBattleProRaced(
+            mine,
+            opp,
+            {
+              myHero: parsed.myHero,
+              oppHero: parsed.oppHero,
+              myTier,
+              oppTier,
+              myHealth,
+              oppHealth,
+              currentTurn,
+              numberOfPlayersAlive,
+              damageCapKnown,
+              anomalies: parsed.anomalies,
+            },
+            iterations,
+          )
+        : null;
+      if (simProResultReady(pro)) {
+        const sum = summarizeSimResult(pro, knownHealth);
+        return bestMine ? { ...sum, bestMine } : sum;
+      }
+    } catch (e) {
+      console.warn('[simulate-bg-battle] pro failed', e);
+    }
+    // 异常局禁止回退 basic（P0-2）：basic 不建模异常，回退即系统性错报，宁可无结果
+    if (!simBasicFallbackAllowed(parsed.anomalies)) return null;
+    const r = simulateBattle(mine, opp, myTier, oppTier, iterations, undefined, {
+      myHealth,
+      oppHealth,
+      damageCapKnown,
+      damageCap,
+    });
+    const sum = summarizeSimResult(r, knownHealth);
+    return bestMine ? { ...sum, bestMine } : sum;
   });
 
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
   // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（buildState/get-matches 已脱敏）不同。
-  ipcMain.handle('export-matches-csv', async () => {
+  handleIpc('export-matches-csv', async () => {
     try {
       const opts = matchesCsvSaveDialogOpts();
       const dialogParent = nativeDialogParent(mainWin);
@@ -1808,7 +2085,7 @@ function registerIpc(): void {
   });
 
   // 备份原样保留真实对手名；settings 密钥仍是 safeStorage 密文，跨机器恢复需重新输入。
-  ipcMain.handle('backup-data', async () => {
+  handleIpc('backup-data', async () => {
     let tempDir = '';
     const copied: string[] = [];
     try {
@@ -1833,15 +2110,10 @@ function registerIpc(): void {
       tempDir = backupStagingDir(parent, process.pid, Date.now());
       fs.mkdirSync(tempDir, { recursive: false });
       const userData = app.getPath('userData');
-      const copiedNames = backupCopyUserDataFiles(
-        BACKUP_USER_DATA_FILES,
-        userData,
-        tempDir,
-        {
-          exists: (p) => fs.existsSync(p),
-          copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
-        },
-      );
+      const copiedNames = backupCopyUserDataFiles(BACKUP_USER_DATA_FILES, userData, tempDir, {
+        exists: (p) => fs.existsSync(p),
+        copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
+      });
       copied.push(...copiedNames);
       writeFileAtomic(
         path.join(tempDir, 'manifest.json'),
@@ -1868,7 +2140,7 @@ function registerIpc(): void {
   });
 
   /** 保存战绩分享图：弹保存对话框写 PNG，并复制到剪贴板 */
-  ipcMain.handle('save-share-image', async (_e, dataURL: unknown) => {
+  handleIpc('save-share-image', async (_e, dataURL: unknown) => {
     try {
       const raw = parseShareImageDataUrl(dataURL);
       const img = ipcNonEmpty(raw) ? nativeImage.createFromDataURL(raw) : nativeImage.createEmpty();
@@ -1896,10 +2168,135 @@ function registerIpc(): void {
       return ipcErr('error');
     }
   });
+
+  handleIpc('encode-deck', (_e, raw: unknown) => {
+    const def = parseEncodeDeck(raw);
+    if (!def) return ipcBadData();
+    try {
+      return { ...ipcOk(), code: encodeDeckstring(def) };
+    } catch (err) {
+      return ipcErr(ipcCaughtError(err));
+    }
+  });
+
+  handleIpc('import-opp-from-match', (_e, raw: unknown) => {
+    const key = parseCardId(raw);
+    const rec = matches.list().find((m) => matchRecordKey(m) === key);
+    if (!rec?.oppPlayed?.length) return ipcNotFound();
+    const hero = heroDbfForClass(rec.oppClass, (id) => cardsDb.get(id));
+    if (!hero) return ipcBadCode();
+    const cards = playedToDeckCards(rec.oppPlayed, (id) => cardsDb.get(id));
+    if (!cards.length) return ipcNoDeck();
+    try {
+      const code = encodeDeckstring({ format: 2, heroes: [hero], cards, sideboards: [] });
+      const err = tracker.importOpponentDeck(code);
+      return ipcImportResult(err);
+    } catch (err) {
+      return ipcCaughtError(err);
+    }
+  });
+
+  handleIpc('export-match-replay', async (_e, raw: unknown) => {
+    const key = parseCardId(raw);
+    const rec = matches.list().find((m) => matchRecordKey(m) === key);
+    if (!rec) return ipcNotFound();
+    try {
+      const opts = {
+        title: 'HearthMate replay',
+        defaultPath: `hearthmate-replay-${key.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'match'}.json`,
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      };
+      const dialogParent = nativeDialogParent(mainWin);
+      const res = dialogParent
+        ? await dialog.showSaveDialog(dialogParent, opts)
+        : await dialog.showSaveDialog(opts);
+      const filePath = saveDialogFilePath(res);
+      if (!ipcNonEmpty(filePath)) return ipcCanceled();
+      writeFileAtomic(
+        filePath,
+        JSON.stringify(
+          {
+            version: 1,
+            exportedAt: Date.now(),
+            record: rec,
+          },
+          null,
+          2,
+        ),
+      );
+      return ipcSavedPath(filePath);
+    } catch (err) {
+      console.warn('[export] replay', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('search-cards', (_e, raw: unknown) => {
+    const q = parseCardSearch(raw);
+    if (q.query.length < 2 && !q.cardClass) return [];
+    return cardsDb.searchCollectible(q.query, 80, q).map((c) => ({
+      cardId: c.id,
+      name: c.name,
+      cost: c.cost,
+      dbfId: c.dbfId,
+      ...(c.rarity ? { rarity: c.rarity } : {}),
+      ...(c.cardClass ? { cardClass: c.cardClass } : {}),
+      ...(c.type ? { type: c.type } : {}),
+    }));
+  });
+
+  handleIpc('get-collection', () => {
+    const decks = deckLib.list().map((d) => {
+      let cards: { cardId?: string; dbfId?: number; name?: string; cost?: number }[];
+      try {
+        cards = decodeDeckstring(d.code).cards.map(([dbf]) => {
+          const c = cardsDb.getByDbf(dbf);
+          return { cardId: c?.id, dbfId: dbf, name: c?.name, cost: c?.cost };
+        });
+      } catch {
+        cards = [];
+      }
+      return { cards };
+    });
+    return buildCollectionLedger({
+      decks,
+      matches: matches.list(),
+      lookup: (id) => {
+        const c = cardsDb.get(id);
+        if (!c) return undefined;
+        return {
+          name: c.name,
+          cost: c.cost,
+          dbfId: c.dbfId,
+          cardClass: c.cardClass,
+          rarity: c.rarity,
+          type: c.type,
+        };
+      },
+    });
+  });
 }
 
 /** 主实例初始化：仅在拿到单实例锁后由 bootstrap 注册到 whenReady */
 function onAppReady(): void {
+  initMainWindows({
+    mainDir: __dirname,
+    packaged: app.isPackaged,
+    smoke: SMOKE,
+    settings: () => settings.all,
+    setSettings: (patch) => settings.set(patch),
+    t: (key, fallback) => i18n.t(key, fallback),
+    trackerScene: () => tracker?.scene,
+    gameInGame: () => !!tracker?.gameVM().inGame,
+    memoryChoices: () => memoryReader?.current.arenaChoices,
+    hsProcessRunning: () => hsProcessRunning,
+    isQuitting: () => isQuitting,
+    registerIpcSenderRole,
+    attachRendererSync,
+    pollClipboard,
+    syncClipboardWatch,
+    broadcast,
+  });
   // 打包后去掉默认应用菜单（否则 View → Toggle Developer Tools / Ctrl+Shift+I
   // 仍可打开 DevTools）。开发环境保留默认菜单便于调试。
   if (runningPackagedBuild(app.isPackaged)) Menu.setApplicationMenu(null);
@@ -1920,23 +2317,8 @@ function onAppReady(): void {
   settings = new SettingsStore(
     userDataFile(userData, 'settings.json'),
     defaultSettings(app.getLocale()),
-    {
-      encrypt: (value) => {
-        if (!secretEncryptAvailable(safeStorage.isEncryptionAvailable())) return undefined;
-        return wrapEncryptedSecret(safeStorage.encryptString(value).toString('base64'));
-      },
-      decrypt: (value) => {
-        const payload = unwrapEncryptedSecret(value);
-        if (!secretDecryptReady(safeStorage.isEncryptionAvailable(), payload)) {
-          return undefined;
-        }
-        try {
-          return safeStorage.decryptString(Buffer.from(payload, 'base64'));
-        } catch {
-          return undefined;
-        }
-      },
-    },
+    // 与 httpOverlay token 共用同一 safeStorage 编解码（语义见函数注释）
+    { encrypt: encryptSecretForDisk, decrypt: decryptSecretFromDisk },
   );
   i18n = new I18n(path.join(app.getAppPath(), 'locales'));
   // I18n.load 内部白名单归一化并兜底默认语言，永不抛异常
@@ -1947,6 +2329,24 @@ function onAppReady(): void {
   setBgSimProEnabled(true);
   // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）
   cardsDb.loadRelated(relatedCardsJsonPaths(userData, app.getAppPath()));
+  {
+    const packPaths = firestonePackJsonPaths(userData, app.getAppPath());
+    let pack = loadFirestonePack(packPaths);
+    try {
+      const local = findLocalFirestone();
+      if (local && compareFirestoneVersion(local.version, pack.version) > 0) {
+        const extracted = extractFirestonePackFromInstall(local);
+        if (Object.keys(extracted.related).length > 0) {
+          writeJsonAtomic(packPaths[0]!, extracted);
+          pack = extracted;
+        }
+      }
+    } catch {
+      /* 本机没有 Firestone 或解包失败：用捆绑快照 */
+    }
+    firestonePack = pack;
+    cardsDb.loadFirestonePack(pack);
+  }
   matches = new MatchStore(userDataFile(userData, 'matches.json'));
   deckLib = new DeckLibrary(userDataFile(userData, 'decks.json'));
   arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'));
@@ -1974,19 +2374,23 @@ function onAppReady(): void {
       arenaStore.finishContains();
     }
     if (arenaEventIs(ev, 'begin')) {
-      arenaStore.beginRun(ev.runKey);
+      // ev.ts：日志事件时间（与战绩 m.ts 同钟），缺省时 store 回退墙钟（P1-5）
+      arenaStore.beginRun(ev.runKey, ev.ts);
     } else if (arenaEventIs(ev, 'redraftBegin')) {
       // 重抽：当前 run 显式置位 redrafting（get-arena-runs 透出给前端）；
       // 随后的 OnChoicesAndContents 快照整体替换牌集时自动清除
-      arenaStore.beginRedraft();
+      arenaStore.beginRedraft(ev.ts);
     } else if (arenaEventIs(ev, 'hero')) {
-      arenaStore.setHero(ev.heroCardId, ev.snapshot);
+      arenaStore.setHero(ev.heroCardId, ev.snapshot, ev.ts);
+      void ensureArenaClassStats(
+        arenaHeroCardClass(ev.heroCardId, (id) => cardsDb.get(id)?.cardClass),
+      );
     } else if (arenaEventIs(ev, 'pick')) {
       const name = arenaPickDisplayName(ev.name, cardsDb.get(ev.cardId)?.name, ev.cardId);
-      arenaStore.addPick(ev.cardId, name);
+      arenaStore.addPick(ev.cardId, name, ev.ts);
     } else if (arenaEventIs(ev, 'containsBegin')) {
       cancelArenaContainsTimer();
-      arenaStore.beginContains(ev.runKey, ev.relatedRunKey);
+      arenaStore.beginContains(ev.runKey, ev.relatedRunKey, ev.ts);
       // header-only 也是权威空快照，必须在静默窗后提交。
       scheduleArenaContainsFinish();
     } else if (arenaEventIs(ev, 'contains')) {
@@ -2009,8 +2413,26 @@ function onAppReady(): void {
   metaStats = new MetaStatsDb();
   metaStats.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'meta-stats.json'));
   // Firestone 公开统计（默认关闭；缓存目录 cloud-cache）
+  // 端点模板：内置默认 + 用户覆盖文件（cloud-endpoints.json，逐字段校验非法回退）。
+  // 上游改路径时用户可热修而不必等版本更新（P2-20b）。
+  const fromPack = cloudEndpointsFromFirestonePack(firestonePack);
+  const endpointsLoad = loadCloudEndpointsConfig(
+    userDataFile(userData, CLOUD_ENDPOINTS_FILE),
+    mergeCloudEndpoints(DEFAULT_CLOUD_ENDPOINTS, fromPack.config),
+  );
+  if (fromPack.applied.length) {
+    console.warn('[cloud] firestone unpack endpoints', { applied: fromPack.applied });
+  }
+  if (endpointsLoad.overridden.length || endpointsLoad.rejected.length) {
+    console.warn('[cloud] endpoints override', {
+      overridden: endpointsLoad.overridden,
+      rejected: endpointsLoad.rejected,
+    });
+  }
   cloudStats = new CloudStatsService(userDataFile(userData, 'cloud-cache'), {
     enabled: cloudStatsShouldEnable(settings.all.cloudStatsEnabled),
+    endpoints: endpointsLoad.config,
+    patchesUrl: firestonePatchesUrl(firestonePack),
   });
   cloudStats.configureSlice(cloudSliceFromSettings(settings.all));
   tracker = new Tracker(
@@ -2029,6 +2451,15 @@ function onAppReady(): void {
     if (!shouldPersistMatch(m, settings.all)) {
       broadcast();
       return;
+    }
+    if (m.gameType?.startsWith('GT_BATTLEGROUNDS')) {
+      const rating = memoryReader?.current?.bgRating;
+      if (typeof rating === 'number' && Number.isFinite(rating) && rating > 0) {
+        m = { ...m, bgRating: Math.max(0, Math.min(30_000, Math.round(rating))) };
+      }
+    } else {
+      const medal = rankForFormat(memoryReader?.current?.rankDetail, m.formatType);
+      if (medal) m = { ...m, rank: medal };
     }
     matches.appendUnique(m);
     matchesRevision++;
@@ -2067,18 +2498,18 @@ function onAppReady(): void {
     tracker.resetSession(dir);
     cancelArenaContainsTimer();
     arenaStore.finishContains();
-    arenaParser.reset();
+    // 传入会话目录：竞技场解析器据此锚定日志时间（Arena.log mtime / 目录名日期），P1-5
+    arenaParser.reset(dir);
     broadcast();
   });
   watcher.on('decks-lines', (lines: string[]) => tracker.feedDecks(lines));
   watcher.on('loading-lines', (lines: string[]) => tracker.feedLoading(lines));
-  watcher.on('arena-lines', (lines: string[]) => {
-    for (const line of lines) arenaParser.handleLine(line);
+  watcher.on('arena-lines', (lines: string[], catchup: boolean) => {
+    // catchup 标志决定时间锚：实时行锚墙钟，追赶行锚 Arena.log mtime（P1-5）
+    for (const line of lines) arenaParser.handleLine(line, catchup);
   });
-  watcher.on(
-    'power-lines',
-    (lines: string[], catchup: boolean, catchupFinal?: boolean) =>
-      tracker.feedPower(lines, catchup, powerCatchupFinal(catchupFinal)),
+  watcher.on('power-lines', (lines: string[], catchup: boolean, catchupFinal?: boolean) =>
+    tracker.feedPower(lines, catchup, powerCatchupFinal(catchupFinal)),
   );
   watcher.on('power-catchup-end', () => tracker.finishPowerCatchup());
   watcher.on('status', () => broadcast());
@@ -2130,14 +2561,11 @@ function onAppReady(): void {
           console.log('[renderer]', args.slice(1, 3).map(String).join(' '));
         }
       });
-      wc.on(
-        'did-fail-load',
-        (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-          if (smokeFailLoadIsMainFrame(isMainFrame)) {
-            finishSmoke(false, `${errorCode} ${errorDescription} ${validatedUrl}`);
-          }
-        },
-      );
+      wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
+        if (smokeFailLoadIsMainFrame(isMainFrame)) {
+          finishSmoke(false, `${errorCode} ${errorDescription} ${validatedUrl}`);
+        }
+      });
       wc.on('preload-error', (_event, preloadPath, error) => {
         finishSmoke(false, `preload-error ${preloadPath} ${String(error)}`);
       });

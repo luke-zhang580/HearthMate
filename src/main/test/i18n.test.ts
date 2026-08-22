@@ -108,12 +108,16 @@ test('源码静态 i18n key 都在语言包里', () => {
     string,
     string
   >;
-  const re = /\b(?:t|fmt|tOr|i18n\.t)\(\s*['"]([a-zA-Z][a-zA-Z0-9.]*)['"]/g;
+  const re = /\b(?:t|fmt|tOr|fmtOr|i18n\.t)\(\s*['"]([a-zA-Z][a-zA-Z0-9.]*)['"]/g;
+  const dataRe = /data-i18n(?:-placeholder)?="([a-zA-Z][a-zA-Z0-9.]*)"/g;
   const missing: string[] = [];
   for (const file of [...walkTs(path.join(root, 'src', 'main')), ...walkTs(path.join(root, 'src', 'renderer'))]) {
     const text = fs.readFileSync(file, 'utf8');
     for (const m of text.matchAll(re)) {
       if (!(m[1] in zh)) missing.push(`${path.relative(root, file)}:${m[1]}`);
+    }
+    for (const m of text.matchAll(dataRe)) {
+      if (!(m[1] in zh)) missing.push(`${path.relative(root, file)}:data-i18n:${m[1]}`);
     }
   }
   assert.deepEqual(missing, [], `缺失语言包 key：${missing.join(', ')}`);

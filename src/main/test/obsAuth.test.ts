@@ -9,6 +9,7 @@ import {
   ObsClient,
   obsAuthString,
   obsEffectiveInGame,
+  obsForeignRecordingFlag,
   obsProcessAllowsRecording,
   obsClientConfigFromSettings,
   obsRecordTransition,
@@ -617,4 +618,94 @@ test('obsShouldHoldQuit：未 settle 且有客户端才拦住退出', () => {
   assert.equal(obsShouldHoldQuit(true, true), false);
   assert.equal(obsShouldHoldQuit(false, false), false);
   assert.equal(OBS_SETTLE_QUIT_MS, 5500);
+});
+
+test('ObsClient: 他人录像置位 foreignRecording，不认领也不打断（P3-28）', async () => {
+  const client = new ObsClient();
+  const raw = client as unknown as {
+    connected: boolean;
+    desiredRecording: boolean;
+    sendRequest: (
+      type: string,
+    ) => Promise<{ ok: boolean; received: boolean; data?: Record<string, unknown> }>;
+    reconcileRecordingOnce: () => Promise<void>;
+  };
+  raw.connected = true;
+  raw.desiredRecording = true;
+  let active = true;
+  const calls: string[] = [];
+  raw.sendRequest = async (type) => {
+    calls.push(type);
+    if (type === 'GetRecordStatus') {
+      return { ok: true, received: true, data: { outputActive: active } };
+    }
+    return { ok: true, received: true };
+  };
+  let statusChanges = 0;
+  client.onStatusChange = () => {
+    statusChanges++;
+  };
+
+  await raw.reconcileRecordingOnce();
+  assert.equal(client.isForeignRecording, true, '想录但录像非本端启动 → 置位提示');
+  assert.deepEqual(calls, ['GetRecordStatus'], '他人录像：不发 StartRecord 也不发 StopRecord');
+  assert.ok(statusChanges >= 1, '置位走 onStatusChange 广播链路');
+
+  // 他人录像结束：撤销提示并恢复本端正常开录流程
+  active = false;
+  calls.length = 0;
+  await raw.reconcileRecordingOnce();
+  assert.equal(client.isForeignRecording, false);
+  assert.deepEqual(calls, ['GetRecordStatus', 'StartRecord']);
+  client.disconnect();
+  assert.equal(obsForeignRecordingFlag(true), true);
+  assert.equal(obsForeignRecordingFlag(false), false);
+  assert.equal(obsForeignRecordingFlag(undefined), false);
+});
+
+test('ObsClient: 本端认领的录像不算他人录像；断线/停录求清除提示', async () => {
+  const client = new ObsClient();
+  const raw = client as unknown as {
+    connected: boolean;
+    url: string;
+    desiredRecording: boolean;
+    recordingStarting: boolean;
+    recordingEndpoint: string;
+    sendRequest: (
+      type: string,
+    ) => Promise<{ ok: boolean; received: boolean; data?: Record<string, unknown> }>;
+    reconcileRecordingOnce: () => Promise<void>;
+  };
+  raw.connected = true;
+  raw.url = 'ws://127.0.0.1:4455';
+  raw.desiredRecording = true;
+  raw.recordingStarting = true;
+  raw.recordingEndpoint = raw.url;
+  raw.sendRequest = async () => ({ ok: true, received: true, data: { outputActive: true } });
+  await raw.reconcileRecordingOnce();
+  assert.equal(client.isForeignRecording, false, 'StartRecord 在途收敛为本端所有权，不误报他人录像');
+  client.disconnect();
+
+  // foreign 态在停录意图（desiredRecording=false）下撤销：提示只在"想录却录不上"时有意义
+  const idle = new ObsClient();
+  const idleRaw = idle as unknown as typeof raw;
+  idleRaw.connected = true;
+  idleRaw.desiredRecording = true;
+  idleRaw.sendRequest = async () => ({ ok: true, received: true, data: { outputActive: true } });
+  await idleRaw.reconcileRecordingOnce();
+  assert.equal(idle.isForeignRecording, true);
+  idleRaw.desiredRecording = false;
+  await idleRaw.reconcileRecordingOnce();
+  assert.equal(idle.isForeignRecording, false, '不再求录后撤销提示');
+
+  // 断线（无法观察对端）不保留可能过时的提示
+  const dropped = new ObsClient();
+  const droppedRaw = dropped as unknown as typeof raw;
+  droppedRaw.connected = true;
+  droppedRaw.desiredRecording = true;
+  droppedRaw.sendRequest = async () => ({ ok: true, received: true, data: { outputActive: true } });
+  await droppedRaw.reconcileRecordingOnce();
+  assert.equal(dropped.isForeignRecording, true);
+  dropped.disconnect();
+  assert.equal(dropped.isForeignRecording, false);
 });

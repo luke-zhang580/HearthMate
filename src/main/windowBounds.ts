@@ -115,6 +115,9 @@ export function extraPanelBoundsPatch(bounds: {
 }
 
 /** 双屏独立面板相对主屏中心的横向偏移 */
-export function extraPanelOffsetX(panel: 'deck' | 'opp'): number {
-  return panel === 'opp' ? 170 : -170;
+export function extraPanelOffsetX(panel: 'deck' | 'opp' | 'bg' | 'arena'): number {
+  if (panel === 'opp') return 170;
+  if (panel === 'bg') return -340;
+  if (panel === 'arena') return 340;
+  return -170;
 }
