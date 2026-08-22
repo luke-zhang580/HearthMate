@@ -579,3 +579,62 @@ test('乱斗异形防御（P3-26）：超大手牌触发 + 粘性（计数回落
   assert.equal(tracker.deckVM()!.handSize <= 10, true, '手牌已回落');
   assert.equal(tracker.deckVM()!.drawOddsUnreliable, true, '本局粘性保持，不得闪回概率列');
 });
+
+test('卡库就绪前的 dbf 负缓存必须随 refreshNames 失效（防整局毒化逐张扣减）', () => {
+  // 空 CardsDb 模拟"首启下载中"
+  const db = new CardsDb(os.tmpdir());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.importDeck(makeCode([101]));
+  const internals = tracker as unknown as {
+    entries: Map<number, { remaining: number }>;
+    dbfByCardId: Map<string, number | null>;
+    dbfOf: (id: string) => number | null;
+  };
+  // 起始暗牌必须声明在 CREATE_GAME 枚举内（setupPhase），与真实日志一致；
+  // 否则会被当作对局中生成牌而走"获得"桶，不触发卡组条目扣减。
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      ...fullEntity(70, '', 'DECK', 1, 'INVALID'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
+      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    ],
+    false,
+  );
+
+  // 卡库未就绪时的查找会把 null 写进记忆化表
+  assert.equal(internals.dbfOf('A1'), null);
+  assert.equal(internals.dbfByCardId.get('A1'), null);
+
+  // 卡库就绪：refreshNames 必须清掉负缓存
+  db.loadFromArray([
+    { id: 'A1', dbfId: 101, name: '甲卡', cost: 1, type: 'MINION', cardClass: 'MAGE', collectible: true },
+  ]);
+  tracker.refreshNames();
+  assert.equal(internals.dbfByCardId.has('A1'), false, '负缓存必须被清除');
+
+  // 清缓存后同一张牌离库才能命中条目扣减
+  tracker.feedPower(
+    [
+      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=70 zone=DECK zonePos=0 cardId= player=1] CardID=A1'),
+      P('    tag=ZONE value=HAND'),
+      CLOSE,
+    ],
+    false,
+  );
+  assert.equal(
+    internals.entries.get(101)?.remaining,
+    0,
+    '卡库就绪后离库必须恢复逐张扣减',
+  );
+});
