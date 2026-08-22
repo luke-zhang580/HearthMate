@@ -6,6 +6,10 @@ import { oracleBaseId, oracleOf, heldOracleCap, ORACLE_RULES } from '../hs/oracl
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 
+function cs(t: Tracker) {
+  return t.debugSessions().cs;
+}
+
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
@@ -141,26 +145,26 @@ test('合成重连保留 Tess/Mixtape/Held3/Fizzle/Macaw Oracle 状态', () => {
     applyActiveDeck: () => void;
     onPower: (ev: unknown) => void;
   };
-  raw.game.inGame = true;
+  cs(tracker).game.inGame = true;
   raw.activeCode = null;
-  raw.myPlayed.set('CS2_029', 1);
-  raw.oppPlayed.set('CS2_074', 1);
-  raw.heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
-  raw.myHand.set(20, 'TSC_087');
-  raw.fizzleSnapshot = ['CS2_029', 'CS2_074'];
-  raw.lastBattlecryCardId = 'CS2_141';
+  cs(tracker).myPlayed.set('CS2_029', 1);
+  cs(tracker).oppPlayed.set('CS2_074', 1);
+  cs(tracker).heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
+  cs(tracker).myHand.set(20, 'TSC_087');
+  cs(tracker).fizzleSnapshot = ['CS2_029', 'CS2_074'];
+  cs(tracker).lastBattlecryCardId = 'CS2_141';
   raw.applyActiveDeck = () => {};
 
   tracker.resetSession('');
   assert.equal(raw.reconnectDeckState, null, '无 activeCode 时不应伪造卡组快照');
   assert.ok(raw.reconnectOracleState, 'Oracle 快照不依赖 activeCode');
   raw.onPower({ type: 'gameStart', synthesized: true, logTime: '10:00:00.0000000' });
-  assert.equal(raw.myPlayed.get('CS2_029'), 1);
-  assert.equal(raw.oppPlayed.get('CS2_074'), 1);
-  assert.deepEqual(raw.heldSpellCasts.get(20)?.spells, ['CS2_023']);
-  assert.deepEqual(raw.fizzleSnapshot, ['CS2_029', 'CS2_074']);
-  assert.equal(raw.lastBattlecryCardId, 'CS2_141');
-  raw.myPlayerId = 1;
+  assert.equal(cs(tracker).myPlayed.get('CS2_029'), 1);
+  assert.equal(cs(tracker).oppPlayed.get('CS2_074'), 1);
+  assert.deepEqual(cs(tracker).heldSpellCasts.get(20)?.spells, ['CS2_023']);
+  assert.deepEqual(cs(tracker).fizzleSnapshot, ['CS2_029', 'CS2_074']);
+  assert.equal(cs(tracker).lastBattlecryCardId, 'CS2_141');
+  cs(tracker).myPlayerId = 1;
   raw.onPower({
     type: 'zone',
     entityId: 20,
@@ -174,7 +178,7 @@ test('合成重连保留 Tess/Mixtape/Held3/Fizzle/Macaw Oracle 状态', () => {
     premium: 0,
   });
   assert.deepEqual(
-    raw.heldSpellCasts.get(20)?.spells,
+    cs(tracker).heldSpellCasts.get(20)?.spells,
     ['CS2_023'],
     '匿名 catchup FULL_ENTITY 不得提前清空持有期法术',
   );
@@ -187,7 +191,7 @@ test('合成重连保留 Tess/Mixtape/Held3/Fizzle/Macaw Oracle 状态', () => {
     premium: 0,
   });
   assert.deepEqual(
-    raw.heldSpellCasts.get(20)?.spells,
+    cs(tracker).heldSpellCasts.get(20)?.spells,
     ['CS2_023'],
     'SHOW 揭示同一 Held3 后仍保留重连账',
   );
@@ -215,7 +219,7 @@ test('合成重连保留 Tess/Mixtape/Held3/Fizzle/Macaw Oracle 状态', () => {
     setupPhase: false,
     premium: 0,
   });
-  assert.deepEqual(raw.heldSpellCasts.get(20)?.spells, [], '真实下一持有期仍须清空旧账');
+  assert.deepEqual(cs(tracker).heldSpellCasts.get(20)?.spells, [], '真实下一持有期仍须清空旧账');
 });
 
 test('Held3 重连：离手记录不获得 HAND 快照保护，真实回手清空旧账', () => {
@@ -227,12 +231,12 @@ test('Held3 重连：离手记录不获得 HAND 快照保护，真实回手清�
     applyActiveDeck: () => void;
     onPower: (ev: unknown) => void;
   };
-  raw.game.inGame = true;
-  raw.heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
+  cs(tracker).game.inGame = true;
+  cs(tracker).heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
   raw.applyActiveDeck = () => {};
   tracker.resetSession('');
   raw.onPower({ type: 'gameStart', synthesized: true, logTime: '10:00:00.0000000' });
-  raw.myPlayerId = 1;
+  cs(tracker).myPlayerId = 1;
   raw.onPower({
     type: 'zone',
     entityId: 20,
@@ -245,7 +249,7 @@ test('Held3 重连：离手记录不获得 HAND 快照保护，真实回手清�
     setupPhase: false,
     premium: 0,
   });
-  assert.deepEqual(raw.heldSpellCasts.get(20)?.spells, ['CS2_023']);
+  assert.deepEqual(cs(tracker).heldSpellCasts.get(20)?.spells, ['CS2_023']);
   raw.onPower({
     type: 'zone',
     entityId: 20,
@@ -258,7 +262,7 @@ test('Held3 重连：离手记录不获得 HAND 快照保护，真实回手清�
     setupPhase: false,
     premium: 0,
   });
-  assert.deepEqual(raw.heldSpellCasts.get(20)?.spells, []);
+  assert.deepEqual(cs(tracker).heldSpellCasts.get(20)?.spells, []);
 });
 
 test('Held3 重连：原在手记录若 catchup 已位于 PLAY，保护失效后真实回手清账', () => {
@@ -272,14 +276,14 @@ test('Held3 重连：原在手记录若 catchup 已位于 PLAY，保护失效后
     applyActiveDeck: () => void;
     onPower: (ev: unknown) => void;
   };
-  raw.game.inGame = true;
-  raw.heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
-  raw.myHand.set(20, 'TSC_087');
+  cs(tracker).game.inGame = true;
+  cs(tracker).heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
+  cs(tracker).myHand.set(20, 'TSC_087');
   raw.applyActiveDeck = () => {};
   tracker.resetSession('');
   raw.onPower({ type: 'gameStart', synthesized: true, logTime: '10:00:00.0000000' });
-  raw.myPlayerId = 1;
-  assert.equal(raw.reconnectHeldReplay.has(20), true);
+  cs(tracker).myPlayerId = 1;
+  assert.equal(cs(tracker).reconnectHeldReplay.has(20), true);
   raw.onPower({
     type: 'zone',
     entityId: 20,
@@ -292,7 +296,7 @@ test('Held3 重连：原在手记录若 catchup 已位于 PLAY，保护失效后
     setupPhase: false,
     premium: 0,
   });
-  assert.equal(raw.reconnectHeldReplay.has(20), false);
+  assert.equal(cs(tracker).reconnectHeldReplay.has(20), false);
   raw.onPower({
     type: 'zone',
     entityId: 20,
@@ -305,7 +309,7 @@ test('Held3 重连：原在手记录若 catchup 已位于 PLAY，保护失效后
     setupPhase: false,
     premium: 0,
   });
-  assert.deepEqual(raw.heldSpellCasts.get(20)?.spells, []);
+  assert.deepEqual(cs(tracker).heldSpellCasts.get(20)?.spells, []);
 });
 
 test('Held3 重连：catchup 已在对方手牌时撤销保护，回控我方按新持有期清账', () => {
@@ -319,13 +323,13 @@ test('Held3 重连：catchup 已在对方手牌时撤销保护，回控我方按
     applyActiveDeck: () => void;
     onPower: (ev: unknown) => void;
   };
-  raw.game.inGame = true;
-  raw.heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
-  raw.myHand.set(20, 'TSC_087');
+  cs(tracker).game.inGame = true;
+  cs(tracker).heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
+  cs(tracker).myHand.set(20, 'TSC_087');
   raw.applyActiveDeck = () => {};
   tracker.resetSession('');
   raw.onPower({ type: 'gameStart', synthesized: true, logTime: '10:00:00.0000000' });
-  raw.myPlayerId = 1;
+  cs(tracker).myPlayerId = 1;
   raw.onPower({
     type: 'zone',
     entityId: 20,
@@ -338,7 +342,7 @@ test('Held3 重连：catchup 已在对方手牌时撤销保护，回控我方按
     setupPhase: false,
     premium: 0,
   });
-  assert.equal(raw.reconnectHeldReplay.has(20), false);
+  assert.equal(cs(tracker).reconnectHeldReplay.has(20), false);
   raw.onPower({
     type: 'controlChange',
     entityId: 20,
@@ -347,7 +351,7 @@ test('Held3 重连：catchup 已在对方手牌时撤销保护，回控我方按
     toController: 1,
     zone: 'HAND',
   });
-  assert.deepEqual(raw.heldSpellCasts.get(20)?.spells, []);
+  assert.deepEqual(cs(tracker).heldSpellCasts.get(20)?.spells, []);
 });
 
 test('Held3 重连：无先行 zone 的对方 HAND 直接回控也撤销保护（已知/匿名）', () => {
@@ -362,14 +366,14 @@ test('Held3 重连：无先行 zone 的对方 HAND 直接回控也撤销保护�
       applyActiveDeck: () => void;
       onPower: (ev: unknown) => void;
     };
-    raw.game.inGame = true;
-    raw.heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
-    raw.myHand.set(20, 'TSC_087');
+    cs(tracker).game.inGame = true;
+    cs(tracker).heldSpellCasts.set(20, { cardId: 'TSC_087', spells: ['CS2_023'] });
+    cs(tracker).myHand.set(20, 'TSC_087');
     raw.applyActiveDeck = () => {};
     tracker.resetSession('');
     raw.onPower({ type: 'gameStart', synthesized: true, logTime: '10:00:00.0000000' });
-    raw.myPlayerId = 1;
-    assert.equal(raw.reconnectHeldReplay.has(20), true);
+    cs(tracker).myPlayerId = 1;
+    assert.equal(cs(tracker).reconnectHeldReplay.has(20), true);
     raw.onPower({
       type: 'controlChange',
       entityId: 20,
@@ -378,7 +382,7 @@ test('Held3 重连：无先行 zone 的对方 HAND 直接回控也撤销保护�
       toController: 1,
       zone: 'HAND',
     });
-    assert.equal(raw.reconnectHeldReplay.has(20), false);
+    assert.equal(cs(tracker).reconnectHeldReplay.has(20), false);
     if (!cardId) {
       raw.onPower({
         type: 'reveal',
@@ -389,7 +393,7 @@ test('Held3 重连：无先行 zone 的对方 HAND 直接回控也撤销保护�
         premium: 0,
       });
     }
-    assert.deepEqual(raw.heldSpellCasts.get(20)?.spells, []);
+    assert.deepEqual(cs(tracker).heldSpellCasts.get(20)?.spells, []);
   }
 });
 

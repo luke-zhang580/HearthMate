@@ -65,6 +65,8 @@ test('applySessionReset：整份覆盖目标字段', () => {
 
 test('tracker resetAfterGame / resetBg 走会话工厂（源码锁）', () => {
   const src = fs.readFileSync(path.resolve(__dirname, '../../../src/main/tracker.ts'), 'utf8');
-  assert.match(src, /applySessionReset\(this, emptyConstructedSession\(\)\)/);
-  assert.match(src, /applySessionReset\(this, emptyBgSession\(\)\)/);
+  assert.match(src, /this\.cs = emptyConstructedSession\(\)/);
+  assert.match(src, /this\.bg = emptyBgSession\(\)/);
+  assert.match(src, /private cs = emptyConstructedSession\(\)/);
+  assert.match(src, /private bg = emptyBgSession\(\)/);
 });

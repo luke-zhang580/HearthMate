@@ -6,6 +6,10 @@ import { decodeDeckstring } from '../deckstring';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 
+function cs(t: Tracker) {
+  return t.debugSessions().cs;
+}
+
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
@@ -441,10 +445,9 @@ test('opp deck: 牌库变形污染只作用于当前对局', () => {
   tracker.resetSession();
   const raw = tracker as unknown as {
     onPower: (event: { type: 'gameStart'; synthesized: true }) => void;
-    oppDeckModelTainted: boolean;
   };
   raw.onPower({ type: 'gameStart', synthesized: true });
-  assert.equal(raw.oppDeckModelTainted, true, '重复 reset 后的合成重连仍必须保留同局污染');
+  assert.equal(cs(tracker).oppDeckModelTainted, true, '重复 reset 后的合成重连仍必须保留同局污染');
 
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   assert.equal(tracker.importOpponentDeck(OPP_DECK_CODE), null);
@@ -496,9 +499,8 @@ test('opp deck: 匿名原始牌离库后变形不按新身份扣减，并永久�
     ],
     false,
   );
-  const raw = tracker as unknown as { oppDeckModelTainted: boolean };
   const opp = tracker.oppVM();
-  assert.equal(raw.oppDeckModelTainted, true);
+  assert.equal(cs(tracker).oppDeckModelTainted, true);
   assert.equal(remById(opp.deck, 'CS2_120'), 2, '变形后身份只能作为原始牌数量上界');
   assert.equal(opp.deckModelReliable, false);
 });
@@ -522,9 +524,8 @@ test('opp deck: 已确认生成实体在牌库内变形不会永久污染模型'
     ],
     false,
   );
-  const raw = tracker as unknown as { oppDeckModelTainted: boolean };
   const opp = tracker.oppVM();
-  assert.equal(raw.oppDeckModelTainted, false);
+  assert.equal(cs(tracker).oppDeckModelTainted, false);
   assert.equal(remById(opp.deck, 'CS2_120'), 2);
   assert.equal(remById(opp.deck, 'CS2_030'), 1);
   assert.equal(opp.deckModelReliable, true);
@@ -568,9 +569,8 @@ test('opp deck: synthesized MAIN_ACTION 快照中的原始牌不误标为生成�
     ],
     false,
   );
-  const raw = tracker as unknown as { oppDeckGenerated: Set<number> };
   const opp = tracker.oppVM();
-  assert.equal(raw.oppDeckGenerated.has(30), false);
+  assert.equal(cs(tracker).oppDeckGenerated.has(30), false);
   assert.equal(remById(opp.deck, 'CS2_120'), 1);
   assert.equal(opp.deckModelReliable, true);
 });
@@ -601,9 +601,8 @@ test('opp deck: synthesized 初始快照后的同批 POWER 生成牌仍标 gener
     ],
     true,
   );
-  const raw = tracker as unknown as { oppDeckGenerated: Set<number> };
-  assert.equal(raw.oppDeckGenerated.has(30), false);
-  assert.equal(raw.oppDeckGenerated.has(99), true);
+  assert.equal(cs(tracker).oppDeckGenerated.has(30), false);
+  assert.equal(cs(tracker).oppDeckGenerated.has(99), true);
 });
 
 test('opp deck: CHANGE_ENTITY 同块 DECK→HAND 在 zone 扣减前即污染并标 derived', () => {
@@ -623,13 +622,9 @@ test('opp deck: CHANGE_ENTITY 同块 DECK→HAND 在 zone 扣减前即污染并�
     ],
     false,
   );
-  const raw = tracker as unknown as {
-    oppDeckModelTainted: boolean;
-    oppDeckGenerated: Set<number>;
-  };
   const opp = tracker.oppVM();
-  assert.equal(raw.oppDeckModelTainted, true);
-  assert.equal(raw.oppDeckGenerated.has(30), true);
+  assert.equal(cs(tracker).oppDeckModelTainted, true);
+  assert.equal(cs(tracker).oppDeckGenerated.has(30), true);
   assert.equal(remById(opp.deck, 'CS2_120'), 2);
   assert.equal(opp.deckModelReliable, false);
   assert.equal(opp.holdModelReliable, false, '隐藏变形污染后不得伪报持有概率');

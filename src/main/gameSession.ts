@@ -1,25 +1,54 @@
 /**
- * 对局会话工厂（P0-1）：resetAfterGame / resetBg 必须整体换成新实例，
+ * 对局会话工厂：resetAfterGame / resetBg 必须整体换成新实例，
  * 新增可重置字段时加进对应 factory，由类型约束漏赋。
+ * Tracker 持有 cs / bg 两块，不再把字段摊在类上。
  */
 import type { PowerEvent } from './hs/powerLog';
-import type { GameVM } from './types';
+import type {
+  BgBoardCardVM,
+  BgSimResultVM,
+  GameVM,
+  MatchTimelinePlay,
+} from './types';
+import type {
+  BgBoardSnap,
+  BgHeroEntry,
+  BgMinionCombat,
+  DeckEntry,
+  EffectEntry,
+  GraveEntry,
+} from './trackerModel';
 
-export interface ConstructedSessionReset {
+export interface OppHandRec {
+  entityId: number;
+  turn: number;
+  origin: 'start' | 'drawn' | 'created';
+  cardId?: string;
+  creatorCardId?: string;
+}
+
+export interface DiscoverSession {
+  choiceId: number;
+  playerId?: number;
+  sourceCardId?: string;
+  cards: { entityId: number; cardId: string }[];
+}
+
+export interface ConstructedSession {
   myPlayerId: number;
   pending: PowerEvent[];
   pendingHead: number;
   created: Map<string, number>;
   myPlayed: Map<string, number>;
   oppPlayed: Map<string, number>;
-  playTimeline: unknown[];
+  playTimeline: MatchTimelinePlay[];
   oppPremium: Map<string, number>;
   oppSummoned: Map<string, { count: number; creatorCardId?: string }>;
   entityPos: Map<number, number>;
-  oppEntries: Map<number, unknown>;
+  oppEntries: Map<number, DeckEntry>;
   oppDeckImported: boolean;
   oppDeckModelTainted: boolean;
-  oppHand: Map<number, unknown>;
+  oppHand: Map<number, OppHandRec>;
   mulliganCount: number;
   openingCoinPlay: 'coin' | 'play' | undefined;
   myHandGained: Map<number, { cardId: string; foreign: boolean }>;
@@ -60,7 +89,7 @@ export interface ConstructedSessionReset {
   oppElementalsLastTurn: number;
   overloadOwed: Map<number, number>;
   overloadLocked: Map<number, number>;
-  discover: unknown;
+  discover: DiscoverSession | null;
   forgedEntities: Set<number>;
   turnsInHand: Map<number, number>;
   stolenHand: Set<number>;
@@ -124,8 +153,8 @@ export interface ConstructedSessionReset {
   pendingDropWarned: boolean;
   pendingOverflowed: boolean;
   brawlCountsAbnormal: boolean;
-  myGrave: Map<string, unknown>;
-  oppGrave: Map<string, unknown>;
+  myGrave: Map<string, GraveEntry>;
+  oppGrave: Map<string, GraveEntry>;
   deathSeq: number;
   fatigue: Map<number, number>;
   myMinionsDied: number;
@@ -139,21 +168,21 @@ export interface ConstructedSessionReset {
   myThinkMs: number;
   oppThinkMs: number;
   turnStartWall: number;
-  effects: Map<number, unknown>;
+  effects: Map<number, EffectEntry>;
   questTagCache: Map<number, { progress?: number; total?: number }>;
 }
 
-export interface BgSessionReset {
+export interface BgSession {
   bgMode: boolean;
-  heroesBg: Map<number, unknown>;
+  heroesBg: Map<number, BgHeroEntry>;
   bgPlayerHero: Map<number, number>;
   bgMyHeroEid: number;
   bgNextOppPid: number;
   bgTeamByPid: Map<number, number>;
-  bgBoardBuf: Map<number, unknown>;
-  bgDuoBoardBuf: Map<number, Map<number, unknown>>;
+  bgBoardBuf: Map<number, BgBoardCardVM>;
+  bgDuoBoardBuf: Map<number, Map<number, BgBoardCardVM>>;
   bgDuoObservedPids: Set<number>;
-  bgDuoCombatBoards: Map<number, unknown>;
+  bgDuoCombatBoards: Map<number, BgBoardSnap>;
   bgBoardCollecting: boolean;
   bgBoardFrozen: boolean;
   bgTriplesFrozen: boolean;
@@ -161,22 +190,22 @@ export interface BgSessionReset {
   bgBoardSnapTurn: number;
   bgBoardOwnerPid: number;
   bgLastCombatOppPid: number;
-  bgLastBoardGlobal: unknown[];
+  bgLastBoardGlobal: BgBoardCardVM[];
   bgLastBoardGlobalKnown: boolean;
-  bgBoardsGlobal: unknown[];
+  bgBoardsGlobal: BgBoardSnap[];
   bgMyPlayMinions: Map<number, { cardId: string; name: string; cost: number }>;
   bgTriplesNear: { cardId: string; name: string }[];
   bgPremiumEntities: Set<number>;
   bgHandTypes: Map<number, string>;
-  bgMinionCombat: Map<number, unknown>;
-  myCombatBoard: null;
-  bgSimResult: null;
+  bgMinionCombat: Map<number, BgMinionCombat>;
+  myCombatBoard: BgBoardSnap | null;
+  bgSimResult: BgSimResultVM | null;
   bgDuoDataReady: boolean;
-  bgSimUnsupportedReason: undefined;
+  bgSimUnsupportedReason: 'trinket' | 'dark-gift' | 'anomaly' | undefined;
   bgDarkGiftSeen: boolean;
   bgDarkGiftSeason: boolean;
-  bgSimTiers: null;
-  bgAnomalyCardId: null;
+  bgSimTiers: { mine: number; opp: number } | null;
+  bgAnomalyCardId: string | null;
   bgMyTrinkets: Map<number, string>;
   bgPendingTrinkets: Map<number, Map<number, string>>;
   bgSeenRaces: Set<string>;
@@ -189,7 +218,12 @@ export interface BgSessionReset {
   bgShop: Map<number, { cardId: string; name: string; cost: number }>;
 }
 
-export function emptyConstructedSession(): ConstructedSessionReset {
+/** @deprecated 用 ConstructedSession */
+export type ConstructedSessionReset = ConstructedSession;
+/** @deprecated 用 BgSession */
+export type BgSessionReset = BgSession;
+
+export function emptyConstructedSession(): ConstructedSession {
   return {
     myPlayerId: 0,
     pending: [],
@@ -329,7 +363,7 @@ export function emptyConstructedSession(): ConstructedSessionReset {
   };
 }
 
-export function emptyBgSession(): BgSessionReset {
+export function emptyBgSession(): BgSession {
   return {
     bgMode: false,
     heroesBg: new Map(),

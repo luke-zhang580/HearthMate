@@ -389,8 +389,11 @@ test('Duo：TEAM_ID 晚于首攻冻结盘到达时立即重建四盘输入', () 
     ],
     false,
   );
-  const raw = tracker as unknown as { bgDuoDataReady: boolean };
-  assert.equal(raw.bgDuoDataReady, true, '晚到队伍关系应同步消费既有冻结盘，不等待下一场战斗');
+  assert.equal(
+    tracker.debugSessions().bg.bgDuoDataReady,
+    true,
+    '晚到队伍关系应同步消费既有冻结盘，不等待下一场战斗',
+  );
   assert.deepEqual(tracker.bgVM()!.duoBoards?.myTeammate?.board.cards, []);
   assert.equal(tracker.bgVM()!.simUnsupportedReason, undefined);
 });
@@ -521,14 +524,13 @@ test('Solo：当前对手空盘会覆盖旧对手快照并按空盘模拟', () =
     false,
   );
   const internal = tracker as unknown as {
-    bgNextOppPid: number;
     beginBgBoardSnap(): void;
     commitBgBoardSnap(): void;
     latestOppBoardCards(): Array<{ cardId: string }> | null;
   };
   assert.ok(internal.latestOppBoardCards()?.some((card) => card.cardId === 'BG22_401'));
 
-  internal.bgNextOppPid = 3;
+  tracker.debugSessions().bg.bgNextOppPid = 3;
   internal.beginBgBoardSnap();
   internal.commitBgBoardSnap();
 
