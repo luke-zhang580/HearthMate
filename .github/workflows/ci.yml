@@ -20,6 +20,10 @@ jobs:
       - run: npm install --global npm@11.17.0
       - run: npm --version
       - run: npm ci
+      # 生产依赖仅 2 个（Firestone 引擎与参考数据），当前 0 告警，保持阻塞门禁
+      - run: npm audit --omit=dev
+      - run: npm run lint
+      - run: npm run format:check
       - run: npm test
       - run: npm run build
       - if: matrix.node == '22.12.0'

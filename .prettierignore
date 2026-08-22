@@ -1,0 +1,12 @@
+# 与 eslint.config.mjs ignores 保持同口径
+node_modules/
+dist/
+.test-dist/
+release/
+release-audit-*/
+build/
+.cache/
+data/
+locales/
+sidecar/
+package-lock.json

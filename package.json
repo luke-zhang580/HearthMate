@@ -3,19 +3,24 @@
   "version": "0.9.0",
   "description": "炉石传说卡组跟踪与对局助手（类 Firestone，无 Overwolf）/ Hearthstone deck tracker & companion, no Overwolf required",
   "main": "dist/main/main.js",
-  "author": "you",
+  "author": "HearthMate",
   "license": "MIT",
   "private": true,
   "packageManager": "npm@11.17.0",
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
     "build": "npm run clean && tsc -p tsconfig.main.prod.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs",
-    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.json --noEmit",
+    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.renderer.typecheck.json",
     "start": "npm run build && npm run build:sidecar:dev && electron .",
     "smoke": "npm run build && electron . --smoke",
     "test": "npm run build:test && node --test \".test-dist/main/test/*.test.js\"",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "build:genpool": "node scripts/build-genpool.mjs",
     "replay": "node dist/main/tools/replay.js",
     "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
+    "extract-firestone": "node scripts/extract-firestone.mjs",
     "build:sidecar": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dist/HmReader.exe",
     "build:sidecar:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dev/HmReader.exe",
     "dist": "npm run build && npm run build:sidecar && electron-builder --win"
@@ -60,10 +65,16 @@
     "node": ">=22.12.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.2.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
     "electron": "^43.4.0",
     "electron-builder": "^26.15.3",
-    "typescript": "^7.0.2"
+    "eslint": "^10.8.1",
+    "globals": "^17.11.0",
+    "prettier": "^3.9.6",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.67.0"
   },
   "dependencies": {
     "@firestone-hs/reference-data": "^3.0.204",
