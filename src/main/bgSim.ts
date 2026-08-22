@@ -117,6 +117,11 @@ export interface SimSummary {
   /** 击杀对手 / 我方阵亡概率（占全部模拟，0–100） */
   lethalFor?: number;
   lethalAgainst?: number;
+  /**
+   * 对手饰品在日志中不可见、无法证明其不存在：结果按「无对手饰品」模拟，
+   * 存在乐观偏差（P3-31）。由 tracker 在出结果时标注；UI 应据此加提示。
+   */
+  trinketsUnknown?: boolean;
 }
 
 /** 0.01% 最大余数法百分比 + 可选伤害/致死摘要，自动模拟与重摆 IPC 共用。 */
@@ -188,10 +193,17 @@ export class Lcg {
     this.state = (Math.imul(this.state, 1103515245) + 12345) >>> 0;
     return this.state;
   }
-  /** 返回 [0, n) */
+  /**
+   * 返回 [0, n)。拒绝采样消除取模偏差（P3-31）：丢弃落在最后一个不完整
+   * 分段（≥ 2^32 - 2^32 % n）的样本再取模，各值概率严格相等。
+   * n 为盘面规模（≤14），拒绝概率 < n/2^32，均摊仍是一次 next()。
+   */
   nextInt(n: number): number {
     if (n <= 1) return 0;
-    return this.next() % n;
+    const limit = 4294967296 - (4294967296 % n);
+    let v = this.next();
+    while (v >= limit) v = this.next();
+    return v % n;
   }
 }
 

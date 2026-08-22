@@ -33,6 +33,14 @@ import type { BgsPlayerEntity } from '@firestone-hs/simulate-bgs-battle/dist/bgs
 import { setBgSimPlaceholderMode, type SimMinion, type SimResult } from './bgSim';
 import { writeFileAtomic } from './fsSafe';
 
+/**
+ * 【超时双轨语义 · 交互线】IPC 手动重摆的等待上限：用户在等结果，超过即回退
+ * basic。与 DEFAULT_JOB_TIMEOUT_MS（worker 侧硬上限）是两条不同语义的超时线，
+ * 数值有意不同，不存在「与 worker 一致」的约束。
+ * 由 simulateBattleProRaced 实现：超时除返回 null 外还必须作废底层作业
+ * （升 workerGeneration + terminate，复用 worker 卡死的既有处置路径），
+ * 否则 worker 会继续空烧至多 DEFAULT_JOB_TIMEOUT_MS，期间自动模拟只能排队/被丢弃。
+ */
 export const BG_SIM_PRO_TIMEOUT_MS = 2500;
 
 const DEFAULT_ITERS = 2000;
@@ -40,8 +48,41 @@ const DEFAULT_ITERS = 2000;
 const DEFAULT_HERO = 'TB_BaconShop_HERO_08';
 const DEFAULT_HP = 40;
 const CARDS_CACHE_NAME = 'firestone-cards-enUS.json';
-/** 单次模拟超时：略高于引擎 maxAcceptableDuration，防止 promise/线程挂死 */
-const DEFAULT_JOB_TIMEOUT_MS = 90_000;
+/**
+ * 【超时双轨语义 · 兜底线】worker 侧单作业硬上限：防 promise/线程挂死的最后
+ * 防线，略高于引擎 maxAcceptableDuration（60s）。自动模拟（tracker.refreshBgSim）
+ * 不设交互超时，仅由本上限兜底；交互路径的 2.5s 见 BG_SIM_PRO_TIMEOUT_MS。
+ */
+export const DEFAULT_JOB_TIMEOUT_MS = 90_000;
+
+/**
+ * 官方引擎已实现战斗语义的异常白名单（2026-08-15 核实自
+ * @firestone-hs/simulate-bgs-battle dist 源码，引擎按这些 cardId 显式分支）：
+ * - BG27_Anomaly_100 / 800 / 801：随从池过滤（cards-data），801 另影响亡语召唤
+ * - BG27_Anomaly_504 / 802：战吼/亡语结算分支（802 = 双倍战吼与亡语）
+ * - BG27_Anomaly_560 / 726：开战动作处理器分支
+ * - BG31_Anomaly_112：无种族局的部落回退（utils）
+ * - BG33_Anomaly_005：伙伴（Buddy）启用分支
+ * 名单之外的异常无法确认引擎支持度 → tracker 按 Dark Gift 先例 fail-close
+ * （隐藏概率 + 原因标签 'anomaly'），绝不带着未建模的异常出伪精确概率。
+ * 【赛季维护】新异常上线时：先在引擎源码核实分支再入名单，宁缺勿滥。
+ */
+export const BG_SIM_PRO_SUPPORTED_ANOMALIES: ReadonlySet<string> = new Set([
+  'BG27_Anomaly_100',
+  'BG27_Anomaly_504',
+  'BG27_Anomaly_560',
+  'BG27_Anomaly_726',
+  'BG27_Anomaly_800',
+  'BG27_Anomaly_801',
+  'BG27_Anomaly_802',
+  'BG31_Anomaly_112',
+  'BG33_Anomaly_005',
+]);
+
+/** 异常是否在官方引擎白名单内；名单外一律 fail-close（见 BG_SIM_PRO_SUPPORTED_ANOMALIES） */
+export function isBgSimProSupportedAnomaly(cardId: string): boolean {
+  return BG_SIM_PRO_SUPPORTED_ANOMALIES.has(cardId);
+}
 
 export interface SimProContext {
   myHero?: string;
@@ -54,6 +95,11 @@ export interface SimProContext {
   currentTurn?: number;
   numberOfPlayersAlive?: number;
   damageCapKnown?: boolean;
+  /**
+   * 本局异常 cardId（P0-2）：填入引擎 gameState.anomalies。
+   * 调用方（tracker）负责只传白名单内的异常；名单外应整体 fail-close 而非降级传入。
+   */
+  anomalies?: string[];
   myTeammate?: {
     board: SimMinion[];
     hero?: string;
@@ -270,7 +316,9 @@ export function buildBattleInfo(
     },
     gameState: {
       currentTurn: Math.max(1, ctx.currentTurn ?? 1),
-      anomalies: [],
+      // 异常入引擎（P0-2）：引擎按 cardId 分支（池过滤/战吼亡语/开战动作等）。
+      // 去空去重防御；一局至多 1~2 个，截断到 4 防异常输入撑大消息体。
+      anomalies: [...new Set((ctx.anomalies ?? []).filter((id) => !!id))].slice(0, 4),
       ...(ctx.numberOfPlayersAlive != null
         ? { numberOfPlayersAlive: Math.max(1, ctx.numberOfPlayersAlive | 0) }
         : {}),
@@ -346,44 +394,67 @@ function flushQueue(): void {
   dispatch(job.jobId, job.battleInfo, job.resolve);
 }
 
+/**
+ * 作废一个在跑的作业：worker 卡死（90s 兜底）与交互超时（raced 2.5s）共用的处置路径。
+ * 调用方立即拿到 null；Tracker 的 Solo 可回退 basic，Duo 必须 fail-closed。
+ */
+function expireInflightJob(jobId: number): void {
+  settleJob(jobId, null);
+  // 视为卡住/放弃。先递增代次使旧线程一切后续事件失效；workerBusy 保持 true，
+  // terminate 完成后才 flushQueue —— 新任务此间只排队，绝不与旧线程并存，
+  // 旧线程 inflight 的迟到结果按代次丢弃（修复超时竞态串扰）。
+  const staleGen = ++workerGeneration;
+  const hung = worker;
+  worker = null;
+  if (!hung) {
+    workerBusy = false;
+    flushQueue();
+    return;
+  }
+  // terminate 理论上可能永不 settle（原生线程卡死）：加 5s 看门狗兜底放行队列，
+  // 二者谁先到都只放行一次；迟到的另一方因 released 标志跳过。
+  let released = false;
+  const releaseStale = (): void => {
+    if (released) return;
+    released = true;
+    // 等待期间代次又变了（如 shutdown / 崩溃路径）：由新状态自行管理
+    if (workerGeneration !== staleGen) return;
+    workerBusy = false;
+    flushQueue();
+  };
+  const guard = setTimeout(releaseStale, 5000);
+  guard.unref?.();
+  void hung
+    .terminate()
+    .catch(() => undefined)
+    .then(() => {
+      clearTimeout(guard);
+      releaseStale();
+    });
+}
+
+/**
+ * 作废指定作业（simulateBattleProRaced 交互超时用）：
+ * 仍在排队 → 直接出队结 null，不动正在为别的作业忙碌的 worker；
+ * 正在执行 → 走 expireInflightJob（升代次 + terminate）；
+ * 已结算 → 无操作。
+ */
+function expireJob(jobId: number): void {
+  if (queued?.jobId === jobId) {
+    queued.resolve(null);
+    queued = null;
+    return;
+  }
+  if (!inflight.has(jobId)) return;
+  expireInflightJob(jobId);
+}
+
 function armJobTimeout(jobId: number): void {
   const prev = jobTimers.get(jobId);
   if (prev) clearTimeout(prev);
   const t = setTimeout(() => {
     jobTimers.delete(jobId);
-    // 调用方立即拿到 null；Tracker 的 Solo 可回退 basic，Duo 必须 fail-closed。
-    settleJob(jobId, null);
-    // 视为卡住。先递增代次使旧线程一切后续事件失效；workerBusy 保持 true，
-    // terminate 完成后才 flushQueue —— 新任务此间只排队，绝不与旧线程并存，
-    // 旧线程 inflight 的迟到结果按代次丢弃（修复超时竞态串扰）。
-    const staleGen = ++workerGeneration;
-    const hung = worker;
-    worker = null;
-    if (!hung) {
-      workerBusy = false;
-      flushQueue();
-      return;
-    }
-    // terminate 理论上可能永不 settle（原生线程卡死）：加 5s 看门狗兜底放行队列，
-    // 二者谁先到都只放行一次；迟到的另一方因 released 标志跳过。
-    let released = false;
-    const releaseStale = (): void => {
-      if (released) return;
-      released = true;
-      // 等待期间代次又变了（如 shutdown / 崩溃路径）：由新状态自行管理
-      if (workerGeneration !== staleGen) return;
-      workerBusy = false;
-      flushQueue();
-    };
-    const guard = setTimeout(releaseStale, 5000);
-    guard.unref?.();
-    void hung
-      .terminate()
-      .catch(() => undefined)
-      .then(() => {
-        clearTimeout(guard);
-        releaseStale();
-      });
+    expireInflightJob(jobId);
   }, jobTimeoutMs);
   t.unref?.();
   jobTimers.set(jobId, t);
@@ -414,24 +485,19 @@ function dispatch(
   }
 }
 
-/**
- * 官方引擎模拟。失败 / 超时 / 丢弃旧任务 → null；由调用方按模式决定：
- * Tracker Solo 回退 full basic，Duo 隐藏结果并 fail-closed。
- * 成功结果恒带 engine:'pro'。默认 2000 次；在 worker_threads 中执行。
- */
-export function simulateBattlePro(
+/** 提交作业内核：返回作业 id（供 raced 版按 id 作废）与结果 promise */
+function submitBattle(
   mine: SimMinion[],
   opp: SimMinion[],
-  ctx: SimProContext = {},
-  iterations: number = DEFAULT_ITERS,
-): Promise<SimResult | null> {
-  if (!proEnabled) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const jobId = ++nextJobId;
-      activeJobId = jobId;
-      const battleInfo = buildBattleInfo(mine, opp, ctx, iterations);
-
+  ctx: SimProContext,
+  iterations: number,
+): { jobId: number; promise: Promise<SimResult | null> } | null {
+  if (!proEnabled) return null;
+  try {
+    const jobId = ++nextJobId;
+    activeJobId = jobId;
+    const battleInfo = buildBattleInfo(mine, opp, ctx, iterations);
+    const promise = new Promise<SimResult | null>((resolve) => {
       if (workerBusy) {
         // 丢弃排队中的旧任务
         if (queued) queued.resolve(null);
@@ -439,10 +505,59 @@ export function simulateBattlePro(
         return;
       }
       dispatch(jobId, battleInfo, resolve);
-    } catch (e) {
-      console.warn('[bgSimPro] simulateBattlePro', e);
+    });
+    return { jobId, promise };
+  } catch (e) {
+    console.warn('[bgSimPro] simulateBattlePro', e);
+    return null;
+  }
+}
+
+/**
+ * 官方引擎模拟。失败 / 超时 / 丢弃旧任务 → null；由调用方按模式决定：
+ * Tracker Solo 回退 full basic，Duo 隐藏结果并 fail-closed。
+ * 成功结果恒带 engine:'pro'。默认 2000 次；在 worker_threads 中执行。
+ * 无交互超时：仅由 DEFAULT_JOB_TIMEOUT_MS 兜底（自动模拟路径）。
+ */
+export function simulateBattlePro(
+  mine: SimMinion[],
+  opp: SimMinion[],
+  ctx: SimProContext = {},
+  iterations: number = DEFAULT_ITERS,
+): Promise<SimResult | null> {
+  return submitBattle(mine, opp, ctx, iterations)?.promise ?? Promise.resolve(null);
+}
+
+/**
+ * 带交互超时的官方引擎模拟（IPC 手动重摆用，替代 main 侧裸 Promise.race）。
+ * 超时 → 返回 null，且同步作废底层作业：排队中直接出队；执行中升代次 +
+ * terminate worker（复用既有代次机制）——绝不让被放弃的作业继续占忙 worker
+ * 至多 DEFAULT_JOB_TIMEOUT_MS，饿死后续自动模拟。
+ */
+export function simulateBattleProRaced(
+  mine: SimMinion[],
+  opp: SimMinion[],
+  ctx: SimProContext = {},
+  iterations: number = DEFAULT_ITERS,
+  timeoutMs: number = BG_SIM_PRO_TIMEOUT_MS,
+): Promise<SimResult | null> {
+  const submitted = submitBattle(mine, opp, ctx, iterations);
+  if (!submitted) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      expireJob(submitted.jobId);
       resolve(null);
-    }
+    }, Math.max(1, timeoutMs | 0));
+    timer.unref?.();
+    void submitted.promise.then((r) => {
+      clearTimeout(timer);
+      if (done) return;
+      done = true;
+      resolve(r);
+    });
   });
 }
 
@@ -478,6 +593,15 @@ export async function ensureBgSimProCards(): Promise<boolean> {
     console.warn('[bgSimPro] ensureBgSimProCards failed', e);
     return false;
   }
+}
+
+/** 测试用：worker 池内部状态快照（不进业务逻辑/视图模型） */
+export function debugBgSimProState(): {
+  hasWorker: boolean;
+  workerBusy: boolean;
+  generation: number;
+} {
+  return { hasWorker: !!worker, workerBusy, generation: workerGeneration };
 }
 
 /** 测试结束后可关闭 worker，避免挂起 */

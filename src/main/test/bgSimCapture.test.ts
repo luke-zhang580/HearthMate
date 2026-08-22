@@ -146,6 +146,11 @@ test('tracker: BG combat snap carries atk/health/keywords + simResult', () => {
   assert.ok(typeof bg!.simResult!.win === 'number');
   assert.ok(typeof bg!.simResult!.tie === 'number');
   assert.ok(typeof bg!.simResult!.loss === 'number');
+  assert.equal(
+    bg!.simResult!.trinketsUnknown,
+    true,
+    '对手饰品日志不可见、无法证明不存在：所有出概率的结果必须标注乐观偏差（P3-31）',
+  );
   assert.equal(bg!.simResult!.lethalFor, undefined, '大厅存活人数不完整时不得忽略伤害上限报致死率');
   assert.equal(bg!.simResult!.lethalAgainst, undefined);
   const sum = bg!.simResult!.win + bg!.simResult!.tie + bg!.simResult!.loss;

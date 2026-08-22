@@ -5,15 +5,20 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  BG_SIM_PRO_SUPPORTED_ANOMALIES,
   BG_SIM_PRO_TIMEOUT_MS,
+  DEFAULT_JOB_TIMEOUT_MS,
   buildBattleInfo,
+  debugBgSimProState,
   ensureBgSimProCards,
+  isBgSimProSupportedAnomaly,
   setBgSimProCacheDir,
   setBgSimProEnabled,
   setBgSimProJobTimeoutMs,
   shutdownBgSimPro,
   simMinionToBoardEntity,
   simulateBattlePro,
+  simulateBattleProRaced,
 } from '../bgSimPro';
 import { simulateBattle, type SimMinion } from '../bgSim';
 
@@ -371,6 +376,93 @@ test('bgSimPro: 启用 pro 时 basic 缺省迭代联动降为占位档', () => {
   assert.equal(simulateBattle(mine, opp, 1, 1).iterations, 2000, '关闭 pro 后恢复缺省迭代');
 });
 
-test('BG_SIM_PRO_TIMEOUT_MS：主进程 Promise.race 超时与 worker 一致为 2.5s', () => {
-  assert.equal(BG_SIM_PRO_TIMEOUT_MS, 2500);
+test('超时双轨语义：交互 race（2.5s）与 worker 兜底（90s）是两条独立超时线', () => {
+  // 旧测试名断言「与 worker 一致为 2.5s」——该"事实"从来不成立（P1-4）：
+  // BG_SIM_PRO_TIMEOUT_MS 是交互路径（IPC 重摆）的等待上限，
+  // DEFAULT_JOB_TIMEOUT_MS 是 worker 侧单作业硬上限（防线程挂死），语义不同、数值有意不同。
+  assert.equal(BG_SIM_PRO_TIMEOUT_MS, 2500, '交互等待上限');
+  assert.equal(DEFAULT_JOB_TIMEOUT_MS, 90_000, 'worker 作业硬上限');
+  assert.ok(
+    BG_SIM_PRO_TIMEOUT_MS < DEFAULT_JOB_TIMEOUT_MS,
+    '交互线必须远短于兜底线：交互超时依赖 raced API 主动作废作业，而非等 worker 硬超时',
+  );
+});
+
+test('bgSimPro: buildBattleInfo 把 ctx.anomalies 填入 gameState.anomalies（去空去重截断）', () => {
+  const mine = [m({ cardId: 'A', atk: 1, health: 1 })];
+  const opp = [m({ cardId: 'B', atk: 1, health: 1 })];
+  const info = buildBattleInfo(mine, opp, {
+    anomalies: ['BG27_Anomaly_802', '', 'BG27_Anomaly_802', 'BG31_Anomaly_112'],
+  });
+  assert.deepEqual(
+    info.gameState.anomalies,
+    ['BG27_Anomaly_802', 'BG31_Anomaly_112'],
+    '异常必须进入引擎 gameState（P0-2），空串/重复须净化',
+  );
+  assert.deepEqual(buildBattleInfo(mine, opp, {}).gameState.anomalies, [], '无异常时保持空数组');
+});
+
+test('bgSimPro: 异常白名单判定——名单内放行，名单外交由 tracker fail-close', () => {
+  assert.ok(BG_SIM_PRO_SUPPORTED_ANOMALIES.size >= 9, '白名单是核实过的引擎分支集合');
+  for (const id of BG_SIM_PRO_SUPPORTED_ANOMALIES) {
+    assert.equal(isBgSimProSupportedAnomaly(id), true, `${id} 应在白名单内`);
+  }
+  assert.equal(isBgSimProSupportedAnomaly('BG27_Anomaly_000'), false, '未核实的异常不得放行');
+  assert.equal(isBgSimProSupportedAnomaly(''), false);
+});
+
+test('bgSimPro: simulateBattleProRaced 未超时正常返回 pro 结果', async (t) => {
+  configureOfflineCards(t);
+  setBgSimProEnabled(true);
+  const iterations = 16;
+  const r = await simulateBattleProRaced(
+    [m({ cardId: FIXTURE_BIG, atk: 10, health: 10, techLevel: 2 })],
+    [m({ cardId: FIXTURE_SMALL, atk: 1, health: 1, techLevel: 1 })],
+    { myHero: FIXTURE_HERO_A, oppHero: FIXTURE_HERO_B, myTier: 2, oppTier: 1 },
+    iterations,
+    30_000,
+  );
+  assert.ok(r, '预算充足时 raced 必须拿到官方引擎结果');
+  assert.equal(r.engine, 'pro');
+  assert.equal(r.win + r.tie + r.loss, iterations);
+  assert.equal(r.win, iterations);
+});
+
+test('bgSimPro: simulateBattleProRaced 交互超时 → null 并作废作业，worker 不再空占', async (t) => {
+  configureOfflineCards(t);
+  setBgSimProEnabled(true);
+  // 预热一次成功模拟：让 worker 就绪，排除冷启动路径（那走的是排队/初始化逻辑）
+  const warm = await simulateBattlePro(
+    [m({ cardId: FIXTURE_BIG, atk: 10, health: 10 })],
+    [m({ cardId: FIXTURE_SMALL, atk: 1, health: 1 })],
+    { myHero: FIXTURE_HERO_A, oppHero: FIXTURE_HERO_B },
+    8,
+  );
+  assert.ok(warm, '预热模拟必须成功');
+  const before = debugBgSimProState();
+  // 1ms 交互超时下 worker 消息往返必然来不及：raced 立即结 null
+  const raced = await simulateBattleProRaced(
+    [m({ cardId: FIXTURE_BIG, atk: 10, health: 10 })],
+    [m({ cardId: FIXTURE_SMALL, atk: 1, health: 1 })],
+    { myHero: FIXTURE_HERO_A, oppHero: FIXTURE_HERO_B },
+    2000,
+    1,
+  );
+  assert.equal(raced, null, '交互超时必须立即返回 null（调用方回退 basic）');
+  const after = debugBgSimProState();
+  assert.ok(
+    after.generation > before.generation,
+    '交互超时必须作废在跑作业（升代次 + terminate），不能让 worker 空烧至 90s 硬超时',
+  );
+  // 作废后调度未被卡死：新任务在新代次 worker 上照常成功
+  const iterations = 16;
+  const next = await simulateBattlePro(
+    [m({ cardId: FIXTURE_BIG, atk: 10, health: 10, techLevel: 2 })],
+    [m({ cardId: FIXTURE_SMALL, atk: 1, health: 1, techLevel: 1 })],
+    { myHero: FIXTURE_HERO_A, oppHero: FIXTURE_HERO_B, myTier: 2, oppTier: 1 },
+    iterations,
+  );
+  assert.ok(next, '作废旧作业后新任务必须能在新代次 worker 上完成');
+  assert.equal(next.engine, 'pro');
+  assert.equal(next.win + next.tie + next.loss, iterations);
 });

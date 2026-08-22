@@ -107,6 +107,9 @@ function bgEnvFixture(): string[] {
     P('        tag=CONTROLLER value=2'),
     P('        tag=CARDTYPE value=PLAYER'),
     P('        tag=PLAYER_ID value=2'),
+    P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_MURLOC value=1'),
+    P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_BEAST value=1'),
+    P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_PIRATE value=1'),
     // GameType 尽早出现，便于后续 zone/tag 走战棋路径
     G('GameType=GT_BATTLEGROUNDS'),
     G('FormatType=FT_WILD'),
@@ -153,6 +156,7 @@ test('tracker: BG env anomaly + myTrinkets + seenRaces + opp hero trinkets', () 
 
   assert.ok(bg!.seenRaces);
   assert.deepEqual(bg!.seenRaces, ['BEAST', 'MURLOC']);
+  assert.deepEqual(bg!.availableRaces, ['BEAST', 'MURLOC', 'PIRATE']);
 
   const opp = bg!.heroes.find((h) => h.heroCardId === 'TB_BaconShop_HERO_02');
   assert.ok(opp);

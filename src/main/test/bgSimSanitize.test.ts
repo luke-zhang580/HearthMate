@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { simulateBattle } from '../bgSim';
-import { MAX_SIM_BOARD_SIZE, MAX_SIM_STAT, parseSimBattlePayload, sanitizeSimBoard, sanitizeSimHealth, sanitizeSimHeroId, sanitizeSimIterations, sanitizeSimPositiveInt, simBoardHasMegaWindfury, simDamageCapKnown, simKnownHealth, simProAllowed, simProResultReady } from '../bgSimSanitize';
+import { MAX_SIM_BOARD_SIZE, MAX_SIM_STAT, parseSimBattlePayload, sanitizeSimBoard, sanitizeSimHealth, sanitizeSimHeroId, sanitizeSimIterations, sanitizeSimPositiveInt, simBoardHasMegaWindfury, simDamageCapKnown, simKnownHealth, simProAllowed, simProResultReady, boardToSimPayload } from '../bgSimSanitize';
 
 const SEED = 1;
 
@@ -33,6 +33,11 @@ test('sanitizeSimBoard: 全部关键词经净化后保留（含 venomous）', ()
   assert.equal(m.megaWindfury, true);
   assert.equal(m.cost, 3);
   assert.equal(m.techLevel, 4);
+  const mapped = boardToSimPayload([{ cardId: 'X', atk: undefined, health: 2, cleave: true, megaWindfury: true }]);
+  assert.equal(mapped[0].atk, 0);
+  assert.equal(mapped[0].health, 2);
+  assert.equal(mapped[0].cleave, true);
+  assert.equal(mapped[0].megaWindfury, true);
 });
 
 test('sanitizeSimBoard: 丢掉 venomous 会把毒性 1/1 vs 大体格打成全负', () => {
@@ -95,6 +100,8 @@ test('parseSimBattlePayload：非对象当空盘；字段钳制', () => {
   assert.equal(parsed.myHero, 'TB_BaconShop_HERO_01');
   assert.equal(parsed.currentTurn, 3);
   assert.equal(parsed.numberOfPlayersAlive, 8);
+  assert.equal(parsed.searchBest, false);
+  assert.equal(parseSimBattlePayload({ searchBest: true }).searchBest, true);
   assert.equal(simBoardHasMegaWindfury(parsed.mine, parsed.opp), true);
   assert.equal(simProAllowed(parsed.mine, parsed.opp), false);
   assert.equal(simProAllowed([], []), true);

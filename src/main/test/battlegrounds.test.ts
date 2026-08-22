@@ -691,7 +691,7 @@ test('gameOver 清战棋模拟防抖：结束后防抖回调不再触发', async
   tracker.resetSession();
 });
 
-test('parser: ranked game emits PLAY-minion ATK but still filters HEALTH', () => {
+test('parser: ranked game emits PLAY-minion ATK and HEALTH', () => {
   const parser = new PowerLogParser();
   const events: PowerEvent[] = [];
   parser.onEvent = (e) => events.push(e);
@@ -717,7 +717,10 @@ test('parser: ranked game emits PLAY-minion ATK but still filters HEALTH', () =>
     combatTags.some((e) => e.tag === 'ATK' && e.value === 3),
     'ranked PLAY minion ATK is needed for attack-on-board',
   );
-  assert.ok(!combatTags.some((e) => e.tag === 'HEALTH'), 'ranked MINION HEALTH must not emit');
+  assert.ok(
+    combatTags.some((e) => e.tag === 'HEALTH' && e.value === 7),
+    'ranked PLAY minion HEALTH is needed for board ATK/HP',
+  );
 });
 
 test('tracker: bgVM heroes hp/armor/tier/place + lastBoard; ranked null', () => {
@@ -1047,4 +1050,128 @@ test('tracker: Buddy 两只计入 triplesNear，不被当成英雄', () => {
   );
   assert.deepEqual(tracker.bgVM()?.triplesNear?.map((x) => x.cardId), [buddy]);
   assert.ok(!tracker.bgVM()?.heroes.some((h) => h.heroCardId === buddy));
+});
+
+/** 双方阵容齐备的战斗前夹具（可注入异常实体）：与 bgSimCapture 首例同构 */
+function bgCombatLinesWithAnomaly(anomalyCardId?: string): string[] {
+  return [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('        tag=ZONE value=PLAY'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CONTROLLER value=1'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=PLAYER_ID value=1'),
+    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+    P('        tag=CONTROLLER value=2'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=PLAYER_ID value=2'),
+    ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+    ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+    G('GameType=GT_BATTLEGROUNDS'),
+    G('FormatType=FT_WILD'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=RivalA#1'),
+    ...(anomalyCardId
+      ? fullEntity(19, anomalyCardId, 'SETASIDE', 1, 'BATTLEGROUND_ANOMALY')
+      : []),
+    P('TAG_CHANGE Entity=2 tag=PLAYER_TECH_LEVEL value=3 '),
+    P('TAG_CHANGE Entity=3 tag=PLAYER_TECH_LEVEL value=2 '),
+    P('TAG_CHANGE Entity=2 tag=NEXT_OPPONENT_PLAYER_ID value=2 '),
+    ...fullEntity(20, 'BG_MY_A', 'PLAY', 1, 'MINION', { ATK: 5, HEALTH: 4 }),
+    P('TAG_CHANGE Entity=GameEntity tag=TURN value=5'),
+    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=0'),
+    P('TAG_CHANGE Entity=RivalA#1 tag=CURRENT_PLAYER value=1'),
+    ...fullEntity(50, 'BG_OPP_A', 'PLAY', 2, 'MINION', { ATK: 3, HEALTH: 3 }),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    // 回到我方回合：提交对手盘面归属并触发模拟刷新（与 bgSimCapture 夹具同构）
+    P('TAG_CHANGE Entity=GameEntity tag=TURN value=6'),
+    P('TAG_CHANGE Entity=RivalA#1 tag=CURRENT_PLAYER value=0'),
+    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+  ];
+}
+
+test('tracker: 白名单外异常 fail-close——隐藏概率并给出 anomaly 原因（P0-2）', async () => {
+  const tracker = new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
+  // BG27_Anomaly_000 不在官方引擎白名单内（引擎源码无该分支）
+  tracker.feedPower(bgCombatLinesWithAnomaly('BG27_Anomaly_000'), false);
+  const bg = tracker.bgVM();
+  assert.ok(bg);
+  assert.equal(bg!.anomaly?.cardId, 'BG27_Anomaly_000', '异常展示不受 fail-close 影响');
+  assert.equal(
+    bg!.simUnsupportedReason,
+    'anomaly',
+    '无法确认引擎支持度的异常必须按 Dark Gift 先例隐藏概率并给出原因标签',
+  );
+  assert.ok(!bg!.simResult, '白名单外异常不得输出任何引擎的概率');
+  assert.equal(bg!.simTiers, undefined, 'fail-close 路径不保留模拟等级（禁用重摆）');
+  // 异步 pro 链路（若有）结算后仍必须保持隐藏
+  await new Promise((resolve) => setImmediate(resolve));
+  const settled = tracker.bgVM();
+  assert.equal(settled!.simUnsupportedReason, 'anomaly');
+  assert.ok(!settled!.simResult);
+});
+
+test('tracker: 白名单内异常——basic 占位与回退一律隐藏，只等 pro（P0-2）', async () => {
+  const tracker = new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
+  // BG27_Anomaly_802 在官方引擎白名单内（战吼/亡语双倍分支）
+  tracker.feedPower(bgCombatLinesWithAnomaly('BG27_Anomaly_802'), false);
+  const bg = tracker.bgVM();
+  assert.ok(bg);
+  assert.ok(bg!.myCombatBoard, '战斗快照管线必须已运行（非因数据缺失而无结果）');
+  assert.equal(bg!.anomaly?.cardId, 'BG27_Anomaly_802');
+  assert.equal(bg!.simUnsupportedReason, undefined, '白名单内异常不是 unsupported，pro 可跑');
+  assert.ok(bg!.simTiers, '模拟上下文保留（重摆走 pro 路径仍可用）');
+  assert.ok(!bg!.simResult, 'basic 不建模异常：占位结果必须隐藏');
+  // 单测环境 pro 未启用 → 异步返回 null：异常局禁止回退 basic，必须保持隐藏
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  const settled = tracker.bgVM();
+  assert.equal(settled!.simUnsupportedReason, undefined);
+  assert.ok(!settled!.simResult, 'pro 失败/不可用时异常局不得回退出系统性错误的 basic 估算');
+});
+
+/** 无异常对照组：同一夹具下 basic 占位正常出概率（防上面两例因夹具缺数据假绿） */
+test('tracker: 无异常对照——同夹具 basic 占位正常输出（含 trinketsUnknown 标注）', () => {
+  const tracker = new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
+  tracker.feedPower(bgCombatLinesWithAnomaly(undefined), false);
+  const bg = tracker.bgVM();
+  assert.ok(bg);
+  assert.ok(bg!.simResult, '对照组必须出 basic 占位概率，证明夹具本身数据齐备');
+  assert.equal(bg!.simResult!.engine, 'basic');
+  assert.equal(
+    bg!.simResult!.trinketsUnknown,
+    true,
+    '对手饰品不可见即不可证明不存在：结果必须标注乐观偏差（P3-31）',
+  );
+});
+
+test('tracker: 战棋金币 / 下回合 / 血宝石 / 商店 / 生命曲线 / 战网名', () => {
+  const db = bgTripleDb(['BG_SHOP_MINION', 'BG_HAND']);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgShopLines(),
+      ...fullEntity(19, 'BG_HAND', 'HAND', 1, 'MINION'),
+      ...fullEntity(12, 'TB_BaconShopBob', 'PLAY', 3, 'HERO'),
+      ...fullEntity(50, 'BG_SHOP_MINION', 'PLAY', 3, 'MINION'),
+      P('TAG_CHANGE Entity=2 tag=RESOURCES value=7'),
+      P('TAG_CHANGE Entity=2 tag=BACON_NUM_GOLD_NEXT_TURN value=8'),
+      P('TAG_CHANGE Entity=2 tag=BACON_BLOODGEMBUFFATKVALUE value=2'),
+      P('TAG_CHANGE Entity=2 tag=BACON_BLOODGEMBUFFHEALTHVALUE value=3'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  const bg = tracker.bgVM();
+  assert.ok(bg);
+  assert.equal(bg!.gold, 7);
+  assert.equal(bg!.goldNext, 8);
+  assert.equal(bg!.bloodGemAtk, 2);
+  assert.equal(bg!.bloodGemHealth, 3);
+  assert.ok(bg!.shop?.some((m) => m.cardId === 'BG_SHOP_MINION'));
+  assert.ok((bg!.hpCurve?.length ?? 0) >= 1);
+  assert.equal(bg!.heroes.find((h) => h.isMine)?.playerName, 'Me#123');
 });

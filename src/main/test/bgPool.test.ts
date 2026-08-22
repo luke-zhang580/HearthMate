@@ -133,6 +133,7 @@ test('tracker: bgPoolVM null outside BG; non-empty in GT_BATTLEGROUNDS', () => {
   assert.equal(t1!.minions.length, 1);
   assert.equal(t1!.minions[0].cardId, 'BG_M1');
   assert.deepEqual(t1!.minions[0].races, ['BEAST']);
+  assert.equal(t1!.minions[0].remaining, 16);
 
   // memo：输入不变（同一 byTier 缓存）时返回同一 VM 引用（buildState 每拍调用不重建）
   assert.equal(bg.bgPoolVM(), pool, '卡库未重载时应复用同一 VM 对象');
@@ -147,4 +148,41 @@ test('tracker: bgPoolVM null outside BG; non-empty in GT_BATTLEGROUNDS', () => {
   assert.equal(pool2!.tiers.length, 1);
   assert.equal(pool2!.tiers[0].tier, 2);
   assert.equal(pool2!.tiers[0].minions[0].cardId, 'BG_M2');
+});
+
+test('tracker: 战棋 PLAY 随从计入池已见并减少估余；Bob 商店不计', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    card({ id: 'BG_M1', name: '池随从', techLevel: 1, races: ['BEAST'], bgPool: true, cost: 0 }),
+    card({ id: 'TB_BaconShop_HERO_01', name: '英雄甲', cost: 0 }),
+    card({ id: 'TB_BaconShopBob', name: '鲍勃', cost: 0 }),
+  ]);
+  const bg = new Tracker(db, () => defaultSettings('zh-CN'));
+  bg.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CONTROLLER value=1'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=1'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CONTROLLER value=2'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=2'),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      ...fullEntity(11, 'TB_BaconShopBob', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Bob'),
+      ...fullEntity(40, 'BG_M1', 'PLAY', 1, 'MINION'),
+      ...fullEntity(41, 'BG_M1', 'PLAY', 2, 'MINION'),
+    ],
+    false,
+  );
+  const row = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
+  assert.ok(row);
+  assert.equal(row!.seen, 1, 'Bob 商店那只不计，只计玩家 1 的 PLAY');
+  assert.equal(row!.remaining, 15);
 });

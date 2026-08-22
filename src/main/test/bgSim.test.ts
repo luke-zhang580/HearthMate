@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   getBgDamageCap,
+  Lcg,
   MAX_SIM_ITERATIONS,
   setBgSimPlaceholderMode,
   simulateBattle,
@@ -305,4 +306,48 @@ test('summarizeSimResult: 极小非零概率保留 0.01% 精度且总和保持 1
   assert.equal(summary.win + summary.tie + summary.loss, 100);
   assert.equal(summary.lethalFor, 0.05);
   assert.equal(summary.lethalAgainst, 99.95);
+});
+
+test('Lcg.nextInt: 拒绝采样锁算法——与参考实现逐值一致、范围合法、同种子可复现', () => {
+  // 参考实现：文档化的拒绝采样算法（丢弃最后一个不完整分段再取模）。
+  // 用并行 Lcg 复算，锁死 nextInt 的具体算法而不只是分布性质。
+  const reference = (seedState: Lcg, n: number): number => {
+    if (n <= 1) return 0;
+    const limit = 4294967296 - (4294967296 % n);
+    let v = seedState.next();
+    while (v >= limit) v = seedState.next();
+    return v % n;
+  };
+  for (const n of [2, 3, 5, 7, 13]) {
+    const actual = new Lcg(SEED);
+    const expected = new Lcg(SEED);
+    for (let i = 0; i < 2000; i++) {
+      const value = actual.nextInt(n);
+      assert.equal(value, reference(expected, n));
+      assert.ok(value >= 0 && value < n, `nextInt(${n}) 必须落在 [0, ${n})`);
+    }
+  }
+  // n<=1 恒 0；同种子两次跑出完全相同序列（模拟可复现性依赖这一点）
+  assert.equal(new Lcg(SEED).nextInt(1), 0);
+  assert.equal(new Lcg(SEED).nextInt(0), 0);
+  const a = new Lcg(123);
+  const b = new Lcg(123);
+  for (let i = 0; i < 500; i++) assert.equal(a.nextInt(7), b.nextInt(7));
+});
+
+test('Lcg.nextInt: 大样本分布无系统性偏差（各桶接近等概率）', () => {
+  const n = 6;
+  const draws = 60_000;
+  const buckets = Array(n).fill(0) as number[];
+  const rng = new Lcg(SEED);
+  for (let i = 0; i < draws; i++) buckets[rng.nextInt(n)]++;
+  const expected = draws / n;
+  for (let i = 0; i < n; i++) {
+    // ±4%：远宽于随机波动（σ≈91），但足以在算法回退成裸取模且引入
+    // 可观测偏差时报警（回归哨兵，非统计学检验）
+    assert.ok(
+      Math.abs(buckets[i] - expected) < expected * 0.04,
+      `bucket ${i} = ${buckets[i]}，偏离等概率期望 ${expected} 超过 4%`,
+    );
+  }
 });
