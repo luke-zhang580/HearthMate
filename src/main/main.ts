@@ -419,10 +419,13 @@ import {
 } from './version';
 import { hsWindowCenterKnown } from './windowBounds';
 import type { AppSettings, AppState, DeckVM, OppVM } from './types';
+import { createAppContext } from './mainContext';
 
 const SMOKE = process.argv.includes('--smoke');
 const smokeResultFile = parseSmokeResultFile(process.argv);
-let smokeUserDataDir = '';
+
+/** 主进程运行时状态：bootstrap 起存在；stores 在 onAppReady 写入。 */
+const appCtx = createAppContext();
 
 function scheduleSmokeUserDataCleanup(target: string): void {
   if (!smokeCleanupHasTarget(target)) return;
@@ -444,13 +447,13 @@ if (smokeShouldNoteRenderer(SMOKE)) {
   // 环境变量仅指定父目录；永不递归删除调用方给出的路径。
   const parent = smokeUserDataParent(process.env.HEARTHMATE_SMOKE_USER_DATA, os.tmpdir());
   fs.mkdirSync(parent, { recursive: true });
-  smokeUserDataDir = fs.mkdtempSync(path.join(parent, 'hearthmate-smoke-'));
-  app.setPath('userData', smokeUserDataDir);
+  appCtx.smokeUserDataDir = fs.mkdtempSync(path.join(parent, 'hearthmate-smoke-'));
+  app.setPath('userData', appCtx.smokeUserDataDir);
   // 独立 Node 子进程等待本进程完全退出后重试删除，避开 Chromium 的延迟文件锁。
-  scheduleSmokeUserDataCleanup(smokeUserDataDir);
+  scheduleSmokeUserDataCleanup(appCtx.smokeUserDataDir);
   process.once('exit', () => {
     try {
-      fs.rmSync(smokeUserDataDir, { recursive: true, force: true });
+      fs.rmSync(appCtx.smokeUserDataDir, { recursive: true, force: true });
     } catch {
       /* 退出清理失败不覆盖 smoke 结果 */
     }
@@ -467,100 +470,11 @@ const UPDATE_CHECK_MAX_BYTES = 2 * 1024 * 1024;
 const TRAY_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR42mO4sj7rPyWYYdSAUQNGDRguBgAAnxHsH5bn4tsAAAAASUVORK5CYII=';
 
-let settings: SettingsStore;
-let i18n: I18n;
-let cardsDb: CardsDb;
-let metaStats: MetaStatsDb;
-/** Firestone 公开统计服务（可选） */
-let cloudStats: CloudStatsService | null = null;
-let firestonePack: FirestonePack | undefined;
-let cloudBgHeroes: Map<string, BgHeroCloudStat> | null = null;
-let bgLeaderboardRows: BgLeaderboardRow[] = [];
-let bgLeaderboardFetchedAt = 0;
-let arenaPatchStartMs: number | undefined;
-let arenaSeasonCache:
-  | {
-      games: number;
-      wins: number;
-      losses: number;
-      avgWins?: number;
-      avgScore?: number;
-      highWins: number;
-      startTs: number;
-    }
-  | undefined;
-let cloudArenaCards: Map<string, ArenaCardCloudStat> | null = null;
-let cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
-let cloudArenaClassNormal = new Map<string, Map<string, ArenaCardCloudStat>>();
-let cloudArenaClassUg = new Map<string, Map<string, ArenaCardCloudStat>>();
-let cloudArenaClassOverviewNormal: Map<string, ArenaClassCloudStat> | null = null;
-let cloudArenaClassOverviewUg: Map<string, ArenaClassCloudStat> | null = null;
-let arenaClassFetchKey: string | null = null;
-let cloudArchetypes: Map<string, ConstructedArchetypeCloudStat> | null = null;
-let cloudConstructedLoaded = false;
-let cloudConstructedSelection: CloudStatsService['constructedSelection'];
-let cloudStatsUpdatedAt: number | undefined;
-let cloudStatsFetchedAt: number | undefined;
-let cloudRefreshTimer: ReturnType<typeof setInterval> | null = null;
-let cloudDeckRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-let cloudConstructedDeckKey = '';
-let cloudRefreshGeneration = 0;
-/** 实验性只读内存侧车 */
-let memoryReader: MemoryReaderService | null = null;
-let cloudStartupTimer: ReturnType<typeof setTimeout> | null = null;
-let tracker: Tracker;
-let matches: MatchStore;
-let deckLib: DeckLibrary;
-let arenaStore: ArenaStore;
-let arenaParser: ArenaLogParser;
-let arenaContainsTimer: ReturnType<typeof setTimeout> | null = null;
-let arenaContainsGeneration = 0;
-let arenaRevision = 0;
-let matchesRevision = 0;
-let watcher: LogWatcher | null = null;
-let hsProcessRunning = false;
-let hsProcessCheckInFlight = false;
-let hsProcessDetectionError = false;
-let logConfigChanged = false;
-let logConfigError: string | undefined;
-/** 真正退出中（避免托盘 hide 与 quit 互相死循环） */
-let isQuitting = false;
-let tray: Tray | null = null;
-/** 上一帧 myTurn，用于回合闪烁检测 */
-let lastMyTurn = false;
-/** 上一帧 inGame，用于 OBS 自动录制起停 */
-let lastInGame = false;
-/** 炉石强退后必须先观察到 tracker 清场，防止重启时旧 inGame 状态重新开录。 */
-let obsAwaitingFreshGameState = false;
-let updateAvailable: string | undefined;
-let clipboardTimer: ReturnType<typeof setInterval> | null = null;
-/** 当前剪贴板轮询间隔，避免无谓重建 timer */
-let clipboardPollInterval = 0;
-let lastClipboardText = '';
-let updateCheckScheduled = false;
-let updateCheckTimer: ReturnType<typeof setTimeout> | null = null;
-let obsClient: ObsClient | null = null;
-let obsStopTimer: ReturnType<typeof setTimeout> | null = null;
-let obsQuitSettled = false;
-let twitchBot: TwitchBot | null = null;
-let httpOverlay: HttpOverlayServer | null = null;
-let httpOverlayTokenFile = '';
-/** HTTP overlay 启动失败标记（端口占用等） */
-let httpOverlayFailed = false;
-let httpOverlayReadyTimer: ReturnType<typeof setTimeout> | null = null;
-let hsCheckTimer: ReturnType<typeof setInterval> | null = null;
-let smokeExitTimer: ReturnType<typeof setTimeout> | null = null;
-const smokeReadyContents = new WeakSet<WebContents>();
-let smokePendingContents: Set<WebContents> | null = null;
-let smokeFinished = false;
-/** 退出清理只跑一次（before-quit / will-quit 都可能进） */
-let didShutdown = false;
-
 function finishSmoke(ok: boolean, detail?: string): void {
-  if (smokeFinishShouldSkip(SMOKE, smokeFinished)) return;
-  smokeFinished = true;
-  if (hasActiveTimer(smokeExitTimer)) clearTimeout(smokeExitTimer);
-  smokeExitTimer = null;
+  if (smokeFinishShouldSkip(SMOKE, appCtx.smokeFinished)) return;
+  appCtx.smokeFinished = true;
+  if (hasActiveTimer(appCtx.smokeExitTimer)) clearTimeout(appCtx.smokeExitTimer);
+  appCtx.smokeExitTimer = null;
   let finalOk = ok;
   const message = smokeResultFileBody(ok, detail);
   if (smokeResultFilePresent(smokeResultFile)) {
@@ -576,9 +490,9 @@ function finishSmoke(ok: boolean, detail?: string): void {
 }
 
 function noteSmokeRendererReady(contents: WebContents): void {
-  smokeReadyContents.add(contents);
-  smokePendingContents?.delete(contents);
-  if (smokePendingCleared(smokePendingContents)) {
+  appCtx.smokeReadyContents.add(contents);
+  appCtx.smokePendingContents?.delete(contents);
+  if (smokePendingCleared(appCtx.smokePendingContents)) {
     if (runningPackagedBuild(app.isPackaged)) {
       const sidecar = resolveSidecarManifest(path.join(process.resourcesPath, 'sidecar'));
       if (smokePackagedSidecarMissing(app.isPackaged, sidecar)) {
@@ -591,17 +505,14 @@ function noteSmokeRendererReady(contents: WebContents): void {
 }
 
 function resolveHsDir(): string {
-  return pickHsInstallDir(hsInstallCandidates(settings.all.hsPath), (p) => fs.existsSync(p));
+  return pickHsInstallDir(hsInstallCandidates(appCtx.settings.all.hsPath), (p) => fs.existsSync(p));
 }
 
-/** 对手重逢战绩缓存：仅在 oppName 变化或新战绩写入时重算 */
-let rematchCache: { name: string; history?: { wins: number; losses: number } } | null = null;
-
 function rematchHistory(oppName: string): { wins: number; losses: number } | undefined {
-  if (rematchCacheHit(rematchCache, oppName)) return rematchCache.history;
+  if (rematchCacheHit(appCtx.rematchCache, oppName)) return appCtx.rematchCache.history;
   // matches.list() 仅含已结束对局，天然排除进行中对局
-  const history = rematchHistoryFrom(matches.list(), oppName);
-  rematchCache = { name: oppName, history };
+  const history = rematchHistoryFrom(appCtx.matches.list(), oppName);
+  appCtx.rematchCache = { name: oppName, history };
   return history;
 }
 
@@ -610,7 +521,7 @@ function bundledDataFiles(fileName: string): string[] {
 }
 
 function buildOppState(): OppVM {
-  const opp = tracker.oppVM();
+  const opp = appCtx.tracker.oppVM();
   if (!oppHasName(opp.name)) return opp;
   const history = rematchHistory(opp.name);
   return withOptionalHistory(opp, history);
@@ -621,7 +532,7 @@ function buildOppState(): OppVM {
  * SECRET_PLACEHOLDER（'••••••'）占位（为空则空串），真实密钥仅主进程持有。
  */
 function redactedSettings(): AppSettings {
-  return redactSettings(settings.all);
+  return redactSettings(appCtx.settings.all);
 }
 
 /** 主播模式脱敏文案（i18n 解析后交给纯函数；{n} 为序号占位） */
@@ -630,22 +541,19 @@ function streamerMaskLabels(): {
   opponentN: (n: number) => string;
   myName?: string;
 } {
-  const opponent = i18n.t('mask.opponent', '对手');
-  const tpl = i18n.t('mask.opponentN', '对手 {n}');
+  const opponent = appCtx.i18n.t('mask.opponent', '对手');
+  const tpl = appCtx.i18n.t('mask.opponentN', '对手 {n}');
   return {
     opponent,
     opponentN: (n: number) => formatMaskOpponentN(tpl, n),
-    myName: tracker?.localPlayerName,
+    myName: appCtx.tracker?.localPlayerName,
   };
 }
 
-/** state 单调序号：渲染端/preload 用它丢弃乱序到达的旧快照（防"旧盖新"） */
-let stateSeq = 0;
-
 async function refreshBgLeaderboard(): Promise<void> {
   const now = Date.now();
-  if (now - bgLeaderboardFetchedAt < 30 * 60 * 1000) return;
-  bgLeaderboardFetchedAt = now;
+  if (now - appCtx.bgLeaderboardFetchedAt < 30 * 60 * 1000) return;
+  appCtx.bgLeaderboardFetchedAt = now;
   try {
     const pages = await Promise.allSettled(
       BG_LEADERBOARD_REGIONS.map((region) =>
@@ -668,7 +576,7 @@ async function refreshBgLeaderboard(): Promise<void> {
       }
     }
     if (merged.length) {
-      bgLeaderboardRows = merged;
+      appCtx.bgLeaderboardRows = merged;
       broadcast();
     }
   } catch {
@@ -678,36 +586,36 @@ async function refreshBgLeaderboard(): Promise<void> {
 
 function withDeckRecord(deck: DeckVM | null): DeckVM | null {
   if (!deck?.code) return deck;
-  const recs = matches.list().filter((m) => matchesShareDeckList(m.deckCode, deck.code));
+  const recs = appCtx.matches.list().filter((m) => matchesShareDeckList(m.deckCode, deck.code));
   const wl = matchWlOf(recs);
   if (!wl.total) return deck;
   return { ...deck, record: { w: wl.w, l: wl.l, rate: wl.rate } };
 }
 
 function buildState(): AppState {
-  const deck = withDeckRecord(tracker.deckVM());
+  const deck = withDeckRecord(appCtx.tracker.deckVM());
   scheduleConstructedDeckRefresh(deck);
-  let bg = tracker.bgVM();
+  let bg = appCtx.tracker.bgVM();
   // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
   if (instancePresent(bg)) {
-    bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, cloudBgHeroes));
-    const memShop = memoryReader?.current?.bgShop;
+    bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, appCtx.cloudBgHeroes));
+    const memShop = appCtx.memoryReader?.current?.bgShop;
     if (memShop?.length) {
       bg = {
         ...bg,
         shop: memShop.map((id) => {
-          const card = cardsDb.getByAlias(id);
+          const card = appCtx.cardsDb.getByAlias(id);
           return { cardId: id, name: card?.name ?? id, cost: card?.cost ?? 0 };
         }),
       };
     }
-    const memRaces = memoryReader?.current?.bgRaces;
+    const memRaces = appCtx.memoryReader?.current?.bgRaces;
     if (memRaces?.length && !bg.availableRaces?.length) {
       bg = { ...bg, availableRaces: memRaces };
     }
-    if (bgLeaderboardRows.length) {
+    if (appCtx.bgLeaderboardRows.length) {
       const names = bg.heroes.filter((h) => !h.isMine).map((h) => h.playerName);
-      const mmr = lookupOppMmr(bgLeaderboardRows, names);
+      const mmr = lookupOppMmr(appCtx.bgLeaderboardRows, names);
       if (mmr.length) bg = { ...bg, oppMmr: mmr };
     }
     void refreshBgLeaderboard();
@@ -716,33 +624,33 @@ function buildState(): AppState {
   let cloud: AppState['cloud'] = null;
   // 数据源降级徽标（P2-20c）：云开启且任一端点降级时必须可见——
   // 即使全部端点无数据（cloud 本会是 null），也要挂出 degraded 供 UI 提示
-  const cloudIsDegraded = settings.all.cloudStatsEnabled && !!cloudStats?.cloudDegraded();
+  const cloudIsDegraded = appCtx.settings.all.cloudStatsEnabled && !!appCtx.cloudStats?.cloudDegraded();
   if (
     cloudStateShouldAttach(
-      settings.all.cloudStatsEnabled,
-      cloudMapSize(cloudArchetypes),
-      cloudConstructedLoaded,
+      appCtx.settings.all.cloudStatsEnabled,
+      cloudMapSize(appCtx.cloudArchetypes),
+      appCtx.cloudConstructedLoaded,
     )
   ) {
     cloud = {};
-    const archetypesMap = cloudMapIfNonEmpty(cloudArchetypes);
+    const archetypesMap = cloudMapIfNonEmpty(appCtx.cloudArchetypes);
     if (instancePresent(archetypesMap)) {
       cloud.archetypes = cloudArchetypesRecord(archetypesMap);
     }
-    if (cloudConstructedSliceShouldAttach(cloudConstructedLoaded)) {
+    if (cloudConstructedSliceShouldAttach(appCtx.cloudConstructedLoaded)) {
       cloud.constructed = cloudConstructedView({
         format: CONSTRUCTED_FORMAT,
-        rank: settings.all.constructedRank,
-        time: settings.all.constructedTime,
-        updatedAt: cloudStatsUpdatedAt,
-        fetchedAt: cloudStatsFetchedAt,
-        selection: cloudConstructedSelection,
+        rank: appCtx.settings.all.constructedRank,
+        time: appCtx.settings.all.constructedTime,
+        updatedAt: appCtx.cloudStatsUpdatedAt,
+        fetchedAt: appCtx.cloudStatsFetchedAt,
+        selection: appCtx.cloudConstructedSelection,
       });
     }
   }
-  if (settings.all.cloudStatsEnabled) {
-    const ugLadder = arenaClassLadderOf(cloudArenaClassOverviewUg);
-    const nrmLadder = arenaClassLadderOf(cloudArenaClassOverviewNormal);
+  if (appCtx.settings.all.cloudStatsEnabled) {
+    const ugLadder = arenaClassLadderOf(appCtx.cloudArenaClassOverviewUg);
+    const nrmLadder = arenaClassLadderOf(appCtx.cloudArenaClassOverviewNormal);
     if (ugLadder.length || nrmLadder.length) {
       (cloud ??= {}).arenaClasses = {
         ...(ugLadder.length ? { underground: ugLadder } : {}),
@@ -754,86 +662,86 @@ function buildState(): AppState {
     (cloud ??= {}).degraded = true;
   }
   const state: AppState = {
-    seq: ++stateSeq,
-    arenaRevision,
-    matchesRevision,
-    lang: settings.all.lang,
-    i18n: i18n.all,
+    seq: ++appCtx.stateSeq,
+    arenaRevision: appCtx.arenaRevision,
+    matchesRevision: appCtx.matchesRevision,
+    lang: appCtx.settings.all.lang,
+    i18n: appCtx.i18n.all,
     settings: redactedSettings(),
     hs: {
       appVersion: readAppVersion(),
       hsPath: hsPathIfKnown(resolveHsDir()),
-      logsDir: watcher?.logsDir,
-      scene: tracker?.scene,
-      processRunning: hsProcessRunning,
-      processDetectionError: hsProcessDetectionError,
-      logConfigChanged,
-      logConfigError,
-      updateAvailable,
+      logsDir: appCtx.watcher?.logsDir,
+      scene: appCtx.tracker?.scene,
+      processRunning: appCtx.hsProcessRunning,
+      processDetectionError: appCtx.hsProcessDetectionError,
+      logConfigChanged: appCtx.logConfigChanged,
+      logConfigError: appCtx.logConfigError,
+      updateAvailable: appCtx.updateAvailable,
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
       obsConnected: whenEnabled(
-        settings.all.obsEnabled,
-        obsClientConnected(obsClient?.isConnected),
+        appCtx.settings.all.obsEnabled,
+        obsClientConnected(appCtx.obsClient?.isConnected),
       ),
       // 他人已在 OBS 录像（本端不认领不打断，P3-28）：仅提示位，未启用 OBS 时缺省
       obsForeignRecording: whenEnabled(
-        settings.all.obsEnabled,
-        obsForeignRecordingFlag(obsClient?.isForeignRecording),
+        appCtx.settings.all.obsEnabled,
+        obsForeignRecordingFlag(appCtx.obsClient?.isForeignRecording),
       ),
       extraDeckWindowReady: extraDeckWindowReady(),
       twitchConnected: whenEnabled(
-        settings.all.twitchEnabled,
-        twitchBotConnected(twitchBot?.connected),
+        appCtx.settings.all.twitchEnabled,
+        twitchBotConnected(appCtx.twitchBot?.connected),
       ),
       // 带 token 的地址不再广播（悬浮层窗口/截图无需知道）；就绪态供状态页展示，
       // 主窗口用 get-http-overlay-url 按需取完整 URL
       httpOverlayReady: whenEnabled(
-        settings.all.httpOverlayEnabled,
-        httpOverlayListenReady(httpOverlayFailed, httpOverlay?.url),
+        appCtx.settings.all.httpOverlayEnabled,
+        httpOverlayListenReady(appCtx.httpOverlayFailed, appCtx.httpOverlay?.url),
       ),
-      cloudStatsUpdatedAt,
+      cloudStatsUpdatedAt: appCtx.cloudStatsUpdatedAt,
       memReader: whenEnabled(
-        settings.all.memoryReaderEnabled,
-        memoryReaderStateOrDetached(memoryReader?.current),
+        appCtx.settings.all.memoryReaderEnabled,
+        memoryReaderStateOrDetached(appCtx.memoryReader?.current),
       ),
       arenaOffer: buildArenaOffer(),
-      arenaSeason: arenaSeasonCache,
+      arenaSeason: appCtx.arenaSeasonCache,
     },
     cardsDb: {
-      status: cardsDb.status,
-      locale: cardsDb.locale,
-      count: cardsDb.count,
-      error: cardsDb.error,
-      relatedError: cardsDb.lastRelatedError,
-      ...(cardsDb.firestoneVersion
+      status: appCtx.cardsDb.status,
+      locale: appCtx.cardsDb.locale,
+      count: appCtx.cardsDb.count,
+      error: appCtx.cardsDb.error,
+      relatedError: appCtx.cardsDb.lastRelatedError,
+      ...(appCtx.cardsDb.firestoneVersion
         ? {
             firestone: {
-              version: cardsDb.firestoneVersion,
-              related: cardsDb.firestoneRelatedCount,
+              version: appCtx.cardsDb.firestoneVersion,
+              related: appCtx.cardsDb.firestoneRelatedCount,
             },
           }
         : {}),
     },
     deck,
     opp: buildOppState(),
-    game: tracker.gameVM(),
-    secrets: tracker.secretVM(),
-    grave: tracker.graveVM(),
-    board: tracker.boardVM(),
-    counters: tracker.countersVM(),
-    effects: tracker.effectsVM(),
-    gameChangers: tracker.gameChangersVM(),
+    game: appCtx.tracker.gameVM(),
+    secrets: appCtx.tracker.secretVM(),
+    grave: appCtx.tracker.graveVM(),
+    board: appCtx.tracker.boardVM(),
+    counters: appCtx.tracker.countersVM(),
+    effects: appCtx.tracker.effectsVM(),
+    gameChangers: appCtx.tracker.gameChangersVM(),
     discover: (() => {
-      const d = tracker.discoverVM();
+      const d = appCtx.tracker.discoverVM();
       if (!d) return null;
-      return { ...d, cards: metaStats.attachDiscoverWr(d.cards) };
+      return { ...d, cards: appCtx.metaStats.attachDiscoverWr(d.cards) };
     })(),
-    session: settings.all.showSession ? sessionRecapFrom(matches.list()) : null,
+    session: appCtx.settings.all.showSession ? sessionRecapFrom(appCtx.matches.list()) : null,
     bg,
-    bgPool: tracker.bgPoolVM(),
+    bgPool: appCtx.tracker.bgPoolVM(),
     metaStats: (() => {
-      const base = metaStatsOrNull(metaStats.isEmpty(), metaStats.toMap());
-      const gt = tracker.gameVM().gameType;
+      const base = metaStatsOrNull(appCtx.metaStats.isEmpty(), appCtx.metaStats.toMap());
+      const gt = appCtx.tracker.gameVM().gameType;
       const mode = arenaModeFromGameType(gt);
       if (!mode) return base;
       return mergeArenaMetaInto(
@@ -841,28 +749,21 @@ function buildState(): AppState {
         arenaStatsAsMeta(
           pickArenaStatBundle({
             runMode: mode,
-            heroClass: tracker.gameVM().myClass,
+            heroClass: appCtx.tracker.gameVM().myClass,
             maps: arenaStatMaps(),
           }).map,
         ),
       );
     })(),
-    metaStatsSources: metaStatsOrNull(metaStats.isEmpty(), metaStats.toSourceMap()),
-    metaStatsSample: metaStatsSampleFlag(metaStats.isEmpty(), metaStats.isSample()),
+    metaStatsSources: metaStatsOrNull(appCtx.metaStats.isEmpty(), appCtx.metaStats.toSourceMap()),
+    metaStatsSample: metaStatsSampleFlag(appCtx.metaStats.isEmpty(), appCtx.metaStats.isSample()),
     cloud,
   };
   // 主播模式：出口脱敏对手名（仅替换下发副本，底层 tracker/存储不动）
-  return streamerShouldMaskState(settings.all.streamerMode)
+  return streamerShouldMaskState(appCtx.settings.all.streamerMode)
     ? maskOpponentNames(state, streamerMaskLabels())
     : state;
 }
-
-let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
-/** 上次已推送状态的序列化，用于跳过无变化 IPC */
-let lastSentJson = '';
-let lastSentState: AppState | null = null;
-/** 已收到过当前快照的 webContents（刷新后同一对象需靠 did-finish-load 补发） */
-const statePushedTo = new WeakSet<WebContents>();
 
 function liveWindows(): BrowserWindow[] {
   return liveAppWindows();
@@ -872,7 +773,7 @@ function sendStateToWindow(win: BrowserWindow, state: AppState): void {
   if (!windowContentsSendable(win)) return;
   try {
     win.webContents.send('state', state);
-    statePushedTo.add(win.webContents);
+    appCtx.statePushedTo.add(win.webContents);
   } catch (err) {
     console.warn('[broadcast] send', err);
   }
@@ -881,12 +782,12 @@ function sendStateToWindow(win: BrowserWindow, state: AppState): void {
 /** 新窗口 / 刷新后立即补发当前快照（不依赖后续 broadcast） */
 function pushStateToWindow(win: BrowserWindow | null): void {
   if (!windowIsOpen(win)) return;
-  const state = lastSentState ?? buildState();
-  if (lastSentStateMissing(lastSentState)) {
-    lastSentState = state;
+  const state = appCtx.lastSentState ?? buildState();
+  if (lastSentStateMissing(appCtx.lastSentState)) {
+    appCtx.lastSentState = state;
     try {
       // 与 flushState 同口径：剥离单调 seq 后比对（否则内容去重永远失效）
-      lastSentJson = stateContentKey(state);
+      appCtx.lastSentJson = stateContentKey(state);
     } catch {
       /* stringify 失败则下次 broadcast 全量推 */
     }
@@ -911,20 +812,20 @@ function flushState(state: AppState): void {
   } catch {
     json = undefined;
   }
-  const unchanged = stateContentUnchanged(json, lastSentJson);
-  lastSentState = state;
-  if (stateContentKeyReady(json)) lastSentJson = json;
+  const unchanged = stateContentUnchanged(json, appCtx.lastSentJson);
+  appCtx.lastSentState = state;
+  if (stateContentKeyReady(json)) appCtx.lastSentJson = json;
 
   for (const w of liveWindows()) {
-    if (skipUnchangedStatePush(unchanged, statePushedTo.has(w.webContents))) continue;
+    if (skipUnchangedStatePush(unchanged, appCtx.statePushedTo.has(w.webContents))) continue;
     sendStateToWindow(w, state);
   }
 }
 
 function broadcast(): void {
-  if (broadcastAlreadyScheduled(broadcastTimer)) return;
-  broadcastTimer = setTimeout(() => {
-    broadcastTimer = null;
+  if (broadcastAlreadyScheduled(appCtx.broadcastTimer)) return;
+  appCtx.broadcastTimer = setTimeout(() => {
+    appCtx.broadcastTimer = null;
     try {
       maybeFlashTurn();
       maybeObsRecord();
@@ -938,56 +839,56 @@ function broadcast(): void {
 
 /** inGame 且 myTurn 从 false→true 时任务栏闪烁 */
 function maybeFlashTurn(): void {
-  const game = tracker?.gameVM();
+  const game = appCtx.tracker?.gameVM();
   const myTurn = gameIsMyTurn(game);
-  if (shouldFlashTurn(settingEnabled(settings?.all.notifyTurnFlash), myTurn, lastMyTurn)) {
+  if (shouldFlashTurn(settingEnabled(appCtx.settings?.all.notifyTurnFlash), myTurn, appCtx.lastMyTurn)) {
     if (windowIsOpen(mainWin)) mainWin.flashFrame(true);
   }
-  lastMyTurn = myTurn;
+  appCtx.lastMyTurn = myTurn;
 }
 
 /** 对局开始 StartRecord；对局结束且有 result 时延迟停录 */
 function maybeObsRecord(): void {
   try {
-    if (processIsQuitting(isQuitting)) return;
-    if (!obsRecordClientReady(settingEnabled(settings?.all.obsEnabled), obsClient)) {
-      lastInGame = gameIsInProgress(tracker?.gameVM());
+    if (processIsQuitting(appCtx.isQuitting)) return;
+    if (!obsRecordClientReady(settingEnabled(appCtx.settings?.all.obsEnabled), appCtx.obsClient)) {
+      appCtx.lastInGame = gameIsInProgress(appCtx.tracker?.gameVM());
       return;
     }
-    const game = tracker?.gameVM();
+    const game = appCtx.tracker?.gameVM();
     const trackerInGame = gameIsInProgress(game);
-    if (obsShouldClearAwaitingFresh(obsAwaitingFreshGameState, trackerInGame)) {
-      obsAwaitingFreshGameState = false;
+    if (obsShouldClearAwaitingFresh(appCtx.obsAwaitingFreshGameState, trackerInGame)) {
+      appCtx.obsAwaitingFreshGameState = false;
     }
     const inGame = obsEffectiveInGame({
       trackerInGame,
-      processAllowsRecording: obsProcessAllowsRecording(process.platform, hsProcessRunning),
-      awaitingFreshGameState: obsAwaitingFreshGameState,
+      processAllowsRecording: obsProcessAllowsRecording(process.platform, appCtx.hsProcessRunning),
+      awaitingFreshGameState: appCtx.obsAwaitingFreshGameState,
     });
-    const action = obsRecordTransition(lastInGame, inGame, gameHasResult(game));
+    const action = obsRecordTransition(appCtx.lastInGame, inGame, gameHasResult(game));
     if (obsRecordShouldStart(action)) {
-      if (hasActiveTimer(obsStopTimer)) {
-        clearTimeout(obsStopTimer);
-        obsStopTimer = null;
+      if (hasActiveTimer(appCtx.obsStopTimer)) {
+        clearTimeout(appCtx.obsStopTimer);
+        appCtx.obsStopTimer = null;
       }
-      obsClient.startRecord();
+      appCtx.obsClient.startRecord();
     } else if (obsRecordShouldStop(action)) {
-      if (hasActiveTimer(obsStopTimer)) clearTimeout(obsStopTimer);
+      if (hasActiveTimer(appCtx.obsStopTimer)) clearTimeout(appCtx.obsStopTimer);
       const stop = () => {
-        obsStopTimer = null;
+        appCtx.obsStopTimer = null;
         try {
-          obsClient?.stopRecord();
+          appCtx.obsClient?.stopRecord();
         } catch (err) {
           console.warn('[obs] stopRecord', err);
         }
       };
       if (obsRecordShouldStopDelayed(action)) {
-        obsStopTimer = setTimeout(stop, OBS_STOP_DELAY_MS);
+        appCtx.obsStopTimer = setTimeout(stop, OBS_STOP_DELAY_MS);
       } else {
         stop();
       }
     }
-    lastInGame = inGame;
+    appCtx.lastInGame = inGame;
   } catch (err) {
     console.warn('[obs] maybeObsRecord', err);
   }
@@ -995,11 +896,11 @@ function maybeObsRecord(): void {
 
 function syncObsClient(): void {
   try {
-    if (!instancePresent(obsClient)) {
-      obsClient = new ObsClient();
-      obsClient.onStatusChange = () => broadcast();
+    if (!instancePresent(appCtx.obsClient)) {
+      appCtx.obsClient = new ObsClient();
+      appCtx.obsClient.onStatusChange = () => broadcast();
     }
-    obsClient.configure(obsClientConfigFromSettings(settings.all));
+    appCtx.obsClient.configure(obsClientConfigFromSettings(appCtx.settings.all));
   } catch (err) {
     console.warn('[obs] syncObsClient', err);
   }
@@ -1007,27 +908,27 @@ function syncObsClient(): void {
 
 /** 今日战绩：按本地日历日过滤 matches.list() */
 function todayRecord(): { w: number; l: number } {
-  return todayRecordFrom(matches.list());
+  return todayRecordFrom(appCtx.matches.list());
 }
 
 function syncTwitchBot(): void {
   try {
-    if (!instancePresent(twitchBot)) {
-      twitchBot = new TwitchBot(
-        () => twitchDeckShare(tracker?.deckVM()),
+    if (!instancePresent(appCtx.twitchBot)) {
+      appCtx.twitchBot = new TwitchBot(
+        () => twitchDeckShare(appCtx.tracker?.deckVM()),
         () => todayRecord(),
       );
-      twitchBot.setStatusListener(() => broadcast());
+      appCtx.twitchBot.setStatusListener(() => broadcast());
     }
-    const twitch = twitchBotSyncArgs(settings.all);
-    twitchBot.sync(twitch.enabled, twitch.channel, twitch.oauth, twitch.nick);
+    const twitch = twitchBotSyncArgs(appCtx.settings.all);
+    appCtx.twitchBot.sync(twitch.enabled, twitch.channel, twitch.oauth, twitch.nick);
   } catch (err) {
     console.warn('[twitch] syncTwitchBot', err);
   }
 }
 
 function overlayDeckJson() {
-  return deckToOverlayJson(overlayDeckFromTracker(tracker));
+  return deckToOverlayJson(overlayDeckFromTracker(appCtx.tracker));
 }
 
 /**
@@ -1054,13 +955,13 @@ function decryptSecretFromDisk(value: string): string | undefined {
 
 function syncHttpOverlay(): void {
   try {
-    if (!instancePresent(httpOverlay)) {
+    if (!instancePresent(appCtx.httpOverlay)) {
       let persistedRaw = '';
       let persistedToken = '';
       try {
         persistedRaw = httpOverlayPersistedToken(
-          httpOverlayTokenFileReadable(httpOverlayTokenFile)
-            ? fs.readFileSync(httpOverlayTokenFile, 'utf8')
+          httpOverlayTokenFileReadable(appCtx.httpOverlayTokenFile)
+            ? fs.readFileSync(appCtx.httpOverlayTokenFile, 'utf8')
             : '',
         );
         // 磁盘形态：safeStorage 密文（safeStorage:v1:）或旧明文；解不开视为无 token 重新生成
@@ -1070,146 +971,146 @@ function syncHttpOverlay(): void {
       }
       const candidate = new HttpOverlayServer(persistedToken);
       if (
-        httpOverlayTokenNeedsPersist(httpOverlayTokenFile, persistedToken, candidate.accessToken) ||
+        httpOverlayTokenNeedsPersist(appCtx.httpOverlayTokenFile, persistedToken, candidate.accessToken) ||
         httpOverlayTokenNeedsEncryptMigration(
           persistedRaw,
           secretEncryptAvailable(safeStorage.isEncryptionAvailable()),
         )
       ) {
         writeFileAtomic(
-          httpOverlayTokenFile,
+          appCtx.httpOverlayTokenFile,
           httpOverlayTokenFileBody(
             encodeHttpOverlayTokenForDisk(candidate.accessToken, encryptSecretForDisk),
           ),
         );
       }
       // token 已成功持久化后才发布实例；失败时下次 sync 会重新尝试。
-      httpOverlay = candidate;
+      appCtx.httpOverlay = candidate;
     }
-    if (!httpOverlayShouldListen(settings.all.httpOverlayEnabled)) {
-      httpOverlay.stop();
-      httpOverlayFailed = false;
+    if (!httpOverlayShouldListen(appCtx.settings.all.httpOverlayEnabled)) {
+      appCtx.httpOverlay.stop();
+      appCtx.httpOverlayFailed = false;
       return;
     }
-    const port = httpOverlayListenPort(settings.all.httpOverlayPort);
-    httpOverlayFailed = false;
-    httpOverlay.lang = settings.all.lang;
-    httpOverlay.start(port, () => overlayDeckJson());
+    const port = httpOverlayListenPort(appCtx.settings.all.httpOverlayPort);
+    appCtx.httpOverlayFailed = false;
+    appCtx.httpOverlay.lang = appCtx.settings.all.lang;
+    appCtx.httpOverlay.start(port, () => overlayDeckJson());
     // listen 是异步的：短暂轮询后把失败/URL 刷到状态页
-    if (hasActiveTimer(httpOverlayReadyTimer)) clearTimeout(httpOverlayReadyTimer);
-    httpOverlayReadyTimer = setTimeout(() => {
-      httpOverlayReadyTimer = null;
-      if (!serviceWorkStillWanted(isQuitting, settings.all.httpOverlayEnabled)) return;
-      if (httpOverlayListenLooksFailed(httpOverlay?.failed, httpOverlay?.url)) {
-        httpOverlayFailed = true;
+    if (hasActiveTimer(appCtx.httpOverlayReadyTimer)) clearTimeout(appCtx.httpOverlayReadyTimer);
+    appCtx.httpOverlayReadyTimer = setTimeout(() => {
+      appCtx.httpOverlayReadyTimer = null;
+      if (!serviceWorkStillWanted(appCtx.isQuitting, appCtx.settings.all.httpOverlayEnabled)) return;
+      if (httpOverlayListenLooksFailed(appCtx.httpOverlay?.failed, appCtx.httpOverlay?.url)) {
+        appCtx.httpOverlayFailed = true;
         console.warn('[httpOverlay] port busy or listen failed:', port);
       } else {
-        httpOverlayFailed = false;
+        appCtx.httpOverlayFailed = false;
       }
       broadcast();
     }, HTTP_OVERLAY_READY_POLL_MS);
   } catch (err) {
-    httpOverlayFailed = true;
+    appCtx.httpOverlayFailed = true;
     console.warn('[httpOverlay] syncHttpOverlay', err);
   }
 }
 
 /** 停止云统计定时器并清空内存态 */
 function stopCloudStats(): void {
-  cloudRefreshGeneration++;
-  if (hasActiveTimer(cloudStartupTimer)) {
-    clearTimeout(cloudStartupTimer);
-    cloudStartupTimer = null;
+  appCtx.cloudRefreshGeneration++;
+  if (hasActiveTimer(appCtx.cloudStartupTimer)) {
+    clearTimeout(appCtx.cloudStartupTimer);
+    appCtx.cloudStartupTimer = null;
   }
-  if (hasActiveTimer(cloudRefreshTimer)) {
-    clearInterval(cloudRefreshTimer);
-    cloudRefreshTimer = null;
+  if (hasActiveTimer(appCtx.cloudRefreshTimer)) {
+    clearInterval(appCtx.cloudRefreshTimer);
+    appCtx.cloudRefreshTimer = null;
   }
-  if (hasActiveTimer(cloudDeckRefreshTimer)) {
-    clearTimeout(cloudDeckRefreshTimer);
-    cloudDeckRefreshTimer = null;
+  if (hasActiveTimer(appCtx.cloudDeckRefreshTimer)) {
+    clearTimeout(appCtx.cloudDeckRefreshTimer);
+    appCtx.cloudDeckRefreshTimer = null;
   }
-  cloudBgHeroes = null;
-  cloudArenaCards = null;
-  cloudArenaUgCards = null;
-  cloudArenaClassNormal = new Map();
-  cloudArenaClassUg = new Map();
-  cloudArenaClassOverviewNormal = null;
-  cloudArenaClassOverviewUg = null;
-  arenaClassFetchKey = null;
-  cloudArchetypes = null;
-  cloudConstructedLoaded = false;
-  cloudConstructedSelection = undefined;
-  cloudConstructedDeckKey = '';
-  cloudStatsUpdatedAt = undefined;
-  cloudStatsFetchedAt = undefined;
+  appCtx.cloudBgHeroes = null;
+  appCtx.cloudArenaCards = null;
+  appCtx.cloudArenaUgCards = null;
+  appCtx.cloudArenaClassNormal = new Map();
+  appCtx.cloudArenaClassUg = new Map();
+  appCtx.cloudArenaClassOverviewNormal = null;
+  appCtx.cloudArenaClassOverviewUg = null;
+  appCtx.arenaClassFetchKey = null;
+  appCtx.cloudArchetypes = null;
+  appCtx.cloudConstructedLoaded = false;
+  appCtx.cloudConstructedSelection = undefined;
+  appCtx.cloudConstructedDeckKey = '';
+  appCtx.cloudStatsUpdatedAt = undefined;
+  appCtx.cloudStatsFetchedAt = undefined;
 }
 
 function scheduleCloudStatsRetry(): void {
   if (
     !cloudRetryShouldSchedule(
-      hasActiveTimer(cloudStartupTimer),
-      cloudStatsShouldEnable(settings.all.cloudStatsEnabled),
+      hasActiveTimer(appCtx.cloudStartupTimer),
+      cloudStatsShouldEnable(appCtx.settings.all.cloudStatsEnabled),
     )
   )
     return;
-  cloudStartupTimer = setTimeout(() => {
-    cloudStartupTimer = null;
+  appCtx.cloudStartupTimer = setTimeout(() => {
+    appCtx.cloudStartupTimer = null;
     void refreshCloudStats();
   }, CLOUD_STATS_RETRY_MS);
-  if (timerShouldUnref(cloudStartupTimer)) cloudStartupTimer.unref();
+  if (timerShouldUnref(appCtx.cloudStartupTimer)) appCtx.cloudStartupTimer.unref();
 }
 
 function constructedMulliganSlice(): ConstructedMulliganSlice {
-  if (!instancePresent(tracker)) return {};
-  return constructedMulliganSliceFrom(tracker.gameVM().coinPlay, tracker.oppVM().klass);
+  if (!instancePresent(appCtx.tracker)) return {};
+  return constructedMulliganSliceFrom(appCtx.tracker.gameVM().coinPlay, appCtx.tracker.oppVM().klass);
 }
 
 function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
-  if (!cloudRefreshAllowed(settings.all.cloudStatsEnabled, cloudStats)) return;
+  if (!cloudRefreshAllowed(appCtx.settings.all.cloudStatsEnabled, appCtx.cloudStats)) return;
   const key = buildConstructedRefreshKey(
     constructedDeckCardIds(deck?.cards),
     constructedMulliganSlice(),
   );
-  if (constructedDeckKeyUnchanged(cloudConstructedDeckKey, key)) return;
+  if (constructedDeckKeyUnchanged(appCtx.cloudConstructedDeckKey, key)) return;
   // 卡组变化立刻使旧异步请求和旧建议失效；500ms 仅合并新请求，不继续展示 A 卡组切片。
-  cloudRefreshGeneration++;
-  cloudConstructedDeckKey = key;
-  cloudConstructedLoaded = false;
-  cloudConstructedSelection = undefined;
-  cloudStatsUpdatedAt = undefined;
-  cloudStatsFetchedAt = undefined;
-  metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
-  if (hasActiveTimer(cloudDeckRefreshTimer)) clearTimeout(cloudDeckRefreshTimer);
-  cloudDeckRefreshTimer = setTimeout(() => {
-    cloudDeckRefreshTimer = null;
-    if (serviceWorkStillWanted(isQuitting, settings.all.cloudStatsEnabled))
+  appCtx.cloudRefreshGeneration++;
+  appCtx.cloudConstructedDeckKey = key;
+  appCtx.cloudConstructedLoaded = false;
+  appCtx.cloudConstructedSelection = undefined;
+  appCtx.cloudStatsUpdatedAt = undefined;
+  appCtx.cloudStatsFetchedAt = undefined;
+  appCtx.metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
+  if (hasActiveTimer(appCtx.cloudDeckRefreshTimer)) clearTimeout(appCtx.cloudDeckRefreshTimer);
+  appCtx.cloudDeckRefreshTimer = setTimeout(() => {
+    appCtx.cloudDeckRefreshTimer = null;
+    if (serviceWorkStillWanted(appCtx.isQuitting, appCtx.settings.all.cloudStatsEnabled))
       void refreshCloudStats();
   }, CLOUD_DECK_REFRESH_MS);
-  if (timerShouldUnref(cloudDeckRefreshTimer)) cloudDeckRefreshTimer.unref();
+  if (timerShouldUnref(appCtx.cloudDeckRefreshTimer)) appCtx.cloudDeckRefreshTimer.unref();
 }
 
 /** 拉取并注入 BG / 竞技场 / 原型云统计 */
 async function refreshCloudStats(): Promise<void> {
-  if (!cloudRefreshAllowed(settings.all.cloudStatsEnabled, cloudStats)) return;
-  const generation = ++cloudRefreshGeneration;
-  cloudStats.enabled = true;
+  if (!cloudRefreshAllowed(appCtx.settings.all.cloudStatsEnabled, appCtx.cloudStats)) return;
+  const generation = ++appCtx.cloudRefreshGeneration;
+  appCtx.cloudStats.enabled = true;
   try {
-    const currentDeck = instancePresent(tracker) ? tracker.deckVM() : null;
+    const currentDeck = instancePresent(appCtx.tracker) ? appCtx.tracker.deckVM() : null;
     const preferredCardIds = constructedDeckCardIds(currentDeck?.cards);
     const mulliganSlice = constructedMulliganSlice();
-    cloudConstructedDeckKey = buildConstructedRefreshKey(preferredCardIds, mulliganSlice);
+    appCtx.cloudConstructedDeckKey = buildConstructedRefreshKey(preferredCardIds, mulliganSlice);
     let constructedSelection: CloudStatsService['constructedSelection'];
     let constructedSourceUpdatedAt: number | undefined;
     let constructedFetchedAt: number | undefined;
-    const svc = cloudStats;
+    const svc = appCtx.cloudStats;
     svc.configureSlice(
-      await resolveArenaCloudSlice(settings.all, async () => {
+      await resolveArenaCloudSlice(appCtx.settings.all, async () => {
         const p = await svc.loadArenaMetaPatch();
         const ms = arenaPatchDateMs(p?.date, Date.now());
-        if (ms != null && ms !== arenaPatchStartMs) {
-          arenaPatchStartMs = ms;
-          arenaRevision++;
+        if (ms != null && ms !== appCtx.arenaPatchStartMs) {
+          appCtx.arenaPatchStartMs = ms;
+          appCtx.arenaRevision++;
         }
         return p;
       }),
@@ -1225,11 +1126,11 @@ async function refreshCloudStats(): Promise<void> {
         svc.arenaDiscoverPool(),
       ]);
     if (
-      !cloudRefreshStillCurrent(settings.all.cloudStatsEnabled, generation, cloudRefreshGeneration)
+      !cloudRefreshStillCurrent(appCtx.settings.all.cloudStatsEnabled, generation, appCtx.cloudRefreshGeneration)
     )
       return;
     // overview 已由 constructedArchetypes 写入缓存；复用它，避免冷缓存并发请求两次同一端点。
-    const constructed = await cloudStats.getConstructedCardStats(
+    const constructed = await appCtx.cloudStats.getConstructedCardStats(
       preferredCardIds,
       (selection, timestamps) => {
         constructedSelection = selection;
@@ -1239,7 +1140,7 @@ async function refreshCloudStats(): Promise<void> {
       mulliganSlice,
     );
     if (
-      !cloudRefreshStillCurrent(settings.all.cloudStatsEnabled, generation, cloudRefreshGeneration)
+      !cloudRefreshStillCurrent(appCtx.settings.all.cloudStatsEnabled, generation, appCtx.cloudRefreshGeneration)
     )
       return;
     const hasConstructed = constructedStatsNonEmpty(constructed);
@@ -1256,33 +1157,33 @@ async function refreshCloudStats(): Promise<void> {
       broadcast();
       return;
     }
-    cloudBgHeroes = cloudKeepIfNonEmpty(bg, cloudBgHeroes);
-    cloudArenaCards = cloudKeepIfNonEmpty(arena, cloudArenaCards);
-    cloudArenaUgCards = cloudKeepIfNonEmpty(arenaUg, cloudArenaUgCards);
-    if (arenaClass?.size) cloudArenaClassOverviewNormal = arenaClass;
-    if (arenaClassUg?.size) cloudArenaClassOverviewUg = arenaClassUg;
-    if (arenaDiscover?.length) tracker?.setArenaDiscoverIds(arenaDiscover);
-    cloudArenaClassNormal = new Map();
-    cloudArenaClassUg = new Map();
-    arenaClassFetchKey = null;
-    if (arenaCloudShouldBumpRevision(cloudMapSize(arena), cloudMapSize(arenaUg))) arenaRevision++;
+    appCtx.cloudBgHeroes = cloudKeepIfNonEmpty(bg, appCtx.cloudBgHeroes);
+    appCtx.cloudArenaCards = cloudKeepIfNonEmpty(arena, appCtx.cloudArenaCards);
+    appCtx.cloudArenaUgCards = cloudKeepIfNonEmpty(arenaUg, appCtx.cloudArenaUgCards);
+    if (arenaClass?.size) appCtx.cloudArenaClassOverviewNormal = arenaClass;
+    if (arenaClassUg?.size) appCtx.cloudArenaClassOverviewUg = arenaClassUg;
+    if (arenaDiscover?.length) appCtx.tracker?.setArenaDiscoverIds(arenaDiscover);
+    appCtx.cloudArenaClassNormal = new Map();
+    appCtx.cloudArenaClassUg = new Map();
+    appCtx.arenaClassFetchKey = null;
+    if (arenaCloudShouldBumpRevision(cloudMapSize(arena), cloudMapSize(arenaUg))) appCtx.arenaRevision++;
     void ensureArenaClassStats(currentArenaHeroClass());
-    cloudArchetypes = cloudKeepIfNonEmpty(archetypes, cloudArchetypes);
+    appCtx.cloudArchetypes = cloudKeepIfNonEmpty(archetypes, appCtx.cloudArchetypes);
     if (constructedStatsNonEmpty(constructed)) {
       // 仅有有效新数据时重载本地再合并；部分网络失败保留上次有效 meta。
-      metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
-      metaStats.mergeExternal(constructed);
-      cloudConstructedLoaded = true;
-      cloudConstructedSelection = constructedSelection;
-      cloudStatsUpdatedAt = constructedSourceUpdatedAt;
-      cloudStatsFetchedAt = constructedFetchedAt;
+      appCtx.metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
+      appCtx.metaStats.mergeExternal(constructed);
+      appCtx.cloudConstructedLoaded = true;
+      appCtx.cloudConstructedSelection = constructedSelection;
+      appCtx.cloudStatsUpdatedAt = constructedSourceUpdatedAt;
+      appCtx.cloudStatsFetchedAt = constructedFetchedAt;
     }
     if (cloudFetchIncomplete(sizes)) {
       scheduleCloudStatsRetry();
     }
     broadcast();
   } catch {
-    if (!generationStillCurrent(generation, cloudRefreshGeneration)) return;
+    if (!generationStillCurrent(generation, appCtx.cloudRefreshGeneration)) return;
     /* 静默：网络失败不影响主流程 */
   }
 }
@@ -1292,34 +1193,34 @@ async function refreshCloudStats(): Promise<void> {
  */
 function syncCloudStats(): void {
   stopCloudStats();
-  if (!cloudServicePresent(cloudStats)) return;
-  cloudStats.configureSlice(cloudSliceFromSettings(settings.all));
-  if (!cloudStatsShouldEnable(settings.all.cloudStatsEnabled)) {
-    cloudStats.enabled = false;
+  if (!cloudServicePresent(appCtx.cloudStats)) return;
+  appCtx.cloudStats.configureSlice(cloudSliceFromSettings(appCtx.settings.all));
+  if (!cloudStatsShouldEnable(appCtx.settings.all.cloudStatsEnabled)) {
+    appCtx.cloudStats.enabled = false;
     // 关闭时恢复纯本地 meta
-    if (instancePresent(metaStats)) {
-      metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
+    if (instancePresent(appCtx.metaStats)) {
+      appCtx.metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
     }
     broadcast();
     return;
   }
-  cloudStats.enabled = true;
+  appCtx.cloudStats.enabled = true;
   const delay = 0; // 启动后立即预热
-  cloudStartupTimer = setTimeout(() => {
-    cloudStartupTimer = null;
+  appCtx.cloudStartupTimer = setTimeout(() => {
+    appCtx.cloudStartupTimer = null;
     void refreshCloudStats();
   }, delay);
-  cloudRefreshTimer = setInterval(() => {
+  appCtx.cloudRefreshTimer = setInterval(() => {
     void refreshCloudStats();
   }, CLOUD_CACHE_TTL_MS);
 }
 
 function syncMemoryReader(): void {
-  if (!instancePresent(memoryReader)) {
-    memoryReader = new MemoryReaderService({ allowBuildSidecar: !app.isPackaged });
-    memoryReader.onChange = () => broadcast();
+  if (!instancePresent(appCtx.memoryReader)) {
+    appCtx.memoryReader = new MemoryReaderService({ allowBuildSidecar: !app.isPackaged });
+    appCtx.memoryReader.onChange = () => broadcast();
   }
-  memoryReader.setEnabled(settingEnabled(settings.all.memoryReaderEnabled));
+  appCtx.memoryReader.setEnabled(settingEnabled(appCtx.settings.all.memoryReaderEnabled));
 }
 
 function readAppVersion(): string {
@@ -1336,11 +1237,11 @@ function registerOverlayHotkey(): void {
   } catch {
     /* ignore */
   }
-  const accel = overlayHotkeyAccel(settings.all.hotkeyToggleOverlay);
+  const accel = overlayHotkeyAccel(appCtx.settings.all.hotkeyToggleOverlay);
   if (!overlayHotkeyShouldRegister(accel)) return;
   try {
     const ok = globalShortcut.register(accel, () => {
-      settings.set({ overlayEnabled: !settings.all.overlayEnabled });
+      appCtx.settings.set({ overlayEnabled: !appCtx.settings.all.overlayEnabled });
       broadcast();
     });
     if (overlayHotkeyRegisterFailed(ok)) console.warn('[hotkey] register failed:', accel);
@@ -1357,36 +1258,36 @@ function showMainWindow(): void {
 }
 
 function createTray(): void {
-  if (instancePresent(tray)) return;
+  if (instancePresent(appCtx.tray)) return;
   const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
-  tray = new Tray(trayIconNeedsEmptyFallback(icon.isEmpty()) ? nativeImage.createEmpty() : icon);
-  tray.setToolTip('HearthMate');
-  tray.setContextMenu(
+  appCtx.tray = new Tray(trayIconNeedsEmptyFallback(icon.isEmpty()) ? nativeImage.createEmpty() : icon);
+  appCtx.tray.setToolTip('HearthMate');
+  appCtx.tray.setContextMenu(
     Menu.buildFromTemplate([
       {
-        label: i18n.t('tray.show'),
+        label: appCtx.i18n.t('tray.show'),
         click: () => showMainWindow(),
       },
       {
-        label: i18n.t('tray.quit'),
+        label: appCtx.i18n.t('tray.quit'),
         click: () => {
-          isQuitting = true;
+          appCtx.isQuitting = true;
           app.quit();
         },
       },
     ]),
   );
-  tray.on('double-click', () => showMainWindow());
+  appCtx.tray.on('double-click', () => showMainWindow());
 }
 
 function destroyTray(): void {
-  if (!instancePresent(tray)) return;
-  tray.destroy();
-  tray = null;
+  if (!instancePresent(appCtx.tray)) return;
+  appCtx.tray.destroy();
+  appCtx.tray = null;
 }
 
 function syncTray(): void {
-  if (trayShouldCreate(settings.all.minimizeToTray)) {
+  if (trayShouldCreate(appCtx.settings.all.minimizeToTray)) {
     createTray();
   } else {
     destroyTray();
@@ -1406,7 +1307,7 @@ function applyAutoLaunch(): void {
   try {
     app.setLoginItemSettings(
       autoLaunchLoginSettings(
-        settingEnabled(settings.all.autoLaunch),
+        settingEnabled(appCtx.settings.all.autoLaunch),
         process.env.PORTABLE_EXECUTABLE_FILE,
       ),
     );
@@ -1418,8 +1319,8 @@ function applyAutoLaunch(): void {
 function pollClipboard(): void {
   try {
     const text = clipboard.readText();
-    const result = clipboardDeckIfChanged(text, lastClipboardText, tracker?.deckVM()?.code);
-    lastClipboardText = result.lastText;
+    const result = clipboardDeckIfChanged(text, appCtx.lastClipboardText, appCtx.tracker?.deckVM()?.code);
+    appCtx.lastClipboardText = result.lastText;
     if (!clipboardDeckShouldNotify(result.notify)) return;
     if (windowIsOpen(mainWin)) {
       mainWin.webContents.send('clipboard-deck', result.notify);
@@ -1432,33 +1333,33 @@ function pollClipboard(): void {
 /** 托盘隐藏且炉石未运行时降频；窗口重新显示时立即扫一次，避免漏掉卡组码 */
 function clipboardPollMs(): number {
   const hiddenToTray = clipboardHiddenToTray(
-    settingEnabled(settings?.all.minimizeToTray),
+    settingEnabled(appCtx.settings?.all.minimizeToTray),
     windowIsOpen(mainWin),
     windowIsVisible(mainWin?.isVisible()),
   );
-  return clipboardPollIntervalMs(hiddenToTray, hsProcessRunning);
+  return clipboardPollIntervalMs(hiddenToTray, appCtx.hsProcessRunning);
 }
 
 function syncClipboardWatch(): void {
-  if (!clipboardWatchEnabled(settings?.all.clipboardWatch)) {
-    if (hasActiveTimer(clipboardTimer)) {
-      clearInterval(clipboardTimer);
-      clipboardTimer = null;
+  if (!clipboardWatchEnabled(appCtx.settings?.all.clipboardWatch)) {
+    if (hasActiveTimer(appCtx.clipboardTimer)) {
+      clearInterval(appCtx.clipboardTimer);
+      appCtx.clipboardTimer = null;
     }
-    clipboardPollInterval = 0;
+    appCtx.clipboardPollInterval = 0;
     return;
   }
   const ms = clipboardPollMs();
-  if (clipboardPollIntervalUnchanged(hasActiveTimer(clipboardTimer), clipboardPollInterval, ms))
+  if (clipboardPollIntervalUnchanged(hasActiveTimer(appCtx.clipboardTimer), appCtx.clipboardPollInterval, ms))
     return;
-  if (hasActiveTimer(clipboardTimer)) clearInterval(clipboardTimer);
-  clipboardPollInterval = ms;
-  clipboardTimer = setInterval(pollClipboard, ms);
+  if (hasActiveTimer(appCtx.clipboardTimer)) clearInterval(appCtx.clipboardTimer);
+  appCtx.clipboardPollInterval = ms;
+  appCtx.clipboardTimer = setInterval(pollClipboard, ms);
 }
 
 async function checkForUpdates(): Promise<void> {
   const url = githubReleasesLatestUrl(UPDATE_REPO);
-  if (!updateCheckAllowed(url, settings.all.checkUpdates)) return;
+  if (!updateCheckAllowed(url, appCtx.settings.all.checkUpdates)) return;
   try {
     const res = await fetch(url, {
       headers: githubReleasesFetchHeaders(),
@@ -1471,7 +1372,7 @@ async function checkForUpdates(): Promise<void> {
     );
     if (!githubReleaseShouldNotify(ver)) return;
     console.log(`[update] new version available: ${ver} (current ${readAppVersion()})`);
-    updateAvailable = ver;
+    appCtx.updateAvailable = ver;
     broadcast();
   } catch {
     /* 更新检查失败静默 */
@@ -1479,12 +1380,12 @@ async function checkForUpdates(): Promise<void> {
 }
 
 function scheduleUpdateCheck(): void {
-  if (!updateCheckShouldSchedule(settings.all.checkUpdates, updateCheckScheduled)) return;
-  updateCheckScheduled = true;
-  if (hasActiveTimer(updateCheckTimer)) clearTimeout(updateCheckTimer);
-  updateCheckTimer = setTimeout(() => {
-    updateCheckTimer = null;
-    updateCheckScheduled = false;
+  if (!updateCheckShouldSchedule(appCtx.settings.all.checkUpdates, appCtx.updateCheckScheduled)) return;
+  appCtx.updateCheckScheduled = true;
+  if (hasActiveTimer(appCtx.updateCheckTimer)) clearTimeout(appCtx.updateCheckTimer);
+  appCtx.updateCheckTimer = setTimeout(() => {
+    appCtx.updateCheckTimer = null;
+    appCtx.updateCheckScheduled = false;
     void checkForUpdates();
   }, UPDATE_CHECK_DELAY_MS);
 }
@@ -1500,76 +1401,76 @@ function arenaStatMaps(): {
   };
 } {
   return {
-    normal: { global: cloudArenaCards, byClass: cloudArenaClassNormal },
-    underground: { global: cloudArenaUgCards, byClass: cloudArenaClassUg },
+    normal: { global: appCtx.cloudArenaCards, byClass: appCtx.cloudArenaClassNormal },
+    underground: { global: appCtx.cloudArenaUgCards, byClass: appCtx.cloudArenaClassUg },
   };
 }
 
-function currentArenaHeroClass(run = arenaStore?.current()): string | undefined {
-  return arenaHeroCardClass(run?.heroCardId, (id) => cardsDb.get(id)?.cardClass);
+function currentArenaHeroClass(run = appCtx.arenaStore?.current()): string | undefined {
+  return arenaHeroCardClass(run?.heroCardId, (id) => appCtx.cardsDb.get(id)?.cardClass);
 }
 
 async function ensureArenaClassStats(heroClass?: string): Promise<void> {
   const ctx = arenaClassContext(heroClass);
-  if (!ctx || !cloudStats || !settings.all.cloudStatsEnabled) return;
-  if (cloudArenaClassNormal.has(ctx) || cloudArenaClassUg.has(ctx)) return;
-  const slice = cloudStats.currentSlice().arenaTimeSlice ?? 'last-patch';
+  if (!ctx || !appCtx.cloudStats || !appCtx.settings.all.cloudStatsEnabled) return;
+  if (appCtx.cloudArenaClassNormal.has(ctx) || appCtx.cloudArenaClassUg.has(ctx)) return;
+  const slice = appCtx.cloudStats.currentSlice().arenaTimeSlice ?? 'last-patch';
   const key = `${ctx}@${slice}`;
-  if (arenaClassFetchKey === key) return;
-  arenaClassFetchKey = key;
+  if (appCtx.arenaClassFetchKey === key) return;
+  appCtx.arenaClassFetchKey = key;
   try {
     const [normal, underground] = await Promise.all([
-      cloudStats.arenaCardStats('arena', ctx),
-      cloudStats.arenaCardStats('underground', ctx),
+      appCtx.cloudStats.arenaCardStats('arena', ctx),
+      appCtx.cloudStats.arenaCardStats('underground', ctx),
     ]);
-    if (normal?.size) cloudArenaClassNormal.set(ctx, normal);
-    if (underground?.size) cloudArenaClassUg.set(ctx, underground);
+    if (normal?.size) appCtx.cloudArenaClassNormal.set(ctx, normal);
+    if (underground?.size) appCtx.cloudArenaClassUg.set(ctx, underground);
     if ((normal?.size ?? 0) > 0 || (underground?.size ?? 0) > 0) {
-      arenaRevision++;
+      appCtx.arenaRevision++;
       broadcast();
     }
   } catch {
     /* 职业表失败保持 global，不打断选秀 */
   } finally {
-    if (arenaClassFetchKey === key) arenaClassFetchKey = null;
+    if (appCtx.arenaClassFetchKey === key) appCtx.arenaClassFetchKey = null;
   }
 }
 
 function buildArenaOffer(): ArenaOfferVM | undefined {
-  const run = arenaStore?.current();
+  const run = appCtx.arenaStore?.current();
   const heroClass = currentArenaHeroClass(run);
   void ensureArenaClassStats(heroClass);
   const computed = buildArenaOfferFrom({
-    rawChoices: memoryReader?.current.arenaChoices,
-    rawPackages: memoryReader?.current.arenaPackages,
-    rawPackagePopup: memoryReader?.current.arenaPackagePopup,
-    lookupCard: (id) => cardsDb.get(id),
-    cardsDbPresent: !!cardsDb,
+    rawChoices: appCtx.memoryReader?.current.arenaChoices,
+    rawPackages: appCtx.memoryReader?.current.arenaPackages,
+    rawPackagePopup: appCtx.memoryReader?.current.arenaPackagePopup,
+    lookupCard: (id) => appCtx.cardsDb.get(id),
+    cardsDbPresent: !!appCtx.cardsDb,
     currentRun: run,
     maps: arenaStatMaps(),
     classOverview: {
-      normal: cloudArenaClassOverviewNormal,
-      underground: cloudArenaClassOverviewUg,
+      normal: appCtx.cloudArenaClassOverviewNormal,
+      underground: appCtx.cloudArenaClassOverviewUg,
     },
     heroClass,
-    rootOf: (id) => cardsDb.getRootCardId(id),
-    relatedIdsOf: (id) => cardsDb.firestoneRelatedIds(id),
+    rootOf: (id) => appCtx.cardsDb.getRootCardId(id),
+    relatedIdsOf: (id) => appCtx.cardsDb.firestoneRelatedIds(id),
   });
   const offer = resolveArenaLiveOffer({
     computed,
-    liveOffer: arenaStore?.liveOffer(),
+    liveOffer: appCtx.arenaStore?.liveOffer(),
     hasMemoryDraft: !!(
-      memoryReader?.current.arenaChoices?.length || memoryReader?.current.arenaPackagePopup?.length
+      appCtx.memoryReader?.current.arenaChoices?.length || appCtx.memoryReader?.current.arenaPackagePopup?.length
     ),
-    scene: tracker?.scene,
+    scene: appCtx.tracker?.scene,
   });
-  arenaStore?.setLiveOffer(offer);
+  appCtx.arenaStore?.setLiveOffer(offer);
   return offer;
 }
 
 function checkHsProcess(): void {
-  if (!hsProcessCheckAllowed(process.platform, isQuitting, hsProcessCheckInFlight)) return;
-  hsProcessCheckInFlight = true;
+  if (!hsProcessCheckAllowed(process.platform, appCtx.isQuitting, appCtx.hsProcessCheckInFlight)) return;
+  appCtx.hsProcessCheckInFlight = true;
   try {
     const tasklist = tasklistExePath(process.env.SystemRoot);
     execFile(
@@ -1577,30 +1478,30 @@ function checkHsProcess(): void {
       ['/FI', 'IMAGENAME eq Hearthstone.exe', '/NH'],
       { windowsHide: true, timeout: HS_TASKLIST_TIMEOUT_MS },
       (error, stdout) => {
-        hsProcessCheckInFlight = false;
-        if (processIsQuitting(isQuitting)) return;
+        appCtx.hsProcessCheckInFlight = false;
+        if (processIsQuitting(appCtx.isQuitting)) return;
         try {
           if (hsProcessExecFailed(error)) {
             console.warn('[hs] tasklist failed; retaining last known process state', error.message);
-            if (hsProcessErrorShouldAnnounce(hsProcessDetectionError)) {
-              hsProcessDetectionError = true;
+            if (hsProcessErrorShouldAnnounce(appCtx.hsProcessDetectionError)) {
+              appCtx.hsProcessDetectionError = true;
               broadcast();
             }
             return;
           }
-          const hadDetectionError = hsProcessDetectionError;
-          hsProcessDetectionError = false;
+          const hadDetectionError = appCtx.hsProcessDetectionError;
+          appCtx.hsProcessDetectionError = false;
           const running = hsProcessListedInTasklist(stdoutOrEmpty(stdout));
-          if (hsProcessStateShouldBroadcast(running, hsProcessRunning, hadDetectionError)) {
-            const wasRunning = hsProcessRunning;
-            hsProcessRunning = running;
+          if (hsProcessStateShouldBroadcast(running, appCtx.hsProcessRunning, hadDetectionError)) {
+            const wasRunning = appCtx.hsProcessRunning;
+            appCtx.hsProcessRunning = running;
             if (hsProcessJustExited(wasRunning, running)) {
-              obsAwaitingFreshGameState = true;
-              if (hasActiveTimer(obsStopTimer)) {
-                clearTimeout(obsStopTimer);
-                obsStopTimer = null;
+              appCtx.obsAwaitingFreshGameState = true;
+              if (hasActiveTimer(appCtx.obsStopTimer)) {
+                clearTimeout(appCtx.obsStopTimer);
+                appCtx.obsStopTimer = null;
               }
-              obsClient?.stopRecord();
+              appCtx.obsClient?.stopRecord();
             }
             syncClipboardWatch();
             broadcast();
@@ -1612,7 +1513,7 @@ function checkHsProcess(): void {
       },
     );
   } catch (err) {
-    hsProcessCheckInFlight = false;
+    appCtx.hsProcessCheckInFlight = false;
     console.warn('[hs] checkHsProcess exec', err);
   }
 }
@@ -1626,15 +1527,15 @@ function registerIpc(): void {
   handleIpc('set-lang', async (_e, lang: unknown) => {
     // 白名单归一化：非法值回退默认语言，不抛异常、不拼路径
     const safe = normalizeLang(lang);
-    settings.set({ lang: safe });
-    i18n.load(safe);
+    appCtx.settings.set({ lang: safe });
+    appCtx.i18n.load(safe);
     // 语言变更后重建托盘菜单文案
-    if (instancePresent(tray)) {
+    if (instancePresent(appCtx.tray)) {
       destroyTray();
       createTray();
     }
     broadcast();
-    void cardsDb.load(CardsDb.localeOf(safe)).then(() => broadcast());
+    void appCtx.cardsDb.load(CardsDb.localeOf(safe)).then(() => broadcast());
   });
 
   handleIpc('set-setting', (e, rawPatch: Record<string, unknown>) => {
@@ -1646,8 +1547,8 @@ function registerIpc(): void {
     const patch = sanitizeSettingsPatch(scopedPatch);
     if (settingsPatchEmpty(patch)) return ipcInvalid();
     try {
-      const prevHotkey = settings.all.hotkeyToggleOverlay;
-      settings.set(patch);
+      const prevHotkey = appCtx.settings.all.hotkeyToggleOverlay;
+      appCtx.settings.set(patch);
       if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
         seedOverlayIgnoring(
           overlayIgnoringForceRefreshSeed(settingEnabled(patch.clickThroughLocked)),
@@ -1673,9 +1574,9 @@ function registerIpc(): void {
       if (settingsPatchHasKey(patch, 'memoryReaderEnabled')) syncMemoryReader();
       if (settingsPatchStreamerFlush(patch)) {
         // 隐私边界不走 80ms 合并：同步向 overlay/独立窗口推送已脱敏快照。
-        if (hasActiveTimer(broadcastTimer)) {
-          clearTimeout(broadcastTimer);
-          broadcastTimer = null;
+        if (hasActiveTimer(appCtx.broadcastTimer)) {
+          clearTimeout(appCtx.broadcastTimer);
+          appCtx.broadcastTimer = null;
         }
         flushState(buildState());
         updateOverlayVisibility();
@@ -1690,50 +1591,50 @@ function registerIpc(): void {
   });
 
   handleIpc('import-deck', (_e, text: unknown) => {
-    const err = tracker.importDeck(parseDeckText(text));
+    const err = appCtx.tracker.importDeck(parseDeckText(text));
     return ipcImportResult(err);
   });
 
   handleIpc('clear-deck', () => {
-    tracker.clearManualDeck();
+    appCtx.tracker.clearManualDeck();
   });
 
   handleIpc('import-opp-deck', (_e, text: unknown) => {
-    const err = tracker.importOpponentDeck(parseDeckText(text));
+    const err = appCtx.tracker.importOpponentDeck(parseDeckText(text));
     return ipcImportResult(err);
   });
 
   handleIpc('clear-opp-deck', () => {
-    tracker.clearOpponentDeck();
+    appCtx.tracker.clearOpponentDeck();
   });
 
   handleIpc('refresh-cards', async () => {
     // 后台同步刷新衍生卡关系（官网卡牌库 API；失败保留旧数据）
-    void cardsDb
+    void appCtx.cardsDb
       .refreshRelated(relatedCardsJsonPaths(app.getPath('userData'), app.getAppPath())[0])
       .then(() => broadcast());
-    await cardsDb.load(CardsDb.localeOf(settings.all.lang), true);
+    await appCtx.cardsDb.load(CardsDb.localeOf(appCtx.settings.all.lang), true);
     // 重新加载本地 meta 表现（用户目录优先）
-    metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
+    appCtx.metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
     broadcast();
   });
 
   handleIpc('get-match-page', (_e, raw?: unknown) => {
     const query = parseMatchPageQuery(raw);
-    const page = matches.page(query.offset, query.limit, matchPageFilterOf(query));
+    const page = appCtx.matches.page(query.offset, query.limit, matchPageFilterOf(query));
     const visibleRecords = visibleMatchRecords(
       page.records,
-      settings.all.streamerMode,
+      appCtx.settings.all.streamerMode,
       streamerMaskLabels().opponent,
     );
     return matchPagePayload(page, visibleRecords, matchRecordKey);
   });
-  handleIpc('get-match-summary', (_e, raw?: unknown) => matches.summary(parseMatchFilter(raw)));
+  handleIpc('get-match-summary', (_e, raw?: unknown) => appCtx.matches.summary(parseMatchFilter(raw)));
 
   /** 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L */
   handleIpc('get-arena-runs', () => {
-    const runs = sortArenaRunsChronologically(arenaStore.list());
-    const arenaMatches = arenaMatchesOf(matches.list());
+    const runs = sortArenaRunsChronologically(appCtx.arenaStore.list());
+    const arenaMatches = arenaMatchesOf(appCtx.matches.list());
     const out = runs.map((run, i) => {
       const nextStart = arenaRunNextStartTs(runs[i + 1]);
       const { wins, losses, observedMode } = arenaRunWindowRecord(
@@ -1742,10 +1643,10 @@ function registerIpc(): void {
         run.mode,
         arenaMatches,
       );
-      const heroName = arenaHeroDisplayName(run.heroCardId, (id) => cardsDb.get(id));
+      const heroName = arenaHeroDisplayName(run.heroCardId, (id) => appCtx.cardsDb.get(id));
       // 普通/地下竞技场口径不可互相回退；缺对应数据时明确无统计。
       // 参考榜仍只给进行中；每抓评分对已结束 run 同样计算（历史选牌回顾）。
-      const heroClass = arenaHeroCardClass(run.heroCardId, (id) => cardsDb.get(id)?.cardClass);
+      const heroClass = arenaHeroCardClass(run.heroCardId, (id) => appCtx.cardsDb.get(id)?.cardClass);
       const scored = pickArenaStatBundle({
         runMode: observedMode,
         heroClass,
@@ -1754,11 +1655,11 @@ function registerIpc(): void {
       const listMap = run.done ? null : scored.map;
       const scoreMap = scored.map;
       const cloudMap = listMap;
-      const lookup = (id: string) => arenaOfferLookupFromCard(cardsDb.get(id));
+      const lookup = (id: string) => arenaOfferLookupFromCard(appCtx.cardsDb.get(id));
       // 有权威牌集快照时优先展示；每抓相对「选它当时已有的牌」打分（不是事后全套）。
       const namedPicks = run.picks.map((p) => ({
         cardId: p.cardId,
-        name: arenaPickDisplayName(p.name, cardsDb.get(p.cardId)?.name, p.cardId),
+        name: arenaPickDisplayName(p.name, appCtx.cardsDb.get(p.cardId)?.name, p.cardId),
       }));
       const picks = scoreArenaRunPicks({
         picks: namedPicks,
@@ -1767,25 +1668,25 @@ function registerIpc(): void {
         globalStats:
           scored.statsContext && scored.statsContext !== 'global'
             ? scored.statsMode === 'underground'
-              ? cloudArenaUgCards
-              : cloudArenaCards
+              ? appCtx.cloudArenaUgCards
+              : appCtx.cloudArenaCards
             : undefined,
         classWinrate: arenaClassWinrate(
           scored.statsMode === 'underground'
-            ? cloudArenaClassOverviewUg
-            : cloudArenaClassOverviewNormal,
+            ? appCtx.cloudArenaClassOverviewUg
+            : appCtx.cloudArenaClassOverviewNormal,
           heroClass,
         ),
         lookup,
-        rootOf: (id) => cardsDb.getRootCardId(id),
-        relatedIdsOf: (id) => cardsDb.firestoneRelatedIds(id),
+        rootOf: (id) => appCtx.cardsDb.getRootCardId(id),
+        relatedIdsOf: (id) => appCtx.cardsDb.firestoneRelatedIds(id),
       });
       // 进行中 run 附带职业+中立高胜率参考；云端 Map 缺失则不带 refCards（前端空态）
       const runClass = heroClass;
       const refCards = arenaRunRefCards(run.done, cloudMap, runClass, (map, klass) =>
-        topArenaCardsForClass(map, (id) => cardsDb.get(id), klass),
+        topArenaCardsForClass(map, (id) => appCtx.cardsDb.get(id), klass),
       );
-      const offer = arenaCurrentOffer(run.done, run.id, arenaStore.current()?.id, () =>
+      const offer = arenaCurrentOffer(run.done, run.id, appCtx.arenaStore.current()?.id, () =>
         buildArenaOffer(),
       );
       const score = arenaRunScoreAvg(picks);
@@ -1805,7 +1706,7 @@ function registerIpc(): void {
       };
     });
     const newest = arenaRunsNewestFirst(out);
-    arenaSeasonCache = arenaSeasonRecap(
+    appCtx.arenaSeasonCache = arenaSeasonRecap(
       newest.map((r) => ({
         startTs: r.startTs,
         wins: r.wins,
@@ -1813,7 +1714,7 @@ function registerIpc(): void {
         done: r.done,
         score: r.score,
       })),
-      arenaSeasonStartTs(Date.now(), arenaPatchStartMs),
+      arenaSeasonStartTs(Date.now(), appCtx.arenaPatchStartMs),
     );
     return newest;
   });
@@ -1821,9 +1722,9 @@ function registerIpc(): void {
   handleIpc('set-arena-mode', (_e, raw: unknown) => {
     const parsed = parseArenaModePayload(raw);
     if (!ipcPayloadParsed(parsed)) return false;
-    const changed = arenaStore.setRunMode(parsed.runId, parsed.mode);
+    const changed = appCtx.arenaStore.setRunMode(parsed.runId, parsed.mode);
     if (arenaModeDidChange(changed)) {
-      arenaRevision++;
+      appCtx.arenaRevision++;
       broadcast();
     }
     return changed;
@@ -1832,10 +1733,10 @@ function registerIpc(): void {
   handleIpc('set-match-note', (_e, payload: unknown) => {
     const parsed = parseMatchNotePayload(payload);
     if (!ipcPayloadParsed(parsed)) return false;
-    return matches.setNote(parsed.key, parsed.note);
+    return appCtx.matches.setNote(parsed.key, parsed.note);
   });
 
-  handleIpc('deck-lib-list', () => deckLib.list());
+  handleIpc('deck-lib-list', () => appCtx.deckLib.list());
 
   /** 卡组分析：解码卡组码后计算曲线/类型/尘/符文；失败返回 null */
   handleIpc('analyze-deck', (_e, code: unknown) => {
@@ -1844,7 +1745,7 @@ function registerIpc(): void {
       const extracted = preferredDeckstringOrNull(raw);
       if (!ipcNonEmpty(extracted)) return null;
       const def = decodeDeckstring(extracted);
-      return analyzeDeck(def, cardsDb);
+      return analyzeDeck(def, appCtx.cardsDb);
     } catch {
       return null;
     }
@@ -1858,8 +1759,8 @@ function registerIpc(): void {
       if (!ipcNonEmpty(code)) return ipcBadCode();
       const def = decodeDeckstring(code);
       const hero = def.heroes[0];
-      const klass = deckHeroClassFromDbf(hero, (dbf) => cardsDb.getByDbf(dbf));
-      deckLib.save({
+      const klass = deckHeroClassFromDbf(hero, (dbf) => appCtx.cardsDb.getByDbf(dbf));
+      appCtx.deckLib.save({
         name: deckLibDisplayName(parsed.name, new Date().toLocaleString()),
         code,
         klass,
@@ -1876,7 +1777,7 @@ function registerIpc(): void {
     try {
       const parsed = parseDeckLibUpdate(payload);
       if (!ipcPayloadParsed(parsed)) return ipcNotFound();
-      const updated = deckLib.update(parsed.id, parsed.patch);
+      const updated = appCtx.deckLib.update(parsed.id, parsed.patch);
       return ipcOkOrNotFound(updated);
     } catch {
       return ipcWrite();
@@ -1885,7 +1786,7 @@ function registerIpc(): void {
 
   handleIpc('deck-lib-delete', (_e, id: unknown) => {
     try {
-      return ipcOkFlag(deckLib.remove(parseCardId(id)));
+      return ipcOkFlag(appCtx.deckLib.remove(parseCardId(id)));
     } catch {
       return ipcWrite();
     }
@@ -1893,19 +1794,19 @@ function registerIpc(): void {
 
   handleIpc('deck-lib-save-current', () => {
     try {
-      const deck = tracker.deckVM();
+      const deck = appCtx.tracker.deckVM();
       if (!ipcHasDeckCode(deck)) return ipcNoDeck();
       const code = preferredDeckstring(deck.code);
-      let klass = tracker.gameVM().myClass;
+      let klass = appCtx.tracker.gameVM().myClass;
       if (!ipcNonEmpty(klass)) {
         try {
           const hero = decodeDeckstring(code).heroes[0];
-          klass = deckHeroClassFromDbf(hero, (dbf) => cardsDb.getByDbf(dbf));
+          klass = deckHeroClassFromDbf(hero, (dbf) => appCtx.cardsDb.getByDbf(dbf));
         } catch {
           /* 解码失败时仍保存卡组，仅职业为空 */
         }
       }
-      deckLib.save({
+      appCtx.deckLib.save({
         name: deckLibDisplayName(deck.name, new Date().toLocaleString()),
         code,
         klass,
@@ -1922,7 +1823,7 @@ function registerIpc(): void {
 
   handleIpc('open-logs-dir', () => {
     // 优先 watcher 已定位的日志目录；否则回退炉石安装目录下的 Logs 子目录（而非炉石根目录）
-    const dir = resolveHsLogsDir(watcher?.logsDir, resolveHsDir(), (p) => fs.existsSync(p));
+    const dir = resolveHsLogsDir(appCtx.watcher?.logsDir, resolveHsDir(), (p) => fs.existsSync(p));
     if (hsLogsDirKnown(dir)) {
       void shell.openPath(dir);
       return ipcOpenDirResult(true);
@@ -1930,7 +1831,7 @@ function registerIpc(): void {
     if (windowIsOpen(mainWin)) {
       void dialog.showMessageBox(mainWin, {
         type: 'info',
-        message: i18n.t('hs.logsDirMissing', '未找到炉石日志目录（Logs）。请先启动一次炉石传说。'),
+        message: appCtx.i18n.t('hs.logsDirMissing', '未找到炉石日志目录（Logs）。请先启动一次炉石传说。'),
       });
     }
     return ipcOpenDirResult(false);
@@ -1939,15 +1840,15 @@ function registerIpc(): void {
   handleIpc('get-card-details', async (_e, cardId: unknown, premium?: unknown) => {
     const id = parseCardId(cardId);
     const quality = parsePremium(premium);
-    const card = cardsDb.get(id);
-    const rel = cardsDb.relatedGroupsOf(id);
+    const card = appCtx.cardsDb.get(id);
+    const rel = appCtx.cardsDb.relatedGroupsOf(id);
     // 金色卡：尝试取官网的金色卡图（带缓存，失败静默回退普通图）
     let goldImage: string | undefined;
     if (officialGoldImageShouldFetch(card, quality)) {
-      const imgs = await officialImages(card.dbfId, card.name, settings.all.lang);
+      const imgs = await officialImages(card.dbfId, card.name, appCtx.settings.all.lang);
       goldImage = imgs?.imageGold;
     }
-    const dyn = tracker.dynamicRelated(id);
+    const dyn = appCtx.tracker.dynamicRelated(id);
     return cardDetailsPayload({
       card,
       parents: rel.parents,
@@ -1960,7 +1861,7 @@ function registerIpc(): void {
   handleIpc('toggle-secret', (_e, cardId: unknown) => {
     const id = parseCardId(cardId);
     if (!ipcNonEmpty(id)) return;
-    tracker.toggleSecret(id);
+    appCtx.tracker.toggleSecret(id);
   });
 
   /**
@@ -1970,24 +1871,24 @@ function registerIpc(): void {
    */
   handleIpc('get-http-overlay-url', () => {
     return httpOverlayUrlIfReady(
-      settings.all.httpOverlayEnabled,
-      httpOverlayFailed,
-      httpOverlay?.url,
+      appCtx.settings.all.httpOverlayEnabled,
+      appCtx.httpOverlayFailed,
+      appCtx.httpOverlay?.url,
     );
   });
   handleIpc('rotate-http-overlay-token', () => {
-    if (!httpOverlayCanRotate(httpOverlay, httpOverlayTokenFile)) return ipcUnavailable();
-    const previousToken = httpOverlay.accessToken;
+    if (!httpOverlayCanRotate(appCtx.httpOverlay, appCtx.httpOverlayTokenFile)) return ipcUnavailable();
+    const previousToken = appCtx.httpOverlay.accessToken;
     try {
-      const token = httpOverlay.rotateToken();
+      const token = appCtx.httpOverlay.rotateToken();
       writeFileAtomic(
-        httpOverlayTokenFile,
+        appCtx.httpOverlayTokenFile,
         httpOverlayTokenFileBody(encodeHttpOverlayTokenForDisk(token, encryptSecretForDisk)),
       );
       broadcast();
-      return httpOverlayRotateOk(httpOverlay.url);
+      return httpOverlayRotateOk(appCtx.httpOverlay.url);
     } catch {
-      httpOverlay.rotateToken(previousToken);
+      appCtx.httpOverlay.rotateToken(previousToken);
       return ipcWrite();
     }
   });
@@ -2076,7 +1977,7 @@ function registerIpc(): void {
         : await dialog.showSaveDialog(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(filePath, matchesToCsv(matches.list()));
+      writeFileAtomic(filePath, matchesToCsv(appCtx.matches.list()));
       return ipcSavedPath(filePath);
     } catch (err) {
       console.warn('[export] csv', err);
@@ -2098,13 +1999,13 @@ function registerIpc(): void {
       if (!ipcNonEmpty(parent)) {
         return backupIpcCanceled(copied);
       }
-      arenaContainsGeneration++;
-      if (hasActiveTimer(arenaContainsTimer)) {
-        clearTimeout(arenaContainsTimer);
-        arenaContainsTimer = null;
+      appCtx.arenaContainsGeneration++;
+      if (hasActiveTimer(appCtx.arenaContainsTimer)) {
+        clearTimeout(appCtx.arenaContainsTimer);
+        appCtx.arenaContainsTimer = null;
       }
-      if (!arenaFlushOk(arenaStore.flush())) throw new Error('arena flush failed');
-      tracker.flushPersistence();
+      if (!arenaFlushOk(appCtx.arenaStore.flush())) throw new Error('arena flush failed');
+      appCtx.tracker.flushPersistence();
       const stamp = backupDirStamp(new Date().toISOString());
       const finalDir = backupDestDir(parent, stamp);
       tempDir = backupStagingDir(parent, process.pid, Date.now());
@@ -2181,15 +2082,15 @@ function registerIpc(): void {
 
   handleIpc('import-opp-from-match', (_e, raw: unknown) => {
     const key = parseCardId(raw);
-    const rec = matches.list().find((m) => matchRecordKey(m) === key);
+    const rec = appCtx.matches.list().find((m) => matchRecordKey(m) === key);
     if (!rec?.oppPlayed?.length) return ipcNotFound();
-    const hero = heroDbfForClass(rec.oppClass, (id) => cardsDb.get(id));
+    const hero = heroDbfForClass(rec.oppClass, (id) => appCtx.cardsDb.get(id));
     if (!hero) return ipcBadCode();
-    const cards = playedToDeckCards(rec.oppPlayed, (id) => cardsDb.get(id));
+    const cards = playedToDeckCards(rec.oppPlayed, (id) => appCtx.cardsDb.get(id));
     if (!cards.length) return ipcNoDeck();
     try {
       const code = encodeDeckstring({ format: 2, heroes: [hero], cards, sideboards: [] });
-      const err = tracker.importOpponentDeck(code);
+      const err = appCtx.tracker.importOpponentDeck(code);
       return ipcImportResult(err);
     } catch (err) {
       return ipcCaughtError(err);
@@ -2198,7 +2099,7 @@ function registerIpc(): void {
 
   handleIpc('export-match-replay', async (_e, raw: unknown) => {
     const key = parseCardId(raw);
-    const rec = matches.list().find((m) => matchRecordKey(m) === key);
+    const rec = appCtx.matches.list().find((m) => matchRecordKey(m) === key);
     if (!rec) return ipcNotFound();
     try {
       const opts = {
@@ -2234,7 +2135,7 @@ function registerIpc(): void {
   handleIpc('search-cards', (_e, raw: unknown) => {
     const q = parseCardSearch(raw);
     if (q.query.length < 2 && !q.cardClass) return [];
-    return cardsDb.searchCollectible(q.query, 80, q).map((c) => ({
+    return appCtx.cardsDb.searchCollectible(q.query, 80, q).map((c) => ({
       cardId: c.id,
       name: c.name,
       cost: c.cost,
@@ -2246,11 +2147,11 @@ function registerIpc(): void {
   });
 
   handleIpc('get-collection', () => {
-    const decks = deckLib.list().map((d) => {
+    const decks = appCtx.deckLib.list().map((d) => {
       let cards: { cardId?: string; dbfId?: number; name?: string; cost?: number }[];
       try {
         cards = decodeDeckstring(d.code).cards.map(([dbf]) => {
-          const c = cardsDb.getByDbf(dbf);
+          const c = appCtx.cardsDb.getByDbf(dbf);
           return { cardId: c?.id, dbfId: dbf, name: c?.name, cost: c?.cost };
         });
       } catch {
@@ -2260,9 +2161,9 @@ function registerIpc(): void {
     });
     return buildCollectionLedger({
       decks,
-      matches: matches.list(),
+      matches: appCtx.matches.list(),
       lookup: (id) => {
-        const c = cardsDb.get(id);
+        const c = appCtx.cardsDb.get(id);
         if (!c) return undefined;
         return {
           name: c.name,
@@ -2283,14 +2184,14 @@ function onAppReady(): void {
     mainDir: __dirname,
     packaged: app.isPackaged,
     smoke: SMOKE,
-    settings: () => settings.all,
-    setSettings: (patch) => settings.set(patch),
-    t: (key, fallback) => i18n.t(key, fallback),
-    trackerScene: () => tracker?.scene,
-    gameInGame: () => !!tracker?.gameVM().inGame,
-    memoryChoices: () => memoryReader?.current.arenaChoices,
-    hsProcessRunning: () => hsProcessRunning,
-    isQuitting: () => isQuitting,
+    settings: () => appCtx.settings.all,
+    setSettings: (patch) => appCtx.settings.set(patch),
+    t: (key, fallback) => appCtx.i18n.t(key, fallback),
+    trackerScene: () => appCtx.tracker?.scene,
+    gameInGame: () => !!appCtx.tracker?.gameVM().inGame,
+    memoryChoices: () => appCtx.memoryReader?.current.arenaChoices,
+    hsProcessRunning: () => appCtx.hsProcessRunning,
+    isQuitting: () => appCtx.isQuitting,
     registerIpcSenderRole,
     attachRendererSync,
     pollClipboard,
@@ -2313,22 +2214,22 @@ function onAppReady(): void {
   );
 
   const userData = app.getPath('userData');
-  httpOverlayTokenFile = userDataFile(userData, 'http-overlay.token');
-  settings = new SettingsStore(
+  appCtx.httpOverlayTokenFile = userDataFile(userData, 'http-overlay.token');
+  appCtx.settings = new SettingsStore(
     userDataFile(userData, 'settings.json'),
     defaultSettings(app.getLocale()),
     // 与 httpOverlay token 共用同一 safeStorage 编解码（语义见函数注释）
     { encrypt: encryptSecretForDisk, decrypt: decryptSecretFromDisk },
   );
-  i18n = new I18n(path.join(app.getAppPath(), 'locales'));
+  appCtx.i18n = new I18n(path.join(app.getAppPath(), 'locales'));
   // I18n.load 内部白名单归一化并兜底默认语言，永不抛异常
-  i18n.load(settings.all.lang);
+  appCtx.i18n.load(appCtx.settings.all.lang);
 
-  cardsDb = new CardsDb(userDataFile(userData, 'cards'));
+  appCtx.cardsDb = new CardsDb(userDataFile(userData, 'cards'));
   setBgSimProCacheDir(userDataFile(userData, 'cards'));
   setBgSimProEnabled(true);
   // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）
-  cardsDb.loadRelated(relatedCardsJsonPaths(userData, app.getAppPath()));
+  appCtx.cardsDb.loadRelated(relatedCardsJsonPaths(userData, app.getAppPath()));
   {
     const packPaths = firestonePackJsonPaths(userData, app.getAppPath());
     let pack = loadFirestonePack(packPaths);
@@ -2344,78 +2245,78 @@ function onAppReady(): void {
     } catch {
       /* 本机没有 Firestone 或解包失败：用捆绑快照 */
     }
-    firestonePack = pack;
-    cardsDb.loadFirestonePack(pack);
+    appCtx.firestonePack = pack;
+    appCtx.cardsDb.loadFirestonePack(pack);
   }
-  matches = new MatchStore(userDataFile(userData, 'matches.json'));
-  deckLib = new DeckLibrary(userDataFile(userData, 'decks.json'));
-  arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'));
-  arenaParser = new ArenaLogParser();
+  appCtx.matches = new MatchStore(userDataFile(userData, 'matches.json'));
+  appCtx.deckLib = new DeckLibrary(userDataFile(userData, 'decks.json'));
+  appCtx.arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'));
+  appCtx.arenaParser = new ArenaLogParser();
   const cancelArenaContainsTimer = () => {
-    arenaContainsGeneration++;
-    if (hasActiveTimer(arenaContainsTimer)) clearTimeout(arenaContainsTimer);
-    arenaContainsTimer = null;
+    appCtx.arenaContainsGeneration++;
+    if (hasActiveTimer(appCtx.arenaContainsTimer)) clearTimeout(appCtx.arenaContainsTimer);
+    appCtx.arenaContainsTimer = null;
   };
   const scheduleArenaContainsFinish = () => {
     cancelArenaContainsTimer();
-    const generation = arenaContainsGeneration;
-    arenaContainsTimer = setTimeout(() => {
-      if (!generationStillCurrent(generation, arenaContainsGeneration)) return;
-      arenaContainsTimer = null;
-      arenaStore.finishContains();
-      arenaRevision++;
+    const generation = appCtx.arenaContainsGeneration;
+    appCtx.arenaContainsTimer = setTimeout(() => {
+      if (!generationStillCurrent(generation, appCtx.arenaContainsGeneration)) return;
+      appCtx.arenaContainsTimer = null;
+      appCtx.arenaStore.finishContains();
+      appCtx.arenaRevision++;
       broadcast();
     }, ARENA_CONTAINS_SETTLE_MS);
-    if (timerShouldUnref(arenaContainsTimer)) arenaContainsTimer.unref();
+    if (timerShouldUnref(appCtx.arenaContainsTimer)) appCtx.arenaContainsTimer.unref();
   };
-  arenaParser.onEvent = (ev) => {
-    if (arenaShouldFlushContainsOnEvent(ev, hasActiveTimer(arenaContainsTimer))) {
+  appCtx.arenaParser.onEvent = (ev) => {
+    if (arenaShouldFlushContainsOnEvent(ev, hasActiveTimer(appCtx.arenaContainsTimer))) {
       cancelArenaContainsTimer();
-      arenaStore.finishContains();
+      appCtx.arenaStore.finishContains();
     }
     if (arenaEventIs(ev, 'begin')) {
       // ev.ts：日志事件时间（与战绩 m.ts 同钟），缺省时 store 回退墙钟（P1-5）
-      arenaStore.beginRun(ev.runKey, ev.ts);
+      appCtx.arenaStore.beginRun(ev.runKey, ev.ts);
     } else if (arenaEventIs(ev, 'redraftBegin')) {
       // 重抽：当前 run 显式置位 redrafting（get-arena-runs 透出给前端）；
       // 随后的 OnChoicesAndContents 快照整体替换牌集时自动清除
-      arenaStore.beginRedraft(ev.ts);
+      appCtx.arenaStore.beginRedraft(ev.ts);
     } else if (arenaEventIs(ev, 'hero')) {
-      arenaStore.setHero(ev.heroCardId, ev.snapshot, ev.ts);
+      appCtx.arenaStore.setHero(ev.heroCardId, ev.snapshot, ev.ts);
       void ensureArenaClassStats(
-        arenaHeroCardClass(ev.heroCardId, (id) => cardsDb.get(id)?.cardClass),
+        arenaHeroCardClass(ev.heroCardId, (id) => appCtx.cardsDb.get(id)?.cardClass),
       );
     } else if (arenaEventIs(ev, 'pick')) {
-      const name = arenaPickDisplayName(ev.name, cardsDb.get(ev.cardId)?.name, ev.cardId);
-      arenaStore.addPick(ev.cardId, name, ev.ts);
+      const name = arenaPickDisplayName(ev.name, appCtx.cardsDb.get(ev.cardId)?.name, ev.cardId);
+      appCtx.arenaStore.addPick(ev.cardId, name, ev.ts);
     } else if (arenaEventIs(ev, 'containsBegin')) {
       cancelArenaContainsTimer();
-      arenaStore.beginContains(ev.runKey, ev.relatedRunKey, ev.ts);
+      appCtx.arenaStore.beginContains(ev.runKey, ev.relatedRunKey, ev.ts);
       // header-only 也是权威空快照，必须在静默窗后提交。
       scheduleArenaContainsFinish();
     } else if (arenaEventIs(ev, 'contains')) {
-      arenaStore.addContains(ev.cardId);
+      appCtx.arenaStore.addContains(ev.cardId);
       // OnChoicesAndContents 没有显式结束行；短暂无新 contains 后提交完整快照。
       scheduleArenaContainsFinish();
     } else if (arenaEventIs(ev, 'mode')) {
       if (arenaDraftModeEndsRun(ev.mode)) {
         cancelArenaContainsTimer();
-        arenaStore.markDone(ev.mode);
+        appCtx.arenaStore.markDone(ev.mode);
       }
     }
-    arenaRevision++;
+    appCtx.arenaRevision++;
     broadcast();
   };
   // 对手原型：优先用户目录，其次应用内置快照（社区可直接编辑）
   const archetypes = new ArchetypeDb();
   archetypes.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'archetypes.json'));
   // 本地 meta 表现：用户目录优先，内置模板兜底（cards 为空则功能隐藏）
-  metaStats = new MetaStatsDb();
-  metaStats.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'meta-stats.json'));
+  appCtx.metaStats = new MetaStatsDb();
+  appCtx.metaStats.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'meta-stats.json'));
   // Firestone 公开统计（默认关闭；缓存目录 cloud-cache）
   // 端点模板：内置默认 + 用户覆盖文件（cloud-endpoints.json，逐字段校验非法回退）。
   // 上游改路径时用户可热修而不必等版本更新（P2-20b）。
-  const fromPack = cloudEndpointsFromFirestonePack(firestonePack);
+  const fromPack = cloudEndpointsFromFirestonePack(appCtx.firestonePack);
   const endpointsLoad = loadCloudEndpointsConfig(
     userDataFile(userData, CLOUD_ENDPOINTS_FILE),
     mergeCloudEndpoints(DEFAULT_CLOUD_ENDPOINTS, fromPack.config),
@@ -2429,48 +2330,48 @@ function onAppReady(): void {
       rejected: endpointsLoad.rejected,
     });
   }
-  cloudStats = new CloudStatsService(userDataFile(userData, 'cloud-cache'), {
-    enabled: cloudStatsShouldEnable(settings.all.cloudStatsEnabled),
+  appCtx.cloudStats = new CloudStatsService(userDataFile(userData, 'cloud-cache'), {
+    enabled: cloudStatsShouldEnable(appCtx.settings.all.cloudStatsEnabled),
     endpoints: endpointsLoad.config,
-    patchesUrl: firestonePatchesUrl(firestonePack),
+    patchesUrl: firestonePatchesUrl(appCtx.firestonePack),
   });
-  cloudStats.configureSlice(cloudSliceFromSettings(settings.all));
-  tracker = new Tracker(
-    cardsDb,
-    () => settings.all,
+  appCtx.cloudStats.configureSlice(cloudSliceFromSettings(appCtx.settings.all));
+  appCtx.tracker = new Tracker(
+    appCtx.cardsDb,
+    () => appCtx.settings.all,
     new QualityStore(userDataFile(userData, 'quality.json')),
     archetypes,
   );
-  tracker.onChange = broadcast;
-  tracker.onMatch = (m, context) => {
+  appCtx.tracker.onChange = broadcast;
+  appCtx.tracker.onMatch = (m, context) => {
     if (arenaModeShouldApplyOnMatch(context.catchup)) {
       const mode = arenaModeFromGameType(m.gameType);
-      if (arenaModeKnown(mode) && arenaStore.setCurrentMode(mode, m.ts)) arenaRevision++;
+      if (arenaModeKnown(mode) && appCtx.arenaStore.setCurrentMode(mode, m.ts)) appCtx.arenaRevision++;
     }
     // 好友挑战按设置过滤：不落库（对局内记牌与结果展示不受影响）
-    if (!shouldPersistMatch(m, settings.all)) {
+    if (!shouldPersistMatch(m, appCtx.settings.all)) {
       broadcast();
       return;
     }
     if (m.gameType?.startsWith('GT_BATTLEGROUNDS')) {
-      const rating = memoryReader?.current?.bgRating;
+      const rating = appCtx.memoryReader?.current?.bgRating;
       if (typeof rating === 'number' && Number.isFinite(rating) && rating > 0) {
         m = { ...m, bgRating: Math.max(0, Math.min(30_000, Math.round(rating))) };
       }
     } else {
-      const medal = rankForFormat(memoryReader?.current?.rankDetail, m.formatType);
+      const medal = rankForFormat(appCtx.memoryReader?.current?.rankDetail, m.formatType);
       if (medal) m = { ...m, rank: medal };
     }
-    matches.appendUnique(m);
-    matchesRevision++;
+    appCtx.matches.appendUnique(m);
+    appCtx.matchesRevision++;
     // 竞技场 W/L 来自全历史战绩；同模式的后续比赛也必须让页面重新取数。
-    arenaRevision++;
-    rematchCache = null;
+    appCtx.arenaRevision++;
+    appCtx.rematchCache = null;
     broadcast();
   };
-  cardsDb.onChange = () => {
-    tracker.refreshNames();
-    arenaRevision++;
+  appCtx.cardsDb.onChange = () => {
+    appCtx.tracker.refreshNames();
+    appCtx.arenaRevision++;
     broadcast();
   };
 
@@ -2478,55 +2379,55 @@ function onAppReady(): void {
   if (logConfigShouldEnsure(SMOKE)) {
     const localAppData = process.env.LOCALAPPDATA;
     if (!logConfigHasLocalAppData(localAppData)) {
-      logConfigError = LOG_CONFIG_NO_LOCALAPPDATA;
+      appCtx.logConfigError = LOG_CONFIG_NO_LOCALAPPDATA;
     } else {
       try {
-        logConfigChanged = ensureLogConfig(localAppData).changed;
-        logConfigError = undefined;
+        appCtx.logConfigChanged = ensureLogConfig(localAppData).changed;
+        appCtx.logConfigError = undefined;
       } catch (err) {
         // 不阻塞启动，但必须显式下发错误；false 不能伪装成“配置正常”。
-        logConfigError = clipLogConfigError(err);
+        appCtx.logConfigError = clipLogConfigError(err);
       }
     }
   }
 
-  watcher = new LogWatcher(
+  appCtx.watcher = new LogWatcher(
     () => resolveHsDir(),
-    () => hsProcessAllowsAction(process.platform, hsProcessRunning),
+    () => hsProcessAllowsAction(process.platform, appCtx.hsProcessRunning),
   );
-  watcher.on('session', (dir: string) => {
-    tracker.resetSession(dir);
+  appCtx.watcher.on('session', (dir: string) => {
+    appCtx.tracker.resetSession(dir);
     cancelArenaContainsTimer();
-    arenaStore.finishContains();
+    appCtx.arenaStore.finishContains();
     // 传入会话目录：竞技场解析器据此锚定日志时间（Arena.log mtime / 目录名日期），P1-5
-    arenaParser.reset(dir);
+    appCtx.arenaParser.reset(dir);
     broadcast();
   });
-  watcher.on('decks-lines', (lines: string[]) => tracker.feedDecks(lines));
-  watcher.on('loading-lines', (lines: string[]) => tracker.feedLoading(lines));
-  watcher.on('arena-lines', (lines: string[], catchup: boolean) => {
+  appCtx.watcher.on('decks-lines', (lines: string[]) => appCtx.tracker.feedDecks(lines));
+  appCtx.watcher.on('loading-lines', (lines: string[]) => appCtx.tracker.feedLoading(lines));
+  appCtx.watcher.on('arena-lines', (lines: string[], catchup: boolean) => {
     // catchup 标志决定时间锚：实时行锚墙钟，追赶行锚 Arena.log mtime（P1-5）
-    for (const line of lines) arenaParser.handleLine(line, catchup);
+    for (const line of lines) appCtx.arenaParser.handleLine(line, catchup);
   });
-  watcher.on('power-lines', (lines: string[], catchup: boolean, catchupFinal?: boolean) =>
-    tracker.feedPower(lines, catchup, powerCatchupFinal(catchupFinal)),
+  appCtx.watcher.on('power-lines', (lines: string[], catchup: boolean, catchupFinal?: boolean) =>
+    appCtx.tracker.feedPower(lines, catchup, powerCatchupFinal(catchupFinal)),
   );
-  watcher.on('power-catchup-end', () => tracker.finishPowerCatchup());
-  watcher.on('status', () => broadcast());
+  appCtx.watcher.on('power-catchup-end', () => appCtx.tracker.finishPowerCatchup());
+  appCtx.watcher.on('status', () => broadcast());
 
   registerIpc();
   createMainWindow();
   createOverlayWindow();
   const refitOverlayDisplay = () => {
     if (hsWindowCenterKnown(hsWindowCenter)) applyOverlayDisplayForPoint(hsWindowCenter);
-    if (overlayShouldFollowHsProcess(hsProcessRunning)) syncOverlayToHearthstoneDisplay();
+    if (overlayShouldFollowHsProcess(appCtx.hsProcessRunning)) syncOverlayToHearthstoneDisplay();
   };
   screen.on('display-added', refitOverlayDisplay);
   screen.on('display-removed', refitOverlayDisplay);
   screen.on('display-metrics-changed', refitOverlayDisplay);
   if (appRuntimeShouldStart(SMOKE)) {
-    if (extraWindowsShouldOpen(settings.all.extraWindows)) syncExtraWindows();
-    watcher.start();
+    if (extraWindowsShouldOpen(appCtx.settings.all.extraWindows)) syncExtraWindows();
+    appCtx.watcher.start();
     registerOverlayHotkey();
     syncTray();
     applyAutoLaunch();
@@ -2537,21 +2438,21 @@ function onAppReady(): void {
     syncHttpOverlay();
     syncCloudStats();
     syncMemoryReader();
-    hsCheckTimer = setInterval(checkHsProcess, HS_PROCESS_CHECK_MS);
+    appCtx.hsCheckTimer = setInterval(checkHsProcess, HS_PROCESS_CHECK_MS);
     checkHsProcess();
   }
 
-  const locale = CardsDb.localeOf(settings.all.lang);
-  if (cardsLoadOnReady(SMOKE, cardsDb.hasCache(locale))) {
-    void cardsDb.load(locale).then(() => broadcast());
+  const locale = CardsDb.localeOf(appCtx.settings.all.lang);
+  if (cardsLoadOnReady(SMOKE, appCtx.cardsDb.hasCache(locale))) {
+    void appCtx.cardsDb.load(locale).then(() => broadcast());
   }
 
   if (smokeShouldNoteRenderer(SMOKE)) {
-    smokePendingContents = new Set<WebContents>();
+    appCtx.smokePendingContents = new Set<WebContents>();
     for (const w of [mainWin, overlayWin]) {
       if (!windowIsOpen(w)) continue;
       const wc = w.webContents;
-      if (smokeRendererNeedsPending(smokeReadyContents, wc)) smokePendingContents.add(wc);
+      if (smokeRendererNeedsPending(appCtx.smokeReadyContents, wc)) appCtx.smokePendingContents.add(wc);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (wc as any).on('console-message', (...args: unknown[]) => {
         const d = args[1] as { level?: unknown; message?: unknown } | unknown;
@@ -2573,11 +2474,11 @@ function onAppReady(): void {
         finishSmoke(false, `render-process-gone ${details.reason} ${details.exitCode}`);
       });
     }
-    if (smokePendingCleared(smokePendingContents)) {
+    if (smokePendingCleared(appCtx.smokePendingContents)) {
       finishSmoke(true);
     } else {
-      smokeExitTimer = setTimeout(() => {
-        finishSmoke(false, `timeout pending=${smokeTimeoutPendingCount(smokePendingContents)}`);
+      appCtx.smokeExitTimer = setTimeout(() => {
+        finishSmoke(false, `timeout pending=${smokeTimeoutPendingCount(appCtx.smokePendingContents)}`);
       }, SMOKE_RENDERER_TIMEOUT_MS);
     }
   }
@@ -2585,83 +2486,83 @@ function onAppReady(): void {
 
 /** 停止主进程常驻资源；可重入 */
 function shutdown(): void {
-  if (shutdownAlreadyDone(didShutdown)) return;
-  didShutdown = true;
-  isQuitting = true;
+  if (shutdownAlreadyDone(appCtx.didShutdown)) return;
+  appCtx.didShutdown = true;
+  appCtx.isQuitting = true;
   try {
     globalShortcut.unregisterAll();
   } catch {
     /* ignore */
   }
-  if (hasActiveTimer(broadcastTimer)) {
-    clearTimeout(broadcastTimer);
-    broadcastTimer = null;
+  if (hasActiveTimer(appCtx.broadcastTimer)) {
+    clearTimeout(appCtx.broadcastTimer);
+    appCtx.broadcastTimer = null;
   }
-  if (hasActiveTimer(clipboardTimer)) {
-    clearInterval(clipboardTimer);
-    clipboardTimer = null;
+  if (hasActiveTimer(appCtx.clipboardTimer)) {
+    clearInterval(appCtx.clipboardTimer);
+    appCtx.clipboardTimer = null;
   }
-  if (hasActiveTimer(hsCheckTimer)) {
-    clearInterval(hsCheckTimer);
-    hsCheckTimer = null;
+  if (hasActiveTimer(appCtx.hsCheckTimer)) {
+    clearInterval(appCtx.hsCheckTimer);
+    appCtx.hsCheckTimer = null;
   }
-  if (hasActiveTimer(obsStopTimer)) {
-    clearTimeout(obsStopTimer);
-    obsStopTimer = null;
+  if (hasActiveTimer(appCtx.obsStopTimer)) {
+    clearTimeout(appCtx.obsStopTimer);
+    appCtx.obsStopTimer = null;
   }
-  if (hasActiveTimer(httpOverlayReadyTimer)) {
-    clearTimeout(httpOverlayReadyTimer);
-    httpOverlayReadyTimer = null;
+  if (hasActiveTimer(appCtx.httpOverlayReadyTimer)) {
+    clearTimeout(appCtx.httpOverlayReadyTimer);
+    appCtx.httpOverlayReadyTimer = null;
   }
-  if (hasActiveTimer(updateCheckTimer)) {
-    clearTimeout(updateCheckTimer);
-    updateCheckTimer = null;
+  if (hasActiveTimer(appCtx.updateCheckTimer)) {
+    clearTimeout(appCtx.updateCheckTimer);
+    appCtx.updateCheckTimer = null;
   }
-  if (hasActiveTimer(smokeExitTimer)) {
-    clearTimeout(smokeExitTimer);
-    smokeExitTimer = null;
+  if (hasActiveTimer(appCtx.smokeExitTimer)) {
+    clearTimeout(appCtx.smokeExitTimer);
+    appCtx.smokeExitTimer = null;
   }
   try {
-    if (instancePresent(watcher)) watcher.stop();
+    if (instancePresent(appCtx.watcher)) appCtx.watcher.stop();
   } catch {
     /* ignore */
   }
   try {
-    if (instancePresent(obsClient)) obsClient.disconnect();
+    if (instancePresent(appCtx.obsClient)) appCtx.obsClient.disconnect();
   } catch {
     /* ignore */
   }
   try {
-    if (instancePresent(twitchBot)) twitchBot.stop();
+    if (instancePresent(appCtx.twitchBot)) appCtx.twitchBot.stop();
   } catch {
     /* ignore */
   }
   try {
-    if (instancePresent(httpOverlay)) httpOverlay.stop();
+    if (instancePresent(appCtx.httpOverlay)) appCtx.httpOverlay.stop();
   } catch {
     /* ignore */
   }
   stopCloudStats();
   try {
-    if (instancePresent(memoryReader)) memoryReader.stop();
+    if (instancePresent(appCtx.memoryReader)) appCtx.memoryReader.stop();
   } catch {
     /* ignore */
   }
   // tracker 定时器（postGame 清场 / 战棋模拟防抖）与 bgSimPro worker 线程：
   // 不清理会让退出等待挂起回调 / worker 存活
   try {
-    if (instancePresent(tracker)) tracker.dispose();
+    if (instancePresent(appCtx.tracker)) appCtx.tracker.dispose();
   } catch {
     /* ignore */
   }
   // 轮抽记录有 250ms 落盘防抖：退出前立即冲刷（process exit 钩子只是兜底）
   try {
-    arenaContainsGeneration++;
-    if (hasActiveTimer(arenaContainsTimer)) {
-      clearTimeout(arenaContainsTimer);
-      arenaContainsTimer = null;
+    appCtx.arenaContainsGeneration++;
+    if (hasActiveTimer(appCtx.arenaContainsTimer)) {
+      clearTimeout(appCtx.arenaContainsTimer);
+      appCtx.arenaContainsTimer = null;
     }
-    if (instancePresent(arenaStore)) arenaStore.flush();
+    if (instancePresent(appCtx.arenaStore)) appCtx.arenaStore.flush();
   } catch {
     /* ignore */
   }
@@ -2694,14 +2595,14 @@ function bootstrap(): void {
   });
 
   app.on('before-quit', (event) => {
-    isQuitting = true;
-    const obs = obsClient;
-    if (obsHoldQuitShouldBlock(obs, obsQuitSettled)) {
+    appCtx.isQuitting = true;
+    const obs = appCtx.obsClient;
+    if (obsHoldQuitShouldBlock(obs, appCtx.obsQuitSettled)) {
       event.preventDefault();
-      obsQuitSettled = true;
-      if (hasActiveTimer(obsStopTimer)) {
-        clearTimeout(obsStopTimer);
-        obsStopTimer = null;
+      appCtx.obsQuitSettled = true;
+      if (hasActiveTimer(appCtx.obsStopTimer)) {
+        clearTimeout(appCtx.obsStopTimer);
+        appCtx.obsStopTimer = null;
       }
       void obs.settleAndDisconnect(OBS_SETTLE_QUIT_MS).finally(() => {
         shutdown();
@@ -2713,13 +2614,13 @@ function bootstrap(): void {
   });
 
   app.on('will-quit', () => {
-    isQuitting = true;
+    appCtx.isQuitting = true;
     shutdown();
   });
 
   app.on('window-all-closed', () => {
     // 托盘驻留时不因窗口关闭而退出
-    if (shouldStayAliveForTray(instancePresent(tray), isQuitting)) return;
+    if (shouldStayAliveForTray(instancePresent(appCtx.tray), appCtx.isQuitting)) return;
     app.quit();
   });
 
