@@ -7,7 +7,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   parseSidecarLine,
+  parseSidecarHandshake,
   lineToMemState,
+  rankForFormat,
+  rankDetailFromLine,
+  memStateHasCriticalData,
   memoryReaderStateOrDetached,
   MemoryReaderService,
   MAX_STDOUT_BUF,
@@ -15,7 +19,7 @@ import {
 } from '../memoryReader';
 
 /** 写入临时假侧车脚本（测试不依赖真实内存 / csc） */
-function writeFakeSidecar(mode: 'ok' | 'fail' | 'crash'): string {
+function writeFakeSidecar(mode: 'ok' | 'fail' | 'crash' | 'hello' | 'diag'): string {
   const file = path.join(os.tmpdir(), `hm-fake-sidecar-${mode}-${process.pid}.js`);
   const body = `
 const mode = ${JSON.stringify(mode)};
@@ -25,6 +29,21 @@ if (mode === 'fail') {
 } else if (mode === 'crash') {
   line({ ok: true, attached: false, pid: null, module: null });
   setTimeout(() => process.exit(1), 50);
+} else if (mode === 'hello') {
+  // 新协议：首行握手 + 快照
+  line({
+    ok: true,
+    hello: true,
+    sidecarVersion: '0.2.0',
+    offsetsSchema: 'unity2019-22/v1',
+    capabilities: ['scene', 'rank', 'bgRating', 'arenaDraft'],
+  });
+  line({ ok: true, attached: true, scene: 3 });
+} else if (mode === 'diag') {
+  // attached 但关键字段全空 → 一次性 diag → 关键字段恢复
+  line({ ok: true, attached: true });
+  setTimeout(() => line({ ok: true, attached: true, diag: 'offsets-suspect' }), 80);
+  setTimeout(() => line({ ok: true, attached: true, scene: 4 }), 160);
 } else {
   line({
     ok: true,
@@ -105,6 +124,50 @@ test('parseSidecarLine: 合法 JSON / 非法行', () => {
   assert.equal(rich!.bgRating, 4000);
 });
 
+test('parseSidecarHandshake: 握手行解析 / 快照行返回 null / 畸形字段单独忽略', () => {
+  // 与 HmReader.cs SidecarInfo.HelloLine() 输出逐字对应
+  const hello = parseSidecarLine(
+    '{"ok":true,"hello":true,"sidecarVersion":"0.2.0","offsetsSchema":"unity2019-22/v1","capabilities":["scene","rank","bgRating","arenaDraft"]}',
+  );
+  assert.ok(hello);
+  assert.deepEqual(parseSidecarHandshake(hello!), {
+    sidecarVersion: '0.2.0',
+    offsetsSchema: 'unity2019-22/v1',
+    capabilities: ['scene', 'rank', 'bgRating', 'arenaDraft'],
+  });
+  // 老格式快照行没有 hello 标记，不是握手
+  assert.equal(parseSidecarHandshake({ ok: true, attached: true, scene: 3 }), null);
+  assert.equal(parseSidecarHandshake({ ok: false, err: 'boom' }), null);
+  // 畸形/超长字段忽略，但不影响其余字段解析
+  assert.deepEqual(
+    parseSidecarHandshake({
+      hello: true,
+      sidecarVersion: 'x'.repeat(65),
+      offsetsSchema: 42,
+      capabilities: [1, '', 'scene', 'y'.repeat(33)],
+    }),
+    { capabilities: ['scene'] },
+  );
+});
+
+test('memStateHasCriticalData: 任一关键字段（含 0 值）即视为有数据', () => {
+  assert.equal(memStateHasCriticalData({ attached: true }), false);
+  assert.equal(memStateHasCriticalData({ attached: false, error: 'x' }), false);
+  assert.equal(memStateHasCriticalData({ attached: true, scene: 0 }), true);
+  assert.equal(memStateHasCriticalData({ attached: true, rank: '标准段5★2' }), true);
+  assert.equal(memStateHasCriticalData({ attached: true, bgRating: 4500 }), true);
+  assert.equal(memStateHasCriticalData({ attached: true, arenaChoices: ['a', 'b', 'c'] }), true);
+  assert.equal(memStateHasCriticalData({ attached: true, arenaPackagePopup: ['CS2_029'] }), true);
+});
+
+test('lineToMemState: 老格式行不产生任何新协议字段（向后兼容）', () => {
+  const st = lineToMemState({ ok: true, attached: true, scene: 2 });
+  assert.equal(st.sidecarVersion, undefined);
+  assert.equal(st.offsetsSchema, undefined);
+  assert.equal(st.capabilities, undefined);
+  assert.equal(st.offsetsSuspect, undefined);
+});
+
 test('lineToMemState: 错误行与天梯格式化', () => {
   assert.deepEqual(lineToMemState({ ok: false, err: 'boom' }), {
     attached: false,
@@ -133,8 +196,59 @@ test('lineToMemState: 错误行与天梯格式化', () => {
     arenaDraft: { choices: ['CS2_029', 'EX1_116', 'NEW1_019'] },
   });
   assert.deepEqual(draft.arenaChoices, ['CS2_029', 'EX1_116', 'NEW1_019']);
+  const withPkg = lineToMemState({
+    ok: true,
+    attached: true,
+    arenaDraft: {
+      choices: ['CS2_029', 'EX1_116', 'NEW1_019'],
+      packages: [['CS2_024'], [], []],
+      packagePopup: ['EX1_294'],
+    },
+  });
+  assert.deepEqual(withPkg.arenaPackages, [['CS2_024'], [], []]);
+  assert.deepEqual(withPkg.arenaPackagePopup, ['EX1_294']);
+  assert.deepEqual(
+    lineToMemState({
+      ok: true,
+      attached: true,
+      arenaDraft: { choices: ['CS2_029', 'EX1_116', 'NEW1_019'], packages: [['x'], [], ['CS2_024']] },
+    }).arenaPackages,
+    [[], [], ['CS2_024']],
+  );
+  assert.deepEqual(
+    lineToMemState({
+      ok: true,
+      attached: true,
+      arenaDraft: { packagePopup: ['CS2_024', 'EX1_294'] },
+    }).arenaPackagePopup,
+    ['CS2_024', 'EX1_294'],
+  );
   assert.equal(
     lineToMemState({ ok: true, attached: true, arenaChoices: ['CS2_029', 'EX1_116'] }).arenaChoices,
+    undefined,
+  );
+  const ranked = lineToMemState({
+    ok: true,
+    attached: true,
+    rank: { standard: { league: 1, stars: 2, legend: 0 }, wild: { league: 0, stars: 0, legend: 40 } },
+  });
+  assert.deepEqual(ranked.rankDetail?.wild, { league: 0, stars: 0, legend: 40 });
+  assert.deepEqual(rankForFormat(ranked.rankDetail, 'FT_WILD')?.legend, 40);
+  assert.deepEqual(rankDetailFromLine(undefined), undefined);
+  const hover = lineToMemState({
+    ok: true,
+    attached: true,
+    hoverCard: 'CS2_029',
+    bgShop: ['BGS_123', '!!', 'BG20_100'],
+  });
+  assert.equal(hover.hoverCardId, 'CS2_029');
+  assert.deepEqual(hover.bgShop, ['BGS_123', 'BG20_100']);
+  assert.deepEqual(
+    lineToMemState({ ok: true, attached: true, bgRaces: [20, 14, 99] }).bgRaces,
+    ['BEAST', 'MURLOC'],
+  );
+  assert.equal(
+    lineToMemState({ ok: true, attached: true, hoverCard: '!!!' }).hoverCardId,
     undefined,
   );
 });
@@ -164,8 +278,81 @@ test('MemoryReaderService: 假 sidecar spawn/解析', async (t) => {
   assert.equal(svc.current.bgRating, 4500);
   assert.ok(svc.current.rank);
   assert.ok(hits >= 1);
+  // 老侧车（无握手行）：新协议字段全部缺省，行为与旧版一致
+  assert.equal(svc.current.sidecarVersion, undefined);
+  assert.equal(svc.current.offsetsSchema, undefined);
+  assert.equal(svc.current.capabilities, undefined);
+  assert.equal(svc.current.offsetsSuspect, undefined);
   svc.setEnabled(false);
   assert.equal(svc.current.attached, false);
+});
+
+test('MemoryReaderService: 新侧车握手元信息解析并随后续快照保留', async (t) => {
+  const fake = writeFakeSidecar('hello');
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [fake],
+    restartDelayMs: 50,
+    stableMs: 10_000,
+  });
+  registerServiceCleanup(t, svc, fake);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting handshake')), 5000);
+    svc.onChange = () => {
+      if (svc.current.attached && svc.current.scene === 3) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  // 握手行本身不是快照：版本元信息叠加在快照状态上
+  assert.equal(svc.current.attached, true);
+  assert.equal(svc.current.scene, 3);
+  assert.equal(svc.current.sidecarVersion, '0.2.0');
+  assert.equal(svc.current.offsetsSchema, 'unity2019-22/v1');
+  assert.deepEqual(svc.current.capabilities, ['scene', 'rank', 'bgRating', 'arenaDraft']);
+  assert.equal(svc.current.offsetsSuspect, undefined);
+});
+
+test('MemoryReaderService: diag=offsets-suspect 置位、warn 一次、关键字段恢复后清除', async (t) => {
+  const warns: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  });
+  const fake = writeFakeSidecar('diag');
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [fake],
+    restartDelayMs: 50,
+    stableMs: 10_000,
+  });
+  registerServiceCleanup(t, svc, fake);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting diag')), 5000);
+    svc.onChange = () => {
+      if (svc.current.offsetsSuspect) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  // fail-safe：诊断只加信息，attached 语义与其余降级行为不变
+  assert.equal(svc.current.attached, true);
+  assert.equal(svc.current.offsetsSuspect, true);
+  assert.equal(svc.current.error, undefined);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting recovery')), 5000);
+    svc.onChange = () => {
+      if (svc.current.scene === 4) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+  });
+  assert.equal(svc.current.offsetsSuspect, undefined, '关键字段恢复后疑点自动清除');
+  assert.equal(warns.filter((w) => w.includes('offsets-suspect')).length, 1, 'console.warn 仅一次');
 });
 
 test('MemoryReaderService: 错误 JSON 降级路径', async (t) => {
@@ -269,6 +456,7 @@ test('MemoryReaderService: 快速崩溃超过 5 次后放弃重启', async (t) =
 });
 
 test('MemoryReaderService: 超长无换行 stdout 后仍能解析后续 JSON', async (t) => {
+  t.mock.method(console, 'warn', () => undefined);
   const file = path.join(os.tmpdir(), `hm-fake-sidecar-huge-${process.pid}.js`);
   fs.writeFileSync(
     file,
@@ -298,4 +486,45 @@ setTimeout(() => process.exit(0), 12000);
     svc.setEnabled(true);
   });
   assert.equal(svc.current.scene, 7);
+  assert.ok(svc.overlongLineDrops >= 1, '超限缓冲/行被丢弃并计数');
+});
+
+test('MemoryReaderService: 超长行整行丢弃——行尾 JSON 片段不得被当作新行解析', async (t) => {
+  t.mock.method(console, 'warn', () => undefined);
+  const file = path.join(os.tmpdir(), `hm-fake-sidecar-overlong-${process.pid}.js`);
+  // 一条物理行 = 超长填充 + 一个完整 JSON（scene:9）+ 换行；随后一条合法行（scene:7）。
+  // 若只清缓冲不记行边界，scene:9 会被误当成独立行解析。
+  fs.writeFileSync(
+    file,
+    `
+process.stdout.write(${JSON.stringify('x'.repeat(MAX_STDOUT_BUF + 4096))});
+process.stdout.write('{"ok":true,"attached":true,"scene":9}\\n');
+process.stdout.write('{"ok":true,"attached":true,"scene":7}\\n');
+process.stdin.resume();
+setTimeout(() => process.exit(0), 12000);
+`,
+    'utf8',
+  );
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [file],
+    restartDelayMs: 50,
+    stableMs: 10_000,
+  });
+  registerServiceCleanup(t, svc, file);
+  const scenes: Array<number | undefined> = [];
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout overlong line')), 5000);
+    svc.onChange = () => {
+      scenes.push(svc.current.scene);
+      if (svc.current.scene === 7) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  assert.ok(!scenes.includes(9), '超长行的尾部片段必须随整行丢弃');
+  assert.equal(svc.current.scene, 7);
+  assert.ok(svc.overlongLineDrops >= 1, '丢弃计数');
 });

@@ -7,7 +7,13 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:chil
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { parseArenaDraftChoices } from './arenaPickScore';
+import {
+  isArenaCardId,
+  parseArenaDraftChoices,
+  parseArenaDraftPackages,
+  parseArenaPackagePopup,
+} from './arenaPickScore';
+import { parseMemRaceInts } from './bgTribes';
 import { powershellExePath, windowsSystem32Path } from './hsPath';
 
 export interface MemReaderState {
@@ -17,8 +23,34 @@ export interface MemReaderState {
   bgRating?: number;
   /** 竞技场当前三选一（仅内存读到恰好 3 张时） */
   arenaChoices?: string[];
+  /** 与三选一对齐的礼包子卡（Firestone PackageCardIds） */
+  arenaPackages?: string[][];
+  /** 礼包弹层当前列表（Firestone ArenaPackageCardOptions） */
+  arenaPackagePopup?: string[];
+  /** 炉石窗口当前悬停卡 */
+  hoverCardId?: string;
+  /** 内存读到的商店 cardId */
+  bgShop?: string[];
+  /** 内存读到的本局可用部落（已映射种族名） */
+  bgRaces?: string[];
+  rankDetail?: {
+    standard?: { league?: number; stars?: number; legend?: number };
+    wild?: { league?: number; stars?: number; legend?: number };
+  };
   /** 侧车不可用 / 编译失败 / 放弃重启时供状态页展示 */
   error?: string;
+  /** 握手上报：侧车自身版本；老侧车（无握手行）缺省 */
+  sidecarVersion?: string;
+  /** 握手上报：侧车内置 Unity/Mono 偏移方案版本（如 "unity2019-22/v1"）；老侧车缺省 */
+  offsetsSchema?: string;
+  /** 握手上报：侧车声明的读取能力（如 scene/rank/bgRating/arenaDraft）；老侧车缺省 */
+  capabilities?: string[];
+  /**
+   * 侧车诊断：连续多次轮询 attached 但关键读取（scene/rank/bgRating/arenaDraft）全空，
+   * 疑似偏移方案与当前游戏版本不匹配——UI 可据此提示「等待适配」。
+   * 只加信息不改行为（fail-safe）；任一关键字段恢复后自动清除。
+   */
+  offsetsSuspect?: boolean;
 }
 
 export function memoryReaderStateOrDetached(
@@ -30,6 +62,16 @@ export function memoryReaderStateOrDetached(
 export interface SidecarLine {
   ok?: boolean;
   err?: string;
+  /** 握手行标记：新版侧车启动时的首行输出；老侧车没有这一行 */
+  hello?: boolean;
+  /** 握手：侧车自身版本（运行时未校验类型，解析时再验证） */
+  sidecarVersion?: unknown;
+  /** 握手：偏移方案版本 */
+  offsetsSchema?: unknown;
+  /** 握手：能力清单 */
+  capabilities?: unknown;
+  /** 一次性诊断（如 "offsets-suspect"）；只加信息不改行为 */
+  diag?: unknown;
   attached?: boolean;
   pid?: number | null;
   module?: string | null;
@@ -42,7 +84,10 @@ export interface SidecarLine {
   };
   bgRating?: number;
   arenaChoices?: unknown;
-  arenaDraft?: { choices?: unknown };
+  arenaDraft?: { choices?: unknown; packages?: unknown; packagePopup?: unknown };
+  hoverCard?: unknown;
+  bgShop?: unknown;
+  bgRaces?: unknown;
 }
 
 /** 解析侧车 stdout 的一行 JSON（纯函数，便于单测） */
@@ -56,6 +101,87 @@ export function parseSidecarLine(line: string): SidecarLine | null {
     /* 非 JSON 行忽略 */
   }
   return null;
+}
+
+/** 侧车诊断值：连续多次轮询 attached 但关键读取全空（疑似偏移不匹配） */
+export const DIAG_OFFSETS_SUSPECT = 'offsets-suspect';
+
+export interface SidecarHandshake {
+  sidecarVersion?: string;
+  offsetsSchema?: string;
+  capabilities?: string[];
+}
+
+/**
+ * 解析握手行（新版侧车启动首行，hello:true）；非握手行返回 null。
+ * 老侧车没有握手行——所有字段可选，缺失时上层保持 undefined，行为与旧协议完全一致。
+ * 字段做类型与长度校验：畸形值单独忽略，不影响其余字段。
+ */
+export function parseSidecarHandshake(line: SidecarLine): SidecarHandshake | null {
+  if (line.hello !== true) return null;
+  const hs: SidecarHandshake = {};
+  if (
+    typeof line.sidecarVersion === 'string' &&
+    line.sidecarVersion.length > 0 &&
+    line.sidecarVersion.length <= 64
+  ) {
+    hs.sidecarVersion = line.sidecarVersion;
+  }
+  if (
+    typeof line.offsetsSchema === 'string' &&
+    line.offsetsSchema.length > 0 &&
+    line.offsetsSchema.length <= 64
+  ) {
+    hs.offsetsSchema = line.offsetsSchema;
+  }
+  if (Array.isArray(line.capabilities)) {
+    const caps = line.capabilities
+      .filter((c): c is string => typeof c === 'string' && c.length > 0 && c.length <= 32)
+      .slice(0, 16);
+    if (caps.length > 0) hs.capabilities = caps;
+  }
+  return hs;
+}
+
+/** 快照是否带任一关键读取字段（scene/rank/bgRating/arenaChoices）——用于撤销偏移疑点 */
+export function memStateHasCriticalData(st: MemReaderState): boolean {
+  return (
+    st.scene !== undefined ||
+    st.rank !== undefined ||
+    st.bgRating !== undefined ||
+    st.arenaChoices !== undefined ||
+    st.arenaPackagePopup !== undefined
+  );
+}
+
+function medalFromRaw(
+  m?: { league?: number | null; stars?: number | null; legend?: number | null },
+): { league?: number; stars?: number; legend?: number } | undefined {
+  if (!m) return undefined;
+  const out: { league?: number; stars?: number; legend?: number } = {};
+  if (typeof m.league === 'number' && Number.isFinite(m.league)) out.league = Math.floor(m.league);
+  if (typeof m.stars === 'number' && Number.isFinite(m.stars)) out.stars = Math.floor(m.stars);
+  if (typeof m.legend === 'number' && Number.isFinite(m.legend) && m.legend > 0) {
+    out.legend = Math.floor(m.legend);
+  }
+  return out.league != null || out.stars != null || out.legend != null ? out : undefined;
+}
+
+export function rankDetailFromLine(rank: SidecarLine['rank']): MemReaderState['rankDetail'] | undefined {
+  if (!rank) return undefined;
+  const standard = medalFromRaw(rank.standard);
+  const wild = medalFromRaw(rank.wild);
+  if (!standard && !wild) return undefined;
+  return { ...(standard ? { standard } : {}), ...(wild ? { wild } : {}) };
+}
+
+export function rankForFormat(
+  detail: MemReaderState['rankDetail'] | undefined,
+  formatType: string | undefined,
+): { league?: number; stars?: number; legend?: number } | undefined {
+  if (!detail) return undefined;
+  if (formatType === 'FT_WILD') return detail.wild ?? detail.standard;
+  return detail.standard ?? detail.wild;
 }
 
 function formatRank(rank: SidecarLine['rank']): string | undefined {
@@ -83,9 +209,28 @@ export function lineToMemState(line: SidecarLine): MemReaderState {
   if (typeof line.scene === 'number') st.scene = line.scene;
   const rank = formatRank(line.rank);
   if (rank) st.rank = rank;
+  const rankDetail = rankDetailFromLine(line.rank);
+  if (rankDetail) st.rankDetail = rankDetail;
   if (typeof line.bgRating === 'number') st.bgRating = line.bgRating;
   const choices = parseArenaDraftChoices(line.arenaDraft?.choices ?? line.arenaChoices);
   if (choices) st.arenaChoices = choices;
+  const packages = parseArenaDraftPackages(line.arenaDraft?.packages);
+  if (packages) st.arenaPackages = packages;
+  const popup = parseArenaPackagePopup(line.arenaDraft?.packagePopup);
+  if (popup) st.arenaPackagePopup = popup;
+  if (typeof line.hoverCard === 'string' && isArenaCardId(line.hoverCard)) {
+    st.hoverCardId = line.hoverCard;
+  }
+  if (Array.isArray(line.bgShop)) {
+    const shop: string[] = [];
+    for (const id of line.bgShop) {
+      if (typeof id === 'string' && isArenaCardId(id)) shop.push(id);
+      if (shop.length >= 7) break;
+    }
+    if (shop.length) st.bgShop = shop;
+  }
+  const races = parseMemRaceInts(line.bgRaces);
+  if (races.length) st.bgRaces = races;
   return st;
 }
 
@@ -188,7 +333,10 @@ export function tryBuildSidecar(): boolean {
 
 export type MemReaderListener = () => void;
 
-/** 无换行 stdout 上限，防止异常输出撑爆内存 */
+/**
+ * stdout 单行长度上限（同时是无换行缓冲上限）：超限整行丢弃并计数警告，
+ * 防止损坏/失控的侧车用超长输出拖垮主进程内存。正常快照行 < 2KB。
+ */
 export const MAX_STDOUT_BUF = 256 * 1024;
 const DEFAULT_STABLE_MS = 60_000;
 
@@ -200,6 +348,16 @@ export class MemoryReaderService {
   private enabled = false;
   private child: ChildProcessWithoutNullStreams | null = null;
   private buf = '';
+  /** 已进入超长行：丢弃后续片段直到下一个换行，防止行尾垃圾被当成新行解析 */
+  private dropUntilNewline = false;
+  /** 因超过单行上限被丢弃的行数（跨子进程累计） */
+  private overlongDrops = 0;
+  private warnedOverlong = false;
+  /** 当前子进程的握手元信息（版本/偏移方案/能力）；每次 start 重置 */
+  private handshake: SidecarHandshake | null = null;
+  /** 侧车报告 offsets-suspect 后置位；任一关键字段恢复或子进程更替后清除 */
+  private offsetsSuspect = false;
+  private warnedOffsetsSuspect = false;
   private restartCount = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionalStop = false;
@@ -238,6 +396,11 @@ export class MemoryReaderService {
     return this.state;
   }
 
+  /** 因超过单行上限而被丢弃的 stdout 行数（诊断/测试用） */
+  get overlongLineDrops(): number {
+    return this.overlongDrops;
+  }
+
   /** 按设置启用/禁用 */
   setEnabled(enabled: boolean): void {
     this.enabled = !!enabled;
@@ -260,6 +423,7 @@ export class MemoryReaderService {
     }
     this.killChild();
     this.buf = '';
+    this.dropUntilNewline = false;
     // 不在此处清 intentionalStop：exit 是异步的，过早复位会在仍 enabled 时误重启
   }
 
@@ -357,6 +521,11 @@ export class MemoryReaderService {
       });
       this.child = child;
       this.buf = '';
+      this.dropUntilNewline = false;
+      // 握手与偏移疑点都属于单个进程实例：新进程重新上报、重新诊断
+      this.handshake = null;
+      this.offsetsSuspect = false;
+      this.warnedOffsetsSuspect = false;
       this.childStartedAt = Date.now();
 
       child.stdout.setEncoding('utf8');
@@ -390,22 +559,85 @@ export class MemoryReaderService {
   }
 
   private onStdout(chunk: string): void {
+    // 超长行防御第二段：已判定为超长的行，其后续片段（直到换行）一并丢弃。
+    // 只清缓冲不记行边界的话，超长行的尾部会被误当成新行解析。
+    if (this.dropUntilNewline) {
+      const nl = chunk.indexOf('\n');
+      if (nl < 0) return;
+      chunk = chunk.slice(nl + 1);
+      this.dropUntilNewline = false;
+    }
     this.buf += chunk;
     let idx: number;
     while ((idx = this.buf.indexOf('\n')) >= 0) {
       const line = this.buf.slice(0, idx);
       this.buf = this.buf.slice(idx + 1);
-      if (line.length > MAX_STDOUT_BUF) continue;
+      if (line.length > MAX_STDOUT_BUF) {
+        this.noteOverlongLine();
+        continue;
+      }
       const parsed = parseSidecarLine(line);
       if (!parsed) continue;
-      this.state = lineToMemState(parsed);
+      this.applyLine(parsed);
       // 仅在进程已稳定运行后清零，防止「输出一行立刻退出」无限重启
       if (parsed.ok !== false && Date.now() - this.childStartedAt >= this.stableMs) {
         this.restartCount = 0;
       }
       this.emit();
     }
-    if (this.buf.length > MAX_STDOUT_BUF) this.buf = '';
+    if (this.buf.length > MAX_STDOUT_BUF) {
+      this.buf = '';
+      this.dropUntilNewline = true;
+      this.noteOverlongLine();
+    }
+  }
+
+  /** 单行落账：握手行只更新元信息；快照行经 lineToMemState 后叠加握手/诊断状态 */
+  private applyLine(parsed: SidecarLine): void {
+    const handshake = parseSidecarHandshake(parsed);
+    if (handshake) {
+      this.handshake = handshake;
+      this.state = this.withMeta(this.state);
+      return;
+    }
+    const next = lineToMemState(parsed);
+    if (parsed.diag === DIAG_OFFSETS_SUSPECT) {
+      this.offsetsSuspect = true;
+      if (!this.warnedOffsetsSuspect) {
+        this.warnedOffsetsSuspect = true;
+        console.warn(
+          '[memoryReader] 侧车诊断 offsets-suspect：连续关键读取全空，疑似偏移方案与游戏版本不匹配' +
+            `（offsetsSchema=${this.handshake?.offsetsSchema ?? 'unknown'}, ` +
+            `sidecarVersion=${this.handshake?.sidecarVersion ?? 'unknown'}）`,
+        );
+      }
+    } else if (memStateHasCriticalData(next)) {
+      // 任一关键字段恢复即撤销疑点（此前可能只是场景加载期的误报）
+      this.offsetsSuspect = false;
+    }
+    this.state = this.withMeta(next);
+  }
+
+  /** 快照状态叠加握手元信息与诊断标志。fail-safe：只加字段，不改动快照本身的降级语义 */
+  private withMeta(st: MemReaderState): MemReaderState {
+    const out: MemReaderState = { ...st };
+    if (this.handshake) {
+      if (this.handshake.sidecarVersion) out.sidecarVersion = this.handshake.sidecarVersion;
+      if (this.handshake.offsetsSchema) out.offsetsSchema = this.handshake.offsetsSchema;
+      if (this.handshake.capabilities) out.capabilities = this.handshake.capabilities;
+    }
+    if (this.offsetsSuspect) out.offsetsSuspect = true;
+    return out;
+  }
+
+  private noteOverlongLine(): void {
+    this.overlongDrops += 1;
+    if (!this.warnedOverlong) {
+      this.warnedOverlong = true;
+      console.warn(
+        `[memoryReader] 侧车 stdout 单行超过 ${MAX_STDOUT_BUF} 字节，已丢弃（累计 ${this.overlongDrops} 行）`,
+      );
+    }
   }
 
   private scheduleRestart(): void {
