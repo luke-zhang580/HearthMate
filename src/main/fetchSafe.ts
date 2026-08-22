@@ -1,3 +1,119 @@
+/**
+ * 统一网络入口（P2-20a）：可选超时 / User-Agent / 指数退避重试 + 响应体积硬上限。
+ * 此前各模块口径不一（relatedData 有 UA+重试、cards/cloudStats/officialCards 裸 fetch），
+ * 本模块收敛为单一策略入口；原有 readResponseBytesLimited / readJsonResponseLimited
+ * 导出保持不变。
+ */
+
+/** 出站请求统一 UA 标识（对齐 relatedData 先例；公开数据源使用礼仪：可被上游识别与联系） */
+export const HEARTHMATE_USER_AGENT = 'Mozilla/5.0 HearthMate';
+
+/** 非 2xx 响应的结构化错误：消息保持 `HTTP <status>` 口径，status 供调用方分类。 */
+export class HttpStatusError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`);
+    this.name = 'HttpStatusError';
+  }
+}
+
+export interface FetchPolicy {
+  /** 单次尝试的超时（每次重试独立计时）；缺省不限时 */
+  timeoutMs?: number;
+  /** 设置 User-Agent 请求头 */
+  userAgent?: string;
+  /** 额外请求头；与 userAgent 合并（显式 headers 优先） */
+  headers?: Record<string, string>;
+  /** 总尝试次数（1 = 不重试）；上限 10 */
+  maxAttempts?: number;
+  /** 重试指数退避基数：500ms、1s、2s…封顶 30s */
+  retryBaseDelayMs?: number;
+  /** 可注入 fetch（测试用）；缺省调用时解析全局 fetch */
+  fetchFn?: (url: string, init?: RequestInit) => Promise<Response>;
+}
+
+const DEFAULT_RETRY_BASE_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 30_000;
+const MAX_ATTEMPTS_CAP = 10;
+
+function sanitizeAttempts(requested: number | undefined): number {
+  if (requested === undefined || !Number.isFinite(requested) || requested < 1) return 1;
+  return Math.min(MAX_ATTEMPTS_CAP, Math.floor(requested));
+}
+
+function sanitizeRetryDelay(requested: number | undefined): number {
+  if (requested === undefined || !Number.isFinite(requested) || requested < 0) {
+    return DEFAULT_RETRY_BASE_DELAY_MS;
+  }
+  return Math.min(MAX_RETRY_DELAY_MS, requested);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 单次尝试：超时 + 请求头；非 2xx 抛 HttpStatusError */
+async function fetchAttempt(url: string, policy: FetchPolicy): Promise<Response> {
+  const headers: Record<string, string> = {
+    ...(policy.userAgent ? { 'User-Agent': policy.userAgent } : {}),
+    ...(policy.headers ?? {}),
+  };
+  const ac = new AbortController();
+  const timer =
+    policy.timeoutMs !== undefined && Number.isFinite(policy.timeoutMs)
+      ? setTimeout(() => ac.abort(), policy.timeoutMs)
+      : undefined;
+  try {
+    const doFetch = policy.fetchFn ?? fetch;
+    const res = await doFetch(url, {
+      signal: ac.signal,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    });
+    if (!res.ok) throw new HttpStatusError(res.status);
+    return res;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function withRetry<T>(policy: FetchPolicy, run: () => Promise<T>): Promise<T> {
+  const maxAttempts = sanitizeAttempts(policy.maxAttempts);
+  const baseDelay = sanitizeRetryDelay(policy.retryBaseDelayMs);
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await run();
+    } catch (e) {
+      lastErr = e;
+      if (attempt < maxAttempts) {
+        await sleep(Math.min(MAX_RETRY_DELAY_MS, baseDelay * 2 ** (attempt - 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * 按策略 fetch：网络错误 / 超时 / 非 2xx 均计一次失败并按策略重试；
+ * 耗尽后抛最后一次错误。成功返回 ok 的 Response（响应体由调用方消费）。
+ */
+export async function fetchWithPolicy(url: string, policy: FetchPolicy = {}): Promise<Response> {
+  return withRetry(policy, () => fetchAttempt(url, policy));
+}
+
+/**
+ * 按策略拉取 JSON（含体积硬上限）：单次尝试覆盖 fetch + 限量读取 + JSON.parse 全链路，
+ * 中途断流 / 截断解析失败也会触发重试（解析后的 schema 校验属确定性失败，由调用方自理，不在重试范围）。
+ */
+export async function fetchJsonLimited(
+  url: string,
+  opts: FetchPolicy & { maxBytes: number },
+): Promise<unknown> {
+  return withRetry(opts, async () => {
+    const res = await fetchAttempt(url, opts);
+    return readJsonResponseLimited(res, opts.maxBytes);
+  });
+}
+
 /** 读取 fetch 响应并在流式阶段执行硬上限；避免无 Content-Length 响应耗尽内存。 */
 export async function readResponseBytesLimited(
   response: Response,

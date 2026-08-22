@@ -172,6 +172,143 @@ export function decodeDeckstring(code: string): DeckDefinition {
   return { format, heroes, cards, sideboards };
 }
 
+class VarintWriter {
+  private bytes: number[] = [];
+
+  writeByte(n: number): void {
+    this.bytes.push(n & 0xff);
+  }
+
+  writeVarint(n: number): void {
+    let v = n >>> 0;
+    for (;;) {
+      const chunk = v & 0x7f;
+      v >>>= 7;
+      if (v) this.bytes.push(chunk | 0x80);
+      else {
+        this.bytes.push(chunk);
+        return;
+      }
+    }
+  }
+
+  toBuffer(): Buffer {
+    return Buffer.from(this.bytes);
+  }
+}
+
+function sortIds(ids: number[]): number[] {
+  return [...ids].sort((a, b) => a - b);
+}
+
+/**
+ * 编码卡组码（与 decodeDeckstring 对偶）。英雄 / 1 张 / 2 张 / n 张按 dbfId 升序写出，
+ * 因此同一套牌多次编码结果稳定。
+ */
+export function encodeDeckstring(def: DeckDefinition): string {
+  if (!def.heroes.length) throw new Error('deckstring: missing hero');
+  if (def.heroes.length > MAX_HEROES) throw new Error('deckstring: too many heroes');
+  if (def.format <= 0) throw new Error('deckstring: invalid format');
+  let total = 0;
+  const ones: number[] = [];
+  const twos: number[] = [];
+  const rest: [number, number][] = [];
+  for (const [dbfId, count] of def.cards) {
+    if (dbfId <= 0 || count <= 0) throw new Error('deckstring: invalid card entry');
+    total += count;
+    if (total > MAX_TOTAL_CARDS) throw new Error('deckstring: too many cards');
+    if (count === 1) ones.push(dbfId);
+    else if (count === 2) twos.push(dbfId);
+    else rest.push([dbfId, count]);
+  }
+  const w = new VarintWriter();
+  w.writeByte(0);
+  w.writeVarint(DECKSTRING_VERSION);
+  w.writeVarint(def.format);
+  w.writeVarint(def.heroes.length);
+  for (const hero of def.heroes) {
+    if (hero <= 0) throw new Error('deckstring: invalid hero');
+    w.writeVarint(hero);
+  }
+  const s1 = sortIds(ones);
+  w.writeVarint(s1.length);
+  for (const id of s1) w.writeVarint(id);
+  const s2 = sortIds(twos);
+  w.writeVarint(s2.length);
+  for (const id of s2) w.writeVarint(id);
+  rest.sort((a, b) => a[0] - b[0]);
+  w.writeVarint(rest.length);
+  for (const [id, count] of rest) {
+    w.writeVarint(id);
+    w.writeVarint(count);
+  }
+  if (def.sideboards.length) {
+    let sbTotal = 0;
+    const sb1: [number, number][] = [];
+    const sb2: [number, number][] = [];
+    const sbN: SideboardCard[] = [];
+    for (const row of def.sideboards) {
+      if (row.card <= 0 || row.owner <= 0 || row.count <= 0) {
+        throw new Error('deckstring: invalid sideboard entry');
+      }
+      sbTotal += row.count;
+      if (sbTotal > MAX_TOTAL_CARDS) throw new Error('deckstring: too many sideboard cards');
+      if (row.count === 1) sb1.push([row.card, row.owner]);
+      else if (row.count === 2) sb2.push([row.card, row.owner]);
+      else sbN.push(row);
+    }
+    w.writeVarint(1);
+    sb1.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    w.writeVarint(sb1.length);
+    for (const [card, owner] of sb1) {
+      w.writeVarint(card);
+      w.writeVarint(owner);
+    }
+    sb2.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    w.writeVarint(sb2.length);
+    for (const [card, owner] of sb2) {
+      w.writeVarint(card);
+      w.writeVarint(owner);
+    }
+    sbN.sort((a, b) => a.card - b.card || a.owner - b.owner);
+    w.writeVarint(sbN.length);
+    for (const row of sbN) {
+      w.writeVarint(row.card);
+      w.writeVarint(row.owner);
+      w.writeVarint(row.count);
+    }
+  }
+  return w.toBuffer().toString('base64');
+}
+
+/**
+ * 卡组「牌表指纹」：同英雄、同格式、同主牌/备牌张数视为同一套（忽略码文本差异）。
+ * 解不出码时返回 undefined，调用方回退原始 deckCode。
+ */
+export function deckListFingerprint(code: string | undefined | null): string | undefined {
+  if (!code || typeof code !== 'string') return undefined;
+  const extracted = extractDeckstring(code) ?? code.trim();
+  try {
+    const d = decodeDeckstring(extracted);
+    const heroes = [...d.heroes].sort((a, b) => a - b);
+    const cards = [...d.cards].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const sideboards = [...d.sideboards].sort(
+      (a, b) => a.owner - b.owner || a.card - b.card || a.count - b.count,
+    );
+    return JSON.stringify([d.format, heroes, cards, sideboards]);
+  } catch {
+    return undefined;
+  }
+}
+
+export function matchesShareDeckList(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const fa = deckListFingerprint(a);
+  const fb = deckListFingerprint(b);
+  return !!fa && fa === fb;
+}
+
 /** 从一段文本中提取第一个疑似卡组码的行（支持粘贴整个"分享卡组"文本） */
 export function extractDeckstring(text: string): string | null {
   if (typeof text !== 'string' || text.length > MAX_SHARE_TEXT_CHARS) return null;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   OFFICIAL_IMAGES_CACHE_MAX,
   OFFICIAL_IMAGES_MAX_RESPONSE_BYTES,
+  OFFICIAL_IMAGES_NEGATIVE_TTL_MS,
   clearOfficialImagesCache,
   officialImages,
   officialImagesCacheSize,
@@ -115,6 +116,51 @@ test('officialImages: 传输错误不写负缓存会重试；仅"查无此卡"�
     assert.equal(officialImagesCacheSize(), 1);
     assert.equal(await officialImages(7, 'card-x', 'en-US'), null);
     assert.equal(calls, 3, '负缓存命中后不应再发请求');
+  } finally {
+    clearOfficialImagesCache();
+    globalThis.fetch = orig;
+  }
+});
+
+test('officialImages: 负缓存带 TTL——到期允许重查，改名/索引滞后可自愈（P2-23b）', async () => {
+  const orig = globalThis.fetch;
+  let now = 1_700_000_000_000;
+  let calls = 0;
+  let indexed = false; // 模拟"官网索引滞后"：先查无此卡，之后才可检索到
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response(
+      JSON.stringify({
+        cards: indexed
+          ? [{ id: 42, image: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/late.png' }]
+          : [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  clearOfficialImagesCache();
+  const opts = { now: () => now };
+  try {
+    // 检索成功但查无此卡 → 负缓存；TTL 内不再发请求
+    assert.equal(await officialImages(42, 'late-card', 'en-US', opts), null);
+    assert.equal(officialImagesCacheSize(), 1);
+    now += OFFICIAL_IMAGES_NEGATIVE_TTL_MS - 1;
+    assert.equal(await officialImages(42, 'late-card', 'en-US', opts), null);
+    assert.equal(calls, 1, 'TTL 内负缓存命中不应重查');
+
+    // TTL 到期 → 重新检索；此时官网已收录 → 正结果并长期缓存
+    now += 2;
+    indexed = true;
+    assert.deepEqual(await officialImages(42, 'late-card', 'en-US', opts), {
+      image: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/late.png',
+      imageGold: undefined,
+    });
+    assert.equal(calls, 2, '负缓存到期后应重查');
+
+    // 正缓存不设 TTL：再过一个 TTL 仍命中缓存
+    now += OFFICIAL_IMAGES_NEGATIVE_TTL_MS + 1;
+    assert.ok(await officialImages(42, 'late-card', 'en-US', opts));
+    assert.equal(calls, 2, '正缓存进程内长期有效');
   } finally {
     clearOfficialImagesCache();
     globalThis.fetch = orig;

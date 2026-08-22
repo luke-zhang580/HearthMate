@@ -1,6 +1,14 @@
 import { readJsonArraySafe, writeFileAtomic, writeJsonAtomic } from './fsSafe';
 import type { MatchRecord } from './types';
-import { matchStreakFrom, matchMonthKey } from './matchRecord';
+import {
+  matchStreakFrom,
+  matchMonthKey,
+  matchOppNameHits,
+  matchNoteHits,
+  matchDurationBucket,
+} from './matchRecord';
+import { parseBgBoardExport } from './bgBoardIo';
+import { deckListFingerprint } from './deckstring';
 import { isBattlegroundsType } from './hs/powerLog';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -110,6 +118,38 @@ function sanitizeMatchRecord(raw: unknown): MatchRecord | null {
       : {}),
     ...(bgHeroCardId !== undefined ? { bgHeroCardId } : {}),
     ...(bgHeroName !== undefined ? { bgHeroName } : {}),
+    ...(typeof v.bgRating === 'number' && Number.isFinite(v.bgRating)
+      ? { bgRating: Math.max(0, Math.min(30_000, Math.floor(v.bgRating))) }
+      : {}),
+    ...((): { bgLastCombat?: NonNullable<MatchRecord['bgLastCombat']> } => {
+      const parsed = parseBgBoardExport(v.bgLastCombat);
+      if (!parsed) return {};
+      const { v: _ver, ...combat } = parsed;
+      return { bgLastCombat: combat };
+    })(),
+    ...((): { rank?: NonNullable<MatchRecord['rank']> } => {
+      const rank = sanitizeMatchRank(v.rank);
+      return rank ? { rank } : {};
+    })(),
+    ...(v.coinPlay === 'coin' || v.coinPlay === 'play' ? { coinPlay: v.coinPlay } : {}),
+  };
+}
+
+function sanitizeMatchRank(raw: unknown): NonNullable<MatchRecord['rank']> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  const clamp = (n: unknown, min: number, max: number): number | undefined => {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return undefined;
+    return Math.min(max, Math.max(min, Math.floor(n)));
+  };
+  const league = clamp(src.league, 0, 10);
+  const stars = clamp(src.stars, 0, 10);
+  const legend = clamp(src.legend, 1, 20_000);
+  if (league == null && stars == null && legend == null) return undefined;
+  return {
+    ...(league != null ? { league } : {}),
+    ...(stars != null ? { stars } : {}),
+    ...(legend != null ? { legend } : {}),
   };
 }
 
@@ -205,6 +245,7 @@ const CSV_HEADERS = [
   'durationSec',
   'deckName',
   'deckCode',
+  'coinPlay',
 ] as const;
 
 /** CSV 字段转义：含逗号/引号/换行时用双引号包裹，引号翻倍 */
@@ -232,6 +273,7 @@ export function matchesToCsv(records: MatchRecord[]): string {
       String(m.durationSec ?? ''),
       m.deckName ?? '',
       m.deckCode ?? '',
+      m.coinPlay ?? '',
     ].map((c) => csvEscape(String(c)));
     lines.push(row.join(','));
   }
@@ -250,7 +292,21 @@ export interface MatchSummary extends MatchSummaryBucket {
   vsClass: Record<string, MatchSummaryBucket>;
   months: Record<string, MatchSummaryBucket>;
   byDeck: Record<string, MatchSummaryBucket>;
-  facets: { gameTypes: string[]; myClasses: string[] };
+  /** 先后手（只计写入了 coinPlay 的记录） */
+  byCoin: Record<string, MatchSummaryBucket>;
+  /** 时长桶 short / mid / long */
+  byDuration: Record<string, MatchSummaryBucket>;
+  /** 同牌表合并（卡组码文本不同仍算一套） */
+  byDeckList: Record<string, MatchSummaryBucket>;
+  /** deckCode → 牌表指纹；渲染层用它把多版本码合并到 byDeckList */
+  deckListKeys: Record<string, string>;
+  facets: {
+    gameTypes: string[];
+    myClasses: string[];
+    formatTypes: string[];
+    months: string[];
+    oppClasses: string[];
+  };
   firstTs?: number;
   lastTs?: number;
   streak?: { result: 'WON' | 'LOST'; count: number };
@@ -271,12 +327,26 @@ export interface MatchFilter {
   gameType?: string;
   myClass?: string;
   result?: string;
+  oppName?: string;
+  formatType?: string;
+  month?: string;
+  oppClass?: string;
+  note?: string;
+  coinPlay?: string;
+  duration?: string;
 }
 
 function matchesFilter(record: MatchRecord, filter?: MatchFilter): boolean {
   if (filter?.gameType && record.gameType !== filter.gameType) return false;
   if (filter?.myClass && record.myClass !== filter.myClass) return false;
   if (filter?.result && record.result !== filter.result) return false;
+  if (filter?.oppName && !matchOppNameHits(record.oppName, filter.oppName)) return false;
+  if (filter?.formatType && record.formatType !== filter.formatType) return false;
+  if (filter?.month && matchMonthKey(record.ts) !== filter.month) return false;
+  if (filter?.oppClass && record.oppClass !== filter.oppClass) return false;
+  if (filter?.note && !matchNoteHits(record.note, filter.note)) return false;
+  if (filter?.coinPlay && record.coinPlay !== filter.coinPlay) return false;
+  if (filter?.duration && matchDurationBucket(record.durationSec) !== filter.duration) return false;
   return true;
 }
 
@@ -334,12 +404,18 @@ export class MatchStore {
       1,
       Math.min(1000, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 500),
     );
-    const records = filter ? this.records.filter((record) => matchesFilter(record, filter)) : this.records;
+    const records = filter
+      ? this.records.filter((record) => matchesFilter(record, filter))
+      : this.records;
     const end = Math.max(0, records.length - safeOffset);
     const start = Math.max(0, end - safeLimit);
     return { records: records.slice(start, end), total: records.length };
   }
 
+  /**
+   * 汇总统计。byClass/vsClass/months/byDeck 均只统计筛选后的记录（同一口径）；
+   * facets 刻意为全集（筛选下拉需要列出所有出现过的模式/职业，与聚合口径无关）。
+   */
   summary(filter?: MatchFilter): MatchSummary {
     const out: MatchSummary = {
       ...summaryBucket(),
@@ -347,7 +423,11 @@ export class MatchStore {
       vsClass: summaryDictionary(),
       months: summaryDictionary(),
       byDeck: summaryDictionary(),
-      facets: { gameTypes: [], myClasses: [] },
+      byCoin: summaryDictionary(),
+      byDuration: summaryDictionary(),
+      byDeckList: summaryDictionary(),
+      deckListKeys: summaryDictionary(),
+      facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
       bg: {
         games: 0,
         placeN: 0,
@@ -359,15 +439,17 @@ export class MatchStore {
     };
     const gameTypes = new Set<string>();
     const myClasses = new Set<string>();
-    const filtered: MatchRecord[] = [];
+    const formatTypes = new Set<string>();
+    const monthKeys = new Set<string>();
+    const oppClasses = new Set<string>();
     for (const record of this.records) {
       if (record.gameType) gameTypes.add(record.gameType);
       if (record.myClass) myClasses.add(record.myClass);
-      if (record.deckCode) {
-        addSummaryResult((out.byDeck[record.deckCode] ??= summaryBucket()), record.result);
-      }
+      if (record.oppClass) oppClasses.add(record.oppClass);
+      if (record.formatType && record.formatType !== 'FT_UNKNOWN')
+        formatTypes.add(record.formatType);
+      monthKeys.add(matchMonthKey(record.ts));
       if (!matchesFilter(record, filter)) continue;
-      filtered.push(record);
       addSummaryResult(out, record.result);
       out.firstTs = out.firstTs == null ? record.ts : Math.min(out.firstTs, record.ts);
       out.lastTs = out.lastTs == null ? record.ts : Math.max(out.lastTs, record.ts);
@@ -375,8 +457,22 @@ export class MatchStore {
       const opp = record.oppClass || '_';
       addSummaryResult((out.byClass[mine] ??= summaryBucket()), record.result);
       addSummaryResult((out.vsClass[opp] ??= summaryBucket()), record.result);
+      // byDeck 与 byClass 同口径（筛选后）：筛"标准天梯"时卡组胜率不再混入战棋等其他模式
+      if (record.deckCode) {
+        addSummaryResult((out.byDeck[record.deckCode] ??= summaryBucket()), record.result);
+        const listKey = deckListFingerprint(record.deckCode) ?? record.deckCode;
+        out.deckListKeys[record.deckCode] = listKey;
+        addSummaryResult((out.byDeckList[listKey] ??= summaryBucket()), record.result);
+      }
       const month = matchMonthKey(record.ts);
       addSummaryResult((out.months[month] ??= summaryBucket()), record.result);
+      if (record.coinPlay === 'coin' || record.coinPlay === 'play') {
+        addSummaryResult((out.byCoin[record.coinPlay] ??= summaryBucket()), record.result);
+      }
+      addSummaryResult(
+        (out.byDuration[matchDurationBucket(record.durationSec)] ??= summaryBucket()),
+        record.result,
+      );
       if (!isBattlegroundsType(record.gameType)) continue;
       out.bg.games++;
       if (record.bgPlace != null) {
@@ -405,10 +501,19 @@ export class MatchStore {
     }
     out.facets.gameTypes = [...gameTypes].sort();
     out.facets.myClasses = [...myClasses].sort();
+    out.facets.formatTypes = [...formatTypes].sort();
+    out.facets.months = [...monthKeys].sort();
+    out.facets.oppClasses = [...oppClasses].sort();
     // 结果筛选只影响列表/汇总，不能删除中间败局后伪造连续胜负。
     const streakFilter: MatchFilter = {
       gameType: filter?.gameType,
       myClass: filter?.myClass,
+      oppName: filter?.oppName,
+      formatType: filter?.formatType,
+      month: filter?.month,
+      oppClass: filter?.oppClass,
+      coinPlay: filter?.coinPlay,
+      duration: filter?.duration,
     };
     const newest = this.records
       .filter((record) => matchesFilter(record, streakFilter))
@@ -468,7 +573,9 @@ export class MatchStore {
       if (familyIndices.length > 0) {
         // 极少数同名日志会话 + 同秒 CREATE_GAME 会撞基础键；按对局指纹稳定分流。
         clean = { ...clean, sourceKey: collisionSourceKey(clean, rootSourceKey) };
-        const collisionIndex = this.records.findIndex((item) => item.sourceKey === clean!.sourceKey);
+        const collisionIndex = this.records.findIndex(
+          (item) => item.sourceKey === clean!.sourceKey,
+        );
         if (collisionIndex >= 0) {
           const existing = this.records[collisionIndex];
           const merged: MatchRecord = {
@@ -626,10 +733,7 @@ export class MatchStore {
     if (invalidTail) {
       try {
         const validLines = active.map((entry) => entry.line);
-        writeFileAtomic(
-          this.walFile,
-          validLines.length ? `${validLines.join('\n')}\n` : '',
-        );
+        writeFileAtomic(this.walFile, validLines.length ? `${validLines.join('\n')}\n` : '');
       } catch {
         // 原 WAL 仍保留；本次已按合法前缀恢复，下一次启动可再次尝试修复。
       }

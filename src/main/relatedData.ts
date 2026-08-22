@@ -5,9 +5,16 @@
  * - parentId：衍生卡 → 母卡
  * 均以 dbfId 表示。项目内置一份快照（data/related-cards.json），
  * 应用内点击"刷新卡牌数据"或运行 `npm run fetch-related` 可更新。
+ *
+ * 关于增量刷新（P2-23a，2026-08-15 实测结论）：官网 API 响应带稳定弱 ETag
+ * （W/"..."，同一页两次请求一致），但服务端不处理条件请求——携带原 ETag 的
+ * If-None-Match 仍返回 200 全量（node fetch 精确复验，排除代理/引号转义因素），
+ * 也没有 Last-Modified。因此维持全量分页重拉（约 4MB/40 请求，仅手动触发）。
+ * 若官方将来支持 304：在 fetchPage 记录 page=1 的 ETag，refreshRelated 先对
+ * page=1 发条件请求，304 则整轮短路。
  */
 
-import { readJsonResponseLimited } from './fetchSafe';
+import { HEARTHMATE_USER_AGENT, readJsonResponseLimited } from './fetchSafe';
 
 export interface RelatedData {
   /** dbfId -> 衍生卡 dbfId 列表 */
@@ -104,7 +111,7 @@ async function fetchPage(page: number, timeoutMs: number): Promise<CardsPage> {
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 HearthMate' },
+      headers: { 'User-Agent': HEARTHMATE_USER_AGENT },
       signal: ac.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} (page ${page})`);

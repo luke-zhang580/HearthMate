@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeDeckstring, extractDeckstring, clipboardDeckIfChanged, clipboardDeckShouldNotify, preferredDeckstring, preferredDeckstringOrNull } from '../deckstring';
+import { decodeDeckstring, encodeDeckstring, extractDeckstring, clipboardDeckIfChanged, clipboardDeckShouldNotify, preferredDeckstring, preferredDeckstringOrNull, deckListFingerprint, matchesShareDeckList } from '../deckstring';
 
 const SAMPLE = 'AAEBAZ8FAvYC7Z8EDqECtAKcnwTrnwTJoATWoASe1AS6xwW8jwa0nga1ngalswbt5gaa/AcAAA==';
 
@@ -16,8 +16,29 @@ test('decode real constructed deckstring', () => {
   }
 });
 
+test('encodeDeckstring 与 decode 对偶且稳定', () => {
+  const def = decodeDeckstring(SAMPLE);
+  const again = encodeDeckstring(def);
+  const round = decodeDeckstring(again);
+  assert.deepEqual(round.heroes, def.heroes);
+  assert.equal(round.format, def.format);
+  const sum = (cards: [number, number][]) =>
+    [...cards].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  assert.deepEqual(sum(round.cards), sum(def.cards));
+  assert.equal(encodeDeckstring(round), again);
+});
+
 test('reject garbage input', () => {
   assert.throws(() => decodeDeckstring('hello world!!'));
+});
+
+test('deckListFingerprint：同牌表不同码文本仍相等；垃圾码 undefined', () => {
+  const def = decodeDeckstring(SAMPLE);
+  const again = encodeDeckstring(def);
+  assert.equal(deckListFingerprint(SAMPLE), deckListFingerprint(again));
+  assert.equal(matchesShareDeckList(SAMPLE, again), true);
+  assert.equal(deckListFingerprint('nope'), undefined);
+  assert.equal(matchesShareDeckList(SAMPLE, 'nope'), false);
 });
 
 test('extract deckstring from share text', () => {

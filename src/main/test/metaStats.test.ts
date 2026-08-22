@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { MetaStatsDb, metaStatsOrNull, metaStatsSampleFlag } from '../metaStats';
+import {
+  MetaStatsDb,
+  discoverWrFromStats,
+  metaStatsOrNull,
+  metaStatsSampleFlag,
+  metaSampleNeedsTag,
+} from '../metaStats';
 
 function writeMeta(dir: string, name: string, cards: Record<string, unknown>): string {
   const file = path.join(dir, name);
@@ -30,6 +36,10 @@ test('loadFromFiles: 用户目录优先于内置', () => {
   assert.equal(db.get('EX1_294'), undefined);
   assert.equal(db.isEmpty(), false);
   assert.equal(db.isSample(), false, '用户文件无 _sample 标志');
+  assert.equal(metaSampleNeedsTag('sample', false), true);
+  assert.equal(metaSampleNeedsTag(undefined, true), true);
+  assert.equal(metaSampleNeedsTag('cloud', true), false);
+  assert.equal(metaSampleNeedsTag('local', false), false);
 });
 
 test('get: CORE_ 前缀归一化匹配', () => {
@@ -228,6 +238,73 @@ test('mergeExternal: 无有效云字段时保留样本 provenance', () => {
   assert.equal(db.isSample(), true);
   assert.equal(db.get('CARD_A')?.wr, 40);
   assert.deepEqual(Object.keys(db.toMap()), ['CARD_A'], '加载时即应规范化 CORE_ cardId');
+});
+
+test('_sample 在导出结构上可判别：全局标志 + 指标级 sample 来源（P2-20d）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-sample-export-'));
+  const file = path.join(dir, 'sample.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      _sample: true,
+      cards: { CS2_029: { wr: 50, mullKeep: 60 }, EX1_294: { mullWr: 48 } },
+    }),
+  );
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  // 消费端两条判别通道都必须成立：
+  // 1) 全局标志（AppState.metaStatsSample 的取值口径）
+  assert.equal(metaStatsSampleFlag(db.isEmpty(), db.isSample()), true);
+  // 2) 指标级来源（AppState.metaStatsSources 的取值口径）：样本库的每个指标都标 'sample'
+  assert.deepEqual(db.toSourceMap(), {
+    CS2_029: { wr: 'sample', mullKeep: 'sample' },
+    EX1_294: { mullWr: 'sample' },
+  });
+  assert.equal(metaSampleNeedsTag(db.toSourceMap().CS2_029.wr, db.isSample()), true);
+
+  // 云端覆盖后：全局标志翻转、被覆盖指标转 'cloud'，未覆盖样本被清理（不残留伪装）
+  db.mergeExternal({ CS2_029: { wr: 55 } });
+  assert.equal(metaStatsSampleFlag(db.isEmpty(), db.isSample()), false);
+  assert.deepEqual(db.toSourceMap(), { CS2_029: { wr: 'cloud' } });
+  assert.equal(metaSampleNeedsTag(db.toSourceMap().CS2_029.wr, db.isSample()), false);
+});
+
+test('attachDiscoverWr：样本不足不下伪分', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-disc-'));
+  const file = writeMeta(dir, 'meta.json', {
+    CS2_029: { wr: 61.2, wrN: 800 },
+    EX1_116: { mullKeep: 40 },
+  });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  const rows = db.attachDiscoverWr<{ cardId: string; name: string; wr?: number; wrN?: number }>([
+    { cardId: 'CS2_029', name: '火球' },
+    { cardId: 'EX1_116', name: '火车王' },
+    { cardId: 'MISSING', name: '无' },
+  ]);
+  assert.equal(rows[0]?.wr, 61.2);
+  assert.equal(rows[0]?.wrN, 800);
+  assert.equal(rows[1]?.wr, undefined);
+  assert.equal(rows[2]?.wr, undefined);
+});
+
+test('discoverWrFromStats / attachDiscoverWr：样本库与 wrReliable=false 不下分', () => {
+  assert.equal(discoverWrFromStats({ wr: 55 }, true), undefined);
+  assert.equal(discoverWrFromStats({ wr: 55, wrReliable: false }, false), undefined);
+  assert.equal(discoverWrFromStats({ wr: 55, wrReliable: true, wrN: 40 }, false)?.wr, 55);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-disc-sample-'));
+  const file = path.join(dir, 'sample.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ version: 1, _sample: true, cards: { CS2_029: { wr: 99, wrN: 10 } } }),
+    'utf8',
+  );
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  assert.equal(db.isSample(), true);
+  const rows = db.attachDiscoverWr<{ cardId: string; wr?: number }>([{ cardId: 'CS2_029' }]);
+  assert.equal(rows[0]?.wr, undefined);
 });
 
 test('metaStatsOrNull / metaStatsSampleFlag：空库不下发', () => {

@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { normalizeCardId } from './archetypes';
 
 /** 单卡 meta 表现（胜率 / 调度留牌） */
 export interface MetaCardStats {
@@ -37,9 +38,12 @@ export function metaStatsSampleFlag(empty: boolean, sample: boolean): boolean {
   return !empty && sample;
 }
 
-/** 去掉 CORE_ 前缀，便于核心系列与经典 id 对齐 */
-function normalizeCardId(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '');
+/** tooltip「示例数据」：该指标标了 sample，或未标且整库是演示样本 */
+export function metaSampleNeedsTag(
+  metricSource: MetaMetricSource | undefined,
+  sampleFlag: boolean | undefined,
+): boolean {
+  return metricSource === 'sample' || (metricSource == null && !!sampleFlag);
 }
 
 function sanitizeStats(v: unknown): MetaCardStats | undefined {
@@ -125,6 +129,17 @@ function replaceMetricBundles(target: MetaCardStats, incoming: MetaCardStats): v
   }
 }
 
+/** 发现助手抽到胜率：样本库或 wrReliable===false 不下伪分。 */
+export function discoverWrFromStats(
+  st: MetaCardStats | undefined,
+  sample: boolean,
+): { wr: number; wrN?: number } | undefined {
+  if (sample) return undefined;
+  if (!st || st.wr == null || !Number.isFinite(st.wr)) return undefined;
+  if (st.wrReliable === false) return undefined;
+  return { wr: st.wr, ...(st.wrN != null ? { wrN: st.wrN } : {}) };
+}
+
 /**
  * 本地 meta 表现库：用户目录优先、内置 data/ 兜底。
  * 无有效 cards 时 isEmpty()，悬浮层自动隐藏相关 UI。
@@ -196,6 +211,18 @@ export class MetaStatsDb {
   get(cardId: string): MetaCardStats | undefined {
     if (!cardId) return undefined;
     return this.byNorm.get(normalizeCardId(cardId)) ?? this.cards[cardId];
+  }
+
+  /** 发现助手：挂上抽到胜率（样本库 / 明确不可靠不下伪分） */
+  attachDiscoverWr<T extends { cardId: string; wr?: number; wrN?: number }>(
+    cards: readonly T[],
+  ): T[] {
+    const sample = this.isSample();
+    return cards.map((c) => {
+      const wr = discoverWrFromStats(this.get(c.cardId), sample);
+      if (!wr) return c;
+      return { ...c, wr: wr.wr, ...(wr.wrN != null ? { wrN: wr.wrN } : {}) };
+    });
   }
 
   /** 无有效条目时为 true（功能应隐藏） */

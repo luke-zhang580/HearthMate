@@ -165,7 +165,11 @@ export function backupManifestJson(opts: {
   )}\n`;
 }
 
-export function backupIpcCanceled(copied: string[]): { ok: false; copied: string[]; error: 'cancel' } {
+export function backupIpcCanceled(copied: string[]): {
+  ok: false;
+  copied: string[];
+  error: 'cancel';
+} {
   return { ok: false, copied, error: 'cancel' };
 }
 
@@ -198,6 +202,13 @@ export function relatedCardsJsonPaths(userData: string, appPath: string): string
   return [
     path.join(userData, 'cards', 'related-cards.json'),
     path.join(appPath, 'data', 'related-cards.json'),
+  ];
+}
+
+export function firestonePackJsonPaths(userData: string, appPath: string): string[] {
+  return [
+    path.join(userData, 'cards', 'firestone-pack.json'),
+    path.join(appPath, 'data', 'firestone-pack.json'),
   ];
 }
 

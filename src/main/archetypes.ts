@@ -1,12 +1,42 @@
 import * as fs from 'node:fs';
 
+/**
+ * 核心卡条目（v3 起支持两种形态，加载器向后兼容）：
+ * - v2 旧格式：纯字符串卡 id，权重取默认 1；
+ * - v3 新格式：{ id, weight? }，weight 省略同样取 1。
+ */
+export type ArchetypeCardEntry = string | { id: string; weight?: number };
+
 /** 对手原型定义（本地静态数据） */
 export interface Archetype {
   id: string;
   klass: string;
   name: { zh: string; en: string };
-  coreCards: string[];
+  coreCards: ArchetypeCardEntry[];
   minMatches: number;
+  /**
+   * 负信号（可选）：对手打出其中任意一张，本原型总分即被强降权（乘 EXCLUDE_SCORE_PENALTY）。
+   * 不做一票否决：负信号卡可能来自随机生成/发现，fail-close 只降权不误杀。
+   */
+  excludeCards?: string[];
+}
+
+/**
+ * match 的返回值。
+ * name / matchedCount 为既有消费方依赖的旧字段（tracker.oppVM → OppVM.archetype → overlay 显示），
+ * 其余为 v3 新增的加法字段，旧消费方可安全忽略：
+ * - score：带权命中分（负信号惩罚后）；
+ * - confidence：0–1 归一置信度，UI 若要显示置信度读这个字段；
+ * - ambiguous：true 表示榜首与次名分差过小、判定存疑，UI 可据此展示"疑似/并列"。
+ */
+export interface ArchetypeMatch {
+  name: string;
+  matchedCount: number;
+  score: number;
+  confidence: number;
+  ambiguous: boolean;
+  /** 核心签名卡：已打出 / 未见（对手卡组判断） */
+  core?: { cardId: string; seen: boolean }[];
 }
 
 interface ArchetypesFile {
@@ -16,6 +46,61 @@ interface ArchetypesFile {
 
 const MAX_ARCHETYPES = 1000;
 const MAX_CORE_CARDS = 100;
+
+/** 权重语义：1 = 普通签名卡（默认）；2 = 明确招牌卡；3+ = 独占决定性信号（如任务卡，允许单卡判定） */
+const DEFAULT_CARD_WEIGHT = 1;
+/** 权重上限：防畸形数据把单卡分数推到失真区间 */
+const MAX_CARD_WEIGHT = 10;
+/**
+ * 单卡命中特例：只命中 1 张核心卡时，该卡权重需达到此值才允许判定。
+ * 解决 minMatches:1 原型"打出任意 1 张普通卡即误标"——只有任务卡这类
+ * 高权重独占签名（数据里标 weight ≥ 3）才配单卡定论，否则一律要求 ≥ 2 张命中。
+ */
+export const SINGLE_HIT_MIN_WEIGHT = 3;
+/** 每命中一张 excludeCards，总分乘以该系数（两张则乘两次，衰减极快但不归零） */
+const EXCLUDE_SCORE_PENALTY = 0.25;
+/** 带权命中分达到此值即视为"证据充分"（evidence 因子封顶 1） */
+const EVIDENCE_FULL_SCORE = 4;
+/** 对手打出（归一去重后）达到此张数即视为"观测充分"（sample 因子封顶 1） */
+const SAMPLE_FULL_PLAYED = 4;
+/**
+ * 置信门槛：低于该值返回 null（宁可不标注，不早期误标——fail-close）。
+ * 取值校准：2 张默认权重命中、核心表 ≤ 12 权重的常规原型恰好过线；
+ * 权重 3 的任务卡单卡命中约 0.64，稳过；1 张普通卡命中远低于线。
+ */
+export const ARCHETYPE_CONFIDENCE_GATE = 0.3;
+/** 歧义判定：榜首与次名带权分差小于该值（不足一张默认权重卡）时置 ambiguous */
+export const AMBIGUOUS_SCORE_MARGIN = 1;
+
+/** 读核心卡条目的卡 id（兼容 v2 字符串与 v3 对象两种形态） */
+export function archetypeCardId(entry: ArchetypeCardEntry): string {
+  return typeof entry === 'string' ? entry : entry.id;
+}
+
+/** 读核心卡条目的权重；未标注取默认 1 */
+export function archetypeCardWeight(entry: ArchetypeCardEntry): number {
+  if (typeof entry === 'string' || entry.weight === undefined) return DEFAULT_CARD_WEIGHT;
+  return entry.weight;
+}
+
+function isValidCardId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id.length <= 128;
+}
+
+/** v2 纯字符串或 v3 { id, weight? } 均合法；weight 若存在须为 [1, MAX_CARD_WEIGHT] 的有限数 */
+function isValidCoreCardEntry(e: unknown): boolean {
+  if (typeof e === 'string') return isValidCardId(e);
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+  const c = e as Record<string, unknown>;
+  if (!isValidCardId(c.id)) return false;
+  if (c.weight === undefined) return true;
+  return (
+    typeof c.weight === 'number' &&
+    Number.isFinite(c.weight) &&
+    c.weight >= 1 &&
+    c.weight <= MAX_CARD_WEIGHT
+  );
+}
 
 function isValidArchetype(v: unknown): v is Archetype {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
@@ -39,12 +124,22 @@ function isValidArchetype(v: unknown): v is Archetype {
     !Array.isArray(a.coreCards) ||
     a.coreCards.length === 0 ||
     a.coreCards.length > MAX_CORE_CARDS ||
-    !a.coreCards.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128) ||
+    !a.coreCards.every(isValidCoreCardEntry) ||
     !Number.isInteger(a.minMatches) ||
     (a.minMatches as number) < 1 ||
     (a.minMatches as number) > a.coreCards.length
   ) {
     return false;
+  }
+  // excludeCards 可选；出现即须整体合法（fail-close：半合法条目整条丢弃）
+  if (a.excludeCards !== undefined) {
+    if (
+      !Array.isArray(a.excludeCards) ||
+      a.excludeCards.length > MAX_CORE_CARDS ||
+      !a.excludeCards.every(isValidCardId)
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -52,6 +147,35 @@ function isValidArchetype(v: unknown): v is Archetype {
 /** 去掉 CORE_ 前缀，便于核心系列与经典 id 对齐比较 */
 export function normalizeCardId(cardId: string): string {
   return cardId.replace(/^(CORE_|VAN_)/i, '');
+}
+
+/** Record 查找：原 id → 剥 CORE_/VAN_ → CORE_+norm */
+export function lookupCoreVan<T>(
+  map: Record<string, T> | undefined | null,
+  cardId: string,
+): T | undefined {
+  if (!map || !cardId) return undefined;
+  if (map[cardId]) return map[cardId];
+  const norm = normalizeCardId(cardId);
+  if (map[norm]) return map[norm];
+  return map[`CORE_${norm}`];
+}
+
+/** 原型名查找：精确 → 小写 → 空白改连字符；不反向猜 slug */
+export function lookupArchetypeStat<T>(
+  name: string,
+  map: Record<string, T> | undefined | null,
+): T | undefined {
+  if (!name || !map) return undefined;
+  if (map[name]) return map[name];
+  const lower = name.toLowerCase();
+  if (map[lower]) return map[lower];
+  return map[lower.replace(/\s+/g, '-')];
+}
+
+/** 输出用：分数/置信度保留 3 位小数，保证 VM 序列化指纹稳定 */
+function round3(v: number): number {
+  return Math.round(v * 1000) / 1000;
 }
 
 /**
@@ -91,37 +215,97 @@ export class ArchetypeDb {
   }
 
   /**
-   * 在已打牌中匹配原型：同职业、交集 ≥ minMatches，取命中最多者；
-   * 并列取 coreCards 更短者。
+   * 在已打牌中匹配原型（v3 带权评分 + 置信门槛）。
+   *
+   * 逐原型计算（仅同职业）：
+   *   matchedCount = 命中核心卡张数（id 归一化后交集）；
+   *   score        = 命中卡权重之和，再按负信号惩罚：每命中一张 excludeCards 乘 0.25；
+   *   totalWeight  = 该原型全部核心卡权重之和。
+   *
+   * 硬门槛（不满足直接淘汰，fail-close）：
+   *   1) matchedCount ≥ minMatches（沿用数据作者阈值）；
+   *   2) 单卡特例：matchedCount == 1 时，命中卡权重须 ≥ SINGLE_HIT_MIN_WEIGHT(3)，
+   *      即只有任务卡这类独占决定性签名才允许单卡定论，否则等第二张；
+   *   3) confidence ≥ ARCHETYPE_CONFIDENCE_GATE(0.3)。
+   *
+   * 置信度公式（三个线性因子相乘，全部 0–1、可口算）：
+   *   evidence = min(1, score / 4)          —— 绝对证据量：带权命中 4 分即视为充分；
+   *   coverage = score / totalWeight        —— 命中权重占比：签名看到得越全越像；
+   *   sample   = min(1, 已打出张数 / 4)      —— 观测样本量：打出 4 张后视为观测充分；
+   *   confidence = evidence × (0.6 + 0.4 × coverage) × (0.8 + 0.2 × sample)
+   *   （coverage/sample 只做 0.6–1 / 0.8–1 的调制，避免长核心表原型或开局早期被过度惩罚；
+   *     命中数本身经由 score 每张至少 +1 分及门槛 1/2 参与，不再单列因子。）
+   *
+   * 选优与歧义：按 score 降序取榜首（同分取 confidence 高者，再同则保数据文件顺序）；
+   * 榜首与次名分差 < AMBIGUOUS_SCORE_MARGIN(1) 时置 ambiguous=true（仍返回榜首，接口兼容优先）。
    */
   match(
     klass: string | undefined,
     playedCardIds: string[],
     lang: 'zh' | 'en',
-  ): { name: string; matchedCount: number } | null {
+  ): ArchetypeMatch | null {
     if (!klass || this.list.length === 0) return null;
 
     const played = new Set(playedCardIds.map(normalizeCardId));
-    let best: { arch: Archetype; matchedCount: number } | null = null;
+    const candidates: Array<{
+      arch: Archetype;
+      matchedCount: number;
+      score: number;
+      confidence: number;
+    }> = [];
 
     for (const arch of this.list) {
       if (arch.klass !== klass) continue;
       let matchedCount = 0;
-      for (const id of arch.coreCards) {
-        if (played.has(normalizeCardId(id))) matchedCount++;
+      let score = 0;
+      let totalWeight = 0;
+      let maxHitWeight = 0;
+      for (const entry of arch.coreCards) {
+        const w = archetypeCardWeight(entry);
+        totalWeight += w;
+        if (played.has(normalizeCardId(archetypeCardId(entry)))) {
+          matchedCount++;
+          score += w;
+          if (w > maxHitWeight) maxHitWeight = w;
+        }
       }
       if (matchedCount < arch.minMatches) continue;
-      if (
-        !best ||
-        matchedCount > best.matchedCount ||
-        (matchedCount === best.matchedCount && arch.coreCards.length < best.arch.coreCards.length)
-      ) {
-        best = { arch, matchedCount };
+      if (matchedCount === 1 && maxHitWeight < SINGLE_HIT_MIN_WEIGHT) continue;
+
+      // 负信号：打出 excludeCards 即强降权（不清零：可能是随机生成卡）
+      if (arch.excludeCards) {
+        for (const id of arch.excludeCards) {
+          if (played.has(normalizeCardId(id))) score *= EXCLUDE_SCORE_PENALTY;
+        }
       }
+
+      const evidence = Math.min(1, score / EVIDENCE_FULL_SCORE);
+      const coverage = totalWeight > 0 ? score / totalWeight : 0;
+      const sample = Math.min(1, played.size / SAMPLE_FULL_PLAYED);
+      const confidence = evidence * (0.6 + 0.4 * coverage) * (0.8 + 0.2 * sample);
+      if (confidence < ARCHETYPE_CONFIDENCE_GATE) continue;
+
+      candidates.push({ arch, matchedCount, score, confidence });
     }
 
-    if (!best) return null;
-    const name = lang === 'zh' ? best.arch.name.zh : best.arch.name.en;
-    return { name, matchedCount: best.matchedCount };
+    if (candidates.length === 0) return null;
+    // Array.prototype.sort 稳定：同分同置信时保持数据文件顺序，输出确定
+    candidates.sort((a, b) => b.score - a.score || b.confidence - a.confidence);
+    const best = candidates[0];
+    const runner = candidates[1];
+    const ambiguous = !!runner && best.score - runner.score < AMBIGUOUS_SCORE_MARGIN;
+
+    const core = best.arch.coreCards.map((entry) => {
+      const cardId = archetypeCardId(entry);
+      return { cardId, seen: played.has(normalizeCardId(cardId)) };
+    });
+    return {
+      name: lang === 'zh' ? best.arch.name.zh : best.arch.name.en,
+      matchedCount: best.matchedCount,
+      score: round3(best.score),
+      confidence: round3(best.confidence),
+      ambiguous,
+      core,
+    };
   }
 }

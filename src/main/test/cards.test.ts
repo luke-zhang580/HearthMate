@@ -3,7 +3,21 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ARENA_SETS_36_0, CardData, CardsDb, cardDetailsDynamic, cardDetailsLite, cardDetailsPayload, cardsLoadOnReady, isCardCacheFresh, STANDARD_SETS } from '../cards';
+import {
+  ARENA_SENTINEL_MIN_NEW_SET_CARDS,
+  ARENA_SETS_36_0,
+  arenaSetsSentinel,
+  CardData,
+  CardsDb,
+  cardDetailsDynamic,
+  cardDetailsLite,
+  cardDetailsPayload,
+  cardsLoadOnReady,
+  isCardCacheFresh,
+  KNOWN_COLLECTIBLE_SETS_2026_08,
+  STANDARD_SETS,
+} from '../cards';
+import { fetchWithPolicy, HEARTHMATE_USER_AGENT, HttpStatusError } from '../fetchSafe';
 
 function makeDb(): CardsDb {
   const db = new CardsDb(os.tmpdir());
@@ -15,6 +29,19 @@ function makeDb(): CardsDb {
   ]);
   return db;
 }
+
+test('getRootCardId: counterpart / deckDuplicate 指到根卡', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'CS2_029', dbfId: 315, name: 'Fireball', cost: 4 },
+    { id: 'LEG_FB', dbfId: 99901, name: 'Fireball reprint', cost: 4, counterpartDbfId: 315 },
+    { id: 'SIG_FB', dbfId: 99902, name: 'Fireball sig', cost: 4, deckDuplicateDbfId: 315 },
+  ]);
+  assert.equal(db.getRootCardId('LEG_FB'), 'CS2_029');
+  assert.equal(db.getRootCardId('SIG_FB'), 'CS2_029');
+  assert.equal(db.getRootCardId('CS2_029'), 'CS2_029');
+  assert.equal(db.getRootCardId('MISSING'), 'MISSING');
+});
 
 test('relatedGroupsOf: 官方 childIds + token 前缀合并，排除魔法效果', () => {
   const db = makeDb();
@@ -29,15 +56,67 @@ test('relatedGroupsOf: 官方 childIds + token 前缀合并，排除魔法效果
 
   // 衍生物反查母卡（parents 分组）
   const relToken = db.relatedGroupsOf('BBB_002');
-  assert.deepEqual(relToken.parents.map((c) => c.id), ['AAA_001']);
+  assert.deepEqual(
+    relToken.parents.map((c) => c.id),
+    ['AAA_001'],
+  );
   fs.rmSync(f, { force: true });
+});
+
+test('getByAlias / relatedGroupsOf：CORE_ 解包键对上基础 id', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'CORE_NEW1_031', dbfId: 1, name: '动物伙伴', cost: 3, type: 'SPELL' },
+    { id: 'CORE_NEW1_034', dbfId: 2, name: '霍弗', cost: 3, type: 'MINION' },
+    { id: 'CORE_FOO_1t', dbfId: 3, name: '前缀衍生物', cost: 1, type: 'MINION' },
+  ]);
+  db.loadFirestonePack({
+    version: '1',
+    extractedAt: 1,
+    related: { NEW1_031: ['NEW1_034'] },
+    groups: {},
+  });
+  assert.equal(db.getByAlias('NEW1_031')?.id, 'CORE_NEW1_031');
+  assert.equal(db.getByAlias('VAN_NEW1_034')?.id, 'CORE_NEW1_034');
+  const rel = db.relatedGroupsOf('CORE_NEW1_031');
+  assert.ok(rel.tokens.some((c) => c.id === 'CORE_NEW1_034'));
+  const prefix = db.relatedGroupsOf('FOO_1');
+  assert.ok(prefix.tokens.some((c) => c.id === 'CORE_FOO_1t'));
+});
+
+test('relatedGroupsOf: Firestone RELATED_CARDS 并入 tokens，DARK_GIFTS 可查询', () => {
+  const db = makeDb();
+  db.loadFromArray([
+    { id: 'AAA_001', dbfId: 1, name: '母卡', cost: 3 },
+    { id: 'AAA_001t', dbfId: 2, name: '前缀衍生物', cost: 1, type: 'MINION' },
+    { id: 'EDR_100t', dbfId: 10, name: '惊醒', cost: 0, type: 'SPELL' },
+    { id: 'EDR_456', dbfId: 11, name: '暗骑', cost: 3, type: 'MINION' },
+  ]);
+  db.loadFirestonePack({
+    version: '18.13.9',
+    extractedAt: 1,
+    related: { EDR_456: ['EDR_100t', 'AAA_001t'] },
+    groups: { DARK_GIFTS: ['EDR_100t'] },
+  });
+  assert.equal(db.isDarkGift('EDR_100t'), true);
+  assert.equal(db.isDarkGift('CORE_EDR_100t'), true);
+  assert.equal(db.poolLooksLikeDarkGifts(['EDR_100t']), true);
+  assert.ok(db.firestoneRelatedIds('CORE_EDR_456').includes('EDR_100t'));
+  const rel = db.relatedGroupsOf('EDR_456');
+  assert.ok(rel.tokens.some((c) => c.id === 'EDR_100t'));
+  assert.ok(rel.tokens.some((c) => c.id === 'AAA_001t'));
+  const parents = db.relatedGroupsOf('EDR_100t').parents;
+  assert.ok(parents.some((c) => c.id === 'EDR_456'));
 });
 
 test('relatedGroupsOf: 无关系数据时仅前缀规则兜底', () => {
   const db = makeDb();
   const rel = db.relatedGroupsOf('AAA_001');
   assert.equal(rel.parents.length, 0);
-  assert.deepEqual(rel.tokens.map((c) => c.id), ['AAA_001t']);
+  assert.deepEqual(
+    rel.tokens.map((c) => c.id),
+    ['AAA_001t'],
+  );
 });
 
 test('loadRelated: 结构非法的候选被跳过，取下一个合法文件', () => {
@@ -79,7 +158,10 @@ test('secretsOfClass: 标准=白名单，退环境系列排除、现行系列包
     secretCard('END_024', 104, 'TIME_TRAVEL'), // 现行扩展（Across the Timeways）
     secretCard('CORE_EX1_287', 105, 'CORE'), // 现行核心
   ]);
-  const std = db.secretsOfClass('MAGE', 'standard').map((c) => c.id).sort();
+  const std = db
+    .secretsOfClass('MAGE', 'standard')
+    .map((c) => c.id)
+    .sort();
   assert.deepEqual(std, ['CORE_EX1_287', 'END_024']);
   const wild = db.secretsOfClass('MAGE', 'wild').map((c) => c.id);
   assert.equal(wild.length, 5);
@@ -110,22 +192,22 @@ test('Arena 36.0 卡池使用官方七系列白名单而非整个狂野池', () 
     secretCard('CURRENT_STD_NOT_ARENA', 204, 'CATACLYSM'),
   ]);
   assert.deepEqual(
-    db.secretsOfClass('MAGE', 'arena').map((card) => card.id).sort(),
+    db
+      .secretsOfClass('MAGE', 'arena')
+      .map((card) => card.id)
+      .sort(),
     ['REV_SECRET', 'WW_SECRET'],
   );
   assert.deepEqual(db.secretsOfClass('MAGE', 'none'), []);
-  assert.deepEqual(
-    [...ARENA_SETS_36_0].sort(),
-    [
-      'BATTLE_OF_THE_BANDS',
-      'CORE',
-      'ESCAPEFROM_VIOLET_HOLD',
-      'EVENT',
-      'REVENDRETH',
-      'TIME_TRAVEL',
-      'WHIZBANGS_WORKSHOP',
-    ],
-  );
+  assert.deepEqual([...ARENA_SETS_36_0].sort(), [
+    'BATTLE_OF_THE_BANDS',
+    'CORE',
+    'ESCAPEFROM_VIOLET_HOLD',
+    'EVENT',
+    'REVENDRETH',
+    'TIME_TRAVEL',
+    'WHIZBANGS_WORKSHOP',
+  ]);
 });
 
 test('secretsOfClass: 无 set 字段的卡在标准模式被排除（白名单口径）', () => {
@@ -227,25 +309,30 @@ test('CardsDb.load: 磁盘缓存命中不进入 downloading 状态', async () =>
     await db.load('zhCN');
     assert.equal(db.status, 'ready');
     assert.equal(fetches, 0, '磁盘命中不应走网络');
-    assert.ok(!seen.includes('downloading'), `磁盘命中不应出现 downloading，实际：${seen.join(',')}`);
+    assert.ok(
+      !seen.includes('downloading'),
+      `磁盘命中不应出现 downloading，实际：${seen.join(',')}`,
+    );
   } finally {
     globalThis.fetch = orig;
   }
 });
 
-test('CardsDb.load: 仅有 v5 缓存时离线仍 ready，在线升到 v6', async () => {
+test('CardsDb.load: 仅有 v5 缓存时离线仍 ready，在线升到 v6 并清掉 v5 遗留', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-v5mig-'));
-  fs.writeFileSync(path.join(dir, 'cards-zhCN-v5.json'), JSON.stringify(RAW_ONE_CARD));
+  const legacy = path.join(dir, 'cards-zhCN-v5.json');
+  fs.writeFileSync(legacy, JSON.stringify(RAW_ONE_CARD));
   const orig = globalThis.fetch;
   try {
     globalThis.fetch = (async () => {
       throw new Error('offline');
     }) as typeof fetch;
-    const offline = new CardsDb(dir);
+    const offline = new CardsDb(dir, { downloadRetryBaseDelayMs: 1 });
     await offline.load('zhCN');
     assert.equal(offline.status, 'ready', 'v5 离线应可用');
     assert.equal(offline.count, 1);
     assert.equal(fs.existsSync(path.join(dir, 'cards-zhCN-v6.json')), false);
+    assert.equal(fs.existsSync(legacy), true, '升级失败时 v5 必须保留（离线兜底）');
 
     let fetches = 0;
     globalThis.fetch = jsonFetch(RAW_ONE_CARD, () => fetches++);
@@ -254,6 +341,11 @@ test('CardsDb.load: 仅有 v5 缓存时离线仍 ready，在线升到 v6', async
     assert.equal(fetches, 1, 'v5 应当 stale 升到 v6');
     assert.equal(online.status, 'ready');
     assert.equal(fs.existsSync(path.join(dir, 'cards-zhCN-v6.json')), true);
+    assert.equal(
+      fs.existsSync(legacy),
+      false,
+      'v6 写盘成功后必须删除 v5 遗留，防止 v6 损坏时缺 attack 字段的旧缓存复活',
+    );
   } finally {
     globalThis.fetch = orig;
   }
@@ -268,7 +360,7 @@ test('CardsDb.load: 切换语言下载失败且无该语言缓存时保持 error
     return new Response(JSON.stringify(RAW_ONE_CARD), { status: 200 });
   }) as typeof fetch;
   try {
-    const db = new CardsDb(dir);
+    const db = new CardsDb(dir, { downloadRetryBaseDelayMs: 1 });
     await db.load('enUS');
     assert.equal(db.status, 'ready');
 
@@ -298,7 +390,9 @@ test('refreshRelated: 成功时原子落盘并清空 lastRelatedError', async ()
     const ok = await db.refreshRelated(saveTo);
     assert.equal(ok, true);
     assert.equal(db.lastRelatedError, undefined);
-    const onDisk = JSON.parse(fs.readFileSync(saveTo, 'utf8')) as { children: Record<string, number[]> };
+    const onDisk = JSON.parse(fs.readFileSync(saveTo, 'utf8')) as {
+      children: Record<string, number[]>;
+    };
     assert.deepEqual(onDisk.children['1'], [2]);
   } finally {
     globalThis.fetch = orig;
@@ -312,7 +406,9 @@ test('refreshRelated: 抓取失败返回 false 并记录页码/尝试次数', as
   }) as typeof fetch;
   try {
     const db = makeDb();
-    const ok = await db.refreshRelated(path.join(os.tmpdir(), `hm-refresh-fail-${Date.now()}.json`));
+    const ok = await db.refreshRelated(
+      path.join(os.tmpdir(), `hm-refresh-fail-${Date.now()}.json`),
+    );
     assert.equal(ok, false);
     assert.ok(db.lastRelatedError);
     assert.equal(db.lastRelatedError!.page, 1);
@@ -341,7 +437,7 @@ test('CardsDb.load: 下载超时后结束且不挂起', async () => {
   const orig = globalThis.fetch;
   globalThis.fetch = hangingFetch();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-to-'));
-  const db = new CardsDb(dir, { fetchTimeoutMs: 40 });
+  const db = new CardsDb(dir, { fetchTimeoutMs: 40, downloadRetryBaseDelayMs: 1 });
   try {
     await db.load('zhCN', true);
     assert.equal(db.status, 'error');
@@ -366,7 +462,9 @@ test('CardsDb.load: 并发切换语言时旧 generation 响应不能覆盖新语
     const newLoad = db.load('enUS', true);
     pending.get('enUS')!(
       new Response(
-        JSON.stringify([{ id: 'EN_001', dbfId: 2, name: 'New', cost: 1, mechanics: ['BATTLECRY'] }]),
+        JSON.stringify([
+          { id: 'EN_001', dbfId: 2, name: 'New', cost: 1, mechanics: ['BATTLECRY'] },
+        ]),
         { status: 200 },
       ),
     );
@@ -435,11 +533,11 @@ test('CardsDb.load: 过期缓存先可用，刷新失败继续保留旧数据', 
     throw new Error('offline');
   }) as typeof fetch;
   try {
-    const db = new CardsDb(dir, { cacheTtlMs: 10 });
+    const db = new CardsDb(dir, { cacheTtlMs: 10, downloadRetryBaseDelayMs: 1 });
     const seen: string[] = [];
     db.onChange = () => seen.push(db.status);
     await db.load('zhCN');
-    assert.equal(calls, 1, '过期缓存应触发后台刷新');
+    assert.equal(calls, 3, '过期缓存应触发后台刷新；传输失败按策略重试 3 次（P2-21c）');
     assert.equal(db.status, 'ready');
     assert.equal(db.get('AAA_001')?.name, '卡');
     assert.equal(fs.existsSync(cache), true);
@@ -462,7 +560,10 @@ test('loadRelated: 更新的内置快照可越过旧用户缓存，空用户文�
 
   const db = makeDb();
   db.loadRelated([user, builtin]);
-  assert.equal(db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'), true);
+  assert.equal(
+    db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'),
+    true,
+  );
 
   fs.writeFileSync(user, JSON.stringify({ children: {}, parents: {} }));
   fs.utimesSync(user, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
@@ -488,7 +589,10 @@ test('refreshRelated: 非法远端结构失败且不覆盖已加载关系或旧�
   try {
     const ok = await db.refreshRelated(saveTo);
     assert.equal(ok, false);
-    assert.equal(db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'), true);
+    assert.equal(
+      db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'),
+      true,
+    );
     assert.equal(fs.readFileSync(saveTo, 'utf8'), 'old-on-disk');
   } finally {
     globalThis.fetch = orig;
@@ -513,7 +617,10 @@ test('refreshRelated: 写盘失败时不提前切换内存关系', async () => {
   }) as typeof fs.renameSync;
   try {
     assert.equal(await db.refreshRelated(saveTo), false);
-    assert.equal(db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'), true);
+    assert.equal(
+      db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'),
+      true,
+    );
     assert.equal(fs.readFileSync(saveTo, 'utf8'), 'old-on-disk');
   } finally {
     mutableFs.renameSync = originalRename;
@@ -533,7 +640,10 @@ test('loadRelated: 未来 mtime 钳制为当前时间而非降为最旧', () => 
   fs.utimesSync(user, future, future);
   const db = makeDb();
   db.loadRelated([user, builtin]);
-  assert.equal(db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'), true);
+  assert.equal(
+    db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'),
+    true,
+  );
 });
 
 test('isCardCacheFresh：TTL 内与时钟略超前都算新鲜', () => {
@@ -549,13 +659,16 @@ test('isCardCacheFresh：TTL 内与时钟略超前都算新鲜', () => {
 });
 
 test('cardDetailsLite：缺攻血与空关键词不占位', () => {
-  assert.deepEqual(cardDetailsLite({ id: 'CS2_029', name: 'Fireball', cost: 4, type: 'SPELL', rarity: 'COMMON' }), {
-    cardId: 'CS2_029',
-    name: 'Fireball',
-    cost: 4,
-    type: 'SPELL',
-    rarity: 'COMMON',
-  });
+  assert.deepEqual(
+    cardDetailsLite({ id: 'CS2_029', name: 'Fireball', cost: 4, type: 'SPELL', rarity: 'COMMON' }),
+    {
+      cardId: 'CS2_029',
+      name: 'Fireball',
+      cost: 4,
+      type: 'SPELL',
+      rarity: 'COMMON',
+    },
+  );
   assert.deepEqual(
     cardDetailsLite({
       id: 'EX1_116',
@@ -576,7 +689,10 @@ test('cardDetailsLite：缺攻血与空关键词不占位', () => {
       mechanics: ['CHARGE', 'BATTLECRY'],
     },
   );
-  assert.equal('mechanics' in cardDetailsLite({ id: 'X', name: 'n', cost: 1, mechanics: [] }), false);
+  assert.equal(
+    'mechanics' in cardDetailsLite({ id: 'X', name: 'n', cost: 1, mechanics: [] }),
+    false,
+  );
 });
 
 test('cardDetailsDynamic：无池 null；lite 化并省略空字段', () => {
@@ -585,13 +701,205 @@ test('cardDetailsDynamic：无池 null；lite 化并省略空字段', () => {
     kind: 'drawpool',
     cards: [{ id: 'CS2_029', name: 'Fireball', cost: 4, type: 'SPELL' }],
     unknownCount: 2,
+    affectKind: 'costReduce',
     branches: [{ label: 'A', cards: [{ id: 'X', name: 'n', cost: 1 }], costBuckets: { '1': 1 } }],
   });
   assert.equal(out?.kind, 'drawpool');
   assert.equal(out?.unknownCount, 2);
+  assert.equal(out?.affectKind, 'costReduce');
   assert.equal(out?.cards[0].cardId, 'CS2_029');
   assert.equal(out?.branches?.[0].label, 'A');
   assert.equal('oracleKind' in (out ?? {}), false);
+});
+
+/* ---------- 统一网络口径（P2-21c / P2-20a）：UA + 指数退避重试 ---------- */
+
+test('CardsDb.download: 带 User-Agent，瞬时失败按指数退避重试后成功', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-retry-'));
+  const orig = globalThis.fetch;
+  let calls = 0;
+  const seenUa: (string | undefined)[] = [];
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    calls++;
+    seenUa.push((init?.headers as Record<string, string> | undefined)?.['User-Agent']);
+    if (calls < 3) throw new Error('ECONNRESET');
+    return new Response(JSON.stringify(RAW_ONE_CARD), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const db = new CardsDb(dir, { downloadRetryBaseDelayMs: 1 });
+    await db.load('zhCN', true);
+    assert.equal(db.status, 'ready');
+    assert.equal(calls, 3, '前两次传输失败应自动重试');
+    assert.ok(
+      seenUa.every((ua) => ua === HEARTHMATE_USER_AGENT),
+      `每次请求都应带统一 UA，实际：${seenUa.join(',')}`,
+    );
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test('fetchWithPolicy: 非 2xx 抛 HttpStatusError 且按策略重试，耗尽后抛最后错误', async () => {
+  let calls = 0;
+  const failing = await fetchWithPolicy('https://example.invalid/x', {
+    fetchFn: async () => {
+      calls++;
+      return new Response('down', { status: 503 });
+    },
+    maxAttempts: 3,
+    retryBaseDelayMs: 1,
+  }).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  assert.ok(failing instanceof HttpStatusError);
+  assert.equal((failing as HttpStatusError).status, 503);
+  assert.match((failing as HttpStatusError).message, /HTTP 503/);
+  assert.equal(calls, 3);
+
+  calls = 0;
+  const ok = await fetchWithPolicy('https://example.invalid/y', {
+    fetchFn: async () => {
+      calls++;
+      if (calls === 1) throw new Error('ECONNRESET');
+      return new Response('ok', { status: 200 });
+    },
+    maxAttempts: 2,
+    retryBaseDelayMs: 1,
+  });
+  assert.equal(await ok.text(), 'ok');
+  assert.equal(calls, 2);
+});
+
+/* ---------- token 前缀反向索引（P2-21a）：行为等价 + 随 index() 重建 ---------- */
+
+test('relatedGroupsOf: CORE_/VAN_ 前缀剥离后仍命中 token（反向索引口径）', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'CORE_AAA_001', dbfId: 11, name: '核心版母卡', cost: 3 },
+    { id: 'AAA_001t', dbfId: 12, name: '原版衍生物', cost: 1, type: 'MINION' },
+    { id: 'VAN_BBB_002', dbfId: 13, name: '经典版母卡', cost: 2 },
+    { id: 'BBB_002t3', dbfId: 14, name: '经典衍生物', cost: 1, type: 'MINION' },
+    { id: 'BBB_002tENCH', dbfId: 15, name: '魔法效果', cost: 0, type: 'ENCHANTMENT' },
+  ]);
+  assert.deepEqual(
+    db.relatedGroupsOf('CORE_AAA_001').tokens.map((c) => c.id),
+    ['AAA_001t'],
+  );
+  assert.deepEqual(
+    db.relatedGroupsOf('VAN_BBB_002').tokens.map((c) => c.id),
+    ['BBB_002t3'],
+    '魔法效果不得进入 token 分组',
+  );
+  // 自身不算自己的 token
+  assert.deepEqual(db.relatedGroupsOf('AAA_001t').tokens, []);
+});
+
+test('relatedGroupsOf: loadFromArray 重建后索引不残留旧卡', () => {
+  const db = makeDb();
+  assert.deepEqual(
+    db.relatedGroupsOf('AAA_001').tokens.map((c) => c.id),
+    ['AAA_001t'],
+  );
+  db.loadFromArray([
+    { id: 'AAA_001', dbfId: 1, name: '母卡', cost: 3 },
+    { id: 'AAA_001t9', dbfId: 21, name: '新衍生物', cost: 2, type: 'MINION' },
+  ]);
+  assert.deepEqual(
+    db.relatedGroupsOf('AAA_001').tokens.map((c) => c.id),
+    ['AAA_001t9'],
+    '旧索引中的 AAA_001t 不得残留',
+  );
+});
+
+/* ---------- ARENA_SETS 赛季过期哨兵（P1-6b） ---------- */
+
+function collectible(id: string, dbfId: number, set: string): CardData {
+  return { id, dbfId, name: `卡-${id}`, cost: 1, type: 'MINION', set, collectible: true };
+}
+
+test('arenaSetsSentinel: 未知新系列达到阈值才 degraded；已知旧系列不误报', () => {
+  // 已知系列（含白名单外的旧狂野系列）不触发
+  const known = [
+    ...Array.from({ length: 135 }, (_, i) => collectible(`LOOT_${i}`, 1000 + i, 'LOOTAPALOOZA')),
+    ...Array.from({ length: 30 }, (_, i) =>
+      collectible(`EVH_${i}`, 3000 + i, 'ESCAPEFROM_VIOLET_HOLD'),
+    ),
+  ];
+  assert.deepEqual(arenaSetsSentinel(known), { degraded: false, suspectSets: {} });
+
+  // 阈值以下的未知系列（异常单卡/测试夹具噪声）不触发
+  const fewUnknown = Array.from({ length: ARENA_SENTINEL_MIN_NEW_SET_CARDS - 1 }, (_, i) =>
+    collectible(`NEW_${i}`, 5000 + i, 'NEXT_EXPANSION_37'),
+  );
+  assert.equal(arenaSetsSentinel(fewUnknown).degraded, false);
+
+  // 达到阈值的未知系列 → degraded，并报出系列名与卡数
+  const manyUnknown = Array.from({ length: ARENA_SENTINEL_MIN_NEW_SET_CARDS }, (_, i) =>
+    collectible(`NEW_${i}`, 6000 + i, 'NEXT_EXPANSION_37'),
+  );
+  const hit = arenaSetsSentinel(manyUnknown);
+  assert.equal(hit.degraded, true);
+  assert.deepEqual(hit.suspectSets, { NEXT_EXPANSION_37: ARENA_SENTINEL_MIN_NEW_SET_CARDS });
+
+  // 不可收藏卡与缺 set 卡不参与统计
+  const uncollectible = Array.from({ length: 50 }, (_, i) => ({
+    id: `TOK_${i}`,
+    dbfId: 7000 + i,
+    name: 't',
+    cost: 0,
+    set: 'NEXT_EXPANSION_37',
+    collectible: false,
+  }));
+  assert.equal(arenaSetsSentinel(uncollectible).degraded, false);
+});
+
+test('CardsDb.arenaSetsStatus: 卡牌库加载后暴露哨兵结论', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([collectible('OK_1', 1, 'CORE')]);
+  assert.deepEqual(db.arenaSetsStatus(), { degraded: false, suspectSets: {} });
+
+  db.loadFromArray(
+    Array.from({ length: ARENA_SENTINEL_MIN_NEW_SET_CARDS }, (_, i) =>
+      collectible(`X_${i}`, 100 + i, 'BRAND_NEW_SET'),
+    ),
+  );
+  const status = db.arenaSetsStatus();
+  assert.equal(status.degraded, true);
+  assert.deepEqual(Object.keys(status.suspectSets), ['BRAND_NEW_SET']);
+});
+
+test('哨兵基线：两份白名单全部包含在已知系列基线内（防维护时漏更新）', () => {
+  for (const set of [...STANDARD_SETS, ...ARENA_SETS_36_0]) {
+    assert.ok(
+      KNOWN_COLLECTIBLE_SETS_2026_08.has(set),
+      `白名单系列 ${set} 应同步维护进 KNOWN_COLLECTIBLE_SETS_2026_08`,
+    );
+  }
+});
+
+test('searchCollectible：职业浏览、费用/稀有过滤、英雄仅精确 id', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'CS2_029', dbfId: 315, name: 'Fireball', cost: 4, type: 'SPELL', cardClass: 'MAGE', rarity: 'FREE', collectible: true },
+    { id: 'CS2_033', dbfId: 316, name: 'Water Elemental', cost: 4, type: 'MINION', cardClass: 'MAGE', rarity: 'RARE', collectible: true },
+    { id: 'CS2_200', dbfId: 317, name: 'Boulderfist Ogre', cost: 6, type: 'MINION', cardClass: 'NEUTRAL', rarity: 'COMMON', collectible: true },
+    { id: 'EX1_279', dbfId: 318, name: 'Pyroblast', cost: 10, type: 'SPELL', cardClass: 'MAGE', rarity: 'EPIC', collectible: true },
+    { id: 'CS2_106', dbfId: 319, name: 'Fiery War Axe', cost: 3, type: 'WEAPON', cardClass: 'WARRIOR', rarity: 'COMMON', collectible: true },
+    { id: 'HERO_08', dbfId: 637, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+  ]);
+  assert.equal(db.searchCollectible('fi').some((c) => c.id === 'HERO_08'), false);
+  assert.equal(db.searchCollectible('HERO_08').some((c) => c.id === 'HERO_08'), true);
+  const mage = db.searchCollectible('', 80, { cardClass: 'MAGE' }).map((c) => c.id).sort();
+  assert.deepEqual(mage, ['CS2_029', 'CS2_033', 'CS2_200', 'EX1_279']);
+  assert.deepEqual(
+    db.searchCollectible('', 80, { cardClass: 'MAGE', type: 'SPELL', cost: '7+' }).map((c) => c.id),
+    ['EX1_279'],
+  );
+  assert.deepEqual(
+    db.searchCollectible('fire', 80, { cardClass: 'MAGE', rarity: 'COMMON' }).map((c) => c.id),
+    ['CS2_029'],
+  );
 });
 
 test('cardDetailsPayload：无卡为 null；parents/tokens lite 化', () => {

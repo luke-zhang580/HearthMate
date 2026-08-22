@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeJsonAtomic } from './fsSafe';
-import { readJsonResponseLimited } from './fetchSafe';
+import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 import { cardMatchesGenPool, type GenPoolFilter } from './hs/outFinder';
 import { normalizeSecretId, SECRET_TRIGGERS } from './hs/secrets';
 import {
@@ -11,6 +11,8 @@ import {
   RelatedData,
   RelatedFetchError,
 } from './relatedData';
+import { cardIdLookupKeys, emptyFirestonePack, type FirestonePack } from './firestonePack';
+import { specialPoolKeyOf, type SpecialHandPool } from './hs/handPools';
 
 export interface CardData {
   id: string;
@@ -39,6 +41,10 @@ export interface CardData {
   health?: number;
   /** 是否当前随从池成员（HearthstoneJSON isBattlegroundsPoolMinion） */
   bgPool?: boolean;
+  /** HearthstoneJSON counterpartCards[0]：同卡另一套的 dbfId（Firestone getRootCardId） */
+  counterpartDbfId?: number;
+  /** HearthstoneJSON deckDuplicateDbfId */
+  deckDuplicateDbfId?: number;
 }
 
 /** 卡牌详情 IPC 精简字段：缺攻血/关键词不占位 */
@@ -81,6 +87,7 @@ export function cardDetailsDynamic(
     kind: string;
     cards: Parameters<typeof cardDetailsLite>[0][];
     oracleKind?: string;
+    affectKind?: string;
     unknownCount?: number;
     costBuckets?: Record<string, number>;
     poolSource?: string;
@@ -94,6 +101,7 @@ export function cardDetailsDynamic(
   kind: string;
   cards: CardDetailsLite[];
   oracleKind?: string;
+  affectKind?: string;
   unknownCount?: number;
   costBuckets?: Record<string, number>;
   poolSource?: string;
@@ -104,6 +112,7 @@ export function cardDetailsDynamic(
     kind: dyn.kind,
     cards: dyn.cards.map(cardDetailsLite),
     ...(dyn.oracleKind ? { oracleKind: dyn.oracleKind } : {}),
+    ...(dyn.affectKind ? { affectKind: dyn.affectKind } : {}),
     ...(dyn.unknownCount !== undefined ? { unknownCount: dyn.unknownCount } : {}),
     ...(dyn.costBuckets ? { costBuckets: dyn.costBuckets } : {}),
     ...(dyn.poolSource ? { poolSource: dyn.poolSource } : {}),
@@ -159,7 +168,14 @@ export const STANDARD_SETS: Set<string> = new Set([
   'ESCAPEFROM_VIOLET_HOLD', // Escape from Violet Hold（2026-07；官方 set 码即此拼法）
 ]);
 
-/** Patch 36.0（2026-06-30）官方 Arena / Underground 赛季七系列白名单。 */
+/**
+ * 【赛季轮换必改】Patch 36.0（2026-06-30）官方 Arena / Underground 赛季七系列白名单。
+ *
+ * 竞技场赛季随补丁轮换：轮换后不更新本集合，奥秘助手候选池与生成/发现池会系统性错池。
+ * 维护时同步三处：本集合、（若逢年度轮换）STANDARD_SETS、KNOWN_COLLECTIBLE_SETS_2026_08。
+ * 运行时哨兵 arenaSetsSentinel（见下）会在卡牌库出现基线外的未知新系列时置 degraded 并
+ * 打警示日志；但它只能发现"新系列上线"，无法识别"已知旧系列进出轮换"——后者只能人工核对官方公告。
+ */
 export const ARENA_SETS_36_0: Set<string> = new Set([
   'ESCAPEFROM_VIOLET_HOLD',
   'TIME_TRAVEL',
@@ -169,6 +185,104 @@ export const ARENA_SETS_36_0: Set<string> = new Set([
   'CORE',
   'EVENT',
 ]);
+
+/**
+ * 【赛季轮换必改】哨兵基线：全部已知可收藏系列码（48 个，2026-08-15 从
+ * HSJSON cards.json 实测导出）。卡牌库加载后若出现基线之外的系列且可收藏卡
+ * 数量达到 ARENA_SENTINEL_MIN_NEW_SET_CARDS，即视为"新扩展已上线、仓库白名单
+ * 尚未维护"（新扩展通常立即进入竞技场轮换与标准），置 degraded 警示。
+ * 维护：每次追加 STANDARD_SETS / ARENA_SETS_* 的新系列码时一并追加到这里。
+ */
+export const KNOWN_COLLECTIBLE_SETS_2026_08: Set<string> = new Set([
+  'ALTERAC_VALLEY',
+  'BATTLE_OF_THE_BANDS',
+  'BLACK_TEMPLE',
+  'BOOMSDAY',
+  'BRM',
+  'CATACLYSM',
+  'CORE',
+  'CORE_HIDDEN',
+  'DALARAN',
+  'DARKMOON_FAIRE',
+  'DEMON_HUNTER_INITIATE',
+  'DRAGONS',
+  'EMERALD_DREAM',
+  'ESCAPEFROM_VIOLET_HOLD',
+  'EVENT',
+  'EXPERT1',
+  'GANGS',
+  'GILNEAS',
+  'GVG',
+  'HERO_SKINS',
+  'ICECROWN',
+  'ISLAND_VACATION',
+  'KARA',
+  'LEGACY',
+  'LOE',
+  'LOOTAPALOOZA',
+  'NAXX',
+  'OG',
+  'PATH_OF_ARTHAS',
+  'RETURN_OF_THE_LICH_KING',
+  'REVENDRETH',
+  'SCHOLOMANCE',
+  'SPACE',
+  'STORMWIND',
+  'TGT',
+  'THE_BARRENS',
+  'THE_LOST_CITY',
+  'THE_SUNKEN_CITY',
+  'TIME_TRAVEL',
+  'TITANS',
+  'TROLL',
+  'ULDUM',
+  'UNGORO',
+  'VANILLA',
+  'WHIZBANGS_WORKSHOP',
+  'WILD_WEST',
+  'WONDERS',
+  'YEAR_OF_THE_DRAGON',
+]);
+
+/** 未知新系列可收藏卡达到该数量才告警：新扩展 135–194 张、迷你系列约 38 张，取 20 避开测试夹具/异常单卡噪声 */
+export const ARENA_SENTINEL_MIN_NEW_SET_CARDS = 20;
+
+export interface ArenaSetsSentinelResult {
+  /** true = 出现疑似新扩展系列，ARENA_SETS_* / STANDARD_SETS 可能已过期 */
+  degraded: boolean;
+  /** 达到阈值的未知系列 → 可收藏卡数 */
+  suspectSets: Record<string, number>;
+}
+
+/** 默认已知集合：哨兵基线 ∪ 两份白名单（白名单先于基线维护时不误报） */
+const SENTINEL_KNOWN_SETS: Set<string> = new Set([
+  ...KNOWN_COLLECTIBLE_SETS_2026_08,
+  ...STANDARD_SETS,
+  ...ARENA_SETS_36_0,
+]);
+
+/**
+ * ARENA_SETS_36_0 赛季过期哨兵（P1-6b）：统计已知基线外的"未知新系列"可收藏卡。
+ * 只依赖本地卡牌库，无网络；fail-open——degraded 仅用于警示日志/状态，不改变卡池行为
+ * （卡池仍按白名单 fail-close，宁可少收新卡也不混入错误卡）。
+ */
+export function arenaSetsSentinel(
+  cards: Iterable<Pick<CardData, 'set' | 'collectible'>>,
+  knownSets: Set<string> = SENTINEL_KNOWN_SETS,
+  minCards: number = ARENA_SENTINEL_MIN_NEW_SET_CARDS,
+): ArenaSetsSentinelResult {
+  const counts = new Map<string, number>();
+  for (const c of cards) {
+    if (!c.collectible || !c.set) continue;
+    if (knownSets.has(c.set)) continue;
+    counts.set(c.set, (counts.get(c.set) ?? 0) + 1);
+  }
+  const suspectSets: Record<string, number> = {};
+  for (const [set, n] of counts) {
+    if (n >= minCards) suspectSets[set] = n;
+  }
+  return { degraded: Object.keys(suspectSets).length > 0, suspectSets };
+}
 
 export type CardPoolFormat = 'standard' | 'wild' | 'arena' | 'none';
 
@@ -237,6 +351,12 @@ function isValidCardData(v: unknown): v is CardData {
   if (o.health !== undefined && (typeof o.health !== 'number' || !Number.isFinite(o.health))) {
     return false;
   }
+  for (const key of ['counterpartDbfId', 'deckDuplicateDbfId'] as const) {
+    const n = o[key];
+    if (n !== undefined && (typeof n !== 'number' || !Number.isSafeInteger(n) || n <= 0)) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -256,14 +376,29 @@ export class CardsDb {
   onChange?: () => void;
   private fetchTimeoutMs: number;
   private cacheTtlMs: number;
+  private downloadMaxAttempts: number;
+  private downloadRetryBaseDelayMs: number;
   /** 每次 load 单调递增；异步响应只有 generation 仍为最新时才可提交。 */
   private loadGeneration = 0;
+  /** Firestone 本机解包的 related 表（cardId → 可能牌 / 衍生物） */
+  private firestoneRelated = new Map<string, string[]>();
+  /** Firestone related 反向：衍生物 → 母卡 */
+  private firestoneParents = new Map<string, string[]>();
+  private darkGifts = new Set<string>();
+  private firestoneGroups: Record<string, string[]> = {};
+  firestoneVersion?: string;
+  firestoneRelatedCount = 0;
   /** 当前内存索引对应的 locale；null 表示尚无数据。用于区分"旧语言数据还在"与"目标语言已就绪" */
   private loadedLocale: string | null = null;
 
   constructor(
     private cacheDir: string,
-    opts?: { fetchTimeoutMs?: number; cacheTtlMs?: number },
+    opts?: {
+      fetchTimeoutMs?: number;
+      cacheTtlMs?: number;
+      downloadMaxAttempts?: number;
+      downloadRetryBaseDelayMs?: number;
+    },
   ) {
     this.fetchTimeoutMs = opts?.fetchTimeoutMs ?? 15_000;
     const requestedTtl = opts?.cacheTtlMs;
@@ -271,6 +406,8 @@ export class CardsDb {
       requestedTtl === undefined || Number.isNaN(requestedTtl)
         ? DEFAULT_CACHE_TTL_MS
         : Math.max(0, requestedTtl);
+    this.downloadMaxAttempts = opts?.downloadMaxAttempts ?? 3;
+    this.downloadRetryBaseDelayMs = opts?.downloadRetryBaseDelayMs ?? 500;
   }
 
   static localeOf(lang: string): string {
@@ -325,6 +462,13 @@ export class CardsDb {
       const raw = await this.download(locale);
       if (generation !== this.loadGeneration) return;
       writeJsonAtomic(cache, raw);
+      // v6 写盘成功后立即清掉同语言 v5 遗留（P2-21b）：否则将来 v6 损坏被自愈删除时，
+      // hasCache/load 会落回缺 attack 字段的 v5 旧缓存，"缺字段问题复活"。
+      try {
+        fs.rmSync(legacy, { force: true });
+      } catch {
+        /* 删除失败不影响本次加载；下次升级成功时再试 */
+      }
       this.index(raw);
       this.loadedLocale = locale;
       this.status = 'ready';
@@ -356,16 +500,15 @@ export class CardsDb {
   /** 从 HearthstoneJSON 下载并裁剪为 CardData 列表；失败/超时/结构异常抛错 */
   private async download(locale: string): Promise<CardData[]> {
     const url = `https://api.hearthstonejson.com/v1/latest/${locale}/cards.json`;
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), this.fetchTimeoutMs);
-    let json: Record<string, unknown>[];
-    try {
-      const res = await fetch(url, { signal: ac.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      json = (await readJsonResponseLimited(res, 128 * 1024 * 1024)) as Record<string, unknown>[];
-    } finally {
-      clearTimeout(timer);
-    }
+    // 统一网络口径（P2-21c）：UA 标识 + 默认 3 次指数退避，对齐 relatedData 先例。
+    // 重试只覆盖传输层（网络错误/非 2xx/截断解析失败）；下方映射 schema 校验是确定性失败，不重试。
+    const json = (await fetchJsonLimited(url, {
+      maxBytes: 128 * 1024 * 1024,
+      timeoutMs: this.fetchTimeoutMs,
+      userAgent: HEARTHMATE_USER_AGENT,
+      maxAttempts: this.downloadMaxAttempts,
+      retryBaseDelayMs: this.downloadRetryBaseDelayMs,
+    })) as Record<string, unknown>[];
     if (!Array.isArray(json)) throw new Error('unexpected cards.json payload (not an array)');
     if (json.length > 100_000) throw new Error('unexpected cards.json payload (too many cards)');
     const raw = json.map((c) => {
@@ -411,16 +554,10 @@ export class CardsDb {
       if (c.runeCost !== undefined && !isValidRuneCost(c.runeCost)) {
         throw new Error('unexpected cards.json payload (invalid runeCost)');
       }
-      if (
-        c.attack !== undefined &&
-        (typeof c.attack !== 'number' || !Number.isFinite(c.attack))
-      ) {
+      if (c.attack !== undefined && (typeof c.attack !== 'number' || !Number.isFinite(c.attack))) {
         throw new Error('unexpected cards.json payload (invalid attack)');
       }
-      if (
-        c.health !== undefined &&
-        (typeof c.health !== 'number' || !Number.isFinite(c.health))
-      ) {
+      if (c.health !== undefined && (typeof c.health !== 'number' || !Number.isFinite(c.health))) {
         throw new Error('unexpected cards.json payload (invalid health)');
       }
 
@@ -456,6 +593,20 @@ export class CardsDb {
       if (c.isBattlegroundsPoolMinion != null) mapped.bgPool = Boolean(c.isBattlegroundsPoolMinion);
       if (c.attack != null) mapped.attack = Number(c.attack);
       if (c.health != null) mapped.health = Number(c.health);
+      const counterparts = c.counterpartCards;
+      if (Array.isArray(counterparts)) {
+        const first = counterparts[0];
+        if (typeof first === 'number' && Number.isSafeInteger(first) && first > 0) {
+          mapped.counterpartDbfId = first;
+        }
+      }
+      if (
+        typeof c.deckDuplicateDbfId === 'number' &&
+        Number.isSafeInteger(c.deckDuplicateDbfId) &&
+        c.deckDuplicateDbfId > 0
+      ) {
+        mapped.deckDuplicateDbfId = c.deckDuplicateDbfId;
+      }
       return mapped;
     });
     json.length = 0; // 映射后丢掉完整 JSON，便于 GC（缓存只保留裁剪后的 CardData）
@@ -509,22 +660,138 @@ export class CardsDb {
       if (c.dbfId) this.byDbf.set(c.dbfId, c);
     }
     this.count = raw.length;
+    this.buildTokenIndex();
+    // 赛季过期哨兵（P1-6b）：只警示，不改变卡池行为
+    this.arenaSentinel = arenaSetsSentinel(this.byId.values());
+    if (this.arenaSentinel.degraded) {
+      const sets = Object.entries(this.arenaSentinel.suspectSets)
+        .map(([set, n]) => `${set}(${n})`)
+        .join(', ');
+      console.warn(
+        `[cards] 竞技场/标准白名单疑似过期：检测到未知新系列 ${sets}；` +
+          '赛季轮换后需更新 ARENA_SETS_36_0 / STANDARD_SETS / KNOWN_COLLECTIBLE_SETS_2026_08',
+      );
+    }
+  }
+
+  /** token 命名兜底的反向索引：id 中每个小写 t 的切分前缀 → 以 `<前缀>t…` 命名的非魔法效果卡 */
+  private tokenByBase = new Map<string, CardData[]>();
+  /** 最近一次 index() 的赛季哨兵结论；未加载时为非降级空结果 */
+  private arenaSentinel: ArenaSetsSentinelResult = { degraded: false, suspectSets: {} };
+
+  /** 卡牌库加载后的 ARENA_SETS 过期哨兵结论（供协调层挂状态/徽标） */
+  arenaSetsStatus(): ArenaSetsSentinelResult {
+    return {
+      degraded: this.arenaSentinel.degraded,
+      suspectSets: { ...this.arenaSentinel.suspectSets },
+    };
+  }
+
+  /**
+   * 构建期一次建好 token 前缀反向索引（P2-21a），替代 relatedGroupsOf 悬停高频路径上的
+   * 全表扫描。键为 id 中每个小写 't' 之前的前缀：`EDR_100t8` 产生键 `EDR_100`（还有其
+   * id 中其余 't' 位置的键），查询 `EDR_100` 即得所有 `EDR_100t*` 衍生物，与逐卡
+   * startsWith 判定行为等价；魔法效果在构建期即排除（查询路径本就跳过）。
+   */
+  private buildTokenIndex(): void {
+    this.tokenByBase.clear();
+    const add = (key: string, c: CardData) => {
+      if (!key) return;
+      const arr = this.tokenByBase.get(key);
+      if (arr) {
+        if (!arr.includes(c)) arr.push(c);
+      } else {
+        this.tokenByBase.set(key, [c]);
+      }
+    };
+    for (const c of this.byId.values()) {
+      if (c.type === 'ENCHANTMENT') continue;
+      for (let i = 0; i < c.id.length; i++) {
+        if (c.id.charCodeAt(i) !== 116 /* 't' */) continue;
+        const base = c.id.slice(0, i);
+        add(base, c);
+        const stripped = base.replace(/^(CORE_|VAN_)/i, '');
+        if (stripped !== base) add(stripped, c);
+      }
+    }
   }
 
   get(cardId: string): CardData | undefined {
     return this.byId.get(cardId);
   }
 
+  /** 精确 id 优先，再试剥 CORE_/VAN_ 与复刻前缀，避免解包键与对局 id 错位。 */
+  getByAlias(cardId: string): CardData | undefined {
+    if (!cardId) return undefined;
+    for (const key of cardIdLookupKeys(cardId)) {
+      const c = this.byId.get(key);
+      if (c) return c;
+    }
+    return undefined;
+  }
+
   getByDbf(dbfId: number): CardData | undefined {
     return this.byDbf.get(dbfId);
   }
 
+  /**
+   * Firestone AllCardsService.getRootCardId：
+   * counterpartCards[0] ?? deckDuplicateDbfId ?? dbfId → 该 dbf 的 cardId。
+   */
+  getRootCardId(cardId: string): string {
+    const card = this.get(cardId);
+    if (!card) return cardId;
+    const dbf = card.counterpartDbfId ?? card.deckDuplicateDbfId ?? card.dbfId;
+    return this.getByDbf(dbf)?.id ?? cardId;
+  }
+
   nameOf(cardId: string): string {
-    return this.byId.get(cardId)?.name ?? cardId;
+    return this.getByAlias(cardId)?.name ?? cardId;
+  }
+
+  /** 可收藏卡按名称/id 子串搜索，最多 30 条 */
+  searchCollectible(
+    query: string,
+    limit = 30,
+    filter?: { cardClass?: string; rarity?: string; type?: string; cost?: string },
+  ): CardData[] {
+    const q = query.trim().toLowerCase();
+    const klass = (filter?.cardClass ?? '').toUpperCase();
+    const rarity = (filter?.rarity ?? '').toUpperCase();
+    const type = (filter?.type ?? '').toUpperCase();
+    const cost = filter?.cost ?? '';
+    if (q.length < 2 && !klass) return [];
+    const out: CardData[] = [];
+    for (const c of this.byId.values()) {
+      if (!c.collectible || !c.dbfId) continue;
+      const cardType = (c.type ?? '').toUpperCase();
+      if (
+        (cardType === 'HERO' || cardType === 'HERO_POWER' || cardType === 'ENCHANTMENT') &&
+        c.id.toLowerCase() !== q
+      ) {
+        continue;
+      }
+      if (klass) {
+        const cc = (c.cardClass ?? '').toUpperCase();
+        const classes = (c.classes ?? []).map((x) => x.toUpperCase());
+        if (cc !== klass && cc !== 'NEUTRAL' && !classes.includes(klass)) continue;
+      }
+      if (rarity) {
+        const bucket = (c.rarity ?? '').toUpperCase() === 'FREE' ? 'COMMON' : (c.rarity ?? '').toUpperCase();
+        if (bucket !== rarity) continue;
+      }
+      if (type && cardType !== type) continue;
+      if (cost === '7+') {
+        if (c.cost < 7) continue;
+      } else if (cost && c.cost !== Number(cost)) continue;
+      if (q.length >= 2 && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) continue;
+      out.push(c);
+    }
+    return out.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name)).slice(0, limit);
   }
 
   classOf(cardId: string): string | undefined {
-    return this.byId.get(cardId)?.cardClass;
+    return this.getByAlias(cardId)?.cardClass;
   }
 
   private secretPool = new Map<string, CardData[]>();
@@ -562,7 +829,13 @@ export class CardsDb {
     const byName = new Map<string, CardData>();
     if (format === 'none') return [];
     for (const c of this.byId.values()) {
-      if (!c.collectible || c.type !== 'SPELL' || c.cardClass !== klass || !c.mechanics?.includes('SECRET')) continue;
+      if (
+        !c.collectible ||
+        c.type !== 'SPELL' ||
+        c.cardClass !== klass ||
+        !c.mechanics?.includes('SECRET')
+      )
+        continue;
       if (c.set === 'VANILLA') continue; // 经典模式专用系列
       // 标准模式只收白名单系列；set 缺失（HSJSON 可收藏卡必有 set，缺失即异常）也排除
       if (format === 'standard' && !(c.set && STANDARD_SETS.has(c.set))) continue;
@@ -577,7 +850,9 @@ export class CardsDb {
       const curKnown = !!SECRET_TRIGGERS[normalizeSecretId(c.id)];
       if (curKnown && !prevKnown) byName.set(c.name, c);
     }
-    const out = [...byName.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    const out = [...byName.values()].sort(
+      (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
+    );
     this.secretPool.set(cacheKey, out);
     return out;
   }
@@ -605,7 +880,9 @@ export class CardsDb {
       }
       if (c.set === 'CORE' && prev.set !== 'CORE') byName.set(c.name, c);
     }
-    const out = [...byName.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    const out = [...byName.values()].sort(
+      (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
+    );
     this.genPoolCache.set(cacheKey, out);
     return out;
   }
@@ -669,6 +946,67 @@ export class CardsDb {
     this.buildRelatedReverse();
   }
 
+  /**
+   * 合并本机 Firestone 解包的 RELATED_CARDS / DARK_GIFTS。
+   * 不替代官网 childIds；悬停与可能牌池在 relatedGroupsOf 里并集。
+   */
+  loadFirestonePack(pack: FirestonePack | null | undefined): void {
+    const data = pack && Object.keys(pack.related).length > 0 ? pack : emptyFirestonePack();
+    this.firestoneRelated.clear();
+    this.firestoneParents.clear();
+    this.darkGifts.clear();
+    this.firestoneGroups = { ...data.groups };
+    this.firestoneVersion = data.version !== '0' ? data.version : undefined;
+    this.firestoneRelatedCount = 0;
+    for (const [src, ids] of Object.entries(data.related)) {
+      if (!ids.length) continue;
+      this.firestoneRelatedCount++;
+      for (const key of cardIdLookupKeys(src)) {
+        if (!this.firestoneRelated.has(key)) this.firestoneRelated.set(key, ids);
+      }
+      for (const id of ids) {
+        for (const childKey of cardIdLookupKeys(id)) {
+          const parents = this.firestoneParents.get(childKey);
+          if (parents) {
+            if (!parents.includes(src)) parents.push(src);
+          } else {
+            this.firestoneParents.set(childKey, [src]);
+          }
+        }
+      }
+    }
+    for (const id of data.groups.DARK_GIFTS ?? []) {
+      for (const key of cardIdLookupKeys(id)) this.darkGifts.add(key);
+    }
+  }
+
+  firestoneRelatedIds(cardId: string): string[] {
+    if (!cardId) return [];
+    for (const key of cardIdLookupKeys(cardId)) {
+      const ids = this.firestoneRelated.get(key);
+      if (ids?.length) return ids;
+    }
+    return [];
+  }
+
+  isDarkGift(cardId: string | undefined): boolean {
+    if (!cardId) return false;
+    return cardIdLookupKeys(cardId).some((key) => this.darkGifts.has(key));
+  }
+
+  specialPoolKey(ids: readonly string[]): SpecialHandPool | undefined {
+    return specialPoolKeyOf(ids, this.firestoneGroups);
+  }
+
+  poolLooksLikeDarkGifts(ids: readonly string[]): boolean {
+    if (ids.length === 0 || this.darkGifts.size === 0) return false;
+    let hits = 0;
+    for (const id of ids) {
+      if (this.isDarkGift(id)) hits++;
+    }
+    return hits >= Math.min(3, ids.length);
+  }
+
   /** 最近一次 refreshRelated 失败的结构化信息（页码/尝试次数）；成功后清空 */
   lastRelatedError?: { message: string; page?: number; attempts?: number };
 
@@ -699,12 +1037,13 @@ export class CardsDb {
    * - parents：母卡（本卡是衍生物时，官方 parentId + childIds 反向索引，"这张牌从哪来"）
    * - tokens：衍生物/相关卡，来源依次为
    *   1. 官方 childIds（官网卡牌库数据，如 动物伙伴 → 迅猛豹/雷欧克/米沙）
-   *   2. entourage 字段（HearthstoneJSON，历史数据）
-   *   3. 炉石 token 命名约定（衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）
+   *   2. 本机 Firestone RELATED_CARDS_DATA（礼品 / 发现池 / 具名衍生物组）
+   *   3. entourage 字段（HearthstoneJSON，历史数据）
+   *   4. 炉石 token 命名约定（衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）
    */
   relatedGroupsOf(cardId: string): { parents: CardData[]; tokens: CardData[] } {
     const out = new Map<string, CardData>();
-    const base = this.byId.get(cardId);
+    const base = this.getByAlias(cardId);
 
     // 1) 母卡：官方 parentId + childIds 反向索引（"哪些卡会产生这张牌"），按名称去重
     const parentsByName = new Map<string, CardData>();
@@ -726,26 +1065,43 @@ export class CardsDb {
         if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
       }
     }
+    // Firestone 反向：这张牌被哪些母卡标成 related（含 CORE_/VAN_ 互查）
+    const firestoneParentIds: string[] = [];
+    for (const key of cardIdLookupKeys(cardId)) {
+      for (const parentId of this.firestoneParents.get(key) ?? []) {
+        if (!firestoneParentIds.includes(parentId)) firestoneParentIds.push(parentId);
+      }
+    }
+    for (const parentId of firestoneParentIds) {
+      const c = this.getByAlias(parentId);
+      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
+        parentsByName.set(c.name, c);
+      }
+      if (parentsByName.size >= 8) break;
+    }
+    // 2b) Firestone RELATED_CARDS_DATA（礼品 / 发现池 / 具名 token 组）
+    for (const id of this.firestoneRelatedIds(cardId)) {
+      const c = this.getByAlias(id);
+      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
+    }
     // 3) entourage（历史数据）
     for (const eid of base?.entourage ?? []) {
-      const c = this.byId.get(eid);
+      const c = this.getByAlias(eid);
       if (c) out.set(c.id, c);
     }
-    // 4) token 命名约定兜底
-    const prefixes = new Set([`${cardId}t`]);
+    // 4) token 命名约定兜底：查构建期反向索引（tokenByBase），不再全表扫描
     const stripped = cardId.replace(/^(CORE_|VAN_)/i, '');
-    prefixes.add(`${stripped}t`);
-    for (const c of this.byId.values()) {
-      if (c.type === 'ENCHANTMENT' || c.id === cardId) continue;
-      for (const p of prefixes) {
-        if (c.id.startsWith(p)) {
-          out.set(c.id, c);
-          break;
-        }
+    const bases = stripped === cardId ? [cardId] : [cardId, stripped];
+    for (const base of bases) {
+      for (const c of this.tokenByBase.get(base) ?? []) {
+        if (c.id === cardId) continue;
+        out.set(c.id, c);
       }
     }
 
-    const parents = [...parentsByName.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    const parents = [...parentsByName.values()].sort(
+      (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
+    );
     const parentIds = new Set(parents.map((c) => c.id));
     const tokens = [...out.values()]
       .filter((c) => !parentIds.has(c.id))

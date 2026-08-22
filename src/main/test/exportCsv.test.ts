@@ -13,7 +13,7 @@ test('matchesToCsv: 空数组只有表头且以 BOM 开头', () => {
   const body = csv.slice(1);
   assert.equal(
     body.trim(),
-    'time,gameType,formatType,myClass,oppClass,oppName,result,turns,durationSec,deckName,deckCode',
+    'time,gameType,formatType,myClass,oppClass,oppName,result,turns,durationSec,deckName,deckCode,coinPlay',
   );
 });
 
@@ -92,9 +92,7 @@ test('MatchStore: 根不是数组的存档回退为空并可继续追加', () =>
 test('MatchStore: 快照持续 EIO 时只追加 WAL，不以空内存覆盖合法历史', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-read-eio-'));
   const file = path.join(dir, 'matches.json');
-  const originalSnapshot = JSON.stringify([
-    { ts: 1, result: 'WON', turns: 1, durationSec: 1 },
-  ]);
+  const originalSnapshot = JSON.stringify([{ ts: 1, result: 'WON', turns: 1, durationSec: 1 }]);
   fs.writeFileSync(file, originalSnapshot);
   const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
   const originalRead = mutableFs.readFileSync;
@@ -415,10 +413,7 @@ test('MatchStore: compact 快照已提交但 WAL 未清理时按 checkpoint 恢�
     turns: 1,
     durationSec: 1,
   }));
-  fs.writeFileSync(
-    wal,
-    all.map((rec) => JSON.stringify({ op: 'append', rec })).join('\n') + '\n',
-  );
+  fs.writeFileSync(wal, all.map((rec) => JSON.stringify({ op: 'append', rec })).join('\n') + '\n');
   const store = new MatchStore(file);
   const internal = store as unknown as {
     records: MatchRecord[];
@@ -554,7 +549,10 @@ test('MatchStore: 达到 5000 条后按 WAL 批量压缩而非每局重写全量
   assert.equal(fs.readFileSync(file, 'utf8'), before, '未到 WAL 阈值前不应重写 5000 条快照');
   const restored = new MatchStore(file).list();
   assert.equal(restored.length, 5000);
-  assert.deepEqual(restored.slice(-2).map((record) => record.ts), [5001, 5002]);
+  assert.deepEqual(
+    restored.slice(-2).map((record) => record.ts),
+    [5001, 5002],
+  );
   assert.equal(restored[0].ts, 3);
 });
 
@@ -577,10 +575,14 @@ test('MatchStore.page: 从最新记录向前分页且页内保持升序', () => 
   assert.equal(summary.total, 5);
   assert.equal(summary.w, 5);
   assert.equal(summary.months['1970-01']?.total, 5);
+  assert.equal(summary.byCoin.play?.w ?? 0, 0);
+  assert.equal(summary.byDuration.short?.total, 5);
+  store.append({ ts: 6, result: 'TIED', turns: 1, durationSec: 0 });
+  assert.equal(store.summary({ result: 'TIED' }).byDuration.short?.total, 1);
   assert.equal(store.page(0, 0).records.length, 1);
 });
 
-test('MatchStore.page/summary: 服务端筛选、全量 facets、卡组统计与连胜', () => {
+test('MatchStore.page/summary: 服务端筛选、全量 facets、byDeck 跟随筛选与连胜', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-match-filter-'));
   const store = new MatchStore(path.join(dir, 'matches.json'));
   store.append({
@@ -610,6 +612,15 @@ test('MatchStore.page/summary: 服务端筛选、全量 facets、卡组统计与
     myClass: 'HUNTER',
     deckCode: 'B',
   });
+  store.append({
+    ts: 4,
+    result: 'LOST',
+    turns: 1,
+    durationSec: 1,
+    gameType: 'GT_BATTLEGROUNDS',
+    myClass: 'MAGE',
+    deckCode: 'C',
+  });
   assert.deepEqual(
     store.page(0, 20, { gameType: 'GT_RANKED' }).records.map((record) => record.ts),
     [2, 3],
@@ -618,10 +629,55 @@ test('MatchStore.page/summary: 服务端筛选、全量 facets、卡组统计与
   assert.equal(summary.total, 2);
   assert.deepEqual(summary.facets.gameTypes, ['GT_BATTLEGROUNDS', 'GT_RANKED']);
   assert.deepEqual(summary.facets.myClasses, ['HUNTER', 'MAGE']);
-  assert.deepEqual(summary.byDeck.A, { w: 1, l: 1, tied: 0, total: 2 });
+  assert.ok(Array.isArray(summary.facets.formatTypes));
+  assert.ok(Array.isArray(summary.facets.months));
+  assert.ok(Array.isArray(summary.facets.oppClasses));
+  assert.deepEqual(summary.byDeckList.A, summary.byDeck.A);
+  assert.equal(summary.deckListKeys.A, 'A');
+  // byDeck 与 byClass 同口径（筛选后）：A 的战棋败局不计入，只在战棋出现的 C 不出现
+  assert.deepEqual(summary.byDeck.A, { w: 1, l: 0, tied: 0, total: 1 });
+  assert.deepEqual(summary.byDeck.B, { w: 1, l: 0, tied: 0, total: 1 });
+  assert.equal(summary.byDeck.C, undefined);
+  assert.deepEqual(summary.byDuration.short, { w: 2, l: 0, tied: 0, total: 2 });
   assert.deepEqual(summary.streak, { result: 'WON', count: 2 });
   assert.equal(summary.firstTs, 2);
   assert.equal(summary.lastTs, 3);
+  store.append({
+    ts: 5,
+    result: 'WON',
+    turns: 1,
+    durationSec: 1,
+    gameType: 'GT_RANKED',
+    myClass: 'MAGE',
+    coinPlay: 'play',
+  });
+  store.append({
+    ts: 6,
+    result: 'LOST',
+    turns: 1,
+    durationSec: 1,
+    gameType: 'GT_RANKED',
+    myClass: 'MAGE',
+    coinPlay: 'coin',
+  });
+  assert.equal(store.summary({ gameType: 'GT_RANKED', coinPlay: 'play' }).total, 1);
+  assert.equal(store.page(0, 20, { coinPlay: 'coin' }).records[0]?.ts, 6);
+  assert.deepEqual(store.summary({ gameType: 'GT_RANKED' }).byCoin.play, {
+    w: 1,
+    l: 0,
+    tied: 0,
+    total: 1,
+  });
+  assert.deepEqual(store.summary({ gameType: 'GT_RANKED' }).byCoin.coin, {
+    w: 0,
+    l: 1,
+    tied: 0,
+    total: 1,
+  });
+  // 无筛选调用（卡组库按卡组胜率的默认路径）行为不变：全量累计
+  const unfiltered = store.summary();
+  assert.deepEqual(unfiltered.byDeck.A, { w: 1, l: 1, tied: 0, total: 2 });
+  assert.deepEqual(unfiltered.byDeck.C, { w: 0, l: 1, tied: 0, total: 1 });
 });
 
 test('MatchStore.summary: 结果筛选不删除中间败局后伪造连胜', () => {

@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ARENA_TIME_SLICES,
+  arenaOverlayTimeSlice,
+  defaultCloudSlice,
+  parseArenaMetaPatch,
+  parseArenaTimeSlice,
   parseBgMmrSlice,
   parseBgTimeSlice,
   parseConstructedRank,
   parseConstructedTime,
   constructedSliceFlags,
+  constructedSliceSuffixText,
 } from '../cloudSlices';
 import { sanitizeSettingsPatch, sanitizeStoredSettings } from '../settingsSchema';
 
@@ -24,6 +30,50 @@ test('cloud slice 白名单：只放行核实路径', () => {
     vsClass: 'MAGE',
   });
   assert.deepEqual(constructedSliceFlags({}), { play: false, coin: false });
+  assert.equal(constructedSliceSuffixText(['先手', '对 法师']), ' · 先手 · 对 法师');
+  assert.equal(constructedSliceSuffixText([]), '');
+});
+
+test('arena 时间窗白名单：钉死 Firestone 18.13.9 实测集合', () => {
+  // 实测 static.zerotoheroes.com：last-patch / current-season / past-3 / past-7 / past-20 = 200
+  // past-seven / past-three（构筑拼写）= 403。集合变化必须重新探测。
+  assert.deepEqual([...ARENA_TIME_SLICES], [
+    'last-patch',
+    'current-season',
+    'past-3',
+    'past-7',
+    'past-20',
+  ]);
+  assert.equal(parseArenaTimeSlice('current-season'), 'current-season');
+  assert.equal(parseArenaTimeSlice('last-patch'), 'last-patch');
+  assert.equal(parseArenaTimeSlice('past-seven'), undefined, '构筑拼写，白名单不得放行');
+  assert.equal(parseArenaTimeSlice('past-three'), undefined);
+  assert.equal(defaultCloudSlice().arenaTimeSlice, 'last-patch');
+});
+
+test('arenaOverlayTimeSlice：默认 last-patch 且补丁不足 3 天 → past-3', () => {
+  const now = Date.parse('2026-08-18T00:00:00Z');
+  assert.equal(
+    arenaOverlayTimeSlice({ userSlice: 'last-patch', patchDate: '2026-08-16T12:00:00Z', now }),
+    'past-3',
+  );
+  assert.equal(
+    arenaOverlayTimeSlice({ userSlice: 'last-patch', patchDate: '2026-08-10T00:00:00Z', now }),
+    'last-patch',
+  );
+  assert.equal(
+    arenaOverlayTimeSlice({ userSlice: 'current-season', patchDate: '2026-08-16T12:00:00Z', now }),
+    'current-season',
+  );
+  assert.equal(arenaOverlayTimeSlice({ userSlice: 'last-patch', patchDate: null, now }), 'last-patch');
+  assert.equal(
+    parseArenaMetaPatch({
+      currentArenaMetaPatch: 42,
+      patches: [{ number: 41, date: '2026-01-01' }, { number: 42, date: '2026-08-16' }],
+    })?.date,
+    '2026-08-16',
+  );
+  assert.equal(parseArenaMetaPatch({ currentArenaMetaPatch: 42, patches: [] }), undefined);
 });
 
 test('sanitizeSettingsPatch: 非法云切片丢弃，合法覆盖', () => {

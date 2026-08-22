@@ -2,7 +2,7 @@
  * 官网卡牌库 API 的单卡卡图查询（本地化普通图 / 金色图）。
  * 没有公开的按 id 单查端点，用"按名称检索 + dbfId 精确匹配"实现，带内存缓存。
  */
-import { readJsonResponseLimited } from './fetchSafe';
+import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 
 export interface OfficialImages {
   image?: string;
@@ -12,16 +12,29 @@ export interface OfficialImages {
 /** 卡图 URL 缓存上限（按 locale:dbfId）；超出按插入序淘汰最旧 */
 export const OFFICIAL_IMAGES_CACHE_MAX = 512;
 export const OFFICIAL_IMAGES_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+/**
+ * 负缓存（检索成功但查无此卡）有效期（P2-23b）：此前负结果冻结到进程级，
+ * 卡牌改名/官网索引滞后要重启才能自愈；改为 24h 后允许重查。
+ * 正缓存（查到卡图 URL）不设 TTL：官网卡图 URL 按资源哈希稳定，进程内长期有效。
+ */
+export const OFFICIAL_IMAGES_NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
 /** 必须与 renderer HTML 的 img-src CSP 保持同步。 */
 export const OFFICIAL_IMAGE_HOSTS = [
   'd15f34w2p8l1cc.cloudfront.net',
   'art.hearthstonejson.com',
 ] as const;
-const cache = new Map<string, OfficialImages | null>();
 
-function cacheSet(key: string, value: OfficialImages | null): void {
+interface CacheEntry {
+  images: OfficialImages | null;
+  /** 仅负缓存设置：到期后条目按未命中处理并允许重查 */
+  expiresAt?: number;
+}
+
+const cache = new Map<string, CacheEntry>();
+
+function cacheSet(key: string, entry: CacheEntry): void {
   if (cache.has(key)) cache.delete(key);
-  cache.set(key, value);
+  cache.set(key, entry);
   while (cache.size > OFFICIAL_IMAGES_CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
@@ -55,28 +68,32 @@ export async function officialImages(
   dbfId: number,
   name: string,
   lang: string,
-  opts?: { timeoutMs?: number },
+  opts?: { timeoutMs?: number; now?: () => number },
 ): Promise<OfficialImages | null> {
   const locale = lang.toLowerCase().startsWith('zh') ? 'zh_CN' : 'en_US';
   const key = `${locale}:${dbfId}`;
+  const now = opts?.now ?? Date.now;
   const hit = cache.get(key);
   if (hit !== undefined) {
-    cacheSet(key, hit); // 刷新 LRU
-    return hit;
+    if (hit.expiresAt !== undefined && now() >= hit.expiresAt) {
+      cache.delete(key); // 负缓存 TTL 到期：允许重查（改名/官网索引滞后可自愈）
+    } else {
+      cacheSet(key, hit); // 刷新 LRU
+      return hit.images;
+    }
   }
   const timeoutMs = opts?.timeoutMs ?? 15_000;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const url = `https://hearthstone.blizzard.com/en-us/api/cards?locale=${locale}&collectible=0,1&textFilter=${encodeURIComponent(
       name,
     )}&pageSize=100`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 HearthMate' },
-      signal: ac.signal,
+    // 统一网络入口（P2-20a）：UA + 超时；不重试——传输失败不写缓存，下次调用天然重试
+    const raw = await fetchJsonLimited(url, {
+      maxBytes: OFFICIAL_IMAGES_MAX_RESPONSE_BYTES,
+      timeoutMs,
+      userAgent: HEARTHMATE_USER_AGENT,
+      maxAttempts: 1,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const raw = await readJsonResponseLimited(res, OFFICIAL_IMAGES_MAX_RESPONSE_BYTES);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid cards root');
     const cards = (raw as Record<string, unknown>).cards;
     if (
@@ -123,13 +140,17 @@ export async function officialImages(
         break;
       }
     }
-    // 检索成功才写缓存：out 为 null 表示确定性"查无此卡"，可长期负缓存
-    cacheSet(key, out);
+    // 检索成功才写缓存：out 为 null 表示确定性"查无此卡"——负缓存带 TTL（见常量注释），
+    // 正结果 URL 稳定不设 TTL
+    cacheSet(
+      key,
+      out === null
+        ? { images: null, expiresAt: now() + OFFICIAL_IMAGES_NEGATIVE_TTL_MS }
+        : { images: out },
+    );
     return out;
   } catch {
     // 传输错误（超时/HTTP 错误/断网）不写负缓存，下次调用重试，避免卡图长期空白
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }

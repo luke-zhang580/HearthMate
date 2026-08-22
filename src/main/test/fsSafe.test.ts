@@ -16,6 +16,7 @@ import {
   backupIpcOk,
   BACKUP_MANIFEST_NOTE,
   relatedCardsJsonPaths,
+  firestonePackJsonPaths,
   userDataFile,
   userThenBundledJson,
   writeFileAtomic,
@@ -75,7 +76,10 @@ test('readJsonArraySafe: 瞬时 EIO 重试成功且不把合法文件改名为 c
     mutableFs.readFileSync = original;
   }
   assert.equal(fs.existsSync(file), true);
-  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.corrupt-')),
+    false,
+  );
 });
 
 test('同毫秒并发写同一文件：tmp 随机后缀不互相覆盖，末次写入生效', () => {
@@ -83,7 +87,10 @@ test('同毫秒并发写同一文件：tmp 随机后缀不互相覆盖，末次�
   const file = path.join(dir, 'c.json');
   for (let i = 0; i < 20; i++) writeFileAtomic(file, `v${i}`);
   assert.equal(fs.readFileSync(file, 'utf8'), 'v19');
-  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), []);
+  assert.deepEqual(
+    fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')),
+    [],
+  );
 });
 
 test('readJsonArraySafe: 损坏 JSON 回退 fallback 并备份 .corrupt-* 文件', () => {
@@ -102,10 +109,7 @@ test('readJsonArraySafe: 根不是数组视为损坏（备份 + fallback）', ()
   const file = path.join(dir, 'obj.json');
   fs.writeFileSync(file, '{"not":"array"}');
   assert.deepEqual(readJsonArraySafe(file), []);
-  assert.equal(
-    fs.readdirSync(dir).filter((n) => n.startsWith('obj.json.corrupt-')).length,
-    1,
-  );
+  assert.equal(fs.readdirSync(dir).filter((n) => n.startsWith('obj.json.corrupt-')).length, 1);
 });
 
 test('readJsonObjectSafe: 根为 null/数组回退 fallback；缺失文件不建备份', () => {
@@ -216,7 +220,10 @@ test('writeFileAtomic: rename 重试耗尽时抛错、保留旧目标且清理�
     assert.throws(() => writeFileAtomic(file, 'new-partial'), /mock rename EPERM/);
     assert.equal(attempts, 4, '重试次数必须有限');
     assert.equal(fs.readFileSync(file, 'utf8'), 'old-complete');
-    assert.deepEqual(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')), []);
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
   } finally {
     mutableFs.renameSync = original;
   }
@@ -240,6 +247,10 @@ test('userThenBundledJson / relatedCardsJsonPaths：用户目录优先；拒绝�
     path.join('U', 'cards', 'related-cards.json'),
     path.join('A', 'data', 'related-cards.json'),
   ]);
+  assert.deepEqual(firestonePackJsonPaths('U', 'A'), [
+    path.join('U', 'cards', 'firestone-pack.json'),
+    path.join('A', 'data', 'firestone-pack.json'),
+  ]);
 });
 
 test('userDataFile：单层名才拼接；拒绝穿越', () => {
@@ -251,7 +262,10 @@ test('userDataFile：单层名才拼接；拒绝穿越', () => {
 });
 
 test('backupDestDir / backupStagingDir：固定前缀，不拼用户输入到中间段', () => {
-  assert.equal(backupDestDir('P', '2026-08-15T06-10-00-123Z'), path.join('P', 'hearthmate-backup-2026-08-15T06-10-00-123Z'));
+  assert.equal(
+    backupDestDir('P', '2026-08-15T06-10-00-123Z'),
+    path.join('P', 'hearthmate-backup-2026-08-15T06-10-00-123Z'),
+  );
   assert.equal(backupStagingDir('P', 12, 99), path.join('P', '.hearthmate-backup-12-99.tmp'));
   assert.deepEqual(backupOpenDialogOpts(), {
     properties: ['openDirectory', 'createDirectory'],
