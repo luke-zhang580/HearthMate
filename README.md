@@ -46,7 +46,7 @@
 - **中英双语**：界面文案与卡牌名独立切换（卡牌数据来自 [HearthstoneJSON](https://hearthstonejson.com)，本地缓存）
 - **本地优先**：默认仅读取炉石官方输出的日志文件；只有用户主动开启上述实验功能时，独立侧车才会只读访问游戏进程内存。始终不注入、不修改游戏、不自动操作
 
-> 已完成项与仍待补齐的调度多维切片、文字时间线、公开发行元数据等见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+> 审阅记录见 [docs/grok/AUDIT-2026-08-22.md](docs/grok/AUDIT-2026-08-22.md)。
 
 ## 快速开始
 
@@ -102,12 +102,12 @@ src/main/            Electron 主进程（无 UI 的核心逻辑均可独立测�
   tools/replay.ts    离线日志回放验证工具
 src/renderer/        主窗口 + 悬浮层界面（原生 TS，无框架）
 locales/             zh-CN / en-US 界面文案
-docs/ANALYSIS.md     实现原理与路线图分析
+docs/grok/           审阅与完工记录
 ```
 
 ## 已知限制
 
-- 收藏/开包跟踪依赖更深的内存数据，当前定位明确不做；调度统计仍缺先后手、对手职业和组合起手等多维切片（见 `docs/ROADMAP.md`）
+- 收藏/开包跟踪依赖更深的内存数据；本工具提供卡组库 ∪ 战绩的卡牌履历，不做内存收藏扫描
 - 战棋 pro/Duo 模拟缺日志不可见的手牌、英雄技能、任务、奥秘与异常上下文；已识别但引擎尚不支持的饰品会关闭概率；Duo 不提供仅重摆本地一盘的伪重算
 - 断线重连的对局中，逐张剩余计数可能出现少量偏差（总数以实时牌库计数为准）
 - 炉石大版本更新偶尔会调整日志格式，届时需要小幅适配
@@ -131,6 +131,6 @@ By default it only parses local logs. An experimental, opt-in memory-reader side
 - Deck library (tags, notes, per-deck win rate); match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export and backup
 - Battlegrounds basic panel (heroes' hp/armor/tier/place, last seen boards) and Arena draft recording with run stats
 - QoL: turn taskbar flash, global hotkey, tray, auto-launch, clipboard deck-code detection; update checks activate only after a real release repository is configured
-- Bilingual UI and card names (zh-CN / en-US via HearthstoneJSON); see [docs/ROADMAP.md](docs/ROADMAP.md) for what's next
+- Bilingual UI and card names (zh-CN / en-US via HearthstoneJSON); see [docs/grok/AUDIT-2026-08-22.md](docs/grok/AUDIT-2026-08-22.md) for the current review
 
 Requires Windows, Node.js `>=22.12.0`, npm `11.17.0`, and a C# `csc.exe`; the current `npm start` command builds the development sidecar before launching. `npm install && npm start` runs the app; `npm run dist` builds the installer and portable target in `release/`. Run Hearthstone in windowed/borderless mode so the overlay can appear above it.
