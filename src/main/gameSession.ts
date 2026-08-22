@@ -1,0 +1,382 @@
+/**
+ * 对局会话工厂（P0-1）：resetAfterGame / resetBg 必须整体换成新实例，
+ * 新增可重置字段时加进对应 factory，由类型约束漏赋。
+ */
+import type { PowerEvent } from './hs/powerLog';
+import type { GameVM } from './types';
+
+export interface ConstructedSessionReset {
+  myPlayerId: number;
+  pending: PowerEvent[];
+  pendingHead: number;
+  created: Map<string, number>;
+  myPlayed: Map<string, number>;
+  oppPlayed: Map<string, number>;
+  playTimeline: unknown[];
+  oppPremium: Map<string, number>;
+  oppSummoned: Map<string, { count: number; creatorCardId?: string }>;
+  entityPos: Map<number, number>;
+  oppEntries: Map<number, unknown>;
+  oppDeckImported: boolean;
+  oppDeckModelTainted: boolean;
+  oppHand: Map<number, unknown>;
+  mulliganCount: number;
+  openingCoinPlay: 'coin' | 'play' | undefined;
+  myHandGained: Map<number, { cardId: string; foreign: boolean }>;
+  myHand: Map<number, string>;
+  heldSpellCasts: Map<number, { cardId: string; spells: string[] }>;
+  reconnectHeldReplay: Set<number>;
+  fizzleSnapshot: string[] | null;
+  lastBattlecryCardId: string | null;
+  pendingDeckExit: Map<number, { mine: boolean }>;
+  myDeckOrigin: Map<number, string>;
+  oppDeckOrigin: Map<number, string>;
+  myDeckDebited: Set<number>;
+  oppDeckDebited: Set<number>;
+  myDeckGenerated: Set<number>;
+  oppDeckGenerated: Set<number>;
+  heroes: Map<number, string>;
+  counts: { myHand: number; myDeck: number; oppHand: number; oppDeck: number };
+  game: GameVM;
+  meta: { buildNumber?: number; gameType?: string; formatType?: string; scenarioId?: number };
+  myName: string | undefined;
+  oppName: string | undefined;
+  matchSourceKey: string | undefined;
+  activeSecrets: Map<number, Set<string>>;
+  secretCreators: Map<number, string>;
+  secretManualExcluded: Set<string>;
+  pendingSecretElims: { ids: string[]; targets: number[]; requireInPlayEntityId?: number }[];
+  myCardsPlayedThisTurn: number;
+  oppCardsPlayedThisTurn: number;
+  myCardsDrawnThisTurn: number;
+  oppCardsDrawnThisTurn: number;
+  mySpellsThisTurn: number;
+  oppSpellsThisTurn: number;
+  mySpellsLastTurn: number;
+  oppSpellsLastTurn: number;
+  myElementalsThisTurn: number;
+  oppElementalsThisTurn: number;
+  myElementalsLastTurn: number;
+  oppElementalsLastTurn: number;
+  overloadOwed: Map<number, number>;
+  overloadLocked: Map<number, number>;
+  discover: unknown;
+  forgedEntities: Set<number>;
+  turnsInHand: Map<number, number>;
+  stolenHand: Set<number>;
+  enchParent: Map<number, number>;
+  enchCards: Map<number, string>;
+  oppHandBuffs: Map<number, Map<number, string>>;
+  playerNames: Map<number, string>;
+  myHandEnterTurn: Map<number, { turn: number; fromMulligan: boolean }>;
+  myDragonsPlayed: number;
+  oppDragonsPlayed: number;
+  myClassPlayed: number;
+  oppClassPlayed: number;
+  corpses: Map<number, number>;
+  corpsesSpent: Map<number, number>;
+  excavateTier: Map<number, number>;
+  maxResources: Map<number, number>;
+  heroPowerUsed: Map<number, number>;
+  jadeGolem: Map<number, number>;
+  invokeCount: Map<number, number>;
+  cthunAtkBuff: Map<number, number>;
+  cthunHpBuff: Map<number, number>;
+  cthunEye: Map<number, number>;
+  cthunBody: Map<number, number>;
+  cthunMaw: Map<number, number>;
+  cthunHeart: Map<number, number>;
+  scriptDataNum1: Map<number, number>;
+  imbue: Map<number, number>;
+  starshipDiscount: Map<number, number>;
+  titanUsed1: Map<number, number>;
+  titanUsed2: Map<number, number>;
+  titanUsed3: Map<number, number>;
+  bgPoolSeen: Map<string, number>;
+  bgPoolCounted: Set<number>;
+  heroVitals: Map<number, { health?: number; damage: number; armor: number }>;
+  extraTurnCandidate: boolean;
+  currentPlayerAtTurn: number;
+  minionsInPlay: Map<number, { controller: number; cardId: string; seq: number }>;
+  unknownTypeInPlay: Map<number, number>;
+  playAtk: Map<number, { controller: number; atk: number }>;
+  playHp: Map<number, { health: number; damage: number }>;
+  playTaunt: Set<number>;
+  playDivineShield: Set<number>;
+  playPoisonous: Set<number>;
+  playReborn: Set<number>;
+  playWindfury: Set<number>;
+  playStealth: Set<number>;
+  playFrozen: Set<number>;
+  playDormant: Set<number>;
+  playLifesteal: Set<number>;
+  playSilenced: Set<number>;
+  playImmune: Set<number>;
+  playCantAttack: Set<number>;
+  mana: Map<number, number>;
+  manaUsed: Map<number, number>;
+  heroAtk: Map<number, number>;
+  spellPower: Map<number, number>;
+  weaponAtk: Map<number, number>;
+  entityCost: Map<number, number>;
+  mySecretCards: Map<number, string>;
+  playSeq: number;
+  pendingDropWarned: boolean;
+  pendingOverflowed: boolean;
+  brawlCountsAbnormal: boolean;
+  myGrave: Map<string, unknown>;
+  oppGrave: Map<string, unknown>;
+  deathSeq: number;
+  fatigue: Map<number, number>;
+  myMinionsDied: number;
+  oppMinionsDied: number;
+  myMinionsDiedThisTurn: number;
+  oppMinionsDiedThisTurn: number;
+  mySpellSchools: Map<string, number>;
+  oppSpellSchools: Map<string, number>;
+  myCardsDrawn: number;
+  oppCardsDrawn: number;
+  myThinkMs: number;
+  oppThinkMs: number;
+  turnStartWall: number;
+  effects: Map<number, unknown>;
+  questTagCache: Map<number, { progress?: number; total?: number }>;
+}
+
+export interface BgSessionReset {
+  bgMode: boolean;
+  heroesBg: Map<number, unknown>;
+  bgPlayerHero: Map<number, number>;
+  bgMyHeroEid: number;
+  bgNextOppPid: number;
+  bgTeamByPid: Map<number, number>;
+  bgBoardBuf: Map<number, unknown>;
+  bgDuoBoardBuf: Map<number, Map<number, unknown>>;
+  bgDuoObservedPids: Set<number>;
+  bgDuoCombatBoards: Map<number, unknown>;
+  bgBoardCollecting: boolean;
+  bgBoardFrozen: boolean;
+  bgTriplesFrozen: boolean;
+  bgPlayPos: Map<number, number>;
+  bgBoardSnapTurn: number;
+  bgBoardOwnerPid: number;
+  bgLastCombatOppPid: number;
+  bgLastBoardGlobal: unknown[];
+  bgLastBoardGlobalKnown: boolean;
+  bgBoardsGlobal: unknown[];
+  bgMyPlayMinions: Map<number, { cardId: string; name: string; cost: number }>;
+  bgTriplesNear: { cardId: string; name: string }[];
+  bgPremiumEntities: Set<number>;
+  bgHandTypes: Map<number, string>;
+  bgMinionCombat: Map<number, unknown>;
+  myCombatBoard: null;
+  bgSimResult: null;
+  bgDuoDataReady: boolean;
+  bgSimUnsupportedReason: undefined;
+  bgDarkGiftSeen: boolean;
+  bgDarkGiftSeason: boolean;
+  bgSimTiers: null;
+  bgAnomalyCardId: null;
+  bgMyTrinkets: Map<number, string>;
+  bgPendingTrinkets: Map<number, Map<number, string>>;
+  bgSeenRaces: Set<string>;
+  bgAvailableRaces: Set<string>;
+  bgGold: Map<number, number>;
+  bgGoldNext: Map<number, number>;
+  bgBloodGemAtk: Map<number, number>;
+  bgBloodGemHealth: Map<number, number>;
+  bgHpCurve: { turn: number; mine: number; opp?: number }[];
+  bgShop: Map<number, { cardId: string; name: string; cost: number }>;
+}
+
+export function emptyConstructedSession(): ConstructedSessionReset {
+  return {
+    myPlayerId: 0,
+    pending: [],
+    pendingHead: 0,
+    created: new Map(),
+    myPlayed: new Map(),
+    oppPlayed: new Map(),
+    playTimeline: [],
+    oppPremium: new Map(),
+    oppSummoned: new Map(),
+    entityPos: new Map(),
+    oppEntries: new Map(),
+    oppDeckImported: false,
+    oppDeckModelTainted: false,
+    oppHand: new Map(),
+    mulliganCount: 0,
+    openingCoinPlay: undefined,
+    myHandGained: new Map(),
+    myHand: new Map(),
+    heldSpellCasts: new Map(),
+    reconnectHeldReplay: new Set(),
+    fizzleSnapshot: null,
+    lastBattlecryCardId: null,
+    pendingDeckExit: new Map(),
+    myDeckOrigin: new Map(),
+    oppDeckOrigin: new Map(),
+    myDeckDebited: new Set(),
+    oppDeckDebited: new Set(),
+    myDeckGenerated: new Set(),
+    oppDeckGenerated: new Set(),
+    heroes: new Map(),
+    counts: { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 },
+    game: { inGame: false, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 },
+    meta: {},
+    myName: undefined,
+    oppName: undefined,
+    matchSourceKey: undefined,
+    activeSecrets: new Map(),
+    secretCreators: new Map(),
+    secretManualExcluded: new Set(),
+    pendingSecretElims: [],
+    myCardsPlayedThisTurn: 0,
+    oppCardsPlayedThisTurn: 0,
+    myCardsDrawnThisTurn: 0,
+    oppCardsDrawnThisTurn: 0,
+    mySpellsThisTurn: 0,
+    oppSpellsThisTurn: 0,
+    mySpellsLastTurn: 0,
+    oppSpellsLastTurn: 0,
+    myElementalsThisTurn: 0,
+    oppElementalsThisTurn: 0,
+    myElementalsLastTurn: 0,
+    oppElementalsLastTurn: 0,
+    overloadOwed: new Map(),
+    overloadLocked: new Map(),
+    discover: null,
+    forgedEntities: new Set(),
+    turnsInHand: new Map(),
+    stolenHand: new Set(),
+    enchParent: new Map(),
+    enchCards: new Map(),
+    oppHandBuffs: new Map(),
+    playerNames: new Map(),
+    myHandEnterTurn: new Map(),
+    myDragonsPlayed: 0,
+    oppDragonsPlayed: 0,
+    myClassPlayed: 0,
+    oppClassPlayed: 0,
+    corpses: new Map(),
+    corpsesSpent: new Map(),
+    excavateTier: new Map(),
+    maxResources: new Map(),
+    heroPowerUsed: new Map(),
+    jadeGolem: new Map(),
+    invokeCount: new Map(),
+    cthunAtkBuff: new Map(),
+    cthunHpBuff: new Map(),
+    cthunEye: new Map(),
+    cthunBody: new Map(),
+    cthunMaw: new Map(),
+    cthunHeart: new Map(),
+    scriptDataNum1: new Map(),
+    imbue: new Map(),
+    starshipDiscount: new Map(),
+    titanUsed1: new Map(),
+    titanUsed2: new Map(),
+    titanUsed3: new Map(),
+    bgPoolSeen: new Map(),
+    bgPoolCounted: new Set(),
+    heroVitals: new Map(),
+    extraTurnCandidate: false,
+    currentPlayerAtTurn: 0,
+    minionsInPlay: new Map(),
+    unknownTypeInPlay: new Map(),
+    playAtk: new Map(),
+    playHp: new Map(),
+    playTaunt: new Set(),
+    playDivineShield: new Set(),
+    playPoisonous: new Set(),
+    playReborn: new Set(),
+    playWindfury: new Set(),
+    playStealth: new Set(),
+    playFrozen: new Set(),
+    playDormant: new Set(),
+    playLifesteal: new Set(),
+    playSilenced: new Set(),
+    playImmune: new Set(),
+    playCantAttack: new Set(),
+    mana: new Map(),
+    manaUsed: new Map(),
+    heroAtk: new Map(),
+    spellPower: new Map(),
+    weaponAtk: new Map(),
+    entityCost: new Map(),
+    mySecretCards: new Map(),
+    playSeq: 0,
+    pendingDropWarned: false,
+    pendingOverflowed: false,
+    brawlCountsAbnormal: false,
+    myGrave: new Map(),
+    oppGrave: new Map(),
+    deathSeq: 0,
+    fatigue: new Map(),
+    myMinionsDied: 0,
+    oppMinionsDied: 0,
+    myMinionsDiedThisTurn: 0,
+    oppMinionsDiedThisTurn: 0,
+    mySpellSchools: new Map(),
+    oppSpellSchools: new Map(),
+    myCardsDrawn: 0,
+    oppCardsDrawn: 0,
+    myThinkMs: 0,
+    oppThinkMs: 0,
+    turnStartWall: 0,
+    effects: new Map(),
+    questTagCache: new Map(),
+  };
+}
+
+export function emptyBgSession(): BgSessionReset {
+  return {
+    bgMode: false,
+    heroesBg: new Map(),
+    bgPlayerHero: new Map(),
+    bgMyHeroEid: 0,
+    bgNextOppPid: 0,
+    bgTeamByPid: new Map(),
+    bgBoardBuf: new Map(),
+    bgDuoBoardBuf: new Map(),
+    bgDuoObservedPids: new Set(),
+    bgDuoCombatBoards: new Map(),
+    bgBoardCollecting: false,
+    bgBoardFrozen: false,
+    bgTriplesFrozen: false,
+    bgPlayPos: new Map(),
+    bgBoardSnapTurn: 0,
+    bgBoardOwnerPid: 0,
+    bgLastCombatOppPid: 0,
+    bgLastBoardGlobal: [],
+    bgLastBoardGlobalKnown: false,
+    bgBoardsGlobal: [],
+    bgMyPlayMinions: new Map(),
+    bgTriplesNear: [],
+    bgPremiumEntities: new Set(),
+    bgHandTypes: new Map(),
+    bgMinionCombat: new Map(),
+    myCombatBoard: null,
+    bgSimResult: null,
+    bgDuoDataReady: false,
+    bgSimUnsupportedReason: undefined,
+    bgDarkGiftSeen: false,
+    bgDarkGiftSeason: false,
+    bgSimTiers: null,
+    bgAnomalyCardId: null,
+    bgMyTrinkets: new Map(),
+    bgPendingTrinkets: new Map(),
+    bgSeenRaces: new Set(),
+    bgAvailableRaces: new Set(),
+    bgGold: new Map(),
+    bgGoldNext: new Map(),
+    bgBloodGemAtk: new Map(),
+    bgBloodGemHealth: new Map(),
+    bgHpCurve: [],
+    bgShop: new Map(),
+  };
+}
+
+export function applySessionReset<T extends object>(target: T, next: object): void {
+  Object.assign(target, next);
+}

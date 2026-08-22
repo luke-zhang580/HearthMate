@@ -142,9 +142,6 @@ function tableId(id) {
 
 function extractClauses(text) {
   const clauses = [];
-  const re =
-    /\b(?:Discover|Add|Summon|Get|Cast)\b[^.]{0,160}?(?:Discover (?:a |an |two |three )?|Add (?:a |an |two |three )?random |Summon (?:a |an |two |three )?random |Get (?:a |an |two |three )?random |Cast a random )([^.]{2,120})/gi;
-  let m;
   const src = text;
   const simple = [
     ...src.matchAll(/\bDiscover (?:a |an |two |three )?([^.!]+)/gi),
