@@ -317,9 +317,14 @@ export function bindBuilderEvents(): void {
       /* ignore */
     }
   });
-  document.getElementById('collection-search')?.addEventListener('input', () => {
-    collectionFp = '';
-    void renderCollection();
+  const collectionSearch = document.getElementById('collection-search');
+  let collectionTimer: ReturnType<typeof setTimeout> | null = null;
+  collectionSearch?.addEventListener('input', () => {
+    if (collectionTimer) clearTimeout(collectionTimer);
+    collectionTimer = setTimeout(() => {
+      collectionFp = '';
+      void renderCollection();
+    }, 200);
   });
   document.getElementById('collection-class')?.addEventListener('change', () => {
     collectionFp = '';
