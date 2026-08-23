@@ -135,6 +135,7 @@ export function costBucketIndex(cost: number): number {
   return c - 1;
 }
 
+/** 与 poolRules.stripSetPrefix / overlayCounters.stripCoreVanPrefix 同口径（renderer 不能 import main）。 */
 export function stripCoreVanPrefix(cardId: string): string {
   return cardId.replace(/^(CORE_|VAN_)/i, '');
 }

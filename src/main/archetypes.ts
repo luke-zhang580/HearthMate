@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { stripSetPrefix } from './hs/poolRules';
 
 /**
  * 核心卡条目（v3 起支持两种形态，加载器向后兼容）：
@@ -144,9 +145,9 @@ function isValidArchetype(v: unknown): v is Archetype {
   return true;
 }
 
-/** 去掉 CORE_ 前缀，便于核心系列与经典 id 对齐比较 */
+/** 去掉 CORE_/VAN_ 前缀，便于核心系列与经典 id 对齐比较。口径与 stripSetPrefix 同一源。 */
 export function normalizeCardId(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '');
+  return stripSetPrefix(cardId);
 }
 
 /** Record 查找：原 id → 剥 CORE_/VAN_ → CORE_+norm */

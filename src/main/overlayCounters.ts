@@ -2,6 +2,7 @@
  * overlay 计数徽章策略（无 DOM）。
  * renderer `overlay.ts` 必须与这里同口径。
  */
+import { stripSetPrefix } from './hs/poolRules';
 
 /** 结算/非对局不显示「本回合出牌」 */
 export function playedThisTurnVisible(inGame: boolean, played: number): boolean {
@@ -971,7 +972,7 @@ export function drawBucketPct(sum: number, pool: number): number {
 
 /** 战棋随从根 id：剥 CORE_/VAN_ 与金色 `_G`，供商店对三连。 */
 export function bgBaseMinionId(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '').replace(/_G$/i, '');
+  return stripSetPrefix(cardId).replace(/_G$/i, '');
 }
 
 /** 商店这张是否补齐 triplesNear（场+手已有一对）。 */
@@ -1092,8 +1093,9 @@ export function oppCreatedHandCount(
   return hand.filter((c) => handChipDerived(c.origin, c.creatorCardId)).length;
 }
 
+/** CORE_/VAN_ 剥前缀：与 poolRules.stripSetPrefix 同一源。renderer overlayMath 有同口径副本。 */
 export function stripCoreVanPrefix(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '');
+  return stripSetPrefix(cardId);
 }
 
 export type OppLinkCard = {

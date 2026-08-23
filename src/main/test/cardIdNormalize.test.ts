@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'path';
+import { normalizeCardId } from '../archetypes';
+import { stripSetPrefix } from '../hs/poolRules';
+import { stripCoreVanPrefix } from '../overlayCounters';
+import { normalizeSecretId } from '../hs/secrets';
+import { atLeastOneDrawProb } from '../hs/holdChance';
+
+const SRC = path.resolve(__dirname, '../../../src');
+
+test('CORE_/VAN_ 剥前缀：main 三处与 stripSetPrefix 同结果', () => {
+  for (const id of ['CORE_BAR_801', 'VAN_EX1_294', 'Core_UNG_072', 'EX1_609', '']) {
+    const stripped = stripSetPrefix(id);
+    assert.equal(normalizeCardId(id), stripped);
+    assert.equal(stripCoreVanPrefix(id), stripped);
+  }
+  assert.equal(stripSetPrefix('CORE_EX1_294'), 'EX1_294');
+  assert.equal(normalizeSecretId('CORE_EX1_611'), 'EX1_611');
+  assert.equal(normalizeSecretId('WON_018'), 'EX1_609');
+});
+
+test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () => {
+  const arch = fs.readFileSync(path.join(SRC, 'main/archetypes.ts'), 'utf8');
+  const oc = fs.readFileSync(path.join(SRC, 'main/overlayCounters.ts'), 'utf8');
+  const secrets = fs.readFileSync(path.join(SRC, 'main/hs/secrets.ts'), 'utf8');
+  assert.match(arch, /from '\.\/hs\/poolRules'/);
+  assert.match(arch, /return stripSetPrefix\(cardId\)/);
+  assert.doesNotMatch(arch, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
+  assert.match(oc, /from '\.\/hs\/poolRules'/);
+  assert.match(oc, /return stripSetPrefix\(cardId\)/);
+  assert.doesNotMatch(oc, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
+  assert.match(secrets, /from '\.\/poolRules'/);
+  assert.match(secrets, /stripSetPrefix\(cardId\)/);
+});
+
+test('overlayMath 剥前缀/缩放/抽牌公式与 main 同口径（renderer 不能 import main）', () => {
+  const math = fs.readFileSync(path.join(SRC, 'renderer/src/overlayMath.ts'), 'utf8');
+  assert.match(math, /return cardId\.replace\(\/\^\(CORE_\|VAN_\)\/i, ''\)/);
+  assert.match(math, /return Math\.max\(0\.7, Math\.min\(v, 2\.2\)\)/);
+  assert.match(math, /return Math\.ceil\(turn \/ 2\)/);
+  // drawAtLeastOneProb(N, r, k) 与 holdChance.atLeastOneDrawProb(r, N, k) 同公式、参数顺序对调
+  assert.match(
+    math,
+    /export function drawAtLeastOneProb\(N: number, r: number, k: number\): number/,
+  );
+  assert.equal(atLeastOneDrawProb(1, 3, 2), 1 - (2 / 3) * (1 / 2));
+});
+
+test('组卡器搜索与收藏搜索均 200ms 去抖（源码锁）', () => {
+  const builder = fs.readFileSync(path.join(SRC, 'renderer/src/appBuilder.ts'), 'utf8');
+  assert.match(builder, /void runBuilderSearch\(\);\s*\}, 200\)/);
+  assert.match(builder, /collection-search[\s\S]*setTimeout\(\(\) => \{[\s\S]*renderCollection\(\);[\s\S]*\}, 200\)/);
+});

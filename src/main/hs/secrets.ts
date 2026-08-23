@@ -9,6 +9,8 @@
  * 无法确认时宁可漏排除也不误排除。
  */
 
+import { stripSetPrefix } from './poolRules';
+
 export type SecretTrigger =
   | 'MINION_PLAYED' // 我方打出随从
   | 'SPELL_PLAYED' // 我方使用法术
@@ -290,7 +292,7 @@ const SECRET_ID_ALIASES: Record<string, string> = {
 };
 
 export function normalizeSecretId(cardId: string): string {
-  const base = cardId.replace(/^(CORE_|VAN_)/i, '');
+  const base = stripSetPrefix(cardId);
   return SECRET_ID_ALIASES[base] ?? base;
 }
 
