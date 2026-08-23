@@ -8,6 +8,8 @@ import {
   findLineStart,
   LogWatcher,
   mergePowerLoadingLines,
+  interleaveDecksIntoBatches,
+  deckLineDueAt,
   splitCatchupLogLines,
   wholeCatchupStart,
   MAX_WHOLE_CATCHUP_BYTES,
@@ -473,6 +475,73 @@ test('initSession: Decks 与 Power catchup 按时间交错，结束后的编辑�
   });
   watcher.start();
   watcher.stop();
+  assert.deepEqual(order, ['deck-A', 'create', 'complete', 'deck-B']);
+});
+
+test('deckLineDueAt：无时间事件不提前带时间的 Decks；同时刻 Decks 在前', () => {
+  assert.equal(deckLineDueAt(null, null), true);
+  assert.equal(deckLineDueAt(10, null), false);
+  assert.equal(deckLineDueAt(null, 10), true);
+  assert.equal(deckLineDueAt(10, 10), true);
+  assert.equal(deckLineDueAt(9, 10), true);
+  assert.equal(deckLineDueAt(11, 10), false);
+});
+
+test('interleaveDecksIntoBatches：与 catchup 同口径，局前卡组在 CREATE 前、局后编辑在 COMPLETE 后', () => {
+  const anchor = new Date(2026, 7, 14, 12, 0, 0).getTime();
+  const power = [
+    'D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME',
+    'D 10:20:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE',
+  ];
+  const decks = ['D 09:59:00.0000000 Decks - deck=A', 'D 10:30:00.0000000 Decks - deck=B'];
+  const merged = interleaveDecksIntoBatches(
+    [{ kind: 'power-lines', lines: power }],
+    decks,
+    anchor,
+    anchor,
+    anchor,
+  );
+  assert.deepEqual(
+    merged.map((batch) => batch.kind),
+    ['decks-lines', 'power-lines', 'decks-lines'],
+  );
+  assert.ok(merged[0].lines[0].includes('deck=A'));
+  assert.equal(merged[1].lines.length, 2);
+  assert.ok(merged[2].lines[0].includes('deck=B'));
+});
+
+test('tick: 实时增量 Decks 与 Power 按时间交错，不整批 Decks 先发', () => {
+  const { hsDir, sess } = makeSession();
+  const decksFile = path.join(sess, 'Decks.log');
+  const powerFile = path.join(sess, 'Power.log');
+  fs.writeFileSync(decksFile, '');
+  fs.writeFileSync(powerFile, '');
+  const { w } = startCapturing(hsDir);
+  const order: string[] = [];
+  w.on('decks-lines', (lines: string[]) => {
+    for (const line of lines) order.push(line.includes('deck=A') ? 'deck-A' : 'deck-B');
+  });
+  w.on('power-lines', (lines: string[]) => {
+    for (const line of lines) order.push(line.includes('CREATE_GAME') ? 'create' : 'complete');
+  });
+  fs.writeFileSync(
+    decksFile,
+    [
+      'D 09:59:00.0000000 Decks - deck=A',
+      'D 10:30:00.0000000 Decks - deck=B',
+    ].join('\r\n') + '\r\n',
+  );
+  fs.writeFileSync(
+    powerFile,
+    [
+      'D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME',
+      'D 10:20:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE',
+    ].join('\r\n') + '\r\n',
+  );
+  const anchor = new Date(2026, 7, 14, 12, 0, 0);
+  fs.utimesSync(decksFile, anchor, anchor);
+  fs.utimesSync(powerFile, anchor, anchor);
+  tick(w);
   assert.deepEqual(order, ['deck-A', 'create', 'complete', 'deck-B']);
 });
 

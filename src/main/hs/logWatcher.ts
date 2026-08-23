@@ -272,6 +272,76 @@ export function mergePowerLoadingLines(
   return batches;
 }
 
+export type MergedLogKind = 'power-lines' | 'loading-lines' | 'decks-lines';
+
+/**
+ * Decks 行是否应在该事件时刻之前发出。
+ * 与 catchup 交错同口径：无时间的事件不提前带时间的 Decks；同时刻 Decks 在前。
+ */
+export function deckLineDueAt(deckAt: number | null, eventAt: number | null): boolean {
+  if (eventAt == null) return deckAt == null;
+  return deckAt == null || deckAt <= eventAt;
+}
+
+/**
+ * 把 Decks 行按日志时间插入 Power/Loading 批次（实时 tick 与 catchup 共用）。
+ * 无 Decks 时原样返回；无 Power/Loading 时整批 Decks 一次发出。
+ */
+export function interleaveDecksIntoBatches(
+  batches: readonly { kind: 'power-lines' | 'loading-lines'; lines: readonly string[] }[],
+  decksLines: readonly string[],
+  decksAnchorMs = 0,
+  powerAnchorMs = 0,
+  loadingAnchorMs = 0,
+): { kind: MergedLogKind; lines: string[] }[] {
+  if (!decksLines.length) {
+    return batches.map((batch) => ({ kind: batch.kind, lines: [...batch.lines] }));
+  }
+  if (!batches.length) return [{ kind: 'decks-lines', lines: [...decksLines] }];
+  const deckTimes = unfoldedAnchoredLogTimes(decksLines, decksAnchorMs);
+  const decks = decksLines.map((line, index) => ({ line, at: deckTimes[index] }));
+  let deckIndex = 0;
+  const out: { kind: MergedLogKind; lines: string[] }[] = [];
+  const push = (kind: MergedLogKind, lines: readonly string[]): void => {
+    if (!lines.length) return;
+    const last = out[out.length - 1];
+    if (last?.kind === kind) last.lines.push(...lines);
+    else out.push({ kind, lines: [...lines] });
+  };
+  const emitDecksThrough = (at: number | null): void => {
+    const due: string[] = [];
+    while (deckIndex < decks.length && deckLineDueAt(decks[deckIndex].at, at)) {
+      due.push(decks[deckIndex].line);
+      deckIndex++;
+    }
+    push('decks-lines', due);
+  };
+  for (const batch of batches) {
+    const anchor = batch.kind === 'loading-lines' ? loadingAnchorMs : powerAnchorMs;
+    let pending: string[] = [];
+    const flushPending = (): void => {
+      push(batch.kind, pending);
+      pending = [];
+    };
+    for (const line of batch.lines) {
+      const at = anchoredLogTime(line, anchor);
+      if (deckIndex < decks.length && deckLineDueAt(decks[deckIndex].at, at)) {
+        flushPending();
+        emitDecksThrough(at);
+      }
+      pending.push(line);
+    }
+    flushPending();
+  }
+  if (deckIndex < decks.length) {
+    push(
+      'decks-lines',
+      decks.slice(deckIndex).map((item) => item.line),
+    );
+  }
+  return out;
+}
+
 /** 读取 fd 的 [start, end) 字节区间（end 之后的新写入不会被读到） */
 function readRange(fd: number, start: number, end: number): Buffer {
   const len = Math.max(0, end - start);
@@ -600,6 +670,7 @@ export class LogWatcher extends EventEmitter {
 
     // 增量读取。Power/Loading 是独立文件：按各行日志时间稳定归并，
     // 不能因一个离场事件把整批 Loading 延后，否则同批的新局会被旧离场清空。
+    // Decks 同样按时间交错进该流，与 catchup 同口径（不能整批 Decks 先于 Power）。
     const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
     if (!powerTail || !decksTail || !loadingTail || !arenaTail) return;
     if (
@@ -617,11 +688,16 @@ export class LogWatcher extends EventEmitter {
     const arenaLines = arenaTail.readNew();
     const powerLines = powerTail.readNew();
 
-    if (decksLines.length) this.emit('decks-lines', decksLines, false);
     if (arenaLines.length) this.emit('arena-lines', arenaLines, false);
-    for (const batch of mergePowerLoadingLines(
-      powerLines,
-      loadingLines,
+    for (const batch of interleaveDecksIntoBatches(
+      mergePowerLoadingLines(
+        powerLines,
+        loadingLines,
+        powerTail.anchorMs,
+        loadingTail.anchorMs,
+      ),
+      decksLines,
+      decksTail.anchorMs,
       powerTail.anchorMs,
       loadingTail.anchorMs,
     )) {
@@ -728,11 +804,8 @@ export class LogWatcher extends EventEmitter {
     }));
     const emitDecksThrough = (at: number | null) => {
       const due: string[] = [];
-      while (deckIndex < decks.length) {
-        const deck = decks[deckIndex];
-        if (at != null && deck.at != null && deck.at > at) break;
-        if (at == null && deck.at != null) break;
-        due.push(deck.line);
+      while (deckIndex < decks.length && deckLineDueAt(decks[deckIndex].at, at)) {
+        due.push(decks[deckIndex].line);
         deckIndex++;
       }
       if (due.length) this.emit('decks-lines', due, true);
@@ -785,10 +858,7 @@ export class LogWatcher extends EventEmitter {
         for (const line of lines) {
           const at = anchoredLogTime(line, powerAnchor);
           const nextDeck = decks[deckIndex];
-          const hasDueDeck =
-            !!nextDeck &&
-            (at == null ? nextDeck.at == null : nextDeck.at == null || nextDeck.at <= at);
-          if (hasDueDeck) {
+          if (nextDeck && deckLineDueAt(nextDeck.at, at)) {
             flushPower();
             emitDecksThrough(at);
           }
