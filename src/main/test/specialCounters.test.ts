@@ -181,10 +181,10 @@ test('克苏恩/青玉那串：白名单、CORE_ 归一化、碎片计数', () =
 
 test('SPECIAL_COUNTER_IDS 与设置页 / overlay counterVis 同表', () => {
   const app = fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/app.ts'), 'utf8');
-  const overlay = fs.readFileSync(
-    path.resolve(__dirname, '../../../src/renderer/src/overlay.ts'),
-    'utf8',
-  );
+  const overlay = [
+    fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/overlay.ts'), 'utf8'),
+    fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/overlayHud.ts'), 'utf8'),
+  ].join('\n');
   const block = app.match(/const COUNTER_MODE_IDS = \[([\s\S]*?)\] as const/);
   assert.ok(block, 'app.ts 缺少 COUNTER_MODE_IDS');
   const uiIds = [...block[1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]);
