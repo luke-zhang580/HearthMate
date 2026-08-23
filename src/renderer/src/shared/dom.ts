@@ -31,6 +31,23 @@ export function restoreScrollTop(el: HTMLElement, st: number): void {
   if (st > 0 && el.scrollTop !== st) el.scrollTop = st;
 }
 
+/** 重建 <select> 选项并尽量保留当前值 */
+export function fillSelect(
+  sel: HTMLSelectElement,
+  options: { value: string; label: string }[],
+  keep: string,
+): void {
+  const prev = keep || sel.value;
+  sel.innerHTML = '';
+  for (const o of options) {
+    const opt = document.createElement('option');
+    opt.value = o.value;
+    opt.textContent = o.label;
+    sel.append(opt);
+  }
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+}
+
 /**
  * 卡行 tile 背景懒加载器（战棋随从池 IntersectionObserver 方案的共享化）：
  * 行进入可视区（含 rootMargin 预读）才写 background-image。
