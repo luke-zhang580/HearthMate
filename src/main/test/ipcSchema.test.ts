@@ -310,7 +310,15 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
 });
 
 test('main.ts：IPC 注册全部走 handleIpc/onIpc，且通道集合与策略表一致（防新增漏登记）', () => {
-  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'main.ts'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'main.ts'), 'utf8');
+  const handlersSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'src', 'main', 'mainIpcHandlers.ts'),
+    'utf8',
+  );
+  const src = `${mainSrc}\n${handlersSrc}`;
+  assert.match(mainSrc, /from '\.\/mainIpcHandlers'/);
+  assert.match(mainSrc, /registerAppIpc\(/);
+  assert.doesNotMatch(mainSrc, /handleIpc\(/);
   // 不允许绕过包装函数用字面量通道名直接注册（包装函数内部以变量注册，不会命中本正则）
   assert.equal(
     /ipcMain\.(handle|on)\(\s*['"`]/.test(src),

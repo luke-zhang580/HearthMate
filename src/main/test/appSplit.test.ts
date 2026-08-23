@@ -47,6 +47,16 @@ test('Tracker 构筑事件分派拆到 trackerCs（源码锁）', () => {
   assert.doesNotMatch(tracker, /private applyDeckZone\(/);
 });
 
+test('main.ts IPC 通道登记拆到 mainIpcHandlers（源码锁）', () => {
+  const main = fs.readFileSync(path.join(root, 'main/main.ts'), 'utf8');
+  const handlers = fs.readFileSync(path.join(root, 'main/mainIpcHandlers.ts'), 'utf8');
+  assert.match(main, /from '\.\/mainIpcHandlers'/);
+  assert.match(main, /registerAppIpc\(/);
+  assert.match(handlers, /export function registerAppIpc/);
+  assert.match(handlers, /handleIpc\('get-state'/);
+  assert.doesNotMatch(main, /handleIpc\('get-state'/);
+});
+
 test('cloudStats 解析层拆到 cloudParse（源码锁）', () => {
   const stats = fs.readFileSync(path.join(root, 'main/cloudStats.ts'), 'utf8');
   const parse = fs.readFileSync(path.join(root, 'main/cloudParse.ts'), 'utf8');

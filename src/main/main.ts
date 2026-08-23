@@ -2,14 +2,12 @@ import {
   app,
   BrowserWindow,
   clipboard,
-  dialog,
   globalShortcut,
   Menu,
   nativeImage,
   safeStorage,
   screen,
   session,
-  shell,
   Tray,
   type WebContents,
 } from 'electron';
@@ -19,33 +17,17 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   ArenaStore,
-  sortArenaRunsChronologically,
-  arenaRunWindowRecord,
   arenaModeFromGameType,
   arenaModeKnown,
   arenaModeShouldApplyOnMatch,
-  arenaModeDidChange,
-  arenaFlushOk,
-  arenaRunNextStartTs,
-  arenaHeroDisplayName,
-  arenaRunRefCards,
   arenaPickDisplayName,
-  arenaRunListExtras,
-  arenaMatchesOf,
-  arenaRunsNewestFirst,
 } from './arenaStore';
 import { ArchetypeDb } from './archetypes';
-import { CardsDb, cardDetailsPayload, cardDetailsDynamic, cardsLoadOnReady } from './cards';
-import { analyzeDeck } from './deckAnalysis';
-import { DeckLibrary, deckLibDisplayName, deckHeroClassFromDbf } from './deckLibrary';
+import { CardsDb, cardsLoadOnReady } from './cards';
+import { DeckLibrary } from './deckLibrary';
 import {
-  decodeDeckstring,
-  encodeDeckstring,
-  extractDeckstring,
   clipboardDeckIfChanged,
   clipboardDeckShouldNotify,
-  preferredDeckstring,
-  preferredDeckstringOrNull,
   matchesShareDeckList,
 } from './deckstring';
 import {
@@ -63,7 +45,7 @@ import {
   LOG_CONFIG_NO_LOCALAPPDATA,
 } from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
-import { I18n, normalizeLang } from './i18n';
+import { I18n } from './i18n';
 import { MetaStatsDb, metaStatsOrNull, metaStatsSampleFlag } from './metaStats';
 import {
   CloudStatsService,
@@ -101,16 +83,10 @@ import {
   arenaCloudShouldBumpRevision,
   cloudServicePresent,
   cloudStatsShouldEnable,
-  topArenaCardsForClass,
-  arenaClassWinrate,
   arenaClassLadderOf,
   type ArenaCardCloudStat,
-  type ArenaClassCloudStat,
-  type BgHeroCloudStat,
-  type ConstructedArchetypeCloudStat,
   type ConstructedMulliganSlice,
 } from './cloudStats';
-import { officialGoldImageShouldFetch, officialImages } from './officialCards';
 import { QualityStore } from './quality';
 import {
   defaultSettings,
@@ -120,80 +96,22 @@ import {
   secretDecryptReady,
   secretEncryptAvailable,
 } from './settings';
-import {
-  redactSettings,
-  restrictSettingsPatchToOverlayKeys,
-  sanitizeSettingsPatch,
-  autoLaunchLoginSettings,
-  settingsPatchEmpty,
-  settingsPatchHasAny,
-  settingsPatchHasKey,
-  settingsPatchHotkeyChanged,
-  settingsPatchShouldScheduleUpdates,
-  settingsPatchStreamerFlush,
-  SETTINGS_OBS_SYNC_KEYS,
-  SETTINGS_TWITCH_SYNC_KEYS,
-  SETTINGS_HTTP_OVERLAY_SYNC_KEYS,
-  SETTINGS_CLOUD_SYNC_KEYS,
-} from './settingsSchema';
-import {
-  parseArenaModePayload,
-  parseCardId,
-  parseDeckLibSave,
-  parseDeckLibUpdate,
-  parseDeckText,
-  parseMatchFilter,
-  parseMatchNotePayload,
-  parseMatchPageQuery,
-  parseOverlayIgnore,
-  parsePremium,
-  parseShareImageDataUrl,
-  parseEncodeDeck,
-  parseCardSearch,
-  sharePngSaveDialogOpts,
-  matchesCsvSaveDialogOpts,
-  saveDialogFilePath,
-  openDialogDir,
-  ipcCaughtError,
-  ipcOk,
-  ipcErr,
-  ipcImportResult,
-  ipcCanceled,
-  ipcSavedPath,
-  ipcBadData,
-  ipcOkFlag,
-  ipcOkOrNotFound,
-  ipcOpenDirResult,
-  ipcBadCode,
-  ipcNoDeck,
-  ipcInvalid,
-  ipcNotFound,
-  ipcUnavailable,
-  ipcWrite,
-  ipcPayloadParsed,
-  ipcNonEmpty,
-  ipcHasDeckCode,
-  shareImageRejectReason,
-  ipcSenderIsMain,
-} from './ipcSchema';
+import { redactSettings, autoLaunchLoginSettings } from './settingsSchema';
 import {
   HttpOverlayServer,
   deckToOverlayJson,
   overlayDeckFromTracker,
   decodeHttpOverlayTokenFromDisk,
   encodeHttpOverlayTokenForDisk,
-  httpOverlayCanRotate,
   httpOverlayListenLooksFailed,
   httpOverlayListenPort,
   httpOverlayListenReady,
   httpOverlayPersistedToken,
-  httpOverlayRotateOk,
   httpOverlayShouldListen,
   httpOverlayTokenFileBody,
   httpOverlayTokenFileReadable,
   httpOverlayTokenNeedsEncryptMigration,
   httpOverlayTokenNeedsPersist,
-  httpOverlayUrlIfReady,
   HTTP_OVERLAY_READY_POLL_MS,
 } from './httpOverlay';
 import {
@@ -206,16 +124,13 @@ import {
   pickArenaStatBundle,
   arenaHeroCardClass,
   arenaClassContext,
-  arenaCurrentOffer,
-  arenaOfferLookupFromCard,
   arenaStatsAsMeta,
   mergeArenaMetaInto,
   resolveArenaLiveOffer,
   type ArenaOfferVM,
 } from './arenaPickScore';
-import { buildArenaOfferFrom, scoreArenaRunPicks } from './arenaLive';
-import { arenaPatchDateMs, arenaRunScoreAvg, arenaSeasonRecap, arenaSeasonStartTs } from './arenaSeason';
-import { searchBestBgLineup } from './bgBestPos';
+import { buildArenaOfferFrom } from './arenaLive';
+import { arenaPatchDateMs } from './arenaSeason';
 import {
   BG_LEADERBOARD_REGIONS,
   bgLeaderboardUrl,
@@ -225,7 +140,6 @@ import {
 } from './bgLeaderboard';
 import {
   applyOverlayDisplayForPoint,
-  applyOverlayIgnore,
   createMainWindow,
   createOverlayWindow,
   destroyExtraWindows,
@@ -235,12 +149,12 @@ import {
   liveAppWindows,
   mainWin,
   overlayWin,
-  seedOverlayIgnoring,
   syncExtraWindows,
   syncOverlayToHearthstoneDisplay,
   updateOverlayVisibility,
 } from './mainWindows';
-import { handleIpc, ipcSenderRole, onIpc, registerIpcSenderRole } from './mainIpc';
+import { registerIpcSenderRole } from './mainIpc';
+import { registerAppIpc } from './mainIpcHandlers';
 import {
   OBS_SETTLE_QUIT_MS,
   OBS_STOP_DELAY_MS,
@@ -259,16 +173,6 @@ import {
   obsShouldClearAwaitingFresh,
 } from './obs';
 import {
-  BACKUP_USER_DATA_FILES,
-  backupCopyUserDataFiles,
-  backupDestDir,
-  backupDirStamp,
-  backupIpcCanceled,
-  backupIpcFailed,
-  backupIpcOk,
-  backupManifestJson,
-  backupOpenDialogOpts,
-  backupStagingDir,
   firestonePackJsonPaths,
   relatedCardsJsonPaths,
   userDataFile,
@@ -280,21 +184,18 @@ import {
   compareFirestoneVersion,
   extractFirestonePackFromInstall,
   findLocalFirestone,
-  type FirestonePack,
 } from './firestoneExtract';
 import { loadFirestonePack } from './firestonePack';
 import { fetchJsonLimited, HEARTHMATE_USER_AGENT, readJsonResponseLimited } from './fetchSafe';
-import { MatchStore, matchRecordKey, matchesToCsv } from './stats';
+import { MatchStore } from './stats';
 import {
   formatMaskOpponentN,
   maskOpponentNames,
   streamerShouldMaskState,
-  visibleMatchRecords,
 } from './streamerMode';
 import {
   pickHsInstallDir,
   hsInstallCandidates,
-  hsLogsDirKnown,
   hsPathIfKnown,
   hsProcessAllowsAction,
   hsProcessCheckAllowed,
@@ -307,38 +208,20 @@ import {
   stdoutOrEmpty,
   HS_PROCESS_CHECK_MS,
   HS_TASKLIST_TIMEOUT_MS,
-  resolveHsLogsDir,
   tasklistExePath,
 } from './hsPath';
 import { powerCatchupFinal, shouldPersistMatch, Tracker } from './tracker';
 import { TwitchBot, twitchBotConnected, twitchBotSyncArgs, twitchDeckShare } from './twitchBot';
-import { getBgDamageCap, simulateBattle, summarizeSimResult } from './bgSim';
-import {
-  parseSimBattlePayload,
-  simBasicFallbackAllowed,
-  simDamageCapKnown,
-  simKnownHealth,
-  simProAllowed,
-  simProResultReady,
-} from './bgSimSanitize';
-import {
-  setBgSimProCacheDir,
-  setBgSimProEnabled,
-  shutdownBgSimPro,
-  simulateBattleProRaced,
-} from './bgSimPro';
+import { setBgSimProCacheDir, setBgSimProEnabled, shutdownBgSimPro } from './bgSimPro';
 import {
   rematchHistoryFrom,
   rematchCacheHit,
   todayRecordFrom,
-  matchPageFilterOf,
-  matchPagePayload,
   withOptionalHistory,
   oppHasName,
   matchWlOf,
 } from './matchRecord';
 import { sessionRecapFrom } from './sessionRecap';
-import { buildCollectionLedger, heroDbfForClass, playedToDeckCards } from './collectionLedger';
 import {
   clipboardPollIntervalMs,
   clipboardHiddenToTray,
@@ -351,7 +234,6 @@ import {
   gameIsInProgress,
   gameHasResult,
   settingEnabled,
-  overlayIgnoringForceRefreshSeed,
   rendererClipboardWriteAllowed,
   webContentsUrlOrEmpty,
   shouldFlashTurn,
@@ -374,7 +256,6 @@ import {
   windowIsOpen,
   windowIsVisible,
   windowContentsSendable,
-  nativeDialogParent,
   BROADCAST_DEBOUNCE_MS,
   serviceWorkStillWanted,
   stateContentUnchanged,
@@ -1519,662 +1400,31 @@ function checkHsProcess(): void {
 }
 
 function registerIpc(): void {
-  handleIpc('get-state', () => buildState());
-  onIpc('renderer-ready', (event) => {
-    if (smokeShouldNoteRenderer(SMOKE)) noteSmokeRendererReady(event.sender);
-  });
-
-  handleIpc('set-lang', async (_e, lang: unknown) => {
-    // 白名单归一化：非法值回退默认语言，不抛异常、不拼路径
-    const safe = normalizeLang(lang);
-    appCtx.settings.set({ lang: safe });
-    appCtx.i18n.load(safe);
-    // 语言变更后重建托盘菜单文案
-    if (instancePresent(appCtx.tray)) {
-      destroyTray();
-      createTray();
-    }
-    broadcast();
-    void appCtx.cardsDb.load(CardsDb.localeOf(safe)).then(() => broadcast());
-  });
-
-  handleIpc('set-setting', (e, rawPatch: Record<string, unknown>) => {
-    // P1-7 纵深：preload-overlay.ts 已过滤一次，但主进程不信任 preload——非主窗角色
-    // （overlay / extra）只允许写 overlayPos* / overlaySize*，其余键（含密钥/集成开关）丢弃。
-    const scopedPatch = ipcSenderIsMain(ipcSenderRole(e))
-      ? rawPatch
-      : restrictSettingsPatchToOverlayKeys(rawPatch);
-    const patch = sanitizeSettingsPatch(scopedPatch);
-    if (settingsPatchEmpty(patch)) return ipcInvalid();
-    try {
-      const prevHotkey = appCtx.settings.all.hotkeyToggleOverlay;
-      appCtx.settings.set(patch);
-      if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
-        seedOverlayIgnoring(
-          overlayIgnoringForceRefreshSeed(settingEnabled(patch.clickThroughLocked)),
-        );
-        applyOverlayIgnore(true);
-      }
-      if (settingsPatchHotkeyChanged(patch, prevHotkey)) {
-        registerOverlayHotkey();
-      }
-      if (settingsPatchHasKey(patch, 'minimizeToTray')) syncTray();
-      if (settingsPatchHasKey(patch, 'autoLaunch')) applyAutoLaunch();
-      if (settingsPatchHasKey(patch, 'clipboardWatch')) syncClipboardWatch();
-      if (settingsPatchShouldScheduleUpdates(patch)) scheduleUpdateCheck();
-      if (settingsPatchHasKey(patch, 'extraWindows')) syncExtraWindows();
-      if (settingsPatchHasAny(patch, SETTINGS_OBS_SYNC_KEYS)) syncObsClient();
-      if (settingsPatchHasAny(patch, SETTINGS_TWITCH_SYNC_KEYS)) {
-        syncTwitchBot();
-      }
-      if (settingsPatchHasAny(patch, SETTINGS_HTTP_OVERLAY_SYNC_KEYS)) syncHttpOverlay();
-      if (settingsPatchHasAny(patch, SETTINGS_CLOUD_SYNC_KEYS)) {
-        syncCloudStats();
-      }
-      if (settingsPatchHasKey(patch, 'memoryReaderEnabled')) syncMemoryReader();
-      if (settingsPatchStreamerFlush(patch)) {
-        // 隐私边界不走 80ms 合并：同步向 overlay/独立窗口推送已脱敏快照。
-        if (hasActiveTimer(appCtx.broadcastTimer)) {
-          clearTimeout(appCtx.broadcastTimer);
-          appCtx.broadcastTimer = null;
-        }
-        flushState(buildState());
-        updateOverlayVisibility();
-      } else {
-        broadcast();
-      }
-      return ipcOk();
-    } catch (error) {
-      console.warn('[settings] save failed', error);
-      return ipcWrite();
-    }
-  });
-
-  handleIpc('import-deck', (_e, text: unknown) => {
-    const err = appCtx.tracker.importDeck(parseDeckText(text));
-    return ipcImportResult(err);
-  });
-
-  handleIpc('clear-deck', () => {
-    appCtx.tracker.clearManualDeck();
-  });
-
-  handleIpc('import-opp-deck', (_e, text: unknown) => {
-    const err = appCtx.tracker.importOpponentDeck(parseDeckText(text));
-    return ipcImportResult(err);
-  });
-
-  handleIpc('clear-opp-deck', () => {
-    appCtx.tracker.clearOpponentDeck();
-  });
-
-  handleIpc('refresh-cards', async () => {
-    // 后台同步刷新衍生卡关系（官网卡牌库 API；失败保留旧数据）
-    void appCtx.cardsDb
-      .refreshRelated(relatedCardsJsonPaths(app.getPath('userData'), app.getAppPath())[0])
-      .then(() => broadcast());
-    await appCtx.cardsDb.load(CardsDb.localeOf(appCtx.settings.all.lang), true);
-    // 重新加载本地 meta 表现（用户目录优先）
-    appCtx.metaStats.loadFromFiles(bundledDataFiles('meta-stats.json'));
-    broadcast();
-  });
-
-  handleIpc('get-match-page', (_e, raw?: unknown) => {
-    const query = parseMatchPageQuery(raw);
-    const page = appCtx.matches.page(query.offset, query.limit, matchPageFilterOf(query));
-    const visibleRecords = visibleMatchRecords(
-      page.records,
-      appCtx.settings.all.streamerMode,
-      streamerMaskLabels().opponent,
-    );
-    return matchPagePayload(page, visibleRecords, matchRecordKey);
-  });
-  handleIpc('get-match-summary', (_e, raw?: unknown) => appCtx.matches.summary(parseMatchFilter(raw)));
-
-  /** 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L */
-  handleIpc('get-arena-runs', () => {
-    const runs = sortArenaRunsChronologically(appCtx.arenaStore.list());
-    const arenaMatches = arenaMatchesOf(appCtx.matches.list());
-    const out = runs.map((run, i) => {
-      const nextStart = arenaRunNextStartTs(runs[i + 1]);
-      const { wins, losses, observedMode } = arenaRunWindowRecord(
-        run.startTs,
-        nextStart,
-        run.mode,
-        arenaMatches,
-      );
-      const heroName = arenaHeroDisplayName(run.heroCardId, (id) => appCtx.cardsDb.get(id));
-      // 普通/地下竞技场口径不可互相回退；缺对应数据时明确无统计。
-      // 参考榜仍只给进行中；每抓评分对已结束 run 同样计算（历史选牌回顾）。
-      const heroClass = arenaHeroCardClass(run.heroCardId, (id) => appCtx.cardsDb.get(id)?.cardClass);
-      const scored = pickArenaStatBundle({
-        runMode: observedMode,
-        heroClass,
-        maps: arenaStatMaps(),
-      });
-      const listMap = run.done ? null : scored.map;
-      const scoreMap = scored.map;
-      const cloudMap = listMap;
-      const lookup = (id: string) => arenaOfferLookupFromCard(appCtx.cardsDb.get(id));
-      // 有权威牌集快照时优先展示；每抓相对「选它当时已有的牌」打分（不是事后全套）。
-      const namedPicks = run.picks.map((p) => ({
-        cardId: p.cardId,
-        name: arenaPickDisplayName(p.name, appCtx.cardsDb.get(p.cardId)?.name, p.cardId),
-      }));
-      const picks = scoreArenaRunPicks({
-        picks: namedPicks,
-        deck: run.deck,
-        stats: scoreMap,
-        globalStats:
-          scored.statsContext && scored.statsContext !== 'global'
-            ? scored.statsMode === 'underground'
-              ? appCtx.cloudArenaUgCards
-              : appCtx.cloudArenaCards
-            : undefined,
-        classWinrate: arenaClassWinrate(
-          scored.statsMode === 'underground'
-            ? appCtx.cloudArenaClassOverviewUg
-            : appCtx.cloudArenaClassOverviewNormal,
-          heroClass,
-        ),
-        lookup,
-        rootOf: (id) => appCtx.cardsDb.getRootCardId(id),
-        relatedIdsOf: (id) => appCtx.cardsDb.firestoneRelatedIds(id),
-      });
-      // 进行中 run 附带职业+中立高胜率参考；云端 Map 缺失则不带 refCards（前端空态）
-      const runClass = heroClass;
-      const refCards = arenaRunRefCards(run.done, cloudMap, runClass, (map, klass) =>
-        topArenaCardsForClass(map, (id) => appCtx.cardsDb.get(id), klass),
-      );
-      const offer = arenaCurrentOffer(run.done, run.id, appCtx.arenaStore.current()?.id, () =>
-        buildArenaOffer(),
-      );
-      const score = arenaRunScoreAvg(picks);
-      return {
-        ...run,
-        heroName,
-        picks,
-        wins,
-        losses,
-        ...(score != null ? { score } : {}),
-        ...arenaRunListExtras({
-          cloudMap,
-          observedMode,
-          refCards,
-          offer,
-        }),
-      };
-    });
-    const newest = arenaRunsNewestFirst(out);
-    appCtx.arenaSeasonCache = arenaSeasonRecap(
-      newest.map((r) => ({
-        startTs: r.startTs,
-        wins: r.wins,
-        losses: r.losses,
-        done: r.done,
-        score: r.score,
-      })),
-      arenaSeasonStartTs(Date.now(), appCtx.arenaPatchStartMs),
-    );
-    return newest;
-  });
-
-  handleIpc('set-arena-mode', (_e, raw: unknown) => {
-    const parsed = parseArenaModePayload(raw);
-    if (!ipcPayloadParsed(parsed)) return false;
-    const changed = appCtx.arenaStore.setRunMode(parsed.runId, parsed.mode);
-    if (arenaModeDidChange(changed)) {
-      appCtx.arenaRevision++;
-      broadcast();
-    }
-    return changed;
-  });
-
-  handleIpc('set-match-note', (_e, payload: unknown) => {
-    const parsed = parseMatchNotePayload(payload);
-    if (!ipcPayloadParsed(parsed)) return false;
-    return appCtx.matches.setNote(parsed.key, parsed.note);
-  });
-
-  handleIpc('deck-lib-list', () => appCtx.deckLib.list());
-
-  /** 卡组分析：解码卡组码后计算曲线/类型/尘/符文；失败返回 null */
-  handleIpc('analyze-deck', (_e, code: unknown) => {
-    try {
-      const raw = parseDeckText(code);
-      const extracted = preferredDeckstringOrNull(raw);
-      if (!ipcNonEmpty(extracted)) return null;
-      const def = decodeDeckstring(extracted);
-      return analyzeDeck(def, appCtx.cardsDb);
-    } catch {
-      return null;
-    }
-  });
-
-  handleIpc('deck-lib-save', (_e, payload: unknown) => {
-    try {
-      const parsed = parseDeckLibSave(payload);
-      if (!ipcPayloadParsed(parsed)) return ipcBadCode();
-      const code = extractDeckstring(parsed.code);
-      if (!ipcNonEmpty(code)) return ipcBadCode();
-      const def = decodeDeckstring(code);
-      const hero = def.heroes[0];
-      const klass = deckHeroClassFromDbf(hero, (dbf) => appCtx.cardsDb.getByDbf(dbf));
-      appCtx.deckLib.save({
-        name: deckLibDisplayName(parsed.name, new Date().toLocaleString()),
-        code,
-        klass,
-        tags: parsed.tags,
-        notes: parsed.notes,
-      });
-      return ipcOk();
-    } catch (err) {
-      return ipcErr(ipcCaughtError(err));
-    }
-  });
-
-  handleIpc('deck-lib-update', (_e, payload: unknown) => {
-    try {
-      const parsed = parseDeckLibUpdate(payload);
-      if (!ipcPayloadParsed(parsed)) return ipcNotFound();
-      const updated = appCtx.deckLib.update(parsed.id, parsed.patch);
-      return ipcOkOrNotFound(updated);
-    } catch {
-      return ipcWrite();
-    }
-  });
-
-  handleIpc('deck-lib-delete', (_e, id: unknown) => {
-    try {
-      return ipcOkFlag(appCtx.deckLib.remove(parseCardId(id)));
-    } catch {
-      return ipcWrite();
-    }
-  });
-
-  handleIpc('deck-lib-save-current', () => {
-    try {
-      const deck = appCtx.tracker.deckVM();
-      if (!ipcHasDeckCode(deck)) return ipcNoDeck();
-      const code = preferredDeckstring(deck.code);
-      let klass = appCtx.tracker.gameVM().myClass;
-      if (!ipcNonEmpty(klass)) {
-        try {
-          const hero = decodeDeckstring(code).heroes[0];
-          klass = deckHeroClassFromDbf(hero, (dbf) => appCtx.cardsDb.getByDbf(dbf));
-        } catch {
-          /* 解码失败时仍保存卡组，仅职业为空 */
-        }
-      }
-      appCtx.deckLib.save({
-        name: deckLibDisplayName(deck.name, new Date().toLocaleString()),
-        code,
-        klass,
-      });
-      return ipcOk();
-    } catch (err) {
-      return ipcErr(ipcCaughtError(err));
-    }
-  });
-
-  handleIpc('overlay-set-ignore', (_e, ignore: boolean) => {
-    applyOverlayIgnore(parseOverlayIgnore(ignore));
-  });
-
-  handleIpc('open-logs-dir', () => {
-    // 优先 watcher 已定位的日志目录；否则回退炉石安装目录下的 Logs 子目录（而非炉石根目录）
-    const dir = resolveHsLogsDir(appCtx.watcher?.logsDir, resolveHsDir(), (p) => fs.existsSync(p));
-    if (hsLogsDirKnown(dir)) {
-      void shell.openPath(dir);
-      return ipcOpenDirResult(true);
-    }
-    if (windowIsOpen(mainWin)) {
-      void dialog.showMessageBox(mainWin, {
-        type: 'info',
-        message: appCtx.i18n.t('hs.logsDirMissing', '未找到炉石日志目录（Logs）。请先启动一次炉石传说。'),
-      });
-    }
-    return ipcOpenDirResult(false);
-  });
-
-  handleIpc('get-card-details', async (_e, cardId: unknown, premium?: unknown) => {
-    const id = parseCardId(cardId);
-    const quality = parsePremium(premium);
-    const card = appCtx.cardsDb.get(id);
-    const rel = appCtx.cardsDb.relatedGroupsOf(id);
-    // 金色卡：尝试取官网的金色卡图（带缓存，失败静默回退普通图）
-    let goldImage: string | undefined;
-    if (officialGoldImageShouldFetch(card, quality)) {
-      const imgs = await officialImages(card.dbfId, card.name, appCtx.settings.all.lang);
-      goldImage = imgs?.imageGold;
-    }
-    const dyn = appCtx.tracker.dynamicRelated(id);
-    return cardDetailsPayload({
-      card,
-      parents: rel.parents,
-      related: rel.tokens,
-      goldImage,
-      dynamic: cardDetailsDynamic(dyn),
-    });
-  });
-
-  handleIpc('toggle-secret', (_e, cardId: unknown) => {
-    const id = parseCardId(cardId);
-    if (!ipcNonEmpty(id)) return;
-    appCtx.tracker.toggleSecret(id);
-  });
-
-  /**
-   * OBS 浏览器源完整地址（含随机 token）。有意不进 buildState 广播（token 会
-   * 流向悬浮层窗口与状态截图），仅主窗口 preload 暴露、用户点击复制时按需获取。
-   * 未启用 / 启动失败 / 尚未监听时返回 null。
-   */
-  handleIpc('get-http-overlay-url', () => {
-    return httpOverlayUrlIfReady(
-      appCtx.settings.all.httpOverlayEnabled,
-      appCtx.httpOverlayFailed,
-      appCtx.httpOverlay?.url,
-    );
-  });
-  handleIpc('rotate-http-overlay-token', () => {
-    if (!httpOverlayCanRotate(appCtx.httpOverlay, appCtx.httpOverlayTokenFile)) return ipcUnavailable();
-    const previousToken = appCtx.httpOverlay.accessToken;
-    try {
-      const token = appCtx.httpOverlay.rotateToken();
-      writeFileAtomic(
-        appCtx.httpOverlayTokenFile,
-        httpOverlayTokenFileBody(encodeHttpOverlayTokenForDisk(token, encryptSecretForDisk)),
-      );
-      broadcast();
-      return httpOverlayRotateOk(appCtx.httpOverlay.url);
-    } catch {
-      appCtx.httpOverlay.rotateToken(previousToken);
-      return ipcWrite();
-    }
-  });
-
-  /** 战棋本地战斗模拟（悬浮层「重摆」重跑；pro 优先，失败回退 basic） */
-  handleIpc('simulate-bg-battle', async (_e, payload: unknown) => {
-    const parsed = parseSimBattlePayload(payload);
-    let {
-      mine,
-      opp,
-      myTier,
-      oppTier,
-      iterations,
-      myHealth,
-      oppHealth,
-      currentTurn,
-      numberOfPlayersAlive,
-    } = parsed;
-    let bestMine: { cardId: string; atk: number; health: number }[] | undefined;
-    if (parsed.searchBest) {
-      const found = searchBestBgLineup(mine, opp, (m, o) => {
-        const r = simulateBattle(m, o, myTier, oppTier, 80, undefined, {
-          myHealth,
-          oppHealth,
-          damageCapKnown: false,
-        });
-        return { win: r.win, tie: r.tie, loss: r.loss };
-      });
-      if (found) {
-        mine = found.mine;
-        bestMine = found.mine.map((m) => ({ cardId: m.cardId, atk: m.atk, health: m.health }));
-      }
-    }
-    const damageCap = getBgDamageCap(currentTurn, numberOfPlayersAlive, false);
-    const damageCapKnown = simDamageCapKnown(damageCap);
-    const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
-    try {
-      // 交互线超时（默认 2.5s）由 simulateBattleProRaced 内部处理：超时即升代次
-      // 作废底层作业，绝不让被放弃的作业空占 worker 至 90s 兜底线（P1-4）。
-      const pro = simProAllowed(mine, opp)
-        ? await simulateBattleProRaced(
-            mine,
-            opp,
-            {
-              myHero: parsed.myHero,
-              oppHero: parsed.oppHero,
-              myTier,
-              oppTier,
-              myHealth,
-              oppHealth,
-              currentTurn,
-              numberOfPlayersAlive,
-              damageCapKnown,
-              anomalies: parsed.anomalies,
-            },
-            iterations,
-          )
-        : null;
-      if (simProResultReady(pro)) {
-        const sum = summarizeSimResult(pro, knownHealth);
-        return bestMine ? { ...sum, bestMine } : sum;
-      }
-    } catch (e) {
-      console.warn('[simulate-bg-battle] pro failed', e);
-    }
-    // 异常局禁止回退 basic（P0-2）：basic 不建模异常，回退即系统性错报，宁可无结果
-    if (!simBasicFallbackAllowed(parsed.anomalies)) return null;
-    const r = simulateBattle(mine, opp, myTier, oppTier, iterations, undefined, {
-      myHealth,
-      oppHealth,
-      damageCapKnown,
-      damageCap,
-    });
-    const sum = summarizeSimResult(r, knownHealth);
-    return bestMine ? { ...sum, bestMine } : sum;
-  });
-
-  // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
-  // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（buildState/get-matches 已脱敏）不同。
-  handleIpc('export-matches-csv', async () => {
-    try {
-      const opts = matchesCsvSaveDialogOpts();
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
-      const filePath = saveDialogFilePath(res);
-      if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(filePath, matchesToCsv(appCtx.matches.list()));
-      return ipcSavedPath(filePath);
-    } catch (err) {
-      console.warn('[export] csv', err);
-      return ipcWrite();
-    }
-  });
-
-  // 备份原样保留真实对手名；settings 密钥仍是 safeStorage 密文，跨机器恢复需重新输入。
-  handleIpc('backup-data', async () => {
-    let tempDir = '';
-    const copied: string[] = [];
-    try {
-      const opts = backupOpenDialogOpts();
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showOpenDialog(dialogParent, opts)
-        : await dialog.showOpenDialog(opts);
-      const parent = openDialogDir(res);
-      if (!ipcNonEmpty(parent)) {
-        return backupIpcCanceled(copied);
-      }
-      appCtx.arenaContainsGeneration++;
-      if (hasActiveTimer(appCtx.arenaContainsTimer)) {
-        clearTimeout(appCtx.arenaContainsTimer);
-        appCtx.arenaContainsTimer = null;
-      }
-      if (!arenaFlushOk(appCtx.arenaStore.flush())) throw new Error('arena flush failed');
-      appCtx.tracker.flushPersistence();
-      const stamp = backupDirStamp(new Date().toISOString());
-      const finalDir = backupDestDir(parent, stamp);
-      tempDir = backupStagingDir(parent, process.pid, Date.now());
-      fs.mkdirSync(tempDir, { recursive: false });
-      const userData = app.getPath('userData');
-      const copiedNames = backupCopyUserDataFiles(BACKUP_USER_DATA_FILES, userData, tempDir, {
-        exists: (p) => fs.existsSync(p),
-        copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
-      });
-      copied.push(...copiedNames);
-      writeFileAtomic(
-        path.join(tempDir, 'manifest.json'),
-        backupManifestJson({
-          version: app.getVersion(),
-          createdAt: new Date().toISOString(),
-          files: copied,
-        }),
-      );
-      fs.renameSync(tempDir, finalDir);
-      tempDir = '';
-      return backupIpcOk(copied, finalDir);
-    } catch (err) {
-      console.warn('[backup]', err);
-      if (tempDir) {
-        try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-        } catch {
-          /* ignore cleanup failure */
-        }
-      }
-      return backupIpcFailed();
-    }
-  });
-
-  /** 保存战绩分享图：弹保存对话框写 PNG，并复制到剪贴板 */
-  handleIpc('save-share-image', async (_e, dataURL: unknown) => {
-    try {
-      const raw = parseShareImageDataUrl(dataURL);
-      const img = ipcNonEmpty(raw) ? nativeImage.createFromDataURL(raw) : nativeImage.createEmpty();
-      const { width, height } = img.getSize();
-      if (shareImageRejectReason({ parsed: raw, empty: img.isEmpty(), width, height })) {
-        return ipcBadData();
-      }
-      try {
-        clipboard.writeImage(img);
-      } catch (err) {
-        console.warn('[share] clipboard', err);
-      }
-      const opts = sharePngSaveDialogOpts(new Date().toISOString());
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
-      const filePath = saveDialogFilePath(res);
-      if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      const buf = img.toPNG();
-      writeFileAtomic(filePath, buf);
-      return ipcSavedPath(filePath);
-    } catch (err) {
-      console.warn('[share] save', err);
-      return ipcErr('error');
-    }
-  });
-
-  handleIpc('encode-deck', (_e, raw: unknown) => {
-    const def = parseEncodeDeck(raw);
-    if (!def) return ipcBadData();
-    try {
-      return { ...ipcOk(), code: encodeDeckstring(def) };
-    } catch (err) {
-      return ipcErr(ipcCaughtError(err));
-    }
-  });
-
-  handleIpc('import-opp-from-match', (_e, raw: unknown) => {
-    const key = parseCardId(raw);
-    const rec = appCtx.matches.list().find((m) => matchRecordKey(m) === key);
-    if (!rec?.oppPlayed?.length) return ipcNotFound();
-    const hero = heroDbfForClass(rec.oppClass, (id) => appCtx.cardsDb.get(id));
-    if (!hero) return ipcBadCode();
-    const cards = playedToDeckCards(rec.oppPlayed, (id) => appCtx.cardsDb.get(id));
-    if (!cards.length) return ipcNoDeck();
-    try {
-      const code = encodeDeckstring({ format: 2, heroes: [hero], cards, sideboards: [] });
-      const err = appCtx.tracker.importOpponentDeck(code);
-      return ipcImportResult(err);
-    } catch (err) {
-      return ipcCaughtError(err);
-    }
-  });
-
-  handleIpc('export-match-replay', async (_e, raw: unknown) => {
-    const key = parseCardId(raw);
-    const rec = appCtx.matches.list().find((m) => matchRecordKey(m) === key);
-    if (!rec) return ipcNotFound();
-    try {
-      const opts = {
-        title: 'HearthMate replay',
-        defaultPath: `hearthmate-replay-${key.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'match'}.json`,
-        filters: [{ name: 'JSON', extensions: ['json'] }],
-      };
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
-      const filePath = saveDialogFilePath(res);
-      if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(
-        filePath,
-        JSON.stringify(
-          {
-            version: 1,
-            exportedAt: Date.now(),
-            record: rec,
-          },
-          null,
-          2,
-        ),
-      );
-      return ipcSavedPath(filePath);
-    } catch (err) {
-      console.warn('[export] replay', err);
-      return ipcWrite();
-    }
-  });
-
-  handleIpc('search-cards', (_e, raw: unknown) => {
-    const q = parseCardSearch(raw);
-    if (q.query.length < 2 && !q.cardClass) return [];
-    return appCtx.cardsDb.searchCollectible(q.query, 80, q).map((c) => ({
-      cardId: c.id,
-      name: c.name,
-      cost: c.cost,
-      dbfId: c.dbfId,
-      ...(c.rarity ? { rarity: c.rarity } : {}),
-      ...(c.cardClass ? { cardClass: c.cardClass } : {}),
-      ...(c.type ? { type: c.type } : {}),
-    }));
-  });
-
-  handleIpc('get-collection', () => {
-    const decks = appCtx.deckLib.list().map((d) => {
-      let cards: { cardId?: string; dbfId?: number; name?: string; cost?: number }[];
-      try {
-        cards = decodeDeckstring(d.code).cards.map(([dbf]) => {
-          const c = appCtx.cardsDb.getByDbf(dbf);
-          return { cardId: c?.id, dbfId: dbf, name: c?.name, cost: c?.cost };
-        });
-      } catch {
-        cards = [];
-      }
-      return { cards };
-    });
-    return buildCollectionLedger({
-      decks,
-      matches: appCtx.matches.list(),
-      lookup: (id) => {
-        const c = appCtx.cardsDb.get(id);
-        if (!c) return undefined;
-        return {
-          name: c.name,
-          cost: c.cost,
-          dbfId: c.dbfId,
-          cardClass: c.cardClass,
-          rarity: c.rarity,
-          type: c.type,
-        };
-      },
-    });
+  registerAppIpc({
+    ctx: appCtx,
+    smoke: SMOKE,
+    buildState,
+    broadcast,
+    flushState,
+    noteSmokeRendererReady,
+    destroyTray,
+    createTray,
+    registerOverlayHotkey,
+    syncTray,
+    applyAutoLaunch,
+    syncClipboardWatch,
+    scheduleUpdateCheck,
+    syncObsClient,
+    syncTwitchBot,
+    syncHttpOverlay,
+    syncCloudStats,
+    syncMemoryReader,
+    bundledDataFiles,
+    streamerMaskLabels,
+    arenaStatMaps,
+    buildArenaOffer,
+    resolveHsDir,
+    encryptSecretForDisk,
   });
 }
 
