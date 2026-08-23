@@ -1,0 +1,227 @@
+/**
+ * 托盘、热键、剪贴板卡组码、开机启动、GitHub 更新检查。
+ */
+import { app, clipboard, globalShortcut, Menu, nativeImage, Tray } from 'electron';
+import type { AppContext } from './mainContext';
+import {
+  githubReleaseTagName,
+  githubReleasesFetchHeaders,
+  githubReleasesLatestUrl,
+  githubReleaseFetchOk,
+  githubReleaseShouldNotify,
+  newerReleaseTag,
+  UPDATE_CHECK_DELAY_MS,
+  updateCheckAllowed,
+} from './version';
+import { readJsonResponseLimited } from './fetchSafe';
+import { clipboardDeckIfChanged, clipboardDeckShouldNotify } from './deckstring';
+import { autoLaunchLoginSettings } from './settingsSchema';
+import { mainWin } from './mainWindows';
+import {
+  clipboardPollIntervalMs,
+  clipboardHiddenToTray,
+  clipboardWatchEnabled,
+  instancePresent,
+  trayShouldCreate,
+  trayIconNeedsEmptyFallback,
+  trayDisabledShouldRevealMain,
+  overlayHotkeyAccel,
+  overlayHotkeyShouldRegister,
+  overlayHotkeyRegisterFailed,
+  hasActiveTimer,
+  mainWindowNeedsRestore,
+  windowIsOpen,
+  windowIsVisible,
+  settingEnabled,
+  clipboardPollIntervalUnchanged,
+  updateCheckShouldSchedule,
+} from './overlayPolicy';
+
+/** 16×16 金色方块托盘图标（内联 dataURL，避免依赖额外资源文件） */
+const TRAY_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR42mO4sj7rPyWYYdSAUQNGDRguBgAAnxHsH5bn4tsAAAAASUVORK5CYII=';
+
+export interface MainShellHost {
+  ctx: AppContext;
+  smoke: boolean;
+  broadcast(): void;
+  readAppVersion(): string;
+  updateRepo: string;
+  updateCheckMaxBytes: number;
+}
+
+let host: MainShellHost;
+
+export function initMainShell(h: MainShellHost): void {
+  host = h;
+}
+
+export function registerOverlayHotkey(): void {
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+    /* ignore */
+  }
+  const accel = overlayHotkeyAccel(host.ctx.settings.all.hotkeyToggleOverlay);
+  if (!overlayHotkeyShouldRegister(accel)) return;
+  try {
+    const ok = globalShortcut.register(accel, () => {
+      host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
+      host.broadcast();
+    });
+    if (overlayHotkeyRegisterFailed(ok)) console.warn('[hotkey] register failed:', accel);
+  } catch (err) {
+    console.warn('[hotkey] register error:', accel, err);
+  }
+}
+
+
+export function showMainWindow(): void {
+  if (!windowIsOpen(mainWin)) return;
+  if (mainWindowNeedsRestore(mainWin.isMinimized())) mainWin.restore();
+  mainWin.show();
+  mainWin.focus();
+}
+
+
+export function createTray(): void {
+  if (instancePresent(host.ctx.tray)) return;
+  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  host.ctx.tray = new Tray(trayIconNeedsEmptyFallback(icon.isEmpty()) ? nativeImage.createEmpty() : icon);
+  host.ctx.tray.setToolTip('HearthMate');
+  host.ctx.tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: host.ctx.i18n.t('tray.show'),
+        click: () => showMainWindow(),
+      },
+      {
+        label: host.ctx.i18n.t('tray.quit'),
+        click: () => {
+          host.ctx.isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+  host.ctx.tray.on('double-click', () => showMainWindow());
+}
+
+
+export function destroyTray(): void {
+  if (!instancePresent(host.ctx.tray)) return;
+  host.ctx.tray.destroy();
+  host.ctx.tray = null;
+}
+
+
+export function syncTray(): void {
+  if (trayShouldCreate(host.ctx.settings.all.minimizeToTray)) {
+    createTray();
+  } else {
+    destroyTray();
+    if (
+      trayDisabledShouldRevealMain(
+        windowIsOpen(mainWin),
+        windowIsVisible(mainWin?.isVisible()),
+        host.smoke,
+      )
+    ) {
+      mainWin?.show();
+    }
+  }
+}
+
+
+export function applyAutoLaunch(): void {
+  try {
+    app.setLoginItemSettings(
+      autoLaunchLoginSettings(
+        settingEnabled(host.ctx.settings.all.autoLaunch),
+        process.env.PORTABLE_EXECUTABLE_FILE,
+      ),
+    );
+  } catch (err) {
+    console.warn('[autoLaunch]', err);
+  }
+}
+
+
+export function pollClipboard(): void {
+  try {
+    const text = clipboard.readText();
+    const result = clipboardDeckIfChanged(text, host.ctx.lastClipboardText, host.ctx.tracker?.deckVM()?.code);
+    host.ctx.lastClipboardText = result.lastText;
+    if (!clipboardDeckShouldNotify(result.notify)) return;
+    if (windowIsOpen(mainWin)) {
+      mainWin.webContents.send('clipboard-deck', result.notify);
+    }
+  } catch {
+    /* 剪贴板读取失败静默忽略 */
+  }
+}
+
+
+/** 托盘隐藏且炉石未运行时降频；窗口重新显示时立即扫一次，避免漏掉卡组码 */
+export function clipboardPollMs(): number {
+  const hiddenToTray = clipboardHiddenToTray(
+    settingEnabled(host.ctx.settings?.all.minimizeToTray),
+    windowIsOpen(mainWin),
+    windowIsVisible(mainWin?.isVisible()),
+  );
+  return clipboardPollIntervalMs(hiddenToTray, host.ctx.hsProcessRunning);
+}
+
+
+export function syncClipboardWatch(): void {
+  if (!clipboardWatchEnabled(host.ctx.settings?.all.clipboardWatch)) {
+    if (hasActiveTimer(host.ctx.clipboardTimer)) {
+      clearInterval(host.ctx.clipboardTimer);
+      host.ctx.clipboardTimer = null;
+    }
+    host.ctx.clipboardPollInterval = 0;
+    return;
+  }
+  const ms = clipboardPollMs();
+  if (clipboardPollIntervalUnchanged(hasActiveTimer(host.ctx.clipboardTimer), host.ctx.clipboardPollInterval, ms))
+    return;
+  if (hasActiveTimer(host.ctx.clipboardTimer)) clearInterval(host.ctx.clipboardTimer);
+  host.ctx.clipboardPollInterval = ms;
+  host.ctx.clipboardTimer = setInterval(pollClipboard, ms);
+}
+
+
+export async function checkForUpdates(): Promise<void> {
+  const url = githubReleasesLatestUrl(host.updateRepo);
+  if (!updateCheckAllowed(url, host.ctx.settings.all.checkUpdates)) return;
+  try {
+    const res = await fetch(url, {
+      headers: githubReleasesFetchHeaders(),
+    });
+    if (!githubReleaseFetchOk(res.ok)) return;
+    // res.json() 无字节上限：改走 fetchSafe 的流式限字节读取（超限抛错→静默放弃本次检查）
+    const ver = newerReleaseTag(
+      githubReleaseTagName(await readJsonResponseLimited(res, host.updateCheckMaxBytes)),
+      host.readAppVersion(),
+    );
+    if (!githubReleaseShouldNotify(ver)) return;
+    console.log(`[update] new version available: ${ver} (current ${host.readAppVersion()})`);
+    host.ctx.updateAvailable = ver;
+    host.broadcast();
+  } catch {
+    /* 更新检查失败静默 */
+  }
+}
+
+
+export function scheduleUpdateCheck(): void {
+  if (!updateCheckShouldSchedule(host.ctx.settings.all.checkUpdates, host.ctx.updateCheckScheduled)) return;
+  host.ctx.updateCheckScheduled = true;
+  if (hasActiveTimer(host.ctx.updateCheckTimer)) clearTimeout(host.ctx.updateCheckTimer);
+  host.ctx.updateCheckTimer = setTimeout(() => {
+    host.ctx.updateCheckTimer = null;
+    host.ctx.updateCheckScheduled = false;
+    void checkForUpdates();
+  }, UPDATE_CHECK_DELAY_MS);
+}
+

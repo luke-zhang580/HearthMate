@@ -57,6 +57,31 @@ test('main.ts IPC 通道登记拆到 mainIpcHandlers（源码锁）', () => {
   assert.doesNotMatch(main, /handleIpc\('get-state'/);
 });
 
+test('main.ts 服务编排拆到 mainCloud / mainIntegrations / mainShell（源码锁）', () => {
+  const main = fs.readFileSync(path.join(root, 'main/main.ts'), 'utf8');
+  const cloud = fs.readFileSync(path.join(root, 'main/mainCloud.ts'), 'utf8');
+  const integ = fs.readFileSync(path.join(root, 'main/mainIntegrations.ts'), 'utf8');
+  const shell = fs.readFileSync(path.join(root, 'main/mainShell.ts'), 'utf8');
+  assert.match(main, /from '\.\/mainCloud'/);
+  assert.match(main, /from '\.\/mainIntegrations'/);
+  assert.match(main, /from '\.\/mainShell'/);
+  assert.match(main, /initMainCloud\(/);
+  assert.match(main, /initMainIntegrations\(/);
+  assert.match(main, /initMainShell\(/);
+  assert.match(cloud, /export function syncCloudStats/);
+  assert.match(cloud, /export function buildArenaOffer/);
+  assert.match(integ, /export function syncObsClient/);
+  assert.match(integ, /export function syncHttpOverlay/);
+  assert.match(integ, /export function encryptSecretForDisk/);
+  assert.match(shell, /export function createTray/);
+  assert.match(shell, /export function registerOverlayHotkey/);
+  assert.match(shell, /export function syncClipboardWatch/);
+  assert.doesNotMatch(main, /function syncCloudStats/);
+  assert.doesNotMatch(main, /function createTray/);
+  assert.doesNotMatch(main, /function syncObsClient/);
+  assert.doesNotMatch(main, /function encryptSecretForDisk/);
+});
+
 test('cloudStats 解析层拆到 cloudParse（源码锁）', () => {
   const stats = fs.readFileSync(path.join(root, 'main/cloudStats.ts'), 'utf8');
   const parse = fs.readFileSync(path.join(root, 'main/cloudParse.ts'), 'utf8');

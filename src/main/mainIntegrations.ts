@@ -1,0 +1,250 @@
+/**
+ * 外部集成：OBS 录像、Twitch 播报、HTTP overlay、只读内存侧车、密钥编解码。
+ */
+import { app, safeStorage } from 'electron';
+import * as fs from 'node:fs';
+import type { AppContext } from './mainContext';
+import {
+  OBS_STOP_DELAY_MS,
+  ObsClient,
+  obsClientConfigFromSettings,
+  obsEffectiveInGame,
+  obsProcessAllowsRecording,
+  obsRecordClientReady,
+  obsRecordShouldStart,
+  obsRecordShouldStop,
+  obsRecordShouldStopDelayed,
+  obsRecordTransition,
+  obsShouldClearAwaitingFresh,
+} from './obs';
+import { TwitchBot, twitchBotSyncArgs, twitchDeckShare } from './twitchBot';
+import {
+  HttpOverlayServer,
+  deckToOverlayJson,
+  overlayDeckFromTracker,
+  decodeHttpOverlayTokenFromDisk,
+  encodeHttpOverlayTokenForDisk,
+  httpOverlayListenLooksFailed,
+  httpOverlayListenPort,
+  httpOverlayPersistedToken,
+  httpOverlayShouldListen,
+  httpOverlayTokenFileBody,
+  httpOverlayTokenFileReadable,
+  httpOverlayTokenNeedsEncryptMigration,
+  httpOverlayTokenNeedsPersist,
+  HTTP_OVERLAY_READY_POLL_MS,
+} from './httpOverlay';
+import { MemoryReaderService } from './memoryReader';
+import {
+  wrapEncryptedSecret,
+  unwrapEncryptedSecret,
+  secretDecryptReady,
+  secretEncryptAvailable,
+} from './settings';
+import { writeFileAtomic } from './fsSafe';
+import { todayRecordFrom } from './matchRecord';
+import {
+  instancePresent,
+  hasActiveTimer,
+  processIsQuitting,
+  gameIsInProgress,
+  gameHasResult,
+  settingEnabled,
+  serviceWorkStillWanted,
+} from './overlayPolicy';
+
+export interface MainIntegrationsHost {
+  ctx: AppContext;
+  broadcast(): void;
+}
+
+let host: MainIntegrationsHost;
+
+export function initMainIntegrations(h: MainIntegrationsHost): void {
+  host = h;
+}
+
+/** 对局开始 StartRecord；对局结束且有 result 时延迟停录 */
+export function maybeObsRecord(): void {
+  try {
+    if (processIsQuitting(host.ctx.isQuitting)) return;
+    if (!obsRecordClientReady(settingEnabled(host.ctx.settings?.all.obsEnabled), host.ctx.obsClient)) {
+      host.ctx.lastInGame = gameIsInProgress(host.ctx.tracker?.gameVM());
+      return;
+    }
+    const game = host.ctx.tracker?.gameVM();
+    const trackerInGame = gameIsInProgress(game);
+    if (obsShouldClearAwaitingFresh(host.ctx.obsAwaitingFreshGameState, trackerInGame)) {
+      host.ctx.obsAwaitingFreshGameState = false;
+    }
+    const inGame = obsEffectiveInGame({
+      trackerInGame,
+      processAllowsRecording: obsProcessAllowsRecording(process.platform, host.ctx.hsProcessRunning),
+      awaitingFreshGameState: host.ctx.obsAwaitingFreshGameState,
+    });
+    const action = obsRecordTransition(host.ctx.lastInGame, inGame, gameHasResult(game));
+    if (obsRecordShouldStart(action)) {
+      if (hasActiveTimer(host.ctx.obsStopTimer)) {
+        clearTimeout(host.ctx.obsStopTimer);
+        host.ctx.obsStopTimer = null;
+      }
+      host.ctx.obsClient.startRecord();
+    } else if (obsRecordShouldStop(action)) {
+      if (hasActiveTimer(host.ctx.obsStopTimer)) clearTimeout(host.ctx.obsStopTimer);
+      const stop = () => {
+        host.ctx.obsStopTimer = null;
+        try {
+          host.ctx.obsClient?.stopRecord();
+        } catch (err) {
+          console.warn('[obs] stopRecord', err);
+        }
+      };
+      if (obsRecordShouldStopDelayed(action)) {
+        host.ctx.obsStopTimer = setTimeout(stop, OBS_STOP_DELAY_MS);
+      } else {
+        stop();
+      }
+    }
+    host.ctx.lastInGame = inGame;
+  } catch (err) {
+    console.warn('[obs] maybeObsRecord', err);
+  }
+}
+
+
+export function syncObsClient(): void {
+  try {
+    if (!instancePresent(host.ctx.obsClient)) {
+      host.ctx.obsClient = new ObsClient();
+      host.ctx.obsClient.onStatusChange = () => host.broadcast();
+    }
+    host.ctx.obsClient.configure(obsClientConfigFromSettings(host.ctx.settings.all));
+  } catch (err) {
+    console.warn('[obs] syncObsClient', err);
+  }
+}
+
+
+/** 今日战绩：按本地日历日过滤 matches.list() */
+export function todayRecord(): { w: number; l: number } {
+  return todayRecordFrom(host.ctx.matches.list());
+}
+
+
+export function syncTwitchBot(): void {
+  try {
+    if (!instancePresent(host.ctx.twitchBot)) {
+      host.ctx.twitchBot = new TwitchBot(
+        () => twitchDeckShare(host.ctx.tracker?.deckVM()),
+        () => todayRecord(),
+      );
+      host.ctx.twitchBot.setStatusListener(() => host.broadcast());
+    }
+    const twitch = twitchBotSyncArgs(host.ctx.settings.all);
+    host.ctx.twitchBot.sync(twitch.enabled, twitch.channel, twitch.oauth, twitch.nick);
+  } catch (err) {
+    console.warn('[twitch] syncTwitchBot', err);
+  }
+}
+
+
+export function overlayDeckJson() {
+  return deckToOverlayJson(overlayDeckFromTracker(host.ctx.tracker));
+}
+
+
+/**
+ * settings 密钥与 httpOverlay token 共用的 safeStorage 编解码（前缀 safeStorage:v1:）。
+ * encrypt：加密不可用返回 undefined（SettingsStore 对新密钥拒写；httpOverlay token 降级保留明文）。
+ * decrypt：非密文前缀 / 解密器不可用 / 解密失败一律 undefined，由调用方决定回退语义。
+ */
+export function encryptSecretForDisk(value: string): string | undefined {
+  if (!secretEncryptAvailable(safeStorage.isEncryptionAvailable())) return undefined;
+  return wrapEncryptedSecret(safeStorage.encryptString(value).toString('base64'));
+}
+
+
+export function decryptSecretFromDisk(value: string): string | undefined {
+  const payload = unwrapEncryptedSecret(value);
+  if (!secretDecryptReady(safeStorage.isEncryptionAvailable(), payload)) {
+    return undefined;
+  }
+  try {
+    return safeStorage.decryptString(Buffer.from(payload, 'base64'));
+  } catch {
+    return undefined;
+  }
+}
+
+
+export function syncHttpOverlay(): void {
+  try {
+    if (!instancePresent(host.ctx.httpOverlay)) {
+      let persistedRaw = '';
+      let persistedToken = '';
+      try {
+        persistedRaw = httpOverlayPersistedToken(
+          httpOverlayTokenFileReadable(host.ctx.httpOverlayTokenFile)
+            ? fs.readFileSync(host.ctx.httpOverlayTokenFile, 'utf8')
+            : '',
+        );
+        // 磁盘形态：safeStorage 密文（safeStorage:v1:）或旧明文；解不开视为无 token 重新生成
+        persistedToken = decodeHttpOverlayTokenFromDisk(persistedRaw, decryptSecretFromDisk);
+      } catch {
+        persistedToken = '';
+      }
+      const candidate = new HttpOverlayServer(persistedToken);
+      if (
+        httpOverlayTokenNeedsPersist(host.ctx.httpOverlayTokenFile, persistedToken, candidate.accessToken) ||
+        httpOverlayTokenNeedsEncryptMigration(
+          persistedRaw,
+          secretEncryptAvailable(safeStorage.isEncryptionAvailable()),
+        )
+      ) {
+        writeFileAtomic(
+          host.ctx.httpOverlayTokenFile,
+          httpOverlayTokenFileBody(
+            encodeHttpOverlayTokenForDisk(candidate.accessToken, encryptSecretForDisk),
+          ),
+        );
+      }
+      // token 已成功持久化后才发布实例；失败时下次 sync 会重新尝试。
+      host.ctx.httpOverlay = candidate;
+    }
+    if (!httpOverlayShouldListen(host.ctx.settings.all.httpOverlayEnabled)) {
+      host.ctx.httpOverlay.stop();
+      host.ctx.httpOverlayFailed = false;
+      return;
+    }
+    const port = httpOverlayListenPort(host.ctx.settings.all.httpOverlayPort);
+    host.ctx.httpOverlayFailed = false;
+    host.ctx.httpOverlay.lang = host.ctx.settings.all.lang;
+    host.ctx.httpOverlay.start(port, () => overlayDeckJson());
+    // listen 是异步的：短暂轮询后把失败/URL 刷到状态页
+    if (hasActiveTimer(host.ctx.httpOverlayReadyTimer)) clearTimeout(host.ctx.httpOverlayReadyTimer);
+    host.ctx.httpOverlayReadyTimer = setTimeout(() => {
+      host.ctx.httpOverlayReadyTimer = null;
+      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled)) return;
+      if (httpOverlayListenLooksFailed(host.ctx.httpOverlay?.failed, host.ctx.httpOverlay?.url)) {
+        host.ctx.httpOverlayFailed = true;
+        console.warn('[httpOverlay] port busy or listen failed:', port);
+      } else {
+        host.ctx.httpOverlayFailed = false;
+      }
+      host.broadcast();
+    }, HTTP_OVERLAY_READY_POLL_MS);
+  } catch (err) {
+    host.ctx.httpOverlayFailed = true;
+    console.warn('[httpOverlay] syncHttpOverlay', err);
+  }
+}
+
+
+export function syncMemoryReader(): void {
+  if (!instancePresent(host.ctx.memoryReader)) {
+    host.ctx.memoryReader = new MemoryReaderService({ allowBuildSidecar: !app.isPackaged });
+    host.ctx.memoryReader.onChange = () => host.broadcast();
+  }
+  host.ctx.memoryReader.setEnabled(settingEnabled(host.ctx.settings.all.memoryReaderEnabled));
+}
+
