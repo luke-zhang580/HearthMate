@@ -2100,3 +2100,9 @@ input[type='range']::-webkit-slider-thumb {
     scroll-behavior: auto !important;
   }
 }
+
+/* 卡牌履历渲染上限提示行 */
+.card-ledger-more {
+  color: var(--text-faint);
+  font-style: italic;
+}

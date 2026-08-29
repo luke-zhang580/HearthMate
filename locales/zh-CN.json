@@ -798,6 +798,7 @@
   "collection.hint": "来自卡组库与战绩已用牌，不是游戏收藏内存扫描。",
   "collection.meta": "{decks} 套卡组 · {matches} 局 · {n} 张卡",
   "collection.counts": "库 {decks} / 战绩 {matches}",
+  "collection.more": "还有 {n} 张未显示，请细化筛选",
   "collection.searchPh": "搜索履历",
   "collection.class": "职业",
   "collection.rarity": "稀有度",

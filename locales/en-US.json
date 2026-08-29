@@ -798,6 +798,7 @@
   "collection.hint": "Built from your saved decks and match history, not a live collection scan.",
   "collection.meta": "{decks} decks · {matches} matches · {n} cards",
   "collection.counts": "lib {decks} / matches {matches}",
+  "collection.more": "{n} more not shown — refine the filter",
   "collection.searchPh": "Search ledger",
   "collection.class": "Class",
   "collection.rarity": "Rarity",

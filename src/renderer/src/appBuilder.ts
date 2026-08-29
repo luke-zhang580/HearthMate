@@ -119,12 +119,21 @@ export async function renderCollection(force = false): Promise<void> {
     n: cards.length,
   });
   host.innerHTML = '';
-  for (const c of cards) {
+  // 渲染上限：卡牌履历过滤后仍可能上千行，一次性建 DOM 影响性能；超出提示细化筛选
+  const CARD_LEDGER_RENDER_CAP = 300;
+  const shown = cards.slice(0, CARD_LEDGER_RENDER_CAP);
+  for (const c of shown) {
     const row = document.createElement('div');
     row.className = 'card-row';
     row.dataset.cardId = c.cardId;
     row.textContent = `${c.cost} ${c.name} · ${fmt('collection.counts', { decks: c.fromDecks, matches: c.fromMatches })}`;
     host.append(row);
+  }
+  if (cards.length > shown.length) {
+    const more = document.createElement('div');
+    more.className = 'card-row card-ledger-more';
+    more.textContent = fmt('collection.more', { n: cards.length - shown.length });
+    host.append(more);
   }
 }
 
