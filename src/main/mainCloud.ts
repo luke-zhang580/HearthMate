@@ -257,16 +257,19 @@ export async function refreshCloudStats(): Promise<void> {
       host.ctx.metaStats.mergeExternal(constructed);
       host.ctx.cloudConstructedLoaded = true;
       host.ctx.cloudConstructedSelection = constructedSelection;
-      host.ctx.cloudStatsUpdatedAt = constructedSourceUpdatedAt;
-      host.ctx.cloudStatsFetchedAt = constructedFetchedAt;
     }
+    // 源自报与本地抓取时刻分开：前者可缺；后者在任一切片成功时必须有，否则状态页会永远「拉取中」。
+    host.ctx.cloudStatsUpdatedAt = constructedSourceUpdatedAt;
+    host.ctx.cloudStatsFetchedAt = constructedFetchedAt ?? svc.updatedAt;
     if (cloudFetchIncomplete(sizes)) {
       scheduleCloudStatsRetry();
     }
     host.broadcast();
-  } catch {
+  } catch (err) {
     if (!generationStillCurrent(generation, host.ctx.cloudRefreshGeneration)) return;
-    /* 静默：网络失败不影响主流程 */
+    console.warn('[cloud] refresh failed', err instanceof Error ? err.message : err);
+    scheduleCloudStatsRetry();
+    host.broadcast();
   }
 }
 

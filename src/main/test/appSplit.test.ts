@@ -92,3 +92,12 @@ test('cloudStats 解析层拆到 cloudParse（源码锁）', () => {
   assert.match(parse, /export function wilsonLowerBound/);
   assert.doesNotMatch(stats, /export function parseBgHeroStats/);
 });
+
+test('云统计状态页：抓取成功后不得因缺少源自报时间而停在拉取中', () => {
+  const main = fs.readFileSync(path.join(root, 'main/main.ts'), 'utf8');
+  const cloud = fs.readFileSync(path.join(root, 'main/mainCloud.ts'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'renderer/src/app.ts'), 'utf8');
+  assert.match(main, /cloudStatsFetchedAt:\s*appCtx\.cloudStatsFetchedAt/);
+  assert.match(cloud, /cloudStatsFetchedAt = constructedFetchedAt \?\? svc\.updatedAt/);
+  assert.match(app, /cloudStatsUpdatedAt \?\? hs\.cloudStatsFetchedAt/);
+});

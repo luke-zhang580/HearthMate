@@ -150,6 +150,7 @@ import {
   trinketsUnknownShouldShow,
   statusProcessKind,
   cloudStatusDegraded,
+  cloudStatusClock,
   obsStatusForeign,
   simUnsupportedI18nKey,
   handChipSlotLabel,
@@ -430,6 +431,9 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(statusProcessKind(false, true), 'err');
   assert.equal(statusProcessKind(true, true), 'ok');
   assert.equal(cloudStatusDegraded(true, true), true);
+  assert.equal(cloudStatusClock(1_700_000_000_000, 1_800_000_000_000), 1_700_000_000_000);
+  assert.equal(cloudStatusClock(undefined, 1_800_000_000_000), 1_800_000_000_000);
+  assert.equal(cloudStatusClock(undefined, undefined), undefined);
   assert.equal(obsStatusForeign(true, true, true), true);
   assert.equal(simUnsupportedI18nKey('anomaly'), 'bg.simUnsupported.anomaly');
   assert.equal(simUnsupportedI18nKey('nope'), 'bg.simUnsupported.unknown');

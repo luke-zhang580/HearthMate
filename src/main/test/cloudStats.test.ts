@@ -31,6 +31,7 @@ import {
   parseConstructedArchetypes,
   parseConstructedCardStats,
   payloadSourceUpdatedAt,
+  earliestSourceUpdatedAt,
   pickConstructedSliceRows,
   constructedDeckCardIds,
   constructedMulliganSliceFrom,
@@ -69,6 +70,8 @@ test('payloadSourceUpdatedAt: 数据源时间与本地抓取时间可独立解�
   );
   assert.equal(payloadSourceUpdatedAt({ lastUpdated: 1_700_000_000 }), 1_700_000_000_000);
   assert.equal(payloadSourceUpdatedAt({}), undefined);
+  assert.equal(earliestSourceUpdatedAt(undefined, 50, 20, undefined), 20);
+  assert.equal(earliestSourceUpdatedAt(undefined, undefined), undefined);
 });
 
 test('parseBgHeroStats: averagePosition + top1/top4 from placementDistribution', () => {
@@ -797,6 +800,36 @@ test('CloudStatsService：构筑 overview 与明细走同一天梯切片，overv
   }
   // overview 与 constructedArchetypes 复用同一 URL/缓存键，不应重复拉取
   assert.equal(urls.filter((u) => u.includes('overview-from-hourly')).length, 1);
+});
+
+test('CloudStatsService：构筑明细无 lastUpdated 时仍采用 overview 源自报时间', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-no-detail-ts-'));
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        return new Response(
+          JSON.stringify({
+            lastUpdated: '2026-08-23T05:59:58.000Z',
+            archetypeStats: [{ id: 7, name: 'tempo-rogue', winrate: 0.55, totalGames: 200 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          cardsData: [{ cardId: 'EX1_012', drawn: 80, drawnThenWin: 44 }],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  const cards = await svc.getConstructedCardStats();
+  assert.ok(cards);
+  assert.equal(cards!.EX1_012?.wr, 55);
+  assert.equal(svc.constructedSourceUpdatedAt, Date.parse('2026-08-23T05:59:58.000Z'));
+  assert.ok(svc.constructedUpdatedAt);
+  assert.notEqual(svc.constructedUpdatedAt, svc.constructedSourceUpdatedAt);
 });
 
 test('CloudStatsService：并发消费者共享同一 overview 在途请求', async () => {

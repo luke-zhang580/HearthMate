@@ -238,6 +238,17 @@ internal static class ProcessFinder
         {
             try
             {
+                // 启动期不要碰进程：战网「正在运行炉石传说」时 Unity 仍在加载。
+                // 闪屏已经有主窗口，所以不能只看 MainWindowHandle；进程活满 8s 且有窗口再附着。
+                TimeSpan age;
+                try { age = DateTime.Now - p.StartTime; }
+                catch { continue; }
+                if (age.TotalSeconds < 8) continue;
+                IntPtr hwnd;
+                try { hwnd = p.MainWindowHandle; }
+                catch { hwnd = IntPtr.Zero; }
+                if (hwnd == IntPtr.Zero) continue;
+
                 using (var mem = new ProcMem(p.Id))
                 {
                     ModuleInfo found;
@@ -424,6 +435,19 @@ internal sealed class ClassInfo
 
 internal static class MonoImage
 {
+    /// <summary>只有这些类需要字段表；其余只扫名字定位，避免启动期对上万类型做字段探针把 Unity 拖死。</summary>
+    static readonly HashSet<string> FieldsWanted = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "SceneMgr", "NetCache", "NetCacheMedalInfo", "MedalInfo",
+        "NetCacheBaconRatingInfo", "GameState",
+        "DraftDisplay", "DraftManager", "ArenaDraftManager",
+    };
+
+    static bool WantFields(string name)
+    {
+        return name != null && FieldsWanted.Contains(name);
+    }
+
     public static Dictionary<string, ClassInfo> LoadClasses(ProcMem mem, IntPtr image, MonoOffsets off)
     {
         var byName = new Dictionary<string, ClassInfo>(StringComparer.Ordinal);
@@ -442,8 +466,9 @@ internal static class MonoImage
             while (def != IntPtr.Zero)
             {
                 ClassInfo ci;
-                if (TryReadClass(mem, def, off, out ci))
+                if (TryReadClass(mem, def, off, out ci) && WantFields(ci.Name))
                 {
+                    // 非白名单类不进字典：空 Fields 会挡住 HsArena 里按需 TryBuildClass。
                     if (!string.IsNullOrEmpty(ci.Name) && !byName.ContainsKey(ci.Name))
                         byName[ci.Name] = ci;
                     if (!string.IsNullOrEmpty(ci.FullName) && !byName.ContainsKey(ci.FullName))
@@ -466,6 +491,7 @@ internal static class MonoImage
         if (!mem.TryReadAscii(namePtr, out name) || string.IsNullOrEmpty(name)) return false;
         mem.TryReadAscii(nsPtr, out ns);
         if (ns == null) ns = "";
+        if (!WantFields(name)) return false;
 
         IntPtr runtimeInfo;
         mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionRuntimeInfo), out runtimeInfo);
@@ -1051,7 +1077,7 @@ internal static class HsArena
         values = null;
         IntPtr items;
         int size;
-        if (!TryListItems(mem, listObj, off, minSize, maxSize, out items, out size)) return false;
+        if (!TryListContents(mem, listObj, off, minSize, maxSize, out items, out size)) return false;
         var acc = new List<int>(size);
         for (int i = 0; i < size; i++)
         {
@@ -1372,7 +1398,7 @@ internal static class HsData
 internal static class SidecarInfo
 {
     /// <summary>侧车协议/实现版本。无握手行的历史构建视为 0.1.x；输出协议变化时递增。</summary>
-    public const string Version = "0.5.0";
+    public const string Version = "0.5.1";
     /// <summary>内置 Mono 结构偏移方案：Unity 2019/20 与 2021/22 两套 x64 启发式（见 MonoOffsets）。</summary>
     public const string OffsetsSchema = "unity2019-22/v1";
     /// <summary>能力清单：快照可能出现的关键字段。</summary>
@@ -1405,6 +1431,31 @@ internal static class Snapshot
     {
         _criticalNullStreak = 0;
         _diagSent = false;
+    }
+
+    static Dictionary<string, ClassInfo> _classCache;
+    static IntPtr _classCacheImage;
+    static int _classCachePid;
+
+    static void ClearClassCache()
+    {
+        _classCache = null;
+        _classCacheImage = IntPtr.Zero;
+        _classCachePid = 0;
+    }
+
+    static Dictionary<string, ClassInfo> LoadClassesCached(ProcMem mem, IntPtr image, MonoOffsets used, int pid)
+    {
+        if (_classCache != null
+            && _classCachePid == pid
+            && _classCacheImage == image
+            && _classCache.ContainsKey("SceneMgr"))
+            return _classCache;
+        var loaded = MonoImage.LoadClasses(mem, image, used);
+        _classCache = loaded;
+        _classCacheImage = image;
+        _classCachePid = pid;
+        return loaded;
     }
 
     static bool HasAnyPackage(string[][] packages)
@@ -1482,6 +1533,7 @@ internal static class Snapshot
             {
                 // 未连接：不属于偏移问题，复位诊断（下次连接重新观察）
                 ResetDiag();
+                ClearClassCache();
                 sb.Append('}');
                 return sb.ToString();
             }
@@ -1547,7 +1599,7 @@ internal static class Snapshot
                 {
                     try
                     {
-                        var classes = MonoImage.LoadClasses(mem, image, used);
+                        var classes = LoadClassesCached(mem, image, used, pid);
                         sb.Append(",\"classCount\":").Append(classes.Count);
                         int? scene;
                         string rankJson;
@@ -1685,15 +1737,23 @@ internal static class Program
                     snap = Snapshot.Err(ex.Message);
                     Console.WriteLine(snap);
                 }
-                // 选秀界面加快到 200ms，其余保持 2s
+                // 默认 2s。启动期/偏移未读到切勿提到 300ms：全量扫类表会把 Unity 卡在战网「正在运行」。
                 int ticks = 20;
-                if (snap != null && snap.IndexOf("\"attached\":true", StringComparison.Ordinal) >= 0)
-                    ticks = 3;
+                bool attached = snap != null && snap.IndexOf("\"attached\":true", StringComparison.Ordinal) >= 0;
+                bool hasCritical = snap != null && (
+                    snap.IndexOf("\"scene\":", StringComparison.Ordinal) >= 0
+                    || snap.IndexOf("\"rank\":", StringComparison.Ordinal) >= 0
+                    || snap.IndexOf("\"bgRating\":", StringComparison.Ordinal) >= 0
+                    || snap.IndexOf("\"arenaDraft\"", StringComparison.Ordinal) >= 0);
+                bool suspect = snap != null && snap.IndexOf("\"diag\":\"offsets-suspect\"", StringComparison.Ordinal) >= 0;
+                if (attached && hasCritical) ticks = 10;
                 if (snap != null && (
                     snap.IndexOf("\"arenaDraft\"", StringComparison.Ordinal) >= 0
                     || snap.IndexOf("\"hoverCard\"", StringComparison.Ordinal) >= 0
                     || snap.IndexOf("\"scene\":8", StringComparison.Ordinal) >= 0))
                     ticks = 2;
+                if (!hasCritical) ticks = 20;
+                if (suspect) ticks = 50;
                 for (int i = 0; i < ticks && !_exit; i++)
                     Thread.Sleep(100);
             }

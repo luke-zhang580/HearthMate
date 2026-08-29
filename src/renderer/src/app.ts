@@ -415,16 +415,19 @@ function renderStatus(): void {
   if (state.settings.cloudStatsEnabled) {
     if (state.cloud?.degraded) {
       setV('#st-cloud', t('status.cloudStats.degraded'), 'err');
-    } else if (hs.cloudStatsUpdatedAt) {
-      setV(
-        '#st-cloud',
-        fmt('status.cloudStats.on', {
-          t: new Date(hs.cloudStatsUpdatedAt).toLocaleString(state.lang),
-        }),
-        'ok',
-      );
     } else {
-      setV('#st-cloud', t('status.cloudStats.pending'), 'warn');
+      const cloudClock = hs.cloudStatsUpdatedAt ?? hs.cloudStatsFetchedAt;
+      if (cloudClock) {
+        setV(
+          '#st-cloud',
+          fmt('status.cloudStats.on', {
+            t: new Date(cloudClock).toLocaleString(state.lang),
+          }),
+          'ok',
+        );
+      } else {
+        setV('#st-cloud', t('status.cloudStats.pending'), 'warn');
+      }
     }
   } else {
     setV('#st-cloud', t('status.cloudStats.off'), '');
@@ -524,7 +527,7 @@ function positionMainPop(anchor: HTMLElement): void {
   if (y < 8) y = 8;
   mainCardPop.style.left = `${x}px`;
   mainCardPop.style.top = `${y}px`;
-}
+}
 
 /** 空输入/无数据时禁用对应按钮，避免无反馈点击 */
 function syncActionButtons(): void {
@@ -711,7 +714,7 @@ const BUILDER_HERO_ID: Record<string, string> = {
   PRIEST: 'HERO_09',
   DEMONHUNTER: 'HERO_10',
   DEATHKNIGHT: 'HERO_11',
-};
+};
 
 let pendingClipboardCode = '';
 

@@ -752,6 +752,8 @@ export interface HsVM {
   httpOverlayReady?: boolean;
   /** Firestone 数据源自报更新时间（epoch ms）；未提供时缺省，不能用抓取时间冒充 */
   cloudStatsUpdatedAt?: number;
+  /** 本地最近一次成功抓取时间；状态页用它判断拉取完成，与 sourced 时间分开 */
+  cloudStatsFetchedAt?: number;
   /** 实验性只读内存侧车状态；未启用时缺省 */
   memReader?: {
     attached: boolean;

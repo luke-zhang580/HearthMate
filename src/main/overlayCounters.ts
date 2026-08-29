@@ -937,6 +937,20 @@ export function cloudStatusDegraded(enabled: boolean, degraded?: boolean): boole
   return enabled && !!degraded;
 }
 
+/** 状态行时钟：优先数据源自报；缺省时用本地抓取时刻，避免成功后永远「拉取中」。 */
+export function cloudStatusClock(
+  sourceUpdatedAt?: number,
+  fetchedAt?: number,
+): number | undefined {
+  if (sourceUpdatedAt != null && Number.isFinite(sourceUpdatedAt) && sourceUpdatedAt > 0) {
+    return sourceUpdatedAt;
+  }
+  if (fetchedAt != null && Number.isFinite(fetchedAt) && fetchedAt > 0) {
+    return fetchedAt;
+  }
+  return undefined;
+}
+
 export function obsStatusForeign(
   enabled: boolean,
   connected?: boolean,

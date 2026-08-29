@@ -997,6 +997,17 @@ export interface LoadedEndpoint {
   sourceUpdatedAt?: number;
 }
 
+/** 已有源自报时间取最早；缺报端点不否决（构筑明细通常无 lastUpdated）。 */
+export function earliestSourceUpdatedAt(
+  ...times: Array<number | undefined>
+): number | undefined {
+  let min: number | undefined;
+  for (const t of times) {
+    if (t != null && Number.isFinite(t) && t > 0 && (min === undefined || t < min)) min = t;
+  }
+  return min;
+}
+
 export function payloadSourceUpdatedAt(json: unknown): number | undefined {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return undefined;
   const raw = (json as { lastUpdated?: unknown }).lastUpdated;

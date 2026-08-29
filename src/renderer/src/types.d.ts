@@ -1029,8 +1029,10 @@ interface AppState {
     twitchConnected?: boolean;
     /** OBS 浏览器源 HTTP 服务是否就绪；地址经 getHttpOverlayUrl 拉取 */
     httpOverlayReady?: boolean;
-    /** Firestone 公开统计最近成功更新时间（epoch ms） */
+    /** Firestone 数据源自报更新时间（epoch ms）；未提供时缺省 */
     cloudStatsUpdatedAt?: number;
+    /** 本地最近一次成功抓取时间；有此值即表示拉取已完成 */
+    cloudStatsFetchedAt?: number;
     /** 实验性只读内存侧车状态；未启用时缺省 */
     memReader?: {
       attached: boolean;

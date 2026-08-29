@@ -40,6 +40,7 @@ import {
   constructedDeckCardIds,
   pickConstructedSliceRows,
   payloadSourceUpdatedAt,
+  earliestSourceUpdatedAt,
   isValidBgHeroPayload,
   isValidArenaMatchPayload,
   isValidArenaDiscoverPayload,
@@ -113,6 +114,7 @@ export {
   pickConstructedSliceRows,
   parseConstructedCardStats,
   payloadSourceUpdatedAt,
+  earliestSourceUpdatedAt,
   parseArenaDiscoverPool,
   type BgHeroCloudStat,
   type ArenaCardCloudStat,
@@ -779,17 +781,10 @@ export class CloudStatsService {
     const coverage = details.length / top.length;
     const freshCoverage = details.filter((item) => item.fresh).length / top.length;
     const fetchedAt = Math.min(overviewResult.fetchedAt, ...details.map((item) => item.fetchedAt));
-    const sourceTimes = [
+    const sourceUpdatedAt = earliestSourceUpdatedAt(
       overviewResult.sourceUpdatedAt,
       ...details.map((item) => item.sourceUpdatedAt),
-    ];
-    const completeSourceTimes = sourceTimes.filter(
-      (value): value is number => value != null && Number.isFinite(value),
     );
-    const sourceUpdatedAt =
-      completeSourceTimes.length === sourceTimes.length
-        ? Math.min(...completeSourceTimes)
-        : undefined;
 
     if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) {
       if (aggregateEnvelope && staleAggregate) {
@@ -839,7 +834,10 @@ export class CloudStatsService {
         }
         if (selected.detail.fresh && isValidConstructedCardMap(selectedMap)) {
           this.constructedUpdatedAt = selected.detail.fetchedAt;
-          this.constructedSourceUpdatedAt = selected.detail.sourceUpdatedAt;
+          this.constructedSourceUpdatedAt = earliestSourceUpdatedAt(
+            selected.detail.sourceUpdatedAt,
+            overviewResult.sourceUpdatedAt,
+          );
           select({
             aggregate: false,
             archetypeId: selected.detail.id,

@@ -468,6 +468,7 @@ function buildState(): AppState {
         httpOverlayListenReady(appCtx.httpOverlayFailed, appCtx.httpOverlay?.url),
       ),
       cloudStatsUpdatedAt: appCtx.cloudStatsUpdatedAt,
+      cloudStatsFetchedAt: appCtx.cloudStatsFetchedAt,
       memReader: whenEnabled(
         appCtx.settings.all.memoryReaderEnabled,
         memoryReaderStateOrDetached(appCtx.memoryReader?.current),
