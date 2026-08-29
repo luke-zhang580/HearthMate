@@ -5,7 +5,12 @@
 import { currentState } from './shared/context.js';
 import { t, fmt, tOr } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
-import { restoreScrollTop, makeTileLazyLoader, onAsync, type TileLazyLoader } from './shared/dom.js';
+import {
+  restoreScrollTop,
+  makeTileLazyLoader,
+  onAsync,
+  type TileLazyLoader,
+} from './shared/dom.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 
 export interface OverlayBgHost {

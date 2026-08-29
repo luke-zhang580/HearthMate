@@ -117,9 +117,30 @@ function rankedMatchLines(): string[] {
 
 function loadFakeCards(db: CardsDb): void {
   db.loadFromArray([
-    { id: 'TB_BaconShop_HERO_01', dbfId: 58001, name: '假战棋英雄甲', cost: 0, type: 'HERO', cardClass: 'NEUTRAL' },
-    { id: 'TB_BaconShop_HERO_02', dbfId: 58002, name: '假战棋英雄乙', cost: 0, type: 'HERO', cardClass: 'NEUTRAL' },
-    { id: 'BG21_HERO_000', dbfId: 58003, name: '假战棋英雄丙', cost: 0, type: 'HERO', cardClass: 'NEUTRAL' },
+    {
+      id: 'TB_BaconShop_HERO_01',
+      dbfId: 58001,
+      name: '假战棋英雄甲',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'NEUTRAL',
+    },
+    {
+      id: 'TB_BaconShop_HERO_02',
+      dbfId: 58002,
+      name: '假战棋英雄乙',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'NEUTRAL',
+    },
+    {
+      id: 'BG21_HERO_000',
+      dbfId: 58003,
+      name: '假战棋英雄丙',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'NEUTRAL',
+    },
     { id: 'HERO_08', dbfId: 8, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' },
     { id: 'HERO_01', dbfId: 7, name: 'Garrosh', cost: 0, type: 'HERO', cardClass: 'WARRIOR' },
   ]);

@@ -115,9 +115,7 @@ export function hsProcessErrorShouldAnnounce(alreadyErrored: boolean): boolean {
   return !alreadyErrored;
 }
 
-export function hsProcessExecFailed<T extends object>(
-  error: T | null | undefined,
-): error is T {
+export function hsProcessExecFailed<T extends object>(error: T | null | undefined): error is T {
   return !!error;
 }
 

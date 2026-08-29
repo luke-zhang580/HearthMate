@@ -25,21 +25,34 @@ import {
 
 /** 用 node:crypto 独立计算期望值（与实现对照） */
 function expectedAuth(password: string, salt: string, challenge: string): string {
-  const secret = createHash('sha256').update(password + salt, 'utf8').digest('base64');
-  return createHash('sha256').update(secret + challenge, 'utf8').digest('base64');
+  const secret = createHash('sha256')
+    .update(password + salt, 'utf8')
+    .digest('base64');
+  return createHash('sha256')
+    .update(secret + challenge, 'utf8')
+    .digest('base64');
 }
 
 test('obsAuthString: 简单向量（写死期望值）', () => {
   // password=test, salt=salt, challenge=challenge — 由 node:crypto 预计算
-  assert.equal(obsAuthString('test', 'salt', 'challenge'), 'e8+6Scly80/OsQGEYK6+RY6JrukPbvA3qve+QIjpdno=');
-  assert.equal(obsAuthString('test', 'salt', 'challenge'), expectedAuth('test', 'salt', 'challenge'));
+  assert.equal(
+    obsAuthString('test', 'salt', 'challenge'),
+    'e8+6Scly80/OsQGEYK6+RY6JrukPbvA3qve+QIjpdno=',
+  );
+  assert.equal(
+    obsAuthString('test', 'salt', 'challenge'),
+    expectedAuth('test', 'salt', 'challenge'),
+  );
 });
 
 test('obsAuthString: 协议文档示例盐/挑战（写死期望值）', () => {
   const password = 'supersecretpassword';
   const salt = 'lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=';
   const challenge = '+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY=';
-  assert.equal(obsAuthString(password, salt, challenge), '1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4=');
+  assert.equal(
+    obsAuthString(password, salt, challenge),
+    '1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4=',
+  );
   assert.equal(obsAuthString(password, salt, challenge), expectedAuth(password, salt, challenge));
 });
 
@@ -267,12 +280,15 @@ test('ObsClient: 新配置会取消旧端点的延迟重试', async () => {
       generation: number,
       delayMs: number,
     ) => void;
-    applyConfiguration: (opts: {
-      enabled: boolean;
-      url: string;
-      password: string;
-      allowRemote: boolean;
-    }, generation?: number) => Promise<void>;
+    applyConfiguration: (
+      opts: {
+        enabled: boolean;
+        url: string;
+        password: string;
+        allowRemote: boolean;
+      },
+      generation?: number,
+    ) => Promise<void>;
   };
   raw.configureGeneration = 1;
   const applied: string[] = [];
@@ -326,9 +342,11 @@ test('ObsClient: GetRecordStatus 超时时仍为自有/目标录像安排重试'
 
 test('ObsClient: settle 不停止非自有录像且冻结期间拒绝迟发 Start', async () => {
   const client = new ObsClient();
-  let resolveStatus!: (
-    value: { ok: boolean; received: boolean; data?: Record<string, unknown> },
-  ) => void;
+  let resolveStatus!: (value: {
+    ok: boolean;
+    received: boolean;
+    data?: Record<string, unknown>;
+  }) => void;
   const delayedStatus = new Promise<{
     ok: boolean;
     received: boolean;
@@ -354,9 +372,7 @@ test('ObsClient: settle 不停止非自有录像且冻结期间拒绝迟发 Star
   const calls: string[] = [];
   raw.sendRequest = async (type) => {
     calls.push(type);
-    return type === 'GetRecordStatus'
-      ? delayedStatus
-      : { ok: true, received: true };
+    return type === 'GetRecordStatus' ? delayedStatus : { ok: true, received: true };
   };
 
   void raw.reconcileRecording();
@@ -574,7 +590,11 @@ test('obsEffectiveInGame：Windows 无进程 / 等新对局都不算可录', () 
   assert.equal(obsProcessAllowsRecording('win32', true), true);
   assert.equal(obsProcessAllowsRecording('linux', false), true);
   assert.deepEqual(
-    obsClientConfigFromSettings({ obsEnabled: true, obsUrl: 'ws://127.0.0.1:4455', obsPassword: 'p' }),
+    obsClientConfigFromSettings({
+      obsEnabled: true,
+      obsUrl: 'ws://127.0.0.1:4455',
+      obsPassword: 'p',
+    }),
     { enabled: true, url: 'ws://127.0.0.1:4455', password: 'p' },
   );
   assert.deepEqual(
@@ -683,7 +703,11 @@ test('ObsClient: 本端认领的录像不算他人录像；断线/停录求清�
   raw.recordingEndpoint = raw.url;
   raw.sendRequest = async () => ({ ok: true, received: true, data: { outputActive: true } });
   await raw.reconcileRecordingOnce();
-  assert.equal(client.isForeignRecording, false, 'StartRecord 在途收敛为本端所有权，不误报他人录像');
+  assert.equal(
+    client.isForeignRecording,
+    false,
+    'StartRecord 在途收敛为本端所有权，不误报他人录像',
+  );
   client.disconnect();
 
   // foreign 态在停录意图（desiredRecording=false）下撤销：提示只在"想录却录不上"时有意义

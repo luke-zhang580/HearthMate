@@ -12,10 +12,7 @@ import {
 test('arenaRunScoreAvg：优先 projectedDeckScore', () => {
   assert.equal(arenaRunScoreAvg([]), undefined);
   assert.equal(
-    arenaRunScoreAvg([
-      { projectedDeckScore: 55, rankScore: 10 },
-      { rankScore: 45 },
-    ]),
+    arenaRunScoreAvg([{ projectedDeckScore: 55, rankScore: 10 }, { rankScore: 45 }]),
     50,
   );
 });
@@ -37,7 +34,10 @@ test('arenaSeasonRecap / highWins', () => {
   assert.equal(recap.startTs, start);
   assert.equal(arenaHighWinRuns([{ wins: 10 }, { wins: 9 }]).length, 1);
   const patchNow = Date.parse('2026-08-02T00:00:00Z');
-  assert.equal(arenaPatchDateMs('2026-08-01T00:00:00Z', patchNow), Date.parse('2026-08-01T00:00:00Z'));
+  assert.equal(
+    arenaPatchDateMs('2026-08-01T00:00:00Z', patchNow),
+    Date.parse('2026-08-01T00:00:00Z'),
+  );
   assert.equal(arenaPatchDateMs('not-a-date', patchNow), undefined);
   assert.equal(arenaPatchDateMs('2099-01-01T00:00:00Z', patchNow), undefined);
 });

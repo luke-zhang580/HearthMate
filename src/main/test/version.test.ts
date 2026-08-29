@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { githubReleaseTagName, githubReleasesFetchHeaders, githubReleasesLatestUrl, githubReleaseFetchOk, githubReleaseShouldNotify, isNewerVersion, newerReleaseTag, readPackageVersion, UPDATE_CHECK_DELAY_MS, updateCheckAllowed, updateSourceConfigured } from '../version';
+import {
+  githubReleaseTagName,
+  githubReleasesFetchHeaders,
+  githubReleasesLatestUrl,
+  githubReleaseFetchOk,
+  githubReleaseShouldNotify,
+  isNewerVersion,
+  newerReleaseTag,
+  readPackageVersion,
+  UPDATE_CHECK_DELAY_MS,
+  updateCheckAllowed,
+  updateSourceConfigured,
+} from '../version';
 
 test('isNewerVersion：核心版本数字比较', () => {
   assert.equal(isNewerVersion('1.2.4', '1.2.3'), true);
@@ -48,7 +60,10 @@ test('newerReleaseTag：GitHub tag 新于本地才返回 v 前缀版本', () => 
 });
 
 test('githubReleasesLatestUrl：只放行 owner/repo', () => {
-  assert.equal(githubReleasesLatestUrl('owner/hearthmate'), 'https://api.github.com/repos/owner/hearthmate/releases/latest');
+  assert.equal(
+    githubReleasesLatestUrl('owner/hearthmate'),
+    'https://api.github.com/repos/owner/hearthmate/releases/latest',
+  );
   assert.equal(githubReleasesLatestUrl(''), undefined);
   assert.equal(githubReleasesLatestUrl('  '), undefined);
   assert.equal(githubReleasesLatestUrl('https://evil.example/x'), undefined);
@@ -61,7 +76,10 @@ test('githubReleasesLatestUrl：只放行 owner/repo', () => {
   assert.equal(githubReleaseTagName([]), undefined);
   assert.equal(updateCheckAllowed('https://api.github.com/repos/o/r/releases/latest', true), true);
   assert.equal(updateCheckAllowed(undefined, true), false);
-  assert.equal(updateCheckAllowed('https://api.github.com/repos/o/r/releases/latest', false), false);
+  assert.equal(
+    updateCheckAllowed('https://api.github.com/repos/o/r/releases/latest', false),
+    false,
+  );
   assert.equal(githubReleaseFetchOk(true), true);
   assert.equal(githubReleaseFetchOk(false), false);
   assert.equal(githubReleaseShouldNotify('v1.0.0'), true);

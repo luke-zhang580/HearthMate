@@ -37,7 +37,12 @@ export function arenaPatchDateMs(date: string | undefined, now: number): number 
 }
 
 export function arenaSeasonStartTs(now: number, patchDateMs?: number): number {
-  if (patchDateMs != null && Number.isFinite(patchDateMs) && patchDateMs > 0 && patchDateMs <= now) {
+  if (
+    patchDateMs != null &&
+    Number.isFinite(patchDateMs) &&
+    patchDateMs > 0 &&
+    patchDateMs <= now
+  ) {
     return patchDateMs;
   }
   return now - 30 * 24 * 60 * 60 * 1000;
@@ -72,7 +77,10 @@ export function arenaSeasonRecap<
   return out;
 }
 
-export function arenaHighWinRuns<T extends { wins: number }>(runs: readonly T[], minWins = 10): T[] {
+export function arenaHighWinRuns<T extends { wins: number }>(
+  runs: readonly T[],
+  minWins = 10,
+): T[] {
   return runs.filter((r) => r.wins >= minWins);
 }
 

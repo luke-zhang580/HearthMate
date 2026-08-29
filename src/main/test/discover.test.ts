@@ -15,11 +15,17 @@ test('discover helpers：只展示 GENERAL 且有候选', () => {
   assert.equal(discoverIsGeneral('MULLIGAN'), false);
   assert.equal(discoverShouldShow(null, true), false);
   assert.equal(
-    discoverShouldShow({ id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] }, true),
+    discoverShouldShow(
+      { id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] },
+      true,
+    ),
     true,
   );
   assert.equal(
-    discoverShouldShow({ id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] }, false),
+    discoverShouldShow(
+      { id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] },
+      false,
+    ),
     false,
   );
 });

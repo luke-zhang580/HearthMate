@@ -298,7 +298,10 @@ export class Tracker implements BgHost, CsHost {
 
   /** LogWatcher 分块回放完整结束后才允许清理；中间块不得重置 parser/sourceKey。 */
   finishPowerCatchup(): void {
-    if ((this.scene && this.scene !== 'GAMEPLAY') || (!this.cs.game.inGame && this.cs.game.result)) {
+    if (
+      (this.scene && this.scene !== 'GAMEPLAY') ||
+      (!this.cs.game.inGame && this.cs.game.result)
+    ) {
       this.clearAfterGame();
     }
     this.onChange();
@@ -848,7 +851,8 @@ export class Tracker implements BgHost, CsHost {
   }
   private handleGameEvent(ev: PowerEvent): void {
     this.csOps.handleGameEvent(ev);
-  }
+  }
+
   private beginSecretAction(): void {
     this.csOps.beginSecretAction();
   }
@@ -898,7 +902,7 @@ export class Tracker implements BgHost, CsHost {
   }
   private constructedFormat(): CardPoolFormat {
     return this.csOps.constructedFormat();
-  }
+  }
 
   private sideGraveVM(map: Map<string, GraveEntry>): GraveCardVM[] {
     return sideGraveVM(map, (id) => this.cardsDb.get(id));
@@ -1019,8 +1023,12 @@ export class Tracker implements BgHost, CsHost {
     const oppOverloadLocked = this.cs.overloadLocked.get(oppPid) ?? 0;
     const myHeroPower = this.cs.heroPowerUsed.get(this.cs.myPlayerId) ?? 0;
     const oppHeroPower = this.cs.heroPowerUsed.get(oppPid) ?? 0;
-    const myTribes = uniqueMinionRaces(this.cs.myPlayed.keys(), (id) => this.cardsDb.getByAlias(id));
-    const oppTribes = uniqueMinionRaces(this.cs.oppPlayed.keys(), (id) => this.cardsDb.getByAlias(id));
+    const myTribes = uniqueMinionRaces(this.cs.myPlayed.keys(), (id) =>
+      this.cardsDb.getByAlias(id),
+    );
+    const oppTribes = uniqueMinionRaces(this.cs.oppPlayed.keys(), (id) =>
+      this.cardsDb.getByAlias(id),
+    );
     const myCthunAtk = this.cs.cthunAtkBuff.get(this.cs.myPlayerId) ?? 0;
     const myCthunHp = this.cs.cthunHpBuff.get(this.cs.myPlayerId) ?? 0;
     const oppCthunAtk = this.cs.cthunAtkBuff.get(oppPid) ?? 0;
@@ -1397,7 +1405,7 @@ export class Tracker implements BgHost, CsHost {
       if (has(this.cardsDb.getByDbf(e.dbfId))) return true;
     }
     return false;
-  }
+  }
 
   bgVM(): BgVM | null {
     return this.bgOps.bgVM();
@@ -1477,13 +1485,15 @@ export class Tracker implements BgHost, CsHost {
   }
   private oppDbfOf(cardId: string): number | null {
     return this.csOps.oppDbfOf(cardId);
-  }
+  }
+
   private oppDecRemaining(cardId: string): void {
     this.csOps.oppDecRemaining(cardId);
-  }
+  }
+
   private decRemaining(cardId: string): void {
     this.csOps.decRemaining(cardId);
-  }
+  }
 
   private applyActiveDeck(): void {
     const auto = this.autoCandidate();
@@ -1604,7 +1614,7 @@ export class Tracker implements BgHost, CsHost {
       }
       dec(cardId, 1);
     }
-  }
+  }
 
   /** 把已打牌 Map 转成战绩条目（name 在记录时刻从卡库补齐） */
   private playedList(map: Map<string, number>): { cardId: string; name: string; count: number }[] {
@@ -1756,7 +1766,8 @@ export class Tracker implements BgHost, CsHost {
   }
 
   deckVM(): DeckVM | null {
-    const hasLiveHand = this.cs.game.inGame && (this.cs.myHand.size > 0 || this.cs.mySecretCards.size > 0);
+    const hasLiveHand =
+      this.cs.game.inGame && (this.cs.myHand.size > 0 || this.cs.mySecretCards.size > 0);
     if (this.activeSource === 'none' && this.entries.size === 0 && !hasLiveHand) return null;
     const cards: CardVM[] = [];
     for (const e of this.entries.values()) {
@@ -1892,7 +1903,8 @@ export class Tracker implements BgHost, CsHost {
       source: this.activeSource,
       code: this.activeCode ?? undefined,
       ...(heroDbf ? { heroDbf } : {}),
-      totalRemaining: this.cs.game.inGame || this.cs.game.result ? this.cs.counts.myDeck : sumRemaining,
+      totalRemaining:
+        this.cs.game.inGame || this.cs.game.result ? this.cs.counts.myDeck : sumRemaining,
       handSize: this.cs.counts.myHand,
       cards,
       createdCards,
@@ -2286,7 +2298,7 @@ export class Tracker implements BgHost, CsHost {
     unknownCount?: number;
   } {
     return mixtapeOracleCards(this.cs.oppPlayed, (id) => this.cardsDb.get(id));
-  }
+  }
 
   /** 持有期间施放的法术。Sivara / Tidepool 最多 3 张；Hedra / Mantle Shaper 不封顶。
    * 手里还有同名实体时只看手里（避免场上 beingPlayed 旧账盖住弹回/新入手的空列表）；
@@ -2585,7 +2597,8 @@ export class Tracker implements BgHost, CsHost {
     return {
       ...this.cs.game,
       myClass: this.classOfPlayer(this.cs.myPlayerId),
-      turnStartedAt: this.cs.game.inGame && this.cs.turnStartWall > 0 ? this.cs.turnStartWall : undefined,
+      turnStartedAt:
+        this.cs.game.inGame && this.cs.turnStartWall > 0 ? this.cs.turnStartWall : undefined,
       myThinkSec: Math.floor(this.cs.myThinkMs / 1000),
       oppThinkSec: Math.floor(this.cs.oppThinkMs / 1000),
       ...(this.cs.openingCoinPlay ? { coinPlay: this.cs.openingCoinPlay } : {}),

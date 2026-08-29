@@ -29,17 +29,27 @@ test('remainingDrawPoolCards：只收 remaining>0 且命中过滤', () => {
   ];
   const byDbf: Record<number, CardData> = { 1: fireball, 2: secret, 3: yeti };
   const cards = remainingDrawPoolCards(entries, (id) => byDbf[id], { type: 'SPELL' });
-  assert.deepEqual(cards.map((c) => c.id), ['CS2_029']);
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ['CS2_029'],
+  );
 });
 
 test('handAffectCards：Preparation 只命中手法', () => {
   const rule = deckAffectOf('EX1_145')!;
-  const cards = handAffectCards(['CS2_029', 'CS2_182', 'CS2_029'], (id) => {
-    if (id === 'CS2_029') return fireball;
-    if (id === 'CS2_182') return yeti;
-    return undefined;
-  }, rule);
-  assert.deepEqual(cards.map((c) => c.id), ['CS2_029']);
+  const cards = handAffectCards(
+    ['CS2_029', 'CS2_182', 'CS2_029'],
+    (id) => {
+      if (id === 'CS2_029') return fireball;
+      if (id === 'CS2_182') return yeti;
+      return undefined;
+    },
+    rule,
+  );
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ['CS2_029'],
+  );
 });
 
 test('resolveDeckAffectRelated：手牌加成优先于抽牌池，避免 Bannerman 误标牌库', () => {

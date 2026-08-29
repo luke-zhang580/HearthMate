@@ -92,7 +92,6 @@ export async function refreshBgLeaderboard(): Promise<void> {
   }
 }
 
-
 /** 停止云统计定时器并清空内存态 */
 export function stopCloudStats(): void {
   host.ctx.cloudRefreshGeneration++;
@@ -124,7 +123,6 @@ export function stopCloudStats(): void {
   host.ctx.cloudStatsFetchedAt = undefined;
 }
 
-
 export function scheduleCloudStatsRetry(): void {
   if (
     !cloudRetryShouldSchedule(
@@ -140,12 +138,13 @@ export function scheduleCloudStatsRetry(): void {
   if (timerShouldUnref(host.ctx.cloudStartupTimer)) host.ctx.cloudStartupTimer.unref();
 }
 
-
 export function constructedMulliganSlice(): ConstructedMulliganSlice {
   if (!instancePresent(host.ctx.tracker)) return {};
-  return constructedMulliganSliceFrom(host.ctx.tracker.gameVM().coinPlay, host.ctx.tracker.oppVM().klass);
+  return constructedMulliganSliceFrom(
+    host.ctx.tracker.gameVM().coinPlay,
+    host.ctx.tracker.oppVM().klass,
+  );
 }
-
 
 export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   if (!cloudRefreshAllowed(host.ctx.settings.all.cloudStatsEnabled, host.ctx.cloudStats)) return;
@@ -170,7 +169,6 @@ export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   }, CLOUD_DECK_REFRESH_MS);
   if (timerShouldUnref(host.ctx.cloudDeckRefreshTimer)) host.ctx.cloudDeckRefreshTimer.unref();
 }
-
 
 /** 拉取并注入 BG / 竞技场 / 原型云统计 */
 export async function refreshCloudStats(): Promise<void> {
@@ -208,7 +206,11 @@ export async function refreshCloudStats(): Promise<void> {
         svc.arenaDiscoverPool(),
       ]);
     if (
-      !cloudRefreshStillCurrent(host.ctx.settings.all.cloudStatsEnabled, generation, host.ctx.cloudRefreshGeneration)
+      !cloudRefreshStillCurrent(
+        host.ctx.settings.all.cloudStatsEnabled,
+        generation,
+        host.ctx.cloudRefreshGeneration,
+      )
     )
       return;
     // overview 已由 constructedArchetypes 写入缓存；复用它，避免冷缓存并发请求两次同一端点。
@@ -222,7 +224,11 @@ export async function refreshCloudStats(): Promise<void> {
       mulliganSlice,
     );
     if (
-      !cloudRefreshStillCurrent(host.ctx.settings.all.cloudStatsEnabled, generation, host.ctx.cloudRefreshGeneration)
+      !cloudRefreshStillCurrent(
+        host.ctx.settings.all.cloudStatsEnabled,
+        generation,
+        host.ctx.cloudRefreshGeneration,
+      )
     )
       return;
     const hasConstructed = constructedStatsNonEmpty(constructed);
@@ -248,7 +254,8 @@ export async function refreshCloudStats(): Promise<void> {
     host.ctx.cloudArenaClassNormal = new Map();
     host.ctx.cloudArenaClassUg = new Map();
     host.ctx.arenaClassFetchKey = null;
-    if (arenaCloudShouldBumpRevision(cloudMapSize(arena), cloudMapSize(arenaUg))) host.ctx.arenaRevision++;
+    if (arenaCloudShouldBumpRevision(cloudMapSize(arena), cloudMapSize(arenaUg)))
+      host.ctx.arenaRevision++;
     void ensureArenaClassStats(currentArenaHeroClass());
     host.ctx.cloudArchetypes = cloudKeepIfNonEmpty(archetypes, host.ctx.cloudArchetypes);
     if (constructedStatsNonEmpty(constructed)) {
@@ -272,7 +279,6 @@ export async function refreshCloudStats(): Promise<void> {
     host.broadcast();
   }
 }
-
 
 /**
  * 设置开关驱动：开启后立即预热（smoke 无延迟），并每 12h 刷新；关闭则清空。
@@ -301,7 +307,6 @@ export function syncCloudStats(): void {
   }, CLOUD_CACHE_TTL_MS);
 }
 
-
 export function arenaStatMaps(): {
   normal: {
     global: Map<string, ArenaCardCloudStat> | null;
@@ -318,11 +323,9 @@ export function arenaStatMaps(): {
   };
 }
 
-
 export function currentArenaHeroClass(run = host.ctx.arenaStore?.current()): string | undefined {
   return arenaHeroCardClass(run?.heroCardId, (id) => host.ctx.cardsDb.get(id)?.cardClass);
 }
-
 
 export async function ensureArenaClassStats(heroClass?: string): Promise<void> {
   const ctx = arenaClassContext(heroClass);
@@ -350,7 +353,6 @@ export async function ensureArenaClassStats(heroClass?: string): Promise<void> {
   }
 }
 
-
 export function buildArenaOffer(): ArenaOfferVM | undefined {
   const run = host.ctx.arenaStore?.current();
   const heroClass = currentArenaHeroClass(run);
@@ -375,11 +377,11 @@ export function buildArenaOffer(): ArenaOfferVM | undefined {
     computed,
     liveOffer: host.ctx.arenaStore?.liveOffer(),
     hasMemoryDraft: !!(
-      host.ctx.memoryReader?.current.arenaChoices?.length || host.ctx.memoryReader?.current.arenaPackagePopup?.length
+      host.ctx.memoryReader?.current.arenaChoices?.length ||
+      host.ctx.memoryReader?.current.arenaPackagePopup?.length
     ),
     scene: host.ctx.tracker?.scene,
   });
   host.ctx.arenaStore?.setLiveOffer(offer);
   return offer;
 }
-

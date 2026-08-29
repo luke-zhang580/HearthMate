@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -47,11 +53,51 @@ function makeCode(x1: number[]): string {
 function makeDb(): CardsDb {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'A1', dbfId: 101, name: '甲卡', cost: 1, type: 'MINION', cardClass: 'MAGE', collectible: true },
-    { id: 'B2', dbfId: 102, name: '乙卡', cost: 2, type: 'MINION', cardClass: 'MAGE', collectible: true },
-    { id: 'C3', dbfId: 103, name: '丙卡', cost: 3, type: 'MINION', cardClass: 'MAGE', collectible: true },
-    { id: 'D4', dbfId: 104, name: '丁卡', cost: 4, type: 'SPELL', cardClass: 'MAGE', collectible: true },
-    { id: 'E5', dbfId: 105, name: '戊卡', cost: 5, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'A1',
+      dbfId: 101,
+      name: '甲卡',
+      cost: 1,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'B2',
+      dbfId: 102,
+      name: '乙卡',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'C3',
+      dbfId: 103,
+      name: '丙卡',
+      cost: 3,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'D4',
+      dbfId: 104,
+      name: '丁卡',
+      cost: 4,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'E5',
+      dbfId: 105,
+      name: '戊卡',
+      cost: 5,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     { id: 'GAME_005', dbfId: 1746, name: '幸运币', cost: 0, type: 'SPELL', cardClass: 'NEUTRAL' },
   ]);
   return db;
@@ -247,10 +293,7 @@ test('对手调度：0 换 / 全换', () => {
     ),
   ];
 
-  tracker.feedPower(
-    [...base, P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY')],
-    false,
-  );
+  tracker.feedPower([...base, P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY')], false);
   assert.equal(tracker.oppVM().mulliganCount, 0);
   assert.equal(tracker.oppVM().hand.length, 3);
   assert.equal(tracker.oppVM().hand.filter((h) => h.origin === 'start').length, 3);
@@ -366,7 +409,10 @@ test('调度助手：起手 4 张 + 幸运币按费用升序列入 mulliganHand'
 
   // TURN=1 仍属调度期，列表保留
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'), P('TAG_CHANGE Entity=GameEntity tag=TURN value=1')],
+    [
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
+    ],
     false,
   );
   assert.deepEqual(mullIds(tracker), ['GAME_005', 'A1', 'B2', 'C3', 'D4']);
@@ -503,11 +549,20 @@ test('调度助手：手牌不全不猜先后手；先见到 3 张再出硬币�
   );
   assert.equal(tracker.gameVM().coinPlay, 'play');
 
-  tracker.feedPower([...fullEntity(40, 'GAME_005', 'HAND', 1, 'SPELL'), P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN')], false);
+  tracker.feedPower(
+    [
+      ...fullEntity(40, 'GAME_005', 'HAND', 1, 'SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
+    ],
+    false,
+  );
   assert.equal(tracker.gameVM().coinPlay, 'coin');
 
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'), P('TAG_CHANGE Entity=GameEntity tag=TURN value=2')],
+    [
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
     false,
   );
   assert.equal(tracker.gameVM().coinPlay, 'coin');

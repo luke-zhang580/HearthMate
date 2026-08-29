@@ -51,8 +51,14 @@ export function extraPanelRequestedSize(
   defaults: { width?: number; height?: number } = {},
 ): { width: number; height: number } {
   return {
-    width: Math.max(EXTRA_WIN_MIN_WIDTH, saved.w > 0 ? saved.w : (defaults.width ?? EXTRA_PANEL_DEFAULT_WIDTH)),
-    height: Math.max(EXTRA_WIN_MIN_HEIGHT, saved.h > 0 ? saved.h : (defaults.height ?? EXTRA_PANEL_DEFAULT_HEIGHT)),
+    width: Math.max(
+      EXTRA_WIN_MIN_WIDTH,
+      saved.w > 0 ? saved.w : (defaults.width ?? EXTRA_PANEL_DEFAULT_WIDTH),
+    ),
+    height: Math.max(
+      EXTRA_WIN_MIN_HEIGHT,
+      saved.h > 0 ? saved.h : (defaults.height ?? EXTRA_PANEL_DEFAULT_HEIGHT),
+    ),
   };
 }
 
@@ -66,9 +72,18 @@ export function resolveExtraPanelBounds(
   workArea: WorkArea,
   defaults: { width?: number; height?: number } = {},
 ): { x: number; y: number; width: number; height: number } {
-  const { width: requestedWidth, height: requestedHeight } = extraPanelRequestedSize(saved, defaults);
+  const { width: requestedWidth, height: requestedHeight } = extraPanelRequestedSize(
+    saved,
+    defaults,
+  );
   if (extraPanelSavedIsSentinel(saved)) {
-    const fitted = fitBoundsToWorkArea(workArea.x, workArea.y, requestedWidth, requestedHeight, workArea);
+    const fitted = fitBoundsToWorkArea(
+      workArea.x,
+      workArea.y,
+      requestedWidth,
+      requestedHeight,
+      workArea,
+    );
     const x = workArea.x + Math.floor((workArea.width - fitted.width) / 2) + offsetX;
     const y = workArea.y + Math.floor((workArea.height - fitted.height) / 2);
     return fitBoundsToWorkArea(x, y, fitted.width, fitted.height, workArea);
@@ -80,7 +95,12 @@ export function overlayBoundsMatchWorkArea(
   current: { x: number; y: number; width: number; height: number },
   wa: { x: number; y: number; width: number; height: number },
 ): boolean {
-  return current.x === wa.x && current.y === wa.y && current.width === wa.width && current.height === wa.height;
+  return (
+    current.x === wa.x &&
+    current.y === wa.y &&
+    current.width === wa.width &&
+    current.height === wa.height
+  );
 }
 
 /** 炉石主窗口中心 JSON（PowerShell ConvertTo-Json）；非法则不跟屏 */

@@ -2,7 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as http from 'node:http';
 import * as net from 'node:net';
-import { buildDeckHtml, HttpOverlayServer, deckToOverlayJson, overlayDeckFromTracker, decodeHttpOverlayTokenFromDisk, encodeHttpOverlayTokenForDisk, HTTP_OVERLAY_READY_POLL_MS, httpOverlayCanRotate, httpOverlayListenLooksFailed, httpOverlayListenPort, httpOverlayListenReady, httpOverlayPersistedToken, httpOverlayRotateOk, httpOverlayShouldListen, httpOverlayTokenFileBody, httpOverlayTokenFileReadable, httpOverlayTokenNeedsEncryptMigration, httpOverlayTokenNeedsPersist, httpOverlayUrlIfReady, isAllowedHostHeader, maskedHttpOverlayUrl } from '../httpOverlay';
+import {
+  buildDeckHtml,
+  HttpOverlayServer,
+  deckToOverlayJson,
+  overlayDeckFromTracker,
+  decodeHttpOverlayTokenFromDisk,
+  encodeHttpOverlayTokenForDisk,
+  HTTP_OVERLAY_READY_POLL_MS,
+  httpOverlayCanRotate,
+  httpOverlayListenLooksFailed,
+  httpOverlayListenPort,
+  httpOverlayListenReady,
+  httpOverlayPersistedToken,
+  httpOverlayRotateOk,
+  httpOverlayShouldListen,
+  httpOverlayTokenFileBody,
+  httpOverlayTokenFileReadable,
+  httpOverlayTokenNeedsEncryptMigration,
+  httpOverlayTokenNeedsPersist,
+  httpOverlayUrlIfReady,
+  isAllowedHostHeader,
+  maskedHttpOverlayUrl,
+} from '../httpOverlay';
 import { ENCRYPTED_SECRET_PREFIX, unwrapEncryptedSecret, wrapEncryptedSecret } from '../settings';
 import { SECRET_PLACEHOLDER } from '../settingsSchema';
 import {
@@ -222,7 +244,10 @@ test('buildDeckHtml: 无 cost/sideboards 的旧形态数据兼容渲染 + 新字
     sideboards: [{ owner: '<script>', cards: [{ name: '<b>粗</b>', count: 1 }] }],
   });
   assert.ok(!evil.includes('<img src=x'), '卡名转义');
-  assert.match(evil, /<span class="gem">2<\/span><span class="name">&lt;img src=x onerror=1&gt;<\/span>/);
+  assert.match(
+    evil,
+    /<span class="gem">2<\/span><span class="name">&lt;img src=x onerror=1&gt;<\/span>/,
+  );
   assert.match(evil, /备牌 · &lt;script&gt;/);
   assert.ok(!evil.includes('<b>粗</b>'), '备牌卡名转义');
   assert.ok(evil.includes('&lt;b&gt;粗&lt;/b&gt;'));
@@ -330,7 +355,10 @@ test('httpOverlayUrlIfReady：未启用或失败不下发', () => {
   assert.equal(httpOverlayUrlIfReady(false, false, 'http://127.0.0.1:9666'), null);
   assert.equal(httpOverlayUrlIfReady(true, true, 'http://127.0.0.1:9666'), null);
   assert.equal(httpOverlayUrlIfReady(true, false, undefined), null);
-  assert.equal(httpOverlayUrlIfReady(true, false, 'http://127.0.0.1:9666/?t=abc'), 'http://127.0.0.1:9666/?t=abc');
+  assert.equal(
+    httpOverlayUrlIfReady(true, false, 'http://127.0.0.1:9666/?t=abc'),
+    'http://127.0.0.1:9666/?t=abc',
+  );
   assert.equal(maskedHttpOverlayUrl('not-a-url'), SECRET_PLACEHOLDER);
   const masked = maskedHttpOverlayUrl('http://127.0.0.1:9666/?token=abcdefghij');
   assert.ok(masked.includes('efghij'));
@@ -414,7 +442,9 @@ test('HttpOverlayServer: 404 结束响应；stop 后无法再连', async () => {
   } finally {
     srv.stop();
   }
-  await assert.rejects(fetch(`http://127.0.0.1:${port}/deck.json`, { signal: AbortSignal.timeout(1000) }));
+  await assert.rejects(
+    fetch(`http://127.0.0.1:${port}/deck.json`, { signal: AbortSignal.timeout(1000) }),
+  );
 });
 
 test('takeIrcLines: 完整行切分 + 超长无换行截断', () => {
@@ -453,10 +483,7 @@ test('normalizeOauthToken: 统一 oauth: 前缀 + 注入拒绝', () => {
 });
 
 test('sanitizeOutboundMessage: 剥 CR/LF 控制符 + 截断', () => {
-  assert.equal(
-    sanitizeOutboundMessage('deck\r\nPRIVMSG #other :pwn'),
-    'deck PRIVMSG #other :pwn',
-  );
+  assert.equal(sanitizeOutboundMessage('deck\r\nPRIVMSG #other :pwn'), 'deck PRIVMSG #other :pwn');
   assert.equal(sanitizeOutboundMessage('a\u0000b\u0007c'), 'a b c');
   const long = 'x'.repeat(MAX_PRIVMSG_LEN + 50);
   assert.equal(sanitizeOutboundMessage(long).length, MAX_PRIVMSG_LEN);
@@ -506,7 +533,12 @@ test('twitchDeckShare：无卡组返回 null，只带出名字和卡组码', () 
     }),
     { enabled: true, channel: '#mage', oauth: 'oauth:x', nick: undefined },
   );
-  assert.deepEqual(twitchBotSyncArgs({}), { enabled: false, channel: '', oauth: '', nick: undefined });
+  assert.deepEqual(twitchBotSyncArgs({}), {
+    enabled: false,
+    channel: '',
+    oauth: '',
+    nick: undefined,
+  });
   assert.equal(twitchBotConnected(true), true);
   assert.equal(twitchBotConnected(false), false);
   assert.equal(twitchBotConnected(undefined), false);

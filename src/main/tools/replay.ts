@@ -17,9 +17,13 @@ function flag(args: string[], name: string): string | undefined {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const powerFile = args.find((a) => !a.startsWith('--') && !args.includes(`--${a}`) && fs.existsSync(a));
+  const powerFile = args.find(
+    (a) => !a.startsWith('--') && !args.includes(`--${a}`) && fs.existsSync(a),
+  );
   if (!powerFile) {
-    console.error('usage: node replay.js <Power.log> [--decks Decks.log] [--cards cacheDir] [--locale zhCN]');
+    console.error(
+      'usage: node replay.js <Power.log> [--decks Decks.log] [--cards cacheDir] [--locale zhCN]',
+    );
     process.exit(1);
   }
   const cardsDir = flag(args, '--cards');
@@ -54,23 +58,29 @@ async function main(): Promise<void> {
   const t0 = Date.now();
   const lines = fs.readFileSync(powerFile, 'utf8').split(/\r?\n/).filter(Boolean);
   tracker.feedPower(lines, false);
-  console.log(`\nparsed ${lines.length} lines in ${Date.now() - t0}ms, detected ${games} finished game(s)`);
+  console.log(
+    `\nparsed ${lines.length} lines in ${Date.now() - t0}ms, detected ${games} finished game(s)`,
+  );
 
   const deck = tracker.deckVM();
   if (deck) {
-    console.log(`\nlast game deck: "${deck.name}" source=${deck.source} remaining=${deck.totalRemaining} hand=${deck.handSize}`);
+    console.log(
+      `\nlast game deck: "${deck.name}" source=${deck.source} remaining=${deck.totalRemaining} hand=${deck.handSize}`,
+    );
     for (const c of deck.cards) {
       console.log(`  [${String(c.cost).padStart(2)}] ${c.name}  ${c.remaining}/${c.initial}`);
     }
     if (deck.createdCards.length) {
       console.log('  -- created --');
-      for (const c of deck.createdCards) console.log(`  [${String(c.cost).padStart(2)}] ${c.name} x${c.count}`);
+      for (const c of deck.createdCards)
+        console.log(`  [${String(c.cost).padStart(2)}] ${c.name} x${c.count}`);
     }
   }
   const opp = tracker.oppVM();
   if (opp.played.length) {
     console.log(`\nopponent (${opp.klass ?? '?'} ${opp.name ?? ''}) played:`);
-    for (const c of opp.played) console.log(`  [${String(c.cost).padStart(2)}] ${c.name} x${c.count}`);
+    for (const c of opp.played)
+      console.log(`  [${String(c.cost).padStart(2)}] ${c.name} x${c.count}`);
   }
 }
 

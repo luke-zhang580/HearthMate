@@ -43,9 +43,7 @@ export const PATCHES_CONFIG_URL = 'https://static.zerotoheroes.com/hearthstone/d
 /** Firestone overlay：currentArenaMetaPatch.date 距今不足 3 天则改拉 past-3。 */
 export const ARENA_PATCH_TOO_RECENT_MS = 3 * 24 * 60 * 60 * 1000;
 
-export function parseArenaMetaPatch(
-  json: unknown,
-): { number: number; date: string } | undefined {
+export function parseArenaMetaPatch(json: unknown): { number: number; date: string } | undefined {
   if (!json || typeof json !== 'object') return undefined;
   const o = json as { currentArenaMetaPatch?: unknown; patches?: unknown };
   if (typeof o.currentArenaMetaPatch !== 'number' || !Number.isFinite(o.currentArenaMetaPatch)) {
@@ -128,10 +126,11 @@ export function defaultCloudSlice(): CloudSlice {
 }
 
 /** overlay 云切片尾注：先后手 + 对手职业键（职业名由 renderer 翻译） */
-export function constructedSliceFlags(source: {
-  coinPlay?: string;
-  opponentClass?: string;
-}): { play: boolean; coin: boolean; vsClass?: string } {
+export function constructedSliceFlags(source: { coinPlay?: string; opponentClass?: string }): {
+  play: boolean;
+  coin: boolean;
+  vsClass?: string;
+} {
   const klass = source.opponentClass?.replace(/[^a-z]/gi, '').toUpperCase();
   return {
     play: source.coinPlay === 'play',

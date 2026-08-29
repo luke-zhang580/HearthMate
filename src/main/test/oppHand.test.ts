@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -85,7 +91,14 @@ function fixtureLines(): string[] {
 test('tracker: opponent hand tracking (origin, turn, mulligan, play remove)', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'EX1_012', dbfId: 12, name: '血法师萨尔诺斯', cost: 2, type: 'MINION', cardClass: 'NEUTRAL' },
+    {
+      id: 'EX1_012',
+      dbfId: 12,
+      name: '血法师萨尔诺斯',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+    },
     { id: 'CS2_030', dbfId: 30, name: '冰霜新星', cost: 3, type: 'SPELL', cardClass: 'MAGE' },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
@@ -163,7 +176,14 @@ test('tracker: reveal marks known card still in hand', () => {
 test('tracker: ATTACHED 附魔出现在对手手牌 buffs', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'EX1_012', dbfId: 12, name: '血法师萨尔诺斯', cost: 2, type: 'MINION', cardClass: 'NEUTRAL' },
+    {
+      id: 'EX1_012',
+      dbfId: 12,
+      name: '血法师萨尔诺斯',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+    },
     { id: 'CS2_030', dbfId: 30, name: '冰霜新星', cost: 3, type: 'SPELL', cardClass: 'MAGE' },
     { id: 'EX1_009e', dbfId: 13, name: '激怒', cost: 0, type: 'ENCHANTMENT' },
   ]);

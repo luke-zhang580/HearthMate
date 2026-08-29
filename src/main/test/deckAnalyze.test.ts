@@ -175,7 +175,10 @@ test('analyzeDeck: 备牌区计入曲线/类型/尘/符文', () => {
   assert.equal(manaCurveBucket(7), 7);
   assert.equal(manaCurveBucket(12), 7);
   assert.equal(manaCurveBucket(-1), 0);
-  assert.deepEqual(picksToCurve([{ cost: 0 }, { cost: 1 }, { cost: 7 }, { cost: 8 }]), [1, 1, 0, 0, 0, 0, 0, 2]);
+  assert.deepEqual(
+    picksToCurve([{ cost: 0 }, { cost: 1 }, { cost: 7 }, { cost: 8 }]),
+    [1, 1, 0, 0, 0, 0, 0, 2],
+  );
   assert.equal(a.types.minion, 2);
   assert.equal(a.types.spell, 1);
   assert.equal(a.types.weapon, 1);
@@ -194,10 +197,7 @@ test('analyzeDeck: 空卡组与未知卡', () => {
   assert.equal(empty.dust, 0);
   assert.deepEqual(empty.runes, { blood: 0, frost: 0, unholy: 0 });
 
-  const unknown = analyzeDeck(
-    { format: 1, heroes: [], cards: [[99999, 3]], sideboards: [] },
-    db,
-  );
+  const unknown = analyzeDeck({ format: 1, heroes: [], cards: [[99999, 3]], sideboards: [] }, db);
   // 未知卡按 0 费计入曲线，不计类型/尘/符文
   assert.equal(unknown.curve[0], 3);
   assert.equal(unknown.dust, 0);

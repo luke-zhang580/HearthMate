@@ -195,9 +195,15 @@ test('oppDeckRowPctKind：格子不并列抽牌%与持有%', () => {
 });
 
 test('rendererClipboardWriteAllowed：仅 file:// 的净化剪贴板写入', () => {
-  assert.equal(rendererClipboardWriteAllowed('file:///D:/app/index.html', 'clipboard-sanitized-write'), true);
+  assert.equal(
+    rendererClipboardWriteAllowed('file:///D:/app/index.html', 'clipboard-sanitized-write'),
+    true,
+  );
   assert.equal(rendererClipboardWriteAllowed('file:///D:/app/index.html', 'clipboard-read'), false);
-  assert.equal(rendererClipboardWriteAllowed('https://evil.example', 'clipboard-sanitized-write'), false);
+  assert.equal(
+    rendererClipboardWriteAllowed('https://evil.example', 'clipboard-sanitized-write'),
+    false,
+  );
   assert.equal(rendererClipboardWriteAllowed('', 'clipboard-sanitized-write'), false);
   assert.equal(webContentsUrlOrEmpty('file:///x'), 'file:///x');
   assert.equal(webContentsUrlOrEmpty(undefined), '');
@@ -216,19 +222,35 @@ test('rendererWebPreferences：沙箱隔离且打包后关 DevTools', () => {
 
 test('fullscreenOverlayShouldShow：独立面板藏全屏；主播模式例外', () => {
   assert.equal(
-    fullscreenOverlayShouldShow({ extraWindows: true, streamerMode: false, overlayShouldShow: true }),
+    fullscreenOverlayShouldShow({
+      extraWindows: true,
+      streamerMode: false,
+      overlayShouldShow: true,
+    }),
     false,
   );
   assert.equal(
-    fullscreenOverlayShouldShow({ extraWindows: true, streamerMode: true, overlayShouldShow: true }),
+    fullscreenOverlayShouldShow({
+      extraWindows: true,
+      streamerMode: true,
+      overlayShouldShow: true,
+    }),
     true,
   );
   assert.equal(
-    fullscreenOverlayShouldShow({ extraWindows: true, streamerMode: true, overlayShouldShow: false }),
+    fullscreenOverlayShouldShow({
+      extraWindows: true,
+      streamerMode: true,
+      overlayShouldShow: false,
+    }),
     false,
   );
   assert.equal(
-    fullscreenOverlayShouldShow({ extraWindows: false, streamerMode: false, overlayShouldShow: true }),
+    fullscreenOverlayShouldShow({
+      extraWindows: false,
+      streamerMode: false,
+      overlayShouldShow: true,
+    }),
     true,
   );
   assert.equal(extraWindowsShouldOpen(true), true);
@@ -287,8 +309,14 @@ test('extraPanelSearch：只产出登记面板', () => {
 });
 
 test('stateContentKey：seq 不参与内容去重', () => {
-  assert.equal(stateContentKey({ seq: 1, lang: 'zh-CN' }), stateContentKey({ seq: 99, lang: 'zh-CN' }));
-  assert.notEqual(stateContentKey({ seq: 1, lang: 'zh-CN' }), stateContentKey({ seq: 1, lang: 'en-US' }));
+  assert.equal(
+    stateContentKey({ seq: 1, lang: 'zh-CN' }),
+    stateContentKey({ seq: 99, lang: 'zh-CN' }),
+  );
+  assert.notEqual(
+    stateContentKey({ seq: 1, lang: 'zh-CN' }),
+    stateContentKey({ seq: 1, lang: 'en-US' }),
+  );
 });
 
 test('stateContentKey：i18n 全字典不参与去重，lang 仍区分', () => {
@@ -389,8 +417,14 @@ test('hideOverlayWhenHsExited / overlaySceneFlags', () => {
   assert.equal(hideOverlayWhenHsExited('win32', false), true);
   assert.equal(hideOverlayWhenHsExited('win32', true), false);
   assert.equal(hideOverlayWhenHsExited('linux', false), false);
-  assert.deepEqual(overlaySceneFlags('GAMEPLAY', false), { sceneGameplay: true, arenaDrafting: false });
-  assert.deepEqual(overlaySceneFlags('DRAFT', false), { sceneGameplay: false, arenaDrafting: true });
+  assert.deepEqual(overlaySceneFlags('GAMEPLAY', false), {
+    sceneGameplay: true,
+    arenaDrafting: false,
+  });
+  assert.deepEqual(overlaySceneFlags('DRAFT', false), {
+    sceneGameplay: false,
+    arenaDrafting: true,
+  });
   assert.deepEqual(overlaySceneFlags('HUB', true), { sceneGameplay: false, arenaDrafting: true });
   assert.deepEqual(overlaySceneFlags('HUB', false), { sceneGameplay: false, arenaDrafting: false });
 });

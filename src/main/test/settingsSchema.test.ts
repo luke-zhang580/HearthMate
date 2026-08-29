@@ -175,10 +175,10 @@ test('sanitizeSettingsPatch: 密钥占位符不回写 obsPassword/twitchOauth', 
     {},
   );
   // 真实新值与"清空"（空串）正常放行
-  assert.deepEqual(
-    sanitizeSettingsPatch({ obsPassword: 'real-pass', twitchOauth: '' }),
-    { obsPassword: 'real-pass', twitchOauth: '' },
-  );
+  assert.deepEqual(sanitizeSettingsPatch({ obsPassword: 'real-pass', twitchOauth: '' }), {
+    obsPassword: 'real-pass',
+    twitchOauth: '',
+  });
   // 占位符写到非密钥字符串键不受拦截（只是普通字符串）
   assert.deepEqual(sanitizeSettingsPatch({ hotkeyToggleOverlay: SECRET_PLACEHOLDER }), {
     hotkeyToggleOverlay: SECRET_PLACEHOLDER,
@@ -401,7 +401,10 @@ test('settingsPatchHasAny / settingsPatchStreamerFlush：按键触发同步；�
   assert.equal(settingsPatchHasAny({ obsUrl: 'ws://127.0.0.1' }, SETTINGS_OBS_SYNC_KEYS), true);
   assert.equal(settingsPatchHasAny({ overlayEnabled: true }, SETTINGS_OBS_SYNC_KEYS), false);
   assert.equal(settingsPatchHasAny({ twitchNick: 'a' }, SETTINGS_TWITCH_SYNC_KEYS), true);
-  assert.equal(settingsPatchHasAny({ httpOverlayPort: 9666 }, SETTINGS_HTTP_OVERLAY_SYNC_KEYS), true);
+  assert.equal(
+    settingsPatchHasAny({ httpOverlayPort: 9666 }, SETTINGS_HTTP_OVERLAY_SYNC_KEYS),
+    true,
+  );
   assert.equal(settingsPatchHasAny({ bgTimeSlice: 'last-patch' }, SETTINGS_CLOUD_SYNC_KEYS), true);
   assert.equal(settingsPatchStreamerFlush({ streamerMode: true }), true);
   assert.equal(settingsPatchStreamerFlush({ streamerMode: false }), false);

@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -30,7 +36,11 @@ function varint(n: number): number[] {
   return out;
 }
 
-function makeCode(opts: { heroes: number[]; x1?: number[]; sideboard1?: [number, number][] }): string {
+function makeCode(opts: {
+  heroes: number[];
+  x1?: number[];
+  sideboard1?: [number, number][];
+}): string {
   const bytes: number[] = [
     0,
     ...varint(1), // version
@@ -55,21 +65,86 @@ function makeDb(): CardsDb {
   db.loadFromArray([
     { id: 'A1', dbfId: 101, name: '一费仔', cost: 1, type: 'MINION', collectible: true },
     { id: 'B2', dbfId: 102, name: '二费仔', cost: 2, type: 'MINION', collectible: true },
-    { id: 'ETC_080', dbfId: 90749, name: '乐队经理精英牛头人酋长', cost: 4, type: 'MINION', collectible: true },
-    { id: 'CORE_ETC_080', dbfId: 999, name: '乐队经理精英牛头人酋长', cost: 4, type: 'MINION', collectible: true },
+    {
+      id: 'ETC_080',
+      dbfId: 90749,
+      name: '乐队经理精英牛头人酋长',
+      cost: 4,
+      type: 'MINION',
+      collectible: true,
+    },
+    {
+      id: 'CORE_ETC_080',
+      dbfId: 999,
+      name: '乐队经理精英牛头人酋长',
+      cost: 4,
+      type: 'MINION',
+      collectible: true,
+    },
     { id: 'M1', dbfId: 201, name: '乐队成员甲', cost: 3, type: 'MINION', collectible: true },
     { id: 'M2', dbfId: 202, name: '乐队成员乙', cost: 5, type: 'SPELL', collectible: true },
-    { id: 'REV_246', dbfId: 77298, name: '神秘访客', cost: 2, type: 'MINION', cardClass: 'ROGUE', collectible: true },
+    {
+      id: 'REV_246',
+      dbfId: 77298,
+      name: '神秘访客',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'ROGUE',
+      collectible: true,
+    },
     { id: 'OPPX', dbfId: 555, name: '敌方复制X', cost: 3, type: 'MINION', cardClass: 'MAGE' },
     { id: 'OPPY', dbfId: 556, name: '敌方复制Y', cost: 4, type: 'SPELL', cardClass: 'MAGE' },
     { id: 'OPPZ', dbfId: 557, name: '敌方复制Z', cost: 5, type: 'MINION', cardClass: 'PALADIN' },
     { id: 'STOLE1', dbfId: 558, name: '偷来的牌', cost: 1, type: 'MINION', cardClass: 'MAGE' },
-    { id: 'JAIL_430', dbfId: 126055, name: '裂魂者阿扎莉娜', cost: 7, type: 'MINION', cardClass: 'PRIEST' },
+    {
+      id: 'JAIL_430',
+      dbfId: 126055,
+      name: '裂魂者阿扎莉娜',
+      cost: 7,
+      type: 'MINION',
+      cardClass: 'PRIEST',
+    },
     // 死亡骑士符文卡（runeCost 聚合测试）
-    { id: 'RLK_B1', dbfId: 701, name: '鲜血符文卡', cost: 2, type: 'MINION', cardClass: 'DEATHKNIGHT', collectible: true, runeCost: { blood: 1, frost: 0, unholy: 0 } },
-    { id: 'RLK_F2', dbfId: 702, name: '双霜符文卡', cost: 3, type: 'SPELL', cardClass: 'DEATHKNIGHT', collectible: true, runeCost: { blood: 0, frost: 2, unholy: 0 } },
-    { id: 'RLK_U1', dbfId: 703, name: '邪恶符文卡', cost: 4, type: 'MINION', cardClass: 'DEATHKNIGHT', collectible: true, runeCost: { blood: 0, frost: 0, unholy: 1 } },
-    { id: 'RLK_F1', dbfId: 704, name: '单霜符文卡', cost: 1, type: 'SPELL', cardClass: 'DEATHKNIGHT', collectible: true, runeCost: { blood: 0, frost: 1, unholy: 0 } },
+    {
+      id: 'RLK_B1',
+      dbfId: 701,
+      name: '鲜血符文卡',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'DEATHKNIGHT',
+      collectible: true,
+      runeCost: { blood: 1, frost: 0, unholy: 0 },
+    },
+    {
+      id: 'RLK_F2',
+      dbfId: 702,
+      name: '双霜符文卡',
+      cost: 3,
+      type: 'SPELL',
+      cardClass: 'DEATHKNIGHT',
+      collectible: true,
+      runeCost: { blood: 0, frost: 2, unholy: 0 },
+    },
+    {
+      id: 'RLK_U1',
+      dbfId: 703,
+      name: '邪恶符文卡',
+      cost: 4,
+      type: 'MINION',
+      cardClass: 'DEATHKNIGHT',
+      collectible: true,
+      runeCost: { blood: 0, frost: 0, unholy: 1 },
+    },
+    {
+      id: 'RLK_F1',
+      dbfId: 704,
+      name: '单霜符文卡',
+      cost: 1,
+      type: 'SPELL',
+      cardClass: 'DEATHKNIGHT',
+      collectible: true,
+      runeCost: { blood: 0, frost: 1, unholy: 0 },
+    },
   ]);
   return db;
 }
@@ -149,7 +224,9 @@ test('unknown deck cards: 裂魂者式开局复制计入未知牌并随抽牌递
   // 抽到一张未知复制（离开牌库时才揭示身份）→ 未知降为 1
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] CardID=OPPX'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] CardID=OPPX',
+      ),
       P('    tag=ZONE value=HAND'),
       // SHOW 块内的 zone 变化在块结束时才发出，补一行触发
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
@@ -162,7 +239,9 @@ test('unknown deck cards: 裂魂者式开局复制计入未知牌并随抽牌递
   // 牌库内揭示（探底式）→ 转入"获得的牌"，未知归零
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=22 zone=DECK zonePos=0 cardId= player=1] CardID=OPPY'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=22 zone=DECK zonePos=0 cardId= player=1] CardID=OPPY',
+      ),
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
     ],
     false,
@@ -176,7 +255,11 @@ test('unknown deck cards: 裂魂者式开局复制计入未知牌并随抽牌递
 
   // 已揭示的获得牌被抽走 → 获得列表清空
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=敌方复制Y id=22 zone=DECK zonePos=0 cardId=OPPY player=1] tag=ZONE value=HAND ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=敌方复制Y id=22 zone=DECK zonePos=0 cardId=OPPY player=1] tag=ZONE value=HAND ',
+      ),
+    ],
     false,
   );
   deck = tracker.deckVM()!;
@@ -191,7 +274,10 @@ test('REV_246 神秘访客：动态"受影响的牌"含异职业获得牌与未�
 
   // 手牌获得一张异职业牌（发现/偷取）；末尾补一行关闭实体定义块
   tracker.feedPower(
-    [...fullEntity(60, 'STOLE1', 'HAND', 1, 'MINION'), P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION')],
+    [
+      ...fullEntity(60, 'STOLE1', 'HAND', 1, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
     false,
   );
 
@@ -236,7 +322,9 @@ test('先移区后揭示的抽牌：隐藏离库挂账，揭示时补扣条目',
   // 随后独立 SHOW 块揭示为 A1 → 补扣对应条目
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=甲 id=20 zone=HAND zonePos=1 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=甲 id=20 zone=HAND zonePos=1 cardId= player=1] CardID=A1',
+      ),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
@@ -250,7 +338,9 @@ test('先移区后揭示的抽牌：隐藏离库挂账，揭示时补扣条目',
   tracker.feedPower([P('TAG_CHANGE Entity=21 tag=ZONE value=DECK ')], false);
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=乙 id=21 zone=DECK zonePos=1 cardId= player=1] CardID=B2'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=乙 id=21 zone=DECK zonePos=1 cardId= player=1] CardID=B2',
+      ),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
@@ -277,7 +367,9 @@ test('裂魂者镜像内战：同名敌方复制凭 CREATOR_DBID 精确归属', 
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
       // 复制在牌库内被揭示为同名牌，但带 CREATOR_DBID 指向裂魂者
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
+      ),
       P('    tag=CREATOR_DBID value=126055'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
@@ -297,7 +389,9 @@ test('裂魂者镜像内战：同名敌方复制凭 CREATOR_DBID 精确归属', 
   // 抽走这张复制：扣"获得的牌"而非卡组条目，且计入手牌 foreign
   tracker.feedPower(
     [
-      P('TAG_CHANGE Entity=[entityName=一费仔 id=21 zone=DECK zonePos=0 cardId=A1 player=1] tag=ZONE value=HAND '),
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=21 zone=DECK zonePos=0 cardId=A1 player=1] tag=ZONE value=HAND ',
+      ),
     ],
     false,
   );
@@ -346,7 +440,11 @@ test('裂魂者复制在开局 setup 阶段带身份创建：直接列入获得�
 
   // 抽走复制：获得牌清零、卡组条目不动、计入神秘访客受影响列表
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=敌方复制X id=21 zone=DECK zonePos=0 cardId=OPPX player=1] tag=ZONE value=HAND ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=敌方复制X id=21 zone=DECK zonePos=0 cardId=OPPX player=1] tag=ZONE value=HAND ',
+      ),
+    ],
     false,
   );
   deck = tracker.deckVM()!;
@@ -377,16 +475,22 @@ test('对局中导入卡组：remaining 按已打出/在手牌重算，不回满
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
       P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
       // 抽 A1
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
+      ),
       P('    tag=ZONE value=HAND'),
       // 打出 A1
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
       // 抽 B2（留在手上）
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] CardID=B2'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] CardID=B2',
+      ),
       P('    tag=ZONE value=HAND'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
@@ -420,10 +524,14 @@ test('对局中导入卡组：弃掉的牌一并扣减（recompute 含 discarded
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
       P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
       // 抽 A1
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
+      ),
       P('    tag=ZONE value=HAND'),
       // 弃掉 A1（HAND→GRAVEYARD，非打出）
-      P('TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -454,7 +562,9 @@ test('延迟揭示的获得牌洗回：不上抬 remaining、记入获得', () =
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
       P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
       // 我自己的 A1 被抽走 → remaining 0
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
+      ),
       P('    tag=ZONE value=HAND'),
       // 对局中隐藏获得一张牌入手（无 cardId：如对手效果塞牌）
       ...fullEntity(60, '', 'HAND', 1, 'INVALID'),
@@ -468,18 +578,28 @@ test('延迟揭示的获得牌洗回：不上抬 remaining、记入获得', () =
   // 延迟揭示：独立 SHOW 块补 cardId（zone 不变，同名 A1）
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=60 zone=HAND zonePos=2 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=60 zone=HAND zonePos=2 cardId= player=1] CardID=A1',
+      ),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
   );
   // 洗回牌库：不得把卡组条目加回（这张是获得的同名牌）
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=一费仔 id=60 zone=HAND zonePos=2 cardId=A1 player=1] tag=ZONE value=DECK ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=60 zone=HAND zonePos=2 cardId=A1 player=1] tag=ZONE value=DECK ',
+      ),
+    ],
     false,
   );
   deck = tracker.deckVM()!;
-  assert.equal(deck.cards.find((c) => c.cardId === 'A1')?.remaining, 0, '洗回的是获得牌，remaining 不上抬');
+  assert.equal(
+    deck.cards.find((c) => c.cardId === 'A1')?.remaining,
+    0,
+    '洗回的是获得牌，remaining 不上抬',
+  );
   assert.deepEqual(
     deck.createdCards.map((c) => c.cardId),
     ['A1'],
@@ -546,8 +666,24 @@ test('乱斗守卫：无新排队卡组的 GT_TAVERNBRAWL 不沿用上一局 las
 test('竞技场隐藏奥秘来源不明时与乱斗均按狂野并集（不信 FT_STANDARD）', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'HERO_01', dbfId: 7, name: 'Garrosh', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: 'Garrosh',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: 'Jaina',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     {
       id: 'CORE_SEC1',
       dbfId: 9001,
@@ -619,11 +755,7 @@ test('竞技场隐藏奥秘来源不明时与乱斗均按狂野并集（不信 F
     const vm = tracker.secretVM();
     assert.ok(vm, `${gt} secretVM 非空`);
     const ids = vm!.candidates.map((c) => c.cardId).sort();
-    assert.deepEqual(
-      ids,
-      ['CORE_SEC1', 'OLD_SEC1', 'REV_SEC1'],
-      `${gt} 应使用对应合法牌池`,
-    );
+    assert.deepEqual(ids, ['CORE_SEC1', 'OLD_SEC1', 'REV_SEC1'], `${gt} 应使用对应合法牌池`);
   }
 });
 
@@ -647,7 +779,9 @@ test('获得的同名牌洗回牌库：计入获得牌、remaining 不超过 ini
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
       P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
       // 我自己的 A1 被抽走 → remaining 0
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
+      ),
       P('    tag=ZONE value=HAND'),
       // 对局中获得一张同名 A1（发现/复制，CREATED→HAND）
       ...fullEntity(60, 'A1', 'HAND', 1, 'MINION'),
@@ -660,11 +794,19 @@ test('获得的同名牌洗回牌库：计入获得牌、remaining 不超过 ini
 
   // 获得的 A1 洗回我的牌库：不得把 remaining 加回（那不是卡组原牌），记入获得列表
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=一费仔 id=60 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=DECK ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=60 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=DECK ',
+      ),
+    ],
     false,
   );
   deck = tracker.deckVM()!;
-  assert.equal(deck.cards.find((c) => c.cardId === 'A1')?.remaining, 0, '洗回的是获得牌，不恢复卡组条目');
+  assert.equal(
+    deck.cards.find((c) => c.cardId === 'A1')?.remaining,
+    0,
+    '洗回的是获得牌，不恢复卡组条目',
+  );
   assert.deepEqual(
     deck.createdCards.map((c) => c.cardId),
     ['A1'],
@@ -673,15 +815,23 @@ test('获得的同名牌洗回牌库：计入获得牌、remaining 不超过 ini
   // 原始牌被打出后回手仍保留实体来源；再次洗回不得被误判成“获得牌”。
   tracker.feedPower(
     [
-      P('TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=PLAY '),
-      P('TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=PLAY zonePos=1 cardId=A1 player=1] tag=ZONE value=HAND '),
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=PLAY ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=PLAY zonePos=1 cardId=A1 player=1] tag=ZONE value=HAND ',
+      ),
     ],
     false,
   );
 
   // 我自己的 A1（手上那张）洗回 → 恢复计数但不超过 initial
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=DECK ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=DECK ',
+      ),
+    ],
     false,
   );
   deck = tracker.deckVM()!;
@@ -718,7 +868,9 @@ test('原始牌变形后回库再离库：新身份按生成牌完成一个独�
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   assert.equal(tracker.importDeck(DECK_CODE), null);
   tracker.feedPower(gameHeader(), false);
-  const onPower = (tracker as unknown as { onPower: (event: unknown) => void }).onPower.bind(tracker);
+  const onPower = (tracker as unknown as { onPower: (event: unknown) => void }).onPower.bind(
+    tracker,
+  );
   const zone = (from: string, to: string, cardId: string) =>
     onPower({
       type: 'zone',
@@ -750,7 +902,10 @@ test('原始牌变形后回库再离库：新身份按生成牌完成一个独�
   zone('DECK', 'HAND', 'B2');
   deck = tracker.deckVM()!;
   assert.equal(deck.cards.find((card) => card.cardId === 'A1')!.remaining, 0);
-  assert.equal(deck.createdCards.find((card) => card.cardId === 'B2'), undefined);
+  assert.equal(
+    deck.createdCards.find((card) => card.cardId === 'B2'),
+    undefined,
+  );
 });
 
 test('shouldPersistMatch: 仅 GT_VS_FRIEND 受 recordFriendlyMatches 控制', () => {
@@ -771,7 +926,13 @@ test('shouldPersistMatch: 仅 GT_VS_FRIEND 受 recordFriendlyMatches 控制', ()
   assert.equal(powerCatchupFinal(undefined), true);
   assert.equal(powerCatchupFinal(true), true);
   assert.equal(powerCatchupFinal(false), false);
-  assert.deepEqual(emptyGame(false), { inGame: false, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 });
+  assert.deepEqual(emptyGame(false), {
+    inGame: false,
+    turn: 0,
+    myTurn: false,
+    myThinkSec: 0,
+    oppThinkSec: 0,
+  });
   assert.equal(emptyGame(true).inGame, true);
 });
 
@@ -832,7 +993,9 @@ test('mid-game 隐藏洗入并入未知牌行，揭示后转正不重复计数',
   // 牌库内揭示这张洗入的牌 → '?' 转正为具名获得牌，总数不变
   tracker2.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=70 zone=DECK zonePos=0 cardId= player=1] CardID=OPPZ'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=70 zone=DECK zonePos=0 cardId= player=1] CardID=OPPZ',
+      ),
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
     ],
     false,

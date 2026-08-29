@@ -17,9 +17,7 @@ export function clipboardWatchEnabled(enabled: boolean | undefined): boolean {
   return !!enabled;
 }
 
-export function instancePresent<T extends object>(
-  instance: T | null | undefined,
-): instance is T {
+export function instancePresent<T extends object>(instance: T | null | undefined): instance is T {
   return !!instance;
 }
 
@@ -39,7 +37,9 @@ export function trayDisabledShouldRevealMain(
   return windowOpen && !visible && !smoke;
 }
 
-export function gameIsMyTurn(game: { inGame?: boolean; myTurn?: boolean } | null | undefined): boolean {
+export function gameIsMyTurn(
+  game: { inGame?: boolean; myTurn?: boolean } | null | undefined,
+): boolean {
   return !!(game?.inGame && game.myTurn);
 }
 
@@ -96,7 +96,10 @@ export function webContentsUrlOrEmpty(url: string | undefined | null): string {
 }
 
 /** 主窗口 / overlay / 独立面板共用：沙箱 + 隔离 + 禁 node；打包后关 DevTools */
-export function rendererWebPreferences(preload: string, packaged: boolean): {
+export function rendererWebPreferences(
+  preload: string,
+  packaged: boolean,
+): {
   preload: string;
   contextIsolation: true;
   nodeIntegration: false;
@@ -152,7 +155,11 @@ export function mainWindowCloseShouldHide(isQuitting: boolean, minimizeToTray: b
 }
 
 /** inGame 且 myTurn 从 false→true 时任务栏闪烁 */
-export function shouldFlashTurn(notifyEnabled: boolean, myTurn: boolean, lastMyTurn: boolean): boolean {
+export function shouldFlashTurn(
+  notifyEnabled: boolean,
+  myTurn: boolean,
+  lastMyTurn: boolean,
+): boolean {
   return notifyEnabled && myTurn && !lastMyTurn;
 }
 
@@ -167,9 +174,11 @@ const EXTRA_PANEL_META: Record<
   ExtraPanel,
   {
     search: string;
-    titleKey: 'win.extraDeckTitle' | 'win.extraOppTitle' | 'win.extraBgTitle' | 'win.extraArenaTitle';
+    titleKey:
+      'win.extraDeckTitle' | 'win.extraOppTitle' | 'win.extraBgTitle' | 'win.extraArenaTitle';
     titleFallback: string;
-    boundsKey: 'extraWinDeckBounds' | 'extraWinOppBounds' | 'extraWinBgBounds' | 'extraWinArenaBounds';
+    boundsKey:
+      'extraWinDeckBounds' | 'extraWinOppBounds' | 'extraWinBgBounds' | 'extraWinArenaBounds';
     offsetX: number;
   }
 > = {
@@ -347,7 +356,10 @@ export function skipUnchangedStatePush(unchanged: boolean, alreadyPushed: boolea
   return unchanged && alreadyPushed;
 }
 
-export function updateCheckShouldSchedule(checkUpdates: boolean, alreadyScheduled: boolean): boolean {
+export function updateCheckShouldSchedule(
+  checkUpdates: boolean,
+  alreadyScheduled: boolean,
+): boolean {
   return checkUpdates && !alreadyScheduled;
 }
 
@@ -386,7 +398,10 @@ export function windowContentsSendable<
 }
 
 /** 独立面板 / 全屏 overlay 的 showInactive / hide，避免无变化时反复调用 */
-export function windowVisibilityAction(shouldShow: boolean, isVisible: boolean): 'show' | 'hide' | 'none' {
+export function windowVisibilityAction(
+  shouldShow: boolean,
+  isVisible: boolean,
+): 'show' | 'hide' | 'none' {
   if (shouldShow && !isVisible) return 'show';
   if (!shouldShow && isVisible) return 'hide';
   return 'none';

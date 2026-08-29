@@ -14,7 +14,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -91,7 +97,14 @@ function encodeTinyDeck(heroDbf: number, singles: number[], doubles: number[] = 
 }
 
 const FAKE_CARDS = [
-  { id: 'HERO_01', dbfId: 7, name: '加尔鲁什·地狱咆哮', cost: 0, type: 'HERO', cardClass: 'WARRIOR' },
+  {
+    id: 'HERO_01',
+    dbfId: 7,
+    name: '加尔鲁什·地狱咆哮',
+    cost: 0,
+    type: 'HERO',
+    cardClass: 'WARRIOR',
+  },
   { id: 'CS2_120', dbfId: 101, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL' },
   { id: 'CS2_029', dbfId: 102, name: '火球术', cost: 4, type: 'SPELL', cardClass: 'MAGE' },
   { id: 'CS2_030', dbfId: 103, name: '冰霜新星', cost: 3, type: 'SPELL', cardClass: 'MAGE' },
@@ -105,7 +118,10 @@ function remById(deck: { cardId: string; remaining: number }[], cardId: string):
   return c!.remaining;
 }
 
-function holdById(deck: { cardId: string; holdChance?: number }[], cardId: string): number | undefined {
+function holdById(
+  deck: { cardId: string; holdChance?: number }[],
+  cardId: string,
+): number | undefined {
   const c = deck.find((x) => x.cardId === cardId);
   assert.ok(c, `missing ${cardId}`);
   return c!.holdChance;
@@ -207,7 +223,10 @@ test('opp deck: play + mill deduct remaining; import-after-play; clear + gameSta
   );
 
   tracker.feedPower(
-    [...fullEntity(99, '', 'DECK', 2, 'INVALID'), P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION')],
+    [
+      ...fullEntity(99, '', 'DECK', 2, 'INVALID'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
     false,
   );
   assert.equal(
@@ -294,7 +313,9 @@ test('opp deck: 先磨/先抽后导入：milled 与已揭示在手的牌均补�
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=冰霜新星 id=32 zone=HAND zonePos=1 cardId=CS2_030 player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=冰霜新星 id=32 zone=HAND zonePos=1 cardId=CS2_030 player=2] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=冰霜新星 id=32 zone=HAND zonePos=1 cardId=CS2_030 player=2] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -355,7 +376,9 @@ test('opp deck: 2-of 不双重扣减（暗抽打出揭示 / 抽时已揭示再�
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=火球术 id=31 zone=HAND zonePos=1 cardId=CS2_029 player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=火球术 id=31 zone=HAND zonePos=1 cardId=CS2_029 player=2] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=火球术 id=31 zone=HAND zonePos=1 cardId=CS2_029 player=2] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,

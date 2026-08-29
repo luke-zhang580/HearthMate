@@ -154,9 +154,11 @@ export function memStateHasCriticalData(st: MemReaderState): boolean {
   );
 }
 
-function medalFromRaw(
-  m?: { league?: number | null; stars?: number | null; legend?: number | null },
-): { league?: number; stars?: number; legend?: number } | undefined {
+function medalFromRaw(m?: {
+  league?: number | null;
+  stars?: number | null;
+  legend?: number | null;
+}): { league?: number; stars?: number; legend?: number } | undefined {
   if (!m) return undefined;
   const out: { league?: number; stars?: number; legend?: number } = {};
   if (typeof m.league === 'number' && Number.isFinite(m.league)) out.league = Math.floor(m.league);
@@ -167,7 +169,9 @@ function medalFromRaw(
   return out.league != null || out.stars != null || out.legend != null ? out : undefined;
 }
 
-export function rankDetailFromLine(rank: SidecarLine['rank']): MemReaderState['rankDetail'] | undefined {
+export function rankDetailFromLine(
+  rank: SidecarLine['rank'],
+): MemReaderState['rankDetail'] | undefined {
   if (!rank) return undefined;
   const standard = medalFromRaw(rank.standard);
   const wild = medalFromRaw(rank.wild);
@@ -187,7 +191,10 @@ export function rankForFormat(
 function formatRank(rank: SidecarLine['rank']): string | undefined {
   if (!rank) return undefined;
   const parts: string[] = [];
-  const fmt = (label: string, m?: { league?: number | null; stars?: number | null; legend?: number | null }) => {
+  const fmt = (
+    label: string,
+    m?: { league?: number | null; stars?: number | null; legend?: number | null },
+  ) => {
     if (!m) return;
     if (m.legend != null && m.legend > 0) {
       parts.push(`${label}传奇#${m.legend}`);
@@ -473,10 +480,14 @@ export class MemoryReaderService {
     // Windows 上再兜底杀进程树，避免测试/主进程被孤儿侧车拖住
     if (process.platform === 'win32' && c.pid) {
       try {
-        spawnSync(windowsSystem32Path(process.env.SystemRoot, 'taskkill.exe'), ['/pid', String(c.pid), '/f', '/t'], {
-          windowsHide: true,
-          timeout: 3000,
-        });
+        spawnSync(
+          windowsSystem32Path(process.env.SystemRoot, 'taskkill.exe'),
+          ['/pid', String(c.pid), '/f', '/t'],
+          {
+            windowsHide: true,
+            timeout: 3000,
+          },
+        );
       } catch {
         /* ignore */
       }

@@ -36,7 +36,10 @@ test('buildArenaOfferFrom：必须恰好 3 张侧车候选；否则不下发，�
   });
   assert.equal(offer?.source, 'memory');
   assert.equal(offer?.cards.length, 3);
-  assert.equal(offer?.cards.every((c) => c.wr == null && !c.recommended), true);
+  assert.equal(
+    offer?.cards.every((c) => c.wr == null && !c.recommended),
+    true,
+  );
 });
 
 test('buildArenaOfferFrom：有样本时打出三选一评分并只推荐一张', () => {
@@ -91,9 +94,7 @@ test('buildArenaOfferFrom：rootOf 让 reprint id 命中根卡统计', () => {
   const offer = buildArenaOfferFrom({
     rawChoices: ['LEG_FB', 'EX1_116', 'NEW1_019'],
     lookupCard: (id) =>
-      id === 'LEG_FB'
-        ? { name: 'Fireball reprint', cost: 4, type: 'SPELL' }
-        : lookupCard(id),
+      id === 'LEG_FB' ? { name: 'Fireball reprint', cost: 4, type: 'SPELL' } : lookupCard(id),
     cardsDbPresent: true,
     currentRun: { done: false, picks: [], mode: 'underground' },
     maps: { normal: { global: null }, underground: { global: stats } },
@@ -145,7 +146,10 @@ test('buildArenaOfferFrom：无三选一时仍可展示礼包弹层列表', () =
     maps: { normal: { global: null }, underground: { global: stats } },
   });
   assert.equal(offer?.cards.length, 2);
-  assert.equal(offer?.cards.every((c) => c.isPackageCard && !c.recommended), true);
+  assert.equal(
+    offer?.cards.every((c) => c.isPackageCard && !c.recommended),
+    true,
+  );
   assert.equal(offer?.cards[0].cardId, 'CS2_024');
 });
 
@@ -165,7 +169,10 @@ test('scoreArenaRunPicks：第 i 张只看见 0..i-1；无 picks 时按牌集快
   assert.equal(rows.length, 2);
   assert.equal(rows[0].deckAdj, undefined);
   assert.ok((rows[1].deckAdj ?? 0) < 0);
-  assert.equal(rows.every((r) => r.recommended !== true), true);
+  assert.equal(
+    rows.every((r) => r.recommended !== true),
+    true,
+  );
 
   const fromDeck = scoreArenaRunPicks({
     picks: [],

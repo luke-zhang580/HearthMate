@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -68,11 +74,17 @@ test('tracker: graveyard died / discarded / milled + sort + reset', () => {
     [
       ...fullEntity(40, 'MIN_HI', 'PLAY', 1, 'MINION'),
       ...fullEntity(41, 'MIN_LO', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=High Cost Minion id=40 zone=PLAY zonePos=1 cardId=MIN_HI player=1] tag=ZONE value=GRAVEYARD '),
-      P('TAG_CHANGE Entity=[entityName=Low Cost Minion id=41 zone=PLAY zonePos=2 cardId=MIN_LO player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=High Cost Minion id=40 zone=PLAY zonePos=1 cardId=MIN_HI player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Low Cost Minion id=41 zone=PLAY zonePos=2 cardId=MIN_LO player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       // 同一只再死一次 → count 累加（再造一只同 id 卡）
       ...fullEntity(42, 'MIN_LO', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Low Cost Minion id=42 zone=PLAY zonePos=1 cardId=MIN_LO player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Low Cost Minion id=42 zone=PLAY zonePos=1 cardId=MIN_LO player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -81,7 +93,9 @@ test('tracker: graveyard died / discarded / milled + sort + reset', () => {
   tracker.feedPower(
     [
       ...fullEntity(50, 'SPELL_X', 'HAND', 2, 'SPELL'),
-      P('TAG_CHANGE Entity=[entityName=Discard Spell id=50 zone=HAND zonePos=1 cardId=SPELL_X player=2] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Discard Spell id=50 zone=HAND zonePos=1 cardId=SPELL_X player=2] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -90,7 +104,9 @@ test('tracker: graveyard died / discarded / milled + sort + reset', () => {
   tracker.feedPower(
     [
       ...fullEntity(60, 'MIN_MILL', 'DECK', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Milled Creature id=60 zone=DECK zonePos=0 cardId=MIN_MILL player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Milled Creature id=60 zone=DECK zonePos=0 cardId=MIN_MILL player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -99,7 +115,9 @@ test('tracker: graveyard died / discarded / milled + sort + reset', () => {
   tracker.feedPower(
     [
       ...fullEntity(70, 'SPELL_PLAY', 'PLAY', 1, 'SPELL'),
-      P('TAG_CHANGE Entity=[entityName=Played Spell id=70 zone=PLAY zonePos=0 cardId=SPELL_PLAY player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Played Spell id=70 zone=PLAY zonePos=0 cardId=SPELL_PLAY player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );

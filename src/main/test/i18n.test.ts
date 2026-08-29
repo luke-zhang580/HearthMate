@@ -75,7 +75,10 @@ test('I18n.t：缺失 key 依次回退 fallback、key 本身', () => {
 test('内置语言包：中英文键集合一致且无空文案', () => {
   const localesDir = path.resolve(__dirname, '../../../locales');
   const read = (lang: string): Record<string, unknown> =>
-    JSON.parse(fs.readFileSync(path.join(localesDir, `${lang}.json`), 'utf8')) as Record<string, unknown>;
+    JSON.parse(fs.readFileSync(path.join(localesDir, `${lang}.json`), 'utf8')) as Record<
+      string,
+      unknown
+    >;
   const zh = read('zh-CN');
   const en = read('en-US');
   const zhKeys = Object.keys(zh).sort();
@@ -104,14 +107,16 @@ function walkTs(dir: string, acc: string[] = []): string[] {
 
 test('源码静态 i18n key 都在语言包里', () => {
   const root = path.resolve(__dirname, '../../..');
-  const zh = JSON.parse(fs.readFileSync(path.join(root, 'locales', 'zh-CN.json'), 'utf8')) as Record<
-    string,
-    string
-  >;
+  const zh = JSON.parse(
+    fs.readFileSync(path.join(root, 'locales', 'zh-CN.json'), 'utf8'),
+  ) as Record<string, string>;
   const re = /\b(?:t|fmt|tOr|fmtOr|i18n\.t)\(\s*['"]([a-zA-Z][a-zA-Z0-9.]*)['"]/g;
   const dataRe = /data-i18n(?:-placeholder)?="([a-zA-Z][a-zA-Z0-9.]*)"/g;
   const missing: string[] = [];
-  for (const file of [...walkTs(path.join(root, 'src', 'main')), ...walkTs(path.join(root, 'src', 'renderer'))]) {
+  for (const file of [
+    ...walkTs(path.join(root, 'src', 'main')),
+    ...walkTs(path.join(root, 'src', 'renderer')),
+  ]) {
     const text = fs.readFileSync(file, 'utf8');
     for (const m of text.matchAll(re)) {
       if (!(m[1] in zh)) missing.push(`${path.relative(root, file)}:${m[1]}`);

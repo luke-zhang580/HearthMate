@@ -10,7 +10,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -125,18 +131,30 @@ test('grave pools: resurrect / deathrattle / murloc + POOL_RULES dynamicRelated'
   tracker.feedPower(
     [
       ...fullEntity(40, 'MIN_PLAIN', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Plain Minion id=40 zone=PLAY zonePos=1 cardId=MIN_PLAIN player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Plain Minion id=40 zone=PLAY zonePos=1 cardId=MIN_PLAIN player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'MIN_DR', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Deathrattle Minion id=41 zone=PLAY zonePos=1 cardId=MIN_DR player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Deathrattle Minion id=41 zone=PLAY zonePos=1 cardId=MIN_DR player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(42, 'MIN_MUR', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Murloc Scout id=42 zone=PLAY zonePos=1 cardId=MIN_MUR player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Murloc Scout id=42 zone=PLAY zonePos=1 cardId=MIN_MUR player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(43, 'MIN_MUR_DR', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Murloc Deathrattle id=43 zone=PLAY zonePos=1 cardId=MIN_MUR_DR player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Murloc Deathrattle id=43 zone=PLAY zonePos=1 cardId=MIN_MUR_DR player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(44, 'MIN_PLAIN', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Plain Minion id=44 zone=PLAY zonePos=1 cardId=MIN_PLAIN player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Plain Minion id=44 zone=PLAY zonePos=1 cardId=MIN_PLAIN player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       // 法术从 PLAY 进墓地：不进 died 池
       ...fullEntity(50, 'SPELL_X', 'PLAY', 1, 'SPELL'),
-      P('TAG_CHANGE Entity=[entityName=Some Spell id=50 zone=PLAY zonePos=0 cardId=SPELL_X player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Some Spell id=50 zone=PLAY zonePos=0 cardId=SPELL_X player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -190,18 +208,18 @@ test('grave pools: resurrect / deathrattle / murloc + POOL_RULES dynamicRelated'
 
   const nzoth = tracker.dynamicRelated('OG_133');
   assert.ok(nzoth && nzoth.kind === 'affected');
-  assert.deepEqual(
-    nzoth!.cards.map((c) => c.id).sort(),
-    ['MIN_DR', 'MIN_MUR_DR'].sort(),
-  );
+  assert.deepEqual(nzoth!.cards.map((c) => c.id).sort(), ['MIN_DR', 'MIN_MUR_DR'].sort());
 
   const anyfin = tracker.dynamicRelated('LOE_026');
   assert.ok(anyfin && anyfin.kind === 'affected');
-  assert.deepEqual(
-    anyfin!.cards.map((c) => c.id).sort(),
-    ['MIN_MUR', 'MIN_MUR_DR'].sort(),
-  );
+  assert.deepEqual(anyfin!.cards.map((c) => c.id).sort(), ['MIN_MUR', 'MIN_MUR_DR'].sort());
 
-  assert.deepEqual(tracker.dynamicRelated('BOT_912')?.cards.map((c) => c.id), ['MIN_DR']);
-  assert.deepEqual(tracker.dynamicRelated('ICC_835')?.cards.map((c) => c.id), ['MIN_PLAIN']);
+  assert.deepEqual(
+    tracker.dynamicRelated('BOT_912')?.cards.map((c) => c.id),
+    ['MIN_DR'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('ICC_835')?.cards.map((c) => c.id),
+    ['MIN_PLAIN'],
+  );
 });

@@ -52,9 +52,10 @@ test('overlayMath 剥前缀/缩放/抽牌公式与 main 同口径（renderer 不
   // 行为等价锁（强于字符串存在性）：从 renderer 源码提取 stripCoreVanPrefix 的正则字面量，
   // 对同批契约输入执行，断言与 main 单源 stripSetPrefix 逐一相等。任一侧口径漂移即 fail，
   // 消除"改一忘一"——跨进程物理单源需改 rootDir/module（破坏产物路径断言），故以此加固。
-  const reLit = /stripCoreVanPrefix\(cardId: string\): string \{\s*return cardId\.replace\((\/.+?\/[a-z]*),/.exec(
-    math,
-  );
+  const reLit =
+    /stripCoreVanPrefix\(cardId: string\): string \{\s*return cardId\.replace\((\/.+?\/[a-z]*),/.exec(
+      math,
+    );
   assert.ok(reLit, '未能从 overlayMath 源码提取 stripCoreVanPrefix 正则');
   const body = reLit[1];
   const lastSlash = body.lastIndexOf('/');
@@ -76,5 +77,8 @@ test('overlayMath 剥前缀/缩放/抽牌公式与 main 同口径（renderer 不
 test('组卡器搜索与收藏搜索均 200ms 去抖（源码锁）', () => {
   const builder = fs.readFileSync(path.join(SRC, 'renderer/src/appBuilder.ts'), 'utf8');
   assert.match(builder, /void runBuilderSearch\(\);\s*\}, 200\)/);
-  assert.match(builder, /collection-search[\s\S]*setTimeout\(\(\) => \{[\s\S]*renderCollection\(\);[\s\S]*\}, 200\)/);
+  assert.match(
+    builder,
+    /collection-search[\s\S]*setTimeout\(\(\) => \{[\s\S]*renderCollection\(\);[\s\S]*\}, 200\)/,
+  );
 });

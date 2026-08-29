@@ -4,10 +4,7 @@ import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import {
-  secretIdsFromRelatedCards,
-  secretSourceEliminations,
-} from '../hs/secrets';
+import { secretIdsFromRelatedCards, secretSourceEliminations } from '../hs/secrets';
 
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
@@ -58,8 +55,24 @@ test('secretSourceEliminations：允许集与职业池无交集则放弃', () =>
 test('tracker：创建者 RELATED 全是奥秘时收窄候选', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: '加尔鲁什',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: '吉安娜',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     {
       id: 'EX1_287',
       dbfId: 113,
@@ -113,7 +126,15 @@ test('tracker：创建者 RELATED 全是奥秘时收窄候选', () => {
       collectible: true,
       entourage: ['EX1_287', 'CS2_029'],
     },
-    { id: 'CS2_029', dbfId: 315, name: '火球术', cost: 4, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'CS2_029',
+      dbfId: 315,
+      name: '火球术',
+      cost: 4,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(
@@ -161,8 +182,24 @@ test('tracker：创建者 RELATED 全是奥秘时收窄候选', () => {
 test('tracker：RELATED 混有非奥秘则不收窄', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: '加尔鲁什',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: '吉安娜',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     {
       id: 'EX1_287',
       dbfId: 113,
@@ -195,7 +232,15 @@ test('tracker：RELATED 混有非奥秘则不收窄', () => {
       collectible: true,
       entourage: ['EX1_287', 'CS2_029'],
     },
-    { id: 'CS2_029', dbfId: 315, name: '火球术', cost: 4, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'CS2_029',
+      dbfId: 315,
+      name: '火球术',
+      cost: 4,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(

@@ -93,7 +93,11 @@ test('idsTouchCounter: CORE_ 归一化；挖掘白名单不含 Excavated Evil', 
   assert.equal(idsTouchCounter(['LOE_111', 'TSC_911'], EXCAVATE_COUNTER_CARDS), false);
   assert.equal(EXCAVATE_COUNTER_CARDS.has('WW_003'), false, 'Bounty Board 只减费，不进层级白名单');
   assert.equal(idsTouchCounter(['END_005'], CORPSE_COUNTER_CARDS), true);
-  assert.equal(idsTouchCounter(['RLK_035'], CORPSE_COUNTER_CARDS), false, 'DK 尸体卡走职业 Auto，不进非 DK 白名单');
+  assert.equal(
+    idsTouchCounter(['RLK_035'], CORPSE_COUNTER_CARDS),
+    false,
+    'DK 尸体卡走职业 Auto，不进非 DK 白名单',
+  );
   assert.equal(idsTouchCounter(['DED_524', 'CORE_TTN_071'], SCHOOL_COUNTER_CARDS), true);
   assert.equal(idsTouchCounter(['CS2_029'], SCHOOL_COUNTER_CARDS), false);
 });
@@ -158,8 +162,28 @@ test('克苏恩/青玉那串：白名单、CORE_ 归一化、碎片计数', () =
     if (id === 'SC_403a') return { mechanics: ['STARSHIP'] };
     return undefined;
   };
-  assert.equal(countPlayedWithMechanic(new Map([['EX1_130', 1], ['CORE_EX1_130', 1]]), 'SECRET', byId), 2);
-  assert.equal(countPlayedSpellSchool(new Map([['CS2_089', 2], ['CS2_029', 1]]), 'HOLY', byId), 2);
+  assert.equal(
+    countPlayedWithMechanic(
+      new Map([
+        ['EX1_130', 1],
+        ['CORE_EX1_130', 1],
+      ]),
+      'SECRET',
+      byId,
+    ),
+    2,
+  );
+  assert.equal(
+    countPlayedSpellSchool(
+      new Map([
+        ['CS2_089', 2],
+        ['CS2_029', 1],
+      ]),
+      'HOLY',
+      byId,
+    ),
+    2,
+  );
   assert.equal(
     countInPlayWithMechanic(
       [

@@ -7,6 +7,7 @@
 ## 已完成功能清单
 
 ### 构筑对局跟踪
+
 - 我方卡组剩余、手牌、法力曲线、2/3 张内累计抽牌概率
 - 对手手牌逐张追踪（入手回合 / 来源 start·drawn·created / 已知牌 / 调度换牌数）
 - 对手已打出、衍生/召唤进场（token / 复活 / 从牌库拉出）及创建者提示
@@ -23,11 +24,13 @@
 - 备牌区展示（乐队经理 / 千变机甲等）
 
 ### 奥秘助手
+
 - 候选池按标准/狂野过滤；规则表自动排除 + 手动排除
 - 条件型奥秘（满场、手满、圣盾、亡语补场、控制者回合总闸等）按 HDT 安全方向（宁可漏排除）
 - 争强好胜 / 我的天啊 已入表；Hidden Wisdom / Galloping Savior / Emergency Maneuvers / Perjury / Bargain Bin 已按核实触发入表。Azerite Vein（本回合入手再打出）与 Shenanigans（本回合第二张抽牌）已按安全方向自动排除。寒冰屏障斩杀、扰咒术指定随从法术、Reckoning 伤害阈值、英雄技能奥秘仍不自动排除
 
 ### 机制计数器
+
 - 11 项：疲劳、阵亡、已抽、本回合出牌、场攻、学派、尸体拥有/消耗、挖掘层级、龙打出、最大法力
 - 双方独立 Auto / Always / Never；玩家标签只用已核实 GameTag
 - 龙 Auto：`ONY_005` Kazakusan、`TOY_385` Timewinder Zarimi
@@ -37,6 +40,7 @@
 - 我方协同看卡组 + 备牌区；对手只看已打出或已导入卡组，不按职业猜
 
 ### Oracle（已观测集合，不是发现池）
+
 - 共享接口 `hs/oracles.ts`
 - Tess Greymane（`GIL_598`）与 Contraband Stash（`AV_405`）：本局我方打出的其他职业牌
 - Mixtape（`ETC_074`）：对手从手牌打出的已知牌，按 cardId 去重
@@ -46,6 +50,7 @@
 - 未知身份只计数，不推断；独立双语标题/空态
 
 ### OutFinder（发现/生成池，不是牌库剩余）
+
 - 声明式规则：类型、关键词、种族、学派、稀有度、精确费用、费用区间、精确攻血、`anyClass` / `classOnly` / `poolClasses`、`source`（收藏/牌库/手牌/已亡/对手已亡/对手牌库/对手职业/本局已打出/对手已打出/本局弃牌）、`excludePlayerClass`、`any` 并集、Choose One `branches`、默认排除来源自身
 - 已覆盖：HearthstoneJSON 可收藏卡里，能用声明式过滤器编码的 Discover / 随机生成池（`scripts/build-genpool.mjs` 生成）。Discover 默认职业+中立；`random`/`from any class` 为 `anyClass`；`from your class` 为 `classOnly`；Gadgetzan 三职业走 `poolClasses`
 - 对局内来源：从牌库（无卡组不猜）、手牌、本局已亡、本局已打出、本回合已打出、上一回合已打出、对手已打出、本局弃牌、对手剩余牌库（未导入则空表，不猜）、对手职业（职业未知不猜）。手牌召唤/施放：Boomship / Krul / Anaconda（≥5 攻）/ 亡语费用上限 / 最高费法术或随从（Clumsy Courier / Felwalker）。Archwitch Willow `SCH_181` 手牌+牌库恶魔并集。Nightshade Bud `REV_311` 牌库随从/法术双分支；Service Bell `REV_948` 仅本职业牌库牌。对手牌库复制/发现（Thoughtsteal / Mindgames / Drakonid Operative 等）未导入则空表。Intertwined Fate `TIME_432` 己方/对手牌库双分支。Tyr's Tears `TTN_855t` 仅本职业已亡随从。Nefarian `BRM_030` 对手职业法术。灌注/升级 token：`MAW_012t` / `BT_309t` 已亡恶魔，钻石法术宝石 `LOOT_507t`/`t2` 走复活池
@@ -53,12 +58,14 @@
 - 无规则静默隐藏；`CORE_` / `VAN_` / `Core_` 前缀归一化；`WON_` 复刻单独入表
 
 ### 已知抽牌池（牌库剩余里的确定集合）
+
 - Elven Minstrel / Arcanologist / Sandbinder / Howling Commander / Tol'vir Warden / Crystology（1 攻）/ Holy Eggbearer（0 攻）/ Sense Demons / Small-Time Recruits（1 费随从）/ Ice Fishing（鱼人）/ Captain's Parrot（海盗）/ Ancient Mysteries（奥秘）/ Predatory Instincts（野兽）/ Ursatron（机械）/ Stitched Tracker（牌库随从）/ Storm Chaser（≥5 费法术）
 - Dead Ringer / Necrium Apothecary（亡语随从）/ Town Crier / Diving Gryphon / Akali（突袭随从）/ Ancharrr / Raiding Party（海盗）/ Jepetto / Bogshaper（随从）/ Forge of Souls / Cavern Shinyfinder（武器）/ Double Jump（流放）/ Cursed Castaway（连击）/ Subject 9（奥秘）/ Arcane Fletcher / Elemental Allies（法术）/ Bwonsamdi（1 费随从）/ Murloc Tastyfin（鱼人）/ Salhet's Pride（1 血随从）
 - 2026-08 扩表：Myra 剩余全库、Countess/Curator/Whatley/Varian 等并集、费用上限、有种族随从，以及从牌库置入/召唤/施放的确定剩余集合（Mysterious Challenger / Mad Scientist / Oaken Summons 等）。Juicy Psychmelon / Hybridization 按 7–10 / 1–4 费随并从并集展示。牌库复制/发现的确定剩余集合（Shadow Visions / Selective Breeder / Shek'zara 等）同样入表。学派精确匹配（冰霜/神圣/火焰/邪能/暗影/自然/奥术）与亡灵/1 费法术/5 费以上随从或法术已入表。抉择法术/抉择牌、过载牌、双抽同池、圣契名称前缀已入表。共 215 条规则（含 `CORE_`/`VAN_` 归一化与 `WON_`/`LEG_` 复刻）
 - 不含发现/生成；无卡组不猜。不含最低费（Witchwood Piper / Call to Adventure）、不含随从+法术双池换费（Prismatic Lens）、不含抽后再减费、不含牌序（顶/底）、不含相对费用（Spirit of the Frog / Meat Wagon）
 
 ### 卡组、战绩、调度
+
 - 卡组库（标签 / 备注 / 按卡组胜率）；剪贴板卡组码
 - 战绩：模式/职业/结果主进程筛选后分页（每页 200）；胜率、职业/对阵、月份、连胜、卡组、战棋英雄在主进程对全部记录聚合
 - 对局明细（双方已用牌）+ 逐回合文字时间线（构筑 PLAY 顺序；旧记录缺字段不猜）+ 对局笔记；对手重逢历史（精确 BattleTag）
@@ -72,6 +79,7 @@
 - 原型库：`archetypes.json` 圣甲虫年 20 原型；`meta-stats.json` 可被用户文件/云端覆盖
 
 ### 酒馆战棋
+
 - 英雄血甲 / 等级 / 名次、随从池浏览器、异常 / 饰品 / 已见种族
 - 对手阵容历史、战斗快照、升级时机（`tierUps`）、战棋战绩
 - 换控/换牌结算；三连按实体 `PREMIUM` 排除金色，开战快照后独立冻结
@@ -84,6 +92,7 @@
 - 手动重摆只开放单人模式
 
 ### 竞技场
+
 - 轮抽记录与统计；redraft 态
 - 已选牌保留真实 pick 顺序
 - 云端高胜率参考：仅在 `deckN/drawnN` 达最小样本时展示，标注样本/口径及普通/地下模式
@@ -93,6 +102,7 @@
 - **逐 pick 评分（HDT/Firestone 同路径）：** 三张候选只从只读内存侧车读 `DraftManager`/`DraftDisplay`（Arena.log 没有选前三选一）。评分用已拉的 Firestone 公开 `deckWr`/`drawnWr`/`pickRate` + Wilson 下界；再加透明卡组修正（曲线缺口 / 同族≥3 / 重复≥2）。无候选或无样本不造分、不推荐。主窗口与 overlay 在 `DRAFT` 场景显示本手三张。不接 HSReplay 私有 `card_pick` / `arenasmith_dyn`
 
 ### 主播、OBS、Twitch、窗口
+
 - 游戏画面对手名遮罩（比例定位/可拖/两档时机）；战棋排行榜遮罩
 - 记牌器输出脱敏；CSV/备份有意保留真名
 - `extraWindows + streamerMode`：全屏层只渲染遮罩贴片，独立面板不受影响
@@ -105,6 +115,7 @@
 - 已知限制：悬停头像的跟随鼠标 tooltip 遮不住（常驻档缓解）
 
 ### 安全、存储、发行验证
+
 - 单实例锁；设置磁盘 schema；`hsPath` 拒绝 UNC/device；系统命令绝对路径
 - renderer 权限默认拒绝；生产禁 DevTools；preload 拆分
 - OBS/Twitch 密钥 `safeStorage`；加密不可用时保留原密文且不被无关保存擦除
@@ -121,13 +132,13 @@
 
 ### 文档曾误标（已纠正，勿再当缺口或当完工）
 
-| 项 | 误标 | 实际 |
-|---|---|---|
-| OutFinder / Oracle / 专用计数器 | AUDIT 第四节仍写成未实现 P0 | 首批已落地；完整 700+ 与协同卡扩表仍是持续维护 |
-| Tess / 抽牌池 | AUDIT 第六节仍列「产品层未做」 | 首批已落地，见上表 |
-| Studies `anyClass` | AUDIT 第 13 轮「落地」条文仍写跨职业 | 同轮 P1 已改回职业+中立；仅 Macaw 等随机卡保留 `anyClass` |
-| 数据缓存与 schema | 旧 ROADMAP 放在 P2「计划中」 | 卡牌 generation、TTL、v5→v6、相关 Store schema **已做** |
-| Duo 四盘 / 战绩分页 / overlay 跟显示器 | 第十节第 1 轮「仍阻止」快照 | 主链路已落地；Duo 仍缺日志不可见输入（见下） |
+| 项                                     | 误标                                 | 实际                                                      |
+| -------------------------------------- | ------------------------------------ | --------------------------------------------------------- |
+| OutFinder / Oracle / 专用计数器        | AUDIT 第四节仍写成未实现 P0          | 首批已落地；完整 700+ 与协同卡扩表仍是持续维护            |
+| Tess / 抽牌池                          | AUDIT 第六节仍列「产品层未做」       | 首批已落地，见上表                                        |
+| Studies `anyClass`                     | AUDIT 第 13 轮「落地」条文仍写跨职业 | 同轮 P1 已改回职业+中立；仅 Macaw 等随机卡保留 `anyClass` |
+| 数据缓存与 schema                      | 旧 ROADMAP 放在 P2「计划中」         | 卡牌 generation、TTL、v5→v6、相关 Store schema **已做**   |
+| Duo 四盘 / 战绩分页 / overlay 跟显示器 | 第十节第 1 轮「仍阻止」快照          | 主链路已落地；Duo 仍缺日志不可见输入（见下）              |
 
 ### P0 —— 持续扩表（首批已落地，未完）
 
@@ -173,13 +184,13 @@
 
 ## 维护型数据资产
 
-| 资产 | 位置 | 更新时机 |
-|---|---|---|
-| 标准系列白名单 | `cards.ts` `STANDARD_SETS` | 每年轮换 |
-| Arena draft 系列与 Discover 规则 | `cards.ts` + `tracker.ts` / 云端 offered | 每次 Arena 补丁 |
-| 奥秘触发规则表 | `hs/secrets.ts` `SECRET_TRIGGERS` | 新奥秘发布 |
-| 原型定义 | `data/archetypes.json` | 天梯环境变化 |
-| 调度/胜率样本 | `data/meta-stats.json` | 随原型或云端覆盖 |
-| 衍生卡关系快照 | `data/related-cards.json` | 「刷新卡牌数据」自动重抓 |
-| 卡牌数据库缓存 | HearthstoneJSON v6（含 attack / classes） | 自动 |
-| OutFinder / Oracle / 抽牌池 / 计数器白名单 | `hs/outFinder.ts`、`oracles.ts`、`poolRules.ts`、`specialCounters.ts` | 随卡牌补丁按核实 ID |
+| 资产                                       | 位置                                                                  | 更新时机                 |
+| ------------------------------------------ | --------------------------------------------------------------------- | ------------------------ |
+| 标准系列白名单                             | `cards.ts` `STANDARD_SETS`                                            | 每年轮换                 |
+| Arena draft 系列与 Discover 规则           | `cards.ts` + `tracker.ts` / 云端 offered                              | 每次 Arena 补丁          |
+| 奥秘触发规则表                             | `hs/secrets.ts` `SECRET_TRIGGERS`                                     | 新奥秘发布               |
+| 原型定义                                   | `data/archetypes.json`                                                | 天梯环境变化             |
+| 调度/胜率样本                              | `data/meta-stats.json`                                                | 随原型或云端覆盖         |
+| 衍生卡关系快照                             | `data/related-cards.json`                                             | 「刷新卡牌数据」自动重抓 |
+| 卡牌数据库缓存                             | HearthstoneJSON v6（含 attack / classes）                             | 自动                     |
+| OutFinder / Oracle / 抽牌池 / 计数器白名单 | `hs/outFinder.ts`、`oracles.ts`、`poolRules.ts`、`specialCounters.ts` | 随卡牌补丁按核实 ID      |

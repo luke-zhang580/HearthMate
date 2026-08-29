@@ -8,12 +8,8 @@ import { loadReplayCardsDb } from '../tools/replayCards';
 
 test('loadReplayCardsDb: 标准 v6 缓存优先', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-replay-v6-'));
-  const v6 = [
-    { id: 'V6_CARD', dbfId: 1, name: 'V6卡', cost: 2, attack: 3 },
-  ];
-  const legacy = [
-    { id: 'OLD_CARD', dbfId: 2, name: '旧卡', cost: 1 },
-  ];
+  const v6 = [{ id: 'V6_CARD', dbfId: 1, name: 'V6卡', cost: 2, attack: 3 }];
+  const legacy = [{ id: 'OLD_CARD', dbfId: 2, name: '旧卡', cost: 1 }];
   fs.writeFileSync(path.join(dir, 'cards-zhCN-v6.json'), JSON.stringify(v6));
   fs.writeFileSync(path.join(dir, 'cards-zhCN.json'), JSON.stringify(legacy));
 

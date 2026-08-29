@@ -348,7 +348,7 @@ export function clipboardDeckIfChanged(
   if (text === lastText) return { lastText };
   const code = extractDeckstring(text);
   if (!code) return { lastText: text };
-  const currentNorm = currentCode ? extractDeckstring(currentCode) ?? currentCode : '';
+  const currentNorm = currentCode ? (extractDeckstring(currentCode) ?? currentCode) : '';
   if (code === currentNorm) return { lastText: text };
   return { lastText: text, notify: code };
 }

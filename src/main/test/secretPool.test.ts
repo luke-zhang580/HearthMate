@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -21,8 +27,24 @@ function fullEntity(id: number, cardId: string, zone: string, controller: number
 /** 假卡：CORE 标准奥秘 + DALARAN 狂野奥秘 */
 function fakeCards(): CardData[] {
   return [
-    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什·地狱咆哮', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: '吉安娜·普罗德摩尔', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: '加尔鲁什·地狱咆哮',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: '吉安娜·普罗德摩尔',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     {
       id: 'CORE_SECRET',
       dbfId: 9001,

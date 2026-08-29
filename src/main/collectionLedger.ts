@@ -20,14 +20,14 @@ export interface CollectionLedger {
 }
 
 export function buildCollectionLedger(opts: {
-  decks: readonly { cards?: readonly { cardId?: string; dbfId?: number; name?: string; cost?: number }[] }[];
+  decks: readonly {
+    cards?: readonly { cardId?: string; dbfId?: number; name?: string; cost?: number }[];
+  }[];
   matches: readonly {
     myPlayed?: readonly { cardId: string; name: string; count: number }[];
     oppPlayed?: readonly { cardId: string; name: string; count: number }[];
   }[];
-  lookup?: (
-    cardId: string,
-  ) =>
+  lookup?: (cardId: string) =>
     | {
         name?: string;
         cost?: number;

@@ -545,12 +545,15 @@ export function simulateBattleProRaced(
   if (!submitted) return Promise.resolve(null);
   return new Promise((resolve) => {
     let done = false;
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      expireJob(submitted.jobId);
-      resolve(null);
-    }, Math.max(1, timeoutMs | 0));
+    const timer = setTimeout(
+      () => {
+        if (done) return;
+        done = true;
+        expireJob(submitted.jobId);
+        resolve(null);
+      },
+      Math.max(1, timeoutMs | 0),
+    );
     timer.unref?.();
     void submitted.promise.then((r) => {
       clearTimeout(timer);
@@ -584,10 +587,7 @@ export async function ensureBgSimProCards(): Promise<boolean> {
     const all = cards.getCards();
     if (!all?.length) return false;
     // 原子写（内部会建目录）：防中途崩溃留下半截 JSON 毒化缓存
-    writeFileAtomic(
-      cachePath,
-      JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }),
-    );
+    writeFileAtomic(cachePath, JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }));
     return true;
   } catch (e) {
     console.warn('[bgSimPro] ensureBgSimProCards failed', e);

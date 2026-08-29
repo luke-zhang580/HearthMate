@@ -6,20 +6,11 @@ import type { PowerEvent } from './hs/powerLog';
 import { oracleBaseId, oracleOf, heldOracleCap } from './hs/oracles';
 import { cardIsElemental, PLAYER_COUNTER_TAGS } from './hs/specialCounters';
 import { stripSetPrefix } from './hs/poolRules';
-import {
-  SecretTrigger,
-  SecretTriggerCtx,
-  secretsEliminatedBy,
-} from './hs/secrets';
+import { SecretTrigger, SecretTriggerCtx, secretsEliminatedBy } from './hs/secrets';
 import type { QualityStore } from './quality';
 import type { BgSession, ConstructedSession } from './gameSession';
 import type { AppSettings, BgBoardCardVM } from './types';
-import {
-  adoptHandBuffs,
-  applyHandAttach,
-  clearHandBuffs,
-  detachEnchant,
-} from './hs/handPools';
+import { adoptHandBuffs, applyHandAttach, clearHandBuffs, detachEnchant } from './hs/handPools';
 import { applyBaconSubsetTag } from './bgTribes';
 import {
   NON_BOARD_OCCUPANCY_TYPES,
@@ -30,9 +21,7 @@ import {
 import type { BgOps } from './trackerBg';
 
 /** 构筑英雄生命标签白名单：其它 tag 不得写入护甲。 */
-export function constructedHeroVitalField(
-  tag: string,
-): 'health' | 'damage' | 'armor' | undefined {
+export function constructedHeroVitalField(tag: string): 'health' | 'damage' | 'armor' | undefined {
   if (tag === 'HEALTH') return 'health';
   if (tag === 'DAMAGE') return 'damage';
   if (tag === 'ARMOR') return 'armor';
@@ -92,7 +81,6 @@ export class CsOps {
   private resolveOppPid(candidates?: number[]) {
     return this.host.resolveOppPid(candidates);
   }
-
 
   handleGameEvent(ev: PowerEvent): void {
     switch (ev.type) {
@@ -168,7 +156,10 @@ export class CsOps {
             if (ev.cardId)
               this.cs.myHandGained.set(ev.entityId, { cardId: ev.cardId, foreign: false });
             this.cs.myHand.set(ev.entityId, ev.cardId);
-            this.cs.myHandEnterTurn.set(ev.entityId, { turn: this.cs.game.turn, fromMulligan: false });
+            this.cs.myHandEnterTurn.set(ev.entityId, {
+              turn: this.cs.game.turn,
+              fromMulligan: false,
+            });
             // 明确由另一玩家回控已证明不是 synthesized 的原我方 HAND 重放。
             if (ev.fromController > 0 && ev.fromController !== this.cs.myPlayerId) {
               this.cs.reconnectHeldReplay.delete(ev.entityId);
@@ -219,7 +210,12 @@ export class CsOps {
               if (!moved && fromMe) {
                 const mine = this.bg.bgMyPlayMinions.get(ev.entityId);
                 if (mine) {
-                  moved = this.bgOps.makeBgBoardCard(ev.entityId, mine.cardId, mine.name, mine.cost);
+                  moved = this.bgOps.makeBgBoardCard(
+                    ev.entityId,
+                    mine.cardId,
+                    mine.name,
+                    mine.cost,
+                  );
                 }
               }
               if (moved && ev.toController > 0) {
@@ -242,7 +238,8 @@ export class CsOps {
                 });
               }
               this.bg.bgBoardBuf.delete(ev.entityId);
-              if (this.bg.bgBoardCollecting && !this.bg.bgBoardFrozen) this.bgOps.attachBgBoardLive();
+              if (this.bg.bgBoardCollecting && !this.bg.bgBoardFrozen)
+                this.bgOps.attachBgBoardLive();
             } else if (fromMe) {
               this.bg.bgMyPlayMinions.delete(ev.entityId);
               if (
@@ -322,7 +319,10 @@ export class CsOps {
         if (ev.tag === 'ATK') {
           if (ev.cardType === 'HERO') {
             if (ev.controller) this.cs.heroAtk.set(ev.controller, Math.max(0, ev.value));
-          } else if (ev.cardType === 'WEAPON' || this.cs.effects.get(ev.entityId)?.kind === 'weapon') {
+          } else if (
+            ev.cardType === 'WEAPON' ||
+            this.cs.effects.get(ev.entityId)?.kind === 'weapon'
+          ) {
             this.cs.weaponAtk.set(ev.entityId, ev.value);
           } else if (ev.cardType === 'MINION' || this.cs.minionsInPlay.has(ev.entityId)) {
             this.cs.playAtk.set(ev.entityId, { controller: ev.controller, atk: ev.value });
@@ -387,7 +387,8 @@ export class CsOps {
         else if (field === 'imbue') this.cs.imbue.set(ev.playerId, ev.value);
         else if (field === 'starship') this.cs.starshipDiscount.set(ev.playerId, ev.value);
         if (ev.tag === 'RESOURCES' && !this.bg.bgMode) this.cs.mana.set(ev.playerId, ev.value);
-        if (ev.tag === 'RESOURCES_USED' && !this.bg.bgMode) this.cs.manaUsed.set(ev.playerId, ev.value);
+        if (ev.tag === 'RESOURCES_USED' && !this.bg.bgMode)
+          this.cs.manaUsed.set(ev.playerId, ev.value);
         if (ev.tag === 'CURRENT_SPELLPOWER' && !this.bg.bgMode)
           this.cs.spellPower.set(ev.playerId, ev.value);
         if (this.bg.bgMode) {
@@ -422,7 +423,10 @@ export class CsOps {
           this.bgOps.commitBgBoardSnap();
           this.bg.bgBoardFrozen = true;
         }
-        if (ev.attackerController === this.cs.myPlayerId && ev.targetController !== this.cs.myPlayerId) {
+        if (
+          ev.attackerController === this.cs.myPlayerId &&
+          ev.targetController !== this.cs.myPlayerId
+        ) {
           this.beginSecretAction();
           // 奥秘在其控制者（对手）回合不触发：Hysteria 式对手回合强迫我方随从攻击
           // 不得产生排除（提交上一动作的 beginSecretAction 无害，保留在闸门外）
@@ -687,7 +691,6 @@ export class CsOps {
     }
   }
 
-
   /* ---------------- zone 事件的行为保持拆分（对手双扣/洗回时序修复见各方法） ---------------- */
 
   /** 牌库侧结算：离库扣减 / 隐藏离库挂账 / 回库销账（按移动前控制者分边） */
@@ -720,8 +723,10 @@ export class CsOps {
       // 隐藏挂账的实体又回到牌库：销账（净变化为零）。
       const pendingReturn = this.cs.pendingDeckExit.get(ev.entityId);
       this.cs.pendingDeckExit.delete(ev.entityId);
-      const origins = ev.controller === this.cs.myPlayerId ? this.cs.myDeckOrigin : this.cs.oppDeckOrigin;
-      const debited = ev.controller === this.cs.myPlayerId ? this.cs.myDeckDebited : this.cs.oppDeckDebited;
+      const origins =
+        ev.controller === this.cs.myPlayerId ? this.cs.myDeckOrigin : this.cs.oppDeckOrigin;
+      const debited =
+        ev.controller === this.cs.myPlayerId ? this.cs.myDeckDebited : this.cs.oppDeckDebited;
       const generated =
         ev.controller === this.cs.myPlayerId ? this.cs.myDeckGenerated : this.cs.oppDeckGenerated;
       const returningToSameDeck = pendingReturn?.mine === (ev.controller === this.cs.myPlayerId);
@@ -774,15 +779,17 @@ export class CsOps {
     }
   }
 
-
   handEnchantState(): {
     enchParent: Map<number, number>;
     enchCards: Map<number, string>;
     buffs: Map<number, Map<number, string>>;
   } {
-    return { enchParent: this.cs.enchParent, enchCards: this.cs.enchCards, buffs: this.cs.oppHandBuffs };
+    return {
+      enchParent: this.cs.enchParent,
+      enchCards: this.cs.enchCards,
+      buffs: this.cs.oppHandBuffs,
+    };
   }
-
 
   /** 手牌侧清理：离手时移除登记（双方） */
   applyHandZone(ev: Extract<PowerEvent, { type: 'zone' }>, fromMine: boolean): void {
@@ -797,7 +804,6 @@ export class CsOps {
       clearHandBuffs({ buffs: this.cs.oppHandBuffs }, ev.entityId);
     }
   }
-
 
   /** 去向方为我时的结算（洗回/抽牌/手牌登记/已打出/亡随从） */
   applyMyDestZone(
@@ -898,7 +904,6 @@ export class CsOps {
     }
   }
 
-
   /** 去向方为对手时的结算（已用牌/召唤提醒/奥秘区/亡随从/手牌逐张） */
   applyOppDestZone(ev: Extract<PowerEvent, { type: 'zone' }>, fromMine: boolean): void {
     if (
@@ -917,7 +922,10 @@ export class CsOps {
       this.cs.oppPlayed.set(ev.cardId, (this.cs.oppPlayed.get(ev.cardId) ?? 0) + 1);
       this.noteMatchPlay('opp', ev.cardId);
       if (ev.premium > 0) {
-        this.cs.oppPremium.set(ev.cardId, Math.max(this.cs.oppPremium.get(ev.cardId) ?? 0, ev.premium));
+        this.cs.oppPremium.set(
+          ev.cardId,
+          Math.max(this.cs.oppPremium.get(ev.cardId) ?? 0, ev.premium),
+        );
       }
       // 对手牌库扣减"二选一"：只有"暗抽离库挂账、打出此刻才揭示身份"的在这里结算并销账；
       // 离库时已按身份扣过、或 reveal 已结算挂账、或根本不来自牌库（衍生/复制）的一律不扣
@@ -1009,7 +1017,6 @@ export class CsOps {
     }
   }
 
-
   /** 奥秘区跟踪：对手盖下隐藏奥秘 / 奥秘离区 */
   applySecretsZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
     if (ev.to === 'SECRET' && ev.cardId && ev.controller === this.cs.myPlayerId) {
@@ -1029,7 +1036,6 @@ export class CsOps {
       this.cs.mySecretCards.delete(ev.entityId);
     }
   }
-
 
   /** 维护场上随从登记（奥秘条件 + 入场序）；MINION 进随从表，已知非占格类型不进未知项 */
   trackMinionsInPlay(ev: Extract<PowerEvent, { type: 'zone' }>): void {
@@ -1060,7 +1066,6 @@ export class CsOps {
       this.cs.weaponAtk.delete(ev.entityId);
     }
   }
-
 
   /** 触发时刻的奥秘条件上下文（对手=奥秘所有者；我方=动作方） */
   secretCtx(): SecretTriggerCtx {
@@ -1095,7 +1100,6 @@ export class CsOps {
     };
   }
 
-
   /**
    * 新动作边界：把上一动作缓冲的排除落账（若期间无奥秘触发揭示）。
    * 一次动作若触发了某个奥秘，先触发的奥秘可能改写/终止动作，
@@ -1120,7 +1124,6 @@ export class CsOps {
     }
     this.cs.pendingSecretElims = [];
   }
-
 
   fireSecretTrigger(
     trigger: SecretTrigger,
@@ -1148,7 +1151,6 @@ export class CsOps {
         : {}),
     });
   }
-
 
   collectGrave(mine: boolean, ev: Extract<PowerEvent, { type: 'zone' }>): void {
     let kind: GraveKind | null = null;
@@ -1178,7 +1180,6 @@ export class CsOps {
       });
     }
   }
-
 
   /** 根据 zone 事件维护武器 / 任务 / 地标 */
   trackEffectsZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
@@ -1234,7 +1235,6 @@ export class CsOps {
     }
   }
 
-
   /** 应用 QUEST_PROGRESS / QUEST_PROGRESS_TOTAL / 武器耐久 / 地标冷却 */
   applyEffectTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
     if (ev.tag === 'QUEST_PROGRESS' || ev.tag === 'QUEST_PROGRESS_TOTAL') {
@@ -1260,7 +1260,6 @@ export class CsOps {
     }
   }
 
-
   applyConstructedHeroTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
     const field = constructedHeroVitalField(ev.tag);
     if (!field) return;
@@ -1275,7 +1274,6 @@ export class CsOps {
     else if (field === 'damage') v.damage = ev.value;
     else if (field === 'armor') v.armor = ev.value;
   }
-
 
   clearConstructedBoardCombat(entityId: number): void {
     this.cs.playAtk.delete(entityId);
@@ -1296,7 +1294,6 @@ export class CsOps {
     this.cs.titanUsed2.delete(entityId);
     this.cs.titanUsed3.delete(entityId);
   }
-
 
   applyConstructedBoardTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
     const isMinion = ev.cardType === 'MINION' || this.cs.minionsInPlay.has(ev.entityId);
@@ -1339,13 +1336,11 @@ export class CsOps {
     else flag.delete(ev.entityId);
   }
 
-
   noteDragonPlayed(cardId: string, mine: boolean): void {
     if (!this.cardsDb.getByAlias(cardId)?.races?.includes('DRAGON')) return;
     if (mine) this.cs.myDragonsPlayed++;
     else this.cs.oppDragonsPlayed++;
   }
-
 
   /** 本职业非中立牌打出次数（Lightray 等） */
   noteClassPlayed(cardId: string, mine: boolean): void {
@@ -1364,11 +1359,7 @@ export class CsOps {
     else this.cs.oppClassPlayed++;
   }
 
-
-  noteSpellOrElemental(
-    card: { type?: string; races?: string[] } | undefined,
-    mine: boolean,
-  ): void {
+  noteSpellOrElemental(card: { type?: string; races?: string[] } | undefined, mine: boolean): void {
     if (!card) return;
     if (card.type === 'SPELL') {
       if (mine) this.cs.mySpellsThisTurn++;
@@ -1379,7 +1370,6 @@ export class CsOps {
       else this.cs.oppElementalsThisTurn++;
     }
   }
-
 
   noteMatchPlay(side: 'me' | 'opp', cardId: string): void {
     if (this.bg.bgMode) return;
@@ -1392,7 +1382,6 @@ export class CsOps {
     });
   }
 
-
   dbfOf(cardId: string): number | null {
     if (!cardId) return null;
     const cached = this.dbfByCardId.get(cardId);
@@ -1401,7 +1390,6 @@ export class CsOps {
     this.dbfByCardId.set(cardId, found);
     return found;
   }
-
 
   /** 对手卡组条目查找：优先 dbfId，变体按名字兜底 */
   oppDbfOf(cardId: string): number | null {
@@ -1412,7 +1400,6 @@ export class CsOps {
     this.oppDbfByCardId.set(cardId, found);
     return found;
   }
-
 
   lookupDbfIn(cardId: string, entries: Map<number, DeckEntry>): number | null {
     const card = this.cardsDb.getByAlias(cardId);
@@ -1427,7 +1414,6 @@ export class CsOps {
     return null;
   }
 
-
   oppDecRemaining(cardId: string): void {
     const dbf = this.oppDbfOf(cardId);
     if (dbf == null) return;
@@ -1435,14 +1421,12 @@ export class CsOps {
     if (e.remaining > 0) e.remaining--;
   }
 
-
   oppIncRemaining(cardId: string): void {
     const dbf = this.oppDbfOf(cardId);
     if (dbf == null) return;
     const e = this.cs.oppEntries.get(dbf)!;
     if (e.remaining < e.initial) e.remaining++;
   }
-
 
   decRemaining(cardId: string): void {
     const dbf = this.dbfOf(cardId);
@@ -1456,7 +1440,6 @@ export class CsOps {
     this.decCreatedOnly(cardId);
   }
 
-
   /** 只从"获得的牌"或未知桶扣（不动卡组码条目）：用于确知非卡组牌离开牌库 */
   decCreatedOnly(cardId: string): void {
     const cur = this.cs.created.get(cardId) ?? 0;
@@ -1469,14 +1452,12 @@ export class CsOps {
     if (unk > 0) this.cs.created.set('?', unk - 1);
   }
 
-
   /** 创建者是否为裂魂者阿扎莉娜（JAIL_430）：其"敌方卡牌复制"不属于卡组码 */
   isAzalinaCopy(creatorCardId?: string, creatorDbfId?: number): boolean {
     const byDbf = creatorDbfId ? this.cardsDb.getByDbf(creatorDbfId)?.id : undefined;
     const id = byDbf ?? creatorCardId ?? '';
     return stripSetPrefix(id) === 'JAIL_430';
   }
-
 
   incRemaining(cardId: string): void {
     const dbf = this.dbfOf(cardId);
@@ -1491,12 +1472,10 @@ export class CsOps {
     this.incCreated(cardId);
   }
 
-
   incCreated(cardId: string): void {
     const key = cardId || '?';
     this.cs.created.set(key, (this.cs.created.get(key) ?? 0) + 1);
   }
-
 
   /** 学习我方卡牌品质并持久化（金色/钻石/异画） */
   learnPremium(cardId: string, premium: number): void {
@@ -1506,7 +1485,6 @@ export class CsOps {
     if ((entry.premium ?? 0) < premium) entry.premium = premium;
     this.quality.set(this.activeQualityKey, dbf, premium);
   }
-
 
   /**
    * Arena 的 Discover 池按官方规则包含 Wild；隐藏奥秘来源不明时也取该保守并集。
@@ -1518,7 +1496,6 @@ export class CsOps {
     if (gt === 'GT_TAVERNBRAWL') return 'wild';
     return this.cs.game.formatType === 'FT_STANDARD' ? 'standard' : 'wild';
   }
-
 
   touchHeldOracle(entityId: number, cardId: string, resetSpells = false): void {
     const rec = this.cs.heldSpellCasts.get(entityId);
@@ -1544,7 +1521,6 @@ export class CsOps {
       this.cs.heldSpellCasts.set(entityId, { cardId, spells: [] });
     } else rec.cardId = cardId;
   }
-
 
   noteOraclePlay(cardId: string, type: string | undefined, mechanics?: string[]): void {
     if (type === 'SPELL') {

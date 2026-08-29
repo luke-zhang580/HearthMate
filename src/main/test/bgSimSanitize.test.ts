@@ -1,7 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { simulateBattle } from '../bgSim';
-import { MAX_SIM_BOARD_SIZE, MAX_SIM_STAT, parseSimBattlePayload, sanitizeSimBoard, sanitizeSimHealth, sanitizeSimHeroId, sanitizeSimIterations, sanitizeSimPositiveInt, simBoardHasMegaWindfury, simDamageCapKnown, simKnownHealth, simProAllowed, simProResultReady, boardToSimPayload } from '../bgSimSanitize';
+import {
+  MAX_SIM_BOARD_SIZE,
+  MAX_SIM_STAT,
+  parseSimBattlePayload,
+  sanitizeSimBoard,
+  sanitizeSimHealth,
+  sanitizeSimHeroId,
+  sanitizeSimIterations,
+  sanitizeSimPositiveInt,
+  simBoardHasMegaWindfury,
+  simDamageCapKnown,
+  simKnownHealth,
+  simProAllowed,
+  simProResultReady,
+  boardToSimPayload,
+} from '../bgSimSanitize';
 
 const SEED = 1;
 
@@ -33,7 +48,9 @@ test('sanitizeSimBoard: 全部关键词经净化后保留（含 venomous）', ()
   assert.equal(m.megaWindfury, true);
   assert.equal(m.cost, 3);
   assert.equal(m.techLevel, 4);
-  const mapped = boardToSimPayload([{ cardId: 'X', atk: undefined, health: 2, cleave: true, megaWindfury: true }]);
+  const mapped = boardToSimPayload([
+    { cardId: 'X', atk: undefined, health: 2, cleave: true, megaWindfury: true },
+  ]);
   assert.equal(mapped[0].atk, 0);
   assert.equal(mapped[0].health, 2);
   assert.equal(mapped[0].cleave, true);

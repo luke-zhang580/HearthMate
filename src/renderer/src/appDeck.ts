@@ -4,7 +4,12 @@
 import { currentState } from './shared/context.js';
 import { t, fmt, displayDeckName } from './shared/i18n.js';
 import { contentFp as contentFpWith } from './shared/schedule.js';
-import { preserveScrollTop, makeTileLazyLoader, onAsync, type TileLazyLoader } from './shared/dom.js';
+import {
+  preserveScrollTop,
+  makeTileLazyLoader,
+  onAsync,
+  type TileLazyLoader,
+} from './shared/dom.js';
 import { buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import {
   hasDeckAnalysis,
@@ -40,13 +45,10 @@ function contentFp(slice: unknown): string {
   return contentFpWith(slice, () => `err:${Date.now()}`);
 }
 
-
-
 /** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */
 export function unknownDeckRow(count: number): HTMLElement {
   return buildUnknownRow('deck-row', count);
 }
-
 
 export function renderDeck(): void {
   if (!liveState()) return;
@@ -112,7 +114,6 @@ export function renderDeck(): void {
   ui.reconcileMainCardPop();
 }
 
-
 /** 卡组元信息行文本（整建与原位 patch 共用）；分析结果只读缓存，不发 IPC */
 export function deckMetaRestText(deck: DeckVM): string {
   const sourceLabel = deck.source === 'manual' ? t('deck.source.manual') : t('deck.source.auto');
@@ -151,7 +152,6 @@ export function deckMetaRestText(deck: DeckVM): string {
   return `　${metaParts.join(' · ')}`;
 }
 
-
 /**
  * 数值指纹变化时的原位 patch（P2-15b）：行集合与顺序由结构指纹保证不变，
  * 只回写每行 ×remaining / pct / depleted 与元信息行。对不上时返回 false 落回整建。
@@ -179,7 +179,6 @@ export function patchDeckContentValues(deck: DeckVM): boolean {
   if (rest) rest.textContent = deckMetaRestText(deck);
   return true;
 }
-
 
 export function renderDeckContent(): void {
   if (!liveState()) return;
@@ -284,7 +283,6 @@ export function renderDeckContent(): void {
   }
   ui.setActiveTileLoader(null);
 }
-
 
 /** 卡组页与卡组库：导入/清除/入库 + 输入联动按钮可用态 */
 export function bindDeckEvents(): void {

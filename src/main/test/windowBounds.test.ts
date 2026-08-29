@@ -68,7 +68,10 @@ test('resolveExtraPanelBounds：哨兵 -1/-1 在工作区居中并加横向偏�
   assert.equal(extraPanelSavedIsSentinel({ x: 0, y: -1 }), false);
   assert.deepEqual(extraPanelRequestedSize({ w: 320, h: 360 }), { width: 320, height: 360 });
   assert.deepEqual(extraPanelRequestedSize({ w: 0, h: -1 }), { width: 300, height: 600 });
-  assert.deepEqual(extraPanelRequestedSize({ w: 10, h: 10 }), { width: EXTRA_WIN_MIN_WIDTH, height: EXTRA_WIN_MIN_HEIGHT });
+  assert.deepEqual(extraPanelRequestedSize({ w: 10, h: 10 }), {
+    width: EXTRA_WIN_MIN_WIDTH,
+    height: EXTRA_WIN_MIN_HEIGHT,
+  });
 });
 
 test('resolveExtraPanelBounds：已保存坐标夹进工作区；非正宽高走默认 300×600', () => {

@@ -2,11 +2,7 @@ import { initSharedState } from './shared/context.js';
 import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { contentFp as contentFpWith, makeRenderScheduler } from './shared/schedule.js';
 import { makeTileLazyLoader, onAsync, type TileLazyLoader } from './shared/dom.js';
-import {
-  buildCardRow,
-  type CardRowOpts,
-  type CardRowStyle,
-} from './shared/cardRow.js';
+import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
 import {
   initAppMatches,
@@ -29,12 +25,7 @@ import {
   scheduleArenaRefetch,
   isArenaLoaded,
 } from './appArena.js';
-import {
-  initAppDeckLib,
-  renderDeckLib,
-  reloadDeckLib,
-  isDeckLibLoaded,
-} from './appDeckLib.js';
+import { initAppDeckLib, renderDeckLib, reloadDeckLib, isDeckLibLoaded } from './appDeckLib.js';
 import {
   initAppBuilder,
   renderCollection,
@@ -114,7 +105,6 @@ const lastFp = {
   deckLib: '',
   arena: '',
 };
-
 
 /** 与 overlayCounters.contentFingerprint 同口径；失败用 Date.now 令该块重绘（宁可多渲染一次） */
 function contentFp(slice: unknown): string {
@@ -527,7 +517,7 @@ function positionMainPop(anchor: HTMLElement): void {
   if (y < 8) y = 8;
   mainCardPop.style.left = `${x}px`;
   mainCardPop.style.top = `${y}px`;
-}
+}
 
 /** 空输入/无数据时禁用对应按钮，避免无反馈点击 */
 function syncActionButtons(): void {
@@ -714,7 +704,7 @@ const BUILDER_HERO_ID: Record<string, string> = {
   PRIEST: 'HERO_09',
   DEMONHUNTER: 'HERO_10',
   DEATHKNIGHT: 'HERO_11',
-};
+};
 
 let pendingClipboardCode = '';
 

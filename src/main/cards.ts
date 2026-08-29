@@ -777,14 +777,16 @@ export class CardsDb {
         if (cc !== klass && cc !== 'NEUTRAL' && !classes.includes(klass)) continue;
       }
       if (rarity) {
-        const bucket = (c.rarity ?? '').toUpperCase() === 'FREE' ? 'COMMON' : (c.rarity ?? '').toUpperCase();
+        const bucket =
+          (c.rarity ?? '').toUpperCase() === 'FREE' ? 'COMMON' : (c.rarity ?? '').toUpperCase();
         if (bucket !== rarity) continue;
       }
       if (type && cardType !== type) continue;
       if (cost === '7+') {
         if (c.cost < 7) continue;
       } else if (cost && c.cost !== Number(cost)) continue;
-      if (q.length >= 2 && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) continue;
+      if (q.length >= 2 && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q))
+        continue;
       out.push(c);
     }
     return out.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name)).slice(0, limit);

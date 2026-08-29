@@ -192,7 +192,11 @@ function parseBody(body, kind) {
     filter.source = 'oppClass';
     filter.classOnly = true;
   } else if (/\bthat died\b/i.test(`${s} ${body}`)) filter.source = 'died';
-  if (/\banother class\b|\bother class(?:es)?\b|\bfrom another class\b|\bdifferent class/i.test(`${s} ${body}`)) {
+  if (
+    /\banother class\b|\bother class(?:es)?\b|\bfrom another class\b|\bdifferent class/i.test(
+      `${s} ${body}`,
+    )
+  ) {
     filter.excludePlayerClass = true;
   }
 
@@ -250,13 +254,16 @@ function parseBody(body, kind) {
     s = s.replace(/\bfrom any class\b/gi, ' ').trim();
   }
 
-  const trio =
-    s.match(
-      /\b(Hunter|Mage|Druid), (Paladin|Priest|Rogue), or (Warrior|Warlock|Shaman) cards?\b/i,
-    );
+  const trio = s.match(
+    /\b(Hunter|Mage|Druid), (Paladin|Priest|Rogue), or (Warrior|Warlock|Shaman) cards?\b/i,
+  );
   if (trio) {
     filter.types = ['MINION', 'SPELL', 'WEAPON'];
-    filter.poolClasses = [CLASSES[trio[1].toLowerCase()], CLASSES[trio[2].toLowerCase()], CLASSES[trio[3].toLowerCase()]];
+    filter.poolClasses = [
+      CLASSES[trio[1].toLowerCase()],
+      CLASSES[trio[2].toLowerCase()],
+      CLASSES[trio[3].toLowerCase()],
+    ];
     delete filter.anyClass;
     delete filter.classOnly;
     return { filter };
@@ -403,7 +410,8 @@ for (const c of cards) {
   }
   const clauses = extractClauses(text);
   if (clauses.length === 0) {
-    if (/\bDiscover\b/i.test(text) || /\brandom\b/i.test(text)) skipped.push({ id: c.id, name: c.name, reason: 'no-clause', text });
+    if (/\bDiscover\b/i.test(text) || /\brandom\b/i.test(text))
+      skipped.push({ id: c.id, name: c.name, reason: 'no-clause', text });
     continue;
   }
   const parsed = clauses.map((cl) => ({ ...cl, ...parseBody(cl.body, cl.kind) }));
@@ -428,14 +436,22 @@ for (const c of cards) {
 const byReason = {};
 for (const s of skipped) byReason[s.reason] = (byReason[s.reason] || 0) + 1;
 
-console.log(JSON.stringify({
-  matched: matched.size,
-  skipped: skipped.length,
-  conflicts: conflicts.length,
-  skipReasons: Object.entries(byReason).sort((a, b) => b[1] - a[1]).slice(0, 25),
-  sampleSkip: skipped.slice(0, 30),
-  sampleMatch: [...matched.values()].slice(0, 20),
-}, null, 2));
+console.log(
+  JSON.stringify(
+    {
+      matched: matched.size,
+      skipped: skipped.length,
+      conflicts: conflicts.length,
+      skipReasons: Object.entries(byReason)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 25),
+      sampleSkip: skipped.slice(0, 30),
+      sampleMatch: [...matched.values()].slice(0, 20),
+    },
+    null,
+    2,
+  ),
+);
 
 const fs = await import('node:fs');
 function emitFilter(filter) {

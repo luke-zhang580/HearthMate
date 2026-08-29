@@ -138,11 +138,44 @@ test('formatMaskOpponentN：替换全部 {n} 占位', () => {
   assert.equal(streamerMaskWithinWindow(1000, 20_999), true);
   assert.equal(streamerMaskWithinWindow(1000, 21_000), false);
   assert.equal(streamerMaskWithinWindow(0, 1000), false);
-  assert.equal(streamerMaskMainVisible({ enabled: true, preview: true, inGame: false, always: false, withinWindow: false }), true);
-  assert.equal(streamerMaskMainVisible({ enabled: true, preview: false, inGame: true, always: false, withinWindow: false }), false);
-  assert.equal(streamerMaskMainVisible({ enabled: true, preview: false, inGame: true, always: true, withinWindow: false }), true);
-  assert.equal(streamerMaskBgVisible({ enabled: true, preview: false, inGame: true, hasBg: true }), true);
-  assert.equal(streamerMaskBgVisible({ enabled: true, preview: false, inGame: true, hasBg: false }), false);
+  assert.equal(
+    streamerMaskMainVisible({
+      enabled: true,
+      preview: true,
+      inGame: false,
+      always: false,
+      withinWindow: false,
+    }),
+    true,
+  );
+  assert.equal(
+    streamerMaskMainVisible({
+      enabled: true,
+      preview: false,
+      inGame: true,
+      always: false,
+      withinWindow: false,
+    }),
+    false,
+  );
+  assert.equal(
+    streamerMaskMainVisible({
+      enabled: true,
+      preview: false,
+      inGame: true,
+      always: true,
+      withinWindow: false,
+    }),
+    true,
+  );
+  assert.equal(
+    streamerMaskBgVisible({ enabled: true, preview: false, inGame: true, hasBg: true }),
+    true,
+  );
+  assert.equal(
+    streamerMaskBgVisible({ enabled: true, preview: false, inGame: true, hasBg: false }),
+    false,
+  );
   assert.equal(streamerMaskTimerDelay(1000, 20_800), 450);
   assert.equal(streamerMaskTimerDelay(1000, 21_000), 250);
 });

@@ -37,13 +37,10 @@ test('cloud slice 白名单：只放行核实路径', () => {
 test('arena 时间窗白名单：钉死 Firestone 18.13.9 实测集合', () => {
   // 实测 static.zerotoheroes.com：last-patch / current-season / past-3 / past-7 / past-20 = 200
   // past-seven / past-three（构筑拼写）= 403。集合变化必须重新探测。
-  assert.deepEqual([...ARENA_TIME_SLICES], [
-    'last-patch',
-    'current-season',
-    'past-3',
-    'past-7',
-    'past-20',
-  ]);
+  assert.deepEqual(
+    [...ARENA_TIME_SLICES],
+    ['last-patch', 'current-season', 'past-3', 'past-7', 'past-20'],
+  );
   assert.equal(parseArenaTimeSlice('current-season'), 'current-season');
   assert.equal(parseArenaTimeSlice('last-patch'), 'last-patch');
   assert.equal(parseArenaTimeSlice('past-seven'), undefined, '构筑拼写，白名单不得放行');
@@ -65,11 +62,17 @@ test('arenaOverlayTimeSlice：默认 last-patch 且补丁不足 3 天 → past-3
     arenaOverlayTimeSlice({ userSlice: 'current-season', patchDate: '2026-08-16T12:00:00Z', now }),
     'current-season',
   );
-  assert.equal(arenaOverlayTimeSlice({ userSlice: 'last-patch', patchDate: null, now }), 'last-patch');
+  assert.equal(
+    arenaOverlayTimeSlice({ userSlice: 'last-patch', patchDate: null, now }),
+    'last-patch',
+  );
   assert.equal(
     parseArenaMetaPatch({
       currentArenaMetaPatch: 42,
-      patches: [{ number: 41, date: '2026-01-01' }, { number: 42, date: '2026-08-16' }],
+      patches: [
+        { number: 41, date: '2026-01-01' },
+        { number: 42, date: '2026-08-16' },
+      ],
     })?.date,
     '2026-08-16',
   );
@@ -78,9 +81,13 @@ test('arenaOverlayTimeSlice：默认 last-patch 且补丁不足 3 天 → past-3
 
 test('sanitizeSettingsPatch: 非法云切片丢弃，合法覆盖', () => {
   assert.deepEqual(sanitizeSettingsPatch({ constructedRank: 'gold' }), {});
-  assert.deepEqual(sanitizeSettingsPatch({ constructedRank: 'legend' }), { constructedRank: 'legend' });
+  assert.deepEqual(sanitizeSettingsPatch({ constructedRank: 'legend' }), {
+    constructedRank: 'legend',
+  });
   assert.deepEqual(sanitizeSettingsPatch({ constructedTime: 'yesterday' }), {});
-  assert.deepEqual(sanitizeSettingsPatch({ bgTimeSlice: 'past-seven' }), { bgTimeSlice: 'past-seven' });
+  assert.deepEqual(sanitizeSettingsPatch({ bgTimeSlice: 'past-seven' }), {
+    bgTimeSlice: 'past-seven',
+  });
   const stored = sanitizeStoredSettings({ constructedRank: 'platinum', bgMmrSlice: 'mmr-100' });
   assert.equal(stored.constructedRank, undefined);
   assert.equal(stored.bgMmrSlice, 'mmr-100');

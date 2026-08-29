@@ -187,7 +187,10 @@ test('parseShareImageDataUrl：仅 PNG data URL 且有上限；parseDeckText 截
   assert.equal(parseShareImageDataUrl('data:image/jpeg;base64,xx'), null);
   const ok = `${SHARE_PNG_PREFIX}AAAA`;
   assert.equal(parseShareImageDataUrl(ok), ok);
-  assert.equal(parseShareImageDataUrl(`${SHARE_PNG_PREFIX}${'a'.repeat(MAX_SHARE_IMAGE_CHARS)}`), null);
+  assert.equal(
+    parseShareImageDataUrl(`${SHARE_PNG_PREFIX}${'a'.repeat(MAX_SHARE_IMAGE_CHARS)}`),
+    null,
+  );
   assert.equal(parseDeckText('x'.repeat(MAX_IPC_DECK_TEXT + 8)).length, 256 * 1024);
 });
 
@@ -204,10 +207,22 @@ test('shareImageSizeOk / sharePngDefaultName：边长与像素上限；非法日
     defaultPath: 'hearthmate-share-2026-08-15.png',
     filters: [{ name: 'PNG', extensions: ['png'] }],
   });
-  assert.equal(shareImageRejectReason({ parsed: null, empty: true, width: 1, height: 1 }), 'baddata');
-  assert.equal(shareImageRejectReason({ parsed: 'x', empty: true, width: 1, height: 1 }), 'baddata');
-  assert.equal(shareImageRejectReason({ parsed: 'x', empty: false, width: 0, height: 1 }), 'baddata');
-  assert.equal(shareImageRejectReason({ parsed: 'x', empty: false, width: 10, height: 10 }), undefined);
+  assert.equal(
+    shareImageRejectReason({ parsed: null, empty: true, width: 1, height: 1 }),
+    'baddata',
+  );
+  assert.equal(
+    shareImageRejectReason({ parsed: 'x', empty: true, width: 1, height: 1 }),
+    'baddata',
+  );
+  assert.equal(
+    shareImageRejectReason({ parsed: 'x', empty: false, width: 0, height: 1 }),
+    'baddata',
+  );
+  assert.equal(
+    shareImageRejectReason({ parsed: 'x', empty: false, width: 10, height: 10 }),
+    undefined,
+  );
 });
 
 test('parseOverlayIgnore：仅严格 true 开启，字符串/1 不误开', () => {
@@ -292,7 +307,10 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
     assert.ok(Array.isArray(policy.roles) && policy.roles.length > 0, `${channel} 缺角色声明`);
     for (const role of policy.roles) {
-      assert.ok(role === 'main' || role === 'overlay' || role === 'extra', `${channel} 非法角色 ${role}`);
+      assert.ok(
+        role === 'main' || role === 'overlay' || role === 'extra',
+        `${channel} 非法角色 ${role}`,
+      );
     }
     if (policy.validators !== 'none') {
       assert.ok(
@@ -340,7 +358,10 @@ test('main.ts：IPC 注册全部走 handleIpc/onIpc，且通道集合与策略�
 
 test('preload 暴露面与角色授权一致：overlay/extra 仅拿到 preload-overlay 的最小通道集', () => {
   const invokeRe = /ipcRenderer\.(?:invoke|send)\(\s*'([^']+)'/g;
-  const overlaySrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'preload-overlay.ts'), 'utf8');
+  const overlaySrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'src', 'main', 'preload-overlay.ts'),
+    'utf8',
+  );
   const mainSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'preload.ts'), 'utf8');
   const overlayChannels = [...new Set([...overlaySrc.matchAll(invokeRe)].map((m) => m[1]))].sort();
   const mainChannels = [...new Set([...mainSrc.matchAll(invokeRe)].map((m) => m[1]))].sort();

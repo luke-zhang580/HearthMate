@@ -28,8 +28,7 @@ export async function loadReplayCardsDb(
   }
   if (!files.length) return 'none';
   // 优先匹配 locale 子串（如 cards-zhCN.json），否则取第一个
-  const preferred =
-    files.find((f) => f.toLowerCase().includes(locale.toLowerCase())) ?? files[0]!;
+  const preferred = files.find((f) => f.toLowerCase().includes(locale.toLowerCase())) ?? files[0]!;
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(cardsDir, preferred), 'utf8')) as CardData[];
     if (!Array.isArray(raw)) return 'none';

@@ -126,7 +126,8 @@ export async function readResponseBytesLimited(
   const body = response.body;
   if (!body) {
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > maxBytes) throw new Error(`response too large (${bytes.length} > ${maxBytes})`);
+    if (bytes.length > maxBytes)
+      throw new Error(`response too large (${bytes.length} > ${maxBytes})`);
     return bytes;
   }
   const reader = body.getReader();
@@ -154,5 +155,7 @@ export async function readJsonResponseLimited(
   response: Response,
   maxBytes: number,
 ): Promise<unknown> {
-  return JSON.parse((await readResponseBytesLimited(response, maxBytes)).toString('utf8')) as unknown;
+  return JSON.parse(
+    (await readResponseBytesLimited(response, maxBytes)).toString('utf8'),
+  ) as unknown;
 }

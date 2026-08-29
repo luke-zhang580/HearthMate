@@ -74,7 +74,9 @@ export function parseMatchFilter(raw: unknown): ParsedMatchFilter {
   const monthRaw = boundedString(src.month, 7);
   const coinPlay = src.coinPlay === 'coin' || src.coinPlay === 'play' ? src.coinPlay : '';
   const duration =
-    src.duration === 'short' || src.duration === 'mid' || src.duration === 'long' ? src.duration : '';
+    src.duration === 'short' || src.duration === 'mid' || src.duration === 'long'
+      ? src.duration
+      : '';
   return {
     gameType: boundedString(src.gameType, MAX_IPC_FILTER_STR),
     myClass: boundedString(src.myClass, MAX_IPC_FILTER_STR),
@@ -270,7 +272,8 @@ export function parseDeckLibUpdate(raw: unknown): {
     src.patch && typeof src.patch === 'object' && !Array.isArray(src.patch)
       ? (src.patch as Record<string, unknown>)
       : {};
-  const patch: { name?: string; tags?: string[]; notes?: string; code?: string; klass?: string } = {};
+  const patch: { name?: string; tags?: string[]; notes?: string; code?: string; klass?: string } =
+    {};
   if (typeof patchRaw.name === 'string') patch.name = patchRaw.name.slice(0, MAX_IPC_NAME);
   if (typeof patchRaw.notes === 'string') patch.notes = patchRaw.notes.slice(0, MAX_IPC_NOTE);
   if (typeof patchRaw.code === 'string') patch.code = patchRaw.code.slice(0, MAX_IPC_DECK_TEXT);
@@ -376,12 +379,18 @@ export function ipcWrite(): { ok: false; error: string } {
   return ipcErr('write');
 }
 
-export function saveDialogFilePath(res: { canceled?: boolean; filePath?: string }): string | undefined {
+export function saveDialogFilePath(res: {
+  canceled?: boolean;
+  filePath?: string;
+}): string | undefined {
   if (res.canceled || !res.filePath) return undefined;
   return res.filePath;
 }
 
-export function openDialogDir(res: { canceled?: boolean; filePaths?: readonly string[] }): string | undefined {
+export function openDialogDir(res: {
+  canceled?: boolean;
+  filePaths?: readonly string[];
+}): string | undefined {
   if (res.canceled || !res.filePaths?.[0]) return undefined;
   return res.filePaths[0];
 }
@@ -422,7 +431,9 @@ export function ipcOkFlag(ok: boolean): { ok: boolean; error: null } {
   return { ok, error: null };
 }
 
-export function ipcOkOrNotFound(updated: unknown): { ok: true; error: null } | { ok: false; error: string } {
+export function ipcOkOrNotFound(
+  updated: unknown,
+): { ok: true; error: null } | { ok: false; error: string } {
   return updated ? ipcOk() : ipcErr('notfound');
 }
 
@@ -484,11 +495,19 @@ export const IPC_CHANNEL_POLICY = {
   'deck-lib-save-current': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'overlay-set-ignore': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseOverlayIgnore] },
   'open-logs-dir': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
-  'get-card-details': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseCardId, parsePremium] },
+  'get-card-details': {
+    kind: 'handle',
+    roles: ALL_WINDOWS,
+    validators: [parseCardId, parsePremium],
+  },
   'toggle-secret': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseCardId] },
   'get-http-overlay-url': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'rotate-http-overlay-token': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
-  'simulate-bg-battle': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseSimBattlePayload] },
+  'simulate-bg-battle': {
+    kind: 'handle',
+    roles: OVERLAY_WINDOWS,
+    validators: [parseSimBattlePayload],
+  },
   'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },

@@ -6,7 +6,12 @@ import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import { mkCurveChart } from './appDeckLib.js';
 import { contentFp as contentFpWith } from './shared/schedule.js';
-import { restoreScrollTop, makeTileLazyLoader, onAsync, type TileLazyLoader } from './shared/dom.js';
+import {
+  restoreScrollTop,
+  makeTileLazyLoader,
+  onAsync,
+  type TileLazyLoader,
+} from './shared/dom.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 

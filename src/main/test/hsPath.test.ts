@@ -1,18 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hsInstallCandidates, HS_INSTALL_CANDIDATES, HS_POWERSHELL_TIMEOUT_MS, HS_PROCESS_CHECK_MS, HS_TASKLIST_TIMEOUT_MS, hsLogsDirKnown, hsPathIfKnown, hsProcessAllowsAction, hsProcessCheckAllowed, hsProcessErrorShouldAnnounce, hsProcessExecFailed, hsProcessJustExited, hsProcessListedInTasklist, hsProcessStateShouldBroadcast, isHsInstallDir, overlayDisplaySyncAllowed, overlayHsCenterCallbackOk, overlayShouldFollowHsProcess, pickHsInstallDir, powershellExePath, resolveHsLogsDir, stdoutOrEmpty, tasklistExePath, windowsSystem32Path } from '../hsPath';
+import {
+  hsInstallCandidates,
+  HS_INSTALL_CANDIDATES,
+  HS_POWERSHELL_TIMEOUT_MS,
+  HS_PROCESS_CHECK_MS,
+  HS_TASKLIST_TIMEOUT_MS,
+  hsLogsDirKnown,
+  hsPathIfKnown,
+  hsProcessAllowsAction,
+  hsProcessCheckAllowed,
+  hsProcessErrorShouldAnnounce,
+  hsProcessExecFailed,
+  hsProcessJustExited,
+  hsProcessListedInTasklist,
+  hsProcessStateShouldBroadcast,
+  isHsInstallDir,
+  overlayDisplaySyncAllowed,
+  overlayHsCenterCallbackOk,
+  overlayShouldFollowHsProcess,
+  pickHsInstallDir,
+  powershellExePath,
+  resolveHsLogsDir,
+  stdoutOrEmpty,
+  tasklistExePath,
+  windowsSystem32Path,
+} from '../hsPath';
 
 test('isHsInstallDir：有 exe 或 Logs 即算安装目录', () => {
   const files = new Set(['D:\\Hearthstone\\Hearthstone.exe']);
-  assert.equal(isHsInstallDir('D:\\Hearthstone', (p) => files.has(p)), true);
-  assert.equal(isHsInstallDir('E:\\Hearthstone', (p) => p.endsWith('\\Logs')), true);
-  assert.equal(isHsInstallDir('C:\\Nope', () => false), false);
+  assert.equal(
+    isHsInstallDir('D:\\Hearthstone', (p) => files.has(p)),
+    true,
+  );
+  assert.equal(
+    isHsInstallDir('E:\\Hearthstone', (p) => p.endsWith('\\Logs')),
+    true,
+  );
+  assert.equal(
+    isHsInstallDir('C:\\Nope', () => false),
+    false,
+  );
 });
 
 test('pickHsInstallDir：自定义优先；空串跳过；都不中返回空', () => {
   const files = new Set(['D:\\Hearthstone\\Logs']);
   const exists = (p: string) => files.has(p);
-  assert.equal(pickHsInstallDir(['', 'D:\\Hearthstone', 'E:\\Hearthstone'], exists), 'D:\\Hearthstone');
+  assert.equal(
+    pickHsInstallDir(['', 'D:\\Hearthstone', 'E:\\Hearthstone'], exists),
+    'D:\\Hearthstone',
+  );
   assert.equal(pickHsInstallDir(['C:\\Nope', 'E:\\Hearthstone'], exists), '');
   assert.equal(pickHsInstallDir(['  D:\\Hearthstone  '], exists), 'D:\\Hearthstone');
 });
@@ -27,7 +64,10 @@ test('hsProcessListedInTasklist：大小写不敏感；缺进程为 false', () =
 test('resolveHsLogsDir：watcher 优先；否则必须存在的安装 Logs', () => {
   const files = new Set(['D:\\Hearthstone\\Logs']);
   const exists = (p: string) => files.has(p);
-  assert.equal(resolveHsLogsDir('E:\\session\\Logs', 'D:\\Hearthstone', exists), 'E:\\session\\Logs');
+  assert.equal(
+    resolveHsLogsDir('E:\\session\\Logs', 'D:\\Hearthstone', exists),
+    'E:\\session\\Logs',
+  );
   assert.equal(resolveHsLogsDir('  ', 'D:\\Hearthstone', exists), 'D:\\Hearthstone\\Logs');
   assert.equal(resolveHsLogsDir(undefined, 'C:\\Nope', exists), '');
   assert.equal(resolveHsLogsDir(undefined, '', exists), '');
@@ -64,7 +104,10 @@ test('powershellExePath / windowsSystem32Path：侧车编译与窗口探测共�
     powershellExePath('D:\\Win'),
     'D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
   );
-  assert.equal(windowsSystem32Path(undefined, 'taskkill.exe'), 'C:\\Windows\\System32\\taskkill.exe');
+  assert.equal(
+    windowsSystem32Path(undefined, 'taskkill.exe'),
+    'C:\\Windows\\System32\\taskkill.exe',
+  );
   assert.equal(HS_POWERSHELL_TIMEOUT_MS, 4000);
 });
 

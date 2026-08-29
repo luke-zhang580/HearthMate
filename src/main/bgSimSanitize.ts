@@ -117,7 +117,8 @@ export interface SanitizedSimBattle {
 
 /** simulate-bg-battle 入参：非对象当空盘，字段全部重建 */
 export function parseSimBattlePayload(raw: unknown): SanitizedSimBattle {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const src =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   return {
     mine: sanitizeSimBoard(src.mine),
     opp: sanitizeSimBoard(src.opp),
@@ -158,7 +159,10 @@ export function simProResultReady<T>(pro: T | null | undefined): pro is T {
   return !!pro;
 }
 
-export function simBoardHasMegaWindfury(mine: readonly SimMinion[], opp: readonly SimMinion[]): boolean {
+export function simBoardHasMegaWindfury(
+  mine: readonly SimMinion[],
+  opp: readonly SimMinion[],
+): boolean {
   return mine.some((m) => m.megaWindfury) || opp.some((m) => m.megaWindfury);
 }
 

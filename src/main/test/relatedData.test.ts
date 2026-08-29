@@ -120,11 +120,10 @@ test('fetchRelatedFromBlizzard: pageCount 仅由首屏确定且后续必须一�
   try {
     await assert.rejects(
       () =>
-        fetchRelatedFromBlizzard(
-          (page, count) => progress.push([page, count]),
-          1000,
-          { maxAttempts: 1, retryBaseDelayMs: 0 },
-        ),
+        fetchRelatedFromBlizzard((page, count) => progress.push([page, count]), 1000, {
+          maxAttempts: 1,
+          retryBaseDelayMs: 0,
+        }),
       (e: unknown) => {
         assert.ok(e instanceof RelatedFetchError);
         assert.equal(e.page, 2);

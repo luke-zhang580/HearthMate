@@ -48,12 +48,20 @@ function reconnectHeader(): string[] {
 
 test('收藏界面保存卡组（Finished Editing Deck）后立即同步为当前卡组', () => {
   const tracker = makeTracker();
-  tracker.feedDecks([D('Finished Editing Deck:'), D('### 自定义 牧师'), D('# Deck ID: 123'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finished Editing Deck:'),
+    D('### 自定义 牧师'),
+    D('# Deck ID: 123'),
+    D(SAMPLE),
+  ]);
   const deck = tracker.deckVM();
   assert.ok(deck);
   assert.equal(deck!.name, '自定义 牧师');
   assert.equal(deck!.source, 'auto');
-  assert.equal(deck!.cards.reduce((s, c) => s + c.initial, 0), 30);
+  assert.equal(
+    deck!.cards.reduce((s, c) => s + c.initial, 0),
+    30,
+  );
 });
 
 test('登录时的卡组列表（Deck Contents Received）不改变当前卡组', () => {
@@ -66,19 +74,32 @@ test('登录时的卡组列表（Deck Contents Received）不改变当前卡组'
 
 test('对局中不切换卡组；结束离开战斗场景后清空对局状态并恢复满编', () => {
   const tracker = makeTracker();
-  tracker.feedDecks([D('Finding Game With Deck:'), D('### 对局卡组'), D('# Deck ID: 2'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finding Game With Deck:'),
+    D('### 对局卡组'),
+    D('# Deck ID: 2'),
+    D(SAMPLE),
+  ]);
   tracker.feedLoading([LS('TOURNAMENT', 'GAMEPLAY')]);
   tracker.feedPower(minimalGameHeader(), false);
   assert.equal(tracker.gameVM().inGame, true);
   assert.equal(tracker.deckVM()!.name, '对局卡组');
 
   // 对局中出现的编辑保存不切换当前卡组
-  tracker.feedDecks([D('Finished Editing Deck:'), D('### 编辑中卡组'), D('# Deck ID: 3'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finished Editing Deck:'),
+    D('### 编辑中卡组'),
+    D('# Deck ID: 3'),
+    D(SAMPLE),
+  ]);
   assert.equal(tracker.deckVM()!.name, '对局卡组');
 
   // 结束对局
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON '), P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE')],
+    [
+      P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON '),
+      P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+    ],
     false,
   );
   assert.equal(tracker.gameVM().result, 'WON');
@@ -99,12 +120,22 @@ test('对局中不切换卡组；结束离开战斗场景后清空对局状态�
 
 test('崩溃重连合成局：resetSession 后 stale lastQueued 一次性放行，卡组回绑', () => {
   const tracker = makeTracker();
-  tracker.feedDecks([D('Finding Game With Deck:'), D('### 断线前卡组'), D('# Deck ID: 77'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finding Game With Deck:'),
+    D('### 断线前卡组'),
+    D('# Deck ID: 77'),
+    D(SAMPLE),
+  ]);
   assert.equal(tracker.deckVM()?.name, '断线前卡组');
 
   // 炉石崩溃重启：新日志会话（reset）→ 新会话 Decks.log 只有登录收藏列表
   tracker.resetSession();
-  tracker.feedDecks([D('Deck Contents Received:'), D('### 收藏列表卡组'), D('# Deck ID: 1'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Deck Contents Received:'),
+    D('### 收藏列表卡组'),
+    D('# Deck ID: 1'),
+    D(SAMPLE),
+  ]);
   assert.equal(tracker.deckVM(), null, '重连追赶前不绑定任何卡组');
 
   // Power.log 无 CREATE_GAME、以实体快照续写 → 合成伪对局开始（synthesized）
@@ -134,7 +165,12 @@ test('崩溃重连合成局保留断线前已知 remaining，不回满卡组', (
     { id: 'ORIG', dbfId: firstDbf, name: '原始牌', cost: 1, type: 'MINION', collectible: true },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedDecks([D('Finding Game With Deck:'), D('### 断线剩余'), D('# Deck ID: 78'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finding Game With Deck:'),
+    D('### 断线剩余'),
+    D('# Deck ID: 78'),
+    D(SAMPLE),
+  ]);
   tracker.feedPower(minimalGameHeader(), false);
   const before = tracker.deckVM()!.cards.find((c) => c.cardId === 'ORIG')!;
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
@@ -213,7 +249,12 @@ test('崩溃重连保留隐藏离库挂账，快照揭示后只扣一次', () =>
     { id: 'ORIG', dbfId: firstDbf, name: '原始牌', cost: 1, type: 'MINION', collectible: true },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedDecks([D('Finding Game With Deck:'), D('### 隐藏离库'), D('# Deck ID: 79'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finding Game With Deck:'),
+    D('### 隐藏离库'),
+    D('# Deck ID: 79'),
+    D(SAMPLE),
+  ]);
   tracker.feedPower(minimalGameHeader(), false);
   const initial = tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.initial;
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
@@ -245,7 +286,12 @@ test('重连快照显示隐藏挂账实体已回库时净变化为零', () => {
     { id: 'ORIG', dbfId: firstDbf, name: '原始牌', cost: 1, type: 'MINION', collectible: true },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedDecks([D('Finding Game With Deck:'), D('### 隐藏回库'), D('# Deck ID: 81'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finding Game With Deck:'),
+    D('### 隐藏回库'),
+    D('# Deck ID: 81'),
+    D(SAMPLE),
+  ]);
   tracker.feedPower(minimalGameHeader(), false);
   const initial = tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.initial;
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
@@ -275,10 +321,7 @@ test('重连快照显示隐藏挂账实体已回库时净变化为零', () => {
     setupPhase: false,
     premium: 0,
   });
-  assert.equal(
-    tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.remaining,
-    initial,
-  );
+  assert.equal(tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.remaining, initial);
   assert.equal(tracker.deckVM()!.createdCards.length, 0);
 });
 
@@ -290,7 +333,12 @@ test('重连 FULL_ENTITY 对已在库的变形牌幂等，不重复增加生成�
     { id: 'NEW', dbfId: 999_001, name: '变形牌', cost: 2, type: 'MINION', collectible: true },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedDecks([D('Finding Game With Deck:'), D('### 变形重连'), D('# Deck ID: 80'), D(SAMPLE)]);
+  tracker.feedDecks([
+    D('Finding Game With Deck:'),
+    D('### 变形重连'),
+    D('# Deck ID: 80'),
+    D(SAMPLE),
+  ]);
   tracker.feedPower(minimalGameHeader(), false);
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
   const zone = (from: string, to: string, cardId: string) =>
@@ -315,7 +363,10 @@ test('重连 FULL_ENTITY 对已在库的变形牌幂等，不重复增加生成�
   zone('CREATED', 'DECK', 'NEW');
   assert.equal(tracker.deckVM()!.createdCards.find((card) => card.cardId === 'NEW')?.count, 1);
   zone('DECK', 'HAND', 'NEW');
-  assert.equal(tracker.deckVM()!.createdCards.find((card) => card.cardId === 'NEW'), undefined);
+  assert.equal(
+    tracker.deckVM()!.createdCards.find((card) => card.cardId === 'NEW'),
+    undefined,
+  );
 });
 
 test('resetSession 不清 lastQueued.seq，但不把上一会话排队卡组绑到当前卡组', () => {

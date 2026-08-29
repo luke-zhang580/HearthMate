@@ -13,7 +13,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -61,7 +67,9 @@ function fixtureLines(): string[] {
     P(
       'BLOCK_START BlockType=PLAY Entity=[entityName=My Spell id=20 zone=HAND zonePos=1 cardId=MY_SPELL player=1] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1',
     ),
-    P('TAG_CHANGE Entity=[entityName=My Spell id=20 zone=HAND zonePos=1 cardId=MY_SPELL player=1] tag=ZONE value=PLAY '),
+    P(
+      'TAG_CHANGE Entity=[entityName=My Spell id=20 zone=HAND zonePos=1 cardId=MY_SPELL player=1] tag=ZONE value=PLAY ',
+    ),
     P('BLOCK_END'),
     P(
       'BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=1 cardId= player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
@@ -80,7 +88,14 @@ function fixtureLines(): string[] {
 function loadFakeCards(db: CardsDb): void {
   db.loadFromArray([
     { id: 'MY_SPELL', dbfId: 9001, name: '我的假法术', cost: 4, type: 'SPELL', cardClass: 'MAGE' },
-    { id: 'OPP_SPELL', dbfId: 9002, name: '对手假法术', cost: 3, type: 'SPELL', cardClass: 'WARRIOR' },
+    {
+      id: 'OPP_SPELL',
+      dbfId: 9002,
+      name: '对手假法术',
+      cost: 3,
+      type: 'SPELL',
+      cardClass: 'WARRIOR',
+    },
     { id: 'HERO_08', dbfId: 8, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' },
     { id: 'HERO_01', dbfId: 7, name: 'Garrosh', cost: 0, type: 'HERO', cardClass: 'WARRIOR' },
   ]);

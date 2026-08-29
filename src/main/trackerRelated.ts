@@ -11,7 +11,12 @@ import {
 } from './hs/deckAffect';
 import { cardMatchesGenPool, type GenPoolFilter } from './hs/outFinder';
 import { oracleBaseId, type OracleKind } from './hs/oracles';
-import { cardMatchesDrawPool, drawPoolOf, stripSetPrefix, type DrawPoolFilter } from './hs/poolRules';
+import {
+  cardMatchesDrawPool,
+  drawPoolOf,
+  stripSetPrefix,
+  type DrawPoolFilter,
+} from './hs/poolRules';
 import type { DeckEntry, GraveEntry, GraveKind } from './trackerModel';
 
 export function sortRelatedCards(cards: CardData[]): CardData[] {
@@ -104,7 +109,11 @@ export function genPoolCostBuckets(cards: CardData[]): Record<string, number> {
   return costBuckets;
 }
 
-export function excludeGenPoolSelf(cardId: string, filter: GenPoolFilter, cards: CardData[]): CardData[] {
+export function excludeGenPoolSelf(
+  cardId: string,
+  filter: GenPoolFilter,
+  cards: CardData[],
+): CardData[] {
   if (filter.excludeSelf === false) return cards;
   const source = stripSetPrefix(cardId);
   return cards.filter((card) => stripSetPrefix(card.id) !== source);
@@ -159,7 +168,8 @@ export function lastPlayedTurnOf(
   myTurn: boolean,
 ): number | null {
   if (gameTurn < 1) return null;
-  const last = side === 'me' ? (myTurn ? gameTurn - 2 : gameTurn - 1) : myTurn ? gameTurn - 1 : gameTurn - 2;
+  const last =
+    side === 'me' ? (myTurn ? gameTurn - 2 : gameTurn - 1) : myTurn ? gameTurn - 1 : gameTurn - 2;
   return last >= 1 ? last : null;
 }
 
@@ -180,7 +190,10 @@ export function collectGraveGenPoolCards(
     if (e.kind !== kind) continue;
     if (kind === 'died') {
       if (filter.diedThisTurn && !(e.diedTurns ?? []).includes(opts.gameTurn)) continue;
-      if (filter.diedAfterMyLastTurn && !diedAfterMyLastTurn(e.diedTurns, opts.gameTurn, opts.myTurn)) {
+      if (
+        filter.diedAfterMyLastTurn &&
+        !diedAfterMyLastTurn(e.diedTurns, opts.gameTurn, opts.myTurn)
+      ) {
         continue;
       }
     }
@@ -196,7 +209,12 @@ export function collectGraveGenPoolCards(
     if (maxSeq <= 0) return [];
     picked = picked.filter((x) => x.lastSeq === maxSeq);
   }
-  return sortGenPool(refineDiedGenPool(picked.map((x) => x.card), filter));
+  return sortGenPool(
+    refineDiedGenPool(
+      picked.map((x) => x.card),
+      filter,
+    ),
+  );
 }
 
 export function oracleCardsFromIds<K extends OracleKind>(

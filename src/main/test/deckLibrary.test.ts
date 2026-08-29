@@ -4,7 +4,12 @@ import * as fs from 'node:fs';
 import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { DeckLibrary, MAX_SAVED_DECKS, deckHeroClassFromDbf, deckLibDisplayName } from '../deckLibrary';
+import {
+  DeckLibrary,
+  MAX_SAVED_DECKS,
+  deckHeroClassFromDbf,
+  deckLibDisplayName,
+} from '../deckLibrary';
 
 function tmpFile(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-decklib-'));
@@ -32,7 +37,11 @@ test('save / list / update / remove and reload from disk', () => {
   assert.equal(saved.notes, 'memo');
   assert.equal(lib.list().length, 1);
 
-  const updated = lib.update(saved.id, { name: 'Renamed', tags: ['ladder', 'aggro'], notes: 'updated' });
+  const updated = lib.update(saved.id, {
+    name: 'Renamed',
+    tags: ['ladder', 'aggro'],
+    notes: 'updated',
+  });
   assert.ok(updated);
   assert.equal(updated!.name, 'Renamed');
   assert.deepEqual(updated!.tags, ['ladder', 'aggro']);

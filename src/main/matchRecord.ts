@@ -141,9 +141,14 @@ export function matchStreakFrom(
   return count ? { result: first, count } : undefined;
 }
 
-export function matchWlOf(
-  recs: readonly { result: string }[],
-): { w: number; l: number; tied: number; decided: number; total: number; rate: number } {
+export function matchWlOf(recs: readonly { result: string }[]): {
+  w: number;
+  l: number;
+  tied: number;
+  decided: number;
+  total: number;
+  rate: number;
+} {
   let w = 0;
   let l = 0;
   let tied = 0;
@@ -215,11 +220,15 @@ export function matchNoteHits(note: string | undefined, query: string): boolean 
 }
 
 /** 段位曲线：传奇名次越小越好；非传奇用段位×10−星。缺样本返回 undefined。 */
-export function matchRankScore(rank: {
-  league?: number;
-  stars?: number;
-  legend?: number;
-} | undefined): number | undefined {
+export function matchRankScore(
+  rank:
+    | {
+        league?: number;
+        stars?: number;
+        legend?: number;
+      }
+    | undefined,
+): number | undefined {
   if (!rank) return undefined;
   if (rank.legend != null && rank.legend > 0) return 10_000 - rank.legend;
   if (rank.league == null || !Number.isFinite(rank.league)) return undefined;

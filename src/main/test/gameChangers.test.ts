@@ -14,7 +14,9 @@ const lookup = (id: string) =>
 test('gameChangersFrom：任务/传说/泰坦收录；普通随从不进', () => {
   const vm = gameChangersFrom({
     effects: {
-      mine: [{ cardId: 'UNG_028', name: '打开通道', cost: 1, kind: 'quest', progress: 1, total: 6 }],
+      mine: [
+        { cardId: 'UNG_028', name: '打开通道', cost: 1, kind: 'quest', progress: 1, total: 6 },
+      ],
       opp: [{ cardId: 'REV_290', name: '地标', cost: 3, kind: 'location' }],
     },
     board: {
@@ -31,10 +33,7 @@ test('gameChangersFrom：任务/传说/泰坦收录；普通随从不进', () =>
     vm!.mine.map((c) => c.reason),
     ['quest', 'legendary'],
   );
-  assert.deepEqual(
-    vm!.opp.map((c) => c.reason).sort(),
-    ['location', 'titan'],
-  );
+  assert.deepEqual(vm!.opp.map((c) => c.reason).sort(), ['location', 'titan']);
   assert.equal(
     vm!.opp.some((c) => c.cardId === 'CS2_120'),
     false,

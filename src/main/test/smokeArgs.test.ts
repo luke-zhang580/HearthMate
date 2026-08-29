@@ -1,7 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { parseSmokeResultFile, smokeCleanupScript, smokeConsoleMessagePayload, smokeExitLogLine, smokeFailLoadIsMainFrame, smokeFinishShouldSkip, smokePackagedSidecarMissing, smokePendingCleared, smokeProcessExitCode, smokeResultFileBody, smokeResultFilePresent, smokeSingleInstanceExitCode, smokeUserDataParent, appRuntimeShouldStart, smokeShouldNoteRenderer, smokeCleanupHasTarget, singleInstanceLockAcquired, smokeTimeoutPendingCount, smokeRendererNeedsPending, SMOKE_CLEANUP_MAX_ATTEMPTS, SMOKE_CLEANUP_PARENT_POLL_MS, SMOKE_CLEANUP_RETRY_MS, SMOKE_RENDERER_TIMEOUT_MS } from '../smokeArgs';
+import {
+  parseSmokeResultFile,
+  smokeCleanupScript,
+  smokeConsoleMessagePayload,
+  smokeExitLogLine,
+  smokeFailLoadIsMainFrame,
+  smokeFinishShouldSkip,
+  smokePackagedSidecarMissing,
+  smokePendingCleared,
+  smokeProcessExitCode,
+  smokeResultFileBody,
+  smokeResultFilePresent,
+  smokeSingleInstanceExitCode,
+  smokeUserDataParent,
+  appRuntimeShouldStart,
+  smokeShouldNoteRenderer,
+  smokeCleanupHasTarget,
+  singleInstanceLockAcquired,
+  smokeTimeoutPendingCount,
+  smokeRendererNeedsPending,
+  SMOKE_CLEANUP_MAX_ATTEMPTS,
+  SMOKE_CLEANUP_PARENT_POLL_MS,
+  SMOKE_CLEANUP_RETRY_MS,
+  SMOKE_RENDERER_TIMEOUT_MS,
+} from '../smokeArgs';
 
 test('parseSmokeResultFile：必须同时有 --smoke 和绝对路径', () => {
   const abs = path.resolve('/tmp/hm-smoke.json');

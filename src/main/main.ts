@@ -140,11 +140,7 @@ import {
 } from './firestoneExtract';
 import { loadFirestonePack } from './firestonePack';
 import { MatchStore } from './stats';
-import {
-  formatMaskOpponentN,
-  maskOpponentNames,
-  streamerShouldMaskState,
-} from './streamerMode';
+import { formatMaskOpponentN, maskOpponentNames, streamerShouldMaskState } from './streamerMode';
 import {
   pickHsInstallDir,
   hsInstallCandidates,
@@ -392,7 +388,8 @@ function buildState(): AppState {
   let cloud: AppState['cloud'] = null;
   // 数据源降级徽标（P2-20c）：云开启且任一端点降级时必须可见——
   // 即使全部端点无数据（cloud 本会是 null），也要挂出 degraded 供 UI 提示
-  const cloudIsDegraded = appCtx.settings.all.cloudStatsEnabled && !!appCtx.cloudStats?.cloudDegraded();
+  const cloudIsDegraded =
+    appCtx.settings.all.cloudStatsEnabled && !!appCtx.cloudStats?.cloudDegraded();
   if (
     cloudStateShouldAttach(
       appCtx.settings.all.cloudStatsEnabled,
@@ -610,7 +607,9 @@ function broadcast(): void {
 function maybeFlashTurn(): void {
   const game = appCtx.tracker?.gameVM();
   const myTurn = gameIsMyTurn(game);
-  if (shouldFlashTurn(settingEnabled(appCtx.settings?.all.notifyTurnFlash), myTurn, appCtx.lastMyTurn)) {
+  if (
+    shouldFlashTurn(settingEnabled(appCtx.settings?.all.notifyTurnFlash), myTurn, appCtx.lastMyTurn)
+  ) {
     if (windowIsOpen(mainWin)) mainWin.flashFrame(true);
   }
   appCtx.lastMyTurn = myTurn;
@@ -625,7 +624,8 @@ function readAppVersion(): string {
 }
 
 function checkHsProcess(): void {
-  if (!hsProcessCheckAllowed(process.platform, appCtx.isQuitting, appCtx.hsProcessCheckInFlight)) return;
+  if (!hsProcessCheckAllowed(process.platform, appCtx.isQuitting, appCtx.hsProcessCheckInFlight))
+    return;
   appCtx.hsProcessCheckInFlight = true;
   try {
     const tasklist = tasklistExePath(process.env.SystemRoot);
@@ -837,7 +837,9 @@ function onAppReady(): void {
   archetypes.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'archetypes.json'));
   // 本地 meta 表现：用户目录优先，内置模板兜底（cards 为空则功能隐藏）
   appCtx.metaStats = new MetaStatsDb();
-  appCtx.metaStats.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'meta-stats.json'));
+  appCtx.metaStats.loadFromFiles(
+    userThenBundledJson(userData, app.getAppPath(), 'meta-stats.json'),
+  );
   // Firestone 公开统计（默认关闭；缓存目录 cloud-cache）
   // 端点模板：内置默认 + 用户覆盖文件（cloud-endpoints.json，逐字段校验非法回退）。
   // 上游改路径时用户可热修而不必等版本更新（P2-20b）。
@@ -871,7 +873,8 @@ function onAppReady(): void {
   appCtx.tracker.onMatch = (m, context) => {
     if (arenaModeShouldApplyOnMatch(context.catchup)) {
       const mode = arenaModeFromGameType(m.gameType);
-      if (arenaModeKnown(mode) && appCtx.arenaStore.setCurrentMode(mode, m.ts)) appCtx.arenaRevision++;
+      if (arenaModeKnown(mode) && appCtx.arenaStore.setCurrentMode(mode, m.ts))
+        appCtx.arenaRevision++;
     }
     // 好友挑战按设置过滤：不落库（对局内记牌与结果展示不受影响）
     if (!shouldPersistMatch(m, appCtx.settings.all)) {
@@ -977,7 +980,8 @@ function onAppReady(): void {
     for (const w of [mainWin, overlayWin]) {
       if (!windowIsOpen(w)) continue;
       const wc = w.webContents;
-      if (smokeRendererNeedsPending(appCtx.smokeReadyContents, wc)) appCtx.smokePendingContents.add(wc);
+      if (smokeRendererNeedsPending(appCtx.smokeReadyContents, wc))
+        appCtx.smokePendingContents.add(wc);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (wc as any).on('console-message', (...args: unknown[]) => {
         const d = args[1] as { level?: unknown; message?: unknown } | unknown;
@@ -1003,7 +1007,10 @@ function onAppReady(): void {
       finishSmoke(true);
     } else {
       appCtx.smokeExitTimer = setTimeout(() => {
-        finishSmoke(false, `timeout pending=${smokeTimeoutPendingCount(appCtx.smokePendingContents)}`);
+        finishSmoke(
+          false,
+          `timeout pending=${smokeTimeoutPendingCount(appCtx.smokePendingContents)}`,
+        );
       }, SMOKE_RENDERER_TIMEOUT_MS);
     }
   }

@@ -39,7 +39,9 @@ function findInstall() {
   if (!fs.existsSync(root)) return undefined;
   const versions = fs
     .readdirSync(root)
-    .filter((name) => /^\d+(?:\.\d+)*$/.test(name) && fs.statSync(path.join(root, name)).isDirectory());
+    .filter(
+      (name) => /^\d+(?:\.\d+)*$/.test(name) && fs.statSync(path.join(root, name)).isDirectory(),
+    );
   versions.sort(compareVersion);
   const version = versions[versions.length - 1];
   if (!version) return undefined;

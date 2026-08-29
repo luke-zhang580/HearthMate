@@ -57,8 +57,7 @@ contextBridge.exposeInMainWorld('api', {
     note?: string;
     coinPlay?: string;
     duration?: string;
-  }) =>
-    ipcRenderer.invoke('get-match-page', query),
+  }) => ipcRenderer.invoke('get-match-page', query),
   getMatchSummary: (query: {
     gameType?: string;
     myClass?: string;
@@ -111,7 +110,8 @@ contextBridge.exposeInMainWorld('api', {
   /** OBS 浏览器源完整地址（含 token）；未启用/失败时 null。仅主窗口可取（悬浮层 preload 不暴露） */
   getHttpOverlayUrl: (): Promise<string | null> => ipcRenderer.invoke('get-http-overlay-url'),
   rotateHttpOverlayToken: () => ipcRenderer.invoke('rotate-http-overlay-token'),
-  getCardDetails: (cardId: string, premium?: number) => ipcRenderer.invoke('get-card-details', cardId, premium),
+  getCardDetails: (cardId: string, premium?: number) =>
+    ipcRenderer.invoke('get-card-details', cardId, premium),
   // toggleSecret / simulateBgBattle 仅悬浮层使用（见 preload-overlay.ts），主窗口不暴露以收敛权限面
   /** 订阅剪贴板卡组码；返回 unsubscribe，调用后移除监听 */
   onClipboardDeck: (cb: (code: string) => void) => {

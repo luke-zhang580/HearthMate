@@ -881,16 +881,78 @@ test('哨兵基线：两份白名单全部包含在已知系列基线内（防�
 test('searchCollectible：职业浏览、费用/稀有过滤、英雄仅精确 id', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'CS2_029', dbfId: 315, name: 'Fireball', cost: 4, type: 'SPELL', cardClass: 'MAGE', rarity: 'FREE', collectible: true },
-    { id: 'CS2_033', dbfId: 316, name: 'Water Elemental', cost: 4, type: 'MINION', cardClass: 'MAGE', rarity: 'RARE', collectible: true },
-    { id: 'CS2_200', dbfId: 317, name: 'Boulderfist Ogre', cost: 6, type: 'MINION', cardClass: 'NEUTRAL', rarity: 'COMMON', collectible: true },
-    { id: 'EX1_279', dbfId: 318, name: 'Pyroblast', cost: 10, type: 'SPELL', cardClass: 'MAGE', rarity: 'EPIC', collectible: true },
-    { id: 'CS2_106', dbfId: 319, name: 'Fiery War Axe', cost: 3, type: 'WEAPON', cardClass: 'WARRIOR', rarity: 'COMMON', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'CS2_029',
+      dbfId: 315,
+      name: 'Fireball',
+      cost: 4,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      rarity: 'FREE',
+      collectible: true,
+    },
+    {
+      id: 'CS2_033',
+      dbfId: 316,
+      name: 'Water Elemental',
+      cost: 4,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      rarity: 'RARE',
+      collectible: true,
+    },
+    {
+      id: 'CS2_200',
+      dbfId: 317,
+      name: 'Boulderfist Ogre',
+      cost: 6,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      rarity: 'COMMON',
+      collectible: true,
+    },
+    {
+      id: 'EX1_279',
+      dbfId: 318,
+      name: 'Pyroblast',
+      cost: 10,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      rarity: 'EPIC',
+      collectible: true,
+    },
+    {
+      id: 'CS2_106',
+      dbfId: 319,
+      name: 'Fiery War Axe',
+      cost: 3,
+      type: 'WEAPON',
+      cardClass: 'WARRIOR',
+      rarity: 'COMMON',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: 'Jaina',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
   ]);
-  assert.equal(db.searchCollectible('fi').some((c) => c.id === 'HERO_08'), false);
-  assert.equal(db.searchCollectible('HERO_08').some((c) => c.id === 'HERO_08'), true);
-  const mage = db.searchCollectible('', 80, { cardClass: 'MAGE' }).map((c) => c.id).sort();
+  assert.equal(
+    db.searchCollectible('fi').some((c) => c.id === 'HERO_08'),
+    false,
+  );
+  assert.equal(
+    db.searchCollectible('HERO_08').some((c) => c.id === 'HERO_08'),
+    true,
+  );
+  const mage = db
+    .searchCollectible('', 80, { cardClass: 'MAGE' })
+    .map((c) => c.id)
+    .sort();
   assert.deepEqual(mage, ['CS2_029', 'CS2_033', 'CS2_200', 'EX1_279']);
   assert.deepEqual(
     db.searchCollectible('', 80, { cardClass: 'MAGE', type: 'SPELL', cost: '7+' }).map((c) => c.id),

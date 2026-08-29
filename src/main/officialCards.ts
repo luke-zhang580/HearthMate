@@ -53,7 +53,10 @@ export function clearOfficialImagesCache(): void {
 }
 
 /** 仅金色（premium=1）且有 dbfId 才去拉官网金卡图 */
-export function officialGoldImageEligible(premium: number | undefined, dbfId: number | undefined): boolean {
+export function officialGoldImageEligible(
+  premium: number | undefined,
+  dbfId: number | undefined,
+): boolean {
   return premium === 1 && dbfId != null && dbfId > 0;
 }
 
@@ -94,7 +97,8 @@ export async function officialImages(
       userAgent: HEARTHMATE_USER_AGENT,
       maxAttempts: 1,
     });
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid cards root');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+      throw new Error('invalid cards root');
     const cards = (raw as Record<string, unknown>).cards;
     if (
       !Array.isArray(cards) ||
@@ -111,7 +115,8 @@ export async function officialImages(
     }
     const pick = (v: unknown): string | undefined => {
       const safeUrl = (candidate: unknown): string | undefined => {
-        if (typeof candidate !== 'string' || !candidate || candidate.length > 4096) return undefined;
+        if (typeof candidate !== 'string' || !candidate || candidate.length > 4096)
+          return undefined;
         try {
           const url = new URL(candidate);
           return url.protocol === 'https:' &&

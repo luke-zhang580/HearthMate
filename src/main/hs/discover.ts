@@ -20,6 +20,9 @@ export function discoverIsGeneral(choiceType: string): boolean {
   return choiceType.toUpperCase() === 'GENERAL';
 }
 
-export function discoverShouldShow(choice: DiscoverChoice | null | undefined, mine: boolean): boolean {
+export function discoverShouldShow(
+  choice: DiscoverChoice | null | undefined,
+  mine: boolean,
+): boolean {
   return !!choice && mine && discoverIsGeneral(choice.choiceType) && choice.cards.length > 0;
 }

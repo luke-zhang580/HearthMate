@@ -227,7 +227,7 @@ initOverlayBg({
   makeKeyboardClickable,
   tEnum,
   api,
-});
+});
 
 function renderOverlayFrame(): void {
   if (!state) return;
@@ -361,9 +361,10 @@ function findCardRow(cardId: string): HTMLElement | null {
 
 function reconcileCardPop(): void {
   cardPopCtl.reconcile();
-}
+}
+
 /** 卡组面板上次数值指纹 */
-let lastDeckValueFp = '';
+let lastDeckValueFp = '';
 
 /* ---------- 悬停卡牌大图（共享控制器；悬浮层差异经配置注入） ---------- */
 /** 弹层底部本地 meta 行（有数据才显示） */
@@ -574,7 +575,7 @@ function positionPop(anchor: HTMLElement): void {
 /** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */
 function unknownRow(count: number): HTMLElement {
   return buildUnknownRow('row', count);
-}
+}
 
 async function main(): Promise<void> {
   // 单面板独立窗口：隐藏另一侧，标题栏可拖动窗口

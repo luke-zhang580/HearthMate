@@ -9,7 +9,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -21,8 +27,24 @@ function fullEntity(id: number, cardId: string, zone: string, controller: number
 /** 假卡：对手法师奥秘池 + 我方随从 + 双方英雄职业映射 */
 function fakeCards(): CardData[] {
   return [
-    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什·地狱咆哮', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: '吉安娜·普罗德摩尔', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: '加尔鲁什·地狱咆哮',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: '吉安娜·普罗德摩尔',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     {
       id: 'EX1_294',
       dbfId: 195,
@@ -53,7 +75,15 @@ function fakeCards(): CardData[] {
       collectible: true,
       mechanics: ['SECRET'],
     },
-    { id: 'CS2_120', dbfId: 1281, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    {
+      id: 'CS2_120',
+      dbfId: 1281,
+      name: '河爪豺狼人',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
   ];
 }
 
@@ -130,7 +160,9 @@ test('secrets UI pipeline: pool, auto-elim on minion play, toggle', () => {
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -165,8 +197,24 @@ test('secrets UI pipeline: pool, auto-elim on minion play, toggle', () => {
 test('conditional secrets: 神圣试炼需场上已有 ≥3 随从才可排除', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: '加尔鲁什',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: '吉安娜',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     // 测试用：把神圣试炼放进对手职业（法师）奥秘池
     {
       id: 'LOE_027',
@@ -178,10 +226,42 @@ test('conditional secrets: 神圣试炼需场上已有 ≥3 随从才可排除',
       collectible: true,
       mechanics: ['SECRET'],
     },
-    { id: 'CS2_120', dbfId: 1281, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
-    { id: 'CS2_121', dbfId: 1282, name: '霜狼步兵', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
-    { id: 'CS2_122', dbfId: 1401, name: '团队领袖', cost: 3, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
-    { id: 'CS2_124', dbfId: 289, name: '狼骑兵', cost: 3, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    {
+      id: 'CS2_120',
+      dbfId: 1281,
+      name: '河爪豺狼人',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
+    {
+      id: 'CS2_121',
+      dbfId: 1282,
+      name: '霜狼步兵',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
+    {
+      id: 'CS2_122',
+      dbfId: 1401,
+      name: '团队领袖',
+      cost: 3,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
+    {
+      id: 'CS2_124',
+      dbfId: 289,
+      name: '狼骑兵',
+      cost: 3,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(fixtureLines(), false);
@@ -381,8 +461,12 @@ test('休眠入场不触发打出类奥秘（镜像实体保留候选）', () =>
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 '),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -414,8 +498,12 @@ test('PLAY 块内 ZONE 先于独立 DORMANT TAG_CHANGE：BLOCK_END 后仍不触�
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=DORMANT value=1 ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -481,7 +569,9 @@ test('强制入场（无 PLAY 块）不触发打出类奥秘', () => {
   // 肮脏的鼠式强制入场：HAND→PLAY 但无 PLAY 块（beingPlayed=false）
   tracker.feedPower(
     [
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY ',
+      ),
     ],
     false,
   );
@@ -577,9 +667,33 @@ test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭',
       collectible: true,
       mechanics: ['SECRET'],
     },
-    { id: 'CS2_029', dbfId: 315, name: '火球术', cost: 4, type: 'SPELL', cardClass: 'MAGE', collectible: true },
-    { id: 'CS2_023', dbfId: 555, name: '奥术智慧', cost: 3, type: 'SPELL', cardClass: 'MAGE', collectible: true },
-    { id: 'CS2_025', dbfId: 556, name: '奥术射击', cost: 1, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'CS2_029',
+      dbfId: 315,
+      name: '火球术',
+      cost: 4,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'CS2_023',
+      dbfId: 555,
+      name: '奥术智慧',
+      cost: 3,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'CS2_025',
+      dbfId: 556,
+      name: '奥术射击',
+      cost: 1,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
   ]);
   const playSpell = (id: number, cardId: string) => [
     P(
@@ -644,7 +758,11 @@ test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭',
     ],
     false,
   );
-  assert.equal(tTurnFirst.debugExtraTurnCandidate(), false, 'TURN 先离开后不得残留 extraTurnCandidate');
+  assert.equal(
+    tTurnFirst.debugExtraTurnCandidate(),
+    false,
+    'TURN 先离开后不得残留 extraTurnCandidate',
+  );
   assert.equal(
     tTurnFirst.secretVM()!.candidates.find((c) => c.cardId === 'SCH_706')!.possible,
     false,
@@ -732,7 +850,15 @@ test('复生随从死亡不排除救赎；无亡语/复生可排除', () => {
       collectible: true,
       mechanics: ['SECRET'],
     },
-    { id: 'CS2_119', dbfId: 2003, name: '绿洲钳嘴龟', cost: 4, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    {
+      id: 'CS2_119',
+      dbfId: 2003,
+      name: '绿洲钳嘴龟',
+      cost: 4,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
   ]);
 
   const tR = new Tracker(db, () => defaultSettings('zh-CN'));
@@ -783,8 +909,24 @@ test('复生随从死亡不排除救赎；无亡语/复生可排除', () => {
 test('Azerite Vein：本回合抽到再打出才排除；起手牌不排除', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: '加尔鲁什',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: '吉安娜',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     {
       id: 'WW_422',
       dbfId: 111111,
@@ -795,7 +937,15 @@ test('Azerite Vein：本回合抽到再打出才排除；起手牌不排除', ()
       collectible: true,
       mechanics: ['SECRET'],
     },
-    { id: 'CS2_120', dbfId: 1281, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    {
+      id: 'CS2_120',
+      dbfId: 1281,
+      name: '河爪豺狼人',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(fixtureLines(), false);
@@ -816,7 +966,9 @@ test('Azerite Vein：本回合抽到再打出才排除；起手牌不排除', ()
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=20 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -830,11 +982,15 @@ test('Azerite Vein：本回合抽到再打出才排除；起手牌不排除', ()
   tracker.feedPower(
     [
       ...fullEntity(60, 'CS2_120', 'DECK', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND ',
+      ),
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=河爪豺狼人 id=60 zone=HAND zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=HAND zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -845,8 +1001,24 @@ test('Azerite Vein：本回合抽到再打出才排除；起手牌不排除', ()
 test('Shenanigans：本回合抽到第 2 张才排除', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'HERO_01', dbfId: 7, name: '加尔鲁什', cost: 0, type: 'HERO', cardClass: 'WARRIOR', collectible: true },
-    { id: 'HERO_08', dbfId: 637, name: '吉安娜', cost: 0, type: 'HERO', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'HERO_01',
+      dbfId: 7,
+      name: '加尔鲁什',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARRIOR',
+      collectible: true,
+    },
+    {
+      id: 'HERO_08',
+      dbfId: 637,
+      name: '吉安娜',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
     {
       id: 'YOP_017',
       dbfId: 111112,
@@ -857,7 +1029,15 @@ test('Shenanigans：本回合抽到第 2 张才排除', () => {
       collectible: true,
       mechanics: ['SECRET'],
     },
-    { id: 'CS2_120', dbfId: 1281, name: '河爪豺狼人', cost: 2, type: 'MINION', cardClass: 'NEUTRAL', collectible: true },
+    {
+      id: 'CS2_120',
+      dbfId: 1281,
+      name: '河爪豺狼人',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(fixtureLines(), false);
@@ -874,7 +1054,9 @@ test('Shenanigans：本回合抽到第 2 张才排除', () => {
   tracker.feedPower(
     [
       ...fullEntity(60, 'CS2_120', 'DECK', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=60 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND ',
+      ),
     ],
     false,
   );
@@ -882,7 +1064,9 @@ test('Shenanigans：本回合抽到第 2 张才排除', () => {
   tracker.feedPower(
     [
       ...fullEntity(61, 'CS2_120', 'DECK', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=河爪豺狼人 id=61 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND '),
+      P(
+        'TAG_CHANGE Entity=[entityName=河爪豺狼人 id=61 zone=DECK zonePos=0 cardId=CS2_120 player=1] tag=ZONE value=HAND ',
+      ),
     ],
     false,
   );
@@ -985,13 +1169,19 @@ test('清算：攻击者同动作阵亡则不排除（存活门，HDT 同口径�
     [
       ...minionAttackHero([P('TAG_CHANGE Entity=11 tag=DAMAGE value=4')]),
       // 攻击结算后我方随从阵亡（反伤/亡语等）：清算可能因无摧毁目标而未触发
-      P('TAG_CHANGE Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
   // 用我方抽牌作为下一动作边界（beginSecretAction）
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] tag=ZONE value=HAND ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=21 zone=DECK zonePos=0 cardId= player=1] tag=ZONE value=HAND ',
+      ),
+    ],
     false,
   );
   assert.equal(reckOf(tracker).possible, true, '攻击者已离场：清算未必触发过，不得排除');
@@ -1000,7 +1190,10 @@ test('清算：攻击者同动作阵亡则不排除（存活门，HDT 同口径�
 test('清算：对手回合（Hysteria 式强迫攻击）不排除（控制者回合总闸）', () => {
   const tracker = reckoningTracker();
   // 切到对手回合（经 UNKNOWN HUMAN PLAYER 认领）
-  tracker.feedPower([P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1')], false);
+  tracker.feedPower(
+    [P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1')],
+    false,
+  );
   assert.equal(tracker.gameVM().myTurn, false);
   tracker.feedPower(minionAttackHero([P('TAG_CHANGE Entity=11 tag=DAMAGE value=5')]), false);
   tracker.feedPower(minionAttackHero([]), false);
@@ -1060,9 +1253,5 @@ test('清算：多奥秘期间动作触发揭示其一 → 本动作的伤害排
     false,
   );
   tracker.feedPower(minionAttackHero([]), false);
-  assert.equal(
-    reckOf(tracker).possible,
-    true,
-    '触发改写动作后，剩余奥秘不得沿用本动作的伤害排除',
-  );
+  assert.equal(reckOf(tracker).possible, true, '触发改写动作后，剩余奥秘不得沿用本动作的伤害排除');
 });

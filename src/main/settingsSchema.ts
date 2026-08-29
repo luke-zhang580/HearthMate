@@ -23,7 +23,8 @@ import * as path from 'node:path';
 export const SECRET_PLACEHOLDER = '••••••';
 
 /** set-setting 白名单：AppSettings 全键 → 校验类别（Record 保证键增删时编译期报错） */
-export type SettingKind = 'lang' | 'bool' | 'num' | 'str' | 'pos' | 'size' | 'bounds' | 'counterModes';
+export type SettingKind =
+  'lang' | 'bool' | 'num' | 'str' | 'pos' | 'size' | 'bounds' | 'counterModes';
 
 export const SETTING_SCHEMA = {
   lang: 'lang',
@@ -289,7 +290,12 @@ export function autoLaunchLoginSettings(
 }
 
 export const SETTINGS_OBS_SYNC_KEYS = ['obsEnabled', 'obsUrl', 'obsPassword'] as const;
-export const SETTINGS_TWITCH_SYNC_KEYS = ['twitchEnabled', 'twitchChannel', 'twitchNick', 'twitchOauth'] as const;
+export const SETTINGS_TWITCH_SYNC_KEYS = [
+  'twitchEnabled',
+  'twitchChannel',
+  'twitchNick',
+  'twitchOauth',
+] as const;
 export const SETTINGS_HTTP_OVERLAY_SYNC_KEYS = ['httpOverlayEnabled', 'httpOverlayPort'] as const;
 export const SETTINGS_CLOUD_SYNC_KEYS = [
   'cloudStatsEnabled',
