@@ -1273,7 +1273,7 @@ export class CsOps {
     }
     if (field === 'health') v.health = ev.value;
     else if (field === 'damage') v.damage = ev.value;
-    else v.armor = ev.value;
+    else if (field === 'armor') v.armor = ev.value;
   }
 
 
