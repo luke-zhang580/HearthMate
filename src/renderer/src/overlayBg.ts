@@ -5,7 +5,7 @@
 import { currentState } from './shared/context.js';
 import { t, fmt, tOr } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
-import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import { restoreScrollTop, makeTileLazyLoader, onAsync, type TileLazyLoader } from './shared/dom.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 
 export interface OverlayBgHost {
@@ -881,7 +881,7 @@ function renderBgLastCombatSection(body: HTMLElement): void {
     best.type = 'button';
     best.className = 'bg-resim-btn';
     best.textContent = t('bg.bestPos');
-    best.addEventListener('click', async (e) => {
+    onAsync(best, 'click', async (e) => {
       e.stopPropagation();
       if (!host.api.simulateBgBattle || !mine?.cards.length || !opp?.cards.length) return;
       bgResimMode = true;

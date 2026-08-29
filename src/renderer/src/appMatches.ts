@@ -4,7 +4,7 @@
 import { currentState } from './shared/context.js';
 import { t, fmt, tOr, displayDeckName } from './shared/i18n.js';
 import { contentFp as contentFpWith } from './shared/schedule.js';
-import { preserveScrollTop, fillSelect } from './shared/dom.js';
+import { preserveScrollTop, fillSelect, onAsync } from './shared/dom.js';
 import { tEnum, fmtTime, fmtDuration, wrTone } from './shared/format.js';
 
 export interface AppMatchesHost {
@@ -1702,7 +1702,7 @@ export function bindMatchesEvents(): void {
     msg.className = ok ? 'hint ok' : 'hint';
   };
 
-  host.$('#btn-export-csv').addEventListener('click', async () => {
+  onAsync(host.$('#btn-export-csv'), 'click', async () => {
     const btn = host.$('#btn-export-csv') as HTMLButtonElement;
     btn.disabled = true;
     try {
@@ -1717,7 +1717,7 @@ export function bindMatchesEvents(): void {
     }
   });
 
-  host.$('#btn-backup').addEventListener('click', async () => {
+  onAsync(host.$('#btn-backup'), 'click', async () => {
     const btn = host.$('#btn-backup') as HTMLButtonElement;
     btn.disabled = true;
     try {
@@ -1734,7 +1734,7 @@ export function bindMatchesEvents(): void {
     }
   });
 
-  host.$('#btn-share-image').addEventListener('click', async () => {
+  onAsync(host.$('#btn-share-image'), 'click', async () => {
     const btn = host.$('#btn-share-image') as HTMLButtonElement;
     btn.disabled = true;
     try {
@@ -1752,7 +1752,7 @@ export function bindMatchesEvents(): void {
     }
   });
 
-  host.$('#btn-matches-more').addEventListener('click', async () => {
+  onAsync(host.$('#btn-matches-more'), 'click', async () => {
     const button = host.$('#btn-matches-more') as HTMLButtonElement;
     if (button.disabled) return;
     if (filteredMatches().length > matchesDisplayLimit) {

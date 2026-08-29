@@ -2,6 +2,7 @@
  * 主窗设置页。
  */
 import { currentState } from './shared/context.js';
+import { onAsync } from './shared/dom.js';
 import { t, tOr } from './shared/i18n.js';
 import { contentFp as contentFpWith } from './shared/schedule.js';
 import {
@@ -179,7 +180,7 @@ export function bindSettingsEvents(): void {
   });
   bindDataSettings();
 
-  ui.$('#btn-http-overlay-copy').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-http-overlay-copy'), 'click', async () => {
     const url = ui.getHttpOverlayUrl();
     if (!url) return;
     try {
@@ -188,7 +189,7 @@ export function bindSettingsEvents(): void {
       /* 剪贴板失败时不暴露 token 到 DOM */
     }
   });
-  ui.$('#btn-http-overlay-rotate').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-http-overlay-rotate'), 'click', async () => {
     if (!ui.getHttpOverlayUrl() || !confirm(t('settings.httpOverlay.rotateConfirm'))) return;
     const button = ui.$('#btn-http-overlay-rotate') as HTMLButtonElement;
     button.disabled = true;
@@ -303,7 +304,7 @@ export function bindRangeInput(el: HTMLInputElement, key: string): void {
 
 /** 密钥输入（OBS 密码 / Twitch OAuth）：成功后回显掩码，失败保留原值并提示 */
 export function bindSecretInput(input: HTMLInputElement, key: string): void {
-  input.addEventListener('change', async () => {
+  onAsync(input, 'change', async () => {
     input.setCustomValidity('');
     try {
       const res = await ui.api.setSetting({ [key]: input.value } as Partial<AppSettings>);

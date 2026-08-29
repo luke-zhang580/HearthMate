@@ -13,6 +13,24 @@ export function hsArtRenderUrl(locale: string, cardId: string): string {
 }
 
 /**
+ * 绑定 async 事件处理器：addEventListener 期望回调返回 void，直接传 async 回调会
+ * 让 promise 拒绝逃逸为 unhandled rejection（@typescript-eslint/no-misused-promises）。
+ * 本包装把回调收敛为 void，并对拒绝兜底 console.error，符合 fail-close：宁可记一条
+ * 错误也不静默丢失。el 允许 null（配合 getElementById 可选链场景）。
+ */
+export function onAsync<K extends keyof HTMLElementEventMap>(
+  el: HTMLElement | null | undefined,
+  type: K,
+  handler: (ev: HTMLElementEventMap[K]) => Promise<void>,
+): void {
+  el?.addEventListener(type, (ev) => {
+    void handler(ev).catch((err: unknown) => {
+      console.error(`[onAsync:${type}]`, err);
+    });
+  });
+}
+
+/**
  * 重建容器内容时保持滚动位置：innerHTML 清空瞬间内容高度塌缩会把
  * scrollTop 钳到 0，重建后不会自动恢复。重建完成后按需回写（浏览器自动夹紧）。
  */

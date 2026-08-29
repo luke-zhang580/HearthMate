@@ -1,7 +1,7 @@
 import { initSharedState } from './shared/context.js';
 import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { contentFp as contentFpWith, makeRenderScheduler } from './shared/schedule.js';
-import { makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import { makeTileLazyLoader, onAsync, type TileLazyLoader } from './shared/dom.js';
 import {
   buildCardRow,
   type CardRowOpts,
@@ -527,7 +527,7 @@ function positionMainPop(anchor: HTMLElement): void {
   if (y < 8) y = 8;
   mainCardPop.style.left = `${x}px`;
   mainCardPop.style.top = `${y}px`;
-}
+}
 
 /** 空输入/无数据时禁用对应按钮，避免无反馈点击 */
 function syncActionButtons(): void {
@@ -714,7 +714,7 @@ const BUILDER_HERO_ID: Record<string, string> = {
   PRIEST: 'HERO_09',
   DEMONHUNTER: 'HERO_10',
   DEATHKNIGHT: 'HERO_11',
-};
+};
 
 let pendingClipboardCode = '';
 
@@ -747,7 +747,7 @@ async function main(): Promise<void> {
   api.onClipboardDeck((code) => {
     showClipboardBanner(code);
   });
-  $('#clipboard-import').addEventListener('click', async () => {
+  onAsync($('#clipboard-import'), 'click', async () => {
     if (!pendingClipboardCode) return;
     const code = pendingClipboardCode;
     const btn = $('#clipboard-import') as HTMLButtonElement;

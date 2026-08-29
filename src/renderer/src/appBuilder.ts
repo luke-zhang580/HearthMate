@@ -5,7 +5,7 @@ import { currentState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { mkCurveChart, reloadDeckLib } from './appDeckLib.js';
 import { contentFp as contentFpWith } from './shared/schedule.js';
-import { fillSelect } from './shared/dom.js';
+import { fillSelect, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 
 export interface AppBuilderHost {
@@ -306,7 +306,7 @@ export function bindBuilderEvents(): void {
   document.getElementById('btn-builder-encode')?.addEventListener('click', () => {
     void encode();
   });
-  document.getElementById('btn-builder-save')?.addEventListener('click', async () => {
+  onAsync(document.getElementById('btn-builder-save'), 'click', async () => {
     const msg = document.getElementById('builder-msg');
     const code = await encode();
     if (!code) return;
@@ -317,7 +317,7 @@ export function bindBuilderEvents(): void {
     if (msg) msg.textContent = saved.ok ? t('builder.saved') : t('builder.saveFail');
     if (saved.ok) void reloadDeckLib();
   });
-  document.getElementById('btn-builder-copy')?.addEventListener('click', async () => {
+  onAsync(document.getElementById('btn-builder-copy'), 'click', async () => {
     const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
     if (!ta?.value) return;
     try {

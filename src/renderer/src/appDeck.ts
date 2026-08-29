@@ -4,7 +4,7 @@
 import { currentState } from './shared/context.js';
 import { t, fmt, displayDeckName } from './shared/i18n.js';
 import { contentFp as contentFpWith } from './shared/schedule.js';
-import { preserveScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import { preserveScrollTop, makeTileLazyLoader, onAsync, type TileLazyLoader } from './shared/dom.js';
 import { buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import {
   hasDeckAnalysis,
@@ -288,7 +288,7 @@ export function renderDeckContent(): void {
 
 /** 卡组页与卡组库：导入/清除/入库 + 输入联动按钮可用态 */
 export function bindDeckEvents(): void {
-  ui.$('#btn-import').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-import'), 'click', async () => {
     const ta = ui.$('#deck-import') as HTMLTextAreaElement;
     const btn = ui.$('#btn-import') as HTMLButtonElement;
     if (!ta.value.trim()) return;
@@ -305,7 +305,7 @@ export function bindDeckEvents(): void {
   });
   ui.$('#btn-clear-manual').addEventListener('click', () => void ui.api.clearDeck());
 
-  ui.$('#btn-import-opp').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-import-opp'), 'click', async () => {
     const ta = ui.$('#opp-deck-import') as HTMLTextAreaElement;
     const btn = ui.$('#btn-import-opp') as HTMLButtonElement;
     if (!ta.value.trim()) return;
@@ -322,7 +322,7 @@ export function bindDeckEvents(): void {
   });
   ui.$('#btn-clear-opp').addEventListener('click', () => void ui.api.clearOppDeck());
 
-  ui.$('#btn-decklib-add').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-decklib-add'), 'click', async () => {
     const name = (ui.$('#decklib-name') as HTMLInputElement).value.trim();
     const code = (ui.$('#decklib-code') as HTMLTextAreaElement).value;
     const btn = ui.$('#btn-decklib-add') as HTMLButtonElement;
@@ -344,7 +344,7 @@ export function bindDeckEvents(): void {
     }
   });
 
-  ui.$('#btn-decklib-save-current').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-decklib-save-current'), 'click', async () => {
     const btn = ui.$('#btn-decklib-save-current') as HTMLButtonElement;
     btn.disabled = true;
     try {
