@@ -172,6 +172,7 @@
   "matches.noteSaved": "笔记已保存",
   "matches.noteSaveFailed": "保存失败，草稿已保留；移出焦点可重试",
   "matches.hasNote": "有笔记",
+  "matches.toggleDetail": "展开或收起对局明细",
   "matches.clickHint": "点击对局行可展开逐回合、出牌明细与笔记",
   "matches.loadOlder": "加载更早记录",
   "matches.bgTitle": "战棋统计",

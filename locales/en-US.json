@@ -172,6 +172,7 @@
   "matches.noteSaved": "Note saved",
   "matches.noteSaveFailed": "Save failed; draft kept. Blur again to retry.",
   "matches.hasNote": "Has note",
+  "matches.toggleDetail": "Expand or collapse match detail",
   "matches.clickHint": "Click a match row to expand the turn timeline, played cards, and notes",
   "matches.loadOlder": "Load older matches",
   "matches.bgTitle": "Battlegrounds stats",

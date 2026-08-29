@@ -150,13 +150,20 @@ export function secretSection(): HTMLElement | null {
     if (!c.possible) row.classList.add('excluded');
     row.title = t('overlay.secretHint');
     ui.makeKeyboardClickable(row);
+    // aria-pressed 表达手动排除态：excluded=已排除=pressed
+    const syncExcludedAria = (): void => {
+      row.setAttribute('aria-pressed', row.classList.contains('excluded') ? 'true' : 'false');
+    };
+    syncExcludedAria();
     row.addEventListener('click', (e) => {
       e.stopPropagation();
       // 乐观更新：点击即本地切换排除态，state 回推后以服务端结果为准重建
       row.classList.toggle('excluded');
+      syncExcludedAria();
       ui.api.toggleSecret(c.cardId).catch(() => {
         // IPC 失败不会有 state 回推：回滚本地切换，避免显示与主进程排除态背离
         row.classList.toggle('excluded');
+        syncExcludedAria();
       });
     });
     wrap.append(row);

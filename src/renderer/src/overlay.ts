@@ -79,6 +79,8 @@ type OverlayFoldKey = keyof typeof overlayFold;
 function bindOverlayFold(head: HTMLElement, key: OverlayFoldKey): void {
   head.style.cursor = 'pointer';
   makeKeyboardClickable(head);
+  // overlayFold[key]=true 表示已折叠 → aria-expanded=false
+  head.setAttribute('aria-expanded', overlayFold[key] ? 'false' : 'true');
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     overlayFold[key] = !overlayFold[key];
@@ -142,7 +144,7 @@ let activeTileLoader: TileLazyLoader | null = null;
 
 function mkRow(opts: CardRowOpts): HTMLElement {
   return buildCardRow(ROW_STYLE, opts, activeTileLoader);
-}
+}
 
 /**
  * 内容指纹直接用共享 contentFp（默认稳定哨兵 fp:err，不再令面板每帧 dirty 空转）。
@@ -225,7 +227,7 @@ initOverlayBg({
   makeKeyboardClickable,
   tEnum,
   api,
-});
+});
 
 function renderOverlayFrame(): void {
   if (!state) return;
@@ -359,9 +361,9 @@ function findCardRow(cardId: string): HTMLElement | null {
 
 function reconcileCardPop(): void {
   cardPopCtl.reconcile();
-}
+}
 /** 卡组面板上次数值指纹 */
-let lastDeckValueFp = '';
+let lastDeckValueFp = '';
 
 /* ---------- 悬停卡牌大图（共享控制器；悬浮层差异经配置注入） ---------- */
 /** 弹层底部本地 meta 行（有数据才显示） */
@@ -572,7 +574,7 @@ function positionPop(anchor: HTMLElement): void {
 /** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */
 function unknownRow(count: number): HTMLElement {
   return buildUnknownRow('row', count);
-}
+}
 
 async function main(): Promise<void> {
   // 单面板独立窗口：隐藏另一侧，标题栏可拖动窗口

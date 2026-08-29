@@ -1462,7 +1462,12 @@ function renderMatchesContent(): void {
     tr.dataset.matchKey = recordKey;
     const hasNote = !!(m.note && m.note.trim()); // matchRowHasNote
     if (hasNote) tr.classList.add('has-note');
-    if (expandedMatchKeys.has(recordKey)) tr.classList.add('expanded');
+    const isExpanded = expandedMatchKeys.has(recordKey);
+    if (isExpanded) tr.classList.add('expanded');
+    tr.setAttribute('role', 'button');
+    tr.tabIndex = 0;
+    tr.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+    tr.setAttribute('aria-label', t('matches.toggleDetail'));
 
     const isBg = isBattlegroundsMatch(m);
     const resultText =
@@ -1503,10 +1508,17 @@ function renderMatchesContent(): void {
       tr.append(td);
     });
 
-    tr.addEventListener('click', () => {
+    const toggleExpand = (): void => {
       if (expandedMatchKeys.has(recordKey)) expandedMatchKeys.delete(recordKey);
       else expandedMatchKeys.add(recordKey);
       renderMatches();
+    };
+    tr.addEventListener('click', toggleExpand);
+    tr.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault();
+        toggleExpand();
+      }
     });
     body.append(tr);
 
