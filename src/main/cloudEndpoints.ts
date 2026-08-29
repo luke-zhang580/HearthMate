@@ -65,7 +65,6 @@ function isValidEndpointBase(v: unknown): v is string {
 
 function isValidEndpointPath(v: unknown, placeholders: readonly string[]): v is string {
   if (typeof v !== 'string' || v.length === 0 || v.length > 2048) return false;
-  // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f]/.test(v)) return false;
   if (v.includes('://') || v.startsWith('/') || v.includes('..')) return false;
   return placeholders.every((p) => v.includes(p));

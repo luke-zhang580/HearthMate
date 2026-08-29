@@ -68,8 +68,10 @@ export default tseslint.config(
   },
   {
     // TS 源码（main + renderer + 渲染层类型契约工程）：启用类型感知规则。
-    // 全部设 warn：这些规则对本库价值高（fail-close 哲学 + 大量 async 边界），
-    // 但存量代码尚未清零，先记账不阻断。
+    // no-floating-promises / no-misused-promises 已清零并升回 error（生产代码 0 处：
+    // 前者存量全在 node:test 惯用调用，已在测试块豁免；后者的渲染层 async 事件回调
+    // 统一经 shared/dom.ts onAsync 收敛为 void + rejection 兜底）。
+    // await-thenable / switch-exhaustiveness-check 仍为 warn（存量未清零的还债清单）。
     // 注意：src 下每个 .ts 必须归属于下列某个 tsconfig，否则此处会报
     // "not found in any of the provided project(s)"——这是特性：孤儿文件意味着它未被任何工程编译。
     files: ['src/**/*.ts'],
@@ -84,10 +86,19 @@ export default tseslint.config(
       },
     },
     rules: {
-      '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-misused-promises': 'warn',
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'warn',
       '@typescript-eslint/switch-exhaustiveness-check': 'warn',
+    },
+  },
+  {
+    // node:test 顶层 test()/describe() 返回 promise 不 await 是官方惯用法。
+    // 必须置于上方类型感知块之后：flat config 后匹配块覆盖前者，否则 src/**/*.ts
+    // 会把测试文件的该规则重新拉回 error。生产代码（非 test）维持 error。
+    files: ['src/main/test/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
     },
   },
   {
