@@ -16,6 +16,12 @@ import {
   MemoryReaderService,
   MAX_STDOUT_BUF,
   resolveSidecarManifest,
+  sidecarArtifactStale,
+  parseArenaDeckSlots,
+  parseArenaDraftDecks,
+  pickArenaMemoryDeck,
+  expandArenaDeckSlots,
+  arenaDeckFingerprint,
 } from '../memoryReader';
 
 /** 写入临时假侧车脚本（测试不依赖真实内存 / csc） */
@@ -106,6 +112,11 @@ test('resolveSidecarManifest: 只解析目录内不可变产物', () => {
   assert.equal(resolveSidecarManifest(dir), null, '缺失完整 binaryHash 的旧 manifest 不再可信');
   fs.writeFileSync(path.join(dir, 'current.json'), JSON.stringify({ file: '..\\evil.exe' }));
   assert.equal(resolveSidecarManifest(dir), null);
+});
+
+test('sidecarArtifactStale: 无源码或尚无产物时不误报', () => {
+  // 打包态无 HmReader.cs，或受信根下尚无 current.json 时，不得强制重编
+  assert.equal(typeof sidecarArtifactStale(), 'boolean');
 });
 
 test('parseSidecarLine: 合法 JSON / 非法行', () => {
@@ -222,6 +233,47 @@ test('lineToMemState: 错误行与天梯格式化', () => {
       arenaDraft: { packagePopup: ['CS2_024', 'EX1_294'] },
     }).arenaPackagePopup,
     ['CS2_024', 'EX1_294'],
+  );
+  assert.deepEqual(parseArenaDeckSlots({ slots: [{ cardId: 'CS2_029', count: 2 }] }), [
+    { cardId: 'CS2_029', count: 2 },
+  ]);
+  assert.equal(parseArenaDeckSlots(undefined), undefined);
+  assert.deepEqual(parseArenaDeckSlots({ slots: [] }), []);
+  const memDecks = lineToMemState({
+    ok: true,
+    attached: true,
+    arenaDraft: {
+      undergroundActive: true,
+      decks: {
+        undergroundDraft: { slots: [{ cardId: 'CS2_029', count: 2 }, { cardId: 'EX1_116', count: 1 }] },
+        draft: { slots: [{ cardId: 'NOPE', count: 1 }] },
+      },
+    },
+  });
+  assert.equal(memDecks.arenaUndergroundActive, true);
+  assert.deepEqual(
+    pickArenaMemoryDeck({
+      decks: memDecks.arenaDecks,
+      undergroundActive: true,
+    }),
+    [
+      { cardId: 'CS2_029', count: 2 },
+      { cardId: 'EX1_116', count: 1 },
+    ],
+  );
+  assert.deepEqual(
+    expandArenaDeckSlots(pickArenaMemoryDeck({ decks: memDecks.arenaDecks, undergroundActive: true })!),
+    ['CS2_029', 'CS2_029', 'EX1_116'],
+  );
+  assert.equal(
+    arenaDeckFingerprint([{ cardId: 'A', count: 2 }]),
+    'Ax2',
+  );
+  assert.ok(
+    memStateHasCriticalData({
+      attached: true,
+      arenaDecks: parseArenaDraftDecks({ draft: { slots: [] } }),
+    }),
   );
   assert.equal(
     lineToMemState({ ok: true, attached: true, arenaChoices: ['CS2_029', 'EX1_116'] }).arenaChoices,

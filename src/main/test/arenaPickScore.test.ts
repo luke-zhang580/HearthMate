@@ -86,6 +86,8 @@ test('parseArenaDraftChoices: 恰好 3 张合法 id', () => {
   assert.equal(arenaDraftActive('DRAFT', 0), true);
   assert.equal(arenaDraftActive('TOURNAMENT', 3), true);
   assert.equal(arenaDraftActive('TOURNAMENT', 0), false);
+  assert.equal(arenaDraftActive('DRAFT', 3, 'ACTIVE_DRAFT_DECK'), false);
+  assert.equal(arenaDraftActive('DRAFT', 3, 'DRAFTING'), true);
   assert.equal(arenaDraftPanelVisible(true, true), false);
   assert.equal(arenaDraftPanelVisible(true, false), true);
   assert.equal(ARENA_LIST_LIMIT, 50);
@@ -110,7 +112,39 @@ test('pickArenaCloudMap：已知 mode 不交叉回退；未知才可回退有数
     pickArenaCloudMap(undefined, { normal, underground: null }, { fallbackWhenUnknown: true }).map,
     normal,
   );
+  assert.equal(
+    pickArenaCloudMap(undefined, { normal, underground }, { fallbackWhenUnknown: true }).map,
+    underground,
+  );
   assert.equal(pickArenaCloudMap(undefined, { normal, underground }).map, null);
+});
+
+test('pickArenaStatBundle：进行中未知 mode 可回退；已标明不交叉', () => {
+  const normalGlobal = new Map([['A', { deckWr: 55, deckN: 200, offeredN: 100 }]]);
+  const ugGlobal = new Map([['B', { deckWr: 60, deckN: 200, offeredN: 100 }]]);
+  const maps = {
+    normal: { global: normalGlobal, byClass: new Map() },
+    underground: { global: ugGlobal, byClass: new Map() },
+  };
+  const unknown = pickArenaStatBundle({
+    runMode: undefined,
+    heroClass: 'WARRIOR',
+    maps,
+    fallbackWhenUnknown: true,
+  });
+  assert.equal(unknown.map, ugGlobal);
+  assert.equal(unknown.statsMode, 'underground');
+  const locked = pickArenaStatBundle({
+    runMode: 'normal',
+    heroClass: 'WARRIOR',
+    maps: {
+      normal: { global: null, byClass: new Map() },
+      underground: { global: ugGlobal, byClass: new Map() },
+    },
+    fallbackWhenUnknown: true,
+  });
+  assert.equal(locked.map, null);
+  assert.equal(locked.statsMode, 'normal');
 });
 
 test('arenaListCloudMap：已结束不下发；进行中不交叉回退', () => {
@@ -159,6 +193,26 @@ test('resolveArenaLiveOffer：离开 DRAFT 清空；DRAFT 内允许回放上一�
     undefined,
   );
   assert.equal(resolveArenaLiveOffer({ liveOffer: live, hasMemoryDraft: false }), undefined);
+  assert.equal(
+    resolveArenaLiveOffer({
+      computed: { cards: 3 },
+      liveOffer: live,
+      hasMemoryDraft: true,
+      scene: 'DRAFT',
+      draftMode: 'ACTIVE_DRAFT_DECK',
+    }),
+    undefined,
+    '做好准备（ACTIVE_DRAFT_DECK）即使 Mono 残留三选一也清空',
+  );
+  assert.deepEqual(
+    resolveArenaLiveOffer({
+      computed: { cards: 3 },
+      hasMemoryDraft: true,
+      scene: 'DRAFT',
+      draftMode: 'DRAFTING',
+    }),
+    { cards: 3 },
+  );
 });
 
 test('arenaOfferLookupFromCard：缺卡不下发', () => {

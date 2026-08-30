@@ -27,6 +27,17 @@ export interface MemReaderState {
   arenaPackages?: string[][];
   /** 礼包弹层当前列表（Firestone ArenaPackageCardOptions） */
   arenaPackagePopup?: string[];
+  /**
+   * Firestone ReadArenaDeck：DraftManager.m_*DraftDeck.m_slots。
+   * 某键存在表示本轮成功读到该对象（slots 可为空）；缺键表示未读到，不得覆盖旧权威牌集。
+   */
+  arenaDecks?: {
+    draft?: { cardId: string; count: number }[];
+    undergroundDraft?: { cardId: string; count: number }[];
+    undergroundRedraft?: { cardId: string; count: number }[];
+  };
+  /** DraftManager.m_undergroundActive */
+  arenaUndergroundActive?: boolean;
   /** 炉石窗口当前悬停卡 */
   hoverCardId?: string;
   /** 内存读到的商店 cardId */
@@ -84,7 +95,17 @@ export interface SidecarLine {
   };
   bgRating?: number;
   arenaChoices?: unknown;
-  arenaDraft?: { choices?: unknown; packages?: unknown; packagePopup?: unknown };
+  arenaDraft?: {
+    choices?: unknown;
+    packages?: unknown;
+    packagePopup?: unknown;
+    undergroundActive?: unknown;
+    decks?: {
+      draft?: unknown;
+      undergroundDraft?: unknown;
+      undergroundRedraft?: unknown;
+    };
+  };
   hoverCard?: unknown;
   bgShop?: unknown;
   bgRaces?: unknown;
@@ -150,8 +171,84 @@ export function memStateHasCriticalData(st: MemReaderState): boolean {
     st.rank !== undefined ||
     st.bgRating !== undefined ||
     st.arenaChoices !== undefined ||
-    st.arenaPackagePopup !== undefined
+    st.arenaPackagePopup !== undefined ||
+    st.arenaDecks !== undefined
   );
+}
+
+/** 解析 Firestone 风格 slots：[{cardId,count}]；对象缺失返回 undefined（未读到）。 */
+export function parseArenaDeckSlots(raw: unknown): { cardId: string; count: number }[] | undefined {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const slotsRaw = (raw as { slots?: unknown }).slots;
+  if (!Array.isArray(slotsRaw)) return undefined;
+  const out: { cardId: string; count: number }[] = [];
+  for (const item of slotsRaw.slice(0, 40)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const cardId = (item as { cardId?: unknown }).cardId;
+    const count = (item as { count?: unknown }).count;
+    if (typeof cardId !== 'string' || !isArenaCardId(cardId)) continue;
+    const n =
+      typeof count === 'number' && Number.isFinite(count) ? Math.max(1, Math.min(30, Math.floor(count))) : 1;
+    out.push({ cardId, count: n });
+  }
+  return out;
+}
+
+export function parseArenaDraftDecks(raw: unknown): MemReaderState['arenaDecks'] | undefined {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as {
+    draft?: unknown;
+    undergroundDraft?: unknown;
+    undergroundRedraft?: unknown;
+  };
+  const out: NonNullable<MemReaderState['arenaDecks']> = {};
+  const draft = parseArenaDeckSlots(src.draft);
+  const undergroundDraft = parseArenaDeckSlots(src.undergroundDraft);
+  const undergroundRedraft = parseArenaDeckSlots(src.undergroundRedraft);
+  if (draft) out.draft = draft;
+  if (undergroundDraft) out.undergroundDraft = undergroundDraft;
+  if (undergroundRedraft) out.undergroundRedraft = undergroundRedraft;
+  return out.draft || out.undergroundDraft || out.undergroundRedraft ? out : undefined;
+}
+
+/** 按 Firestone ReadArenaDeck 规则挑选当前权威 slots。 */
+export function pickArenaMemoryDeck(opts: {
+  decks: MemReaderState['arenaDecks'] | undefined;
+  undergroundActive?: boolean;
+  redrafting?: boolean;
+  mode?: 'normal' | 'underground' | '';
+}): { cardId: string; count: number }[] | undefined {
+  const decks = opts.decks;
+  if (!decks) return undefined;
+  if (opts.redrafting && decks.undergroundRedraft) return decks.undergroundRedraft;
+  const ug =
+    opts.undergroundActive === true ||
+    opts.mode === 'underground' ||
+    (!opts.mode && !!decks.undergroundDraft && !decks.draft);
+  if (ug) {
+    if (decks.undergroundDraft) return decks.undergroundDraft;
+    if (decks.undergroundRedraft) return decks.undergroundRedraft;
+  }
+  if (decks.draft) return decks.draft;
+  if (decks.undergroundDraft) return decks.undergroundDraft;
+  return decks.undergroundRedraft;
+}
+
+/** slots → 展开 cardId 列表（与 Firestone AddCardsFromSlots 同口径） */
+export function expandArenaDeckSlots(
+  slots: readonly { cardId: string; count: number }[],
+): string[] {
+  const ids: string[] = [];
+  for (const s of slots) {
+    const n = Math.max(0, Math.min(30, Math.floor(s.count)));
+    for (let i = 0; i < n && ids.length < 100; i++) ids.push(s.cardId);
+  }
+  return ids;
+}
+
+export function arenaDeckFingerprint(slots: readonly { cardId: string; count: number }[] | undefined): string {
+  if (!slots?.length) return '';
+  return slots.map((s) => `${s.cardId}x${s.count}`).join('|');
 }
 
 function medalFromRaw(
@@ -218,6 +315,10 @@ export function lineToMemState(line: SidecarLine): MemReaderState {
   if (packages) st.arenaPackages = packages;
   const popup = parseArenaPackagePopup(line.arenaDraft?.packagePopup);
   if (popup) st.arenaPackagePopup = popup;
+  if (line.arenaDraft?.undergroundActive === true) st.arenaUndergroundActive = true;
+  else if (line.arenaDraft?.undergroundActive === false) st.arenaUndergroundActive = false;
+  const decks = parseArenaDraftDecks(line.arenaDraft?.decks);
+  if (decks) st.arenaDecks = decks;
   if (typeof line.hoverCard === 'string' && isArenaCardId(line.hoverCard)) {
     st.hoverCardId = line.hoverCard;
   }
@@ -301,6 +402,54 @@ function findExe(): string | null {
     if (fs.existsSync(p)) return p;
   }
   return null;
+}
+
+function sidecarSourceFile(): string | null {
+  for (const r of trustedRoots()) {
+    const p = path.join(r, 'sidecar', 'HmReader.cs');
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function hashFileSha256(file: string): string | null {
+  try {
+    return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function readManifestSourceHash(dir: string): string | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'current.json'), 'utf8')) as {
+      sourceHash?: unknown;
+    };
+    return typeof raw.sourceHash === 'string' && /^[a-f0-9]{64}$/i.test(raw.sourceHash)
+      ? raw.sourceHash.toLowerCase()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 开发态：磁盘存在 HmReader.cs 且已发布产物的 sourceHash 与之不一致时需重编。
+ * 无源码（打包运行）或尚无产物时返回 false，交给原有缺失→编译路径。
+ */
+export function sidecarArtifactStale(): boolean {
+  const src = sidecarSourceFile();
+  if (!src) return false;
+  const srcHash = hashFileSha256(src);
+  if (!srcHash) return false;
+  let sawManifest = false;
+  for (const dir of sidecarDirs()) {
+    if (!resolveSidecarManifest(dir)) continue;
+    sawManifest = true;
+    const manHash = readManifestSourceHash(dir);
+    if (manHash === srcHash) return false;
+  }
+  return sawManifest;
 }
 
 /** 仅在受信根目录中查找随包构建脚本；找不到即放弃（绝不回落 cwd） */
@@ -486,18 +635,23 @@ export class MemoryReaderService {
   private resolveSpawn(): { cmd: string; args: string[] } | null {
     if (this.spawnCommand) return { cmd: this.spawnCommand, args: this.spawnArgs };
     let exe = this.findExecutable();
-    if (!exe) {
+    const needsBuild = !exe || (this.allowBuildSidecar && sidecarArtifactStale());
+    if (needsBuild) {
       if (!this.allowBuildSidecar) {
         this.state = { attached: false, error: 'sidecar missing' };
         this.emit();
         return null;
       }
       if (!this.buildSidecar()) {
-        this.state = { attached: false, error: 'sidecar build failed' };
-        this.emit();
-        return null;
+        // 源码变更后重编失败：若仍有旧产物则继续用（降级），完全缺失才报错
+        if (!exe) {
+          this.state = { attached: false, error: 'sidecar build failed' };
+          this.emit();
+          return null;
+        }
+      } else {
+        exe = this.findExecutable() ?? exe;
       }
-      exe = this.findExecutable();
     }
     if (!exe) {
       this.state = { attached: false, error: 'sidecar missing' };

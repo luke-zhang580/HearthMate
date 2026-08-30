@@ -15,8 +15,9 @@ test('主窗 tab 拆分源码锁：arena / decklib / builder / matches / deck / 
   assert.match(app, /from '\.\/appSettings\.js'/);
   assert.doesNotMatch(app, /function renderArena/);
   assert.doesNotMatch(app, /function renderDeckLib/);
-  assert.doesNotMatch(app, /function renderCollection/);
   assert.doesNotMatch(app, /function renderMatches/);
+  assert.doesNotMatch(app, /renderCollection/);
+  assert.doesNotMatch(app, /getCollection/);
   assert.doesNotMatch(app, /function renderDeck\b/);
   assert.doesNotMatch(app, /function renderSettings/);
 });

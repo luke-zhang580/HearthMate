@@ -1,12 +1,17 @@
 /**
- * 官网卡牌库 API 的单卡卡图查询（本地化普通图 / 金色图）。
+ * 官网卡牌库 API 的单卡卡图查询（本地化普通图 / 金色图 / 尽力解析钻石·异画字段）。
  * 没有公开的按 id 单查端点，用"按名称检索 + dbfId 精确匹配"实现，带内存缓存。
+ *
+ * 实测官网 JSON 稳定提供 image / imageGold；钻石与异画尚无稳定字段名，
+ * 解析时顺带扫描 diamond/signature 等键名以便上游一旦暴露即可生效。
  */
 import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 
 export interface OfficialImages {
   image?: string;
   imageGold?: string;
+  imageDiamond?: string;
+  imageSignature?: string;
 }
 
 /** 卡图 URL 缓存上限（按 locale:dbfId）；超出按插入序淘汰最旧 */
@@ -52,16 +57,47 @@ export function clearOfficialImagesCache(): void {
   cache.clear();
 }
 
-/** 仅金色（premium=1）且有 dbfId 才去拉官网金卡图 */
-export function officialGoldImageEligible(premium: number | undefined, dbfId: number | undefined): boolean {
+/** 品质卡（金色/钻石/异画）且有正 dbfId 时去拉官网卡图 */
+export function officialPremiumImageEligible(
+  premium: number | undefined,
+  dbfId: number | undefined,
+): boolean {
+  return (premium === 1 || premium === 2 || premium === 3) && dbfId != null && dbfId > 0;
+}
+
+/** @deprecated 使用 officialPremiumImageEligible */
+export function officialGoldImageEligible(
+  premium: number | undefined,
+  dbfId: number | undefined,
+): boolean {
   return premium === 1 && dbfId != null && dbfId > 0;
 }
 
+export function officialPremiumImageShouldFetch<T extends { dbfId?: number }>(
+  card: T | null | undefined,
+  premium: number | undefined,
+): card is T & { dbfId: number } {
+  return !!card && officialPremiumImageEligible(premium, card.dbfId);
+}
+
+/** @deprecated 使用 officialPremiumImageShouldFetch */
 export function officialGoldImageShouldFetch<T extends { dbfId?: number }>(
   card: T | null | undefined,
   premium: number | undefined,
 ): card is T & { dbfId: number } {
-  return !!card && officialGoldImageEligible(premium, card.dbfId);
+  return officialPremiumImageShouldFetch(card, premium);
+}
+
+/** 按品质挑选官网插画；缺字段时返回 undefined（调用方回退 HSJSON 普图） */
+export function resolveOfficialPremiumImage(
+  images: OfficialImages | null | undefined,
+  premium: number,
+): string | undefined {
+  if (!images) return undefined;
+  if (premium === 1) return images.imageGold;
+  if (premium === 2) return images.imageDiamond;
+  if (premium === 3) return images.imageSignature;
+  return undefined;
 }
 
 export async function officialImages(
@@ -136,7 +172,29 @@ export async function officialImages(
     for (const item of cards) {
       const card = item as Record<string, unknown>;
       if (card.id === dbfId) {
-        out = { image: pick(card.image), imageGold: pick(card.imageGold) };
+        const image = pick(card.image);
+        const imageGold = pick(card.imageGold);
+        let imageDiamond = pick(card.imageDiamond ?? card.diamondImage);
+        let imageSignature = pick(
+          card.imageSignature ?? card.signatureImage ?? card.imagePremium,
+        );
+        // 上游若改用未见过的键名，尽力从属性名里捞钻石/异画 HTTPS 图
+        for (const [k, v] of Object.entries(card)) {
+          const key = k.toLowerCase();
+          if (!imageDiamond && key.includes('diamond')) imageDiamond = pick(v);
+          if (
+            !imageSignature &&
+            (key.includes('signature') || key.includes('portraitart'))
+          ) {
+            imageSignature = pick(v);
+          }
+        }
+        out = {
+          ...(image ? { image } : {}),
+          ...(imageGold ? { imageGold } : {}),
+          ...(imageDiamond ? { imageDiamond } : {}),
+          ...(imageSignature ? { imageSignature } : {}),
+        };
         break;
       }
     }

@@ -9,6 +9,9 @@ import {
   officialImagesCacheSize,
   officialGoldImageEligible,
   officialGoldImageShouldFetch,
+  officialPremiumImageEligible,
+  officialPremiumImageShouldFetch,
+  resolveOfficialPremiumImage,
 } from '../officialCards';
 
 test('officialImages: LRU 超出上限淘汰最旧；命中刷新', async () => {
@@ -153,7 +156,6 @@ test('officialImages: 负缓存带 TTL——到期允许重查，改名/索引�
     indexed = true;
     assert.deepEqual(await officialImages(42, 'late-card', 'en-US', opts), {
       image: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/late.png',
-      imageGold: undefined,
     });
     assert.equal(calls, 2, '负缓存到期后应重查');
 
@@ -189,6 +191,38 @@ test('officialImages: 畸形 cards schema 不写负缓存', async () => {
   }
 });
 
+test('officialImages: 解析钻石/异画字段与别名键', async () => {
+  const orig = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        cards: [
+          {
+            id: 42,
+            image: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/n.png',
+            imageGold: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/g.png',
+            diamondImage: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/d.png',
+            signatureImage: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/s.png',
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  try {
+    clearOfficialImagesCache();
+    const out = await officialImages(42, 'sig-card', 'en-US');
+    assert.deepEqual(out, {
+      image: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/n.png',
+      imageGold: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/g.png',
+      imageDiamond: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/d.png',
+      imageSignature: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/s.png',
+    });
+  } finally {
+    clearOfficialImagesCache();
+    globalThis.fetch = orig;
+  }
+});
+
 test('officialImages: 只返回 CSP 白名单内的 HTTPS 卡图', async () => {
   const orig = globalThis.fetch;
   globalThis.fetch = (async () =>
@@ -208,7 +242,6 @@ test('officialImages: 只返回 CSP 白名单内的 HTTPS 卡图', async () => {
   try {
     assert.deepEqual(await officialImages(9, 'host-check', 'en-US'), {
       image: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/card.png',
-      imageGold: undefined,
     });
   } finally {
     clearOfficialImagesCache();
@@ -225,4 +258,29 @@ test('officialGoldImageEligible：仅 premium=1 且有正 dbfId', () => {
   assert.equal(officialGoldImageShouldFetch({ dbfId: 123 }, 1), true);
   assert.equal(officialGoldImageShouldFetch(undefined, 1), false);
   assert.equal(officialGoldImageShouldFetch({ dbfId: 123 }, 0), false);
+});
+
+test('officialPremiumImageEligible：金色/钻石/异画均可拉取', () => {
+  assert.equal(officialPremiumImageEligible(1, 123), true);
+  assert.equal(officialPremiumImageEligible(2, 123), true);
+  assert.equal(officialPremiumImageEligible(3, 123), true);
+  assert.equal(officialPremiumImageEligible(0, 123), false);
+  assert.equal(officialPremiumImageEligible(3, 0), false);
+  assert.equal(officialPremiumImageShouldFetch({ dbfId: 9 }, 3), true);
+  assert.equal(officialPremiumImageShouldFetch(undefined, 3), false);
+});
+
+test('resolveOfficialPremiumImage：按品质取对应字段', () => {
+  const imgs = {
+    image: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/n.png',
+    imageGold: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/g.png',
+    imageDiamond: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/d.png',
+    imageSignature: 'https://d15f34w2p8l1cc.cloudfront.net/hearthstone/s.png',
+  };
+  assert.equal(resolveOfficialPremiumImage(imgs, 1), imgs.imageGold);
+  assert.equal(resolveOfficialPremiumImage(imgs, 2), imgs.imageDiamond);
+  assert.equal(resolveOfficialPremiumImage(imgs, 3), imgs.imageSignature);
+  assert.equal(resolveOfficialPremiumImage(imgs, 0), undefined);
+  assert.equal(resolveOfficialPremiumImage({ imageGold: imgs.imageGold }, 3), undefined);
+  assert.equal(resolveOfficialPremiumImage(null, 1), undefined);
 });

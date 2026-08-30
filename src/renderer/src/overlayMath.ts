@@ -203,6 +203,21 @@ export function arenaOfferWrTone(wr: number): string {
   return 'wr-low';
 }
 
+/** 影响值色阶：正绿 / 负红 / 零中性 */
+export function arenaImpactTone(n: number): 'impact-pos' | 'impact-neg' | 'impact-mid' {
+  if (n > 0) return 'impact-pos';
+  if (n < 0) return 'impact-neg';
+  return 'impact-mid';
+}
+
+/** 直播三选一只取父卡（不含礼包子卡），最多 3 张 */
+export function arenaOfferParentCards<T extends { isPackageCard?: boolean }>(
+  cards: readonly T[] | undefined | null,
+): T[] {
+  if (!cards?.length) return [];
+  return cards.filter((c) => !c.isPackageCard).slice(0, 3);
+}
+
 export function formatMmSs(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
   const h = Math.floor(sec / 3600);

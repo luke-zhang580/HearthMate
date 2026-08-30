@@ -378,6 +378,7 @@ export function buildArenaOffer(): ArenaOfferVM | undefined {
       host.ctx.memoryReader?.current.arenaChoices?.length || host.ctx.memoryReader?.current.arenaPackagePopup?.length
     ),
     scene: host.ctx.tracker?.scene,
+    draftMode: host.ctx.arenaStore?.draftMode(),
   });
   host.ctx.arenaStore?.setLiveOffer(offer);
   return offer;

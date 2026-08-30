@@ -21,6 +21,8 @@ import {
   metaSampleSuffix,
   lookupArchetypeStat,
   arenaOfferWrTone,
+  arenaImpactTone,
+  arenaOfferParentCards,
   drawAtLeastOneProb,
 } from './overlayMath.js';
 
@@ -30,6 +32,7 @@ export interface OverlayConstructedHost {
   oppPanel: HTMLElement;
   bgPanel: HTMLElement | null;
   arenaDraftPanel: HTMLElement | null;
+  arenaDraftStage: HTMLElement | null;
   handMarksStrip: HTMLElement | null;
   $(sel: string): HTMLElement;
   mkRow(opts: CardRowOpts): HTMLElement;
@@ -328,34 +331,145 @@ function renderDeckRunes(deck: DeckVM | null): void {
   }
 }
 
-/** 选秀中显示三选一评分，并隐藏对局面板。返回是否处于选秀。 */
-export function renderArenaDraftPanel(): boolean {
-  const state = liveState();
-  if (!ui.arenaDraftPanel || !state) return false;
-  if (ui.soloPanel && ui.soloPanel !== 'arena') return false;
-  const offer = state.hs.arenaOffer;
-  const drafting = state.hs.scene === 'DRAFT' || !!offer?.cards.length; // arenaDraftActive
-  if (!drafting || state.game.inGame) {
-    ui.arenaDraftPanel.classList.add('hidden');
-    lastFp.arena = '';
+function hideArenaDraftUi(): void {
+  ui.arenaDraftPanel?.classList.add('hidden');
+  const stage = ui.arenaDraftStage;
+  if (stage) {
+    stage.classList.add('hidden');
+    stage.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function arenaOfferTip(p: NonNullable<AppState['hs']['arenaOffer']>['cards'][number]): string {
+  return [
+    p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
+    p.wr != null ? fmt('cloud.wr', { n: Math.round(p.wr) }) : '',
+    p.n != null ? fmt('meta.sampleN', { n: p.n }) : '',
+    p.playedWr != null
+      ? `${t('arena.refPlayedWr')} ${Math.round(p.playedWr)}%${p.playedN != null ? ` (${p.playedN})` : ''}`
+      : '',
+    p.pickRateImpact != null ? fmt('arena.offerPickRateImpact', { n: p.pickRateImpact.toFixed(1) }) : '',
+    p.projectedDeckScore != null ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) }) : '',
+    p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
+    p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
+    p.synergies?.length
+      ? fmt('arena.offerSynergy', {
+          n: p.synergies
+            .map((s) => {
+              const tr = t(`arena.synergy.${s}`);
+              return tr === `arena.synergy.${s}` ? s : tr;
+            })
+            .join(', '),
+        })
+      : '',
+    p.lowData ? t('arena.offerLowData') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function appendArenaStat(
+  host: HTMLElement,
+  label: string,
+  valueText: string,
+  valueClass?: string,
+): void {
+  const cell = document.createElement('div');
+  cell.className = 'arena-draft-stat';
+  const lab = document.createElement('span');
+  lab.className = 'label';
+  lab.textContent = label;
+  const val = document.createElement('span');
+  val.className = valueClass ? `value ${valueClass}` : 'value';
+  val.textContent = valueText;
+  cell.append(lab, val);
+  host.append(cell);
+}
+
+/** Firestone 风格：三张父卡评分叠在游戏候选卡下方 */
+function renderArenaDraftUnderCards(
+  offer: NonNullable<AppState['hs']['arenaOffer']>,
+  fontScale: number,
+): boolean {
+  const stage = ui.arenaDraftStage;
+  const options = document.getElementById('arena-draft-options');
+  if (!stage || !options) return false;
+  const parents = arenaOfferParentCards(offer.cards);
+  if (parents.length !== 3) {
+    stage.classList.add('hidden');
+    stage.setAttribute('aria-hidden', 'true');
+    options.innerHTML = '';
     return false;
   }
-  ui.deckPanel.classList.add('hidden');
-  ui.oppPanel.classList.add('hidden');
-  if (ui.bgPanel) ui.bgPanel.classList.add('hidden');
-  if (ui.handMarksStrip) ui.handMarksStrip.classList.add('hidden');
+  ui.arenaDraftPanel?.classList.add('hidden');
+  stage.classList.remove('hidden');
+  stage.setAttribute('aria-hidden', 'false');
+  stage.style.setProperty('--arena-draft-font-scale', String(fontScale));
+  options.innerHTML = '';
+  for (const p of parents) {
+    const widget = document.createElement('section');
+    widget.className = 'arena-draft-card-widget';
+    if (p.recommended) widget.classList.add('arena-offer-best');
+    if (p.lowData) widget.classList.add('arena-offer-low-data');
+    widget.title = [p.name || p.cardId, arenaOfferTip(p)].filter(Boolean).join('\n');
+    if (p.recommended) {
+      const badge = document.createElement('div');
+      badge.className = 'arena-draft-card-badge';
+      badge.textContent = t('arena.offerRecommended');
+      widget.append(badge);
+    }
+    const stats = document.createElement('div');
+    stats.className = 'arena-draft-card-stats';
+    if (p.drawnImpact != null && Number.isFinite(p.drawnImpact)) {
+      appendArenaStat(
+        stats,
+        t('arena.offerDrawnImpactLabel'),
+        p.drawnImpact.toFixed(2),
+        arenaImpactTone(p.drawnImpact),
+      );
+    } else {
+      appendArenaStat(stats, t('arena.offerDrawnImpactLabel'), '—', 'is-empty');
+    }
+    if (p.deckImpact != null && Number.isFinite(p.deckImpact)) {
+      appendArenaStat(
+        stats,
+        t('arena.offerDeckImpactLabel'),
+        p.deckImpact.toFixed(2),
+        arenaImpactTone(p.deckImpact),
+      );
+    } else {
+      appendArenaStat(stats, t('arena.offerDeckImpactLabel'), '—', 'is-empty');
+    }
+    appendArenaStat(
+      stats,
+      t('arena.offerPickRateLabel'),
+      p.pickRate != null && Number.isFinite(p.pickRate) ? `${p.pickRate.toFixed(1)}%` : '—',
+      p.pickRate == null ? 'is-empty' : undefined,
+    );
+    appendArenaStat(
+      stats,
+      t('arena.offerPickRateHighLabel'),
+      p.pickRateHighWins != null && Number.isFinite(p.pickRateHighWins)
+        ? `${p.pickRateHighWins.toFixed(1)}%`
+        : '—',
+      p.pickRateHighWins == null ? 'is-empty' : undefined,
+    );
+    widget.append(stats);
+    options.append(widget);
+  }
+  return true;
+}
+
+/** 独立竞技场窗口：保留列表面板 */
+function renderArenaDraftListPanel(
+  offer: NonNullable<AppState['hs']['arenaOffer']> | undefined,
+  fontScale: number,
+): void {
+  if (!ui.arenaDraftPanel) return;
+  ui.arenaDraftStage?.classList.add('hidden');
+  ui.arenaDraftStage?.setAttribute('aria-hidden', 'true');
   ui.arenaDraftPanel.classList.remove('hidden');
-  ui.arenaDraftPanel.style.fontSize = `${Math.round(13 * (state.settings.overlayFontScale ?? 1))}px`;
-
-  const fp = contentFp({
-    lang: state.lang,
-    offer,
-    mem: !!state.settings.memoryReaderEnabled,
-    cloud: !!state.settings.cloudStatsEnabled,
-  });
-  if (fp === lastFp.arena) return true;
-  lastFp.arena = fp;
-
+  ui.arenaDraftPanel.style.fontSize = `${Math.round(13 * fontScale)}px`;
   ui.$('#arena-draft-title').textContent = t('overlay.arenaDraft');
   const sub = ui.$('#arena-draft-sub');
   const modeLabel =
@@ -380,7 +494,7 @@ export function renderArenaDraftPanel(): boolean {
       ? t('arena.offerWaiting')
       : t('overlay.arenaDraftNeedMemory');
     body.append(empty);
-    return true;
+    return;
   }
   for (const p of offer.cards) {
     const row = ui.mkRow({
@@ -398,39 +512,7 @@ export function renderArenaDraftPanel(): boolean {
       const pct = row.querySelector('.pct') as HTMLElement | null;
       if (pct) {
         pct.classList.add(arenaOfferWrTone(p.wr));
-        pct.title = [
-          p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
-          p.n != null ? fmt('meta.sampleN', { n: p.n }) : '',
-          p.playedWr != null
-            ? `${t('arena.refPlayedWr')} ${Math.round(p.playedWr)}%${p.playedN != null ? ` (${p.playedN})` : ''}`
-            : '',
-          p.pickRate != null ? `${t('arena.refPickRate')} ${Math.round(p.pickRate)}%` : '',
-          p.pickRateHighWins != null
-            ? `${t('arena.refPickRateHigh')} ${Math.round(p.pickRateHighWins)}%`
-            : '',
-          p.pickRateImpact != null
-            ? fmt('arena.offerPickRateImpact', { n: p.pickRateImpact.toFixed(1) })
-            : '',
-          p.deckImpact != null ? fmt('arena.offerDeckImpact', { n: p.deckImpact.toFixed(1) }) : '',
-          p.projectedDeckScore != null
-            ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) })
-            : '',
-          p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
-          p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
-          p.synergies?.length
-            ? fmt('arena.offerSynergy', {
-                n: p.synergies
-                  .map((s) => {
-                    const tr = t(`arena.synergy.${s}`);
-                    return tr === `arena.synergy.${s}` ? s : tr;
-                  })
-                  .join(', '),
-              })
-            : '',
-          p.lowData ? t('arena.offerLowData') : '',
-        ]
-          .filter(Boolean)
-          .join(' · ');
+        pct.title = arenaOfferTip(p);
       }
     }
     if (p.recommended) row.classList.add('arena-offer-best');
@@ -444,6 +526,51 @@ export function renderArenaDraftPanel(): boolean {
     }
     body.append(row);
   }
+}
+
+/** 选秀中显示三选一评分，并隐藏对局面板。返回是否处于选秀。 */
+export function renderArenaDraftPanel(): boolean {
+  const state = liveState();
+  if (!state) return false;
+  if (ui.soloPanel && ui.soloPanel !== 'arena') {
+    hideArenaDraftUi();
+    return false;
+  }
+  const offer = state.hs.arenaOffer;
+  const draftMode = state.hs.arenaDraftMode;
+  const drafting =
+    !(draftMode && draftMode !== 'DRAFTING') &&
+    (state.hs.scene === 'DRAFT' || !!offer?.cards.length); // arenaDraftActive
+  if (!drafting || state.game.inGame) {
+    hideArenaDraftUi();
+    lastFp.arena = '';
+    return false;
+  }
+  ui.deckPanel.classList.add('hidden');
+  ui.oppPanel.classList.add('hidden');
+  if (ui.bgPanel) ui.bgPanel.classList.add('hidden');
+  if (ui.handMarksStrip) ui.handMarksStrip.classList.add('hidden');
+
+  const fontScale = state.settings.overlayFontScale ?? 1;
+  const underCards = !ui.soloPanel;
+  const fp = contentFp({
+    lang: state.lang,
+    offer,
+    mem: !!state.settings.memoryReaderEnabled,
+    cloud: !!state.settings.cloudStatsEnabled,
+    underCards,
+    fontScale,
+  });
+  if (fp === lastFp.arena) return true;
+  lastFp.arena = fp;
+
+  if (underCards) {
+    if (offer && renderArenaDraftUnderCards(offer, fontScale)) return true;
+    // 全屏：尚未读到三张父卡时不挡画面（侧车等待中）
+    hideArenaDraftUi();
+    return true;
+  }
+  renderArenaDraftListPanel(offer, fontScale);
   return true;
 }
 
@@ -783,14 +910,16 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
   return true;
 }
 
-/** 构造一个对手手牌标记 chip（面板内与顶部标记条共用） */
+/** 构造一个对手手牌标记 chip（面板列表与弧形标记条共用） */
 
-function buildHandChip(c: OppHandCardVM): HTMLElement {
-  // 卡图 URL 与 overlayCounters.hsArtTileUrl 同口径
+function buildHandChip(c: OppHandCardVM, opts?: { arc?: boolean }): HTMLElement {
+  // 面板条用 tile；弧形圆球用肖像（与 overlayCounters.hsArtPortraitUrl 同口径）
   const tileBg = (cardId: string) =>
     `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png)`;
+  const portraitUrl = (cardId: string) =>
+    `https://art.hearthstonejson.com/v1/256x/${encodeURIComponent(cardId)}.jpg`;
   const chip = document.createElement('div');
-  chip.className = 'hand-chip';
+  chip.className = opts?.arc ? 'hand-chip hand-chip-arc' : 'hand-chip';
   if (c.origin === 'created') chip.classList.add('origin-created');
   else if (c.origin === 'start') chip.classList.add('origin-start');
   // 与 overlayCounters.handChipDerived 同口径：生成入手或带创建者的抽到复制
@@ -851,6 +980,45 @@ function buildHandChip(c: OppHandCardVM): HTMLElement {
     const tag = t('overlay.linked');
     chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
   }
+
+  // 弧形：对齐 Firestone——已知/生成显示圆形卡图，未知显示入手回合；悬停出大图与衍生物池
+  if (opts?.arc) {
+    const artId = c.cardId || (derived ? c.creatorCardId : undefined);
+    if (artId) {
+      chip.classList.add('known');
+      if (c.cardId) {
+        const own = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
+        chip.title = chip.title ? `${own} · ${chip.title}` : own;
+        chip.dataset.cardId = c.cardId;
+      } else if (c.creatorCardId) {
+        chip.dataset.cardId = c.creatorCardId;
+        chip.dataset.possiblePool = '1';
+      }
+      const img = document.createElement('img');
+      img.className = 'chip-art';
+      img.alt = c.name ?? c.creatorName ?? artId;
+      img.decoding = 'async';
+      img.draggable = false;
+      img.src = portraitUrl(artId);
+      chip.append(img);
+      if (derived && !c.cardId) {
+        const badge = document.createElement('span');
+        badge.className = 'chip-created-badge';
+        badge.textContent = '✦';
+        chip.append(badge);
+      }
+    } else {
+      // handChipTurnLabel(turn, origin)
+      const label =
+        c.origin === 'start' || c.turn <= 0 ? 'M' : String(c.turn);
+      const main = document.createElement('span');
+      main.className = 'chip-label';
+      main.textContent = label;
+      chip.append(main);
+    }
+    return chip;
+  }
+
   let label: string;
   if (c.cardId) {
     chip.classList.add('known');
@@ -869,7 +1037,8 @@ function buildHandChip(c: OppHandCardVM): HTMLElement {
       chip.dataset.possiblePool = '1';
     }
   } else {
-    label = String(Math.ceil(c.turn / 2)); // handChipTurnLabel / bgRound
+    // handChipTurnLabel：起手 M，其余入手回合
+    label = c.origin === 'start' || c.turn <= 0 ? 'M' : String(c.turn);
   }
   const main = document.createElement('span');
   main.className = 'chip-label';
@@ -888,11 +1057,56 @@ function buildHandChip(c: OppHandCardVM): HTMLElement {
   return chip;
 }
 
-/** 游戏画面顶部的对手手牌标记条：按实际手牌左右顺序（ZONE_POSITION）逐张对应 */
+/**
+ * Firestone 扇形偏移（与 overlayCounters.handArcOffsetVh 同表 ×0.2 vh）。
+ * renderer 不能 import main，表内联保持同口径。
+ */
+const HAND_ARC_LEFT_RAW: Record<number, readonly number[]> = {
+  1: [-31],
+  2: [-58, -4],
+  3: [-75, -25, 23],
+  4: [-95, -52, -7, 39],
+  5: [-99, -65, -29, 6, 42],
+  6: [-103, -75, -45, -15, 17, 45],
+  7: [-106, -81, -56, -29, -3, 22, 46],
+  8: [-104, -84, -62, -40, -17, 6, 28, 48],
+  9: [-106, -87, -69, -49, -30, -10, 9, 29, 49],
+  10: [-108, -90, -74, -56, -39, -21, -3, 15, 33, 50],
+  11: [-109, -92, -76, -60, -44, -28, -13, 3, 20, 35, 50],
+  12: [-109, -95, -80, -66, -51, -37, -22, -7, 9, 23, 38, 53],
+};
+const HAND_ARC_TOP_RAW: Record<number, readonly number[]> = {
+  1: [29],
+  2: [28, 29],
+  3: [28, 28, 28],
+  4: [14, 24, 29, 25],
+  5: [15, 23, 30, 27, 21],
+  6: [10, 21, 27, 31, 29, 23],
+  7: [11, 21, 28, 31, 30, 26, 19],
+  8: [9, 19, 25, 29, 31, 30, 26, 19],
+  9: [3, 14, 23, 29, 31, 30, 28, 23, 15],
+  10: [5, 14, 21, 26, 31, 32, 31, 29, 23, 16],
+  11: [7, 15, 22, 28, 32, 34, 34, 32, 28, 23, 19],
+  12: [3, 11, 18, 25, 29, 32, 33, 33, 31, 28, 23, 18],
+};
+
+function handArcOffsetVhLocal(handSize: number, index: number): { leftVh: number; topVh: number } {
+  if (handSize <= 0 || index < 0) return { leftVh: 0, topVh: 5.8 };
+  const tableN = Math.max(1, Math.min(12, handSize));
+  const leftTable = HAND_ARC_LEFT_RAW[tableN]!;
+  const topTable = HAND_ARC_TOP_RAW[tableN]!;
+  let i = index;
+  if (handSize > 12) i = Math.round((index / Math.max(1, handSize - 1)) * (tableN - 1));
+  i = Math.max(0, Math.min(leftTable.length - 1, i));
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  return { leftVh: round1(leftTable[i]! * 0.2), topVh: round1(topTable[i]! * 0.2) };
+}
+
+/** 游戏画面顶部的对手手牌弧形标记：Firestone 扇形定位，按 ZONE_POSITION 逐张对应 */
 export function renderHandMarks(): boolean {
   const strip = ui.handMarksStrip;
   if (!strip || !liveState()) return false;
-  // chips 写进独立子容器，拖动手柄常驻不被重建
+  // chips 写进独立舞台，拖动手柄常驻不被重建
   const chipsHost = document.getElementById('hand-marks-chips') ?? strip;
   const s = liveState()!.settings;
   const hand = liveState()!.opp.hand ?? [];
@@ -903,6 +1117,7 @@ export function renderHandMarks(): boolean {
     liveState()!.game.inGame &&
     hand.length > 0; // handMarksShouldShow
   strip.classList.toggle('hidden', !show);
+  strip.classList.add('hand-marks-arc');
   if (!show) {
     if (chipsHost.childElementCount) chipsHost.innerHTML = '';
     lastFp.hand = '';
@@ -915,23 +1130,38 @@ export function renderHandMarks(): boolean {
     overlayEnabled: s.overlayEnabled,
     showOppHandMarks: s.showOppHandMarks,
     deckLink: remainingDeckLinkKeys(liveState()!.deck?.cards),
+    arc: 1,
   });
   const skipped = fp === lastFp.hand;
   if (!skipped) {
     chipsHost.innerHTML = '';
-    for (const c of hand) chipsHost.append(buildHandChip(c));
+    const n = hand.length;
+    hand.forEach((c, i) => {
+      const chip = buildHandChip(c, { arc: true });
+      const { leftVh, topVh } = handArcOffsetVhLocal(n, i);
+      chip.style.left = `calc(50% + ${leftVh}vh)`;
+      chip.style.top = `${topVh}vh`;
+      // 中间牌叠在上层，贴近 Firestone 手牌扇形遮挡关系
+      chip.style.zIndex = String(1 + Math.min(i, n - 1 - i));
+      chipsHost.append(chip);
+    });
     const handle = document.getElementById('hand-marks-handle');
     if (handle) handle.title = tOr('overlay.dragHandle', '');
     lastFp.hand = fp;
   }
-  // 位置/缩放每次都应用（开销小）；默认顶部中央对准对手手牌扇形
-  const w = strip.offsetWidth || hand.length * 30;
+  // Firestone widget：宽=游戏高、高=0.1×高、水平居中（handMarksArcSize）
+  const gameH = Math.max(1, innerHeight);
+  const gameW = Math.max(1, innerWidth);
+  const arcW = Math.min(gameW, gameH);
+  const arcH = Math.round(gameH * 0.1);
+  strip.style.width = `${arcW}px`;
+  strip.style.height = `${arcH}px`;
   ui.positionPanel(
     strip,
     s.overlayPosHandMarks ?? { x: -1, y: -1 },
-    Math.max(0, (innerWidth - w) / 2),
-    6,
-  ); // handMarksDefaultX
+    Math.max(0, 0.5 * (gameW - gameH)),
+    0,
+  );
   strip.style.transform = `scale(${s.overlayScale})`;
   return !skipped;
 }

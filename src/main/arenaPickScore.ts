@@ -178,8 +178,16 @@ export function arenaRefKlass(
   return refCards?.find((c) => c.klass && c.klass !== 'NEUTRAL')?.klass;
 }
 
-/** 选秀中：场景 DRAFT 或已有三选一；对局开始后关掉选秀面板 */
-export function arenaDraftActive(scene?: string, offerCardsLen?: number): boolean {
+/**
+ * 选秀中：Arena.log 非 DRAFTING 一律否；
+ * 否则场景 DRAFT 或已有三选一（对局开始后由 panelVisible 关掉）。
+ */
+export function arenaDraftActive(
+  scene?: string,
+  offerCardsLen?: number,
+  draftMode?: string | null,
+): boolean {
+  if (draftMode != null && draftMode !== '' && draftMode !== 'DRAFTING') return false;
   return scene === 'DRAFT' || (offerCardsLen ?? 0) > 0;
 }
 
@@ -236,14 +244,20 @@ export function arenaOfferPreferLive<T>(
 
 /**
  * 直播 offer 生命周期：有本帧内存候选用计算值；
- * 仅 DRAFT 场景允许回放上一帧（防侧车漏帧）；离开选秀必须清空。
+ * 仅 DRAFT 场景允许回放上一帧（防侧车漏帧）；
+ * Arena.log 非 DRAFTING（做好准备等）或离开 DRAFT 场景必须清空——
+ * Mono 常残留上次 m_choices，不能只靠侧车候选。
  */
 export function resolveArenaLiveOffer<T>(opts: {
   computed?: T;
   liveOffer?: T;
   hasMemoryDraft: boolean;
   scene?: string;
+  draftMode?: string | null;
 }): T | undefined {
+  if (opts.draftMode != null && opts.draftMode !== '' && opts.draftMode !== 'DRAFTING') {
+    return undefined;
+  }
   if (opts.computed !== undefined) return opts.computed;
   if (opts.hasMemoryDraft) return undefined;
   if (opts.scene === 'DRAFT') return opts.liveOffer;
@@ -738,11 +752,14 @@ export function scoreArenaOffer(opts: {
       if (deckAdj) row.deckAdj = deckAdj;
       if (synergies.length) row.synergies = synergies;
       if (classWr != null) {
-        if (wr.wrKind === 'deck') row.deckImpact = Math.round((wr.wr - classWr) * 10) / 10;
+        // Firestone 卡下同时展示「抽到影响 / 对套牌影响」；入组影响不依赖主数字 wrKind
+        const deckWr = includedDeckWr(st);
+        if (deckWr != null) row.deckImpact = Math.round((deckWr - classWr) * 10) / 10;
+        else if (wr.wrKind === 'deck') row.deckImpact = Math.round((wr.wr - classWr) * 10) / 10;
         if (st?.drawnWr != null && Number.isFinite(st.drawnWr)) {
           row.drawnImpact = Math.round((st.drawnWr - classWr) * 10) / 10;
         }
-        const selfImpact = wr.wr - classWr;
+        const selfImpact = (deckWr ?? wr.wr) - classWr;
         const impacts = [...existingImpacts, selfImpact];
         const avg = impacts.reduce((a, b) => a + b, 0) / impacts.length;
         row.projectedDeckScore = Math.round((classWr + avg) * 10) / 10;

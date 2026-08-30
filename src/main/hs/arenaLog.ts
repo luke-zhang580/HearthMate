@@ -50,6 +50,16 @@ export function arenaDraftModeEndsRun(mode: string): boolean {
   return mode === 'IN_REWARDS' || mode === 'NO_ACTIVE_DRAFT';
 }
 
+/**
+ * 三选一评分 UI：仅 SetDraftMode=DRAFTING 显示。
+ * ACTIVE_DRAFT_DECK（做好准备）/ IN_REWARDS / NO_ACTIVE_DRAFT 等一律隐藏；
+ * mode 未知时不禁（等 Arena.log 或侧车候选）。
+ */
+export function arenaOfferUiDrafting(mode?: string | null): boolean {
+  if (mode == null || mode === '') return true;
+  return mode === 'DRAFTING';
+}
+
 export function arenaEventIs<T extends ArenaEvent['type']>(
   ev: ArenaEvent,
   type: T,
@@ -97,6 +107,13 @@ export class ArenaLogParser {
   private lastTs = 0;
   /** 当前行解析出的绝对时间；handleLine 每行重算，emit 附到事件上 */
   private currentLineTs: number | undefined;
+  /** 当前 handleLine 是否处于 catchup（供 store beginRun 重置 picks） */
+  private currentCatchup = false;
+
+  /** 最近一次 handleLine 的 catchup 标志（onEvent 同步回调内可读） */
+  get isCatchup(): boolean {
+    return this.currentCatchup;
+  }
 
   /**
    * 会话重建时调用；传入日志会话目录可为 catchup 重放建立日期锚
@@ -159,6 +176,7 @@ export class ArenaLogParser {
   }
 
   handleLine(raw: string, catchup = false): void {
+    this.currentCatchup = catchup;
     const lm = RE_LOG_LINE.exec(raw);
     const t = (lm ? lm[2] : raw).trim();
     if (!t) return;

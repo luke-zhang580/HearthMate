@@ -1,10 +1,9 @@
 /**
- * 主窗收藏 / 组卡器。
+ * 主窗组卡器。
  */
 import { currentState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { mkCurveChart, reloadDeckLib } from './appDeckLib.js';
-import { contentFp as contentFpWith } from './shared/schedule.js';
 import { fillSelect } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 
@@ -24,109 +23,8 @@ function liveState(): AppState | null {
   return currentState();
 }
 
-function contentFp(slice: unknown): string {
-  return contentFpWith(slice, () => `err:${Date.now()}`);
-}
-
 type BuilderCard = { cardId: string; name: string; cost: number; dbfId: number; count: number };
 const builderCards: BuilderCard[] = [];
-let collectionCache: Awaited<ReturnType<MainApi['getCollection']>> | null = null;
-let collectionFp = '';
-
-export async function renderCollection(force = false): Promise<void> {
-  const host = document.getElementById('collection-list');
-  const meta = document.getElementById('collection-meta');
-  if (!host || !meta) return;
-  if (force || !collectionCache) {
-    collectionCache = await ui.api.getCollection();
-  }
-  const q = (document.getElementById('collection-search') as HTMLInputElement | null)?.value
-    .trim()
-    .toLowerCase();
-  const klass =
-    (document.getElementById('collection-class') as HTMLSelectElement | null)?.value ?? '';
-  const rarity =
-    (document.getElementById('collection-rarity') as HTMLSelectElement | null)?.value ?? '';
-  const type =
-    (document.getElementById('collection-type') as HTMLSelectElement | null)?.value ?? '';
-  const fp = contentFp({
-    lang: liveState()?.lang,
-    data: collectionCache,
-    q: q ?? '',
-    klass,
-    rarity,
-    type,
-  });
-  if (!force && fp === collectionFp) return;
-  collectionFp = fp;
-  const data = collectionCache;
-  const classSel = document.getElementById('collection-class') as HTMLSelectElement | null;
-  if (classSel) {
-    const classes = [
-      ...new Set(data.cards.map((c) => c.cardClass).filter((v): v is string => !!v)),
-    ].sort();
-    fillSelect(
-      classSel,
-      [
-        { value: '', label: t('matches.filter.all') },
-        ...classes.map((v) => ({ value: v, label: tEnum('class', v) })),
-      ],
-      klass,
-    );
-  }
-  const raritySel = document.getElementById('collection-rarity') as HTMLSelectElement | null;
-  if (raritySel) {
-    fillSelect(
-      raritySel,
-      [
-        { value: '', label: t('matches.filter.all') },
-        { value: 'COMMON', label: t('analysis.rarity.common') },
-        { value: 'RARE', label: t('analysis.rarity.rare') },
-        { value: 'EPIC', label: t('analysis.rarity.epic') },
-        { value: 'LEGENDARY', label: t('analysis.rarity.legendary') },
-      ],
-      rarity,
-    );
-  }
-  const typeSel = document.getElementById('collection-type') as HTMLSelectElement | null;
-  if (typeSel) {
-    fillSelect(
-      typeSel,
-      [
-        { value: '', label: t('matches.filter.all') },
-        { value: 'MINION', label: t('analysis.minion') },
-        { value: 'SPELL', label: t('analysis.spell') },
-        { value: 'WEAPON', label: t('analysis.weapon') },
-        { value: 'LOCATION', label: t('analysis.location') },
-      ],
-      type,
-    );
-  }
-  const rarityBucket = (raw?: string): string => {
-    const u = (raw ?? '').toUpperCase();
-    return u === 'FREE' ? 'COMMON' : u;
-  };
-  const cards = data.cards.filter((c) => {
-    if (q && !c.name.toLowerCase().includes(q) && !c.cardId.toLowerCase().includes(q)) return false;
-    if (klass && c.cardClass !== klass) return false;
-    if (rarity && rarityBucket(c.rarity) !== rarity) return false;
-    if (type && (c.type ?? '').toUpperCase() !== type) return false;
-    return true;
-  });
-  meta.textContent = fmt('collection.meta', {
-    decks: data.deckCount,
-    matches: data.matchCount,
-    n: cards.length,
-  });
-  host.innerHTML = '';
-  for (const c of cards) {
-    const row = document.createElement('div');
-    row.className = 'card-row';
-    row.dataset.cardId = c.cardId;
-    row.textContent = `${c.cost} ${c.name} · ${fmt('collection.counts', { decks: c.fromDecks, matches: c.fromMatches })}`;
-    host.append(row);
-  }
-}
 
 function builderTotal(): number {
   return builderCards.reduce((s, c) => s + c.count, 0);
@@ -317,31 +215,4 @@ export function bindBuilderEvents(): void {
       /* ignore */
     }
   });
-  const collectionSearch = document.getElementById('collection-search');
-  let collectionTimer: ReturnType<typeof setTimeout> | null = null;
-  collectionSearch?.addEventListener('input', () => {
-    if (collectionTimer) clearTimeout(collectionTimer);
-    collectionTimer = setTimeout(() => {
-      collectionFp = '';
-      void renderCollection();
-    }, 200);
-  });
-  document.getElementById('collection-class')?.addEventListener('change', () => {
-    collectionFp = '';
-    void renderCollection();
-  });
-  document.getElementById('collection-rarity')?.addEventListener('change', () => {
-    collectionFp = '';
-    void renderCollection();
-  });
-  document.getElementById('collection-type')?.addEventListener('change', () => {
-    collectionFp = '';
-    void renderCollection();
-  });
 }
-
-function heroDbfFromCurrentDeck(): number | undefined {
-  return liveState()?.deck?.heroDbf;
-}
-
-/** 设置页：语言、data-setting 驱动的声明式绑定、HTTP 浏览器源与复位按钮 */

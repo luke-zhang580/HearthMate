@@ -644,6 +644,31 @@ export function hsArtRenderUrl(locale: string, cardId: string, size = '256x'): s
   return `${HS_ART_RENDER_BASE}${locale}/${size}/${encodeURIComponent(cardId)}.png`;
 }
 
+/** Firestone 整卡渲染 CDN（含 _golden / _diamond / _signature） */
+export const FIRESTONE_CARD_RENDER_BASE = 'https://static.firestoneapp.com/cards/';
+
+export function firestonePremiumSuffix(
+  premium: number,
+): 'golden' | 'diamond' | 'signature' | null {
+  if (premium === 1) return 'golden';
+  if (premium === 2) return 'diamond';
+  if (premium === 3) return 'signature';
+  return null;
+}
+
+export function firestoneCardRenderUrl(
+  locale: string,
+  cardId: string,
+  opts?: { size?: 256 | 512; premium?: number },
+): string {
+  const size = opts?.size ?? 512;
+  const suf = opts?.premium != null ? firestonePremiumSuffix(opts.premium) : null;
+  const file = suf
+    ? `${encodeURIComponent(cardId)}_${suf}.png`
+    : `${encodeURIComponent(cardId)}.png`;
+  return `${FIRESTONE_CARD_RENDER_BASE}${locale}/${size}/${file}`;
+}
+
 export function handChipDerived(origin?: string, creatorCardId?: string): boolean {
   return origin === 'created' || !!creatorCardId;
 }
@@ -656,9 +681,99 @@ export function handChipOriginClass(
   return undefined;
 }
 
-/** 未知手牌用入手回合的酒馆轮数（与 bgRound 同公式） */
-export function handChipTurnLabel(turn: number): string {
-  return String(bgRound(turn));
+/**
+ * 未知手牌圆球文案：对齐 Firestone turn-number。
+ * 起手/调度为 M，其余为入手回合（非酒馆轮数）。
+ */
+export function handChipTurnLabel(turn: number, origin?: string): string {
+  if (origin === 'start' || turn <= 0) return 'M';
+  return String(turn);
+}
+
+/** HSJSON 圆形肖像（Firestone cardart 同用途） */
+export function hsArtPortraitUrl(cardId: string): string {
+  return `https://art.hearthstonejson.com/v1/256x/${encodeURIComponent(cardId)}.jpg`;
+}
+
+/**
+ * Firestone opponent-card-infos 扇形偏移表（原始整数 × 0.2 → vh）。
+ * 索引为手牌 ZONE_POSITION 顺序（0 起）；手牌数钳到 1–12。
+ */
+const HAND_ARC_LEFT_RAW: Record<number, readonly number[]> = {
+  1: [-31],
+  2: [-58, -4],
+  3: [-75, -25, 23],
+  4: [-95, -52, -7, 39],
+  5: [-99, -65, -29, 6, 42],
+  6: [-103, -75, -45, -15, 17, 45],
+  7: [-106, -81, -56, -29, -3, 22, 46],
+  8: [-104, -84, -62, -40, -17, 6, 28, 48],
+  9: [-106, -87, -69, -49, -30, -10, 9, 29, 49],
+  10: [-108, -90, -74, -56, -39, -21, -3, 15, 33, 50],
+  11: [-109, -92, -76, -60, -44, -28, -13, 3, 20, 35, 50],
+  12: [-109, -95, -80, -66, -51, -37, -22, -7, 9, 23, 38, 53],
+};
+
+const HAND_ARC_TOP_RAW: Record<number, readonly number[]> = {
+  1: [29],
+  2: [28, 29],
+  3: [28, 28, 28],
+  4: [14, 24, 29, 25],
+  5: [15, 23, 30, 27, 21],
+  6: [10, 21, 27, 31, 29, 23],
+  7: [11, 21, 28, 31, 30, 26, 19],
+  8: [9, 19, 25, 29, 31, 30, 26, 19],
+  9: [3, 14, 23, 29, 31, 30, 28, 23, 15],
+  10: [5, 14, 21, 26, 31, 32, 31, 29, 23, 16],
+  11: [7, 15, 22, 28, 32, 34, 34, 32, 28, 23, 19],
+  12: [3, 11, 18, 25, 29, 32, 33, 33, 31, 28, 23, 18],
+};
+
+const HAND_ARC_VH_SCALE = 0.2;
+
+/**
+ * Firestone opponent-hand-widget：宽 = 游戏高（正方形条），高 = 0.1×游戏高，
+ * 水平居中 left = 0.5×(W−H)。vh 偏移在此坐标系下才与原表对齐。
+ */
+export function handMarksArcSize(innerW: number, innerH: number): {
+  width: number;
+  height: number;
+  defaultX: number;
+  defaultY: number;
+} {
+  const h = Math.max(1, innerH);
+  const w = Math.max(1, innerW);
+  const width = Math.min(w, h);
+  return {
+    width,
+    height: Math.round(h * 0.1),
+    defaultX: Math.max(0, 0.5 * (w - h)),
+    defaultY: 0,
+  };
+}
+
+/**
+ * 第 index 张手牌相对容器中线的 vh 偏移（Firestone 同口径）。
+ * handSize>12 时按 12 张表比例映射。
+ */
+export function handArcOffsetVh(
+  handSize: number,
+  index: number,
+): { leftVh: number; topVh: number } {
+  if (handSize <= 0 || index < 0) return { leftVh: 0, topVh: 5.8 };
+  const tableN = Math.max(1, Math.min(12, handSize));
+  const leftTable = HAND_ARC_LEFT_RAW[tableN]!;
+  const topTable = HAND_ARC_TOP_RAW[tableN]!;
+  let i = index;
+  if (handSize > 12) {
+    i = Math.round((index / Math.max(1, handSize - 1)) * (tableN - 1));
+  }
+  i = Math.max(0, Math.min(leftTable.length - 1, i));
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  return {
+    leftVh: round1(leftTable[i]! * HAND_ARC_VH_SCALE),
+    topVh: round1(topTable[i]! * HAND_ARC_VH_SCALE),
+  };
 }
 
 export function handMarksShouldShow(opts: {

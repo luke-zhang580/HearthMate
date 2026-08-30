@@ -411,7 +411,12 @@ export function hideOverlayWhenHsExited(platform: string, hsProcessRunning: bool
 export function overlaySceneFlags(
   scene: string | undefined,
   hasArenaChoices: boolean,
+  draftMode?: string | null,
 ): { sceneGameplay: boolean; arenaDrafting: boolean } {
+  // Arena.log 已离开 DRAFTING（做好准备等）时，勿因 Mono 残留三选一或 DRAFT 场景吊着悬浮层
+  if (draftMode != null && draftMode !== '' && draftMode !== 'DRAFTING') {
+    return { sceneGameplay: scene === 'GAMEPLAY', arenaDrafting: false };
+  }
   return {
     sceneGameplay: scene === 'GAMEPLAY',
     arenaDrafting: scene === 'DRAFT' || hasArenaChoices,

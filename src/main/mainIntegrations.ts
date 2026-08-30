@@ -34,7 +34,7 @@ import {
   httpOverlayTokenNeedsPersist,
   HTTP_OVERLAY_READY_POLL_MS,
 } from './httpOverlay';
-import { MemoryReaderService } from './memoryReader';
+import { MemoryReaderService, arenaDeckFingerprint, pickArenaMemoryDeck } from './memoryReader';
 import {
   wrapEncryptedSecret,
   unwrapEncryptedSecret,
@@ -240,10 +240,47 @@ export function syncHttpOverlay(): void {
 }
 
 
+/** 上次已写入 ArenaStore 的内存牌集指纹，避免每轮 sidecar 轮询重复 persist */
+let lastAppliedArenaDeckFp = '';
+
+/** Firestone m_slots → 当前 run 权威牌集；有变更时抬 arenaRevision。 */
+export function applyMemoryArenaDeckFromReader(): boolean {
+  const store = host.ctx.arenaStore;
+  const mem = host.ctx.memoryReader?.current;
+  if (!store || !mem?.arenaDecks) return false;
+  const run = store.current();
+  const slots = pickArenaMemoryDeck({
+    decks: mem.arenaDecks,
+    undergroundActive: mem.arenaUndergroundActive,
+    redrafting: run?.redrafting,
+    mode: run?.mode ?? '',
+  });
+  if (!slots) return false;
+  const fp = arenaDeckFingerprint(slots);
+  // 空 slots 也是合法权威态（刚开打）；与上次相同则跳过
+  if (fp === lastAppliedArenaDeckFp && run?.deck) {
+    const curFp = arenaDeckFingerprint(run.deck);
+    if (curFp === fp) return false;
+  }
+  const changed = store.applyAuthoritativeSlots(slots, { clearRedrafting: true });
+  if (changed) {
+    lastAppliedArenaDeckFp = fp;
+    host.ctx.arenaRevision++;
+  }
+  return changed;
+}
+
 export function syncMemoryReader(): void {
   if (!instancePresent(host.ctx.memoryReader)) {
     host.ctx.memoryReader = new MemoryReaderService({ allowBuildSidecar: !app.isPackaged });
-    host.ctx.memoryReader.onChange = () => host.broadcast();
+    host.ctx.memoryReader.onChange = () => {
+      try {
+        applyMemoryArenaDeckFromReader();
+      } catch (err) {
+        console.warn('[arena] memory deck apply', err instanceof Error ? err.message : err);
+      }
+      host.broadcast();
+    };
   }
   host.ctx.memoryReader.setEnabled(settingEnabled(host.ctx.settings.all.memoryReaderEnabled));
 }

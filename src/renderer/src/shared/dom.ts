@@ -13,6 +13,52 @@ export function hsArtRenderUrl(locale: string, cardId: string): string {
 }
 
 /**
+ * Firestone 整卡渲染（含金色/钻石/异画）。
+ * 路径实测：`/cards/{locale}/{256|512}/{cardId}[_{golden|diamond|signature}].png`
+ */
+export function firestonePremiumSuffix(
+  premium: number,
+): 'golden' | 'diamond' | 'signature' | null {
+  if (premium === 1) return 'golden';
+  if (premium === 2) return 'diamond';
+  if (premium === 3) return 'signature';
+  return null;
+}
+
+export function firestoneCardRenderUrl(
+  locale: string,
+  cardId: string,
+  opts?: { size?: 256 | 512; premium?: number },
+): string {
+  const size = opts?.size ?? 512;
+  const suf = opts?.premium != null ? firestonePremiumSuffix(opts.premium) : null;
+  const file = suf
+    ? `${encodeURIComponent(cardId)}_${suf}.png`
+    : `${encodeURIComponent(cardId)}.png`;
+  return `https://static.firestoneapp.com/cards/${locale}/${size}/${file}`;
+}
+
+/** 为大图 img 设置多级回退 src（按序尝试，全部失败则 onExhausted） */
+export function bindImgSrcFallback(
+  img: HTMLImageElement,
+  urls: string[],
+  onExhausted: () => void,
+): void {
+  const list = urls.filter(Boolean);
+  let i = 0;
+  if (list.length === 0) {
+    onExhausted();
+    return;
+  }
+  img.onerror = () => {
+    i += 1;
+    if (i < list.length) img.src = list[i]!;
+    else onExhausted();
+  };
+  img.src = list[0]!;
+}
+
+/**
  * 重建容器内容时保持滚动位置：innerHTML 清空瞬间内容高度塌缩会把
  * scrollTop 钳到 0，重建后不会自动恢复。重建完成后按需回写（浏览器自动夹紧）。
  */

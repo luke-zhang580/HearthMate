@@ -48,8 +48,7 @@ test('overlayMath 剥前缀/缩放/抽牌公式与 main 同口径（renderer 不
   assert.equal(atLeastOneDrawProb(1, 3, 2), 1 - (2 / 3) * (1 / 2));
 });
 
-test('组卡器搜索与收藏搜索均 200ms 去抖（源码锁）', () => {
+test('组卡器搜索 200ms 去抖（源码锁）', () => {
   const builder = fs.readFileSync(path.join(SRC, 'renderer/src/appBuilder.ts'), 'utf8');
   assert.match(builder, /void runBuilderSearch\(\);\s*\}, 200\)/);
-  assert.match(builder, /collection-search[\s\S]*setTimeout\(\(\) => \{[\s\S]*renderCollection\(\);[\s\S]*\}, 200\)/);
 });

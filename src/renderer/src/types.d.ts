@@ -759,6 +759,8 @@ interface CardDetailVM {
   related: CardLiteVM[];
   /** 官网金色卡图（请求时带 premium=1 且官网有图时返回） */
   goldImage?: string;
+  /** 当前品质官网插画（金色/钻石/异画；有则优先于 HSJSON 普图） */
+  premiumImage?: string;
   /** 对局动态关联：备牌区内容 / 受影响的牌 */
   dynamic?: DynamicRelatedVM | null;
 }
@@ -1062,6 +1064,8 @@ interface AppState {
       startTs: number;
     };
     arenaOffer?: ArenaOfferVM;
+    /** Arena.log SetDraftMode；未读到时缺省 */
+    arenaDraftMode?: string;
   };
   cardsDb: {
     status: 'idle' | 'downloading' | 'ready' | 'error';
@@ -1207,21 +1211,6 @@ interface MainApi {
       type?: string;
     }[]
   >;
-  getCollection(): Promise<{
-    cards: {
-      cardId: string;
-      name: string;
-      cost: number;
-      dbfId?: number;
-      cardClass?: string;
-      rarity?: string;
-      type?: string;
-      fromDecks: number;
-      fromMatches: number;
-    }[];
-    deckCount: number;
-    matchCount: number;
-  }>;
   saveShareImage(dataURL: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   deckLibList(): Promise<SavedDeck[]>;
   /** 分析卡组码：曲线/类型/尘/符文；解析失败返回 null */

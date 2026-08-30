@@ -916,6 +916,7 @@ test('cardDetailsPayload：无卡为 null；parents/tokens lite 化', () => {
       parents: [cardDetailsLite(fireball)],
       related: [],
       goldImage: undefined,
+      premiumImage: undefined,
       dynamic: null,
     },
   );

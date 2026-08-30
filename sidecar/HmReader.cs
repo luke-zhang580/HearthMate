@@ -97,8 +97,10 @@ internal sealed class MonoOffsets
             TypeDefinitionFields = 0x98,
             TypeDefinitionByValArg = 0xB8,
             TypeDefinitionRuntimeInfo = 0xD0,
-            TypeDefinitionFieldCount = 0xE0,
-            TypeDefinitionNextClassCache = 0xE4,
+            // 与 Firestone UnitySpy MonoLibraryOffsets（Unity2022.3 x64）对齐：
+            // 旧值 0xE0/0xE4 会截断 class_cache 哈希链，导致 DraftDisplay 等类永远扫不到。
+            TypeDefinitionFieldCount = 0x100,
+            TypeDefinitionNextClassCache = 0x108,
             TypeDefinitionRuntimeInfoDomainVTables = 0x8,
             VTable = 0x48,
         };
@@ -125,8 +127,9 @@ internal sealed class MonoOffsets
             TypeDefinitionFields = 0x98,
             TypeDefinitionByValArg = 0xb8,
             TypeDefinitionRuntimeInfo = 0xd0,
-            TypeDefinitionFieldCount = 0xe0,
-            TypeDefinitionNextClassCache = 0xe4,
+            // 与 UnitySpy Unity2019.4/2020.3 x64 对齐（同上，修复哈希链）
+            TypeDefinitionFieldCount = 0x100,
+            TypeDefinitionNextClassCache = 0x108,
             TypeDefinitionRuntimeInfoDomainVTables = 0x8,
             VTable = 0x40,
         };
@@ -606,11 +609,37 @@ internal static class MonoImage
         return null;
     }
 
+    /// <summary>
+    /// 类可能在首次扫表时尚未初始化（VTable=0）。进 DRAFT 后再读一次 runtimeInfo。
+    /// </summary>
+    public static bool TryEnsureVTable(ProcMem mem, ClassInfo ci, MonoOffsets off)
+    {
+        if (ci == null || ci.Address == IntPtr.Zero) return false;
+        if (ci.VTable != IntPtr.Zero) return true;
+        IntPtr runtimeInfo;
+        mem.TryReadPtr(new IntPtr(ci.Address.ToInt64() + off.TypeDefinitionRuntimeInfo), out runtimeInfo);
+        if (runtimeInfo == IntPtr.Zero) return false;
+        int vtableSize = 0;
+        mem.TryReadInt32(new IntPtr(ci.Address.ToInt64() + off.TypeDefinitionVTableSize), out vtableSize);
+        foreach (int dv in new[] { off.TypeDefinitionRuntimeInfoDomainVTables, 0x8, 0x4, 0x0 })
+        {
+            IntPtr vt;
+            if (mem.TryReadPtr(new IntPtr(runtimeInfo.ToInt64() + dv), out vt) && vt != IntPtr.Zero)
+            {
+                ci.VTable = vt;
+                ci.VTableSize = vtableSize;
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>静态字段数据区指针（unityspy：VTable + VTable偏移 + vtableSize*ptr）。</summary>
     public static bool TryGetStaticData(ProcMem mem, ClassInfo ci, MonoOffsets off, out IntPtr data)
     {
         data = IntPtr.Zero;
-        if (ci == null || ci.VTable == IntPtr.Zero) return false;
+        if (ci == null) return false;
+        if (ci.VTable == IntPtr.Zero && !TryEnsureVTable(mem, ci, off)) return false;
         // 兼容不同 Unity 的 MonoVTable.vtable 偏移
         foreach (int vtOff in new[] { off.VTable, 0x48, 0x40, 0x28 })
         {
@@ -676,34 +705,218 @@ internal static class MonoImage
     }
 }
 
-/// <summary>竞技场三选一：DraftManager / DraftDisplay 单例上的 3 元列表（HDT/Firestone 同路径）。</summary>
+/// <summary>Firestone ArenaInfoReader.AddCardsFromSlots：m_slots[i].m_cardId × m_count。</summary>
+internal struct ArenaDeckSlot
+{
+    public string CardId;
+    public int Count;
+}
+
+/// <summary>竞技场三选一 + DraftManager 权威牌集（HDT/Firestone 同路径）。</summary>
 internal static class HsArena
 {
+    static readonly string[] ArenaClassNames = { "DraftDisplay", "DraftManager", "ArenaDraftManager" };
+    static readonly string[] DraftManagerClassNames = { "DraftManager", "ArenaDraftManager" };
+
     public static bool TryRead(
         ProcMem mem, Dictionary<string, ClassInfo> classes, MonoOffsets off,
         out string[] choices, out string[][] packages, out string[] packagePopup)
     {
+        string ignore;
+        return TryRead(mem, classes, off, out choices, out packages, out packagePopup, out ignore);
+    }
+
+    /// <summary>读三选一；miss 为简短诊断（类缺失 / 无单例 / 列表尺寸 / 无 cardId）。</summary>
+    public static bool TryRead(
+        ProcMem mem, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        out string[] choices, out string[][] packages, out string[] packagePopup, out string miss)
+    {
         choices = null;
         packages = null;
         packagePopup = null;
-        foreach (var className in new[] { "DraftDisplay", "DraftManager", "ArenaDraftManager" })
+        var bits = new StringBuilder();
+        foreach (var className in ArenaClassNames)
         {
             ClassInfo ci;
-            if (!classes.TryGetValue(className, out ci)) continue;
-            IntPtr inst = IntPtr.Zero;
-            foreach (var fname in new[] { "s_instance", "sInstance", "<s_instance>k__BackingField", "m_instance" })
+            if (!classes.TryGetValue(className, out ci) || ci == null)
             {
-                if (MonoImage.TryReadStaticPtr(mem, ci, off, fname, out inst) && inst != IntPtr.Zero)
-                    break;
+                if (bits.Length > 0) bits.Append('|');
+                bits.Append(className).Append(":absent");
+                continue;
             }
-            if (inst == IntPtr.Zero) continue;
+            MonoImage.TryEnsureVTable(mem, ci, off);
+            int fc = ci.Fields != null ? ci.Fields.Count : 0;
+            IntPtr inst;
+            if (!TryReadSingleton(mem, ci, off, out inst) || inst == IntPtr.Zero)
+            {
+                if (bits.Length > 0) bits.Append('|');
+                bits.Append(className).Append(":noInst,vt=")
+                    .Append(ci.VTable != IntPtr.Zero ? "1" : "0")
+                    .Append(",fields=").Append(fc);
+                // 附带静态字段名，便于对照
+                if (ci.Fields != null)
+                {
+                    bits.Append(",sf=");
+                    bool first = true;
+                    foreach (var f in ci.Fields)
+                    {
+                        if (!f.IsStatic) continue;
+                        if (!first) bits.Append(',');
+                        first = false;
+                        bits.Append(f.Name);
+                    }
+                }
+                continue;
+            }
             string[][] pkgs;
             string[] popup;
-            bool haveChoices = TryChoicesFromObject(mem, inst, ci, classes, off, out choices, out pkgs);
+            int listSize;
+            string choiceErr;
+            bool haveChoices = TryChoicesFromObject(
+                mem, inst, ci, classes, off, out choices, out pkgs, out listSize, out choiceErr);
             bool havePopup = TryReadPackagePopup(mem, inst, ci, classes, off, out popup);
             if (haveChoices) packages = pkgs;
             if (havePopup) packagePopup = popup;
-            if (haveChoices || havePopup) return true;
+            if (haveChoices || havePopup)
+            {
+                miss = null;
+                return true;
+            }
+            if (bits.Length > 0) bits.Append('|');
+            bits.Append(className).Append(":instOk,list=").Append(listSize)
+                .Append(",err=").Append(choiceErr ?? "none")
+                .Append(",fields=").Append(fc);
+        }
+        miss = bits.ToString();
+        return false;
+    }
+
+    /// <summary>
+    /// Firestone ArenaInfoReader.ReadArenaDeck：
+    /// DraftManager → m_draftDeck / m_undergroundDraftDeck / m_undergroundRedraftDeck → m_slots。
+    /// 某 deck 字段读成功时对应数组非 null（可为空列表）；读失败则为 null（调用方不得覆盖旧数据）。
+    /// </summary>
+    public static bool TryReadDraftDecks(
+        ProcMem mem, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        out bool? undergroundActive,
+        out ArenaDeckSlot[] draft,
+        out ArenaDeckSlot[] undergroundDraft,
+        out ArenaDeckSlot[] undergroundRedraft,
+        out string miss)
+    {
+        undergroundActive = null;
+        draft = null;
+        undergroundDraft = null;
+        undergroundRedraft = null;
+        var bits = new StringBuilder();
+        foreach (var className in DraftManagerClassNames)
+        {
+            ClassInfo ci;
+            if (!classes.TryGetValue(className, out ci) || ci == null)
+            {
+                if (bits.Length > 0) bits.Append('|');
+                bits.Append(className).Append(":absent");
+                continue;
+            }
+            MonoImage.TryEnsureVTable(mem, ci, off);
+            IntPtr inst;
+            if (!TryReadSingleton(mem, ci, off, out inst) || inst == IntPtr.Zero)
+            {
+                if (bits.Length > 0) bits.Append('|');
+                bits.Append(className).Append(":noInst");
+                continue;
+            }
+            int ug;
+            if (MonoImage.TryReadInstanceInt32(mem, inst, ci, "m_undergroundActive", out ug))
+                undergroundActive = ug != 0;
+            ArenaDeckSlot[] d, ud, ur;
+            bool gotDraft = TryReadDeckSlots(mem, inst, ci, classes, off, "m_draftDeck", out d);
+            bool gotUg = TryReadDeckSlots(mem, inst, ci, classes, off, "m_undergroundDraftDeck", out ud);
+            bool gotRedraft = TryReadDeckSlots(mem, inst, ci, classes, off, "m_undergroundRedraftDeck", out ur);
+            if (gotDraft) draft = d;
+            if (gotUg) undergroundDraft = ud;
+            if (gotRedraft) undergroundRedraft = ur;
+            if (gotDraft || gotUg || gotRedraft || undergroundActive.HasValue)
+            {
+                miss = null;
+                return gotDraft || gotUg || gotRedraft;
+            }
+            if (bits.Length > 0) bits.Append('|');
+            bits.Append(className).Append(":noDeck");
+        }
+        miss = bits.ToString();
+        return false;
+    }
+
+    /// <summary>读 CollectionDeck/DraftDeck.m_slots → [{m_cardId,m_count},…]；成功时 slots 非 null。</summary>
+    static bool TryReadDeckSlots(
+        ProcMem mem, IntPtr manager, ClassInfo managerCi, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        string deckField, out ArenaDeckSlot[] slots)
+    {
+        slots = null;
+        IntPtr deck;
+        if (!MonoImage.TryReadInstancePtr(mem, manager, managerCi, deckField, out deck) || deck == IntPtr.Zero)
+            return false;
+        ClassInfo deckCi;
+        if (!TryClassOf(mem, deck, classes, off, out deckCi)) return false;
+        IntPtr slotsList;
+        if (!MonoImage.TryReadInstancePtr(mem, deck, deckCi, "m_slots", out slotsList) || slotsList == IntPtr.Zero)
+        {
+            slots = new ArenaDeckSlot[0];
+            return true;
+        }
+        IntPtr items;
+        int size;
+        // 完整构筑 30 张；槽位按牌种计通常 ≤30，放宽到 40 防地下/异常
+        if (!TryListContents(mem, slotsList, off, 0, 40, out items, out size))
+            return false;
+        if (size == 0)
+        {
+            slots = new ArenaDeckSlot[0];
+            return true;
+        }
+        var acc = new List<ArenaDeckSlot>(size);
+        for (int i = 0; i < size; i++)
+        {
+            IntPtr item;
+            if (!mem.TryReadPtr(new IntPtr(items.ToInt64() + i * ProcMem.PtrSize), out item) || item == IntPtr.Zero)
+                continue;
+            string id;
+            if (!TryCardIdFromObject(mem, item, classes, off, 0, out id) || string.IsNullOrEmpty(id))
+                continue;
+            if (id.StartsWith("HERO_", StringComparison.OrdinalIgnoreCase)
+                && id.IndexOf("bp", StringComparison.OrdinalIgnoreCase) >= 0)
+                continue;
+            int count = 1;
+            ClassInfo slotCi;
+            if (TryClassOf(mem, item, classes, off, out slotCi))
+            {
+                int c;
+                if (MonoImage.TryReadInstanceInt32(mem, item, slotCi, "m_count", out c) && c > 0)
+                    count = c > 30 ? 30 : c;
+            }
+            acc.Add(new ArenaDeckSlot { CardId = id, Count = count });
+        }
+        slots = acc.ToArray();
+        return true;
+    }
+
+    /// <summary>单例字段名兼容；再回退到名称含 instance 的静态引用字段。</summary>
+    static bool TryReadSingleton(ProcMem mem, ClassInfo ci, MonoOffsets off, out IntPtr inst)
+    {
+        inst = IntPtr.Zero;
+        foreach (var fname in new[] { "s_instance", "sInstance", "<s_instance>k__BackingField", "m_instance" })
+        {
+            if (MonoImage.TryReadStaticPtr(mem, ci, off, fname, out inst) && inst != IntPtr.Zero)
+                return true;
+        }
+        if (ci.Fields == null) return false;
+        foreach (var f in ci.Fields)
+        {
+            if (!f.IsStatic || f.Name == null) continue;
+            if (f.Name.IndexOf("instance", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            if (MonoImage.TryReadStaticPtr(mem, ci, off, f.Name, out inst) && inst != IntPtr.Zero)
+                return true;
         }
         return false;
     }
@@ -712,11 +925,23 @@ internal static class HsArena
         ProcMem mem, IntPtr obj, ClassInfo ci, Dictionary<string, ClassInfo> classes, MonoOffsets off,
         out string[] choices, out string[][] packages)
     {
+        int listSize;
+        string err;
+        return TryChoicesFromObject(mem, obj, ci, classes, off, out choices, out packages, out listSize, out err);
+    }
+
+    static bool TryChoicesFromObject(
+        ProcMem mem, IntPtr obj, ClassInfo ci, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        out string[] choices, out string[][] packages, out int listSize, out string err)
+    {
         choices = null;
         packages = null;
+        listSize = -1;
+        err = "noList";
         var names = new[]
         {
-            "m_choices", "m_draftChoices", "m_choiceActors", "Choices", "m_chosenCards",
+            // 不含 m_chosenCards：选完后那是已选牌，不是当前三选一
+            "m_choices", "m_draftChoices", "m_choiceActors", "Choices",
             "<m_choices>k__BackingField",
         };
         foreach (var fname in names)
@@ -724,8 +949,16 @@ internal static class HsArena
             IntPtr list;
             if (!MonoImage.TryReadInstancePtr(mem, obj, ci, fname, out list) || list == IntPtr.Zero)
                 continue;
-            if (TryReadChoiceBundle(mem, list, classes, off, out choices, out packages))
+            string bundleErr;
+            int sz;
+            if (TryReadChoiceBundle(mem, list, classes, off, out choices, out packages, out sz, out bundleErr))
+            {
+                listSize = sz;
+                err = null;
                 return true;
+            }
+            listSize = sz;
+            err = fname + ":" + (bundleErr ?? "fail");
         }
         if (ci.Fields == null) return false;
         foreach (var f in ci.Fields)
@@ -734,8 +967,19 @@ internal static class HsArena
             IntPtr list;
             if (!mem.TryReadPtr(new IntPtr(obj.ToInt64() + f.Offset), out list) || list == IntPtr.Zero)
                 continue;
-            if (TryReadChoiceBundle(mem, list, classes, off, out choices, out packages))
+            string bundleErr;
+            int sz;
+            if (TryReadChoiceBundle(mem, list, classes, off, out choices, out packages, out sz, out bundleErr))
+            {
+                listSize = sz;
+                err = null;
                 return true;
+            }
+            if (sz == 3)
+            {
+                listSize = sz;
+                err = f.Name + ":" + (bundleErr ?? "fail");
+            }
         }
         return false;
     }
@@ -749,30 +993,56 @@ internal static class HsArena
         ProcMem mem, IntPtr listObj, Dictionary<string, ClassInfo> classes, MonoOffsets off,
         out string[] choices, out string[][] packages)
     {
+        int size;
+        string err;
+        return TryReadChoiceBundle(mem, listObj, classes, off, out choices, out packages, out size, out err);
+    }
+
+    static bool TryReadChoiceBundle(
+        ProcMem mem, IntPtr listObj, Dictionary<string, ClassInfo> classes, MonoOffsets off,
+        out string[] choices, out string[][] packages, out int size, out string err)
+    {
         choices = null;
         packages = null;
+        size = 0;
+        err = "badList";
         IntPtr items;
-        int size;
-        if (!TryListContents(mem, listObj, off, 3, 3, out items, out size) || size != 3)
+        if (!TryListContents(mem, listObj, off, 0, 16, out items, out size))
             return false;
+        if (size != 3)
+        {
+            err = "size=" + size;
+            return false;
+        }
         var ids = new List<string>(3);
         var pkgs = new string[3][];
         for (int i = 0; i < 3; i++)
         {
             IntPtr item;
             if (!mem.TryReadPtr(new IntPtr(items.ToInt64() + i * ProcMem.PtrSize), out item) || item == IntPtr.Zero)
+            {
+                err = "nullItem" + i;
                 return false;
+            }
             string id;
-            if (!TryCardIdFromObject(mem, item, classes, off, 0, out id)) return false;
+            if (!TryCardIdFromObject(mem, item, classes, off, 0, out id))
+            {
+                err = "noCardId" + i + ":" + (MonoImage.TypeNameOfObject(mem, item, off) ?? "?");
+                return false;
+            }
             if (id.StartsWith("HERO_", StringComparison.OrdinalIgnoreCase)
                 && id.IndexOf("bp", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                err = "heroPower";
                 return false;
+            }
             ids.Add(id);
             string[] nested;
             pkgs[i] = TryReadPackageIdsOnChoice(mem, item, classes, off, out nested) ? nested : new string[0];
         }
         choices = ids.ToArray();
         packages = pkgs;
+        err = null;
         return true;
     }
 
@@ -882,10 +1152,54 @@ internal static class HsArena
     {
         items = IntPtr.Zero;
         size = 0;
+        if (listObj == IntPtr.Zero) return false;
+
+        // 1) 常规：按 List`1 字段名解析（非泛型膨胀类时常有效）
         IntPtr vt, klass;
-        if (!mem.TryReadPtr(listObj, out vt) || !mem.TryReadPtr(vt, out klass)) return false;
-        ClassInfo listCi;
-        if (!HsData.TryBuildClassPublic(mem, klass, off, out listCi)) return false;
+        if (mem.TryReadPtr(listObj, out vt) && mem.TryReadPtr(vt, out klass) && klass != IntPtr.Zero)
+        {
+            ClassInfo listCi;
+            if (HsData.TryBuildClassPublic(mem, klass, off, out listCi)
+                && TryListContentsFromClass(mem, listObj, listCi, minSize, maxSize, out items, out size))
+                return true;
+            // 泛型实例：字段在 generic_class -> container_class 上
+            ClassInfo defCi;
+            if (TryResolveGenericDefinition(mem, klass, off, out defCi)
+                && TryListContentsFromClass(mem, listObj, defCi, minSize, maxSize, out items, out size))
+                return true;
+        }
+
+        // 2) 硬编码 Mono x64 List`1 布局回退：obj+0x10=_items, +0x18=_size
+        //    （Firestone/HearthMirror 同布局；泛型 MonoClass 字段表经常扫不到）
+        foreach (var pair in new[]
+        {
+            new { Items = 0x10, Size = 0x18 },
+            new { Items = 0x08, Size = 0x10 },
+            new { Items = 0x18, Size = 0x20 },
+        })
+        {
+            int sz;
+            IntPtr arr;
+            if (!mem.TryReadInt32(new IntPtr(listObj.ToInt64() + pair.Size), out sz)) continue;
+            if (sz < minSize || sz > maxSize) continue;
+            if (!mem.TryReadPtr(new IntPtr(listObj.ToInt64() + pair.Items), out arr) || arr == IntPtr.Zero)
+                continue;
+            int count;
+            if (!mem.TryReadInt32(new IntPtr(arr.ToInt64() + ProcMem.PtrSize * 3), out count) || count < sz)
+                continue;
+            size = sz;
+            items = new IntPtr(arr.ToInt64() + ProcMem.PtrSize * 4);
+            return true;
+        }
+        return false;
+    }
+
+    static bool TryListContentsFromClass(
+        ProcMem mem, IntPtr listObj, ClassInfo listCi, int minSize, int maxSize, out IntPtr items, out int size)
+    {
+        items = IntPtr.Zero;
+        size = 0;
+        if (listCi == null) return false;
         bool sizeOk = false;
         foreach (var sizeName in new[] { "_size", "m_size", "size" })
         {
@@ -911,12 +1225,54 @@ internal static class HsArena
         return false;
     }
 
+    /// <summary>
+    /// Mono 泛型实例：klass->generic_class->container_class 上才有真正的字段表。
+    /// 偏移与 UnitySpy TypeDefinitionMonoGenericClass / 常见 0xF0 试探对齐。
+    /// </summary>
+    static bool TryResolveGenericDefinition(ProcMem mem, IntPtr klass, MonoOffsets off, out ClassInfo defCi)
+    {
+        defCi = null;
+        foreach (int gOff in new[] { 0xF0, 0xE8, 0x100, 0xD8 })
+        {
+            IntPtr genericClass;
+            if (!mem.TryReadPtr(new IntPtr(klass.ToInt64() + gOff), out genericClass) || genericClass == IntPtr.Zero)
+                continue;
+            foreach (int cOff in new[] { 0x0, 0x8 })
+            {
+                IntPtr container;
+                if (!mem.TryReadPtr(new IntPtr(genericClass.ToInt64() + cOff), out container) || container == IntPtr.Zero)
+                    continue;
+                if (container == klass) continue;
+                ClassInfo ci;
+                if (!HsData.TryBuildClassPublic(mem, container, off, out ci) || ci.Fields == null)
+                    continue;
+                bool hasSize = false, hasItems = false;
+                foreach (var f in ci.Fields)
+                {
+                    if (f.Name == "_size" || f.Name == "m_size") hasSize = true;
+                    if (f.Name == "_items" || f.Name == "m_items") hasItems = true;
+                }
+                if (hasSize && hasItems)
+                {
+                    defCi = ci;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static readonly string[] CardIdFieldNames =
+    {
+        "m_cardId", "m_cardID", "cardId", "CardId", "<CardId>k__BackingField", "m_CardId",
+    };
+
     static bool TryCardIdFromObject(
         ProcMem mem, IntPtr obj, Dictionary<string, ClassInfo> classes, MonoOffsets off, int depth,
         out string id)
     {
         id = null;
-        if (obj == IntPtr.Zero || depth > 2) return false;
+        if (obj == IntPtr.Zero || depth > 3) return false;
         IntPtr vt, klass;
         if (!mem.TryReadPtr(obj, out vt) || !mem.TryReadPtr(vt, out klass)) return false;
         ClassInfo ci;
@@ -924,18 +1280,39 @@ internal static class HsArena
         {
             if (!HsData.TryBuildClassPublic(mem, klass, off, out ci)) return false;
         }
-        foreach (var fname in new[] { "m_cardId", "m_cardID", "cardId", "CardId", "<CardId>k__BackingField", "m_CardId" })
+        if (TryCardIdFields(mem, obj, ci, out id)) return true;
+
+        // HearthMirror 经典路径：choice.m_actor.m_entityDef.m_cardId；或 Actor 自身带 m_entityDef。
+        foreach (var chain in new[]
         {
-            IntPtr str;
-            if (!MonoImage.TryReadInstancePtr(mem, obj, ci, fname, out str) || str == IntPtr.Zero)
-                continue;
-            string s;
-            if (MonoImage.TryReadMonoString(mem, str, out s) && LooksLikeCardId(s))
+            new[] { "m_actor", "m_entityDef" },
+            new[] { "m_entityDef" },
+            new[] { "m_actor" },
+        })
+        {
+            IntPtr cur = obj;
+            ClassInfo curCi = ci;
+            bool ok = true;
+            foreach (var fname in chain)
             {
-                id = s;
-                return true;
+                IntPtr next;
+                if (!MonoImage.TryReadInstancePtr(mem, cur, curCi, fname, out next) || next == IntPtr.Zero)
+                {
+                    ok = false;
+                    break;
+                }
+                cur = next;
+                if (!TryClassOf(mem, cur, classes, off, out curCi))
+                {
+                    ok = false;
+                    break;
+                }
             }
+            if (ok && TryCardIdFields(mem, cur, curCi, out id)) return true;
+            if (ok && depth < 3 && TryCardIdFromObject(mem, cur, classes, off, depth + 1, out id))
+                return true;
         }
+
         if (ci.Fields != null)
         {
             foreach (var f in ci.Fields)
@@ -950,8 +1327,27 @@ internal static class HsArena
                     id = s;
                     return true;
                 }
-                if (depth < 2 && TryCardIdFromObject(mem, child, classes, off, depth + 1, out id))
+                if (depth < 3 && TryCardIdFromObject(mem, child, classes, off, depth + 1, out id))
                     return true;
+            }
+        }
+        return false;
+    }
+
+    static bool TryCardIdFields(ProcMem mem, IntPtr obj, ClassInfo ci, out string id)
+    {
+        id = null;
+        if (obj == IntPtr.Zero || ci == null) return false;
+        foreach (var fname in CardIdFieldNames)
+        {
+            IntPtr str;
+            if (!MonoImage.TryReadInstancePtr(mem, obj, ci, fname, out str) || str == IntPtr.Zero)
+                continue;
+            string s;
+            if (MonoImage.TryReadMonoString(mem, str, out s) && LooksLikeCardId(s))
+            {
+                id = s;
+                return true;
             }
         }
         return false;
@@ -1233,35 +1629,68 @@ internal static class HsData
 
     static bool TryBuildClass(ProcMem mem, IntPtr def, MonoOffsets off, out ClassInfo ci)
     {
-        // 复用 MonoImage 私有逻辑：临时字典加载单个类
+        // 与 MonoImage.TryReadClass 同套字段偏移试探，避免嵌套 Actor/EntityDef 读空字段表。
         ci = null;
-        var tmp = new Dictionary<string, ClassInfo>();
-        // 直接读字段列表
         IntPtr namePtr;
         if (!mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionName), out namePtr)) return false;
         string name;
         if (!mem.TryReadAscii(namePtr, out name)) return false;
 
         int fieldCount = 0;
-        mem.TryReadInt32(new IntPtr(def.ToInt64() + off.TypeDefinitionFieldCount), out fieldCount);
+        IntPtr firstField = IntPtr.Zero;
+        int[] countOffs = { off.TypeDefinitionFieldCount, 0xE0, 0xF0, 0x100, 0xD8, 0xA4, 0x94 };
+        int[] fieldsOffs = { off.TypeDefinitionFields, 0x98, 0xA0, 0x90, 0x88, 0x60 };
+        foreach (int cOff in countOffs)
+        {
+            int fc;
+            if (!mem.TryReadInt32(new IntPtr(def.ToInt64() + cOff), out fc)) continue;
+            if (fc <= 0 || fc > 512) continue;
+            foreach (int fOff in fieldsOffs)
+            {
+                IntPtr fp;
+                if (!mem.TryReadPtr(new IntPtr(def.ToInt64() + fOff), out fp) || fp == IntPtr.Zero) continue;
+                IntPtr nameProbe;
+                if (!mem.TryReadPtr(new IntPtr(fp.ToInt64() + ProcMem.PtrSize), out nameProbe)) continue;
+                string probe;
+                if (!mem.TryReadAscii(nameProbe, out probe) || string.IsNullOrEmpty(probe) || probe.Length > 80)
+                    continue;
+                bool ok = true;
+                for (int k = 0; k < probe.Length; k++)
+                {
+                    char ch = probe[k];
+                    if (!(char.IsLetterOrDigit(ch) || ch == '_' || ch == '<' || ch == '>' || ch == '`'))
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) continue;
+                fieldCount = fc;
+                firstField = fp;
+                break;
+            }
+            if (firstField != IntPtr.Zero) break;
+        }
+
         var fields = new List<FieldInfo>();
-        IntPtr firstField;
-        if (fieldCount > 0 && fieldCount < 512
-            && mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionFields), out firstField)
-            && firstField != IntPtr.Zero)
+        if (fieldCount > 0 && firstField != IntPtr.Zero)
         {
             for (int i = 0; i < fieldCount; i++)
             {
                 IntPtr fieldAddr = new IntPtr(firstField.ToInt64() + i * off.TypeDefinitionFieldSize);
                 IntPtr typePtr, fnamePtr;
-                if (!mem.TryReadPtr(fieldAddr, out typePtr) || typePtr == IntPtr.Zero) break;
+                if (!mem.TryReadPtr(fieldAddr, out typePtr) || typePtr == IntPtr.Zero)
+                {
+                    fieldAddr = new IntPtr(firstField.ToInt64() + i * 0x10);
+                    if (!mem.TryReadPtr(fieldAddr, out typePtr) || typePtr == IntPtr.Zero) break;
+                }
                 if (!mem.TryReadPtr(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize), out fnamePtr)) break;
                 string fname;
-                if (!mem.TryReadAscii(fnamePtr, out fname)) continue;
+                if (!mem.TryReadAscii(fnamePtr, out fname) || string.IsNullOrEmpty(fname)) continue;
                 int foff;
-                mem.TryReadInt32(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize * 3), out foff);
+                if (!mem.TryReadInt32(new IntPtr(fieldAddr.ToInt64() + ProcMem.PtrSize * 3), out foff)) continue;
                 uint attrs;
-                mem.TryReadUInt32(new IntPtr(typePtr.ToInt64() + ProcMem.PtrSize), out attrs);
+                if (!mem.TryReadUInt32(new IntPtr(typePtr.ToInt64() + ProcMem.PtrSize), out attrs)) continue;
                 fields.Add(new FieldInfo
                 {
                     Name = fname,
@@ -1276,7 +1705,7 @@ internal static class HsData
         if (mem.TryReadPtr(new IntPtr(def.ToInt64() + off.TypeDefinitionParent), out parent) && parent != IntPtr.Zero)
         {
             ClassInfo parentCi;
-            if (TryBuildClassShallow(mem, parent, off, out parentCi))
+            if (TryBuildClassShallow(mem, parent, off, out parentCi) && parentCi.Fields != null)
                 fields.AddRange(parentCi.Fields);
         }
 
@@ -1398,9 +1827,9 @@ internal static class HsData
 internal static class SidecarInfo
 {
     /// <summary>侧车协议/实现版本。无握手行的历史构建视为 0.1.x；输出协议变化时递增。</summary>
-    public const string Version = "0.5.1";
-    /// <summary>内置 Mono 结构偏移方案：Unity 2019/20 与 2021/22 两套 x64 启发式（见 MonoOffsets）。</summary>
-    public const string OffsetsSchema = "unity2019-22/v1";
+    public const string Version = "0.5.4";
+    /// <summary>内置 Mono 结构偏移方案：Unity 2019/20 与 2021/22 两套 x64（对齐 UnitySpy；v2 修正 NextClassCache）。</summary>
+    public const string OffsetsSchema = "unity2019-22/v2";
     /// <summary>能力清单：快照可能出现的关键字段。</summary>
     public const string CapabilitiesJson = "[\"scene\",\"rank\",\"bgRating\",\"arenaDraft\",\"hoverCard\",\"bgShop\",\"bgRaces\"]";
 
@@ -1444,17 +1873,45 @@ internal static class Snapshot
         _classCachePid = 0;
     }
 
+    static bool HasArenaClass(Dictionary<string, ClassInfo> classes)
+    {
+        if (classes == null) return false;
+        return classes.ContainsKey("DraftDisplay")
+            || classes.ContainsKey("DraftManager")
+            || classes.ContainsKey("ArenaDraftManager");
+    }
+
+    static void RefreshArenaVTables(ProcMem mem, Dictionary<string, ClassInfo> classes, MonoOffsets off)
+    {
+        if (classes == null) return;
+        foreach (var name in new[] { "DraftDisplay", "DraftManager", "ArenaDraftManager" })
+        {
+            ClassInfo ci;
+            if (classes.TryGetValue(name, out ci) && ci != null)
+                MonoImage.TryEnsureVTable(mem, ci, off);
+        }
+    }
+
     static Dictionary<string, ClassInfo> LoadClassesCached(ProcMem mem, IntPtr image, MonoOffsets used, int pid)
     {
         if (_classCache != null
             && _classCachePid == pid
             && _classCacheImage == image
             && _classCache.ContainsKey("SceneMgr"))
-            return _classCache;
+        {
+            // 首次扫表时常在 HUB：DraftDisplay 可能尚未进 Mono 类表，或 VTable 仍为 0。
+            // 有竞技场类则就地补 VTable；完全缺失则强制重扫，避免永久读不到三选一。
+            if (HasArenaClass(_classCache))
+            {
+                RefreshArenaVTables(mem, _classCache, used);
+                return _classCache;
+            }
+        }
         var loaded = MonoImage.LoadClasses(mem, image, used);
         _classCache = loaded;
         _classCacheImage = image;
         _classCachePid = pid;
+        RefreshArenaVTables(mem, loaded, used);
         return loaded;
     }
 
@@ -1485,6 +1942,22 @@ internal static class Snapshot
             }
         }
         sb.Append(']');
+    }
+
+    static void AppendArenaDeckSlots(StringBuilder sb, ArenaDeckSlot[] slots)
+    {
+        sb.Append("{\"slots\":[");
+        if (slots != null)
+        {
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"cardId\":");
+                AppendJsonString(sb, slots[i].CardId);
+                sb.Append(",\"count\":").Append(slots[i].Count).Append('}');
+            }
+        }
+        sb.Append("]}");
     }
 
     /// <summary>
@@ -1614,8 +2087,46 @@ internal static class Snapshot
                             string[] arenaChoices;
                             string[][] arenaPackages;
                             string[] arenaPopup;
-                            if (HsArena.TryRead(mem, classes, used, out arenaChoices, out arenaPackages, out arenaPopup)
-                                && ((arenaChoices != null && arenaChoices.Length == 3) || (arenaPopup != null && arenaPopup.Length > 0)))
+                            string arenaMiss;
+                            bool? ugActive = null;
+                            ArenaDeckSlot[] draftSlots = null, ugDraftSlots = null, ugRedraftSlots = null;
+                            string deckMiss = null;
+                            bool gotChoices = HsArena.TryRead(
+                                mem, classes, used, out arenaChoices, out arenaPackages, out arenaPopup, out arenaMiss)
+                                && ((arenaChoices != null && arenaChoices.Length == 3)
+                                    || (arenaPopup != null && arenaPopup.Length > 0));
+                            bool gotDecks = HsArena.TryReadDraftDecks(
+                                mem, classes, used, out ugActive, out draftSlots, out ugDraftSlots, out ugRedraftSlots, out deckMiss);
+                            // SceneMode.DRAFT ≈ 10：选秀中读空时清缓存重扫一次（补上晚加载的 DraftDisplay）
+                            if ((!gotChoices || !gotDecks) && scene.HasValue && scene.Value == 10)
+                            {
+                                ClearClassCache();
+                                classes = LoadClassesCached(mem, image, used, pid);
+                                if (!gotChoices)
+                                {
+                                    gotChoices = HsArena.TryRead(
+                                        mem, classes, used, out arenaChoices, out arenaPackages, out arenaPopup, out arenaMiss)
+                                        && ((arenaChoices != null && arenaChoices.Length == 3)
+                                            || (arenaPopup != null && arenaPopup.Length > 0));
+                                }
+                                if (!gotDecks)
+                                {
+                                    gotDecks = HsArena.TryReadDraftDecks(
+                                        mem, classes, used, out ugActive, out draftSlots, out ugDraftSlots, out ugRedraftSlots, out deckMiss);
+                                }
+                            }
+                            if (!gotChoices && !gotDecks && scene.HasValue && scene.Value == 10)
+                            {
+                                string miss = arenaMiss;
+                                if (!string.IsNullOrEmpty(deckMiss))
+                                    miss = string.IsNullOrEmpty(miss) ? deckMiss : (miss + ";" + deckMiss);
+                                if (!string.IsNullOrEmpty(miss))
+                                {
+                                    sb.Append(",\"arenaMiss\":");
+                                    AppendJsonString(sb, miss);
+                                }
+                            }
+                            if (gotChoices || gotDecks)
                             {
                                 hasCriticalData = true;
                                 sb.Append(",\"arenaDraft\":{");
@@ -1646,6 +2157,39 @@ internal static class Snapshot
                                     if (!first) sb.Append(',');
                                     sb.Append("\"packagePopup\":");
                                     AppendJsonStringArray(sb, arenaPopup);
+                                    first = false;
+                                }
+                                if (ugActive.HasValue)
+                                {
+                                    if (!first) sb.Append(',');
+                                    sb.Append("\"undergroundActive\":").Append(ugActive.Value ? "true" : "false");
+                                    first = false;
+                                }
+                                if (gotDecks)
+                                {
+                                    if (!first) sb.Append(',');
+                                    sb.Append("\"decks\":{");
+                                    bool df = true;
+                                    if (draftSlots != null)
+                                    {
+                                        sb.Append("\"draft\":");
+                                        AppendArenaDeckSlots(sb, draftSlots);
+                                        df = false;
+                                    }
+                                    if (ugDraftSlots != null)
+                                    {
+                                        if (!df) sb.Append(',');
+                                        sb.Append("\"undergroundDraft\":");
+                                        AppendArenaDeckSlots(sb, ugDraftSlots);
+                                        df = false;
+                                    }
+                                    if (ugRedraftSlots != null)
+                                    {
+                                        if (!df) sb.Append(',');
+                                        sb.Append("\"undergroundRedraft\":");
+                                        AppendArenaDeckSlots(sb, ugRedraftSlots);
+                                    }
+                                    sb.Append('}');
                                 }
                                 sb.Append('}');
                             }

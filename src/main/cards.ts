@@ -133,6 +133,8 @@ export function cardDetailsPayload(opts: {
   parents: Parameters<typeof cardDetailsLite>[0][];
   related: Parameters<typeof cardDetailsLite>[0][];
   goldImage?: string;
+  /** 当前品质对应的官网插画（金色/钻石/异画；缺失时前端回退 HSJSON） */
+  premiumImage?: string;
   dynamic: ReturnType<typeof cardDetailsDynamic>;
 }) {
   return {
@@ -140,6 +142,7 @@ export function cardDetailsPayload(opts: {
     parents: opts.parents.map(cardDetailsLite),
     related: opts.related.map(cardDetailsLite),
     goldImage: opts.goldImage,
+    premiumImage: opts.premiumImage,
     dynamic: opts.dynamic,
   };
 }

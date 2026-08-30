@@ -52,6 +52,12 @@ let arenaRefCollapsed = false;
 let arenaRev = 0;
 
 /* ---------- 竞技场页 ---------- */
+/** 展示张数：有权威 deck 用 deck 合计（Firestone DeckList），否则用 picks。 */
+function arenaRunDisplayCount(run: { picks: readonly unknown[]; deck?: readonly { count: number }[] }): number {
+  const deckSum = (run.deck ?? []).reduce((n, d) => n + Math.max(0, d.count), 0);
+  return deckSum > 0 ? deckSum : run.picks.length;
+}
+
 /** 已选牌费用汇总为 0–7+ 八档（与 deckAnalysis.picksToCurve 同口径） */
 function picksToCurve(picks: { cost: number }[]): number[] {
   const curve = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -81,14 +87,20 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
       : run.statsMode === 'normal'
         ? tOr('arena.mode.normal', 'Arena')
         : '';
+  const pickedN = arenaRunDisplayCount(run);
   picked.textContent = modeLabel
-    ? `${fmt('arena.picked', { n: run.picks.length })} · ${modeLabel}`
-    : fmt('arena.picked', { n: run.picks.length });
+    ? `${fmt('arena.picked', { n: pickedN })} · ${modeLabel}`
+    : fmt('arena.picked', { n: pickedN });
+  const modeWrap = document.createElement('label');
+  modeWrap.className = 'arena-mode-wrap';
+  const modeLab = document.createElement('span');
+  modeLab.className = 'arena-mode-label';
+  modeLab.textContent = t('arena.mode.choose');
   const mode = document.createElement('select');
   mode.className = 'arena-mode-select';
   mode.title = t('arena.mode.choose');
+  mode.setAttribute('aria-label', t('arena.mode.choose'));
   for (const [value, label] of [
-    ['', t('arena.mode.choose')],
     ['normal', t('arena.mode.normal')],
     ['underground', t('arena.mode.underground')],
   ] as const) {
@@ -98,6 +110,16 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     option.selected = (run.mode ?? '') === value;
     mode.append(option);
   }
+  // 尚未选择时用占位项，选中后不再显示空值以免下拉白字难辨
+  if (!run.mode) {
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = t('arena.mode.choose');
+    ph.selected = true;
+    ph.disabled = true;
+    mode.prepend(ph);
+  }
+  modeWrap.append(modeLab, mode);
   mode.addEventListener('change', async () => {
     const selected = mode.value;
     if (selected !== 'normal' && selected !== 'underground') return;
@@ -115,7 +137,7 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
   });
   const chart = mkCurveChart(picksToCurve(run.picks), 'arena.curveTitle');
   chart.classList.add('arena-curve');
-  wrap.append(picked, mode, chart);
+  wrap.append(picked, modeWrap, chart);
   return wrap;
 }
 
@@ -521,7 +543,7 @@ export function renderArena(): void {
 
     const picksTitle = document.createElement('div');
     picksTitle.className = 'arena-picks-title';
-    picksTitle.textContent = fmt('arena.picks', { n: run.picks.length });
+    picksTitle.textContent = fmt('arena.picks', { n: arenaRunDisplayCount(run) });
     card.append(picksTitle);
 
     if (!run.picks.length) {

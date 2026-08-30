@@ -495,7 +495,6 @@ export const IPC_CHANNEL_POLICY = {
   'encode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseEncodeDeck] },
   'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardId] },
   'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardId] },
-  'get-collection': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },
 } as const satisfies Record<string, IpcChannelPolicy>;
 

@@ -404,6 +404,21 @@ export class MatchStore {
     return this.records;
   }
 
+  /** 清空全部对局记录（含 WAL）；返回删除条数。 */
+  clearAll(): number {
+    const n = this.records.length;
+    this.records = [];
+    this.snapshotLoadFailed = false;
+    this.walOps = 0;
+    try {
+      writeJsonAtomic(this.file, [], 1);
+      writeFileAtomic(this.walFile, '');
+    } catch {
+      /* 磁盘失败仍保持内存清空，避免 UI 继续展示旧记录 */
+    }
+    return n;
+  }
+
   /** 从最新记录向前分页；records 保持时间升序，便于客户端前置拼接。 */
   page(offset = 0, limit = 500, filter?: MatchFilter): { records: MatchRecord[]; total: number } {
     const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));

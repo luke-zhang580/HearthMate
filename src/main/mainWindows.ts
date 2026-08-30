@@ -69,6 +69,7 @@ export interface MainWindowsHooks {
   trackerScene(): string | undefined;
   gameInGame(): boolean;
   memoryChoices(): unknown;
+  arenaDraftMode(): string | undefined;
   hsProcessRunning(): boolean;
   isQuitting(): boolean;
   registerIpcSenderRole(win: BrowserWindow, role: IpcRole): void;
@@ -125,7 +126,11 @@ function h(): MainWindowsHooks {
 
 export function overlayShouldShow(): boolean {
   const s = h().settings();
-  const scene = overlaySceneFlags(h().trackerScene(), arenaHasDraftChoices(h().memoryChoices()));
+  const scene = overlaySceneFlags(
+    h().trackerScene(),
+    arenaHasDraftChoices(h().memoryChoices()),
+    h().arenaDraftMode(),
+  );
   return overlayShouldShowPolicy({
     overlayEnabled: s.overlayEnabled,
     overlayPreview: s.overlayPreview,

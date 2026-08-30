@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
     />
     <title>HearthMate</title>
     <link rel="stylesheet" href="./styles/main.css" />
@@ -40,9 +40,6 @@
           <button type="button" class="nav-btn" data-tab="deck" data-i18n="nav.deck">Deck</button>
           <button type="button" class="nav-btn" data-tab="decklib" data-i18n="nav.decklib">
             Library
-          </button>
-          <button type="button" class="nav-btn" data-tab="collection" data-i18n="nav.collection">
-            Collection
           </button>
           <button type="button" class="nav-btn" data-tab="matches" data-i18n="nav.matches">
             Matches
@@ -315,47 +312,6 @@
               </div>
               <textarea id="builder-code" rows="2" readonly></textarea>
             </div>
-          </div>
-        </section>
-
-        <section id="tab-collection" class="tab">
-          <h1 data-i18n="nav.collection">Collection</h1>
-          <div class="card">
-            <p class="hint" data-i18n="collection.hint"></p>
-            <div id="collection-meta" class="hint"></div>
-            <div class="matches-filters">
-              <input
-                type="search"
-                id="collection-search"
-                autocomplete="off"
-                data-i18n-placeholder="collection.searchPh"
-              />
-              <label>
-                <span data-i18n="collection.class"></span>
-                <select id="collection-class"></select>
-              </label>
-              <label>
-                <span data-i18n="collection.rarity"></span>
-                <select id="collection-rarity">
-                  <option value="" data-i18n="matches.filter.all"></option>
-                  <option value="COMMON" data-i18n="analysis.rarity.common"></option>
-                  <option value="RARE" data-i18n="analysis.rarity.rare"></option>
-                  <option value="EPIC" data-i18n="analysis.rarity.epic"></option>
-                  <option value="LEGENDARY" data-i18n="analysis.rarity.legendary"></option>
-                </select>
-              </label>
-              <label>
-                <span data-i18n="collection.type"></span>
-                <select id="collection-type">
-                  <option value="" data-i18n="matches.filter.all"></option>
-                  <option value="MINION" data-i18n="analysis.minion"></option>
-                  <option value="SPELL" data-i18n="analysis.spell"></option>
-                  <option value="WEAPON" data-i18n="analysis.weapon"></option>
-                  <option value="LOCATION" data-i18n="analysis.location"></option>
-                </select>
-              </label>
-            </div>
-            <div id="collection-list" class="deck-list"></div>
           </div>
         </section>
 

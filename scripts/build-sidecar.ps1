@@ -49,6 +49,10 @@ function Get-Sha256Hex([byte[]]$Bytes) {
   }
 }
 
+function Get-FileSha256Hex([string]$Path) {
+  Get-Sha256Hex ([System.IO.File]::ReadAllBytes($Path))
+}
+
 $csc = Find-Csc
 if (-not $csc) {
   Write-Error 'csc not found (tried Framework64, Framework (x86), vswhere/Roslyn)'
@@ -98,10 +102,10 @@ try {
   if ($LASTEXITCODE -ne 0) {
     throw "csc failed with exit $LASTEXITCODE"
   }
-  $binaryHash = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
+  $binaryHash = Get-FileSha256Hex $tmp
   $artifact = Join-Path $outDir ('HmReader.' + $binaryHash.Substring(0, 16) + '.exe')
   if (Test-Path -LiteralPath $artifact) {
-    $existingHash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+    $existingHash = Get-FileSha256Hex $artifact
     if ($existingHash -ne $binaryHash) {
       throw "sidecar artifact hash-prefix collision: $artifact"
     }

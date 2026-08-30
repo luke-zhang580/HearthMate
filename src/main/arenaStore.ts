@@ -159,15 +159,38 @@ export function arenaHeroDisplayName(
   return lookup(heroCardId)?.name ?? heroCardId;
 }
 
+/**
+ * 展示/打分行：有权威 deck 时以 deck 为准（Firestone DeckList）；
+ * 名称尽量从 picks 回填。无 deck 时才退回 Client chooses 流水。
+ */
 export function arenaRunPickRows<T>(opts: {
   picks: readonly { cardId: string; name: string }[];
   deck: readonly { cardId: string; count: number }[] | undefined;
   rowOf: (cardId: string, nameHint: string) => T;
 }): T[] {
-  if (opts.picks.length) return opts.picks.map((p) => opts.rowOf(p.cardId, p.name));
-  return (opts.deck ?? []).flatMap((d) =>
-    Array.from({ length: Math.max(0, d.count) }, () => opts.rowOf(d.cardId, '')),
-  );
+  const deck = opts.deck ?? [];
+  const deckSum = deck.reduce((n, d) => n + Math.max(0, d.count), 0);
+  if (deckSum > 0) {
+    const nameById = new Map<string, string>();
+    for (const p of opts.picks) {
+      if (p.cardId && p.name && !nameById.has(p.cardId)) nameById.set(p.cardId, p.name);
+    }
+    return deck.flatMap((d) =>
+      Array.from({ length: Math.max(0, d.count) }, () =>
+        opts.rowOf(d.cardId, nameById.get(d.cardId) ?? ''),
+      ),
+    );
+  }
+  return opts.picks.map((p) => opts.rowOf(p.cardId, p.name));
+}
+
+/** 权威牌集张数（deck 优先；否则 picks 条数）。 */
+export function arenaRunCardCount(run: {
+  picks: readonly unknown[];
+  deck?: readonly { count: number }[];
+}): number {
+  const deckSum = (run.deck ?? []).reduce((n, d) => n + Math.max(0, d.count), 0);
+  return deckSum > 0 ? deckSum : run.picks.length;
 }
 
 export function arenaPickDisplayName(
@@ -176,6 +199,91 @@ export function arenaPickDisplayName(
   cardId: string,
 ): string {
   return nameHint || cardName || cardId;
+}
+
+/** 竞技场构筑规则：传说 1 张，其余最多 2 张（无稀有度信息时按 2）。 */
+export function arenaPickMaxCopies(rarity: string | undefined): number {
+  return (rarity ?? '').toUpperCase() === 'LEGENDARY' ? 1 : 2;
+}
+
+export function arenaCardIsLegendary(rarity: string | undefined): boolean {
+  return (rarity ?? '').toUpperCase() === 'LEGENDARY';
+}
+
+/**
+ * 开局「传说随从团队」三选一：预览未选中的两队也会打出 Client chooses。
+ * 折叠开头连续多张不同传说，只保留最终确认的那张面卡；其后的非传说/普通选牌不动。
+ * - 前缀内出现重复 id → 视为再次点开/确认，取最后一次；
+ * - 若提供 packageOwnerOf 且前缀后第一张属于某面卡礼包 → 取该面卡；
+ * - 否则无法判断时不折叠（交给快照/日志缓冲路径）。
+ */
+export function collapseArenaLegendaryBrowsePrefix<T extends { cardId: string }>(
+  picks: readonly T[],
+  isLegendary: (cardId: string) => boolean,
+  opts?: { packageOwnerOf?: (cardId: string) => string | undefined },
+): T[] {
+  let i = 0;
+  while (i < picks.length && isLegendary(picks[i]!.cardId)) i++;
+  if (i < 2) return [...picks];
+  const prefix = picks.slice(0, i);
+  const ids = prefix.map((p) => p.cardId);
+  const unique = new Set(ids);
+  if (unique.size < 2) return [...picks];
+
+  let selectedId: string | undefined;
+  if (i < picks.length && opts?.packageOwnerOf) {
+    const owner = opts.packageOwnerOf(picks[i]!.cardId);
+    if (owner && unique.has(owner)) selectedId = owner;
+  }
+  if (!selectedId) {
+    const seen = new Set<string>();
+    let hasDup = false;
+    for (const id of ids) {
+      if (seen.has(id)) hasDup = true;
+      seen.add(id);
+    }
+    if (hasDup) selectedId = ids[ids.length - 1];
+  }
+  if (!selectedId) return [...picks];
+
+  const selected = [...prefix].reverse().find((p) => p.cardId === selectedId);
+  if (!selected) return [...picks];
+  return [selected, ...picks.slice(i)];
+}
+
+/**
+ * 按张数上限裁剪选牌历史（保留先出现的）。
+ * 用于纠正 Client chooses 在礼包/回放中把传说记多份的情况。
+ */
+export function clampArenaPicksByCopyLimits<T extends { cardId: string }>(
+  picks: readonly T[],
+  rarityOf: (cardId: string) => string | undefined,
+): T[] {
+  const counts = new Map<string, number>();
+  const out: T[] = [];
+  for (const p of picks) {
+    if (!p.cardId) continue;
+    const max = arenaPickMaxCopies(rarityOf(p.cardId));
+    const n = counts.get(p.cardId) ?? 0;
+    if (n >= max) continue;
+    counts.set(p.cardId, n + 1);
+    out.push(p);
+  }
+  return out;
+}
+
+/** 先折叠传说团队预览，再按张数上限裁剪 */
+export function normalizeArenaPicks<T extends { cardId: string }>(
+  picks: readonly T[],
+  rarityOf: (cardId: string) => string | undefined,
+  opts?: { packageOwnerOf?: (cardId: string) => string | undefined },
+): T[] {
+  const collapsed = collapseArenaLegendaryBrowsePrefix(
+    picks,
+    (id) => arenaCardIsLegendary(rarityOf(id)),
+    opts,
+  );
+  return clampArenaPicksByCopyLimits(collapsed, rarityOf);
 }
 
 export function arenaRunListExtras<TMode, TRef, TOffer>(opts: {
@@ -240,6 +348,8 @@ export function arenaRunWindowRecord(
 export class ArenaStore {
   /** 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。 */
   private _liveOffer?: import('./arenaPickScore').ArenaOfferVM;
+  /** Arena.log SetDraftMode；仅进程内，不落盘。 */
+  private _draftMode?: string;
 
   liveOffer(): import('./arenaPickScore').ArenaOfferVM | undefined {
     return this._liveOffer;
@@ -247,6 +357,15 @@ export class ArenaStore {
 
   setLiveOffer(offer: import('./arenaPickScore').ArenaOfferVM | undefined): void {
     this._liveOffer = offer;
+  }
+
+  draftMode(): string | undefined {
+    return this._draftMode;
+  }
+
+  setDraftMode(mode: string | undefined): void {
+    this._draftMode = mode || undefined;
+    if (mode && mode !== 'DRAFTING') this._liveOffer = undefined;
   }
 
   private runs: ArenaRun[] = [];
@@ -264,6 +383,15 @@ export class ArenaStore {
   private loadFailed = false;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private persistDebounceMs: number;
+  /** 稀有度查询：用于选牌张数上限；卡库未就绪时可缺省 */
+  private rarityOf: ((cardId: string) => string | undefined) | undefined;
+  /** 面卡 → 礼包子卡（内存侧车）；提交团队选择时一并入组 */
+  private packageMembersOf: ((faceCardId: string) => readonly string[] | undefined) | undefined;
+  /**
+   * 传说团队预览缓冲：连续不同传说的 Client chooses 先不落盘，
+   * 直到出现非传说选牌 / 快照 / 结束时，只提交最后确认的那一队。
+   */
+  private legendaryBrowse: ArenaPick[] = [];
   private readonly onProcessExit = (): void => {
     this.flush();
   };
@@ -272,8 +400,15 @@ export class ArenaStore {
     this.lastModeSignal = undefined;
   }
 
-  constructor(private file: string, opts?: { persistDebounceMs?: number }) {
+  constructor(
+    private file: string,
+    opts?: {
+      persistDebounceMs?: number;
+      rarityOf?: (cardId: string) => string | undefined;
+    },
+  ) {
     this.persistDebounceMs = opts?.persistDebounceMs ?? DEFAULT_PERSIST_DEBOUNCE_MS;
+    this.rarityOf = opts?.rarityOf;
     if (fs.existsSync(file)) {
       let text: string | undefined;
       try {
@@ -312,6 +447,80 @@ export class ArenaStore {
     }
     // 进程退出前同步落盘（main 无法改时的兜底）；exit 回调必须同步
     process.on('exit', this.onProcessExit);
+    // 旧存档可能叠了多份传说：有稀有度表时立即裁剪
+    if (this.rarityOf) this.clampAllPicks();
+  }
+
+  /** 卡库就绪后注入/更新稀有度查询，并裁剪已有选牌 */
+  setRarityOf(rarityOf: ((cardId: string) => string | undefined) | undefined): boolean {
+    this.rarityOf = rarityOf;
+    return rarityOf ? this.clampAllPicks() : false;
+  }
+
+  /** 内存侧车礼包表：面卡 id → 子卡 id 列表 */
+  setPackageMembersOf(
+    lookup: ((faceCardId: string) => readonly string[] | undefined) | undefined,
+  ): void {
+    this.packageMembersOf = lookup;
+  }
+
+  /** 对全部 run：折叠传说团队预览 + 张数上限；有改动则落盘并返回 true */
+  clampAllPicks(): boolean {
+    if (!this.rarityOf) return false;
+    this.commitLegendaryBrowse();
+    let changed = false;
+    for (const run of this.runs) {
+      const next = normalizeArenaPicks(run.picks, this.rarityOf);
+      if (
+        next.length !== run.picks.length ||
+        next.some((p, idx) => p.cardId !== run.picks[idx]?.cardId)
+      ) {
+        run.picks = next;
+        changed = true;
+      }
+    }
+    if (changed) this.persist();
+    return changed;
+  }
+
+  private isLegendaryId(cardId: string): boolean {
+    return arenaCardIsLegendary(this.rarityOf?.(cardId));
+  }
+
+  /** 把缓冲中的传说团队预览结算为「最后确认的那一队」（可附带礼包子卡） */
+  commitLegendaryBrowse(): void {
+    if (!this.legendaryBrowse.length) return;
+    const buffered = this.legendaryBrowse;
+    this.legendaryBrowse = [];
+    const unique = new Set(buffered.map((p) => p.cardId));
+    if (unique.size >= 2) {
+      const face = buffered[buffered.length - 1]!;
+      this.pushPickRaw(face.cardId, face.name);
+      const members = this.packageMembersOf?.(face.cardId) ?? [];
+      for (const id of members) {
+        if (!id || id === face.cardId) continue;
+        this.pushPickRaw(id, '');
+      }
+      return;
+    }
+    for (const p of buffered) this.pushPickRaw(p.cardId, p.name);
+  }
+
+  /** 直接写入当前 run（已过团队预览判断）；仍受张数上限约束 */
+  private pushPickRaw(cardId: string, name: string, ts?: number): void {
+    let run = this.current();
+    // 不用 beginRun：避免再次 commitLegendaryBrowse 打断正在结算的缓冲
+    if (!run) {
+      run = this.appendRun(undefined, ts);
+      this.persist();
+    }
+    const safeCardId = String(cardId ?? '').slice(0, 128);
+    if (!safeCardId || run.picks.length >= 100) return;
+    const max = arenaPickMaxCopies(this.rarityOf?.(safeCardId));
+    const have = run.picks.reduce((n, p) => n + (p.cardId === safeCardId ? 1 : 0), 0);
+    if (have >= max) return;
+    run.picks.push({ cardId: safeCardId, name: String(name ?? '').slice(0, 500) });
+    this.persist();
   }
 
   /** 冲刷并注销 exit 钩子（测试/多实例场景防监听器堆积；生产单例可不调） */
@@ -389,9 +598,11 @@ export class ArenaStore {
    * 开始新一轮；若传入稳定 runKey，则对已有轮次 upsert。
    * 不传 key 保持旧 API 语义：总是开始新轮并结束此前未完成轮次。
    * ts = 日志事件时间（新建轮次的 startTs；已有轮次不改写历史，见 runStartTs 口径）。
+   * resetPicks：catchup 整文件重放时清空 picks/deck，避免多次启动把同一选择叠成传说多份。
    */
-  beginRun(runKey?: string, ts?: number): ArenaRun {
+  beginRun(runKey?: string, ts?: number, opts?: { resetPicks?: boolean }): ArenaRun {
     this.noteRunActivity();
+    this.commitLegendaryBrowse();
     this.finishContains();
     const key = runKey?.trim() || undefined;
     if (key) {
@@ -416,6 +627,14 @@ export class ArenaStore {
           delete run.done;
           changed = true;
         }
+        if (opts?.resetPicks) {
+          if (run.picks.length || run.deck || run.redrafting) {
+            run.picks = [];
+            delete run.deck;
+            delete run.redrafting;
+            changed = true;
+          }
+        }
         if (found !== this.runs.length - 1) {
           this.runs.splice(found, 1);
           this.runs.push(run);
@@ -436,6 +655,7 @@ export class ArenaStore {
 
   /** 当前 run 结束（IN_REWARDS / NO_ACTIVE_DRAFT） */
   markDone(mode?: string): void {
+    this.commitLegendaryBrowse();
     // 先提交当前快照，modeRunIds 才能反映本信号到达时真正可消费的队列。
     this.finishContains();
     if (mode) {
@@ -476,17 +696,27 @@ export class ArenaStore {
   addPick(cardId: string, name: string, ts?: number): void {
     this.noteRunActivity();
     this.finishContains();
-    let run = this.current();
-    if (!run) run = this.beginRun(undefined, ts);
     const safeCardId = String(cardId ?? '').slice(0, 128);
-    if (!safeCardId || run.picks.length >= 100) return;
-    run.picks.push({ cardId: safeCardId, name: String(name ?? '').slice(0, 500) });
-    this.persist();
+    if (!safeCardId) return;
+    // 卡库未就绪时无法识别传说：直接落盘，待 clampAllPicks / 日志重放纠正
+    if (this.rarityOf && this.isLegendaryId(safeCardId)) {
+      if (!this.current()) this.beginRun(undefined, ts);
+      this.legendaryBrowse.push({
+        cardId: safeCardId,
+        name: String(name ?? '').slice(0, 500),
+      });
+      if (this.legendaryBrowse.length > 40) this.legendaryBrowse = this.legendaryBrowse.slice(-40);
+      return;
+    }
+    this.commitLegendaryBrowse();
+    if (!this.current()) this.beginRun(undefined, ts);
+    this.pushPickRaw(safeCardId, name);
   }
 
   /** 重抽开始（OnRedraftBegin）：当前 run 显式置位；快照替换牌集时自动清除 */
   beginRedraft(ts?: number): void {
     this.noteRunActivity();
+    this.commitLegendaryBrowse();
     this.finishContains();
     let run = this.current();
     if (!run) run = this.beginRun(undefined, ts);
@@ -529,6 +759,7 @@ export class ArenaStore {
    */
   beginContains(runKey?: string, relatedRunKey?: string, ts?: number): void {
     this.noteRunActivity();
+    this.commitLegendaryBrowse();
     this.finishContains();
     this.stagingTs = ts;
     const key = runKey?.trim() || undefined;
@@ -601,35 +832,83 @@ export class ArenaStore {
       : undefined;
     if (run && !this.modeRunIds.includes(run.id)) this.modeRunIds.push(run.id);
     this.stagingRunId = null;
+    this.applyAuthoritativeCardIds(ids, { run, ts: stagingTs, clearRedrafting: true });
+  }
+
+  /**
+   * 用权威 cardId 列表（Firestone DeckList / 日志 contains）替换当前 run 的 deck，
+   * 并按数量对齐 picks。返回是否写入。
+   */
+  applyAuthoritativeCardIds(
+    ids: readonly string[],
+    opts?: { run?: ArenaRun; ts?: number; clearRedrafting?: boolean },
+  ): boolean {
+    let run = opts?.run;
     if (!run) run = this.current();
-    if (!run) run = this.appendRun(undefined, stagingTs);
+    if (!run) run = this.appendRun(undefined, opts?.ts);
+    const safeIds = ids
+      .map((id) => String(id ?? '').slice(0, 128))
+      .filter(Boolean)
+      .slice(0, 100);
     const counts = new Map<string, number>();
-    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
-    run.deck = [...counts.entries()].map(([cardId, count]) => ({ cardId, count }));
-    // 快照是服务端权威牌集：正常恢复重放必然包含全部已选牌（裁剪无损），
-    // 只有地下竞技场重抽（redraft）会让 picks 里的牌不在快照——按数量裁掉，
-    // 避免被重抽移除的牌残留在选牌历史里（OnRedraftBegin 信号不经过本 store）。
+    for (const id of safeIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const nextDeck = [...counts.entries()].map(([cardId, count]) => ({ cardId, count }));
+    const prevFp = (run.deck ?? []).map((d) => `${d.cardId}x${d.count}`).join('|');
+    const nextFp = nextDeck.map((d) => `${d.cardId}x${d.count}`).join('|');
+    // 快照是权威牌集：按数量裁掉不在牌集中的 picks，再把缺失的补到尾部。
     const budget = new Map(counts);
-    run.picks = run.picks.filter((p) => {
+    const nextPicks = run.picks.filter((p) => {
       const left = budget.get(p.cardId) ?? 0;
       if (left <= 0) return false;
       budget.set(p.cardId, left - 1);
       return true;
     });
-    // 恢复日志可能只有最终权威快照、缺少部分 pick 事件；保留已知 pick 顺序，
-    // 再把快照中缺失的牌补到尾部，确保 UI 不丢最终牌集。
     for (const [cardId, left] of budget) {
-      for (let i = 0; i < left && run.picks.length < 100; i++) {
-        run.picks.push({ cardId, name: '' });
+      for (let i = 0; i < left && nextPicks.length < 100; i++) {
+        nextPicks.push({ cardId, name: '' });
       }
     }
-    // 新快照即重抽后的权威牌集：重抽进行中标记随之解除
-    if (run.redrafting) delete run.redrafting;
+    const picksSame =
+      nextPicks.length === run.picks.length &&
+      nextPicks.every((p, i) => p.cardId === run!.picks[i]?.cardId);
+    const clearedRedraft = opts?.clearRedrafting !== false && !!run.redrafting;
+    if (prevFp === nextFp && picksSame && !clearedRedraft) return false;
+    run.deck = nextDeck;
+    run.picks = nextPicks;
+    if (clearedRedraft) delete run.redrafting;
     this.persist();
+    return true;
+  }
+
+  /** 按 Firestone slots（cardId×count）写入权威牌集。 */
+  applyAuthoritativeSlots(
+    slots: readonly { cardId: string; count: number }[],
+    opts?: { clearRedrafting?: boolean },
+  ): boolean {
+    const ids: string[] = [];
+    for (const s of slots) {
+      const id = String(s.cardId ?? '').slice(0, 128);
+      if (!id) continue;
+      const n = Math.max(0, Math.min(30, Math.floor(s.count)));
+      for (let i = 0; i < n && ids.length < 100; i++) ids.push(id);
+    }
+    return this.applyAuthoritativeCardIds(ids, {
+      clearRedrafting: opts?.clearRedrafting,
+    });
+  }
+
+  /** 移除已结束轮次的历史记录（保留进行中）；返回删除条数。 */
+  clearCompletedRuns(): number {
+    const before = this.runs.length;
+    this.runs = this.runs.filter((r) => !r.done);
+    const removed = before - this.runs.length;
+    if (removed > 0) this.persist();
+    return removed;
   }
 
   /** 立即同步写盘并取消防抖；测试与进程退出时调用 */
   flush(): boolean {
+    this.commitLegendaryBrowse();
     this.finishContains();
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);

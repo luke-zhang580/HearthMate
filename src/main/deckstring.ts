@@ -356,3 +356,41 @@ export function clipboardDeckIfChanged(
 export function clipboardDeckShouldNotify(notify: string | undefined): notify is string {
   return !!notify;
 }
+
+/** 基础英雄 cardId（职业 → HERO_NN），供战绩导入对手卡组等编码路径使用 */
+export const BASIC_HERO_CARD_ID: Record<string, string> = {
+  WARRIOR: 'HERO_01',
+  SHAMAN: 'HERO_02',
+  ROGUE: 'HERO_03',
+  PALADIN: 'HERO_04',
+  HUNTER: 'HERO_05',
+  DRUID: 'HERO_06',
+  WARLOCK: 'HERO_07',
+  MAGE: 'HERO_08',
+  PRIEST: 'HERO_09',
+  DEMONHUNTER: 'HERO_10',
+  DEATHKNIGHT: 'HERO_11',
+};
+
+export function heroDbfForClass(
+  klass: string | undefined,
+  lookup: (cardId: string) => { dbfId?: number } | undefined,
+): number | undefined {
+  if (!klass) return undefined;
+  const id = BASIC_HERO_CARD_ID[klass.toUpperCase()];
+  return id ? lookup(id)?.dbfId : undefined;
+}
+
+/** 把战绩已打出牌转成组卡条目（张数夹到 1–2，便于编码卡组码） */
+export function playedToDeckCards(
+  played: readonly { cardId: string; count: number }[],
+  lookup: (cardId: string) => { dbfId?: number } | undefined,
+): [number, number][] {
+  const out: [number, number][] = [];
+  for (const p of played) {
+    const dbf = lookup(p.cardId)?.dbfId;
+    if (!dbf) continue;
+    out.push([dbf, Math.max(1, Math.min(2, p.count))]);
+  }
+  return out;
+}

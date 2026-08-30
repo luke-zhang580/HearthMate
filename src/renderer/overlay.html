@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'" />
+    content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'" />
   <title>HearthMate Overlay</title>
   <link rel="stylesheet" href="./styles/overlay.css" />
 </head>
@@ -51,6 +51,11 @@
     <div class="panel-body" id="arena-draft-body"></div>
   </div>
 
+  <!-- 竞技场三选一：Firestone 风格，评分叠在游戏候选卡正下方（140vh 舞台 + 三列网格） -->
+  <div id="arena-draft-stage" class="arena-draft-stage hidden" aria-hidden="true">
+    <div id="arena-draft-options" class="arena-draft-options"></div>
+  </div>
+
   <div id="bg-panel" class="panel hidden">
     <div class="panel-header">
       <span class="panel-title" id="bg-title"></span>
@@ -63,9 +68,9 @@
     </div>
   </div>
 
-  <!-- 对手手牌标记条：贴在游戏画面顶部对手手牌处，按实际左右顺序。
-       仅左侧手柄可拖动（或 Alt+左键整条拖），chip 区域不抢交互 -->
-  <div id="hand-marks" class="panel hand-marks-strip hidden">
+  <!-- 对手手牌弧形标记：Firestone 扇形定位，贴在游戏手牌上方。
+       容器透明穿透；仅手柄与圆球可交互。手柄可拖（或 Alt+左键） -->
+  <div id="hand-marks" class="panel hand-marks-strip hand-marks-arc hidden">
     <div class="hand-marks-handle" id="hand-marks-handle" aria-hidden="true">⠿</div>
     <div class="hand-marks-chips" id="hand-marks-chips"></div>
   </div>

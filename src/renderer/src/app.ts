@@ -35,12 +35,7 @@ import {
   reloadDeckLib,
   isDeckLibLoaded,
 } from './appDeckLib.js';
-import {
-  initAppBuilder,
-  renderCollection,
-  bindBuilderEvents,
-  fillBuilderHeroSelect,
-} from './appBuilder.js';
+import { initAppBuilder, bindBuilderEvents, fillBuilderHeroSelect } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
 import {
   initAppSettings,
@@ -527,7 +522,25 @@ function positionMainPop(anchor: HTMLElement): void {
   if (y < 8) y = 8;
   mainCardPop.style.left = `${x}px`;
   mainCardPop.style.top = `${y}px`;
-}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /** 空输入/无数据时禁用对应按钮，避免无反馈点击 */
 function syncActionButtons(): void {
@@ -567,9 +580,6 @@ function renderActivePanels(): void {
       break;
     case 'decklib':
       if (isDeckLibLoaded()) renderDeckLib();
-      break;
-    case 'collection':
-      void renderCollection();
       break;
     case 'matches':
       renderMatches();
@@ -680,7 +690,6 @@ function bindNavEvents(): void {
       $(`#tab-${btn.dataset.tab}`).classList.add('active');
       $('#content').scrollTop = 0;
       if (btn.dataset.tab === 'decklib' && !isDeckLibLoaded()) void reloadDeckLib();
-      if (btn.dataset.tab === 'collection') void renderCollection(true);
       if (btn.dataset.tab === 'arena') void maybeRefetchArena(true);
       // 隐藏期间跳过的更新，切回该 tab 时按指纹补渲染
       renderActivePanels();
@@ -697,24 +706,6 @@ function bindStatusEvents(): void {
   $('#btn-open-logs').addEventListener('click', () => void api.openLogsDir());
 }
 
-type BuilderCard = { cardId: string; name: string; cost: number; dbfId: number; count: number };
-const builderCards: BuilderCard[] = [];
-let collectionCache: Awaited<ReturnType<MainApi['getCollection']>> | null = null;
-let collectionFp = '';
-
-const BUILDER_HERO_ID: Record<string, string> = {
-  WARRIOR: 'HERO_01',
-  SHAMAN: 'HERO_02',
-  ROGUE: 'HERO_03',
-  PALADIN: 'HERO_04',
-  HUNTER: 'HERO_05',
-  DRUID: 'HERO_06',
-  WARLOCK: 'HERO_07',
-  MAGE: 'HERO_08',
-  PRIEST: 'HERO_09',
-  DEMONHUNTER: 'HERO_10',
-  DEATHKNIGHT: 'HERO_11',
-};
 
 let pendingClipboardCode = '';
 

@@ -87,6 +87,9 @@ import {
   handChipDerived,
   handChipOriginClass,
   handChipTurnLabel,
+  hsArtPortraitUrl,
+  handArcOffsetVh,
+  handMarksArcSize,
   handMarksShouldShow,
   handMarksDefaultX,
   curveBarHeightPct,
@@ -138,6 +141,8 @@ import {
   bgPoolSelectedRace,
   bgPoolFilterMinions,
   hsArtRenderUrl,
+  firestoneCardRenderUrl,
+  firestonePremiumSuffix,
   genPoolQueryMatch,
   genPoolCostKey,
   genPoolStatMatch,
@@ -360,7 +365,22 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(handChipDerived('drawn', 'CS2_029'), true);
   assert.equal(handChipDerived('drawn'), false);
   assert.equal(handChipOriginClass('start'), 'origin-start');
-  assert.equal(handChipTurnLabel(3), '2');
+  // Firestone：起手 M，其余为入手回合（非酒馆轮数）
+  assert.equal(handChipTurnLabel(3), '3');
+  assert.equal(handChipTurnLabel(0, 'start'), 'M');
+  assert.equal(handChipTurnLabel(1, 'start'), 'M');
+  assert.equal(handChipTurnLabel(10, 'drawn'), '10');
+  assert.ok(hsArtPortraitUrl('CS2_029').includes('/256x/CS2_029.jpg'));
+  assert.deepEqual(handMarksArcSize(1920, 1080), {
+    width: 1080,
+    height: 108,
+    defaultX: 420,
+    defaultY: 0,
+  });
+  // Firestone 10 张手牌：首末偏移 ×0.2 vh
+  assert.deepEqual(handArcOffsetVh(10, 0), { leftVh: -21.6, topVh: 1 });
+  assert.deepEqual(handArcOffsetVh(10, 9), { leftVh: 10, topVh: 3.2 });
+  assert.deepEqual(handArcOffsetVh(1, 0), { leftVh: -6.2, topVh: 5.8 });
   assert.equal(
     handMarksShouldShow({
       soloPanel: false,
@@ -545,6 +565,15 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     1,
   );
   assert.ok(hsArtRenderUrl('zhCN', 'CS2_029').endsWith('/zhCN/256x/CS2_029.png'));
+  assert.equal(
+    firestoneCardRenderUrl('zhCN', 'EX1_145', { premium: 3 }),
+    'https://static.firestoneapp.com/cards/zhCN/512/EX1_145_signature.png',
+  );
+  assert.equal(
+    firestoneCardRenderUrl('enUS', 'EX1_145', { premium: 1, size: 256 }),
+    'https://static.firestoneapp.com/cards/enUS/256/EX1_145_golden.png',
+  );
+  assert.equal(firestonePremiumSuffix(2), 'diamond');
   assert.equal(genPoolQueryMatch('Fireball', 'CS2_029', 'fire'), true);
   assert.equal(genPoolQueryMatch('Fireball', 'CS2_029', 'zzz'), false);
   assert.equal(genPoolCostKey(-1), '0');

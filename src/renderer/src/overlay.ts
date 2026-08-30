@@ -111,6 +111,7 @@ const deckPanel = $('#deck-panel');
 const oppPanel = $('#opp-panel');
 const bgPanel = $('#bg-panel');
 const arenaDraftPanel = document.getElementById('arena-draft-panel');
+const arenaDraftStage = document.getElementById('arena-draft-stage');
 const cardPop = $('#card-pop');
 const handMarksStrip = document.getElementById('hand-marks');
 const streamerMask = document.getElementById('streamer-mask');
@@ -142,7 +143,8 @@ let activeTileLoader: TileLazyLoader | null = null;
 
 function mkRow(opts: CardRowOpts): HTMLElement {
   return buildCardRow(ROW_STYLE, opts, activeTileLoader);
-}
+}
+
 
 /**
  * 内容指纹直接用共享 contentFp（默认稳定哨兵 fp:err，不再令面板每帧 dirty 空转）。
@@ -177,6 +179,7 @@ initOverlayConstructed({
   oppPanel,
   bgPanel,
   arenaDraftPanel,
+  arenaDraftStage,
   handMarksStrip,
   $,
   mkRow,
@@ -225,7 +228,11 @@ initOverlayBg({
   makeKeyboardClickable,
   tEnum,
   api,
-});
+});
+
+
+
+
 
 function renderOverlayFrame(): void {
   if (!state) return;
@@ -247,6 +254,12 @@ function renderOverlayFrame(): void {
     oppPanel.classList.add('hidden');
     if (bgPanel) bgPanel.classList.add('hidden');
     if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
+    if (arenaDraftStage) {
+      arenaDraftStage.classList.add('hidden');
+      arenaDraftStage.setAttribute('aria-hidden', 'true');
+      const opts = document.getElementById('arena-draft-options');
+      if (opts?.childElementCount) opts.innerHTML = '';
+    }
     if (handMarksStrip) {
       handMarksStrip.classList.add('hidden');
       // 与 renderHandMarks 的隐藏路径一致：清空 chips 与指纹
@@ -295,7 +308,8 @@ function renderOverlayFrame(): void {
       bgPanel.style.width = '280px';
       bgPanel.style.transform = `scale(${s.overlayScale})`;
     }
-    if (arenaDraftPanel) {
+    // 全屏选秀用卡下舞台（CSS vh），不再定位可拖列表面板
+    if (arenaDraftPanel && !arenaDraftPanel.classList.contains('hidden')) {
       positionPanel(
         arenaDraftPanel,
         s.overlayPosArena ?? { x: -1, y: -1 },
@@ -359,9 +373,35 @@ function findCardRow(cardId: string): HTMLElement | null {
 
 function reconcileCardPop(): void {
   cardPopCtl.reconcile();
-}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 /** 卡组面板上次数值指纹 */
-let lastDeckValueFp = '';
+let lastDeckValueFp = '';
+
+
+
+
+
+
+
 
 /* ---------- 悬停卡牌大图（共享控制器；悬浮层差异经配置注入） ---------- */
 /** 弹层底部本地 meta 行（有数据才显示） */
@@ -572,7 +612,10 @@ function positionPop(anchor: HTMLElement): void {
 /** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */
 function unknownRow(count: number): HTMLElement {
   return buildUnknownRow('row', count);
-}
+}
+
+
+
 
 async function main(): Promise<void> {
   // 单面板独立窗口：隐藏另一侧，标题栏可拖动窗口

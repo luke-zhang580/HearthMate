@@ -281,6 +281,8 @@ export interface CardDetailVM {
   related: CardLiteVM[];
   /** 官网金色卡图 */
   goldImage?: string;
+  /** 当前品质官网插画 URL（金色/钻石/异画） */
+  premiumImage?: string;
   /** 对局动态关联：备牌区内容 / 受影响的牌 */
   dynamic?: DynamicRelatedVM | null;
 }
@@ -789,6 +791,8 @@ export interface HsVM {
   };
   /** 竞技场当前三选一评分；无可靠候选时缺省 */
   arenaOffer?: import('./arenaPickScore').ArenaOfferVM;
+  /** Arena.log SetDraftMode；未读到时缺省 */
+  arenaDraftMode?: string;
 }
 
 export interface CardsDbVM {

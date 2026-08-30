@@ -7,8 +7,13 @@
  */
 
 import { t, fmt, artLocale } from './i18n.js';
-import { hsArtTileUrl, hsArtRenderUrl } from './dom.js';
-import { QUALITY_GLYPH, rarityClass, premiumTier } from './cardRow.js';
+import {
+  hsArtTileUrl,
+  hsArtRenderUrl,
+  firestoneCardRenderUrl,
+  bindImgSrcFallback,
+} from './dom.js';
+import { rarityClass, premiumTier } from './cardRow.js';
 
 /** 弹窗一次最多展示的相关卡数量（弹窗不可滚动，超出部分以"还有 N 张"提示） */
 /** 与 overlayCounters.POP_REL_MAX / GEN_PAGE 同口径 */
@@ -485,15 +490,60 @@ export interface CardPopController {
   reconcile(): void;
   /** 当前悬停中的 cardId；无悬停为 null */
   activeCardId(): string | null;
+  /** 是否已用 Ctrl 固定（移开鼠标仍保持） */
+  isPinned(): boolean;
   /** hover 事件委托绑到稳定容器上（重建 innerHTML 不会累积监听器） */
   bindHoverContainer(container: HTMLElement): void;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
 export function createCardPop(cfg: CardPopConfig): CardPopController {
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
   let hoverCardId: string | null = null;
   let hoverAnchor: HTMLElement | null = null;
+  let pinned = false;
+  /** 配合穿透悬浮层：用鼠标事件上的 ctrlKey 边沿模拟 Ctrl 按下 */
+  let prevCtrlKey = false;
   const pop = cfg.pop;
+
+  function syncPinChrome(): void {
+    pop.classList.toggle('is-pinned', pinned);
+    pop.querySelector('.pop-pin-hint')?.remove();
+    if (!pinned) return;
+    const hint = document.createElement('button');
+    hint.type = 'button';
+    hint.className = 'pop-pin-hint';
+    hint.textContent = t('pop.pinnedHint');
+    hint.title = t('pop.pinnedHint');
+    hint.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+    });
+    pop.append(hint);
+  }
+
+  function setPinned(next: boolean): void {
+    pinned = next;
+    syncPinChrome();
+  }
+
+  function popVisible(): boolean {
+    return !!hoverCardId && !pop.classList.contains('hidden');
+  }
+
+  /** 显示中：未固定则固定；已固定则关闭 */
+  function togglePinOrHide(): void {
+    if (!popVisible()) return;
+    if (pinned) hide();
+    else setPinned(true);
+  }
 
   function hide(): void {
     if (hoverTimer) {
@@ -502,6 +552,9 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     }
     hoverCardId = null;
     hoverAnchor = null;
+    pinned = false;
+    prevCtrlKey = false;
+    pop.classList.remove('is-pinned');
     pop.classList.add('hidden');
     pop.innerHTML = '';
     cfg.onHide?.();
@@ -538,36 +591,49 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
           cfg.position(hoverAnchor);
       };
     }
-    img.src = hsArtRenderUrl(artLocale(), cardId); // hsArtRenderUrl
+    const locale = artLocale();
+    const hsJsonUrl = hsArtRenderUrl(locale, cardId);
+    // 品质卡：Firestone CDN（_golden / _diamond / _signature）→ HSJSON 普图 → 文字兜底
+    const artUrls =
+      premium > 0
+        ? [
+            firestoneCardRenderUrl(locale, cardId, { size: 512, premium }),
+            firestoneCardRenderUrl(locale, cardId, { size: 256, premium }),
+            hsJsonUrl,
+          ]
+        : [hsJsonUrl];
     img.alt = rowName;
-    img.onerror = () => {
+    bindImgSrcFallback(img, artUrls, () => {
       art.innerHTML = '';
       art.append(fallbackText(rowName, rowCost));
-    };
+    });
     art.append(img);
     pop.append(art);
-    if (premium > 0) {
-      const q = document.createElement('div');
-      q.className = `pop-quality qm-${premium}`;
-      q.textContent = `${QUALITY_GLYPH[premium] ?? '★'} ${t(`quality.${premium}`)}`;
-      pop.append(q);
-    }
     pop.classList.remove('hidden');
+    if (pinned) syncPinChrome();
     cfg.position(anchor);
 
     const det = await cfg.getCardDetails(cardId, premium);
     if (hoverCardId !== cardId) return;
     cfg.onDetails?.(cardId, det, hoverAnchor ?? anchor);
-    // 金色卡：官网提供金色卡图时替换
-    if (premium === 1 && det.goldImage) img.src = det.goldImage;
 
     const name = det.card?.name ?? rowName;
     const cost = det.card?.cost ?? rowCost;
-    img.onerror = () => {
-      art.innerHTML = '';
-      art.append(fallbackText(name, cost));
-    };
     img.alt = name;
+    // Firestone 未命中且仍是 HSJSON 普图时，尝试官网品质图（如金色 imageGold）
+    const officialPremium = det.premiumImage || (premium === 1 ? det.goldImage : undefined);
+    if (
+      premium > 0 &&
+      officialPremium &&
+      img.isConnected &&
+      img.naturalWidth > 0 &&
+      img.currentSrc.includes('hearthstonejson.com')
+    ) {
+      bindImgSrcFallback(img, [officialPremium, hsJsonUrl], () => {
+        art.innerHTML = '';
+        art.append(fallbackText(name, cost));
+      });
+    }
 
     pop.querySelector('.pop-related-wrap')?.remove();
     if (cfg.possiblePool && anchor.dataset.possiblePool === '1') {
@@ -619,15 +685,48 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     } else {
       cfg.position(hoverAnchor ?? anchor);
     }
+    // show 会重建 innerHTML：固定态需补回提示条
+    if (pinned) syncPinChrome();
+  }
+
+  function shouldKeepOnLeave(to: HTMLElement | null, ev: MouseEvent): boolean {
+    if (pinned) return true;
+    // 按住 Ctrl 移开：固定后继续查看
+    if (ev.ctrlKey && popVisible()) {
+      setPinned(true);
+      return true;
+    }
+    if (to?.closest?.('[data-card-id]')) return true;
+    if (to?.closest?.(cfg.popSelector)) return true;
+    return false;
   }
 
   // 弹层 mouseleave：移回带 cardId 的行时由对方 mouseover 接管
   pop.addEventListener('mouseleave', (e) => {
     const to = e.relatedTarget as HTMLElement | null;
-    if (to?.closest?.('[data-card-id]')) return;
     if (cfg.guardPopLeave && to?.closest?.(cfg.popSelector)) return;
+    if (shouldKeepOnLeave(to, e)) return;
     hide();
   });
+
+  // 主窗可聚焦：Ctrl 键直接切换固定/关闭
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Control' || e.repeat || isEditableTarget(e.target)) return;
+    prevCtrlKey = true;
+    togglePinOrHide();
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'Control') prevCtrlKey = false;
+  });
+  // 悬浮层 focusable:false，用穿透鼠标事件上的 ctrlKey 上升沿模拟按 Ctrl
+  document.addEventListener(
+    'mousemove',
+    (e) => {
+      if (e.ctrlKey && !prevCtrlKey) togglePinOrHide();
+      prevCtrlKey = e.ctrlKey;
+    },
+    { passive: true },
+  );
 
   function bindHoverContainer(container: HTMLElement): void {
     container.addEventListener('mouseover', (e) => {
@@ -650,12 +749,24 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
         clearTimeout(hoverTimer);
         hoverTimer = null;
       }
-      // 移入另一张带 cardId 的行时由对方 mouseover 接管；移入弹层（池浏览器控件）则保持
-      if (to?.closest?.(cfg.popSelector)) return;
-      if (!to?.closest?.('[data-card-id]')) hide();
+      if (shouldKeepOnLeave(to, e)) return;
+      hide();
     });
-    container.addEventListener('scroll', () => hide(), { passive: true });
+    container.addEventListener(
+      'scroll',
+      () => {
+        if (!pinned) hide();
+      },
+      { passive: true },
+    );
   }
 
-  return { show, hide, reconcile, activeCardId: () => hoverCardId, bindHoverContainer };
+  return {
+    show,
+    hide,
+    reconcile,
+    activeCardId: () => hoverCardId,
+    isPinned: () => pinned,
+    bindHoverContainer,
+  };
 }

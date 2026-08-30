@@ -393,6 +393,15 @@ test('hideOverlayWhenHsExited / overlaySceneFlags', () => {
   assert.deepEqual(overlaySceneFlags('DRAFT', false), { sceneGameplay: false, arenaDrafting: true });
   assert.deepEqual(overlaySceneFlags('HUB', true), { sceneGameplay: false, arenaDrafting: true });
   assert.deepEqual(overlaySceneFlags('HUB', false), { sceneGameplay: false, arenaDrafting: false });
+  assert.deepEqual(
+    overlaySceneFlags('DRAFT', true, 'ACTIVE_DRAFT_DECK'),
+    { sceneGameplay: false, arenaDrafting: false },
+    '做好准备：不因残留候选保持选秀态',
+  );
+  assert.deepEqual(overlaySceneFlags('DRAFT', true, 'DRAFTING'), {
+    sceneGameplay: false,
+    arenaDrafting: true,
+  });
 });
 
 test('广播去重与后台任务闸门', () => {

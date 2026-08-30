@@ -23,6 +23,8 @@ import {
   decodeDeckstring,
   encodeDeckstring,
   extractDeckstring,
+  heroDbfForClass,
+  playedToDeckCards,
   preferredDeckstring,
   preferredDeckstringOrNull,
 } from './deckstring';
@@ -49,7 +51,11 @@ import {
 import { scoreArenaRunPicks } from './arenaLive';
 import { arenaRunScoreAvg, arenaSeasonRecap, arenaSeasonStartTs } from './arenaSeason';
 import { arenaClassWinrate, topArenaCardsForClass } from './cloudStats';
-import { officialGoldImageShouldFetch, officialImages } from './officialCards';
+import {
+  officialPremiumImageShouldFetch,
+  officialImages,
+  resolveOfficialPremiumImage,
+} from './officialCards';
 import {
   restrictSettingsPatchToOverlayKeys,
   sanitizeSettingsPatch,
@@ -147,7 +153,6 @@ import {
 } from './bgSimSanitize';
 import { simulateBattleProRaced } from './bgSimPro';
 import { searchBestBgLineup } from './bgBestPos';
-import { buildCollectionLedger, heroDbfForClass, playedToDeckCards } from './collectionLedger';
 import {
   hasActiveTimer,
   instancePresent,
@@ -321,10 +326,13 @@ export function registerAppIpc(host: MainIpcHost): void {
       // 普通/地下竞技场口径不可互相回退；缺对应数据时明确无统计。
       // 参考榜仍只给进行中；每抓评分对已结束 run 同样计算（历史选牌回顾）。
       const heroClass = arenaHeroCardClass(run.heroCardId, (id) => host.ctx.cardsDb.get(id)?.cardClass);
+      // 进行中且尚未标 mode 时允许回退到已有云表（与直播三选一「先有数据的表」同口径）；
+      // 已标明普通/地下则绝不交叉回退。
       const scored = pickArenaStatBundle({
         runMode: observedMode,
         heroClass,
         maps: host.arenaStatMaps(),
+        fallbackWhenUnknown: !run.done,
       });
       const listMap = run.done ? null : scored.map;
       const scoreMap = scored.map;
@@ -516,11 +524,13 @@ export function registerAppIpc(host: MainIpcHost): void {
     const quality = parsePremium(premium);
     const card = host.ctx.cardsDb.get(id);
     const rel = host.ctx.cardsDb.relatedGroupsOf(id);
-    // 金色卡：尝试取官网的金色卡图（带缓存，失败静默回退普通图）
+    // 品质卡：拉官网插画（金色有稳定 imageGold；钻石/异画字段若上游提供则一并解析）
     let goldImage: string | undefined;
-    if (officialGoldImageShouldFetch(card, quality)) {
+    let premiumImage: string | undefined;
+    if (quality != null && officialPremiumImageShouldFetch(card, quality)) {
       const imgs = await officialImages(card.dbfId, card.name, host.ctx.settings.all.lang);
       goldImage = imgs?.imageGold;
+      premiumImage = resolveOfficialPremiumImage(imgs, quality);
     }
     const dyn = host.ctx.tracker.dynamicRelated(id);
     return cardDetailsPayload({
@@ -528,6 +538,7 @@ export function registerAppIpc(host: MainIpcHost): void {
       parents: rel.parents,
       related: rel.tokens,
       goldImage,
+      premiumImage,
       dynamic: cardDetailsDynamic(dyn),
     });
   });
@@ -820,34 +831,4 @@ export function registerAppIpc(host: MainIpcHost): void {
     }));
   });
 
-  handleIpc('get-collection', () => {
-    const decks = host.ctx.deckLib.list().map((d) => {
-      let cards: { cardId?: string; dbfId?: number; name?: string; cost?: number }[];
-      try {
-        cards = decodeDeckstring(d.code).cards.map(([dbf]) => {
-          const c = host.ctx.cardsDb.getByDbf(dbf);
-          return { cardId: c?.id, dbfId: dbf, name: c?.name, cost: c?.cost };
-        });
-      } catch {
-        cards = [];
-      }
-      return { cards };
-    });
-    return buildCollectionLedger({
-      decks,
-      matches: host.ctx.matches.list(),
-      lookup: (id) => {
-        const c = host.ctx.cardsDb.get(id);
-        if (!c) return undefined;
-        return {
-          name: c.name,
-          cost: c.cost,
-          dbfId: c.dbfId,
-          cardClass: c.cardClass,
-          rarity: c.rarity,
-          type: c.type,
-        };
-      },
-    });
-  });
 }

@@ -4,8 +4,8 @@ import * as fs from 'node:fs';
 import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ArenaStore, MAX_ARENA_RUNS, arenaFlushOk, arenaHeroDisplayName, arenaMatchesOf, arenaModeDidChange, arenaModeFromGameType, arenaModeKnown, arenaModeShouldApplyOnMatch, arenaPickDisplayName, arenaRunHeroClass, arenaRunListExtras, arenaRunNextStartTs, arenaRunPickRows, arenaRunRefCards, arenaRunsNewestFirst, arenaRunWindowRecord, arenaStatsModeField, isArenaMatchGameType, sortArenaRunsChronologically } from '../arenaStore';
-import { ArenaLogParser, ArenaEvent, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEndsRun, arenaEventIs, arenaShouldFlushContainsOnEvent } from '../hs/arenaLog';
+import { ArenaStore, MAX_ARENA_RUNS, arenaFlushOk, arenaHeroDisplayName, arenaMatchesOf, arenaModeDidChange, arenaModeFromGameType, arenaModeKnown, arenaModeShouldApplyOnMatch, arenaPickDisplayName, arenaPickMaxCopies, arenaRunHeroClass, arenaRunListExtras, arenaRunNextStartTs, arenaRunPickRows, arenaRunRefCards, arenaRunsNewestFirst, arenaRunWindowRecord, arenaStatsModeField, clampArenaPicksByCopyLimits, collapseArenaLegendaryBrowsePrefix, isArenaMatchGameType, sortArenaRunsChronologically } from '../arenaStore';
+import { ArenaLogParser, ArenaEvent, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEndsRun, arenaOfferUiDrafting, arenaEventIs, arenaShouldFlushContainsOnEvent } from '../hs/arenaLog';
 
 const L = (s: string) => `D 12:34:56.0000000 ${s}`;
 
@@ -568,10 +568,11 @@ test('ArenaStore: flush、dispose 与 exit 钩子都会提交 staging', () => {
 test('Arena parser/store: Draft Deck ID 跨重载 upsert，同一 catchup 不重复建轮次', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-idempotent-'));
   const file = path.join(dir, 'arena.json');
-  const replay = (store: ArenaStore, includeBegin = true) => {
+  const replay = (store: ArenaStore, includeBegin = true, catchup = false) => {
     const parser = new ArenaLogParser();
     parser.onEvent = (ev) => {
-      if (ev.type === 'begin') store.beginRun(ev.runKey);
+      // 与 main.ts 同口径：catchup begin 重置 picks，避免整文件重放叠加
+      if (ev.type === 'begin') store.beginRun(ev.runKey, undefined, { resetPicks: catchup });
       else if (ev.type === 'hero') store.setHero(ev.heroCardId, ev.snapshot);
       else if (ev.type === 'pick') store.addPick(ev.cardId, ev.name);
       else if (ev.type === 'containsBegin') store.beginContains(ev.runKey, ev.relatedRunKey);
@@ -581,14 +582,18 @@ test('Arena parser/store: Draft Deck ID 跨重载 upsert，同一 catchup 不重
       }
     };
     if (includeBegin) {
-      parser.handleLine(L('DraftManager.OnBegin - Got new draft deck with ID: 4242'));
+      parser.handleLine(L('DraftManager.OnBegin - Got new draft deck with ID: 4242'), catchup);
     }
-    parser.handleLine(L('Client chooses: 火球术 (CS2_029)'));
+    parser.handleLine(L('Client chooses: 火球术 (CS2_029)'), catchup);
     parser.handleLine(
       L('DraftManager.OnChoicesAndContents - Draft Deck ID: 4242, Hero Card = HERO_08'),
+      catchup,
     );
-    parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft deck contains card CS2_029'));
-    parser.handleLine(L('SetDraftMode - IN_REWARDS'));
+    parser.handleLine(
+      L('DraftManager.OnChoicesAndContents - Draft deck contains card CS2_029'),
+      catchup,
+    );
+    parser.handleLine(L('SetDraftMode - IN_REWARDS'), catchup);
   };
 
   const first = new ArenaStore(file, { persistDebounceMs: 60_000 });
@@ -598,14 +603,112 @@ test('Arena parser/store: Draft Deck ID 跨重载 upsert，同一 catchup 不重
   first.dispose();
 
   const reloaded = new ArenaStore(file, { persistDebounceMs: 60_000 });
-  replay(reloaded);
-  replay(reloaded, false); // 仅快照恢复：hero 事件先到，也不得留下瞬时匿名重复 run
+  replay(reloaded, true, true);
+  replay(reloaded, false, true); // 仅快照恢复：hero 事件先到，也不得留下瞬时匿名重复 run
   assert.equal(reloaded.list().length, 1);
   assert.equal(reloaded.list()[0].id, originalId);
   assert.equal(reloaded.list()[0].runKey, 'draft:4242');
   assert.equal(reloaded.list()[0].picks.length, 1);
   assert.equal(reloaded.list()[0].done, true);
   reloaded.dispose();
+});
+
+test('clampArenaPicksByCopyLimits：传说≤1、其它≤2，保留先出现的', () => {
+  assert.equal(arenaPickMaxCopies('LEGENDARY'), 1);
+  assert.equal(arenaPickMaxCopies('COMMON'), 2);
+  assert.equal(arenaPickMaxCopies(undefined), 2);
+  const rarity: Record<string, string> = {
+    CAP_106: 'LEGENDARY',
+    CATA_591: 'LEGENDARY',
+    CAP_105: 'COMMON',
+  };
+  const clamped = clampArenaPicksByCopyLimits(
+    [
+      { cardId: 'CAP_106' },
+      { cardId: 'CATA_591' },
+      { cardId: 'CAP_106' },
+      { cardId: 'CATA_591' },
+      { cardId: 'CAP_106' },
+      { cardId: 'CAP_105' },
+      { cardId: 'CAP_105' },
+      { cardId: 'CAP_105' },
+    ],
+    (id) => rarity[id],
+  );
+  assert.deepEqual(
+    clamped.map((p) => p.cardId),
+    ['CAP_106', 'CATA_591', 'CAP_105', 'CAP_105'],
+  );
+});
+
+test('collapseArenaLegendaryBrowsePrefix：预览三队只保留最后确认的面卡', () => {
+  const legendary = new Set(['CAP_106', 'CATA_591', 'TLC_102']);
+  const collapsed = collapseArenaLegendaryBrowsePrefix(
+    [
+      { cardId: 'CAP_106' },
+      { cardId: 'CATA_591' },
+      { cardId: 'TLC_102' },
+      { cardId: 'CAP_106' },
+      { cardId: 'CATA_591' },
+      { cardId: 'CAP_106' },
+      { cardId: 'CAP_107' },
+      { cardId: 'EDR_456' },
+    ],
+    (id) => legendary.has(id),
+  );
+  assert.deepEqual(
+    collapsed.map((p) => p.cardId),
+    ['CAP_106', 'CAP_107', 'EDR_456'],
+  );
+});
+
+test('ArenaStore: 传说团队预览缓冲，未选中的两队不入组', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-pkg-browse-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), {
+    persistDebounceMs: 0,
+    rarityOf: (id) =>
+      id === 'CAP_106' || id === 'CATA_591' || id === 'TLC_102' ? 'LEGENDARY' : 'COMMON',
+  });
+  store.beginRun('draft:pkg');
+  store.setPackageMembersOf((face) => (face === 'CAP_106' ? ['CAP_107', 'CAP_105'] : undefined));
+  // 预览三队（与真实 Arena.log 同序）
+  store.addPick('CAP_106', '克罗雷船长');
+  store.addPick('CATA_591', '指挥官迦顿');
+  store.addPick('TLC_102', '托加');
+  store.addPick('CAP_106', '克罗雷船长');
+  store.addPick('CATA_591', '指挥官迦顿');
+  store.addPick('CAP_106', '克罗雷船长');
+  // 第一张非传说 → 结算为最后确认的克罗雷 + 礼包子卡
+  store.addPick('CAP_107', '火炮长');
+  store.addPick('EDR_456', '黑暗的龙骑士');
+  const ids = store.current()!.picks.map((p) => p.cardId);
+  assert.ok(!ids.includes('CATA_591'), '未选中的指挥官迦顿不得入组');
+  assert.ok(!ids.includes('TLC_102'), '未选中的托加不得入组');
+  assert.equal(ids.filter((id) => id === 'CAP_106').length, 1);
+  assert.ok(ids.includes('CAP_107'));
+  assert.ok(ids.includes('CAP_105'), '选中团队的子卡应入组');
+  assert.ok(ids.includes('EDR_456'));
+  store.dispose();
+});
+
+test('ArenaStore: catchup beginRun(resetPicks) 清空后重放，无快照也不叠传说', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-reset-picks-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:pkg');
+  store.addPick('CAP_106', '克罗雷船长');
+  store.addPick('CATA_591', '指挥官迦顿');
+  store.addPick('CAP_106', '克罗雷船长');
+  // 模拟无 OnChoicesAndContents 时多次 catchup：若不重置会叠成多份传说
+  store.beginRun('draft:pkg', undefined, { resetPicks: true });
+  assert.equal(store.current()!.picks.length, 0);
+  store.addPick('CAP_106', '克罗雷船长');
+  store.addPick('CATA_591', '指挥官迦顿');
+  store.beginRun('draft:pkg', undefined, { resetPicks: true });
+  store.addPick('CAP_106', '克罗雷船长');
+  store.addPick('CATA_591', '指挥官迦顿');
+  assert.equal(store.current()!.picks.length, 2);
+  assert.equal(store.current()!.picks.filter((p) => p.cardId === 'CAP_106').length, 1);
+  store.dispose();
 });
 
 test('Arena runKey 旧轮重放置尾后，统计窗口仍按 startTs 排序', (t) => {
@@ -866,6 +969,10 @@ test('arenaDraftModeEndsRun：仅奖励/无草稿结束本轮', () => {
   assert.equal(arenaDraftModeEndsRun('NO_ACTIVE_DRAFT'), true);
   assert.equal(arenaDraftModeEndsRun('DRAFTING'), false);
   assert.equal(arenaDraftModeEndsRun(''), false);
+  assert.equal(arenaOfferUiDrafting('DRAFTING'), true);
+  assert.equal(arenaOfferUiDrafting('ACTIVE_DRAFT_DECK'), false);
+  assert.equal(arenaOfferUiDrafting(undefined), true);
+  assert.equal(arenaOfferUiDrafting(''), true);
   const begin = { type: 'begin' as const, runKey: 'draft:1' };
   const pick = { type: 'pick' as const, cardId: 'CS2_029', name: 'Fireball' };
   assert.equal(arenaEventIs(begin, 'begin'), true);
@@ -881,22 +988,25 @@ test('arenaHeroDisplayName：有库名用库名，否则回退 cardId', () => {
   assert.equal(arenaHeroDisplayName('', lookup), undefined);
 });
 
-test('arenaRunPickRows：有 picks 用历史顺序；否则按 deck count 展开', () => {
+test('arenaRunPickRows：有权威 deck 以 deck 为准；名称从 picks 回填', () => {
   const rowOf = (cardId: string, nameHint: string) => `${cardId}:${nameHint}`;
   assert.deepEqual(
     arenaRunPickRows({
       picks: [
         { cardId: 'CS2_029', name: '火球术' },
-        { cardId: 'EX1_116', name: '' },
+        { cardId: 'EX1_116', name: '火车王' },
       ],
-      deck: [{ cardId: 'CS2_029', count: 9 }],
+      deck: [
+        { cardId: 'CS2_029', count: 2 },
+        { cardId: 'EX1_116', count: 1 },
+      ],
       rowOf,
     }),
-    ['CS2_029:火球术', 'EX1_116:'],
+    ['CS2_029:火球术', 'CS2_029:火球术', 'EX1_116:火车王'],
   );
   assert.deepEqual(
     arenaRunPickRows({
-      picks: [],
+      picks: [{ cardId: 'NOPE', name: 'x' }],
       deck: [
         { cardId: 'CS2_029', count: 2 },
         { cardId: 'EX1_116', count: 0 },
@@ -904,6 +1014,14 @@ test('arenaRunPickRows：有 picks 用历史顺序；否则按 deck count 展开
       rowOf,
     }),
     ['CS2_029:', 'CS2_029:'],
+  );
+  assert.deepEqual(
+    arenaRunPickRows({
+      picks: [{ cardId: 'CS2_029', name: '火球术' }],
+      deck: undefined,
+      rowOf,
+    }),
+    ['CS2_029:火球术'],
   );
   assert.deepEqual(arenaRunPickRows({ picks: [], deck: undefined, rowOf }), []);
 });

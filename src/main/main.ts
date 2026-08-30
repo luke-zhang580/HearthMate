@@ -474,6 +474,7 @@ function buildState(): AppState {
         memoryReaderStateOrDetached(appCtx.memoryReader?.current),
       ),
       arenaOffer: buildArenaOffer(),
+      arenaDraftMode: appCtx.arenaStore?.draftMode(),
       arenaSeason: appCtx.arenaSeasonCache,
     },
     cardsDb: {
@@ -715,6 +716,7 @@ function onAppReady(): void {
     trackerScene: () => appCtx.tracker?.scene,
     gameInGame: () => !!appCtx.tracker?.gameVM().inGame,
     memoryChoices: () => appCtx.memoryReader?.current.arenaChoices,
+    arenaDraftMode: () => appCtx.arenaStore?.draftMode(),
     hsProcessRunning: () => appCtx.hsProcessRunning,
     isQuitting: () => appCtx.isQuitting,
     registerIpcSenderRole,
@@ -775,7 +777,25 @@ function onAppReady(): void {
   }
   appCtx.matches = new MatchStore(userDataFile(userData, 'matches.json'));
   appCtx.deckLib = new DeckLibrary(userDataFile(userData, 'decks.json'));
-  appCtx.arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'));
+  appCtx.arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'), {
+    rarityOf: (id) => appCtx.cardsDb.get(id)?.rarity,
+  });
+  // 一次性清掉错误的历史战绩 / 已结束竞技场记牌（功能保留；进行中轮次不动）
+  try {
+    const wipeFlag = userDataFile(userData, 'history-wiped-v1');
+    if (!fs.existsSync(wipeFlag)) {
+      const clearedMatches = appCtx.matches.clearAll();
+      const clearedArena = appCtx.arenaStore.clearCompletedRuns();
+      appCtx.arenaStore.flush();
+      fs.writeFileSync(wipeFlag, `${Date.now()}\nmatches=${clearedMatches}\narena=${clearedArena}\n`);
+      if (clearedMatches || clearedArena) {
+        appCtx.matchesRevision++;
+        appCtx.arenaRevision++;
+      }
+    }
+  } catch (err) {
+    console.warn('[history] wipe failed', err instanceof Error ? err.message : err);
+  }
   appCtx.arenaParser = new ArenaLogParser();
   const cancelArenaContainsTimer = () => {
     appCtx.arenaContainsGeneration++;
@@ -801,7 +821,10 @@ function onAppReady(): void {
     }
     if (arenaEventIs(ev, 'begin')) {
       // ev.ts：日志事件时间（与战绩 m.ts 同钟），缺省时 store 回退墙钟（P1-5）
-      appCtx.arenaStore.beginRun(ev.runKey, ev.ts);
+      // catchup 整文件重放必须先清空该 run 的 picks，否则每次启动会把同一选择叠加。
+      appCtx.arenaStore.beginRun(ev.runKey, ev.ts, {
+        resetPicks: appCtx.arenaParser.isCatchup,
+      });
     } else if (arenaEventIs(ev, 'redraftBegin')) {
       // 重抽：当前 run 显式置位 redrafting（get-arena-runs 透出给前端）；
       // 随后的 OnChoicesAndContents 快照整体替换牌集时自动清除
@@ -812,6 +835,18 @@ function onAppReady(): void {
         arenaHeroCardClass(ev.heroCardId, (id) => appCtx.cardsDb.get(id)?.cardClass),
       );
     } else if (arenaEventIs(ev, 'pick')) {
+      // 内存侧车若正显示三选一礼包，提交团队面卡时可带上子卡
+      const choices = appCtx.memoryReader?.current.arenaChoices;
+      const packages = appCtx.memoryReader?.current.arenaPackages;
+      if (choices?.length === 3 && packages?.length === 3) {
+        appCtx.arenaStore.setPackageMembersOf((faceId) => {
+          const idx = choices.indexOf(faceId);
+          if (idx < 0) return undefined;
+          return packages[idx];
+        });
+      } else {
+        appCtx.arenaStore.setPackageMembersOf(undefined);
+      }
       const name = arenaPickDisplayName(ev.name, appCtx.cardsDb.get(ev.cardId)?.name, ev.cardId);
       appCtx.arenaStore.addPick(ev.cardId, name, ev.ts);
     } else if (arenaEventIs(ev, 'containsBegin')) {
@@ -824,6 +859,7 @@ function onAppReady(): void {
       // OnChoicesAndContents 没有显式结束行；短暂无新 contains 后提交完整快照。
       scheduleArenaContainsFinish();
     } else if (arenaEventIs(ev, 'mode')) {
+      appCtx.arenaStore.setDraftMode(ev.mode);
       if (arenaDraftModeEndsRun(ev.mode)) {
         cancelArenaContainsTimer();
         appCtx.arenaStore.markDone(ev.mode);
@@ -969,7 +1005,12 @@ function onAppReady(): void {
 
   const locale = CardsDb.localeOf(appCtx.settings.all.lang);
   if (cardsLoadOnReady(SMOKE, appCtx.cardsDb.hasCache(locale))) {
-    void appCtx.cardsDb.load(locale).then(() => broadcast());
+    void appCtx.cardsDb.load(locale).then(() => {
+      // 权威牌集改走内存 m_slots；不再用整份 Arena.log 重放灌回错误历史记牌
+      appCtx.arenaStore.setRarityOf((id) => appCtx.cardsDb.get(id)?.rarity);
+      if (appCtx.arenaStore.clampAllPicks()) appCtx.arenaRevision++;
+      broadcast();
+    });
   }
 
   if (smokeShouldNoteRenderer(SMOKE)) {

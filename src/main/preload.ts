@@ -85,7 +85,6 @@ contextBridge.exposeInMainWorld('api', {
   }) => ipcRenderer.invoke('encode-deck', payload),
   importOppFromMatch: (key: string) => ipcRenderer.invoke('import-opp-from-match', key),
   exportMatchReplay: (key: string) => ipcRenderer.invoke('export-match-replay', key),
-  getCollection: () => ipcRenderer.invoke('get-collection'),
   searchCards: (
     query:
       | string
