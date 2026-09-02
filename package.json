@@ -20,6 +20,7 @@
     "build:genpool": "node scripts/build-genpool.mjs",
     "replay": "node dist/main/tools/replay.js",
     "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
+    "refresh-archetypes": "npm run build && node dist/main/tools/refreshArchetypes.js",
     "extract-firestone": "node scripts/extract-firestone.mjs",
     "build:sidecar": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dist/HmReader.exe",
     "build:sidecar:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dev/HmReader.exe",

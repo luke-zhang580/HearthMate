@@ -1,0 +1,224 @@
+/**
+ * archetypes.json 半自动刷新（D6）的纯逻辑层。
+ *
+ * 原则：云端数据只产**草稿与对账报告**，绝不直接覆盖人工策展的 data/archetypes.json——
+ * 权重、excludeCards、中文名、注释都是人工判断，自动生成会把它们冲掉。
+ * 工具壳见 tools/refreshArchetypes.ts；数据源与 cloudStats 同一套 Firestone 公开端点。
+ */
+import type { ConstructedCardDataRow } from './cloudParse';
+
+export interface CloudArchetypeRow {
+  id: number;
+  name: string;
+  totalGames: number;
+  /** 0–100；缺失时 undefined */
+  winrate?: number;
+}
+
+/** 概览里带数值 id 且有对局量的原型，按 totalGames 降序。 */
+export function parseOverviewArchetypes(json: unknown): CloudArchetypeRow[] {
+  if (!json || typeof json !== 'object') return [];
+  const list = (json as { archetypeStats?: unknown }).archetypeStats;
+  if (!Array.isArray(list)) return [];
+  const out: CloudArchetypeRow[] = [];
+  for (const a of list) {
+    if (!a || typeof a !== 'object') continue;
+    const row = a as { id?: unknown; name?: unknown; totalGames?: unknown; winrate?: unknown };
+    if (typeof row.id !== 'number' || !Number.isFinite(row.id)) continue;
+    const totalGames = typeof row.totalGames === 'number' ? row.totalGames : 0;
+    if (totalGames <= 0) continue;
+    const name = typeof row.name === 'string' && row.name ? row.name : String(row.id);
+    const wrRaw =
+      typeof row.winrate === 'number' && Number.isFinite(row.winrate) ? row.winrate : undefined;
+    out.push({
+      id: row.id,
+      name,
+      totalGames,
+      winrate:
+        wrRaw === undefined ? undefined : wrRaw <= 1 ? Math.round(wrRaw * 10000) / 100 : wrRaw,
+    });
+  }
+  return out.sort((a, b) => b.totalGames - a.totalGames);
+}
+
+export interface CoreCardCandidate {
+  id: string;
+  /** 平均每局携带份数（inStartingDeck / totalGames，双份卡上限约 2） */
+  perGame: number;
+}
+
+/**
+ * 从原型明细 cardsData 选核心卡候选：按平均携带份数降序，只留 ≥minPerGame
+ * 且通过 cardExists 校验的 id（«宁缺毋滥，勿编造»——未知 id 一律丢弃）。
+ */
+export function coreCardCandidates(
+  rows: readonly ConstructedCardDataRow[],
+  totalGames: number,
+  cardExists: (id: string) => boolean,
+  opts: { limit?: number; minPerGame?: number } = {},
+): CoreCardCandidate[] {
+  if (!Array.isArray(rows) || totalGames <= 0) return [];
+  const limit = opts.limit ?? 8;
+  const minPerGame = opts.minPerGame ?? 0.5;
+  const seen = new Map<string, number>();
+  for (const r of rows) {
+    if (!r?.cardId || typeof r.cardId !== 'string') continue;
+    const n =
+      typeof r.inStartingDeck === 'number' && Number.isFinite(r.inStartingDeck)
+        ? r.inStartingDeck
+        : 0;
+    if (n <= 0) continue;
+    seen.set(r.cardId, (seen.get(r.cardId) ?? 0) + n);
+  }
+  const out: CoreCardCandidate[] = [];
+  for (const [id, n] of seen) {
+    const perGame = n / totalGames;
+    if (perGame < minPerGame) continue;
+    if (!cardExists(id)) continue;
+    out.push({ id, perGame: Math.round(perGame * 100) / 100 });
+  }
+  return out
+    .sort((a, b) => b.perGame - a.perGame || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .slice(0, limit);
+}
+
+/** 核心卡多数职业（忽略 NEUTRAL/未知）；并列或全中立返回 null，交人工判定。 */
+export function majorityClass(
+  cardIds: readonly string[],
+  classOf: (id: string) => string | undefined,
+): string | null {
+  const votes = new Map<string, number>();
+  for (const id of cardIds) {
+    const k = classOf(id);
+    if (!k || k === 'NEUTRAL') continue;
+    votes.set(k, (votes.get(k) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestN = 0;
+  let tie = false;
+  for (const [k, n] of votes) {
+    if (n > bestN) {
+      best = k;
+      bestN = n;
+      tie = false;
+    } else if (n === bestN) tie = true;
+  }
+  return tie ? null : best;
+}
+
+/** 原型名归一化（比对本地 en 名与云端名用）：小写、去非字母数字。 */
+export function normalizeArchetypeName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+export interface LocalArchetypeLite {
+  id: string;
+  klass?: string;
+  nameEn?: string;
+  coreCards: string[];
+}
+
+/** 从 data/archetypes.json 的 JSON 值提取对账所需字段（结构错误的条目跳过）。 */
+export function localArchetypesLite(json: unknown): LocalArchetypeLite[] {
+  if (!json || typeof json !== 'object') return [];
+  const list = (json as { archetypes?: unknown }).archetypes;
+  if (!Array.isArray(list)) return [];
+  const out: LocalArchetypeLite[] = [];
+  for (const a of list) {
+    if (!a || typeof a !== 'object') continue;
+    const row = a as {
+      id?: unknown;
+      klass?: unknown;
+      name?: { en?: unknown };
+      coreCards?: unknown;
+    };
+    if (typeof row.id !== 'string' || !row.id) continue;
+    const cores: string[] = [];
+    if (Array.isArray(row.coreCards)) {
+      for (const c of row.coreCards) {
+        if (typeof c === 'string') cores.push(c);
+        else if (c && typeof c === 'object' && typeof (c as { id?: unknown }).id === 'string')
+          cores.push((c as { id: string }).id);
+      }
+    }
+    out.push({
+      id: row.id,
+      klass: typeof row.klass === 'string' ? row.klass : undefined,
+      nameEn: typeof row.name?.en === 'string' ? row.name.en : undefined,
+      coreCards: cores,
+    });
+  }
+  return out;
+}
+
+export interface ArchetypeDiffReport {
+  /** 本地条目在云端 top 中找不到同名者——环境版本可能已翻篇 */
+  likelyStale: { id: string; nameEn?: string }[];
+  /** 云端 top 中本地没有的原型——候选新增 */
+  missingLocally: { cloudId: number; name: string; totalGames: number }[];
+  /** 本地 coreCards 里 HSJSON 查不到的 id——多半是笔误或已轮换 */
+  unknownCoreCards: { archetypeId: string; cardId: string }[];
+}
+
+export function diffArchetypes(
+  local: readonly LocalArchetypeLite[],
+  cloudTop: readonly CloudArchetypeRow[],
+  cardExists: (id: string) => boolean,
+): ArchetypeDiffReport {
+  const cloudNames = new Set(cloudTop.map((c) => normalizeArchetypeName(c.name)));
+  const localNames = new Set(
+    local.map((l) => normalizeArchetypeName(l.nameEn ?? '')).filter((s) => s.length > 0),
+  );
+  const likelyStale = local
+    .filter((l) => !l.nameEn || !cloudNames.has(normalizeArchetypeName(l.nameEn)))
+    .map((l) => ({ id: l.id, nameEn: l.nameEn }));
+  const missingLocally = cloudTop
+    .filter((c) => !localNames.has(normalizeArchetypeName(c.name)))
+    .map((c) => ({ cloudId: c.id, name: c.name, totalGames: c.totalGames }));
+  const unknownCoreCards: { archetypeId: string; cardId: string }[] = [];
+  for (const l of local) {
+    for (const cardId of l.coreCards) {
+      if (!cardExists(cardId)) unknownCoreCards.push({ archetypeId: l.id, cardId });
+    }
+  }
+  return { likelyStale, missingLocally, unknownCoreCards };
+}
+
+export interface DraftArchetype {
+  id: string;
+  klass: string | null;
+  name: { zh: string; en: string };
+  coreCards: { id: string; perGame: number; nameEn?: string; nameZh?: string }[];
+  minMatches: number;
+  cloud: { archetypeId: number; totalGames: number; winrate?: number };
+}
+
+/** 云端原型 → 草稿条目。klass 推断失败置 null，minMatches 固定 2，交人工定稿。 */
+export function draftArchetype(
+  cloud: CloudArchetypeRow,
+  candidates: readonly CoreCardCandidate[],
+  lookup: {
+    classOf: (id: string) => string | undefined;
+    nameEn?: (id: string) => string | undefined;
+    nameZh?: (id: string) => string | undefined;
+  },
+): DraftArchetype {
+  const slug = normalizeArchetypeName(cloud.name) || `cloud-${cloud.id}`;
+  return {
+    id: `draft-${slug}`,
+    klass: majorityClass(
+      candidates.map((c) => c.id),
+      lookup.classOf,
+    ),
+    // zh 先复制 en，人工翻译后再入正式文件
+    name: { zh: cloud.name, en: cloud.name },
+    coreCards: candidates.map((c) => ({
+      id: c.id,
+      perGame: c.perGame,
+      nameEn: lookup.nameEn?.(c.id),
+      nameZh: lookup.nameZh?.(c.id),
+    })),
+    minMatches: 2,
+    cloud: { archetypeId: cloud.id, totalGames: cloud.totalGames, winrate: cloud.winrate },
+  };
+}

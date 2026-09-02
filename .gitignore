@@ -9,3 +9,4 @@ release-audit-*/
 .DS_Store
 sidecar/*.exe
 sidecar/*.pdb
+data/archetypes.draft.json
