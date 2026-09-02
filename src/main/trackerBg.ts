@@ -602,6 +602,8 @@ export class BgOps {
       // used=「本回合已用」（引擎在战斗中随从死亡路径会消费它，如 HP_053）；
       // 取 HERO_POWER 实体 EXHAUSTED tag 的镜像，绝不可用本局累计次数——
       // 累计>0 会让引擎每场战斗都当「已用」凭空触发效果。tag 缺失时 false（安全向）。
+      // 不对称性：对手在其招募阶段用技能，我方日志大概率看不到其 EXHAUSTED 变化，
+      // 对手侧 used 实际恒为 false（未知按未用，安全向）——技能建模并非双方对称。
       out.heroPower = { cardId: hp.cardId, used: hp.exhausted === true };
     }
     const quests = this.bgQuestRewardsForPid(pid);
