@@ -215,6 +215,10 @@ export interface BgSession {
   bgBloodGemHealth: Map<number, number>;
   bgHpCurve: { turn: number; mine: number; opp?: number }[];
   bgShop: Map<number, { cardId: string; name: string; cost: number }>;
+  /** pid → 当前英雄技能（HERO_POWER 实体进 PLAY 即记，换英雄自然覆盖；D5 模拟输入） */
+  bgHeroPowerByPid: Map<number, { cardId: string; entityId: number }>;
+  /** 任务奖励实体（BATTLEGROUND_QUEST_REWARD 进 PLAY）；按 eid 键便于离场清理（D5） */
+  bgQuestRewardEids: Map<number, { pid: number; cardId: string }>;
 }
 
 /** @deprecated 用 ConstructedSession */
@@ -409,6 +413,8 @@ export function emptyBgSession(): BgSession {
     bgBloodGemHealth: new Map(),
     bgHpCurve: [],
     bgShop: new Map(),
+    bgHeroPowerByPid: new Map(),
+    bgQuestRewardEids: new Map(),
   };
 }
 

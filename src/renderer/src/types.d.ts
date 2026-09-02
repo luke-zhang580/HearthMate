@@ -669,6 +669,8 @@ interface BgHeroVM {
   boards?: BgBoardSnapVM[];
   /** 该英雄已获得的饰品（若日志可见） */
   trinkets?: { cardId: string; name: string }[];
+  heroPowerCardId?: string;
+  questRewards?: string[];
   /** 酒馆升级时机（等级升高时的回合） */
   tierUps?: { tier: number; turn: number }[];
   /** Firestone 公开统计：场均名次（可选） */

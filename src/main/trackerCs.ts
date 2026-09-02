@@ -595,6 +595,14 @@ export class CsOps {
           }
         }
         if (this.bg.bgMode && ev.zone === 'PLAY' && ev.cardId) {
+          // D5 采集（reveal 无 CARDTYPE，按卡库类型判定）：英雄技能揭示身份
+          const revealed = this.cardsDb.get(ev.cardId);
+          if (revealed?.type === 'HERO_POWER' && ev.controller) {
+            this.bg.bgHeroPowerByPid.set(ev.controller, {
+              cardId: ev.cardId,
+              entityId: ev.entityId,
+            });
+          }
           const card = this.cardsDb.get(ev.cardId);
           const hero =
             card?.type === 'HERO' || this.bgOps.looksLikeBgHero(ev.cardId)

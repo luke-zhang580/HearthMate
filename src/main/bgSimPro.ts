@@ -110,13 +110,34 @@ export interface SimProContext {
     hero?: string;
     tier?: number;
     health?: number;
+    extras?: SimSideExtras;
   };
   oppTeammate?: {
     board: SimMinion[];
     hero?: string;
     tier?: number;
     health?: number;
+    extras?: SimSideExtras;
   };
+  /** D5：我方增强输入（英雄技能/任务奖励/手牌/血宝石）；缺省时输入与旧版完全一致 */
+  myExtras?: SimSideExtras;
+  /** D5：对手增强输入（手牌日志不可见，通常无 hand） */
+  oppExtras?: SimSideExtras;
+}
+
+/**
+ * 单侧模拟增强输入（D5，全部日志来源、fail-safe）：
+ * 读不到的项缺省即可——buildPlayer 对缺省项零改动，保持既有 fail-close 行为。
+ * 注意 startOfCombatDone=true：开战型英雄技能已在冻结盘面里结算，引擎不会重放；
+ * 这里的收益主要在战斗中持续生效的技能/任务与 cards-in-hand 类结算。
+ */
+export interface SimSideExtras {
+  heroPower?: { cardId: string; used: boolean };
+  questRewards?: string[];
+  /** 手牌（仅我方可见）；随从用卡库基础身材，手牌内 buff 日志不可见 */
+  hand?: SimMinion[];
+  /** 血宝石加成（BACON_BLOODGEMBUFF* 标签；引擎 globalInfo 口径为超出 1/1 的加值） */
+  bloodGem?: { atk: number; health: number };
 }
 
 let cacheDir = path.join(process.cwd(), '.hm-bg-sim-cache');
@@ -209,15 +230,45 @@ function buildPlayer(
   tier: number,
   health: number | undefined,
   friendly: boolean,
+  extras?: SimSideExtras,
+  allocId?: () => number,
 ): BgsPlayerEntity {
+  const quests = (extras?.questRewards ?? []).filter((id) => !!id).slice(0, 4);
+  const hand = (extras?.hand ?? []).slice(0, 10);
+  const gem = extras?.bloodGem;
   return {
     cardId: heroCardId && heroCardId.length > 0 ? heroCardId : DEFAULT_HERO,
     hpLeft: Number.isFinite(health) ? Math.max(0, Number(health) | 0) : DEFAULT_HP,
     tavernTier: Math.max(1, tier | 0) || 1,
-    heroPowers: [],
+    // D5：英雄技能只带 cardId/used，info* 日志不可见填 0（引擎对未知走保守分支）
+    heroPowers: extras?.heroPower?.cardId
+      ? [
+          {
+            cardId: extras.heroPower.cardId,
+            entityId: allocId?.() ?? 0,
+            used: !!extras.heroPower.used,
+            info: 0,
+            info2: 0,
+            info3: 0,
+            info4: 0,
+            info5: 0,
+            info6: 0,
+          },
+        ]
+      : [],
+    ...(extras?.heroPower?.cardId ? { heroPowerId: extras.heroPower.cardId } : {}),
     questEntities: [],
+    ...(quests.length ? { questRewards: quests } : {}),
+    ...(hand.length && allocId
+      ? { hand: hand.map((m) => simMinionToBoardEntity(m, allocId(), friendly)) }
+      : {}),
     friendly,
-    globalInfo: {},
+    globalInfo: gem
+      ? {
+          BloodGemAttackBonus: Math.max(0, gem.atk | 0),
+          BloodGemHealthBonus: Math.max(0, gem.health | 0),
+        }
+      : {},
     // Tracker 冻结的是首攻前实战盘面，开战效果已经结算；禁止官方引擎再次触发。
     startOfCombatDone: true,
   };
@@ -230,6 +281,7 @@ function buildBoard(
   health: number | undefined,
   friendly: boolean,
   idStart: number,
+  extras?: SimSideExtras,
 ): { board: BgsBoardInfo; nextId: number } {
   let id = idStart;
   const board: BoardEntity[] = [];
@@ -239,7 +291,7 @@ function buildBoard(
   }
   return {
     board: {
-      player: buildPlayer(heroCardId, tier, health, friendly),
+      player: buildPlayer(heroCardId, tier, health, friendly, extras, () => id++),
       board,
       secrets: [],
     },
@@ -266,6 +318,7 @@ export function buildBattleInfo(
     ctx.oppTeammate.board.some((minion) => (minion.health | 0) > 0);
   const myMain = myPromote ? ctx.myTeammate!.board : mine;
   const oppMain = oppPromote ? ctx.oppTeammate!.board : opp;
+  // D5：extras 随所属玩家走——Duo 提升队友为主盘时，队友的技能/任务一并提升
   const my = buildBoard(
     myMain,
     myPromote ? ctx.myTeammate!.hero : ctx.myHero,
@@ -273,6 +326,7 @@ export function buildBattleInfo(
     myPromote ? ctx.myTeammate!.health : ctx.myHealth,
     true,
     1,
+    myPromote ? ctx.myTeammate!.extras : ctx.myExtras,
   );
   const their = buildBoard(
     oppMain,
@@ -281,12 +335,25 @@ export function buildBattleInfo(
     oppPromote ? ctx.oppTeammate!.health : ctx.oppHealth,
     false,
     my.nextId,
+    oppPromote ? ctx.oppTeammate!.extras : ctx.oppExtras,
   );
   const myMateInput = myPromote
-    ? { board: mine, hero: ctx.myHero, tier: ctx.myTier, health: ctx.myHealth }
+    ? {
+        board: mine,
+        hero: ctx.myHero,
+        tier: ctx.myTier,
+        health: ctx.myHealth,
+        extras: ctx.myExtras,
+      }
     : ctx.myTeammate;
   const oppMateInput = oppPromote
-    ? { board: opp, hero: ctx.oppHero, tier: ctx.oppTier, health: ctx.oppHealth }
+    ? {
+        board: opp,
+        hero: ctx.oppHero,
+        tier: ctx.oppTier,
+        health: ctx.oppHealth,
+        extras: ctx.oppExtras,
+      }
     : ctx.oppTeammate;
   const myTeammate = myMateInput
     ? buildBoard(
@@ -296,6 +363,7 @@ export function buildBattleInfo(
         myMateInput.health,
         true,
         their.nextId,
+        myMateInput.extras,
       )
     : undefined;
   const oppTeammate = oppMateInput
@@ -306,6 +374,7 @@ export function buildBattleInfo(
         oppMateInput.health,
         false,
         myTeammate?.nextId ?? their.nextId,
+        oppMateInput.extras,
       )
     : undefined;
   return {

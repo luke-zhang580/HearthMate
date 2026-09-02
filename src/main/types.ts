@@ -578,6 +578,10 @@ export interface BgHeroVM {
   boards?: BgBoardSnapVM[];
   /** 该英雄已获得的饰品（若日志可见） */
   trinkets?: { cardId: string; name: string }[];
+  /** 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5，供模拟输入与展示） */
+  heroPowerCardId?: string;
+  /** 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5） */
+  questRewards?: string[];
   /** 酒馆升级时机（等级升高时的回合） */
   tierUps?: { tier: number; turn: number }[];
   /** Firestone 公开统计：场均名次（可选） */

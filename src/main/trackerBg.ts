@@ -8,7 +8,7 @@ import {
   summarizeSimResult,
   type SimMinion,
 } from './bgSim';
-import { isBgSimProSupportedAnomaly, simulateBattlePro } from './bgSimPro';
+import { isBgSimProSupportedAnomaly, simulateBattlePro, type SimSideExtras } from './bgSimPro';
 import { compareCardName } from './collate';
 import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
@@ -578,6 +578,53 @@ export class BgOps {
    * 双方阵容就绪且 showBgSim 时跑本地模拟，写入百分比胜率。
    * 先同步 basic 兜底，再异步 Firestone pro 覆盖；悬浮层「重摆」走 IPC。
    */
+  /** D5：该 pid 在场的任务奖励 cardId（读不到即空表，不猜） */
+  bgQuestRewardsForPid(pid: number): string[] {
+    if (!pid) return [];
+    const out: string[] = [];
+    for (const q of this.bg.bgQuestRewardEids.values()) {
+      if (q.pid === pid) out.push(q.cardId);
+    }
+    return out.slice(0, 4);
+  }
+
+  /**
+   * D5：按 pid 组装模拟增强输入（英雄技能/任务奖励/手牌/血宝石），全部日志来源。
+   * 任一项读不到就缺省——buildPlayer 对缺省项零改动，维持既有 fail-close。
+   * 手牌仅我方可见；随从用卡库基础身材（手牌内 buff 日志不可见，宁缺勿猜增益）。
+   */
+  bgSimExtrasFor(pid: number, withHand: boolean): SimSideExtras | undefined {
+    if (!pid) return undefined;
+    const out: SimSideExtras = {};
+    const hp = this.bg.bgHeroPowerByPid.get(pid);
+    if (hp) {
+      out.heroPower = { cardId: hp.cardId, used: (this.cs.heroPowerUsed.get(pid) ?? 0) > 0 };
+    }
+    const quests = this.bgQuestRewardsForPid(pid);
+    if (quests.length) out.questRewards = quests;
+    if (withHand && pid === this.cs.myPlayerId) {
+      const hand: SimMinion[] = [];
+      for (const [, cardId] of this.cs.myHand) {
+        if (!cardId) continue;
+        const card = this.cardsDb.get(cardId);
+        if (!card) continue;
+        const m: SimMinion = {
+          cardId,
+          atk: Math.max(0, card.attack ?? 0),
+          health: Math.max(0, card.health ?? 0),
+        };
+        if (card.techLevel != null) m.techLevel = card.techLevel;
+        hand.push(m);
+        if (hand.length >= 10) break;
+      }
+      if (hand.length) out.hand = hand;
+    }
+    const gemAtk = this.bg.bgBloodGemAtk.get(pid) ?? 0;
+    const gemHp = this.bg.bgBloodGemHealth.get(pid) ?? 0;
+    if (gemAtk > 0 || gemHp > 0) out.bloodGem = { atk: gemAtk, health: gemHp };
+    return out.heroPower || out.questRewards || out.hand || out.bloodGem ? out : undefined;
+  }
+
   refreshBgSim(): void {
     const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
     this.bg.bgDuoDataReady = false;
@@ -683,6 +730,9 @@ export class BgOps {
     const seq = ++this.bgSimProSeq;
     // 空集合=未知，不传空数组（引擎空数组与全落同义，避免误读成「无部落」）
     const validTribes = racesToValidTribes(this.bg.bgAvailableRaces);
+    // D5：英雄技能/任务奖励/手牌/血宝石增强输入（缺省 = 与旧输入完全一致）
+    const myExtras = this.bgSimExtrasFor(this.cs.myPlayerId, true);
+    const oppExtras = oppPid ? this.bgSimExtrasFor(oppPid, false) : undefined;
     void simulateBattlePro(mine, opp, {
       myHero,
       oppHero,
@@ -696,6 +746,8 @@ export class BgOps {
       // 白名单内异常入引擎（P0-2）；名单外已在上方 fail-close，不会走到这里
       ...(anomalyActive ? { anomalies: [this.bg.bgAnomalyCardId!] } : {}),
       ...(validTribes ? { validTribes } : {}),
+      ...(myExtras ? { myExtras } : {}),
+      ...(oppExtras ? { oppExtras } : {}),
       ...(duoTeams
         ? {
             myTeammate: {
@@ -703,12 +755,20 @@ export class BgOps {
               hero: this.bgHeroForPlayer(duoTeams.myMatePid),
               tier: this.bgTechLevelForPlayer(duoTeams.myMatePid),
               health: this.bgEffectiveHealthForPlayer(duoTeams.myMatePid),
+              ...((): { extras?: SimSideExtras } => {
+                const e = this.bgSimExtrasFor(duoTeams.myMatePid, false);
+                return e ? { extras: e } : {};
+              })(),
             },
             oppTeammate: {
               board: oppMate,
               hero: this.bgHeroForPlayer(duoTeams.oppMatePid),
               tier: this.bgTechLevelForPlayer(duoTeams.oppMatePid),
               health: this.bgEffectiveHealthForPlayer(duoTeams.oppMatePid),
+              ...((): { extras?: SimSideExtras } => {
+                const e = this.bgSimExtrasFor(duoTeams.oppMatePid, false);
+                return e ? { extras: e } : {};
+              })(),
             },
           }
         : {}),
@@ -816,6 +876,18 @@ export class BgOps {
   trackBgZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
     const explicitType = ev.cardType && ev.cardType !== 'INVALID' ? ev.cardType : undefined;
     const isHero = explicitType ? explicitType === 'HERO' : this.looksLikeBgHero(ev.cardId);
+    // D5：英雄技能/任务奖励按日志符号 CARDTYPE 登记（读不到就不猜）；离场即清理
+    if (ev.to === 'PLAY' && ev.cardId && ev.controller) {
+      if (explicitType === 'HERO_POWER') {
+        this.bg.bgHeroPowerByPid.set(ev.controller, { cardId: ev.cardId, entityId: ev.entityId });
+      } else if (explicitType === 'BATTLEGROUND_QUEST_REWARD') {
+        this.bg.bgQuestRewardEids.set(ev.entityId, { pid: ev.controller, cardId: ev.cardId });
+      }
+    } else if (ev.from === 'PLAY' && ev.to !== 'PLAY') {
+      this.bg.bgQuestRewardEids.delete(ev.entityId);
+      const hp = ev.controller ? this.bg.bgHeroPowerByPid.get(ev.controller) : undefined;
+      if (hp && hp.entityId === ev.entityId) this.bg.bgHeroPowerByPid.delete(ev.controller);
+    }
     if (ev.to === 'PLAY' && ev.cardId && !isHero) this.noteBgPoolSeen(ev);
     if (ev.to === 'PLAY' && ev.cardId && isHero) {
       this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
@@ -1148,6 +1220,10 @@ export class BgOps {
         }));
       }
       if (h.tierUps && h.tierUps.length) vm.tierUps = h.tierUps.map((u) => ({ ...u }));
+      const hpow = this.bg.bgHeroPowerByPid.get(h.playerId);
+      if (hpow) vm.heroPowerCardId = hpow.cardId;
+      const quests = this.bgQuestRewardsForPid(h.playerId);
+      if (quests.length) vm.questRewards = quests;
       heroes.push(vm);
     }
     // 无人能挂 lastBoard 时，把全局槽附到第一个带 isNextOpponent 的，否则第一个对手英雄
