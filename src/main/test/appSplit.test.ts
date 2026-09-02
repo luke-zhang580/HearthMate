@@ -102,3 +102,9 @@ test('云统计状态页：抓取成功后不得因缺少源自报时间而停�
   assert.match(cloud, /cloudStatsFetchedAt = constructedFetchedAt \?\? svc\.updatedAt/);
   assert.match(app, /cloudStatsUpdatedAt \?\? hs\.cloudStatsFetchedAt/);
 });
+
+test('main.ts 进程级兜底：unhandledRejection / uncaughtException 必须挂钩（源码锁）', () => {
+  const main = fs.readFileSync(path.join(root, 'main/main.ts'), 'utf8');
+  assert.match(main, /process\.on\('unhandledRejection'/);
+  assert.match(main, /process\.on\('uncaughtException'/);
+});
