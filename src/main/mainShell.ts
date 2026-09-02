@@ -60,7 +60,10 @@ export function registerOverlayHotkey(): void {
     /* ignore */
   }
   const accel = overlayHotkeyAccel(host.ctx.settings.all.hotkeyToggleOverlay);
-  if (!overlayHotkeyShouldRegister(accel)) return;
+  if (!overlayHotkeyShouldRegister(accel)) {
+    setHotkeyRegisterError(undefined);
+    return;
+  }
   try {
     const ok = globalShortcut.register(accel, () => {
       try {
@@ -73,14 +76,22 @@ export function registerOverlayHotkey(): void {
     });
     if (overlayHotkeyRegisterFailed(ok)) {
       console.warn('[hotkey] register failed:', accel);
-      // TODO: 失败状态透出到状态页需 main.ts 把 hotkeyRegisterError 接入 HsVM / broadcast
+      setHotkeyRegisterError(accel);
+    } else {
+      setHotkeyRegisterError(undefined);
     }
   } catch (err) {
     console.warn('[hotkey] register error:', accel, err);
-    // TODO: 失败状态透出到状态页需 main.ts 把 hotkeyRegisterError 接入 HsVM / broadcast
+    setHotkeyRegisterError(accel);
   }
 }
 
+/** 状态页透出（D4）：仅在值变化时广播，避免设置保存路径上的重复推送 */
+function setHotkeyRegisterError(accel: string | undefined): void {
+  if (host.ctx.hotkeyRegisterError === accel) return;
+  host.ctx.hotkeyRegisterError = accel;
+  host.broadcast();
+}
 
 export function showMainWindow(): void {
   if (!windowIsOpen(mainWin)) return;
@@ -89,11 +100,12 @@ export function showMainWindow(): void {
   mainWin.focus();
 }
 
-
 export function createTray(): void {
   if (instancePresent(host.ctx.tray)) return;
   const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
-  host.ctx.tray = new Tray(trayIconNeedsEmptyFallback(icon.isEmpty()) ? nativeImage.createEmpty() : icon);
+  host.ctx.tray = new Tray(
+    trayIconNeedsEmptyFallback(icon.isEmpty()) ? nativeImage.createEmpty() : icon,
+  );
   host.ctx.tray.setToolTip('HearthMate');
   host.ctx.tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -113,13 +125,11 @@ export function createTray(): void {
   host.ctx.tray.on('double-click', () => showMainWindow());
 }
 
-
 export function destroyTray(): void {
   if (!instancePresent(host.ctx.tray)) return;
   host.ctx.tray.destroy();
   host.ctx.tray = null;
 }
-
 
 export function syncTray(): void {
   if (trayShouldCreate(host.ctx.settings.all.minimizeToTray)) {
@@ -138,7 +148,6 @@ export function syncTray(): void {
   }
 }
 
-
 export function applyAutoLaunch(): void {
   try {
     app.setLoginItemSettings(
@@ -147,17 +156,28 @@ export function applyAutoLaunch(): void {
         process.env.PORTABLE_EXECUTABLE_FILE,
       ),
     );
+    setAutoLaunchError(undefined);
   } catch (err) {
     console.warn('[autoLaunch]', err);
-    // TODO: 失败状态透出到状态页需 main.ts 把 autoLaunchError 接入 HsVM / broadcast
+    setAutoLaunchError(err instanceof Error ? err.message : String(err));
   }
 }
 
+/** 状态页透出（D4）：仅在值变化时广播 */
+function setAutoLaunchError(msg: string | undefined): void {
+  if (host.ctx.autoLaunchError === msg) return;
+  host.ctx.autoLaunchError = msg;
+  host.broadcast();
+}
 
 export function pollClipboard(): void {
   try {
     const text = clipboard.readText();
-    const result = clipboardDeckIfChanged(text, host.ctx.lastClipboardText, host.ctx.tracker?.deckVM()?.code);
+    const result = clipboardDeckIfChanged(
+      text,
+      host.ctx.lastClipboardText,
+      host.ctx.tracker?.deckVM()?.code,
+    );
     host.ctx.lastClipboardText = result.lastText;
     if (!clipboardDeckShouldNotify(result.notify)) return;
     if (windowIsOpen(mainWin)) {
@@ -167,7 +187,6 @@ export function pollClipboard(): void {
     /* 剪贴板读取失败静默忽略 */
   }
 }
-
 
 /** 托盘隐藏且炉石未运行时降频；窗口重新显示时立即扫一次，避免漏掉卡组码 */
 export function clipboardPollMs(): number {
@@ -179,7 +198,6 @@ export function clipboardPollMs(): number {
   return clipboardPollIntervalMs(hiddenToTray, host.ctx.hsProcessRunning);
 }
 
-
 export function syncClipboardWatch(): void {
   if (!clipboardWatchEnabled(host.ctx.settings?.all.clipboardWatch)) {
     if (hasActiveTimer(host.ctx.clipboardTimer)) {
@@ -190,13 +208,18 @@ export function syncClipboardWatch(): void {
     return;
   }
   const ms = clipboardPollMs();
-  if (clipboardPollIntervalUnchanged(hasActiveTimer(host.ctx.clipboardTimer), host.ctx.clipboardPollInterval, ms))
+  if (
+    clipboardPollIntervalUnchanged(
+      hasActiveTimer(host.ctx.clipboardTimer),
+      host.ctx.clipboardPollInterval,
+      ms,
+    )
+  )
     return;
   if (hasActiveTimer(host.ctx.clipboardTimer)) clearInterval(host.ctx.clipboardTimer);
   host.ctx.clipboardPollInterval = ms;
   host.ctx.clipboardTimer = setInterval(pollClipboard, ms);
 }
-
 
 export async function checkForUpdates(): Promise<void> {
   const url = githubReleasesLatestUrl(host.updateRepo);
@@ -218,14 +241,16 @@ export async function checkForUpdates(): Promise<void> {
     host.broadcast();
     return;
   }
-  console.log(`[update] new version available: ${result.available} (current ${host.readAppVersion()})`);
+  console.log(
+    `[update] new version available: ${result.available} (current ${host.readAppVersion()})`,
+  );
   host.ctx.updateAvailable = result.available;
   host.broadcast();
 }
 
-
 export function scheduleUpdateCheck(): void {
-  if (!updateCheckShouldSchedule(host.ctx.settings.all.checkUpdates, host.ctx.updateCheckScheduled)) return;
+  if (!updateCheckShouldSchedule(host.ctx.settings.all.checkUpdates, host.ctx.updateCheckScheduled))
+    return;
   host.ctx.updateCheckScheduled = true;
   if (hasActiveTimer(host.ctx.updateCheckTimer)) clearTimeout(host.ctx.updateCheckTimer);
   host.ctx.updateCheckTimer = setTimeout(() => {
@@ -234,4 +259,3 @@ export function scheduleUpdateCheck(): void {
     void checkForUpdates();
   }, UPDATE_CHECK_DELAY_MS);
 }
-

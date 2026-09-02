@@ -750,6 +750,10 @@ export interface HsVM {
   updateCheckError?: string;
   /** 更新源（UPDATE_REPO）是否已配置；false 时更新检查为禁用态 */
   updateSourceConfigured: boolean;
+  /** 全局热键注册失败的加速键串（被其它程序占用等）；成功/未配置时缺省。i18n: status.hotkeyRegisterFailed */
+  hotkeyRegisterError?: string;
+  /** 开机自启设置写入失败信息；成功后缺省。i18n: status.autoLaunchFailed */
+  autoLaunchError?: string;
   /** OBS WebSocket 是否已连接（Identified） */
   obsConnected?: boolean;
   /**

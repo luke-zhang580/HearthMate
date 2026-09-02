@@ -474,6 +474,8 @@ function buildState(): AppState {
       logConfigError: appCtx.logConfigError,
       updateAvailable: appCtx.updateAvailable,
       updateCheckError: appCtx.updateCheckError,
+      hotkeyRegisterError: appCtx.hotkeyRegisterError,
+      autoLaunchError: appCtx.autoLaunchError,
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
       obsConnected: whenEnabled(
         appCtx.settings.all.obsEnabled,

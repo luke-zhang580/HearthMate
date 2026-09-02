@@ -1033,6 +1033,8 @@ interface AppState {
     updateAvailable?: string;
     /** 最近一次更新检查失败原因；成功后清掉 */
     updateCheckError?: string;
+    hotkeyRegisterError?: string;
+    autoLaunchError?: string;
     /** 更新源是否已配置（未配置时更新检查不可用） */
     updateSourceConfigured: boolean;
     /** OBS WebSocket 是否已连接 */

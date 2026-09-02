@@ -103,6 +103,10 @@ export class AppContext {
   updateAvailable: string | undefined;
   /** 最近一次更新检查失败；成功后清掉 */
   updateCheckError: string | undefined;
+  /** 全局热键注册失败时记录加速键串；注册成功或未配置时清空（D4） */
+  hotkeyRegisterError: string | undefined;
+  /** 开机自启设置写入失败信息；成功后清空（D4） */
+  autoLaunchError: string | undefined;
   clipboardTimer: ReturnType<typeof setInterval> | null = null;
   /** 当前剪贴板轮询间隔，避免无谓重建 timer */
   clipboardPollInterval = 0;

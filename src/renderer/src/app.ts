@@ -2,11 +2,7 @@ import { initSharedState } from './shared/context.js';
 import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { contentFp as contentFpWith, makeRenderScheduler } from './shared/schedule.js';
 import { makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
-import {
-  buildCardRow,
-  type CardRowOpts,
-  type CardRowStyle,
-} from './shared/cardRow.js';
+import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
 import {
   initAppMatches,
@@ -29,12 +25,7 @@ import {
   scheduleArenaRefetch,
   isArenaLoaded,
 } from './appArena.js';
-import {
-  initAppDeckLib,
-  renderDeckLib,
-  reloadDeckLib,
-  isDeckLibLoaded,
-} from './appDeckLib.js';
+import { initAppDeckLib, renderDeckLib, reloadDeckLib, isDeckLibLoaded } from './appDeckLib.js';
 import { initAppBuilder, bindBuilderEvents, fillBuilderHeroSelect } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
 import {
@@ -109,7 +100,6 @@ const lastFp = {
   deckLib: '',
   arena: '',
 };
-
 
 /** 与 overlayCounters.contentFingerprint 同口径；失败用 Date.now 令该块重绘（宁可多渲染一次） */
 function contentFp(slice: unknown): string {
@@ -413,6 +403,26 @@ function renderStatus(): void {
     updateRow.classList.add('hidden');
   }
 
+  // 热键/自启注册失败透出（D4）：失败才显示行，问题即诊断信息
+  const hotkeyRow = $('#st-hotkey-row');
+  if (hs.hotkeyRegisterError) {
+    hotkeyRow.classList.remove('hidden');
+    setV(
+      '#st-hotkey',
+      fmt('status.hotkeyRegisterFailed', { accel: hs.hotkeyRegisterError }),
+      'err',
+    );
+  } else {
+    hotkeyRow.classList.add('hidden');
+  }
+  const autoLaunchRow = $('#st-autolaunch-row');
+  if (hs.autoLaunchError) {
+    autoLaunchRow.classList.remove('hidden');
+    setV('#st-autolaunch', t('status.autoLaunchFailed'), 'err');
+  } else {
+    autoLaunchRow.classList.add('hidden');
+  }
+
   const cloudRow = $('#st-cloud-row');
   cloudRow.classList.remove('hidden');
   if (state.settings.cloudStatsEnabled) {
@@ -531,24 +541,6 @@ function positionMainPop(anchor: HTMLElement): void {
   mainCardPop.style.left = `${x}px`;
   mainCardPop.style.top = `${y}px`;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /** 空输入/无数据时禁用对应按钮，避免无反馈点击 */
 function syncActionButtons(): void {
@@ -722,7 +714,6 @@ function bindStatusEvents(): void {
     }, 1600);
   });
 }
-
 
 let pendingClipboardCode = '';
 
