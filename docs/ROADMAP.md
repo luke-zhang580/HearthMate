@@ -6,8 +6,9 @@
 
 ## 当前状态（2026-09-02）
 
-- 版本 0.9.0；83k 行 TS + 2.4k 行 C# 侧车；单测 1069 全绿（Linux/Windows 均可跑）；lint 0 error / 1168 warn（还债清单）。
-- 远端已迁 GitHub（luke-zhang580/HearthMate）：CI 工作流已恢复（Windows 双 Node 矩阵 + 打包 smoke + 侧车校验），`UPDATE_REPO` 已配置（更新检查开关默认仍关闭，用户自选开启）。
+- 版本 0.9.0；83k 行 TS + 2.4k 行 C# 侧车；单测 1082 全绿（Linux/Windows 均可跑）；lint 0 error / ~1180 warn（还债清单）。
+- 远端已迁 GitHub（luke-zhang580/HearthMate）。CI 工作流**文件已恢复**（Windows 双 Node 矩阵 + 打包 smoke + 侧车校验；push 限 master、打包作业不跑 PR、制品保留 7 天）——**尚未推送、零次运行**。`UPDATE_REPO` 已配置且 404（无发行版/仓库私有）不再误报失败；更新检查开关默认仍关闭。
+- **本地未推送提交积压中**（本机无 GitHub 凭据），推送后 CI 才有第一次运行。
 - 功能域成熟度与竞品对照：见 REVIEW §2/§6。安全审计无 Critical/High：见 REVIEW §4。
 
 ## 裁决记录（2026-09-02，负责人）
@@ -26,11 +27,17 @@
 
 ### P1（裁决已批，本轮实施）
 
-- [x] D1 CI 恢复
-- [x] D3 UPDATE_REPO 配置
-- [ ] D4 热键/自启注册失败透出到状态页
-- [ ] D5 侧车读取战棋手牌/英雄技能/任务奖励 → 模拟输入补全（读不到即维持现有 fail-close）
-- [ ] D6 archetypes.json 等静态数据刷新脚本
+- [x] D1 CI 工作流文件恢复（触发面收敛；待推送后验证首跑）
+- [x] D3 UPDATE_REPO 配置 + releases 404 按「尚无发行版」处理
+- [x] D4 热键/自启注册失败透出到状态页
+- [x] D5 战棋模拟输入补全——调研结论：**全部日志可得，无需侧车**（HERO_POWER/BATTLEGROUND_QUEST_REWARD 是日志符号类型，我方手牌本就在跟踪）；英雄技能/任务奖励/我方手牌/血宝石已入引擎，**待真机日志复验**
+- [x] D6 refresh-archetypes 半自动刷新（草稿+对账；cloudId/规范名/核心卡重叠三级匹配）
+- [x] D7 复核：smoke 不兜底；logWatcher tick 失败留痕（去重告警）；逐行隔离已有（powerLog.handleLine）
+
+### 新增待裁决（2026-09-02 第二批）
+
+- **GitHub 仓库可见性**：`api.github.com/repos/luke-zhang580/HearthMate` 匿名 404——仓库私有或未建。私有则 Actions 分钟计费（Free 2000 分/月、Windows 2 倍折算），当前工作流即便已收敛触发面，跑满矩阵+打包仍可能超额；且用户侧更新检查永远 404。需决定：公开仓库 / 私有但接受计费 / 私有且清空 UPDATE_REPO。
+- **发版流程**：仓库零 release、CI 无发版作业。更新检查要真正生效需要 tag 触发的 release 作业或手工发版约定。
 
 ### P2（低成本高收益）
 

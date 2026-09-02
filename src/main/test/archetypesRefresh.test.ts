@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canonicalArchetypeName,
   coreCardCandidates,
   diffArchetypes,
   draftArchetype,
@@ -75,6 +76,39 @@ test('localArchetypesLite：兼容 v3 字符串/对象混排 coreCards，坏条�
   assert.deepEqual(lite, [
     { id: 'x-1', klass: 'MAGE', nameEn: 'Some Mage', coreCards: ['A', 'B'] },
   ]);
+});
+
+test('canonicalArchetypeName：缩写展开与词序无关，展开表外不乱合并', () => {
+  assert.equal(canonicalArchetypeName('Void Demon Hunter'), canonicalArchetypeName('void-dh'));
+  assert.equal(canonicalArchetypeName('Egg Death Knight'), canonicalArchetypeName('egg-dk'));
+  assert.equal(canonicalArchetypeName('Herald Warlock'), canonicalArchetypeName('heraldlock'));
+  assert.equal(canonicalArchetypeName('XL Rafaam Warlock'), canonicalArchetypeName('rafaamlock'));
+  assert.notEqual(canonicalArchetypeName('Pirate Warrior'), canonicalArchetypeName('Pure Paladin'));
+});
+
+test('diffArchetypes：cloudId 精确匹配与核心卡重叠兜底优先于名字启发式', () => {
+  const cloud = [
+    { id: 1, name: 'totally-different-slug', totalGames: 900 },
+    { id: 2, name: 'another-slug', totalGames: 500 },
+    { id: 3, name: 'new-deck', totalGames: 300 },
+  ];
+  const local = [
+    { id: 'l-a', nameEn: 'Whatever Name', coreCards: ['X'], cloudId: 1 },
+    { id: 'l-b', nameEn: 'No Match Name', coreCards: ['C1', 'C2', 'C3', 'C4'] },
+    { id: 'l-c', nameEn: 'Really Old', coreCards: ['Z'] },
+  ];
+  const overlap = new Map<number, string[]>([[2, ['C1', 'C2', 'C3', 'OTHER']]]);
+  const report = diffArchetypes(local, cloud, () => true, overlap);
+  // l-a 走 cloudId、l-b 走重叠≥3 → 都不算过期；l-c 无线索 → 过期
+  assert.deepEqual(
+    report.likelyStale.map((s) => s.id),
+    ['l-c'],
+  );
+  // 云端 1、2 已被匹配，只有 3 报缺失
+  assert.deepEqual(
+    report.missingLocally.map((m) => m.cloudId),
+    [3],
+  );
 });
 
 test('diffArchetypes：名字归一化比对给出过期/缺失/未知核心卡三类报告', () => {

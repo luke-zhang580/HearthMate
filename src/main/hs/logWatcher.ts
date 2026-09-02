@@ -669,11 +669,20 @@ export class LogWatcher extends EventEmitter {
     return latest;
   }
 
+  /** 上一次 tick 失败的消息；相同错误只告警一次，防 400ms 轮询刷屏（D7 复核） */
+  private lastTickErrorMsg = '';
+
   private tick(): void {
     try {
       this.tickInner();
-    } catch {
-      /* 单次失败不中断轮询 */
+      this.lastTickErrorMsg = '';
+    } catch (err) {
+      // 单次失败不中断轮询；但必须留痕——静默吞掉会让整批日志丢失不可诊断
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg !== this.lastTickErrorMsg) {
+        this.lastTickErrorMsg = msg;
+        console.warn('[logWatcher] tick failed:', err);
+      }
     } finally {
       this.syncPollInterval();
     }

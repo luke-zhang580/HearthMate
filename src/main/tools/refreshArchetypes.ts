@@ -21,9 +21,16 @@ import {
   parseOverviewArchetypes,
 } from '../archetypesRefresh';
 
-const RANK = 'legend-diamond';
-const TIME = 'last-patch';
-const TOP_N = 24;
+/** CLI：--rank legend-diamond|legend --time last-patch|past-seven|past-three --format standard|wild --top N */
+function cliOpt(name: string, fallback: string): string {
+  const i = process.argv.indexOf(`--${name}`);
+  const v = i >= 0 ? process.argv[i + 1] : undefined;
+  return v && !v.startsWith('--') ? v : fallback;
+}
+const RANK = cliOpt('rank', 'legend-diamond');
+const TIME = cliOpt('time', 'last-patch');
+const FORMAT = cliOpt('format', CONSTRUCTED_FORMAT);
+const TOP_N = Math.max(1, Math.min(64, parseInt(cliOpt('top', '24'), 10) || 24));
 const MAX_BYTES = 32 * 1024 * 1024;
 const FETCH_OPTS = { timeoutMs: 30_000, maxAttempts: 3, maxBytes: MAX_BYTES } as const;
 
@@ -71,7 +78,7 @@ async function main(): Promise<void> {
   console.log(`fetching constructed archetype overview (${RANK}/${TIME}) ...`);
   const overview = await fetchMaybeGzJson(
     cloudUrl(DEFAULT_CLOUD_ENDPOINTS.constructedOverviewPath, {
-      format: CONSTRUCTED_FORMAT,
+      format: FORMAT,
       rank: RANK,
       time: TIME,
     }),
@@ -85,10 +92,12 @@ async function main(): Promise<void> {
   console.log(`  top ${top.length} archetypes by games`);
 
   const drafts = [];
+  const detailFailures: string[] = [];
+  const cloudCoreIds = new Map<number, string[]>();
   for (const a of top) {
     const detail = await fetchMaybeGzJson(
       cloudUrl(DEFAULT_CLOUD_ENDPOINTS.constructedArchetypePath, {
-        format: CONSTRUCTED_FORMAT,
+        format: FORMAT,
         rank: RANK,
         time: TIME,
         id: String(a.id),
@@ -98,6 +107,7 @@ async function main(): Promise<void> {
         `  ! archetype ${a.name} detail failed:`,
         err instanceof Error ? err.message : err,
       );
+      detailFailures.push(a.name);
       return null;
     });
     const rows =
@@ -107,6 +117,10 @@ async function main(): Promise<void> {
         ? ((detail as { cardsData: ConstructedCardDataRow[] }).cardsData ?? [])
         : [];
     const candidates = coreCardCandidates(rows, a.totalGames, cardExists);
+    cloudCoreIds.set(
+      a.id,
+      candidates.map((c) => c.id),
+    );
     drafts.push(
       draftArchetype(a, candidates, {
         classOf: (id) => en.get(id)?.cardClass,
@@ -127,7 +141,7 @@ async function main(): Promise<void> {
         _comment:
           '由 npm run refresh-archetypes 生成的草稿，供人工合并进 archetypes.json 用；应用不读取本文件。perGame=平均每局携带份数；klass=null 表示职业推断不确定；zh 名待翻译。',
         generatedAt: new Date().toISOString(),
-        slice: { format: CONSTRUCTED_FORMAT, rank: RANK, time: TIME },
+        slice: { format: FORMAT, rank: RANK, time: TIME },
         archetypes: drafts,
       },
       null,
@@ -138,9 +152,18 @@ async function main(): Promise<void> {
 
   const localPath = path.join(process.cwd(), 'data', 'archetypes.json');
   const local = localArchetypesLite(JSON.parse(fs.readFileSync(localPath, 'utf8')));
-  const report = diffArchetypes(local, top, cardExists);
+  const report = diffArchetypes(local, top, cardExists, cloudCoreIds);
   console.log('\n=== 对账报告（人工核对，脚本不改 archetypes.json）===');
-  console.log(`本地条目 ${local.length}；云端 top ${top.length}`);
+  console.log('匹配启发式：cloudId 精确 → 规范名（含 dh/dk/lock 缩写展开）→ 核心卡重叠≥3；');
+  console.log('云端 slug 与人写 en 名口径不同仍可能漏配——「疑似过期」只是核对线索，不是结论。');
+  console.log(
+    '建议人工合并草稿时把 cloud.archetypeId 一并写入正式条目的 cloudId 字段，下次即可精确对账。',
+  );
+  console.log(`本地条目 ${local.length}；云端 top ${top.length}（${FORMAT}/${RANK}/${TIME}）`);
+  if (detailFailures.length) {
+    console.log(`\n明细拉取失败（草稿中对应条目 coreCards 为空，勿据此判断）：`);
+    for (const n of detailFailures) console.log(`  ! ${n}`);
+  }
   if (report.likelyStale.length) {
     console.log(`\n疑似过期（云端 top 中找不到同名）：`);
     for (const s of report.likelyStale) console.log(`  - ${s.id}（${s.nameEn ?? '无 en 名'}）`);

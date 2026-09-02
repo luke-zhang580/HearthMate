@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # push 仅 master：避免 PR 分支 push+PR 双跑；打包作业也只在 master 前进时执行。
+  # 私有仓库下 Actions 分钟计费（windows 2x），触发面收敛是免费额度成立的前提。
   push:
+    branches: [master]
   pull_request:
 
 jobs:
@@ -31,6 +34,7 @@ jobs:
 
   package:
     needs: test
+    if: github.event_name == 'push'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -166,6 +170,7 @@ jobs:
         with:
           name: hearthmate-windows
           if-no-files-found: error
+          retention-days: 7
           path: |
             release/*.exe
             release/win-unpacked/**

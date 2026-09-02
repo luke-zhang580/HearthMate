@@ -35,6 +35,7 @@
     "files": [
       "dist/**/*",
       "!dist/main/test{,/**/*}",
+      "!data/archetypes.draft.json",
       "!**/*.map",
       "!node_modules/**/*.ts",
       "locales/**/*",

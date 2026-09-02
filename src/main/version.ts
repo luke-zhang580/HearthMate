@@ -1,3 +1,5 @@
+import { HttpStatusError } from './fetchSafe';
+
 /**
  * 发行版本比较（无 electron 依赖，便于单测）。
  * 只认 major.minor.patch，可选 v 前缀与 -pre 标识；解析失败视为不更新。
@@ -122,6 +124,8 @@ export async function runGithubUpdateCheck(opts: {
     });
     return { available: newerReleaseTag(githubReleaseTagName(data), opts.localVersion) };
   } catch (err) {
+    // 404 = 仓库尚无发行版（或仓库私有）：不算失败，不给用户报「更新检查失败」
+    if (err instanceof HttpStatusError && err.status === 404) return {};
     return { error: updateCheckErrorMessage(err) };
   }
 }

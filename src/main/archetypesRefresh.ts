@@ -111,11 +111,42 @@ export function normalizeArchetypeName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '');
 }
 
+/**
+ * 比对用规范名：在归一化之上做常见缩写展开与噪声词剔除
+ * （dh→demonhunter、dk→deathknight、词尾 lock→warlock、xl 前缀去掉）。
+ * 展开表宁少勿滥——错误合并比漏配更糟，漏配还有 cloudId 与核心卡重叠兜底。
+ */
+export function canonicalArchetypeName(name: string): string {
+  const raw = name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 0 && t !== 'xl');
+  // 相邻词合并成职业单 token（death knight / demon hunter 两种写法归一）
+  const tokens: string[] = [];
+  for (const t of raw) {
+    const prev = tokens[tokens.length - 1];
+    if ((prev === 'death' && t === 'knight') || (prev === 'demon' && t === 'hunter')) {
+      tokens[tokens.length - 1] = prev + t;
+    } else tokens.push(t);
+  }
+  const out: string[] = [];
+  for (const t of tokens) {
+    if (t === 'dh') out.push('demonhunter');
+    else if (t === 'dk') out.push('deathknight');
+    else if (t !== 'warlock' && t.length > 4 && t.endsWith('lock'))
+      out.push(t.slice(0, -4), 'warlock');
+    else out.push(t);
+  }
+  return out.sort().join('');
+}
+
 export interface LocalArchetypeLite {
   id: string;
   klass?: string;
   nameEn?: string;
   coreCards: string[];
+  /** 云端原型 id（人工从草稿的 cloud.archetypeId 合并入正式文件后可稳定对账） */
+  cloudId?: number;
 }
 
 /** 从 data/archetypes.json 的 JSON 值提取对账所需字段（结构错误的条目跳过）。 */
@@ -141,11 +172,15 @@ export function localArchetypesLite(json: unknown): LocalArchetypeLite[] {
           cores.push((c as { id: string }).id);
       }
     }
+    const cloudIdRaw = (a as { cloudId?: unknown }).cloudId;
     out.push({
       id: row.id,
       klass: typeof row.klass === 'string' ? row.klass : undefined,
       nameEn: typeof row.name?.en === 'string' ? row.name.en : undefined,
       coreCards: cores,
+      ...(typeof cloudIdRaw === 'number' && Number.isFinite(cloudIdRaw)
+        ? { cloudId: cloudIdRaw }
+        : {}),
     });
   }
   return out;
@@ -160,20 +195,42 @@ export interface ArchetypeDiffReport {
   unknownCoreCards: { archetypeId: string; cardId: string }[];
 }
 
+/**
+ * 三级匹配：cloudId 精确 → 规范名（含缩写展开）→ 核心卡重叠（≥3 张）。
+ * 名字启发式有已知局限（云端 slug 与人写 en 名口径不同），报告只作人工核对线索。
+ */
 export function diffArchetypes(
   local: readonly LocalArchetypeLite[],
   cloudTop: readonly CloudArchetypeRow[],
   cardExists: (id: string) => boolean,
+  cloudCoreIds?: ReadonlyMap<number, readonly string[]>,
 ): ArchetypeDiffReport {
-  const cloudNames = new Set(cloudTop.map((c) => normalizeArchetypeName(c.name)));
-  const localNames = new Set(
-    local.map((l) => normalizeArchetypeName(l.nameEn ?? '')).filter((s) => s.length > 0),
-  );
-  const likelyStale = local
-    .filter((l) => !l.nameEn || !cloudNames.has(normalizeArchetypeName(l.nameEn)))
-    .map((l) => ({ id: l.id, nameEn: l.nameEn }));
+  const cloudById = new Map(cloudTop.map((c) => [c.id, c]));
+  const cloudByName = new Map(cloudTop.map((c) => [canonicalArchetypeName(c.name), c]));
+  const overlapMatch = (l: LocalArchetypeLite): CloudArchetypeRow | undefined => {
+    if (!cloudCoreIds || l.coreCards.length === 0) return undefined;
+    for (const c of cloudTop) {
+      const ids = cloudCoreIds.get(c.id);
+      if (!ids || ids.length === 0) continue;
+      const set = new Set(ids);
+      let n = 0;
+      for (const cardId of l.coreCards) if (set.has(cardId)) n++;
+      if (n >= 3) return c;
+    }
+    return undefined;
+  };
+  const matchedCloudIds = new Set<number>();
+  const likelyStale: { id: string; nameEn?: string }[] = [];
+  for (const l of local) {
+    const hit =
+      (l.cloudId != null ? cloudById.get(l.cloudId) : undefined) ??
+      (l.nameEn ? cloudByName.get(canonicalArchetypeName(l.nameEn)) : undefined) ??
+      overlapMatch(l);
+    if (hit) matchedCloudIds.add(hit.id);
+    else likelyStale.push({ id: l.id, nameEn: l.nameEn });
+  }
   const missingLocally = cloudTop
-    .filter((c) => !localNames.has(normalizeArchetypeName(c.name)))
+    .filter((c) => !matchedCloudIds.has(c.id))
     .map((c) => ({ cloudId: c.id, name: c.name, totalGames: c.totalGames }));
   const unknownCoreCards: { archetypeId: string; cardId: string }[] = [];
   for (const l of local) {
