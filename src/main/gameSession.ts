@@ -221,7 +221,6 @@ export interface BgSession {
   bgQuestRewardEids: Map<number, { pid: number; cardId: string }>;
 }
 
-
 export function emptyConstructedSession(): ConstructedSession {
   return {
     myPlayerId: 0,
