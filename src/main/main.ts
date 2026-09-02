@@ -269,8 +269,8 @@ if (smokeShouldNoteRenderer(SMOKE)) {
   });
 }
 
-/** 填 owner/repo 后生效（如 yourname/hearthmate）；为空则跳过更新检查 */
-const UPDATE_REPO = '';
+/** 更新检查源（GitHub releases/latest）；置空则跳过更新检查 */
+const UPDATE_REPO = 'luke-zhang580/HearthMate';
 
 /** 更新检查响应上限：releases/latest 正常几 KB，2MB 已含超长 release notes 余量（P3-27） */
 const UPDATE_CHECK_MAX_BYTES = 2 * 1024 * 1024;
