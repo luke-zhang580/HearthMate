@@ -112,6 +112,8 @@ test('main.ts 进程级兜底：unhandledRejection / uncaughtException 必须挂
 test('超几何双实现防漂移锁：main holdChance ↔ renderer overlayMath 数值平价', () => {
   // renderer 不能 import main（见 overlayMath stripCoreVanPrefix 注释），两份实现
   // 只能靠此锁保持同口径：从两侧源码提取纯函数，网格比对输出，改一边不同步即红。
+  // 注意：提取后仅剥 `: number` 标注再求值——若两函数将来引入其它 TS 语法
+  // （泛型/断言/接口参数），先红的会是这里的提取器而非平价本身。
   const pick = (src: string, name: string): ((...a: number[]) => number) => {
     const m = src.match(new RegExp(`export function ${name}[\\s\\S]*?\\n}`));
     assert.ok(m, `${name} 未找到`);

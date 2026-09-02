@@ -6,7 +6,8 @@
  * 都会随部署机器漂移。这里固定用 zh 定序（Han 按拼音，拉丁字母仍是字母序，
  * 对英文卡名无感知差异），与 trackerBg bgTriplesNear 既有的 'zh' 口径一致。
  */
-const collator = new Intl.Collator('zh-Hans-CN');
+// 数组形式自带回退：个别 ICU 数据不全的运行环境解析不了完整 tag 时退到 'zh'。
+const collator = new Intl.Collator(['zh-Hans-CN', 'zh']);
 
 export function compareCardName(a: string, b: string): number {
   return collator.compare(a, b);

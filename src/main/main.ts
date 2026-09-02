@@ -1282,12 +1282,26 @@ initMainShell({
 });
 
 // 进程级兜底：侧车/OBS/Twitch/云统计等常驻异步链路的漏网异常不放倒主进程
-// （Node ≥15 未处理的 rejection 默认终止进程）。持久层全部原子写+WAL，
-// 续命不会扩大数据损伤；对局中崩掉悬浮层的代价高于带伤运行，只记日志取证。
+// （Node ≥15 未处理的 rejection 默认终止进程）。smoke 模式不兜底——smoke 的
+// 职责就是让崩溃显形。持久层全部原子写+WAL，续命不扩大落盘数据损伤；但
+// uncaughtException 续命时 Tracker 内存态可能已半更新（REVIEW-2026-09-02 D7：
+// 续命 vs 退出待裁决，当前默认续命只记日志）。
 process.on('unhandledRejection', (reason) => {
+  if (SMOKE) {
+    console.log('SMOKE_FAIL unhandled-rejection');
+    console.error(reason);
+    app.exit(1);
+    return;
+  }
   console.warn('[process] unhandledRejection:', reason);
 });
 process.on('uncaughtException', (err) => {
+  if (SMOKE) {
+    console.log('SMOKE_FAIL uncaught-exception');
+    console.error(err);
+    app.exit(1);
+    return;
+  }
   console.error('[process] uncaughtException:', err);
 });
 
