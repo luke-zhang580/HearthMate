@@ -591,14 +591,18 @@ export class BgOps {
   /**
    * D5：按 pid 组装模拟增强输入（英雄技能/任务奖励/手牌/血宝石），全部日志来源。
    * 任一项读不到就缺省——buildPlayer 对缺省项零改动，维持既有 fail-close。
-   * 手牌仅我方可见；随从用卡库基础身材（手牌内 buff 日志不可见，宁缺勿猜增益）。
+   * 手牌仅我方可见；随从用卡库基础身材（手牌内 buff 日志不可见，宁缺勿猜增益）；
+   * 卡库查不到 id 的手牌会被静默丢弃，引擎看到的手牌数可能偏少。
    */
   bgSimExtrasFor(pid: number, withHand: boolean): SimSideExtras | undefined {
     if (!pid) return undefined;
     const out: SimSideExtras = {};
     const hp = this.bg.bgHeroPowerByPid.get(pid);
     if (hp) {
-      out.heroPower = { cardId: hp.cardId, used: (this.cs.heroPowerUsed.get(pid) ?? 0) > 0 };
+      // used=「本回合已用」（引擎在战斗中随从死亡路径会消费它，如 HP_053）；
+      // 取 HERO_POWER 实体 EXHAUSTED tag 的镜像，绝不可用本局累计次数——
+      // 累计>0 会让引擎每场战斗都当「已用」凭空触发效果。tag 缺失时 false（安全向）。
+      out.heroPower = { cardId: hp.cardId, used: hp.exhausted === true };
     }
     const quests = this.bgQuestRewardsForPid(pid);
     if (quests.length) out.questRewards = quests;

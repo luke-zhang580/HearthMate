@@ -311,6 +311,16 @@ export class CsOps {
           applyBaconSubsetTag(this.bg.bgAvailableRaces, ev.tag, ev.value);
           break;
         }
+        if (ev.tag === 'EXHAUSTED') {
+          // D5：镜像英雄技能「本回合已用」（解析器只对 HERO_POWER 实体转发本 tag）
+          for (const hp of this.bg.bgHeroPowerByPid.values()) {
+            if (hp.entityId === ev.entityId) {
+              hp.exhausted = ev.value > 0;
+              break;
+            }
+          }
+          break;
+        }
         if (ev.tag === 'ZONE_POSITION') {
           if (this.bg.bgMode) {
             if (ev.value > 0) this.bg.bgPlayPos.set(ev.entityId, ev.value);

@@ -1109,6 +1109,12 @@ export class PowerLogParser {
         this.emitCombatTag(e, tag, value);
         break;
       }
+      case 'EXHAUSTED': {
+        // 战棋英雄技能「本回合已用」信号（D5）：仅 HERO_POWER 实体需要转发；
+        // 游戏在回合开始自行把该 tag 复位为 0，下游镜像即自动复位。
+        if ((e.tags.get('CARDTYPE') ?? '') === 'HERO_POWER') this.emitEntityTag(e, tag, value);
+        break;
+      }
       case 'HEALTH':
       case 'ARMOR':
       case 'ATK':

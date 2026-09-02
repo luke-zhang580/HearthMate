@@ -206,18 +206,32 @@ export function diffArchetypes(
   cloudCoreIds?: ReadonlyMap<number, readonly string[]>,
 ): ArchetypeDiffReport {
   const cloudById = new Map(cloudTop.map((c) => [c.id, c]));
-  const cloudByName = new Map(cloudTop.map((c) => [canonicalArchetypeName(c.name), c]));
+  // 规范名碰撞时保留样本量更大的一个（cloudTop 已按 totalGames 降序），不静默覆盖
+  const cloudByName = new Map<string, CloudArchetypeRow>();
+  for (const c of cloudTop) {
+    const key = canonicalArchetypeName(c.name);
+    if (!cloudByName.has(key)) cloudByName.set(key, c);
+  }
+  // 重叠兜底取「最大重叠」且要求与次优拉开 ≥2 张差距——同职业两套牌共享
+  // 三张泛用卡时宁可漏配也不错并（错误合并比漏配更糟）
   const overlapMatch = (l: LocalArchetypeLite): CloudArchetypeRow | undefined => {
     if (!cloudCoreIds || l.coreCards.length === 0) return undefined;
+    let best: CloudArchetypeRow | undefined;
+    let bestN = 0;
+    let secondN = 0;
     for (const c of cloudTop) {
       const ids = cloudCoreIds.get(c.id);
       if (!ids || ids.length === 0) continue;
       const set = new Set(ids);
       let n = 0;
       for (const cardId of l.coreCards) if (set.has(cardId)) n++;
-      if (n >= 3) return c;
+      if (n > bestN) {
+        secondN = bestN;
+        bestN = n;
+        best = c;
+      } else if (n > secondN) secondN = n;
     }
-    return undefined;
+    return bestN >= 3 && bestN - secondN >= 2 ? best : undefined;
   };
   const matchedCloudIds = new Set<number>();
   const likelyStale: { id: string; nameEn?: string }[] = [];

@@ -191,6 +191,33 @@ test('tracker: bgSimExtrasFor 组装英雄技能与手牌（卡库基础身材�
   const mine = tracker.bgOps.bgSimExtrasFor(1, true)!;
   assert.equal(mine.heroPower?.cardId, 'TB_HeroPower_Mine');
   assert.equal(mine.heroPower?.used, false);
+  // used=「本回合已用」：只认 HERO_POWER 实体的 EXHAUSTED 镜像。
+  // 本局累计次数（NUM_TIMES_HERO_POWER_USED_THIS_GAME）>0 不得置 used——
+  // 引擎战斗内会消费 used，累计语义会让效果每场凭空触发。
+  tracker.feedPower(
+    [P('TAG_CHANGE Entity=2 tag=NUM_TIMES_HERO_POWER_USED_THIS_GAME value=3')],
+    false,
+  );
+  assert.equal(tracker.bgOps.bgSimExtrasFor(1, true)!.heroPower?.used, false);
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN id=20 zone=PLAY zonePos=0 cardId=TB_HeroPower_Mine player=1] tag=EXHAUSTED value=1',
+      ),
+    ],
+    false,
+  );
+  assert.equal(tracker.bgOps.bgSimExtrasFor(1, true)!.heroPower?.used, true);
+  // 游戏回合开始把 EXHAUSTED 复位为 0 → 镜像自动跟随
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN id=20 zone=PLAY zonePos=0 cardId=TB_HeroPower_Mine player=1] tag=EXHAUSTED value=0',
+      ),
+    ],
+    false,
+  );
+  assert.equal(tracker.bgOps.bgSimExtrasFor(1, true)!.heroPower?.used, false);
   assert.equal(mine.hand?.length, 1);
   assert.deepEqual(mine.hand![0], { cardId: 'BGM_HAND', atk: 4, health: 5, techLevel: 2 });
   // withHand=false（对手/队友）不带手牌

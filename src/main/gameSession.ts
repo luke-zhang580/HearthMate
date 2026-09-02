@@ -215,8 +215,9 @@ export interface BgSession {
   bgBloodGemHealth: Map<number, number>;
   bgHpCurve: { turn: number; mine: number; opp?: number }[];
   bgShop: Map<number, { cardId: string; name: string; cost: number }>;
-  /** pid → 当前英雄技能（HERO_POWER 实体进 PLAY 即记，换英雄自然覆盖；D5 模拟输入） */
-  bgHeroPowerByPid: Map<number, { cardId: string; entityId: number }>;
+  /** pid → 当前英雄技能（HERO_POWER 实体进 PLAY 即记，换英雄自然覆盖；D5 模拟输入）。
+   * exhausted 镜像该实体的 EXHAUSTED tag=「本回合已用」；tag 从未到达时缺省 → used=false（安全向） */
+  bgHeroPowerByPid: Map<number, { cardId: string; entityId: number; exhausted?: boolean }>;
   /** 任务奖励实体（BATTLEGROUND_QUEST_REWARD 进 PLAY）；按 eid 键便于离场清理（D5） */
   bgQuestRewardEids: Map<number, { pid: number; cardId: string }>;
 }
