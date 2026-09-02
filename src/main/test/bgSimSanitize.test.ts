@@ -1,7 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { simulateBattle } from '../bgSim';
-import { MAX_SIM_BOARD_SIZE, MAX_SIM_STAT, MAX_SIM_ENCHANTS, parseSimBattlePayload, sanitizeSimBoard, sanitizeSimEnchantCardIds, sanitizeSimHealth, sanitizeSimHeroId, sanitizeSimIterations, sanitizeSimPositiveInt, sanitizeSimValidTribes, sanitizeSimAvailableRaces, sanitizeSimAnomalies, simBoardHasMegaWindfury, simDamageCapKnown, simKnownHealth, simProAllowed, simProResultReady, boardToSimPayload } from '../bgSimSanitize';
+import {
+  MAX_SIM_BOARD_SIZE,
+  MAX_SIM_STAT,
+  MAX_SIM_ENCHANTS,
+  parseSimBattlePayload,
+  sanitizeSimBoard,
+  sanitizeSimEnchantCardIds,
+  sanitizeSimHealth,
+  sanitizeSimHeroId,
+  sanitizeSimIterations,
+  sanitizeSimPositiveInt,
+  sanitizeSimValidTribes,
+  sanitizeSimAvailableRaces,
+  sanitizeSimAnomalies,
+  simBoardHasMegaWindfury,
+  simDamageCapKnown,
+  simKnownHealth,
+  simProAllowed,
+  simProResultReady,
+  boardToSimPayload,
+} from '../bgSimSanitize';
 
 const SEED = 1;
 
@@ -33,7 +53,9 @@ test('sanitizeSimBoard: 全部关键词经净化后保留（含 venomous）', ()
   assert.equal(m.megaWindfury, true);
   assert.equal(m.cost, 3);
   assert.equal(m.techLevel, 4);
-  const mapped = boardToSimPayload([{ cardId: 'X', atk: undefined, health: 2, cleave: true, megaWindfury: true }]);
+  const mapped = boardToSimPayload([
+    { cardId: 'X', atk: undefined, health: 2, cleave: true, megaWindfury: true },
+  ]);
   assert.equal(mapped[0].atk, 0);
   assert.equal(mapped[0].health, 2);
   assert.equal(mapped[0].cleave, true);
@@ -123,7 +145,11 @@ test('parseSimBattlePayload：非对象当空盘；字段钳制', () => {
 test('sanitizeSimValidTribes / availableRaces：合法通过、超限截断、类型错误拒绝', () => {
   assert.deepEqual(sanitizeSimValidTribes([14, 20, 14]), [14, 20]);
   assert.deepEqual(sanitizeSimValidTribes(['17', 23]), [17, 23]);
-  assert.equal(sanitizeSimValidTribes([6, 1, -14, 1.5, 'nope']), undefined, '非酒馆 Race 丢弃后为空');
+  assert.equal(
+    sanitizeSimValidTribes([6, 1, -14, 1.5, 'nope']),
+    undefined,
+    '非酒馆 Race 丢弃后为空',
+  );
   assert.equal(sanitizeSimValidTribes(null), undefined);
   assert.equal(sanitizeSimValidTribes({}), undefined);
   const tooMany = [11, 14, 15, 17, 18, 20, 23, 24, 43, 92, 99];
@@ -139,7 +165,10 @@ test('sanitizeSimValidTribes / availableRaces：合法通过、超限截断、�
 });
 
 test('sanitizeSimEnchantCardIds / sanitizeSimBoard：附魔白名单', () => {
-  assert.deepEqual(sanitizeSimEnchantCardIds(['BG21_000e', 'BG31_176e']), ['BG21_000e', 'BG31_176e']);
+  assert.deepEqual(sanitizeSimEnchantCardIds(['BG21_000e', 'BG31_176e']), [
+    'BG21_000e',
+    'BG31_176e',
+  ]);
   assert.equal(sanitizeSimEnchantCardIds([1, null, {}]), undefined);
   assert.equal(sanitizeSimEnchantCardIds('BG21_000e'), undefined);
   const nine = Array.from({ length: 9 }, (_, i) => `E${i}`);

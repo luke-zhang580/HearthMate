@@ -735,8 +735,12 @@ export function mergeBgHeroCloudStats<T extends { heroCardId: string }>(
       cloudN: st.n,
       cloudAvgPlace: st.avgPlace,
       // 缺分布时不透出 0，渲染端用 `??` / 有限数判断即可隐藏，避免插值出「0%」
-      ...(st.top4 != null && Number.isFinite(st.top4) ? { top4Pct: st.top4, cloudTop4: st.top4 } : {}),
-      ...(st.top1 != null && Number.isFinite(st.top1) ? { top1Pct: st.top1, cloudTop1: st.top1 } : {}),
+      ...(st.top4 != null && Number.isFinite(st.top4)
+        ? { top4Pct: st.top4, cloudTop4: st.top4 }
+        : {}),
+      ...(st.top1 != null && Number.isFinite(st.top1)
+        ? { top1Pct: st.top1, cloudTop1: st.top1 }
+        : {}),
     };
   });
 }
@@ -1058,9 +1062,7 @@ export interface LoadedEndpoint {
 }
 
 /** 已有源自报时间取最早；缺报端点不否决（构筑明细通常无 lastUpdated）。 */
-export function earliestSourceUpdatedAt(
-  ...times: Array<number | undefined>
-): number | undefined {
+export function earliestSourceUpdatedAt(...times: Array<number | undefined>): number | undefined {
   let min: number | undefined;
   for (const t of times) {
     if (t != null && Number.isFinite(t) && t > 0 && (min === undefined || t < min)) min = t;

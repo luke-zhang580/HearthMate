@@ -26,7 +26,11 @@ export function tOr(key: string, fallback: string): string {
 }
 
 /** fmt() 变体：key 缺失时用回退模板做占位替换 */
-export function fmtOr(key: string, fallback: string, vars: Record<string, string | number>): string {
+export function fmtOr(
+  key: string,
+  fallback: string,
+  vars: Record<string, string | number>,
+): string {
   let s = currentState()?.i18n[key] ?? fallback;
   for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s;
@@ -47,7 +51,11 @@ export function isArenaGameType(gt?: string): boolean {
 }
 
 /** 卡组名展示：竞技场/地下竞技场无名字时用模式名兜底（与 overlayCounters.overlayDeckDisplayName 同口径） */
-export function displayDeckName(name: string | undefined | null, gameType?: string, emptyFallback = ''): string {
+export function displayDeckName(
+  name: string | undefined | null,
+  gameType?: string,
+  emptyFallback = '',
+): string {
   const trimmed = (name ?? '').trim();
   if (trimmed) return trimmed;
   // isArenaGameType 为真时 gameType 必有值，两窗口的 tEnum 空值回退差异在此不生效

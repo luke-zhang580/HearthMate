@@ -1791,7 +1791,9 @@ body.solo-panel .resize-grip {
 .hand-marks-arc .hand-chip-arc:hover {
   z-index: 20 !important;
   border-color: #cfe0f5;
-  box-shadow: 0 0 0 1px rgba(207, 224, 245, 0.35), 0 4px 12px rgba(0, 0, 0, 0.55);
+  box-shadow:
+    0 0 0 1px rgba(207, 224, 245, 0.35),
+    0 4px 12px rgba(0, 0, 0, 0.55);
 }
 
 .hand-marks-arc .hand-chip-arc .chip-label {

@@ -15,11 +15,17 @@ test('discover helpers：只展示 GENERAL 且有候选', () => {
   assert.equal(discoverIsGeneral('MULLIGAN'), false);
   assert.equal(discoverShouldShow(null, true), false);
   assert.equal(
-    discoverShouldShow({ id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] }, true),
+    discoverShouldShow(
+      { id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] },
+      true,
+    ),
     true,
   );
   assert.equal(
-    discoverShouldShow({ id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] }, false),
+    discoverShouldShow(
+      { id: 1, choiceType: 'GENERAL', cards: [{ entityId: 1, cardId: 'X' }] },
+      false,
+    ),
     false,
   );
 });
@@ -142,11 +148,7 @@ test('powerLog：新 choice head 跨批次到达时发清除，不重发旧快�
     ),
   );
   const afterB = evs.filter((e) => e.type === 'discover' || e.type === 'discoverEnd');
-  assert.equal(
-    afterB.filter((e) => e.type === 'discover').length,
-    0,
-    '新 head 不得重发 A 的快照',
-  );
+  assert.equal(afterB.filter((e) => e.type === 'discover').length, 0, '新 head 不得重发 A 的快照');
   assert.equal(afterB.length, 1);
   assert.equal(afterB[0]?.type, 'discoverEnd');
   assert.equal(afterB[0]?.choiceId, 3);

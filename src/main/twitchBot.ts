@@ -24,7 +24,11 @@ export function parseIrcLine(line: string): IrcParseResult {
   const notice = raw.match(/^:\S+ NOTICE \* :(.+)$/i);
   if (notice) {
     const message = notice[1].trim();
-    if (/login (authentication failed|unsuccessful)|improperly formatted auth|invalid nick/i.test(message)) {
+    if (
+      /login (authentication failed|unsuccessful)|improperly formatted auth|invalid nick/i.test(
+        message,
+      )
+    ) {
       return { type: 'authfail', message };
     }
     return { type: 'other' };
@@ -63,7 +67,11 @@ const HOST = 'irc.chat.twitch.tv';
 const PORT = 6697;
 
 /** 把 chunk 拼进行缓冲并切出完整行；超长无换行时丢弃残余 */
-export function takeIrcLines(buf: string, chunk: string, maxBuf = MAX_IRC_BUF): { buf: string; lines: string[] } {
+export function takeIrcLines(
+  buf: string,
+  chunk: string,
+  maxBuf = MAX_IRC_BUF,
+): { buf: string; lines: string[] } {
   const parts = (buf + chunk).split('\n');
   let rest = parts.pop() ?? '';
   if (rest.length > maxBuf) rest = '';
@@ -195,7 +203,13 @@ export class TwitchBot {
       this.stop();
       return;
     }
-    if (this.wantRun && this.channel === ch && this.oauth === token && this.nick === nk && this.socket) {
+    if (
+      this.wantRun &&
+      this.channel === ch &&
+      this.oauth === token &&
+      this.nick === nk &&
+      this.socket
+    ) {
       return; // 配置未变且已在跑
     }
     this.stop();

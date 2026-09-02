@@ -88,9 +88,7 @@ function sanitizeArenaRun(raw: unknown): ArenaRun | null {
         }
       : {}),
     startTs,
-    ...(typeof value.heroCardId === 'string'
-      ? { heroCardId: value.heroCardId.slice(0, 128) }
-      : {}),
+    ...(typeof value.heroCardId === 'string' ? { heroCardId: value.heroCardId.slice(0, 128) } : {}),
     picks,
     ...(deck ? { deck } : {}),
     ...(value.redrafting === true ? { redrafting: true } : {}),
@@ -672,9 +670,7 @@ export class ArenaStore {
     }
     // mode 与 contains 按日志顺序对应；连续延迟快照必须逐个消费，不能让后者覆盖前者。
     const pendingRunId = this.modeRunIds.shift();
-    const run = pendingRunId
-      ? this.runs.find((item) => item.id === pendingRunId)
-      : this.current();
+    const run = pendingRunId ? this.runs.find((item) => item.id === pendingRunId) : this.current();
     if (!run) return;
     run.done = true;
     this.persist();

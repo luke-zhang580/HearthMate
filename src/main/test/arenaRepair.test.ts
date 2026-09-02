@@ -87,9 +87,10 @@ test('repairArenaStoreFromLogs：扫描会话目录', () => {
   fs.mkdirSync(session);
   fs.writeFileSync(
     path.join(session, 'Arena.log'),
-    [L('DraftManager.OnBegin - Got new draft deck with ID: 7'), L('Client chooses: 火球术 (CS2_029)')].join(
-      '\n',
-    ),
+    [
+      L('DraftManager.OnBegin - Got new draft deck with ID: 7'),
+      L('Client chooses: 火球术 (CS2_029)'),
+    ].join('\n'),
     'utf8',
   );
   const store = new ArenaStore(path.join(root, 'arena.json'), { persistDebounceMs: 0 });
@@ -123,7 +124,11 @@ test('repairArenaFromLogs：缺日志 skipped；读失败 failed 并 warn 一次
     assert.equal(counts.failed, 1);
     assert.equal(counts.ok, 0);
     assert.equal(repairArenaStoreFromLogs(store, root), 0);
-    assert.equal(warns.filter((w) => w.includes('[arenaRepair]')).length, 1, '首个异常只 warn 一次');
+    assert.equal(
+      warns.filter((w) => w.includes('[arenaRepair]')).length,
+      1,
+      '首个异常只 warn 一次',
+    );
     assert.ok(warns[0]!.includes(path.join(blocked, 'Arena.log')));
     store.dispose();
 

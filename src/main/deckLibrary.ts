@@ -47,9 +47,7 @@ function sanitizeSavedDeck(raw: unknown): SavedDeck | null {
   const createdAt =
     typeof v.createdAt === 'number' && Number.isFinite(v.createdAt) ? v.createdAt : now;
   const updatedAt =
-    typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt)
-      ? v.updatedAt
-      : createdAt;
+    typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt) ? v.updatedAt : createdAt;
   return {
     id: v.id.slice(0, 128),
     name: v.name.slice(0, 500),

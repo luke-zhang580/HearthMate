@@ -7,12 +7,7 @@
  */
 
 import { t, fmt, artLocale } from './i18n.js';
-import {
-  hsArtTileUrl,
-  hsArtRenderUrl,
-  firestoneCardRenderUrl,
-  bindImgSrcFallback,
-} from './dom.js';
+import { hsArtTileUrl, hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
 import { rarityClass, premiumTier } from './cardRow.js';
 
 /** 弹窗一次最多展示的相关卡数量（弹窗不可滚动，超出部分以"还有 N 张"提示） */

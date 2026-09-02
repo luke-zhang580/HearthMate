@@ -68,10 +68,7 @@ test('bgSim: 风怒连续攻击两次', () => {
   // 若无风怒，打完一只后对手无攻，需下一轮再打，仍可能胜，但用「两只都有嘲讽且我方只有 1 血」区分：
   // 我方风怒 1/1 vs 两只 1 攻 1 血：第一次换血后我方死（无风怒）；有风怒则先手连打两下可能清场。
   const mine = [m({ cardId: 'WF', atk: 1, health: 1, windfury: true })];
-  const opp = [
-    m({ cardId: 'A', atk: 0, health: 1 }),
-    m({ cardId: 'B', atk: 0, health: 1 }),
-  ];
+  const opp = [m({ cardId: 'A', atk: 0, health: 1 }), m({ cardId: 'B', atk: 0, health: 1 })];
   // 随从少的一方后手；对手 2 只先手但 0 攻跳过 → 我方风怒连打两次清场
   const r = simulateBattle(mine, opp, 1, 1, 200, SEED);
   assert.equal(r.win, 200);
@@ -91,11 +88,7 @@ test('bgSim: VENOMOUS 只消费一次，不能按永久 POISONOUS 连杀', () =>
   const venomous = simulateBattle(board({ venomous: true }), opp, 1, 1, 50, SEED);
   assert.equal(venomous.win, 0, '首次穿盾伤害后毒性应失效，第二个高血目标不能被秒杀');
   assert.equal(venomous.loss, 0);
-  assert.equal(
-    (venomous.unknown ?? 0) + venomous.tie,
-    50,
-    '打不完大体格记平或截断，不得记胜',
-  );
+  assert.equal((venomous.unknown ?? 0) + venomous.tie, 50, '打不完大体格记平或截断，不得记胜');
 
   const poisonous = simulateBattle(board({ poisonous: true }), opp, 1, 1, 50, SEED);
   assert.equal(poisonous.win, 50, '永久剧毒的两次风怒仍可分别摧毁目标');
@@ -128,8 +121,20 @@ test('bgSim: 默认 iterations=2000 且结果可复现', () => {
   const b = simulateBattle(mine, opp, 3, 2, undefined, SEED);
   assert.equal(a.iterations, 2000);
   assert.deepEqual(
-    { win: a.win, tie: a.tie, loss: a.loss, avgDmgDealt: a.avgDmgDealt, avgDmgTaken: a.avgDmgTaken },
-    { win: b.win, tie: b.tie, loss: b.loss, avgDmgDealt: b.avgDmgDealt, avgDmgTaken: b.avgDmgTaken },
+    {
+      win: a.win,
+      tie: a.tie,
+      loss: a.loss,
+      avgDmgDealt: a.avgDmgDealt,
+      avgDmgTaken: a.avgDmgTaken,
+    },
+    {
+      win: b.win,
+      tie: b.tie,
+      loss: b.loss,
+      avgDmgDealt: b.avgDmgDealt,
+      avgDmgTaken: b.avgDmgTaken,
+    },
   );
   assert.equal(a.win + a.tie + a.loss, 2000);
 });

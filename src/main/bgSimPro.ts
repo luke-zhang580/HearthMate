@@ -331,9 +331,7 @@ export function buildBattleInfo(
       anomalies: [...new Set((ctx.anomalies ?? []).filter((id) => !!id))].slice(0, 4),
       // 可用部落：只在非空时写入。空数组与 undefined 在 CardsData.isValidTribe
       // 都是「全落」，但空数组易被误读成「无部落」，故保持缺省。
-      ...(ctx.validTribes && ctx.validTribes.length
-        ? { validTribes: [...ctx.validTribes] }
-        : {}),
+      ...(ctx.validTribes && ctx.validTribes.length ? { validTribes: [...ctx.validTribes] } : {}),
       ...(ctx.numberOfPlayersAlive != null
         ? { numberOfPlayersAlive: Math.max(1, ctx.numberOfPlayersAlive | 0) }
         : {}),
@@ -560,12 +558,15 @@ export function simulateBattleProRaced(
   if (!submitted) return Promise.resolve(null);
   return new Promise((resolve) => {
     let done = false;
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      expireJob(submitted.jobId);
-      resolve(null);
-    }, Math.max(1, timeoutMs | 0));
+    const timer = setTimeout(
+      () => {
+        if (done) return;
+        done = true;
+        expireJob(submitted.jobId);
+        resolve(null);
+      },
+      Math.max(1, timeoutMs | 0),
+    );
     timer.unref?.();
     void submitted.promise.then((r) => {
       clearTimeout(timer);
@@ -599,10 +600,7 @@ export async function ensureBgSimProCards(): Promise<boolean> {
     const all = cards.getCards();
     if (!all?.length) return false;
     // 原子写（内部会建目录）：防中途崩溃留下半截 JSON 毒化缓存
-    writeFileAtomic(
-      cachePath,
-      JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }),
-    );
+    writeFileAtomic(cachePath, JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }));
     return true;
   } catch (e) {
     console.warn('[bgSimPro] ensureBgSimProCards failed', e);

@@ -82,8 +82,7 @@ const RE_DRAFT_DECK_ID = /(?:Draft Deck ID|draft deck with ID)\s*[:=]?\s*([A-Za-
 /** 会话目录名中的日期（Hearthstone_YYYY_MM_DD_HH_MM_SS），锚点兜底 */
 const RE_SESSION_DIR_DATE = /(20\d{2})[_-](\d{2})[_-](\d{2})/;
 /** 完整会话起始：Hearthstone_YYYY_MM_DD_HH_MM_SS */
-const RE_SESSION_DIR_START =
-  /Hearthstone_(20\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})/;
+const RE_SESSION_DIR_START = /Hearthstone_(20\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})/;
 /** 行内时间比上一行回退超过该阈值才视为跨日，避免秒级乱序误加一天 */
 const CATCHUP_DAY_ROLLBACK_MS = 60 * 60 * 1000;
 

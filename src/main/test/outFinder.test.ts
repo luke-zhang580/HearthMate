@@ -10,7 +10,13 @@ const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -24,7 +30,9 @@ function playFromHand(id: number, cardId: string, name: string): string[] {
     P(
       `BLOCK_START BlockType=PLAY Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
     ),
-    P(`TAG_CHANGE Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] tag=ZONE value=PLAY `),
+    P(
+      `TAG_CHANGE Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] tag=ZONE value=PLAY `,
+    ),
     P('BLOCK_END'),
   ];
 }
@@ -35,7 +43,9 @@ function playOppFromHand(id: number, cardId: string, name: string, cardType = 'S
     P(
       `BLOCK_START BlockType=PLAY Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=2] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
     ),
-    P(`TAG_CHANGE Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=2] tag=ZONE value=PLAY `),
+    P(
+      `TAG_CHANGE Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=2] tag=ZONE value=PLAY `,
+    ),
     P('BLOCK_END'),
   ];
 }
@@ -93,7 +103,14 @@ function makeDb(): CardsDb {
     card({ id: 'HERO_04', dbfId: 930, name: 'Valeera', cost: 0, type: 'HERO', cardClass: 'ROGUE' }),
     card({ id: 'HERO_05', dbfId: 671, name: 'Uther', cost: 0, type: 'HERO', cardClass: 'PALADIN' }),
     card({ id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' }),
-    card({ id: 'HERO_10', dbfId: 56550, name: 'Illidan', cost: 0, type: 'HERO', cardClass: 'DEMONHUNTER' }),
+    card({
+      id: 'HERO_10',
+      dbfId: 56550,
+      name: 'Illidan',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'DEMONHUNTER',
+    }),
     card({
       id: 'UNG_072',
       dbfId: 41243,
@@ -750,13 +767,28 @@ test('cardMatchesGenPool: 缺职业不猜；无 cardClass 不进池', () => {
   const taunt = { type: 'MINION' as const, cost: 2, mechanics: ['TAUNT'], cardClass: 'NEUTRAL' };
   assert.equal(cardMatchesGenPool(taunt, { type: 'MINION', mechanic: 'TAUNT' }), false);
   assert.equal(cardMatchesGenPool(taunt, { type: 'MINION', mechanic: 'TAUNT' }, 'ROGUE'), true);
-  assert.equal(cardMatchesGenPool({ type: 'MINION', cost: 2, mechanics: ['TAUNT'] }, { type: 'MINION', mechanic: 'TAUNT' }, 'ROGUE'), false);
   assert.equal(
-    cardMatchesGenPool({ type: 'MINION', cost: 2, mechanics: ['TAUNT'], cardClass: 'MAGE' }, { type: 'MINION', mechanic: 'TAUNT' }, 'ROGUE'),
+    cardMatchesGenPool(
+      { type: 'MINION', cost: 2, mechanics: ['TAUNT'] },
+      { type: 'MINION', mechanic: 'TAUNT' },
+      'ROGUE',
+    ),
     false,
   );
   assert.equal(
-    cardMatchesGenPool({ type: 'MINION', cost: 2, mechanics: ['TAUNT'], cardClass: 'MAGE' }, { type: 'MINION', mechanic: 'TAUNT', anyClass: true }, 'ROGUE'),
+    cardMatchesGenPool(
+      { type: 'MINION', cost: 2, mechanics: ['TAUNT'], cardClass: 'MAGE' },
+      { type: 'MINION', mechanic: 'TAUNT' },
+      'ROGUE',
+    ),
+    false,
+  );
+  assert.equal(
+    cardMatchesGenPool(
+      { type: 'MINION', cost: 2, mechanics: ['TAUNT'], cardClass: 'MAGE' },
+      { type: 'MINION', mechanic: 'TAUNT', anyClass: true },
+      'ROGUE',
+    ),
     true,
   );
 });
@@ -783,19 +815,40 @@ test('cardMatchesGenPool: classOnly 不含中立；rarity / cost 精确匹配', 
   assert.equal(cardMatchesGenPool(neuSpell, filter, 'MAGE'), false);
   assert.equal(cardMatchesGenPool(mageSpell, filter), false);
   assert.equal(
-    cardMatchesGenPool({ type: 'MINION', cost: 3, cardClass: 'NEUTRAL', rarity: 'LEGENDARY' }, { type: 'MINION', rarity: 'LEGENDARY', anyClass: true }),
+    cardMatchesGenPool(
+      { type: 'MINION', cost: 3, cardClass: 'NEUTRAL', rarity: 'LEGENDARY' },
+      { type: 'MINION', rarity: 'LEGENDARY', anyClass: true },
+    ),
     true,
   );
   assert.equal(
-    cardMatchesGenPool({ type: 'MINION', cost: 3, cardClass: 'NEUTRAL', rarity: 'RARE' }, { type: 'MINION', rarity: 'LEGENDARY', anyClass: true }),
+    cardMatchesGenPool(
+      { type: 'MINION', cost: 3, cardClass: 'NEUTRAL', rarity: 'RARE' },
+      { type: 'MINION', rarity: 'LEGENDARY', anyClass: true },
+    ),
     false,
   );
-  assert.equal(cardMatchesGenPool({ type: 'SPELL', cost: 3, cardClass: 'MAGE' }, { cost: 3 }, 'MAGE'), true);
-  assert.equal(cardMatchesGenPool({ type: 'SPELL', cost: 2, cardClass: 'MAGE' }, { cost: 3 }, 'MAGE'), false);
+  assert.equal(
+    cardMatchesGenPool({ type: 'SPELL', cost: 3, cardClass: 'MAGE' }, { cost: 3 }, 'MAGE'),
+    true,
+  );
+  assert.equal(
+    cardMatchesGenPool({ type: 'SPELL', cost: 2, cardClass: 'MAGE' }, { cost: 3 }, 'MAGE'),
+    false,
+  );
   const amber = { type: 'MINION' as const, minCost: 8 };
-  assert.equal(cardMatchesGenPool({ type: 'MINION', cost: 8, cardClass: 'NEUTRAL' }, amber, 'PRIEST'), true);
-  assert.equal(cardMatchesGenPool({ type: 'MINION', cost: 7, cardClass: 'NEUTRAL' }, amber, 'PRIEST'), false);
-  assert.equal(cardMatchesGenPool({ type: 'MINION', cost: 8, cardClass: 'MAGE' }, amber, 'PRIEST'), false);
+  assert.equal(
+    cardMatchesGenPool({ type: 'MINION', cost: 8, cardClass: 'NEUTRAL' }, amber, 'PRIEST'),
+    true,
+  );
+  assert.equal(
+    cardMatchesGenPool({ type: 'MINION', cost: 7, cardClass: 'NEUTRAL' }, amber, 'PRIEST'),
+    false,
+  );
+  assert.equal(
+    cardMatchesGenPool({ type: 'MINION', cost: 8, cardClass: 'MAGE' }, amber, 'PRIEST'),
+    false,
+  );
 });
 
 test('cardMatchesGenPool: poolClasses 固定三职业且不含中立/英雄', () => {
@@ -808,7 +861,10 @@ test('cardMatchesGenPool: poolClasses 固定三职业且不含中立/英雄', ()
   assert.equal(cardMatchesGenPool({ type: 'WEAPON', cost: 3, cardClass: 'PALADIN' }, filter), true);
   assert.equal(cardMatchesGenPool({ type: 'HERO', cost: 0, cardClass: 'WARRIOR' }, filter), false);
   assert.equal(cardMatchesGenPool({ type: 'MINION', cost: 2, cardClass: 'MAGE' }, filter), false);
-  assert.equal(cardMatchesGenPool({ type: 'MINION', cost: 2, cardClass: 'NEUTRAL' }, filter), false);
+  assert.equal(
+    cardMatchesGenPool({ type: 'MINION', cost: 2, cardClass: 'NEUTRAL' }, filter),
+    false,
+  );
   assert.equal(
     cardMatchesGenPool(
       { type: 'MINION', cost: 2, cardClass: 'NEUTRAL', classes: ['HUNTER', 'PALADIN', 'WARRIOR'] },
@@ -859,9 +915,7 @@ test('genpool: 狂野与竞技场 Discover 均含 Wild，且不依赖 build 门�
 
   const unknownBuild = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   unknownBuild.feedPower(
-    header('HERO_04', 'FT_STANDARD', 'GT_ARENA').filter(
-      (line) => !line.includes('BuildNumber='),
-    ),
+    header('HERO_04', 'FT_STANDARD', 'GT_ARENA').filter((line) => !line.includes('BuildNumber=')),
     false,
   );
   assert.ok(
@@ -943,17 +997,37 @@ test('genpool: Journey 含亡语牌；Carrion 仅亡语随从；Illidari/Macaw/S
 
   const dh = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   dh.feedPower(header('HERO_10', 'FT_STANDARD'), false);
-  assert.deepEqual(dh.dynamicRelated('CORE_YOP_001')?.cards.map((c) => c.id), ['OC_A']);
+  assert.deepEqual(
+    dh.dynamicRelated('CORE_YOP_001')?.cards.map((c) => c.id),
+    ['OC_A'],
+  );
 
   const macaw = tracker.dynamicRelated('UNG_912');
   assert.ok(macaw && macaw.kind === 'genpool');
   const macawIds = macaw.cards.map((c) => c.id).sort();
   assert.deepEqual(macawIds, ['BEAST_H', 'BEAST_M', 'BEAST_N']);
 
-  assert.deepEqual(tracker.dynamicRelated('SCH_237')?.cards.map((c) => c.id), ['RUSH_A']);
-  assert.deepEqual(tracker.dynamicRelated('SCH_270')?.cards.map((c) => c.id), ['SP_A']);
-  assert.ok(!tracker.dynamicRelated('SCH_158')?.cards.map((c) => c.id).includes('DEM_A'), 'Demonic Studies 不含他职业恶魔');
-  assert.ok(tracker.dynamicRelated('UNG_835')?.cards.map((c) => c.id).includes('CS2_023'));
+  assert.deepEqual(
+    tracker.dynamicRelated('SCH_237')?.cards.map((c) => c.id),
+    ['RUSH_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('SCH_270')?.cards.map((c) => c.id),
+    ['SP_A'],
+  );
+  assert.ok(
+    !tracker
+      .dynamicRelated('SCH_158')
+      ?.cards.map((c) => c.id)
+      .includes('DEM_A'),
+    'Demonic Studies 不含他职业恶魔',
+  );
+  assert.ok(
+    tracker
+      .dynamicRelated('UNG_835')
+      ?.cards.map((c) => c.id)
+      .includes('CS2_023'),
+  );
 });
 
 test('genpool: Informant 三职业 Discover 不看玩家职业且不含中立', () => {
@@ -968,7 +1042,10 @@ test('genpool: Informant 三职业 Discover 不看玩家职业且不含中立', 
   assert.ok(!ids.includes('NEW1_020'));
   assert.ok(!ids.includes('UNG_941'));
   assert.deepEqual(
-    tracker.dynamicRelated('WON_331')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('WON_331')
+      ?.cards.map((c) => c.id)
+      .sort(),
     dyn.cards.map((c) => c.id).sort(),
   );
 });
@@ -1016,7 +1093,10 @@ test('genpool: Warsong Wrangler 只列剩余牌库野兽；无卡组不猜', () 
   const dyn = tracker.dynamicRelated('BAR_037');
   assert.ok(dyn && dyn.kind === 'genpool');
   assert.equal(dyn.poolSource, 'deck');
-  assert.deepEqual(dyn.cards.map((c) => c.id), ['BEAST_N']);
+  assert.deepEqual(
+    dyn.cards.map((c) => c.id),
+    ['BEAST_N'],
+  );
 });
 
 test('genpool: Reconnaissance 不含玩家职业与中立亡语随从', () => {
@@ -1037,16 +1117,23 @@ test('genpool: Revive Pet 只列本局已亡野兽', () => {
   tracker.feedPower(
     [
       ...fullEntity(40, 'BEAST_N', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=40 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=40 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'CS2_121', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=霜狼步兵 id=41 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=霜狼步兵 id=41 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
   const dyn = tracker.dynamicRelated('AV_333');
   assert.ok(dyn && dyn.kind === 'genpool');
   assert.equal(dyn.poolSource, 'died');
-  assert.deepEqual(dyn.cards.map((c) => c.id), ['BEAST_N']);
+  assert.deepEqual(
+    dyn.cards.map((c) => c.id),
+    ['BEAST_N'],
+  );
 });
 
 test('genpool: 非 Discover 已亡查询——恶魔 / 亡灵 / ≤3 费', () => {
@@ -1076,18 +1163,32 @@ test('genpool: 非 Discover 已亡查询——恶魔 / 亡灵 / ≤3 费', () =>
   tracker.feedPower(
     [
       ...fullEntity(40, 'DEM_A', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=恶魔随从 id=40 zone=PLAY zonePos=1 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=恶魔随从 id=40 zone=PLAY zonePos=1 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'UNDEAD_A', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=亡灵随从 id=41 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡灵随从 id=41 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(42, 'LOOT_383', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=退环境嘲讽 id=42 zone=PLAY zonePos=1 cardId=LOOT_383 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=退环境嘲讽 id=42 zone=PLAY zonePos=1 cardId=LOOT_383 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(43, 'BEAST_N', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=43 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=43 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('ICC_831')?.cards.map((c) => c.id), ['DEM_A']);
-  assert.deepEqual(tracker.dynamicRelated('DAL_721')?.cards.map((c) => c.id), ['UNDEAD_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('ICC_831')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('DAL_721')?.cards.map((c) => c.id),
+    ['UNDEAD_A'],
+  );
   const animate = tracker.dynamicRelated('RLK_812');
   assert.ok(animate && animate.kind === 'genpool');
   const ids = animate.cards.map((c) => c.id);
@@ -1122,38 +1223,69 @@ test('genpool: 本回合已亡 / 最高费 / 前三只最高费嘲讽', () => {
   tracker.feedPower(
     [
       ...fullEntity(40, 'BEAST_N', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=40 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=40 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'UNDEAD_A', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=亡灵随从 id=41 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡灵随从 id=41 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('EX1_190')?.cards.map((c) => c.id).sort(), ['BEAST_N', 'UNDEAD_A'].sort());
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('EX1_190')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['BEAST_N', 'UNDEAD_A'].sort(),
+  );
 
   tracker.feedPower([P('TAG_CHANGE Entity=GameEntity tag=TURN value=2')], false);
   tracker.feedPower(
     [
       ...fullEntity(42, 'CS2_121', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=霜狼步兵 id=42 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=霜狼步兵 id=42 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(43, 'LOOT_383', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=退环境嘲讽 id=43 zone=PLAY zonePos=1 cardId=LOOT_383 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=退环境嘲讽 id=43 zone=PLAY zonePos=1 cardId=LOOT_383 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(44, 'EX1_390', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=牛头人战士 id=44 zone=PLAY zonePos=1 cardId=EX1_390 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=牛头人战士 id=44 zone=PLAY zonePos=1 cardId=EX1_390 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(45, 'UNG_072', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=Stonehill Defender id=45 zone=PLAY zonePos=1 cardId=UNG_072 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=Stonehill Defender id=45 zone=PLAY zonePos=1 cardId=UNG_072 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('EX1_190')?.cards.map((c) => c.id).sort(), [
-    'CS2_121',
-    'EX1_390',
-    'LOOT_383',
-    'UNG_072',
-  ].sort());
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('EX1_190')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['CS2_121', 'EX1_390', 'LOOT_383', 'UNG_072'].sort(),
+  );
   assert.deepEqual(tracker.dynamicRelated('TRL_566')?.cards, []);
-  assert.deepEqual(tracker.dynamicRelated('CORE_CATA_002')?.cards.map((c) => c.id), ['LOOT_383']);
-  assert.deepEqual(tracker.dynamicRelated('TIME_616')?.cards.map((c) => c.id), ['UNDEAD_A']);
-  assert.deepEqual(tracker.dynamicRelated('VAC_948')?.cards.map((c) => c.id).sort(), ['EX1_390', 'LOOT_383', 'UNG_072'].sort());
+  assert.deepEqual(
+    tracker.dynamicRelated('CORE_CATA_002')?.cards.map((c) => c.id),
+    ['LOOT_383'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TIME_616')?.cards.map((c) => c.id),
+    ['UNDEAD_A'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('VAC_948')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['EX1_390', 'LOOT_383', 'UNG_072'].sort(),
+  );
 });
 
 test('genpool: 最后一只亡语/恶魔、每类型候选、Rest in Peace 双边最高费', () => {
@@ -1175,26 +1307,48 @@ test('genpool: 最后一只亡语/恶魔、每类型候选、Rest in Peace 双�
   tracker.feedPower(
     [
       ...fullEntity(40, 'DR_MIN', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=亡语随从 id=40 zone=PLAY zonePos=1 cardId=DR_MIN player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡语随从 id=40 zone=PLAY zonePos=1 cardId=DR_MIN player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'DEM_A', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=恶魔随从 id=41 zone=PLAY zonePos=1 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=恶魔随从 id=41 zone=PLAY zonePos=1 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(42, 'WAR_DR', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=战士亡语 id=42 zone=PLAY zonePos=1 cardId=WAR_DR player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=战士亡语 id=42 zone=PLAY zonePos=1 cardId=WAR_DR player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(43, 'BEAST_N', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=43 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=43 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(44, 'CS2_121', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=霜狼步兵 id=44 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=霜狼步兵 id=44 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(45, 'LOOT_383', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=退环境嘲讽 id=45 zone=PLAY zonePos=1 cardId=LOOT_383 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=退环境嘲讽 id=45 zone=PLAY zonePos=1 cardId=LOOT_383 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(80, 'UNDEAD_A', 'PLAY', 2, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=亡灵随从 id=80 zone=PLAY zonePos=1 cardId=UNDEAD_A player=2] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡灵随从 id=80 zone=PLAY zonePos=1 cardId=UNDEAD_A player=2] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(81, 'BEAST_N', 'PLAY', 2, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=81 zone=PLAY zonePos=1 cardId=BEAST_N player=2] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=81 zone=PLAY zonePos=1 cardId=BEAST_N player=2] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('DED_008')?.cards.map((c) => c.id), ['WAR_DR']);
-  assert.deepEqual(tracker.dynamicRelated('TOY_886')?.cards.map((c) => c.id), ['DEM_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('DED_008')?.cards.map((c) => c.id),
+    ['WAR_DR'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TOY_886')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
   const typed = tracker.dynamicRelated('DMF_002')?.cards.map((c) => c.id) ?? [];
   assert.ok(typed.includes('DEM_A'));
   assert.ok(typed.includes('BEAST_N'));
@@ -1203,8 +1357,14 @@ test('genpool: 最后一只亡语/恶魔、每类型候选、Rest in Peace 双�
   const rest = tracker.dynamicRelated('VAC_457');
   assert.ok(rest && rest.kind === 'genpool' && rest.branches);
   assert.equal(rest.branches.length, 2);
-  assert.deepEqual(rest.branches[0]?.cards.map((c) => c.id), ['LOOT_383']);
-  assert.deepEqual(rest.branches[1]?.cards.map((c) => c.id), ['UNDEAD_A']);
+  assert.deepEqual(
+    rest.branches[0]?.cards.map((c) => c.id),
+    ['LOOT_383'],
+  );
+  assert.deepEqual(
+    rest.branches[1]?.cards.map((c) => c.id),
+    ['UNDEAD_A'],
+  );
 });
 
 test('genpool: Basaleph 只列上一回合之后阵亡的亡灵', () => {
@@ -1216,11 +1376,16 @@ test('genpool: Basaleph 只列上一回合之后阵亡的亡灵', () => {
   tracker.feedPower(
     [
       ...fullEntity(40, 'UNDEAD_A', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=亡灵随从 id=40 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡灵随从 id=40 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('RLK_832')?.cards.map((c) => c.id), ['UNDEAD_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('RLK_832')?.cards.map((c) => c.id),
+    ['UNDEAD_A'],
+  );
 
   tracker.feedPower(
     [
@@ -1231,20 +1396,29 @@ test('genpool: Basaleph 只列上一回合之后阵亡的亡灵', () => {
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('RLK_832')?.cards, [], '第一回合阵亡的亡灵不算上一回合之后');
+  assert.deepEqual(
+    tracker.dynamicRelated('RLK_832')?.cards,
+    [],
+    '第一回合阵亡的亡灵不算上一回合之后',
+  );
 
   tracker.feedPower(
     [
       P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=4'),
       ...fullEntity(41, 'UNDEAD_A', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=亡灵随从 id=41 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡灵随从 id=41 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=5'),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('RLK_832')?.cards.map((c) => c.id), ['UNDEAD_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('RLK_832')?.cards.map((c) => c.id),
+    ['UNDEAD_A'],
+  );
 });
 
 test('genpool: Southsea Scoundrel 未导入对手卡组为空；导入后只列 remaining', () => {
@@ -1300,7 +1474,10 @@ test('genpool: Burgle 用对手职业且职业未知不猜；手牌恶魔只看�
   const hand = tracker.dynamicRelated('AV_264');
   assert.ok(hand && hand.kind === 'genpool');
   assert.equal(hand.poolSource, 'hand');
-  assert.deepEqual(hand.cards.map((c) => c.id), ['DEM_A']);
+  assert.deepEqual(
+    hand.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
 });
 
 test('genpool: Beaststalker Tavish 只列 AV_113t* Improved Secrets，不含别套 token', () => {
@@ -1335,16 +1512,23 @@ test('genpool: Habeas Corpses 列全部已亡随从；Counterfeit Blade 只列�
   tracker.feedPower(
     [
       ...fullEntity(40, 'DR_MIN', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=亡语随从 id=40 zone=PLAY zonePos=1 cardId=DR_MIN player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡语随从 id=40 zone=PLAY zonePos=1 cardId=DR_MIN player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'BEAST_N', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=41 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=41 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
   const habeas = tracker.dynamicRelated('MAW_002');
   assert.ok(habeas && habeas.kind === 'genpool');
   assert.deepEqual(habeas.cards.map((c) => c.id).sort(), ['BEAST_N', 'DR_MIN'].sort());
-  assert.deepEqual(tracker.dynamicRelated('SW_310')?.cards.map((c) => c.id), ['DR_MIN']);
+  assert.deepEqual(
+    tracker.dynamicRelated('SW_310')?.cards.map((c) => c.id),
+    ['DR_MIN'],
+  );
 });
 
 test('genpool: 灌注/升级 token 沿用已亡恶魔或复活池', () => {
@@ -1361,14 +1545,24 @@ test('genpool: 灌注/升级 token 沿用已亡恶魔或复活池', () => {
   tracker.feedPower(
     [
       ...fullEntity(40, 'DEM_A', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=恶魔随从 id=40 zone=PLAY zonePos=1 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=恶魔随从 id=40 zone=PLAY zonePos=1 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'BEAST_N', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=41 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=41 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('MAW_012t')?.cards.map((c) => c.id), ['DEM_A']);
-  assert.deepEqual(tracker.dynamicRelated('BT_309t')?.cards.map((c) => c.id), ['DEM_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('MAW_012t')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('BT_309t')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
 });
 
 test('genpool: 本局已打出——1 费 / 邪能法术 / 亡语 / 1 攻或 1 血随从', () => {
@@ -1405,10 +1599,28 @@ test('genpool: 本局已打出——1 费 / 邪能法术 / 亡语 / 1 攻或 1 �
     false,
   );
 
-  assert.deepEqual(tracker.dynamicRelated('CATA_560')?.cards.map((c) => c.id).sort(), ['BEAST_N', 'CS2_074'].sort());
-  assert.deepEqual(tracker.dynamicRelated('SW_044')?.cards.map((c) => c.id), ['FEL_SP']);
-  assert.deepEqual(tracker.dynamicRelated('MIS_102')?.cards.map((c) => c.id), ['DR_MIN']);
-  assert.deepEqual(tracker.dynamicRelated('TOY_960')?.cards.map((c) => c.id).sort(), ['BEAST_N', 'DEM_A'].sort());
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('CATA_560')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['BEAST_N', 'CS2_074'].sort(),
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('SW_044')?.cards.map((c) => c.id),
+    ['FEL_SP'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('MIS_102')?.cards.map((c) => c.id),
+    ['DR_MIN'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('TOY_960')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['BEAST_N', 'DEM_A'].sort(),
+  );
   const zuljin = tracker.dynamicRelated('TRL_065');
   assert.ok(zuljin && zuljin.kind === 'genpool');
   const spellIds = zuljin.cards.map((c) => c.id).sort();
@@ -1451,10 +1663,22 @@ test('genpool: lastPlayed 只留时间线上最后一张匹配牌，并跳过查
     false,
   );
 
-  assert.deepEqual(tracker.dynamicRelated('VAC_961')?.cards.map((c) => c.id), ['BEAST_N']);
-  assert.deepEqual(tracker.dynamicRelated('DED_515')?.cards.map((c) => c.id), ['BIG_SP']);
-  assert.deepEqual(tracker.dynamicRelated('GDB_461')?.cards.map((c) => c.id), ['DRAENEI_A']);
-  assert.deepEqual(tracker.dynamicRelated('BOT_434')?.cards.map((c) => c.id), ['CS2_121']);
+  assert.deepEqual(
+    tracker.dynamicRelated('VAC_961')?.cards.map((c) => c.id),
+    ['BEAST_N'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('DED_515')?.cards.map((c) => c.id),
+    ['BIG_SP'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('GDB_461')?.cards.map((c) => c.id),
+    ['DRAENEI_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('BOT_434')?.cards.map((c) => c.id),
+    ['CS2_121'],
+  );
 });
 
 test('genpool: 对手上一张已打出——任意 / 法术 / 随从', () => {
@@ -1474,10 +1698,22 @@ test('genpool: 对手上一张已打出——任意 / 法术 / 随从', () => {
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('CS3_005')?.cards.map((c) => c.id), ['BEAST_M']);
-  assert.deepEqual(tracker.dynamicRelated('TTN_859')?.cards.map((c) => c.id), ['BEAST_M']);
-  assert.deepEqual(tracker.dynamicRelated('RLK_608')?.cards.map((c) => c.id), ['CS2_023']);
-  assert.deepEqual(tracker.dynamicRelated('DINO_407')?.cards.map((c) => c.id), ['BEAST_M']);
+  assert.deepEqual(
+    tracker.dynamicRelated('CS3_005')?.cards.map((c) => c.id),
+    ['BEAST_M'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TTN_859')?.cards.map((c) => c.id),
+    ['BEAST_M'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('RLK_608')?.cards.map((c) => c.id),
+    ['CS2_023'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('DINO_407')?.cards.map((c) => c.id),
+    ['BEAST_M'],
+  );
 });
 
 test('genpool: Tyr 按职业复活 2/3/4 攻，不含中立与他职业', () => {
@@ -1487,40 +1723,69 @@ test('genpool: Tyr 按职业复活 2/3/4 攻，不含中立与他职业', () => 
   tracker.feedPower(
     [
       ...fullEntity(40, 'PAL_ATK2', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=圣骑士2攻 id=40 zone=PLAY zonePos=1 cardId=PAL_ATK2 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=圣骑士2攻 id=40 zone=PLAY zonePos=1 cardId=PAL_ATK2 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(41, 'PAL_ATK3', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=圣骑士3攻 id=41 zone=PLAY zonePos=1 cardId=PAL_ATK3 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=圣骑士3攻 id=41 zone=PLAY zonePos=1 cardId=PAL_ATK3 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(42, 'PAL_ATK4', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=圣骑士4攻 id=42 zone=PLAY zonePos=1 cardId=PAL_ATK4 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=圣骑士4攻 id=42 zone=PLAY zonePos=1 cardId=PAL_ATK4 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(43, 'ROG_ATK2', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=潜行者2攻 id=43 zone=PLAY zonePos=1 cardId=ROG_ATK2 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=潜行者2攻 id=43 zone=PLAY zonePos=1 cardId=ROG_ATK2 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(44, 'CS2_121', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=霜狼步兵 id=44 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=霜狼步兵 id=44 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
   const dyn = tracker.dynamicRelated('TTN_857');
   assert.ok(dyn && dyn.kind === 'genpool');
-  assert.deepEqual(dyn.branches?.map((b) => b.label), ['atk2', 'atk3', 'atk4']);
-  assert.deepEqual(dyn.branches?.[0].cards.map((c) => c.id), ['PAL_ATK2']);
-  assert.deepEqual(dyn.branches?.[1].cards.map((c) => c.id), ['PAL_ATK3']);
-  assert.deepEqual(dyn.branches?.[2].cards.map((c) => c.id), ['PAL_ATK4']);
+  assert.deepEqual(
+    dyn.branches?.map((b) => b.label),
+    ['atk2', 'atk3', 'atk4'],
+  );
+  assert.deepEqual(
+    dyn.branches?.[0].cards.map((c) => c.id),
+    ['PAL_ATK2'],
+  );
+  assert.deepEqual(
+    dyn.branches?.[1].cards.map((c) => c.id),
+    ['PAL_ATK3'],
+  );
+  assert.deepEqual(
+    dyn.branches?.[2].cards.map((c) => c.id),
+    ['PAL_ATK4'],
+  );
 });
 
-test('genpool: Tyr\'s Tears 仅本职业已亡随从', () => {
+test("genpool: Tyr's Tears 仅本职业已亡随从", () => {
   assert.deepEqual(genPoolOf('TTN_855t'), { source: 'died', classOnly: true, type: 'MINION' });
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(header('HERO_05', 'FT_STANDARD'), false);
   tracker.feedPower(
     [
       ...fullEntity(40, 'PAL_ATK2', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=圣骑士2攻 id=40 zone=PLAY zonePos=1 cardId=PAL_ATK2 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=圣骑士2攻 id=40 zone=PLAY zonePos=1 cardId=PAL_ATK2 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(44, 'CS2_121', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=霜狼步兵 id=44 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=霜狼步兵 id=44 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('TTN_855t')?.cards.map((c) => c.id), ['PAL_ATK2']);
+  assert.deepEqual(
+    tracker.dynamicRelated('TTN_855t')?.cards.map((c) => c.id),
+    ['PAL_ATK2'],
+  );
 });
 
 test('genpool: 本局弃牌——Soulwarden 任意 / Dinomancer 仅随从，不含阵亡与被磨', () => {
@@ -1534,13 +1799,21 @@ test('genpool: 本局弃牌——Soulwarden 任意 / Dinomancer 仅随从，不�
   tracker.feedPower(
     [
       ...fullEntity(50, 'CS2_023', 'HAND', 1, 'SPELL'),
-      P('TAG_CHANGE Entity=[entityName=奥术智慧 id=50 zone=HAND zonePos=1 cardId=CS2_023 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=奥术智慧 id=50 zone=HAND zonePos=1 cardId=CS2_023 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(51, 'CS2_121', 'HAND', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=霜狼步兵 id=51 zone=HAND zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=霜狼步兵 id=51 zone=HAND zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(52, 'BEAST_N', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=中立野兽 id=52 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=中立野兽 id=52 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD ',
+      ),
       ...fullEntity(53, 'DEM_A', 'DECK', 1, 'MINION'),
-      P('TAG_CHANGE Entity=[entityName=恶魔随从 id=53 zone=DECK zonePos=0 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=恶魔随从 id=53 zone=DECK zonePos=0 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -1548,7 +1821,10 @@ test('genpool: 本局弃牌——Soulwarden 任意 / Dinomancer 仅随从，不�
   assert.ok(soul && soul.kind === 'genpool');
   assert.equal(soul.poolSource, 'discarded');
   assert.deepEqual(soul.cards.map((c) => c.id).sort(), ['CS2_023', 'CS2_121'].sort());
-  assert.deepEqual(tracker.dynamicRelated('UNG_830')?.cards.map((c) => c.id), ['CS2_121']);
+  assert.deepEqual(
+    tracker.dynamicRelated('UNG_830')?.cards.map((c) => c.id),
+    ['CS2_121'],
+  );
 });
 
 test('genpool: Shudderwock / Velen / 已打出法术（Orb / Dawngrasp）', () => {
@@ -1577,10 +1853,22 @@ test('genpool: Shudderwock / Velen / 已打出法术（Orb / Dawngrasp）', () =
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('GIL_820')?.cards.map((c) => c.id), ['UNG_072']);
-  assert.deepEqual(tracker.dynamicRelated('GDB_131')?.cards.map((c) => c.id), ['DRAENEI_A']);
-  assert.deepEqual(tracker.dynamicRelated('TOY_378')?.cards.map((c) => c.id), ['CS2_074']);
-  assert.deepEqual(tracker.dynamicRelated('AV_200')?.cards.map((c) => c.id), ['CS2_074']);
+  assert.deepEqual(
+    tracker.dynamicRelated('GIL_820')?.cards.map((c) => c.id),
+    ['UNG_072'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('GDB_131')?.cards.map((c) => c.id),
+    ['DRAENEI_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TOY_378')?.cards.map((c) => c.id),
+    ['CS2_074'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('AV_200')?.cards.map((c) => c.id),
+    ['CS2_074'],
+  );
 });
 
 test('genpool: playedThisTurn 只留当前回合时间线，Vargoth 法术 / 圣窟神圣 / Slice and Dice 全部', () => {
@@ -1597,7 +1885,11 @@ test('genpool: playedThisTurn 只留当前回合时间线，Vargoth 法术 / 圣
     type: 'SPELL',
     spellSchool: 'HOLY',
   });
-  assert.deepEqual(genPoolOf('JAIL_500'), { source: 'played', anyClass: true, playedThisTurn: true });
+  assert.deepEqual(genPoolOf('JAIL_500'), {
+    source: 'played',
+    anyClass: true,
+    playedThisTurn: true,
+  });
 
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(header('HERO_04', 'FT_STANDARD'), false);
@@ -1614,10 +1906,22 @@ test('genpool: playedThisTurn 只留当前回合时间线，Vargoth 法术 / 圣
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('DAL_558')?.cards.map((c) => c.id).sort(), ['CS2_074', 'HOLY_SP'].sort());
-  assert.deepEqual(tracker.dynamicRelated('TLC_430')?.cards.map((c) => c.id), ['HOLY_SP']);
   assert.deepEqual(
-    tracker.dynamicRelated('JAIL_500')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('DAL_558')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['CS2_074', 'HOLY_SP'].sort(),
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TLC_430')?.cards.map((c) => c.id),
+    ['HOLY_SP'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('JAIL_500')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['CS2_074', 'CS2_121', 'HOLY_SP'].sort(),
   );
 
@@ -1627,15 +1931,18 @@ test('genpool: playedThisTurn 只留当前回合时间线，Vargoth 法术 / 圣
   assert.deepEqual(tracker.dynamicRelated('JAIL_500')?.cards, []);
 
   tracker.feedPower(
-    [
-      ...fullEntity(93, 'FEL_SP', 'HAND', 1, 'SPELL'),
-      ...playFromHand(93, 'FEL_SP', '邪能法术'),
-    ],
+    [...fullEntity(93, 'FEL_SP', 'HAND', 1, 'SPELL'), ...playFromHand(93, 'FEL_SP', '邪能法术')],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('DAL_558')?.cards.map((c) => c.id), ['FEL_SP']);
+  assert.deepEqual(
+    tracker.dynamicRelated('DAL_558')?.cards.map((c) => c.id),
+    ['FEL_SP'],
+  );
   assert.deepEqual(tracker.dynamicRelated('TLC_430')?.cards, []);
-  assert.deepEqual(tracker.dynamicRelated('JAIL_500')?.cards.map((c) => c.id), ['FEL_SP']);
+  assert.deepEqual(
+    tracker.dynamicRelated('JAIL_500')?.cards.map((c) => c.id),
+    ['FEL_SP'],
+  );
 });
 
 test('genpool: firstPlayed 本回合第一只战吼随从（Bolner）', () => {
@@ -1661,18 +1968,21 @@ test('genpool: firstPlayed 本回合第一只战吼随从（Bolner）', () => {
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('SW_115')?.cards.map((c) => c.id), ['UNG_072']);
+  assert.deepEqual(
+    tracker.dynamicRelated('SW_115')?.cards.map((c) => c.id),
+    ['UNG_072'],
+  );
 
   tracker.feedPower([P('TAG_CHANGE Entity=GameEntity tag=TURN value=2')], false);
   assert.deepEqual(tracker.dynamicRelated('SW_115')?.cards, []);
   tracker.feedPower(
-    [
-      ...fullEntity(97, 'BC_MIN2', 'HAND', 1, 'MINION'),
-      ...playFromHand(97, 'BC_MIN2', '第二战吼'),
-    ],
+    [...fullEntity(97, 'BC_MIN2', 'HAND', 1, 'MINION'), ...playFromHand(97, 'BC_MIN2', '第二战吼')],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('SW_115')?.cards.map((c) => c.id), ['BC_MIN2']);
+  assert.deepEqual(
+    tracker.dynamicRelated('SW_115')?.cards.map((c) => c.id),
+    ['BC_MIN2'],
+  );
 });
 
 test('genpool: playedLastTurn 取该侧上一完整回合，不含本回合', () => {
@@ -1714,7 +2024,10 @@ test('genpool: playedLastTurn 取该侧上一完整回合，不含本回合', ()
     false,
   );
   assert.deepEqual(
-    tracker.dynamicRelated('VAC_415')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('VAC_415')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['CS2_074', 'CS2_121'].sort(),
   );
   assert.deepEqual(tracker.dynamicRelated('WW_053')?.cards, [], '对手正在进行的回合还不是上一回合');
@@ -1728,12 +2041,18 @@ test('genpool: playedLastTurn 取该侧上一完整回合，不含本回合', ()
     false,
   );
   assert.deepEqual(
-    tracker.dynamicRelated('VAC_415')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('VAC_415')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['CS2_074', 'CS2_121'].sort(),
     '本回合新打牌不得进上一回合池',
   );
   assert.deepEqual(
-    tracker.dynamicRelated('WW_053')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('WW_053')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['BEAST_M', 'CS2_023'].sort(),
   );
 });
@@ -1741,7 +2060,10 @@ test('genpool: playedLastTurn 取该侧上一完整回合，不含本回合', ()
 test('genpool: Nightshade Bud 牌库随从/法术双分支；Service Bell 仅本职业', () => {
   assert.equal(genPoolOf('REV_311')?.branches?.length, 2);
   assert.deepEqual(genPoolOf('REV_948'), { source: 'deck', classOnly: true });
-  assert.deepEqual(genPoolOf('CORE_REV_311')?.branches?.map((b) => b.label), ['minion', 'spell']);
+  assert.deepEqual(
+    genPoolOf('CORE_REV_311')?.branches?.map((b) => b.label),
+    ['minion', 'spell'],
+  );
 
   const empty = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   empty.feedPower(header('HERO_04', 'FT_STANDARD'), false);
@@ -1752,7 +2074,10 @@ test('genpool: Nightshade Bud 牌库随从/法术双分支；Service Bell 仅本
   assert.equal(tracker.importDeck(makeCode({ heroes: [930], x1: [809, 50, 810, 41] })), null);
   const bud = tracker.dynamicRelated('REV_311');
   assert.ok(bud && bud.kind === 'genpool');
-  assert.deepEqual(bud.branches?.map((b) => b.label), ['minion', 'spell']);
+  assert.deepEqual(
+    bud.branches?.map((b) => b.label),
+    ['minion', 'spell'],
+  );
   assert.deepEqual(bud.branches?.[0].cards.map((c) => c.id).sort(), ['BEAST_N', 'CS2_121'].sort());
   assert.deepEqual(bud.branches?.[1].cards.map((c) => c.id).sort(), ['CS2_074', 'SEC_R'].sort());
   const bell = tracker.dynamicRelated('REV_948');
@@ -1774,24 +2099,54 @@ test('genpool: 对手牌库复制/发现 + 己方牌库漏网 Discover', () => {
   assert.deepEqual(tracker.dynamicRelated('EX1_339')?.cards, []);
   assert.equal(tracker.importOpponentDeck(makeCode({ heroes: [7], x1: [809, 50, 804] })), null);
   assert.deepEqual(
-    tracker.dynamicRelated('EX1_339')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('EX1_339')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['BEAST_N', 'CS2_074', 'DEM_A'].sort(),
   );
   assert.deepEqual(
-    tracker.dynamicRelated('EX1_345')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('EX1_345')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['BEAST_N', 'DEM_A'].sort(),
   );
-  assert.deepEqual(tracker.dynamicRelated('LOOT_353')?.cards.map((c) => c.id), ['CS2_074']);
-  assert.deepEqual(tracker.dynamicRelated('CFM_605')?.cards.map((c) => c.id).sort(), ['BEAST_N', 'CS2_074', 'DEM_A'].sort());
+  assert.deepEqual(
+    tracker.dynamicRelated('LOOT_353')?.cards.map((c) => c.id),
+    ['CS2_074'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('CFM_605')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['BEAST_N', 'CS2_074', 'DEM_A'].sort(),
+  );
 
   assert.equal(tracker.importDeck(makeCode({ heroes: [930], x1: [809, 50, 804] })), null);
-  assert.deepEqual(tracker.dynamicRelated('NX2_026')?.cards.map((c) => c.id), ['DEM_A']);
-  assert.deepEqual(tracker.dynamicRelated('GDB_451')?.cards.map((c) => c.id), ['CS2_074']);
+  assert.deepEqual(
+    tracker.dynamicRelated('NX2_026')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('GDB_451')?.cards.map((c) => c.id),
+    ['CS2_074'],
+  );
   const fate = tracker.dynamicRelated('TIME_432');
   assert.ok(fate && fate.kind === 'genpool');
-  assert.deepEqual(fate.branches?.map((b) => b.label), ['mine', 'opp']);
-  assert.deepEqual(fate.branches?.[0].cards.map((c) => c.id).sort(), ['BEAST_N', 'CS2_074', 'DEM_A'].sort());
-  assert.deepEqual(fate.branches?.[1].cards.map((c) => c.id).sort(), ['BEAST_N', 'CS2_074', 'DEM_A'].sort());
+  assert.deepEqual(
+    fate.branches?.map((b) => b.label),
+    ['mine', 'opp'],
+  );
+  assert.deepEqual(
+    fate.branches?.[0].cards.map((c) => c.id).sort(),
+    ['BEAST_N', 'CS2_074', 'DEM_A'].sort(),
+  );
+  assert.deepEqual(
+    fate.branches?.[1].cards.map((c) => c.id).sort(),
+    ['BEAST_N', 'CS2_074', 'DEM_A'].sort(),
+  );
 });
 
 test('genpool: 手牌召唤/施放——亡语上限 / 恶魔 / ≥5 攻 / 最高费法术', () => {
@@ -1806,9 +2161,24 @@ test('genpool: 手牌召唤/施放——亡语上限 / 恶魔 / ≥5 攻 / 最�
   assert.equal(genPoolOf('SW_109')?.highestCost, true);
   assert.equal(genPoolOf('WON_324')?.race, 'DEMON');
   assert.equal(genPoolOf('SCH_181')?.any?.length, 2);
-  assert.deepEqual(genPoolOf('FP1_022'), { source: 'hand', anyClass: true, race: 'DEMON', type: 'MINION' });
-  assert.deepEqual(genPoolOf('CORE_FP1_022'), { source: 'hand', anyClass: true, race: 'DEMON', type: 'MINION' });
-  assert.deepEqual(genPoolOf('OG_317'), { source: 'hand', anyClass: true, race: 'DRAGON', type: 'MINION' });
+  assert.deepEqual(genPoolOf('FP1_022'), {
+    source: 'hand',
+    anyClass: true,
+    race: 'DEMON',
+    type: 'MINION',
+  });
+  assert.deepEqual(genPoolOf('CORE_FP1_022'), {
+    source: 'hand',
+    anyClass: true,
+    race: 'DEMON',
+    type: 'MINION',
+  });
+  assert.deepEqual(genPoolOf('OG_317'), {
+    source: 'hand',
+    anyClass: true,
+    race: 'DRAGON',
+    type: 'MINION',
+  });
   assert.deepEqual(genPoolOf('ETC_329'), { source: 'hand', anyClass: true, type: 'MINION' });
   assert.deepEqual(genPoolOf('REV_370'), { source: 'hand', anyClass: true, type: 'MINION' });
   assert.deepEqual(genPoolOf('TIME_850')?.ids, ['TIME_850', 'TIME_850t', 'TIME_850t1']);
@@ -1830,27 +2200,63 @@ test('genpool: 手牌召唤/施放——亡语上限 / 恶魔 / ≥5 攻 / 最�
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('BAR_325')?.cards.map((c) => c.id), ['DR_MIN']);
-  assert.deepEqual(tracker.dynamicRelated('BOT_069')?.cards.map((c) => c.id).sort(), ['ATK5_H', 'CS2_121', 'DEM_A', 'DR_MIN'].sort());
-  assert.deepEqual(tracker.dynamicRelated('CFM_750')?.cards.map((c) => c.id), ['DEM_A']);
-  assert.deepEqual(tracker.dynamicRelated('UNG_086')?.cards.map((c) => c.id), ['ATK5_H']);
-  assert.deepEqual(tracker.dynamicRelated('SW_109')?.cards.map((c) => c.id), ['CS2_023']);
-  assert.deepEqual(tracker.dynamicRelated('AV_286')?.cards.map((c) => c.id), ['FEL_SP']);
-  assert.deepEqual(tracker.dynamicRelated('SCH_181')?.cards.map((c) => c.id), ['DEM_A']);
-  assert.deepEqual(tracker.dynamicRelated('FP1_022')?.cards.map((c) => c.id), ['DEM_A']);
   assert.deepEqual(
-    tracker.dynamicRelated('ETC_329')?.cards.map((c) => c.id).sort(),
+    tracker.dynamicRelated('BAR_325')?.cards.map((c) => c.id),
+    ['DR_MIN'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('BOT_069')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['ATK5_H', 'CS2_121', 'DEM_A', 'DR_MIN'].sort(),
   );
   assert.deepEqual(
-    tracker.dynamicRelated('REV_370')?.cards.map((c) => c.id).sort(),
+    tracker.dynamicRelated('CFM_750')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('UNG_086')?.cards.map((c) => c.id),
+    ['ATK5_H'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('SW_109')?.cards.map((c) => c.id),
+    ['CS2_023'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('AV_286')?.cards.map((c) => c.id),
+    ['FEL_SP'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('SCH_181')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('FP1_022')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('ETC_329')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['ATK5_H', 'CS2_121', 'DEM_A', 'DR_MIN'].sort(),
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('REV_370')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['ATK5_H', 'CS2_121', 'DEM_A', 'DR_MIN'].sort(),
   );
   assert.equal(tracker.importDeck(makeCode({ heroes: [930], x1: [809, 804] })), null);
-  assert.deepEqual(tracker.dynamicRelated('SCH_181')?.cards.map((c) => c.id), ['DEM_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('SCH_181')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
 });
 
-test('genpool: Lo\'Gosh Blood Fighter 只列手牌里的 Blood Fighter', () => {
+test("genpool: Lo'Gosh Blood Fighter 只列手牌里的 Blood Fighter", () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(header('HERO_01', 'FT_WILD'), false);
   tracker.feedPower(
@@ -1862,6 +2268,15 @@ test('genpool: Lo\'Gosh Blood Fighter 只列手牌里的 Blood Fighter', () => {
     ],
     false,
   );
-  assert.deepEqual(tracker.dynamicRelated('TIME_850')?.cards.map((c) => c.id).sort(), ['TIME_850t', 'TIME_850t1'].sort());
-  assert.deepEqual(tracker.dynamicRelated('TIME_850t')?.cards.map((c) => c.id), ['TIME_850t1']);
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('TIME_850')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['TIME_850t', 'TIME_850t1'].sort(),
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TIME_850t')?.cards.map((c) => c.id),
+    ['TIME_850t1'],
+  );
 });

@@ -130,7 +130,8 @@ export async function officialImages(
       userAgent: HEARTHMATE_USER_AGENT,
       maxAttempts: 1,
     });
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid cards root');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+      throw new Error('invalid cards root');
     const cards = (raw as Record<string, unknown>).cards;
     if (
       !Array.isArray(cards) ||
@@ -147,7 +148,8 @@ export async function officialImages(
     }
     const pick = (v: unknown): string | undefined => {
       const safeUrl = (candidate: unknown): string | undefined => {
-        if (typeof candidate !== 'string' || !candidate || candidate.length > 4096) return undefined;
+        if (typeof candidate !== 'string' || !candidate || candidate.length > 4096)
+          return undefined;
         try {
           const url = new URL(candidate);
           return url.protocol === 'https:' &&
@@ -175,17 +177,12 @@ export async function officialImages(
         const image = pick(card.image);
         const imageGold = pick(card.imageGold);
         let imageDiamond = pick(card.imageDiamond ?? card.diamondImage);
-        let imageSignature = pick(
-          card.imageSignature ?? card.signatureImage ?? card.imagePremium,
-        );
+        let imageSignature = pick(card.imageSignature ?? card.signatureImage ?? card.imagePremium);
         // 上游若改用未见过的键名，尽力从属性名里捞钻石/异画 HTTPS 图
         for (const [k, v] of Object.entries(card)) {
           const key = k.toLowerCase();
           if (!imageDiamond && key.includes('diamond')) imageDiamond = pick(v);
-          if (
-            !imageSignature &&
-            (key.includes('signature') || key.includes('portraitart'))
-          ) {
+          if (!imageSignature && (key.includes('signature') || key.includes('portraitart'))) {
             imageSignature = pick(v);
           }
         }

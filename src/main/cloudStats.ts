@@ -2,11 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import { writeFileAtomic } from './fsSafe';
-import {
-  fetchBytesLimited,
-  HEARTHMATE_USER_AGENT,
-  HttpStatusError,
-} from './fetchSafe';
+import { fetchBytesLimited, HEARTHMATE_USER_AGENT, HttpStatusError } from './fetchSafe';
 import type { MetaCardStats } from './metaStats';
 import {
   ARENA_TIME_SLICE,
@@ -452,7 +448,11 @@ export class CloudStatsService {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
       if (!raw || typeof raw !== 'object') return null;
       const env = raw as CacheEnvelope<T>;
-      if (typeof env.fetchedAt !== 'number' || !Number.isFinite(env.fetchedAt) || env.fetchedAt < 0) {
+      if (
+        typeof env.fetchedAt !== 'number' ||
+        !Number.isFinite(env.fetchedAt) ||
+        env.fetchedAt < 0
+      ) {
         return null;
       }
       const now = this.now();

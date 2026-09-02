@@ -64,8 +64,6 @@ function liveState(): AppState | null {
   return currentState();
 }
 
-
-
 export function positionPanel(
   panel: HTMLElement,
   pos: { x: number; y: number },
@@ -81,7 +79,6 @@ export function positionPanel(
   panel.style.top = `${y}px`;
   return { x, y };
 }
-
 
 /** 宽默认 280；固定高夹进视口（与 overlayCounters.overlayPanelWidth / overlayPanelFixedHeight 同口径） */
 export function applySize(panel: HTMLElement, size: { w: number; h: number }, top?: number): void {
@@ -100,7 +97,6 @@ export function applySize(panel: HTMLElement, size: { w: number; h: number }, to
   }
 }
 
-
 /** 内容区自然高度（首尾子元素跨度 + 上下内边距）。scrollHeight 不会小于容器高，不能用于"内容比面板矮"的场景 */
 export function measureContentH(body: HTMLElement): number {
   const first = body.firstElementChild as HTMLElement | null;
@@ -110,7 +106,6 @@ export function measureContentH(body: HTMLElement): number {
   const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   return last.offsetTop + last.offsetHeight - first.offsetTop + pad; // measureContentSpan
 }
-
 
 /**
  * 固定高度面板：先全部写 zoom=1，再全部读自然高，再全部写目标 zoom，再校正。
@@ -161,18 +156,15 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
   for (const f of fixes) f.panel.style.setProperty('--body-zoom', f.z.toFixed(3));
 }
 
-
 export function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
   fitBodiesZoom([{ panel, explicitH }]);
 }
-
 
 /** 与 overlayCounters.overlayPanelZoomKey 同口径 */
 export function panelZoomKey(panel: HTMLElement, explicitH: boolean): string {
   const s = liveState()?.settings;
   return `${explicitH ? 1 : 0}|${s?.overlayFontScale ?? 1}|${s?.overlayScale ?? 1}|${panel.style.width}|${panel.style.height}|${innerWidth}x${innerHeight}`;
 }
-
 
 export function enqueueZoom(
   panel: HTMLElement,
@@ -187,7 +179,6 @@ export function enqueueZoom(
   lastZoomKey[key] = zk;
   if (!jobs.some((j) => j.panel === panel)) jobs.push({ panel, explicitH });
 }
-
 
 /** 卡图异步 load 后合并到下一帧再测缩放（load 不冒泡，用捕获） */
 export function scheduleFitFromLoad(panel: HTMLElement): void {
@@ -214,7 +205,6 @@ export function scheduleFitFromLoad(panel: HTMLElement): void {
   });
 }
 
-
 export function bindBodyLoadRefit(panel: HTMLElement): void {
   panel.addEventListener(
     'load',
@@ -226,7 +216,6 @@ export function bindBodyLoadRefit(panel: HTMLElement): void {
   );
 }
 
-
 /* ---------- 拖拽 / 拉伸 / 鼠标穿透 ---------- */
 export function setIgnore(ignore: boolean): void {
   // 独立窗口不走鼠标穿透
@@ -236,7 +225,6 @@ export function setIgnore(ignore: boolean): void {
   lastIgnoreSent = finalIgnore;
   void ui.api.overlaySetIgnore(finalIgnore);
 }
-
 
 /** 以指针捕获开始拖拽：指针移出窗口仍持续收到 move/up，不会卡在拖拽态 */
 export function startDrag(
@@ -260,7 +248,6 @@ export function startDrag(
   };
 }
 
-
 export function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLElement): void {
   // 独立窗口用标题栏拖动窗口本身（-webkit-app-region），禁用面板绝对拖拽
   if (ui.soloPanel) return;
@@ -272,7 +259,6 @@ export function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLEleme
     startDrag(panel, key, header, e);
   });
 }
-
 
 export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlaySizeOpp'): void {
   const grip = document.createElement('div');
@@ -302,7 +288,6 @@ export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlay
   panel.append(grip);
 }
 
-
 export function releaseCapture(pointerId?: number, captureEl?: HTMLElement): void {
   if (pointerId == null || !captureEl) return;
   try {
@@ -311,7 +296,6 @@ export function releaseCapture(pointerId?: number, captureEl?: HTMLElement): voi
     // 指针已由浏览器自动释放
   }
 }
-
 
 /** 提交拖拽（保存位置）。pointerup / blur / 丢失 up 的自愈路径统一走这里，幂等 */
 export function commitDrag(): void {
@@ -329,7 +313,6 @@ export function commitDrag(): void {
   void ui.api.setSetting({ [key]: pos } as Partial<AppSettings>);
 }
 
-
 /** 提交拉伸（保存尺寸），与 commitDrag 同为统一出口 */
 export function commitResize(): void {
   if (!resize) return;
@@ -338,17 +321,17 @@ export function commitResize(): void {
   releaseCapture(pointerId, captureEl);
   const w = Math.max(220, Math.min(el.offsetWidth, 420));
   const prev =
-    key === 'overlaySizeDeck' ? liveState()?.settings.overlaySizeDeck : liveState()?.settings.overlaySizeOpp;
+    key === 'overlaySizeDeck'
+      ? liveState()?.settings.overlaySizeDeck
+      : liveState()?.settings.overlaySizeOpp;
   const h = hTouched ? Math.max(160, el.offsetHeight) : (prev?.h ?? -1);
   void ui.api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
 }
-
 
 export function commitPointerOps(): void {
   commitDrag();
   commitResize();
 }
-
 
 export function updateIgnoreAt(x: number, y: number): void {
   const el = document.elementFromPoint(x, y);
@@ -359,7 +342,6 @@ export function updateIgnoreAt(x: number, y: number): void {
 }
 
 function bindOverlayPointerChrome(): void {
-
   document.addEventListener('pointermove', (e) => {
     if (drag || resize) {
       // 左键已松开却仍处于拖拽态（如出窗时丢了 up 事件）：就地提交，面板不再黏住指针
@@ -396,23 +378,22 @@ function bindOverlayPointerChrome(): void {
     }
     updateIgnoreAt(e.clientX, e.clientY);
   });
-  
+
   // 兜底：仅收到转发 mouse-move 的穿透场景下，穿透开关仍能切换（setIgnore 幂等去重）
   document.addEventListener('mousemove', (e) => {
     if (drag || resize) return;
     updateIgnoreAt(e.clientX, e.clientY);
   });
-  
+
   // up / cancel / 窗口失焦：统一提交，杜绝拖拽态残留
   document.addEventListener('pointerup', commitPointerOps);
   document.addEventListener('pointercancel', commitPointerOps);
   document.addEventListener('mouseup', commitPointerOps);
   window.addEventListener('blur', commitPointerOps);
-  
+
   document.addEventListener('mouseleave', (e) => {
     // 按住左键出窗时指针捕获仍在跟踪，不提交；松开状态下出窗才收尾并恢复穿透
     if ((e.buttons & 1) === 0) commitPointerOps();
     if (!drag && !resize) setIgnore(true);
   });
-  
 }

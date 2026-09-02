@@ -1273,9 +1273,10 @@ test('mergeBgHeroCloudStats：按 heroCardId 贴场均/前四；无云数据保�
   assert.equal(merged[0].cloudTop4, 55);
   assert.equal(merged[0].top1Pct, 10);
   assert.equal(merged[0].cloudTop1, 10);
-  const noDist = mergeBgHeroCloudStats(heroes, new Map([
-    ['TB_BaconShop_HERO_01', { avgPlace: 4, n: 3 }],
-  ]));
+  const noDist = mergeBgHeroCloudStats(
+    heroes,
+    new Map([['TB_BaconShop_HERO_01', { avgPlace: 4, n: 3 }]]),
+  );
   assert.equal(noDist[0].avgPlace, 4);
   assert.equal(noDist[0].top4Pct, undefined);
   assert.equal(noDist[0].top1Pct, undefined);

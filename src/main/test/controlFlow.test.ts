@@ -3,14 +3,26 @@ import assert from 'node:assert/strict';
 import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
-import { isUnrecordedGameType, isBattlegroundsType, bgTagEffectiveHealth, MAX_PENDING, Tracker } from '../tracker';
+import {
+  isUnrecordedGameType,
+  isBattlegroundsType,
+  bgTagEffectiveHealth,
+  MAX_PENDING,
+  Tracker,
+} from '../tracker';
 
 const L = (s: string) => `D 10:00:00.0000000 ${s}`;
 const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
 const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 const CLOSE = P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION');
 
-function fullEntity(id: number, cardId: string, zone: string, controller: number, cardType: string): string[] {
+function fullEntity(
+  id: number,
+  cardId: string,
+  zone: string,
+  controller: number,
+  cardType: string,
+): string[] {
   return [
     P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
     P(`    tag=ZONE value=${zone}`),
@@ -48,12 +60,60 @@ function makeCode(x1: number[]): string {
 function makeDb(): CardsDb {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
-    { id: 'A1', dbfId: 101, name: '甲卡', cost: 1, type: 'MINION', cardClass: 'MAGE', collectible: true },
-    { id: 'B2', dbfId: 102, name: '乙卡', cost: 2, type: 'MINION', cardClass: 'MAGE', collectible: true },
-    { id: 'OPPX', dbfId: 555, name: '对手的牌', cost: 3, type: 'MINION', cardClass: 'MAGE', collectible: true },
-    { id: 'WEAP1', dbfId: 600, name: '我的武器', cost: 3, type: 'WEAPON', cardClass: 'ROGUE', collectible: true },
-    { id: 'REV_246', dbfId: 77298, name: '神秘访客', cost: 2, type: 'MINION', cardClass: 'ROGUE', collectible: true },
-    { id: 'CS2_029', dbfId: 315, name: '火球术', cost: 4, type: 'SPELL', spellSchool: 'FIRE', collectible: true },
+    {
+      id: 'A1',
+      dbfId: 101,
+      name: '甲卡',
+      cost: 1,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'B2',
+      dbfId: 102,
+      name: '乙卡',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'OPPX',
+      dbfId: 555,
+      name: '对手的牌',
+      cost: 3,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'WEAP1',
+      dbfId: 600,
+      name: '我的武器',
+      cost: 3,
+      type: 'WEAPON',
+      cardClass: 'ROGUE',
+      collectible: true,
+    },
+    {
+      id: 'REV_246',
+      dbfId: 77298,
+      name: '神秘访客',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'ROGUE',
+      collectible: true,
+    },
+    {
+      id: 'CS2_029',
+      dbfId: 315,
+      name: '火球术',
+      cost: 4,
+      type: 'SPELL',
+      spellSchool: 'FIRE',
+      collectible: true,
+    },
   ]);
   return db;
 }
@@ -119,10 +179,7 @@ test('实时长会话跨日时日志时钟锚到当前日期而非会话首日 m
   const originalNow = Date.now;
   Date.now = () => new Date(2026, 7, 14, 14, 30, 0).getTime();
   try {
-    assert.equal(
-      raw.logTimestamp('14:00:00.0000000'),
-      new Date(2026, 7, 14, 14, 0, 0).getTime(),
-    );
+    assert.equal(raw.logTimestamp('14:00:00.0000000'), new Date(2026, 7, 14, 14, 0, 0).getTime());
   } finally {
     Date.now = originalNow;
   }
@@ -174,7 +231,9 @@ test('偷对手手牌：CONTROLLER 翻转（HAND）双向登记与计数', () =>
   // 我偷走对手那张（揭示 + 换控，同块）
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=HAND zonePos=0 cardId= player=2] CardID=OPPX'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=HAND zonePos=0 cardId= player=2] CardID=OPPX',
+      ),
       P('    tag=CONTROLLER value=1'),
       CLOSE,
     ],
@@ -187,7 +246,11 @@ test('偷对手手牌：CONTROLLER 翻转（HAND）双向登记与计数', () =>
 
   // 我的 A1 被换到对手手（独立 TAG_CHANGE 换控）
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=甲卡 id=21 zone=HAND zonePos=1 cardId=A1 player=1] tag=CONTROLLER value=2 ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=21 zone=HAND zonePos=1 cardId=A1 player=1] tag=CONTROLLER value=2 ',
+      ),
+    ],
     false,
   );
   const oh = tracker.oppVM().hand;
@@ -214,7 +277,9 @@ test('洗进对手牌库：同块 ZONE+CONTROLLER，卡组条目不受影响', (
 
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=甲卡 id=25 zone=HAND zonePos=1 cardId=A1 player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=甲卡 id=25 zone=HAND zonePos=1 cardId=A1 player=1] CardID=A1',
+      ),
       P('    tag=ZONE value=DECK'),
       P('    tag=CONTROLLER value=2'),
       CLOSE,
@@ -243,7 +308,9 @@ test('从对手牌库拉牌到我手：oppEntries 扣减、不计我方抽牌', 
 
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=DECK zonePos=0 cardId= player=2] CardID=OPPX'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=DECK zonePos=0 cardId= player=2] CardID=OPPX',
+      ),
       P('    tag=ZONE value=HAND'),
       P('    tag=CONTROLLER value=1'),
       CLOSE,
@@ -265,7 +332,11 @@ test('场上武器被换控：持续物换边', () => {
   assert.equal(eff?.opp.length, 0);
 
   tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=我的武器 id=50 zone=PLAY zonePos=0 cardId=WEAP1 player=1] tag=CONTROLLER value=2 ')],
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=我的武器 id=50 zone=PLAY zonePos=0 cardId=WEAP1 player=1] tag=CONTROLLER value=2 ',
+      ),
+    ],
     false,
   );
   eff = tracker.effectsVM();
@@ -319,22 +390,19 @@ test('换库（旧版伊露希亚式）：条目不动、计数跟随、换回�
 
 test('精神控制后随从死亡计入新控制者', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
-  tracker.feedPower(
-    [
-      ...header(),
-      ...fullEntity(80, 'A1', 'PLAY', 2, 'MINION'),
-      CLOSE,
-    ],
-    false,
-  );
+  tracker.feedPower([...header(), ...fullEntity(80, 'A1', 'PLAY', 2, 'MINION'), CLOSE], false);
   assert.equal(tracker.countersVM()?.oppMinionsDied ?? 0, 0);
   assert.equal(tracker.countersVM()?.myMinionsDied ?? 0, 0);
 
   // 我偷走场上随从，随后它阵亡 → 计入我方亡随从
   tracker.feedPower(
     [
-      P('TAG_CHANGE Entity=[entityName=甲卡 id=80 zone=PLAY zonePos=1 cardId=A1 player=2] tag=CONTROLLER value=1 '),
-      P('TAG_CHANGE Entity=[entityName=甲卡 id=80 zone=PLAY zonePos=1 cardId=A1 player=1] tag=ZONE value=GRAVEYARD '),
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=80 zone=PLAY zonePos=1 cardId=A1 player=2] tag=CONTROLLER value=1 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=80 zone=PLAY zonePos=1 cardId=A1 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
     ],
     false,
   );
@@ -345,16 +413,13 @@ test('精神控制后随从死亡计入新控制者', () => {
 
 test('偷来的法术打出计入我方法术学派，不计入抽牌', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower([...header(), ...fullEntity(81, 'CS2_029', 'HAND', 2, 'SPELL'), CLOSE], false);
   tracker.feedPower(
     [
-      ...header(),
-      ...fullEntity(81, 'CS2_029', 'HAND', 2, 'SPELL'),
-      CLOSE,
+      P(
+        'TAG_CHANGE Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=2] tag=CONTROLLER value=1 ',
+      ),
     ],
-    false,
-  );
-  tracker.feedPower(
-    [P('TAG_CHANGE Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=2] tag=CONTROLLER value=1 ')],
     false,
   );
   tracker.feedPower(
@@ -362,7 +427,9 @@ test('偷来的法术打出计入我方法术学派，不计入抽牌', () => {
       P(
         'BLOCK_START BlockType=PLAY Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
       ),
-      P('TAG_CHANGE Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY '),
+      P(
+        'TAG_CHANGE Entity=[entityName=火球术 id=81 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=PLAY ',
+      ),
       P('BLOCK_END'),
     ],
     false,
@@ -381,7 +448,9 @@ test('手牌变形（CHANGE_ENTITY）：获得牌身份同步更新', () => {
 
   tracker.feedPower(
     [
-      P('CHANGE_ENTITY - Updating Entity=[entityName=甲卡 id=70 zone=HAND zonePos=1 cardId=A1 player=1] CardID=B2'),
+      P(
+        'CHANGE_ENTITY - Updating Entity=[entityName=甲卡 id=70 zone=HAND zonePos=1 cardId=A1 player=1] CardID=B2',
+      ),
       CLOSE,
     ],
     false,
@@ -450,7 +519,10 @@ test('pending 环形缓冲：溢出丢最旧（非丢最新），容量钉在 MA
 
   // 玩家名到达 → localPlayer 解析 → 回放缓冲。丢的是最旧：最早的入场事件不复存在，
   // 最新的入场事件保留（若误改为丢最新，则断言反转）
-  tracker.feedPower([G('PlayerID=1, PlayerName=Me#123'), G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER')], false);
+  tracker.feedPower(
+    [G('PlayerID=1, PlayerName=Me#123'), G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER')],
+    false,
+  );
   const board = tracker.boardVM();
   assert.ok(board, '回放后场上有随从');
   const ids = new Set(board!.mine.map((m) => m.entityId));
@@ -618,7 +690,15 @@ test('卡库就绪前的 dbf 负缓存必须随 refreshNames 失效（防整局�
 
   // 卡库就绪：refreshNames 必须清掉负缓存
   db.loadFromArray([
-    { id: 'A1', dbfId: 101, name: '甲卡', cost: 1, type: 'MINION', cardClass: 'MAGE', collectible: true },
+    {
+      id: 'A1',
+      dbfId: 101,
+      name: '甲卡',
+      cost: 1,
+      type: 'MINION',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
   ]);
   tracker.refreshNames();
   assert.equal(internals.dbfByCardId.has('A1'), false, '负缓存必须被清除');
@@ -626,15 +706,13 @@ test('卡库就绪前的 dbf 负缓存必须随 refreshNames 失效（防整局�
   // 清缓存后同一张牌离库才能命中条目扣减
   tracker.feedPower(
     [
-      P('SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=70 zone=DECK zonePos=0 cardId= player=1] CardID=A1'),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=70 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
+      ),
       P('    tag=ZONE value=HAND'),
       CLOSE,
     ],
     false,
   );
-  assert.equal(
-    internals.entries.get(101)?.remaining,
-    0,
-    '卡库就绪后离库必须恢复逐张扣减',
-  );
+  assert.equal(internals.entries.get(101)?.remaining, 0, '卡库就绪后离库必须恢复逐张扣减');
 });

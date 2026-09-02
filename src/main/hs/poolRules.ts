@@ -399,14 +399,20 @@ export function cardMatchesDrawPool(
   filter: DrawPoolFilter,
 ): boolean {
   if (filter.any && filter.any.length > 0) {
-    return filter.any.some((sub) => cardMatchesDrawPool(card, { ...filter, any: undefined, ...sub }));
+    return filter.any.some((sub) =>
+      cardMatchesDrawPool(card, { ...filter, any: undefined, ...sub }),
+    );
   }
   if (filter.type && card.type !== filter.type) return false;
   if (filter.mechanic && !(card.mechanics ?? []).includes(filter.mechanic)) return false;
   if (filter.race && !(card.races ?? []).includes(filter.race)) return false;
   if (filter.hasRace && !(card.races && card.races.length > 0)) return false;
   if (filter.spellSchool && card.spellSchool !== filter.spellSchool) return false;
-  if (filter.namePrefix && !(card.name ?? '').toLowerCase().startsWith(filter.namePrefix.toLowerCase())) return false;
+  if (
+    filter.namePrefix &&
+    !(card.name ?? '').toLowerCase().startsWith(filter.namePrefix.toLowerCase())
+  )
+    return false;
   if (filter.cost != null && card.cost !== filter.cost) return false;
   if (filter.minCost != null && card.cost < filter.minCost) return false;
   if (filter.maxCost != null && card.cost > filter.maxCost) return false;

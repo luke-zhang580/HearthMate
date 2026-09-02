@@ -8,8 +8,20 @@ import { writeFileAtomic } from '../fsSafe';
  */
 
 const REQUIRED: Record<string, Record<string, string>> = {
-  Power: { LogLevel: '1', FilePrinting: 'true', ConsolePrinting: 'false', ScreenPrinting: 'false', Verbose: 'true' },
-  Decks: { LogLevel: '1', FilePrinting: 'true', ConsolePrinting: 'false', ScreenPrinting: 'false', Verbose: 'false' },
+  Power: {
+    LogLevel: '1',
+    FilePrinting: 'true',
+    ConsolePrinting: 'false',
+    ScreenPrinting: 'false',
+    Verbose: 'true',
+  },
+  Decks: {
+    LogLevel: '1',
+    FilePrinting: 'true',
+    ConsolePrinting: 'false',
+    ScreenPrinting: 'false',
+    Verbose: 'false',
+  },
   LoadingScreen: {
     LogLevel: '1',
     FilePrinting: 'true',
@@ -17,7 +29,13 @@ const REQUIRED: Record<string, Record<string, string>> = {
     ScreenPrinting: 'false',
     Verbose: 'true',
   },
-  Arena: { LogLevel: '1', FilePrinting: 'true', ConsolePrinting: 'false', ScreenPrinting: 'false', Verbose: 'true' },
+  Arena: {
+    LogLevel: '1',
+    FilePrinting: 'true',
+    ConsolePrinting: 'false',
+    ScreenPrinting: 'false',
+    Verbose: 'true',
+  },
 };
 
 export function logConfigPath(localAppData: string): string {
@@ -90,9 +108,7 @@ export function clipLogConfigError(err: unknown, max = 300): string {
 
 export const LOG_CONFIG_NO_LOCALAPPDATA = 'LOCALAPPDATA unavailable';
 
-export function logConfigHasLocalAppData(
-  localAppData: string | undefined,
-): localAppData is string {
+export function logConfigHasLocalAppData(localAppData: string | undefined): localAppData is string {
   return !!localAppData;
 }
 

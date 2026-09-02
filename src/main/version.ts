@@ -43,10 +43,7 @@ export function githubReleaseTagName(data: unknown): unknown {
   return (data as { tag_name?: unknown }).tag_name;
 }
 
-export function updateCheckAllowed(
-  url: string | undefined,
-  checkUpdates: boolean,
-): url is string {
+export function updateCheckAllowed(url: string | undefined, checkUpdates: boolean): url is string {
   return !!url && checkUpdates;
 }
 

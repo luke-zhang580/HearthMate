@@ -50,10 +50,7 @@ export function listArenaSessionDirs(logsRoot: string, limit = 40): string[] {
   return listArenaSessionDirsEx(logsRoot, limit).dirs;
 }
 
-function listArenaSessionDirsEx(
-  logsRoot: string,
-  limit = 40,
-): { dirs: string[]; failed: boolean } {
+function listArenaSessionDirsEx(logsRoot: string, limit = 40): { dirs: string[]; failed: boolean } {
   if (!logsRoot || !fs.existsSync(logsRoot)) return { dirs: [], failed: false };
   let names: string[];
   try {

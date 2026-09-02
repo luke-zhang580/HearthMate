@@ -145,7 +145,6 @@ function mkRow(opts: CardRowOpts): HTMLElement {
   return buildCardRow(ROW_STYLE, opts, activeTileLoader);
 }
 
-
 /**
  * 内容指纹直接用共享 contentFp（默认稳定哨兵 fp:err，不再令面板每帧 dirty 空转）。
  * IPC 连续 'state' 合并成一帧一次 render，始终以最新 state 为准（共享 rAF 合并基建）。
@@ -229,10 +228,6 @@ initOverlayBg({
   tEnum,
   api,
 });
-
-
-
-
 
 function renderOverlayFrame(): void {
   if (!state) return;
@@ -376,33 +371,8 @@ function reconcileCardPop(): void {
   cardPopCtl.reconcile();
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /** 卡组面板上次数值指纹 */
 let lastDeckValueFp = '';
-
-
-
-
-
-
-
 
 /* ---------- 悬停卡牌大图（共享控制器；悬浮层差异经配置注入） ---------- */
 /** 弹层底部本地 meta 行（有数据才显示） */
@@ -614,9 +584,6 @@ function positionPop(anchor: HTMLElement): void {
 function unknownRow(count: number): HTMLElement {
   return buildUnknownRow('row', count);
 }
-
-
-
 
 async function main(): Promise<void> {
   // 单面板独立窗口：隐藏另一侧，标题栏可拖动窗口

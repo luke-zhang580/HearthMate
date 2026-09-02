@@ -36,50 +36,295 @@ function makeDb(): CardsDb {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
     { id: 'HERO_08', dbfId: 930, name: 'Jaina', cost: 0, type: 'HERO', collectible: true },
-    { id: 'LOOT_211', dbfId: 45531, name: 'Elven Minstrel', cost: 4, type: 'MINION', collectible: true },
-    { id: 'CORE_LOOT_211', dbfId: 45532, name: 'Elven Minstrel', cost: 4, type: 'MINION', collectible: true },
-    { id: 'UNG_020', dbfId: 41153, name: 'Arcanologist', cost: 2, type: 'MINION', collectible: true },
+    {
+      id: 'LOOT_211',
+      dbfId: 45531,
+      name: 'Elven Minstrel',
+      cost: 4,
+      type: 'MINION',
+      collectible: true,
+    },
+    {
+      id: 'CORE_LOOT_211',
+      dbfId: 45532,
+      name: 'Elven Minstrel',
+      cost: 4,
+      type: 'MINION',
+      collectible: true,
+    },
+    {
+      id: 'UNG_020',
+      dbfId: 41153,
+      name: 'Arcanologist',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+    },
     { id: 'GIL_581', dbfId: 47692, name: 'Sandbinder', cost: 4, type: 'MINION', collectible: true },
-    { id: 'ICC_801', dbfId: 42948, name: 'Howling Commander', cost: 3, type: 'MINION', collectible: true },
-    { id: 'UNG_913', dbfId: 41304, name: "Tol'vir Warden", cost: 5, type: 'MINION', collectible: true },
+    {
+      id: 'ICC_801',
+      dbfId: 42948,
+      name: 'Howling Commander',
+      cost: 3,
+      type: 'MINION',
+      collectible: true,
+    },
+    {
+      id: 'UNG_913',
+      dbfId: 41304,
+      name: "Tol'vir Warden",
+      cost: 5,
+      type: 'MINION',
+      collectible: true,
+    },
     { id: 'MIN_A', dbfId: 101, name: '普通随从', cost: 3, type: 'MINION', collectible: true },
     { id: 'SPL_A', dbfId: 102, name: '普通法术', cost: 2, type: 'SPELL', collectible: true },
-    { id: 'SEC_A', dbfId: 103, name: '奥秘法术', cost: 3, type: 'SPELL', mechanics: ['SECRET'], collectible: true },
-    { id: 'ELE_A', dbfId: 104, name: '元素随从', cost: 4, type: 'MINION', races: ['ELEMENTAL'], collectible: true },
-    { id: 'SHD_A', dbfId: 105, name: '圣盾随从', cost: 2, type: 'MINION', mechanics: ['DIVINE_SHIELD'], collectible: true },
+    {
+      id: 'SEC_A',
+      dbfId: 103,
+      name: '奥秘法术',
+      cost: 3,
+      type: 'SPELL',
+      mechanics: ['SECRET'],
+      collectible: true,
+    },
+    {
+      id: 'ELE_A',
+      dbfId: 104,
+      name: '元素随从',
+      cost: 4,
+      type: 'MINION',
+      races: ['ELEMENTAL'],
+      collectible: true,
+    },
+    {
+      id: 'SHD_A',
+      dbfId: 105,
+      name: '圣盾随从',
+      cost: 2,
+      type: 'MINION',
+      mechanics: ['DIVINE_SHIELD'],
+      collectible: true,
+    },
     { id: 'C1_A', dbfId: 106, name: '一费随从', cost: 1, type: 'MINION', collectible: true },
     { id: 'C2_A', dbfId: 107, name: '二费随从', cost: 2, type: 'MINION', collectible: true },
-    { id: 'ATK1_A', dbfId: 108, name: '一攻随从', cost: 2, type: 'MINION', collectible: true, attack: 1 },
-    { id: 'ATK0_A', dbfId: 109, name: '零攻随从', cost: 1, type: 'MINION', collectible: true, attack: 0 },
-    { id: 'ATK3_A', dbfId: 110, name: '三攻随从', cost: 3, type: 'MINION', collectible: true, attack: 3 },
+    {
+      id: 'ATK1_A',
+      dbfId: 108,
+      name: '一攻随从',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      attack: 1,
+    },
+    {
+      id: 'ATK0_A',
+      dbfId: 109,
+      name: '零攻随从',
+      cost: 1,
+      type: 'MINION',
+      collectible: true,
+      attack: 0,
+    },
+    {
+      id: 'ATK3_A',
+      dbfId: 110,
+      name: '三攻随从',
+      cost: 3,
+      type: 'MINION',
+      collectible: true,
+      attack: 3,
+    },
     { id: 'BOT_909', dbfId: 48993, name: 'Crystology', cost: 1, type: 'SPELL', collectible: true },
-    { id: 'DINO_411', dbfId: 117890, name: 'Holy Eggbearer', cost: 2, type: 'MINION', collectible: true, attack: 2 },
+    {
+      id: 'DINO_411',
+      dbfId: 117890,
+      name: 'Holy Eggbearer',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      attack: 2,
+    },
     { id: 'EX1_317', dbfId: 860, name: 'Sense Demons', cost: 3, type: 'SPELL', collectible: true },
-    { id: 'DEM_A', dbfId: 111, name: '恶魔随从', cost: 2, type: 'MINION', collectible: true, races: ['DEMON'] },
-    { id: 'MUR_A', dbfId: 112, name: '鱼人随从', cost: 2, type: 'MINION', collectible: true, races: ['MURLOC'] },
-    { id: 'PIR_A', dbfId: 113, name: '海盗随从', cost: 2, type: 'MINION', collectible: true, races: ['PIRATE'] },
-    { id: 'MEC_A', dbfId: 114, name: '机械随从', cost: 3, type: 'MINION', collectible: true, races: ['MECHANICAL'] },
-    { id: 'BEA_A', dbfId: 115, name: '野兽随从', cost: 2, type: 'MINION', collectible: true, races: ['BEAST'] },
+    {
+      id: 'DEM_A',
+      dbfId: 111,
+      name: '恶魔随从',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      races: ['DEMON'],
+    },
+    {
+      id: 'MUR_A',
+      dbfId: 112,
+      name: '鱼人随从',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      races: ['MURLOC'],
+    },
+    {
+      id: 'PIR_A',
+      dbfId: 113,
+      name: '海盗随从',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      races: ['PIRATE'],
+    },
+    {
+      id: 'MEC_A',
+      dbfId: 114,
+      name: '机械随从',
+      cost: 3,
+      type: 'MINION',
+      collectible: true,
+      races: ['MECHANICAL'],
+    },
+    {
+      id: 'BEA_A',
+      dbfId: 115,
+      name: '野兽随从',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      races: ['BEAST'],
+    },
     { id: 'SPL5_A', dbfId: 116, name: '五费法术', cost: 5, type: 'SPELL', collectible: true },
     { id: 'SPL4_A', dbfId: 117, name: '四费法术', cost: 4, type: 'SPELL', collectible: true },
-    { id: 'CFM_905', dbfId: 40634, name: 'Small-Time Recruits', cost: 3, type: 'SPELL', collectible: true },
+    {
+      id: 'CFM_905',
+      dbfId: 40634,
+      name: 'Small-Time Recruits',
+      cost: 3,
+      type: 'SPELL',
+      collectible: true,
+    },
     { id: 'ICC_089', dbfId: 42763, name: 'Ice Fishing', cost: 2, type: 'SPELL', collectible: true },
-    { id: 'NEW1_016', dbfId: 530, name: "Captain's Parrot", cost: 2, type: 'MINION', collectible: true },
-    { id: 'ULD_726', dbfId: 53974, name: 'Ancient Mysteries', cost: 2, type: 'SPELL', collectible: true },
-    { id: 'TRL_244', dbfId: 50044, name: 'Predatory Instincts', cost: 4, type: 'SPELL', collectible: true },
+    {
+      id: 'NEW1_016',
+      dbfId: 530,
+      name: "Captain's Parrot",
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+    },
+    {
+      id: 'ULD_726',
+      dbfId: 53974,
+      name: 'Ancient Mysteries',
+      cost: 2,
+      type: 'SPELL',
+      collectible: true,
+    },
+    {
+      id: 'TRL_244',
+      dbfId: 50044,
+      name: 'Predatory Instincts',
+      cost: 4,
+      type: 'SPELL',
+      collectible: true,
+    },
     { id: 'DAL_604', dbfId: 53250, name: 'Ursatron', cost: 3, type: 'MINION', collectible: true },
-    { id: 'ICC_415', dbfId: 42707, name: 'Stitched Tracker', cost: 3, type: 'MINION', collectible: true },
-    { id: 'BOT_291', dbfId: 48445, name: 'Storm Chaser', cost: 4, type: 'MINION', collectible: true },
+    {
+      id: 'ICC_415',
+      dbfId: 42707,
+      name: 'Stitched Tracker',
+      cost: 3,
+      type: 'MINION',
+      collectible: true,
+    },
+    {
+      id: 'BOT_291',
+      dbfId: 48445,
+      name: 'Storm Chaser',
+      cost: 4,
+      type: 'MINION',
+      collectible: true,
+    },
     { id: 'WEAP_A', dbfId: 118, name: '测试武器', cost: 3, type: 'WEAPON', collectible: true },
-    { id: 'HP1_A', dbfId: 119, name: '一血随从', cost: 1, type: 'MINION', collectible: true, health: 1 },
-    { id: 'HP2_A', dbfId: 120, name: '二血随从', cost: 2, type: 'MINION', collectible: true, health: 2 },
-    { id: 'RUSH_M', dbfId: 121, name: '突袭随从', cost: 2, type: 'MINION', collectible: true, mechanics: ['RUSH'] },
-    { id: 'DR_M', dbfId: 122, name: '亡语随从', cost: 3, type: 'MINION', collectible: true, mechanics: ['DEATHRATTLE'] },
-    { id: 'COMBO_A', dbfId: 123, name: '连击牌', cost: 2, type: 'SPELL', collectible: true, mechanics: ['COMBO'] },
-    { id: 'OC_A', dbfId: 124, name: '流放牌', cost: 1, type: 'SPELL', collectible: true, mechanics: ['OUTCAST'] },
-    { id: 'LS_A', dbfId: 125, name: '吸血牌', cost: 2, type: 'SPELL', collectible: true, mechanics: ['LIFESTEAL'] },
-    { id: 'DR_HI', dbfId: 126, name: '高费亡语', cost: 5, type: 'MINION', collectible: true, mechanics: ['DEATHRATTLE'] },
-    { id: 'DRAG_A', dbfId: 127, name: '龙随从', cost: 3, type: 'MINION', collectible: true, races: ['DRAGON'] },
+    {
+      id: 'HP1_A',
+      dbfId: 119,
+      name: '一血随从',
+      cost: 1,
+      type: 'MINION',
+      collectible: true,
+      health: 1,
+    },
+    {
+      id: 'HP2_A',
+      dbfId: 120,
+      name: '二血随从',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      health: 2,
+    },
+    {
+      id: 'RUSH_M',
+      dbfId: 121,
+      name: '突袭随从',
+      cost: 2,
+      type: 'MINION',
+      collectible: true,
+      mechanics: ['RUSH'],
+    },
+    {
+      id: 'DR_M',
+      dbfId: 122,
+      name: '亡语随从',
+      cost: 3,
+      type: 'MINION',
+      collectible: true,
+      mechanics: ['DEATHRATTLE'],
+    },
+    {
+      id: 'COMBO_A',
+      dbfId: 123,
+      name: '连击牌',
+      cost: 2,
+      type: 'SPELL',
+      collectible: true,
+      mechanics: ['COMBO'],
+    },
+    {
+      id: 'OC_A',
+      dbfId: 124,
+      name: '流放牌',
+      cost: 1,
+      type: 'SPELL',
+      collectible: true,
+      mechanics: ['OUTCAST'],
+    },
+    {
+      id: 'LS_A',
+      dbfId: 125,
+      name: '吸血牌',
+      cost: 2,
+      type: 'SPELL',
+      collectible: true,
+      mechanics: ['LIFESTEAL'],
+    },
+    {
+      id: 'DR_HI',
+      dbfId: 126,
+      name: '高费亡语',
+      cost: 5,
+      type: 'MINION',
+      collectible: true,
+      mechanics: ['DEATHRATTLE'],
+    },
+    {
+      id: 'DRAG_A',
+      dbfId: 127,
+      name: '龙随从',
+      cost: 3,
+      type: 'MINION',
+      collectible: true,
+      races: ['DRAGON'],
+    },
   ]);
   return db;
 }
@@ -194,17 +439,53 @@ test('cardMatchesDrawPool: 类型 / 奥秘 / 种族 / 圣盾 / 费用 / 攻击',
   assert.equal(cardMatchesDrawPool(atk0, { type: 'MINION', attack: 1 }), false);
   assert.equal(cardMatchesDrawPool(atk0, { type: 'MINION', attack: 0 }), true);
   assert.equal(cardMatchesDrawPool(minion, { type: 'MINION', attack: 0 }), false);
-  assert.equal(cardMatchesDrawPool({ type: 'SPELL', cost: 5 }, { type: 'SPELL', minCost: 5 }), true);
-  assert.equal(cardMatchesDrawPool({ type: 'SPELL', cost: 4 }, { type: 'SPELL', minCost: 5 }), false);
+  assert.equal(
+    cardMatchesDrawPool({ type: 'SPELL', cost: 5 }, { type: 'SPELL', minCost: 5 }),
+    true,
+  );
+  assert.equal(
+    cardMatchesDrawPool({ type: 'SPELL', cost: 4 }, { type: 'SPELL', minCost: 5 }),
+    false,
+  );
   assert.equal(cardMatchesDrawPool({ type: 'WEAPON', cost: 3 }, { type: 'WEAPON' }), true);
   assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 3 }, { type: 'WEAPON' }), false);
-  assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 1, health: 1 }, { type: 'MINION', health: 1 }), true);
-  assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 1, health: 2 }, { type: 'MINION', health: 1 }), false);
-  assert.equal(cardMatchesDrawPool({ type: 'SPELL', cost: 2, mechanics: ['COMBO'] }, { mechanic: 'COMBO' }), true);
-  assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 3, mechanics: ['DEATHRATTLE'] }, { mechanic: 'DEATHRATTLE', maxCost: 3 }), true);
-  assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 5, mechanics: ['DEATHRATTLE'] }, { mechanic: 'DEATHRATTLE', maxCost: 3 }), false);
-  assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 2, races: ['BEAST'] }, { type: 'MINION', hasRace: true }), true);
-  assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 2 }, { type: 'MINION', hasRace: true }), false);
+  assert.equal(
+    cardMatchesDrawPool({ type: 'MINION', cost: 1, health: 1 }, { type: 'MINION', health: 1 }),
+    true,
+  );
+  assert.equal(
+    cardMatchesDrawPool({ type: 'MINION', cost: 1, health: 2 }, { type: 'MINION', health: 1 }),
+    false,
+  );
+  assert.equal(
+    cardMatchesDrawPool({ type: 'SPELL', cost: 2, mechanics: ['COMBO'] }, { mechanic: 'COMBO' }),
+    true,
+  );
+  assert.equal(
+    cardMatchesDrawPool(
+      { type: 'MINION', cost: 3, mechanics: ['DEATHRATTLE'] },
+      { mechanic: 'DEATHRATTLE', maxCost: 3 },
+    ),
+    true,
+  );
+  assert.equal(
+    cardMatchesDrawPool(
+      { type: 'MINION', cost: 5, mechanics: ['DEATHRATTLE'] },
+      { mechanic: 'DEATHRATTLE', maxCost: 3 },
+    ),
+    false,
+  );
+  assert.equal(
+    cardMatchesDrawPool(
+      { type: 'MINION', cost: 2, races: ['BEAST'] },
+      { type: 'MINION', hasRace: true },
+    ),
+    true,
+  );
+  assert.equal(
+    cardMatchesDrawPool({ type: 'MINION', cost: 2 }, { type: 'MINION', hasRace: true }),
+    false,
+  );
   assert.equal(
     cardMatchesDrawPool(
       { type: 'MINION', cost: 2, mechanics: ['RUSH'] },
@@ -213,41 +494,74 @@ test('cardMatchesDrawPool: 类型 / 奥秘 / 种族 / 圣盾 / 费用 / 攻击',
     true,
   );
   assert.equal(
-    cardMatchesDrawPool({ type: 'MINION', cost: 2 }, { any: [{ mechanic: 'RUSH' }, { mechanic: 'LIFESTEAL' }] }),
+    cardMatchesDrawPool(
+      { type: 'MINION', cost: 2 },
+      { any: [{ mechanic: 'RUSH' }, { mechanic: 'LIFESTEAL' }] },
+    ),
     false,
   );
   assert.equal(cardMatchesDrawPool({ type: 'SPELL', cost: 1 }, {}), true);
   assert.equal(
-    cardMatchesDrawPool({ type: 'SPELL', cost: 2, spellSchool: 'FROST' }, { type: 'SPELL', spellSchool: 'FROST' }),
+    cardMatchesDrawPool(
+      { type: 'SPELL', cost: 2, spellSchool: 'FROST' },
+      { type: 'SPELL', spellSchool: 'FROST' },
+    ),
     true,
   );
   assert.equal(
-    cardMatchesDrawPool({ type: 'SPELL', cost: 2, spellSchool: 'FIRE' }, { type: 'SPELL', spellSchool: 'FROST' }),
+    cardMatchesDrawPool(
+      { type: 'SPELL', cost: 2, spellSchool: 'FIRE' },
+      { type: 'SPELL', spellSchool: 'FROST' },
+    ),
     false,
   );
   assert.equal(
-    cardMatchesDrawPool({ type: 'SPELL', cost: 1, mechanics: ['CHOOSE_ONE'] }, { type: 'SPELL', mechanic: 'CHOOSE_ONE' }),
+    cardMatchesDrawPool(
+      { type: 'SPELL', cost: 1, mechanics: ['CHOOSE_ONE'] },
+      { type: 'SPELL', mechanic: 'CHOOSE_ONE' },
+    ),
     true,
   );
   assert.equal(
-    cardMatchesDrawPool({ type: 'MINION', cost: 3, mechanics: ['CHOOSE_ONE'] }, { type: 'SPELL', mechanic: 'CHOOSE_ONE' }),
+    cardMatchesDrawPool(
+      { type: 'MINION', cost: 3, mechanics: ['CHOOSE_ONE'] },
+      { type: 'SPELL', mechanic: 'CHOOSE_ONE' },
+    ),
     false,
   );
   assert.equal(
-    cardMatchesDrawPool({ type: 'SPELL', cost: 1, mechanics: ['OVERLOAD'] }, { mechanic: 'OVERLOAD' }),
+    cardMatchesDrawPool(
+      { type: 'SPELL', cost: 1, mechanics: ['OVERLOAD'] },
+      { mechanic: 'OVERLOAD' },
+    ),
     true,
   );
   assert.equal(
-    cardMatchesDrawPool({ type: 'SPELL', cost: 2, spellSchool: 'ARCANE' }, { type: 'SPELL', spellSchool: 'ARCANE' }),
-    true,
-  );
-  assert.equal(cardMatchesDrawPool({ type: 'MINION', cost: 3, mechanics: ['CHOOSE_ONE'] }, { mechanic: 'CHOOSE_ONE' }), true);
-  assert.equal(
-    cardMatchesDrawPool({ type: 'SPELL', cost: 1, name: 'Libram of Hope' }, { namePrefix: 'Libram of' }),
+    cardMatchesDrawPool(
+      { type: 'SPELL', cost: 2, spellSchool: 'ARCANE' },
+      { type: 'SPELL', spellSchool: 'ARCANE' },
+    ),
     true,
   );
   assert.equal(
-    cardMatchesDrawPool({ type: 'MINION', cost: 3, name: 'Aldor Attendant' }, { namePrefix: 'Libram of' }),
+    cardMatchesDrawPool(
+      { type: 'MINION', cost: 3, mechanics: ['CHOOSE_ONE'] },
+      { mechanic: 'CHOOSE_ONE' },
+    ),
+    true,
+  );
+  assert.equal(
+    cardMatchesDrawPool(
+      { type: 'SPELL', cost: 1, name: 'Libram of Hope' },
+      { namePrefix: 'Libram of' },
+    ),
+    true,
+  );
+  assert.equal(
+    cardMatchesDrawPool(
+      { type: 'MINION', cost: 3, name: 'Aldor Attendant' },
+      { namePrefix: 'Libram of' },
+    ),
     false,
   );
 });
@@ -263,10 +577,7 @@ test('dynamicRelated: 精灵吟游诗人只列剩余随从，法术除外', () =
   assert.equal(tracker.importDeck(makeCode({ heroes: [930], x1: [101, 102, 45531] })), null);
   const dyn = tracker.dynamicRelated('LOOT_211');
   assert.ok(dyn && dyn.kind === 'drawpool');
-  assert.deepEqual(
-    dyn.cards.map((c) => c.id).sort(),
-    ['LOOT_211', 'MIN_A'].sort(),
-  );
+  assert.deepEqual(dyn.cards.map((c) => c.id).sort(), ['LOOT_211', 'MIN_A'].sort());
   const core = tracker.dynamicRelated('CORE_LOOT_211');
   assert.ok(core && core.kind === 'drawpool');
   assert.deepEqual(core.cards.map((c) => c.id).sort(), dyn.cards.map((c) => c.id).sort());
@@ -286,90 +597,223 @@ test('dynamicRelated: 奥秘 / 元素 / 圣盾 / 1 费随从过滤器', () => {
     tracker.importDeck(makeCode({ heroes: [930], x1: [101, 102, 103, 104, 105, 106, 107] })),
     null,
   );
-  assert.deepEqual(tracker.dynamicRelated('UNG_020')?.cards.map((c) => c.id), ['SEC_A']);
-  assert.deepEqual(tracker.dynamicRelated('AT_079')?.cards.map((c) => c.id), ['SEC_A']);
-  assert.deepEqual(tracker.dynamicRelated('WON_334')?.cards.map((c) => c.id), ['SEC_A']);
-  assert.deepEqual(tracker.dynamicRelated('GIL_581')?.cards.map((c) => c.id), ['ELE_A']);
-  assert.deepEqual(tracker.dynamicRelated('ICC_801')?.cards.map((c) => c.id), ['SHD_A']);
-  assert.deepEqual(tracker.dynamicRelated('UNG_913')?.cards.map((c) => c.id), ['C1_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('UNG_020')?.cards.map((c) => c.id),
+    ['SEC_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('AT_079')?.cards.map((c) => c.id),
+    ['SEC_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('WON_334')?.cards.map((c) => c.id),
+    ['SEC_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('GIL_581')?.cards.map((c) => c.id),
+    ['ELE_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('ICC_801')?.cards.map((c) => c.id),
+    ['SHD_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('UNG_913')?.cards.map((c) => c.id),
+    ['C1_A'],
+  );
   assert.equal(tracker.dynamicRelated('CS2_029'), null);
 });
 
 test('dynamicRelated: Crystology / Holy Eggbearer 按 attack 过滤', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
-  assert.equal(
-    tracker.importDeck(makeCode({ heroes: [930], x1: [108, 109, 110, 101] })),
-    null,
+  assert.equal(tracker.importDeck(makeCode({ heroes: [930], x1: [108, 109, 110, 101] })), null);
+  assert.deepEqual(
+    tracker.dynamicRelated('BOT_909')?.cards.map((c) => c.id),
+    ['ATK1_A'],
   );
-  assert.deepEqual(tracker.dynamicRelated('BOT_909')?.cards.map((c) => c.id), ['ATK1_A']);
-  assert.deepEqual(tracker.dynamicRelated('DINO_411')?.cards.map((c) => c.id), ['ATK0_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('DINO_411')?.cards.map((c) => c.id),
+    ['ATK0_A'],
+  );
 });
 
 test('dynamicRelated: Sense Demons 只列剩余恶魔随从', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   assert.equal(tracker.importDeck(makeCode({ heroes: [930], x1: [101, 111] })), null);
-  assert.deepEqual(tracker.dynamicRelated('EX1_317')?.cards.map((c) => c.id), ['DEM_A']);
-  assert.deepEqual(tracker.dynamicRelated('VAN_EX1_317')?.cards.map((c) => c.id), ['DEM_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('EX1_317')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('VAN_EX1_317')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
 });
 
 test('dynamicRelated: Ice Fishing / Parrot / Recruits / Storm Chaser / Ursatron', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   assert.equal(
-    tracker.importDeck(makeCode({ heroes: [930], x1: [101, 102, 103, 106, 111, 112, 113, 114, 115, 116, 117] })),
+    tracker.importDeck(
+      makeCode({ heroes: [930], x1: [101, 102, 103, 106, 111, 112, 113, 114, 115, 116, 117] }),
+    ),
     null,
   );
-  assert.deepEqual(tracker.dynamicRelated('ICC_089')?.cards.map((c) => c.id), ['MUR_A']);
-  assert.deepEqual(tracker.dynamicRelated('CORE_ICC_089')?.cards.map((c) => c.id), ['MUR_A']);
-  assert.deepEqual(tracker.dynamicRelated('NEW1_016')?.cards.map((c) => c.id), ['PIR_A']);
-  assert.deepEqual(tracker.dynamicRelated('CFM_905')?.cards.map((c) => c.id), ['C1_A']);
-  assert.deepEqual(tracker.dynamicRelated('ULD_726')?.cards.map((c) => c.id), ['SEC_A']);
-  assert.deepEqual(tracker.dynamicRelated('TRL_244')?.cards.map((c) => c.id), ['BEA_A']);
-  assert.deepEqual(tracker.dynamicRelated('DAL_604')?.cards.map((c) => c.id), ['MEC_A']);
-  assert.deepEqual(tracker.dynamicRelated('BOT_291')?.cards.map((c) => c.id), ['SPL5_A']);
   assert.deepEqual(
-    tracker.dynamicRelated('ICC_415')?.cards.map((c) => c.id).sort(),
+    tracker.dynamicRelated('ICC_089')?.cards.map((c) => c.id),
+    ['MUR_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('CORE_ICC_089')?.cards.map((c) => c.id),
+    ['MUR_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('NEW1_016')?.cards.map((c) => c.id),
+    ['PIR_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('CFM_905')?.cards.map((c) => c.id),
+    ['C1_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('ULD_726')?.cards.map((c) => c.id),
+    ['SEC_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TRL_244')?.cards.map((c) => c.id),
+    ['BEA_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('DAL_604')?.cards.map((c) => c.id),
+    ['MEC_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('BOT_291')?.cards.map((c) => c.id),
+    ['SPL5_A'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('ICC_415')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['MIN_A', 'C1_A', 'MUR_A', 'PIR_A', 'MEC_A', 'BEA_A', 'DEM_A'].sort(),
   );
-  assert.deepEqual(tracker.dynamicRelated('CS3_015')?.cards.map((c) => c.id), ['BEA_A']);
-  assert.deepEqual(tracker.dynamicRelated('LEG_CS3_015')?.cards.map((c) => c.id), ['BEA_A']);
-  assert.deepEqual(tracker.dynamicRelated('WON_028')?.cards.map((c) => c.id), ['BEA_A']);
-  assert.deepEqual(tracker.dynamicRelated('TOY_884')?.cards.map((c) => c.id), ['DEM_A']);
   assert.deepEqual(
-    tracker.dynamicRelated('UNG_029')?.cards.map((c) => c.id).sort(),
+    tracker.dynamicRelated('CS3_015')?.cards.map((c) => c.id),
+    ['BEA_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('LEG_CS3_015')?.cards.map((c) => c.id),
+    ['BEA_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('WON_028')?.cards.map((c) => c.id),
+    ['BEA_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('TOY_884')?.cards.map((c) => c.id),
+    ['DEM_A'],
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('UNG_029')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['SEC_A', 'SPL_A', 'SPL4_A', 'SPL5_A'].sort(),
   );
   assert.deepEqual(
-    tracker.dynamicRelated('JAIL_882')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('JAIL_882')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['SEC_A', 'SPL_A', 'SPL4_A', 'SPL5_A'].sort(),
   );
   assert.deepEqual(
-    tracker.dynamicRelated('LEG_RLK_224')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('LEG_RLK_224')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['SEC_A', 'SPL_A', 'SPL4_A', 'SPL5_A'].sort(),
   );
-  assert.deepEqual(tracker.dynamicRelated('DAL_059')?.cards.map((c) => c.id).sort(), ['BEA_A', 'C1_A', 'DEM_A', 'MEC_A', 'MIN_A', 'MUR_A', 'PIR_A'].sort());
-  assert.deepEqual(tracker.dynamicRelated('DMF_516')?.cards.map((c) => c.id).sort(), ['BEA_A', 'C1_A', 'DEM_A', 'MEC_A', 'MIN_A', 'MUR_A', 'PIR_A', 'SEC_A', 'SPL_A', 'SPL4_A', 'SPL5_A'].sort());
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('DAL_059')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    ['BEA_A', 'C1_A', 'DEM_A', 'MEC_A', 'MIN_A', 'MUR_A', 'PIR_A'].sort(),
+  );
+  assert.deepEqual(
+    tracker
+      .dynamicRelated('DMF_516')
+      ?.cards.map((c) => c.id)
+      .sort(),
+    [
+      'BEA_A',
+      'C1_A',
+      'DEM_A',
+      'MEC_A',
+      'MIN_A',
+      'MUR_A',
+      'PIR_A',
+      'SEC_A',
+      'SPL_A',
+      'SPL4_A',
+      'SPL5_A',
+    ].sort(),
+  );
 });
 
 test('dynamicRelated: 武器 / 突袭 / 亡语 / 流放 / 连击 / 1 血', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   assert.equal(
-    tracker.importDeck(makeCode({ heroes: [930], x1: [101, 102, 103, 118, 119, 120, 121, 122, 123, 124] })),
+    tracker.importDeck(
+      makeCode({ heroes: [930], x1: [101, 102, 103, 118, 119, 120, 121, 122, 123, 124] }),
+    ),
     null,
   );
-  assert.deepEqual(tracker.dynamicRelated('LOOT_033')?.cards.map((c) => c.id), ['WEAP_A']);
-  assert.deepEqual(tracker.dynamicRelated('ICC_281')?.cards.map((c) => c.id), ['WEAP_A']);
-  assert.deepEqual(tracker.dynamicRelated('GIL_580')?.cards.map((c) => c.id), ['RUSH_M']);
-  assert.deepEqual(tracker.dynamicRelated('DRG_010')?.cards.map((c) => c.id), ['RUSH_M']);
-  assert.deepEqual(tracker.dynamicRelated('BOT_509')?.cards.map((c) => c.id), ['DR_M']);
-  assert.deepEqual(tracker.dynamicRelated('DRG_031')?.cards.map((c) => c.id), ['DR_M']);
-  assert.deepEqual(tracker.dynamicRelated('SCH_422')?.cards.map((c) => c.id), ['OC_A']);
-  assert.deepEqual(tracker.dynamicRelated('GIL_557')?.cards.map((c) => c.id), ['COMBO_A']);
-  assert.deepEqual(tracker.dynamicRelated('ULD_438')?.cards.map((c) => c.id), ['HP1_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('LOOT_033')?.cards.map((c) => c.id),
+    ['WEAP_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('ICC_281')?.cards.map((c) => c.id),
+    ['WEAP_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('GIL_580')?.cards.map((c) => c.id),
+    ['RUSH_M'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('DRG_010')?.cards.map((c) => c.id),
+    ['RUSH_M'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('BOT_509')?.cards.map((c) => c.id),
+    ['DR_M'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('DRG_031')?.cards.map((c) => c.id),
+    ['DR_M'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('SCH_422')?.cards.map((c) => c.id),
+    ['OC_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('GIL_557')?.cards.map((c) => c.id),
+    ['COMBO_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('ULD_438')?.cards.map((c) => c.id),
+    ['HP1_A'],
+  );
   assert.deepEqual(
     tracker.dynamicRelated('DAL_372')?.cards.map((c) => c.id),
     ['OC_A', 'COMBO_A', 'SPL_A', 'SEC_A'],
   );
-  assert.deepEqual(tracker.dynamicRelated('BOT_573')?.cards.map((c) => c.id), ['SEC_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('BOT_573')?.cards.map((c) => c.id),
+    ['SEC_A'],
+  );
 });
 
 test('dynamicRelated: Countess 并集 / Myra 剩余全库 / Dread Raptor 费用上限 / 有种族', () => {
@@ -379,14 +823,26 @@ test('dynamicRelated: Countess 并集 / Myra 剩余全库 / Dread Raptor 费用�
     null,
   );
   assert.deepEqual(
-    tracker.dynamicRelated('GIL_578')?.cards.map((c) => c.id).sort(),
+    tracker
+      .dynamicRelated('GIL_578')
+      ?.cards.map((c) => c.id)
+      .sort(),
     ['DR_HI', 'DR_M', 'LS_A', 'RUSH_M'].sort(),
   );
   const myra = tracker.dynamicRelated('BOT_242');
   assert.ok(myra && myra.kind === 'drawpool');
   assert.ok(myra.cards.map((c) => c.id).includes('MIN_A'));
   assert.ok(myra.cards.map((c) => c.id).includes('SPL_A'));
-  assert.deepEqual(tracker.dynamicRelated('TLC_432')?.cards.map((c) => c.id), ['DR_M']);
-  assert.deepEqual(tracker.dynamicRelated('KAR_061')?.cards.map((c) => c.id), ['DRAG_A']);
-  assert.deepEqual(tracker.dynamicRelated('VAC_528')?.cards.map((c) => c.id), ['DRAG_A']);
+  assert.deepEqual(
+    tracker.dynamicRelated('TLC_432')?.cards.map((c) => c.id),
+    ['DR_M'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('KAR_061')?.cards.map((c) => c.id),
+    ['DRAG_A'],
+  );
+  assert.deepEqual(
+    tracker.dynamicRelated('VAC_528')?.cards.map((c) => c.id),
+    ['DRAG_A'],
+  );
 });

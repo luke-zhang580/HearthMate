@@ -101,7 +101,10 @@ test('parser: emits BG entityTag whitelist (hero HP/armor + player place/tier)',
   parser.onEvent = (e) => events.push(e);
   for (const line of bgFixtureLines()) parser.handleLine(line);
 
-  const tags = events.filter((e) => e.type === 'entityTag') as Extract<PowerEvent, { type: 'entityTag' }>[];
+  const tags = events.filter((e) => e.type === 'entityTag') as Extract<
+    PowerEvent,
+    { type: 'entityTag' }
+  >[];
   const by = (tag: string, entityId?: number) =>
     tags.filter((e) => e.tag === tag && (entityId == null || e.entityId === entityId));
 
@@ -156,8 +159,14 @@ test('parser: GT_BATTLEGROUNDS_DUO emits MINION combat entityTags (incl. CLEAVE/
   ]) {
     parser.handleLine(line);
   }
-  const tags = events.filter((e) => e.type === 'entityTag') as Extract<PowerEvent, { type: 'entityTag' }>[];
-  assert.ok(tags.some((e) => e.entityId === 99 && e.tag === 'HEALTH' && e.value === 7), 'Duo 下随从 HEALTH 应发出');
+  const tags = events.filter((e) => e.type === 'entityTag') as Extract<
+    PowerEvent,
+    { type: 'entityTag' }
+  >[];
+  assert.ok(
+    tags.some((e) => e.entityId === 99 && e.tag === 'HEALTH' && e.value === 7),
+    'Duo 下随从 HEALTH 应发出',
+  );
   assert.ok(tags.some((e) => e.entityId === 99 && e.tag === 'ATK' && e.value === 3));
   assert.ok(tags.some((e) => e.entityId === 99 && e.tag === 'CLEAVE' && e.value === 1));
   assert.ok(tags.some((e) => e.entityId === 99 && e.tag === 'MEGA_WINDFURY' && e.value === 1));
@@ -165,7 +174,12 @@ test('parser: GT_BATTLEGROUNDS_DUO emits MINION combat entityTags (incl. CLEAVE/
 
 test('tracker: Duo gameType 开启 bgMode（bgVM 非空、英雄可注册）', () => {
   const db = new CardsDb(os.tmpdir());
-  for (const gt of ['GT_BATTLEGROUNDS_DUO', 'GT_BATTLEGROUNDS_DUO_FRIENDLY', 'GT_BATTLEGROUNDS_DUO_VS_AI', 'GT_BATTLEGROUNDS_AI']) {
+  for (const gt of [
+    'GT_BATTLEGROUNDS_DUO',
+    'GT_BATTLEGROUNDS_DUO_FRIENDLY',
+    'GT_BATTLEGROUNDS_DUO_VS_AI',
+    'GT_BATTLEGROUNDS_AI',
+  ]) {
     const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
     tracker.feedPower(
       [
@@ -226,10 +240,7 @@ test('tracker: 上次战斗对手归属不随 NEXT_OPPONENT 切换', () => {
     false,
   );
   const bg = tracker.bgVM()!;
-  assert.equal(
-    bg.heroes.find((h) => h.isLastCombatOpponent)?.heroCardId,
-    'TB_BaconShop_HERO_02',
-  );
+  assert.equal(bg.heroes.find((h) => h.isLastCombatOpponent)?.heroCardId, 'TB_BaconShop_HERO_02');
   assert.equal(bg.heroes.find((h) => h.isNextOpponent)?.heroCardId, 'BG21_HERO_000');
 });
 
@@ -316,7 +327,10 @@ test('Duo：队友随从不进对手阵容；oppName 不落到队友；战棋 tu
     ...(h.lastBoard ?? []),
     ...(h.boards ?? []).flatMap((b) => b.cards),
   ]);
-  assert.ok(allBoards.some((c) => c.cardId.startsWith('BG_ENEMY')), '对手随从应进入阵容');
+  assert.ok(
+    allBoards.some((c) => c.cardId.startsWith('BG_ENEMY')),
+    '对手随从应进入阵容',
+  );
   assert.ok(!allBoards.some((c) => c.cardId === 'BG_MATE_X'), '队友随从不得混入对手阵容');
   assert.deepEqual(
     bg!.duoBoards?.myTeammate?.board.cards.map((card) => card.cardId),
@@ -354,9 +368,10 @@ test('Duo：已知四人组中的存活空盘仍视为完整四盘输入', () =>
   );
   const bg = tracker.bgVM()!;
   assert.deepEqual(bg.duoBoards?.myTeammate?.board.cards, []);
-  assert.deepEqual(bg.duoBoards?.oppTeammate?.board.cards.map((card) => card.cardId), [
-    'BG_ENEMY_MATE',
-  ]);
+  assert.deepEqual(
+    bg.duoBoards?.oppTeammate?.board.cards.map((card) => card.cardId),
+    ['BG_ENEMY_MATE'],
+  );
   assert.equal(bg.simUnsupportedReason, undefined);
 });
 
@@ -419,9 +434,7 @@ test('Duo：首攻前我方随从换控到队友后进入队友盘', () => {
   );
   const bg = tracker.bgVM()!;
   assert.ok(!bg.myCombatBoard?.cards.some((card) => card.cardId === 'BG_MY_A'));
-  assert.ok(
-    bg.duoBoards?.myTeammate?.board.cards.some((card) => card.cardId === 'BG_MY_A'),
-  );
+  assert.ok(bg.duoBoards?.myTeammate?.board.cards.some((card) => card.cardId === 'BG_MY_A'));
 });
 
 test('Duo：首攻前 CHANGE_ENTITY 同步刷新交手双方与两名队友四盘', () => {
@@ -462,12 +475,14 @@ test('Duo：首攻前 CHANGE_ENTITY 同步刷新交手双方与两名队友四�
   );
 
   const bg = tracker.bgVM()!;
-  assert.deepEqual(bg.duoBoards?.myTeammate?.board.cards.map((card) => card.cardId), [
-    'BG_MATE_NEW',
-  ]);
-  assert.deepEqual(bg.duoBoards?.oppTeammate?.board.cards.map((card) => card.cardId), [
-    'BG_ENEMY_MATE_NEW',
-  ]);
+  assert.deepEqual(
+    bg.duoBoards?.myTeammate?.board.cards.map((card) => card.cardId),
+    ['BG_MATE_NEW'],
+  );
+  assert.deepEqual(
+    bg.duoBoards?.oppTeammate?.board.cards.map((card) => card.cardId),
+    ['BG_ENEMY_MATE_NEW'],
+  );
   assert.ok(
     bg.heroes
       .find((hero) => hero.isLastCombatOpponent)
@@ -509,10 +524,10 @@ test('Solo：我方随从首攻前换控后即使没有 ATTACK 也同步双方�
 });
 
 test('Solo：当前对手空盘会覆盖旧对手快照并按空盘模拟', () => {
-  const tracker = new Tracker(
-    new CardsDb(os.tmpdir()),
-    () => ({ ...defaultSettings('zh-CN'), showBgSim: true }),
-  );
+  const tracker = new Tracker(new CardsDb(os.tmpdir()), () => ({
+    ...defaultSettings('zh-CN'),
+    showBgSim: true,
+  }));
   tracker.feedPower(
     [
       ...bgFixtureLines(),
@@ -536,14 +551,8 @@ test('Solo：当前对手空盘会覆盖旧对手快照并按空盘模拟', () =
 
   assert.deepEqual(internal.latestOppBoardCards(), []);
   const bg = tracker.bgVM()!;
-  assert.equal(
-    bg.heroes.find((hero) => hero.isLastCombatOpponent)?.heroCardId,
-    'BG21_HERO_000',
-  );
-  assert.deepEqual(
-    bg.heroes.find((hero) => hero.isLastCombatOpponent)?.boards?.at(-1)?.cards,
-    [],
-  );
+  assert.equal(bg.heroes.find((hero) => hero.isLastCombatOpponent)?.heroCardId, 'BG21_HERO_000');
+  assert.deepEqual(bg.heroes.find((hero) => hero.isLastCombatOpponent)?.boards?.at(-1)?.cards, []);
   assert.equal(bg.simResult?.win, 100);
 });
 
@@ -567,7 +576,10 @@ test('Solo：无法归属英雄的空盘提交不会回退上次已知对手', (
   internal.beginBgBoardSnap();
   internal.commitBgBoardSnap();
   assert.deepEqual(internal.latestOppBoardCards(), []);
-  assert.equal(tracker.bgVM()!.heroes.some((hero) => hero.isLastCombatOpponent), false);
+  assert.equal(
+    tracker.bgVM()!.heroes.some((hero) => hero.isLastCombatOpponent),
+    false,
+  );
 });
 
 test('Duo：counts 对手侧排除队友（有/无 NEXT_OPPONENT 都不落到队友）', () => {
@@ -587,11 +599,7 @@ test('Duo：counts 对手侧排除队友（有/无 NEXT_OPPONENT 都不落到队
       ],
       false,
     );
-    assert.equal(
-      tracker.oppVM().handSize,
-      3,
-      `withNextOpp=${withNextOpp}: 对手手牌数不得取队友`,
-    );
+    assert.equal(tracker.oppVM().handSize, 3, `withNextOpp=${withNextOpp}: 对手手牌数不得取队友`);
   }
 });
 
@@ -880,14 +888,20 @@ test('tracker: 卡库未知的新手牌随从按日志 CARDTYPE 提示，未知�
     ],
     false,
   );
-  assert.deepEqual(tracker.bgVM()?.triplesNear?.map((x) => x.cardId), ['BG_NEW_PATCH_MINION']);
+  assert.deepEqual(
+    tracker.bgVM()?.triplesNear?.map((x) => x.cardId),
+    ['BG_NEW_PATCH_MINION'],
+  );
 });
 
 test('tracker: 1 场 + 1 手同卡 → triplesNear；3 只 / 金色 _G 不提示', () => {
   const db = bgTripleDb(['BG_TRIPLE_B', 'BG_TRIPLE_C', 'BG_TRIPLE_D', 'BG_TRIPLE_D_G']);
   const shopPlus = (extra: string[]) => {
     const t = new Tracker(db, () => defaultSettings('zh-CN'));
-    t.feedPower([...bgShopLines(), ...extra, P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY')], false);
+    t.feedPower(
+      [...bgShopLines(), ...extra, P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY')],
+      false,
+    );
     return t.bgVM()?.triplesNear ?? [];
   };
 
@@ -1050,7 +1064,10 @@ test('tracker: Buddy 两只计入 triplesNear，不被当成英雄', () => {
     ],
     false,
   );
-  assert.deepEqual(tracker.bgVM()?.triplesNear?.map((x) => x.cardId), [buddy]);
+  assert.deepEqual(
+    tracker.bgVM()?.triplesNear?.map((x) => x.cardId),
+    [buddy],
+  );
   assert.ok(!tracker.bgVM()?.heroes.some((h) => h.heroCardId === buddy));
 });
 
@@ -1075,9 +1092,7 @@ function bgCombatLinesWithAnomaly(anomalyCardId?: string): string[] {
     G('FormatType=FT_WILD'),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=RivalA#1'),
-    ...(anomalyCardId
-      ? fullEntity(19, anomalyCardId, 'SETASIDE', 1, 'BATTLEGROUND_ANOMALY')
-      : []),
+    ...(anomalyCardId ? fullEntity(19, anomalyCardId, 'SETASIDE', 1, 'BATTLEGROUND_ANOMALY') : []),
     P('TAG_CHANGE Entity=2 tag=PLAYER_TECH_LEVEL value=3 '),
     P('TAG_CHANGE Entity=3 tag=PLAYER_TECH_LEVEL value=2 '),
     P('TAG_CHANGE Entity=2 tag=NEXT_OPPONENT_PLAYER_ID value=2 '),

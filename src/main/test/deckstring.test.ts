@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeDeckstring, encodeDeckstring, extractDeckstring, clipboardDeckIfChanged, clipboardDeckShouldNotify, preferredDeckstring, preferredDeckstringOrNull, deckListFingerprint, matchesShareDeckList } from '../deckstring';
+import {
+  decodeDeckstring,
+  encodeDeckstring,
+  extractDeckstring,
+  clipboardDeckIfChanged,
+  clipboardDeckShouldNotify,
+  preferredDeckstring,
+  preferredDeckstringOrNull,
+  deckListFingerprint,
+  matchesShareDeckList,
+} from '../deckstring';
 
 const SAMPLE = 'AAEBAZ8FAvYC7Z8EDqECtAKcnwTrnwTJoATWoASe1AS6xwW8jwa0nga1ngalswbt5gaa/AcAAA==';
 
@@ -22,8 +32,7 @@ test('encodeDeckstring 与 decode 对偶且稳定', () => {
   const round = decodeDeckstring(again);
   assert.deepEqual(round.heroes, def.heroes);
   assert.equal(round.format, def.format);
-  const sum = (cards: [number, number][]) =>
-    [...cards].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const sum = (cards: [number, number][]) => [...cards].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   assert.deepEqual(sum(round.cards), sum(def.cards));
   assert.equal(encodeDeckstring(round), again);
 });
@@ -42,7 +51,15 @@ test('deckListFingerprint：同牌表不同码文本仍相等；垃圾码 undefi
 });
 
 test('extract deckstring from share text', () => {
-  const text = ['### 学徒圣骑士', '# 职业: 圣骑士', '# 模式: 标准', '#', SAMPLE, '#', '# 想使用这套牌吗？'].join('\n');
+  const text = [
+    '### 学徒圣骑士',
+    '# 职业: 圣骑士',
+    '# 模式: 标准',
+    '#',
+    SAMPLE,
+    '#',
+    '# 想使用这套牌吗？',
+  ].join('\n');
   assert.equal(extractDeckstring(text), SAMPLE);
   assert.equal(extractDeckstring('no deck here'), null);
 });
@@ -91,7 +108,10 @@ test('reject: 总张数超 60（边界 60 可解析）', () => {
   assert.throws(() => decodeDeckstring(b64(deck61)), /too many cards/);
   const deck60 = [0x00, 1, 1, 1, 7, ...varint(60), ...new Array(60).fill(1), 0, 0];
   const def = decodeDeckstring(b64(deck60));
-  assert.equal(def.cards.reduce((s, [, c]) => s + c, 0), 60);
+  assert.equal(
+    def.cards.reduce((s, [, c]) => s + c, 0),
+    60,
+  );
 });
 
 test('reject: 单卡 count 巨大导致总张数越界', () => {
@@ -102,15 +122,25 @@ test('reject: 单卡 count 巨大导致总张数越界', () => {
 
 test('reject: 备牌区超限不得返回只有主卡组的部分结果', () => {
   // 主卡组 1 张 dbf=1001，备牌区标志=1 后 s1 声称 100 万条
-  const bytes = [0x00, 1, 1, 1, 7, 1, ...varint(1001), 0, 0, 1, ...varint(1_000_000), ...new Array(1000).fill(1)];
+  const bytes = [
+    0x00,
+    1,
+    1,
+    1,
+    7,
+    1,
+    ...varint(1001),
+    0,
+    0,
+    1,
+    ...varint(1_000_000),
+    ...new Array(1000).fill(1),
+  ];
   assert.throws(() => decodeDeckstring(b64(bytes)), /list too long/);
 });
 
 test('reject: 未知 deckstring 版本', () => {
-  assert.throws(
-    () => decodeDeckstring(b64([0x00, 2, 1, 1, 7, 0, 0, 0])),
-    /unsupported version 2/,
-  );
+  assert.throws(() => decodeDeckstring(b64([0x00, 2, 1, 1, 7, 0, 0, 0])), /unsupported version 2/);
 });
 
 test('reject: varint 超过 uint32 或使用非法过长编码', () => {
@@ -126,10 +156,7 @@ test('reject: varint 超过 uint32 或使用非法过长编码', () => {
 });
 
 test('reject: 截断主列表或部分 sideboard', () => {
-  assert.throws(
-    () => decodeDeckstring(b64([0x00, 1, 1, 1, 7, 1])),
-    /unexpected end/,
-  );
+  assert.throws(() => decodeDeckstring(b64([0x00, 1, 1, 1, 7, 1])), /unexpected end/);
   // marker=1, s1=1，只提供 card，缺 owner。
   assert.throws(
     () => decodeDeckstring(b64([0x00, 1, 1, 1, 7, 1, 9, 0, 0, 1, 1, 10])),
@@ -142,10 +169,7 @@ test('reject: 未知尾段或显式结束标志后的额外字节', () => {
     () => decodeDeckstring(b64([0x00, 1, 1, 1, 7, 0, 0, 0, 2])),
     /unsupported trailing section/,
   );
-  assert.throws(
-    () => decodeDeckstring(b64([0x00, 1, 1, 1, 7, 0, 0, 0, 0, 99])),
-    /trailing data/,
-  );
+  assert.throws(() => decodeDeckstring(b64([0x00, 1, 1, 1, 7, 0, 0, 0, 0, 99])), /trailing data/);
 });
 
 test('输入长度在 Buffer.from / split 前受限', () => {
@@ -155,7 +179,9 @@ test('输入长度在 Buffer.from / split 前受限', () => {
 
 test('clipboardDeckIfChanged：文本未变不解码；抽出码与当前卡组相同不通知', () => {
   assert.deepEqual(clipboardDeckIfChanged('same', 'same', SAMPLE), { lastText: 'same' });
-  assert.deepEqual(clipboardDeckIfChanged('not a deck', 'prev', SAMPLE), { lastText: 'not a deck' });
+  assert.deepEqual(clipboardDeckIfChanged('not a deck', 'prev', SAMPLE), {
+    lastText: 'not a deck',
+  });
   const share = `### deck\n${SAMPLE}`;
   assert.deepEqual(clipboardDeckIfChanged(share, 'prev', SAMPLE), { lastText: share });
   assert.deepEqual(clipboardDeckIfChanged(SAMPLE, '', SAMPLE), { lastText: SAMPLE });
@@ -186,7 +212,21 @@ test('count=3 备牌 encode→decode 往返按 (count, card, owner)', () => {
 
   // 权威序 (count, card, owner)：手写 varint 流应能解出同一备牌。
   const bytes = [
-    0x00, 1, 2, 1, 7, 1, ...varint(1001), 0, 0, 1, 0, 0, 1, ...varint(3), ...varint(2002),
+    0x00,
+    1,
+    2,
+    1,
+    7,
+    1,
+    ...varint(1001),
+    0,
+    0,
+    1,
+    0,
+    0,
+    1,
+    ...varint(3),
+    ...varint(2002),
     ...varint(3003),
   ];
   const fromBlizzard = decodeDeckstring(b64(bytes));

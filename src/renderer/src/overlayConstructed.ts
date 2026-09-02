@@ -424,8 +424,12 @@ function arenaOfferTip(p: NonNullable<AppState['hs']['arenaOffer']>['cards'][num
     p.playedWr != null
       ? `${t('arena.refPlayedWr')} ${Math.round(p.playedWr)}%${p.playedN != null ? ` (${p.playedN})` : ''}`
       : '',
-    p.pickRateImpact != null ? fmt('arena.offerPickRateImpact', { n: p.pickRateImpact.toFixed(1) }) : '',
-    p.projectedDeckScore != null ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) }) : '',
+    p.pickRateImpact != null
+      ? fmt('arena.offerPickRateImpact', { n: p.pickRateImpact.toFixed(1) })
+      : '',
+    p.projectedDeckScore != null
+      ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) })
+      : '',
     p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
     p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
     p.synergies?.length
@@ -1085,8 +1089,7 @@ function buildHandChip(c: OppHandCardVM, opts?: { arc?: boolean }): HTMLElement 
       }
     } else {
       // handChipTurnLabel(turn, origin)
-      const label =
-        c.origin === 'start' || c.turn <= 0 ? 'M' : String(c.turn);
+      const label = c.origin === 'start' || c.turn <= 0 ? 'M' : String(c.turn);
       const main = document.createElement('span');
       main.className = 'chip-label';
       main.textContent = label;

@@ -796,10 +796,7 @@ test('MatchStore: 旧记录同毫秒时以完整指纹生成稳定笔记键', ()
 
 test('shouldEnqueueSidecarEnrichment：<10min 且缺字段才登记', () => {
   const now = 1_000_000;
-  assert.equal(
-    shouldEnqueueSidecarEnrichment({ endedAt: now - 60_000, now, kind: 'bg' }),
-    true,
-  );
+  assert.equal(shouldEnqueueSidecarEnrichment({ endedAt: now - 60_000, now, kind: 'bg' }), true);
   assert.equal(
     shouldEnqueueSidecarEnrichment({
       endedAt: now - 60_000,
@@ -866,7 +863,10 @@ test('MatchStore.patchMissingSidecar：只补缺失字段，幂等且不覆盖�
   assert.equal(store.list()[0]?.bgRating, 4500);
   assert.equal(store.patchMissingSidecar(bgKey, { bgRating: 9999 }), false, '已有值不覆盖');
   assert.equal(store.list()[0]?.bgRating, 4500);
-  assert.equal(store.patchMissingSidecar(rankKey, { rank: { league: 0, stars: 0, legend: 40 } }), false);
+  assert.equal(
+    store.patchMissingSidecar(rankKey, { rank: { league: 0, stars: 0, legend: 40 } }),
+    false,
+  );
   assert.deepEqual(store.list()[1]?.rank, { league: 2, stars: 1 });
   assert.equal(store.patchMissingSidecar('source:missing', { bgRating: 1 }), false);
 

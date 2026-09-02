@@ -38,7 +38,9 @@ export type ArenaClassOverviewMaps = {
  * 模式已知时改走真实模式表（含 classOverview / global 回退）；未知时仍默认地下城，
  * 并在 statsMode 上如实标注，让 UI 能看出数据来源模式。
  */
-function arenaLiveStatMode(run?: { mode?: 'normal' | 'underground' } | null): 'normal' | 'underground' {
+function arenaLiveStatMode(
+  run?: { mode?: 'normal' | 'underground' } | null,
+): 'normal' | 'underground' {
   return run?.mode === 'normal' || run?.mode === 'underground' ? run.mode : 'underground';
 }
 
@@ -65,8 +67,7 @@ function pickArenaLiveScoreBundle(opts: {
     runMode === 'normal' ? opts.classOverview?.normal : opts.classOverview?.underground,
     opts.heroClass,
   );
-  const globalStats =
-    statsContext && statsContext !== 'global' ? modeMaps.global : undefined;
+  const globalStats = statsContext && statsContext !== 'global' ? modeMaps.global : undefined;
   return { map, statsMode, statsContext, classWr, globalStats };
 }
 

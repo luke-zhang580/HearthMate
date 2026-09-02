@@ -5,7 +5,11 @@ import type { SimMinion } from '../bgSim';
 
 test('searchBestBgLineup：空盘不下结论', () => {
   assert.equal(
-    searchBestBgLineup([], [{ cardId: 'A', atk: 1, health: 1 }], () => ({ win: 50, tie: 0, loss: 50 })),
+    searchBestBgLineup([], [{ cardId: 'A', atk: 1, health: 1 }], () => ({
+      win: 50,
+      tie: 0,
+      loss: 50,
+    })),
     null,
   );
 });

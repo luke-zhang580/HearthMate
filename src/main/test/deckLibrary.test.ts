@@ -38,7 +38,11 @@ test('save / list / update / remove and reload from disk', () => {
   assert.equal(saved.notes, 'memo');
   assert.equal(lib.list().length, 1);
 
-  const updated = lib.update(saved.id, { name: 'Renamed', tags: ['ladder', 'aggro'], notes: 'updated' });
+  const updated = lib.update(saved.id, {
+    name: 'Renamed',
+    tags: ['ladder', 'aggro'],
+    notes: 'updated',
+  });
   assert.ok(updated);
   assert.equal(updated!.name, 'Renamed');
   assert.deepEqual(updated!.tags, ['ladder', 'aggro']);
@@ -164,12 +168,18 @@ test('DeckLibrary: 瞬时读失败后 save/update/remove 抛错且不覆盖原�
     mutableFs.readFileSync = originalRead;
   }
   assert.deepEqual(lib.list(), []);
-  assert.throws(() => lib.save({ name: 'ghost', code: 'AAEBNEW' }), (err: unknown) => {
-    assert.ok(err instanceof Error);
-    assert.equal(err.message.startsWith(DECK_LIBRARY_LOAD_FAILED), true);
-    return true;
-  });
-  assert.throws(() => lib.update('keep-me', { name: 'nope' }), new RegExp(DECK_LIBRARY_LOAD_FAILED));
+  assert.throws(
+    () => lib.save({ name: 'ghost', code: 'AAEBNEW' }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal(err.message.startsWith(DECK_LIBRARY_LOAD_FAILED), true);
+      return true;
+    },
+  );
+  assert.throws(
+    () => lib.update('keep-me', { name: 'nope' }),
+    new RegExp(DECK_LIBRARY_LOAD_FAILED),
+  );
   assert.throws(() => lib.remove('keep-me'), new RegExp(DECK_LIBRARY_LOAD_FAILED));
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });

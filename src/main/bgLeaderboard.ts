@@ -64,7 +64,11 @@ export function lookupOppMmr(
     const hit = matchLeaderboardName(rows, name);
     if (!hit || seen.has(hit.name.toLowerCase())) continue;
     seen.add(hit.name.toLowerCase());
-    out.push({ name: hit.name, rating: hit.rating, ...(hit.rank != null ? { rank: hit.rank } : {}) });
+    out.push({
+      name: hit.name,
+      rating: hit.rating,
+      ...(hit.rank != null ? { rank: hit.rank } : {}),
+    });
   }
   return out;
 }

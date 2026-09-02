@@ -45,7 +45,13 @@ function sanitizeGlobalCards(raw: unknown): Map<string, number> {
 function migrateLegacyQualityData(raw: Record<string, unknown>): Map<string, number> {
   const out = new Map<string, number>();
   for (const [deckKey, cards] of Object.entries(raw)) {
-    if (!deckKey || deckKey.length > 20_000 || !cards || typeof cards !== 'object' || Array.isArray(cards)) {
+    if (
+      !deckKey ||
+      deckKey.length > 20_000 ||
+      !cards ||
+      typeof cards !== 'object' ||
+      Array.isArray(cards)
+    ) {
       continue;
     }
     for (const [dbfId, premium] of Object.entries(cards)) {
@@ -70,7 +76,10 @@ export class QualityStore {
   private persistRetries = 0;
   private persistWarned = false;
 
-  constructor(private file?: string, opts?: { persistDebounceMs?: number }) {
+  constructor(
+    private file?: string,
+    opts?: { persistDebounceMs?: number },
+  ) {
     this.persistDebounceMs = opts?.persistDebounceMs ?? 250;
     if (!file) return;
     // 根不是对象（null / 数组 / 半截 JSON）时回退空对象并备份坏文件

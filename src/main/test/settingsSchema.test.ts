@@ -186,10 +186,10 @@ test('sanitizeSettingsPatch: 密钥占位符不回写 obsPassword/twitchOauth', 
     {},
   );
   // 真实新值与"清空"（空串）正常放行
-  assert.deepEqual(
-    sanitizeSettingsPatch({ obsPassword: 'real-pass', twitchOauth: '' }),
-    { obsPassword: 'real-pass', twitchOauth: '' },
-  );
+  assert.deepEqual(sanitizeSettingsPatch({ obsPassword: 'real-pass', twitchOauth: '' }), {
+    obsPassword: 'real-pass',
+    twitchOauth: '',
+  });
   // 占位符写到非密钥字符串键不受拦截（只是普通字符串）
   assert.deepEqual(sanitizeSettingsPatch({ hotkeyToggleOverlay: SECRET_PLACEHOLDER }), {
     hotkeyToggleOverlay: SECRET_PLACEHOLDER,
@@ -432,7 +432,10 @@ test('settingsPatchHasAny / settingsPatchStreamerFlush：按键触发同步；�
   assert.equal(settingsPatchHasAny({ obsUrl: 'ws://127.0.0.1' }, SETTINGS_OBS_SYNC_KEYS), true);
   assert.equal(settingsPatchHasAny({ overlayEnabled: true }, SETTINGS_OBS_SYNC_KEYS), false);
   assert.equal(settingsPatchHasAny({ twitchNick: 'a' }, SETTINGS_TWITCH_SYNC_KEYS), true);
-  assert.equal(settingsPatchHasAny({ httpOverlayPort: 9666 }, SETTINGS_HTTP_OVERLAY_SYNC_KEYS), true);
+  assert.equal(
+    settingsPatchHasAny({ httpOverlayPort: 9666 }, SETTINGS_HTTP_OVERLAY_SYNC_KEYS),
+    true,
+  );
   assert.equal(settingsPatchHasAny({ bgTimeSlice: 'last-patch' }, SETTINGS_CLOUD_SYNC_KEYS), true);
   assert.equal(settingsPatchStreamerFlush({ streamerMode: true }), true);
   assert.equal(settingsPatchStreamerFlush({ streamerMode: false }), false);
@@ -602,7 +605,11 @@ test('SettingsStore: 文件存在但 I/O 读失败时禁止一切写盘（防默
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'settings.json');
   // 旧版（无 settingsVersion）设置 + 明文密钥：正常读取会触发迁移与密钥加密双重落盘
-  const original = JSON.stringify({ lang: 'en-US', cloudStatsEnabled: false, twitchOauth: 'oauth:keep' });
+  const original = JSON.stringify({
+    lang: 'en-US',
+    cloudStatsEnabled: false,
+    twitchOauth: 'oauth:keep',
+  });
   fs.writeFileSync(file, original, 'utf8');
   const mutableFs = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
   const originalRead = mutableFs.readFileSync;

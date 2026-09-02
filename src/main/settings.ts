@@ -153,7 +153,8 @@ export class SettingsStore {
     this.data = { ...defaults, ...clean, settingsVersion: migrated.version };
     if (migrated.future) this.futureUnknown = migrated.leftover;
     if ((migrateSecrets || migrated.migrated) && !this.loadFailed) this.save();
-    if (this.loadFailed) console.warn('[settings] read failed; running on defaults, writes disabled');
+    if (this.loadFailed)
+      console.warn('[settings] read failed; running on defaults, writes disabled');
   }
 
   get all(): AppSettings {
@@ -188,9 +189,7 @@ export class SettingsStore {
         const value = persisted[key];
         if (!value) {
           // decrypt 暂失败产生的运行时空值不等于用户主动清空。
-          persisted[key] = this.dirtySecrets.has(key)
-            ? ''
-            : (this.persistedSecrets[key] ?? '');
+          persisted[key] = this.dirtySecrets.has(key) ? '' : (this.persistedSecrets[key] ?? '');
         } else {
           const encrypted = this.secretCodec.encrypt(value);
           if (encrypted === undefined && this.dirtySecrets.has(key)) {

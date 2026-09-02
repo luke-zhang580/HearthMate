@@ -206,30 +206,26 @@ test('bgSimPro: buildBattleInfo 双方盘面与 options', () => {
 });
 
 test('bgSimPro: Duo 主盘空而队友存活时提升队友为实际主战盘', () => {
-  const info = buildBattleInfo(
-    [],
-    [],
-    {
-      myHero: 'MY_EMPTY',
-      myTier: 2,
-      myHealth: 11,
-      oppHero: 'OPP_EMPTY',
-      oppTier: 3,
-      oppHealth: 12,
-      myTeammate: {
-        board: [m({ cardId: 'MY_ACTIVE', atk: 5, health: 6 })],
-        hero: 'MY_MATE',
-        tier: 5,
-        health: 21,
-      },
-      oppTeammate: {
-        board: [m({ cardId: 'OPP_ACTIVE', atk: 7, health: 8 })],
-        hero: 'OPP_MATE',
-        tier: 6,
-        health: 22,
-      },
+  const info = buildBattleInfo([], [], {
+    myHero: 'MY_EMPTY',
+    myTier: 2,
+    myHealth: 11,
+    oppHero: 'OPP_EMPTY',
+    oppTier: 3,
+    oppHealth: 12,
+    myTeammate: {
+      board: [m({ cardId: 'MY_ACTIVE', atk: 5, health: 6 })],
+      hero: 'MY_MATE',
+      tier: 5,
+      health: 21,
     },
-  );
+    oppTeammate: {
+      board: [m({ cardId: 'OPP_ACTIVE', atk: 7, health: 8 })],
+      hero: 'OPP_MATE',
+      tier: 6,
+      health: 22,
+    },
+  });
   assert.equal(info.playerBoard.board[0]?.cardId, 'MY_ACTIVE');
   assert.equal(info.playerBoard.player.cardId, 'MY_MATE');
   assert.equal(info.playerBoard.player.tavernTier, 5);
@@ -421,13 +417,10 @@ test('bgSimPro: simMinionToBoardEntity 把 enchantCardIds 映射为 enchantments
     9,
     true,
   );
-  assert.deepEqual(
-    entity.enchantments,
-    [
-      { cardId: 'BG21_000e', timing: 1 },
-      { cardId: 'BG31_176e', timing: 2 },
-    ],
-  );
+  assert.deepEqual(entity.enchantments, [
+    { cardId: 'BG21_000e', timing: 1 },
+    { cardId: 'BG31_176e', timing: 2 },
+  ]);
   const info = buildBattleInfo(
     [m({ cardId: 'A', atk: 1, health: 1, enchantCardIds: ['BG21_000e'] })],
     [m({ cardId: 'B', atk: 1, health: 1 })],

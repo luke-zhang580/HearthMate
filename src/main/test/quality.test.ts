@@ -5,7 +5,12 @@ import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { CardsDb } from '../cards';
-import { MAX_QUALITY_ENTRIES, QUALITY_FILE_VERSION, QUALITY_PERSIST_MAX_RETRIES, QualityStore } from '../quality';
+import {
+  MAX_QUALITY_ENTRIES,
+  QUALITY_FILE_VERSION,
+  QUALITY_PERSIST_MAX_RETRIES,
+  QualityStore,
+} from '../quality';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 
@@ -15,7 +20,9 @@ const G = (s: string) => `D 10:00:00.0000000 GameState.DebugPrintGame() - ${s}`;
 /** 手工构造只有一张 dbf=1001 单卡的卡组码（varint 编码） */
 function tinyDeckCode(): string {
   // [0x00, version=1, format=1, heroes=1, hero=7, x1=1, dbf1001(0xE9,0x07), x2=0, xn=0]
-  return Buffer.from([0x00, 0x01, 0x01, 0x01, 0x07, 0x01, 0xe9, 0x07, 0x00, 0x00]).toString('base64');
+  return Buffer.from([0x00, 0x01, 0x01, 0x01, 0x07, 0x01, 0xe9, 0x07, 0x00, 0x00]).toString(
+    'base64',
+  );
 }
 
 /** 两张单卡（dbf=1001、1002）的卡组码：与 tinyDeckCode 相差一张卡 = 不同 deckKey */

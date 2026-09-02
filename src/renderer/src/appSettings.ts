@@ -37,8 +37,6 @@ function contentFp(slice: unknown): string {
   return contentFpWith(slice, () => `err:${Date.now()}`);
 }
 
-
-
 function setIfIdle(el: HTMLInputElement | HTMLSelectElement, value: string): void {
   if (document.activeElement !== el) el.value = value;
 }
@@ -201,7 +199,6 @@ export function renderSettings(): void {
   (ui.$('#btn-http-overlay-rotate') as HTMLButtonElement).disabled = !ui.getHttpOverlayUrl();
 }
 
-
 /** 设置页：语言、data-setting 驱动的声明式绑定、HTTP 浏览器源与复位按钮 */
 export function bindSettingsEvents(): void {
   // 启动期断言：每个 data-setting 必须命中设置 schema 已知键（拼错即抛，防静默失效）
@@ -269,7 +266,6 @@ export function bindSettingsEvents(): void {
   });
 }
 
-
 /** data-setting 写回：键已过启动断言，值类型由主进程 settingsSchema 校验兜底 */
 export function writeSetting(key: string, value: unknown): void {
   void ui.api
@@ -286,7 +282,6 @@ export function writeSetting(key: string, value: unknown): void {
     });
 }
 
-
 /** 启动期断言：拼错的 data-setting 直接抛错，绝不静默失效（P2-17） */
 export function assertDataSettingsKnown(settings: AppSettings): void {
   const known = new Set(Object.keys(settings));
@@ -299,7 +294,6 @@ export function assertDataSettingsKnown(settings: AppSettings): void {
     }
   });
 }
-
 
 /**
  * data-setting 驱动的设置绑定（P2-17）：控件类型决定绑定方式——
@@ -341,7 +335,6 @@ export function bindDataSettings(): void {
   });
 }
 
-
 /** 滑条：input 只做本地预览（相邻 <em> 百分比标签），change/去抖后才持久化，不再每帧打 IPC */
 export function bindRangeInput(el: HTMLInputElement, key: string): void {
   const label = el.nextElementSibling as HTMLElement | null;
@@ -360,7 +353,6 @@ export function bindRangeInput(el: HTMLInputElement, key: string): void {
     commit();
   });
 }
-
 
 /** 密钥输入（OBS 密码 / Twitch OAuth）：成功后回显掩码，失败保留原值并提示 */
 export function bindSecretInput(input: HTMLInputElement, key: string): void {
@@ -381,7 +373,6 @@ export function bindSecretInput(input: HTMLInputElement, key: string): void {
     }
   });
 }
-
 
 /** 隐私域：主播模式开关。开启必须本地 fail-close——先清 DOM/缓存，再等主进程持久化与脱敏快照 */
 export function bindPrivacyEvents(): void {

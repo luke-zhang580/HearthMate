@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { atLeastOneDrawProb, atLeastOneHoldPercent, holdChanceForCard, drawCumPercents } from '../hs/holdChance';
+import {
+  atLeastOneDrawProb,
+  atLeastOneHoldPercent,
+  holdChanceForCard,
+  drawCumPercents,
+} from '../hs/holdChance';
 
 test('atLeastOneHoldPercent: 3 张未结算、1 张未知手牌、每张单卡 33%', () => {
   assert.equal(atLeastOneHoldPercent(1, 3, 1), 33);
@@ -24,10 +29,16 @@ test('atLeastOneHoldPercent: 30 张牌库 2 副本 4 张未知手牌约为 25%',
 });
 
 test('holdChanceForCard: 已知在手为 100；无未知槽不猜', () => {
-  assert.equal(holdChanceForCard({ remaining: 0, pool: 2, unknownHand: 0, knownInHand: true }), 100);
+  assert.equal(
+    holdChanceForCard({ remaining: 0, pool: 2, unknownHand: 0, knownInHand: true }),
+    100,
+  );
   assert.equal(
     holdChanceForCard({ remaining: 1, pool: 3, unknownHand: 0, knownInHand: false }),
     undefined,
   );
-  assert.equal(holdChanceForCard({ remaining: 1, pool: 3, unknownHand: 1, knownInHand: false }), 33);
+  assert.equal(
+    holdChanceForCard({ remaining: 1, pool: 3, unknownHand: 1, knownInHand: false }),
+    33,
+  );
 });

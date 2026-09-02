@@ -2,7 +2,13 @@
  * IPC 注册面：sender ACL + handle/on 包装。
  * 通道集合仍由 main.ts 的 registerIpc() 登记（测试锁源码路径）。
  */
-import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import {
+  ipcMain,
+  type BrowserWindow,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron';
 import {
   IPC_CHANNEL_POLICY,
   applyIpcChannelArgs,

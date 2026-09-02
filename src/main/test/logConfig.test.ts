@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { clipLogConfigError, ensureLogConfig, logConfigHasLocalAppData, logConfigPath, logConfigShouldEnsure, LOG_CONFIG_NO_LOCALAPPDATA } from '../hs/logConfig';
+import {
+  clipLogConfigError,
+  ensureLogConfig,
+  logConfigHasLocalAppData,
+  logConfigPath,
+  logConfigShouldEnsure,
+  LOG_CONFIG_NO_LOCALAPPDATA,
+} from '../hs/logConfig';
 
 /** 取 log.config 文本中某 section 的键值表 */
 function sectionOf(text: string, name: string): Map<string, string> {

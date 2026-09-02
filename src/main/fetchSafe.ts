@@ -209,7 +209,8 @@ export async function readResponseBytesLimited(
     throwIfAborted(signal);
     const bytes = Buffer.from(await response.arrayBuffer());
     throwIfAborted(signal);
-    if (bytes.length > maxBytes) throw new Error(`response too large (${bytes.length} > ${maxBytes})`);
+    if (bytes.length > maxBytes)
+      throw new Error(`response too large (${bytes.length} > ${maxBytes})`);
     return bytes;
   }
   const reader = body.getReader();

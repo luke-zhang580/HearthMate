@@ -1703,7 +1703,11 @@ function renderMatchesContent(): void {
     tr.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       const tgt = e.target;
-      if (tgt instanceof HTMLElement && tgt !== tr && tgt.closest('button, a, input, textarea, select')) {
+      if (
+        tgt instanceof HTMLElement &&
+        tgt !== tr &&
+        tgt.closest('button, a, input, textarea, select')
+      ) {
         return;
       }
       e.preventDefault();

@@ -4,12 +4,7 @@
  * Tracker 持有 cs / bg 两块，不再把字段摊在类上。
  */
 import type { PowerEvent } from './hs/powerLog';
-import type {
-  BgBoardCardVM,
-  BgSimResultVM,
-  GameVM,
-  MatchTimelinePlay,
-} from './types';
+import type { BgBoardCardVM, BgSimResultVM, GameVM, MatchTimelinePlay } from './types';
 import type {
   BgBoardSnap,
   BgHeroEntry,

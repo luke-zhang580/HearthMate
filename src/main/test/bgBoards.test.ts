@@ -141,10 +141,7 @@ test('tracker: boards accumulate across combats; same-turn overwrite; myCombatBo
 
   const byTurn = [...withBoards!.boards!].sort((a, b) => a.turn - b.turn);
   assert.equal(byTurn[0].turn, 3);
-  assert.deepEqual(
-    byTurn[0].cards.map((c) => c.cardId).sort(),
-    ['BG_OPP_A', 'BG_OPP_B'].sort(),
-  );
+  assert.deepEqual(byTurn[0].cards.map((c) => c.cardId).sort(), ['BG_OPP_A', 'BG_OPP_B'].sort());
   assert.equal(byTurn[1].turn, 5);
   assert.deepEqual(
     byTurn[1].cards.map((c) => c.cardId).sort(),
@@ -258,7 +255,10 @@ test('tracker: 战棋快照按 ZONE_POSITION 保留真实左右顺序', () => {
     false,
   );
   const bg = tracker.bgVM()!;
-  assert.deepEqual(bg.myCombatBoard?.cards.map((c) => c.cardId), ['BG_MY_B', 'BG_MY_A']);
+  assert.deepEqual(
+    bg.myCombatBoard?.cards.map((c) => c.cardId),
+    ['BG_MY_B', 'BG_MY_A'],
+  );
   assert.deepEqual(
     bg.heroes.find((h) => h.isNextOpponent)?.lastBoard?.map((c) => c.cardId),
     ['BG_OPP_B', 'BG_OPP_A'],

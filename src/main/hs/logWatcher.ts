@@ -47,10 +47,7 @@ export function wholeCatchupStart(size: number, maxBytes = MAX_WHOLE_CATCHUP_BYT
 }
 
 /** 与增量 Tail 同口径：丢空行、NUL、超长行 */
-export function splitCatchupLogLines(
-  text: string,
-  maxChars = MAX_CATCHUP_LINE_CHARS,
-): string[] {
+export function splitCatchupLogLines(text: string, maxChars = MAX_CATCHUP_LINE_CHARS): string[] {
   const out: string[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
@@ -79,10 +76,7 @@ function logTimeTicks(line: string): number | null {
   const m = RE_LOG_TIME.exec(line);
   if (!m) return null;
   const fraction = Number(m[4].slice(0, 7).padEnd(7, '0'));
-  return (
-    (Number(m[1]) * 60 * 60 + Number(m[2]) * 60 + Number(m[3])) * 10_000_000 +
-    fraction
-  );
+  return (Number(m[1]) * 60 * 60 + Number(m[2]) * 60 + Number(m[3])) * 10_000_000 + fraction;
 }
 
 function anchoredLogTime(line: string, anchorMs: number): number | null {
@@ -90,8 +84,7 @@ function anchoredLogTime(line: string, anchorMs: number): number | null {
   if (ticks == null || !Number.isFinite(anchorMs) || anchorMs <= 0) return null;
   const anchor = new Date(anchorMs);
   let value =
-    new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate()).getTime() +
-    ticks / 10_000;
+    new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate()).getTime() + ticks / 10_000;
   if (value > anchorMs + 6 * 60 * 60 * 1000) value -= 24 * 60 * 60 * 1000;
   return value;
 }
@@ -100,8 +93,7 @@ function anchoredTicks(ticks: number | null, anchorMs: number): number | null {
   if (ticks == null || !Number.isFinite(anchorMs) || anchorMs <= 0) return null;
   const anchor = new Date(anchorMs);
   let value =
-    new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate()).getTime() +
-    ticks / 10_000;
+    new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate()).getTime() + ticks / 10_000;
   if (value > anchorMs + 6 * 60 * 60 * 1000) value -= 24 * 60 * 60 * 1000;
   return value;
 }
@@ -131,8 +123,7 @@ function unfoldedAnchoredLogTimes(lines: readonly string[], anchorMs: number): (
     }
     const date: Date = new Date(nextAbsolute);
     let value: number =
-      new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() +
-      tick / 10_000;
+      new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() + tick / 10_000;
     while (value > nextAbsolute) value -= 24 * 60 * 60 * 1000;
     out[i] = value;
     nextAbsolute = value;
@@ -215,7 +206,11 @@ export function mergePowerLoadingLines(
     let previousRaw: number | null = null;
     for (const item of group) {
       if (item.rawTicks == null) continue;
-      if (previousRaw != null && previousRaw > (DAY_TICKS * 3) / 4 && item.rawTicks < DAY_TICKS / 4) {
+      if (
+        previousRaw != null &&
+        previousRaw > (DAY_TICKS * 3) / 4 &&
+        item.rawTicks < DAY_TICKS / 4
+      ) {
         streamWrap = true;
       }
       previousRaw = item.rawTicks;
@@ -255,8 +250,7 @@ export function mergePowerLoadingLines(
     const pValue = pOrder ?? Number.POSITIVE_INFINITY;
     const lValue = lOrder ?? Number.POSITIVE_INFINITY;
     const cmp =
-      pValue - lValue ||
-      sameTimePriority(p.kind, p.line) - sameTimePriority(l.kind, l.line);
+      pValue - lValue || sameTimePriority(p.kind, p.line) - sameTimePriority(l.kind, l.line);
     if (cmp <= 0) {
       items.push(p);
       pi++;
@@ -490,12 +484,7 @@ class Tail {
         .toString('utf8')
         .split('\n')
         .map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))
-        .filter(
-          (l) =>
-            l.length > 0 &&
-            l.length <= MAX_TAIL_LINE_BYTES &&
-            !l.includes('\0'),
-        );
+        .filter((l) => l.length > 0 && l.length <= MAX_TAIL_LINE_BYTES && !l.includes('\0'));
     } catch {
       return [];
     } finally {
@@ -530,7 +519,8 @@ export class LogWatcher extends EventEmitter {
   private tails: Tail[] = [];
   private pollMs = ACTIVE_POLL_MS;
   private lastGrowthAt = 0;
-  private dirCache: { root: string; latest: string | null; at: number; rootMtime: number } | null = null;
+  private dirCache: { root: string; latest: string | null; at: number; rootMtime: number } | null =
+    null;
   private powerStillTicks = 0;
   private lastSeenPowerSize = -1;
   private nowMs: () => number;
@@ -666,7 +656,12 @@ export class LogWatcher extends EventEmitter {
         .filter((d) => d.startsWith('Hearthstone_'))
         .sort();
     } catch {
-      this.dirCache = { root: logsRoot, latest: null, at: now, rootMtime: this.logsRootMtime(logsRoot) };
+      this.dirCache = {
+        root: logsRoot,
+        latest: null,
+        at: now,
+        rootMtime: this.logsRootMtime(logsRoot),
+      };
       return null;
     }
     const latest = dirs.length === 0 ? null : path.join(logsRoot, dirs[dirs.length - 1]);
@@ -739,12 +734,7 @@ export class LogWatcher extends EventEmitter {
 
     if (arenaLines.length) this.emit('arena-lines', arenaLines, false);
     for (const batch of interleaveDecksIntoBatches(
-      mergePowerLoadingLines(
-        powerLines,
-        loadingLines,
-        powerTail.anchorMs,
-        loadingTail.anchorMs,
-      ),
+      mergePowerLoadingLines(powerLines, loadingLines, powerTail.anchorMs, loadingTail.anchorMs),
       decksLines,
       decksTail.anchorMs,
       powerTail.anchorMs,
@@ -773,7 +763,12 @@ export class LogWatcher extends EventEmitter {
     const decksFile = path.join(dir, 'Decks.log');
     const loadingFile = path.join(dir, 'LoadingScreen.log');
     const arenaFile = path.join(dir, 'Arena.log');
-    this.tails = [new Tail(powerFile), new Tail(decksFile), new Tail(loadingFile), new Tail(arenaFile)];
+    this.tails = [
+      new Tail(powerFile),
+      new Tail(decksFile),
+      new Tail(loadingFile),
+      new Tail(arenaFile),
+    ];
     const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
     this.emit('session', dir);
 
@@ -810,13 +805,7 @@ export class LogWatcher extends EventEmitter {
       this.arenaCatchupPending = false;
     }
     if (this.powerCatchupPending) {
-      if (
-        !this.catchupPowerLog(
-          powerTail,
-          this.pendingDecksLines,
-          this.pendingDecksAnchor,
-        )
-      ) {
+      if (!this.catchupPowerLog(powerTail, this.pendingDecksLines, this.pendingDecksAnchor)) {
         return;
       }
       this.powerCatchupPending = false;
@@ -937,9 +926,7 @@ export class LogWatcher extends EventEmitter {
       tail.anchorMs = stat.mtimeMs;
       const hinted = wholeCatchupStart(size);
       const start =
-        hinted > 0
-          ? (findLineStart(fd, hinted, Math.max(0, hinted - CATCHUP_CHUNK)) ?? hinted)
-          : 0;
+        hinted > 0 ? (findLineStart(fd, hinted, Math.max(0, hinted - CATCHUP_CHUNK)) ?? hinted) : 0;
       const buf = readRange(fd, start, size);
       const lastNl = buf.lastIndexOf(0x0a);
       if (lastNl < 0) {
@@ -996,8 +983,7 @@ export class LogWatcher extends EventEmitter {
         // 无 CREATE_GAME。崩溃重连的新会话目录可能直接以对局中的实体快照续写
         // （GameEntity/FULL_ENTITY 段）：从最后一个 GameEntity 所在行流式追赶，
         // powerLog 会合成伪对局开始接管（该局按 catchup/合成语义不记战绩）。
-        const gameEntityPos =
-          size > 0 ? findLastMarker(fd, size, GAME_ENTITY_MARK, scanMin) : -1;
+        const gameEntityPos = size > 0 ? findLastMarker(fd, size, GAME_ENTITY_MARK, scanMin) : -1;
         if (gameEntityPos >= 0) {
           untrustedCatchupGuard = this.replaySpectateMarker(fd, gameEntityPos);
           const lineStart = findLineStart(fd, gameEntityPos, scanMin);
@@ -1008,14 +994,7 @@ export class LogWatcher extends EventEmitter {
             return true;
           }
           tail.seekTo(
-            this.streamCatchupPower(
-              fd,
-              lineStart,
-              size,
-              decksLines,
-              decksAnchor,
-              powerAnchor,
-            ),
+            this.streamCatchupPower(fd, lineStart, size, decksLines, decksAnchor, powerAnchor),
           );
           completed = true;
           return true;
@@ -1069,10 +1048,12 @@ export class LogWatcher extends EventEmitter {
    */
   private replaySpectateMarker(fd: number, beforePos: number): boolean {
     const minPos = Math.max(0, beforePos - MAX_REVERSE_SCAN_BYTES);
-    const latest = findLastAnyMarker(fd, beforePos, [
-      SPECTATE_BEGIN_MARK,
-      SPECTATE_END_MARK,
-    ], minPos);
+    const latest = findLastAnyMarker(
+      fd,
+      beforePos,
+      [SPECTATE_BEGIN_MARK, SPECTATE_END_MARK],
+      minPos,
+    );
     if (!latest) {
       if (minPos > 0) {
         // 更老观战状态无法在主线程有界确认：只禁用本次 catchup 记战绩，随后恢复实时解析。

@@ -1,6 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rematchHistoryFrom, rematchCacheHit, todayRecordFrom, attachMatchRecordKeys, matchPageFilterOf, matchPagePayload, withOptionalHistory, oppHasName, matchMonthKey, matchStreakFrom, matchWlOf, matchRateFromWl, matchFilterKeyOf, matchUiRecordKey, matchFormatKnown, matchesEmptyKey, matchesMoreHidden, matchesCapVisible, matchRowHasNote, MATCH_COL_COUNT, bgStatsShouldShow, bgAvgPlace, bgTop4Count, bgTop1Count, pctOf, matchOppNameHits, matchRankScore, matchNoteHits, playsThroughStep, countPlaysByCard, matchDurationBucket } from '../matchRecord';
+import {
+  rematchHistoryFrom,
+  rematchCacheHit,
+  todayRecordFrom,
+  attachMatchRecordKeys,
+  matchPageFilterOf,
+  matchPagePayload,
+  withOptionalHistory,
+  oppHasName,
+  matchMonthKey,
+  matchStreakFrom,
+  matchWlOf,
+  matchRateFromWl,
+  matchFilterKeyOf,
+  matchUiRecordKey,
+  matchFormatKnown,
+  matchesEmptyKey,
+  matchesMoreHidden,
+  matchesCapVisible,
+  matchRowHasNote,
+  MATCH_COL_COUNT,
+  bgStatsShouldShow,
+  bgAvgPlace,
+  bgTop4Count,
+  bgTop1Count,
+  pctOf,
+  matchOppNameHits,
+  matchRankScore,
+  matchNoteHits,
+  playsThroughStep,
+  countPlaysByCard,
+  matchDurationBucket,
+} from '../matchRecord';
 
 test('rematchHistoryFrom：精确对手名；平局不计；0-0 不返回', () => {
   const matches = [
@@ -122,13 +154,16 @@ test('matchPagePayload：total + 挂 recordKey 的可见行', () => {
     records: [{ id: 'a' }, { id: 'b' }],
   };
   const visible = [{ id: 'masked-a' }, { id: 'masked-b' }];
-  assert.deepEqual(matchPagePayload(page, visible, (r) => r.id), {
-    total: 9,
-    records: [
-      { id: 'masked-a', recordKey: 'a' },
-      { id: 'masked-b', recordKey: 'b' },
-    ],
-  });
+  assert.deepEqual(
+    matchPagePayload(page, visible, (r) => r.id),
+    {
+      total: 9,
+      records: [
+        { id: 'masked-a', recordKey: 'a' },
+        { id: 'masked-b', recordKey: 'b' },
+      ],
+    },
+  );
   assert.equal(matchMonthKey(new Date(2026, 7, 15).getTime()), '2026-08');
   assert.deepEqual(
     matchStreakFrom([

@@ -194,7 +194,12 @@ export class MetaStatsDb {
         const text = fs.readFileSync(f, 'utf8');
         if (Buffer.byteLength(text, 'utf8') > maxBytes) continue;
         const raw = JSON.parse(text) as MetaStatsFile;
-        if (!raw || typeof raw.cards !== 'object' || raw.cards === null || Array.isArray(raw.cards)) {
+        if (
+          !raw ||
+          typeof raw.cards !== 'object' ||
+          raw.cards === null ||
+          Array.isArray(raw.cards)
+        ) {
           continue;
         }
         const next: Record<string, MetaCardStats> = {};

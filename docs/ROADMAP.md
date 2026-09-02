@@ -12,19 +12,20 @@
 
 ## 裁决记录（2026-09-02，负责人）
 
-| # | 事项 | 裁决 |
-|---|---|---|
-| D1 | CI 重建 | GitHub Actions 免费额度内重建 → **已恢复** `.github/workflows/ci.yml` |
-| D2 | docs 治理 | 新建本 ROADMAP，只记最新状态，滚动维护 |
-| D3 | 更新检查源 | GitHub releases API 免费 → **已配置** `UPDATE_REPO` |
-| D4 | 热键/自启失败透出 | 修复（HsVM + 状态页 + i18n） |
-| D5 | 战棋模拟侧车补全 | **完整加上**（手牌/英雄技能/任务奖励入模拟输入，fail-close 不变） |
-| D6 | 静态数据维护 | 增加自动/半自动刷新脚本 |
-| D7 | uncaughtException | **续命**——保证记牌器继续可用，不突然终止（现状维持：记日志续命，smoke 例外） |
+| #   | 事项              | 裁决                                                                         |
+| --- | ----------------- | ---------------------------------------------------------------------------- |
+| D1  | CI 重建           | GitHub Actions 免费额度内重建 → **已恢复** `.github/workflows/ci.yml`        |
+| D2  | docs 治理         | 新建本 ROADMAP，只记最新状态，滚动维护                                       |
+| D3  | 更新检查源        | GitHub releases API 免费 → **已配置** `UPDATE_REPO`                          |
+| D4  | 热键/自启失败透出 | 修复（HsVM + 状态页 + i18n）                                                 |
+| D5  | 战棋模拟侧车补全  | **完整加上**（手牌/英雄技能/任务奖励入模拟输入，fail-close 不变）            |
+| D6  | 静态数据维护      | 增加自动/半自动刷新脚本                                                      |
+| D7  | uncaughtException | **续命**——保证记牌器继续可用，不突然终止（现状维持：记日志续命，smoke 例外） |
 
 ## 进行中 / 待办（按优先级）
 
 ### P1（裁决已批，本轮实施）
+
 - [x] D1 CI 恢复
 - [x] D3 UPDATE_REPO 配置
 - [ ] D4 热键/自启注册失败透出到状态页
@@ -32,17 +33,20 @@
 - [ ] D6 archetypes.json 等静态数据刷新脚本
 
 ### P2（低成本高收益）
+
 - [ ] 超几何单源化（现有 `f1e675a` 数值平价绊线兜底；单源化需 IPC 契约调整）
 - [ ] `buildState()` 副作用外移（main.ts:392,416 的网络刷新触发挪出快照构建）
 - [ ] 9 处 `@deprecated` 别名清理
 - [ ] lint warn 分批还债（配置注释里已声明策略）
 
 ### P3（结构性，多日工程）
+
 - [ ] tracker.ts（2868 行）按职责再拆；appMatches.ts（1989 行）分节；main.ts onAppReady（380 行）拆步
 - [ ] mainWindows.ts 模块级可变 `let` 收进 AppContext（REVIEW S3）
 - [ ] 渲染层最小行为测试（jsdom 起步，先锁布局纯函数与排序）
 
 ### P4（产品向）
+
 - [ ] 云端 API 防御层：static.zerotoheroes.com 快照兜底 + 格式探测（把"寄生风险"降为"过期降级"）
 - [ ] 计数器广度按"日志可得"逐卡扩表（现 28 项 vs Firestone ~113）
 - [ ] 调度数据按对阵职业切片（上游 JSON 已含 matchupInfo）

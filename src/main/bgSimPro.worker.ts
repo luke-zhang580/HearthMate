@@ -30,8 +30,7 @@ async function loadCards(cachePath: string): Promise<boolean> {
   try {
     if (cachePath && fs.existsSync(cachePath)) {
       const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as
-        | unknown[]
-        | { version?: number; fetchedAt?: number; cards?: unknown[] };
+        unknown[] | { version?: number; fetchedAt?: number; cards?: unknown[] };
       const raw = Array.isArray(parsed) ? parsed : parsed.cards;
       const fetchedAt = Array.isArray(parsed)
         ? fs.statSync(cachePath).mtimeMs
@@ -67,10 +66,7 @@ async function loadCards(cachePath: string): Promise<boolean> {
     cardsData.inititialize();
     try {
       // 原子写（内部会建目录）：防中途崩溃留下半截 JSON 毒化缓存
-      writeFileAtomic(
-        cachePath,
-        JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }),
-      );
+      writeFileAtomic(cachePath, JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }));
     } catch (e) {
       console.warn('[bgSimPro.worker] cache write failed', e);
     }

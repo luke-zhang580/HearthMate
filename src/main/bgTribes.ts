@@ -67,11 +67,7 @@ export function raceFromTagRaceInt(n: number): BgTribeRace | null {
   return TAG_RACE_INT[n] ?? null;
 }
 
-export function applyBaconSubsetTag(
-  set: Set<string>,
-  tag: string,
-  value: number,
-): boolean {
+export function applyBaconSubsetTag(set: Set<string>, tag: string, value: number): boolean {
   const race = raceFromBaconSubsetTag(tag);
   if (!race) return false;
   if (value > 0) set.add(race);

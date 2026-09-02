@@ -25,9 +25,7 @@ export interface OverlayDeckJson {
 }
 
 /** DeckVM → OBS 浏览器源 JSON；无卡组时返回 null */
-export function overlayDeckFromTracker<T>(
-  tracker: { deckVM(): T } | null | undefined,
-): T | null {
+export function overlayDeckFromTracker<T>(tracker: { deckVM(): T } | null | undefined): T | null {
   return tracker ? tracker.deckVM() : null;
 }
 
@@ -96,10 +94,7 @@ export function httpOverlayUrlIfReady(
   return url ?? null;
 }
 
-export function httpOverlayListenReady(
-  failed: boolean,
-  url: string | undefined | null,
-): boolean {
+export function httpOverlayListenReady(failed: boolean, url: string | undefined | null): boolean {
   return !failed && !!url;
 }
 
@@ -129,9 +124,11 @@ export function httpOverlayCanRotate<T extends object>(
   return !!server && !!tokenFile;
 }
 
-export function httpOverlayRotateOk(
-  url: string | null | undefined,
-): { ok: true; url: string | null; error: null } {
+export function httpOverlayRotateOk(url: string | null | undefined): {
+  ok: true;
+  url: string | null;
+  error: null;
+} {
   return { ok: true, url: url ?? null, error: null };
 }
 
@@ -173,9 +170,7 @@ export function httpOverlayTokenNeedsEncryptMigration(
   return encryptAvailable && !!rawOnDisk && !rawOnDisk.startsWith(ENCRYPTED_SECRET_PREFIX);
 }
 
-export function httpOverlayTokenFileReadable(
-  path: string | undefined | null,
-): path is string {
+export function httpOverlayTokenFileReadable(path: string | undefined | null): path is string {
   return !!path;
 }
 
@@ -215,7 +210,8 @@ export function buildDeckHtml(
       c.cost != null ? `<span class="gem">${escapeHtml(String(c.cost))}</span>` : ''
     }<span class="name">${escapeHtml(c.name)}</span>` +
     `<span class="cnt">×${escapeHtml(String(c.remaining))}</span></div>`;
-  const rows = deck.cards.length > 0 ? deck.cards.map(cardRow).join('') : '<div class="empty">—</div>';
+  const rows =
+    deck.cards.length > 0 ? deck.cards.map(cardRow).join('') : '<div class="empty">—</div>';
   // 备牌区分组（服务端首帧；后续由页面轮询重绘，两处结构保持一致）
   const sbHtml = (deck.sideboards ?? [])
     .map(
@@ -557,9 +553,7 @@ export class HttpOverlayServer {
         return;
       }
       const deck = this.getDeck?.() ?? null;
-      const body = JSON.stringify(
-        deck ?? { name: '', totalRemaining: 0, cards: [] },
-      );
+      const body = JSON.stringify(deck ?? { name: '', totalRemaining: 0, cards: [] });
       // 不设 Access-Control-Allow-Origin：页面与接口同源，无需跨域放行
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',

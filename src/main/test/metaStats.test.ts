@@ -13,11 +13,7 @@ import {
 
 function writeMeta(dir: string, name: string, cards: Record<string, unknown>): string {
   const file = path.join(dir, name);
-  fs.writeFileSync(
-    file,
-    JSON.stringify({ version: 1, updatedAt: '', cards }),
-    'utf8',
-  );
+  fs.writeFileSync(file, JSON.stringify({ version: 1, updatedAt: '', cards }), 'utf8');
   return file;
 }
 

@@ -154,8 +154,14 @@ export const GENPOOL_RULES: Record<string, GenPoolFilter> = {
   TRL_566: { source: 'died', anyClass: true, diedThisTurn: true, race: 'BEAST', type: 'MINION' }, // Revenge of the Wild
   VAC_457: {
     branches: [
-      { label: 'mine', filter: { source: 'died', anyClass: true, highestCost: true, type: 'MINION' } },
-      { label: 'opp', filter: { source: 'oppDied', anyClass: true, highestCost: true, type: 'MINION' } },
+      {
+        label: 'mine',
+        filter: { source: 'died', anyClass: true, highestCost: true, type: 'MINION' },
+      },
+      {
+        label: 'opp',
+        filter: { source: 'oppDied', anyClass: true, highestCost: true, type: 'MINION' },
+      },
     ],
   }, // Rest in Peace
   VAC_948: {
@@ -395,7 +401,8 @@ export function cardMatchesGenPool(
     );
   }
   if (filter.type && card.type !== filter.type) return false;
-  if (filter.types && filter.types.length > 0 && !filter.types.includes(card.type ?? '')) return false;
+  if (filter.types && filter.types.length > 0 && !filter.types.includes(card.type ?? ''))
+    return false;
   if (filter.mechanic && !(card.mechanics ?? []).includes(filter.mechanic)) return false;
   if (filter.race && !(card.races ?? []).includes(filter.race)) return false;
   if (filter.hasRace && !(card.races && card.races.length > 0)) return false;

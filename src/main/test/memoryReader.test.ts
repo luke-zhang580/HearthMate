@@ -81,11 +81,7 @@ setTimeout(() => process.exit(0), 12000);
   return file;
 }
 
-function registerServiceCleanup(
-  t: TestContext,
-  svc: MemoryReaderService,
-  tempFile?: string,
-): void {
+function registerServiceCleanup(t: TestContext, svc: MemoryReaderService, tempFile?: string): void {
   t.after(() => {
     try {
       svc.stop();
@@ -186,7 +182,10 @@ test('lineToMemState: 错误行与天梯格式化', () => {
     error: 'boom',
   });
   assert.deepEqual(memoryReaderStateOrDetached(undefined), { attached: false });
-  assert.deepEqual(memoryReaderStateOrDetached({ attached: true, scene: 1 }), { attached: true, scene: 1 });
+  assert.deepEqual(memoryReaderStateOrDetached({ attached: true, scene: 1 }), {
+    attached: true,
+    scene: 1,
+  });
   const st = lineToMemState({
     ok: true,
     attached: true,
@@ -223,7 +222,10 @@ test('lineToMemState: 错误行与天梯格式化', () => {
     lineToMemState({
       ok: true,
       attached: true,
-      arenaDraft: { choices: ['CS2_029', 'EX1_116', 'NEW1_019'], packages: [['x'], [], ['CS2_024']] },
+      arenaDraft: {
+        choices: ['CS2_029', 'EX1_116', 'NEW1_019'],
+        packages: [['x'], [], ['CS2_024']],
+      },
     }).arenaPackages,
     [[], [], ['CS2_024']],
   );
@@ -246,7 +248,12 @@ test('lineToMemState: 错误行与天梯格式化', () => {
     arenaDraft: {
       undergroundActive: true,
       decks: {
-        undergroundDraft: { slots: [{ cardId: 'CS2_029', count: 2 }, { cardId: 'EX1_116', count: 1 }] },
+        undergroundDraft: {
+          slots: [
+            { cardId: 'CS2_029', count: 2 },
+            { cardId: 'EX1_116', count: 1 },
+          ],
+        },
         draft: { slots: [{ cardId: 'NOPE', count: 1 }] },
       },
     },
@@ -263,13 +270,12 @@ test('lineToMemState: 错误行与天梯格式化', () => {
     ],
   );
   assert.deepEqual(
-    expandArenaDeckSlots(pickArenaMemoryDeck({ decks: memDecks.arenaDecks, undergroundActive: true })!),
+    expandArenaDeckSlots(
+      pickArenaMemoryDeck({ decks: memDecks.arenaDecks, undergroundActive: true })!,
+    ),
     ['CS2_029', 'CS2_029', 'EX1_116'],
   );
-  assert.equal(
-    arenaDeckFingerprint([{ cardId: 'A', count: 2 }]),
-    'Ax2',
-  );
+  assert.equal(arenaDeckFingerprint([{ cardId: 'A', count: 2 }]), 'Ax2');
   assert.ok(
     memStateHasCriticalData({
       attached: true,
@@ -283,7 +289,10 @@ test('lineToMemState: 错误行与天梯格式化', () => {
   const ranked = lineToMemState({
     ok: true,
     attached: true,
-    rank: { standard: { league: 1, stars: 2, legend: 0 }, wild: { league: 0, stars: 0, legend: 40 } },
+    rank: {
+      standard: { league: 1, stars: 2, legend: 0 },
+      wild: { league: 0, stars: 0, legend: 40 },
+    },
   });
   assert.deepEqual(ranked.rankDetail?.wild, { league: 0, stars: 0, legend: 40 });
   assert.deepEqual(rankForFormat(ranked.rankDetail, 'FT_WILD')?.legend, 40);
@@ -296,10 +305,10 @@ test('lineToMemState: 错误行与天梯格式化', () => {
   });
   assert.equal(hover.hoverCardId, 'CS2_029');
   assert.deepEqual(hover.bgShop, ['BGS_123', 'BG20_100']);
-  assert.deepEqual(
-    lineToMemState({ ok: true, attached: true, bgRaces: [20, 14, 99] }).bgRaces,
-    ['BEAST', 'MURLOC'],
-  );
+  assert.deepEqual(lineToMemState({ ok: true, attached: true, bgRaces: [20, 14, 99] }).bgRaces, [
+    'BEAST',
+    'MURLOC',
+  ]);
   assert.equal(
     lineToMemState({ ok: true, attached: true, hoverCard: '!!!' }).hoverCardId,
     undefined,
@@ -324,10 +333,7 @@ test('pickArenaMemoryDeck：模式已知时禁止跨普通/地下回退（四象
   // 已知 × 目标牌集在：走对应模式
   assert.deepEqual(pickArenaMemoryDeck({ decks: both, mode: 'normal' }), draft);
   assert.deepEqual(pickArenaMemoryDeck({ decks: both, mode: 'underground' }), undergroundDraft);
-  assert.deepEqual(
-    pickArenaMemoryDeck({ decks: both, undergroundActive: true }),
-    undergroundDraft,
-  );
+  assert.deepEqual(pickArenaMemoryDeck({ decks: both, undergroundActive: true }), undergroundDraft);
   assert.deepEqual(
     pickArenaMemoryDeck({ decks: both, mode: 'underground', redrafting: true }),
     undergroundRedraft,
@@ -336,10 +342,7 @@ test('pickArenaMemoryDeck：模式已知时禁止跨普通/地下回退（四象
   // 已知 × 目标牌集缺：返回 undefined，不得吃对面模式
   assert.equal(pickArenaMemoryDeck({ decks: onlyUg, mode: 'normal' }), undefined);
   assert.equal(pickArenaMemoryDeck({ decks: onlyNormal, mode: 'underground' }), undefined);
-  assert.equal(
-    pickArenaMemoryDeck({ decks: onlyNormal, undergroundActive: true }),
-    undefined,
-  );
+  assert.equal(pickArenaMemoryDeck({ decks: onlyNormal, undergroundActive: true }), undefined);
   assert.equal(
     pickArenaMemoryDeck({ decks: { undergroundRedraft }, mode: 'normal', redrafting: true }),
     undefined,

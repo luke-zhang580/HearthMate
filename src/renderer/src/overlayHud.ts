@@ -5,13 +5,7 @@ import { currentState } from './shared/context.js';
 import { t, fmt, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
 import type { CardRowOpts } from './shared/cardRow.js';
-import {
-  metaOf,
-  metaNum,
-  metaSampleSuffix,
-  metaSourceOf,
-  formatMmSs,
-} from './overlayMath.js';
+import { metaOf, metaNum, metaSampleSuffix, metaSourceOf, formatMmSs } from './overlayMath.js';
 
 export interface OverlayHudHost {
   soloPanel: string | null;
@@ -67,8 +61,6 @@ function liveState(): AppState | null {
   return currentState();
 }
 
-
-
 /** 与 streamerMode.streamerMaskGameStartAction 同口径 */
 export function streamerMaskGameStartAction(
   inGame: boolean,
@@ -81,7 +73,6 @@ export function streamerMaskGameStartAction(
   if (streamerModeOn && lastOn === false) return 'reset';
   return 'keep';
 }
-
 
 /** 跟踪 inGame 与 streamerMode 的上升/下降沿，驱动「对局开始约 20 秒」窗口 */
 export function noteStreamerGameFlow(inGame: boolean, streamerModeOn: boolean): void {
@@ -104,10 +95,8 @@ export function noteStreamerGameFlow(inGame: boolean, streamerModeOn: boolean): 
   lastStreamerModeOn = streamerModeOn;
 }
 
-
 /** 本地 meta 查询（CORE_ 归一化，与 archetypes.lookupCoreVan 同口径） */
 type MetaCardVM = NonNullable<AppState['metaStats']>[string];
-
 
 /** 奥秘助手区块（左键排除/恢复） */
 /** 预览模式的奥秘演示数据（不在对局中且开了预览时展示，便于确认样式与位置） */
@@ -123,10 +112,10 @@ export function demoSecrets(): SecretVM {
   };
 }
 
-
 export function secretSection(): HTMLElement | null {
   if (!liveState()) return null;
-  const preview = !liveState()!.game.inGame && liveState()!.settings.overlayPreview && !liveState()!.secrets; // 与 overlayCounters.secretsUseDemo 同口径
+  const preview =
+    !liveState()!.game.inGame && liveState()!.settings.overlayPreview && !liveState()!.secrets; // 与 overlayCounters.secretsUseDemo 同口径
   const sec = preview ? demoSecrets() : liveState()!.secrets;
   if (!sec) return null;
   const wrap = document.createElement('div');
@@ -170,7 +159,6 @@ export function secretSection(): HTMLElement | null {
   return wrap;
 }
 
-
 export function gameChangersSection(side: 'mine' | 'opp'): HTMLElement | null {
   const list = side === 'mine' ? liveState()?.gameChangers?.mine : liveState()?.gameChangers?.opp;
   if (!list || list.length === 0) return null;
@@ -194,7 +182,6 @@ export function gameChangersSection(side: 'mine' | 'opp'): HTMLElement | null {
   }
   return wrap;
 }
-
 
 /** 场上持续物：武器 / 任务进度 / 地标（紧凑小区块） */
 export function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
@@ -234,7 +221,6 @@ export function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
   }
   return wrap;
 }
-
 
 /** 场上随从入场序（亡语触发顺序近似） */
 export function playOrderSection(side: 'mine' | 'opp'): HTMLElement | null {
@@ -283,7 +269,6 @@ export function playOrderSection(side: 'mine' | 'opp'): HTMLElement | null {
   return wrap;
 }
 
-
 export function discoverSection(): HTMLElement | null {
   if (!liveState()?.settings.showDiscover) return null;
   const d = liveState()!.discover;
@@ -321,7 +306,6 @@ export function discoverSection(): HTMLElement | null {
   }
   return wrap;
 }
-
 
 export function patchHeroHp(): void {
   const g = liveState()?.game;
@@ -377,7 +361,6 @@ export function patchHeroHp(): void {
   });
 }
 
-
 export function mySecretsSection(): HTMLElement | null {
   const list = liveState()?.deck?.secrets;
   if (!list?.length) return null;
@@ -392,7 +375,6 @@ export function mySecretsSection(): HTMLElement | null {
   }
   return wrap;
 }
-
 
 export function currentHandSection(): HTMLElement | null {
   if (!liveState()?.game.inGame || liveState()!.game.turn <= 1) return null;
@@ -409,7 +391,6 @@ export function currentHandSection(): HTMLElement | null {
   }
   return wrap;
 }
-
 
 /** 调度助手：对局中 turn≤1 且有我方手牌时，列在卡组面板顶部 */
 export function mulliganSection(): HTMLElement | null {
@@ -492,7 +473,6 @@ export function mulliganSection(): HTMLElement | null {
   return wrap;
 }
 
-
 /** 面板末尾的可折叠墓地区块 */
 export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const cards = side === 'mine' ? liveState()?.grave?.mine : liveState()?.grave?.opp;
@@ -573,7 +553,9 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
       sub.textContent = t('grave.discarded');
       wrap.append(sub);
       for (const c of discarded) {
-        wrap.append(ui.mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+        wrap.append(
+          ui.mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }),
+        );
       }
     }
     if (milled.length) {
@@ -582,13 +564,14 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
       sub.textContent = t('grave.milled');
       wrap.append(sub);
       for (const c of milled) {
-        wrap.append(ui.mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+        wrap.append(
+          ui.mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }),
+        );
       }
     }
   }
   return wrap;
 }
-
 
 export function updateTurnElapsed(): void {
   const el = document.getElementById('turn-elapsed');
@@ -604,12 +587,10 @@ export function updateTurnElapsed(): void {
   el.textContent = bits.length ? ` ${bits.join(' · ')}` : '';
 }
 
-
 export function ensureTurnElapsedTimer(): void {
   if (turnElapsedTimer) return;
   turnElapsedTimer = setInterval(updateTurnElapsed, 1000);
 }
-
 
 export function badge(text: string): HTMLElement {
   const el = document.createElement('span');
@@ -617,7 +598,6 @@ export function badge(text: string): HTMLElement {
   el.textContent = text;
   return el;
 }
-
 
 export function counterVis(id: SpecialCounterId, side: 'mine' | 'opp', auto: boolean): boolean {
   const mode = liveState()?.settings.counterModes?.[id]?.[side];
@@ -627,8 +607,10 @@ export function counterVis(id: SpecialCounterId, side: 'mine' | 'opp', auto: boo
   return auto;
 }
 
-
-export function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: 'mine' | 'opp'): void {
+export function renderCounters(
+  hostId: 'deck-counters' | 'opp-counters',
+  side: 'mine' | 'opp',
+): void {
   const host = document.getElementById(hostId);
   if (!host) return;
   host.innerHTML = '';
@@ -639,7 +621,9 @@ export function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: '
   const died = side === 'mine' ? c.myMinionsDied : c.oppMinionsDied;
   const schools = side === 'mine' ? c.mySpellSchools : c.oppSpellSchools;
   const deckLeft =
-    side === 'mine' ? (liveState()?.deck?.totalRemaining ?? 99) : (liveState()?.opp.deckCount ?? 99);
+    side === 'mine'
+      ? (liveState()?.deck?.totalRemaining ?? 99)
+      : (liveState()?.opp.deckCount ?? 99);
   const klass = side === 'mine' ? liveState()?.game.myClass : liveState()?.opp.klass;
   const isDk = klass === 'DEATHKNIGHT';
   const bg = String(liveState()?.game.gameType ?? '').startsWith('GT_BATTLEGROUNDS'); // 与 tracker.isBattlegroundsType 同口径
@@ -818,7 +802,6 @@ export function renderCounters(hostId: 'deck-counters' | 'opp-counters', side: '
   }
 }
 
-
 export function thinkLineText(): string | null {
   const game = liveState()?.game;
   // 与 overlayCounters.thinkLineShouldShow 同口径
@@ -831,7 +814,6 @@ export function thinkLineText(): string | null {
   });
 }
 
-
 export function fillFooterThink(foot: HTMLElement): void {
   const text = thinkLineText();
   if (!text) return;
@@ -841,7 +823,6 @@ export function fillFooterThink(foot: HTMLElement): void {
   foot.title = text;
   foot.append(think);
 }
-
 
 /** 跳过整面板重建时，只刷新思考时间这一行（每秒变，不进内容指纹） */
 export function patchFooterThink(foot: HTMLElement): void {
@@ -862,7 +843,6 @@ export function patchFooterThink(foot: HTMLElement): void {
   }
 }
 
-
 export function metaForIds(ids: string[]): unknown {
   if (!liveState()?.metaStats) return null;
   const out: Record<string, MetaCardVM> = {};
@@ -878,7 +858,6 @@ export function metaForIds(ids: string[]): unknown {
   return any ? out : null;
 }
 
-
 export function metaSourcesForIds(ids: string[]): unknown {
   const sourceMap = liveState()?.metaStatsSources;
   if (!sourceMap) return null;
@@ -891,7 +870,6 @@ export function metaSourcesForIds(ids: string[]): unknown {
   }
   return Object.keys(out).length > 0 ? out : null;
 }
-
 
 /**
  * 跳过整面板重建时只刷新计数器徽章。
@@ -919,7 +897,6 @@ export function patchCounters(): { deck: boolean; opp: boolean } {
   return changed;
 }
 
-
 /** 遮罩贴片定位：位置为屏幕比例（0–1），-1 用默认；夹紧到视口内 */
 export function positionMaskTile(
   el: HTMLElement,
@@ -932,7 +909,6 @@ export function positionMaskTile(
   el.style.left = `${Math.max(0, Math.min(Math.round(xr * innerWidth), innerWidth - 48))}px`;
   el.style.top = `${Math.max(0, Math.min(Math.round(yr * innerHeight), innerHeight - 24))}px`;
 }
-
 
 /**
  * 主播模式遮罩贴片：

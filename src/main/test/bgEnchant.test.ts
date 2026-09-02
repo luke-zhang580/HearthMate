@@ -43,7 +43,11 @@ test('collectEnchantCardIds：按宿主收集、上限 8、无则 undefined', ()
     [83, ''],
   ]);
   assert.deepEqual(collectEnchantCardIds(enchParent, enchCards, 20), ['BG21_000e', 'BG31_176e']);
-  assert.equal(collectEnchantCardIds(enchParent, enchCards, 21), undefined, '有关系无 cardId 不产出');
+  assert.equal(
+    collectEnchantCardIds(enchParent, enchCards, 21),
+    undefined,
+    '有关系无 cardId 不产出',
+  );
   assert.equal(collectEnchantCardIds(enchParent, enchCards, 99), undefined);
   const manyParent = new Map<number, number>();
   const manyCards = new Map<number, string>();

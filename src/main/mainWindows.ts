@@ -107,8 +107,8 @@ function setExtraWin(panel: ExtraPanel, win: BrowserWindow | null): void {
 }
 
 function extraWindowsList(): BrowserWindow[] {
-  return [extraDeckWin, extraOppWin, extraBgWin, extraArenaWin].filter(
-    (w): w is BrowserWindow => windowIsOpen(w),
+  return [extraDeckWin, extraOppWin, extraBgWin, extraArenaWin].filter((w): w is BrowserWindow =>
+    windowIsOpen(w),
   );
 }
 export let overlayIgnoring = true;
@@ -396,7 +396,7 @@ export function syncOverlayToHearthstoneDisplay(): void {
   hsBoundsCheckInFlight = true;
   const powershell = powershellExePath(process.env.SystemRoot);
   const script =
-    '$sig=\'using System; using System.Runtime.InteropServices; public static class HMWin { ' +
+    "$sig='using System; using System.Runtime.InteropServices; public static class HMWin { " +
     '[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; } ' +
     '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); }\';' +
     'Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue;' +
@@ -596,4 +596,3 @@ export function windowContentsOf(win: BrowserWindow | null): WebContents | undef
 }
 
 /** 仅给热键文案用，避免 overlayPolicy 的热键函数留在 main。 */
-

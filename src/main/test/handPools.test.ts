@@ -42,7 +42,13 @@ test('applyHandAttach / detach / clear', () => {
   clearHandBuffs(state, 62);
   assert.equal(state.buffs.has(62), false);
   assert.deepEqual(
-    handBuffVMs(new Map([[1, 'A'], [2, 'B']]), (id) => `n-${id}`).map((b) => b.name),
+    handBuffVMs(
+      new Map([
+        [1, 'A'],
+        [2, 'B'],
+      ]),
+      (id) => `n-${id}`,
+    ).map((b) => b.name),
     ['n-A', 'n-B'],
   );
 });

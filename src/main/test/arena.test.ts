@@ -4,8 +4,41 @@ import * as fs from 'node:fs';
 import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ArenaStore, MAX_ARENA_RUNS, arenaFlushOk, arenaHeroDisplayName, arenaMatchesOf, arenaModeDidChange, arenaModeFromGameType, arenaModeKnown, arenaModeShouldApplyOnMatch, arenaPickDisplayName, arenaPickMaxCopies, arenaRunHeroClass, arenaRunListExtras, arenaRunNextStartTs, arenaRunPickRows, arenaRunRefCards, arenaRunsNewestFirst, arenaRunWindowRecord, arenaStatsModeField, clampArenaPicksByCopyLimits, collapseArenaLegendaryBrowsePrefix, isArenaMatchGameType, sortArenaRunsChronologically } from '../arenaStore';
-import { ArenaLogParser, ArenaEvent, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEndsRun, arenaOfferUiDrafting, arenaEventIs, arenaShouldFlushContainsOnEvent, parseHearthstoneSessionDirStartMs } from '../hs/arenaLog';
+import {
+  ArenaStore,
+  MAX_ARENA_RUNS,
+  arenaFlushOk,
+  arenaHeroDisplayName,
+  arenaMatchesOf,
+  arenaModeDidChange,
+  arenaModeFromGameType,
+  arenaModeKnown,
+  arenaModeShouldApplyOnMatch,
+  arenaPickDisplayName,
+  arenaPickMaxCopies,
+  arenaRunHeroClass,
+  arenaRunListExtras,
+  arenaRunNextStartTs,
+  arenaRunPickRows,
+  arenaRunRefCards,
+  arenaRunsNewestFirst,
+  arenaRunWindowRecord,
+  arenaStatsModeField,
+  clampArenaPicksByCopyLimits,
+  collapseArenaLegendaryBrowsePrefix,
+  isArenaMatchGameType,
+  sortArenaRunsChronologically,
+} from '../arenaStore';
+import {
+  ArenaLogParser,
+  ArenaEvent,
+  ARENA_CONTAINS_SETTLE_MS,
+  arenaDraftModeEndsRun,
+  arenaOfferUiDrafting,
+  arenaEventIs,
+  arenaShouldFlushContainsOnEvent,
+  parseHearthstoneSessionDirStartMs,
+} from '../hs/arenaLog';
 
 const L = (s: string) => `D 12:34:56.0000000 ${s}`;
 
@@ -96,10 +129,7 @@ test('ArenaStore: 显式模式选择按 run id 定位且可纠正首次草稿', 
 test('ArenaStore: 合法存档瞬时 EIO 重试后加载且不生成 corrupt 备份', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-read-eio-'));
   const file = path.join(dir, 'arena.json');
-  fs.writeFileSync(
-    file,
-    JSON.stringify({ runs: [{ id: 'kept', startTs: 1, picks: [] }] }),
-  );
+  fs.writeFileSync(file, JSON.stringify({ runs: [{ id: 'kept', startTs: 1, picks: [] }] }));
   const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
   const original = mutableFs.readFileSync;
   let failed = false;
@@ -120,7 +150,10 @@ test('ArenaStore: 合法存档瞬时 EIO 重试后加载且不生成 corrupt 备
     mutableFs.readFileSync = original;
     store?.dispose();
   }
-  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.corrupt-')),
+    false,
+  );
 });
 
 test('ArenaStore: 持续 EIO 后进入只读保护，不以新空状态覆盖合法存档', () => {
@@ -148,7 +181,10 @@ test('ArenaStore: 持续 EIO 后进入只读保护，不以新空状态覆盖合
   assert.equal(store!.flush(), false);
   store!.dispose();
   assert.equal(fs.readFileSync(file, 'utf8'), originalText);
-  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.corrupt-')),
+    false,
+  );
 });
 
 test('ArenaStore: 损坏档案回退空并备份 .corrupt-*', () => {
@@ -187,10 +223,7 @@ test('ArenaStore: runs 中 null/异型条目隔离，合法轮次仍可继续使
 test('ArenaStore: 部分损坏净化写失败时保留原文件', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-repair-fail-'));
   const file = path.join(dir, 'arena.json');
-  fs.writeFileSync(
-    file,
-    JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] }),
-  );
+  fs.writeFileSync(file, JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] }));
   const mutableFs = fsDefault as unknown as { renameSync: typeof fs.renameSync };
   const originalRename = mutableFs.renameSync;
   mutableFs.renameSync = ((oldPath: fs.PathLike, newPath: fs.PathLike) => {
@@ -216,10 +249,7 @@ test('ArenaStore: 部分损坏净化写失败时保留原文件', () => {
 test('ArenaStore: 部分损坏但备份复制失败时绝不覆盖原件', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-backup-fail-'));
   const file = path.join(dir, 'arena.json');
-  fs.writeFileSync(
-    file,
-    JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] }),
-  );
+  fs.writeFileSync(file, JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] }));
   const mutableFs = fsDefault as unknown as { copyFileSync: typeof fs.copyFileSync };
   const originalCopy = mutableFs.copyFileSync;
   mutableFs.copyFileSync = (() => {
@@ -234,7 +264,10 @@ test('ArenaStore: 部分损坏但备份复制失败时绝不覆盖原件', () =>
   }
   const original = JSON.parse(fs.readFileSync(file, 'utf8')) as { runs: unknown[] };
   assert.equal(original.runs.length, 2);
-  assert.equal(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')), false);
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.corrupt-')),
+    false,
+  );
 });
 
 test('ArenaLogParser: 回显去重 / 英雄技能过滤 / 快照行携带英雄 / 重抽 / 模式（真实日志场景）', () => {
@@ -254,11 +287,15 @@ test('ArenaLogParser: 回显去重 / 英雄技能过滤 / 快照行携带英雄 
   parser.handleLine(L('SetDraftMode - ACTIVE_DRAFT_DECK'));
   parser.handleLine(L('Client chooses: 荒野新星 (WW_818)'));
   // 恢复中的轮抽：快照行自带英雄；contains 行带同一前缀（真实日志形态）
-  parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'));
+  parser.handleLine(
+    L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'),
+  );
   parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft deck contains card AAA_1'));
   // 重抽后新快照
   parser.handleLine(L('DraftManager.OnRedraftBegin - Got new redraft deck with ID: 1000'));
-  parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'));
+  parser.handleLine(
+    L('DraftManager.OnChoicesAndContents - Draft Deck ID: 999, Hero Card = HERO_09'),
+  );
   parser.handleLine(L('DraftManager.OnChoicesAndContents - Draft deck contains card BBB_2'));
   parser.handleLine(L('SetDraftMode - IN_REWARDS'));
   parser.handleLine(L('SetDraftMode - NO_ACTIVE_DRAFT'));
@@ -394,7 +431,10 @@ test('ArenaStore: 重抽快照按权威牌集裁剪 picks（被移除的牌不�
     ['KEEP_1', 'KEEP_1', 'NEW_A'],
   );
   assert.deepEqual(
-    store.current()!.deck!.map((c) => c.cardId).sort(),
+    store
+      .current()!
+      .deck!.map((c) => c.cardId)
+      .sort(),
     ['KEEP_1', 'NEW_A'].sort(),
   );
   store.dispose();
@@ -897,7 +937,10 @@ test('ArenaStore: 超过 MAX_ARENA_RUNS 时滚动丢弃最旧', () => {
     if (i === 0) firstId = run.id;
   }
   assert.equal(store.list().length, MAX_ARENA_RUNS);
-  assert.equal(store.list().some((r) => r.id === firstId), false);
+  assert.equal(
+    store.list().some((r) => r.id === firstId),
+    false,
+  );
   store.dispose();
 });
 
@@ -926,7 +969,10 @@ test('arenaRunWindowRecord：普通/地下不混记；双模式窗口且无存�
     ]).map((m) => m.id),
     [1, 3],
   );
-  assert.deepEqual(arenaRunsNewestFirst([{ id: 'old' }, { id: 'new' }]), [{ id: 'new' }, { id: 'old' }]);
+  assert.deepEqual(arenaRunsNewestFirst([{ id: 'old' }, { id: 'new' }]), [
+    { id: 'new' },
+    { id: 'old' },
+  ]);
   assert.equal(arenaRunNextStartTs(undefined), Number.POSITIVE_INFINITY);
   assert.equal(arenaRunNextStartTs({ startTs: 40 }), 40);
   const matches = [
@@ -1094,7 +1140,9 @@ test('parseHearthstoneSessionDirStartMs：完整目录名与非法值', () => {
 
 test('ArenaLogParser: catchup 用会话起始前向推进；跨午夜回卷；时间单调不回退（P1-5）', (t) => {
   // 会话 8/10 20:00 开打，Arena.log mtime 是 8/11 00:30；日期必须跟会话起始走，不能被 mtime 压扁
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-ts-Hearthstone_2026_08_10_20_00_00-'));
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'hm-arena-ts-Hearthstone_2026_08_10_20_00_00-'),
+  );
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const logFile = path.join(dir, 'Arena.log');
   fs.writeFileSync(logFile, 'placeholder\n');
@@ -1107,10 +1155,17 @@ test('ArenaLogParser: catchup 用会话起始前向推进；跨午夜回卷；�
   parser.reset(dir);
 
   // 23:59 的行应归到会话起始日（2026-08-10），00:05 显著回退 → 跨日到 08-11
-  parser.handleLine(LT('23:59:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 7'), true);
+  parser.handleLine(
+    LT('23:59:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 7'),
+    true,
+  );
   parser.handleLine(LT('00:05:00.0000000', 'Client chooses: 火球术 (CS2_029)'), true);
   assert.equal(events.length, 2);
-  assert.equal(events[0].ts, new Date(2026, 7, 10, 23, 59, 0).getTime(), '跨午夜回卷：23:59 归前一天');
+  assert.equal(
+    events[0].ts,
+    new Date(2026, 7, 10, 23, 59, 0).getTime(),
+    '跨午夜回卷：23:59 归前一天',
+  );
   assert.equal(events[1].ts, new Date(2026, 7, 11, 0, 5, 0).getTime(), '00:05 归次日');
   assert.ok(events[0].ts! < events[1].ts!, '文件行序即时间序');
 
@@ -1132,7 +1187,10 @@ test('ArenaLogParser: catchup 跨两日累计推进，不被 lastTs 压扁（P1-
   parser.onEvent = (ev) => events.push(ev);
   parser.reset(sessionDir);
 
-  parser.handleLine(LT('21:00:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 1'), true);
+  parser.handleLine(
+    LT('21:00:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 1'),
+    true,
+  );
   parser.handleLine(LT('23:30:00.0000000', 'Client chooses: 甲 (CS2_029)'), true);
   parser.handleLine(LT('00:30:00.0000000', 'Client chooses: 乙 (EX1_116)'), true);
   parser.handleLine(LT('23:50:00.0000000', 'Client chooses: 丙 (NEW1_019)'), true);
@@ -1142,7 +1200,11 @@ test('ArenaLogParser: catchup 跨两日累计推进，不被 lastTs 压扁（P1-
   assert.equal(events[1].ts, new Date(2026, 7, 10, 23, 30, 0).getTime());
   assert.equal(events[2].ts, new Date(2026, 7, 11, 0, 30, 0).getTime(), '第一夜跨日');
   assert.equal(events[3].ts, new Date(2026, 7, 11, 23, 50, 0).getTime());
-  assert.equal(events[4].ts, new Date(2026, 7, 12, 1, 10, 0).getTime(), '第二夜跨日不得压扁到 23:50');
+  assert.equal(
+    events[4].ts,
+    new Date(2026, 7, 12, 1, 10, 0).getTime(),
+    '第二夜跨日不得压扁到 23:50',
+  );
 });
 
 test('ArenaLogParser: 目录名解析失败时 catchup 回退 mtime 午夜回卷', (t) => {
@@ -1157,7 +1219,10 @@ test('ArenaLogParser: 目录名解析失败时 catchup 回退 mtime 午夜回卷
   const events: ArenaEvent[] = [];
   parser.onEvent = (ev) => events.push(ev);
   parser.reset(dir);
-  parser.handleLine(LT('23:59:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 2'), true);
+  parser.handleLine(
+    LT('23:59:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 2'),
+    true,
+  );
   parser.handleLine(LT('00:05:00.0000000', 'Client chooses: 火球术 (CS2_029)'), true);
   assert.equal(events[0].ts, new Date(2026, 7, 10, 23, 59, 0).getTime());
   assert.equal(events[1].ts, new Date(2026, 7, 11, 0, 5, 0).getTime());
@@ -1174,7 +1239,10 @@ test('ArenaLogParser: 无 Arena.log 时锚回退会话目录名日期；无锚 c
   const events: ArenaEvent[] = [];
   parser.onEvent = (ev) => events.push(ev);
   parser.reset(sessionDir);
-  parser.handleLine(LT('09:15:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 8'), true);
+  parser.handleLine(
+    LT('09:15:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 8'),
+    true,
+  );
   assert.equal(events[0].ts, new Date(2026, 7, 10, 9, 15, 0).getTime(), '目录名日期 + 行内时间');
 
   // 完全无锚（reset 无目录）的 catchup：宁缺勿错，不出 ts（store 回退 Date.now）
@@ -1182,7 +1250,10 @@ test('ArenaLogParser: 无 Arena.log 时锚回退会话目录名日期；无锚 c
   const bareEvents: ArenaEvent[] = [];
   bare.onEvent = (ev) => bareEvents.push(ev);
   bare.reset();
-  bare.handleLine(LT('09:15:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 9'), true);
+  bare.handleLine(
+    LT('09:15:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 9'),
+    true,
+  );
   assert.equal(bareEvents[0].ts, undefined, 'catchup 无日期锚时不猜日期');
 
   // 无时间前缀的行（实时）同样不出 ts
@@ -1223,7 +1294,8 @@ test('ArenaStore: beginRun 接受日志时间戳，非法/缺省回退墙钟（P
 test('ArenaStore: hero/pick/redraft/快照兜底建轮时沿用日志时间（P1-5）', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-tsflow-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const mk = (): ArenaStore => new ArenaStore(path.join(dir, `arena-${Math.random()}.json`), { persistDebounceMs: 60_000 });
+  const mk = (): ArenaStore =>
+    new ArenaStore(path.join(dir, `arena-${Math.random()}.json`), { persistDebounceMs: 60_000 });
   const logTs = new Date(2026, 7, 10, 14, 0, 0).getTime();
 
   const byHero = mk();
@@ -1275,7 +1347,10 @@ test('回归（P1-5）：冷启动 catchup 快放历史日志时 W/L 窗口不�
   };
   parser.reset(sessionDir);
   // catchup 快放：轮抽开始于 8/10 13:00
-  parser.handleLine(LT('13:00:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 55'), true);
+  parser.handleLine(
+    LT('13:00:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 55'),
+    true,
+  );
   parser.handleLine(LT('13:00:05.0000000', 'Client chooses: 玛法里奥·怒风 (HERO_06)'), true);
   parser.handleLine(LT('13:00:10.0000000', 'Client chooses: 火球术 (CS2_029)'), true);
 

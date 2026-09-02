@@ -25,10 +25,7 @@ test('TwitchBot: TLS 已连但不回 001 时登录超时并调度重连', async 
   const raw = bot as unknown as {
     loginTimeoutMs: number;
     tlsTimeoutMs: number;
-    tlsConnectFn: (
-      options: tls.ConnectionOptions,
-      cb?: () => void,
-    ) => tls.TLSSocket;
+    tlsConnectFn: (options: tls.ConnectionOptions, cb?: () => void) => tls.TLSSocket;
     scheduleReconnect: () => void;
   };
   let reconnects = 0;

@@ -53,7 +53,10 @@ let arenaRev = 0;
 
 /* ---------- 竞技场页 ---------- */
 /** 展示张数：有权威 deck 用 deck 合计（Firestone DeckList），否则用 picks。 */
-function arenaRunDisplayCount(run: { picks: readonly unknown[]; deck?: readonly { count: number }[] }): number {
+function arenaRunDisplayCount(run: {
+  picks: readonly unknown[];
+  deck?: readonly { count: number }[];
+}): number {
   const deckSum = (run.deck ?? []).reduce((n, d) => n + Math.max(0, d.count), 0);
   return deckSum > 0 ? deckSum : run.picks.length;
 }

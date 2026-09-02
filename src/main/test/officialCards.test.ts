@@ -40,7 +40,11 @@ test('officialImages: LRU 超出上限淘汰最旧；命中刷新', async () => 
     assert.equal(hits, afterFill);
 
     // 再写入一条，应淘汰最旧的 id=2（id=1 刚被访问）
-    await officialImages(OFFICIAL_IMAGES_CACHE_MAX + 1, `card-${OFFICIAL_IMAGES_CACHE_MAX + 1}`, 'en-US');
+    await officialImages(
+      OFFICIAL_IMAGES_CACHE_MAX + 1,
+      `card-${OFFICIAL_IMAGES_CACHE_MAX + 1}`,
+      'en-US',
+    );
     assert.equal(officialImagesCacheSize(), OFFICIAL_IMAGES_CACHE_MAX);
 
     await officialImages(2, 'card-2', 'en-US');

@@ -1,13 +1,7 @@
 /**
  * IPC 通道登记：业务 handler 从 main.ts 抽出，ACL 仍走 mainIpc.handleIpc/onIpc。
  */
-import {
-  app,
-  clipboard,
-  dialog,
-  nativeImage,
-  shell,
-} from 'electron';
+import { app, clipboard, dialog, nativeImage, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { WebContents } from 'electron';
@@ -309,7 +303,9 @@ export function registerAppIpc(host: MainIpcHost): void {
     );
     return matchPagePayload(page, visibleRecords, matchRecordKey);
   });
-  handleIpc('get-match-summary', (_e, raw?: unknown) => host.ctx.matches.summary(parseMatchFilter(raw)));
+  handleIpc('get-match-summary', (_e, raw?: unknown) =>
+    host.ctx.matches.summary(parseMatchFilter(raw)),
+  );
 
   /** 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L */
   handleIpc('get-arena-runs', () => {
@@ -326,7 +322,10 @@ export function registerAppIpc(host: MainIpcHost): void {
       const heroName = arenaHeroDisplayName(run.heroCardId, (id) => host.ctx.cardsDb.get(id));
       // 普通/地下竞技场口径不可互相回退；缺对应数据时明确无统计。
       // 参考榜仍只给进行中；每抓评分对已结束 run 同样计算（历史选牌回顾）。
-      const heroClass = arenaHeroCardClass(run.heroCardId, (id) => host.ctx.cardsDb.get(id)?.cardClass);
+      const heroClass = arenaHeroCardClass(
+        run.heroCardId,
+        (id) => host.ctx.cardsDb.get(id)?.cardClass,
+      );
       // 进行中且尚未标 mode 时允许回退到已有云表（与直播三选一「先有数据的表」同口径）；
       // 已标明普通/地下则绝不交叉回退。
       const scored = pickArenaStatBundle({
@@ -507,7 +506,9 @@ export function registerAppIpc(host: MainIpcHost): void {
 
   handleIpc('open-logs-dir', async () => {
     // 优先 watcher 已定位的日志目录；否则回退炉石安装目录下的 Logs 子目录（而非炉石根目录）
-    const dir = resolveHsLogsDir(host.ctx.watcher?.logsDir, host.resolveHsDir(), (p) => fs.existsSync(p));
+    const dir = resolveHsLogsDir(host.ctx.watcher?.logsDir, host.resolveHsDir(), (p) =>
+      fs.existsSync(p),
+    );
     if (hsLogsDirKnown(dir)) {
       const r = await shell.openPath(dir);
       return ipcOpenDirResult(r === '', r || undefined);
@@ -515,7 +516,10 @@ export function registerAppIpc(host: MainIpcHost): void {
     if (windowIsOpen(mainWin)) {
       void dialog.showMessageBox(mainWin, {
         type: 'info',
-        message: host.ctx.i18n.t('hs.logsDirMissing', '未找到炉石日志目录（Logs）。请先启动一次炉石传说。'),
+        message: host.ctx.i18n.t(
+          'hs.logsDirMissing',
+          '未找到炉石日志目录（Logs）。请先启动一次炉石传说。',
+        ),
       });
     }
     return ipcOpenDirResult(false);
@@ -564,7 +568,8 @@ export function registerAppIpc(host: MainIpcHost): void {
     );
   });
   handleIpc('rotate-http-overlay-token', () => {
-    if (!httpOverlayCanRotate(host.ctx.httpOverlay, host.ctx.httpOverlayTokenFile)) return ipcUnavailable();
+    if (!httpOverlayCanRotate(host.ctx.httpOverlay, host.ctx.httpOverlayTokenFile))
+      return ipcUnavailable();
     const previousToken = host.ctx.httpOverlay.accessToken;
     try {
       const token = host.ctx.httpOverlay.rotateToken();
@@ -850,5 +855,4 @@ export function registerAppIpc(host: MainIpcHost): void {
       ...(c.type ? { type: c.type } : {}),
     }));
   });
-
 }

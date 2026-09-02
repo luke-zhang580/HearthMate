@@ -293,13 +293,7 @@ test('tracker: Season 14 Dark Gift 附魔出现后模拟 fail-close', () => {
       G('GameType=GT_BATTLEGROUNDS'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=Rival#1'),
-      ...fullEntity(
-        70,
-        '',
-        'SETASIDE',
-        1,
-        'ENCHANTMENT',
-      ),
+      ...fullEntity(70, '', 'SETASIDE', 1, 'ENCHANTMENT'),
       P(
         'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=70 zone=SETASIDE zonePos=0 cardId= player=1] CardID=BG36_MidGameEffect_000t16e',
       ),

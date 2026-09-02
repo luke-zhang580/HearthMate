@@ -23,8 +23,7 @@ const P = (s: string) => `D 10:00:00.0000000 ${s}`;
 const POWER = (s: string) => P(`GameState.DebugPrintPower() - ${s}`);
 const GAME = (s: string) => P(`GameState.DebugPrintGame() - ${s}`);
 const AT = (time: string, s: string) => `D ${time} ${s}`;
-const POWER_AT = (time: string, s: string) =>
-  AT(time, `GameState.DebugPrintPower() - ${s}`);
+const POWER_AT = (time: string, s: string) => AT(time, `GameState.DebugPrintPower() - ${s}`);
 const LOADING = (prev: string, curr: string) =>
   P(`LoadingScreen.OnSceneLoaded() - prevMode=${prev} currMode=${curr}`);
 const LOADING_AT = (time: string, prev: string, curr: string) =>
@@ -67,7 +66,8 @@ test('initSession: 只从最后一局 CREATE_GAME 追赶，大文件走分块反
   // 最后一局：CREATE_GAME 之后再写 >128KB（约 1600 行），
   // 迫使反向扫描 CREATE_GAME 时跨越多个 64KB 分块
   const afterCount = 1600;
-  const afterLine = P('GameState.DebugPrintPower() - TAG_CHANGE Entity=cur tag=TURN value=1') + '\r\n';
+  const afterLine =
+    P('GameState.DebugPrintPower() - TAG_CHANGE Entity=cur tag=TURN value=1') + '\r\n';
   const power = before + P(CREATE_GAME) + '\r\n' + afterLine.repeat(afterCount);
   fs.writeFileSync(path.join(sess, 'Power.log'), power);
 
@@ -77,7 +77,10 @@ test('initSession: 只从最后一局 CREATE_GAME 追赶，大文件走分块反
   assert.ok(got.every((batch) => batch.catchup));
   assert.equal(lines.length, 1 + afterCount, 'CREATE_GAME 行 + 之后全部行');
   assert.ok(lines[0].includes(CREATE_GAME));
-  assert.ok(lines.every((l) => !l.includes('old filler')), '不应包含最后一局之前的内容');
+  assert.ok(
+    lines.every((l) => !l.includes('old filler')),
+    '不应包含最后一局之前的内容',
+  );
 });
 
 test('initSession: 分块 Power catchup 完整结束前不因 HUB 场景提前清理', () => {
@@ -105,7 +108,10 @@ test('initSession: 分块 Power catchup 完整结束前不因 HUB 场景提前�
     POWER('TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON'),
     POWER('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
   ];
-  fs.writeFileSync(path.join(sess, 'Power.log'), [...header, ...filler, ...ending].join('\r\n') + '\r\n');
+  fs.writeFileSync(
+    path.join(sess, 'Power.log'),
+    [...header, ...filler, ...ending].join('\r\n') + '\r\n',
+  );
 
   const tracker = new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
   const recorded: unknown[] = [];
@@ -113,10 +119,8 @@ test('initSession: 分块 Power catchup 完整结束前不因 HUB 场景提前�
   const watcher = new LogWatcher(() => hsDir);
   watcher.on('session', (dir: string) => tracker.resetSession(dir));
   watcher.on('loading-lines', (lines: string[]) => tracker.feedLoading(lines));
-  watcher.on(
-    'power-lines',
-    (lines: string[], catchup: boolean, final?: boolean) =>
-      tracker.feedPower(lines, catchup, final ?? true),
+  watcher.on('power-lines', (lines: string[], catchup: boolean, final?: boolean) =>
+    tracker.feedPower(lines, catchup, final ?? true),
   );
   watcher.on('power-catchup-end', () => tracker.finishPowerCatchup());
   watcher.start();
@@ -131,7 +135,11 @@ test('initSession: 追赶停在行边界，未完成行由增量阶段完整拼�
   // 文件尾部是半截行（模拟追赶瞬间炉石正写到一半）
   fs.writeFileSync(
     powerFile,
-    P(CREATE_GAME) + '\r\n' + P('TAG_CHANGE Entity=a tag=T value=1') + '\r\n' + 'D 10:00:02.0000000 TAG_CHANGE Ent',
+    P(CREATE_GAME) +
+      '\r\n' +
+      P('TAG_CHANGE Entity=a tag=T value=1') +
+      '\r\n' +
+      'D 10:00:02.0000000 TAG_CHANGE Ent',
   );
 
   const { w, power: got } = startCapturing(hsDir);
@@ -143,7 +151,10 @@ test('initSession: 追赶停在行边界，未完成行由增量阶段完整拼�
   );
 
   // 炉石补完这行并继续写：增量读取应拼出完整行，一字节不丢
-  fs.appendFileSync(powerFile, 'ity=b tag=T value=2\r\n' + P('TAG_CHANGE Entity=c tag=T value=3') + '\r\n');
+  fs.appendFileSync(
+    powerFile,
+    'ity=b tag=T value=2\r\n' + P('TAG_CHANGE Entity=c tag=T value=3') + '\r\n',
+  );
   tick(w);
   assert.equal(got.length, 2);
   assert.equal(got[1].catchup, false);
@@ -177,10 +188,7 @@ test('findLineStart: 超出额外回看窗口时返回未知而非伪造行首',
   fs.writeFileSync(file, content);
   const fd = fs.openSync(file, 'r');
   try {
-    assert.equal(
-      findLineStart(fd, prefix.length, prefix.length),
-      null,
-    );
+    assert.equal(findLineStart(fd, prefix.length, prefix.length), null);
   } finally {
     fs.closeSync(fd);
   }
@@ -274,13 +282,14 @@ test('initSession: 无 CREATE_GAME 但含实体快照（崩溃重连）→ 从 G
   const { hsDir, sess } = makeSession();
   const powerFile = path.join(sess, 'Power.log');
   // 重连续写的日志：没有 CREATE_GAME，直接是对局中的实体快照段
-  const snapshot = [
-    P('GameState.DebugPrintPower() -     GameEntity EntityID=1'),
-    P('GameState.DebugPrintPower() -         tag=TURN value=7'),
-    P('GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=40 CardID=CS2_029'),
-    P('GameState.DebugPrintPower() -     tag=ZONE value=HAND'),
-  ].join('\r\n') + '\r\n';
+  const snapshot =
+    [
+      P('GameState.DebugPrintPower() -     GameEntity EntityID=1'),
+      P('GameState.DebugPrintPower() -         tag=TURN value=7'),
+      P('GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=40 CardID=CS2_029'),
+      P('GameState.DebugPrintPower() -     tag=ZONE value=HAND'),
+    ].join('\r\n') + '\r\n';
   fs.writeFileSync(powerFile, snapshot);
 
   const { w, power: got } = startCapturing(hsDir);
@@ -290,7 +299,10 @@ test('initSession: 无 CREATE_GAME 但含实体快照（崩溃重连）→ 从 G
   assert.ok(got[0].lines[0].includes('GameEntity EntityID=1'));
 
   // 追赶后进入增量：后续写入照常读到
-  fs.appendFileSync(powerFile, P('GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=TURN value=8') + '\r\n');
+  fs.appendFileSync(
+    powerFile,
+    P('GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=TURN value=8') + '\r\n',
+  );
   tick(w);
   assert.equal(got.length, 2);
   assert.equal(got[1].catchup, false);
@@ -301,10 +313,8 @@ test('initSession: 稀疏大快照固定上限流式读取，尾部半行留给 
   const powerFile = path.join(sess, 'Power.log');
   const sparseSize = 32 * 1024 * 1024;
   const anchor = sparseSize - 4096;
-  const complete = [
-    POWER('    GameEntity EntityID=1'),
-    POWER('        tag=TURN value=7'),
-  ].join('\r\n') + '\r\n';
+  const complete =
+    [POWER('    GameEntity EntityID=1'), POWER('        tag=TURN value=7')].join('\r\n') + '\r\n';
   const partial = POWER('TAG_CHANGE Entity=1 tag=TURN value=');
   const initial = Buffer.from(complete, 'utf8');
   const tail = Buffer.from(partial, 'utf8');
@@ -352,7 +362,12 @@ test('initSession: CREATE_GAME 之前的观战标记先单独回放（观战会�
   const spectate = 'D 10:00:00.0000000 ==== Begin Spectating 1st player ====';
   fs.writeFileSync(
     path.join(sess, 'Power.log'),
-    spectate + '\r\n' + P(CREATE_GAME) + '\r\n' + P('GameState.DebugPrintPower() - TAG_CHANGE Entity=x tag=TURN value=1') + '\r\n',
+    spectate +
+      '\r\n' +
+      P(CREATE_GAME) +
+      '\r\n' +
+      P('GameState.DebugPrintPower() - TAG_CHANGE Entity=x tag=TURN value=1') +
+      '\r\n',
   );
 
   const { power: got } = startCapturing(hsDir);
@@ -404,7 +419,10 @@ test('wholeCatchupStart / splitCatchupLogLines：整读上限与 NUL/超长行�
   assert.equal(wholeCatchupStart(0), 0);
   assert.deepEqual(splitCatchupLogLines('a\r\nb\n\nc'), ['a', 'b', 'c']);
   assert.deepEqual(splitCatchupLogLines('ok\nbad\0line\nnext'), ['ok', 'next']);
-  assert.deepEqual(splitCatchupLogLines(`ok\n${'x'.repeat(1024 * 1024 + 1)}\nnext`), ['ok', 'next']);
+  assert.deepEqual(splitCatchupLogLines(`ok\n${'x'.repeat(1024 * 1024 + 1)}\nnext`), [
+    'ok',
+    'next',
+  ]);
 });
 
 test('initSession: Decks 追赶丢弃 NUL 行且保留后续增量', () => {
@@ -449,10 +467,8 @@ test('initSession: Decks 与 Power catchup 按时间交错，结束后的编辑�
   const powerFile = path.join(sess, 'Power.log');
   fs.writeFileSync(
     decksFile,
-    [
-      'D 09:59:00.0000000 Decks - deck=A',
-      'D 10:30:00.0000000 Decks - deck=B',
-    ].join('\r\n') + '\r\n',
+    ['D 09:59:00.0000000 Decks - deck=A', 'D 10:30:00.0000000 Decks - deck=B'].join('\r\n') +
+      '\r\n',
   );
   fs.writeFileSync(
     powerFile,
@@ -526,10 +542,8 @@ test('tick: 实时增量 Decks 与 Power 按时间交错，不整批 Decks 先�
   });
   fs.writeFileSync(
     decksFile,
-    [
-      'D 09:59:00.0000000 Decks - deck=A',
-      'D 10:30:00.0000000 Decks - deck=B',
-    ].join('\r\n') + '\r\n',
+    ['D 09:59:00.0000000 Decks - deck=A', 'D 10:30:00.0000000 Decks - deck=B'].join('\r\n') +
+      '\r\n',
   );
   fs.writeFileSync(
     powerFile,
@@ -554,10 +568,7 @@ test('initSession: Decks 前缀无时间行继承后续时间而不提前到当�
     ['Decks continuation without timestamp', 'D 11:00:00.0000000 Decks - deck=B'].join('\r\n') +
       '\r\n',
   );
-  fs.writeFileSync(
-    powerFile,
-    'D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\r\n',
-  );
+  fs.writeFileSync(powerFile, 'D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\r\n');
   const anchor = new Date(2026, 7, 14, 12, 0, 0);
   fs.utimesSync(decksFile, anchor, anchor);
   fs.utimesSync(powerFile, anchor, anchor);
@@ -661,7 +672,10 @@ test('mergePowerLoadingLines: 从前行继承时间的无时间 CREATE 保持同
 
 test('mergePowerLoadingLines: 十五万行不会因参数展开栈溢出', () => {
   const power = Array.from({ length: 75_000 }, (_, i) =>
-    POWER_AT(`10:00:${String(i % 60).padStart(2, '0')}.0000000`, 'TAG_CHANGE Entity=1 tag=TURN value=1'),
+    POWER_AT(
+      `10:00:${String(i % 60).padStart(2, '0')}.0000000`,
+      'TAG_CHANGE Entity=1 tag=TURN value=1',
+    ),
   );
   const loading = Array.from({ length: 75_000 }, (_, i) =>
     LOADING_AT(`10:01:${String(i % 60).padStart(2, '0')}.0000000`, 'HUB', 'GAMEPLAY'),
@@ -814,9 +828,11 @@ test('Tail: 实时无换行超长行有界丢弃，后续完整行仍可恢复',
 
   fs.appendFileSync(powerFile, 'x'.repeat(2 * 1024 * 1024));
   tick(watcher);
-  const tail = (watcher as unknown as {
-    tails: { remainder: Buffer; droppingOversizedLine: boolean }[];
-  }).tails[0];
+  const tail = (
+    watcher as unknown as {
+      tails: { remainder: Buffer; droppingOversizedLine: boolean }[];
+    }
+  ).tails[0];
   assert.ok(tail.remainder.length <= 1024 * 1024);
   assert.equal(tail.droppingOversizedLine, true);
   assert.equal(got.length, 0);
@@ -874,7 +890,11 @@ test('latestSessionDir: 旧会话静止 + 新目录出现 → 缓存期内及时
   let now = 1_000_000;
   const { hsDir, sess } = makeSession();
   fs.writeFileSync(path.join(sess, 'Power.log'), P(CREATE_GAME) + '\r\n');
-  const w = new LogWatcher(() => hsDir, undefined, () => now);
+  const w = new LogWatcher(
+    () => hsDir,
+    undefined,
+    () => now,
+  );
   const power: Captured[] = [];
   const sessions: string[] = [];
   w.on('power-lines', (lines: string[], catchup: boolean) => power.push({ lines, catchup }));
@@ -910,7 +930,11 @@ test('latestSessionDir: 旧会话仍在增长时缓存期内不误切到尚未�
   const { hsDir, sess } = makeSession();
   const powerFile = path.join(sess, 'Power.log');
   fs.writeFileSync(powerFile, P(CREATE_GAME) + '\r\n');
-  const w = new LogWatcher(() => hsDir, undefined, () => now);
+  const w = new LogWatcher(
+    () => hsDir,
+    undefined,
+    () => now,
+  );
   w.start();
   w.stop();
   assert.equal(w.logsDir, sess);

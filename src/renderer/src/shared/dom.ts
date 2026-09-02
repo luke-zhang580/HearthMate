@@ -16,9 +16,7 @@ export function hsArtRenderUrl(locale: string, cardId: string): string {
  * Firestone 整卡渲染（含金色/钻石/异画）。
  * 路径实测：`/cards/{locale}/{256|512}/{cardId}[_{golden|diamond|signature}].png`
  */
-export function firestonePremiumSuffix(
-  premium: number,
-): 'golden' | 'diamond' | 'signature' | null {
+export function firestonePremiumSuffix(premium: number): 'golden' | 'diamond' | 'signature' | null {
   if (premium === 1) return 'golden';
   if (premium === 2) return 'diamond';
   if (premium === 3) return 'signature';

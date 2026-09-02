@@ -14,8 +14,12 @@ import { hsProcessAllowsAction } from './hsPath';
 
 /** 按 obs-websocket v5 计算 Identify.authentication 字符串 */
 export function obsAuthString(password: string, salt: string, challenge: string): string {
-  const secret = createHash('sha256').update(password + salt, 'utf8').digest('base64');
-  return createHash('sha256').update(secret + challenge, 'utf8').digest('base64');
+  const secret = createHash('sha256')
+    .update(password + salt, 'utf8')
+    .digest('base64');
+  return createHash('sha256')
+    .update(secret + challenge, 'utf8')
+    .digest('base64');
 }
 
 export type ObsStatusListener = (connected: boolean) => void;
@@ -259,7 +263,12 @@ export class ObsClient {
    * url 默认仅允许本机（127.0.0.0/8、localhost、::1）；连接局域网 OBS 需显式
    * 传 allowRemote: true（opt-in），否则拒连以免密码派生鉴权材料发往远端。
    */
-  configure(opts: { enabled: boolean; url: string; password: string; allowRemote?: boolean }): void {
+  configure(opts: {
+    enabled: boolean;
+    url: string;
+    password: string;
+    allowRemote?: boolean;
+  }): void {
     if (this.deferredConfigureTimer) {
       clearTimeout(this.deferredConfigureTimer);
       this.deferredConfigureTimer = null;
@@ -280,12 +289,15 @@ export class ObsClient {
       .catch((err) => console.warn('[obs] configure', err));
   }
 
-  private async applyConfiguration(opts: {
-    enabled: boolean;
-    url: string;
-    password: string;
-    allowRemote: boolean;
-  }, generation = this.configureGeneration): Promise<void> {
+  private async applyConfiguration(
+    opts: {
+      enabled: boolean;
+      url: string;
+      password: string;
+      allowRemote: boolean;
+    },
+    generation = this.configureGeneration,
+  ): Promise<void> {
     const endpointChanged = opts.url !== this.url;
     const changed =
       opts.enabled !== this.enabled ||
@@ -350,11 +362,14 @@ export class ObsClient {
     delayMs = RECONNECT_MIN_MS,
   ): void {
     if (this.deferredConfigureTimer) clearTimeout(this.deferredConfigureTimer);
-    this.deferredConfigureTimer = setTimeout(() => {
-      this.deferredConfigureTimer = null;
-      if (expectedGeneration !== this.configureGeneration) return;
-      this.configure(opts);
-    }, Math.max(1, delayMs));
+    this.deferredConfigureTimer = setTimeout(
+      () => {
+        this.deferredConfigureTimer = null;
+        if (expectedGeneration !== this.configureGeneration) return;
+        this.configure(opts);
+      },
+      Math.max(1, delayMs),
+    );
     this.deferredConfigureTimer.unref?.();
   }
 
@@ -532,7 +547,11 @@ export class ObsClient {
       };
       if (authInfo && typeof authInfo === 'object' && authInfo.salt && authInfo.challenge) {
         if (this.password) {
-          identify.d!.authentication = obsAuthString(this.password, authInfo.salt, authInfo.challenge);
+          identify.d!.authentication = obsAuthString(
+            this.password,
+            authInfo.salt,
+            authInfo.challenge,
+          );
         } else {
           // 无密码硬发 Identify 会被 4009 踢后按普通断网重连；直接熔断让用户去填密码
           this.setAuthError('auth-required');
@@ -670,9 +689,7 @@ export class ObsClient {
     }
   }
 
-  private async sendRequest(
-    requestType: string,
-  ): Promise<ObsRequestResult> {
+  private async sendRequest(requestType: string): Promise<ObsRequestResult> {
     try {
       if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
         return { ok: false, received: false };

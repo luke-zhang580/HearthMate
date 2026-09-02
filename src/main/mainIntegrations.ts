@@ -41,10 +41,7 @@ import {
   pickArenaMemoryDeck,
   rankForFormat,
 } from './memoryReader';
-import {
-  enqueuePendingSidecarEnrichment,
-  type PendingSidecarEnrichment,
-} from './stats';
+import { enqueuePendingSidecarEnrichment, type PendingSidecarEnrichment } from './stats';
 import {
   wrapEncryptedSecret,
   unwrapEncryptedSecret,
@@ -78,7 +75,9 @@ export function initMainIntegrations(h: MainIntegrationsHost): void {
 export function maybeObsRecord(): void {
   try {
     if (processIsQuitting(host.ctx.isQuitting)) return;
-    if (!obsRecordClientReady(settingEnabled(host.ctx.settings?.all.obsEnabled), host.ctx.obsClient)) {
+    if (
+      !obsRecordClientReady(settingEnabled(host.ctx.settings?.all.obsEnabled), host.ctx.obsClient)
+    ) {
       host.ctx.lastInGame = gameIsInProgress(host.ctx.tracker?.gameVM());
       return;
     }
@@ -89,7 +88,10 @@ export function maybeObsRecord(): void {
     }
     const inGame = obsEffectiveInGame({
       trackerInGame,
-      processAllowsRecording: obsProcessAllowsRecording(process.platform, host.ctx.hsProcessRunning),
+      processAllowsRecording: obsProcessAllowsRecording(
+        process.platform,
+        host.ctx.hsProcessRunning,
+      ),
       awaitingFreshGameState: host.ctx.obsAwaitingFreshGameState,
     });
     const action = obsRecordTransition(host.ctx.lastInGame, inGame, gameHasResult(game));
@@ -121,7 +123,6 @@ export function maybeObsRecord(): void {
   }
 }
 
-
 export function syncObsClient(): void {
   try {
     if (!instancePresent(host.ctx.obsClient)) {
@@ -134,12 +135,10 @@ export function syncObsClient(): void {
   }
 }
 
-
 /** 今日战绩：按本地日历日过滤 matches.list() */
 export function todayRecord(): { w: number; l: number } {
   return todayRecordFrom(host.ctx.matches.list());
 }
-
 
 export function syncTwitchBot(): void {
   try {
@@ -157,11 +156,9 @@ export function syncTwitchBot(): void {
   }
 }
 
-
 export function overlayDeckJson() {
   return deckToOverlayJson(overlayDeckFromTracker(host.ctx.tracker));
 }
-
 
 /**
  * settings 密钥与 httpOverlay token 共用的 safeStorage 编解码（前缀 safeStorage:v1:）。
@@ -172,7 +169,6 @@ export function encryptSecretForDisk(value: string): string | undefined {
   if (!secretEncryptAvailable(safeStorage.isEncryptionAvailable())) return undefined;
   return wrapEncryptedSecret(safeStorage.encryptString(value).toString('base64'));
 }
-
 
 export function decryptSecretFromDisk(value: string): string | undefined {
   const payload = unwrapEncryptedSecret(value);
@@ -185,7 +181,6 @@ export function decryptSecretFromDisk(value: string): string | undefined {
     return undefined;
   }
 }
-
 
 export function syncHttpOverlay(): void {
   try {
@@ -205,7 +200,11 @@ export function syncHttpOverlay(): void {
       }
       const candidate = new HttpOverlayServer(persistedToken);
       if (
-        httpOverlayTokenNeedsPersist(host.ctx.httpOverlayTokenFile, persistedToken, candidate.accessToken) ||
+        httpOverlayTokenNeedsPersist(
+          host.ctx.httpOverlayTokenFile,
+          persistedToken,
+          candidate.accessToken,
+        ) ||
         httpOverlayTokenNeedsEncryptMigration(
           persistedRaw,
           secretEncryptAvailable(safeStorage.isEncryptionAvailable()),
@@ -231,7 +230,8 @@ export function syncHttpOverlay(): void {
     host.ctx.httpOverlay.lang = host.ctx.settings.all.lang;
     // listen 成功/失败直接回调：成功必须能清掉轮询抢先打下的失败位
     const applyListen = (event: 'ready' | 'error') => {
-      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled)) return;
+      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled))
+        return;
       host.ctx.httpOverlayFailed = httpOverlayFailedFromListenEvent(event);
       if (event === 'error') console.warn('[httpOverlay] port busy or listen failed:', port);
       host.broadcast();
@@ -240,10 +240,12 @@ export function syncHttpOverlay(): void {
     host.ctx.httpOverlay.onError = () => applyListen('error');
     host.ctx.httpOverlay.start(port, () => overlayDeckJson());
     // listen 是异步的：短暂轮询作兜底，把尚未回调时的失败/URL 刷到状态页
-    if (hasActiveTimer(host.ctx.httpOverlayReadyTimer)) clearTimeout(host.ctx.httpOverlayReadyTimer);
+    if (hasActiveTimer(host.ctx.httpOverlayReadyTimer))
+      clearTimeout(host.ctx.httpOverlayReadyTimer);
     host.ctx.httpOverlayReadyTimer = setTimeout(() => {
       host.ctx.httpOverlayReadyTimer = null;
-      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled)) return;
+      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled))
+        return;
       if (httpOverlayListenLooksFailed(host.ctx.httpOverlay?.failed, host.ctx.httpOverlay?.url)) {
         host.ctx.httpOverlayFailed = true;
         console.warn('[httpOverlay] port busy or listen failed:', port);
@@ -257,7 +259,6 @@ export function syncHttpOverlay(): void {
     console.warn('[httpOverlay] syncHttpOverlay', err);
   }
 }
-
 
 /** 上次已写入 ArenaStore 的内存牌集指纹，避免每轮 sidecar 轮询重复 persist */
 let lastAppliedArenaDeckFp = '';
@@ -346,4 +347,3 @@ export function syncMemoryReader(): void {
   }
   host.ctx.memoryReader.setEnabled(settingEnabled(host.ctx.settings.all.memoryReaderEnabled));
 }
-

@@ -647,9 +647,7 @@ export function hsArtRenderUrl(locale: string, cardId: string, size = '256x'): s
 /** Firestone 整卡渲染 CDN（含 _golden / _diamond / _signature） */
 export const FIRESTONE_CARD_RENDER_BASE = 'https://static.firestoneapp.com/cards/';
 
-export function firestonePremiumSuffix(
-  premium: number,
-): 'golden' | 'diamond' | 'signature' | null {
+export function firestonePremiumSuffix(premium: number): 'golden' | 'diamond' | 'signature' | null {
   if (premium === 1) return 'golden';
   if (premium === 2) return 'diamond';
   if (premium === 3) return 'signature';
@@ -735,7 +733,10 @@ const HAND_ARC_VH_SCALE = 0.2;
  * Firestone opponent-hand-widget：宽 = 游戏高（正方形条），高 = 0.1×游戏高，
  * 水平居中 left = 0.5×(W−H)。vh 偏移在此坐标系下才与原表对齐。
  */
-export function handMarksArcSize(innerW: number, innerH: number): {
+export function handMarksArcSize(
+  innerW: number,
+  innerH: number,
+): {
   width: number;
   height: number;
   defaultX: number;
@@ -1053,10 +1054,7 @@ export function cloudStatusDegraded(enabled: boolean, degraded?: boolean): boole
 }
 
 /** 状态行时钟：优先数据源自报；缺省时用本地抓取时刻，避免成功后永远「拉取中」。 */
-export function cloudStatusClock(
-  sourceUpdatedAt?: number,
-  fetchedAt?: number,
-): number | undefined {
+export function cloudStatusClock(sourceUpdatedAt?: number, fetchedAt?: number): number | undefined {
   if (sourceUpdatedAt != null && Number.isFinite(sourceUpdatedAt) && sourceUpdatedAt > 0) {
     return sourceUpdatedAt;
   }

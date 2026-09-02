@@ -47,7 +47,11 @@ export function shouldEnqueueSidecarEnrichment(opts: {
   const age = opts.now - opts.endedAt;
   if (age < 0 || age >= SIDECAR_ENRICH_MAX_AGE_MS) return false;
   if (opts.kind === 'bg') {
-    return !(typeof opts.bgRating === 'number' && Number.isFinite(opts.bgRating) && opts.bgRating > 0);
+    return !(
+      typeof opts.bgRating === 'number' &&
+      Number.isFinite(opts.bgRating) &&
+      opts.bgRating > 0
+    );
   }
   return opts.rank == null;
 }

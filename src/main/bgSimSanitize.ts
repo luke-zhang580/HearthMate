@@ -168,7 +168,8 @@ export interface SanitizedSimBattle {
 
 /** simulate-bg-battle 入参：非对象当空盘，字段全部重建 */
 export function parseSimBattlePayload(raw: unknown): SanitizedSimBattle {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const src =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   return {
     mine: sanitizeSimBoard(src.mine),
     opp: sanitizeSimBoard(src.opp),
@@ -182,7 +183,8 @@ export function parseSimBattlePayload(raw: unknown): SanitizedSimBattle {
     currentTurn: sanitizeSimPositiveInt(src.currentTurn, 100),
     numberOfPlayersAlive: sanitizeSimPositiveInt(src.numberOfPlayersAlive, 8),
     anomalies: sanitizeSimAnomalies(src.anomalies),
-    validTribes: sanitizeSimValidTribes(src.validTribes) ?? sanitizeSimAvailableRaces(src.availableRaces),
+    validTribes:
+      sanitizeSimValidTribes(src.validTribes) ?? sanitizeSimAvailableRaces(src.availableRaces),
     searchBest: src.searchBest === true,
   };
 }
@@ -210,7 +212,10 @@ export function simProResultReady<T>(pro: T | null | undefined): pro is T {
   return !!pro;
 }
 
-export function simBoardHasMegaWindfury(mine: readonly SimMinion[], opp: readonly SimMinion[]): boolean {
+export function simBoardHasMegaWindfury(
+  mine: readonly SimMinion[],
+  opp: readonly SimMinion[],
+): boolean {
   return mine.some((m) => m.megaWindfury) || opp.some((m) => m.megaWindfury);
 }
 
