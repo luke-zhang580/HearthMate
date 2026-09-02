@@ -694,6 +694,14 @@ body.solo-panel .resize-grip {
   text-decoration: line-through;
 }
 
+.row.secret-row.secret-known {
+  cursor: default;
+}
+
+.row.secret-row.secret-known:hover {
+  outline: 1px solid rgba(10, 132, 255, 0.5);
+}
+
 /* ===== 场上持续物 / 武器 / 任务 ===== */
 .effects-block {
   display: flex;

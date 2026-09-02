@@ -384,7 +384,13 @@ export class PowerLogParser {
   private handleEntityChoices(rest: string): void {
     const head = RE_CHOICES_HEAD.exec(rest);
     if (head) {
-      this.flushDiscover();
+      // 新 head 到达时不得 flush 重发旧快照（跨轮询批次会短暂显示上一轮选项）。
+      // 有进行中的选择则先发清除，再开始积累新候选；单批次 head+候选路径不受影响。
+      if (this.pendingDiscover) {
+        const prevId = this.pendingDiscover.id;
+        this.pendingDiscover = null;
+        this.onEvent({ type: 'discoverEnd', choiceId: prevId });
+      }
       const playerRef = head[2].trim();
       const pid = this.resolvePlayerRef(playerRef);
       this.pendingDiscover = {

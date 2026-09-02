@@ -21,6 +21,11 @@ import {
   obsRecordClientReady,
   obsClientConnected,
   obsShouldHoldQuit,
+  obsCloseIsFatalAuth,
+  OBS_CLOSE_ALREADY_IDENTIFIED,
+  OBS_CLOSE_AUTHENTICATION_FAILED,
+  OBS_AUTH_FAILED_I18N,
+  OBS_HANDSHAKE_TIMEOUT_MS,
 } from '../obs';
 
 /** 用 node:crypto 独立计算期望值（与实现对照） */
@@ -613,6 +618,78 @@ test('obsEffectiveInGame：Windows 无进程 / 等新对局都不算可录', () 
   assert.equal(obsRecordClientReady(false, {}), false);
 });
 
+test('obsCloseIsFatalAuth: 4009/4008 熔断，1006 可重连', () => {
+  assert.equal(obsCloseIsFatalAuth(OBS_CLOSE_AUTHENTICATION_FAILED), true);
+  assert.equal(obsCloseIsFatalAuth(OBS_CLOSE_ALREADY_IDENTIFIED), true);
+  assert.equal(obsCloseIsFatalAuth(4009), true);
+  assert.equal(obsCloseIsFatalAuth(4008), true);
+  assert.equal(obsCloseIsFatalAuth(1006), false);
+  assert.equal(obsCloseIsFatalAuth(1000), false);
+  assert.equal(obsCloseIsFatalAuth(undefined), false);
+});
+
+test('ObsClient: Hello 要求认证但未配密码 → 不发 Identify 且置错误', () => {
+  const client = new ObsClient();
+  const raw = client as unknown as {
+    password: string;
+    enabled: boolean;
+    ws: { readyState: number; close: () => void } | null;
+    onMessage: (s: string) => void;
+    sendRaw: (msg: unknown) => void;
+    intentionalClose: boolean;
+  };
+  const sent: unknown[] = [];
+  raw.password = '';
+  raw.enabled = true;
+  let closed = false;
+  raw.ws = {
+    readyState: WebSocket.OPEN,
+    close: () => {
+      closed = true;
+    },
+  };
+  raw.sendRaw = (msg) => {
+    sent.push(msg);
+  };
+  raw.onMessage(
+    JSON.stringify({
+      op: 0,
+      d: { rpcVersion: 1, authentication: { salt: 's', challenge: 'c' } },
+    }),
+  );
+  assert.equal(sent.length, 0, '缺密码不得发无认证 Identify');
+  assert.equal(client.authErrorReason, 'auth-required');
+  assert.equal(client.authErrorI18nKey, OBS_AUTH_FAILED_I18N);
+  assert.equal(closed, true);
+  assert.equal(raw.intentionalClose, true);
+  client.disconnect();
+});
+
+test('ObsClient: configure 清除认证错误并允许再连', async () => {
+  const client = new ObsClient();
+  const raw = client as unknown as {
+    authError: 'auth-required' | 'auth-failed' | undefined;
+    password: string;
+    enabled: boolean;
+    ws: { readyState: number; close: () => void } | null;
+    onMessage: (s: string) => void;
+  };
+  raw.password = '';
+  raw.enabled = true;
+  raw.ws = { readyState: WebSocket.OPEN, close: () => undefined };
+  raw.onMessage(
+    JSON.stringify({
+      op: 0,
+      d: { rpcVersion: 1, authentication: { salt: 's', challenge: 'c' } },
+    }),
+  );
+  assert.equal(client.authErrorReason, 'auth-required');
+  client.configure({ enabled: true, url: 'ws://127.0.0.1:4455', password: 'new' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(client.authErrorReason, undefined, '设置密码后须清掉认证错误以便重连');
+  client.disconnect();
+});
+
 test('obsShouldHoldQuit：未 settle 且有客户端才拦住退出', () => {
   assert.equal(obsShouldHoldQuit(false, true), true);
   assert.equal(obsShouldHoldQuit(true, true), false);
@@ -708,4 +785,47 @@ test('ObsClient: 本端认领的录像不算他人录像；断线/停录求清�
   assert.equal(dropped.isForeignRecording, true);
   dropped.disconnect();
   assert.equal(dropped.isForeignRecording, false);
+});
+
+test('ObsClient: 握手超时（无 Hello）后 teardown 并调度重连', async () => {
+  assert.equal(OBS_HANDSHAKE_TIMEOUT_MS, 15_000);
+  class SilentWs {
+    readyState = 1;
+    private listeners = new Map<string, Array<(ev?: unknown) => void>>();
+    addEventListener(type: string, fn: (ev?: unknown) => void): void {
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+      if (type === 'open') queueMicrotask(() => fn({}));
+    }
+    close(): void {
+      for (const fn of this.listeners.get('close') ?? []) fn({ code: 1000 });
+    }
+    send(): void {}
+  }
+  const client = new ObsClient();
+  const raw = client as unknown as {
+    handshakeTimeoutMs: number;
+    enabled: boolean;
+    url: string;
+    allowRemote: boolean;
+    connect: () => void;
+    scheduleReconnect: () => void;
+    webSocketFn: (url: string) => WebSocket;
+  };
+  let reconnects = 0;
+  raw.scheduleReconnect = () => {
+    reconnects += 1;
+  };
+  raw.webSocketFn = () => new SilentWs() as unknown as WebSocket;
+  raw.handshakeTimeoutMs = 40;
+  raw.enabled = true;
+  raw.url = 'ws://127.0.0.1:4455';
+  raw.allowRemote = false;
+  raw.connect();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(reconnects >= 1, '静默 socket 超时后须走 scheduleReconnect');
+  assert.equal(client.isConnected, false);
+  assert.equal(client.authErrorReason, undefined);
+  client.disconnect();
 });

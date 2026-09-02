@@ -835,20 +835,25 @@ test('tick: hsPath 消失或切到无会话根时解除旧 session/tails 并发 
   const watcher = new LogWatcher(() => activeHsDir);
   let sessions = 0;
   let statuses = 0;
+  let detached = 0;
   watcher.on('session', () => sessions++);
   watcher.on('status', () => statuses++);
+  watcher.on('session-detached', () => detached++);
   watcher.start();
   watcher.stop();
   assert.equal(sessions, 1);
   assert.equal(watcher.logsDir, sess);
 
   const beforeMissing = statuses;
+  const beforeDetached = detached;
   activeHsDir = '';
   tick(watcher);
   assert.equal(watcher.logsDir, undefined);
   assert.equal(statuses, beforeMissing + 1, '路径消失应发一次 status');
+  assert.equal(detached, beforeDetached + 1, '路径消失应发一次 session-detached');
   tick(watcher);
   assert.equal(statuses, beforeMissing + 1, '持续缺失不应重复发 status');
+  assert.equal(detached, beforeDetached + 1, '持续缺失不应重复发 session-detached');
 
   activeHsDir = hsDir;
   tick(watcher);
@@ -857,8 +862,64 @@ test('tick: hsPath 消失或切到无会话根时解除旧 session/tails 并发 
   const emptyHsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-lw-empty-'));
   fs.mkdirSync(path.join(emptyHsDir, 'Logs'));
   const beforeEmptyRoot = statuses;
+  const beforeEmptyDetached = detached;
   activeHsDir = emptyHsDir;
   tick(watcher);
   assert.equal(watcher.logsDir, undefined);
   assert.equal(statuses, beforeEmptyRoot + 1, '切到无会话日志根应发 status');
+  assert.equal(detached, beforeEmptyDetached + 1, '切到无会话日志根应发 session-detached');
+});
+
+test('latestSessionDir: 旧会话静止 + 新目录出现 → 缓存期内及时切换且首行不丢', () => {
+  let now = 1_000_000;
+  const { hsDir, sess } = makeSession();
+  fs.writeFileSync(path.join(sess, 'Power.log'), P(CREATE_GAME) + '\r\n');
+  const w = new LogWatcher(() => hsDir, undefined, () => now);
+  const power: Captured[] = [];
+  const sessions: string[] = [];
+  w.on('power-lines', (lines: string[], catchup: boolean) => power.push({ lines, catchup }));
+  w.on('session', (dir: string) => sessions.push(dir));
+  w.start();
+  w.stop();
+  assert.equal(w.logsDir, sess);
+  assert.equal(sessions[0], sess);
+
+  const sess2 = path.join(hsDir, 'Logs', 'Hearthstone_2026_08_13_10_00_01');
+  fs.mkdirSync(sess2);
+  const firstLine = POWER('TAG_CHANGE Entity=newSession tag=TURN value=1');
+  fs.writeFileSync(path.join(sess2, 'Power.log'), P(CREATE_GAME) + '\r\n' + firstLine + '\r\n');
+
+  now += 200;
+  tick(w);
+  now += 200;
+  tick(w);
+  now += 200;
+  tick(w);
+
+  assert.equal(w.logsDir, sess2, '缓存 4s 内也应切到新会话');
+  assert.ok(sessions.includes(sess2));
+  const lines = power.flatMap((batch) => batch.lines);
+  assert.ok(
+    lines.some((l) => l.includes('Entity=newSession')),
+    '新目录首行不得因缓存漏切而丢失',
+  );
+});
+
+test('latestSessionDir: 旧会话仍在增长时缓存期内不误切到尚未出现的更新目录', () => {
+  let now = 2_000_000;
+  const { hsDir, sess } = makeSession();
+  const powerFile = path.join(sess, 'Power.log');
+  fs.writeFileSync(powerFile, P(CREATE_GAME) + '\r\n');
+  const w = new LogWatcher(() => hsDir, undefined, () => now);
+  w.start();
+  w.stop();
+  assert.equal(w.logsDir, sess);
+
+  now += 300;
+  fs.appendFileSync(powerFile, POWER('TAG_CHANGE Entity=old tag=TURN value=2') + '\r\n');
+  tick(w);
+  now += 300;
+  fs.appendFileSync(powerFile, POWER('TAG_CHANGE Entity=old tag=TURN value=3') + '\r\n');
+  tick(w);
+  assert.equal(w.logsDir, sess, '仅旧会话增长不得提前放弃当前目录');
 });

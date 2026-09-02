@@ -303,7 +303,10 @@ export function bindDeckEvents(): void {
       ui.syncActionButtons();
     }
   });
-  ui.$('#btn-clear-manual').addEventListener('click', () => void ui.api.clearDeck());
+  ui.$('#btn-clear-manual').addEventListener('click', () => {
+    if (!confirm(t('deck.clearConfirm'))) return;
+    void ui.api.clearDeck();
+  });
 
   ui.$('#btn-import-opp').addEventListener('click', async () => {
     const ta = ui.$('#opp-deck-import') as HTMLTextAreaElement;
@@ -320,7 +323,10 @@ export function bindDeckEvents(): void {
       ui.syncActionButtons();
     }
   });
-  ui.$('#btn-clear-opp').addEventListener('click', () => void ui.api.clearOppDeck());
+  ui.$('#btn-clear-opp').addEventListener('click', () => {
+    if (!confirm(t('oppdeck.clearConfirm'))) return;
+    void ui.api.clearOppDeck();
+  });
 
   ui.$('#btn-decklib-add').addEventListener('click', async () => {
     const name = (ui.$('#decklib-name') as HTMLInputElement).value.trim();

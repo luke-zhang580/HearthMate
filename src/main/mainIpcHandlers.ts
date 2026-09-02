@@ -135,6 +135,7 @@ import {
   backupManifestJson,
   backupOpenDialogOpts,
   backupStagingDir,
+  ensureHistoryWipedAfterRestore,
   relatedCardsJsonPaths,
   writeFileAtomic,
 } from './fsSafe';
@@ -461,16 +462,17 @@ export function registerAppIpc(host: MainIpcHost): void {
       if (!ipcPayloadParsed(parsed)) return ipcNotFound();
       const updated = host.ctx.deckLib.update(parsed.id, parsed.patch);
       return ipcOkOrNotFound(updated);
-    } catch {
-      return ipcWrite();
+    } catch (err) {
+      // 读失败拒写的 deck-library-load-failed 必须原样回传，不能吞成泛化 write
+      return ipcErr(ipcCaughtError(err));
     }
   });
 
   handleIpc('deck-lib-delete', (_e, id: unknown) => {
     try {
       return ipcOkFlag(host.ctx.deckLib.remove(parseCardId(id)));
-    } catch {
-      return ipcWrite();
+    } catch (err) {
+      return ipcErr(ipcCaughtError(err));
     }
   });
 
@@ -503,12 +505,12 @@ export function registerAppIpc(host: MainIpcHost): void {
     applyOverlayIgnore(parseOverlayIgnore(ignore));
   });
 
-  handleIpc('open-logs-dir', () => {
+  handleIpc('open-logs-dir', async () => {
     // 优先 watcher 已定位的日志目录；否则回退炉石安装目录下的 Logs 子目录（而非炉石根目录）
     const dir = resolveHsLogsDir(host.ctx.watcher?.logsDir, host.resolveHsDir(), (p) => fs.existsSync(p));
     if (hsLogsDirKnown(dir)) {
-      void shell.openPath(dir);
-      return ipcOpenDirResult(true);
+      const r = await shell.openPath(dir);
+      return ipcOpenDirResult(r === '', r || undefined);
     }
     if (windowIsOpen(mainWin)) {
       void dialog.showMessageBox(mainWin, {
@@ -628,6 +630,7 @@ export function registerAppIpc(host: MainIpcHost): void {
               numberOfPlayersAlive,
               damageCapKnown,
               anomalies: parsed.anomalies,
+              validTribes: parsed.validTribes,
             },
             iterations,
           )
@@ -701,6 +704,9 @@ export function registerAppIpc(host: MainIpcHost): void {
         copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
       });
       copied.push(...copiedNames);
+      // 备份包即恢复源。恢复的数据是用户明确要保留的，首启一次性清洗不得吃掉它；
+      // 即使源 userData / 旧版备份没有 history-wiped-v1，也要写进包内，用户意图优先于历史清洗。
+      applyRestoreHistoryWipedGuard(tempDir);
       writeFileAtomic(
         path.join(tempDir, 'manifest.json'),
         backupManifestJson({
@@ -724,6 +730,20 @@ export function registerAppIpc(host: MainIpcHost): void {
       return backupIpcFailed();
     }
   });
+
+  /**
+   * 恢复成功后的防护：目标 userData 若缺 history-wiped-v1，主动写入。
+   * 恢复的数据是用户明确要保留的，一次性清洗不得吃掉它；
+   * 即使备份来自没有标记的旧版本，用户意图也优先于历史清洗。
+   * 与 backup-data 相邻：目前没有独立 restore-data 通道，备份落盘时先把标记写进备份包，
+   * 用户把备份文件拷回 userData 即恢复，标记已在案。
+   */
+  function applyRestoreHistoryWipedGuard(targetUserData: string): void {
+    ensureHistoryWipedAfterRestore(targetUserData, {
+      exists: (p) => fs.existsSync(p),
+      write: (p, data) => fs.writeFileSync(p, data),
+    });
+  }
 
   /** 保存战绩分享图：弹保存对话框写 PNG，并复制到剪贴板 */
   handleIpc('save-share-image', async (_e, dataURL: unknown) => {
@@ -778,7 +798,7 @@ export function registerAppIpc(host: MainIpcHost): void {
       const err = host.ctx.tracker.importOpponentDeck(code);
       return ipcImportResult(err);
     } catch (err) {
-      return ipcCaughtError(err);
+      return ipcErr(ipcCaughtError(err));
     }
   });
 

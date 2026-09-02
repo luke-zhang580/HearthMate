@@ -18,6 +18,8 @@ import { readJsonObjectSafe, writeJsonAtomic } from './fsSafe';
 export const QUALITY_FILE_VERSION = 2;
 /** 全局 dbfId 条目上限：超出按插入序滚动淘汰最旧；正常收藏（数千张）远达不到 */
 export const MAX_QUALITY_ENTRIES = 20_000;
+/** 写盘失败后的最大重试次数（含首次；间隔按 debounce 翻倍） */
+export const QUALITY_PERSIST_MAX_RETRIES = 3;
 
 function validQualityEntry(dbfId: string, premium: unknown): premium is number {
   return (
@@ -61,16 +63,25 @@ export class QualityStore {
   private dirty = false;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private persistDebounceMs: number;
+  /** 读失败后内存可能是空档案；品质可再学习，但绝不能用空档案覆盖用户积累。 */
+  private loadFailed = false;
+  /** 读到未知/未来版本：生命周期内禁止写盘，避免用 v2 空档案覆盖新格式。 */
+  private futureVersion = false;
+  private persistRetries = 0;
+  private persistWarned = false;
 
   constructor(private file?: string, opts?: { persistDebounceMs?: number }) {
     this.persistDebounceMs = opts?.persistDebounceMs ?? 250;
     if (!file) return;
     // 根不是对象（null / 数组 / 半截 JSON）时回退空对象并备份坏文件
-    const raw = readJsonObjectSafe<Record<string, unknown>>(file, {});
+    const raw = readJsonObjectSafe<Record<string, unknown>>(file, {}, () => {
+      this.loadFailed = true;
+    });
     if (typeof raw.version === 'number') {
-      // 版本化格式：只认识 v2。未知（更新）版本从空档案开始且不标脏，
-      // 避免降级运行时一读盘就用空数据覆盖新格式文件；品质是可再学习数据，损失可接受。
+      // 版本化格式：只认识 v2。未知（更新）版本从空档案开始、标 futureVersion，
+      // 避免降级运行时学到品质后用 v2 空档案覆盖新格式文件。
       if (raw.version === QUALITY_FILE_VERSION) this.global = sanitizeGlobalCards(raw.global);
+      else this.futureVersion = true;
       return;
     }
     // 旧格式：迁移合并进全局档案；有迁移内容时标脏，尽快以 v2 格式重写落盘
@@ -111,12 +122,22 @@ export class QualityStore {
     }
     this.global.set(k, premium);
     this.dirty = true;
+    // 上一轮已放弃后的新学习：重置重试预算
+    if (this.persistWarned) {
+      this.persistRetries = 0;
+      this.persistWarned = false;
+    }
     this.scheduleSave();
     return true;
   }
 
+  private persistBlocked(): boolean {
+    return this.loadFailed || this.futureVersion || !this.file;
+  }
+
   private scheduleSave(): void {
-    if (!this.file || this.persistTimer) return;
+    // 读失败 / 未来版本：品质可再学习，但绝不能覆盖用户积累或新格式文件
+    if (this.persistBlocked() || this.persistTimer) return;
     if (this.persistDebounceMs <= 0) {
       this.flush();
       return;
@@ -128,20 +149,44 @@ export class QualityStore {
     this.persistTimer.unref?.();
   }
 
+  private schedulePersistRetry(): void {
+    if (this.persistBlocked() || this.persistTimer) return;
+    const delay =
+      this.persistDebounceMs <= 0 ? 0 : this.persistDebounceMs * 2 ** (this.persistRetries - 1);
+    if (delay <= 0) {
+      this.flush();
+      return;
+    }
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.flush();
+    }, delay);
+    this.persistTimer.unref?.();
+  }
+
   flush(): void {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
     }
-    if (!this.file || !this.dirty) return;
+    // dispose/flush 同样跳过：读失败 / 未来版本不得把空/v2 档案写回磁盘
+    if (this.persistBlocked() || !this.dirty) return;
     try {
-      writeJsonAtomic(this.file, {
+      writeJsonAtomic(this.file!, {
         version: QUALITY_FILE_VERSION,
         global: Object.fromEntries(this.global),
       });
       this.dirty = false;
-    } catch {
-      /* 忽略写入失败 */
+      this.persistRetries = 0;
+      this.persistWarned = false;
+    } catch (err) {
+      this.persistRetries += 1;
+      if (this.persistRetries < QUALITY_PERSIST_MAX_RETRIES) {
+        this.schedulePersistRetry();
+      } else if (!this.persistWarned) {
+        this.persistWarned = true;
+        console.warn('[quality] persist failed after retries', err);
+      }
     }
   }
 

@@ -186,3 +186,38 @@ test('tracker: 战棋 PLAY 随从计入池已见并减少估余；Bob 商店不�
   assert.equal(row!.seen, 1, 'Bob 商店那只不计，只计玩家 1 的 PLAY');
   assert.equal(row!.remaining, 15);
 });
+
+test('tracker: 战棋池份数按酒馆等级（T6=7）', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    card({ id: 'BG_T6', name: '六级随从', techLevel: 6, races: ['BEAST'], bgPool: true, cost: 6 }),
+    card({ id: 'TB_BaconShop_HERO_01', name: '英雄甲', cost: 0 }),
+    card({ id: 'TB_BaconShop_HERO_02', name: '英雄乙', cost: 0 }),
+  ]);
+  const bg = new Tracker(db, () => defaultSettings('zh-CN'));
+  bg.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CONTROLLER value=1'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=1'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CONTROLLER value=2'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('        tag=PLAYER_ID value=2'),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Rival#1'),
+    ],
+    false,
+  );
+  const row = bg.bgPoolVM()?.tiers.find((x) => x.tier === 6)?.minions[0];
+  assert.ok(row);
+  assert.equal(row!.remaining, 7, 'T6 未见时剩余应为 7 份，不是默认 16');
+  assert.equal(row!.seen, undefined);
+});

@@ -4,6 +4,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   IPC_CHANNEL_POLICY,
+  applyIpcChannelArgs,
+  applyIpcValidators,
   ipcForbidden,
   ipcSenderAllowed,
   ipcSenderIsMain,
@@ -261,6 +263,21 @@ test('saveDialogFilePath / openDialogDir / ipcCaughtError', () => {
   assert.equal(ipcHasDeckCode(null), false);
   assert.deepEqual(ipcOpenDirResult(true), { ok: true });
   assert.deepEqual(ipcOpenDirResult(false), { ok: false });
+  assert.deepEqual(ipcOpenDirResult(false, 'Failed to open'), { ok: false, error: 'Failed to open' });
+});
+
+test('mainIpcHandlers：import-opp 异常走 ipcErr；open-logs-dir 等待 openPath', () => {
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
+  assert.match(src, /handleIpc\('import-opp-from-match'[\s\S]*?return ipcErr\(ipcCaughtError\(err\)\)/);
+  assert.match(src, /const r = await shell\.openPath\(dir\)/);
+  assert.match(src, /ipcOpenDirResult\(r === ''/);
+});
+
+test('mainShell：热键回调 settings.set 必须 try/catch', () => {
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainShell.ts'), 'utf8');
+  assert.match(src, /globalShortcut\.register\(accel, \(\) => \{[\s\S]*?try \{[\s\S]*?settings\.set\(/);
+  assert.match(src, /TODO: 失败状态透出到状态页需 main\.ts 把 hotkeyRegisterError/);
+  assert.match(src, /TODO: 失败状态透出到状态页需 main\.ts 把 autoLaunchError/);
 });
 
 /* ---------------- IPC 通道策略表（P1-7 sender ACL / P1-11 校验器登记） ---------------- */
@@ -286,7 +303,7 @@ function channelsWithRole(role: string): string[] {
     .sort();
 }
 
-test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（34 handle + 1 on）', () => {
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（33 handle + 1 on）', () => {
   const entries = Object.entries(POLICY);
   for (const [channel, policy] of entries) {
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
@@ -305,7 +322,7 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
     }
   }
   // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
-  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 34);
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 33);
   assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
 });
 
@@ -377,6 +394,44 @@ test('preload 暴露面与角色授权一致：overlay/extra 仅拿到 preload-o
   ]) {
     assert.deepEqual([...POLICY[ch].roles], ['main'], ch);
   }
+});
+
+test('applyIpcChannelArgs：登记了 validator 的通道即使 handler 不自调也会净化/拒绝', () => {
+  // 模拟 handler 完全不调 validator，只回传入参——包装层必须先净化
+  const passThrough = (payload: unknown) => payload;
+  const dirtySetting = {
+    overlayEnabled: 'yes',
+    overlayScale: 1.2,
+    nosuchkey: true,
+    settingsVersion: 99,
+  };
+  const cleaned = applyIpcChannelArgs('set-setting', [dirtySetting]);
+  assert.deepEqual(passThrough(cleaned[0]), { overlayScale: 1.2 });
+  const twice = applyIpcChannelArgs('set-setting', cleaned);
+  assert.deepEqual(twice[0], cleaned[0]);
+
+  const rejected = applyIpcChannelArgs('set-arena-mode', [{ runId: 'abc', mode: 'wild' }]);
+  assert.equal(passThrough(rejected[0]), null);
+
+  const details = applyIpcChannelArgs('get-card-details', ['  CORE_CS2_029  ', '1']);
+  assert.deepEqual(details, ['CORE_CS2_029', undefined]);
+});
+
+test('applyIpcChannelArgs：未登记 validator 的通道入参原样（浅拷贝数组）', () => {
+  const dirty = { evil: 1, keep: 'x' };
+  const out = applyIpcChannelArgs('get-state', [dirty, 42]);
+  assert.equal(out.length, 2);
+  assert.equal(out[0], dirty);
+  assert.equal(out[1], 42);
+  assert.notEqual(out, [dirty, 42]);
+  assert.deepEqual(applyIpcValidators('none', [dirty]), [dirty]);
+});
+
+test('mainIpc.ts：handleIpc/onIpc ACL 通过后强制 applyIpcChannelArgs', () => {
+  const ipcSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainIpc.ts'), 'utf8');
+  assert.match(ipcSrc, /applyIpcChannelArgs\(channel,\s*args\)/);
+  assert.match(ipcSrc, /return handler\(event, \.\.\.applyIpcChannelArgs/);
+  assert.match(ipcSrc, /listener\(event, \.\.\.applyIpcChannelArgs/);
 });
 
 test('ipcSenderAllowed / ipcSenderIsMain / ipcForbidden：未登记角色一律拒绝', () => {

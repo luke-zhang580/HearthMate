@@ -55,6 +55,8 @@ export interface ConstructedSession {
   myHand: Map<number, string>;
   heldSpellCasts: Map<number, { cardId: string; spells: string[] }>;
   reconnectHeldReplay: Set<number>;
+  /** 合成重连时对手手牌来源快照；入手重放命中则原样恢复，防止 CREATED→HAND 误判 created。 */
+  reconnectOppHandReplay: Map<number, OppHandRec>;
   fizzleSnapshot: string[] | null;
   lastBattlecryCardId: string | null;
   pendingDeckExit: Map<number, { mine: boolean }>;
@@ -73,6 +75,8 @@ export interface ConstructedSession {
   matchSourceKey: string | undefined;
   activeSecrets: Map<number, Set<string>>;
   secretCreators: Map<number, string>;
+  /** 我方奥秘被偷后身份仍已知：entityId → cardId，与 activeSecrets 同步删除。 */
+  oppKnownSecrets: Map<number, string>;
   secretManualExcluded: Set<string>;
   pendingSecretElims: { ids: string[]; targets: number[]; requireInPlayEntityId?: number }[];
   myCardsPlayedThisTurn: number;
@@ -245,6 +249,7 @@ export function emptyConstructedSession(): ConstructedSession {
     myHand: new Map(),
     heldSpellCasts: new Map(),
     reconnectHeldReplay: new Set(),
+    reconnectOppHandReplay: new Map(),
     fizzleSnapshot: null,
     lastBattlecryCardId: null,
     pendingDeckExit: new Map(),
@@ -263,6 +268,7 @@ export function emptyConstructedSession(): ConstructedSession {
     matchSourceKey: undefined,
     activeSecrets: new Map(),
     secretCreators: new Map(),
+    oppKnownSecrets: new Map(),
     secretManualExcluded: new Set(),
     pendingSecretElims: [],
     myCardsPlayedThisTurn: 0,

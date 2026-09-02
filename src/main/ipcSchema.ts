@@ -426,8 +426,12 @@ export function ipcOkOrNotFound(updated: unknown): { ok: true; error: null } | {
   return updated ? ipcOk() : ipcErr('notfound');
 }
 
-export function ipcOpenDirResult(found: boolean): { ok: true } | { ok: false } {
-  return found ? { ok: true } : { ok: false };
+export function ipcOpenDirResult(
+  found: boolean,
+  error?: string,
+): { ok: true } | { ok: false; error?: string } {
+  if (found) return { ok: true };
+  return error ? { ok: false, error } : { ok: false };
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -439,6 +443,23 @@ export type IpcRole = 'main' | 'overlay' | 'extra';
 
 /** 入参校验器登记：按位置对应 handler 各入参，登记的必须是 handler 内实际调用的同一函数；无入参通道显式 'none' */
 export type IpcValidators = 'none' | readonly ((raw: unknown) => unknown)[];
+
+/**
+ * 按策略表顺序把 validators 应用到 handler 入参（event 之后的位置参数）。
+ * validators === 'none' 时原样浅拷贝，不改元素引用。
+ * 登记数量多于实参时对缺省位置传入 undefined（与 handler 漏传一致）。
+ */
+export function applyIpcValidators(
+  validators: IpcValidators,
+  args: readonly unknown[],
+): unknown[] {
+  if (validators === 'none') return args.slice();
+  const out = args.slice();
+  for (let i = 0; i < validators.length; i++) {
+    out[i] = validators[i](args[i]);
+  }
+  return out;
+}
 
 export interface IpcChannelPolicy {
   kind: 'handle' | 'on';
@@ -504,6 +525,10 @@ export type IpcHandleChannel = {
   [K in IpcChannelName]: (typeof IPC_CHANNEL_POLICY)[K]['kind'] extends 'handle' ? K : never;
 }[IpcChannelName];
 export type IpcOnChannel = Exclude<IpcChannelName, IpcHandleChannel>;
+
+export function applyIpcChannelArgs(channel: IpcChannelName, args: readonly unknown[]): unknown[] {
+  return applyIpcValidators(IPC_CHANNEL_POLICY[channel].validators, args);
+}
 
 /** sender ACL 判定：未登记角色（未知/已销毁窗口）一律 false——fail-close */
 export function ipcSenderAllowed(

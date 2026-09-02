@@ -127,3 +127,32 @@ test('resetSession 清空 tracker 集合与 powerLog 实体表', (t) => {
   assert.equal(tracker.gameVM().inGame, false);
   assert.equal(tracker.oppVM().hand.length, 0);
 });
+
+test('detachSession 清空进行中对局 VM，语义同 resetSession', (t) => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([{ id: 'CS2_120', dbfId: 2001, name: '河爪豺狼人', cost: 2, type: 'MINION' }]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  t.after(() => tracker.dispose());
+  tracker.feedPower(
+    [
+      P('CREATE_GAME'),
+      P('    GameEntity EntityID=1'),
+      P('        tag=CARDTYPE value=GAME'),
+      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+      P('        tag=CARDTYPE value=PLAYER'),
+      ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
+      ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().inGame, true);
+  tracker.detachSession();
+  assert.equal(tracker.gameVM().inGame, false);
+  assert.equal(tracker.debugCollectionSizes().entities, 0);
+  assert.equal(tracker.debugCollectionSizes().activeSecrets, 0);
+});

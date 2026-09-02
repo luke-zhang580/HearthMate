@@ -144,6 +144,12 @@ export function secretSection(): HTMLElement | null {
   ui.bindOverlayFold(head, 'secrets');
   wrap.append(head);
   if (ui.overlayFold.secrets) return wrap;
+  for (const k of sec.known ?? []) {
+    const row = ui.mkRow({ cost: k.cost, name: `✓ ${k.name}`, right: '', cardId: k.cardId });
+    row.classList.add('secret-row', 'secret-known');
+    row.title = t('overlay.secretConfirmed');
+    wrap.append(row);
+  }
   for (const c of sec.candidates) {
     const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
     row.classList.add('secret-row');

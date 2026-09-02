@@ -113,6 +113,8 @@ async function heroDbfForBuilder(): Promise<number | undefined> {
   return liveState()?.deck?.heroDbf;
 }
 
+let builderSearchSeq = 0;
+
 async function runBuilderSearch(): Promise<void> {
   const results = document.getElementById('builder-results');
   if (!results) return;
@@ -124,9 +126,14 @@ async function runBuilderSearch(): Promise<void> {
     (document.getElementById('builder-rarity') as HTMLSelectElement | null)?.value ?? '';
   const type = (document.getElementById('builder-type') as HTMLSelectElement | null)?.value ?? '';
   const cost = (document.getElementById('builder-cost') as HTMLSelectElement | null)?.value ?? '';
-  results.innerHTML = '';
-  if (query.length < 2 && !cardClass) return;
+  const seq = ++builderSearchSeq;
+  if (query.length < 2 && !cardClass) {
+    results.innerHTML = '';
+    return;
+  }
   const hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost });
+  if (seq !== builderSearchSeq) return;
+  results.innerHTML = '';
   for (const c of hits) {
     if (!c.dbfId) continue;
     const row = document.createElement('button');
@@ -208,11 +215,13 @@ export function bindBuilderEvents(): void {
   });
   document.getElementById('btn-builder-copy')?.addEventListener('click', async () => {
     const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
+    const msg = document.getElementById('builder-msg');
     if (!ta?.value) return;
     try {
       await navigator.clipboard.writeText(ta.value);
+      if (msg) msg.textContent = t('settings.httpOverlay.copied');
     } catch {
-      /* ignore */
+      if (msg) msg.textContent = t('settings.httpOverlay.copyFailed');
     }
   });
 }

@@ -100,6 +100,11 @@ export interface SimProContext {
    * 调用方（tracker）负责只传白名单内的异常；名单外应整体 fail-close 而非降级传入。
    */
   anomalies?: string[];
+  /**
+   * 本局可用部落（@firestone-hs/reference-data Race 整型）。
+   * 空/未知不传：引擎 CardsData.isValidTribe 把空数组与 undefined 都当「全落」。
+   */
+  validTribes?: readonly number[];
   myTeammate?: {
     board: SimMinion[];
     hero?: string;
@@ -160,7 +165,8 @@ export function getBgSimProCardsCachePath(): string {
 
 /**
  * SimMinion → BoardEntity。
- * 快照仅有基础关键词；缺省 enchantments=[]、friendly、entityId。
+ * enchantCardIds 映射为 { cardId, timing }；未知 id 引擎按 cardMappings 查找失败即跳过（不抛）。
+ * 无附魔时保持 []。
  */
 export function simMinionToBoardEntity(
   m: SimMinion,
@@ -176,7 +182,11 @@ export function simMinionToBoardEntity(
     health,
     maxHealth: health,
     maxAttack: atk,
-    enchantments: [],
+    // timing 仅用于亡语结算先后；缺日志时间戳时用列表序。未知 cardId 不抛错。
+    enchantments: (m.enchantCardIds ?? []).slice(0, 8).map((cardId, i) => ({
+      cardId,
+      timing: i + 1,
+    })),
     friendly,
     taunt: !!m.taunt,
     divineShield: !!m.divineShield,
@@ -319,6 +329,11 @@ export function buildBattleInfo(
       // 异常入引擎（P0-2）：引擎按 cardId 分支（池过滤/战吼亡语/开战动作等）。
       // 去空去重防御；一局至多 1~2 个，截断到 4 防异常输入撑大消息体。
       anomalies: [...new Set((ctx.anomalies ?? []).filter((id) => !!id))].slice(0, 4),
+      // 可用部落：只在非空时写入。空数组与 undefined 在 CardsData.isValidTribe
+      // 都是「全落」，但空数组易被误读成「无部落」，故保持缺省。
+      ...(ctx.validTribes && ctx.validTribes.length
+        ? { validTribes: [...ctx.validTribes] }
+        : {}),
       ...(ctx.numberOfPlayersAlive != null
         ? { numberOfPlayersAlive: Math.max(1, ctx.numberOfPlayersAlive | 0) }
         : {}),

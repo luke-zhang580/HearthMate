@@ -70,6 +70,13 @@ import {
   BROADCAST_DEBOUNCE_MS,
   hideOverlayWhenHsExited,
   overlaySceneFlags,
+  lostWindowRebuildAllowed,
+  lostWindowRebuildBudgetOk,
+  attachLostWindowWatchers,
+  LostWindowRebuildGate,
+  LOST_WINDOW_REBUILD_DEBOUNCE_MS,
+  LOST_WINDOW_REBUILD_MAX,
+  LOST_WINDOW_REBUILD_WINDOW_MS,
 } from '../overlayPolicy';
 
 test('clipboardPollIntervalMs：托盘隐藏且炉石未运行才降频', () => {
@@ -422,4 +429,135 @@ test('广播去重与后台任务闸门', () => {
   assert.equal(clipboardPollIntervalUnchanged(false, 2000, 2000), false);
   assert.equal(generationStillCurrent(3, 3), true);
   assert.equal(generationStillCurrent(3, 4), false);
+});
+
+test('lostWindowRebuildAllowed：退出/主动关闭/用户关闭不再建，仅异常丢失且应当可见才再建', () => {
+  assert.equal(
+    lostWindowRebuildAllowed({
+      isQuitting: true,
+      ownedClose: false,
+      userClosed: false,
+      shouldBeVisible: true,
+    }),
+    false,
+  );
+  assert.equal(
+    lostWindowRebuildAllowed({
+      isQuitting: false,
+      ownedClose: true,
+      userClosed: false,
+      shouldBeVisible: true,
+    }),
+    false,
+  );
+  assert.equal(
+    lostWindowRebuildAllowed({
+      isQuitting: false,
+      ownedClose: false,
+      userClosed: true,
+      shouldBeVisible: true,
+    }),
+    false,
+  );
+  assert.equal(
+    lostWindowRebuildAllowed({
+      isQuitting: false,
+      ownedClose: false,
+      userClosed: false,
+      shouldBeVisible: false,
+    }),
+    false,
+  );
+  assert.equal(
+    lostWindowRebuildAllowed({
+      isQuitting: false,
+      ownedClose: false,
+      userClosed: false,
+      shouldBeVisible: true,
+    }),
+    true,
+  );
+});
+
+test('lostWindowRebuildBudgetOk：时间窗重置；窗内超过上限拒绝', () => {
+  assert.deepEqual(lostWindowRebuildBudgetOk(0, 0, 1000), { ok: true, resetWindow: true });
+  assert.deepEqual(lostWindowRebuildBudgetOk(2, 1000, 1000 + LOST_WINDOW_REBUILD_WINDOW_MS), {
+    ok: true,
+    resetWindow: true,
+  });
+  assert.deepEqual(lostWindowRebuildBudgetOk(LOST_WINDOW_REBUILD_MAX - 1, 1000, 1500), {
+    ok: true,
+    resetWindow: false,
+  });
+  assert.deepEqual(lostWindowRebuildBudgetOk(LOST_WINDOW_REBUILD_MAX, 1000, 1500), {
+    ok: false,
+    resetWindow: false,
+  });
+});
+
+test('attachLostWindowWatchers：fake 窗口 closed / render-process-gone 都会回调', () => {
+  const winListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  const wcListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  const win = {
+    on(event: string, listener: (...args: unknown[]) => void) {
+      const arr = winListeners.get(event) ?? [];
+      arr.push(listener);
+      winListeners.set(event, arr);
+    },
+    webContents: {
+      on(event: string, listener: (...args: unknown[]) => void) {
+        const arr = wcListeners.get(event) ?? [];
+        arr.push(listener);
+        wcListeners.set(event, arr);
+      },
+    },
+  };
+  let closed = 0;
+  let gone = 0;
+  attachLostWindowWatchers(win, { onClosed: () => closed++, onRenderGone: () => gone++ });
+  for (const fn of winListeners.get('closed') ?? []) fn();
+  for (const fn of wcListeners.get('render-process-gone') ?? []) fn();
+  assert.equal(closed, 1);
+  assert.equal(gone, 1);
+});
+
+test('LostWindowRebuildGate：防抖合并、次数上限、取消待建', () => {
+  let now = 1_000;
+  const queued: Array<() => void> = [];
+  const gate = new LostWindowRebuildGate(
+    {
+      now: () => now,
+      schedule: (fn) => {
+        queued.push(fn);
+        return queued.length;
+      },
+      cancel: () => {
+        queued.length = 0;
+      },
+    },
+    LOST_WINDOW_REBUILD_DEBOUNCE_MS,
+  );
+  let rebuilt = 0;
+  assert.equal(gate.request(() => rebuilt++), true);
+  assert.equal(gate.request(() => rebuilt++), true, '已挂起时再次 request 只合并');
+  assert.equal(queued.length, 1);
+  queued.pop()?.();
+  assert.equal(rebuilt, 1);
+
+  for (let i = 0; i < LOST_WINDOW_REBUILD_MAX + 2; i++) {
+    gate.request(() => rebuilt++);
+    queued.pop()?.();
+  }
+  assert.equal(rebuilt, LOST_WINDOW_REBUILD_MAX, '同一时间窗内不得超过上限');
+
+  now += LOST_WINDOW_REBUILD_WINDOW_MS;
+  assert.equal(gate.request(() => rebuilt++), true, '时间窗过期后重新放行');
+  queued.pop()?.();
+  assert.equal(rebuilt, LOST_WINDOW_REBUILD_MAX + 1);
+
+  assert.equal(gate.request(() => rebuilt++), true);
+  assert.equal(gate.pending, true);
+  gate.cancelPending();
+  assert.equal(gate.pending, false);
+  assert.equal(rebuilt, LOST_WINDOW_REBUILD_MAX + 1, '取消后回调不得执行');
 });

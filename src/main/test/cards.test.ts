@@ -902,6 +902,37 @@ test('searchCollectible：职业浏览、费用/稀有过滤、英雄仅精确 i
   );
 });
 
+test('searchCollectible：有 classes 时只按 classes 判定，不因 cardClass=NEUTRAL 对任何职业放行', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    {
+      id: 'TTN_MULTI',
+      dbfId: 4001,
+      name: 'Multiclass Neutral',
+      cost: 2,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      classes: ['MAGE', 'ROGUE'],
+      collectible: true,
+    },
+    {
+      id: 'CS2_200',
+      dbfId: 317,
+      name: 'Boulderfist Ogre',
+      cost: 6,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+    },
+  ]);
+  const mage = db.searchCollectible('', 80, { cardClass: 'MAGE' }).map((c) => c.id).sort();
+  const warrior = db.searchCollectible('', 80, { cardClass: 'WARRIOR' }).map((c) => c.id).sort();
+  assert.ok(mage.includes('TTN_MULTI'), 'classes 含 MAGE 时应出现在法师搜索');
+  assert.ok(mage.includes('CS2_200'), '无 classes 的中立牌仍对法师放行');
+  assert.equal(warrior.includes('TTN_MULTI'), false, 'classes 不含 WARRIOR 时不得因 NEUTRAL 放行');
+  assert.ok(warrior.includes('CS2_200'), '无 classes 的中立牌仍对战士放行');
+});
+
 test('cardDetailsPayload：无卡为 null；parents/tokens lite 化', () => {
   const fireball = { id: 'CS2_029', name: 'Fireball', cost: 4, type: 'SPELL' };
   assert.deepEqual(

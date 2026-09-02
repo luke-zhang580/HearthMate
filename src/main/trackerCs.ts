@@ -116,6 +116,10 @@ export class CsOps {
         if (ev.to !== 'HAND' || ev.controller !== this.cs.myPlayerId) {
           this.cs.reconnectHeldReplay.delete(ev.entityId);
         }
+        // 对手手牌来源保护只对“权威快照仍在对手 HAND”有效；离手或到我手即失效。
+        if (ev.to !== 'HAND' || ev.controller === this.cs.myPlayerId) {
+          this.cs.reconnectOppHandReplay.delete(ev.entityId);
+        }
         if (ev.premium > 0) this.bg.bgPremiumEntities.add(ev.entityId);
         else this.bg.bgPremiumEntities.delete(ev.entityId);
         if (this.bg.bgMode && ev.controller === this.cs.myPlayerId && ev.to === 'HAND') {
@@ -173,6 +177,7 @@ export class CsOps {
             if (ev.fromController > 0 && ev.fromController !== this.cs.myPlayerId) {
               this.cs.reconnectHeldReplay.delete(ev.entityId);
             }
+            this.cs.reconnectOppHandReplay.delete(ev.entityId);
             // 从对方控制回到我方是新持有期；只有仍有效的 synthesized HAND 保护可幂等保留。
             this.touchHeldOracle(ev.entityId, ev.cardId, true);
           } else if (fromMe) {
@@ -181,6 +186,7 @@ export class CsOps {
             this.cs.myHand.delete(ev.entityId);
             this.cs.myHandEnterTurn.delete(ev.entityId);
             this.cs.reconnectHeldReplay.delete(ev.entityId);
+            this.cs.reconnectOppHandReplay.delete(ev.entityId);
             this.cs.heldSpellCasts.delete(ev.entityId);
             this.cs.oppHand.set(ev.entityId, {
               entityId: ev.entityId,
@@ -270,10 +276,19 @@ export class CsOps {
             }
             this.bgOps.refreshBgTriplesNear();
           }
-        } else if (ev.zone === 'SECRET' && toMe) {
-          // 奥秘被偷到我方（卡赞姆导师类）：不再是对手的活跃奥秘，清掉幽灵条目
-          this.cs.activeSecrets.delete(ev.entityId);
-          this.cs.secretCreators.delete(ev.entityId);
+        } else if (ev.zone === 'SECRET') {
+          if (toMe) {
+            // 奥秘被偷到我方（卡赞秘术师类）：不再是对手的活跃奥秘
+            this.cs.activeSecrets.delete(ev.entityId);
+            this.cs.secretCreators.delete(ev.entityId);
+            this.cs.oppKnownSecrets.delete(ev.entityId);
+            if (ev.cardId) this.cs.mySecretCards.set(ev.entityId, ev.cardId);
+          } else if (fromMe) {
+            // 我方奥秘被偷：清幽灵条目，记入对手活跃奥秘；身份对我已知则登记 known
+            this.cs.mySecretCards.delete(ev.entityId);
+            this.cs.activeSecrets.set(ev.entityId, new Set());
+            if (ev.cardId) this.cs.oppKnownSecrets.set(ev.entityId, ev.cardId);
+          }
         }
         break;
       }
@@ -422,7 +437,11 @@ export class CsOps {
           this.bgOps.commitBgBoardSnap();
           this.bg.bgBoardFrozen = true;
         }
-        if (ev.attackerController === this.cs.myPlayerId && ev.targetController !== this.cs.myPlayerId) {
+        if (ev.attackerController !== this.cs.myPlayerId) {
+          // 对手攻击是可确认动作边界：提交 END_MY_TURN 等多奥秘缓冲，
+          // 不必等我方下一动作（否则会空过对手整回合）。
+          this.beginSecretAction();
+        } else if (ev.attackerController === this.cs.myPlayerId && ev.targetController !== this.cs.myPlayerId) {
           this.beginSecretAction();
           // 奥秘在其控制者（对手）回合不触发：Hysteria 式对手回合强迫我方随从攻击
           // 不得产生排除（提交上一动作的 beginSecretAction 无害，保留在闸门外）
@@ -520,6 +539,11 @@ export class CsOps {
         }
         this.cs.activeSecrets.delete(ev.entityId);
         this.cs.secretCreators.delete(ev.entityId);
+        this.cs.oppKnownSecrets.delete(ev.entityId);
+        // 偷取瞬间可能无 cardId，SHOW_ENTITY 后补揭示时再登记我方奥秘
+        if (ev.zone === 'SECRET' && ev.controller === this.cs.myPlayerId && ev.cardId) {
+          this.cs.mySecretCards.set(ev.entityId, ev.cardId);
+        }
         if (ev.zone === 'PLAY' && ev.cardId) {
           const card = this.cardsDb.get(ev.cardId);
           const existingMinion = this.cs.minionsInPlay.get(ev.entityId);
@@ -734,6 +758,19 @@ export class CsOps {
       }
       if (
         ev.from === 'CREATED' &&
+        ev.synthesizedSnapshot &&
+        !ev.creatorCardId &&
+        !ev.creatorDbfId &&
+        !origins.has(ev.entityId)
+      ) {
+        // 合成快照把身份可见的原始库牌重放成 CREATED→DECK，且无 creator。
+        // 不得 incCreated / generated.add；只补身份，幂等。
+        if (ev.cardId) origins.set(ev.entityId, ev.cardId);
+        debited.delete(ev.entityId);
+        return;
+      }
+      if (
+        ev.from === 'CREATED' &&
         !ev.setupPhase &&
         !ev.duringMulligan &&
         !origins.has(ev.entityId)
@@ -928,6 +965,8 @@ export class CsOps {
       }
       const card = this.cardsDb.getByAlias(ev.cardId);
       if (ev.beingPlayed) {
+        // 对手出牌是可确认动作边界：提交上一拍（含 END_MY_TURN）的多奥秘缓冲。
+        this.beginSecretAction();
         this.cs.oppCardsPlayedThisTurn++;
         this.noteDragonPlayed(ev.cardId, false);
         this.noteSpellOrElemental(card, false);
@@ -988,23 +1027,33 @@ export class CsOps {
     }
     // 对手手牌逐张追踪（入手）
     if (ev.to === 'HAND') {
-      // CREATED→HAND（幸运币等）即使在调度阶段也标 generated；
-      // 换入的牌是 DECK→HAND 且 duringMulligan，仍标 start
-      const origin: 'start' | 'drawn' | 'created' =
-        ev.from === 'CREATED'
-          ? 'created'
-          : ev.duringMulligan || ev.setupPhase
-            ? 'start'
-            : ev.from === 'DECK' && !fromMine
-              ? 'drawn'
-              : 'created';
-      this.cs.oppHand.set(ev.entityId, {
-        entityId: ev.entityId,
-        turn: this.cs.game.turn,
-        origin,
-        ...(ev.cardId ? { cardId: ev.cardId } : {}),
-        ...(ev.creatorCardId ? { creatorCardId: ev.creatorCardId } : {}),
-      });
+      const replayed = this.cs.reconnectOppHandReplay.get(ev.entityId);
+      if (replayed) {
+        // 合成重放 CREATED→HAND 会误判 created：快照字段为准，仅补快照缺失的身份
+        this.cs.reconnectOppHandReplay.delete(ev.entityId);
+        const rec = { ...replayed };
+        if (!rec.cardId && ev.cardId) rec.cardId = ev.cardId;
+        if (!rec.creatorCardId && ev.creatorCardId) rec.creatorCardId = ev.creatorCardId;
+        this.cs.oppHand.set(ev.entityId, rec);
+      } else {
+        // CREATED→HAND（幸运币等）即使在调度阶段也标 generated；
+        // 换入的牌是 DECK→HAND 且 duringMulligan，仍标 start
+        const origin: 'start' | 'drawn' | 'created' =
+          ev.from === 'CREATED'
+            ? 'created'
+            : ev.duringMulligan || ev.setupPhase
+              ? 'start'
+              : ev.from === 'DECK' && !fromMine
+                ? 'drawn'
+                : 'created';
+        this.cs.oppHand.set(ev.entityId, {
+          entityId: ev.entityId,
+          turn: this.cs.game.turn,
+          origin,
+          ...(ev.cardId ? { cardId: ev.cardId } : {}),
+          ...(ev.creatorCardId ? { creatorCardId: ev.creatorCardId } : {}),
+        });
+      }
       adoptHandBuffs(this.handEnchantState(), ev.entityId);
     }
   }
@@ -1026,6 +1075,7 @@ export class CsOps {
       if (ev.secretTriggered) this.cs.pendingSecretElims = [];
       this.cs.activeSecrets.delete(ev.entityId);
       this.cs.secretCreators.delete(ev.entityId);
+      this.cs.oppKnownSecrets.delete(ev.entityId);
       this.cs.mySecretCards.delete(ev.entityId);
     }
   }

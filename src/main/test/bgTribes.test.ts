@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyBaconSubsetTag,
+  isBgTribeRaceInt,
   parseMemRaceInts,
   raceFromBaconSubsetTag,
   raceFromTagRaceInt,
+  racesToValidTribes,
   tribesForDisplay,
 } from '../bgTribes';
 
@@ -41,4 +43,22 @@ test('tribesForDisplay：权威列表优先，否则已见近似', () => {
     approx: true,
   });
   assert.deepEqual(tribesForDisplay([], []), { races: [], approx: false });
+});
+
+test('racesToValidTribes：BACON_SUBSET 序列 → Race 整型；空集合=未知不传空数组', () => {
+  const set = new Set<string>();
+  applyBaconSubsetTag(set, 'BACON_SUBSET_MURLOC', 1);
+  applyBaconSubsetTag(set, 'BACON_SUBSET_MECHANICAL', 1);
+  applyBaconSubsetTag(set, 'BACON_SUBSET_PET', 1);
+  applyBaconSubsetTag(set, 'BACON_SUBSET_HUMAN', 1);
+  assert.deepEqual(racesToValidTribes(set), [14, 17, 20], 'MURLOC=14 MECH=17 BEAST=20');
+  applyBaconSubsetTag(set, 'BACON_SUBSET_MURLOC', 0);
+  assert.deepEqual(racesToValidTribes(set), [17, 20]);
+  assert.equal(racesToValidTribes(new Set()), undefined, '空集合表示未知');
+  assert.equal(racesToValidTribes([]), undefined);
+  assert.equal(racesToValidTribes(undefined), undefined);
+  assert.equal(racesToValidTribes(['HUMAN', 'ALL']), undefined);
+  assert.ok(isBgTribeRaceInt(14));
+  assert.equal(isBgTribeRaceInt(6), false, 'HUMAN 不是酒馆部落');
+  assert.equal(isBgTribeRaceInt(1.5), false);
 });

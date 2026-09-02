@@ -13,8 +13,39 @@ import { stripSetPrefix } from './hs/poolRules';
 import type { CloudEndpointsConfig } from './cloudEndpoints';
 
 export const CLOUD_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
-/** 全失败或部分切片缺失时的短退避，而不是等下一个 12h 周期 */
+/** 全失败或部分切片缺失时的短退避基数，而不是等下一个 12h 周期 */
 export const CLOUD_STATS_RETRY_MS = 60_000;
+/** 连续失败指数退避上限：避免明细 404 时每分钟 12 连发打满公开 CDN */
+export const CLOUD_RETRY_MAX_MS = 30 * 60 * 1000;
+
+/**
+ * 失败重试间隔：base × 2^failCount，封顶 30 分钟。
+ * failCount=0 即首次重试，仍用基础间隔；成功刷新后调用方须归零。
+ */
+export function cloudRetryBackoffMs(
+  failCount: number,
+  baseMs = CLOUD_STATS_RETRY_MS,
+  maxMs = CLOUD_RETRY_MAX_MS,
+): number {
+  const n = Number.isFinite(failCount) ? Math.max(0, Math.floor(failCount)) : 0;
+  const base = Number.isFinite(baseMs) && baseMs > 0 ? baseMs : CLOUD_STATS_RETRY_MS;
+  const cap = Number.isFinite(maxMs) && maxMs > 0 ? maxMs : CLOUD_RETRY_MAX_MS;
+  const delay = base * 2 ** n;
+  return Number.isFinite(delay) ? Math.min(cap, delay) : cap;
+}
+
+/**
+ * 启动首刷延迟：有磁盘缓存则等到 TTL 到期，避免「启动立刻再等一整段 TTL」。
+ * 无缓存 / 年龄非法 / 已过期 → 0（立即预热）。
+ */
+export function cloudStartupDelayMs(
+  cacheAgeMs: number | undefined,
+  ttlMs = CLOUD_CACHE_TTL_MS,
+): number {
+  const ttl = Number.isFinite(ttlMs) && ttlMs >= 0 ? ttlMs : CLOUD_CACHE_TTL_MS;
+  if (cacheAgeMs == null || !Number.isFinite(cacheAgeMs) || cacheAgeMs < 0) return 0;
+  return Math.max(0, ttl - cacheAgeMs);
+}
 /** 卡组变化立刻作废旧切片；仅合并新请求 */
 export const CLOUD_DECK_REFRESH_MS = 500;
 /**
@@ -38,8 +69,10 @@ export const CONSTRUCTED_FORMAT = 'standard';
  */
 export interface BgHeroCloudStat {
   avgPlace: number;
-  top4: number;
-  top1: number;
+  /** 缺 placementDistribution 或无有效 rank≤4 项时不设，避免 UI 把 0 当成「前四率 0%」 */
+  top4?: number;
+  /** 缺 placementDistribution 或无有效 rank===1 项时不设 */
+  top1?: number;
   n: number;
 }
 
@@ -124,9 +157,22 @@ export function unwrapCache<T>(raw: unknown, now: number, ttlMs = CLOUD_CACHE_TT
   return env.data ?? null;
 }
 
+/** placement 百分比：必须是有限数且落在 0–100，否则当畸形丢掉。 */
+function placementPct(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+    ? value
+    : undefined;
+}
+
+function clampPctSum(sum: number): number {
+  if (!Number.isFinite(sum)) return 0;
+  return Math.min(100, Math.max(0, sum));
+}
+
 /**
  * 战棋英雄 JSON → Map。
- * top1/top4 = placementDistribution 中 rank===1 / rank≤4 的 percentage 之和。
+ * top1/top4 = placementDistribution 中 rank===1 / rank≤4 的 percentage 之和；
+ * 分布缺失或全无有效项时不设字段（undefined），避免被渲染成 0%。
  */
 export function parseBgHeroStats(json: unknown): Map<string, BgHeroCloudStat> {
   const out = new Map<string, BgHeroCloudStat>();
@@ -146,19 +192,30 @@ export function parseBgHeroStats(json: unknown): Map<string, BgHeroCloudStat> {
     const avgPlace = typeof row.averagePosition === 'number' ? row.averagePosition : NaN;
     const n = typeof row.dataPoints === 'number' ? row.dataPoints : 0;
     if (!Number.isFinite(avgPlace)) continue;
-    let top1 = 0;
-    let top4 = 0;
+    let top1Sum = 0;
+    let top4Sum = 0;
+    let hasTop1 = false;
+    let hasTop4 = false;
     if (Array.isArray(row.placementDistribution)) {
       for (const p of row.placementDistribution) {
         if (!p || typeof p !== 'object') continue;
         const rank = (p as { rank?: unknown }).rank;
-        const pct = (p as { percentage?: unknown }).percentage;
-        if (typeof rank !== 'number' || typeof pct !== 'number') continue;
-        if (rank === 1) top1 += pct;
-        if (rank <= 4) top4 += pct;
+        const pct = placementPct((p as { percentage?: unknown }).percentage);
+        if (typeof rank !== 'number' || !Number.isFinite(rank) || pct === undefined) continue;
+        if (rank === 1) {
+          top1Sum += pct;
+          hasTop1 = true;
+        }
+        if (rank <= 4) {
+          top4Sum += pct;
+          hasTop4 = true;
+        }
       }
     }
-    out.set(id, { avgPlace, top1, top4, n });
+    const entry: BgHeroCloudStat = { avgPlace, n };
+    if (hasTop1) entry.top1 = clampPctSum(top1Sum);
+    if (hasTop4) entry.top4 = clampPctSum(top4Sum);
+    out.set(id, entry);
   }
   return out;
 }
@@ -661,9 +718,11 @@ export function mergeBgHeroCloudStats<T extends { heroCardId: string }>(
   T & {
     avgPlace?: number;
     top4Pct?: number;
+    top1Pct?: number;
     cloudN?: number;
     cloudAvgPlace?: number;
     cloudTop4?: number;
+    cloudTop1?: number;
   }
 > {
   if (!cloud?.size) return heroes;
@@ -673,10 +732,11 @@ export function mergeBgHeroCloudStats<T extends { heroCardId: string }>(
     return {
       ...h,
       avgPlace: st.avgPlace,
-      top4Pct: st.top4,
       cloudN: st.n,
       cloudAvgPlace: st.avgPlace,
-      cloudTop4: st.top4,
+      // 缺分布时不透出 0，渲染端用 `??` / 有限数判断即可隐藏，避免插值出「0%」
+      ...(st.top4 != null && Number.isFinite(st.top4) ? { top4Pct: st.top4, cloudTop4: st.top4 } : {}),
+      ...(st.top1 != null && Number.isFinite(st.top1) ? { top1Pct: st.top1, cloudTop1: st.top1 } : {}),
     };
   });
 }

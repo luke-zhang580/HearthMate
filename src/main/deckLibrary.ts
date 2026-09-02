@@ -12,6 +12,8 @@ export interface SavedDeck {
 }
 
 export const MAX_SAVED_DECKS = 1000;
+/** 读盘 I/O 失败后拒写的可判别前缀；IPC 原样回传，禁止再用空库覆盖 decks.json。 */
+export const DECK_LIBRARY_LOAD_FAILED = 'deck-library-load-failed';
 
 /** 空名用时间戳兜底；已有名只 trim */
 export function deckLibDisplayName(name: string | undefined, fallback: string): string {
@@ -67,12 +69,20 @@ function sanitizeSavedDeck(raw: unknown): SavedDeck | null {
 
 export class DeckLibrary {
   private decks: SavedDeck[] = [];
+  /** 瞬时读失败后内存是空库；再 persist 会覆盖用户真实 decks.json，因此后续一律拒写。 */
+  private loadFailed = false;
 
   constructor(private file: string) {
     // 根不是数组（{} / null / 半截 JSON）时回退空数组并备份坏文件，避免后续 push/filter 崩溃
-    this.decks = readJsonArraySafe<unknown>(file)
+    this.decks = readJsonArraySafe<unknown>(file, [], () => {
+      this.loadFailed = true;
+    })
       .map(sanitizeSavedDeck)
       .filter((deck): deck is SavedDeck => !!deck);
+  }
+
+  private assertWritable(): void {
+    if (this.loadFailed) throw new Error(DECK_LIBRARY_LOAD_FAILED);
   }
 
   list(): SavedDeck[] {
@@ -86,6 +96,7 @@ export class DeckLibrary {
     tags?: string[];
     notes?: string;
   }): SavedDeck {
+    this.assertWritable();
     if (this.decks.length >= MAX_SAVED_DECKS) throw new Error('deck limit reached');
     const now = Date.now();
     const deck = sanitizeSavedDeck({
@@ -109,6 +120,7 @@ export class DeckLibrary {
     id: string,
     patch: Partial<Pick<SavedDeck, 'name' | 'code' | 'klass' | 'tags' | 'notes'>>,
   ): SavedDeck | null {
+    this.assertWritable();
     const idx = this.decks.findIndex((d) => d.id === id);
     if (idx < 0) return null;
     const cur = this.decks[idx];
@@ -128,6 +140,7 @@ export class DeckLibrary {
   }
 
   remove(id: string): boolean {
+    this.assertWritable();
     const next = this.decks.filter((d) => d.id !== id);
     if (next.length === this.decks.length) return false;
     this.persist(next);
@@ -136,6 +149,7 @@ export class DeckLibrary {
   }
 
   private persist(decks: readonly SavedDeck[]): void {
+    this.assertWritable();
     writeJsonAtomic(this.file, decks, 1);
   }
 }

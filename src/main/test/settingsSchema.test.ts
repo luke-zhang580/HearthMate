@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  CURRENT_SETTINGS_VERSION,
   defaultSettings,
   ENCRYPTED_SECRET_PREFIX,
   SettingsStore,
@@ -13,6 +15,15 @@ import {
   secretEncryptAvailable,
   type SettingsSecretCodec,
 } from '../settings';
+import {
+  CURRENT_SETTINGS_VERSION as MIGRATE_CURRENT,
+  LEGACY_SETTINGS_VERSION,
+  SETTINGS_MIGRATIONS,
+  collectUnknownSettings,
+  migrateStoredSettings,
+  migrateV1toV2,
+  readSettingsVersion,
+} from '../settingsMigrate';
 import {
   clampSettingNum,
   MAX_SETTING_NUM,
@@ -355,6 +366,26 @@ test('SETTING_SCHEMA: recordFriendlyMatches 注册为 bool', () => {
   assert.equal(SETTING_SCHEMA.recordFriendlyMatches, 'bool');
 });
 
+test('SETTING_SCHEMA: settingsVersion 注册为 version；IPC 补丁不可写', () => {
+  assert.equal(SETTING_SCHEMA.settingsVersion, 'version');
+  assert.deepEqual(sanitizeSettingsPatch({ settingsVersion: 2, overlayEnabled: true }), {
+    overlayEnabled: true,
+  });
+  assert.deepEqual(sanitizeStoredSettings({ settingsVersion: 2 }), { settingsVersion: 2 });
+  assert.deepEqual(sanitizeStoredSettings({ settingsVersion: 0 }), {});
+  assert.deepEqual(sanitizeStoredSettings({ settingsVersion: 1.5 }), {});
+});
+
+test('defaultSettings：云统计与内存侧车默认开启，并带当前 settingsVersion', () => {
+  const zh = defaultSettings('zh-CN');
+  assert.equal(zh.cloudStatsEnabled, true);
+  assert.equal(zh.memoryReaderEnabled, true);
+  assert.equal(zh.settingsVersion, CURRENT_SETTINGS_VERSION);
+  assert.equal(CURRENT_SETTINGS_VERSION, MIGRATE_CURRENT);
+  assert.equal(CURRENT_SETTINGS_VERSION, 2);
+  assert.equal(LEGACY_SETTINGS_VERSION, 1);
+});
+
 test('sanitizeSettingsPatch: counterModes 只保留已知 id 与 auto/always/never', () => {
   const out = sanitizeSettingsPatch({
     counterModes: {
@@ -419,4 +450,195 @@ test('settingsPatchHasAny / settingsPatchStreamerFlush：按键触发同步；�
 test('settingsPatchEmpty：无键才算空补丁', () => {
   assert.equal(settingsPatchEmpty({}), true);
   assert.equal(settingsPatchEmpty({ overlayEnabled: true }), false);
+});
+
+test('settings 迁移表：v1 有实现、到 CURRENT 无缺口（v2 空位待升 v3）', () => {
+  assert.equal(typeof SETTINGS_MIGRATIONS[1], 'function');
+  assert.equal(SETTINGS_MIGRATIONS[2], undefined);
+  for (let v = LEGACY_SETTINGS_VERSION; v < CURRENT_SETTINGS_VERSION; v++) {
+    assert.equal(typeof SETTINGS_MIGRATIONS[v], 'function', `缺 v${v} → v${v + 1}`);
+  }
+  assert.equal(readSettingsVersion({}), LEGACY_SETTINGS_VERSION);
+  assert.equal(readSettingsVersion({ settingsVersion: 2 }), 2);
+  // 键存在但非法（手改/损坏）：按当前版本处理，不重跑 v1→v2 的开关翻转
+  assert.equal(readSettingsVersion({ settingsVersion: '2' }), MIGRATE_CURRENT);
+  assert.equal(readSettingsVersion({ settingsVersion: 2.5 }), MIGRATE_CURRENT);
+  assert.equal(readSettingsVersion({ settingsVersion: -1 }), MIGRATE_CURRENT);
+  assert.equal(readSettingsVersion({ settingsVersion: null }), MIGRATE_CURRENT);
+  assert.deepEqual(migrateV1toV2({ cloudStatsEnabled: false, memoryReaderEnabled: false }), {
+    cloudStatsEnabled: true,
+    memoryReaderEnabled: true,
+  });
+});
+
+test('SettingsStore: 无版本旧文件升级到 v2，云/侧车重置为 true，密钥不丢', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-migrate-v1-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      lang: 'en-US',
+      cloudStatsEnabled: false,
+      memoryReaderEnabled: false,
+      obsPassword: 'obs-keep',
+      twitchOauth: 'oauth:keep',
+    }),
+  );
+  const codec: SettingsSecretCodec = {
+    encrypt: (value) => `${ENCRYPTED_SECRET_PREFIX}${Buffer.from(value).toString('base64')}`,
+    decrypt: (value) => {
+      try {
+        return Buffer.from(value.slice(ENCRYPTED_SECRET_PREFIX.length), 'base64').toString();
+      } catch {
+        return undefined;
+      }
+    },
+  };
+  const store = new SettingsStore(file, defaultSettings('zh-CN'), codec);
+  assert.equal(store.all.settingsVersion, 2);
+  assert.equal(store.all.cloudStatsEnabled, true);
+  assert.equal(store.all.memoryReaderEnabled, true);
+  assert.equal(store.all.lang, 'en-US');
+  assert.equal(store.all.obsPassword, 'obs-keep');
+  assert.equal(store.all.twitchOauth, 'oauth:keep');
+  const disk = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  assert.equal(disk.settingsVersion, 2);
+  assert.equal(disk.cloudStatsEnabled, true);
+  assert.equal(disk.memoryReaderEnabled, true);
+  assert.ok(String(disk.obsPassword).startsWith(ENCRYPTED_SECRET_PREFIX));
+  assert.ok(String(disk.twitchOauth).startsWith(ENCRYPTED_SECRET_PREFIX));
+});
+
+test('SettingsStore: 已是 v2 的 false 不再被迁移翻转（用户升级后的主动关闭）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-v2-keep-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      settingsVersion: 2,
+      cloudStatsEnabled: false,
+      memoryReaderEnabled: false,
+    }),
+  );
+  const store = new SettingsStore(file, defaultSettings('zh-CN'));
+  assert.equal(store.all.settingsVersion, 2);
+  assert.equal(store.all.cloudStatsEnabled, false);
+  assert.equal(store.all.memoryReaderEnabled, false);
+});
+
+test('SettingsStore: 未来版本不降级、未知键与密钥在保存后仍在', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-future-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  const encrypted = `${ENCRYPTED_SECRET_PREFIX}${Buffer.from('future-secret').toString('base64')}`;
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      settingsVersion: 99,
+      cloudStatsEnabled: false,
+      memoryReaderEnabled: false,
+      obsPassword: encrypted,
+      futureOnlyKey: { nested: true },
+      overlayOpacity: 0.7,
+    }),
+  );
+  const codec: SettingsSecretCodec = {
+    encrypt: (value) => `${ENCRYPTED_SECRET_PREFIX}${Buffer.from(value).toString('base64')}`,
+    decrypt: (value) => {
+      try {
+        return Buffer.from(value.slice(ENCRYPTED_SECRET_PREFIX.length), 'base64').toString();
+      } catch {
+        return undefined;
+      }
+    },
+  };
+  const store = new SettingsStore(file, defaultSettings('zh-CN'), codec);
+  assert.equal(store.all.settingsVersion, 99);
+  assert.equal(store.all.cloudStatsEnabled, false, '未来版本不跑 v1→v2 重置');
+  assert.equal(store.all.memoryReaderEnabled, false);
+  assert.equal(store.all.obsPassword, 'future-secret');
+  assert.equal(store.all.overlayOpacity, 0.7);
+  store.set({ overlayOpacity: 0.8, settingsVersion: 2 });
+  assert.equal(store.all.settingsVersion, 99, 'set 不得把未来版本降下来');
+  const disk = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  assert.equal(disk.settingsVersion, 99);
+  assert.deepEqual(disk.futureOnlyKey, { nested: true });
+  assert.equal(disk.overlayOpacity, 0.8);
+  assert.ok(String(disk.obsPassword).startsWith(ENCRYPTED_SECRET_PREFIX));
+});
+
+test('migrateStoredSettings：无版本走 v1→v2；未来版本 fail-safe', () => {
+  const upgraded = migrateStoredSettings({
+    cloudStatsEnabled: false,
+    memoryReaderEnabled: false,
+    obsPassword: 'keep-me',
+  });
+  assert.equal(upgraded.migrated, true);
+  assert.equal(upgraded.future, false);
+  assert.equal(upgraded.version, 2);
+  assert.equal(upgraded.data.cloudStatsEnabled, true);
+  assert.equal(upgraded.data.memoryReaderEnabled, true);
+  assert.equal(upgraded.data.obsPassword, 'keep-me');
+  assert.equal(upgraded.data.settingsVersion, 2);
+
+  const future = migrateStoredSettings({
+    settingsVersion: 7,
+    cloudStatsEnabled: false,
+    brandNewFlag: true,
+  });
+  assert.equal(future.migrated, false);
+  assert.equal(future.future, true);
+  assert.equal(future.version, 7);
+  assert.equal(future.data.cloudStatsEnabled, false);
+  assert.deepEqual(collectUnknownSettings({ settingsVersion: 7, brandNewFlag: true }), {
+    brandNewFlag: true,
+  });
+});
+
+test('SettingsStore: 文件存在但 I/O 读失败时禁止一切写盘（防默认值覆盖用户设置）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-readfail-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  // 旧版（无 settingsVersion）设置 + 明文密钥：正常读取会触发迁移与密钥加密双重落盘
+  const original = JSON.stringify({ lang: 'en-US', cloudStatsEnabled: false, twitchOauth: 'oauth:keep' });
+  fs.writeFileSync(file, original, 'utf8');
+  const mutableFs = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
+  const originalRead = mutableFs.readFileSync;
+  mutableFs.readFileSync = ((target: fs.PathLike, ...args: unknown[]) => {
+    if (String(target) === file) {
+      const err = new Error('denied') as NodeJS.ErrnoException;
+      err.code = 'EACCES';
+      throw err;
+    }
+    return (originalRead as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  let store: SettingsStore;
+  try {
+    store = new SettingsStore(file, defaultSettings('zh-CN'), {
+      encrypt: (value) => wrapEncryptedSecret(Buffer.from(value).toString('base64')),
+      decrypt: () => undefined,
+    });
+  } finally {
+    mutableFs.readFileSync = originalRead;
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), original, '构造期间不得用默认值覆盖原文件');
+  assert.equal(store.all.lang, 'zh-CN', '读失败会话按默认值运行');
+  assert.throws(() => store.set({ overlayOpacity: 0.8 }), /settings load failed/);
+  assert.equal(fs.readFileSync(file, 'utf8'), original, 'set 拒写后原文件仍原样');
+});
+
+test('SettingsStore: 首启空文件落盘新默认（云/侧车 true + version=2）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-firstrun-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  const store = new SettingsStore(file, defaultSettings('zh-CN'));
+  assert.equal(store.all.cloudStatsEnabled, true);
+  assert.equal(store.all.memoryReaderEnabled, true);
+  assert.equal(store.all.settingsVersion, 2);
+  const disk = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  assert.equal(disk.settingsVersion, 2);
+  assert.equal(disk.cloudStatsEnabled, true);
+  assert.equal(disk.memoryReaderEnabled, true);
 });

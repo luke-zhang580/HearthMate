@@ -257,6 +257,11 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     true,
   );
   assert.notEqual(bgPoolTierHash(['AB', 'C']), bgPoolTierHash(['A', 'BC']));
+  assert.notEqual(
+    bgPoolSignature([{ tier: 1, minions: [{ cardId: 'A', remaining: 5, seen: 1 }] }]),
+    bgPoolSignature([{ tier: 1, minions: [{ cardId: 'A', remaining: 4, seen: 2 }] }]),
+    'remaining/seen 变化必须改签名（与 overlayBg.bgPoolFp 同口径）',
+  );
   assert.equal(bgResimAllowed({ mineLen: 1, oppLen: 1, apiPresent: true }), true);
   assert.equal(
     bgResimAllowed({ simUnsupportedReason: 'trinket', mineLen: 1, oppLen: 1, apiPresent: true }),

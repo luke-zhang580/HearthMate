@@ -39,6 +39,109 @@ function contentFp(slice: unknown): string {
 
 
 
+function setIfIdle(el: HTMLInputElement | HTMLSelectElement, value: string): void {
+  if (document.activeElement !== el) el.value = value;
+}
+
+/** 滑条 + 百分比标签成对回写：拖动中（滑条持焦）两者一起跳过，
+    避免 bindRange input 里写入的本地预览标签被旧 settings 覆盖回旧值 */
+function setRangeIfIdle(
+  input: HTMLInputElement,
+  label: HTMLElement | null,
+  value: string,
+  labelText: string,
+): void {
+  if (document.activeElement === input) return;
+  input.value = value;
+  if (label) label.textContent = labelText;
+}
+
+/** range 百分比标签：优先 #${id}-v（现有约定），否则相邻兄弟（与 bindRangeInput 一致） */
+function rangeLabelFor(el: HTMLInputElement): HTMLElement | null {
+  if (el.id) {
+    const byId = document.getElementById(`${el.id}-v`);
+    if (byId) return byId;
+  }
+  const next = el.nextElementSibling;
+  return next instanceof HTMLElement ? next : null;
+}
+
+function settingField(s: AppSettings, key: string): unknown {
+  return (s as unknown as Record<string, unknown>)[key];
+}
+
+/**
+ * data-setting 声明式回写：按控件类型从 state 批量铺值。
+ * 跳过：密钥（占位符语义）、streamerMode（隐私 fail-close，见手工段）。
+ */
+function applyDataSettingsFromState(s: AppSettings): void {
+  document.querySelectorAll<HTMLElement>('[data-setting]').forEach((el) => {
+    const key = el.dataset.setting ?? '';
+    if (!key || key === 'streamerMode') return;
+    if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLSelectElement)) return;
+    if (el instanceof HTMLInputElement && el.type === 'password') return;
+
+    const raw = settingField(s, key);
+    if (el instanceof HTMLSelectElement) {
+      setIfIdle(el, raw == null ? '' : String(raw));
+      return;
+    }
+    switch (el.type) {
+      case 'checkbox':
+        el.checked = Boolean(raw);
+        return;
+      case 'range': {
+        const n = typeof raw === 'number' ? raw : Number(raw);
+        const value = Number.isFinite(n) ? n : 0;
+        setRangeIfIdle(el, rangeLabelFor(el), String(value), `${Math.round(value * 100)}%`);
+        return;
+      }
+      case 'number':
+        setIfIdle(el, raw == null || raw === '' ? (el.dataset.settingDefault ?? '') : String(raw));
+        return;
+      default:
+        setIfIdle(el, raw == null ? '' : String(raw));
+    }
+  });
+}
+
+const flashTimers = new WeakMap<HTMLElement, number>();
+
+/** 控件文案短暂换成提示再还原（无全局 toast 时的轻量反馈） */
+function flashElementText(el: HTMLElement, message: string, ms = 1600): void {
+  const prev = flashTimers.get(el);
+  if (prev != null) window.clearTimeout(prev);
+  if (el.dataset.flashOrig == null) el.dataset.flashOrig = el.textContent ?? '';
+  el.textContent = message;
+  flashTimers.set(
+    el,
+    window.setTimeout(() => {
+      flashTimers.delete(el);
+      const i18nKey = el.dataset.i18n;
+      el.textContent = i18nKey ? t(i18nKey) : (el.dataset.flashOrig ?? '');
+      delete el.dataset.flashOrig;
+    }, ms),
+  );
+}
+
+function flashSettingFailed(key: string): void {
+  const msg = tOr('settings.saveFailed', 'Failed to save setting');
+  const el = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`);
+  if (!el) return;
+  const label = el
+    .closest('label')
+    ?.querySelector('span:not(.switch):not(.switch-knob):not(.range-wrap)');
+  if (label instanceof HTMLElement) {
+    flashElementText(label, msg);
+    return;
+  }
+  if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) {
+    el.setCustomValidity(msg);
+    el.reportValidity();
+    window.setTimeout(() => el.setCustomValidity(''), 2000);
+  }
+}
+
 /* ---------- 设置页 ---------- */
 export function renderSettings(): void {
   if (!liveState()) return;
@@ -52,49 +155,13 @@ export function renderSettings(): void {
   if (fp === lastSettingsFp) return;
   lastSettingsFp = fp;
   const s = liveState()!.settings;
-  const setIfIdle = (el: HTMLInputElement | HTMLSelectElement, value: string) => {
-    if (document.activeElement !== el) el.value = value;
-  };
-  /** 滑条 + 百分比标签成对回写：拖动中（滑条持焦）两者一起跳过，
-      避免 bindRange input 里写入的本地预览标签被旧 settings 覆盖回旧值 */
-  const setRangeIfIdle = (inputSel: string, labelSel: string, value: string, label: string) => {
-    const el = ui.$(inputSel) as HTMLInputElement;
-    if (document.activeElement === el) return;
-    el.value = value;
-    ui.$(labelSel).textContent = label;
-  };
+  applyDataSettingsFromState(s);
+
+  // 语言不是 AppSettings 的 data-setting 键，走专用 setLang
   setIfIdle(ui.$('#set-lang') as HTMLSelectElement, s.lang);
-  (ui.$('#set-overlay') as HTMLInputElement).checked = s.overlayEnabled;
-  (ui.$('#set-extra-windows') as HTMLInputElement).checked = s.extraWindows;
-  (ui.$('#set-showopp') as HTMLInputElement).checked = s.showOpponentPanel;
-  (ui.$('#set-autodetect') as HTMLInputElement).checked = s.autoDetectDeck;
-  (ui.$('#set-clickthrough') as HTMLInputElement).checked = s.clickThroughLocked;
-  (ui.$('#set-show-secrets') as HTMLInputElement).checked = s.showSecrets;
-  (ui.$('#set-show-opphand') as HTMLInputElement).checked = s.showOppHand;
-  (ui.$('#set-show-handmarks') as HTMLInputElement).checked = s.showOppHandMarks;
-  (ui.$('#set-show-counters') as HTMLInputElement).checked = s.showCounters;
   ui.syncCounterModesUi(s);
-  (ui.$('#set-show-grave') as HTMLInputElement).checked = s.showGrave;
-  (ui.$('#set-show-timer') as HTMLInputElement).checked = s.showTimer;
-  (ui.$('#set-show-oppdeckguess') as HTMLInputElement).checked = s.showOppDeckGuess;
-  (ui.$('#set-show-effects') as HTMLInputElement).checked = s.showEffects;
-  (ui.$('#set-show-playorder') as HTMLInputElement).checked = s.showPlayOrder;
-  (ui.$('#set-show-bg') as HTMLInputElement).checked = s.showBgPanel;
-  (ui.$('#set-show-bgsim') as HTMLInputElement).checked = s.showBgSim !== false;
-  (ui.$('#set-notify-turn') as HTMLInputElement).checked = s.notifyTurnFlash;
-  (ui.$('#set-turn-sound') as HTMLInputElement).checked = s.turnSound;
-  setRangeIfIdle(
-    '#set-turn-volume',
-    '#set-turn-volume-v',
-    String(s.turnSoundVolume ?? 0.5),
-    `${Math.round((s.turnSoundVolume ?? 0.5) * 100)}%`,
-  );
-  (ui.$('#set-tray') as HTMLInputElement).checked = s.minimizeToTray;
-  (ui.$('#set-autolaunch') as HTMLInputElement).checked = s.autoLaunch;
-  (ui.$('#set-clipboard') as HTMLInputElement).checked = s.clipboardWatch;
-  // 更新源未配置时禁用更新检查开关并给出提示
+  // 更新源未配置时禁用更新检查开关并给出提示（checked 已由声明式回写）
   const updEl = ui.$('#set-updates') as HTMLInputElement;
-  updEl.checked = s.checkUpdates;
   const updateSrcOk = !!liveState()!.hs.updateSourceConfigured;
   updEl.disabled = !updateSrcOk;
   const updHint = ui.$('#set-updates-nosource');
@@ -105,8 +172,6 @@ export function renderSettings(): void {
       'Update source not configured; this feature is unavailable',
     );
   }
-  // 好友对战计入战绩（默认 true）
-  (ui.$('#set-record-friendly') as HTMLInputElement).checked = s.recordFriendlyMatches !== false;
   ui.$('#set-record-friendly-label').textContent = tOr(
     'settings.recordFriendly',
     'Count friendly matches in stats',
@@ -115,42 +180,11 @@ export function renderSettings(): void {
     'settings.recordFriendlyHint',
     'When off, matches against friends are no longer recorded in stats',
   );
+  // 主播模式：隐私 fail-close，不进声明式循环
   (ui.$('#set-streamer-mode') as HTMLInputElement).checked = !!s.streamerMode;
-  (ui.$('#set-streamer-mask-always') as HTMLInputElement).checked = !!s.streamerMaskAlways;
-  (ui.$('#set-obs-enabled') as HTMLInputElement).checked = s.obsEnabled;
-  (ui.$('#set-twitch') as HTMLInputElement).checked = !!s.twitchEnabled;
-  (ui.$('#set-http-overlay') as HTMLInputElement).checked = !!s.httpOverlayEnabled;
-  (ui.$('#set-cloud-stats') as HTMLInputElement).checked = !!s.cloudStatsEnabled;
-  setIfIdle(ui.$('#set-constructed-rank') as HTMLSelectElement, s.constructedRank ?? 'legend-diamond');
-  setIfIdle(ui.$('#set-constructed-time') as HTMLSelectElement, s.constructedTime ?? 'last-patch');
-  setIfIdle(ui.$('#set-bg-time') as HTMLSelectElement, s.bgTimeSlice ?? 'last-patch');
-  (ui.$('#set-memory-reader') as HTMLInputElement).checked = !!s.memoryReaderEnabled;
-  setIfIdle(ui.$('#set-hotkey') as HTMLInputElement, s.hotkeyToggleOverlay);
-  setRangeIfIdle(
-    '#set-scale',
-    '#set-scale-v',
-    String(s.overlayScale),
-    `${Math.round(s.overlayScale * 100)}%`,
-  );
-  setRangeIfIdle(
-    '#set-opacity',
-    '#set-opacity-v',
-    String(s.overlayOpacity),
-    `${Math.round(s.overlayOpacity * 100)}%`,
-  );
-  setRangeIfIdle(
-    '#set-font-scale',
-    '#set-font-scale-v',
-    String(s.overlayFontScale),
-    `${Math.round(s.overlayFontScale * 100)}%`,
-  );
-  setIfIdle(ui.$('#set-hspath') as HTMLInputElement, s.hsPath);
-  setIfIdle(ui.$('#set-obs-url') as HTMLInputElement, s.obsUrl);
+  // 密钥：只回显主进程下发的占位/掩码，不走声明式以免覆盖编辑中的明文
   setIfIdle(ui.$('#set-obs-password') as HTMLInputElement, s.obsPassword);
-  setIfIdle(ui.$('#set-twitch-channel') as HTMLInputElement, s.twitchChannel ?? '');
-  setIfIdle(ui.$('#set-twitch-nick') as HTMLInputElement, s.twitchNick ?? '');
   setIfIdle(ui.$('#set-twitch-oauth') as HTMLInputElement, s.twitchOauth ?? '');
-  setIfIdle(ui.$('#set-http-overlay-port') as HTMLInputElement, String(s.httpOverlayPort ?? 9666));
   const urlEl = ui.$('#set-http-overlay-url');
   if (s.httpOverlayEnabled && !liveState()!.hs.httpOverlayReady) {
     urlEl.textContent = t('status.httpOverlay.failed');
@@ -182,10 +216,13 @@ export function bindSettingsEvents(): void {
   ui.$('#btn-http-overlay-copy').addEventListener('click', async () => {
     const url = ui.getHttpOverlayUrl();
     if (!url) return;
+    const btn = ui.$('#btn-http-overlay-copy') as HTMLButtonElement;
     try {
       await navigator.clipboard.writeText(url);
+      flashElementText(btn, tOr('settings.httpOverlay.copied', 'Copied'));
     } catch {
-      /* 剪贴板失败时不暴露 token 到 DOM */
+      /* 剪贴板失败时不暴露 token 到 DOM，只改按钮文案 */
+      flashElementText(btn, tOr('settings.httpOverlay.copyFailed', 'Copy failed'));
     }
   });
   ui.$('#btn-http-overlay-rotate').addEventListener('click', async () => {
@@ -205,24 +242,48 @@ export function bindSettingsEvents(): void {
   });
 
   ui.$('#btn-reset-overlay').addEventListener('click', () => {
-    void ui.api.setSetting({
-      overlayPosDeck: { x: -1, y: -1 },
-      overlayPosOpp: { x: -1, y: -1 },
-      overlayPosBg: { x: -1, y: -1 },
-      overlayPosArena: { x: -1, y: -1 },
-      overlayPosHandMarks: { x: -1, y: -1 },
-      overlayPosStreamerMask: { x: -1, y: -1 },
-      overlayPosStreamerMaskBg: { x: -1, y: -1 },
-      overlaySizeDeck: { w: 280, h: -1 },
-      overlaySizeOpp: { w: 280, h: -1 },
-    });
+    if (!confirm(t('settings.resetOverlayConfirm'))) return;
+    const btn = ui.$('#btn-reset-overlay');
+    void ui.api
+      .setSetting({
+        overlayPosDeck: { x: -1, y: -1 },
+        overlayPosOpp: { x: -1, y: -1 },
+        overlayPosBg: { x: -1, y: -1 },
+        overlayPosArena: { x: -1, y: -1 },
+        overlayPosHandMarks: { x: -1, y: -1 },
+        overlayPosStreamerMask: { x: -1, y: -1 },
+        overlayPosStreamerMaskBg: { x: -1, y: -1 },
+        overlaySizeDeck: { w: 280, h: -1 },
+        overlaySizeOpp: { w: 280, h: -1 },
+      })
+      .then((res) => {
+        if (res && res.ok === false) {
+          console.warn('[settings] reset overlay failed', res.error);
+          flashElementText(btn, tOr('settings.saveFailed', 'Failed to save setting'));
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn('[settings] reset overlay failed', err);
+        flashElementText(btn, tOr('settings.saveFailed', 'Failed to save setting'));
+      });
   });
 }
 
 
 /** data-setting 写回：键已过启动断言，值类型由主进程 settingsSchema 校验兜底 */
 export function writeSetting(key: string, value: unknown): void {
-  void ui.api.setSetting({ [key]: value } as Partial<AppSettings>);
+  void ui.api
+    .setSetting({ [key]: value } as Partial<AppSettings>)
+    .then((res) => {
+      if (res && res.ok === false) {
+        console.warn('[settings] setSetting failed', key, res.error);
+        flashSettingFailed(key);
+      }
+    })
+    .catch((err: unknown) => {
+      console.warn('[settings] setSetting failed', key, err);
+      flashSettingFailed(key);
+    });
 }
 
 

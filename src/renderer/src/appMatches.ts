@@ -17,6 +17,8 @@ export interface AppMatchesHost {
 
 let host: AppMatchesHost;
 let lastMatchesFp = '';
+/** 上次整表重建时的非回放基线指纹：回放局部更新只允许在基线未变时回写 lastMatchesFp */
+let lastMatchesBaseFp = '';
 
 export function initAppMatches(h: AppMatchesHost): void {
   host = h;
@@ -1029,6 +1031,67 @@ function stopMatchReplayPlay(): void {
   matchReplayPlayKey = '';
 }
 
+function isMatchesTabActive(): boolean {
+  return !!document.querySelector('#tab-matches.active');
+}
+
+/** 非回放的基线指纹输入：lang / rev / 筛选 / 展开集。回放游标单独拼接 */
+function matchesBaseFpInput(): unknown {
+  return {
+    lang: liveState()!.lang,
+    rev: matchesRev,
+    filters: [
+      (host.$('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-class') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-result') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-format') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-month') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-oppclass') as HTMLSelectElement | null)?.value ?? '',
+      matchOppNameQuery(),
+      (host.$('#match-filter-note') as HTMLInputElement | null)?.value.trim() ?? '',
+      (host.$('#match-filter-coinplay') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-duration') as HTMLSelectElement | null)?.value ?? '',
+    ],
+    expanded: [...expandedMatchKeys],
+  };
+}
+
+/** 与 renderMatches 指纹同口径；局部位移后必须回写 lastMatchesFp，避免步进被当成整表 dirty */
+function matchesContentFp(): string {
+  return contentFp({
+    base: matchesBaseFpInput(),
+    replay: [...matchReplayStep.entries()],
+  });
+}
+
+/**
+ * 回放局部更新后回写指纹。只有基线（非回放部分）与上次整表重建一致时才回写：
+ * 若基线已变（例如笔记编辑中 renderMatches 故意提前返回、指纹未落盘的待渲染变更），
+ * 回写会把这笔变更一并吸收、导致 blur 兜底重建被跳过 → 保持 lastMatchesFp 陈旧，
+ * 让下一次 renderMatches 正常走整表重建。
+ */
+function syncMatchesReplayFp(): void {
+  if (!liveState()) return;
+  if (contentFp(matchesBaseFpInput()) !== lastMatchesBaseFp) return;
+  lastMatchesFp = matchesContentFp();
+}
+
+function findMatchByKey(recordKey: string): MatchRecord | undefined {
+  return matchesCache.find((m) => matchRecordKey(m) === recordKey);
+}
+
+function findMatchDetailRow(recordKey: string): HTMLTableRowElement | null {
+  return (
+    [...document.querySelectorAll<HTMLTableRowElement>('tr.match-detail-row')].find(
+      (row) => row.dataset.matchKey === recordKey,
+    ) ?? null
+  );
+}
+
+function findMatchTimeline(recordKey: string): HTMLElement | null {
+  return findMatchDetailRow(recordKey)?.querySelector('.match-timeline') ?? null;
+}
+
 /** 与 matchRecord.playsThroughStep 同口径 */
 function playsThroughStep<T extends { side: string }>(
   events: readonly T[],
@@ -1050,6 +1113,172 @@ function countPlaysByCard(
     else map.set(p.cardId, { cardId: p.cardId, name: p.name, count: 1 });
   }
   return [...map.values()];
+}
+
+function fillReplayThrough(
+  through: HTMLElement,
+  events: readonly MatchTimelinePlay[],
+  step: number,
+): void {
+  through.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'hint';
+  head.textContent = t('matches.replayThrough');
+  through.append(head);
+  for (const side of ['me', 'opp'] as const) {
+    const cards = countPlaysByCard(playsThroughStep(events, step, side));
+    if (!cards.length) continue;
+    const label = document.createElement('div');
+    label.className = 'hint';
+    label.textContent = side === 'me' ? t('matches.replayMine') : t('matches.replayOpp');
+    through.append(label, renderPlayedList(cards));
+  }
+}
+
+/** 只滚时间轴列表，不带动 #content */
+function scrollReplayCurrentIntoView(wrap: HTMLElement, playEl: HTMLElement | undefined): void {
+  const list = wrap.querySelector<HTMLElement>('.match-timeline-list');
+  if (!list || !playEl) return;
+  const listRect = list.getBoundingClientRect();
+  const playRect = playEl.getBoundingClientRect();
+  const relTop = playRect.top - listRect.top + list.scrollTop;
+  const relBottom = relTop + playEl.offsetHeight;
+  if (relTop < list.scrollTop) list.scrollTop = relTop;
+  else if (relBottom > list.scrollTop + list.clientHeight) {
+    list.scrollTop = relBottom - list.clientHeight;
+  }
+}
+
+function replayBarEl<T extends HTMLElement>(wrap: HTMLElement, role: string): T | null {
+  return wrap.querySelector<T>(`[data-replay="${role}"]`);
+}
+
+/** 步进态：只改该展开行时间轴高亮 / 控件 / 累计出牌，不碰列表与图表 */
+function applyMatchReplayDom(recordKey: string): boolean {
+  const wrap = findMatchTimeline(recordKey);
+  const events = findMatchByKey(recordKey)?.timeline;
+  if (!wrap || !events?.length || !matchReplayStep.has(recordKey)) return false;
+  const step = Math.max(0, Math.min(events.length - 1, matchReplayStep.get(recordKey)!));
+  const plays = [...wrap.querySelectorAll<HTMLElement>('.match-timeline-play')];
+  if (plays.length !== events.length) return false;
+  const prev = replayBarEl<HTMLButtonElement>(wrap, 'prev');
+  const next = replayBarEl<HTMLButtonElement>(wrap, 'next');
+  const pos = replayBarEl<HTMLElement>(wrap, 'pos');
+  const play = replayBarEl<HTMLButtonElement>(wrap, 'play');
+  if (!prev || !next || !pos || !play) return false;
+  plays.forEach((row, i) => {
+    row.classList.toggle('dim', i > step);
+    row.classList.toggle('current', i === step);
+  });
+  prev.disabled = step <= 0;
+  next.disabled = step >= events.length - 1;
+  pos.textContent = fmt('matches.replayStep', { n: step + 1, total: events.length });
+  const playing = matchReplayPlayKey === recordKey && matchReplayPlayTimer != null;
+  play.textContent = playing ? t('matches.replayPause') : t('matches.replayPlay');
+  const jump = replayBarEl<HTMLSelectElement>(wrap, 'jump');
+  const currentTurn = events[step]?.turn;
+  if (jump && currentTurn != null) jump.value = String(currentTurn);
+  let through = wrap.querySelector<HTMLElement>('.match-replay-through');
+  if (!through) {
+    through = document.createElement('div');
+    through.className = 'match-replay-through';
+    wrap.append(through);
+  }
+  fillReplayThrough(through, events, step);
+  scrollReplayCurrentIntoView(wrap, plays[step]);
+  syncMatchesReplayFp();
+  return true;
+}
+
+/** 进入/退出逐步回放：只替换该行 .match-timeline */
+function replaceMatchTimeline(recordKey: string): boolean {
+  const rec = findMatchByKey(recordKey);
+  const detail = findMatchDetailRow(recordKey);
+  if (!detail || !rec) {
+    syncMatchesReplayFp();
+    return false;
+  }
+  const next = renderMatchTimeline(rec.timeline, recordKey);
+  const old = detail.querySelector('.match-timeline');
+  if (old && next) old.replaceWith(next);
+  else if (old && !next) old.remove();
+  else if (!old && next) {
+    const actions = detail.querySelector('.btn-row');
+    const td = detail.querySelector('td.match-detail');
+    if (actions) actions.before(next);
+    else td?.prepend(next);
+  }
+  syncMatchesReplayFp();
+  return true;
+}
+
+function refreshMatchReplayRow(recordKey: string, structural: boolean): void {
+  const ok = structural ? replaceMatchTimeline(recordKey) : applyMatchReplayDom(recordKey);
+  if (ok) return;
+  if (!structural && replaceMatchTimeline(recordKey)) return;
+  syncMatchesReplayFp();
+}
+
+function setMatchReplayStep(recordKey: string, rawStep: number): void {
+  const events = findMatchByKey(recordKey)?.timeline;
+  if (!events?.length) return;
+  const wasStepping = matchReplayStep.has(recordKey);
+  matchReplayStep.set(recordKey, Math.max(0, Math.min(events.length - 1, rawStep)));
+  matchReplayFocus = recordKey;
+  refreshMatchReplayRow(recordKey, !wasStepping);
+}
+
+function tickMatchReplayPlay(recordKey: string): void {
+  if (!isMatchesTabActive()) {
+    stopMatchReplayPlay();
+    applyMatchReplayDom(recordKey);
+    return;
+  }
+  if (!expandedMatchKeys.has(recordKey)) {
+    stopMatchReplayPlay();
+    syncMatchesReplayFp();
+    return;
+  }
+  const events = findMatchByKey(recordKey)?.timeline;
+  if (!events?.length) {
+    stopMatchReplayPlay();
+    syncMatchesReplayFp();
+    return;
+  }
+  const cur = matchReplayStep.get(recordKey) ?? 0;
+  if (cur >= events.length - 1) {
+    stopMatchReplayPlay();
+    if (!applyMatchReplayDom(recordKey)) replaceMatchTimeline(recordKey);
+    return;
+  }
+  matchReplayStep.set(recordKey, cur + 1);
+  if (!applyMatchReplayDom(recordKey)) {
+    stopMatchReplayPlay();
+    syncMatchesReplayFp();
+  }
+}
+
+function startMatchReplayPlay(recordKey: string): void {
+  const prevKey = matchReplayPlayKey;
+  stopMatchReplayPlay();
+  if (prevKey && prevKey !== recordKey) applyMatchReplayDom(prevKey);
+  matchReplayPlayKey = recordKey;
+  matchReplayPlayTimer = window.setInterval(() => {
+    tickMatchReplayPlay(recordKey);
+  }, 900);
+  applyMatchReplayDom(recordKey);
+}
+
+function toggleMatchReplay(recordKey: string): void {
+  if (matchReplayStep.has(recordKey)) {
+    stopMatchReplayPlay();
+    matchReplayStep.delete(recordKey);
+    if (matchReplayFocus === recordKey) matchReplayFocus = '';
+  } else {
+    matchReplayStep.set(recordKey, 0);
+    matchReplayFocus = recordKey;
+  }
+  refreshMatchReplayRow(recordKey, true);
 }
 
 function renderMatchTimeline(
@@ -1081,48 +1310,37 @@ function renderMatchTimeline(
     toggle.className = 'btn';
     toggle.textContent = stepping ? t('matches.replayAll') : t('matches.replay');
     toggle.addEventListener('click', () => {
-      if (stepping) {
-        stopMatchReplayPlay();
-        matchReplayStep.delete(recordKey);
-        if (matchReplayFocus === recordKey) matchReplayFocus = '';
-      } else {
-        matchReplayStep.set(recordKey, 0);
-        matchReplayFocus = recordKey;
-      }
-      lastMatchesFp = '';
-      renderMatches();
+      toggleMatchReplay(recordKey);
     });
     bar.append(toggle);
     if (stepping) {
       const prev = document.createElement('button');
       prev.type = 'button';
       prev.className = 'btn';
+      prev.dataset.replay = 'prev';
       prev.textContent = t('matches.replayPrev');
       prev.disabled = step <= 0;
       prev.addEventListener('click', () => {
-        matchReplayFocus = recordKey;
-        matchReplayStep.set(recordKey, Math.max(0, step - 1));
-        lastMatchesFp = '';
-        renderMatches();
+        setMatchReplayStep(recordKey, (matchReplayStep.get(recordKey) ?? 0) - 1);
       });
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn';
+      next.dataset.replay = 'next';
       next.textContent = t('matches.replayNext');
       next.disabled = step >= events.length - 1;
       next.addEventListener('click', () => {
-        matchReplayFocus = recordKey;
-        matchReplayStep.set(recordKey, Math.min(events.length - 1, step + 1));
-        lastMatchesFp = '';
-        renderMatches();
+        setMatchReplayStep(recordKey, (matchReplayStep.get(recordKey) ?? 0) + 1);
       });
       const pos = document.createElement('span');
       pos.className = 'hint';
+      pos.dataset.replay = 'pos';
       pos.textContent = fmt('matches.replayStep', { n: step + 1, total: events.length });
       bar.append(prev, next, pos);
       const turns = [...new Set(events.map((ev) => ev.turn))];
       if (turns.length > 1) {
         const jump = document.createElement('select');
+        jump.dataset.replay = 'jump';
         jump.setAttribute('aria-label', t('matches.replayTurn'));
         for (const turn of turns) {
           const opt = document.createElement('option');
@@ -1134,10 +1352,10 @@ function renderMatchTimeline(
         if (currentTurn != null) jump.value = String(currentTurn);
         jump.addEventListener('change', () => {
           const want = Number(jump.value);
-          const idx = events.findIndex((ev) => ev.turn === want);
-          if (idx >= 0) matchReplayStep.set(recordKey, idx);
-          lastMatchesFp = '';
-          renderMatches();
+          const idx = (findMatchByKey(recordKey)?.timeline ?? events).findIndex(
+            (ev) => ev.turn === want,
+          );
+          if (idx >= 0) setMatchReplayStep(recordKey, idx);
         });
         bar.append(jump);
       }
@@ -1145,30 +1363,16 @@ function renderMatchTimeline(
       const play = document.createElement('button');
       play.type = 'button';
       play.className = 'btn';
+      play.dataset.replay = 'play';
       play.textContent = playing ? t('matches.replayPause') : t('matches.replayPlay');
       play.addEventListener('click', () => {
-        if (playing) {
+        const nowPlaying = matchReplayPlayKey === recordKey && matchReplayPlayTimer != null;
+        if (nowPlaying) {
           stopMatchReplayPlay();
-          lastMatchesFp = '';
-          renderMatches();
+          applyMatchReplayDom(recordKey);
           return;
         }
-        stopMatchReplayPlay();
-        matchReplayPlayKey = recordKey;
-        matchReplayPlayTimer = window.setInterval(() => {
-          const cur = matchReplayStep.get(recordKey) ?? 0;
-          if (cur >= events.length - 1) {
-            stopMatchReplayPlay();
-            lastMatchesFp = '';
-            renderMatches();
-            return;
-          }
-          matchReplayStep.set(recordKey, cur + 1);
-          lastMatchesFp = '';
-          renderMatches();
-        }, 900);
-        lastMatchesFp = '';
-        renderMatches();
+        startMatchReplayPlay(recordKey);
       });
       bar.append(play);
     }
@@ -1185,10 +1389,12 @@ function renderMatchTimeline(
       turn.textContent = fmt('matches.timelineTurn', { n: ev.turn });
       if (recordKey) {
         turn.tabIndex = 0;
-        turn.addEventListener('click', () => {
-          matchReplayStep.set(recordKey, i);
-          lastMatchesFp = '';
-          renderMatches();
+        const jumpTurn = () => setMatchReplayStep(recordKey, i);
+        turn.addEventListener('click', jumpTurn);
+        turn.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          jumpTurn();
         });
       }
       list.append(turn);
@@ -1211,18 +1417,7 @@ function renderMatchTimeline(
   if (stepping) {
     const through = document.createElement('div');
     through.className = 'match-replay-through';
-    const head = document.createElement('div');
-    head.className = 'hint';
-    head.textContent = t('matches.replayThrough');
-    through.append(head);
-    for (const side of ['me', 'opp'] as const) {
-      const cards = countPlaysByCard(playsThroughStep(events, step, side));
-      if (!cards.length) continue;
-      const label = document.createElement('div');
-      label.className = 'hint';
-      label.textContent = side === 'me' ? t('matches.replayMine') : t('matches.replayOpp');
-      through.append(label, renderPlayedList(cards));
-    }
+    fillReplayThrough(through, events, step);
     wrap.append(through);
   }
   return wrap;
@@ -1380,26 +1575,14 @@ function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
 
 export function renderMatches(): void {
   if (!liveState()) return;
-  const fp = contentFp({
-    lang: liveState()!.lang,
-    rev: matchesRev,
-    filters: [
-      (host.$('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '',
-      (host.$('#match-filter-class') as HTMLSelectElement | null)?.value ?? '',
-      (host.$('#match-filter-result') as HTMLSelectElement | null)?.value ?? '',
-      (host.$('#match-filter-format') as HTMLSelectElement | null)?.value ?? '',
-      (host.$('#match-filter-month') as HTMLSelectElement | null)?.value ?? '',
-      (host.$('#match-filter-oppclass') as HTMLSelectElement | null)?.value ?? '',
-      matchOppNameQuery(),
-      (host.$('#match-filter-note') as HTMLInputElement | null)?.value.trim() ?? '',
-    ],
-    expanded: [...expandedMatchKeys],
-    replay: [...matchReplayStep.entries()],
-  });
+  // 指纹含 replay 游标：整表重建（筛选/展开/rev）按当前步进画时间轴。
+  // 回放 tick / 单步走 applyMatchReplayDom 并 syncMatchesReplayFp，避免步进把整表标 dirty。
+  const fp = matchesContentFp();
   if (fp === lastMatchesFp) return;
   // 笔记编辑中：跳过整表重建，保住焦点/光标与未保存草稿；fp 不落盘，blur 保存后兜底补渲染
   if (matchNoteEditing()) return;
   lastMatchesFp = fp;
+  lastMatchesBaseFp = contentFp(matchesBaseFpInput());
   // 重建会瞬时清空整表使 #content 滚动位置钳到 0：重建前后保持（P2-15a）
   preserveScrollTop(host.$('#content'), renderMatchesContent);
   host.reconcileMainCardPop();
@@ -1460,9 +1643,13 @@ function renderMatchesContent(): void {
     const tr = document.createElement('tr');
     tr.className = 'match-row';
     tr.dataset.matchKey = recordKey;
+    tr.tabIndex = 0;
+    tr.setAttribute('role', 'button');
+    const expanded = expandedMatchKeys.has(recordKey);
+    tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     const hasNote = !!(m.note && m.note.trim()); // matchRowHasNote
     if (hasNote) tr.classList.add('has-note');
-    if (expandedMatchKeys.has(recordKey)) tr.classList.add('expanded');
+    if (expanded) tr.classList.add('expanded');
 
     const isBg = isBattlegroundsMatch(m);
     const resultText =
@@ -1503,10 +1690,24 @@ function renderMatchesContent(): void {
       tr.append(td);
     });
 
-    tr.addEventListener('click', () => {
-      if (expandedMatchKeys.has(recordKey)) expandedMatchKeys.delete(recordKey);
-      else expandedMatchKeys.add(recordKey);
+    const toggleExpand = () => {
+      if (expandedMatchKeys.has(recordKey)) {
+        expandedMatchKeys.delete(recordKey);
+        if (matchReplayPlayKey === recordKey) stopMatchReplayPlay();
+      } else {
+        expandedMatchKeys.add(recordKey);
+      }
       renderMatches();
+    };
+    tr.addEventListener('click', toggleExpand);
+    tr.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const tgt = e.target;
+      if (tgt instanceof HTMLElement && tgt !== tr && tgt.closest('button, a, input, textarea, select')) {
+        return;
+      }
+      e.preventDefault();
+      toggleExpand();
     });
     body.append(tr);
 
@@ -1618,6 +1819,15 @@ export function bindMatchesEvents(): void {
     void refreshMatchSummary();
     host.syncActionButtons();
   };
+  document.querySelectorAll<HTMLButtonElement>('.nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.tab === 'matches') return;
+      const key = matchReplayPlayKey;
+      if (!key) return;
+      stopMatchReplayPlay();
+      applyMatchReplayDom(key);
+    });
+  });
   for (const id of [
     '#match-filter-mode',
     '#match-filter-class',
@@ -1644,10 +1854,8 @@ export function bindMatchesEvents(): void {
     const recordKey = matchReplayFocus || [...matchReplayStep.keys()].at(-1);
     if (!recordKey || !matchReplayStep.has(recordKey)) return;
     const cur = matchReplayStep.get(recordKey) ?? 0;
-    matchReplayStep.set(recordKey, e.key === 'ArrowLeft' ? Math.max(0, cur - 1) : cur + 1);
+    setMatchReplayStep(recordKey, e.key === 'ArrowLeft' ? cur - 1 : cur + 1);
     e.preventDefault();
-    lastMatchesFp = '';
-    renderMatches();
   });
   const oppInput = host.$('#match-filter-opp') as HTMLInputElement | null;
   if (oppInput) {

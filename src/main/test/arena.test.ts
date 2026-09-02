@@ -5,7 +5,7 @@ import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ArenaStore, MAX_ARENA_RUNS, arenaFlushOk, arenaHeroDisplayName, arenaMatchesOf, arenaModeDidChange, arenaModeFromGameType, arenaModeKnown, arenaModeShouldApplyOnMatch, arenaPickDisplayName, arenaPickMaxCopies, arenaRunHeroClass, arenaRunListExtras, arenaRunNextStartTs, arenaRunPickRows, arenaRunRefCards, arenaRunsNewestFirst, arenaRunWindowRecord, arenaStatsModeField, clampArenaPicksByCopyLimits, collapseArenaLegendaryBrowsePrefix, isArenaMatchGameType, sortArenaRunsChronologically } from '../arenaStore';
-import { ArenaLogParser, ArenaEvent, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEndsRun, arenaOfferUiDrafting, arenaEventIs, arenaShouldFlushContainsOnEvent } from '../hs/arenaLog';
+import { ArenaLogParser, ArenaEvent, ARENA_CONTAINS_SETTLE_MS, arenaDraftModeEndsRun, arenaOfferUiDrafting, arenaEventIs, arenaShouldFlushContainsOnEvent, parseHearthstoneSessionDirStartMs } from '../hs/arenaLog';
 
 const L = (s: string) => `D 12:34:56.0000000 ${s}`;
 
@@ -1084,8 +1084,16 @@ test('arenaRunListExtras：有云表才带 statsMode；空参考榜仍下发', (
 /** 带指定时间前缀的日志行（区别于文件头常量 L 的固定 12:34:56） */
 const LT = (time: string, s: string) => `D ${time} ${s}`;
 
-test('ArenaLogParser: catchup 锚到 Arena.log mtime；跨午夜回卷；时间单调不回退（P1-5）', (t) => {
-  // 造一个真实会话目录：Arena.log 的 mtime 是 2026-08-11 00:30（刚过午夜）
+test('parseHearthstoneSessionDirStartMs：完整目录名与非法值', () => {
+  assert.equal(
+    parseHearthstoneSessionDirStartMs('D:/Logs/Hearthstone_2026_08_10_20_00_00'),
+    new Date(2026, 7, 10, 20, 0, 0).getTime(),
+  );
+  assert.equal(parseHearthstoneSessionDirStartMs('D:/Logs/random'), 0);
+});
+
+test('ArenaLogParser: catchup 用会话起始前向推进；跨午夜回卷；时间单调不回退（P1-5）', (t) => {
+  // 会话 8/10 20:00 开打，Arena.log mtime 是 8/11 00:30；日期必须跟会话起始走，不能被 mtime 压扁
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-ts-Hearthstone_2026_08_10_20_00_00-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const logFile = path.join(dir, 'Arena.log');
@@ -1098,18 +1106,61 @@ test('ArenaLogParser: catchup 锚到 Arena.log mtime；跨午夜回卷；时间�
   parser.onEvent = (ev) => events.push(ev);
   parser.reset(dir);
 
-  // 23:59 的行应归到锚点前一天（2026-08-10），00:05 的行归到锚点当天（08-11）
+  // 23:59 的行应归到会话起始日（2026-08-10），00:05 显著回退 → 跨日到 08-11
   parser.handleLine(LT('23:59:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 7'), true);
   parser.handleLine(LT('00:05:00.0000000', 'Client chooses: 火球术 (CS2_029)'), true);
   assert.equal(events.length, 2);
   assert.equal(events[0].ts, new Date(2026, 7, 10, 23, 59, 0).getTime(), '跨午夜回卷：23:59 归前一天');
-  assert.equal(events[1].ts, new Date(2026, 7, 11, 0, 5, 0).getTime(), '00:05 归锚点当天');
+  assert.equal(events[1].ts, new Date(2026, 7, 11, 0, 5, 0).getTime(), '00:05 归次日');
   assert.ok(events[0].ts! < events[1].ts!, '文件行序即时间序');
 
-  // 单调防御：折叠错误导致的时间回退被钳到上一事件时间，不得回退
+  // 同日 12:00 继续前进，不得被单调钳制成 00:05
   parser.handleLine(LT('12:00:00.0000000', 'Client chooses: 乙牌 (EX1_116)'), true);
-  const third = events[2].ts!;
-  assert.ok(third >= events[1].ts!, '异常折叠不得让事件时间回退（W/L 窗口防串轮）');
+  assert.equal(events[2].ts, new Date(2026, 7, 11, 12, 0, 0).getTime());
+  assert.ok(events[2].ts! >= events[1].ts!, '异常折叠不得让事件时间回退（W/L 窗口防串轮）');
+});
+
+test('ArenaLogParser: catchup 跨两日累计推进，不被 lastTs 压扁（P1-5）', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-twoday-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sessionDir = path.join(root, 'Hearthstone_2026_08_10_20_00_00');
+  fs.mkdirSync(sessionDir);
+  fs.writeFileSync(path.join(sessionDir, 'Arena.log'), 'placeholder\n');
+
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(sessionDir);
+
+  parser.handleLine(LT('21:00:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 1'), true);
+  parser.handleLine(LT('23:30:00.0000000', 'Client chooses: 甲 (CS2_029)'), true);
+  parser.handleLine(LT('00:30:00.0000000', 'Client chooses: 乙 (EX1_116)'), true);
+  parser.handleLine(LT('23:50:00.0000000', 'Client chooses: 丙 (NEW1_019)'), true);
+  parser.handleLine(LT('01:10:00.0000000', 'SetDraftMode - IN_REWARDS'), true);
+
+  assert.equal(events[0].ts, new Date(2026, 7, 10, 21, 0, 0).getTime());
+  assert.equal(events[1].ts, new Date(2026, 7, 10, 23, 30, 0).getTime());
+  assert.equal(events[2].ts, new Date(2026, 7, 11, 0, 30, 0).getTime(), '第一夜跨日');
+  assert.equal(events[3].ts, new Date(2026, 7, 11, 23, 50, 0).getTime());
+  assert.equal(events[4].ts, new Date(2026, 7, 12, 1, 10, 0).getTime(), '第二夜跨日不得压扁到 23:50');
+});
+
+test('ArenaLogParser: 目录名解析失败时 catchup 回退 mtime 午夜回卷', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-mtime-only-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const logFile = path.join(dir, 'Arena.log');
+  fs.writeFileSync(logFile, 'placeholder\n');
+  const mtime = new Date(2026, 7, 11, 0, 30, 0);
+  fs.utimesSync(logFile, mtime, mtime);
+
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(dir);
+  parser.handleLine(LT('23:59:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 2'), true);
+  parser.handleLine(LT('00:05:00.0000000', 'Client chooses: 火球术 (CS2_029)'), true);
+  assert.equal(events[0].ts, new Date(2026, 7, 10, 23, 59, 0).getTime());
+  assert.equal(events[1].ts, new Date(2026, 7, 11, 0, 5, 0).getTime());
 });
 
 test('ArenaLogParser: 无 Arena.log 时锚回退会话目录名日期；无锚 catchup 不出 ts（P1-5）', (t) => {

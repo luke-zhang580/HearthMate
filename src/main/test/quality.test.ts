@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { CardsDb } from '../cards';
-import { MAX_QUALITY_ENTRIES, QUALITY_FILE_VERSION, QualityStore } from '../quality';
+import { MAX_QUALITY_ENTRIES, QUALITY_FILE_VERSION, QUALITY_PERSIST_MAX_RETRIES, QualityStore } from '../quality';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 
@@ -189,16 +190,61 @@ test('QualityStore: 旧 per-deck 格式迁移为全局档案，同卡冲突取�
   assert.equal(again.get('id:whatever')!['2044'], 2);
 });
 
-test('QualityStore: 未知更高版本从空档案开始，且未学习前不覆盖原文件', () => {
+test('QualityStore: 未知更高版本从空档案开始，且学习后也不覆盖原文件', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-future-'));
   const file = path.join(dir, 'quality.json');
   const futureJson = JSON.stringify({ version: 99, global: { '1001': 3 }, extra: true });
   fs.writeFileSync(file, futureJson, 'utf8');
 
-  const store = new QualityStore(file);
+  const store = new QualityStore(file, { persistDebounceMs: 0 });
   assert.equal(store.get('code:any'), undefined);
   store.flush(); // 未标脏：不得用空档案覆盖未来格式文件
   assert.equal(fs.readFileSync(file, 'utf8'), futureJson);
+  // 学到品质会标脏，但 futureVersion 生命周期内禁止写盘
+  assert.equal(store.set('code:any', 2044, 2), true);
+  assert.equal(store.get('code:any')!['2044'], 2);
+  store.flush();
+  store.dispose();
+  assert.equal(fs.readFileSync(file, 'utf8'), futureJson);
+});
+
+test('QualityStore: 写失败保留 dirty 并有限退避重试，最终 warn 一次', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-writefail-'));
+  const file = path.join(dir, 'quality.json');
+  const store = new QualityStore(file, { persistDebounceMs: 0 });
+  const mutableFs = fsDefault as unknown as { writeFileSync: typeof fs.writeFileSync };
+  const originalWrite = mutableFs.writeFileSync;
+  let writeAttempts = 0;
+  mutableFs.writeFileSync = ((target: fs.PathLike, ...args: unknown[]) => {
+    if (String(target).startsWith(dir)) {
+      writeAttempts += 1;
+      const err = new Error('EACCES') as NodeJS.ErrnoException;
+      err.code = 'EACCES';
+      throw err;
+    }
+    return (originalWrite as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.writeFileSync;
+  const warns: unknown[][] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args);
+  };
+  try {
+    assert.equal(QUALITY_PERSIST_MAX_RETRIES, 3);
+    assert.equal(store.set('deck:a', 1, 1), true);
+    assert.equal(store.get('deck:a')!['1'], 1);
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(writeAttempts, QUALITY_PERSIST_MAX_RETRIES);
+    assert.equal(warns.length, 1);
+    assert.match(String(warns[0][0]), /\[quality\] persist failed/);
+    store.flush();
+    store.dispose();
+    assert.equal(warns.length, 1, '最终失败只 warn 一次');
+    assert.equal(fs.existsSync(file), false);
+  } finally {
+    console.warn = originalWarn;
+    mutableFs.writeFileSync = originalWrite;
+  }
 });
 
 test('QualityStore: 超过 MAX_QUALITY_ENTRIES 全局条目时淘汰最旧 dbfId', () => {
@@ -210,4 +256,33 @@ test('QualityStore: 超过 MAX_QUALITY_ENTRIES 全局条目时淘汰最旧 dbfId
   assert.equal(view['1'], undefined, '最旧条目被滚动淘汰');
   assert.equal(view['2'], 1);
   assert.equal(view[String(MAX_QUALITY_ENTRIES + 1)], 1);
+});
+
+test('QualityStore: 瞬时读失败后仍可内存学习，但 flush/dispose 不覆盖原档案', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-loadfail-'));
+  const file = path.join(dir, 'quality.json');
+  const original = JSON.stringify({ version: QUALITY_FILE_VERSION, global: { '1001': 3 } });
+  fs.writeFileSync(file, original, 'utf8');
+  const mutableFs = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
+  const originalRead = mutableFs.readFileSync;
+  mutableFs.readFileSync = ((target: fs.PathLike, ...args: unknown[]) => {
+    if (String(target) === file) {
+      const err = new Error('busy') as NodeJS.ErrnoException;
+      err.code = 'EBUSY';
+      throw err;
+    }
+    return (originalRead as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  let store: QualityStore;
+  try {
+    store = new QualityStore(file, { persistDebounceMs: 0 });
+  } finally {
+    mutableFs.readFileSync = originalRead;
+  }
+  assert.equal(store.get('deck:a'), undefined);
+  assert.equal(store.set('deck:a', 2044, 2), true);
+  assert.equal(store.get('deck:a')!['2044'], 2);
+  store.flush();
+  store.dispose();
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
 });

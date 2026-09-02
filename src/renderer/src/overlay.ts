@@ -236,6 +236,7 @@ initOverlayBg({
 
 function renderOverlayFrame(): void {
   if (!state) return;
+  document.documentElement.lang = state.lang;
   const s = state.settings;
   document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
 

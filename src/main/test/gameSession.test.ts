@@ -40,6 +40,8 @@ test('emptyConstructedSession：每次换新 Map，且含 pendingOverflowed', ()
   assert.ok(a.weaponAtk instanceof Map);
   assert.ok(a.entityCost instanceof Map);
   assert.ok(a.mySecretCards instanceof Map);
+  assert.ok(a.reconnectOppHandReplay instanceof Map);
+  assert.ok(a.oppKnownSecrets instanceof Map);
   assert.equal(a.myMinionsDiedThisTurn, 0);
   assert.equal(a.oppCardsDrawnThisTurn, 0);
 });

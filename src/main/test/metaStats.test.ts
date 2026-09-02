@@ -314,3 +314,20 @@ test('metaStatsOrNull / metaStatsSampleFlag：空库不下发', () => {
   assert.equal(metaStatsSampleFlag(true, true), false);
   assert.equal(metaStatsSampleFlag(false, false), false);
 });
+
+test('sanitize/merge：保留 N-only 低样本束，merge 后 wrN/wrReliable 可见', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-nonly-'));
+  const file = writeMeta(dir, 'meta.json', {
+    LOCAL: { wr: 50, wrN: 80, wrReliable: true },
+  });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  db.mergeExternal({
+    TINY: { wrN: 12, wrReliable: false },
+    LOCAL: { wrN: 999, wrReliable: false },
+  });
+  assert.deepEqual(db.get('TINY'), { wrN: 12, wrReliable: false });
+  assert.equal(db.get('LOCAL')?.wr, 50, '本地百分比不得被孤立 N 束覆盖');
+  assert.equal(db.get('LOCAL')?.wrN, 80);
+  assert.equal(db.get('LOCAL')?.wrReliable, true);
+});

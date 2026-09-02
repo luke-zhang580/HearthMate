@@ -20,7 +20,48 @@ type MatchWalOp =
   | { op: 'append'; rec: MatchRecord }
   | { op: 'note'; key: string; note: string }
   | { op: 'note'; ts: number; note: string }
+  | { op: 'sidecar'; key: string; bgRating?: number; rank?: NonNullable<MatchRecord['rank']> }
   | { op: 'checkpoint'; snapshotHash: string };
+
+/** 启动 catchup 时侧车尚未就绪；只补最近结束、且缺分数的对局 */
+export const SIDECAR_ENRICH_MAX_AGE_MS = 10 * 60 * 1000;
+export const SIDECAR_ENRICH_PENDING_CAP = 20;
+
+export type SidecarEnrichKind = 'bg' | 'ladder';
+
+export type PendingSidecarEnrichment = {
+  key: string;
+  kind: SidecarEnrichKind;
+  formatType?: string;
+};
+
+/** 结束不足 10 分钟且对应分数缺失才登记，避免把整份历史塞进补写队列 */
+export function shouldEnqueueSidecarEnrichment(opts: {
+  endedAt: number;
+  now: number;
+  kind: SidecarEnrichKind;
+  bgRating?: number;
+  rank?: MatchRecord['rank'];
+}): boolean {
+  if (!Number.isFinite(opts.endedAt) || !Number.isFinite(opts.now)) return false;
+  const age = opts.now - opts.endedAt;
+  if (age < 0 || age >= SIDECAR_ENRICH_MAX_AGE_MS) return false;
+  if (opts.kind === 'bg') {
+    return !(typeof opts.bgRating === 'number' && Number.isFinite(opts.bgRating) && opts.bgRating > 0);
+  }
+  return opts.rank == null;
+}
+
+/** 同 id 不重复；超出上限丢最旧，防进程内无限膨胀 */
+export function enqueuePendingSidecarEnrichment<T extends { key: string }>(
+  list: readonly T[],
+  item: T,
+  cap = SIDECAR_ENRICH_PENDING_CAP,
+): T[] {
+  if (list.some((row) => row.key === item.key)) return [...list];
+  const next = list.concat(item);
+  return next.length > cap ? next.slice(-cap) : next;
+}
 
 function cleanString(value: unknown, max = 10_000): string | undefined {
   return typeof value === 'string' ? value.slice(0, max) : undefined;
@@ -404,18 +445,14 @@ export class MatchStore {
     return this.records;
   }
 
-  /** 清空全部对局记录（含 WAL）；返回删除条数。 */
+  /** 清空全部对局记录（含 WAL）；写盘失败抛错且内存不变。返回删除条数。 */
   clearAll(): number {
     const n = this.records.length;
+    writeJsonAtomic(this.file, [], 1);
+    writeFileAtomic(this.walFile, '');
     this.records = [];
     this.snapshotLoadFailed = false;
     this.walOps = 0;
-    try {
-      writeJsonAtomic(this.file, [], 1);
-      writeFileAtomic(this.walFile, '');
-    } catch {
-      /* 磁盘失败仍保持内存清空，避免 UI 继续展示旧记录 */
-    }
     return n;
   }
 
@@ -650,6 +687,36 @@ export class MatchStore {
     return true;
   }
 
+  /**
+   * 只补写缺失的侧车分数（bgRating / rank）；已有值不覆盖。
+   * WAL 口径与 setNote 相同：先追加再改内存，超阈值 compact。
+   */
+  patchMissingSidecar(
+    key: string,
+    patch: { bgRating?: number; rank?: MatchRecord['rank'] },
+  ): boolean {
+    const rec = this.records.find((record) => recordMatchesKey(record, key));
+    if (!rec) return false;
+    const nextBg =
+      typeof patch.bgRating === 'number' && Number.isFinite(patch.bgRating)
+        ? Math.max(0, Math.min(30_000, Math.floor(patch.bgRating)))
+        : undefined;
+    const nextRank = sanitizeMatchRank(patch.rank);
+    const writeBg = nextBg != null && rec.bgRating == null;
+    const writeRank = nextRank != null && rec.rank == null;
+    if (!writeBg && !writeRank) return false;
+    this.appendWal({
+      op: 'sidecar',
+      key: matchRecordKey(rec),
+      ...(writeBg ? { bgRating: nextBg } : {}),
+      ...(writeRank ? { rank: nextRank } : {}),
+    });
+    if (writeBg) rec.bgRating = nextBg;
+    if (writeRank) rec.rank = nextRank;
+    if (this.walOps >= MAX_WAL_OPS) this.compact();
+    return true;
+  }
+
   private appendWal(op: MatchWalOp): void {
     fs.mkdirSync(path.dirname(this.walFile), { recursive: true });
     const fd = fs.openSync(this.walFile, 'a');
@@ -708,6 +775,25 @@ export class MatchStore {
         } else {
           invalidTail = true;
         }
+      } else if (candidate.op === 'sidecar' && typeof candidate.key === 'string' && candidate.key) {
+        const bgRating =
+          typeof candidate.bgRating === 'number' && Number.isFinite(candidate.bgRating)
+            ? Math.max(0, Math.min(30_000, Math.floor(candidate.bgRating)))
+            : undefined;
+        const rank = sanitizeMatchRank(candidate.rank);
+        if (bgRating == null && !rank) {
+          invalidTail = true;
+        } else {
+          parsed.push({
+            line,
+            op: {
+              op: 'sidecar',
+              key: candidate.key,
+              ...(bgRating != null ? { bgRating } : {}),
+              ...(rank ? { rank } : {}),
+            },
+          });
+        }
       } else if (
         candidate.op === 'checkpoint' &&
         typeof candidate.snapshotHash === 'string' &&
@@ -750,6 +836,12 @@ export class MatchStore {
         const key = 'key' in op ? op.key : `ts:${op.ts}`;
         const rec = this.records.find((record) => recordMatchesKey(record, key));
         if (rec) rec.note = op.note;
+      } else if (op.op === 'sidecar') {
+        const rec = this.records.find((record) => recordMatchesKey(record, op.key));
+        if (rec) {
+          if (op.bgRating != null && rec.bgRating == null) rec.bgRating = op.bgRating;
+          if (op.rank && rec.rank == null) rec.rank = op.rank;
+        }
       }
       if (op.op !== 'checkpoint') this.walOps++;
     }

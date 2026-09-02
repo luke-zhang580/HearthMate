@@ -152,7 +152,70 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
 /**
  * 内容指纹直接用共享 contentFp（默认稳定哨兵 fp:err，不再令面板每帧 dirty 空转）。
  * IPC 连续 'state' 合并成一帧一次 render，始终以最新 state 为准（共享 rAF 合并基建）。
+ *
+ * DeckStructureMustCover：renderDeckPanel 及其 section 实际读取、且必须触发整建的字段清单。
+ * coverDeckStructure 锁死漏项（切片可多字段）；思考时间 / 英雄血量 / 计数器走 overlay.ts 原位 patch，不进本清单。
  */
+type DeckStructureMustCover = {
+  lang: string;
+  solo: string | null;
+  deck: {
+    name: string;
+    unknownCount: number;
+    runes: DeckVM['runes'] | null;
+    drawOddsUnreliable: boolean | null;
+    sideboards: DeckVM['sideboards'];
+    createdCards: DeckVM['createdCards'];
+    mulliganHand: NonNullable<DeckVM['mulliganHand']> | null;
+    hand: NonNullable<DeckVM['hand']> | null;
+    secrets: NonNullable<DeckVM['secrets']> | null;
+    cards: unknown;
+    hasDrawStats: boolean;
+    record: NonNullable<DeckVM['record']> | null;
+  } | null;
+  game: {
+    inGame: boolean;
+    turn: number;
+    myTurn: boolean;
+    gameType: GameVM['gameType'];
+    formatType: GameVM['formatType'];
+    coinPlay: GameVM['coinPlay'];
+    myClass: GameVM['myClass'];
+    result: GameVM['result'];
+    turnStartedAt: GameVM['turnStartedAt'];
+    matchStartedAt: GameVM['matchStartedAt'];
+    unsupportedMode: GameVM['unsupportedMode'];
+    pendingOverflow: boolean;
+  };
+  secrets: SecretVM | null;
+  /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
+  secretsKnown: NonNullable<SecretVM['known']> | null;
+  preview: boolean;
+  effects: EffectVM[] | null;
+  gameChangers: GameChangerVM[] | null;
+  session: SessionRecapVM | null;
+  board: BoardMinionVM[] | null;
+  grave: { mine: GraveCardVM[] | null; pools: GravePoolsVM | null } | null;
+  discover: DiscoverVM | null;
+  showDiscover: boolean;
+  showTimer: boolean;
+  showSecrets: boolean;
+  showOpponentPanel: boolean;
+  showEffects: boolean;
+  showPlayOrder: boolean;
+  showGrave: boolean;
+  overlayFold: Record<string, boolean>;
+  metaSample: boolean;
+  metaSources: unknown;
+  cloudConstructed: NonNullable<AppState['cloud']>['constructed'] | null;
+  graveCollapsed: boolean;
+  drawCollapsed: boolean;
+  meta: unknown;
+};
+
+function coverDeckStructure<T extends DeckStructureMustCover>(slice: T): T {
+  return slice;
+}
 
 function deckStructureSlice(): unknown {
   const s = liveState()!;
@@ -172,9 +235,12 @@ function deckStructureSlice(): unknown {
   if (st.showEffects && s.gameChangers?.mine)
     for (const e of s.gameChangers.mine) ids.push(e.cardId);
   const secretsOnDeck = st.showSecrets && !st.showOpponentPanel;
-  if (secretsOnDeck && s.secrets) for (const c of s.secrets.candidates) ids.push(c.cardId);
+  if (secretsOnDeck && s.secrets) {
+    for (const c of s.secrets.candidates) ids.push(c.cardId);
+    for (const c of s.secrets.known ?? []) ids.push(c.cardId);
+  }
 
-  return {
+  return coverDeckStructure({
     lang: s.lang,
     solo: ui.soloPanel,
     deck: deck
@@ -201,7 +267,6 @@ function deckStructureSlice(): unknown {
           ]),
           // 抽牌概率区块显隐是结构性的（区块内数值变化由原位 patch 整块换新）
           hasDrawStats: !!(s.game.inGame && deck.totalRemaining > 0 && !deck.drawOddsUnreliable),
-          pendingOverflow: !!s.game.pendingOverflow,
           record: deck.record ?? null,
         }
       : null,
@@ -210,17 +275,26 @@ function deckStructureSlice(): unknown {
       turn: s.game.turn,
       myTurn: s.game.myTurn,
       gameType: s.game.gameType,
+      formatType: s.game.formatType,
+      coinPlay: s.game.coinPlay,
       myClass: s.game.myClass,
       result: s.game.result,
       turnStartedAt: s.game.turnStartedAt,
+      matchStartedAt: s.game.matchStartedAt,
+      unsupportedMode: s.game.unsupportedMode,
+      pendingOverflow: !!s.game.pendingOverflow,
     },
     secrets: secretsOnDeck ? s.secrets : null,
+    secretsKnown: secretsOnDeck ? (s.secrets?.known ?? null) : null,
     preview: st.overlayPreview,
     effects: st.showEffects ? (s.effects?.mine ?? null) : null,
     gameChangers: st.showEffects ? (s.gameChangers?.mine ?? null) : null,
     session: st.showSession ? (s.session ?? null) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
     grave: st.showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
+    // 发现区块：整段显隐 + 卡序 / 展示字段（sourceName、wr、inArenaPool）；不回退 metaStats
+    discover: st.showDiscover ? (s.discover ?? null) : null,
+    showDiscover: st.showDiscover,
     showTimer: st.showTimer,
     showSecrets: st.showSecrets,
     showOpponentPanel: st.showOpponentPanel,
@@ -234,7 +308,7 @@ function deckStructureSlice(): unknown {
     graveCollapsed: ui.graveMineCollapsed,
     drawCollapsed: drawStatsCollapsed,
     meta: ui.metaForIds(ids),
-  };
+  });
 }
 
 /** 卡组面板数值指纹切片：行序由结构指纹锁定，remaining 按下标对应 */
@@ -286,6 +360,7 @@ function oppContentSlice(): unknown {
     inGame: s.game.inGame,
     gameType: s.game.gameType,
     secrets: st.showSecrets ? s.secrets : null,
+    secretsKnown: st.showSecrets ? (s.secrets?.known ?? null) : null,
     preview: st.overlayPreview,
     effects: st.showEffects ? (s.effects?.opp ?? null) : null,
     gameChangers: st.showEffects ? (s.gameChangers?.opp ?? null) : null,
@@ -302,6 +377,7 @@ function oppContentSlice(): unknown {
     graveCollapsed: ui.graveOppCollapsed,
     overlayFold: { ...ui.overlayFold },
     archStat: archStat ?? null,
+    cloudConstructed: s.cloud?.constructed ?? null,
   };
 }
 
@@ -1146,7 +1222,11 @@ export function renderHandMarks(): boolean {
       chipsHost.append(chip);
     });
     const handle = document.getElementById('hand-marks-handle');
-    if (handle) handle.title = tOr('overlay.dragHandle', '');
+    if (handle) {
+      const label = tOr('overlay.dragHandle', 'Drag hand-arc hints');
+      handle.title = label;
+      handle.setAttribute('aria-label', label);
+    }
     lastFp.hand = fp;
   }
   // Firestone widget：宽=游戏高、高=0.1×高、水平居中（handMarksArcSize）

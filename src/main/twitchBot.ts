@@ -53,6 +53,10 @@ export function parseIrcLine(line: string): IrcParseResult {
 
 const COOLDOWN_MS = 10_000;
 const RECONNECT_MS = 30_000;
+/** TLS 建连超时：半连接时 destroy 并走重连 */
+export const TWITCH_TLS_TIMEOUT_MS = 10_000;
+/** IRC 登录超时：等 001 + 目标频道 JOIN，超时 destroy 并走重连 */
+export const TWITCH_LOGIN_TIMEOUT_MS = 15_000;
 /** 无换行的异常 IRC 流量上限，防止 buf 无限膨胀 */
 export const MAX_IRC_BUF = 64 * 1024;
 const HOST = 'irc.chat.twitch.tv';
@@ -140,6 +144,15 @@ export class TwitchBot {
   private nick = '';
   private wantRun = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private tlsTimer: ReturnType<typeof setTimeout> | null = null;
+  private loginTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 测试可缩短 / 替换；生产走真实 tls.connect */
+  private tlsTimeoutMs = TWITCH_TLS_TIMEOUT_MS;
+  private loginTimeoutMs = TWITCH_LOGIN_TIMEOUT_MS;
+  private tlsConnectFn = tls.connect.bind(tls) as (
+    options: tls.ConnectionOptions,
+    secureConnectListener?: () => void,
+  ) => tls.TLSSocket;
   private lastReplyAt = new Map<'deck' | 'wr', number>();
   private _connected = false;
   private authenticated = false;
@@ -210,8 +223,20 @@ export class TwitchBot {
     }
   }
 
+  private clearHandshakeTimers(): void {
+    if (this.tlsTimer) {
+      clearTimeout(this.tlsTimer);
+      this.tlsTimer = null;
+    }
+    if (this.loginTimer) {
+      clearTimeout(this.loginTimer);
+      this.loginTimer = null;
+    }
+  }
+
   /** 移除监听并销毁，避免旧 socket 的 close 误清新连接 */
   private teardownSocket(): void {
+    this.clearHandshakeTimers();
     const sock = this.socket;
     this.socket = null;
     if (!sock) return;
@@ -224,6 +249,7 @@ export class TwitchBot {
   }
 
   private setConnected(v: boolean): void {
+    if (v) this.clearHandshakeTimers();
     if (this._connected === v) return;
     this._connected = v;
     try {
@@ -233,13 +259,42 @@ export class TwitchBot {
     }
   }
 
+  private armTlsTimer(sock: tls.TLSSocket): void {
+    if (this.tlsTimer) clearTimeout(this.tlsTimer);
+    this.tlsTimer = setTimeout(() => {
+      this.tlsTimer = null;
+      if (this.socket !== sock) return;
+      console.warn('[twitch] tls connect timeout');
+      this.teardownSocket();
+      this.scheduleReconnect();
+    }, this.tlsTimeoutMs);
+    this.tlsTimer.unref?.();
+  }
+
+  private armLoginTimer(sock: tls.TLSSocket): void {
+    if (this.loginTimer) clearTimeout(this.loginTimer);
+    this.loginTimer = setTimeout(() => {
+      this.loginTimer = null;
+      if (this.socket !== sock || this._connected) return;
+      console.warn('[twitch] irc login timeout');
+      this.teardownSocket();
+      this.scheduleReconnect();
+    }, this.loginTimeoutMs);
+    this.loginTimer.unref?.();
+  }
+
   private connect(): void {
     if (!this.wantRun) return;
     try {
       this.teardownSocket();
       this.authenticated = false;
-      const sock = tls.connect({ host: HOST, port: PORT, servername: HOST }, () => {
+      const sock = this.tlsConnectFn({ host: HOST, port: PORT, servername: HOST }, () => {
         if (this.socket !== sock) return;
+        if (this.tlsTimer) {
+          clearTimeout(this.tlsTimer);
+          this.tlsTimer = null;
+        }
+        this.armLoginTimer(sock);
         try {
           // oauth 已由 normalizeOauthToken 统一为 oauth:xxx 形式
           sock.write(`PASS ${this.oauth}\r\n`);
@@ -252,6 +307,7 @@ export class TwitchBot {
       });
       this.socket = sock;
       this.buf = '';
+      this.armTlsTimer(sock);
       sock.setEncoding('utf8');
       sock.on('data', (chunk: string) => {
         if (this.socket !== sock) return;
@@ -263,6 +319,7 @@ export class TwitchBot {
       });
       sock.on('close', () => {
         if (this.socket !== sock) return;
+        this.clearHandshakeTimers();
         this.socket = null;
         this.authenticated = false;
         this.setConnected(false);
@@ -327,6 +384,7 @@ export class TwitchBot {
       console.warn('[twitch] login failed:', parsed.message);
       this.authFailed = true;
       this.authenticated = false;
+      this.clearHandshakeTimers();
       this.setConnected(false);
       return;
     }

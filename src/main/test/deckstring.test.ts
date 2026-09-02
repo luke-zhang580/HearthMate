@@ -172,6 +172,27 @@ test('clipboardDeckIfChanged：新卡组码才通知，当前码也可从分享�
   assert.deepEqual(clipboardDeckIfChanged(SAMPLE, 'old', shareCurrent), { lastText: SAMPLE });
 });
 
+test('count=3 备牌 encode→decode 往返按 (count, card, owner)', () => {
+  const def = {
+    format: 2,
+    heroes: [7],
+    cards: [[1001, 1] as [number, number]],
+    sideboards: [{ card: 2002, owner: 3003, count: 3 }],
+  };
+  const encoded = encodeDeckstring(def);
+  const round = decodeDeckstring(encoded);
+  assert.deepEqual(round.sideboards, [{ card: 2002, owner: 3003, count: 3 }]);
+  assert.equal(encodeDeckstring(round), encoded);
+
+  // 权威序 (count, card, owner)：手写 varint 流应能解出同一备牌。
+  const bytes = [
+    0x00, 1, 2, 1, 7, 1, ...varint(1001), 0, 0, 1, 0, 0, 1, ...varint(3), ...varint(2002),
+    ...varint(3003),
+  ];
+  const fromBlizzard = decodeDeckstring(b64(bytes));
+  assert.deepEqual(fromBlizzard.sideboards, [{ card: 2002, owner: 3003, count: 3 }]);
+});
+
 test('preferredDeckstring：抽出码优先，否则 trim', () => {
   assert.equal(preferredDeckstring(`### deck\n${SAMPLE}`), SAMPLE);
   assert.equal(preferredDeckstring('  not-a-code  '), 'not-a-code');

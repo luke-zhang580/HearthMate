@@ -1,5 +1,6 @@
 import type { SimMinion } from './bgSim';
 import { isBgSimProSupportedAnomaly } from './bgSimPro';
+import { isBgTribeRaceInt, MAX_VALID_TRIBES, racesToValidTribes } from './bgTribes';
 
 /** simulate-bg-battle 上限：防渲染进程用超大 iterations/board 打满主进程 CPU */
 export const MAX_SIM_ITERATIONS = 5000;
@@ -76,6 +77,49 @@ export function simBasicFallbackAllowed(anomalies: readonly string[]): boolean {
   return anomalies.length === 0;
 }
 
+/** 随从附魔 cardId 上限：防 IPC 撑大；与采集侧 8 条对齐 */
+export const MAX_SIM_ENCHANTS = 8;
+
+/**
+ * 重摆 IPC 的 validTribes：只放行战棋部落 Race 正整数，截断到 10。
+ * 空/非法 → undefined（未知，不传空数组；引擎空数组与「全落」同义，但调用方应保持缺省）。
+ */
+export function sanitizeSimValidTribes(v: unknown): number[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of v.slice(0, MAX_VALID_TRIBES)) {
+    const n = typeof item === 'number' ? item : typeof item === 'string' ? Number(item) : NaN;
+    if (!isBgTribeRaceInt(n) || n <= 0 || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+  }
+  return out.length ? out.sort((a, b) => a - b) : undefined;
+}
+
+/**
+ * 渲染层可能传 BACON_SUBSET 字符串（availableRaces）而非 Race 整型。
+ * 映射失败或空集合 → undefined。
+ */
+export function sanitizeSimAvailableRaces(v: unknown): number[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return racesToValidTribes(
+    v.filter((id): id is string => typeof id === 'string' && !!id).map((id) => id.slice(0, 32)),
+  );
+}
+
+/** 附魔 cardId 列表：每条 ≤64 字符、最多 8 条；非法/空 → undefined */
+export function sanitizeSimEnchantCardIds(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  for (const item of v.slice(0, MAX_SIM_ENCHANTS)) {
+    if (typeof item !== 'string' || !item) continue;
+    out.push(item.slice(0, 64));
+    if (out.length >= MAX_SIM_ENCHANTS) break;
+  }
+  return out.length ? out : undefined;
+}
+
 /** 阵容净化：截断到 7 只、字段重建（有限数值 + 布尔），拒绝 NaN/Infinity/超长 cardId */
 export function sanitizeSimBoard(input: unknown): SimMinion[] {
   if (!Array.isArray(input)) return [];
@@ -93,6 +137,8 @@ export function sanitizeSimBoard(input: unknown): SimMinion[] {
     }
     if (src.cost !== undefined) m.cost = clampSimNum(src.cost, 0, 100, 1);
     if (src.techLevel !== undefined) m.techLevel = clampSimNum(src.techLevel, 1, 7, 1);
+    const enchants = sanitizeSimEnchantCardIds(src.enchantCardIds);
+    if (enchants) m.enchantCardIds = enchants;
     out.push(m);
   }
   return out;
@@ -112,6 +158,11 @@ export interface SanitizedSimBattle {
   numberOfPlayersAlive?: number;
   /** 白名单内的本局异常（净化后）；见 sanitizeSimAnomalies */
   anomalies: string[];
+  /**
+   * 本局可用部落 Race 整型；缺省=未知（不传空数组）。
+   * 优先 validTribes 数值，否则从 availableRaces 字符串映射。
+   */
+  validTribes?: number[];
   searchBest: boolean;
 }
 
@@ -131,6 +182,7 @@ export function parseSimBattlePayload(raw: unknown): SanitizedSimBattle {
     currentTurn: sanitizeSimPositiveInt(src.currentTurn, 100),
     numberOfPlayersAlive: sanitizeSimPositiveInt(src.numberOfPlayersAlive, 8),
     anomalies: sanitizeSimAnomalies(src.anomalies),
+    validTribes: sanitizeSimValidTribes(src.validTribes) ?? sanitizeSimAvailableRaces(src.availableRaces),
     searchBest: src.searchBest === true,
   };
 }
@@ -177,6 +229,7 @@ export function boardCardToSimMinion(c: {
   techLevel?: number;
   cleave?: boolean;
   megaWindfury?: boolean;
+  enchantCardIds?: string[];
 }): SimMinion {
   return {
     cardId: c.cardId,
@@ -192,6 +245,7 @@ export function boardCardToSimMinion(c: {
     techLevel: c.techLevel,
     cleave: c.cleave,
     megaWindfury: c.megaWindfury,
+    enchantCardIds: c.enchantCardIds,
   };
 }
 

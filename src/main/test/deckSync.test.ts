@@ -318,6 +318,49 @@ test('重连 FULL_ENTITY 对已在库的变形牌幂等，不重复增加生成�
   assert.equal(tracker.deckVM()!.createdCards.find((card) => card.cardId === 'NEW'), undefined);
 });
 
+test('合成快照 CREATED→DECK 身份可见的原始牌不得记入 createdCards', () => {
+  const firstDbf = decodeDeckstring(SAMPLE).cards[0]![0];
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'ORIG', dbfId: firstDbf, name: '原始牌', cost: 1, type: 'MINION', collectible: true },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedDecks([D('Finding Game With Deck:'), D('### 合成原始牌'), D('# Deck ID: 83'), D(SAMPLE)]);
+  tracker.feedPower(minimalGameHeader(), false);
+  const initial = tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.remaining;
+  const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
+
+  tracker.resetSession();
+  tracker.feedPower(reconnectHeader(), true);
+  onPower({
+    type: 'zone',
+    entityId: 401,
+    cardId: 'ORIG',
+    from: 'CREATED',
+    to: 'DECK',
+    controller: 1,
+    fromController: 1,
+    duringMulligan: false,
+    setupPhase: false,
+    premium: 0,
+    synthesizedSnapshot: true,
+  });
+  assert.equal(
+    tracker.deckVM()!.createdCards.find((card) => card.cardId === 'ORIG'),
+    undefined,
+    '无 creator 的合成 CREATED→DECK 不得记作获得牌',
+  );
+  assert.equal(
+    tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.remaining,
+    initial,
+    '原始牌 remaining 不得被合成快照改写',
+  );
+  const origins = (
+    tracker as unknown as { debugSessions: () => { cs: { myDeckOrigin: Map<number, string> } } }
+  ).debugSessions().cs.myDeckOrigin;
+  assert.equal(origins.get(401), 'ORIG');
+});
+
 test('resetSession 不清 lastQueued.seq，但不把上一会话排队卡组绑到当前卡组', () => {
   const tracker = makeTracker();
   tracker.feedDecks([D('Finding Game With Deck:'), D('### 上一局'), D('# Deck ID: 9'), D(SAMPLE)]);

@@ -23,7 +23,16 @@ import * as path from 'node:path';
 export const SECRET_PLACEHOLDER = '••••••';
 
 /** set-setting 白名单：AppSettings 全键 → 校验类别（Record 保证键增删时编译期报错） */
-export type SettingKind = 'lang' | 'bool' | 'num' | 'str' | 'pos' | 'size' | 'bounds' | 'counterModes';
+export type SettingKind =
+  | 'lang'
+  | 'bool'
+  | 'num'
+  | 'str'
+  | 'pos'
+  | 'size'
+  | 'bounds'
+  | 'counterModes'
+  | 'version';
 
 export const SETTING_SCHEMA = {
   lang: 'lang',
@@ -91,6 +100,7 @@ export const SETTING_SCHEMA = {
   streamerMaskAlways: 'bool',
   overlayPosStreamerMask: 'pos',
   overlayPosStreamerMaskBg: 'pos',
+  settingsVersion: 'version',
 } as const satisfies Record<keyof AppSettings, SettingKind>;
 
 export const MAX_SETTING_STR_LEN = 4096;
@@ -221,6 +231,17 @@ function sanitizeSettings(raw: unknown, dropSecretPlaceholders: boolean): Partia
       }
       case 'counterModes':
         v = sanitizeCounterModes(value);
+        break;
+      case 'version':
+        // 磁盘接受正整数版本；IPC 补丁一律丢弃，防止渲染进程改写迁移水位。
+        v =
+          !dropSecretPlaceholders &&
+          typeof value === 'number' &&
+          Number.isInteger(value) &&
+          value >= 1 &&
+          value <= MAX_SETTING_NUM
+            ? value
+            : undefined;
         break;
     }
     if (v === undefined) continue;

@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   BACKUP_USER_DATA_FILES,
+  HISTORY_WIPED_FLAG,
   backupDestDir,
   backupDirStamp,
   backupStagingDir,
@@ -15,8 +16,11 @@ import {
   backupIpcFailed,
   backupIpcOk,
   BACKUP_MANIFEST_NOTE,
+  ensureHistoryWipedAfterRestore,
+  historyWipedMarkerBody,
   relatedCardsJsonPaths,
   firestonePackJsonPaths,
+  restoreUserDataFiles,
   userDataFile,
   userThenBundledJson,
   writeFileAtomic,
@@ -229,10 +233,11 @@ test('writeFileAtomic: rename 重试耗尽时抛错、保留旧目标且清理�
   }
 });
 
-test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WAL 与 token', () => {
+test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WAL、token 与清洗标记', () => {
   assert.equal(backupDirStamp('2026-08-15T06:10:00.123Z'), '2026-08-15T06-10-00-123Z');
   assert.equal(BACKUP_USER_DATA_FILES.includes('matches.json.wal'), true);
   assert.equal(BACKUP_USER_DATA_FILES.includes('http-overlay.token'), true);
+  assert.equal(BACKUP_USER_DATA_FILES.includes(HISTORY_WIPED_FLAG), true);
   assert.equal((BACKUP_USER_DATA_FILES as readonly string[]).includes('package.json'), false);
 });
 
@@ -310,4 +315,118 @@ test('backupIpcCanceled / backupIpcOk / backupIpcFailed', () => {
     path: 'D:\\bak',
   });
   assert.deepEqual(backupIpcFailed(), { ok: false, copied: [], error: 'write' });
+});
+
+function mockPersistentReadFail(file: string): () => void {
+  const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
+  const original = mutableFs.readFileSync;
+  mutableFs.readFileSync = ((target, ...args) => {
+    if (String(target) === file) {
+      const error = new Error('persistent EBUSY') as NodeJS.ErrnoException;
+      error.code = 'EBUSY';
+      throw error;
+    }
+    return (original as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  return () => {
+    mutableFs.readFileSync = original;
+  };
+}
+
+test('readJsonObjectSafe: I/O 读失败回调 onReadError 且保留原文件（不改名为 corrupt）', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'quality.json');
+  const original = JSON.stringify({ version: 2, global: { '1001': 3 } });
+  fs.writeFileSync(file, original);
+  const restore = mockPersistentReadFail(file);
+  const errors: unknown[] = [];
+  try {
+    assert.deepEqual(
+      readJsonObjectSafe(file, { empty: true }, (error) => {
+        errors.push(error);
+      }),
+      { empty: true },
+    );
+  } finally {
+    restore();
+  }
+  assert.equal(errors.length, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.corrupt-')),
+    false,
+  );
+});
+
+test('readJsonObjectSafe: JSON 损坏不触发 onReadError（走 .corrupt 备份）', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'bad-obj.json');
+  fs.writeFileSync(file, '{not-json');
+  let called = 0;
+  assert.deepEqual(
+    readJsonObjectSafe(file, { d: 1 }, () => {
+      called++;
+    }),
+    { d: 1 },
+  );
+  assert.equal(called, 0);
+  assert.equal(fs.readdirSync(dir).filter((n) => n.startsWith('bad-obj.json.corrupt-')).length, 1);
+});
+
+test('备份→恢复到空目录：旧版备份无标记时恢复逻辑写入 history-wiped-v1', () => {
+  const src = tmpDir();
+  const bak = tmpDir();
+  const dest = tmpDir();
+  fs.writeFileSync(path.join(src, 'matches.json'), '[{"ts":1}]');
+  const copied = backupCopyUserDataFiles(BACKUP_USER_DATA_FILES, src, bak, {
+    exists: (p) => fs.existsSync(p),
+    copy: (a, b) => fs.copyFileSync(a, b),
+  });
+  assert.deepEqual(copied, ['matches.json']);
+  assert.equal(fs.existsSync(path.join(bak, HISTORY_WIPED_FLAG)), false);
+
+  const nowMs = 1_700_000_000_000;
+  const restored = restoreUserDataFiles(
+    BACKUP_USER_DATA_FILES,
+    bak,
+    dest,
+    {
+      exists: (p) => fs.existsSync(p),
+      copy: (a, b) => fs.copyFileSync(a, b),
+      write: (p, data) => fs.writeFileSync(p, data),
+    },
+    nowMs,
+  );
+  assert.deepEqual(restored, ['matches.json']);
+  assert.equal(fs.readFileSync(path.join(dest, 'matches.json'), 'utf8'), '[{"ts":1}]');
+  const flag = path.join(dest, HISTORY_WIPED_FLAG);
+  assert.equal(fs.readFileSync(flag, 'utf8'), historyWipedMarkerBody(nowMs));
+  assert.match(fs.readFileSync(flag, 'utf8'), /restored/);
+});
+
+test('ensureHistoryWipedAfterRestore：目标已有标记则不覆盖', () => {
+  const dest = tmpDir();
+  const flag = path.join(dest, HISTORY_WIPED_FLAG);
+  fs.writeFileSync(flag, 'already\n');
+  assert.equal(
+    ensureHistoryWipedAfterRestore(
+      dest,
+      {
+        exists: (p) => fs.existsSync(p),
+        write: (p, data) => fs.writeFileSync(p, data),
+      },
+      99,
+    ),
+    false,
+  );
+  assert.equal(fs.readFileSync(flag, 'utf8'), 'already\n');
+});
+
+test('mainIpcHandlers：恢复防护写标记；deck-lib 变更错误原样回传（源码锁）', () => {
+  const repoRoot = path.join(__dirname, '..', '..', '..');
+  const src = fs.readFileSync(path.join(repoRoot, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
+  assert.match(src, /applyRestoreHistoryWipedGuard/);
+  assert.match(src, /ensureHistoryWipedAfterRestore/);
+  assert.match(src, /handleIpc\('deck-lib-update'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
+  assert.match(src, /handleIpc\('deck-lib-delete'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
 });

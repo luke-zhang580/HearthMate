@@ -108,6 +108,7 @@ import {
   decryptSecretFromDisk,
   syncHttpOverlay,
   syncMemoryReader,
+  rememberPendingSidecarEnrichment,
 } from './mainIntegrations';
 import {
   initMainShell,
@@ -139,7 +140,8 @@ import {
   findLocalFirestone,
 } from './firestoneExtract';
 import { loadFirestonePack } from './firestonePack';
-import { MatchStore } from './stats';
+import { ARENA_REPAIR_FLAG, repairArenaStoreFromLogs, shouldRepairArenaFromLogs } from './arenaRepair';
+import { MatchStore, matchRecordKey, shouldEnqueueSidecarEnrichment } from './stats';
 import {
   formatMaskOpponentN,
   maskOpponentNames,
@@ -149,6 +151,7 @@ import {
   pickHsInstallDir,
   hsInstallCandidates,
   hsPathIfKnown,
+  resolveHsLogsDir,
   hsProcessAllowsAction,
   hsProcessCheckAllowed,
   hsProcessErrorShouldAnnounce,
@@ -307,7 +310,18 @@ function noteSmokeRendererReady(contents: WebContents): void {
 }
 
 function resolveHsDir(): string {
-  return pickHsInstallDir(hsInstallCandidates(appCtx.settings.all.hsPath), (p) => fs.existsSync(p));
+  const settingsPath = appCtx.settings.all.hsPath;
+  const now = Date.now();
+  if (
+    hsDirCache &&
+    hsDirCache.settingsPath === settingsPath &&
+    now - hsDirCache.at < HS_DIR_CACHE_MS
+  ) {
+    return hsDirCache.dir;
+  }
+  const dir = pickHsInstallDir(hsInstallCandidates(settingsPath), (p) => fs.existsSync(p));
+  hsDirCache = { settingsPath, dir, at: now };
+  return dir;
 }
 
 function rematchHistory(oppName: string): { wins: number; losses: number } | undefined {
@@ -352,12 +366,25 @@ function streamerMaskLabels(): {
   };
 }
 
+const HS_DIR_CACHE_MS = 5000;
+let cachedAppVersion: string | undefined;
+let hsDirCache: { settingsPath: string; dir: string; at: number } | null = null;
+let deckRecordMemo: {
+  key: string;
+  record: { w: number; l: number; rate: number } | undefined;
+} | null = null;
+
 function withDeckRecord(deck: DeckVM | null): DeckVM | null {
   if (!deck?.code) return deck;
+  const key = `${deck.code}\0${appCtx.matchesRevision}`;
+  if (deckRecordMemo?.key === key) {
+    return deckRecordMemo.record ? { ...deck, record: deckRecordMemo.record } : deck;
+  }
   const recs = appCtx.matches.list().filter((m) => matchesShareDeckList(m.deckCode, deck.code));
   const wl = matchWlOf(recs);
-  if (!wl.total) return deck;
-  return { ...deck, record: { w: wl.w, l: wl.l, rate: wl.rate } };
+  const record = wl.total ? { w: wl.w, l: wl.l, rate: wl.rate } : undefined;
+  deckRecordMemo = { key, record };
+  return record ? { ...deck, record } : deck;
 }
 
 function buildState(): AppState {
@@ -446,11 +473,14 @@ function buildState(): AppState {
       logConfigChanged: appCtx.logConfigChanged,
       logConfigError: appCtx.logConfigError,
       updateAvailable: appCtx.updateAvailable,
+      updateCheckError: appCtx.updateCheckError,
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
       obsConnected: whenEnabled(
         appCtx.settings.all.obsEnabled,
         obsClientConnected(appCtx.obsClient?.isConnected),
       ),
+      // OBS 认证熔断（错密码/缺密码）：已停重连，状态页据此提示用户检查密码
+      obsAuthError: whenEnabled(appCtx.settings.all.obsEnabled, appCtx.obsClient?.authErrorI18nKey),
       // 他人已在 OBS 录像（本端不认领不打断，P3-28）：仅提示位，未启用 OBS 时缺省
       obsForeignRecording: whenEnabled(
         appCtx.settings.all.obsEnabled,
@@ -618,8 +648,12 @@ function maybeFlashTurn(): void {
 }
 
 function readAppVersion(): string {
+  if (cachedAppVersion !== undefined) return cachedAppVersion;
   try {
-    return readPackageVersion(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'));
+    cachedAppVersion = readPackageVersion(
+      fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'),
+    );
+    return cachedAppVersion;
   } catch {
     return '0.0.0';
   }
@@ -796,6 +830,21 @@ function onAppReady(): void {
   } catch (err) {
     console.warn('[history] wipe failed', err instanceof Error ? err.message : err);
   }
+  // 一次性历史修复：旧版多次 catchup / 礼包传说重复叠坏的 picks。
+  // 实时权威牌集仍走内存 m_slots，不再整份 Arena.log 重放——与这里不冲突。
+  try {
+    const repairFlag = userDataFile(userData, ARENA_REPAIR_FLAG);
+    const logsRoot = resolveHsLogsDir(undefined, resolveHsDir(), (p) => fs.existsSync(p));
+    if (shouldRepairArenaFromLogs({ flagExists: fs.existsSync(repairFlag), logsRoot })) {
+      const files = repairArenaStoreFromLogs(appCtx.arenaStore, logsRoot);
+      appCtx.arenaStore.clampAllPicks();
+      appCtx.arenaStore.flush();
+      fs.writeFileSync(repairFlag, `${Date.now()}\nfiles=${files}\n`);
+      if (files) appCtx.arenaRevision++;
+    }
+  } catch (err) {
+    console.warn('[arena] repair failed', err instanceof Error ? err.message : err);
+  }
   appCtx.arenaParser = new ArenaLogParser();
   const cancelArenaContainsTimer = () => {
     appCtx.arenaContainsGeneration++;
@@ -874,7 +923,7 @@ function onAppReady(): void {
   // 本地 meta 表现：用户目录优先，内置模板兜底（cards 为空则功能隐藏）
   appCtx.metaStats = new MetaStatsDb();
   appCtx.metaStats.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'meta-stats.json'));
-  // Firestone 公开统计（默认关闭；缓存目录 cloud-cache）
+  // Firestone 公开统计（默认开启；缓存目录 cloud-cache）
   // 端点模板：内置默认 + 用户覆盖文件（cloud-endpoints.json，逐字段校验非法回退）。
   // 上游改路径时用户可热修而不必等版本更新（P2-20b）。
   const fromPack = cloudEndpointsFromFirestonePack(appCtx.firestonePack);
@@ -924,6 +973,22 @@ function onAppReady(): void {
       if (medal) m = { ...m, rank: medal };
     }
     appCtx.matches.appendUnique(m);
+    const enrichKind = m.gameType?.startsWith('GT_BATTLEGROUNDS') ? 'bg' : 'ladder';
+    if (
+      shouldEnqueueSidecarEnrichment({
+        endedAt: m.ts,
+        now: Date.now(),
+        kind: enrichKind,
+        bgRating: m.bgRating,
+        rank: m.rank,
+      })
+    ) {
+      rememberPendingSidecarEnrichment({
+        key: matchRecordKey(m),
+        kind: enrichKind,
+        formatType: m.formatType,
+      });
+    }
     appCtx.matchesRevision++;
     // 竞技场 W/L 来自全历史战绩；同模式的后续比赛也必须让页面重新取数。
     appCtx.arenaRevision++;
@@ -962,6 +1027,10 @@ function onAppReady(): void {
     appCtx.arenaStore.finishContains();
     // 传入会话目录：竞技场解析器据此锚定日志时间（Arena.log mtime / 目录名日期），P1-5
     appCtx.arenaParser.reset(dir);
+    broadcast();
+  });
+  appCtx.watcher.on('session-detached', () => {
+    appCtx.tracker.detachSession();
     broadcast();
   });
   appCtx.watcher.on('decks-lines', (lines: string[]) => appCtx.tracker.feedDecks(lines));
@@ -1006,7 +1075,8 @@ function onAppReady(): void {
   const locale = CardsDb.localeOf(appCtx.settings.all.lang);
   if (cardsLoadOnReady(SMOKE, appCtx.cardsDb.hasCache(locale))) {
     void appCtx.cardsDb.load(locale).then(() => {
-      // 权威牌集改走内存 m_slots；不再用整份 Arena.log 重放灌回错误历史记牌
+      // 权威牌集改走内存 m_slots；实时路径不再整份 Arena.log 重放。
+      // 启动一次性历史修复见上方 arena-repaired-v1，与此不冲突。
       appCtx.arenaStore.setRarityOf((id) => appCtx.cardsDb.get(id)?.rarity);
       if (appCtx.arenaStore.clampAllPicks()) appCtx.arenaRevision++;
       broadcast();

@@ -19,6 +19,8 @@ const IDLE_POLL_MS = 1800;
 const IDLE_AFTER_MS = 8000;
 /** 会话目录列表缓存时长（文件 stat 不受此限制） */
 const DIR_CACHE_MS = 4000;
+/** 当前会话 Power.log 连续这么多 tick 无增长则强制失效目录缓存 */
+const DIR_CACHE_STALL_TICKS = 2;
 
 const CREATE_GAME_MARK = 'GameState.DebugPrintPower() - CREATE_GAME';
 /** 重连恢复锚点：GameEntity 定义行只出现在每局实体快照头部（无 CREATE_GAME 的续写日志） */
@@ -528,7 +530,10 @@ export class LogWatcher extends EventEmitter {
   private tails: Tail[] = [];
   private pollMs = ACTIVE_POLL_MS;
   private lastGrowthAt = 0;
-  private dirCache: { root: string; latest: string | null; at: number } | null = null;
+  private dirCache: { root: string; latest: string | null; at: number; rootMtime: number } | null = null;
+  private powerStillTicks = 0;
+  private lastSeenPowerSize = -1;
+  private nowMs: () => number;
   private powerCatchupPending = false;
   private decksCatchupPending = false;
   private loadingCatchupPending = false;
@@ -541,12 +546,15 @@ export class LogWatcher extends EventEmitter {
    * @param getHsDir 炉石安装目录（含 Logs）
    * @param isHsRunning 可选。返回 false 时降频；未提供或返回 true 时仅按日志静默降频。
    *                    保持可选以兼容既有 `new LogWatcher(getHsDir)` 测试。
+   * @param nowMs 可选墙钟（测试注入）；缺省 Date.now。
    */
   constructor(
     private getHsDir: () => string,
     private isHsRunning?: () => boolean,
+    nowMs?: () => number,
   ) {
     super();
+    this.nowMs = nowMs ?? Date.now;
   }
 
   start(): void {
@@ -562,7 +570,7 @@ export class LogWatcher extends EventEmitter {
   }
 
   private desiredPollMs(): number {
-    const now = Date.now();
+    const now = this.nowMs();
     // 刚有增长：即使进程检测滞后，也保持高频以免漏行
     if (this.lastGrowthAt > 0 && now - this.lastGrowthAt < IDLE_AFTER_MS) {
       return ACTIVE_POLL_MS;
@@ -592,26 +600,65 @@ export class LogWatcher extends EventEmitter {
     this.logsDir = undefined;
     this.dirCache = null;
     this.lastGrowthAt = 0;
+    this.resetPowerStall();
     this.powerCatchupPending = false;
     this.decksCatchupPending = false;
     this.loadingCatchupPending = false;
     this.arenaCatchupPending = false;
     this.pendingDecksLines = [];
     this.pendingDecksAnchor = 0;
-    if (hadSession) this.emit('status');
+    if (hadSession) {
+      this.emit('session-detached');
+      this.emit('status');
+    }
+  }
+
+  private resetPowerStall(): void {
+    this.powerStillTicks = 0;
+    this.lastSeenPowerSize = -1;
+  }
+
+  private logsRootMtime(logsRoot: string): number {
+    try {
+      return fs.statSync(logsRoot).mtimeMs;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** 当前会话 Power.log 无增长则累加 stall，供缓存期内决定是否强制 readdir */
+  private notePowerLogStill(sessionDir: string): void {
+    const powerFile = path.join(sessionDir, 'Power.log');
+    let size = -1;
+    try {
+      size = fs.statSync(powerFile).size;
+    } catch {
+      size = -1;
+    }
+    if (size === this.lastSeenPowerSize) this.powerStillTicks++;
+    else {
+      this.powerStillTicks = 0;
+      this.lastSeenPowerSize = size;
+    }
   }
 
   private latestSessionDir(logsRoot: string): string | null {
-    const now = Date.now();
-    // 已锁定会话后才缓存目录列表；尚未找到会话时每 tick 重扫，避免启动漏检
+    const now = this.nowMs();
+    // 已锁定会话后才缓存目录列表；尚未找到会话时每 tick 重扫，避免启动漏检。
+    // 缓存期内仍做轻量 Logs mtime 探测 + Power 静止 stall，避免漏切新局。
     if (
       this.currentDir &&
       this.dirCache &&
       this.dirCache.root === logsRoot &&
       now - this.dirCache.at < DIR_CACHE_MS
     ) {
-      return this.dirCache.latest;
+      const rootChanged = this.logsRootMtime(logsRoot) !== this.dirCache.rootMtime;
+      const stalled = this.powerStillTicks >= DIR_CACHE_STALL_TICKS;
+      if (!rootChanged && !stalled) return this.dirCache.latest;
     }
+    // 每次真实 readdir 后重置 stall：静止只触发一次强制扫描并重新计数，
+    // 否则日志一停（菜单/局间）stall 会闩住缓存旁路，退化成每 tick readdir。
+    this.powerStillTicks = 0;
     let dirs: string[];
     try {
       dirs = fs
@@ -619,11 +666,11 @@ export class LogWatcher extends EventEmitter {
         .filter((d) => d.startsWith('Hearthstone_'))
         .sort();
     } catch {
-      this.dirCache = { root: logsRoot, latest: null, at: now };
+      this.dirCache = { root: logsRoot, latest: null, at: now, rootMtime: this.logsRootMtime(logsRoot) };
       return null;
     }
     const latest = dirs.length === 0 ? null : path.join(logsRoot, dirs[dirs.length - 1]);
-    this.dirCache = { root: logsRoot, latest, at: now };
+    this.dirCache = { root: logsRoot, latest, at: now, rootMtime: this.logsRootMtime(logsRoot) };
     return latest;
   }
 
@@ -654,6 +701,7 @@ export class LogWatcher extends EventEmitter {
       this.detachSession();
       return;
     }
+    if (this.currentDir) this.notePowerLogStill(this.currentDir);
     const latest = this.latestSessionDir(logsRoot);
     if (!latest) {
       this.detachSession();
@@ -663,7 +711,8 @@ export class LogWatcher extends EventEmitter {
     if (latest !== this.currentDir) {
       this.currentDir = latest;
       this.logsDir = latest;
-      this.lastGrowthAt = Date.now();
+      this.lastGrowthAt = this.nowMs();
+      this.resetPowerStall();
       this.initSession(latest);
       return;
     }
@@ -705,7 +754,7 @@ export class LogWatcher extends EventEmitter {
     }
 
     if (powerTail.grew || decksTail.grew || loadingTail.grew || arenaTail.grew) {
-      this.lastGrowthAt = Date.now();
+      this.lastGrowthAt = this.nowMs();
     }
   }
 

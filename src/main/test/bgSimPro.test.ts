@@ -402,6 +402,39 @@ test('bgSimPro: buildBattleInfo 把 ctx.anomalies 填入 gameState.anomalies（�
   assert.deepEqual(buildBattleInfo(mine, opp, {}).gameState.anomalies, [], '无异常时保持空数组');
 });
 
+test('bgSimPro: buildBattleInfo 只在非空时写入 validTribes', () => {
+  const mine = [m({ cardId: 'A', atk: 1, health: 1 })];
+  const opp = [m({ cardId: 'B', atk: 1, health: 1 })];
+  const withTribes = buildBattleInfo(mine, opp, { validTribes: [14, 20] });
+  assert.deepEqual(withTribes.gameState.validTribes, [14, 20]);
+  assert.equal(
+    'validTribes' in buildBattleInfo(mine, opp, {}).gameState,
+    false,
+    '未知部落保持缺省，不写空数组',
+  );
+  assert.equal('validTribes' in buildBattleInfo(mine, opp, { validTribes: [] }).gameState, false);
+});
+
+test('bgSimPro: simMinionToBoardEntity 把 enchantCardIds 映射为 enchantments', () => {
+  const entity = simMinionToBoardEntity(
+    m({ cardId: 'A', atk: 1, health: 1, enchantCardIds: ['BG21_000e', 'BG31_176e'] }),
+    9,
+    true,
+  );
+  assert.deepEqual(
+    entity.enchantments,
+    [
+      { cardId: 'BG21_000e', timing: 1 },
+      { cardId: 'BG31_176e', timing: 2 },
+    ],
+  );
+  const info = buildBattleInfo(
+    [m({ cardId: 'A', atk: 1, health: 1, enchantCardIds: ['BG21_000e'] })],
+    [m({ cardId: 'B', atk: 1, health: 1 })],
+  );
+  assert.deepEqual(info.playerBoard.board[0].enchantments, [{ cardId: 'BG21_000e', timing: 1 }]);
+});
+
 test('bgSimPro: 异常白名单判定——名单内放行，名单外交由 tracker fail-close', () => {
   assert.ok(BG_SIM_PRO_SUPPORTED_ANOMALIES.size >= 9, '白名单是核实过的引擎分支集合');
   for (const id of BG_SIM_PRO_SUPPORTED_ANOMALIES) {

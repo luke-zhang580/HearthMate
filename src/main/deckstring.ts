@@ -157,9 +157,12 @@ export function decodeDeckstring(code: string): DeckDefinition {
       const s2 = readListLength(r);
       for (let i = 0; i < s2; i++) addSideboard(r.readVarint(), r.readVarint(), 2);
       const sn = readListLength(r);
+      // count>2 备牌字段序以暴雪反编译 ShareableDeck#Serialize_WriteSideBoardCards 为准：
+      // (count, card, owner)。Firestone 库 encode 写此序、decode 却按 (card,count,owner) 读，
+      // 自相矛盾；现实中 count>2 备牌暂不存在，无兼容包袱。
       for (let i = 0; i < sn; i++) {
-        const card = r.readVarint();
         const count = r.readVarint();
+        const card = r.readVarint();
         const owner = r.readVarint();
         addSideboard(card, owner, count);
       }
@@ -272,10 +275,11 @@ export function encodeDeckstring(def: DeckDefinition): string {
     }
     sbN.sort((a, b) => a.card - b.card || a.owner - b.owner);
     w.writeVarint(sbN.length);
+    // 与解码同序 (count, card, owner)，依据见 decode 备牌区注释。
     for (const row of sbN) {
+      w.writeVarint(row.count);
       w.writeVarint(row.card);
       w.writeVarint(row.owner);
-      w.writeVarint(row.count);
     }
   }
   return w.toBuffer().toString('base64');

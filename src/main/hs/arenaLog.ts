@@ -13,9 +13,9 @@
  *
  * 【事件时间戳 · P1-5】行内只有时间无日期，与 tracker.logTimestamp 同口径锚定：
  * - 实时行锚到当前墙钟 Date.now()（会话可跨日，会话初始 mtime 会逐渐过期）；
- * - catchup 重放锚到 reset(sessionDir) 时记录的 Arena.log mtime
- *   （回退：会话目录名中的日期取正午），保证重启后同一日志得到稳定日期；
- * - 候选时间 > 锚点 + 6h 视为前一天（跨午夜回卷，与 logWatcher 归并口径一致）；
+ * - catchup 重放优先用会话目录名 Hearthstone_YYYY_MM_DD_HH_MM_SS 的起始时刻作首行锚，
+ *   之后逐行前向推进：行内时间比上一行显著回退（>1h，防秒级乱序）视为跨日 +24h，可累计多日。
+ *   目录名解析失败才回退 Arena.log mtime（再退：目录名日期取正午）+ 单次午夜回卷；
  * - 另加单调防御：同一解析器生命周期内事件时间不回退（防多日 catchup 折叠回绕）。
  * 拿不到锚点/无时间前缀时事件不带 ts，由 ArenaStore 回退 Date.now()。
  */
@@ -81,6 +81,37 @@ const RE_DRAFT_MODE = /^SetDraftMode\s*-\s*(\S+)/;
 const RE_DRAFT_DECK_ID = /(?:Draft Deck ID|draft deck with ID)\s*[:=]?\s*([A-Za-z0-9_-]+)/i;
 /** 会话目录名中的日期（Hearthstone_YYYY_MM_DD_HH_MM_SS），锚点兜底 */
 const RE_SESSION_DIR_DATE = /(20\d{2})[_-](\d{2})[_-](\d{2})/;
+/** 完整会话起始：Hearthstone_YYYY_MM_DD_HH_MM_SS */
+const RE_SESSION_DIR_START =
+  /Hearthstone_(20\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})/;
+/** 行内时间比上一行回退超过该阈值才视为跨日，避免秒级乱序误加一天 */
+const CATCHUP_DAY_ROLLBACK_MS = 60 * 60 * 1000;
+
+/**
+ * 从会话目录名解析炉石启动时刻。完整 Hearthstone_YYYY_MM_DD_HH_MM_SS 优先；
+ * 只有日期时取当天 00:00（不作正午：正午当下一天 00:xx 会被误判成回退 +24h）。
+ * 解析失败返回 0。
+ */
+export function parseHearthstoneSessionDirStartMs(sessionDir: string): number {
+  const base = path.basename(path.normalize(sessionDir));
+  const full = RE_SESSION_DIR_START.exec(base);
+  if (full) {
+    const month = Number(full[2]);
+    const day = Number(full[3]);
+    const hour = Number(full[4]);
+    const minute = Number(full[5]);
+    const second = Number(full[6]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return 0;
+    if (hour > 23 || minute > 59 || second > 59) return 0;
+    return new Date(Number(full[1]), month - 1, day, hour, minute, second).getTime();
+  }
+  const date = RE_SESSION_DIR_DATE.exec(base);
+  if (!date) return 0;
+  const month = Number(date[2]);
+  const day = Number(date[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return 0;
+  return new Date(Number(date[1]), month - 1, day, 0, 0, 0).getTime();
+}
 
 function draftRunKey(line: string): string | undefined {
   const id = RE_DRAFT_DECK_ID.exec(line)?.[1];
@@ -103,6 +134,12 @@ export class ArenaLogParser {
   private lastChoose = '';
   /** catchup 重放的日期锚（Arena.log mtime / 目录名日期）；0 = 不可用 */
   private sessionAnchorMs = 0;
+  /** 会话目录名解析出的启动时刻；>0 时 catchup 走多日前向推进 */
+  private sessionStartMs = 0;
+  /** 前向推进的当日 00:00；0 = 尚未初始化 */
+  private catchupCursorDayMs = 0;
+  /** 上一行（或会话启动）的日内毫秒；-1 = 尚无参照 */
+  private catchupLastTodMs = -1;
   /** 单调防御：本解析器生命周期内已发出的最大事件时间 */
   private lastTs = 0;
   /** 当前行解析出的绝对时间；handleLine 每行重算，emit 附到事件上 */
@@ -126,32 +163,72 @@ export class ArenaLogParser {
     this.lastTs = 0;
     this.currentLineTs = undefined;
     this.sessionAnchorMs = 0;
+    this.sessionStartMs = 0;
+    this.catchupCursorDayMs = 0;
+    this.catchupLastTodMs = -1;
     if (!sessionDir) return;
+    this.sessionStartMs = parseHearthstoneSessionDirStartMs(sessionDir);
+    this.initCatchupCursorFromSessionStart();
     try {
       this.sessionAnchorMs = fs.statSync(path.join(sessionDir, 'Arena.log')).mtimeMs;
     } catch {
-      // Arena.log 尚不存在（本会话未进过竞技场）：目录名日期取正午兜底
-      const date = RE_SESSION_DIR_DATE.exec(path.basename(path.normalize(sessionDir)));
-      if (date) {
-        this.sessionAnchorMs = new Date(
-          Number(date[1]),
-          Number(date[2]) - 1,
-          Number(date[3]),
-          12,
-        ).getTime();
+      // Arena.log 尚不存在：目录名已写入 sessionStartMs 时走前向推进；
+      // 目录名也失败才用日期正午兜底旧 mtime 口径
+      if (!this.sessionStartMs) {
+        const date = RE_SESSION_DIR_DATE.exec(path.basename(path.normalize(sessionDir)));
+        if (date) {
+          this.sessionAnchorMs = new Date(
+            Number(date[1]),
+            Number(date[2]) - 1,
+            Number(date[3]),
+            12,
+          ).getTime();
+        }
       }
     }
+  }
+
+  private initCatchupCursorFromSessionStart(): void {
+    if (!this.sessionStartMs) {
+      this.catchupCursorDayMs = 0;
+      this.catchupLastTodMs = -1;
+      return;
+    }
+    const start = new Date(this.sessionStartMs);
+    this.catchupCursorDayMs = new Date(
+      start.getFullYear(),
+      start.getMonth(),
+      start.getDate(),
+    ).getTime();
+    this.catchupLastTodMs =
+      ((start.getHours() * 60 + start.getMinutes()) * 60 + start.getSeconds()) * 1000 +
+      start.getMilliseconds();
   }
 
   /** 行内时间 → 绝对 ms（口径见文件头注释）；不可得返回 undefined */
   private resolveLineTs(timePart: string | undefined, catchup: boolean): number | undefined {
     const time = RE_LINE_TIME.exec(timePart ?? '');
     if (!time) return undefined;
-    // 实时行必须锚到当前墙钟（会话可跨日）；catchup 才用会话锚保证重放日期稳定
+    const millis = Number(`0.${time[4] ?? '0'}`) * 1000;
+    const tod =
+      ((Number(time[1]) * 60 + Number(time[2])) * 60 + Number(time[3])) * 1000 + Math.floor(millis);
+
+    if (catchup && this.sessionStartMs && this.catchupCursorDayMs) {
+      // 行内时间比上一行（首行则比会话启动时刻）显著回退 → 跨日，可累计多日
+      if (this.catchupLastTodMs >= 0 && this.catchupLastTodMs - tod > CATCHUP_DAY_ROLLBACK_MS) {
+        this.catchupCursorDayMs += 24 * 60 * 60 * 1000;
+      }
+      this.catchupLastTodMs = tod;
+      let candidate = this.catchupCursorDayMs + tod;
+      if (candidate < this.lastTs) candidate = this.lastTs;
+      this.lastTs = candidate;
+      return candidate;
+    }
+
+    // 实时行必须锚到当前墙钟（会话可跨日）；catchup 且目录名失败才用 mtime 单次午夜回卷
     const anchor = catchup ? this.sessionAnchorMs : Date.now();
     if (!anchor) return undefined;
     const base = new Date(anchor);
-    const millis = Number(`0.${time[4] ?? '0'}`) * 1000;
     let candidate = new Date(
       base.getFullYear(),
       base.getMonth(),
@@ -163,8 +240,7 @@ export class ArenaLogParser {
     ).getTime();
     // 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天（跨午夜回卷）
     if (candidate > anchor + 6 * 60 * 60 * 1000) candidate -= 24 * 60 * 60 * 1000;
-    // 单调防御：文件内行序即时间序；折叠错误（如超 24h 会话）不得让事件回退，
-    // 否则 W/L 窗口会把对局绑去更早的轮次
+    // 单调防御：文件内行序即时间序；折叠错误不得让事件回退，否则 W/L 窗口串轮
     if (candidate < this.lastTs) candidate = this.lastTs;
     this.lastTs = candidate;
     return candidate;

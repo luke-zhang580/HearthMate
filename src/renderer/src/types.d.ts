@@ -313,7 +313,7 @@ interface AppSettings {
   httpOverlayEnabled: boolean;
   /** OBS 浏览器源监听端口（仅 127.0.0.1） */
   httpOverlayPort: number;
-  /** 联网拉取 Firestone 公开环境统计（默认关闭） */
+  /** 联网拉取 Firestone 公开环境统计（默认开启） */
   cloudStatsEnabled: boolean;
   constructedRank: 'legend-diamond' | 'legend';
   constructedTime: 'last-patch' | 'past-seven' | 'past-three';
@@ -323,7 +323,7 @@ interface AppSettings {
   arenaTimeSlice: 'last-patch' | 'current-season' | 'past-3' | 'past-7' | 'past-20';
   /**
    * 实验性只读内存侧车（unityspy 风格）。
-   * 只读进程内存、不注入、不修改游戏；默认关闭。
+   * 只读进程内存、不注入、不修改游戏；默认开启。
    */
   memoryReaderEnabled: boolean;
   /** 好友对战计入战绩（默认 true） */
@@ -336,6 +336,8 @@ interface AppSettings {
   overlayPosStreamerMask: { x: number; y: number };
   /** 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 未设 */
   overlayPosStreamerMaskBg: { x: number; y: number };
+  /** 磁盘 settings.json 版本；由主进程维护，界面不可写 */
+  settingsVersion: number;
 }
 
 interface SecretCardVM {
@@ -348,6 +350,8 @@ interface SecretCardVM {
 interface SecretVM {
   count: number;
   candidates: SecretCardVM[];
+  /** 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。 */
+  known?: { cardId: string; name: string; cost: number }[];
 }
 
 interface GraveCardVM {
@@ -586,6 +590,11 @@ interface BgBoardCardVM {
   techLevel?: number;
   cleave?: boolean;
   megaWindfury?: boolean;
+  /**
+   * 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。
+   * 来自 enchParent→enchCards；上限 8，供 pro 引擎 enchantments 建模。
+   */
+  enchantCardIds?: string[];
 }
 
 /** simulate-bg-battle IPC 的随从载荷（与主进程 SimMinion 契约一致） */
@@ -603,6 +612,7 @@ interface SimPayloadMinion {
   techLevel?: number;
   cleave?: boolean;
   megaWindfury?: boolean;
+  enchantCardIds?: string[];
 }
 
 /** 酒馆战棋：单次交手阵容快照 */
@@ -665,12 +675,16 @@ interface BgHeroVM {
   avgPlace?: number;
   /** Firestone 公开统计：前四率百分比 0–100（可选） */
   top4Pct?: number;
+  /** Firestone 公开统计：冠军率百分比 0–100（可选；缺 placementDistribution 时不设） */
+  top1Pct?: number;
   /** Firestone 公开统计样本量 */
   cloudN?: number;
   /** @deprecated 使用 avgPlace */
   cloudAvgPlace?: number;
   /** @deprecated 使用 top4Pct */
   cloudTop4?: number;
+  /** @deprecated 使用 top1Pct */
+  cloudTop1?: number;
 }
 
 /** 酒馆战棋面板；非战棋对局为 null */
@@ -1017,6 +1031,8 @@ interface AppState {
     logConfigError?: string;
     /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
     updateAvailable?: string;
+    /** 最近一次更新检查失败原因；成功后清掉 */
+    updateCheckError?: string;
     /** 更新源是否已配置（未配置时更新检查不可用） */
     updateSourceConfigured: boolean;
     /** OBS WebSocket 是否已连接 */
@@ -1026,6 +1042,8 @@ interface AppState {
      * 用户可能误以为在录——true 时 UI 应提示。未启用 OBS 时缺省。
      */
     obsForeignRecording?: boolean;
+    /** OBS 认证失败（缺密码/错密码）；设置变更后清掉 */
+    obsAuthError?: string;
     extraDeckWindowReady?: boolean;
     /** Twitch IRC 机器人是否已连接 */
     twitchConnected?: boolean;
@@ -1228,7 +1246,7 @@ interface MainApi {
   deckLibDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
   deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
-  openLogsDir(): Promise<{ ok: boolean }>;
+  openLogsDir(): Promise<{ ok: boolean; error?: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
@@ -1271,6 +1289,12 @@ interface OverlayApi {
     currentTurn?: number;
     numberOfPlayersAlive?: number;
     searchBest?: boolean;
+    /** 白名单内异常 cardId；非白名单局 UI 已挡重摆 */
+    anomalies?: string[];
+    /** 本局可用部落（BACON_SUBSET 字符串）；sanitize 映射为 Race 整型 */
+    availableRaces?: string[];
+    /** 已映射的 Race 整型；与 availableRaces 二选一，空/未知不传 */
+    validTribes?: number[];
   }): Promise<BgSimResultVM>;
 }
 

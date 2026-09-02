@@ -1,0 +1,91 @@
+/**
+ * settings.json 版本化迁移。
+ * 加载：按版本依次跑迁移函数，再交给 sanitize。
+ * 保存：由 SettingsStore 写入当前版本（未来版本文件不降级）。
+ */
+import { SETTING_SCHEMA } from './settingsSchema';
+
+/** 当前写入磁盘的版本。v1 = 历史无 settingsVersion 字段的文件。 */
+export const CURRENT_SETTINGS_VERSION = 2;
+export const LEGACY_SETTINGS_VERSION = 1;
+
+export type SettingsMigration = (raw: Record<string, unknown>) => Record<string, unknown>;
+
+/**
+ * fromVersion → 产出 fromVersion+1 的迁移函数。
+ * 升到 v3 时在此登记 2: migrateV2toV3（空位）。
+ */
+export const SETTINGS_MIGRATIONS: Record<number, SettingsMigration> = {
+  1: migrateV1toV2,
+};
+
+/**
+ * v1→v2：全量落盘无法区分「用户主动关」与「旧默认写入」，
+ * 一次性把云统计与内存侧车重置为新默认 true。
+ */
+export function migrateV1toV2(raw: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...raw,
+    cloudStatsEnabled: true,
+    memoryReaderEnabled: true,
+  };
+}
+
+export function readSettingsVersion(raw: Record<string, unknown>): number {
+  const v = raw.settingsVersion;
+  if (typeof v === 'number' && Number.isInteger(v) && v >= 1) return v;
+  // 键缺失 = 历史 v1 文件；键存在但格式非法（字符串/小数/负数=手改或损坏）
+  // 按当前版本处理：不跑带副作用的迁移（如 v1→v2 强制翻转开关），宁可少迁不误迁。
+  if (v === undefined) return LEGACY_SETTINGS_VERSION;
+  return CURRENT_SETTINGS_VERSION;
+}
+
+export function collectUnknownSettings(raw: Record<string, unknown>): Record<string, unknown> {
+  const leftover: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === 'settingsVersion') continue;
+    if (!Object.prototype.hasOwnProperty.call(SETTING_SCHEMA, key)) leftover[key] = value;
+  }
+  return leftover;
+}
+
+export interface SettingsMigrateResult {
+  data: Record<string, unknown>;
+  version: number;
+  /** 发生了迁移，调用方应回写磁盘 */
+  migrated: boolean;
+  /** 磁盘版本高于当前：不跑迁移、不降版本、保留未知键 */
+  future: boolean;
+  leftover: Record<string, unknown>;
+}
+
+export function migrateStoredSettings(raw: Record<string, unknown>): SettingsMigrateResult {
+  const version = readSettingsVersion(raw);
+  if (version > CURRENT_SETTINGS_VERSION) {
+    return {
+      data: { ...raw },
+      version,
+      migrated: false,
+      future: true,
+      leftover: collectUnknownSettings(raw),
+    };
+  }
+  let data = { ...raw };
+  let current = version;
+  while (current < CURRENT_SETTINGS_VERSION) {
+    const step = SETTINGS_MIGRATIONS[current];
+    if (!step) {
+      throw new Error(`settings migration missing: v${current} → v${current + 1}`);
+    }
+    data = step(data);
+    current += 1;
+  }
+  data.settingsVersion = CURRENT_SETTINGS_VERSION;
+  return {
+    data,
+    version: CURRENT_SETTINGS_VERSION,
+    migrated: version < CURRENT_SETTINGS_VERSION,
+    future: false,
+    leftover: {},
+  };
+}

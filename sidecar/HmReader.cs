@@ -236,6 +236,8 @@ internal static class ProcessFinder
         try { procs = Process.GetProcessesByName(ProcName); }
         catch { return false; }
         if (procs == null || procs.Length == 0) return false;
+        int firstPid = 0;
+        try { firstPid = procs[0].Id; } catch { }
 
         foreach (var p in procs)
         {
@@ -269,13 +271,8 @@ internal static class ProcessFinder
                 try { p.Dispose(); } catch { }
             }
         }
-        // 进程在但尚未加载 mono
-        try
-        {
-            pid = procs[0].Id;
-            foreach (var p in procs) try { p.Dispose(); } catch { }
-        }
-        catch { }
+        // 进程在但尚未加载 mono（pid 必须在 Dispose 之前捕获）
+        pid = firstPid;
         return false;
     }
 
@@ -444,11 +441,27 @@ internal static class MonoImage
         "SceneMgr", "NetCache", "NetCacheMedalInfo", "MedalInfo",
         "NetCacheBaconRatingInfo", "GameState",
         "DraftDisplay", "DraftManager", "ArenaDraftManager",
+        // TryReadShop：主进程 memoryReader.bgShop → buildState 注入战棋商店
+        "BaconBoard", "MinionShop", "TavernMinionBoard", "ShopBoard",
     };
 
     static bool WantFields(string name)
     {
         return name != null && FieldsWanted.Contains(name);
+    }
+
+    /// <summary>哈希链超限/成环警告：全进程限频，避免每桶刷屏。</summary>
+    static int _chainWarnTick;
+    const int ChainWarnCooldownMs = 30000;
+
+    static void WarnClassCacheChain()
+    {
+        int now = Environment.TickCount;
+        int elapsed = unchecked(now - _chainWarnTick);
+        if (_chainWarnTick != 0 && elapsed >= 0 && elapsed < ChainWarnCooldownMs) return;
+        _chainWarnTick = now;
+        try { Console.Error.WriteLine("HmReader: class-cache chain overflow, skip bucket"); }
+        catch { }
     }
 
     public static Dictionary<string, ClassInfo> LoadClasses(ProcMem mem, IntPtr image, MonoOffsets off)
@@ -462,12 +475,23 @@ internal static class MonoImage
             return byName;
         if (cacheSize == 0 || cacheSize > 100000 || table == IntPtr.Zero) return byName;
 
+        const int MaxNodesPerBucket = 10000;
+        var seen = new HashSet<long>();
         for (uint i = 0; i < cacheSize; i++)
         {
             IntPtr def;
             if (!mem.TryReadPtr(new IntPtr(table.ToInt64() + (long)i * ProcMem.PtrSize), out def)) continue;
+            seen.Clear();
+            int hops = 0;
             while (def != IntPtr.Zero)
             {
+                long key = def.ToInt64();
+                if (hops >= MaxNodesPerBucket || !seen.Add(key))
+                {
+                    WarnClassCacheChain();
+                    break;
+                }
+                hops++;
                 ClassInfo ci;
                 if (TryReadClass(mem, def, off, out ci) && WantFields(ci.Name))
                 {
@@ -839,6 +863,7 @@ internal static class HsArena
             if (gotDraft || gotUg || gotRedraft || undergroundActive.HasValue)
             {
                 miss = null;
+                // 牌集与模式标志拆开：仅旗标时返回 false，调用方仍可凭 out 输出 undergroundActive。
                 return gotDraft || gotUg || gotRedraft;
             }
             if (bits.Length > 0) bits.Append('|');
@@ -1865,12 +1890,16 @@ internal static class Snapshot
     static Dictionary<string, ClassInfo> _classCache;
     static IntPtr _classCacheImage;
     static int _classCachePid;
+    /// <summary>上次全量 LoadClasses 的 TickCount；非竞技场重扫退避用。</summary>
+    static int _classCacheTick;
+    const int ClassCacheRescanMinMs = 30000;
 
     static void ClearClassCache()
     {
         _classCache = null;
         _classCacheImage = IntPtr.Zero;
         _classCachePid = 0;
+        _classCacheTick = 0;
     }
 
     static bool HasArenaClass(Dictionary<string, ClassInfo> classes)
@@ -1900,17 +1929,22 @@ internal static class Snapshot
             && _classCache.ContainsKey("SceneMgr"))
         {
             // 首次扫表时常在 HUB：DraftDisplay 可能尚未进 Mono 类表，或 VTable 仍为 0。
-            // 有竞技场类则就地补 VTable；完全缺失则强制重扫，避免永久读不到三选一。
+            // 有竞技场类则就地补 VTable 并即时复用。
             if (HasArenaClass(_classCache))
             {
                 RefreshArenaVTables(mem, _classCache, used);
                 return _classCache;
             }
+            // 非竞技场：全量重扫加时间退避，避免每秒扫十万桶把 Unity 拖死。
+            int elapsed = unchecked(Environment.TickCount - _classCacheTick);
+            if (_classCacheTick != 0 && elapsed >= 0 && elapsed < ClassCacheRescanMinMs)
+                return _classCache;
         }
         var loaded = MonoImage.LoadClasses(mem, image, used);
         _classCache = loaded;
         _classCacheImage = image;
         _classCachePid = pid;
+        _classCacheTick = Environment.TickCount;
         RefreshArenaVTables(mem, loaded, used);
         return loaded;
     }
@@ -2126,7 +2160,7 @@ internal static class Snapshot
                                     AppendJsonString(sb, miss);
                                 }
                             }
-                            if (gotChoices || gotDecks)
+                            if (gotChoices || gotDecks || ugActive.HasValue)
                             {
                                 hasCriticalData = true;
                                 sb.Append(",\"arenaDraft\":{");

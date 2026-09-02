@@ -27,10 +27,14 @@ import {
   extraPanelTitleFallback,
   extraPanelTitleKey,
   extraWindowsShouldClose,
+  extraWindowsShouldOpen,
   extraPanelBoundsSettingKey,
   EXTRA_PANELS,
   type ExtraPanel,
   fullscreenOverlayShouldShow,
+  attachLostWindowWatchers,
+  lostWindowRebuildAllowed,
+  LostWindowRebuildGate,
   hasActiveTimer,
   hideOverlayWhenHsExited,
   isDevToolsToggleKey,
@@ -111,6 +115,17 @@ export let overlayIgnoring = true;
 export let hsBoundsCheckInFlight = false;
 export let hsWindowCenter: { x: number; y: number } | null = null;
 
+/** 我方主动 destroy 悬浮层（主窗关闭 / 退出）时置位，避免 closed 再建 */
+let overlayOwnedClose = false;
+const overlayRebuildGate = new LostWindowRebuildGate();
+/** 我方正在 destroy 的独立面板（退出 / 崩溃清理），避免误标成用户关闭 */
+const extraOwnedClosing = new Set<ExtraPanel>();
+const extraUserClosing = new Set<ExtraPanel>();
+/** 渲染进程崩溃：closed 到达时必须再建，不能当成 owned 吞掉 */
+const extraCrashPending = new Set<ExtraPanel>();
+const extraRebuildPending = new Set<ExtraPanel>();
+const extraRebuildGate = new LostWindowRebuildGate();
+
 export function initMainWindows(next: MainWindowsHooks): void {
   hooks = next;
 }
@@ -146,17 +161,125 @@ export function applyWindowVisibility(win: BrowserWindow, shouldShow: boolean): 
   else if (windowVisibilityShouldHide(action)) win.hide();
 }
 
+function fullscreenOverlayWanted(): boolean {
+  return fullscreenOverlayShouldShow({
+    extraWindows: h().settings().extraWindows,
+    streamerMode: h().settings().streamerMode,
+    overlayShouldShow: overlayShouldShow(),
+  });
+}
+
+function scheduleOverlayRebuild(): void {
+  if (
+    !lostWindowRebuildAllowed({
+      isQuitting: h().isQuitting(),
+      ownedClose: false,
+      userClosed: false,
+      shouldBeVisible: fullscreenOverlayWanted(),
+    })
+  ) {
+    return;
+  }
+  const accepted = overlayRebuildGate.request(() => {
+    if (h().isQuitting()) return;
+    if (windowIsOpen(overlayWin)) return;
+    if (
+      !lostWindowRebuildAllowed({
+        isQuitting: h().isQuitting(),
+        ownedClose: false,
+        userClosed: false,
+        shouldBeVisible: fullscreenOverlayWanted(),
+      })
+    ) {
+      return;
+    }
+    try {
+      createOverlayWindow();
+      if (windowIsOpen(overlayWin)) {
+        applyWindowVisibility(overlayWin, fullscreenOverlayWanted());
+      }
+    } catch (err) {
+      console.warn('[overlay] rebuild failed', err instanceof Error ? err.message : err);
+    }
+  });
+  if (!accepted) {
+    console.warn('[overlay] rebuild suppressed (crash storm)');
+  }
+}
+
+function scheduleExtraRebuild(panel: ExtraPanel): void {
+  if (
+    !lostWindowRebuildAllowed({
+      isQuitting: h().isQuitting(),
+      ownedClose: false,
+      userClosed: false,
+      shouldBeVisible: extraWindowsShouldOpen(h().settings().extraWindows),
+    })
+  ) {
+    return;
+  }
+  extraRebuildPending.add(panel);
+  const accepted = extraRebuildGate.request(() => {
+    const panels = [...extraRebuildPending];
+    extraRebuildPending.clear();
+    if (h().isQuitting() || !extraWindowsShouldOpen(h().settings().extraWindows)) return;
+    const show = overlayShouldShow();
+    for (const p of panels) {
+      if (windowIsOpen(extraWinOf(p))) continue;
+      try {
+        setExtraWin(p, createExtraPanelWindow(p));
+        const w = extraWinOf(p);
+        if (windowIsOpen(w)) applyWindowVisibility(w, show);
+      } catch (err) {
+        console.warn('[overlay] extra rebuild failed', p, err instanceof Error ? err.message : err);
+      }
+    }
+  });
+  if (!accepted) {
+    extraRebuildPending.delete(panel);
+    console.warn('[overlay] extra rebuild suppressed (crash storm)', panel);
+  }
+}
+
+function attachOverlayRecovery(): void {
+  if (!overlayWin) return;
+  const win = overlayWin;
+  attachLostWindowWatchers(win, {
+    onClosed: () => {
+      const owned = overlayOwnedClose;
+      if (overlayWin === win) overlayWin = null;
+      if (!owned && !h().isQuitting() && !windowIsOpen(overlayWin)) scheduleOverlayRebuild();
+    },
+    onRenderGone: () => {
+      if (h().isQuitting()) return;
+      console.warn('[overlay] render-process-gone');
+      overlayOwnedClose = true;
+      try {
+        if (windowIsOpen(win)) win.destroy();
+      } catch {
+        /* destroy 失败仍清引用并尝试再建 */
+      }
+      if (overlayWin === win) overlayWin = null;
+      overlayOwnedClose = false;
+      scheduleOverlayRebuild();
+    },
+  });
+}
+
 export function updateOverlayVisibility(): void {
   const show = overlayShouldShow();
   for (const w of extraWindowsList()) {
     applyWindowVisibility(w, show);
   }
-  if (!windowIsOpen(overlayWin)) return;
   const overlayShow = fullscreenOverlayShouldShow({
     extraWindows: h().settings().extraWindows,
     streamerMode: h().settings().streamerMode,
     overlayShouldShow: show,
   });
+  if (!windowIsOpen(overlayWin)) {
+    if (overlayShow && !h().isQuitting()) scheduleOverlayRebuild();
+    return;
+  }
   applyWindowVisibility(overlayWin, overlayShow);
 }
 
@@ -220,13 +343,18 @@ export function createMainWindow(): void {
   });
   mainWin.on('closed', () => {
     mainWin = null;
+    overlayRebuildGate.cancelPending();
+    extraRebuildGate.cancelPending();
+    overlayOwnedClose = true;
     if (windowIsOpen(overlayWin)) overlayWin.destroy();
     overlayWin = null;
+    overlayOwnedClose = false;
     destroyExtraWindows();
   });
 }
 
 export function createOverlayWindow(): void {
+  if (windowIsOpen(overlayWin)) return;
   const { mainDir, packaged } = h();
   const wa = screen.getPrimaryDisplay().workArea;
   overlayWin = new BrowserWindow({
@@ -251,9 +379,7 @@ export function createOverlayWindow(): void {
   overlayIgnoring = true;
   void overlayWin.loadFile(path.join(mainDir, '../renderer/overlay.html'));
   h().attachRendererSync(overlayWin);
-  overlayWin.on('closed', () => {
-    overlayWin = null;
-  });
+  attachOverlayRecovery();
 }
 
 export function applyOverlayDisplayForPoint(point: { x: number; y: number }): void {
@@ -346,9 +472,15 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
       saveTimer = null;
       if (!windowIsOpen(win)) return;
       const bounds = win.getBounds();
-      h().setSettings({
-        [boundsKey]: extraPanelBoundsPatch(bounds),
-      });
+      // setSettings 写盘失败会抛（含读失败会话的拒写）；定时器/Electron 事件回调
+      // 里的未捕获异常会打穿主进程，这里降级为告警，边界丢失可容忍。
+      try {
+        h().setSettings({
+          [boundsKey]: extraPanelBoundsPatch(bounds),
+        });
+      } catch (err) {
+        console.warn('[extra] save bounds failed', err instanceof Error ? err.message : err);
+      }
     }, EXTRA_PANEL_BOUNDS_SAVE_MS);
   };
   win.on('move', scheduleSaveBounds);
@@ -358,38 +490,81 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
+    // 先记录「用户主动关闭」再做可能抛错的落盘：否则保存失败会中断本回调，
+    // 窗口被误判为异常消失而自动重建，用户关不掉面板。
+    if (!extraOwnedClosing.has(panel) && !h().isQuitting()) extraUserClosing.add(panel);
     const bounds = win.getBounds();
-    h().setSettings({
-      [boundsKey]: extraPanelBoundsPatch(bounds),
-    });
+    try {
+      h().setSettings({
+        [boundsKey]: extraPanelBoundsPatch(bounds),
+      });
+    } catch (err) {
+      console.warn('[extra] save bounds on close failed', err instanceof Error ? err.message : err);
+    }
   });
   h().attachRendererSync(win);
-  win.on('closed', () => {
-    if (hasActiveTimer(saveTimer)) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
-    setExtraWin(panel, null);
-    h().broadcast();
+  attachLostWindowWatchers(win, {
+    onClosed: () => {
+      if (hasActiveTimer(saveTimer)) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      const crashed = extraCrashPending.has(panel);
+      extraCrashPending.delete(panel);
+      const userClosed = extraUserClosing.has(panel);
+      extraUserClosing.delete(panel);
+      const owned = extraOwnedClosing.has(panel);
+      extraOwnedClosing.delete(panel);
+      if (extraWinOf(panel) === win) setExtraWin(panel, null);
+      if (
+        !h().isQuitting() &&
+        !windowIsOpen(extraWinOf(panel)) &&
+        (crashed || (!owned && !userClosed))
+      ) {
+        scheduleExtraRebuild(panel);
+      }
+      h().broadcast();
+    },
+    onRenderGone: () => {
+      if (h().isQuitting()) return;
+      console.warn('[overlay] extra render-process-gone', panel);
+      extraUserClosing.delete(panel);
+      extraCrashPending.add(panel);
+      extraOwnedClosing.add(panel);
+      try {
+        if (windowIsOpen(win)) win.destroy();
+      } catch {
+        /* ignore */
+      }
+    },
   });
   return win;
 }
 
 export function destroyExtraWindows(): void {
-  for (const panel of EXTRA_PANELS) {
-    const w = extraWinOf(panel);
-    if (windowIsOpen(w)) {
-      try {
-        const bounds = w.getBounds();
-        h().setSettings({
-          [extraPanelBoundsSettingKey(panel)]: extraPanelBoundsPatch(bounds),
-        });
-        w.destroy();
-      } catch {
-        /* ignore */
+  extraRebuildGate.cancelPending();
+  extraRebuildPending.clear();
+  extraCrashPending.clear();
+  for (const panel of EXTRA_PANELS) extraOwnedClosing.add(panel);
+  try {
+    for (const panel of EXTRA_PANELS) {
+      extraUserClosing.delete(panel);
+      const w = extraWinOf(panel);
+      if (windowIsOpen(w)) {
+        try {
+          const bounds = w.getBounds();
+          h().setSettings({
+            [extraPanelBoundsSettingKey(panel)]: extraPanelBoundsPatch(bounds),
+          });
+          w.destroy();
+        } catch {
+          /* ignore */
+        }
       }
+      setExtraWin(panel, null);
     }
-    setExtraWin(panel, null);
+  } finally {
+    extraOwnedClosing.clear();
   }
 }
 

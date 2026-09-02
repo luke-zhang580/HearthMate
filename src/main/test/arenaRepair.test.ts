@@ -4,7 +4,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ArenaStore } from '../arenaStore';
-import { feedArenaLogFile, listArenaSessionDirs, repairArenaStoreFromLogs } from '../arenaRepair';
+import {
+  feedArenaLogFile,
+  listArenaSessionDirs,
+  repairArenaFromLogs,
+  repairArenaStoreFromLogs,
+  shouldRepairArenaFromLogs,
+} from '../arenaRepair';
 
 const L = (s: string) => `D 12:34:56.0000000 ${s}`;
 
@@ -67,6 +73,14 @@ test('feedArenaLogFile + 稀有度裁剪：重放后传说不叠多份', () => {
   store.dispose();
 });
 
+test('shouldRepairArenaFromLogs：标记存在则跳过；无 Logs 根也不跑', () => {
+  assert.equal(shouldRepairArenaFromLogs({ flagExists: false, logsRoot: 'D:/HS/Logs' }), true);
+  assert.equal(shouldRepairArenaFromLogs({ flagExists: true, logsRoot: 'D:/HS/Logs' }), false);
+  assert.equal(shouldRepairArenaFromLogs({ flagExists: false, logsRoot: '' }), false);
+  assert.equal(shouldRepairArenaFromLogs({ flagExists: false, logsRoot: undefined }), false);
+  assert.equal(shouldRepairArenaFromLogs({ flagExists: true, logsRoot: undefined }), false);
+});
+
 test('repairArenaStoreFromLogs：扫描会话目录', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-repair-'));
   const session = path.join(root, 'Hearthstone_2026_08_30_10_00_00');
@@ -79,7 +93,45 @@ test('repairArenaStoreFromLogs：扫描会话目录', () => {
     'utf8',
   );
   const store = new ArenaStore(path.join(root, 'arena.json'), { persistDebounceMs: 0 });
-  assert.equal(repairArenaStoreFromLogs(store, root), 1);
+  const counts = repairArenaFromLogs(store, root);
+  assert.equal(counts.ok, 1);
+  assert.equal(counts.scanned, 1);
+  assert.equal(counts.skipped, 0);
+  assert.equal(counts.failed, 0);
+  assert.equal(repairArenaStoreFromLogs(store, root), 1, '旧签名仍返回成功文件数');
   assert.equal(store.current()?.picks.length, 1);
   store.dispose();
+});
+
+test('repairArenaFromLogs：缺日志 skipped；读失败 failed 并 warn 一次', () => {
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  try {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-repair-fail-'));
+    const missing = path.join(root, 'Hearthstone_2026_08_30_10_00_00');
+    const blocked = path.join(root, 'Hearthstone_2026_08_30_11_00_00');
+    fs.mkdirSync(missing);
+    fs.mkdirSync(blocked);
+    fs.mkdirSync(path.join(blocked, 'Arena.log'));
+    const store = new ArenaStore(path.join(root, 'arena.json'), { persistDebounceMs: 0 });
+    const counts = repairArenaFromLogs(store, root);
+    assert.equal(counts.scanned, 2);
+    assert.equal(counts.skipped, 1);
+    assert.equal(counts.failed, 1);
+    assert.equal(counts.ok, 0);
+    assert.equal(repairArenaStoreFromLogs(store, root), 0);
+    assert.equal(warns.filter((w) => w.includes('[arenaRepair]')).length, 1, '首个异常只 warn 一次');
+    assert.ok(warns[0]!.includes(path.join(blocked, 'Arena.log')));
+    store.dispose();
+
+    const notDir = path.join(root, 'not-a-dir');
+    fs.writeFileSync(notDir, 'x');
+    const listed = listArenaSessionDirs(notDir);
+    assert.deepEqual(listed, []);
+  } finally {
+    console.warn = origWarn;
+  }
 });

@@ -94,6 +94,9 @@ export function writeJsonAtomic(file: string, value: unknown, indent?: number | 
   writeFileAtomic(file, JSON.stringify(value, null, indent));
 }
 
+/** 首启一次性清洗标记：缺此文件会清空战绩/已完成竞技场。备份必须带上，否则恢复到新环境会被再洗一次。 */
+export const HISTORY_WIPED_FLAG = 'history-wiped-v1';
+
 /** 用户目录里可进备份包的文件名；缺文件跳过，不造空档 */
 export const BACKUP_USER_DATA_FILES = [
   'matches.json',
@@ -105,6 +108,7 @@ export const BACKUP_USER_DATA_FILES = [
   'meta-stats.json',
   'archetypes.json',
   'http-overlay.token',
+  HISTORY_WIPED_FLAG,
 ] as const;
 
 /** ISO 时间戳改成目录名安全片段 */
@@ -184,6 +188,50 @@ export function backupIpcFailed(): { ok: false; copied: string[]; error: 'write'
   return { ok: false, copied: [], error: 'write' };
 }
 
+/** 恢复标记正文：时间戳 + restored，与 main.ts 首启写入格式对齐，供排查来源。 */
+export function historyWipedMarkerBody(nowMs: number): string {
+  return `${nowMs}\nrestored\n`;
+}
+
+/**
+ * 恢复成功后：目标 userData 若缺 history-wiped-v1，主动写入。
+ * 恢复的数据是用户明确要保留的，一次性清洗不得吃掉它；
+ * 即使备份来自没有标记的旧版本，用户意图也优先于历史清洗。
+ */
+export function ensureHistoryWipedAfterRestore(
+  userData: string,
+  io: {
+    exists: (p: string) => boolean;
+    write: (p: string, data: string) => void;
+  },
+  nowMs = Date.now(),
+): boolean {
+  const flag = userDataFile(userData, HISTORY_WIPED_FLAG);
+  if (io.exists(flag)) return false;
+  io.write(flag, historyWipedMarkerBody(nowMs));
+  return true;
+}
+
+/**
+ * 从备份目录恢复到空/目标 userData：先拷白名单文件，再确保清洗标记在案。
+ * IO 可注入，测试不启 Electron。
+ */
+export function restoreUserDataFiles(
+  names: readonly string[],
+  backupDir: string,
+  userData: string,
+  io: {
+    exists: (p: string) => boolean;
+    copy: (src: string, dest: string) => void;
+    write: (p: string, data: string) => void;
+  },
+  nowMs = Date.now(),
+): string[] {
+  const copied = backupCopyUserDataFiles(names, backupDir, userData, io);
+  ensureHistoryWipedAfterRestore(userData, io, nowMs);
+  return copied;
+}
+
 /** 用户目录下的单层文件/目录名；拒绝 ../ 与子路径 */
 export function userDataFile(userData: string, fileName: string): string {
   if (!fileName || path.basename(fileName) !== fileName) {
@@ -256,14 +304,20 @@ export function readJsonArraySafe<T>(
 
 /**
  * 安全读取 JSON 对象：解析失败或结果非对象时返回 fallback，并备份坏文件。
+ * onReadError 只在 I/O 读失败时回调（与 readJsonArraySafe 对齐）；JSON 损坏仍走 .corrupt 备份。
  */
-export function readJsonObjectSafe<T extends object>(file: string, fallback: T): T {
+export function readJsonObjectSafe<T extends object>(
+  file: string,
+  fallback: T,
+  onReadError?: (error: unknown) => void,
+): T {
   if (!fs.existsSync(file)) return fallback;
   let text: string;
   try {
     text = readTextFileWithRetry(file);
-  } catch {
+  } catch (error) {
     // I/O 故障不等于内容损坏；保留原文件，后续启动仍可恢复。
+    onReadError?.(error);
     return fallback;
   }
   try {

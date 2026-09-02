@@ -39,3 +39,16 @@ test('main.ts 运行时状态收在 AppContext（源码锁）', () => {
   assert.doesNotMatch(src, /^let broadcastTimer:/m);
   assert.doesNotMatch(src, /^let watcher:/m);
 });
+
+test('main.ts buildState 缓存：appVersion / hsPath TTL / withDeckRecord memo', () => {
+  const src = fs.readFileSync(MAIN_SRC, 'utf8');
+  assert.match(src, /let cachedAppVersion/);
+  assert.match(src, /if \(cachedAppVersion !== undefined\) return cachedAppVersion/);
+  assert.match(src, /HS_DIR_CACHE_MS = 5000/);
+  assert.match(src, /hsDirCache &&/);
+  assert.match(src, /hsDirCache\.settingsPath === settingsPath/);
+  assert.match(src, /deck\.code\}\\0\$\{appCtx\.matchesRevision\}/);
+  assert.match(src, /deckRecordMemo\?\.key === key/);
+  assert.match(src, /on\('session-detached'/);
+  assert.match(src, /tracker\.detachSession\(\)/);
+});

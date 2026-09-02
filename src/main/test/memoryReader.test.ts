@@ -15,6 +15,7 @@ import {
   memoryReaderStateOrDetached,
   MemoryReaderService,
   MAX_STDOUT_BUF,
+  SIDECAR_INVALID_LINE_LIMIT,
   resolveSidecarManifest,
   sidecarArtifactStale,
   parseArenaDeckSlots,
@@ -303,6 +304,55 @@ test('lineToMemState: 错误行与天梯格式化', () => {
     lineToMemState({ ok: true, attached: true, hoverCard: '!!!' }).hoverCardId,
     undefined,
   );
+  const flagOnly = lineToMemState({
+    ok: true,
+    attached: true,
+    arenaDraft: { undergroundActive: true },
+  });
+  assert.equal(flagOnly.arenaUndergroundActive, true, '仅模式标志也要落账，不得等牌集');
+  assert.equal(flagOnly.arenaDecks, undefined);
+});
+
+test('pickArenaMemoryDeck：模式已知时禁止跨普通/地下回退（四象限）', () => {
+  const draft = [{ cardId: 'CS2_029', count: 1 }];
+  const undergroundDraft = [{ cardId: 'EX1_116', count: 1 }];
+  const undergroundRedraft = [{ cardId: 'NEW1_019', count: 1 }];
+  const both = { draft, undergroundDraft, undergroundRedraft };
+  const onlyUg = { undergroundDraft, undergroundRedraft };
+  const onlyNormal = { draft };
+
+  // 已知 × 目标牌集在：走对应模式
+  assert.deepEqual(pickArenaMemoryDeck({ decks: both, mode: 'normal' }), draft);
+  assert.deepEqual(pickArenaMemoryDeck({ decks: both, mode: 'underground' }), undergroundDraft);
+  assert.deepEqual(
+    pickArenaMemoryDeck({ decks: both, undergroundActive: true }),
+    undergroundDraft,
+  );
+  assert.deepEqual(
+    pickArenaMemoryDeck({ decks: both, mode: 'underground', redrafting: true }),
+    undergroundRedraft,
+  );
+
+  // 已知 × 目标牌集缺：返回 undefined，不得吃对面模式
+  assert.equal(pickArenaMemoryDeck({ decks: onlyUg, mode: 'normal' }), undefined);
+  assert.equal(pickArenaMemoryDeck({ decks: onlyNormal, mode: 'underground' }), undefined);
+  assert.equal(
+    pickArenaMemoryDeck({ decks: onlyNormal, undergroundActive: true }),
+    undefined,
+  );
+  assert.equal(
+    pickArenaMemoryDeck({ decks: { undergroundRedraft }, mode: 'normal', redrafting: true }),
+    undefined,
+    '普通场不得吃 undergroundRedraft',
+  );
+
+  // 未知 × 牌集缺失：保留启发式回退
+  assert.deepEqual(pickArenaMemoryDeck({ decks: onlyUg }), undergroundDraft);
+  assert.deepEqual(pickArenaMemoryDeck({ decks: onlyNormal }), draft);
+  assert.deepEqual(
+    pickArenaMemoryDeck({ decks: { undergroundRedraft }, redrafting: true }),
+    undergroundRedraft,
+  );
 });
 
 test('MemoryReaderService: 假 sidecar spawn/解析', async (t) => {
@@ -579,4 +629,75 @@ setTimeout(() => process.exit(0), 12000);
   assert.ok(!scenes.includes(9), '超长行的尾部片段必须随整行丢弃');
   assert.equal(svc.current.scene, 7);
   assert.ok(svc.overlongLineDrops >= 1, '丢弃计数');
+});
+
+test('MemoryReaderService: 连续无效行达阈值则置 error 并含 stderr 摘要', async (t) => {
+  const file = path.join(os.tmpdir(), `hm-fake-sidecar-badlines-${process.pid}.js`);
+  const n = SIDECAR_INVALID_LINE_LIMIT;
+  fs.writeFileSync(
+    file,
+    `
+process.stderr.write('sidecar boom: protocol garbage\\n');
+for (let i = 0; i < ${n}; i++) process.stdout.write('not-json-' + i + '\\n');
+process.stdin.resume();
+setTimeout(() => process.exit(0), 12000);
+`,
+    'utf8',
+  );
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [file],
+    restartDelayMs: 60_000,
+    stableMs: 10_000,
+  });
+  registerServiceCleanup(t, svc, file);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting protocol error')), 5000);
+    svc.onChange = () => {
+      if (svc.current.error && String(svc.current.error).includes('invalid lines')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  assert.match(String(svc.current.error), /invalid lines/);
+  assert.match(String(svc.current.error), /sidecar boom/);
+  assert.equal(svc.current.attached, false);
+});
+
+test('MemoryReaderService: 中途一行合法 JSON 清零无效行计数', async (t) => {
+  const file = path.join(os.tmpdir(), `hm-fake-sidecar-resetlines-${process.pid}.js`);
+  const n = SIDECAR_INVALID_LINE_LIMIT - 1;
+  fs.writeFileSync(
+    file,
+    `
+for (let i = 0; i < ${n}; i++) process.stdout.write('junk-' + i + '\\n');
+process.stdout.write(JSON.stringify({ ok: true, attached: true, scene: 5 }) + '\\n');
+for (let i = 0; i < ${n}; i++) process.stdout.write('junk2-' + i + '\\n');
+process.stdin.resume();
+setTimeout(() => process.exit(0), 12000);
+`,
+    'utf8',
+  );
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [file],
+    restartDelayMs: 60_000,
+    stableMs: 10_000,
+  });
+  registerServiceCleanup(t, svc, file);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting good line')), 5000);
+    svc.onChange = () => {
+      if (svc.current.attached && svc.current.scene === 5) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  assert.equal(svc.current.attached, true);
+  assert.equal(svc.current.scene, 5);
+  assert.equal(svc.current.error, undefined, '合法行复位后不得因前后各 N-1 行坏数据置 error');
 });

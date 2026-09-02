@@ -51,8 +51,26 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** 单次尝试：超时 + 请求头；非 2xx 抛 HttpStatusError */
-async function fetchAttempt(url: string, policy: FetchPolicy): Promise<Response> {
+function abortError(): DOMException {
+  return new DOMException('This operation was aborted', 'AbortError');
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError();
+}
+
+/**
+ * 单次尝试：超时定时器在返回后仍由调用方负责。
+ * fetchWithPolicy 拿到头即 dispose（保持「体由外部消费」语义）；
+ * fetchJsonLimited / fetchBytesLimited 必须读完体再 dispose，否则挂起的 body 不受超时约束。
+ */
+interface FetchAttempt {
+  response: Response;
+  signal: AbortSignal;
+  dispose: () => void;
+}
+
+async function fetchAttempt(url: string, policy: FetchPolicy): Promise<FetchAttempt> {
   const headers: Record<string, string> = {
     ...(policy.userAgent ? { 'User-Agent': policy.userAgent } : {}),
     ...(policy.headers ?? {}),
@@ -62,17 +80,51 @@ async function fetchAttempt(url: string, policy: FetchPolicy): Promise<Response>
     policy.timeoutMs !== undefined && Number.isFinite(policy.timeoutMs)
       ? setTimeout(() => ac.abort(), policy.timeoutMs)
       : undefined;
+  const dispose = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+  };
   try {
     const doFetch = policy.fetchFn ?? fetch;
     const res = await doFetch(url, {
       signal: ac.signal,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
     });
-    if (!res.ok) throw new HttpStatusError(res.status);
-    return res;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    if (!res.ok) {
+      dispose();
+      void res.body?.cancel().catch(() => {});
+      throw new HttpStatusError(res.status);
+    }
+    return { response: res, signal: ac.signal, dispose };
+  } catch (err) {
+    dispose();
+    throw err;
   }
+}
+
+/** 把头已返回、体却永不推送的流从 await reader.read() 里拉出来 */
+async function readStreamChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<{ done: boolean; value?: Uint8Array }> {
+  throwIfAborted(signal);
+  if (!signal) return reader.read();
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      void reader.cancel('aborted');
+      reject(abortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    reader.read().then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 async function withRetry<T>(policy: FetchPolicy, run: () => Promise<T>): Promise<T> {
@@ -97,7 +149,12 @@ async function withRetry<T>(policy: FetchPolicy, run: () => Promise<T>): Promise
  * 耗尽后抛最后一次错误。成功返回 ok 的 Response（响应体由调用方消费）。
  */
 export async function fetchWithPolicy(url: string, policy: FetchPolicy = {}): Promise<Response> {
-  return withRetry(policy, () => fetchAttempt(url, policy));
+  return withRetry(policy, async () => {
+    const attempt = await fetchAttempt(url, policy);
+    // 体由调用方消费：清掉定时器，避免头返回后误杀外部慢读。读体请换 fetchJsonLimited / fetchBytesLimited。
+    attempt.dispose();
+    return attempt.response;
+  });
 }
 
 /**
@@ -109,8 +166,30 @@ export async function fetchJsonLimited(
   opts: FetchPolicy & { maxBytes: number },
 ): Promise<unknown> {
   return withRetry(opts, async () => {
-    const res = await fetchAttempt(url, opts);
-    return readJsonResponseLimited(res, opts.maxBytes);
+    const attempt = await fetchAttempt(url, opts);
+    try {
+      return await readJsonResponseLimited(attempt.response, opts.maxBytes, attempt.signal);
+    } finally {
+      attempt.dispose();
+    }
+  });
+}
+
+/**
+ * 按策略拉取原始字节（含体积硬上限）：超时罩住 fetch + 读体。
+ * 给需要 gunzip 等二次解码的调用方（cloudStats），避免走「头返回即清超时」的 fetchWithPolicy。
+ */
+export async function fetchBytesLimited(
+  url: string,
+  opts: FetchPolicy & { maxBytes: number },
+): Promise<Buffer> {
+  return withRetry(opts, async () => {
+    const attempt = await fetchAttempt(url, opts);
+    try {
+      return await readResponseBytesLimited(attempt.response, opts.maxBytes, attempt.signal);
+    } finally {
+      attempt.dispose();
+    }
   });
 }
 
@@ -118,14 +197,18 @@ export async function fetchJsonLimited(
 export async function readResponseBytesLimited(
   response: Response,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
+  throwIfAborted(signal);
   const declared = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     throw new Error(`response too large (${declared} > ${maxBytes})`);
   }
   const body = response.body;
   if (!body) {
+    throwIfAborted(signal);
     const bytes = Buffer.from(await response.arrayBuffer());
+    throwIfAborted(signal);
     if (bytes.length > maxBytes) throw new Error(`response too large (${bytes.length} > ${maxBytes})`);
     return bytes;
   }
@@ -134,7 +217,7 @@ export async function readResponseBytesLimited(
   let total = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readStreamChunk(reader, signal);
       if (done) break;
       if (!value?.byteLength) continue;
       total += value.byteLength;
@@ -153,6 +236,9 @@ export async function readResponseBytesLimited(
 export async function readJsonResponseLimited(
   response: Response,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<unknown> {
-  return JSON.parse((await readResponseBytesLimited(response, maxBytes)).toString('utf8')) as unknown;
+  return JSON.parse(
+    (await readResponseBytesLimited(response, maxBytes, signal)).toString('utf8'),
+  ) as unknown;
 }

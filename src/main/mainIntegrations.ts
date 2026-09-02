@@ -32,9 +32,19 @@ import {
   httpOverlayTokenFileReadable,
   httpOverlayTokenNeedsEncryptMigration,
   httpOverlayTokenNeedsPersist,
+  httpOverlayFailedFromListenEvent,
   HTTP_OVERLAY_READY_POLL_MS,
 } from './httpOverlay';
-import { MemoryReaderService, arenaDeckFingerprint, pickArenaMemoryDeck } from './memoryReader';
+import {
+  MemoryReaderService,
+  arenaDeckFingerprint,
+  pickArenaMemoryDeck,
+  rankForFormat,
+} from './memoryReader';
+import {
+  enqueuePendingSidecarEnrichment,
+  type PendingSidecarEnrichment,
+} from './stats';
 import {
   wrapEncryptedSecret,
   unwrapEncryptedSecret,
@@ -219,8 +229,17 @@ export function syncHttpOverlay(): void {
     const port = httpOverlayListenPort(host.ctx.settings.all.httpOverlayPort);
     host.ctx.httpOverlayFailed = false;
     host.ctx.httpOverlay.lang = host.ctx.settings.all.lang;
+    // listen 成功/失败直接回调：成功必须能清掉轮询抢先打下的失败位
+    const applyListen = (event: 'ready' | 'error') => {
+      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled)) return;
+      host.ctx.httpOverlayFailed = httpOverlayFailedFromListenEvent(event);
+      if (event === 'error') console.warn('[httpOverlay] port busy or listen failed:', port);
+      host.broadcast();
+    };
+    host.ctx.httpOverlay.onReady = () => applyListen('ready');
+    host.ctx.httpOverlay.onError = () => applyListen('error');
     host.ctx.httpOverlay.start(port, () => overlayDeckJson());
-    // listen 是异步的：短暂轮询后把失败/URL 刷到状态页
+    // listen 是异步的：短暂轮询作兜底，把尚未回调时的失败/URL 刷到状态页
     if (hasActiveTimer(host.ctx.httpOverlayReadyTimer)) clearTimeout(host.ctx.httpOverlayReadyTimer);
     host.ctx.httpOverlayReadyTimer = setTimeout(() => {
       host.ctx.httpOverlayReadyTimer = null;
@@ -242,6 +261,44 @@ export function syncHttpOverlay(): void {
 
 /** 上次已写入 ArenaStore 的内存牌集指纹，避免每轮 sidecar 轮询重复 persist */
 let lastAppliedArenaDeckFp = '';
+
+/**
+ * 启动 catchup 时侧车尚未就绪的对局；进程内有效，上限见 enqueuePendingSidecarEnrichment。
+ * 不写 mainContext（避免与并行代理抢 types/context），语义等同 appCtx 上的内存列表。
+ */
+let pendingSidecarEnrichment: PendingSidecarEnrichment[] = [];
+
+export function rememberPendingSidecarEnrichment(item: PendingSidecarEnrichment): void {
+  pendingSidecarEnrichment = enqueuePendingSidecarEnrichment(pendingSidecarEnrichment, item);
+}
+
+/** 侧车首次读到有效分数时一次性补写；每个 id 补一次即删。 */
+export function applyPendingSidecarEnrichment(): boolean {
+  const store = host.ctx.matches;
+  const mem = host.ctx.memoryReader?.current;
+  if (!store || !mem || !pendingSidecarEnrichment.length) return false;
+  let changed = false;
+  const keep: PendingSidecarEnrichment[] = [];
+  for (const item of pendingSidecarEnrichment) {
+    if (item.kind === 'bg') {
+      const rating = mem.bgRating;
+      if (typeof rating === 'number' && Number.isFinite(rating) && rating > 0) {
+        if (store.patchMissingSidecar(item.key, { bgRating: Math.round(rating) })) changed = true;
+        continue;
+      }
+      keep.push(item);
+      continue;
+    }
+    const medal = rankForFormat(mem.rankDetail, item.formatType);
+    if (medal) {
+      if (store.patchMissingSidecar(item.key, { rank: medal })) changed = true;
+      continue;
+    }
+    keep.push(item);
+  }
+  pendingSidecarEnrichment = keep;
+  return changed;
+}
 
 /** Firestone m_slots → 当前 run 权威牌集；有变更时抬 arenaRevision。 */
 export function applyMemoryArenaDeckFromReader(): boolean {
@@ -278,6 +335,11 @@ export function syncMemoryReader(): void {
         applyMemoryArenaDeckFromReader();
       } catch (err) {
         console.warn('[arena] memory deck apply', err instanceof Error ? err.message : err);
+      }
+      try {
+        if (applyPendingSidecarEnrichment()) host.ctx.matchesRevision++;
+      } catch (err) {
+        console.warn('[stats] sidecar enrich', err instanceof Error ? err.message : err);
       }
       host.broadcast();
     };

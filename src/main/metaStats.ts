@@ -83,50 +83,76 @@ function sanitizeStats(v: unknown): MetaCardStats | undefined {
   for (const key of ['wrReliable', 'mullKeepReliable', 'mullWrReliable'] as const) {
     if (typeof st[key] === 'boolean') entry[key] = st[key];
   }
-  if (entry.wr === undefined) {
-    delete entry.wrN;
-    delete entry.wrReliable;
-  }
-  if (entry.mullKeep === undefined) {
-    delete entry.mullKeepN;
-    delete entry.mullKeepReliable;
-  }
-  if (entry.mullWr === undefined) {
-    delete entry.mullWrN;
-    delete entry.mullWrReliable;
-  }
-  if (entry.wr === undefined && entry.mullKeep === undefined && entry.mullWr === undefined) {
+  pruneMetricBundle(entry, 'wr', 'wrN', 'wrReliable');
+  pruneMetricBundle(entry, 'mullKeep', 'mullKeepN', 'mullKeepReliable');
+  pruneMetricBundle(entry, 'mullWr', 'mullWrN', 'mullWrReliable');
+  if (
+    entry.wr === undefined &&
+    entry.mullKeep === undefined &&
+    entry.mullWr === undefined &&
+    entry.wrN === undefined &&
+    entry.mullKeepN === undefined &&
+    entry.mullWrN === undefined
+  ) {
     return undefined;
   }
   return entry;
 }
 
+/**
+ * 合法束：有百分比、或 {N, reliable:false} 的低样本条目。
+ * reliable===true 或已有百分比时必须有数值；只在既无百分比也无 N 时清掉孤立元数据。
+ */
+function pruneMetricBundle(
+  entry: MetaCardStats,
+  valueKey: 'wr' | 'mullKeep' | 'mullWr',
+  nKey: 'wrN' | 'mullKeepN' | 'mullWrN',
+  reliableKey: 'wrReliable' | 'mullKeepReliable' | 'mullWrReliable',
+): void {
+  const hasValue = entry[valueKey] !== undefined;
+  const hasN = entry[nKey] !== undefined;
+  if (entry[reliableKey] === true && !hasValue) {
+    delete entry[valueKey];
+    delete entry[nKey];
+    delete entry[reliableKey];
+    return;
+  }
+  if (!hasValue && !hasN) {
+    delete entry[nKey];
+    delete entry[reliableKey];
+  }
+}
+
 /** 规范化别名重复时也按完整指标组替换，避免新 value 继承旧 alias 的 N/reliable。 */
 function replaceMetricBundles(target: MetaCardStats, incoming: MetaCardStats): void {
-  if (incoming.wr !== undefined) {
-    target.wr = incoming.wr;
-    if (incoming.wrN !== undefined) target.wrN = incoming.wrN;
-    else delete target.wrN;
-    if (incoming.wrReliable !== undefined) target.wrReliable = incoming.wrReliable;
-    else delete target.wrReliable;
+  applyMetricBundle(target, incoming, 'wr', 'wrN', 'wrReliable');
+  applyMetricBundle(target, incoming, 'mullKeep', 'mullKeepN', 'mullKeepReliable');
+  applyMetricBundle(target, incoming, 'mullWr', 'mullWrN', 'mullWrReliable');
+}
+
+function applyMetricBundle(
+  target: MetaCardStats,
+  incoming: MetaCardStats,
+  valueKey: 'wr' | 'mullKeep' | 'mullWr',
+  nKey: 'wrN' | 'mullKeepN' | 'mullWrN',
+  reliableKey: 'wrReliable' | 'mullKeepReliable' | 'mullWrReliable',
+): void {
+  const hasValue = incoming[valueKey] !== undefined;
+  const hasN = incoming[nKey] !== undefined;
+  const hasReliable = incoming[reliableKey] !== undefined;
+  if (hasValue) {
+    target[valueKey] = incoming[valueKey] as number;
+    if (hasN) target[nKey] = incoming[nKey] as number;
+    else delete target[nKey];
+    if (hasReliable) target[reliableKey] = incoming[reliableKey] as boolean;
+    else delete target[reliableKey];
+    return;
   }
-  if (incoming.mullKeep !== undefined) {
-    target.mullKeep = incoming.mullKeep;
-    if (incoming.mullKeepN !== undefined) target.mullKeepN = incoming.mullKeepN;
-    else delete target.mullKeepN;
-    if (incoming.mullKeepReliable !== undefined) {
-      target.mullKeepReliable = incoming.mullKeepReliable;
-    } else {
-      delete target.mullKeepReliable;
-    }
-  }
-  if (incoming.mullWr !== undefined) {
-    target.mullWr = incoming.mullWr;
-    if (incoming.mullWrN !== undefined) target.mullWrN = incoming.mullWrN;
-    else delete target.mullWrN;
-    if (incoming.mullWrReliable !== undefined) target.mullWrReliable = incoming.mullWrReliable;
-    else delete target.mullWrReliable;
-  }
+  // N-only 合法束只填空槽；有本地百分比时不让孤立 N/reliable 污染。
+  if (!hasN && !hasReliable) return;
+  if (target[valueKey] !== undefined) return;
+  if (hasN) target[nKey] = incoming[nKey] as number;
+  if (hasReliable) target[reliableKey] = incoming[reliableKey] as boolean;
 }
 
 /** 发现助手抽到胜率：样本库或 wrReliable===false 不下伪分。 */

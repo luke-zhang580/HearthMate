@@ -8,7 +8,10 @@ import {
   ARENA_MIN_WR_SAMPLE,
   CLOUD_CACHE_TTL_MS,
   CLOUD_STATS_RETRY_MS,
+  CLOUD_RETRY_MAX_MS,
   CLOUD_DECK_REFRESH_MS,
+  cloudRetryBackoffMs,
+  cloudStartupDelayMs,
   CONSTRUCTED_MIN_CARD_SAMPLE,
   CloudStatsService,
   DEFAULT_CLOUD_ENDPOINTS,
@@ -100,6 +103,60 @@ test('parseBgHeroStats: averagePosition + top1/top4 from placementDistribution',
   assert.equal(a!.n, 1000);
   assert.equal(a!.top1, 12.5);
   assert.equal(a!.top4, 52);
+});
+
+test('parseBgHeroStats: 缺 placementDistribution 时 top1/top4 为 undefined', () => {
+  const map = parseBgHeroStats({
+    heroStats: [{ heroCardId: 'BG_NO_DIST', averagePosition: 4.1, dataPoints: 10 }],
+  });
+  const row = map.get('BG_NO_DIST');
+  assert.ok(row);
+  assert.equal(row!.avgPlace, 4.1);
+  assert.equal(row!.top1, undefined);
+  assert.equal(row!.top4, undefined);
+  assert.equal('top1' in row!, false);
+  assert.equal('top4' in row!, false);
+});
+
+test('parseBgHeroStats: 畸形 pct（负数/超100/NaN/字符串）被过滤', () => {
+  const map = parseBgHeroStats({
+    heroStats: [
+      {
+        heroCardId: 'BG_BAD_PCT',
+        averagePosition: 3,
+        dataPoints: 8,
+        placementDistribution: [
+          { rank: 1, percentage: -1 },
+          { rank: 2, percentage: 101 },
+          { rank: 3, percentage: Number.NaN },
+          { rank: 4, percentage: '12' },
+          { rank: 1, percentage: 9 },
+          { rank: 2, percentage: 11 },
+        ],
+      },
+    ],
+  });
+  const row = map.get('BG_BAD_PCT');
+  assert.ok(row);
+  assert.equal(row!.top1, 9);
+  assert.equal(row!.top4, 20);
+});
+
+test('cloudRetryBackoffMs: 指数序列封顶 30 分钟', () => {
+  assert.equal(cloudRetryBackoffMs(0), CLOUD_STATS_RETRY_MS);
+  assert.equal(cloudRetryBackoffMs(1), CLOUD_STATS_RETRY_MS * 2);
+  assert.equal(cloudRetryBackoffMs(2), CLOUD_STATS_RETRY_MS * 4);
+  assert.equal(cloudRetryBackoffMs(9), CLOUD_RETRY_MAX_MS);
+  assert.equal(cloudRetryBackoffMs(-3), CLOUD_STATS_RETRY_MS);
+  assert.equal(CLOUD_RETRY_MAX_MS, 30 * 60 * 1000);
+});
+
+test('cloudStartupDelayMs: TTL 感知首刷延迟', () => {
+  assert.equal(cloudStartupDelayMs(undefined), 0);
+  assert.equal(cloudStartupDelayMs(-1), 0);
+  assert.equal(cloudStartupDelayMs(CLOUD_CACHE_TTL_MS + 1), 0);
+  assert.equal(cloudStartupDelayMs(0), CLOUD_CACHE_TTL_MS);
+  assert.equal(cloudStartupDelayMs(CLOUD_CACHE_TTL_MS - 60_000), 60_000);
 });
 
 test('parseArenaCardStats: drawnWr / deckWr / pickRate 百分比', () => {
@@ -357,6 +414,46 @@ test('CloudStatsService：注入 fetch + 磁盘缓存 TTL + 映射', async () =>
   assert.equal(hits, 2);
 });
 
+test('CloudStatsService.oldestCacheAgeMs：只统计当前切片键，忽略废弃文件', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-age-'));
+  const now = 2_000_000_000_000;
+  const svc = new CloudStatsService(dir, { now: () => now, enabled: true });
+  assert.equal(svc.oldestCacheAgeMs(), undefined);
+  svc.writeCache('bg-hero-stats-mmr-100-last-patch', { ok: true }, now - 1_000);
+  svc.writeCache('constructed-archetypes-legend-diamond-last-patch', { ok: true }, now - 5_000);
+  assert.equal(svc.oldestCacheAgeMs(), 5_000);
+  // 陈旧的无关键 / 废弃切片文件不得把启动延迟打成 0
+  svc.writeCache('bg-hero-stats-mmr-100-past-seven', { ok: true }, now - 86_400_000);
+  svc.writeCache('unrelated-legacy', { ok: true }, now - 86_400_000);
+  assert.equal(svc.oldestCacheAgeMs(), 5_000);
+});
+
+test('CloudStatsService.readEnvelope：时钟回拨后短期未来 fetchedAt 仍可读', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-skew-'));
+  const now = 2_000_000_000_000;
+  const svc = new CloudStatsService(dir, { now: () => now, enabled: true });
+  const key = 'bg-hero-stats-mmr-100-last-patch';
+  assert.equal(svc.writeCache(key, { ok: true }, now + 60 * 60 * 1000), true);
+  assert.deepEqual(svc.readCache<{ ok: boolean }>(key), { ok: true });
+  assert.deepEqual(svc.readCacheStale<{ ok: boolean }>(key), { ok: true });
+  svc.writeCache('arena-discover-latest', { ok: true }, now + 30 * 24 * 60 * 60 * 1000);
+  assert.equal(svc.readCache('arena-discover-latest'), null);
+  assert.equal(svc.readCacheStale('arena-discover-latest'), null);
+});
+
+test('CloudStatsService.writeCache：写失败返回 false 且 persistFailed 可查', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-persist-'));
+  const blocker = path.join(dir, 'not-a-dir');
+  fs.writeFileSync(blocker, 'x');
+  const svc = new CloudStatsService(blocker, { now: () => 1, enabled: true });
+  const name = 'bg-hero-stats-mmr-100-last-patch';
+  assert.equal(svc.writeCache(name, { ok: true }), false);
+  const status = svc.endpointStatuses()[name];
+  assert.ok(status);
+  assert.equal(status.persistFailed, true);
+  assert.equal(status.kind, 'bgHero');
+});
+
 test('CloudStatsService：gzip body 兜底解压', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-'));
   const payload = {
@@ -412,12 +509,12 @@ test('CloudStatsService：空/错结构 200 与网络失败保留有效 stale �
   }
 });
 
-test('CloudStatsService：未来 fetchedAt 缓存既不算 fresh 也不作 stale 回落', () => {
+test('CloudStatsService：未来 fetchedAt 超过 7 天视为损坏，新鲜与 stale 均拒绝', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-future-'));
   const now = 1_700_000_000_000;
   fs.writeFileSync(
     path.join(dir, 'future.json'),
-    JSON.stringify(wrapCache({ validShape: true }, now + 60_000)),
+    JSON.stringify(wrapCache({ validShape: true }, now + 30 * 24 * 60 * 60 * 1000)),
   );
   const svc = new CloudStatsService(dir, { enabled: true, now: () => now });
   assert.equal(svc.readCache('future'), null);
@@ -1174,6 +1271,15 @@ test('mergeBgHeroCloudStats：按 heroCardId 贴场均/前四；无云数据保�
   assert.equal(merged[0].cloudN, 100);
   assert.equal(merged[0].cloudAvgPlace, 3.2);
   assert.equal(merged[0].cloudTop4, 55);
+  assert.equal(merged[0].top1Pct, 10);
+  assert.equal(merged[0].cloudTop1, 10);
+  const noDist = mergeBgHeroCloudStats(heroes, new Map([
+    ['TB_BaconShop_HERO_01', { avgPlace: 4, n: 3 }],
+  ]));
+  assert.equal(noDist[0].avgPlace, 4);
+  assert.equal(noDist[0].top4Pct, undefined);
+  assert.equal(noDist[0].top1Pct, undefined);
+  assert.equal('top4Pct' in noDist[0], false);
   assert.equal('avgPlace' in heroes[0], false);
   const bg = { heroes, extra: 1 };
   assert.equal(withMergedBgHeroCloud(bg, heroes), bg);

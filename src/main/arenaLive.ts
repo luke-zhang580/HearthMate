@@ -33,6 +33,43 @@ export type ArenaClassOverviewMaps = {
   underground: Map<string, ArenaClassCloudStat> | null;
 };
 
+/**
+ * Firestone ArenaOverlayDraftStatsService 曾固定地下城表（"most relevant"）。
+ * 模式已知时改走真实模式表（含 classOverview / global 回退）；未知时仍默认地下城，
+ * 并在 statsMode 上如实标注，让 UI 能看出数据来源模式。
+ */
+function arenaLiveStatMode(run?: { mode?: 'normal' | 'underground' } | null): 'normal' | 'underground' {
+  return run?.mode === 'normal' || run?.mode === 'underground' ? run.mode : 'underground';
+}
+
+function pickArenaLiveScoreBundle(opts: {
+  run?: { mode?: 'normal' | 'underground' } | null;
+  heroClass?: string;
+  maps: ArenaLiveMaps;
+  classOverview?: ArenaClassOverviewMaps;
+}): {
+  map: ArenaStatBundle<ArenaCardCloudStat>['global'];
+  statsMode?: 'normal' | 'underground';
+  statsContext?: ReturnType<typeof pickArenaStatBundle>['statsContext'];
+  classWr: number | undefined;
+  globalStats: ArenaStatBundle<ArenaCardCloudStat>['global'] | undefined;
+} {
+  const runMode = arenaLiveStatMode(opts.run);
+  const { map, statsMode, statsContext } = pickArenaStatBundle({
+    runMode,
+    heroClass: opts.heroClass,
+    maps: opts.maps,
+  });
+  const modeMaps = runMode === 'normal' ? opts.maps.normal : opts.maps.underground;
+  const classWr = arenaClassWinrate(
+    runMode === 'normal' ? opts.classOverview?.normal : opts.classOverview?.underground,
+    opts.heroClass,
+  );
+  const globalStats =
+    statsContext && statsContext !== 'global' ? modeMaps.global : undefined;
+  return { map, statsMode, statsContext, classWr, globalStats };
+}
+
 export function buildArenaOfferFrom(opts: {
   rawChoices: unknown;
   rawPackages?: unknown;
@@ -62,18 +99,17 @@ export function buildArenaOfferFrom(opts: {
         arenaActiveDraftRun(opts.currentRun)?.heroCardId,
         (id) => opts.lookupCard(id)?.cardClass,
       );
-    const { map, statsMode, statsContext } = pickArenaStatBundle({
-      runMode: 'underground',
+    const { map, statsMode, statsContext, classWr, globalStats } = pickArenaLiveScoreBundle({
+      run: opts.currentRun,
       heroClass,
       maps: opts.maps,
+      classOverview: opts.classOverview,
     });
-    const classWr = arenaClassWinrate(opts.classOverview?.underground, heroClass);
     const cards = scoreArenaOffer({
       cardIds: popupOnly,
       pickedCardIds: arenaLiveDeckCardIds(arenaActiveDraftRun(opts.currentRun)),
       stats: arenaCloudStatsOrEmpty(map),
-      globalStats:
-        statsContext && statsContext !== 'global' ? opts.maps.underground.global : undefined,
+      globalStats,
       classWinrate: classWr,
       lookup: (id) => arenaOfferLookupFromCard(opts.lookupCard(id)),
       rootOf: opts.rootOf,
@@ -91,16 +127,12 @@ export function buildArenaOfferFrom(opts: {
   const heroClass =
     opts.heroClass ??
     arenaHeroCardClass(active?.heroCardId, (id) => opts.lookupCard(id)?.cardClass);
-  // Firestone ArenaOverlayDraftStatsService：直播三选一只用地下城表（"most relevant"）。
-  const { map, statsMode, statsContext } = pickArenaStatBundle({
-    runMode: 'underground',
+  const { map, statsMode, statsContext, classWr, globalStats } = pickArenaLiveScoreBundle({
+    run: opts.currentRun,
     heroClass,
     maps: opts.maps,
+    classOverview: opts.classOverview,
   });
-  const globalStats =
-    statsContext && statsContext !== 'global' ? opts.maps.underground.global : undefined;
-  const overview = opts.classOverview?.underground;
-  const classWr = arenaClassWinrate(overview, heroClass);
   const lookup = (id: string) => arenaOfferLookupFromCard(opts.lookupCard(id));
   const scoreOpts = {
     pickedCardIds: arenaLiveDeckCardIds(active),

@@ -519,6 +519,110 @@ test('奥秘被偷走（SECRET 区控制权变更）：从活跃奥秘移除', (
   assert.equal(tracker.secretVM(), null, '被偷走的奥秘不再计入对手活跃奥秘');
 });
 
+test('SECRET fromMe 换控：清 mySecretCards、activeSecrets +1、secretVM.known 含该牌', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      ...fullEntity(50, 'EX1_289', 'SECRET', 1, 'SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  const s = tracker.debugSessions().cs;
+  assert.equal(s.mySecretCards.get(50), 'EX1_289');
+  assert.equal(tracker.secretVM(), null, '偷走前不是对手奥秘');
+
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=寒冰护体 id=50 zone=SECRET zonePos=0 cardId=EX1_289 player=1] tag=CONTROLLER value=2 ',
+      ),
+    ],
+    false,
+  );
+  assert.equal(s.mySecretCards.has(50), false, '我方奥秘被偷后不得留幽灵条目');
+  assert.equal(s.activeSecrets.has(50), true);
+  assert.equal(s.activeSecrets.size, 1);
+  const vm = tracker.secretVM();
+  assert.ok(vm);
+  assert.equal(vm!.count, 1);
+  assert.ok(vm!.known?.some((k) => k.cardId === 'EX1_289'), 'known 应含被偷走的寒冰护体');
+});
+
+test('SECRET toMe 换控带 cardId：清 activeSecrets 并登记 mySecretCards', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.count, 1);
+  const raw = tracker as unknown as { onPower: (ev: unknown) => void };
+  raw.onPower({
+    type: 'controlChange',
+    entityId: 50,
+    cardId: 'EX1_289',
+    fromController: 2,
+    toController: 1,
+    zone: 'SECRET',
+  });
+  const s = tracker.debugSessions().cs;
+  assert.equal(s.activeSecrets.has(50), false);
+  assert.equal(tracker.secretVM(), null);
+  assert.equal(s.mySecretCards.get(50), 'EX1_289');
+});
+
+test('SECRET toMe 无 cardId + 后续 reveal：揭示后登记 mySecretCards', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray(fakeCards());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=0 cardId= player=2] tag=CONTROLLER value=1 ',
+      ),
+    ],
+    false,
+  );
+  const s = tracker.debugSessions().cs;
+  assert.equal(s.activeSecrets.has(50), false);
+  assert.equal(s.mySecretCards.has(50), false, '偷取瞬间身份未知不得瞎登记');
+
+  tracker.feedPower(
+    [
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=0 cardId= player=1] CardID=EX1_289',
+      ),
+      P('    tag=ZONE value=SECRET'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  assert.equal(s.mySecretCards.get(50), 'EX1_289', 'SHOW_ENTITY 后补揭示应登记');
+});
+
 test('对手回合攻击不排除奥秘（CURRENT_PLAYER 经 UNKNOWN HUMAN PLAYER 切走）', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray(fakeCards());
@@ -715,6 +819,80 @@ test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭',
     t2.secretVM()!.candidates.find((c) => c.cardId === 'GIL_577')!.possible,
     true,
     '额外回合出牌计数已清零，第 1 张不得当成第 3 张排除捕鼠陷阱',
+  );
+});
+
+test('多奥秘 END_MY_TURN 排除在对手首个出牌后落账，不等我方行动', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    ...fakeCards(),
+    {
+      id: 'SCH_706',
+      dbfId: 59911,
+      name: '抄袭',
+      cost: 2,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+    { id: 'CS2_029', dbfId: 315, name: '火球术', cost: 4, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+    { id: 'CS2_023', dbfId: 555, name: '奥术智慧', cost: 3, type: 'SPELL', cardClass: 'MAGE', collectible: true },
+  ]);
+  const playMine = (id: number, cardId: string) => [
+    P(
+      `BLOCK_START BlockType=PLAY Entity=[entityName=spell id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
+    ),
+    P(
+      `TAG_CHANGE Entity=[entityName=spell id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] tag=ZONE value=GRAVEYARD `,
+    ),
+    P('BLOCK_END'),
+  ];
+  const playOpp = (id: number, cardId: string) => [
+    P(
+      `BLOCK_START BlockType=PLAY Entity=[entityName=spell id=${id} zone=HAND zonePos=1 cardId=${cardId} player=2] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
+    ),
+    P(
+      `TAG_CHANGE Entity=[entityName=spell id=${id} zone=HAND zonePos=1 cardId=${cardId} player=2] tag=ZONE value=GRAVEYARD `,
+    ),
+    P('BLOCK_END'),
+  ];
+
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      ...fullEntity(70, 'CS2_029', 'HAND', 1, 'SPELL'),
+      ...fullEntity(80, 'CS2_023', 'HAND', 2, 'SPELL'),
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('FULL_ENTITY - Creating ID=51 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  assert.equal(tracker.secretVM()!.count, 2);
+  tracker.feedPower(playMine(70, 'CS2_029'), false);
+  tracker.feedPower(
+    [
+      P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  const afterFlip = tracker.secretVM()!.candidates.find((c) => c.cardId === 'SCH_706')!;
+  assert.equal(afterFlip.possible, true, '多奥秘时 END_MY_TURN 排除应先缓冲，回合翻转当下不得落账');
+
+  tracker.feedPower(playOpp(80, 'CS2_023'), false);
+  assert.equal(
+    tracker.secretVM()!.candidates.find((c) => c.cardId === 'SCH_706')!.possible,
+    false,
+    '对手首个出牌后应提交缓冲：本回合打出过牌，抄袭应排除',
   );
 });
 

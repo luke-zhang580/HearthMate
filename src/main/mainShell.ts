@@ -4,16 +4,13 @@
 import { app, clipboard, globalShortcut, Menu, nativeImage, Tray } from 'electron';
 import type { AppContext } from './mainContext';
 import {
-  githubReleaseTagName,
-  githubReleasesFetchHeaders,
-  githubReleasesLatestUrl,
-  githubReleaseFetchOk,
   githubReleaseShouldNotify,
-  newerReleaseTag,
+  githubReleasesLatestUrl,
+  runGithubUpdateCheck,
   UPDATE_CHECK_DELAY_MS,
   updateCheckAllowed,
 } from './version';
-import { readJsonResponseLimited } from './fetchSafe';
+import { fetchJsonLimited } from './fetchSafe';
 import { clipboardDeckIfChanged, clipboardDeckShouldNotify } from './deckstring';
 import { autoLaunchLoginSettings } from './settingsSchema';
 import { mainWin } from './mainWindows';
@@ -66,12 +63,21 @@ export function registerOverlayHotkey(): void {
   if (!overlayHotkeyShouldRegister(accel)) return;
   try {
     const ok = globalShortcut.register(accel, () => {
-      host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
-      host.broadcast();
+      try {
+        host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
+        host.broadcast();
+      } catch (err) {
+        // settings 读失败拒写会抛；未捕获会打穿主进程
+        console.warn('[hotkey] toggle overlay', err);
+      }
     });
-    if (overlayHotkeyRegisterFailed(ok)) console.warn('[hotkey] register failed:', accel);
+    if (overlayHotkeyRegisterFailed(ok)) {
+      console.warn('[hotkey] register failed:', accel);
+      // TODO: 失败状态透出到状态页需 main.ts 把 hotkeyRegisterError 接入 HsVM / broadcast
+    }
   } catch (err) {
     console.warn('[hotkey] register error:', accel, err);
+    // TODO: 失败状态透出到状态页需 main.ts 把 hotkeyRegisterError 接入 HsVM / broadcast
   }
 }
 
@@ -143,6 +149,7 @@ export function applyAutoLaunch(): void {
     );
   } catch (err) {
     console.warn('[autoLaunch]', err);
+    // TODO: 失败状态透出到状态页需 main.ts 把 autoLaunchError 接入 HsVM / broadcast
   }
 }
 
@@ -194,23 +201,26 @@ export function syncClipboardWatch(): void {
 export async function checkForUpdates(): Promise<void> {
   const url = githubReleasesLatestUrl(host.updateRepo);
   if (!updateCheckAllowed(url, host.ctx.settings.all.checkUpdates)) return;
-  try {
-    const res = await fetch(url, {
-      headers: githubReleasesFetchHeaders(),
-    });
-    if (!githubReleaseFetchOk(res.ok)) return;
-    // res.json() 无字节上限：改走 fetchSafe 的流式限字节读取（超限抛错→静默放弃本次检查）
-    const ver = newerReleaseTag(
-      githubReleaseTagName(await readJsonResponseLimited(res, host.updateCheckMaxBytes)),
-      host.readAppVersion(),
-    );
-    if (!githubReleaseShouldNotify(ver)) return;
-    console.log(`[update] new version available: ${ver} (current ${host.readAppVersion()})`);
-    host.ctx.updateAvailable = ver;
+  const result = await runGithubUpdateCheck({
+    url,
+    localVersion: host.readAppVersion(),
+    maxBytes: host.updateCheckMaxBytes,
+    fetchJson: fetchJsonLimited,
+  });
+  if (result.error) {
+    console.warn('[update] check failed', result.error);
+    host.ctx.updateCheckError = result.error;
     host.broadcast();
-  } catch {
-    /* 更新检查失败静默 */
+    return;
   }
+  host.ctx.updateCheckError = undefined;
+  if (!githubReleaseShouldNotify(result.available)) {
+    host.broadcast();
+    return;
+  }
+  console.log(`[update] new version available: ${result.available} (current ${host.readAppVersion()})`);
+  host.ctx.updateAvailable = result.available;
+  host.broadcast();
 }
 
 

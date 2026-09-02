@@ -85,6 +85,7 @@ import {
   emptyConstructedSession,
   type BgSession,
   type ConstructedSession,
+  type OppHandRec,
 } from './gameSession';
 import { constructedHeroVitals, remainingMana } from './overlayCounters';
 import type {
@@ -164,6 +165,30 @@ export { constructedHeroVitalField } from './trackerCs';
  * Tracker：把三个日志解析器的事件聚合成 UI 需要的视图状态
  * （我的卡组剩余、对手已用牌、对局信息、战绩）。
  */
+/** 重连快照：GraveEntry 含 diedTurns 数组，必须展开拷贝以免与现会话共引用。 */
+function cloneGraveMap(map: Map<string, GraveEntry>): Map<string, GraveEntry> {
+  return new Map(
+    [...map].map(([key, entry]) => [
+      key,
+      {
+        cardId: entry.cardId,
+        count: entry.count,
+        kind: entry.kind,
+        ...(entry.diedTurns ? { diedTurns: [...entry.diedTurns] } : {}),
+        ...(entry.lastSeq !== undefined ? { lastSeq: entry.lastSeq } : {}),
+      },
+    ]),
+  );
+}
+
+function cloneOppEntries(map: Map<number, DeckEntry>): Map<number, DeckEntry> {
+  return new Map([...map].map(([dbf, entry]) => [dbf, { ...entry }]));
+}
+
+function cloneOppHand(map: Map<number, OppHandRec>): Map<number, OppHandRec> {
+  return new Map([...map].map(([entityId, rec]) => [entityId, { ...rec }]));
+}
+
 export class Tracker implements BgHost, CsHost {
   power = new PowerLogParser();
   decks = new DecksLogParser();
@@ -210,6 +235,31 @@ export class Tracker implements BgHost, CsHost {
     heldInHand: Set<number>;
     fizzleSnapshot: string[] | null;
     lastBattlecryCardId: string | null;
+  } | null = null;
+  /**
+   * 历史结算状态：墓地/计数/对手导入牌表/对手手牌来源。
+   * 与我方卡组码无关，synthesized gameStart 无条件恢复。
+   */
+  private reconnectHistoryState: {
+    myGrave: Map<string, GraveEntry>;
+    oppGrave: Map<string, GraveEntry>;
+    deathSeq: number;
+    myMinionsDied: number;
+    oppMinionsDied: number;
+    mySpellSchools: Map<string, number>;
+    oppSpellSchools: Map<string, number>;
+    myCardsDrawn: number;
+    oppCardsDrawn: number;
+    myDragonsPlayed: number;
+    oppDragonsPlayed: number;
+    myClassPlayed: number;
+    oppClassPlayed: number;
+    oppEntries: Map<number, DeckEntry>;
+    oppDeckImported: boolean;
+    oppDeckOrigin: Map<number, string>;
+    oppDeckDebited: Set<number>;
+    oppDeckGenerated: Set<number>;
+    oppHand: Map<number, OppHandRec>;
   } | null = null;
   private logSessionKey = '';
   private logSessionAnchorTs = 0;
@@ -345,7 +395,33 @@ export class Tracker implements BgHost, CsHost {
             ),
           }
         : null;
-    } else if (!this.reconnectOracleState && !this.reconnectDeckState) {
+      // 历史结算与卡组码无关：inGame 崩溃重连必须带走，否则合成局永久归零。
+      this.reconnectHistoryState = {
+        myGrave: cloneGraveMap(this.cs.myGrave),
+        oppGrave: cloneGraveMap(this.cs.oppGrave),
+        deathSeq: this.cs.deathSeq,
+        myMinionsDied: this.cs.myMinionsDied,
+        oppMinionsDied: this.cs.oppMinionsDied,
+        mySpellSchools: new Map(this.cs.mySpellSchools),
+        oppSpellSchools: new Map(this.cs.oppSpellSchools),
+        myCardsDrawn: this.cs.myCardsDrawn,
+        oppCardsDrawn: this.cs.oppCardsDrawn,
+        myDragonsPlayed: this.cs.myDragonsPlayed,
+        oppDragonsPlayed: this.cs.oppDragonsPlayed,
+        myClassPlayed: this.cs.myClassPlayed,
+        oppClassPlayed: this.cs.oppClassPlayed,
+        oppEntries: cloneOppEntries(this.cs.oppEntries),
+        oppDeckImported: this.cs.oppDeckImported,
+        oppDeckOrigin: new Map(this.cs.oppDeckOrigin),
+        oppDeckDebited: new Set(this.cs.oppDeckDebited),
+        oppDeckGenerated: new Set(this.cs.oppDeckGenerated),
+        oppHand: cloneOppHand(this.cs.oppHand),
+      };
+    } else if (
+      !this.reconnectOracleState &&
+      !this.reconnectDeckState &&
+      !this.reconnectHistoryState
+    ) {
       // 无待消费快照时清旧标记；已有快照则保留，重复 watcher reset 不得抹掉同局污染。
       this.reconnectOppDeckModelTainted = false;
     }
@@ -363,6 +439,14 @@ export class Tracker implements BgHost, CsHost {
     this.clearAfterGame();
     this.power.resetSpectating();
     this.onChange();
+  }
+
+  /**
+   * 日志会话解除（炉石目录消失等）：清空当前对局 VM。
+   * 走 resetSession('')，reconnectHistoryState 语义与换会话重置相同。
+   */
+  detachSession(): void {
+    this.resetSession('');
   }
 
   /** 自动检测候选：排队卡组与收藏编辑保存的卡组中较新者 */
@@ -582,6 +666,7 @@ export class Tracker implements BgHost, CsHost {
         if (ev.synthesized) this.decks.allowStaleBind();
         const reconnect = ev.synthesized ? this.reconnectDeckState : null;
         const reconnectOracle = ev.synthesized ? this.reconnectOracleState : null;
+        const reconnectHistory = ev.synthesized ? this.reconnectHistoryState : null;
         const reconnectOppDeckModelTainted = !!ev.synthesized && this.reconnectOppDeckModelTainted;
         this.resetAfterGame();
         this.cs.oppDeckModelTainted = reconnectOppDeckModelTainted;
@@ -627,8 +712,36 @@ export class Tracker implements BgHost, CsHost {
             : null;
           this.cs.lastBattlecryCardId = reconnectOracle.lastBattlecryCardId;
         }
+        // 历史结算不看 activeCode：墓地/计数/对手牌表与我方卡组码无关。
+        if (reconnectHistory) {
+          this.cs.myGrave = cloneGraveMap(reconnectHistory.myGrave);
+          this.cs.oppGrave = cloneGraveMap(reconnectHistory.oppGrave);
+          this.cs.deathSeq = reconnectHistory.deathSeq;
+          this.cs.myMinionsDied = reconnectHistory.myMinionsDied;
+          this.cs.oppMinionsDied = reconnectHistory.oppMinionsDied;
+          this.cs.mySpellSchools = new Map(reconnectHistory.mySpellSchools);
+          this.cs.oppSpellSchools = new Map(reconnectHistory.oppSpellSchools);
+          this.cs.myCardsDrawn = reconnectHistory.myCardsDrawn;
+          this.cs.oppCardsDrawn = reconnectHistory.oppCardsDrawn;
+          this.cs.myDragonsPlayed = reconnectHistory.myDragonsPlayed;
+          this.cs.oppDragonsPlayed = reconnectHistory.oppDragonsPlayed;
+          this.cs.myClassPlayed = reconnectHistory.myClassPlayed;
+          this.cs.oppClassPlayed = reconnectHistory.oppClassPlayed;
+          this.cs.oppEntries = cloneOppEntries(reconnectHistory.oppEntries);
+          this.cs.oppDeckImported = reconnectHistory.oppDeckImported;
+          this.cs.oppDeckOrigin = new Map(reconnectHistory.oppDeckOrigin);
+          this.cs.oppDeckDebited = new Set(reconnectHistory.oppDeckDebited);
+          this.cs.oppDeckGenerated = new Set(reconnectHistory.oppDeckGenerated);
+          // 不整表还原 oppHand：断线期间对手打出的牌不会再有 from:'HAND' 离手事件，
+          // 整表还原会留幽灵手牌。成员关系交给合成重放重建（每张仍在手的牌都会走
+          // to:'HAND'），这里只备好来源快照供命中时原样恢复。
+          this.cs.reconnectOppHandReplay = cloneOppHand(reconnectHistory.oppHand);
+          // oppEntries 变更须清 dbf 缓存，否则旧负缓存会毒化扣减。
+          this.oppDbfByCardId.clear();
+        }
         this.reconnectDeckState = null;
         this.reconnectOracleState = null;
+        this.reconnectHistoryState = null;
         this.cs.myName = undefined;
         this.matchRecorded = false;
         this.gameStartWall = Date.now();
@@ -848,7 +961,8 @@ export class Tracker implements BgHost, CsHost {
   }
   private handleGameEvent(ev: PowerEvent): void {
     this.csOps.handleGameEvent(ev);
-  }
+  }
+
   private beginSecretAction(): void {
     this.csOps.beginSecretAction();
   }
@@ -874,31 +988,52 @@ export class Tracker implements BgHost, CsHost {
     const format = this.constructedFormat();
     const pool = klass ? this.cardsDb.secretsOfClass(klass, format) : [];
     const poolIds = pool.map((c) => c.id);
-    const sets = [...this.cs.activeSecrets.entries()].map(([eid, elim]) => {
-      const creator = this.cs.secretCreators.get(eid);
-      if (!creator) return elim;
-      const allowed = secretIdsFromRelatedCards(this.cardsDb.relatedGroupsOf(creator).tokens);
-      const extra = secretSourceEliminations(poolIds, allowed);
-      if (!extra.length) return elim;
-      const merged = new Set(elim);
-      for (const id of extra) merged.add(id);
-      return merged;
-    });
-    const candidates = pool.map((c) => {
-      const nid = normalizeSecretId(c.id);
-      const eliminatedEverywhere = sets.every((s) => s.has(nid));
-      return {
-        cardId: c.id,
-        name: c.name,
-        cost: c.cost,
-        possible: !this.cs.secretManualExcluded.has(nid) && !eliminatedEverywhere,
-      };
-    });
-    return { count: this.cs.activeSecrets.size, candidates };
+    // 身份已知的奥秘（被偷走的我方奥秘）不参与候选推断：
+    // 其空排除集会让整池候选都显示"可能"，误导玩家。
+    const sets = [...this.cs.activeSecrets.entries()]
+      .filter(([eid]) => !this.cs.oppKnownSecrets.has(eid))
+      .map(([eid, elim]) => {
+        const creator = this.cs.secretCreators.get(eid);
+        if (!creator) return elim;
+        const allowed = secretIdsFromRelatedCards(this.cardsDb.relatedGroupsOf(creator).tokens);
+        const extra = secretSourceEliminations(poolIds, allowed);
+        if (!extra.length) return elim;
+        const merged = new Set(elim);
+        for (const id of extra) merged.add(id);
+        return merged;
+      });
+    // 全部活跃奥秘身份已知时无候选可猜，只展示已确认行
+    const candidates =
+      sets.length === 0
+        ? []
+        : pool.map((c) => {
+            const nid = normalizeSecretId(c.id);
+            const eliminatedEverywhere = sets.every((s) => s.has(nid));
+            return {
+              cardId: c.id,
+              name: c.name,
+              cost: c.cost,
+              possible: !this.cs.secretManualExcluded.has(nid) && !eliminatedEverywhere,
+            };
+          });
+    const known: { cardId: string; name: string; cost: number }[] = [];
+    for (const cardId of this.cs.oppKnownSecrets.values()) {
+      const card = this.cardsDb.get(cardId) ?? this.cardsDb.getByAlias(cardId);
+      known.push({
+        cardId,
+        name: card?.name ?? cardId,
+        cost: card?.cost ?? 0,
+      });
+    }
+    return {
+      count: this.cs.activeSecrets.size,
+      candidates,
+      ...(known.length > 0 ? { known } : {}),
+    };
   }
   private constructedFormat(): CardPoolFormat {
     return this.csOps.constructedFormat();
-  }
+  }
 
   private sideGraveVM(map: Map<string, GraveEntry>): GraveCardVM[] {
     return sideGraveVM(map, (id) => this.cardsDb.get(id));
@@ -1397,7 +1532,7 @@ export class Tracker implements BgHost, CsHost {
       if (has(this.cardsDb.getByDbf(e.dbfId))) return true;
     }
     return false;
-  }
+  }
 
   bgVM(): BgVM | null {
     return this.bgOps.bgVM();
@@ -1477,13 +1612,13 @@ export class Tracker implements BgHost, CsHost {
   }
   private oppDbfOf(cardId: string): number | null {
     return this.csOps.oppDbfOf(cardId);
-  }
+  }
   private oppDecRemaining(cardId: string): void {
     this.csOps.oppDecRemaining(cardId);
-  }
+  }
   private decRemaining(cardId: string): void {
     this.csOps.decRemaining(cardId);
-  }
+  }
 
   private applyActiveDeck(): void {
     const auto = this.autoCandidate();
@@ -1604,7 +1739,7 @@ export class Tracker implements BgHost, CsHost {
       }
       dec(cardId, 1);
     }
-  }
+  }
 
   /** 把已打牌 Map 转成战绩条目（name 在记录时刻从卡库补齐） */
   private playedList(map: Map<string, number>): { cardId: string; name: string; count: number }[] {
@@ -2286,7 +2421,7 @@ export class Tracker implements BgHost, CsHost {
     unknownCount?: number;
   } {
     return mixtapeOracleCards(this.cs.oppPlayed, (id) => this.cardsDb.get(id));
-  }
+  }
 
   /** 持有期间施放的法术。Sivara / Tidepool 最多 3 张；Hedra / Mantle Shaper 不封顶。
    * 手里还有同名实体时只看手里（避免场上 beingPlayed 旧账盖住弹回/新入手的空列表）；

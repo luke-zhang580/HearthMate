@@ -80,3 +80,51 @@ export function readPackageVersion(json: string): string {
 
 /** 启动后延迟检查，避免抢启动带宽 */
 export const UPDATE_CHECK_DELAY_MS = 10_000;
+/** GitHub latest 检查单次超时（挂起不得占住整次启动后检查） */
+export const UPDATE_CHECK_TIMEOUT_MS = 12_000;
+
+export function updateCheckErrorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    const msg = err.message.trim();
+    if (msg) return msg;
+    return 'update check failed';
+  }
+  const text = String(err).trim();
+  return text || 'update check failed';
+}
+
+export interface GithubUpdateCheckResult {
+  available?: string;
+  error?: string;
+}
+
+/**
+ * 拉取 GitHub latest 并比较本地版本。失败只回 error，不抛。
+ * fetchJson 由调用方注入（生产走 fetchJsonLimited）。
+ */
+export async function runGithubUpdateCheck(opts: {
+  url: string;
+  localVersion: string;
+  maxBytes: number;
+  fetchJson: (
+    url: string,
+    policy: {
+      maxBytes: number;
+      timeoutMs: number;
+      headers: Record<string, string>;
+      maxAttempts: number;
+    },
+  ) => Promise<unknown>;
+}): Promise<GithubUpdateCheckResult> {
+  try {
+    const data = await opts.fetchJson(opts.url, {
+      maxBytes: opts.maxBytes,
+      timeoutMs: UPDATE_CHECK_TIMEOUT_MS,
+      headers: githubReleasesFetchHeaders(),
+      maxAttempts: 1,
+    });
+    return { available: newerReleaseTag(githubReleaseTagName(data), opts.localVersion) };
+  } catch (err) {
+    return { error: updateCheckErrorMessage(err) };
+  }
+}

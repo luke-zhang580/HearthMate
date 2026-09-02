@@ -4,7 +4,14 @@ import * as fs from 'node:fs';
 import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { MatchStore, matchRecordKey, matchesToCsv } from '../stats';
+import {
+  MatchStore,
+  matchRecordKey,
+  matchesToCsv,
+  shouldEnqueueSidecarEnrichment,
+  enqueuePendingSidecarEnrichment,
+  SIDECAR_ENRICH_PENDING_CAP,
+} from '../stats';
 import type { MatchRecord } from '../types';
 
 test('matchesToCsv: 空数组只有表头且以 BOM 开头', () => {
@@ -731,6 +738,42 @@ test('MatchStore.summary: 用户字段不能经 __proto__/constructor 污染聚�
   assert.equal((Object.prototype as { total?: number }).total, undefined);
 });
 
+test('MatchStore.clearAll: 写盘成功后内存与磁盘均为空', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-clear-ok-'));
+  const file = path.join(dir, 'matches.json');
+  const store = new MatchStore(file);
+  store.append({ ts: 1, result: 'WON', turns: 1, durationSec: 1 });
+  store.append({ ts: 2, result: 'LOST', turns: 1, durationSec: 1 });
+  assert.equal(store.clearAll(), 2);
+  assert.equal(store.list().length, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), []);
+  assert.equal(new MatchStore(file).list().length, 0);
+});
+
+test('MatchStore.clearAll: 写盘失败时内存与磁盘均保留原纪录', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-clear-fail-'));
+  const file = path.join(dir, 'matches.json');
+  const store = new MatchStore(file);
+  store.append({ ts: 1, result: 'WON', turns: 1, durationSec: 1 });
+  const mutableFs = fsDefault as unknown as { writeFileSync: typeof fs.writeFileSync };
+  const original = mutableFs.writeFileSync;
+  mutableFs.writeFileSync = ((target, ...args) => {
+    if (String(target).includes('matches.json') && String(target).includes('.tmp')) {
+      const err = new Error('denied') as NodeJS.ErrnoException;
+      err.code = 'EACCES';
+      throw err;
+    }
+    return original.call(mutableFs, target, ...args);
+  }) as typeof fs.writeFileSync;
+  try {
+    assert.throws(() => store.clearAll());
+    assert.equal(store.list().length, 1, '写盘失败不得清内存');
+  } finally {
+    mutableFs.writeFileSync = original;
+  }
+  assert.equal(new MatchStore(file).list().length, 1, '磁盘旧纪录必须仍在');
+});
+
 test('MatchStore: 旧记录同毫秒时以完整指纹生成稳定笔记键', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-match-legacy-keys-'));
   const file = path.join(dir, 'matches.json');
@@ -749,4 +792,86 @@ test('MatchStore: 旧记录同毫秒时以完整指纹生成稳定笔记键', ()
     reloaded.map((record) => record.note),
     ['first', 'second'],
   );
+});
+
+test('shouldEnqueueSidecarEnrichment：<10min 且缺字段才登记', () => {
+  const now = 1_000_000;
+  assert.equal(
+    shouldEnqueueSidecarEnrichment({ endedAt: now - 60_000, now, kind: 'bg' }),
+    true,
+  );
+  assert.equal(
+    shouldEnqueueSidecarEnrichment({
+      endedAt: now - 60_000,
+      now,
+      kind: 'bg',
+      bgRating: 4500,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldEnqueueSidecarEnrichment({ endedAt: now - 11 * 60_000, now, kind: 'bg' }),
+    false,
+  );
+  assert.equal(
+    shouldEnqueueSidecarEnrichment({ endedAt: now - 60_000, now, kind: 'ladder' }),
+    true,
+  );
+  assert.equal(
+    shouldEnqueueSidecarEnrichment({
+      endedAt: now - 60_000,
+      now,
+      kind: 'ladder',
+      rank: { league: 1, stars: 2 },
+    }),
+    false,
+  );
+});
+
+test('enqueuePendingSidecarEnrichment：同 id 不重复，超上限丢最旧', () => {
+  const first = enqueuePendingSidecarEnrichment([], { key: 'a' });
+  const again = enqueuePendingSidecarEnrichment(first, { key: 'a' });
+  assert.equal(again.length, 1);
+  const filled = Array.from({ length: SIDECAR_ENRICH_PENDING_CAP }, (_, i) => ({ key: `k${i}` }));
+  const overflow = enqueuePendingSidecarEnrichment(filled, { key: 'newest' });
+  assert.equal(overflow.length, SIDECAR_ENRICH_PENDING_CAP);
+  assert.equal(overflow[0]?.key, 'k1');
+  assert.equal(overflow[overflow.length - 1]?.key, 'newest');
+});
+
+test('MatchStore.patchMissingSidecar：只补缺失字段，幂等且不覆盖已有值', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-sidecar-patch-'));
+  const file = path.join(dir, 'matches.json');
+  const store = new MatchStore(file);
+  store.appendUnique({
+    ts: 1000,
+    sourceKey: 'bg-1',
+    result: 'WON',
+    turns: 8,
+    durationSec: 600,
+    gameType: 'GT_BATTLEGROUNDS',
+  });
+  store.appendUnique({
+    ts: 2000,
+    sourceKey: 'rank-1',
+    result: 'LOST',
+    turns: 10,
+    durationSec: 700,
+    gameType: 'GT_RANKED',
+    rank: { league: 2, stars: 1 },
+  });
+  const bgKey = 'source:bg-1';
+  const rankKey = 'source:rank-1';
+  assert.equal(store.patchMissingSidecar(bgKey, { bgRating: 4500 }), true);
+  assert.equal(store.list()[0]?.bgRating, 4500);
+  assert.equal(store.patchMissingSidecar(bgKey, { bgRating: 9999 }), false, '已有值不覆盖');
+  assert.equal(store.list()[0]?.bgRating, 4500);
+  assert.equal(store.patchMissingSidecar(rankKey, { rank: { league: 0, stars: 0, legend: 40 } }), false);
+  assert.deepEqual(store.list()[1]?.rank, { league: 2, stars: 1 });
+  assert.equal(store.patchMissingSidecar('source:missing', { bgRating: 1 }), false);
+
+  const reloaded = new MatchStore(file);
+  assert.equal(reloaded.list()[0]?.bgRating, 4500, 'WAL/快照重放后仍在');
+  assert.deepEqual(reloaded.list()[1]?.rank, { league: 2, stars: 1 });
+  assert.equal(reloaded.patchMissingSidecar(bgKey, { bgRating: 1 }), false);
 });

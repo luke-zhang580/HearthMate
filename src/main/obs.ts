@@ -20,10 +20,35 @@ export function obsAuthString(password: string, salt: string, challenge: string)
 
 export type ObsStatusListener = (connected: boolean) => void;
 
+export type ObsAuthError = 'auth-required' | 'auth-failed';
+
+/**
+ * obs-websocket v5 WebSocketCloseCode（官方 protocol.md）：
+ * 4007 NotIdentified、4008 AlreadyIdentified、4009 AuthenticationFailed。
+ * 4008/4009 按认证类熔断（错密码 / 未配认证被踢）；4007 同属握手失败，一并停重连。
+ */
+export const OBS_CLOSE_NOT_IDENTIFIED = 4007;
+export const OBS_CLOSE_ALREADY_IDENTIFIED = 4008;
+export const OBS_CLOSE_AUTHENTICATION_FAILED = 4009;
+
+/** 状态页 / i18n：认证失败请检查密码 */
+export const OBS_AUTH_FAILED_I18N = 'status.obsAuthFailed';
+
+/** 认证类关闭码不可重连；1006 等异常断开仍可重连。 */
+export function obsCloseIsFatalAuth(code: number | undefined): boolean {
+  return (
+    code === OBS_CLOSE_NOT_IDENTIFIED ||
+    code === OBS_CLOSE_ALREADY_IDENTIFIED ||
+    code === OBS_CLOSE_AUTHENTICATION_FAILED
+  );
+}
+
 const RECONNECT_MIN_MS = 10_000;
 const RECONNECT_MAX_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 const SETTLE_TIMEOUT_MS = REQUEST_TIMEOUT_MS + 500;
+/** 从发起连接到收到 Identified 的统一握手超时；超时后 teardown 并走重连退避 */
+export const OBS_HANDSHAKE_TIMEOUT_MS = 15_000;
 
 /** 给重连延迟加 ±15% 抖动，避免多客户端同时打满 */
 export function applyReconnectJitter(delayMs: number, rand = Math.random()): number {
@@ -172,6 +197,8 @@ export class ObsClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelayMs = RECONNECT_MIN_MS;
   private connected = false;
+  /** 认证失败熔断：设置变更 / configure 前必须清掉才能再连 */
+  private authError: ObsAuthError | undefined;
   /**
    * OBS 端存在录像但非本端启动（P3-28）：所有权对账有意不认领也不打断他人录像，
    * 但用户此时可能误以为本应用在录——置位后随 onStatusChange 广播链路透出提示。
@@ -205,6 +232,10 @@ export class ObsClient {
   private configureChain: Promise<void> = Promise.resolve();
   private configureGeneration = 0;
   private deferredConfigureTimer: ReturnType<typeof setTimeout> | null = null;
+  private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 测试可缩短；生产保持 OBS_HANDSHAKE_TIMEOUT_MS */
+  private handshakeTimeoutMs = OBS_HANDSHAKE_TIMEOUT_MS;
+  private webSocketFn = (url: string): WebSocket => new WebSocket(url);
   onStatusChange: ObsStatusListener | null = null;
 
   get isConnected(): boolean {
@@ -213,6 +244,14 @@ export class ObsClient {
 
   get isForeignRecording(): boolean {
     return this.foreignRecording;
+  }
+
+  get authErrorReason(): ObsAuthError | undefined {
+    return this.authError;
+  }
+
+  get authErrorI18nKey(): string | undefined {
+    return this.authError ? OBS_AUTH_FAILED_I18N : undefined;
   }
 
   /**
@@ -254,6 +293,7 @@ export class ObsClient {
       opts.password !== this.password ||
       opts.allowRemote !== this.allowRemote;
 
+    this.clearAuthError();
     if (!opts.enabled) {
       await this.settleAndDisconnectNow();
       if (generation !== this.configureGeneration) return;
@@ -398,8 +438,16 @@ export class ObsClient {
     this.disconnectNow();
   }
 
+  private clearHandshakeTimer(): void {
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
+    }
+  }
+
   /** 关掉当前 socket；close 回调用身份校验，避免误清新连接 */
   private teardownSocket(): void {
+    this.clearHandshakeTimer();
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
@@ -421,10 +469,11 @@ export class ObsClient {
       this.intentionalClose = false;
       this.clearReconnect();
       this.teardownSocket();
-      const ws = new WebSocket(this.url);
+      const ws = this.webSocketFn(this.url);
       this.ws = ws;
+      this.armHandshakeTimer(ws);
       ws.addEventListener('open', () => {
-        /* 等待 Hello */
+        /* 等待 Hello；整体握手由 armHandshakeTimer 罩住 */
       });
       ws.addEventListener('message', (ev) => {
         if (this.ws !== ws) return;
@@ -434,13 +483,21 @@ export class ObsClient {
           console.warn('[obs] message', err);
         }
       });
-      ws.addEventListener('close', () => {
+      ws.addEventListener('close', (event) => {
         // 旧 socket 的延迟 close 不得清掉后建的新连接
         if (this.ws !== ws) return;
+        this.clearHandshakeTimer();
         this.setConnected(false);
         this.rejectPendingRequests();
         this.ws = null;
-        if (!this.intentionalClose && this.enabled) this.scheduleReconnect();
+        if (this.intentionalClose || !this.enabled) return;
+        const code = typeof event.code === 'number' ? event.code : undefined;
+        if (obsCloseIsFatalAuth(code)) {
+          // 错密码 / 缺认证被踢：无限重连只会 10/20/40/60s 循环打服务端
+          this.setAuthError('auth-failed');
+          return;
+        }
+        this.scheduleReconnect();
       });
       ws.addEventListener('error', () => {
         if (this.ws !== ws) return;
@@ -477,7 +534,12 @@ export class ObsClient {
         if (this.password) {
           identify.d!.authentication = obsAuthString(this.password, authInfo.salt, authInfo.challenge);
         } else {
-          console.warn('[obs] server requires password but none configured');
+          // 无密码硬发 Identify 会被 4009 踢后按普通断网重连；直接熔断让用户去填密码
+          this.setAuthError('auth-required');
+          this.intentionalClose = true;
+          this.clearReconnect();
+          this.teardownSocket();
+          return;
         }
       }
       this.sendRaw(identify);
@@ -485,6 +547,7 @@ export class ObsClient {
     }
     // Identified
     if (op === 2) {
+      this.clearHandshakeTimer();
       this.reconnectDelayMs = RECONNECT_MIN_MS;
       this.setConnected(true);
       void this.reconcileRecording();
@@ -660,11 +723,39 @@ export class ObsClient {
     this.connected = v;
     // 断线后无法观察对端录像状态：不保留可能过时的他人录像提示（直接赋值，通知随本次一并发出）
     if (!v) this.foreignRecording = false;
+    this.notifyStatus();
+  }
+
+  private notifyStatus(): void {
     try {
-      this.onStatusChange?.(v);
+      this.onStatusChange?.(this.connected);
     } catch {
       /* ignore */
     }
+  }
+
+  private armHandshakeTimer(ws: WebSocket): void {
+    this.clearHandshakeTimer();
+    this.handshakeTimer = setTimeout(() => {
+      this.handshakeTimer = null;
+      // 熔断优先：不得因超时清掉 authError 或抢着重连
+      if (this.ws !== ws || this.connected || this.authError || this.intentionalClose) return;
+      console.warn('[obs] handshake timeout');
+      this.teardownSocket();
+      this.setConnected(false);
+      if (this.enabled && !this.authError) this.scheduleReconnect();
+    }, this.handshakeTimeoutMs);
+    this.handshakeTimer.unref?.();
+  }
+
+  private setAuthError(reason: ObsAuthError): void {
+    this.clearHandshakeTimer();
+    this.authError = reason;
+    this.notifyStatus();
+  }
+
+  private clearAuthError(): void {
+    this.authError = undefined;
   }
 
   /** 他人录像提示位；变化时复用 onStatusChange 广播链路（与连接状态同链） */

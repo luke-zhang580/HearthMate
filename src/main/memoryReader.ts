@@ -1,7 +1,7 @@
 /**
  * 实验性只读内存侧车管理器（unityspy 风格）。
- * 默认关闭；启用后 spawn sidecar/HmReader.exe，解析 stdout JSON 行。
- * 不注入、不修改游戏；编译失败静默降级。
+ * 默认开启；启用后 spawn sidecar/HmReader.exe，解析 stdout JSON 行。
+ * 不注入、不修改游戏；找不到 exe / 编译失败时写 state.error 并降级，不弹窗。
  */
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -211,7 +211,11 @@ export function parseArenaDraftDecks(raw: unknown): MemReaderState['arenaDecks']
   return out.draft || out.undergroundDraft || out.undergroundRedraft ? out : undefined;
 }
 
-/** 按 Firestone ReadArenaDeck 规则挑选当前权威 slots。 */
+/**
+ * 按 Firestone ReadArenaDeck 规则挑选当前权威 slots。
+ * 模式已知时禁止跨普通/地下回退（宁可不写，避免错误模式牌集覆盖 ArenaStore）；
+ * 仅模式未知时保留启发式回退。redraft 只在地下模式有意义，普通场不得吃 undergroundRedraft。
+ */
 export function pickArenaMemoryDeck(opts: {
   decks: MemReaderState['arenaDecks'] | undefined;
   undergroundActive?: boolean;
@@ -220,11 +224,21 @@ export function pickArenaMemoryDeck(opts: {
 }): { cardId: string; count: number }[] | undefined {
   const decks = opts.decks;
   if (!decks) return undefined;
+  const knownNormal = opts.mode === 'normal';
+  const knownUnderground = opts.mode === 'underground' || opts.undergroundActive === true;
+
+  if (knownUnderground) {
+    if (opts.redrafting && decks.undergroundRedraft) return decks.undergroundRedraft;
+    if (decks.undergroundDraft) return decks.undergroundDraft;
+    if (decks.undergroundRedraft) return decks.undergroundRedraft;
+    return undefined;
+  }
+  if (knownNormal) {
+    return decks.draft;
+  }
+
   if (opts.redrafting && decks.undergroundRedraft) return decks.undergroundRedraft;
-  const ug =
-    opts.undergroundActive === true ||
-    opts.mode === 'underground' ||
-    (!opts.mode && !!decks.undergroundDraft && !decks.draft);
+  const ug = !opts.mode && !!decks.undergroundDraft && !decks.draft;
   if (ug) {
     if (decks.undergroundDraft) return decks.undergroundDraft;
     if (decks.undergroundRedraft) return decks.undergroundRedraft;
@@ -487,6 +501,10 @@ export type MemReaderListener = () => void;
  * 防止损坏/失控的侧车用超长输出拖垮主进程内存。正常快照行 < 2KB。
  */
 export const MAX_STDOUT_BUF = 256 * 1024;
+/** 连续无效 stdout 行达到该阈值则置 error 并重启侧车 */
+export const SIDECAR_INVALID_LINE_LIMIT = 50;
+/** 保留的 stderr 尾部字节数（摘要写入 state.error） */
+export const SIDECAR_STDERR_TAIL = 2048;
 const DEFAULT_STABLE_MS = 60_000;
 
 /**
@@ -502,6 +520,10 @@ export class MemoryReaderService {
   /** 因超过单行上限被丢弃的行数（跨子进程累计） */
   private overlongDrops = 0;
   private warnedOverlong = false;
+  /** 连续 parseSidecarLine 失败的行数；成功解析一行即清零 */
+  private invalidLineStreak = 0;
+  /** 当前子进程 stderr 尾部（约 2KB） */
+  private stderrTail = '';
   /** 当前子进程的握手元信息（版本/偏移方案/能力）；每次 start 重置 */
   private handshake: SidecarHandshake | null = null;
   /** 侧车报告 offsets-suspect 后置位；任一关键字段恢复或子进程更替后清除 */
@@ -573,6 +595,8 @@ export class MemoryReaderService {
     this.killChild();
     this.buf = '';
     this.dropUntilNewline = false;
+    this.invalidLineStreak = 0;
+    this.stderrTail = '';
     // 不在此处清 intentionalStop：exit 是异步的，过早复位会在仍 enabled 时误重启
   }
 
@@ -676,6 +700,8 @@ export class MemoryReaderService {
       this.child = child;
       this.buf = '';
       this.dropUntilNewline = false;
+      this.invalidLineStreak = 0;
+      this.stderrTail = '';
       // 握手与偏移疑点都属于单个进程实例：新进程重新上报、重新诊断
       this.handshake = null;
       this.offsetsSuspect = false;
@@ -687,7 +713,11 @@ export class MemoryReaderService {
         if (this.child !== child) return;
         this.onStdout(chunk);
       });
-      child.stderr.on('data', () => undefined);
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        if (this.child !== child) return;
+        this.appendStderr(chunk);
+      });
       // 向已死进程写 stdin（如 killChild 的 exit 指令）会异步触发 EPIPE，必须有监听
       child.stdin.on('error', () => undefined);
       child.on('error', (err) => {
@@ -731,7 +761,11 @@ export class MemoryReaderService {
         continue;
       }
       const parsed = parseSidecarLine(line);
-      if (!parsed) continue;
+      if (!parsed) {
+        this.noteInvalidLine();
+        continue;
+      }
+      this.invalidLineStreak = 0;
       this.applyLine(parsed);
       // 仅在进程已稳定运行后清零，防止「输出一行立刻退出」无限重启
       if (parsed.ok !== false && Date.now() - this.childStartedAt >= this.stableMs) {
@@ -792,6 +826,26 @@ export class MemoryReaderService {
         `[memoryReader] 侧车 stdout 单行超过 ${MAX_STDOUT_BUF} 字节，已丢弃（累计 ${this.overlongDrops} 行）`,
       );
     }
+  }
+
+  private appendStderr(chunk: string): void {
+    const next = this.stderrTail + String(chunk ?? '');
+    this.stderrTail = next.length > SIDECAR_STDERR_TAIL ? next.slice(-SIDECAR_STDERR_TAIL) : next;
+  }
+
+  private noteInvalidLine(): void {
+    this.invalidLineStreak += 1;
+    if (this.invalidLineStreak < SIDECAR_INVALID_LINE_LIMIT) return;
+    const tail = this.stderrTail.replace(/\s+/g, ' ').trim();
+    const detail = tail ? `；stderr: ${tail}` : '';
+    this.state = {
+      ...this.state,
+      attached: false,
+      error: `sidecar protocol: ${this.invalidLineStreak} consecutive invalid lines${detail}`,
+    };
+    this.emit();
+    this.invalidLineStreak = 0;
+    this.scheduleRestart();
   }
 
   private scheduleRestart(): void {

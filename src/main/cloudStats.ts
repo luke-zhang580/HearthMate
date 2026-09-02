@@ -3,10 +3,9 @@ import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import { writeFileAtomic } from './fsSafe';
 import {
-  fetchWithPolicy,
+  fetchBytesLimited,
   HEARTHMATE_USER_AGENT,
   HttpStatusError,
-  readResponseBytesLimited,
 } from './fetchSafe';
 import type { MetaCardStats } from './metaStats';
 import {
@@ -67,7 +66,10 @@ import {
 export {
   CLOUD_CACHE_TTL_MS,
   CLOUD_STATS_RETRY_MS,
+  CLOUD_RETRY_MAX_MS,
   CLOUD_DECK_REFRESH_MS,
+  cloudRetryBackoffMs,
+  cloudStartupDelayMs,
   ARENA_MIN_WR_SAMPLE,
   ARENA_OVERLAY_LOW_DATA,
   CONSTRUCTED_MIN_CARD_SAMPLE,
@@ -149,6 +151,8 @@ export {
 } from './cloudSlices';
 
 const FETCH_TIMEOUT_MS = 15_000;
+/** 时钟回拨 / 快照恢复后 fetchedAt 落在未来时的容忍上限；超过视为损坏 */
+const CLOCK_SKEW_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 
 export {
   CLOUD_ENDPOINTS_FILE,
@@ -182,6 +186,8 @@ export interface CloudEndpointStatus {
   lastSuccessTs?: number;
   lastError?: { ts: number; reason: CloudEndpointFailReason; detail?: string };
   degraded: boolean;
+  /** 最近一次磁盘落盘失败；内存数据仍可用，状态页可查 */
+  persistFailed?: boolean;
 }
 
 /**
@@ -197,6 +203,8 @@ export class CloudStatsService {
   private readonly endpointInflight = new Map<string, Promise<LoadedEndpoint | null>>();
   /** 每端点健康状态；键 = 端点缓存名（含切片），值见 CloudEndpointStatus */
   private readonly endpointStatusByName = new Map<string, CloudEndpointStatus>();
+  /** 本会话已 warn 过写盘失败的端点，避免刷屏 */
+  private readonly persistFailedWarned = new Set<string>();
   private slice: CloudSlice = defaultCloudSlice();
   /** 设置开关；false 时公开方法一律返回 null */
   enabled: boolean;
@@ -276,6 +284,7 @@ export class CloudStatsService {
         degraded: status.degraded,
         ...(status.lastSuccessTs !== undefined ? { lastSuccessTs: status.lastSuccessTs } : {}),
         ...(status.lastError ? { lastError: { ...status.lastError } } : {}),
+        ...(status.persistFailed ? { persistFailed: true } : {}),
       };
     }
     return out;
@@ -290,7 +299,13 @@ export class CloudStatsService {
   }
 
   private noteEndpointHealthy(name: string, kind: CloudEndpointKind, fetchedAt: number): void {
-    this.endpointStatusByName.set(name, { kind, lastSuccessTs: fetchedAt, degraded: false });
+    const persistFailed = this.endpointStatusByName.get(name)?.persistFailed;
+    this.endpointStatusByName.set(name, {
+      kind,
+      lastSuccessTs: fetchedAt,
+      degraded: false,
+      ...(persistFailed ? { persistFailed: true } : {}),
+    });
   }
 
   private noteEndpointDegraded(
@@ -310,14 +325,58 @@ export class CloudStatsService {
         reason: error.reason,
         ...(error.detail ? { detail: error.detail } : {}),
       },
+      ...(prev?.persistFailed ? { persistFailed: true } : {}),
     });
+  }
+
+  /**
+   * 当前切片实际会用到的端点缓存键（与 configureSlice / loadRaw 的 key 规则一致）。
+   * 不含动态原型明细 id：那些键只有拉过 overview 才知道，启动年龄只看切片级键。
+   */
+  private currentSliceCacheKeys(): string[] {
+    const time = this.slice.arenaTimeSlice ?? ARENA_TIME_SLICE;
+    const { bgMmrSlice, bgTimeSlice, constructedRank, constructedTime } = this.slice;
+    return [
+      'arena-meta-patch',
+      `bg-hero-stats-${bgMmrSlice}-${bgTimeSlice}`,
+      `arena-cards-arena-${time}-global`,
+      `arena-cards-arena-underground-${time}-global`,
+      `arena-draft-arena-${time}-global`,
+      `arena-draft-arena-underground-${time}-global`,
+      `arena-classes-arena-${time}`,
+      `arena-classes-arena-underground-${time}`,
+      'arena-discover-latest',
+      `constructed-archetypes-${constructedRank}-${constructedTime}`,
+      `constructed-cards-agg-${constructedRank}-${constructedTime}`,
+    ];
+  }
+
+  /**
+   * 当前切片磁盘缓存里最老的 fetchedAt 距今多久。
+   * 启动调度用最老年龄：任一端点快到期就该刷，而不是被较新缓存拖到接近 2×TTL。
+   * 只读当前切片键，避免废弃切片的陈旧文件把启动延迟永远打成 0。
+   */
+  oldestCacheAgeMs(): number | undefined {
+    try {
+      if (!fs.existsSync(this.cacheDir)) return undefined;
+      let oldest: number | undefined;
+      for (const name of this.currentSliceCacheKeys()) {
+        const env = this.readEnvelope<unknown>(name);
+        if (!env) continue;
+        if (oldest === undefined || env.fetchedAt < oldest) oldest = env.fetchedAt;
+      }
+      if (oldest === undefined) return undefined;
+      return this.now() - oldest;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
    * 拉取并解析 JSON：先按明文解析；失败再 zlib.gunzipSync 兜底。
    * （部分 CDN 已在传输层解压，body 实为明文；也有仍带 gzip 魔数的情况。）
-   * 走 fetchWithPolicy 统一超时/UA；端点级不重试——上层已有 CLOUD_STATS_RETRY_MS
-   * 整轮短退避，12 个原型明细并发下端点级重试会放大对公开 CDN 的请求量。
+   * 走 fetchBytesLimited：超时罩住 fetch+读体；端点级不重试——上层已有
+   * CLOUD_STATS_RETRY_MS 整轮退避，12 个原型明细并发下端点级重试会放大对公开 CDN 的请求量。
    * 返回结构化失败原因供每端点状态 API 记录。
    */
   private async fetchJsonDetailed(
@@ -325,23 +384,26 @@ export class CloudStatsService {
   ): Promise<
     { ok: true; json: unknown } | { ok: false; reason: CloudEndpointFailReason; detail?: string }
   > {
-    let res: Response;
+    let buf: Buffer;
     try {
-      res = await fetchWithPolicy(url, {
+      buf = await fetchBytesLimited(url, {
         fetchFn: this.fetchFn,
         timeoutMs: FETCH_TIMEOUT_MS,
         userAgent: HEARTHMATE_USER_AGENT,
         headers: { 'Accept-Encoding': 'gzip, deflate, identity' },
         maxAttempts: 1,
+        maxBytes: 16 * 1024 * 1024,
       });
     } catch (e) {
       if (e instanceof HttpStatusError) {
         return { ok: false, reason: 'http', detail: `HTTP ${e.status}` };
       }
+      if (e instanceof Error && e.message.startsWith('response too large')) {
+        return { ok: false, reason: 'invalid-payload', detail: e.message };
+      }
       return { ok: false, reason: 'network', detail: e instanceof Error ? e.message : String(e) };
     }
     try {
-      const buf = await readResponseBytesLimited(res, 16 * 1024 * 1024);
       try {
         return { ok: true, json: JSON.parse(buf.toString('utf8')) as unknown };
       } catch {
@@ -390,13 +452,15 @@ export class CloudStatsService {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
       if (!raw || typeof raw !== 'object') return null;
       const env = raw as CacheEnvelope<T>;
-      if (
-        typeof env.fetchedAt !== 'number' ||
-        !Number.isFinite(env.fetchedAt) ||
-        env.fetchedAt < 0 ||
-        env.fetchedAt > this.now()
-      ) {
+      if (typeof env.fetchedAt !== 'number' || !Number.isFinite(env.fetchedAt) || env.fetchedAt < 0) {
         return null;
+      }
+      const now = this.now();
+      if (env.fetchedAt > now) {
+        // 时钟校正 / 快照恢复：系统时钟回拨后 fetchedAt 会落在未来。
+        // 偏差 ≤ 7 天按年龄 0（新鲜）处理；超过 7 天视为损坏拒绝。
+        if (env.fetchedAt - now > CLOCK_SKEW_MAX_MS) return null;
+        return { ...env, fetchedAt: now };
       }
       return env;
     } catch {
@@ -404,15 +468,51 @@ export class CloudStatsService {
     }
   }
 
-  /** 写缓存（带 fetchedAt） */
-  writeCache<T>(name: string, data: T, fetchedAt = this.now()): void {
+  private inferEndpointKind(name: string): CloudEndpointKind {
+    if (name.startsWith('bg-hero')) return 'bgHero';
+    if (name.startsWith('arena-draft')) return 'arenaDraft';
+    if (name.startsWith('constructed-archetype-') || name.startsWith('constructed-cards-')) {
+      return 'constructedDetail';
+    }
+    if (name.startsWith('constructed-')) return 'constructedOverview';
+    return 'arenaCards';
+  }
+
+  /** 写缓存（带 fetchedAt）。成功 true；失败 warn（每会话每端点一次）并记 persistFailed。 */
+  writeCache<T>(name: string, data: T, fetchedAt = this.now()): boolean {
     try {
       fs.mkdirSync(this.cacheDir, { recursive: true });
       const file = path.join(this.cacheDir, `${name}.json`);
       const envelope = wrapCache(data, fetchedAt);
       writeFileAtomic(file, JSON.stringify(envelope));
-    } catch {
-      /* 磁盘失败静默 */
+      const prev = this.endpointStatusByName.get(name);
+      if (prev?.persistFailed) {
+        this.endpointStatusByName.set(name, {
+          kind: prev.kind,
+          degraded: prev.degraded,
+          ...(prev.lastSuccessTs !== undefined ? { lastSuccessTs: prev.lastSuccessTs } : {}),
+          ...(prev.lastError ? { lastError: { ...prev.lastError } } : {}),
+        });
+      }
+      return true;
+    } catch (err) {
+      if (!this.persistFailedWarned.has(name)) {
+        this.persistFailedWarned.add(name);
+        console.warn(
+          '[cloud] cache persist failed',
+          name,
+          err instanceof Error ? err.message : err,
+        );
+      }
+      const prev = this.endpointStatusByName.get(name);
+      this.endpointStatusByName.set(name, {
+        kind: prev?.kind ?? this.inferEndpointKind(name),
+        degraded: prev?.degraded ?? false,
+        persistFailed: true,
+        ...(prev?.lastSuccessTs !== undefined ? { lastSuccessTs: prev.lastSuccessTs } : {}),
+        ...(prev?.lastError ? { lastError: { ...prev.lastError } } : {}),
+      });
+      return false;
     }
   }
 

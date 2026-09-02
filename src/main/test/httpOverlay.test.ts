@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as http from 'node:http';
 import * as net from 'node:net';
-import { buildDeckHtml, HttpOverlayServer, deckToOverlayJson, overlayDeckFromTracker, decodeHttpOverlayTokenFromDisk, encodeHttpOverlayTokenForDisk, HTTP_OVERLAY_READY_POLL_MS, httpOverlayCanRotate, httpOverlayListenLooksFailed, httpOverlayListenPort, httpOverlayListenReady, httpOverlayPersistedToken, httpOverlayRotateOk, httpOverlayShouldListen, httpOverlayTokenFileBody, httpOverlayTokenFileReadable, httpOverlayTokenNeedsEncryptMigration, httpOverlayTokenNeedsPersist, httpOverlayUrlIfReady, isAllowedHostHeader, maskedHttpOverlayUrl } from '../httpOverlay';
+import { buildDeckHtml, HttpOverlayServer, deckToOverlayJson, overlayDeckFromTracker, decodeHttpOverlayTokenFromDisk, encodeHttpOverlayTokenForDisk, HTTP_OVERLAY_READY_POLL_MS, httpOverlayCanRotate, httpOverlayFailedFromListenEvent, httpOverlayListenLooksFailed, httpOverlayListenPort, httpOverlayListenReady, httpOverlayPersistedToken, httpOverlayRotateOk, httpOverlayShouldListen, httpOverlayTokenFileBody, httpOverlayTokenFileReadable, httpOverlayTokenNeedsEncryptMigration, httpOverlayTokenNeedsPersist, httpOverlayUrlIfReady, isAllowedHostHeader, maskedHttpOverlayUrl } from '../httpOverlay';
 import { ENCRYPTED_SECRET_PREFIX, unwrapEncryptedSecret, wrapEncryptedSecret } from '../settings';
 import { SECRET_PLACEHOLDER } from '../settingsSchema';
 import {
@@ -353,6 +353,34 @@ test('httpOverlayListenLooksFailed：失败或尚无 URL 都算未就绪', () =>
   assert.equal(httpOverlayListenLooksFailed(false, 'http://127.0.0.1:9666'), false);
   assert.equal(httpOverlayShouldListen(true), true);
   assert.equal(httpOverlayShouldListen(false), false);
+});
+
+test('晚到的成功回调清除失败位', async () => {
+  const ctx = { httpOverlayFailed: true };
+  ctx.httpOverlayFailed = httpOverlayFailedFromListenEvent('error');
+  assert.equal(ctx.httpOverlayFailed, true);
+  // 轮询已标失败后，晚到的 ready 必须翻回 false
+  ctx.httpOverlayFailed = httpOverlayFailedFromListenEvent('ready');
+  assert.equal(ctx.httpOverlayFailed, false);
+
+  const srv = new HttpOverlayServer();
+  let failed = true;
+  srv.onReady = () => {
+    failed = httpOverlayFailedFromListenEvent('ready');
+  };
+  srv.onError = () => {
+    failed = httpOverlayFailedFromListenEvent('error');
+  };
+  assert.equal(httpOverlayListenLooksFailed(srv.failed, srv.url), true);
+  const port = await freePort();
+  srv.start(port, () => null);
+  try {
+    await waitUrl(srv);
+    assert.equal(failed, false);
+    assert.equal(srv.failed, false);
+  } finally {
+    srv.stop();
+  }
 });
 
 test('httpOverlayCanRotate / httpOverlayRotateOk', () => {

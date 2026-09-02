@@ -111,6 +111,47 @@ test('tracker：discoverVM 只在我方 GENERAL 选择时出现', () => {
   assert.equal(vm!.cards[0]?.name, '火球术');
 });
 
+test('powerLog：新 choice head 跨批次到达时发清除，不重发旧快照', () => {
+  const p = new PowerLogParser();
+  const evs: { type: string; choiceId?: number; cards?: { cardId: string }[] }[] = [];
+  p.onEvent = (e) => evs.push(e);
+  p.handleLine(P('CREATE_GAME'));
+  p.handleLine(P('    GameEntity EntityID=1'));
+  p.handleLine(P('        tag=CARDTYPE value=GAME'));
+  p.handleLine(P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'));
+  p.handleLine(P('        tag=CONTROLLER value=1'));
+  p.handleLine(P('        tag=CARDTYPE value=PLAYER'));
+  p.handleLine(
+    L(
+      'GameState.DebugPrintEntityChoices() - id=3 Player=Me TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1',
+    ),
+  );
+  p.handleLine(
+    L(
+      'GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Fireball id=51 zone=SETASIDE zonePos=0 cardId=CS2_029 player=1]',
+    ),
+  );
+  const afterA = evs.filter((e) => e.type === 'discover' || e.type === 'discoverEnd');
+  assert.equal(afterA.filter((e) => e.type === 'discover').length, 1);
+  assert.equal(afterA.filter((e) => e.type === 'discover')[0]?.cards?.[0]?.cardId, 'CS2_029');
+
+  evs.length = 0;
+  p.handleLine(
+    L(
+      'GameState.DebugPrintEntityChoices() - id=4 Player=Me TaskList=2 ChoiceType=GENERAL CountMin=1 CountMax=1',
+    ),
+  );
+  const afterB = evs.filter((e) => e.type === 'discover' || e.type === 'discoverEnd');
+  assert.equal(
+    afterB.filter((e) => e.type === 'discover').length,
+    0,
+    '新 head 不得重发 A 的快照',
+  );
+  assert.equal(afterB.length, 1);
+  assert.equal(afterB[0]?.type, 'discoverEnd');
+  assert.equal(afterB[0]?.choiceId, 3);
+});
+
 test('竞技场发现池：VAN_/CORE_ 与池内基础 id 对上', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([

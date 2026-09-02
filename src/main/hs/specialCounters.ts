@@ -327,7 +327,28 @@ export function bgPoolBaseId(cardId: string): string {
   return cardId.replace(/_G$/i, '');
 }
 
+/**
+ * 战棋共享池每酒馆等级份数。
+ * @firestone-hs/reference-data 与 simulate-bgs-battle 未收录该表；
+ * 社区公认值（HSReplay / Firestone 对局池口径：16/15/13/11/9/7），随补丁可能变化。
+ */
+export const BG_POOL_COPIES_BY_TIER: Readonly<Record<number, number>> = {
+  1: 16,
+  2: 15,
+  3: 13,
+  4: 11,
+  5: 9,
+  6: 7,
+};
+
 export const BG_POOL_DEFAULT_COPIES = 16;
+
+/** 未知 / 缺 tier 回退默认份数（T1 口径）。 */
+export function bgPoolCopiesForTier(tier?: number): number {
+  if (tier == null || !Number.isFinite(tier)) return BG_POOL_DEFAULT_COPIES;
+  const n = BG_POOL_COPIES_BY_TIER[Math.floor(tier)];
+  return n ?? BG_POOL_DEFAULT_COPIES;
+}
 
 export function bgPoolRemaining(seen: number, copies = BG_POOL_DEFAULT_COPIES): number {
   return Math.max(0, copies - Math.max(0, seen));

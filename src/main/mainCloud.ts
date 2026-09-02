@@ -8,8 +8,9 @@ import type { ArenaCardCloudStat, ConstructedMulliganSlice } from './cloudStats'
 import {
   CloudStatsService,
   CLOUD_CACHE_TTL_MS,
-  CLOUD_STATS_RETRY_MS,
   CLOUD_DECK_REFRESH_MS,
+  cloudRetryBackoffMs,
+  cloudStartupDelayMs,
   constructedDeckCardIds,
   constructedMulliganSliceFrom,
   buildConstructedRefreshKey,
@@ -53,15 +54,41 @@ export interface MainCloudHost {
 }
 
 let host: MainCloudHost;
+/** 连续全失败次数；成功刷新归零，stopCloudStats 也必须清掉以免禁用后再开沿用旧退避。 */
+let cloudStatsRetryFailCount = 0;
 
 export function initMainCloud(h: MainCloudHost): void {
   host = h;
 }
 
-export async function refreshBgLeaderboard(): Promise<void> {
-  const now = Date.now();
-  if (now - host.ctx.bgLeaderboardFetchedAt < 30 * 60 * 1000) return;
-  host.ctx.bgLeaderboardFetchedAt = now;
+function resetCloudStatsRetryBackoff(): void {
+  cloudStatsRetryFailCount = 0;
+}
+
+/** 任一地区成功解析后的刷新间隔 */
+export const BG_LEADERBOARD_REFRESH_MS = 30 * 60 * 1000;
+/** 全失败后的短退避，避免把失败锁死成 30 分钟 */
+export const BG_LEADERBOARD_RETRY_MS = 2 * 60 * 1000;
+/** 最近一次全失败时刻；成功后清零。独立于 ctx.bgLeaderboardFetchedAt（成功时间戳）。 */
+let bgLeaderboardFailedAt = 0;
+
+export function resetBgLeaderboardBackoff(): void {
+  bgLeaderboardFailedAt = 0;
+}
+
+export function bgLeaderboardRefreshBlocked(
+  now: number,
+  successAt: number,
+  failedAt: number,
+): boolean {
+  if (successAt > 0 && now - successAt < BG_LEADERBOARD_REFRESH_MS) return true;
+  return failedAt > 0 && now - failedAt < BG_LEADERBOARD_RETRY_MS;
+}
+
+export async function refreshBgLeaderboard(now = Date.now()): Promise<void> {
+  if (bgLeaderboardRefreshBlocked(now, host.ctx.bgLeaderboardFetchedAt, bgLeaderboardFailedAt)) {
+    return;
+  }
   try {
     const pages = await Promise.allSettled(
       BG_LEADERBOARD_REGIONS.map((region) =>
@@ -74,8 +101,12 @@ export async function refreshBgLeaderboard(): Promise<void> {
     );
     const merged: BgLeaderboardRow[] = [];
     const seen = new Set<string>();
+    let rejected = 0;
     for (const page of pages) {
-      if (page.status !== 'fulfilled') continue;
+      if (page.status !== 'fulfilled') {
+        rejected += 1;
+        continue;
+      }
       for (const row of parseBgLeaderboardRows(page.value)) {
         const key = row.name.toLowerCase();
         if (seen.has(key)) continue;
@@ -84,17 +115,27 @@ export async function refreshBgLeaderboard(): Promise<void> {
       }
     }
     if (merged.length) {
+      host.ctx.bgLeaderboardFetchedAt = now;
       host.ctx.bgLeaderboardRows = merged;
+      bgLeaderboardFailedAt = 0;
       host.broadcast();
+      return;
     }
-  } catch {
-    /* 官方榜失败不下伪分 */
+    bgLeaderboardFailedAt = now;
+    console.warn(
+      `[cloud] bg leaderboard: all ${pages.length} regions failed` +
+        (rejected ? ` (${rejected} rejected)` : ''),
+    );
+  } catch (err) {
+    bgLeaderboardFailedAt = now;
+    console.warn('[cloud] bg leaderboard failed', err instanceof Error ? err.message : err);
   }
 }
 
 
 /** 停止云统计定时器并清空内存态 */
 export function stopCloudStats(): void {
+  resetCloudStatsRetryBackoff();
   host.ctx.cloudRefreshGeneration++;
   if (hasActiveTimer(host.ctx.cloudStartupTimer)) {
     clearTimeout(host.ctx.cloudStartupTimer);
@@ -133,10 +174,12 @@ export function scheduleCloudStatsRetry(): void {
     )
   )
     return;
+  const delay = cloudRetryBackoffMs(cloudStatsRetryFailCount);
+  cloudStatsRetryFailCount += 1;
   host.ctx.cloudStartupTimer = setTimeout(() => {
     host.ctx.cloudStartupTimer = null;
     void refreshCloudStats();
-  }, CLOUD_STATS_RETRY_MS);
+  }, delay);
   if (timerShouldUnref(host.ctx.cloudStartupTimer)) host.ctx.cloudStartupTimer.unref();
 }
 
@@ -234,7 +277,7 @@ export async function refreshCloudStats(): Promise<void> {
       constructed: hasConstructed,
     };
     if (!cloudFetchHasAny(sizes)) {
-      // 全失败不得伪报“刚更新”；短退避重试，而不是等待下一个 12h 周期。
+      // 全失败不得伪报“刚更新”；指数退避重试，而不是等待下一个 12h 周期。
       scheduleCloudStatsRetry();
       host.broadcast();
       return;
@@ -262,7 +305,11 @@ export async function refreshCloudStats(): Promise<void> {
     host.ctx.cloudStatsUpdatedAt = constructedSourceUpdatedAt;
     host.ctx.cloudStatsFetchedAt = constructedFetchedAt ?? svc.updatedAt;
     if (cloudFetchIncomplete(sizes)) {
+      // 部分切片仍缺：继续累计失败次数走指数退避。此处不得归零，
+      // 否则单个端点持续 404 时每轮都被重置回 60s，退避形同虚设。
       scheduleCloudStatsRetry();
+    } else {
+      resetCloudStatsRetryBackoff();
     }
     host.broadcast();
   } catch (err) {
@@ -275,7 +322,7 @@ export async function refreshCloudStats(): Promise<void> {
 
 
 /**
- * 设置开关驱动：开启后立即预热（smoke 无延迟），并每 12h 刷新；关闭则清空。
+ * 设置开关驱动：按磁盘缓存年龄 TTL 感知首刷，刷完再进入固定 12h；关闭则清空。
  */
 export function syncCloudStats(): void {
   stopCloudStats();
@@ -291,14 +338,24 @@ export function syncCloudStats(): void {
     return;
   }
   host.ctx.cloudStats.enabled = true;
-  const delay = 0; // 启动后立即预热
+  // 按最老缓存年龄等到 TTL 到期再首刷；刷完才进入固定 12h，避免启动时缓存已近过期却再饿一整段 TTL。
+  const delay = cloudStartupDelayMs(host.ctx.cloudStats.oldestCacheAgeMs());
   host.ctx.cloudStartupTimer = setTimeout(() => {
     host.ctx.cloudStartupTimer = null;
-    void refreshCloudStats();
+    void refreshCloudStats().finally(() => {
+      if (
+        !cloudStatsShouldEnable(host.ctx.settings.all.cloudStatsEnabled) ||
+        !cloudServicePresent(host.ctx.cloudStats)
+      ) {
+        return;
+      }
+      if (hasActiveTimer(host.ctx.cloudRefreshTimer)) return;
+      host.ctx.cloudRefreshTimer = setInterval(() => {
+        void refreshCloudStats();
+      }, CLOUD_CACHE_TTL_MS);
+    });
   }, delay);
-  host.ctx.cloudRefreshTimer = setInterval(() => {
-    void refreshCloudStats();
-  }, CLOUD_CACHE_TTL_MS);
+  if (timerShouldUnref(host.ctx.cloudStartupTimer)) host.ctx.cloudStartupTimer.unref();
 }
 
 

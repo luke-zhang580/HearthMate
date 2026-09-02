@@ -28,6 +28,8 @@ import {
   cthunPiecesCount,
   bgPoolBaseId,
   bgPoolRemaining,
+  bgPoolCopiesForTier,
+  BG_POOL_DEFAULT_COPIES,
   titanAbilitiesUsed,
   idsTouchCounter,
   sanitizeCounterModes,
@@ -176,6 +178,15 @@ test('克苏恩/青玉那串：白名单、CORE_ 归一化、碎片计数', () =
   assert.equal(bgPoolBaseId('BG26_001_G'), 'BG26_001');
   assert.equal(bgPoolRemaining(3), 13);
   assert.equal(bgPoolRemaining(20), 0);
+  assert.equal(bgPoolCopiesForTier(1), 16);
+  assert.equal(bgPoolCopiesForTier(2), 15);
+  assert.equal(bgPoolCopiesForTier(3), 13);
+  assert.equal(bgPoolCopiesForTier(4), 11);
+  assert.equal(bgPoolCopiesForTier(5), 9);
+  assert.equal(bgPoolCopiesForTier(6), 7);
+  assert.equal(bgPoolCopiesForTier(7), BG_POOL_DEFAULT_COPIES, '未知 tier 回退默认份数');
+  assert.equal(bgPoolCopiesForTier(undefined), BG_POOL_DEFAULT_COPIES);
+  assert.equal(bgPoolRemaining(2, bgPoolCopiesForTier(6)), 5);
   assert.equal(titanAbilitiesUsed(1, 0, 1), 2);
 });
 

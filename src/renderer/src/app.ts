@@ -125,6 +125,7 @@ function sceneLabel(raw?: string): string {
 }
 
 function applyI18n(): void {
+  document.documentElement.lang = state?.lang ?? 'zh-CN';
   document.title = t('app.title');
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n!);
@@ -331,14 +332,17 @@ function renderStatus(): void {
   const obsRow = $('#st-obs-row');
   if (state.settings.obsEnabled) {
     obsRow.classList.remove('hidden');
+    // 认证熔断优先于普通「未连接」：此时重连已停止，用户须改密码才能恢复
     setV(
       '#st-obs',
-      hs.obsForeignRecording
-        ? t('status.obsForeign')
-        : hs.obsConnected
-          ? t('status.obsConnected')
-          : t('status.obsDisconnected'),
-      hs.obsForeignRecording ? 'warn' : hs.obsConnected ? 'ok' : 'warn',
+      hs.obsAuthError
+        ? t('status.obsAuthFailed')
+        : hs.obsForeignRecording
+          ? t('status.obsForeign')
+          : hs.obsConnected
+            ? t('status.obsConnected')
+            : t('status.obsDisconnected'),
+      hs.obsAuthError ? 'err' : hs.obsForeignRecording ? 'warn' : hs.obsConnected ? 'ok' : 'warn',
     );
   } else {
     obsRow.classList.remove('hidden');
@@ -401,6 +405,10 @@ function renderStatus(): void {
   if (hs.updateAvailable) {
     updateRow.classList.remove('hidden');
     setV('#st-update', fmt('status.updateAvailable', { v: hs.updateAvailable }), 'ok');
+  } else if (hs.updateCheckError) {
+    // 检查失败不弹窗，只在状态页给出可诊断信息
+    updateRow.classList.remove('hidden');
+    setV('#st-update', t('status.updateCheckFailed'), 'err');
   } else {
     updateRow.classList.add('hidden');
   }
@@ -703,7 +711,16 @@ function bindStatusEvents(): void {
     void api.setSetting({ overlayPreview: !state?.settings.overlayPreview });
   });
   $('#btn-refresh-cards').addEventListener('click', () => void api.refreshCards());
-  $('#btn-open-logs').addEventListener('click', () => void api.openLogsDir());
+  $('#btn-open-logs').addEventListener('click', async () => {
+    const btn = $('#btn-open-logs');
+    const res = await api.openLogsDir();
+    if (res.ok || !res.error) return;
+    const orig = btn.textContent;
+    btn.textContent = res.error;
+    window.setTimeout(() => {
+      btn.textContent = orig ?? t('btn.openLogs');
+    }, 1600);
+  });
 }
 
 

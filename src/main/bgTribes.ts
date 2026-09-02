@@ -109,3 +109,47 @@ export function tribesForDisplay(
   const fromSeen = (seen ?? []).filter(isBgTribeRace);
   return { races: [...fromSeen].sort((a, b) => a.localeCompare(b)), approx: fromSeen.length > 0 };
 }
+
+/**
+ * Hearthstone TAG_RACE / @firestone-hs/reference-data Race 整型。
+ * 与 TAG_RACE_INT 互逆：只含会进酒馆的部落。
+ */
+const TRIBE_TO_RACE_INT = Object.fromEntries(
+  Object.entries(TAG_RACE_INT).map(([n, race]) => [race, Number(n)]),
+) as Record<BgTribeRace, number>;
+
+const RACE_INT_SET = new Set(Object.keys(TAG_RACE_INT).map(Number));
+
+/** 战棋部落 Race 整型上限（当前会轮换的部落数）；IPC 防撑大 */
+export const MAX_VALID_TRIBES = 10;
+
+/** 是否为会进酒馆的 Race 整型（11=UNDEAD … 92=NAGA） */
+export function isBgTribeRaceInt(n: number): boolean {
+  return Number.isInteger(n) && RACE_INT_SET.has(n);
+}
+
+/**
+ * BACON_SUBSET / availableRaces 字符串 → 模拟器 validTribes（Race 整型数组）。
+ *
+ * 空集合表示「未知」而非「无部落」：CardsData.isValidTribe 把
+ * `!(validTribes?.length)` 当成全落放行，空数组与 undefined 同义；
+ * 但仍不传空数组，避免调用方误读成「本局没有部落」。
+ * 未识别的名字丢弃。结果按 Race 整型排序，便于测试稳定。
+ */
+export function racesToValidTribes(
+  races: Iterable<string> | null | undefined,
+): number[] | undefined {
+  if (!races) return undefined;
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const raw of races) {
+    if (!isBgTribeRace(raw)) continue;
+    const n = TRIBE_TO_RACE_INT[raw];
+    if (n == null || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+    if (out.length >= MAX_VALID_TRIBES) break;
+  }
+  if (!out.length) return undefined;
+  return out.sort((a, b) => a - b);
+}

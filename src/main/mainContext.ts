@@ -101,6 +101,8 @@ export class AppContext {
   /** 上一帧 inGame，用于 OBS 自动录制起停 */
   lastInGame = false;
   updateAvailable: string | undefined;
+  /** 最近一次更新检查失败；成功后清掉 */
+  updateCheckError: string | undefined;
   clipboardTimer: ReturnType<typeof setInterval> | null = null;
   /** 当前剪贴板轮询间隔，避免无谓重建 timer */
   clipboardPollInterval = 0;

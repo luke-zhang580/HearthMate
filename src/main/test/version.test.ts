@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { githubReleaseTagName, githubReleasesFetchHeaders, githubReleasesLatestUrl, githubReleaseFetchOk, githubReleaseShouldNotify, isNewerVersion, newerReleaseTag, readPackageVersion, UPDATE_CHECK_DELAY_MS, updateCheckAllowed, updateSourceConfigured } from '../version';
+import { githubReleaseTagName, githubReleasesFetchHeaders, githubReleasesLatestUrl, githubReleaseFetchOk, githubReleaseShouldNotify, isNewerVersion, newerReleaseTag, readPackageVersion, runGithubUpdateCheck, UPDATE_CHECK_DELAY_MS, UPDATE_CHECK_TIMEOUT_MS, updateCheckAllowed, updateCheckErrorMessage, updateSourceConfigured } from '../version';
 
 test('isNewerVersion：核心版本数字比较', () => {
   assert.equal(isNewerVersion('1.2.4', '1.2.3'), true);
@@ -71,4 +71,46 @@ test('githubReleasesLatestUrl：只放行 owner/repo', () => {
     'User-Agent': 'HearthMate',
   });
   assert.equal(UPDATE_CHECK_DELAY_MS, 10_000);
+  assert.equal(UPDATE_CHECK_TIMEOUT_MS, 12_000);
+});
+
+test('updateCheckErrorMessage：Error 取 message，其它值转字符串', () => {
+  assert.equal(updateCheckErrorMessage(new Error('timeout')), 'timeout');
+  assert.equal(updateCheckErrorMessage('boom'), 'boom');
+  assert.equal(updateCheckErrorMessage(new Error('  ')), 'update check failed');
+});
+
+test('runGithubUpdateCheck：新版本回 available；失败回 error 且把超时策略传给 fetchJson', async () => {
+  let seen: { url?: string; timeoutMs?: number; maxAttempts?: number } = {};
+  const ok = await runGithubUpdateCheck({
+    url: 'https://api.github.com/repos/o/r/releases/latest',
+    localVersion: '1.0.0',
+    maxBytes: 4096,
+    fetchJson: async (url, policy) => {
+      seen = { url, timeoutMs: policy.timeoutMs, maxAttempts: policy.maxAttempts };
+      return { tag_name: 'v1.2.0' };
+    },
+  });
+  assert.equal(seen.url, 'https://api.github.com/repos/o/r/releases/latest');
+  assert.equal(seen.timeoutMs, UPDATE_CHECK_TIMEOUT_MS);
+  assert.equal(seen.maxAttempts, 1);
+  assert.deepEqual(ok, { available: 'v1.2.0' });
+
+  const same = await runGithubUpdateCheck({
+    url: 'https://api.github.com/repos/o/r/releases/latest',
+    localVersion: '1.2.0',
+    maxBytes: 4096,
+    fetchJson: async () => ({ tag_name: 'v1.2.0' }),
+  });
+  assert.deepEqual(same, { available: undefined });
+
+  const failed = await runGithubUpdateCheck({
+    url: 'https://api.github.com/repos/o/r/releases/latest',
+    localVersion: '1.0.0',
+    maxBytes: 4096,
+    fetchJson: async () => {
+      throw new Error('The operation was aborted');
+    },
+  });
+  assert.deepEqual(failed, { error: 'The operation was aborted' });
 });

@@ -45,6 +45,11 @@ export interface SimMinion {
    * 真实 techLevel 不可得时由调用方填入 cost。
    */
   cost?: number;
+  /**
+   * 附加效果 cardId（磁力 / 临时亡语等）。
+   * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
+   */
+  enchantCardIds?: string[];
 }
 
 export interface SimResult {

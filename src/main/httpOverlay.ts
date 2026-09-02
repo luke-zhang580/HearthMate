@@ -111,6 +111,13 @@ export function httpOverlayListenLooksFailed(
   return !!failed || !url;
 }
 
+/**
+ * listen 成功/失败回调对应的失败位：成功必须清失败（即使固定延时轮询已先标失败）。
+ */
+export function httpOverlayFailedFromListenEvent(event: 'ready' | 'error'): boolean {
+  return event === 'error';
+}
+
 export function httpOverlayShouldListen(enabled: boolean): boolean {
   return !!enabled;
 }
@@ -400,6 +407,10 @@ export class HttpOverlayServer {
   lang: 'zh-CN' | 'en-US' = 'zh-CN';
   /** 跨 start/stop 稳定；由主进程持久化，deck/deck.json 均须携带。 */
   private token: string;
+  /** listen 真正成功（有 URL）时回调；用于清掉轮询抢先打下的失败位 */
+  onReady?: () => void;
+  /** listen / start 失败时回调 */
+  onError?: () => void;
 
   constructor(token?: string) {
     this.token = /^[0-9a-f]{32}$/i.test(token ?? '')
@@ -460,18 +471,24 @@ export class HttpOverlayServer {
       server.maxConnections = 32;
       server.on('error', (err) => {
         console.warn('[httpOverlay] listen error', err);
-        this._failed = true;
-        this._url = undefined;
         try {
           server.close();
         } catch (closeErr) {
           console.warn('[httpOverlay] close after listen error failed', closeErr);
         }
-        if (this.server === server) this.server = null;
+        // 已被新一轮 start/stop 替换的陈旧 server：只关不改状态，
+        // 否则旧端口的迟到错误会误标新周期失败（回调也不得外发）。
+        if (this.server !== server) return;
+        this._failed = true;
+        this._url = undefined;
+        this.server = null;
+        this.emitListen('error');
       });
       server.listen(p, '127.0.0.1', () => {
+        if (this.server !== server) return;
         this._url = `http://127.0.0.1:${p}/deck?token=${this.token}`;
         this._failed = false;
+        this.emitListen('ready');
       });
       this.server = server;
     } catch (err) {
@@ -479,6 +496,17 @@ export class HttpOverlayServer {
       this._failed = true;
       this._url = undefined;
       this.server = null;
+      this.emitListen('error');
+    }
+  }
+
+  private emitListen(event: 'ready' | 'error'): void {
+    const cb = event === 'ready' ? this.onReady : this.onError;
+    if (!cb) return;
+    try {
+      cb();
+    } catch (err) {
+      console.warn('[httpOverlay] listen callback', err);
     }
   }
 

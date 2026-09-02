@@ -422,3 +422,105 @@ export function overlaySceneFlags(
     arenaDrafting: scene === 'DRAFT' || hasArenaChoices,
   };
 }
+
+/** 异常丢失后防抖再建，避免崩溃风暴连打 BrowserWindow */
+export const LOST_WINDOW_REBUILD_DEBOUNCE_MS = 400;
+/** 同一时间窗内最多再建次数 */
+export const LOST_WINDOW_REBUILD_MAX = 5;
+/** 再建次数统计窗口 */
+export const LOST_WINDOW_REBUILD_WINDOW_MS = 60_000;
+
+/**
+ * 窗口丢失后是否允许再建。
+ * 应用退出 / 我方主动 destroy / 用户点关闭 → 绝不再建（避免退出死循环）。
+ */
+export function lostWindowRebuildAllowed(opts: {
+  isQuitting: boolean;
+  ownedClose: boolean;
+  userClosed: boolean;
+  shouldBeVisible: boolean;
+}): boolean {
+  if (opts.isQuitting || opts.ownedClose || opts.userClosed) return false;
+  return opts.shouldBeVisible;
+}
+
+/** 时间窗耗尽则重置计数；窗内超过上限则拒绝 */
+export function lostWindowRebuildBudgetOk(
+  attempts: number,
+  windowStartMs: number,
+  nowMs: number,
+  maxAttempts = LOST_WINDOW_REBUILD_MAX,
+  windowMs = LOST_WINDOW_REBUILD_WINDOW_MS,
+): { ok: boolean; resetWindow: boolean } {
+  if (windowStartMs <= 0 || nowMs - windowStartMs >= windowMs) {
+    return { ok: true, resetWindow: true };
+  }
+  return { ok: attempts < maxAttempts, resetWindow: false };
+}
+
+/** 可注入的窗口外形：测试用 EventEmitter 风格 fake，生产用 BrowserWindow */
+export interface RecoverableWindowLike {
+  on(event: string, listener: (...args: unknown[]) => void): void;
+  webContents: {
+    on(event: string, listener: (...args: unknown[]) => void): void;
+  };
+}
+
+export function attachLostWindowWatchers(
+  win: RecoverableWindowLike,
+  handlers: { onClosed: () => void; onRenderGone: () => void },
+): void {
+  win.on('closed', handlers.onClosed);
+  win.webContents.on('render-process-gone', handlers.onRenderGone);
+}
+
+export interface LostWindowRebuildScheduler {
+  now(): number;
+  schedule(fn: () => void, ms: number): unknown;
+  cancel(id: unknown): void;
+}
+
+/** 防抖 + 次数上限的再建闸门；调度器可注入，便于单测不碰真实定时器 */
+export class LostWindowRebuildGate {
+  private attempts = 0;
+  private windowStart = 0;
+  private timer: unknown = null;
+
+  constructor(
+    private readonly scheduler: LostWindowRebuildScheduler = {
+      now: () => Date.now(),
+      schedule: (fn, ms) => setTimeout(fn, ms),
+      cancel: (id) => {
+        if (typeof id === 'object' || typeof id === 'number') clearTimeout(id as ReturnType<typeof setTimeout>);
+      },
+    },
+    private readonly debounceMs = LOST_WINDOW_REBUILD_DEBOUNCE_MS,
+  ) {}
+
+  get pending(): boolean {
+    return this.timer !== null;
+  }
+
+  request(rebuild: () => void): boolean {
+    const now = this.scheduler.now();
+    const budget = lostWindowRebuildBudgetOk(this.attempts, this.windowStart, now);
+    if (budget.resetWindow) {
+      this.attempts = 0;
+      this.windowStart = now;
+    }
+    if (!budget.ok) return false;
+    if (this.timer !== null) return true;
+    this.timer = this.scheduler.schedule(() => {
+      this.timer = null;
+      this.attempts += 1;
+      rebuild();
+    }, this.debounceMs);
+    return true;
+  }
+
+  cancelPending(): void {
+    if (this.timer === null) return;
+    this.scheduler.cancel(this.timer);
+    this.timer = null;
+  }
+}

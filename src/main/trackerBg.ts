@@ -10,9 +10,9 @@ import {
 } from './bgSim';
 import { isBgSimProSupportedAnomaly, simulateBattlePro } from './bgSimPro';
 import type { CardsDb } from './cards';
-import { bgPoolBaseId, bgPoolRemaining, BG_POOL_DEFAULT_COPIES } from './hs/specialCounters';
+import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
 import type { PowerEvent } from './hs/powerLog';
-import { applyBaconSubsetTag } from './bgTribes';
+import { racesToValidTribes } from './bgTribes';
 import { snapshotBgHp } from './arenaSeason';
 import type { BgSession, ConstructedSession } from './gameSession';
 import type { AppSettings, BgBoardCardVM, BgHeroVM, BgPoolVM, BgSimResultVM, BgVM } from './types';
@@ -23,6 +23,30 @@ import {
   type BgHeroEntry,
 } from './trackerModel';
 import { isBgAnomalyCard, isBgTrinketCard } from './trackerModel';
+
+/** 随从附魔 cardId 上限：防快照膨胀；与 sanitize / 引擎侧 8 条对齐 */
+export const MAX_BG_ENCHANT_IDS = 8;
+
+/**
+ * 从通用 ATTACHED 表收集挂在某随从上的附魔 cardId。
+ * enchParent/enchCards 由 trackerCs 的 zone/ATTACHED 路径维护（战棋不提前 return），
+ * 磁力/临时亡语等靠这些 cardId 进 pro 引擎 enchantments。
+ */
+export function collectEnchantCardIds(
+  enchParent: ReadonlyMap<number, number>,
+  enchCards: ReadonlyMap<number, string>,
+  entityId: number,
+): string[] | undefined {
+  const ids: string[] = [];
+  for (const [enchId, parent] of enchParent) {
+    if (parent !== entityId) continue;
+    const cardId = enchCards.get(enchId);
+    if (!cardId) continue;
+    ids.push(cardId);
+    if (ids.length >= MAX_BG_ENCHANT_IDS) break;
+  }
+  return ids.length ? ids : undefined;
+}
 
 export interface BgHost {
   bg: BgSession;
@@ -262,6 +286,9 @@ export class BgOps {
     // 酒馆等级来自卡库（模拟器用于估算英雄伤害；缺数据时留空）
     const techLevel = this.cardsDb.get(cardId)?.techLevel;
     if (techLevel != null) card.techLevel = techLevel;
+    // ATTACHED 表在战棋路径同样填充（trackerCs 不因 bgMode 跳过）
+    const enchants = collectEnchantCardIds(this.cs.enchParent, this.cs.enchCards, entityId);
+    if (enchants) card.enchantCardIds = enchants;
     return card;
   }
 
@@ -380,6 +407,9 @@ export class BgOps {
     }
     const oppPid =
       this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
+    // 设计取舍（有测试锁定）：已知四人组中存活但未观测到随从的玩家按「真空盘」
+    // 落盘，保证队伍关系齐全时双打模拟总能运行；代价是日志漏盘（如中途启动）
+    // 会把缺数据当空场。若改为 fail-close 需同步改两条 Duo 用例，属产品裁定。
     const knownPlayers = new Set(this.bg.bgDuoObservedPids);
     for (const playerId of [
       this.cs.myPlayerId,
@@ -473,6 +503,7 @@ export class BgOps {
     if (c.techLevel != null) s.techLevel = c.techLevel;
     if (c.cleave) s.cleave = true;
     if (c.megaWindfury) s.megaWindfury = true;
+    if (c.enchantCardIds?.length) s.enchantCardIds = c.enchantCardIds.slice(0, MAX_BG_ENCHANT_IDS);
     return s;
   }
 
@@ -649,6 +680,8 @@ export class BgOps {
     const oppHeroEid = oppPid ? this.bg.bgPlayerHero.get(oppPid) : undefined;
     const oppHero = oppHeroEid ? this.bg.heroesBg.get(oppHeroEid)?.heroCardId : undefined;
     const seq = ++this.bgSimProSeq;
+    // 空集合=未知，不传空数组（引擎空数组与全落同义，避免误读成「无部落」）
+    const validTribes = racesToValidTribes(this.bg.bgAvailableRaces);
     void simulateBattlePro(mine, opp, {
       myHero,
       oppHero,
@@ -661,6 +694,7 @@ export class BgOps {
       damageCapKnown,
       // 白名单内异常入引擎（P0-2）；名单外已在上方 fail-close，不会走到这里
       ...(anomalyActive ? { anomalies: [this.bg.bgAnomalyCardId!] } : {}),
+      ...(validTribes ? { validTribes } : {}),
       ...(duoTeams
         ? {
             myTeammate: {
@@ -957,7 +991,8 @@ export class BgOps {
       case 'CLEAVE':
       case 'REBORN':
       case 'DEATHRATTLE': {
-        // DEATHRATTLE 仅接收（模拟器不使用）；其余写入战斗缓存
+        // DEATHRATTLE 布尔 tag 本身不写入缓存：引擎不读该标志。
+        // 亡语类附加效果经 enchParent/enchCards → enchantCardIds → BoardEntity.enchantments 恢复。
         if (ev.tag !== 'DEATHRATTLE') this.applyBgMinionCombatTag(ev);
         break;
       }
@@ -1259,13 +1294,14 @@ export class BgOps {
         tier,
         minions: cards.map((c) => {
           const seen = this.cs.bgPoolSeen.get(bgPoolBaseId(c.id)) ?? 0;
+          const copies = bgPoolCopiesForTier(tier);
           return {
             cardId: c.id,
             name: c.name,
             races: c.races ?? [],
             ...(seen > 0
-              ? { seen, remaining: bgPoolRemaining(seen, BG_POOL_DEFAULT_COPIES) }
-              : { remaining: BG_POOL_DEFAULT_COPIES }),
+              ? { seen, remaining: bgPoolRemaining(seen, copies) }
+              : { remaining: copies }),
           };
         }),
       }));

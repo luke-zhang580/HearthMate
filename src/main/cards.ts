@@ -777,7 +777,11 @@ export class CardsDb {
       if (klass) {
         const cc = (c.cardClass ?? '').toUpperCase();
         const classes = (c.classes ?? []).map((x) => x.toUpperCase());
-        if (cc !== klass && cc !== 'NEUTRAL' && !classes.includes(klass)) continue;
+        if (classes.length > 0) {
+          if (!classes.includes(klass)) continue;
+        } else if (cc !== klass && cc !== 'NEUTRAL') {
+          continue;
+        }
       }
       if (rarity) {
         const bucket = (c.rarity ?? '').toUpperCase() === 'FREE' ? 'COMMON' : (c.rarity ?? '').toUpperCase();

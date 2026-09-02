@@ -95,22 +95,25 @@ let bgPoolFpRef: BgPoolVM | null = null;
 let bgPoolFpMemo = '';
 
 /**
- * 随从池结构签名：对每 tier 的 cardId 序列做 31 进制滚动 hash（mod 2^32）。
- * 旧版只取 tier:count:首:末，中段替换且数量不变时签名不变、池 UI 停滞；
- * 现签名覆盖整段序列，O(池大小)，且按 bgPool 引用 memo，只在引用变化时重算。
- * 签名本体与 overlayCounters.bgPoolSignature 同口径。
+ * 随从池结构签名：对每 tier 的 cardId 序列做 31 进制滚动 hash（mod 2^32），
+ * 并附上 seen/remaining 串。池成员不变仅 remaining/seen 变时也必须换指纹，
+ * 否则对局中最频繁的「剩余数」变化不会刷新 UI。
+ * O(池大小)，按 bgPool 引用 memo。
+ * 签名本体与 overlayCounters.bgPoolSignature 同口径（id hash + seen:remaining 后缀）。
  */
 function bgPoolFp(pool: BgPoolVM): string {
   if (pool === bgPoolFpRef) return bgPoolFpMemo;
   let sig = '';
   for (const g of pool.tiers) {
     let h = 0;
+    const rem: string[] = [];
     for (const m of g.minions) {
       const id = m.cardId;
       for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
       h = (h * 31 + 0x7c) >>> 0; // '|' 作 id 间分隔，避免相邻 id 拼接歧义
+      rem.push(`${m.seen ?? 0}:${m.remaining ?? ''}`);
     }
-    sig += `${g.tier}:${g.minions.length}:${h.toString(36)};`;
+    sig += `${g.tier}:${g.minions.length}:${h.toString(36)}:${rem.join(',')};`;
   }
   bgPoolFpRef = pool;
   bgPoolFpMemo = sig;
@@ -220,15 +223,21 @@ function renderBgMain(bg: BgVM): void {
         .join('\n');
       meta.append(up);
     }
-    // Firestone 公开场均（设置开启且有数据时）
-    const avg = h.avgPlace ?? h.cloudAvgPlace;
-    const top4 = h.top4Pct ?? h.cloudTop4;
-    if (avg != null && Number.isFinite(avg)) {
+    // Firestone 公开场均（设置开启且有数据时）。
+    // top1/top4 在缺 placementDistribution 时为 undefined：只在有限数时展示，杜绝 NaN%/0% 误导。
+    const avgRaw = h.avgPlace ?? h.cloudAvgPlace;
+    const top4Raw = h.top4Pct ?? h.cloudTop4;
+    const top1Raw = h.top1Pct ?? h.cloudTop1;
+    const avg = typeof avgRaw === 'number' && Number.isFinite(avgRaw) ? avgRaw : undefined;
+    const top4 = typeof top4Raw === 'number' && Number.isFinite(top4Raw) ? top4Raw : undefined;
+    const top1 = typeof top1Raw === 'number' && Number.isFinite(top1Raw) ? top1Raw : undefined;
+    if (avg != null) {
       const cloud = document.createElement('span');
       cloud.className = 'bg-cloud-avg';
       cloud.textContent = fmt('cloud.avgPlace', { n: avg.toFixed(2) });
       const details: string[] = [];
       if (top4 != null) details.push(fmt('cloud.top4', { n: top4.toFixed(1) }));
+      if (top1 != null) details.push(fmt('cloud.top1', { n: top1.toFixed(1) }));
       if (h.cloudN != null) details.push(fmt('meta.sampleN', { n: h.cloudN }));
       details.push(
         fmt('cloud.bgSlice', {
@@ -696,7 +705,23 @@ function toSimPayload(cards: BgBoardCardVM[]) {
     techLevel: c.techLevel,
     cleave: c.cleave,
     megaWindfury: c.megaWindfury,
+    enchantCardIds: c.enchantCardIds,
   }));
+}
+
+/**
+ * 手动重摆 / 最佳站位共用上下文：异常 + 可用部落。
+ * 非白名单异常时 rerunBgResim 已因 simUnsupportedReason 提前 return，此处只带白名单内的。
+ * availableRaces 空/缺省不传（未知 ≠ 无部落）。
+ */
+function bgManualSimCtx(bg: BgVM): {
+  anomalies?: string[];
+  availableRaces?: string[];
+} {
+  return {
+    ...(bg.anomaly?.cardId ? { anomalies: [bg.anomaly.cardId] } : {}),
+    ...(bg.availableRaces?.length ? { availableRaces: bg.availableRaces } : {}),
+  };
 }
 
 /** 与 overlayCounters.bgResimAllowed 同口径 */
@@ -730,6 +755,7 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
       oppHealth: bgHeroEffectiveHealth(opponent),
       currentTurn: bg.simContext?.currentTurn,
       numberOfPlayersAlive: bg.simContext?.numberOfPlayersAlive,
+      ...bgManualSimCtx(bg),
     });
     if (requestSeq !== bgResimRequestSeq || signature !== bgResimSignature) return;
     bgResimOdds = r;
@@ -884,6 +910,9 @@ function renderBgLastCombatSection(body: HTMLElement): void {
     best.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!host.api.simulateBgBattle || !mine?.cards.length || !opp?.cards.length) return;
+      // 与 rerunBgResim 同口径：进入时 ++ 序号，盘面变化或连点使在途请求作废
+      const requestSeq = ++bgResimRequestSeq;
+      const signature = bgResimSignature;
       bgResimMode = true;
       bgResimMine = mine.cards.map((c) => ({ ...c }));
       bgResimStatus = 'loading';
@@ -901,7 +930,9 @@ function renderBgLastCombatSection(body: HTMLElement): void {
           currentTurn: bg.simContext?.currentTurn,
           numberOfPlayersAlive: bg.simContext?.numberOfPlayersAlive,
           searchBest: true,
+          ...bgManualSimCtx(bg),
         });
+        if (requestSeq !== bgResimRequestSeq || signature !== bgResimSignature) return;
         bgResimOdds = r;
         bgResimStatus = r ? 'idle' : 'error';
         if (r?.bestMine?.length) {
@@ -920,10 +951,13 @@ function renderBgLastCombatSection(body: HTMLElement): void {
                 };
           });
         }
+        host.render();
       } catch {
+        if (requestSeq !== bgResimRequestSeq || signature !== bgResimSignature) return;
+        bgResimOdds = null;
         bgResimStatus = 'error';
+        host.render();
       }
-      host.render();
     });
     tools.append(best);
     const exp = document.createElement('button');

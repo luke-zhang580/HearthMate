@@ -4,7 +4,13 @@ import * as fs from 'node:fs';
 import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { DeckLibrary, MAX_SAVED_DECKS, deckHeroClassFromDbf, deckLibDisplayName } from '../deckLibrary';
+import {
+  DeckLibrary,
+  DECK_LIBRARY_LOAD_FAILED,
+  MAX_SAVED_DECKS,
+  deckHeroClassFromDbf,
+  deckLibDisplayName,
+} from '../deckLibrary';
 
 function tmpFile(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-decklib-'));
@@ -125,4 +131,45 @@ test('deckHeroClassFromDbf：缺 dbf 或库未命中则无职业', () => {
   assert.equal(deckHeroClassFromDbf(637, lookup), 'MAGE');
   assert.equal(deckHeroClassFromDbf(1, lookup), undefined);
   assert.equal(deckHeroClassFromDbf(undefined, lookup), undefined);
+});
+
+test('DeckLibrary: 瞬时读失败后 save/update/remove 抛错且不覆盖原文件', () => {
+  const file = tmpFile();
+  const original = JSON.stringify([
+    {
+      id: 'keep-me',
+      name: 'Real Deck',
+      code: 'AAEBKEEP',
+      tags: [],
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ]);
+  fs.writeFileSync(file, original, 'utf8');
+  const mutableFs = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
+  const originalRead = mutableFs.readFileSync;
+  mutableFs.readFileSync = ((target: fs.PathLike, ...args: unknown[]) => {
+    if (String(target) === file) {
+      const err = new Error('denied') as NodeJS.ErrnoException;
+      err.code = 'EACCES';
+      throw err;
+    }
+    return (originalRead as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  let lib: DeckLibrary;
+  try {
+    lib = new DeckLibrary(file);
+  } finally {
+    mutableFs.readFileSync = originalRead;
+  }
+  assert.deepEqual(lib.list(), []);
+  assert.throws(() => lib.save({ name: 'ghost', code: 'AAEBNEW' }), (err: unknown) => {
+    assert.ok(err instanceof Error);
+    assert.equal(err.message.startsWith(DECK_LIBRARY_LOAD_FAILED), true);
+    return true;
+  });
+  assert.throws(() => lib.update('keep-me', { name: 'nope' }), new RegExp(DECK_LIBRARY_LOAD_FAILED));
+  assert.throws(() => lib.remove('keep-me'), new RegExp(DECK_LIBRARY_LOAD_FAILED));
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
 });

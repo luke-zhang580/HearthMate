@@ -172,6 +172,8 @@ export interface SecretCardVM {
 export interface SecretVM {
   count: number;
   candidates: SecretCardVM[];
+  /** 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。 */
+  known?: { cardId: string; name: string; cost: number }[];
 }
 
 export interface GraveCardVM {
@@ -512,6 +514,11 @@ export interface BgBoardCardVM {
   cleave?: boolean;
   /** 超级风怒（战斗 tag MEGA_WINDFURY） */
   megaWindfury?: boolean;
+  /**
+   * 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。
+   * 来自 enchParent→enchCards；上限 8，供 pro 引擎 enchantments 建模。
+   */
+  enchantCardIds?: string[];
 }
 
 /** 酒馆战棋：单次交手阵容快照 */
@@ -577,12 +584,16 @@ export interface BgHeroVM {
   avgPlace?: number;
   /** Firestone 公开统计：前四率百分比 0–100（可选） */
   top4Pct?: number;
+  /** Firestone 公开统计：冠军率百分比 0–100（可选；缺 placementDistribution 时不设） */
+  top1Pct?: number;
   /** Firestone 公开统计样本量 */
   cloudN?: number;
   /** @deprecated 使用 avgPlace */
   cloudAvgPlace?: number;
   /** @deprecated 使用 top4Pct */
   cloudTop4?: number;
+  /** @deprecated 使用 top1Pct */
+  cloudTop1?: number;
 }
 
 /** 酒馆战棋面板；非战棋对局为 null */
@@ -735,6 +746,8 @@ export interface HsVM {
   logConfigError?: string;
   /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
   updateAvailable?: string;
+  /** 最近一次更新检查失败原因（超时/网络/解析）；成功后清掉，不弹窗打扰用户 */
+  updateCheckError?: string;
   /** 更新源（UPDATE_REPO）是否已配置；false 时更新检查为禁用态 */
   updateSourceConfigured: boolean;
   /** OBS WebSocket 是否已连接（Identified） */
@@ -744,6 +757,8 @@ export interface HsVM {
    * 用户可能误以为在录——true 时 UI 应提示。未启用 OBS 时缺省。
    */
   obsForeignRecording?: boolean;
+  /** OBS 认证失败（缺密码/错密码）；设置变更后清掉。i18n: status.obsAuthFailed */
+  obsAuthError?: string;
   extraDeckWindowReady?: boolean;
   /** Twitch IRC 机器人是否已连接 */
   twitchConnected?: boolean;
@@ -917,13 +932,16 @@ export interface AppSettings {
    * bot 账号与频道不同名时必须填写，否则 IRC NICK 对不上 Token。
    */
   twitchNick: string;
-  /** Twitch OAuth token（明文存本地 settings.json） */
+  /**
+   * Twitch OAuth token。内存中是明文；落盘经 Electron safeStorage 加密
+   *（settings.json 里为 safeStorage:v1: 前缀）。加密不可用时才可能仍是明文。
+   */
   twitchOauth: string;
   /** OBS 浏览器源 HTTP 服务开关 */
   httpOverlayEnabled: boolean;
   /** OBS 浏览器源监听端口（仅 127.0.0.1） */
   httpOverlayPort: number;
-  /** 联网拉取 Firestone 公开环境统计（默认关闭） */
+  /** 联网拉取 Firestone 公开环境统计（默认开启） */
   cloudStatsEnabled: boolean;
   /** 构筑云统计段位切片（白名单） */
   constructedRank: 'legend-diamond' | 'legend';
@@ -937,7 +955,7 @@ export interface AppSettings {
   arenaTimeSlice: 'last-patch' | 'current-season' | 'past-3' | 'past-7' | 'past-20';
   /**
    * 实验性只读内存侧车（unityspy 风格）。
-   * 只读进程内存、不注入、不修改游戏；默认关闭。
+   * 只读进程内存、不注入、不修改游戏；默认开启。
    */
   memoryReaderEnabled: boolean;
   /**
@@ -951,6 +969,11 @@ export interface AppSettings {
   overlayPosStreamerMask: OverlayPos;
   /** 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 表示用默认位置 */
   overlayPosStreamerMaskBg: OverlayPos;
+  /**
+   * 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
+   * 由主进程迁移管线维护，渲染进程不可写。
+   */
+  settingsVersion: number;
 }
 
 /** 对局中打出的牌（写入战绩时已解析好 name） */

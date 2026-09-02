@@ -50,16 +50,16 @@ test('buildArenaOfferFrom：有样本时打出三选一评分并只推荐一张'
     lookupCard,
     cardsDbPresent: true,
     currentRun: { done: false, picks: [], mode: 'normal' },
-    maps: { normal: { global: null }, underground: { global: stats } },
+    maps: { normal: { global: stats }, underground: { global: null } },
   });
   assert.equal(offer?.statsContext, 'global');
   assert.equal(offer?.cards[0].recommended, true);
   assert.ok((offer?.cards[0].rankScore ?? 0) > 0);
-  assert.equal(offer?.statsMode, 'underground');
+  assert.equal(offer?.statsMode, 'normal');
   assert.equal(offer?.cards.filter((c) => c.recommended).length, 1);
 });
 
-test('buildArenaOfferFrom：直播三选一强制地下城表，不跟 run.mode 走普通场', () => {
+test('buildArenaOfferFrom：normal 模式 run 用 normal 表', () => {
   const normal = new Map<string, ArenaCardCloudStat>([
     ['CS2_029', { deckWr: 90, deckN: 200 }],
     ['EX1_116', { deckWr: 50, deckN: 200 }],
@@ -75,6 +75,29 @@ test('buildArenaOfferFrom：直播三选一强制地下城表，不跟 run.mode 
     lookupCard,
     cardsDbPresent: true,
     currentRun: { done: false, picks: [], mode: 'normal' },
+    maps: { normal: { global: normal }, underground: { global: underground } },
+  });
+  assert.equal(offer?.statsMode, 'normal');
+  assert.equal(offer?.cards[0].recommended, true);
+  assert.equal(offer?.cards[0].wr, 90);
+});
+
+test('buildArenaOfferFrom：未知模式回退地下城表并如实标注 statsMode', () => {
+  const normal = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 90, deckN: 200 }],
+    ['EX1_116', { deckWr: 50, deckN: 200 }],
+    ['NEW1_019', { deckWr: 40, deckN: 200 }],
+  ]);
+  const underground = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 51, deckN: 200 }],
+    ['EX1_116', { deckWr: 62, deckN: 200 }],
+    ['NEW1_019', { deckWr: 40, deckN: 200 }],
+  ]);
+  const offer = buildArenaOfferFrom({
+    rawChoices: ['CS2_029', 'EX1_116', 'NEW1_019'],
+    lookupCard,
+    cardsDbPresent: true,
+    currentRun: { done: false, picks: [] },
     maps: { normal: { global: normal }, underground: { global: underground } },
   });
   assert.equal(offer?.statsMode, 'underground');
@@ -193,7 +216,7 @@ test('buildArenaOfferFrom：已有牌用牌集快照，重复候选扣卡组修�
       picks: [{ cardId: 'NEW1_019' }],
       deck: [{ cardId: 'CS2_029', count: 2 }],
     },
-    maps: { normal: { global: null }, underground: { global: stats } },
+    maps: { normal: { global: stats }, underground: { global: null } },
   });
   const fireball = offer?.cards.find((c) => c.cardId === 'CS2_029');
   const leeroy = offer?.cards.find((c) => c.cardId === 'EX1_116');

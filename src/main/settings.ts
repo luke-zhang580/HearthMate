@@ -1,7 +1,10 @@
 import { defaultCounterModes } from './hs/specialCounters';
 import { readJsonObjectSafe, writeJsonAtomic } from './fsSafe';
+import { CURRENT_SETTINGS_VERSION, migrateStoredSettings } from './settingsMigrate';
 import { sanitizeStoredSettings } from './settingsSchema';
 import type { AppSettings } from './types';
+
+export { CURRENT_SETTINGS_VERSION } from './settingsMigrate';
 
 export const ENCRYPTED_SECRET_PREFIX = 'safeStorage:v1:';
 
@@ -86,29 +89,41 @@ export function defaultSettings(osLocale: string): AppSettings {
     twitchOauth: '',
     httpOverlayEnabled: false,
     httpOverlayPort: 9666,
-    /** 联网拉取 Firestone 公开环境统计（默认关闭） */
-    cloudStatsEnabled: false,
+    /** 联网拉取 Firestone 公开环境统计（默认开启） */
+    cloudStatsEnabled: true,
     constructedRank: 'legend-diamond',
     constructedTime: 'last-patch',
     bgMmrSlice: 'mmr-100',
     bgTimeSlice: 'last-patch',
     /** 竞技场云统计时间窗（上游实测仅 last-patch / current-season 两档） */
     arenaTimeSlice: 'last-patch',
-    /** 实验性只读内存侧车（默认关闭） */
-    memoryReaderEnabled: false,
+    /** 实验性只读内存侧车（默认开启） */
+    memoryReaderEnabled: true,
     /** 主播模式（对手名遮罩 + 输出脱敏），默认关闭 */
     streamerMode: false,
     streamerMaskAlways: false,
     overlayPosStreamerMask: { x: -1, y: -1 },
     overlayPosStreamerMaskBg: { x: -1, y: -1 },
+    settingsVersion: CURRENT_SETTINGS_VERSION,
   };
 }
+
+/** settings.json 存在但 I/O 读失败时拒绝一切落盘的错误标识（防默认值覆盖用户设置） */
+export const SETTINGS_LOAD_FAILED = 'settings load failed; refusing to overwrite settings.json';
 
 export class SettingsStore {
   private data: AppSettings;
   /** 最近一次成功/原始磁盘形态；codec 暂不可用时必须原样保留。 */
   private persistedSecrets: Partial<Record<(typeof SECRET_KEYS)[number], string>> = {};
   private dirtySecrets = new Set<(typeof SECRET_KEYS)[number]>();
+  /** 未来版本文件里 sanitize 会丢掉的未知键；保存时原样写回，避免降级破坏。 */
+  private futureUnknown: Record<string, unknown> = {};
+  /**
+   * 文件存在但读取遭遇 I/O 故障（权限锁定/杀软占用等）：本次会话内存中按默认值
+   * 运行，但禁止任何写盘——否则暂时性读失败会被当成旧版设置迁移，默认值连同
+   * 空密钥立即覆盖原文件，用户设置与 Twitch token 永久丢失。
+   */
+  private loadFailed = false;
 
   constructor(
     private file: string,
@@ -116,9 +131,14 @@ export class SettingsStore {
     private secretCodec?: SettingsSecretCodec,
   ) {
     // 损坏文件自动备份为 .corrupt-* 并回退默认值（readJsonObjectSafe 语义）；
-    // 磁盘上不认识的键直接丢弃，避免被篡改的 settings.json 把脏键带进 state 广播
-    const loaded = readJsonObjectSafe<Record<string, unknown>>(file, {});
-    const clean = sanitizeStoredSettings(loaded);
+    // 先按版本迁移，再净化：认识的键校验，不认识的键默认丢弃。
+    // 未来版本例外：未知键进 futureUnknown，保存时合并回去且不降 settingsVersion。
+    // 文件不存在（全新安装）不算读失败；onReadError 只在存在却读不动时触发。
+    const loaded = readJsonObjectSafe<Record<string, unknown>>(file, {}, () => {
+      this.loadFailed = true;
+    });
+    const migrated = migrateStoredSettings(loaded);
+    const clean = sanitizeStoredSettings(migrated.data);
     let migrateSecrets = false;
     for (const key of SECRET_KEYS) {
       const value = clean[key];
@@ -130,8 +150,10 @@ export class SettingsStore {
         migrateSecrets = true;
       }
     }
-    this.data = { ...defaults, ...clean };
-    if (migrateSecrets) this.save();
+    this.data = { ...defaults, ...clean, settingsVersion: migrated.version };
+    if (migrated.future) this.futureUnknown = migrated.leftover;
+    if ((migrateSecrets || migrated.migrated) && !this.loadFailed) this.save();
+    if (this.loadFailed) console.warn('[settings] read failed; running on defaults, writes disabled');
   }
 
   get all(): AppSettings {
@@ -144,7 +166,7 @@ export class SettingsStore {
     for (const key of SECRET_KEYS) {
       if (Object.prototype.hasOwnProperty.call(patch, key)) this.dirtySecrets.add(key);
     }
-    this.data = { ...this.data, ...patch };
+    this.data = { ...this.data, ...patch, settingsVersion: this.data.settingsVersion };
     try {
       this.save();
     } catch (error) {
@@ -156,6 +178,9 @@ export class SettingsStore {
   }
 
   private save(): void {
+    // 读失败会话内一律拒写：set() 会回滚内存态并把错误抛给调用方
+    //（IPC 层经 settings.saveFailed 提示用户），原文件保持原样等待下次启动恢复。
+    if (this.loadFailed) throw new Error(SETTINGS_LOAD_FAILED);
     const persisted: AppSettings = { ...this.data };
     const nextSecrets: Partial<Record<(typeof SECRET_KEYS)[number], string>> = {};
     if (this.secretCodec) {
@@ -176,7 +201,7 @@ export class SettingsStore {
         nextSecrets[key] = persisted[key];
       }
     }
-    writeJsonAtomic(this.file, persisted, 2);
+    writeJsonAtomic(this.file, { ...this.futureUnknown, ...persisted }, 2);
     for (const key of SECRET_KEYS) {
       if (nextSecrets[key] !== undefined) this.persistedSecrets[key] = nextSecrets[key];
       this.dirtySecrets.delete(key);
