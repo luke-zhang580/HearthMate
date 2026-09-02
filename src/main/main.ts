@@ -389,7 +389,6 @@ function withDeckRecord(deck: DeckVM | null): DeckVM | null {
 
 function buildState(): AppState {
   const deck = withDeckRecord(appCtx.tracker.deckVM());
-  scheduleConstructedDeckRefresh(deck);
   let bg = appCtx.tracker.bgVM();
   // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
   if (instancePresent(bg)) {
@@ -413,7 +412,6 @@ function buildState(): AppState {
       const mmr = lookupOppMmr(appCtx.bgLeaderboardRows, names);
       if (mmr.length) bg = { ...bg, oppMmr: mmr };
     }
-    void refreshBgLeaderboard();
   }
   // 云端原型胜率 → AppState.cloud（供悬浮层 #opp-sub title）
   let cloud: AppState['cloud'] = null;
@@ -607,6 +605,14 @@ function attachRendererSync(win: BrowserWindow): void {
 }
 
 function flushState(state: AppState): void {
+  // 云侧刷新调度从 buildState 挪出（REVIEW S1：build 不再有网络副作用）。
+  // 挂在每次状态下发上（含内容未变的去抖帧），触发节奏与旧行为一致。
+  try {
+    scheduleConstructedDeckRefresh(state.deck);
+    if (instancePresent(state.bg)) void refreshBgLeaderboard();
+  } catch (err) {
+    console.warn('[flushState] refresh scheduling', err);
+  }
   let json: string | undefined;
   try {
     // 比对内容时剥离单调 seq（seq 每次 build 必变，带上它去重就永远失效）；
