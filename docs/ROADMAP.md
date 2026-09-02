@@ -30,7 +30,7 @@
 - [x] D1 CI 工作流文件恢复（触发面收敛；待推送后验证首跑）
 - [x] D3 UPDATE_REPO 配置 + releases 404 按「尚无发行版」处理
 - [x] D4 热键/自启注册失败透出到状态页
-- [x] D5 战棋模拟输入补全——调研结论：**全部日志可得，无需侧车**（HERO_POWER/BATTLEGROUND_QUEST_REWARD 是日志符号类型，我方手牌本就在跟踪）；英雄技能/任务奖励/我方手牌/血宝石已入引擎，**待真机日志复验**
+- [x] D5 战棋模拟输入补全——调研结论：**全部日志可得，无需侧车**（HERO_POWER/BATTLEGROUND_QUEST_REWARD 是日志符号类型，我方手牌本就在跟踪）；英雄技能/任务奖励/我方手牌/血宝石已入引擎。证据分层：HERO_POWER 符号类型在仓库既有真日志建模夹具出现过（oppSummoned.test），BATTLEGROUND_QUEST_REWARD 无既有夹具证据——两者**均待真机日志复验**，读不到时缺省不影响旧行为
 - [x] D6 refresh-archetypes 半自动刷新（草稿+对账；cloudId/规范名/核心卡重叠三级匹配）
 - [x] D7 复核：smoke 不兜底；logWatcher tick 失败留痕（去重告警）；逐行隔离已有（powerLog.handleLine）
 
