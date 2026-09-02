@@ -108,3 +108,34 @@ test('main.ts 进程级兜底：unhandledRejection / uncaughtException 必须挂
   assert.match(main, /process\.on\('unhandledRejection'/);
   assert.match(main, /process\.on\('uncaughtException'/);
 });
+
+test('超几何双实现防漂移锁：main holdChance ↔ renderer overlayMath 数值平价', () => {
+  // renderer 不能 import main（见 overlayMath stripCoreVanPrefix 注释），两份实现
+  // 只能靠此锁保持同口径：从两侧源码提取纯函数，网格比对输出，改一边不同步即红。
+  const pick = (src: string, name: string): ((...a: number[]) => number) => {
+    const m = src.match(new RegExp(`export function ${name}[\\s\\S]*?\\n}`));
+    assert.ok(m, `${name} 未找到`);
+    const js = m[0].replace('export ', '').replace(/: number/g, '');
+    return new Function(`${js}\nreturn ${name};`)() as (...a: number[]) => number;
+  };
+  const mainFn = pick(
+    fs.readFileSync(path.join(root, 'main/hs/holdChance.ts'), 'utf8'),
+    'atLeastOneDrawProb',
+  );
+  const rendFn = pick(
+    fs.readFileSync(path.join(root, 'renderer/src/overlayMath.ts'), 'utf8'),
+    'drawAtLeastOneProb',
+  );
+  for (let pool = 0; pool <= 12; pool++) {
+    for (let copies = 0; copies <= 4; copies++) {
+      for (let draws = 0; draws <= 12; draws++) {
+        // main(copies, pool, draws) ↔ renderer(N=pool, r=copies, k=draws)
+        assert.equal(
+          mainFn(copies, pool, draws),
+          rendFn(pool, copies, draws),
+          `pool=${pool} copies=${copies} draws=${draws}`,
+        );
+      }
+    }
+  }
+});
