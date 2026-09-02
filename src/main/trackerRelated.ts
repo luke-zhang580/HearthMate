@@ -3,6 +3,7 @@
  * Tracker 只负责喂对局状态；规则与匹配不依赖 Tracker 私有字段。
  */
 import type { CardData } from './cards';
+import { compareCardName } from './collate';
 import {
   cardMatchesDeckAffect,
   deckAffectOf,
@@ -11,11 +12,16 @@ import {
 } from './hs/deckAffect';
 import { cardMatchesGenPool, type GenPoolFilter } from './hs/outFinder';
 import { oracleBaseId, type OracleKind } from './hs/oracles';
-import { cardMatchesDrawPool, drawPoolOf, stripSetPrefix, type DrawPoolFilter } from './hs/poolRules';
+import {
+  cardMatchesDrawPool,
+  drawPoolOf,
+  stripSetPrefix,
+  type DrawPoolFilter,
+} from './hs/poolRules';
 import type { DeckEntry, GraveEntry, GraveKind } from './trackerModel';
 
 export function sortRelatedCards(cards: CardData[]): CardData[] {
-  return [...cards].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  return [...cards].sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
 }
 
 /** 已导入卡组中 remaining>0 且符合抽牌过滤的牌（不猜测未知离库）。 */
@@ -104,7 +110,11 @@ export function genPoolCostBuckets(cards: CardData[]): Record<string, number> {
   return costBuckets;
 }
 
-export function excludeGenPoolSelf(cardId: string, filter: GenPoolFilter, cards: CardData[]): CardData[] {
+export function excludeGenPoolSelf(
+  cardId: string,
+  filter: GenPoolFilter,
+  cards: CardData[],
+): CardData[] {
   if (filter.excludeSelf === false) return cards;
   const source = stripSetPrefix(cardId);
   return cards.filter((card) => stripSetPrefix(card.id) !== source);
@@ -137,7 +147,9 @@ export function refineDiedGenPool(cards: CardData[], filter: GenPoolFilter): Car
   const n = filter.highestDistinct;
   if (n != null && Number.isFinite(n) && n > 0) {
     const take = Math.min(Math.floor(n), out.length);
-    out = [...out].sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name)).slice(0, take);
+    out = [...out]
+      .sort((a, b) => b.cost - a.cost || compareCardName(a.name, b.name))
+      .slice(0, take);
   }
   return out;
 }
@@ -159,7 +171,8 @@ export function lastPlayedTurnOf(
   myTurn: boolean,
 ): number | null {
   if (gameTurn < 1) return null;
-  const last = side === 'me' ? (myTurn ? gameTurn - 2 : gameTurn - 1) : myTurn ? gameTurn - 1 : gameTurn - 2;
+  const last =
+    side === 'me' ? (myTurn ? gameTurn - 2 : gameTurn - 1) : myTurn ? gameTurn - 1 : gameTurn - 2;
   return last >= 1 ? last : null;
 }
 
@@ -180,7 +193,10 @@ export function collectGraveGenPoolCards(
     if (e.kind !== kind) continue;
     if (kind === 'died') {
       if (filter.diedThisTurn && !(e.diedTurns ?? []).includes(opts.gameTurn)) continue;
-      if (filter.diedAfterMyLastTurn && !diedAfterMyLastTurn(e.diedTurns, opts.gameTurn, opts.myTurn)) {
+      if (
+        filter.diedAfterMyLastTurn &&
+        !diedAfterMyLastTurn(e.diedTurns, opts.gameTurn, opts.myTurn)
+      ) {
         continue;
       }
     }
@@ -196,7 +212,12 @@ export function collectGraveGenPoolCards(
     if (maxSeq <= 0) return [];
     picked = picked.filter((x) => x.lastSeq === maxSeq);
   }
-  return sortGenPool(refineDiedGenPool(picked.map((x) => x.card), filter));
+  return sortGenPool(
+    refineDiedGenPool(
+      picked.map((x) => x.card),
+      filter,
+    ),
+  );
 }
 
 export function oracleCardsFromIds<K extends OracleKind>(
@@ -223,7 +244,7 @@ export function oracleCardsFromIds<K extends OracleKind>(
     seen.add(card.id);
     cards.push(card);
   }
-  if (!preserveOrder) cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  if (!preserveOrder) cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
   return {
     kind: 'oracle',
     oracleKind,

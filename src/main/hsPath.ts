@@ -1,5 +1,9 @@
 import path from 'node:path';
 
+/** 本模块拼的全是 Windows 盘符/System32 路径；固定用 win32 语义，避免在
+ * 非 Windows 机器上（离线回放、跑测试）产出混合分隔符。 */
+const winPath = path.win32;
+
 export const HS_INSTALL_CANDIDATES = [
   'C:\\Program Files (x86)\\Hearthstone',
   'C:\\Program Files\\Hearthstone',
@@ -9,7 +13,7 @@ export const HS_INSTALL_CANDIDATES = [
 ] as const;
 
 export function isHsInstallDir(dir: string, exists: (p: string) => boolean): boolean {
-  return exists(path.join(dir, 'Hearthstone.exe')) || exists(path.join(dir, 'Logs'));
+  return exists(winPath.join(dir, 'Hearthstone.exe')) || exists(winPath.join(dir, 'Logs'));
 }
 
 /** 自定义路径优先，再跟默认盘符候选 */
@@ -54,7 +58,7 @@ export function resolveHsLogsDir(
   if (watched) return watched;
   const hs = hsInstallDir.trim();
   if (!hs) return '';
-  const candidate = path.join(hs, 'Logs');
+  const candidate = winPath.join(hs, 'Logs');
   return exists(candidate) ? candidate : '';
 }
 
@@ -71,7 +75,7 @@ export const HS_TASKLIST_TIMEOUT_MS = 5000;
 export const HS_POWERSHELL_TIMEOUT_MS = 4000;
 
 export function windowsSystem32Path(systemRoot: string | undefined, ...parts: string[]): string {
-  return path.join(systemRoot || 'C:\\Windows', 'System32', ...parts);
+  return winPath.join(systemRoot || 'C:\\Windows', 'System32', ...parts);
 }
 
 export function tasklistExePath(systemRoot: string | undefined): string {
@@ -115,9 +119,7 @@ export function hsProcessErrorShouldAnnounce(alreadyErrored: boolean): boolean {
   return !alreadyErrored;
 }
 
-export function hsProcessExecFailed<T extends object>(
-  error: T | null | undefined,
-): error is T {
+export function hsProcessExecFailed<T extends object>(error: T | null | undefined): error is T {
   return !!error;
 }
 

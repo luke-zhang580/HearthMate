@@ -2,6 +2,7 @@
  * 构筑视图拼装：墓地 / 场面 / 机制池徽章。
  * 不持有对局状态，由 Tracker 传入当前快照。
  */
+import { compareCardName } from './collate';
 import type { CardData } from './cards';
 import type {
   BoardMinionVM,
@@ -33,7 +34,7 @@ export function sideGraveVM(
     (a, b) =>
       GRAVE_KIND_ORDER[a.kind] - GRAVE_KIND_ORDER[b.kind] ||
       a.cost - b.cost ||
-      a.name.localeCompare(b.name),
+      compareCardName(a.name, b.name),
   );
   return list;
 }
@@ -54,7 +55,7 @@ export function mechanicPoolCards(
     seen.add(e.cardId);
     cards.push(card);
   }
-  cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
   return cards;
 }
 

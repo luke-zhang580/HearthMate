@@ -9,6 +9,7 @@ import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { DecksLogParser } from './hs/decksLog';
 import { LoadingScreenParser } from './hs/loadingScreen';
 import { PowerLogParser, PowerEvent } from './hs/powerLog';
+import { compareCardName } from './collate';
 import { genPoolNeedsKlass, genPoolOf, type GenPoolFilter } from './hs/outFinder';
 import { oracleBaseId, oracleOf, heldOracleCap, type OracleKind } from './hs/oracles';
 import { holdChanceForCard } from './hs/holdChance';
@@ -348,7 +349,10 @@ export class Tracker implements BgHost, CsHost {
 
   /** LogWatcher 分块回放完整结束后才允许清理；中间块不得重置 parser/sourceKey。 */
   finishPowerCatchup(): void {
-    if ((this.scene && this.scene !== 'GAMEPLAY') || (!this.cs.game.inGame && this.cs.game.result)) {
+    if (
+      (this.scene && this.scene !== 'GAMEPLAY') ||
+      (!this.cs.game.inGame && this.cs.game.result)
+    ) {
       this.clearAfterGame();
     }
     this.onChange();
@@ -1154,8 +1158,12 @@ export class Tracker implements BgHost, CsHost {
     const oppOverloadLocked = this.cs.overloadLocked.get(oppPid) ?? 0;
     const myHeroPower = this.cs.heroPowerUsed.get(this.cs.myPlayerId) ?? 0;
     const oppHeroPower = this.cs.heroPowerUsed.get(oppPid) ?? 0;
-    const myTribes = uniqueMinionRaces(this.cs.myPlayed.keys(), (id) => this.cardsDb.getByAlias(id));
-    const oppTribes = uniqueMinionRaces(this.cs.oppPlayed.keys(), (id) => this.cardsDb.getByAlias(id));
+    const myTribes = uniqueMinionRaces(this.cs.myPlayed.keys(), (id) =>
+      this.cardsDb.getByAlias(id),
+    );
+    const oppTribes = uniqueMinionRaces(this.cs.oppPlayed.keys(), (id) =>
+      this.cardsDb.getByAlias(id),
+    );
     const myCthunAtk = this.cs.cthunAtkBuff.get(this.cs.myPlayerId) ?? 0;
     const myCthunHp = this.cs.cthunHpBuff.get(this.cs.myPlayerId) ?? 0;
     const oppCthunAtk = this.cs.cthunAtkBuff.get(oppPid) ?? 0;
@@ -1591,7 +1599,7 @@ export class Tracker implements BgHost, CsHost {
     const sortFn = (a: EffectVM, b: EffectVM) =>
       EFFECT_KIND_ORDER[a.kind] - EFFECT_KIND_ORDER[b.kind] ||
       a.cost - b.cost ||
-      a.name.localeCompare(b.name);
+      compareCardName(a.name, b.name);
     mine.sort(sortFn);
     opp.sort(sortFn);
     if (mine.length === 0 && opp.length === 0) return null;
@@ -1756,7 +1764,7 @@ export class Tracker implements BgHost, CsHost {
       if (b.count !== a.count) return b.count - a.count;
       const ca = this.cardsDb.get(a.cardId)?.cost ?? 0;
       const cb = this.cardsDb.get(b.cardId)?.cost ?? 0;
-      return ca - cb || a.name.localeCompare(b.name);
+      return ca - cb || compareCardName(a.name, b.name);
     });
     return list;
   }
@@ -1891,7 +1899,8 @@ export class Tracker implements BgHost, CsHost {
   }
 
   deckVM(): DeckVM | null {
-    const hasLiveHand = this.cs.game.inGame && (this.cs.myHand.size > 0 || this.cs.mySecretCards.size > 0);
+    const hasLiveHand =
+      this.cs.game.inGame && (this.cs.myHand.size > 0 || this.cs.mySecretCards.size > 0);
     if (this.activeSource === 'none' && this.entries.size === 0 && !hasLiveHand) return null;
     const cards: CardVM[] = [];
     for (const e of this.entries.values()) {
@@ -1907,7 +1916,7 @@ export class Tracker implements BgHost, CsHost {
         premium: e.premium,
       });
     }
-    cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
 
     const createdCards: CreatedCardVM[] = [];
     for (const [cardId, count] of this.cs.created) {
@@ -1921,7 +1930,7 @@ export class Tracker implements BgHost, CsHost {
         count,
       });
     }
-    createdCards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    createdCards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
 
     const sideboards = [...this.sideboards.entries()].map(([ownerDbf, cardMap]) => {
       const owner = this.cardsDb.getByDbf(ownerDbf);
@@ -1937,7 +1946,7 @@ export class Tracker implements BgHost, CsHost {
           remaining: count,
         };
       });
-      sbCards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      sbCards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
       return {
         ownerDbfId: ownerDbf,
         ownerCardId: owner?.id ?? '',
@@ -1980,7 +1989,7 @@ export class Tracker implements BgHost, CsHost {
         const card = this.cardsDb.get(cardId);
         list.push({ cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0 });
       }
-      list.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      list.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
       if (list.length) mulliganHand = list;
     }
 
@@ -1999,7 +2008,8 @@ export class Tracker implements BgHost, CsHost {
         });
       }
       list.sort(
-        (a, b) => (a.pos ?? 99) - (b.pos ?? 99) || a.cost - b.cost || a.name.localeCompare(b.name),
+        (a, b) =>
+          (a.pos ?? 99) - (b.pos ?? 99) || a.cost - b.cost || compareCardName(a.name, b.name),
       );
       if (list.length) currentHand = list;
     }
@@ -2027,7 +2037,8 @@ export class Tracker implements BgHost, CsHost {
       source: this.activeSource,
       code: this.activeCode ?? undefined,
       ...(heroDbf ? { heroDbf } : {}),
-      totalRemaining: this.cs.game.inGame || this.cs.game.result ? this.cs.counts.myDeck : sumRemaining,
+      totalRemaining:
+        this.cs.game.inGame || this.cs.game.result ? this.cs.counts.myDeck : sumRemaining,
       handSize: this.cs.counts.myHand,
       cards,
       createdCards,
@@ -2093,7 +2104,7 @@ export class Tracker implements BgHost, CsHost {
           const c = this.cardsDb.getByDbf(dbf);
           if (c) cards.push(c);
         }
-        cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+        cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
         return { kind: 'sideboard', cards };
       }
     }
@@ -2116,7 +2127,7 @@ export class Tracker implements BgHost, CsHost {
         const c = this.cardsDb.get(id);
         if (c && c.cardClass && c.cardClass !== 'NEUTRAL' && c.cardClass !== myKlass) cards.push(c);
       }
-      cards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
       const unknownCount = this.unknownInDeckCount();
       if (cards.length === 0 && unknownCount === 0) return null;
       return { kind: 'affected', cards, unknownCount };
@@ -2502,7 +2513,7 @@ export class Tracker implements BgHost, CsHost {
         premium: this.cs.oppPremium.get(cardId),
       };
     });
-    played.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    played.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
     const summoned = [...this.cs.oppSummoned.entries()].map(([cardId, s]) => {
       const card = this.cardsDb.getByAlias(cardId);
       const creator = s.creatorCardId ? this.cardsDb.getByAlias(s.creatorCardId) : undefined;
@@ -2530,7 +2541,7 @@ export class Tracker implements BgHost, CsHost {
       if (marks.length) vm.markers = marks;
       return vm;
     });
-    summoned.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    summoned.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
     const hand = [...this.cs.oppHand.values()].map((rec) => {
       const vm: OppHandCardVM = { turn: rec.turn, origin: rec.origin };
       const pos = this.cs.entityPos.get(rec.entityId);
@@ -2594,7 +2605,7 @@ export class Tracker implements BgHost, CsHost {
           remaining: e.remaining,
         });
       }
-      deck.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      deck.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
     }
     const heroCard = this.cs.heroes.get(this.resolveOppPid());
     const klass = heroCard ? this.cardsDb.classOf(heroCard) : undefined;
@@ -2720,7 +2731,8 @@ export class Tracker implements BgHost, CsHost {
     return {
       ...this.cs.game,
       myClass: this.classOfPlayer(this.cs.myPlayerId),
-      turnStartedAt: this.cs.game.inGame && this.cs.turnStartWall > 0 ? this.cs.turnStartWall : undefined,
+      turnStartedAt:
+        this.cs.game.inGame && this.cs.turnStartWall > 0 ? this.cs.turnStartWall : undefined,
       myThinkSec: Math.floor(this.cs.myThinkMs / 1000),
       oppThinkSec: Math.floor(this.cs.oppThinkMs / 1000),
       ...(this.cs.openingCoinPlay ? { coinPlay: this.cs.openingCoinPlay } : {}),

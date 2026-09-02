@@ -3,6 +3,7 @@
  * 只收录对记牌有用的关键词，芯片上最多 3 个。
  */
 import { POSSIBLE_POOL_MAX } from './firestonePack';
+import { compareCardName } from './collate';
 
 export const TRACKED_MECHANICS = [
   'TAUNT',
@@ -118,7 +119,8 @@ export function clipPossibleCards<
     }
   }
   const out = [...byName.values()].sort(
-    (a, b) => a.cost - b.cost || a.name.localeCompare(b.name) || a.cardId.localeCompare(b.cardId),
+    (a, b) =>
+      a.cost - b.cost || compareCardName(a.name, b.name) || a.cardId.localeCompare(b.cardId),
   );
   return out.slice(0, max);
 }

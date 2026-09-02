@@ -9,6 +9,7 @@ import {
   type SimMinion,
 } from './bgSim';
 import { isBgSimProSupportedAnomaly, simulateBattlePro } from './bgSimPro';
+import { compareCardName } from './collate';
 import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
 import type { PowerEvent } from './hs/powerLog';
@@ -134,7 +135,7 @@ export class BgOps {
     this.bg.bgTriplesNear = [...counts.entries()]
       .filter(([, v]) => v.n === 2)
       .map(([cardId, v]) => ({ cardId, name: v.name }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+      .sort((a, b) => compareCardName(a.name, b.name));
   }
 
   looksLikeBgHero(cardId: string): boolean {
@@ -1176,7 +1177,7 @@ export class BgOps {
         }));
       }
     }
-    heroes.sort((a, b) => (a.place ?? 99) - (b.place ?? 99) || a.name.localeCompare(b.name));
+    heroes.sort((a, b) => (a.place ?? 99) - (b.place ?? 99) || compareCardName(a.name, b.name));
     const out: BgVM = { heroes };
     const myGold = this.bg.bgGold.get(this.cs.myPlayerId);
     if (myGold != null) out.gold = myGold;
@@ -1189,7 +1190,7 @@ export class BgOps {
     if (this.bg.bgHpCurve.length) out.hpCurve = this.bg.bgHpCurve.map((p) => ({ ...p }));
     if (this.bg.bgShop.size) {
       out.shop = [...this.bg.bgShop.values()].sort(
-        (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
+        (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
       );
     }
     const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');

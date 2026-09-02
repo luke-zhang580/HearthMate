@@ -4,6 +4,7 @@ import { writeJsonAtomic } from './fsSafe';
 import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 import { cardMatchesGenPool, type GenPoolFilter } from './hs/outFinder';
 import { normalizeSecretId, SECRET_TRIGGERS } from './hs/secrets';
+import { compareCardName } from './collate';
 import {
   emptyRelatedData,
   fetchRelatedFromBlizzard,
@@ -784,17 +785,19 @@ export class CardsDb {
         }
       }
       if (rarity) {
-        const bucket = (c.rarity ?? '').toUpperCase() === 'FREE' ? 'COMMON' : (c.rarity ?? '').toUpperCase();
+        const bucket =
+          (c.rarity ?? '').toUpperCase() === 'FREE' ? 'COMMON' : (c.rarity ?? '').toUpperCase();
         if (bucket !== rarity) continue;
       }
       if (type && cardType !== type) continue;
       if (cost === '7+') {
         if (c.cost < 7) continue;
       } else if (cost && c.cost !== Number(cost)) continue;
-      if (q.length >= 2 && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) continue;
+      if (q.length >= 2 && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q))
+        continue;
       out.push(c);
     }
-    return out.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name)).slice(0, limit);
+    return out.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name)).slice(0, limit);
   }
 
   classOf(cardId: string): string | undefined {
@@ -822,7 +825,7 @@ export class CardsDb {
       buckets.set(tier, arr);
     }
     for (const [, arr] of buckets) {
-      arr.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      arr.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
     }
     this.bgMinionsCache = buckets;
     return buckets;
@@ -858,7 +861,7 @@ export class CardsDb {
       if (curKnown && !prevKnown) byName.set(c.name, c);
     }
     const out = [...byName.values()].sort(
-      (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
+      (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
     );
     this.secretPool.set(cacheKey, out);
     return out;
@@ -888,7 +891,7 @@ export class CardsDb {
       if (c.set === 'CORE' && prev.set !== 'CORE') byName.set(c.name, c);
     }
     const out = [...byName.values()].sort(
-      (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
+      (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
     );
     this.genPoolCache.set(cacheKey, out);
     return out;
@@ -1107,12 +1110,12 @@ export class CardsDb {
     }
 
     const parents = [...parentsByName.values()].sort(
-      (a, b) => a.cost - b.cost || a.name.localeCompare(b.name),
+      (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
     );
     const parentIds = new Set(parents.map((c) => c.id));
     const tokens = [...out.values()]
       .filter((c) => !parentIds.has(c.id))
-      .sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+      .sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
     return { parents, tokens };
   }
 }

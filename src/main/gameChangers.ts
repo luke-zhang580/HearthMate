@@ -4,6 +4,7 @@
  * 奥秘、武器不进这里（各有独立区块）。
  */
 import type { BoardVM, EffectVM, EffectsVM, GameChangerVM, GameChangersVM } from './types';
+import { compareCardName } from './collate';
 
 const IMPACT_MECHANICS = new Set([
   'QUEST',
@@ -114,7 +115,7 @@ export function gameChangersFrom(opts: {
   }
   if (!mine.length && !opp.length) return null;
   const sortFn = (a: GameChangerVM, b: GameChangerVM) =>
-    a.cost - b.cost || a.name.localeCompare(b.name);
+    a.cost - b.cost || compareCardName(a.name, b.name);
   mine.sort(sortFn);
   opp.sort(sortFn);
   return { mine, opp };
