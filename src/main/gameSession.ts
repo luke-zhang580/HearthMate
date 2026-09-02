@@ -221,10 +221,6 @@ export interface BgSession {
   bgQuestRewardEids: Map<number, { pid: number; cardId: string }>;
 }
 
-/** @deprecated 用 ConstructedSession */
-export type ConstructedSessionReset = ConstructedSession;
-/** @deprecated 用 BgSession */
-export type BgSessionReset = BgSession;
 
 export function emptyConstructedSession(): ConstructedSession {
   return {

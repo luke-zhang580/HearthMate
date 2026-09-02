@@ -225,9 +225,9 @@ function renderBgMain(bg: BgVM): void {
     }
     // Firestone 公开场均（设置开启且有数据时）。
     // top1/top4 在缺 placementDistribution 时为 undefined：只在有限数时展示，杜绝 NaN%/0% 误导。
-    const avgRaw = h.avgPlace ?? h.cloudAvgPlace;
-    const top4Raw = h.top4Pct ?? h.cloudTop4;
-    const top1Raw = h.top1Pct ?? h.cloudTop1;
+    const avgRaw = h.avgPlace;
+    const top4Raw = h.top4Pct;
+    const top1Raw = h.top1Pct;
     const avg = typeof avgRaw === 'number' && Number.isFinite(avgRaw) ? avgRaw : undefined;
     const top4 = typeof top4Raw === 'number' && Number.isFinite(top4Raw) ? top4Raw : undefined;
     const top1 = typeof top1Raw === 'number' && Number.isFinite(top1Raw) ? top1Raw : undefined;

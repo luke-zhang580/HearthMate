@@ -681,12 +681,6 @@ interface BgHeroVM {
   top1Pct?: number;
   /** Firestone 公开统计样本量 */
   cloudN?: number;
-  /** @deprecated 使用 avgPlace */
-  cloudAvgPlace?: number;
-  /** @deprecated 使用 top4Pct */
-  cloudTop4?: number;
-  /** @deprecated 使用 top1Pct */
-  cloudTop1?: number;
 }
 
 /** 酒馆战棋面板；非战棋对局为 null */

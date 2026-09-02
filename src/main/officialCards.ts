@@ -65,13 +65,6 @@ export function officialPremiumImageEligible(
   return (premium === 1 || premium === 2 || premium === 3) && dbfId != null && dbfId > 0;
 }
 
-/** @deprecated 使用 officialPremiumImageEligible */
-export function officialGoldImageEligible(
-  premium: number | undefined,
-  dbfId: number | undefined,
-): boolean {
-  return premium === 1 && dbfId != null && dbfId > 0;
-}
 
 export function officialPremiumImageShouldFetch<T extends { dbfId?: number }>(
   card: T | null | undefined,
@@ -80,13 +73,6 @@ export function officialPremiumImageShouldFetch<T extends { dbfId?: number }>(
   return !!card && officialPremiumImageEligible(premium, card.dbfId);
 }
 
-/** @deprecated 使用 officialPremiumImageShouldFetch */
-export function officialGoldImageShouldFetch<T extends { dbfId?: number }>(
-  card: T | null | undefined,
-  premium: number | undefined,
-): card is T & { dbfId: number } {
-  return officialPremiumImageShouldFetch(card, premium);
-}
 
 /** 按品质挑选官网插画；缺字段时返回 undefined（调用方回退 HSJSON 普图） */
 export function resolveOfficialPremiumImage(

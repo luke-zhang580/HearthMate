@@ -1269,10 +1269,7 @@ test('mergeBgHeroCloudStats：按 heroCardId 贴场均/前四；无云数据保�
   assert.equal(merged[0].avgPlace, 3.2);
   assert.equal(merged[0].top4Pct, 55);
   assert.equal(merged[0].cloudN, 100);
-  assert.equal(merged[0].cloudAvgPlace, 3.2);
-  assert.equal(merged[0].cloudTop4, 55);
   assert.equal(merged[0].top1Pct, 10);
-  assert.equal(merged[0].cloudTop1, 10);
   const noDist = mergeBgHeroCloudStats(
     heroes,
     new Map([['TB_BaconShop_HERO_01', { avgPlace: 4, n: 3 }]]),

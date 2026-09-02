@@ -7,8 +7,6 @@ import {
   clearOfficialImagesCache,
   officialImages,
   officialImagesCacheSize,
-  officialGoldImageEligible,
-  officialGoldImageShouldFetch,
   officialPremiumImageEligible,
   officialPremiumImageShouldFetch,
   resolveOfficialPremiumImage,
@@ -253,15 +251,16 @@ test('officialImages: 只返回 CSP 白名单内的 HTTPS 卡图', async () => {
   }
 });
 
-test('officialGoldImageEligible：仅 premium=1 且有正 dbfId', () => {
-  assert.equal(officialGoldImageEligible(1, 123), true);
-  assert.equal(officialGoldImageEligible(0, 123), false);
-  assert.equal(officialGoldImageEligible(1, 0), false);
-  assert.equal(officialGoldImageEligible(1, undefined), false);
-  assert.equal(officialGoldImageEligible(2, 123), false);
-  assert.equal(officialGoldImageShouldFetch({ dbfId: 123 }, 1), true);
-  assert.equal(officialGoldImageShouldFetch(undefined, 1), false);
-  assert.equal(officialGoldImageShouldFetch({ dbfId: 123 }, 0), false);
+test('officialPremiumImageEligible：premium 1/2/3 且有正 dbfId', () => {
+  assert.equal(officialPremiumImageEligible(1, 123), true);
+  assert.equal(officialPremiumImageEligible(0, 123), false);
+  assert.equal(officialPremiumImageEligible(1, 0), false);
+  assert.equal(officialPremiumImageEligible(1, undefined), false);
+  assert.equal(officialPremiumImageEligible(2, 123), true);
+  assert.equal(officialPremiumImageEligible(3, 123), true);
+  assert.equal(officialPremiumImageShouldFetch({ dbfId: 123 }, 1), true);
+  assert.equal(officialPremiumImageShouldFetch(undefined, 1), false);
+  assert.equal(officialPremiumImageShouldFetch({ dbfId: 123 }, 0), false);
 });
 
 test('officialPremiumImageEligible：金色/钻石/异画均可拉取', () => {

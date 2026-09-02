@@ -720,9 +720,6 @@ export function mergeBgHeroCloudStats<T extends { heroCardId: string }>(
     top4Pct?: number;
     top1Pct?: number;
     cloudN?: number;
-    cloudAvgPlace?: number;
-    cloudTop4?: number;
-    cloudTop1?: number;
   }
 > {
   if (!cloud?.size) return heroes;
@@ -733,14 +730,9 @@ export function mergeBgHeroCloudStats<T extends { heroCardId: string }>(
       ...h,
       avgPlace: st.avgPlace,
       cloudN: st.n,
-      cloudAvgPlace: st.avgPlace,
       // 缺分布时不透出 0，渲染端用 `??` / 有限数判断即可隐藏，避免插值出「0%」
-      ...(st.top4 != null && Number.isFinite(st.top4)
-        ? { top4Pct: st.top4, cloudTop4: st.top4 }
-        : {}),
-      ...(st.top1 != null && Number.isFinite(st.top1)
-        ? { top1Pct: st.top1, cloudTop1: st.top1 }
-        : {}),
+      ...(st.top4 != null && Number.isFinite(st.top4) ? { top4Pct: st.top4 } : {}),
+      ...(st.top1 != null && Number.isFinite(st.top1) ? { top1Pct: st.top1 } : {}),
     };
   });
 }
