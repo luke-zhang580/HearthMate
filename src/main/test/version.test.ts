@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { HttpStatusError } from '../fetchSafe';
 import {
   githubReleaseTagName,
   githubReleasesFetchHeaders,
@@ -134,4 +135,25 @@ test('runGithubUpdateCheck：新版本回 available；失败回 error 且把超�
     },
   });
   assert.deepEqual(failed, { error: 'The operation was aborted' });
+
+  // 404 = 尚无发行版（或仓库私有）：既不 available 也不 error，不给用户报失败
+  const noRelease = await runGithubUpdateCheck({
+    url: 'https://api.github.com/repos/o/r/releases/latest',
+    localVersion: '1.0.0',
+    maxBytes: 4096,
+    fetchJson: async () => {
+      throw new HttpStatusError(404);
+    },
+  });
+  assert.deepEqual(noRelease, {});
+  // 其它状态码仍算失败
+  const rateLimited = await runGithubUpdateCheck({
+    url: 'https://api.github.com/repos/o/r/releases/latest',
+    localVersion: '1.0.0',
+    maxBytes: 4096,
+    fetchJson: async () => {
+      throw new HttpStatusError(403);
+    },
+  });
+  assert.deepEqual(rateLimited, { error: 'HTTP 403' });
 });
