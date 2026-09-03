@@ -1,29 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as os from 'node:os';
 import { CardsDb, type CardData } from '../cards';
 import { cardMatchesGenPool, GENPOOL_RULES, genPoolOf } from '../hs/outFinder';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
+import { fullEntity, G, gameHeader, P } from './fixtures/powerLog';
+import { makeCode } from './fixtures/deckstring';
+import { cardsDb } from './fixtures/cards';
 
 function playFromHand(id: number, cardId: string, name: string): string[] {
   return [
@@ -68,18 +51,7 @@ function toMyTurn(turn: number): string[] {
 
 function header(heroId: string, formatType: string, gameType = 'GT_RANKED'): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, heroId, 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_08', 'PLAY', 2, 'HERO'),
     G('BuildNumber=248348'),
@@ -98,8 +70,7 @@ function card(partial: CardData): CardData {
 }
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     card({ id: 'HERO_04', dbfId: 930, name: 'Valeera', cost: 0, type: 'HERO', cardClass: 'ROGUE' }),
     card({ id: 'HERO_05', dbfId: 671, name: 'Uther', cost: 0, type: 'HERO', cardClass: 'PALADIN' }),
     card({ id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' }),
@@ -684,33 +655,6 @@ function makeDb(): CardsDb {
       set: 'TIME_TRAVEL',
     }),
   ]);
-  return db;
-}
-
-function varint(n: number): number[] {
-  const out: number[] = [];
-  do {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return out;
-}
-
-function makeCode(opts: { heroes: number[]; x1?: number[] }): string {
-  const bytes: number[] = [
-    0,
-    ...varint(1),
-    ...varint(2),
-    ...varint(opts.heroes.length),
-    ...opts.heroes.flatMap(varint),
-    ...varint((opts.x1 ?? []).length),
-    ...(opts.x1 ?? []).flatMap(varint),
-    ...varint(0),
-    ...varint(0),
-  ];
-  return Buffer.from(bytes).toString('base64');
 }
 
 test('GENPOOL_RULES: HSJSON 批量生成表覆盖已核实查询卡', () => {

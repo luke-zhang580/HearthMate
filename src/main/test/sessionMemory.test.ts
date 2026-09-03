@@ -4,39 +4,12 @@ import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
+import { fullEntity, G, gameHeader, minimalGameHeader, P } from './fixtures/powerLog';
 
 /** 一局紧凑日志：若干实体、对手手牌、墓地、对局结束 */
 function oneGame(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ heroEntity: false }),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
     ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
@@ -141,13 +114,7 @@ test('detachSession 清空进行中对局 VM，语义同 resetSession', (t) => {
   t.after(() => tracker.dispose());
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
       ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
       G('PlayerID=1, PlayerName=Me#123'),

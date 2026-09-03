@@ -1,48 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { oracleBaseId, oracleOf, heldOracleCap, ORACLE_RULES } from '../hs/oracles';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { fullEntity, G, gameHeader, mulliganToTurn1, P } from './fixtures/powerLog';
+import { cardsDb } from './fixtures/cards';
 
 function cs(t: Tracker) {
   return t.debugSessions().cs;
 }
 
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
-
 function header(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_04', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_08', 'PLAY', 2, 'HERO'),
     ...fullEntity(20, 'CS2_029', 'HAND', 1, 'SPELL'),
@@ -51,10 +22,7 @@ function header(): string[] {
     ...fullEntity(23, 'UNK_1', 'HAND', 1, 'SPELL'),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-    P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    ...mulliganToTurn1(),
   ];
 }
 
@@ -84,8 +52,7 @@ function playOpp(id: number, cardId: string, name: string): string[] {
 }
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     { id: 'HERO_04', dbfId: 930, name: 'Valeera', cost: 0, type: 'HERO', cardClass: 'ROGUE' },
     { id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' },
     {
@@ -203,7 +170,6 @@ function makeDb(): CardsDb {
     { id: 'CS2_025', dbfId: 1007, name: '魔爆术', cost: 2, type: 'SPELL', cardClass: 'MAGE' },
     { id: 'EX1_277', dbfId: 1008, name: '奥术飞弹', cost: 1, type: 'SPELL', cardClass: 'MAGE' },
   ]);
-  return db;
 }
 
 test('ORACLE_RULES: Tess / Mixtape / Sivara / Pupil / Fizzle / Macaw + CORE_ 归一化', () => {

@@ -5,44 +5,15 @@ import { CardsDb } from '../cards';
 import { decodeDeckstring } from '../deckstring';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { fullEntity, G, gameHeader, P, rankedGameInfo } from './fixtures/powerLog';
 
 function cs(t: Tracker) {
   return t.debugSessions().cs;
 }
 
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
-
 function fixtureHeader(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
     ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
@@ -51,12 +22,7 @@ function fixtureHeader(): string[] {
     ...fullEntity(31, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
     ...fullEntity(41, 'CS2_121', 'PLAY', 2, 'MINION'),
-    G('BuildNumber=244584'),
-    G('GameType=GT_RANKED'),
-    G('FormatType=FT_STANDARD'),
-    G('ScenarioID=2'),
-    G('PlayerID=1, PlayerName=Me#123'),
-    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    ...rankedGameInfo(),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
     P(
       'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_029',

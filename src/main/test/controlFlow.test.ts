@@ -10,56 +10,17 @@ import {
   MAX_PENDING,
   Tracker,
 } from '../tracker';
+import { fullEntity, G, minimalGameHeader, mulliganToTurn1, P } from './fixtures/powerLog';
+import { makeCode as makeDeckCode } from './fixtures/deckstring';
+import { cardsDb } from './fixtures/cards';
 
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
+/** 单卡列表 → 卡组码（英雄固定 930 = HERO_08 Jaina） */
+const makeCode = (x1: number[]): string => makeDeckCode({ heroes: [930], x1 });
+
 const CLOSE = P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION');
 
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
-
-function varint(n: number): number[] {
-  const out: number[] = [];
-  do {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return out;
-}
-
-function makeCode(x1: number[]): string {
-  const bytes: number[] = [
-    0,
-    ...varint(1),
-    ...varint(2),
-    ...varint(1),
-    ...varint(930),
-    ...varint(x1.length),
-    ...x1.flatMap(varint),
-    ...varint(0),
-    ...varint(0),
-  ];
-  return Buffer.from(bytes).toString('base64');
-}
-
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     {
       id: 'A1',
       dbfId: 101,
@@ -115,24 +76,14 @@ function makeDb(): CardsDb {
       collectible: true,
     },
   ]);
-  return db;
 }
 
 function header(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...minimalGameHeader(),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-    P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    ...mulliganToTurn1(),
   ];
 }
 
@@ -494,15 +445,7 @@ test('PLAY 区 CHANGE_ENTITY 同步随从/持续物身份与类型', () => {
 
 test('pending 环形缓冲：溢出丢最旧（非丢最新），容量钉在 MAX_PENDING', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
-  const lines = [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-  ];
+  const lines = [...minimalGameHeader()];
   const firstId = 100;
   const lastId = 100 + MAX_PENDING + 4;
   for (let id = firstId; id <= lastId; id++) {
@@ -533,18 +476,7 @@ test('pending 环形缓冲：溢出丢最旧（非丢最新），容量钉在 MA
   assert.equal(tracker.gameVM().pendingOverflow, true, '溢出后 GameVM 必须带 pendingOverflow 警示');
 
   // 新一局开始（resetAfterGame）后警示清除，不得跨局残留
-  tracker.feedPower(
-    [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-    ],
-    false,
-  );
+  tracker.feedPower([...minimalGameHeader()], false);
   assert.equal(tracker.gameVM().pendingOverflow, undefined, '新一局必须清除上一局的溢出警示');
 });
 
@@ -552,13 +484,7 @@ test('pending 未溢出的常规局：GameVM 不带 pendingOverflow 字段', () 
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       P('FULL_ENTITY - Creating ID=100 CardID=A1'),
       P('    tag=ZONE value=PLAY'),
       P('    tag=CONTROLLER value=1'),
@@ -666,20 +592,11 @@ test('卡库就绪前的 dbf 负缓存必须随 refreshNames 失效（防整局�
   // 否则会被当作对局中生成牌而走"获得"桶，不触发卡组条目扣减。
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(70, '', 'DECK', 1, 'INVALID'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
     ],
     false,
   );

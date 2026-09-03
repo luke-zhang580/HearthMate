@@ -1,58 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { fullEntity, G, gameHeader, P } from './fixtures/powerLog';
+import { makeCode as makeDeckCode } from './fixtures/deckstring';
+import { cardsDb } from './fixtures/cards';
 
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
-
-function varint(n: number): number[] {
-  const out: number[] = [];
-  do {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return out;
-}
-
-function makeCode(x1: number[]): string {
-  const bytes: number[] = [
-    0,
-    ...varint(1),
-    ...varint(2),
-    ...varint(1),
-    ...varint(930),
-    ...varint(x1.length),
-    ...x1.flatMap(varint),
-    ...varint(0),
-    ...varint(0),
-  ];
-  return Buffer.from(bytes).toString('base64');
-}
+/** 单卡列表 → 卡组码（英雄固定 930 = HERO_08 Jaina） */
+const makeCode = (x1: number[]): string => makeDeckCode({ heroes: [930], x1 });
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     {
       id: 'A1',
       dbfId: 101,
@@ -100,7 +59,6 @@ function makeDb(): CardsDb {
     },
     { id: 'GAME_005', dbfId: 1746, name: '幸运币', cost: 0, type: 'SPELL', cardClass: 'NEUTRAL' },
   ]);
-  return db;
 }
 
 function showToHand(id: number, cardId: string, player: number): string[] {
@@ -120,15 +78,7 @@ function zoneToDeck(id: number, cardId: string, player: number): string {
 
 function header(deckIds: number[]): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ zonePlay: false, heroEntity: false }),
     ...deckIds.flatMap((id) => fullEntity(id, '', 'DECK', 1, 'INVALID')),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
@@ -221,15 +171,7 @@ test('对手调度：换 1 张后换入仍标起手，被换走的从手牌移�
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...gameHeader({ zonePlay: false, heroEntity: false }),
       ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
       ...fullEntity(31, '', 'DECK', 2, 'INVALID'),
       ...fullEntity(32, '', 'DECK', 2, 'INVALID'),
@@ -267,15 +209,7 @@ test('对手调度：换 1 张后换入仍标起手，被换走的从手牌移�
 test('对手调度：0 换 / 全换', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   const base = [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ zonePlay: false, heroEntity: false }),
     ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(31, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(32, '', 'DECK', 2, 'INVALID'),
@@ -334,15 +268,7 @@ test('对手后手：4 张起手 + 幸运币（金币标 created）', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...gameHeader({ zonePlay: false, heroEntity: false }),
       ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
       ...fullEntity(31, '', 'DECK', 2, 'INVALID'),
       ...fullEntity(32, '', 'DECK', 2, 'INVALID'),
