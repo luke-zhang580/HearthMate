@@ -274,41 +274,14 @@ export function readTextFileWithRetry(file: string): string {
 }
 
 /**
- * 安全读取 JSON 数组：文件不存在/解析失败/根不是数组时返回 fallback；
- * 若检测到损坏且文件存在，会把坏文件备份为 <file>.corrupt-<ts> 以便排查。
+ * 安全读取 JSON：文件不存在 / I/O 读失败 / 解析失败 / 形状不符时返回 fallback。
+ * onReadError 只在 I/O 读失败时回调（保留原文件，后续启动仍可恢复）；
+ * JSON 损坏或形状不符且文件存在时，把坏文件备份为 <file>.corrupt-<ts> 以便排查。
  */
-export function readJsonArraySafe<T>(
-  file: string,
-  fallback: T[] = [],
-  onReadError?: (error: unknown) => void,
-): T[] {
-  if (!fs.existsSync(file)) return fallback;
-  let text: string;
-  try {
-    text = readTextFileWithRetry(file);
-  } catch (error) {
-    // I/O 故障不等于内容损坏；保留原文件，后续启动仍可恢复。
-    onReadError?.(error);
-    return fallback;
-  }
-  try {
-    const parsed = JSON.parse(text);
-    if (Array.isArray(parsed)) return parsed as T[];
-    backupCorrupt(file);
-    return fallback;
-  } catch {
-    backupCorrupt(file);
-    return fallback;
-  }
-}
-
-/**
- * 安全读取 JSON 对象：解析失败或结果非对象时返回 fallback，并备份坏文件。
- * onReadError 只在 I/O 读失败时回调（与 readJsonArraySafe 对齐）；JSON 损坏仍走 .corrupt 备份。
- */
-export function readJsonObjectSafe<T extends object>(
+function readJsonSafe<T>(
   file: string,
   fallback: T,
+  isValid: (parsed: unknown) => boolean,
   onReadError?: (error: unknown) => void,
 ): T {
   if (!fs.existsSync(file)) return fallback;
@@ -321,14 +294,34 @@ export function readJsonObjectSafe<T extends object>(
     return fallback;
   }
   try {
-    const parsed = JSON.parse(text);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as T;
+    const parsed: unknown = JSON.parse(text);
+    if (isValid(parsed)) return parsed as T;
     backupCorrupt(file);
     return fallback;
   } catch {
     backupCorrupt(file);
     return fallback;
   }
+}
+
+const isPlainObject = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** 安全读取 JSON 数组：根不是数组视为损坏（备份 + fallback）。 */
+export function readJsonArraySafe<T>(
+  file: string,
+  fallback: T[] = [],
+  onReadError?: (error: unknown) => void,
+): T[] {
+  return readJsonSafe(file, fallback, Array.isArray, onReadError);
+}
+
+/** 安全读取 JSON 对象：根为 null / 数组 / 非对象视为损坏（备份 + fallback）。 */
+export function readJsonObjectSafe<T extends object>(
+  file: string,
+  fallback: T,
+  onReadError?: (error: unknown) => void,
+): T {
+  return readJsonSafe(file, fallback, isPlainObject, onReadError);
 }
 
 function backupCorrupt(file: string): void {
