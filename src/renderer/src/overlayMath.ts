@@ -4,6 +4,7 @@
 import { currentState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { stripSetPrefix } from '../../shared/cardId.js';
+import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
 
 export {
   bgRound,
@@ -103,20 +104,10 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
   })}`;
 }
 
-export function drawAtLeastOneProb(N: number, r: number, k: number): number {
-  if (N <= 0 || r <= 0 || k <= 0) return 0;
-  const kk = k > N ? N : k;
-  const rr = r > N ? N : r;
-  if (N - rr < kk) return 1;
-  let miss = 1;
-  for (let i = 0; i < kk; i++) miss *= (N - rr - i) / (N - i);
-  return 1 - miss;
-}
-
 export function drawCumHint(N: number, r: number): string {
   if (N <= 0 || r <= 0) return '';
-  const p2 = Math.round(drawAtLeastOneProb(N, r, 2) * 100);
-  const p3 = Math.round(drawAtLeastOneProb(N, r, 3) * 100);
+  const p2 = Math.round(atLeastOneDrawProb(r, N, 2) * 100);
+  const p3 = Math.round(atLeastOneDrawProb(r, N, 3) * 100);
   return `${fmt('overlay.drawWithin', { k: 2, p: p2 })} · ${fmt('overlay.drawWithin', { k: 3, p: p3 })}`;
 }
 

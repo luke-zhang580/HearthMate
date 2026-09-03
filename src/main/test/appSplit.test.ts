@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
 import * as fs from 'node:fs';
 import * as path from 'path';
 
@@ -109,37 +110,15 @@ test('main.ts 进程级兜底：unhandledRejection / uncaughtException 必须挂
   assert.match(main, /process\.on\('uncaughtException'/);
 });
 
-test('超几何双实现防漂移锁：main holdChance ↔ renderer overlayMath 数值平价', () => {
-  // renderer 不能 import main（见 overlayMath stripCoreVanPrefix 注释），两份实现
-  // 只能靠此锁保持同口径：从两侧源码提取纯函数，网格比对输出，改一边不同步即红。
-  // 注意：提取后仅剥 `: number` 标注再求值——若两函数将来引入其它 TS 语法
-  // （泛型/断言/接口参数），先红的会是这里的提取器而非平价本身。
-  const pick = (src: string, name: string): ((...a: number[]) => number) => {
-    const m = src.match(new RegExp(`export function ${name}[\\s\\S]*?\\n}`));
-    assert.ok(m, `${name} 未找到`);
-    const js = m[0].replace('export ', '').replace(/: number/g, '');
-    return new Function(`${js}\nreturn ${name};`)() as (...a: number[]) => number;
-  };
-  const mainFn = pick(
-    fs.readFileSync(path.join(root, 'main/hs/holdChance.ts'), 'utf8'),
-    'atLeastOneDrawProb',
-  );
-  const rendFn = pick(
-    fs.readFileSync(path.join(root, 'renderer/src/overlayMath.ts'), 'utf8'),
-    'drawAtLeastOneProb',
-  );
-  for (let pool = 0; pool <= 12; pool++) {
-    for (let copies = 0; copies <= 4; copies++) {
-      for (let draws = 0; draws <= 12; draws++) {
-        // main(copies, pool, draws) ↔ renderer(N=pool, r=copies, k=draws)
-        assert.equal(
-          mainFn(copies, pool, draws),
-          rendFn(pool, copies, draws),
-          `pool=${pool} copies=${copies} draws=${draws}`,
-        );
-      }
-    }
-  }
+test('超几何单源锁：holdChance 与 overlayMath 都只用 src/shared/hypergeom.ts 的 atLeastOneDrawProb', () => {
+  const hold = fs.readFileSync(path.join(root, 'main/hs/holdChance.ts'), 'utf8');
+  const math = fs.readFileSync(path.join(root, 'renderer/src/overlayMath.ts'), 'utf8');
+  assert.match(hold, /from '\.\.\/\.\.\/shared\/hypergeom\.js'/);
+  assert.doesNotMatch(hold, /function atLeastOneDrawProb/);
+  assert.match(math, /from '\.\.\/\.\.\/shared\/hypergeom\.js'/);
+  assert.doesNotMatch(math, /function drawAtLeastOneProb|function atLeastOneDrawProb/);
+  // 数值口径：pool 3 / copies 1 / 抽 2 张 = 1 − (2/3)(1/2)
+  assert.equal(atLeastOneDrawProb(1, 3, 2), 1 - (2 / 3) * (1 / 2));
 });
 
 const APP = path.resolve(__dirname, '../../../src/renderer/src/app.ts');

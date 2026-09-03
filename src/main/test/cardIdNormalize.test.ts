@@ -7,7 +7,7 @@ import { stripSetPrefix } from '../hs/poolRules';
 import { stripCoreVanPrefix } from '../../shared/overlay.js';
 import { stripSetPrefix as sharedStripSetPrefix } from '../../shared/cardId.js';
 import { normalizeSecretId } from '../hs/secrets';
-import { atLeastOneDrawProb } from '../hs/holdChance';
+import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
 
 const SRC = path.resolve(__dirname, '../../../src');
 
@@ -51,11 +51,8 @@ test('overlayMath 剥前缀/缩放/回合数改为从 src/shared 单源 import�
   );
   assert.match(math, /from '\.\.\/\.\.\/shared\/overlay\.js'/);
   assert.match(math, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
-  // drawAtLeastOneProb(N, r, k) 与 holdChance.atLeastOneDrawProb(r, N, k) 同公式、参数顺序对调
-  assert.match(
-    math,
-    /export function drawAtLeastOneProb\(N: number, r: number, k: number\): number/,
-  );
+  // 超几何只剩 src/shared/hypergeom.ts 一份实现（overlayMath 的 drawCumHint 直接调用它）
+  assert.match(math, /from '\.\.\/\.\.\/shared\/hypergeom\.js'/);
   assert.equal(atLeastOneDrawProb(1, 3, 2), 1 - (2 / 3) * (1 / 2));
 });
 
