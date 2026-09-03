@@ -12,7 +12,12 @@ import {
   RelatedData,
   RelatedFetchError,
 } from './relatedData';
-import { cardIdLookupKeys, emptyFirestonePack, type FirestonePack } from './firestonePack';
+import {
+  cardIdLookupKeys,
+  darkGiftPoolHit,
+  emptyFirestonePack,
+  type FirestonePack,
+} from './firestonePack';
 import { specialPoolKeyOf, type SpecialHandPool } from './hs/handPools';
 
 export interface CardData {
@@ -1009,12 +1014,8 @@ export class CardsDb {
   }
 
   poolLooksLikeDarkGifts(ids: readonly string[]): boolean {
-    if (ids.length === 0 || this.darkGifts.size === 0) return false;
-    let hits = 0;
-    for (const id of ids) {
-      if (this.isDarkGift(id)) hits++;
-    }
-    return hits >= Math.min(3, ids.length);
+    if (this.darkGifts.size === 0) return false;
+    return darkGiftPoolHit(ids, (id) => this.isDarkGift(id));
   }
 
   /** 最近一次 refreshRelated 失败的结构化信息（页码/尝试次数）；成功后清空 */

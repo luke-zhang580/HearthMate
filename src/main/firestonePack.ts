@@ -110,15 +110,17 @@ export function isDarkGiftId(pack: FirestonePack, cardId: string | undefined): b
   return cardIdLookupKeys(cardId).some((key) => gifts.has(key));
 }
 
+/** 牌池是否「看起来是黑暗馈赠」：命中数 ≥ min(3, 池大小)，1–2 张的小池要全中；CardsDb 同阈值。 */
+export function darkGiftPoolHit(ids: readonly string[], isGift: (id: string) => boolean): boolean {
+  let hits = 0;
+  for (const id of ids) if (isGift(id)) hits++;
+  return ids.length > 0 && hits >= Math.min(3, ids.length);
+}
+
 export function poolLooksLikeDarkGifts(pack: FirestonePack, ids: readonly string[]): boolean {
-  if (ids.length === 0) return false;
   const gifts = darkGiftIds(pack);
   if (gifts.size === 0) return false;
-  let hits = 0;
-  for (const id of ids) {
-    if (cardIdLookupKeys(id).some((key) => gifts.has(key))) hits++;
-  }
-  return hits >= Math.min(3, ids.length);
+  return darkGiftPoolHit(ids, (id) => cardIdLookupKeys(id).some((key) => gifts.has(key)));
 }
 
 export function relatedSynergyHit(
