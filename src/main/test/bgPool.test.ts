@@ -4,30 +4,7 @@ import * as os from 'node:os';
 import { CardsDb, type CardData } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-  extraTags: Record<string, string | number> = {},
-): string[] {
-  const lines = [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-  for (const [k, v] of Object.entries(extraTags)) {
-    lines.push(P(`    tag=${k} value=${v}`));
-  }
-  return lines;
-}
+import { bgGameHeader, fullEntity, G, gameHeader } from './fixtures/powerLog';
 
 function card(partial: Partial<CardData> & Pick<CardData, 'id' | 'name'>): CardData {
   return {
@@ -83,15 +60,7 @@ test('tracker: bgPoolVM null outside BG; non-empty in GT_BATTLEGROUNDS', () => {
   const ranked = new Tracker(db, () => defaultSettings('zh-CN'));
   ranked.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...gameHeader({ zonePlay: false, heroEntity: false }),
       ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO', { HEALTH: 30 }),
       ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO', { HEALTH: 30 }),
       G('GameType=GT_RANKED'),
@@ -106,17 +75,7 @@ test('tracker: bgPoolVM null outside BG; non-empty in GT_BATTLEGROUNDS', () => {
   const bg = new Tracker(db, () => defaultSettings('zh-CN'));
   bg.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader({ zonePlay: false }),
       ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
       ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
       G('GameType=GT_BATTLEGROUNDS'),
@@ -160,17 +119,7 @@ test('tracker: 战棋 PLAY 随从计入池已见并减少估余；Bob 商店不�
   const bg = new Tracker(db, () => defaultSettings('zh-CN'));
   bg.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader({ zonePlay: false }),
       ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
       ...fullEntity(11, 'TB_BaconShopBob', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
       G('GameType=GT_BATTLEGROUNDS'),
@@ -197,17 +146,7 @@ test('tracker: 战棋池份数按酒馆等级（T6=7）', () => {
   const bg = new Tracker(db, () => defaultSettings('zh-CN'));
   bg.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader({ zonePlay: false }),
       ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
       ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
       G('GameType=GT_BATTLEGROUNDS'),

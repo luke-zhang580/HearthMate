@@ -1,37 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { isBgAnomalyCard, isBgTrinketCard, Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-  extraTags: Record<string, string | number> = {},
-): string[] {
-  const lines = [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-  for (const [k, v] of Object.entries(extraTags)) {
-    lines.push(P(`    tag=${k} value=${v}`));
-  }
-  return lines;
-}
+import { bgGameHeader, fullEntity, G, gameHeader, P } from './fixtures/powerLog';
+import { cardsDb } from './fixtures/cards';
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     {
       id: 'BG27_Anomaly_000',
       dbfId: 101954,
@@ -89,24 +65,12 @@ function makeDb(): CardsDb {
       type: 'HERO',
     },
   ]);
-  return db;
 }
 
 /** 合成战棋开局：异常进 SETASIDE、我方饰品进 PLAY、对手饰品、随从带种族 */
 function bgEnvFixture(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=PLAYER_ID value=1'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=PLAYER_ID value=2'),
+    ...bgGameHeader(),
     P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_MURLOC value=1'),
     P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_BEAST value=1'),
     P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_PIRATE value=1'),
@@ -173,17 +137,7 @@ test('tracker: 对手饰品早于英雄实体时暂存并在注册后触发 fail
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader({ zonePlay: false }),
       G('GameType=GT_BATTLEGROUNDS'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=Rival#1'),
@@ -207,17 +161,7 @@ test('tracker: 真英雄先匿名建实体再揭示时仍迁移 Player 等级与
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader({ zonePlay: false }),
       G('GameType=GT_BATTLEGROUNDS'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=Rival#1'),
@@ -245,17 +189,7 @@ test('tracker: 本地 Player 占位不阻挡匿名真英雄记录生命与护甲
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader({ zonePlay: false }),
       G('GameType=GT_BATTLEGROUNDS'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=Rival#1'),
@@ -281,15 +215,7 @@ test('tracker: Season 14 Dark Gift 附魔出现后模拟 fail-close', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...gameHeader({ zonePlay: false, heroEntity: false }),
       G('GameType=GT_BATTLEGROUNDS'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=Rival#1'),
@@ -327,15 +253,7 @@ test('tracker: ranked game bgVM null (no env)', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...gameHeader({ zonePlay: false, heroEntity: false }),
       ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO', { HEALTH: 30 }),
       ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO', { HEALTH: 30 }),
       // 即便日志里出现「像」异常 id，非战棋局也不进 bgVM
@@ -353,18 +271,7 @@ test('tracker: BG without anomaly/trinket → env fields absent', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('        tag=ZONE value=PLAY'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader(),
       ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
       ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
       G('GameType=GT_BATTLEGROUNDS'),

@@ -5,30 +5,7 @@ import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 import { collectEnchantCardIds, MAX_BG_ENCHANT_IDS } from '../trackerBg';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-  extraTags: Record<string, string | number> = {},
-): string[] {
-  const lines = [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-  for (const [k, v] of Object.entries(extraTags)) {
-    lines.push(P(`    tag=${k} value=${v}`));
-  }
-  return lines;
-}
+import { bgGameHeader, fullEntity, G, P } from './fixtures/powerLog';
 
 test('collectEnchantCardIds：按宿主收集、上限 8、无则 undefined', () => {
   const enchParent = new Map<number, number>([
@@ -69,18 +46,7 @@ test('tracker: 战棋 ATTACHED 进入快照 enchantCardIds（enchParent 在战�
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('        tag=ZONE value=PLAY'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=1'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=PLAYER_ID value=2'),
+      ...bgGameHeader(),
       ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
       ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
       G('GameType=GT_BATTLEGROUNDS'),
