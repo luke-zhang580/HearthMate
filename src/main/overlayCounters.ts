@@ -584,13 +584,7 @@ export function nextJadeSize(jadeTag: number): number {
   return Math.max(0, jadeTag) + 1;
 }
 
-export {
-  bgPoolBaseId,
-  bgPoolRemaining,
-  BG_POOL_DEFAULT_COPIES,
-  cthunPiecesCount,
-  titanAbilitiesUsed,
-} from './hs/specialCounters';
+export { bgPoolRemaining, cthunPiecesCount } from './hs/specialCounters';
 
 /** 弹窗相关卡上限 / 生成池每页（overlay 与主窗同口径） */
 export const POP_REL_MAX = 16;
