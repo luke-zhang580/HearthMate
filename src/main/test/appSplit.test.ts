@@ -141,3 +141,38 @@ test('超几何双实现防漂移锁：main holdChance ↔ renderer overlayMath 
     }
   }
 });
+
+const APP = path.resolve(__dirname, '../../../src/renderer/src/app.ts');
+const MATCHES = path.resolve(__dirname, '../../../src/renderer/src/appMatches.ts');
+
+test('主窗战绩页走 appMatches（源码锁）', () => {
+  const app = fs.readFileSync(APP, 'utf8');
+  const matches = fs.readFileSync(MATCHES, 'utf8');
+  assert.match(app, /from '\.\/appMatches\.js'/);
+  assert.match(app, /initAppMatches\(/);
+  assert.match(app, /renderMatches\(\)/);
+  assert.match(app, /bindMatchesEvents\(\)/);
+  assert.doesNotMatch(app, /function renderMatches/);
+  assert.doesNotMatch(app, /function bindMatchesEvents/);
+  assert.doesNotMatch(app, /function maybeRefetchMatches/);
+  assert.match(matches, /export function initAppMatches/);
+  assert.match(matches, /export function renderMatches/);
+  assert.match(matches, /export async function maybeRefetchMatches/);
+  assert.match(matches, /export function bindMatchesEvents/);
+});
+
+const OVERLAY = path.resolve(__dirname, '../../../src/renderer/src/overlay.ts');
+const OVERLAY_BG = path.resolve(__dirname, '../../../src/renderer/src/overlayBg.ts');
+
+test('overlay 战棋面板走 overlayBg（源码锁）', () => {
+  const overlay = fs.readFileSync(OVERLAY, 'utf8');
+  const bg = fs.readFileSync(OVERLAY_BG, 'utf8');
+  assert.match(overlay, /from '\.\/overlayBg\.js'/);
+  assert.match(overlay, /initOverlayBg\(/);
+  assert.match(overlay, /renderBgPanel\(\)/);
+  assert.doesNotMatch(overlay, /function renderBgPanel/);
+  assert.doesNotMatch(overlay, /function renderBgMain/);
+  assert.doesNotMatch(overlay, /function renderBgPoolSection/);
+  assert.match(bg, /export function initOverlayBg/);
+  assert.match(bg, /export function renderBgPanel/);
+});
