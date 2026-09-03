@@ -41,7 +41,6 @@ body {
   line-height: 1.45;
   height: 100vh;
   overflow: hidden;
-  -webkit-font-smoothing: antialiased;
 }
 
 #app {
@@ -169,7 +168,6 @@ nav {
   color: var(--text);
   background: rgba(28, 28, 30, 0.78);
   backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--border);
 }
 
@@ -486,23 +484,6 @@ input:not([type='checkbox']):not([type='hidden']):focus-visible {
   color: #aee4ff;
 }
 .qmark.qm-3 {
-  color: #ff9fdd;
-}
-
-.pop-quality {
-  padding: 2px 8px 4px;
-  font-size: 12px;
-  font-weight: 700;
-  text-align: center;
-}
-
-.pop-quality.qm-1 {
-  color: #ffd76e;
-}
-.pop-quality.qm-2 {
-  color: #aee4ff;
-}
-.pop-quality.qm-3 {
   color: #ff9fdd;
 }
 
@@ -1580,7 +1561,6 @@ tr.match-detail-row td {
 
 select {
   appearance: none;
-  -webkit-appearance: none;
   color-scheme: dark;
   background: rgba(0, 0, 0, 0.28)
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path fill='%23999' d='M1 1l5 5 5-5'/></svg>")
@@ -1682,7 +1662,6 @@ select option {
 }
 
 input[type='range'] {
-  -webkit-appearance: none;
   appearance: none;
   width: 160px;
   height: 4px;
@@ -1735,7 +1714,6 @@ input[type='range']::-webkit-slider-thumb {
   flex-direction: column;
   gap: 6px;
   backdrop-filter: saturate(160%) blur(16px);
-  -webkit-backdrop-filter: saturate(160%) blur(16px);
 }
 
 #main-card-pop.hidden {
@@ -1942,7 +1920,6 @@ input[type='range']::-webkit-slider-thumb {
   padding: 10px 16px;
   background: rgba(28, 28, 30, 0.86);
   backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--border);
   color: var(--text);
   font-size: 13px;
