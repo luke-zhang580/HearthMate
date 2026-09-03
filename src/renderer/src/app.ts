@@ -1,7 +1,7 @@
 import { initSharedState } from './shared/context.js';
-import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
+import { t, fmt, fmtOr } from './shared/i18n.js';
 import { contentFp as contentFpWith, makeRenderScheduler } from './shared/schedule.js';
-import { makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import type { TileLazyLoader } from './shared/dom.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
 import {
@@ -9,14 +9,8 @@ import {
   renderMatches,
   maybeRefetchMatches,
   bindMatchesEvents,
-  getMatchesRev,
   getMatchesCache,
-  getMatchesSummary,
-  wlOf,
-  renderBarStats,
   filteredMatches,
-  onStreamerMatchesOptimistic,
-  onStreamerMatchesRollback,
 } from './appMatches.js';
 import {
   initAppArena,
@@ -504,9 +498,6 @@ const DECK_ROW_STYLE: CardRowStyle = {
 };
 
 /* ---------- 卡行 tile 背景懒加载（P2-15c，战棋池方案共享化） ---------- */
-/** 卡组页与竞技场页各一只加载器：容器重建前 reset() 断开旧观察目标 */
-const deckTiles = makeTileLazyLoader();
-const arenaTiles = makeTileLazyLoader();
 /**
  * 当前列表构建期间生效的懒加载器（build 开始设、出口清）；
  * 为 null 时 mkDeckRow 保持同步写背景（弹层等小列表）。

@@ -2,13 +2,7 @@
  * Firestone 云统计：解析、切片选择、展示辅助。不含网络/磁盘。
  */
 import type { MetaCardStats } from './metaStats';
-import {
-  ARENA_TIME_SLICE,
-  arenaOverlayTimeSlice,
-  parseArenaMetaPatch,
-  type CloudSlice,
-  defaultCloudSlice,
-} from './cloudSlices';
+import { ARENA_TIME_SLICE, arenaOverlayTimeSlice, type CloudSlice } from './cloudSlices';
 import { stripSetPrefix } from './hs/poolRules';
 import type { CloudEndpointsConfig } from './cloudEndpoints';
 

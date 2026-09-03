@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildArenaOfferFrom, scoreArenaRunPicks } from '../arenaLive';
-import { resolveArenaLiveOffer } from '../arenaPickScore';
 import type { ArenaOfferLookupCard } from '../arenaPickScore';
 import { ARENA_MIN_WR_SAMPLE, type ArenaCardCloudStat } from '../cloudStats';
 

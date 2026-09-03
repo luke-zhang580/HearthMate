@@ -11,7 +11,7 @@ import { LoadingScreenParser } from './hs/loadingScreen';
 import { PowerLogParser, PowerEvent } from './hs/powerLog';
 import { compareCardName } from './collate';
 import { genPoolNeedsKlass, genPoolOf, type GenPoolFilter } from './hs/outFinder';
-import { oracleBaseId, oracleOf, heldOracleCap, type OracleKind } from './hs/oracles';
+import { oracleBaseId, oracleOf, type OracleKind } from './hs/oracles';
 import { holdChanceForCard } from './hs/holdChance';
 import {
   ABYSSAL_COUNTER_CARDS,
@@ -32,10 +32,6 @@ import {
   WATCH_POST_CARDS,
   WATCH_POST_COUNTER_CARDS,
   cardHasMechanic,
-  cardIsElemental,
-  bgPoolBaseId,
-  bgPoolRemaining,
-  BG_POOL_DEFAULT_COPIES,
   countInPlayWithMechanic,
   countPlayedAgainst,
   countPlayedSpellSchool,
@@ -76,7 +72,6 @@ import {
   OVERLOAD_GAME_COUNTER_CARDS,
   SPELL_MANA_COUNTER_CARDS,
   LIBRAM_REDUCTION_COUNTER_CARDS,
-  PLAYER_COUNTER_TAGS,
   titanAbilitiesUsed,
   uniqueMinionRaces,
 } from './hs/specialCounters';
@@ -111,7 +106,6 @@ import {
   SecretTrigger,
   SecretTriggerCtx,
   secretIdsFromRelatedCards,
-  secretsEliminatedBy,
   secretSourceEliminations,
   secretTriggerInfo,
 } from './hs/secrets';
@@ -159,28 +153,18 @@ import {
   possiblePoolWorthShowing,
 } from './cardMarkers';
 import { cardIdLookupKeys } from './firestonePack';
-import {
-  adoptHandBuffs,
-  applyHandAttach,
-  clearHandBuffs,
-  detachEnchant,
-  handBuffVMs,
-} from './hs/handPools';
-import { applyBaconSubsetTag } from './bgTribes';
+import { handBuffVMs } from './hs/handPools';
 import { snapshotBgBoardExport } from './bgBoardIo';
 import { gameChangersFrom } from './gameChangers';
 import {
   EFFECT_KIND_ORDER,
   MAX_PENDING,
-  NON_BOARD_OCCUPANCY_TYPES,
-  QUEST_MECHANICS,
   emptyGame,
   isUnrecordedGameType,
   unsupportedGameMode,
   schoolsToList,
   isBattlegroundsType,
   type DeckEntry,
-  type EffectEntry,
   type GraveEntry,
   type GraveKind,
 } from './trackerModel';

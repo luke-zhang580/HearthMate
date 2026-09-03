@@ -3,7 +3,7 @@
  * overlay 的 tEnum 空值回退是空串，不走这里。
  */
 import { currentState } from './context.js';
-import { t, fmtOr, tEnumOr } from './i18n.js';
+import { t, tEnumOr } from './i18n.js';
 
 /** 与 overlayCounters.i18nEnumValue 同口径（缺 raw 回退 misc.unknown） */
 export function tEnum(prefix: string, raw?: string): string {

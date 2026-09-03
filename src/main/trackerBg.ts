@@ -16,7 +16,7 @@ import type { PowerEvent } from './hs/powerLog';
 import { racesToValidTribes } from './bgTribes';
 import { snapshotBgHp } from './arenaSeason';
 import type { BgSession, ConstructedSession } from './gameSession';
-import type { AppSettings, BgBoardCardVM, BgHeroVM, BgPoolVM, BgSimResultVM, BgVM } from './types';
+import type { AppSettings, BgBoardCardVM, BgHeroVM, BgPoolVM, BgVM } from './types';
 import {
   BG_BOARDS_MAX,
   bgTagEffectiveHealth,

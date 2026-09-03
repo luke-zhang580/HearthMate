@@ -2,7 +2,7 @@
  * 悬浮层构筑 / 对手 / 竞技场选秀面板。
  */
 import { currentState } from './shared/context.js';
-import { t, fmt, tOr, fmtOr, displayDeckName, isArenaGameType } from './shared/i18n.js';
+import { t, fmt, tOr, fmtOr, displayDeckName } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
 import type { CardRowOpts } from './shared/cardRow.js';
@@ -14,7 +14,6 @@ import {
   remainingDeckLinkKeys,
   cardLinkedToOpp,
   chipLinkedToDeck,
-  constructedSliceSuffix,
   metaOf,
   metaNum,
   metaSourceOf,
@@ -23,7 +22,6 @@ import {
   arenaOfferWrTone,
   arenaImpactTone,
   arenaOfferParentCards,
-  drawAtLeastOneProb,
   HAND_AGE_OLD_TURNS,
 } from './overlayMath.js';
 

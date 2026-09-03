@@ -1,7 +1,7 @@
 import { initSharedState } from './shared/context.js';
-import { t, fmt, tOr, fmtOr, tEnumOr } from './shared/i18n.js';
-import { contentFp, makeRenderScheduler } from './shared/schedule.js';
-import { makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import { t, fmt, fmtOr, tEnumOr } from './shared/i18n.js';
+import { makeRenderScheduler } from './shared/schedule.js';
+import type { TileLazyLoader } from './shared/dom.js';
 import {
   buildCardRow,
   buildUnknownRow,
@@ -130,10 +130,6 @@ const ROW_STYLE: CardRowStyle = {
 };
 
 /* ---------- 卡行 tile 背景懒加载（P2-15c，战棋池方案共享化） ---------- */
-/** 各重建容器一只加载器：容器重建前 reset() 断开旧观察目标 */
-const deckTiles = makeTileLazyLoader();
-const oppTiles = makeTileLazyLoader();
-const bgPoolTiles = makeTileLazyLoader();
 /**
  * 当前面板构建期间生效的懒加载器：面板 build 开始时指到自己的 loader、
  * 出口清空；期间所有 mkRow（含各区块构建器）自动走懒加载。
@@ -370,9 +366,6 @@ function findCardRow(cardId: string): HTMLElement | null {
 function reconcileCardPop(): void {
   cardPopCtl.reconcile();
 }
-
-/** 卡组面板上次数值指纹 */
-let lastDeckValueFp = '';
 
 /* ---------- 悬停卡牌大图（共享控制器；悬浮层差异经配置注入） ---------- */
 /** 弹层底部本地 meta 行（有数据才显示） */

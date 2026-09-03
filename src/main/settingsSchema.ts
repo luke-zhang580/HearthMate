@@ -1,4 +1,4 @@
-import { defaultCounterModes, sanitizeCounterModes } from './hs/specialCounters';
+import { sanitizeCounterModes } from './hs/specialCounters';
 import {
   parseArenaTimeSlice,
   parseBgMmrSlice,
