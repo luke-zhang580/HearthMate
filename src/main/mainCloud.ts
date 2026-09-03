@@ -218,6 +218,13 @@ export async function refreshCloudStats(): Promise<void> {
   if (!cloudRefreshAllowed(host.ctx.settings.all.cloudStatsEnabled, host.ctx.cloudStats)) return;
   const generation = ++host.ctx.cloudRefreshGeneration;
   host.ctx.cloudStats.enabled = true;
+  // 每次 await 之后重查：期间设置关闭或新一代刷新启动，本轮结果一律丢弃。
+  const refreshStillCurrent = (): boolean =>
+    cloudRefreshStillCurrent(
+      host.ctx.settings.all.cloudStatsEnabled,
+      generation,
+      host.ctx.cloudRefreshGeneration,
+    );
   try {
     const currentDeck = instancePresent(host.ctx.tracker) ? host.ctx.tracker.deckVM() : null;
     const preferredCardIds = constructedDeckCardIds(currentDeck?.cards);
@@ -248,14 +255,7 @@ export async function refreshCloudStats(): Promise<void> {
         svc.arenaClassStats('underground'),
         svc.arenaDiscoverPool(),
       ]);
-    if (
-      !cloudRefreshStillCurrent(
-        host.ctx.settings.all.cloudStatsEnabled,
-        generation,
-        host.ctx.cloudRefreshGeneration,
-      )
-    )
-      return;
+    if (!refreshStillCurrent()) return;
     // overview 已由 constructedArchetypes 写入缓存；复用它，避免冷缓存并发请求两次同一端点。
     const constructed = await host.ctx.cloudStats.getConstructedCardStats(
       preferredCardIds,
@@ -266,14 +266,7 @@ export async function refreshCloudStats(): Promise<void> {
       },
       mulliganSlice,
     );
-    if (
-      !cloudRefreshStillCurrent(
-        host.ctx.settings.all.cloudStatsEnabled,
-        generation,
-        host.ctx.cloudRefreshGeneration,
-      )
-    )
-      return;
+    if (!refreshStillCurrent()) return;
     const hasConstructed = constructedStatsNonEmpty(constructed);
     const sizes = {
       bg: cloudMapSize(bg),
