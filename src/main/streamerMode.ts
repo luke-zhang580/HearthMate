@@ -1,3 +1,5 @@
+export { type StreamerMaskStartAction, streamerMaskGameStartAction } from '../shared/streamer.js';
+
 /**
  * 主播模式对手名脱敏（纯函数，无 electron 依赖，可单测）。
  *
@@ -117,21 +119,6 @@ export function visibleMatchRecords<T extends { oppName?: string }>(
 
 /** 默认档遮罩显示时长：对局开始起约 20 秒，覆盖 VS 加载画面 */
 export const STREAMER_MASK_SHOW_MS = 20_000;
-
-export type StreamerMaskStartAction = 'set' | 'reset' | 'clear' | 'keep';
-
-/** inGame / streamerMode 沿：无起点则记、中途开开关则重置、离局则清 */
-export function streamerMaskGameStartAction(
-  inGame: boolean,
-  hasStart: boolean,
-  streamerModeOn: boolean,
-  lastStreamerModeOn: boolean | null,
-): StreamerMaskStartAction {
-  if (!inGame) return 'clear';
-  if (!hasStart) return 'set';
-  if (streamerModeOn && lastStreamerModeOn === false) return 'reset';
-  return 'keep';
-}
 
 export function streamerMaskWithinWindow(
   startTs: number,

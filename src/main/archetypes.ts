@@ -1,3 +1,5 @@
+export { lookupArchetypeStat } from '../shared/lookup.js';
+
 import * as fs from 'node:fs';
 import { stripSetPrefix } from './hs/poolRules';
 
@@ -160,18 +162,6 @@ export function lookupCoreVan<T>(
   const norm = normalizeCardId(cardId);
   if (map[norm]) return map[norm];
   return map[`CORE_${norm}`];
-}
-
-/** 原型名查找：精确 → 小写 → 空白改连字符；不反向猜 slug */
-export function lookupArchetypeStat<T>(
-  name: string,
-  map: Record<string, T> | undefined | null,
-): T | undefined {
-  if (!name || !map) return undefined;
-  if (map[name]) return map[name];
-  const lower = name.toLowerCase();
-  if (map[lower]) return map[lower];
-  return map[lower.replace(/\s+/g, '-')];
 }
 
 /** 输出用：分数/置信度保留 3 位小数，保证 VM 序列化指纹稳定 */

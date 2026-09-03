@@ -20,22 +20,11 @@ export {
   type OppLinkCard,
   type TurnTimerTone,
 } from '../../shared/overlay.js';
+export { lookupArchetypeStat } from '../../shared/lookup.js';
+export { arenaOfferWrTone } from '../../shared/arena.js';
 
 type MetaCardVM = NonNullable<AppState['metaStats']>[string];
 type MetaMetric = 'wr' | 'mullKeep' | 'mullWr';
-
-export function lookupArchetypeStat(
-  name: string,
-  map: Record<string, { wr: number; n: number }>,
-): { wr: number; n: number } | undefined {
-  if (!name || !map) return undefined;
-  if (map[name]) return map[name];
-  const lower = name.toLowerCase();
-  if (map[lower]) return map[lower];
-  const slug = lower.replace(/\s+/g, '-');
-  if (map[slug]) return map[slug];
-  return undefined;
-}
 
 export function metaOf(cardId: string): MetaCardVM | undefined {
   const map = currentState()?.metaStats;
@@ -140,12 +129,6 @@ export const COST_BUCKETS: { label: string; min: number; max: number }[] = [
   { label: '6', min: 6, max: 6 },
   { label: '7+', min: 7, max: 99 },
 ];
-
-export function arenaOfferWrTone(wr: number): string {
-  if (wr >= 56) return 'wr-high';
-  if (wr >= 45) return 'wr-mid';
-  return 'wr-low';
-}
 
 /** 影响值色阶：正绿 / 负红 / 零中性 */
 export function arenaImpactTone(n: number): 'impact-pos' | 'impact-neg' | 'impact-mid' {

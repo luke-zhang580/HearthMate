@@ -1,3 +1,10 @@
+export {
+  countPlaysByCard,
+  matchOppNameHits,
+  matchRankScore,
+  playsThroughStep,
+} from '../shared/matches.js';
+
 /** 战绩列表上的纯汇总，无 electron / 存储依赖。 */
 
 export function rematchHistoryFrom(
@@ -70,17 +77,6 @@ export function matchPageFilterOf(query: MatchQueryFields): Required<MatchQueryF
     coinPlay: query.coinPlay ?? '',
     duration: query.duration ?? '',
   };
-}
-
-/** 对手名筛选：大小写不敏感子串；Foo 能打上 Foo#1234 */
-export function matchOppNameHits(oppName: string | undefined, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  if (!oppName) return false;
-  const full = oppName.toLowerCase();
-  if (full.includes(q)) return true;
-  const nick = full.split('#')[0] ?? '';
-  return nick.includes(q);
 }
 
 export function matchPagePayload<T>(
@@ -165,28 +161,6 @@ export function matchFilterKeyOf(query: MatchQueryFields): string {
   return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName ?? ''}\0${query.formatType ?? ''}\0${query.month ?? ''}\0${query.oppClass ?? ''}\0${query.note ?? ''}\0${query.coinPlay ?? ''}\0${query.duration ?? ''}`;
 }
 
-/** 逐步回放：截止 step（含）的一侧出牌；step<0 表示全部 */
-export function playsThroughStep<T extends { side: string }>(
-  events: readonly T[],
-  step: number,
-  side: string,
-): T[] {
-  const slice = step < 0 ? events : events.slice(0, Math.max(0, step + 1));
-  return slice.filter((ev) => ev.side === side);
-}
-
-export function countPlaysByCard(
-  plays: readonly { cardId: string; name: string }[],
-): { cardId: string; name: string; count: number }[] {
-  const map = new Map<string, { cardId: string; name: string; count: number }>();
-  for (const p of plays) {
-    const cur = map.get(p.cardId);
-    if (cur) cur.count++;
-    else map.set(p.cardId, { cardId: p.cardId, name: p.name, count: 1 });
-  }
-  return [...map.values()];
-}
-
 /** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟 */
 export function matchDurationBucket(sec: number): 'short' | 'mid' | 'long' {
   if (sec < 300) return 'short';
@@ -198,22 +172,6 @@ export function matchNoteHits(note: string | undefined, query: string): boolean 
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return (note ?? '').toLowerCase().includes(q);
-}
-
-/** 段位曲线：传奇名次越小越好；非传奇用段位×10−星。缺样本返回 undefined。 */
-export function matchRankScore(
-  rank:
-    | {
-        league?: number;
-        stars?: number;
-        legend?: number;
-      }
-    | undefined,
-): number | undefined {
-  if (!rank) return undefined;
-  if (rank.legend != null && rank.legend > 0) return 10_000 - rank.legend;
-  if (rank.league == null || !Number.isFinite(rank.league)) return undefined;
-  return rank.league * 10 - (rank.stars ?? 0);
 }
 
 /**

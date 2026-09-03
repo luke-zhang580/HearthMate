@@ -1,3 +1,6 @@
+export { manaCurveBucket, picksToCurve } from '../shared/curve.js';
+import { manaCurveBucket } from '../shared/curve.js';
+
 import { CardsDb } from './cards';
 import { DeckDefinition } from './deckstring';
 
@@ -22,20 +25,6 @@ const DUST_COST: Record<string, number> = {
   EPIC: 400,
   LEGENDARY: 1600,
 };
-
-/** 卡组分析 / 竞技场已选牌：0–6 各一桶，7+ 进索引 7；非法或负费按 0 */
-export function manaCurveBucket(cost: number): number {
-  const c = Number(cost);
-  if (!Number.isFinite(c) || c < 0) return 0;
-  return Math.min(7, Math.floor(c));
-}
-
-/** 已选牌费用汇总为 0–7+ 八档（与 analyzeDeck.curve 同桶） */
-export function picksToCurve(picks: readonly { cost: number }[]): number[] {
-  const curve = [0, 0, 0, 0, 0, 0, 0, 0];
-  for (const p of picks) curve[manaCurveBucket(p.cost)]++;
-  return curve;
-}
 
 /**
  * 根据已解码卡组与卡牌库计算分析数据。

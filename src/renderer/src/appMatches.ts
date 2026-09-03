@@ -6,6 +6,12 @@ import { t, fmt, tOr, displayDeckName } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { preserveScrollTop, fillSelect } from './shared/dom.js';
 import { tEnum, fmtTime, fmtDuration, wrTone } from './shared/format.js';
+import {
+  countPlaysByCard,
+  matchOppNameHits,
+  matchRankScore,
+  playsThroughStep,
+} from '../../shared/matches.js';
 
 export interface AppMatchesHost {
   $(sel: string): HTMLElement;
@@ -105,16 +111,6 @@ function matchRecordKey(record: MatchRecord): string {
 
 function matchOppNameQuery(): string {
   return (host.$('#match-filter-opp') as HTMLInputElement | null)?.value.trim() ?? '';
-}
-
-function matchOppNameHits(oppName: string | undefined, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  if (!oppName) return false;
-  const full = oppName.toLowerCase();
-  if (full.includes(q)) return true;
-  const nick = full.split('#')[0] ?? '';
-  return nick.includes(q);
 }
 
 export function filteredMatches(): MatchRecord[] {
@@ -723,14 +719,6 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   renderRankSparkline(recs);
 }
 
-/** 与 matchRecord.matchRankScore 同口径 */
-function matchRankScore(rank: MatchRecord['rank']): number | undefined {
-  if (!rank) return undefined;
-  if (rank.legend != null && rank.legend > 0) return 10_000 - rank.legend;
-  if (rank.league == null || !Number.isFinite(rank.league)) return undefined;
-  return rank.league * 10 - (rank.stars ?? 0);
-}
-
 function renderRankSparkline(recs: MatchRecord[]): void {
   const chartEl = host.$('#matches-rank-chart');
   if (!chartEl) return;
@@ -1082,29 +1070,6 @@ function findMatchDetailRow(recordKey: string): HTMLTableRowElement | null {
 
 function findMatchTimeline(recordKey: string): HTMLElement | null {
   return findMatchDetailRow(recordKey)?.querySelector('.match-timeline') ?? null;
-}
-
-/** 与 matchRecord.playsThroughStep 同口径 */
-function playsThroughStep<T extends { side: string }>(
-  events: readonly T[],
-  step: number,
-  side: string,
-): T[] {
-  const slice = step < 0 ? events : events.slice(0, Math.max(0, step + 1));
-  return slice.filter((ev) => ev.side === side);
-}
-
-/** 与 matchRecord.countPlaysByCard 同口径 */
-function countPlaysByCard(
-  plays: readonly { cardId: string; name: string }[],
-): { cardId: string; name: string; count: number }[] {
-  const map = new Map<string, { cardId: string; name: string; count: number }>();
-  for (const p of plays) {
-    const cur = map.get(p.cardId);
-    if (cur) cur.count++;
-    else map.set(p.cardId, { cardId: p.cardId, name: p.name, count: 1 });
-  }
-  return [...map.values()];
 }
 
 function fillReplayThrough(

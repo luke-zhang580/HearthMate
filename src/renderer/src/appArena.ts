@@ -2,6 +2,7 @@
  * 主窗竞技场页。
  */
 import { currentState as liveState } from './shared/context.js';
+import { picksToCurve } from '../../shared/curve.js';
 import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import { mkCurveChart } from './appDeckLib.js';
@@ -51,17 +52,6 @@ function arenaRunDisplayCount(run: {
 }): number {
   const deckSum = (run.deck ?? []).reduce((n, d) => n + Math.max(0, d.count), 0);
   return deckSum > 0 ? deckSum : run.picks.length;
-}
-
-/** 已选牌费用汇总为 0–7+ 八档（与 deckAnalysis.picksToCurve 同口径） */
-function picksToCurve(picks: { cost: number }[]): number[] {
-  const curve = [0, 0, 0, 0, 0, 0, 0, 0];
-  for (const p of picks) {
-    const c = Number(p.cost);
-    const bucket = !Number.isFinite(c) || c < 0 ? 0 : Math.min(7, Math.floor(c));
-    curve[bucket]++;
-  }
-  return curve;
 }
 
 /** 参考副标题职业：与 arenaPickScore.arenaRefKlass 同口径，全中立走 arena.refNeutral */

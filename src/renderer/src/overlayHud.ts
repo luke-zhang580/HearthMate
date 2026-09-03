@@ -15,6 +15,7 @@ import {
 } from './overlayMath.js';
 import { formatMmSs } from '../../shared/format.js';
 import { CEASELESS_BASE_COST, NAGA_GIANT_BASE_COST } from '../../shared/overlay.js';
+import { streamerMaskGameStartAction } from '../../shared/streamer.js';
 
 export interface OverlayHudHost {
   soloPanel: string | null;
@@ -58,19 +59,6 @@ export function getGraveMineCollapsed(): boolean {
 }
 export function getGraveOppCollapsed(): boolean {
   return graveOppCollapsed;
-}
-
-/** 与 streamerMode.streamerMaskGameStartAction 同口径 */
-export function streamerMaskGameStartAction(
-  inGame: boolean,
-  hasStart: boolean,
-  streamerModeOn: boolean,
-  lastOn: boolean | null,
-): 'set' | 'reset' | 'clear' | 'keep' {
-  if (!inGame) return 'clear';
-  if (!hasStart) return 'set';
-  if (streamerModeOn && lastOn === false) return 'reset';
-  return 'keep';
 }
 
 /** 跟踪 inGame 与 streamerMode 的上升/下降沿，驱动「对局开始约 20 秒」窗口 */

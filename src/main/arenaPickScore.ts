@@ -1,3 +1,5 @@
+export { arenaOfferWrTone } from '../shared/arena.js';
+
 /**
  * 竞技场逐 pick 评分（Firestone overlay 口径 + 透明卡组修正）。
  *
@@ -250,13 +252,6 @@ export function resolveArenaLiveOffer<T>(opts: {
   if (opts.hasMemoryDraft) return undefined;
   if (opts.scene === 'DRAFT') return opts.liveOffer;
   return undefined;
-}
-
-/** overlay 胜率色阶：≥56 高 / ≥45 中 / 其余低 */
-export function arenaOfferWrTone(wr: number): 'wr-high' | 'wr-mid' | 'wr-low' {
-  if (wr >= 56) return 'wr-high';
-  if (wr >= 45) return 'wr-mid';
-  return 'wr-low';
 }
 
 const CARD_ID_RE = /^[A-Za-z][A-Za-z0-9_]{2,80}$/;
