@@ -58,12 +58,6 @@ export function getGraveMineCollapsed(): boolean {
 export function getGraveOppCollapsed(): boolean {
   return graveOppCollapsed;
 }
-export function setGraveMineCollapsed(v: boolean): void {
-  graveMineCollapsed = v;
-}
-export function setGraveOppCollapsed(v: boolean): void {
-  graveOppCollapsed = v;
-}
 
 function liveState(): AppState | null {
   return currentState();
@@ -760,13 +754,6 @@ export function updateTurnElapsed(): void {
 export function ensureTurnElapsedTimer(): void {
   if (turnElapsedTimer) return;
   turnElapsedTimer = setInterval(updateTurnElapsed, 1000);
-}
-
-export function badge(text: string): HTMLElement {
-  const el = document.createElement('span');
-  el.className = 'counter-badge';
-  el.textContent = text;
-  return el;
 }
 
 export function counterVis(id: SpecialCounterId, side: 'mine' | 'opp', auto: boolean): boolean {

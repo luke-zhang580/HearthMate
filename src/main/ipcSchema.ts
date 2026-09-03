@@ -115,10 +115,6 @@ export function parseArenaModePayload(
   return { runId, mode };
 }
 
-export function parseSearchQuery(raw: unknown): string {
-  return parseCardSearch(raw).query;
-}
-
 const CARD_SEARCH_CLASSES = new Set([
   'WARRIOR',
   'SHAMAN',

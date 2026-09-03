@@ -24,12 +24,6 @@ export const SPECIAL_HAND_POOLS = [
 
 export type SpecialHandPool = (typeof SPECIAL_HAND_POOLS)[number];
 
-const POOL_SET: ReadonlySet<string> = new Set(SPECIAL_HAND_POOLS);
-
-export function isSpecialHandPool(name: string): name is SpecialHandPool {
-  return POOL_SET.has(name);
-}
-
 export function groupIdSet(ids: readonly string[] | undefined): Set<string> {
   const out = new Set<string>();
   for (const id of ids ?? []) {

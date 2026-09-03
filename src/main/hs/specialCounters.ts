@@ -10,7 +10,6 @@
 import { stripSetPrefix } from './poolRules';
 
 export type CounterVis = 'auto' | 'always' | 'never';
-export type CounterSide = 'mine' | 'opp';
 
 export type SpecialCounterId =
   | 'fatigue'
@@ -136,10 +135,6 @@ export function defaultCounterModes(): CounterModes {
     modes[id] = { mine: 'auto', opp: 'auto' };
   }
   return modes;
-}
-
-export function isSpecialCounterId(id: string): id is SpecialCounterId {
-  return (SPECIAL_COUNTER_IDS as readonly string[]).includes(id);
 }
 
 export function sanitizeCounterModes(raw: unknown): CounterModes | undefined {
@@ -530,14 +525,6 @@ export const PLAYER_COUNTER_TAGS: Record<
   IMBUES_THIS_GAME: 'imbue',
   STARSHIP_LAUNCH_COST_DISCOUNT: 'starship',
 };
-
-/** 实体标签：武器耐久 / 地标冷却 / 手牌锻造与持有回合 */
-export const ENTITY_STATUS_TAGS = new Set([
-  'DURABILITY',
-  'LOCATION_ACTION_COOLDOWN',
-  'FORGED',
-  'NUM_TURNS_IN_HAND',
-]);
 
 export function cardHasMechanic(
   card: { mechanics?: readonly string[] } | undefined,

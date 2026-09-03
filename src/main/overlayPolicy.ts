@@ -166,10 +166,6 @@ export function shouldFlashTurn(
 export const EXTRA_PANELS = ['deck', 'opp', 'bg', 'arena'] as const;
 export type ExtraPanel = (typeof EXTRA_PANELS)[number];
 
-export function isExtraPanel(v: string | null | undefined): v is ExtraPanel {
-  return v === 'deck' || v === 'opp' || v === 'bg' || v === 'arena';
-}
-
 const EXTRA_PANEL_META: Record<
   ExtraPanel,
   {
@@ -179,7 +175,6 @@ const EXTRA_PANEL_META: Record<
     titleFallback: string;
     boundsKey:
       'extraWinDeckBounds' | 'extraWinOppBounds' | 'extraWinBgBounds' | 'extraWinArenaBounds';
-    offsetX: number;
   }
 > = {
   deck: {
@@ -187,28 +182,24 @@ const EXTRA_PANEL_META: Record<
     titleKey: 'win.extraDeckTitle',
     titleFallback: 'HearthMate — Deck',
     boundsKey: 'extraWinDeckBounds',
-    offsetX: -170,
   },
   opp: {
     search: 'panel=opp',
     titleKey: 'win.extraOppTitle',
     titleFallback: 'HearthMate — Opponent',
     boundsKey: 'extraWinOppBounds',
-    offsetX: 170,
   },
   bg: {
     search: 'panel=bg',
     titleKey: 'win.extraBgTitle',
     titleFallback: 'HearthMate — Battlegrounds',
     boundsKey: 'extraWinBgBounds',
-    offsetX: -340,
   },
   arena: {
     search: 'panel=arena',
     titleKey: 'win.extraArenaTitle',
     titleFallback: 'HearthMate — Arena',
     boundsKey: 'extraWinArenaBounds',
-    offsetX: 340,
   },
 };
 
@@ -298,10 +289,6 @@ export function extraPanelBoundsSettingKey(
   panel: ExtraPanel,
 ): 'extraWinDeckBounds' | 'extraWinOppBounds' | 'extraWinBgBounds' | 'extraWinArenaBounds' {
   return EXTRA_PANEL_META[panel].boundsKey;
-}
-
-export function extraPanelOffsetXOf(panel: ExtraPanel): number {
-  return EXTRA_PANEL_META[panel].offsetX;
 }
 
 export function overlayBoundsNeedFit(match: boolean): boolean {

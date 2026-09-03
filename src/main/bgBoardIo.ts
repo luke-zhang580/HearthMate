@@ -138,21 +138,3 @@ export function parseBgBoardExport(raw: unknown): BgBoardExport | null {
   if (oppTier) out.oppTier = oppTier;
   return out;
 }
-
-export function matchBgCombatFromExport(payload: BgBoardExport): {
-  mine: BgBoardCardVM[];
-  opp: BgBoardCardVM[];
-  myHero?: string;
-  oppHero?: string;
-  myTier?: number;
-  oppTier?: number;
-} {
-  return {
-    mine: exportMinionsToBoardCards(payload.mine),
-    opp: exportMinionsToBoardCards(payload.opp),
-    ...(payload.myHero ? { myHero: payload.myHero } : {}),
-    ...(payload.oppHero ? { oppHero: payload.oppHero } : {}),
-    ...(payload.myTier ? { myTier: payload.myTier } : {}),
-    ...(payload.oppTier ? { oppTier: payload.oppTier } : {}),
-  };
-}

@@ -10,10 +10,6 @@ export interface BgLeaderboardRow {
   rank?: number;
 }
 
-export function isBgLeaderboardRegion(v: unknown): v is BgLeaderboardRegion {
-  return v === 'US' || v === 'EU' || v === 'AP';
-}
-
 export function bgLeaderboardUrl(region: BgLeaderboardRegion, page: number): string {
   const p = Math.min(10, Math.max(1, Math.floor(page)));
   return `https://hearthstone.blizzard.com/en-us/api/community/leaderboardsData?region=${region}&leaderboardId=battlegrounds&page=${p}`;

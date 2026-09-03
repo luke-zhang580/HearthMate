@@ -187,7 +187,7 @@ const COUNTER_MODE_IDS = [
   'libramReduction',
 ] as const;
 
-/** 与 specialCounters.isSpecialCounterId 同口径（dataset 回读时收窄为已知计数器 id） */
+/** 与 specialCounters.SPECIAL_COUNTER_IDS 同口径（dataset 回读时收窄为已知计数器 id） */
 function isCounterModeId(id: string): id is SpecialCounterId {
   return (COUNTER_MODE_IDS as readonly string[]).includes(id);
 }

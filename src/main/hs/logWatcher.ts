@@ -506,13 +506,6 @@ class Tail {
   }
 }
 
-export interface SessionFiles {
-  power: string;
-  decks: string;
-  loading: string;
-  arena: string;
-}
-
 export class LogWatcher extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | null = null;
   private currentDir: string | null = null;

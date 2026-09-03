@@ -208,7 +208,6 @@ interface SessionRecapVM {
 
 /* ---- 计数器显隐模式（与 hs/specialCounters 同口径；typecheck 契约锁定） ---- */
 type CounterVis = 'auto' | 'always' | 'never';
-type CounterSide = 'mine' | 'opp';
 type SpecialCounterId =
   | 'fatigue'
   | 'died'

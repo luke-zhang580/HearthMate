@@ -2,7 +2,7 @@
  * 主窗 / 悬浮层 / 独立面板窗口生命周期。
  * 资源路径一律相对 mainDir（main.ts 的 __dirname），避免本文件编译到子目录后找错 preload。
  */
-import { BrowserWindow, screen, type WebContents } from 'electron';
+import { BrowserWindow, screen } from 'electron';
 import * as path from 'path';
 import { execFile } from 'node:child_process';
 import { arenaHasDraftChoices } from './arenaPickScore';
@@ -589,10 +589,6 @@ export function liveAppWindows(): BrowserWindow[] {
   return [mainWin, overlayWin, extraDeckWin, extraOppWin, extraBgWin, extraArenaWin].filter(
     (w): w is BrowserWindow => windowIsOpen(w),
   );
-}
-
-export function windowContentsOf(win: BrowserWindow | null): WebContents | undefined {
-  return windowIsOpen(win) ? win.webContents : undefined;
 }
 
 /** 仅给热键文案用，避免 overlayPolicy 的热键函数留在 main。 */

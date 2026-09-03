@@ -182,15 +182,6 @@ export function arenaRunPickRows<T>(opts: {
   return opts.picks.map((p) => opts.rowOf(p.cardId, p.name));
 }
 
-/** 权威牌集张数（deck 优先；否则 picks 条数）。 */
-export function arenaRunCardCount(run: {
-  picks: readonly unknown[];
-  deck?: readonly { count: number }[];
-}): number {
-  const deckSum = (run.deck ?? []).reduce((n, d) => n + Math.max(0, d.count), 0);
-  return deckSum > 0 ? deckSum : run.picks.length;
-}
-
 export function arenaPickDisplayName(
   nameHint: string,
   cardName: string | undefined,
