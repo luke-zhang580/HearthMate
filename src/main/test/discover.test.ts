@@ -5,9 +5,7 @@ import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 import * as os from 'node:os';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
+import { gameHeader, L, P } from './fixtures/powerLog';
 
 test('powerLog：EntityChoices 发出 discover，EntitiesChosen 结束', () => {
   const p = new PowerLogParser();
@@ -57,17 +55,7 @@ test('tracker：discoverVM 只在我方 GENERAL 选择时出现', () => {
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=HERO_ENTITY value=10'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=HERO_ENTITY value=11'),
+      ...gameHeader({ zonePlay: false }),
       P('FULL_ENTITY - Creating ID=10 CardID=HERO_08'),
       P('    tag=ZONE value=PLAY'),
       P('    tag=CONTROLLER value=1'),
@@ -131,17 +119,7 @@ test('tracker：对手的 GENERAL 选择不产生 discoverVM', () => {
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=HERO_ENTITY value=10'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=HERO_ENTITY value=11'),
+      ...gameHeader({ zonePlay: false }),
       P('FULL_ENTITY - Creating ID=10 CardID=HERO_08'),
       P('    tag=ZONE value=PLAY'),
       P('    tag=CONTROLLER value=1'),
@@ -214,17 +192,7 @@ test('竞技场发现池：VAN_/CORE_ 与池内基础 id 对上', () => {
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CONTROLLER value=1'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=HERO_ENTITY value=10'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CONTROLLER value=2'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('        tag=HERO_ENTITY value=11'),
+      ...gameHeader({ zonePlay: false }),
       P('FULL_ENTITY - Creating ID=10 CardID=HERO_08'),
       P('    tag=ZONE value=PLAY'),
       P('    tag=CONTROLLER value=1'),

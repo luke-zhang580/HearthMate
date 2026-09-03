@@ -13,9 +13,8 @@ import {
 } from '../quality';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-
-const P = (s: string) => `D 10:00:00.0000000 GameState.DebugPrintPower() - ${s}`;
-const G = (s: string) => `D 10:00:00.0000000 GameState.DebugPrintGame() - ${s}`;
+import { G, minimalGameHeader, P } from './fixtures/powerLog';
+import { cardsDb } from './fixtures/cards';
 
 /** 手工构造只有一张 dbf=1001 单卡的卡组码（varint 编码） */
 function tinyDeckCode(): string {
@@ -34,24 +33,16 @@ function twoCardDeckCode(): string {
 }
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     { id: 'CS2_029', dbfId: 1001, name: '火球术', cost: 4, type: 'SPELL' },
     { id: 'CS2_032', dbfId: 1002, name: '烈焰风暴', cost: 7, type: 'SPELL' },
     { id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' },
   ]);
-  return db;
 }
 
-function gameHeader(): string[] {
+function minimalHeaderWithNames(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...minimalGameHeader(),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
   ];
@@ -60,7 +51,7 @@ function gameHeader(): string[] {
 /** 抽到金色火球术（dbf=1001 PREMIUM=1）的对局片段 */
 function goldenFireballLines(): string[] {
   return [
-    ...gameHeader(),
+    ...minimalHeaderWithNames(),
     P(
       'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_029',
     ),

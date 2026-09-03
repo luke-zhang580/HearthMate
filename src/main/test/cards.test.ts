@@ -18,16 +18,15 @@ import {
   STANDARD_SETS,
 } from '../cards';
 import { fetchWithPolicy, HEARTHMATE_USER_AGENT, HttpStatusError } from '../fetchSafe';
+import { cardsDb } from './fixtures/cards';
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     { id: 'AAA_001', dbfId: 1, name: '母卡', cost: 3 },
     { id: 'AAA_001t', dbfId: 2, name: '前缀衍生物', cost: 1, type: 'MINION' },
     { id: 'BBB_002', dbfId: 3, name: '官方衍生物', cost: 2, type: 'MINION' },
     { id: 'CCC_003', dbfId: 4, name: '某魔法效果', cost: 0, type: 'ENCHANTMENT' },
   ]);
-  return db;
 }
 
 test('getRootCardId: counterpart / deckDuplicate 指到根卡', () => {
