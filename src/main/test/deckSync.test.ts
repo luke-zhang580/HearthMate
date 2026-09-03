@@ -5,28 +5,18 @@ import { CardsDb } from '../cards';
 import { decodeDeckstring } from '../deckstring';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { G, minimalGameHeader, P } from './fixtures/powerLog';
+import { makeTracker } from './fixtures/tracker';
 
 const SAMPLE = 'AAEBAZ8FAvYC7Z8EDqECtAKcnwTrnwTJoATWoASe1AS6xwW8jwa0nga1ngalswbt5gaa/AcAAA==';
 
 const D = (s: string) => `I 12:00:00.0000000 ${s}`;
-const P = (s: string) => `D 10:00:00.0000000 GameState.DebugPrintPower() - ${s}`;
-const G = (s: string) => `D 10:00:00.0000000 GameState.DebugPrintGame() - ${s}`;
 const LS = (prev: string, cur: string) =>
   `D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=${prev} currMode=${cur}`;
 
-function makeTracker(): Tracker {
-  return new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
-}
-
-function minimalGameHeader(): string[] {
+function minimalHeaderWithNames(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...minimalGameHeader(),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
   ];
@@ -81,7 +71,7 @@ test('对局中不切换卡组；结束离开战斗场景后清空对局状态�
     D(SAMPLE),
   ]);
   tracker.feedLoading([LS('TOURNAMENT', 'GAMEPLAY')]);
-  tracker.feedPower(minimalGameHeader(), false);
+  tracker.feedPower(minimalHeaderWithNames(), false);
   assert.equal(tracker.gameVM().inGame, true);
   assert.equal(tracker.deckVM()!.name, '对局卡组');
 
@@ -171,7 +161,7 @@ test('崩溃重连合成局保留断线前已知 remaining，不回满卡组', (
     D('# Deck ID: 78'),
     D(SAMPLE),
   ]);
-  tracker.feedPower(minimalGameHeader(), false);
+  tracker.feedPower(minimalHeaderWithNames(), false);
   const before = tracker.deckVM()!.cards.find((c) => c.cardId === 'ORIG')!;
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
   onPower({
@@ -255,7 +245,7 @@ test('崩溃重连保留隐藏离库挂账，快照揭示后只扣一次', () =>
     D('# Deck ID: 79'),
     D(SAMPLE),
   ]);
-  tracker.feedPower(minimalGameHeader(), false);
+  tracker.feedPower(minimalHeaderWithNames(), false);
   const initial = tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.initial;
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
   onPower({
@@ -292,7 +282,7 @@ test('重连快照显示隐藏挂账实体已回库时净变化为零', () => {
     D('# Deck ID: 81'),
     D(SAMPLE),
   ]);
-  tracker.feedPower(minimalGameHeader(), false);
+  tracker.feedPower(minimalHeaderWithNames(), false);
   const initial = tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.initial;
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
   onPower({
@@ -339,7 +329,7 @@ test('重连 FULL_ENTITY 对已在库的变形牌幂等，不重复增加生成�
     D('# Deck ID: 80'),
     D(SAMPLE),
   ]);
-  tracker.feedPower(minimalGameHeader(), false);
+  tracker.feedPower(minimalHeaderWithNames(), false);
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
   const zone = (from: string, to: string, cardId: string) =>
     onPower({
@@ -382,7 +372,7 @@ test('合成快照 CREATED→DECK 身份可见的原始牌不得记入 createdCa
     D('# Deck ID: 83'),
     D(SAMPLE),
   ]);
-  tracker.feedPower(minimalGameHeader(), false);
+  tracker.feedPower(minimalHeaderWithNames(), false);
   const initial = tracker.deckVM()!.cards.find((card) => card.cardId === 'ORIG')!.remaining;
   const onPower = (tracker as unknown as { onPower: (ev: unknown) => void }).onPower.bind(tracker);
 

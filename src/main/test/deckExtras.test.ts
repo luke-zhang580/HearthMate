@@ -4,65 +4,20 @@ import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { emptyGame, powerCatchupFinal, shouldPersistMatch, Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
-
-/* ---------- 本地 deckstring 编码器（与 decodeDeckstring 布局对应，仅测试用） ---------- */
-function varint(n: number): number[] {
-  const out: number[] = [];
-  do {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return out;
-}
-
-function makeCode(opts: {
-  heroes: number[];
-  x1?: number[];
-  sideboard1?: [number, number][];
-}): string {
-  const bytes: number[] = [
-    0,
-    ...varint(1), // version
-    ...varint(2), // format
-    ...varint(opts.heroes.length),
-    ...opts.heroes.flatMap(varint),
-    ...varint((opts.x1 ?? []).length),
-    ...(opts.x1 ?? []).flatMap(varint),
-    ...varint(0), // x2
-    ...varint(0), // xN
-  ];
-  if (opts.sideboard1) {
-    bytes.push(...varint(1), ...varint(opts.sideboard1.length));
-    for (const [card, owner] of opts.sideboard1) bytes.push(...varint(card), ...varint(owner));
-    bytes.push(...varint(0), ...varint(0));
-  }
-  return Buffer.from(bytes).toString('base64');
-}
+import {
+  fullEntity,
+  G,
+  gameHeader,
+  minimalGameHeader,
+  mulliganToTurn1,
+  P,
+  secretEntity,
+} from './fixtures/powerLog';
+import { makeCode } from './fixtures/deckstring';
+import { cardsDb } from './fixtures/cards';
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     { id: 'A1', dbfId: 101, name: '一费仔', cost: 1, type: 'MINION', collectible: true },
     { id: 'B2', dbfId: 102, name: '二费仔', cost: 2, type: 'MINION', collectible: true },
     {
@@ -146,7 +101,6 @@ function makeDb(): CardsDb {
       runeCost: { blood: 0, frost: 1, unholy: 0 },
     },
   ]);
-  return db;
 }
 
 const DECK_CODE = makeCode({
@@ -158,18 +112,9 @@ const DECK_CODE = makeCode({
   ],
 });
 
-function gameHeader(): string[] {
+function arenaGameHeader(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ heroEntity: false }),
     // 我方 5 张牌库实体：3 张对应卡组码 + 2 张开局生成的敌方复制（身份未知，模拟裂魂者）
     ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
     ...fullEntity(21, '', 'DECK', 1, 'INVALID'),
@@ -180,10 +125,7 @@ function gameHeader(): string[] {
     G('GameType=GT_UNDERGROUND_ARENA'),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-    P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    ...mulliganToTurn1(),
   ];
 }
 
@@ -214,7 +156,7 @@ test('sideboard: ETC 乐队从卡组码解析并展示，动态关联可查', ()
 test('unknown deck cards: 裂魂者式开局复制计入未知牌并随抽牌递减', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.importDeck(DECK_CODE);
-  tracker.feedPower(gameHeader(), false);
+  tracker.feedPower(arenaGameHeader(), false);
 
   // 牌库实时 5 张，卡组码只覆盖 3 张 → 未知 2
   let deck = tracker.deckVM()!;
@@ -270,7 +212,7 @@ test('unknown deck cards: 裂魂者式开局复制计入未知牌并随抽牌递
 test('REV_246 神秘访客：动态"受影响的牌"含异职业获得牌与未知复制数', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.importDeck(DECK_CODE);
-  tracker.feedPower(gameHeader(), false);
+  tracker.feedPower(arenaGameHeader(), false);
 
   // 手牌获得一张异职业牌（发现/偷取）；末尾补一行关闭实体定义块
   tracker.feedPower(
@@ -294,21 +236,12 @@ test('先移区后揭示的抽牌：隐藏离库挂账，揭示时补扣条目',
   tracker.importDeck(makeCode({ heroes: [930], x1: [101, 102] }));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
       ...fullEntity(21, '', 'DECK', 1, 'INVALID'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
       // 隐藏移区（独立 TAG_CHANGE，cardId 尚未揭示）
       P('TAG_CHANGE Entity=20 tag=ZONE value=HAND '),
     ],
@@ -354,13 +287,7 @@ test('裂魂者镜像内战：同名敌方复制凭 CREATOR_DBID 精确归属', 
   tracker.importDeck(makeCode({ heroes: [930], x1: [101] })); // 卡组只有一张 A1
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'), // 我自己的 A1
       ...fullEntity(21, '', 'DECK', 1, 'INVALID'), // 裂魂者复制的同名 A1
       G('PlayerID=1, PlayerName=Me#123'),
@@ -407,13 +334,7 @@ test('裂魂者复制在开局 setup 阶段带身份创建：直接列入获得�
   tracker.importDeck(makeCode({ heroes: [930], x1: [101] }));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'), // 卡组码内的牌（暗）
       // setup 阶段直接以完整身份创建的敌方复制（真实日志行为）
       P('FULL_ENTITY - Creating ID=21 CardID=OPPX'),
@@ -423,10 +344,7 @@ test('裂魂者复制在开局 setup 阶段带身份创建：直接列入获得�
       P('    tag=CREATOR_DBID value=126055'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
     ],
     false,
   );
@@ -459,21 +377,12 @@ test('对局中导入卡组：remaining 按已打出/在手牌重算，不回满
   // 无卡组开局：抽到 A1 并打出，再抽 B2 留在手上
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
       ...fullEntity(21, '', 'DECK', 1, 'INVALID'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
       // 抽 A1
       P(
         'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
@@ -509,20 +418,11 @@ test('对局中导入卡组：弃掉的牌一并扣减（recompute 含 discarded
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
       // 抽 A1
       P(
         'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
@@ -547,20 +447,11 @@ test('延迟揭示的获得牌洗回：不上抬 remaining、记入获得', () =
   tracker.importDeck(makeCode({ heroes: [930], x1: [101] })); // 卡组仅 1x A1
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
       // 我自己的 A1 被抽走 → remaining 0
       P(
         'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
@@ -610,13 +501,7 @@ test('延迟揭示的获得牌洗回：不上抬 remaining、记入获得', () =
 /** 完整走完一局（带名字与结果），gameType 可指定 */
 function fullGameLines(gameType: string): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...minimalGameHeader(),
     G(`GameType=${gameType}`),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
@@ -722,17 +607,7 @@ test('竞技场隐藏奥秘来源不明时与乱斗均按狂野并集（不信 F
     const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
     tracker.feedPower(
       [
-        P('CREATE_GAME'),
-        P('    GameEntity EntityID=1'),
-        P('        tag=CARDTYPE value=GAME'),
-        P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-        P('        tag=CONTROLLER value=1'),
-        P('        tag=CARDTYPE value=PLAYER'),
-        P('        tag=HERO_ENTITY value=10'),
-        P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-        P('        tag=CONTROLLER value=2'),
-        P('        tag=CARDTYPE value=PLAYER'),
-        P('        tag=HERO_ENTITY value=11'),
+        ...gameHeader({ zonePlay: false }),
         ...fullEntity(10, 'HERO_01', 'PLAY', 1, 'HERO'),
         ...fullEntity(11, 'HERO_08', 'PLAY', 2, 'HERO'),
         G('BuildNumber=248348'),
@@ -744,10 +619,7 @@ test('竞技场隐藏奥秘来源不明时与乱斗均按狂野并集（不信 F
         P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
         P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
         // 对手盖下隐藏奥秘
-        P('FULL_ENTITY - Creating ID=50 CardID='),
-        P('    tag=ZONE value=SECRET'),
-        P('    tag=CONTROLLER value=2'),
-        P('    tag=CARDTYPE value=SPELL'),
+        ...secretEntity(50, 2),
         P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
       ],
       false,
@@ -764,20 +636,11 @@ test('获得的同名牌洗回牌库：计入获得牌、remaining 不超过 ini
   tracker.importDeck(makeCode({ heroes: [930], x1: [101] })); // 卡组仅 1x A1
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
       // 我自己的 A1 被抽走 → remaining 0
       P(
         'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A1',
@@ -867,7 +730,7 @@ test('DeckVM.runes: 非 DK / 无符文卡组不设字段', () => {
 test('原始牌变形后回库再离库：新身份按生成牌完成一个独立 debit 周期', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   assert.equal(tracker.importDeck(DECK_CODE), null);
-  tracker.feedPower(gameHeader(), false);
+  tracker.feedPower(arenaGameHeader(), false);
   const onPower = (tracker as unknown as { onPower: (event: unknown) => void }).onPower.bind(
     tracker,
   );
@@ -962,22 +825,13 @@ test('mid-game 隐藏洗入并入未知牌行，揭示后转正不重复计数',
   tracker2.importDeck(makeCode({ heroes: [930], x1: [101, 102, 90749] }));
   tracker2.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
       ...fullEntity(21, '', 'DECK', 1, 'INVALID'),
       ...fullEntity(22, '', 'DECK', 1, 'INVALID'),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
       // 对局中隐藏洗入一张（如未知牌被洗回）；末尾补一行关闭实体定义块
       ...fullEntity(70, '', 'DECK', 1, 'INVALID'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),

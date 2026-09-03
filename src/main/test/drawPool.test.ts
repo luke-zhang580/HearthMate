@@ -1,40 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { cardMatchesDrawPool, DRAW_POOL_RULES, drawPoolOf } from '../hs/poolRules';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-
-function varint(n: number): number[] {
-  const out: number[] = [];
-  do {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return out;
-}
-
-function makeCode(opts: { heroes: number[]; x1?: number[] }): string {
-  const bytes: number[] = [
-    0,
-    ...varint(1),
-    ...varint(2),
-    ...varint(opts.heroes.length),
-    ...opts.heroes.flatMap(varint),
-    ...varint((opts.x1 ?? []).length),
-    ...(opts.x1 ?? []).flatMap(varint),
-    ...varint(0),
-    ...varint(0),
-  ];
-  return Buffer.from(bytes).toString('base64');
-}
+import { makeCode } from './fixtures/deckstring';
+import { cardsDb } from './fixtures/cards';
 
 function makeDb(): CardsDb {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray([
+  return cardsDb([
     { id: 'HERO_08', dbfId: 930, name: 'Jaina', cost: 0, type: 'HERO', collectible: true },
     {
       id: 'LOOT_211',
@@ -326,7 +300,6 @@ function makeDb(): CardsDb {
       races: ['DRAGON'],
     },
   ]);
-  return db;
 }
 
 test('DRAW_POOL_RULES: 已核实查询卡 + CORE_/VAN_ 归一化', () => {

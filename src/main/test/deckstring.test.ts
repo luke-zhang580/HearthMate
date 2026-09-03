@@ -10,6 +10,9 @@ import {
   preferredDeckstringOrNull,
   deckListFingerprint,
   matchesShareDeckList,
+  BASIC_HERO_CARD_ID,
+  heroDbfForClass,
+  playedToDeckCards,
 } from '../deckstring';
 
 const SAMPLE = 'AAEBAZ8FAvYC7Z8EDqECtAKcnwTrnwTJoATWoASe1AS6xwW8jwa0nga1ngalswbt5gaa/AcAAA==';
@@ -239,4 +242,30 @@ test('preferredDeckstring：抽出码优先，否则 trim', () => {
   assert.equal(preferredDeckstring('   '), '');
   assert.equal(preferredDeckstringOrNull('   '), null);
   assert.equal(preferredDeckstringOrNull('  not-a-code  '), 'not-a-code');
+});
+
+test('heroDbfForClass / playedToDeckCards', () => {
+  assert.equal(BASIC_HERO_CARD_ID.MAGE, 'HERO_08');
+  assert.equal(
+    heroDbfForClass('MAGE', (id) => (id === 'HERO_08' ? { dbfId: 637 } : undefined)),
+    637,
+  );
+  assert.equal(
+    heroDbfForClass('PRIEST', () => undefined),
+    undefined,
+  );
+  assert.deepEqual(
+    playedToDeckCards(
+      [
+        { cardId: 'A', count: 5 },
+        { cardId: 'B', count: 1 },
+        { cardId: 'missing', count: 1 },
+      ],
+      (id) => (id === 'A' ? { dbfId: 10 } : id === 'B' ? { dbfId: 11 } : undefined),
+    ),
+    [
+      [10, 2],
+      [11, 1],
+    ],
+  );
 });
