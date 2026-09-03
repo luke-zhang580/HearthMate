@@ -607,6 +607,549 @@ export function counterVis(id: SpecialCounterId, side: 'mine' | 'opp', auto: boo
   return auto;
 }
 
+type CounterSide = 'mine' | 'opp';
+type CounterTone = 'turn' | 'game' | 'resource' | 'tribe' | 'card';
+/** CountersVM 里数值 / 布尔字段的键（typo 由编译期拦下） */
+type NumKey = {
+  [K in keyof CountersVM]-?: NonNullable<CountersVM[K]> extends number ? K : never;
+}[keyof CountersVM];
+type FlagKey = {
+  [K in keyof CountersVM]-?: NonNullable<CountersVM[K]> extends boolean ? K : never;
+}[keyof CountersVM];
+
+interface CounterCtx {
+  inGame: boolean;
+  bg: boolean;
+  klass?: string;
+  isDk: boolean;
+  deckLeft: number;
+}
+
+/**
+ * 计数徽章规格（表驱动）。id 与 SPECIAL_COUNTER_IDS 同表——specialCounters.test 源码锁
+ * 扫描每个 `id: 'x'` 字面量。value 返回 null = 该侧无数据（连 Always 也隐藏）。
+ * auto 与 overlayCounters 的纯函数同口径（fatigueAutoVisible / cardSpecificCounterAuto /
+ * synergyOnlyAuto / elementalStreakAuto …）。
+ */
+interface CounterSpec {
+  id: SpecialCounterId;
+  tone: CounterTone;
+  value(c: CountersVM, side: CounterSide, ctx: CounterCtx): string | null;
+  auto(c: CountersVM, side: CounterSide, ctx: CounterCtx): boolean;
+  /** 对手侧日志不可得（发现次数 / 手牌龙数）——与 app.ts 设置页禁用项同表 */
+  oppUnavailable?: boolean;
+  /** 单例：双方同值，只挂在我方面板（无界空宇） */
+  singleton?: boolean;
+}
+
+function num(c: CountersVM, side: CounterSide, mine: NumKey, opp: NumKey): number {
+  const v = c[side === 'mine' ? mine : opp];
+  return typeof v === 'number' ? v : 0;
+}
+
+function flag(c: CountersVM, side: CounterSide, mine: FlagKey, opp: FlagKey): boolean {
+  return !!c[side === 'mine' ? mine : opp];
+}
+
+/** 本局累计 + 本回合（与 overlayCounters.counterTurnSuffix 同口径） */
+function turnSuffix(total: number, thisTurn: number): string {
+  return thisTurn > 0 ? `${total} (${thisTurn})` : String(total);
+}
+
+/** 「有数值或有协同」的卡牌专属计数（与 overlayCounters.cardSpecificCounterAuto 同口径） */
+function cardCounter(
+  id: SpecialCounterId,
+  tone: CounterTone,
+  mine: NumKey,
+  opp: NumKey,
+  mineSyn: FlagKey,
+  oppSyn: FlagKey,
+  format: (v: number) => string = String,
+): CounterSpec {
+  return {
+    id,
+    tone,
+    value: (c, s) => format(num(c, s, mine, opp)),
+    auto: (c, s, x) => !x.bg && (num(c, s, mine, opp) > 0 || flag(c, s, mineSyn, oppSyn)),
+  };
+}
+
+/** 只有协同卡（卡组 / 对手已打出或导入）才自动显示（Firestone `cards` 门控；与 overlayCounters.synergyOnlyAuto 同口径） */
+function synergyCounter(
+  id: SpecialCounterId,
+  tone: CounterTone,
+  mine: NumKey,
+  opp: NumKey,
+  mineSyn: FlagKey,
+  oppSyn: FlagKey,
+  format: (v: number) => string = String,
+): CounterSpec {
+  return {
+    id,
+    tone,
+    value: (c, s) => format(num(c, s, mine, opp)),
+    auto: (c, s, x) => !x.bg && flag(c, s, mineSyn, oppSyn),
+  };
+}
+
+/** 无界空宇基础费（与 specialCounters.CEASELESS_BASE_COST 同口径） */
+const CEASELESS_BASE_COST = 100;
+/** 纳迦巨人基础费（TSC_829） */
+const NAGA_GIANT_BASE_COST = 20;
+
+const COUNTER_SPECS: readonly CounterSpec[] = [
+  {
+    id: 'fatigue',
+    tone: 'resource',
+    // 下次伤害 = overlayCounters.fatigueNextDamage
+    value: (c, s) => String(num(c, s, 'myFatigue', 'oppFatigue') + 1),
+    // 与 overlayCounters.fatigueAutoVisible 同口径：任一方疲劳>0 或牌库≤6
+    auto: (c, s, x) => {
+      const any = c.myFatigue > 0 || c.oppFatigue > 0 || x.deckLeft <= 6;
+      return any && (num(c, s, 'myFatigue', 'oppFatigue') > 0 || x.deckLeft <= 6);
+    },
+  },
+  {
+    id: 'died',
+    tone: 'game',
+    value: (c, s) =>
+      turnSuffix(
+        num(c, s, 'myMinionsDied', 'oppMinionsDied'),
+        num(c, s, 'myMinionsDiedThisTurn', 'oppMinionsDiedThisTurn'),
+      ),
+    auto: (c, s) =>
+      num(c, s, 'myMinionsDied', 'oppMinionsDied') > 0 ||
+      num(c, s, 'myMinionsDiedThisTurn', 'oppMinionsDiedThisTurn') > 0,
+  },
+  {
+    id: 'drawn',
+    tone: 'game',
+    value: (c, s) =>
+      turnSuffix(
+        num(c, s, 'myCardsDrawn', 'oppCardsDrawn'),
+        num(c, s, 'myCardsDrawnThisTurn', 'oppCardsDrawnThisTurn'),
+      ),
+    auto: (c, s) =>
+      num(c, s, 'myCardsDrawn', 'oppCardsDrawn') > 0 ||
+      num(c, s, 'myCardsDrawnThisTurn', 'oppCardsDrawnThisTurn') > 0,
+  },
+  {
+    id: 'played',
+    tone: 'turn',
+    value: (c, s) => String(num(c, s, 'myCardsPlayedThisTurn', 'oppCardsPlayedThisTurn')),
+    // 与 overlayCounters.playedThisTurnVisible 同口径：结算画面不残留本回合出牌
+    auto: (c, s, x) => x.inGame && num(c, s, 'myCardsPlayedThisTurn', 'oppCardsPlayedThisTurn') > 0,
+  },
+  {
+    id: 'atk',
+    tone: 'turn',
+    value: (c, s) => String(num(c, s, 'myBoardAtk', 'oppBoardAtk')),
+    auto: (c, s, x) => x.inGame && !x.bg && num(c, s, 'myBoardAtk', 'oppBoardAtk') > 0,
+  },
+  {
+    id: 'schools',
+    tone: 'game',
+    value: (c, s) => {
+      const schools = s === 'mine' ? c.mySpellSchools : c.oppSpellSchools;
+      return schools.length > 0
+        ? schools.map((k) => `${ui.tEnum('school', k.school)}×${k.count}`).join(' ')
+        : '0';
+    },
+    auto: (c, s) =>
+      (s === 'mine' ? c.mySpellSchools : c.oppSpellSchools).length > 0 ||
+      flag(c, s, 'mySchoolsSynergy', 'oppSchoolsSynergy'),
+  },
+  {
+    id: 'corpses',
+    tone: 'resource',
+    value: (c, s) => String(num(c, s, 'myCorpses', 'oppCorpses')),
+    auto: (c, s, x) =>
+      x.isDk ||
+      num(c, s, 'myCorpses', 'oppCorpses') > 0 ||
+      num(c, s, 'myCorpsesSpent', 'oppCorpsesSpent') > 0 ||
+      flag(c, s, 'myCorpsesSynergy', 'oppCorpsesSynergy'),
+  },
+  {
+    id: 'corpsesSpent',
+    tone: 'resource',
+    value: (c, s) => String(num(c, s, 'myCorpsesSpent', 'oppCorpsesSpent')),
+    auto: (c, s, x) =>
+      x.isDk ||
+      num(c, s, 'myCorpses', 'oppCorpses') > 0 ||
+      num(c, s, 'myCorpsesSpent', 'oppCorpsesSpent') > 0 ||
+      flag(c, s, 'myCorpsesSynergy', 'oppCorpsesSynergy'),
+  },
+  {
+    id: 'excavate',
+    tone: 'card',
+    value: (c, s) => String(num(c, s, 'myExcavate', 'oppExcavate')),
+    auto: (c, s) =>
+      num(c, s, 'myExcavate', 'oppExcavate') > 0 ||
+      flag(c, s, 'myExcavateSynergy', 'oppExcavateSynergy'),
+  },
+  {
+    id: 'dragons',
+    tone: 'tribe',
+    value: (c, s) => String(num(c, s, 'myDragonsPlayed', 'oppDragonsPlayed')),
+    auto: (c, s) =>
+      num(c, s, 'myDragonsPlayed', 'oppDragonsPlayed') > 0 ||
+      flag(c, s, 'myDragonsSynergy', 'oppDragonsSynergy'),
+  },
+  {
+    id: 'maxResources',
+    tone: 'resource',
+    value: (c, s) => String(num(c, s, 'myMaxResources', 'oppMaxResources')),
+    auto: (c, s, x) => x.inGame && !x.bg && num(c, s, 'myMaxResources', 'oppMaxResources') > 0,
+  },
+  {
+    id: 'overload',
+    tone: 'resource',
+    value: (c, s) => {
+      const owed = num(c, s, 'myOverloadOwed', 'oppOverloadOwed');
+      const locked = num(c, s, 'myOverloadLocked', 'oppOverloadLocked');
+      return `${owed}${locked ? `/${locked}` : ''}`;
+    },
+    auto: (c, s, x) =>
+      num(c, s, 'myOverloadOwed', 'oppOverloadOwed') > 0 ||
+      num(c, s, 'myOverloadLocked', 'oppOverloadLocked') > 0 ||
+      flag(c, s, 'myOverloadSynergy', 'oppOverloadSynergy') ||
+      x.klass === 'SHAMAN',
+  },
+  {
+    id: 'spells',
+    tone: 'turn',
+    value: (c, s) =>
+      `${num(c, s, 'mySpellsThisTurn', 'oppSpellsThisTurn')}/${num(c, s, 'mySpellsLastTurn', 'oppSpellsLastTurn')}`,
+    auto: (c, s) =>
+      num(c, s, 'mySpellsThisTurn', 'oppSpellsThisTurn') > 0 ||
+      num(c, s, 'mySpellsLastTurn', 'oppSpellsLastTurn') > 0,
+  },
+  {
+    id: 'elementals',
+    tone: 'tribe',
+    value: (c, s) =>
+      `${num(c, s, 'myElementalsThisTurn', 'oppElementalsThisTurn')}/${num(c, s, 'myElementalsLastTurn', 'oppElementalsLastTurn')}`,
+    auto: (c, s) =>
+      num(c, s, 'myElementalsThisTurn', 'oppElementalsThisTurn') > 0 ||
+      num(c, s, 'myElementalsLastTurn', 'oppElementalsLastTurn') > 0 ||
+      flag(c, s, 'myElementalsSynergy', 'oppElementalsSynergy'),
+  },
+  {
+    id: 'heroPower',
+    tone: 'game',
+    value: (c, s) => String(num(c, s, 'myHeroPower', 'oppHeroPower')),
+    // 与 overlayCounters.heroPowerAutoVisible 同口径
+    auto: (c, s) => num(c, s, 'myHeroPower', 'oppHeroPower') > 0,
+  },
+  {
+    id: 'menagerie',
+    tone: 'tribe',
+    value: (c, s) =>
+      (s === 'mine' ? c.myTribes : c.oppTribes).map((r) => ui.tEnum('race', r)).join(' '),
+    // 与 overlayCounters.menagerieAutoVisible 同口径
+    auto: (c, s) => (s === 'mine' ? c.myTribes : c.oppTribes).length >= 2,
+  },
+  {
+    id: 'classPlayed',
+    tone: 'game',
+    value: (c, s) => String(num(c, s, 'myClassPlayed', 'oppClassPlayed')),
+    // 与 overlayCounters.classPlayedAutoVisible 同口径
+    auto: (c, s, x) => !x.bg && num(c, s, 'myClassPlayed', 'oppClassPlayed') > 0,
+  },
+  {
+    id: 'cthun',
+    tone: 'card',
+    // overlayCounters.cthunBodyStats：本体 6/6 + 加成
+    value: (c, s) =>
+      `${6 + Math.max(0, num(c, s, 'myCthunAtk', 'oppCthunAtk'))}/${6 + Math.max(0, num(c, s, 'myCthunHp', 'oppCthunHp'))}`,
+    auto: (c, s, x) =>
+      !x.bg &&
+      (num(c, s, 'myCthunAtk', 'oppCthunAtk') > 0 ||
+        num(c, s, 'myCthunHp', 'oppCthunHp') > 0 ||
+        flag(c, s, 'myCthunSynergy', 'oppCthunSynergy')),
+  },
+  {
+    id: 'jade',
+    tone: 'card',
+    // overlayCounters.nextJadeSize
+    value: (c, s) => {
+      const n = Math.max(0, num(c, s, 'myJade', 'oppJade')) + 1;
+      return `${n}/${n}`;
+    },
+    auto: (c, s, x) =>
+      !x.bg &&
+      (num(c, s, 'myJade', 'oppJade') > 0 || flag(c, s, 'myJadeSynergy', 'oppJadeSynergy')),
+  },
+  cardCounter(
+    'galakrond',
+    'card',
+    'myGalakrond',
+    'oppGalakrond',
+    'myGalakrondSynergy',
+    'oppGalakrondSynergy',
+  ),
+  cardCounter(
+    'cthunShattered',
+    'card',
+    'myCthunPieces',
+    'oppCthunPieces',
+    'myCthunShatteredSynergy',
+    'oppCthunShatteredSynergy',
+    (v) => `${v}/4`,
+  ),
+  cardCounter('pogo', 'card', 'myPogo', 'oppPogo', 'myPogoSynergy', 'oppPogoSynergy'),
+  cardCounter(
+    'watchPost',
+    'card',
+    'myWatchPost',
+    'oppWatchPost',
+    'myWatchPostSynergy',
+    'oppWatchPostSynergy',
+  ),
+  cardCounter('libram', 'card', 'myLibram', 'oppLibram', 'myLibramSynergy', 'oppLibramSynergy'),
+  cardCounter('relic', 'card', 'myRelic', 'oppRelic', 'myRelicSynergy', 'oppRelicSynergy'),
+  {
+    id: 'abyssalCurse',
+    tone: 'card',
+    // 缺 TAG_SCRIPT_DATA_NUM_1 整侧隐藏（含 Always）：value 返回 null
+    value: (c, s) => {
+      const v = s === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse;
+      return v == null ? null : String(v);
+    },
+    // 与 overlayCounters.abyssalAutoVisible 同口径
+    auto: (c, s, x) =>
+      !x.bg && (s === 'mine' ? (c.myAbyssalCurse ?? 0) : (c.oppAbyssalCurse ?? 0)) > 0,
+  },
+  cardCounter('imbue', 'card', 'myImbue', 'oppImbue', 'myImbueSynergy', 'oppImbueSynergy'),
+  cardCounter(
+    'starship',
+    'card',
+    'myStarship',
+    'oppStarship',
+    'myStarshipSynergy',
+    'oppStarshipSynergy',
+  ),
+  cardCounter(
+    'secrets',
+    'game',
+    'mySecrets',
+    'oppSecrets',
+    'mySecretsSynergy',
+    'oppSecretsSynergy',
+  ),
+  cardCounter('holy', 'game', 'myHoly', 'oppHoly', 'myHolySynergy', 'oppHolySynergy'),
+  // 星舰零件沿用星舰协同旗（原实现同口径）
+  cardCounter(
+    'starshipPieces',
+    'card',
+    'myStarshipPieces',
+    'oppStarshipPieces',
+    'myStarshipSynergy',
+    'oppStarshipSynergy',
+  ),
+  // ---- 2026-09 扩充（对标 Firestone；协同门控见 specialCounters 表注释）----
+  synergyCounter(
+    'spellsPlayed',
+    'game',
+    'mySpellsPlayed',
+    'oppSpellsPlayed',
+    'mySpellsPlayedSynergy',
+    'oppSpellsPlayedSynergy',
+  ),
+  synergyCounter('combo', 'game', 'myCombo', 'oppCombo', 'myComboSynergy', 'oppComboSynergy'),
+  synergyCounter(
+    'otherClass',
+    'game',
+    'myOtherClass',
+    'oppOtherClass',
+    'myOtherClassSynergy',
+    'oppOtherClassSynergy',
+  ),
+  synergyCounter(
+    'shuffled',
+    'game',
+    'myShuffled',
+    'oppShuffled',
+    'myShuffledSynergy',
+    'oppShuffledSynergy',
+  ),
+  {
+    id: 'discovers',
+    tone: 'game',
+    oppUnavailable: true,
+    value: (c) => String(c.myDiscovers),
+    auto: (c, _s, x) => !x.bg && !!c.myDiscoversSynergy,
+  },
+  synergyCounter(
+    'heroAttacks',
+    'game',
+    'myHeroAttacks',
+    'oppHeroAttacks',
+    'myHeroAttacksSynergy',
+    'oppHeroAttacksSynergy',
+  ),
+  {
+    id: 'elementalStreak',
+    tone: 'tribe',
+    value: (c, s) => String(num(c, s, 'myElementalStreak', 'oppElementalStreak')),
+    // 与 overlayCounters.elementalStreakAuto 同口径：协同卡，或对手已连 ≥2 回合
+    auto: (c, s, x) =>
+      !x.bg &&
+      (flag(c, s, 'myElementalStreakSynergy', 'oppElementalStreakSynergy') ||
+        (s === 'opp' && num(c, s, 'myElementalStreak', 'oppElementalStreak') >= 2)),
+  },
+  synergyCounter(
+    'locationsUsed',
+    'game',
+    'myLocationsUsed',
+    'oppLocationsUsed',
+    'myLocationsUsedSynergy',
+    'oppLocationsUsedSynergy',
+  ),
+  synergyCounter(
+    'damageOnTurn',
+    'game',
+    'myDamageOnTurn',
+    'oppDamageOnTurn',
+    'myDamageOnTurnSynergy',
+    'oppDamageOnTurnSynergy',
+  ),
+  synergyCounter(
+    'dragonsSummoned',
+    'tribe',
+    'myDragonsSummoned',
+    'oppDragonsSummoned',
+    'myDragonsSummonedSynergy',
+    'oppDragonsSummonedSynergy',
+  ),
+  synergyCounter(
+    'piratesSummoned',
+    'tribe',
+    'myPiratesSummoned',
+    'oppPiratesSummoned',
+    'myPiratesSummonedSynergy',
+    'oppPiratesSummonedSynergy',
+  ),
+  synergyCounter(
+    'treants',
+    'tribe',
+    'myTreants',
+    'oppTreants',
+    'myTreantsSynergy',
+    'oppTreantsSynergy',
+  ),
+  synergyCounter(
+    'treantsDead',
+    'tribe',
+    'myTreantsDead',
+    'oppTreantsDead',
+    'myTreantsDeadSynergy',
+    'oppTreantsDeadSynergy',
+  ),
+  synergyCounter(
+    'earthenGolem',
+    'tribe',
+    'myEarthenGolems',
+    'oppEarthenGolems',
+    'myEarthenGolemsSynergy',
+    'oppEarthenGolemsSynergy',
+  ),
+  // 低噪声的卡牌专属死亡/打出：有数值即显示
+  cardCounter(
+    'volatileSkeleton',
+    'card',
+    'myVolatileSkeletons',
+    'oppVolatileSkeletons',
+    'myVolatileSkeletonsSynergy',
+    'oppVolatileSkeletonsSynergy',
+  ),
+  cardCounter(
+    'elwynnBoar',
+    'card',
+    'myElwynnBoars',
+    'oppElwynnBoars',
+    'myElwynnBoarsSynergy',
+    'oppElwynnBoarsSynergy',
+    (v) => `${v}/10`,
+  ),
+  cardCounter(
+    'chaoticTendril',
+    'card',
+    'myChaoticTendrils',
+    'oppChaoticTendrils',
+    'myChaoticTendrilsSynergy',
+    'oppChaoticTendrilsSynergy',
+  ),
+  {
+    id: 'ceaseless',
+    tone: 'card',
+    singleton: true,
+    // 与 overlayCounters.ceaselessLabel 同口径：当前费用 (事件数)
+    value: (c) => `${Math.max(0, CEASELESS_BASE_COST - Math.max(0, c.ceaseless))} (${c.ceaseless})`,
+    auto: (c, _s, x) => !x.bg && !!c.ceaselessSynergy,
+  },
+  {
+    id: 'dragonsInHand',
+    tone: 'tribe',
+    oppUnavailable: true,
+    value: (c) => String(c.myDragonsInHand),
+    auto: (c, _s, x) => !x.bg && !!c.myDragonsInHandSynergy,
+  },
+  synergyCounter(
+    'notInDeck',
+    'game',
+    'myNotInDeck',
+    'oppNotInDeck',
+    'myNotInDeckSynergy',
+    'oppNotInDeckSynergy',
+  ),
+  synergyCounter(
+    'overloadGame',
+    'resource',
+    'myOverloadGame',
+    'oppOverloadGame',
+    'myOverloadGameSynergy',
+    'oppOverloadGameSynergy',
+  ),
+  synergyCounter(
+    'spellMana',
+    'resource',
+    'mySpellMana',
+    'oppSpellMana',
+    'mySpellManaSynergy',
+    'oppSpellManaSynergy',
+    // 与 overlayCounters.nagaGiantCost 同口径：花费 → 纳迦巨人当前费用
+    (v) => `${v} → ${Math.max(0, NAGA_GIANT_BASE_COST - v)}`,
+  ),
+  synergyCounter(
+    'libramReduction',
+    'card',
+    'myLibramReduction',
+    'oppLibramReduction',
+    'myLibramReductionSynergy',
+    'oppLibramReductionSynergy',
+    (v) => `-${v}`,
+  ),
+];
+
+/** 计数徽章：色调点 + 标签 + 数值；悬停出解释文案（counterTip.*） */
+function counterBadge(spec: CounterSpec, value: string): HTMLElement {
+  const el = document.createElement('span');
+  el.className = `counter-badge tone-${spec.tone}`;
+  el.dataset.counter = spec.id;
+  const label = t(`counter.${spec.id}`);
+  const lab = document.createElement('span');
+  lab.className = 'counter-label';
+  lab.textContent = label;
+  const val = document.createElement('span');
+  val.className = 'counter-val';
+  val.textContent = value;
+  el.append(lab, val);
+  const tip = tOr(`counterTip.${spec.id}`, '');
+  el.title = tip ? `${label} · ${value}\n${tip}` : `${label} · ${value}`;
+  return el;
+}
+
 export function renderCounters(
   hostId: 'deck-counters' | 'opp-counters',
   side: 'mine' | 'opp',
@@ -616,189 +1159,24 @@ export function renderCounters(
   host.innerHTML = '';
   const c = liveState()?.counters;
   if (!c) return;
-
-  const fatigue = side === 'mine' ? c.myFatigue : c.oppFatigue;
-  const died = side === 'mine' ? c.myMinionsDied : c.oppMinionsDied;
-  const schools = side === 'mine' ? c.mySpellSchools : c.oppSpellSchools;
-  const deckLeft =
-    side === 'mine'
-      ? (liveState()?.deck?.totalRemaining ?? 99)
-      : (liveState()?.opp.deckCount ?? 99);
   const klass = side === 'mine' ? liveState()?.game.myClass : liveState()?.opp.klass;
-  const isDk = klass === 'DEATHKNIGHT';
-  const bg = String(liveState()?.game.gameType ?? '').startsWith('GT_BATTLEGROUNDS'); // 与 tracker.isBattlegroundsType 同口径
-  // 与 overlayCounters.fatigueAutoVisible 同口径：任一方疲劳>0 或牌库≤6
-  const showFatigue = c.myFatigue > 0 || c.oppFatigue > 0 || deckLeft <= 6;
-  if (counterVis('fatigue', side, showFatigue && (fatigue > 0 || deckLeft <= 6))) {
-    host.append(badge(`${t('counter.fatigue')} ${fatigue + 1}`)); // 下次伤害 = overlayCounters.fatigueNextDamage
-  }
-  const diedTurn =
-    side === 'mine' ? (c.myMinionsDiedThisTurn ?? 0) : (c.oppMinionsDiedThisTurn ?? 0);
-  if (counterVis('died', side, died > 0 || diedTurn > 0)) {
-    host.append(
-      badge(`${t('counter.died')} ${diedTurn > 0 ? `${died} (${diedTurn})` : String(died)}`),
-    );
-  }
-  const drawn = side === 'mine' ? c.myCardsDrawn : (c.oppCardsDrawn ?? 0);
-  const drawnTurn =
-    side === 'mine' ? (c.myCardsDrawnThisTurn ?? 0) : (c.oppCardsDrawnThisTurn ?? 0);
-  if (counterVis('drawn', side, drawn > 0 || drawnTurn > 0)) {
-    host.append(
-      badge(`${t('counter.drawn')} ${drawnTurn > 0 ? `${drawn} (${drawnTurn})` : String(drawn)}`),
-    );
-  }
-  const played = side === 'mine' ? c.myCardsPlayedThisTurn : (c.oppCardsPlayedThisTurn ?? 0);
-  // 与 overlayCounters.playedThisTurnVisible 同口径：结算画面不残留本回合出牌
-  if (counterVis('played', side, !!liveState()?.game.inGame && played > 0)) {
-    host.append(badge(`${t('counter.played')} ${played}`));
-  }
-  const atk = side === 'mine' ? (c.myBoardAtk ?? 0) : (c.oppBoardAtk ?? 0);
-  if (counterVis('atk', side, !!liveState()?.game.inGame && !bg && atk > 0)) {
-    host.append(badge(`${t('counter.atk')} ${atk}`));
-  }
-  const corpses = side === 'mine' ? (c.myCorpses ?? 0) : (c.oppCorpses ?? 0);
-  const spent = side === 'mine' ? (c.myCorpsesSpent ?? 0) : (c.oppCorpsesSpent ?? 0);
-  const corpsesSynergy = side === 'mine' ? !!c.myCorpsesSynergy : !!c.oppCorpsesSynergy;
-  if (counterVis('corpses', side, isDk || corpses > 0 || spent > 0 || corpsesSynergy)) {
-    host.append(badge(`${t('counter.corpses')} ${corpses}`));
-  }
-  if (counterVis('corpsesSpent', side, isDk || corpses > 0 || spent > 0 || corpsesSynergy)) {
-    host.append(badge(`${t('counter.corpsesSpent')} ${spent}`));
-  }
-  const excavate = side === 'mine' ? (c.myExcavate ?? 0) : (c.oppExcavate ?? 0);
-  const excavateSynergy = side === 'mine' ? !!c.myExcavateSynergy : !!c.oppExcavateSynergy;
-  if (counterVis('excavate', side, excavate > 0 || excavateSynergy)) {
-    host.append(badge(`${t('counter.excavate')} ${excavate}`));
-  }
-  const dragons = side === 'mine' ? (c.myDragonsPlayed ?? 0) : (c.oppDragonsPlayed ?? 0);
-  const dragonsSynergy = side === 'mine' ? !!c.myDragonsSynergy : !!c.oppDragonsSynergy;
-  if (counterVis('dragons', side, dragons > 0 || dragonsSynergy)) {
-    host.append(badge(`${t('counter.dragons')} ${dragons}`));
-  }
-  const maxRes = side === 'mine' ? (c.myMaxResources ?? 0) : (c.oppMaxResources ?? 0);
-  if (counterVis('maxResources', side, !!liveState()?.game.inGame && !bg && maxRes > 0)) {
-    host.append(badge(`${t('counter.maxResources')} ${maxRes}`));
-  }
-  if (
-    counterVis(
-      'schools',
-      side,
-      schools.length > 0 || !!(side === 'mine' ? c.mySchoolsSynergy : c.oppSchoolsSynergy),
-    )
-  ) {
-    const parts =
-      schools.length > 0
-        ? schools.map((s) => `${ui.tEnum('school', s.school)}×${s.count}`).join(' ')
-        : '0';
-    host.append(badge(`${t('counter.schools')} ${parts}`));
-  }
-  const owed = side === 'mine' ? (c.myOverloadOwed ?? 0) : (c.oppOverloadOwed ?? 0);
-  const locked = side === 'mine' ? (c.myOverloadLocked ?? 0) : (c.oppOverloadLocked ?? 0);
-  const overloadSynergy = side === 'mine' ? !!c.myOverloadSynergy : !!c.oppOverloadSynergy;
-  if (
-    counterVis('overload', side, owed > 0 || locked > 0 || overloadSynergy || klass === 'SHAMAN')
-  ) {
-    host.append(badge(`${t('counter.overload')} ${owed}${locked ? `/${locked}` : ''}`));
-  }
-  const spellsNow = side === 'mine' ? (c.mySpellsThisTurn ?? 0) : (c.oppSpellsThisTurn ?? 0);
-  const spellsLast = side === 'mine' ? (c.mySpellsLastTurn ?? 0) : (c.oppSpellsLastTurn ?? 0);
-  if (counterVis('spells', side, spellsNow > 0 || spellsLast > 0)) {
-    host.append(badge(`${t('counter.spells')} ${spellsNow}/${spellsLast}`));
-  }
-  const elNow = side === 'mine' ? (c.myElementalsThisTurn ?? 0) : (c.oppElementalsThisTurn ?? 0);
-  const elLast = side === 'mine' ? (c.myElementalsLastTurn ?? 0) : (c.oppElementalsLastTurn ?? 0);
-  const elSynergy = side === 'mine' ? !!c.myElementalsSynergy : !!c.oppElementalsSynergy;
-  if (counterVis('elementals', side, elNow > 0 || elLast > 0 || elSynergy)) {
-    host.append(badge(`${t('counter.elementals')} ${elNow}/${elLast}`));
-  }
-  const hpUsed = side === 'mine' ? (c.myHeroPower ?? 0) : (c.oppHeroPower ?? 0);
-  if (counterVis('heroPower', side, hpUsed > 0)) {
-    host.append(badge(`${t('counter.heroPower')} ${hpUsed}`));
-  }
-  const tribes = side === 'mine' ? (c.myTribes ?? []) : (c.oppTribes ?? []);
-  if (counterVis('menagerie', side, tribes.length >= 2)) {
-    host.append(
-      badge(`${t('counter.menagerie')} ${tribes.map((r) => ui.tEnum('race', r)).join(' ')}`),
-    );
-  }
-  const classPlayed = side === 'mine' ? (c.myClassPlayed ?? 0) : (c.oppClassPlayed ?? 0);
-  // 与 overlayCounters.classPlayedAutoVisible 同口径，现走 Auto/Always/Never
-  if (counterVis('classPlayed', side, !bg && classPlayed > 0)) {
-    host.append(badge(`${t('counter.classPlayed')} ${classPlayed}`));
-  }
-  const cthunAtk = side === 'mine' ? (c.myCthunAtk ?? 0) : (c.oppCthunAtk ?? 0);
-  const cthunHp = side === 'mine' ? (c.myCthunHp ?? 0) : (c.oppCthunHp ?? 0);
-  const cthunSynergy = side === 'mine' ? !!c.myCthunSynergy : !!c.oppCthunSynergy;
-  if (counterVis('cthun', side, !bg && (cthunAtk > 0 || cthunHp > 0 || cthunSynergy))) {
-    const atk = 6 + Math.max(0, cthunAtk); // overlayCounters.cthunBodyStats
-    const hp = 6 + Math.max(0, cthunHp);
-    host.append(badge(`${t('counter.cthun')} ${atk}/${hp}`));
-  }
-  const jade = side === 'mine' ? (c.myJade ?? 0) : (c.oppJade ?? 0);
-  const jadeSynergy = side === 'mine' ? !!c.myJadeSynergy : !!c.oppJadeSynergy;
-  if (counterVis('jade', side, !bg && (jade > 0 || jadeSynergy))) {
-    const n = Math.max(0, jade) + 1; // overlayCounters.nextJadeSize
-    host.append(badge(`${t('counter.jade')} ${n}/${n}`));
-  }
-  const galakrond = side === 'mine' ? (c.myGalakrond ?? 0) : (c.oppGalakrond ?? 0);
-  const galakrondSynergy = side === 'mine' ? !!c.myGalakrondSynergy : !!c.oppGalakrondSynergy;
-  if (counterVis('galakrond', side, !bg && (galakrond > 0 || galakrondSynergy))) {
-    host.append(badge(`${t('counter.galakrond')} ${galakrond}`));
-  }
-  const pieces = side === 'mine' ? (c.myCthunPieces ?? 0) : (c.oppCthunPieces ?? 0);
-  const shatteredSynergy =
-    side === 'mine' ? !!c.myCthunShatteredSynergy : !!c.oppCthunShatteredSynergy;
-  if (counterVis('cthunShattered', side, !bg && (pieces > 0 || shatteredSynergy))) {
-    host.append(badge(`${t('counter.cthunShattered')} ${pieces}/4`));
-  }
-  const pogo = side === 'mine' ? (c.myPogo ?? 0) : (c.oppPogo ?? 0);
-  const pogoSynergy = side === 'mine' ? !!c.myPogoSynergy : !!c.oppPogoSynergy;
-  if (counterVis('pogo', side, !bg && (pogo > 0 || pogoSynergy))) {
-    host.append(badge(`${t('counter.pogo')} ${pogo}`));
-  }
-  const watchPost = side === 'mine' ? (c.myWatchPost ?? 0) : (c.oppWatchPost ?? 0);
-  const watchPostSynergy = side === 'mine' ? !!c.myWatchPostSynergy : !!c.oppWatchPostSynergy;
-  if (counterVis('watchPost', side, !bg && (watchPost > 0 || watchPostSynergy))) {
-    host.append(badge(`${t('counter.watchPost')} ${watchPost}`));
-  }
-  const libram = side === 'mine' ? (c.myLibram ?? 0) : (c.oppLibram ?? 0);
-  const libramSynergy = side === 'mine' ? !!c.myLibramSynergy : !!c.oppLibramSynergy;
-  if (counterVis('libram', side, !bg && (libram > 0 || libramSynergy))) {
-    host.append(badge(`${t('counter.libram')} ${libram}`));
-  }
-  const relic = side === 'mine' ? (c.myRelic ?? 0) : (c.oppRelic ?? 0);
-  const relicSynergy = side === 'mine' ? !!c.myRelicSynergy : !!c.oppRelicSynergy;
-  if (counterVis('relic', side, !bg && (relic > 0 || relicSynergy))) {
-    host.append(badge(`${t('counter.relic')} ${relic}`));
-  }
-  const abyssal = side === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse;
-  // 与 overlayCounters.abyssalAutoVisible 同口径；缺 TAG_SCRIPT_DATA_NUM_1 整侧隐藏（含 Always）
-  if (abyssal != null && counterVis('abyssalCurse', side, !bg && abyssal > 0)) {
-    host.append(badge(`${t('counter.abyssalCurse')} ${abyssal}`));
-  }
-  const imbue = side === 'mine' ? (c.myImbue ?? 0) : (c.oppImbue ?? 0);
-  const imbueSynergy = side === 'mine' ? !!c.myImbueSynergy : !!c.oppImbueSynergy;
-  if (counterVis('imbue', side, !bg && (imbue > 0 || imbueSynergy))) {
-    host.append(badge(`${t('counter.imbue')} ${imbue}`));
-  }
-  const starship = side === 'mine' ? (c.myStarship ?? 0) : (c.oppStarship ?? 0);
-  const starshipSynergy = side === 'mine' ? !!c.myStarshipSynergy : !!c.oppStarshipSynergy;
-  if (counterVis('starship', side, !bg && (starship > 0 || starshipSynergy))) {
-    host.append(badge(`${t('counter.starship')} ${starship}`));
-  }
-  const secrets = side === 'mine' ? (c.mySecrets ?? 0) : (c.oppSecrets ?? 0);
-  const secretsSynergy = side === 'mine' ? !!c.mySecretsSynergy : !!c.oppSecretsSynergy;
-  if (counterVis('secrets', side, !bg && (secrets > 0 || secretsSynergy))) {
-    host.append(badge(`${t('counter.secrets')} ${secrets}`));
-  }
-  const holy = side === 'mine' ? (c.myHoly ?? 0) : (c.oppHoly ?? 0);
-  const holySynergy = side === 'mine' ? !!c.myHolySynergy : !!c.oppHolySynergy;
-  if (counterVis('holy', side, !bg && (holy > 0 || holySynergy))) {
-    host.append(badge(`${t('counter.holy')} ${holy}`));
-  }
-  const starshipPieces = side === 'mine' ? (c.myStarshipPieces ?? 0) : (c.oppStarshipPieces ?? 0);
-  if (counterVis('starshipPieces', side, !bg && (starshipPieces > 0 || starshipSynergy))) {
-    host.append(badge(`${t('counter.starshipPieces')} ${starshipPieces}`));
+  const ctx: CounterCtx = {
+    inGame: !!liveState()?.game.inGame,
+    // 与 tracker.isBattlegroundsType 同口径
+    bg: String(liveState()?.game.gameType ?? '').startsWith('GT_BATTLEGROUNDS'),
+    klass,
+    isDk: klass === 'DEATHKNIGHT',
+    deckLeft:
+      side === 'mine'
+        ? (liveState()?.deck?.totalRemaining ?? 99)
+        : (liveState()?.opp.deckCount ?? 99),
+  };
+  for (const spec of COUNTER_SPECS) {
+    if (side === 'opp' && (spec.oppUnavailable || spec.singleton)) continue;
+    const value = spec.value(c, side, ctx);
+    if (value == null) continue;
+    if (!counterVis(spec.id, side, spec.auto(c, side, ctx))) continue;
+    host.append(counterBadge(spec, value));
   }
 }
 

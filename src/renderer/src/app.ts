@@ -162,6 +162,29 @@ const COUNTER_MODE_IDS = [
   'secrets',
   'holy',
   'starshipPieces',
+  'spellsPlayed',
+  'combo',
+  'otherClass',
+  'shuffled',
+  'discovers',
+  'heroAttacks',
+  'elementalStreak',
+  'locationsUsed',
+  'damageOnTurn',
+  'dragonsSummoned',
+  'piratesSummoned',
+  'treants',
+  'treantsDead',
+  'earthenGolem',
+  'volatileSkeleton',
+  'elwynnBoar',
+  'chaoticTendril',
+  'ceaseless',
+  'dragonsInHand',
+  'notInDeck',
+  'overloadGame',
+  'spellMana',
+  'libramReduction',
 ] as const;
 
 /** 与 specialCounters.isSpecialCounterId 同口径（dataset 回读时收窄为已知计数器 id） */
@@ -204,7 +227,8 @@ function ensureCounterModesUi(): void {
     label.className = 'cm-label';
     label.dataset.counterLabel = id;
     const oppSel = visSelect(id, 'opp', 'auto');
-    if (id === 'drawn') oppSel.disabled = true;
+    // 对手侧日志不可得的计数器：发现次数 / 手牌龙数（与 overlayHud OPP_UNAVAILABLE 同表）
+    if (id === 'drawn' || id === 'discovers' || id === 'dragonsInHand') oppSel.disabled = true;
     host.append(label, visSelect(id, 'mine', 'auto'), oppSel);
   }
 }

@@ -111,6 +111,88 @@ function makeTracker(): Tracker {
       type: 'MINION',
       mechanics: ['STARSHIP'],
     },
+    // ---- 2026-09 扩充计数器夹具卡 ----
+    {
+      id: 'RLK_825',
+      dbfId: 90001,
+      name: '哮雷龙鹰',
+      cost: 4,
+      type: 'MINION',
+      cardClass: 'HUNTER',
+      races: ['BEAST'],
+    },
+    {
+      id: 'DS1_184',
+      dbfId: 90004,
+      name: '追踪术',
+      cost: 1,
+      type: 'SPELL',
+      cardClass: 'HUNTER',
+      mechanics: ['DISCOVER'],
+    },
+    {
+      id: 'WW_025',
+      dbfId: 90006,
+      name: '艾泽里特巨人',
+      cost: 8,
+      type: 'MINION',
+      races: ['ELEMENTAL'],
+    },
+    {
+      id: 'TST_PIRATE',
+      dbfId: 90007,
+      name: '测试海盗',
+      cost: 1,
+      type: 'MINION',
+      races: ['PIRATE'],
+    },
+    { id: 'EX1_158t', dbfId: 90008, name: '树人', cost: 2, type: 'MINION' },
+    { id: 'TTN_900t', dbfId: 90009, name: '土灵魔像', cost: 2, type: 'MINION' },
+    {
+      id: 'REV_845',
+      dbfId: 90010,
+      name: '不稳定的骷髅',
+      cost: 2,
+      type: 'MINION',
+      races: ['UNDEAD'],
+    },
+    { id: 'SW_075', dbfId: 90011, name: '艾尔文野猪', cost: 1, type: 'MINION', races: ['BEAST'] },
+    { id: 'YOG_514', dbfId: 90012, name: '混乱触须', cost: 1, type: 'MINION' },
+    {
+      id: 'BT_020',
+      dbfId: 90018,
+      name: '奥尔多侍从',
+      cost: 1,
+      type: 'MINION',
+      cardClass: 'PALADIN',
+    },
+    {
+      id: 'BT_026',
+      dbfId: 90019,
+      name: '奥尔多真理追寻者',
+      cost: 5,
+      type: 'MINION',
+      cardClass: 'PALADIN',
+    },
+    {
+      id: 'GDB_721',
+      dbfId: 90020,
+      name: '星际旅行者',
+      cost: 4,
+      type: 'MINION',
+      cardClass: 'PALADIN',
+    },
+    { id: 'REV_290', dbfId: 90021, name: '墓地', cost: 3, type: 'LOCATION' },
+    {
+      id: 'ETC_073',
+      dbfId: 90024,
+      name: '押韵狂人',
+      cost: 3,
+      type: 'MINION',
+      cardClass: 'ROGUE',
+      mechanics: ['COMBO', 'RUSH'],
+    },
+    { id: 'CS2_108', dbfId: 90025, name: '斩杀', cost: 2, type: 'SPELL', cardClass: 'WARRIOR' },
   ]);
   return new Tracker(db, () => defaultSettings('zh-CN'));
 }
@@ -990,4 +1072,394 @@ test('gameVM：佣兵模式标记 unsupportedMode', () => {
     false,
   );
   assert.equal(tracker.gameVM().unsupportedMode, 'mercenaries');
+});
+
+/* ====================== 2026-09 扩充计数器（合成夹具；待真机复验） ====================== */
+
+/** 我方 → 对手回合（沿用既有夹具写法） */
+function flipToOpp(turn: number): string[] {
+  return [
+    P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
+    P(`TAG_CHANGE Entity=GameEntity tag=TURN value=${turn}`),
+  ];
+}
+function flipToMe(turn: number): string[] {
+  return [
+    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    P(`TAG_CHANGE Entity=GameEntity tag=TURN value=${turn}`),
+  ];
+}
+/** 从手牌打出（PLAY 块） */
+function playFromHand(id: number, cardId: string, player: number, name = 'X'): string[] {
+  return [
+    P(
+      `BLOCK_START BlockType=PLAY Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=${player}] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
+    ),
+    P(
+      `TAG_CHANGE Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=${player}] tag=ZONE value=PLAY `,
+    ),
+    P('BLOCK_END'),
+  ];
+}
+function attackBlock(
+  attackerId: number,
+  attackerCard: string,
+  attackerPlayer: number,
+  targetId: number,
+  targetCard: string,
+  targetPlayer: number,
+  inner: string[] = [],
+): string[] {
+  return [
+    P(
+      `BLOCK_START BlockType=ATTACK Entity=[entityName=A id=${attackerId} zone=PLAY zonePos=0 cardId=${attackerCard} player=${attackerPlayer}] EffectCardId= EffectIndex=-1 Target=[entityName=T id=${targetId} zone=PLAY zonePos=0 cardId=${targetCard} player=${targetPlayer}] SubOption=-1`,
+    ),
+    P(`TAG_CHANGE Entity=GameEntity tag=PROPOSED_DEFENDER value=${targetId}`),
+    ...inner,
+    P('BLOCK_END'),
+  ];
+}
+
+test('counters(2026-09): 英雄攻击次数双方独立，随从攻击不计；对手打出哮雷龙鹰点亮协同', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...attackBlock(10, 'HERO_08', 1, 11, 'HERO_01', 2),
+      ...attackBlock(40, 'CS2_120', 1, 11, 'HERO_01', 2),
+      ...flipToOpp(2),
+      ...attackBlock(11, 'HERO_01', 2, 10, 'HERO_08', 1),
+      ...attackBlock(11, 'HERO_01', 2, 40, 'CS2_120', 1),
+    ],
+    false,
+  );
+  const c = tracker.countersVM()!;
+  assert.equal(c.myHeroAttacks, 1);
+  assert.equal(c.oppHeroAttacks, 2);
+  assert.ok(!c.oppHeroAttacksSynergy);
+  tracker.feedPower(
+    [
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=1 cardId= player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=0 cardId= player=2] CardID=RLK_825',
+      ),
+      P('    tag=ZONE value=PLAY'),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.oppHeroAttacksSynergy, true, '对手已打出哮雷龙鹰');
+  assert.ok(!tracker.countersVM()!.myHeroAttacksSynergy, '我方无卡组不点亮');
+});
+
+test('counters(2026-09): 己方回合内英雄受伤只记在该方自己的回合', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      // 我的回合：我方英雄打随从吃反伤 2；对方英雄同回合受 3 不算对方「己回合受伤」
+      ...attackBlock(10, 'HERO_08', 1, 41, 'CS2_121', 2, [
+        P('TAG_CHANGE Entity=10 tag=DAMAGE value=2'),
+        P('TAG_CHANGE Entity=41 tag=DAMAGE value=1'),
+      ]),
+      ...attackBlock(40, 'CS2_120', 1, 11, 'HERO_01', 2, [
+        P('TAG_CHANGE Entity=11 tag=DAMAGE value=3'),
+      ]),
+    ],
+    false,
+  );
+  let c = tracker.countersVM()!;
+  assert.equal(c.myDamageOnTurn, 2);
+  assert.equal(c.oppDamageOnTurn, 0);
+  tracker.feedPower(
+    [
+      ...flipToOpp(2),
+      // 对方回合：对方英雄再受 4（累计 7），我方英雄受 5（累计 7）
+      ...attackBlock(11, 'HERO_01', 2, 40, 'CS2_120', 1, [
+        P('TAG_CHANGE Entity=11 tag=DAMAGE value=7'),
+      ]),
+      ...attackBlock(41, 'CS2_121', 2, 10, 'HERO_08', 1, [
+        P('TAG_CHANGE Entity=10 tag=DAMAGE value=7'),
+      ]),
+    ],
+    false,
+  );
+  c = tracker.countersVM()!;
+  assert.equal(c.oppDamageOnTurn, 4, '对方回合内对方英雄受伤 4');
+  assert.equal(c.myDamageOnTurn, 2, '对方回合内我方受伤不计');
+});
+
+test('counters(2026-09): 洗入牌库计数（手牌回库 / 直接生成入库），调度换牌不计', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=DECK ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=1 cardId= player=2] tag=ZONE value=DECK ',
+      ),
+      ...fullEntity(60, 'CS2_023', 'DECK', 1, 'SPELL'),
+      // FULL_ENTITY 定义块要等下一行才结算
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM()!;
+  assert.equal(c.myShuffled, 2, '手牌回库 + 生成入库');
+  assert.equal(c.oppShuffled, 1);
+});
+
+test('counters(2026-09): 地标使用次数按冷却 0→>0 计，冷却递减不计', () => {
+  const tracker = makeTracker();
+  const loc = (v: number) =>
+    P(
+      `TAG_CHANGE Entity=[entityName=墓地 id=52 zone=PLAY zonePos=0 cardId=REV_290 player=1] tag=LOCATION_ACTION_COOLDOWN value=${v} `,
+    );
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(52, 'REV_290', 'HAND', 1, 'LOCATION'),
+      ...playFromHand(52, 'REV_290', 1, '墓地'),
+      loc(2),
+      loc(1),
+      loc(0),
+      loc(2),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myLocationsUsed, 2);
+  assert.equal(tracker.countersVM()!.oppLocationsUsed, 0);
+});
+
+test('counters(2026-09): 发现次数只计来源带 DISCOVER 的 EntityChoices', () => {
+  const tracker = makeTracker();
+  const choice = (id: number, sourceCard: string, sourceName: string) => [
+    L(
+      `GameState.DebugPrintEntityChoices() - id=${id} Player=Me#123 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1`,
+    ),
+    L(
+      `GameState.DebugPrintEntityChoices() -   Source=[entityName=${sourceName} id=50 zone=PLAY zonePos=0 cardId=${sourceCard} player=1]`,
+    ),
+    L(
+      'GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Fireball id=51 zone=SETASIDE zonePos=0 cardId=CS2_029 player=1]',
+    ),
+    L(`GameState.DebugPrintEntitiesChosen() - id=${id} Player=Me#123 EntitiesCount=1`),
+  ];
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...choice(3, 'DS1_184', 'Tracking'),
+      ...choice(4, 'CS2_029', 'Fireball'),
+      ...choice(5, 'DS1_184', 'Tracking'),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myDiscovers, 2, '火球术来源的三选不算发现');
+});
+
+test('counters(2026-09): 元素连续回合含本回合，断档归零', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(70, 'WW_025', 'HAND', 1, 'MINION'),
+      ...playFromHand(70, 'WW_025', 1),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myElementalStreak, 1, '本回合已打元素');
+  tracker.feedPower(flipToOpp(2), false);
+  assert.equal(tracker.countersVM()!.myElementalStreak, 1, '已完成 1 回合');
+  tracker.feedPower(
+    [
+      ...flipToMe(3),
+      ...fullEntity(71, 'WW_025', 'HAND', 1, 'MINION'),
+      ...playFromHand(71, 'WW_025', 1),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myElementalStreak, 2, '1 完成 + 本回合');
+  tracker.feedPower([...flipToOpp(4), ...flipToMe(5), ...flipToOpp(6)], false);
+  assert.equal(tracker.countersVM()!.myElementalStreak, 0, '第 5 回合没打元素 → 归零');
+  assert.equal(tracker.countersVM()!.oppElementalStreak, 0);
+});
+
+test('counters(2026-09): 进场按种族/衍生物计数（含召唤），阵亡计数走墓地', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(70, 'TST_DRAGON', 'PLAY', 1, 'MINION'),
+      ...fullEntity(71, 'TST_PIRATE', 'PLAY', 2, 'MINION'),
+      ...fullEntity(72, 'EX1_158t', 'PLAY', 1, 'MINION'),
+      ...fullEntity(73, 'TTN_900t', 'PLAY', 1, 'MINION'),
+      ...fullEntity(74, 'REV_845', 'PLAY', 1, 'MINION'),
+      ...fullEntity(75, 'SW_075', 'PLAY', 2, 'MINION'),
+      P(
+        'TAG_CHANGE Entity=[entityName=树人 id=72 zone=PLAY zonePos=1 cardId=EX1_158t player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=骷髅 id=74 zone=PLAY zonePos=1 cardId=REV_845 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=野猪 id=75 zone=PLAY zonePos=1 cardId=SW_075 player=2] tag=ZONE value=GRAVEYARD ',
+      ),
+    ],
+    false,
+  );
+  const c = tracker.countersVM()!;
+  assert.equal(c.myDragonsSummoned, 1);
+  assert.equal(c.myDragonsPlayed, 0, '无 PLAY 块的召唤不算打出');
+  assert.equal(c.oppPiratesSummoned, 1);
+  assert.equal(c.myTreants, 1);
+  assert.equal(c.myTreantsDead, 1);
+  assert.equal(c.myEarthenGolems, 1);
+  assert.equal(c.myVolatileSkeletons, 1);
+  assert.equal(c.oppElwynnBoars, 1);
+  assert.equal(c.myElwynnBoars, 0);
+});
+
+test('counters(2026-09): 法术法力取手牌 COST 标签，对手侧回退卡库费用；法术总数双方', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=COST value=2 ',
+      ),
+      ...playFromHand(20, 'CS2_029', 1, 'Fireball'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=1 cardId= player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=HAND zonePos=0 cardId= player=2] CardID=CS2_023',
+      ),
+      P('    tag=ZONE value=PLAY'),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM()!;
+  assert.equal(c.mySpellMana, 2, '减费后的 COST');
+  assert.equal(c.oppSpellMana, 3, '对手按卡库基础费');
+  assert.equal(c.mySpellsPlayed, 1);
+  assert.equal(c.oppSpellsPlayed, 1);
+  assert.equal(c.ceaseless, 2, '双方各打出 1 张');
+});
+
+test('counters(2026-09): 他职业牌与连击牌计数；本职业牌不算他职业', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(70, 'CS2_108', 'HAND', 1, 'SPELL'),
+      ...playFromHand(70, 'CS2_108', 1),
+      ...playFromHand(20, 'CS2_029', 1, 'Fireball'),
+      ...fullEntity(71, 'ETC_073', 'HAND', 1, 'MINION'),
+      ...playFromHand(71, 'ETC_073', 1),
+    ],
+    false,
+  );
+  const c = tracker.countersVM()!;
+  assert.equal(c.myOtherClass, 2, '斩杀（战士）+ 押韵狂人（潜行者）');
+  assert.equal(c.myCombo, 1);
+  assert.equal(c.oppOtherClass, 0);
+});
+
+test('counters(2026-09): 卡组外牌只计生成/获得的手牌，起手牌不计', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      // 起手牌 20 打出：不计
+      ...playFromHand(20, 'CS2_029', 1, 'Fireball'),
+      // 对局中生成入手再打出：计
+      ...fullEntity(60, 'CS2_023', 'HAND', 1, 'SPELL'),
+      ...playFromHand(60, 'CS2_023', 1),
+      // 对手：从牌库抽到的 31 打出不计（夹具里的起手 30 是合成的 CREATED→HAND，不用它）；
+      // 生成入手 61 打出计
+      ...fullEntity(31, '', 'DECK', 2, 'INVALID'),
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=31 zone=DECK zonePos=0 cardId= player=2] tag=ZONE value=HAND ',
+      ),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=31 zone=HAND zonePos=1 cardId= player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=31 zone=HAND zonePos=0 cardId= player=2] CardID=CS2_023',
+      ),
+      P('    tag=ZONE value=PLAY'),
+      P('BLOCK_END'),
+      ...fullEntity(61, '', 'HAND', 2, 'INVALID'),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=61 zone=HAND zonePos=1 cardId= player=2] EffectCardId= EffectIndex=-1 Target=0 SubOption=-1',
+      ),
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=61 zone=HAND zonePos=0 cardId= player=2] CardID=CS2_029',
+      ),
+      P('    tag=ZONE value=PLAY'),
+      P('BLOCK_END'),
+    ],
+    false,
+  );
+  const c = tracker.countersVM()!;
+  assert.equal(c.myNotInDeck, 1);
+  assert.equal(c.oppNotInDeck, 1);
+});
+
+test('counters(2026-09): OVERLOAD_THIS_GAME 玩家标签双方独立', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=Me#123 tag=OVERLOAD_THIS_GAME value=3'),
+      P('TAG_CHANGE Entity=3 tag=OVERLOAD_THIS_GAME value=2'),
+    ],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myOverloadGame, 3);
+  assert.equal(tracker.countersVM()!.oppOverloadGame, 2);
+});
+
+test('counters(2026-09): 圣契减费 = 侍从 1 + 真理追寻者 2 + 旅行者战吼 1 + 旅行者亡语 1；手牌龙数随离手归零', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(70, 'BT_020', 'HAND', 1, 'MINION'),
+      ...playFromHand(70, 'BT_020', 1),
+      ...fullEntity(71, 'BT_026', 'HAND', 1, 'MINION'),
+      ...playFromHand(71, 'BT_026', 1),
+      ...fullEntity(72, 'GDB_721', 'HAND', 1, 'MINION'),
+      ...playFromHand(72, 'GDB_721', 1),
+      ...fullEntity(80, 'TST_DRAGON', 'HAND', 1, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  let c = tracker.countersVM()!;
+  assert.equal(c.myLibramReduction, 4);
+  assert.equal(c.myDragonsInHand, 1);
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=W id=72 zone=PLAY zonePos=1 cardId=GDB_721 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      ...playFromHand(80, 'TST_DRAGON', 1),
+    ],
+    false,
+  );
+  c = tracker.countersVM()!;
+  assert.equal(c.myLibramReduction, 5, '旅行者亡语 +1');
+  assert.equal(c.myDragonsInHand, 0);
+  assert.equal(c.oppLibramReduction, 0);
+});
+
+test('counters(2026-09): 局外双 0 时 countersVM 仍为 null（空判定覆盖新字段）', () => {
+  const tracker = makeTracker();
+  assert.equal(tracker.countersVM(), null);
 });

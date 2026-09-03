@@ -220,7 +220,30 @@ type SpecialCounterId =
   | 'starship'
   | 'secrets'
   | 'holy'
-  | 'starshipPieces';
+  | 'starshipPieces'
+  | 'spellsPlayed'
+  | 'combo'
+  | 'otherClass'
+  | 'shuffled'
+  | 'discovers'
+  | 'heroAttacks'
+  | 'elementalStreak'
+  | 'locationsUsed'
+  | 'damageOnTurn'
+  | 'dragonsSummoned'
+  | 'piratesSummoned'
+  | 'treants'
+  | 'treantsDead'
+  | 'earthenGolem'
+  | 'volatileSkeleton'
+  | 'elwynnBoar'
+  | 'chaoticTendril'
+  | 'ceaseless'
+  | 'dragonsInHand'
+  | 'notInDeck'
+  | 'overloadGame'
+  | 'spellMana'
+  | 'libramReduction';
 type CounterSideModes = { mine: CounterVis; opp: CounterVis };
 type CounterModes = Record<SpecialCounterId, CounterSideModes>;
 
@@ -493,6 +516,116 @@ interface CountersVM {
   oppHolySynergy?: boolean;
   myStarshipPieces: number;
   oppStarshipPieces: number;
+  /* ---- 2026-09 扩充计数器（对标 Firestone；合成夹具验证，待真机复验）---- */
+  /** 本局法术总数 */
+  mySpellsPlayed: number;
+  oppSpellsPlayed: number;
+  mySpellsPlayedSynergy?: boolean;
+  oppSpellsPlayedSynergy?: boolean;
+  /** 本局连击牌 */
+  myCombo: number;
+  oppCombo: number;
+  myComboSynergy?: boolean;
+  oppComboSynergy?: boolean;
+  /** 本局他职业牌 */
+  myOtherClass: number;
+  oppOtherClass: number;
+  myOtherClassSynergy?: boolean;
+  oppOtherClassSynergy?: boolean;
+  /** 本局洗入牌库次数 */
+  myShuffled: number;
+  oppShuffled: number;
+  myShuffledSynergy?: boolean;
+  oppShuffledSynergy?: boolean;
+  /** 本局英雄攻击次数 */
+  myHeroAttacks: number;
+  oppHeroAttacks: number;
+  myHeroAttacksSynergy?: boolean;
+  oppHeroAttacksSynergy?: boolean;
+  /** 元素连续回合（含本回合） */
+  myElementalStreak: number;
+  oppElementalStreak: number;
+  myElementalStreakSynergy?: boolean;
+  oppElementalStreakSynergy?: boolean;
+  /** 本局地标使用次数 */
+  myLocationsUsed: number;
+  oppLocationsUsed: number;
+  myLocationsUsedSynergy?: boolean;
+  oppLocationsUsedSynergy?: boolean;
+  /** 己方回合内英雄受伤合计 */
+  myDamageOnTurn: number;
+  oppDamageOnTurn: number;
+  myDamageOnTurnSynergy?: boolean;
+  oppDamageOnTurnSynergy?: boolean;
+  /** 本局龙进场数 */
+  myDragonsSummoned: number;
+  oppDragonsSummoned: number;
+  myDragonsSummonedSynergy?: boolean;
+  oppDragonsSummonedSynergy?: boolean;
+  /** 本局海盗进场数 */
+  myPiratesSummoned: number;
+  oppPiratesSummoned: number;
+  myPiratesSummonedSynergy?: boolean;
+  oppPiratesSummonedSynergy?: boolean;
+  /** 本局树人进场数 */
+  myTreants: number;
+  oppTreants: number;
+  myTreantsSynergy?: boolean;
+  oppTreantsSynergy?: boolean;
+  /** 本局树人阵亡数 */
+  myTreantsDead: number;
+  oppTreantsDead: number;
+  myTreantsDeadSynergy?: boolean;
+  oppTreantsDeadSynergy?: boolean;
+  /** 本局土灵魔像进场数 */
+  myEarthenGolems: number;
+  oppEarthenGolems: number;
+  myEarthenGolemsSynergy?: boolean;
+  oppEarthenGolemsSynergy?: boolean;
+  /** 本局不稳定的骷髅阵亡数 */
+  myVolatileSkeletons: number;
+  oppVolatileSkeletons: number;
+  myVolatileSkeletonsSynergy?: boolean;
+  oppVolatileSkeletonsSynergy?: boolean;
+  /** 本局艾尔文野猪阵亡数 */
+  myElwynnBoars: number;
+  oppElwynnBoars: number;
+  myElwynnBoarsSynergy?: boolean;
+  oppElwynnBoarsSynergy?: boolean;
+  /** 本局混乱触须打出数 */
+  myChaoticTendrils: number;
+  oppChaoticTendrils: number;
+  myChaoticTendrilsSynergy?: boolean;
+  oppChaoticTendrilsSynergy?: boolean;
+  /** 本局打出的非起始卡组牌 */
+  myNotInDeck: number;
+  oppNotInDeck: number;
+  myNotInDeckSynergy?: boolean;
+  oppNotInDeckSynergy?: boolean;
+  /** 本局过载总量（OVERLOAD_THIS_GAME） */
+  myOverloadGame: number;
+  oppOverloadGame: number;
+  myOverloadGameSynergy?: boolean;
+  oppOverloadGameSynergy?: boolean;
+  /** 本局法术花费法力 */
+  mySpellMana: number;
+  oppSpellMana: number;
+  mySpellManaSynergy?: boolean;
+  oppSpellManaSynergy?: boolean;
+  /** 圣契减费合计 */
+  myLibramReduction: number;
+  oppLibramReduction: number;
+  myLibramReductionSynergy?: boolean;
+  oppLibramReductionSynergy?: boolean;
+  /** 我方发现次数（对手侧日志不可见） */
+  myDiscovers: number;
+  myDiscoversSynergy?: boolean;
+  /** 我方手牌中的龙（对手手牌身份多未知，不提供） */
+  myDragonsInHand: number;
+  myDragonsInHandSynergy?: boolean;
+  /** 无界空宇：双方抽/用/毁事件总数（单例，两侧同值） */
+  ceaseless: number;
+  ceaselessSynergy?: boolean;
   myMinionsDiedThisTurn: number;
   oppMinionsDiedThisTurn: number;
   myCardsDrawnThisTurn: number;

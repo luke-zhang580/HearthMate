@@ -986,6 +986,7 @@ export class PowerLogParser {
       case 'MAXRESOURCES':
       case 'OVERLOAD_OWED':
       case 'OVERLOAD_LOCKED':
+      case 'OVERLOAD_THIS_GAME':
       case 'NUM_TIMES_HERO_POWER_USED_THIS_GAME':
       case 'RESOURCES':
       case 'RESOURCES_USED':

@@ -43,6 +43,12 @@ import {
   bodyZoomFromMeasure,
   bodyZoomNeedsFix,
   OVERLAY_IGNORE_CLOSEST_SEL,
+  synergyOnlyAuto,
+  elementalStreakAuto,
+  ceaselessLabel,
+  nagaGiantCost,
+  overloadLabel,
+  OPP_UNAVAILABLE_COUNTERS,
   DEMO_SECRET_IDS,
   i18nEnumKey,
   i18nEnumValue,
@@ -661,4 +667,23 @@ test('counterHostNeedsRefit：增减或换行才重测，数字刷新不重测',
   assert.equal(counterHostNeedsRefit({ count: 2, height: 24 }, { count: 3, height: 24 }), true);
   assert.equal(counterHostNeedsRefit({ count: 2, height: 24 }, { count: 2, height: 48 }), true);
   assert.equal(counterHostNeedsRefit({ count: 2, height: 24 }, { count: 2, height: 24 }), false);
+});
+
+test('2026-09 扩充计数器 Auto 口径与徽章文案', () => {
+  assert.equal(synergyOnlyAuto(false, true), true);
+  assert.equal(synergyOnlyAuto(false, false), false);
+  assert.equal(synergyOnlyAuto(true, true), false, '战棋不显示');
+  assert.equal(elementalStreakAuto('mine', 5, false, false), false, '我方无协同不凭数值显示');
+  assert.equal(elementalStreakAuto('opp', 2, false, false), true, '对手连 2 回合即显示');
+  assert.equal(elementalStreakAuto('opp', 1, false, false), false);
+  assert.equal(elementalStreakAuto('opp', 3, true, true), false);
+  assert.equal(ceaselessLabel(0), '100 (0)');
+  assert.equal(ceaselessLabel(37), '63 (37)');
+  assert.equal(ceaselessLabel(140), '0 (140)');
+  assert.equal(nagaGiantCost(0), 20);
+  assert.equal(nagaGiantCost(7), 13);
+  assert.equal(nagaGiantCost(25), 0);
+  assert.equal(overloadLabel(2, 0), '2');
+  assert.equal(overloadLabel(2, 3), '2/3');
+  assert.deepEqual([...OPP_UNAVAILABLE_COUNTERS].sort(), ['discovers', 'dragonsInHand']);
 });

@@ -42,6 +42,40 @@ import {
   countPlayedWithMechanic,
   cthunPiecesCount,
   idsTouchCounter,
+  countPlayedWithType,
+  countPlayedOtherClass,
+  countDiedAgainst,
+  countHandWithRace,
+  libramReductionTotal,
+  elementalStreakDisplay,
+  ceaselessEvents,
+  sumCounts,
+  SPELLS_PLAYED_COUNTER_CARDS,
+  COMBO_COUNTER_CARDS,
+  OTHER_CLASS_COUNTER_CARDS,
+  SHUFFLED_COUNTER_CARDS,
+  DISCOVER_COUNTER_CARDS,
+  HERO_ATTACK_COUNTER_CARDS,
+  ELEMENTAL_STREAK_COUNTER_CARDS,
+  LOCATIONS_USED_COUNTER_CARDS,
+  DAMAGE_ON_TURN_COUNTER_CARDS,
+  DRAGONS_SUMMONED_COUNTER_CARDS,
+  PIRATES_SUMMONED_COUNTER_CARDS,
+  TREANT_COUNTER_CARDS,
+  TREANT_DEAD_COUNTER_CARDS,
+  TREANT_TOKEN_IDS,
+  EARTHEN_GOLEM_COUNTER_CARDS,
+  VOLATILE_SKELETON_IDS,
+  VOLATILE_SKELETON_COUNTER_CARDS,
+  ELWYNN_BOAR_IDS,
+  CHAOTIC_TENDRIL_IDS,
+  CHAOTIC_TENDRIL_COUNTER_CARDS,
+  CEASELESS_COUNTER_CARDS,
+  DRAGONS_IN_HAND_COUNTER_CARDS,
+  NOT_IN_DECK_COUNTER_CARDS,
+  OVERLOAD_GAME_COUNTER_CARDS,
+  SPELL_MANA_COUNTER_CARDS,
+  LIBRAM_REDUCTION_COUNTER_CARDS,
   PLAYER_COUNTER_TAGS,
   titanAbilitiesUsed,
   uniqueMinionRaces,
@@ -255,6 +289,29 @@ export class Tracker implements BgHost, CsHost {
     oppDragonsPlayed: number;
     myClassPlayed: number;
     oppClassPlayed: number;
+    myHeroAttacks: number;
+    oppHeroAttacks: number;
+    myDamageOnTurn: number;
+    oppDamageOnTurn: number;
+    myShuffled: number;
+    oppShuffled: number;
+    myLocationsUsed: number;
+    oppLocationsUsed: number;
+    myDiscovers: number;
+    myElementalStreak: number;
+    oppElementalStreak: number;
+    myDragonsSummoned: number;
+    oppDragonsSummoned: number;
+    myPiratesSummoned: number;
+    oppPiratesSummoned: number;
+    myTreants: number;
+    oppTreants: number;
+    myEarthenGolems: number;
+    oppEarthenGolems: number;
+    mySpellMana: number;
+    oppSpellMana: number;
+    myNotInDeckPlayed: number;
+    oppNotInDeckPlayed: number;
     oppEntries: Map<number, DeckEntry>;
     oppDeckImported: boolean;
     oppDeckOrigin: Map<number, string>;
@@ -414,6 +471,29 @@ export class Tracker implements BgHost, CsHost {
         oppDragonsPlayed: this.cs.oppDragonsPlayed,
         myClassPlayed: this.cs.myClassPlayed,
         oppClassPlayed: this.cs.oppClassPlayed,
+        myHeroAttacks: this.cs.myHeroAttacks,
+        oppHeroAttacks: this.cs.oppHeroAttacks,
+        myDamageOnTurn: this.cs.myDamageOnTurn,
+        oppDamageOnTurn: this.cs.oppDamageOnTurn,
+        myShuffled: this.cs.myShuffled,
+        oppShuffled: this.cs.oppShuffled,
+        myLocationsUsed: this.cs.myLocationsUsed,
+        oppLocationsUsed: this.cs.oppLocationsUsed,
+        myDiscovers: this.cs.myDiscovers,
+        myElementalStreak: this.cs.myElementalStreak,
+        oppElementalStreak: this.cs.oppElementalStreak,
+        myDragonsSummoned: this.cs.myDragonsSummoned,
+        oppDragonsSummoned: this.cs.oppDragonsSummoned,
+        myPiratesSummoned: this.cs.myPiratesSummoned,
+        oppPiratesSummoned: this.cs.oppPiratesSummoned,
+        myTreants: this.cs.myTreants,
+        oppTreants: this.cs.oppTreants,
+        myEarthenGolems: this.cs.myEarthenGolems,
+        oppEarthenGolems: this.cs.oppEarthenGolems,
+        mySpellMana: this.cs.mySpellMana,
+        oppSpellMana: this.cs.oppSpellMana,
+        myNotInDeckPlayed: this.cs.myNotInDeckPlayed,
+        oppNotInDeckPlayed: this.cs.oppNotInDeckPlayed,
         oppEntries: cloneOppEntries(this.cs.oppEntries),
         oppDeckImported: this.cs.oppDeckImported,
         oppDeckOrigin: new Map(this.cs.oppDeckOrigin),
@@ -731,6 +811,29 @@ export class Tracker implements BgHost, CsHost {
           this.cs.oppDragonsPlayed = reconnectHistory.oppDragonsPlayed;
           this.cs.myClassPlayed = reconnectHistory.myClassPlayed;
           this.cs.oppClassPlayed = reconnectHistory.oppClassPlayed;
+          this.cs.myHeroAttacks = reconnectHistory.myHeroAttacks;
+          this.cs.oppHeroAttacks = reconnectHistory.oppHeroAttacks;
+          this.cs.myDamageOnTurn = reconnectHistory.myDamageOnTurn;
+          this.cs.oppDamageOnTurn = reconnectHistory.oppDamageOnTurn;
+          this.cs.myShuffled = reconnectHistory.myShuffled;
+          this.cs.oppShuffled = reconnectHistory.oppShuffled;
+          this.cs.myLocationsUsed = reconnectHistory.myLocationsUsed;
+          this.cs.oppLocationsUsed = reconnectHistory.oppLocationsUsed;
+          this.cs.myDiscovers = reconnectHistory.myDiscovers;
+          this.cs.myElementalStreak = reconnectHistory.myElementalStreak;
+          this.cs.oppElementalStreak = reconnectHistory.oppElementalStreak;
+          this.cs.myDragonsSummoned = reconnectHistory.myDragonsSummoned;
+          this.cs.oppDragonsSummoned = reconnectHistory.oppDragonsSummoned;
+          this.cs.myPiratesSummoned = reconnectHistory.myPiratesSummoned;
+          this.cs.oppPiratesSummoned = reconnectHistory.oppPiratesSummoned;
+          this.cs.myTreants = reconnectHistory.myTreants;
+          this.cs.oppTreants = reconnectHistory.oppTreants;
+          this.cs.myEarthenGolems = reconnectHistory.myEarthenGolems;
+          this.cs.oppEarthenGolems = reconnectHistory.oppEarthenGolems;
+          this.cs.mySpellMana = reconnectHistory.mySpellMana;
+          this.cs.oppSpellMana = reconnectHistory.oppSpellMana;
+          this.cs.myNotInDeckPlayed = reconnectHistory.myNotInDeckPlayed;
+          this.cs.oppNotInDeckPlayed = reconnectHistory.oppNotInDeckPlayed;
           this.cs.oppEntries = cloneOppEntries(reconnectHistory.oppEntries);
           this.cs.oppDeckImported = reconnectHistory.oppDeckImported;
           this.cs.oppDeckOrigin = new Map(reconnectHistory.oppDeckOrigin);
@@ -846,11 +949,16 @@ export class Tracker implements BgHost, CsHost {
         // 回合切换清零"本回合出牌数"（END_MY_TURN 采样之后）
         if (flipped) {
           if (wasMyTurn) {
+            // 元素连击：刚结束的回合打过元素则连续回合 +1，否则归零（艾泽里特巨人 / 燃灯元素口径）
+            this.cs.myElementalStreak =
+              this.cs.myElementalsThisTurn > 0 ? this.cs.myElementalStreak + 1 : 0;
             this.cs.mySpellsLastTurn = this.cs.mySpellsThisTurn;
             this.cs.myElementalsLastTurn = this.cs.myElementalsThisTurn;
             this.cs.mySpellsThisTurn = 0;
             this.cs.myElementalsThisTurn = 0;
           } else {
+            this.cs.oppElementalStreak =
+              this.cs.oppElementalsThisTurn > 0 ? this.cs.oppElementalStreak + 1 : 0;
             this.cs.oppSpellsLastTurn = this.cs.oppSpellsThisTurn;
             this.cs.oppElementalsLastTurn = this.cs.oppElementalsThisTurn;
             this.cs.oppSpellsThisTurn = 0;
@@ -1215,6 +1323,45 @@ export class Tracker implements BgHost, CsHost {
       'STARSHIP',
       lookup,
     );
+
+    // ---- 2026-09 扩充（对标 Firestone；见 specialCounters 表注释）----
+    const myKlass = this.classOfPlayer(this.cs.myPlayerId);
+    const oppKlass = this.classOfPlayer(oppPid);
+    const mySpellsPlayed = countPlayedWithType(this.cs.myPlayed, 'SPELL', lookup);
+    const oppSpellsPlayed = countPlayedWithType(this.cs.oppPlayed, 'SPELL', lookup);
+    const myCombo = countPlayedWithMechanic(this.cs.myPlayed, 'COMBO', lookup);
+    const oppCombo = countPlayedWithMechanic(this.cs.oppPlayed, 'COMBO', lookup);
+    const myOtherClass = countPlayedOtherClass(this.cs.myPlayed, myKlass, lookup);
+    const oppOtherClass = countPlayedOtherClass(this.cs.oppPlayed, oppKlass, lookup);
+    const myElementalStreak = elementalStreakDisplay(
+      this.cs.myElementalStreak,
+      this.cs.myElementalsThisTurn,
+    );
+    const oppElementalStreak = elementalStreakDisplay(
+      this.cs.oppElementalStreak,
+      this.cs.oppElementalsThisTurn,
+    );
+    const myTreantsDead = countDiedAgainst(this.cs.myGrave.values(), TREANT_TOKEN_IDS);
+    const oppTreantsDead = countDiedAgainst(this.cs.oppGrave.values(), TREANT_TOKEN_IDS);
+    const myVolatileSkeletons = countDiedAgainst(this.cs.myGrave.values(), VOLATILE_SKELETON_IDS);
+    const oppVolatileSkeletons = countDiedAgainst(this.cs.oppGrave.values(), VOLATILE_SKELETON_IDS);
+    const myElwynnBoars = countDiedAgainst(this.cs.myGrave.values(), ELWYNN_BOAR_IDS);
+    const oppElwynnBoars = countDiedAgainst(this.cs.oppGrave.values(), ELWYNN_BOAR_IDS);
+    const myChaoticTendrils = countPlayedAgainst(this.cs.myPlayed, CHAOTIC_TENDRIL_IDS);
+    const oppChaoticTendrils = countPlayedAgainst(this.cs.oppPlayed, CHAOTIC_TENDRIL_IDS);
+    const ceaseless = ceaselessEvents({
+      myPlayed: sumCounts(this.cs.myPlayed),
+      oppPlayed: sumCounts(this.cs.oppPlayed),
+      myDrawn: this.cs.myCardsDrawn,
+      oppDrawn: this.cs.oppCardsDrawn,
+      myDied: this.cs.myMinionsDied,
+      oppDied: this.cs.oppMinionsDied,
+    });
+    const myDragonsInHand = countHandWithRace(this.cs.myHand.values(), 'DRAGON', lookup);
+    const myOverloadGame = this.cs.overloadThisGame.get(this.cs.myPlayerId) ?? 0;
+    const oppOverloadGame = this.cs.overloadThisGame.get(oppPid) ?? 0;
+    const myLibramReduction = libramReductionTotal(this.cs.myPlayed, this.cs.myGrave.values());
+    const oppLibramReduction = libramReductionTotal(this.cs.oppPlayed, this.cs.oppGrave.values());
     const empty =
       myFatigue === 0 &&
       oppFatigue === 0 &&
@@ -1289,7 +1436,50 @@ export class Tracker implements BgHost, CsHost {
       myHoly === 0 &&
       oppHoly === 0 &&
       myStarshipPieces === 0 &&
-      oppStarshipPieces === 0;
+      oppStarshipPieces === 0 &&
+      mySpellsPlayed === 0 &&
+      oppSpellsPlayed === 0 &&
+      myCombo === 0 &&
+      oppCombo === 0 &&
+      myOtherClass === 0 &&
+      oppOtherClass === 0 &&
+      this.cs.myShuffled === 0 &&
+      this.cs.oppShuffled === 0 &&
+      this.cs.myDiscovers === 0 &&
+      this.cs.myHeroAttacks === 0 &&
+      this.cs.oppHeroAttacks === 0 &&
+      myElementalStreak === 0 &&
+      oppElementalStreak === 0 &&
+      this.cs.myLocationsUsed === 0 &&
+      this.cs.oppLocationsUsed === 0 &&
+      this.cs.myDamageOnTurn === 0 &&
+      this.cs.oppDamageOnTurn === 0 &&
+      this.cs.myDragonsSummoned === 0 &&
+      this.cs.oppDragonsSummoned === 0 &&
+      this.cs.myPiratesSummoned === 0 &&
+      this.cs.oppPiratesSummoned === 0 &&
+      this.cs.myTreants === 0 &&
+      this.cs.oppTreants === 0 &&
+      myTreantsDead === 0 &&
+      oppTreantsDead === 0 &&
+      this.cs.myEarthenGolems === 0 &&
+      this.cs.oppEarthenGolems === 0 &&
+      myVolatileSkeletons === 0 &&
+      oppVolatileSkeletons === 0 &&
+      myElwynnBoars === 0 &&
+      oppElwynnBoars === 0 &&
+      myChaoticTendrils === 0 &&
+      oppChaoticTendrils === 0 &&
+      ceaseless === 0 &&
+      myDragonsInHand === 0 &&
+      this.cs.myNotInDeckPlayed === 0 &&
+      this.cs.oppNotInDeckPlayed === 0 &&
+      myOverloadGame === 0 &&
+      oppOverloadGame === 0 &&
+      this.cs.mySpellMana === 0 &&
+      this.cs.oppSpellMana === 0 &&
+      myLibramReduction === 0 &&
+      oppLibramReduction === 0;
     if (!this.cs.game.inGame && empty) return null;
     return {
       myFatigue,
@@ -1410,6 +1600,94 @@ export class Tracker implements BgHost, CsHost {
       oppSecretsSynergy: this.oppTouchesMechanic('SECRET'),
       myHolySynergy: this.deckTouchesSpellSchool('HOLY'),
       oppHolySynergy: this.oppTouchesSpellSchool('HOLY'),
+      mySpellsPlayed: mySpellsPlayed,
+      oppSpellsPlayed: oppSpellsPlayed,
+      mySpellsPlayedSynergy: this.deckTouchesCounter(SPELLS_PLAYED_COUNTER_CARDS),
+      oppSpellsPlayedSynergy: this.oppTouchesCounter(SPELLS_PLAYED_COUNTER_CARDS),
+      myCombo: myCombo,
+      oppCombo: oppCombo,
+      myComboSynergy: this.deckTouchesCounter(COMBO_COUNTER_CARDS),
+      oppComboSynergy: this.oppTouchesCounter(COMBO_COUNTER_CARDS),
+      myOtherClass: myOtherClass,
+      oppOtherClass: oppOtherClass,
+      myOtherClassSynergy: this.deckTouchesCounter(OTHER_CLASS_COUNTER_CARDS),
+      oppOtherClassSynergy: this.oppTouchesCounter(OTHER_CLASS_COUNTER_CARDS),
+      myShuffled: this.cs.myShuffled,
+      oppShuffled: this.cs.oppShuffled,
+      myShuffledSynergy: this.deckTouchesCounter(SHUFFLED_COUNTER_CARDS),
+      oppShuffledSynergy: this.oppTouchesCounter(SHUFFLED_COUNTER_CARDS),
+      myHeroAttacks: this.cs.myHeroAttacks,
+      oppHeroAttacks: this.cs.oppHeroAttacks,
+      myHeroAttacksSynergy: this.deckTouchesCounter(HERO_ATTACK_COUNTER_CARDS),
+      oppHeroAttacksSynergy: this.oppTouchesCounter(HERO_ATTACK_COUNTER_CARDS),
+      myElementalStreak: myElementalStreak,
+      oppElementalStreak: oppElementalStreak,
+      myElementalStreakSynergy: this.deckTouchesCounter(ELEMENTAL_STREAK_COUNTER_CARDS),
+      oppElementalStreakSynergy: this.oppTouchesCounter(ELEMENTAL_STREAK_COUNTER_CARDS),
+      myLocationsUsed: this.cs.myLocationsUsed,
+      oppLocationsUsed: this.cs.oppLocationsUsed,
+      myLocationsUsedSynergy: this.deckTouchesCounter(LOCATIONS_USED_COUNTER_CARDS),
+      oppLocationsUsedSynergy: this.oppTouchesCounter(LOCATIONS_USED_COUNTER_CARDS),
+      myDamageOnTurn: this.cs.myDamageOnTurn,
+      oppDamageOnTurn: this.cs.oppDamageOnTurn,
+      myDamageOnTurnSynergy: this.deckTouchesCounter(DAMAGE_ON_TURN_COUNTER_CARDS),
+      oppDamageOnTurnSynergy: this.oppTouchesCounter(DAMAGE_ON_TURN_COUNTER_CARDS),
+      myDragonsSummoned: this.cs.myDragonsSummoned,
+      oppDragonsSummoned: this.cs.oppDragonsSummoned,
+      myDragonsSummonedSynergy: this.deckTouchesCounter(DRAGONS_SUMMONED_COUNTER_CARDS),
+      oppDragonsSummonedSynergy: this.oppTouchesCounter(DRAGONS_SUMMONED_COUNTER_CARDS),
+      myPiratesSummoned: this.cs.myPiratesSummoned,
+      oppPiratesSummoned: this.cs.oppPiratesSummoned,
+      myPiratesSummonedSynergy: this.deckTouchesCounter(PIRATES_SUMMONED_COUNTER_CARDS),
+      oppPiratesSummonedSynergy: this.oppTouchesCounter(PIRATES_SUMMONED_COUNTER_CARDS),
+      myTreants: this.cs.myTreants,
+      oppTreants: this.cs.oppTreants,
+      myTreantsSynergy: this.deckTouchesCounter(TREANT_COUNTER_CARDS),
+      oppTreantsSynergy: this.oppTouchesCounter(TREANT_COUNTER_CARDS),
+      myTreantsDead: myTreantsDead,
+      oppTreantsDead: oppTreantsDead,
+      myTreantsDeadSynergy: this.deckTouchesCounter(TREANT_DEAD_COUNTER_CARDS),
+      oppTreantsDeadSynergy: this.oppTouchesCounter(TREANT_DEAD_COUNTER_CARDS),
+      myEarthenGolems: this.cs.myEarthenGolems,
+      oppEarthenGolems: this.cs.oppEarthenGolems,
+      myEarthenGolemsSynergy: this.deckTouchesCounter(EARTHEN_GOLEM_COUNTER_CARDS),
+      oppEarthenGolemsSynergy: this.oppTouchesCounter(EARTHEN_GOLEM_COUNTER_CARDS),
+      myVolatileSkeletons: myVolatileSkeletons,
+      oppVolatileSkeletons: oppVolatileSkeletons,
+      myVolatileSkeletonsSynergy: this.deckTouchesCounter(VOLATILE_SKELETON_COUNTER_CARDS),
+      oppVolatileSkeletonsSynergy: this.oppTouchesCounter(VOLATILE_SKELETON_COUNTER_CARDS),
+      myElwynnBoars: myElwynnBoars,
+      oppElwynnBoars: oppElwynnBoars,
+      myElwynnBoarsSynergy: this.deckTouchesCounter(ELWYNN_BOAR_IDS),
+      oppElwynnBoarsSynergy: this.oppTouchesCounter(ELWYNN_BOAR_IDS),
+      myChaoticTendrils: myChaoticTendrils,
+      oppChaoticTendrils: oppChaoticTendrils,
+      myChaoticTendrilsSynergy: this.deckTouchesCounter(CHAOTIC_TENDRIL_COUNTER_CARDS),
+      oppChaoticTendrilsSynergy: this.oppTouchesCounter(CHAOTIC_TENDRIL_COUNTER_CARDS),
+      myNotInDeck: this.cs.myNotInDeckPlayed,
+      oppNotInDeck: this.cs.oppNotInDeckPlayed,
+      myNotInDeckSynergy: this.deckTouchesCounter(NOT_IN_DECK_COUNTER_CARDS),
+      oppNotInDeckSynergy: this.oppTouchesCounter(NOT_IN_DECK_COUNTER_CARDS),
+      myOverloadGame: myOverloadGame,
+      oppOverloadGame: oppOverloadGame,
+      myOverloadGameSynergy: this.deckTouchesCounter(OVERLOAD_GAME_COUNTER_CARDS),
+      oppOverloadGameSynergy: this.oppTouchesCounter(OVERLOAD_GAME_COUNTER_CARDS),
+      mySpellMana: this.cs.mySpellMana,
+      oppSpellMana: this.cs.oppSpellMana,
+      mySpellManaSynergy: this.deckTouchesCounter(SPELL_MANA_COUNTER_CARDS),
+      oppSpellManaSynergy: this.oppTouchesCounter(SPELL_MANA_COUNTER_CARDS),
+      myLibramReduction: myLibramReduction,
+      oppLibramReduction: oppLibramReduction,
+      myLibramReductionSynergy: this.deckTouchesCounter(LIBRAM_REDUCTION_COUNTER_CARDS),
+      oppLibramReductionSynergy: this.oppTouchesCounter(LIBRAM_REDUCTION_COUNTER_CARDS),
+      myDiscovers: this.cs.myDiscovers,
+      myDiscoversSynergy: this.deckTouchesCounter(DISCOVER_COUNTER_CARDS),
+      myDragonsInHand,
+      myDragonsInHandSynergy: this.deckTouchesCounter(DRAGONS_IN_HAND_COUNTER_CARDS),
+      ceaseless,
+      ceaselessSynergy:
+        this.deckTouchesCounter(CEASELESS_COUNTER_CARDS) ||
+        this.oppTouchesCounter(CEASELESS_COUNTER_CARDS),
     };
   }
 

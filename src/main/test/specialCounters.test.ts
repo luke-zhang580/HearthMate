@@ -40,11 +40,24 @@ import {
   cardHasMechanic,
   cardIsElemental,
   uniqueMinionRaces,
+  countPlayedWithType,
+  countPlayedOtherClass,
+  countDiedAgainst,
+  countHandWithRace,
+  libramReductionTotal,
+  elementalStreakDisplay,
+  ceaselessEvents,
+  ceaselessCost,
+  sumCounts,
+  TREANT_TOKEN_IDS,
+  LIBRAM_REDUCTION_COUNTER_CARDS,
+  SPELLS_PLAYED_COUNTER_CARDS,
+  HERO_ATTACK_COUNTER_CARDS,
 } from '../hs/specialCounters';
 
-test('defaultCounterModes: 31 项双方均为 auto', () => {
+test('defaultCounterModes: 54 项双方均为 auto', () => {
   const modes = defaultCounterModes();
-  assert.equal(SPECIAL_COUNTER_IDS.length, 31);
+  assert.equal(SPECIAL_COUNTER_IDS.length, 54);
   assert.ok(SPECIAL_COUNTER_IDS.includes('classPlayed'));
   assert.ok(SPECIAL_COUNTER_IDS.includes('cthun'));
   assert.ok(SPECIAL_COUNTER_IDS.includes('jade'));
@@ -225,6 +238,118 @@ test('SPECIAL_COUNTER_IDS 与设置页 / overlay counterVis 同表', () => {
   const uiIds = [...block[1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.deepEqual(uiIds, [...SPECIAL_COUNTER_IDS]);
   for (const id of SPECIAL_COUNTER_IDS) {
-    assert.match(overlay, new RegExp(`counterVis\\(\\s*'${id}'`));
+    // 徽章表驱动后每个 id 以 `id: 'x'` 字面量或 cardCounter('x')/synergyCounter('x') 工厂登记（旧式 counterVis('x') 直调同样接受）
+    assert.match(overlay, new RegExp(`(?:counterVis\\(\\s*|\\bid:\\s*|Counter\\(\\s*)'${id}'`));
   }
+});
+
+test('2026-09 扩充：新计数器 id 入表，OVERLOAD_THIS_GAME 标签映射', () => {
+  for (const id of [
+    'spellsPlayed',
+    'combo',
+    'otherClass',
+    'shuffled',
+    'discovers',
+    'heroAttacks',
+    'elementalStreak',
+    'locationsUsed',
+    'damageOnTurn',
+    'dragonsSummoned',
+    'piratesSummoned',
+    'treants',
+    'treantsDead',
+    'earthenGolem',
+    'volatileSkeleton',
+    'elwynnBoar',
+    'chaoticTendril',
+    'ceaseless',
+    'dragonsInHand',
+    'notInDeck',
+    'overloadGame',
+    'spellMana',
+    'libramReduction',
+  ] as const) {
+    assert.ok(SPECIAL_COUNTER_IDS.includes(id), id);
+  }
+  assert.equal(PLAYER_COUNTER_TAGS.OVERLOAD_THIS_GAME, 'overloadGame');
+  assert.ok(TREANT_TOKEN_IDS.has('EX1_158t') && TREANT_TOKEN_IDS.has('TTN_950t2'));
+  assert.ok(
+    LIBRAM_REDUCTION_COUNTER_CARDS.has('BT_020') && LIBRAM_REDUCTION_COUNTER_CARDS.has('BT_025'),
+  );
+  assert.ok(SPELLS_PLAYED_COUNTER_CARDS.has('OG_134') && HERO_ATTACK_COUNTER_CARDS.has('RLK_825'));
+});
+
+test('2026-09 扩充：计数助手函数', () => {
+  const db: Record<
+    string,
+    { type?: string; cardClass?: string; classes?: string[]; races?: string[] }
+  > = {
+    FIRE: { type: 'SPELL', cardClass: 'MAGE' },
+    EXEC: { type: 'SPELL', cardClass: 'WARRIOR' },
+    NEUT: { type: 'MINION', cardClass: 'NEUTRAL' },
+    DUAL: { type: 'MINION', cardClass: 'MAGE', classes: ['MAGE', 'ROGUE'] },
+    ROGUE_ONLY: { type: 'MINION', classes: ['ROGUE'] },
+    DRAGON: { type: 'MINION', races: ['DRAGON'] },
+  };
+  const lookup = (id: string) => db[id.replace(/^CORE_/, '')];
+  const played = new Map([
+    ['FIRE', 2],
+    ['CORE_EXEC', 1],
+    ['NEUT', 3],
+    ['DUAL', 1],
+    ['ROGUE_ONLY', 1],
+  ]);
+  assert.equal(countPlayedWithType(played, 'SPELL', lookup), 3);
+  assert.equal(countPlayedWithType(['FIRE', 'NEUT'], 'MINION', lookup), 1);
+  assert.equal(
+    countPlayedOtherClass(played, 'MAGE', lookup),
+    2,
+    '斩杀 + 纯潜行者；中立与含本职业的双职业不计',
+  );
+  assert.equal(countPlayedOtherClass(played, undefined, lookup), 0, '本方职业未知不下结论');
+  assert.equal(countPlayedOtherClass(['ROGUE_ONLY', 'NEUT'], 'ROGUE', lookup), 0);
+
+  const grave = [
+    { cardId: 'CORE_REV_845', count: 2, kind: 'died' },
+    { cardId: 'REV_845', count: 1, kind: 'discarded' },
+    { cardId: 'SW_075', count: 3, kind: 'died' },
+  ];
+  assert.equal(countDiedAgainst(grave, new Set(['REV_845'])), 2, '只计 died，CORE_ 归一');
+  assert.equal(countDiedAgainst(grave, new Set(['SW_075'])), 3);
+
+  assert.equal(countHandWithRace(['DRAGON', undefined, 'NEUT', 'DRAGON'], 'DRAGON', lookup), 2);
+
+  assert.equal(
+    libramReductionTotal(
+      new Map([
+        ['BT_020', 2],
+        ['CORE_BT_026', 1],
+        ['GDB_721', 1],
+        ['FIRE', 5],
+      ]),
+      [
+        { cardId: 'GDB_721', count: 1, kind: 'died' },
+        { cardId: 'GDB_726', count: 1, kind: 'discarded' },
+      ],
+    ),
+    2 + 2 + 1 + 1,
+  );
+  assert.equal(elementalStreakDisplay(2, 0), 2);
+  assert.equal(elementalStreakDisplay(2, 1), 3);
+  assert.equal(elementalStreakDisplay(-1, 0), 0);
+  assert.equal(
+    ceaselessEvents({ myPlayed: 3, oppPlayed: 2, myDrawn: 4, oppDrawn: 1, myDied: 2, oppDied: 0 }),
+    12,
+  );
+  assert.equal(ceaselessCost(12), 88);
+  assert.equal(ceaselessCost(150), 0);
+  assert.equal(
+    sumCounts(
+      new Map([
+        ['a', 2],
+        ['b', 3],
+      ]),
+    ),
+    5,
+  );
 });

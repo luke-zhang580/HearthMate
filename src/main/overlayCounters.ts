@@ -1400,3 +1400,46 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
 /** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件 */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
   '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip';
+
+/* ---- 2026-09 扩充计数器的 Auto 口径（renderer overlayHud COUNTER_SPECS 同口径）---- */
+
+/** 只有协同卡（卡组 / 对手已打出或导入）才自动显示（Firestone `cards` 门控） */
+export function synergyOnlyAuto(bg: boolean, synergy: boolean): boolean {
+  return !bg && synergy;
+}
+
+/** 元素连击：协同卡，或对手侧已连续 ≥2 回合（Firestone opponent 口径） */
+export function elementalStreakAuto(
+  side: 'mine' | 'opp',
+  streak: number,
+  synergy: boolean,
+  bg: boolean,
+): boolean {
+  return !bg && (synergy || (side === 'opp' && streak >= 2));
+}
+
+export const CEASELESS_BASE_COST = 100;
+
+/** 无界空宇徽章：当前费用 (事件数) */
+export function ceaselessLabel(events: number): string {
+  const n = Math.max(0, Math.floor(events));
+  return `${Math.max(0, CEASELESS_BASE_COST - n)} (${n})`;
+}
+
+export const NAGA_GIANT_BASE_COST = 20;
+
+/** 纳迦巨人当前费用 = max(0, 20 − 法术花费法力) */
+export function nagaGiantCost(spellMana: number): number {
+  return Math.max(0, NAGA_GIANT_BASE_COST - Math.max(0, Math.floor(spellMana)));
+}
+
+/** 过载徽章：欠费/锁定（锁定为 0 不显示） */
+export function overloadLabel(owed: number, locked: number): string {
+  return `${owed}${locked ? `/${locked}` : ''}`;
+}
+
+/** 对手侧日志不可得的计数器（发现次数 / 手牌龙数）：设置页禁用 + 悬浮层不渲染 */
+export const OPP_UNAVAILABLE_COUNTERS: ReadonlySet<string> = new Set([
+  'discovers',
+  'dragonsInHand',
+]);

@@ -101,6 +101,42 @@ export interface ConstructedSession {
   oppDragonsPlayed: number;
   myClassPlayed: number;
   oppClassPlayed: number;
+  /** 本局英雄攻击次数（ATTACK 块攻击者为英雄；Shockspitter） */
+  myHeroAttacks: number;
+  oppHeroAttacks: number;
+  /** 本局在己方回合内英雄受到的伤害合计（DAMAGE 增量口径；Party Planner Vona） */
+  myDamageOnTurn: number;
+  oppDamageOnTurn: number;
+  /** 本局洗入牌库的牌数（非 DECK 区 → DECK，排除开局发牌） */
+  myShuffled: number;
+  oppShuffled: number;
+  /** 本局地标使用次数（LOCATION_ACTION_COOLDOWN 0→>0 转换） */
+  myLocationsUsed: number;
+  oppLocationsUsed: number;
+  /** 本局我方发现次数（EntityChoices 来源卡带 DISCOVER；对手侧日志不可见） */
+  myDiscovers: number;
+  /** 已完成回合中连续打出元素的回合数（当前回合另由 *ElementalsThisTurn 判定） */
+  myElementalStreak: number;
+  oppElementalStreak: number;
+  /** 本局进场随从按种族/衍生物计数（含召唤，非仅打出） */
+  myDragonsSummoned: number;
+  oppDragonsSummoned: number;
+  myPiratesSummoned: number;
+  oppPiratesSummoned: number;
+  myTreants: number;
+  oppTreants: number;
+  myEarthenGolems: number;
+  oppEarthenGolems: number;
+  /** 本局打出法术实际花费法力合计（手牌 COST 标签优先，缺省卡库费用；纳迦巨人） */
+  mySpellMana: number;
+  oppSpellMana: number;
+  /** 本局打出的非起始卡组牌（我方：离手时 myHandGained 命中；对手：手牌来源 created/带创建者） */
+  myNotInDeckPlayed: number;
+  oppNotInDeckPlayed: number;
+  /** 玩家标签 OVERLOAD_THIS_GAME */
+  overloadThisGame: Map<number, number>;
+  /** 我方手牌实体的创建者卡牌 id（CREATOR / CREATOR_DBID；离手即删） */
+  myHandCreator: Map<number, string>;
   corpses: Map<number, number>;
   corpsesSpent: Map<number, number>;
   excavateTier: Map<number, number>;
@@ -293,6 +329,31 @@ export function emptyConstructedSession(): ConstructedSession {
     oppDragonsPlayed: 0,
     myClassPlayed: 0,
     oppClassPlayed: 0,
+    myHeroAttacks: 0,
+    oppHeroAttacks: 0,
+    myDamageOnTurn: 0,
+    oppDamageOnTurn: 0,
+    myShuffled: 0,
+    oppShuffled: 0,
+    myLocationsUsed: 0,
+    oppLocationsUsed: 0,
+    myDiscovers: 0,
+    myElementalStreak: 0,
+    oppElementalStreak: 0,
+    myDragonsSummoned: 0,
+    oppDragonsSummoned: 0,
+    myPiratesSummoned: 0,
+    oppPiratesSummoned: 0,
+    myTreants: 0,
+    oppTreants: 0,
+    myEarthenGolems: 0,
+    oppEarthenGolems: 0,
+    mySpellMana: 0,
+    oppSpellMana: 0,
+    myNotInDeckPlayed: 0,
+    oppNotInDeckPlayed: 0,
+    overloadThisGame: new Map(),
+    myHandCreator: new Map(),
     corpses: new Map(),
     corpsesSpent: new Map(),
     excavateTier: new Map(),
