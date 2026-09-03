@@ -6,6 +6,36 @@ import { currentState as liveState } from './shared/context.js';
 import { t, fmt, tOr } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
 import { bgRound } from './overlayMath.js';
+import {
+  bgCombatSignature as sharedBgCombatSignature,
+  bgHeroEffectiveHealth,
+  bgHeroMine as sharedBgHeroMine,
+  bgHeroOpp as sharedBgHeroOpp,
+  bgShopCompletesTriple,
+  bgTierFromHeroes,
+  pickOppCombatBoard as sharedPickOppCombatBoard,
+} from '../../shared/overlay.js';
+import { tribesForDisplay } from '../../shared/bgTribes.js';
+
+/* 下面四个是对 src/shared/overlay.ts 泛型实现的 BgVM 适配（只传英雄数组 / 拆 opts），无独立逻辑。 */
+const bgHeroMine = (bg: BgVM): BgHeroVM | undefined => sharedBgHeroMine(bg.heroes);
+const bgHeroOpp = (bg: BgVM): BgHeroVM | undefined => sharedBgHeroOpp(bg.heroes);
+const pickOppCombatBoard = (bg: BgVM) =>
+  sharedPickOppCombatBoard<BgBoardCardVM, BgHeroVM>(bg.heroes);
+const bgCombatSignature = (
+  bg: BgVM,
+  mine: BgBoardSnapVM | null | undefined,
+  opp: { turn: number; cards: BgBoardCardVM[]; label: string } | null,
+): string =>
+  sharedBgCombatSignature({
+    mine,
+    opp,
+    duo: bg.duoBoards,
+    me: bgHeroMine(bg),
+    opponent: bgHeroOpp(bg),
+    unsupported: bg.simUnsupportedReason,
+    simContext: bg.simContext,
+  });
 import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 
@@ -48,19 +78,6 @@ let bgBoardIoMsg = '';
 let bgPoolRaceFilter: string | null = null;
 /** 战棋随从池：已展开的酒馆等级（手风琴，默认全收起） */
 const bgPoolOpenTiers = new Set<number>();
-
-/** 与 overlayCounters.tribesForDisplay 同口径 */
-function tribesForDisplay(
-  available: readonly string[] | undefined,
-  seen: readonly string[] | undefined,
-): { races: string[]; approx: boolean } {
-  const fromAvailable = (available ?? []).filter(Boolean);
-  if (fromAvailable.length) {
-    return { races: [...fromAvailable].sort((a, b) => a.localeCompare(b)), approx: false };
-  }
-  const fromSeen = (seen ?? []).filter(Boolean);
-  return { races: [...fromSeen].sort((a, b) => a.localeCompare(b)), approx: fromSeen.length > 0 };
-}
 
 /** 战棋主区（英雄/战斗）指纹切片；随从池有独立指纹，不进这里 */
 function bgContentSlice(): unknown {
@@ -339,20 +356,6 @@ function renderBgPoolIfChanged(): boolean {
   return true;
 }
 
-/** 与 overlayCounters.bgBaseMinionId / bgShopCompletesTriple 同口径 */
-function bgBaseMinionId(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '').replace(/_G$/i, '');
-}
-function bgShopCompletesTriple(
-  shopCardId: string,
-  near: readonly { cardId: string }[] | undefined,
-): boolean {
-  if (!shopCardId || !near?.length) return false;
-  const want = bgBaseMinionId(shopCardId);
-  if (!want) return false;
-  return near.some((n) => n.cardId && bgBaseMinionId(n.cardId) === want);
-}
-
 /** 战棋环境信息：异常名（悬停大图）+ 饰品小行 + 种族 chips；无数据不渲染 */
 function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   const hasAnomaly = !!bg.anomaly;
@@ -518,117 +521,6 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   }
 
   body.append(env);
-}
-
-/** 与 overlayCounters.pickOppCombatBoard 同口径（最新盘用 latestHeroBoard） */
-function pickOppCombatBoard(
-  bg: BgVM,
-): { turn: number; cards: BgBoardCardVM[]; label: string } | null {
-  const next = bg.heroes.find((h) => h.isNextOpponent);
-  const lastCombat = bg.heroes.find((h) => h.isLastCombatOpponent);
-  const withBoards = bg.heroes
-    .filter((h) => h.boards && h.boards.length > 0)
-    .map((h) => {
-      const latest = [...h.boards!].sort((a, b) => b.turn - a.turn)[0];
-      return { hero: h, latest };
-    })
-    .sort((a, b) => b.latest.turn - a.latest.turn);
-  const pick =
-    (lastCombat?.boards && lastCombat.boards.length
-      ? {
-          hero: lastCombat,
-          latest: [...lastCombat.boards].sort((a, b) => b.turn - a.turn)[0],
-        }
-      : null) ??
-    (next?.boards && next.boards.length
-      ? { hero: next, latest: [...next.boards].sort((a, b) => b.turn - a.turn)[0] }
-      : null) ??
-    withBoards[0] ??
-    (next?.lastBoard?.length ? { hero: next, latest: { turn: 0, cards: next.lastBoard } } : null) ??
-    (() => {
-      const h = bg.heroes.find((x) => x.lastBoard && x.lastBoard.length > 0);
-      return h?.lastBoard ? { hero: h, latest: { turn: 0, cards: h.lastBoard } } : null;
-    })();
-  if (!pick) return null;
-  return {
-    turn: pick.latest.turn,
-    cards: pick.latest.cards,
-    label: pick.hero.name,
-  };
-}
-
-/** 整段指纹与 overlayCounters.bgCombatSignature 同口径；字段序走 bgCombatCardFields */
-function bgCombatSignature(
-  bg: BgVM,
-  mine: BgBoardSnapVM | null | undefined,
-  opp: { turn: number; cards: BgBoardCardVM[]; label: string } | null,
-): string {
-  const me = bg.heroes.find((h) => h.isMine);
-  const opponent =
-    bg.heroes.find((h) => h.isLastCombatOpponent) ?? bg.heroes.find((h) => h.isNextOpponent);
-  const cards = (list: BgBoardCardVM[] | undefined) =>
-    (list ?? []).map((c) => [
-      c.cardId,
-      c.atk,
-      c.health,
-      c.taunt,
-      c.divineShield,
-      c.poisonous,
-      c.venomous,
-      c.windfury,
-      c.reborn,
-      c.cleave,
-      c.megaWindfury,
-    ]);
-  return JSON.stringify({
-    mine: [mine?.turn, cards(mine?.cards)],
-    opp: [opp?.label, opp?.turn, cards(opp?.cards)],
-    duo: [
-      bg.duoBoards?.myTeammate?.playerId,
-      bg.duoBoards?.myTeammate?.heroCardId,
-      bg.duoBoards?.myTeammate?.board.turn,
-      cards(bg.duoBoards?.myTeammate?.board.cards),
-      bg.duoBoards?.oppTeammate?.playerId,
-      bg.duoBoards?.oppTeammate?.heroCardId,
-      bg.duoBoards?.oppTeammate?.board.turn,
-      cards(bg.duoBoards?.oppTeammate?.board.cards),
-    ],
-    heroes: [
-      me?.heroCardId,
-      me?.health,
-      me?.armor,
-      me?.techLevel,
-      opponent?.heroCardId,
-      opponent?.health,
-      opponent?.armor,
-      opponent?.techLevel,
-    ],
-    unsupported: bg.simUnsupportedReason,
-    simContext: bg.simContext,
-  });
-}
-
-/** 与 overlayCounters.bgHeroMine 同口径 */
-function bgHeroMine(bg: BgVM): BgHeroVM | undefined {
-  return bg.heroes.find((h) => h.isMine);
-}
-
-/** 与 overlayCounters.bgHeroOpp 同口径 */
-function bgHeroOpp(bg: BgVM): BgHeroVM | undefined {
-  return bg.heroes.find((h) => h.isLastCombatOpponent) ?? bg.heroes.find((h) => h.isNextOpponent);
-}
-
-/** overlay VM 剩余生命+护甲（与 overlayCounters.bgHeroEffectiveHealth 同口径；不是 tracker 的 tag 公式） */
-function bgHeroEffectiveHealth(h: BgHeroVM | undefined): number | undefined {
-  if (!h || h.health <= 0) return undefined;
-  return h.health + h.armor;
-}
-
-/** 与 overlayCounters.bgTierFromHeroes 同口径 */
-function bgTierFromHeroes(bg: BgVM, mine: boolean): number {
-  if (bg.simTiers) return mine ? bg.simTiers.mine : bg.simTiers.opp;
-  const hero = mine ? bgHeroMine(bg) : bgHeroOpp(bg);
-  return hero?.techLevel && hero.techLevel > 0 ? hero.techLevel : 1;
 }
 
 /** overlay 侧盘面 JSON（主进程 simulate-bg-battle 仍会再 sanitize） */

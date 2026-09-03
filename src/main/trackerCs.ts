@@ -17,7 +17,7 @@ import type { QualityStore } from './quality';
 import type { BgSession, ConstructedSession } from './gameSession';
 import type { AppSettings, BgBoardCardVM } from './types';
 import { adoptHandBuffs, applyHandAttach, clearHandBuffs, detachEnchant } from './hs/handPools';
-import { applyBaconSubsetTag } from './bgTribes';
+import { applyBaconSubsetTag } from '../shared/bgTribes.js';
 import {
   NON_BOARD_OCCUPANCY_TYPES,
   QUEST_MECHANICS,

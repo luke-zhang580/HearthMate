@@ -1,6 +1,6 @@
 import type { SimMinion } from './bgSim';
 import { isBgSimProSupportedAnomaly } from './bgSimPro';
-import { isBgTribeRaceInt, MAX_VALID_TRIBES, racesToValidTribes } from './bgTribes';
+import { isBgTribeRaceInt, MAX_VALID_TRIBES, racesToValidTribes } from '../shared/bgTribes.js';
 
 /** simulate-bg-battle 上限：防渲染进程用超大 iterations/board 打满主进程 CPU */
 export const MAX_SIM_ITERATIONS = 5000;

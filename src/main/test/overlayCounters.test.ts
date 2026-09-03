@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { costBucketIndex, formatMmSs } from '../../shared/format.js';
 import { bgPoolRemaining, cthunPiecesCount } from '../hs/specialCounters';
-import { tribesForDisplay } from '../bgTribes';
+import { tribesForDisplay } from '../../shared/bgTribes.js';
 import {
   counterHostNeedsRefit,
   playedThisTurnVisible,

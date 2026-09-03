@@ -13,7 +13,7 @@ import {
   parseArenaDraftPackages,
   parseArenaPackagePopup,
 } from './arenaPickScore';
-import { parseMemRaceInts } from './bgTribes';
+import { parseMemRaceInts } from '../shared/bgTribes.js';
 import { powershellExePath, windowsSystem32Path } from './hsPath';
 
 export interface MemReaderState {
