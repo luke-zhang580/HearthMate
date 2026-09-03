@@ -1,6 +1,6 @@
 /**
  * 增量测试构建：删掉源文件已不存在的 .test-dist 产物，保留 tsbuildinfo。
- * 全量 rm 见 clean-test-dist.mjs。
+ * 需要全量重建时直接删除 .test-dist 目录即可。
  */
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
