@@ -14,6 +14,7 @@ import {
   turnProgressPct,
 } from './overlayMath.js';
 import { formatMmSs } from '../../shared/format.js';
+import { CEASELESS_BASE_COST, NAGA_GIANT_BASE_COST } from '../../shared/overlay.js';
 
 export interface OverlayHudHost {
   soloPanel: string | null;
@@ -844,11 +845,6 @@ function synergyCounter(
     auto: (c, s, x) => !x.bg && flag(c, s, mineSyn, oppSyn),
   };
 }
-
-/** 无界空宇基础费（与 specialCounters.CEASELESS_BASE_COST 同口径） */
-const CEASELESS_BASE_COST = 100;
-/** 纳迦巨人基础费（TSC_829） */
-const NAGA_GIANT_BASE_COST = 20;
 
 const COUNTER_SPECS: readonly CounterSpec[] = [
   {

@@ -4,7 +4,8 @@ import * as fs from 'node:fs';
 import * as path from 'path';
 import { normalizeCardId } from '../archetypes';
 import { stripSetPrefix } from '../hs/poolRules';
-import { stripCoreVanPrefix } from '../overlayCounters';
+import { stripCoreVanPrefix } from '../../shared/overlay.js';
+import { stripSetPrefix as sharedStripSetPrefix } from '../../shared/cardId.js';
 import { normalizeSecretId } from '../hs/secrets';
 import { atLeastOneDrawProb } from '../hs/holdChance';
 
@@ -23,23 +24,33 @@ test('CORE_/VAN_ 剥前缀：main 三处与 stripSetPrefix 同结果', () => {
 
 test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () => {
   const arch = fs.readFileSync(path.join(SRC, 'main/archetypes.ts'), 'utf8');
-  const oc = fs.readFileSync(path.join(SRC, 'main/overlayCounters.ts'), 'utf8');
+  const oc = fs.readFileSync(path.join(SRC, 'shared/overlay.ts'), 'utf8');
+  const pool = fs.readFileSync(path.join(SRC, 'main/hs/poolRules.ts'), 'utf8');
   const secrets = fs.readFileSync(path.join(SRC, 'main/hs/secrets.ts'), 'utf8');
   assert.match(arch, /from '\.\/hs\/poolRules'/);
   assert.match(arch, /return stripSetPrefix\(cardId\)/);
   assert.doesNotMatch(arch, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
-  assert.match(oc, /from '\.\/hs\/poolRules'/);
+  assert.match(oc, /from '\.\/cardId\.js'/);
   assert.match(oc, /return stripSetPrefix\(cardId\)/);
   assert.doesNotMatch(oc, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
+  // poolRules 只再导出 src/shared/cardId.ts 的实现，自己不再持有正则
+  assert.match(pool, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
+  assert.doesNotMatch(pool, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
   assert.match(secrets, /from '\.\/poolRules'/);
   assert.match(secrets, /stripSetPrefix\(cardId\)/);
+  assert.equal(stripSetPrefix, sharedStripSetPrefix);
 });
 
-test('overlayMath 剥前缀/缩放/抽牌公式与 main 同口径（renderer 不能 import main）', () => {
+test('overlayMath 剥前缀/缩放/回合数改为从 src/shared 单源 import（源码锁）+ 抽牌公式同口径', () => {
   const math = fs.readFileSync(path.join(SRC, 'renderer/src/overlayMath.ts'), 'utf8');
-  assert.match(math, /return cardId\.replace\(\/\^\(CORE_\|VAN_\)\/i, ''\)/);
-  assert.match(math, /return Math\.max\(0\.7, Math\.min\(v, 2\.2\)\)/);
-  assert.match(math, /return Math\.ceil\(turn \/ 2\)/);
+  // 渲染层不再持有自己的副本：本地不得定义这些名字，必须从 shared 再导出
+  assert.doesNotMatch(math, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
+  assert.doesNotMatch(
+    math,
+    /function (clampBodyZoom|bgRound|stripCoreVanPrefix|cardLinkedToOpp|chipLinkedToDeck|oppCreatedLinkKeys|remainingDeckLinkKeys|turnTimerTone|turnProgressPct)\(/,
+  );
+  assert.match(math, /from '\.\.\/\.\.\/shared\/overlay\.js'/);
+  assert.match(math, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
   // drawAtLeastOneProb(N, r, k) 与 holdChance.atLeastOneDrawProb(r, N, k) 同公式、参数顺序对调
   assert.match(
     math,

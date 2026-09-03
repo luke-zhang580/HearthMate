@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { costBucketIndex, formatMmSs } from '../../shared/format.js';
+import { bgPoolRemaining, cthunPiecesCount } from '../hs/specialCounters';
+import { tribesForDisplay } from '../bgTribes';
 import {
   counterHostNeedsRefit,
   playedThisTurnVisible,
@@ -72,10 +74,8 @@ import {
   abyssalAutoVisible,
   cthunBodyStats,
   nextJadeSize,
-  cthunPiecesCount,
   boardKeywordMarks,
   playOrderRightWithMarks,
-  bgPoolRemaining,
   titanAbilityLine,
   remainingHeroHp,
   constructedHeroVitals,
@@ -127,7 +127,6 @@ import {
   drawStatsVisible,
   drawBucketPct,
   bgEnvRowShouldShow,
-  tribesForDisplay,
   bgShopCompletesTriple,
   bgPoolRenderKey,
   deckPanelHiddenForBg,
@@ -173,7 +172,7 @@ import {
   handChipSlotLabel,
   arenaOfferScoreLabel,
   isArenaLiveGameType,
-} from '../overlayCounters';
+} from '../../shared/overlay.js';
 
 test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(playedThisTurnVisible(true, 2), true);

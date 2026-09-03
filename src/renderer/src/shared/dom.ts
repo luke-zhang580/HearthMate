@@ -1,40 +1,14 @@
 /**
- * DOM 级共享工具：卡图 CDN 地址、滚动位置保持、tile 背景懒加载。
+ * DOM 级共享工具：滚动位置保持、tile 背景懒加载；卡图 CDN 地址来自 src/shared/overlay.ts。
  */
+import {
+  firestoneCardRenderUrl,
+  firestonePremiumSuffix,
+  hsArtRenderUrl,
+  hsArtTileUrl,
+} from '../../../shared/overlay.js';
 
-/** 卡牌 tile 条图 URL（与 overlayCounters.hsArtTileUrl 同口径） */
-export function hsArtTileUrl(cardId: string): string {
-  return `https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png`;
-}
-
-/** 卡牌大图渲染 URL（hsArtRenderUrl） */
-export function hsArtRenderUrl(locale: string, cardId: string): string {
-  return `https://art.hearthstonejson.com/v1/render/latest/${locale}/256x/${encodeURIComponent(cardId)}.png`;
-}
-
-/**
- * Firestone 整卡渲染（含金色/钻石/异画）。
- * 路径实测：`/cards/{locale}/{256|512}/{cardId}[_{golden|diamond|signature}].png`
- */
-export function firestonePremiumSuffix(premium: number): 'golden' | 'diamond' | 'signature' | null {
-  if (premium === 1) return 'golden';
-  if (premium === 2) return 'diamond';
-  if (premium === 3) return 'signature';
-  return null;
-}
-
-export function firestoneCardRenderUrl(
-  locale: string,
-  cardId: string,
-  opts?: { size?: 256 | 512; premium?: number },
-): string {
-  const size = opts?.size ?? 512;
-  const suf = opts?.premium != null ? firestonePremiumSuffix(opts.premium) : null;
-  const file = suf
-    ? `${encodeURIComponent(cardId)}_${suf}.png`
-    : `${encodeURIComponent(cardId)}.png`;
-  return `https://static.firestoneapp.com/cards/${locale}/${size}/${file}`;
-}
+export { firestoneCardRenderUrl, firestonePremiumSuffix, hsArtRenderUrl, hsArtTileUrl };
 
 /** 为大图 img 设置多级回退 src（按序尝试，全部失败则 onExhausted） */
 export function bindImgSrcFallback(

@@ -3,6 +3,23 @@
  */
 import { currentState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
+import { stripSetPrefix } from '../../shared/cardId.js';
+
+export {
+  bgRound,
+  cardLinkedToOpp,
+  chipLinkedToDeck,
+  clampBodyZoom,
+  HAND_AGE_OLD_TURNS,
+  oppCreatedLinkKeys,
+  remainingDeckLinkKeys,
+  TURN_BUDGET_SEC,
+  TURN_ROPE_WARN_SEC,
+  turnProgressPct,
+  turnTimerTone,
+  type OppLinkCard,
+  type TurnTimerTone,
+} from '../../shared/overlay.js';
 
 type MetaCardVM = NonNullable<AppState['metaStats']>[string];
 type MetaMetric = 'wr' | 'mullKeep' | 'mullWr';
@@ -24,7 +41,7 @@ export function metaOf(cardId: string): MetaCardVM | undefined {
   const map = currentState()?.metaStats;
   if (!map) return undefined;
   if (map[cardId]) return map[cardId];
-  const norm = cardId.replace(/^(CORE_|VAN_)/i, '');
+  const norm = stripSetPrefix(cardId);
   if (map[norm]) return map[norm];
   const withCore = `CORE_${norm}`;
   if (map[withCore]) return map[withCore];
@@ -37,7 +54,7 @@ export function metaSourceOf(
 ): 'sample' | 'local' | 'cloud' | undefined {
   const map = currentState()?.metaStatsSources;
   if (!map) return undefined;
-  const norm = cardId.replace(/^(CORE_|VAN_)/i, '');
+  const norm = stripSetPrefix(cardId);
   const sources = map[cardId] ?? map[norm] ?? map[`CORE_${norm}`];
   return sources?.[metric];
 }
@@ -97,10 +114,6 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
   })}`;
 }
 
-export function bgRound(turn: number): number {
-  return Math.ceil(turn / 2);
-}
-
 export function drawAtLeastOneProb(N: number, r: number, k: number): number {
   if (N <= 0 || r <= 0 || k <= 0) return 0;
   const kk = k > N ? N : k;
@@ -128,68 +141,6 @@ export const COST_BUCKETS: { label: string; min: number; max: number }[] = [
   { label: '7+', min: 7, max: 99 },
 ];
 
-/** 与 poolRules.stripSetPrefix / overlayCounters.stripCoreVanPrefix 同口径（renderer 不能 import main）。 */
-export function stripCoreVanPrefix(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '');
-}
-
-export type OppLinkCard = {
-  origin?: string;
-  cardId?: string;
-  creatorCardId?: string;
-  possibleCards?: readonly { cardId: string }[];
-};
-
-export function oppCreatedLinkKeys(opp: {
-  hand?: readonly OppLinkCard[];
-  summoned?: readonly OppLinkCard[];
-}): string[] {
-  const keys = new Set<string>();
-  const add = (id?: string) => {
-    if (id) keys.add(stripCoreVanPrefix(id));
-  };
-  const visit = (c: OppLinkCard, created: boolean) => {
-    if (!created && !c.creatorCardId && !(c.possibleCards && c.possibleCards.length)) return;
-    add(c.cardId);
-    add(c.creatorCardId);
-    for (const p of c.possibleCards ?? []) add(p.cardId);
-  };
-  for (const h of opp.hand ?? []) visit(h, h.origin === 'created');
-  for (const s of opp.summoned ?? []) visit(s, true);
-  return [...keys];
-}
-
-export function remainingDeckLinkKeys(
-  cards: readonly { cardId: string; remaining: number }[] | undefined,
-): string[] {
-  const keys: string[] = [];
-  const seen = new Set<string>();
-  for (const c of cards ?? []) {
-    if (c.remaining <= 0) continue;
-    const k = stripCoreVanPrefix(c.cardId);
-    if (!k || seen.has(k)) continue;
-    seen.add(k);
-    keys.push(k);
-  }
-  return keys;
-}
-
-export function cardLinkedToOpp(cardId: string, linkKeys: readonly string[]): boolean {
-  const key = stripCoreVanPrefix(cardId);
-  return !!key && linkKeys.includes(key);
-}
-
-export function chipLinkedToDeck(card: OppLinkCard, deckKeys: readonly string[]): boolean {
-  if (deckKeys.length === 0) return false;
-  const set = new Set(deckKeys);
-  const hits = [
-    card.cardId,
-    card.creatorCardId,
-    ...(card.possibleCards ?? []).map((p) => p.cardId),
-  ];
-  return hits.some((id) => !!id && set.has(stripCoreVanPrefix(id)));
-}
-
 export function arenaOfferWrTone(wr: number): string {
   if (wr >= 56) return 'wr-high';
   if (wr >= 45) return 'wr-mid';
@@ -210,27 +161,3 @@ export function arenaOfferParentCards<T extends { isPackageCard?: boolean }>(
   if (!cards?.length) return [];
   return cards.filter((c) => !c.isPackageCard).slice(0, 3);
 }
-
-export function clampBodyZoom(v: number): number {
-  return Math.max(0.7, Math.min(v, 2.2));
-}
-
-/* ---- 回合计时预算（与 overlayCounters.turnTimerTone / turnProgressPct 同口径） ---- */
-/** 炉石单回合 75 秒；最后 20 秒拉绳。计时自日志读到 TURN 起算，与客户端有数秒偏差，只作参考 */
-export const TURN_BUDGET_SEC = 75;
-export const TURN_ROPE_WARN_SEC = 20;
-export type TurnTimerTone = 'ok' | 'warn' | 'rope';
-
-export function turnTimerTone(elapsedSec: number): TurnTimerTone {
-  if (elapsedSec >= TURN_BUDGET_SEC) return 'rope';
-  if (elapsedSec >= TURN_BUDGET_SEC - TURN_ROPE_WARN_SEC) return 'warn';
-  return 'ok';
-}
-
-export function turnProgressPct(elapsedSec: number): number {
-  if (!Number.isFinite(elapsedSec) || elapsedSec <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((elapsedSec / TURN_BUDGET_SEC) * 100)));
-}
-
-/** 对手手牌 chip「在手已久」阈值（回合） */
-export const HAND_AGE_OLD_TURNS = 4;

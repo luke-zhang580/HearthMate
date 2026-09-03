@@ -2,7 +2,7 @@
  * 战棋盘面 JSON 导出/导入：把上次战斗双方阵容编成可粘贴文本，再喂给 simulate-bg-battle。
  * 入参一律重建；非法字段丢弃（fail-close），不把垃圾 JSON 送进模拟器。
  */
-import { pickOppCombatBoard } from './overlayCounters';
+import { pickOppCombatBoard } from '../shared/overlay.js';
 import { sanitizeSimBoard, sanitizeSimHeroId, sanitizeSimPositiveInt } from './bgSimSanitize';
 import type { BgBoardCardVM, BgVM, MatchBgCombat, MatchBgCombatMinion } from './types';
 

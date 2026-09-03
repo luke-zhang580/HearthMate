@@ -117,7 +117,7 @@ import {
   type ConstructedSession,
   type OppHandRec,
 } from './gameSession';
-import { constructedHeroVitals, remainingMana } from './overlayCounters';
+import { constructedHeroVitals, remainingMana } from '../shared/overlay.js';
 import type {
   AppSettings,
   BgBoardCardVM,

@@ -9,11 +9,9 @@
 import { t, fmt, artLocale } from './i18n.js';
 import { hsArtTileUrl, hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
 import { rarityClass, premiumTier } from './cardRow.js';
+import { GEN_PAGE, oraclePopKeys, POP_REL_MAX } from '../../../shared/overlay.js';
 
-/** 弹窗一次最多展示的相关卡数量（弹窗不可滚动，超出部分以"还有 N 张"提示） */
-/** 与 overlayCounters.POP_REL_MAX / GEN_PAGE 同口径 */
-export const POP_REL_MAX = 16;
-export const GEN_PAGE = 16;
+export { GEN_PAGE, POP_REL_MAX };
 
 export function fallbackText(name: string, cost: number | string): HTMLElement {
   const fb = document.createElement('div');
@@ -325,42 +323,6 @@ export function appendGenPoolSection(
   if (branches.length > 1) wrap.append(tabs);
   wrap.append(search, chips, listHost, pager);
   paint();
-}
-
-/** 与 overlayCounters.oraclePopKeys 同口径 */
-function oraclePopKeys(kind?: DynamicRelatedVM['oracleKind']): {
-  title: string;
-  empty: string;
-  unknown: string;
-} {
-  switch (kind) {
-    case 'mixtape':
-      return {
-        title: 'pop.oracleMixtape',
-        empty: 'pop.oracleMixtapeEmpty',
-        unknown: 'pop.oracleMixtapeUnknown',
-      };
-    case 'held3':
-      return {
-        title: 'pop.oracleHeld',
-        empty: 'pop.oracleHeldEmpty',
-        unknown: 'pop.oracleIdUnknown',
-      };
-    case 'fizzle':
-      return {
-        title: 'pop.oracleFizzle',
-        empty: 'pop.oracleFizzleEmpty',
-        unknown: 'pop.oracleIdUnknown',
-      };
-    case 'macaw':
-      return {
-        title: 'pop.oracleMacaw',
-        empty: 'pop.oracleMacawEmpty',
-        unknown: 'pop.oracleIdUnknown',
-      };
-    default:
-      return { title: 'pop.oracle', empty: 'pop.oracleEmpty', unknown: 'pop.oracleUnknown' };
-  }
 }
 
 /** 对局动态关联区块：备牌区 / 受影响的牌 / 已知抽牌池 */

@@ -1,8 +1,8 @@
 /**
- * overlay 计数徽章策略（无 DOM）。
- * renderer `overlay.ts` 必须与这里同口径。
+ * 悬浮层/主窗口共用的纯函数与常量（无 DOM、无 node/electron）。
+ * 原 src/main/overlayCounters.ts：此前渲染层手工镜像这里的实现，现在两边都从本模块 import。
  */
-import { stripSetPrefix } from './hs/poolRules';
+import { stripSetPrefix } from './cardId.js';
 
 /** 结算/非对局不显示「本回合出牌」 */
 export function playedThisTurnVisible(inGame: boolean, played: number): boolean {
@@ -566,8 +566,6 @@ export function nextJadeSize(jadeTag: number): number {
   return Math.max(0, jadeTag) + 1;
 }
 
-export { bgPoolRemaining, cthunPiecesCount } from './hs/specialCounters';
-
 /** 弹窗相关卡上限 / 生成池每页（overlay 与主窗同口径） */
 export const POP_REL_MAX = 16;
 export const GEN_PAGE = 16;
@@ -1088,8 +1086,6 @@ export function bgShopCompletesTriple(
   if (!want) return false;
   return near.some((n) => n.cardId && bgBaseMinionId(n.cardId) === want);
 }
-
-export { tribesForDisplay } from './bgTribes';
 
 export function bgEnvRowShouldShow(opts: {
   anomaly: boolean;

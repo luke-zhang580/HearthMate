@@ -6,6 +6,8 @@
  * 未知新卡用名称启发式兜底（恩佐斯 / Anyfin / 明确复活法术名），
  * 宁可漏匹配也不把「复生」随从算进复活查询。
  */
+import { stripSetPrefix } from '../../shared/cardId.js';
+
 export type PoolKind = 'resurrect' | 'deathrattle' | 'murloc' | 'mech' | 'taunt';
 
 export const POOL_RULES: Record<string, PoolKind> = {
@@ -48,10 +50,7 @@ export function poolKindOf(cardId: string, name?: string): PoolKind | undefined 
   return undefined;
 }
 
-/** 剥 CORE_/VAN_（大小写不敏感：HSJSON 有 Core_UNG_072） */
-export function stripSetPrefix(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '');
-}
+export { stripSetPrefix };
 
 function normalizePoolId(cardId: string): string {
   return stripSetPrefix(cardId);

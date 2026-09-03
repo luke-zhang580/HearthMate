@@ -45,6 +45,8 @@ for (const [relativePath, description] of [
   ['dist/renderer/styles/main.css', '主窗口样式'],
   ['dist/renderer/styles/overlay.css', 'overlay 样式'],
   ['dist/shared/format.js', '主进程/渲染层共享纯函数（ESM）'],
+  ['dist/shared/overlay.js', '主进程/渲染层共享悬浮层逻辑（ESM）'],
+  ['dist/shared/cardId.js', '主进程/渲染层共享卡牌 id 归一（ESM）'],
   ['dist/shared/package.json', '共享目录 ESM 标记'],
 ]) {
   assert.ok(existsSync(path.join(projectRoot, relativePath)), `生产构建缺少${description}`);
