@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+// 仅类型导入：tsc 会整段擦除，sandbox preload 运行时不会 require 本地模块。
+import type { MatchFilter } from './stats';
 
 /** 缓存已知最新的主进程快照（按 state.seq 单调合并），刷新/晚订阅时立刻回放 */
 let lastPushed: unknown;
@@ -44,32 +46,9 @@ contextBridge.exposeInMainWorld('api', {
   importOppDeck: (text: string) => ipcRenderer.invoke('import-opp-deck', text),
   clearOppDeck: () => ipcRenderer.invoke('clear-opp-deck'),
   refreshCards: () => ipcRenderer.invoke('refresh-cards'),
-  getMatchPage: (query: {
-    offset?: number;
-    limit?: number;
-    gameType?: string;
-    myClass?: string;
-    result?: string;
-    oppName?: string;
-    formatType?: string;
-    month?: string;
-    oppClass?: string;
-    note?: string;
-    coinPlay?: string;
-    duration?: string;
-  }) => ipcRenderer.invoke('get-match-page', query),
-  getMatchSummary: (query: {
-    gameType?: string;
-    myClass?: string;
-    result?: string;
-    oppName?: string;
-    formatType?: string;
-    month?: string;
-    oppClass?: string;
-    note?: string;
-    coinPlay?: string;
-    duration?: string;
-  }) => ipcRenderer.invoke('get-match-summary', query),
+  getMatchPage: (query: MatchFilter & { offset?: number; limit?: number }) =>
+    ipcRenderer.invoke('get-match-page', query),
+  getMatchSummary: (query: MatchFilter) => ipcRenderer.invoke('get-match-summary', query),
   getArenaRuns: () => ipcRenderer.invoke('get-arena-runs'),
   setArenaMode: (runId: string, mode: 'normal' | 'underground') =>
     ipcRenderer.invoke('set-arena-mode', { runId, mode }),
