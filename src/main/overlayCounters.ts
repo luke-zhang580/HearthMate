@@ -22,24 +22,6 @@ export function bgRound(turn: number): number {
   return Math.ceil(turn / 2);
 }
 
-/** overlay 费用曲线桶：0-1 / 2 / 3 / 4 / 5 / 6 / 7+（与卡组分析 0–7 八桶不同） */
-export function costBucketIndex(cost: number): number {
-  const c = Math.max(0, Math.floor(cost));
-  if (c <= 1) return 0;
-  if (c >= 7) return 6;
-  return c - 1;
-}
-
-/** overlay 回合计时：满小时用 h:mm:ss，否则 m:ss（分钟不补零） */
-export function formatMmSs(totalSec: number): string {
-  const sec = Math.max(0, Math.floor(totalSec));
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
 /** 战绩时长：mm:ss，满小时 hh:mm:ss；分钟也补零，便于 tabular-nums 对齐 */
 export function formatPaddedMmSs(sec: number): string {
   const n = Math.max(0, Math.floor(sec));

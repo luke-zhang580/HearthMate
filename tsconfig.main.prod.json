@@ -1,4 +1,9 @@
 {
   "extends": "./tsconfig.main.json",
-  "exclude": ["src/main/test/**/*"]
+  "exclude": ["src/main/test/**/*"],
+  "references": [
+    {
+      "path": "./tsconfig.shared.json"
+    }
+  ]
 }

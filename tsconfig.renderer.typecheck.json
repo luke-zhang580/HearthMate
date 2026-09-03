@@ -12,5 +12,10 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["src/renderer/typecheck/**/*.ts"]
+  "include": ["src/renderer/typecheck/**/*.ts"],
+  "references": [
+    {
+      "path": "./tsconfig.shared.json"
+    }
+  ]
 }

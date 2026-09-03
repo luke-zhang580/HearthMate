@@ -8,7 +8,6 @@ import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './sha
 import type { CardRowOpts } from './shared/cardRow.js';
 import {
   COST_BUCKETS,
-  costBucketIndex,
   drawCumHint,
   oppCreatedLinkKeys,
   remainingDeckLinkKeys,
@@ -24,6 +23,7 @@ import {
   arenaOfferParentCards,
   HAND_AGE_OLD_TURNS,
 } from './overlayMath.js';
+import { costBucketIndex } from '../../shared/format.js';
 
 export interface OverlayConstructedHost {
   soloPanel: string | null;

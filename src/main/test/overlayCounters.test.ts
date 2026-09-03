@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { costBucketIndex, formatMmSs } from '../../shared/format.js';
 import {
   counterHostNeedsRefit,
   playedThisTurnVisible,
   bgRound,
-  costBucketIndex,
-  formatMmSs,
   formatPaddedMmSs,
   thinkLineShouldShow,
   contentFingerprint,

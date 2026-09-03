@@ -4,5 +4,10 @@
     "outDir": ".test-dist/main",
     "incremental": true,
     "tsBuildInfoFile": ".test-dist/main.tsbuildinfo"
-  }
+  },
+  "references": [
+    {
+      "path": "./tsconfig.shared.test.json"
+    }
+  ]
 }

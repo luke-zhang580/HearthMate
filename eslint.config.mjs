@@ -76,6 +76,7 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         project: [
+          './tsconfig.shared.json',
           './tsconfig.main.json',
           './tsconfig.renderer.json',
           './tsconfig.renderer.typecheck.json',

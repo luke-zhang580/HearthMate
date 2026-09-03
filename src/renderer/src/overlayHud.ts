@@ -10,10 +10,10 @@ import {
   metaNum,
   metaSampleSuffix,
   metaSourceOf,
-  formatMmSs,
   turnTimerTone,
   turnProgressPct,
 } from './overlayMath.js';
+import { formatMmSs } from '../../shared/format.js';
 
 export interface OverlayHudHost {
   soloPanel: string | null;

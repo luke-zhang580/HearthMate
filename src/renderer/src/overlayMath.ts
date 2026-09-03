@@ -128,13 +128,6 @@ export const COST_BUCKETS: { label: string; min: number; max: number }[] = [
   { label: '7+', min: 7, max: 99 },
 ];
 
-export function costBucketIndex(cost: number): number {
-  const c = Math.max(0, Math.floor(cost));
-  if (c <= 1) return 0;
-  if (c >= 7) return 6;
-  return c - 1;
-}
-
 /** 与 poolRules.stripSetPrefix / overlayCounters.stripCoreVanPrefix 同口径（renderer 不能 import main）。 */
 export function stripCoreVanPrefix(cardId: string): string {
   return cardId.replace(/^(CORE_|VAN_)/i, '');
@@ -216,15 +209,6 @@ export function arenaOfferParentCards<T extends { isPackageCard?: boolean }>(
 ): T[] {
   if (!cards?.length) return [];
   return cards.filter((c) => !c.isPackageCard).slice(0, 3);
-}
-
-export function formatMmSs(totalSec: number): string {
-  const sec = Math.max(0, Math.floor(totalSec));
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
 export function clampBodyZoom(v: number): number {
