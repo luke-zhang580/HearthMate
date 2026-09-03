@@ -744,6 +744,14 @@ export class CloudStatsService {
       this.constructedUpdatedAt = aggregateEnvelope.fetchedAt;
       this.constructedSourceUpdatedAt = aggregateSourceUpdatedAt;
     };
+    // 概览 / 明细任一环节不可用时的统一回落：有旧聚合就沿用其时间戳并按聚合口径上报。
+    const fallbackToAggregate = () => {
+      if (staleAggregate) {
+        useAggregateTimes();
+        select({ aggregate: true });
+      }
+      return staleAggregate;
+    };
     if (
       aggregateEnvelope &&
       staleAggregate &&
@@ -767,21 +775,9 @@ export class CloudStatsService {
       'constructedOverview',
     );
     const overview = overviewResult?.data;
-    if (!overview || typeof overview !== 'object') {
-      if (aggregateEnvelope && staleAggregate) {
-        useAggregateTimes();
-      }
-      if (staleAggregate) select({ aggregate: true });
-      return staleAggregate;
-    }
+    if (!overview || typeof overview !== 'object') return fallbackToAggregate();
     const list = (overview as { archetypeStats?: unknown }).archetypeStats;
-    if (!Array.isArray(list) || list.length === 0) {
-      if (aggregateEnvelope && staleAggregate) {
-        useAggregateTimes();
-      }
-      if (staleAggregate) select({ aggregate: true });
-      return staleAggregate;
-    }
+    if (!Array.isArray(list) || list.length === 0) return fallbackToAggregate();
 
     const top = [...list]
       .filter(
@@ -790,13 +786,7 @@ export class CloudStatsService {
       )
       .sort((a, b) => (b.totalGames ?? 0) - (a.totalGames ?? 0))
       .slice(0, 12);
-    if (top.length === 0) {
-      if (aggregateEnvelope && staleAggregate) {
-        useAggregateTimes();
-      }
-      if (staleAggregate) select({ aggregate: true });
-      return staleAggregate;
-    }
+    if (top.length === 0) return fallbackToAggregate();
 
     const loadedDetails = await Promise.all(
       top.map(async (a) => {
@@ -851,13 +841,7 @@ export class CloudStatsService {
       ...details.map((item) => item.sourceUpdatedAt),
     );
 
-    if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) {
-      if (aggregateEnvelope && staleAggregate) {
-        useAggregateTimes();
-      }
-      if (staleAggregate) select({ aggregate: true });
-      return staleAggregate;
-    }
+    if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) return fallbackToAggregate();
     if (preferred.size > 0) {
       const ranked = details
         .map((detail) => {
@@ -916,20 +900,10 @@ export class CloudStatsService {
       }
     }
     const map = parseConstructedCardStats(details.map((item) => item.rows));
-    if (!isValidConstructedCardMap(map)) {
-      if (aggregateEnvelope && staleAggregate) {
-        useAggregateTimes();
-      }
-      if (staleAggregate) select({ aggregate: true });
-      return staleAggregate;
-    }
+    if (!isValidConstructedCardMap(map)) return fallbackToAggregate();
     // stale 明细可用于只读回落，但不得把旧数据重新盖章成“刚更新”的聚合缓存。
     if (!overviewResult?.fresh || freshCoverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) {
-      if (aggregateEnvelope && staleAggregate) {
-        useAggregateTimes();
-        select({ aggregate: true });
-        return staleAggregate;
-      }
+      if (staleAggregate) return fallbackToAggregate();
       this.constructedUpdatedAt = fetchedAt;
       this.constructedSourceUpdatedAt = sourceUpdatedAt;
       select({ aggregate: true });
