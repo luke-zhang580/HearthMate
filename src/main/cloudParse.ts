@@ -238,8 +238,8 @@ function finiteNonNegative(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-const ARENA_STAT_CONTEXT_SET = new Set([
-  'global',
+/** Firestone 职业分表文件名（全小写）；与 cardClass 的映射见 arenaPickScore.arenaClassContext。 */
+export const ARENA_CLASS_CONTEXTS = [
   'deathknight',
   'demonhunter',
   'druid',
@@ -251,7 +251,9 @@ const ARENA_STAT_CONTEXT_SET = new Set([
   'shaman',
   'warlock',
   'warrior',
-]);
+] as const;
+
+const ARENA_STAT_CONTEXT_SET = new Set<string>(['global', ...ARENA_CLASS_CONTEXTS]);
 
 /** 非法 context 回退 global，避免拼出不存在的 URL。 */
 export function normalizeArenaStatContext(value: unknown): string {

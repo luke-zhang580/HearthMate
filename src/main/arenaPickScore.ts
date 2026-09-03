@@ -10,6 +10,7 @@ import {
   wilsonLowerBound,
   type ArenaCardCloudStat,
 } from './cloudStats';
+import { ARENA_CLASS_CONTEXTS } from './cloudParse';
 import { stripSetPrefix } from './hs/poolRules';
 import { relatedSynergyHit } from './firestonePack';
 
@@ -32,20 +33,7 @@ export function pickArenaCloudMap<T>(
   return { map: null };
 }
 
-/** Firestone 职业分表文件名（全小写）；与 cardClass 的映射见 arenaClassContext。 */
-export const ARENA_CLASS_CONTEXTS = [
-  'deathknight',
-  'demonhunter',
-  'druid',
-  'hunter',
-  'mage',
-  'paladin',
-  'priest',
-  'rogue',
-  'shaman',
-  'warlock',
-  'warrior',
-] as const;
+export { ARENA_CLASS_CONTEXTS };
 
 export type ArenaStatContext = 'global' | (typeof ARENA_CLASS_CONTEXTS)[number];
 
@@ -362,6 +350,11 @@ export function isArenaCardId(id: string): boolean {
 /** 只接受恰好 3 张合法候选（与 HDT Choices.Count is 0 or 3 同闸）。 */
 export function parseArenaDraftChoices(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length !== 3) return null;
+  return parseArenaIdListStrict(raw);
+}
+
+/** 全有或全无：任一项不是合法竞技场卡 id 就整表否决（三选一 / 礼包弹层共用）。 */
+function parseArenaIdListStrict(raw: readonly unknown[]): string[] | null {
   const ids: string[] = [];
   for (const item of raw) {
     if (typeof item !== 'string') return null;
@@ -397,14 +390,7 @@ export function parseArenaDraftPackages(raw: unknown): string[][] | null {
 /** 礼包弹层列表（Firestone ArenaPackageCardOptions），1–16 张。 */
 export function parseArenaPackagePopup(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 16) return null;
-  const ids: string[] = [];
-  for (const item of raw) {
-    if (typeof item !== 'string') return null;
-    const id = item.trim();
-    if (!isArenaCardId(id)) return null;
-    ids.push(id);
-  }
-  return ids;
+  return parseArenaIdListStrict(raw);
 }
 
 export function flattenArenaOfferWithPackages(
@@ -559,22 +545,8 @@ export function withArenaCloudWr(
   wrN?: number;
   wrKind?: 'deck' | 'drawn';
 } {
-  const row: {
-    cardId: string;
-    name: string;
-    cost: number;
-    wr?: number;
-    wrN?: number;
-    wrKind?: 'deck' | 'drawn';
-  } = { cardId, name, cost };
-  if (!stats) return row;
-  const wr = arenaCloudWr(lookupArenaStat(stats, cardId));
-  if (wr) {
-    row.wr = wr.wr;
-    row.wrN = wr.wrN;
-    row.wrKind = wr.wrKind;
-  }
-  return row;
+  const wr = stats ? arenaCloudWr(lookupArenaStat(stats, cardId)) : undefined;
+  return { cardId, name, cost, ...(wr ? { wr: wr.wr, wrN: wr.wrN, wrKind: wr.wrKind } : {}) };
 }
 
 function costOf(info: ArenaOfferLookupCard | undefined): number {
