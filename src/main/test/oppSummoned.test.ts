@@ -4,28 +4,9 @@ import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { fullEntity, G, minimalGameHeader, mulliganToTurn1, P } from './fixtures/powerLog';
 
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
 const CLOSE = P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION');
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-  extraTags: string[] = [],
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-    ...extraTags.map((t) => P(`    ${t}`)),
-  ];
-}
 
 function makeDb(): CardsDb {
   const db = new CardsDb(os.tmpdir());
@@ -41,19 +22,10 @@ function makeDb(): CardsDb {
 
 function header(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...minimalGameHeader(),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-    P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+    ...mulliganToTurn1(),
   ];
 }
 

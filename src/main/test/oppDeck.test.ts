@@ -1,60 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as os from 'node:os';
-import { CardsDb } from '../cards';
 import { decodeDeckstring } from '../deckstring';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { fullEntity, G, gameHeader, P, rankedGameInfo } from './fixtures/powerLog';
+import { makeTracker } from './fixtures/tracker';
+import { cardsDb } from './fixtures/cards';
 
 function cs(t: Tracker) {
   return t.debugSessions().cs;
 }
 
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
-
 /** 最小开局骨架：我方 PlayerID=1，对手=2，对手三张牌实体 30–32。 */
 function fixtureLines(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
     ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(31, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(32, '', 'DECK', 2, 'INVALID'),
-    G('BuildNumber=244584'),
-    G('GameType=GT_RANKED'),
-    G('FormatType=FT_STANDARD'),
-    G('ScenarioID=2'),
-    G('PlayerID=1, PlayerName=Me#123'),
-    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    ...rankedGameInfo(),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
     // 对手暗抽实体 30 进手牌
     P(
@@ -140,9 +106,8 @@ test('encodeTinyDeck roundtrip', () => {
 });
 
 test('opp deck: play + mill deduct remaining; import-after-play; clear + gameStart', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const db = cardsDb(FAKE_CARDS);
+  const tracker = makeTracker(db);
 
   tracker.feedPower(fixtureLines(), false);
   assert.equal(tracker.oppVM().deckImported, false);
@@ -272,9 +237,7 @@ test('opp deck: play + mill deduct remaining; import-after-play; clear + gameSta
 });
 
 test('opp deck: 先磨/先抽后导入：milled 与已揭示在手的牌均补扣，且后续打出不双扣', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
 
   tracker.feedPower(fixtureLines(), false);
   // 磨掉实体 31：DECK→GRAVEYARD 揭示为火球术（导入前，扣减无处落账）
@@ -326,9 +289,7 @@ test('opp deck: 先磨/先抽后导入：milled 与已揭示在手的牌均补�
 });
 
 test('opp deck: 2-of 不双重扣减（暗抽打出揭示 / 抽时已揭示再打出）', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
 
   // fixture：对手实体 30 已暗抽进手（离库时身份未知 → 挂账），31 仍在牌库
   tracker.feedPower(fixtureLines(), false);
@@ -389,9 +350,7 @@ test('opp deck: 2-of 不双重扣减（暗抽打出揭示 / 抽时已揭示再�
 });
 
 test('opp deck: 主阶段匿名生成牌入库后揭示同名，不扣导入原始牌', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   const code = encodeTinyDeck(7, [103], [101]); // CS2_120 x2 + CS2_030 x1
   assert.equal(tracker.importOpponentDeck(code), null);
@@ -416,9 +375,7 @@ test('opp deck: 主阶段匿名生成牌入库后揭示同名，不扣导入原�
 });
 
 test('opp deck: 匿名生成牌先入库、后导入时仍不扣同名原始牌', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   tracker.feedPower([...fullEntity(99, '', 'DECK', 2, 'INVALID')], false);
   const code = encodeTinyDeck(7, [103], [101]); // CS2_120 x2 + CS2_030 x1
@@ -443,9 +400,7 @@ test('opp deck: 匿名生成牌先入库、后导入时仍不扣同名原始牌'
 });
 
 test('opp deck: 牌库变形污染只作用于当前对局', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   assert.equal(tracker.importOpponentDeck(OPP_DECK_CODE), null);
   assert.equal(tracker.oppVM().deckModelReliable, true);
@@ -478,9 +433,7 @@ test('opp deck: 牌库变形污染只作用于当前对局', () => {
 });
 
 test('opp deck: 匿名生成牌离库揭示后再导入，不回算扣减同名原始牌', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   tracker.feedPower(
     [
@@ -504,9 +457,7 @@ test('opp deck: 匿名生成牌离库揭示后再导入，不回算扣减同名�
 });
 
 test('opp deck: 匿名原始牌离库后变形不按新身份扣减，并永久降级本局模型', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   const code = encodeTinyDeck(7, [103], [101]);
   assert.equal(tracker.importOpponentDeck(code), null);
@@ -529,9 +480,7 @@ test('opp deck: 匿名原始牌离库后变形不按新身份扣减，并永久�
 });
 
 test('opp deck: 已确认生成实体在牌库内变形不会永久污染模型', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   const code = encodeTinyDeck(7, [103], [101]);
   assert.equal(tracker.importOpponentDeck(code), null);
@@ -555,9 +504,7 @@ test('opp deck: 已确认生成实体在牌库内变形不会永久污染模型'
 });
 
 test('opp deck: synthesized MAIN_ACTION 快照中的原始牌不误标为生成牌', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(
     [
       P('GameEntity EntityID=1'),
@@ -599,9 +546,7 @@ test('opp deck: synthesized MAIN_ACTION 快照中的原始牌不误标为生成�
 });
 
 test('opp deck: synthesized 初始快照后的同批 POWER 生成牌仍标 generated', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(
     [
       P('GameEntity EntityID=1'),
@@ -629,9 +574,7 @@ test('opp deck: synthesized 初始快照后的同批 POWER 生成牌仍标 gener
 });
 
 test('opp deck: CHANGE_ENTITY 同块 DECK→HAND 在 zone 扣减前即污染并标 derived', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureWithoutOppDraw(), false);
   const code = encodeTinyDeck(7, [103], [101]);
   assert.equal(tracker.importOpponentDeck(code), null);
@@ -655,9 +598,7 @@ test('opp deck: CHANGE_ENTITY 同块 DECK→HAND 在 zone 扣减前即污染并�
 });
 
 test('opp deck: 手牌揭示后该牌持有为 100%', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureLines(), false);
   assert.equal(tracker.importOpponentDeck(OPP_DECK_CODE), null);
   tracker.feedPower(
@@ -678,9 +619,7 @@ test('opp deck: 手牌揭示后该牌持有为 100%', () => {
 });
 
 test('opp deck: 未知生成牌在手不计入持有槽，暗抽仍 33%', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(FAKE_CARDS);
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(FAKE_CARDS));
   tracker.feedPower(fixtureLines(), false);
   tracker.feedPower(
     [
