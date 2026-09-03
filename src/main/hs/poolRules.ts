@@ -385,19 +385,19 @@ export function drawPoolOf(cardId: string): DrawPoolFilter | undefined {
   return DRAW_POOL_RULES[normalizePoolId(cardId)];
 }
 
-export function cardMatchesDrawPool(
-  card: {
-    type?: string;
-    mechanics?: string[];
-    races?: string[];
-    cost: number;
-    attack?: number;
-    health?: number;
-    spellSchool?: string;
-    name?: string;
-  },
-  filter: DrawPoolFilter,
-): boolean {
+/** 声明式过滤器能看到的卡字段（CardsDb 卡的子集；deckAffect 同口径） */
+export type DrawPoolCard = {
+  type?: string;
+  mechanics?: string[];
+  races?: string[];
+  cost: number;
+  attack?: number;
+  health?: number;
+  spellSchool?: string;
+  name?: string;
+};
+
+export function cardMatchesDrawPool(card: DrawPoolCard, filter: DrawPoolFilter): boolean {
   if (filter.any && filter.any.length > 0) {
     return filter.any.some((sub) =>
       cardMatchesDrawPool(card, { ...filter, any: undefined, ...sub }),

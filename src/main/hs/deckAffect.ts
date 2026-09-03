@@ -2,7 +2,12 @@
  * 手牌/场面「减费或改牌库」联动：列出当前仍受影响的牌（剩余牌库或手牌）。
  * 只收录能用声明式过滤器编码的卡；查询 id 不含 CORE_/VAN_（与抽牌池同口径）。
  */
-import { cardMatchesDrawPool, stripSetPrefix, type DrawPoolFilter } from './poolRules';
+import {
+  cardMatchesDrawPool,
+  stripSetPrefix,
+  type DrawPoolCard,
+  type DrawPoolFilter,
+} from './poolRules';
 
 export type DeckAffectKind = 'costReduce' | 'buff';
 export type DeckAffectSource = 'deck' | 'hand';
@@ -42,16 +47,7 @@ export function deckAffectHeadingKey(kind: DeckAffectKind | undefined): string {
 }
 
 export function cardMatchesDeckAffect(
-  card: {
-    type?: string;
-    mechanics?: string[];
-    races?: string[];
-    cost: number;
-    attack?: number;
-    health?: number;
-    spellSchool?: string;
-    name: string;
-  },
+  card: DrawPoolCard & { name: string },
   rule: DeckAffectRule,
 ): boolean {
   return cardMatchesDrawPool(card, rule);
