@@ -4,25 +4,9 @@ import * as os from 'node:os';
 import { CardsDb, CardData } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
+import { fullEntity, gameHeader, P, rankedGameInfo, secretEntity } from './fixtures/powerLog';
+import { makeTracker } from './fixtures/tracker';
+import { cardsDb } from './fixtures/cards';
 
 /** 假卡：对手法师奥秘池 + 我方随从 + 双方英雄职业映射 */
 function fakeCards(): CardData[] {
@@ -90,29 +74,13 @@ function fakeCards(): CardData[] {
 /** 我=战士、对手=法师，对局推进到 MAIN_READY */
 function fixtureLines(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_01', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_08', 'PLAY', 2, 'HERO'),
     ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
     ...fullEntity(21, '', 'DECK', 1, 'INVALID'),
     ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
-    G('BuildNumber=244584'),
-    G('GameType=GT_RANKED'),
-    G('FormatType=FT_WILD'),
-    G('ScenarioID=2'),
-    G('PlayerID=1, PlayerName=Me#123'),
-    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    ...rankedGameInfo({ formatType: 'FT_WILD' }),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
     P(
       'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_120',
@@ -127,25 +95,22 @@ function fixtureLines(): string[] {
   ];
 }
 
+/** fakeCards 卡库 + 推进到 MAIN_READY + 对手盖下隐藏奥秘 50（TURN=2 收尾）：7 个同设置用例的公共起点 */
+function hiddenSecretGame(): Tracker {
+  const tracker = makeTracker(cardsDb(fakeCards()));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(hiddenSecretLines(50), false);
+  return tracker;
+}
+
 test('secrets UI pipeline: pool, auto-elim on minion play, toggle', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(fakeCards()));
 
   tracker.feedPower(fixtureLines(), false);
   assert.equal(tracker.secretVM(), null);
 
   // 对手盖下一个隐藏奥秘（末行 TAG_CHANGE 用于收尾 closePending）
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  tracker.feedPower(hiddenSecretLines(50), false);
 
   const vm0 = tracker.secretVM();
   assert.ok(vm0);
@@ -272,10 +237,7 @@ test('conditional secrets: 神圣试炼需场上已有 ≥3 随从才可排除',
       ...fullEntity(61, 'CS2_121', 'HAND', 1, 'MINION'),
       ...fullEntity(62, 'CS2_122', 'HAND', 1, 'MINION'),
       ...fullEntity(63, 'CS2_124', 'HAND', 1, 'MINION'),
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
     ],
     false,
@@ -313,18 +275,13 @@ test('conditional secrets: 神圣试炼需场上已有 ≥3 随从才可排除',
 });
 
 test('多奥秘连锁：动作触发揭示其一，本动作的排除对其余在场奥秘作废', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(fakeCards()));
   tracker.feedPower(fixtureLines(), false);
 
   // 对手盖下两个隐藏奥秘 + 我方场上一只随从
   tracker.feedPower(
     [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('FULL_ENTITY - Creating ID=51 CardID='),
       P('    tag=ZONE value=SECRET'),
       P('    tag=CONTROLLER value=2'),
@@ -381,18 +338,13 @@ test('多奥秘连锁：动作触发揭示其一，本动作的排除对其余�
 });
 
 test('多奥秘缓冲落账：无触发的动作在下一动作边界生效；缓冲期间新盖的奥秘不受旧排除', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(fakeCards()));
   tracker.feedPower(fixtureLines(), false);
 
   // 两个隐藏奥秘 + 我方场上随从
   tracker.feedPower(
     [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('FULL_ENTITY - Creating ID=51 CardID='),
       P('    tag=ZONE value=SECRET'),
       P('    tag=CONTROLLER value=2'),
@@ -442,20 +394,7 @@ test('多奥秘缓冲落账：无触发的动作在下一动作边界生效；�
 });
 
 test('休眠入场不触发打出类奥秘（镜像实体保留候选）', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  const tracker = hiddenSecretGame();
   tracker.feedPower(
     [
       P(
@@ -479,20 +418,7 @@ test('休眠入场不触发打出类奥秘（镜像实体保留候选）', () =>
 });
 
 test('PLAY 块内 ZONE 先于独立 DORMANT TAG_CHANGE：BLOCK_END 后仍不触发打出类奥秘', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  const tracker = hiddenSecretGame();
   tracker.feedPower(
     [
       P(
@@ -516,20 +442,7 @@ test('PLAY 块内 ZONE 先于独立 DORMANT TAG_CHANGE：BLOCK_END 后仍不触�
 });
 
 test('SHOW_ENTITY 块内 ZONE 先于 DORMANT：closePending 后仍不触发打出类奥秘', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  const tracker = hiddenSecretGame();
   tracker.feedPower(
     [
       P(
@@ -552,20 +465,7 @@ test('SHOW_ENTITY 块内 ZONE 先于 DORMANT：closePending 后仍不触发打�
 });
 
 test('强制入场（无 PLAY 块）不触发打出类奥秘', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  const tracker = hiddenSecretGame();
   // 肮脏的鼠式强制入场：HAND→PLAY 但无 PLAY 块（beingPlayed=false）
   tracker.feedPower(
     [
@@ -583,20 +483,7 @@ test('强制入场（无 PLAY 块）不触发打出类奥秘', () => {
 });
 
 test('奥秘被偷走（SECRET 区控制权变更）：从活跃奥秘移除', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  const tracker = hiddenSecretGame();
   assert.equal(tracker.secretVM()!.count, 1);
   tracker.feedPower(
     [
@@ -610,9 +497,7 @@ test('奥秘被偷走（SECRET 区控制权变更）：从活跃奥秘移除', (
 });
 
 test('SECRET fromMe 换控：清 mySecretCards、activeSecrets +1、secretVM.known 含该牌', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(fakeCards()));
   tracker.feedPower(fixtureLines(), false);
   tracker.feedPower(
     [
@@ -646,20 +531,7 @@ test('SECRET fromMe 换控：清 mySecretCards、activeSecrets +1、secretVM.kno
 });
 
 test('SECRET toMe 换控带 cardId：清 activeSecrets 并登记 mySecretCards', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  const tracker = hiddenSecretGame();
   assert.equal(tracker.secretVM()!.count, 1);
   const raw = tracker as unknown as { onPower: (ev: unknown) => void };
   raw.onPower({
@@ -677,20 +549,7 @@ test('SECRET toMe 换控带 cardId：清 activeSecrets 并登记 mySecretCards',
 });
 
 test('SECRET toMe 无 cardId + 后续 reveal：揭示后登记 mySecretCards', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
-  tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  const tracker = hiddenSecretGame();
   tracker.feedPower(
     [
       P(
@@ -717,16 +576,11 @@ test('SECRET toMe 无 cardId + 后续 reveal：揭示后登记 mySecretCards', (
 });
 
 test('对手回合攻击不排除奥秘（CURRENT_PLAYER 经 UNKNOWN HUMAN PLAYER 切走）', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(fakeCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(fakeCards()));
   tracker.feedPower(fixtureLines(), false);
   tracker.feedPower(
     [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
       P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
       P('TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1'),
@@ -818,10 +672,7 @@ test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭',
   t1.feedPower(
     [
       ...fullEntity(70, 'CS2_029', 'HAND', 1, 'SPELL'),
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
@@ -848,10 +699,7 @@ test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭',
   tTurnFirst.feedPower(
     [
       ...fullEntity(70, 'CS2_029', 'HAND', 1, 'SPELL'),
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
@@ -880,13 +728,7 @@ test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭',
   const tReal = new Tracker(db, () => defaultSettings('zh-CN'));
   tReal.feedPower(fixtureLines(), false);
   tReal.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
-    ],
+    [...secretEntity(50, 2), P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION')],
     false,
   );
   tReal.feedPower(
@@ -921,10 +763,7 @@ test('额外回合清零出牌计数，正常切回合仍按计数排除抄袭',
       ...fullEntity(71, 'CS2_029', 'HAND', 1, 'SPELL'),
       ...fullEntity(72, 'CS2_023', 'HAND', 1, 'SPELL'),
       ...fullEntity(73, 'CS2_025', 'HAND', 1, 'SPELL'),
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
     false,
@@ -1001,10 +840,7 @@ test('多奥秘 END_MY_TURN 排除在对手首个出牌后落账，不等我方�
     [
       ...fullEntity(70, 'CS2_029', 'HAND', 1, 'SPELL'),
       ...fullEntity(80, 'CS2_023', 'HAND', 2, 'SPELL'),
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('FULL_ENTITY - Creating ID=51 CardID='),
       P('    tag=ZONE value=SECRET'),
       P('    tag=CONTROLLER value=2'),
@@ -1062,10 +898,7 @@ test('复生随从死亡不排除救赎；无亡语/复生可排除', () => {
   tR.feedPower(fixtureLines(), false);
   tR.feedPower(
     [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('FULL_ENTITY - Creating ID=80 CardID=CS2_120'),
       P('    tag=ZONE value=PLAY'),
       P('    tag=CONTROLLER value=2'),
@@ -1086,10 +919,7 @@ test('复生随从死亡不排除救赎；无亡语/复生可排除', () => {
   tClear.feedPower(fixtureLines(), false);
   tClear.feedPower(
     [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       ...fullEntity(81, 'CS2_119', 'PLAY', 2, 'MINION'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
     ],
@@ -1146,16 +976,7 @@ test('Azerite Vein：本回合抽到再打出才排除；起手牌不排除', ()
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  tracker.feedPower(hiddenSecretLines(50), false);
   assert.equal(tracker.secretVM()!.candidates.find((c) => c.cardId === 'WW_422')!.possible, true);
 
   tracker.feedPower(
@@ -1238,16 +1059,7 @@ test('Shenanigans：本回合抽到第 2 张才排除', () => {
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  tracker.feedPower(hiddenSecretLines(50), false);
   tracker.feedPower(
     [
       ...fullEntity(60, 'CS2_120', 'DECK', 1, 'MINION'),
@@ -1291,13 +1103,7 @@ function reckoningCards(): CardData[] {
 
 /** 对手盖下一个隐藏奥秘（id 可指定，末行 TURN 收尾 closePending） */
 function hiddenSecretLines(id: number): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=`),
-    P('    tag=ZONE value=SECRET'),
-    P('    tag=CONTROLLER value=2'),
-    P('    tag=CARDTYPE value=SPELL'),
-    P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-  ];
+  return [...secretEntity(id, 2), P('TAG_CHANGE Entity=GameEntity tag=TURN value=2')];
 }
 
 /** 我方随从 40 攻击对方英雄 11，块内可注入伤害行 */
@@ -1313,9 +1119,7 @@ function minionAttackHero(dmgLines: string[]): string[] {
 }
 
 function reckoningTracker(): Tracker {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(reckoningCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(reckoningCards()));
   tracker.feedPower(fixtureLines(), false);
   tracker.feedPower(
     [...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'), ...hiddenSecretLines(50)],
@@ -1414,17 +1218,12 @@ test('清算：英雄（武器）造成的伤害不排除（仅随从触发）',
 });
 
 test('清算：多奥秘期间动作触发揭示其一 → 本动作的伤害排除整体作废', () => {
-  const db = new CardsDb(os.tmpdir());
-  db.loadFromArray(reckoningCards());
-  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const tracker = makeTracker(cardsDb(reckoningCards()));
   tracker.feedPower(fixtureLines(), false);
   tracker.feedPower(
     [
       ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
+      ...secretEntity(50, 2),
       P('FULL_ENTITY - Creating ID=51 CardID='),
       P('    tag=ZONE value=SECRET'),
       P('    tag=CONTROLLER value=2'),
@@ -1470,16 +1269,7 @@ test('secretVM 候选带触发提示：触发类型 / 条件型 / 仅手动 / �
   ]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   tracker.feedPower(fixtureLines(), false);
-  tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
-    false,
-  );
+  tracker.feedPower(hiddenSecretLines(50), false);
   const byId = Object.fromEntries(tracker.secretVM()!.candidates.map((c) => [c.cardId, c]));
   assert.deepEqual(byId.EX1_294!.triggers, ['MINION_PLAYED'], '镜像实体：打出随从检验');
   assert.equal(byId.EX1_294!.conditional, true, '镜像实体满场不触发 → 条件型');
