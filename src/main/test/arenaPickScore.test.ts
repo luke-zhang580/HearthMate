@@ -12,7 +12,6 @@ import {
   pickArenaCloudMap,
   scoreArenaOffer,
   withArenaCloudWr,
-  arenaListCloudMap,
   arenaCurrentOffer,
   arenaOfferPreferLive,
   arenaOfferLookupFromCard,
@@ -145,15 +144,6 @@ test('pickArenaStatBundle：进行中未知 mode 可回退；已标明不交叉'
   });
   assert.equal(locked.map, null);
   assert.equal(locked.statsMode, 'normal');
-});
-
-test('arenaListCloudMap：已结束不下发；进行中不交叉回退', () => {
-  const normal = new Map([['A', 1]]);
-  const underground = new Map([['B', 2]]);
-  assert.equal(arenaListCloudMap(true, 'normal', { normal, underground }), null);
-  assert.equal(arenaListCloudMap(false, 'normal', { normal, underground }), normal);
-  assert.equal(arenaListCloudMap(false, 'underground', { normal, underground: null }), null);
-  assert.equal(arenaListCloudMap(false, undefined, { normal, underground }), null);
 });
 
 test('arenaCurrentOffer：仅当前未结束 run 才构造 offer', () => {

@@ -126,15 +126,6 @@ export function pickArenaStatBundle<T>(opts: {
   return { map: modePick.map, statsMode: mode, statsContext: 'global' };
 }
 
-export function arenaListCloudMap<T>(
-  done: boolean | undefined,
-  observedMode: ArenaStatsMode | undefined,
-  maps: { normal: Map<string, T> | null; underground: Map<string, T> | null },
-): Map<string, T> | null {
-  if (done) return null;
-  return pickArenaCloudMap(observedMode, maps).map;
-}
-
 export function arenaPickedCardIds(picks: readonly { cardId: string }[] | undefined): string[] {
   return (picks ?? []).map((p) => p.cardId);
 }

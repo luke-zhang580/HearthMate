@@ -271,10 +271,6 @@ export function extraPanelNeedsCreate(open: boolean): boolean {
   return !open;
 }
 
-export function extraPanelIsDeck(panel: ExtraPanel): boolean {
-  return panel === 'deck';
-}
-
 export function extraPanelTitleKey(
   panel: ExtraPanel,
 ): 'win.extraDeckTitle' | 'win.extraOppTitle' | 'win.extraBgTitle' | 'win.extraArenaTitle' {

@@ -250,18 +250,6 @@ export function pickArenaMemoryDeck(opts: {
   return decks.undergroundRedraft;
 }
 
-/** slots → 展开 cardId 列表（与 Firestone AddCardsFromSlots 同口径） */
-export function expandArenaDeckSlots(
-  slots: readonly { cardId: string; count: number }[],
-): string[] {
-  const ids: string[] = [];
-  for (const s of slots) {
-    const n = Math.max(0, Math.min(30, Math.floor(s.count)));
-    for (let i = 0; i < n && ids.length < 100; i++) ids.push(s.cardId);
-  }
-  return ids;
-}
-
 export function arenaDeckFingerprint(
   slots: readonly { cardId: string; count: number }[] | undefined,
 ): string {

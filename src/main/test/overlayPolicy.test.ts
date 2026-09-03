@@ -15,7 +15,6 @@ import {
   fullscreenOverlayShouldShow,
   isDevToolsToggleKey,
   extraPanelSearch,
-  extraPanelIsDeck,
   extraPanelTitleKey,
   extraPanelTitleFallback,
   extraPanelBoundsSettingKey,
@@ -297,8 +296,6 @@ test('extraPanelSearch：只产出登记面板', () => {
   assert.equal(extraPanelSearch('opp'), 'panel=opp');
   assert.equal(extraPanelSearch('bg'), 'panel=bg');
   assert.equal(extraPanelSearch('arena'), 'panel=arena');
-  assert.equal(extraPanelIsDeck('deck'), true);
-  assert.equal(extraPanelIsDeck('opp'), false);
   assert.equal(extraPanelTitleKey('deck'), 'win.extraDeckTitle');
   assert.equal(extraPanelTitleKey('opp'), 'win.extraOppTitle');
   assert.equal(extraPanelTitleKey('bg'), 'win.extraBgTitle');

@@ -21,7 +21,6 @@ import {
   parseArenaDeckSlots,
   parseArenaDraftDecks,
   pickArenaMemoryDeck,
-  expandArenaDeckSlots,
   arenaDeckFingerprint,
 } from '../memoryReader';
 
@@ -268,12 +267,6 @@ test('lineToMemState: 错误行与天梯格式化', () => {
       { cardId: 'CS2_029', count: 2 },
       { cardId: 'EX1_116', count: 1 },
     ],
-  );
-  assert.deepEqual(
-    expandArenaDeckSlots(
-      pickArenaMemoryDeck({ decks: memDecks.arenaDecks, undergroundActive: true })!,
-    ),
-    ['CS2_029', 'CS2_029', 'EX1_116'],
   );
   assert.equal(arenaDeckFingerprint([{ cardId: 'A', count: 2 }]), 'Ax2');
   assert.ok(
