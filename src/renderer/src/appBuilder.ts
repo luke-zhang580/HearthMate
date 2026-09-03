@@ -1,7 +1,7 @@
 /**
  * 主窗组卡器。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { mkCurveChart, reloadDeckLib } from './appDeckLib.js';
 import { fillSelect } from './shared/dom.js';
@@ -17,10 +17,6 @@ let ui: AppBuilderHost;
 
 export function initAppBuilder(h: AppBuilderHost): void {
   ui = h;
-}
-
-function liveState(): AppState | null {
-  return currentState();
 }
 
 type BuilderCard = { cardId: string; name: string; cost: number; dbfId: number; count: number };

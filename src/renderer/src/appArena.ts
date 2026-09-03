@@ -1,11 +1,11 @@
 /**
  * 主窗竞技场页。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import { mkCurveChart } from './appDeckLib.js';
-import { contentFp as contentFpWith } from './shared/schedule.js';
+import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
@@ -28,14 +28,6 @@ export function initAppArena(h: AppArenaHost): void {
 
 export function isArenaLoaded(): boolean {
   return arenaLoaded;
-}
-
-function liveState(): AppState | null {
-  return currentState();
-}
-
-function contentFp(slice: unknown): string {
-  return contentFpWith(slice, () => `err:${Date.now()}`);
 }
 
 let arenaCache: ArenaRunVM[] = [];

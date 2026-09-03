@@ -1,9 +1,9 @@
 /**
  * 主窗设置页。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, tOr } from './shared/i18n.js';
-import { contentFp as contentFpWith } from './shared/schedule.js';
+import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
   maybeRefetchMatches,
   onStreamerMatchesOptimistic,
@@ -27,14 +27,6 @@ let lastSettingsFp = '';
 
 export function initAppSettings(h: AppSettingsHost): void {
   ui = h;
-}
-
-function liveState(): AppState | null {
-  return currentState();
-}
-
-function contentFp(slice: unknown): string {
-  return contentFpWith(slice, () => `err:${Date.now()}`);
 }
 
 function setIfIdle(el: HTMLInputElement | HTMLSelectElement, value: string): void {

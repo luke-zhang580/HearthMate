@@ -1,7 +1,7 @@
 /**
  * 悬浮层定位 / 缩放 / 拖拽 / 鼠标穿透。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { clampBodyZoom } from './overlayMath.js';
 
 export type DragPosKey =
@@ -58,10 +58,6 @@ export function initOverlayFrame(h: OverlayFrameHost): void {
 
 export function isOverlayPointerBusy(): boolean {
   return !!(drag || resize);
-}
-
-function liveState(): AppState | null {
-  return currentState();
 }
 
 export function positionPanel(

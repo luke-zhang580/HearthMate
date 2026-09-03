@@ -1,9 +1,9 @@
 /**
  * 主窗卡组库。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
-import { contentFp as contentFpWith } from './shared/schedule.js';
+import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { restoreScrollTop } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import {
@@ -42,14 +42,6 @@ export function peekDeckAnalysis(code: string): DeckAnalysis | null | undefined 
 
 export function rememberDeckAnalysis(code: string, value: DeckAnalysis | null): void {
   deckAnalysisCache.set(code, value);
-}
-
-function liveState(): AppState | null {
-  return currentState();
-}
-
-function contentFp(slice: unknown): string {
-  return contentFpWith(slice, () => `err:${Date.now()}`);
 }
 
 let deckLibCache: SavedDeck[] = [];

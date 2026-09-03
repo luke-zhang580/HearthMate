@@ -1,7 +1,7 @@
 /**
  * 悬浮层 HUD：奥秘/墓地/手牌/计数器/主播遮罩。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, fmt, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
 import type { CardRowOpts } from './shared/cardRow.js';
@@ -57,10 +57,6 @@ export function getGraveMineCollapsed(): boolean {
 }
 export function getGraveOppCollapsed(): boolean {
   return graveOppCollapsed;
-}
-
-function liveState(): AppState | null {
-  return currentState();
 }
 
 /** 与 streamerMode.streamerMaskGameStartAction 同口径 */

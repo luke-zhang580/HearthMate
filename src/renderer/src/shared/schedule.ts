@@ -18,6 +18,11 @@ export function contentFp(slice: unknown, errSentinel: () => string = () => 'fp:
   }
 }
 
+/** 主窗各标签页用的易变哨兵版本：序列化失败时永不命中上次指纹，宁可多渲染一次。 */
+export function contentFpVolatile(slice: unknown): string {
+  return contentFp(slice, () => `err:${Date.now()}`);
+}
+
 /**
  * rAF 合并渲染工厂：
  * - render()：立即渲染，并取消未执行的合并帧（与两入口原实现一致，直调优先于合并帧）；

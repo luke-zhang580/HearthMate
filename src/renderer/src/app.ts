@@ -1,6 +1,6 @@
 import { initSharedState } from './shared/context.js';
 import { t, fmt, fmtOr } from './shared/i18n.js';
-import { contentFp as contentFpWith, makeRenderScheduler } from './shared/schedule.js';
+import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import type { TileLazyLoader } from './shared/dom.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -94,11 +94,6 @@ const lastFp = {
   deckLib: '',
   arena: '',
 };
-
-/** 与 overlayCounters.contentFingerprint 同口径；失败用 Date.now 令该块重绘（宁可多渲染一次） */
-function contentFp(slice: unknown): string {
-  return contentFpWith(slice, () => `err:${Date.now()}`);
-}
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 

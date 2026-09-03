@@ -2,9 +2,10 @@
  * 悬浮层战棋面板：英雄/环境/战斗快照/随从池。
  * 不持有 AppState；经 currentState() 与 OverlayBgHost 读写 DOM / IPC。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, fmt, tOr } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
+import { bgRound } from './overlayMath.js';
 import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 
@@ -26,15 +27,6 @@ const bgPoolTiles = makeTileLazyLoader();
 
 export function initOverlayBg(h: OverlayBgHost): void {
   host = h;
-}
-
-function liveState(): AppState | null {
-  return currentState();
-}
-
-/** 战棋玩家感知的酒馆轮数：TURN tag 双方各计一步，除 2 上取整。 */
-function bgRound(turn: number): number {
-  return Math.ceil(turn / 2);
 }
 
 /** 战棋随从池区块折叠状态（默认折叠） */

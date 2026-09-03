@@ -1,9 +1,9 @@
 /**
  * 主窗实时卡组页。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, fmt, displayDeckName } from './shared/i18n.js';
-import { contentFp as contentFpWith } from './shared/schedule.js';
+import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { preserveScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
 import { buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import {
@@ -30,14 +30,6 @@ const deckTiles = makeTileLazyLoader();
 
 export function initAppDeck(h: AppDeckHost): void {
   ui = h;
-}
-
-function liveState(): AppState | null {
-  return currentState();
-}
-
-function contentFp(slice: unknown): string {
-  return contentFpWith(slice, () => `err:${Date.now()}`);
 }
 
 /** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */

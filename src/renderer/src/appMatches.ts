@@ -1,9 +1,9 @@
 /**
  * 主窗战绩页：筛选、图表、明细、回放、分页拉取。
  */
-import { currentState } from './shared/context.js';
+import { currentState as liveState } from './shared/context.js';
 import { t, fmt, tOr, displayDeckName } from './shared/i18n.js';
-import { contentFp as contentFpWith } from './shared/schedule.js';
+import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { preserveScrollTop, fillSelect } from './shared/dom.js';
 import { tEnum, fmtTime, fmtDuration, wrTone } from './shared/format.js';
 
@@ -22,14 +22,6 @@ let lastMatchesBaseFp = '';
 
 export function initAppMatches(h: AppMatchesHost): void {
   host = h;
-}
-
-function liveState(): AppState | null {
-  return currentState();
-}
-
-function contentFp(slice: unknown): string {
-  return contentFpWith(slice, () => `err:${Date.now()}`);
 }
 
 export function getMatchesRev(): number {
