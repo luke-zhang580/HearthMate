@@ -2,6 +2,9 @@
  * Firestone 云统计：解析、切片选择、展示辅助。不含网络/磁盘。
  */
 import type { MetaCardStats } from './metaStats';
+import { ARENA_CLASS_CONTEXTS } from '../shared/arena.js';
+
+export { ARENA_CLASS_CONTEXTS };
 import { ARENA_TIME_SLICE, arenaOverlayTimeSlice, type CloudSlice } from './cloudSlices';
 import { stripSetPrefix } from './hs/poolRules';
 import type { CloudEndpointsConfig } from './cloudEndpoints';
@@ -237,21 +240,6 @@ interface ArenaDraftStatRow {
 function finiteNonNegative(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
-
-/** Firestone 职业分表文件名（全小写）；与 cardClass 的映射见 arenaPickScore.arenaClassContext。 */
-export const ARENA_CLASS_CONTEXTS = [
-  'deathknight',
-  'demonhunter',
-  'druid',
-  'hunter',
-  'mage',
-  'paladin',
-  'priest',
-  'rogue',
-  'shaman',
-  'warlock',
-  'warrior',
-] as const;
 
 const ARENA_STAT_CONTEXT_SET = new Set<string>(['global', ...ARENA_CLASS_CONTEXTS]);
 

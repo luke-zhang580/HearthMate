@@ -1,5 +1,7 @@
 import { readJsonArraySafe, writeFileAtomic, writeJsonAtomic } from './fsSafe';
-import type { MatchRecord } from './types';
+import type { MatchRecord, MatchSummary, MatchSummaryBucket } from './types';
+
+export type { MatchSummary, MatchSummaryBucket };
 import {
   matchStreakFrom,
   matchMonthKey,
@@ -331,49 +333,6 @@ export function matchesToCsv(records: MatchRecord[]): string {
     lines.push(row.join(','));
   }
   return `\ufeff${lines.join('\n')}\n`;
-}
-
-export interface MatchSummaryBucket {
-  w: number;
-  l: number;
-  tied: number;
-  total: number;
-}
-
-export interface MatchSummary extends MatchSummaryBucket {
-  byClass: Record<string, MatchSummaryBucket>;
-  vsClass: Record<string, MatchSummaryBucket>;
-  months: Record<string, MatchSummaryBucket>;
-  byDeck: Record<string, MatchSummaryBucket>;
-  /** 先后手（只计写入了 coinPlay 的记录） */
-  byCoin: Record<string, MatchSummaryBucket>;
-  /** 时长桶 short / mid / long */
-  byDuration: Record<string, MatchSummaryBucket>;
-  /** 同牌表合并（卡组码文本不同仍算一套） */
-  byDeckList: Record<string, MatchSummaryBucket>;
-  /** deckCode → 牌表指纹；渲染层用它把多版本码合并到 byDeckList */
-  deckListKeys: Record<string, string>;
-  facets: {
-    gameTypes: string[];
-    myClasses: string[];
-    formatTypes: string[];
-    months: string[];
-    oppClasses: string[];
-  };
-  firstTs?: number;
-  lastTs?: number;
-  streak?: { result: 'WON' | 'LOST'; count: number };
-  bg: {
-    games: number;
-    placeN: number;
-    placeSum: number;
-    top4: number;
-    top1: number;
-    heroes: Record<
-      string,
-      { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
-    >;
-  };
 }
 
 export interface MatchFilter {

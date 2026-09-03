@@ -1,57 +1,6 @@
-/**
- * 战棋本地战斗模拟器（简化版 Bob's Buddy）。
- * 结果仅为「估算」，非完整规则复刻；UI 须标注估算。
- *
- * 【已实现 · 简化模型】
- * - 先手：随从多者先手；数量相同则随机
- * - 攻击者：自左向右轮转；0 攻跳过；风怒同一随从连打两次，超级风怒连打四次
- * - 目标：有嘲讽则只能随机打嘲讽，否则随机打任一
- * - 顺劈：攻击时对目标两侧相邻随从造成等量溅射（剧毒/圣盾同规则；被溅射者不反击）
- * - 圣盾挡一次伤害（含剧毒），碎盾不扣血
- * - 剧毒：未被圣盾挡住且攻击力>0 时秒杀
- * - 复生：死亡后以 1 血复活一次，无圣盾
- * - 双方同时结算伤害，再处理死亡/复生；移除死者时保持相对顺序
- * - 英雄伤害（简化）：获胜方酒馆等级 + 存活随从酒馆等级之和
- *   （随从等级优先真实 techLevel，不可得时用 cost 兜底，见 Fighter.tier）
- *
- * 【明确不模拟】
- * - 亡语召唤 / 亡语效果、战吼、光环、英雄技能
- * - 磁力、免疫、潜行、复生带盾等
- * - 剧毒/毒性以外的特殊击杀、相邻受伤（狂乱/复仇等顺劈连锁同理不触发）、过载类机制
- *
- * 【结果标记】SimResult.engine 恒为 'basic'：本引擎只是估算/占位，
- * UI 应显示「估算中/估算」，精确结果由 bgSimPro（engine:'pro'）覆盖。
- */
+import type { SimMinion } from './types';
 
-export interface SimMinion {
-  cardId: string;
-  atk: number;
-  health: number;
-  taunt?: boolean;
-  divineShield?: boolean;
-  poisonous?: boolean;
-  /** 毒性：首次实际伤害随从时摧毁该目标，随后失效 */
-  venomous?: boolean;
-  windfury?: boolean;
-  reborn?: boolean;
-  /** 顺劈（如穴居多头蛇）：攻击时溅射目标相邻随从 */
-  cleave?: boolean;
-  /** 超级风怒：一轮攻击 4 次 */
-  megaWindfury?: boolean;
-  /** 真实酒馆等级（tracker 从战棋快照填充）；估算英雄伤害时优先于 cost */
-  techLevel?: number;
-  /**
-   * 酒馆等级兜底：引擎用其估算英雄伤害。
-   * 真实 techLevel 不可得时由调用方填入 cost。
-   */
-  cost?: number;
-  /**
-   * 附加效果 cardId（磁力 / 临时亡语等）。
-   * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
-   */
-  enchantCardIds?: string[];
-}
-
+export type { SimMinion };
 export interface SimResult {
   win: number;
   tie: number;

@@ -60,14 +60,7 @@ export default tseslint.config(
     },
   },
   {
-    // 类型契约工程按设计用三斜线引用拉入全局声明文件（types.d.ts 非模块，无法 import）
-    files: ['src/renderer/typecheck/**/*.ts'],
-    rules: {
-      '@typescript-eslint/triple-slash-reference': 'off',
-    },
-  },
-  {
-    // TS 源码（main + renderer + 渲染层类型契约工程）：启用类型感知规则。
+    // TS 源码（main + renderer + shared）：启用类型感知规则。
     // 全部设 warn：这些规则对本库价值高（fail-close 哲学 + 大量 async 边界），
     // 但存量代码尚未清零，先记账不阻断。
     // 注意：src 下每个 .ts 必须归属于下列某个 tsconfig，否则此处会报
@@ -75,12 +68,7 @@ export default tseslint.config(
     files: ['src/**/*.ts'],
     languageOptions: {
       parserOptions: {
-        project: [
-          './tsconfig.shared.json',
-          './tsconfig.main.json',
-          './tsconfig.renderer.json',
-          './tsconfig.renderer.typecheck.json',
-        ],
+        project: ['./tsconfig.shared.json', './tsconfig.main.json', './tsconfig.renderer.json'],
         tsconfigRootDir: import.meta.dirname,
       },
     },

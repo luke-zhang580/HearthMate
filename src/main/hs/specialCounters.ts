@@ -9,123 +9,21 @@
 
 import { stripSetPrefix } from './poolRules';
 
-export type CounterVis = 'auto' | 'always' | 'never';
+import {
+  SPECIAL_COUNTER_IDS,
+  type CounterModes,
+  type CounterSideModes,
+  type CounterVis,
+  type SpecialCounterId,
+} from '../../shared/counters.js';
 
-export type SpecialCounterId =
-  | 'fatigue'
-  | 'died'
-  | 'drawn'
-  | 'played'
-  | 'atk'
-  | 'schools'
-  | 'corpses'
-  | 'corpsesSpent'
-  | 'excavate'
-  | 'dragons'
-  | 'maxResources'
-  | 'overload'
-  | 'spells'
-  | 'elementals'
-  | 'heroPower'
-  | 'menagerie'
-  | 'classPlayed'
-  | 'cthun'
-  | 'jade'
-  | 'galakrond'
-  | 'cthunShattered'
-  | 'pogo'
-  | 'watchPost'
-  | 'libram'
-  | 'relic'
-  | 'abyssalCurse'
-  | 'imbue'
-  | 'starship'
-  | 'secrets'
-  | 'holy'
-  | 'starshipPieces'
-  | 'spellsPlayed'
-  | 'combo'
-  | 'otherClass'
-  | 'shuffled'
-  | 'discovers'
-  | 'heroAttacks'
-  | 'elementalStreak'
-  | 'locationsUsed'
-  | 'damageOnTurn'
-  | 'dragonsSummoned'
-  | 'piratesSummoned'
-  | 'treants'
-  | 'treantsDead'
-  | 'earthenGolem'
-  | 'volatileSkeleton'
-  | 'elwynnBoar'
-  | 'chaoticTendril'
-  | 'ceaseless'
-  | 'dragonsInHand'
-  | 'notInDeck'
-  | 'overloadGame'
-  | 'spellMana'
-  | 'libramReduction';
-
-export const SPECIAL_COUNTER_IDS: readonly SpecialCounterId[] = [
-  'fatigue',
-  'died',
-  'drawn',
-  'played',
-  'atk',
-  'schools',
-  'corpses',
-  'corpsesSpent',
-  'excavate',
-  'dragons',
-  'maxResources',
-  'overload',
-  'spells',
-  'elementals',
-  'heroPower',
-  'menagerie',
-  'classPlayed',
-  'cthun',
-  'jade',
-  'galakrond',
-  'cthunShattered',
-  'pogo',
-  'watchPost',
-  'libram',
-  'relic',
-  'abyssalCurse',
-  'imbue',
-  'starship',
-  'secrets',
-  'holy',
-  'starshipPieces',
-  'spellsPlayed',
-  'combo',
-  'otherClass',
-  'shuffled',
-  'discovers',
-  'heroAttacks',
-  'elementalStreak',
-  'locationsUsed',
-  'damageOnTurn',
-  'dragonsSummoned',
-  'piratesSummoned',
-  'treants',
-  'treantsDead',
-  'earthenGolem',
-  'volatileSkeleton',
-  'elwynnBoar',
-  'chaoticTendril',
-  'ceaseless',
-  'dragonsInHand',
-  'notInDeck',
-  'overloadGame',
-  'spellMana',
-  'libramReduction',
-] as const;
-
-export type CounterSideModes = { mine: CounterVis; opp: CounterVis };
-export type CounterModes = Record<SpecialCounterId, CounterSideModes>;
+export {
+  SPECIAL_COUNTER_IDS,
+  type CounterModes,
+  type CounterSideModes,
+  type CounterVis,
+  type SpecialCounterId,
+};
 
 const VIS: ReadonlySet<string> = new Set(['auto', 'always', 'never']);
 

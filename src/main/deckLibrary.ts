@@ -1,15 +1,7 @@
 import { readJsonArraySafe, writeJsonAtomic } from './fsSafe';
+import type { SavedDeck } from './types';
 
-export interface SavedDeck {
-  id: string;
-  name: string;
-  code: string;
-  klass?: string;
-  tags: string[];
-  notes: string;
-  createdAt: number;
-  updatedAt: number;
-}
+export type { SavedDeck };
 
 export const MAX_SAVED_DECKS = 1000;
 /** 读盘 I/O 失败后拒写的可判别前缀；IPC 原样回传，禁止再用空库覆盖 decks.json。 */

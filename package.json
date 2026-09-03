@@ -10,7 +10,7 @@
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
     "build": "npm run clean && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.main.prod.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs",
-    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.renderer.typecheck.json",
+    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.json --noEmit",
     "start": "npm run build && npm run build:sidecar:dev && electron .",
     "smoke": "npm run build && electron . --smoke",
     "test": "npm run build:test && node --test \".test-dist/main/test/*.test.js\"",

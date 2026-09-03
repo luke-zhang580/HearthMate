@@ -1,0 +1,1418 @@
+import type { CounterModes } from './counters.js';
+import type { ArenaStatContext } from './arena.js';
+
+export interface CardVM {
+  cardId: string;
+  dbfId?: number;
+  name: string;
+  cost: number;
+  rarity?: string;
+  initial: number;
+  remaining: number;
+  /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
+  premium?: number;
+  /** 导入对手卡组且持有模型可信时：至少一张在手的百分比 */
+  holdChance?: number;
+}
+
+export interface CreatedCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+}
+
+export interface SideboardGroupVM {
+  ownerDbfId: number;
+  ownerCardId: string;
+  ownerName: string;
+  cards: CardVM[];
+}
+
+/** 我方当前手牌一张（对局中 turn>1）；来源提示字段缺省 = 本人牌库正常抽到 */
+export interface OwnHandCardVM {
+  cardId: string;
+  name: string;
+  /** 当前费用（手牌 COST 标签优先） */
+  cost: number;
+  pos?: number;
+  /** 卡库基础费用；仅在与当前费用不同时给出（减费/加费提示） */
+  baseCost?: number;
+  /** 非本人牌库正常抽到：发现 / 偷取 / 复制 / 生成 / 卡组码外 */
+  gained?: boolean;
+  /** 生成该牌的创建者（CREATOR / CREATOR_DBID） */
+  creatorCardId?: string;
+  creatorName?: string;
+  /** 已在手中的回合数（NUM_TURNS_IN_HAND 或 当前回合 − 入手回合） */
+  turnsInHand?: number;
+  /** 锻造完成 */
+  forged?: boolean;
+}
+
+export interface DeckVM {
+  name: string;
+  source: 'auto' | 'manual' | 'none';
+  code?: string;
+  /** 卡组英雄 dbfId（组卡编码用） */
+  heroDbf?: number;
+  totalRemaining: number;
+  handSize: number;
+  cards: CardVM[];
+  createdCards: CreatedCardVM[];
+  /** 牌库中身份未知的牌数（裂魂者敌方复制、隐藏洗入等） */
+  unknownCount: number;
+  /** 备牌区（乐队经理 ETC / 千变机甲）分组 */
+  sideboards: SideboardGroupVM[];
+  /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
+  mulliganHand?: { cardId: string; name: string; cost: number }[];
+  /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION） */
+  hand?: OwnHandCardVM[];
+  /** 我方已盖下的奥秘（有 cardId）；对手隐藏奥秘走 secrets 助手 */
+  secrets?: { cardId: string; name: string; cost: number }[];
+  /**
+   * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
+   * 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。
+   */
+  runes?: { blood: number; frost: number; unholy: number };
+  /**
+   * 乱斗异形计数已观测（P3-26，超大手牌/牌库变体）：抽牌概率模型失真，
+   * 渲染层应隐藏下一抽概率列（顶牌 % 与费用段概率）。本局粘性。
+   */
+  drawOddsUnreliable?: boolean;
+  /** 本机同牌表战绩（含卡组码不同的版本）；无对局缺省 */
+  record?: { w: number; l: number; rate: number };
+}
+
+/** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */
+export interface DeckAnalysis {
+  curve: number[];
+  types: { minion: number; spell: number; weapon: number; location: number };
+  rarity: { common: number; rare: number; epic: number; legendary: number };
+  dust: number;
+  runes: { blood: number; frost: number; unholy: number };
+}
+
+export interface OppCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+  /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
+  premium?: number;
+}
+
+export interface PossibleCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+}
+
+export interface OppHandCardVM {
+  turn: number;
+  origin: 'start' | 'drawn' | 'created';
+  /** 实际手牌左右位置（ZONE_POSITION，1 起） */
+  pos?: number;
+  cardId?: string;
+  name?: string;
+  cost?: number;
+  /** 生成该牌的创建者卡牌 id（来自日志 CREATOR） */
+  creatorCardId?: string;
+  creatorName?: string;
+  /** 已在手中的回合数（NUM_TURNS_IN_HAND 或 当前回合 - 入手回合） */
+  turnsInHand?: number;
+  /** 锻造完成 */
+  forged?: boolean;
+  /** 从我方偷到对手手牌 */
+  stolen?: boolean;
+  /** 创建者 RELATED / token 池：未知生成牌的可能身份 */
+  possibleCards?: PossibleCardVM[];
+  /** 噩梦礼品（DARK_GIFTS）池或本身是礼品 */
+  gift?: boolean;
+  /** 已揭示手牌的机制标记（嘲讽/亡语等） */
+  markers?: string[];
+  /** ATTACHED 附魔（对手手牌上的 buff） */
+  buffs?: { cardId: string; name: string }[];
+  /** Firestone 具名生成池（CONCOCTIONS / 动物伙伴等） */
+  poolKey?: string;
+}
+
+export interface OppSummonedVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+  /** 创建者卡牌 id（有 CREATOR 时） */
+  creatorCardId?: string;
+  /** 创建者卡名（如「由 兽群呼唤 生成」），拿不到时为空 */
+  creatorName?: string;
+  /** 创建者可能生成的牌（不只标「衍生物」） */
+  possibleCards?: PossibleCardVM[];
+  gift?: boolean;
+  markers?: string[];
+}
+
+export interface OppVM {
+  klass?: string;
+  name?: string;
+  handSize: number;
+  deckCount: number;
+  played: OppCardVM[];
+  /** 衍生/召唤进场的牌（非从手牌打出：token/复活/从牌库拉出） */
+  summoned: OppSummonedVM[];
+  hand: OppHandCardVM[];
+  mulliganCount: number;
+  /** 导入的对手卡组剩余推算；未导入时为空数组 */
+  deck: CardVM[];
+  deckImported: boolean;
+  /** 未知身份离库挂账为零时，remaining/deckCount 才可解释为下一抽概率。 */
+  deckModelReliable: boolean;
+  /**
+   * remaining 总和 = 物理牌库 + 未知来源（非生成）手牌、且无污染时，
+   * 才可解释为「至少一张在手」超几何概率。生成牌未知槽不计入分子分母。
+   */
+  holdModelReliable: boolean;
+  /** 持有模型用的未知来源手牌张数；不可信时为 0 */
+  holdUnknownHand: number;
+  /** 持有模型未结算池（remaining 总和）；不可信时为 0 */
+  holdPool: number;
+  /** 本地原型匹配结果（疑似套路） */
+  archetype?: { name: string; matchedCount: number; confidence?: number; ambiguous?: boolean };
+  /** 未导入对手卡组时：命中原型的核心卡（已见/未见） */
+  guess?: { cardId: string; name: string; cost: number; seen: boolean }[];
+  /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
+  history?: { wins: number; losses: number };
+}
+
+export interface SecretCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  possible: boolean;
+  /** 会被哪些我方动作检验（hs/secrets SecretTrigger 字面量；空则省略） */
+  triggers?: string[];
+  /** 只能手动排除（不在触发表或条件日志不可知） */
+  manualOnly?: boolean;
+  /** 条件型：动作发生也未必触发，自动排除更保守 */
+  conditional?: boolean;
+  /** 用户手动排除（区别于自动排除，可点击恢复） */
+  manual?: boolean;
+}
+
+export interface SecretVM {
+  count: number;
+  candidates: SecretCardVM[];
+  /** 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。 */
+  known?: { cardId: string; name: string; cost: number }[];
+}
+
+export interface GraveCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+  kind: 'died' | 'discarded' | 'milled';
+}
+
+export interface GravePoolCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  count: number;
+}
+
+/** 墓地机制池徽章（我方）：数量 + 前几张牌名供 title；cards 供专用列表 */
+export interface GravePoolBadgeVM {
+  count: number;
+  names: string[];
+  cards?: GravePoolCardVM[];
+}
+
+export interface GravePoolsVM {
+  resurrect: GravePoolBadgeVM;
+  deathrattle: GravePoolBadgeVM;
+  murloc: GravePoolBadgeVM;
+}
+
+export interface GraveVM {
+  mine: GraveCardVM[];
+  opp: GraveCardVM[];
+  /** 我方机制池统计（可复活 / 亡语 / 鱼人） */
+  pools?: GravePoolsVM;
+}
+
+/** 场上随从（入场序号 = 亡语触发顺序近似） */
+export interface BoardMinionVM {
+  entityId: number;
+  cardId: string;
+  name: string;
+  cost: number;
+  playIndex: number;
+  atk?: number;
+  /** 剩余生命 HEALTH−DAMAGE */
+  health?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  reborn?: boolean;
+  windfury?: boolean;
+  stealth?: boolean;
+  frozen?: boolean;
+  dormant?: boolean;
+  lifesteal?: boolean;
+  silenced?: boolean;
+  immune?: boolean;
+  cantAttack?: boolean;
+  /** 泰坦已用技能数 0–3 */
+  titanUsed?: number;
+}
+
+export interface BoardVM {
+  mine: BoardMinionVM[];
+  opp: BoardMinionVM[];
+}
+
+export interface CardLiteVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  type?: string;
+  rarity?: string;
+  attack?: number;
+  health?: number;
+  mechanics?: string[];
+}
+
+export interface DynamicRelatedVM {
+  kind: 'sideboard' | 'affected' | 'drawpool' | 'oracle' | 'genpool';
+  oracleKind?: 'tess' | 'mixtape' | 'held3' | 'fizzle' | 'macaw';
+  /** 减费 / 牌库加成：有值时弹层用专用标题 */
+  affectKind?: 'costReduce' | 'buff';
+  cards: CardLiteVM[];
+  unknownCount?: number;
+  costBuckets?: Record<string, number>;
+  poolSource?:
+    | 'collectible'
+    | 'deck'
+    | 'hand'
+    | 'died'
+    | 'oppDied'
+    | 'oppDeck'
+    | 'oppClass'
+    | 'played'
+    | 'oppPlayed'
+    | 'discarded';
+  branches?: { label: string; cards: CardLiteVM[]; costBuckets: Record<string, number> }[];
+}
+
+export interface CardDetailVM {
+  card: CardLiteVM | null;
+  /** 会产生这张牌的母卡（本卡为衍生物时） */
+  parents: CardLiteVM[];
+  /** 本卡产生的衍生物 / 相关卡 */
+  related: CardLiteVM[];
+  /** 官网金色卡图 */
+  goldImage?: string;
+  /** 当前品质官网插画 URL（金色/钻石/异画） */
+  premiumImage?: string;
+  /** 对局动态关联：备牌区内容 / 受影响的牌 */
+  dynamic?: DynamicRelatedVM | null;
+}
+
+export interface CountersVM {
+  myFatigue: number;
+  oppFatigue: number;
+  myMinionsDied: number;
+  oppMinionsDied: number;
+  mySpellSchools: { school: string; count: number }[];
+  oppSpellSchools: { school: string; count: number }[];
+  myCardsDrawn: number;
+  oppCardsDrawn: number;
+  /** 双方场上随从总攻击力（不含英雄） */
+  myBoardAtk: number;
+  oppBoardAtk: number;
+  /** 我方本回合已打出的牌数（PLAY 块内；抄袭/捕鼠同源） */
+  myCardsPlayedThisTurn: number;
+  oppCardsPlayedThisTurn: number;
+  myCorpses: number;
+  oppCorpses: number;
+  myCorpsesSpent: number;
+  oppCorpsesSpent: number;
+  myExcavate: number;
+  oppExcavate: number;
+  myDragonsPlayed: number;
+  oppDragonsPlayed: number;
+  myMaxResources: number;
+  oppMaxResources: number;
+  /** 下回合过载（OVERLOAD_OWED） */
+  myOverloadOwed: number;
+  oppOverloadOwed: number;
+  /** 本回合锁定法力（OVERLOAD_LOCKED） */
+  myOverloadLocked: number;
+  oppOverloadLocked: number;
+  mySpellsThisTurn: number;
+  oppSpellsThisTurn: number;
+  mySpellsLastTurn: number;
+  oppSpellsLastTurn: number;
+  myElementalsThisTurn: number;
+  oppElementalsThisTurn: number;
+  myElementalsLastTurn: number;
+  oppElementalsLastTurn: number;
+  /** 本局已用英雄技能次数（NUM_TIMES_HERO_POWER_USED_THIS_GAME） */
+  myHeroPower: number;
+  oppHeroPower: number;
+  /** 本局已打出随从的不重复种族（万灵节） */
+  myTribes: string[];
+  oppTribes: string[];
+  /** 本职业非中立牌打出次数（Lightray 等） */
+  myClassPlayed: number;
+  oppClassPlayed: number;
+  /** 克苏恩攻/血加成（CTHUN_*_BUFF，展示时 +6） */
+  myCthunAtk: number;
+  myCthunHp: number;
+  oppCthunAtk: number;
+  oppCthunHp: number;
+  /** 已召唤青玉次数（JADE_GOLEM；下一次体积 = n+1） */
+  myJade: number;
+  oppJade: number;
+  /** 迦拉克隆祈求次数（INVOKE_COUNTER） */
+  myGalakrond: number;
+  oppGalakrond: number;
+  /** 破碎的克苏恩已集齐件数 0–4 */
+  myCthunPieces: number;
+  oppCthunPieces: number;
+  myPogo: number;
+  oppPogo: number;
+  myWatchPost: number;
+  oppWatchPost: number;
+  myLibram: number;
+  oppLibram: number;
+  myRelic: number;
+  oppRelic: number;
+  /**
+   * 该侧手牌里深渊诅咒伤害合计（回合开始结算）。
+   * 手牌有诅咒但缺 TAG_SCRIPT_DATA_NUM_1 时缺省（整侧隐藏，不默认 1）。
+   */
+  myAbyssalCurse?: number;
+  oppAbyssalCurse?: number;
+  myImbue: number;
+  oppImbue: number;
+  /** 星舰发射减费（STARSHIP_LAUNCH_COST_DISCOUNT） */
+  myStarship: number;
+  oppStarship: number;
+  /** 本局已打出奥秘（SECRET mechanic） */
+  mySecrets: number;
+  oppSecrets: number;
+  mySecretsSynergy?: boolean;
+  oppSecretsSynergy?: boolean;
+  /** 本局已打出神圣法术 */
+  myHoly: number;
+  oppHoly: number;
+  myHolySynergy?: boolean;
+  oppHolySynergy?: boolean;
+  /** 场上星舰零件（STARSHIP mechanic 随从） */
+  myStarshipPieces: number;
+  oppStarshipPieces: number;
+  /* ---- 2026-09 扩充计数器（对标 Firestone；合成夹具验证，待真机复验）---- */
+  /** 本局法术总数 */
+  mySpellsPlayed: number;
+  oppSpellsPlayed: number;
+  mySpellsPlayedSynergy?: boolean;
+  oppSpellsPlayedSynergy?: boolean;
+  /** 本局连击牌 */
+  myCombo: number;
+  oppCombo: number;
+  myComboSynergy?: boolean;
+  oppComboSynergy?: boolean;
+  /** 本局他职业牌 */
+  myOtherClass: number;
+  oppOtherClass: number;
+  myOtherClassSynergy?: boolean;
+  oppOtherClassSynergy?: boolean;
+  /** 本局洗入牌库次数 */
+  myShuffled: number;
+  oppShuffled: number;
+  myShuffledSynergy?: boolean;
+  oppShuffledSynergy?: boolean;
+  /** 本局英雄攻击次数 */
+  myHeroAttacks: number;
+  oppHeroAttacks: number;
+  myHeroAttacksSynergy?: boolean;
+  oppHeroAttacksSynergy?: boolean;
+  /** 元素连续回合（含本回合） */
+  myElementalStreak: number;
+  oppElementalStreak: number;
+  myElementalStreakSynergy?: boolean;
+  oppElementalStreakSynergy?: boolean;
+  /** 本局地标使用次数 */
+  myLocationsUsed: number;
+  oppLocationsUsed: number;
+  myLocationsUsedSynergy?: boolean;
+  oppLocationsUsedSynergy?: boolean;
+  /** 己方回合内英雄受伤合计 */
+  myDamageOnTurn: number;
+  oppDamageOnTurn: number;
+  myDamageOnTurnSynergy?: boolean;
+  oppDamageOnTurnSynergy?: boolean;
+  /** 本局龙进场数 */
+  myDragonsSummoned: number;
+  oppDragonsSummoned: number;
+  myDragonsSummonedSynergy?: boolean;
+  oppDragonsSummonedSynergy?: boolean;
+  /** 本局海盗进场数 */
+  myPiratesSummoned: number;
+  oppPiratesSummoned: number;
+  myPiratesSummonedSynergy?: boolean;
+  oppPiratesSummonedSynergy?: boolean;
+  /** 本局树人进场数 */
+  myTreants: number;
+  oppTreants: number;
+  myTreantsSynergy?: boolean;
+  oppTreantsSynergy?: boolean;
+  /** 本局树人阵亡数 */
+  myTreantsDead: number;
+  oppTreantsDead: number;
+  myTreantsDeadSynergy?: boolean;
+  oppTreantsDeadSynergy?: boolean;
+  /** 本局土灵魔像进场数 */
+  myEarthenGolems: number;
+  oppEarthenGolems: number;
+  myEarthenGolemsSynergy?: boolean;
+  oppEarthenGolemsSynergy?: boolean;
+  /** 本局不稳定的骷髅阵亡数 */
+  myVolatileSkeletons: number;
+  oppVolatileSkeletons: number;
+  myVolatileSkeletonsSynergy?: boolean;
+  oppVolatileSkeletonsSynergy?: boolean;
+  /** 本局艾尔文野猪阵亡数 */
+  myElwynnBoars: number;
+  oppElwynnBoars: number;
+  myElwynnBoarsSynergy?: boolean;
+  oppElwynnBoarsSynergy?: boolean;
+  /** 本局混乱触须打出数 */
+  myChaoticTendrils: number;
+  oppChaoticTendrils: number;
+  myChaoticTendrilsSynergy?: boolean;
+  oppChaoticTendrilsSynergy?: boolean;
+  /** 本局打出的非起始卡组牌 */
+  myNotInDeck: number;
+  oppNotInDeck: number;
+  myNotInDeckSynergy?: boolean;
+  oppNotInDeckSynergy?: boolean;
+  /** 本局过载总量（OVERLOAD_THIS_GAME） */
+  myOverloadGame: number;
+  oppOverloadGame: number;
+  myOverloadGameSynergy?: boolean;
+  oppOverloadGameSynergy?: boolean;
+  /** 本局法术花费法力 */
+  mySpellMana: number;
+  oppSpellMana: number;
+  mySpellManaSynergy?: boolean;
+  oppSpellManaSynergy?: boolean;
+  /** 圣契减费合计 */
+  myLibramReduction: number;
+  oppLibramReduction: number;
+  myLibramReductionSynergy?: boolean;
+  oppLibramReductionSynergy?: boolean;
+  /** 我方发现次数（对手侧日志不可见） */
+  myDiscovers: number;
+  myDiscoversSynergy?: boolean;
+  /** 我方手牌中的龙（对手手牌身份多未知，不提供） */
+  myDragonsInHand: number;
+  myDragonsInHandSynergy?: boolean;
+  /** 无界空宇：双方抽/用/毁事件总数（单例，两侧同值） */
+  ceaseless: number;
+  ceaselessSynergy?: boolean;
+  myMinionsDiedThisTurn: number;
+  oppMinionsDiedThisTurn: number;
+  myCardsDrawnThisTurn: number;
+  oppCardsDrawnThisTurn: number;
+  myOverloadSynergy?: boolean;
+  oppOverloadSynergy?: boolean;
+  myElementalsSynergy?: boolean;
+  oppElementalsSynergy?: boolean;
+  /** 卡组含已核实龙协同卡（Kazakusan / Zarimi） */
+  myDragonsSynergy?: boolean;
+  /** 对手已打出或已导入卡组含龙协同卡，不按职业猜测 */
+  oppDragonsSynergy?: boolean;
+  /** 卡组含已核实挖掘协同卡 */
+  myExcavateSynergy?: boolean;
+  /** 对手已打出或已导入卡组含挖掘协同卡 */
+  oppExcavateSynergy?: boolean;
+  /** 卡组含已核实非 DK 尸体协同卡（Bygone Echoes）；DK 仍按职业 Auto */
+  myCorpsesSynergy?: boolean;
+  oppCorpsesSynergy?: boolean;
+  /** 卡组含已核实学派协同卡（本局已施放学系） */
+  mySchoolsSynergy?: boolean;
+  oppSchoolsSynergy?: boolean;
+  myCthunSynergy?: boolean;
+  oppCthunSynergy?: boolean;
+  myJadeSynergy?: boolean;
+  oppJadeSynergy?: boolean;
+  myGalakrondSynergy?: boolean;
+  oppGalakrondSynergy?: boolean;
+  myCthunShatteredSynergy?: boolean;
+  oppCthunShatteredSynergy?: boolean;
+  myPogoSynergy?: boolean;
+  oppPogoSynergy?: boolean;
+  myWatchPostSynergy?: boolean;
+  oppWatchPostSynergy?: boolean;
+  myLibramSynergy?: boolean;
+  oppLibramSynergy?: boolean;
+  myRelicSynergy?: boolean;
+  oppRelicSynergy?: boolean;
+  myAbyssalSynergy?: boolean;
+  oppAbyssalSynergy?: boolean;
+  myImbueSynergy?: boolean;
+  oppImbueSynergy?: boolean;
+  myStarshipSynergy?: boolean;
+  oppStarshipSynergy?: boolean;
+}
+
+/** 场上持续物：武器 / 任务进度 / 地标 */
+export interface EffectVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  kind: 'weapon' | 'quest' | 'location';
+  progress?: number;
+  total?: number;
+  /** 武器：当前耐久 = durability - damage */
+  durability?: number;
+  damage?: number;
+  /** 武器当前攻击 */
+  atk?: number;
+  /** 地标：剩余冷却回合 */
+  cooldown?: number;
+  /** 地标：剩余使用次数（TAG_SCRIPT_DATA_NUM_1，>0 才有） */
+  uses?: number;
+}
+
+export interface EffectsVM {
+  mine: EffectVM[];
+  opp: EffectVM[];
+}
+
+/** 本局仍在场上改变对局的牌（任务/地标/传说随从/泰坦）；无则 null */
+export type GameChangerReason = 'quest' | 'location' | 'legendary' | 'titan' | 'objective';
+
+export interface GameChangerVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  reason: GameChangerReason;
+}
+
+export interface GameChangersVM {
+  mine: GameChangerVM[];
+  opp: GameChangerVM[];
+}
+
+/** 战绩/剪贴板里的战棋随从快照（字段与模拟器载荷对齐） */
+export interface MatchBgCombatMinion {
+  cardId: string;
+  name?: string;
+  atk: number;
+  health: number;
+  cost?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  venomous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+  techLevel?: number;
+  cleave?: boolean;
+  megaWindfury?: boolean;
+}
+
+export interface MatchBgCombat {
+  mine: MatchBgCombatMinion[];
+  opp: MatchBgCombatMinion[];
+  myHero?: string;
+  oppHero?: string;
+  myTier?: number;
+  oppTier?: number;
+}
+
+/** 酒馆战棋：阵容中的单张随从（含战斗属性；旧客户端可忽略新字段） */
+export interface BgBoardCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  atk?: number;
+  health?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  venomous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+  /** 酒馆等级（CardsDb techLevel）；供战斗模拟器估算英雄伤害 */
+  techLevel?: number;
+  /** 顺劈（战斗 tag CLEAVE） */
+  cleave?: boolean;
+  /** 超级风怒（战斗 tag MEGA_WINDFURY） */
+  megaWindfury?: boolean;
+  /**
+   * 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。
+   * 来自 enchParent→enchCards；上限 8，供 pro 引擎 enchantments 建模。
+   */
+  enchantCardIds?: string[];
+}
+
+/** 酒馆战棋：单次交手阵容快照 */
+export interface BgBoardSnapVM {
+  turn: number;
+  cards: BgBoardCardVM[];
+}
+
+export interface BgDuoBoardVM {
+  playerId: number;
+  heroCardId?: string;
+  heroName?: string;
+  board: BgBoardSnapVM;
+}
+
+/** 战棋模拟展示摘要；伤害/致死字段仅在上下文可靠时出现。 */
+export interface BgSimResultVM {
+  win: number;
+  tie: number;
+  loss: number;
+  unknown?: number;
+  engine?: 'pro' | 'basic';
+  avgDamageDealt?: number;
+  minDamageDealt?: number;
+  maxDamageDealt?: number;
+  avgDamageTaken?: number;
+  minDamageTaken?: number;
+  maxDamageTaken?: number;
+  damageRangeKind?: 'min-max' | 'p10-p90';
+  lethalFor?: number;
+  lethalAgainst?: number;
+  /**
+   * 对手饰品在日志中不可见、无法证明其不存在：结果按「无对手饰品」模拟，
+   * 存在乐观偏差（P3-31）。UI 应据此加提示标注。
+   */
+  trinketsUnknown?: boolean;
+  /** 最优站位搜索返回的我方顺序；缺省表示未搜索 */
+  bestMine?: { cardId: string; atk: number; health: number }[];
+}
+
+/** 酒馆战棋：单个英雄行 */
+export interface BgHeroVM {
+  heroCardId: string;
+  name: string;
+  health: number;
+  armor: number;
+  techLevel?: number;
+  place?: number;
+  /** 当前本地玩家；用于重摆时选择正确英雄/等级/生命 */
+  isMine?: boolean;
+  isNextOpponent?: boolean;
+  isLastCombatOpponent?: boolean;
+  lastBoard?: BgBoardCardVM[];
+  /** 战网名（日志 PlayerName）；未解析时缺省 */
+  playerName?: string;
+  /** 与该英雄的交手阵容历史（最近若干次） */
+  boards?: BgBoardSnapVM[];
+  /** 该英雄已获得的饰品（若日志可见） */
+  trinkets?: { cardId: string; name: string }[];
+  /** 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5，供模拟输入与展示） */
+  heroPowerCardId?: string;
+  /** 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5） */
+  questRewards?: string[];
+  /** 酒馆升级时机（等级升高时的回合） */
+  tierUps?: { tier: number; turn: number }[];
+  /** Firestone 公开统计：场均名次（可选） */
+  avgPlace?: number;
+  /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  top4Pct?: number;
+  /** Firestone 公开统计：冠军率百分比 0–100（可选；缺 placementDistribution 时不设） */
+  top1Pct?: number;
+  /** Firestone 公开统计样本量 */
+  cloudN?: number;
+}
+
+/** 酒馆战棋面板；非战棋对局为 null */
+export interface BgVM {
+  heroes: BgHeroVM[];
+  /** 上次战斗开始时我方场上随从快照 */
+  myCombatBoard?: BgBoardSnapVM;
+  /** Duo 队友与对方队友的冻结盘面；缺日志证据时对应字段缺省。 */
+  duoBoards?: { myTeammate?: BgDuoBoardVM; oppTeammate?: BgDuoBoardVM };
+  /**
+   * 本地战斗模拟胜率（百分比 0–100 取整）；关闭设置或数据不足时为 null/缺省。
+   * 简化估算，非完整 Bob's Buddy。
+   */
+  simResult?: BgSimResultVM | null;
+  /**
+   * 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆。
+   * 'anomaly' = 本局异常不在官方引擎白名单内（P0-2 fail-close）。
+   */
+  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly';
+  /** 伤害上限所需上下文；缺省时致死率必须隐藏。 */
+  simContext?: { currentTurn: number; numberOfPlayersAlive: number };
+  /** 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC */
+  simTiers?: { mine: number; opp: number };
+  /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
+  anomaly?: { cardId: string; name: string };
+  /** 我方已获得饰品 */
+  myTrinkets?: { cardId: string; name: string }[];
+  /**
+   * 本局已见随从种族集合（渐进近似：日志无可靠「可用种族」tag 时，
+   * 从本局出现过的随从卡 races 推导）。
+   */
+  seenRaces?: string[];
+  /**
+   * 本局可用部落（GameEntity BACON_SUBSET_* 或内存 AvailableRaces）。
+   * 有值时覆盖 seenRaces 作为部落条权威来源。
+   */
+  availableRaces?: string[];
+  /**
+   * 差一张三连（场+手，不含商店）。同 base cardId 恰好 2 只非金色随从。
+   * 战斗收集中冻结为上一快照。
+   */
+  triplesNear?: { cardId: string; name: string }[];
+  /** 当前金币（RESOURCES，仅战棋） */
+  gold?: number;
+  /** 下回合金币（日志有 BACON_*_GOLD_NEXT_TURN 才填） */
+  goldNext?: number;
+  bloodGemAtk?: number;
+  bloodGemHealth?: number;
+  /** 本局英雄有效生命曲线（按回合） */
+  hpCurve?: { turn: number; mine: number; opp?: number }[];
+  /** 鲍勃商店随从（控制者为 Bob） */
+  shop?: { cardId: string; name: string; cost: number }[];
+  /** 官方榜命中的对手 MMR；未命中或缺网缺省 */
+  oppMmr?: { name: string; rating: number; rank?: number }[];
+}
+
+/** 战棋随从池浏览器；非战棋对局为 null */
+export interface BgPoolVM {
+  tiers: {
+    tier: number;
+    minions: { cardId: string; name: string; races: string[]; seen?: number; remaining?: number }[];
+  }[];
+}
+
+export interface GameVM {
+  inGame: boolean;
+  turn: number;
+  myTurn: boolean;
+  gameType?: string;
+  formatType?: string;
+  myClass?: string;
+  result?: string;
+  /** 当前回合开始墙钟时间（epoch ms）；catchup / 非对局时 undefined */
+  turnStartedAt?: number;
+  myThinkSec: number;
+  oppThinkSec: number;
+  /** 开局先后手：coin=后手，play=先手；调度窗口未看全手牌时缺省，不猜 */
+  coinPlay?: 'coin' | 'play';
+  /**
+   * 本局 pending 事件缓冲曾溢出丢最旧（P3-25，超长 catchup + 极晚 localPlayer）：
+   * 回放后的对局视图可能不完整，渲染层应显示警示。
+   */
+  pendingOverflow?: boolean;
+  /** 日志无法完整跟踪的模式；有值时 UI 只提示、不造假面板 */
+  unsupportedMode?: 'mercenaries';
+  /** 构筑英雄剩余生命（HEALTH−DAMAGE）；战棋或缺标签缺省 */
+  myHeroHp?: number;
+  myHeroArmor?: number;
+  oppHeroHp?: number;
+  oppHeroArmor?: number;
+  /** 构筑剩余法力（RESOURCES − RESOURCES_USED）；战棋走金币，不填 */
+  myMana?: number;
+  oppMana?: number;
+  /** 本回合法力水晶数（RESOURCES） */
+  myManaMax?: number;
+  oppManaMax?: number;
+  /** 构筑英雄当前攻击（武器 + 增益） */
+  myHeroAtk?: number;
+  oppHeroAtk?: number;
+  /** 当前法术伤害（CURRENT_SPELLPOWER） */
+  mySpellPower?: number;
+  oppSpellPower?: number;
+  /** 本局开始墙钟（epoch ms）；catchup / 非对局时缺省 */
+  matchStartedAt?: number;
+}
+
+/** 发现/选择助手：当前 EntityChoices 候选 */
+export interface DiscoverCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  /** 竞技场发现：出现在 Firestone discover/latest 池里 */
+  inArenaPool?: boolean;
+  /** 构筑云统计抽到胜率 0–100；样本不足缺省 */
+  wr?: number;
+  wrN?: number;
+}
+
+export interface DiscoverVM {
+  sourceCardId?: string;
+  sourceName?: string;
+  cards: DiscoverCardVM[];
+}
+
+/** 今日会话摘要 */
+export interface SessionRecapVM {
+  wins: number;
+  losses: number;
+  tied: number;
+  streak?: { result: 'WON' | 'LOST'; count: number };
+  bgGames: number;
+  bgAvgPlace?: number;
+  /** 今日名次墙：下标 0=第1名 次数，长度最多 8 */
+  bgPlaces?: number[];
+  bgTop1?: number;
+  bgTop4?: number;
+  /** 今日首末局官方/内存段位差；缺样本缺省 */
+  bgRatingDelta?: number;
+}
+
+export interface HsVM {
+  appVersion?: string;
+  hsPath?: string;
+  logsDir?: string;
+  scene?: string;
+  processRunning: boolean;
+  /** 进程探测失败（权限/WMI 等）；成功探测后清掉 */
+  processDetectionError?: boolean;
+  logConfigChanged?: boolean;
+  logConfigError?: string;
+  /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
+  updateAvailable?: string;
+  /** 最近一次更新检查失败原因（超时/网络/解析）；成功后清掉，不弹窗打扰用户 */
+  updateCheckError?: string;
+  /** 更新源（UPDATE_REPO）是否已配置；false 时更新检查为禁用态 */
+  updateSourceConfigured: boolean;
+  /** 全局热键注册失败的加速键串（被其它程序占用等）；成功/未配置时缺省。i18n: status.hotkeyRegisterFailed */
+  hotkeyRegisterError?: string;
+  /** 开机自启设置写入失败信息；成功后缺省。i18n: status.autoLaunchFailed */
+  autoLaunchError?: string;
+  /** OBS WebSocket 是否已连接（Identified） */
+  obsConnected?: boolean;
+  /**
+   * OBS 端存在非本端启动的录像（P3-28）：本应用想录但按所有权对账不认领、不打断，
+   * 用户可能误以为在录——true 时 UI 应提示。未启用 OBS 时缺省。
+   */
+  obsForeignRecording?: boolean;
+  /** OBS 认证失败（缺密码/错密码）；设置变更后清掉。i18n: status.obsAuthFailed */
+  obsAuthError?: string;
+  extraDeckWindowReady?: boolean;
+  /** Twitch IRC 机器人是否已连接 */
+  twitchConnected?: boolean;
+  /**
+   * OBS 浏览器源 HTTP 服务是否已就绪：undefined=功能关闭 / false=启动失败或尚未监听 /
+   * true=已监听。带 token 的完整地址不再随 state 广播，主窗口经 getHttpOverlayUrl() 按需获取。
+   */
+  httpOverlayReady?: boolean;
+  /** Firestone 数据源自报更新时间（epoch ms）；未提供时缺省，不能用抓取时间冒充 */
+  cloudStatsUpdatedAt?: number;
+  /** 本地最近一次成功抓取时间；状态页用它判断拉取完成，与 sourced 时间分开 */
+  cloudStatsFetchedAt?: number;
+  /** 实验性只读内存侧车状态；未启用时缺省 */
+  memReader?: {
+    attached: boolean;
+    scene?: number;
+    rank?: string;
+    bgRating?: number;
+    arenaChoices?: string[];
+    arenaPackages?: string[][];
+    arenaPackagePopup?: string[];
+    error?: string;
+    offsetsSuspect?: boolean;
+    /** 炉石窗口当前悬停卡；侧车读不到时缺省 */
+    hoverCardId?: string;
+    /** 内存读到的商店 cardId（有则覆盖日志商店） */
+    bgShop?: string[];
+    /** 结构化段位（标准/狂野）；展示串仍走 rank */
+    rankDetail?: {
+      standard?: { league?: number; stars?: number; legend?: number };
+      wild?: { league?: number; stars?: number; legend?: number };
+    };
+    /** 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名 */
+    bgRaces?: string[];
+  };
+  /** 本赛季本地竞技场摘要 */
+  arenaSeason?: {
+    games: number;
+    wins: number;
+    losses: number;
+    avgWins?: number;
+    avgScore?: number;
+    highWins: number;
+    startTs: number;
+  };
+  /** 竞技场当前三选一评分；无可靠候选时缺省 */
+  arenaOffer?: ArenaOfferVM;
+  /** Arena.log SetDraftMode；未读到时缺省 */
+  arenaDraftMode?: string;
+}
+
+export interface CardsDbVM {
+  status: 'idle' | 'downloading' | 'ready' | 'error';
+  locale: string;
+  count: number;
+  error?: string;
+  /** 最近一次衍生关系刷新失败（页码/次数）；成功或从未失败时缺省 */
+  relatedError?: { message: string; page?: number; attempts?: number };
+  /** 本机 Firestone 解包 related 快照；未加载时缺省 */
+  firestone?: { version: string; related: number };
+}
+
+export interface OverlayPos {
+  x: number;
+  y: number;
+}
+
+export interface OverlaySize {
+  w: number;
+  h: number;
+}
+
+/** 独立面板窗口的位置与尺寸；x/y=-1 表示居中偏移 */
+export interface ExtraWinBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface AppSettings {
+  lang: 'zh-CN' | 'en-US';
+  overlayEnabled: boolean;
+  overlayPreview: boolean;
+  overlayScale: number;
+  overlayOpacity: number;
+  /** 悬浮层根字号缩放（相对 13px，范围约 0.85–1.3） */
+  overlayFontScale: number;
+  clickThroughLocked: boolean;
+  showOpponentPanel: boolean;
+  /** 悬浮层模块：奥秘助手 */
+  showSecrets: boolean;
+  /** 悬浮层模块：对手手牌 chips */
+  showOppHand: boolean;
+  /** 游戏画面顶部的对手手牌标记条 */
+  showOppHandMarks: boolean;
+  /** 悬浮层模块：机制计数器 */
+  showCounters: boolean;
+  /** 各计数器双方 Auto/Always/Never；缺省全 auto */
+  counterModes: CounterModes;
+  /** 悬浮层模块：墓地 */
+  showGrave: boolean;
+  /** 悬浮层模块：回合计时 / 思考时间 */
+  showTimer: boolean;
+  /** 悬浮层模块：对手牌库推算 */
+  showOppDeckGuess: boolean;
+  /** 悬浮层模块：场上持续物（武器/任务/地标） */
+  showEffects: boolean;
+  /** 悬浮层模块：场上随从入场序（亡语顺序参考；构筑） */
+  showPlayOrder: boolean;
+  /** 悬浮层模块：酒馆战棋面板 */
+  showBgPanel: boolean;
+  /** 战棋本地战斗模拟（简化 Bob's Buddy 估算） */
+  showBgSim: boolean;
+  /** 悬浮层模块：发现/三选助手 */
+  showDiscover: boolean;
+  /** 主窗口 / 悬浮层：今日会话摘要 */
+  showSession: boolean;
+  autoDetectDeck: boolean;
+  hsPath: string;
+  overlayPosDeck: OverlayPos;
+  overlayPosOpp: OverlayPos;
+  /** 战棋面板位置；{-1,-1} 表示用默认角落 */
+  overlayPosBg: OverlayPos;
+  /** 竞技场逐 pick 评分面板位置 */
+  overlayPosArena: OverlayPos;
+  /** 对手手牌标记条位置 */
+  overlayPosHandMarks: OverlayPos;
+  overlaySizeDeck: OverlaySize;
+  overlaySizeOpp: OverlaySize;
+  /** 我方回合开始时任务栏闪烁提醒 */
+  notifyTurnFlash: boolean;
+  /** 切换悬浮层的全局热键；空字符串=禁用 */
+  hotkeyToggleOverlay: string;
+  /** 关闭主窗口时最小化到托盘而非退出 */
+  minimizeToTray: boolean;
+  /** 开机自启 */
+  autoLaunch: boolean;
+  /** 监听剪贴板中的卡组码 */
+  clipboardWatch: boolean;
+  /** 启动后检查 GitHub Releases 更新 */
+  checkUpdates: boolean;
+  /** 好友挑战（GT_VS_FRIEND）对局是否计入战绩；默认记录 */
+  recordFriendlyMatches: boolean;
+  /** HDT 式独立面板窗口（双屏）；开启时隐藏全屏悬浮层（主播模式遮罩除外） */
+  extraWindows: boolean;
+  /** 我方卡组独立窗口 bounds */
+  extraWinDeckBounds: ExtraWinBounds;
+  /** 对手独立窗口 bounds */
+  extraWinOppBounds: ExtraWinBounds;
+  /** 战棋独立窗口 bounds */
+  extraWinBgBounds: ExtraWinBounds;
+  /** 竞技场独立窗口 bounds */
+  extraWinArenaBounds: ExtraWinBounds;
+  /** 对局自动联动 OBS 录制（obs-websocket v5） */
+  obsEnabled: boolean;
+  /** OBS WebSocket 地址 */
+  obsUrl: string;
+  /** OBS WebSocket 密码（可空） */
+  obsPassword: string;
+  /** 我方回合开始时播放轻提示音 */
+  turnSound: boolean;
+  /** 回合提示音量 0.1-1 */
+  turnSoundVolume: number;
+  /** Twitch 聊天机器人开关 */
+  twitchEnabled: boolean;
+  /** Twitch 频道名（不含 #） */
+  twitchChannel: string;
+  /**
+   * Twitch 机器人登录名。空则回退为频道名。
+   * bot 账号与频道不同名时必须填写，否则 IRC NICK 对不上 Token。
+   */
+  twitchNick: string;
+  /**
+   * Twitch OAuth token。内存中是明文；落盘经 Electron safeStorage 加密
+   *（settings.json 里为 safeStorage:v1: 前缀）。加密不可用时才可能仍是明文。
+   */
+  twitchOauth: string;
+  /** OBS 浏览器源 HTTP 服务开关 */
+  httpOverlayEnabled: boolean;
+  /** OBS 浏览器源监听端口（仅 127.0.0.1） */
+  httpOverlayPort: number;
+  /** 联网拉取 Firestone 公开环境统计（默认开启） */
+  cloudStatsEnabled: boolean;
+  /** 构筑云统计段位切片（白名单） */
+  constructedRank: 'legend-diamond' | 'legend';
+  /** 构筑云统计时间窗（白名单） */
+  constructedTime: 'last-patch' | 'past-seven' | 'past-three';
+  /** 战棋英雄统计 MMR 切片（白名单） */
+  bgMmrSlice: 'mmr-100';
+  /** 战棋英雄统计时间窗（白名单） */
+  bgTimeSlice: 'last-patch' | 'past-seven' | 'past-three';
+  /** 竞技场云统计时间窗（白名单；上游实测仅这两档，见 cloudSlices.ARENA_TIME_SLICES） */
+  arenaTimeSlice: 'last-patch' | 'current-season' | 'past-3' | 'past-7' | 'past-20';
+  /**
+   * 实验性只读内存侧车（unityspy 风格）。
+   * 只读进程内存、不注入、不修改游戏；默认开启。
+   */
+  memoryReaderEnabled: boolean;
+  /**
+   * 主播模式：悬浮层在游戏画面对手名位置盖不透明遮罩贴片，
+   * 并对广播 state / 战绩 IPC 中的对手名脱敏（底层存储不动）。
+   */
+  streamerMode: boolean;
+  /** 主播遮罩整局常驻；false = 仅对局开始约 20 秒（覆盖 VS 加载画面时段） */
+  streamerMaskAlways: boolean;
+  /** 主播遮罩位置（屏幕比例 0–1，分辨率无关）；{-1,-1} 表示用默认位置 */
+  overlayPosStreamerMask: OverlayPos;
+  /** 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 表示用默认位置 */
+  overlayPosStreamerMaskBg: OverlayPos;
+  /**
+   * 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
+   * 由主进程迁移管线维护，渲染进程不可写。
+   */
+  settingsVersion: number;
+}
+
+/** 对局中打出的牌（写入战绩时已解析好 name） */
+export interface MatchPlayedCard {
+  cardId: string;
+  name: string;
+  count: number;
+}
+
+/** 逐次打出（不是聚合计数）。旧记录可能缺失。 */
+export interface MatchTimelinePlay {
+  turn: number;
+  side: 'me' | 'opp';
+  cardId: string;
+  name: string;
+}
+
+export interface MatchRecord {
+  ts: number;
+  /** 日志会话目录 + CREATE_GAME 时间组成的稳定键，用于冷启动追赶幂等。 */
+  sourceKey?: string;
+  gameType?: string;
+  formatType?: string;
+  scenarioId?: number;
+  myClass?: string;
+  oppClass?: string;
+  myName?: string;
+  oppName?: string;
+  result: string;
+  turns: number;
+  deckName?: string;
+  deckCode?: string;
+  durationSec: number;
+  /** 我方本局打出的牌；旧记录可能缺失 */
+  myPlayed?: MatchPlayedCard[];
+  /** 对手本局打出的牌；旧记录可能缺失 */
+  oppPlayed?: MatchPlayedCard[];
+  /** 构筑对局逐次打出；缺省表示旧记录未采集，空数组表示已采集但无打出 */
+  timeline?: MatchTimelinePlay[];
+  /** 用户笔记（文字版战斗回顾） */
+  note?: string;
+  /** 战棋：我方最终名次（1–8）；非战棋或缺省时不填 */
+  bgPlace?: number;
+  /** 战棋：我方英雄 cardId */
+  bgHeroCardId?: string;
+  /** 战棋：我方英雄名（cardsDb 解析） */
+  bgHeroName?: string;
+  /** 战棋：终局时内存侧车读到的 MMR；缺省表示未读到 */
+  bgRating?: number;
+  /** 战棋：终局时上次战斗双方阵容（喂模拟器）；旧记录缺省 */
+  bgLastCombat?: MatchBgCombat;
+  /** 构筑：终局时内存侧车读到的段位；缺省表示未读到 */
+  rank?: { league?: number; stars?: number; legend?: number };
+  /** 开局先后手；旧记录或缺证据时缺省 */
+  coinPlay?: 'coin' | 'play';
+}
+
+export interface AppState {
+  /** 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照 */
+  seq: number;
+  arenaRevision: number;
+  /** 战绩存储发生追加/补全时递增；包括启动 catchup，不依赖 game.result 边沿。 */
+  matchesRevision: number;
+  lang: string;
+  i18n: Record<string, string>;
+  settings: AppSettings;
+  hs: HsVM;
+  cardsDb: CardsDbVM;
+  deck: DeckVM | null;
+  opp: OppVM;
+  game: GameVM;
+  secrets: SecretVM | null;
+  grave: GraveVM | null;
+  /** 场上随从入场序；无随从时 null */
+  board: BoardVM | null;
+  counters: CountersVM | null;
+  effects: EffectsVM | null;
+  /** 本局关键牌摘要；无则 null */
+  gameChangers: GameChangersVM | null;
+  /** 发现/三选；无进行中的选择时为 null */
+  discover: DiscoverVM | null;
+  /** 今日会话；无战绩时仍给出 0-0 */
+  session: SessionRecapVM | null;
+  bg: BgVM | null;
+  bgPool: BgPoolVM | null;
+  /**
+   * 本地 meta 卡牌表现（胜率 / 调度留牌）；无数据时为 null，悬浮层自动隐藏。
+   * 来自用户目录或内置 data/meta-stats.json。
+   */
+  metaStats: Record<
+    string,
+    {
+      wr?: number;
+      mullKeep?: number;
+      mullWr?: number;
+      wrN?: number;
+      mullKeepN?: number;
+      mullWrN?: number;
+      wrReliable?: boolean;
+      mullKeepReliable?: boolean;
+      mullWrReliable?: boolean;
+    }
+  > | null;
+  /** 逐卡逐指标来源；部分云字段合并时用于正确标注保留的本地字段。 */
+  metaStatsSources: Record<
+    string,
+    {
+      wr?: 'sample' | 'local' | 'cloud';
+      mullKeep?: 'sample' | 'local' | 'cloud';
+      mullWr?: 'sample' | 'local' | 'cloud';
+    }
+  > | null;
+  /** metaStats 来自内置演示样本时为 true：UI 须标注「示例数据」且不给留换建议 */
+  metaStatsSample: boolean;
+  /**
+   * Firestone 公开云端统计摘要；未启用或无数据时为 null。
+   * archetypes: 原型名 → 环境胜率（0–100）。
+   */
+  cloud: {
+    /** 任一云端点降级（网络/结构校验失败）：UI 挂"数据源异常"徽标（P2-20c）。
+     *  即使全部端点无数据，云开启且降级时本对象也会以 { degraded: true } 形态存在 */
+    degraded?: boolean;
+    archetypes?: Record<string, { wr: number; n: number }>;
+    constructed?: {
+      source: 'Firestone';
+      format: string;
+      rank: string;
+      time: string;
+      /** 数据源自报更新时间 */
+      updatedAt?: number;
+      /** 本地抓取/缓存时间，与数据源更新时间分开展示 */
+      fetchedAt?: number;
+      aggregate: boolean;
+      archetypeId?: number;
+      archetypeName?: string;
+      matchedCards?: number;
+      /** 命中单一原型后实际用上的先后手切片；未切或缺嵌套时缺省 */
+      coinPlay?: 'coin' | 'play';
+      /** Firestone 小写职业键，如 mage / deathknight */
+      opponentClass?: string;
+    };
+    /** 竞技场职业梯队（云端 overview）；按胜率降序 */
+    arenaClasses?: {
+      underground?: { playerClass: string; games: number; wins: number; wr: number }[];
+      normal?: { playerClass: string; games: number; wins: number; wr: number }[];
+    };
+  } | null;
+}
+
+/* ---- 自 stats / deckLibrary / arenaPickScore / bgSim 搬入的镜像类型（渲染层同样从本文件取） ---- */
+
+export interface MatchSummaryBucket {
+  w: number;
+  l: number;
+  tied: number;
+  total: number;
+}
+
+export interface MatchSummary extends MatchSummaryBucket {
+  byClass: Record<string, MatchSummaryBucket>;
+  vsClass: Record<string, MatchSummaryBucket>;
+  months: Record<string, MatchSummaryBucket>;
+  byDeck: Record<string, MatchSummaryBucket>;
+  /** 先后手（只计写入了 coinPlay 的记录） */
+  byCoin: Record<string, MatchSummaryBucket>;
+  /** 时长桶 short / mid / long */
+  byDuration: Record<string, MatchSummaryBucket>;
+  /** 同牌表合并（卡组码文本不同仍算一套） */
+  byDeckList: Record<string, MatchSummaryBucket>;
+  /** deckCode → 牌表指纹；渲染层用它把多版本码合并到 byDeckList */
+  deckListKeys: Record<string, string>;
+  facets: {
+    gameTypes: string[];
+    myClasses: string[];
+    formatTypes: string[];
+    months: string[];
+    oppClasses: string[];
+  };
+  firstTs?: number;
+  lastTs?: number;
+  streak?: { result: 'WON' | 'LOST'; count: number };
+  bg: {
+    games: number;
+    placeN: number;
+    placeSum: number;
+    top4: number;
+    top1: number;
+    heroes: Record<
+      string,
+      { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
+    >;
+  };
+}
+
+export interface SavedDeck {
+  id: string;
+  name: string;
+  code: string;
+  klass?: string;
+  tags: string[];
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ArenaOfferCard {
+  cardId: string;
+  name: string;
+  cost: number;
+  wr?: number;
+  wrKind?: 'deck' | 'drawn';
+  n?: number;
+  pickRate?: number;
+  pickRateHighWins?: number;
+  /** Firestone pickRateImpact = 高胜选率 − 0 胜选率（百分点） */
+  pickRateImpact?: number;
+  offeredN?: number;
+  wrLowerBound?: number;
+  playedWr?: number;
+  playedN?: number;
+  /** 入组胜率 − 职业平均（Firestone overlay deckImpact，百分点） */
+  deckImpact?: number;
+  /** 抽到胜率 − 职业平均 */
+  drawnImpact?: number;
+  /** 若选这张：职业胜率 + 当前卡组（含这张）平均 impact */
+  projectedDeckScore?: number;
+  /** 相对已选牌的透明修正（曲线 / 同族 / 重复 / 类型），不进入推荐分 */
+  deckAdj?: number;
+  rankScore?: number;
+  recommended?: boolean;
+  synergies?: string[];
+  lowData?: boolean;
+  /** Firestone overlay：礼包子卡 */
+  isPackageCard?: boolean;
+  /** 父选项 cardId（三选一里的那张礼包） */
+  packageOf?: string;
+}
+
+export interface ArenaOfferVM {
+  cards: ArenaOfferCard[];
+  source: 'memory';
+  statsMode?: 'normal' | 'underground';
+  /** global = 全职业表；mage 等 = Firestone 职业分表 */
+  statsContext?: ArenaStatContext;
+  /** 职业平均入组胜率 0–100（Firestone class overview） */
+  classWr?: number;
+}
+
+/**
+ * 战棋本地战斗模拟器（简化版 Bob's Buddy）。
+ * 结果仅为「估算」，非完整规则复刻；UI 须标注估算。
+ *
+ * 【已实现 · 简化模型】
+ * - 先手：随从多者先手；数量相同则随机
+ * - 攻击者：自左向右轮转；0 攻跳过；风怒同一随从连打两次，超级风怒连打四次
+ * - 目标：有嘲讽则只能随机打嘲讽，否则随机打任一
+ * - 顺劈：攻击时对目标两侧相邻随从造成等量溅射（剧毒/圣盾同规则；被溅射者不反击）
+ * - 圣盾挡一次伤害（含剧毒），碎盾不扣血
+ * - 剧毒：未被圣盾挡住且攻击力>0 时秒杀
+ * - 复生：死亡后以 1 血复活一次，无圣盾
+ * - 双方同时结算伤害，再处理死亡/复生；移除死者时保持相对顺序
+ * - 英雄伤害（简化）：获胜方酒馆等级 + 存活随从酒馆等级之和
+ *   （随从等级优先真实 techLevel，不可得时用 cost 兜底，见 Fighter.tier）
+ *
+ * 【明确不模拟】
+ * - 亡语召唤 / 亡语效果、战吼、光环、英雄技能
+ * - 磁力、免疫、潜行、复生带盾等
+ * - 剧毒/毒性以外的特殊击杀、相邻受伤（狂乱/复仇等顺劈连锁同理不触发）、过载类机制
+ *
+ * 【结果标记】SimResult.engine 恒为 'basic'：本引擎只是估算/占位，
+ * UI 应显示「估算中/估算」，精确结果由 bgSimPro（engine:'pro'）覆盖。
+ */
+
+export interface SimMinion {
+  cardId: string;
+  atk: number;
+  health: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  /** 毒性：首次实际伤害随从时摧毁该目标，随后失效 */
+  venomous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+  /** 顺劈（如穴居多头蛇）：攻击时溅射目标相邻随从 */
+  cleave?: boolean;
+  /** 超级风怒：一轮攻击 4 次 */
+  megaWindfury?: boolean;
+  /** 真实酒馆等级（tracker 从战棋快照填充）；估算英雄伤害时优先于 cost */
+  techLevel?: number;
+  /**
+   * 酒馆等级兜底：引擎用其估算英雄伤害。
+   * 真实 techLevel 不可得时由调用方填入 cost。
+   */
+  cost?: number;
+  /**
+   * 附加效果 cardId（磁力 / 临时亡语等）。
+   * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
+   */
+  enchantCardIds?: string[];
+}

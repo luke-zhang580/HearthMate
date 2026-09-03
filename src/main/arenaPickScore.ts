@@ -12,7 +12,10 @@ import {
   wilsonLowerBound,
   type ArenaCardCloudStat,
 } from './cloudStats';
-import { ARENA_CLASS_CONTEXTS } from './cloudParse';
+import type { ArenaOfferCard, ArenaOfferVM } from './types';
+
+export type { ArenaOfferCard, ArenaOfferVM };
+import { ARENA_CLASS_CONTEXTS, type ArenaStatContext } from '../shared/arena.js';
 import { stripSetPrefix } from './hs/poolRules';
 import { relatedSynergyHit } from './firestonePack';
 
@@ -37,7 +40,7 @@ export function pickArenaCloudMap<T>(
 
 export { ARENA_CLASS_CONTEXTS };
 
-export type ArenaStatContext = 'global' | (typeof ARENA_CLASS_CONTEXTS)[number];
+export type { ArenaStatContext };
 
 const CARD_CLASS_TO_CONTEXT: Record<string, (typeof ARENA_CLASS_CONTEXTS)[number]> = {
   DEATHKNIGHT: 'deathknight',
@@ -284,49 +287,6 @@ export function arenaOfferLookupFromCard(
     type: card.type,
     races: card.races,
   };
-}
-
-export interface ArenaOfferCard {
-  cardId: string;
-  name: string;
-  cost: number;
-  wr?: number;
-  wrKind?: 'deck' | 'drawn';
-  n?: number;
-  pickRate?: number;
-  pickRateHighWins?: number;
-  /** Firestone pickRateImpact = 高胜选率 − 0 胜选率（百分点） */
-  pickRateImpact?: number;
-  offeredN?: number;
-  wrLowerBound?: number;
-  playedWr?: number;
-  playedN?: number;
-  /** 入组胜率 − 职业平均（Firestone overlay deckImpact，百分点） */
-  deckImpact?: number;
-  /** 抽到胜率 − 职业平均 */
-  drawnImpact?: number;
-  /** 若选这张：职业胜率 + 当前卡组（含这张）平均 impact */
-  projectedDeckScore?: number;
-  /** 相对已选牌的透明修正（曲线 / 同族 / 重复 / 类型），不进入推荐分 */
-  deckAdj?: number;
-  rankScore?: number;
-  recommended?: boolean;
-  synergies?: string[];
-  lowData?: boolean;
-  /** Firestone overlay：礼包子卡 */
-  isPackageCard?: boolean;
-  /** 父选项 cardId（三选一里的那张礼包） */
-  packageOf?: string;
-}
-
-export interface ArenaOfferVM {
-  cards: ArenaOfferCard[];
-  source: 'memory';
-  statsMode?: 'normal' | 'underground';
-  /** global = 全职业表；mage 等 = Firestone 职业分表 */
-  statsContext?: ArenaStatContext;
-  /** 职业平均入组胜率 0–100（Firestone class overview） */
-  classWr?: number;
 }
 
 export function isArenaCardId(id: string): boolean {
