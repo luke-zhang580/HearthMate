@@ -269,8 +269,10 @@ if (smokeShouldNoteRenderer(SMOKE)) {
   });
 }
 
-/** 更新检查源（GitHub releases/latest）；置空则跳过更新检查 */
-const UPDATE_REPO = 'luke-zhang580/HearthMate';
+/** 更新检查源（GitHub releases/latest）；置空则跳过更新检查（设置页开关呈禁用态）。
+ * 2026-09-03 裁决：仓库私有（匿名 API 404）、放弃发版流程 → 按 D3「收费即弃用」清空。
+ * 若将来仓库公开并有 release，填回 'owner/repo' 即可整链生效（404 已按无发行版静默）。 */
+const UPDATE_REPO = '';
 
 /** 更新检查响应上限：releases/latest 正常几 KB，2MB 已含超长 release notes 余量（P3-27） */
 const UPDATE_CHECK_MAX_BYTES = 2 * 1024 * 1024;
