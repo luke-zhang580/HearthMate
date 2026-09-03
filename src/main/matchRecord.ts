@@ -43,7 +43,8 @@ export function attachMatchRecordKeys<T>(
   }));
 }
 
-export function matchPageFilterOf(query: {
+/** 对局列表筛选项：模式/职业/结果必填，其余可空；matchPageFilterOf 把可空项补成空串 */
+type MatchQueryFields = {
   gameType: string;
   myClass: string;
   result: string;
@@ -54,18 +55,9 @@ export function matchPageFilterOf(query: {
   note?: string;
   coinPlay?: string;
   duration?: string;
-}): {
-  gameType: string;
-  myClass: string;
-  result: string;
-  oppName: string;
-  formatType: string;
-  month: string;
-  oppClass: string;
-  note: string;
-  coinPlay: string;
-  duration: string;
-} {
+};
+
+export function matchPageFilterOf(query: MatchQueryFields): Required<MatchQueryFields> {
   return {
     gameType: query.gameType,
     myClass: query.myClass,
@@ -169,18 +161,7 @@ export function matchRateFromWl(w: number, l: number): number {
 }
 
 /** 筛选键：模式/职业/结果/对手名/格式/月份/对手职业/笔记/先后手/时长 */
-export function matchFilterKeyOf(query: {
-  gameType: string;
-  myClass: string;
-  result: string;
-  oppName?: string;
-  formatType?: string;
-  month?: string;
-  oppClass?: string;
-  note?: string;
-  coinPlay?: string;
-  duration?: string;
-}): string {
+export function matchFilterKeyOf(query: MatchQueryFields): string {
   return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName ?? ''}\0${query.formatType ?? ''}\0${query.month ?? ''}\0${query.oppClass ?? ''}\0${query.note ?? ''}\0${query.coinPlay ?? ''}\0${query.duration ?? ''}`;
 }
 
