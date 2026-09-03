@@ -91,6 +91,13 @@ export default tseslint.config(
     },
   },
   {
+    // node:test 的顶层 test()/describe() 调用返回 Promise 是框架惯用写法，不是泄漏（负责人 2026-08-29 审阅同此结论）；须排在上面类型感知块之后才能覆盖其 warn
+    files: ['src/main/test/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
+    },
+  },
+  {
     // Node ESM 脚本与本配置文件
     files: ['scripts/**/*.mjs', 'eslint.config.mjs'],
     languageOptions: {
