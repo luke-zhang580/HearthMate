@@ -619,19 +619,7 @@ export class MatchStore {
       // 必须稳定分流，不能用 Array.find 固定污染第一条。
       const matchingIndex = matchingIndices.length === 1 ? matchingIndices[0] : undefined;
       if (matchingIndex !== undefined) {
-        const existing = this.records[matchingIndex];
-        const merged: MatchRecord = {
-          ...existing,
-          ...clean,
-          sourceKey: existing.sourceKey,
-          ...(existing.note !== undefined && clean.note === undefined
-            ? { note: existing.note }
-            : {}),
-        };
-        if (!sameMatchFingerprint(existing, merged)) {
-          this.appendWal({ op: 'append', rec: merged });
-          this.records[matchingIndex] = merged;
-        }
+        this.mergeReplayInto(matchingIndex, clean);
         return false;
       }
       if (familyIndices.length > 0) {
@@ -641,19 +629,7 @@ export class MatchStore {
           (item) => item.sourceKey === clean!.sourceKey,
         );
         if (collisionIndex >= 0) {
-          const existing = this.records[collisionIndex];
-          const merged: MatchRecord = {
-            ...existing,
-            ...clean,
-            sourceKey: existing.sourceKey,
-            ...(existing.note !== undefined && clean.note === undefined
-              ? { note: existing.note }
-              : {}),
-          };
-          if (!sameMatchFingerprint(existing, merged)) {
-            this.appendWal({ op: 'append', rec: merged });
-            this.records[collisionIndex] = merged;
-          }
+          this.mergeReplayInto(collisionIndex, clean);
           return false;
         }
       }
@@ -719,6 +695,24 @@ export class MatchStore {
     if (writeRank) rec.rank = nextRank;
     if (this.walOps >= MAX_WAL_OPS) this.compact();
     return true;
+  }
+
+  /**
+   * 重放命中已有记录：新字段覆盖旧字段，但保留原 sourceKey 与用户笔记；
+   * 指纹无变化则不写 WAL（重复 catchup 不膨胀日志）。
+   */
+  private mergeReplayInto(index: number, clean: MatchRecord): void {
+    const existing = this.records[index];
+    const merged: MatchRecord = {
+      ...existing,
+      ...clean,
+      sourceKey: existing.sourceKey,
+      ...(existing.note !== undefined && clean.note === undefined ? { note: existing.note } : {}),
+    };
+    if (!sameMatchFingerprint(existing, merged)) {
+      this.appendWal({ op: 'append', rec: merged });
+      this.records[index] = merged;
+    }
   }
 
   private appendWal(op: MatchWalOp): void {
