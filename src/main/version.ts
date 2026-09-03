@@ -49,10 +49,6 @@ export function updateCheckAllowed(url: string | undefined, checkUpdates: boolea
   return !!url && checkUpdates;
 }
 
-export function githubReleaseFetchOk(ok: boolean): boolean {
-  return ok;
-}
-
 export function githubReleaseShouldNotify(tag: string | undefined): tag is string {
   return !!tag;
 }

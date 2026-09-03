@@ -5,7 +5,6 @@ import {
   githubReleaseTagName,
   githubReleasesFetchHeaders,
   githubReleasesLatestUrl,
-  githubReleaseFetchOk,
   githubReleaseShouldNotify,
   isNewerVersion,
   newerReleaseTag,
@@ -84,8 +83,6 @@ test('githubReleasesLatestUrl：只放行 owner/repo', () => {
     updateCheckAllowed('https://api.github.com/repos/o/r/releases/latest', false),
     false,
   );
-  assert.equal(githubReleaseFetchOk(true), true);
-  assert.equal(githubReleaseFetchOk(false), false);
   assert.equal(githubReleaseShouldNotify('v1.0.0'), true);
   assert.equal(githubReleaseShouldNotify(undefined), false);
   assert.deepEqual(githubReleasesFetchHeaders(), {
