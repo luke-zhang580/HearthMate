@@ -54,6 +54,7 @@ type Assert<T extends true> = T;
 type _CardVM = Assert<Contract<CardVM, M.CardVM>>;
 type _CreatedCardVM = Assert<Contract<CreatedCardVM, M.CreatedCardVM>>;
 type _SideboardGroupVM = Assert<Contract<SideboardGroupVM, M.SideboardGroupVM>>;
+type _OwnHandCardVM = Assert<Contract<OwnHandCardVM, M.OwnHandCardVM>>;
 type _DeckVM = Assert<Contract<DeckVM, M.DeckVM>>;
 type _DeckAnalysis = Assert<Contract<DeckAnalysis, M.DeckAnalysis>>;
 type _OppCardVM = Assert<Contract<OppCardVM, M.OppCardVM>>;

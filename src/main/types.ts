@@ -28,6 +28,26 @@ export interface SideboardGroupVM {
   cards: CardVM[];
 }
 
+/** 我方当前手牌一张（对局中 turn>1）；来源提示字段缺省 = 本人牌库正常抽到 */
+export interface OwnHandCardVM {
+  cardId: string;
+  name: string;
+  /** 当前费用（手牌 COST 标签优先） */
+  cost: number;
+  pos?: number;
+  /** 卡库基础费用；仅在与当前费用不同时给出（减费/加费提示） */
+  baseCost?: number;
+  /** 非本人牌库正常抽到：发现 / 偷取 / 复制 / 生成 / 卡组码外 */
+  gained?: boolean;
+  /** 生成该牌的创建者（CREATOR / CREATOR_DBID） */
+  creatorCardId?: string;
+  creatorName?: string;
+  /** 已在手中的回合数（NUM_TURNS_IN_HAND 或 当前回合 − 入手回合） */
+  turnsInHand?: number;
+  /** 锻造完成 */
+  forged?: boolean;
+}
+
 export interface DeckVM {
   name: string;
   source: 'auto' | 'manual' | 'none';
@@ -45,7 +65,7 @@ export interface DeckVM {
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
   mulliganHand?: { cardId: string; name: string; cost: number }[];
   /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION） */
-  hand?: { cardId: string; name: string; cost: number; pos?: number }[];
+  hand?: OwnHandCardVM[];
   /** 我方已盖下的奥秘（有 cardId）；对手隐藏奥秘走 secrets 助手 */
   secrets?: { cardId: string; name: string; cost: number }[];
   /**
@@ -167,6 +187,14 @@ export interface SecretCardVM {
   name: string;
   cost: number;
   possible: boolean;
+  /** 会被哪些我方动作检验（hs/secrets SecretTrigger 字面量；空则省略） */
+  triggers?: string[];
+  /** 只能手动排除（不在触发表或条件日志不可知） */
+  manualOnly?: boolean;
+  /** 条件型：动作发生也未必触发，自动排除更保守 */
+  conditional?: boolean;
+  /** 用户手动排除（区别于自动排除，可点击恢复） */
+  manual?: boolean;
 }
 
 export interface SecretVM {

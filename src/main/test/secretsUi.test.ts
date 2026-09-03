@@ -1452,3 +1452,45 @@ test('清算：多奥秘期间动作触发揭示其一 → 本动作的伤害排
   tracker.feedPower(minionAttackHero([]), false);
   assert.equal(reckOf(tracker).possible, true, '触发改写动作后，剩余奥秘不得沿用本动作的伤害排除');
 });
+
+test('secretVM 候选带触发提示：触发类型 / 条件型 / 仅手动 / 手动排除标记', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    ...fakeCards(),
+    {
+      id: 'EX1_295',
+      dbfId: 28,
+      name: '寒冰屏障',
+      cost: 3,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+    },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  tracker.feedPower(fixtureLines(), false);
+  tracker.feedPower(
+    [
+      P('FULL_ENTITY - Creating ID=50 CardID='),
+      P('    tag=ZONE value=SECRET'),
+      P('    tag=CONTROLLER value=2'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  const byId = Object.fromEntries(tracker.secretVM()!.candidates.map((c) => [c.cardId, c]));
+  assert.deepEqual(byId.EX1_294!.triggers, ['MINION_PLAYED'], '镜像实体：打出随从检验');
+  assert.equal(byId.EX1_294!.conditional, true, '镜像实体满场不触发 → 条件型');
+  assert.equal(byId.EX1_294!.manualOnly, undefined);
+  assert.deepEqual(byId.EX1_287!.triggers, ['SPELL_PLAYED']);
+  assert.equal(byId.EX1_287!.conditional, undefined, '法术反制无附加条件');
+  assert.equal(byId.EX1_295!.manualOnly, true, '寒冰屏障不在触发表 → 仅手动');
+  assert.equal(byId.EX1_295!.triggers, undefined);
+  assert.equal(byId.EX1_294!.manual, undefined);
+  tracker.toggleSecret('EX1_287');
+  const after = tracker.secretVM()!.candidates.find((c) => c.cardId === 'EX1_287')!;
+  assert.equal(after.manual, true);
+  assert.equal(after.possible, false);
+});

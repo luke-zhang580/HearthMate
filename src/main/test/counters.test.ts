@@ -1463,3 +1463,43 @@ test('counters(2026-09): 局外双 0 时 countersVM 仍为 null（空判定覆�
   const tracker = makeTracker();
   assert.equal(tracker.countersVM(), null);
 });
+
+test('deckVM 手牌来源提示：生成者 / 获得 / 减费 / 在手回合 / 锻造', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...flipToOpp(2),
+      ...flipToMe(3),
+      // 对局中由场上河爪豺狼人（id 40）生成入手的奥术智慧
+      P('FULL_ENTITY - Creating ID=60 CardID=CS2_023'),
+      P('    tag=ZONE value=HAND'),
+      P('    tag=CONTROLLER value=1'),
+      P('    tag=CARDTYPE value=SPELL'),
+      P('    tag=CREATOR value=40'),
+      // 起手火球：减费到 2、在手 2 回合、已锻造
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=COST value=2 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=NUM_TURNS_IN_HAND value=2 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=Fireball id=20 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=FORGED value=1 ',
+      ),
+    ],
+    false,
+  );
+  const hand = tracker.deckVM()!.hand!;
+  const fire = hand.find((c) => c.cardId === 'CS2_029')!;
+  const gen = hand.find((c) => c.cardId === 'CS2_023')!;
+  assert.equal(fire.cost, 2);
+  assert.equal(fire.baseCost, 4, '减费才给 baseCost');
+  assert.equal(fire.turnsInHand, 2);
+  assert.equal(fire.forged, true);
+  assert.equal(fire.gained, undefined, '起手牌不是获得牌');
+  assert.equal(gen.gained, true);
+  assert.equal(gen.creatorCardId, 'CS2_120');
+  assert.equal(gen.creatorName, '河爪豺狼人');
+  assert.equal(gen.baseCost, undefined, '费用未变不给 baseCost');
+});

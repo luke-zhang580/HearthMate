@@ -113,6 +113,7 @@ import {
   secretIdsFromRelatedCards,
   secretsEliminatedBy,
   secretSourceEliminations,
+  secretTriggerInfo,
 } from './hs/secrets';
 import { QualityStore } from './quality';
 import {
@@ -146,7 +147,9 @@ import type {
   OppHandCardVM,
   OppSummonedVM,
   OppVM,
+  OwnHandCardVM,
   PossibleCardVM,
+  SecretCardVM,
   SecretVM,
 } from './types';
 import {
@@ -1121,12 +1124,19 @@ export class Tracker implements BgHost, CsHost {
         : pool.map((c) => {
             const nid = normalizeSecretId(c.id);
             const eliminatedEverywhere = sets.every((s) => s.has(nid));
-            return {
+            const manual = this.cs.secretManualExcluded.has(nid);
+            const info = secretTriggerInfo(nid);
+            const vm: SecretCardVM = {
               cardId: c.id,
               name: c.name,
               cost: c.cost,
-              possible: !this.cs.secretManualExcluded.has(nid) && !eliminatedEverywhere,
+              possible: !manual && !eliminatedEverywhere,
             };
+            if (info.triggers.length) vm.triggers = [...info.triggers];
+            if (info.manualOnly) vm.manualOnly = true;
+            if (info.conditional) vm.conditional = true;
+            if (manual) vm.manual = true;
+            return vm;
           });
     const known: { cardId: string; name: string; cost: number }[] = [];
     for (const cardId of this.cs.oppKnownSecrets.values()) {
@@ -2273,17 +2283,37 @@ export class Tracker implements BgHost, CsHost {
 
     let currentHand: DeckVM['hand'];
     if (this.cs.game.inGame && this.cs.game.turn > 1 && this.cs.myHand.size > 0) {
-      const list: { cardId: string; name: string; cost: number; pos?: number }[] = [];
+      const list: OwnHandCardVM[] = [];
       for (const [eid, cardId] of this.cs.myHand) {
         if (!cardId) continue;
         const card = this.cardsDb.get(cardId);
         const pos = this.cs.entityPos.get(eid);
-        list.push({
+        const baseCost = card?.cost;
+        const cost = this.cs.entityCost.get(eid) ?? baseCost ?? 0;
+        const item: OwnHandCardVM = {
           cardId,
           name: card?.name ?? cardId,
-          cost: this.cs.entityCost.get(eid) ?? card?.cost ?? 0,
+          cost,
           ...(pos != null ? { pos } : {}),
-        });
+        };
+        // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、在手回合、锻造
+        if (baseCost != null && baseCost !== cost) item.baseCost = baseCost;
+        if (this.cs.myHandGained.has(eid)) item.gained = true;
+        const creator = this.cs.myHandCreator.get(eid);
+        if (creator) {
+          item.creatorCardId = creator;
+          const creatorName = this.cardsDb.getByAlias(creator)?.name;
+          if (creatorName) item.creatorName = creatorName;
+        }
+        const enter = this.cs.myHandEnterTurn.get(eid);
+        const inferredTurns =
+          enter && !enter.fromMulligan && this.cs.game.turn > 0 && enter.turn > 0
+            ? Math.max(0, this.cs.game.turn - enter.turn)
+            : 0;
+        const turns = this.cs.turnsInHand.get(eid) ?? inferredTurns;
+        if (turns > 0) item.turnsInHand = turns;
+        if (this.cs.forgedEntities.has(eid)) item.forged = true;
+        list.push(item);
       }
       list.sort(
         (a, b) =>

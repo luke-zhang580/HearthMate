@@ -285,6 +285,36 @@ export const SECRET_TRIGGER_CONDITIONS: Record<string, (ctx: SecretTriggerCtx) =
   FP1_020: () => false,
 };
 
+/**
+ * 永不自动排除的奥秘（条件在日志里不可知或口径未实证；见上方评估注释与
+ * SECRET_TRIGGER_CONDITIONS 里返回常量 false 的条目）。UI 用来标「仅手动」。
+ */
+export const SECRET_MANUAL_ONLY_IDS: ReadonlySet<string> = new Set([
+  'TIME_620', // 失时往生
+  'JAM_003', // 暗藏深意
+  'REV_825', // 双面生意
+  'CFM_026', // 军备宝箱
+  'FP1_020', // 复仇
+]);
+
+export interface SecretTriggerInfo {
+  /** 会被哪些我方动作检验（触发表；空 = 不在表内） */
+  triggers: SecretTrigger[];
+  /** 不在触发表 / 明确永不自动排除：只能手动排除 */
+  manualOnly: boolean;
+  /** 动作发生也未必触发（满场 / 满手 / 出牌数等条件），排除更保守 */
+  conditional: boolean;
+}
+
+/** 奥秘助手 UI 用：某候选会被哪类动作检验、是否仅手动、是否条件型 */
+export function secretTriggerInfo(cardId: string): SecretTriggerInfo {
+  const nid = normalizeSecretId(cardId);
+  const triggers = SECRET_TRIGGERS[nid] ?? [];
+  const manualOnly = triggers.length === 0 || SECRET_MANUAL_ONLY_IDS.has(nid);
+  const conditional = !manualOnly && !!SECRET_TRIGGER_CONDITIONS[nid];
+  return { triggers, manualOnly, conditional };
+}
+
 /** 核心系列/复刻卡归一化到基础 id（触发表按基础 id 索引） */
 const SECRET_ID_ALIASES: Record<string, string> = {
   // Caverns of Time 狙击复刻，前缀不是 CORE_/VAN_，剥前缀对不上 EX1_609
