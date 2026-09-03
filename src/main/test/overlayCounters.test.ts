@@ -49,6 +49,13 @@ import {
   nagaGiantCost,
   overloadLabel,
   OPP_UNAVAILABLE_COUNTERS,
+  TURN_BUDGET_SEC,
+  turnTimerTone,
+  turnProgressPct,
+  handChipAgeOld,
+  sortSecretCandidates,
+  secretPossibleCount,
+  handCostDelta,
   DEMO_SECRET_IDS,
   i18nEnumKey,
   i18nEnumValue,
@@ -686,4 +693,38 @@ test('2026-09 扩充计数器 Auto 口径与徽章文案', () => {
   assert.equal(overloadLabel(2, 0), '2');
   assert.equal(overloadLabel(2, 3), '2/3');
   assert.deepEqual([...OPP_UNAVAILABLE_COUNTERS].sort(), ['discovers', 'dragonsInHand']);
+});
+
+test('回合计时预算：75 秒拉绳、最后 20 秒预警、进度封顶', () => {
+  assert.equal(TURN_BUDGET_SEC, 75);
+  assert.equal(turnTimerTone(0), 'ok');
+  assert.equal(turnTimerTone(54.9), 'ok');
+  assert.equal(turnTimerTone(55), 'warn');
+  assert.equal(turnTimerTone(74.9), 'warn');
+  assert.equal(turnTimerTone(75), 'rope');
+  assert.equal(turnProgressPct(-5), 0);
+  assert.equal(turnProgressPct(NaN), 0);
+  assert.equal(turnProgressPct(37.5), 50);
+  assert.equal(turnProgressPct(200), 100);
+});
+
+test('奥秘候选排序 / 计数、手牌费用差、对手手牌久持阈值', () => {
+  const list = [
+    { cardId: 'a', possible: false },
+    { cardId: 'b', possible: true },
+    { cardId: 'c', possible: false },
+    { cardId: 'd', possible: true },
+  ];
+  assert.deepEqual(
+    sortSecretCandidates(list).map((c) => c.cardId),
+    ['b', 'd', 'a', 'c'],
+    '可能在前且保持原序，已排除沉底',
+  );
+  assert.deepEqual(secretPossibleCount(list), { possible: 2, total: 4 });
+  assert.equal(handCostDelta(2, 4), -2);
+  assert.equal(handCostDelta(5, 4), 1);
+  assert.equal(handCostDelta(4, undefined), 0);
+  assert.equal(handChipAgeOld(3), false);
+  assert.equal(handChipAgeOld(4), true);
+  assert.equal(handChipAgeOld(undefined), false);
 });

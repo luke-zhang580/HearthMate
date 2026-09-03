@@ -25,9 +25,15 @@
   --hm-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   --hm-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --hm-ease: 150ms ease;
-  --hm-radius-panel: 13px;
-  --hm-radius: 7px;
+  --hm-radius-panel: 14px;
+  --hm-radius: 8px;
   --hm-radius-sm: 6px;
+  /* 2026-09 重设计：玻璃底 + 职业色带（--klass 由 [data-klass] 映射，缺省中性蓝灰） */
+  --hm-glass: rgba(15, 16, 22, max(var(--panel-alpha, 0.86), 0.4));
+  --hm-glass-top: rgba(255, 255, 255, 0.05);
+  --klass: #7f8fa6;
+  --klass-soft: color-mix(in srgb, var(--klass) 22%, transparent);
+  --klass-line: color-mix(in srgb, var(--klass) 55%, transparent);
 
   /* ===== 压层设计（三档，由低到高） =====
      1. .panel（z-index: auto）          跟踪面板 deck/opp/bg/手牌标记条：按 DOM 序互叠，半透明可拖
@@ -72,16 +78,19 @@ button:focus-visible {
   max-height: 82vh;
   display: flex;
   flex-direction: column;
-  /* 底色设下限 0.4：透明度调到最低时文字仍有可读衬底 */
-  background-color: rgba(22, 22, 26, max(var(--panel-alpha, 0.86), 0.4));
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.07) 0%,
-    rgba(255, 255, 255, 0) 40px
-  );
+  /* 底色设下限 0.4：透明度调到最低时文字仍有可读衬底；玻璃模糊在游戏画面上柔化衬底 */
+  background-color: var(--hm-glass);
+  background-image:
+    linear-gradient(180deg, var(--klass-soft) 0%, transparent 56px),
+    linear-gradient(180deg, var(--hm-glass-top) 0%, rgba(255, 255, 255, 0) 40px);
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
   border: 1px solid var(--hm-hairline);
   border-radius: var(--hm-radius-panel);
-  box-shadow: var(--hm-shadow), var(--hm-inset);
+  box-shadow:
+    var(--hm-shadow),
+    var(--hm-inset),
+    inset 0 2px 0 var(--klass-line);
   color: var(--hm-label);
   /* 根字号由 JS overlayFontScale 写入，子级用 em 跟随 */
   font-size: 13px;
@@ -110,12 +119,13 @@ button:focus-visible {
 
 .panel-header {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
   flex-shrink: 0;
-  padding: 9px 12px 7px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015));
+  padding: 8px 12px 6px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01));
   border-bottom: 1px solid var(--hm-divider);
   cursor: grab;
   /* 指针捕获拖拽：避免浏览器手势接管 */
@@ -167,7 +177,9 @@ body.solo-panel .resize-grip {
 }
 
 .panel-sub {
-  font-size: 0.885em;
+  /* 副标题独占第二行：职业·模式·先后手·战绩 */
+  flex-basis: 100%;
+  font-size: 0.846em;
   font-weight: 500;
   color: var(--hm-secondary);
   white-space: nowrap;
@@ -176,6 +188,10 @@ body.solo-panel .resize-grip {
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+}
+
+.panel-sub:empty {
+  display: none;
 }
 
 /* ===== 卡组面板顶栏 DK 符文（血红/霜蓝/邪绿小色块 + 数量） ===== */
@@ -219,8 +235,13 @@ body.solo-panel .resize-grip {
 }
 
 .panel-turn {
+  position: relative;
   flex-shrink: 0;
-  padding: 4px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 5px 12px 6px;
   font-size: 0.923em;
   font-weight: 500;
   color: var(--hm-secondary);
@@ -234,6 +255,84 @@ body.solo-panel .resize-grip {
 
 .panel-turn.my-turn {
   color: var(--hm-green);
+}
+
+.panel-turn .turn-no {
+  font-weight: 600;
+  color: var(--hm-label);
+}
+
+.panel-turn .turn-who {
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.85em;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--hm-secondary);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.panel-turn .turn-who.my {
+  color: #0b1a0b;
+  background: var(--hm-green);
+  border-color: transparent;
+}
+
+.panel-turn .turn-result {
+  font-weight: 700;
+  color: var(--hm-label);
+}
+
+.panel-turn .turn-clock {
+  margin-left: auto;
+  color: var(--hm-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 回合预算进度条（75s；最后 20s 预警变琥珀，超时拉绳变红呼吸） */
+.panel-turn .turn-progress {
+  flex-basis: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.panel-turn .turn-progress i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--hm-accent), var(--hm-teal));
+  transition: width 900ms linear;
+}
+
+.panel-turn.tone-warn .turn-clock {
+  color: var(--hm-orange);
+}
+
+.panel-turn.tone-warn .turn-progress i {
+  background: linear-gradient(90deg, var(--hm-yellow), var(--hm-orange));
+}
+
+.panel-turn.tone-rope .turn-clock {
+  color: var(--hm-red);
+  font-weight: 700;
+  animation: hm-rope 900ms ease-in-out infinite alternate;
+}
+
+.panel-turn.tone-rope .turn-progress i {
+  background: var(--hm-red);
+}
+
+@keyframes hm-rope {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.45;
+  }
 }
 
 /* --body-zoom：固定高度时由 JS fitBodyZoom 写入，默认 1 */
@@ -274,10 +373,13 @@ body.solo-panel .resize-grip {
   height: calc(27px * var(--body-zoom, 1));
   border-radius: var(--hm-radius);
   overflow: hidden;
-  background-color: #2c2c2e;
+  background-color: #23242b;
   background-size: cover;
   background-position: right 0 top 32%;
   flex-shrink: 0;
+  transition:
+    transform var(--hm-ease),
+    box-shadow var(--hm-ease);
 }
 
 .row .shade {
@@ -285,9 +387,9 @@ body.solo-panel .resize-grip {
   inset: 0;
   background: linear-gradient(
     90deg,
-    rgba(22, 22, 26, 0.97) 36%,
-    rgba(22, 22, 26, 0.52) 72%,
-    rgba(22, 22, 26, 0.18)
+    rgba(17, 18, 24, 0.98) 34%,
+    rgba(17, 18, 24, 0.6) 70%,
+    rgba(17, 18, 24, 0.2)
   );
 }
 
@@ -317,6 +419,7 @@ body.solo-panel .resize-grip {
   background: linear-gradient(180deg, #5b9cf5, #2f6ec4);
   flex-shrink: 0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.35);
 }
 
 .row .gem.r-FREE,
@@ -350,13 +453,23 @@ body.solo-panel .resize-grip {
 .row .cnt {
   position: relative;
   min-width: calc(20px * var(--body-zoom, 1));
+  margin-right: calc(2px * var(--body-zoom, 1));
+  padding: 0 calc(4px * var(--body-zoom, 1));
   text-align: center;
   font-weight: 700;
   color: var(--hm-label);
-  font-size: calc(0.962em * var(--body-zoom, 1));
+  font-size: calc(0.885em * var(--body-zoom, 1));
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  text-shadow: none;
+}
+
+.row .cnt:empty {
+  display: none;
 }
 
 .row .pct {
@@ -404,12 +517,43 @@ body.solo-panel .resize-grip {
 }
 
 .sep {
-  padding: calc(5px * var(--body-zoom, 1)) 8px calc(2px * var(--body-zoom, 1));
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: calc(6px * var(--body-zoom, 1)) 8px calc(2px * var(--body-zoom, 1));
   color: var(--hm-secondary);
-  font-size: calc(0.846em * var(--body-zoom, 1));
+  font-size: calc(0.808em * var(--body-zoom, 1));
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
   flex-shrink: 0;
+}
+
+.sep .sep-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sep .sep-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.92em;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--hm-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-variant-numeric: tabular-nums;
+}
+
+.sep .sep-count.gained {
+  color: var(--hm-green);
+  border-color: rgba(48, 209, 88, 0.35);
+  background: rgba(48, 209, 88, 0.12);
 }
 
 /* ===== 对手手牌 ===== */
@@ -656,10 +800,12 @@ body.solo-panel .resize-grip {
   display: flex;
   flex-direction: column;
   gap: calc(2px * var(--body-zoom, 1));
-  padding-bottom: calc(4px * var(--body-zoom, 1));
+  padding: calc(2px * var(--body-zoom, 1)) calc(4px * var(--body-zoom, 1))
+    calc(5px * var(--body-zoom, 1));
   margin-bottom: calc(4px * var(--body-zoom, 1));
-  border-bottom: 1px solid var(--hm-divider);
-  border-left: 2px solid rgba(191, 90, 242, 0.55);
+  border-radius: 10px;
+  background: rgba(191, 90, 242, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(191, 90, 242, 0.28);
   flex-shrink: 0;
 }
 
@@ -668,13 +814,50 @@ body.solo-panel .resize-grip {
   font-weight: 700;
 }
 
-.secret-head::before {
-  content: '● ';
-  color: var(--hm-purple);
-  font-size: 0.7em;
-  font-weight: 900;
-  margin-right: 0.15em;
-  vertical-align: 0.12em;
+.secret-head .sep-count {
+  color: #e0c4ff;
+  border-color: rgba(191, 90, 242, 0.4);
+  background: rgba(191, 90, 242, 0.16);
+}
+
+/* 触发提示 chip：会被哪些我方动作检验；? = 条件型；✋ = 仅手动 */
+.secret-trigs {
+  position: relative;
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-right: calc(4px * var(--body-zoom, 1));
+}
+
+.secret-trig {
+  padding: 0 calc(4px * var(--body-zoom, 1));
+  border-radius: 4px;
+  font-size: calc(0.7em * var(--body-zoom, 1));
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: #e0c4ff;
+  background: rgba(191, 90, 242, 0.18);
+  border: 1px solid rgba(191, 90, 242, 0.35);
+  text-shadow: none;
+}
+
+.secret-trig.cond {
+  color: var(--hm-yellow);
+  background: rgba(255, 214, 10, 0.12);
+  border-color: rgba(255, 214, 10, 0.35);
+}
+
+.secret-trig.manual {
+  color: var(--hm-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.row.secret-row.manual .name::after {
+  content: ' ↺';
+  color: var(--hm-yellow);
+  font-size: 0.85em;
 }
 
 .row.secret-row {
@@ -1183,19 +1366,60 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* 计数徽章：自带较实的深色衬底 + 文字阴影，低面板透明度压在明亮画面上仍可读 */
+/* 计数徽章：色调点 + 标签 + 数值；自带较实的深色衬底，低面板透明度压在明亮画面上仍可读 */
 .counter-badge {
+  --tone: var(--hm-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 0.808em;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--hm-label);
-  background: rgba(30, 30, 34, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: var(--hm-radius-sm);
-  padding: 1px 6px;
+  background: rgba(24, 25, 31, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 1px 7px 1px 6px;
   line-height: 1.5;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  cursor: default;
+}
+
+.counter-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 6px var(--tone);
+  flex-shrink: 0;
+}
+
+.counter-badge .counter-label {
+  color: var(--hm-secondary);
+  font-weight: 500;
+}
+
+.counter-badge .counter-val {
+  color: var(--hm-label);
+  font-weight: 700;
+}
+
+.counter-badge.tone-turn {
+  --tone: var(--hm-green);
+}
+.counter-badge.tone-game {
+  --tone: var(--hm-accent);
+}
+.counter-badge.tone-resource {
+  --tone: var(--hm-teal);
+}
+.counter-badge.tone-tribe {
+  --tone: var(--hm-orange);
+}
+.counter-badge.tone-card {
+  --tone: var(--hm-purple);
 }
 
 .panel-footer .think-line {
@@ -2147,4 +2371,208 @@ body.solo-panel .resize-grip {
 .arena-draft-stat .value.impact-mid,
 .arena-draft-stat .value.is-empty {
   color: rgba(220, 228, 240, 0.55);
+}
+
+/* ===== 2026-09 重设计：英雄 HUD 胶囊 / 页脚胶囊 / 手牌来源标记 / 职业色带 ===== */
+.panel-hp {
+  display: inline-flex;
+  gap: 4px;
+  max-width: none;
+  overflow: visible;
+}
+
+.hud-pill {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.85em;
+  font-weight: 700;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-label);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.hud-pill.hp {
+  color: #ff8a80;
+  border-color: rgba(255, 69, 58, 0.4);
+  background: rgba(255, 69, 58, 0.14);
+}
+
+.hud-pill.mana {
+  color: #8cc4ff;
+  border-color: rgba(10, 132, 255, 0.45);
+  background: rgba(10, 132, 255, 0.16);
+}
+
+.hud-pill.atk {
+  color: #ffd27a;
+  border-color: rgba(255, 159, 10, 0.4);
+  background: rgba(255, 159, 10, 0.14);
+}
+
+.hud-pill.sp {
+  color: #d9b8ff;
+  border-color: rgba(191, 90, 242, 0.4);
+  background: rgba(191, 90, 242, 0.14);
+}
+
+.panel-footer {
+  gap: 4px;
+  padding: 6px 10px;
+}
+
+.foot-pill {
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 0.92em;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--hm-label);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-variant-numeric: tabular-nums;
+}
+
+.foot-pill.deck {
+  color: #8cc4ff;
+}
+
+.foot-pill.hand {
+  color: #c8f5d4;
+}
+
+/* 我方手牌来源：获得/生成绿边；减费蓝宝石；加费红宝石 */
+.row.own-hand-row.gained::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--hm-green);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.row.own-hand-row.cost-down .gem {
+  background: linear-gradient(180deg, #4dd3c0, #148f7a);
+}
+
+.row.own-hand-row.cost-up .gem {
+  background: linear-gradient(180deg, #ff7b72, #b8261e);
+}
+
+.hand-marks {
+  position: relative;
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-right: calc(4px * var(--body-zoom, 1));
+}
+
+.hand-mark {
+  padding: 0 calc(4px * var(--body-zoom, 1));
+  border-radius: 4px;
+  font-size: calc(0.7em * var(--body-zoom, 1));
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--hm-secondary);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  text-shadow: none;
+}
+
+.hand-mark.gained {
+  color: var(--hm-green);
+  background: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.35);
+}
+
+.hand-mark.held {
+  color: var(--hm-orange);
+  background: rgba(255, 159, 10, 0.12);
+  border-color: rgba(255, 159, 10, 0.32);
+}
+
+.hand-mark.forged {
+  color: #f0d78a;
+  background: rgba(232, 200, 114, 0.14);
+  border-color: rgba(232, 200, 114, 0.4);
+}
+
+/* 对手手牌久持（≥4 回合）：琥珀角标 */
+.hand-chip.age-old::before,
+.hand-chip-arc.age-old::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hm-orange);
+  box-shadow: 0 0 5px var(--hm-orange);
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* 面板职业色带：顶部细线 + 标题渐变由 --klass 驱动 */
+.panel[data-klass='MAGE'] {
+  --klass: #69ccf0;
+}
+.panel[data-klass='DRUID'] {
+  --klass: #ff7d0a;
+}
+.panel[data-klass='HUNTER'] {
+  --klass: #abd473;
+}
+.panel[data-klass='PALADIN'] {
+  --klass: #f58cba;
+}
+.panel[data-klass='PRIEST'] {
+  --klass: #d8d8d8;
+}
+.panel[data-klass='ROGUE'] {
+  --klass: #fff569;
+}
+.panel[data-klass='SHAMAN'] {
+  --klass: #3f8fe6;
+}
+.panel[data-klass='WARLOCK'] {
+  --klass: #9482c9;
+}
+.panel[data-klass='WARRIOR'] {
+  --klass: #c79c6e;
+}
+.panel[data-klass='DEMONHUNTER'] {
+  --klass: #a330c9;
+}
+.panel[data-klass='DEATHKNIGHT'] {
+  --klass: #c41f3b;
+}
+
+.panel-title::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--klass);
+  box-shadow: 0 0 6px var(--klass);
+  vertical-align: 0.05em;
+}
+
+/* 主播遮罩 / 手牌弧形舞台不吃玻璃与色带 */
+.streamer-mask,
+.hand-marks-strip.hand-marks-arc {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.hand-marks-strip.hand-marks-arc {
+  box-shadow: none;
 }

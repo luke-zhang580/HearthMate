@@ -230,3 +230,23 @@ export function formatMmSs(totalSec: number): string {
 export function clampBodyZoom(v: number): number {
   return Math.max(0.7, Math.min(v, 2.2));
 }
+
+/* ---- 回合计时预算（与 overlayCounters.turnTimerTone / turnProgressPct 同口径） ---- */
+/** 炉石单回合 75 秒；最后 20 秒拉绳。计时自日志读到 TURN 起算，与客户端有数秒偏差，只作参考 */
+export const TURN_BUDGET_SEC = 75;
+export const TURN_ROPE_WARN_SEC = 20;
+export type TurnTimerTone = 'ok' | 'warn' | 'rope';
+
+export function turnTimerTone(elapsedSec: number): TurnTimerTone {
+  if (elapsedSec >= TURN_BUDGET_SEC) return 'rope';
+  if (elapsedSec >= TURN_BUDGET_SEC - TURN_ROPE_WARN_SEC) return 'warn';
+  return 'ok';
+}
+
+export function turnProgressPct(elapsedSec: number): number {
+  if (!Number.isFinite(elapsedSec) || elapsedSec <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((elapsedSec / TURN_BUDGET_SEC) * 100)));
+}
+
+/** 对手手牌 chip「在手已久」阈值（回合） */
+export const HAND_AGE_OLD_TURNS = 4;

@@ -5,7 +5,15 @@ import { currentState } from './shared/context.js';
 import { t, fmt, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
 import type { CardRowOpts } from './shared/cardRow.js';
-import { metaOf, metaNum, metaSampleSuffix, metaSourceOf, formatMmSs } from './overlayMath.js';
+import {
+  metaOf,
+  metaNum,
+  metaSampleSuffix,
+  metaSourceOf,
+  formatMmSs,
+  turnTimerTone,
+  turnProgressPct,
+} from './overlayMath.js';
 
 export interface OverlayHudHost {
   soloPanel: string | null;
@@ -128,7 +136,18 @@ export function secretSection(): HTMLElement | null {
   else if (isArenaGameType(liveState()?.game.gameType)) {
     secretsTitle += ` ${t('overlay.secretsArenaNote')}`;
   }
-  head.textContent = `${ui.overlayFoldMark('secrets')} ${secretsTitle}`;
+  const label = document.createElement('span');
+  label.className = 'sep-label';
+  label.textContent = `${ui.overlayFoldMark('secrets')} ${secretsTitle}`;
+  head.append(label);
+  // 与 overlayCounters.secretPossibleCount 同口径：可能 x / 总 y
+  const possibleN = sec.candidates.filter((c) => c.possible).length;
+  if (sec.candidates.length > 0) {
+    const cnt = document.createElement('span');
+    cnt.className = 'sep-count';
+    cnt.textContent = fmt('overlay.secretsPossible', { x: possibleN, y: sec.candidates.length });
+    head.append(cnt);
+  }
   head.title = t('overlay.secretHint');
   ui.bindOverlayFold(head, 'secrets');
   wrap.append(head);
@@ -139,11 +158,55 @@ export function secretSection(): HTMLElement | null {
     row.title = t('overlay.secretConfirmed');
     wrap.append(row);
   }
-  for (const c of sec.candidates) {
+  // 与 overlayCounters.sortSecretCandidates 同口径：可能的在前、已排除沉底
+  const ordered = [
+    ...sec.candidates.filter((c) => c.possible),
+    ...sec.candidates.filter((c) => !c.possible),
+  ];
+  for (const c of ordered) {
     const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
     row.classList.add('secret-row');
     if (!c.possible) row.classList.add('excluded');
-    row.title = t('overlay.secretHint');
+    if (c.manual) row.classList.add('manual');
+    if (c.manualOnly) row.classList.add('manual-only');
+    const tips: string[] = [];
+    // 触发提示 chip：会被哪些我方动作检验；条件型带 ?；仅手动带 ✋
+    const trigs = document.createElement('span');
+    trigs.className = 'secret-trigs';
+    if (c.manualOnly) {
+      const chip = document.createElement('span');
+      chip.className = 'secret-trig manual';
+      chip.textContent = '✋';
+      trigs.append(chip);
+      tips.push(t('overlay.secretManualOnly'));
+    } else {
+      const names: string[] = [];
+      for (const tr of c.triggers ?? []) {
+        const chip = document.createElement('span');
+        chip.className = 'secret-trig';
+        const name = tOr(`secretTrig.${tr}`, tr);
+        chip.textContent = name;
+        names.push(name);
+        trigs.append(chip);
+      }
+      if (names.length) tips.push(fmt('overlay.secretTrigHint', { list: names.join(' / ') }));
+      if (c.conditional) {
+        const chip = document.createElement('span');
+        chip.className = 'secret-trig cond';
+        chip.textContent = '?';
+        trigs.append(chip);
+        tips.push(t('overlay.secretConditional'));
+      }
+    }
+    if (trigs.childElementCount) {
+      const cnt = row.querySelector('.cnt');
+      if (cnt) row.insertBefore(trigs, cnt);
+      else row.append(trigs);
+    }
+    if (!c.possible)
+      tips.push(c.manual ? t('overlay.secretManualExcluded') : t('overlay.secretAutoExcluded'));
+    tips.push(t('overlay.secretHint'));
+    row.title = tips.join('\n');
     ui.makeKeyboardClickable(row);
     row.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -325,13 +388,30 @@ export function patchHeroHp(): void {
     if (!liveState()?.game.inGame) {
       el.textContent = '';
       el.removeAttribute('title');
+      // 清掉签名：下一局同值胶囊才会重新渲染
+      delete el.dataset.sig;
       return;
     }
-    const hpText =
-      opts.hp == null ? '' : (opts.armor ?? 0) > 0 ? `${opts.hp}+${opts.armor}` : String(opts.hp);
-    const atkText = opts.atk && opts.atk > 0 ? `${t('overlay.heroAtk')} ${opts.atk}` : '';
-    const spText =
-      opts.spellPower && opts.spellPower > 0 ? `${t('overlay.spellPower')} ${opts.spellPower}` : '';
+    // 与 overlayCounters.heroHudLine 同口径的文本，拆成胶囊：生命(+护甲) / 攻 / 法伤 / 法力
+    const pills: { cls: string; text: string; tip: string }[] = [];
+    if (opts.hp != null) {
+      const armor = opts.armor ?? 0;
+      pills.push({
+        cls: 'hp',
+        text: armor > 0 ? `${opts.hp}+${armor}` : String(opts.hp),
+        tip: `${t('overlay.hudHp')} ${opts.hp}${armor > 0 ? ` · ${t('overlay.hudArmor')} ${armor}` : ''}`,
+      });
+    }
+    if (opts.atk && opts.atk > 0) {
+      pills.push({ cls: 'atk', text: `⚔${opts.atk}`, tip: `${t('overlay.heroAtk')} ${opts.atk}` });
+    }
+    if (opts.spellPower && opts.spellPower > 0) {
+      pills.push({
+        cls: 'sp',
+        text: `✦${opts.spellPower}`,
+        tip: `${t('overlay.spellPower')} ${opts.spellPower}`,
+      });
+    }
     const manaText =
       opts.mana == null && (opts.manaMax == null || opts.manaMax <= 0)
         ? ''
@@ -340,8 +420,20 @@ export function patchHeroHp(): void {
           : opts.manaMax == null || opts.manaMax <= 0
             ? String(opts.mana)
             : `${opts.mana}/${opts.manaMax}`;
-    el.textContent = [hpText, atkText, spText, manaText].filter(Boolean).join(' · ');
-    el.title = el.textContent;
+    if (manaText)
+      pills.push({ cls: 'mana', text: manaText, tip: `${t('overlay.hudMana')} ${manaText}` });
+    const sig = pills.map((p) => `${p.cls}:${p.text}`).join('|');
+    if (el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    el.innerHTML = '';
+    for (const p of pills) {
+      const span = document.createElement('span');
+      span.className = `hud-pill ${p.cls}`;
+      span.textContent = p.text;
+      span.title = p.tip;
+      el.append(span);
+    }
+    el.title = pills.map((p) => p.tip).join(' · ');
   };
   fillHud('deck-hp', {
     hp: g?.myHeroHp,
@@ -381,13 +473,73 @@ export function currentHandSection(): HTMLElement | null {
   const hand = liveState()!.deck?.hand;
   if (!hand?.length) return null;
   const wrap = document.createElement('div');
-  wrap.className = 'hand-block';
+  wrap.className = 'hand-block own-hand-block';
   const head = document.createElement('div');
-  head.className = 'sep mull-head';
-  head.textContent = t('overlay.hand');
+  head.className = 'sep mull-head own-hand-head';
+  const label = document.createElement('span');
+  label.className = 'sep-label';
+  label.textContent = `${t('overlay.hand')} ×${hand.length}`;
+  head.append(label);
+  const gainedN = hand.filter((c) => c.gained || c.creatorCardId).length;
+  if (gainedN > 0) {
+    const cnt = document.createElement('span');
+    cnt.className = 'sep-count gained';
+    cnt.textContent = `✦ ${gainedN}`;
+    head.append(cnt);
+  }
+  head.title = t('overlay.handLegend');
   wrap.append(head);
   for (const c of hand) {
-    wrap.append(ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
+    const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
+    row.classList.add('own-hand-row');
+    const tips: string[] = [];
+    // 与 overlayCounters.handCostDelta 同口径：负=减费 / 正=加费
+    const base = c.baseCost ?? c.cost;
+    const delta = c.cost - base;
+    if (delta < 0) {
+      row.classList.add('cost-down');
+      tips.push(
+        fmt('overlay.handCostDown', { n: -delta }),
+        fmt('overlay.handBaseCost', { n: base }),
+      );
+    } else if (delta > 0) {
+      row.classList.add('cost-up');
+      tips.push(fmt('overlay.handCostUp', { n: delta }), fmt('overlay.handBaseCost', { n: base }));
+    }
+    const marks = document.createElement('span');
+    marks.className = 'hand-marks';
+    const mark = (cls: string, text: string, tip: string) => {
+      const m = document.createElement('span');
+      m.className = `hand-mark ${cls}`;
+      m.textContent = text;
+      m.title = tip;
+      marks.append(m);
+    };
+    if (c.gained || c.creatorCardId) {
+      row.classList.add('gained');
+      const tip = c.creatorName
+        ? fmt('overlay.createdBy', { name: c.creatorName })
+        : t('overlay.handGained');
+      mark('gained', '✦', tip);
+      tips.push(tip);
+    }
+    const held = c.turnsInHand ?? 0;
+    if (held >= 3) {
+      const tip = fmt('overlay.turnsInHand', { n: held });
+      mark('held', `⏳${held}`, tip);
+      tips.push(tip);
+    }
+    if (c.forged) {
+      mark('forged', t('overlay.forged'), t('overlay.forged'));
+      tips.push(t('overlay.forged'));
+    }
+    if (marks.childElementCount) {
+      const cnt = row.querySelector('.cnt');
+      if (cnt) row.insertBefore(marks, cnt);
+      else row.append(marks);
+    }
+    if (tips.length) row.title = tips.join(' · ');
+    wrap.append(row);
   }
   return wrap;
 }
@@ -575,16 +727,34 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
 
 export function updateTurnElapsed(): void {
   const el = document.getElementById('turn-elapsed');
-  if (!el) return;
+  const bar = document.getElementById('turn-progress');
+  const ribbon = document.getElementById('turn-line');
+  if (!el && !bar) return;
   const g = liveState()?.game;
   if (!g?.inGame) {
-    el.textContent = '';
+    if (el) el.textContent = '';
+    if (bar) bar.style.width = '0%';
+    ribbon?.classList.remove('tone-warn', 'tone-rope');
     return;
   }
+  const now = Date.now();
   const bits: string[] = [];
-  if (g.matchStartedAt) bits.push(formatMmSs((Date.now() - g.matchStartedAt) / 1000));
-  if (g.turnStartedAt) bits.push(`\u23F1 ${formatMmSs((Date.now() - g.turnStartedAt) / 1000)}`);
-  el.textContent = bits.length ? ` ${bits.join(' · ')}` : '';
+  let tone: 'ok' | 'warn' | 'rope' = 'ok';
+  if (g.matchStartedAt) bits.push(formatMmSs((now - g.matchStartedAt) / 1000));
+  if (g.turnStartedAt) {
+    const sec = (now - g.turnStartedAt) / 1000;
+    bits.push(`⏱ ${formatMmSs(sec)}`);
+    // 与 overlayCounters.turnTimerTone / turnProgressPct 同口径（75s 预算，最后 20s 预警）
+    tone = turnTimerTone(sec);
+    if (bar) bar.style.width = `${turnProgressPct(sec)}%`;
+  } else if (bar) {
+    bar.style.width = '0%';
+  }
+  if (el) el.textContent = bits.length ? bits.join(' · ') : '';
+  if (ribbon) {
+    ribbon.classList.toggle('tone-warn', tone === 'warn');
+    ribbon.classList.toggle('tone-rope', tone === 'rope');
+  }
 }
 
 export function ensureTurnElapsedTimer(): void {

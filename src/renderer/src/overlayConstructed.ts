@@ -24,6 +24,7 @@ import {
   arenaImpactTone,
   arenaOfferParentCards,
   drawAtLeastOneProb,
+  HAND_AGE_OLD_TURNS,
 } from './overlayMath.js';
 
 export interface OverlayConstructedHost {
@@ -693,21 +694,27 @@ export function renderDeckPanel(): boolean {
     );
   }
   ui.$('#deck-sub').textContent = subBits.join(' · ');
+  // 面板职业色带（CSS [data-klass]）
+  ui.deckPanel.dataset.klass = game.myClass ?? '';
   renderDeckRunes(deck);
 
   const turnLine = ui.$('#turn-line');
   turnLine.innerHTML = '';
+  turnLine.classList.remove('tone-warn', 'tone-rope');
   if (game.result) {
-    turnLine.append(document.createTextNode(ui.tEnum('result', game.result)));
+    const res = document.createElement('span');
+    res.className = 'turn-result';
+    res.textContent = ui.tEnum('result', game.result);
+    turnLine.append(res);
     turnLine.className = 'panel-turn ' + (game.result === 'WON' ? 'my-turn' : '');
   } else if (game.inGame && game.turn > 0) {
-    turnLine.append(
-      document.createTextNode(
-        `${fmt('overlay.turn', { n: Math.ceil(game.turn / 2) })} · ${
-          game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn')
-        }`,
-      ),
-    );
+    const no = document.createElement('span');
+    no.className = 'turn-no';
+    no.textContent = fmt('overlay.turn', { n: Math.ceil(game.turn / 2) });
+    const who = document.createElement('span');
+    who.className = game.myTurn ? 'turn-who my' : 'turn-who';
+    who.textContent = game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn');
+    turnLine.append(no, who);
     turnLine.className = 'panel-turn' + (game.myTurn ? ' my-turn' : '');
   } else {
     turnLine.className = 'panel-turn';
@@ -717,10 +724,18 @@ export function renderDeckPanel(): boolean {
     game.inGame &&
     (game.turnStartedAt || game.matchStartedAt)
   ) {
-    // turnElapsedShouldShow / matchStartedAt
+    // turnElapsedShouldShow / matchStartedAt；进度条按 75s 回合预算（overlayMath.TURN_BUDGET_SEC）
     const elapsed = document.createElement('span');
     elapsed.id = 'turn-elapsed';
+    elapsed.className = 'turn-clock';
+    elapsed.title = t('overlay.turnBudgetTip');
     turnLine.append(elapsed);
+    const prog = document.createElement('div');
+    prog.className = 'turn-progress';
+    const fill = document.createElement('i');
+    fill.id = 'turn-progress';
+    prog.append(fill);
+    turnLine.append(prog);
     ui.updateTurnElapsed();
     ui.ensureTurnElapsedTimer();
   }
@@ -942,8 +957,10 @@ function renderDeckFooter(deck: DeckVM): void {
   row.style.justifyContent = 'space-between';
   row.style.width = '100%';
   const left = document.createElement('span');
+  left.className = 'foot-pill deck';
   left.textContent = `${t('overlay.deck')} ${deck.totalRemaining}`;
   const right = document.createElement('span');
+  right.className = 'foot-pill hand';
   right.textContent = `${t('overlay.hand')} ${deck.handSize}`;
   row.append(left, right);
   foot.append(row);
@@ -1017,6 +1034,8 @@ function buildHandChip(c: OppHandCardVM, opts?: { arc?: boolean }): HTMLElement 
   if (c.turnsInHand && c.turnsInHand > 0) {
     const held = fmt('overlay.turnsInHand', { n: c.turnsInHand });
     chip.title = chip.title ? `${held} · ${chip.title}` : held;
+    // 与 overlayCounters.handChipAgeOld 同口径：久持标记
+    if (c.turnsInHand >= HAND_AGE_OLD_TURNS) chip.classList.add('age-old');
   }
   if (c.forged) {
     chip.classList.add('forged');
@@ -1289,6 +1308,7 @@ export function renderOppPanel(): boolean {
   const oppSub = ui.$('#opp-sub');
   const subText = parts.join(' · ');
   oppSub.textContent = subText;
+  ui.oppPanel.dataset.klass = opp.klass ?? '';
   // 副标题窄时省略号截断：完整信息（职业+昵称+疑似套路+历史战绩）常驻 title；
   // 云端原型环境胜率有数据时追加一行（按英文 slug / 本地名双向尝试）
   let subTitle = subText;
@@ -1346,8 +1366,10 @@ export function renderOppPanel(): boolean {
     const head = document.createElement('div');
     head.className = 'sep hand-head';
     const title = document.createElement('span');
+    title.className = 'sep-label';
     title.textContent = fmt('overlay.oppHand', { n: hand.length });
     head.append(title);
+    head.title = t('overlay.oppHandLegend');
     // 生成/衍生牌计数徽章（含带创建者标记的抽到复制）
     const createdN = hand.filter((c) => c.origin === 'created' || c.creatorCardId).length; // oppCreatedHandCount
     if (createdN > 0) {
@@ -1513,8 +1535,10 @@ export function renderOppPanel(): boolean {
   }
   ui.$('#opp-footer').innerHTML = '';
   const left = document.createElement('span');
+  left.className = 'foot-pill hand';
   left.textContent = `${t('overlay.hand')} ${opp.handSize}`;
   const right = document.createElement('span');
+  right.className = 'foot-pill deck';
   right.textContent = `${t('overlay.deck')} ${opp.deckCount}`;
   ui.$('#opp-footer').append(left, right);
   ui.setActiveTileLoader(null);
