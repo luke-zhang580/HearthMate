@@ -90,60 +90,50 @@ export function buildArenaOfferFrom(opts: {
   rootOf?: (cardId: string) => string | undefined;
   relatedIdsOf?: (cardId: string) => readonly string[] | undefined;
 }): ArenaOfferVM | undefined {
-  const cardIds = parseArenaDraftChoices(opts.rawChoices);
-  if (!arenaOfferCanBuild(cardIds, opts.cardsDbPresent ? {} : null)) {
-    const popupOnly = parseArenaPackagePopup(opts.rawPackagePopup);
-    if (!popupOnly || !opts.cardsDbPresent) return undefined;
+  // 仅礼包弹层 / 完整三选一两条路径共用：英雄职业 → 统计表束 → 评分参数与结果 VM。
+  const prepareLiveScoring = () => {
+    const active = arenaActiveDraftRun(opts.currentRun);
     const heroClass =
       opts.heroClass ??
-      arenaHeroCardClass(
-        arenaActiveDraftRun(opts.currentRun)?.heroCardId,
-        (id) => opts.lookupCard(id)?.cardClass,
-      );
+      arenaHeroCardClass(active?.heroCardId, (id) => opts.lookupCard(id)?.cardClass);
     const { map, statsMode, statsContext, classWr, globalStats } = pickArenaLiveScoreBundle({
       run: opts.currentRun,
       heroClass,
       maps: opts.maps,
       classOverview: opts.classOverview,
     });
-    const cards = scoreArenaOffer({
-      cardIds: popupOnly,
-      pickedCardIds: arenaLiveDeckCardIds(arenaActiveDraftRun(opts.currentRun)),
+    const scoreOpts = {
+      pickedCardIds: arenaLiveDeckCardIds(active),
       stats: arenaCloudStatsOrEmpty(map),
       globalStats,
       classWinrate: classWr,
-      lookup: (id) => arenaOfferLookupFromCard(opts.lookupCard(id)),
+      lookup: (id: string) => arenaOfferLookupFromCard(opts.lookupCard(id)),
       rootOf: opts.rootOf,
       relatedIdsOf: opts.relatedIdsOf,
-    }).map((c) => ({ ...c, recommended: false, isPackageCard: true }));
-    return {
+    };
+    const offerVM = (cards: ArenaOfferVM['cards']): ArenaOfferVM => ({
       cards,
       source: 'memory',
       ...arenaStatsModeField(statsMode),
       ...(statsContext ? { statsContext } : {}),
       ...(classWr != null ? { classWr } : {}),
-    };
-  }
-  const active = arenaActiveDraftRun(opts.currentRun);
-  const heroClass =
-    opts.heroClass ??
-    arenaHeroCardClass(active?.heroCardId, (id) => opts.lookupCard(id)?.cardClass);
-  const { map, statsMode, statsContext, classWr, globalStats } = pickArenaLiveScoreBundle({
-    run: opts.currentRun,
-    heroClass,
-    maps: opts.maps,
-    classOverview: opts.classOverview,
-  });
-  const lookup = (id: string) => arenaOfferLookupFromCard(opts.lookupCard(id));
-  const scoreOpts = {
-    pickedCardIds: arenaLiveDeckCardIds(active),
-    stats: arenaCloudStatsOrEmpty(map),
-    globalStats,
-    classWinrate: classWr,
-    lookup,
-    rootOf: opts.rootOf,
-    relatedIdsOf: opts.relatedIdsOf,
+    });
+    return { scoreOpts, offerVM };
   };
+  const cardIds = parseArenaDraftChoices(opts.rawChoices);
+  if (!arenaOfferCanBuild(cardIds, opts.cardsDbPresent ? {} : null)) {
+    const popupOnly = parseArenaPackagePopup(opts.rawPackagePopup);
+    if (!popupOnly || !opts.cardsDbPresent) return undefined;
+    const { scoreOpts, offerVM } = prepareLiveScoring();
+    return offerVM(
+      scoreArenaOffer({ ...scoreOpts, cardIds: popupOnly }).map((c) => ({
+        ...c,
+        recommended: false,
+        isPackageCard: true,
+      })),
+    );
+  }
+  const { scoreOpts, offerVM } = prepareLiveScoring();
   const parents = scoreArenaOffer({ ...scoreOpts, cardIds });
   const packages = parseArenaDraftPackages(opts.rawPackages);
   let cards = flattenArenaOfferWithPackages(
@@ -173,13 +163,7 @@ export function buildArenaOfferFrom(opts: {
       ];
     }
   }
-  return {
-    cards,
-    source: 'memory',
-    ...arenaStatsModeField(statsMode),
-    ...(statsContext ? { statsContext } : {}),
-    ...(classWr != null ? { classWr } : {}),
-  };
+  return offerVM(cards);
 }
 
 /** 第 i 张只看见 0..i-1；无 picks 时用权威牌集快照展开（顺序即快照顺序，仍按张打分）。 */
