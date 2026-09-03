@@ -12,22 +12,8 @@ export const MAX_BG_BOARD_JSON_CHARS = 32_000;
 export type BgBoardExportMinion = MatchBgCombatMinion;
 export type BgBoardExport = MatchBgCombat & { v: number };
 
-function compactMinion(c: {
-  cardId: string;
-  name?: string;
-  atk?: number;
-  health?: number;
-  cost?: number;
-  taunt?: boolean;
-  divineShield?: boolean;
-  poisonous?: boolean;
-  venomous?: boolean;
-  windfury?: boolean;
-  reborn?: boolean;
-  techLevel?: number;
-  cleave?: boolean;
-  megaWindfury?: boolean;
-}): BgBoardExportMinion {
+/** 盘面卡 / 模拟器随从 → 导出行：只写有值的字段（enchantCardIds 不导出）。 */
+function compactMinion(c: Partial<BgBoardExportMinion> & { cardId: string }): BgBoardExportMinion {
   const out: BgBoardExportMinion = {
     cardId: c.cardId,
     atk: c.atk ?? 0,
