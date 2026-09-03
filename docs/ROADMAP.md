@@ -57,7 +57,7 @@
 ### P4（产品向）
 
 - [ ] 云端 API 防御层：static.zerotoheroes.com 快照兜底 + 格式探测（把"寄生风险"降为"过期降级"）
-- [x] 计数器广度按"日志可得"逐卡扩表：2026-09-03 对标 Firestone 81 项 impl 新增 23 项（31→54）；余下的（附魔标签 / 内存 / 法术目标类：Kil'jaeden、Tyrande、Eliza、Protoss 减费、Sea Shanty、Bolner、英雄技能伤害等）日志不可得或需 CARD_TARGET，明确不做
+- [x] 计数器广度按"日志可得"逐卡扩表：2026-09-03 对标 Firestone 81 项 impl 新增 23 项（31→54，逐项对照表见 [COUNTERS-VS-FIRESTONE-2026-09-03.md](COUNTERS-VS-FIRESTONE-2026-09-03.md)）；余下的（附魔标签 / 内存 / 法术目标类：Kil'jaeden、Tyrande、Eliza、Protoss 减费、Sea Shanty、Bolner、英雄技能伤害等）日志不可得或需 CARD_TARGET，明确不做
 - [ ] 新计数器 / 悬浮层重设计真机复验（Windows 起一局构筑：地标冷却 0→>0 计数、己回合受伤、洗入牌库、回合预算条与拉绳时点）
 - [ ] 调度数据按对阵职业切片（上游 JSON 已含 matchupInfo）
 

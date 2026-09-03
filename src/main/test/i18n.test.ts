@@ -127,3 +127,35 @@ test('源码静态 i18n key 都在语言包里', () => {
   }
   assert.deepEqual(missing, [], `缺失语言包 key：${missing.join(', ')}`);
 });
+
+test('动态拼接的 i18n key 全部在语言包里：counter.* / counterTip.* / secretTrig.*', () => {
+  const root = path.resolve(__dirname, '../../..');
+  const read = (lang: string): Record<string, string> =>
+    JSON.parse(fs.readFileSync(path.join(root, 'locales', `${lang}.json`), 'utf8')) as Record<
+      string,
+      string
+    >;
+  const zh = read('zh-CN');
+  const en = read('en-US');
+  // 渲染层用 t(`counter.${id}`) / tOr(`counterTip.${id}`) / tOr(`secretTrig.${trigger}`)，静态扫描看不见
+  const { SPECIAL_COUNTER_IDS } = require('../hs/specialCounters') as {
+    SPECIAL_COUNTER_IDS: readonly string[];
+  };
+  const { SECRET_TRIGGERS } = require('../hs/secrets') as {
+    SECRET_TRIGGERS: Record<string, string[]>;
+  };
+  const missing: string[] = [];
+  const need = (key: string) => {
+    if (!(key in zh)) missing.push(`zh-CN:${key}`);
+    if (!(key in en)) missing.push(`en-US:${key}`);
+  };
+  for (const id of SPECIAL_COUNTER_IDS) {
+    need(`counter.${id}`);
+    need(`counterTip.${id}`);
+  }
+  const triggers = new Set<string>();
+  for (const list of Object.values(SECRET_TRIGGERS)) for (const tr of list) triggers.add(tr);
+  assert.ok(triggers.size >= 10, '触发类型表不应为空');
+  for (const tr of triggers) need(`secretTrig.${tr}`);
+  assert.deepEqual(missing, [], `动态 key 缺失：${missing.join(', ')}`);
+});

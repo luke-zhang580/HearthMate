@@ -525,7 +525,6 @@ body.solo-panel .resize-grip {
   font-size: calc(0.808em * var(--body-zoom, 1));
   font-weight: 600;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
   flex-shrink: 0;
 }
 
@@ -543,7 +542,6 @@ body.solo-panel .resize-grip {
   font-size: 0.92em;
   font-weight: 600;
   letter-spacing: 0;
-  text-transform: none;
   color: var(--hm-secondary);
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -2554,7 +2552,8 @@ body.solo-panel .resize-grip {
   --klass: #c41f3b;
 }
 
-.panel-title::before {
+/* 只有已知职业的面板才画职业点（战棋/竞技场面板无 data-klass） */
+.panel[data-klass]:not([data-klass='']) .panel-title::before {
   content: '';
   display: inline-block;
   width: 8px;
