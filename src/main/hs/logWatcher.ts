@@ -415,6 +415,16 @@ export function findLineStart(fd: number, pos: number, minPos = 0): number | nul
   return lineMin === 0 ? 0 : null;
 }
 
+/** 关闭 fd 不抛错：读取路径的 finally 里关闭失败不得盖掉主路径的结果。 */
+function closeFdQuietly(fd: number | undefined): void {
+  if (fd === undefined) return;
+  try {
+    fs.closeSync(fd);
+  } catch {
+    /* ignore */
+  }
+}
+
 class Tail {
   private offset = 0;
   private remainder: Buffer = Buffer.alloc(0);
@@ -488,13 +498,7 @@ class Tail {
     } catch {
       return [];
     } finally {
-      if (fd !== undefined) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          /* ignore */
-        }
-      }
+      closeFdQuietly(fd);
     }
   }
 
@@ -947,13 +951,7 @@ export class LogWatcher extends EventEmitter {
       }
       return { completed: false, lines: [] };
     } finally {
-      if (fd !== undefined) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          /* ignore */
-        }
-      }
+      closeFdQuietly(fd);
     }
   }
 
@@ -974,6 +972,25 @@ export class LogWatcher extends EventEmitter {
     let fd: number | undefined;
     let untrustedCatchupGuard = false;
     let completed = false;
+    // 没有可流式追赶的 Power 内容：偏移直接放到 offset，Decks 存量照常整批下发。
+    const finishSkip = (offset: number): true => {
+      tail.seekTo(offset);
+      if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
+      completed = true;
+      return true;
+    };
+    const finishStream = (
+      openFd: number,
+      lineStart: number,
+      size: number,
+      powerAnchor: number,
+    ): true => {
+      tail.seekTo(
+        this.streamCatchupPower(openFd, lineStart, size, decksLines, decksAnchor, powerAnchor),
+      );
+      completed = true;
+      return true;
+    };
     try {
       fd = fs.openSync(tail.file, 'r');
       const stat = fs.fstatSync(fd);
@@ -989,55 +1006,25 @@ export class LogWatcher extends EventEmitter {
         if (gameEntityPos >= 0) {
           untrustedCatchupGuard = this.replaySpectateMarker(fd, gameEntityPos);
           const lineStart = findLineStart(fd, gameEntityPos, scanMin);
-          if (lineStart == null) {
-            tail.seekTo(size);
-            if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
-            completed = true;
-            return true;
-          }
-          tail.seekTo(
-            this.streamCatchupPower(fd, lineStart, size, decksLines, decksAnchor, powerAnchor),
-          );
-          completed = true;
-          return true;
+          if (lineStart == null) return finishSkip(size);
+          return finishStream(fd, lineStart, size, powerAnchor);
         }
         // 纯噪声（本会话尚无对局）：跳过存量内容，但只跳到记录的大小，
         // 扫描期间新写入的字节仍会被增量轮询读到
-        tail.seekTo(size);
-        if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
-        completed = true;
-        return true;
+        return finishSkip(size);
       }
       untrustedCatchupGuard = this.replaySpectateMarker(fd, markPos);
       const lineStart = findLineStart(fd, markPos, scanMin);
-      if (lineStart == null) {
-        tail.seekTo(size);
-        if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
-        completed = true;
-        return true;
-      }
-      tail.seekTo(
-        this.streamCatchupPower(fd, lineStart, size, decksLines, decksAnchor, powerAnchor),
-      );
-      completed = true;
-      return true;
+      if (lineStart == null) return finishSkip(size);
+      return finishStream(fd, lineStart, size, powerAnchor);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        tail.seekTo(0);
-        if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
-        completed = true;
-        return true;
+        return finishSkip(0);
       }
       return false;
     } finally {
       if (completed && untrustedCatchupGuard) this.endUntrustedCatchup();
-      if (fd !== undefined) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          /* ignore */
-        }
-      }
+      closeFdQuietly(fd);
       if (completed) this.emit('power-catchup-end');
     }
   }
