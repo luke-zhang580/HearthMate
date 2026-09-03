@@ -169,30 +169,22 @@ function fullscreenOverlayWanted(): boolean {
   });
 }
 
+/** 意外丢失的窗口能否重建：退出中不建；这里只处理非我方关闭、非用户关闭的丢失。 */
+function lostRebuildAllowed(shouldBeVisible: boolean): boolean {
+  return lostWindowRebuildAllowed({
+    isQuitting: h().isQuitting(),
+    ownedClose: false,
+    userClosed: false,
+    shouldBeVisible,
+  });
+}
+
 function scheduleOverlayRebuild(): void {
-  if (
-    !lostWindowRebuildAllowed({
-      isQuitting: h().isQuitting(),
-      ownedClose: false,
-      userClosed: false,
-      shouldBeVisible: fullscreenOverlayWanted(),
-    })
-  ) {
-    return;
-  }
+  if (!lostRebuildAllowed(fullscreenOverlayWanted())) return;
   const accepted = overlayRebuildGate.request(() => {
     if (h().isQuitting()) return;
     if (windowIsOpen(overlayWin)) return;
-    if (
-      !lostWindowRebuildAllowed({
-        isQuitting: h().isQuitting(),
-        ownedClose: false,
-        userClosed: false,
-        shouldBeVisible: fullscreenOverlayWanted(),
-      })
-    ) {
-      return;
-    }
+    if (!lostRebuildAllowed(fullscreenOverlayWanted())) return;
     try {
       createOverlayWindow();
       if (windowIsOpen(overlayWin)) {
@@ -208,16 +200,7 @@ function scheduleOverlayRebuild(): void {
 }
 
 function scheduleExtraRebuild(panel: ExtraPanel): void {
-  if (
-    !lostWindowRebuildAllowed({
-      isQuitting: h().isQuitting(),
-      ownedClose: false,
-      userClosed: false,
-      shouldBeVisible: extraWindowsShouldOpen(h().settings().extraWindows),
-    })
-  ) {
-    return;
-  }
+  if (!lostRebuildAllowed(extraWindowsShouldOpen(h().settings().extraWindows))) return;
   extraRebuildPending.add(panel);
   const accepted = extraRebuildGate.request(() => {
     const panels = [...extraRebuildPending];
