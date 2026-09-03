@@ -4,41 +4,22 @@ import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { constructedHeroVitalField, schoolsToList, Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
+import {
+  fullEntity,
+  G,
+  gameHeader,
+  L,
+  minimalGameHeader,
+  mulliganToTurn1,
+  P,
+  rankedGameInfo,
+} from './fixtures/powerLog';
+import { makeCode } from './fixtures/deckstring';
 
 /** 开局到 MAIN_READY + TURN=1 + 我方当前玩家 */
 function fixtureHeader(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
     ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
@@ -46,12 +27,7 @@ function fixtureHeader(): string[] {
     ...fullEntity(30, '', 'HAND', 2, 'INVALID'),
     ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
     ...fullEntity(41, 'CS2_121', 'PLAY', 2, 'MINION'),
-    G('BuildNumber=244584'),
-    G('GameType=GT_RANKED'),
-    G('FormatType=FT_STANDARD'),
-    G('ScenarioID=2'),
-    G('PlayerID=1, PlayerName=Me#123'),
-    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    ...rankedGameInfo(),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
     // 调度抽牌（不应计入 myCardsDrawn）
     P(
@@ -513,10 +489,7 @@ test('counters/oppVM: myPlayerId 非 1/2（3 对 7）时对手侧仍正确', () 
       ...fullEntity(31, '', 'DECK', 7, 'INVALID'),
       G('PlayerID=3, PlayerName=Me#123'),
       G('PlayerID=7, PlayerName=UNKNOWN HUMAN PLAYER'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
-      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
-      P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+      ...mulliganToTurn1(),
       P('TAG_CHANGE Entity=Me#123 tag=FATIGUE value=2'),
       P('TAG_CHANGE Entity=3 tag=FATIGUE value=1'),
     ],
@@ -545,13 +518,7 @@ test('counters/oppVM: 对手未知（无英雄/疲劳信息）时 oppId 安全�
   const tracker = makeTracker();
   tracker.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
@@ -784,13 +751,7 @@ test('counters: 无 PLAY 块的召唤龙不计打出；尸体标签在无英雄�
   const blind = makeTracker();
   blind.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       G('PlayerID=1, PlayerName=Me#123'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
@@ -804,32 +765,6 @@ test('counters: 无 PLAY 块的召唤龙不计打出；尸体标签在无英雄�
   assert.equal(blind.countersVM()!.myFatigue, 1);
   assert.equal(blind.countersVM()!.oppCorpses, 5, '无英雄时尸体标签仍应按唯一非我 playerId 展示');
 });
-
-function varint(n: number): number[] {
-  const out: number[] = [];
-  do {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return out;
-}
-
-function makeCode(opts: { heroes: number[]; x1?: number[] }): string {
-  const bytes: number[] = [
-    0,
-    ...varint(1),
-    ...varint(2),
-    ...varint(opts.heroes.length),
-    ...opts.heroes.flatMap(varint),
-    ...varint((opts.x1 ?? []).length),
-    ...(opts.x1 ?? []).flatMap(varint),
-    ...varint(0),
-    ...varint(0),
-  ];
-  return Buffer.from(bytes).toString('base64');
-}
 
 test('counters: 核实协同卡 Auto 白名单；CORE_ 归一化；名字撞车不误入', () => {
   const withDragon = makeTracker();

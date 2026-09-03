@@ -9,40 +9,21 @@ import { normalizeSecretId, secretsEliminatedBy } from '../hs/secrets';
 import { defaultSettings } from '../settings';
 import { MatchStore } from '../stats';
 import { Tracker } from '../tracker';
-
-const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
-
-function fullEntity(
-  id: number,
-  cardId: string,
-  zone: string,
-  controller: number,
-  cardType: string,
-): string[] {
-  return [
-    P(`FULL_ENTITY - Creating ID=${id} CardID=${cardId}`),
-    P(`    tag=ZONE value=${zone}`),
-    P(`    tag=CONTROLLER value=${controller}`),
-    P(`    tag=CARDTYPE value=${cardType}`),
-  ];
-}
+import {
+  fullEntity,
+  G,
+  gameHeader,
+  L,
+  minimalGameHeader,
+  P,
+  rankedGameInfo,
+  secretEntity,
+} from './fixtures/powerLog';
+import { newParserHarness } from './fixtures/tracker';
 
 function fixtureLines(): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
     ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
@@ -51,12 +32,7 @@ function fixtureLines(): string[] {
     ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(31, '', 'DECK', 2, 'INVALID'),
     ...fullEntity(32, '', 'DECK', 2, 'INVALID'),
-    G('BuildNumber=244584'),
-    G('GameType=GT_RANKED'),
-    G('FormatType=FT_STANDARD'),
-    G('ScenarioID=2'),
-    G('PlayerID=1, PlayerName=Me#123'),
-    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    ...rankedGameInfo(),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
     // 我方调度抽牌：实体 20 揭示为 CS2_029 并进入手牌
     P(
@@ -95,9 +71,7 @@ function fixtureLines(): string[] {
 }
 
 test('parser: local player, zones, plays, result', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const line of fixtureLines()) parser.handleLine(line);
 
   const local = events.find((e) => e.type === 'localPlayer');
@@ -163,17 +137,9 @@ test('tracker: aggregates opponent plays and match record', () => {
 });
 
 test('parser: PLAYSTATE with numeric entity refs', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   const lines = [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...minimalGameHeader(),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
     P('TAG_CHANGE Entity=2 tag=PLAYSTATE value=CONCEDED '),
@@ -494,9 +460,7 @@ test('secrets: trigger table & id normalization', () => {
 });
 
 test('parser: 实体未定义时的首个 TAG_CHANGE ZONE 按 CREATED→value 发出', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -546,13 +510,7 @@ test('parser attack event + tracker secret lifecycle', () => {
 
   // 对手盖下一个隐藏奥秘
   tracker.feedPower(
-    [
-      P('FULL_ENTITY - Creating ID=50 CardID='),
-      P('    tag=ZONE value=SECRET'),
-      P('    tag=CONTROLLER value=2'),
-      P('    tag=CARDTYPE value=SPELL'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
-    ],
+    [...secretEntity(50, 2), P('TAG_CHANGE Entity=GameEntity tag=TURN value=2')],
     false,
   );
   assert.equal(tracker.secretVM()?.count, 1);
@@ -627,19 +585,9 @@ test('tracker: 带日志会话键的冷启动 catchup 仅幂等补记最近完�
 });
 
 test('parser: malformed lines do not throw and do not abort subsequent lines', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
 
-  const start = [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CARDTYPE value=PLAYER'),
-  ];
+  const start = [...minimalGameHeader()];
   for (const l of start) parser.handleLine(l);
 
   const junk = [
@@ -685,18 +633,7 @@ test('parser: onEvent throw on one line does not abort the loop', () => {
 /** 双方均为真实昵称的完整对局（观战/好友局形态）；resultFor=1 时我方（先出现的名字）胜 */
 function bothNamedGameLines(gameType = 'GT_RANKED'): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
     G('BuildNumber=244584'),
@@ -780,13 +717,7 @@ test('localPlayer 未解析或仅弱启发解析时 gameOver 不记战绩', () =
   };
   t1.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       G('PlayerID=1, PlayerName=UNKNOWN HUMAN PLAYER'),
       G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
       P('TAG_CHANGE Entity=3 tag=PLAYSTATE value=LOST '),
@@ -812,13 +743,7 @@ test('localPlayer 未解析或仅弱启发解析时 gameOver 不记战绩', () =
   };
   t2.feedPower(
     [
-      P('CREATE_GAME'),
-      P('    GameEntity EntityID=1'),
-      P('        tag=CARDTYPE value=GAME'),
-      P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-      P('        tag=CARDTYPE value=PLAYER'),
-      P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-      P('        tag=CARDTYPE value=PLAYER'),
+      ...minimalGameHeader(),
       ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
       // 调度阶段我的手牌被揭示 → 弱启发解析 localPlayer=1
@@ -908,19 +833,9 @@ test('重连恢复：无 CREATE_GAME 的实体快照合成伪对局开始，可�
 });
 
 test('快照重放：running 中重复 FULL_ENTITY Creating 同 ZONE 不双发，异 ZONE 按移动发一次', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   const header = [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ zonePlay: false, heroEntity: false }),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
     ...fullEntity(40, 'CS2_029', 'HAND', 1, 'SPELL'),
@@ -1084,16 +999,7 @@ test('counts 增量缓存与全表重算恒等（抽/打出/洗回/换控/变形
   const CLOSE = P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION');
 
   const header = [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ heroEntity: false }),
     G('GameType=GT_BATTLEGROUNDS'),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=Rival#456'),
@@ -1227,19 +1133,9 @@ test('counts 增量缓存与全表重算恒等（抽/打出/洗回/换控/变形
 });
 
 test('parser: TRANSFORMING_ENTITY updates cardId like CHANGE_ENTITY', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ zonePlay: false, heroEntity: false }),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
     ...fullEntity(40, 'CS2_029', 'HAND', 1, 'SPELL'),
@@ -1254,19 +1150,9 @@ test('parser: TRANSFORMING_ENTITY updates cardId like CHANGE_ENTITY', () => {
 });
 
 test('attack: 战棋英雄无 CARDTYPE 时仍按 id 识别为英雄', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ zonePlay: false, heroEntity: false }),
     P('FULL_ENTITY - Creating ID=10 CardID=TB_BaconShop_HERO_01'),
     P('    tag=ZONE value=PLAY'),
     P('    tag=CONTROLLER value=1'),
@@ -1293,16 +1179,7 @@ test('parser: UNKNOWN HUMAN PLAYER 的 CURRENT_PLAYER 认领无名对手', () =>
     if (e.type === 'turn') turns.push({ turn: e.turn, currentPlayerId: e.currentPlayerId });
   };
   for (const l of [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ heroEntity: false }),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
     P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
@@ -1319,9 +1196,7 @@ test('parser: UNKNOWN HUMAN PLAYER 的 CURRENT_PLAYER 认领无名对手', () =>
 });
 
 test('parser: zone 事件透传 deathrattle / reborn / cardType', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1344,9 +1219,7 @@ test('parser: zone 事件透传 deathrattle / reborn / cardType', () => {
 });
 
 test('parser: 构筑 PLAY 区随从 ATK/HEALTH/关键词发出，手牌战斗标签仍过滤', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1441,9 +1314,7 @@ test('parser: 构筑 PLAY 区随从 ATK/HEALTH/关键词发出，手牌战斗标
 });
 
 test('parser: 战棋真实 tag 序中战斗标签早于身份标签，块收尾按最终状态各发一次', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1489,19 +1360,9 @@ test('parser: 战棋真实 tag 序中战斗标签早于身份标签，块收尾�
 });
 
 test('parser: 克苏恩加成 / 青玉 / 祈求 / 碎片发 playerTag；CONTROLLER 兜底', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ zonePlay: false, heroEntity: false }),
     P('FULL_ENTITY - Creating ID=10 CardID=HERO_08'),
     P('    tag=ZONE value=PLAY'),
     P('    tag=CONTROLLER value=1'),
@@ -1551,9 +1412,7 @@ test('parser: 克苏恩加成 / 青玉 / 祈求 / 碎片发 playerTag；CONTROLL
 });
 
 test('parser: 灌注/星舰玩家标签；沉默/泰坦 entityTag', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1597,19 +1456,9 @@ test('parser: 灌注/星舰玩家标签；沉默/泰坦 entityTag', () => {
 });
 
 test('parser: 玩家实体 CORPSES / CURRENT_EXCAVATE_TIER / MAXRESOURCES 发 playerTag', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
+    ...gameHeader({ zonePlay: false, heroEntity: false }),
     P('TAG_CHANGE Entity=2 tag=CORPSES value=5'),
     P('TAG_CHANGE Entity=2 tag=CURRENT_EXCAVATE_TIER value=2'),
     P('TAG_CHANGE Entity=2 tag=NUM_TIMES_HERO_POWER_USED_THIS_GAME value=3'),
@@ -1630,9 +1479,7 @@ test('parser: 玩家实体 CORPSES / CURRENT_EXCAVATE_TIER / MAXRESOURCES 发 pl
 });
 
 test('parser: RESOURCES / BACON 金币与血宝石发 playerTag；ATTACHED 发 entityTag', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1675,9 +1522,7 @@ test('parser: RESOURCES / BACON 金币与血宝石发 playerTag；ATTACHED 发 e
 });
 
 test('parser: GameEntity BACON_SUBSET_* 发 entityTag', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1695,9 +1540,7 @@ test('parser: GameEntity BACON_SUBSET_* 发 entityTag', () => {
 });
 
 test('parser: PLAY 块内 ZONE 先于独立 DORMANT，嵌套 TRIGGER 不提前发出', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1731,9 +1574,7 @@ test('parser: PLAY 块内 ZONE 先于独立 DORMANT，嵌套 TRIGGER 不提前�
 });
 
 test('parser: 定义块内 ZONE 先于 DORMANT，closePending 仍带 dormant', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     P('CREATE_GAME'),
     P('    GameEntity EntityID=1'),
@@ -1762,18 +1603,7 @@ test('parser: 定义块内 ZONE 先于 DORMANT，closePending 仍带 dormant', (
 /** 伤害事件测试用构筑对局头：双方英雄 + 我方随从 40 + 对方随从 60（不含对局结束） */
 function damageFixtureLines(gameType = 'GT_RANKED'): string[] {
   return [
-    P('CREATE_GAME'),
-    P('    GameEntity EntityID=1'),
-    P('        tag=CARDTYPE value=GAME'),
-    P('        tag=ZONE value=PLAY'),
-    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
-    P('        tag=CONTROLLER value=1'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=10'),
-    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
-    P('        tag=CONTROLLER value=2'),
-    P('        tag=CARDTYPE value=PLAYER'),
-    P('        tag=HERO_ENTITY value=11'),
+    ...gameHeader(),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
     ...fullEntity(40, 'CS2_120', 'PLAY', 1, 'MINION'),
@@ -1805,9 +1635,7 @@ function attackHeroBlock(dmgLines: string[]): string[] {
 }
 
 test('parser: damage 事件——攻击块内英雄伤害带归因，累计标签取增量，治疗不发', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     ...damageFixtureLines(),
     ...attackHeroBlock([
@@ -1840,9 +1668,7 @@ test('parser: damage 事件——攻击块内英雄伤害带归因，累计标�
 });
 
 test('parser: damage 事件——嵌套子块/非目标/LAST_AFFECTED_BY 矛盾时不归因或不发', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     ...damageFixtureLines(),
     // 攻击英雄的块内：嵌套 TRIGGER 子块里英雄再受伤（如反伤类效果）→ 不是本次挥击，不得归因
@@ -1878,9 +1704,7 @@ test('parser: damage 事件——嵌套子块/非目标/LAST_AFFECTED_BY 矛盾�
 });
 
 test('parser: damage 事件——PROPOSED_DEFENDER 重定向跟随；英雄攻击者标记非随从', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     ...damageFixtureLines(),
     // 宣告攻击英雄 11，块内被重定向到随从 60（如崇高牺牲类换目标但未揭示的形态）
@@ -1908,9 +1732,7 @@ test('parser: damage 事件——PROPOSED_DEFENDER 重定向跟随；英雄攻�
 });
 
 test('parser: damage 事件——定义块（重连快照）静默，其后按新基线取增量；战棋不发', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     ...damageFixtureLines(),
     // 重连快照式 FULL_ENTITY Updating：DAMAGE=10 不得伪造成伤害事件
@@ -1945,9 +1767,7 @@ test('parser: damage 事件——定义块（重连快照）静默，其后按�
 });
 
 test('parser: damage 事件——护甲吸收（仅 ARMOR 减少）不发事件（宁可低估）', () => {
-  const parser = new PowerLogParser();
-  const events: PowerEvent[] = [];
-  parser.onEvent = (e) => events.push(e);
+  const { parser, events } = newParserHarness();
   for (const l of [
     ...damageFixtureLines(),
     P('TAG_CHANGE Entity=11 tag=ARMOR value=5'),
