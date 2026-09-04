@@ -3,112 +3,21 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { BgOps, type BgHost } from './trackerBg';
 import { CsOps, type CsHost } from './trackerCs';
+import { CountersOps, type CountersHost } from './trackerCounters';
+import { DeckOps, type DeckHost } from './trackerDeck';
+import { MatchOps, type MatchHost } from './trackerMatch';
+import { OppOps, type OppHost } from './trackerOpp';
+import { PoolOps, type PoolHost, type DynamicRelatedVM } from './trackerPools';
+import { SecretOps, type SecretHost } from './trackerSecrets';
 import type { ArchetypeDb } from './archetypes';
-import { CardsDb, type CardData, type CardPoolFormat } from './cards';
-import { decodeDeckstring, extractDeckstring } from './deckstring';
+import { CardsDb, type CardPoolFormat } from './cards';
 import { DecksLogParser } from './hs/decksLog';
 import { LoadingScreenParser } from './hs/loadingScreen';
 import { PowerLogParser, PowerEvent } from './hs/powerLog';
 import { compareCardName } from './collate';
-import { genPoolNeedsKlass, genPoolOf, type GenPoolFilter } from './hs/outFinder';
-import { oracleBaseId, oracleOf, type OracleKind } from './hs/oracles';
-import { holdChanceForCard } from './hs/holdChance';
-import {
-  ABYSSAL_COUNTER_CARDS,
-  ABYSSAL_CURSE_TOKENS,
-  CORPSE_COUNTER_CARDS,
-  CTHUN_COUNTER_CARDS,
-  CTHUN_SHATTERED_COUNTER_CARDS,
-  DRAGON_COUNTER_CARDS,
-  EXCAVATE_COUNTER_CARDS,
-  GALAKROND_COUNTER_CARDS,
-  JADE_COUNTER_CARDS,
-  LIBRAM_CARDS,
-  LIBRAM_COUNTER_CARDS,
-  POGO_COUNTER_CARDS,
-  RELIC_CARDS,
-  RELIC_COUNTER_CARDS,
-  SCHOOL_COUNTER_CARDS,
-  WATCH_POST_CARDS,
-  WATCH_POST_COUNTER_CARDS,
-  cardHasMechanic,
-  countInPlayWithMechanic,
-  countPlayedAgainst,
-  countPlayedSpellSchool,
-  countPlayedWithMechanic,
-  cthunPiecesCount,
-  idsTouchCounter,
-  countPlayedWithType,
-  countPlayedOtherClass,
-  countDiedAgainst,
-  countHandWithRace,
-  libramReductionTotal,
-  elementalStreakDisplay,
-  ceaselessEvents,
-  sumCounts,
-  SPELLS_PLAYED_COUNTER_CARDS,
-  COMBO_COUNTER_CARDS,
-  OTHER_CLASS_COUNTER_CARDS,
-  SHUFFLED_COUNTER_CARDS,
-  DISCOVER_COUNTER_CARDS,
-  HERO_ATTACK_COUNTER_CARDS,
-  ELEMENTAL_STREAK_COUNTER_CARDS,
-  LOCATIONS_USED_COUNTER_CARDS,
-  DAMAGE_ON_TURN_COUNTER_CARDS,
-  DRAGONS_SUMMONED_COUNTER_CARDS,
-  PIRATES_SUMMONED_COUNTER_CARDS,
-  TREANT_COUNTER_CARDS,
-  TREANT_DEAD_COUNTER_CARDS,
-  TREANT_TOKEN_IDS,
-  EARTHEN_GOLEM_COUNTER_CARDS,
-  VOLATILE_SKELETON_IDS,
-  VOLATILE_SKELETON_COUNTER_CARDS,
-  ELWYNN_BOAR_IDS,
-  CHAOTIC_TENDRIL_IDS,
-  CHAOTIC_TENDRIL_COUNTER_CARDS,
-  CEASELESS_COUNTER_CARDS,
-  DRAGONS_IN_HAND_COUNTER_CARDS,
-  NOT_IN_DECK_COUNTER_CARDS,
-  OVERLOAD_GAME_COUNTER_CARDS,
-  SPELL_MANA_COUNTER_CARDS,
-  LIBRAM_REDUCTION_COUNTER_CARDS,
-  titanAbilitiesUsed,
-  uniqueMinionRaces,
-} from './hs/specialCounters';
-import { poolKindOf, stripSetPrefix, type DrawPoolFilter, type PoolKind } from './hs/poolRules';
-import { type DeckAffectKind } from './hs/deckAffect';
-import {
-  collectGraveGenPoolCards,
-  diedAfterMyLastTurn,
-  excludeGenPoolSelf,
-  fizzleHandPreview,
-  genPoolCostBuckets,
-  handAffectCards,
-  lastPlayedTurnOf,
-  mixtapeOracleCards,
-  oracleCardsFromIds,
-  refineDiedGenPool,
-  remainingDrawPoolCards,
-  resolveDeckAffectRelated,
-  sortGenPool,
-  tessOracleCards,
-  zoneMatchesGenPool,
-} from './trackerRelated';
-import {
-  boardVMFrom,
-  graveVMFrom,
-  mechanicPoolCards,
-  poolBadgeOf,
-  sideGraveVM,
-} from './trackerViews';
-import {
-  normalizeSecretId,
-  SecretTrigger,
-  SecretTriggerCtx,
-  secretIdsFromRelatedCards,
-  secretSourceEliminations,
-  secretTriggerInfo,
-} from './hs/secrets';
+import { titanAbilitiesUsed } from './hs/specialCounters';
+import { boardVMFrom } from './trackerViews';
+import { SecretTrigger, SecretTriggerCtx } from './hs/secrets';
 import { QualityStore } from './quality';
 import {
   emptyBgSession,
@@ -123,38 +32,21 @@ import type {
   BgBoardCardVM,
   BgPoolVM,
   BgVM,
-  CardVM,
   CountersVM,
-  CreatedCardVM,
   DiscoverVM,
   DeckVM,
   EffectVM,
   EffectsVM,
   GameChangersVM,
   GameVM,
-  GraveCardVM,
-  GravePoolBadgeVM,
   GraveVM,
   BoardVM,
   MatchRecord,
   MatchTimelinePlay,
-  OppHandCardVM,
-  OppSummonedVM,
   OppVM,
-  OwnHandCardVM,
-  PossibleCardVM,
-  SecretCardVM,
   SecretVM,
 } from './types';
-import {
-  clipPossibleCards,
-  mechanicMarkers,
-  mechanicMarkersFromPool,
-  possiblePoolWorthShowing,
-} from './cardMarkers';
 import { cardIdLookupKeys } from './firestonePack';
-import { handBuffVMs } from './hs/handPools';
-import { snapshotBgBoardExport } from './bgBoardIo';
 import { gameChangersFrom } from './gameChangers';
 import {
   EFFECT_KIND_ORDER,
@@ -162,11 +54,9 @@ import {
   emptyGame,
   isUnrecordedGameType,
   unsupportedGameMode,
-  schoolsToList,
   isBattlegroundsType,
   type DeckEntry,
   type GraveEntry,
-  type GraveKind,
 } from './trackerModel';
 
 export {
@@ -211,7 +101,9 @@ function cloneOppHand(map: Map<number, OppHandRec>): Map<number, OppHandRec> {
   return new Map([...map].map(([entityId, rec]) => [entityId, { ...rec }]));
 }
 
-export class Tracker implements BgHost, CsHost {
+export class Tracker
+  implements BgHost, CsHost, CountersHost, DeckHost, PoolHost, OppHost, SecretHost, MatchHost
+{
   power = new PowerLogParser();
   decks = new DecksLogParser();
   loading = new LoadingScreenParser();
@@ -236,7 +128,7 @@ export class Tracker implements BgHost, CsHost {
   /** 日志会话重建期间暂存同一局的对手牌库变形污染。 */
   private reconnectOppDeckModelTainted = false;
   /** 备牌区（乐队经理 ETC / 千变机甲）：owner dbfId → (card dbfId → count) */
-  private sideboards = new Map<number, Map<number, number>>();
+  sideboards = new Map<number, Map<number, number>>();
   /** 炉石崩溃换日志时，等待 synthesized gameStart 恢复的已知剩余快照。 */
   private reconnectDeckState: {
     code: string;
@@ -306,8 +198,8 @@ export class Tracker implements BgHost, CsHost {
     oppDeckGenerated: Set<number>;
     oppHand: Map<number, OppHandRec>;
   } | null = null;
-  private logSessionKey = '';
-  private logSessionAnchorTs = 0;
+  logSessionKey = '';
+  logSessionAnchorTs = 0;
   private gameStartLogTs?: number;
 
   /** cardId → 当前卡组 dbf；entries 变更时清空 */
@@ -322,33 +214,40 @@ export class Tracker implements BgHost, CsHost {
   /** 实时模拟防抖窗口（毫秒）；测试可调小 */
   bgSimDebounceMs = 150;
 
-  private activeCode: string | null = null;
-  private activeName = '';
-  private activeSource: 'auto' | 'manual' | 'none' = 'none';
-  private manualCode: string | null = null;
-  private manualBaselineSeq = 0;
+  activeCode: string | null = null;
+  activeName = '';
+  activeSource: 'auto' | 'manual' | 'none' = 'none';
+  manualCode: string | null = null;
+  manualBaselineSeq = 0;
   /** 品质档案的键：优先卡组槽位 id（编辑后不变），其次卡组码 */
   activeQualityKey = '';
 
   catchup = false;
   readonly bgOps = new BgOps(this);
   private readonly csOps = new CsOps(this);
-  private gameStartWall = 0;
+  // 职责子模块：对局状态全部仍在 Tracker 上（宿主接口见各文件），子模块只读写、不持有。
+  private readonly countersOps = new CountersOps(this);
+  private readonly deckOps = new DeckOps(this);
+  private readonly poolOps = new PoolOps(this);
+  private readonly oppOps = new OppOps(this);
+  private readonly secretOps = new SecretOps(this);
+  private readonly matchOps = new MatchOps(this);
+  gameStartWall = 0;
   private matchRecorded = false;
   /** WAL/磁盘瞬时失败时保留完整战绩，后台重试而不是把该局永久标成已处理。 */
-  private pendingMatchWrites: {
+  pendingMatchWrites: {
     record: MatchRecord;
     context: { catchup: boolean };
   }[] = [];
-  private matchRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private matchRetryAttempt = 0;
+  matchRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  matchRetryAttempt = 0;
   matchRetryMs = 1000;
   /**
    * 已被对局消费掉的排队/编辑卡组 seq（gameOver 时打点）。
    * 乱斗守卫用：GT_TAVERNBRAWL 开局若没有比它更新的卡组事件，视为"乱斗未知卡组"。
    * 有意不随 resetSession 清零——decks 解析器的 lastQueued/seq 同样跨会话保留。
    */
-  private usedQueueSeq = 0;
+  usedQueueSeq = 0;
   /** 对局结束后自动清空残留的延迟（结果先展示片刻）；测试可调小 */
   postGameClearMs = 10000;
   private postGameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -359,7 +258,7 @@ export class Tracker implements BgHost, CsHost {
     readonly cardsDb: CardsDb,
     readonly getSettings: () => AppSettings,
     readonly quality: QualityStore = new QualityStore(),
-    private archetypes?: ArchetypeDb,
+    readonly archetypes?: ArchetypeDb,
   ) {
     this.power.onEvent = (ev) => this.onPower(ev);
     this.loading.onChange = (s) => {
@@ -520,82 +419,26 @@ export class Tracker implements BgHost, CsHost {
     this.resetSession('');
   }
 
-  /** 自动检测候选：排队卡组与收藏编辑保存的卡组中较新者 */
   private autoCandidate() {
-    if (!this.getSettings().autoDetectDeck) return undefined;
-    const q = this.decks.bindableQueued;
-    const e = this.decks.lastEdited;
-    if (q && e) return e.seq > q.seq ? e : q;
-    return q ?? e;
+    return this.deckOps.autoCandidate();
   }
 
   /** 手动导入卡组码，返回错误消息（成功返回 null） */
   importDeck(text: string): string | null {
-    const code = extractDeckstring(text);
-    if (!code) return 'invalid';
-    this.manualCode = code;
-    this.manualBaselineSeq = this.autoCandidate()?.seq ?? 0;
-    this.applyActiveDeck();
-    this.onChange();
-    return null;
+    return this.deckOps.importDeck(text);
   }
 
   clearManualDeck(): void {
-    this.manualCode = null;
-    this.applyActiveDeck();
-    this.onChange();
+    this.deckOps.clearManualDeck();
   }
 
   /** 导入对手卡组码；失败返回 'invalid'，成功 null */
   importOpponentDeck(text: string): string | null {
-    const code = extractDeckstring(text);
-    if (!code) return 'invalid';
-    try {
-      const def = decodeDeckstring(code);
-      this.cs.oppEntries.clear();
-      this.oppDbfByCardId.clear();
-      for (const [dbf, count] of def.cards) {
-        const cur = this.cs.oppEntries.get(dbf);
-        if (cur) ((cur.initial += count), (cur.remaining += count));
-        else this.cs.oppEntries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
-      }
-      this.cs.oppDeckImported = true;
-      // 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining：
-      // - 已打出（oppPlayed）
-      // - 被磨掉（oppGrave milled：DECK→GRAVEYARD）
-      // - 抽后已揭示且仍在手（oppHand origin='drawn' 且已知 cardId）
-      // 隐藏离库挂账（pendingDeckExit）身份未知无法按卡扣，待 reveal/打出时走正常扣减
-      const debitedOrigins = [...this.cs.oppDeckDebited]
-        .filter((eid) => !this.cs.oppDeckGenerated.has(eid))
-        .map((eid) => this.cs.oppDeckOrigin.get(eid))
-        .filter((id): id is string => !!id);
-      if (this.cs.oppDeckDebited.size > 0) {
-        for (const cardId of debitedOrigins) this.oppDecRemaining(cardId);
-      } else {
-        // 兼容从未看到实体级 DECK 事件的旧/不完整追赶日志。
-        for (const [cardId, n] of this.cs.oppPlayed) {
-          for (let i = 0; i < n; i++) this.oppDecRemaining(cardId);
-        }
-        for (const g of this.cs.oppGrave.values()) {
-          if (g.kind !== 'milled') continue;
-          for (let i = 0; i < g.count; i++) this.oppDecRemaining(g.cardId);
-        }
-        for (const rec of this.cs.oppHand.values()) {
-          if (rec.origin === 'drawn' && rec.cardId) this.oppDecRemaining(rec.cardId);
-        }
-      }
-      this.onChange();
-      return null;
-    } catch {
-      return 'invalid';
-    }
+    return this.oppOps.importOpponentDeck(text);
   }
 
   clearOpponentDeck(): void {
-    this.cs.oppEntries.clear();
-    this.oppDbfByCardId.clear();
-    this.cs.oppDeckImported = false;
-    this.onChange();
+    this.oppOps.clearOpponentDeck();
   }
 
   /** 卡牌数据库加载完成后刷新名称显示 */
@@ -630,49 +473,15 @@ export class Tracker implements BgHost, CsHost {
   }
 
   private deliverMatch(record: MatchRecord, context: { catchup: boolean }): boolean {
-    try {
-      this.onMatch(record, context);
-      return true;
-    } catch (err) {
-      console.warn('[tracker] persist match', err);
-      return false;
-    }
+    return this.matchOps.deliverMatch(record, context);
   }
 
   private queueMatchWrite(record: MatchRecord, context: { catchup: boolean }): void {
-    const duplicate = this.pendingMatchWrites.some(
-      (item) => JSON.stringify(item.record) === JSON.stringify(record),
-    );
-    if (!duplicate) this.pendingMatchWrites.push({ record, context });
-    this.scheduleMatchRetry();
-  }
-
-  private scheduleMatchRetry(): void {
-    if (this.matchRetryTimer || this.pendingMatchWrites.length === 0) return;
-    this.matchRetryTimer = setTimeout(
-      () => {
-        this.matchRetryTimer = null;
-        this.flushPendingMatchWrites(true);
-      },
-      Math.max(1, this.matchRetryMs * 2 ** Math.min(this.matchRetryAttempt, 5)),
-    );
-    this.matchRetryTimer.unref?.();
+    this.matchOps.queueMatchWrite(record, context);
   }
 
   private flushPendingMatchWrites(reschedule: boolean): void {
-    if (this.matchRetryTimer) {
-      clearTimeout(this.matchRetryTimer);
-      this.matchRetryTimer = null;
-    }
-    if (!this.pendingMatchWrites.length) return;
-    const pending = this.pendingMatchWrites;
-    this.pendingMatchWrites = [];
-    for (const item of pending) {
-      if (!this.deliverMatch(item.record, item.context)) this.pendingMatchWrites.push(item);
-    }
-    if (this.pendingMatchWrites.length) this.matchRetryAttempt++;
-    else this.matchRetryAttempt = 0;
-    if (reschedule) this.scheduleMatchRetry();
+    this.matchOps.flushPendingMatchWrites(reschedule);
   }
 
   /**
@@ -1075,124 +884,19 @@ export class Tracker implements BgHost, CsHost {
 
   /** 手动排除/恢复某个奥秘候选 */
   toggleSecret(cardId: string): void {
-    const nid = normalizeSecretId(cardId);
-    if (this.cs.secretManualExcluded.has(nid)) this.cs.secretManualExcluded.delete(nid);
-    else this.cs.secretManualExcluded.add(nid);
-    this.onChange();
+    this.secretOps.toggleSecret(cardId);
   }
 
   secretVM(): SecretVM | null {
-    if (this.cs.activeSecrets.size === 0) return null;
-    const klass = this.classOfPlayer(this.resolveOppPid());
-    const format = this.constructedFormat();
-    const pool = klass ? this.cardsDb.secretsOfClass(klass, format) : [];
-    const poolIds = pool.map((c) => c.id);
-    // 身份已知的奥秘（被偷走的我方奥秘）不参与候选推断：
-    // 其空排除集会让整池候选都显示"可能"，误导玩家。
-    const sets = [...this.cs.activeSecrets.entries()]
-      .filter(([eid]) => !this.cs.oppKnownSecrets.has(eid))
-      .map(([eid, elim]) => {
-        const creator = this.cs.secretCreators.get(eid);
-        if (!creator) return elim;
-        const allowed = secretIdsFromRelatedCards(this.cardsDb.relatedGroupsOf(creator).tokens);
-        const extra = secretSourceEliminations(poolIds, allowed);
-        if (!extra.length) return elim;
-        const merged = new Set(elim);
-        for (const id of extra) merged.add(id);
-        return merged;
-      });
-    // 全部活跃奥秘身份已知时无候选可猜，只展示已确认行
-    const candidates =
-      sets.length === 0
-        ? []
-        : pool.map((c) => {
-            const nid = normalizeSecretId(c.id);
-            const eliminatedEverywhere = sets.every((s) => s.has(nid));
-            const manual = this.cs.secretManualExcluded.has(nid);
-            const info = secretTriggerInfo(nid);
-            const vm: SecretCardVM = {
-              cardId: c.id,
-              name: c.name,
-              cost: c.cost,
-              possible: !manual && !eliminatedEverywhere,
-            };
-            if (info.triggers.length) vm.triggers = [...info.triggers];
-            if (info.manualOnly) vm.manualOnly = true;
-            if (info.conditional) vm.conditional = true;
-            if (manual) vm.manual = true;
-            return vm;
-          });
-    const known: { cardId: string; name: string; cost: number }[] = [];
-    for (const cardId of this.cs.oppKnownSecrets.values()) {
-      const card = this.cardsDb.get(cardId) ?? this.cardsDb.getByAlias(cardId);
-      known.push({
-        cardId,
-        name: card?.name ?? cardId,
-        cost: card?.cost ?? 0,
-      });
-    }
-    return {
-      count: this.cs.activeSecrets.size,
-      candidates,
-      ...(known.length > 0 ? { known } : {}),
-    };
+    return this.secretOps.secretVM();
   }
-  private constructedFormat(): CardPoolFormat {
+
+  constructedFormat(): CardPoolFormat {
     return this.csOps.constructedFormat();
   }
 
-  private sideGraveVM(map: Map<string, GraveEntry>): GraveCardVM[] {
-    return sideGraveVM(map, (id) => this.cardsDb.get(id));
-  }
-
-  /**
-   * 我方墓地机制池：仅 kind='died' 的随从，按 filter 筛选。
-   * 返回 CardData 列表（按费用/名排序；同 id 多死一次仍只出现一次）。
-   */
-  private mechanicPoolCards(filter: (card: CardData) => boolean): CardData[] {
-    return mechanicPoolCards(this.cs.myGrave, (id) => this.cardsDb.get(id), filter);
-  }
-
-  /** 复活池：我方已阵亡随从 */
-  private resurrectPool(): CardData[] {
-    return this.mechanicPoolCards(() => true);
-  }
-
-  /** 亡语池：我方已阵亡且带 DEATHRATTLE 的随从 */
-  private deathrattlePool(): CardData[] {
-    return this.mechanicPoolCards((c) => !!c.mechanics?.includes('DEATHRATTLE'));
-  }
-
-  /** 鱼人池：我方已阵亡且种族含 MURLOC 的随从 */
-  private murlocPool(): CardData[] {
-    return this.mechanicPoolCards((c) => !!c.races?.includes('MURLOC'));
-  }
-
-  private mechPool(): CardData[] {
-    return this.mechanicPoolCards(
-      (c) => !!c.races?.some((race) => race === 'MECHANICAL' || race === 'MECH'),
-    );
-  }
-
-  private tauntPool(): CardData[] {
-    return this.mechanicPoolCards((c) => !!c.mechanics?.includes('TAUNT'));
-  }
-
-  private poolByKind(kind: PoolKind): CardData[] {
-    if (kind === 'resurrect') return this.resurrectPool();
-    if (kind === 'deathrattle') return this.deathrattlePool();
-    if (kind === 'murloc') return this.murlocPool();
-    if (kind === 'mech') return this.mechPool();
-    return this.tauntPool();
-  }
-
-  /** 徽章：数量按死亡次数累加；names 取费用序前几张；cards 供墓地专用列表 */
-  private poolBadge(cards: CardData[], titleLimit = 5): GravePoolBadgeVM {
-    return poolBadgeOf(cards, this.cs.myGrave, titleLimit);
-  }
-
   graveVM(): GraveVM | null {
-    return graveVMFrom(this.cs.myGrave, this.cs.oppGrave, (id) => this.cardsDb.get(id));
+    return this.poolOps.graveVM();
   }
 
   /** 场上随从入场序（亡语触发顺序近似）；无随从时 null。
@@ -1234,584 +938,7 @@ export class Tracker implements BgHost, CsHost {
   }
 
   countersVM(): CountersVM | null {
-    const myFatigue = this.cs.fatigue.get(this.cs.myPlayerId) ?? 0;
-    const oppFatigue = this.cs.fatigue.get(this.resolveOppPid()) ?? 0;
-    const mySpellSchools = schoolsToList(this.cs.mySpellSchools);
-    const oppSpellSchools = schoolsToList(this.cs.oppSpellSchools);
-    let myBoardAtk = 0;
-    let oppBoardAtk = 0;
-    for (const [eid, m] of this.cs.minionsInPlay) {
-      const atk = this.cs.playAtk.get(eid)?.atk ?? 0;
-      if (m.controller === this.cs.myPlayerId) myBoardAtk += atk;
-      else oppBoardAtk += atk;
-    }
-    const oppPid = this.resolveOppPid();
-    const myCorpses = this.cs.corpses.get(this.cs.myPlayerId) ?? 0;
-    const oppCorpses = this.cs.corpses.get(oppPid) ?? 0;
-    const myCorpsesSpent = this.cs.corpsesSpent.get(this.cs.myPlayerId) ?? 0;
-    const oppCorpsesSpent = this.cs.corpsesSpent.get(oppPid) ?? 0;
-    const myExcavate = this.cs.excavateTier.get(this.cs.myPlayerId) ?? 0;
-    const oppExcavate = this.cs.excavateTier.get(oppPid) ?? 0;
-    const myMaxResources = this.cs.maxResources.get(this.cs.myPlayerId) ?? 0;
-    const oppMaxResources = this.cs.maxResources.get(oppPid) ?? 0;
-    const myOverloadOwed = this.cs.overloadOwed.get(this.cs.myPlayerId) ?? 0;
-    const oppOverloadOwed = this.cs.overloadOwed.get(oppPid) ?? 0;
-    const myOverloadLocked = this.cs.overloadLocked.get(this.cs.myPlayerId) ?? 0;
-    const oppOverloadLocked = this.cs.overloadLocked.get(oppPid) ?? 0;
-    const myHeroPower = this.cs.heroPowerUsed.get(this.cs.myPlayerId) ?? 0;
-    const oppHeroPower = this.cs.heroPowerUsed.get(oppPid) ?? 0;
-    const myTribes = uniqueMinionRaces(this.cs.myPlayed.keys(), (id) =>
-      this.cardsDb.getByAlias(id),
-    );
-    const oppTribes = uniqueMinionRaces(this.cs.oppPlayed.keys(), (id) =>
-      this.cardsDb.getByAlias(id),
-    );
-    const myCthunAtk = this.cs.cthunAtkBuff.get(this.cs.myPlayerId) ?? 0;
-    const myCthunHp = this.cs.cthunHpBuff.get(this.cs.myPlayerId) ?? 0;
-    const oppCthunAtk = this.cs.cthunAtkBuff.get(oppPid) ?? 0;
-    const oppCthunHp = this.cs.cthunHpBuff.get(oppPid) ?? 0;
-    const myJade = this.cs.jadeGolem.get(this.cs.myPlayerId) ?? 0;
-    const oppJade = this.cs.jadeGolem.get(oppPid) ?? 0;
-    const myGalakrond = this.cs.invokeCount.get(this.cs.myPlayerId) ?? 0;
-    const oppGalakrond = this.cs.invokeCount.get(oppPid) ?? 0;
-    const myCthunPieces = cthunPiecesCount(
-      this.cs.cthunEye.get(this.cs.myPlayerId) ?? 0,
-      this.cs.cthunBody.get(this.cs.myPlayerId) ?? 0,
-      this.cs.cthunMaw.get(this.cs.myPlayerId) ?? 0,
-      this.cs.cthunHeart.get(this.cs.myPlayerId) ?? 0,
-    );
-    const oppCthunPieces = cthunPiecesCount(
-      this.cs.cthunEye.get(oppPid) ?? 0,
-      this.cs.cthunBody.get(oppPid) ?? 0,
-      this.cs.cthunMaw.get(oppPid) ?? 0,
-      this.cs.cthunHeart.get(oppPid) ?? 0,
-    );
-    const myPogo = countPlayedAgainst(this.cs.myPlayed, POGO_COUNTER_CARDS);
-    const oppPogo = countPlayedAgainst(this.cs.oppPlayed, POGO_COUNTER_CARDS);
-    const myWatchPost = countPlayedAgainst(this.cs.myPlayed, WATCH_POST_CARDS);
-    const oppWatchPost = countPlayedAgainst(this.cs.oppPlayed, WATCH_POST_CARDS);
-    const myLibram = countPlayedAgainst(this.cs.myPlayed, LIBRAM_CARDS);
-    const oppLibram = countPlayedAgainst(this.cs.oppPlayed, LIBRAM_CARDS);
-    const myRelic = countPlayedAgainst(this.cs.myPlayed, RELIC_CARDS);
-    const oppRelic = countPlayedAgainst(this.cs.oppPlayed, RELIC_CARDS);
-    const myAbyssalCurse = this.abyssalCurseInHand(true);
-    const oppAbyssalCurse = this.abyssalCurseInHand(false);
-    const myImbue = this.cs.imbue.get(this.cs.myPlayerId) ?? 0;
-    const oppImbue = this.cs.imbue.get(oppPid) ?? 0;
-    const myStarship = this.cs.starshipDiscount.get(this.cs.myPlayerId) ?? 0;
-    const oppStarship = this.cs.starshipDiscount.get(oppPid) ?? 0;
-    const lookup = (id: string) => this.cardsDb.getByAlias(id);
-    const mySecrets = countPlayedWithMechanic(this.cs.myPlayed, 'SECRET', lookup);
-    const oppSecrets = countPlayedWithMechanic(this.cs.oppPlayed, 'SECRET', lookup);
-    const myHoly = countPlayedSpellSchool(this.cs.myPlayed, 'HOLY', lookup);
-    const oppHoly = countPlayedSpellSchool(this.cs.oppPlayed, 'HOLY', lookup);
-    const myStarshipPieces = countInPlayWithMechanic(
-      this.cs.minionsInPlay.values(),
-      this.cs.myPlayerId,
-      'STARSHIP',
-      lookup,
-    );
-    const oppStarshipPieces = countInPlayWithMechanic(
-      this.cs.minionsInPlay.values(),
-      oppPid,
-      'STARSHIP',
-      lookup,
-    );
-
-    // ---- 2026-09 扩充（对标 Firestone；见 specialCounters 表注释）----
-    const myKlass = this.classOfPlayer(this.cs.myPlayerId);
-    const oppKlass = this.classOfPlayer(oppPid);
-    const mySpellsPlayed = countPlayedWithType(this.cs.myPlayed, 'SPELL', lookup);
-    const oppSpellsPlayed = countPlayedWithType(this.cs.oppPlayed, 'SPELL', lookup);
-    const myCombo = countPlayedWithMechanic(this.cs.myPlayed, 'COMBO', lookup);
-    const oppCombo = countPlayedWithMechanic(this.cs.oppPlayed, 'COMBO', lookup);
-    const myOtherClass = countPlayedOtherClass(this.cs.myPlayed, myKlass, lookup);
-    const oppOtherClass = countPlayedOtherClass(this.cs.oppPlayed, oppKlass, lookup);
-    const myElementalStreak = elementalStreakDisplay(
-      this.cs.myElementalStreak,
-      this.cs.myElementalsThisTurn,
-    );
-    const oppElementalStreak = elementalStreakDisplay(
-      this.cs.oppElementalStreak,
-      this.cs.oppElementalsThisTurn,
-    );
-    const myTreantsDead = countDiedAgainst(this.cs.myGrave.values(), TREANT_TOKEN_IDS);
-    const oppTreantsDead = countDiedAgainst(this.cs.oppGrave.values(), TREANT_TOKEN_IDS);
-    const myVolatileSkeletons = countDiedAgainst(this.cs.myGrave.values(), VOLATILE_SKELETON_IDS);
-    const oppVolatileSkeletons = countDiedAgainst(this.cs.oppGrave.values(), VOLATILE_SKELETON_IDS);
-    const myElwynnBoars = countDiedAgainst(this.cs.myGrave.values(), ELWYNN_BOAR_IDS);
-    const oppElwynnBoars = countDiedAgainst(this.cs.oppGrave.values(), ELWYNN_BOAR_IDS);
-    const myChaoticTendrils = countPlayedAgainst(this.cs.myPlayed, CHAOTIC_TENDRIL_IDS);
-    const oppChaoticTendrils = countPlayedAgainst(this.cs.oppPlayed, CHAOTIC_TENDRIL_IDS);
-    const ceaseless = ceaselessEvents({
-      myPlayed: sumCounts(this.cs.myPlayed),
-      oppPlayed: sumCounts(this.cs.oppPlayed),
-      myDrawn: this.cs.myCardsDrawn,
-      oppDrawn: this.cs.oppCardsDrawn,
-      myDied: this.cs.myMinionsDied,
-      oppDied: this.cs.oppMinionsDied,
-    });
-    const myDragonsInHand = countHandWithRace(this.cs.myHand.values(), 'DRAGON', lookup);
-    const myOverloadGame = this.cs.overloadThisGame.get(this.cs.myPlayerId) ?? 0;
-    const oppOverloadGame = this.cs.overloadThisGame.get(oppPid) ?? 0;
-    const myLibramReduction = libramReductionTotal(this.cs.myPlayed, this.cs.myGrave.values());
-    const oppLibramReduction = libramReductionTotal(this.cs.oppPlayed, this.cs.oppGrave.values());
-    const empty =
-      myFatigue === 0 &&
-      oppFatigue === 0 &&
-      this.cs.myMinionsDied === 0 &&
-      this.cs.oppMinionsDied === 0 &&
-      this.cs.myMinionsDiedThisTurn === 0 &&
-      this.cs.oppMinionsDiedThisTurn === 0 &&
-      this.cs.myCardsDrawnThisTurn === 0 &&
-      this.cs.oppCardsDrawnThisTurn === 0 &&
-      mySpellSchools.length === 0 &&
-      oppSpellSchools.length === 0 &&
-      this.cs.myCardsDrawn === 0 &&
-      this.cs.oppCardsDrawn === 0 &&
-      myBoardAtk === 0 &&
-      oppBoardAtk === 0 &&
-      this.cs.myCardsPlayedThisTurn === 0 &&
-      this.cs.oppCardsPlayedThisTurn === 0 &&
-      myCorpses === 0 &&
-      oppCorpses === 0 &&
-      myCorpsesSpent === 0 &&
-      oppCorpsesSpent === 0 &&
-      myExcavate === 0 &&
-      oppExcavate === 0 &&
-      this.cs.myDragonsPlayed === 0 &&
-      this.cs.oppDragonsPlayed === 0 &&
-      this.cs.myClassPlayed === 0 &&
-      this.cs.oppClassPlayed === 0 &&
-      myMaxResources === 0 &&
-      oppMaxResources === 0 &&
-      myOverloadOwed === 0 &&
-      oppOverloadOwed === 0 &&
-      myOverloadLocked === 0 &&
-      oppOverloadLocked === 0 &&
-      this.cs.mySpellsThisTurn === 0 &&
-      this.cs.oppSpellsThisTurn === 0 &&
-      this.cs.mySpellsLastTurn === 0 &&
-      this.cs.oppSpellsLastTurn === 0 &&
-      this.cs.myElementalsThisTurn === 0 &&
-      this.cs.oppElementalsThisTurn === 0 &&
-      this.cs.myElementalsLastTurn === 0 &&
-      this.cs.oppElementalsLastTurn === 0 &&
-      myHeroPower === 0 &&
-      oppHeroPower === 0 &&
-      myTribes.length === 0 &&
-      oppTribes.length === 0 &&
-      myCthunAtk === 0 &&
-      myCthunHp === 0 &&
-      oppCthunAtk === 0 &&
-      oppCthunHp === 0 &&
-      myJade === 0 &&
-      oppJade === 0 &&
-      myGalakrond === 0 &&
-      oppGalakrond === 0 &&
-      myCthunPieces === 0 &&
-      oppCthunPieces === 0 &&
-      myPogo === 0 &&
-      oppPogo === 0 &&
-      myWatchPost === 0 &&
-      oppWatchPost === 0 &&
-      myLibram === 0 &&
-      oppLibram === 0 &&
-      myRelic === 0 &&
-      oppRelic === 0 &&
-      (myAbyssalCurse ?? 0) === 0 &&
-      (oppAbyssalCurse ?? 0) === 0 &&
-      myImbue === 0 &&
-      oppImbue === 0 &&
-      myStarship === 0 &&
-      oppStarship === 0 &&
-      mySecrets === 0 &&
-      oppSecrets === 0 &&
-      myHoly === 0 &&
-      oppHoly === 0 &&
-      myStarshipPieces === 0 &&
-      oppStarshipPieces === 0 &&
-      mySpellsPlayed === 0 &&
-      oppSpellsPlayed === 0 &&
-      myCombo === 0 &&
-      oppCombo === 0 &&
-      myOtherClass === 0 &&
-      oppOtherClass === 0 &&
-      this.cs.myShuffled === 0 &&
-      this.cs.oppShuffled === 0 &&
-      this.cs.myDiscovers === 0 &&
-      this.cs.myHeroAttacks === 0 &&
-      this.cs.oppHeroAttacks === 0 &&
-      myElementalStreak === 0 &&
-      oppElementalStreak === 0 &&
-      this.cs.myLocationsUsed === 0 &&
-      this.cs.oppLocationsUsed === 0 &&
-      this.cs.myDamageOnTurn === 0 &&
-      this.cs.oppDamageOnTurn === 0 &&
-      this.cs.myDragonsSummoned === 0 &&
-      this.cs.oppDragonsSummoned === 0 &&
-      this.cs.myPiratesSummoned === 0 &&
-      this.cs.oppPiratesSummoned === 0 &&
-      this.cs.myTreants === 0 &&
-      this.cs.oppTreants === 0 &&
-      myTreantsDead === 0 &&
-      oppTreantsDead === 0 &&
-      this.cs.myEarthenGolems === 0 &&
-      this.cs.oppEarthenGolems === 0 &&
-      myVolatileSkeletons === 0 &&
-      oppVolatileSkeletons === 0 &&
-      myElwynnBoars === 0 &&
-      oppElwynnBoars === 0 &&
-      myChaoticTendrils === 0 &&
-      oppChaoticTendrils === 0 &&
-      ceaseless === 0 &&
-      myDragonsInHand === 0 &&
-      this.cs.myNotInDeckPlayed === 0 &&
-      this.cs.oppNotInDeckPlayed === 0 &&
-      myOverloadGame === 0 &&
-      oppOverloadGame === 0 &&
-      this.cs.mySpellMana === 0 &&
-      this.cs.oppSpellMana === 0 &&
-      myLibramReduction === 0 &&
-      oppLibramReduction === 0;
-    if (!this.cs.game.inGame && empty) return null;
-    return {
-      myFatigue,
-      oppFatigue,
-      myMinionsDied: this.cs.myMinionsDied,
-      oppMinionsDied: this.cs.oppMinionsDied,
-      myMinionsDiedThisTurn: this.cs.myMinionsDiedThisTurn,
-      oppMinionsDiedThisTurn: this.cs.oppMinionsDiedThisTurn,
-      mySpellSchools,
-      oppSpellSchools,
-      myCardsDrawn: this.cs.myCardsDrawn,
-      oppCardsDrawn: this.cs.oppCardsDrawn,
-      myCardsDrawnThisTurn: this.cs.myCardsDrawnThisTurn,
-      oppCardsDrawnThisTurn: this.cs.oppCardsDrawnThisTurn,
-      myBoardAtk,
-      oppBoardAtk,
-      myCardsPlayedThisTurn: this.cs.myCardsPlayedThisTurn,
-      oppCardsPlayedThisTurn: this.cs.oppCardsPlayedThisTurn,
-      myCorpses,
-      oppCorpses,
-      myCorpsesSpent,
-      oppCorpsesSpent,
-      myExcavate,
-      oppExcavate,
-      myDragonsPlayed: this.cs.myDragonsPlayed,
-      oppDragonsPlayed: this.cs.oppDragonsPlayed,
-      myClassPlayed: this.cs.myClassPlayed,
-      oppClassPlayed: this.cs.oppClassPlayed,
-      myMaxResources,
-      oppMaxResources,
-      myOverloadOwed,
-      oppOverloadOwed,
-      myOverloadLocked,
-      oppOverloadLocked,
-      mySpellsThisTurn: this.cs.mySpellsThisTurn,
-      oppSpellsThisTurn: this.cs.oppSpellsThisTurn,
-      mySpellsLastTurn: this.cs.mySpellsLastTurn,
-      oppSpellsLastTurn: this.cs.oppSpellsLastTurn,
-      myElementalsThisTurn: this.cs.myElementalsThisTurn,
-      oppElementalsThisTurn: this.cs.oppElementalsThisTurn,
-      myElementalsLastTurn: this.cs.myElementalsLastTurn,
-      oppElementalsLastTurn: this.cs.oppElementalsLastTurn,
-      myHeroPower,
-      oppHeroPower,
-      myTribes,
-      oppTribes,
-      myOverloadSynergy: this.deckTouchesMechanic('OVERLOAD'),
-      oppOverloadSynergy: this.oppTouchesMechanic('OVERLOAD'),
-      myElementalsSynergy: this.deckTouchesRace('ELEMENTAL'),
-      oppElementalsSynergy: this.oppTouchesRace('ELEMENTAL'),
-      myDragonsSynergy: this.deckTouchesCounter(DRAGON_COUNTER_CARDS),
-      oppDragonsSynergy: this.oppTouchesCounter(DRAGON_COUNTER_CARDS),
-      myExcavateSynergy: this.deckTouchesCounter(EXCAVATE_COUNTER_CARDS),
-      oppExcavateSynergy: this.oppTouchesCounter(EXCAVATE_COUNTER_CARDS),
-      myCorpsesSynergy: this.deckTouchesCounter(CORPSE_COUNTER_CARDS),
-      oppCorpsesSynergy: this.oppTouchesCounter(CORPSE_COUNTER_CARDS),
-      mySchoolsSynergy: this.deckTouchesCounter(SCHOOL_COUNTER_CARDS),
-      oppSchoolsSynergy: this.oppTouchesCounter(SCHOOL_COUNTER_CARDS),
-      myCthunAtk,
-      myCthunHp,
-      oppCthunAtk,
-      oppCthunHp,
-      myJade,
-      oppJade,
-      myGalakrond,
-      oppGalakrond,
-      myCthunPieces,
-      oppCthunPieces,
-      myPogo,
-      oppPogo,
-      myWatchPost,
-      oppWatchPost,
-      myLibram,
-      oppLibram,
-      myRelic,
-      oppRelic,
-      myAbyssalCurse,
-      oppAbyssalCurse,
-      myCthunSynergy: this.deckTouchesCounter(CTHUN_COUNTER_CARDS),
-      oppCthunSynergy: this.oppTouchesCounter(CTHUN_COUNTER_CARDS),
-      myJadeSynergy:
-        this.deckTouchesCounter(JADE_COUNTER_CARDS) || this.deckTouchesMechanic('JADE_GOLEM'),
-      oppJadeSynergy:
-        this.oppTouchesCounter(JADE_COUNTER_CARDS) || this.oppTouchesMechanic('JADE_GOLEM'),
-      myGalakrondSynergy:
-        this.deckTouchesCounter(GALAKROND_COUNTER_CARDS) || this.deckTouchesMechanic('INVOKE'),
-      oppGalakrondSynergy:
-        this.oppTouchesCounter(GALAKROND_COUNTER_CARDS) || this.oppTouchesMechanic('INVOKE'),
-      myCthunShatteredSynergy: this.deckTouchesCounter(CTHUN_SHATTERED_COUNTER_CARDS),
-      oppCthunShatteredSynergy: this.oppTouchesCounter(CTHUN_SHATTERED_COUNTER_CARDS),
-      myPogoSynergy: this.deckTouchesCounter(POGO_COUNTER_CARDS),
-      oppPogoSynergy: this.oppTouchesCounter(POGO_COUNTER_CARDS),
-      myWatchPostSynergy: this.deckTouchesCounter(WATCH_POST_COUNTER_CARDS),
-      oppWatchPostSynergy: this.oppTouchesCounter(WATCH_POST_COUNTER_CARDS),
-      myLibramSynergy:
-        this.deckTouchesCounter(LIBRAM_COUNTER_CARDS) || this.deckTouchesMechanic('LIBRAM'),
-      oppLibramSynergy:
-        this.oppTouchesCounter(LIBRAM_COUNTER_CARDS) || this.oppTouchesMechanic('LIBRAM'),
-      myRelicSynergy: this.deckTouchesCounter(RELIC_COUNTER_CARDS),
-      oppRelicSynergy: this.oppTouchesCounter(RELIC_COUNTER_CARDS),
-      myAbyssalSynergy: this.deckTouchesCounter(ABYSSAL_COUNTER_CARDS),
-      oppAbyssalSynergy: this.oppTouchesCounter(ABYSSAL_COUNTER_CARDS),
-      myImbue,
-      oppImbue,
-      myStarship,
-      oppStarship,
-      mySecrets,
-      oppSecrets,
-      myHoly,
-      oppHoly,
-      myStarshipPieces,
-      oppStarshipPieces,
-      myImbueSynergy: this.deckTouchesMechanic('IMBUE'),
-      oppImbueSynergy: this.oppTouchesMechanic('IMBUE'),
-      myStarshipSynergy: this.deckTouchesMechanic('STARSHIP'),
-      oppStarshipSynergy: this.oppTouchesMechanic('STARSHIP'),
-      mySecretsSynergy: this.deckTouchesMechanic('SECRET'),
-      oppSecretsSynergy: this.oppTouchesMechanic('SECRET'),
-      myHolySynergy: this.deckTouchesSpellSchool('HOLY'),
-      oppHolySynergy: this.oppTouchesSpellSchool('HOLY'),
-      mySpellsPlayed: mySpellsPlayed,
-      oppSpellsPlayed: oppSpellsPlayed,
-      mySpellsPlayedSynergy: this.deckTouchesCounter(SPELLS_PLAYED_COUNTER_CARDS),
-      oppSpellsPlayedSynergy: this.oppTouchesCounter(SPELLS_PLAYED_COUNTER_CARDS),
-      myCombo: myCombo,
-      oppCombo: oppCombo,
-      myComboSynergy: this.deckTouchesCounter(COMBO_COUNTER_CARDS),
-      oppComboSynergy: this.oppTouchesCounter(COMBO_COUNTER_CARDS),
-      myOtherClass: myOtherClass,
-      oppOtherClass: oppOtherClass,
-      myOtherClassSynergy: this.deckTouchesCounter(OTHER_CLASS_COUNTER_CARDS),
-      oppOtherClassSynergy: this.oppTouchesCounter(OTHER_CLASS_COUNTER_CARDS),
-      myShuffled: this.cs.myShuffled,
-      oppShuffled: this.cs.oppShuffled,
-      myShuffledSynergy: this.deckTouchesCounter(SHUFFLED_COUNTER_CARDS),
-      oppShuffledSynergy: this.oppTouchesCounter(SHUFFLED_COUNTER_CARDS),
-      myHeroAttacks: this.cs.myHeroAttacks,
-      oppHeroAttacks: this.cs.oppHeroAttacks,
-      myHeroAttacksSynergy: this.deckTouchesCounter(HERO_ATTACK_COUNTER_CARDS),
-      oppHeroAttacksSynergy: this.oppTouchesCounter(HERO_ATTACK_COUNTER_CARDS),
-      myElementalStreak: myElementalStreak,
-      oppElementalStreak: oppElementalStreak,
-      myElementalStreakSynergy: this.deckTouchesCounter(ELEMENTAL_STREAK_COUNTER_CARDS),
-      oppElementalStreakSynergy: this.oppTouchesCounter(ELEMENTAL_STREAK_COUNTER_CARDS),
-      myLocationsUsed: this.cs.myLocationsUsed,
-      oppLocationsUsed: this.cs.oppLocationsUsed,
-      myLocationsUsedSynergy: this.deckTouchesCounter(LOCATIONS_USED_COUNTER_CARDS),
-      oppLocationsUsedSynergy: this.oppTouchesCounter(LOCATIONS_USED_COUNTER_CARDS),
-      myDamageOnTurn: this.cs.myDamageOnTurn,
-      oppDamageOnTurn: this.cs.oppDamageOnTurn,
-      myDamageOnTurnSynergy: this.deckTouchesCounter(DAMAGE_ON_TURN_COUNTER_CARDS),
-      oppDamageOnTurnSynergy: this.oppTouchesCounter(DAMAGE_ON_TURN_COUNTER_CARDS),
-      myDragonsSummoned: this.cs.myDragonsSummoned,
-      oppDragonsSummoned: this.cs.oppDragonsSummoned,
-      myDragonsSummonedSynergy: this.deckTouchesCounter(DRAGONS_SUMMONED_COUNTER_CARDS),
-      oppDragonsSummonedSynergy: this.oppTouchesCounter(DRAGONS_SUMMONED_COUNTER_CARDS),
-      myPiratesSummoned: this.cs.myPiratesSummoned,
-      oppPiratesSummoned: this.cs.oppPiratesSummoned,
-      myPiratesSummonedSynergy: this.deckTouchesCounter(PIRATES_SUMMONED_COUNTER_CARDS),
-      oppPiratesSummonedSynergy: this.oppTouchesCounter(PIRATES_SUMMONED_COUNTER_CARDS),
-      myTreants: this.cs.myTreants,
-      oppTreants: this.cs.oppTreants,
-      myTreantsSynergy: this.deckTouchesCounter(TREANT_COUNTER_CARDS),
-      oppTreantsSynergy: this.oppTouchesCounter(TREANT_COUNTER_CARDS),
-      myTreantsDead: myTreantsDead,
-      oppTreantsDead: oppTreantsDead,
-      myTreantsDeadSynergy: this.deckTouchesCounter(TREANT_DEAD_COUNTER_CARDS),
-      oppTreantsDeadSynergy: this.oppTouchesCounter(TREANT_DEAD_COUNTER_CARDS),
-      myEarthenGolems: this.cs.myEarthenGolems,
-      oppEarthenGolems: this.cs.oppEarthenGolems,
-      myEarthenGolemsSynergy: this.deckTouchesCounter(EARTHEN_GOLEM_COUNTER_CARDS),
-      oppEarthenGolemsSynergy: this.oppTouchesCounter(EARTHEN_GOLEM_COUNTER_CARDS),
-      myVolatileSkeletons: myVolatileSkeletons,
-      oppVolatileSkeletons: oppVolatileSkeletons,
-      myVolatileSkeletonsSynergy: this.deckTouchesCounter(VOLATILE_SKELETON_COUNTER_CARDS),
-      oppVolatileSkeletonsSynergy: this.oppTouchesCounter(VOLATILE_SKELETON_COUNTER_CARDS),
-      myElwynnBoars: myElwynnBoars,
-      oppElwynnBoars: oppElwynnBoars,
-      myElwynnBoarsSynergy: this.deckTouchesCounter(ELWYNN_BOAR_IDS),
-      oppElwynnBoarsSynergy: this.oppTouchesCounter(ELWYNN_BOAR_IDS),
-      myChaoticTendrils: myChaoticTendrils,
-      oppChaoticTendrils: oppChaoticTendrils,
-      myChaoticTendrilsSynergy: this.deckTouchesCounter(CHAOTIC_TENDRIL_COUNTER_CARDS),
-      oppChaoticTendrilsSynergy: this.oppTouchesCounter(CHAOTIC_TENDRIL_COUNTER_CARDS),
-      myNotInDeck: this.cs.myNotInDeckPlayed,
-      oppNotInDeck: this.cs.oppNotInDeckPlayed,
-      myNotInDeckSynergy: this.deckTouchesCounter(NOT_IN_DECK_COUNTER_CARDS),
-      oppNotInDeckSynergy: this.oppTouchesCounter(NOT_IN_DECK_COUNTER_CARDS),
-      myOverloadGame: myOverloadGame,
-      oppOverloadGame: oppOverloadGame,
-      myOverloadGameSynergy: this.deckTouchesCounter(OVERLOAD_GAME_COUNTER_CARDS),
-      oppOverloadGameSynergy: this.oppTouchesCounter(OVERLOAD_GAME_COUNTER_CARDS),
-      mySpellMana: this.cs.mySpellMana,
-      oppSpellMana: this.cs.oppSpellMana,
-      mySpellManaSynergy: this.deckTouchesCounter(SPELL_MANA_COUNTER_CARDS),
-      oppSpellManaSynergy: this.oppTouchesCounter(SPELL_MANA_COUNTER_CARDS),
-      myLibramReduction: myLibramReduction,
-      oppLibramReduction: oppLibramReduction,
-      myLibramReductionSynergy: this.deckTouchesCounter(LIBRAM_REDUCTION_COUNTER_CARDS),
-      oppLibramReductionSynergy: this.oppTouchesCounter(LIBRAM_REDUCTION_COUNTER_CARDS),
-      myDiscovers: this.cs.myDiscovers,
-      myDiscoversSynergy: this.deckTouchesCounter(DISCOVER_COUNTER_CARDS),
-      myDragonsInHand,
-      myDragonsInHandSynergy: this.deckTouchesCounter(DRAGONS_IN_HAND_COUNTER_CARDS),
-      ceaseless,
-      ceaselessSynergy:
-        this.deckTouchesCounter(CEASELESS_COUNTER_CARDS) ||
-        this.oppTouchesCounter(CEASELESS_COUNTER_CARDS),
-    };
-  }
-
-  /**
-   * 该侧手牌深渊诅咒回合开始伤害合计。
-   * 缺 TAG_SCRIPT_DATA_NUM_1 时整侧降级为 undefined（不默认 1，避免合计失真）。
-   */
-  private abyssalCurseInHand(mine: boolean): number | undefined {
-    let total = 0;
-    let any = false;
-    let missing = false;
-    const add = (eid: number, cardId: string | undefined): void => {
-      if (!cardId || !idsTouchCounter([cardId], ABYSSAL_CURSE_TOKENS)) return;
-      any = true;
-      const n = this.cs.scriptDataNum1.get(eid);
-      if (n == null) missing = true;
-      else total += n;
-    };
-    if (mine) {
-      for (const [eid, cardId] of this.cs.myHand) add(eid, cardId);
-    } else {
-      for (const [eid, h] of this.cs.oppHand) add(eid, h.cardId);
-    }
-    if (!any) return 0;
-    if (missing) return undefined;
-    return total;
-  }
-
-  private deckTouchesCounter(table: ReadonlySet<string>): boolean {
-    const ids: string[] = [];
-    const push = (dbf: number): void => {
-      const id = this.cardsDb.getByDbf(dbf)?.id;
-      if (id) ids.push(id);
-    };
-    for (const e of this.entries.values()) push(e.dbfId);
-    for (const cardMap of this.sideboards.values()) {
-      for (const dbf of cardMap.keys()) push(dbf);
-    }
-    return idsTouchCounter(ids, table);
-  }
-
-  private oppTouchesCounter(table: ReadonlySet<string>): boolean {
-    if (idsTouchCounter(this.cs.oppPlayed.keys(), table)) return true;
-    if (!this.cs.oppDeckImported) return false;
-    const ids: string[] = [];
-    for (const e of this.cs.oppEntries.values()) {
-      const id = this.cardsDb.getByDbf(e.dbfId)?.id;
-      if (id) ids.push(id);
-    }
-    return idsTouchCounter(ids, table);
-  }
-
-  private eachDeckCard(
-    fn: (card: {
-      mechanics?: string[];
-      races?: string[];
-      type?: string;
-      spellSchool?: string;
-    }) => boolean,
-  ): boolean {
-    const visit = (dbf: number): boolean => {
-      const card = this.cardsDb.getByDbf(dbf);
-      return !!card && fn(card);
-    };
-    for (const e of this.entries.values()) {
-      if (visit(e.dbfId)) return true;
-    }
-    for (const cardMap of this.sideboards.values()) {
-      for (const dbf of cardMap.keys()) {
-        if (visit(dbf)) return true;
-      }
-    }
-    return false;
-  }
-
-  private deckTouchesMechanic(mechanic: string): boolean {
-    return this.eachDeckCard((c) => cardHasMechanic(c, mechanic));
-  }
-
-  private deckTouchesRace(race: string): boolean {
-    const want = race.toUpperCase();
-    return this.eachDeckCard((c) => !!c.races?.some((r) => r.toUpperCase() === want));
-  }
-
-  private deckTouchesSpellSchool(school: string): boolean {
-    const want = school.toUpperCase();
-    return this.eachDeckCard(
-      (c) =>
-        (c.type ?? '').toUpperCase() === 'SPELL' && (c.spellSchool ?? '').toUpperCase() === want,
-    );
-  }
-
-  private oppTouchesMechanic(mechanic: string): boolean {
-    for (const id of this.cs.oppPlayed.keys()) {
-      if (cardHasMechanic(this.cardsDb.get(id), mechanic)) return true;
-    }
-    if (!this.cs.oppDeckImported) return false;
-    for (const e of this.cs.oppEntries.values()) {
-      if (cardHasMechanic(this.cardsDb.getByDbf(e.dbfId), mechanic)) return true;
-    }
-    return false;
-  }
-
-  private oppTouchesSpellSchool(school: string): boolean {
-    const want = school.toUpperCase();
-    const hit = (card: { type?: string; spellSchool?: string } | undefined): boolean =>
-      (card?.type ?? '').toUpperCase() === 'SPELL' &&
-      (card?.spellSchool ?? '').toUpperCase() === want;
-    for (const id of this.cs.oppPlayed.keys()) {
-      if (hit(this.cardsDb.get(id))) return true;
-    }
-    if (!this.cs.oppDeckImported) return false;
-    for (const e of this.cs.oppEntries.values()) {
-      if (hit(this.cardsDb.getByDbf(e.dbfId))) return true;
-    }
-    return false;
-  }
-
-  private oppTouchesRace(race: string): boolean {
-    const want = race.toUpperCase();
-    const has = (card: { races?: string[] } | undefined): boolean =>
-      !!card?.races?.some((r) => r.toUpperCase() === want);
-    for (const id of this.cs.oppPlayed.keys()) {
-      if (has(this.cardsDb.get(id))) return true;
-    }
-    if (!this.cs.oppDeckImported) return false;
-    for (const e of this.cs.oppEntries.values()) {
-      if (has(this.cardsDb.getByDbf(e.dbfId))) return true;
-    }
-    return false;
+    return this.countersOps.countersVM();
   }
 
   bgVM(): BgVM | null {
@@ -1887,13 +1014,13 @@ export class Tracker implements BgHost, CsHost {
       lookup: (id) => this.cardsDb.get(id),
     });
   }
-  private dbfOf(cardId: string): number | null {
+  dbfOf(cardId: string): number | null {
     return this.csOps.dbfOf(cardId);
   }
-  private oppDbfOf(cardId: string): number | null {
+  oppDbfOf(cardId: string): number | null {
     return this.csOps.oppDbfOf(cardId);
   }
-  private oppDecRemaining(cardId: string): void {
+  oppDecRemaining(cardId: string): void {
     this.csOps.oppDecRemaining(cardId);
   }
   private decRemaining(cardId: string): void {
@@ -1901,175 +1028,19 @@ export class Tracker implements BgHost, CsHost {
   }
 
   private applyActiveDeck(): void {
-    const auto = this.autoCandidate();
-    let code: string | null = null;
-    let name = '';
-    let source: 'auto' | 'manual' | 'none' = 'none';
-    if (this.manualCode && (!auto || auto.seq <= this.manualBaselineSeq)) {
-      code = this.manualCode;
-      source = 'manual';
-    } else if (auto) {
-      code = auto.code;
-      name = auto.name;
-      source = 'auto';
-    }
-    this.activeCode = code;
-    this.activeName = name;
-    this.activeSource = source;
-    this.entries.clear();
-    this.dbfByCardId.clear();
-    this.sideboards.clear();
-    if (!code) {
-      this.activeQualityKey = '';
-      return;
-    }
-    this.activeQualityKey =
-      source === 'auto' && auto?.deckId ? `id:${auto.deckId}` : `code:${code}`;
-    try {
-      const def = decodeDeckstring(code);
-      for (const [dbf, count] of def.cards) {
-        const cur = this.entries.get(dbf);
-        if (cur) ((cur.initial += count), (cur.remaining += count));
-        else this.entries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
-      }
-      // 备牌区（乐队经理 ETC 的乐队、千变机甲的模块）按 owner 分组
-      for (const sb of def.sideboards) {
-        const m = this.sideboards.get(sb.owner) ?? new Map<number, number>();
-        m.set(sb.card, (m.get(sb.card) ?? 0) + sb.count);
-        this.sideboards.set(sb.owner, m);
-      }
-      // 套用已学习到的品质档案（金色/钻石/异画）
-      const stored = this.quality.get(this.activeQualityKey);
-      if (stored) {
-        for (const [dbfStr, premium] of Object.entries(stored)) {
-          const e = this.entries.get(Number(dbfStr));
-          if (e) e.premium = premium;
-        }
-      }
-      // 对局中导入（用户主动纠错）：不得把 remaining 重置回满编，
-      // 按本局已发生的打出/磨牌/已知抽牌重算
-      if (this.cs.game.inGame || this.cs.game.result) this.recomputeRemainingFromHistory();
-    } catch {
-      this.activeCode = null;
-      this.activeSource = 'none';
-      this.activeQualityKey = '';
-      this.entries.clear();
-      this.dbfByCardId.clear();
-      this.sideboards.clear();
-    }
+    this.deckOps.applyActiveDeck();
   }
 
-  /**
-   * 乱斗的卡组绑定守卫：GT_TAVERNBRAWL 常见随机/预设卡组，排队时不打印卡组块。
-   * 若本局没有比 usedQueueSeq（上一局 gameOver 时消费掉的 seq）更新的排队/编辑事件，
-   * 说明 activeDeck 是上一局残留的 lastQueued —— 解绑为"乱斗未知卡组"（deckVM 显示空）。
-   * 不清 decks.lastQueued 本身：换会话追赶重放等场景的语义保持不变。
-   */
   private dropStaleBrawlDeck(): void {
-    if (this.activeSource !== 'auto') return;
-    const auto = this.autoCandidate();
-    if (!auto || auto.seq > this.usedQueueSeq) return;
-    this.activeCode = null;
-    this.activeName = '';
-    this.activeSource = 'none';
-    this.activeQualityKey = '';
-    this.entries.clear();
-    this.dbfByCardId.clear();
-    this.sideboards.clear();
+    this.deckOps.dropStaleBrawlDeck();
   }
 
-  /**
-   * 对局中重建 entries 后按历史近似重算 remaining：
-   * - 我方已打出（myPlayed；非卡组牌命不中条目，自然跳过）
-   * - 从牌库被磨掉的牌（myGrave kind=milled）
-   * - 从手牌被弃掉的牌（myGrave kind=discarded；此前从牌库抽出，须一并扣。
-   *   获得牌同名弃置会带来轻微高估，可接受）
-   * - 当前手牌中来自本人牌库的已知牌（myHand 且非"获得"）
-   * died 不单独扣：随从打出后阵亡已由 myPlayed 覆盖，再扣即双扣。
-   * 隐藏离库挂账（pendingDeckExit）身份未知，等 reveal 到达时走正常扣减；
-   * 剩余误差由实时 counts 的未知牌行吸收。
-   */
-  private recomputeRemainingFromHistory(): void {
-    const dec = (cardId: string, n: number) => {
-      const dbf = this.dbfOf(cardId);
-      if (dbf == null) return;
-      const e = this.entries.get(dbf)!;
-      e.remaining = Math.max(0, e.remaining - n);
-    };
-    const debitedOrigins = [...this.cs.myDeckDebited]
-      .map((eid) => this.cs.myDeckOrigin.get(eid))
-      .filter((id): id is string => !!id);
-    if (debitedOrigins.length) {
-      for (const cardId of debitedOrigins) dec(cardId, 1);
-      return;
-    }
-    // 兼容未观察到实体级 DECK 事件的旧/不完整追赶日志。
-    for (const [cardId, n] of this.cs.myPlayed) dec(cardId, n);
-    for (const g of this.cs.myGrave.values()) {
-      if (g.kind === 'milled' || g.kind === 'discarded') dec(g.cardId, g.count);
-    }
-    for (const [eid, cardId] of this.cs.myHand) {
-      if (!cardId) continue;
-      const gained = this.cs.myHandGained.get(eid);
-      if (gained) {
-        // 发现/偷取等真获得牌不占卡组条目；但"抽牌时无卡组可比对"被误标 foreign、
-        // 现在能命中新卡组条目的，重新归属为卡组牌（导入正是用户在纠错）
-        if (!gained.foreign || this.dbfOf(cardId) == null) continue;
-        this.cs.myHandGained.delete(eid);
-      }
-      dec(cardId, 1);
-    }
-  }
-
-  /** 把已打牌 Map 转成战绩条目（name 在记录时刻从卡库补齐） */
   private playedList(map: Map<string, number>): { cardId: string; name: string; count: number }[] {
-    const list = [...map.entries()].map(([cardId, count]) => {
-      const card = this.cardsDb.get(cardId);
-      return {
-        cardId,
-        name: card?.name ?? cardId,
-        count,
-      };
-    });
-    // count 降序，同 count 按费用再按名
-    list.sort((a, b) => {
-      if (b.count !== a.count) return b.count - a.count;
-      const ca = this.cardsDb.get(a.cardId)?.cost ?? 0;
-      const cb = this.cardsDb.get(b.cardId)?.cost ?? 0;
-      return ca - cb || compareCardName(a.name, b.name);
-    });
-    return list;
+    return this.matchOps.playedList(map);
   }
 
   private logTimestamp(logTime?: string): number | undefined {
-    const time = /^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?$/.exec(logTime ?? '');
-    if (!time) return undefined;
-    // 实时会话可持续跨日，初始化时的 Power.log mtime 会逐渐过期；实时行必须锚到当前墙钟。
-    // catchup 才使用读取时的文件 mtime，以保证重启后同一日志仍得到稳定日期。
-    let anchor = this.catchup ? this.logSessionAnchorTs : Date.now();
-    if (!anchor && this.logSessionKey) {
-      const date = /(20\d{2})[_-](\d{2})[_-](\d{2})/.exec(
-        path.basename(path.normalize(this.logSessionKey)),
-      );
-      if (date) {
-        anchor = new Date(Number(date[1]), Number(date[2]) - 1, Number(date[3]), 12).getTime();
-      }
-    }
-    if (!anchor) return undefined;
-    const base = new Date(anchor);
-    const millis = Number(`0.${time[4] ?? '0'}`) * 1000;
-    let candidate = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate(),
-      Number(time[1]),
-      Number(time[2]),
-      Number(time[3]),
-      Math.floor(millis),
-    ).getTime();
-    // 文件最后写入刚过午夜时，前一晚 23:xx 的 CREATE_GAME 应归到前一天。
-    if (candidate > anchor + 6 * 60 * 60 * 1000) candidate -= 24 * 60 * 60 * 1000;
-    return candidate;
+    return this.matchOps.logTimestamp(logTime);
   }
 
   private buildMatchRecord(
@@ -2078,53 +1049,7 @@ export class Tracker implements BgHost, CsHost {
     recordedAt?: number,
     durationOverrideSec?: number,
   ): MatchRecord {
-    const now = Date.now();
-    const rec: MatchRecord = {
-      ts: recordedAt ?? now,
-      ...(this.cs.matchSourceKey ? { sourceKey: this.cs.matchSourceKey } : {}),
-      gameType: this.cs.meta.gameType,
-      formatType: this.cs.meta.formatType,
-      scenarioId: this.cs.meta.scenarioId,
-      myClass: this.classOfPlayer(this.cs.myPlayerId),
-      oppClass: this.classOfPlayer(this.resolveOppPid()),
-      myName: this.cs.myName,
-      oppName: this.cs.oppName,
-      result,
-      turns,
-      deckName: this.activeName || undefined,
-      deckCode: this.activeCode ?? undefined,
-      durationSec:
-        durationOverrideSec ??
-        (this.gameStartWall ? Math.round((now - this.gameStartWall) / 1000) : 0),
-      myPlayed: this.playedList(this.cs.myPlayed),
-      oppPlayed: this.playedList(this.cs.oppPlayed),
-      ...(!this.bg.bgMode ? { timeline: this.cs.playTimeline.map((play) => ({ ...play })) } : {}),
-      ...(this.cs.openingCoinPlay ? { coinPlay: this.cs.openingCoinPlay } : {}),
-    };
-
-    // 战棋：从 heroesBg 取我方英雄的名次与 cardId
-    if (this.bg.bgMode) {
-      // 战棋 TURN 每个"商店+战斗"循环推进 2：战绩记商店回合数（除 2 向上取整），
-      // 与玩家感知的"第 N 回合"一致
-      rec.turns = Math.ceil(turns / 2);
-      const myHero = [...this.bg.heroesBg.values()].find((h) => h.playerId === this.cs.myPlayerId);
-      if (myHero?.heroCardId) {
-        rec.bgHeroCardId = myHero.heroCardId;
-        rec.bgHeroName = this.cardsDb.get(myHero.heroCardId)?.name ?? myHero.heroCardId;
-      }
-      if (myHero?.place != null) {
-        rec.bgPlace = myHero.place;
-        // 战棋以前四为胜，沿用现有胜率统计口径（WON/LOST 对 8 人局语义弱）
-        rec.result = myHero.place <= 4 ? 'WON' : 'LOST';
-      }
-      const snap = snapshotBgBoardExport(this.bgOps.bgVM() ?? { heroes: [] });
-      if (snap && (snap.mine.length || snap.opp.length)) {
-        const { v: _v, ...combat } = snap;
-        rec.bgLastCombat = combat;
-      }
-    }
-
-    return rec;
+    return this.matchOps.buildMatchRecord(result, turns, recordedAt, durationOverrideSec);
   }
 
   /**
@@ -2171,806 +1096,21 @@ export class Tracker implements BgHost, CsHost {
   }
 
   deckVM(): DeckVM | null {
-    const hasLiveHand =
-      this.cs.game.inGame && (this.cs.myHand.size > 0 || this.cs.mySecretCards.size > 0);
-    if (this.activeSource === 'none' && this.entries.size === 0 && !hasLiveHand) return null;
-    const cards: CardVM[] = [];
-    for (const e of this.entries.values()) {
-      const card = this.cardsDb.getByDbf(e.dbfId);
-      cards.push({
-        cardId: card?.id ?? '',
-        dbfId: e.dbfId,
-        name: card?.name ?? `#${e.dbfId}`,
-        cost: card?.cost ?? 0,
-        rarity: card?.rarity,
-        initial: e.initial,
-        remaining: e.remaining,
-        premium: e.premium,
-      });
-    }
-    cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-
-    const createdCards: CreatedCardVM[] = [];
-    for (const [cardId, count] of this.cs.created) {
-      // '?'（隐藏洗入）并入下方 unknownCount 统一展示
-      if (count <= 0 || cardId === '?') continue;
-      const card = this.cardsDb.get(cardId);
-      createdCards.push({
-        cardId,
-        name: card?.name ?? cardId,
-        cost: card?.cost ?? 0,
-        count,
-      });
-    }
-    createdCards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-
-    const sideboards = [...this.sideboards.entries()].map(([ownerDbf, cardMap]) => {
-      const owner = this.cardsDb.getByDbf(ownerDbf);
-      const sbCards: CardVM[] = [...cardMap.entries()].map(([dbf, count]) => {
-        const card = this.cardsDb.getByDbf(dbf);
-        return {
-          cardId: card?.id ?? '',
-          dbfId: dbf,
-          name: card?.name ?? `#${dbf}`,
-          cost: card?.cost ?? 0,
-          rarity: card?.rarity,
-          initial: count,
-          remaining: count,
-        };
-      });
-      sbCards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-      return {
-        ownerDbfId: ownerDbf,
-        ownerCardId: owner?.id ?? '',
-        ownerName: owner?.name ?? `#${ownerDbf}`,
-        cards: sbCards,
-      };
-    });
-
-    const sumRemaining =
-      cards.reduce((s, c) => s + c.remaining, 0) + createdCards.reduce((s, c) => s + c.count, 0);
-
-    // 死亡骑士符文槽：各卡 runeCost 分量最大值（炉石规则；备牌区一并计入，
-    // 与 deckAnalysis 口径一致）。非 DK / 无符文卡时不设字段。
-    let runes: DeckVM['runes'];
-    {
-      let blood = 0;
-      let frost = 0;
-      let unholy = 0;
-      const acc = (rc?: { blood?: number; frost?: number; unholy?: number }) => {
-        if (!rc) return;
-        blood = Math.max(blood, Number(rc.blood ?? 0) || 0);
-        frost = Math.max(frost, Number(rc.frost ?? 0) || 0);
-        unholy = Math.max(unholy, Number(rc.unholy ?? 0) || 0);
-      };
-      for (const e of this.entries.values()) acc(this.cardsDb.getByDbf(e.dbfId)?.runeCost);
-      for (const cardMap of this.sideboards.values()) {
-        for (const dbf of cardMap.keys()) acc(this.cardsDb.getByDbf(dbf)?.runeCost);
-      }
-      if (blood || frost || unholy) runes = { blood, frost, unholy };
-    }
-
-    this.noteOpeningCoinPlay();
-
-    // 仅调度期物化：对局中且 turn≤1（含换牌过程与 TURN=1 起手揭示）
-    let mulliganHand: DeckVM['mulliganHand'];
-    if (this.cs.game.inGame && this.cs.game.turn <= 1 && this.cs.myHand.size > 0) {
-      const list: { cardId: string; name: string; cost: number }[] = [];
-      for (const cardId of this.cs.myHand.values()) {
-        if (!cardId) continue;
-        const card = this.cardsDb.get(cardId);
-        list.push({ cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0 });
-      }
-      list.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-      if (list.length) mulliganHand = list;
-    }
-
-    let currentHand: DeckVM['hand'];
-    if (this.cs.game.inGame && this.cs.game.turn > 1 && this.cs.myHand.size > 0) {
-      const list: OwnHandCardVM[] = [];
-      for (const [eid, cardId] of this.cs.myHand) {
-        if (!cardId) continue;
-        const card = this.cardsDb.get(cardId);
-        const pos = this.cs.entityPos.get(eid);
-        const baseCost = card?.cost;
-        const cost = this.cs.entityCost.get(eid) ?? baseCost ?? 0;
-        const item: OwnHandCardVM = {
-          cardId,
-          name: card?.name ?? cardId,
-          cost,
-          ...(pos != null ? { pos } : {}),
-        };
-        // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、在手回合、锻造
-        if (baseCost != null && baseCost !== cost) item.baseCost = baseCost;
-        if (this.cs.myHandGained.has(eid)) item.gained = true;
-        const creator = this.cs.myHandCreator.get(eid);
-        if (creator) {
-          item.creatorCardId = creator;
-          const creatorName = this.cardsDb.getByAlias(creator)?.name;
-          if (creatorName) item.creatorName = creatorName;
-        }
-        const enter = this.cs.myHandEnterTurn.get(eid);
-        const inferredTurns =
-          enter && !enter.fromMulligan && this.cs.game.turn > 0 && enter.turn > 0
-            ? Math.max(0, this.cs.game.turn - enter.turn)
-            : 0;
-        const turns = this.cs.turnsInHand.get(eid) ?? inferredTurns;
-        if (turns > 0) item.turnsInHand = turns;
-        if (this.cs.forgedEntities.has(eid)) item.forged = true;
-        list.push(item);
-      }
-      list.sort(
-        (a, b) =>
-          (a.pos ?? 99) - (b.pos ?? 99) || a.cost - b.cost || compareCardName(a.name, b.name),
-      );
-      if (list.length) currentHand = list;
-    }
-
-    let mySecrets: DeckVM['secrets'];
-    if (this.cs.mySecretCards.size > 0) {
-      mySecrets = [];
-      for (const cardId of this.cs.mySecretCards.values()) {
-        const card = this.cardsDb.get(cardId);
-        mySecrets.push({ cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0 });
-      }
-    }
-
-    let heroDbf: number | undefined;
-    if (this.activeCode) {
-      try {
-        heroDbf = decodeDeckstring(this.activeCode).heroes[0];
-      } catch {
-        heroDbf = undefined;
-      }
-    }
-
-    return {
-      name: this.activeName,
-      source: this.activeSource,
-      code: this.activeCode ?? undefined,
-      ...(heroDbf ? { heroDbf } : {}),
-      totalRemaining:
-        this.cs.game.inGame || this.cs.game.result ? this.cs.counts.myDeck : sumRemaining,
-      handSize: this.cs.counts.myHand,
-      cards,
-      createdCards,
-      unknownCount: this.unknownInDeckCount(),
-      sideboards,
-      ...(mulliganHand ? { mulliganHand } : {}),
-      ...(currentHand ? { hand: currentHand } : {}),
-      ...(mySecrets?.length ? { secrets: mySecrets } : {}),
-      ...(runes ? { runes } : {}),
-      // 乱斗异形计数（P3-26）：本局抽牌概率模型失真，渲染层应隐藏概率列
-      ...(this.cs.brawlCountsAbnormal ? { drawOddsUnreliable: true } : {}),
-    };
+    return this.deckOps.deckVM();
   }
 
-  /**
-   * 牌库中身份未知的牌数 = 实时牌库计数 − 已知卡组牌剩余 − 已知获得牌。
-   * 覆盖：裂魂者阿扎莉娜的敌方复制（开局直接生成，卡组码不含）、隐藏洗入的牌等。
-   */
-  private unknownInDeckCount(): number {
-    if (!this.cs.game.inGame && !this.cs.game.result) return 0;
-    let known = 0;
-    for (const e of this.entries.values()) known += e.remaining;
-    for (const [id, n] of this.cs.created) if (id !== '?') known += n;
-    return Math.max(0, this.cs.counts.myDeck - known);
+  /** 牌库中身份未知的牌数（PoolHost 也用） */
+  unknownInDeckCount(): number {
+    return this.deckOps.unknownInDeckCount();
   }
 
-  /**
-   * 对局相关的动态关联（静态衍生数据之外）：
-   * - 备牌区主人（乐队经理 ETC / 千变机甲）→ 组进去的牌
-   * - 神秘访客（REV_246）→ 推断"从对手处复制"的牌：异职业获得牌 + 牌库未知复制数（近似判定）
-   * - 机制池规则表（POOL_RULES）→ 复活/亡语/鱼人结算目标池
-   * - 抽牌池（DRAW_POOL_RULES）→ 剩余牌库中仍可能抽到的确定集合
-   * - 生成/发现池（GENPOOL_RULES）→ 收藏中符合规则的确定集合
-   * - Oracle（ORACLE_RULES）→ 本局已观测、查询卡会结算的牌
-   */
-  dynamicRelated(cardId: string): {
-    kind: 'sideboard' | 'affected' | 'drawpool' | 'oracle' | 'genpool';
-    oracleKind?: OracleKind;
-    affectKind?: DeckAffectKind;
-    cards: CardData[];
-    unknownCount?: number;
-    costBuckets?: Record<string, number>;
-    poolSource?: NonNullable<GenPoolFilter['source']>;
-    branches?: { label: string; cards: CardData[]; costBuckets: Record<string, number> }[];
-  } | null {
-    const card = this.cardsDb.get(cardId);
-    if (card) {
-      let ownerDbf: number | null =
-        card.dbfId && this.sideboards.has(card.dbfId) ? card.dbfId : null;
-      if (ownerDbf == null) {
-        // 变体（核心系列/金色版）按名字兜底
-        for (const dbf of this.sideboards.keys()) {
-          const c = this.cardsDb.getByDbf(dbf);
-          if (c && c.name === card.name) {
-            ownerDbf = dbf;
-            break;
-          }
-        }
-      }
-      if (ownerDbf != null) {
-        const cards: CardData[] = [];
-        for (const dbf of this.sideboards.get(ownerDbf)!.keys()) {
-          const c = this.cardsDb.getByDbf(dbf);
-          if (c) cards.push(c);
-        }
-        cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-        return { kind: 'sideboard', cards };
-      }
-    }
-    const baseId = stripSetPrefix(cardId);
-    if (baseId === 'REV_246') {
-      const myKlass = this.classOfPlayer(this.cs.myPlayerId);
-      // 来源确定的敌方复制（从牌库抽到且不在卡组码内），不做职业过滤（内战同职业也算）
-      const certain = new Set<string>();
-      // 来源模糊的获得牌（发现/偷取/牌库内揭示）：用异职业启发式
-      const fuzzy = new Set<string>();
-      for (const g of this.cs.myHandGained.values()) (g.foreign ? certain : fuzzy).add(g.cardId);
-      for (const [id, n] of this.cs.created) if (id !== '?' && n > 0) fuzzy.add(id);
-      const cards: CardData[] = [];
-      for (const id of certain) {
-        const c = this.cardsDb.get(id);
-        if (c) cards.push(c);
-      }
-      for (const id of fuzzy) {
-        if (certain.has(id)) continue;
-        const c = this.cardsDb.get(id);
-        if (c && c.cardClass && c.cardClass !== 'NEUTRAL' && c.cardClass !== myKlass) cards.push(c);
-      }
-      cards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-      const unknownCount = this.unknownInDeckCount();
-      if (cards.length === 0 && unknownCount === 0) return null;
-      return { kind: 'affected', cards, unknownCount };
-    }
-    // 墓地机制池：白名单 + 名称启发式（恩佐斯/任何鳍/复活术）
-    const poolKind = poolKindOf(baseId, card?.name);
-    if (poolKind) {
-      const cards = this.poolByKind(poolKind);
-      if (cards.length === 0) return null;
-      return { kind: 'affected', cards };
-    }
-    const affectRelated = resolveDeckAffectRelated({
-      cardId,
-      hasImportedDeck: !(this.activeSource === 'none' && this.entries.size === 0),
-      remainingDraw: (filter) => this.remainingDrawPool(filter),
-      handCards: (filter) =>
-        handAffectCards(this.cs.myHand.values(), (id) => this.cardsDb.get(id), filter),
-    });
-    if (affectRelated !== undefined) return affectRelated;
-    const genFilter = genPoolOf(cardId);
-    if (genFilter) {
-      return this.genPoolRelated(cardId, genFilter);
-    }
-    const oracleKind = oracleOf(cardId);
-    if (oracleKind === 'tess') return this.tessOracle();
-    if (oracleKind === 'mixtape') return this.mixtapeOracle();
-    if (oracleKind === 'held3') return this.held3Oracle(cardId);
-    if (oracleKind === 'fizzle') return this.fizzleOracle();
-    if (oracleKind === 'macaw') return this.macawOracle();
-    return null;
-  }
-
-  private genPoolCostBuckets(cards: CardData[]): Record<string, number> {
-    return genPoolCostBuckets(cards);
-  }
-
-  private excludeGenPoolSelf(cardId: string, filter: GenPoolFilter, cards: CardData[]): CardData[] {
-    return excludeGenPoolSelf(cardId, filter, cards);
-  }
-
-  private sortGenPool(cards: CardData[]): CardData[] {
-    return sortGenPool(cards);
-  }
-
-  /** 对局内集合：无职业限定时不按玩家职业+中立裁剪；classOnly / excludePlayerClass / poolClasses 仍要职业。 */
-  private zoneMatchesGenPool(card: CardData, filter: GenPoolFilter, klass?: string): boolean {
-    return zoneMatchesGenPool(card, filter, klass);
-  }
-
-  /** 对局内集合的相对过滤器：最高费 / 前 N 张不同卡。墓地的本回合与最后一只在收集时已裁。 */
-  private refineDiedGenPool(cards: CardData[], filter: GenPoolFilter): CardData[] {
-    return refineDiedGenPool(cards, filter);
-  }
-
-  /** 已亡集合：对手回合 + 当前你的回合（「上一回合之后」）。无上一回合时含本局已发生的死亡。 */
-  private diedAfterMyLastTurn(turns: number[] | undefined): boolean {
-    return diedAfterMyLastTurn(turns, this.cs.game.turn, this.cs.game.myTurn);
-  }
-
-  private collectDiedGenPool(
-    map: Map<string, GraveEntry>,
-    filter: GenPoolFilter,
-    klass?: string,
-  ): CardData[] {
-    return this.collectGraveGenPool(map, filter, klass, 'died');
-  }
-
-  private collectGraveGenPool(
-    map: Map<string, GraveEntry>,
-    filter: GenPoolFilter,
-    klass: string | undefined,
-    kind: GraveKind,
-  ): CardData[] {
-    return collectGraveGenPoolCards(map, filter, klass, kind, {
-      gameTurn: this.cs.game.turn,
-      myTurn: this.cs.game.myTurn,
-      getCard: (id) => this.cardsDb.get(id),
-    });
-  }
-
-  /** 该侧上一完整回合号。TURN 每名玩家各加 1：我方回合看 turn-2，对方回合看 turn-1。 */
-  private lastPlayedTurnOf(side: 'me' | 'opp'): number | null {
-    return lastPlayedTurnOf(side, this.cs.game.turn, this.cs.game.myTurn);
-  }
-
-  private timelineCards(
-    side: 'me' | 'opp',
-    cardId: string,
-    filter: GenPoolFilter,
-    klass?: string,
-  ): CardData[] {
-    const skipSelf = filter.excludeSelf !== false;
-    const self = skipSelf ? stripSetPrefix(cardId) : '';
-    const rest = {
-      ...filter,
-      lastPlayed: undefined,
-      firstPlayed: undefined,
-      playedThisTurn: undefined,
-      playedLastTurn: undefined,
-    };
-    const turn = this.cs.game.turn;
-    const lastTurn = filter.playedLastTurn ? this.lastPlayedTurnOf(side) : null;
-    const ordered: CardData[] = [];
-    const seen = new Map<string, CardData>();
-    for (const play of this.cs.playTimeline) {
-      if (play.side !== side) continue;
-      if (filter.playedThisTurn && play.turn !== turn) continue;
-      if (filter.playedLastTurn && (lastTurn == null || play.turn !== lastTurn)) continue;
-      const c = this.cardsDb.get(play.cardId);
-      if (!c || !this.zoneMatchesGenPool(c, rest, klass)) continue;
-      if (self && stripSetPrefix(c.id) === self) continue;
-      ordered.push(c);
-      seen.set(c.id, c);
-    }
-    if (filter.lastPlayed) return ordered.length ? [ordered[ordered.length - 1]] : [];
-    if (filter.firstPlayed) return ordered.length ? [ordered[0]] : [];
-    return this.sortGenPool([...seen.values()]);
-  }
-
-  private resolveGenPoolCards(
-    cardId: string,
-    filter: GenPoolFilter,
-    klass: string | undefined,
-  ): CardData[] | null {
-    if (filter.branches && filter.branches.length > 0) return null;
-    if (filter.any && filter.any.length > 0) {
-      const seen = new Map<string, CardData>();
-      for (const sub of filter.any) {
-        const part = this.resolveGenPoolCards(
-          cardId,
-          {
-            ...filter,
-            any: undefined,
-            highestCost: undefined,
-            highestDistinct: undefined,
-            lastDied: undefined,
-            lastPlayed: undefined,
-            firstPlayed: undefined,
-            playedThisTurn: undefined,
-            playedLastTurn: undefined,
-            branches: undefined,
-            ids: undefined,
-            ...sub,
-          },
-          klass,
-        );
-        if (!part) continue;
-        for (const c of part) seen.set(c.id, c);
-      }
-      return this.sortGenPool(this.refineDiedGenPool([...seen.values()], filter));
-    }
-    if (filter.ids && filter.ids.length > 0 && (filter.source ?? 'collectible') === 'collectible') {
-      const cards: CardData[] = [];
-      for (const id of filter.ids) {
-        const c = this.cardsDb.get(id);
-        if (c) cards.push(c);
-      }
-      return this.sortGenPool(cards);
-    }
-    const source = filter.source ?? 'collectible';
-    if (source === 'deck') {
-      if (this.activeSource === 'none' && this.entries.size === 0) return null;
-      const cards: CardData[] = [];
-      for (const e of this.entries.values()) {
-        if (e.remaining <= 0) continue;
-        const c = this.cardsDb.getByDbf(e.dbfId);
-        if (c && this.zoneMatchesGenPool(c, filter, klass)) cards.push(c);
-      }
-      return this.sortGenPool(this.refineDiedGenPool(cards, filter));
-    }
-    if (source === 'hand') {
-      const seen = new Map<string, CardData>();
-      for (const id of this.cs.myHand.values()) {
-        const c = this.cardsDb.get(id);
-        if (c && this.zoneMatchesGenPool(c, filter, klass)) seen.set(c.id, c);
-      }
-      return this.sortGenPool(this.refineDiedGenPool([...seen.values()], filter));
-    }
-    if (source === 'played') {
-      if (
-        filter.lastPlayed ||
-        filter.firstPlayed ||
-        filter.playedThisTurn ||
-        filter.playedLastTurn
-      ) {
-        return this.timelineCards('me', cardId, filter, klass);
-      }
-      const seen = new Map<string, CardData>();
-      for (const [id, n] of this.cs.myPlayed) {
-        if (n <= 0) continue;
-        const c = this.cardsDb.get(id);
-        if (c && this.zoneMatchesGenPool(c, filter, klass)) seen.set(c.id, c);
-      }
-      return this.sortGenPool(this.refineDiedGenPool([...seen.values()], filter));
-    }
-    if (source === 'oppPlayed') {
-      if (
-        filter.lastPlayed ||
-        filter.firstPlayed ||
-        filter.playedThisTurn ||
-        filter.playedLastTurn
-      ) {
-        return this.timelineCards('opp', cardId, filter, klass);
-      }
-      const seen = new Map<string, CardData>();
-      for (const [id, n] of this.cs.oppPlayed) {
-        if (n <= 0) continue;
-        const c = this.cardsDb.get(id);
-        if (c && this.zoneMatchesGenPool(c, filter, klass)) seen.set(c.id, c);
-      }
-      return this.sortGenPool(this.refineDiedGenPool([...seen.values()], filter));
-    }
-    if (source === 'died') {
-      return this.collectDiedGenPool(this.cs.myGrave, filter, klass);
-    }
-    if (source === 'oppDied') {
-      return this.collectDiedGenPool(this.cs.oppGrave, filter, klass);
-    }
-    if (source === 'discarded') {
-      return this.collectGraveGenPool(this.cs.myGrave, filter, klass, 'discarded');
-    }
-    if (source === 'oppDeck') {
-      const cards: CardData[] = [];
-      for (const e of this.cs.oppEntries.values()) {
-        if (e.remaining <= 0) continue;
-        const c = this.cardsDb.getByDbf(e.dbfId);
-        if (c && this.zoneMatchesGenPool(c, filter, klass)) cards.push(c);
-      }
-      return this.sortGenPool(this.refineDiedGenPool(cards, filter));
-    }
-    const poolKlass = source === 'oppClass' ? this.classOfPlayer(this.resolveOppPid()) : klass;
-    if (source === 'oppClass' && !poolKlass) return [];
-    if (source !== 'oppClass' && genPoolNeedsKlass(filter) && !klass) return null;
-    return this.cardsDb.collectiblePool(
-      { ...filter, source: undefined },
-      this.constructedFormat(),
-      poolKlass,
-    );
-  }
-
-  private genPoolRelated(
-    cardId: string,
-    filter: GenPoolFilter,
-  ): {
-    kind: 'genpool';
-    cards: CardData[];
-    costBuckets?: Record<string, number>;
-    poolSource?: NonNullable<GenPoolFilter['source']>;
-    branches?: { label: string; cards: CardData[]; costBuckets: Record<string, number> }[];
-  } | null {
-    const klass = this.classOfPlayer(this.cs.myPlayerId);
-    if (filter.branches && filter.branches.length > 0) {
-      const branches = [];
-      for (const b of filter.branches) {
-        const raw = this.resolveGenPoolCards(cardId, b.filter, klass);
-        if (raw == null) continue;
-        const cards = this.excludeGenPoolSelf(cardId, b.filter, raw);
-        branches.push({ label: b.label, cards, costBuckets: this.genPoolCostBuckets(cards) });
-      }
-      if (branches.length === 0) return null;
-      return {
-        kind: 'genpool',
-        cards: branches[0].cards,
-        costBuckets: branches[0].costBuckets,
-        branches,
-      };
-    }
-    if (genPoolNeedsKlass(filter) && !klass && (filter.source ?? 'collectible') === 'collectible') {
-      return null;
-    }
-    const raw = this.resolveGenPoolCards(cardId, filter, klass);
-    if (raw == null) return null;
-    const cards = this.excludeGenPoolSelf(cardId, filter, raw);
-    return {
-      kind: 'genpool',
-      cards,
-      costBuckets: this.genPoolCostBuckets(cards),
-      ...(filter.source ? { poolSource: filter.source } : {}),
-    };
-  }
-
-  /**
-   * Tess：重放本局我方打出的其他职业牌。中立与自身职业排除；
-   * 卡库无职业字段的只计入 unknownCount，不猜。
-   */
-  private tessOracle(): {
-    kind: 'oracle';
-    oracleKind: 'tess';
-    cards: CardData[];
-    unknownCount?: number;
-  } | null {
-    const myKlass = this.classOfPlayer(this.cs.myPlayerId);
-    if (!myKlass) return null;
-    return tessOracleCards(this.cs.myPlayed, myKlass, (id) => this.cardsDb.get(id));
-  }
-
-  /** Mixtape：发现本局对手打出过的牌；同 cardId 去重，未知身份只计数量。 */
-  private mixtapeOracle(): {
-    kind: 'oracle';
-    oracleKind: 'mixtape';
-    cards: CardData[];
-    unknownCount?: number;
-  } {
-    return mixtapeOracleCards(this.cs.oppPlayed, (id) => this.cardsDb.get(id));
-  }
-
-  /** 持有期间施放的法术。Sivara / Tidepool 最多 3 张；Hedra / Mantle Shaper 不封顶。
-   * 手里还有同名实体时只看手里（避免场上 beingPlayed 旧账盖住弹回/新入手的空列表）；
-   * 全部离手后才回退到最长列表，供打出后悬停。 */
-  private held3Oracle(cardId: string): {
-    kind: 'oracle';
-    oracleKind: 'held3';
-    cards: CardData[];
-    unknownCount?: number;
-  } {
-    const want = oracleBaseId(cardId);
-    const inHand: string[][] = [];
-    const all: string[][] = [];
-    for (const [eid, rec] of this.cs.heldSpellCasts) {
-      if (oracleBaseId(rec.cardId) !== want) continue;
-      all.push(rec.spells);
-      if (this.cs.myHand.has(eid)) inHand.push(rec.spells);
-    }
-    const pool = inHand.length > 0 ? inHand : all;
-    let best: string[] = [];
-    for (const spells of pool) {
-      if (spells.length > best.length) best = spells;
-    }
-    return this.oracleCardsFromIds('held3', best);
-  }
-
-  /** Fizzle：未拍时预览当前手牌（只排除一张自身，保留手里的其它 Fizzle）；战吼后看冻结快照。 */
-  private fizzleOracle(): {
-    kind: 'oracle';
-    oracleKind: 'fizzle';
-    cards: CardData[];
-    unknownCount?: number;
-  } {
-    const ids = this.cs.fizzleSnapshot ?? this.fizzleHandPreview();
-    return this.oracleCardsFromIds('fizzle', ids);
-  }
-
-  /** 打出前快照口径：与 beingPlayed 离手后拍照一致，只去掉一张 Fizzle。 */
-  private fizzleHandPreview(): string[] {
-    return fizzleHandPreview(this.cs.myHand.values());
-  }
-
-  /** Macaw：将重复的上一个战吼随从。 */
-  private macawOracle(): {
-    kind: 'oracle';
-    oracleKind: 'macaw';
-    cards: CardData[];
-    unknownCount?: number;
-  } {
-    const ids = this.cs.lastBattlecryCardId ? [this.cs.lastBattlecryCardId] : [];
-    return this.oracleCardsFromIds('macaw', ids);
-  }
-
-  private oracleCardsFromIds<K extends OracleKind>(
-    oracleKind: K,
-    ids: string[],
-  ): { kind: 'oracle'; oracleKind: K; cards: CardData[]; unknownCount?: number } {
-    return oracleCardsFromIds(oracleKind, ids, (id) => this.cardsDb.get(id));
-  }
-
-  /** 已导入卡组中 remaining>0 且符合抽牌过滤的牌（不猜测未知离库）。 */
-  private remainingDrawPool(filter: DrawPoolFilter): CardData[] {
-    return remainingDrawPoolCards(
-      this.entries.values(),
-      (dbf) => this.cardsDb.getByDbf(dbf),
-      filter,
-    );
+  /** 对局相关的动态关联（卡图弹层）；形状与规则见 trackerPools */
+  dynamicRelated(cardId: string): DynamicRelatedVM {
+    return this.poolOps.dynamicRelated(cardId);
   }
 
   oppVM(): OppVM {
-    const played = [...this.cs.oppPlayed.entries()].map(([cardId, count]) => {
-      const card = this.cardsDb.get(cardId);
-      return {
-        cardId,
-        name: card?.name ?? cardId,
-        cost: card?.cost ?? 0,
-        count,
-        premium: this.cs.oppPremium.get(cardId),
-      };
-    });
-    played.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-    const summoned = [...this.cs.oppSummoned.entries()].map(([cardId, s]) => {
-      const card = this.cardsDb.getByAlias(cardId);
-      const creator = s.creatorCardId ? this.cardsDb.getByAlias(s.creatorCardId) : undefined;
-      const vm: OppSummonedVM = {
-        cardId,
-        name: card?.name ?? cardId,
-        cost: card?.cost ?? 0,
-        count: s.count,
-        creatorName: creator?.name,
-      };
-      if (s.creatorCardId) vm.creatorCardId = s.creatorCardId;
-      const pool = this.possibleFromCreator(s.creatorCardId, cardId);
-      if (pool) vm.possibleCards = pool;
-      if (
-        this.cardsDb.isDarkGift(cardId) ||
-        this.cardsDb.poolLooksLikeDarkGifts(pool?.map((c) => c.cardId) ?? [])
-      ) {
-        vm.gift = true;
-      }
-      const marks = card
-        ? mechanicMarkers(card.mechanics)
-        : mechanicMarkersFromPool(
-            (pool ?? []).map((p) => this.cardsDb.getByAlias(p.cardId)?.mechanics),
-          );
-      if (marks.length) vm.markers = marks;
-      return vm;
-    });
-    summoned.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-    const hand = [...this.cs.oppHand.values()].map((rec) => {
-      const vm: OppHandCardVM = { turn: rec.turn, origin: rec.origin };
-      const pos = this.cs.entityPos.get(rec.entityId);
-      if (pos != null) vm.pos = pos;
-      if (rec.cardId) {
-        vm.cardId = rec.cardId;
-        const card = this.cardsDb.getByAlias(rec.cardId);
-        if (card) {
-          vm.name = card.name;
-          vm.cost = card.cost;
-        }
-      }
-      if (rec.creatorCardId) {
-        vm.creatorCardId = rec.creatorCardId;
-        vm.creatorName = this.cardsDb.getByAlias(rec.creatorCardId)?.name;
-      }
-      const pool = this.possibleFromCreator(rec.creatorCardId, rec.cardId);
-      if (pool) vm.possibleCards = pool;
-      if (
-        this.cardsDb.isDarkGift(rec.cardId) ||
-        this.cardsDb.poolLooksLikeDarkGifts(pool?.map((c) => c.cardId) ?? [])
-      ) {
-        vm.gift = true;
-      }
-      const knownCard = rec.cardId ? this.cardsDb.getByAlias(rec.cardId) : undefined;
-      const marks = knownCard
-        ? mechanicMarkers(knownCard.mechanics)
-        : mechanicMarkersFromPool(
-            (pool ?? []).map((p) => this.cardsDb.getByAlias(p.cardId)?.mechanics),
-          );
-      if (marks.length) vm.markers = marks;
-      const buffs = handBuffVMs(this.cs.oppHandBuffs.get(rec.entityId), (id) =>
-        this.cardsDb.nameOf(id),
-      );
-      if (buffs.length) vm.buffs = buffs;
-      const poolIds = [...(rec.cardId ? [rec.cardId] : []), ...(pool?.map((c) => c.cardId) ?? [])];
-      const poolKey = this.cardsDb.specialPoolKey(poolIds);
-      if (poolKey) vm.poolKey = poolKey;
-      const taggedTurns = this.cs.turnsInHand.get(rec.entityId);
-      const inferred =
-        this.cs.game.turn > 0 && rec.turn > 0 ? Math.max(0, this.cs.game.turn - rec.turn) : 0;
-      const turns = taggedTurns ?? inferred;
-      if (turns > 0) vm.turnsInHand = turns;
-      if (this.cs.forgedEntities.has(rec.entityId)) vm.forged = true;
-      if (this.cs.stolenHand.has(rec.entityId)) vm.stolen = true;
-      return vm;
-    });
-    // 按实际手牌左右顺序（ZONE_POSITION）排列，无位置信息的按入手先后垫底
-    hand.sort((a, b) => (a.pos ?? 99) - (b.pos ?? 99) || a.turn - b.turn);
-    const deck: CardVM[] = [];
-    if (this.cs.oppDeckImported) {
-      for (const e of this.cs.oppEntries.values()) {
-        const card = this.cardsDb.getByDbf(e.dbfId);
-        deck.push({
-          cardId: card?.id ?? '',
-          dbfId: e.dbfId,
-          name: card?.name ?? `#${e.dbfId}`,
-          cost: card?.cost ?? 0,
-          rarity: card?.rarity,
-          initial: e.initial,
-          remaining: e.remaining,
-        });
-      }
-      deck.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
-    }
-    const heroCard = this.cs.heroes.get(this.resolveOppPid());
-    const klass = heroCard ? this.cardsDb.classOf(heroCard) : undefined;
-    const lang = this.getSettings().lang.toLowerCase().startsWith('zh') ? 'zh' : 'en';
-    const archHit = this.archetypes?.match(klass, [...this.cs.oppPlayed.keys()], lang) ?? undefined;
-    const archetype = archHit
-      ? {
-          name: archHit.name,
-          matchedCount: archHit.matchedCount,
-          ...(archHit.confidence != null ? { confidence: archHit.confidence } : {}),
-          ...(archHit.ambiguous ? { ambiguous: true } : {}),
-        }
-      : undefined;
-    const guess =
-      !this.cs.oppDeckImported && archHit?.core?.length
-        ? archHit.core.map((c) => {
-            const card = this.cardsDb.getByAlias(c.cardId);
-            return {
-              cardId: card?.id ?? c.cardId,
-              name: card?.name ?? c.cardId,
-              cost: card?.cost ?? 0,
-              seen: c.seen,
-            };
-          })
-        : undefined;
-    const importedRemaining = deck.reduce((sum, card) => sum + card.remaining, 0);
-    const deckModelReliable =
-      this.cs.oppDeckImported &&
-      !this.cs.oppDeckModelTainted &&
-      importedRemaining === this.cs.counts.oppDeck &&
-      ![...this.cs.pendingDeckExit.values()].some((pending) => !pending.mine);
-    const unknownFromDeck = [...this.cs.oppHand.values()].filter(
-      (rec) => !rec.cardId && rec.origin !== 'created' && !rec.creatorCardId,
-    ).length;
-    const holdModelReliable =
-      this.cs.oppDeckImported &&
-      !this.cs.oppDeckModelTainted &&
-      importedRemaining === this.cs.counts.oppDeck + unknownFromDeck;
-    if (holdModelReliable) {
-      const knownDbfs = new Set<number>();
-      for (const rec of this.cs.oppHand.values()) {
-        if (!rec.cardId || rec.origin === 'created' || rec.creatorCardId) continue;
-        const dbf = this.oppDbfOf(rec.cardId);
-        if (dbf != null) knownDbfs.add(dbf);
-      }
-      for (const c of deck) {
-        const hold = holdChanceForCard({
-          remaining: c.remaining,
-          pool: importedRemaining,
-          unknownHand: unknownFromDeck,
-          knownInHand: c.dbfId != null && knownDbfs.has(c.dbfId),
-        });
-        if (hold != null) c.holdChance = hold;
-      }
-    }
-    return {
-      klass,
-      name: this.cs.oppName,
-      handSize: this.cs.counts.oppHand,
-      deckCount: this.cs.counts.oppDeck,
-      played,
-      summoned,
-      hand,
-      mulliganCount: this.cs.mulliganCount,
-      deck,
-      deckImported: this.cs.oppDeckImported,
-      deckModelReliable,
-      holdModelReliable,
-      holdUnknownHand: holdModelReliable ? unknownFromDeck : 0,
-      holdPool: holdModelReliable ? importedRemaining : 0,
-      ...(archetype ? { archetype } : {}),
-      ...(guess?.length ? { guess } : {}),
-    };
+    return this.oppOps.oppVM();
   }
 
   setArenaDiscoverIds(ids: Iterable<string> | null | undefined): void {
@@ -2990,27 +1130,6 @@ export class Tracker implements BgHost, CsHost {
     const ids = this.arenaDiscoverIds;
     if (!ids) return false;
     return cardIdLookupKeys(cardId).some((key) => ids.has(key));
-  }
-
-  private possibleFromCreator(
-    creatorCardId: string | undefined,
-    knownCardId?: string,
-  ): PossibleCardVM[] | undefined {
-    const tokens: CardData[] = [];
-    if (creatorCardId) {
-      tokens.push(...this.cardsDb.relatedGroupsOf(creatorCardId).tokens);
-    }
-    if (!tokens.length && knownCardId) {
-      tokens.push(...this.cardsDb.relatedGroupsOf(knownCardId).tokens);
-      if (!tokens.length) {
-        for (const parent of this.cardsDb.relatedGroupsOf(knownCardId).parents) {
-          tokens.push(...this.cardsDb.relatedGroupsOf(parent.id).tokens);
-        }
-      }
-    }
-    if (!tokens.length) return undefined;
-    const pool = clipPossibleCards(tokens);
-    return possiblePoolWorthShowing(pool, knownCardId) ? pool : undefined;
   }
 
   /** 本地玩家名（主播模式遮罩等外部消费；未解析时为 undefined） */
@@ -3098,7 +1217,7 @@ export class Tracker implements BgHost, CsHost {
    * 先后手只在调度窗口判定：见到幸运币即后手；恰好 3 张已知且无硬币为先手。
    * 手牌不全不猜；一旦判定为后手不再改回先手。战棋不记。
    */
-  private noteOpeningCoinPlay(): void {
+  noteOpeningCoinPlay(): void {
     if (this.bg.bgMode || !this.cs.game.inGame || this.cs.game.turn > 1) return;
     if (this.cs.myHand.size === 0) return;
     let hasCoin = false;
