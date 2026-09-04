@@ -8,7 +8,7 @@
 
 - 版本 0.9.0；83k 行 TS + 2.4k 行 C# 侧车；单测 1101 全绿（2026-09-02 轮新增 15 用例，2026-09-03 计数器 / 悬浮层批再增 19）（Linux/Windows 均可跑）；lint 0 error / ~1180 warn（还债清单）。
 - **2026-09-03 计数器扩表 + 悬浮层重设计**（82ca366 / 4955315 / 后续 overlay 提交）：计数器 31→54（对标 Firestone 81 项 impl，只收纯日志可得者）；奥秘候选带触发提示；我方手牌来源提示；悬浮层玻璃面板 / 职业色带 / 75s 回合预算条 / 计数器色调徽章。**悬浮层未在真机渲染**（本机无显示器，只过了 tsc / 类型契约 / prettier / i18n 扫描），新计数器仅合成夹具验证——下次 Windows 真机起一局构筑复核这两项。
-- **2026-09-03 精简重构分支 `lean/2026-09-03`**（工作树 /home/vpsadmin/HearthMate-lean，领先 master 42 提交、+3.6k/−7.2k 行，未合入）：死代码/死再导出/14 个死 locale 键清理；测试目录关 no-floating-promises（lint warn 1,203→47）；测试夹具抽到 test/fixtures/（测试 −1.7k 行，89 文件）；13 处文件内去重与 CSS 死规则；**src/shared/ 单源化**——overlayCounters/bgTribes/types 及 stats/deckLibrary/arenaPickScore/bgSim 的镜像类型搬入独立 ESM 工程（references 引用、主进程经 require(esm) 加载），渲染层删掉 ~40 个手工副本与 59 个镜像接口（types.d.ts 1,465→687），typeContract 与第四个 tsconfig 删除，超几何单源化（P2 项关闭）。门禁：npm test 1102/1102、lint 0 error、build 绿。未做（0 LOC 收益、留待合入后）：tracker/main.ts onAppReady/appMatches/overlay* 拆分。
+- **2026-09-03 精简重构分支 `lean/2026-09-03`**（工作树 /home/vpsadmin/HearthMate-lean，领先 master 42 提交、+3.6k/−7.2k 行，未合入）：死代码/死再导出/14 个死 locale 键清理；测试目录关 no-floating-promises（lint warn 1,203→47）；测试夹具抽到 test/fixtures/（测试 −1.7k 行，89 文件）；13 处文件内去重与 CSS 死规则；**src/shared/ 单源化**——overlayCounters/bgTribes/types 及 stats/deckLibrary/arenaPickScore/bgSim 的镜像类型搬入独立 ESM 工程（references 引用、主进程经 require(esm) 加载），渲染层删掉 ~40 个手工副本与 59 个镜像接口（types.d.ts 1,465→687），typeContract 与第四个 tsconfig 删除，超几何单源化（P2 项关闭）。门禁：npm test 1102/1102、lint 0 error、build 绿。拆分已随 HM-E 完成（tracker 3172→1291、appMatches 1950→403、main.ts onAppReady 392→96、overlay* 分节）。
 - 远端已迁 GitHub（luke-zhang580/HearthMate），经证实为**私有仓库**（匿名 API 404、带凭据 fetch 成功）。**2026-09-03 裁决**：N1/N2 放弃、cursor 分支不处理 → 按 D1/D3 原始条件分支执行：私有=非免费，CI 工作流已删除（恢复版留存于 git 历史 `ca826d8`，仓库公开后一条 `git checkout ca826d8 -- .github` 可取回）；`UPDATE_REPO` 清空（设置页更新开关呈禁用态；404 静默逻辑保留备用）。远端 `cursor/deep-review-*` 分支按裁决不合并、留置。
 - **本地未推送提交积压中**（本机无 GitHub 凭据），推送后 CI 才有第一次运行。
 - 功能域成熟度与竞品对照：见 REVIEW §2/§6。安全审计无 Critical/High：见 REVIEW §4。
@@ -51,7 +51,7 @@
 
 ### P3（结构性，多日工程）
 
-- [ ] tracker.ts（2868 行）按职责再拆；appMatches.ts（1989 行）分节；main.ts onAppReady（380 行）拆步
+- [x] tracker.ts / appMatches.ts / main.ts onAppReady / overlay* 拆分（lean 分支 HM-E，2026-09-04）
 - [ ] mainWindows.ts 模块级可变 `let` 收进 AppContext（REVIEW S3）
 - [ ] 渲染层最小行为测试（jsdom 起步，先锁布局纯函数与排序）
 
