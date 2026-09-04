@@ -1,46 +1,13 @@
-import {
-  app,
-  BrowserWindow,
-  globalShortcut,
-  Menu,
-  screen,
-  session,
-  type WebContents,
-} from 'electron';
+import { app, BrowserWindow, globalShortcut, screen, type WebContents } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import {
-  ArenaStore,
-  arenaModeFromGameType,
-  arenaModeKnown,
-  arenaModeShouldApplyOnMatch,
-  arenaPickDisplayName,
-} from './arenaStore';
-import { ArchetypeDb } from './archetypes';
-import { CardsDb, cardsLoadOnReady } from './cards';
-import { DeckLibrary } from './deckLibrary';
+import { arenaModeFromGameType } from './arenaStore';
 import { matchesShareDeckList } from './deckstring';
-import {
-  ArenaLogParser,
-  ARENA_CONTAINS_SETTLE_MS,
-  arenaDraftModeEndsRun,
-  arenaEventIs,
-  arenaShouldFlushContainsOnEvent,
-} from './hs/arenaLog';
-import {
-  ensureLogConfig,
-  clipLogConfigError,
-  logConfigHasLocalAppData,
-  logConfigShouldEnsure,
-  LOG_CONFIG_NO_LOCALAPPDATA,
-} from './hs/logConfig';
 import { LogWatcher } from './hs/logWatcher';
-import { I18n } from './i18n';
-import { MetaStatsDb, metaStatsOrNull, metaStatsSampleFlag } from './metaStats';
+import { metaStatsOrNull, metaStatsSampleFlag } from './metaStats';
 import {
-  CloudStatsService,
   CONSTRUCTED_FORMAT,
   mergeBgHeroCloudStats,
   withMergedBgHeroCloud,
@@ -48,29 +15,14 @@ import {
   cloudConstructedView,
   cloudStateShouldAttach,
   cloudConstructedSliceShouldAttach,
-  cloudSliceFromSettings,
-  loadCloudEndpointsConfig,
-  cloudEndpointsFromFirestonePack,
-  mergeCloudEndpoints,
-  firestonePatchesUrl,
-  DEFAULT_CLOUD_ENDPOINTS,
-  CLOUD_ENDPOINTS_FILE,
   cloudMapIfNonEmpty,
   cloudMapSize,
-  cloudStatsShouldEnable,
   arenaClassLadderOf,
 } from './cloudStats';
-import { QualityStore } from './quality';
-import { defaultSettings, SettingsStore } from './settings';
 import { redactSettings } from './settingsSchema';
 import { httpOverlayListenReady } from './httpOverlay';
-import { memoryReaderStateOrDetached, rankForFormat, resolveSidecarManifest } from './memoryReader';
-import {
-  pickArenaStatBundle,
-  arenaHeroCardClass,
-  arenaStatsAsMeta,
-  mergeArenaMetaInto,
-} from './arenaPickScore';
+import { memoryReaderStateOrDetached, resolveSidecarManifest } from './memoryReader';
+import { pickArenaStatBundle, arenaStatsAsMeta, mergeArenaMetaInto } from './arenaPickScore';
 import { lookupOppMmr } from './bgLeaderboard';
 import {
   applyOverlayDisplayForPoint,
@@ -82,13 +34,18 @@ import {
   initMainWindows,
   liveAppWindows,
   mainWin,
-  overlayWin,
   syncExtraWindows,
   syncOverlayToHearthstoneDisplay,
   updateOverlayVisibility,
 } from './mainWindows';
 import { registerIpcSenderRole } from './mainIpc';
 import { registerAppIpc } from './mainIpcHandlers';
+import { cancelArenaContainsTimer, initArenaParser } from './mainBoot/bootArena';
+import { ensureHsLogConfig, hardenRendererSession } from './mainBoot/bootEnv';
+import { installSmokeRendererProbes } from './mainBoot/bootSmoke';
+import { initStatsServices } from './mainBoot/bootStats';
+import { initAppStores, loadCardsOnReady } from './mainBoot/bootStores';
+import { initTracker } from './mainBoot/bootTracker';
 import {
   initMainCloud,
   refreshBgLeaderboard,
@@ -97,7 +54,6 @@ import {
   syncCloudStats,
   arenaStatMaps,
   buildArenaOffer,
-  ensureArenaClassStats,
 } from './mainCloud';
 import {
   initMainIntegrations,
@@ -105,10 +61,8 @@ import {
   syncObsClient,
   syncTwitchBot,
   encryptSecretForDisk,
-  decryptSecretFromDisk,
   syncHttpOverlay,
   syncMemoryReader,
-  rememberPendingSidecarEnrichment,
 } from './mainIntegrations';
 import {
   initMainShell,
@@ -127,31 +81,12 @@ import {
   obsForeignRecordingFlag,
   obsHoldQuitShouldBlock,
 } from './obs';
-import {
-  firestonePackJsonPaths,
-  relatedCardsJsonPaths,
-  userDataFile,
-  userThenBundledJson,
-  writeJsonAtomic,
-} from './fsSafe';
-import {
-  compareFirestoneVersion,
-  extractFirestonePackFromInstall,
-  findLocalFirestone,
-} from './firestoneExtract';
-import { loadFirestonePack } from './firestonePack';
-import {
-  ARENA_REPAIR_FLAG,
-  repairArenaStoreFromLogs,
-  shouldRepairArenaFromLogs,
-} from './arenaRepair';
-import { MatchStore, matchRecordKey, shouldEnqueueSidecarEnrichment } from './stats';
+import { userThenBundledJson } from './fsSafe';
 import { formatMaskOpponentN, maskOpponentNames, streamerShouldMaskState } from './streamerMode';
 import {
   pickHsInstallDir,
   hsInstallCandidates,
   hsPathIfKnown,
-  resolveHsLogsDir,
   hsProcessAllowsAction,
   hsProcessCheckAllowed,
   hsProcessErrorShouldAnnounce,
@@ -165,9 +100,9 @@ import {
   HS_TASKLIST_TIMEOUT_MS,
   tasklistExePath,
 } from './hsPath';
-import { powerCatchupFinal, shouldPersistMatch, Tracker } from './tracker';
+import { powerCatchupFinal } from './tracker';
 import { twitchBotConnected } from './twitchBot';
-import { setBgSimProCacheDir, setBgSimProEnabled, shutdownBgSimPro } from './bgSimPro';
+import { shutdownBgSimPro } from './bgSimPro';
 import {
   rematchHistoryFrom,
   rematchCacheHit,
@@ -180,15 +115,12 @@ import {
   instancePresent,
   gameIsMyTurn,
   settingEnabled,
-  rendererClipboardWriteAllowed,
-  webContentsUrlOrEmpty,
   shouldFlashTurn,
   extraWindowsShouldOpen,
   stateContentKey,
   lastSentStateMissing,
   runningPackagedBuild,
   hasActiveTimer,
-  timerShouldUnref,
   broadcastAlreadyScheduled,
   shutdownAlreadyDone,
   processIsQuitting,
@@ -201,14 +133,11 @@ import {
   BROADCAST_DEBOUNCE_MS,
   stateContentUnchanged,
   skipUnchangedStatePush,
-  generationStillCurrent,
 } from './overlayPolicy';
 import {
   parseSmokeResultFile,
   smokeCleanupScript,
-  smokeConsoleMessagePayload,
   smokeExitLogLine,
-  smokeFailLoadIsMainFrame,
   smokeFinishShouldSkip,
   smokePackagedSidecarMissing,
   smokePendingCleared,
@@ -221,9 +150,6 @@ import {
   smokeShouldNoteRenderer,
   smokeCleanupHasTarget,
   singleInstanceLockAcquired,
-  smokeTimeoutPendingCount,
-  smokeRendererNeedsPending,
-  SMOKE_RENDERER_TIMEOUT_MS,
 } from './smokeArgs';
 import { readPackageVersion, updateSourceConfigured } from './version';
 import { hsWindowCenterKnown } from './windowBounds';
@@ -773,269 +699,15 @@ function onAppReady(): void {
     syncClipboardWatch,
     broadcast,
   });
-  // 打包后去掉默认应用菜单（否则 View → Toggle Developer Tools / Ctrl+Shift+I
-  // 仍可打开 DevTools）。开发环境保留默认菜单便于调试。
-  if (runningPackagedBuild(app.isPackaged)) Menu.setApplicationMenu(null);
-
-  // 默认 session 显式拒绝渲染器权限；仅保留本地页面的“写入已净化文本到剪贴板”，
-  // 供复制卡组码使用。剪贴板读取、媒体、通知、定位等一律拒绝。
-  const allowPermission = (url: string, permission: string): boolean =>
-    rendererClipboardWriteAllowed(url, permission);
-  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
-    callback(allowPermission(wc.getURL(), permission));
-  });
-  session.defaultSession.setPermissionCheckHandler((wc, permission) =>
-    allowPermission(webContentsUrlOrEmpty(wc?.getURL()), permission),
-  );
+  hardenRendererSession(app.isPackaged);
 
   const userData = app.getPath('userData');
-  appCtx.httpOverlayTokenFile = userDataFile(userData, 'http-overlay.token');
-  appCtx.settings = new SettingsStore(
-    userDataFile(userData, 'settings.json'),
-    defaultSettings(app.getLocale()),
-    // 与 httpOverlay token 共用同一 safeStorage 编解码（语义见函数注释）
-    { encrypt: encryptSecretForDisk, decrypt: decryptSecretFromDisk },
-  );
-  appCtx.i18n = new I18n(path.join(app.getAppPath(), 'locales'));
-  // I18n.load 内部白名单归一化并兜底默认语言，永不抛异常
-  appCtx.i18n.load(appCtx.settings.all.lang);
-
-  appCtx.cardsDb = new CardsDb(userDataFile(userData, 'cards'));
-  setBgSimProCacheDir(userDataFile(userData, 'cards'));
-  setBgSimProEnabled(true);
-  // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）
-  appCtx.cardsDb.loadRelated(relatedCardsJsonPaths(userData, app.getAppPath()));
-  {
-    const packPaths = firestonePackJsonPaths(userData, app.getAppPath());
-    let pack = loadFirestonePack(packPaths);
-    try {
-      const local = findLocalFirestone();
-      if (local && compareFirestoneVersion(local.version, pack.version) > 0) {
-        const extracted = extractFirestonePackFromInstall(local);
-        if (Object.keys(extracted.related).length > 0) {
-          writeJsonAtomic(packPaths[0]!, extracted);
-          pack = extracted;
-        }
-      }
-    } catch {
-      /* 本机没有 Firestone 或解包失败：用捆绑快照 */
-    }
-    appCtx.firestonePack = pack;
-    appCtx.cardsDb.loadFirestonePack(pack);
-  }
-  appCtx.matches = new MatchStore(userDataFile(userData, 'matches.json'));
-  appCtx.deckLib = new DeckLibrary(userDataFile(userData, 'decks.json'));
-  appCtx.arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'), {
-    rarityOf: (id) => appCtx.cardsDb.get(id)?.rarity,
-  });
-  // 一次性清掉错误的历史战绩 / 已结束竞技场记牌（功能保留；进行中轮次不动）
-  try {
-    const wipeFlag = userDataFile(userData, 'history-wiped-v1');
-    if (!fs.existsSync(wipeFlag)) {
-      const clearedMatches = appCtx.matches.clearAll();
-      const clearedArena = appCtx.arenaStore.clearCompletedRuns();
-      appCtx.arenaStore.flush();
-      fs.writeFileSync(
-        wipeFlag,
-        `${Date.now()}\nmatches=${clearedMatches}\narena=${clearedArena}\n`,
-      );
-      if (clearedMatches || clearedArena) {
-        appCtx.matchesRevision++;
-        appCtx.arenaRevision++;
-      }
-    }
-  } catch (err) {
-    console.warn('[history] wipe failed', err instanceof Error ? err.message : err);
-  }
-  // 一次性历史修复：旧版多次 catchup / 礼包传说重复叠坏的 picks。
-  // 实时权威牌集仍走内存 m_slots，不再整份 Arena.log 重放——与这里不冲突。
-  try {
-    const repairFlag = userDataFile(userData, ARENA_REPAIR_FLAG);
-    const logsRoot = resolveHsLogsDir(undefined, resolveHsDir(), (p) => fs.existsSync(p));
-    if (shouldRepairArenaFromLogs({ flagExists: fs.existsSync(repairFlag), logsRoot })) {
-      const files = repairArenaStoreFromLogs(appCtx.arenaStore, logsRoot);
-      appCtx.arenaStore.clampAllPicks();
-      appCtx.arenaStore.flush();
-      fs.writeFileSync(repairFlag, `${Date.now()}\nfiles=${files}\n`);
-      if (files) appCtx.arenaRevision++;
-    }
-  } catch (err) {
-    console.warn('[arena] repair failed', err instanceof Error ? err.message : err);
-  }
-  appCtx.arenaParser = new ArenaLogParser();
-  const cancelArenaContainsTimer = () => {
-    appCtx.arenaContainsGeneration++;
-    if (hasActiveTimer(appCtx.arenaContainsTimer)) clearTimeout(appCtx.arenaContainsTimer);
-    appCtx.arenaContainsTimer = null;
-  };
-  const scheduleArenaContainsFinish = () => {
-    cancelArenaContainsTimer();
-    const generation = appCtx.arenaContainsGeneration;
-    appCtx.arenaContainsTimer = setTimeout(() => {
-      if (!generationStillCurrent(generation, appCtx.arenaContainsGeneration)) return;
-      appCtx.arenaContainsTimer = null;
-      appCtx.arenaStore.finishContains();
-      appCtx.arenaRevision++;
-      broadcast();
-    }, ARENA_CONTAINS_SETTLE_MS);
-    if (timerShouldUnref(appCtx.arenaContainsTimer)) appCtx.arenaContainsTimer.unref();
-  };
-  appCtx.arenaParser.onEvent = (ev) => {
-    if (arenaShouldFlushContainsOnEvent(ev, hasActiveTimer(appCtx.arenaContainsTimer))) {
-      cancelArenaContainsTimer();
-      appCtx.arenaStore.finishContains();
-    }
-    if (arenaEventIs(ev, 'begin')) {
-      // ev.ts：日志事件时间（与战绩 m.ts 同钟），缺省时 store 回退墙钟（P1-5）
-      // catchup 整文件重放必须先清空该 run 的 picks，否则每次启动会把同一选择叠加。
-      appCtx.arenaStore.beginRun(ev.runKey, ev.ts, {
-        resetPicks: appCtx.arenaParser.isCatchup,
-      });
-    } else if (arenaEventIs(ev, 'redraftBegin')) {
-      // 重抽：当前 run 显式置位 redrafting（get-arena-runs 透出给前端）；
-      // 随后的 OnChoicesAndContents 快照整体替换牌集时自动清除
-      appCtx.arenaStore.beginRedraft(ev.ts);
-    } else if (arenaEventIs(ev, 'hero')) {
-      appCtx.arenaStore.setHero(ev.heroCardId, ev.snapshot, ev.ts);
-      void ensureArenaClassStats(
-        arenaHeroCardClass(ev.heroCardId, (id) => appCtx.cardsDb.get(id)?.cardClass),
-      );
-    } else if (arenaEventIs(ev, 'pick')) {
-      // 内存侧车若正显示三选一礼包，提交团队面卡时可带上子卡
-      const choices = appCtx.memoryReader?.current.arenaChoices;
-      const packages = appCtx.memoryReader?.current.arenaPackages;
-      if (choices?.length === 3 && packages?.length === 3) {
-        appCtx.arenaStore.setPackageMembersOf((faceId) => {
-          const idx = choices.indexOf(faceId);
-          if (idx < 0) return undefined;
-          return packages[idx];
-        });
-      } else {
-        appCtx.arenaStore.setPackageMembersOf(undefined);
-      }
-      const name = arenaPickDisplayName(ev.name, appCtx.cardsDb.get(ev.cardId)?.name, ev.cardId);
-      appCtx.arenaStore.addPick(ev.cardId, name, ev.ts);
-    } else if (arenaEventIs(ev, 'containsBegin')) {
-      cancelArenaContainsTimer();
-      appCtx.arenaStore.beginContains(ev.runKey, ev.relatedRunKey, ev.ts);
-      // header-only 也是权威空快照，必须在静默窗后提交。
-      scheduleArenaContainsFinish();
-    } else if (arenaEventIs(ev, 'contains')) {
-      appCtx.arenaStore.addContains(ev.cardId);
-      // OnChoicesAndContents 没有显式结束行；短暂无新 contains 后提交完整快照。
-      scheduleArenaContainsFinish();
-    } else if (arenaEventIs(ev, 'mode')) {
-      appCtx.arenaStore.setDraftMode(ev.mode);
-      if (arenaDraftModeEndsRun(ev.mode)) {
-        cancelArenaContainsTimer();
-        appCtx.arenaStore.markDone(ev.mode);
-      }
-    }
-    appCtx.arenaRevision++;
-    broadcast();
-  };
-  // 对手原型：优先用户目录，其次应用内置快照（社区可直接编辑）
-  const archetypes = new ArchetypeDb();
-  archetypes.loadFromFiles(userThenBundledJson(userData, app.getAppPath(), 'archetypes.json'));
-  // 本地 meta 表现：用户目录优先，内置模板兜底（cards 为空则功能隐藏）
-  appCtx.metaStats = new MetaStatsDb();
-  appCtx.metaStats.loadFromFiles(
-    userThenBundledJson(userData, app.getAppPath(), 'meta-stats.json'),
-  );
-  // Firestone 公开统计（默认开启；缓存目录 cloud-cache）
-  // 端点模板：内置默认 + 用户覆盖文件（cloud-endpoints.json，逐字段校验非法回退）。
-  // 上游改路径时用户可热修而不必等版本更新（P2-20b）。
-  const fromPack = cloudEndpointsFromFirestonePack(appCtx.firestonePack);
-  const endpointsLoad = loadCloudEndpointsConfig(
-    userDataFile(userData, CLOUD_ENDPOINTS_FILE),
-    mergeCloudEndpoints(DEFAULT_CLOUD_ENDPOINTS, fromPack.config),
-  );
-  if (fromPack.applied.length) {
-    console.warn('[cloud] firestone unpack endpoints', { applied: fromPack.applied });
-  }
-  if (endpointsLoad.overridden.length || endpointsLoad.rejected.length) {
-    console.warn('[cloud] endpoints override', {
-      overridden: endpointsLoad.overridden,
-      rejected: endpointsLoad.rejected,
-    });
-  }
-  appCtx.cloudStats = new CloudStatsService(userDataFile(userData, 'cloud-cache'), {
-    enabled: cloudStatsShouldEnable(appCtx.settings.all.cloudStatsEnabled),
-    endpoints: endpointsLoad.config,
-    patchesUrl: firestonePatchesUrl(appCtx.firestonePack),
-  });
-  appCtx.cloudStats.configureSlice(cloudSliceFromSettings(appCtx.settings.all));
-  appCtx.tracker = new Tracker(
-    appCtx.cardsDb,
-    () => appCtx.settings.all,
-    new QualityStore(userDataFile(userData, 'quality.json')),
-    archetypes,
-  );
-  appCtx.tracker.onChange = broadcast;
-  appCtx.tracker.onMatch = (m, context) => {
-    if (arenaModeShouldApplyOnMatch(context.catchup)) {
-      const mode = arenaModeFromGameType(m.gameType);
-      if (arenaModeKnown(mode) && appCtx.arenaStore.setCurrentMode(mode, m.ts))
-        appCtx.arenaRevision++;
-    }
-    // 好友挑战按设置过滤：不落库（对局内记牌与结果展示不受影响）
-    if (!shouldPersistMatch(m, appCtx.settings.all)) {
-      broadcast();
-      return;
-    }
-    if (m.gameType?.startsWith('GT_BATTLEGROUNDS')) {
-      const rating = appCtx.memoryReader?.current?.bgRating;
-      if (typeof rating === 'number' && Number.isFinite(rating) && rating > 0) {
-        m = { ...m, bgRating: Math.max(0, Math.min(30_000, Math.round(rating))) };
-      }
-    } else {
-      const medal = rankForFormat(appCtx.memoryReader?.current?.rankDetail, m.formatType);
-      if (medal) m = { ...m, rank: medal };
-    }
-    appCtx.matches.appendUnique(m);
-    const enrichKind = m.gameType?.startsWith('GT_BATTLEGROUNDS') ? 'bg' : 'ladder';
-    if (
-      shouldEnqueueSidecarEnrichment({
-        endedAt: m.ts,
-        now: Date.now(),
-        kind: enrichKind,
-        bgRating: m.bgRating,
-        rank: m.rank,
-      })
-    ) {
-      rememberPendingSidecarEnrichment({
-        key: matchRecordKey(m),
-        kind: enrichKind,
-        formatType: m.formatType,
-      });
-    }
-    appCtx.matchesRevision++;
-    // 竞技场 W/L 来自全历史战绩；同模式的后续比赛也必须让页面重新取数。
-    appCtx.arenaRevision++;
-    appCtx.rematchCache = null;
-    broadcast();
-  };
-  appCtx.cardsDb.onChange = () => {
-    appCtx.tracker.refreshNames();
-    appCtx.arenaRevision++;
-    broadcast();
-  };
-
-  // 确保炉石日志开关打开（修改后需重启炉石生效）
-  if (logConfigShouldEnsure(SMOKE)) {
-    const localAppData = process.env.LOCALAPPDATA;
-    if (!logConfigHasLocalAppData(localAppData)) {
-      appCtx.logConfigError = LOG_CONFIG_NO_LOCALAPPDATA;
-    } else {
-      try {
-        appCtx.logConfigChanged = ensureLogConfig(localAppData).changed;
-        appCtx.logConfigError = undefined;
-      } catch (err) {
-        // 不阻塞启动，但必须显式下发错误；false 不能伪装成“配置正常”。
-        appCtx.logConfigError = clipLogConfigError(err);
-      }
-    }
-  }
+  const appPath = app.getAppPath();
+  initAppStores(appCtx, { userData, appPath, locale: app.getLocale(), resolveHsDir });
+  initArenaParser(appCtx, broadcast);
+  const archetypes = initStatsServices(appCtx, { userData, appPath });
+  initTracker(appCtx, { userData, archetypes, broadcast });
+  ensureHsLogConfig(appCtx, SMOKE);
 
   appCtx.watcher = new LogWatcher(
     () => resolveHsDir(),
@@ -1043,7 +715,7 @@ function onAppReady(): void {
   );
   appCtx.watcher.on('session', (dir: string) => {
     appCtx.tracker.resetSession(dir);
-    cancelArenaContainsTimer();
+    cancelArenaContainsTimer(appCtx);
     appCtx.arenaStore.finishContains();
     // 传入会话目录：竞技场解析器据此锚定日志时间（Arena.log mtime / 目录名日期），P1-5
     appCtx.arenaParser.reset(dir);
@@ -1092,56 +764,9 @@ function onAppReady(): void {
     checkHsProcess();
   }
 
-  const locale = CardsDb.localeOf(appCtx.settings.all.lang);
-  if (cardsLoadOnReady(SMOKE, appCtx.cardsDb.hasCache(locale))) {
-    void appCtx.cardsDb.load(locale).then(() => {
-      // 权威牌集改走内存 m_slots；实时路径不再整份 Arena.log 重放。
-      // 启动一次性历史修复见上方 arena-repaired-v1，与此不冲突。
-      appCtx.arenaStore.setRarityOf((id) => appCtx.cardsDb.get(id)?.rarity);
-      if (appCtx.arenaStore.clampAllPicks()) appCtx.arenaRevision++;
-      broadcast();
-    });
-  }
+  loadCardsOnReady(appCtx, SMOKE, broadcast);
 
-  if (smokeShouldNoteRenderer(SMOKE)) {
-    appCtx.smokePendingContents = new Set<WebContents>();
-    for (const w of [mainWin, overlayWin]) {
-      if (!windowIsOpen(w)) continue;
-      const wc = w.webContents;
-      if (smokeRendererNeedsPending(appCtx.smokeReadyContents, wc))
-        appCtx.smokePendingContents.add(wc);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (wc as any).on('console-message', (...args: unknown[]) => {
-        const d = args[1] as { level?: unknown; message?: unknown } | unknown;
-        if (smokeConsoleMessagePayload(d)) {
-          console.log(`[renderer:${String(d.level)}] ${String(d.message)}`);
-        } else {
-          console.log('[renderer]', args.slice(1, 3).map(String).join(' '));
-        }
-      });
-      wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-        if (smokeFailLoadIsMainFrame(isMainFrame)) {
-          finishSmoke(false, `${errorCode} ${errorDescription} ${validatedUrl}`);
-        }
-      });
-      wc.on('preload-error', (_event, preloadPath, error) => {
-        finishSmoke(false, `preload-error ${preloadPath} ${String(error)}`);
-      });
-      wc.on('render-process-gone', (_event, details) => {
-        finishSmoke(false, `render-process-gone ${details.reason} ${details.exitCode}`);
-      });
-    }
-    if (smokePendingCleared(appCtx.smokePendingContents)) {
-      finishSmoke(true);
-    } else {
-      appCtx.smokeExitTimer = setTimeout(() => {
-        finishSmoke(
-          false,
-          `timeout pending=${smokeTimeoutPendingCount(appCtx.smokePendingContents)}`,
-        );
-      }, SMOKE_RENDERER_TIMEOUT_MS);
-    }
-  }
+  installSmokeRendererProbes(appCtx, SMOKE, finishSmoke);
 }
 
 /** 停止主进程常驻资源；可重入 */
