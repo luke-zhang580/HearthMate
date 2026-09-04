@@ -1,0 +1,48 @@
+/**
+ * 整表指纹：基线（lang/rev/筛选/展开集）+ 回放游标；回放局部更新后回写。
+ */
+import { currentState as liveState } from '../shared/context.js';
+import { contentFpVolatile as contentFp } from '../shared/schedule.js';
+import { host, st } from './state.js';
+import { matchOppNameQuery } from './filters.js';
+
+/** 非回放的基线指纹输入：lang / rev / 筛选 / 展开集。回放游标单独拼接 */
+export function matchesBaseFpInput(): unknown {
+  return {
+    lang: liveState()!.lang,
+    rev: st.matchesRev,
+    filters: [
+      (host.$('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-class') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-result') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-format') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-month') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-oppclass') as HTMLSelectElement | null)?.value ?? '',
+      matchOppNameQuery(),
+      (host.$('#match-filter-note') as HTMLInputElement | null)?.value.trim() ?? '',
+      (host.$('#match-filter-coinplay') as HTMLSelectElement | null)?.value ?? '',
+      (host.$('#match-filter-duration') as HTMLSelectElement | null)?.value ?? '',
+    ],
+    expanded: [...st.expandedMatchKeys],
+  };
+}
+
+/** 与 renderMatches 指纹同口径；局部位移后必须回写 lastMatchesFp，避免步进被当成整表 dirty */
+export function matchesContentFp(): string {
+  return contentFp({
+    base: matchesBaseFpInput(),
+    replay: [...st.matchReplayStep.entries()],
+  });
+}
+
+/**
+ * 回放局部更新后回写指纹。只有基线（非回放部分）与上次整表重建一致时才回写：
+ * 若基线已变（例如笔记编辑中 renderMatches 故意提前返回、指纹未落盘的待渲染变更），
+ * 回写会把这笔变更一并吸收、导致 blur 兜底重建被跳过 → 保持 lastMatchesFp 陈旧，
+ * 让下一次 renderMatches 正常走整表重建。
+ */
+export function syncMatchesReplayFp(): void {
+  if (!liveState()) return;
+  if (contentFp(matchesBaseFpInput()) !== st.lastMatchesBaseFp) return;
+  st.lastMatchesFp = matchesContentFp();
+}
