@@ -156,6 +156,79 @@ export interface CloudEndpointStatus {
  * 否则 UI 里的原型胜率与单卡 meta 会对不上（历史上 overview 用 legend-diamond、
  * 明细用 legend，两套数据混在一起）。
  */
+/** 单个原型的卡牌明细抓取结果（getConstructedCardStats 用） */
+interface ConstructedArchetypeDetail {
+  id: number;
+  name: string;
+  rows: ConstructedCardDataRow[];
+  coinPlayInfo: unknown;
+  matchupInfo: unknown;
+  fresh: boolean;
+  fetchedAt: number;
+  sourceUpdatedAt: number | undefined;
+}
+
+/**
+ * 聚合缓存正文解码：兼容旧格式（正文即卡牌表）与新格式（{ stats, sourceUpdatedAt }）。
+ * 无效正文 → stats 为 null（调用方视为「无可回落的聚合」）。
+ */
+function decodeConstructedAggregate(aggregateData: unknown): {
+  stats: Record<string, ConstructedCardCloudStat> | null;
+  sourceUpdatedAt: number | undefined;
+} {
+  const stats =
+    aggregateData && isValidConstructedCardMap(aggregateData)
+      ? aggregateData
+      : aggregateData &&
+          typeof aggregateData === 'object' &&
+          !Array.isArray(aggregateData) &&
+          isValidConstructedCardMap((aggregateData as { stats?: unknown }).stats)
+        ? (aggregateData as { stats: Record<string, ConstructedCardCloudStat> }).stats
+        : null;
+  const sourceUpdatedAt =
+    aggregateData &&
+    typeof aggregateData === 'object' &&
+    !Array.isArray(aggregateData) &&
+    typeof (aggregateData as { sourceUpdatedAt?: unknown }).sourceUpdatedAt === 'number'
+      ? (aggregateData as { sourceUpdatedAt: number }).sourceUpdatedAt
+      : undefined;
+  return { stats, sourceUpdatedAt };
+}
+
+/**
+ * 当前卡组最像哪个原型：按命中卡数排序，命中 ≥ max(5, 卡组卡数一半) 且领先第二名 ≥ 2 才算可信；
+ * 否则返回 null（调用方回落全原型聚合）。
+ */
+function pickPreferredConstructedArchetype(
+  details: readonly ConstructedArchetypeDetail[],
+  preferred: ReadonlySet<string>,
+): { detail: ConstructedArchetypeDetail; matchedCards: number } | null {
+  const ranked = details
+    .map((detail) => {
+      const seen = new Set<string>();
+      let matchedCards = 0;
+      for (const row of detail.rows) {
+        const id = row.cardId?.replace(/^(CORE_|VAN_)/i, '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        if (preferred.has(id)) matchedCards++;
+      }
+      return { detail, matchedCards };
+    })
+    .sort((a, b) => b.matchedCards - a.matchedCards);
+  const selected = ranked[0];
+  const runnerUp = ranked[1];
+  const minMatch = Math.max(5, Math.ceil(preferred.size * 0.5));
+  if (
+    selected &&
+    selected.matchedCards >= minMatch &&
+    selected.matchedCards >= (runnerUp?.matchedCards ?? 0) + 2
+  ) {
+    return selected;
+  }
+  return null;
+}
+
 export class CloudStatsService {
   private readonly fetchFn: FetchFn;
   private readonly now: () => number;
@@ -696,6 +769,44 @@ export class CloudStatsService {
    * 概览与明细均取 CONSTRUCTED_FORMAT/RANK/TIME 同一切片（与 constructedArchetypes 一致，
    * 概览还复用同一缓存键避免重复拉取）。结构不可用时返回 null。
    */
+  /** 并发抓取前 N 个原型的卡牌明细；抓不到或形状不对的原型丢弃（覆盖率由调用方判定）。 */
+  private async loadConstructedArchetypeDetails(
+    top: readonly { id: number; name?: string }[],
+  ): Promise<ConstructedArchetypeDetail[]> {
+    const loadedDetails = await Promise.all(
+      top.map(async (a) => {
+        const url = this.endpointUrl('constructedArchetypePath', {
+          format: CONSTRUCTED_FORMAT,
+          rank: this.slice.constructedRank,
+          time: this.slice.constructedTime,
+          id: String(a.id),
+        });
+        const loaded = await this.loadRawResult(
+          `constructed-archetype-${this.slice.constructedRank}-${this.slice.constructedTime}-${a.id}`,
+          url,
+          isValidConstructedDetailPayload,
+          'constructedDetail',
+        );
+        const json = loaded?.data;
+        if (!json || typeof json !== 'object') return null;
+        const cardsData = (json as { cardsData?: unknown }).cardsData;
+        return Array.isArray(cardsData)
+          ? {
+              id: a.id,
+              name: typeof a.name === 'string' ? a.name : String(a.id),
+              rows: cardsData as ConstructedCardDataRow[],
+              coinPlayInfo: (json as { coinPlayInfo?: unknown }).coinPlayInfo,
+              matchupInfo: (json as { matchupInfo?: unknown }).matchupInfo,
+              fresh: loaded!.fresh,
+              fetchedAt: loaded!.fetchedAt,
+              sourceUpdatedAt: loaded!.sourceUpdatedAt,
+            }
+          : null;
+      }),
+    );
+    return loadedDetails.filter((item): item is ConstructedArchetypeDetail => item !== null);
+  }
+
   async getConstructedCardStats(
     preferredCardIds: readonly string[] = [],
     reportSelection?: (
@@ -721,23 +832,8 @@ export class CloudStatsService {
     );
     const aggKey = `constructed-cards-agg-${this.slice.constructedRank}-${this.slice.constructedTime}`;
     const aggregateEnvelope = this.readEnvelope<unknown>(aggKey);
-    const aggregateData = aggregateEnvelope?.data;
-    const staleAggregate =
-      aggregateData && isValidConstructedCardMap(aggregateData)
-        ? aggregateData
-        : aggregateData &&
-            typeof aggregateData === 'object' &&
-            !Array.isArray(aggregateData) &&
-            isValidConstructedCardMap((aggregateData as { stats?: unknown }).stats)
-          ? (aggregateData as { stats: Record<string, ConstructedCardCloudStat> }).stats
-          : null;
-    const aggregateSourceUpdatedAt =
-      aggregateData &&
-      typeof aggregateData === 'object' &&
-      !Array.isArray(aggregateData) &&
-      typeof (aggregateData as { sourceUpdatedAt?: unknown }).sourceUpdatedAt === 'number'
-        ? (aggregateData as { sourceUpdatedAt: number }).sourceUpdatedAt
-        : undefined;
+    const { stats: staleAggregate, sourceUpdatedAt: aggregateSourceUpdatedAt } =
+      decodeConstructedAggregate(aggregateEnvelope?.data);
     const useAggregateTimes = (): void => {
       if (!aggregateEnvelope) return;
       this.updatedAt = aggregateEnvelope.fetchedAt;
@@ -788,51 +884,7 @@ export class CloudStatsService {
       .slice(0, 12);
     if (top.length === 0) return fallbackToAggregate();
 
-    const loadedDetails = await Promise.all(
-      top.map(async (a) => {
-        const url = this.endpointUrl('constructedArchetypePath', {
-          format: CONSTRUCTED_FORMAT,
-          rank: this.slice.constructedRank,
-          time: this.slice.constructedTime,
-          id: String(a.id),
-        });
-        const loaded = await this.loadRawResult(
-          `constructed-archetype-${this.slice.constructedRank}-${this.slice.constructedTime}-${a.id}`,
-          url,
-          isValidConstructedDetailPayload,
-          'constructedDetail',
-        );
-        const json = loaded?.data;
-        if (!json || typeof json !== 'object') return null;
-        const cardsData = (json as { cardsData?: unknown }).cardsData;
-        return Array.isArray(cardsData)
-          ? {
-              id: a.id,
-              name: typeof a.name === 'string' ? a.name : String(a.id),
-              rows: cardsData as ConstructedCardDataRow[],
-              coinPlayInfo: (json as { coinPlayInfo?: unknown }).coinPlayInfo,
-              matchupInfo: (json as { matchupInfo?: unknown }).matchupInfo,
-              fresh: loaded!.fresh,
-              fetchedAt: loaded!.fetchedAt,
-              sourceUpdatedAt: loaded!.sourceUpdatedAt,
-            }
-          : null;
-      }),
-    );
-    const details = loadedDetails.filter(
-      (
-        item,
-      ): item is {
-        id: number;
-        name: string;
-        rows: ConstructedCardDataRow[];
-        coinPlayInfo: unknown;
-        matchupInfo: unknown;
-        fresh: boolean;
-        fetchedAt: number;
-        sourceUpdatedAt: number | undefined;
-      } => item !== null,
-    );
+    const details = await this.loadConstructedArchetypeDetails(top);
     const coverage = details.length / top.length;
     const freshCoverage = details.filter((item) => item.fresh).length / top.length;
     const fetchedAt = Math.min(overviewResult.fetchedAt, ...details.map((item) => item.fetchedAt));
@@ -843,27 +895,8 @@ export class CloudStatsService {
 
     if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) return fallbackToAggregate();
     if (preferred.size > 0) {
-      const ranked = details
-        .map((detail) => {
-          const seen = new Set<string>();
-          let matchedCards = 0;
-          for (const row of detail.rows) {
-            const id = row.cardId?.replace(/^(CORE_|VAN_)/i, '');
-            if (!id || seen.has(id)) continue;
-            seen.add(id);
-            if (preferred.has(id)) matchedCards++;
-          }
-          return { detail, matchedCards };
-        })
-        .sort((a, b) => b.matchedCards - a.matchedCards);
-      const selected = ranked[0];
-      const runnerUp = ranked[1];
-      const minMatch = Math.max(5, Math.ceil(preferred.size * 0.5));
-      if (
-        selected &&
-        selected.matchedCards >= minMatch &&
-        selected.matchedCards >= (runnerUp?.matchedCards ?? 0) + 2
-      ) {
+      const selected = pickPreferredConstructedArchetype(details, preferred);
+      if (selected) {
         const picked = pickConstructedSliceRows(
           {
             cardsData: selected.detail.rows,
