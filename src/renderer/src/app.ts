@@ -5,7 +5,19 @@ import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
 import { bindFatalHandlers, showFatalBanner } from './shared/fatal.js';
-import { SPECIAL_COUNTER_IDS } from '../../shared/counters.js';
+import {
+  SPECIAL_COUNTER_IDS,
+  counterSideAvailable,
+  counterVisSelectValue,
+} from '../../shared/counters.js';
+import {
+  appVersionLabel,
+  cardPopPosition,
+  cloudStatusClock,
+  cloudStatusDegraded,
+  sceneI18nKey,
+  statusProcessKind,
+} from '../../shared/overlay.js';
 import { errorText } from '../../shared/format.js';
 import {
   initAppMatches,
@@ -92,10 +104,11 @@ const lastFp = { status: '' };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
-/** 场景显示：locale 无 scene.X 键时回退「未知场景（{raw}）」而非裸英文枚举（与 overlayCounters.sceneI18nKey 同口径） */
+/** 场景显示：locale 无 scene.X 键时回退「未知场景（{raw}）」而非裸英文枚举（键单源：shared/overlay.sceneI18nKey） */
 function sceneLabel(raw?: string): string {
-  if (!raw) return t('misc.unknown');
-  return state?.i18n[`scene.${raw}`] ?? fmtOr('scene.unknown', 'Unknown scene ({raw})', { raw });
+  const key = sceneI18nKey(raw);
+  if (!raw) return t(key);
+  return state?.i18n[key] ?? fmtOr('scene.unknown', 'Unknown scene ({raw})', { raw });
 }
 
 function applyI18n(): void {
@@ -140,8 +153,7 @@ function counterModeValue(
 ): CounterVis {
   const pending = pendingCounterModes.get(counterModeKey(id, side));
   if (pending) return pending;
-  const v = s?.counterModes?.[id]?.[side];
-  return v === 'always' || v === 'never' ? v : 'auto'; // counterVisSelectValue
+  return counterVisSelectValue(s?.counterModes?.[id]?.[side] ?? '');
 }
 
 function visSelect(id: SpecialCounterId, side: 'mine' | 'opp', value: string): HTMLSelectElement {
@@ -154,9 +166,9 @@ function visSelect(id: SpecialCounterId, side: 'mine' | 'opp', value: string): H
     opt.textContent = t(`settings.counter.${vis}`);
     sel.append(opt);
   }
-  sel.value = value === 'always' || value === 'never' ? value : 'auto'; // counterVisSelectValue
+  sel.value = counterVisSelectValue(value);
   sel.addEventListener('change', () => {
-    const picked: CounterVis = sel.value === 'always' || sel.value === 'never' ? sel.value : 'auto';
+    const picked: CounterVis = counterVisSelectValue(sel.value);
     const key = counterModeKey(id, side);
     pendingCounterModes.set(key, picked);
     // 以「state ⊕ 待确认层」为底重建全表：只有本格与其它未回流的改动是差量，其余沿用当前值
@@ -195,8 +207,9 @@ function ensureCounterModesUi(): void {
     label.className = 'cm-label';
     label.dataset.counterLabel = id;
     const oppSel = visSelect(id, 'opp', 'auto');
-    // 对手侧日志不可得的计数器：发现次数 / 手牌龙数（与 overlayHud OPP_UNAVAILABLE 同表）
-    if (id === 'drawn' || id === 'discovers' || id === 'dragonsInHand') oppSel.disabled = true;
+    // 对手侧不可得 / 单例计数器：与悬浮层同表（shared/counters.counterSideAvailable，C-22）；
+    // `drawn` 的对手抽牌张数可得，此前设置页多禁了一项
+    if (!counterSideAvailable(id, 'opp')) oppSel.disabled = true;
     host.append(label, visSelect(id, 'mine', 'auto'), oppSel);
   }
 }
@@ -234,10 +247,7 @@ function syncCounterModesUi(s: AppSettings): void {
     const key = counterModeKey(id, side);
     const pending = pendingCounterModes.get(key);
     const fromState = s.counterModes?.[id]?.[side];
-    if (
-      pending &&
-      (fromState === 'always' || fromState === 'never' ? fromState : 'auto') === pending
-    ) {
+    if (pending && counterVisSelectValue(fromState ?? '') === pending) {
       pendingCounterModes.delete(key);
     }
     sel.value = counterModeValue(s, id, side);
@@ -287,11 +297,12 @@ function renderStatus(): void {
     memArenaFrames: state.hs.memReader?.arenaDeckFrameStats ?? null,
     twitchAuth: state.hs.twitchAuthError ?? '',
     obsRemoteBlocked: state.hs.obsRemoteBlocked ?? false,
+    localUnresolved: state.game.localUnresolved ?? false,
   });
   if (fp === lastFp.status) return;
   lastFp.status = fp;
   const hs = state.hs;
-  if (hs.appVersion) $('#version').textContent = `v${hs.appVersion.replace(/^v/i, '')}`; // appVersionLabel
+  if (hs.appVersion) $('#version').textContent = appVersionLabel(hs.appVersion);
 
   const setV = (id: string, text: string, cls?: string) => {
     const el = $(id);
@@ -302,13 +313,14 @@ function renderStatus(): void {
 
   setV('#st-hspath', hs.hsPath ?? t('status.notFound'), hs.hsPath ? '' : 'err');
   setV('#st-logsdir', hs.logsDir ?? t('status.notFound'), hs.logsDir ? '' : 'warn');
-  if (hs.processDetectionError && !hs.processRunning) {
+  const processKind = statusProcessKind(!!hs.processRunning, hs.processDetectionError);
+  if (processKind === 'err') {
     setV('#st-process', t('status.processError'), 'err');
   } else {
     setV(
       '#st-process',
       hs.processRunning ? t('status.running') : t('status.notRunning'),
-      hs.processRunning ? 'ok' : '',
+      processKind,
     );
   }
   setV('#st-scene', sceneLabel(hs.scene));
@@ -372,6 +384,15 @@ function renderStatus(): void {
   } else {
     // 可选集成统一口径（R-22）：关闭即整行隐藏，与 Twitch / HTTP / 侧车一致
     obsRow.classList.add('hidden');
+  }
+
+  // L-23：本地玩家未解析时整局事件不可信（面板可能为空、战绩不记），状态区明确告警
+  const localUnresolvedRow = $('#st-local-unresolved-row');
+  if (state.game.localUnresolved) {
+    localUnresolvedRow.classList.remove('hidden');
+    setV('#st-local-unresolved', t('overlay.localUnresolved'), 'warn');
+  } else {
+    localUnresolvedRow.classList.add('hidden');
   }
 
   const sess = state.session;
@@ -510,10 +531,10 @@ function renderStatus(): void {
   const cloudRow = $('#st-cloud-row');
   cloudRow.classList.toggle('hidden', !state.settings.cloudStatsEnabled);
   if (state.settings.cloudStatsEnabled) {
-    if (state.cloud?.degraded) {
+    if (cloudStatusDegraded(state.settings.cloudStatsEnabled, state.cloud?.degraded)) {
       setV('#st-cloud', t('status.cloudStats.degraded'), 'err');
     } else {
-      const cloudClock = hs.cloudStatsUpdatedAt ?? hs.cloudStatsFetchedAt;
+      const cloudClock = cloudStatusClock(hs.cloudStatsUpdatedAt, hs.cloudStatsFetchedAt);
       if (cloudClock) {
         setV(
           '#st-cloud',
@@ -630,13 +651,16 @@ function positionMainPop(anchor: HTMLElement): void {
   const ar = anchor.getBoundingClientRect();
   const popW = mainCardPop.offsetWidth || 270;
   const popH = mainCardPop.offsetHeight || 360;
-  // 与 overlayCounters.cardPopPosition(prefer: 'right') 同口径
-  let x = ar.right + 10;
-  if (x + popW > innerWidth - 8) x = ar.left - popW - 10;
-  if (x < 8) x = Math.max(8, innerWidth - popW - 8);
-  let y = ar.top;
-  if (y + popH > innerHeight - 8) y = Math.max(8, innerHeight - popH - 8);
-  if (y < 8) y = 8;
+  const { x, y } = cardPopPosition({
+    prefer: 'right',
+    anchorLeft: ar.left,
+    anchorRight: ar.right,
+    anchorTop: ar.top,
+    popW,
+    popH,
+    innerW: innerWidth,
+    innerH: innerHeight,
+  });
   mainCardPop.style.left = `${x}px`;
   mainCardPop.style.top = `${y}px`;
 }

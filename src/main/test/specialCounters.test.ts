@@ -237,7 +237,10 @@ test('SPECIAL_COUNTER_IDS 与设置页 / overlay counterVis 同表', () => {
     fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/overlayHud.ts'), 'utf8'),
   ].join('\n');
   // R-16：设置页不再手抄 id 表，直接 import src/shared/counters.SPECIAL_COUNTER_IDS（单源）
-  assert.match(app, /import \{ SPECIAL_COUNTER_IDS \} from '\.\.\/\.\.\/shared\/counters\.js'/);
+  assert.match(
+    app,
+    /\bSPECIAL_COUNTER_IDS,?\s*[\s\S]{0,200}?from '\.\.\/\.\.\/shared\/counters\.js'/,
+  );
   assert.match(app, /const COUNTER_MODE_IDS = SPECIAL_COUNTER_IDS;/);
   assert.doesNotMatch(app, /const COUNTER_MODE_IDS = \[/);
   for (const id of SPECIAL_COUNTER_IDS) {
@@ -377,18 +380,29 @@ test('shared/counters 是三态显示 / 侧可用性的唯一实现（C-04 / C-2
   assert.equal(shared.counterSideAvailable('drawn', 'opp'), true);
   for (const id of shared.SINGLETON_COUNTER_IDS) assert.ok(SPECIAL_COUNTER_IDS.includes(id));
   for (const id of shared.OPP_UNAVAILABLE_COUNTER_IDS) assert.ok(SPECIAL_COUNTER_IDS.includes(id));
-  // 源码锁：渲染层现有的 singleton / oppUnavailable 标记必须与 shared 表逐条相同
-  // （渲染层改用 shared 表由第二波做；在那之前这条防止两边再次脱节）
+  // 源码锁（第二波 O-03/C-22）：渲染层不再有 singleton / oppUnavailable 手抄标记，
+  // 悬浮层与设置页都 import shared/counters 的判定，两边不可能再脱节。
   const hud = fs.readFileSync(
     path.resolve(__dirname, '../../../src/renderer/src/overlayHud.ts'),
     'utf8',
   );
-  const flagged = (flag: string): string[] => {
-    const out: string[] = [];
-    const re = new RegExp(`id: '([A-Za-z]+)',[^}]*?\\b${flag}: true`, 'g');
-    for (const m of hud.matchAll(re)) out.push(m[1]);
-    return out.sort();
-  };
-  assert.deepEqual(flagged('singleton'), [...shared.SINGLETON_COUNTER_IDS].sort());
-  assert.deepEqual(flagged('oppUnavailable'), [...shared.OPP_UNAVAILABLE_COUNTER_IDS].sort());
+  const app = fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/app.ts'), 'utf8');
+  for (const [name, src] of [
+    ['overlayHud.ts', hud],
+    ['app.ts', app],
+  ] as const) {
+    assert.doesNotMatch(src, /\bsingleton: true/, `${name} 仍有 singleton 手抄标记`);
+    assert.doesNotMatch(src, /\boppUnavailable: true/, `${name} 仍有 oppUnavailable 手抄标记`);
+    assert.match(
+      src,
+      /\bcounterSideAvailable\b[\s\S]{0,200}?from '\.\.\/\.\.\/shared\/counters\.js'/,
+      `${name} 未 import shared/counters.counterSideAvailable`,
+    );
+  }
+  // 悬浮层三态显示直接调 shared.shouldShowCounter，不再手抄 never/always 分支
+  assert.match(hud, /\bshouldShowCounter\b[\s\S]{0,200}?from '\.\.\/\.\.\/shared\/counters\.js'/);
+  assert.match(hud, /return shouldShowCounter\(/);
+  // 设置页禁用名单不再是第三份手抄字面量
+  assert.doesNotMatch(app, /id === 'drawn' \|\| id === 'discovers'/);
+  assert.match(app, /!counterSideAvailable\(id, 'opp'\)/);
 });

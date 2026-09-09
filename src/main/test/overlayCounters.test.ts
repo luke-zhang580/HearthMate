@@ -22,10 +22,8 @@ import {
   bgHeroOpp,
   bgHeroEffectiveHealth,
   bgTierFromHeroes,
-  bgTechLevelOrDefault,
   latestHeroBoard,
   sceneI18nKey,
-  bgPoolTierHash,
   bgPoolSignature,
   bgResimAllowed,
   bgResimButtonVisible,
@@ -37,7 +35,6 @@ import {
   overlayPanelFixedHeight,
   overlayPanelZoomKey,
   secretsUseDemo,
-  bgCombatCardFields,
   turnChimeVolume,
   overlayResizeWidth,
   overlayDragPos,
@@ -49,7 +46,6 @@ import {
   ceaselessLabel,
   nagaGiantCost,
   overloadLabel,
-  OPP_UNAVAILABLE_COUNTERS,
   TURN_BUDGET_SEC,
   turnTimerTone,
   turnProgressPct,
@@ -58,7 +54,6 @@ import {
   secretPossibleCount,
   handCostDelta,
   DEMO_SECRET_IDS,
-  i18nEnumKey,
   i18nEnumValue,
   FMT_TIME_OPTS,
   pickOppCombatBoard,
@@ -75,9 +70,6 @@ import {
   cthunBodyStats,
   nextJadeSize,
   boardKeywordMarks,
-  playOrderRightWithMarks,
-  titanAbilityLine,
-  remainingHeroHp,
   constructedHeroVitals,
   counterTurnSuffix,
   boardAtkHp,
@@ -85,7 +77,6 @@ import {
   manaCrystalLine,
   remainingMana,
   weaponAtkDurability,
-  heroHudLine,
   POP_REL_MAX,
   GEN_PAGE,
   popRelTwoCol,
@@ -103,11 +94,9 @@ import {
   handArcOffsetVh,
   handMarksArcSize,
   handMarksShouldShow,
-  handMarksDefaultX,
   curveBarHeightPct,
   curveBarLabel,
   measureContentSpan,
-  mulliganPhase,
   mulliganSectionVisible,
   mullKeepTone,
   mullKeepAdviceTrusted,
@@ -117,8 +106,6 @@ import {
   bgHeroPlacePrefix,
   bgTrinketNames,
   bgRecentBoards,
-  playOrderIndexLabel,
-  playedCardLine,
   collapseChevron,
   graveTotalCount,
   GRAVE_POOL_KEYS,
@@ -167,7 +154,6 @@ import {
   statusProcessKind,
   cloudStatusDegraded,
   cloudStatusClock,
-  obsStatusForeign,
   simUnsupportedI18nKey,
   handChipSlotLabel,
   arenaOfferScoreLabel,
@@ -258,7 +244,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   );
   assert.equal(bgHeroEffectiveHealth({ health: 12, armor: 4 }), 16);
   assert.equal(bgHeroEffectiveHealth({ health: 0, armor: 4 }), undefined);
-  assert.equal(bgTechLevelOrDefault(0), 1);
   assert.equal(bgTierFromHeroes({ simTiers: { mine: 4, opp: 5 }, heroes: [] }, true), 4);
   assert.equal(latestHeroBoard([{ turn: 1 }, { turn: 3 }, { turn: 2 }])?.turn, 3);
   assert.equal(sceneI18nKey(), 'misc.unknown');
@@ -267,7 +252,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     bgPoolSignature([{ tier: 1, minions: [{ cardId: 'A' }, { cardId: 'B' }] }]).startsWith('1:2:'),
     true,
   );
-  assert.notEqual(bgPoolTierHash(['AB', 'C']), bgPoolTierHash(['A', 'BC']));
   assert.notEqual(
     bgPoolSignature([{ tier: 1, minions: [{ cardId: 'A', remaining: 5, seen: 1 }] }]),
     bgPoolSignature([{ tier: 1, minions: [{ cardId: 'A', remaining: 4, seen: 2 }] }]),
@@ -298,10 +282,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   );
   assert.equal(secretsUseDemo(false, true, false), true);
   assert.equal(secretsUseDemo(true, true, false), false);
-  assert.deepEqual(
-    bgCombatCardFields({ cardId: 'A', atk: 2, health: 3, taunt: true }).slice(0, 4),
-    ['A', 2, 3, true],
-  );
   assert.equal(turnChimeVolume(undefined), 0.5);
   assert.equal(turnChimeVolume(0), 0.05);
   assert.equal(turnChimeVolume(2), 1);
@@ -314,8 +294,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(bodyZoomNeedsFix(203, 200), true);
   assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.panel'));
   assert.deepEqual([...DEMO_SECRET_IDS], ['CORE_EX1_294', 'CORE_EX1_289', 'CORE_LOOT_101']);
-  assert.equal(i18nEnumKey('gt', 'GT_ARENA'), 'gt.GT_ARENA');
-  assert.equal(i18nEnumKey('gt'), undefined);
   assert.equal(i18nEnumValue({ 'gt.GT_ARENA': '竞技场' }, 'gt', 'GT_ARENA', '未知'), '竞技场');
   assert.equal(i18nEnumValue({}, 'gt', 'GT_ARENA', '未知'), 'GT_ARENA');
   assert.equal(i18nEnumValue({}, 'gt', undefined, '未知'), '未知');
@@ -417,12 +395,9 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     }),
     false,
   );
-  assert.equal(handMarksDefaultX(800, 200), 300);
   assert.equal(curveBarHeightPct(3, 6), 50);
   assert.equal(curveBarLabel(7), '7+');
   assert.equal(measureContentSpan(10, 80, 20, 8), 98);
-  assert.equal(mulliganPhase(true, 1), true);
-  assert.equal(mulliganPhase(true, 2), false);
   assert.equal(mulliganSectionVisible(true, 1, 0), false);
   assert.equal(mullKeepTone(55), 'high');
   assert.equal(mullKeepTone(45), 'low');
@@ -447,8 +422,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     bgRecentBoards([{ turn: 1 }, { turn: 4 }, { turn: 2 }], 2).map((b) => b.turn),
     [4, 2],
   );
-  assert.equal(playOrderIndexLabel(3), '#3');
-  assert.equal(playedCardLine('火球术', 2), '火球术 ×2');
   assert.equal(collapseChevron(true), '▸');
   assert.equal(collapseChevron(false), '▾');
   assert.equal(graveTotalCount([{ count: 2 }, { count: 3 }]), 5);
@@ -470,7 +443,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(cloudStatusClock(1_700_000_000_000, 1_800_000_000_000), 1_700_000_000_000);
   assert.equal(cloudStatusClock(undefined, 1_800_000_000_000), 1_800_000_000_000);
   assert.equal(cloudStatusClock(undefined, undefined), undefined);
-  assert.equal(obsStatusForeign(true, true, true), true);
   assert.equal(simUnsupportedI18nKey('anomaly'), 'bg.simUnsupported.anomaly');
   assert.equal(simUnsupportedI18nKey('nope'), 'bg.simUnsupported.unknown');
   assert.equal(handChipSlotLabel(3), '3');
@@ -635,16 +607,11 @@ test('heroPower / menagerie auto 显隐', () => {
   assert.equal(nextJadeSize(4), 5);
   assert.equal(cthunPiecesCount(1, 1, 1, 1), 4);
   assert.deepEqual(boardKeywordMarks({ taunt: true, silenced: true }), ['taunt', 'silence']);
-  assert.equal(playOrderRightWithMarks(2, '3/4', ['嘲讽']), '3/4 #2 嘲讽');
   assert.equal(bgPoolRemaining(4, 15), 11, 'T1 现行 15 份（B-25）');
   assert.equal(bgPoolRemaining(4, undefined), undefined, '份数未知则剩余未知');
-  assert.equal(titanAbilityLine(2), '2/3');
-  assert.equal(titanAbilityLine(undefined), undefined);
 });
 
 test('构筑英雄剩余生命 / 本回合计数后缀', () => {
-  assert.equal(remainingHeroHp(30, 5), 25);
-  assert.equal(remainingHeroHp(5, 9), 0);
   assert.deepEqual(constructedHeroVitals({ health: 30, damage: 4, armor: 2 }), {
     hp: 26,
     armor: 2,
@@ -663,10 +630,6 @@ test('构筑英雄剩余生命 / 本回合计数后缀', () => {
   assert.equal(remainingMana(undefined, 2), undefined);
   assert.equal(weaponAtkDurability(3, 2, 1), '3/1');
   assert.equal(weaponAtkDurability(undefined, 2, 0), '2');
-  assert.equal(
-    heroHudLine({ hp: 25, armor: 2, atk: 5, spellPower: 1, mana: 4, manaMax: 10 }),
-    '25+2 · 5 · 1 · 4/10',
-  );
 });
 
 test('counterHostNeedsRefit：增减或换行才重测，数字刷新不重测', () => {
@@ -691,7 +654,7 @@ test('2026-09 扩充计数器 Auto 口径与徽章文案', () => {
   assert.equal(nagaGiantCost(25), 0);
   assert.equal(overloadLabel(2, 0), '2');
   assert.equal(overloadLabel(2, 3), '2/3');
-  assert.deepEqual([...OPP_UNAVAILABLE_COUNTERS].sort(), ['discovers', 'dragonsInHand']);
+  // 对手侧不可得计数器的唯一来源已收敛到 shared/counters（C-22），断言见 specialCounters.test.ts
 });
 
 test('回合计时预算：75 秒拉绳、最后 20 秒预警、进度封顶', () => {

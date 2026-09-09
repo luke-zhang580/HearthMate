@@ -5,13 +5,22 @@ import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { bgRound } from '../overlayMath.js';
 import {
+  bgCombatAtkHp,
+  bgCombatColHasTurn,
   bgCombatFpSlice,
   bgCombatOppColumn,
   bgCombatSignature as sharedBgCombatSignature,
   bgHeroEffectiveHealth,
   bgHeroMine as sharedBgHeroMine,
   bgHeroOpp as sharedBgHeroOpp,
+  bgLastCombatShouldShow,
+  bgResimAllowed,
+  bgResimButtonVisible,
+  bgSimUiEnabled,
   bgTierFromHeroes,
+  collapseChevron,
+  simUnsupportedI18nKey,
+  trinketsUnknownShouldShow,
   pickOppCombatBoard as sharedPickOppCombatBoard,
 } from '../../../shared/overlay.js';
 import { host } from './state.js';
@@ -150,17 +159,17 @@ function bgManualSimCtx(bg: BgVM): {
   };
 }
 
-/** 与 overlayCounters.bgResimAllowed 同口径 */
+/** 可重摆口径单源：shared/overlay.bgResimAllowed */
 async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> {
-  if (
-    bg.simUnsupportedReason ||
-    bg.duoBoards ||
-    !bgResimMine?.length ||
-    !(bgResimOpp ?? oppCards).length ||
-    !host.api.simulateBgBattle
-  ) {
-    return;
-  }
+  const mineCards = bgResimMine;
+  const allowed = bgResimAllowed({
+    simUnsupportedReason: bg.simUnsupportedReason,
+    hasDuoBoards: !!bg.duoBoards,
+    mineLen: mineCards?.length ?? 0,
+    oppLen: (bgResimOpp ?? oppCards).length,
+    apiPresent: !!host.api.simulateBgBattle,
+  });
+  if (!allowed || !mineCards) return;
   const requestSeq = ++bgResimRequestSeq;
   const signature = bgResimSignature;
   bgResimOdds = null;
@@ -170,7 +179,7 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
     const mine = bgHeroMine(bg);
     const opponent = bgHeroOpp(bg);
     const r = await host.api.simulateBgBattle({
-      mine: toSimPayload(bgResimMine),
+      mine: toSimPayload(mineCards),
       opp: toSimPayload(bgResimOpp ?? oppCards),
       myTier: bgTierFromHeroes(bg, true),
       oppTier: bgTierFromHeroes(bg, false),
@@ -229,7 +238,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
   if (!bg) return;
   const mine = bg.myCombatBoard;
   const opp = pickOppCombatBoard(bg);
-  if (!mine && !opp) return; // bgLastCombatShouldShow
+  if (!bgLastCombatShouldShow(mine, opp)) return;
   syncBgCombatSignature(bg);
 
   const wrap = document.createElement('div');
@@ -239,17 +248,19 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
   head.className = 'sep bg-combat-head';
   head.style.cursor = 'pointer';
   const odds = bgResimMode ? bgResimOdds : bg.simResult;
-  let headText = `${bgCombatCollapsed ? '▸' : '▾'} ${t('bg.lastCombat')}`;
-  if (odds && liveState()!.settings.showBgSim !== false) {
-    // bgSimUiEnabled
+  const simUi = bgSimUiEnabled(liveState()!.settings.showBgSim);
+  let headText = `${collapseChevron(bgCombatCollapsed)} ${t('bg.lastCombat')}`;
+  if (odds && simUi) {
     const simKey = odds.engine === 'pro' ? 'bg.simPro' : 'bg.simEstimate';
     headText += ' · ' + fmt(simKey, { w: odds.win, t: odds.tie, l: odds.loss });
     if (odds.unknown) headText += ` · ${fmt('bg.simUnknown', { n: odds.unknown })}`;
-    if (odds.trinketsUnknown) headText += ` · ${t('bg.simTrinketsUnknown')}`;
+    if (trinketsUnknownShouldShow(liveState()!.settings.showBgSim, odds)) {
+      headText += ` · ${t('bg.simTrinketsUnknown')}`;
+    }
     // B-01 / B-08 标注：pro 回退 basic、伤害未封顶
     if (odds.proFallback) headText += ` · ${t('bg.simProFallback')}`;
     if (odds.damageCapUnknown) headText += ` · ${t('bg.simDamageCapUnknown')}`;
-  } else if (bg.simUnsupportedReason && liveState()!.settings.showBgSim !== false) {
+  } else if (bg.simUnsupportedReason && simUi) {
     headText += ` · ${t(`bg.simUnsupported.${bg.simUnsupportedReason}`)}`;
   }
   if (bgResimMode && bgResimStatus === 'loading') headText += ` · ${t('bg.resimLoading')}`;
@@ -259,15 +270,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
   }
   head.textContent = headText;
   head.title = bg.simUnsupportedReason
-    ? t(
-        bg.simUnsupportedReason === 'duo' ||
-          bg.simUnsupportedReason === 'trinket' ||
-          bg.simUnsupportedReason === 'dark-gift' ||
-          bg.simUnsupportedReason === 'anomaly' ||
-          bg.simUnsupportedReason === 'mega-windfury'
-          ? `bg.simUnsupported.${bg.simUnsupportedReason}`
-          : 'bg.simUnsupported.unknown',
-      )
+    ? t(simUnsupportedI18nKey(bg.simUnsupportedReason))
     : odds?.trinketsUnknown
       ? t('bg.simTrinketsUnknown')
       : t(odds?.engine === 'pro' ? 'bg.simNotePro' : 'bg.simNoteBasic');
@@ -279,7 +282,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
   });
   wrap.append(head);
 
-  if (!bgCombatCollapsed && odds && liveState()!.settings.showBgSim !== false) {
+  if (!bgCombatCollapsed && odds && simUi) {
     const parts: string[] = [];
     if (odds.unknown) parts.push(fmt('bg.simUnknown', { n: odds.unknown }));
     if (odds.avgDamageDealt != null) {
@@ -318,14 +321,17 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
 
   // 重摆按钮（有我方阵容且开启模拟时）
   if (
-    !bgCombatCollapsed &&
-    mine?.cards.length &&
-    opp?.cards.length &&
-    !bg.simUnsupportedReason &&
-    !bg.duoBoards &&
-    liveState()!.settings.showBgSim !== false
+    bgResimButtonVisible({
+      collapsed: bgCombatCollapsed,
+      mineLen: mine?.cards.length ?? 0,
+      oppLen: opp?.cards.length ?? 0,
+      simUnsupportedReason: bg.simUnsupportedReason,
+      hasDuoBoards: !!bg.duoBoards,
+      showBgSim: liveState()!.settings.showBgSim,
+    }) &&
+    mine &&
+    opp
   ) {
-    // bgResimButtonVisible
     const tools = document.createElement('div');
     tools.className = 'bg-combat-tools';
     const btn = document.createElement('button');
@@ -503,10 +509,9 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       col.className = 'bg-combat-col';
       const th = document.createElement('div');
       th.className = 'sep bg-combat-col-title';
-      th.textContent =
-        snap && snap.turn > 0
-          ? `${title} · ${fmt('bg.turnLabel', { n: bgRound(snap.turn) })}`
-          : title;
+      th.textContent = bgCombatColHasTurn(snap?.turn)
+        ? `${title} · ${fmt('bg.turnLabel', { n: bgRound(snap!.turn) })}`
+        : title;
       col.append(th);
       const cards = opts?.reorder && bgResimMine ? bgResimMine : snap?.cards;
       if (cards && cards.length) {
@@ -514,7 +519,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
           const row = host.mkRow({
             cost: c.cost,
             name: c.name,
-            right: c.atk != null && c.health != null ? `${c.atk}/${c.health}` : '', // bgCombatAtkHp
+            right: bgCombatAtkHp(c.atk, c.health),
             cardId: c.cardId,
           });
           if (opts?.reorder && bgResimMine) {

@@ -7,6 +7,7 @@ import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { restoreScrollTop } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import { setBounded } from '../../shared/cache.js';
+import { curveBarHeightPct, curveBarLabel } from '../../shared/overlay.js';
 import {
   getMatchesCache,
   getMatchesSummary,
@@ -131,12 +132,12 @@ export function mkCurveChart(curve: number[], titleKey = 'analysis.curve'): HTML
     track.className = 'deck-analysis-bar-track';
     const bar = document.createElement('div');
     bar.className = 'deck-analysis-bar';
-    bar.style.height = `${Math.round((curve[i] / max) * 100)}%`; // curveBarHeightPct
-    bar.title = `${i === 7 ? '7+' : i}: ${curve[i]}`; // curveBarLabel
+    bar.style.height = `${curveBarHeightPct(curve[i]!, max)}%`;
+    bar.title = `${curveBarLabel(i)}: ${curve[i]}`;
     track.append(bar);
     const lab = document.createElement('span');
     lab.className = 'deck-analysis-bar-lab';
-    lab.textContent = i === 7 ? '7+' : String(i);
+    lab.textContent = curveBarLabel(i);
     col.append(track, lab);
     bars.append(col);
   }

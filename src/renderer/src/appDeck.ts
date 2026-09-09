@@ -8,6 +8,7 @@ import { preserveScrollTop, makeTileLazyLoader } from './shared/dom.js';
 import { withTileLoader } from './shared/tileLoader.js';
 import { buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import { deckPanelStructureSlice, deckPanelValueSlice } from '../../shared/fpSlices.js';
+import { deckInitialTotal, deckMetaInMatch } from '../../shared/overlay.js';
 import {
   hasDeckAnalysis,
   peekDeckAnalysis,
@@ -82,7 +83,8 @@ export function renderDeck(): void {
 /** 卡组元信息行文本（整建与原位 patch 共用）；分析结果只读缓存，不发 IPC */
 export function deckMetaRestText(deck: DeckVM): string {
   const sourceLabel = deck.source === 'manual' ? t('deck.source.manual') : t('deck.source.auto');
-  const inMatch = !!liveState() && (liveState()!.game.inGame || !!liveState()!.game.result); // deckMetaInMatch
+  const inMatch =
+    !!liveState() && deckMetaInMatch(liveState()!.game.inGame, !!liveState()!.game.result);
   const metaParts = [sourceLabel];
   if (inMatch) {
     // 对局中：显示实时剩余与手牌
@@ -92,7 +94,7 @@ export function deckMetaRestText(deck: DeckVM): string {
     );
   } else {
     // 非对局：显示卡组总张数
-    metaParts.push(fmt('deck.cards', { n: deck.cards.reduce((s, c) => s + c.initial, 0) })); // deckInitialTotal
+    metaParts.push(fmt('deck.cards', { n: deckInitialTotal(deck.cards) }));
   }
   // 有卡组码且分析已缓存时追加尘成本与 DK 符文
   const code = deck.code;

@@ -10,9 +10,28 @@ import {
   remainingDeckLinkKeys,
   chipLinkedToDeck,
   lookupArchetypeStat,
-  HAND_AGE_OLD_TURNS,
+  handChipAgeOld,
 } from '../overlayMath.js';
-import { handMarksFpSlice, oppPanelFpSlice } from '../../../shared/overlay.js';
+import {
+  handArcOffsetVh,
+  handChipDerived,
+  handChipOriginClass,
+  handChipSlotLabel,
+  handChipTurnLabel,
+  handMarksArcSize,
+  handMarksFpSlice,
+  handMarksShouldShow,
+  hsArtPortraitUrl,
+  oppCreatedHandCount,
+  oppDeckDrawPct,
+  oppDeckGuessVisible,
+  oppHandSectionVisible,
+  showPossibleCount,
+  timesCountLabel,
+  hsArtTileCss,
+  oppPanelFpSlice,
+} from '../../../shared/overlay.js';
+import { MARKER_I18N } from '../../../shared/cardMarkers.js';
 import { ui, lastFp } from './state.js';
 
 const oppTiles = makeTileLazyLoader();
@@ -59,32 +78,30 @@ function buildHandChip(
   deckKeys: readonly string[],
   opts?: { arc?: boolean },
 ): HTMLElement {
-  // 面板条用 tile；弧形圆球用肖像（与 overlayCounters.hsArtPortraitUrl 同口径）
+  // 面板条用 tile；弧形圆球用肖像（CDN 地址单源：shared/overlay）
   const tileBg = (cardId: string) =>
-    `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png)`;
-  const portraitUrl = (cardId: string) =>
-    `https://art.hearthstonejson.com/v1/256x/${encodeURIComponent(cardId)}.jpg`;
+    `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), ${hsArtTileCss(cardId)}`;
   const chip = document.createElement('div');
   chip.className = opts?.arc ? 'hand-chip hand-chip-arc' : 'hand-chip';
-  if (c.origin === 'created') chip.classList.add('origin-created');
-  else if (c.origin === 'start') chip.classList.add('origin-start');
-  // 与 overlayCounters.handChipDerived 同口径：生成入手或带创建者的抽到复制
-  const derived = c.origin === 'created' || !!c.creatorCardId;
+  const originClass = handChipOriginClass(c.origin);
+  if (originClass) chip.classList.add(originClass);
+  // 生成入手或带创建者的抽到复制（单源：shared/overlay.handChipDerived）
+  const derived = handChipDerived(c.origin, c.creatorCardId);
   if (derived) {
     chip.classList.add('derived');
     chip.title = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
   }
-  if (c.pos != null && c.pos > 0) {
-    // handChipSlotLabel
-    chip.dataset.slot = String(c.pos);
-    const slot = fmt('overlay.oppHandSlot', { n: c.pos });
+  const slotLabel = handChipSlotLabel(c.pos);
+  if (slotLabel) {
+    chip.dataset.slot = slotLabel;
+    const slot = fmt('overlay.oppHandSlot', { n: slotLabel });
     chip.title = chip.title ? `${slot} · ${chip.title}` : slot;
   }
   if (c.turnsInHand && c.turnsInHand > 0) {
     const held = fmt('overlay.turnsInHand', { n: c.turnsInHand });
     chip.title = chip.title ? `${held} · ${chip.title}` : held;
-    // 与 overlayCounters.handChipAgeOld 同口径：久持标记
-    if (c.turnsInHand >= HAND_AGE_OLD_TURNS) chip.classList.add('age-old');
+    // 久持标记（单源：shared/overlay.handChipAgeOld）
+    if (handChipAgeOld(c.turnsInHand)) chip.classList.add('age-old');
   }
   if (c.forged) {
     chip.classList.add('forged');
@@ -115,11 +132,14 @@ function buildHandChip(
     chip.dataset.possiblePool = '1';
     chip.dataset.possibleIds = c.possibleCards.map((p) => p.cardId).join(',');
     chip.dataset.possibleJson = JSON.stringify(c.possibleCards);
-    const pool = fmt('overlay.possibleCount', { n: c.possibleCards.length });
-    chip.title = chip.title ? `${pool} · ${chip.title}` : pool;
+    // 身份已知时不在标题写「可能 N」（单源：shared/overlay.showPossibleCount → cardMarkers）
+    if (showPossibleCount(c.cardId, c.possibleCards.length)) {
+      const pool = fmt('overlay.possibleCount', { n: c.possibleCards.length });
+      chip.title = chip.title ? `${pool} · ${chip.title}` : pool;
+    }
   }
   if (c.markers?.length) {
-    const labels = c.markers.map((m) => t(`marker.${m}`)).join(' ');
+    const labels = c.markers.map((m) => t(MARKER_I18N[m])).join(' ');
     chip.title = chip.title ? `${labels} · ${chip.title}` : labels;
   }
   if (chipLinkedToDeck(c, deckKeys)) {
@@ -146,7 +166,7 @@ function buildHandChip(
       img.alt = c.name ?? c.creatorName ?? artId;
       img.decoding = 'async';
       img.draggable = false;
-      img.src = portraitUrl(artId);
+      img.src = hsArtPortraitUrl(artId);
       chip.append(img);
       if (derived && !c.cardId) {
         const badge = document.createElement('span');
@@ -155,8 +175,7 @@ function buildHandChip(
         chip.append(badge);
       }
     } else {
-      // handChipTurnLabel(turn, origin)
-      const label = c.origin === 'start' || c.turn <= 0 ? 'M' : String(c.turn);
+      const label = handChipTurnLabel(c.turn, c.origin);
       const main = document.createElement('span');
       main.className = 'chip-label';
       main.textContent = label;
@@ -183,15 +202,15 @@ function buildHandChip(
       chip.dataset.possiblePool = '1';
     }
   } else {
-    // handChipTurnLabel：起手 M，其余入手回合
-    label = c.origin === 'start' || c.turn <= 0 ? 'M' : String(c.turn);
+    // 起手 M，其余入手回合（单源：shared/overlay.handChipTurnLabel）
+    label = handChipTurnLabel(c.turn, c.origin);
   }
   const main = document.createElement('span');
   main.className = 'chip-label';
   main.textContent = label;
   chip.append(main);
   const markBits: string[] = [];
-  if (c.markers?.length) markBits.push(...c.markers.map((m) => t(`marker.${m}`)));
+  if (c.markers?.length) markBits.push(...c.markers.map((m) => t(MARKER_I18N[m])));
   if (c.poolKey) markBits.push(tOr(`pool.${c.poolKey}`, c.poolKey));
   if (c.buffs?.length) markBits.push(fmt('overlay.handBuffs', { n: c.buffs.length }));
   if (markBits.length) {
@@ -203,51 +222,6 @@ function buildHandChip(
   return chip;
 }
 
-/**
- * Firestone 扇形偏移（与 overlayCounters.handArcOffsetVh 同表 ×0.2 vh）。
- * renderer 不能 import main，表内联保持同口径。
- */
-const HAND_ARC_LEFT_RAW: Record<number, readonly number[]> = {
-  1: [-31],
-  2: [-58, -4],
-  3: [-75, -25, 23],
-  4: [-95, -52, -7, 39],
-  5: [-99, -65, -29, 6, 42],
-  6: [-103, -75, -45, -15, 17, 45],
-  7: [-106, -81, -56, -29, -3, 22, 46],
-  8: [-104, -84, -62, -40, -17, 6, 28, 48],
-  9: [-106, -87, -69, -49, -30, -10, 9, 29, 49],
-  10: [-108, -90, -74, -56, -39, -21, -3, 15, 33, 50],
-  11: [-109, -92, -76, -60, -44, -28, -13, 3, 20, 35, 50],
-  12: [-109, -95, -80, -66, -51, -37, -22, -7, 9, 23, 38, 53],
-};
-const HAND_ARC_TOP_RAW: Record<number, readonly number[]> = {
-  1: [29],
-  2: [28, 29],
-  3: [28, 28, 28],
-  4: [14, 24, 29, 25],
-  5: [15, 23, 30, 27, 21],
-  6: [10, 21, 27, 31, 29, 23],
-  7: [11, 21, 28, 31, 30, 26, 19],
-  8: [9, 19, 25, 29, 31, 30, 26, 19],
-  9: [3, 14, 23, 29, 31, 30, 28, 23, 15],
-  10: [5, 14, 21, 26, 31, 32, 31, 29, 23, 16],
-  11: [7, 15, 22, 28, 32, 34, 34, 32, 28, 23, 19],
-  12: [3, 11, 18, 25, 29, 32, 33, 33, 31, 28, 23, 18],
-};
-
-function handArcOffsetVhLocal(handSize: number, index: number): { leftVh: number; topVh: number } {
-  if (handSize <= 0 || index < 0) return { leftVh: 0, topVh: 5.8 };
-  const tableN = Math.max(1, Math.min(12, handSize));
-  const leftTable = HAND_ARC_LEFT_RAW[tableN]!;
-  const topTable = HAND_ARC_TOP_RAW[tableN]!;
-  let i = index;
-  if (handSize > 12) i = Math.round((index / Math.max(1, handSize - 1)) * (tableN - 1));
-  i = Math.max(0, Math.min(leftTable.length - 1, i));
-  const round1 = (n: number) => Math.round(n * 10) / 10;
-  return { leftVh: round1(leftTable[i]! * 0.2), topVh: round1(topTable[i]! * 0.2) };
-}
-
 /** 游戏画面顶部的对手手牌弧形标记：Firestone 扇形定位，按 ZONE_POSITION 逐张对应 */
 export function renderHandMarks(): boolean {
   const strip = ui.handMarksStrip;
@@ -256,12 +230,13 @@ export function renderHandMarks(): boolean {
   const chipsHost = document.getElementById('hand-marks-chips') ?? strip;
   const s = liveState()!.settings;
   const hand = liveState()!.opp.hand ?? [];
-  const show =
-    !ui.soloPanel &&
-    s.overlayEnabled &&
-    s.showOppHandMarks &&
-    liveState()!.game.inGame &&
-    hand.length > 0; // handMarksShouldShow
+  const show = handMarksShouldShow({
+    soloPanel: !!ui.soloPanel,
+    overlayEnabled: s.overlayEnabled,
+    showOppHandMarks: s.showOppHandMarks,
+    inGame: liveState()!.game.inGame,
+    handLen: hand.length,
+  });
   strip.classList.toggle('hidden', !show);
   strip.classList.add('hand-marks-arc');
   if (!show) {
@@ -286,7 +261,7 @@ export function renderHandMarks(): boolean {
     const n = hand.length;
     hand.forEach((c, i) => {
       const chip = buildHandChip(c, deckKeys, { arc: true });
-      const { leftVh, topVh } = handArcOffsetVhLocal(n, i);
+      const { leftVh, topVh } = handArcOffsetVh(n, i);
       chip.style.left = `calc(50% + ${leftVh}vh)`;
       chip.style.top = `${topVh}vh`;
       // 中间牌叠在上层，贴近 Firestone 手牌扇形遮挡关系
@@ -301,19 +276,11 @@ export function renderHandMarks(): boolean {
     }
     lastFp.hand = fp;
   }
-  // Firestone widget：宽=游戏高、高=0.1×高、水平居中（handMarksArcSize）
-  const gameH = Math.max(1, innerHeight);
-  const gameW = Math.max(1, innerWidth);
-  const arcW = Math.min(gameW, gameH);
-  const arcH = Math.round(gameH * 0.1);
-  strip.style.width = `${arcW}px`;
-  strip.style.height = `${arcH}px`;
-  ui.positionPanel(
-    strip,
-    s.overlayPosHandMarks ?? { x: -1, y: -1 },
-    Math.max(0, 0.5 * (gameW - gameH)),
-    0,
-  );
+  // Firestone widget：宽=游戏高、高=0.1×高、水平居中（单源：shared/overlay.handMarksArcSize）
+  const arc = handMarksArcSize(innerWidth, innerHeight);
+  strip.style.width = `${arc.width}px`;
+  strip.style.height = `${arc.height}px`;
+  ui.positionPanel(strip, s.overlayPosHandMarks ?? { x: -1, y: -1 }, arc.defaultX, arc.defaultY);
   strip.style.transform = `scale(${s.overlayScale})`;
   return !skipped;
 }
@@ -423,8 +390,7 @@ function buildOppBody(
 
   // 对手手牌 chips（在「已使用的牌」之前）
   const hand = opp.hand ?? [];
-  if (s.showOppHand && (hand.length > 0 || opp.mulliganCount > 0)) {
-    // oppHandSectionVisible
+  if (oppHandSectionVisible(s.showOppHand, hand.length, opp.mulliganCount)) {
     const head = document.createElement('div');
     head.className = 'sep hand-head';
     const title = document.createElement('span');
@@ -433,7 +399,7 @@ function buildOppBody(
     head.append(title);
     head.title = t('overlay.oppHandLegend');
     // 生成/衍生牌计数徽章（含带创建者标记的抽到复制）
-    const createdN = hand.filter((c) => c.origin === 'created' || c.creatorCardId).length; // oppCreatedHandCount
+    const createdN = oppCreatedHandCount(hand);
     if (createdN > 0) {
       const cr = document.createElement('span');
       cr.className = 'hand-created-count';
@@ -456,8 +422,7 @@ function buildOppBody(
     }
   }
 
-  if (s.showOppDeckGuess && (opp.deckImported || (opp.guess?.length ?? 0) > 0)) {
-    // oppDeckGuessVisible
+  if (oppDeckGuessVisible(s.showOppDeckGuess, opp.deckImported, (opp.guess?.length ?? 0) > 0)) {
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.oppDeckGuess');
@@ -493,10 +458,7 @@ function buildOppBody(
       const inHand = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) === 100);
       const gone = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) !== 100);
       for (const c of [...alive, ...inHand, ...gone]) {
-        const drawChance =
-          opp.deckModelReliable && opp.deckCount > 0 && c.remaining > 0
-            ? Math.min(100, Math.round((c.remaining / opp.deckCount) * 100))
-            : 0; // oppDeckDrawPct
+        const drawChance = oppDeckDrawPct(c.remaining, opp.deckCount, opp.deckModelReliable);
         const holdChance = holdOf(c);
         // 格子只放一种含义（与 overlayPolicy.oppDeckRowPctKind 一致）：有剩余显示下一抽，已揭示在手用短标记，持有%只进 tooltip
         const pct =
@@ -528,7 +490,7 @@ function buildOppBody(
             cost: c.cost,
             name: c.name,
             right: opp.deckModelReliable
-              ? `×${c.remaining}`
+              ? timesCountLabel(c.remaining)
               : c.remaining > 0
                 ? `≤${c.remaining}`
                 : '',
@@ -558,7 +520,7 @@ function buildOppBody(
         ui.mkRow({
           cost: c.cost,
           name: c.name,
-          right: `×${c.count}`,
+          right: timesCountLabel(c.count),
           cardId: c.cardId,
           premium: c.premium,
         }),
@@ -572,8 +534,8 @@ function buildOppBody(
     sep.textContent = t('overlay.oppSummoned');
     body.append(sep);
     for (const c of opp.summoned) {
-      const marks = (c.markers ?? []).map((m) => t(`marker.${m}`)).join('');
-      const right = [c.gift ? t('overlay.gift') : '', marks, `×${c.count}`]
+      const marks = (c.markers ?? []).map((m) => t(MARKER_I18N[m])).join('');
+      const right = [c.gift ? t('overlay.gift') : '', marks, timesCountLabel(c.count)]
         .filter(Boolean)
         .join(' ');
       const row = ui.mkRow({ cost: c.cost, name: c.name, right, cardId: c.cardId });

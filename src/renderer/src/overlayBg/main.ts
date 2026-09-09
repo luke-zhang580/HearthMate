@@ -4,7 +4,17 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt, tOr } from '../shared/i18n.js';
 import { bgRound } from '../overlayMath.js';
-import { bgShopCompletesTriple } from '../../../shared/overlay.js';
+import {
+  bgEnvRowShouldShow,
+  bgHeroHpText,
+  bgHeroPlacePrefix,
+  bgRecentBoards,
+  bgShopCompletesTriple,
+  bgTierStars,
+  bgTrinketNames,
+  hsArtTileCss,
+  latestHeroBoard,
+} from '../../../shared/overlay.js';
 import { tribesForDisplay } from '../../../shared/bgTribes.js';
 import { host } from './state.js';
 import { renderBgLastCombatSection } from './combat.js';
@@ -32,7 +42,7 @@ export function renderBgMain(bg: BgVM): void {
     row.className = 'bg-hero-row' + (h.isNextOpponent ? ' next-opp' : '');
     if (h.heroCardId) {
       row.dataset.cardId = h.heroCardId;
-      row.style.backgroundImage = `url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(h.heroCardId)}.png)`;
+      row.style.backgroundImage = hsArtTileCss(h.heroCardId);
     }
     const shade = document.createElement('div');
     shade.className = 'shade';
@@ -44,13 +54,12 @@ export function renderBgMain(bg: BgVM): void {
 
     const name = document.createElement('div');
     name.className = 'name';
-    const placeStr = h.place != null ? `#${h.place} ` : ''; // bgHeroPlacePrefix
-    name.textContent = `${placeStr}${h.name}`;
+    name.textContent = `${bgHeroPlacePrefix(h.place)}${h.name}`;
     name.title = h.name;
 
     // 对手已获得饰品：整行与名字 title 追加饰品名列表（日志可见时才有）
     if (h.trinkets && h.trinkets.length > 0) {
-      const trinketLine = `${t('bg.trinkets')}: ${h.trinkets.map((x) => x.name).join(' · ')}`;
+      const trinketLine = `${t('bg.trinkets')}: ${bgTrinketNames(h.trinkets)}`;
       row.title = trinketLine;
       name.title = `${h.name}\n${trinketLine}`;
     }
@@ -58,12 +67,12 @@ export function renderBgMain(bg: BgVM): void {
     const meta = document.createElement('div');
     meta.className = 'bg-meta';
     const hp = document.createElement('span');
-    hp.textContent = h.armor > 0 ? `${h.health}+${h.armor}` : String(h.health); // bgHeroHpText
+    hp.textContent = bgHeroHpText(h.health, h.armor);
     meta.append(hp);
     if (h.techLevel != null) {
       const tier = document.createElement('span');
       tier.className = 'bg-tier';
-      tier.textContent = '⭐'.repeat(Math.max(1, Math.min(h.techLevel, 7))); // bgTierStars
+      tier.textContent = bgTierStars(h.techLevel);
       tier.title = fmt('bg.tier', { n: h.techLevel });
       meta.append(tier);
     }
@@ -116,9 +125,7 @@ export function renderBgMain(bg: BgVM): void {
       head.className = 'sep';
       head.textContent = t('bg.lastBoard');
       board.append(head);
-      const latestCards = h.lastBoard?.length
-        ? h.lastBoard
-        : [...(boards ?? [])].sort((a, b) => b.turn - a.turn)[0]?.cards;
+      const latestCards = h.lastBoard?.length ? h.lastBoard : latestHeroBoard(boards)?.cards;
       if (latestCards) {
         for (const c of latestCards) {
           board.append(host.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
@@ -126,7 +133,7 @@ export function renderBgMain(bg: BgVM): void {
       }
       // 多条历史：按回合倒序展示最近 2–3 次（紧凑：标题 + 随从名）
       if (boards && boards.length > 1) {
-        const recent = [...boards].sort((a, b) => b.turn - a.turn).slice(0, 3); // bgRecentBoards
+        const recent = bgRecentBoards(boards);
         for (const snap of recent) {
           const turnHead = document.createElement('div');
           turnHead.className = 'sep bg-board-turn';
@@ -187,18 +194,17 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   const hasCurve = !!(bg.hpCurve && bg.hpCurve.length);
   const hasShop = !!(bg.shop && bg.shop.length);
   const hasMmr = !!(bg.oppMmr && bg.oppMmr.length);
-  if (
-    !hasAnomaly &&
-    !hasTrinkets &&
-    !hasRaces &&
-    !hasTriples &&
-    !hasGold &&
-    !hasCurve &&
-    !hasShop &&
-    !hasMmr
-  ) {
-    return;
-  } // bgEnvRowShouldShow
+  const shouldShow = bgEnvRowShouldShow({
+    anomaly: hasAnomaly,
+    trinkets: hasTrinkets,
+    races: hasRaces,
+    triples: hasTriples,
+    gold: hasGold,
+    curve: hasCurve,
+    shop: hasShop,
+    mmr: hasMmr,
+  });
+  if (!shouldShow) return;
 
   const env = document.createElement('div');
   env.className = 'bg-env';

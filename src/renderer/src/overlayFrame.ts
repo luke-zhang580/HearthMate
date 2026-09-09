@@ -3,7 +3,20 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { clampBodyZoom } from './overlayMath.js';
-import { nextIgnoreSend, type IgnoreSendMemo } from '../../shared/overlay.js';
+import {
+  bodyZoomFromMeasure,
+  bodyZoomNeedsFix,
+  clampOverlayPanelPos,
+  measureContentSpan,
+  nextIgnoreSend,
+  overlayDragPos,
+  overlayPanelFixedHeight,
+  overlayPanelWidth,
+  overlayPanelZoomKey,
+  overlayResizeWidth,
+  OVERLAY_IGNORE_CLOSEST_SEL,
+  type IgnoreSendMemo,
+} from '../../shared/overlay.js';
 import type {
   OverlayPixelPos,
   OverlayPixelPosKey,
@@ -75,24 +88,21 @@ export function positionPanel(
 ): OverlayPixelPos | null {
   // 独立窗口单面板：由窗口本身定位，禁用绝对定位
   if (ui.soloPanel) return null;
-  // 与 overlayCounters.clampOverlayPanelPos 同口径
-  const x = Math.max(0, Math.min(pos.x >= 0 ? pos.x : defX, innerWidth - 60));
-  const y = Math.max(0, Math.min(pos.y >= 0 ? pos.y : defY, innerHeight - 60));
+  const { x, y } = clampOverlayPanelPos(pos, defX, defY, innerWidth, innerHeight);
   panel.style.left = `${x}px`;
   panel.style.top = `${y}px`;
   return { x, y };
 }
 
-/** 宽默认 280；固定高夹进视口（与 overlayCounters.overlayPanelWidth / overlayPanelFixedHeight 同口径） */
+/** 宽默认 280；固定高夹进视口（单源：shared/overlay.overlayPanelWidth / overlayPanelFixedHeight） */
 export function applySize(panel: HTMLElement, size: { w: number; h: number }, top?: number): void {
-  const w = size.w > 0 ? size.w : 280;
+  const w = overlayPanelWidth(size.w);
   panel.style.width = `${w}px`;
   // h>0：面板整体固定高（内容随之缩放）；h<=0：自动高度（随内容，CSS 上限 82vh）
   if (size.h > 0) {
     const scale = liveState()?.settings.overlayScale ?? 1;
     const y = top ?? panel.offsetTop;
-    const maxH = (innerHeight - y) / scale;
-    panel.style.height = `${Math.max(160, Math.min(size.h, maxH))}px`;
+    panel.style.height = `${overlayPanelFixedHeight(size.h, y, innerHeight, scale)}px`;
     panel.style.maxHeight = 'none';
   } else {
     panel.style.height = '';
@@ -107,7 +117,7 @@ export function measureContentH(body: HTMLElement): number {
   if (!first || !last) return 0;
   const cs = getComputedStyle(body);
   const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-  return last.offsetTop + last.offsetHeight - first.offsetTop + pad; // measureContentSpan
+  return measureContentSpan(first.offsetTop, last.offsetTop, last.offsetHeight, pad);
 }
 
 /**
@@ -142,8 +152,7 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
       m.panel.style.removeProperty('--body-zoom');
       continue;
     }
-    // 与 overlayCounters.bodyZoomFromMeasure 同口径
-    const z = clampBodyZoom(m.avail / m.natural);
+    const z = bodyZoomFromMeasure(m.avail, m.natural);
     m.panel.style.setProperty('--body-zoom', z.toFixed(3));
     second.push({ panel: m.panel, body: m.body, z, avail: m.avail });
   }
@@ -151,8 +160,8 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
   const fixes: { panel: HTMLElement; z: number }[] = [];
   for (const m of second) {
     const now = measureContentH(m.body);
-    // 与 overlayCounters.bodyZoomNeedsFix 同口径（偏差 > 2px 才二次校正）
-    if (now > 0 && Math.abs(now - m.avail) > 2) {
+    // 偏差 > 2px 才二次校正（单源：shared/overlay.bodyZoomNeedsFix）
+    if (bodyZoomNeedsFix(now, m.avail)) {
       fixes.push({ panel: m.panel, z: clampBodyZoom((m.z * m.avail) / now) });
     }
   }
@@ -163,10 +172,18 @@ export function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
   fitBodiesZoom([{ panel, explicitH }]);
 }
 
-/** 与 overlayCounters.overlayPanelZoomKey 同口径 */
+/** 单源：shared/overlay.overlayPanelZoomKey */
 export function panelZoomKey(panel: HTMLElement, explicitH: boolean): string {
   const s = liveState()?.settings;
-  return `${explicitH ? 1 : 0}|${s?.overlayFontScale ?? 1}|${s?.overlayScale ?? 1}|${panel.style.width}|${panel.style.height}|${innerWidth}x${innerHeight}`;
+  return overlayPanelZoomKey({
+    explicitH,
+    fontScale: s?.overlayFontScale ?? 1,
+    overlayScale: s?.overlayScale ?? 1,
+    width: panel.style.width,
+    height: panel.style.height,
+    innerW: innerWidth,
+    innerH: innerHeight,
+  });
 }
 
 export function enqueueZoom(
@@ -341,7 +358,7 @@ export function commitResize(): void {
   const { el, key, hTouched, pointerId, captureEl } = resize;
   resize = null;
   releaseCapture(pointerId, captureEl);
-  const w = Math.max(220, Math.min(el.offsetWidth, 420));
+  const w = overlayResizeWidth(el.offsetWidth, 0);
   const prev =
     key === 'overlaySizeDeck'
       ? liveState()?.settings.overlaySizeDeck
@@ -358,10 +375,7 @@ export function commitPointerOps(): void {
 export function updateIgnoreAt(x: number, y: number): void {
   lastPointer = { x, y };
   const el = document.elementFromPoint(x, y);
-  // 与 overlayCounters.OVERLAY_IGNORE_CLOSEST_SEL 同口径
-  setIgnore(
-    !el?.closest('.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip'),
-  );
+  setIgnore(!el?.closest(OVERLAY_IGNORE_CLOSEST_SEL));
 }
 
 function bindOverlayPointerChrome(): void {
@@ -374,9 +388,14 @@ function bindOverlayPointerChrome(): void {
       }
     }
     if (drag) {
-      // 与 overlayCounters.overlayDragPos 同口径（边距 60）
-      const x = Math.max(0, Math.min(e.clientX - drag.dx, innerWidth - 60));
-      const y = Math.max(0, Math.min(e.clientY - drag.dy, innerHeight - 60));
+      const { x, y } = overlayDragPos(
+        e.clientX,
+        e.clientY,
+        drag.dx,
+        drag.dy,
+        innerWidth,
+        innerHeight,
+      );
       drag.el.style.left = `${x}px`;
       drag.el.style.top = `${y}px`;
       return;
@@ -385,8 +404,7 @@ function bindOverlayPointerChrome(): void {
       const scale = liveState()?.settings.overlayScale ?? 1;
       const dw = (e.clientX - resize.startX) / scale;
       const dh = (e.clientY - resize.startY) / scale;
-      // 与 overlayCounters.overlayResizeWidth 同口径（220–420）
-      const w = Math.max(220, Math.min(resize.startW + dw, 420));
+      const w = overlayResizeWidth(resize.startW, dw);
       resize.el.style.width = `${w}px`;
       if (Math.abs(dh) >= 3) resize.hTouched = true;
       if (resize.hTouched) {
