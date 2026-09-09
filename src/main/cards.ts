@@ -12,13 +12,9 @@ import {
   RelatedData,
   RelatedFetchError,
 } from './relatedData';
-import {
-  cardIdLookupKeys,
-  darkGiftPoolHit,
-  emptyFirestonePack,
-  type FirestonePack,
-} from './firestonePack';
+import { darkGiftPoolHit, emptyFirestonePack, type FirestonePack } from './firestonePack';
 import { specialPoolKeyOf, type SpecialHandPool } from './hs/handPools';
+import { cardIdLookupKeys, stripSetPrefix } from '../shared/cardId.js';
 
 export interface CardData {
   id: string;
@@ -296,6 +292,29 @@ export function arenaSetsSentinel(
 export type CardPoolFormat = 'standard' | 'wild' | 'arena' | 'none';
 
 const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** HearthstoneJSON cards.json 实测 zhCN ≈ 40 MB；64 MB 留余量（D-08：此前 128 MB） */
+const CARDS_JSON_MAX_BYTES = 64 * 1024 * 1024;
+/** secretsOfClass / collectiblePool 缓存条数上限（C-24）：按插入序淘汰最旧 */
+const POOL_CACHE_MAX = 64;
+/** token 命名约定：`<母卡id>t` 后只允许短小写/数字尾巴（t、t2、t3e、ta…） */
+const TOKEN_SUFFIX_RE = /^[0-9a-z]{0,4}$/;
+
+/** 小型有界缓存：超过上限按插入序淘汰最旧（Map 保序） */
+function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  if (map.size >= max) map.delete(map.keys().next().value!);
+  map.set(key, value);
+}
+
+/** 搜索用预建索引条目（D-20）：小写名 / id 与大写分类字段在构建期算好 */
+interface SearchEntry {
+  card: CardData;
+  nameLower: string;
+  idLower: string;
+  typeUpper: string;
+  classUpper: string;
+  classesUpper: string[];
+  rarityBucket: string;
+}
 
 /** TTL 内视为新鲜；mtime 略超前 now（NTFS 时钟）仍算新鲜，不打网。 */
 export function isCardCacheFresh(mtimeMs: number, nowMs: number, ttlMs: number): boolean {
@@ -382,7 +401,13 @@ export class CardsDb {
   locale = 'zhCN';
   count = 0;
   error?: string;
+  /** 卡库下载成功但写盘失败（D-03）：内存已可用，只记状态供状态页；下次成功写盘清空 */
+  persistError?: string;
+  /** refreshRelated 抓取成功但写盘失败：内存已切换到新关系，只记状态 */
+  relatedPersistError?: string;
   onChange?: () => void;
+  /** 在途 load（D-08 single-flight）：同 locale+force 复用；不同参数中止旧下载 */
+  private inflight: { key: string; promise: Promise<void>; ac: AbortController } | null = null;
   private fetchTimeoutMs: number;
   private cacheTtlMs: number;
   private downloadMaxAttempts: number;
@@ -444,6 +469,42 @@ export class CardsDb {
    *   否则保持 'error'——避免切换语言失败后拿着旧语言卡名谎报就绪
    */
   async load(locale: string, forceDownload = false): Promise<void> {
+    const key = `${locale}|${forceDownload ? 1 : 0}`;
+    if (this.inflight) {
+      if (this.inflight.key === key) return this.inflight.promise;
+      // 快速切语言 / 连点刷新：旧下载的结果无论如何会被 generation 丢弃，直接中止省流量与内存
+      this.inflight.ac.abort();
+    }
+    const ac = new AbortController();
+    const promise = this.loadUnshared(locale, forceDownload, ac.signal).finally(() => {
+      if (this.inflight?.promise === promise) this.inflight = null;
+    });
+    this.inflight = { key, promise, ac };
+    return promise;
+  }
+
+  /** 只读本地缓存（同步，不下载）：离线回放工具用（D-32）。成功返回 true。 */
+  loadCacheOnly(locale: string): boolean {
+    this.loadGeneration++;
+    this.locale = locale;
+    const cache = this.cachePath(locale);
+    const legacy = this.legacyCachePath(locale);
+    const ok =
+      (fs.existsSync(cache) && this.tryLoadCache(cache, locale)) ||
+      (fs.existsSync(legacy) && this.tryLoadCache(legacy, locale));
+    if (ok) {
+      this.status = 'ready';
+      this.error = undefined;
+      this.onChange?.();
+    }
+    return ok;
+  }
+
+  private async loadUnshared(
+    locale: string,
+    forceDownload: boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
     const generation = ++this.loadGeneration;
     this.locale = locale;
     const cache = this.cachePath(locale);
@@ -468,20 +529,27 @@ export class CardsDb {
       this.onChange?.();
     }
     try {
-      const raw = await this.download(locale);
+      const raw = await this.download(locale, signal);
       if (generation !== this.loadGeneration) return;
-      writeJsonAtomic(cache, raw);
-      // v6 写盘成功后立即清掉同语言 v5 遗留（P2-21b）：否则将来 v6 损坏被自愈删除时，
-      // hasCache/load 会落回缺 attack 字段的 v5 旧缓存，"缺字段问题复活"。
-      try {
-        fs.rmSync(legacy, { force: true });
-      } catch {
-        /* 删除失败不影响本次加载；下次升级成功时再试 */
-      }
+      // D-03：先入内存再 best-effort 落盘。此前写盘失败即丢弃整份下载，首启退化为 id 显示。
       this.index(raw);
       this.loadedLocale = locale;
       this.status = 'ready';
       this.error = undefined;
+      try {
+        writeJsonAtomic(cache, raw);
+        this.persistError = undefined;
+        // v6 写盘成功后立即清掉同语言 v5 遗留（P2-21b）：否则将来 v6 损坏被自愈删除时，
+        // hasCache/load 会落回缺 attack 字段的 v5 旧缓存，"缺字段问题复活"。
+        try {
+          fs.rmSync(legacy, { force: true });
+        } catch {
+          /* 删除失败不影响本次加载；下次升级成功时再试 */
+        }
+      } catch (writeErr) {
+        this.persistError = writeErr instanceof Error ? writeErr.message : String(writeErr);
+        console.warn('[cards] cache persist failed', this.persistError);
+      }
     } catch (e) {
       if (generation !== this.loadGeneration) return;
       this.error = e instanceof Error ? e.message : String(e);
@@ -507,16 +575,17 @@ export class CardsDb {
   }
 
   /** 从 HearthstoneJSON 下载并裁剪为 CardData 列表；失败/超时/结构异常抛错 */
-  private async download(locale: string): Promise<CardData[]> {
+  private async download(locale: string, signal?: AbortSignal): Promise<CardData[]> {
     const url = `https://api.hearthstonejson.com/v1/latest/${locale}/cards.json`;
     // 统一网络口径（P2-21c）：UA 标识 + 默认 3 次指数退避，对齐 relatedData 先例。
     // 重试只覆盖传输层（网络错误/非 2xx/截断解析失败）；下方映射 schema 校验是确定性失败，不重试。
     const json = (await fetchJsonLimited(url, {
-      maxBytes: 128 * 1024 * 1024,
+      maxBytes: CARDS_JSON_MAX_BYTES,
       timeoutMs: this.fetchTimeoutMs,
       userAgent: HEARTHMATE_USER_AGENT,
       maxAttempts: this.downloadMaxAttempts,
       retryBaseDelayMs: this.downloadRetryBaseDelayMs,
+      ...(signal ? { signal } : {}),
     })) as Record<string, unknown>[];
     if (!Array.isArray(json)) throw new Error('unexpected cards.json payload (not an array)');
     if (json.length > 100_000) throw new Error('unexpected cards.json payload (too many cards)');
@@ -670,6 +739,7 @@ export class CardsDb {
     }
     this.count = raw.length;
     this.buildTokenIndex();
+    this.buildSearchIndex();
     // 赛季过期哨兵（P1-6b）：只警示，不改变卡池行为
     this.arenaSentinel = arenaSetsSentinel(this.byId.values());
     if (this.arenaSentinel.degraded) {
@@ -704,24 +774,45 @@ export class CardsDb {
    */
   private buildTokenIndex(): void {
     this.tokenByBase.clear();
+    // 同一张卡在各 't' 位置得到的前缀长度互异、剥前缀后的键也不可能与自身前缀相同，
+    // 因此天然无重复，不再做 arr.includes 的 O(n) 去重（D-31）。
     const add = (key: string, c: CardData) => {
       if (!key) return;
       const arr = this.tokenByBase.get(key);
-      if (arr) {
-        if (!arr.includes(c)) arr.push(c);
-      } else {
-        this.tokenByBase.set(key, [c]);
-      }
+      if (arr) arr.push(c);
+      else this.tokenByBase.set(key, [c]);
     };
     for (const c of this.byId.values()) {
       if (c.type === 'ENCHANTMENT') continue;
       for (let i = 0; i < c.id.length; i++) {
         if (c.id.charCodeAt(i) !== 116 /* 't' */) continue;
+        // 只有 't' 之后是短小写/数字尾巴才是 token 命名（D-31：Story_ / TB_BaconShop 里的 t 不建键）
+        if (!TOKEN_SUFFIX_RE.test(c.id.slice(i + 1))) continue;
         const base = c.id.slice(0, i);
         add(base, c);
-        const stripped = base.replace(/^(CORE_|VAN_)/i, '');
+        const stripped = stripSetPrefix(base);
         if (stripped !== base) add(stripped, c);
       }
+    }
+  }
+
+  private searchIndex: SearchEntry[] = [];
+
+  /** 组卡器搜索索引（D-20）：只含可收藏卡，字段小写/大写化一次，避免每次按键全表三次字符串分配 */
+  private buildSearchIndex(): void {
+    this.searchIndex = [];
+    for (const c of this.byId.values()) {
+      if (!c.collectible || !c.dbfId) continue;
+      const rarityUpper = (c.rarity ?? '').toUpperCase();
+      this.searchIndex.push({
+        card: c,
+        nameLower: c.name.toLowerCase(),
+        idLower: c.id.toLowerCase(),
+        typeUpper: (c.type ?? '').toUpperCase(),
+        classUpper: (c.cardClass ?? '').toUpperCase(),
+        classesUpper: (c.classes ?? []).map((x) => x.toUpperCase()),
+        rarityBucket: rarityUpper === 'FREE' ? 'COMMON' : rarityUpper,
+      });
     }
   }
 
@@ -771,35 +862,27 @@ export class CardsDb {
     const cost = filter?.cost ?? '';
     if (q.length < 2 && !klass) return [];
     const out: CardData[] = [];
-    for (const c of this.byId.values()) {
-      if (!c.collectible || !c.dbfId) continue;
-      const cardType = (c.type ?? '').toUpperCase();
+    for (const e of this.searchIndex) {
+      const c = e.card;
       if (
-        (cardType === 'HERO' || cardType === 'HERO_POWER' || cardType === 'ENCHANTMENT') &&
-        c.id.toLowerCase() !== q
+        (e.typeUpper === 'HERO' || e.typeUpper === 'HERO_POWER' || e.typeUpper === 'ENCHANTMENT') &&
+        e.idLower !== q
       ) {
         continue;
       }
       if (klass) {
-        const cc = (c.cardClass ?? '').toUpperCase();
-        const classes = (c.classes ?? []).map((x) => x.toUpperCase());
-        if (classes.length > 0) {
-          if (!classes.includes(klass)) continue;
-        } else if (cc !== klass && cc !== 'NEUTRAL') {
+        if (e.classesUpper.length > 0) {
+          if (!e.classesUpper.includes(klass)) continue;
+        } else if (e.classUpper !== klass && e.classUpper !== 'NEUTRAL') {
           continue;
         }
       }
-      if (rarity) {
-        const bucket =
-          (c.rarity ?? '').toUpperCase() === 'FREE' ? 'COMMON' : (c.rarity ?? '').toUpperCase();
-        if (bucket !== rarity) continue;
-      }
-      if (type && cardType !== type) continue;
+      if (rarity && e.rarityBucket !== rarity) continue;
+      if (type && e.typeUpper !== type) continue;
       if (cost === '7+') {
         if (c.cost < 7) continue;
       } else if (cost && c.cost !== Number(cost)) continue;
-      if (q.length >= 2 && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q))
-        continue;
+      if (q.length >= 2 && !e.nameLower.includes(q) && !e.idLower.includes(q)) continue;
       out.push(c);
     }
     return out.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name)).slice(0, limit);
@@ -838,11 +921,11 @@ export class CardsDb {
 
   /** 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列 */
   secretsOfClass(klass: string, format: CardPoolFormat = 'wild'): CardData[] {
-    const cacheKey = `${klass}|${format ?? 'wild'}`;
+    const cacheKey = `${klass}|${format}`;
     const cached = this.secretPool.get(cacheKey);
     if (cached) return cached;
-    const byName = new Map<string, CardData>();
     if (format === 'none') return [];
+    const byName = new Map<string, CardData>();
     for (const c of this.byId.values()) {
       if (
         !c.collectible ||
@@ -868,7 +951,7 @@ export class CardsDb {
     const out = [...byName.values()].sort(
       (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
     );
-    this.secretPool.set(cacheKey, out);
+    boundedSet(this.secretPool, cacheKey, out, POOL_CACHE_MAX);
     return out;
   }
 
@@ -898,7 +981,7 @@ export class CardsDb {
     const out = [...byName.values()].sort(
       (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
     );
-    this.genPoolCache.set(cacheKey, out);
+    boundedSet(this.genPoolCache, cacheKey, out, POOL_CACHE_MAX);
     return out;
   }
 
@@ -1021,7 +1104,10 @@ export class CardsDb {
   /** 最近一次 refreshRelated 失败的结构化信息（页码/尝试次数）；成功后清空 */
   lastRelatedError?: { message: string; page?: number; attempts?: number };
 
-  /** 从官网卡牌库 API 重新抓取衍生关系并缓存；失败时保留旧数据并记录 lastRelatedError */
+  /**
+   * 从官网卡牌库 API 重新抓取衍生关系并缓存；抓取失败保留旧数据并记录 lastRelatedError。
+   * 抓取成功即切换内存（D-03），落盘只是 best-effort：写失败记 relatedPersistError，仍返回 true。
+   */
   async refreshRelated(saveTo: string): Promise<boolean> {
     try {
       const data = await fetchRelatedFromBlizzard();
@@ -1029,10 +1115,16 @@ export class CardsDb {
         this.lastRelatedError = { message: 'empty related data from API' };
         return false;
       }
-      writeJsonAtomic(saveTo, data);
       this.related = data;
       this.buildRelatedReverse();
       this.lastRelatedError = undefined;
+      try {
+        writeJsonAtomic(saveTo, data);
+        this.relatedPersistError = undefined;
+      } catch (writeErr) {
+        this.relatedPersistError = writeErr instanceof Error ? writeErr.message : String(writeErr);
+        console.warn('[cards] related cache persist failed', this.relatedPersistError);
+      }
       return true;
     } catch (e) {
       this.lastRelatedError =
@@ -1101,7 +1193,7 @@ export class CardsDb {
       if (c) out.set(c.id, c);
     }
     // 4) token 命名约定兜底：查构建期反向索引（tokenByBase），不再全表扫描
-    const stripped = cardId.replace(/^(CORE_|VAN_)/i, '');
+    const stripped = stripSetPrefix(cardId);
     const bases = stripped === cardId ? [cardId] : [cardId, stripped];
     for (const base of bases) {
       for (const c of this.tokenByBase.get(base) ?? []) {

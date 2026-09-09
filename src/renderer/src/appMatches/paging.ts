@@ -4,6 +4,7 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t } from '../shared/i18n.js';
 import {
+  MATCH_DISPLAY_STEP,
   MATCH_PAGE_SIZE,
   matchesCanLoadOlder,
   matchesTotalFromPage,
@@ -21,7 +22,7 @@ export function bindMatchesMoreButton(): void {
     const button = host.$('#btn-matches-more') as HTMLButtonElement;
     if (button.disabled) return;
     if (filteredMatches().length > st.matchesDisplayLimit) {
-      st.matchesDisplayLimit += MATCH_PAGE_SIZE;
+      st.matchesDisplayLimit += MATCH_DISPLAY_STEP;
       st.matchesRev++;
       hooks.renderMatches();
       return;
@@ -50,7 +51,7 @@ export function bindMatchesMoreButton(): void {
       st.matchesCache = [...older, ...st.matchesCache];
       // total:0 / 缺失时不得低于本地已知条数，否则「加载更早」永久隐藏（R-26）
       st.matchesTotal = matchesTotalFromPage(page.total, st.matchesCache.length);
-      st.matchesDisplayLimit += MATCH_PAGE_SIZE;
+      st.matchesDisplayLimit += MATCH_DISPLAY_STEP;
       st.matchesRev++;
       hooks.renderMatches();
     } catch {

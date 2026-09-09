@@ -3,17 +3,19 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { extractFirestonePackFromSource } from '../firestoneExtract';
+import {
+  FIRESTONE_EXT_ID,
+  extractFirestonePackFromSource,
+  extractFirestonePackFromSourceAsync,
+  findLocalFirestone,
+} from '../firestoneExtract';
 import {
   emptyFirestonePack,
-  firestoneRelatedOf,
-  isDarkGiftId,
   isValidFirestonePack,
   loadFirestonePack,
-  poolLooksLikeDarkGifts,
   relatedSynergyHit,
-  cardIdLookupKeys,
 } from '../firestonePack';
+import { cardIdLookupKeys } from '../../shared/cardId.js';
 import {
   clipPossibleCards,
   isTrackedMechanic,
@@ -70,9 +72,8 @@ test('isValidFirestonePack / loadFirestonePack：非法跳过，较新版本优�
   fs.writeFileSync(newF, JSON.stringify(newer));
   const loaded = loadFirestonePack([oldF, newF]);
   assert.equal(loaded.version, '18.13.9');
-  assert.deepEqual(firestoneRelatedOf(loaded, 'FOO_1'), ['FOO_1t']);
-  assert.equal(isDarkGiftId(loaded, 'EDR_100t'), true);
-  assert.equal(poolLooksLikeDarkGifts(loaded, ['EDR_100t']), true);
+  assert.deepEqual(loaded.related.FOO_1, ['FOO_1t']);
+  assert.ok(loaded.groups.DARK_GIFTS?.includes('EDR_100t'));
 });
 
 test('cardIdLookupKeys：CORE_/VAN_ 与基础 id 互查', () => {
@@ -144,4 +145,48 @@ test('bundled data/firestone-pack.json 结构合法且含 DARK_GIFTS', () => {
   assert.ok(isValidFirestonePack(pack));
   assert.ok(pack.groups.DARK_GIFTS?.includes('EDR_100t'));
   assert.ok((pack.related.NEW1_031 ?? []).includes('NEW1_034'));
+});
+
+test('extractFirestonePackFromSourceAsync: 结果与同步版本完全一致（D-06）', async () => {
+  const src = `
+    exports.CardIds = { FooCard: 'FOO_1', BarCard: 'BAR_2', BazCard: 'BAZ_3' };
+    const GROUP_A = [CardIds.FooCard, CardIds.BarCard];
+    const GROUP_B = [...GROUP_A, CardIds.BazCard];
+    exports.RELATED_CARDS_DATA = { [CardIds.FooCard]: GROUP_B };
+  `;
+  const sync = extractFirestonePackFromSource(src, { version: '1.2.3', now: 42 });
+  let yields = 0;
+  const async = await extractFirestonePackFromSourceAsync(src, {
+    version: '1.2.3',
+    now: 42,
+    yieldFn: async () => {
+      yields++;
+    },
+  });
+  assert.deepEqual(async, sync);
+  assert.ok(yields >= 4, '每个解析阶段之间都要让出事件循环，避免多 MB 全文正则霸占主线程');
+});
+
+test('findLocalFirestone: 同前缀多份 chunk 取 mtime 最新而非文件最大（D-32）', () => {
+  const localAppData = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-firestone-newest-'));
+  const files = path.join(
+    localAppData,
+    'Overwolf',
+    'Extensions',
+    FIRESTONE_EXT_ID,
+    '18.13.9',
+    'Files',
+  );
+  fs.mkdirSync(files, { recursive: true });
+  const big = path.join(files, '64.old.js');
+  const small = path.join(files, '64.new.js');
+  fs.writeFileSync(big, `exports.CardIds={A:'A_1'};${'/*pad*/'.repeat(500)}`);
+  fs.writeFileSync(small, "exports.CardIds={B:'B_1'};");
+  const older = new Date(Date.now() - 86_400_000);
+  fs.utimesSync(big, older, older);
+
+  const install = findLocalFirestone(localAppData);
+  assert.ok(install, '应能定位到 related-cards chunk');
+  assert.equal(path.basename(install!.relatedJs), '64.new.js', '按 mtime 取最新，而不是按文件大小');
+  assert.equal(install!.version, '18.13.9');
 });

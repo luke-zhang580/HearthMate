@@ -152,8 +152,8 @@ import {
 } from './smokeArgs';
 import { readPackageVersion, resolveUpdateRepo, updateSourceConfigured } from './version';
 import { hsWindowCenterKnown } from './windowBounds';
-import type { AppSettings, AppState, DeckVM, GameVM, OppVM } from './types';
-import { createAppContext, type AppStateWire } from './mainContext';
+import type { AppSettings, AppState, DeckVM, GameVM, OppVM, StoreIssue } from './types';
+import { createAppContext, type AppContext, type AppStateWire } from './mainContext';
 import { MemoCell, dayKeyOf, memoKey } from './mainState';
 
 const SMOKE = process.argv.includes('--smoke');
@@ -344,6 +344,16 @@ function withDeckRecord(deck: DeckVM | null): DeckVM | null {
   return record ? { ...deck, record } : deck;
 }
 
+/** 战绩 / 卡组库 / 品质档案的存档问题（D-02 / D-09 / D-01）；无问题时缺省，避免每帧多一个空数组 */
+function storeIssuesOf(ctx: AppContext): StoreIssue[] | undefined {
+  const issues = [
+    ...(ctx.matches?.issues() ?? []),
+    ...(ctx.deckLib?.issues() ?? []),
+    ...(ctx.tracker?.quality.issues() ?? []),
+  ];
+  return issues.length ? issues : undefined;
+}
+
 /** 完整快照（含 i18n 字典）：get-state 用；广播帧走 buildState（字典另经 'i18n' 通道按需补发） */
 function buildFullState(): AppState {
   return { ...buildState(), i18n: appCtx.i18n.all };
@@ -450,6 +460,7 @@ function buildState(): AppStateWire {
       hotkeyRegisterError: appCtx.hotkeyRegisterError,
       autoLaunchError: appCtx.autoLaunchError,
       pendingMatchWrites: appCtx.tracker.pendingMatchWritesVM(),
+      storeIssues: storeIssuesOf(appCtx),
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
       obsConnected: whenEnabled(
         appCtx.settings.all.obsEnabled,

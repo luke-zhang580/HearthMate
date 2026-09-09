@@ -9,10 +9,14 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as zlib from 'node:zlib';
-import { fetchBytesLimited, fetchJsonLimited } from '../fetchSafe';
-import { DEFAULT_CLOUD_ENDPOINTS, fillEndpointTemplate } from '../cloudEndpoints';
+import { fetchBytesLimited, fetchJsonLimited, parseMaybeGzJson } from '../fetchSafe';
+import {
+  DEFAULT_CLOUD_ENDPOINTS,
+  fillEndpointTemplate,
+  loadCloudEndpointsConfig,
+} from '../cloudEndpoints';
 import { CONSTRUCTED_FORMAT, type ConstructedCardDataRow } from '../cloudParse';
+import { parseConstructedRank, parseConstructedTime } from '../cloudSlices';
 import {
   coreCardCandidates,
   diffArchetypes,
@@ -21,34 +25,56 @@ import {
   parseOverviewArchetypes,
 } from '../archetypesRefresh';
 
-/** CLI：--rank legend-diamond|legend --time last-patch|past-seven|past-three --format standard|wild --top N */
+/**
+ * CLI：--rank legend-diamond|legend --time last-patch|past-seven|past-three --format standard|wild
+ *      --top N [--endpoints <cloud-endpoints.json>]
+ * 切片值走 cloudSlices 白名单（D-35：此前直插 URL 路径）；非法值直接退出而不是拼出 403 的 URL。
+ */
 function cliOpt(name: string, fallback: string): string {
   const i = process.argv.indexOf(`--${name}`);
   const v = i >= 0 ? process.argv[i + 1] : undefined;
   return v && !v.startsWith('--') ? v : fallback;
 }
-const RANK = cliOpt('rank', 'legend-diamond');
-const TIME = cliOpt('time', 'last-patch');
-const FORMAT = cliOpt('format', CONSTRUCTED_FORMAT);
+function cliRequire<T extends string>(
+  name: string,
+  raw: string,
+  parse: (v: unknown) => T | undefined,
+): T {
+  const parsed = parse(raw);
+  if (parsed === undefined) {
+    console.error(`--${name} 非法值：${raw}（不在 cloudSlices 白名单内）`);
+    process.exit(2);
+  }
+  return parsed;
+}
+const CONSTRUCTED_FORMATS = ['standard', 'wild'] as const;
+const RANK = cliRequire('rank', cliOpt('rank', 'legend-diamond'), parseConstructedRank);
+const TIME = cliRequire('time', cliOpt('time', 'last-patch'), parseConstructedTime);
+const FORMAT = cliRequire('format', cliOpt('format', CONSTRUCTED_FORMAT), (v) =>
+  (CONSTRUCTED_FORMATS as readonly string[]).includes(String(v))
+    ? (v as (typeof CONSTRUCTED_FORMATS)[number])
+    : undefined,
+);
 const TOP_N = Math.max(1, Math.min(64, parseInt(cliOpt('top', '24'), 10) || 24));
+/** 用户端点覆盖文件（与应用内 userData/cloud-endpoints.json 同格式）；缺省内置端点 */
+const ENDPOINTS = (() => {
+  const file = cliOpt('endpoints', '');
+  if (!file) return DEFAULT_CLOUD_ENDPOINTS;
+  const loaded = loadCloudEndpointsConfig(path.resolve(file));
+  if (loaded.rejected.length)
+    console.warn(`endpoints 覆盖被拒绝的字段：${loaded.rejected.join(', ')}`);
+  return loaded.config;
+})();
 const MAX_BYTES = 32 * 1024 * 1024;
 const FETCH_OPTS = { timeoutMs: 30_000, maxAttempts: 3, maxBytes: MAX_BYTES } as const;
 
 function cloudUrl(pathTemplate: string, vars: Record<string, string>): string {
-  return `${DEFAULT_CLOUD_ENDPOINTS.base}/${fillEndpointTemplate(pathTemplate, vars)}`;
+  return `${ENDPOINTS.base.replace(/\/+$/, '')}/${fillEndpointTemplate(pathTemplate, vars)}`;
 }
 
-/** .gz.json 端点：先按明文解析，失败再 gunzip（与 cloudStats 同口径） */
+/** .gz.json 端点：与 cloudStats 共用 parseMaybeGzJson（D-35：不再第三份拷贝） */
 async function fetchMaybeGzJson(url: string): Promise<unknown> {
-  const buf = await fetchBytesLimited(url, FETCH_OPTS);
-  const text = buf.toString('utf8');
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return JSON.parse(
-      zlib.gunzipSync(buf, { maxOutputLength: MAX_BYTES }).toString('utf8'),
-    ) as unknown;
-  }
+  return parseMaybeGzJson(await fetchBytesLimited(url, FETCH_OPTS), MAX_BYTES);
 }
 
 interface HsjsonCard {
@@ -77,7 +103,7 @@ async function main(): Promise<void> {
 
   console.log(`fetching constructed archetype overview (${RANK}/${TIME}) ...`);
   const overview = await fetchMaybeGzJson(
-    cloudUrl(DEFAULT_CLOUD_ENDPOINTS.constructedOverviewPath, {
+    cloudUrl(ENDPOINTS.constructedOverviewPath, {
       format: FORMAT,
       rank: RANK,
       time: TIME,
@@ -96,7 +122,7 @@ async function main(): Promise<void> {
   const cloudCoreIds = new Map<number, string[]>();
   for (const a of top) {
     const detail = await fetchMaybeGzJson(
-      cloudUrl(DEFAULT_CLOUD_ENDPOINTS.constructedArchetypePath, {
+      cloudUrl(ENDPOINTS.constructedArchetypePath, {
         format: FORMAT,
         rank: RANK,
         time: TIME,

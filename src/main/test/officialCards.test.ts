@@ -7,6 +7,7 @@ import {
   clearOfficialImagesCache,
   officialImages,
   officialImagesCacheSize,
+  officialImagesInflightSize,
   officialPremiumImageEligible,
   officialPremiumImageShouldFetch,
   resolveOfficialPremiumImage,
@@ -279,4 +280,36 @@ test('resolveOfficialPremiumImage：按品质取对应字段', () => {
   assert.equal(resolveOfficialPremiumImage(imgs, 0), undefined);
   assert.equal(resolveOfficialPremiumImage({ imageGold: imgs.imageGold }, 3), undefined);
   assert.equal(resolveOfficialPremiumImage(null, 1), undefined);
+});
+
+test('officialImages: 同卡并发悬停共用一次请求（D-21）', async () => {
+  const orig = globalThis.fetch;
+  let hits = 0;
+  let release: (() => void) | null = null;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  globalThis.fetch = (async () => {
+    hits++;
+    await gate;
+    return new Response(JSON.stringify({ cards: [{ id: 77, image: 'http://img/77' }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  clearOfficialImagesCache();
+  try {
+    const a = officialImages(77, 'card-77', 'en-US');
+    const b = officialImages(77, 'card-77', 'en-US');
+    const c = officialImages(77, 'card-77', 'zh-CN');
+    assert.equal(officialImagesInflightSize(), 2, '同卡同语言只一次；不同语言各自一次');
+    release!();
+    const [ra, rb] = await Promise.all([a, b, c]);
+    assert.equal(hits, 2, 'maxAttempts:1 下重复请求会直接打到暴雪 API');
+    assert.deepEqual(ra, rb);
+    assert.equal(officialImagesInflightSize(), 0, '完成后清空在途表');
+  } finally {
+    globalThis.fetch = orig;
+    clearOfficialImagesCache();
+  }
 });

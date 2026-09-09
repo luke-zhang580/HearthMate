@@ -20,7 +20,6 @@ import {
   heroDbfForClass,
   playedToDeckCards,
   preferredDeckstring,
-  preferredDeckstringOrNull,
 } from './deckstring';
 import { normalizeLang } from './i18n';
 import { arenaRunsNewestFirst } from './arenaStore';
@@ -321,7 +320,7 @@ function registerDeckIpc(host: MainIpcHost): void {
   handleIpc('analyze-deck', (_e, code: unknown) => {
     try {
       const raw = parseDeckText(code);
-      const extracted = preferredDeckstringOrNull(raw);
+      const extracted = preferredDeckstring(raw);
       if (!ipcNonEmpty(extracted)) return null;
       const def = decodeDeckstring(extracted);
       return analyzeDeck(def, host.ctx.cardsDb);

@@ -6,7 +6,7 @@ import { ARENA_CLASS_CONTEXTS } from '../shared/arena.js';
 
 export { ARENA_CLASS_CONTEXTS };
 import { ARENA_TIME_SLICE, arenaOverlayTimeSlice, type CloudSlice } from './cloudSlices';
-import { stripSetPrefix } from './hs/poolRules';
+import { cardIdLookupKeys, stripSetPrefix } from '../shared/cardId.js';
 import type { CloudEndpointsConfig } from './cloudEndpoints';
 import { compareKey } from './collate';
 
@@ -147,14 +147,6 @@ export function wrapCache<T>(data: T, fetchedAt: number): CacheEnvelope<T> {
   return { fetchedAt, data };
 }
 
-/** 读取并校验 TTL；过期或损坏返回 null */
-export function unwrapCache<T>(raw: unknown, now: number, ttlMs = CLOUD_CACHE_TTL_MS): T | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const env = raw as CacheEnvelope<T>;
-  if (typeof env.fetchedAt !== 'number' || !isCacheFresh(env.fetchedAt, now, ttlMs)) return null;
-  return env.data ?? null;
-}
-
 /** placement 百分比：必须是有限数且落在 0–100，否则当畸形丢掉。 */
 function placementPct(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
@@ -188,7 +180,8 @@ export function parseBgHeroStats(json: unknown): Map<string, BgHeroCloudStat> {
     const id = typeof row.heroCardId === 'string' ? row.heroCardId : '';
     if (!id) continue;
     const avgPlace = typeof row.averagePosition === 'number' ? row.averagePosition : NaN;
-    const n = typeof row.dataPoints === 'number' ? row.dataPoints : 0;
+    // dataPoints 放行 NaN 会把「样本未知」渲染成 NaN 场（D-14）
+    const n = finiteNonNegative(row.dataPoints) ?? 0;
     if (!Number.isFinite(avgPlace)) continue;
     let top1Sum = 0;
     let top4Sum = 0;
@@ -255,13 +248,9 @@ export function arenaEndpointSupportsContext(path: string): boolean {
   return path.includes('{context}');
 }
 
-function arenaDraftLookupKey(cardId: string): string[] {
-  const stripped = stripSetPrefix(cardId);
-  return [cardId, stripped, `CORE_${stripped}`, `Core_${stripped}`, `VAN_${stripped}`];
-}
-
+/** draft 表两端（建键 / 取键）同用 shared/cardId 的多键（D-17）；大小写变体由 stripSetPrefix 吸收 */
 function lookupDraftSample<T>(samples: Map<string, T>, cardId: string): T | undefined {
-  for (const key of arenaDraftLookupKey(cardId)) {
+  for (const key of cardIdLookupKeys(cardId)) {
     const hit = samples.get(key);
     if (hit) return hit;
   }
@@ -326,7 +315,7 @@ export function parseArenaCardStats(
             sample.pickRateHighWins = (100 * pickedHighN) / offeredHighN;
           }
         }
-        for (const key of arenaDraftLookupKey(d.cardId)) {
+        for (const key of cardIdLookupKeys(d.cardId)) {
           if (!draftSamples.has(key)) draftSamples.set(key, sample);
         }
       }
@@ -558,6 +547,26 @@ export function topArenaCardsForClass(
  * 实测 standard/legend-diamond/last-patch/overview-from-hourly.gz.json：
  *   archetypeStats: [{ name, winrate(0–1), totalGames, ... }]
  */
+/**
+ * 上游胜率单位按整份 payload 判定（D-14）：全部有限值 ≤ 1 视为 0–1 比例，否则视为已是百分比。
+ * 此前逐行 `wrRaw <= 1` 启发式：上游改成百分比后 ≤1% 的原型会被乘 100 变成 100%。
+ * 返回换算函数（输出 0–100，比例换算四舍五入到两位避免浮点毛刺）。
+ */
+export function winrateScaleOf(values: readonly (number | undefined)[]): (raw: number) => number {
+  let fraction = true;
+  let any = false;
+  for (const v of values) {
+    if (v === undefined || !Number.isFinite(v)) continue;
+    any = true;
+    if (v > 1) {
+      fraction = false;
+      break;
+    }
+  }
+  if (!any || !fraction) return (raw) => raw;
+  return (raw) => Math.round(raw * 10000) / 100;
+}
+
 export function parseConstructedArchetypes(
   json: unknown,
 ): Map<string, ConstructedArchetypeCloudStat> {
@@ -565,18 +574,18 @@ export function parseConstructedArchetypes(
   if (!json || typeof json !== 'object') return out;
   const list = (json as { archetypeStats?: unknown }).archetypeStats;
   if (!Array.isArray(list)) return out;
+  const rows: { name: string; wrRaw: number; n: number }[] = [];
   for (const a of list) {
     if (!a || typeof a !== 'object') continue;
     const row = a as { name?: unknown; winrate?: unknown; totalGames?: unknown };
     const name = typeof row.name === 'string' ? row.name : '';
     if (!name) continue;
     const wrRaw = typeof row.winrate === 'number' ? row.winrate : NaN;
-    const n = typeof row.totalGames === 'number' ? row.totalGames : 0;
     if (!Number.isFinite(wrRaw)) continue;
-    // API 为 0–1；统一输出 0–100（避免 0.55*100 浮点毛刺）
-    const wr = wrRaw <= 1 ? Math.round(wrRaw * 10000) / 100 : wrRaw;
-    out.set(name, { wr, n });
+    rows.push({ name, wrRaw, n: finiteNonNegative(row.totalGames) ?? 0 });
   }
+  const scale = winrateScaleOf(rows.map((r) => r.wrRaw));
+  for (const r of rows) out.set(r.name, { wr: scale(r.wrRaw), n: r.n });
   return out;
 }
 
@@ -644,48 +653,12 @@ export function cloudFetchIncomplete(sizes: CloudFetchSizes): boolean {
   );
 }
 
-export function cloudRefreshAllowed<T extends object>(
-  enabled: boolean,
-  service: T | null | undefined,
-): service is T {
-  return enabled && !!service;
-}
-
-export function cloudRefreshStillCurrent(
-  enabled: boolean,
-  generation: number,
-  current: number,
-): boolean {
-  return enabled && generation === current;
-}
-
-export function constructedStatsNonEmpty<T extends object>(
-  constructed: T | null | undefined,
-): constructed is T {
-  return !!constructed && Object.keys(constructed).length > 0;
-}
-
 export function cloudMapIfNonEmpty<K, V>(map: Map<K, V> | null | undefined): Map<K, V> | undefined {
   return map?.size ? map : undefined;
 }
 
-export function cloudKeepIfNonEmpty<K, V>(
-  incoming: Map<K, V> | null | undefined,
-  current: Map<K, V> | null,
-): Map<K, V> | null {
-  return cloudMapIfNonEmpty(incoming) ?? current;
-}
-
 export function cloudMapSize(map: { size: number } | null | undefined): number {
   return map?.size ?? 0;
-}
-
-export function arenaCloudShouldBumpRevision(arenaSize: number, ugSize: number): boolean {
-  return arenaSize > 0 || ugSize > 0;
-}
-
-export function cloudServicePresent<T extends object>(service: T | null | undefined): service is T {
-  return !!service;
 }
 
 export function cloudStatsShouldEnable(enabled: boolean): boolean {
@@ -773,14 +746,6 @@ export function cloudStateShouldAttach(
 
 export function cloudConstructedSliceShouldAttach(loaded: boolean): boolean {
   return !!loaded;
-}
-
-export function cloudRetryShouldSchedule(timerPending: boolean, enabled: boolean): boolean {
-  return !timerPending && enabled;
-}
-
-export function constructedDeckKeyUnchanged(prev: string, next: string): boolean {
-  return prev === next;
 }
 
 export function cloudSliceFromSettings(s: CloudSlice): CloudSlice {
@@ -958,7 +923,9 @@ export function parseConstructedCardStats(
     if (!Array.isArray(list)) continue;
     for (const c of list) {
       if (!c?.cardId) continue;
-      const cur = acc.get(c.cardId) ?? {
+      // 跨原型聚合按剥 CORE_/VAN_ 后的 id 累加（D-05）：上游同一端点混写 CORE_X 与 X 已实证
+      const id = stripSetPrefix(c.cardId);
+      const cur = acc.get(id) ?? {
         drawn: 0,
         drawnThenWin: 0,
         drawnComplete: true,
@@ -990,7 +957,7 @@ export function parseConstructedCardStats(
         if (wins !== undefined && wins <= mullWinN) cur.inHandAfterMulliganThenWin += wins;
         else if (mullWinN > 0) cur.mullWinComplete = false;
       }
-      acc.set(c.cardId, cur);
+      acc.set(id, cur);
     }
   }
   const out: Record<string, ConstructedCardCloudStat> = {};
@@ -1064,16 +1031,51 @@ export function payloadSourceUpdatedAt(json: unknown): number | undefined {
   return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+/*
+ * 端点校验器（D-15）：只做浅层结构 + 「至少一条可用行」的短路扫描，不再整份解析两遍；
+ * 判定口径与对应 parse* 一致（同样的行在 parse 里会产出条目）。
+ */
 export function isValidBgHeroPayload(json: unknown): boolean {
-  return [...parseBgHeroStats(json).values()].some((row) => Number.isFinite(row.n) && row.n > 0);
+  if (!json || typeof json !== 'object') return false;
+  const heroes = (json as { heroStats?: unknown }).heroStats;
+  if (!Array.isArray(heroes)) return false;
+  return heroes.some((h) => {
+    if (!h || typeof h !== 'object') return false;
+    const row = h as { heroCardId?: unknown; averagePosition?: unknown; dataPoints?: unknown };
+    const n = finiteNonNegative(row.dataPoints);
+    return (
+      typeof row.heroCardId === 'string' &&
+      !!row.heroCardId &&
+      typeof row.averagePosition === 'number' &&
+      Number.isFinite(row.averagePosition) &&
+      n !== undefined &&
+      n > 0
+    );
+  });
 }
 
 export function isValidArenaMatchPayload(json: unknown): boolean {
-  return [...parseArenaCardStats(json).values()].some(
-    (row) =>
-      (row.deckN != null && row.deckN > 0 && row.deckWr != null && Number.isFinite(row.deckWr)) ||
-      (row.drawnN != null && row.drawnN > 0 && row.drawnWr != null && Number.isFinite(row.drawnWr)),
-  );
+  if (!json || typeof json !== 'object') return false;
+  const stats = (json as { stats?: unknown }).stats;
+  if (!Array.isArray(stats)) return false;
+  const ratioOk = (n: unknown, wins: unknown): boolean => {
+    const denominator = finiteNonNegative(n);
+    const numerator = finiteNonNegative(wins);
+    return (
+      denominator !== undefined &&
+      denominator > 0 &&
+      numerator !== undefined &&
+      numerator <= denominator
+    );
+  };
+  return stats.some((raw) => {
+    const row = raw as ArenaMatchStatRow | null;
+    if (!row?.cardId || !row.stats) return false;
+    return (
+      ratioOk(row.stats.decksWithCard, row.stats.decksWithCardThenWin) ||
+      ratioOk(row.stats.drawn, row.stats.drawnThenWin)
+    );
+  });
 }
 
 export function parseArenaDiscoverPool(json: unknown): string[] {
@@ -1114,9 +1116,22 @@ export function isValidArenaDraftPayload(json: unknown): boolean {
 }
 
 export function isValidConstructedOverviewPayload(json: unknown): boolean {
-  return [...parseConstructedArchetypes(json).values()].some(
-    (row) => Number.isFinite(row.n) && row.n > 0,
-  );
+  if (!json || typeof json !== 'object') return false;
+  const list = (json as { archetypeStats?: unknown }).archetypeStats;
+  if (!Array.isArray(list)) return false;
+  return list.some((a) => {
+    if (!a || typeof a !== 'object') return false;
+    const row = a as { name?: unknown; winrate?: unknown; totalGames?: unknown };
+    const n = finiteNonNegative(row.totalGames);
+    return (
+      typeof row.name === 'string' &&
+      !!row.name &&
+      typeof row.winrate === 'number' &&
+      Number.isFinite(row.winrate) &&
+      n !== undefined &&
+      n > 0
+    );
+  });
 }
 
 export function isValidConstructedDetailPayload(json: unknown): boolean {
@@ -1124,7 +1139,7 @@ export function isValidConstructedDetailPayload(json: unknown): boolean {
   const cardsData = (json as { cardsData?: unknown }).cardsData;
   if (!Array.isArray(cardsData)) return false;
   const rows = cardsData as ConstructedCardDataRow[];
-  if (Object.keys(parseConstructedCardStats([rows])).length === 0) return false;
+  // 任一行有 cardId 且某个 (分母, 分子) 对合法，parseConstructedCardStats 必然产出该行条目
   return rows.some((row) => {
     const pairs: [unknown, unknown][] = [
       [row.drawn, row.drawnThenWin],

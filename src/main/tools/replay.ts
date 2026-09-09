@@ -31,7 +31,7 @@ async function main(): Promise<void> {
 
   const db = new CardsDb(cardsDir ?? process.cwd());
   const mode = await loadReplayCardsDb(db, cardsDir, locale);
-  if (mode === 'v5') {
+  if (mode === 'cache') {
     console.log(`cards db: ${db.count} cards (${locale})`);
   } else if (mode === 'legacy') {
     console.log(`cards db: ${db.count} cards (legacy cache in ${cardsDir})`);

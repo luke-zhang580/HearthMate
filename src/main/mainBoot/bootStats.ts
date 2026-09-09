@@ -10,7 +10,6 @@ import {
   cloudEndpointsFromFirestonePack,
   cloudSliceFromSettings,
   cloudStatsShouldEnable,
-  firestonePatchesUrl,
   loadCloudEndpointsConfig,
   mergeCloudEndpoints,
 } from '../cloudStats';
@@ -49,7 +48,6 @@ export function initStatsServices(
   ctx.cloudStats = new CloudStatsService(userDataFile(userData, 'cloud-cache'), {
     enabled: cloudStatsShouldEnable(ctx.settings.all.cloudStatsEnabled),
     endpoints: endpointsLoad.config,
-    patchesUrl: firestonePatchesUrl(ctx.firestonePack),
   });
   ctx.cloudStats.configureSlice(cloudSliceFromSettings(ctx.settings.all));
   return archetypes;

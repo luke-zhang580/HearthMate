@@ -16,9 +16,17 @@ const RENAME_RETRY_BASE_DELAY_MS = 5;
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EEXIST', 'EBUSY']);
 const READ_MAX_ATTEMPTS = 3;
 const RETRYABLE_READ_CODES = new Set(['EIO', 'EPERM', 'EACCES', 'EBUSY']);
+/** 同一目标最多保留的 .corrupt-* 备份数；超出删最旧（L-27：每次启动多一份无上限） */
+export const CORRUPT_BACKUP_KEEP = 5;
+/** 启动期清理：不属于本进程、且超过此年龄的 .tmp 残留才删（避免误删并行进程正在写的文件） */
+export const STALE_TEMP_MAX_AGE_MS = 60 * 60 * 1000;
 
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/**
+ * 同步路径不再 sleep（L-27：此前用 Atomics.wait 阻塞主线程 ≤35 ms）。
+ * Windows 杀毒短暂占用通常在微秒级释放，连续重试已足够；需要真正退避的调用方走 async 版本。
+ */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function fsyncBestEffort(fd: number): void {
@@ -55,7 +63,6 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
         if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= RENAME_MAX_ATTEMPTS) {
           throw e;
         }
-        sleepSync(RENAME_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
       }
     }
     try {
@@ -92,6 +99,90 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
 /** 原子写 JSON。indent 传入 JSON.stringify 的第三参（默认紧凑）。 */
 export function writeJsonAtomic(file: string, value: unknown, indent?: number | string): void {
   writeFileAtomic(file, JSON.stringify(value, null, indent));
+}
+
+/**
+ * 异步原子写（D-16）：大文件（云缓存可达 16 MB）不再在主线程同步写；
+ * rename 退避用真正的定时器而非阻塞等待。语义与 writeFileAtomic 相同：失败保留旧目标。
+ */
+export async function writeFileAtomicAsync(file: string, data: string | Buffer): Promise<void> {
+  const fsp = fs.promises;
+  const dir = path.dirname(file);
+  await fsp.mkdir(dir, { recursive: true });
+  const tmp = path.join(
+    dir,
+    `.${path.basename(file)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`,
+  );
+  try {
+    const handle = await fsp.open(tmp, 'w');
+    try {
+      await handle.writeFile(data);
+      try {
+        await handle.sync();
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBADF') throw e;
+      }
+    } finally {
+      await handle.close();
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await fsp.rename(tmp, file);
+        break;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= RENAME_MAX_ATTEMPTS) {
+          throw e;
+        }
+        await sleep(RENAME_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+      }
+    }
+  } catch (e) {
+    try {
+      await fsp.unlink(tmp);
+    } catch {
+      /* 清理临时文件失败可忽略 */
+    }
+    throw e;
+  }
+}
+
+const TEMP_FILE_RE = /^\.(.+)\.(\d+)\.[0-9a-f]{8}\.tmp$/;
+
+/**
+ * 启动期清理原子写残留的 `.<name>.<pid>.<hex>.tmp`（L-27）。
+ * 只删「不是本进程写的、且年龄超过 STALE_TEMP_MAX_AGE_MS」的文件；
+ * 传 baseName 时只清同名目标的残留（各存储各扫自己的文件）。返回删除的文件名。
+ */
+export function cleanupStaleTempFiles(
+  dir: string,
+  opts: { baseName?: string; nowMs?: number; pid?: number } = {},
+): string[] {
+  const removed: string[] = [];
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return removed;
+  }
+  const now = opts.nowMs ?? Date.now();
+  const selfPid = opts.pid ?? process.pid;
+  for (const name of names) {
+    const m = TEMP_FILE_RE.exec(name);
+    if (!m) continue;
+    if (opts.baseName !== undefined && m[1] !== opts.baseName) continue;
+    if (Number(m[2]) === selfPid) continue;
+    const full = path.join(dir, name);
+    try {
+      if (now - fs.statSync(full).mtimeMs < STALE_TEMP_MAX_AGE_MS) continue;
+      fs.unlinkSync(full);
+      removed.push(name);
+    } catch {
+      /* 已被别人清理或占用；下次启动再试 */
+    }
+  }
+  return removed;
 }
 
 /** 用户目录里可进备份包的文件名；缺文件跳过，不造空档 */
@@ -237,21 +328,41 @@ export function readTextFileWithRetry(file: string): string {
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (!code || !RETRYABLE_READ_CODES.has(code) || attempt >= READ_MAX_ATTEMPTS) throw e;
-      sleepSync(RENAME_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
     }
   }
 }
 
 /**
+ * 内容损坏的结构化信息（D-02 / D-09）：
+ * - parse：JSON 解析失败；shape：根形状不符 —— 原文件改名为 backup（改名失败 backup 缺省）；
+ * - elements：根合法但部分元素通不过清洗 —— 原文件**复制**为 backup 后原位保留，
+ *   dropped/total 为丢弃/总条数；rewritten 表示已用清洗后的元素原子重写原文件（调用方要求时）。
+ * 调用方据此决定：backup 缺省（或要求重写却未重写）→ 本次启动禁止任何覆盖写；否则可正常运行并向 UI 透出。
+ */
+export interface JsonCorruptInfo {
+  kind: 'parse' | 'shape' | 'elements';
+  backup?: string;
+  dropped?: number;
+  total?: number;
+  rewritten?: boolean;
+}
+
+interface ReadJsonOptions {
+  /** 内容损坏（解析失败 / 根形状 / 元素级）回调；I/O 失败仍走 onReadError */
+  onCorrupt?: (info: JsonCorruptInfo) => void;
+}
+
+/**
  * 安全读取 JSON：文件不存在 / I/O 读失败 / 解析失败 / 形状不符时返回 fallback。
  * onReadError 只在 I/O 读失败时回调（保留原文件，后续启动仍可恢复）；
- * JSON 损坏或形状不符且文件存在时，把坏文件备份为 <file>.corrupt-<ts> 以便排查。
+ * JSON 损坏或形状不符且文件存在时，把坏文件备份为 <file>.corrupt-<ts> 以便排查，并回调 onCorrupt。
  */
 function readJsonSafe<T>(
   file: string,
   fallback: T,
   isValid: (parsed: unknown) => boolean,
   onReadError?: (error: unknown) => void,
+  opts?: ReadJsonOptions,
 ): T {
   if (!fs.existsSync(file)) return fallback;
   let text: string;
@@ -262,26 +373,73 @@ function readJsonSafe<T>(
     onReadError?.(error);
     return fallback;
   }
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(text);
-    if (isValid(parsed)) return parsed as T;
-    backupCorrupt(file);
-    return fallback;
+    parsed = JSON.parse(text);
   } catch {
-    backupCorrupt(file);
+    const backup = backupCorrupt(file);
+    opts?.onCorrupt?.({ kind: 'parse', ...(backup ? { backup } : {}) });
     return fallback;
   }
+  if (isValid(parsed)) return parsed as T;
+  const backup = backupCorrupt(file);
+  opts?.onCorrupt?.({ kind: 'shape', ...(backup ? { backup } : {}) });
+  return fallback;
 }
 
 const isPlainObject = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** 安全读取 JSON 数组：根不是数组视为损坏（备份 + fallback）。 */
+export interface ReadJsonArrayOptions<T> extends ReadJsonOptions {
+  /**
+   * 元素级清洗：返回 null 的元素视为损坏元素（D-02）。有任何元素被丢弃时：
+   * 先把原文件复制为 .corrupt-<ts>，再按 rewrite 决定是否用清洗后的数组原子重写原文件，
+   * 然后回调 onCorrupt({ kind: 'elements', dropped, total, backup, rewritten })。
+   * 复制失败时不重写（原文件原样保留），backup 缺省，由调用方进入拒写模式。
+   */
+  element?: (item: unknown, index: number) => T | null;
+  /** 备份成功后是否用清洗结果重写原文件（缺省 false）；indent 同 writeJsonAtomic */
+  rewrite?: boolean;
+  indent?: number | string;
+}
+
+/**
+ * 安全读取 JSON 数组：根不是数组视为损坏（备份 + fallback）。
+ * 传 element 清洗器时同时做元素级损坏处理（见 ReadJsonArrayOptions）。
+ */
 export function readJsonArraySafe<T>(
   file: string,
   fallback: T[] = [],
   onReadError?: (error: unknown) => void,
+  opts?: ReadJsonArrayOptions<T>,
 ): T[] {
-  return readJsonSafe(file, fallback, Array.isArray, onReadError);
+  const raw = readJsonSafe<unknown[]>(file, fallback, Array.isArray, onReadError, opts);
+  if (!opts?.element || raw === fallback) return raw as T[];
+  const kept: T[] = [];
+  let dropped = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const clean = opts.element(raw[i], i);
+    if (clean === null) dropped++;
+    else kept.push(clean);
+  }
+  if (dropped === 0) return kept;
+  const backup = copyCorrupt(file);
+  let rewritten = false;
+  if (backup && opts.rewrite) {
+    try {
+      writeJsonAtomic(file, kept, opts.indent);
+      rewritten = true;
+    } catch {
+      /* 重写失败：原文件仍在（原子写失败不破坏目标），调用方按未重写处理 */
+    }
+  }
+  opts.onCorrupt?.({
+    kind: 'elements',
+    dropped,
+    total: raw.length,
+    ...(backup ? { backup } : {}),
+    rewritten,
+  });
+  return kept;
 }
 
 /** 安全读取 JSON 对象：根为 null / 数组 / 非对象视为损坏（备份 + fallback）。 */
@@ -289,14 +447,63 @@ export function readJsonObjectSafe<T extends object>(
   file: string,
   fallback: T,
   onReadError?: (error: unknown) => void,
+  opts?: ReadJsonOptions,
 ): T {
-  return readJsonSafe(file, fallback, isPlainObject, onReadError);
+  return readJsonSafe(file, fallback, isPlainObject, onReadError, opts);
 }
 
-function backupCorrupt(file: string): void {
+function corruptBackupName(file: string): string {
+  return `${file}.corrupt-${Date.now()}`;
+}
+
+/** 改名备份（根级损坏：原文件不可用，让位给后续原子写）；成功返回备份路径。 */
+function backupCorrupt(file: string): string | undefined {
   try {
-    if (fs.existsSync(file)) fs.renameSync(file, `${file}.corrupt-${Date.now()}`);
+    if (!fs.existsSync(file)) return undefined;
+    const dest = corruptBackupName(file);
+    fs.renameSync(file, dest);
+    pruneCorruptBackups(file);
+    return dest;
   } catch {
-    /* 备份失败不应阻断主流程 */
+    /* 备份失败不应阻断主流程；调用方据 backup 缺省进入拒写模式 */
+    return undefined;
   }
+}
+
+/** 复制备份（元素级损坏：原文件仍含合法元素，原位保留）；成功返回备份路径。 */
+function copyCorrupt(file: string): string | undefined {
+  try {
+    const dest = corruptBackupName(file);
+    fs.copyFileSync(file, dest, fs.constants.COPYFILE_EXCL);
+    pruneCorruptBackups(file);
+    return dest;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 同一目标的 .corrupt-<ts> 只保留最新 CORRUPT_BACKUP_KEEP 份（L-27）。返回删除的文件名。 */
+export function pruneCorruptBackups(file: string, keep = CORRUPT_BACKUP_KEEP): string[] {
+  const removed: string[] = [];
+  const dir = path.dirname(file);
+  const prefix = `${path.basename(file)}.corrupt-`;
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return removed;
+  }
+  const backups = names
+    .filter((n) => n.startsWith(prefix) && /^\d+$/.test(n.slice(prefix.length)))
+    .sort((a, b) => Number(a.slice(prefix.length)) - Number(b.slice(prefix.length)));
+  while (backups.length > Math.max(0, keep)) {
+    const oldest = backups.shift()!;
+    try {
+      fs.unlinkSync(path.join(dir, oldest));
+      removed.push(oldest);
+    } catch {
+      /* 删不掉就留着，下次再试 */
+    }
+  }
+  return removed;
 }

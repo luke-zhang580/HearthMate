@@ -36,6 +36,8 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
+/** 同卡并发悬停共用一次请求（D-21）；完成后移除 */
+const inflight = new Map<string, Promise<OfficialImages | null>>();
 
 function cacheSet(key: string, entry: CacheEntry): void {
   if (cache.has(key)) cache.delete(key);
@@ -55,6 +57,12 @@ export function officialImagesCacheSize(): number {
 /** 测试用：清空卡图缓存 */
 export function clearOfficialImagesCache(): void {
   cache.clear();
+  inflight.clear();
+}
+
+/** 测试用：当前在途请求数 */
+export function officialImagesInflightSize(): number {
+  return inflight.size;
 }
 
 /** 品质卡（金色/钻石/异画）且有正 dbfId 时去拉官网卡图 */
@@ -102,7 +110,25 @@ export async function officialImages(
       return hit.images;
     }
   }
-  const timeoutMs = opts?.timeoutMs ?? 15_000;
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  const run = fetchOfficialImages(key, dbfId, name, locale, opts?.timeoutMs ?? 15_000, now);
+  inflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (inflight.get(key) === run) inflight.delete(key);
+  }
+}
+
+async function fetchOfficialImages(
+  key: string,
+  dbfId: number,
+  name: string,
+  locale: string,
+  timeoutMs: number,
+  now: () => number,
+): Promise<OfficialImages | null> {
   try {
     const url = `https://hearthstone.blizzard.com/en-us/api/cards?locale=${locale}&collectible=0,1&textFilter=${encodeURIComponent(
       name,

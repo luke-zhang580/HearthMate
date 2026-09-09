@@ -183,3 +183,24 @@ test('DeckLibrary: 瞬时读失败后 save/update/remove 抛错且不覆盖原�
   assert.throws(() => lib.remove('keep-me'), new RegExp(DECK_LIBRARY_LOAD_FAILED));
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
+
+test('DeckLibrary.list: 返回快照拷贝，调用方改动不污染内部状态（D-22）', () => {
+  const file = tmpFile();
+  const lib = new DeckLibrary(file);
+  lib.save({ name: 'A', code: 'AAEB' });
+  const listed = lib.list();
+  listed.length = 0;
+  listed.push({ ...lib.list()[0], id: 'x', name: 'fake' });
+  assert.equal(lib.list().length, 1);
+  assert.equal(lib.list()[0].name, 'A');
+  assert.notEqual(lib.list(), listed);
+});
+
+test('DeckLibrary: id 用 48 位随机而非 Math.random 6 位（D-34）', () => {
+  const file = tmpFile();
+  const lib = new DeckLibrary(file);
+  const ids = new Set<string>();
+  for (let i = 0; i < 200; i++) ids.add(lib.save({ name: `D${i}`, code: `AAE${i}` }).id);
+  assert.equal(ids.size, 200);
+  for (const id of ids) assert.match(id, /^[0-9a-z]+[0-9a-f]{12}$/);
+});

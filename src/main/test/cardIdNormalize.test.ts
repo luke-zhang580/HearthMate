@@ -27,7 +27,8 @@ test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () 
   const oc = fs.readFileSync(path.join(SRC, 'shared/overlay.ts'), 'utf8');
   const pool = fs.readFileSync(path.join(SRC, 'main/hs/poolRules.ts'), 'utf8');
   const secrets = fs.readFileSync(path.join(SRC, 'main/hs/secrets.ts'), 'utf8');
-  assert.match(arch, /from '\.\/hs\/poolRules'/);
+  // D-17：archetypes 直接从 src/shared/cardId.ts 取唯一实现，不再经 poolRules 转手
+  assert.match(arch, /from '\.\.\/shared\/cardId\.js'/);
   assert.match(arch, /return stripSetPrefix\(cardId\)/);
   assert.doesNotMatch(arch, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
   assert.match(oc, /from '\.\/cardId\.js'/);
@@ -64,4 +65,81 @@ test('overlayMath 剥前缀/缩放/回合数改为从 src/shared 单源 import�
 test('组卡器搜索 200ms 去抖（源码锁）', () => {
   const builder = fs.readFileSync(path.join(SRC, 'renderer/src/appBuilder.ts'), 'utf8');
   assert.match(builder, /void runBuilderSearch\(\);\s*\}, 200\)/);
+});
+
+test('D-17 单源锁：数据侧文件不得再写行内 CORE_/VAN_ 正则或自造多键查找', () => {
+  const owned = [
+    'main/cards.ts',
+    'main/cloudStats.ts',
+    'main/cloudParse.ts',
+    'main/archetypes.ts',
+    'main/firestonePack.ts',
+    'main/metaStats.ts',
+  ];
+  for (const rel of owned) {
+    const src = fs.readFileSync(path.join(SRC, rel), 'utf8');
+    assert.doesNotMatch(src, /replace\(\/\^\(CORE_\|VAN_\)\/i/, `${rel} 仍有行内归一正则`);
+  }
+  // 三套多键查找收敛到 shared/cardId.cardIdLookupKeys
+  const cardId = fs.readFileSync(path.join(SRC, 'shared/cardId.ts'), 'utf8');
+  assert.match(cardId, /export function cardIdLookupKeys/);
+  const parse = fs.readFileSync(path.join(SRC, 'main/cloudParse.ts'), 'utf8');
+  assert.doesNotMatch(parse, /function arenaDraftLookupKey/);
+  assert.match(parse, /from '\.\.\/shared\/cardId\.js'/);
+  const pack = fs.readFileSync(path.join(SRC, 'main/firestonePack.ts'), 'utf8');
+  assert.doesNotMatch(pack, /export function cardIdLookupKeys/);
+  const arch = fs.readFileSync(path.join(SRC, 'main/archetypes.ts'), 'utf8');
+  assert.doesNotMatch(arch, /export function lookupCoreVan/);
+});
+
+test('D-16 源码锁：云缓存读写与 gunzip 不再在主线程同步执行', () => {
+  const cloud = fs.readFileSync(path.join(SRC, 'main/cloudStats.ts'), 'utf8');
+  assert.doesNotMatch(cloud, /gunzipSync/);
+  assert.doesNotMatch(cloud, /readFileSync|writeFileSync|existsSync/);
+  assert.match(cloud, /writeFileAtomicAsync/);
+  assert.match(cloud, /parseMaybeGzJson/);
+  const fetchSafe = fs.readFileSync(path.join(SRC, 'main/fetchSafe.ts'), 'utf8');
+  assert.match(fetchSafe, /export async function parseMaybeGzJson/);
+  assert.match(fetchSafe, /promisify\(zlib\.gunzip\)/);
+});
+
+test('D-27 / D-28 源码锁：一行谓词包装与生产零调用的导出已删除', () => {
+  const removed: [string, string[]][] = [
+    [
+      'main/cloudParse.ts',
+      [
+        'cloudRefreshAllowed',
+        'cloudRefreshStillCurrent',
+        'constructedStatsNonEmpty',
+        'cloudKeepIfNonEmpty',
+        'arenaCloudShouldBumpRevision',
+        'cloudServicePresent',
+        'cloudRetryShouldSchedule',
+        'constructedDeckKeyUnchanged',
+        'unwrapCache',
+      ],
+    ],
+    ['main/firestonePack.ts', ['firestoneRelatedOf', 'darkGiftIds', 'isDarkGiftId']],
+    ['main/deckstring.ts', ['preferredDeckstringOrNull']],
+    ['main/archetypes.ts', ['lookupCoreVan']],
+  ];
+  for (const [rel, names] of removed) {
+    const src = fs.readFileSync(path.join(SRC, rel), 'utf8');
+    for (const name of names) {
+      assert.doesNotMatch(src, new RegExp(`export function ${name}\\b`), `${rel}:${name} 未删除`);
+    }
+  }
+  // firestonePack 里 poolLooksLikeDarkGifts 的唯一实现在 CardsDb（生产调用点）
+  const pack = fs.readFileSync(path.join(SRC, 'main/firestonePack.ts'), 'utf8');
+  assert.doesNotMatch(pack, /export function poolLooksLikeDarkGifts/);
+});
+
+test('D-35 源码锁：refreshArchetypes 走 cloudSlices 白名单与端点覆盖', () => {
+  const cli = fs.readFileSync(path.join(SRC, 'main/tools/refreshArchetypes.ts'), 'utf8');
+  assert.match(cli, /parseConstructedRank/);
+  assert.match(cli, /parseConstructedTime/);
+  assert.match(cli, /loadCloudEndpointsConfig/);
+  assert.match(cli, /parseMaybeGzJson/);
+  assert.doesNotMatch(cli, /gunzipSync/, '不再是 fetchMaybeGzJson 的第三份拷贝');
+  assert.doesNotMatch(cli, /DEFAULT_CLOUD_ENDPOINTS\.constructed/, '端点走用户覆盖后的配置');
 });

@@ -7,7 +7,6 @@ import {
   clipboardDeckIfChanged,
   clipboardDeckShouldNotify,
   preferredDeckstring,
-  preferredDeckstringOrNull,
   deckListFingerprint,
   matchesShareDeckList,
   BASIC_HERO_CARD_ID,
@@ -240,8 +239,6 @@ test('preferredDeckstring：抽出码优先，否则 trim', () => {
   assert.equal(preferredDeckstring(`### deck\n${SAMPLE}`), SAMPLE);
   assert.equal(preferredDeckstring('  not-a-code  '), 'not-a-code');
   assert.equal(preferredDeckstring('   '), '');
-  assert.equal(preferredDeckstringOrNull('   '), null);
-  assert.equal(preferredDeckstringOrNull('  not-a-code  '), 'not-a-code');
 });
 
 test('heroDbfForClass / playedToDeckCards', () => {
@@ -268,4 +265,51 @@ test('heroDbfForClass / playedToDeckCards', () => {
       [11, 1],
     ],
   );
+});
+
+test('writeVarint: 超出 32 位 / 非整数一律抛错，不再静默截断（D-11）', () => {
+  const base = decodeDeckstring(SAMPLE);
+  const bad = (dbfId: number) => ({ ...base, cards: [[dbfId, 1]] as [number, number][] });
+  // 4294967301 >>> 0 === 5：此前会产出「等价于 5 号卡」的合法卡组码
+  assert.throws(() => encodeDeckstring(bad(4_294_967_301)), /varint out of range/);
+  assert.throws(() => encodeDeckstring(bad(2.5)), /varint out of range/);
+  assert.throws(() => encodeDeckstring(bad(Number.NaN)), /varint out of range/);
+  assert.throws(
+    () => encodeDeckstring({ ...base, heroes: [4_294_967_301] }),
+    /varint out of range/,
+  );
+  // 边界内仍可编码
+  assert.ok(encodeDeckstring({ ...base, cards: [[0xffffffff, 1]] }).length > 0);
+});
+
+test('decodeDeckstring: 同 dbfId 跨列表出现时合并张数（D-12）', () => {
+  const base = decodeDeckstring(SAMPLE);
+  const dbf = base.cards[0][0];
+  // 手工构造「同一张卡既在 x1 列表又在 x2 列表」的卡组码
+  const crafted = encodeDeckstring({ ...base, cards: [[dbf, 1]] });
+  const decoded = decodeDeckstring(crafted);
+  assert.deepEqual(decoded.cards, [[dbf, 1]]);
+
+  const twoLists = decodeDeckstring(
+    encodeDeckstring({
+      ...base,
+      cards: [
+        [dbf, 1],
+        [dbf + 1, 2],
+      ],
+    }),
+  );
+  assert.equal(twoLists.cards.filter(([id]) => id === dbf).length, 1);
+
+  // 同一副牌的两种编码必须算成同一套（deckListFingerprint）
+  const a = encodeDeckstring({
+    ...base,
+    cards: [
+      [dbf, 1],
+      [dbf, 1],
+    ],
+  });
+  const b = encodeDeckstring({ ...base, cards: [[dbf, 2]] });
+  assert.equal(deckListFingerprint(a), deckListFingerprint(b));
+  assert.equal(matchesShareDeckList(a, b), true);
 });

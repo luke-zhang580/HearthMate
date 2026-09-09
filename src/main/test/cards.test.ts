@@ -598,7 +598,7 @@ test('refreshRelated: 非法远端结构失败且不覆盖已加载关系或旧�
   }
 });
 
-test('refreshRelated: 写盘失败时不提前切换内存关系', async () => {
+test('refreshRelated: 写盘失败时内存已切换到新关系，旧磁盘文件保留并记录 relatedPersistError（D-03）', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-related-write-fail-'));
   const current = path.join(dir, 'current.json');
   const saveTo = path.join(dir, 'saved.json');
@@ -615,12 +615,16 @@ test('refreshRelated: 写盘失败时不提前切换内存关系', async () => {
     return originalRename(from, to);
   }) as typeof fs.renameSync;
   try {
-    assert.equal(await db.refreshRelated(saveTo), false);
+    // 抓取成功即生效：写盘只是 best-effort，不再因落盘失败丢掉整份下载
+    assert.equal(await db.refreshRelated(saveTo), true);
+    assert.equal(db.lastRelatedError, undefined);
+    assert.match(db.relatedPersistError ?? '', /write denied/);
     assert.equal(
       db.relatedGroupsOf('AAA_001').tokens.some((c) => c.id === 'BBB_002'),
-      true,
+      false,
+      '内存已切换到新关系（1 → [2]），旧关系 1 → [3] 不再存在',
     );
-    assert.equal(fs.readFileSync(saveTo, 'utf8'), 'old-on-disk');
+    assert.equal(fs.readFileSync(saveTo, 'utf8'), 'old-on-disk', '原子写失败不得破坏旧文件');
   } finally {
     mutableFs.renameSync = originalRename;
     globalThis.fetch = origFetch;
@@ -1018,4 +1022,188 @@ test('cardDetailsPayload：无卡为 null；parents/tokens lite 化', () => {
       dynamic: null,
     },
   );
+});
+
+test('CardsDb.load: 同 locale 在途去重，切语言中止旧下载（D-08）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-singleflight-'));
+  const orig = globalThis.fetch;
+  let calls = 0;
+  const aborted: string[] = [];
+  const pending = new Map<string, (response: Response) => void>();
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    calls++;
+    const locale = String(input).includes('/zhCN/') ? 'zhCN' : 'enUS';
+    return new Promise<Response>((resolve, reject) => {
+      pending.set(locale, resolve);
+      (init?.signal as AbortSignal | undefined)?.addEventListener('abort', () => {
+        aborted.push(locale);
+        reject(new DOMException('aborted', 'AbortError'));
+      });
+    });
+  }) as typeof fetch;
+  try {
+    const db = new CardsDb(dir);
+    const a = db.load('zhCN', true);
+    const b = db.load('zhCN', true);
+    assert.equal(calls, 1, '连点刷新只应发起一次 128 MB 上限的下载');
+    pending.get('zhCN')!(new Response(JSON.stringify(RAW_ONE_CARD), { status: 200 }));
+    await Promise.all([a, b]);
+    assert.equal(calls, 1);
+
+    // 快速切语言：旧下载被 abort，不再白读整份 body
+    const zh = db.load('zhCN', true);
+    const en = db.load('enUS', true);
+    assert.equal(calls, 3);
+    pending.get('enUS')!(
+      new Response(JSON.stringify([{ id: 'EN_1', dbfId: 9, name: 'EN', cost: 1 }]), {
+        status: 200,
+      }),
+    );
+    await Promise.allSettled([zh, en]);
+    assert.deepEqual(aborted, ['zhCN']);
+    assert.equal(db.locale, 'enUS');
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test('CardsDb.download: maxBytes 收到实际量级（zhCN 实测约 40 MB）（D-08）', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../src/main/cards.ts'), 'utf8');
+  assert.match(src, /CARDS_JSON_MAX_BYTES = 64 \* 1024 \* 1024/);
+  assert.doesNotMatch(src, /maxBytes: 128 \* 1024 \* 1024/);
+});
+
+test('CardsDb: token 索引只对 token 命名约定建键（D-31）', () => {
+  const db = cardsDb([
+    { id: 'AAA_001', dbfId: 1, name: '母卡', cost: 3 },
+    { id: 'AAA_001t', dbfId: 2, name: '衍生物', cost: 1, type: 'MINION' },
+    { id: 'AAA_001t2', dbfId: 3, name: '衍生物2', cost: 1, type: 'MINION' },
+    // 'Story_' / 'TB_BaconShop' 里的 t 后面跟长尾巴：不是 token 命名，不建键
+    { id: 'Story_11_Arfus', dbfId: 4, name: '剧情卡', cost: 1, type: 'MINION' },
+    { id: 'TB_BaconShop_HP_001', dbfId: 5, name: '战棋技能', cost: 0, type: 'MINION' },
+  ]);
+  const tokens = db.relatedGroupsOf('AAA_001').tokens.map((c) => c.id);
+  assert.deepEqual(tokens.sort(), ['AAA_001t', 'AAA_001t2']);
+  assert.deepEqual(db.relatedGroupsOf('S').tokens, [], '"Story_..." 的 t 不该建出 "S" 这种键');
+  assert.deepEqual(db.relatedGroupsOf('TB_BaconShop_HP_001').tokens, []);
+});
+
+test('CardsDb: 卡池缓存有界，不随对局无限增长（C-24）', () => {
+  const cards: CardData[] = [];
+  for (let i = 0; i < 5; i++) {
+    cards.push({
+      id: `SEC_${i}`,
+      dbfId: 100 + i,
+      name: `奥秘${i}`,
+      cost: 2,
+      type: 'SPELL',
+      cardClass: 'MAGE',
+      collectible: true,
+      mechanics: ['SECRET'],
+      set: 'EMERALD',
+    });
+  }
+  const db = cardsDb(cards);
+  const seen = new Set<CardData[]>();
+  for (let i = 0; i < 200; i++) {
+    seen.add(db.secretsOfClass(`MAGE${i}`, 'wild'));
+    db.collectiblePool({ cost: i }, 'wild');
+  }
+  // 缓存被淘汰后重新计算：同一 key 的结果不再是同一对象引用（说明没有无限累积）
+  const first = db.secretsOfClass('MAGE0', 'wild');
+  assert.notEqual(first, [...seen][0]);
+  assert.deepEqual(db.secretsOfClass('MAGE', 'wild'), db.secretsOfClass('MAGE', 'wild'));
+});
+
+test('CardsDb.searchCollectible: 预建索引不改变筛选语义（D-20）', () => {
+  const db = cardsDb([
+    {
+      id: 'FIRE_1',
+      dbfId: 1,
+      name: '火球术',
+      cost: 4,
+      type: 'SPELL',
+      rarity: 'FREE',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    {
+      id: 'MULTI_1',
+      dbfId: 2,
+      name: '多职业卡',
+      cost: 8,
+      type: 'MINION',
+      rarity: 'RARE',
+      cardClass: 'NEUTRAL',
+      classes: ['MAGE', 'PRIEST'],
+      collectible: true,
+    },
+    {
+      id: 'HERO_1',
+      dbfId: 3,
+      name: '英雄',
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'MAGE',
+      collectible: true,
+    },
+    { id: 'NOCOL_1', dbfId: 4, name: '火球术仿制品', cost: 4, type: 'SPELL', collectible: false },
+  ]);
+  assert.deepEqual(
+    db.searchCollectible('火球', 30).map((c) => c.id),
+    ['FIRE_1'],
+    '不可收藏卡不进索引',
+  );
+  assert.deepEqual(
+    db.searchCollectible('', 30, { cardClass: 'PRIEST' }).map((c) => c.id),
+    ['MULTI_1'],
+    'classes 优先于 cardClass',
+  );
+  assert.deepEqual(
+    db.searchCollectible('', 30, { cardClass: 'MAGE', rarity: 'COMMON' }).map((c) => c.id),
+    ['FIRE_1'],
+    'FREE 归入 COMMON 桶',
+  );
+  assert.deepEqual(
+    db.searchCollectible('', 30, { cardClass: 'MAGE', cost: '7+' }).map((c) => c.id),
+    ['MULTI_1'],
+  );
+  assert.deepEqual(
+    db.searchCollectible('hero_1', 30).map((c) => c.id),
+    ['HERO_1'],
+    '英雄需精确 id',
+  );
+  assert.deepEqual(
+    db
+      .searchCollectible('', 30, { cardClass: 'MAGE' })
+      .map((c) => c.id)
+      .sort(),
+    ['FIRE_1', 'MULTI_1'],
+  );
+});
+
+test('CardsDb.load: 下载成功但写盘失败仍进内存并 ready，只记 persistError（D-03）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-persist-fail-'));
+  const orig = globalThis.fetch;
+  globalThis.fetch = jsonFetch(RAW_ONE_CARD);
+  const fsDefault = (await import('node:fs')).default as unknown as {
+    renameSync: typeof fs.renameSync;
+  };
+  const originalRename = fsDefault.renameSync;
+  fsDefault.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to).includes('cards-zhCN-v6.json')) throw new Error('write denied');
+    return originalRename(from, to);
+  }) as typeof fs.renameSync;
+  try {
+    const db = new CardsDb(dir);
+    await db.load('zhCN', true);
+    assert.equal(db.status, 'ready', '写盘失败不得让首启退化为 id 显示');
+    assert.equal(db.error, undefined);
+    assert.equal(db.get('AAA_001')?.name, RAW_ONE_CARD[0].name);
+    assert.match(db.persistError ?? '', /write denied/);
+    assert.equal(fs.existsSync(path.join(dir, 'cards-zhCN-v6.json')), false);
+  } finally {
+    fsDefault.renameSync = originalRename;
+    globalThis.fetch = orig;
+  }
 });
