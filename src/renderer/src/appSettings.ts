@@ -2,7 +2,7 @@
  * 主窗设置页。
  */
 import { currentState as liveState } from './shared/context.js';
-import { t, tOr } from './shared/i18n.js';
+import { t, tOr, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
   maybeRefetchMatches,
@@ -192,13 +192,64 @@ export function renderSettings(): void {
 }
 
 /** 设置页：语言、data-setting 驱动的声明式绑定、HTTP 浏览器源与复位按钮 */
+/** 清除战绩的结果文案（M-01）：成功带备份路径，各失败原因各自成句，绝不静默 */
+function clearMatchesResultText(res: {
+  ok: boolean;
+  cleared: number;
+  backupPath?: string;
+  error?: string;
+}): string {
+  if (res.ok) {
+    return res.backupPath
+      ? fmt('settings.clearMatches.ok', { n: String(res.cleared), path: res.backupPath })
+      : fmt('settings.clearMatches.okNoBackup', { n: String(res.cleared) });
+  }
+  if (res.error === 'cancel') return t('settings.clearMatches.cancel');
+  if (res.error === 'backup') return t('settings.clearMatches.backupFailed');
+  return res.backupPath
+    ? fmt('settings.clearMatches.writeFailed', { path: res.backupPath })
+    : t('settings.clearMatches.err');
+}
+
+/** 点「清除全部战绩」：禁用按钮 → 等主进程确认框与清除结果 → 回写提示 */
+async function runClearMatches(): Promise<void> {
+  const btn = ui.$('#btn-clear-matches') as HTMLButtonElement;
+  const msg = ui.$('#clear-matches-msg');
+  btn.disabled = true;
+  try {
+    const res = await ui.api.clearMatches();
+    msg.className = res.ok ? 'hint ok' : 'hint';
+    msg.textContent = clearMatchesResultText(res);
+  } catch (err) {
+    console.warn('[settings] clear matches failed', err);
+    msg.className = 'hint';
+    msg.textContent = t('settings.clearMatches.err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 export function bindSettingsEvents(): void {
   // 启动期断言：每个 data-setting 必须命中设置 schema 已知键（拼错即抛，防静默失效）
   if (liveState()) assertDataSettingsKnown(liveState()!.settings);
 
   // 语言不是 AppSettings 补丁键，走专用 setLang IPC，不进 data-setting 循环
   (ui.$('#set-lang') as HTMLSelectElement).addEventListener('change', (e) => {
-    void ui.api.setLang((e.target as HTMLSelectElement).value);
+    const select = e.target as HTMLSelectElement;
+    // set-lang 现在返回 {ok,error}（M-07）：保存失败要有提示，不能静默停在旧语言
+    const failed = (reason: unknown) => {
+      console.warn('[settings] set-lang failed', reason);
+      flashElementText(
+        select.parentElement ?? select,
+        tOr('settings.saveFailed', 'Failed to save setting'),
+      );
+    };
+    ui.api
+      .setLang(select.value)
+      .then((res) => {
+        if (res && res.ok === false) failed(res.error);
+      })
+      .catch(failed);
   });
   bindDataSettings();
 
@@ -229,6 +280,9 @@ export function bindSettingsEvents(): void {
       button.disabled = !ui.getHttpOverlayUrl();
     }
   });
+
+  // 手动清除战绩（M-01）：二次确认在主进程弹原生对话框；结果文案含备份路径
+  ui.$('#btn-clear-matches').addEventListener('click', () => void runClearMatches());
 
   ui.$('#btn-reset-overlay').addEventListener('click', () => {
     if (!confirm(t('settings.resetOverlayConfirm'))) return;

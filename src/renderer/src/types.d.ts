@@ -176,7 +176,7 @@ interface MainApi {
   rendererReady(): void;
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
-  setLang(lang: string): Promise<void>;
+  setLang(lang: string): Promise<{ ok: boolean; error: string | null }>;
   setSetting(patch: Partial<AppSettings>): Promise<{ ok: boolean; error: string | null }>;
   importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
   clearDeck(): Promise<void>;
@@ -214,6 +214,8 @@ interface MainApi {
   setMatchNote(key: string, note: string): Promise<boolean>;
   exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
+  /** 手动清除全部战绩：主进程二次确认、先备份为 matches.pre-clear-<ts>.json 再清空（M-01） */
+  clearMatches(): Promise<{ ok: boolean; cleared: number; backupPath?: string; error?: string }>;
   /** 保存并复制战绩分享图（dataURL → PNG） */
   encodeDeck(payload: {
     format: number;
@@ -547,7 +549,7 @@ interface MainApi {
   rendererReady(): void;
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
-  setLang(lang: string): Promise<void>;
+  setLang(lang: string): Promise<{ ok: boolean; error: string | null }>;
   setSetting(patch: Partial<AppSettings>): Promise<{ ok: boolean; error: string | null }>;
   importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
   clearDeck(): Promise<void>;
@@ -585,6 +587,8 @@ interface MainApi {
   setMatchNote(key: string, note: string): Promise<boolean>;
   exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
+  /** 手动清除全部战绩：主进程二次确认、先备份为 matches.pre-clear-<ts>.json 再清空（M-01） */
+  clearMatches(): Promise<{ ok: boolean; cleared: number; backupPath?: string; error?: string }>;
   /** 保存并复制战绩分享图（dataURL → PNG） */
   encodeDeck(payload: {
     format: number;

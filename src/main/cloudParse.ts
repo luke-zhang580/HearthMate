@@ -8,6 +8,7 @@ export { ARENA_CLASS_CONTEXTS };
 import { ARENA_TIME_SLICE, arenaOverlayTimeSlice, type CloudSlice } from './cloudSlices';
 import { stripSetPrefix } from './hs/poolRules';
 import type { CloudEndpointsConfig } from './cloudEndpoints';
+import { compareKey } from './collate';
 
 export const CLOUD_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 /** 全失败或部分切片缺失时的短退避基数，而不是等下一个 12h 周期 */
@@ -547,10 +548,7 @@ export function topArenaCardsForClass(
   }
   rows.sort(
     (a, b) =>
-      b.wrLowerBound - a.wrLowerBound ||
-      b.n - a.n ||
-      b.wr - a.wr ||
-      a.cardId.localeCompare(b.cardId),
+      b.wrLowerBound - a.wrLowerBound || b.n - a.n || b.wr - a.wr || compareKey(a.cardId, b.cardId),
   );
   return rows.slice(0, Math.max(0, limit));
 }

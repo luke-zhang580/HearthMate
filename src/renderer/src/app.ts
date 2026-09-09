@@ -435,6 +435,14 @@ function renderStatus(): void {
   } else {
     autoLaunchRow.classList.add('hidden');
   }
+  // 跨机器恢复的浏览器源 token 解不开而重生成：OBS 里的旧地址已失效（M-28）
+  const httpTokenRow = $('#st-http-token-row');
+  if (hs.httpOverlayTokenReset) {
+    httpTokenRow.classList.remove('hidden');
+    setV('#st-http-token', t('status.httpOverlay.tokenReset'), 'err');
+  } else {
+    httpTokenRow.classList.add('hidden');
+  }
 
   const cloudRow = $('#st-cloud-row');
   cloudRow.classList.remove('hidden');

@@ -908,6 +908,11 @@ export interface HsVM {
    * true=已监听。带 token 的完整地址不再随 state 广播，主窗口经 getHttpOverlayUrl() 按需获取。
    */
   httpOverlayReady?: boolean;
+  /**
+   * http-overlay.token 曾持久化但本机解不开（跨机器恢复的 safeStorage 密文）而被重新生成，
+   * OBS 浏览器源旧地址已失效；未启用或未发生时缺省。i18n: status.httpOverlay.tokenReset
+   */
+  httpOverlayTokenReset?: boolean;
   /** Firestone 数据源自报更新时间（epoch ms）；未提供时缺省，不能用抓取时间冒充 */
   cloudStatsUpdatedAt?: number;
   /** 本地最近一次成功抓取时间；状态页用它判断拉取完成，与 sourced 时间分开 */
@@ -972,6 +977,23 @@ export interface OverlaySize {
   h: number;
 }
 
+/** 悬浮层面板位置：像素坐标（相对悬浮层窗口左上角）；{-1,-1} 表示用默认位置（O-12） */
+export interface OverlayPixelPos {
+  x: number;
+  y: number;
+}
+
+/** 主播遮罩位置：屏幕比例 0–1（分辨率无关）；{-1,-1} 表示用默认位置（O-12） */
+export interface OverlayRatioPos {
+  x: number;
+  y: number;
+}
+
+export type OverlayPixelPosKey =
+  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosHandMarks';
+
+export type OverlayRatioPosKey = 'overlayPosStreamerMask' | 'overlayPosStreamerMaskBg';
+
 /** 独立面板窗口的位置与尺寸；x/y=-1 表示居中偏移 */
 export interface ExtraWinBounds {
   x: number;
@@ -1020,14 +1042,14 @@ export interface AppSettings {
   showSession: boolean;
   autoDetectDeck: boolean;
   hsPath: string;
-  overlayPosDeck: OverlayPos;
-  overlayPosOpp: OverlayPos;
+  overlayPosDeck: OverlayPixelPos;
+  overlayPosOpp: OverlayPixelPos;
   /** 战棋面板位置；{-1,-1} 表示用默认角落 */
-  overlayPosBg: OverlayPos;
+  overlayPosBg: OverlayPixelPos;
   /** 竞技场逐 pick 评分面板位置 */
-  overlayPosArena: OverlayPos;
+  overlayPosArena: OverlayPixelPos;
   /** 对手手牌标记条位置 */
-  overlayPosHandMarks: OverlayPos;
+  overlayPosHandMarks: OverlayPixelPos;
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
   /** 我方回合开始时任务栏闪烁提醒 */
@@ -1107,9 +1129,9 @@ export interface AppSettings {
   /** 主播遮罩整局常驻；false = 仅对局开始约 20 秒（覆盖 VS 加载画面时段） */
   streamerMaskAlways: boolean;
   /** 主播遮罩位置（屏幕比例 0–1，分辨率无关）；{-1,-1} 表示用默认位置 */
-  overlayPosStreamerMask: OverlayPos;
+  overlayPosStreamerMask: OverlayRatioPos;
   /** 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 表示用默认位置 */
-  overlayPosStreamerMaskBg: OverlayPos;
+  overlayPosStreamerMaskBg: OverlayRatioPos;
   /**
    * 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
    * 由主进程迁移管线维护，渲染进程不可写。

@@ -13,20 +13,8 @@ export function clipboardHiddenToTray(
   return minimizeToTray && windowOpen && !visible;
 }
 
-export function clipboardWatchEnabled(enabled: boolean | undefined): boolean {
-  return !!enabled;
-}
-
 export function instancePresent<T extends object>(instance: T | null | undefined): instance is T {
   return !!instance;
-}
-
-export function trayShouldCreate(minimizeToTray: boolean): boolean {
-  return !!minimizeToTray;
-}
-
-export function trayIconNeedsEmptyFallback(empty: boolean): boolean {
-  return empty;
 }
 
 export function trayDisabledShouldRevealMain(
@@ -91,10 +79,6 @@ export function rendererClipboardWriteAllowed(url: string, permission: string): 
   return url.startsWith('file://') && permission === 'clipboard-sanitized-write';
 }
 
-export function webContentsUrlOrEmpty(url: string | undefined | null): string {
-  return url ?? '';
-}
-
 /** 主窗口 / overlay / 独立面板共用：沙箱 + 隔离 + 禁 node；打包后关 DevTools */
 export function rendererWebPreferences(
   preload: string,
@@ -132,10 +116,6 @@ export function overlayClickThroughIgnore(locked: boolean, ignore: boolean): boo
   return locked || ignore;
 }
 
-export function overlayIgnoreUnchanged(next: boolean, current: boolean): boolean {
-  return next === current;
-}
-
 /** 强制刷新穿透：先写成与锁定态相反，applyOverlayIgnore 才会真正 setIgnoreMouseEvents */
 export function overlayIgnoringForceRefreshSeed(locked: boolean): boolean {
   return !locked;
@@ -143,10 +123,6 @@ export function overlayIgnoringForceRefreshSeed(locked: boolean): boolean {
 
 export function isDevToolsToggleKey(input: { key?: string; type?: string }): boolean {
   return input.key === 'F12' && input.type === 'keyDown';
-}
-
-export function devToolsToggleShouldBind(packaged: boolean): boolean {
-  return !packaged;
 }
 
 /** 托盘模式：非退出关闭改隐藏 */
@@ -208,41 +184,26 @@ export function extraPanelSearch(panel: ExtraPanel): string {
   return EXTRA_PANEL_META[panel].search;
 }
 
-export function extraWindowsShouldOpen(enabled: boolean): boolean {
-  return !!enabled;
-}
-
-export function extraWindowsShouldClose(enabled: boolean): boolean {
-  return !enabled;
-}
-
 /**
- * 广播去重：剥离每次必变的 seq，以及仅随语言切换的 i18n 全字典。
- * 语言仍由 state.lang 参与比对；实际发送仍带完整 i18n。
+ * 广播去重指纹：剥离每次必变的 seq 与仅随语言切换的 i18n 字典（字典已不随每帧下发，
+ * 语言仍由 state.lang 参与比对）。`versioned` 里的字段以「版本号」替代内容参与比对——
+ * 这些字段（metaStats / cloud.archetypes 等）在 buildState 里按版本号记忆化，内容只随
+ * 版本号变，用版本号当脏标记就够了，不必每帧把上千键序列化一遍。
  */
-export function stateContentKey<T extends { seq: number; i18n?: unknown }>(state: T): string {
-  return JSON.stringify({ ...state, seq: 0, i18n: undefined });
+export function stateContentKey<T extends { seq: number; i18n?: unknown }>(
+  state: T,
+  versioned: Record<string, string | number> = {},
+): string {
+  const probe: Record<string, unknown> = { ...state, seq: 0, i18n: undefined };
+  for (const [field, version] of Object.entries(versioned)) {
+    if (field in probe) probe[field] = `#v${version}`;
+  }
+  return JSON.stringify(probe);
 }
 
 /** 热键加速键：空白视为未配置 */
 export function overlayHotkeyAccel(raw: string | undefined | null): string {
   return raw?.trim() ?? '';
-}
-
-export function overlayHotkeyShouldRegister(accel: string): boolean {
-  return !!accel;
-}
-
-export function lastSentStateMissing(state: unknown): boolean {
-  return !state;
-}
-
-export function overlayHotkeyRegisterFailed(ok: boolean): boolean {
-  return !ok;
-}
-
-export function runningPackagedBuild(packaged: boolean): boolean {
-  return packaged;
 }
 
 export function hasActiveTimer<T>(timer: T | null | undefined): timer is T {
@@ -255,20 +216,8 @@ export function timerShouldUnref<T extends { unref?: () => unknown }>(
   return typeof timer?.unref === 'function';
 }
 
-export function broadcastAlreadyScheduled(timer: unknown): boolean {
-  return hasActiveTimer(timer);
-}
-
-export function shutdownAlreadyDone(didShutdown: boolean): boolean {
-  return didShutdown;
-}
-
 export function processIsQuitting(isQuitting: boolean): boolean {
   return isQuitting;
-}
-
-export function extraPanelNeedsCreate(open: boolean): boolean {
-  return !open;
 }
 
 export function extraPanelTitleKey(
@@ -287,18 +236,6 @@ export function extraPanelBoundsSettingKey(
   return EXTRA_PANEL_META[panel].boundsKey;
 }
 
-export function overlayBoundsNeedFit(match: boolean): boolean {
-  return !match;
-}
-
-export function mainWindowNeedsRestore(minimized: boolean): boolean {
-  return minimized;
-}
-
-export function stateContentKeyReady(json: string | undefined): json is string {
-  return json !== undefined;
-}
-
 /** 开关关闭时不下发该状态字段（obs/twitch/http overlay/内存侧车） */
 export function whenEnabled<T>(enabled: boolean, value: T): T | undefined {
   return enabled ? value : undefined;
@@ -307,10 +244,6 @@ export function whenEnabled<T>(enabled: boolean, value: T): T | undefined {
 /** 托盘驻留：有托盘且非退出时，窗口全关也不退出 */
 export function shouldStayAliveForTray(hasTray: boolean, isQuitting: boolean): boolean {
   return hasTray && !isQuitting;
-}
-
-export function extraWindowReady(exists: boolean, destroyed: boolean): boolean {
-  return exists && !destroyed;
 }
 
 export const OVERLAY_ALWAYS_ON_TOP_LEVEL = 'screen-saver' as const;
@@ -323,20 +256,8 @@ export function windowOpenHandlerDeny(): { action: 'deny' } {
   return { action: 'deny' };
 }
 
-export function mainWindowReadyShouldShow(smoke: boolean): boolean {
-  return !smoke;
-}
-
 export function serviceWorkStillWanted(isQuitting: boolean, enabled: boolean): boolean {
   return !isQuitting && enabled;
-}
-
-export function stateContentUnchanged(json: string | undefined, lastJson: string): boolean {
-  return json !== undefined && json === lastJson;
-}
-
-export function skipUnchangedStatePush(unchanged: boolean, alreadyPushed: boolean): boolean {
-  return unchanged && alreadyPushed;
 }
 
 export function updateCheckShouldSchedule(
@@ -361,11 +282,7 @@ export function generationStillCurrent(generation: number, current: number): boo
 export function windowIsOpen<T extends { isDestroyed(): boolean }>(
   win: T | null | undefined,
 ): win is T {
-  return extraWindowReady(!!win, !!win?.isDestroyed());
-}
-
-export function windowIsVisible(visible: boolean | undefined): boolean {
-  return !!visible;
+  return !!win && !win.isDestroyed();
 }
 
 export function nativeDialogParent<T extends { isDestroyed(): boolean }>(
@@ -388,14 +305,6 @@ export function windowVisibilityAction(
   if (shouldShow && !isVisible) return 'show';
   if (!shouldShow && isVisible) return 'hide';
   return 'none';
-}
-
-export function windowVisibilityShouldShow(action: 'show' | 'hide' | 'none'): boolean {
-  return action === 'show';
-}
-
-export function windowVisibilityShouldHide(action: 'show' | 'hide' | 'none'): boolean {
-  return action === 'hide';
 }
 
 /** 多窗口 state 推送合并窗口 */

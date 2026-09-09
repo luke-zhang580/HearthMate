@@ -73,6 +73,12 @@ npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 - 鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」后完全穿透、不响应鼠标
 - 炉石请使用**窗口化或无边框全屏**运行——独占全屏模式下任何软件的悬浮层都无法显示在游戏上方
 - 战绩保存在 `%APPDATA%\hearthmate\matches.json`，设置在 `settings.json`
+- 「设置 → 数据 → 清除全部战绩」会先弹二次确认，再把 `matches.json`（含 WAL）备份为同目录的 `matches.pre-clear-<时间戳>.json` 后才清空；备份失败则不清除。误删时把备份改名回 `matches.json` 重启即可恢复。程序不再在升级后自动清空任何战绩
+- 云统计端点可用 `%APPDATA%\hearthmate\cloud-endpoints.json` 覆盖（逐字段校验：`base` 必须是 https、路径必须相对且保留全部占位符，非法字段回退内置）。**信任边界**：这是本机用户目录下的文件，没有任何 IPC / 网络写入路径，能改它的人已经能改本机一切；因此不做主机白名单，只做格式校验。改成第三方主机意味着把对局切片查询发给该主机，请自行评估
+
+## 冒烟测试覆盖面
+
+`npm run smoke` 在一次性临时 userData 里启动：验证主窗 / 悬浮层能加载、`renderer-ready`、打包版侧车 manifest，并实际启动日志 watcher、创建托盘、注册全局热键（任一步抛错即 `SMOKE_FAIL`；热键被其它程序占用只标注不判失败）。覆盖面以 `SMOKE_COVERAGE watcher=… tray=… hotkey=… skipped=…` 一行如实打印；云统计、内存侧车、OBS / Twitch、炉石进程轮询以及单实例互斥（smoke 的 userData 唯一，锁按 userData 建立）**不在** smoke 内，需要 Windows 真机或外部服务。
 
 ## 离线回放调试
 

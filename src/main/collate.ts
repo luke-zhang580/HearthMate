@@ -12,3 +12,11 @@ const collator = new Intl.Collator(['zh-Hans-CN', 'zh']);
 export function compareCardName(a: string, b: string): number {
   return collator.compare(a, b);
 }
+
+/**
+ * 键序定序器：cardId / race / school 等 ASCII 键按码点序，不受系统 locale 影响。
+ * 与 compareCardName 一起构成仓库唯一的两种定序口径（M-29）：卡名走 zh 拼音，键走码点。
+ */
+export function compareKey(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

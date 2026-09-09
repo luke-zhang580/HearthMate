@@ -3,18 +3,33 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 /**
  * 悬浮层 / 独立面板窗口专用最小权限 preload。
  *
- * 仅暴露 overlay.ts 实际调用的 7 个 API（getState / onState / setSetting /
- * overlaySetIgnore / getCardDetails / toggleSecret / simulateBgBattle）。
+ * 仅暴露 overlay.ts 实际调用的 8 个成员（getState / rendererReady / onState / setSetting /
+ * overlaySetIgnore / getCardDetails / toggleSecret / simulateBgBattle），对应 7 条 IPC 通道
+ * （onState 是推送订阅，不走 invoke）。
  * 文件对话框、CSV 导出、数据备份、卡组库 CRUD、剪贴板订阅等特权 API
  * 一概不下发到悬浮层窗口。
  */
 
 /** 缓存已知最新的主进程快照（按 state.seq 单调合并），刷新/晚订阅时立刻回放 */
 let lastPushed: unknown;
+/**
+ * i18n 字典不随每帧 state 下发（M-04）：主进程在同一 IPC 顺序流上、state.lang 变化前先推 'i18n'；
+ * get-state 的完整快照自带字典。这里把最近字典合回每个交付给渲染层的 state，渲染层契约不变。
+ */
+let lastI18n: Record<string, string> | undefined;
 const seqOf = (s: unknown): number => (s as { seq?: number } | undefined)?.seq ?? 0;
 const keepNewest = (s: unknown): void => {
+  const dict = (s as { i18n?: unknown } | undefined)?.i18n;
+  if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
   if (seqOf(s) >= seqOf(lastPushed)) lastPushed = s;
 };
+const withI18n = (s: unknown): unknown => {
+  if (!s || typeof s !== 'object' || 'i18n' in s) return s;
+  return { ...(s as object), i18n: lastI18n ?? {} };
+};
+ipcRenderer.on('i18n', (_e, dict: unknown) => {
+  if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
+});
 ipcRenderer.on('state', (_e, s) => {
   keepNewest(s);
 });
@@ -24,7 +39,7 @@ contextBridge.exposeInMainWorld('api', {
     const s = await ipcRenderer.invoke('get-state');
     // 并入回放缓存：防止订阅时把比 getState 更旧的推送快照回放出去（旧盖新）
     keepNewest(s);
-    return lastPushed;
+    return withI18n(lastPushed);
   },
   rendererReady: () => ipcRenderer.send('renderer-ready'),
   /** 订阅状态推送；返回 unsubscribe，调用后移除监听（防重复订阅泄漏） */
@@ -34,7 +49,7 @@ contextBridge.exposeInMainWorld('api', {
       const seq = seqOf(s);
       if (seq <= deliveredSeq) return;
       deliveredSeq = seq;
-      cb(s);
+      cb(withI18n(s));
     };
     const listener = (_e: IpcRendererEvent, s: unknown) => {
       keepNewest(s);

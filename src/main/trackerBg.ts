@@ -9,7 +9,7 @@ import {
   type SimMinion,
 } from './bgSim';
 import { isBgSimProSupportedAnomaly, simulateBattlePro, type SimSideExtras } from './bgSimPro';
-import { compareCardName } from './collate';
+import { compareCardName, compareKey } from './collate';
 import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
 import type { PowerEvent } from './hs/powerLog';
@@ -1348,10 +1348,10 @@ export class BgOps {
       }));
     }
     if (this.bg.bgSeenRaces.size > 0) {
-      out.seenRaces = [...this.bg.bgSeenRaces].sort((a, b) => a.localeCompare(b));
+      out.seenRaces = [...this.bg.bgSeenRaces].sort(compareKey);
     }
     if (this.bg.bgAvailableRaces.size > 0) {
-      out.availableRaces = [...this.bg.bgAvailableRaces].sort((a, b) => a.localeCompare(b));
+      out.availableRaces = [...this.bg.bgAvailableRaces].sort(compareKey);
     }
     this.refreshBgTriplesNear();
     if (this.bg.bgTriplesNear.length)
@@ -1366,7 +1366,7 @@ export class BgOps {
     }
     const byTier = this.cardsDb.bgMinionsByTier();
     const seenSig = [...this.cs.bgPoolSeen.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => compareKey(a, b))
       .map(([id, n]) => `${id}:${n}`)
       .join(',');
     const cached = this.bgPoolCache;

@@ -1,6 +1,10 @@
 /**
- * onAppReady 步骤：持久层与卡库——settings / i18n / 卡库 + Firestone 包 / 战绩 / 卡组库 / 竞技场，
- * 以及两项一次性历史修复；卡库的启动后异步加载。同步段只写 ctx，不广播。
+ * onAppReady 步骤：持久层与卡库——settings / i18n / 卡库 + Firestone 包快照 / 战绩 / 卡组库 / 竞技场。
+ * 同步段只做「打开窗口前必须有」的轻量读取并写 ctx，不广播。
+ *
+ * 重活（本机 Firestone bundle 解包、Arena.log 一次性修复）挪到窗口创建后的后台任务
+ * runDeferredStoreBoot（D-06 / M-09 / A-14 的调用侧）：先开窗再加载，完成后抬版本号广播。
+ * 旧的「首启一次性清空战绩 / 已结束竞技场轮次」逻辑已按 Q1(a) 删除，改为设置页手动清除（clear-matches）。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -61,75 +65,109 @@ export function initAppStores(ctx: AppContext, deps: StoreBootDeps): void {
   setBgSimProEnabled(true);
   // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）
   ctx.cardsDb.loadRelated(relatedCardsJsonPaths(userData, appPath));
-  {
-    const packPaths = firestonePackJsonPaths(userData, appPath);
-    let pack = loadFirestonePack(packPaths);
-    try {
-      const local = findLocalFirestone();
-      if (local && compareFirestoneVersion(local.version, pack.version) > 0) {
-        const extracted = extractFirestonePackFromInstall(local);
-        if (Object.keys(extracted.related).length > 0) {
-          writeJsonAtomic(packPaths[0]!, extracted);
-          pack = extracted;
-        }
-      }
-    } catch {
-      /* 本机没有 Firestone 或解包失败：用捆绑快照 */
-    }
-    ctx.firestonePack = pack;
-    ctx.cardsDb.loadFirestonePack(pack);
-  }
-  ctx.matches = new MatchStore(userDataFile(userData, 'matches.json'));
+  // Firestone 包：此处只读用户目录 / 内置快照（≈90 KB JSON）；本机更高版本的解包在开窗后后台跑
+  ctx.firestonePack = loadFirestonePack(firestonePackJsonPaths(userData, appPath));
+  ctx.cardsDb.loadFirestonePack(ctx.firestonePack);
+
+  ctx.matchesFile = userDataFile(userData, 'matches.json');
+  ctx.matches = new MatchStore(ctx.matchesFile);
   ctx.deckLib = new DeckLibrary(userDataFile(userData, 'decks.json'));
   ctx.arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'), {
     rarityOf: (id) => ctx.cardsDb.get(id)?.rarity,
   });
-  // 一次性清掉错误的历史战绩 / 已结束竞技场记牌（功能保留；进行中轮次不动）
+}
+
+/**
+ * 本机装有比快照更新的 Firestone 时重新解包（整块读 + 多轮正则，几十到几百 ms）。
+ * 成功即写回用户目录并热替换 ctx.firestonePack / cardsDb 关系；云端点模板仍沿用启动时那份
+ * （下次启动读到新快照后生效），避免运行中重建 CloudStatsService。
+ */
+export function refreshFirestonePackFromInstall(ctx: AppContext, deps: StoreBootDeps): boolean {
   try {
-    const wipeFlag = userDataFile(userData, 'history-wiped-v1');
-    if (!fs.existsSync(wipeFlag)) {
-      const clearedMatches = ctx.matches.clearAll();
-      const clearedArena = ctx.arenaStore.clearCompletedRuns();
-      ctx.arenaStore.flush();
-      fs.writeFileSync(
-        wipeFlag,
-        `${Date.now()}\nmatches=${clearedMatches}\narena=${clearedArena}\n`,
-      );
-      if (clearedMatches || clearedArena) {
-        ctx.matchesRevision++;
-        ctx.arenaRevision++;
-      }
+    const packPaths = firestonePackJsonPaths(deps.userData, deps.appPath);
+    const local = findLocalFirestone();
+    if (!local || compareFirestoneVersion(local.version, ctx.firestonePack?.version ?? '0') <= 0) {
+      return false;
     }
+    const extracted = extractFirestonePackFromInstall(local);
+    if (Object.keys(extracted.related).length === 0) return false;
+    writeJsonAtomic(packPaths[0]!, extracted);
+    ctx.firestonePack = extracted;
+    ctx.cardsDb.loadFirestonePack(extracted);
+    return true;
   } catch (err) {
-    console.warn('[history] wipe failed', err instanceof Error ? err.message : err);
+    console.warn('[firestone] pack refresh failed', err instanceof Error ? err.message : err);
+    return false;
   }
-  // 一次性历史修复：旧版多次 catchup / 礼包传说重复叠坏的 picks。
-  // 实时权威牌集仍走内存 m_slots，不再整份 Arena.log 重放——与这里不冲突。
+}
+
+/**
+ * 一次性历史修复：旧版多次 catchup / 礼包传说重复叠坏的 picks（arena-repaired-v1 标记幂等）。
+ * 实时权威牌集仍走内存 m_slots，不再整份 Arena.log 重放——与这里不冲突。
+ */
+export function repairArenaFromLogsOnce(ctx: AppContext, deps: StoreBootDeps): boolean {
   try {
-    const repairFlag = userDataFile(userData, ARENA_REPAIR_FLAG);
+    const repairFlag = userDataFile(deps.userData, ARENA_REPAIR_FLAG);
     const logsRoot = resolveHsLogsDir(undefined, deps.resolveHsDir(), (p) => fs.existsSync(p));
-    if (shouldRepairArenaFromLogs({ flagExists: fs.existsSync(repairFlag), logsRoot })) {
-      const files = repairArenaStoreFromLogs(ctx.arenaStore, logsRoot);
-      ctx.arenaStore.clampAllPicks();
-      ctx.arenaStore.flush();
-      fs.writeFileSync(repairFlag, `${Date.now()}\nfiles=${files}\n`);
-      if (files) ctx.arenaRevision++;
+    if (!shouldRepairArenaFromLogs({ flagExists: fs.existsSync(repairFlag), logsRoot })) {
+      return false;
     }
+    const files = repairArenaStoreFromLogs(ctx.arenaStore, logsRoot);
+    ctx.arenaStore.clampAllPicks();
+    ctx.arenaStore.flush();
+    fs.writeFileSync(repairFlag, `${Date.now()}\nfiles=${files}\n`);
+    return files > 0;
   } catch (err) {
     console.warn('[arena] repair failed', err instanceof Error ? err.message : err);
+    return false;
   }
+}
+
+/** 后台一次性任务的执行体：任一步改了数据即抬 arenaRevision 并广播，保证窗口与 ctx 一致。 */
+export function runDeferredStoreBootTasks(
+  ctx: AppContext,
+  deps: StoreBootDeps,
+  broadcast: () => void,
+): { firestoneUpdated: boolean; arenaRepaired: boolean } {
+  const firestoneUpdated = refreshFirestonePackFromInstall(ctx, deps);
+  const arenaRepaired = repairArenaFromLogsOnce(ctx, deps);
+  if (firestoneUpdated || arenaRepaired) {
+    ctx.arenaRevision++;
+    broadcast();
+  }
+  return { firestoneUpdated, arenaRepaired };
+}
+
+/**
+ * 窗口创建后再调度（默认下一个宏任务）：窗口先画出来，重 I/O 不挡首帧。
+ * schedule 可注入，便于测试断言「不在当前调用栈内执行」。
+ */
+export function runDeferredStoreBoot(
+  ctx: AppContext,
+  deps: StoreBootDeps,
+  broadcast: () => void,
+  schedule: (fn: () => void) => void = (fn) => setTimeout(fn, 0),
+): void {
+  schedule(() => {
+    if (ctx.isQuitting) return;
+    runDeferredStoreBootTasks(ctx, deps, broadcast);
+  });
 }
 
 /** 启动后异步加载卡库（是否加载见 cardsLoadOnReady）；就绪后重算竞技场权威牌集稀有度并广播。 */
 export function loadCardsOnReady(ctx: AppContext, smoke: boolean, broadcast: () => void): void {
   const locale = CardsDb.localeOf(ctx.settings.all.lang);
   if (cardsLoadOnReady(smoke, ctx.cardsDb.hasCache(locale))) {
-    void ctx.cardsDb.load(locale).then(() => {
-      // 权威牌集改走内存 m_slots；实时路径不再整份 Arena.log 重放。
-      // 启动一次性历史修复见 initAppStores 的 arena-repaired-v1，与此不冲突。
-      ctx.arenaStore.setRarityOf((id) => ctx.cardsDb.get(id)?.rarity);
-      if (ctx.arenaStore.clampAllPicks()) ctx.arenaRevision++;
-      broadcast();
-    });
+    ctx.cardsDb
+      .load(locale)
+      .then(() => {
+        // 权威牌集改走内存 m_slots；实时路径不再整份 Arena.log 重放。
+        ctx.arenaStore.setRarityOf((id) => ctx.cardsDb.get(id)?.rarity);
+        if (ctx.arenaStore.clampAllPicks()) ctx.arenaRevision++;
+        broadcast();
+      })
+      .catch((err: unknown) => {
+        console.warn('[cards] load on ready failed', err);
+      });
   }
 }

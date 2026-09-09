@@ -203,7 +203,7 @@ export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   host.ctx.cloudConstructedSelection = undefined;
   host.ctx.cloudStatsUpdatedAt = undefined;
   host.ctx.cloudStatsFetchedAt = undefined;
-  host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+  reloadLocalMetaStats();
   if (hasActiveTimer(host.ctx.cloudDeckRefreshTimer)) clearTimeout(host.ctx.cloudDeckRefreshTimer);
   host.ctx.cloudDeckRefreshTimer = setTimeout(() => {
     host.ctx.cloudDeckRefreshTimer = null;
@@ -296,8 +296,10 @@ export async function refreshCloudStats(): Promise<void> {
     host.ctx.cloudArchetypes = cloudKeepIfNonEmpty(archetypes, host.ctx.cloudArchetypes);
     if (constructedStatsNonEmpty(constructed)) {
       // 仅有有效新数据时重载本地再合并；部分网络失败保留上次有效 meta。
-      host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+      reloadLocalMetaStats();
       host.ctx.metaStats.mergeExternal(constructed);
+      host.ctx.metaStatsHasCloud = true;
+      host.ctx.metaStatsRevision++;
       host.ctx.cloudConstructedLoaded = true;
       host.ctx.cloudConstructedSelection = constructedSelection;
     }
@@ -330,9 +332,7 @@ export function syncCloudStats(): void {
   if (!cloudStatsShouldEnable(host.ctx.settings.all.cloudStatsEnabled)) {
     host.ctx.cloudStats.enabled = false;
     // 关闭时恢复纯本地 meta
-    if (instancePresent(host.ctx.metaStats)) {
-      host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
-    }
+    if (instancePresent(host.ctx.metaStats)) reloadLocalMetaStats();
     host.broadcast();
     return;
   }
@@ -373,6 +373,17 @@ export function arenaStatMaps(): {
   };
 }
 
+/**
+ * 恢复纯本地 meta（M-26）：只有合并过云数据时才需要重读 meta-stats.json；
+ * 没合并过则内存里就是纯本地，跳过这次同步读盘。改动后抬 metaStatsRevision 供 buildState 记忆化失效。
+ */
+function reloadLocalMetaStats(): void {
+  if (!host.ctx.metaStatsHasCloud) return;
+  host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+  host.ctx.metaStatsHasCloud = false;
+  host.ctx.metaStatsRevision++;
+}
+
 export function currentArenaHeroClass(run = host.ctx.arenaStore?.current()): string | undefined {
   return arenaHeroCardClass(run?.heroCardId, (id) => host.ctx.cardsDb.get(id)?.cardClass);
 }
@@ -403,10 +414,13 @@ export async function ensureArenaClassStats(heroClass?: string): Promise<void> {
   }
 }
 
+/**
+ * 纯计算：不再在这里发云请求（M-12）。职业云表缺失时的拉取由 main.ts flushState 触发
+ * （ensureArenaClassStats(currentArenaHeroClass())），buildState 调用栈里没有网络副作用。
+ */
 export function buildArenaOffer(): ArenaOfferVM | undefined {
   const run = host.ctx.arenaStore?.current();
   const heroClass = currentArenaHeroClass(run);
-  void ensureArenaClassStats(heroClass);
   const computed = buildArenaOfferFrom({
     rawChoices: host.ctx.memoryReader?.current.arenaChoices,
     rawPackages: host.ctx.memoryReader?.current.arenaPackages,

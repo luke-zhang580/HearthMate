@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import { readTextFileWithRetry, writeJsonAtomic } from './fsSafe';
+import { compareKey } from './collate';
 
 export interface ArenaPick {
   cardId: string;
@@ -99,7 +100,7 @@ function sanitizeArenaRun(raw: unknown): ArenaRun | null {
 
 /** run 数组可能为“当前项置尾”的操作顺序；统计窗口必须按真实开始时间计算。 */
 export function sortArenaRunsChronologically(runs: readonly ArenaRun[]): ArenaRun[] {
-  return [...runs].sort((a, b) => a.startTs - b.startTs || a.id.localeCompare(b.id));
+  return [...runs].sort((a, b) => a.startTs - b.startTs || compareKey(a.id, b.id));
 }
 
 export type ArenaMode = 'normal' | 'underground';

@@ -104,6 +104,12 @@ cleanup();
 `;
 }
 
+/** smoke 覆盖面一行（M-13）：`SMOKE_COVERAGE watcher=ok tray=ok hotkey=ok skipped=cloud,...`，键按插入序 */
+export function smokeCoverageLine(coverage: Readonly<Record<string, string>>): string {
+  const parts = Object.entries(coverage).map(([k, v]) => `${k}=${v}`);
+  return `SMOKE_COVERAGE ${parts.join(' ')}`;
+}
+
 export function smokeResultFileBody(ok: boolean, detail?: string): string {
   return ok ? 'SMOKE_OK' : `SMOKE_FAIL ${detail ?? 'unknown'}`;
 }
