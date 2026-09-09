@@ -10,6 +10,13 @@
     <link rel="stylesheet" href="./styles/main.css" />
   </head>
   <body>
+    <!-- 致命错误横幅（R-02）：main() 失败 / 未处理拒绝 / 未捕获异常；文案由 app.ts 写入 -->
+    <div id="fatal-banner" class="fatal-banner hidden" role="alert">
+      <span id="fatal-banner-text"></span>
+      <button type="button" id="fatal-banner-dismiss" class="btn ghost" data-i18n="fatal.dismiss">
+        ×
+      </button>
+    </div>
     <div id="clipboard-banner" class="clipboard-banner hidden" role="status">
       <span id="clipboard-banner-text"></span>
       <div class="clipboard-banner-actions">

@@ -1,9 +1,12 @@
 import { initSharedState } from './shared/context.js';
-import { t, fmt, fmtOr } from './shared/i18n.js';
+import { t, fmt, fmtOr, tOr } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
-import type { TileLazyLoader } from './shared/dom.js';
+import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
+import { bindFatalHandlers, showFatalBanner } from './shared/fatal.js';
+import { SPECIAL_COUNTER_IDS } from '../../shared/counters.js';
+import { errorText } from '../../shared/format.js';
 import {
   initAppMatches,
   renderMatches,
@@ -83,17 +86,9 @@ function maybeRefetchHttpOverlayUrl(): void {
     });
 }
 
-/* ---------- 增量渲染基础设施（对齐悬浮层 lastContentFp / scheduleRender 思路） ---------- */
-/** 各模块上次 DOM 重建的内容指纹；相同则跳过重建。deckValue 为卡组页数值级指纹（P2-15b） */
-const lastFp = {
-  status: '',
-  deck: '',
-  deckValue: '',
-  settings: '',
-  matches: '',
-  deckLib: '',
-  arena: '',
-};
+/* ---------- 增量渲染基础设施（对齐悬浮层 scheduleRender 思路） ---------- */
+/** 状态页上次 DOM 重建的内容指纹；相同则跳过重建（其余标签页的指纹在各自模块内持有） */
+const lastFp = { status: '' };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -118,67 +113,35 @@ function applyI18n(): void {
   fillBuilderHeroSelect();
 }
 
-/** 与 specialCounters.SPECIAL_COUNTER_IDS 同口径 */
-const COUNTER_MODE_IDS = [
-  'fatigue',
-  'died',
-  'drawn',
-  'played',
-  'atk',
-  'schools',
-  'corpses',
-  'corpsesSpent',
-  'excavate',
-  'dragons',
-  'maxResources',
-  'overload',
-  'spells',
-  'elementals',
-  'heroPower',
-  'menagerie',
-  'classPlayed',
-  'cthun',
-  'jade',
-  'galakrond',
-  'cthunShattered',
-  'pogo',
-  'watchPost',
-  'libram',
-  'relic',
-  'abyssalCurse',
-  'imbue',
-  'starship',
-  'secrets',
-  'holy',
-  'starshipPieces',
-  'spellsPlayed',
-  'combo',
-  'otherClass',
-  'shuffled',
-  'discovers',
-  'heroAttacks',
-  'elementalStreak',
-  'locationsUsed',
-  'damageOnTurn',
-  'dragonsSummoned',
-  'piratesSummoned',
-  'treants',
-  'treantsDead',
-  'earthenGolem',
-  'volatileSkeleton',
-  'elwynnBoar',
-  'chaoticTendril',
-  'ceaseless',
-  'dragonsInHand',
-  'notInDeck',
-  'overloadGame',
-  'spellMana',
-  'libramReduction',
-] as const;
+/** 计数器 id 表单源：src/shared/counters.SPECIAL_COUNTER_IDS（R-16；shared 新增 id 时设置页自动跟上） */
+const COUNTER_MODE_IDS = SPECIAL_COUNTER_IDS;
 
-/** 与 specialCounters.SPECIAL_COUNTER_IDS 同口径（dataset 回读时收窄为已知计数器 id） */
+/** dataset 回读时收窄为已知计数器 id */
 function isCounterModeId(id: string): id is SpecialCounterId {
   return (COUNTER_MODE_IDS as readonly string[]).includes(id);
+}
+
+/**
+ * 单格改动的本地待确认层（R-16）：主进程 counterModes 为全键 Record，每次提交都要重建全表；
+ * 连续改两格时第二次若以尚未回流的 state 为底会把第一格改回旧值。
+ * 待确认值在 state 追平（syncCounterModesUi 看到同值）或提交失败时清除。
+ */
+const pendingCounterModes = new Map<string, CounterVis>();
+
+function counterModeKey(id: SpecialCounterId, side: 'mine' | 'opp'): string {
+  return `${id}.${side}`;
+}
+
+/** 当前生效值：待确认层优先于 state */
+function counterModeValue(
+  s: AppSettings | undefined,
+  id: SpecialCounterId,
+  side: 'mine' | 'opp',
+): CounterVis {
+  const pending = pendingCounterModes.get(counterModeKey(id, side));
+  if (pending) return pending;
+  const v = s?.counterModes?.[id]?.[side];
+  return v === 'always' || v === 'never' ? v : 'auto'; // counterVisSelectValue
 }
 
 function visSelect(id: SpecialCounterId, side: 'mine' | 'opp', value: string): HTMLSelectElement {
@@ -193,14 +156,30 @@ function visSelect(id: SpecialCounterId, side: 'mine' | 'opp', value: string): H
   }
   sel.value = value === 'always' || value === 'never' ? value : 'auto'; // counterVisSelectValue
   sel.addEventListener('change', () => {
-    // 主进程 counterModes 为全键 Record：以当前值为底，重建全表后改写单格
-    const cur: Partial<CounterModes> = state?.settings.counterModes ?? {};
+    const picked: CounterVis = sel.value === 'always' || sel.value === 'never' ? sel.value : 'auto';
+    const key = counterModeKey(id, side);
+    pendingCounterModes.set(key, picked);
+    // 以「state ⊕ 待确认层」为底重建全表：只有本格与其它未回流的改动是差量，其余沿用当前值
     const next = {} as CounterModes;
     for (const cid of COUNTER_MODE_IDS) {
-      next[cid] = { mine: cur[cid]?.mine ?? 'auto', opp: cur[cid]?.opp ?? 'auto' };
+      next[cid] = {
+        mine: counterModeValue(state?.settings, cid, 'mine'),
+        opp: counterModeValue(state?.settings, cid, 'opp'),
+      };
     }
-    next[id][side] = sel.value as CounterVis;
-    void api.setSetting({ counterModes: next });
+    api
+      .setSetting({ counterModes: next })
+      .then((res) => {
+        if (res.ok) return;
+        pendingCounterModes.delete(key);
+        if (state) syncCounterModesUi(state.settings);
+        sel.title = tOr('settings.saveFailed', 'Failed to save setting');
+      })
+      .catch(() => {
+        pendingCounterModes.delete(key);
+        if (state) syncCounterModesUi(state.settings);
+        sel.title = tOr('settings.saveFailed', 'Failed to save setting');
+      });
   });
   return sel;
 }
@@ -247,8 +226,21 @@ function syncCounterModesUi(s: AppSettings): void {
   host.querySelectorAll<HTMLSelectElement>('select[data-counter-id]').forEach((sel) => {
     const id = sel.dataset.counterId ?? '';
     const side = sel.dataset.counterSide === 'opp' ? 'opp' : 'mine';
-    const v = isCounterModeId(id) ? s.counterModes?.[id]?.[side] : undefined;
-    sel.value = v === 'always' || v === 'never' ? v : 'auto';
+    if (!isCounterModeId(id)) {
+      sel.value = 'auto';
+      return;
+    }
+    // state 已追平待确认值 → 撤掉该格的本地层
+    const key = counterModeKey(id, side);
+    const pending = pendingCounterModes.get(key);
+    const fromState = s.counterModes?.[id]?.[side];
+    if (
+      pending &&
+      (fromState === 'always' || fromState === 'never' ? fromState : 'auto') === pending
+    ) {
+      pendingCounterModes.delete(key);
+    }
+    sel.value = counterModeValue(s, id, side);
   });
 }
 
@@ -348,8 +340,8 @@ function renderStatus(): void {
       hs.obsAuthError ? 'err' : hs.obsForeignRecording ? 'warn' : hs.obsConnected ? 'ok' : 'warn',
     );
   } else {
-    obsRow.classList.remove('hidden');
-    setV('#st-obs', t('status.obsDisabled'));
+    // 可选集成统一口径（R-22）：关闭即整行隐藏，与 Twitch / HTTP / 侧车一致
+    obsRow.classList.add('hidden');
   }
 
   const sess = state.session;
@@ -437,7 +429,7 @@ function renderStatus(): void {
   }
 
   const cloudRow = $('#st-cloud-row');
-  cloudRow.classList.remove('hidden');
+  cloudRow.classList.toggle('hidden', !state.settings.cloudStatsEnabled);
   if (state.settings.cloudStatsEnabled) {
     if (state.cloud?.degraded) {
       setV('#st-cloud', t('status.cloudStats.degraded'), 'err');
@@ -455,8 +447,6 @@ function renderStatus(): void {
         setV('#st-cloud', t('status.cloudStats.pending'), 'warn');
       }
     }
-  } else {
-    setV('#st-cloud', t('status.cloudStats.off'), '');
   }
 
   const memRow = $('#st-mem-row');
@@ -494,13 +484,12 @@ const DECK_ROW_STYLE: CardRowStyle = {
 
 /* ---------- 卡行 tile 背景懒加载（P2-15c，战棋池方案共享化） ---------- */
 /**
- * 当前列表构建期间生效的懒加载器（build 开始设、出口清）；
- * 为 null 时 mkDeckRow 保持同步写背景（弹层等小列表）。
+ * 当前列表构建期间生效的懒加载器由 shared/tileLoader 的作用域槽位提供（R-08）：
+ * 各列表用 withTileLoader(loader, build) 包住构建，出口 try/finally 恢复；
+ * 不在任何作用域内时为 null，mkDeckRow 保持同步写背景（弹层等小列表）。
  */
-let activeTileLoader: TileLazyLoader | null = null;
-
 function mkDeckRow(opts: CardRowOpts): HTMLElement {
-  return buildCardRow(DECK_ROW_STYLE, opts, activeTileLoader);
+  return buildCardRow(DECK_ROW_STYLE, opts, activeTileLoader());
 }
 
 /* ---------- 悬停卡牌大图（共享控制器；主窗差异经配置注入） ---------- */
@@ -523,6 +512,8 @@ const cardPopCtl = createCardPop({
   getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
   // 详情返回时锚点已脱离 DOM：退回旧锚定位（与悬浮层「收起」策略不同）
   hideWhenDetailAnchorLost: false,
+  // 主窗可聚焦：Ctrl 走 keydown，不注册 document 级 mousemove（R-13）
+  mouseCtrlPin: false,
 });
 
 function hideCardPop(): void {
@@ -564,6 +555,8 @@ function syncActionButtons(): void {
   ($('#btn-decklib-add') as HTMLButtonElement).disabled = !libCode.value.trim();
   ($('#btn-export-csv') as HTMLButtonElement).disabled = getMatchesCache().length === 0;
   ($('#btn-share-image') as HTMLButtonElement).disabled = filteredMatches().length === 0;
+  // #btn-backup 不依赖战绩缓存：置灰/复位都由 io.ts 的点击处理器自己负责（R-03），
+  // 这里不碰它，避免请求在途时被一次 render 提前复位而重复点击
 }
 
 /** 当前激活 tab（nav 按钮 data-tab） */
@@ -619,9 +612,6 @@ initAppArena({
   $,
   api,
   mkDeckRow,
-  setActiveTileLoader: (loader) => {
-    activeTileLoader = loader;
-  },
   reconcileMainCardPop,
 });
 initAppDeckLib({
@@ -639,9 +629,6 @@ initAppDeck({
   $,
   api,
   mkDeckRow,
-  setActiveTileLoader: (loader) => {
-    activeTileLoader = loader;
-  },
   reconcileMainCardPop,
   syncActionButtons,
 });
@@ -670,6 +657,8 @@ initAppMatches({
   renderDeckLibIfLoaded: () => {
     if (isDeckLibLoaded()) renderDeckLib();
   },
+  // 战绩缓存/摘要变化：当前 tab（含卡组页对阵分布）按指纹补渲染（R-15）
+  scheduleRender,
 });
 
 /**
@@ -708,20 +697,51 @@ function bindNavEvents(): void {
 }
 
 /** 状态页操作按钮 */
+/** 状态页按钮的短暂失败提示：文案换成错误，到期按 data-i18n 还原；连点不会把错误文案写死（R-26） */
+const statusFlashTimers = new WeakMap<HTMLElement, number>();
+function flashStatusButton(btn: HTMLElement, message: string): void {
+  const prev = statusFlashTimers.get(btn);
+  if (prev != null) window.clearTimeout(prev);
+  btn.textContent = message;
+  statusFlashTimers.set(
+    btn,
+    window.setTimeout(() => {
+      statusFlashTimers.delete(btn);
+      const key = btn.dataset.i18n;
+      btn.textContent = key ? t(key) : '';
+    }, 1600),
+  );
+}
+
 function bindStatusEvents(): void {
   $('#btn-preview').addEventListener('click', () => {
-    void api.setSetting({ overlayPreview: !state?.settings.overlayPreview });
+    const btn = $('#btn-preview');
+    api
+      .setSetting({ overlayPreview: !state?.settings.overlayPreview })
+      .then((res) => {
+        if (!res.ok) flashStatusButton(btn, tOr('settings.saveFailed', 'Failed to save setting'));
+      })
+      .catch(() => flashStatusButton(btn, tOr('settings.saveFailed', 'Failed to save setting')));
   });
-  $('#btn-refresh-cards').addEventListener('click', () => void api.refreshCards());
+  $('#btn-refresh-cards').addEventListener('click', () => {
+    const btn = $('#btn-refresh-cards');
+    api.refreshCards().catch((err: unknown) => {
+      flashStatusButton(
+        btn,
+        fmtOr('cards.error', 'Card data error: {err}', { err: errorText(err) }),
+      );
+    });
+  });
   $('#btn-open-logs').addEventListener('click', async () => {
     const btn = $('#btn-open-logs');
-    const res = await api.openLogsDir();
-    if (res.ok || !res.error) return;
-    const orig = btn.textContent;
-    btn.textContent = res.error;
-    window.setTimeout(() => {
-      btn.textContent = orig ?? t('btn.openLogs');
-    }, 1600);
+    let error = '';
+    try {
+      const res = await api.openLogsDir();
+      if (!res.ok) error = res.error || tOr('status.openLogsFailed', 'Could not open logs folder');
+    } catch (err) {
+      error = errorText(err);
+    }
+    if (error) flashStatusButton(btn, error);
   });
 }
 
@@ -772,6 +792,12 @@ async function main(): Promise<void> {
         // 导入失败：保留 banner 并就地给出失败提示，避免无反馈
         $('#clipboard-banner-text').textContent = t('deck.import.err');
       }
+    } catch {
+      // IPC 拒绝同样就地提示（R-07）
+      const msg = $('#import-msg');
+      msg.textContent = t('deck.import.err');
+      msg.className = 'form-msg err';
+      $('#clipboard-banner-text').textContent = t('deck.import.err');
     } finally {
       btn.disabled = false;
     }
@@ -780,4 +806,6 @@ async function main(): Promise<void> {
   api.rendererReady();
 }
 
-void main();
+// 致命错误兜底（R-02）：全局 unhandledrejection / error + main() 拒绝都落到顶部横幅（shared/fatal.ts）
+bindFatalHandlers();
+main().catch((err: unknown) => showFatalBanner(err, 'init'));

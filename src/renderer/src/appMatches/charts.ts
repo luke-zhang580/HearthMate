@@ -3,8 +3,8 @@
  */
 import { t, fmt } from '../shared/i18n.js';
 import { tEnum, wrTone } from '../shared/format.js';
-import { matchRankScore } from '../../../shared/matches.js';
-import { host } from './state.js';
+import { matchDurationBucket, matchRankScore } from '../../../shared/matches.js';
+import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
 
 export function renderBarStats(
@@ -127,9 +127,9 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
         if (!byCoin.has(m.coinPlay)) byCoin.set(m.coinPlay, []);
         byCoin.get(m.coinPlay)!.push(m);
       }
-      // 与 matchRecord.matchDurationBucket 同口径：0 秒进 short，不丢
+      // 分桶单源 src/shared/matches.matchDurationBucket：0 秒进 short，不丢（R-14）
       if (typeof m.durationSec === 'number' && Number.isFinite(m.durationSec)) {
-        const bucket = m.durationSec < 300 ? 'short' : m.durationSec <= 900 ? 'mid' : 'long';
+        const bucket = matchDurationBucket(m.durationSec);
         if (!byDuration.has(bucket)) byDuration.set(bucket, []);
         byDuration.get(bucket)!.push(m);
       }
@@ -199,11 +199,18 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
     overview.append(cell);
   }
 
-  const wallCounts = bgPlacesFromRecords(bgRecs);
+  // 名次墙：摘要带 places 时用服务端全量，否则退回本地已加载记录，并在 title 标明口径（R-18）
+  const summaryPlaces = bgSummary?.places;
+  const wallFromSummary = Array.isArray(summaryPlaces) && summaryPlaces.length === 8;
+  const wallCounts = wallFromSummary
+    ? summaryPlaces.map((n) => Math.max(0, n))
+    : bgPlacesFromRecords(bgRecs);
   if (wallCounts.some((n) => n > 0)) {
     const wall = document.createElement('div');
     wall.className = 'bg-place-wall';
-    wall.title = t('matches.bgPlaceWall');
+    wall.title = wallFromSummary
+      ? t('matches.bgPlaceWall')
+      : `${t('matches.bgPlaceWall')} · ${fmt('matches.showingLatest', { n: bgRecs.length, total: bgGames })}`;
     const max = Math.max(1, ...wallCounts);
     wallCounts.forEach((count, i) => {
       const col = document.createElement('span');
@@ -257,7 +264,7 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   if (!rows.length) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 5;
+    td.colSpan = document.querySelectorAll('#matches-bg-heroes thead th').length || 5; // R-25
     td.className = 'empty-state empty-state-inline';
     td.textContent = t('matches.noStats');
     tr.append(td);
@@ -352,9 +359,11 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   for (const ym of months) {
     const list = byMonth.get(ym) ?? [];
     const bucket = summary?.months[ym];
-    const w = bucket?.w ?? wlOf(list).w;
-    const l = bucket?.l ?? wlOf(list).l;
-    const tied = bucket?.tied ?? wlOf(list).tied;
+    // 无摘要时同一列表只算一次 wlOf（R-10）
+    const local = bucket ? null : wlOf(list);
+    const w = bucket?.w ?? local!.w;
+    const l = bucket?.l ?? local!.l;
+    const tied = bucket?.tied ?? local!.tied;
     const total = bucket?.total ?? list.length;
     const decided = w + l;
     const rate = decided ? Math.round((w / decided) * 100) : 0;
@@ -403,7 +412,11 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   chartEl.style.display = '';
   const title = document.createElement('div');
   title.className = 'hint';
-  title.textContent = t('matches.rankTrend');
+  // 段位折线只有本地已加载记录（无服务端全量）：标明样本范围（R-18）
+  title.textContent =
+    recs.length < st.matchesTotal
+      ? `${t('matches.rankTrend')} · ${fmt('matches.showingLatest', { n: recs.length, total: st.matchesTotal })}`
+      : t('matches.rankTrend');
   const min = Math.min(...points.map((p) => p.score));
   const max = Math.max(...points.map((p) => p.score));
   const span = Math.max(1, max - min);

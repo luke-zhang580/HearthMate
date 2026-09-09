@@ -6,6 +6,15 @@ import { t, fmt } from './shared/i18n.js';
 import { mkCurveChart, reloadDeckLib } from './appDeckLib.js';
 import { fillSelect } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
+import { picksToCurve } from '../../shared/curve.js';
+import {
+  DECK_MAX_SIZE,
+  builderCanAdd,
+  builderCapFor,
+  builderEncodeProblem,
+  builderMaxCopies,
+  builderTotal as builderTotalOf,
+} from '../../shared/deckBuilder.js';
 
 export interface AppBuilderHost {
   $(sel: string): HTMLElement;
@@ -23,7 +32,27 @@ type BuilderCard = { cardId: string; name: string; cost: number; dbfId: number; 
 const builderCards: BuilderCard[] = [];
 
 function builderTotal(): number {
-  return builderCards.reduce((s, c) => s + c.count, 0);
+  return builderTotalOf(builderCards);
+}
+
+function setBuilderMsg(text: string): void {
+  const msg = document.getElementById('builder-msg');
+  if (msg) msg.textContent = text;
+}
+
+/** 组卡器行：.gem 费用 + .name 卡名子节点（悬停弹层卡图失败时回退读取，R-23） */
+function builderRowBody(row: HTMLElement, cost: number, name: string, suffix = ''): void {
+  row.replaceChildren();
+  const gem = document.createElement('span');
+  gem.className = 'gem';
+  gem.textContent = String(cost);
+  const nameEl = document.createElement('span');
+  nameEl.className = 'name';
+  nameEl.textContent = suffix ? `${name} ${suffix}` : name;
+  nameEl.title = name;
+  row.dataset.cardName = name;
+  row.dataset.cardCost = String(cost);
+  row.append(gem, nameEl);
 }
 
 function renderBuilderList(): void {
@@ -34,7 +63,7 @@ function renderBuilderList(): void {
     const row = document.createElement('div');
     row.className = 'card-row';
     row.dataset.cardId = c.cardId;
-    row.textContent = `${c.cost} ${c.name} ×${c.count}`;
+    builderRowBody(row, c.cost, c.name, `×${c.count}`);
     const minus = document.createElement('button');
     minus.type = 'button';
     minus.className = 'btn ghost';
@@ -56,14 +85,12 @@ function renderBuilderList(): void {
     const n = builderTotal();
     const count = document.createElement('div');
     count.className = 'hint';
-    count.textContent = fmt('builder.count', { n, cap: 30 });
+    // 分母随总量：≤30 标准卡组，超过按 40 张（雷纳索尔）；硬上限 DECK_MAX_SIZE（R-11）
+    count.textContent = fmt('builder.count', { n, cap: builderCapFor(n) });
     meta.append(count);
-    const curve = [0, 0, 0, 0, 0, 0, 0, 0];
-    for (const c of builderCards) {
-      const bucket = !Number.isFinite(c.cost) || c.cost < 0 ? 0 : Math.min(7, Math.floor(c.cost));
-      curve[bucket] += c.count;
-    }
-    if (n > 0) meta.append(mkCurveChart(curve, 'analysis.curve'));
+    // 每张按 count 展开进曲线（与 analyzeDeck.curve 同桶）
+    const expanded = builderCards.flatMap((c) => Array.from({ length: c.count }, () => c));
+    if (n > 0) meta.append(mkCurveChart(picksToCurve(expanded), 'analysis.curve'));
   }
 }
 
@@ -90,10 +117,6 @@ export function fillBuilderHeroSelect(): void {
     Object.keys(BUILDER_HERO_ID).map((k) => ({ value: k, label: tEnum('class', k) })),
     keep,
   );
-}
-
-function builderMaxCopies(rarity: string | undefined): number {
-  return (rarity ?? '').toUpperCase() === 'LEGENDARY' ? 1 : 2;
 }
 
 async function heroDbfForBuilder(): Promise<number | undefined> {
@@ -127,29 +150,39 @@ async function runBuilderSearch(): Promise<void> {
     results.innerHTML = '';
     return;
   }
-  const hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost });
+  let hits: Awaited<ReturnType<MainApi['searchCards']>>;
+  try {
+    hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost });
+  } catch {
+    if (seq === builderSearchSeq) setBuilderMsg(t('builder.searchFailed'));
+    return;
+  }
   if (seq !== builderSearchSeq) return;
   results.innerHTML = '';
   for (const c of hits) {
     if (!c.dbfId) continue;
+    const dbfId = c.dbfId;
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'card-row';
     row.dataset.cardId = c.cardId;
     const klass = c.cardClass ? tEnum('class', c.cardClass) : '';
-    row.textContent = [String(c.cost), c.name, klass].filter(Boolean).join(' ');
+    builderRowBody(row, c.cost, c.name, klass);
     row.addEventListener('click', () => {
-      const cap = builderMaxCopies(c.rarity);
-      const exist = builderCards.find((x) => x.dbfId === c.dbfId);
-      if (exist) exist.count = Math.min(cap, exist.count + 1);
-      else
-        builderCards.push({
-          cardId: c.cardId,
-          name: c.name,
-          cost: c.cost,
-          dbfId: c.dbfId!,
-          count: 1,
-        });
+      // 总量与单卡份数上限（R-11）：满了给提示而不是静默不加
+      const verdict = builderCanAdd(builderCards, dbfId, c.rarity);
+      if (verdict === 'full') {
+        setBuilderMsg(fmt('builder.full', { cap: DECK_MAX_SIZE }));
+        return;
+      }
+      if (verdict === 'copies') {
+        setBuilderMsg(t('builder.copiesCap'));
+        return;
+      }
+      const exist = builderCards.find((x) => x.dbfId === dbfId);
+      if (exist) exist.count = Math.min(builderMaxCopies(c.rarity), exist.count + 1);
+      else builderCards.push({ cardId: c.cardId, name: c.name, cost: c.cost, dbfId, count: 1 });
+      setBuilderMsg('');
       renderBuilderList();
     });
     results.append(row);
@@ -172,42 +205,61 @@ export function bindBuilderEvents(): void {
       void runBuilderSearch();
     });
   }
+  /** 格式下拉缺省：2 = 标准（FT_STANDARD） */
+  const DEFAULT_FORMAT = 2;
   const encode = async (): Promise<string | undefined> => {
-    const msg = document.getElementById('builder-msg');
-    const hero = await heroDbfForBuilder();
-    if (!hero || !builderCards.length) {
-      if (msg) msg.textContent = t('builder.needCards');
+    // 本地预检与主进程 parseEncodeDeck 同口径 + 总量上限，避免生成非法卡组码（R-11）
+    const problem = builderEncodeProblem(builderCards);
+    if (problem === 'empty') {
+      setBuilderMsg(t('builder.needCards'));
       return undefined;
     }
-    const format =
-      Number((document.getElementById('builder-format') as HTMLSelectElement | null)?.value) || 2;
-    const res = await ui.api.encodeDeck({
-      format,
-      heroes: [hero],
-      cards: builderCards.map((c) => [c.dbfId, c.count]),
-    });
-    const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
-    if (res.ok && res.code && ta) {
-      ta.value = res.code;
-      if (msg) msg.textContent = t('builder.encoded');
-      return res.code;
+    if (problem) {
+      setBuilderMsg(fmt('builder.tooMany', { cap: DECK_MAX_SIZE }));
+      return undefined;
     }
-    if (msg) msg.textContent = t('builder.encodeFail');
+    try {
+      const hero = await heroDbfForBuilder();
+      if (!hero) {
+        setBuilderMsg(t('builder.needCards'));
+        return undefined;
+      }
+      const format =
+        Number((document.getElementById('builder-format') as HTMLSelectElement | null)?.value) ||
+        DEFAULT_FORMAT;
+      const res = await ui.api.encodeDeck({
+        format,
+        heroes: [hero],
+        cards: builderCards.map((c) => [c.dbfId, c.count]),
+      });
+      const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
+      if (res.ok && res.code && ta) {
+        ta.value = res.code;
+        setBuilderMsg(t('builder.encoded'));
+        return res.code;
+      }
+    } catch {
+      /* IPC 拒绝与编码失败同一提示（R-07） */
+    }
+    setBuilderMsg(t('builder.encodeFail'));
     return undefined;
   };
   document.getElementById('btn-builder-encode')?.addEventListener('click', () => {
     void encode();
   });
   document.getElementById('btn-builder-save')?.addEventListener('click', async () => {
-    const msg = document.getElementById('builder-msg');
     const code = await encode();
     if (!code) return;
     const klass =
       (document.getElementById('builder-hero') as HTMLSelectElement | null)?.value ?? '';
     const name = tEnum('class', klass) || t('builder.title');
-    const saved = await ui.api.deckLibSave({ name, code, tags: [], notes: '' });
-    if (msg) msg.textContent = saved.ok ? t('builder.saved') : t('builder.saveFail');
-    if (saved.ok) void reloadDeckLib();
+    try {
+      const saved = await ui.api.deckLibSave({ name, code, tags: [], notes: '' });
+      setBuilderMsg(saved.ok ? t('builder.saved') : t('builder.saveFail'));
+      if (saved.ok) void reloadDeckLib();
+    } catch {
+      setBuilderMsg(t('builder.saveFail'));
+    }
   });
   document.getElementById('btn-builder-copy')?.addEventListener('click', async () => {
     const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;

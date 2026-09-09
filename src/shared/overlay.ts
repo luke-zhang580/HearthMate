@@ -608,8 +608,12 @@ export function hsArtTileUrl(cardId: string): string {
   return `${HS_ART_TILE_BASE}${encodeURIComponent(cardId)}.png`;
 }
 
+/**
+ * 背景图 CSS 值。双引号包裹：encodeURIComponent 不转义 `(` `)` `'` `!` `*`，
+ * 裸 url(...) 里一个 `)` 就能截断声明（R-24；`"` 会被 encodeURIComponent 编成 %22，包裹安全）。
+ */
 export function hsArtTileCss(cardId: string): string {
-  return `url(${hsArtTileUrl(cardId)})`;
+  return `url("${hsArtTileUrl(cardId)}")`;
 }
 
 export const HS_ART_RENDER_BASE = 'https://art.hearthstonejson.com/v1/render/latest/';
@@ -1369,9 +1373,9 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
   return now > 0 && Math.abs(now - avail) > slop;
 }
 
-/** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件 */
+/** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10） */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip';
+  '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
 
 /* ---- 2026-09 扩充计数器的 Auto 口径（renderer overlayHud COUNTER_SPECS 同口径）---- */
 
@@ -1481,19 +1485,6 @@ export function invalidateFps<T extends Record<string, string>>(
     cleared.push(k);
   }
   return cleared;
-}
-
-/** 启动失败 / 未处理 rejection 的展示文案：Error 取 message，其它值 String()，空串回退 */
-export function errorText(err: unknown, fallback = 'Unknown error'): string {
-  if (err instanceof Error) return err.message || err.name || fallback;
-  if (typeof err === 'string') return err || fallback;
-  if (err == null) return fallback;
-  try {
-    const s = JSON.stringify(err);
-    return s && s !== '{}' ? s : fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 /** 战棋「上次战斗」区块本地状态（折叠 / 重摆 / 盘面 IO）——全部进主区指纹 */
@@ -1875,30 +1866,4 @@ export function oppCreatedLinkKeySet(opp: {
 export function cardLinkedToOppSet(cardId: string, linkKeys: ReadonlySet<string>): boolean {
   const key = stripCoreVanPrefix(cardId);
   return !!key && linkKeys.has(key);
-}
-
-/**
- * O-11 / R-08：「作用域内生效的全局槽位」——面板 build 期间把槽位指到自己的值，
- * try/finally 保证无论正常返回还是抛错都恢复上一份（支持嵌套）。
- * 渲染层 shared/tileLoader.ts 用它承载 activeTileLoader。
- */
-export interface ScopedSlot<T> {
-  get(): T | null;
-  within<R>(value: T | null, fn: () => R): R;
-}
-
-export function makeScopedSlot<T>(): ScopedSlot<T> {
-  let active: T | null = null;
-  return {
-    get: () => active,
-    within<R>(value: T | null, fn: () => R): R {
-      const prev = active;
-      active = value;
-      try {
-        return fn();
-      } finally {
-        active = prev;
-      }
-    },
-  };
 }

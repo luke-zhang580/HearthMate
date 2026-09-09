@@ -4,18 +4,16 @@
  * - makeRenderScheduler：IPC 突发 state 合并到下一帧一次 render，始终读最新 state。
  */
 
+import { contentFingerprint } from '../../../shared/overlay.js';
+
 /**
- * 内容指纹；与 overlayCounters.contentFingerprint 同口径。
- * 序列化失败时的哨兵由调用方指定：
+ * 内容指纹。单源：src/shared/overlay.contentFingerprint（序列化失败返回 undefined；R-14）。
+ * 失败哨兵由调用方指定：
  * - 悬浮层用稳定哨兵 'fp:err'（默认），避免该面板每帧 dirty 空转；
  * - 主窗传易变哨兵（Date.now），宁可多渲染一次。
  */
 export function contentFp(slice: unknown, errSentinel: () => string = () => 'fp:err'): string {
-  try {
-    return JSON.stringify(slice);
-  } catch {
-    return errSentinel();
-  }
+  return contentFingerprint(slice) ?? errSentinel();
 }
 
 /** 主窗各标签页用的易变哨兵版本：序列化失败时永不命中上次指纹，宁可多渲染一次。 */

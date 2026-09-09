@@ -7,7 +7,7 @@
  */
 
 import { t, fmt, artLocale } from './i18n.js';
-import { hsArtTileUrl, hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
+import { hsArtTileCss, hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
 import { rarityClass, premiumTier } from './cardRow.js';
 import { GEN_PAGE, oraclePopKeys, POP_REL_MAX } from '../../../shared/overlay.js';
 
@@ -86,7 +86,7 @@ function appendChip(
 function popRelRow(c: CardLiteVM): HTMLElement {
   const row = document.createElement('div');
   row.className = 'pop-rel-row';
-  row.style.backgroundImage = `url(${hsArtTileUrl(c.cardId)})`;
+  row.style.backgroundImage = hsArtTileCss(c.cardId);
   const shade = document.createElement('div');
   shade.className = 'shade';
   const gem = document.createElement('div');
@@ -336,7 +336,8 @@ export function dynamicSection(det: CardDetailVM): HTMLElement | null {
     !!(dyn.unknownCount && dyn.unknownCount > 0); // dynamicEmptyOk
   if (dyn.cards.length === 0 && !emptyOk) return null;
   const wrap = document.createElement('div');
-  wrap.className = 'pop-related-wrap';
+  // 与 relatedSection 的 .pop-related 不同 class：清理时按 querySelectorAll('.pop-related-wrap') 全删（R-04）
+  wrap.className = 'pop-related-wrap pop-dynamic';
   const oracleKeys = oraclePopKeys(dyn.oracleKind);
   const affectTitle =
     dyn.affectKind === 'costReduce'
@@ -393,7 +394,7 @@ export function relatedSection(det: CardDetailVM): HTMLElement | null {
   if (total === 0) return null;
 
   const wrap = document.createElement('div');
-  wrap.className = 'pop-related-wrap';
+  wrap.className = 'pop-related-wrap pop-related';
   const twoCol = total > 8;
   const shownParents = parents.slice(0, POP_REL_MAX);
   const shownTokens = tokens.slice(0, POP_REL_MAX - shownParents.length);
@@ -435,6 +436,11 @@ export interface CardPopConfig {
   /** 详情到达后回调（协同高亮；anchor 用于读取 possibleIds） */
   onDetails?: (cardId: string, det: CardDetailVM, anchor: HTMLElement) => void;
   onHide?: () => void;
+  /**
+   * 用穿透鼠标事件上的 ctrlKey 上升沿模拟按 Ctrl（悬浮层 focusable:false 需要；缺省 true）。
+   * 主窗可聚焦、已有 keydown 监听，传 false 不再注册 document 级 mousemove 每帧回调（R-13）。
+   */
+  mouseCtrlPin?: boolean;
 }
 
 export interface CardPopController {
@@ -467,6 +473,8 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   let pinned = false;
   /** 配合穿透悬浮层：用鼠标事件上的 ctrlKey 边沿模拟 Ctrl 按下 */
   let prevCtrlKey = false;
+  /** show() 请求序号：A→B→A 时迟到的 A#1 详情不得追加到 A#2 的弹层上（R-04） */
+  let showSeq = 0;
   const pop = cfg.pop;
 
   function syncPinChrome(): void {
@@ -529,10 +537,12 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   }
 
   async function show(cardId: string, anchor: HTMLElement): Promise<void> {
+    const seq = ++showSeq;
     hoverCardId = cardId;
     hoverAnchor = anchor;
-    const rowName = anchor.querySelector('.name')?.textContent ?? cardId;
-    const rowCost = anchor.querySelector('.gem')?.textContent ?? '?';
+    // 行内 .name/.gem 优先；无子节点的行（组卡器等）回退 dataset.cardName / cardCost，再退 cardId（R-23）
+    const rowName = anchor.querySelector('.name')?.textContent || anchor.dataset.cardName || cardId;
+    const rowCost = anchor.querySelector('.gem')?.textContent || anchor.dataset.cardCost || '?';
     // dataset 回读过 premium 白名单：越界值不进 pq-/qm- className（纵深防御）
     const premium = premiumTier(parseInt(anchor.dataset.premium ?? '0', 10) || 0);
 
@@ -570,8 +580,17 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     if (pinned) syncPinChrome();
     cfg.position(anchor);
 
-    const det = await cfg.getCardDetails(cardId, premium);
-    if (hoverCardId !== cardId) return;
+    let det: CardDetailVM;
+    try {
+      det = await cfg.getCardDetails(cardId, premium);
+    } catch {
+      // 详情失败：弹层保持「仅卡图」态（卡图已在），不留半成品区块；同步序号避免误判（O-09）
+      if (seq === showSeq && hoverCardId === cardId)
+        pop.querySelectorAll('.pop-related-wrap').forEach((el) => el.remove());
+      return;
+    }
+    // 迟到的旧请求（同卡 A#1 在 A#2 之后返回）也要丢弃，否则两份区块互相矛盾（R-04）
+    if (seq !== showSeq || hoverCardId !== cardId) return;
     cfg.onDetails?.(cardId, det, hoverAnchor ?? anchor);
 
     const name = det.card?.name ?? rowName;
@@ -592,7 +611,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       });
     }
 
-    pop.querySelector('.pop-related-wrap')?.remove();
+    pop.querySelectorAll('.pop-related-wrap').forEach((el) => el.remove());
     if (cfg.possiblePool && anchor.dataset.possiblePool === '1') {
       // 未知生成 / 衍生物：dataset.possibleJson 优先，否则用创建者 related
       let poolCards = det.related;
@@ -609,7 +628,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       }
       if (poolCards.length > 0) {
         const wrap = document.createElement('div');
-        wrap.className = 'pop-related-wrap';
+        wrap.className = 'pop-related-wrap pop-possible';
         const twoCol = poolCards.length > 8;
         const shown = poolCards.slice(0, POP_REL_MAX);
         wrap.append(...popRelGroup(t('pop.possiblePool'), shown, twoCol));
@@ -658,10 +677,20 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     return false;
   }
 
+  /** 指针几何上仍在弹层矩形内（穿透悬浮层：非白名单区 pointer-events:none 会触发假 mouseleave） */
+  function pointerInsidePop(e: MouseEvent): boolean {
+    const r = pop.getBoundingClientRect();
+    return (
+      e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+    );
+  }
+
   // 弹层 mouseleave：移回带 cardId 的行时由对方 mouseover 接管
   pop.addEventListener('mouseleave', (e) => {
     const to = e.relatedTarget as HTMLElement | null;
     if (cfg.guardPopLeave && to?.closest?.(cfg.popSelector)) return;
+    // 悬浮层：从搜索框/费用 chip 移到弹层内非白名单区时落点穿透到弹层外，但指针并未离开弹层（O-10）
+    if (cfg.guardPopLeave && pointerInsidePop(e)) return;
     if (shouldKeepOnLeave(to, e)) return;
     hide();
   });
@@ -675,15 +704,18 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   window.addEventListener('keyup', (e) => {
     if (e.key === 'Control') prevCtrlKey = false;
   });
-  // 悬浮层 focusable:false，用穿透鼠标事件上的 ctrlKey 上升沿模拟按 Ctrl
-  document.addEventListener(
-    'mousemove',
-    (e) => {
-      if (e.ctrlKey && !prevCtrlKey) togglePinOrHide();
-      prevCtrlKey = e.ctrlKey;
-    },
-    { passive: true },
-  );
+  // 悬浮层 focusable:false，用穿透鼠标事件上的 ctrlKey 上升沿模拟按 Ctrl；
+  // 主窗 keydown 已覆盖，传 mouseCtrlPin:false 不注册这个 document 级每帧回调（R-13）
+  if (cfg.mouseCtrlPin !== false) {
+    document.addEventListener(
+      'mousemove',
+      (e) => {
+        if (e.ctrlKey && !prevCtrlKey) togglePinOrHide();
+        prevCtrlKey = e.ctrlKey;
+      },
+      { passive: true },
+    );
+  }
 
   function bindHoverContainer(container: HTMLElement): void {
     container.addEventListener('mouseover', (e) => {
@@ -694,7 +726,10 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       const cardId = row.dataset.cardId!;
       if (hoverTimer) clearTimeout(hoverTimer);
       hoverTimer = setTimeout(() => {
-        void show(cardId, row);
+        show(cardId, row).catch(() => {
+          // 卡图/定位阶段抛错：收起弹层而不是停在半成品态（O-09）
+          if (hoverCardId === cardId) hide();
+        });
       }, 250);
     });
     container.addEventListener('mouseout', (e) => {
@@ -709,12 +744,15 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       if (shouldKeepOnLeave(to, e)) return;
       hide();
     });
+    // scroll 不冒泡：用捕获阶段同时覆盖 .table-scroll / .match-timeline-list 等内层滚动容器；
+    // 未固定收起，已固定则跟随锚点重定位，不再与锚点脱节（R-17）
     container.addEventListener(
       'scroll',
       () => {
         if (!pinned) hide();
+        else reconcile();
       },
-      { passive: true },
+      { passive: true, capture: true },
     );
   }
 

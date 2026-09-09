@@ -920,5 +920,21 @@
   "slice.past-7": "Past 7 days",
   "slice.past-20": "Past 20 days",
   "overlay.fatalBoot": "HearthMate overlay failed to start",
-  "overlay.fatalUnhandled": "HearthMate overlay error"
+  "overlay.fatalUnhandled": "HearthMate overlay error",
+  "fatal.init": "HearthMate failed to initialize: {err}. Restart the app; if it persists, check the logs folder.",
+  "fatal.unhandled": "Unexpected error: {err}",
+  "fatal.dismiss": "Dismiss",
+  "status.openLogsFailed": "Could not open logs folder",
+  "arena.loadFailed": "Failed to load arena runs; will retry on the next update or when you reopen this tab",
+  "matches.loadOlderFailed": "Failed to load older matches; please retry",
+  "matches.cacheFull": "Local list capped at {n} matches; use CSV export for the full history",
+  "matches.exportReplayOk": "Replay exported",
+  "matches.exportReplayFail": "Export failed",
+  "matches.exportReplayCancel": "Export cancelled",
+  "decklib.loadFailed": "Failed to load deck library; please retry",
+  "decklib.analyzeFailed": "Deck analysis failed",
+  "builder.full": "Deck is full ({cap} cards)",
+  "builder.copiesCap": "Copy limit reached for this card",
+  "builder.tooMany": "Too many cards: at most {cap}",
+  "builder.searchFailed": "Card search failed"
 }

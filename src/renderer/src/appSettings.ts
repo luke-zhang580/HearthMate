@@ -116,7 +116,9 @@ function flashElementText(el: HTMLElement, message: string, ms = 1600): void {
 
 function flashSettingFailed(key: string): void {
   const msg = tOr('settings.saveFailed', 'Failed to save setting');
-  const el = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`);
+  const el =
+    document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`) ??
+    (key === 'lang' ? document.getElementById('set-lang') : null);
   if (!el) return;
   const label = el
     .closest('label')
@@ -174,7 +176,7 @@ export function renderSettings(): void {
   (ui.$('#set-streamer-mode') as HTMLInputElement).checked = !!s.streamerMode;
   // 密钥：只回显主进程下发的占位/掩码，不走声明式以免覆盖编辑中的明文
   setIfIdle(ui.$('#set-obs-password') as HTMLInputElement, s.obsPassword);
-  setIfIdle(ui.$('#set-twitch-oauth') as HTMLInputElement, s.twitchOauth ?? '');
+  setIfIdle(ui.$('#set-twitch-oauth') as HTMLInputElement, s.twitchOauth);
   const urlEl = ui.$('#set-http-overlay-url');
   if (s.httpOverlayEnabled && !liveState()!.hs.httpOverlayReady) {
     urlEl.textContent = t('status.httpOverlay.failed');
@@ -198,7 +200,13 @@ export function bindSettingsEvents(): void {
 
   // 语言不是 AppSettings 补丁键，走专用 setLang IPC，不进 data-setting 循环
   (ui.$('#set-lang') as HTMLSelectElement).addEventListener('change', (e) => {
-    void ui.api.setLang((e.target as HTMLSelectElement).value);
+    const sel = e.target as HTMLSelectElement;
+    ui.api.setLang(sel.value).catch(() => {
+      // 语言切换失败：回退到 state 里的当前语言并提示（R-07）
+      const cur = liveState()?.settings.lang;
+      if (cur) sel.value = cur;
+      flashSettingFailed('lang');
+    });
   });
   bindDataSettings();
 
@@ -224,7 +232,11 @@ export function bindSettingsEvents(): void {
         ui.setHttpOverlayUrl(result.url ?? null);
         ui.clearHttpOverlayUrlKey();
         ui.scheduleRender();
+      } else {
+        flashElementText(button, tOr('settings.saveFailed', 'Failed to save setting'));
       }
+    } catch {
+      flashElementText(button, tOr('settings.saveFailed', 'Failed to save setting'));
     } finally {
       button.disabled = !ui.getHttpOverlayUrl();
     }
@@ -327,9 +339,9 @@ export function bindDataSettings(): void {
   });
 }
 
-/** 滑条：input 只做本地预览（相邻 <em> 百分比标签），change/去抖后才持久化，不再每帧打 IPC */
+/** 滑条：input 只做本地预览（百分比标签，查找口径与 rangeLabelFor 单源，R-21），change/去抖后才持久化 */
 export function bindRangeInput(el: HTMLInputElement, key: string): void {
-  const label = el.nextElementSibling as HTMLElement | null;
+  const label = rangeLabelFor(el);
   let timer: number | null = null;
   const commit = () => {
     timer = null;
@@ -348,6 +360,8 @@ export function bindRangeInput(el: HTMLInputElement, key: string): void {
 
 /** 密钥输入（OBS 密码 / Twitch OAuth）：成功后回显掩码，失败保留原值并提示 */
 export function bindSecretInput(input: HTMLInputElement, key: string): void {
+  // 失败提示不再挂死在控件上：再次输入即清除（R-26）
+  input.addEventListener('input', () => input.setCustomValidity(''));
   input.addEventListener('change', async () => {
     input.setCustomValidity('');
     try {

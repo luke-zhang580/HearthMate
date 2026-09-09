@@ -13,12 +13,10 @@ import {
   contentFingerprint,
   counterBadgeTitle,
   countersPatchPlan,
-  errorText,
   fitMoreTotal,
   fitPopExtraRows,
   handMarksFpSlice,
   invalidateFps,
-  makeScopedSlot,
   nextIgnoreSend,
   oppCreatedLinkKeySet,
   oppPanelFpSlice,
@@ -67,22 +65,6 @@ test('invalidateFps：默认全清；指定键只清指定；未知键忽略', (
   assert.equal(partial.hand, '');
   // 清空后任何非空指纹都不再命中「跳过重建」
   assert.notEqual(fp({ hand: [1] }), partial.hand);
-});
-
-/* ---------- O-02：兜底文案 ---------- */
-
-test('errorText：Error 取 message，字符串原样，空值 / 空对象回退', () => {
-  assert.equal(errorText(new Error('boom')), 'boom');
-  assert.equal(errorText(new TypeError('')), 'TypeError');
-  assert.equal(errorText('ipc closed'), 'ipc closed');
-  assert.equal(errorText(''), 'Unknown error');
-  assert.equal(errorText(undefined), 'Unknown error');
-  assert.equal(errorText(null, 'x'), 'x');
-  assert.equal(errorText({}), 'Unknown error');
-  assert.equal(errorText({ code: 7 }), '{"code":7}');
-  const cyc: Record<string, unknown> = {};
-  cyc.self = cyc;
-  assert.equal(errorText(cyc), 'Unknown error');
 });
 
 /* ---------- O-04：战棋「上次战斗」本地状态切片 ---------- */
@@ -522,27 +504,4 @@ test('oppCreatedLinkKeySet / cardLinkedToOppSet：与数组版同口径，O(1) �
   assert.equal(cardLinkedToOppSet('D', set), true);
   assert.equal(cardLinkedToOppSet('B', set), false);
   assert.equal(cardLinkedToOppSet('', set), false);
-});
-
-/* ---------- O-11：作用域槽位 try/finally ---------- */
-
-test('makeScopedSlot：作用域内可见；抛错也恢复；嵌套恢复到上一份', () => {
-  const slot = makeScopedSlot<string>();
-  assert.equal(slot.get(), null);
-  const out = slot.within('deck', () => {
-    assert.equal(slot.get(), 'deck');
-    slot.within('pool', () => assert.equal(slot.get(), 'pool'));
-    assert.equal(slot.get(), 'deck');
-    return 42;
-  });
-  assert.equal(out, 42);
-  assert.equal(slot.get(), null);
-  assert.throws(() =>
-    slot.within('opp', () => {
-      throw new Error('mid-build');
-    }),
-  );
-  // 中途异常不再让懒加载器串台
-  assert.equal(slot.get(), null);
-  slot.within(null, () => assert.equal(slot.get(), null));
 });

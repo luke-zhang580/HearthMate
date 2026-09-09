@@ -5,10 +5,17 @@ import {
   firestoneCardRenderUrl,
   firestonePremiumSuffix,
   hsArtRenderUrl,
+  hsArtTileCss,
   hsArtTileUrl,
 } from '../../../shared/overlay.js';
 
-export { firestoneCardRenderUrl, firestonePremiumSuffix, hsArtRenderUrl, hsArtTileUrl };
+export {
+  firestoneCardRenderUrl,
+  firestonePremiumSuffix,
+  hsArtRenderUrl,
+  hsArtTileCss,
+  hsArtTileUrl,
+};
 
 /** 为大图 img 设置多级回退 src（按序尝试，全部失败则 onExhausted） */
 export function bindImgSrcFallback(
@@ -87,7 +94,7 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
   if (typeof IntersectionObserver === 'undefined') {
     return {
       prepare(row: HTMLElement, cardId: string): void {
-        row.style.backgroundImage = `url(${hsArtTileUrl(cardId)})`;
+        row.style.backgroundImage = hsArtTileCss(cardId);
       },
       reset(): void {},
     };
@@ -99,7 +106,7 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
         const el = en.target as HTMLElement;
         const id = el.dataset.tileSrc;
         if (id) {
-          el.style.backgroundImage = `url(${hsArtTileUrl(id)})`;
+          el.style.backgroundImage = hsArtTileCss(id);
           delete el.dataset.tileSrc;
         }
         observer.unobserve(el);

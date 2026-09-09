@@ -1315,6 +1315,11 @@ export interface MatchSummary extends MatchSummaryBucket {
     placeSum: number;
     top4: number;
     top1: number;
+    /**
+     * 名次墙（索引 0..7 = 第 1..8 名的场次），服务端全量口径；缺省时渲染层退回本地已加载记录
+     * 并在提示里标明样本范围（R-18；主进程 stats.summary 填充归 D 组跟进）。
+     */
+    places?: number[];
     heroes: Record<
       string,
       { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }

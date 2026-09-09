@@ -5,7 +5,7 @@ import { currentState as liveState } from '../shared/context.js';
 import { t } from '../shared/i18n.js';
 import { fillSelect } from '../shared/dom.js';
 import { tEnum } from '../shared/format.js';
-import { matchOppNameHits } from '../../../shared/matches.js';
+import { facetOptions, matchDurationBucket, matchOppNameHits } from '../../../shared/matches.js';
 import { host, st, hooks } from './state.js';
 
 /** 与 matchRecord.matchWlOf 同口径 */
@@ -55,11 +55,7 @@ export function filteredMatches(): MatchRecord[] {
     if (oppClass && m.oppClass !== oppClass) return false;
     if (noteQ && !(m.note ?? '').toLowerCase().includes(noteQ.toLowerCase())) return false;
     if (coinPlay && m.coinPlay !== coinPlay) return false;
-    if (duration) {
-      const sec = m.durationSec ?? 0;
-      const bucket = sec < 300 ? 'short' : sec <= 900 ? 'mid' : 'long';
-      if (bucket !== duration) return false;
-    }
+    if (duration && matchDurationBucket(m.durationSec ?? 0) !== duration) return false;
     // 主播模式缓存已脱敏，对手名筛只信服务端 get-match-page
     if (!streamer && oppQ && !matchOppNameHits(m.oppName, oppQ)) return false;
     return true;
@@ -117,7 +113,10 @@ function scheduleMatchSummaryRetry(key: string): void {
 
 export async function refreshMatchSummary(): Promise<void> {
   const key = matchFilterKey();
+  // 同一筛选键已有在途请求：不重复发（分页成功回调与筛选变更都会调到这里，R-26）
+  if (st.matchesSummaryInFlightKey === key) return;
   const seq = ++st.matchesSummarySeq;
+  st.matchesSummaryInFlightKey = key;
   try {
     const summary = await host.api.getMatchSummary(matchFilterQuery());
     if (seq !== st.matchesSummarySeq || key !== matchFilterKey()) return;
@@ -133,18 +132,28 @@ export async function refreshMatchSummary(): Promise<void> {
       // 保留上一份同键有效摘要，瞬时 IPC 失败按筛选键退避重试。
       scheduleMatchSummaryRetry(key);
     }
+  } finally {
+    if (seq === st.matchesSummarySeq) st.matchesSummaryInFlightKey = null;
   }
 }
 
+/**
+ * 筛选下拉重建。摘要 IPC 失败时 facet 回退本地缓存，但缓存可能刚被 bumpMatchFilters 清空：
+ * facetOptions 保证当前选中值始终在选项里，不会被 fillSelect 清掉并发出无筛选查询（R-05）。
+ */
 export function refreshMatchFilters(): void {
   const modeSel = host.$('#match-filter-mode') as HTMLSelectElement;
   const classSel = host.$('#match-filter-class') as HTMLSelectElement;
-  const modes =
-    st.matchesSummary?.facets.gameTypes ??
-    [...new Set(st.matchesCache.map((m) => m.gameType).filter(Boolean) as string[])].sort();
-  const classes =
-    st.matchesSummary?.facets.myClasses ??
-    [...new Set(st.matchesCache.map((m) => m.myClass).filter(Boolean) as string[])].sort();
+  const modes = facetOptions(
+    st.matchesSummary?.facets.gameTypes,
+    st.matchesCache.map((m) => m.gameType),
+    modeSel.value,
+  );
+  const classes = facetOptions(
+    st.matchesSummary?.facets.myClasses,
+    st.matchesCache.map((m) => m.myClass),
+    classSel.value,
+  );
   fillSelect(
     modeSel,
     [
@@ -180,15 +189,11 @@ export function refreshMatchFilters(): void {
 
   const formatSel = host.$('#match-filter-format') as HTMLSelectElement | null;
   if (formatSel) {
-    const formats =
-      st.matchesSummary?.facets.formatTypes ??
-      [
-        ...new Set(
-          st.matchesCache
-            .map((m) => m.formatType)
-            .filter((v): v is string => !!v && v !== 'FT_UNKNOWN'),
-        ),
-      ].sort();
+    const formats = facetOptions(
+      st.matchesSummary?.facets.formatTypes,
+      st.matchesCache.map((m) => (m.formatType === 'FT_UNKNOWN' ? undefined : m.formatType)),
+      formatSel.value,
+    );
     fillSelect(
       formatSel,
       [
@@ -200,9 +205,11 @@ export function refreshMatchFilters(): void {
   }
   const monthSel = host.$('#match-filter-month') as HTMLSelectElement | null;
   if (monthSel) {
-    const months =
-      st.matchesSummary?.facets.months ??
-      [...new Set(st.matchesCache.map((m) => monthKey(m.ts)))].sort();
+    const months = facetOptions(
+      st.matchesSummary?.facets.months,
+      st.matchesCache.map((m) => monthKey(m.ts)),
+      monthSel.value,
+    );
     fillSelect(
       monthSel,
       [
@@ -214,9 +221,11 @@ export function refreshMatchFilters(): void {
   }
   const oppClassSel = host.$('#match-filter-oppclass') as HTMLSelectElement | null;
   if (oppClassSel) {
-    const oppClasses =
-      st.matchesSummary?.facets.oppClasses ??
-      [...new Set(st.matchesCache.map((m) => m.oppClass).filter((v): v is string => !!v))].sort();
+    const oppClasses = facetOptions(
+      st.matchesSummary?.facets.oppClasses,
+      st.matchesCache.map((m) => m.oppClass),
+      oppClassSel.value,
+    );
     fillSelect(
       oppClassSel,
       [

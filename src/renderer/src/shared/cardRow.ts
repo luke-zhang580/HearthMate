@@ -6,10 +6,15 @@
  */
 
 import { t } from './i18n.js';
-import { hsArtTileUrl, type TileLazyLoader } from './dom.js';
+import { hsArtTileCss, type TileLazyLoader } from './dom.js';
+import { qualityGlyph } from '../../../shared/overlay.js';
 
-/** 与 overlayCounters.qualityGlyph 同口径：1/缺省 ★，2 ◆，3 ✦ */
-export const QUALITY_GLYPH: Record<number, string> = { 1: '★', 2: '◆', 3: '✦' };
+/** 品质标记：1/缺省 ★，2 ◆，3 ✦。单源：src/shared/overlay.qualityGlyph（R-14） */
+export const QUALITY_GLYPH: Readonly<Record<number, string>> = {
+  1: qualityGlyph(1),
+  2: qualityGlyph(2),
+  3: qualityGlyph(3),
+};
 
 /**
  * rarity 拼 className 白名单（评审 2.3 残余项，纵深防御）：
@@ -68,7 +73,7 @@ export function buildCardRow(
   if (opts.cardId) {
     row.dataset.cardId = opts.cardId;
     if (lazyTiles) lazyTiles.prepare(row, opts.cardId);
-    else row.style.backgroundImage = `url(${hsArtTileUrl(opts.cardId)})`; // hsArtTileCss
+    else row.style.backgroundImage = hsArtTileCss(opts.cardId);
   }
   const shade = document.createElement('div');
   shade.className = 'shade';
@@ -90,7 +95,7 @@ export function buildCardRow(
     row.dataset.premium = String(p);
     const qm = document.createElement('div');
     qm.className = `qmark qm-${p}`;
-    qm.textContent = QUALITY_GLYPH[p] ?? '★';
+    qm.textContent = qualityGlyph(p);
     qm.title = t(`quality.${p}`);
     row.append(qm);
     name.title = style.premiumNameTitle(opts.name, t(`quality.${p}`));

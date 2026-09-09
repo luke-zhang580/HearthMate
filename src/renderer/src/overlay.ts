@@ -11,8 +11,8 @@ import {
 import { createCardPop } from './shared/cardPop.js';
 import { initOverlayBg, renderBgPanel } from './overlayBg.js';
 import { metaOf, metaNum } from './overlayMath.js';
+import { errorText } from '../../shared/format.js';
 import {
-  errorText,
   fitMoreTotal,
   fitPopExtraRows,
   popArtMaxHeightVh,

@@ -1,0 +1,413 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MATCH_CACHE_MAX,
+  MATCH_PAGE_SIZE,
+  dropReplayCursor,
+  facetOptions,
+  matchDurationBucket,
+  matchesCanLoadOlder,
+  matchesTotalFromPage,
+  replayArrowTarget,
+} from '../../shared/matches.js';
+import { matchDurationBucket as mainDurationBucket } from '../matchRecord';
+import { setBounded } from '../../shared/cache.js';
+import {
+  DECK_MAX_SIZE,
+  DECK_STANDARD_SIZE,
+  builderCanAdd,
+  builderCapFor,
+  builderEncodeProblem,
+  builderMaxCopies,
+  builderTotal,
+} from '../../shared/deckBuilder.js';
+import { parseEncodeDeck } from '../ipcSchema';
+import { errorText } from '../../shared/format.js';
+import {
+  arenaPanelSlice,
+  deckPanelStructureSlice,
+  deckPanelValueSlice,
+  type ArenaPanelInput,
+  type DeckPanelStructureInput,
+} from '../../shared/fpSlices.js';
+import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../../shared/overlay.js';
+import { makeScopedSlot } from '../../shared/scopedSlot.js';
+import { arenaSeasonHighWinRuns } from '../../shared/arena.js';
+import { arenaSeasonRecap } from '../arenaSeason';
+import type { DeckVM } from '../../shared/types.js';
+
+/* ---------- R-14：时长分桶单源 ---------- */
+
+test('matchDurationBucket：渲染层与主进程 matchRecord 同口径（边界 0 / 299 / 300 / 900 / 901）', () => {
+  for (const sec of [0, 1, 299, 300, 301, 899, 900, 901, 5000]) {
+    assert.equal(matchDurationBucket(sec), mainDurationBucket(sec), `sec=${sec}`);
+  }
+  assert.equal(matchDurationBucket(0), 'short');
+  assert.equal(matchDurationBucket(300), 'mid');
+  assert.equal(matchDurationBucket(900), 'mid');
+  assert.equal(matchDurationBucket(901), 'long');
+});
+
+/* ---------- R-25 / R-26 / D-10：分页常量、total 兜底、缓存上限 ---------- */
+
+test('matchesTotalFromPage：total 为 0 / 非数时不低于本地已知条数；否则取较大者', () => {
+  assert.equal(matchesTotalFromPage(0, 37), 37);
+  assert.equal(matchesTotalFromPage(undefined, 5), 5);
+  assert.equal(matchesTotalFromPage(Number.NaN, 5), 5);
+  assert.equal(matchesTotalFromPage(500, 200), 500);
+  assert.equal(matchesTotalFromPage(100, 200), 200);
+});
+
+test('matchesCanLoadOlder：服务端还有更早且缓存未达上限才允许翻页', () => {
+  assert.equal(matchesCanLoadOlder(200, 500), true);
+  assert.equal(matchesCanLoadOlder(500, 500), false);
+  assert.equal(matchesCanLoadOlder(MATCH_CACHE_MAX, MATCH_CACHE_MAX + 1), false);
+  assert.equal(matchesCanLoadOlder(MATCH_CACHE_MAX - 1, MATCH_CACHE_MAX + 1), true);
+  assert.equal(matchesCanLoadOlder(10, 100, 10), false);
+  assert.ok(MATCH_CACHE_MAX >= MATCH_PAGE_SIZE * 2, '上限至少容纳两页');
+});
+
+/* ---------- R-05：筛选下拉保留当前选中值 ---------- */
+
+test('facetOptions：服务端 facet 优先；缺失时回退本地去重排序；当前值永远保留', () => {
+  assert.deepEqual(facetOptions(['GT_RANKED', 'GT_ARENA'], ['GT_CASUAL'], ''), [
+    'GT_RANKED',
+    'GT_ARENA',
+  ]);
+  assert.deepEqual(facetOptions(undefined, ['GT_RANKED', undefined, 'GT_ARENA', 'GT_RANKED'], ''), [
+    'GT_ARENA',
+    'GT_RANKED',
+  ]);
+  // 摘要失败 + 缓存刚被清空：选中值不能塌缩掉
+  assert.deepEqual(facetOptions(undefined, [], 'MAGE'), ['MAGE']);
+  // facet 里没有当前值（旧摘要）也补进去
+  assert.deepEqual(facetOptions(['DRUID'], [], 'MAGE'), ['DRUID', 'MAGE']);
+  assert.deepEqual(facetOptions(['MAGE'], [], 'MAGE'), ['MAGE']);
+});
+
+/* ---------- R-09 / R-10：回放方向键目标与折叠删游标 ---------- */
+
+test('replayArrowTarget：焦点优先；否则最近一个仍展开的步进行；已折叠行不被驱动', () => {
+  const expanded = new Set(['a', 'c']);
+  assert.equal(replayArrowTarget('a', ['a', 'b', 'c'], expanded), 'a');
+  // 焦点行已折叠 → 退到最近展开的步进行
+  assert.equal(replayArrowTarget('b', ['a', 'b', 'c'], expanded), 'c');
+  assert.equal(replayArrowTarget('', ['a', 'b'], expanded), 'a');
+  assert.equal(replayArrowTarget('', ['b'], expanded), null);
+  assert.equal(replayArrowTarget('zzz', [], expanded), null);
+});
+
+test('dropReplayCursor：折叠即删该行游标', () => {
+  const steps = new Map([
+    ['a', 3],
+    ['b', 1],
+  ]);
+  assert.equal(dropReplayCursor(steps, 'a'), true);
+  assert.equal(dropReplayCursor(steps, 'a'), false);
+  assert.deepEqual([...steps.keys()], ['b']);
+});
+
+/* ---------- R-10：有界缓存 ---------- */
+
+test('setBounded：超过上限按插入顺序淘汰，重写已有键视为最新', () => {
+  const m = new Map<string, number>();
+  setBounded(m, 'a', 1, 2);
+  setBounded(m, 'b', 2, 2);
+  setBounded(m, 'a', 11, 2); // a 变最新
+  setBounded(m, 'c', 3, 2); // 淘汰 b
+  assert.deepEqual(
+    [...m.entries()],
+    [
+      ['a', 11],
+      ['c', 3],
+    ],
+  );
+  setBounded(m, 'd', 4, 0); // max ≤ 0 视为 1
+  assert.deepEqual([...m.keys()], ['d']);
+});
+
+/* ---------- R-11：组卡器总量上限，与 parseEncodeDeck 口径一致 ---------- */
+
+test('builderCanAdd / builderCapFor：单卡份数与 40 张硬上限', () => {
+  assert.equal(builderMaxCopies('LEGENDARY'), 1);
+  assert.equal(builderMaxCopies('epic'), 2);
+  assert.equal(builderMaxCopies(undefined), 2);
+  const cards = [
+    { dbfId: 1, count: 2 },
+    { dbfId: 2, count: 1 },
+  ];
+  assert.equal(builderCanAdd(cards, 1, 'COMMON'), 'copies');
+  assert.equal(builderCanAdd(cards, 2, 'LEGENDARY'), 'copies');
+  assert.equal(builderCanAdd(cards, 2, 'COMMON'), 'ok');
+  assert.equal(builderCanAdd(cards, 3, undefined), 'ok');
+  const full = Array.from({ length: DECK_MAX_SIZE / 2 }, (_, i) => ({ dbfId: i + 1, count: 2 }));
+  assert.equal(builderTotal(full), DECK_MAX_SIZE);
+  assert.equal(builderCanAdd(full, 999, undefined), 'full');
+  assert.equal(builderCapFor(0), DECK_STANDARD_SIZE);
+  assert.equal(builderCapFor(30), DECK_STANDARD_SIZE);
+  assert.equal(builderCapFor(31), DECK_MAX_SIZE);
+});
+
+test('builderEncodeProblem：本地预检与主进程 parseEncodeDeck 的拒绝条件一致，并加总量上限', () => {
+  const hero = [7];
+  const encode = (cards: { dbfId: number; count: number }[]) =>
+    parseEncodeDeck({ format: 2, heroes: hero, cards: cards.map((c) => [c.dbfId, c.count]) });
+  assert.equal(builderEncodeProblem([]), 'empty');
+  const ok = Array.from({ length: 15 }, (_, i) => ({ dbfId: i + 1, count: 2 }));
+  assert.equal(builderEncodeProblem(ok), null);
+  assert.ok(encode(ok));
+  // 41 张（21 种 ×2 − 1）：主进程会接受但组卡器拒绝（总量上限）
+  const over = Array.from({ length: 21 }, (_, i) => ({ dbfId: i + 1, count: i === 20 ? 1 : 2 }));
+  assert.equal(builderTotal(over), 41);
+  assert.equal(builderEncodeProblem(over), 'tooMany');
+  // 主进程拒绝的形状本地也拒绝
+  const badCount = [{ dbfId: 1, count: 0 }];
+  assert.equal(builderEncodeProblem(badCount), 'badCount');
+  assert.equal(encode(badCount), null);
+  const tooManyCopies = [{ dbfId: 1, count: 41 }];
+  assert.equal(builderEncodeProblem(tooManyCopies), 'badCount');
+  assert.equal(encode(tooManyCopies), null);
+  const badId = [{ dbfId: 0, count: 1 }];
+  assert.equal(builderEncodeProblem(badId), 'badCount');
+  assert.equal(encode(badId), null);
+  const kinds = Array.from({ length: 121 }, (_, i) => ({ dbfId: i + 1, count: 1 }));
+  assert.equal(builderEncodeProblem(kinds), 'tooManyKinds');
+  assert.equal(encode(kinds), null);
+});
+
+/* ---------- R-02：致命提示文案 ---------- */
+
+test('errorText：Error / 字符串 / 对象 / 循环引用 都压成一行并截断', () => {
+  assert.equal(errorText(new Error('boom')), 'boom');
+  assert.equal(errorText(new TypeError('')), 'TypeError');
+  assert.equal(errorText('  multi\n line  '), 'multi line');
+  assert.equal(errorText({ message: 'msg' }), 'msg');
+  assert.equal(errorText({ code: 7 }), '{"code":7}');
+  const cyc: Record<string, unknown> = {};
+  cyc.self = cyc;
+  assert.equal(errorText(cyc), '[object Object]');
+  assert.equal(errorText(undefined), 'Unknown error');
+  const long = errorText('x'.repeat(500), 20);
+  assert.equal(long.length, 20);
+  assert.ok(long.endsWith('…'));
+});
+
+/* ---------- R-15 / R-20 / §5 ①：指纹切片「改字段 → 指纹必变」 ---------- */
+
+function baseDeck(): DeckVM {
+  return {
+    name: 'Deck',
+    source: 'manual',
+    code: 'AAEB',
+    totalRemaining: 20,
+    handSize: 4,
+    cards: [
+      { cardId: 'A', name: 'a', cost: 1, remaining: 2, initial: 2, rarity: 'COMMON' },
+      { cardId: 'B', name: 'b', cost: 2, remaining: 1, initial: 1, premium: 1 },
+    ] as DeckVM['cards'],
+    createdCards: [],
+    unknownCount: 0,
+    sideboards: [],
+  };
+}
+
+function deckInput(): DeckPanelStructureInput {
+  return {
+    lang: 'zh-CN',
+    deck: baseDeck(),
+    game: { inGame: false, result: null, gameType: null },
+    analysis: 'pending',
+    matchesRev: 0,
+    summaryKey: '',
+  };
+}
+
+const fp = (v: unknown) => JSON.stringify(v);
+
+test('deckPanelStructureSlice：render 读到的每个字段变化都必须改变指纹（表驱动）', () => {
+  const before = fp(deckPanelStructureSlice(deckInput()));
+  const mutations: [string, (i: DeckPanelStructureInput) => void][] = [
+    ['lang', (i) => (i.lang = 'en-US')],
+    ['deck.name', (i) => (i.deck!.name = 'X')],
+    ['deck.source', (i) => (i.deck!.source = 'auto')],
+    ['deck.code', (i) => (i.deck!.code = 'BBBB')],
+    ['deck.unknownCount', (i) => (i.deck!.unknownCount = 1)],
+    ['deck.runes', (i) => (i.deck!.runes = { blood: 1, frost: 0, unholy: 0 })],
+    ['deck.drawOddsUnreliable', (i) => (i.deck!.drawOddsUnreliable = true)],
+    [
+      'deck.sideboards',
+      (i) =>
+        (i.deck!.sideboards = [{ ownerCardId: 'E', ownerDbfId: 1, ownerName: 'ETC', cards: [] }]),
+    ],
+    [
+      'deck.createdCards',
+      (i) => (i.deck!.createdCards = [{ cardId: 'C', name: 'c', cost: 1, count: 1 }]),
+    ],
+    ['deck.mulliganHand', (i) => (i.deck!.mulliganHand = [{ cardId: 'A', name: 'a', cost: 1 }])],
+    ['deck.record', (i) => (i.deck!.record = { w: 1, l: 0, rate: 100 })],
+    ['card.cardId', (i) => (i.deck!.cards[0]!.cardId = 'Z')],
+    ['card.name', (i) => (i.deck!.cards[0]!.name = 'z')],
+    ['card.cost', (i) => (i.deck!.cards[0]!.cost = 9)],
+    ['card.rarity', (i) => (i.deck!.cards[0]!.rarity = 'EPIC')],
+    ['card.premium', (i) => (i.deck!.cards[1]!.premium = 2)],
+    ['card.initial', (i) => (i.deck!.cards[0]!.initial = 1)],
+    ['card order', (i) => i.deck!.cards.reverse()],
+    ['game.inGame', (i) => (i.game.inGame = true)],
+    ['game.result', (i) => (i.game.result = 'WON')],
+    ['game.gameType', (i) => (i.game.gameType = 'GT_ARENA')],
+    ['analysis', (i) => (i.analysis = 'failed')],
+    ['matchesRev', (i) => (i.matchesRev = 1)],
+    ['summaryKey', (i) => (i.summaryKey = 'k')],
+    ['deck → null', (i) => (i.deck = null)],
+  ];
+  for (const [label, mutate] of mutations) {
+    const input = deckInput();
+    mutate(input);
+    assert.notEqual(fp(deckPanelStructureSlice(input)), before, `字段 ${label} 变化必须改变指纹`);
+  }
+  // 数值级字段不进结构指纹（走原位 patch）
+  const valueOnly = deckInput();
+  valueOnly.deck!.cards[0]!.remaining = 0;
+  valueOnly.deck!.totalRemaining = 1;
+  valueOnly.deck!.handSize = 9;
+  assert.equal(fp(deckPanelStructureSlice(valueOnly)), before);
+});
+
+test('deckPanelValueSlice：remaining / totalRemaining / handSize 变化改变数值指纹', () => {
+  const before = fp(deckPanelValueSlice(baseDeck()));
+  const a = baseDeck();
+  a.cards[0]!.remaining = 0;
+  const b = baseDeck();
+  b.totalRemaining = 3;
+  const c = baseDeck();
+  c.handSize = 7;
+  for (const d of [a, b, c]) assert.notEqual(fp(deckPanelValueSlice(d)), before);
+  assert.equal(fp(deckPanelValueSlice(null)), 'null');
+});
+
+function arenaInput(): ArenaPanelInput {
+  return {
+    lang: 'zh-CN',
+    rev: 1,
+    showAll: false,
+    refCollapsed: false,
+    offer: undefined,
+    memoryReaderEnabled: false,
+    cloudStatsEnabled: false,
+    classLadder: undefined,
+    season: { games: 3, wins: 10, losses: 5, highWins: 0, startTs: 1000 },
+    loadError: false,
+  };
+}
+
+test('arenaPanelSlice：赛季摘要每个字段（不只 startTs）与失败态都进指纹（R-20 / R-06）', () => {
+  const before = fp(arenaPanelSlice(arenaInput()));
+  const mutations: [string, (i: ArenaPanelInput) => void][] = [
+    ['lang', (i) => (i.lang = 'en-US')],
+    ['rev', (i) => (i.rev = 2)],
+    ['showAll', (i) => (i.showAll = true)],
+    ['refCollapsed', (i) => (i.refCollapsed = true)],
+    ['offer', (i) => (i.offer = { cards: [] } as unknown as ArenaPanelInput['offer'])],
+    ['mem', (i) => (i.memoryReaderEnabled = true)],
+    ['cloud', (i) => (i.cloudStatsEnabled = true)],
+    ['classLadder', (i) => (i.classLadder = { normal: [], underground: [] })],
+    ['season.games', (i) => (i.season!.games = 4)],
+    ['season.wins', (i) => (i.season!.wins = 11)],
+    ['season.losses', (i) => (i.season!.losses = 6)],
+    ['season.highWins', (i) => (i.season!.highWins = 1)],
+    ['season.avgWins', (i) => (i.season!.avgWins = 5.5)],
+    ['season.avgScore', (i) => (i.season!.avgScore = 55)],
+    ['season.startTs', (i) => (i.season!.startTs = 2000)],
+    ['season → undefined', (i) => (i.season = undefined)],
+    ['loadError', (i) => (i.loadError = true)],
+  ];
+  for (const [label, mutate] of mutations) {
+    const input = arenaInput();
+    mutate(input);
+    assert.notEqual(fp(arenaPanelSlice(input)), before, `字段 ${label} 变化必须改变指纹`);
+  }
+});
+
+/* ---------- O-10：悬浮层穿透白名单含固定态提示条 ---------- */
+
+test('OVERLAY_IGNORE_CLOSEST_SEL：固定态提示条 .pop-pin-hint 可点击', () => {
+  assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.split(',').some((s) => s.trim() === '.pop-pin-hint'));
+});
+
+/* ---------- R-08 / O-11：懒加载器作用域槽位 ---------- */
+
+test('makeScopedSlot：嵌套按层恢复，body 抛出也不泄漏槽位', () => {
+  const slot = makeScopedSlot<string>();
+  assert.equal(slot.get(), null);
+  const seen: (string | null)[] = [];
+  slot.withValue('outer', () => {
+    seen.push(slot.get());
+    slot.withValue('inner', () => seen.push(slot.get()));
+    seen.push(slot.get());
+    // 内层显式传 null：懒加载列表里插入同步写背景的小列表
+    slot.withValue(null, () => seen.push(slot.get()));
+    seen.push(slot.get());
+  });
+  assert.deepEqual(seen, ['outer', 'inner', 'outer', null, 'outer']);
+  assert.equal(slot.get(), null);
+
+  // 构建中途抛异常（旧实现在此把槽位泄漏给下一次构建 → 懒加载器串台）
+  assert.throws(() =>
+    slot.withValue('boom', () => {
+      throw new Error('build failed');
+    }),
+  );
+  assert.equal(slot.get(), null);
+
+  // 外层仍在作用域内时，内层异常只回到外层值
+  slot.withValue('outer', () => {
+    assert.throws(() =>
+      slot.withValue('inner', () => {
+        throw new Error('inner failed');
+      }),
+    );
+    assert.equal(slot.get(), 'outer');
+  });
+  assert.equal(
+    slot.withValue('ret', () => 42),
+    42,
+  );
+});
+
+/* ---------- R-27：高胜场次列表与赛季摘要 highWins 同口径 ---------- */
+
+test('arenaSeasonHighWinRuns：只取赛季窗口内的 ≥10 胜，数量与 arenaSeasonRecap.highWins 一致', () => {
+  const runs = [
+    { id: 'old-high', startTs: 100, wins: 12, losses: 1 },
+    { id: 'in-high', startTs: 1000, wins: 10, losses: 3 },
+    { id: 'in-high2', startTs: 2000, wins: 11, losses: 2 },
+    { id: 'in-low', startTs: 1500, wins: 9, losses: 3 },
+  ];
+  const seasonStart = 1000;
+  const high = arenaSeasonHighWinRuns(runs, seasonStart);
+  assert.deepEqual(
+    high.map((r) => r.id),
+    ['in-high', 'in-high2'],
+  );
+  assert.equal(high.length, arenaSeasonRecap(runs, seasonStart).highWins);
+  // 无赛季信息（startTs 0）退化为全部
+  assert.equal(arenaSeasonHighWinRuns(runs, 0).length, 3);
+});
+
+/* ---------- R-24：卡图 URL 进 CSS url() 必须被引号包裹 ---------- */
+
+test('hsArtTileCss：url() 值加引号，含 ) 的 cardId 不会截断 CSS 声明', () => {
+  assert.equal(
+    hsArtTileCss('CS2_029'),
+    'url("https://art.hearthstonejson.com/v1/tiles/CS2_029.png")',
+  );
+  // encodeURIComponent 不转义 ( ) ' ! * ~：裸 url(...) 会被一个 ) 截断，引号包裹后无害
+  const evil = hsArtTileCss('a)b;background:red;url(x');
+  assert.ok(evil.startsWith('url("') && evil.endsWith('")'));
+  const inner = evil.slice(5, -2);
+  // 引号内不得出现能提前闭合字符串 / 换行的字符
+  for (const ch of ['"', '\\', '\n', ' ']) assert.ok(!inner.includes(ch), `裸 ${ch} 未转义`);
+  // 只有开头与结尾两个引号：整个值是单个字符串 token，逃不出去
+  assert.equal(evil.indexOf('"'), 4);
+  assert.equal(evil.lastIndexOf('"'), evil.length - 2);
+});
