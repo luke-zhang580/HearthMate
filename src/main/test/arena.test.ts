@@ -325,17 +325,48 @@ test('ArenaLogParser: 连续两轮选同一张卡（无间隔行）不被回显�
   const events: ArenaEvent[] = [];
   parser.onEvent = (ev) => events.push(ev);
 
-  // 真实回显：同一选择连打两行；紧接着下一轮又选了同一张普通卡（中间无其他行）
-  parser.handleLine(L('Client chooses: 火球术 (CS2_029)'));
-  parser.handleLine(L('Client chooses: 火球术 (CS2_029)')); // 回显
-  parser.handleLine(L('Client chooses: 火球术 (CS2_029)')); // 第二轮合法 pick
-  parser.handleLine(L('Client chooses: 火球术 (CS2_029)')); // 第二轮回显
+  // 真实回显：同一选择毫秒级连打两行；几秒后下一轮又选了同一张普通卡（中间无其他行）
+  parser.handleLine(LT('12:34:56.0000000', 'Client chooses: 火球术 (CS2_029)'));
+  parser.handleLine(LT('12:34:56.0031234', 'Client chooses: 火球术 (CS2_029)')); // 回显
+  parser.handleLine(LT('12:35:01.5000000', 'Client chooses: 火球术 (CS2_029)')); // 第二轮合法 pick
+  parser.handleLine(LT('12:35:01.5020000', 'Client chooses: 火球术 (CS2_029)')); // 第二轮回显
   parser.handleLine(L('Client chooses: 变形 (HERO_03bp2)')); // 英雄技能过滤
 
   const picks = events.filter((e) => e.type === 'pick');
   assert.equal(picks.length, 2);
   assert.ok(picks.every((e) => e.type === 'pick' && e.cardId === 'CS2_029'));
   assert.ok(!events.some((e) => e.type === 'hero'));
+});
+
+test('L-09 ArenaLogParser: 回显不成对时连续两次选同一张牌的第二次不被吞（按行内时间判回显）', () => {
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.handleLine(LT('12:34:56.0000000', 'Client chooses: 火球术 (CS2_029)')); // 只打了一行，无回显
+  parser.handleLine(LT('12:35:03.0000000', 'Client chooses: 火球术 (CS2_029)')); // 7 秒后的新一轮
+  parser.handleLine(LT('12:35:03.0040000', 'Client chooses: 火球术 (CS2_029)')); // 这次有回显
+  parser.handleLine(LT('12:35:03.9000000', 'Client chooses: 火球术 (CS2_029)')); // 两条回显也吞
+  assert.equal(events.filter((e) => e.type === 'pick').length, 2);
+  // 跨午夜的回显（23:59:59.9 → 00:00:00.1）仍算回显
+  parser.handleLine(LT('23:59:59.9000000', 'Client chooses: 奥术智慧 (CS2_023)'));
+  parser.handleLine(LT('00:00:00.1000000', 'Client chooses: 奥术智慧 (CS2_023)'));
+  assert.equal(events.filter((e) => e.type === 'pick').length, 3);
+  // 无时间前缀的行退回"相邻同 key 吞一次"
+  const bare = new ArenaLogParser();
+  const bareEvents: ArenaEvent[] = [];
+  bare.onEvent = (ev) => bareEvents.push(ev);
+  bare.handleLine('Client chooses: 火球术 (CS2_029)');
+  bare.handleLine('Client chooses: 火球术 (CS2_029)');
+  bare.handleLine('Client chooses: 火球术 (CS2_029)');
+  assert.equal(bareEvents.filter((e) => e.type === 'pick').length, 2);
+});
+
+test('L-13 ArenaLogParser: 带 BOM 的首行仍解析', () => {
+  const parser = new ArenaLogParser();
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.handleLine('\uFEFF' + L('DraftManager.OnBegin - Got new draft deck with ID: 123'));
+  assert.deepEqual(stripTs(events), [{ type: 'begin', runKey: 'draft:123' }]);
 });
 
 test('ArenaStore: 重抽快照整体替换 + markDone 结束当前轮', () => {
@@ -1525,4 +1556,33 @@ test('回归（P1-5）：冷启动 catchup 快放历史日志时 W/L 窗口不�
   // 反证：墙钟 startTs（重放时刻 ≈ 现在）会把 8/10 的对局挤出窗口
   const wallClock = arenaRunWindowRecord(Date.now(), Number.POSITIVE_INFINITY, undefined, matches);
   assert.equal(wallClock.wins, 0, '墙钟口径确实错位（证明本回归测试有判别力）');
+});
+
+test('L-10 ArenaLogParser: catchup 的单调钳制不外溢到实时行；前向推进不得越过"现在"', (t) => {
+  // 会话目录名 2026-09-01 20:00；"现在"是 2026-09-02 01:00
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'hm-arena-l10-Hearthstone_2026_09_01_20_00_00-'),
+  );
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = new Date(2026, 8, 2, 1, 0, 0).getTime();
+  const parser = new ArenaLogParser(() => now);
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(dir);
+
+  // 20:30 → 00:10（合法跨日 +24h）→ 20:00（秒级乱序之外的"回退"，若再 +24h 会跑到 09-03，超出现在 + 容差 → 拒绝推进）
+  parser.handleLine(
+    LT('20:30:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 1'),
+    true,
+  );
+  parser.handleLine(LT('00:10:00.0000000', 'Client chooses: 甲 (AAA_1)'), true);
+  parser.handleLine(LT('20:00:00.0000000', 'Client chooses: 乙 (BBB_2)'), true);
+  assert.equal(events[0].ts, new Date(2026, 8, 1, 20, 30, 0).getTime());
+  assert.equal(events[1].ts, new Date(2026, 8, 2, 0, 10, 0).getTime());
+  assert.ok(events[2].ts! <= now + 60 * 60 * 1000, 'catchup 事件不得推到未来');
+
+  // 实时行：锚到当前墙钟，且不被 catchup 抬高的水位钳住
+  parser.handleLine(LT('00:30:00.0000000', 'Client chooses: 丙 (CCC_3)'), false);
+  assert.equal(events[3].ts, new Date(2026, 8, 2, 0, 30, 0).getTime(), '实时行按墙钟当日解析');
+  assert.ok(events[3].ts! < events[2].ts!, 'catchup 的单调钳制不外溢到实时行');
 });

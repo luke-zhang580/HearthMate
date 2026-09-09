@@ -4,17 +4,25 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { CardsDb } from '../cards';
-import { PowerLogParser, PowerEvent, entityIsHero, isBattlegroundsType } from '../hs/powerLog';
+import {
+  PARSE_ERROR_ALERT_THRESHOLD,
+  PowerLogParser,
+  PowerEvent,
+  entityIsHero,
+  isBattlegroundsType,
+} from '../hs/powerLog';
 import { normalizeSecretId, secretsEliminatedBy } from '../hs/secrets';
 import { defaultSettings } from '../settings';
 import { MatchStore } from '../stats';
 import { Tracker } from '../tracker';
 import {
+  bgGameHeader,
   fullEntity,
   G,
   gameHeader,
   L,
   minimalGameHeader,
+  mulliganToTurn1,
   P,
   rankedGameInfo,
   secretEntity,
@@ -630,17 +638,28 @@ test('parser: onEvent throw on one line does not abort the loop', () => {
   assert.ok(events.some((e) => e.type === 'localPlayer'));
 });
 
-/** 双方均为真实昵称的完整对局（观战/好友局形态）；resultFor=1 时我方（先出现的名字）胜 */
-function bothNamedGameLines(gameType = 'GT_RANKED'): string[] {
+/**
+ * 双方均为真实昵称、同批打印的完整对局（观战/好友局形态）：Alice(PlayerID=1) 胜、Bob(PlayerID=2) 负。
+ * localPid 决定调度期谁的手牌被 SHOW_ENTITY 揭示（真实日志只揭示本地玩家的手牌）。
+ */
+function bothNamedGameLines(gameType = 'GT_RANKED', localPid: 1 | 2 = 1): string[] {
+  const deckEntity = localPid === 1 ? 20 : 30;
   return [
     ...gameHeader(),
     ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
     ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
+    ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
+    ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
     G('BuildNumber=244584'),
     G(`GameType=${gameType}`),
     G('FormatType=FT_STANDARD'),
     G('PlayerID=1, PlayerName=Alice#111'),
     G('PlayerID=2, PlayerName=Bob#222'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
+    P(
+      `SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=${deckEntity} zone=DECK zonePos=0 cardId= player=${localPid}] CardID=CS2_029`,
+    ),
+    P('    tag=ZONE value=HAND'),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
     P('TAG_CHANGE Entity=GameEntity tag=TURN value=3'),
     P('TAG_CHANGE Entity=Bob#222 tag=PLAYSTATE value=LOST '),
@@ -683,12 +702,28 @@ test('观战：==== Begin Spectating 标记下不记战绩，End Spectator 后�
 
 test('好友局（双方真实名+名字先解析）照常记录；AI/教程局不记', () => {
   const db = new CardsDb(os.tmpdir());
-  // 好友局：双真实名，第一个名字解析 local（viaNames）→ 可记
+  // 好友局：双真实名，第一个名字暂定 local，调度期揭示的也是 PlayerID=1 的手牌（交叉校验一致）→ 可记
   const friendly = new Tracker(db, () => defaultSettings('zh-CN'));
   const recF: unknown[] = [];
   friendly.onMatch = (m) => recF.push(m);
-  friendly.feedPower(bothNamedGameLines('GT_VS_FRIEND'), false);
+  const evF: PowerEvent[] = [];
+  const origF = friendly.power.onEvent;
+  friendly.power.onEvent = (e) => {
+    evF.push(e);
+    origF(e);
+  };
+  friendly.feedPower(bothNamedGameLines('GT_VS_FRIEND', 1), false);
   assert.equal(recF.length, 1, 'GT_VS_FRIEND 保留记录');
+  const overF = evF.find((e) => e.type === 'gameOver');
+  assert.ok(overF && overF.type === 'gameOver');
+  assert.equal(overF.localResolved, true);
+  assert.equal(overF.result, 'WON', 'Alice(本地) 胜');
+  assert.equal(overF.myName, 'Alice#111');
+  assert.equal(overF.oppName, 'Bob#222');
+  const recordF = recF[0] as Record<string, unknown>;
+  assert.equal(recordF.result, 'WON');
+  assert.equal(recordF.myName, 'Alice#111');
+  assert.equal(recordF.oppName, 'Bob#222');
 
   // AI 练习局 / 教程局：即使 localPlayer 可信也不记
   for (const gt of ['GT_VS_AI', 'GT_TUTORIAL']) {
@@ -1810,4 +1845,344 @@ test('secrets: 清算 CS3_016 伤害阈值条件（MINION_DEALT_DAMAGE）+ 回�
   );
   // 核心系列复刻归一化
   assert.equal(normalizeSecretId('CORE_CS3_016'), 'CS3_016');
+});
+
+test('L-01 好友局：本地 PlayerID=2 且双方真名同批打印 → 调度期揭示冲突，胜负按证据方且不记战绩', () => {
+  const db = new CardsDb(os.tmpdir());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const recorded: unknown[] = [];
+  tracker.onMatch = (m) => recorded.push(m);
+  const events: PowerEvent[] = [];
+  const orig = tracker.power.onEvent;
+  tracker.power.onEvent = (e) => {
+    events.push(e);
+    orig(e);
+  };
+  // 真实情形：Alice(1) 胜 Bob(2) 负，而"我"是 Bob——旧实现按先命名者当本地 → 记成 WON（反转）
+  tracker.feedPower(bothNamedGameLines('GT_VS_FRIEND', 2), false);
+  const over = events.find((e) => e.type === 'gameOver');
+  assert.ok(over && over.type === 'gameOver');
+  assert.equal(over.localResolved, false, '交叉校验冲突：宁可不记');
+  assert.equal(over.result, 'LOST', '结果按调度期揭示证据方（Bob）给出，不再反转');
+  assert.equal(over.myName, 'Bob#222');
+  assert.equal(over.oppName, 'Alice#111');
+  assert.equal(recorded.length, 0, '冲突局不得写入战绩');
+  assert.equal(tracker.gameVM().result, 'LOST', '记牌 UI 仍显示正确胜负');
+});
+
+test('L-01 天梯局（对手 UNKNOWN）与战棋（全员有名）不做交叉校验，行为不变', () => {
+  // 天梯：对手 UNKNOWN，本地唯一有名 → 可记
+  const ranked = newParserHarness();
+  for (const line of fixtureLines()) ranked.parser.handleLine(line);
+  const overR = ranked.events.find((e) => e.type === 'gameOver');
+  assert.ok(overR && overR.type === 'gameOver');
+  assert.equal(overR.localResolved, true);
+  assert.equal(overR.result, 'WON');
+
+  // 战棋：所有玩家都有名，且没有"只揭示本地手牌"语义；即使出现他人手牌揭示也不判冲突
+  const bg = newParserHarness();
+  for (const line of [
+    ...bgGameHeader({ players: 3 }),
+    ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
+    ...fullEntity(30, '', 'DECK', 2, 'INVALID'),
+    G('GameType=GT_BATTLEGROUNDS'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=RivalA#1'),
+    G('PlayerID=3, PlayerName=RivalB#2'),
+    P(
+      'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=30 zone=DECK zonePos=0 cardId= player=2] CardID=BG_XXX',
+    ),
+    P('    tag=ZONE value=HAND'),
+    P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'),
+    P('TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON '),
+    P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+  ]) {
+    bg.parser.handleLine(line);
+  }
+  const overB = bg.events.find((e) => e.type === 'gameOver');
+  assert.ok(overB && overB.type === 'gameOver');
+  assert.equal(overB.localResolved, true, '战棋不参与交叉校验');
+  assert.equal(overB.myName, 'Me#123');
+});
+
+test('L-03 PLAYING → CONCEDED 覆盖非终局态：日志止于投降时结果仍可判', () => {
+  const conceded = (who: 'me' | 'opp') => [
+    ...gameHeader(),
+    ...rankedGameInfo({ oppName: 'Rival#456' }),
+    P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=PLAYING '),
+    P('TAG_CHANGE Entity=Rival#456 tag=PLAYSTATE value=PLAYING '),
+    ...mulliganToTurn1(),
+    P(`TAG_CHANGE Entity=${who === 'me' ? 'Me#123' : 'Rival#456'} tag=PLAYSTATE value=CONCEDED `),
+    // 没有后续 LOST/WON：客户端在投降后立刻退出的日志形态
+    P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+  ];
+  const mine = newParserHarness();
+  for (const line of conceded('me')) mine.parser.handleLine(line);
+  const overMine = mine.events.find((e) => e.type === 'gameOver');
+  assert.ok(overMine && overMine.type === 'gameOver');
+  assert.equal(overMine.result, 'LOST', '我方投降 = 负');
+
+  const theirs = newParserHarness();
+  for (const line of conceded('opp')) theirs.parser.handleLine(line);
+  const overTheirs = theirs.events.find((e) => e.type === 'gameOver');
+  assert.ok(overTheirs && overTheirs.type === 'gameOver');
+  assert.equal(overTheirs.result, 'WON', '对手投降 = 胜');
+
+  // 终局态之后的 CONCEDED 不得覆盖（WON 先到、CONCEDED 后到仍为 WON）
+  const late = newParserHarness();
+  for (const line of [
+    ...gameHeader(),
+    ...rankedGameInfo({ oppName: 'Rival#456' }),
+    P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON '),
+    P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=CONCEDED '),
+    P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+  ]) {
+    late.parser.handleLine(line);
+  }
+  const overLate = late.events.find((e) => e.type === 'gameOver');
+  assert.ok(overLate && overLate.type === 'gameOver');
+  assert.equal(overLate.result, 'WON');
+});
+
+test('L-13 parser: 带 UTF-8 BOM 的首行不被行首锚定丢掉', () => {
+  const { parser, events } = newParserHarness();
+  parser.handleLine('\uFEFF' + P('CREATE_GAME'));
+  assert.ok(
+    events.some((e) => e.type === 'gameStart'),
+    'BOM 首行 CREATE_GAME 仍解析',
+  );
+});
+
+test('L-20 parser: 单局解析异常计数，超阈值经 parseErrorReport 透出，新局清零', () => {
+  const parser = new PowerLogParser();
+  let n = 0;
+  parser.onEvent = () => {
+    n++;
+    throw new Error(`downstream boom ${n}`);
+  };
+  for (const line of gameHeader()) parser.handleLine(line);
+  assert.equal(parser.parseErrorReport(), undefined, '阈值以下不打扰');
+  for (let i = 0; i < PARSE_ERROR_ALERT_THRESHOLD + 1; i++) {
+    parser.handleLine(P(`TAG_CHANGE Entity=GameEntity tag=TURN value=${i + 1}`));
+  }
+  const report = parser.parseErrorReport();
+  assert.ok(report, '超阈值必须透出');
+  assert.ok(report.count >= PARSE_ERROR_ALERT_THRESHOLD);
+  assert.match(report.last, /downstream boom/);
+  // 新局清零（CREATE_GAME 自身的 gameStart 回调也抛，只算 1 次）
+  parser.handleLine(P('CREATE_GAME'));
+  assert.equal(parser.parseErrorReport(), undefined);
+});
+
+test('L-07 parser: 终态实体在软上限之上按回合宽限回收；栈内 / 定义块引用的不回收', () => {
+  const { parser } = newParserHarness();
+  for (const line of [...gameHeader(), ...rankedGameInfo()]) parser.handleLine(line);
+  // 3100 个随从入场后立即死亡（GRAVEYARD）
+  const total = 3100;
+  for (let i = 0; i < total; i++) {
+    const id = 100 + i;
+    for (const line of fullEntity(id, 'CS2_182', 'PLAY', 1, 'MINION')) parser.handleLine(line);
+    parser.handleLine(
+      P(
+        `TAG_CHANGE Entity=[entityName=X id=${id} zone=PLAY zonePos=1 cardId=CS2_182 player=1] tag=ZONE value=GRAVEYARD`,
+      ),
+    );
+  }
+  parser.handleLine(P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'));
+  parser.handleLine(
+    P('BLOCK_START BlockType=POWER Entity=GameEntity EffectCardId= EffectIndex=-1 Target=0'),
+  );
+  parser.handleLine(P('BLOCK_END'));
+  assert.ok(parser.debugStats().entities > total, '宽限期内不回收');
+  // 跨过两个回合后才回收，且只在顶层 BLOCK_END（嵌套块结束时不动实体表）
+  parser.handleLine(P('TAG_CHANGE Entity=GameEntity tag=TURN value=3'));
+  parser.handleLine(
+    P('BLOCK_START BlockType=TRIGGER Entity=GameEntity EffectCardId= EffectIndex=-1 Target=0'),
+  );
+  parser.handleLine(
+    P('BLOCK_START BlockType=POWER Entity=GameEntity EffectCardId= EffectIndex=-1 Target=0'),
+  );
+  parser.handleLine(P('BLOCK_END'));
+  assert.ok(parser.debugStats().entities > total, '非顶层 BLOCK_END 不回收');
+  parser.handleLine(P('BLOCK_END'));
+  const after = parser.debugStats().entities;
+  assert.ok(after < 100, `终态实体应被回收，剩余 ${after}`);
+  // 玩家 / GameEntity / 英雄仍在
+  assert.ok(after >= 3);
+  // 被回收的 id 再被 [ ] 引用时按引用重建，不抛错；活着的实体不受影响
+  parser.handleLine(
+    P(
+      'TAG_CHANGE Entity=[entityName=X id=100 zone=GRAVEYARD zonePos=0 cardId=CS2_182 player=1] tag=ZONE value=REMOVEDFROMGAME',
+    ),
+  );
+  assert.equal(parser.debugStats().entities, after + 1);
+});
+
+test('L-12 parser: counts 值未变不重发；L-14 gameMeta 只在变化时发', () => {
+  const { parser, events } = newParserHarness();
+  for (const line of [...gameHeader(), ...rankedGameInfo()]) parser.handleLine(line);
+  const metas = events.filter((e) => e.type === 'gameMeta');
+  // BuildNumber / GameType / FormatType / ScenarioID 各一次；两条 PlayerName 行不再重发
+  assert.equal(metas.length, 4);
+  const before = events.filter((e) => e.type === 'counts').length;
+  // 战斗标签 / 无关标签变化不触发 counts；同一实体 CONTROLLER 重复写同值也不发
+  parser.handleLine(P('TAG_CHANGE Entity=10 tag=ARMOR value=5'));
+  parser.handleLine(P('TAG_CHANGE Entity=10 tag=CONTROLLER value=1'));
+  assert.equal(events.filter((e) => e.type === 'counts').length, before);
+  // 真正的牌库 / 手牌变化仍发（定义块在下一行到达时收尾）
+  for (const line of fullEntity(40, '', 'DECK', 1, 'INVALID')) parser.handleLine(line);
+  parser.handleLine(P('TAG_CHANGE Entity=10 tag=ARMOR value=6'));
+  assert.equal(events.filter((e) => e.type === 'counts').length, before + 1);
+  parser.handleLine(P('TAG_CHANGE Entity=40 tag=ZONE value=HAND'));
+  assert.equal(events.filter((e) => e.type === 'counts').length, before + 2);
+  const last = events[events.length - 1];
+  assert.ok(last.type === 'counts' && last.hand[1] === 1 && last.deck[1] === 0);
+});
+
+test('L-21 parser: 战棋 gameOver.oppName 只认 NEXT_OPPONENT_PLAYER_ID 指向的玩家，缺失则不写', () => {
+  const lobby = [
+    ...bgGameHeader({ players: 4 }),
+    G('GameType=GT_BATTLEGROUNDS'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=RivalA#1'),
+    G('PlayerID=3, PlayerName=RivalB#2'),
+    G('PlayerID=4, PlayerName=RivalC#3'),
+  ];
+  const withOpp = newParserHarness();
+  for (const line of [
+    ...lobby,
+    P('TAG_CHANGE Entity=2 tag=NEXT_OPPONENT_PLAYER_ID value=3'),
+    P('TAG_CHANGE Entity=2 tag=PLAYSTATE value=LOST '),
+    P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+  ]) {
+    withOpp.parser.handleLine(line);
+  }
+  const over1 = withOpp.events.find((e) => e.type === 'gameOver');
+  assert.ok(over1 && over1.type === 'gameOver');
+  assert.equal(over1.oppName, 'RivalB#2', '交手对手而非"最后一个有名者"');
+
+  const noOpp = newParserHarness();
+  for (const line of [
+    ...lobby,
+    P('TAG_CHANGE Entity=2 tag=PLAYSTATE value=LOST '),
+    P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+  ]) {
+    noOpp.parser.handleLine(line);
+  }
+  const over2 = noOpp.events.find((e) => e.type === 'gameOver');
+  assert.ok(over2 && over2.type === 'gameOver');
+  assert.equal(over2.oppName, undefined, '无交手信息不写无关 BattleTag');
+});
+
+test('L-18 parser: 战棋定义块入场不重复补发缓存战斗标签（两条补发路径门禁一致）', () => {
+  const { parser, events } = newParserHarness();
+  for (const line of [
+    ...bgGameHeader(),
+    G('GameType=GT_BATTLEGROUNDS'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    // 手牌期 ATK 已发出（战棋任意区都发）
+    ...fullEntity(50, 'BG_MINION', 'HAND', 1, 'MINION', { ATK: 3 }),
+    P('TAG_CHANGE Entity=GameEntity tag=TURN value=1'), // 收尾定义块
+  ]) {
+    parser.handleLine(line);
+  }
+  const before = events.filter(
+    (e) => e.type === 'entityTag' && e.entityId === 50 && e.tag === 'ATK',
+  ).length;
+  assert.equal(before, 1);
+  // 定义块内换区入场（SHOW_ENTITY 带 ZONE=PLAY，无 ATK 行）
+  parser.handleLine(P('SHOW_ENTITY - Updating Entity=50 CardID=BG_MINION'));
+  parser.handleLine(P('    tag=ZONE value=PLAY'));
+  parser.handleLine(P('BLOCK_END'));
+  const after = events.filter(
+    (e) => e.type === 'entityTag' && e.entityId === 50 && e.tag === 'ATK',
+  ).length;
+  assert.equal(after, before, '战棋不走"入场补发缓存"路径');
+});
+
+test('E-13 夹具时间戳参数：gameStart / gameOver 的 logTime 取自行内时间', () => {
+  const { parser, events } = newParserHarness();
+  for (const line of [
+    P('CREATE_GAME', '21:05:00.1234567'),
+    P('    GameEntity EntityID=1', '21:05:00.1234567'),
+    P('        tag=CARDTYPE value=GAME', '21:05:00.1234567'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]', '21:05:00.1234567'),
+    P('        tag=CARDTYPE value=PLAYER', '21:05:00.1234567'),
+    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]', '21:05:00.1234567'),
+    P('        tag=CARDTYPE value=PLAYER', '21:05:00.1234567'),
+    ...rankedGameInfo(),
+    P('TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON ', '21:17:42.0000000'),
+    P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE', '21:17:42.0000000'),
+  ]) {
+    parser.handleLine(line);
+  }
+  const start = events.find((e) => e.type === 'gameStart');
+  const over = events.find((e) => e.type === 'gameOver');
+  assert.ok(start && start.type === 'gameStart' && over && over.type === 'gameOver');
+  assert.equal(start.logTime, '21:05:00.1234567');
+  assert.equal(over.logTime, '21:17:42.0000000');
+  assert.equal(L('x'), 'D 10:00:00.0000000 x', '缺省时间戳不变');
+});
+
+test('L-19 parser: 块栈有深度上限；发现候选快照不再逐条重建候选对象且互不别名', () => {
+  const { parser, events } = newParserHarness();
+  for (const line of [...gameHeader(), ...rankedGameInfo()]) parser.handleLine(line);
+
+  // 损坏日志漏 BLOCK_END：栈不得无界增长（丢最老的帧，栈顶语义不变）
+  for (let i = 0; i < 200; i++) {
+    parser.handleLine(
+      P('BLOCK_START BlockType=POWER Entity=GameEntity EffectCardId= EffectIndex=-1 Target=0'),
+    );
+  }
+  const depth = parser.debugStats().playStack;
+  assert.ok(depth > 0 && depth <= 64, `块栈深度应被钳到上限，实测 ${depth}`);
+  for (let i = 0; i < 200; i++) parser.handleLine(P('BLOCK_END'));
+  assert.equal(parser.debugStats().playStack, 0, '多余的 BLOCK_END 不把栈弹成负数');
+
+  // 发现：每到一条候选就发一次快照（悬浮层需要边流边显示），但快照之间不得共享数组
+  const choices = (i: number) =>
+    L(
+      `GameState.DebugPrintEntityChoices() -   Entities[${i}]=[entityName=C${i} id=${60 + i} zone=SETASIDE zonePos=0 cardId=CS2_0${29 + i} player=1]`,
+    );
+  parser.handleLine(
+    L(
+      'GameState.DebugPrintEntityChoices() - id=7 Player=Me#123 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1',
+    ),
+  );
+  for (let i = 0; i < 3; i++) parser.handleLine(choices(i));
+  const snaps = events.filter((e) => e.type === 'discover');
+  assert.deepEqual(
+    snaps.map((e) => (e.type === 'discover' ? e.cards.length : -1)),
+    [1, 2, 3],
+  );
+  const first = snaps[0];
+  const last = snaps[2];
+  assert.ok(first.type === 'discover' && last.type === 'discover');
+  assert.notEqual(first.cards, last.cards, '每次快照是独立数组');
+  assert.equal(first.cards.length, 1, '先发出的快照不被后续候选改写');
+  assert.equal(last.cards[0].cardId, first.cards[0].cardId);
+});
+
+test('L-11 parser: 行前缀时间一次捕获（RE_LINE 直接给出 logTime）；畸形前缀整行丢弃', () => {
+  const { parser, events } = newParserHarness();
+  parser.handleLine(P('CREATE_GAME', '08:01:02.0304050'));
+  const start = events.find((e) => e.type === 'gameStart');
+  assert.ok(start && start.type === 'gameStart');
+  assert.equal(start.logTime, '08:01:02.0304050', 'logTime 取自行前缀而非缺省夹具时间');
+
+  // W / E / I 级别同样解析，logTime 同样只来自前缀
+  const h = newParserHarness();
+  for (const line of [...gameHeader(), ...rankedGameInfo()]) h.parser.handleLine(line);
+  h.parser.handleLine(
+    'W 08:01:03.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE',
+  );
+  const over = h.events.find((e) => e.type === 'gameOver');
+  assert.ok(over && over.type === 'gameOver', 'W 级别行照常解析');
+  assert.equal(over.logTime, '08:01:03.0000000');
+
+  // 无级别 / 非法级别前缀的行不进任何分支（CREATE_GAME 会开新局，能明确观察到）
+  const n = events.length;
+  parser.handleLine('GameState.DebugPrintPower() - CREATE_GAME');
+  parser.handleLine('X 08:01:04.0000000 GameState.DebugPrintPower() - CREATE_GAME');
+  assert.equal(events.length, n, '畸形前缀整行丢弃');
 });

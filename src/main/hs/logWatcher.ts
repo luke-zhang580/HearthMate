@@ -38,6 +38,44 @@ const MAX_TAIL_READ_BYTES = 4 * 1024 * 1024;
 const MAX_TAIL_LINE_BYTES = 1024 * 1024;
 /** Decks/LoadingScreen/Arena 整读上限；超限只追赶尾部（与 Power.log 64MB 反扫同哲学） */
 export const MAX_WHOLE_CATCHUP_BYTES = 8 * 1024 * 1024;
+/**
+ * 单个日志文件的追赶失败预算：连续失败次数或首次失败起的时长任一超限即降级——
+ * 偏移直接放到当前文件尾进入增量模式，并把故障经 ingestError 透出到状态页。
+ * 瞬时 EIO/EBUSY（杀毒扫描、网络盘抖动）在预算内照常重试。
+ */
+export const CATCHUP_MAX_FAILURES = 5;
+export const CATCHUP_FAIL_BUDGET_MS = 8000;
+
+/**
+ * 追赶期观战控制信号：Begin 标记让 powerLog 在"更老观战状态无法有界确认"的追赶里不记战绩，
+ * End 在追赶收尾无条件配对（L-08）。仍经 power-lines 通道下发（main.ts 的接线只认该事件），
+ * 但集中在 emitSpectateControl 一处，且 catchupFinal 显式为 false（L-16）。
+ */
+export const SPECTATE_CONTROL_BEGIN_LINE = 'D 00:00:00.0000000 ==== Begin Spectating ====';
+export const SPECTATE_CONTROL_END_LINE = 'D 00:00:00.0000000 ==== End Spectator Mode ====';
+
+/**
+ * AppState.hs.logIngestError 的合成：LogWatcher 追赶降级文案 + powerLog 本局解析异常摘要，
+ * 都没有则 undefined（状态页不显示该行）。
+ */
+export function logIngestErrorText(
+  watcherError: string | undefined,
+  parseErrors: { count: number; last: string } | undefined,
+): string | undefined {
+  const parts: string[] = [];
+  if (watcherError) parts.push(watcherError);
+  if (parseErrors) {
+    parts.push(
+      `Power.log: ${parseErrors.count} parse errors this game (${parseErrors.last.slice(0, 120)})`,
+    );
+  }
+  return parts.length ? parts.join('; ') : undefined;
+}
+
+/** 解码出口统一剥 BOM：Power.log 首行否则会被行首锚定的正则丢掉（L-13） */
+export function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
 
 /** 超限整读从尾部窗口开始（行首对齐由调用方 findLineStart） */
 export function wholeCatchupStart(size: number, maxBytes = MAX_WHOLE_CATCHUP_BYTES): number {
@@ -49,7 +87,7 @@ export function wholeCatchupStart(size: number, maxBytes = MAX_WHOLE_CATCHUP_BYT
 /** 与增量 Tail 同口径：丢空行、NUL、超长行 */
 export function splitCatchupLogLines(text: string, maxChars = MAX_CATCHUP_LINE_CHARS): string[] {
   const out: string[] = [];
-  for (const raw of text.split('\n')) {
+  for (const raw of stripBom(text).split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     if (!line || line.length > maxChars || line.includes('\0')) continue;
     out.push(line);
@@ -301,8 +339,12 @@ export function interleaveDecksIntoBatches(
   const push = (kind: MergedLogKind, lines: readonly string[]): void => {
     if (!lines.length) return;
     const last = out[out.length - 1];
-    if (last?.kind === kind) last.lines.push(...lines);
-    else out.push({ kind, lines: [...lines] });
+    if (last?.kind === kind) {
+      // 不用 push(...lines)：参数展开在极端行数下栈溢出（L-24）
+      for (const line of lines) last.lines.push(line);
+    } else {
+      out.push({ kind, lines: [...lines] });
+    }
   };
   const emitDecksThrough = (at: number | null): void => {
     const due: string[] = [];
@@ -320,10 +362,13 @@ export function interleaveDecksIntoBatches(
       pending = [];
     };
     for (const line of batch.lines) {
-      const at = anchoredLogTime(line, anchor);
-      if (deckIndex < decks.length && deckLineDueAt(decks[deckIndex].at, at)) {
-        flushPending();
-        emitDecksThrough(at);
+      // Decks 已发完就不再逐行算时间（正则 + 两个 Date 是 catchup 主线程的大头，L-06）
+      if (deckIndex < decks.length) {
+        const at = anchoredLogTime(line, anchor);
+        if (deckLineDueAt(decks[deckIndex].at, at)) {
+          flushPending();
+          emitDecksThrough(at);
+        }
       }
       pending.push(line);
     }
@@ -415,6 +460,16 @@ export function findLineStart(fd: number, pos: number, minPos = 0): number | nul
   return lineMin === 0 ? 0 : null;
 }
 
+/**
+ * 行是否超过字节上限。阈值是字节常量而 string.length 是 UTF-16 码元数（中文差 3 倍，L-25）：
+ * 码元数 ×3 仍不到上限时免算，否则按真实 UTF-8 字节数判。
+ */
+export function lineExceedsBytes(line: string, maxBytes: number): boolean {
+  if (line.length * 3 <= maxBytes) return false;
+  if (line.length > maxBytes) return true;
+  return Buffer.byteLength(line, 'utf8') > maxBytes;
+}
+
 /** 关闭 fd 不抛错：读取路径的 finally 里关闭失败不得盖掉主路径的结果。 */
 function closeFdQuietly(fd: number | undefined): void {
   if (fd === undefined) return;
@@ -464,9 +519,20 @@ class Tail {
       const buf = Buffer.allocUnsafe(len);
       const read = fs.readSync(fd, buf, 0, len, this.offset);
       if (read <= 0) return [];
+      const fromFileStart = this.offset === 0;
       this.offset += read;
       const chunk = buf.subarray(0, read);
       let data = Buffer.concat([this.remainder, chunk]);
+      // 从文件头起读时剥 UTF-8 BOM（EF BB BF），否则首行被解析器的行首锚定丢掉
+      if (
+        fromFileStart &&
+        data.length >= 3 &&
+        data[0] === 0xef &&
+        data[1] === 0xbb &&
+        data[2] === 0xbf
+      ) {
+        data = data.subarray(3);
+      }
       this.remainder = Buffer.alloc(0);
       if (this.droppingOversizedLine) {
         const firstNl = data.indexOf(0x0a);
@@ -494,7 +560,9 @@ class Tail {
         .toString('utf8')
         .split('\n')
         .map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))
-        .filter((l) => l.length > 0 && l.length <= MAX_TAIL_LINE_BYTES && !l.includes('\0'));
+        .filter(
+          (l) => l.length > 0 && !lineExceedsBytes(l, MAX_TAIL_LINE_BYTES) && !l.includes('\0'),
+        );
     } catch {
       return [];
     } finally {
@@ -510,6 +578,30 @@ class Tail {
   }
 }
 
+/** 单个日志文件的追赶状态（L-02：每文件独立 pending + 失败计数 / 时间预算） */
+interface CatchupSlot {
+  name: string;
+  pending: boolean;
+  failures: number;
+  /** 首次失败的墙钟（nowMs）；0 = 尚未失败 */
+  firstFailureAt: number;
+  lastError: string;
+  /** 超预算后已跳过追赶、只做增量 */
+  degraded: boolean;
+}
+
+function newCatchupSlot(name: string): CatchupSlot {
+  return { name, pending: false, failures: 0, firstFailureAt: 0, lastError: '', degraded: false };
+}
+
+/** 追赶尝试结果：未完成时带错误码 / 文案供失败计数与透出 */
+type CatchupAttempt = { completed: true } | { completed: false; error: string };
+
+function errorLabel(err: unknown): string {
+  const e = err as NodeJS.ErrnoException;
+  return e?.code || (err instanceof Error ? err.message : String(err));
+}
+
 export class LogWatcher extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | null = null;
   private currentDir: string | null = null;
@@ -521,13 +613,45 @@ export class LogWatcher extends EventEmitter {
   private powerStillTicks = 0;
   private lastSeenPowerSize = -1;
   private nowMs: () => number;
-  private powerCatchupPending = false;
-  private decksCatchupPending = false;
-  private loadingCatchupPending = false;
-  private arenaCatchupPending = false;
+  /** 四个日志文件各自独立的追赶状态（任一文件持续失败不再卡死其它文件，L-02） */
+  private catchup = {
+    power: newCatchupSlot('Power.log'),
+    decks: newCatchupSlot('Decks.log'),
+    loading: newCatchupSlot('LoadingScreen.log'),
+    arena: newCatchupSlot('Arena.log'),
+  };
   private pendingDecksLines: string[] = [];
   private pendingDecksAnchor = 0;
   logsDir?: string;
+
+  /**
+   * 摄入健康状态：某文件追赶超预算被跳过时给出文案（主进程 buildState 合并进
+   * AppState.hs.logIngestError）；会话解除 / 新会话开始时清空。
+   */
+  get ingestError(): string | undefined {
+    const parts: string[] = [];
+    for (const slot of Object.values(this.catchup)) {
+      if (slot.degraded) {
+        parts.push(
+          `${slot.name}: ${slot.lastError || 'read failed'} ×${slot.failures}, catchup skipped`,
+        );
+      }
+    }
+    return parts.length ? parts.join('; ') : undefined;
+  }
+
+  private get anyCatchupPending(): boolean {
+    return Object.values(this.catchup).some((slot) => slot.pending);
+  }
+
+  private resetCatchupSlots(): void {
+    this.catchup = {
+      power: newCatchupSlot('Power.log'),
+      decks: newCatchupSlot('Decks.log'),
+      loading: newCatchupSlot('LoadingScreen.log'),
+      arena: newCatchupSlot('Arena.log'),
+    };
+  }
 
   /**
    * @param getHsDir 炉石安装目录（含 Logs）
@@ -588,10 +712,7 @@ export class LogWatcher extends EventEmitter {
     this.dirCache = null;
     this.lastGrowthAt = 0;
     this.resetPowerStall();
-    this.powerCatchupPending = false;
-    this.decksCatchupPending = false;
-    this.loadingCatchupPending = false;
-    this.arenaCatchupPending = false;
+    this.resetCatchupSlots();
     this.pendingDecksLines = [];
     this.pendingDecksAnchor = 0;
     if (hadSession) {
@@ -723,12 +844,8 @@ export class LogWatcher extends EventEmitter {
     // Decks 同样按时间交错进该流，与 catchup 同口径（不能整批 Decks 先于 Power）。
     const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
     if (!powerTail || !decksTail || !loadingTail || !arenaTail) return;
-    if (
-      this.decksCatchupPending ||
-      this.loadingCatchupPending ||
-      this.arenaCatchupPending ||
-      this.powerCatchupPending
-    ) {
+    // 追赶未全部收口（完成或超预算降级）前不做增量读：每个文件都有失败预算，等待有界
+    if (this.anyCatchupPending) {
       this.retryInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
       return;
     }
@@ -778,46 +895,96 @@ export class LogWatcher extends EventEmitter {
     const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
     this.emit('session', dir);
 
-    this.decksCatchupPending = true;
-    this.loadingCatchupPending = true;
-    this.arenaCatchupPending = true;
-    this.powerCatchupPending = true;
+    this.resetCatchupSlots();
+    for (const slot of Object.values(this.catchup)) slot.pending = true;
     this.pendingDecksLines = [];
     this.pendingDecksAnchor = 0;
     this.retryInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
     this.emit('status');
   }
 
-  /** 初始化追赶按 Decks→Loading→Arena→Power 有序重试；任一 EIO 都不得降级成实时重放。 */
+  /**
+   * 初始化追赶：每个文件独立重试、独立失败预算（L-02）。
+   * 顺序约束只保留必要的：Power 等 Decks（交错需要存量 Decks 行）与 Loading（离场事件须先于
+   * 对局回放）收口后再追；Arena 与三者无关，独立进行。瞬时 EIO 在预算内照常重试，不降级成实时重放；
+   * 超预算才 seekTo(size) 进增量并经 ingestError 透出。
+   */
   private retryInitialCatchup(
     powerTail: Tail,
     decksTail: Tail,
     loadingTail: Tail,
     arenaTail: Tail,
   ): void {
-    if (this.decksCatchupPending) {
+    const { power, decks, loading, arena } = this.catchup;
+    if (decks.pending) {
       const result = this.readCatchupWholeFile(decksTail);
-      if (!result.completed) return;
-      this.decksCatchupPending = false;
-      this.pendingDecksLines = result.lines;
-      this.pendingDecksAnchor = decksTail.anchorMs;
-    }
-    if (this.loadingCatchupPending) {
-      if (!this.catchupWholeFile(loadingTail, 'loading-lines')) return;
-      this.loadingCatchupPending = false;
-    }
-    if (this.arenaCatchupPending) {
-      if (!this.catchupWholeFile(arenaTail, 'arena-lines')) return;
-      this.arenaCatchupPending = false;
-    }
-    if (this.powerCatchupPending) {
-      if (!this.catchupPowerLog(powerTail, this.pendingDecksLines, this.pendingDecksAnchor)) {
-        return;
+      if (result.completed) {
+        decks.pending = false;
+        this.pendingDecksLines = result.lines;
+        this.pendingDecksAnchor = decksTail.anchorMs;
+      } else if (this.noteCatchupFailure(decks, result.error, decksTail)) {
+        this.pendingDecksLines = [];
+        this.pendingDecksAnchor = decksTail.anchorMs;
       }
-      this.powerCatchupPending = false;
-      this.pendingDecksLines = [];
-      this.pendingDecksAnchor = 0;
     }
+    if (loading.pending) {
+      const result = this.catchupWholeFile(loadingTail, 'loading-lines');
+      if (result.completed) loading.pending = false;
+      else this.noteCatchupFailure(loading, result.error, loadingTail);
+    }
+    if (arena.pending) {
+      const result = this.catchupWholeFile(arenaTail, 'arena-lines');
+      if (result.completed) arena.pending = false;
+      else this.noteCatchupFailure(arena, result.error, arenaTail);
+    }
+    if (power.pending && !decks.pending && !loading.pending) {
+      const result = this.catchupPowerLog(
+        powerTail,
+        this.pendingDecksLines,
+        this.pendingDecksAnchor,
+      );
+      if (result.completed) {
+        power.pending = false;
+        this.pendingDecksLines = [];
+        this.pendingDecksAnchor = 0;
+      } else if (this.noteCatchupFailure(power, result.error, powerTail)) {
+        // 存量 Decks 仍整批下发（卡组绑定不依赖 Power 回放）；Power 的追赶阶段就此结束
+        if (this.pendingDecksLines.length)
+          this.emit('decks-lines', [...this.pendingDecksLines], true);
+        this.pendingDecksLines = [];
+        this.pendingDecksAnchor = 0;
+        this.emit('power-catchup-end');
+      }
+    }
+  }
+
+  /**
+   * 记一次追赶失败；超过次数或时间预算即降级：偏移放到当前文件尾（读不到大小则 0），
+   * 标记 degraded 并发 status 让状态页立即显示。返回是否已降级（调用方据此收口）。
+   */
+  private noteCatchupFailure(slot: CatchupSlot, error: string, tail: Tail): boolean {
+    const now = this.nowMs();
+    slot.failures++;
+    slot.lastError = error;
+    if (!slot.firstFailureAt) slot.firstFailureAt = now;
+    const overBudget =
+      slot.failures >= CATCHUP_MAX_FAILURES || now - slot.firstFailureAt >= CATCHUP_FAIL_BUDGET_MS;
+    if (!overBudget) return false;
+    let size: number;
+    try {
+      size = fs.statSync(tail.file).size;
+    } catch {
+      // 连 stat 都失败：偏移放到 0，后续增量读会按"文件变短"重新从头追
+      size = 0;
+    }
+    tail.seekTo(size);
+    slot.pending = false;
+    slot.degraded = true;
+    console.warn(
+      `[logWatcher] ${slot.name} catchup failed ${slot.failures}× (${error}); skipped to offset ${size}, incremental only`,
+    );
+    this.emit('status');
+    return true;
   }
 
   /**
@@ -840,6 +1007,7 @@ export class LogWatcher extends EventEmitter {
     let droppingOversizedLine = false;
     let pos = start;
     let lineBoundary = start;
+    let firstChunk = true;
     let deckIndex = 0;
     const deckTimes = unfoldedAnchoredLogTimes(decksLines, decksAnchor);
     const decks = decksLines.map((line, index) => ({
@@ -863,7 +1031,10 @@ export class LogWatcher extends EventEmitter {
       const lastNlByte = chunk.lastIndexOf(0x0a);
       if (lastNlByte >= 0) lineBoundary = pos + lastNlByte + 1;
 
-      const text = decoder.write(chunk);
+      // 从文件头起读的首块可能带 BOM；只可能出现在文件开头
+      const text =
+        firstChunk && start === 0 ? stripBom(decoder.write(chunk)) : decoder.write(chunk);
+      firstChunk = false;
       const lines: string[] = [];
       let cursor = 0;
       while (cursor < text.length) {
@@ -900,11 +1071,14 @@ export class LogWatcher extends EventEmitter {
           pendingPower = [];
         };
         for (const line of lines) {
-          const at = anchoredLogTime(line, powerAnchor);
+          // Decks 已发完就不再逐行算时间：30 万行 catchup 里这一步占解析器耗时的 30–44%（L-06）
           const nextDeck = decks[deckIndex];
-          if (nextDeck && deckLineDueAt(nextDeck.at, at)) {
-            flushPower();
-            emitDecksThrough(at);
+          if (nextDeck) {
+            const at = anchoredLogTime(line, powerAnchor);
+            if (deckLineDueAt(nextDeck.at, at)) {
+              flushPower();
+              emitDecksThrough(at);
+            }
           }
           pendingPower.push(line);
         }
@@ -923,7 +1097,9 @@ export class LogWatcher extends EventEmitter {
     return lineBoundary;
   }
 
-  private readCatchupWholeFile(tail: Tail): { completed: boolean; lines: string[] } {
+  private readCatchupWholeFile(
+    tail: Tail,
+  ): { completed: true; lines: string[] } | { completed: false; error: string } {
     let fd: number | undefined;
     try {
       fd = fs.openSync(tail.file, 'r');
@@ -949,18 +1125,19 @@ export class LogWatcher extends EventEmitter {
         tail.seekTo(0);
         return { completed: true, lines: [] };
       }
-      return { completed: false, lines: [] };
+      // EACCES / EBUSY / EIO 等：交给调用方计数，预算内重试、超限降级
+      return { completed: false, error: errorLabel(err) };
     } finally {
       closeFdQuietly(fd);
     }
   }
 
   /** 小日志（Decks/LoadingScreen/Arena）：有上限的整读，偏移设到行边界 */
-  private catchupWholeFile(tail: Tail, event: string): boolean {
+  private catchupWholeFile(tail: Tail, event: string): CatchupAttempt {
     const result = this.readCatchupWholeFile(tail);
-    if (!result.completed) return false;
-    if (result.lines.length) this.emit(event, result.lines, true);
-    return true;
+    if (!result.completed) return result;
+    if (result.lines.length) this.emit(event, result.lines, true, false);
+    return { completed: true };
   }
 
   /** Power.log：反向定位当前局锚点，再从行首固定分块流式追赶 */
@@ -968,28 +1145,28 @@ export class LogWatcher extends EventEmitter {
     tail: Tail,
     decksLines: readonly string[] = [],
     decksAnchor = 0,
-  ): boolean {
+  ): CatchupAttempt {
     let fd: number | undefined;
     let untrustedCatchupGuard = false;
     let completed = false;
     // 没有可流式追赶的 Power 内容：偏移直接放到 offset，Decks 存量照常整批下发。
-    const finishSkip = (offset: number): true => {
+    const finishSkip = (offset: number): CatchupAttempt => {
       tail.seekTo(offset);
       if (decksLines.length) this.emit('decks-lines', [...decksLines], true);
       completed = true;
-      return true;
+      return { completed: true };
     };
     const finishStream = (
       openFd: number,
       lineStart: number,
       size: number,
       powerAnchor: number,
-    ): true => {
+    ): CatchupAttempt => {
       tail.seekTo(
         this.streamCatchupPower(openFd, lineStart, size, decksLines, decksAnchor, powerAnchor),
       );
       completed = true;
-      return true;
+      return { completed: true };
     };
     try {
       fd = fs.openSync(tail.file, 'r');
@@ -1021,12 +1198,27 @@ export class LogWatcher extends EventEmitter {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
         return finishSkip(0);
       }
-      return false;
+      return { completed: false, error: errorLabel(err) };
     } finally {
-      if (completed && untrustedCatchupGuard) this.endUntrustedCatchup();
+      // Begin/End 是作用域：流式回放中途抛错也必须配对，否则 spectating 会话级悬挂，
+      // 之后所有对局静默不记战绩（L-08）。重试时会重新 Begin。
+      if (untrustedCatchupGuard) this.emitSpectateControl(false);
       closeFdQuietly(fd);
       if (completed) this.emit('power-catchup-end');
     }
+  }
+
+  /**
+   * 追赶期观战控制信号的唯一出口（L-16）：仍走 power-lines 通道，但 catchupFinal 显式 false，
+   * 不再依赖 3 参 emit 的默认值提前触发 finishPowerCatchup()。
+   */
+  private emitSpectateControl(begin: boolean): void {
+    this.emit(
+      'power-lines',
+      [begin ? SPECTATE_CONTROL_BEGIN_LINE : SPECTATE_CONTROL_END_LINE],
+      true,
+      false,
+    );
   }
 
   /**
@@ -1046,7 +1238,7 @@ export class LogWatcher extends EventEmitter {
     if (!latest) {
       if (minPos > 0) {
         // 更老观战状态无法在主线程有界确认：只禁用本次 catchup 记战绩，随后恢复实时解析。
-        this.emit('power-lines', ['D 00:00:00.0000000 ==== Begin Spectating ===='], true);
+        this.emitSpectateControl(true);
         return true;
       }
       return false;
@@ -1054,17 +1246,14 @@ export class LogWatcher extends EventEmitter {
     if (latest.marker === SPECTATE_END_MARK) return false;
     const lineStart = findLineStart(fd, latest.pos, minPos);
     if (lineStart == null) {
-      this.emit('power-lines', ['D 00:00:00.0000000 ==== Begin Spectating ===='], true);
+      this.emitSpectateControl(true);
       return true;
     }
     const chunk = readRange(fd, lineStart, Math.min(beforePos, lineStart + 512));
     const nl = chunk.indexOf(0x0a);
     const line = (nl >= 0 ? chunk.subarray(0, nl) : chunk).toString('utf8').replace(/\r$/, '');
-    if (line) this.emit('power-lines', [line], true);
+    // 真实观战标记行：追赶的开头而非结尾，catchupFinal 必须显式 false
+    if (line) this.emit('power-lines', [line], true, false);
     return false;
-  }
-
-  private endUntrustedCatchup(): void {
-    this.emit('power-lines', ['D 00:00:00.0000000 ==== End Spectator Mode ===='], true);
   }
 }

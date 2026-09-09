@@ -45,3 +45,12 @@ test('reset 标记 queued stale，保留 lastQueued.seq，清 lastEdited', () =>
   assert.equal(p.bindableQueued?.name, '新排队');
   assert.ok((p.bindableQueued?.seq ?? 0) > seq);
 });
+
+test('L-13 带 BOM 的首行仍能识别触发行', () => {
+  const p = new DecksLogParser();
+  p.handleLine('\uFEFF' + D('Finding Game With Deck:'));
+  p.handleLine(D('### 排队'));
+  p.handleLine(D('# Deck ID: 8'));
+  p.handleLine(D(CODE));
+  assert.equal(p.bindableQueued?.name, '排队');
+});

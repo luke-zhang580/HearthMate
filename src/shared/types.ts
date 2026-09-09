@@ -898,6 +898,8 @@ export interface HsVM {
   processDetectionError?: boolean;
   logConfigChanged?: boolean;
   logConfigError?: string;
+  /** 日志摄入故障（某日志追赶超预算被跳过 / 本局解析异常超阈值）；正常时缺省。i18n: status.logIngestError */
+  logIngestError?: string;
   /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
   updateAvailable?: string;
   /** 最近一次更新检查失败原因（超时/网络/解析）；成功后清掉，不弹窗打扰用户 */

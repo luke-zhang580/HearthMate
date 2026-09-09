@@ -9,9 +9,11 @@
  */
 import type { Tracker } from '../../tracker';
 
-export const L = (s: string) => `D 10:00:00.0000000 ${s}`;
-export const P = (s: string) => L(`GameState.DebugPrintPower() - ${s}`);
-export const G = (s: string) => L(`GameState.DebugPrintGame() - ${s}`);
+/** 夹具缺省时间戳；需要思考时长 / 对局时长 / sourceKey 覆盖的用例传第二参 `HH:MM:SS.fffffff` */
+export const FIXTURE_TIME = '10:00:00.0000000';
+export const L = (s: string, time: string = FIXTURE_TIME) => `D ${time} ${s}`;
+export const P = (s: string, time?: string) => L(`GameState.DebugPrintPower() - ${s}`, time);
+export const G = (s: string, time?: string) => L(`GameState.DebugPrintGame() - ${s}`, time);
 
 /**
  * FULL_ENTITY 四行块。extraTags 兼容两种历史写法：

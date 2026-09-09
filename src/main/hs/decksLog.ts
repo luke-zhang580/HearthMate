@@ -62,6 +62,8 @@ export class DecksLogParser {
   }
 
   handleLine(raw: string): void {
+    // BOM 容错（解码出口已统一剥除，这里兜底；行首锚定的子正则否则失配）
+    if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
     const lm = RE_LOG_LINE.exec(raw);
     const t = (lm ? lm[1] : raw).trim();
     if (!t) return;

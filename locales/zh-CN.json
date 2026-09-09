@@ -387,6 +387,8 @@
   "status.hotkeyRegisterFailed": "热键 {accel} 注册失败（可能被其它程序占用），请在设置中更换",
   "status.autoLaunch": "开机自启",
   "status.autoLaunchFailed": "开机自启设置写入失败（系统拒绝），可重试或改用手动方式",
+  "status.logIngest": "日志摄入",
+  "status.logIngestError": "异常：{err}",
   "overlay.myDeck": "我的卡组",
   "overlay.opponent": "对手",
   "overlay.yourOpponent": "你的对手",

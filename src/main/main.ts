@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { arenaModeFromGameType } from './arenaStore';
 import { matchesShareDeckList } from './deckstring';
-import { LogWatcher } from './hs/logWatcher';
+import { LogWatcher, logIngestErrorText } from './hs/logWatcher';
 import { metaStatsOrNull, metaStatsSampleFlag } from './metaStats';
 import {
   CONSTRUCTED_FORMAT,
@@ -439,6 +439,10 @@ function buildState(): AppStateWire {
       processDetectionError: appCtx.hsProcessDetectionError,
       logConfigChanged: appCtx.logConfigChanged,
       logConfigError: appCtx.logConfigError,
+      logIngestError: logIngestErrorText(
+        appCtx.watcher?.ingestError,
+        appCtx.tracker?.power.parseErrorReport(),
+      ),
       updateAvailable: appCtx.updateAvailable,
       updateCheckError: appCtx.updateCheckError,
       hotkeyRegisterError: appCtx.hotkeyRegisterError,
