@@ -585,7 +585,6 @@ test('卡库就绪前的 dbf 负缓存必须随 refreshNames 失效（防整局�
   tracker.importDeck(makeCode([101]));
   const internals = tracker as unknown as {
     entries: Map<number, { remaining: number }>;
-    dbfByCardId: Map<string, number | null>;
     dbfOf: (id: string) => number | null;
   };
   // 起始暗牌必须声明在 CREATE_GAME 枚举内（setupPhase），与真实日志一致；
@@ -603,7 +602,7 @@ test('卡库就绪前的 dbf 负缓存必须随 refreshNames 失效（防整局�
 
   // 卡库未就绪时的查找会把 null 写进记忆化表
   assert.equal(internals.dbfOf('A1'), null);
-  assert.equal(internals.dbfByCardId.get('A1'), null);
+  assert.equal(tracker.deck.debugLookupGet('A1'), null);
 
   // 卡库就绪：refreshNames 必须清掉负缓存
   db.loadFromArray([
@@ -618,7 +617,7 @@ test('卡库就绪前的 dbf 负缓存必须随 refreshNames 失效（防整局�
     },
   ]);
   tracker.refreshNames();
-  assert.equal(internals.dbfByCardId.has('A1'), false, '负缓存必须被清除');
+  assert.equal(tracker.deck.debugLookupGet('A1'), undefined, '负缓存必须被清除');
 
   // 清缓存后同一张牌离库才能命中条目扣减
   tracker.feedPower(

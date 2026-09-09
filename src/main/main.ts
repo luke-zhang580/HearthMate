@@ -317,6 +317,10 @@ function withDeckRecord(deck: DeckVM | null): DeckVM | null {
 
 function buildState(): AppState {
   const deck = withDeckRecord(appCtx.tracker.deckVM());
+  // 每帧只取一次（T-19 / T-06）：gameVM 三处复用，effects / board 传给 gameChangersVM 不重算
+  const game = appCtx.tracker.gameVM();
+  const effects = appCtx.tracker.effectsVM();
+  const board = appCtx.tracker.boardVM();
   let bg = appCtx.tracker.bgVM();
   // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
   if (instancePresent(bg)) {
@@ -403,6 +407,7 @@ function buildState(): AppState {
       updateCheckError: appCtx.updateCheckError,
       hotkeyRegisterError: appCtx.hotkeyRegisterError,
       autoLaunchError: appCtx.autoLaunchError,
+      pendingMatchWrites: appCtx.tracker.pendingMatchWritesVM(),
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
       obsConnected: whenEnabled(
         appCtx.settings.all.obsEnabled,
@@ -453,13 +458,13 @@ function buildState(): AppState {
     },
     deck,
     opp: buildOppState(),
-    game: appCtx.tracker.gameVM(),
+    game,
     secrets: appCtx.tracker.secretVM(),
     grave: appCtx.tracker.graveVM(),
-    board: appCtx.tracker.boardVM(),
+    board,
     counters: appCtx.tracker.countersVM(),
-    effects: appCtx.tracker.effectsVM(),
-    gameChangers: appCtx.tracker.gameChangersVM(),
+    effects,
+    gameChangers: appCtx.tracker.gameChangersVM({ effects, board }),
     discover: (() => {
       const d = appCtx.tracker.discoverVM();
       if (!d) return null;
@@ -470,7 +475,7 @@ function buildState(): AppState {
     bgPool: appCtx.tracker.bgPoolVM(),
     metaStats: (() => {
       const base = metaStatsOrNull(appCtx.metaStats.isEmpty(), appCtx.metaStats.toMap());
-      const gt = appCtx.tracker.gameVM().gameType;
+      const gt = game.gameType;
       const mode = arenaModeFromGameType(gt);
       if (!mode) return base;
       return mergeArenaMetaInto(
@@ -478,7 +483,7 @@ function buildState(): AppState {
         arenaStatsAsMeta(
           pickArenaStatBundle({
             runMode: mode,
-            heroClass: appCtx.tracker.gameVM().myClass,
+            heroClass: game.myClass,
             maps: arenaStatMaps(),
           }).map,
         ),

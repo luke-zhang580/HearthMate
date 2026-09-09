@@ -1,5 +1,6 @@
 import type { CounterModes } from './counters.js';
 import type { ArenaStatContext } from './arena.js';
+import type { TrackedMechanic } from './cardMarkers.js';
 
 export interface CardVM {
   cardId: string;
@@ -128,8 +129,8 @@ export interface OppHandCardVM {
   possibleCards?: PossibleCardVM[];
   /** 噩梦礼品（DARK_GIFTS）池或本身是礼品 */
   gift?: boolean;
-  /** 已揭示手牌的机制标记（嘲讽/亡语等） */
-  markers?: string[];
+  /** 已揭示手牌的机制标记（嘲讽/亡语等）；文案键见 shared/cardMarkers MARKER_I18N */
+  markers?: TrackedMechanic[];
   /** ATTACHED 附魔（对手手牌上的 buff） */
   buffs?: { cardId: string; name: string }[];
   /** Firestone 具名生成池（CONCOCTIONS / 动物伙伴等） */
@@ -148,7 +149,7 @@ export interface OppSummonedVM {
   /** 创建者可能生成的牌（不只标「衍生物」） */
   possibleCards?: PossibleCardVM[];
   gift?: boolean;
-  markers?: string[];
+  markers?: TrackedMechanic[];
 }
 
 export interface OppVM {
@@ -814,6 +815,11 @@ export interface GameVM {
    * 回放后的对局视图可能不完整，渲染层应显示警示。
    */
   pendingOverflow?: boolean;
+  /**
+   * 本局 localPlayer 至今未解析（L-23）：事件仍在环形缓冲里等待，面板为空不是没牌。
+   * 弱启发（仅我方手牌带身份）解析成功后清除；启发与解析器结论冲突时保留并告警。
+   */
+  localUnresolved?: boolean;
   /** 日志无法完整跟踪的模式；有值时 UI 只提示、不造假面板 */
   unsupportedMode?: 'mercenaries';
   /** 构筑英雄剩余生命（HEALTH−DAMAGE）；战棋或缺标签缺省 */
@@ -891,6 +897,12 @@ export interface HsVM {
   hotkeyRegisterError?: string;
   /** 开机自启设置写入失败信息；成功后缺省。i18n: status.autoLaunchFailed */
   autoLaunchError?: string;
+  /**
+   * 战绩落库受控重试队列（T-02/T-04）：retrying=仍在重试（含上次退出 spill 到
+   * pending-matches.json 后本次启动重投的）；failed=已判永久失败、不再重试；
+   * spillError=spill 文件读/写失败原因。队列为空且无错误时缺省。i18n: status.pendingMatches
+   */
+  pendingMatchWrites?: { retrying: number; failed: number; spillError?: string };
   /** OBS WebSocket 是否已连接（Identified） */
   obsConnected?: boolean;
   /**

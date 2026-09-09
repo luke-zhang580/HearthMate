@@ -5,51 +5,17 @@
 import { POSSIBLE_POOL_MAX } from './firestonePack';
 import { compareCardName } from './collate';
 
-export const TRACKED_MECHANICS = [
-  'TAUNT',
-  'DEATHRATTLE',
-  'DIVINE_SHIELD',
-  'POISONOUS',
-  'LIFESTEAL',
-  'RUSH',
-  'CHARGE',
-  'STEALTH',
-  'SECRET',
-  'REBORN',
-  'WINDFURY',
-  'DISCOVER',
-  'OVERLOAD',
-  'COMBO',
-  'OUTCAST',
-  'FORGE',
-  'TRADEABLE',
-  'TITAN',
-] as const;
+import {
+  TRACKED_MECHANICS,
+  type TrackedMechanic,
+  MARKER_I18N,
+  isTrackedMechanic,
+  showPossibleCount,
+} from '../shared/cardMarkers.js';
 
-export type TrackedMechanic = (typeof TRACKED_MECHANICS)[number];
-
-const TRACKED_SET: ReadonlySet<string> = new Set(TRACKED_MECHANICS);
-
-export const MARKER_I18N: Record<TrackedMechanic, string> = {
-  TAUNT: 'marker.TAUNT',
-  DEATHRATTLE: 'marker.DEATHRATTLE',
-  DIVINE_SHIELD: 'marker.DIVINE_SHIELD',
-  POISONOUS: 'marker.POISONOUS',
-  LIFESTEAL: 'marker.LIFESTEAL',
-  RUSH: 'marker.RUSH',
-  CHARGE: 'marker.CHARGE',
-  STEALTH: 'marker.STEALTH',
-  SECRET: 'marker.SECRET',
-  REBORN: 'marker.REBORN',
-  WINDFURY: 'marker.WINDFURY',
-  DISCOVER: 'marker.DISCOVER',
-  OVERLOAD: 'marker.OVERLOAD',
-  COMBO: 'marker.COMBO',
-  OUTCAST: 'marker.OUTCAST',
-  FORGE: 'marker.FORGE',
-  TRADEABLE: 'marker.TRADEABLE',
-  TITAN: 'marker.TITAN',
-};
+// 单源在 src/shared/cardMarkers.ts（渲染层可直接 import）；这里再导出保持既有引用路径。
+export { TRACKED_MECHANICS, MARKER_I18N, isTrackedMechanic, showPossibleCount };
+export type { TrackedMechanic };
 
 export interface PossibleCardLite {
   cardId: string;
@@ -88,15 +54,6 @@ export function mechanicMarkersFromPool(
     if (out.length >= max) break;
   }
   return out;
-}
-
-/** 身份已知时行上不写「可能 N」，悬停仍可用 possibleJson。 */
-export function showPossibleCount(knownCardId: string | undefined, poolLen: number): boolean {
-  return !knownCardId && poolLen > 0;
-}
-
-export function isTrackedMechanic(id: string): id is TrackedMechanic {
-  return TRACKED_SET.has(id);
 }
 
 const SKIP_TYPES = new Set(['ENCHANTMENT', 'HERO', 'HERO_POWER', 'GAME', 'PLAYER']);

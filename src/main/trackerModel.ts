@@ -12,6 +12,87 @@ export interface DeckEntry {
 
 export type GraveKind = 'died' | 'discarded' | 'milled';
 
+/**
+ * 我方卡组条目与 cardId→dbf 记忆化表的单写端（T-08）。
+ * 不变量：条目成员变化（add / clear）必然清 byCardId；卡库变化（refreshNames）只清缓存。
+ * 读端拿 `entries` 只读遍历、改 `remaining` / `premium` 不违反不变量（成员未变）。
+ * 其它模块不得直接 `entries.set / clear`——散落的清点正是 T-08 的病灶。
+ */
+export class DeckIndex {
+  private readonly map = new Map<number, DeckEntry>();
+  /** cardId → 当前卡组 dbf（null = 负缓存）；成员变化时清空 */
+  private readonly byCardId = new Map<string, number | null>();
+
+  /** 只读视图（形状仍是 Map，供既有宿主接口遍历） */
+  get entries(): Map<number, DeckEntry> {
+    return this.map;
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  get(dbf: number): DeckEntry | undefined {
+    return this.map.get(dbf);
+  }
+
+  has(dbf: number): boolean {
+    return this.map.has(dbf);
+  }
+
+  values(): IterableIterator<DeckEntry> {
+    return this.map.values();
+  }
+
+  /** 追加 count 张（同 dbf 合并） */
+  add(dbf: number, count: number): void {
+    const cur = this.map.get(dbf);
+    if (cur) {
+      cur.initial += count;
+      cur.remaining += count;
+    } else {
+      this.map.set(dbf, { dbfId: dbf, initial: count, remaining: count });
+    }
+    this.byCardId.clear();
+  }
+
+  clear(): void {
+    this.map.clear();
+    this.byCardId.clear();
+  }
+
+  /** 卡库异步加载 / 换语言：别名可见性变了，负缓存必须作废 */
+  invalidateLookup(): void {
+    this.byCardId.clear();
+  }
+
+  /** 记忆化的 cardId → dbf；lookup 只在缓存缺失时执行 */
+  dbfOf(cardId: string, lookup: (cardId: string) => number | null): number | null {
+    if (!cardId) return null;
+    const cached = this.byCardId.get(cardId);
+    if (cached !== undefined) return cached;
+    const found = lookup(cardId);
+    this.byCardId.set(cardId, found);
+    return found;
+  }
+
+  /** cardId 对应的卡组条目；不在卡组返回 undefined（读端用它替代 `get(dbf)!`） */
+  entryOf(cardId: string, lookup: (cardId: string) => number | null): DeckEntry | undefined {
+    const dbf = this.dbfOf(cardId, lookup);
+    return dbf == null ? undefined : this.map.get(dbf);
+  }
+
+  /** 测试用：缓存条目数 */
+  debugLookupSize(): number {
+    return this.byCardId.size;
+  }
+
+  /** 测试用：缓存里的值（undefined = 未缓存，null = 负缓存） */
+  debugLookupGet(cardId: string): number | null | undefined {
+    return this.byCardId.get(cardId);
+  }
+}
+
 export const NON_BOARD_OCCUPANCY_TYPES = new Set([
   'WEAPON',
   'HERO',
@@ -42,6 +123,43 @@ export interface EffectEntry {
   damage?: number;
   atk?: number;
   cooldown?: number;
+}
+
+/**
+ * 对局中（重新）导入卡组后按本局历史近似重算 remaining——我方 / 对手共用一份口径（T-05）：
+ * - 观察到实体级 DECK 事件（debited 非空）：按离库实体的原始身份逐张扣，生成牌（generated）跳过；
+ * - 否则兼容旧 / 不完整追赶日志：已打出 + 被磨（milled）+ 被弃（discarded；此前从牌库抽出，
+ *   须一并扣，获得牌同名弃置带来的轻微高估可接受）+ 仍在手且来自本人牌库的已知牌。
+ * died 不单独扣：随从打出后阵亡已由 played 覆盖，再扣即双扣。
+ * 隐藏离库挂账（pendingDeckExit）身份未知，等 reveal 到达时走正常扣减。
+ * 返回走的是哪条路径，便于测试与排查。
+ */
+export function replayDeckHistory(
+  h: {
+    debited: ReadonlySet<number>;
+    generated: ReadonlySet<number>;
+    origins: ReadonlyMap<number, string>;
+    played: ReadonlyMap<string, number>;
+    grave: Iterable<GraveEntry>;
+    /** 仍在手且来自本人牌库的已知牌 id（每张一项） */
+    handFromDeck: Iterable<string>;
+  },
+  dec: (cardId: string, n: number) => void,
+): 'entity' | 'fallback' {
+  if (h.debited.size > 0) {
+    for (const eid of h.debited) {
+      if (h.generated.has(eid)) continue;
+      const cardId = h.origins.get(eid);
+      if (cardId) dec(cardId, 1);
+    }
+    return 'entity';
+  }
+  for (const [cardId, n] of h.played) dec(cardId, n);
+  for (const g of h.grave) {
+    if (g.kind === 'milled' || g.kind === 'discarded') dec(g.cardId, g.count);
+  }
+  for (const cardId of h.handFromDeck) dec(cardId, 1);
+  return 'fallback';
 }
 
 /** 日志不可完整跟踪的模式：只提示，不造假面板 */

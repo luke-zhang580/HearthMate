@@ -41,6 +41,8 @@ export interface ConstructedSession {
   oppSummoned: Map<string, { count: number; creatorCardId?: string }>;
   entityPos: Map<number, number>;
   oppEntries: Map<number, DeckEntry>;
+  /** cardId → 对手导入卡组 dbf（null = 负缓存）；随会话重置，oppEntries 变更时须清空（T-08） */
+  oppDbfByCardId: Map<string, number | null>;
   oppDeckImported: boolean;
   oppDeckModelTainted: boolean;
   oppHand: Map<number, OppHandRec>;
@@ -52,6 +54,17 @@ export interface ConstructedSession {
   reconnectHeldReplay: Set<number>;
   /** 合成重连时对手手牌来源快照；入手重放命中则原样恢复，防止 CREATED→HAND 误判 created。 */
   reconnectOppHandReplay: Map<number, OppHandRec>;
+  /**
+   * 合成重连时我方手牌「获得」快照（T-01）：快照期 to:'HAND' 视为身份未知，
+   * 命中则原样恢复，未命中不标 gained；重放结束（首个真实块）后不再消费。
+   */
+  reconnectMyHandGainedReplay: Map<number, { cardId: string; foreign: boolean }>;
+  /** 本局 localPlayer 由 tracker 弱启发（仅我方手牌带身份）解析，而非解析器玩家名（L-23） */
+  localHeuristic: boolean;
+  /** 弱启发结论与解析器随后给出的 localPlayer 不一致（L-23）：本局视图不可信，只告警 */
+  localHeuristicConflict: boolean;
+  /** 最近几次发现会话（choiceId → 会话），供迟到的 EntitiesChosen 归因（T-14） */
+  recentDiscovers: Map<number, DiscoverSession>;
   fizzleSnapshot: string[] | null;
   lastBattlecryCardId: string | null;
   pendingDeckExit: Map<number, { mine: boolean }>;
@@ -271,6 +284,7 @@ export function emptyConstructedSession(): ConstructedSession {
     oppSummoned: new Map(),
     entityPos: new Map(),
     oppEntries: new Map(),
+    oppDbfByCardId: new Map(),
     oppDeckImported: false,
     oppDeckModelTainted: false,
     oppHand: new Map(),
@@ -281,6 +295,10 @@ export function emptyConstructedSession(): ConstructedSession {
     heldSpellCasts: new Map(),
     reconnectHeldReplay: new Set(),
     reconnectOppHandReplay: new Map(),
+    reconnectMyHandGainedReplay: new Map(),
+    localHeuristic: false,
+    localHeuristicConflict: false,
+    recentDiscovers: new Map(),
     fizzleSnapshot: null,
     lastBattlecryCardId: null,
     pendingDeckExit: new Map(),
