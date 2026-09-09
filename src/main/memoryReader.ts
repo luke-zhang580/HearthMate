@@ -14,6 +14,7 @@ import {
   parseArenaPackagePopup,
 } from './arenaPickScore';
 import { parseMemRaceInts } from '../shared/bgTribes.js';
+import type { RankDetail, RankMedal } from '../shared/types.js';
 import { powershellExePath, windowsSystem32Path } from './hsPath';
 
 export interface MemReaderState {
@@ -44,10 +45,7 @@ export interface MemReaderState {
   bgShop?: string[];
   /** 内存读到的本局可用部落（已映射种族名） */
   bgRaces?: string[];
-  rankDetail?: {
-    standard?: { league?: number; stars?: number; legend?: number };
-    wild?: { league?: number; stars?: number; legend?: number };
-  };
+  rankDetail?: RankDetail;
   /** 侧车不可用 / 编译失败 / 放弃重启时供状态页展示 */
   error?: string;
   /** 握手上报：侧车自身版本；老侧车（无握手行）缺省 */
@@ -70,6 +68,9 @@ export function memoryReaderStateOrDetached(
   return current ?? { attached: false };
 }
 
+/** 侧车 JSON 行里的段位原始形状：与共享 RankMedal 同键，但允许 null（medalFromRaw 归一） */
+type RankMedalRaw = { [K in keyof RankMedal]?: RankMedal[K] | null };
+
 export interface SidecarLine {
   ok?: boolean;
   err?: string;
@@ -90,8 +91,8 @@ export interface SidecarLine {
   assemblyCSharp?: boolean;
   scene?: number;
   rank?: {
-    standard?: { league?: number | null; stars?: number | null; legend?: number | null };
-    wild?: { league?: number | null; stars?: number | null; legend?: number | null };
+    standard?: RankMedalRaw;
+    wild?: RankMedalRaw;
   };
   bgRating?: number;
   arenaChoices?: unknown;
@@ -257,13 +258,9 @@ export function arenaDeckFingerprint(
   return slots.map((s) => `${s.cardId}x${s.count}`).join('|');
 }
 
-function medalFromRaw(m?: {
-  league?: number | null;
-  stars?: number | null;
-  legend?: number | null;
-}): { league?: number; stars?: number; legend?: number } | undefined {
+function medalFromRaw(m?: RankMedalRaw): RankMedal | undefined {
   if (!m) return undefined;
-  const out: { league?: number; stars?: number; legend?: number } = {};
+  const out: RankMedal = {};
   if (typeof m.league === 'number' && Number.isFinite(m.league)) out.league = Math.floor(m.league);
   if (typeof m.stars === 'number' && Number.isFinite(m.stars)) out.stars = Math.floor(m.stars);
   if (typeof m.legend === 'number' && Number.isFinite(m.legend) && m.legend > 0) {
@@ -285,7 +282,7 @@ export function rankDetailFromLine(
 export function rankForFormat(
   detail: MemReaderState['rankDetail'] | undefined,
   formatType: string | undefined,
-): { league?: number; stars?: number; legend?: number } | undefined {
+): RankMedal | undefined {
   if (!detail) return undefined;
   if (formatType === 'FT_WILD') return detail.wild ?? detail.standard;
   return detail.standard ?? detail.wild;
@@ -294,10 +291,7 @@ export function rankForFormat(
 function formatRank(rank: SidecarLine['rank']): string | undefined {
   if (!rank) return undefined;
   const parts: string[] = [];
-  const fmt = (
-    label: string,
-    m?: { league?: number | null; stars?: number | null; legend?: number | null },
-  ) => {
+  const fmt = (label: string, m?: RankMedalRaw) => {
     if (!m) return;
     if (m.legend != null && m.legend > 0) {
       parts.push(`${label}传奇#${m.legend}`);

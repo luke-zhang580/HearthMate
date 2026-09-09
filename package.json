@@ -10,11 +10,16 @@
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
     "build": "npm run clean && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.main.prod.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs",
-    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.json --noEmit",
-    "start": "npm run build && npm run build:sidecar:dev && electron .",
+    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.test.json",
+    "typecheck:renderer": "tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.renderer.json --noEmit",
+    "typecheck:dts": "tsc -p tsconfig.dts.json",
+    "start": "npm run build && node scripts/sidecar-dev.mjs && electron .",
     "smoke": "npm run build && electron . --smoke",
-    "test": "npm run build:test && node --test \".test-dist/main/test/*.test.js\"",
+    "test": "npm run build:test && node --test \".test-dist/main/test/**/*.test.js\"",
     "lint": "eslint .",
+    "lint:baseline": "node scripts/lint-baseline.mjs",
+    "lint:baseline:write": "node scripts/lint-baseline.mjs --write",
+    "unused-exports": "node scripts/unused-exports.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build:genpool": "node scripts/build-genpool.mjs",
@@ -34,13 +39,14 @@
     },
     "files": [
       "dist/**/*",
-      "!dist/main/test{,/**/*}",
-      "!data/archetypes.draft.json",
-      "!**/*.map",
-      "!node_modules/**/*.ts",
       "locales/**/*",
       "data/**/*",
-      "package.json"
+      "package.json",
+      "!dist/main/test{,/**/*}",
+      "!dist/main/tools{,/**/*}",
+      "!data/archetypes.draft.json",
+      "!**/*.map",
+      "!node_modules/**/*.ts"
     ],
     "extraResources": [
       {
@@ -65,6 +71,9 @@
   },
   "engines": {
     "node": ">=22.12.0"
+  },
+  "hearthmate": {
+    "updateRepo": ""
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

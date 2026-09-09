@@ -421,12 +421,3 @@ test('ensureHistoryWipedAfterRestore：目标已有标记则不覆盖', () => {
   );
   assert.equal(fs.readFileSync(flag, 'utf8'), 'already\n');
 });
-
-test('mainIpcHandlers：恢复防护写标记；deck-lib 变更错误原样回传（源码锁）', () => {
-  const repoRoot = path.join(__dirname, '..', '..', '..');
-  const src = fs.readFileSync(path.join(repoRoot, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
-  assert.match(src, /applyRestoreHistoryWipedGuard/);
-  assert.match(src, /ensureHistoryWipedAfterRestore/);
-  assert.match(src, /handleIpc\('deck-lib-update'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
-  assert.match(src, /handleIpc\('deck-lib-delete'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
-});

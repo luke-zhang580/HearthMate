@@ -49,7 +49,7 @@
 
 ## 快速开始
 
-开发/打包要求：Windows、Node.js `>=22.12.0`、npm `11.17.0`；当前 `npm start` 会先构建开发侧车，因此开发启动、侧车和正式安装包都需要可用的 C# `csc.exe`（Windows .NET Framework 或 Visual Studio Roslyn）。
+开发/打包要求：Windows、Node.js `22.12.0`（`.nvmrc`；`engines` 为 `>=22.12.0`）、npm `11.17.0`。正式安装包（`npm run dist`）需要可用的 C# `csc.exe`（Windows .NET Framework 或 Visual Studio Roslyn）编译内存侧车；`npm start` 会尝试构建开发侧车，但侧车是可选功能——非 Windows 直接跳过，Windows 上编译失败只告警不阻断（应用以纯日志模式启动并在状态页提示；设 `HEARTHMATE_SIDECAR_REQUIRED=1` 可改为阻断）。
 
 ```powershell
 npm install
@@ -57,9 +57,29 @@ npm install
 # $env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'; node node_modules/electron/install.js
 
 npm start        # 开发模式运行
-npm test         # 单元测试
+npm test         # 单元测试（递归 .test-dist/main/test/**/*.test.js；只写 .test-dist/，不碰生产 dist/）
 npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 ```
+
+### 质量门禁与 CI
+
+- `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言源码树 ↔ 产物树一一对应、相对 import 可解析，并用 electron-builder 自带的文件匹配器复现 `build.files`，保证 `dist/main/test`、`dist/main/tools`、`data/archetypes.draft.json`、`*.map` 不进安装包）。
+- `.github/workflows/ci.yml`：单个 Ubuntu 作业，只在 `master` push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts`（不下载 electron 二进制）后依次跑上述门禁；不打包、不跑侧车、不 smoke（这些需要 Windows 真机）。
+- 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
+- 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型——`references` 需要先出 shared 声明，所以裸跑 `tsc -p tsconfig.renderer.json --noEmit` 只在 `npm run build` 之后有效）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明，待 `types.d.ts` 清理后接入 build / CI）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
+
+### 更新检查源
+
+启动后的 GitHub releases 更新检查默认关闭（仓库私有、无发行版；ROADMAP D3）。要启用，提供 `owner/repo` 形状的仓库名，二选一：
+
+- 构建期常量：`package.json` 的 `hearthmate.updateRepo`（随 `npm run dist` 打进安装包）；
+- 运行期覆盖：环境变量 `HEARTHMATE_UPDATE_REPO`（优先于 package.json；填了非法值则明确关闭，不回落）。
+
+两者都为空或不合形状时维持现状：不发网、设置页更新开关呈禁用态。
+
+### 安装包体积说明
+
+生产依赖只有 `@firestone-hs/reference-data` 与 `@firestone-hs/simulate-bgs-battle`，但后者的依赖闭包带上 `rxjs` 与 `zone.js`：node_modules 里 7 个包磁盘占用约 24 MB，扣除 electron-builder 默认排除（`.d.ts`、`*.map`、`*.ts` 源码、文档与测试目录）后约 9 MB 进入 asar（zone.js ≈3.0 MB、reference-data ≈2.8 MB、rxjs ≈1.8 MB、simulate-bgs-battle ≈1.3 MB；2026-09-09 实测口径）。`build.files` 里的 `!**/*.map` 与 `!node_modules/**/*.ts` 就是为依赖树准备的（electron-builder 会把 `files` 的否定模式套到 node_modules 上：前者挡掉约 2000 个 source map ≈9.7 MB，后者挡掉 rxjs 的 `src/*.ts`）。
 
 首次启动会：
 
@@ -131,4 +151,4 @@ Core features parse local logs only. Cloud stats (Firestone public aggregates; n
 - QoL: turn taskbar flash, global hotkey, tray, auto-launch, clipboard deck-code detection; update checks activate only after a real release repository is configured
 - Bilingual UI and card names (zh-CN / en-US via HearthstoneJSON)
 
-Requires Windows, Node.js `>=22.12.0`, npm `11.17.0`, and a C# `csc.exe`; the current `npm start` command builds the development sidecar before launching. `npm install && npm start` runs the app; `npm run dist` builds the installer and portable target in `release/`. Run Hearthstone in windowed/borderless mode so the overlay can appear above it.
+Requires Windows, Node.js `22.12.0` (`.nvmrc`), npm `11.17.0`; packaging (`npm run dist`) also needs a C# `csc.exe` for the sidecar. `npm start` tries to build the development sidecar but skips it on non-Windows hosts and only warns on failure (the app falls back to log-only mode). CI (`.github/workflows/ci.yml`) runs lint / format / test / build on Ubuntu without the electron binary; an optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `hearthmate.updateRepo` in package.json or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. `npm install && npm start` runs the app; `npm run dist` builds the installer and portable target in `release/`. Run Hearthstone in windowed/borderless mode so the overlay can appear above it.

@@ -1,4 +1,5 @@
 /** 战绩列表/明细的纯函数（主进程 matchRecord/stats 与渲染层 appMatches 共用）。 */
+import type { RankMedal } from './types.js';
 
 /** 对手名筛选：大小写不敏感子串；Foo 能打上 Foo#1234 */
 export function matchOppNameHits(oppName: string | undefined, query: string): boolean {
@@ -34,15 +35,7 @@ export function countPlaysByCard(
 }
 
 /** 段位曲线：传奇名次越小越好；非传奇用段位×10−星。缺样本返回 undefined。 */
-export function matchRankScore(
-  rank:
-    | {
-        league?: number;
-        stars?: number;
-        legend?: number;
-      }
-    | undefined,
-): number | undefined {
+export function matchRankScore(rank: RankMedal | undefined): number | undefined {
   if (!rank) return undefined;
   if (rank.legend != null && rank.legend > 0) return 10_000 - rank.legend;
   if (rank.league == null || !Number.isFinite(rank.league)) return undefined;

@@ -151,7 +151,7 @@ import {
   smokeCleanupHasTarget,
   singleInstanceLockAcquired,
 } from './smokeArgs';
-import { readPackageVersion, updateSourceConfigured } from './version';
+import { readPackageVersion, resolveUpdateRepo, updateSourceConfigured } from './version';
 import { hsWindowCenterKnown } from './windowBounds';
 import type { AppSettings, AppState, DeckVM, OppVM } from './types';
 import { createAppContext } from './mainContext';
@@ -195,10 +195,13 @@ if (smokeShouldNoteRenderer(SMOKE)) {
   });
 }
 
-/** 更新检查源（GitHub releases/latest）；置空则跳过更新检查（设置页开关呈禁用态）。
- * 2026-09-03 裁决：仓库私有（匿名 API 404）、放弃发版流程 → 按 D3「收费即弃用」清空。
- * 若将来仓库公开并有 release，填回 'owner/repo' 即可整链生效（404 已按无发行版静默）。 */
-const UPDATE_REPO = '';
+/** 更新检查源（GitHub releases/latest）；空串则跳过更新检查（设置页开关呈禁用态）。
+ * 2026-09-03 裁决：仓库私有（匿名 API 404）、放弃发版流程 → 按 D3「收费即弃用」默认不配置。
+ * E-07：不再硬编码——环境变量 HEARTHMATE_UPDATE_REPO 优先，其次 package.json `hearthmate.updateRepo`
+ * （构建期常量），见 version.ts resolveUpdateRepo 与 README「更新检查源」；404 已按无发行版静默。 */
+const UPDATE_REPO = resolveUpdateRepo(process.env, () =>
+  fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'),
+);
 
 /** 更新检查响应上限：releases/latest 正常几 KB，2MB 已含超长 release notes 余量（P3-27） */
 const UPDATE_CHECK_MAX_BYTES = 2 * 1024 * 1024;
