@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
   MATCH_CACHE_MAX,
   MATCH_PAGE_SIZE,
@@ -410,4 +413,84 @@ test('hsArtTileCss：url() 值加引号，含 ) 的 cardId 不会截断 CSS 声�
   // 只有开头与结尾两个引号：整个值是单个字符串 token，逃不出去
   assert.equal(evil.indexOf('"'), 4);
   assert.equal(evil.lastIndexOf('"'), evil.length - 2);
+});
+
+/* ---------- O-03 / Q5(a)：src/shared/overlay.ts 单源化门禁 ---------- */
+
+test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是只被测试引用）', () => {
+  const out = execFileSync(
+    process.execPath,
+    [path.resolve(__dirname, '../../../scripts/unused-exports.mjs'), '--json'],
+    { cwd: path.resolve(__dirname, '../../..'), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+  );
+  const report = JSON.parse(out) as {
+    zero: { file: string; name: string }[];
+    testOnly: { file: string; name: string }[];
+  };
+  const dead = [...report.zero, ...report.testOnly]
+    .filter((e) => e.file === 'src/shared/overlay.ts')
+    .map((e) => e.name);
+  assert.deepEqual(
+    dead,
+    [],
+    `shared/overlay.ts 有无生产消费者的导出：${dead.join(', ')}（要么让渲染层 import，要么删掉）`,
+  );
+});
+
+test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本（源码锁）', () => {
+  const SRC = path.resolve(__dirname, '../../../src');
+  const owned = [
+    'renderer/src/overlay.ts',
+    'renderer/src/overlayHud.ts',
+    'renderer/src/overlayFrame.ts',
+    'renderer/src/overlayMath.ts',
+    'renderer/src/overlayBg.ts',
+    'renderer/src/overlayBg/main.ts',
+    'renderer/src/overlayBg/pool.ts',
+    'renderer/src/overlayBg/combat.ts',
+    'renderer/src/overlayConstructed/deck.ts',
+    'renderer/src/overlayConstructed/opp.ts',
+    'renderer/src/shared/cardPop.ts',
+    'renderer/src/shared/format.ts',
+    'renderer/src/shared/i18n.ts',
+  ];
+  for (const rel of owned) {
+    const src = fs.readFileSync(path.join(SRC, rel), 'utf8');
+    // 「与 overlayCounters.X 同口径」这句话本身就是手抄的自述：单源化后一处不应剩
+    assert.doesNotMatch(src, /overlayCounters\./, `${rel} 仍有 overlayCounters.* 同口径注释/副本`);
+  }
+  // opp.ts 的「renderer 不能 import main」是过时说法（overlayMath 一直在 import shared）
+  const opp = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/opp.ts'), 'utf8');
+  assert.doesNotMatch(opp, /renderer 不能 import main/);
+  assert.match(opp, /handArcOffsetVh/);
+  assert.doesNotMatch(opp, /HAND_ARC_LEFT_RAW/, '扇形偏移表必须只留 shared 一份');
+});
+
+test('R-24：overlayBg/main.ts 的英雄行背景走 hsArtTileCss，不再手拼 url(...)', () => {
+  const src = fs.readFileSync(
+    path.resolve(__dirname, '../../../src/renderer/src/overlayBg/main.ts'),
+    'utf8',
+  );
+  assert.doesNotMatch(src, /art\.hearthstonejson\.com/);
+  assert.match(src, /backgroundImage = hsArtTileCss\(/);
+});
+
+test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告警（源码锁 + i18n 键存在）', () => {
+  const SRC = path.resolve(__dirname, '../../../src');
+  const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
+  const app = fs.readFileSync(path.join(SRC, 'renderer/src/app.ts'), 'utf8');
+  const html = fs.readFileSync(path.join(SRC, 'renderer/index.html'), 'utf8');
+  assert.match(deck, /game\.localUnresolved/);
+  assert.match(deck, /overlay\.localUnresolved/);
+  // 告警显隐必须进卡组面板结构指纹，否则整局不重建就永远看不到
+  assert.match(deck, /localUnresolved: !!s\.game\.localUnresolved/);
+  assert.match(app, /state\.game\.localUnresolved/);
+  assert.match(html, /id="st-local-unresolved-row"/);
+  for (const locale of ['zh-CN', 'en-US']) {
+    const dict = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, `../../../locales/${locale}.json`), 'utf8'),
+    ) as Record<string, string>;
+    assert.ok(dict['overlay.localUnresolved'], `${locale} 缺 overlay.localUnresolved`);
+    assert.ok(dict['status.localUnresolved'], `${locale} 缺 status.localUnresolved`);
+  }
 });

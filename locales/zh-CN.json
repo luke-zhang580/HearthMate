@@ -394,6 +394,7 @@
   "status.pendingMatchesDetail": "{retrying} 条待重试，{failed} 条永久失败（见 pending-matches.json）",
   "status.pendingMatchesSpillError": "挂起战绩文件异常：{err}",
   "status.storeIssue": "数据文件",
+  "status.localUnresolved": "本地玩家",
   "status.storeIssue.corrupt": "{store}：文件损坏，已备份为 {backup}",
   "status.storeIssue.corruptElements": "{store}：丢弃 {dropped}/{total} 条无效记录，原文件已备份为 {backup}",
   "status.storeIssue.corruptNoBackup": "{store}：文件损坏且备份失败，本次运行禁止写入",

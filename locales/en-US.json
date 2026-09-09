@@ -394,6 +394,7 @@
   "status.pendingMatchesDetail": "{retrying} awaiting retry, {failed} failed permanently (see pending-matches.json)",
   "status.pendingMatchesSpillError": "Pending match file error: {err}",
   "status.storeIssue": "Data files",
+  "status.localUnresolved": "Local player",
   "status.storeIssue.corrupt": "{store}: file was corrupt; backup kept as {backup}",
   "status.storeIssue.corruptElements": "{store}: {dropped}/{total} invalid entries dropped; backup kept as {backup}",
   "status.storeIssue.corruptNoBackup": "{store}: file was corrupt and could not be backed up; writes are disabled this session",

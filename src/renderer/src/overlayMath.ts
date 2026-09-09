@@ -11,8 +11,9 @@ export {
   cardLinkedToOpp,
   chipLinkedToDeck,
   clampBodyZoom,
-  HAND_AGE_OLD_TURNS,
+  handChipAgeOld,
   oppCreatedLinkKeys,
+  overlayMetaNum as metaNum,
   remainingDeckLinkKeys,
   TURN_BUDGET_SEC,
   TURN_ROPE_WARN_SEC,
@@ -47,10 +48,6 @@ export function metaSourceOf(
   const norm = stripSetPrefix(cardId);
   const sources = map[cardId] ?? map[norm] ?? map[`CORE_${norm}`];
   return sources?.[metric];
-}
-
-export function metaNum(n: number): string {
-  return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
 }
 
 export function constructedSliceSuffix(

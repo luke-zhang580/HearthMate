@@ -6,7 +6,22 @@ import { t, fmt, tOr, displayDeckName } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
-import { cardLinkedToOppSet, oppCreatedLinkKeySet } from '../../../shared/overlay.js';
+import {
+  cardLinkedToOppSet,
+  collapseChevron,
+  deckPanelHiddenForBg,
+  deckRunesVisible,
+  drawBucketPct,
+  drawOddsColumnVisible,
+  drawStatsVisible,
+  mullKeepTone as mullKeepToneOf,
+  oppCreatedLinkKeySet,
+  pendingOverflowShouldShow,
+  secretsFallbackToDeck,
+  timesCountLabel,
+  turnElapsedShouldShow,
+  turnLineMode,
+} from '../../../shared/overlay.js';
 import {
   COST_BUCKETS,
   drawCumHint,
@@ -24,7 +39,7 @@ const deckTiles = makeTileLazyLoader();
 
 export function drawStatsSection(deck: DeckVM): HTMLElement | null {
   const N = deck.totalRemaining;
-  if (!liveState()?.game.inGame || N <= 0 || deck.drawOddsUnreliable) return null; // drawStatsVisible
+  if (!drawStatsVisible(!!liveState()?.game.inGame, N, deck.drawOddsUnreliable)) return null;
 
   // 牌库剩余按费用桶（top-deck 概率只用牌库 remaining）
   const deckBuckets = new Array(COST_BUCKETS.length).fill(0) as number[];
@@ -44,7 +59,7 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
   const head = document.createElement('div');
   head.className = 'sep draw-stats-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${drawStatsCollapsed ? '▸' : '▾'} ${t('overlay.drawStats')}`;
+  head.textContent = `${collapseChevron(drawStatsCollapsed)} ${t('overlay.drawStats')}`;
   ui.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -58,7 +73,7 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
     badges.className = 'draw-stats-badges';
     for (let i = 0; i < COST_BUCKETS.length; i++) {
       const sum = deckBuckets[i];
-      const pct = Math.round((sum / N) * 100); // drawBucketPct
+      const pct = drawBucketPct(sum, N);
       const b = document.createElement('span');
       b.className = 'draw-stats-badge';
       b.textContent = `${COST_BUCKETS[i].label} ${pct}%`;
@@ -125,6 +140,8 @@ type DeckStructureMustCover = {
     matchStartedAt: GameVM['matchStartedAt'];
     unsupportedMode: GameVM['unsupportedMode'];
     pendingOverflow: boolean;
+    /** L-23：本地玩家未解析的告警行显隐是结构性的 */
+    localUnresolved: boolean;
   };
   secrets: SecretVM | null;
   /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
@@ -222,6 +239,7 @@ function deckStructureSlice(): unknown {
       matchStartedAt: s.game.matchStartedAt,
       unsupportedMode: s.game.unsupportedMode,
       pendingOverflow: !!s.game.pendingOverflow,
+      localUnresolved: !!s.game.localUnresolved,
     },
     secrets: secretsOnDeck ? s.secrets : null,
     secretsKnown: secretsOnDeck ? (s.secrets?.known ?? null) : null,
@@ -266,14 +284,13 @@ function deckValueSlice(): unknown {
 /** 卡组面板上次数值指纹 */
 let lastDeckValueFp = '';
 
-/** 卡组面板顶栏 DK 符文色块：血=红 / 霜=蓝 / 邪=绿，各带数量（总计≤3）；非 DK 卡组清空（可见性与 overlayCounters.deckRunesVisible 同口径） */
-
+/** 卡组面板顶栏 DK 符文色块：血=红 / 霜=蓝 / 邪=绿，各带数量（总计≤3）；非 DK 卡组清空（可见性单源：shared/overlay.deckRunesVisible） */
 function renderDeckRunes(deck: DeckVM | null): void {
   const host = document.getElementById('deck-runes');
   if (!host) return;
   host.innerHTML = '';
   const runes = deck?.runes;
-  if (!runes || (runes.blood <= 0 && runes.frost <= 0 && runes.unholy <= 0)) {
+  if (!runes || !deckRunesVisible(runes)) {
     host.removeAttribute('title');
     return;
   }
@@ -296,8 +313,7 @@ export function renderDeckPanel(): boolean {
   if (!liveState()) return false;
   if (ui.soloPanel && ui.soloPanel !== 'deck') return false;
   // 战棋对局：卡组面板无意义，隐藏（不更新指纹，回来时若 VM 未变可直接复用 DOM）
-  if (liveState()!.bg && !ui.soloPanel) {
-    // ui.deckPanelHiddenForBg
+  if (deckPanelHiddenForBg(!!liveState()!.bg, !!ui.soloPanel)) {
     ui.deckPanel.classList.add('hidden');
     return false;
   }
@@ -338,13 +354,14 @@ export function renderDeckPanel(): boolean {
   const turnLine = ui.$('#turn-line');
   turnLine.innerHTML = '';
   turnLine.classList.remove('tone-warn', 'tone-rope');
-  if (game.result) {
+  const lineMode = turnLineMode({ result: game.result, inGame: game.inGame, turn: game.turn });
+  if (lineMode === 'result') {
     const res = document.createElement('span');
     res.className = 'turn-result';
     res.textContent = ui.tEnum('result', game.result);
     turnLine.append(res);
     turnLine.className = 'panel-turn ' + (game.result === 'WON' ? 'my-turn' : '');
-  } else if (game.inGame && game.turn > 0) {
+  } else if (lineMode === 'turn') {
     const no = document.createElement('span');
     no.className = 'turn-no';
     no.textContent = fmt('overlay.turn', { n: Math.ceil(game.turn / 2) });
@@ -357,11 +374,14 @@ export function renderDeckPanel(): boolean {
     turnLine.className = 'panel-turn';
   }
   if (
-    liveState()!.settings.showTimer &&
-    game.inGame &&
-    (game.turnStartedAt || game.matchStartedAt)
+    turnElapsedShouldShow(
+      !!liveState()!.settings.showTimer,
+      game.inGame,
+      game.turnStartedAt,
+      game.matchStartedAt,
+    )
   ) {
-    // turnElapsedShouldShow / matchStartedAt；进度条按 75s 回合预算（overlayMath.TURN_BUDGET_SEC）
+    // 进度条按 75s 回合预算（shared/overlay.TURN_BUDGET_SEC）
     const elapsed = document.createElement('span');
     elapsed.id = 'turn-elapsed';
     elapsed.className = 'turn-clock';
@@ -396,8 +416,14 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     warn.textContent = t(`overlay.unsupported.${game.unsupportedMode}`);
     body.append(warn);
   }
-  if (game.inGame && game.pendingOverflow) {
-    // pendingOverflowShouldShow
+  // L-23：本地玩家未解析 → 整局事件被丢弃，面板为空不是「没牌」
+  if (game.localUnresolved) {
+    const warn = document.createElement('div');
+    warn.className = 'placeholder';
+    warn.textContent = t('overlay.localUnresolved');
+    body.append(warn);
+  }
+  if (pendingOverflowShouldShow(game.inGame, game.pendingOverflow)) {
     const warn = document.createElement('div');
     warn.className = 'placeholder';
     warn.textContent = t('overlay.pendingOverflow');
@@ -438,8 +464,12 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   }
 
   // 对手面板被关闭时，奥秘助手退而显示在卡组面板顶部
-  if (liveState()?.settings.showSecrets && !liveState()?.settings.showOpponentPanel) {
-    // secretsFallbackToDeck
+  if (
+    secretsFallbackToDeck(
+      !!liveState()?.settings.showSecrets,
+      !!liveState()?.settings.showOpponentPanel,
+    )
+  ) {
     const sec = ui.secretSection();
     if (sec) body.append(sec);
   }
@@ -494,22 +524,18 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
         }) +
         metaSampleSuffix(keepSource) +
         (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
-      // 可信时走 overlayCounters.mullKeepTone（≥55/≤45）；演示或聚合压成 mid
+      // 可信时走 shared/overlay.mullKeepTone（≥55/≤45）；演示或聚合压成 mid
       mullKeepTone =
         liveState()!.metaStatsSample ||
         (keepSource === 'cloud' &&
           (liveState()!.cloud?.constructed?.aggregate || meta.mullKeepReliable !== true))
           ? 'mid'
-          : k >= 55
-            ? 'high'
-            : k <= 45
-              ? 'low'
-              : 'mid';
+          : mullKeepToneOf(k);
     }
     const rowEl = ui.mkRow({
       cost: c.cost,
       name: c.name,
-      right: `×${c.remaining}`,
+      right: timesCountLabel(c.remaining),
       pct,
       pctTitle,
       cardId: c.cardId,
@@ -539,7 +565,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
         ui.mkRow({
           cost: c.cost,
           name: c.name,
-          right: `×${c.remaining}`,
+          right: timesCountLabel(c.remaining),
           cardId: c.cardId,
           rarity: c.rarity,
         }),
@@ -552,7 +578,14 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     sep.textContent = t('overlay.created');
     body.append(sep);
     for (const c of deck.createdCards) {
-      body.append(ui.mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+      body.append(
+        ui.mkRow({
+          cost: c.cost,
+          name: c.name,
+          right: timesCountLabel(c.count),
+          cardId: c.cardId,
+        }),
+      );
     }
     if (deck.unknownCount > 0) body.append(ui.unknownRow(deck.unknownCount));
   }
@@ -566,10 +599,11 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
 /** 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致） */
 function deckRowPct(c: CardVM, N: number): { pct: string; pctTitle?: string } {
   const inGame = !!liveState()?.game.inGame;
-  const oddsOk = inGame && !liveState()?.deck?.drawOddsUnreliable; // drawOddsColumnVisible
   // 顶牌概率用实时牌库张数 N（含未知/获得牌），不用「仅列表 remaining 之和」
-  const pct = oddsOk && c.remaining > 0 && N > 0 ? `${Math.round((c.remaining / N) * 100)}%` : '';
-  let pctTitle = oddsOk && c.remaining > 0 && N > 0 ? drawCumHint(N, c.remaining) : undefined;
+  const oddsOk =
+    drawOddsColumnVisible(inGame, c.remaining, liveState()?.deck?.drawOddsUnreliable) && N > 0;
+  const pct = oddsOk ? `${Math.round((c.remaining / N) * 100)}%` : '';
+  let pctTitle = oddsOk ? drawCumHint(N, c.remaining) : undefined;
   const meta = metaOf(c.cardId);
   const wrSource = metaSourceOf(c.cardId, 'wr');
   if (meta?.wr != null) {

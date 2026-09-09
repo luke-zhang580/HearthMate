@@ -4,7 +4,6 @@ import * as fs from 'node:fs';
 import * as path from 'path';
 import { normalizeCardId } from '../archetypes';
 import { stripSetPrefix } from '../hs/poolRules';
-import { stripCoreVanPrefix } from '../../shared/overlay.js';
 import { stripSetPrefix as sharedStripSetPrefix } from '../../shared/cardId.js';
 import { normalizeSecretId } from '../hs/secrets';
 import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
@@ -15,7 +14,6 @@ test('CORE_/VAN_ 剥前缀：main 三处与 stripSetPrefix 同结果', () => {
   for (const id of ['CORE_BAR_801', 'VAN_EX1_294', 'Core_UNG_072', 'EX1_609', '']) {
     const stripped = stripSetPrefix(id);
     assert.equal(normalizeCardId(id), stripped);
-    assert.equal(stripCoreVanPrefix(id), stripped);
   }
   assert.equal(stripSetPrefix('CORE_EX1_294'), 'EX1_294');
   assert.equal(normalizeSecretId('CORE_EX1_611'), 'EX1_611');
@@ -31,9 +29,11 @@ test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () 
   assert.match(arch, /from '\.\.\/shared\/cardId\.js'/);
   assert.match(arch, /return stripSetPrefix\(cardId\)/);
   assert.doesNotMatch(arch, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
+  // O-03：shared/overlay 不再包一层 stripCoreVanPrefix，直接用 shared/cardId 的唯一实现
   assert.match(oc, /from '\.\/cardId\.js'/);
-  assert.match(oc, /return stripSetPrefix\(cardId\)/);
+  assert.doesNotMatch(oc, /stripCoreVanPrefix/);
   assert.doesNotMatch(oc, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
+  assert.match(oc, /stripSetPrefix\(/);
   // poolRules 只再导出 src/shared/cardId.ts 的实现，自己不再持有正则
   assert.match(pool, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
   assert.doesNotMatch(pool, /replace\(\/\^\(CORE_\|VAN_\)\/i/);

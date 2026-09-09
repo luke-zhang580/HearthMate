@@ -4,6 +4,7 @@
  */
 import { POSSIBLE_POOL_MAX } from './firestonePack';
 import { compareCardName, compareKey } from './collate';
+import { stripSetPrefix } from '../shared/cardId.js';
 
 import {
   TRACKED_MECHANICS,
@@ -81,10 +82,6 @@ export function clipPossibleCards<
   return out.slice(0, max);
 }
 
-function stripCoreVan(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '');
-}
-
 /** 只有一张且就是已知身份（含 CORE_/VAN_ 复刻）时不算「可能牌池」 */
 export function possiblePoolWorthShowing(
   pool: readonly PossibleCardLite[],
@@ -92,7 +89,7 @@ export function possiblePoolWorthShowing(
 ): boolean {
   if (pool.length === 0) return false;
   if (pool.length === 1 && knownCardId) {
-    return stripCoreVan(pool[0]!.cardId) !== stripCoreVan(knownCardId);
+    return stripSetPrefix(pool[0]!.cardId) !== stripSetPrefix(knownCardId);
   }
   return true;
 }

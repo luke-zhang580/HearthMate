@@ -9,7 +9,23 @@
 import { t, fmt, artLocale } from './i18n.js';
 import { hsArtTileCss, hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
 import { rarityClass, premiumTier } from './cardRow.js';
-import { GEN_PAGE, oraclePopKeys, POP_REL_MAX } from '../../../shared/overlay.js';
+import {
+  GEN_PAGE,
+  POP_REL_MAX,
+  dynamicEmptyOk,
+  genPoolCostKey,
+  genPoolEmptyKey,
+  genPoolHeadingKey,
+  genPoolPageClamp,
+  genPoolPageCount,
+  genPoolPageSlice,
+  genPoolQueryMatch,
+  genPoolStatMatch,
+  i18nKeyOrRaw,
+  oraclePopKeys,
+  popRelTwoCol,
+  relatedHiddenCount,
+} from '../../../shared/overlay.js';
 
 export { GEN_PAGE, POP_REL_MAX };
 
@@ -20,47 +36,18 @@ export function fallbackText(name: string, cost: number | string): HTMLElement {
   return fb;
 }
 
-/** 与 overlayCounters.genPoolHeadingKey 同口径 */
+/** 生成池标题 / 空态 / 分支标签的键：单源 shared/overlay */
 function genPoolHeading(dyn: NonNullable<CardDetailVM['dynamic']>): string {
-  switch (dyn.poolSource) {
-    case 'deck':
-      return t('pop.genPoolDeck');
-    case 'hand':
-      return t('pop.genPoolHand');
-    case 'died':
-      return t('pop.genPoolDied');
-    case 'oppDied':
-      return t('pop.genPoolOppDied');
-    case 'oppDeck':
-      return t('pop.genPoolOppDeck');
-    case 'oppClass':
-      return t('pop.genPoolOppClass');
-    case 'played':
-      return t('pop.genPoolPlayed');
-    case 'oppPlayed':
-      return t('pop.genPoolOppPlayed');
-    case 'discarded':
-      return t('pop.genPoolDiscarded');
-    default:
-      return t('pop.genPool');
-  }
+  return t(genPoolHeadingKey(dyn.poolSource));
 }
 
-/** 与 overlayCounters.i18nKeyOrRaw 同口径 */
 function genPoolBranchLabel(label: string): string {
   const key = `pop.pool_${label}`;
-  const translated = t(key);
-  return translated === key ? label : translated;
+  return i18nKeyOrRaw(t(key), key, label);
 }
 
-/** 与 overlayCounters.genPoolEmptyKey 同口径 */
 function genPoolEmptyText(dyn: NonNullable<CardDetailVM['dynamic']>): string {
-  if (dyn.poolSource === 'oppDeck') return t('pop.genPoolNeedOppDeck');
-  if (dyn.poolSource === 'oppClass') return t('pop.genPoolNeedOppClass');
-  if (dyn.poolSource === 'played') return t('pop.genPoolPlayedEmpty');
-  if (dyn.poolSource === 'oppPlayed') return t('pop.genPoolOppPlayedEmpty');
-  if (dyn.poolSource === 'discarded') return t('pop.genPoolDiscardedEmpty');
-  return t('pop.genPoolEmpty');
+  return t(genPoolEmptyKey(dyn.poolSource));
 }
 
 function appendChip(
@@ -148,37 +135,22 @@ export function appendGenPoolSection(
   const paint = (): void => {
     const cards = activeCards();
     let shown = cards;
-    if (query) {
-      const q = query.toLowerCase();
-      shown = shown.filter(
-        (c) => c.name.toLowerCase().includes(q) || c.cardId.toLowerCase().includes(q), // genPoolQueryMatch
-      );
-    }
+    if (query) shown = shown.filter((c) => genPoolQueryMatch(c.name, c.cardId, query));
     if (selectedCost != null) {
-      shown = shown.filter((c) => String(Math.max(0, Math.floor(c.cost))) === selectedCost);
+      shown = shown.filter((c) => genPoolCostKey(c.cost) === selectedCost);
     }
     if (selectedType) shown = shown.filter((c) => (c.type ?? '') === selectedType);
-    if (selectedAtk) {
-      shown = shown.filter(
-        (c) =>
-          selectedAtk === '6+' ? (c.attack ?? -1) >= 6 : String(c.attack ?? '') === selectedAtk, // genPoolStatMatch
-      );
-    }
-    if (selectedHp) {
-      shown = shown.filter((c) =>
-        selectedHp === '6+' ? (c.health ?? -1) >= 6 : String(c.health ?? '') === selectedHp,
-      );
-    }
+    if (selectedAtk) shown = shown.filter((c) => genPoolStatMatch(c.attack, selectedAtk!));
+    if (selectedHp) shown = shown.filter((c) => genPoolStatMatch(c.health, selectedHp!));
     if (selectedMech) shown = shown.filter((c) => (c.mechanics ?? []).includes(selectedMech!));
 
-    const pages = Math.max(1, Math.ceil(shown.length / GEN_PAGE));
-    if (page >= pages) page = pages - 1;
-    if (page < 0) page = 0;
-    const slice = shown.slice(page * GEN_PAGE, page * GEN_PAGE + GEN_PAGE);
+    const pages = genPoolPageCount(shown.length);
+    page = genPoolPageClamp(page, shown.length);
+    const slice = genPoolPageSlice(shown, page);
     const heading = `${genPoolHeading(dyn)} ×${shown.length}`;
     listHost.replaceChildren();
     if (slice.length > 0) {
-      listHost.append(...popRelGroup(heading, slice, slice.length > 8));
+      listHost.append(...popRelGroup(heading, slice, popRelTwoCol(slice.length)));
     } else {
       const head = document.createElement('div');
       head.className = 'pop-title';
@@ -329,11 +301,7 @@ export function appendGenPoolSection(
 export function dynamicSection(det: CardDetailVM): HTMLElement | null {
   const dyn = det.dynamic;
   if (!dyn) return null;
-  const emptyOk =
-    dyn.kind === 'drawpool' ||
-    dyn.kind === 'oracle' ||
-    dyn.kind === 'genpool' ||
-    !!(dyn.unknownCount && dyn.unknownCount > 0); // dynamicEmptyOk
+  const emptyOk = dynamicEmptyOk(dyn.kind, dyn.unknownCount);
   if (dyn.cards.length === 0 && !emptyOk) return null;
   const wrap = document.createElement('div');
   // 与 relatedSection 的 .pop-related 不同 class：清理时按 querySelectorAll('.pop-related-wrap') 全删（R-04）
@@ -362,7 +330,9 @@ export function dynamicSection(det: CardDetailVM): HTMLElement | null {
   if (dyn.kind === 'genpool') {
     appendGenPoolSection(wrap, dyn);
   } else if (dyn.cards.length > 0) {
-    wrap.append(...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX), dyn.cards.length > 8)); // popRelTwoCol
+    wrap.append(
+      ...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX), popRelTwoCol(dyn.cards.length)),
+    );
   } else if (dyn.kind === 'drawpool' || dyn.kind === 'oracle') {
     const head = document.createElement('div');
     head.className = 'pop-title';
@@ -395,13 +365,13 @@ export function relatedSection(det: CardDetailVM): HTMLElement | null {
 
   const wrap = document.createElement('div');
   wrap.className = 'pop-related-wrap pop-related';
-  const twoCol = total > 8;
+  const twoCol = popRelTwoCol(total);
   const shownParents = parents.slice(0, POP_REL_MAX);
   const shownTokens = tokens.slice(0, POP_REL_MAX - shownParents.length);
   wrap.append(...popRelGroup(t('pop.sources'), shownParents, twoCol));
   const tokenTitle = tokens.length > 1 ? `${t('pop.related')} ×${tokens.length}` : t('pop.related');
   wrap.append(...popRelGroup(tokenTitle, shownTokens, twoCol));
-  const hidden = total - shownParents.length - shownTokens.length; // relatedHiddenCount
+  const hidden = relatedHiddenCount(total, shownParents.length, shownTokens.length);
   if (hidden > 0) {
     const more = document.createElement('div');
     more.className = 'pop-rel-more';

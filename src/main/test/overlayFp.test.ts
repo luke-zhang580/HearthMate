@@ -27,10 +27,12 @@ import {
   turnProgressScale,
   turnTickDelayMs,
   turnTimerShouldRun,
-  type BgCombatLocalState,
-  type HandMarksFpInput,
-  type OppPanelFpInput,
 } from '../../shared/overlay.js';
+
+/**
+ * O-03：切片的入参类型不再单独导出（导出只保留有生产消费者的名字），
+ * 测试直接从各切片函数的签名取，锁的仍是同一份单源。
+ */
 
 const fp = (slice: unknown): string => contentFingerprint(slice)!;
 
@@ -69,7 +71,7 @@ test('invalidateFps：默认全清；指定键只清指定；未知键忽略', (
 
 /* ---------- O-04：战棋「上次战斗」本地状态切片 ---------- */
 
-type CombatState = BgCombatLocalState<{ cardId: string }, { win: number }>;
+type CombatState = Parameters<typeof bgCombatFpSlice<{ cardId: string }, { win: number }>>[0];
 const combatBase = (): CombatState => ({
   bgCombatCollapsed: false,
   bgResimMode: true,
@@ -139,29 +141,31 @@ test('bgMainFpSlice：lang / bg / 开关 / MMR 与时间切片 / 战斗本地状
 
 /* ---------- O-06：对手面板切片含 deckLink ---------- */
 
-type OppInput = OppPanelFpInput<
-  {
-    klass?: string;
-    name?: string;
-    handSize: number;
-    deckCount: number;
-    played: string[];
-    summoned: string[];
-    hand?: string[];
-    mulliganCount: number;
-    deck: string[];
-    deckImported?: boolean;
-    deckModelReliable?: boolean;
-    holdModelReliable?: boolean;
-    holdUnknownHand?: number;
-    holdPool?: number;
-    archetype?: { name: string };
-    guess?: string[];
-    history?: { wins: number };
-  },
-  { count: number },
-  { source: string }
->;
+type OppInput = Parameters<
+  typeof oppPanelFpSlice<
+    {
+      klass?: string;
+      name?: string;
+      handSize: number;
+      deckCount: number;
+      played: string[];
+      summoned: string[];
+      hand?: string[];
+      mulliganCount: number;
+      deck: string[];
+      deckImported?: boolean;
+      deckModelReliable?: boolean;
+      holdModelReliable?: boolean;
+      holdUnknownHand?: number;
+      holdPool?: number;
+      archetype?: { name: string };
+      guess?: string[];
+      history?: { wins: number };
+    },
+    { count: number },
+    { source: string }
+  >
+>[0];
 const oppBase = (): OppInput => ({
   lang: 'zh-CN',
   solo: null,
@@ -273,7 +277,7 @@ test('oppPanelFpSlice：关掉的区块其数据不进指纹（不因不可见�
 
 /* ---------- O-01：弧形标记条切片 ---------- */
 
-type HandInput = HandMarksFpInput<{ cardId?: string; turn: number }[]>;
+type HandInput = Parameters<typeof handMarksFpSlice<{ cardId?: string; turn: number }[]>>[0];
 const handBase = (): HandInput => ({
   lang: 'zh-CN',
   hand: [{ cardId: 'A', turn: 1 }],

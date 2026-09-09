@@ -4,6 +4,14 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { withTileLoader } from '../shared/tileLoader.js';
+import {
+  bgPoolFilterMinions,
+  bgPoolRaces,
+  bgPoolRenderKey,
+  bgPoolSelectedRace,
+  bgPoolSignature,
+  collapseChevron,
+} from '../../../shared/overlay.js';
 import { host, lastBgFp, bgPoolTiles } from './state.js';
 
 /** 战棋随从池区块折叠状态（默认折叠） */
@@ -27,22 +35,11 @@ let bgPoolFpMemo = '';
  * 并附上 seen/remaining 串。池成员不变仅 remaining/seen 变时也必须换指纹，
  * 否则对局中最频繁的「剩余数」变化不会刷新 UI。
  * O(池大小)，按 bgPool 引用 memo。
- * 签名本体与 overlayCounters.bgPoolSignature 同口径（id hash + seen:remaining 后缀）。
+ * 签名本体单源：shared/overlay.bgPoolSignature（id hash + seen:remaining 后缀）。
  */
 function bgPoolFp(pool: BgPoolVM): string {
   if (bgPoolFpRef?.deref() === pool) return bgPoolFpMemo;
-  let sig = '';
-  for (const g of pool.tiers) {
-    let h = 0;
-    const rem: string[] = [];
-    for (const m of g.minions) {
-      const id = m.cardId;
-      for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-      h = (h * 31 + 0x7c) >>> 0; // '|' 作 id 间分隔，避免相邻 id 拼接歧义
-      rem.push(`${m.seen ?? 0}:${m.remaining ?? ''}`);
-    }
-    sig += `${g.tier}:${g.minions.length}:${h.toString(36)}:${rem.join(',')};`;
-  }
+  const sig = bgPoolSignature(pool.tiers);
   bgPoolFpRef = new WeakRef(pool);
   bgPoolFpMemo = sig;
   return sig;
@@ -61,13 +58,13 @@ export function renderBgPoolIfChanged(): boolean {
     }
     return false;
   }
-  const pfp = [
-    liveState()?.lang ?? '',
-    bgPoolCollapsed ? 1 : 0,
-    bgPoolRaceFilter ?? '',
-    [...bgPoolOpenTiers].sort((a, b) => a - b).join(','),
-    bgPoolFp(pool),
-  ].join('|'); // bgPoolRenderKey
+  const pfp = bgPoolRenderKey({
+    lang: liveState()?.lang ?? '',
+    collapsed: bgPoolCollapsed,
+    raceFilter: bgPoolRaceFilter ?? '',
+    openTiers: [...bgPoolOpenTiers],
+    poolFp: bgPoolFp(pool),
+  });
   if (pfp === lastBgFp.bgPool) return false;
   renderBgPoolSection(poolHost, pool);
   lastBgFp.bgPool = pfp;
@@ -80,12 +77,8 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
   bgPoolTiles.reset();
   poolHost.innerHTML = '';
 
-  const raceSet = new Set<string>();
-  for (const t of pool.tiers) {
-    for (const m of t.minions) for (const r of m.races) raceSet.add(r);
-  }
-  const races = [...raceSet].sort((a, b) => a.localeCompare(b));
-  const selected = bgPoolRaceFilter && bgPoolRaceFilter !== 'ALL' ? bgPoolRaceFilter : null; // bgPoolSelectedRace
+  const races = bgPoolRaces(pool.tiers);
+  const selected = bgPoolSelectedRace(bgPoolRaceFilter);
 
   const wrap = document.createElement('div');
   wrap.className = 'bg-pool-block';
@@ -93,7 +86,7 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
   const head = document.createElement('div');
   head.className = 'sep bg-pool-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${bgPoolCollapsed ? '▸' : '▾'} ${t('overlay.bgPool')}`;
+  head.textContent = `${collapseChevron(bgPoolCollapsed)} ${t('overlay.bgPool')}`;
   host.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -132,10 +125,7 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
     // 行 tile 经 bgPoolTiles 懒加载；withTileLoader 的 try/finally 保证出口恢复槽位（O-11）
     withTileLoader(bgPoolTiles, () => {
       for (const group of pool.tiers) {
-        const minions =
-          selected == null
-            ? group.minions
-            : group.minions.filter((m) => m.races.includes(selected));
+        const minions = bgPoolFilterMinions(group.minions, selected);
         if (minions.length === 0) continue;
 
         // tier 手风琴：只有展开的等级才生成随从行，避免整池全量 DOM
@@ -143,7 +133,7 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
         const tierHead = document.createElement('div');
         tierHead.className = 'sep bg-pool-tier';
         tierHead.style.cursor = 'pointer';
-        tierHead.textContent = `${opened ? '▾' : '▸'} ${fmt('bg.tier', { n: group.tier })} ×${minions.length}`;
+        tierHead.textContent = `${collapseChevron(!opened)} ${fmt('bg.tier', { n: group.tier })} ×${minions.length}`;
         host.makeKeyboardClickable(tierHead);
         tierHead.addEventListener('click', (e) => {
           e.stopPropagation();

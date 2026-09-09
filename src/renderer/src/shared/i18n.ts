@@ -5,11 +5,12 @@
  * - t()：缺键显示键名（便于发现漏收录的 key）；
  * - tOr()/fmtOr()：缺键回退到调用点给定的英文文案（fallback 串一律用英文书写）；
  * - tEnumOr()：raw 缺失时的展示由各窗口自定（主窗 misc.unknown / 悬浮层空串），
- *   经 emptyFallback 参数传入，与 overlayCounters.i18nEnumValue 同口径。
+ *   经 emptyFallback 参数传入；口径单源为 src/shared/overlay.i18nEnumValue。
  */
 
 import { currentState } from './context.js';
 import {
+  i18nEnumValue,
   isArenaLiveGameType,
   overlayArtLocale,
   overlayDeckDisplayName,
@@ -46,8 +47,7 @@ export function fmtOr(
  * raw 缺失时的回退由调用方窗口指定（主窗传 t('misc.unknown')，悬浮层传 ''）。
  */
 export function tEnumOr(prefix: string, raw: string | undefined, emptyFallback: string): string {
-  if (!raw) return emptyFallback;
-  return currentState()?.i18n[`${prefix}.${raw}`] ?? raw;
+  return i18nEnumValue(currentState()?.i18n, prefix, raw, emptyFallback);
 }
 
 /** 竞技场 / 地下竞技场对局类型。单源：src/shared/overlay.isArenaLiveGameType（R-14） */

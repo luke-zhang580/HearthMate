@@ -13,11 +13,15 @@ import { initOverlayBg, renderBgPanel } from './overlayBg.js';
 import { metaOf, metaNum } from './overlayMath.js';
 import { errorText } from '../../shared/format.js';
 import {
+  cardPopPosition,
   fitMoreTotal,
+  overlayFontPx,
   fitPopExtraRows,
+  fitPopKeepItems,
   popArtMaxHeightVh,
   synergyKeySet,
   synergyLinked,
+  turnChimeVolume,
 } from '../../shared/overlay.js';
 import { stripSetPrefix } from '../../shared/cardId.js';
 import {
@@ -125,7 +129,7 @@ const handMarksStrip = document.getElementById('hand-marks');
 const streamerMask = document.getElementById('streamer-mask');
 const streamerMaskBg = document.getElementById('streamer-mask-bg');
 
-/** 与 overlayCounters.i18nEnumValue 同口径（缺 raw 回退空串，与主窗 misc.unknown 不同） */
+/** 枚举翻译（缺 raw 回退空串，与主窗 misc.unknown 不同）；口径单源见 i18n.tEnumOr */
 function tEnum(prefix: string, raw?: string): string {
   return tEnumOr(prefix, raw, t('misc.unknown'));
 }
@@ -232,7 +236,7 @@ function renderOverlayFrame(): void {
   document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
 
   // 根字号驱动面板内 em 文字缩放（布局尺寸仍用 px）
-  const fontPx = `${Math.round(13 * (s.overlayFontScale ?? 1))}px`;
+  const fontPx = `${overlayFontPx(s.overlayFontScale)}px`;
   deckPanel.style.fontSize = fontPx;
   oppPanel.style.fontSize = fontPx;
   if (bgPanel) bgPanel.style.fontSize = fontPx;
@@ -519,9 +523,8 @@ function fitPopToViewport(): void {
   const trimRows = (grid: HTMLElement, rowsToDrop: number): number => {
     const cols = grid.classList.contains('two-col') ? 2 : 1;
     const items = grid.children.length;
-    const rows = Math.ceil(items / cols);
-    const needRows = Math.min(rows, rowsToDrop);
-    const keepItems = Math.max(0, Math.min(items, (rows - needRows) * cols));
+    // 行数 → 保留张数换算单源：shared/overlay.fitPopKeepItems（rowH=1 时 overflow 即行数）
+    const { needRows, keepItems } = fitPopKeepItems({ items, cols, overflow: rowsToDrop, rowH: 1 });
     for (let i = items; i > keepItems; i--) {
       const last = grid.lastElementChild;
       if (!last) break;
@@ -536,7 +539,6 @@ function fitPopToViewport(): void {
     const firstRow = grid.firstElementChild as HTMLElement | null;
     const rowH = (firstRow?.offsetHeight || 26) + 3; // 3 = 网格 gap
     lastRowH = rowH;
-    // 与 overlayCounters.fitPopKeepItems 同口径
     const dropped = trimRows(grid, Math.ceil((h - limit) / rowH));
     h -= dropped * rowH;
   }
@@ -583,13 +585,16 @@ function positionPop(anchor: HTMLElement): void {
   const ar = anchor.getBoundingClientRect();
   const popW = cardPop.offsetWidth || 270;
   const popH = cardPop.offsetHeight || 360;
-  // 与 overlayCounters.cardPopPosition(prefer: 'left') 同口径
-  let x = ar.left - popW - 10;
-  if (x < 8) x = ar.right + 10;
-  if (x + popW > innerWidth - 8) x = Math.max(8, innerWidth - popW - 8);
-  let y = ar.top;
-  if (y + popH > innerHeight - 8) y = Math.max(8, innerHeight - popH - 8);
-  if (y < 8) y = 8;
+  const { x, y } = cardPopPosition({
+    prefer: 'left',
+    anchorLeft: ar.left,
+    anchorRight: ar.right,
+    anchorTop: ar.top,
+    popW,
+    popH,
+    innerW: innerWidth,
+    innerH: innerHeight,
+  });
   cardPop.style.left = `${x}px`;
   cardPop.style.top = `${y}px`;
 }
@@ -716,8 +721,7 @@ let chimeCtx: AudioContext | null = null;
 
 function playTurnChime(): void {
   try {
-    // 与 overlayCounters.turnChimeVolume 同口径（缺省 0.5，夹在 0.05–1）
-    const vol = Math.min(1, Math.max(0.05, state?.settings.turnSoundVolume ?? 0.5));
+    const vol = turnChimeVolume(state?.settings.turnSoundVolume);
     // 复用单例 AudioContext：每回合 new + close 会反复建销音频线程
     if (!chimeCtx) {
       const Ctx =

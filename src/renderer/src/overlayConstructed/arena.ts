@@ -5,6 +5,7 @@ import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { arenaOfferWrTone, arenaImpactTone, arenaOfferParentCards } from '../overlayMath.js';
+import { arenaOfferScoreLabel } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 
 function hideArenaDraftUi(): void {
@@ -30,7 +31,9 @@ function arenaOfferTip(p: NonNullable<AppState['hs']['arenaOffer']>['cards'][num
     p.projectedDeckScore != null
       ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) })
       : '',
-    p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
+    arenaOfferScoreLabel(p.rankScore)
+      ? fmt('arena.offerScore', { n: arenaOfferScoreLabel(p.rankScore)! })
+      : '',
     p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
     p.synergies?.length
       ? fmt('arena.offerSynergy', {
@@ -182,8 +185,8 @@ function renderArenaDraftListPanel(
       name: p.name || p.cardId,
       right: p.recommended
         ? t('arena.offerRecommended')
-        : p.rankScore != null
-          ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) })
+        : arenaOfferScoreLabel(p.rankScore)
+          ? fmt('arena.offerScore', { n: arenaOfferScoreLabel(p.rankScore)! })
           : '',
       pct: p.wr != null ? fmt('cloud.wr', { n: Math.round(p.wr) }) : '',
       cardId: p.cardId,

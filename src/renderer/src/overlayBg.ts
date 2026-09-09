@@ -9,7 +9,7 @@ import { host, setHost, lastBgFp, bgPoolTiles, type OverlayBgHost } from './over
 import { renderBgMain } from './overlayBg/main.js';
 import { combatSliceState, syncBgCombatSignature } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
-import { bgMainFpSlice } from '../../shared/overlay.js';
+import { bgMainFpSlice, bgPanelShouldShow } from '../../shared/overlay.js';
 
 export type { OverlayBgHost } from './overlayBg/state.js';
 
@@ -43,7 +43,7 @@ export function renderBgPanel(): boolean {
     return false;
   }
   const bg = liveState()!.bg;
-  const show = !!bg && liveState()!.settings.showBgPanel !== false; // bgPanelShouldShow
+  const show = bgPanelShouldShow(!!bg, liveState()!.settings.showBgPanel);
   host.bgPanel.classList.toggle('hidden', !show);
   if (!show || !bg) {
     lastBgFp.bg = '';
