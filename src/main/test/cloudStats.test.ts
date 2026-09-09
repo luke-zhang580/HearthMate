@@ -5,6 +5,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import {
+  isValidArenaMatchPayload,
+  isValidBgHeroPayload,
+  isValidConstructedOverviewPayload,
+} from '../cloudParse';
+import {
   ARENA_MIN_WR_SAMPLE,
   CLOUD_CACHE_TTL_MS,
   CLOUD_STATS_RETRY_MS,
@@ -22,7 +27,6 @@ import {
   cloudEndpointsFromFirestonePack,
   mergeCloudEndpoints,
   appendQueryIfBare,
-  firestonePatchesUrl,
   parseArenaCardStats,
   parseArenaClassStats,
   parseArenaDiscoverPool,
@@ -41,15 +45,11 @@ import {
   buildConstructedRefreshKey,
   cloudFetchHasAny,
   cloudFetchIncomplete,
-  cloudRefreshAllowed,
-  cloudRefreshStillCurrent,
-  constructedStatsNonEmpty,
   cloudMapIfNonEmpty,
-  cloudKeepIfNonEmpty,
   cloudMapSize,
-  arenaCloudShouldBumpRevision,
-  cloudServicePresent,
   cloudStatsShouldEnable,
+  winrateScaleOf,
+  CLOUD_CACHE_PRUNE_AGE_MS,
   mergeBgHeroCloudStats,
   withMergedBgHeroCloud,
   cloudArchetypesRecord,
@@ -58,10 +58,7 @@ import {
   cloudConstructedSliceShouldAttach,
   cloudSliceFromSettings,
   resolveArenaCloudSlice,
-  cloudRetryShouldSchedule,
-  constructedDeckKeyUnchanged,
   topArenaCardsForClass,
-  unwrapCache,
   wrapCache,
   type ArenaCardCloudStat,
 } from '../cloudStats';
@@ -249,18 +246,38 @@ test('parseArenaClassStats：同职业多英雄技能按场次合并', () => {
   assert.equal(ladder.length, 2);
 });
 
-test('parseConstructedArchetypes: winrate 0–1 → 0–100', () => {
-  const map = parseConstructedArchetypes({
+test('parseConstructedArchetypes: winrate 单位按整份 payload 判定（D-14）', () => {
+  // 整份都是 0–1 → 视为比例，统一 ×100
+  const fraction = parseConstructedArchetypes({
     archetypeStats: [
       { name: 'pure-paladin', winrate: 0.55, totalGames: 1200 },
-      { name: 'tempo-mage', winrate: 48, totalGames: 80 },
+      { name: 'tempo-mage', winrate: 0.48, totalGames: 80 },
       { name: '', winrate: 0.5, totalGames: 1 },
     ],
   });
-  assert.equal(map.size, 2);
-  assert.equal(map.get('pure-paladin')?.wr, 55);
-  assert.equal(map.get('pure-paladin')?.n, 1200);
-  assert.equal(map.get('tempo-mage')?.wr, 48);
+  assert.equal(fraction.size, 2);
+  assert.equal(fraction.get('pure-paladin')?.wr, 55);
+  assert.equal(fraction.get('pure-paladin')?.n, 1200);
+  assert.equal(fraction.get('tempo-mage')?.wr, 48);
+
+  // 出现 >1 的值 → 整份视为已是百分比；0.6 不再被逐行启发式乘成 60
+  const percent = parseConstructedArchetypes({
+    archetypeStats: [
+      { name: 'big', winrate: 52.5, totalGames: 900 },
+      { name: 'fringe', winrate: 0.6, totalGames: 500 },
+      { name: 'nan-games', winrate: 50, totalGames: Number.NaN },
+    ],
+  });
+  assert.equal(percent.get('big')?.wr, 52.5);
+  assert.equal(percent.get('fringe')?.wr, 0.6);
+  assert.equal(percent.get('nan-games')?.n, 0, 'totalGames 放行 NaN 会渲染成 NaN 场');
+});
+
+test('winrateScaleOf：空表 / 全无效回退为恒等', () => {
+  assert.equal(winrateScaleOf([])(0.5), 0.5);
+  assert.equal(winrateScaleOf([undefined, Number.NaN])(0.5), 0.5);
+  assert.equal(winrateScaleOf([0.5, 0.6])(0.5), 50);
+  assert.equal(winrateScaleOf([0.5, 60])(0.5), 0.5);
 });
 
 test('parseConstructedCardStats: 多原型加权合并为 meta 形状', () => {
@@ -334,15 +351,12 @@ test('parseConstructedCardStats: 低样本保留分母/可靠性，但不输出�
   assert.equal(cards.TINY.mullWr, undefined);
 });
 
-test('cache TTL: isCacheFresh / wrap / unwrap', () => {
+test('cache TTL: isCacheFresh / wrap', () => {
   const now = 1_700_000_000_000;
   assert.equal(isCacheFresh(now - 1000, now), true);
   assert.equal(isCacheFresh(now - CLOUD_CACHE_TTL_MS - 1, now), false);
   assert.equal(isCacheFresh(now + 1, now), false);
-  const wrapped = wrapCache({ ok: 1 }, now - 1000);
-  assert.deepEqual(unwrapCache(wrapped, now), { ok: 1 });
-  assert.equal(unwrapCache(wrapped, now + CLOUD_CACHE_TTL_MS), null);
-  assert.equal(unwrapCache({ fetchedAt: 'bad' }, now), null);
+  assert.deepEqual(wrapCache({ ok: 1 }, now - 1000), { fetchedAt: now - 1000, data: { ok: 1 } });
 });
 
 test('CloudStatsService：关闭开关全部返回 null', async () => {
@@ -414,40 +428,50 @@ test('CloudStatsService：注入 fetch + 磁盘缓存 TTL + 映射', async () =>
   assert.equal(hits, 2);
 });
 
-test('CloudStatsService.oldestCacheAgeMs：只统计当前切片键，忽略废弃文件', () => {
+test('CloudStatsService.oldestCacheAgeMs：只统计当前切片键，忽略废弃文件', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-age-'));
   const now = 2_000_000_000_000;
   const svc = new CloudStatsService(dir, { now: () => now, enabled: true });
-  assert.equal(svc.oldestCacheAgeMs(), undefined);
-  svc.writeCache('bg-hero-stats-mmr-100-last-patch', { ok: true }, now - 1_000);
-  svc.writeCache('constructed-archetypes-legend-diamond-last-patch', { ok: true }, now - 5_000);
-  assert.equal(svc.oldestCacheAgeMs(), 5_000);
+  assert.equal(await svc.oldestCacheAgeMs(), undefined);
+  await svc.writeCache('bg-hero-stats-mmr-100-last-patch', { ok: true }, now - 1_000);
+  await svc.writeCache(
+    'constructed-archetypes-legend-diamond-last-patch',
+    { ok: true },
+    now - 5_000,
+  );
+  assert.equal(await svc.oldestCacheAgeMs(), 5_000);
   // 陈旧的无关键 / 废弃切片文件不得把启动延迟打成 0
-  svc.writeCache('bg-hero-stats-mmr-100-past-seven', { ok: true }, now - 86_400_000);
-  svc.writeCache('unrelated-legacy', { ok: true }, now - 86_400_000);
-  assert.equal(svc.oldestCacheAgeMs(), 5_000);
+  await svc.writeCache('bg-hero-stats-mmr-100-past-seven', { ok: true }, now - 86_400_000);
+  await svc.writeCache('unrelated-legacy', { ok: true }, now - 86_400_000);
+  assert.equal(await svc.oldestCacheAgeMs(), 5_000);
+  // 只读文件头拿 fetchedAt：正文非 wrapCache 顺序（fetchedAt 不在最前）时退回整份解析
+  fs.writeFileSync(
+    path.join(dir, 'arena-discover-latest.json'),
+    JSON.stringify({ data: { ok: true }, fetchedAt: now - 9_000 }),
+  );
+  assert.equal(await svc.oldestCacheAgeMs(), 9_000);
 });
 
-test('CloudStatsService.readEnvelope：时钟回拨后短期未来 fetchedAt 仍可读', () => {
+test('CloudStatsService.readEnvelope：时钟回拨后短期未来 fetchedAt 仍可读', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-skew-'));
   const now = 2_000_000_000_000;
   const svc = new CloudStatsService(dir, { now: () => now, enabled: true });
   const key = 'bg-hero-stats-mmr-100-last-patch';
-  assert.equal(svc.writeCache(key, { ok: true }, now + 60 * 60 * 1000), true);
-  assert.deepEqual(svc.readCache<{ ok: boolean }>(key), { ok: true });
-  assert.deepEqual(svc.readCacheStale<{ ok: boolean }>(key), { ok: true });
-  svc.writeCache('arena-discover-latest', { ok: true }, now + 30 * 24 * 60 * 60 * 1000);
-  assert.equal(svc.readCache('arena-discover-latest'), null);
-  assert.equal(svc.readCacheStale('arena-discover-latest'), null);
+  assert.equal(await svc.writeCache(key, { ok: true }, now + 60 * 60 * 1000), true);
+  assert.deepEqual(await svc.readCache<{ ok: boolean }>(key), { ok: true });
+  assert.deepEqual(await svc.readCacheStale<{ ok: boolean }>(key), { ok: true });
+  await svc.writeCache('arena-discover-latest', { ok: true }, now + 30 * 24 * 60 * 60 * 1000);
+  assert.equal(await svc.readCache('arena-discover-latest'), null);
+  assert.equal(await svc.readCacheStale('arena-discover-latest'), null);
 });
 
-test('CloudStatsService.writeCache：写失败返回 false 且 persistFailed 可查', () => {
+test('CloudStatsService.writeCache：写失败返回 false 且 persistFailed 可查', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-persist-'));
   const blocker = path.join(dir, 'not-a-dir');
   fs.writeFileSync(blocker, 'x');
   const svc = new CloudStatsService(blocker, { now: () => 1, enabled: true });
   const name = 'bg-hero-stats-mmr-100-last-patch';
-  assert.equal(svc.writeCache(name, { ok: true }), false);
+  assert.equal(await svc.writeCache(name, { ok: true }), false);
   const status = svc.endpointStatuses()[name];
   assert.ok(status);
   assert.equal(status.persistFailed, true);
@@ -509,7 +533,7 @@ test('CloudStatsService：空/错结构 200 与网络失败保留有效 stale �
   }
 });
 
-test('CloudStatsService：未来 fetchedAt 超过 7 天视为损坏，新鲜与 stale 均拒绝', () => {
+test('CloudStatsService：未来 fetchedAt 超过 7 天视为损坏，新鲜与 stale 均拒绝', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-future-'));
   const now = 1_700_000_000_000;
   fs.writeFileSync(
@@ -517,8 +541,8 @@ test('CloudStatsService：未来 fetchedAt 超过 7 天视为损坏，新鲜与 
     JSON.stringify(wrapCache({ validShape: true }, now + 30 * 24 * 60 * 60 * 1000)),
   );
   const svc = new CloudStatsService(dir, { enabled: true, now: () => now });
-  assert.equal(svc.readCache('future'), null);
-  assert.equal(svc.readCacheStale('future'), null);
+  assert.equal(await svc.readCache('future'), null);
+  assert.equal(await svc.readCacheStale('future'), null);
 });
 
 test('CloudStatsService：构筑聚合覆盖率不足保留旧缓存，达到 9/12 才替换', async () => {
@@ -685,7 +709,7 @@ test('CloudStatsService：构筑更新时间不被其它数据集缓存命中覆
   const svc = new CloudStatsService(dir, { enabled: true, now: () => now });
   assert.ok(await svc.getConstructedCardStats());
   assert.equal(svc.constructedUpdatedAt, constructedAt);
-  assert.deepEqual(svc.readCache<{ ok: boolean }>('other'), { ok: true });
+  assert.deepEqual(await svc.readCache<{ ok: boolean }>('other'), { ok: true });
   assert.equal(svc.updatedAt, otherAt);
   assert.equal(svc.constructedUpdatedAt, constructedAt);
 });
@@ -1296,29 +1320,12 @@ test('cloudFetchHasAny / cloudFetchIncomplete：全失败重试；缺任一片�
   assert.equal(cloudFetchHasAny({ ...empty, constructed: true }), true);
   assert.equal(cloudFetchIncomplete({ ...full, arenaUg: 0 }), true);
   assert.equal(CLOUD_STATS_RETRY_MS, 60_000);
-  assert.equal(cloudRefreshAllowed(true, {}), true);
-  assert.equal(cloudRefreshAllowed(true, null), false);
-  assert.equal(cloudRefreshAllowed(false, {}), false);
-  assert.equal(cloudRefreshStillCurrent(true, 2, 2), true);
-  assert.equal(cloudRefreshStillCurrent(true, 2, 3), false);
-  assert.equal(cloudRefreshStillCurrent(false, 2, 2), false);
-  assert.equal(constructedStatsNonEmpty({ A: 1 }), true);
-  assert.equal(constructedStatsNonEmpty({}), false);
-  assert.equal(constructedStatsNonEmpty(null), false);
   const filled = new Map([['h', 1]]);
   assert.equal(cloudMapIfNonEmpty(filled), filled);
   assert.equal(cloudMapIfNonEmpty(new Map()), undefined);
-  const kept = new Map([['old', 2]]);
-  assert.equal(cloudKeepIfNonEmpty(filled, kept), filled);
-  assert.equal(cloudKeepIfNonEmpty(new Map(), kept), kept);
-  assert.equal(cloudKeepIfNonEmpty(undefined, kept), kept);
   assert.equal(cloudMapSize(filled), 1);
   assert.equal(cloudMapSize(new Map()), 0);
   assert.equal(cloudMapSize(undefined), 0);
-  assert.equal(arenaCloudShouldBumpRevision(1, 0), true);
-  assert.equal(arenaCloudShouldBumpRevision(0, 0), false);
-  assert.equal(cloudServicePresent({}), true);
-  assert.equal(cloudServicePresent(null), false);
   assert.equal(cloudStatsShouldEnable(true), true);
   assert.equal(cloudStatsShouldEnable(false), false);
 });
@@ -1434,14 +1441,6 @@ test('resolveArenaCloudSlice：last-patch + 新补丁改 past-3；显式切片�
   assert.equal(failed.arenaTimeSlice, 'last-patch');
 });
 
-test('cloudRetry / constructedDeckKey 闸门', () => {
-  assert.equal(cloudRetryShouldSchedule(false, true), true);
-  assert.equal(cloudRetryShouldSchedule(true, true), false);
-  assert.equal(cloudRetryShouldSchedule(false, false), false);
-  assert.equal(constructedDeckKeyUnchanged('a', 'a'), true);
-  assert.equal(constructedDeckKeyUnchanged('a', 'b'), false);
-});
-
 /* ---------- 端点配置集中 + 用户覆盖（P2-20b） ---------- */
 
 const VALID_HERO_PAYLOAD = {
@@ -1489,26 +1488,6 @@ test('firestoneUrlToCloudPath：本机解包 URL 转相对路径并带上 ?v=', 
   assert.equal(merged.constructedOverviewPath, DEFAULT_CLOUD_ENDPOINTS.constructedOverviewPath);
   assert.equal(appendQueryIfBare('https://x/a.gz.json', 'v=4'), 'https://x/a.gz.json?v=4');
   assert.equal(appendQueryIfBare('https://x/a.gz.json?v=4', 'v=4'), 'https://x/a.gz.json?v=4');
-  assert.equal(
-    firestonePatchesUrl({
-      version: '1',
-      extractedAt: 1,
-      related: { FOO_1: ['FOO_1t'] },
-      groups: {},
-      endpoints: { patches: 'https://static.zerotoheroes.com/hearthstone/data/patches.json' },
-    }),
-    'https://static.zerotoheroes.com/hearthstone/data/patches.json',
-  );
-  assert.equal(
-    firestonePatchesUrl({
-      version: '1',
-      extractedAt: 1,
-      related: { FOO_1: ['FOO_1t'] },
-      groups: {},
-      endpoints: { patches: 'https://evil.example/patches.json' },
-    }),
-    undefined,
-  );
 });
 
 test('fillEndpointTemplate：占位符填充，未知占位符原样保留', () => {
@@ -1806,4 +1785,126 @@ test('CloudStatsService：configureSlice 清空旧切片端点状态；请求携
   svc.configureSlice({ bgTimeSlice: 'past-seven' });
   assert.deepEqual(svc.endpointStatuses(), {}, '切片变化后旧状态不再描述当前配置');
   assert.equal(svc.cloudDegraded(), false);
+});
+
+/* ---------- D-04 / D-07 / D-15 / D-23 ---------- */
+
+test('CloudStatsService.updatedAt：只在新鲜路径累进，stale 回落写 staleUpdatedAt（D-04）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-updatedat-'));
+  const now = 3_000_000_000_000;
+  const svc = new CloudStatsService(dir, { enabled: true, now: () => now });
+  await svc.writeCache('newer', { ok: true }, now - 1_000);
+  await svc.writeCache('older', { ok: true }, now - 5_000);
+  await svc.readCache('newer');
+  assert.equal(svc.updatedAt, now - 1_000);
+  // 7 端点并发下完成顺序不得决定显示时间：较老的新鲜缓存不能把它拉回去
+  await svc.readCache('older');
+  assert.equal(svc.updatedAt, now - 1_000, 'updatedAt 只 Math.max 累进');
+  assert.equal(svc.staleUpdatedAt, undefined);
+
+  await svc.writeCache('ancient', { ok: true }, now - CLOUD_CACHE_TTL_MS - 10_000);
+  assert.deepEqual(await svc.readCacheStale<{ ok: boolean }>('ancient'), { ok: true });
+  assert.equal(svc.updatedAt, now - 1_000, 'stale 回落不倒退 updatedAt');
+  assert.equal(svc.staleUpdatedAt, now - CLOUD_CACHE_TTL_MS - 10_000);
+});
+
+test('CloudStatsService.pruneCache：清理超龄废弃缓存文件（D-07）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-prune-'));
+  const now = 3_000_000_000_000;
+  const svc = new CloudStatsService(dir, { enabled: true, now: () => now });
+  await svc.writeCache('constructed-cards-detail-9999', { ok: true }, now);
+  await svc.writeCache('bg-hero-stats-mmr-100-last-patch', { ok: true }, now);
+  const stale = path.join(dir, 'constructed-cards-detail-9999.json');
+  // mtime 走文件系统墙钟：注入的逻辑 now() 不参与年龄判断
+  const old = new Date(Date.now() - CLOUD_CACHE_PRUNE_AGE_MS - 60_000);
+  fs.utimesSync(stale, old, old);
+  fs.writeFileSync(path.join(dir, 'not-json.txt'), 'x');
+
+  const removed = await svc.pruneCache();
+  assert.deepEqual(removed, ['constructed-cards-detail-9999.json']);
+  assert.equal(fs.existsSync(stale), false);
+  assert.equal(fs.existsSync(path.join(dir, 'bg-hero-stats-mmr-100-last-patch.json')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'not-json.txt')), true);
+  assert.deepEqual(await new CloudStatsService(path.join(dir, 'nope')).pruneCache(), []);
+});
+
+test('端点 validator 只做浅层扫描，与 parse* 口径一致（D-15）', () => {
+  // 有效载荷：validator 通过且 parse 出条目
+  assert.equal(
+    isValidBgHeroPayload({ heroStats: [{ heroCardId: 'A', averagePosition: 4 }] }),
+    false,
+  );
+  assert.equal(
+    isValidBgHeroPayload({
+      heroStats: [{ heroCardId: 'A', averagePosition: 4, dataPoints: 10 }],
+    }),
+    true,
+  );
+  assert.equal(isValidBgHeroPayload({ heroStats: [] }), false);
+  assert.equal(isValidBgHeroPayload(null), false);
+  assert.equal(
+    isValidBgHeroPayload({
+      heroStats: [{ heroCardId: 'A', averagePosition: 4, dataPoints: Number.NaN }],
+    }),
+    false,
+    'NaN 样本量不算有效数据',
+  );
+  assert.equal(
+    isValidConstructedOverviewPayload({ archetypeStats: [{ name: 'a', winrate: 0.5 }] }),
+    false,
+  );
+  assert.equal(
+    isValidConstructedOverviewPayload({
+      archetypeStats: [{ name: 'a', winrate: 0.5, totalGames: 10 }],
+    }),
+    true,
+  );
+  assert.equal(
+    isValidArenaMatchPayload({ stats: [{ cardId: 'A', stats: { drawn: 10, drawnThenWin: 6 } }] }),
+    true,
+  );
+  assert.equal(
+    isValidArenaMatchPayload({ stats: [{ cardId: 'A', stats: { drawn: 0, drawnThenWin: 0 } }] }),
+    false,
+  );
+});
+
+test('getConstructedCardStats：同参数在途复用，旧代际不写实例字段（D-23）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-inflight-'));
+  const now = 3_100_000_000_000;
+  let overviewHits = 0;
+  let release: (() => void) | null = null;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    now: () => now,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview')) {
+        overviewHits++;
+        await gate;
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    },
+  });
+  const a = svc.getConstructedCardStats(['CS2_029']);
+  const b = svc.getConstructedCardStats(['CS2_029']);
+  release!();
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.equal(ra, rb, '同参数在途调用共用一次拉取');
+  assert.equal(overviewHits, 1);
+});
+
+test('parseConstructedCardStats: 跨原型聚合按剥前缀后的 id 累加（D-05）', () => {
+  // 上游同一端点混写 CORE_X 与 X（archetypes.json 三个 CORE_ 核心卡已实证）
+  const cards = parseConstructedCardStats([
+    [{ cardId: 'CORE_CS2_029', drawn: 100, drawnThenWin: 60 }],
+    [{ cardId: 'CS2_029', drawn: 100, drawnThenWin: 40 }],
+    [{ cardId: 'VAN_CS2_029', drawn: 200, drawnThenWin: 100 }],
+  ]);
+  assert.deepEqual(Object.keys(cards), ['CS2_029'], '别名不再各算一份，样本量不再被切碎');
+  assert.equal(cards.CS2_029.wrN, 400);
+  assert.equal(cards.CS2_029.wr, 50);
 });

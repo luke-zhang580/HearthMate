@@ -5,6 +5,9 @@
  * 导出保持不变。
  */
 
+import * as zlib from 'node:zlib';
+import { promisify } from 'node:util';
+
 /** 出站请求统一 UA 标识（对齐 relatedData 先例；公开数据源使用礼仪：可被上游识别与联系） */
 export const HEARTHMATE_USER_AGENT = 'Mozilla/5.0 HearthMate';
 
@@ -19,6 +22,13 @@ export class HttpStatusError extends Error {
 export interface FetchPolicy {
   /** 单次尝试的超时（每次重试独立计时）；缺省不限时 */
   timeoutMs?: number;
+  /** 外部取消信号（D-08 / D-13）：中止当前尝试与重试等待，且不再重试 */
+  signal?: AbortSignal;
+  /**
+   * 允许跟随重定向到的额外主机名（小写）。缺省只跟随同主机 https 重定向（D-13：
+   * 此前 redirect:'follow' 不校验目标）；最多 MAX_REDIRECTS 跳。
+   */
+  redirectHosts?: readonly string[];
   /** 设置 User-Agent 请求头 */
   userAgent?: string;
   /** 额外请求头；与 userAgent 合并（显式 headers 优先） */
@@ -34,6 +44,10 @@ export interface FetchPolicy {
 const DEFAULT_RETRY_BASE_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 30_000;
 const MAX_ATTEMPTS_CAP = 10;
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+/** 4xx 里仍值得重试的状态：408 超时、429 限流 */
+const RETRYABLE_CLIENT_STATUSES = new Set([408, 429]);
 
 function sanitizeAttempts(requested: number | undefined): number {
   if (requested === undefined || !Number.isFinite(requested) || requested < 1) return 1;
@@ -47,16 +61,60 @@ function sanitizeRetryDelay(requested: number | undefined): number {
   return Math.min(MAX_RETRY_DELAY_MS, requested);
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function abortError(): DOMException {
   return new DOMException('This operation was aborted', 'AbortError');
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError();
+}
+
+/** 可被外部 signal 打断的等待（D-13：此前重试 sleep 不可中断） */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+/** 确定性失败不重试：4xx（除 408/429）、外部取消 */
+function retryable(err: unknown, policy: FetchPolicy): boolean {
+  if (policy.signal?.aborted) return false;
+  if (err instanceof HttpStatusError) {
+    return err.status < 400 || err.status >= 500 || RETRYABLE_CLIENT_STATUSES.has(err.status);
+  }
+  return true;
+}
+
+/** 重定向目标校验：https、同主机或白名单主机 */
+function redirectTarget(from: string, location: string, policy: FetchPolicy): string {
+  let target: URL;
+  try {
+    target = new URL(location, from);
+  } catch {
+    throw new Error(`invalid redirect target: ${location}`);
+  }
+  const origin = new URL(from);
+  const allowed = new Set([origin.hostname.toLowerCase(), ...(policy.redirectHosts ?? [])]);
+  if (target.protocol !== 'https:' || !allowed.has(target.hostname.toLowerCase())) {
+    throw new Error(`redirect target rejected: ${target.hostname}`);
+  }
+  return target.toString();
 }
 
 /**
@@ -71,6 +129,7 @@ interface FetchAttempt {
 }
 
 async function fetchAttempt(url: string, policy: FetchPolicy): Promise<FetchAttempt> {
+  throwIfAborted(policy.signal);
   const headers: Record<string, string> = {
     ...(policy.userAgent ? { 'User-Agent': policy.userAgent } : {}),
     ...(policy.headers ?? {}),
@@ -80,21 +139,34 @@ async function fetchAttempt(url: string, policy: FetchPolicy): Promise<FetchAtte
     policy.timeoutMs !== undefined && Number.isFinite(policy.timeoutMs)
       ? setTimeout(() => ac.abort(), policy.timeoutMs)
       : undefined;
+  const onOuterAbort = (): void => ac.abort();
+  policy.signal?.addEventListener('abort', onOuterAbort, { once: true });
   const dispose = (): void => {
     if (timer !== undefined) clearTimeout(timer);
+    policy.signal?.removeEventListener('abort', onOuterAbort);
   };
   try {
     const doFetch = policy.fetchFn ?? fetch;
-    const res = await doFetch(url, {
-      signal: ac.signal,
-      ...(Object.keys(headers).length > 0 ? { headers } : {}),
-    });
-    if (!res.ok) {
-      dispose();
-      void res.body?.cancel().catch(() => {});
-      throw new HttpStatusError(res.status);
+    let current = url;
+    for (let hop = 0; ; hop++) {
+      const res = await doFetch(current, {
+        signal: ac.signal,
+        redirect: 'manual',
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      });
+      if (REDIRECT_STATUSES.has(res.status)) {
+        void res.body?.cancel().catch(() => {});
+        const location = res.headers?.get?.('location');
+        if (!location || hop >= MAX_REDIRECTS) throw new HttpStatusError(res.status);
+        current = redirectTarget(current, location, policy);
+        continue;
+      }
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        throw new HttpStatusError(res.status);
+      }
+      return { response: res, signal: ac.signal, dispose };
     }
-    return { response: res, signal: ac.signal, dispose };
   } catch (err) {
     dispose();
     throw err;
@@ -136,9 +208,9 @@ async function withRetry<T>(policy: FetchPolicy, run: () => Promise<T>): Promise
       return await run();
     } catch (e) {
       lastErr = e;
-      if (attempt < maxAttempts) {
-        await sleep(Math.min(MAX_RETRY_DELAY_MS, baseDelay * 2 ** (attempt - 1)));
-      }
+      if (attempt >= maxAttempts || !retryable(e, policy)) break;
+      if (isAbortError(e) && policy.signal?.aborted) break;
+      await sleep(Math.min(MAX_RETRY_DELAY_MS, baseDelay * 2 ** (attempt - 1)), policy.signal);
     }
   }
   throw lastErr;
@@ -242,4 +314,19 @@ export async function readJsonResponseLimited(
   return JSON.parse(
     (await readResponseBytesLimited(response, maxBytes, signal)).toString('utf8'),
   ) as unknown;
+}
+
+const gunzipAsync = promisify(zlib.gunzip);
+
+/**
+ * `.gz.json` 端点正文解码（cloudStats 与 tools/refreshArchetypes 共用，D-35）：
+ * 先按明文解析（部分 CDN 已在传输层解压），失败再异步 gunzip（D-16：不在主线程同步解压）。
+ */
+export async function parseMaybeGzJson(buf: Buffer, maxOutputLength: number): Promise<unknown> {
+  try {
+    return JSON.parse(buf.toString('utf8')) as unknown;
+  } catch {
+    const plain = await gunzipAsync(buf, { maxOutputLength });
+    return JSON.parse(plain.toString('utf8')) as unknown;
+  }
 }

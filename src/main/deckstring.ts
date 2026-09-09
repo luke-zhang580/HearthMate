@@ -119,12 +119,19 @@ export function decodeDeckstring(code: string): DeckDefinition {
   }
 
   const cards: [number, number][] = [];
+  const cardIndex = new Map<number, number>();
   let total = 0;
+  // 同 dbfId 出现在 x1 / x2 / n 多个列表时合并张数（D-12）：同一副牌的不同编码解出同一牌表
   const addCard = (dbfId: number, count: number): void => {
     if (dbfId <= 0 || count <= 0) throw new Error('deckstring: invalid card entry');
     total += count;
     if (total > MAX_TOTAL_CARDS) throw new Error('deckstring: too many cards');
-    cards.push([dbfId, count]);
+    const at = cardIndex.get(dbfId);
+    if (at !== undefined) cards[at][1] += count;
+    else {
+      cardIndex.set(dbfId, cards.length);
+      cards.push([dbfId, count]);
+    }
   };
   const n1 = readListLength(r);
   for (let i = 0; i < n1; i++) addCard(r.readVarint(), 1);
@@ -144,13 +151,20 @@ export function decodeDeckstring(code: string): DeckDefinition {
     const sideboardVersion = r.readVarint();
     if (sideboardVersion === 1) {
       let sbTotal = 0;
+      const sbIndex = new Map<string, number>();
       const addSideboard = (card: number, owner: number, count: number): void => {
         if (card <= 0 || owner <= 0 || count <= 0) {
           throw new Error('deckstring: invalid sideboard entry');
         }
         sbTotal += count;
         if (sbTotal > MAX_TOTAL_CARDS) throw new Error('deckstring: too many sideboard cards');
-        sideboards.push({ card, owner, count });
+        const key = `${owner}:${card}`;
+        const at = sbIndex.get(key);
+        if (at !== undefined) sideboards[at].count += count;
+        else {
+          sbIndex.set(key, sideboards.length);
+          sideboards.push({ card, owner, count });
+        }
       };
       const s1 = readListLength(r);
       for (let i = 0; i < s1; i++) addSideboard(r.readVarint(), r.readVarint(), 1);
@@ -183,7 +197,11 @@ class VarintWriter {
   }
 
   writeVarint(n: number): void {
-    let v = n >>> 0;
+    // D-11：此前 `n >>> 0` 静默截断，dbfId 4294967301 会编成等价于 5 的合法卡组码
+    if (!Number.isInteger(n) || n < 0 || n > MAX_VARINT) {
+      throw new Error(`deckstring: varint out of range (${n})`);
+    }
+    let v = n;
     for (;;) {
       const chunk = v & 0x7f;
       v >>>= 7;
@@ -205,8 +223,10 @@ function sortIds(ids: number[]): number[] {
 }
 
 /**
- * 编码卡组码（与 decodeDeckstring 对偶）。英雄 / 1 张 / 2 张 / n 张按 dbfId 升序写出，
- * 因此同一套牌多次编码结果稳定。
+ * 编码卡组码。英雄 / 1 张 / 2 张 / n 张按 dbfId 升序写出，因此同一套牌多次编码结果稳定。
+ * 与 decodeDeckstring **非严格对偶**（D-34 注明）：decode 合并重复 dbfId、encode 重排顺序，
+ * 故 decode(encode(d)).cards 与 d.cards 可能顺序不同、重复项已合并；牌表语义等价，
+ * 比较请用 deckListFingerprint 而不是文本相等。
  */
 export function encodeDeckstring(def: DeckDefinition): string {
   if (!def.heroes.length) throw new Error('deckstring: missing hero');
@@ -334,10 +354,6 @@ export function extractDeckstring(text: string): string | null {
 /** 分享文本优先抽出卡组码；没有合法码则回退整段 trim */
 export function preferredDeckstring(text: string): string {
   return extractDeckstring(text) ?? text.trim();
-}
-
-export function preferredDeckstringOrNull(text: string): string | null {
-  return preferredDeckstring(text) || null;
 }
 
 /**

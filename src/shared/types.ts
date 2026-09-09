@@ -85,11 +85,17 @@ export interface DeckVM {
 
 /** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */
 export interface DeckAnalysis {
+  /** 法力曲线：0–6 费各一桶，索引 7 为 7+ 费；主卡组 + 备牌区合计，未知卡不计入 */
   curve: number[];
   types: { minion: number; spell: number; weapon: number; location: number };
   rarity: { common: number; rare: number; epic: number; legendary: number };
+  /** 合成尘总成本（CORE / EVENT 计 0） */
   dust: number;
   runes: { blood: number; frost: number; unholy: number };
+  /** 卡牌库查不到的张数（不进曲线 / 类型 / 尘） */
+  unknownCards?: number;
+  /** 备牌区单列（UI 可区分显示）；无备牌区时缺省 */
+  sideboard?: { cards: number; curve: number[]; dust: number };
 }
 
 export interface OppCardVM {
@@ -871,6 +877,21 @@ export interface SessionRecapVM {
   bgRatingDelta?: number;
 }
 
+/**
+ * 本地存档问题（D-02 / D-09 / D-01）：损坏已备份、读失败、归档失败、落盘失败。
+ * 正常时缺省；状态页据此提示用户（i18n: status.storeIssue.*）。backup 为备份文件名（同目录）。
+ */
+export interface StoreIssue {
+  store: 'matches' | 'decks' | 'quality';
+  kind: 'corrupt' | 'read-error' | 'archive-failed' | 'persist-failed';
+  ts: number;
+  backup?: string;
+  /** 元素级损坏：丢弃条数 / 总条数 */
+  dropped?: number;
+  total?: number;
+  detail?: string;
+}
+
 export interface HsVM {
   appVersion?: string;
   hsPath?: string;
@@ -891,6 +912,8 @@ export interface HsVM {
   hotkeyRegisterError?: string;
   /** 开机自启设置写入失败信息；成功后缺省。i18n: status.autoLaunchFailed */
   autoLaunchError?: string;
+  /** 战绩 / 卡组库 / 品质档案的存档问题；无问题时缺省。i18n: status.storeIssue.* */
+  storeIssues?: StoreIssue[];
   /** OBS WebSocket 是否已连接（Identified） */
   obsConnected?: boolean;
   /**

@@ -1,5 +1,7 @@
-import { readJsonArraySafe, writeJsonAtomic } from './fsSafe';
-import type { SavedDeck } from './types';
+import * as path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { cleanupStaleTempFiles, readJsonArraySafe, writeJsonAtomic } from './fsSafe';
+import type { SavedDeck, StoreIssue } from './types';
 
 export type { SavedDeck };
 
@@ -19,8 +21,9 @@ export function deckHeroClassFromDbf(
   return heroDbf != null ? lookup(heroDbf)?.cardClass : undefined;
 }
 
+/** 时间前缀便于排查 + 48 位随机（D-34：Math.random 6 位不够抗碰撞） */
 function newId(): string {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  return `${Date.now().toString(36)}${randomBytes(6).toString('hex')}`;
 }
 
 function sanitizeSavedDeck(raw: unknown): SavedDeck | null {
@@ -59,24 +62,61 @@ function sanitizeSavedDeck(raw: unknown): SavedDeck | null {
 
 export class DeckLibrary {
   private decks: SavedDeck[] = [];
-  /** 瞬时读失败后内存是空库；再 persist 会覆盖用户真实 decks.json，因此后续一律拒写。 */
+  /**
+   * 瞬时读失败后内存是空库；再 persist 会覆盖用户真实 decks.json，因此后续一律拒写。
+   * 内容损坏但未能备份（或元素级损坏未能备份+重写）同样拒写（D-02 / D-09）。
+   */
   private loadFailed = false;
+  private issueList: StoreIssue[] = [];
 
   constructor(private file: string) {
-    // 根不是数组（{} / null / 半截 JSON）时回退空数组并备份坏文件，避免后续 push/filter 崩溃
-    this.decks = readJsonArraySafe<unknown>(file, [], () => {
-      this.loadFailed = true;
-    })
-      .map(sanitizeSavedDeck)
-      .filter((deck): deck is SavedDeck => !!deck);
+    cleanupStaleTempFiles(path.dirname(file), { baseName: path.basename(file) });
+    // 根不是数组（{} / null / 半截 JSON）时回退空数组并备份坏文件；
+    // 元素级损坏先复制备份、再用清洗结果重写原文件，并向状态页透出。
+    this.decks = readJsonArraySafe<SavedDeck>(
+      file,
+      [],
+      (error) => {
+        this.loadFailed = true;
+        this.noteIssue({
+          kind: 'read-error',
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      },
+      {
+        element: sanitizeSavedDeck,
+        rewrite: true,
+        indent: 1,
+        onCorrupt: (info) => {
+          if (!info.backup || (info.kind === 'elements' && !info.rewritten)) this.loadFailed = true;
+          this.noteIssue({
+            kind: 'corrupt',
+            ...(info.backup ? { backup: path.basename(info.backup) } : {}),
+            ...(info.dropped !== undefined ? { dropped: info.dropped } : {}),
+            ...(info.total !== undefined ? { total: info.total } : {}),
+          });
+        },
+      },
+    );
+  }
+
+  private noteIssue(issue: Omit<StoreIssue, 'store' | 'ts'>): void {
+    this.issueList = this.issueList.filter((item) => item.kind !== issue.kind);
+    this.issueList.push({ store: 'decks', ts: Date.now(), ...issue });
+  }
+
+  /** 本次启动以来的存档问题；供状态页透出 */
+  issues(): StoreIssue[] {
+    return this.issueList.map((item) => ({ ...item }));
   }
 
   private assertWritable(): void {
     if (this.loadFailed) throw new Error(DECK_LIBRARY_LOAD_FAILED);
   }
 
+  /** 返回快照拷贝（D-22）：调用方改动不会污染内部状态 */
   list(): SavedDeck[] {
-    return this.decks;
+    return [...this.decks];
   }
 
   save(partial: {
@@ -138,6 +178,13 @@ export class DeckLibrary {
     return true;
   }
 
+  /**
+   * 每次 save / update / remove 全量原子重写（D-22）。刻意保留全量写而不做增量 / 去抖：
+   * 「写盘成功再改内存」是本类的核心不变量（失败即抛错、内存不变），增量追加或延迟写都会
+   * 让「UI 里已保存」与「磁盘上没有」出现窗口。规模上界受 MAX_SAVED_DECKS(1000) 与
+   * sanitizeSavedDeck 的逐字段截断约束（code ≤20K、notes ≤100K 字符），实际卡组库数十条、
+   * 序列化几十 KB；真要突破再考虑分片。
+   */
   private persist(decks: readonly SavedDeck[]): void {
     this.assertWritable();
     writeJsonAtomic(this.file, decks, 1);

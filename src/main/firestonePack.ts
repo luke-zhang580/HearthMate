@@ -4,9 +4,11 @@
  */
 import * as fs from 'node:fs';
 import { compareFirestoneVersion, type FirestonePack } from './firestoneExtract';
-import { stripSetPrefix } from './hs/poolRules';
+import { stripSetPrefix } from '../shared/cardId.js';
 
 export type { FirestonePack } from './firestoneExtract';
+/** 兼容再导出：hs/handPools.ts、tracker.ts 仍从这里 import；唯一实现在 shared/cardId.ts（D-17） */
+export { cardIdLookupKeys } from '../shared/cardId.js';
 
 const CARD_ID_VALUE = /^[A-Za-z][A-Za-z0-9_]{1,80}$/;
 const MAX_RELATED_SOURCES = 20_000;
@@ -87,27 +89,8 @@ export function loadFirestonePack(files: string[]): FirestonePack {
   return best ?? emptyFirestonePack();
 }
 
-export function firestoneRelatedOf(pack: FirestonePack, cardId: string): string[] {
-  if (!cardId) return [];
-  for (const key of cardIdLookupKeys(cardId)) {
-    const direct = pack.related[key];
-    if (direct?.length) return direct;
-  }
-  return [];
-}
-
 export function firestoneGroup(pack: FirestonePack, name: string): string[] {
   return pack.groups[name] ?? [];
-}
-
-export function darkGiftIds(pack: FirestonePack): Set<string> {
-  return new Set(firestoneGroup(pack, 'DARK_GIFTS'));
-}
-
-export function isDarkGiftId(pack: FirestonePack, cardId: string | undefined): boolean {
-  if (!cardId) return false;
-  const gifts = darkGiftIds(pack);
-  return cardIdLookupKeys(cardId).some((key) => gifts.has(key));
 }
 
 /** 牌池是否「看起来是黑暗馈赠」：命中数 ≥ min(3, 池大小)，1–2 张的小池要全中；CardsDb 同阈值。 */
@@ -115,12 +98,6 @@ export function darkGiftPoolHit(ids: readonly string[], isGift: (id: string) => 
   let hits = 0;
   for (const id of ids) if (isGift(id)) hits++;
   return ids.length > 0 && hits >= Math.min(3, ids.length);
-}
-
-export function poolLooksLikeDarkGifts(pack: FirestonePack, ids: readonly string[]): boolean {
-  const gifts = darkGiftIds(pack);
-  if (gifts.size === 0) return false;
-  return darkGiftPoolHit(ids, (id) => cardIdLookupKeys(id).some((key) => gifts.has(key)));
 }
 
 export function relatedSynergyHit(
@@ -137,17 +114,4 @@ export function relatedSynergyHit(
     if ((relatedOf(picked) ?? []).some((id) => stripSetPrefix(id) === want)) return true;
   }
   return false;
-}
-
-/** CORE_/VAN_ 复刻与基础 id 互查，避免解包键与对局 id 对不上。 */
-export function cardIdLookupKeys(cardId: string): string[] {
-  if (!cardId) return [];
-  const stripped = stripSetPrefix(cardId);
-  const keys = [cardId];
-  if (stripped !== cardId) keys.push(stripped);
-  for (const prefix of ['CORE_', 'VAN_'] as const) {
-    const alt = `${prefix}${stripped}`;
-    if (!keys.includes(alt)) keys.push(alt);
-  }
-  return keys;
 }

@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { CardsDb } from '../cards';
 import { loadReplayCardsDb } from '../tools/replayCards';
 
-test('loadReplayCardsDb: 标准 v6 缓存优先', async () => {
+test('loadReplayCardsDb: 标准 v6 缓存优先（只读盘不联网）', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-replay-v6-'));
   const v6 = [{ id: 'V6_CARD', dbfId: 1, name: 'V6卡', cost: 2, attack: 3 }];
   const legacy = [{ id: 'OLD_CARD', dbfId: 2, name: '旧卡', cost: 1 }];
@@ -15,7 +15,7 @@ test('loadReplayCardsDb: 标准 v6 缓存优先', async () => {
 
   const db = new CardsDb(dir);
   const mode = await loadReplayCardsDb(db, dir, 'zhCN');
-  assert.equal(mode, 'v5');
+  assert.equal(mode, 'cache');
   assert.equal(db.count, 1);
   assert.equal(db.nameOf('V6_CARD'), 'V6卡');
   assert.equal(db.get('V6_CARD')?.attack, 3);

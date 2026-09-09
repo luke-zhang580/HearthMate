@@ -1,8 +1,13 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as zlib from 'node:zlib';
-import { writeFileAtomic } from './fsSafe';
-import { fetchBytesLimited, HEARTHMATE_USER_AGENT, HttpStatusError } from './fetchSafe';
+import { writeFileAtomicAsync } from './fsSafe';
+import {
+  fetchBytesLimited,
+  HEARTHMATE_USER_AGENT,
+  HttpStatusError,
+  parseMaybeGzJson,
+} from './fetchSafe';
+import { stripSetPrefix } from '../shared/cardId.js';
 import {
   ARENA_TIME_SLICE,
   PATCHES_CONFIG_URL,
@@ -11,6 +16,7 @@ import {
   defaultCloudSlice,
 } from './cloudSlices';
 import {
+  CLOUD_CACHE_TTL_MS,
   CONSTRUCTED_MIN_DETAIL_COVERAGE,
   CONSTRUCTED_FORMAT,
   isCacheFresh,
@@ -60,7 +66,6 @@ export {
   CONSTRUCTED_FORMAT,
   isCacheFresh,
   wrapCache,
-  unwrapCache,
   parseBgHeroStats,
   normalizeArenaStatContext,
   arenaEndpointSupportsContext,
@@ -74,14 +79,8 @@ export {
   constructedMulliganSliceFrom,
   cloudFetchHasAny,
   cloudFetchIncomplete,
-  cloudRefreshAllowed,
-  cloudRefreshStillCurrent,
-  constructedStatsNonEmpty,
   cloudMapIfNonEmpty,
-  cloudKeepIfNonEmpty,
   cloudMapSize,
-  arenaCloudShouldBumpRevision,
-  cloudServicePresent,
   cloudStatsShouldEnable,
   mergeBgHeroCloudStats,
   withMergedBgHeroCloud,
@@ -90,8 +89,7 @@ export {
   cloudArchetypesRecord,
   cloudStateShouldAttach,
   cloudConstructedSliceShouldAttach,
-  cloudRetryShouldSchedule,
-  constructedDeckKeyUnchanged,
+  winrateScaleOf,
   cloudSliceFromSettings,
   resolveArenaCloudSlice,
   cloudConstructedView,
@@ -116,13 +114,20 @@ import {
 const FETCH_TIMEOUT_MS = 15_000;
 /** 时钟回拨 / 快照恢复后 fetchedAt 落在未来时的容忍上限；超过视为损坏 */
 const CLOCK_SKEW_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+/** 单端点响应上限（实测最大明细 ≈ 3 MB；16 MB 留余量） */
+const RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
+const GUNZIP_MAX_BYTES = 64 * 1024 * 1024;
+/** cloud-cache/ 清理阈值（D-07）：mtime 超过 14×TTL（7 天）的缓存文件视为废弃（切片切换、原型轮换遗留） */
+export const CLOUD_CACHE_PRUNE_AGE_MS = 14 * CLOUD_CACHE_TTL_MS;
+/** 只读信封头部即可拿到 fetchedAt（wrapCache 固定把它写在最前），无需整份 JSON.parse */
+const ENVELOPE_HEAD_BYTES = 64;
+const ENVELOPE_HEAD_RE = /^\s*\{\s*"fetchedAt"\s*:\s*(-?\d+(?:\.\d+)?)/;
 
 export {
   CLOUD_ENDPOINTS_FILE,
   DEFAULT_CLOUD_ENDPOINTS,
   fillEndpointTemplate,
   appendQueryIfBare,
-  firestonePatchesUrl,
   firestoneUrlToCloudPath,
   cloudEndpointsFromFirestonePack,
   mergeCloudEndpoints,
@@ -208,7 +213,7 @@ function pickPreferredConstructedArchetype(
       const seen = new Set<string>();
       let matchedCards = 0;
       for (const row of detail.rows) {
-        const id = row.cardId?.replace(/^(CORE_|VAN_)/i, '');
+        const id = row.cardId ? stripSetPrefix(row.cardId) : undefined;
         if (!id || seen.has(id)) continue;
         seen.add(id);
         if (preferred.has(id)) matchedCards++;
@@ -242,8 +247,19 @@ export class CloudStatsService {
   private slice: CloudSlice = defaultCloudSlice();
   /** 设置开关；false 时公开方法一律返回 null */
   enabled: boolean;
-  /** 最近一次成功拉取的时间戳（任一数据集） */
+  /**
+   * 最近一次「新鲜」数据的时间戳（网络成功或 TTL 内缓存命中，任一数据集），只 Math.max 累进（D-04）；
+   * stale 回落不再倒退它，而是写 staleUpdatedAt。
+   */
   updatedAt: number | undefined;
+  /** 最近一次 stale 回落所用缓存的落盘时间；与 updatedAt 严格分离 */
+  staleUpdatedAt: number | undefined;
+  /** getConstructedCardStats 调用代际：只有最新一次调用可提交实例字段（D-23） */
+  private constructedGeneration = 0;
+  private readonly constructedInflight = new Map<
+    string,
+    Promise<Record<string, ConstructedCardCloudStat> | null>
+  >();
   /** 当前构筑单卡统计实际对应的缓存/拉取时间，不受并行其它端点覆盖。 */
   constructedUpdatedAt: number | undefined;
   /** 当前构筑数据源自报更新时间；与本地抓取/缓存时间严格分离。 */
@@ -286,16 +302,16 @@ export class CloudStatsService {
    */
   async loadArenaMetaPatch(): Promise<{ number: number; date: string } | null> {
     if (!this.enabled) return null;
-    const cached = this.readCache<unknown>('arena-meta-patch');
+    const cached = await this.readCache<unknown>('arena-meta-patch');
     const cachedHit = parseArenaMetaPatch(cached);
     if (cachedHit) return cachedHit;
     const json = await this.fetchJsonGz(this.patchesUrl);
     const parsed = parseArenaMetaPatch(json);
     if (parsed && json != null) {
-      this.writeCache('arena-meta-patch', json);
+      await this.writeCache('arena-meta-patch', json);
       return parsed;
     }
-    return parseArenaMetaPatch(this.readCacheStale<unknown>('arena-meta-patch')) ?? null;
+    return parseArenaMetaPatch(await this.readCacheStale<unknown>('arena-meta-patch')) ?? null;
   }
 
   private endpointUrl(
@@ -389,15 +405,15 @@ export class CloudStatsService {
    * 当前切片磁盘缓存里最老的 fetchedAt 距今多久。
    * 启动调度用最老年龄：任一端点快到期就该刷，而不是被较新缓存拖到接近 2×TTL。
    * 只读当前切片键，避免废弃切片的陈旧文件把启动延迟永远打成 0。
+   * 异步且只读文件头（D-16）：不再为拿一个时间戳把每个多 MB 缓存整份解析。
    */
-  oldestCacheAgeMs(): number | undefined {
+  async oldestCacheAgeMs(): Promise<number | undefined> {
     try {
-      if (!fs.existsSync(this.cacheDir)) return undefined;
       let oldest: number | undefined;
       for (const name of this.currentSliceCacheKeys()) {
-        const env = this.readEnvelope<unknown>(name);
-        if (!env) continue;
-        if (oldest === undefined || env.fetchedAt < oldest) oldest = env.fetchedAt;
+        const fetchedAt = await this.readEnvelopeFetchedAt(name);
+        if (fetchedAt === undefined) continue;
+        if (oldest === undefined || fetchedAt < oldest) oldest = fetchedAt;
       }
       if (oldest === undefined) return undefined;
       return this.now() - oldest;
@@ -406,8 +422,66 @@ export class CloudStatsService {
     }
   }
 
+  /** 时钟回拨容忍：未来 ≤7 天按「刚抓取」，更远视为损坏 */
+  private clampFetchedAt(fetchedAt: number): number | undefined {
+    if (!Number.isFinite(fetchedAt) || fetchedAt < 0) return undefined;
+    const now = this.now();
+    if (fetchedAt > now) return fetchedAt - now > CLOCK_SKEW_MAX_MS ? undefined : now;
+    return fetchedAt;
+  }
+
+  private async readEnvelopeFetchedAt(name: string): Promise<number | undefined> {
+    const file = path.join(this.cacheDir, `${name}.json`);
+    let handle: fs.promises.FileHandle;
+    try {
+      handle = await fs.promises.open(file, 'r');
+    } catch {
+      return undefined;
+    }
+    try {
+      const head = Buffer.alloc(ENVELOPE_HEAD_BYTES);
+      const { bytesRead } = await handle.read(head, 0, ENVELOPE_HEAD_BYTES, 0);
+      const m = ENVELOPE_HEAD_RE.exec(head.subarray(0, bytesRead).toString('utf8'));
+      if (m) return this.clampFetchedAt(Number(m[1]));
+    } catch {
+      /* 头部读不出就退回整份解析 */
+    } finally {
+      await handle.close();
+    }
+    return (await this.readEnvelope<unknown>(name))?.fetchedAt;
+  }
+
   /**
-   * 拉取并解析 JSON：先按明文解析；失败再 zlib.gunzipSync 兜底。
+   * 清理废弃缓存文件（D-07）：cloud-cache/ 按动态原型 id 与切片命名，切换切片 / 原型轮换后
+   * 旧文件永不再读；mtime（文件系统墙钟）超过 maxAgeMs 的 *.json 删除。返回删除的文件名；失败静默。
+   */
+  async pruneCache(maxAgeMs = CLOUD_CACHE_PRUNE_AGE_MS, nowMs = Date.now()): Promise<string[]> {
+    const removed: string[] = [];
+    let names: string[];
+    try {
+      names = await fs.promises.readdir(this.cacheDir);
+    } catch {
+      return removed;
+    }
+    // mtime 是文件系统墙钟；与注入的逻辑时钟 now() 不同源，故这里不用 this.now()
+    const now = nowMs;
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      const file = path.join(this.cacheDir, name);
+      try {
+        const stat = await fs.promises.stat(file);
+        if (!stat.isFile() || now - stat.mtimeMs <= maxAgeMs) continue;
+        await fs.promises.unlink(file);
+        removed.push(name);
+      } catch {
+        /* 删不掉就留着 */
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * 拉取并解析 JSON：先按明文解析；失败再异步 gunzip 兜底（parseMaybeGzJson）。
    * （部分 CDN 已在传输层解压，body 实为明文；也有仍带 gzip 魔数的情况。）
    * 走 fetchBytesLimited：超时罩住 fetch+读体；端点级不重试——上层已有
    * CLOUD_STATS_RETRY_MS 整轮退避，12 个原型明细并发下端点级重试会放大对公开 CDN 的请求量。
@@ -426,7 +500,7 @@ export class CloudStatsService {
         userAgent: HEARTHMATE_USER_AGENT,
         headers: { 'Accept-Encoding': 'gzip, deflate, identity' },
         maxAttempts: 1,
-        maxBytes: 16 * 1024 * 1024,
+        maxBytes: RESPONSE_MAX_BYTES,
       });
     } catch (e) {
       if (e instanceof HttpStatusError) {
@@ -438,16 +512,7 @@ export class CloudStatsService {
       return { ok: false, reason: 'network', detail: e instanceof Error ? e.message : String(e) };
     }
     try {
-      try {
-        return { ok: true, json: JSON.parse(buf.toString('utf8')) as unknown };
-      } catch {
-        return {
-          ok: true,
-          json: JSON.parse(
-            zlib.gunzipSync(buf, { maxOutputLength: 64 * 1024 * 1024 }).toString('utf8'),
-          ) as unknown,
-        };
-      }
+      return { ok: true, json: await parseMaybeGzJson(buf, GUNZIP_MAX_BYTES) };
     } catch (e) {
       return {
         ok: false,
@@ -463,44 +528,43 @@ export class CloudStatsService {
     return result.ok ? result.json : null;
   }
 
-  /** 读新鲜缓存；过期或不存在返回 null。命中时同步 updatedAt。 */
-  readCache<T>(name: string): T | null {
-    const env = this.readEnvelope<T>(name);
+  /** 新鲜数据时间只累进（D-04）：7 端点并发完成顺序不再决定 UI 显示的「更新时间」 */
+  private noteFresh(fetchedAt: number): void {
+    this.updatedAt = this.updatedAt === undefined ? fetchedAt : Math.max(this.updatedAt, fetchedAt);
+  }
+
+  private noteStale(fetchedAt: number): void {
+    this.staleUpdatedAt =
+      this.staleUpdatedAt === undefined ? fetchedAt : Math.max(this.staleUpdatedAt, fetchedAt);
+  }
+
+  /** 读新鲜缓存；过期或不存在返回 null。命中时累进 updatedAt。 */
+  async readCache<T>(name: string): Promise<T | null> {
+    const env = await this.readEnvelope<T>(name);
     if (!env || !isCacheFresh(env.fetchedAt, this.now())) return null;
-    this.updatedAt = env.fetchedAt;
+    this.noteFresh(env.fetchedAt);
     return env.data;
   }
 
-  /** 读任意缓存（含过期），供网络失败回落 */
-  readCacheStale<T>(name: string): T | null {
-    const env = this.readEnvelope<T>(name);
+  /** 读任意缓存（含过期），供网络失败回落；记入 staleUpdatedAt 而不倒退 updatedAt */
+  async readCacheStale<T>(name: string): Promise<T | null> {
+    const env = await this.readEnvelope<T>(name);
     if (!env) return null;
-    this.updatedAt = env.fetchedAt;
+    if (isCacheFresh(env.fetchedAt, this.now())) this.noteFresh(env.fetchedAt);
+    else this.noteStale(env.fetchedAt);
     return env.data;
   }
 
-  private readEnvelope<T>(name: string): CacheEnvelope<T> | null {
+  private async readEnvelope<T>(name: string): Promise<CacheEnvelope<T> | null> {
     try {
       const file = path.join(this.cacheDir, `${name}.json`);
-      if (!fs.existsSync(file)) return null;
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+      const raw = JSON.parse(await fs.promises.readFile(file, 'utf8')) as unknown;
       if (!raw || typeof raw !== 'object') return null;
       const env = raw as CacheEnvelope<T>;
-      if (
-        typeof env.fetchedAt !== 'number' ||
-        !Number.isFinite(env.fetchedAt) ||
-        env.fetchedAt < 0
-      ) {
-        return null;
-      }
-      const now = this.now();
-      if (env.fetchedAt > now) {
-        // 时钟校正 / 快照恢复：系统时钟回拨后 fetchedAt 会落在未来。
-        // 偏差 ≤ 7 天按年龄 0（新鲜）处理；超过 7 天视为损坏拒绝。
-        if (env.fetchedAt - now > CLOCK_SKEW_MAX_MS) return null;
-        return { ...env, fetchedAt: now };
-      }
-      return env;
+      if (typeof env.fetchedAt !== 'number') return null;
+      const fetchedAt = this.clampFetchedAt(env.fetchedAt);
+      if (fetchedAt === undefined) return null;
+      return fetchedAt === env.fetchedAt ? env : { ...env, fetchedAt };
     } catch {
       return null;
     }
@@ -516,13 +580,12 @@ export class CloudStatsService {
     return 'arenaCards';
   }
 
-  /** 写缓存（带 fetchedAt）。成功 true；失败 warn（每会话每端点一次）并记 persistFailed。 */
-  writeCache<T>(name: string, data: T, fetchedAt = this.now()): boolean {
+  /** 写缓存（带 fetchedAt，异步原子写）。成功 true；失败 warn（每会话每端点一次）并记 persistFailed。 */
+  async writeCache<T>(name: string, data: T, fetchedAt = this.now()): Promise<boolean> {
     try {
-      fs.mkdirSync(this.cacheDir, { recursive: true });
       const file = path.join(this.cacheDir, `${name}.json`);
       const envelope = wrapCache(data, fetchedAt);
-      writeFileAtomic(file, JSON.stringify(envelope));
+      await writeFileAtomicAsync(file, JSON.stringify(envelope));
       const prev = this.endpointStatusByName.get(name);
       if (prev?.persistFailed) {
         this.endpointStatusByName.set(name, {
@@ -585,9 +648,9 @@ export class CloudStatsService {
     isValid: EndpointValidator,
     kind: CloudEndpointKind,
   ): Promise<LoadedEndpoint | null> {
-    const cached = this.readEnvelope<unknown>(name);
+    const cached = await this.readEnvelope<unknown>(name);
     if (cached && isCacheFresh(cached.fetchedAt, this.now()) && isValid(cached.data)) {
-      this.updatedAt = cached.fetchedAt;
+      this.noteFresh(cached.fetchedAt);
       this.noteEndpointHealthy(name, kind, cached.fetchedAt);
       return {
         data: cached.data,
@@ -599,8 +662,8 @@ export class CloudStatsService {
     const fetched = await this.fetchJsonDetailed(url);
     if (fetched.ok && isValid(fetched.json)) {
       const fetchedAt = this.now();
-      this.writeCache(name, fetched.json, fetchedAt);
-      this.updatedAt = fetchedAt;
+      await this.writeCache(name, fetched.json, fetchedAt);
+      this.noteFresh(fetchedAt);
       this.noteEndpointHealthy(name, kind, fetchedAt);
       return {
         data: fetched.json,
@@ -614,13 +677,15 @@ export class CloudStatsService {
       ? { reason: 'invalid-payload', detail: 'endpoint payload rejected by validator' }
       : { reason: fetched.reason, ...(fetched.detail ? { detail: fetched.detail } : {}) };
     // 重新读取可接住同进程并发请求刚写入的有效缓存；无论新旧都再次做端点校验。
-    const stale = this.readEnvelope<unknown>(name);
+    const stale = await this.readEnvelope<unknown>(name);
     if (stale && isValid(stale.data)) {
-      this.updatedAt = stale.fetchedAt;
       if (isCacheFresh(stale.fetchedAt, this.now())) {
         // 并发方才写入的 TTL 内缓存：本端点实际是健康的
+        this.noteFresh(stale.fetchedAt);
         this.noteEndpointHealthy(name, kind, stale.fetchedAt);
       } else {
+        // stale 回落：不倒退 updatedAt（D-04）
+        this.noteStale(stale.fetchedAt);
         this.noteEndpointDegraded(name, kind, failure, stale.fetchedAt);
       }
       return {
@@ -790,11 +855,15 @@ export class CloudStatsService {
         const json = loaded?.data;
         if (!json || typeof json !== 'object') return null;
         const cardsData = (json as { cardsData?: unknown }).cardsData;
+        // 逐行过滤成 object，再断言（D-34：此前整份 as ConstructedCardDataRow[] 未做任何校验）
         return Array.isArray(cardsData)
           ? {
               id: a.id,
               name: typeof a.name === 'string' ? a.name : String(a.id),
-              rows: cardsData as ConstructedCardDataRow[],
+              rows: cardsData.filter(
+                (row): row is ConstructedCardDataRow =>
+                  !!row && typeof row === 'object' && !Array.isArray(row),
+              ),
               coinPlayInfo: (json as { coinPlayInfo?: unknown }).coinPlayInfo,
               matchupInfo: (json as { matchupInfo?: unknown }).matchupInfo,
               fresh: loaded!.fresh,
@@ -807,6 +876,11 @@ export class CloudStatsService {
     return loadedDetails.filter((item): item is ConstructedArchetypeDetail => item !== null);
   }
 
+  /**
+   * 方法级 single-flight + 代际提交（D-23）：同参数在途调用直接复用；不同参数各自拉取，
+   * 但只有最新一次调用可以写 constructedSelection / constructedUpdatedAt 等实例字段，
+   * 500 ms 卡组刷新定时器与手动刷新交错时 UI 不会拿到错配的时间戳。
+   */
   async getConstructedCardStats(
     preferredCardIds: readonly string[] = [],
     reportSelection?: (
@@ -816,29 +890,84 @@ export class CloudStatsService {
     slice?: ConstructedMulliganSlice,
   ): Promise<Record<string, ConstructedCardCloudStat> | null> {
     if (!this.enabled) return null;
+    const generation = ++this.constructedGeneration;
     this.constructedSelection = undefined;
     this.constructedUpdatedAt = undefined;
     this.constructedSourceUpdatedAt = undefined;
     reportSelection?.(undefined);
+    const key = [
+      this.slice.constructedRank,
+      this.slice.constructedTime,
+      [...preferredCardIds].sort().join(','),
+      slice?.coinPlay ?? '',
+      slice?.opponentClass ?? '',
+    ].join('\0');
+    const existing = this.constructedInflight.get(key);
+    if (existing) return existing;
+    const pending = this.getConstructedCardStatsUnshared(
+      generation,
+      preferredCardIds,
+      reportSelection,
+      slice,
+    );
+    this.constructedInflight.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.constructedInflight.get(key) === pending) this.constructedInflight.delete(key);
+    }
+  }
+
+  private async getConstructedCardStatsUnshared(
+    generation: number,
+    preferredCardIds: readonly string[],
+    reportSelection:
+      | ((
+          selection: CloudStatsService['constructedSelection'],
+          timestamps?: { sourceUpdatedAt?: number; fetchedAt?: number },
+        ) => void)
+      | undefined,
+    slice: ConstructedMulliganSlice | undefined,
+  ): Promise<Record<string, ConstructedCardCloudStat> | null> {
+    const current = (): boolean => generation === this.constructedGeneration;
+    // 过期代际只返回结果、不写实例字段
+    const commit = (fields: {
+      updatedAt?: number;
+      constructedUpdatedAt?: number;
+      constructedSourceUpdatedAt?: number;
+    }): void => {
+      if (!current()) return;
+      if (fields.updatedAt !== undefined) this.noteFresh(fields.updatedAt);
+      this.constructedUpdatedAt = fields.constructedUpdatedAt;
+      this.constructedSourceUpdatedAt = fields.constructedSourceUpdatedAt;
+    };
+    let localUpdatedAt: number | undefined;
+    let localSourceUpdatedAt: number | undefined;
     const select = (selection: NonNullable<CloudStatsService['constructedSelection']>): void => {
-      this.constructedSelection = selection;
+      if (current()) this.constructedSelection = selection;
       reportSelection?.(selection, {
-        sourceUpdatedAt: this.constructedSourceUpdatedAt,
-        fetchedAt: this.constructedUpdatedAt,
+        sourceUpdatedAt: localSourceUpdatedAt,
+        fetchedAt: localUpdatedAt,
       });
     };
     const preferred = new Set(
-      preferredCardIds.map((id) => String(id).replace(/^(CORE_|VAN_)/i, '')).filter(Boolean),
+      preferredCardIds.map((id) => stripSetPrefix(String(id))).filter(Boolean),
     );
     const aggKey = `constructed-cards-agg-${this.slice.constructedRank}-${this.slice.constructedTime}`;
-    const aggregateEnvelope = this.readEnvelope<unknown>(aggKey);
+    const aggregateEnvelope = await this.readEnvelope<unknown>(aggKey);
     const { stats: staleAggregate, sourceUpdatedAt: aggregateSourceUpdatedAt } =
       decodeConstructedAggregate(aggregateEnvelope?.data);
     const useAggregateTimes = (): void => {
       if (!aggregateEnvelope) return;
-      this.updatedAt = aggregateEnvelope.fetchedAt;
-      this.constructedUpdatedAt = aggregateEnvelope.fetchedAt;
-      this.constructedSourceUpdatedAt = aggregateSourceUpdatedAt;
+      localUpdatedAt = aggregateEnvelope.fetchedAt;
+      localSourceUpdatedAt = aggregateSourceUpdatedAt;
+      const fresh = isCacheFresh(aggregateEnvelope.fetchedAt, this.now());
+      if (!fresh && current()) this.noteStale(aggregateEnvelope.fetchedAt);
+      commit({
+        ...(fresh ? { updatedAt: aggregateEnvelope.fetchedAt } : {}),
+        constructedUpdatedAt: aggregateEnvelope.fetchedAt,
+        constructedSourceUpdatedAt: aggregateSourceUpdatedAt,
+      });
     };
     // 概览 / 明细任一环节不可用时的统一回落：有旧聚合就沿用其时间戳并按聚合口径上报。
     const fallbackToAggregate = () => {
@@ -886,6 +1015,8 @@ export class CloudStatsService {
 
     const details = await this.loadConstructedArchetypeDetails(top);
     const coverage = details.length / top.length;
+    // 早退判断先做：覆盖率不足时下面两个时间戳的归并是白算的（D-34）
+    if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) return fallbackToAggregate();
     const freshCoverage = details.filter((item) => item.fresh).length / top.length;
     const fetchedAt = Math.min(overviewResult.fetchedAt, ...details.map((item) => item.fetchedAt));
     const sourceUpdatedAt = earliestSourceUpdatedAt(
@@ -893,7 +1024,6 @@ export class CloudStatsService {
       ...details.map((item) => item.sourceUpdatedAt),
     );
 
-    if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) return fallbackToAggregate();
     if (preferred.size > 0) {
       const selected = pickPreferredConstructedArchetype(details, preferred);
       if (selected) {
@@ -915,11 +1045,15 @@ export class CloudStatsService {
           applied = {};
         }
         if (selected.detail.fresh && isValidConstructedCardMap(selectedMap)) {
-          this.constructedUpdatedAt = selected.detail.fetchedAt;
-          this.constructedSourceUpdatedAt = earliestSourceUpdatedAt(
+          localUpdatedAt = selected.detail.fetchedAt;
+          localSourceUpdatedAt = earliestSourceUpdatedAt(
             selected.detail.sourceUpdatedAt,
             overviewResult.sourceUpdatedAt,
           );
+          commit({
+            constructedUpdatedAt: localUpdatedAt,
+            constructedSourceUpdatedAt: localSourceUpdatedAt,
+          });
           select({
             aggregate: false,
             archetypeId: selected.detail.id,
@@ -937,15 +1071,20 @@ export class CloudStatsService {
     // stale 明细可用于只读回落，但不得把旧数据重新盖章成“刚更新”的聚合缓存。
     if (!overviewResult?.fresh || freshCoverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) {
       if (staleAggregate) return fallbackToAggregate();
-      this.constructedUpdatedAt = fetchedAt;
-      this.constructedSourceUpdatedAt = sourceUpdatedAt;
+      localUpdatedAt = fetchedAt;
+      localSourceUpdatedAt = sourceUpdatedAt;
+      commit({ constructedUpdatedAt: fetchedAt, constructedSourceUpdatedAt: sourceUpdatedAt });
       select({ aggregate: true });
       return map;
     }
-    this.writeCache(aggKey, { stats: map, sourceUpdatedAt }, fetchedAt);
-    this.updatedAt = fetchedAt;
-    this.constructedUpdatedAt = fetchedAt;
-    this.constructedSourceUpdatedAt = sourceUpdatedAt;
+    await this.writeCache(aggKey, { stats: map, sourceUpdatedAt }, fetchedAt);
+    localUpdatedAt = fetchedAt;
+    localSourceUpdatedAt = sourceUpdatedAt;
+    commit({
+      updatedAt: fetchedAt,
+      constructedUpdatedAt: fetchedAt,
+      constructedSourceUpdatedAt: sourceUpdatedAt,
+    });
     select({ aggregate: true });
     return map;
   }

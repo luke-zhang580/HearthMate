@@ -253,6 +253,25 @@ function syncCounterModesUi(s: AppSettings): void {
 }
 
 /* ---------- 状态页 ---------- */
+/** StoreIssue → 状态页文案；store 名与错误种类均走 i18n */
+function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number]): string {
+  const vars = {
+    store: t(`status.store.${issue.store}`),
+    backup: issue.backup ?? '',
+    dropped: String(issue.dropped ?? 0),
+    total: String(issue.total ?? 0),
+    detail: issue.detail ?? '',
+  };
+  if (issue.kind === 'corrupt') {
+    if (!issue.backup) return fmt('status.storeIssue.corruptNoBackup', vars);
+    if (issue.dropped !== undefined) return fmt('status.storeIssue.corruptElements', vars);
+    return fmt('status.storeIssue.corrupt', vars);
+  }
+  if (issue.kind === 'read-error') return fmt('status.storeIssue.readError', vars);
+  if (issue.kind === 'archive-failed') return fmt('status.storeIssue.archiveFailed', vars);
+  return fmt('status.storeIssue.persistFailed', vars);
+}
+
 function renderStatus(): void {
   if (!state) return;
   const fp = contentFp({
@@ -434,6 +453,14 @@ function renderStatus(): void {
     setV('#st-autolaunch', t('status.autoLaunchFailed'), 'err');
   } else {
     autoLaunchRow.classList.add('hidden');
+  }
+  // 存档问题透出（D-02 / D-09 / D-01）：损坏已备份 / 读失败 / 归档失败，失败才显示行
+  const storeRow = $('#st-store-row');
+  if (hs.storeIssues?.length) {
+    storeRow.classList.remove('hidden');
+    setV('#st-store', hs.storeIssues.map(storeIssueText).join('；'), 'err');
+  } else {
+    storeRow.classList.add('hidden');
   }
 
   const cloudRow = $('#st-cloud-row');

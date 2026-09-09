@@ -2,7 +2,6 @@
  * Firestone 公开统计端点配置：内置默认 + 用户覆盖 + 本机解包热修。
  */
 import * as fs from 'node:fs';
-import { PATCHES_CONFIG_URL } from './cloudSlices';
 import type { FirestonePack } from './firestoneExtract';
 
 /* ---------- 端点配置集中 + 用户覆盖（P2-20b） ---------- */
@@ -133,11 +132,6 @@ export function appendQueryIfBare(url: string, query: string): string {
   if (!url || url.includes('?')) return url;
   const q = query.replace(/^\?/, '');
   return q ? `${url}?${q}` : url;
-}
-
-export function firestonePatchesUrl(pack: FirestonePack | undefined): string | undefined {
-  const u = pack?.endpoints?.patches?.trim();
-  return u === PATCHES_CONFIG_URL ? u : undefined;
 }
 
 const FIRESTONE_API_PREFIX = 'https://static.zerotoheroes.com/api/';

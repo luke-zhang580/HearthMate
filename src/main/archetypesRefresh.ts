@@ -5,7 +5,7 @@
  * 权重、excludeCards、中文名、注释都是人工判断，自动生成会把它们冲掉。
  * 工具壳见 tools/refreshArchetypes.ts；数据源与 cloudStats 同一套 Firestone 公开端点。
  */
-import type { ConstructedCardDataRow } from './cloudParse';
+import { winrateScaleOf, type ConstructedCardDataRow } from './cloudParse';
 
 export interface CloudArchetypeRow {
   id: number;
@@ -20,24 +20,27 @@ export function parseOverviewArchetypes(json: unknown): CloudArchetypeRow[] {
   if (!json || typeof json !== 'object') return [];
   const list = (json as { archetypeStats?: unknown }).archetypeStats;
   if (!Array.isArray(list)) return [];
-  const out: CloudArchetypeRow[] = [];
+  const rows: { id: number; name: string; totalGames: number; wrRaw?: number }[] = [];
   for (const a of list) {
     if (!a || typeof a !== 'object') continue;
     const row = a as { id?: unknown; name?: unknown; totalGames?: unknown; winrate?: unknown };
     if (typeof row.id !== 'number' || !Number.isFinite(row.id)) continue;
-    const totalGames = typeof row.totalGames === 'number' ? row.totalGames : 0;
+    const totalGames =
+      typeof row.totalGames === 'number' && Number.isFinite(row.totalGames) ? row.totalGames : 0;
     if (totalGames <= 0) continue;
     const name = typeof row.name === 'string' && row.name ? row.name : String(row.id);
     const wrRaw =
       typeof row.winrate === 'number' && Number.isFinite(row.winrate) ? row.winrate : undefined;
-    out.push({
-      id: row.id,
-      name,
-      totalGames,
-      winrate:
-        wrRaw === undefined ? undefined : wrRaw <= 1 ? Math.round(wrRaw * 10000) / 100 : wrRaw,
-    });
+    rows.push({ id: row.id, name, totalGames, wrRaw });
   }
+  // 单位按整份 payload 判定（D-14），不再逐行 `<= 1` 启发式
+  const scale = winrateScaleOf(rows.map((r) => r.wrRaw));
+  const out: CloudArchetypeRow[] = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    totalGames: r.totalGames,
+    winrate: r.wrRaw === undefined ? undefined : scale(r.wrRaw),
+  }));
   return out.sort((a, b) => b.totalGames - a.totalGames);
 }
 

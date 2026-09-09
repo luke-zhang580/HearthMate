@@ -11,11 +11,12 @@ import {
   parseOverviewArchetypes,
 } from '../archetypesRefresh';
 
-test('parseOverviewArchetypes：过滤无 id/无对局量，按 totalGames 降序，winrate 归一到 0-100', () => {
+test('parseOverviewArchetypes：过滤无 id/无对局量，按 totalGames 降序，winrate 按整份 payload 归一', () => {
+  // D-14：单位按整份 payload 判定。全部 ≤1 → 视为比例，统一 ×100。
   const rows = parseOverviewArchetypes({
     archetypeStats: [
       { id: 3, name: 'Face Hunter', totalGames: 500, winrate: 0.54 },
-      { id: 1, name: 'Void DH', totalGames: 900, winrate: 52.5 },
+      { id: 1, name: 'Void DH', totalGames: 900, winrate: 0.525 },
       { id: 2, name: 'Dead Deck', totalGames: 0 },
       { name: 'no id', totalGames: 100 },
       { id: 4, totalGames: 50 },
@@ -31,6 +32,24 @@ test('parseOverviewArchetypes：过滤无 id/无对局量，按 totalGames 降�
   );
   assert.deepEqual(parseOverviewArchetypes(null), []);
   assert.deepEqual(parseOverviewArchetypes({ archetypeStats: 'x' }), []);
+});
+
+test('parseOverviewArchetypes：上游改用百分比后 ≤1% 的原型不再被乘 100（D-14）', () => {
+  const rows = parseOverviewArchetypes({
+    archetypeStats: [
+      { id: 1, name: 'Big Deck', totalGames: 900, winrate: 52.5 },
+      { id: 2, name: 'Fringe', totalGames: 500, winrate: 0.6 },
+      { id: 3, name: 'NaN games', totalGames: Number.NaN, winrate: 50 },
+    ],
+  });
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.winrate]),
+    [
+      [1, 52.5],
+      [2, 0.6],
+    ],
+    '同一份 payload 里出现 >1 的值即视为已是百分比，0.6 就是 0.6%',
+  );
 });
 
 test('coreCardCandidates：按每局携带份数降序、卡携带率下限、未知 id 一律丢弃', () => {

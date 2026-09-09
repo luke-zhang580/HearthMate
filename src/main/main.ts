@@ -153,8 +153,8 @@ import {
 } from './smokeArgs';
 import { readPackageVersion, updateSourceConfigured } from './version';
 import { hsWindowCenterKnown } from './windowBounds';
-import type { AppSettings, AppState, DeckVM, OppVM } from './types';
-import { createAppContext } from './mainContext';
+import type { AppSettings, AppState, DeckVM, OppVM, StoreIssue } from './types';
+import { createAppContext, type AppContext } from './mainContext';
 
 const SMOKE = process.argv.includes('--smoke');
 const smokeResultFile = parseSmokeResultFile(process.argv);
@@ -315,6 +315,16 @@ function withDeckRecord(deck: DeckVM | null): DeckVM | null {
   return record ? { ...deck, record } : deck;
 }
 
+/** 战绩 / 卡组库 / 品质档案的存档问题（D-02 / D-09 / D-01）；无问题时缺省，避免每帧多一个空数组 */
+function storeIssuesOf(ctx: AppContext): StoreIssue[] | undefined {
+  const issues = [
+    ...(ctx.matches?.issues() ?? []),
+    ...(ctx.deckLib?.issues() ?? []),
+    ...(ctx.tracker?.quality.issues() ?? []),
+  ];
+  return issues.length ? issues : undefined;
+}
+
 function buildState(): AppState {
   const deck = withDeckRecord(appCtx.tracker.deckVM());
   let bg = appCtx.tracker.bgVM();
@@ -403,6 +413,7 @@ function buildState(): AppState {
       updateCheckError: appCtx.updateCheckError,
       hotkeyRegisterError: appCtx.hotkeyRegisterError,
       autoLaunchError: appCtx.autoLaunchError,
+      storeIssues: storeIssuesOf(appCtx),
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
       obsConnected: whenEnabled(
         appCtx.settings.all.obsEnabled,

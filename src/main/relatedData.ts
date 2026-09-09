@@ -14,7 +14,7 @@
  * page=1 发条件请求，304 则整轮短路。
  */
 
-import { HEARTHMATE_USER_AGENT, readJsonResponseLimited } from './fetchSafe';
+import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 
 export interface RelatedData {
   /** dbfId -> 衍生卡 dbfId 列表 */
@@ -101,21 +101,11 @@ interface CardsPage {
   cards: { id: number; childIds?: number[]; parentId?: number }[];
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const PAGE_MAX_BYTES = 16 * 1024 * 1024;
 
-async function fetchPage(page: number, timeoutMs: number): Promise<CardsPage> {
-  const url = `${API}?locale=en_US&collectible=0,1&pageSize=${PAGE_SIZE}&page=${page}`;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': HEARTHMATE_USER_AGENT },
-      signal: ac.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status} (page ${page})`);
-    const raw: unknown = await readJsonResponseLimited(res, 16 * 1024 * 1024);
+/** 页面结构校验（确定性失败，不在重试范围内） */
+function parseCardsPage(raw: unknown, page: number): CardsPage {
+  {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error(`invalid cards payload at page ${page}: root`);
     }
@@ -157,12 +147,14 @@ async function fetchPage(page: number, timeoutMs: number): Promise<CardsPage> {
       });
     }
     return { pageCount: obj.pageCount as number, cards };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-/** 单页抓取带指数退避重试；全部失败时抛 RelatedFetchError */
+/**
+ * 单页抓取：传输层（超时 / 网络错误 / 非 2xx / 截断）走 fetchSafe 统一重试策略（D-24：
+ * 不再自造 AbortController + 裸 fetch + 自实现退避）；结构校验与 pageCount 一致性是
+ * 确定性失败，在重试之外判定。全部失败时抛 RelatedFetchError。
+ */
 async function fetchPageWithRetry(
   page: number,
   timeoutMs: number,
@@ -170,30 +162,42 @@ async function fetchPageWithRetry(
   retryBaseDelayMs: number,
   expectedPageCount?: number,
 ): Promise<CardsPage> {
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const result = await fetchPage(page, timeoutMs);
-      if (expectedPageCount !== undefined && result.pageCount !== expectedPageCount) {
-        throw new Error(
-          `inconsistent pageCount at page ${page}: expected ${expectedPageCount}, got ${result.pageCount}`,
-        );
-      }
-      return result;
-    } catch (e) {
-      lastErr = e;
-      if (attempt < maxAttempts) {
-        await sleep(Math.min(30_000, retryBaseDelayMs * 2 ** (attempt - 1)));
-      }
-    }
+  const url = `${API}?locale=en_US&collectible=0,1&pageSize=${PAGE_SIZE}&page=${page}`;
+  let raw: unknown;
+  try {
+    raw = await fetchJsonLimited(url, {
+      timeoutMs,
+      userAgent: HEARTHMATE_USER_AGENT,
+      maxAttempts,
+      retryBaseDelayMs,
+      maxBytes: PAGE_MAX_BYTES,
+    });
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    throw new RelatedFetchError(
+      `fetch related cards failed at page ${page} after ${maxAttempts} attempts: ${reason}`,
+      page,
+      maxAttempts,
+      e,
+    );
   }
-  const reason = lastErr instanceof Error ? lastErr.message : String(lastErr);
-  throw new RelatedFetchError(
-    `fetch related cards failed at page ${page} after ${maxAttempts} attempts: ${reason}`,
-    page,
-    maxAttempts,
-    lastErr,
-  );
+  try {
+    const result = parseCardsPage(raw, page);
+    if (expectedPageCount !== undefined && result.pageCount !== expectedPageCount) {
+      throw new Error(
+        `inconsistent pageCount at page ${page}: expected ${expectedPageCount}, got ${result.pageCount}`,
+      );
+    }
+    return result;
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    throw new RelatedFetchError(
+      `fetch related cards failed at page ${page}: ${reason}`,
+      page,
+      1,
+      e,
+    );
+  }
 }
 
 export async function fetchRelatedFromBlizzard(

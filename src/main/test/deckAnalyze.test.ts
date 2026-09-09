@@ -198,8 +198,39 @@ test('analyzeDeck: 空卡组与未知卡', () => {
   assert.deepEqual(empty.runes, { blood: 0, frost: 0, unholy: 0 });
 
   const unknown = analyzeDeck({ format: 1, heroes: [], cards: [[99999, 3]], sideboards: [] }, db);
-  // 未知卡按 0 费计入曲线，不计类型/尘/符文
-  assert.equal(unknown.curve[0], 3);
+  // D-25：卡牌库查不到的 dbfId 不再按 0 费入桶（会把未知卡画成 0 费柱），只计 unknownCards
+  assert.deepEqual(unknown.curve, [0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(unknown.unknownCards, 3);
   assert.equal(unknown.dust, 0);
   assert.equal(unknown.types.minion, 0);
+  assert.equal(empty.unknownCards, 0);
+  assert.equal(empty.sideboard, undefined, '无备牌区时不带 sideboard 字段');
+});
+
+test('analyzeDeck: 备牌区单列、EVENT 免尘（D-25）', () => {
+  const db = fakeDb([
+    { dbfId: 1, id: 'A', name: 'A', cost: 3, type: 'MINION', rarity: 'RARE', set: 'EMERALD' },
+    { dbfId: 2, id: 'B', name: 'B', cost: 8, type: 'SPELL', rarity: 'EPIC', set: 'EMERALD' },
+    { dbfId: 3, id: 'C', name: 'C', cost: 1, type: 'MINION', rarity: 'LEGENDARY', set: 'EVENT' },
+  ]);
+  const a = analyzeDeck(
+    {
+      format: 2,
+      heroes: [7],
+      cards: [[1, 2]],
+      sideboards: [
+        { card: 2, owner: 1, count: 1 },
+        { card: 3, owner: 1, count: 1 },
+      ],
+    },
+    db,
+  );
+  // 合计口径不变：组这套牌同样要合成备牌区
+  assert.deepEqual(a.curve, [0, 1, 0, 2, 0, 0, 0, 1]);
+  assert.equal(a.dust, 100 * 2 + 400);
+  assert.equal(a.unknownCards, 0);
+  // 备牌区单列，UI 可区分显示
+  assert.equal(a.sideboard?.cards, 2);
+  assert.deepEqual(a.sideboard?.curve, [0, 1, 0, 0, 0, 0, 0, 1]);
+  assert.equal(a.sideboard?.dust, 400, 'EVENT 传说不可合成，计 0 尘');
 });

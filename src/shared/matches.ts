@@ -48,3 +48,16 @@ export function matchRankScore(
   if (rank.league == null || !Number.isFinite(rank.league)) return undefined;
   return rank.league * 10 - (rank.stars ?? 0);
 }
+
+/** 战绩活动集上限（D-01）：超出即滚动归档到 matches.archive.jsonl；page / summary / CSV 只基于活动集。 */
+export const MATCH_ACTIVE_RECORDS_MAX = 2000;
+/** 分页 IPC 单页缺省 / 上限（服务端夹紧口径） */
+export const MATCH_PAGE_DEFAULT_LIMIT = 500;
+export const MATCH_PAGE_MAX_LIMIT = 1000;
+/**
+ * 渲染层「加载更早」每次向主进程请求的条数（跨 IPC 的完整记录数，D-10）。
+ * 与下面的显示步长是两件事：请求量决定 IPC 负载，显示步长决定一次多渲染多少行。
+ */
+export const MATCH_PAGE_SIZE = 200;
+/** 渲染层「加载更早」每次放宽的本地显示上限 */
+export const MATCH_DISPLAY_STEP = 200;
