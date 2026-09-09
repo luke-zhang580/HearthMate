@@ -351,11 +351,9 @@ function buildFullState(): AppState {
 
 function buildState(): AppStateWire {
   const now = Date.now();
-  // gameVM() 带写副作用（noteOpeningCoinPlay）：一帧只取一次（M-11）
+  // 每帧只取一次（M-11 / T-19 / T-06）：gameVM 多处复用，effects / board 传给 gameChangersVM 不重算
   const game = appCtx.tracker.gameVM();
   const deck = withDeckRecord(appCtx.tracker.deckVM());
-  // 每帧只取一次（T-19 / T-06）：gameVM 三处复用，effects / board 传给 gameChangersVM 不重算
-  const game = appCtx.tracker.gameVM();
   const effects = appCtx.tracker.effectsVM();
   const board = appCtx.tracker.boardVM();
   let bg = appCtx.tracker.bgVM();
