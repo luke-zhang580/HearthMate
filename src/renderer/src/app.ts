@@ -273,6 +273,9 @@ function renderStatus(): void {
     obsForeign: state.hs.obsForeignRecording ?? false,
     cloudDegraded: state.cloud?.degraded ?? false,
     memSuspect: state.hs.memReader?.offsetsSuspect ?? false,
+    memArenaFrames: state.hs.memReader?.arenaDeckFrameStats ?? null,
+    twitchAuth: state.hs.twitchAuthError ?? '',
+    obsRemoteBlocked: state.hs.obsRemoteBlocked ?? false,
   });
   if (fp === lastFp.status) return;
   lastFp.status = fp;
@@ -340,12 +343,20 @@ function renderStatus(): void {
       '#st-obs',
       hs.obsAuthError
         ? t('status.obsAuthFailed')
+        : hs.obsRemoteBlocked
+          ? t('status.obsRemoteBlocked')
+          : hs.obsForeignRecording
+            ? t('status.obsForeign')
+            : hs.obsConnected
+              ? t('status.obsConnected')
+              : t('status.obsDisconnected'),
+      hs.obsAuthError || hs.obsRemoteBlocked
+        ? 'err'
         : hs.obsForeignRecording
-          ? t('status.obsForeign')
+          ? 'warn'
           : hs.obsConnected
-            ? t('status.obsConnected')
-            : t('status.obsDisconnected'),
-      hs.obsAuthError ? 'err' : hs.obsForeignRecording ? 'warn' : hs.obsConnected ? 'ok' : 'warn',
+            ? 'ok'
+            : 'warn',
     );
   } else {
     obsRow.classList.remove('hidden');
@@ -380,10 +391,15 @@ function renderStatus(): void {
   const twitchRow = $('#st-twitch-row');
   if (state.settings.twitchEnabled) {
     twitchRow.classList.remove('hidden');
+    // 登录失败优先于普通「未连接」：此时重连已停止，用户须换 OAuth 令牌才能恢复
     setV(
       '#st-twitch',
-      hs.twitchConnected ? t('status.twitch.connected') : t('status.twitch.disconnected'),
-      hs.twitchConnected ? 'ok' : 'warn',
+      hs.twitchAuthError
+        ? fmt('status.twitchAuthFailed', { msg: hs.twitchAuthError })
+        : hs.twitchConnected
+          ? t('status.twitch.connected')
+          : t('status.twitch.disconnected'),
+      hs.twitchAuthError ? 'err' : hs.twitchConnected ? 'ok' : 'warn',
     );
   } else {
     twitchRow.classList.add('hidden');
@@ -481,6 +497,25 @@ function renderStatus(): void {
   } else {
     memRow.classList.add('hidden');
   }
+  // A-01 影响度量：侧车牌集帧计数（有/无进行中轮次 × 快照 × 场景），有数据才显示
+  const memArenaRow = $('#st-mem-arena-row');
+  const frames = state.settings.memoryReaderEnabled ? hs.memReader?.arenaDeckFrameStats : undefined;
+  const frameText = arenaDeckFrameStatsText(frames);
+  if (frameText) {
+    memArenaRow.classList.remove('hidden');
+    setV('#st-mem-arena', frameText, '');
+  } else {
+    memArenaRow.classList.add('hidden');
+  }
+}
+
+/** "run/nonEmpty/scene10×120 · noRun/empty/scene3×30"；与主进程 formatArenaDeckFrameStats 同格式 */
+function arenaDeckFrameStatsText(stats: Record<string, { frames: number }> | undefined): string {
+  if (!stats) return '';
+  return Object.entries(stats)
+    .sort((a, b) => b[1].frames - a[1].frames)
+    .map(([k, v]) => `${k}×${v.frames}`)
+    .join(' · ');
 }
 
 /* ---------- 卡组页 ---------- */

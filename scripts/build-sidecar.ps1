@@ -1,17 +1,34 @@
 param(
-  [string]$OutputPath = 'build\sidecar-dist\HmReader.exe'
+  # 发布目录（A-26）。实际产物名恒为 HmReader.<sha256 前 16 位>.exe（不可变产物），
+  # current.json 指向它；与 memoryReader.resolveSidecarManifest 的 ^HmReader\.[a-f0-9]{16}\.exe$
+  # 以及 package.json extraResources.filter "HmReader.*.exe" 一致。
+  # 为兼容旧调用（-OutputPath build\sidecar-dist\HmReader.exe）也接受 .exe 文件路径：只取其目录，
+  # 并不会产出名为 HmReader.exe 的文件（该名字不匹配打包 glob）。
+  [string]$OutputPath = 'build\sidecar-dist',
+  [Alias('OutDir')]
+  [string]$OutputDir = ''
 )
 
 # 使用 Windows 自带 .NET Framework 4.x csc 编译只读内存侧车（零 npm 依赖）
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'sidecar\HmReader.cs'
-$out = if ([System.IO.Path]::IsPathRooted($OutputPath)) {
-  $OutputPath
+$target = if ($OutputDir) { $OutputDir } else { $OutputPath }
+$targetAbs = if ([System.IO.Path]::IsPathRooted($target)) {
+  $target
 } else {
-  Join-Path $root $OutputPath
+  Join-Path $root $target
 }
-$outDir = Split-Path -Parent $out
+$outDir = if ([System.IO.Path]::GetExtension($targetAbs) -ieq '.exe') {
+  # 兼容 package.json 旧写法（-OutputPath ...\HmReader.exe）：只取目录，不产出该文件名。
+  # 传了别的 exe 名说明调用方另有预期，提醒一次。
+  if ([System.IO.Path]::GetFileName($targetAbs) -ine 'HmReader.exe') {
+    Write-Warning "OutputPath points at a file; only its directory is used (artifact is HmReader.<hash16>.exe): $targetAbs"
+  }
+  Split-Path -Parent $targetAbs
+} else {
+  $targetAbs
+}
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 # 依次探测：64 位 Framework → 32 位 Framework → vswhere 定位的 VS/BuildTools Roslyn csc
@@ -103,7 +120,12 @@ try {
     throw "csc failed with exit $LASTEXITCODE"
   }
   $binaryHash = Get-FileSha256Hex $tmp
-  $artifact = Join-Path $outDir ('HmReader.' + $binaryHash.Substring(0, 16) + '.exe')
+  $artifactName = 'HmReader.' + $binaryHash.Substring(0, 16) + '.exe'
+  # 产物名必须能被打包 glob 与主进程 manifest 校验同时接受
+  if ($artifactName -notlike 'HmReader.*.exe' -or $artifactName -notmatch '^HmReader\.[a-f0-9]{16}\.exe$') {
+    throw "unexpected sidecar artifact name: $artifactName"
+  }
+  $artifact = Join-Path $outDir $artifactName
   if (Test-Path -LiteralPath $artifact) {
     $existingHash = Get-FileSha256Hex $artifact
     if ($existingHash -ne $binaryHash) {

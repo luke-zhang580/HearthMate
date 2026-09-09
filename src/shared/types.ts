@@ -903,6 +903,10 @@ export interface HsVM {
   extraDeckWindowReady?: boolean;
   /** Twitch IRC 机器人是否已连接 */
   twitchConnected?: boolean;
+  /** Twitch 登录失败原文（凭据错误时已停重连）；未启用 / 未失败时缺省。i18n: status.twitchAuthFailed */
+  twitchAuthError?: string;
+  /** OBS 地址为非本机且未 opt-in 远程连接而被拒连；未启用 OBS 时缺省。i18n: status.obsRemoteBlocked */
+  obsRemoteBlocked?: boolean;
   /**
    * OBS 浏览器源 HTTP 服务是否已就绪：undefined=功能关闭 / false=启动失败或尚未监听 /
    * true=已监听。带 token 的完整地址不再随 state 广播，主窗口经 getHttpOverlayUrl() 按需获取。
@@ -934,6 +938,11 @@ export interface HsVM {
     };
     /** 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名 */
     bgRaces?: string[];
+    /**
+     * A-01 影响度量：侧车 m_draftDeck 帧按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数；
+     * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）
+     */
+    arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
   };
   /** 本赛季本地竞技场摘要 */
   arenaSeason?: {

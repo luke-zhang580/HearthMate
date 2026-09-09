@@ -51,7 +51,7 @@ internal static class Native
     }
 }
 
-/// <summary>Mono 结构偏移（摘自 unityspy MonoLibraryOffsets，x64 PE）。</summary>
+/// <summary>Mono 结构偏移（摘自 unityspy MonoLibraryOffsets，x64 PE）。只保留实际读取的字段（A-26）。</summary>
 internal sealed class MonoOffsets
 {
     public int AssemblyImage;
@@ -60,16 +60,11 @@ internal sealed class MonoOffsets
     public int HashTableSize;
     public int HashTableTable;
     public int TypeDefinitionFieldSize;
-    public int TypeDefinitionBitFields;
-    public int TypeDefinitionClassKind;
     public int TypeDefinitionParent;
-    public int TypeDefinitionNestedIn;
     public int TypeDefinitionName;
     public int TypeDefinitionNamespace;
     public int TypeDefinitionVTableSize;
-    public int TypeDefinitionSize;
     public int TypeDefinitionFields;
-    public int TypeDefinitionByValArg;
     public int TypeDefinitionRuntimeInfo;
     public int TypeDefinitionFieldCount;
     public int TypeDefinitionNextClassCache;
@@ -86,16 +81,11 @@ internal sealed class MonoOffsets
             HashTableSize = 0x18,
             HashTableTable = 0x20,
             TypeDefinitionFieldSize = 0x20,
-            TypeDefinitionBitFields = 0x20,
-            TypeDefinitionClassKind = 0x1b,
             TypeDefinitionParent = 0x30,
-            TypeDefinitionNestedIn = 0x38,
             TypeDefinitionName = 0x48,
             TypeDefinitionNamespace = 0x50,
             TypeDefinitionVTableSize = 0x5C,
-            TypeDefinitionSize = 0x90,
             TypeDefinitionFields = 0x98,
-            TypeDefinitionByValArg = 0xB8,
             TypeDefinitionRuntimeInfo = 0xD0,
             // 与 Firestone UnitySpy MonoLibraryOffsets（Unity2022.3 x64）对齐：
             // 旧值 0xE0/0xE4 会截断 class_cache 哈希链，导致 DraftDisplay 等类永远扫不到。
@@ -116,16 +106,11 @@ internal sealed class MonoOffsets
             HashTableSize = 0x18,
             HashTableTable = 0x20,
             TypeDefinitionFieldSize = 0x20,
-            TypeDefinitionBitFields = 0x20,
-            TypeDefinitionClassKind = 0x2a,
             TypeDefinitionParent = 0x30,
-            TypeDefinitionNestedIn = 0x38,
             TypeDefinitionName = 0x48,
             TypeDefinitionNamespace = 0x50,
             TypeDefinitionVTableSize = 0x5c,
-            TypeDefinitionSize = 0x90,
             TypeDefinitionFields = 0x98,
-            TypeDefinitionByValArg = 0xb8,
             TypeDefinitionRuntimeInfo = 0xd0,
             // 与 UnitySpy Unity2019.4/2020.3 x64 对齐（同上，修复哈希链）
             TypeDefinitionFieldCount = 0x100,
@@ -212,6 +197,46 @@ internal sealed class ProcMem : IDisposable
         var b = new byte[size];
         if (!TryRead(addr, b)) return null;
         return b;
+    }
+}
+
+/// <summary>完整 JSON 字符串转义（A-09）：内存里读出的字段名 / 类型名可含任意字符，不得拆帧。</summary>
+internal static class Json
+{
+    public static void AppendString(StringBuilder sb, string s)
+    {
+        sb.Append('"');
+        if (s != null)
+        {
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                switch (c)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    case '\b': sb.Append("\\b"); break;
+                    case '\f': sb.Append("\\f"); break;
+                    default:
+                        if (c < 0x20 || c == 0x7f || c == '\u2028' || c == '\u2029')
+                            sb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else
+                            sb.Append(c);
+                        break;
+                }
+            }
+        }
+        sb.Append('"');
+    }
+
+    public static string Quote(string s)
+    {
+        var sb = new StringBuilder((s ?? "").Length + 2);
+        AppendString(sb, s);
+        return sb.ToString();
     }
 }
 
@@ -310,51 +335,87 @@ internal static class ProcessFinder
 /// <summary>PE 导出表：定位 mono_get_root_domain（纯读，不调用）。</summary>
 internal static class PeExport
 {
+    /// <summary>导出目录整块读取上限；mono 的导出表通常 &lt; 200 KB</summary>
+    const int MaxExportBlock = 1024 * 1024;
+
+    static bool RvaRangeOk(int rva, long len, int moduleSize)
+    {
+        return rva > 0 && len >= 0 && (long)rva + len <= moduleSize;
+    }
+
+    /// <summary>
+    /// A-02：只读 PE 头、导出目录与名字/序号/函数表，不再整块拷贝 ≤8 MB 的模块；
+    /// A-13：所有 RVA（含 ordsRva）都校验落在模块内，负值/越界判失败而不是抛异常把整帧变成 {"ok":false}。
+    /// 结果由 Snapshot 按进程缓存，进程存活期间只解析一次。
+    /// </summary>
     public static bool TryGetRootDomainFn(ProcMem mem, ModuleInfo mono, out IntPtr fn)
     {
         fn = IntPtr.Zero;
-        // 只读导出目录相关头部，避免整模块拷贝过大；失败再读完整 Size
-        byte[] dump = mem.ReadBytes(mono.Base, Math.Min(mono.Size, 8 * 1024 * 1024));
-        if (dump == null || dump.Length < 0x100) return false;
+        long baseAddr = mono.Base.ToInt64();
+        int moduleSize = mono.Size;
+        if (moduleSize < 0x1000) return false;
+        int lfanew;
+        if (!mem.TryReadInt32(new IntPtr(baseAddr + 0x3c), out lfanew)) return false;
+        if (lfanew <= 0 || lfanew > 0x1000 || lfanew + 0x90 > moduleSize) return false;
+        uint magicRaw;
+        if (!mem.TryReadUInt32(new IntPtr(baseAddr + lfanew + 0x18), out magicRaw)) return false;
+        if ((magicRaw & 0xffff) != 0x20b) return false; // PE32+ only（x64）
+        // PE32+ export directory RVA/size @ optional header + 0x88 / 0x8c
+        int exportRva, exportSize;
+        if (!mem.TryReadInt32(new IntPtr(baseAddr + lfanew + 0x88), out exportRva)) return false;
+        if (!mem.TryReadInt32(new IntPtr(baseAddr + lfanew + 0x8c), out exportSize)) return false;
+        if (!RvaRangeOk(exportRva, 0x28, moduleSize) || exportSize < 0x28) return false;
 
-        int lfanew = BitConverter.ToInt32(dump, 0x3c);
-        if (lfanew <= 0 || lfanew + 0x90 >= dump.Length) return false;
-        // PE32+ export directory RVA @ optional header + 0x88
-        int exportRva = BitConverter.ToInt32(dump, lfanew + 0x88);
-        if (exportRva <= 0 || exportRva + 0x28 >= dump.Length) return false;
+        byte[] dir = mem.ReadBytes(new IntPtr(baseAddr + exportRva), 0x28);
+        if (dir == null) return false;
+        int numFuncs = BitConverter.ToInt32(dir, 0x14);
+        int numNames = BitConverter.ToInt32(dir, 0x18);
+        int funcsRva = BitConverter.ToInt32(dir, 0x1c);
+        int namesRva = BitConverter.ToInt32(dir, 0x20);
+        int ordsRva = BitConverter.ToInt32(dir, 0x24);
+        if (numNames <= 0 || numNames > 65536 || numFuncs <= 0 || numFuncs > 65536) return false;
+        if (!RvaRangeOk(funcsRva, (long)numFuncs * 4, moduleSize)) return false;
+        if (!RvaRangeOk(namesRva, (long)numNames * 4, moduleSize)) return false;
+        if (!RvaRangeOk(ordsRva, (long)numNames * 2, moduleSize)) return false;
 
-        int numNames = BitConverter.ToInt32(dump, exportRva + 0x18);
-        int funcsRva = BitConverter.ToInt32(dump, exportRva + 0x1c);
-        int namesRva = BitConverter.ToInt32(dump, exportRva + 0x20);
-        int ordsRva = BitConverter.ToInt32(dump, exportRva + 0x24);
-        if (numNames <= 0 || funcsRva <= 0 || namesRva <= 0) return false;
+        byte[] names = mem.ReadBytes(new IntPtr(baseAddr + namesRva), numNames * 4);
+        byte[] ords = mem.ReadBytes(new IntPtr(baseAddr + ordsRva), numNames * 2);
+        if (names == null || ords == null) return false;
+
+        // 名字串通常紧跟在导出目录块内：整块读一次，块内的名字直接解析，块外才单独读
+        int blockLen = Math.Min(exportSize, Math.Min(MaxExportBlock, moduleSize - exportRva));
+        byte[] block = blockLen > 0 ? mem.ReadBytes(new IntPtr(baseAddr + exportRva), blockLen) : null;
+        const string Wanted = "mono_get_root_domain";
 
         for (int i = 0; i < numNames; i++)
         {
-            int nameRvaOff = namesRva + i * 4;
-            if (nameRvaOff + 4 > dump.Length) break;
-            int nameRva = BitConverter.ToInt32(dump, nameRvaOff);
-            if (nameRva <= 0 || nameRva >= dump.Length) continue;
-            string name = ReadAscii(dump, nameRva);
-            if (name != "mono_get_root_domain") continue;
+            int nameRva = BitConverter.ToInt32(names, i * 4);
+            if (!RvaRangeOk(nameRva, 1, moduleSize)) continue;
+            string name = null;
+            int rel = nameRva - exportRva;
+            if (block != null && rel >= 0 && rel < block.Length)
+            {
+                int end = rel;
+                while (end < block.Length && block[end] != 0 && end - rel <= Wanted.Length) end++;
+                if (end < block.Length && block[end] == 0) name = Encoding.ASCII.GetString(block, rel, end - rel);
+            }
+            if (name == null)
+            {
+                string probe;
+                if (!mem.TryReadAscii(new IntPtr(baseAddr + nameRva), out probe, Wanted.Length + 1)) continue;
+                name = probe;
+            }
+            if (name != Wanted) continue;
 
-            int ordOff = ordsRva + i * 2;
-            if (ordOff + 2 > dump.Length) break;
-            ushort ord = BitConverter.ToUInt16(dump, ordOff);
-            int funcOff = funcsRva + ord * 4;
-            if (funcOff + 4 > dump.Length) break;
-            int funcRva = BitConverter.ToInt32(dump, funcOff);
-            fn = new IntPtr(mono.Base.ToInt64() + funcRva);
-            return fn != IntPtr.Zero;
+            ushort ord = BitConverter.ToUInt16(ords, i * 2);
+            if (ord >= numFuncs) return false;
+            int funcRva;
+            if (!mem.TryReadInt32(new IntPtr(baseAddr + funcsRva + (long)ord * 4), out funcRva)) return false;
+            if (!RvaRangeOk(funcRva, 8, moduleSize)) return false;
+            fn = new IntPtr(baseAddr + funcRva);
+            return true;
         }
         return false;
-    }
-
-    static string ReadAscii(byte[] dump, int start)
-    {
-        int n = start;
-        while (n < dump.Length && dump[n] != 0) n++;
-        return Encoding.ASCII.GetString(dump, start, n - start);
     }
 }
 
@@ -383,8 +444,12 @@ internal static class MonoDomain
         if (!mem.TryReadPtr(new IntPtr(domain.ToInt64() + off.ReferencedAssemblies), out list))
             return false;
 
+        // A-10：独立跳数上限 + visited，全空节点成环也不会死循环
+        var visited = new HashSet<long>();
+        int hops = 0;
         for (IntPtr node = list; node != IntPtr.Zero; )
         {
+            if (hops++ >= 4096 || !visited.Add(node.ToInt64())) break;
             IntPtr assembly;
             if (!mem.TryReadPtr(node, out assembly)) break;
             if (assembly != IntPtr.Zero)
@@ -860,16 +925,17 @@ internal static class HsArena
             if (gotDraft) draft = d;
             if (gotUg) undergroundDraft = ud;
             if (gotRedraft) undergroundRedraft = ur;
-            if (gotDraft || gotUg || gotRedraft || undergroundActive.HasValue)
+            if (gotDraft || gotUg || gotRedraft)
             {
                 miss = null;
-                // 牌集与模式标志拆开：仅旗标时返回 false，调用方仍可凭 out 输出 undergroundActive。
-                return gotDraft || gotUg || gotRedraft;
+                return true;
             }
+            // A-12：只读到旗标不算命中，继续尝试下一个候选类（ArenaDraftManager）；
+            // 旗标保留在 out 里，调用方仍可输出 undergroundActive。
             if (bits.Length > 0) bits.Append('|');
-            bits.Append(className).Append(":noDeck");
+            bits.Append(className).Append(undergroundActive.HasValue ? ":flagOnly" : ":noDeck");
         }
-        miss = bits.ToString();
+        miss = undergroundActive.HasValue ? null : bits.ToString();
         return false;
     }
 
@@ -1292,12 +1358,32 @@ internal static class HsArena
         "m_cardId", "m_cardID", "cardId", "CardId", "<CardId>k__BackingField", "m_CardId",
     };
 
+    /// <summary>每帧对象探针预算（A-11）：偏移错配时深度 3 × 512 字段的递归不能耗数分钟。</summary>
+    static int _probeBudget;
+    public const int ProbeBudgetPerCapture = 6000;
+
+    public static void ResetProbeBudget()
+    {
+        _probeBudget = ProbeBudgetPerCapture;
+    }
+
     static bool TryCardIdFromObject(
         ProcMem mem, IntPtr obj, Dictionary<string, ClassInfo> classes, MonoOffsets off, int depth,
         out string id)
     {
+        return TryCardIdFromObject(mem, obj, classes, off, depth, new HashSet<long>(), out id);
+    }
+
+    static bool TryCardIdFromObject(
+        ProcMem mem, IntPtr obj, Dictionary<string, ClassInfo> classes, MonoOffsets off, int depth,
+        HashSet<long> visited, out string id)
+    {
         id = null;
         if (obj == IntPtr.Zero || depth > 3) return false;
+        // A-11：visited 防对象图成环重复探针；预算耗尽直接放弃本帧
+        if (!visited.Add(obj.ToInt64())) return false;
+        if (_probeBudget <= 0) return false;
+        _probeBudget--;
         IntPtr vt, klass;
         if (!mem.TryReadPtr(obj, out vt) || !mem.TryReadPtr(vt, out klass)) return false;
         ClassInfo ci;
@@ -1334,7 +1420,7 @@ internal static class HsArena
                 }
             }
             if (ok && TryCardIdFields(mem, cur, curCi, out id)) return true;
-            if (ok && depth < 3 && TryCardIdFromObject(mem, cur, classes, off, depth + 1, out id))
+            if (ok && depth < 3 && TryCardIdFromObject(mem, cur, classes, off, depth + 1, visited, out id))
                 return true;
         }
 
@@ -1352,7 +1438,7 @@ internal static class HsArena
                     id = s;
                     return true;
                 }
-                if (depth < 3 && TryCardIdFromObject(mem, child, classes, off, depth + 1, out id))
+                if (depth < 3 && TryCardIdFromObject(mem, child, classes, off, depth + 1, visited, out id))
                     return true;
             }
         }
@@ -1647,9 +1733,28 @@ internal static class HsData
         }
     }
 
+    /// <summary>按 MonoClass 地址缓存已构建的字段表（A-11）；随类表缓存一起清空。只缓存有字段的结果。</summary>
+    static readonly Dictionary<long, ClassInfo> _builtClasses = new Dictionary<long, ClassInfo>();
+    const int MaxBuiltClasses = 4096;
+
+    public static void ClearBuiltClassCache()
+    {
+        _builtClasses.Clear();
+    }
+
     public static bool TryBuildClassPublic(ProcMem mem, IntPtr def, MonoOffsets off, out ClassInfo ci)
     {
-        return TryBuildClass(mem, def, off, out ci);
+        ci = null;
+        if (def == IntPtr.Zero) return false;
+        long key = def.ToInt64();
+        if (_builtClasses.TryGetValue(key, out ci) && ci != null) return true;
+        if (!TryBuildClass(mem, def, off, out ci)) return false;
+        if (ci.Fields != null && ci.Fields.Count > 0)
+        {
+            if (_builtClasses.Count >= MaxBuiltClasses) _builtClasses.Clear();
+            _builtClasses[key] = ci;
+        }
+        return true;
     }
 
     static bool TryBuildClass(ProcMem mem, IntPtr def, MonoOffsets off, out ClassInfo ci)
@@ -1900,6 +2005,91 @@ internal static class Snapshot
         _classCacheImage = IntPtr.Zero;
         _classCachePid = 0;
         _classCacheTick = 0;
+        HsData.ClearBuiltClassCache();
+    }
+
+    /// <summary>SceneMgr.Mode.DRAFT（HDT/Firestone 枚举；8 是 FRIENDLY，不能拿来判选秀）。</summary>
+    public const int SceneDraft = 10;
+
+    // --- 上一帧结构化结果（A-19）：主循环据此定轮询周期，不再反解自己生成的 JSON ---
+    public static bool LastAttached;
+    public static bool LastHasCritical;
+    /// <summary>选秀 / 悬停等需要 200 ms 周期的热态</summary>
+    public static bool LastHot;
+    public static bool LastSuspect;
+
+    // --- A-02 / A-08：附着缓存——进程句柄、mono 模块、根域函数 / 根域 / Assembly-CSharp image 与偏移方案 ---
+    static ProcMem _mem;
+    static int _attachedPid;
+    static ModuleInfo _attachedMono;
+    static IntPtr _rootFn;
+    static IntPtr _domain;
+    static IntPtr _image;
+    static MonoOffsets _used;
+    static int _assemblies;
+    static bool _foundAsm;
+
+    static void DetachCached()
+    {
+        if (_mem != null)
+        {
+            try { _mem.Dispose(); } catch { }
+            _mem = null;
+        }
+        _attachedPid = 0;
+        _attachedMono = default(ModuleInfo);
+        _rootFn = IntPtr.Zero;
+        _domain = IntPtr.Zero;
+        _image = IntPtr.Zero;
+        _used = null;
+        _assemblies = 0;
+        _foundAsm = false;
+        _draftRescanTick = 0;
+        _draftRescanCount = 0;
+        ClearClassCache();
+    }
+
+    static bool ProcessAlive(int pid)
+    {
+        if (pid <= 0) return false;
+        try
+        {
+            using (var p = Process.GetProcessById(pid))
+            {
+                return !p.HasExited;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // --- A-03：选秀读空重扫的独立退避与次数上限 ---
+    static int _draftRescanTick;
+    static int _draftRescanCount;
+    const int DraftRescanMinMs = 5000;
+    const int DraftRescanMaxPerAttach = 12;
+
+    static bool DraftRescanAllowed()
+    {
+        if (_draftRescanCount >= DraftRescanMaxPerAttach) return false;
+        int now = Environment.TickCount;
+        int elapsed = unchecked(now - _draftRescanTick);
+        if (_draftRescanTick != 0 && elapsed >= 0 && elapsed < DraftRescanMinMs) return false;
+        _draftRescanTick = now;
+        _draftRescanCount++;
+        return true;
+    }
+
+    /// <summary>选秀期重扫：只丢类表本身，保留非竞技场路径的 30 s 退避时间戳语义由 LoadClassesCached 重设。</summary>
+    static Dictionary<string, ClassInfo> RescanClasses(ProcMem mem, IntPtr image, MonoOffsets used, int pid)
+    {
+        _classCache = null;
+        _classCacheImage = IntPtr.Zero;
+        _classCachePid = 0;
+        HsData.ClearBuiltClassCache();
+        return LoadClassesCached(mem, image, used, pid);
     }
 
     static bool HasArenaClass(Dictionary<string, ClassInfo> classes)
@@ -1961,7 +2151,7 @@ internal static class Snapshot
 
     static void AppendJsonString(StringBuilder sb, string s)
     {
-        sb.Append('"').Append((s ?? "").Replace("\\", "").Replace("\"", "")).Append('"');
+        Json.AppendString(sb, s);
     }
 
     static void AppendJsonStringArray(StringBuilder sb, string[] items)
@@ -2010,20 +2200,53 @@ internal static class Snapshot
             if (_criticalNullStreak >= CriticalNullThreshold && !_diagSent)
             {
                 _diagSent = true;
+                LastSuspect = true;
                 sb.Append(",\"diag\":\"offsets-suspect\"");
             }
         }
+        LastHasCritical = hasCriticalData;
         sb.Append('}');
         return sb.ToString();
     }
 
     public static string Capture()
     {
+        LastAttached = false;
+        LastHasCritical = false;
+        LastHot = false;
+        LastSuspect = false;
         try
         {
             int pid;
             ModuleInfo mono;
-            bool attached = ProcessFinder.TryFind(out pid, out mono);
+            bool attached;
+            // A-08：附着后按 pid 缓存进程句柄与 mono 模块，不再每帧枚举进程 / 两次枚举全部模块
+            if (_mem != null && _attachedPid != 0 && ProcessAlive(_attachedPid))
+            {
+                pid = _attachedPid;
+                mono = _attachedMono;
+                attached = true;
+            }
+            else
+            {
+                DetachCached();
+                attached = ProcessFinder.TryFind(out pid, out mono);
+                if (attached)
+                {
+                    try
+                    {
+                        _mem = new ProcMem(pid);
+                        _attachedPid = pid;
+                        _attachedMono = mono;
+                    }
+                    catch
+                    {
+                        DetachCached();
+                        attached = false;
+                    }
+                }
+            }
+            LastAttached = attached;
 
             var sb = new StringBuilder(512);
             sb.Append('{');
@@ -2040,7 +2263,7 @@ internal static class Snapshot
             {
                 // 未连接：不属于偏移问题，复位诊断（下次连接重新观察）
                 ResetDiag();
-                ClearClassCache();
+                DetachCached();
                 sb.Append('}');
                 return sb.ToString();
             }
@@ -2048,58 +2271,52 @@ internal static class Snapshot
             // 本轮是否读到任一关键字段（scene/rank/bgRating/arenaDraft）
             bool hasCriticalData = false;
 
-            using (var mem = new ProcMem(pid))
             {
-                // 刷新 mono 基址（以防句柄新建）
-                ModuleInfo m2;
-                if (!ProcessFinder.TryFindMono(mem, out m2))
-                {
-                    // mono 中途消失 ≈ 进程退出中，不计入偏移疑点
-                    ResetDiag();
-                    sb.Append('}');
-                    return sb.ToString();
-                }
-                mono = m2;
+                var mem = _mem;
 
-                IntPtr rootFn;
-                if (!PeExport.TryGetRootDomainFn(mem, mono, out rootFn))
+                // A-02：根域函数 / 根域 / Assembly-CSharp image 与偏移方案按进程缓存，只解析一次
+                if (_rootFn == IntPtr.Zero && !PeExport.TryGetRootDomainFn(mem, mono, out _rootFn))
                 {
+                    _rootFn = IntPtr.Zero;
                     sb.Append(",\"assemblies\":0,\"assemblyCSharp\":false");
                     return FinishAttached(sb, false);
                 }
 
-                IntPtr domain;
-                if (!MonoDomain.TryGetRootDomain(mem, rootFn, out domain))
+                if (_domain == IntPtr.Zero && !MonoDomain.TryGetRootDomain(mem, _rootFn, out _domain))
                 {
+                    _domain = IntPtr.Zero;
                     sb.Append(",\"assemblies\":0,\"assemblyCSharp\":false");
                     return FinishAttached(sb, false);
                 }
 
-                // 先试 2021/2022 偏移，再回退 2019/2020
-                MonoOffsets[] candidates = { MonoOffsets.Unity2021_2022_x64(), MonoOffsets.Unity2019_2020_x64() };
-                IntPtr image = IntPtr.Zero;
-                int assemblies = 0;
-                bool foundAsm = false;
-                MonoOffsets used = candidates[0];
-                foreach (var off in candidates)
+                if (!_foundAsm)
                 {
-                    IntPtr img;
-                    int cnt;
-                    bool found;
-                    if (MonoDomain.TryFindAssemblyImage(mem, domain, off, "Assembly-CSharp", out img, out cnt, out found))
+                    // 先试 2021/2022 偏移，再回退 2019/2020；Assembly-CSharp 可能晚加载，未命中时下一帧再试
+                    MonoOffsets[] candidates = { MonoOffsets.Unity2021_2022_x64(), MonoOffsets.Unity2019_2020_x64() };
+                    _used = candidates[0];
+                    foreach (var off in candidates)
                     {
-                        assemblies = cnt;
-                        if (found)
+                        IntPtr img;
+                        int cnt;
+                        bool found;
+                        if (MonoDomain.TryFindAssemblyImage(mem, _domain, off, "Assembly-CSharp", out img, out cnt, out found))
                         {
-                            image = img;
-                            foundAsm = true;
-                            used = off;
-                            break;
+                            _assemblies = cnt;
+                            if (found)
+                            {
+                                _image = img;
+                                _foundAsm = true;
+                                _used = off;
+                                break;
+                            }
                         }
                     }
                 }
+                IntPtr image = _image;
+                MonoOffsets used = _used;
+                bool foundAsm = _foundAsm;
 
-                sb.Append(",\"assemblies\":").Append(assemblies);
+                sb.Append(",\"assemblies\":").Append(_assemblies);
                 sb.Append(",\"assemblyCSharp\":").Append(foundAsm ? "true" : "false");
 
                 if (foundAsm && image != IntPtr.Zero)
@@ -2118,6 +2335,7 @@ internal static class Snapshot
                         if (bg.HasValue) sb.Append(",\"bgRating\":").Append(bg.Value);
                         try
                         {
+                            HsArena.ResetProbeBudget();
                             string[] arenaChoices;
                             string[][] arenaPackages;
                             string[] arenaPopup;
@@ -2131,11 +2349,13 @@ internal static class Snapshot
                                     || (arenaPopup != null && arenaPopup.Length > 0));
                             bool gotDecks = HsArena.TryReadDraftDecks(
                                 mem, classes, used, out ugActive, out draftSlots, out ugDraftSlots, out ugRedraftSlots, out deckMiss);
-                            // SceneMode.DRAFT ≈ 10：选秀中读空时清缓存重扫一次（补上晚加载的 DraftDisplay）
-                            if ((!gotChoices || !gotDecks) && scene.HasValue && scene.Value == 10)
+                            if (gotChoices || gotDecks) _draftRescanCount = 0;
+                            // 选秀中读空时重扫类表（补上晚加载的 DraftDisplay）——A-03：独立退避 ≥5 s、每次附着 ≤12 次，
+                            // 不再每帧清缓存全量重扫十万桶
+                            if ((!gotChoices || !gotDecks) && scene.HasValue && scene.Value == SceneDraft
+                                && DraftRescanAllowed())
                             {
-                                ClearClassCache();
-                                classes = LoadClassesCached(mem, image, used, pid);
+                                classes = RescanClasses(mem, image, used, pid);
                                 if (!gotChoices)
                                 {
                                     gotChoices = HsArena.TryRead(
@@ -2149,7 +2369,8 @@ internal static class Snapshot
                                         mem, classes, used, out ugActive, out draftSlots, out ugDraftSlots, out ugRedraftSlots, out deckMiss);
                                 }
                             }
-                            if (!gotChoices && !gotDecks && scene.HasValue && scene.Value == 10)
+                            if (scene.HasValue && scene.Value == SceneDraft) LastHot = true;
+                            if (!gotChoices && !gotDecks && scene.HasValue && scene.Value == SceneDraft)
                             {
                                 string miss = arenaMiss;
                                 if (!string.IsNullOrEmpty(deckMiss))
@@ -2163,6 +2384,7 @@ internal static class Snapshot
                             if (gotChoices || gotDecks || ugActive.HasValue)
                             {
                                 hasCriticalData = true;
+                                LastHot = true;
                                 sb.Append(",\"arenaDraft\":{");
                                 bool first = true;
                                 if (arenaChoices != null && arenaChoices.Length == 3)
@@ -2231,6 +2453,7 @@ internal static class Snapshot
                             if (HsArena.TryReadHover(mem, classes, used, out hoverId) && hoverId != null)
                             {
                                 hasCriticalData = true;
+                                LastHot = true;
                                 sb.Append(",\"hoverCard\":");
                                 AppendJsonString(sb, hoverId);
                             }
@@ -2283,8 +2506,7 @@ internal static class Snapshot
     public static string Err(string msg)
     {
         if (msg == null) msg = "unknown";
-        msg = msg.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
-        return "{\"ok\":false,\"err\":\"" + msg + "\"}";
+        return "{\"ok\":false,\"err\":" + Json.Quote(msg) + "}";
     }
 }
 
@@ -2316,22 +2538,10 @@ internal static class Program
                     Console.WriteLine(snap);
                 }
                 // 默认 2s。启动期/偏移未读到切勿提到 300ms：全量扫类表会把 Unity 卡在战网「正在运行」。
-                int ticks = 20;
-                bool attached = snap != null && snap.IndexOf("\"attached\":true", StringComparison.Ordinal) >= 0;
-                bool hasCritical = snap != null && (
-                    snap.IndexOf("\"scene\":", StringComparison.Ordinal) >= 0
-                    || snap.IndexOf("\"rank\":", StringComparison.Ordinal) >= 0
-                    || snap.IndexOf("\"bgRating\":", StringComparison.Ordinal) >= 0
-                    || snap.IndexOf("\"arenaDraft\"", StringComparison.Ordinal) >= 0);
-                bool suspect = snap != null && snap.IndexOf("\"diag\":\"offsets-suspect\"", StringComparison.Ordinal) >= 0;
-                if (attached && hasCritical) ticks = 10;
-                if (snap != null && (
-                    snap.IndexOf("\"arenaDraft\"", StringComparison.Ordinal) >= 0
-                    || snap.IndexOf("\"hoverCard\"", StringComparison.Ordinal) >= 0
-                    || snap.IndexOf("\"scene\":8", StringComparison.Ordinal) >= 0))
-                    ticks = 2;
-                if (!hasCritical) ticks = 20;
-                if (suspect) ticks = 50;
+                // A-19：按 Capture 落下的结构化标志定周期，不再反解自己生成的 JSON（"scene":8 会误命中 80，
+                // 且 8 是 FRIENDLY 不是 DRAFT）；优先级：疑点 > 热态 > 有关键数据 > 默认。
+                int ticks = PollTicks(
+                    Snapshot.LastAttached, Snapshot.LastHasCritical, Snapshot.LastHot, Snapshot.LastSuspect);
                 for (int i = 0; i < ticks && !_exit; i++)
                     Thread.Sleep(100);
             }
@@ -2344,6 +2554,15 @@ internal static class Program
         }
     }
 
+    /// <summary>轮询周期（×100 ms）。疑点 5 s；选秀 / 悬停 200 ms；附着且有关键数据 1 s；否则 2 s。</summary>
+    public static int PollTicks(bool attached, bool hasCritical, bool hot, bool suspect)
+    {
+        if (suspect) return 50;
+        if (attached && hot) return 2;
+        if (attached && hasCritical) return 10;
+        return 20;
+    }
+
     static void ReadStdin()
     {
         try
@@ -2352,14 +2571,16 @@ internal static class Program
             while ((line = Console.ReadLine()) != null)
             {
                 if (string.Equals(line.Trim(), "exit", StringComparison.OrdinalIgnoreCase))
-                {
-                    _exit = true;
                     break;
-                }
             }
         }
         catch
         {
+            // 读 stdin 异常同样视为主进程已离开
+        }
+        finally
+        {
+            // A-21：stdin EOF（主进程崩溃 / 管道关闭）无条件退出，避免成为 0.2–2 s 周期轮询的孤儿进程
             _exit = true;
         }
     }

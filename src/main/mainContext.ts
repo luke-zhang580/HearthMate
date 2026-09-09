@@ -3,6 +3,7 @@
  * onAppReady 写入。函数显式读写这个对象，不再散落 40+ 个模块级 let。
  */
 import type { Tray, WebContents } from 'electron';
+import type { ArenaRunsMemo, ArenaRunScoreCache } from './arenaRuns';
 import type { ArenaSeasonRecap } from './arenaSeason';
 import type { ArenaStore } from './arenaStore';
 import type { BgLeaderboardRow } from './bgLeaderboard';
@@ -20,7 +21,12 @@ import type { ArenaLogParser } from './hs/arenaLog';
 import type { LogWatcher } from './hs/logWatcher';
 import type { HttpOverlayServer } from './httpOverlay';
 import type { I18n } from './i18n';
-import type { MemoryReaderService } from './memoryReader';
+import {
+  createArenaMemoryDeckApplyState,
+  type ArenaDeckFrameStats,
+  type ArenaMemoryDeckApplyState,
+  type MemoryReaderService,
+} from './memoryReader';
 import type { MetaStatsDb } from './metaStats';
 import type { ObsClient } from './obs';
 import type { SettingsStore } from './settings';
@@ -82,6 +88,16 @@ export class AppContext {
   arenaContainsGeneration = 0;
   arenaRevision = 0;
   matchesRevision = 0;
+  /** get-arena-runs / hs.arenaSeason 共用的记忆化结果（按 arenaRevision + matchesRevision 等键），见 arenaRuns.ts */
+  arenaRunsMemo: ArenaRunsMemo | null = null;
+  /** 每轮评分缓存（run id → 输入指纹 + 评分结果），只重算输入变化的轮次 */
+  readonly arenaRunScoreCache: ArenaRunScoreCache = new Map();
+  /** 侧车权威牌集写入状态（上次指纹按 run 复位）+ A-01 影响度量计数 */
+  readonly arenaMemoryDeckApply: ArenaMemoryDeckApplyState = createArenaMemoryDeckApplyState();
+  /** 影响度量的低频快照：只在汇总日志节拍刷新，避免每帧 state 变化 */
+  arenaDeckFrameStatsPublished: ArenaDeckFrameStats | undefined;
+  arenaDeckFrameStatsLogAt = 0;
+  arenaDeckFrameStatsLogKeys = 0;
 
   // --- 炉石进程 / 日志 ---
   watcher: LogWatcher | null = null;

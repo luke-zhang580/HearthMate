@@ -38,6 +38,8 @@ function scheduleArenaContainsFinish(ctx: AppContext, broadcast: () => void): vo
 export function initArenaParser(ctx: AppContext, broadcast: () => void): void {
   ctx.arenaParser = new ArenaLogParser();
   ctx.arenaParser.onEvent = (ev) => {
+    // 快照逐行 contains 不单独抬 revision / 广播：静默窗结束 finishContains 时一次性广播（A-05）。
+    let broadcastNow = true;
     if (arenaShouldFlushContainsOnEvent(ev, hasActiveTimer(ctx.arenaContainsTimer))) {
       cancelArenaContainsTimer(ctx);
       ctx.arenaStore.finishContains();
@@ -77,10 +79,12 @@ export function initArenaParser(ctx: AppContext, broadcast: () => void): void {
       ctx.arenaStore.beginContains(ev.runKey, ev.relatedRunKey, ev.ts);
       // header-only 也是权威空快照，必须在静默窗后提交。
       scheduleArenaContainsFinish(ctx, broadcast);
+      broadcastNow = false;
     } else if (arenaEventIs(ev, 'contains')) {
       ctx.arenaStore.addContains(ev.cardId);
       // OnChoicesAndContents 没有显式结束行；短暂无新 contains 后提交完整快照。
       scheduleArenaContainsFinish(ctx, broadcast);
+      broadcastNow = false;
     } else if (arenaEventIs(ev, 'mode')) {
       ctx.arenaStore.setDraftMode(ev.mode);
       if (arenaDraftModeEndsRun(ev.mode)) {
@@ -88,6 +92,7 @@ export function initArenaParser(ctx: AppContext, broadcast: () => void): void {
         ctx.arenaStore.markDone(ev.mode);
       }
     }
+    if (!broadcastNow) return;
     ctx.arenaRevision++;
     broadcast();
   };

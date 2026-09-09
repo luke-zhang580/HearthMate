@@ -521,3 +521,32 @@ test('scoreArenaOffer：职业分表可改变推荐；平分看样本', () => {
   assert.equal(arenaCurveBin(2), 1);
   assert.equal(arenaCurveBin(7), 6);
 });
+
+test('scoreArenaOffer：推荐看 impact/胜率，deck 口径不能靠 wrKind 压过更高的 drawn 口径（A-15）', () => {
+  const stats = new Map<string, ArenaCardCloudStat>([
+    ['CS2_029', { deckWr: 45, deckN: 500, offeredN: 100 }],
+    ['EX1_116', { drawnWr: 70, drawnN: 1000, offeredN: 100 }],
+    ['NEW1_019', { deckWr: 40, deckN: 500, offeredN: 100 }],
+  ]);
+  const cards = scoreArenaOffer({
+    cardIds: ['CS2_029', 'EX1_116', 'NEW1_019'],
+    pickedCardIds: [],
+    stats,
+    lookup,
+  });
+  assert.equal(cards[0].wrKind, 'deck');
+  assert.equal(cards[1].wrKind, 'drawn');
+  assert.equal(cards[1].recommended, true, 'drawn 70% 必须压过 deck 45%');
+  assert.equal(cards.filter((c) => c.recommended).length, 1);
+  // 同分时 deck 口径仍优先
+  const tie = scoreArenaOffer({
+    cardIds: ['CS2_029', 'EX1_116'],
+    pickedCardIds: [],
+    stats: new Map<string, ArenaCardCloudStat>([
+      ['CS2_029', { drawnWr: 60, drawnN: 500, offeredN: 100 }],
+      ['EX1_116', { deckWr: 60, deckN: 500, offeredN: 100 }],
+    ]),
+    lookup,
+  });
+  assert.equal(tie[1].recommended, true);
+});

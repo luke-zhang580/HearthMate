@@ -7,10 +7,8 @@ import * as path from 'node:path';
 import {
   ArenaStore,
   MAX_ARENA_RUNS,
-  arenaFlushOk,
   arenaHeroDisplayName,
   arenaMatchesOf,
-  arenaModeDidChange,
   arenaModeFromGameType,
   arenaModeKnown,
   arenaModeShouldApplyOnMatch,
@@ -19,10 +17,13 @@ import {
   arenaRunHeroClass,
   arenaRunListExtras,
   arenaRunNextStartTs,
+  arenaPreClearBackupFile,
   arenaRunPickRows,
+  arenaRunRecordFromMatches,
   arenaRunRefCards,
   arenaRunsNewestFirst,
   arenaRunWindowRecord,
+  groupArenaMatchesByRun,
   arenaStatsModeField,
   clampArenaPicksByCopyLimits,
   collapseArenaLegendaryBrowsePrefix,
@@ -944,7 +945,7 @@ test('ArenaStore: 超过 MAX_ARENA_RUNS 时滚动丢弃最旧', () => {
   store.dispose();
 });
 
-test('arenaRunWindowRecord：普通/地下不混记；双模式窗口且无存档 mode 则不记', () => {
+test('arenaRunWindowRecord：普通/地下不混记；混模式窗口按每局 gameType 分账（A-07）', () => {
   assert.equal(arenaModeFromGameType('GT_ARENA'), 'normal');
   assert.equal(arenaModeFromGameType('GT_UNDERGROUND_ARENA'), 'underground');
   assert.equal(arenaModeFromGameType('GT_RANKED'), undefined);
@@ -955,12 +956,9 @@ test('arenaRunWindowRecord：普通/地下不混记；双模式窗口且无存�
   assert.equal(isArenaMatchGameType('GT_UNDERGROUND_ARENA'), true);
   assert.equal(isArenaMatchGameType('GT_RANKED'), false);
   assert.equal(isArenaMatchGameType(undefined), false);
+  // A-07：冷启动 catchup 重放的历史对局同样回写 run.mode（store 按 ts 定位轮次）
   assert.equal(arenaModeShouldApplyOnMatch(false), true);
-  assert.equal(arenaModeShouldApplyOnMatch(true), false);
-  assert.equal(arenaModeDidChange(true), true);
-  assert.equal(arenaModeDidChange(false), false);
-  assert.equal(arenaFlushOk(true), true);
-  assert.equal(arenaFlushOk(false), false);
+  assert.equal(arenaModeShouldApplyOnMatch(true), true);
   assert.deepEqual(
     arenaMatchesOf([
       { gameType: 'GT_ARENA', id: 1 },
@@ -969,10 +967,9 @@ test('arenaRunWindowRecord：普通/地下不混记；双模式窗口且无存�
     ]).map((m) => m.id),
     [1, 3],
   );
-  assert.deepEqual(arenaRunsNewestFirst([{ id: 'old' }, { id: 'new' }]), [
-    { id: 'new' },
-    { id: 'old' },
-  ]);
+  const ordered = [{ id: 'old' }, { id: 'new' }];
+  assert.deepEqual(arenaRunsNewestFirst(ordered), [{ id: 'new' }, { id: 'old' }]);
+  assert.deepEqual(ordered, [{ id: 'old' }, { id: 'new' }], 'A-23：不得原地 reverse');
   assert.equal(arenaRunNextStartTs(undefined), Number.POSITIVE_INFINITY);
   assert.equal(arenaRunNextStartTs({ startTs: 40 }), 40);
   const matches = [
@@ -985,17 +982,171 @@ test('arenaRunWindowRecord：普通/地下不混记；双模式窗口且无存�
     wins: 1,
     losses: 1,
     observedMode: 'normal',
+    byMode: { normal: { wins: 1, losses: 1 }, underground: { wins: 0, losses: 0 } },
   });
+  // 混模式窗口：每局归到各自模式；未标明 mode 时取局数多的一方，不再整体归零
   assert.deepEqual(arenaRunWindowRecord(10, 40, undefined, matches), {
-    wins: 0,
-    losses: 0,
-    observedMode: undefined,
+    wins: 1,
+    losses: 1,
+    observedMode: 'normal',
+    byMode: { normal: { wins: 1, losses: 1 }, underground: { wins: 1, losses: 0 } },
   });
   assert.deepEqual(arenaRunWindowRecord(10, 40, 'underground', matches), {
     wins: 1,
     losses: 0,
     observedMode: 'underground',
+    byMode: { normal: { wins: 1, losses: 1 }, underground: { wins: 1, losses: 0 } },
   });
+  // 局数打平：模式未知，W/L 取两模式合计
+  const tied = arenaRunRecordFromMatches(undefined, [
+    { gameType: 'GT_ARENA', result: 'WON' },
+    { gameType: 'GT_UNDERGROUND_ARENA', result: 'LOST' },
+  ]);
+  assert.equal(tied.observedMode, undefined);
+  assert.equal(tied.wins, 1);
+  assert.equal(tied.losses, 1);
+});
+
+test('groupArenaMatchesByRun：双指针按时间窗分组，早于首轮的对局不归任何轮（A-05）', () => {
+  const runs = [{ startTs: 100 }, { startTs: 200 }, { startTs: 300 }];
+  const matches = [
+    { ts: 250, id: 'c' },
+    { ts: 50, id: 'early' },
+    { ts: 100, id: 'a' },
+    { ts: 199, id: 'b' },
+    { ts: 300, id: 'd' },
+    { ts: 9999, id: 'e' },
+  ];
+  const grouped = groupArenaMatchesByRun(runs, matches);
+  assert.deepEqual(
+    grouped.map((g) => g.map((m) => m.id)),
+    [['a', 'b'], ['c'], ['d', 'e']],
+  );
+  assert.deepEqual(groupArenaMatchesByRun([], matches), []);
+  assert.deepEqual(
+    groupArenaMatchesByRun(runs, []).map((g) => g.length),
+    [0, 0, 0],
+  );
+  // 与逐轮 arenaRunWindowRecord 同口径
+  const rec = arenaRunRecordFromMatches(undefined, [
+    { gameType: 'GT_ARENA', result: 'WON' },
+    { gameType: 'GT_ARENA', result: 'LOST' },
+  ]);
+  assert.deepEqual(
+    arenaRunWindowRecord(0, 10, undefined, [
+      { ts: 1, gameType: 'GT_ARENA', result: 'WON' },
+      { ts: 2, gameType: 'GT_ARENA', result: 'LOST' },
+    ]),
+    rec,
+  );
+});
+
+test('ArenaStore.setCurrentMode：按对局时间定位轮次，冷启动重放回写历史轮（A-07）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-mode-ts-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const a = store.beginRun('draft:a', 100);
+  const b = store.beginRun('draft:b', 200);
+  assert.equal(a.done, true);
+  // 历史对局落在已结束轮 a 的窗口：回写 a 而不是 current()
+  assert.equal(store.setCurrentMode('underground', 150), true);
+  assert.equal(a.mode, 'underground');
+  assert.equal(b.mode, undefined);
+  assert.equal(store.setCurrentMode('normal', 250), true);
+  assert.equal(b.mode, 'normal');
+  // 早于首轮：不落任何轮；重复同模式：无变化
+  assert.equal(store.setCurrentMode('normal', 50), false);
+  assert.equal(store.setCurrentMode('normal', 260), false);
+  assert.equal(store.setCurrentMode('underground', Number.NaN), false);
+  // 无 ts 仍写 current()
+  assert.equal(store.setCurrentMode('underground'), true);
+  assert.equal(b.mode, 'underground');
+  store.dispose();
+});
+
+test('ArenaStore.applyAuthoritativeCardIds：默认不建轮；markDone 后同一 slots 不再落第二条幽灵轮（A-01）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-noghost-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const slots = [{ cardId: 'CS2_029', count: 2 }];
+  // 无进行中轮次：侧车路径不建轮
+  assert.equal(store.applyAuthoritativeSlots(slots), false);
+  assert.equal(store.applyAuthoritativeCardIds([]), false);
+  assert.equal(store.list().length, 0);
+  // 日志快照路径显式兜底建轮
+  assert.equal(store.applyAuthoritativeCardIds(['CS2_029'], { createRun: true, ts: 1000 }), true);
+  assert.equal(store.list().length, 1);
+  assert.equal(store.current()?.startTs, 1000);
+  // A-01 端到端复现：markDone 后再来一帧相同 slots 不得落下第二条轮次，也不得截胡后续 addPick
+  store.markDone();
+  assert.equal(store.applyAuthoritativeSlots(slots), false);
+  assert.equal(store.list().length, 1);
+  store.addPick('EX1_116', 'Leeroy');
+  assert.equal(store.list().length, 2);
+  assert.deepEqual(
+    store.current()?.picks.map((p) => p.cardId),
+    ['EX1_116'],
+  );
+  store.dispose();
+});
+
+test('ArenaStore.clearCompletedRuns：先备份 arena.pre-clear-<ts>.json，备份失败即放弃（A-25）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-preclear-'));
+  const file = path.join(dir, 'arena.json');
+  assert.equal(arenaPreClearBackupFile(file, 42), path.join(dir, 'arena.pre-clear-42.json'));
+  const store = new ArenaStore(file, { persistDebounceMs: 0 });
+  store.beginRun('draft:1', 100);
+  store.addPick('CS2_029', 'Fireball');
+  store.beginRun('draft:2', 200);
+  assert.equal(store.list().filter((r) => r.done).length, 1);
+  assert.equal(store.clearCompletedRuns(), 1);
+  assert.equal(store.lastClearError, undefined);
+  assert.equal(store.list().length, 1);
+  assert.equal(store.current()?.runKey, 'draft:2');
+  const backups = fs.readdirSync(dir).filter((n) => /^arena\.pre-clear-\d+\.json$/.test(n));
+  assert.equal(backups.length, 1, '删前必须落备份');
+  const backup = JSON.parse(fs.readFileSync(path.join(dir, backups[0]!), 'utf8')) as {
+    runs: { runKey?: string }[];
+  };
+  assert.deepEqual(
+    backup.runs.map((r) => r.runKey),
+    ['draft:1', 'draft:2'],
+  );
+  // 没有可删项时不写备份
+  assert.equal(store.clearCompletedRuns(), 0);
+  assert.equal(fs.readdirSync(dir).filter((n) => n.includes('pre-clear')).length, 1);
+  // 备份写不进去：放弃删除并透出原因（root 下 chmod 不生效，跳过该段）
+  store.beginRun('draft:3', 300);
+  if (process.getuid?.() !== 0) {
+    fs.chmodSync(dir, 0o555);
+    try {
+      assert.equal(store.clearCompletedRuns(), 0);
+      assert.ok(store.lastClearError, '备份失败必须透出');
+      assert.equal(store.list().length, 2, '无备份不得删数据');
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+  }
+  store.dispose();
+});
+
+test('ArenaStore.endReplaySession：跨文件重放不让上一会话的快照队列吞掉本会话的结束信号（A-14）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-replay-reset-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  // 会话 1：有快照但没等到结束信号（游戏被关掉）
+  store.beginRun('draft:1', 100);
+  store.beginContains('draft:1', undefined, 101);
+  store.addContains('CS2_029');
+  store.finishContains();
+  store.endReplaySession();
+  // 会话 2：新轮、快照、结束信号——必须结束的是 draft:2
+  store.beginRun('draft:2', 200);
+  store.beginContains('draft:2', undefined, 201);
+  store.addContains('EX1_116');
+  store.finishContains();
+  store.markDone('IN_REWARDS');
+  const two = store.list().find((r) => r.runKey === 'draft:2');
+  assert.equal(two?.done, true);
+  assert.equal(store.current(), undefined);
+  store.dispose();
 });
 
 test('arenaShouldFlushContainsOnEvent：静默窗内非 contains 事件才提交', () => {

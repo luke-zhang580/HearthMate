@@ -23,28 +23,9 @@ import {
   preferredDeckstringOrNull,
 } from './deckstring';
 import { normalizeLang } from './i18n';
-import {
-  sortArenaRunsChronologically,
-  arenaRunWindowRecord,
-  arenaModeDidChange,
-  arenaFlushOk,
-  arenaRunNextStartTs,
-  arenaHeroDisplayName,
-  arenaRunRefCards,
-  arenaPickDisplayName,
-  arenaRunListExtras,
-  arenaMatchesOf,
-  arenaRunsNewestFirst,
-} from './arenaStore';
-import {
-  pickArenaStatBundle,
-  arenaHeroCardClass,
-  arenaCurrentOffer,
-  arenaOfferLookupFromCard,
-} from './arenaPickScore';
-import { scoreArenaRunPicks } from './arenaLive';
-import { arenaRunScoreAvg, arenaSeasonRecap, arenaSeasonStartTs } from './arenaSeason';
-import { arenaClassWinrate, topArenaCardsForClass } from './cloudStats';
+import { arenaRunsNewestFirst } from './arenaStore';
+import { arenaCurrentOffer } from './arenaPickScore';
+import { arenaRunsView } from './arenaRuns';
 import {
   officialPremiumImageShouldFetch,
   officialImages,
@@ -307,105 +288,36 @@ export function registerAppIpc(host: MainIpcHost): void {
     host.ctx.matches.summary(parseMatchFilter(raw)),
   );
 
-  /** 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L */
+  /**
+   * 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L。
+   * 行与赛季摘要由 arenaRuns.arenaRunsView 按修订键记忆化（A-05）；只有当前轮的三选一
+   * offer 随内存侧车每帧变化，在这里按需附加。读接口不再写 arenaSeasonCache（M-08）。
+   */
   handleIpc('get-arena-runs', () => {
-    const runs = sortArenaRunsChronologically(host.ctx.arenaStore.list());
-    const arenaMatches = arenaMatchesOf(host.ctx.matches.list());
-    const out = runs.map((run, i) => {
-      const nextStart = arenaRunNextStartTs(runs[i + 1]);
-      const { wins, losses, observedMode } = arenaRunWindowRecord(
-        run.startTs,
-        nextStart,
-        run.mode,
-        arenaMatches,
-      );
-      const heroName = arenaHeroDisplayName(run.heroCardId, (id) => host.ctx.cardsDb.get(id));
-      // 普通/地下竞技场口径不可互相回退；缺对应数据时明确无统计。
-      // 参考榜仍只给进行中；每抓评分对已结束 run 同样计算（历史选牌回顾）。
-      const heroClass = arenaHeroCardClass(
-        run.heroCardId,
-        (id) => host.ctx.cardsDb.get(id)?.cardClass,
-      );
-      // 进行中且尚未标 mode 时允许回退到已有云表（与直播三选一「先有数据的表」同口径）；
-      // 已标明普通/地下则绝不交叉回退。
-      const scored = pickArenaStatBundle({
-        runMode: observedMode,
-        heroClass,
-        maps: host.arenaStatMaps(),
-        fallbackWhenUnknown: !run.done,
-      });
-      const listMap = run.done ? null : scored.map;
-      const scoreMap = scored.map;
-      const cloudMap = listMap;
-      const lookup = (id: string) => arenaOfferLookupFromCard(host.ctx.cardsDb.get(id));
-      // 有权威牌集快照时优先展示；每抓相对「选它当时已有的牌」打分（不是事后全套）。
-      const namedPicks = run.picks.map((p) => ({
-        cardId: p.cardId,
-        name: arenaPickDisplayName(p.name, host.ctx.cardsDb.get(p.cardId)?.name, p.cardId),
-      }));
-      const picks = scoreArenaRunPicks({
-        picks: namedPicks,
-        deck: run.deck,
-        stats: scoreMap,
-        globalStats:
-          scored.statsContext && scored.statsContext !== 'global'
-            ? scored.statsMode === 'underground'
-              ? host.ctx.cloudArenaUgCards
-              : host.ctx.cloudArenaCards
-            : undefined,
-        classWinrate: arenaClassWinrate(
-          scored.statsMode === 'underground'
-            ? host.ctx.cloudArenaClassOverviewUg
-            : host.ctx.cloudArenaClassOverviewNormal,
-          heroClass,
-        ),
-        lookup,
-        rootOf: (id) => host.ctx.cardsDb.getRootCardId(id),
-        relatedIdsOf: (id) => host.ctx.cardsDb.firestoneRelatedIds(id),
-      });
-      // 进行中 run 附带职业+中立高胜率参考；云端 Map 缺失则不带 refCards（前端空态）
-      const runClass = heroClass;
-      const refCards = arenaRunRefCards(run.done, cloudMap, runClass, (map, klass) =>
-        topArenaCardsForClass(map, (id) => host.ctx.cardsDb.get(id), klass),
-      );
-      const offer = arenaCurrentOffer(run.done, run.id, host.ctx.arenaStore.current()?.id, () =>
-        host.buildArenaOffer(),
-      );
-      const score = arenaRunScoreAvg(picks);
-      return {
-        ...run,
-        heroName,
-        picks,
-        wins,
-        losses,
-        ...(score != null ? { score } : {}),
-        ...arenaRunListExtras({
-          cloudMap,
-          observedMode,
-          refCards,
-          offer,
-        }),
-      };
-    });
-    const newest = arenaRunsNewestFirst(out);
-    host.ctx.arenaSeasonCache = arenaSeasonRecap(
-      newest.map((r) => ({
-        startTs: r.startTs,
-        wins: r.wins,
-        losses: r.losses,
-        done: r.done,
-        score: r.score,
-      })),
-      arenaSeasonStartTs(Date.now(), host.ctx.arenaPatchStartMs),
+    const { rows } = arenaRunsView(host.ctx);
+    const currentId = host.ctx.arenaStore.current()?.id;
+    let offer: ArenaOfferVM | undefined;
+    let offerBuilt = false;
+    const buildOffer = () => {
+      if (!offerBuilt) {
+        offerBuilt = true;
+        offer = host.buildArenaOffer();
+      }
+      return offer;
+    };
+    return arenaRunsNewestFirst(
+      rows.map((row) => {
+        const rowOffer = arenaCurrentOffer(row.done, row.id, currentId, buildOffer);
+        return rowOffer ? { ...row, offer: rowOffer } : row;
+      }),
     );
-    return newest;
   });
 
   handleIpc('set-arena-mode', (_e, raw: unknown) => {
     const parsed = parseArenaModePayload(raw);
     if (!ipcPayloadParsed(parsed)) return false;
     const changed = host.ctx.arenaStore.setRunMode(parsed.runId, parsed.mode);
-    if (arenaModeDidChange(changed)) {
+    if (changed) {
       host.ctx.arenaRevision++;
       host.broadcast();
     }
@@ -697,7 +609,7 @@ export function registerAppIpc(host: MainIpcHost): void {
         clearTimeout(host.ctx.arenaContainsTimer);
         host.ctx.arenaContainsTimer = null;
       }
-      if (!arenaFlushOk(host.ctx.arenaStore.flush())) throw new Error('arena flush failed');
+      if (!host.ctx.arenaStore.flush()) throw new Error('arena flush failed');
       host.ctx.tracker.flushPersistence();
       const stamp = backupDirStamp(new Date().toISOString());
       const finalDir = backupDestDir(parent, stamp);

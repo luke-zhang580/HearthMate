@@ -6,8 +6,8 @@ import {
   arenaRunScoreAvg,
   arenaSeasonRecap,
   arenaSeasonStartTs,
-  snapshotBgHp,
 } from '../arenaSeason';
+import { snapshotBgHp } from '../bgHpCurve';
 
 test('arenaRunScoreAvg：优先 projectedDeckScore', () => {
   assert.equal(arenaRunScoreAvg([]), undefined);
@@ -42,12 +42,35 @@ test('arenaSeasonRecap / highWins', () => {
   assert.equal(arenaPatchDateMs('2099-01-01T00:00:00Z', patchNow), undefined);
 });
 
-test('snapshotBgHp：同回合去重并封顶', () => {
+test('snapshotBgHp：同回合去重（返回同一引用）并封顶（B-26 / A-24）', () => {
   const a = snapshotBgHp([], { turn: 1, mine: 30 }, 2);
   const b = snapshotBgHp(a, { turn: 1, mine: 30 }, 2);
   assert.equal(b.length, 1);
+  assert.equal(b, a, '无变化必须返回同一引用');
   const c = snapshotBgHp(b, { turn: 2, mine: 25, opp: 20 }, 2);
   const d = snapshotBgHp(c, { turn: 3, mine: 10 }, 2);
   assert.equal(d.length, 2);
   assert.equal(d[0]?.turn, 2);
+});
+
+test('arenaSeasonRecap：单次遍历与二次 filter 口径一致（avgWins 只算已结束轮）', () => {
+  const start = 100;
+  const recap = arenaSeasonRecap(
+    [
+      { startTs: 100, wins: 12, losses: 2, done: true, score: 60 },
+      { startTs: 150, wins: 4, losses: 1 },
+      { startTs: 160, wins: 10, losses: 3, done: true },
+      { startTs: 99, wins: 12, losses: 0, done: true, score: 99 },
+    ],
+    start,
+  );
+  assert.deepEqual(recap, {
+    games: 3,
+    wins: 26,
+    losses: 6,
+    highWins: 2,
+    startTs: start,
+    avgWins: 11,
+    avgScore: 60,
+  });
 });
