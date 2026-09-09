@@ -3,15 +3,16 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { clampBodyZoom } from './overlayMath.js';
+import { nextIgnoreSend, type IgnoreSendMemo } from '../../shared/overlay.js';
+import type {
+  OverlayPixelPos,
+  OverlayPixelPosKey,
+  OverlayRatioPos,
+  OverlayRatioPosKey,
+} from '../../shared/types.js';
 
-export type DragPosKey =
-  | 'overlayPosDeck'
-  | 'overlayPosOpp'
-  | 'overlayPosBg'
-  | 'overlayPosArena'
-  | 'overlayPosHandMarks'
-  | 'overlayPosStreamerMask'
-  | 'overlayPosStreamerMaskBg';
+/** 可拖拽位置键：像素键与比例键在类型层分开（O-12），commitDrag 按键类型产出对应量纲 */
+export type DragPosKey = OverlayPixelPosKey | OverlayRatioPosKey;
 
 export interface OverlayFrameHost {
   soloPanel: string | null;
@@ -22,11 +23,17 @@ export interface OverlayFrameHost {
 }
 
 let ui: OverlayFrameHost;
-let lastIgnoreSent: boolean | null = null;
-const RATIO_POS_KEYS: ReadonlySet<DragPosKey> = new Set([
+/** 穿透状态去重记忆：clickThroughLocked 翻转时上次已发值失效（O-22） */
+let ignoreMemo: IgnoreSendMemo = { lastSent: null, lastLocked: null };
+/** 最近一次指针位置：解锁时据此立刻重算穿透，不等下一次移动 */
+let lastPointer: { x: number; y: number } | null = null;
+const RATIO_POS_KEYS: ReadonlySet<DragPosKey> = new Set<OverlayRatioPosKey>([
   'overlayPosStreamerMask',
   'overlayPosStreamerMaskBg',
 ]);
+function isRatioPosKey(key: DragPosKey): key is OverlayRatioPosKey {
+  return RATIO_POS_KEYS.has(key);
+}
 let drag: {
   el: HTMLElement;
   key: DragPosKey;
@@ -62,10 +69,10 @@ export function isOverlayPointerBusy(): boolean {
 
 export function positionPanel(
   panel: HTMLElement,
-  pos: { x: number; y: number },
+  pos: OverlayPixelPos,
   defX: number,
   defY: number,
-): { x: number; y: number } | null {
+): OverlayPixelPos | null {
   // 独立窗口单面板：由窗口本身定位，禁用绝对定位
   if (ui.soloPanel) return null;
   // 与 overlayCounters.clampOverlayPanelPos 同口径
@@ -216,10 +223,26 @@ export function bindBodyLoadRefit(panel: HTMLElement): void {
 export function setIgnore(ignore: boolean): void {
   // 独立窗口不走鼠标穿透
   if (ui.soloPanel) return;
-  const finalIgnore = liveState()?.settings.clickThroughLocked ? true : ignore;
-  if (finalIgnore === lastIgnoreSent) return;
-  lastIgnoreSent = finalIgnore;
-  void ui.api.overlaySetIgnore(finalIgnore);
+  const locked = !!liveState()?.settings.clickThroughLocked;
+  const next = nextIgnoreSend(ignoreMemo, locked, ignore);
+  ignoreMemo = next.memo;
+  if (!next.send) return;
+  void ui.api.overlaySetIgnore(next.value);
+}
+
+/**
+ * 每帧由 renderOverlayFrame 调用：穿透锁翻转时立刻按锁定值重发一次，
+ * 不等下一次鼠标移动才自愈（锁上 → 立即穿透；解锁 → 记忆作废，下次移动按位置重算）。
+ */
+export function syncClickThroughLock(locked: boolean): void {
+  if (ui.soloPanel) return;
+  if (ignoreMemo.lastLocked === locked) return;
+  if (locked) {
+    setIgnore(true);
+    return;
+  }
+  ignoreMemo = { lastSent: null, lastLocked: locked };
+  if (lastPointer) updateIgnoreAt(lastPointer.x, lastPointer.y);
 }
 
 /** 以指针捕获开始拖拽：指针移出窗口仍持续收到 move/up，不会卡在拖拽态 */
@@ -299,14 +322,17 @@ export function commitDrag(): void {
   const { el, key, pointerId, captureEl } = drag;
   drag = null;
   releaseCapture(pointerId, captureEl);
-  // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关；其余面板沿用像素坐标
-  const pos = RATIO_POS_KEYS.has(key)
-    ? {
-        x: Math.max(0, Math.min(1, el.offsetLeft / Math.max(1, innerWidth))),
-        y: Math.max(0, Math.min(1, el.offsetTop / Math.max(1, innerHeight))),
-      }
-    : { x: el.offsetLeft, y: el.offsetTop };
-  void ui.api.setSetting({ [key]: pos } as Partial<AppSettings>);
+  // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关；其余面板沿用像素坐标（量纲由类型区分，O-12）
+  if (isRatioPosKey(key)) {
+    const ratio: OverlayRatioPos = {
+      x: Math.max(0, Math.min(1, el.offsetLeft / Math.max(1, innerWidth))),
+      y: Math.max(0, Math.min(1, el.offsetTop / Math.max(1, innerHeight))),
+    };
+    void ui.api.setSetting({ [key]: ratio } as Partial<AppSettings>);
+    return;
+  }
+  const px: OverlayPixelPos = { x: el.offsetLeft, y: el.offsetTop };
+  void ui.api.setSetting({ [key]: px } as Partial<AppSettings>);
 }
 
 /** 提交拉伸（保存尺寸），与 commitDrag 同为统一出口 */
@@ -330,6 +356,7 @@ export function commitPointerOps(): void {
 }
 
 export function updateIgnoreAt(x: number, y: number): void {
+  lastPointer = { x, y };
   const el = document.elementFromPoint(x, y);
   // 与 overlayCounters.OVERLAY_IGNORE_CLOSEST_SEL 同口径
   setIgnore(

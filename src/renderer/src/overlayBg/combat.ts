@@ -5,6 +5,8 @@ import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { bgRound } from '../overlayMath.js';
 import {
+  bgCombatFpSlice,
+  bgCombatOppColumn,
   bgCombatSignature as sharedBgCombatSignature,
   bgHeroEffectiveHealth,
   bgHeroMine as sharedBgHeroMine,
@@ -179,6 +181,30 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
   }
 }
 
+/**
+ * 新一轮战斗（签名变化）重置重摆 / 盘面 IO 状态。
+ * 由 renderBgPanel 在取主区指纹之前调用（O-19：重置在指纹之后发生会让下一帧再整建一次）；
+ * 渲染函数内再调一次是幂等的兜底。返回是否发生了重置。
+ */
+export function syncBgCombatSignature(bg: BgVM): boolean {
+  const mine = bg.myCombatBoard;
+  const opp = pickOppCombatBoard(bg);
+  if (!mine && !opp) return false;
+  const signature = bgCombatSignature(bg, mine, opp);
+  if (signature === bgResimSignature) return false;
+  bgResimSignature = signature;
+  bgResimRequestSeq++;
+  bgResimMode = false;
+  bgResimMine = null;
+  bgResimOpp = null;
+  bgResimOdds = null;
+  bgResimStatus = 'idle';
+  bgBoardIoOpen = false;
+  bgBoardIoText = '';
+  bgBoardIoMsg = '';
+  return true;
+}
+
 /** 可折叠「上次战斗」：我方 myCombatBoard + 对手最新 boards + 胜率估算 / 重摆 */
 export function renderBgLastCombatSection(body: HTMLElement): void {
   const bg = liveState()?.bg;
@@ -186,19 +212,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
   const mine = bg.myCombatBoard;
   const opp = pickOppCombatBoard(bg);
   if (!mine && !opp) return; // bgLastCombatShouldShow
-  const signature = bgCombatSignature(bg, mine, opp);
-  if (signature !== bgResimSignature) {
-    bgResimSignature = signature;
-    bgResimRequestSeq++;
-    bgResimMode = false;
-    bgResimMine = null;
-    bgResimOpp = null;
-    bgResimOdds = null;
-    bgResimStatus = 'idle';
-    bgBoardIoOpen = false;
-    bgBoardIoText = '';
-    bgBoardIoMsg = '';
-  }
+  syncBgCombatSignature(bg);
 
   const wrap = document.createElement('div');
   wrap.className = 'bg-combat-block';
@@ -300,6 +314,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
         bgResimRequestSeq++;
         bgResimMode = false;
         bgResimMine = null;
+        // 导入的假对手盘随重摆一起退出，否则继续覆盖真实对手直到下次战斗（O-05）
+        bgResimOpp = null;
         bgResimOdds = null;
         bgResimStatus = 'idle';
         host.render();
@@ -452,7 +468,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
 
     const mkCol = (
       title: string,
-      snap: { turn: number; cards: BgBoardCardVM[] } | null | undefined,
+      snap: { turn: number; cards: readonly BgBoardCardVM[] } | null | undefined,
       opts?: { reorder?: boolean },
     ) => {
       const col = document.createElement('div');
@@ -530,7 +546,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
         : []),
       mkCol(
         opp ? `${t('bg.oppBoard')} · ${opp.label}` : t('bg.oppBoard'),
-        bgResimOpp ? { turn: opp?.turn ?? 0, cards: bgResimOpp } : opp,
+        // 与我方列同样按 bgResimMode 门控（O-05）
+        bgCombatOppColumn(bgResimMode, bgResimOpp, opp),
       ),
       ...(bg.duoBoards?.oppTeammate
         ? [
@@ -547,16 +564,21 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
   body.append(wrap);
 }
 
-/** 战棋主区指纹切片里来自本模块的部分（折叠态 / 重摆 / 盘面 IO）；键序与原 bgContentSlice 一致 */
+/**
+ * 战棋主区指纹切片里来自本模块的部分（折叠态 / 重摆 / 盘面 IO）。
+ * 切片由 shared bgCombatFpSlice 定义并被表驱动测试锁字段：bgResimStatus 必须进指纹，
+ * 否则错误路径与 loading 态切片和 idle 一致，resimError / resimLoading 永不显示（O-04）。
+ */
 export function combatSliceState() {
-  return {
+  return bgCombatFpSlice({
     bgCombatCollapsed,
     bgResimMode,
     bgResimMine,
     bgResimOpp,
     bgResimOdds,
+    bgResimStatus,
     bgBoardIoOpen,
     bgBoardIoText,
     bgBoardIoMsg,
-  };
+  });
 }

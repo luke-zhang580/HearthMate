@@ -3,6 +3,7 @@
  */
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
+import { withTileLoader } from '../shared/tileLoader.js';
 import { host, lastBgFp, bgPoolTiles } from './state.js';
 
 /** 战棋随从池区块折叠状态（默认折叠） */
@@ -14,8 +15,11 @@ let bgPoolRaceFilter: string | null = null;
 /** 战棋随从池：已展开的酒馆等级（手风琴，默认全收起） */
 const bgPoolOpenTiers = new Set<number>();
 
-/** bgPoolFp 的引用 memo：AppState 每次广播都是新对象，同一份 bgPool 内重复 render 不重算 */
-let bgPoolFpRef: BgPoolVM | null = null;
+/**
+ * bgPoolFp 的引用 memo：AppState 每次广播都是新对象，同一份 bgPool 内重复 render 不重算。
+ * 弱引用持有（O-21）：memo 不再把上一份 VM 钉在内存里。
+ */
+let bgPoolFpRef: WeakRef<BgPoolVM> | null = null;
 let bgPoolFpMemo = '';
 
 /**
@@ -26,7 +30,7 @@ let bgPoolFpMemo = '';
  * 签名本体与 overlayCounters.bgPoolSignature 同口径（id hash + seen:remaining 后缀）。
  */
 function bgPoolFp(pool: BgPoolVM): string {
-  if (pool === bgPoolFpRef) return bgPoolFpMemo;
+  if (bgPoolFpRef?.deref() === pool) return bgPoolFpMemo;
   let sig = '';
   for (const g of pool.tiers) {
     let h = 0;
@@ -39,7 +43,7 @@ function bgPoolFp(pool: BgPoolVM): string {
     }
     sig += `${g.tier}:${g.minions.length}:${h.toString(36)}:${rem.join(',')};`;
   }
-  bgPoolFpRef = pool;
+  bgPoolFpRef = new WeakRef(pool);
   bgPoolFpMemo = sig;
   return sig;
 }
@@ -125,45 +129,48 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
     }
     wrap.append(chips);
 
-    host.setActiveTileLoader(bgPoolTiles);
-    for (const group of pool.tiers) {
-      const minions =
-        selected == null ? group.minions : group.minions.filter((m) => m.races.includes(selected));
-      if (minions.length === 0) continue;
+    // 行 tile 经 bgPoolTiles 懒加载；withTileLoader 的 try/finally 保证出口恢复槽位（O-11）
+    withTileLoader(bgPoolTiles, () => {
+      for (const group of pool.tiers) {
+        const minions =
+          selected == null
+            ? group.minions
+            : group.minions.filter((m) => m.races.includes(selected));
+        if (minions.length === 0) continue;
 
-      // tier 手风琴：只有展开的等级才生成随从行，避免整池全量 DOM
-      const opened = bgPoolOpenTiers.has(group.tier);
-      const tierHead = document.createElement('div');
-      tierHead.className = 'sep bg-pool-tier';
-      tierHead.style.cursor = 'pointer';
-      tierHead.textContent = `${opened ? '▾' : '▸'} ${fmt('bg.tier', { n: group.tier })} ×${minions.length}`;
-      host.makeKeyboardClickable(tierHead);
-      tierHead.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (bgPoolOpenTiers.has(group.tier)) bgPoolOpenTiers.delete(group.tier);
-        else bgPoolOpenTiers.add(group.tier);
-        host.render();
-      });
-      wrap.append(tierHead);
-      if (!opened) continue;
+        // tier 手风琴：只有展开的等级才生成随从行，避免整池全量 DOM
+        const opened = bgPoolOpenTiers.has(group.tier);
+        const tierHead = document.createElement('div');
+        tierHead.className = 'sep bg-pool-tier';
+        tierHead.style.cursor = 'pointer';
+        tierHead.textContent = `${opened ? '▾' : '▸'} ${fmt('bg.tier', { n: group.tier })} ×${minions.length}`;
+        host.makeKeyboardClickable(tierHead);
+        tierHead.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (bgPoolOpenTiers.has(group.tier)) bgPoolOpenTiers.delete(group.tier);
+          else bgPoolOpenTiers.add(group.tier);
+          host.render();
+        });
+        wrap.append(tierHead);
+        if (!opened) continue;
 
-      for (const m of minions) {
-        // gem 显示酒馆等级（战棋随从 cost 多为 0）；tile 背景经 activeTileLoader 懒加载
-        wrap.append(
-          host.mkRow({
-            cost: group.tier,
-            name: m.name,
-            right:
-              m.remaining != null
-                ? fmt('overlay.bgPoolLeft', { n: m.remaining, seen: m.seen ?? 0 })
-                : '',
-            cardId: m.cardId,
-          }),
-        );
+        for (const m of minions) {
+          // gem 显示酒馆等级（战棋随从 cost 多为 0）；tile 背景经 activeTileLoader 懒加载
+          wrap.append(
+            host.mkRow({
+              cost: group.tier,
+              name: m.name,
+              right:
+                m.remaining != null
+                  ? fmt('overlay.bgPoolLeft', { n: m.remaining, seen: m.seen ?? 0 })
+                  : '',
+              cardId: m.cardId,
+            }),
+          );
+        }
       }
-    }
+    });
   }
-  host.setActiveTileLoader(null);
 
   poolHost.append(wrap);
 }

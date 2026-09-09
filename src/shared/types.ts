@@ -972,6 +972,24 @@ export interface OverlaySize {
   h: number;
 }
 
+/**
+ * OverlayPos 的量纲拆分（O-12）：面板位置是像素、主播遮罩位置是 0–1 屏幕比例，
+ * 此前共用一个类型只靠渲染层 RATIO_POS_KEYS 区分。可选品牌字段让两者互不兼容，
+ * 但普通 `{ x, y }` 字面量仍可赋给任一方（schema 侧 'pos' 产出不受影响）。
+ * AppSettings 字段与 settingsSchema 的量纲校验由主进程侧跟进切换。
+ */
+export interface OverlayPixelPos extends OverlayPos {
+  readonly __unit?: 'px';
+}
+export interface OverlayRatioPos extends OverlayPos {
+  readonly __unit?: 'ratio';
+}
+/** 以像素记忆位置的悬浮层设置键 */
+export type OverlayPixelPosKey =
+  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosHandMarks';
+/** 以 0–1 屏幕比例记忆位置的悬浮层设置键（主播遮罩贴片） */
+export type OverlayRatioPosKey = 'overlayPosStreamerMask' | 'overlayPosStreamerMaskBg';
+
 /** 独立面板窗口的位置与尺寸；x/y=-1 表示居中偏移 */
 export interface ExtraWinBounds {
   x: number;

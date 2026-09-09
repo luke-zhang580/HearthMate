@@ -1461,3 +1461,444 @@ export function handCostDelta(cost: number, baseCost: number | undefined): numbe
   if (baseCost == null) return 0;
   return cost - baseCost;
 }
+
+/* ======================================================================
+ * 悬浮层指纹切片与原位 patch 的纯逻辑（2026-09 审阅 O-01/O-04/O-06/O-07/O-20 等）。
+ * 渲染层无测试框架：切片在这里定义成不依赖 window 的纯函数，
+ * src/main/test/overlayFp.test.ts 做「改字段 → 指纹必变」表驱动锁定，
+ * 渲染层只负责把 state 喂进来，不再各自手抄切片。
+ * ====================================================================== */
+
+/** 早退分支清空 DOM 后同步清指纹：返回被清的键（便于断言）。默认全清。 */
+export function invalidateFps<T extends Record<string, string>>(
+  store: T,
+  keys: readonly (keyof T)[] = Object.keys(store) as (keyof T)[],
+): (keyof T)[] {
+  const cleared: (keyof T)[] = [];
+  for (const k of keys) {
+    if (!(k in store)) continue;
+    (store as Record<keyof T, string>)[k] = '';
+    cleared.push(k);
+  }
+  return cleared;
+}
+
+/** 启动失败 / 未处理 rejection 的展示文案：Error 取 message，其它值 String()，空串回退 */
+export function errorText(err: unknown, fallback = 'Unknown error'): string {
+  if (err instanceof Error) return err.message || err.name || fallback;
+  if (typeof err === 'string') return err || fallback;
+  if (err == null) return fallback;
+  try {
+    const s = JSON.stringify(err);
+    return s && s !== '{}' ? s : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 战棋「上次战斗」区块本地状态（折叠 / 重摆 / 盘面 IO）——全部进主区指纹 */
+export interface BgCombatLocalState<Card, Odds> {
+  bgCombatCollapsed: boolean;
+  bgResimMode: boolean;
+  bgResimMine: readonly Card[] | null;
+  bgResimOpp: readonly Card[] | null;
+  bgResimOdds: Odds | null;
+  /** O-04：错误 / loading 态不进指纹时 resimError 永不显示、odds 已为 null 时 loading 也不显示 */
+  bgResimStatus: 'idle' | 'loading' | 'error';
+  bgBoardIoOpen: boolean;
+  bgBoardIoText: string;
+  bgBoardIoMsg: string;
+}
+
+/** O-04：战棋「上次战斗」本地状态 → 指纹切片（键序固定；每个字段都被 render 读到） */
+export function bgCombatFpSlice<Card, Odds>(
+  st: BgCombatLocalState<Card, Odds>,
+): BgCombatLocalState<Card, Odds> {
+  return {
+    bgCombatCollapsed: st.bgCombatCollapsed,
+    bgResimMode: st.bgResimMode,
+    bgResimMine: st.bgResimMine,
+    bgResimOpp: st.bgResimOpp,
+    bgResimOdds: st.bgResimOdds,
+    bgResimStatus: st.bgResimStatus,
+    bgBoardIoOpen: st.bgBoardIoOpen,
+    bgBoardIoText: st.bgBoardIoText,
+    bgBoardIoMsg: st.bgBoardIoMsg,
+  };
+}
+
+/** 战棋主区指纹输入（O-20：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip，必须进指纹） */
+export interface BgMainFpInput<Bg, Combat> {
+  lang: string;
+  bg: Bg;
+  showBgPanel: boolean | undefined;
+  showBgSim: boolean | undefined;
+  bgMmrSlice: string | undefined;
+  bgTimeSlice: string | undefined;
+  combat: Combat;
+}
+
+export function bgMainFpSlice<Bg, Combat extends object>(
+  input: BgMainFpInput<Bg, Combat>,
+): Record<string, unknown> {
+  return {
+    lang: input.lang,
+    bg: input.bg,
+    showBgPanel: input.showBgPanel,
+    showBgSim: input.showBgSim,
+    bgMmrSlice: input.bgMmrSlice,
+    bgTimeSlice: input.bgTimeSlice,
+    ...input.combat,
+  };
+}
+
+/** 对手面板指纹输入：settings 显隐开关 + 对手 VM + 面板读到的其它 state 片段 */
+export interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
+  lang: string;
+  solo: string | null;
+  opp: Opp;
+  /** O-06：手牌 chip 的 linked 高亮依赖我方剩余牌库联动键，抽走联动牌时必须重建 */
+  deckLinkKeys: readonly string[];
+  inGame: boolean;
+  gameType: string | undefined;
+  secrets: Secrets | null;
+  secretsKnown: unknown;
+  preview: boolean;
+  effects: unknown;
+  gameChangers: unknown;
+  board: unknown;
+  grave: unknown;
+  settings: {
+    showOpponentPanel: boolean;
+    showSecrets: boolean;
+    showEffects: boolean;
+    showPlayOrder: boolean;
+    showOppHand: boolean;
+    showOppDeckGuess: boolean;
+    showGrave: boolean;
+    showCounters: boolean;
+  };
+  graveCollapsed: boolean;
+  overlayFold: Record<string, boolean>;
+  archStat: unknown;
+  cloudConstructed: Cloud | null;
+}
+
+export interface OppFpVmLike {
+  klass?: string;
+  name?: string;
+  handSize: number;
+  deckCount: number;
+  played: unknown;
+  summoned: unknown;
+  hand?: unknown;
+  mulliganCount: number;
+  deck: unknown;
+  deckImported?: boolean;
+  deckModelReliable?: boolean;
+  holdModelReliable?: boolean;
+  holdUnknownHand?: number;
+  holdPool?: number;
+  archetype?: unknown;
+  guess?: unknown;
+  history?: unknown;
+}
+
+export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
+  input: OppPanelFpInput<Opp, Secrets, Cloud>,
+): Record<string, unknown> {
+  const st = input.settings;
+  const opp = input.opp;
+  return {
+    lang: input.lang,
+    solo: input.solo,
+    opp: {
+      klass: opp.klass,
+      name: opp.name,
+      handSize: opp.handSize,
+      deckCount: opp.deckCount,
+      played: opp.played,
+      summoned: opp.summoned,
+      hand: st.showOppHand ? opp.hand : null,
+      mulliganCount: opp.mulliganCount,
+      deck: st.showOppDeckGuess ? opp.deck : null,
+      deckImported: opp.deckImported,
+      deckModelReliable: opp.deckModelReliable,
+      holdModelReliable: opp.holdModelReliable,
+      holdUnknownHand: opp.holdUnknownHand,
+      holdPool: opp.holdPool,
+      archetype: opp.archetype,
+      guess: st.showOppDeckGuess ? opp.guess : null,
+      history: opp.history,
+    },
+    // 手牌 chip 只在 showOppHand 时构建；联动键只在那时影响 DOM
+    deckLink: st.showOppHand ? input.deckLinkKeys : null,
+    inGame: input.inGame,
+    gameType: input.gameType,
+    secrets: st.showSecrets ? input.secrets : null,
+    secretsKnown: st.showSecrets ? input.secretsKnown : null,
+    preview: input.preview,
+    effects: st.showEffects ? input.effects : null,
+    gameChangers: st.showEffects ? input.gameChangers : null,
+    board: st.showPlayOrder ? input.board : null,
+    grave: st.showGrave ? input.grave : null,
+    showOpponentPanel: st.showOpponentPanel,
+    showSecrets: st.showSecrets,
+    showEffects: st.showEffects,
+    showPlayOrder: st.showPlayOrder,
+    showOppHand: st.showOppHand,
+    showOppDeckGuess: st.showOppDeckGuess,
+    showGrave: st.showGrave,
+    showCounters: st.showCounters,
+    graveCollapsed: input.graveCollapsed,
+    overlayFold: { ...input.overlayFold },
+    archStat: input.archStat ?? null,
+    cloudConstructed: input.cloudConstructed ?? null,
+  };
+}
+
+/** 对手手牌弧形标记条指纹输入 */
+export interface HandMarksFpInput<Hand> {
+  lang: string;
+  hand: Hand;
+  inGame: boolean;
+  overlayEnabled: boolean;
+  showOppHandMarks: boolean;
+  /** chip linked 高亮依赖我方剩余牌库联动键 */
+  deckLinkKeys: readonly string[];
+}
+
+export function handMarksFpSlice<Hand>(input: HandMarksFpInput<Hand>): Record<string, unknown> {
+  return {
+    lang: input.lang,
+    hand: input.hand,
+    inGame: input.inGame,
+    overlayEnabled: input.overlayEnabled,
+    showOppHandMarks: input.showOppHandMarks,
+    deckLink: input.deckLinkKeys,
+    arc: 1,
+  };
+}
+
+/** 计数徽章一帧的可见集合（id 序即 DOM 序） */
+export interface CounterBadgeItem {
+  id: string;
+  value: string;
+}
+
+export type CountersPatchPlan = 'none' | 'values' | 'rebuild';
+
+/**
+ * O-07：计数徽章 patch 决策——
+ * - id 序列与数值全同：什么都不做（不清 DOM、不读布局，tooltip 不被打断）；
+ * - id 序列同、只有数值变：原位改 .counter-val；
+ * - id 序列变（含首帧）：整建。
+ */
+export function countersPatchPlan(
+  prev: readonly CounterBadgeItem[] | null,
+  next: readonly CounterBadgeItem[],
+): CountersPatchPlan {
+  if (!prev) return next.length === 0 ? 'none' : 'rebuild';
+  if (prev.length !== next.length) return 'rebuild';
+  let valuesChanged = false;
+  for (let i = 0; i < next.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (a.id !== b.id) return 'rebuild';
+    if (a.value !== b.value) valuesChanged = true;
+  }
+  return valuesChanged ? 'values' : 'none';
+}
+
+/** 计数徽章 title（悬停解释）：与 counterBadge 整建路径同口径，原位 patch 也用它 */
+export function counterBadgeTitle(label: string, value: string, tip: string): string {
+  return tip ? `${label} · ${value}\n${tip}` : `${label} · ${value}`;
+}
+
+/**
+ * O-16：回合秒表下一跳的延时——对齐到 startedAt 的整秒边界（而非 setInterval 漂移），
+ * 显示秒数恰在跨秒瞬间翻转，不跳秒不停两拍。无起点则按墙钟整秒。
+ */
+export function turnTickDelayMs(now: number, startedAt?: number | null): number {
+  const base = startedAt && startedAt > 0 ? startedAt : 0;
+  const phase = ((now - base) % 1000) + (now - base < 0 ? 1000 : 0);
+  const delay = 1000 - phase;
+  return delay <= 0 || delay > 1000 ? 1000 : delay;
+}
+
+/** O-16：秒表定时器是否该活着（局外 / 不显示计时 / 无起点都停） */
+export function turnTimerShouldRun(opts: {
+  inGame: boolean;
+  showTimer: boolean;
+  turnStartedAt?: number | null;
+  matchStartedAt?: number | null;
+}): boolean {
+  if (!opts.inGame || !opts.showTimer) return false;
+  return !!(opts.turnStartedAt || opts.matchStartedAt);
+}
+
+/** O-08：进度条改 transform: scaleX，填充比例 0–1（pct 0–100） */
+export function turnProgressScale(pct: number): number {
+  const p = Number.isFinite(pct) ? pct : 0;
+  return Math.max(0, Math.min(1, p / 100));
+}
+
+/** O-15：「还有 N 张」累计——二次裁剪时不得用小数覆盖 */
+export function fitMoreTotal(prevShown: number | undefined | null, trimmedNow: number): number {
+  const prev = typeof prevShown === 'number' && Number.isFinite(prevShown) ? prevShown : 0;
+  return Math.max(0, prev) + Math.max(0, trimmedNow);
+}
+
+/**
+ * O-15：生成池仍超高时一次算出卡图 max-height（vh）：按超出像素直接减，
+ * 6vh 步进向下取整，下限 16vh；不再在 while 里逐步减并反复读 offsetHeight。
+ */
+export function popArtMaxHeightVh(opts: {
+  overPx: number;
+  artPx: number;
+  innerH: number;
+  startVh?: number;
+  minVh?: number;
+  step?: number;
+}): number {
+  const start = opts.startVh ?? 52;
+  const min = opts.minVh ?? 16;
+  const step = opts.step ?? 6;
+  if (opts.overPx <= 0 || opts.innerH <= 0 || opts.artPx <= 0) return start;
+  const targetPx = opts.artPx - opts.overPx;
+  const rawVh = (targetPx / opts.innerH) * 100;
+  const stepped = Math.floor(rawVh / step) * step;
+  return Math.max(min, Math.min(start, stepped));
+}
+
+/**
+ * O-15：估算误差校正轮——按一次测量的超出像素与行高算出还要删的行数（≤ maxRows），
+ * 不在 while 里每删一行读一次 offsetHeight。
+ */
+export function fitPopExtraRows(overPx: number, rowH: number, maxRows = 8): number {
+  if (overPx <= 0 || rowH <= 0) return 0;
+  return Math.max(0, Math.min(maxRows, Math.ceil(overPx / rowH)));
+}
+
+/**
+ * O-13 / O-21：悬停协同高亮键集合（CORE_/VAN_ 归一）。
+ * 渲染层只缓存这个 Set，不再长期持有整份 CardDetailVM；DOM 重建后按 Set 重涂。
+ */
+export function synergyKeySet(
+  cardId: string,
+  det: {
+    related: readonly { cardId: string }[];
+    parents: readonly { cardId: string }[];
+    dynamic?: { cards?: readonly { cardId: string }[] } | null;
+  },
+  possibleIds: string,
+): Set<string> {
+  const ids = new Set<string>([stripCoreVanPrefix(cardId)]);
+  for (const c of det.related) ids.add(stripCoreVanPrefix(c.cardId));
+  for (const c of det.parents) ids.add(stripCoreVanPrefix(c.cardId));
+  for (const c of det.dynamic?.cards ?? []) ids.add(stripCoreVanPrefix(c.cardId));
+  for (const id of possibleIds.split(',')) {
+    if (id) ids.add(stripCoreVanPrefix(id));
+  }
+  return ids;
+}
+
+/** 某个 [data-card-id] 元素是否应带 .synergy（与 applyDeckSynergy 同口径） */
+export function synergyLinked(opts: {
+  elCardId: string | undefined;
+  elPossibleIds: string | undefined;
+  hoverKey: string;
+  keys: ReadonlySet<string>;
+  includeSelf: boolean;
+}): boolean {
+  if (!opts.elCardId) return false;
+  const selfKey = stripCoreVanPrefix(opts.elCardId);
+  const selfOk = opts.includeSelf || selfKey !== opts.hoverKey;
+  if (opts.keys.has(selfKey) && selfOk) return true;
+  const poolKeys = (opts.elPossibleIds ?? '').split(',').filter(Boolean);
+  return poolKeys.some((k) => stripCoreVanPrefix(k) === opts.hoverKey);
+}
+
+/**
+ * O-22：穿透状态去重——clickThroughLocked 翻转时上次已发值失效，必须重发；
+ * 否则只在最终值变化时发。返回下一份记忆与是否发送。
+ */
+export interface IgnoreSendMemo {
+  lastSent: boolean | null;
+  lastLocked: boolean | null;
+}
+
+export function nextIgnoreSend(
+  memo: IgnoreSendMemo,
+  locked: boolean,
+  ignore: boolean,
+): { send: boolean; value: boolean; memo: IgnoreSendMemo } {
+  const value = locked ? true : ignore;
+  const lockFlipped = memo.lastLocked !== null && memo.lastLocked !== locked;
+  const send = lockFlipped || memo.lastSent !== value;
+  return { send, value, memo: { lastSent: send ? value : memo.lastSent, lastLocked: locked } };
+}
+
+/**
+ * O-05：对手列显示的盘面——只有重摆模式内才用导入的假对手盘；退出重摆立即回到真实对手。
+ */
+export function bgCombatOppColumn<Card>(
+  resimMode: boolean,
+  resimOpp: readonly Card[] | null,
+  opp: { turn: number; cards: readonly Card[] } | null,
+): { turn: number; cards: readonly Card[] } | null {
+  if (resimMode && resimOpp) return { turn: opp?.turn ?? 0, cards: resimOpp };
+  return opp;
+}
+
+/**
+ * O-12：主播遮罩位置必须是 0–1 比例；像素值误入（>1）不再静默回退默认而是报告非法，
+ * 渲染层据此告警一次。{-1,-1} 是「用默认」哨兵，视为合法。
+ */
+export function ratioPosState(
+  pos: { x: number; y: number } | undefined | null,
+): 'default' | 'ratio' | 'invalid' {
+  if (!pos) return 'default';
+  if (pos.x < 0 || pos.y < 0) return 'default';
+  if (pos.x <= 1 && pos.y <= 1) return 'ratio';
+  return 'invalid';
+}
+
+/** O-14：联动键 Set 版（原位 patch 每行 O(1)） */
+export function oppCreatedLinkKeySet(opp: {
+  hand?: readonly OppLinkCard[];
+  summoned?: readonly OppLinkCard[];
+}): ReadonlySet<string> {
+  return new Set(oppCreatedLinkKeys(opp));
+}
+
+export function cardLinkedToOppSet(cardId: string, linkKeys: ReadonlySet<string>): boolean {
+  const key = stripCoreVanPrefix(cardId);
+  return !!key && linkKeys.has(key);
+}
+
+/**
+ * O-11 / R-08：「作用域内生效的全局槽位」——面板 build 期间把槽位指到自己的值，
+ * try/finally 保证无论正常返回还是抛错都恢复上一份（支持嵌套）。
+ * 渲染层 shared/tileLoader.ts 用它承载 activeTileLoader。
+ */
+export interface ScopedSlot<T> {
+  get(): T | null;
+  within<R>(value: T | null, fn: () => R): R;
+}
+
+export function makeScopedSlot<T>(): ScopedSlot<T> {
+  let active: T | null = null;
+  return {
+    get: () => active,
+    within<R>(value: T | null, fn: () => R): R {
+      const prev = active;
+      active = value;
+      try {
+        return fn();
+      } finally {
+        active = prev;
+      }
+    },
+  };
+}

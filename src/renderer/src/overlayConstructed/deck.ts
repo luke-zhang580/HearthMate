@@ -5,11 +5,12 @@ import { currentState as liveState } from '../shared/context.js';
 import { t, fmt, tOr, displayDeckName } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
+import { withTileLoader } from '../shared/tileLoader.js';
+import { cardLinkedToOppSet, oppCreatedLinkKeySet } from '../../../shared/overlay.js';
 import {
   COST_BUCKETS,
   drawCumHint,
   oppCreatedLinkKeys,
-  cardLinkedToOpp,
   metaOf,
   metaNum,
   metaSourceOf,
@@ -376,13 +377,19 @@ export function renderDeckPanel(): boolean {
     ui.ensureTurnElapsedTimer();
   }
   const body = ui.$('#deck-body');
-  // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、各出口恢复（P2-15a）
+  // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const prevScroll = body.scrollTop;
   body.innerHTML = '';
-  // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）；各出口清空
+  // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）；withTileLoader 的 try/finally 保证出口恢复（O-11）
   deckTiles.reset();
-  ui.setActiveTileLoader(deckTiles);
+  withTileLoader(deckTiles, () => buildDeckBody(body, deck, game));
+  restoreScrollTop(body, prevScroll);
+  lastFp.deck = fp;
+  lastDeckValueFp = valueFp;
+  return true;
+}
 
+function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
   if (game.unsupportedMode) {
     const warn = document.createElement('div');
     warn.className = 'placeholder';
@@ -460,11 +467,7 @@ export function renderDeckPanel(): boolean {
     const footEmpty = ui.$('#deck-footer');
     footEmpty.innerHTML = '';
     if (liveState()!.settings.showTimer) ui.fillFooterThink(footEmpty);
-    ui.setActiveTileLoader(null);
-    restoreScrollTop(body, prevScroll);
-    lastFp.deck = fp;
-    lastDeckValueFp = valueFp;
-    return true;
+    return;
   }
 
   const stats = drawStatsSection(deck);
@@ -473,7 +476,7 @@ export function renderDeckPanel(): boolean {
   const N = deck.totalRemaining;
   // 调度阶段：对局中且回合 ≤1（换牌/起手揭示期）
   const mullPhase = !!(liveState()!.game.inGame && liveState()!.game.turn <= 1);
-  const linkKeys = oppCreatedLinkKeys(liveState()!.opp);
+  const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
   for (const c of deck.cards) {
     const { pct, pctTitle } = deckRowPct(c, N);
     const meta = metaOf(c.cardId);
@@ -519,7 +522,7 @@ export function renderDeckPanel(): boolean {
     });
     // 主列表行标记：数值指纹变化时按此定位做原位 patch（区别于备牌/衍生/墓地行）
     rowEl.dataset.deckMain = '1';
-    if (c.remaining > 0 && cardLinkedToOpp(c.cardId, linkKeys)) {
+    if (c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys)) {
       rowEl.classList.add('linked');
       rowEl.title = rowEl.title ? `${t('overlay.linked')} · ${rowEl.title}` : t('overlay.linked');
     }
@@ -558,11 +561,6 @@ export function renderDeckPanel(): boolean {
     if (g) body.append(g);
   }
   renderDeckFooter(deck);
-  ui.setActiveTileLoader(null);
-  restoreScrollTop(body, prevScroll);
-  lastFp.deck = fp;
-  lastDeckValueFp = valueFp;
-  return true;
 }
 
 /** 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致） */
@@ -615,6 +613,9 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
   const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
   if (rows.length !== deck.cards.length) return false;
   const N = deck.totalRemaining;
+  // 联动键在循环外算一次、Set 查找（O-14；整建路径同口径）
+  const liveOpp = liveState()?.opp;
+  const linkKeys: ReadonlySet<string> = liveOpp ? oppCreatedLinkKeySet(liveOpp) : new Set();
   for (let i = 0; i < deck.cards.length; i++) {
     const c = deck.cards[i]!;
     const row = rows[i]!;
@@ -628,8 +629,7 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
     if (pctTitle) pctEl.title = pctTitle;
     else pctEl.removeAttribute('title');
     row.classList.toggle('depleted', c.remaining === 0);
-    const linkKeys = liveState()?.opp ? oppCreatedLinkKeys(liveState()!.opp) : [];
-    const linked = c.remaining > 0 && cardLinkedToOpp(c.cardId, linkKeys);
+    const linked = c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys);
     row.classList.toggle('linked', linked);
   }
   // 抽牌概率区块依赖 remaining 分布：整块原位换新（元素结构固定，高度不变）。

@@ -14,8 +14,20 @@ import {
   turnProgressPct,
 } from './overlayMath.js';
 import { formatMmSs } from '../../shared/format.js';
-import { CEASELESS_BASE_COST, NAGA_GIANT_BASE_COST } from '../../shared/overlay.js';
+import {
+  CEASELESS_BASE_COST,
+  GRAVE_POOL_KEYS,
+  NAGA_GIANT_BASE_COST,
+  counterBadgeTitle,
+  countersPatchPlan,
+  ratioPosState,
+  turnProgressScale,
+  turnTickDelayMs,
+  turnTimerShouldRun,
+  type CounterBadgeItem,
+} from '../../shared/overlay.js';
 import { streamerMaskGameStartAction } from '../../shared/streamer.js';
+import type { OverlayRatioPos } from '../../shared/types.js';
 
 export interface OverlayHudHost {
   soloPanel: string | null;
@@ -31,20 +43,17 @@ export interface OverlayHudHost {
   tEnum(prefix: string, raw?: string): string;
   streamerMask: HTMLElement | null;
   streamerMaskBg: HTMLElement | null;
-  positionMask?(
-    el: HTMLElement,
-    pos: { x: number; y: number } | undefined,
-    def: { x: number; y: number },
-  ): void;
+  positionMask?(el: HTMLElement, pos: OverlayRatioPos | undefined, def: OverlayRatioPos): void;
 }
 
 let ui: OverlayHudHost;
 let graveMineCollapsed = true;
 let graveOppCollapsed = true;
-let turnElapsedTimer: ReturnType<typeof setInterval> | null = null;
+/** 回合秒表：对齐整秒边界的 setTimeout 链（O-16），局外不空跑 */
+let turnElapsedTimer: ReturnType<typeof setTimeout> | null = null;
 const STREAMER_MASK_SHOW_MS = 20_000;
-const STREAMER_MASK_DEF = { x: 0.72, y: 0.58 };
-const STREAMER_MASK_BG_DEF = { x: 0.035, y: 0.12 };
+const STREAMER_MASK_DEF: OverlayRatioPos = { x: 0.72, y: 0.58 };
+const STREAMER_MASK_BG_DEF: OverlayRatioPos = { x: 0.035, y: 0.12 };
 let streamerMaskGameStart = 0;
 let streamerMaskTimer: ReturnType<typeof setTimeout> | null = null;
 let lastStreamerModeOn: boolean | null = null;
@@ -486,7 +495,8 @@ export function currentHandSection(): HTMLElement | null {
       tips.push(fmt('overlay.handCostUp', { n: delta }), fmt('overlay.handBaseCost', { n: base }));
     }
     const marks = document.createElement('span');
-    marks.className = 'hand-marks';
+    // 与顶部 #hand-marks 弧形容器同名异义：改为 own-hand-marks（O-18）
+    marks.className = 'own-hand-marks';
     const mark = (cls: string, text: string, tip: string) => {
       const m = document.createElement('span');
       m.className = `hand-mark ${cls}`;
@@ -604,6 +614,10 @@ export function mulliganSection(): HTMLElement | null {
   return wrap;
 }
 
+/** 墓地机制池徽章 / 子列表规格：键表来自 shared GRAVE_POOL_KEYS（单源，O-18） */
+const GRAVE_POOL_SPECS: readonly { key: (typeof GRAVE_POOL_KEYS)[number]; locale: string }[] =
+  GRAVE_POOL_KEYS.map((key) => ({ key, locale: `grave.pool.${key}` }));
+
 /** 面板末尾的可折叠墓地区块 */
 export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const cards = side === 'mine' ? liveState()?.grave?.mine : liveState()?.grave?.opp;
@@ -632,13 +646,8 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   if (side === 'mine' && pools) {
     const badges = document.createElement('div');
     badges.className = 'grave-pool-badges';
-    const specs: { key: 'resurrect' | 'deathrattle' | 'murloc'; locale: string }[] = [
-      { key: 'resurrect', locale: 'grave.pool.resurrect' },
-      { key: 'deathrattle', locale: 'grave.pool.deathrattle' },
-      { key: 'murloc', locale: 'grave.pool.murloc' },
-    ];
     let any = false;
-    for (const s of specs) {
+    for (const s of GRAVE_POOL_SPECS) {
       const p = pools[s.key];
       if (!p || p.count <= 0) continue;
       any = true;
@@ -653,12 +662,7 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
 
   if (!collapsed) {
     if (side === 'mine' && pools) {
-      const specs: { key: 'resurrect' | 'deathrattle' | 'murloc'; locale: string }[] = [
-        { key: 'resurrect', locale: 'grave.pool.resurrect' },
-        { key: 'deathrattle', locale: 'grave.pool.deathrattle' },
-        { key: 'murloc', locale: 'grave.pool.murloc' },
-      ];
-      for (const s of specs) {
+      for (const s of GRAVE_POOL_SPECS) {
         const p = pools[s.key];
         if (!p?.cards?.length) continue;
         const sub = document.createElement('div');
@@ -712,7 +716,7 @@ export function updateTurnElapsed(): void {
   const g = liveState()?.game;
   if (!g?.inGame) {
     if (el) el.textContent = '';
-    if (bar) bar.style.width = '0%';
+    if (bar) bar.style.transform = 'scaleX(0)';
     ribbon?.classList.remove('tone-warn', 'tone-rope');
     return;
   }
@@ -725,9 +729,10 @@ export function updateTurnElapsed(): void {
     bits.push(`⏱ ${formatMmSs(sec)}`);
     // 与 overlayCounters.turnTimerTone / turnProgressPct 同口径（75s 预算，最后 20s 预警）
     tone = turnTimerTone(sec);
-    if (bar) bar.style.width = `${turnProgressPct(sec)}%`;
+    // 进度条走 transform: scaleX（合成层，不触发布局；CSS 已去掉 width 过渡，O-08）
+    if (bar) bar.style.transform = `scaleX(${turnProgressScale(turnProgressPct(sec)).toFixed(4)})`;
   } else if (bar) {
-    bar.style.width = '0%';
+    bar.style.transform = 'scaleX(0)';
   }
   if (el) el.textContent = bits.length ? bits.join(' · ') : '';
   if (ribbon) {
@@ -736,9 +741,35 @@ export function updateTurnElapsed(): void {
   }
 }
 
+/**
+ * 回合秒表定时器：对齐 turnStartedAt / matchStartedAt 的整秒边界逐跳（不跳秒、不停两拍），
+ * 局外 / 关闭计时时自行停掉（不再每秒空跑）；对局开始由 onState / 卡组面板重建再次 ensure（O-16）。
+ */
 export function ensureTurnElapsedTimer(): void {
   if (turnElapsedTimer) return;
-  turnElapsedTimer = setInterval(updateTurnElapsed, 1000);
+  if (!turnTimerAlive()) return;
+  scheduleTurnTick();
+}
+
+function turnTimerAlive(): boolean {
+  const s = liveState();
+  const g = s?.game;
+  return turnTimerShouldRun({
+    inGame: !!g?.inGame,
+    showTimer: !!s?.settings.showTimer,
+    turnStartedAt: g?.turnStartedAt,
+    matchStartedAt: g?.matchStartedAt,
+  });
+}
+
+function scheduleTurnTick(): void {
+  const g = liveState()?.game;
+  const delay = turnTickDelayMs(Date.now(), g?.turnStartedAt || g?.matchStartedAt);
+  turnElapsedTimer = setTimeout(() => {
+    turnElapsedTimer = null;
+    updateTurnElapsed();
+    if (turnTimerAlive()) scheduleTurnTick();
+  }, delay);
 }
 
 export function counterVis(id: SpecialCounterId, side: 'mine' | 'opp', auto: boolean): boolean {
@@ -1282,20 +1313,20 @@ function counterBadge(spec: CounterSpec, value: string): HTMLElement {
   val.className = 'counter-val';
   val.textContent = value;
   el.append(lab, val);
-  const tip = tOr(`counterTip.${spec.id}`, '');
-  el.title = tip ? `${label} · ${value}\n${tip}` : `${label} · ${value}`;
+  el.title = counterBadgeTitle(label, value, tOr(`counterTip.${spec.id}`, ''));
   return el;
 }
 
-export function renderCounters(
-  hostId: 'deck-counters' | 'opp-counters',
-  side: 'mine' | 'opp',
-): void {
-  const host = document.getElementById(hostId);
-  if (!host) return;
-  host.innerHTML = '';
+const COUNTER_SPEC_BY_ID: ReadonlyMap<string, CounterSpec> = new Map(
+  COUNTER_SPECS.map((spec) => [spec.id, spec]),
+);
+
+/** 本帧某侧可见的计数徽章（id 序即 DOM 序）；关闭计数器或无数据时为空 */
+function visibleCounters(side: 'mine' | 'opp'): CounterBadgeItem[] {
+  const out: CounterBadgeItem[] = [];
+  if (!liveState()?.settings.showCounters) return out;
   const c = liveState()?.counters;
-  if (!c) return;
+  if (!c) return out;
   const klass = side === 'mine' ? liveState()?.game.myClass : liveState()?.opp.klass;
   const ctx: CounterCtx = {
     inGame: !!liveState()?.game.inGame,
@@ -1313,8 +1344,39 @@ export function renderCounters(
     const value = spec.value(c, side, ctx);
     if (value == null) continue;
     if (!counterVis(spec.id, side, spec.auto(c, side, ctx))) continue;
-    host.append(counterBadge(spec, value));
+    out.push({ id: spec.id, value });
   }
+  return out;
+}
+
+function renderCounterItems(host: HTMLElement, items: readonly CounterBadgeItem[]): void {
+  host.innerHTML = '';
+  for (const item of items) {
+    const spec = COUNTER_SPEC_BY_ID.get(item.id);
+    if (spec) host.append(counterBadge(spec, item.value));
+  }
+}
+
+/** 徽章集合不变、只有数值变：原位改 .counter-val 与 title，不重建、不打断悬停 tooltip */
+function patchCounterValues(host: HTMLElement, items: readonly CounterBadgeItem[]): boolean {
+  const badges = host.children;
+  if (badges.length !== items.length) return false;
+  for (let i = 0; i < items.length; i++) {
+    const badge = badges[i] as HTMLElement;
+    const item = items[i]!;
+    if (badge.dataset.counter !== item.id) return false;
+    const val = badge.querySelector<HTMLElement>('.counter-val');
+    if (!val) return false;
+    if (val.textContent !== item.value) {
+      val.textContent = item.value;
+      badge.title = counterBadgeTitle(
+        t(`counter.${item.id}`),
+        item.value,
+        tOr(`counterTip.${item.id}`, ''),
+      );
+    }
+  }
+  return true;
 }
 
 export function thinkLineText(): string | null {
@@ -1386,13 +1448,22 @@ export function metaSourcesForIds(ids: string[]): unknown {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** 两侧徽章上次渲染的 (id, value) 序列；null = 尚未渲染过 */
+const lastCounterItems: { deck: CounterBadgeItem[] | null; opp: CounterBadgeItem[] | null } = {
+  deck: null,
+  opp: null,
+};
+
 /**
  * 跳过整面板重建时只刷新计数器徽章。
  * 计数器数值（含场攻、疲劳、亡语数等）一律不进面板内容指纹：
  * 徽章位于 .panel-body 之外，每帧在此独立刷新，面板 body 不读 counters。
+ * O-07：按 (spec.id, value) 序列决策——全同则零 DOM 写零布局读；只有数值变则原位改 .counter-val；
+ * 集合变才整建。语言切换（lang）会经面板整建路径连带重建徽章文案（见下）。
  */
 export function patchCounters(): { deck: boolean; opp: boolean } {
   const changed = { deck: false, opp: false };
+  const lang = liveState()?.lang ?? '';
   const patchHost = (
     hostId: 'deck-counters' | 'opp-counters',
     side: 'mine' | 'opp',
@@ -1400,27 +1471,50 @@ export function patchCounters(): { deck: boolean; opp: boolean } {
   ) => {
     const host = document.getElementById(hostId);
     if (!host) return;
-    const prev = { count: host.childElementCount, height: host.offsetHeight };
-    if (liveState()?.settings.showCounters) renderCounters(hostId, side);
-    else host.innerHTML = '';
-    const next = { count: host.childElementCount, height: host.offsetHeight };
-    // 与 overlayCounters.counterHostNeedsRefit 同口径
-    if (prev.count !== next.count || prev.height !== next.height) changed[key] = true;
+    const items = visibleCounters(side);
+    let plan = countersPatchPlan(lastCounterItems[key], items);
+    // 徽章标签 / tooltip 随语言：语言切换时强制整建
+    if (plan !== 'rebuild' && host.dataset.lang !== lang) plan = items.length ? 'rebuild' : plan;
+    if (plan === 'none') return;
+    if (plan === 'values' && patchCounterValues(host, items)) {
+      lastCounterItems[key] = items;
+      // 数值变宽可能改变换行：只在真的改了数值时各测一次高度
+      const h = host.offsetHeight;
+      if (h !== Number(host.dataset.h)) {
+        host.dataset.h = String(h);
+        changed[key] = true;
+      }
+      return;
+    }
+    renderCounterItems(host, items);
+    host.dataset.lang = lang;
+    lastCounterItems[key] = items;
+    // 集合变化（含首帧）：徽章增减会改变内容区可用高度，交给 refit
+    host.dataset.h = String(host.offsetHeight);
+    changed[key] = true;
   };
   if (ui.soloPanel !== 'opp') patchHost('deck-counters', 'mine', 'deck');
   if (ui.soloPanel !== 'deck') patchHost('opp-counters', 'opp', 'opp');
   return changed;
 }
 
-/** 遮罩贴片定位：位置为屏幕比例（0–1），-1 用默认；夹紧到视口内 */
+/** 比例坐标非法（像素值误入）只告警一次，避免每帧刷屏 */
+const ratioPosWarned = new WeakSet<HTMLElement>();
+
+/** 遮罩贴片定位：位置为屏幕比例（0–1，OverlayRatioPos），-1 用默认；夹紧到视口内 */
 export function positionMaskTile(
   el: HTMLElement,
-  pos: { x: number; y: number } | undefined,
-  def: { x: number; y: number },
+  pos: OverlayRatioPos | undefined,
+  def: OverlayRatioPos,
 ): void {
-  // 与 overlayCounters.maskTileRatio / maskTilePixel 同口径
-  const xr = pos && pos.x >= 0 && pos.x <= 1 ? pos.x : def.x;
-  const yr = pos && pos.y >= 0 && pos.y <= 1 ? pos.y : def.y;
+  // 与 overlayCounters.maskTileRatio / maskTilePixel 同口径；>1 不再静默回退而是告警（O-12）
+  const state = ratioPosState(pos);
+  if (state === 'invalid' && !ratioPosWarned.has(el)) {
+    ratioPosWarned.add(el);
+    console.warn('[overlay] ratio position out of range (pixel value stored?):', el.id, pos);
+  }
+  const xr = state === 'ratio' && pos ? pos.x : def.x;
+  const yr = state === 'ratio' && pos ? pos.y : def.y;
   el.style.left = `${Math.max(0, Math.min(Math.round(xr * innerWidth), innerWidth - 48))}px`;
   el.style.top = `${Math.max(0, Math.min(Math.round(yr * innerHeight), innerHeight - 24))}px`;
 }
