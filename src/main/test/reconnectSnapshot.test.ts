@@ -15,7 +15,7 @@ import {
   reconnectSnapshotUsable,
   restoreReconnectHistory,
 } from '../trackerReconnect';
-import { fullEntity, G, gameHeader, P, rankedGameInfo } from './fixtures/powerLog';
+import { fullEntity, gameHeader, P, rankedGameInfo } from './fixtures/powerLog';
 import { makeCode } from './fixtures/deckstring';
 
 type RawPower = { onPower: (ev: unknown) => void };

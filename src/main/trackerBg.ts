@@ -1326,7 +1326,7 @@ export class BgOps {
       case 'PLAYER_TECH_LEVEL':
       case 'PLAYER_LEADERBOARD_PLACE': {
         // 这些 tag 通常挂在 Player 实体上；用 controller(=playerId) 找英雄
-        let heroEid = this.bg.bgPlayerHero.get(ev.controller);
+        const heroEid = this.bg.bgPlayerHero.get(ev.controller);
         let h = heroEid ? this.bg.heroesBg.get(heroEid) : undefined;
         // 兜底：若 tag 直接打在英雄实体上
         if (!h) h = this.bg.heroesBg.get(ev.entityId);

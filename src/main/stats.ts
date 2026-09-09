@@ -964,7 +964,7 @@ export class MatchStore {
   }
 
   private replayWal(): void {
-    let text = '';
+    let text: string;
     try {
       text = fs.readFileSync(this.walFile, 'utf8');
     } catch {

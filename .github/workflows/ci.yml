@@ -32,5 +32,7 @@ jobs:
       - run: npm run lint
       - run: npm run lint:baseline
       - run: npm run format:check
+      # R-01 门禁：对项目自己的 .d.ts 用 skipLibCheck=false 查重复声明（也在 npm run build 里，这里提前快速失败）
+      - run: npm run typecheck:dts
       - run: npm test
       - run: npm run build

@@ -766,7 +766,7 @@ export async function resolveArenaCloudSlice(
   const base = cloudSliceFromSettings(settings);
   const user = base.arenaTimeSlice ?? ARENA_TIME_SLICE;
   if (user !== 'last-patch') return base;
-  let patch: { date: string } | null = null;
+  let patch: { date: string } | null;
   try {
     patch = await loadPatch();
   } catch {

@@ -272,8 +272,8 @@ function renderOverlayFrame(): void {
     return;
   }
 
-  let deckExplicitH = false;
-  let oppExplicitH = false;
+  let deckExplicitH: boolean;
+  let oppExplicitH: boolean;
 
   if (soloPanel === 'deck' || soloPanel === 'opp' || soloPanel === 'bg' || soloPanel === 'arena') {
     const byPanel: Record<string, HTMLElement | null> = {

@@ -66,7 +66,7 @@ npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 - `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言源码树 ↔ 产物树一一对应、相对 import 可解析，并用 electron-builder 自带的文件匹配器复现 `build.files`，保证 `dist/main/test`、`dist/main/tools`、`data/archetypes.draft.json`、`*.map` 不进安装包）。
 - `.github/workflows/ci.yml`：单个 Ubuntu 作业，只在 `master` push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts`（不下载 electron 二进制）后依次跑上述门禁；不打包、不跑侧车、不 smoke（这些需要 Windows 真机）。
 - 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
-- 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型——`references` 需要先出 shared 声明，所以裸跑 `tsc -p tsconfig.renderer.json --noEmit` 只在 `npm run build` 之后有效）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明，待 `types.d.ts` 清理后接入 build / CI）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
+- 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型——`references` 需要先出 shared 声明，所以裸跑 `tsc -p tsconfig.renderer.json --noEmit` 只在 `npm run build` 之后有效）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明；已接入 `npm run build`、CI 与 pre-push，单跑用于快速定位）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
 
 ### 更新检查源
 

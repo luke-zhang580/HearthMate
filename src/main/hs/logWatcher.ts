@@ -486,7 +486,7 @@ class Tail {
   /** 返回新增的完整行 */
   readNew(): string[] {
     this.grew = false;
-    let size = 0;
+    let size: number;
     try {
       const stat = fs.statSync(this.file);
       size = stat.size;
@@ -729,7 +729,7 @@ export class LogWatcher extends EventEmitter {
   /** 当前会话 Power.log 无增长则累加 stall，供缓存期内决定是否强制 readdir */
   private notePowerLogStill(sessionDir: string): void {
     const powerFile = path.join(sessionDir, 'Power.log');
-    let size = -1;
+    let size: number;
     try {
       size = fs.statSync(powerFile).size;
     } catch {
@@ -799,7 +799,7 @@ export class LogWatcher extends EventEmitter {
   }
 
   private tickInner(): void {
-    let hsDir = '';
+    let hsDir: string;
     try {
       hsDir = this.getHsDir();
     } catch {

@@ -990,8 +990,9 @@ test('CloudStatsService：fetchFn 同步重入也共享已登记的 overview Pro
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-reentrant-flight-'));
   let overviewRequests = 0;
   let nested: ReturnType<CloudStatsService['constructedArchetypes']> | undefined;
-  let svc!: CloudStatsService;
-  svc = new CloudStatsService(dir, {
+  // 闭包里的 fetchFn 只在 constructedArchetypes() 之后被调用，const 的 TDZ 早已结束；
+  // 需要显式类型标注，否则 svc 出现在自身 initializer 里会被推成 any。
+  const svc: CloudStatsService = new CloudStatsService(dir, {
     enabled: true,
     fetchFn: (url: string) => {
       if (url.includes('overview-from-hourly')) {

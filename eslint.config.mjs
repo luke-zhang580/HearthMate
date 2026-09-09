@@ -4,10 +4,13 @@
 // 本地 pre-push 钩子与 .github/workflows/ci.yml 都跑这两步）。收紧任何规则前先跑 `npm run lint` 确认不引入新 error。
 // 旧注释引用的 P2-18 与 docs/REVIEW-2026-08.md 在仓库里已不存在（docs/ 目录 8ce6488 起重建），现行台账是 docs/REVIEW.md（E-06）。
 //
-// TypeScript 双版本布局（typescript-eslint 尚不支持 TS 7 API，官方过渡方案）：
-//   devDependencies["typescript"] = npm:@typescript/typescript6 —— 仅供 typescript-eslint 取 TS6 API（另含 tsc6 可执行）；
-//   devDependencies["@typescript/native"] = npm:typescript@^7 —— 提供构建用的 tsc 7，`tsc -p` 行为不变。
-// typescript-eslint 支持 TS ≥7.1 后（跟踪 issue #10940）可撤销别名恢复单包（REVIEW §7 Q9）。
+// TypeScript 单包布局（2026-09-09 Q9 归一，此前是 typescript6 / @typescript/native 双别名）：
+//   devDependencies["typescript"] = ^6.0.3 —— 唯一一份 TS，同时供 tsc 构建与 typescript-eslint 取类型 API；
+//   node_modules/.bin 只有一个 tsc（6.0.x），不再有 tsc6。
+// 何时可升 TS 7：typescript-eslint 的 @typescript-eslint/typescript-estree 声明
+//   peerDependencies.typescript = ">=4.8.4 <6.1.0"（8.70.0 实测仍如此），TS 7 的原生 API 尚未被支持。
+//   等该 peer 范围放宽到 >=7（跟踪 typescript-eslint issue #10940）后，把 typescript 直接提到 ^7 即可，
+//   无需再引别名——本仓库所有 tsconfig 在 6 与 7 下均 0 错误（REVIEW §7 Q9）。
 import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -40,16 +43,15 @@ export default tseslint.config(
       // 账本由 scripts/lint-baseline.mjs 机器生成 / 比对（含下面类型感知块的 warn）：
       //   npm run lint:baseline         逐规则比对，高于账本即失败
       //   npm run lint:baseline:write   实测下降后刷新账本
-      // 勿手改标记块内的数字。prefer-const / no-useless-assignment 清零后升回 error（第二波）。
+      // 勿手改标记块内的数字。prefer-const / no-useless-assignment 已于第二波清零并升回 error（E-06），
+      // 因此不再出现在账本里；剩余三条见下方标记块，no-misused-promises（22）单独立项。
       // LINT_BASELINE_BEGIN 2026-09-09
       //   @typescript-eslint/no-misused-promises: 22
-      //   @typescript-eslint/no-unused-expressions: 2
-      //   @typescript-eslint/switch-exhaustiveness-check: 3
-      //   no-useless-assignment: 8
-      //   prefer-const: 12
+      //   @typescript-eslint/no-unused-expressions: 1
+      //   @typescript-eslint/switch-exhaustiveness-check: 1
       // LINT_BASELINE_END
-      'no-useless-assignment': 'warn',
-      'prefer-const': 'warn',
+      'no-useless-assignment': 'error',
+      'prefer-const': 'error',
       '@typescript-eslint/no-unused-vars': [
         'warn',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },

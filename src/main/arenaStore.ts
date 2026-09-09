@@ -962,7 +962,7 @@ export class ArenaStore {
     this.staging = null;
     const stagingTs = this.stagingTs;
     this.stagingTs = undefined;
-    let run = this.stagingRunId
+    const run = this.stagingRunId
       ? this.runs.find((item) => item.id === this.stagingRunId)
       : undefined;
     if (run && !this.modeRunIds.includes(run.id)) this.modeRunIds.push(run.id);

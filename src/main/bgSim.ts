@@ -375,7 +375,7 @@ function fightOnce(
 
     const atkBoard = myTurn ? mine : opp;
     const defBoard = myTurn ? opp : mine;
-    let nextPtr = myTurn ? myNext : oppNext;
+    const nextPtr = myTurn ? myNext : oppNext;
 
     const atkIdx = findAttacker(atkBoard, nextPtr);
     if (atkIdx < 0) {
