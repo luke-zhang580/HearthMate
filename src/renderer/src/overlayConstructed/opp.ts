@@ -5,17 +5,23 @@ import { currentState as liveState } from '../shared/context.js';
 import { t, fmt, tOr, fmtOr } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
+import { withTileLoader } from '../shared/tileLoader.js';
 import {
   remainingDeckLinkKeys,
   chipLinkedToDeck,
   lookupArchetypeStat,
   HAND_AGE_OLD_TURNS,
 } from '../overlayMath.js';
+import { handMarksFpSlice, oppPanelFpSlice } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 
 const oppTiles = makeTileLazyLoader();
 
-function oppContentSlice(): unknown {
+/**
+ * 对手面板指纹切片：切片本体是 shared 纯函数（表驱动测试锁字段）。
+ * 手牌 chip 的 linked 高亮读我方剩余牌库联动键，键列表必须进指纹（O-06）。
+ */
+function oppContentSlice(deckLinkKeys: readonly string[]): unknown {
   const s = liveState()!;
   const st = s.settings;
   const opp = s.opp;
@@ -24,55 +30,35 @@ function oppContentSlice(): unknown {
       ? lookupArchetypeStat(opp.archetype.name, s.cloud.archetypes)
       : undefined;
 
-  return {
+  return oppPanelFpSlice({
     lang: s.lang,
     solo: ui.soloPanel,
-    opp: {
-      klass: opp.klass,
-      name: opp.name,
-      handSize: opp.handSize,
-      deckCount: opp.deckCount,
-      played: opp.played,
-      summoned: opp.summoned,
-      hand: st.showOppHand ? opp.hand : null,
-      mulliganCount: opp.mulliganCount,
-      deck: st.showOppDeckGuess ? opp.deck : null,
-      deckImported: opp.deckImported,
-      deckModelReliable: opp.deckModelReliable,
-      holdModelReliable: opp.holdModelReliable,
-      holdUnknownHand: opp.holdUnknownHand,
-      holdPool: opp.holdPool,
-      archetype: opp.archetype,
-      guess: st.showOppDeckGuess ? opp.guess : null,
-      history: opp.history,
-    },
+    opp,
+    deckLinkKeys,
     inGame: s.game.inGame,
     gameType: s.game.gameType,
-    secrets: st.showSecrets ? s.secrets : null,
-    secretsKnown: st.showSecrets ? (s.secrets?.known ?? null) : null,
+    secrets: s.secrets ?? null,
+    secretsKnown: s.secrets?.known ?? null,
     preview: st.overlayPreview,
-    effects: st.showEffects ? (s.effects?.opp ?? null) : null,
-    gameChangers: st.showEffects ? (s.gameChangers?.opp ?? null) : null,
-    board: st.showPlayOrder ? (s.board?.opp ?? null) : null,
-    grave: st.showGrave ? (s.grave?.opp ?? null) : null,
-    showOpponentPanel: st.showOpponentPanel,
-    showSecrets: st.showSecrets,
-    showEffects: st.showEffects,
-    showPlayOrder: st.showPlayOrder,
-    showOppHand: st.showOppHand,
-    showOppDeckGuess: st.showOppDeckGuess,
-    showGrave: st.showGrave,
-    showCounters: st.showCounters,
+    effects: s.effects?.opp ?? null,
+    gameChangers: s.gameChangers?.opp ?? null,
+    board: s.board?.opp ?? null,
+    grave: s.grave?.opp ?? null,
+    settings: st,
     graveCollapsed: ui.graveOppCollapsed,
-    overlayFold: { ...ui.overlayFold },
+    overlayFold: ui.overlayFold,
     archStat: archStat ?? null,
     cloudConstructed: s.cloud?.constructed ?? null,
-  };
+  });
 }
 
-/** 构造一个对手手牌标记 chip（面板列表与弧形标记条共用） */
+/** 构造一个对手手牌标记 chip（面板列表与弧形标记条共用）；deckKeys 由调用方整帧算一次 */
 
-function buildHandChip(c: OppHandCardVM, opts?: { arc?: boolean }): HTMLElement {
+function buildHandChip(
+  c: OppHandCardVM,
+  deckKeys: readonly string[],
+  opts?: { arc?: boolean },
+): HTMLElement {
   // 面板条用 tile；弧形圆球用肖像（与 overlayCounters.hsArtPortraitUrl 同口径）
   const tileBg = (cardId: string) =>
     `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), url(https://art.hearthstonejson.com/v1/tiles/${encodeURIComponent(cardId)}.png)`;
@@ -136,7 +122,6 @@ function buildHandChip(c: OppHandCardVM, opts?: { arc?: boolean }): HTMLElement 
     const labels = c.markers.map((m) => t(`marker.${m}`)).join(' ');
     chip.title = chip.title ? `${labels} · ${chip.title}` : labels;
   }
-  const deckKeys = remainingDeckLinkKeys(liveState()?.deck?.cards);
   if (chipLinkedToDeck(c, deckKeys)) {
     chip.classList.add('linked');
     const tag = t('overlay.linked');
@@ -284,21 +269,23 @@ export function renderHandMarks(): boolean {
     lastFp.hand = '';
     return false;
   }
-  const fp = contentFp({
-    lang: liveState()!.lang,
-    hand,
-    inGame: liveState()!.game.inGame,
-    overlayEnabled: s.overlayEnabled,
-    showOppHandMarks: s.showOppHandMarks,
-    deckLink: remainingDeckLinkKeys(liveState()!.deck?.cards),
-    arc: 1,
-  });
+  const deckKeys = remainingDeckLinkKeys(liveState()!.deck?.cards);
+  const fp = contentFp(
+    handMarksFpSlice({
+      lang: liveState()!.lang,
+      hand,
+      inGame: liveState()!.game.inGame,
+      overlayEnabled: s.overlayEnabled,
+      showOppHandMarks: s.showOppHandMarks,
+      deckLinkKeys: deckKeys,
+    }),
+  );
   const skipped = fp === lastFp.hand;
   if (!skipped) {
     chipsHost.innerHTML = '';
     const n = hand.length;
     hand.forEach((c, i) => {
-      const chip = buildHandChip(c, { arc: true });
+      const chip = buildHandChip(c, deckKeys, { arc: true });
       const { leftVh, topVh } = handArcOffsetVhLocal(n, i);
       chip.style.left = `calc(50% + ${leftVh}vh)`;
       chip.style.top = `${topVh}vh`;
@@ -347,7 +334,9 @@ export function renderOppPanel(): boolean {
     if (!s.showOpponentPanel) return false;
   }
 
-  const fp = contentFp(oppContentSlice());
+  // 联动键整帧算一次（此前每张 chip 重算一次整副牌库键）
+  const deckKeys = s.showOppHand ? remainingDeckLinkKeys(liveState()!.deck?.cards) : [];
+  const fp = contentFp(oppContentSlice(deckKeys));
   if (fp === lastFp.opp) return false;
 
   ui.$('#opp-title').textContent = t('overlay.opponent');
@@ -402,10 +391,20 @@ export function renderOppPanel(): boolean {
   // 重建前记录滚动位置，重建后恢复（P2-15a）
   const prevScroll = body.scrollTop;
   body.innerHTML = '';
-  // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）
+  // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）；withTileLoader 的 try/finally 保证出口恢复（O-11）
   oppTiles.reset();
-  ui.setActiveTileLoader(oppTiles);
+  withTileLoader(oppTiles, () => buildOppBody(body, s, opp, deckKeys));
+  restoreScrollTop(body, prevScroll);
+  lastFp.opp = fp;
+  return true;
+}
 
+function buildOppBody(
+  body: HTMLElement,
+  s: AppSettings,
+  opp: OppVM,
+  deckKeys: readonly string[],
+): void {
   if (s.showSecrets) {
     const sec = ui.secretSection();
     if (sec) body.append(sec);
@@ -452,7 +451,7 @@ export function renderOppPanel(): boolean {
     if (hand.length > 0) {
       const chips = document.createElement('div');
       chips.className = 'hand-chips';
-      for (const c of hand) chips.append(buildHandChip(c));
+      for (const c of hand) chips.append(buildHandChip(c, deckKeys));
       body.append(chips);
     }
   }
@@ -604,8 +603,4 @@ export function renderOppPanel(): boolean {
   right.className = 'foot-pill deck';
   right.textContent = `${t('overlay.deck')} ${opp.deckCount}`;
   ui.$('#opp-footer').append(left, right);
-  ui.setActiveTileLoader(null);
-  restoreScrollTop(body, prevScroll);
-  lastFp.opp = fp;
-  return true;
 }

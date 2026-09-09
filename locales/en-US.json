@@ -918,5 +918,7 @@
   "slice.current-season": "Current season",
   "slice.past-3": "Past 3 days",
   "slice.past-7": "Past 7 days",
-  "slice.past-20": "Past 20 days"
+  "slice.past-20": "Past 20 days",
+  "overlay.fatalBoot": "HearthMate overlay failed to start",
+  "overlay.fatalUnhandled": "HearthMate overlay error"
 }

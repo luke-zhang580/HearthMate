@@ -918,5 +918,7 @@
   "slice.current-season": "本赛季",
   "slice.past-3": "近 3 天",
   "slice.past-7": "近 7 天",
-  "slice.past-20": "近 20 天"
+  "slice.past-20": "近 20 天",
+  "overlay.fatalBoot": "HearthMate 悬浮层启动失败",
+  "overlay.fatalUnhandled": "HearthMate 悬浮层出错"
 }

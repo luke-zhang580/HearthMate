@@ -1,8 +1,9 @@
 /**
  * 悬浮层构筑/对手/竞技场面板共享：宿主接口与实例、各面板上次内容指纹。
  */
-import type { TileLazyLoader } from '../shared/dom.js';
 import type { CardRowOpts } from '../shared/cardRow.js';
+import { invalidateFps } from '../../../shared/overlay.js';
+import type { OverlayPixelPos } from '../../../shared/types.js';
 
 export interface OverlayConstructedHost {
   soloPanel: string | null;
@@ -14,7 +15,6 @@ export interface OverlayConstructedHost {
   handMarksStrip: HTMLElement | null;
   $(sel: string): HTMLElement;
   mkRow(opts: CardRowOpts): HTMLElement;
-  setActiveTileLoader(loader: TileLazyLoader | null): void;
   tEnum(prefix: string, raw?: string): string;
   api: OverlayApi;
   render(): void;
@@ -41,14 +41,24 @@ export interface OverlayConstructedHost {
   ensureTurnElapsedTimer(): void;
   positionPanel(
     panel: HTMLElement,
-    pos: { x: number; y: number },
+    pos: OverlayPixelPos,
     defX: number,
     defY: number,
-  ): { x: number; y: number } | null;
+  ): OverlayPixelPos | null;
 }
 
 export let ui: OverlayConstructedHost;
+/** 各面板上次 DOM 重建的内容指纹；相同则跳过重建与 fitBodyZoom */
 export const lastFp = { deck: '', opp: '', hand: '', arena: '' };
+export type OverlayFpKey = keyof typeof lastFp;
+
+/**
+ * 早退分支（如双屏主播模式）清空某面板 DOM 后必须调用：作废对应指纹，
+ * 面板重显时按内容指纹补渲染而不是残留空白（O-01）。默认全部作废。
+ */
+export function invalidateOverlayFps(keys?: readonly OverlayFpKey[]): OverlayFpKey[] {
+  return invalidateFps(lastFp, keys);
+}
 
 export function initOverlayConstructed(h: OverlayConstructedHost): void {
   ui = h;
