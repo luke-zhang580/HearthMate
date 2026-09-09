@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Race } from '@firestone-hs/reference-data';
 import {
   applyBaconSubsetTag,
+  BG_TAG_RACE_INT,
+  BG_TRIBE_RACES,
   isBgTribeRaceInt,
+  MAX_VALID_TRIBES,
   parseMemRaceInts,
   raceFromBaconSubsetTag,
   raceFromTagRaceInt,
@@ -61,4 +65,20 @@ test('racesToValidTribes：BACON_SUBSET 序列 → Race 整型；空集合=未�
   assert.ok(isBgTribeRaceInt(14));
   assert.equal(isBgTribeRaceInt(6), false, 'HUMAN 不是酒馆部落');
   assert.equal(isBgTribeRaceInt(1.5), false);
+});
+
+test('B-17：TAG_RACE_INT 与 @firestone-hs/reference-data Race 逐值一致；parseMemRaceInts 上限 = MAX_VALID_TRIBES', () => {
+  for (const [n, race] of Object.entries(BG_TAG_RACE_INT)) {
+    assert.equal(Race[race as keyof typeof Race], Number(n), `${race} 的 Race 整型应为 ${n}`);
+    assert.equal(Race[Number(n)], race, `Race[${n}] 应为 ${race}`);
+  }
+  assert.equal(MAX_VALID_TRIBES, BG_TRIBE_RACES.length, '上限 = 会进酒馆的部落数');
+  assert.equal(Object.keys(BG_TAG_RACE_INT).length, BG_TRIBE_RACES.length, '映射表覆盖全部部落');
+  const all = Object.keys(BG_TAG_RACE_INT).map(Number);
+  assert.equal(
+    parseMemRaceInts(all).length,
+    BG_TRIBE_RACES.length,
+    '10 个部落全部保留（以前写死 8 会截断）',
+  );
+  assert.equal(parseMemRaceInts([...all, ...all]).length, BG_TRIBE_RACES.length, '重复不撑大');
 });

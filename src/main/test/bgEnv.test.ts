@@ -179,6 +179,13 @@ test('tracker: 真英雄先匿名建实体再揭示时仍迁移 Player 等级与
   );
   const bg = tracker.bgVM()!;
   assert.equal(bg.heroes.length, 2, 'Player 占位不得作为第三个空英雄残留');
+  // B-07：bgVM 会过滤无 cardId 的条目，上面的断言在占位残留时同样通过——必须直接看会话表
+  assert.equal(tracker.bg.heroesBg.size, 2, 'heroesBg 里不得残留无 cardId 的 Player 占位');
+  assert.ok(
+    [...tracker.bg.heroesBg.values()].every((h) => !!h.heroCardId),
+    '所有英雄条目都已迁移到真英雄实体',
+  );
+  assert.equal(tracker.bgOps.bgHeroForPlayer(2), 'TB_BaconShop_HERO_02', '权威映射指向真英雄');
   const opp = bg.heroes.find((hero) => hero.heroCardId === 'TB_BaconShop_HERO_02');
   assert.equal(opp?.techLevel, 4);
   assert.equal(opp?.trinkets?.[0]?.cardId, 'BG30_MagicItem_301');
@@ -204,6 +211,13 @@ test('tracker: 本地 Player 占位不阻挡匿名真英雄记录生命与护甲
   );
   const bg = tracker.bgVM()!;
   assert.equal(bg.heroes.length, 1, 'Player 占位必须迁移并删除');
+  // B-07：同上，bgVM 过滤占位，会话表才是有效断言
+  assert.equal(tracker.bg.heroesBg.size, 1, 'heroesBg 只剩迁移后的真英雄');
+  assert.equal(tracker.bgOps.bgHeroForPlayer(1), 'TB_BaconShop_HERO_01');
+  assert.equal(tracker.bg.bgMyHeroEid, 10, 'bgMyHeroEid 随迁移指向真英雄实体');
+  // B-07：HP 曲线走同一权威映射，不得记成占位的 0
+  tracker.bgOps.noteBgHpCurve();
+  assert.equal(tracker.bg.bgHpCurve.at(-1)?.mine, 44, '37 生命 + 7 护甲');
   const mine = bg.heroes.find((hero) => hero.isMine);
   assert.equal(mine?.heroCardId, 'TB_BaconShop_HERO_01');
   assert.equal(mine?.health, 37);

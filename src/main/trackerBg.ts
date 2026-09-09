@@ -9,6 +9,13 @@ import {
   type SimMinion,
 } from './bgSim';
 import { isBgSimProSupportedAnomaly, simulateBattlePro, type SimSideExtras } from './bgSimPro';
+import {
+  boardCardToSimMinion,
+  simBoardHasMegaWindfury,
+  simDamageCapKnown,
+  simKnownHealth,
+  type SimBlockReason,
+} from './bgSimSanitize';
 import { compareCardName } from './collate';
 import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
@@ -29,9 +36,11 @@ import { isBgAnomalyCard, isBgTrinketCard } from './trackerModel';
 export const MAX_BG_ENCHANT_IDS = 8;
 
 /**
- * 从通用 ATTACHED 表收集挂在某随从上的附魔 cardId。
+ * 从通用 ATTACHED 表收集挂在某随从上的附魔 cardId（全表线性扫描版，供单测与索引缺失时兜底）。
  * enchParent/enchCards 由 trackerCs 的 zone/ATTACHED 路径维护（战棋不提前 return），
  * 磁力/临时亡语等靠这些 cardId 进 pro 引擎 enchantments。
+ * 生产路径走 BgOps.enchantIdsFor（反向索引，B-14）：enchParent 只在 ENCHANTMENT→GRAVEYARD
+ * 时删除、单局单调膨胀，每张快照卡都全表扫一遍是 O(n·m)。
  */
 export function collectEnchantCardIds(
   enchParent: ReadonlyMap<number, number>,
@@ -48,6 +57,22 @@ export function collectEnchantCardIds(
   }
   return ids.length ? ids : undefined;
 }
+
+/** 反向索引：宿主 entityId → 附魔 entityId 列表（插入序 = 附着序） */
+export function buildEnchantChildren(
+  enchParent: ReadonlyMap<number, number>,
+): Map<number, number[]> {
+  const out = new Map<number, number[]>();
+  for (const [enchId, parent] of enchParent) {
+    const list = out.get(parent);
+    if (list) list.push(enchId);
+    else out.set(parent, [enchId]);
+  }
+  return out;
+}
+
+/** bgMinionCombat 软上限（B-15）：超过即清理不在任何活动集合里的条目 */
+export const BG_MINION_COMBAT_SOFT_CAP = 1500;
 
 export interface BgHost {
   bg: BgSession;
@@ -76,9 +101,6 @@ export class BgOps {
   private getSettings() {
     return this.host.getSettings();
   }
-  private get catchup() {
-    return this.host.catchup;
-  }
   private get bgSimProSeq() {
     return this.host.bgSimProSeq;
   }
@@ -100,9 +122,43 @@ export class BgOps {
 
   private bgPoolCache: {
     byTier: ReturnType<CardsDb['bgMinionsByTier']>;
-    seenSig: string;
+    seenRev: number;
+    session: ConstructedSession;
     vm: BgPoolVM;
   } | null = null;
+  /** bgPoolSeen 修订号（B-12）：只在 noteBgPoolSeen 写入时递增，替代每次广播排序拼签名 */
+  private bgPoolSeenRev = 0;
+
+  /**
+   * 附魔反向索引（B-14）：宿主 entityId → 附魔 entityId。
+   * 增量维护：ATTACHED tag（applyBgTag）与附魔离场（trackBgZone）各改一条；
+   * 会话对象更换或与 enchParent 条目数不一致时整体重建（兜底任何漏掉的路径）。
+   * 读取时逐条按 enchParent 复核，索引陈旧只会漏、不会错。
+   */
+  private enchIdx: {
+    session: ConstructedSession;
+    size: number;
+    byParent: Map<number, number[]>;
+    parentOf: Map<number, number>;
+  } | null = null;
+
+  /**
+   * B-22：solo + 白名单异常 + 超级风怒时的「无引擎可用」标记。BgSession 的
+   * bgSimUnsupportedReason 联合类型不含该原因（gameSession.ts 非本模块所有），
+   * 以「触发时的 bgSimProSeq」记录：任何后续 refreshBgSim / resetBg 都会递增 seq，
+   * 标记随之自然失效，无需另行清理。
+   */
+  private megaWindfuryBlockSeq = -1;
+
+  /** bgVM 记忆化（B-12）：按各深拷贝源对象身份缓存，源未换即复用 */
+  private readonly boardsVmMemo = new WeakMap<
+    BgBoardSnap[],
+    { len: number; last: BgBoardSnap | undefined; vm: BgVM['heroes'][number]['boards'] }
+  >();
+  private readonly snapVmMemo = new WeakMap<
+    BgBoardSnap,
+    { turn: number; cards: BgBoardCardVM[] }
+  >();
 
   /**
    * 场+手「差一张三连」：非金色 MINION、同 cardId 恰好 2 只。
@@ -110,6 +166,11 @@ export class BgOps {
    */
   refreshBgTriplesNear(): void {
     if (this.bg.bgBoardCollecting || this.bg.bgTriplesFrozen) return;
+    this.bg.bgTriplesNear = this.computeBgTriplesNear();
+  }
+
+  /** 纯计算版（B-12）：bgVM 用它读当前值而不改写会话状态 */
+  computeBgTriplesNear(): { cardId: string; name: string }[] {
     const counts = new Map<string, { n: number; name: string }>();
     const add = (entityId: number, cardId: string, knownMinion: boolean) => {
       if (!cardId || this.bg.bgPremiumEntities.has(entityId) || /_G$/i.test(cardId)) return;
@@ -132,7 +193,7 @@ export class BgOps {
       if (seen.has(eid)) continue;
       add(eid, cardId, this.bg.bgHandTypes.get(eid) === 'MINION');
     }
-    this.bg.bgTriplesNear = [...counts.entries()]
+    return [...counts.entries()]
       .filter(([, v]) => v.n === 2)
       .map(([cardId, v]) => ({ cardId, name: v.name }))
       .sort((a, b) => compareCardName(a.name, b.name));
@@ -263,6 +324,27 @@ export class BgOps {
     this.bg.bgBoardSnapTurn = this.cs.game.turn;
     // 战斗开始：同步快照我方场上随从
     this.snapshotMyCombatBoard();
+    this.pruneBgMinionCombat();
+  }
+
+  /**
+   * B-15：bgMinionCombat 对任何收到战斗 tag 的实体都会建条目（含从未进 PLAY 的商店 /
+   * SETASIDE 随从），而删除只发生在离开 PLAY 时，单局单调膨胀到百 KB 量级。
+   * 超过软上限时，清掉不在任何活动集合（我方场上 / 我方手牌 / 商店 / 收集缓冲）里的条目；
+   * 手牌与商店随从的属性来自早先的 FULL_ENTITY，进场时不会重发，因此必须保留。
+   */
+  pruneBgMinionCombat(): void {
+    if (this.bg.bgMinionCombat.size <= BG_MINION_COMBAT_SOFT_CAP) return;
+    const keep = new Set<number>();
+    for (const eid of this.bg.bgMyPlayMinions.keys()) keep.add(eid);
+    for (const eid of this.cs.myHand.keys()) keep.add(eid);
+    for (const eid of this.bg.bgShop.keys()) keep.add(eid);
+    for (const eid of this.bg.bgBoardBuf.keys()) keep.add(eid);
+    for (const board of this.bg.bgDuoBoardBuf.values())
+      for (const eid of board.keys()) keep.add(eid);
+    for (const eid of [...this.bg.bgMinionCombat.keys()]) {
+      if (!keep.has(eid)) this.bg.bgMinionCombat.delete(eid);
+    }
   }
 
   makeBgBoardCard(entityId: number, cardId: string, name: string, cost: number): BgBoardCardVM {
@@ -288,9 +370,78 @@ export class BgOps {
     const techLevel = this.cardsDb.get(cardId)?.techLevel;
     if (techLevel != null) card.techLevel = techLevel;
     // ATTACHED 表在战棋路径同样填充（trackerCs 不因 bgMode 跳过）
-    const enchants = collectEnchantCardIds(this.cs.enchParent, this.cs.enchCards, entityId);
+    const enchants = this.enchantIdsFor(entityId);
     if (enchants) card.enchantCardIds = enchants;
     return card;
+  }
+
+  /** 附魔反向索引读取（B-14）；见 enchIdx 注释 */
+  enchantIdsFor(entityId: number): string[] | undefined {
+    const idx = this.ensureEnchIdx();
+    const children = idx.byParent.get(entityId);
+    if (!children?.length) return undefined;
+    const ids: string[] = [];
+    for (const enchId of children) {
+      // 逐条复核：索引陈旧时只漏不错
+      if (this.cs.enchParent.get(enchId) !== entityId) continue;
+      const cardId = this.cs.enchCards.get(enchId);
+      if (!cardId) continue;
+      ids.push(cardId);
+      if (ids.length >= MAX_BG_ENCHANT_IDS) break;
+    }
+    return ids.length ? ids : undefined;
+  }
+
+  private ensureEnchIdx(): NonNullable<BgOps['enchIdx']> {
+    const idx = this.enchIdx;
+    if (idx && idx.session === this.cs && idx.size === this.cs.enchParent.size) return idx;
+    const byParent = buildEnchantChildren(this.cs.enchParent);
+    const rebuilt = {
+      session: this.cs,
+      size: this.cs.enchParent.size,
+      byParent,
+      parentOf: new Map(this.cs.enchParent),
+    };
+    this.enchIdx = rebuilt;
+    return rebuilt;
+  }
+
+  /** ATTACHED tag 到达（trackerCs.applyHandAttach 已更新 enchParent 之后）：增量维护索引 */
+  noteEnchantAttached(enchId: number, parentId: number): void {
+    const idx = this.ensureEnchIdx();
+    const prev = idx.parentOf.get(enchId);
+    if (prev != null && prev !== parentId) {
+      const list = idx.byParent.get(prev);
+      if (list) {
+        const at = list.indexOf(enchId);
+        if (at >= 0) list.splice(at, 1);
+        if (!list.length) idx.byParent.delete(prev);
+      }
+      idx.parentOf.delete(enchId);
+    }
+    if (parentId > 0 && prev !== parentId) {
+      idx.parentOf.set(enchId, parentId);
+      const list = idx.byParent.get(parentId);
+      if (list) list.push(enchId);
+      else idx.byParent.set(parentId, [enchId]);
+    }
+    idx.size = this.cs.enchParent.size;
+  }
+
+  /** 附魔离场（trackerCs.detachEnchant 之后）：从索引摘除 */
+  noteEnchantGone(enchId: number): void {
+    const idx = this.ensureEnchIdx();
+    const prev = idx.parentOf.get(enchId);
+    if (prev != null) {
+      const list = idx.byParent.get(prev);
+      if (list) {
+        const at = list.indexOf(enchId);
+        if (at >= 0) list.splice(at, 1);
+        if (!list.length) idx.byParent.delete(prev);
+      }
+      idx.parentOf.delete(enchId);
+    }
+    idx.size = this.cs.enchParent.size;
   }
 
   snapshotMyCombatBoard(): void {
@@ -406,8 +557,7 @@ export class BgOps {
         cards: this.bg.myCombatBoard.cards.map((card) => ({ ...card })),
       });
     }
-    const oppPid =
-      this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
+    const oppPid = this.bgSimOppPid();
     // 设计取舍（有测试锁定）：已知四人组中存活但未观测到随从的玩家按「真空盘」
     // 落盘，保证队伍关系齐全时双打模拟总能运行；代价是日志漏盘（如中途启动）
     // 会把缺数据当空场。若改为 fail-close 需同步改两条 Duo 用例，属产品裁定。
@@ -442,7 +592,18 @@ export class BgOps {
     return bgTagEffectiveHealth(h.health, h.damage, h.armor, h.healthKnown);
   }
 
-  bgDamageCapContext(): { currentTurn: number; numberOfPlayersAlive: number } | undefined {
+  /**
+   * 伤害上限上下文（B-08）。上限规则（getBgDamageCap / 引擎 damage-cap.js）只在
+   * 存活数 ≤ 4 时取消封顶，≥ 5 时仅由回合数决定。已知生命的英雄里的存活数是真实
+   * 存活数的下界，因此：
+   * - 已知存活 ≥ 5：上限已可确定，不再要求「恰好 8 个 healthKnown 英雄」（放宽 <8），
+   *   partial 标记告诉 UI 存活数只是下界；
+   * - 8 人全部已知：精确；
+   * - 否则（已知存活 ≤ 4 且有人未知）：无法区分「封顶 / 不封顶」→ undefined，
+   *   pro 不封顶、basic 隐藏致死率，结果由 SimSummary.damageCapUnknown 标注。
+   */
+  bgDamageCapContext():
+    { currentTurn: number; numberOfPlayersAlive: number; partial?: boolean } | undefined {
     const candidates = [...this.bg.heroesBg.values()].filter(
       (h) =>
         h.playerId > 0 &&
@@ -456,14 +617,17 @@ export class BgOps {
       if (!prior || (!prior.healthKnown && hero.healthKnown)) byPlayer.set(hero.playerId, hero);
     }
     const heroes = [...byPlayer.values()];
-    if (heroes.length !== 8 || heroes.some((hero) => !hero.healthKnown)) return undefined;
-    const numberOfPlayersAlive = heroes.filter(
+    const known = heroes.filter((hero) => hero.healthKnown);
+    const numberOfPlayersAlive = known.filter(
       (h) => h.health > 0 && h.health - h.damage + h.armor > 0,
     ).length;
     if (numberOfPlayersAlive <= 0) return undefined;
+    const complete = heroes.length === 8 && known.length === 8;
+    if (!complete && numberOfPlayersAlive < 5) return undefined;
     return {
       currentTurn: Math.max(1, Math.ceil((this.bg.bgBoardSnapTurn || this.cs.game.turn || 1) / 2)),
       numberOfPlayersAlive,
+      ...(complete ? {} : { partial: true }),
     };
   }
 
@@ -488,24 +652,18 @@ export class BgOps {
     return null;
   }
 
+  /** 盘面卡 → 引擎随从：单源映射在 bgSimSanitize.boardCardToSimMinion（B-20），这里只裁附魔上限 */
   cardToSim(c: BgBoardCardVM): SimMinion {
-    const s: SimMinion = {
-      cardId: c.cardId,
-      atk: c.atk ?? 0,
-      health: c.health ?? 0,
-      cost: c.cost,
-    };
-    if (c.taunt) s.taunt = true;
-    if (c.divineShield) s.divineShield = true;
-    if (c.poisonous) s.poisonous = true;
-    if (c.venomous) s.venomous = true;
-    if (c.windfury) s.windfury = true;
-    if (c.reborn) s.reborn = true;
-    if (c.techLevel != null) s.techLevel = c.techLevel;
-    if (c.cleave) s.cleave = true;
-    if (c.megaWindfury) s.megaWindfury = true;
-    if (c.enchantCardIds?.length) s.enchantCardIds = c.enchantCardIds.slice(0, MAX_BG_ENCHANT_IDS);
+    const s = boardCardToSimMinion(c);
+    s.enchantCardIds = c.enchantCardIds?.length
+      ? c.enchantCardIds.slice(0, MAX_BG_ENCHANT_IDS)
+      : undefined;
     return s;
+  }
+
+  /** 当前交手对手 pid：盘面归属 > 下一对手 > 上次交手（四处表达式合一，B-20） */
+  bgSimOppPid(): number {
+    return this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
   }
 
   bgHeroForPlayer(playerId: number): string | undefined {
@@ -540,8 +698,7 @@ export class BgOps {
 
   completeFrozenDuoTeamBoards(): void {
     if (!this.bg.bgBoardFrozen) return;
-    const oppPid =
-      this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
+    const oppPid = this.bgSimOppPid();
     const players = [
       this.cs.myPlayerId,
       this.bgTeammateOf(this.cs.myPlayerId),
@@ -610,10 +767,14 @@ export class BgOps {
     if (quests.length) out.questRewards = quests;
     if (withHand && pid === this.cs.myPlayerId) {
       const hand: SimMinion[] = [];
-      for (const [, cardId] of this.cs.myHand) {
+      for (const [eid, cardId] of this.cs.myHand) {
         if (!cardId) continue;
         const card = this.cardsDb.get(cardId);
         if (!card) continue;
+        // B-06：只有随从进 hand——法术 / 饰品 / 酒馆法术以 0/0 BoardEntity 混入会挤掉真随从。
+        // 日志 CARDTYPE（bgHandTypes）优先，其次卡库；两者都不能确认为 MINION 时不猜。
+        const type = this.bg.bgHandTypes.get(eid) ?? card.type;
+        if (type !== 'MINION') continue;
         const m: SimMinion = {
           cardId,
           atk: Math.max(0, card.attack ?? 0),
@@ -642,8 +803,7 @@ export class BgOps {
       return;
     }
     const mineCards = this.bg.myCombatBoard?.cards;
-    const oppPid =
-      this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
+    const oppPid = this.bgSimOppPid();
     const oppCards = isDuo ? this.bgDuoBoardForPlayer(oppPid) : this.latestOppBoardCards();
     const duoTeams = isDuo ? this.bgDuoTeams(oppPid) : null;
     if (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason) {
@@ -689,19 +849,16 @@ export class BgOps {
       capContext?.numberOfPlayersAlive,
       isDuo,
     );
-    const damageCapKnown = damageCap !== undefined;
-    const knownHealth = {
-      mine: damageCapKnown && myHealth != null,
-      opp: damageCapKnown && oppHealth != null,
-    };
+    const damageCapKnown = simDamageCapKnown(damageCap);
+    const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
+    const summaryFlags = { damageCapKnown };
     this.bg.bgSimTiers = { mine: myTier, opp: oppTier };
     const mine = mineCards.map((c) => this.cardToSim(c));
     const opp = oppCards.map((c) => this.cardToSim(c));
     const myMate = duoTeams?.myMate.map((card) => this.cardToSim(card)) ?? [];
     const oppMate = duoTeams?.oppMate.map((card) => this.cardToSim(card)) ?? [];
-    const proUnsupported = [...mine, ...opp, ...myMate, ...oppMate].some(
-      (minion) => minion.megaWindfury,
-    );
+    // 与 IPC 手动模拟同一判定（B-19）：含队友盘面
+    const proUnsupported = simBoardHasMegaWindfury(mine, opp, myMate, oppMate);
     if (!isDuo && !anomalyActive) {
       const basic = simulateBattle(
         mine,
@@ -719,27 +876,33 @@ export class BgOps {
       );
       // trinketsUnknown：上方守卫保证进到这里时日志里没有任何已知饰品，
       // 但日志无法证明对手「没有」饰品 → 所有出概率的结果都标注乐观偏差（P3-31）。
-      this.bg.bgSimResult = { ...summarizeSimResult(basic, knownHealth), trinketsUnknown: true };
+      this.bg.bgSimResult = {
+        ...summarizeSimResult(basic, knownHealth, summaryFlags),
+        trinketsUnknown: true,
+      };
     } else {
       this.bg.bgSimResult = null;
     }
     if (proUnsupported) {
+      // 旧的在途 pro 结果对本盘面已无意义：递增 seq 作废
+      this.bgSimProSeq++;
       if (isDuo) this.bg.bgDuoDataReady = false;
+      // B-22：solo + 白名单异常 + 超级风怒 → basic 不可信、pro 不支持，概率消失必须有原因
+      if (!isDuo && anomalyActive) this.megaWindfuryBlockSeq = this.bgSimProSeq;
       return;
     }
 
-    const myHero = [...this.bg.heroesBg.values()].find(
-      (h) => h.playerId === this.cs.myPlayerId,
-    )?.heroCardId;
-    const oppHeroEid = oppPid ? this.bg.bgPlayerHero.get(oppPid) : undefined;
-    const oppHero = oppHeroEid ? this.bg.heroesBg.get(oppHeroEid)?.heroCardId : undefined;
+    // B-07：我方与对手统一走 bgPlayerHero 权威映射。ensureBgHero 的匿名真英雄分支会让
+    // 同一 playerId 短暂存在两条条目，heroesBg.values().find 会命中无 cardId 的占位。
+    const myHero = this.bgHeroForPlayer(this.cs.myPlayerId);
+    const oppHero = oppPid ? this.bgHeroForPlayer(oppPid) : undefined;
     const seq = ++this.bgSimProSeq;
     // 空集合=未知，不传空数组（引擎空数组与全落同义，避免误读成「无部落」）
     const validTribes = racesToValidTribes(this.bg.bgAvailableRaces);
     // D5：英雄技能/任务奖励/手牌/血宝石增强输入（缺省 = 与旧输入完全一致）
     const myExtras = this.bgSimExtrasFor(this.cs.myPlayerId, true);
     const oppExtras = oppPid ? this.bgSimExtrasFor(oppPid, false) : undefined;
-    void simulateBattlePro(mine, opp, {
+    const proPromise = simulateBattlePro(mine, opp, {
       myHero,
       oppHero,
       myTier,
@@ -778,7 +941,8 @@ export class BgOps {
             },
           }
         : {}),
-    }).then((pro) => {
+    });
+    const applyPro = (pro: Awaited<typeof proPromise>): void => {
       if (seq !== this.bgSimProSeq) return;
       if (!pro) {
         // 异常局 basic 不可信（不建模异常）：pro 失败时保持隐藏，不回退 basic。
@@ -795,15 +959,71 @@ export class BgOps {
           damageCap,
         });
         this.bg.bgSimResult = {
-          ...summarizeSimResult(fullBasic, knownHealth),
+          ...summarizeSimResult(fullBasic, knownHealth, { ...summaryFlags, proFallback: true }),
           trinketsUnknown: true,
         };
         this.onChange();
         return;
       }
-      this.bg.bgSimResult = { ...summarizeSimResult(pro, knownHealth), trinketsUnknown: true };
+      this.bg.bgSimResult = {
+        ...summarizeSimResult(pro, knownHealth, summaryFlags),
+        trinketsUnknown: true,
+      };
       this.onChange();
+    };
+    // B-11：回调里 summarizeSimResult / onChange 抛错以前是未处理 rejection；
+    // 现在按「pro 不可用」处理（Solo 回退 basic / Duo 与异常局隐藏），失败仍透出 warn。
+    proPromise.then(applyPro).catch((err: unknown) => {
+      console.warn('[bgSim] pro result handling failed', err);
+      try {
+        applyPro(null);
+      } catch (inner) {
+        console.warn('[bgSim] pro fallback failed', inner);
+      }
     });
+  }
+
+  /**
+   * B-13 / B-22：当前对局让自动模拟与手动模拟都必须 fail-close 的原因（与 bgVM 同口径）。
+   * IPC 手动模拟据此拒绝绕过 UI 守卫的请求。非战棋局 → undefined。
+   */
+  bgLiveSimBlockReason(): SimBlockReason | undefined {
+    if (!this.bg.bgMode) return undefined;
+    const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
+    if (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason) return 'dark-gift';
+    if (this.bgCombatHasKnownTrinket(this.bgSimOppPid(), isDuo)) return 'trinket';
+    if (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)) {
+      return 'anomaly';
+    }
+    if (isDuo) return 'duo';
+    if (this.megaWindfuryBlockSeq === this.bgSimProSeq) return 'mega-windfury';
+    return undefined;
+  }
+
+  /**
+   * B-02：手动模拟（重摆 / 最佳站位 / 导入盘面）的增强输入，按当前 tracker 快照补齐。
+   * 选主进程补齐而非渲染层随请求携带：BgVM 里没有「本回合已用」标志、没有手牌、
+   * 没有对手血宝石，渲染层拿不全；而主进程的 bgSimExtrasFor 与自动模拟完全同源。
+   * 入参英雄与快照英雄不一致（导入了别人的盘面）时对应侧不补，避免张冠李戴。
+   */
+  bgManualSimExtras(
+    myHero: string | undefined,
+    oppHero: string | undefined,
+  ): { myExtras?: SimSideExtras; oppExtras?: SimSideExtras } {
+    if (!this.bg.bgMode || !this.cs.myPlayerId) return {};
+    const out: { myExtras?: SimSideExtras; oppExtras?: SimSideExtras } = {};
+    const liveMyHero = this.bgHeroForPlayer(this.cs.myPlayerId);
+    if (!myHero || !liveMyHero || myHero === liveMyHero) {
+      const e = this.bgSimExtrasFor(this.cs.myPlayerId, true);
+      if (e) out.myExtras = e;
+    }
+    const oppPid = this.bgSimOppPid();
+    const liveOppHero = oppPid ? this.bgHeroForPlayer(oppPid) : undefined;
+    if (oppPid && (!oppHero || !liveOppHero || oppHero === liveOppHero)) {
+      const e = this.bgSimExtrasFor(oppPid, false);
+      if (e) out.oppExtras = e;
+    }
+    return out;
   }
 
   noteBgPoolSeen(ev: Extract<PowerEvent, { type: 'zone' }>): void {
@@ -820,6 +1040,7 @@ export class BgOps {
     const golden = this.bg.bgPremiumEntities.has(ev.entityId) || /_G$/i.test(ev.cardId);
     const n = golden ? 3 : 1;
     this.cs.bgPoolSeen.set(base, (this.cs.bgPoolSeen.get(base) ?? 0) + n);
+    this.bgPoolSeenRev++;
   }
 
   isBgBobController(pid: number): boolean {
@@ -842,13 +1063,18 @@ export class BgOps {
     });
   }
 
+  /** 英雄条目按 playerId 走 bgPlayerHero 权威映射（B-07，与 bgHeroForPlayer 同源） */
+  bgHeroEntryForPlayer(playerId: number): BgHeroEntry | undefined {
+    const entityId = playerId > 0 ? this.bg.bgPlayerHero.get(playerId) : undefined;
+    return entityId ? this.bg.heroesBg.get(entityId) : undefined;
+  }
+
   noteBgHpCurve(): void {
-    const mineH = [...this.bg.heroesBg.values()].find((h) => h.playerId === this.cs.myPlayerId);
+    // B-07：find(h => h.playerId === me) 会命中匿名真英雄阶段残留的 Player 占位（health=0）
+    const mineH = this.bgHeroEntryForPlayer(this.cs.myPlayerId);
     if (!mineH) return;
     const mine = Math.max(0, mineH.health - mineH.damage) + mineH.armor;
-    const oppH = [...this.bg.heroesBg.values()].find(
-      (h) => h.playerId > 0 && h.playerId === (this.bg.bgLastCombatOppPid || this.bg.bgNextOppPid),
-    );
+    const oppH = this.bgHeroEntryForPlayer(this.bg.bgLastCombatOppPid || this.bg.bgNextOppPid);
     const opp = oppH != null ? Math.max(0, oppH.health - oppH.damage) + oppH.armor : undefined;
     this.bg.bgHpCurve = snapshotBgHp(this.bg.bgHpCurve, {
       turn: this.cs.game.turn,
@@ -894,6 +1120,14 @@ export class BgOps {
       const hp = ev.controller ? this.bg.bgHeroPowerByPid.get(ev.controller) : undefined;
       if (hp && hp.entityId === ev.entityId) this.bg.bgHeroPowerByPid.delete(ev.controller);
     }
+    // B-14：附魔离场（trackerCs 已 detachEnchant）→ 反向索引同步摘除
+    if (explicitType === 'ENCHANTMENT' && ev.to !== 'PLAY' && ev.to !== 'HAND') {
+      this.noteEnchantGone(ev.entityId);
+    }
+    // B-15：进墓地 / 移出游戏的实体不会再回到场上，战斗属性条目即刻释放（含从未进 PLAY 的）
+    if (ev.to === 'GRAVEYARD' || ev.to === 'REMOVEDFROMGAME') {
+      this.bg.bgMinionCombat.delete(ev.entityId);
+    }
     if (ev.to === 'PLAY' && ev.cardId && !isHero) this.noteBgPoolSeen(ev);
     if (ev.to === 'PLAY' && ev.cardId && isHero) {
       this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
@@ -916,6 +1150,10 @@ export class BgOps {
       if (explicitType ? explicitType !== 'MINION' : card?.type && card.type !== 'MINION') return;
       if (this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) {
         if (this.bg.bgBoardFrozen) return;
+        // B-27 守卫：队伍关系与交手对手都已知时，只收录本场四人组的随从；
+        // 日志若泄露其它组的战斗，不能把无关盘面写进 bgDuoObservedPids / bgDuoBoardBuf。
+        // 关系未知时维持原行为（保守收集）。是否真会泄露需真实 Duo 日志核实。
+        if (!this.bgDuoCombatParticipant(ev.controller)) return;
         if (!this.bg.bgBoardCollecting) this.beginBgBoardSnap();
         this.bg.bgDuoObservedPids.add(ev.controller);
         let board = this.bg.bgDuoBoardBuf.get(ev.controller);
@@ -947,6 +1185,17 @@ export class BgOps {
     } else if (ev.from === 'PLAY' && ev.controller !== this.cs.myPlayerId) {
       this.bg.bgMinionCombat.delete(ev.entityId);
     }
+  }
+
+  /** B-27：Duo 下 pid 是否属于本场四人组；队伍或对手未知时放行（不猜） */
+  bgDuoCombatParticipant(pid: number): boolean {
+    if (pid <= 0) return false;
+    const oppPid = this.bg.bgNextOppPid || this.bg.bgBoardOwnerPid || 0;
+    const myMate = this.bgTeammateOf(this.cs.myPlayerId);
+    if (!oppPid || !myMate) return true;
+    const oppMate = this.bgTeammateOf(oppPid);
+    if (!oppMate) return true;
+    return pid === this.cs.myPlayerId || pid === myMate || pid === oppPid || pid === oppMate;
   }
 
   /**
@@ -1038,6 +1287,11 @@ export class BgOps {
 
   applyBgTag(ev: Extract<PowerEvent, { type: 'entityTag' }>): void {
     switch (ev.tag) {
+      case 'ATTACHED': {
+        // trackerCs.applyHandAttach 已更新 enchParent；这里只同步反向索引（B-14）
+        this.noteEnchantAttached(ev.entityId, ev.value);
+        break;
+      }
       case 'HEALTH':
       case 'ARMOR':
       case 'DAMAGE': {
@@ -1213,12 +1467,7 @@ export class BgOps {
       if (h.playerId > 0 && h.playerId === this.bg.bgLastCombatOppPid)
         vm.isLastCombatOpponent = true;
       if (h.lastBoard && h.lastBoard.length) vm.lastBoard = h.lastBoard;
-      if (h.boards && h.boards.length) {
-        vm.boards = h.boards.map((b) => ({
-          turn: b.turn,
-          cards: b.cards.map((c) => ({ ...c })),
-        }));
-      }
+      if (h.boards && h.boards.length) vm.boards = this.boardsVm(h.boards);
       if (h.trinkets && h.trinkets.length) {
         vm.trinkets = h.trinkets.map((t) => ({
           cardId: t.cardId,
@@ -1233,31 +1482,28 @@ export class BgOps {
       heroes.push(vm);
     }
     // 无人能挂 lastBoard 时，把全局槽附到第一个带 isNextOpponent 的，否则第一个对手英雄
-    if (this.bg.bgLastBoardGlobal.length > 0 && !heroes.some((x) => x.lastBoard?.length)) {
-      const host =
-        heroes.find((x) => x.isNextOpponent) ??
-        heroes.find((x) => {
-          const eid = [...this.bg.heroesBg.values()].find((h) => h.heroCardId === x.heroCardId);
-          return eid && eid.playerId !== this.cs.myPlayerId;
-        }) ??
-        heroes[0];
-      if (host) host.lastBoard = this.bg.bgLastBoardGlobal;
-    }
-    // 全局 boards 历史同理挂到宿主英雄
-    if (this.bg.bgBoardsGlobal.length > 0 && !heroes.some((x) => x.boards?.length)) {
-      const host =
-        heroes.find((x) => x.isNextOpponent) ??
-        heroes.find((x) => {
-          const eid = [...this.bg.heroesBg.values()].find((h) => h.heroCardId === x.heroCardId);
-          return eid && eid.playerId !== this.cs.myPlayerId;
-        }) ??
-        heroes[0];
-      if (host) {
-        host.boards = this.bg.bgBoardsGlobal.map((b) => ({
-          turn: b.turn,
-          cards: b.cards.map((c) => ({ ...c })),
-        }));
+    // （B-12：宿主查找以前是 heroes × heroesBg 的 O(n²) 扫描，改为一次建表）
+    const needGlobalBoard =
+      this.bg.bgLastBoardGlobal.length > 0 && !heroes.some((x) => x.lastBoard?.length);
+    const needGlobalHistory =
+      this.bg.bgBoardsGlobal.length > 0 && !heroes.some((x) => x.boards?.length);
+    if (needGlobalBoard || needGlobalHistory) {
+      const pidByHeroCard = new Map<string, number>();
+      for (const h of this.bg.heroesBg.values()) {
+        if (h.heroCardId && !pidByHeroCard.has(h.heroCardId)) {
+          pidByHeroCard.set(h.heroCardId, h.playerId);
+        }
       }
+      const host =
+        heroes.find((x) => x.isNextOpponent) ??
+        heroes.find((x) => {
+          const pid = pidByHeroCard.get(x.heroCardId);
+          return pid != null && pid !== this.cs.myPlayerId;
+        }) ??
+        heroes[0];
+      if (host && needGlobalBoard) host.lastBoard = this.bg.bgLastBoardGlobal;
+      // 全局 boards 历史同理挂到宿主英雄
+      if (host && needGlobalHistory) host.boards = this.boardsVm(this.bg.bgBoardsGlobal);
     }
     heroes.sort((a, b) => (a.place ?? 99) - (b.place ?? 99) || compareCardName(a.name, b.name));
     const out: BgVM = { heroes };
@@ -1276,8 +1522,7 @@ export class BgOps {
       );
     }
     const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
-    const simOppPid =
-      this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
+    const simOppPid = this.bgSimOppPid();
     const unsupportedReason =
       this.bg.bgSimUnsupportedReason ??
       (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason ? 'dark-gift' : undefined) ??
@@ -1286,23 +1531,19 @@ export class BgOps {
       // 排在 trinket 之后——两者都隐藏概率，标签取更具体的饰品原因
       (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)
         ? 'anomaly'
-        : undefined);
+        : undefined) ??
+      // B-22：白名单异常 + 超级风怒，basic / pro 都不能出结果
+      (this.megaWindfuryBlockSeq === this.bgSimProSeq ? 'mega-windfury' : undefined);
     if (unsupportedReason) {
       out.simUnsupportedReason = unsupportedReason;
-    } else if (this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO') && !this.bg.bgDuoDataReady) {
+    } else if (isDuo && !this.bg.bgDuoDataReady) {
       out.simUnsupportedReason = 'duo';
     }
     const simContext = this.bgDamageCapContext();
     if (simContext) out.simContext = simContext;
-    if (this.bg.myCombatBoard) {
-      out.myCombatBoard = {
-        turn: this.bg.myCombatBoard.turn,
-        cards: this.bg.myCombatBoard.cards.map((c) => ({ ...c })),
-      };
-    }
-    if (this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) {
-      const oppPid =
-        this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
+    if (this.bg.myCombatBoard) out.myCombatBoard = this.snapVm(this.bg.myCombatBoard);
+    if (isDuo) {
+      const oppPid = simOppPid;
       const myMatePid = this.bgTeammateOf(this.cs.myPlayerId);
       const oppMatePid = this.bgTeammateOf(oppPid);
       const toDuoBoard = (playerId: number) => {
@@ -1317,10 +1558,7 @@ export class BgOps {
                 heroName: this.cardsDb.get(heroCardId)?.name ?? heroCardId,
               }
             : {}),
-          board: {
-            turn: board.turn,
-            cards: board.cards.map((card) => ({ ...card })),
-          },
+          board: this.snapVm(board),
         };
       };
       const myTeammate = toDuoBoard(myMatePid);
@@ -1353,10 +1591,34 @@ export class BgOps {
     if (this.bg.bgAvailableRaces.size > 0) {
       out.availableRaces = [...this.bg.bgAvailableRaces].sort((a, b) => a.localeCompare(b));
     }
-    this.refreshBgTriplesNear();
-    if (this.bg.bgTriplesNear.length)
-      out.triplesNear = this.bg.bgTriplesNear.map((x) => ({ ...x }));
+    // B-12：视图模型不再改写会话状态。战斗中 / 冻结期读冻结快照，否则纯计算当前值
+    const triples =
+      this.bg.bgBoardCollecting || this.bg.bgTriplesFrozen
+        ? this.bg.bgTriplesNear
+        : this.computeBgTriplesNear();
+    if (triples.length) out.triplesNear = triples.map((x) => ({ ...x }));
     return out;
+  }
+
+  /** boards 历史 VM 记忆化（B-12）：appendBoardsHistory 原地改数组，键取长度 + 末项身份 */
+  private boardsVm(list: BgBoardSnap[]): BgVM['heroes'][number]['boards'] {
+    const last = list[list.length - 1];
+    const cached = this.boardsVmMemo.get(list);
+    if (cached && cached.len === list.length && cached.last === last) return cached.vm;
+    const vm = list.map((b) => this.snapVm(b));
+    this.boardsVmMemo.set(list, { len: list.length, last, vm });
+    return vm;
+  }
+
+  /** 单个快照 VM 记忆化：快照对象一经创建不再修改，按身份缓存即可 */
+  private snapVm(snap: BgBoardSnap): { turn: number; cards: BgBoardCardVM[] } {
+    const cached = this.snapVmMemo.get(snap);
+    if (cached && cached.turn === snap.turn && cached.cards.length === snap.cards.length) {
+      return cached;
+    }
+    const vm = { turn: snap.turn, cards: snap.cards.map((c) => ({ ...c })) };
+    this.snapVmMemo.set(snap, vm);
+    return vm;
   }
 
   bgPoolVM(): BgPoolVM | null {
@@ -1365,12 +1627,16 @@ export class BgOps {
       return null;
     }
     const byTier = this.cardsDb.bgMinionsByTier();
-    const seenSig = [...this.cs.bgPoolSeen.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([id, n]) => `${id}:${n}`)
-      .join(',');
     const cached = this.bgPoolCache;
-    if (cached && cached.byTier === byTier && cached.seenSig === seenSig) return cached.vm;
+    // B-12：按 bgPoolSeen 修订号 + 会话身份记忆化，不再每次广播排序拼签名
+    if (
+      cached &&
+      cached.byTier === byTier &&
+      cached.session === this.cs &&
+      cached.seenRev === this.bgPoolSeenRev
+    ) {
+      return cached.vm;
+    }
     const tiers = [...byTier.entries()]
       .sort(([a], [b]) => a - b)
       .map(([tier, cards]) => ({
@@ -1389,7 +1655,7 @@ export class BgOps {
         }),
       }));
     const vm: BgPoolVM = { tiers };
-    this.bgPoolCache = { byTier, seenSig, vm };
+    this.bgPoolCache = { byTier, seenRev: this.bgPoolSeenRev, session: this.cs, vm };
     return vm;
   }
 

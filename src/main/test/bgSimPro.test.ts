@@ -146,7 +146,12 @@ test('bgSimPro: techLevel / cleave / 超级风怒的 BoardEntity 映射', () => 
     false,
   );
   assert.equal(entity.cleave, true, '顺劈不再硬编码 false');
-  assert.equal(entity.windfury, true, '超级风怒折叠为风怒（该引擎无 megaWindfury 字段）');
+  // B-19：超级风怒盘面在上游早拒（simProAllowed），映射层不再做「折叠为风怒」的死代码
+  assert.equal(entity.windfury, false, '映射层不把超级风怒伪装成风怒');
+  assert.equal(
+    simMinionToBoardEntity(m({ cardId: 'X', atk: 1, health: 1, windfury: true }), 8, true).windfury,
+    true,
+  );
   assert.equal(entity.tavernTier, 5, '优先真实 techLevel 而非 cost');
 });
 
@@ -454,7 +459,31 @@ test('bgSimPro: simulateBattleProRaced 未超时正常返回 pro 结果', async 
   assert.equal(r.win, iterations);
 });
 
-test('bgSimPro: simulateBattleProRaced 交互超时 → null 并作废作业，worker 不再空占', async (t) => {
+test('bgSimPro: 自动流与交互流互不作废（B-04），同流新任务才顶掉旧任务', async (t) => {
+  configureOfflineCards(t);
+  setBgSimProEnabled(true);
+  const mine = [m({ cardId: FIXTURE_BIG, atk: 10, health: 10 })];
+  const opp = [m({ cardId: FIXTURE_SMALL, atk: 1, health: 1 })];
+  const ctx = { myHero: FIXTURE_HERO_A, oppHero: FIXTURE_HERO_B };
+  // 先提交自动模拟，紧接着提交交互重摆：以前后者会把前者静默作废成 null
+  const auto = simulateBattlePro(mine, opp, ctx, 8);
+  const interactive = simulateBattleProRaced(mine, opp, ctx, 8, 30_000);
+  const [a, b] = await Promise.all([auto, interactive]);
+  assert.ok(a, '交互重摆不得作废正在跑的自动模拟');
+  assert.ok(b, '交互重摆自身也必须拿到结果');
+  assert.equal(a.engine, 'pro');
+  assert.equal(b.engine, 'pro');
+  // 同一条流：后提交的自动任务作废先提交的（既有语义保留）
+  const stale = simulateBattlePro(mine, opp, ctx, 8);
+  const fresh = simulateBattlePro(mine, opp, ctx, 8);
+  const [s1, s2] = await Promise.all([stale, fresh]);
+  assert.equal(s1, null, '同流旧任务被新任务作废');
+  assert.ok(s2);
+  assert.equal(debugBgSimProState().inflight, 0, '结算后无残留 inflight');
+  assert.equal(debugBgSimProState().queued, 0);
+});
+
+test('bgSimPro: simulateBattleProRaced 交互超时 → null，只放弃等待、不终止热 worker（B-05）', async (t) => {
   configureOfflineCards(t);
   setBgSimProEnabled(true);
   // 预热一次成功模拟：让 worker 就绪，排除冷启动路径（那走的是排队/初始化逻辑）
@@ -476,11 +505,14 @@ test('bgSimPro: simulateBattleProRaced 交互超时 → null 并作废作业，w
   );
   assert.equal(raced, null, '交互超时必须立即返回 null（调用方回退 basic）');
   const after = debugBgSimProState();
-  assert.ok(
-    after.generation > before.generation,
-    '交互超时必须作废在跑作业（升代次 + terminate），不能让 worker 空烧至 90s 硬超时',
+  assert.equal(
+    after.generation,
+    before.generation,
+    '交互超时不得升代次 / terminate：热 worker 与已加载卡库必须保留（B-05）',
   );
-  // 作废后调度未被卡死：新任务在新代次 worker 上照常成功
+  assert.equal(after.hasWorker, true, 'worker 仍在');
+  assert.equal(after.inflight, 0, '被放弃的作业不再挂在 inflight 上');
+  // 放弃等待后调度未被卡死：被放弃的作业算完即放行队列，新任务在同一 worker 上成功
   const iterations = 16;
   const next = await simulateBattlePro(
     [m({ cardId: FIXTURE_BIG, atk: 10, health: 10, techLevel: 2 })],
@@ -488,7 +520,8 @@ test('bgSimPro: simulateBattleProRaced 交互超时 → null 并作废作业，w
     { myHero: FIXTURE_HERO_A, oppHero: FIXTURE_HERO_B, myTier: 2, oppTier: 1 },
     iterations,
   );
-  assert.ok(next, '作废旧作业后新任务必须能在新代次 worker 上完成');
+  assert.ok(next, '放弃旧作业后新任务必须能在同一热 worker 上完成');
   assert.equal(next.engine, 'pro');
   assert.equal(next.win + next.tie + next.loss, iterations);
+  assert.equal(debugBgSimProState().generation, before.generation, '全程未重建 worker');
 });

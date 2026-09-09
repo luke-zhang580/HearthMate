@@ -356,3 +356,41 @@ test('Lcg.nextInt: 大样本分布无系统性偏差（各桶接近等概率）'
     );
   }
 });
+
+test('B-01 / B-08：summarizeSimResult 标注 proFallback 与 damageCapUnknown', () => {
+  const r = simulateBattle([m({ atk: 3, health: 3 })], [m({ atk: 1, health: 1 })], 1, 1, 50, SEED);
+  assert.equal(summarizeSimResult(r).proFallback, undefined);
+  assert.equal(summarizeSimResult(r).damageCapUnknown, undefined, '未声明口径时不乱标');
+  const flagged = summarizeSimResult(
+    r,
+    { mine: false, opp: false },
+    { damageCapKnown: false, proFallback: true },
+  );
+  assert.equal(flagged.proFallback, true);
+  assert.equal(flagged.damageCapUnknown, true);
+  const known = summarizeSimResult(r, { mine: false, opp: false }, { damageCapKnown: true });
+  assert.equal(known.damageCapUnknown, undefined);
+});
+
+test('B-18：攻击结算——毒性首次穿盾后消费、圣盾挡毒、反击照常（exchange 无快照仍等价）', () => {
+  // 我方 1/1 毒性 vs 对手 5/5 圣盾：第一击碎盾（不算穿盾，毒性保留），反击致死
+  const r = simulateBattle(
+    [m({ atk: 1, health: 1, venomous: true })],
+    [m({ atk: 5, health: 5, divineShield: true })],
+    1,
+    1,
+    20,
+    SEED,
+  );
+  assert.equal(r.loss, 20);
+  // 我方 1/10 毒性 vs 对手 5/5 无盾：首击秒杀，反击同时结算（我方掉 5 血仍存活）
+  const r2 = simulateBattle(
+    [m({ atk: 1, health: 10, venomous: true })],
+    [m({ atk: 5, health: 5 })],
+    1,
+    1,
+    20,
+    SEED,
+  );
+  assert.equal(r2.win, 20);
+});

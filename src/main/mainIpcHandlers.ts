@@ -137,17 +137,9 @@ import { matchRecordKey, matchesToCsv } from './stats';
 import { matchPageFilterOf, matchPagePayload } from './matchRecord';
 import { visibleMatchRecords } from './streamerMode';
 import { hsLogsDirKnown, resolveHsLogsDir } from './hsPath';
-import { getBgDamageCap, simulateBattle, summarizeSimResult } from './bgSim';
-import {
-  parseSimBattlePayload,
-  simBasicFallbackAllowed,
-  simDamageCapKnown,
-  simKnownHealth,
-  simProAllowed,
-  simProResultReady,
-} from './bgSimSanitize';
+import { parseSimBattlePayload } from './bgSimSanitize';
 import { simulateBattleProRaced } from './bgSimPro';
-import { searchBestBgLineup } from './bgBestPos';
+import { runBgManualSim } from './bgManualSim';
 import {
   hasActiveTimer,
   instancePresent,
@@ -585,78 +577,19 @@ export function registerAppIpc(host: MainIpcHost): void {
     }
   });
 
-  /** 战棋本地战斗模拟（悬浮层「重摆」重跑；pro 优先，失败回退 basic） */
+  /**
+   * 战棋本地战斗模拟（悬浮层「重摆」/「最佳站位」/ 导入盘面；pro 优先，失败回退 basic）。
+   * 内核在 bgManualSim.runBgManualSim（B-01 / B-02 / B-09 / B-13 / B-16 见其注释）；
+   * 这里只注入 tracker 快照与官方引擎。交互线超时（默认 2.5s）由 simulateBattleProRaced
+   * 内部处理：超时只放弃等待，不 terminate 热 worker（B-05）。
+   */
   handleIpc('simulate-bg-battle', async (_e, payload: unknown) => {
-    const parsed = parseSimBattlePayload(payload);
-    let {
-      mine,
-      opp,
-      myTier,
-      oppTier,
-      iterations,
-      myHealth,
-      oppHealth,
-      currentTurn,
-      numberOfPlayersAlive,
-    } = parsed;
-    let bestMine: { cardId: string; atk: number; health: number }[] | undefined;
-    if (parsed.searchBest) {
-      const found = searchBestBgLineup(mine, opp, (m, o) => {
-        const r = simulateBattle(m, o, myTier, oppTier, 80, undefined, {
-          myHealth,
-          oppHealth,
-          damageCapKnown: false,
-        });
-        return { win: r.win, tie: r.tie, loss: r.loss };
-      });
-      if (found) {
-        mine = found.mine;
-        bestMine = found.mine.map((m) => ({ cardId: m.cardId, atk: m.atk, health: m.health }));
-      }
-    }
-    const damageCap = getBgDamageCap(currentTurn, numberOfPlayersAlive, false);
-    const damageCapKnown = simDamageCapKnown(damageCap);
-    const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
-    try {
-      // 交互线超时（默认 2.5s）由 simulateBattleProRaced 内部处理：超时即升代次
-      // 作废底层作业，绝不让被放弃的作业空占 worker 至 90s 兜底线（P1-4）。
-      const pro = simProAllowed(mine, opp)
-        ? await simulateBattleProRaced(
-            mine,
-            opp,
-            {
-              myHero: parsed.myHero,
-              oppHero: parsed.oppHero,
-              myTier,
-              oppTier,
-              myHealth,
-              oppHealth,
-              currentTurn,
-              numberOfPlayersAlive,
-              damageCapKnown,
-              anomalies: parsed.anomalies,
-              validTribes: parsed.validTribes,
-            },
-            iterations,
-          )
-        : null;
-      if (simProResultReady(pro)) {
-        const sum = summarizeSimResult(pro, knownHealth);
-        return bestMine ? { ...sum, bestMine } : sum;
-      }
-    } catch (e) {
-      console.warn('[simulate-bg-battle] pro failed', e);
-    }
-    // 异常局禁止回退 basic（P0-2）：basic 不建模异常，回退即系统性错报，宁可无结果
-    if (!simBasicFallbackAllowed(parsed.anomalies)) return null;
-    const r = simulateBattle(mine, opp, myTier, oppTier, iterations, undefined, {
-      myHealth,
-      oppHealth,
-      damageCapKnown,
-      damageCap,
+    const bgOps = host.ctx.tracker.bgOps;
+    return runBgManualSim(parseSimBattlePayload(payload), {
+      liveBlockReason: () => bgOps.bgLiveSimBlockReason(),
+      liveExtras: (myHero, oppHero) => bgOps.bgManualSimExtras(myHero, oppHero),
+      pro: (mine, opp, ctx, iterations) => simulateBattleProRaced(mine, opp, ctx, iterations),
     });
-    const sum = summarizeSimResult(r, knownHealth);
-    return bestMine ? { ...sum, bestMine } : sum;
   });
 
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，

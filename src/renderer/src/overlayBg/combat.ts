@@ -50,6 +50,20 @@ let bgResimRequestSeq = 0;
 let bgBoardIoOpen = false;
 let bgBoardIoText = '';
 let bgBoardIoMsg = '';
+/** 主进程 fail-close 拒绝原因（B-13：`unsupported:<reason>`）；仅 status='error' 时展示 */
+let bgResimBlockReason = '';
+
+/**
+ * simulate-bg-battle 的返回可能是 ipcErr 形状（B-13 显式拒绝）：拆成结果 / 原因。
+ * preload 声明的返回类型仍是 BgSimResultVM，这里按运行时形状判定。
+ */
+function splitSimReply(r: unknown): { odds: BgSimResultVM | null; blockReason: string } {
+  if (r && typeof r === 'object' && (r as { ok?: unknown }).ok === false) {
+    const error = String((r as { error?: unknown }).error ?? '');
+    return { odds: null, blockReason: error.startsWith('unsupported:') ? error.slice(12) : '' };
+  }
+  return { odds: (r as BgSimResultVM | null) ?? null, blockReason: '' };
+}
 
 /** overlay 侧盘面 JSON（主进程 simulate-bg-battle 仍会再 sanitize） */
 function parseOverlayBoardJson(
@@ -170,12 +184,15 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
       ...bgManualSimCtx(bg),
     });
     if (requestSeq !== bgResimRequestSeq || signature !== bgResimSignature) return;
-    bgResimOdds = r;
-    bgResimStatus = r ? 'idle' : 'error';
+    const reply = splitSimReply(r);
+    bgResimOdds = reply.odds;
+    bgResimBlockReason = reply.blockReason;
+    bgResimStatus = reply.odds ? 'idle' : 'error';
     host.render();
   } catch {
     if (requestSeq !== bgResimRequestSeq || signature !== bgResimSignature) return;
     bgResimOdds = null;
+    bgResimBlockReason = '';
     bgResimStatus = 'error';
     host.render();
   }
@@ -199,6 +216,7 @@ export function syncBgCombatSignature(bg: BgVM): boolean {
   bgResimOpp = null;
   bgResimOdds = null;
   bgResimStatus = 'idle';
+  bgResimBlockReason = '';
   bgBoardIoOpen = false;
   bgBoardIoText = '';
   bgBoardIoMsg = '';
@@ -228,18 +246,25 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
     headText += ' · ' + fmt(simKey, { w: odds.win, t: odds.tie, l: odds.loss });
     if (odds.unknown) headText += ` · ${fmt('bg.simUnknown', { n: odds.unknown })}`;
     if (odds.trinketsUnknown) headText += ` · ${t('bg.simTrinketsUnknown')}`;
+    // B-01 / B-08 标注：pro 回退 basic、伤害未封顶
+    if (odds.proFallback) headText += ` · ${t('bg.simProFallback')}`;
+    if (odds.damageCapUnknown) headText += ` · ${t('bg.simDamageCapUnknown')}`;
   } else if (bg.simUnsupportedReason && liveState()!.settings.showBgSim !== false) {
     headText += ` · ${t(`bg.simUnsupported.${bg.simUnsupportedReason}`)}`;
   }
   if (bgResimMode && bgResimStatus === 'loading') headText += ` · ${t('bg.resimLoading')}`;
-  else if (bgResimMode && bgResimStatus === 'error') headText += ` · ${t('bg.resimError')}`;
+  else if (bgResimMode && bgResimStatus === 'error') {
+    // B-13：主进程显式拒绝时展示其原因，而非笼统的「计算失败」
+    headText += ` · ${bgResimBlockReason ? t(`bg.simUnsupported.${bgResimBlockReason}`) : t('bg.resimError')}`;
+  }
   head.textContent = headText;
   head.title = bg.simUnsupportedReason
     ? t(
         bg.simUnsupportedReason === 'duo' ||
           bg.simUnsupportedReason === 'trinket' ||
           bg.simUnsupportedReason === 'dark-gift' ||
-          bg.simUnsupportedReason === 'anomaly'
+          bg.simUnsupportedReason === 'anomaly' ||
+          bg.simUnsupportedReason === 'mega-windfury'
           ? `bg.simUnsupported.${bg.simUnsupportedReason}`
           : 'bg.simUnsupported.unknown',
       )
@@ -359,11 +384,13 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
           ...bgManualSimCtx(bg),
         });
         if (requestSeq !== bgResimRequestSeq || signature !== bgResimSignature) return;
-        bgResimOdds = r;
-        bgResimStatus = r ? 'idle' : 'error';
-        if (r?.bestMine?.length) {
+        const reply = splitSimReply(r);
+        bgResimOdds = reply.odds;
+        bgResimBlockReason = reply.blockReason;
+        bgResimStatus = reply.odds ? 'idle' : 'error';
+        if (reply.odds?.bestMine?.length) {
           const unused = bgResimMine.slice();
-          bgResimMine = r.bestMine.map((m) => {
+          bgResimMine = reply.odds.bestMine.map((m) => {
             const idx = unused.findIndex((c) => c.cardId === m.cardId);
             const prev = idx >= 0 ? unused.splice(idx, 1)[0] : undefined;
             return prev
@@ -381,6 +408,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       } catch {
         if (requestSeq !== bgResimRequestSeq || signature !== bgResimSignature) return;
         bgResimOdds = null;
+        bgResimBlockReason = '';
         bgResimStatus = 'error';
         host.render();
       }
