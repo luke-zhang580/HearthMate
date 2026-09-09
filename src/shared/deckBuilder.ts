@@ -1,0 +1,62 @@
+/**
+ * 组卡器纯规则（渲染层 appBuilder 用；与主进程 ipcSchema.parseEncodeDeck 口径一致）。
+ * parseEncodeDeck：≤120 种、单种 1..40 张；组卡器在此之上加总量上限（R-11）。
+ */
+
+/** 标准卡组 30 张 */
+export const DECK_STANDARD_SIZE = 30;
+/** 雷纳索尔 40 张卡组：组卡器总量硬上限 */
+export const DECK_MAX_SIZE = 40;
+/** 与 ipcSchema.parseEncodeDeck 同口径：卡种上限 / 单种张数上限 */
+export const ENCODE_MAX_KINDS = 120;
+export const ENCODE_MAX_COPIES = 40;
+
+export interface BuilderCardLike {
+  dbfId: number;
+  count: number;
+}
+
+export function builderTotal(cards: readonly BuilderCardLike[]): number {
+  return cards.reduce((s, c) => s + c.count, 0);
+}
+
+/** 传说 1 张，其余 2 张 */
+export function builderMaxCopies(rarity: string | undefined): number {
+  return (rarity ?? '').toUpperCase() === 'LEGENDARY' ? 1 : 2;
+}
+
+/** `n / cap` 文案的分母：≤30 按标准卡组，超过按 40 张卡组 */
+export function builderCapFor(total: number): number {
+  return total <= DECK_STANDARD_SIZE ? DECK_STANDARD_SIZE : DECK_MAX_SIZE;
+}
+
+export type BuilderAddVerdict = 'ok' | 'copies' | 'full';
+
+/** 再加一张能否放进卡组：总量满 → full；该卡已达份数上限 → copies */
+export function builderCanAdd(
+  cards: readonly BuilderCardLike[],
+  dbfId: number,
+  rarity: string | undefined,
+): BuilderAddVerdict {
+  if (builderTotal(cards) >= DECK_MAX_SIZE) return 'full';
+  const exist = cards.find((c) => c.dbfId === dbfId);
+  if (exist && exist.count >= builderMaxCopies(rarity)) return 'copies';
+  return 'ok';
+}
+
+export type BuilderEncodeProblem = 'empty' | 'tooMany' | 'tooManyKinds' | 'badCount';
+
+/** 编码前本地预检：与 parseEncodeDeck 的拒绝条件一致，另加总量上限，避免生成非法卡组码 */
+export function builderEncodeProblem(
+  cards: readonly BuilderCardLike[],
+): BuilderEncodeProblem | null {
+  if (!cards.length) return 'empty';
+  if (cards.length > ENCODE_MAX_KINDS) return 'tooManyKinds';
+  for (const c of cards) {
+    if (!Number.isInteger(c.count) || c.count <= 0 || c.count > ENCODE_MAX_COPIES)
+      return 'badCount';
+    if (!Number.isInteger(c.dbfId) || c.dbfId <= 0) return 'badCount';
+  }
+  if (builderTotal(cards) > DECK_MAX_SIZE) return 'tooMany';
+  return null;
+}

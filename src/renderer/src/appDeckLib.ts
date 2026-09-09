@@ -6,6 +6,7 @@ import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { restoreScrollTop } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
+import { setBounded } from '../../shared/cache.js';
 import {
   getMatchesCache,
   getMatchesSummary,
@@ -41,7 +42,7 @@ export function peekDeckAnalysis(code: string): DeckAnalysis | null | undefined 
 }
 
 export function rememberDeckAnalysis(code: string, value: DeckAnalysis | null): void {
-  deckAnalysisCache.set(code, value);
+  setBounded(deckAnalysisCache, code, value, DECK_ANALYSIS_CACHE_MAX);
 }
 
 let deckLibCache: SavedDeck[] = [];
@@ -49,8 +50,9 @@ let deckLibLoaded = false;
 let editingDeckId: string | null = null;
 /** 卡组库中已展开分析面板的卡组 id */
 const expandedAnalyzeIds = new Set<string>();
-/** 卡组码 → 分析结果缓存（避免 render 重复 IPC） */
+/** 卡组码 → 分析结果缓存（避免 render 重复 IPC）；有界，按插入顺序淘汰（R-10） */
 const deckAnalysisCache = new Map<string, DeckAnalysis | null>();
+const DECK_ANALYSIS_CACHE_MAX = 128;
 
 /** 卡组库编辑草稿：重建时回填未保存的 name/tags/notes，避免被旧值覆盖 */
 let deckEditDraft: { id: string; name: string; tags: string; notes: string } | null = null;
@@ -299,8 +301,12 @@ export function renderDeckLib(): void {
     btnUse.className = 'btn primary';
     btnUse.textContent = t('decklib.use');
     btnUse.addEventListener('click', async () => {
-      const res = await ui.api.importDeck(d.code);
-      setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
+      try {
+        const res = await ui.api.importDeck(d.code);
+        setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
+      } catch {
+        setDeckLibMsg(false, t('deck.import.err'));
+      }
     });
 
     const btnCopy = document.createElement('button');
@@ -328,8 +334,12 @@ export function renderDeckLib(): void {
       }
       expandedAnalyzeIds.add(d.id);
       if (!deckAnalysisCache.has(d.code)) {
-        const a = await ui.api.analyzeDeck(d.code);
-        deckAnalysisCache.set(d.code, a);
+        try {
+          rememberDeckAnalysis(d.code, await ui.api.analyzeDeck(d.code));
+        } catch {
+          // 分析 IPC 拒绝：不缓存（下次可重试），面板显示失败文案（R-07）
+          setDeckLibMsg(false, t('decklib.analyzeFailed'));
+        }
       }
       renderDeckLib();
     });
@@ -464,7 +474,12 @@ export function renderDeckLib(): void {
 }
 
 export async function reloadDeckLib(): Promise<void> {
-  deckLibCache = await ui.api.deckLibList();
+  try {
+    deckLibCache = await ui.api.deckLibList();
+  } catch {
+    // 列表拉取失败：保留上次缓存并提示；deckLibLoaded 置真让页面照常渲染而非空白（R-07）
+    setDeckLibMsg(false, t('decklib.loadFailed'));
+  }
   deckLibLoaded = true;
   renderDeckLib();
 }

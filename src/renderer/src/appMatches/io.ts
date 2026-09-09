@@ -42,6 +42,8 @@ export function bindMatchesIoButtons(): void {
     } catch {
       setIoMsg(false, t('matches.backup.err'));
     } finally {
+      // #btn-backup 不在 syncActionButtons 里：必须就地复位，否则本会话永久禁用（R-03）
+      btn.disabled = false;
       host.syncActionButtons();
     }
   });

@@ -21,3 +21,22 @@ export function formatMmSs(totalSec: number): string {
   if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
+
+/** 把任意抛出值压成一行可读文案（渲染层致命提示 / 状态页用）；超长截断 */
+export function errorText(err: unknown, max = 200): string {
+  let text: string;
+  if (err == null) text = '';
+  else if (err instanceof Error) text = err.message || err.name || 'Error';
+  else if (typeof err === 'string') text = err;
+  else if (err && typeof err === 'object' && 'message' in err) {
+    text = String((err as { message: unknown }).message);
+  } else {
+    try {
+      text = JSON.stringify(err) ?? String(err);
+    } catch {
+      text = String(err);
+    }
+  }
+  text = text.replace(/\s+/g, ' ').trim() || 'Unknown error';
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}

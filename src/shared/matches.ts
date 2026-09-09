@@ -48,3 +48,68 @@ export function matchRankScore(
   if (rank.league == null || !Number.isFinite(rank.league)) return undefined;
   return rank.league * 10 - (rank.stars ?? 0);
 }
+
+/** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟（主进程 matchRecord/stats 与渲染层 filters/charts 单源） */
+export function matchDurationBucket(sec: number): 'short' | 'mid' | 'long' {
+  if (sec < 300) return 'short';
+  if (sec <= 900) return 'mid';
+  return 'long';
+}
+
+/** get-match-page 单页条数；主窗「加载更早」每次放宽的显示上限也用它 */
+export const MATCH_PAGE_SIZE = 200;
+
+/** 主窗战绩缓存上限（含 timeline / played 的完整记录；D-10）：达到后不再向后翻页 */
+export const MATCH_CACHE_MAX = 2000;
+
+/** 是否还能向后翻页：服务端还有更早记录，且本地缓存未达上限 */
+export function matchesCanLoadOlder(
+  cacheLen: number,
+  total: number,
+  max = MATCH_CACHE_MAX,
+): boolean {
+  return cacheLen < total && cacheLen < max;
+}
+
+/** 分页返回的 total 兜底：服务端 total 为 0/缺失时不得低于本地已知条数（否则「加载更早」永久隐藏） */
+export function matchesTotalFromPage(pageTotal: number | undefined, knownLen: number): number {
+  const total = Number(pageTotal);
+  return Math.max(Number.isFinite(total) ? total : 0, knownLen);
+}
+
+/**
+ * 筛选下拉选项：优先服务端 facet（全集）；缺失时回退本地缓存去重排序；
+ * 无论哪条路径，当前选中值都必须保留在选项里，否则 fillSelect 会把它清掉并发出无筛选查询（R-05）。
+ */
+export function facetOptions(
+  facet: readonly string[] | undefined,
+  fallback: readonly (string | undefined)[],
+  keep: string,
+): string[] {
+  const base = facet ? [...facet] : [...new Set(fallback.filter((v): v is string => !!v))].sort();
+  if (keep && !base.includes(keep)) return [...base, keep].sort();
+  return base;
+}
+
+/**
+ * 回放方向键的目标记录：优先当前焦点；否则取最近一个仍展开且处于步进态的记录；
+ * 已折叠行的游标不再被方向键驱动（R-09）。
+ */
+export function replayArrowTarget(
+  focus: string,
+  stepKeys: Iterable<string>,
+  expanded: ReadonlySet<string>,
+): string | null {
+  const keys = [...stepKeys];
+  if (focus && keys.includes(focus) && expanded.has(focus)) return focus;
+  for (let i = keys.length - 1; i >= 0; i--) {
+    const key = keys[i]!;
+    if (expanded.has(key)) return key;
+  }
+  return null;
+}
+
+/** 折叠一行时同步删掉它的回放游标（R-10）；返回是否有游标被删 */
+export function dropReplayCursor(steps: Map<string, number>, recordKey: string): boolean {
+  return steps.delete(recordKey);
+}

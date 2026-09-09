@@ -24,3 +24,16 @@ export const ARENA_CLASS_CONTEXTS = [
 
 /** 竞技场云统计上下文：global 全职业表或 Firestone 职业分表。 */
 export type ArenaStatContext = 'global' | (typeof ARENA_CLASS_CONTEXTS)[number];
+
+/**
+ * 「高胜场次」列表口径（R-27）：与 arenaSeason.arenaSeasonRecap 的 highWins 同一窗口——
+ * 只取赛季起点之后的跑次。此前列表取全量 arenaCache 而摘要只算本赛季，两处数字对不上。
+ * seasonStart 为 0（无赛季信息）时退化为全部。
+ */
+export function arenaSeasonHighWinRuns<T extends { wins: number; startTs: number }>(
+  runs: readonly T[],
+  seasonStart: number,
+  minWins = 10,
+): T[] {
+  return runs.filter((r) => r.wins >= minWins && r.startTs >= seasonStart);
+}

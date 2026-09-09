@@ -608,8 +608,12 @@ export function hsArtTileUrl(cardId: string): string {
   return `${HS_ART_TILE_BASE}${encodeURIComponent(cardId)}.png`;
 }
 
+/**
+ * 背景图 CSS 值。双引号包裹：encodeURIComponent 不转义 `(` `)` `'` `!` `*`，
+ * 裸 url(...) 里一个 `)` 就能截断声明（R-24；`"` 会被 encodeURIComponent 编成 %22，包裹安全）。
+ */
 export function hsArtTileCss(cardId: string): string {
-  return `url(${hsArtTileUrl(cardId)})`;
+  return `url("${hsArtTileUrl(cardId)}")`;
 }
 
 export const HS_ART_RENDER_BASE = 'https://art.hearthstonejson.com/v1/render/latest/';
@@ -1369,9 +1373,9 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
   return now > 0 && Math.abs(now - avail) > slop;
 }
 
-/** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件 */
+/** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10） */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip';
+  '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
 
 /* ---- 2026-09 扩充计数器的 Auto 口径（renderer overlayHud COUNTER_SPECS 同口径）---- */
 

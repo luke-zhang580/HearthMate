@@ -233,10 +233,10 @@ test('SPECIAL_COUNTER_IDS 与设置页 / overlay counterVis 同表', () => {
     fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/overlay.ts'), 'utf8'),
     fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/overlayHud.ts'), 'utf8'),
   ].join('\n');
-  const block = app.match(/const COUNTER_MODE_IDS = \[([\s\S]*?)\] as const/);
-  assert.ok(block, 'app.ts 缺少 COUNTER_MODE_IDS');
-  const uiIds = [...block[1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(uiIds, [...SPECIAL_COUNTER_IDS]);
+  // R-16：设置页不再手抄 id 表，直接 import src/shared/counters.SPECIAL_COUNTER_IDS（单源）
+  assert.match(app, /import \{ SPECIAL_COUNTER_IDS \} from '\.\.\/\.\.\/shared\/counters\.js'/);
+  assert.match(app, /const COUNTER_MODE_IDS = SPECIAL_COUNTER_IDS;/);
+  assert.doesNotMatch(app, /const COUNTER_MODE_IDS = \[/);
   for (const id of SPECIAL_COUNTER_IDS) {
     // 徽章表驱动后每个 id 以 `id: 'x'` 字面量或 cardCounter('x')/synergyCounter('x') 工厂登记（旧式 counterVis('x') 直调同样接受）
     assert.match(overlay, new RegExp(`(?:counterVis\\(\\s*|\\bid:\\s*|Counter\\(\\s*)'${id}'`));

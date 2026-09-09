@@ -335,6 +335,10 @@ input:not([type='checkbox']):not([type='hidden']):focus-visible {
 .form-msg.err {
   color: var(--red);
 }
+/* 空态位承载拉取失败提示（竞技场 R-06） */
+.empty-state.err {
+  color: var(--red);
+}
 
 .empty-state {
   color: var(--text-dim);
@@ -1929,6 +1933,49 @@ input[type='range']::-webkit-slider-thumb {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
+}
+
+/* 致命错误横幅（R-02）：置于剪贴板横幅之上，红底可见，不依赖 state / i18n 就绪 */
+.fatal-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(120, 24, 32, 0.94);
+  border-bottom: 1px solid rgba(255, 96, 96, 0.5);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+/* 组卡器行：费用 / 卡名子节点（悬停弹层回退读取 .gem / .name；R-23） */
+#builder-results .card-row,
+#builder-list .card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+#builder-results .card-row .gem,
+#builder-list .card-row .gem {
+  min-width: 1.6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+#builder-results .card-row .name,
+#builder-list .card-row .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- 竞技场 ---------- */

@@ -7,7 +7,10 @@ import { host, st, hooks } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { renderPlayedList, renderMatchTimeline } from './replay.js';
 
-const MATCH_COL_COUNT = 7; // 与 matchRecord.MATCH_COL_COUNT 同口径
+/** 明细行跨列数直接取表头列数：index.html 加减列不再需要同步常量（R-25） */
+export function matchTableColCount(): number {
+  return document.querySelectorAll('#matches-table thead th').length || 7;
+}
 
 export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   const tr = document.createElement('tr');
@@ -15,7 +18,7 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   const recordKey = matchRecordKey(m);
   tr.dataset.matchKey = recordKey;
   const td = document.createElement('td');
-  td.colSpan = MATCH_COL_COUNT;
+  td.colSpan = matchTableColCount();
   td.className = 'match-detail';
 
   // 卡组名（竞技场空名 → 模式名）；无名字且非竞技场则不占行
@@ -56,9 +59,14 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
     importOpp.textContent = t('matches.importOppDeck');
     importOpp.addEventListener('click', () => {
       const key = matchRecordKey(m);
-      void host.api.importOppFromMatch(key).then((res) => {
-        importOpp.textContent = res.ok ? t('matches.importOppOk') : t('matches.importOppFail');
-      });
+      host.api.importOppFromMatch(key).then(
+        (res) => {
+          importOpp.textContent = res.ok ? t('matches.importOppOk') : t('matches.importOppFail');
+        },
+        () => {
+          importOpp.textContent = t('matches.importOppFail');
+        },
+      );
     });
     actions.append(importOpp);
   }
@@ -67,7 +75,23 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   exportReplay.className = 'btn';
   exportReplay.textContent = t('matches.exportReplay');
   exportReplay.addEventListener('click', () => {
-    void host.api.exportMatchReplay(matchRecordKey(m));
+    // 成功 / 取消 / 失败都在按钮上给反馈（原先无任何反馈；R-07）
+    exportReplay.disabled = true;
+    host.api
+      .exportMatchReplay(matchRecordKey(m))
+      .then((res) => {
+        exportReplay.textContent = res.ok
+          ? t('matches.exportReplayOk')
+          : res.error === 'cancel'
+            ? t('matches.exportReplayCancel')
+            : t('matches.exportReplayFail');
+      })
+      .catch(() => {
+        exportReplay.textContent = t('matches.exportReplayFail');
+      })
+      .finally(() => {
+        exportReplay.disabled = false;
+      });
   });
   actions.append(exportReplay);
   if (m.bgLastCombat && (m.bgLastCombat.mine.length || m.bgLastCombat.opp.length)) {
