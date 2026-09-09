@@ -27,8 +27,8 @@
     "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
     "refresh-archetypes": "npm run build && node dist/main/tools/refreshArchetypes.js",
     "extract-firestone": "npm run build && node dist/main/tools/extractFirestone.js",
-    "build:sidecar": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dist/HmReader.exe",
-    "build:sidecar:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dev/HmReader.exe",
+    "build:sidecar": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dist",
+    "build:sidecar:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dev",
     "dist": "npm run build && npm run build:sidecar && electron-builder --win"
   },
   "build": {

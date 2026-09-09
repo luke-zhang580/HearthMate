@@ -26,7 +26,9 @@ test('emptyConstructedSession：每次换新 Map，且含 pendingOverflowed', ()
   assert.ok(a.imbue instanceof Map);
   assert.ok(a.starshipDiscount instanceof Map);
   assert.ok(a.playSilenced instanceof Set);
-  assert.ok(a.bgPoolSeen instanceof Map);
+  // T-23：随从池计数已迁到 BgSession，构筑会话不再背它
+  assert.equal('bgPoolSeen' in a, false);
+  assert.equal('bgPoolCounted' in a, false);
   assert.ok(a.heroVitals instanceof Map);
   assert.ok(a.playHp instanceof Map);
   assert.ok(a.playTaunt instanceof Set);
@@ -53,6 +55,10 @@ test('emptyBgSession：不重置 bgSimProSeq 字段（令牌在 factory 外）',
   assert.ok(s.bgGoldNext instanceof Map);
   assert.ok(s.bgShop instanceof Map);
   assert.ok(s.bgAvailableRaces instanceof Set);
+  // T-23：随从池计数挂在战棋会话，且每次换新集合
+  assert.ok(s.bgPoolSeen instanceof Map);
+  assert.ok(s.bgPoolCounted instanceof Set);
+  assert.notEqual(s.bgPoolSeen, emptyBgSession().bgPoolSeen);
   assert.deepEqual(s.bgHpCurve, []);
 });
 

@@ -4,6 +4,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
@@ -100,6 +102,39 @@ test('B-22：solo + 白名单异常 + 超级风怒 → 概率隐藏且原因为 
   await tick();
   assert.ok(plain.bgVM()!.simResult);
   assert.equal(plain.bgVM()!.simUnsupportedReason, undefined);
+});
+
+test('B 跨模块 1：mega-windfury 进 BgSession 联合类型，megaWindfuryBlockSeq 变通已删除', async () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHead(),
+      ...fullEntity(19, 'BG27_Anomaly_802', 'SETASIDE', 1, 'BATTLEGROUND_ANOMALY'),
+      ...combatRound(5, { MEGA_WINDFURY: 1 }),
+    ],
+    false,
+  );
+  await tick();
+  // 原因走与 trinket / dark-gift / anomaly 同一个字段，不再靠 seq 影子标记
+  assert.equal(tracker.bg.bgSimUnsupportedReason, 'mega-windfury');
+  // 超级风怒消失后下一轮：refreshBgSim 开头的统一清空让标记自然失效，无需 seq 影子失效
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=我方随从A id=20 zone=PLAY zonePos=1 cardId=BG_MY_A player=1] tag=MEGA_WINDFURY value=0 ',
+      ),
+      ...combatRound(7),
+    ],
+    false,
+  );
+  await tick();
+  assert.equal(tracker.bg.bgSimUnsupportedReason, undefined);
+  assert.notEqual(tracker.bgOps.bgLiveSimBlockReason(), 'mega-windfury');
+  const SRC = path.resolve(__dirname, '../../../src');
+  const session = fs.readFileSync(path.join(SRC, 'main/gameSession.ts'), 'utf8');
+  const bgSrc = fs.readFileSync(path.join(SRC, 'main/trackerBg.ts'), 'utf8');
+  assert.match(session, /'trinket' \| 'dark-gift' \| 'anomaly' \| 'mega-windfury' \| undefined/);
+  assert.doesNotMatch(bgSrc, /megaWindfuryBlockSeq/);
 });
 
 test('B-13：bgLiveSimBlockReason 与 bgVM 同口径（duo / trinket / 非战棋）', () => {
@@ -309,7 +344,8 @@ test('B-12：随从池 VM 按 bgPoolSeen 修订号记忆化', () => {
     ],
     false,
   );
-  assert.deepEqual([...tracker.cs.bgPoolSeen.entries()], [['BG_OPP_A', 1]], '前置：池计数确实变了');
+  // T-23：池计数挂 BgSession（构筑热路径不再背这两个集合）
+  assert.deepEqual([...tracker.bg.bgPoolSeen.entries()], [['BG_OPP_A', 1]], '前置：池计数确实变了');
   const b = tracker.bgPoolVM();
   assert.notEqual(b, a, '池计数变化后重建');
   assert.equal(tracker.bgPoolVM(), b);

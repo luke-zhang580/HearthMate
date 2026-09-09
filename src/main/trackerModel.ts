@@ -237,8 +237,13 @@ export function shouldPersistMatch(
   return m.gameType !== 'GT_VS_FRIEND' || !!s.recordFriendlyMatches;
 }
 
+/**
+ * power-lines 的 catchupFinal 归一（L-16）：所有追赶路径都显式传值，缺省只可能来自实时行
+ * （catchup=false，feedPower 根本不看该参数）。默认值已去掉——合成/边角事件不会再被
+ * 当成"追赶最后一批"而提前触发 finishPowerCatchup()。
+ */
 export function powerCatchupFinal(catchupFinal?: boolean): boolean {
-  return catchupFinal ?? true;
+  return catchupFinal === true;
 }
 
 export const GRAVE_KIND_ORDER: Record<GraveKind, number> = { died: 0, discarded: 1, milled: 2 };

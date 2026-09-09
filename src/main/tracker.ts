@@ -40,6 +40,7 @@ import {
   type BgSession,
   type ConstructedSession,
 } from './gameSession';
+import { stripSetPrefix } from '../shared/cardId.js';
 import { constructedHeroVitals, remainingMana } from '../shared/overlay.js';
 import type {
   AppSettings,
@@ -262,6 +263,15 @@ export class Tracker
       return;
     }
     this.onChange();
+  }
+
+  /**
+   * 追赶期观战守卫（L-16）：LogWatcher 的 spectate-guard 事件直达 parser 的显式写入口，
+   * 不再合成伪日志行经 power-lines。begin=true 期间重放出的对局不记战绩，
+   * 追赶收尾（含抛错路径）无条件以 false 配对。
+   */
+  setSpectateGuard(begin: boolean): void {
+    this.power.setSpectating(begin);
   }
 
   /** LogWatcher 分块回放完整结束后才允许清理；中间块不得重置 parser/sourceKey。 */
@@ -1237,7 +1247,7 @@ export class Tracker
     for (const cardId of this.cs.myHand.values()) {
       if (!cardId) continue;
       known++;
-      if (cardId.replace(/^(CORE_|VAN_)/i, '') === 'GAME_005') hasCoin = true;
+      if (stripSetPrefix(cardId) === 'GAME_005') hasCoin = true;
     }
     if (hasCoin) {
       this.cs.openingCoinPlay = 'coin';

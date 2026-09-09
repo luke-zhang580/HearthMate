@@ -11,7 +11,6 @@ import {
   arenaMatchesOf,
   arenaModeFromGameType,
   arenaModeKnown,
-  arenaModeShouldApplyOnMatch,
   arenaPickDisplayName,
   arenaPickMaxCopies,
   arenaRunHeroClass,
@@ -119,11 +118,14 @@ test('ArenaStore: 显式模式选择按 run id 定位且可纠正首次草稿', 
   const first = store.beginRun('first');
   store.markDone();
   const current = store.beginRun('current');
-  assert.equal(store.setRunMode(first.id, 'underground'), true);
-  assert.equal(store.setRunMode(current.id, 'normal'), true);
+  assert.equal(store.setRunMode(first.id, 'underground'), 'ok');
+  assert.equal(store.setRunMode(current.id, 'normal'), 'ok');
   assert.equal(store.list().find((run) => run.id === first.id)?.mode, 'underground');
   assert.equal(store.current()?.mode, 'normal');
-  assert.equal(store.setRunMode('missing', 'normal'), false);
+  // R-21：三态可区分——「轮次不存在」与「值没变」不再同归一个 false
+  assert.equal(store.setRunMode('missing', 'normal'), 'notfound');
+  assert.equal(store.setRunMode(current.id, 'normal'), 'unchanged');
+  assert.equal(store.current()?.mode, 'normal', 'unchanged 不改写也不清空已有模式');
   store.dispose();
 });
 
@@ -987,9 +989,6 @@ test('arenaRunWindowRecord：普通/地下不混记；混模式窗口按每局 g
   assert.equal(isArenaMatchGameType('GT_UNDERGROUND_ARENA'), true);
   assert.equal(isArenaMatchGameType('GT_RANKED'), false);
   assert.equal(isArenaMatchGameType(undefined), false);
-  // A-07：冷启动 catchup 重放的历史对局同样回写 run.mode（store 按 ts 定位轮次）
-  assert.equal(arenaModeShouldApplyOnMatch(false), true);
-  assert.equal(arenaModeShouldApplyOnMatch(true), true);
   assert.deepEqual(
     arenaMatchesOf([
       { gameType: 'GT_ARENA', id: 1 },
@@ -1585,4 +1584,29 @@ test('L-10 ArenaLogParser: catchup 的单调钳制不外溢到实时行；前向
   parser.handleLine(LT('00:30:00.0000000', 'Client chooses: 丙 (CCC_3)'), false);
   assert.equal(events[3].ts, new Date(2026, 8, 2, 0, 30, 0).getTime(), '实时行按墙钟当日解析');
   assert.ok(events[3].ts! < events[2].ts!, 'catchup 的单调钳制不外溢到实时行');
+});
+
+test('A 跨模块 3：恒真的 arenaModeShouldApplyOnMatch 已删除，bootTracker 直接回写模式（源码锁）', () => {
+  const SRC = path.resolve(__dirname, '../../../src');
+  const store = fs.readFileSync(path.join(SRC, 'main/arenaStore.ts'), 'utf8');
+  const boot = fs.readFileSync(path.join(SRC, 'main/mainBoot/bootTracker.ts'), 'utf8');
+  assert.doesNotMatch(store, /arenaModeShouldApplyOnMatch/);
+  assert.doesNotMatch(boot, /arenaModeShouldApplyOnMatch/);
+  // 判断删掉后仍必须回写（A-07 语义靠 setCurrentMode 按对局 ts 定位轮次保证）
+  assert.match(boot, /ctx\.arenaStore\.setCurrentMode\(arenaMode, m\.ts\)/);
+});
+
+test('R-21：set-arena-mode IPC 三态直达渲染层（源码锁）', () => {
+  const SRC = path.resolve(__dirname, '../../../src');
+  const handlers = fs.readFileSync(path.join(SRC, 'main/mainIpcHandlers.ts'), 'utf8');
+  const preload = fs.readFileSync(path.join(SRC, 'main/preload.ts'), 'utf8');
+  const dts = fs.readFileSync(path.join(SRC, 'renderer/src/types.d.ts'), 'utf8');
+  const appArena = fs.readFileSync(path.join(SRC, 'renderer/src/appArena.ts'), 'utf8');
+  assert.match(handlers, /\(_e, raw: unknown\): SetRunModeResult/);
+  assert.match(handlers, /if \(result === 'ok'\)/, '只有真写入才抬 revision 并广播');
+  assert.match(preload, /Promise<'ok' \| 'unchanged' \| 'notfound'>/);
+  assert.match(dts, /Promise<'ok' \| 'unchanged' \| 'notfound'>/);
+  // 渲染层只在 notfound 回滚下拉；unchanged 不再被当成失败
+  assert.match(appArena, /if \(result === 'notfound'\) mode\.value = previous;/);
+  assert.doesNotMatch(appArena, /if \(!changed\) mode\.value = previous;/);
 });

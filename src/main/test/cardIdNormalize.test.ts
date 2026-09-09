@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'path';
 import { normalizeCardId } from '../archetypes';
-import { stripSetPrefix } from '../hs/poolRules';
 import { stripCoreVanPrefix } from '../../shared/overlay.js';
-import { stripSetPrefix as sharedStripSetPrefix } from '../../shared/cardId.js';
+import { stripSetPrefix } from '../../shared/cardId.js';
 import { normalizeSecretId } from '../hs/secrets';
 import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
 
@@ -34,17 +33,31 @@ test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () 
   assert.match(oc, /from '\.\/cardId\.js'/);
   assert.match(oc, /return stripSetPrefix\(cardId\)/);
   assert.doesNotMatch(oc, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
-  // poolRules 只再导出 src/shared/cardId.ts 的实现，自己不再持有正则
+  // poolRules 自己也从 src/shared/cardId.ts 取实现，不再持有正则、也不再二次导出（C-23 收尾）
   assert.match(pool, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
   assert.doesNotMatch(pool, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
-  // C-23：hs/* 不再为了一个 stripSetPrefix 绕道 poolRules，一律直连 shared/cardId
-  for (const f of ['secrets', 'outFinder', 'handPools', 'oracles', 'deckAffect']) {
-    const src = fs.readFileSync(path.join(SRC, `main/hs/${f}.ts`), 'utf8');
-    assert.match(src, /import \{ stripSetPrefix \} from '\.\.\/\.\.\/shared\/cardId\.js'/, f);
-    assert.doesNotMatch(src, /\{[^}]*\bstripSetPrefix\b[^}]*\} from '\.\/poolRules'/, f);
+  assert.doesNotMatch(pool, /export \{ stripSetPrefix \}/, 'poolRules 不再转手导出 stripSetPrefix');
+  // C-23：调用方一律直连 shared/cardId，不为一个函数绕道 poolRules
+  for (const f of [
+    'hs/secrets',
+    'hs/outFinder',
+    'hs/handPools',
+    'hs/oracles',
+    'hs/deckAffect',
+    'hs/poolRules',
+    'trackerCs',
+    'arenaPickScore',
+  ]) {
+    const src = fs.readFileSync(path.join(SRC, `main/${f}.ts`), 'utf8');
+    assert.match(src, /import \{ stripSetPrefix \} from '\.\.?\/(\.\.\/)?shared\/cardId\.js'/, f);
+    assert.doesNotMatch(src, /\{[^}]*\bstripSetPrefix\b[^}]*\} from '\.[^']*poolRules'/, f);
   }
   assert.match(secrets, /stripSetPrefix\(cardId\)/);
-  assert.equal(stripSetPrefix, sharedStripSetPrefix);
+  // D-17：tracker.ts 的行内 CORE_|VAN_ 正则也换成单源函数
+  const trackerSrc = fs.readFileSync(path.join(SRC, 'main/tracker.ts'), 'utf8');
+  assert.match(trackerSrc, /import \{ stripSetPrefix \} from '\.\.\/shared\/cardId\.js'/);
+  assert.match(trackerSrc, /stripSetPrefix\(cardId\) === 'GAME_005'/);
+  assert.doesNotMatch(trackerSrc, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
 });
 
 test('overlayMath 剥前缀/缩放/回合数改为从 src/shared 单源 import（源码锁）+ 抽牌公式同口径', () => {

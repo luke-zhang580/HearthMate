@@ -47,14 +47,6 @@ export const CATCHUP_MAX_FAILURES = 5;
 export const CATCHUP_FAIL_BUDGET_MS = 8000;
 
 /**
- * 追赶期观战控制信号：Begin 标记让 powerLog 在"更老观战状态无法有界确认"的追赶里不记战绩，
- * End 在追赶收尾无条件配对（L-08）。仍经 power-lines 通道下发（main.ts 的接线只认该事件），
- * 但集中在 emitSpectateControl 一处，且 catchupFinal 显式为 false（L-16）。
- */
-export const SPECTATE_CONTROL_BEGIN_LINE = 'D 00:00:00.0000000 ==== Begin Spectating ====';
-export const SPECTATE_CONTROL_END_LINE = 'D 00:00:00.0000000 ==== End Spectator Mode ====';
-
-/**
  * AppState.hs.logIngestError 的合成：LogWatcher 追赶降级文案 + powerLog 本局解析异常摘要，
  * 都没有则 undefined（状态页不显示该行）。
  */
@@ -1209,16 +1201,13 @@ export class LogWatcher extends EventEmitter {
   }
 
   /**
-   * 追赶期观战控制信号的唯一出口（L-16）：仍走 power-lines 通道，但 catchupFinal 显式 false，
-   * 不再依赖 3 参 emit 的默认值提前触发 finishPowerCatchup()。
+   * 追赶期观战守卫的唯一出口（L-16）：显式事件而非合成日志行。
+   * begin=true 让 powerLog 在"更老观战状态无法有界确认"的追赶里不记战绩，
+   * begin=false 在追赶收尾（含抛错路径）无条件配对（L-08）。
+   * 不再借道 power-lines：控制信号与真实日志行分开，也就不会碰 catchupFinal 语义。
    */
   private emitSpectateControl(begin: boolean): void {
-    this.emit(
-      'power-lines',
-      [begin ? SPECTATE_CONTROL_BEGIN_LINE : SPECTATE_CONTROL_END_LINE],
-      true,
-      false,
-    );
+    this.emit('spectate-guard', begin);
   }
 
   /**

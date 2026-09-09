@@ -50,6 +50,7 @@ import {
   SETTINGS_HTTP_OVERLAY_SYNC_KEYS,
   SETTINGS_CLOUD_SYNC_KEYS,
 } from '../settingsSchema';
+import { obsClientConfigFromSettings } from '../obs';
 
 test('SECRET_PLACEHOLDER: 六个 U+2022（与旧 "***" 不碰撞）', () => {
   assert.equal(SECRET_PLACEHOLDER, '\u2022'.repeat(6));
@@ -707,4 +708,19 @@ test('migrateStoredSettings：迁移表缺步不抛，停在可达版本且不�
   } finally {
     Object.assign(SETTINGS_MIGRATIONS, saved);
   }
+});
+
+test('A-18：obsAllowRemote 设置项（默认 false）接通 ObsClient 的远程 opt-in', () => {
+  const base = defaultSettings('zh-CN');
+  assert.equal(base.obsAllowRemote, false, '默认不允许连非本机 OBS');
+  // 走 sanitizeSettingsPatch 的 bool 校验：非法值不落库
+  assert.deepEqual(sanitizeSettingsPatch({ obsAllowRemote: true }), { obsAllowRemote: true });
+  assert.deepEqual(sanitizeSettingsPatch({ obsAllowRemote: 'yes' }), {});
+  // 悬浮层不得改（只有 overlayPos*/overlaySize* 可写）
+  assert.equal(overlaySettingKeyWritable('obsAllowRemote'), false);
+  // 改了要触发 syncObsClient，否则要重启才生效
+  assert.equal(settingsPatchHasAny({ obsAllowRemote: true }, SETTINGS_OBS_SYNC_KEYS), true);
+  // 设置 → configure 参数：默认拒远程，opt-in 后放行
+  assert.equal(obsClientConfigFromSettings(base).allowRemote, false);
+  assert.equal(obsClientConfigFromSettings({ ...base, obsAllowRemote: true }).allowRemote, true);
 });

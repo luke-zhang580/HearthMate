@@ -16,7 +16,7 @@ import type { ArenaOfferCard, ArenaOfferVM } from './types';
 
 export type { ArenaOfferCard, ArenaOfferVM };
 import { ARENA_CLASS_CONTEXTS, type ArenaStatContext } from '../shared/arena.js';
-import { stripSetPrefix } from './hs/poolRules';
+import { stripSetPrefix } from '../shared/cardId.js';
 import { relatedSynergyHit } from './firestonePack';
 
 export type ArenaStatsMode = 'normal' | 'underground';

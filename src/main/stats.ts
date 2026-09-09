@@ -703,6 +703,9 @@ export class MatchStore {
         placeSum: 0,
         top4: 0,
         top1: 0,
+        // R-18：名次墙（索引 0..7 = 第 1..8 名）与其余 bg 字段同口径（全量活动集经同一筛选），
+        // 渲染层优先消费它，缺省才退回本地已加载的分页记录
+        places: [0, 0, 0, 0, 0, 0, 0, 0],
         heroes: summaryDictionary(),
       },
     };
@@ -749,6 +752,8 @@ export class MatchStore {
         out.bg.placeSum += record.bgPlace;
         if (record.bgPlace <= 4) out.bg.top4++;
         if (record.bgPlace === 1) out.bg.top1++;
+        // 越界名次（脏数据）只进 placeN/placeSum，不污染 8 格名次墙
+        if (record.bgPlace >= 1 && record.bgPlace <= 8) out.bg.places![record.bgPlace - 1]++;
       }
       if (record.bgHeroCardId) {
         const hero = (out.bg.heroes[record.bgHeroCardId] ??= {

@@ -22,7 +22,7 @@ import {
   preferredDeckstring,
 } from './deckstring';
 import { normalizeLang } from './i18n';
-import { arenaRunsNewestFirst } from './arenaStore';
+import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
 import { arenaCurrentOffer } from './arenaPickScore';
 import { arenaRunsView } from './arenaRuns';
 import {
@@ -474,15 +474,17 @@ function registerArenaIpc(host: MainIpcHost): void {
     );
   });
 
-  handleIpc('set-arena-mode', (_e, raw: unknown) => {
+  // R-21：返回三态而非布尔——渲染层只在 'notfound' 时回滚下拉，
+  // 「值没变」不再被误判成「设置失败」。载荷非法与轮次不存在同归 'notfound'（都没写成）。
+  handleIpc('set-arena-mode', (_e, raw: unknown): SetRunModeResult => {
     const parsed = parseArenaModePayload(raw);
-    if (!ipcPayloadParsed(parsed)) return false;
-    const changed = host.ctx.arenaStore.setRunMode(parsed.runId, parsed.mode);
-    if (changed) {
+    if (!ipcPayloadParsed(parsed)) return 'notfound';
+    const result = host.ctx.arenaStore.setRunMode(parsed.runId, parsed.mode);
+    if (result === 'ok') {
       host.ctx.arenaRevision++;
       host.broadcast();
     }
-    return changed;
+    return result;
   });
 }
 

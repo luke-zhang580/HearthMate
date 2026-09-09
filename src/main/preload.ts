@@ -64,7 +64,11 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke('get-match-page', query),
   getMatchSummary: (query: MatchFilter) => ipcRenderer.invoke('get-match-summary', query),
   getArenaRuns: () => ipcRenderer.invoke('get-arena-runs'),
-  setArenaMode: (runId: string, mode: 'normal' | 'underground') =>
+  // R-21：主进程返回 'ok' | 'unchanged' | 'notfound'（不是布尔），渲染层据此决定是否回滚下拉
+  setArenaMode: (
+    runId: string,
+    mode: 'normal' | 'underground',
+  ): Promise<'ok' | 'unchanged' | 'notfound'> =>
     ipcRenderer.invoke('set-arena-mode', { runId, mode }),
   setMatchNote: (key: string, note: string) => ipcRenderer.invoke('set-match-note', { key, note }),
   exportMatchesCsv: () => ipcRenderer.invoke('export-matches-csv'),

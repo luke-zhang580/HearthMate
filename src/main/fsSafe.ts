@@ -189,6 +189,9 @@ export function cleanupStaleTempFiles(
 export const BACKUP_USER_DATA_FILES = [
   'matches.json',
   'matches.json.wal',
+  // 只追加的战绩归档与退出时 spill 的待重投队列：不备份等于备份包缺一段历史（D 跨模块 4 / T-02）
+  'matches.archive.jsonl',
+  'pending-matches.json',
   'decks.json',
   'settings.json',
   'arena.json',

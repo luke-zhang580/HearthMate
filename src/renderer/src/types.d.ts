@@ -210,7 +210,11 @@ interface MainApi {
     duration?: string;
   }): Promise<MatchSummary>;
   getArenaRuns(): Promise<ArenaRunVM[]>;
-  setArenaMode(runId: string, mode: 'normal' | 'underground'): Promise<boolean>;
+  /** R-21：'ok' 已写入 / 'unchanged' 轮次在但值没变 / 'notfound' 轮次不存在（UI 回滚下拉） */
+  setArenaMode(
+    runId: string,
+    mode: 'normal' | 'underground',
+  ): Promise<'ok' | 'unchanged' | 'notfound'>;
   setMatchNote(key: string, note: string): Promise<boolean>;
   exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;

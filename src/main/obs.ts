@@ -91,8 +91,9 @@ export function obsProcessAllowsRecording(platform: string, hsProcessRunning: bo
 }
 
 /**
- * 设置 → ObsClient.configure 参数。allowRemote 接通（A-18）：设置里有 obsAllowRemote 才 opt-in；
- * 当前 AppSettings 尚无该项，非本机地址被拒时由 isRemoteBlocked → hs.obsRemoteBlocked 明确提示。
+ * 设置 → ObsClient.configure 参数。allowRemote 已接通设置项 obsAllowRemote（A-18，默认 false）：
+ * 未 opt-in 时非本机地址仍被拒连，并由 isRemoteBlocked → hs.obsRemoteBlocked 明确提示。
+ * 参数保持可选，兼容只传三个 obs 字段的旧调用点与测试。
  */
 export function obsClientConfigFromSettings(s: {
   obsEnabled?: boolean;

@@ -111,6 +111,12 @@ export function sortArenaRunsChronologically(runs: readonly ArenaRun[]): ArenaRu
 
 export type ArenaMode = 'normal' | 'underground';
 
+/**
+ * setRunMode 的三态结果（R-21）：'ok' 已写入、'unchanged' 轮次在但值没变、'notfound' 轮次不存在。
+ * 调用方（IPC → 渲染层下拉）只在 'notfound' 时回滚显示值。
+ */
+export type SetRunModeResult = 'ok' | 'unchanged' | 'notfound';
+
 export function arenaModeFromGameType(gameType: string | undefined): ArenaMode | undefined {
   if (gameType === 'GT_UNDERGROUND_ARENA') return 'underground';
   if (gameType === 'GT_ARENA') return 'normal';
@@ -123,15 +129,6 @@ export function arenaModeKnown(mode: ArenaMode | undefined | null): mode is Aren
 
 export function isArenaMatchGameType(gameType: string | undefined): boolean {
   return arenaModeFromGameType(gameType) !== undefined;
-}
-
-/**
- * 对局 gameType 是否应回写轮次模式。冷启动 catchup 重放同样回写（A-07）：
- * setCurrentMode 已按对局时间定位轮次，不再依赖 current()，历史对局不会误改活跃轮。
- * @deprecated 恒为 true，调用方可直接删掉判断（bootTracker.ts）。
- */
-export function arenaModeShouldApplyOnMatch(_catchup: boolean): boolean {
-  return true;
 }
 
 export function arenaStatsModeField<T>(
@@ -876,13 +873,18 @@ export class ArenaStore {
     this.stagingTs = undefined;
   }
 
-  /** UI 显式选择当前/历史轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次。 */
-  setRunMode(runId: string, mode: 'normal' | 'underground'): boolean {
+  /**
+   * UI 显式选择当前/历史轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次。
+   * 返回三态（R-21）：'ok' 写入成功、'unchanged' 轮次存在但值没变（UI 不必回滚下拉）、
+   * 'notfound' 轮次已不存在（UI 必须回滚下拉，否则显示一个从未生效的选择）。
+   */
+  setRunMode(runId: string, mode: 'normal' | 'underground'): SetRunModeResult {
     const run = this.runs.find((item) => item.id === runId);
-    if (!run || run.mode === mode) return false;
+    if (!run) return 'notfound';
+    if (run.mode === mode) return 'unchanged';
     run.mode = mode;
     this.persist();
-    return true;
+    return 'ok';
   }
 
   /**

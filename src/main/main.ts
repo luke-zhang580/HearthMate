@@ -831,6 +831,8 @@ function onAppReady(): void {
   appCtx.watcher.on('power-lines', (lines: string[], catchup: boolean, catchupFinal?: boolean) =>
     appCtx.tracker.feedPower(lines, catchup, powerCatchupFinal(catchupFinal)),
   );
+  // L-16：追赶期观战守卫走显式事件，不再由合成日志行经 power-lines 传控制信号
+  appCtx.watcher.on('spectate-guard', (begin: boolean) => appCtx.tracker.setSpectateGuard(begin));
   appCtx.watcher.on('power-catchup-end', () => appCtx.tracker.finishPowerCatchup());
   appCtx.watcher.on('status', () => broadcast());
 

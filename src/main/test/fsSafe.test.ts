@@ -25,6 +25,8 @@ import {
   readJsonArraySafe,
   readJsonObjectSafe,
 } from '../fsSafe';
+import { matchArchivePath } from '../stats';
+import { PENDING_MATCHES_FILE } from '../pendingMatches';
 
 function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'hm-fssafe-'));
@@ -234,6 +236,15 @@ test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WA
   assert.equal(backupDirStamp('2026-08-15T06:10:00.123Z'), '2026-08-15T06-10-00-123Z');
   assert.equal(BACKUP_USER_DATA_FILES.includes('matches.json.wal'), true);
   assert.equal(BACKUP_USER_DATA_FILES.includes('http-overlay.token'), true);
+  // D 跨模块 4 / T-02：滚动归档与退出时 spill 的待重投队列同属战绩历史，必须进备份包
+  assert.equal(BACKUP_USER_DATA_FILES.includes('matches.archive.jsonl'), true);
+  assert.equal(BACKUP_USER_DATA_FILES.includes('pending-matches.json'), true);
+  assert.equal(
+    matchArchivePath(userDataFile('U', 'matches.json')),
+    path.join('U', 'matches.archive.jsonl'),
+    '白名单里的归档文件名必须与 MatchStore 实际写的一致',
+  );
+  assert.equal(PENDING_MATCHES_FILE, 'pending-matches.json');
   // M-01 / Q1(a)：首启清洗与 history-wiped-v1 标记整体删除，备份包不再写它
   assert.equal((BACKUP_USER_DATA_FILES as readonly string[]).includes('history-wiped-v1'), false);
   assert.equal((BACKUP_USER_DATA_FILES as readonly string[]).includes('package.json'), false);

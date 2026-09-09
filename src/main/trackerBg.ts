@@ -123,7 +123,8 @@ export class BgOps {
   private bgPoolCache: {
     byTier: ReturnType<CardsDb['bgMinionsByTier']>;
     seenRev: number;
-    session: ConstructedSession;
+    /** T-23：随从池计数已迁到 BgSession，缓存的会话身份跟着换成 bg 而非 cs */
+    session: BgSession;
     vm: BgPoolVM;
   } | null = null;
   /** bgPoolSeen 修订号（B-12）：只在 noteBgPoolSeen 写入时递增，替代每次广播排序拼签名 */
@@ -141,14 +142,6 @@ export class BgOps {
     byParent: Map<number, number[]>;
     parentOf: Map<number, number>;
   } | null = null;
-
-  /**
-   * B-22：solo + 白名单异常 + 超级风怒时的「无引擎可用」标记。BgSession 的
-   * bgSimUnsupportedReason 联合类型不含该原因（gameSession.ts 非本模块所有），
-   * 以「触发时的 bgSimProSeq」记录：任何后续 refreshBgSim / resetBg 都会递增 seq，
-   * 标记随之自然失效，无需另行清理。
-   */
-  private megaWindfuryBlockSeq = -1;
 
   /** bgVM 记忆化（B-12）：按各深拷贝源对象身份缓存，源未换即复用 */
   private readonly boardsVmMemo = new WeakMap<
@@ -887,8 +880,9 @@ export class BgOps {
       // 旧的在途 pro 结果对本盘面已无意义：递增 seq 作废
       this.bgSimProSeq++;
       if (isDuo) this.bg.bgDuoDataReady = false;
-      // B-22：solo + 白名单异常 + 超级风怒 → basic 不可信、pro 不支持，概率消失必须有原因
-      if (!isDuo && anomalyActive) this.megaWindfuryBlockSeq = this.bgSimProSeq;
+      // B-22：solo + 白名单异常 + 超级风怒 → basic 不可信、pro 不支持，概率消失必须有原因。
+      // 与其余 fail-close 分支同一通道：refreshBgSim 开头已把该字段清空，无需另行失效
+      if (!isDuo && anomalyActive) this.bg.bgSimUnsupportedReason = 'mega-windfury';
       return;
     }
 
@@ -996,7 +990,7 @@ export class BgOps {
       return 'anomaly';
     }
     if (isDuo) return 'duo';
-    if (this.megaWindfuryBlockSeq === this.bgSimProSeq) return 'mega-windfury';
+    if (this.bg.bgSimUnsupportedReason === 'mega-windfury') return 'mega-windfury';
     return undefined;
   }
 
@@ -1027,7 +1021,7 @@ export class BgOps {
   }
 
   noteBgPoolSeen(ev: Extract<PowerEvent, { type: 'zone' }>): void {
-    if (!ev.cardId || this.cs.bgPoolCounted.has(ev.entityId)) return;
+    if (!ev.cardId || this.bg.bgPoolCounted.has(ev.entityId)) return;
     if (this.isBgBobController(ev.controller)) return;
     const explicitType = ev.cardType && ev.cardType !== 'INVALID' ? ev.cardType : undefined;
     const card = this.cardsDb.get(ev.cardId);
@@ -1035,11 +1029,11 @@ export class BgOps {
       ? explicitType === 'MINION'
       : !card?.type || card.type === 'MINION';
     if (!isMinion) return;
-    this.cs.bgPoolCounted.add(ev.entityId);
+    this.bg.bgPoolCounted.add(ev.entityId);
     const base = bgPoolBaseId(ev.cardId);
     const golden = this.bg.bgPremiumEntities.has(ev.entityId) || /_G$/i.test(ev.cardId);
     const n = golden ? 3 : 1;
-    this.cs.bgPoolSeen.set(base, (this.cs.bgPoolSeen.get(base) ?? 0) + n);
+    this.bg.bgPoolSeen.set(base, (this.bg.bgPoolSeen.get(base) ?? 0) + n);
     this.bgPoolSeenRev++;
   }
 
@@ -1531,9 +1525,7 @@ export class BgOps {
       // 排在 trinket 之后——两者都隐藏概率，标签取更具体的饰品原因
       (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)
         ? 'anomaly'
-        : undefined) ??
-      // B-22：白名单异常 + 超级风怒，basic / pro 都不能出结果
-      (this.megaWindfuryBlockSeq === this.bgSimProSeq ? 'mega-windfury' : undefined);
+        : undefined);
     if (unsupportedReason) {
       out.simUnsupportedReason = unsupportedReason;
     } else if (isDuo && !this.bg.bgDuoDataReady) {
@@ -1632,7 +1624,7 @@ export class BgOps {
     if (
       cached &&
       cached.byTier === byTier &&
-      cached.session === this.cs &&
+      cached.session === this.bg &&
       cached.seenRev === this.bgPoolSeenRev
     ) {
       return cached.vm;
@@ -1642,7 +1634,7 @@ export class BgOps {
       .map(([tier, cards]) => ({
         tier,
         minions: cards.map((c) => {
-          const seen = this.cs.bgPoolSeen.get(bgPoolBaseId(c.id)) ?? 0;
+          const seen = this.bg.bgPoolSeen.get(bgPoolBaseId(c.id)) ?? 0;
           const copies = bgPoolCopiesForTier(tier);
           return {
             cardId: c.id,
@@ -1655,7 +1647,7 @@ export class BgOps {
         }),
       }));
     const vm: BgPoolVM = { tiers };
-    this.bgPoolCache = { byTier, seenRev: this.bgPoolSeenRev, session: this.cs, vm };
+    this.bgPoolCache = { byTier, seenRev: this.bgPoolSeenRev, session: this.bg, vm };
     return vm;
   }
 

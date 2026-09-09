@@ -786,7 +786,8 @@ test('shouldPersistMatch: 仅 GT_VS_FRIEND 受 recordFriendlyMatches 控制', ()
   );
   // gameType 缺失（旧日志/异常局）不误伤
   assert.equal(shouldPersistMatch({}, { recordFriendlyMatches: false }), true);
-  assert.equal(powerCatchupFinal(undefined), true);
+  // L-16：默认值已去掉——所有追赶路径显式传值，缺省只可能是实时行（catchup=false）
+  assert.equal(powerCatchupFinal(undefined), false);
   assert.equal(powerCatchupFinal(true), true);
   assert.equal(powerCatchupFinal(false), false);
   assert.deepEqual(emptyGame(false), {

@@ -1138,6 +1138,11 @@ export interface AppSettings {
   obsUrl: string;
   /** OBS WebSocket 密码（可空） */
   obsPassword: string;
+  /**
+   * 允许连接非本机 OBS 地址（A-18）。默认 false：密码会派生鉴权材料发往对端，
+   * 非 loopback 地址必须用户显式 opt-in 才连；未开时状态页给 hs.obsRemoteBlocked 提示。
+   */
+  obsAllowRemote: boolean;
   /** 我方回合开始时播放轻提示音 */
   turnSound: boolean;
   /** 回合提示音量 0.1-1 */
@@ -1381,8 +1386,8 @@ export interface MatchSummary extends MatchSummaryBucket {
     top4: number;
     top1: number;
     /**
-     * 名次墙（索引 0..7 = 第 1..8 名的场次），服务端全量口径；缺省时渲染层退回本地已加载记录
-     * 并在提示里标明样本范围（R-18；主进程 stats.summary 填充归 D 组跟进）。
+     * 名次墙（索引 0..7 = 第 1..8 名的场次），服务端全量口径（stats.summary 与其余 bg 字段
+     * 同一遍筛选后填充）；缺省时渲染层退回本地已加载记录并在提示里标明样本范围（R-18）。
      */
     places?: number[];
     heroes: Record<

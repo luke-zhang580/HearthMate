@@ -1712,11 +1712,20 @@ export class PowerLogParser {
   }
 
   /**
+   * 观战状态的显式写入口（L-16）。除日志里的 "==== Begin/End Spectat…" 真行外，
+   * LogWatcher 追赶期的守卫经 spectate-guard 事件 → Tracker.setSpectateGuard 直达这里，
+   * 不再合成伪日志行塞进 power-lines 通道。
+   */
+  setSpectating(on: boolean): void {
+    this.spectating = on;
+  }
+
+  /**
    * 清除观战标记。观战是客户端会话级状态（一次观战跨多局），对局级 reset 不清；
    * 仅在日志会话重建（炉石重启/换目录）时由 Tracker.resetSession 调用。
    */
   resetSpectating(): void {
-    this.spectating = false;
+    this.setSpectating(false);
   }
 
   /** 测试用：跨局内存回归，暴露内部集合尺寸 */

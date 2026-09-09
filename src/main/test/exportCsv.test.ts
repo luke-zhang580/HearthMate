@@ -917,3 +917,35 @@ test('page / summary / CSV 只基于活动集，归档不参与（D-01）', () =
   assert.equal(store.page(0, 99_999).records.length, MATCH_PAGE_MAX_LIMIT);
   assert.equal(store.page(0, Number.NaN).records.length, MATCH_PAGE_DEFAULT_LIMIT);
 });
+
+test('R-18 summary().bg.places：8 格名次墙与其余 bg 字段同口径（全量活动集 + 同一遍筛选）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-bgplaces-'));
+  const store = new MatchStore(path.join(dir, 'matches.json'));
+  const bg = (ts: number, bgPlace: number, gameType = 'GT_BATTLEGROUNDS') => ({
+    ts,
+    result: (bgPlace <= 4 ? 'WON' : 'LOST') as 'WON' | 'LOST',
+    turns: 1,
+    durationSec: 1,
+    gameType,
+    bgPlace,
+  });
+  for (const place of [1, 1, 3, 8]) store.append(bg(place * 10, place));
+  // 战棋以外的对局不进名次墙
+  store.append({ ts: 99, result: 'WON', turns: 1, durationSec: 1, gameType: 'GT_RANKED' });
+  // 越界名次已被 append 钳到 1..8，名次墙不会越界写
+  store.append(bg(120, 12));
+  const all = store.summary();
+  assert.equal(all.bg.places?.length, 8, '固定 8 元素（第 1..8 名）');
+  assert.deepEqual(all.bg.places, [2, 0, 1, 0, 0, 0, 0, 2]);
+  assert.equal(
+    all.bg.places!.reduce((a, b) => a + b, 0),
+    all.bg.placeN,
+    '名次墙总和 = placeN，两者同一遍循环产出',
+  );
+  assert.equal(all.bg.top1, 2);
+  assert.equal(all.bg.top4, 3);
+  // 与 bg.games / top4 一样受同一份筛选影响
+  const filtered = store.summary({ result: 'LOST' });
+  assert.deepEqual(filtered.bg.places, [0, 0, 0, 0, 0, 0, 0, 2]);
+  assert.deepEqual(store.summary({ gameType: 'GT_RANKED' }).bg.places, [0, 0, 0, 0, 0, 0, 0, 0]);
+});

@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { fullEntity, G, gameHeader, minimalGameHeader, P } from './fixtures/powerLog';
+import { bgGameHeader, fullEntity, G, gameHeader, minimalGameHeader, P } from './fixtures/powerLog';
 
 /** 一局紧凑日志：若干实体、对手手牌、墓地、对局结束 */
 function oneGame(): string[] {
@@ -203,4 +203,46 @@ test('T-21：debugCollectionSizes 暴露 playHp / playAtk / myDeckOrigin / pendi
     assert.equal(sizes[i].playTimeline, sizes[0].playTimeline);
     assert.equal(sizes[i].stolenHand, 0);
   }
+});
+
+test('T-23：随从池计数挂战棋会话——构筑局不写、跨局不累积', (t) => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'CS2_120', dbfId: 2001, name: '河爪豺狼人', cost: 2, type: 'MINION' },
+    { id: 'BG_OPP_A', dbfId: 2002, name: '对手随从', cost: 1, type: 'MINION', techLevel: 1 },
+    { id: 'TB_BaconShop_HERO_01', dbfId: 2003, name: '我方英雄', cost: 0, type: 'HERO' },
+    { id: 'TB_BaconShop_HERO_02', dbfId: 2004, name: '对手英雄', cost: 0, type: 'HERO' },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  t.after(() => tracker.dispose());
+  tracker.postGameClearMs = 60_000;
+
+  // 构筑局：热路径不再往任何会话写池计数
+  tracker.feedPower(oneGame(), false);
+  assert.equal('bgPoolSeen' in tracker.cs, false, '构筑会话不再背随从池集合');
+  assert.equal(tracker.bg.bgPoolSeen.size, 0);
+  assert.equal(tracker.bg.bgPoolCounted.size, 0);
+
+  const bgGame = () => [
+    ...bgGameHeader(),
+    ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+    ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+    G('GameType=GT_BATTLEGROUNDS'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=RivalA#1'),
+    ...fullEntity(60, 'BG_OPP_A', 'PLAY', 2, 'MINION'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+  ];
+
+  tracker.feedPower(bgGame(), false);
+  const afterFirst = new Map(tracker.bg.bgPoolSeen);
+  assert.deepEqual([...afterFirst.entries()], [['BG_OPP_A', 1]], '战棋局写入战棋会话');
+
+  tracker.feedPower(bgGame(), false);
+  assert.deepEqual(
+    [...tracker.bg.bgPoolSeen.entries()],
+    [['BG_OPP_A', 1]],
+    '新一局 resetBg 换新集合，计数不跨局累积',
+  );
+  assert.equal(tracker.bg.bgPoolCounted.size, 1);
 });

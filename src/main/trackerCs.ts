@@ -11,7 +11,7 @@ import {
   PLAYER_COUNTER_TAGS,
   TREANT_TOKEN_IDS,
 } from './hs/specialCounters';
-import { stripSetPrefix } from './hs/poolRules';
+import { stripSetPrefix } from '../shared/cardId.js';
 import { SecretTrigger, SecretTriggerCtx, secretsEliminatedBy } from './hs/secrets';
 import type { QualityStore } from './quality';
 import type { BgSession, ConstructedSession } from './gameSession';

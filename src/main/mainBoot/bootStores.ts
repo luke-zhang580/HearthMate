@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   ARENA_REPAIR_FLAG,
-  repairArenaStoreFromLogs,
+  repairArenaFromLogsAsync,
   shouldRepairArenaFromLogs,
 } from '../arenaRepair';
 import { ArenaStore } from '../arenaStore';
@@ -19,7 +19,7 @@ import { CardsDb, cardsLoadOnReady } from '../cards';
 import { DeckLibrary } from '../deckLibrary';
 import {
   compareFirestoneVersion,
-  extractFirestonePackFromInstall,
+  extractFirestonePackFromInstallAsync,
   findLocalFirestone,
 } from '../firestoneExtract';
 import { loadFirestonePack } from '../firestonePack';
@@ -78,18 +78,23 @@ export function initAppStores(ctx: AppContext, deps: StoreBootDeps): void {
 }
 
 /**
- * 本机装有比快照更新的 Firestone 时重新解包（整块读 + 多轮正则，几十到几百 ms）。
- * 成功即写回用户目录并热替换 ctx.firestonePack / cardsDb 关系；云端点模板仍沿用启动时那份
- * （下次启动读到新快照后生效），避免运行中重建 CloudStatsService。
+ * 本机装有比快照更新的 Firestone 时重新解包（几十到几百 ms 的整块读 + 多轮正则）。
+ * D-06 调用侧：走 extractFirestonePackFromInstallAsync——异步读盘且每个解析阶段之间让出
+ * 事件循环，主进程不会被整块解包冻住。成功即写回用户目录并热替换 ctx.firestonePack /
+ * cardsDb 关系；云端点模板仍沿用启动时那份（下次启动读到新快照后生效），
+ * 避免运行中重建 CloudStatsService。
  */
-export function refreshFirestonePackFromInstall(ctx: AppContext, deps: StoreBootDeps): boolean {
+export async function refreshFirestonePackFromInstall(
+  ctx: AppContext,
+  deps: StoreBootDeps,
+): Promise<boolean> {
   try {
     const packPaths = firestonePackJsonPaths(deps.userData, deps.appPath);
     const local = findLocalFirestone();
     if (!local || compareFirestoneVersion(local.version, ctx.firestonePack?.version ?? '0') <= 0) {
       return false;
     }
-    const extracted = extractFirestonePackFromInstall(local);
+    const extracted = await extractFirestonePackFromInstallAsync(local);
     if (Object.keys(extracted.related).length === 0) return false;
     writeJsonAtomic(packPaths[0]!, extracted);
     ctx.firestonePack = extracted;
@@ -104,15 +109,20 @@ export function refreshFirestonePackFromInstall(ctx: AppContext, deps: StoreBoot
 /**
  * 一次性历史修复：旧版多次 catchup / 礼包传说重复叠坏的 picks（arena-repaired-v1 标记幂等）。
  * 实时权威牌集仍走内存 m_slots，不再整份 Arena.log 重放——与这里不冲突。
+ * A-14 调用侧：走 repairArenaFromLogsAsync——最多 40 个 Arena.log 用 fs.promises 读且文件间
+ * 让出事件循环，不再在启动路径上同步 readFileSync。
  */
-export function repairArenaFromLogsOnce(ctx: AppContext, deps: StoreBootDeps): boolean {
+export async function repairArenaFromLogsOnce(
+  ctx: AppContext,
+  deps: StoreBootDeps,
+): Promise<boolean> {
   try {
     const repairFlag = userDataFile(deps.userData, ARENA_REPAIR_FLAG);
     const logsRoot = resolveHsLogsDir(undefined, deps.resolveHsDir(), (p) => fs.existsSync(p));
     if (!shouldRepairArenaFromLogs({ flagExists: fs.existsSync(repairFlag), logsRoot })) {
       return false;
     }
-    const files = repairArenaStoreFromLogs(ctx.arenaStore, logsRoot);
+    const files = (await repairArenaFromLogsAsync(ctx.arenaStore, logsRoot)).ok;
     ctx.arenaStore.clampAllPicks();
     ctx.arenaStore.flush();
     fs.writeFileSync(repairFlag, `${Date.now()}\nfiles=${files}\n`);
@@ -123,14 +133,17 @@ export function repairArenaFromLogsOnce(ctx: AppContext, deps: StoreBootDeps): b
   }
 }
 
-/** 后台一次性任务的执行体：任一步改了数据即抬 arenaRevision 并广播，保证窗口与 ctx 一致。 */
-export function runDeferredStoreBootTasks(
+/**
+ * 后台一次性任务的执行体：任一步改了数据即抬 arenaRevision 并广播，保证窗口与 ctx 一致。
+ * 两步串行 await（都写 ctx 与用户目录，不并发）；中途退出应用则跳过后一步。
+ */
+export async function runDeferredStoreBootTasks(
   ctx: AppContext,
   deps: StoreBootDeps,
   broadcast: () => void,
-): { firestoneUpdated: boolean; arenaRepaired: boolean } {
-  const firestoneUpdated = refreshFirestonePackFromInstall(ctx, deps);
-  const arenaRepaired = repairArenaFromLogsOnce(ctx, deps);
+): Promise<{ firestoneUpdated: boolean; arenaRepaired: boolean }> {
+  const firestoneUpdated = await refreshFirestonePackFromInstall(ctx, deps);
+  const arenaRepaired = ctx.isQuitting ? false : await repairArenaFromLogsOnce(ctx, deps);
   if (firestoneUpdated || arenaRepaired) {
     ctx.arenaRevision++;
     broadcast();
@@ -150,7 +163,9 @@ export function runDeferredStoreBoot(
 ): void {
   schedule(() => {
     if (ctx.isQuitting) return;
-    runDeferredStoreBootTasks(ctx, deps, broadcast);
+    void runDeferredStoreBootTasks(ctx, deps, broadcast).catch((err: unknown) => {
+      console.warn('[boot] deferred store boot failed', err);
+    });
   });
 }
 

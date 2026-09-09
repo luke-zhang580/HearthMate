@@ -82,6 +82,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     obsEnabled: false,
     obsUrl: 'ws://127.0.0.1:4455',
     obsPassword: '',
+    // A-18：远程 OBS 默认不连（密码派生鉴权材料会发往对端），需用户显式 opt-in
+    obsAllowRemote: false,
     turnSound: false,
     turnSoundVolume: 0.5,
     twitchEnabled: false,

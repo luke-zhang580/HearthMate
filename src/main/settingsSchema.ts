@@ -86,6 +86,7 @@ export const SETTING_SCHEMA = {
   obsEnabled: 'bool',
   obsUrl: 'str',
   obsPassword: 'str',
+  obsAllowRemote: 'bool',
   turnSound: 'bool',
   turnSoundVolume: 'num',
   twitchEnabled: 'bool',
@@ -328,7 +329,13 @@ export function autoLaunchLoginSettings(
   };
 }
 
-export const SETTINGS_OBS_SYNC_KEYS = ['obsEnabled', 'obsUrl', 'obsPassword'] as const;
+export const SETTINGS_OBS_SYNC_KEYS = [
+  'obsEnabled',
+  'obsUrl',
+  'obsPassword',
+  // A-18：opt-in 开关改了也必须重配客户端，否则要重启才生效
+  'obsAllowRemote',
+] as const;
 export const SETTINGS_TWITCH_SYNC_KEYS = [
   'twitchEnabled',
   'twitchChannel',

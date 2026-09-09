@@ -71,12 +71,6 @@ export function poolKindOf(cardId: string, name?: string, type?: string): PoolKi
   return undefined;
 }
 
-/**
- * @deprecated 直接从 `shared/cardId.js` 导入；此处二次导出只为兼容
- * archetypes / cloudParse / firestonePack / arenaPickScore / trackerCs 的旧 import（C-23）。
- */
-export { stripSetPrefix };
-
 function normalizePoolId(cardId: string): string {
   return stripSetPrefix(cardId);
 }

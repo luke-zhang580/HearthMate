@@ -169,8 +169,6 @@ export interface ConstructedSession {
   titanUsed1: Map<number, number>;
   titanUsed2: Map<number, number>;
   titanUsed3: Map<number, number>;
-  bgPoolSeen: Map<string, number>;
-  bgPoolCounted: Set<number>;
   heroVitals: Map<number, { health?: number; damage: number; armor: number }>;
   extraTurnCandidate: boolean;
   currentPlayerAtTurn: number;
@@ -249,7 +247,11 @@ export interface BgSession {
   myCombatBoard: BgBoardSnap | null;
   bgSimResult: BgSimResultVM | null;
   bgDuoDataReady: boolean;
-  bgSimUnsupportedReason: 'trinket' | 'dark-gift' | 'anomaly' | undefined;
+  /**
+   * 本局概率隐藏的原因（fail-close 标签）。'mega-windfury'（B-22）：solo + 白名单异常
+   * + 超级风怒，basic 引擎不懂异常、pro 引擎无该字段，两边都不能出结果。
+   */
+  bgSimUnsupportedReason: 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury' | undefined;
   bgDarkGiftSeen: boolean;
   bgDarkGiftSeason: boolean;
   bgSimTiers: { mine: number; opp: number } | null;
@@ -258,6 +260,12 @@ export interface BgSession {
   bgPendingTrinkets: Map<number, Map<number, string>>;
   bgSeenRaces: Set<string>;
   bgAvailableRaces: Set<string>;
+  /**
+   * 随从池计数（T-23）：本局见过的基础随从 id → 张数（金卡算 3），与已计数过的实体 id。
+   * 只有战棋局写，故挂 BgSession；构筑会话不再背这两个集合。
+   */
+  bgPoolSeen: Map<string, number>;
+  bgPoolCounted: Set<number>;
   bgGold: Map<number, number>;
   bgGoldNext: Map<number, number>;
   bgBloodGemAtk: Map<number, number>;
@@ -391,8 +399,6 @@ export function emptyConstructedSession(): ConstructedSession {
     titanUsed1: new Map(),
     titanUsed2: new Map(),
     titanUsed3: new Map(),
-    bgPoolSeen: new Map(),
-    bgPoolCounted: new Set(),
     heroVitals: new Map(),
     extraTurnCandidate: false,
     currentPlayerAtTurn: 0,
@@ -482,6 +488,8 @@ export function emptyBgSession(): BgSession {
     bgPendingTrinkets: new Map(),
     bgSeenRaces: new Set(),
     bgAvailableRaces: new Set(),
+    bgPoolSeen: new Map(),
+    bgPoolCounted: new Set(),
     bgGold: new Map(),
     bgGoldNext: new Map(),
     bgBloodGemAtk: new Map(),

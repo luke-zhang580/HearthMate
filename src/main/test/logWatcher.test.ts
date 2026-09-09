@@ -15,8 +15,6 @@ import {
   interleaveDecksIntoBatches,
   deckLineDueAt,
   splitCatchupLogLines,
-  SPECTATE_CONTROL_BEGIN_LINE,
-  SPECTATE_CONTROL_END_LINE,
   wholeCatchupStart,
   MAX_WHOLE_CATCHUP_BYTES,
 } from '../hs/logWatcher';
@@ -1089,11 +1087,11 @@ test('logIngestErrorText：watcher 降级与 parser 异常摘要合成，均无�
   assert.match(logIngestErrorText('a', { count: 1, last: 'b' })!, /^a; Power\.log/);
 });
 
-test('L-08 / L-16 initSession: 保守观战 Begin 在流式回放抛错时仍无条件配对 End；追赶批 catchupFinal 显式 false', () => {
+test('L-08 / L-16 initSession: 观战守卫走显式 spectate-guard 事件且抛错仍配对；追赶批 catchupFinal 显式 false', () => {
   const { hsDir, sess } = makeSession();
   const file = path.join(sess, 'Power.log');
   const create = Buffer.from(P(CREATE_GAME) + '\r\n');
-  // CREATE_GAME 之前超过 64MiB 无标记 → 观战状态无法有界确认 → 合成 Begin 守卫
+  // CREATE_GAME 之前超过 64MiB 无标记 → 观战状态无法有界确认 → 发 Begin 守卫
   const anchor = 65 * 1024 * 1024;
   const fd = fs.openSync(file, 'w');
   try {
@@ -1125,29 +1123,51 @@ test('L-08 / L-16 initSession: 保守观战 Begin 在流式回放抛错时仍无
   };
   const watcher = new LogWatcher(() => hsDir);
   const got: { lines: string[]; catchup: boolean; final: boolean | undefined }[] = [];
+  const guards: boolean[] = [];
   watcher.on('power-lines', (lines: string[], catchup: boolean, final?: boolean) =>
     got.push({ lines, catchup, final }),
   );
+  watcher.on('spectate-guard', (begin: boolean) => guards.push(begin));
   try {
     watcher.start();
     watcher.stop();
-    assert.deepEqual(
-      got.map((g) => g.lines[0]),
-      [SPECTATE_CONTROL_BEGIN_LINE, SPECTATE_CONTROL_END_LINE],
+    assert.equal(
+      guards.join(','),
+      'true,false',
       '抛错的追赶也必须 Begin/End 配对，否则 spectating 悬挂',
     );
+    assert.equal(got.length, 0, '守卫是显式事件，不再合成伪日志行走 power-lines');
     tick(watcher); // 重试成功
   } finally {
     mutableFs.readSync = originalRead;
   }
-  const lines = got.map((g) => g.lines[0]);
-  assert.deepEqual(lines.slice(2, 3), [SPECTATE_CONTROL_BEGIN_LINE]);
-  assert.ok(lines[3].includes(CREATE_GAME));
-  assert.equal(lines[4], SPECTATE_CONTROL_END_LINE);
+  assert.equal(guards.join(','), 'true,false,true,false', '重试仍成对下发守卫');
+  assert.deepEqual(
+    got.map((g) => g.lines[0]?.includes(CREATE_GAME)),
+    [true],
+    'power-lines 只承载真实日志行',
+  );
   assert.ok(
     got.every((g) => g.catchup === true && g.final === false),
-    '追赶期所有 power-lines（含控制信号）catchupFinal 显式 false，收尾只由 power-catchup-end 驱动',
+    '追赶期所有 power-lines catchupFinal 显式 false，收尾只由 power-catchup-end 驱动',
   );
+});
+
+test('L-16：spectate-guard 直达 Tracker 的显式写入口，不经 power-lines / catchupFinal 默认值', () => {
+  const SRC = path.resolve(__dirname, '../../../src');
+  const watcherSrc = fs.readFileSync(path.join(SRC, 'main/hs/logWatcher.ts'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(SRC, 'main/main.ts'), 'utf8');
+  const modelSrc = fs.readFileSync(path.join(SRC, 'main/trackerModel.ts'), 'utf8');
+  assert.match(watcherSrc, /this\.emit\('spectate-guard', begin\)/);
+  // 合成日志行常量与其唯一用法一并删除
+  assert.doesNotMatch(watcherSrc, /SPECTATE_CONTROL_(BEGIN|END)_LINE/);
+  assert.match(
+    mainSrc,
+    /watcher\.on\('spectate-guard', \(begin: boolean\) => appCtx\.tracker\.setSpectateGuard\(begin\)\)/,
+  );
+  // 追赶路径都显式传 catchupFinal，默认 true 已去掉
+  assert.match(modelSrc, /return catchupFinal === true;/);
+  assert.doesNotMatch(modelSrc, /catchupFinal \?\? true/);
 });
 
 test('L-13 initSession / Tail: UTF-8 BOM 在解码出口剥除，首行不丢', () => {

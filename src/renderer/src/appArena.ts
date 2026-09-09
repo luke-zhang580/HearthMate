@@ -117,9 +117,10 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     const previous = run.mode ?? '';
     mode.disabled = true;
     try {
-      const changed = await ui.api.setArenaMode(run.id, selected);
-      if (!changed) mode.value = previous;
-      else scheduleArenaRefetch();
+      // R-21：只有「轮次已不存在」才回滚显示值；「值没变」保留用户的选择不动
+      const result = await ui.api.setArenaMode(run.id, selected);
+      if (result === 'notfound') mode.value = previous;
+      else if (result === 'ok') scheduleArenaRefetch();
     } catch {
       mode.value = previous;
     } finally {
