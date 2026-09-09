@@ -16,7 +16,7 @@ import {
   simKnownHealth,
   type SimBlockReason,
 } from './bgSimSanitize';
-import { compareCardName } from './collate';
+import { compareCardName, compareKey } from './collate';
 import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
 import type { PowerEvent } from './hs/powerLog';
@@ -1586,10 +1586,10 @@ export class BgOps {
       }));
     }
     if (this.bg.bgSeenRaces.size > 0) {
-      out.seenRaces = [...this.bg.bgSeenRaces].sort((a, b) => a.localeCompare(b));
+      out.seenRaces = [...this.bg.bgSeenRaces].sort(compareKey);
     }
     if (this.bg.bgAvailableRaces.size > 0) {
-      out.availableRaces = [...this.bg.bgAvailableRaces].sort((a, b) => a.localeCompare(b));
+      out.availableRaces = [...this.bg.bgAvailableRaces].sort(compareKey);
     }
     // B-12：视图模型不再改写会话状态。战斗中 / 冻结期读冻结快照，否则纯计算当前值
     const triples =

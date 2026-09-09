@@ -4,10 +4,24 @@ import type { MatchFilter } from './stats';
 
 /** 缓存已知最新的主进程快照（按 state.seq 单调合并），刷新/晚订阅时立刻回放 */
 let lastPushed: unknown;
+/**
+ * i18n 字典不随每帧 state 下发（M-04）：主进程在同一 IPC 顺序流上、state.lang 变化前先推 'i18n'；
+ * get-state 的完整快照自带字典。这里把最近字典合回每个交付给渲染层的 state，渲染层契约不变。
+ */
+let lastI18n: Record<string, string> | undefined;
 const seqOf = (s: unknown): number => (s as { seq?: number } | undefined)?.seq ?? 0;
 const keepNewest = (s: unknown): void => {
+  const dict = (s as { i18n?: unknown } | undefined)?.i18n;
+  if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
   if (seqOf(s) >= seqOf(lastPushed)) lastPushed = s;
 };
+const withI18n = (s: unknown): unknown => {
+  if (!s || typeof s !== 'object' || 'i18n' in s) return s;
+  return { ...(s as object), i18n: lastI18n ?? {} };
+};
+ipcRenderer.on('i18n', (_e, dict: unknown) => {
+  if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
+});
 ipcRenderer.on('state', (_e, s) => {
   keepNewest(s);
 });
@@ -17,7 +31,7 @@ contextBridge.exposeInMainWorld('api', {
     const s = await ipcRenderer.invoke('get-state');
     // 并入回放缓存：防止订阅时把比 getState 更旧的推送快照回放出去（旧盖新）
     keepNewest(s);
-    return lastPushed;
+    return withI18n(lastPushed);
   },
   rendererReady: () => ipcRenderer.send('renderer-ready'),
   /** 订阅状态推送；返回 unsubscribe，调用后移除监听（防重复订阅泄漏） */
@@ -27,7 +41,7 @@ contextBridge.exposeInMainWorld('api', {
       const seq = seqOf(s);
       if (seq <= deliveredSeq) return;
       deliveredSeq = seq;
-      cb(s);
+      cb(withI18n(s));
     };
     const listener = (_e: IpcRendererEvent, s: unknown) => {
       keepNewest(s);
@@ -55,6 +69,8 @@ contextBridge.exposeInMainWorld('api', {
   setMatchNote: (key: string, note: string) => ipcRenderer.invoke('set-match-note', { key, note }),
   exportMatchesCsv: () => ipcRenderer.invoke('export-matches-csv'),
   backupData: () => ipcRenderer.invoke('backup-data'),
+  /** 手动清除全部战绩：主进程弹二次确认、先备份再清空（M-01） */
+  clearMatches: () => ipcRenderer.invoke('clear-matches'),
   encodeDeck: (payload: {
     format: number;
     heroes: number[];

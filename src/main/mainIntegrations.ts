@@ -201,6 +201,8 @@ export function syncHttpOverlay(): void {
       } catch {
         persistedToken = '';
       }
+      // 曾有 token 却解不开（跨机器恢复的 safeStorage 密文）：重新生成并标记，状态页提示旧地址失效（M-28）
+      host.ctx.httpOverlayTokenReset = !!persistedRaw && !persistedToken;
       const candidate = new HttpOverlayServer(persistedToken);
       if (
         httpOverlayTokenNeedsPersist(

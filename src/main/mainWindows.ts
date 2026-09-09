@@ -21,13 +21,9 @@ import {
   resolveExtraPanelBounds,
 } from './windowBounds';
 import {
-  clipboardWatchEnabled,
-  extraPanelNeedsCreate,
   extraPanelSearch,
   extraPanelTitleFallback,
   extraPanelTitleKey,
-  extraWindowsShouldClose,
-  extraWindowsShouldOpen,
   extraPanelBoundsSettingKey,
   EXTRA_PANELS,
   type ExtraPanel,
@@ -38,13 +34,9 @@ import {
   hasActiveTimer,
   hideOverlayWhenHsExited,
   isDevToolsToggleKey,
-  devToolsToggleShouldBind,
   mainWindowCloseShouldHide,
-  mainWindowReadyShouldShow,
-  overlayBoundsNeedFit,
   overlayClickThroughIgnore,
   overlayIgnoreMouseOpts,
-  overlayIgnoreUnchanged,
   overlaySceneFlags,
   overlayShouldShow as overlayShouldShowPolicy,
   OVERLAY_ALWAYS_ON_TOP_LEVEL,
@@ -52,12 +44,11 @@ import {
   windowIsOpen,
   windowOpenHandlerDeny,
   windowVisibilityAction,
-  windowVisibilityShouldHide,
-  windowVisibilityShouldShow,
 } from './overlayPolicy';
 import {
   HS_POWERSHELL_TIMEOUT_MS,
   overlayDisplaySyncAllowed,
+  overlayDisplaySyncDue,
   overlayHsCenterCallbackOk,
   powershellExePath,
 } from './hsPath';
@@ -114,12 +105,15 @@ function extraWindowsList(): BrowserWindow[] {
 export let overlayIgnoring = true;
 export let hsBoundsCheckInFlight = false;
 export let hsWindowCenter: { x: number; y: number } | null = null;
+/** 最近一次成功探到炉石窗口中心的时刻（M-03 TTL 节流用；0 = 从未） */
+export let hsDisplaySyncedAt = 0;
 
-/** 我方主动 destroy 悬浮层（主窗关闭 / 退出）时置位，避免 closed 再建 */
-let overlayOwnedClose = false;
+/**
+ * 我方主动 destroy 的窗口实例（主窗关闭 / 退出 / 崩溃清理）：closed 回调按实例查表，
+ * 不依赖 destroy() 是否同步派发 closed（M-24），也不会误标成用户关闭。
+ */
+const ownedClosing = new WeakSet<BrowserWindow>();
 const overlayRebuildGate = new LostWindowRebuildGate();
-/** 我方正在 destroy 的独立面板（退出 / 崩溃清理），避免误标成用户关闭 */
-const extraOwnedClosing = new Set<ExtraPanel>();
 const extraUserClosing = new Set<ExtraPanel>();
 /** 渲染进程崩溃：closed 到达时必须再建，不能当成 owned 吞掉 */
 const extraCrashPending = new Set<ExtraPanel>();
@@ -157,8 +151,8 @@ export function overlayShouldShow(): boolean {
 
 export function applyWindowVisibility(win: BrowserWindow, shouldShow: boolean): void {
   const action = windowVisibilityAction(shouldShow, win.isVisible());
-  if (windowVisibilityShouldShow(action)) win.showInactive();
-  else if (windowVisibilityShouldHide(action)) win.hide();
+  if (action === 'show') win.showInactive();
+  else if (action === 'hide') win.hide();
 }
 
 function fullscreenOverlayWanted(): boolean {
@@ -200,12 +194,12 @@ function scheduleOverlayRebuild(): void {
 }
 
 function scheduleExtraRebuild(panel: ExtraPanel): void {
-  if (!lostRebuildAllowed(extraWindowsShouldOpen(h().settings().extraWindows))) return;
+  if (!lostRebuildAllowed(h().settings().extraWindows)) return;
   extraRebuildPending.add(panel);
   const accepted = extraRebuildGate.request(() => {
     const panels = [...extraRebuildPending];
     extraRebuildPending.clear();
-    if (h().isQuitting() || !extraWindowsShouldOpen(h().settings().extraWindows)) return;
+    if (h().isQuitting() || !h().settings().extraWindows) return;
     const show = overlayShouldShow();
     for (const p of panels) {
       if (windowIsOpen(extraWinOf(p))) continue;
@@ -229,21 +223,21 @@ function attachOverlayRecovery(): void {
   const win = overlayWin;
   attachLostWindowWatchers(win, {
     onClosed: () => {
-      const owned = overlayOwnedClose;
+      const owned = ownedClosing.has(win);
+      ownedClosing.delete(win);
       if (overlayWin === win) overlayWin = null;
       if (!owned && !h().isQuitting() && !windowIsOpen(overlayWin)) scheduleOverlayRebuild();
     },
     onRenderGone: () => {
       if (h().isQuitting()) return;
       console.warn('[overlay] render-process-gone');
-      overlayOwnedClose = true;
+      ownedClosing.add(win);
       try {
         if (windowIsOpen(win)) win.destroy();
       } catch {
         /* destroy 失败仍清引用并尝试再建 */
       }
       if (overlayWin === win) overlayWin = null;
-      overlayOwnedClose = false;
       scheduleOverlayRebuild();
     },
   });
@@ -269,14 +263,24 @@ export function updateOverlayVisibility(): void {
 export function applyOverlayIgnore(ignore: boolean): void {
   if (!windowIsOpen(overlayWin)) return;
   const finalIgnore = overlayClickThroughIgnore(h().settings().clickThroughLocked, ignore);
-  if (overlayIgnoreUnchanged(finalIgnore, overlayIgnoring)) return;
+  if (finalIgnore === overlayIgnoring) return;
   overlayIgnoring = finalIgnore;
   overlayWin.setIgnoreMouseEvents(finalIgnore, overlayIgnoreMouseOpts());
 }
 
+/**
+ * 渲染器只加载本地 file:// 页面：拒绝弹新窗、顶层与子框架导航、以及 <webview> 挂载（M-23）。
+ * 当前没有远程内容，这些是纵深防御，不改变现有页面行为。
+ */
 export function hardenWindow(win: BrowserWindow): void {
   win.webContents.setWindowOpenHandler(() => windowOpenHandlerDeny());
   win.webContents.on('will-navigate', (e) => {
+    e.preventDefault();
+  });
+  win.webContents.on('will-frame-navigate', (e) => {
+    e.preventDefault();
+  });
+  win.webContents.on('will-attach-webview', (e) => {
     e.preventDefault();
   });
 }
@@ -299,16 +303,16 @@ export function createMainWindow(): void {
   void mainWin.loadFile(path.join(mainDir, '../renderer/index.html'));
   h().attachRendererSync(mainWin);
   mainWin.once('ready-to-show', () => {
-    if (mainWindowReadyShouldShow(smoke)) mainWin?.show();
+    if (!smoke) mainWin?.show();
   });
   mainWin.on('show', () => {
-    if (clipboardWatchEnabled(h().settings().clipboardWatch)) h().pollClipboard();
+    if (h().settings().clipboardWatch) h().pollClipboard();
     h().syncClipboardWatch();
   });
   mainWin.on('hide', () => {
     h().syncClipboardWatch();
   });
-  if (devToolsToggleShouldBind(packaged)) {
+  if (!packaged) {
     mainWin.webContents.on('before-input-event', (_e, input) => {
       if (isDevToolsToggleKey(input)) {
         mainWin?.webContents.toggleDevTools();
@@ -328,10 +332,11 @@ export function createMainWindow(): void {
     mainWin = null;
     overlayRebuildGate.cancelPending();
     extraRebuildGate.cancelPending();
-    overlayOwnedClose = true;
-    if (windowIsOpen(overlayWin)) overlayWin.destroy();
+    if (windowIsOpen(overlayWin)) {
+      ownedClosing.add(overlayWin);
+      overlayWin.destroy();
+    }
     overlayWin = null;
-    overlayOwnedClose = false;
     destroyExtraWindows();
   });
 }
@@ -369,13 +374,49 @@ export function applyOverlayDisplayForPoint(point: { x: number; y: number }): vo
   if (!windowIsOpen(overlayWin)) return;
   const wa = screen.getDisplayNearestPoint(point).workArea;
   const current = overlayWin.getBounds();
-  if (overlayBoundsNeedFit(overlayBoundsMatchWorkArea(current, wa))) {
+  if (!overlayBoundsMatchWorkArea(current, wa)) {
     overlayWin.setBounds(wa, false);
   }
 }
 
-export function syncOverlayToHearthstoneDisplay(): void {
+/**
+ * 显示器增删 / 分辨率变化后：把每个独立面板按当前坐标重新夹进最近的可用工作区（M-05）。
+ * 面板 move 事件会触发既有的 500ms 防抖落盘，写回的就是修正后的坐标。
+ */
+export function refitExtraWindowsToDisplays(): void {
+  for (const panel of EXTRA_PANELS) {
+    const win = extraWinOf(panel);
+    if (!windowIsOpen(win)) continue;
+    const b = win.getBounds();
+    const next = resolveExtraBounds(
+      { x: b.x, y: b.y, w: b.width, h: b.height },
+      extraPanelOffsetX(panel),
+    );
+    if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height) {
+      win.setBounds(next, false);
+    }
+  }
+}
+
+/**
+ * 跟随炉石窗口所在显示器（M-03）：只在炉石进程状态变化 / display 事件（force）或 TTL 到期时
+ * 才 spawn PowerShell；悬浮层根本不需要显示时一律不探。
+ */
+export function syncOverlayToHearthstoneDisplay(
+  opts: { force?: boolean; now?: number } = {},
+): void {
   if (!overlayDisplaySyncAllowed(process.platform, hsBoundsCheckInFlight, h().isQuitting())) return;
+  if (
+    !overlayDisplaySyncDue({
+      hsRunning: h().hsProcessRunning(),
+      overlayWanted: windowIsOpen(overlayWin) && overlayShouldShow(),
+      force: !!opts.force,
+      lastSyncAt: hsDisplaySyncedAt,
+      now: opts.now ?? Date.now(),
+    })
+  ) {
+    return;
+  }
   hsBoundsCheckInFlight = true;
   const powershell = powershellExePath(process.env.SystemRoot);
   const script =
@@ -397,6 +438,7 @@ export function syncOverlayToHearthstoneDisplay(): void {
         const center = parseHsWindowCenter(String(stdout));
         if (!hsWindowCenterKnown(center)) return;
         hsWindowCenter = center;
+        hsDisplaySyncedAt = Date.now();
         applyOverlayDisplayForPoint(hsWindowCenter);
       } catch {
         /* 无可见主窗口时保留上次 display */
@@ -475,7 +517,7 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
     }
     // 先记录「用户主动关闭」再做可能抛错的落盘：否则保存失败会中断本回调，
     // 窗口被误判为异常消失而自动重建，用户关不掉面板。
-    if (!extraOwnedClosing.has(panel) && !h().isQuitting()) extraUserClosing.add(panel);
+    if (!ownedClosing.has(win) && !h().isQuitting()) extraUserClosing.add(panel);
     const bounds = win.getBounds();
     try {
       h().setSettings({
@@ -496,8 +538,8 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
       extraCrashPending.delete(panel);
       const userClosed = extraUserClosing.has(panel);
       extraUserClosing.delete(panel);
-      const owned = extraOwnedClosing.has(panel);
-      extraOwnedClosing.delete(panel);
+      const owned = ownedClosing.has(win);
+      ownedClosing.delete(win);
       if (extraWinOf(panel) === win) setExtraWin(panel, null);
       if (
         !h().isQuitting() &&
@@ -513,7 +555,7 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
       console.warn('[overlay] extra render-process-gone', panel);
       extraUserClosing.delete(panel);
       extraCrashPending.add(panel);
-      extraOwnedClosing.add(panel);
+      ownedClosing.add(win);
       try {
         if (windowIsOpen(win)) win.destroy();
       } catch {
@@ -524,39 +566,51 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
   return win;
 }
 
+/** 四个面板的边界先收齐再一次原子写 settings（M-16），随后逐个 destroy。 */
 export function destroyExtraWindows(): void {
   extraRebuildGate.cancelPending();
   extraRebuildPending.clear();
   extraCrashPending.clear();
-  for (const panel of EXTRA_PANELS) extraOwnedClosing.add(panel);
-  try {
-    for (const panel of EXTRA_PANELS) {
-      extraUserClosing.delete(panel);
-      const w = extraWinOf(panel);
-      if (windowIsOpen(w)) {
-        try {
-          const bounds = w.getBounds();
-          h().setSettings({
-            [extraPanelBoundsSettingKey(panel)]: extraPanelBoundsPatch(bounds),
-          });
-          w.destroy();
-        } catch {
-          /* ignore */
-        }
-      }
-      setExtraWin(panel, null);
+  const patch: Partial<AppSettings> = {};
+  const open: { panel: ExtraPanel; win: BrowserWindow }[] = [];
+  for (const panel of EXTRA_PANELS) {
+    extraUserClosing.delete(panel);
+    const w = extraWinOf(panel);
+    if (!windowIsOpen(w)) continue;
+    ownedClosing.add(w);
+    open.push({ panel, win: w });
+    try {
+      patch[extraPanelBoundsSettingKey(panel)] = extraPanelBoundsPatch(w.getBounds());
+    } catch {
+      /* getBounds 失败：该面板边界不入本次落盘 */
     }
-  } finally {
-    extraOwnedClosing.clear();
+  }
+  if (Object.keys(patch).length) {
+    try {
+      h().setSettings(patch);
+    } catch (err) {
+      console.warn(
+        '[extra] save bounds on destroy failed',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  for (const { panel, win } of open) {
+    try {
+      win.destroy();
+    } catch {
+      /* ignore */
+    }
+    setExtraWin(panel, null);
   }
 }
 
 export function syncExtraWindows(): void {
-  if (extraWindowsShouldClose(h().settings().extraWindows)) {
+  if (!h().settings().extraWindows) {
     destroyExtraWindows();
   } else {
     for (const panel of EXTRA_PANELS) {
-      if (extraPanelNeedsCreate(windowIsOpen(extraWinOf(panel)))) {
+      if (!windowIsOpen(extraWinOf(panel))) {
         setExtraWin(panel, createExtraPanelWindow(panel));
       }
     }
@@ -573,5 +627,3 @@ export function liveAppWindows(): BrowserWindow[] {
     (w): w is BrowserWindow => windowIsOpen(w),
   );
 }
-
-/** 仅给热键文案用，避免 overlayPolicy 的热键函数留在 main。 */

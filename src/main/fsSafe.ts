@@ -94,9 +94,6 @@ export function writeJsonAtomic(file: string, value: unknown, indent?: number | 
   writeFileAtomic(file, JSON.stringify(value, null, indent));
 }
 
-/** 首启一次性清洗标记：缺此文件会清空战绩/已完成竞技场。备份必须带上，否则恢复到新环境会被再洗一次。 */
-export const HISTORY_WIPED_FLAG = 'history-wiped-v1';
-
 /** 用户目录里可进备份包的文件名；缺文件跳过，不造空档 */
 export const BACKUP_USER_DATA_FILES = [
   'matches.json',
@@ -108,8 +105,8 @@ export const BACKUP_USER_DATA_FILES = [
   'meta-stats.json',
   'archetypes.json',
   'http-overlay.token',
-  HISTORY_WIPED_FLAG,
 ] as const;
+// 注：旧版备份包里可能还有 history-wiped-v1（已删除的首启清洗标记）；不在白名单内即被忽略，无需特判。
 
 /** ISO 时间戳改成目录名安全片段 */
 export function backupDirStamp(iso: string): string {
@@ -188,33 +185,9 @@ export function backupIpcFailed(): { ok: false; copied: string[]; error: 'write'
   return { ok: false, copied: [], error: 'write' };
 }
 
-/** 恢复标记正文：时间戳 + restored，与 main.ts 首启写入格式对齐，供排查来源。 */
-export function historyWipedMarkerBody(nowMs: number): string {
-  return `${nowMs}\nrestored\n`;
-}
-
 /**
- * 恢复成功后：目标 userData 若缺 history-wiped-v1，主动写入。
- * 恢复的数据是用户明确要保留的，一次性清洗不得吃掉它；
- * 即使备份来自没有标记的旧版本，用户意图也优先于历史清洗。
- */
-export function ensureHistoryWipedAfterRestore(
-  userData: string,
-  io: {
-    exists: (p: string) => boolean;
-    write: (p: string, data: string) => void;
-  },
-  nowMs = Date.now(),
-): boolean {
-  const flag = userDataFile(userData, HISTORY_WIPED_FLAG);
-  if (io.exists(flag)) return false;
-  io.write(flag, historyWipedMarkerBody(nowMs));
-  return true;
-}
-
-/**
- * 从备份目录恢复到空/目标 userData：先拷白名单文件，再确保清洗标记在案。
- * IO 可注入，测试不启 Electron。
+ * 从备份目录恢复到空/目标 userData：只拷白名单文件（旧版备份包里多出的文件，如已废弃的
+ * history-wiped-v1 标记，一律不搬）。IO 可注入，测试不启 Electron。
  */
 export function restoreUserDataFiles(
   names: readonly string[],
@@ -223,13 +196,9 @@ export function restoreUserDataFiles(
   io: {
     exists: (p: string) => boolean;
     copy: (src: string, dest: string) => void;
-    write: (p: string, data: string) => void;
   },
-  nowMs = Date.now(),
 ): string[] {
-  const copied = backupCopyUserDataFiles(names, backupDir, userData, io);
-  ensureHistoryWipedAfterRestore(userData, io, nowMs);
-  return copied;
+  return backupCopyUserDataFiles(names, backupDir, userData, io);
 }
 
 /** 用户目录下的单层文件/目录名；拒绝 ../ 与子路径 */

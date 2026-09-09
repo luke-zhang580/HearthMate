@@ -107,12 +107,34 @@ export function overlayDisplaySyncAllowed(
   return platform === 'win32' && !inFlight && !isQuitting;
 }
 
-export function overlayHsCenterCallbackOk(error: unknown, isQuitting: boolean): boolean {
-  return !error && !isQuitting;
+/**
+ * 跟屏探测（PowerShell + Add-Type）的节流 TTL（M-03）：只在炉石进程状态变化 / display 事件时
+ * 强制跟屏，其余时刻至少隔这么久才允许再探一次，且悬浮层根本不显示时不探。
+ */
+export const HS_DISPLAY_SYNC_TTL_MS = 60_000;
+
+/**
+ * 本次是否该 spawn PowerShell 找炉石窗口：
+ * - 炉石没在跑 / 悬浮层不需要显示 → 不探（跟屏只服务可见的悬浮层）；
+ * - force（进程刚起 / 显示器变化）→ 探；否则距上次成功探测超过 TTL 才探。
+ */
+export function overlayDisplaySyncDue(opts: {
+  hsRunning: boolean;
+  overlayWanted: boolean;
+  force: boolean;
+  lastSyncAt: number;
+  now: number;
+  ttlMs?: number;
+}): boolean {
+  if (!opts.hsRunning || !opts.overlayWanted) return false;
+  if (opts.force) return true;
+  return (
+    opts.lastSyncAt <= 0 || opts.now - opts.lastSyncAt >= (opts.ttlMs ?? HS_DISPLAY_SYNC_TTL_MS)
+  );
 }
 
-export function overlayShouldFollowHsProcess(running: boolean): boolean {
-  return running;
+export function overlayHsCenterCallbackOk(error: unknown, isQuitting: boolean): boolean {
+  return !error && !isQuitting;
 }
 
 export function hsProcessErrorShouldAnnounce(alreadyErrored: boolean): boolean {

@@ -5,7 +5,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   BACKUP_USER_DATA_FILES,
-  HISTORY_WIPED_FLAG,
   backupDestDir,
   backupDirStamp,
   backupStagingDir,
@@ -16,8 +15,6 @@ import {
   backupIpcFailed,
   backupIpcOk,
   BACKUP_MANIFEST_NOTE,
-  ensureHistoryWipedAfterRestore,
-  historyWipedMarkerBody,
   relatedCardsJsonPaths,
   firestonePackJsonPaths,
   restoreUserDataFiles,
@@ -233,11 +230,12 @@ test('writeFileAtomic: rename 重试耗尽时抛错、保留旧目标且清理�
   }
 });
 
-test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WAL、token 与清洗标记', () => {
+test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WAL、token，不再含已删除的清洗标记', () => {
   assert.equal(backupDirStamp('2026-08-15T06:10:00.123Z'), '2026-08-15T06-10-00-123Z');
   assert.equal(BACKUP_USER_DATA_FILES.includes('matches.json.wal'), true);
   assert.equal(BACKUP_USER_DATA_FILES.includes('http-overlay.token'), true);
-  assert.equal(BACKUP_USER_DATA_FILES.includes(HISTORY_WIPED_FLAG), true);
+  // M-01 / Q1(a)：首启清洗与 history-wiped-v1 标记整体删除，备份包不再写它
+  assert.equal((BACKUP_USER_DATA_FILES as readonly string[]).includes('history-wiped-v1'), false);
   assert.equal((BACKUP_USER_DATA_FILES as readonly string[]).includes('package.json'), false);
 });
 
@@ -373,7 +371,7 @@ test('readJsonObjectSafe: JSON 损坏不触发 onReadError（走 .corrupt 备份
   assert.equal(fs.readdirSync(dir).filter((n) => n.startsWith('bad-obj.json.corrupt-')).length, 1);
 });
 
-test('备份→恢复到空目录：旧版备份无标记时恢复逻辑写入 history-wiped-v1', () => {
+test('备份→恢复到空目录：只搬白名单文件；旧版备份包里的 history-wiped-v1 被容忍且不搬', () => {
   const src = tmpDir();
   const bak = tmpDir();
   const dest = tmpDir();
@@ -383,41 +381,29 @@ test('备份→恢复到空目录：旧版备份无标记时恢复逻辑写入 h
     copy: (a, b) => fs.copyFileSync(a, b),
   });
   assert.deepEqual(copied, ['matches.json']);
-  assert.equal(fs.existsSync(path.join(bak, HISTORY_WIPED_FLAG)), false);
+  // 模拟旧版本产出的备份包：多一个已废弃的标记文件
+  fs.writeFileSync(path.join(bak, 'history-wiped-v1'), '1\nrestored\n');
 
-  const nowMs = 1_700_000_000_000;
-  const restored = restoreUserDataFiles(
-    BACKUP_USER_DATA_FILES,
-    bak,
-    dest,
-    {
-      exists: (p) => fs.existsSync(p),
-      copy: (a, b) => fs.copyFileSync(a, b),
-      write: (p, data) => fs.writeFileSync(p, data),
-    },
-    nowMs,
-  );
+  const restored = restoreUserDataFiles(BACKUP_USER_DATA_FILES, bak, dest, {
+    exists: (p) => fs.existsSync(p),
+    copy: (a, b) => fs.copyFileSync(a, b),
+  });
   assert.deepEqual(restored, ['matches.json']);
   assert.equal(fs.readFileSync(path.join(dest, 'matches.json'), 'utf8'), '[{"ts":1}]');
-  const flag = path.join(dest, HISTORY_WIPED_FLAG);
-  assert.equal(fs.readFileSync(flag, 'utf8'), historyWipedMarkerBody(nowMs));
-  assert.match(fs.readFileSync(flag, 'utf8'), /restored/);
+  assert.equal(fs.existsSync(path.join(dest, 'history-wiped-v1')), false);
+  assert.deepEqual(fs.readdirSync(dest), ['matches.json']);
 });
 
-test('ensureHistoryWipedAfterRestore：目标已有标记则不覆盖', () => {
-  const dest = tmpDir();
-  const flag = path.join(dest, HISTORY_WIPED_FLAG);
-  fs.writeFileSync(flag, 'already\n');
-  assert.equal(
-    ensureHistoryWipedAfterRestore(
-      dest,
-      {
-        exists: (p) => fs.existsSync(p),
-        write: (p, data) => fs.writeFileSync(p, data),
-      },
-      99,
-    ),
-    false,
+test('mainIpcHandlers：首启清洗标记已整体删除；手动清除走备份先行；deck-lib 变更错误原样回传（源码锁）', () => {
+  const repoRoot = path.join(__dirname, '..', '..', '..');
+  const src = fs.readFileSync(path.join(repoRoot, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
+  const boot = fs.readFileSync(
+    path.join(repoRoot, 'src', 'main', 'mainBoot', 'bootStores.ts'),
+    'utf8',
   );
-  assert.equal(fs.readFileSync(flag, 'utf8'), 'already\n');
+  assert.doesNotMatch(src, /history-wiped|HistoryWiped/);
+  assert.doesNotMatch(boot, /history-wiped|clearAll\(\)|clearCompletedRuns/);
+  assert.match(src, /handleIpc\('clear-matches'[\s\S]*?showMessageBox[\s\S]*?runClearMatches/);
+  assert.match(src, /handleIpc\('deck-lib-update'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
+  assert.match(src, /handleIpc\('deck-lib-delete'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
 });

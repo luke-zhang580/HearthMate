@@ -11,11 +11,7 @@ import {
   LOG_CONFIG_NO_LOCALAPPDATA,
 } from '../hs/logConfig';
 import type { AppContext } from '../mainContext';
-import {
-  rendererClipboardWriteAllowed,
-  runningPackagedBuild,
-  webContentsUrlOrEmpty,
-} from '../overlayPolicy';
+import { rendererClipboardWriteAllowed } from '../overlayPolicy';
 
 /**
  * 打包后去掉默认应用菜单（否则 View → Toggle Developer Tools / Ctrl+Shift+I
@@ -25,7 +21,7 @@ import {
  * 供复制卡组码使用。剪贴板读取、媒体、通知、定位等一律拒绝。
  */
 export function hardenRendererSession(packaged: boolean): void {
-  if (runningPackagedBuild(packaged)) Menu.setApplicationMenu(null);
+  if (packaged) Menu.setApplicationMenu(null);
 
   const allowPermission = (url: string, permission: string): boolean =>
     rendererClipboardWriteAllowed(url, permission);
@@ -33,7 +29,7 @@ export function hardenRendererSession(packaged: boolean): void {
     callback(allowPermission(wc.getURL(), permission));
   });
   session.defaultSession.setPermissionCheckHandler((wc, permission) =>
-    allowPermission(webContentsUrlOrEmpty(wc?.getURL()), permission),
+    allowPermission(wc?.getURL() ?? '', permission),
   );
 }
 

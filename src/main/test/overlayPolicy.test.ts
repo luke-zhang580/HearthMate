@@ -3,10 +3,7 @@ import assert from 'node:assert/strict';
 import {
   clipboardPollIntervalMs,
   clipboardHiddenToTray,
-  clipboardWatchEnabled,
   instancePresent,
-  trayShouldCreate,
-  trayIconNeedsEmptyFallback,
   trayDisabledShouldRevealMain,
   gameIsMyTurn,
   gameIsInProgress,
@@ -18,54 +15,32 @@ import {
   extraPanelTitleKey,
   extraPanelTitleFallback,
   extraPanelBoundsSettingKey,
-  extraPanelNeedsCreate,
-  extraWindowsShouldOpen,
-  extraWindowsShouldClose,
-  devToolsToggleShouldBind,
   mainWindowCloseShouldHide,
   oppDeckRowPctKind,
   overlayClickThroughIgnore,
-  overlayIgnoreUnchanged,
   overlayIgnoringForceRefreshSeed,
   overlayShouldShow,
   rendererClipboardWriteAllowed,
-  webContentsUrlOrEmpty,
   rendererWebPreferences,
   shouldFlashTurn,
   stateContentKey,
   overlayHotkeyAccel,
-  overlayHotkeyShouldRegister,
-  overlayHotkeyRegisterFailed,
-  lastSentStateMissing,
-  runningPackagedBuild,
   hasActiveTimer,
   timerShouldUnref,
-  broadcastAlreadyScheduled,
-  shutdownAlreadyDone,
   processIsQuitting,
-  overlayBoundsNeedFit,
-  mainWindowNeedsRestore,
-  stateContentKeyReady,
   whenEnabled,
   shouldStayAliveForTray,
-  extraWindowReady,
   OVERLAY_ALWAYS_ON_TOP_LEVEL,
   overlayIgnoreMouseOpts,
   windowOpenHandlerDeny,
-  mainWindowReadyShouldShow,
   serviceWorkStillWanted,
-  stateContentUnchanged,
-  skipUnchangedStatePush,
   updateCheckShouldSchedule,
   clipboardPollIntervalUnchanged,
   generationStillCurrent,
   windowIsOpen,
-  windowIsVisible,
   nativeDialogParent,
   windowContentsSendable,
   windowVisibilityAction,
-  windowVisibilityShouldShow,
-  windowVisibilityShouldHide,
   BROADCAST_DEBOUNCE_MS,
   hideOverlayWhenHsExited,
   overlaySceneFlags,
@@ -82,9 +57,6 @@ test('clipboardPollIntervalMs：托盘隐藏且炉石未运行才降频', () => 
   assert.equal(clipboardPollIntervalMs(true, false), 8000);
   assert.equal(clipboardPollIntervalMs(true, true), 2000);
   assert.equal(clipboardPollIntervalMs(false, false), 2000);
-  assert.equal(clipboardWatchEnabled(true), true);
-  assert.equal(clipboardWatchEnabled(false), false);
-  assert.equal(clipboardWatchEnabled(undefined), false);
   assert.equal(instancePresent({}), true);
   assert.equal(instancePresent(null), false);
 });
@@ -98,10 +70,6 @@ test('clipboardHiddenToTray / trayDisabledShouldRevealMain / gameIsMyTurn', () =
   assert.equal(trayDisabledShouldRevealMain(true, false, true), false);
   assert.equal(trayDisabledShouldRevealMain(true, true, false), false);
   assert.equal(trayDisabledShouldRevealMain(false, false, false), false);
-  assert.equal(trayShouldCreate(true), true);
-  assert.equal(trayShouldCreate(false), false);
-  assert.equal(trayIconNeedsEmptyFallback(true), true);
-  assert.equal(trayIconNeedsEmptyFallback(false), false);
   assert.equal(gameIsMyTurn({ inGame: true, myTurn: true }), true);
   assert.equal(gameIsMyTurn({ inGame: true, myTurn: false }), false);
   assert.equal(gameIsMyTurn({ inGame: false, myTurn: true }), false);
@@ -211,9 +179,6 @@ test('rendererClipboardWriteAllowed：仅 file:// 的净化剪贴板写入', () 
     false,
   );
   assert.equal(rendererClipboardWriteAllowed('', 'clipboard-sanitized-write'), false);
-  assert.equal(webContentsUrlOrEmpty('file:///x'), 'file:///x');
-  assert.equal(webContentsUrlOrEmpty(undefined), '');
-  assert.equal(webContentsUrlOrEmpty(null), '');
 });
 
 test('rendererWebPreferences：沙箱隔离且打包后关 DevTools', () => {
@@ -259,10 +224,6 @@ test('fullscreenOverlayShouldShow：独立面板藏全屏；主播模式例外',
     }),
     true,
   );
-  assert.equal(extraWindowsShouldOpen(true), true);
-  assert.equal(extraWindowsShouldOpen(false), false);
-  assert.equal(extraWindowsShouldClose(true), false);
-  assert.equal(extraWindowsShouldClose(false), true);
 });
 
 test('overlayClickThroughIgnore / F12 / 托盘关窗', () => {
@@ -270,15 +231,11 @@ test('overlayClickThroughIgnore / F12 / 托盘关窗', () => {
   assert.equal(overlayClickThroughIgnore(true, true), true);
   assert.equal(overlayClickThroughIgnore(false, false), false);
   assert.equal(overlayClickThroughIgnore(false, true), true);
-  assert.equal(overlayIgnoreUnchanged(true, true), true);
-  assert.equal(overlayIgnoreUnchanged(true, false), false);
   assert.equal(overlayIgnoringForceRefreshSeed(true), false);
   assert.equal(overlayIgnoringForceRefreshSeed(false), true);
   assert.equal(isDevToolsToggleKey({ key: 'F12', type: 'keyDown' }), true);
   assert.equal(isDevToolsToggleKey({ key: 'F12', type: 'keyUp' }), false);
   assert.equal(isDevToolsToggleKey({ key: 'F11', type: 'keyDown' }), false);
-  assert.equal(devToolsToggleShouldBind(false), true);
-  assert.equal(devToolsToggleShouldBind(true), false);
   assert.equal(mainWindowCloseShouldHide(false, true), true);
   assert.equal(mainWindowCloseShouldHide(true, true), false);
   assert.equal(mainWindowCloseShouldHide(false, false), false);
@@ -308,8 +265,6 @@ test('extraPanelSearch：只产出登记面板', () => {
   assert.equal(extraPanelBoundsSettingKey('opp'), 'extraWinOppBounds');
   assert.equal(extraPanelBoundsSettingKey('bg'), 'extraWinBgBounds');
   assert.equal(extraPanelBoundsSettingKey('arena'), 'extraWinArenaBounds');
-  assert.equal(extraPanelNeedsCreate(false), true);
-  assert.equal(extraPanelNeedsCreate(true), false);
 });
 
 test('stateContentKey：seq 不参与内容去重', () => {
@@ -335,36 +290,35 @@ test('stateContentKey：i18n 全字典不参与去重，lang 仍区分', () => {
   assert.ok(!stateContentKey({ seq: 1, i18n: { hello: '你好' } }).includes('hello'));
 });
 
+test('stateContentKey：versioned 字段以版本号参与比对（脏标记），内容不再序列化', () => {
+  const big = { seq: 1, lang: 'zh-CN', metaStats: { a: { wr: 50 } }, game: { turn: 1 } };
+  const same = stateContentKey(big, { metaStats: 'r7' });
+  // metaStats 内容变了但版本号没变：指纹相同（写入方负责抬版本号）
+  const mutated = { ...big, metaStats: { a: { wr: 60 } } };
+  assert.equal(stateContentKey(mutated, { metaStats: 'r7' }), same);
+  // 版本号变了：指纹必变
+  assert.notEqual(stateContentKey(big, { metaStats: 'r8' }), same);
+  // 其它字段变化仍参与比对
+  assert.notEqual(stateContentKey({ ...big, game: { turn: 2 } }, { metaStats: 'r7' }), same);
+  // 指纹里不含 metaStats 内容本身
+  assert.doesNotMatch(same, /"wr":50/);
+  assert.match(same, /"metaStats":"#vr7"/);
+  // 未登记的 versioned 字段名不会凭空加进指纹
+  assert.equal(stateContentKey(big, { nope: 1 }), stateContentKey(big));
+});
+
 test('overlayHotkeyAccel / whenEnabled：空白热键忽略；关则不下发', () => {
   assert.equal(overlayHotkeyAccel(' Alt+H '), 'Alt+H');
   assert.equal(overlayHotkeyAccel('  '), '');
   assert.equal(overlayHotkeyAccel(undefined), '');
-  assert.equal(overlayHotkeyShouldRegister('Alt+H'), true);
-  assert.equal(overlayHotkeyShouldRegister(''), false);
-  assert.equal(lastSentStateMissing(null), true);
-  assert.equal(lastSentStateMissing({ seq: 1 }), false);
-  assert.equal(overlayHotkeyRegisterFailed(false), true);
-  assert.equal(overlayHotkeyRegisterFailed(true), false);
-  assert.equal(runningPackagedBuild(true), true);
-  assert.equal(runningPackagedBuild(false), false);
-  assert.equal(broadcastAlreadyScheduled(1), true);
-  assert.equal(broadcastAlreadyScheduled(null), false);
   assert.equal(hasActiveTimer(1), true);
   assert.equal(hasActiveTimer(null), false);
   const withUnref = { unref: () => {} };
   assert.equal(timerShouldUnref(withUnref), true);
   assert.equal(timerShouldUnref({}), false);
   assert.equal(timerShouldUnref(null), false);
-  assert.equal(shutdownAlreadyDone(true), true);
-  assert.equal(shutdownAlreadyDone(false), false);
   assert.equal(processIsQuitting(true), true);
   assert.equal(processIsQuitting(false), false);
-  assert.equal(overlayBoundsNeedFit(false), true);
-  assert.equal(overlayBoundsNeedFit(true), false);
-  assert.equal(mainWindowNeedsRestore(true), true);
-  assert.equal(mainWindowNeedsRestore(false), false);
-  assert.equal(stateContentKeyReady('{}'), true);
-  assert.equal(stateContentKeyReady(undefined), false);
   assert.equal(whenEnabled(true, false), false);
   assert.equal(whenEnabled(false, true), undefined);
   assert.deepEqual(whenEnabled(true, { attached: false }), { attached: false });
@@ -375,22 +329,14 @@ test('shouldStayAliveForTray / extraWindowReady', () => {
   assert.equal(shouldStayAliveForTray(true, false), true);
   assert.equal(shouldStayAliveForTray(true, true), false);
   assert.equal(shouldStayAliveForTray(false, false), false);
-  assert.equal(extraWindowReady(true, false), true);
-  assert.equal(extraWindowReady(true, true), false);
-  assert.equal(extraWindowReady(false, false), false);
   assert.equal(OVERLAY_ALWAYS_ON_TOP_LEVEL, 'screen-saver');
   assert.deepEqual(overlayIgnoreMouseOpts(), { forward: true });
   assert.deepEqual(windowOpenHandlerDeny(), { action: 'deny' });
-  assert.equal(mainWindowReadyShouldShow(false), true);
-  assert.equal(mainWindowReadyShouldShow(true), false);
   const live = { isDestroyed: () => false };
   const dead = { isDestroyed: () => true };
   assert.equal(windowIsOpen(live), true);
   assert.equal(windowIsOpen(dead), false);
   assert.equal(windowIsOpen(null), false);
-  assert.equal(windowIsVisible(true), true);
-  assert.equal(windowIsVisible(false), false);
-  assert.equal(windowIsVisible(undefined), false);
   assert.equal(nativeDialogParent(live), live);
   assert.equal(nativeDialogParent(dead), undefined);
   assert.equal(nativeDialogParent(null), undefined);
@@ -408,12 +354,6 @@ test('windowContentsSendable / windowVisibilityAction / BROADCAST_DEBOUNCE_MS', 
   assert.equal(windowVisibilityAction(false, true), 'hide');
   assert.equal(windowVisibilityAction(true, true), 'none');
   assert.equal(windowVisibilityAction(false, false), 'none');
-  assert.equal(windowVisibilityShouldShow('show'), true);
-  assert.equal(windowVisibilityShouldShow('hide'), false);
-  assert.equal(windowVisibilityShouldShow('none'), false);
-  assert.equal(windowVisibilityShouldHide('hide'), true);
-  assert.equal(windowVisibilityShouldHide('show'), false);
-  assert.equal(windowVisibilityShouldHide('none'), false);
   assert.equal(BROADCAST_DEBOUNCE_MS, 80);
 });
 
@@ -446,12 +386,6 @@ test('广播去重与后台任务闸门', () => {
   assert.equal(serviceWorkStillWanted(false, true), true);
   assert.equal(serviceWorkStillWanted(true, true), false);
   assert.equal(serviceWorkStillWanted(false, false), false);
-  assert.equal(stateContentUnchanged('{"a":1}', '{"a":1}'), true);
-  assert.equal(stateContentUnchanged(undefined, '{"a":1}'), false);
-  assert.equal(stateContentUnchanged('{"a":2}', '{"a":1}'), false);
-  assert.equal(skipUnchangedStatePush(true, true), true);
-  assert.equal(skipUnchangedStatePush(true, false), false);
-  assert.equal(skipUnchangedStatePush(false, true), false);
   assert.equal(updateCheckShouldSchedule(true, false), true);
   assert.equal(updateCheckShouldSchedule(true, true), false);
   assert.equal(updateCheckShouldSchedule(false, false), false);

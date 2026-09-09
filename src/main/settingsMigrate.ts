@@ -34,6 +34,8 @@ export function migrateV1toV2(raw: Record<string, unknown>): Record<string, unkn
 export function readSettingsVersion(raw: Record<string, unknown>): number {
   const v = raw.settingsVersion;
   if (typeof v === 'number' && Number.isInteger(v) && v >= 1) return v;
+  // 全新安装（文件不存在 → 空对象）没有历史可迁：直接当前版本，不跑 v1→v2 翻转（M-25）。
+  if (Object.keys(raw).length === 0) return CURRENT_SETTINGS_VERSION;
   // 键缺失 = 历史 v1 文件；键存在但格式非法（字符串/小数/负数=手改或损坏）
   // 按当前版本处理：不跑带副作用的迁移（如 v1→v2 强制翻转开关），宁可少迁不误迁。
   if (v === undefined) return LEGACY_SETTINGS_VERSION;
@@ -57,6 +59,11 @@ export interface SettingsMigrateResult {
   /** 磁盘版本高于当前：不跑迁移、不降版本、保留未知键 */
   future: boolean;
   leftover: Record<string, unknown>;
+  /**
+   * 迁移表缺步（v(n)→v(n+1) 没登记）：停在能到达的最高版本，不抛（M-25）。
+   * 调用方不回写、版本号保持原样，下次启动（修好迁移表后）再补跑。
+   */
+  error?: string;
 }
 
 export function migrateStoredSettings(raw: Record<string, unknown>): SettingsMigrateResult {
@@ -75,7 +82,11 @@ export function migrateStoredSettings(raw: Record<string, unknown>): SettingsMig
   while (current < CURRENT_SETTINGS_VERSION) {
     const step = SETTINGS_MIGRATIONS[current];
     if (!step) {
-      throw new Error(`settings migration missing: v${current} → v${current + 1}`);
+      // 缺步不是用户数据的错：不能让构造点（onAppReady）因此炸掉成僵尸进程（M-02）。
+      const error = `settings migration missing: v${current} → v${current + 1}`;
+      console.warn('[settings]', error);
+      data.settingsVersion = current;
+      return { data, version: current, migrated: false, future: false, leftover: {}, error };
     }
     data = step(data);
     current += 1;

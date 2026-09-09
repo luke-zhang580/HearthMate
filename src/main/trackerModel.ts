@@ -1,4 +1,5 @@
 import { isBattlegroundsType } from './hs/powerLog';
+import { compareKey } from './collate';
 import type { AppSettings, BgBoardCardVM, GameVM, MatchRecord } from './types';
 
 export { isBattlegroundsType };
@@ -151,7 +152,7 @@ export function emptyGame(inGame: boolean): GameVM {
 export function schoolsToList(m: Map<string, number>): { school: string; count: number }[] {
   return [...m.entries()]
     .map(([school, count]) => ({ school, count }))
-    .sort((a, b) => a.school.localeCompare(b.school));
+    .sort((a, b) => compareKey(a.school, b.school));
 }
 
 export const MAX_PENDING = 4000;

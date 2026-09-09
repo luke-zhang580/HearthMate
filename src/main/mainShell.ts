@@ -17,18 +17,11 @@ import { mainWin } from './mainWindows';
 import {
   clipboardPollIntervalMs,
   clipboardHiddenToTray,
-  clipboardWatchEnabled,
   instancePresent,
-  trayShouldCreate,
-  trayIconNeedsEmptyFallback,
   trayDisabledShouldRevealMain,
   overlayHotkeyAccel,
-  overlayHotkeyShouldRegister,
-  overlayHotkeyRegisterFailed,
   hasActiveTimer,
-  mainWindowNeedsRestore,
   windowIsOpen,
-  windowIsVisible,
   settingEnabled,
   clipboardPollIntervalUnchanged,
   updateCheckShouldSchedule,
@@ -60,7 +53,7 @@ export function registerOverlayHotkey(): void {
     /* ignore */
   }
   const accel = overlayHotkeyAccel(host.ctx.settings.all.hotkeyToggleOverlay);
-  if (!overlayHotkeyShouldRegister(accel)) {
+  if (!accel) {
     setHotkeyRegisterError(undefined);
     return;
   }
@@ -74,7 +67,7 @@ export function registerOverlayHotkey(): void {
         console.warn('[hotkey] toggle overlay', err);
       }
     });
-    if (overlayHotkeyRegisterFailed(ok)) {
+    if (!ok) {
       console.warn('[hotkey] register failed:', accel);
       setHotkeyRegisterError(accel);
     } else {
@@ -95,7 +88,7 @@ function setHotkeyRegisterError(accel: string | undefined): void {
 
 export function showMainWindow(): void {
   if (!windowIsOpen(mainWin)) return;
-  if (mainWindowNeedsRestore(mainWin.isMinimized())) mainWin.restore();
+  if (mainWin.isMinimized()) mainWin.restore();
   mainWin.show();
   mainWin.focus();
 }
@@ -103,9 +96,7 @@ export function showMainWindow(): void {
 export function createTray(): void {
   if (instancePresent(host.ctx.tray)) return;
   const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
-  host.ctx.tray = new Tray(
-    trayIconNeedsEmptyFallback(icon.isEmpty()) ? nativeImage.createEmpty() : icon,
-  );
+  host.ctx.tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
   host.ctx.tray.setToolTip('HearthMate');
   host.ctx.tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -132,17 +123,11 @@ export function destroyTray(): void {
 }
 
 export function syncTray(): void {
-  if (trayShouldCreate(host.ctx.settings.all.minimizeToTray)) {
+  if (host.ctx.settings.all.minimizeToTray) {
     createTray();
   } else {
     destroyTray();
-    if (
-      trayDisabledShouldRevealMain(
-        windowIsOpen(mainWin),
-        windowIsVisible(mainWin?.isVisible()),
-        host.smoke,
-      )
-    ) {
+    if (trayDisabledShouldRevealMain(windowIsOpen(mainWin), !!mainWin?.isVisible(), host.smoke)) {
       mainWin?.show();
     }
   }
@@ -193,13 +178,13 @@ export function clipboardPollMs(): number {
   const hiddenToTray = clipboardHiddenToTray(
     settingEnabled(host.ctx.settings?.all.minimizeToTray),
     windowIsOpen(mainWin),
-    windowIsVisible(mainWin?.isVisible()),
+    !!mainWin?.isVisible(),
   );
   return clipboardPollIntervalMs(hiddenToTray, host.ctx.hsProcessRunning);
 }
 
 export function syncClipboardWatch(): void {
-  if (!clipboardWatchEnabled(host.ctx.settings?.all.clipboardWatch)) {
+  if (!host.ctx.settings?.all.clipboardWatch) {
     if (hasActiveTimer(host.ctx.clipboardTimer)) {
       clearInterval(host.ctx.clipboardTimer);
       host.ctx.clipboardTimer = null;
