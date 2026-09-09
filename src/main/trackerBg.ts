@@ -21,7 +21,7 @@ import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
 import type { PowerEvent } from './hs/powerLog';
 import { racesToValidTribes } from '../shared/bgTribes.js';
-import { snapshotBgHp } from './arenaSeason';
+import { snapshotBgHp } from './bgHpCurve';
 import type { BgSession, ConstructedSession } from './gameSession';
 import type { AppSettings, BgBoardCardVM, BgHeroVM, BgPoolVM, BgVM } from './types';
 import {

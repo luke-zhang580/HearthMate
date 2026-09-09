@@ -56,7 +56,13 @@ export function parseIrcLine(line: string): IrcParseResult {
 }
 
 const COOLDOWN_MS = 10_000;
-const RECONNECT_MS = 30_000;
+/** 重连退避：10 s 起指数增长到 5 min（与 obs.ts 同策略），成功入房后复位 */
+export const TWITCH_RECONNECT_MIN_MS = 10_000;
+export const TWITCH_RECONNECT_MAX_MS = 5 * 60_000;
+/** 客户端主动 PING 周期：Twitch 服务端约 5 min 一次 PING，本端 3 min 一次保活 */
+export const TWITCH_PING_INTERVAL_MS = 3 * 60_000;
+/** 空闲超时：超过此时长没有收到任何字节即视为静默断链，destroy 并走重连 */
+export const TWITCH_IDLE_TIMEOUT_MS = 6 * 60_000;
 /** TLS 建连超时：半连接时 destroy 并走重连 */
 export const TWITCH_TLS_TIMEOUT_MS = 10_000;
 /** IRC 登录超时：等 001 + 目标频道 JOIN，超时 destroy 并走重连 */
@@ -144,6 +150,25 @@ export function twitchBotConnected(connected: boolean | undefined): boolean {
   return !!connected;
 }
 
+/** 指数退避下一档（含 ±15% 抖动）；纯函数便于单测 */
+export function twitchNextReconnectDelay(
+  currentMs: number,
+  random = Math.random(),
+  minMs = TWITCH_RECONNECT_MIN_MS,
+  maxMs = TWITCH_RECONNECT_MAX_MS,
+): { delayMs: number; nextMs: number } {
+  const base = Math.max(minMs, Math.min(maxMs, currentMs));
+  const delayMs = Math.round(base * (0.85 + random * 0.3));
+  return { delayMs, nextMs: Math.min(maxMs, base * 2) };
+}
+
+/** 机器人回复文案：走 locales（A-29）；缺 i18n 时用英文兜底 */
+export type TwitchReplyText = (key: string, fallback: string) => string;
+
+export function twitchReplyFormat(text: string, vars: Record<string, string | number>): string {
+  return text.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+}
+
 export class TwitchBot {
   private socket: tls.TLSSocket | null = null;
   private buf = '';
@@ -154,9 +179,15 @@ export class TwitchBot {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private tlsTimer: ReturnType<typeof setTimeout> | null = null;
   private loginTimer: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 当前退避档位；成功入房复位到最小值 */
+  private reconnectDelayMs = TWITCH_RECONNECT_MIN_MS;
   /** 测试可缩短 / 替换；生产走真实 tls.connect */
   private tlsTimeoutMs = TWITCH_TLS_TIMEOUT_MS;
   private loginTimeoutMs = TWITCH_LOGIN_TIMEOUT_MS;
+  private pingIntervalMs = TWITCH_PING_INTERVAL_MS;
+  private idleTimeoutMs = TWITCH_IDLE_TIMEOUT_MS;
   private tlsConnectFn = tls.connect.bind(tls) as (
     options: tls.ConnectionOptions,
     secureConnectListener?: () => void,
@@ -166,15 +197,26 @@ export class TwitchBot {
   private authenticated = false;
   /** 收到登录失败 NOTICE 后置位：凭据不换则重连无意义 */
   private authFailed = false;
+  /** 登录失败的服务端原文（A-17：透出到状态页，而非只 console.warn）；凭据变更 / 登录成功后清空 */
+  private authFailMessage: string | undefined;
   private onStatus?: () => void;
+  private text: TwitchReplyText;
 
   constructor(
     private getDeck: () => { name: string; code?: string } | null,
     private getRecord: () => { w: number; l: number },
-  ) {}
+    opts?: { text?: TwitchReplyText },
+  ) {
+    this.text = opts?.text ?? ((_key, fallback) => fallback);
+  }
 
   get connected(): boolean {
     return this._connected;
+  }
+
+  /** 最近一次登录失败原因；未失败 / 已恢复时 undefined */
+  get authError(): string | undefined {
+    return this.authFailMessage;
   }
 
   /** 状态变化回调（连接/断开时触发 broadcast） */
@@ -218,6 +260,8 @@ export class TwitchBot {
     this.nick = nk;
     this.wantRun = true;
     this.authFailed = false;
+    this.authFailMessage = undefined;
+    this.reconnectDelayMs = TWITCH_RECONNECT_MIN_MS;
     this.connect();
   }
 
@@ -228,6 +272,41 @@ export class TwitchBot {
     this.buf = '';
     this.authenticated = false;
     this.setConnected(false);
+  }
+
+  private clearKeepalive(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  /** 每收到一个字节就重置；到期即认定静默断链（A-16） */
+  private armIdleTimer(sock: tls.TLSSocket): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.socket !== sock) return;
+      console.warn('[twitch] idle timeout, assuming dead connection');
+      this.teardownSocket();
+      this.authenticated = false;
+      this.setConnected(false);
+      this.scheduleReconnect();
+    }, this.idleTimeoutMs);
+    this.idleTimer.unref?.();
+  }
+
+  private startPing(sock: tls.TLSSocket): void {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(() => {
+      if (this.socket !== sock) return;
+      this.sendRaw(`PING :hearthmate-${Date.now()}`);
+    }, this.pingIntervalMs);
+    this.pingTimer.unref?.();
   }
 
   private clearReconnect(): void {
@@ -251,6 +330,7 @@ export class TwitchBot {
   /** 移除监听并销毁，避免旧 socket 的 close 误清新连接 */
   private teardownSocket(): void {
     this.clearHandshakeTimers();
+    this.clearKeepalive();
     const sock = this.socket;
     this.socket = null;
     if (!sock) return;
@@ -263,7 +343,11 @@ export class TwitchBot {
   }
 
   private setConnected(v: boolean): void {
-    if (v) this.clearHandshakeTimers();
+    if (v) {
+      this.clearHandshakeTimers();
+      this.reconnectDelayMs = TWITCH_RECONNECT_MIN_MS;
+      if (this.socket) this.startPing(this.socket);
+    }
     if (this._connected === v) return;
     this._connected = v;
     try {
@@ -322,9 +406,11 @@ export class TwitchBot {
       this.socket = sock;
       this.buf = '';
       this.armTlsTimer(sock);
+      this.armIdleTimer(sock);
       sock.setEncoding('utf8');
       sock.on('data', (chunk: string) => {
         if (this.socket !== sock) return;
+        this.armIdleTimer(sock);
         this.onData(chunk);
       });
       sock.on('error', (err) => {
@@ -351,8 +437,9 @@ export class TwitchBot {
     // 登录失败重连只会再次失败（还可能触发 Twitch 限流），等设置变更由 sync 重启
     if (this.authFailed) return;
     if (this.reconnectTimer) return;
-    // 固定上限 30s，加抖动避免重连风暴对齐
-    const delay = Math.round(RECONNECT_MS * (0.85 + Math.random() * 0.3));
+    // 指数退避 + 抖动（A-17）：10 s 起翻倍到 5 min；成功入房后 setConnected 复位
+    const { delayMs: delay, nextMs } = twitchNextReconnectDelay(this.reconnectDelayMs);
+    this.reconnectDelayMs = nextMs;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (this.wantRun) this.connect();
@@ -381,6 +468,7 @@ export class TwitchBot {
     if (parsed.type === 'welcome') {
       // 001 只表示鉴权成功；必须等目标频道 JOIN 回显才宣告可用。
       this.authFailed = false;
+      this.authFailMessage = undefined;
       this.authenticated = true;
       return;
     }
@@ -397,9 +485,16 @@ export class TwitchBot {
     if (parsed.type === 'authfail') {
       console.warn('[twitch] login failed:', parsed.message);
       this.authFailed = true;
+      this.authFailMessage = parsed.message.slice(0, 200);
       this.authenticated = false;
       this.clearHandshakeTimers();
       this.setConnected(false);
+      // 状态未变（本就未连接）也要广播一次，让 authError 透出到状态页
+      try {
+        this.onStatus?.();
+      } catch (err) {
+        console.warn('[twitch] status callback error', err);
+      }
       return;
     }
     if (parsed.type !== 'command' || !this._connected) return;
@@ -412,7 +507,7 @@ export class TwitchBot {
     if (parsed.cmd === 'deck') {
       const deck = this.getDeck();
       if (!deck) {
-        this.privmsg('暂无卡组 / No deck');
+        this.privmsg(this.text('twitch.reply.noDeck', 'No deck right now'));
       } else {
         const code = deck.code?.trim() || '';
         this.privmsg(code ? `${deck.name} | ${code}` : deck.name);
@@ -421,7 +516,12 @@ export class TwitchBot {
     }
 
     const rec = this.getRecord();
-    this.privmsg(`今日战绩 Today: ${rec.w}W-${rec.l}L`);
+    this.privmsg(
+      twitchReplyFormat(this.text('twitch.reply.record', 'Today: {w}W-{l}L'), {
+        w: rec.w,
+        l: rec.l,
+      }),
+    );
   }
 
   private privmsg(text: string): void {

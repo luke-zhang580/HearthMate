@@ -60,6 +60,17 @@ export interface MemReaderState {
    * 只加信息不改行为（fail-safe）；任一关键字段恢复后自动清除。
    */
   offsetsSuspect?: boolean;
+  /** A-01 影响度量（低频快照）；由 withArenaDeckFrameStats 在 buildState 挂上 */
+  arenaDeckFrameStats?: ArenaDeckFrameStats;
+}
+
+/** 把影响度量快照挂到侧车状态上；无数据时原样返回同一引用 */
+export function withArenaDeckFrameStats(
+  st: MemReaderState,
+  stats: ArenaDeckFrameStats | undefined,
+): MemReaderState {
+  if (!stats || !Object.keys(stats).length) return st;
+  return { ...st, arenaDeckFrameStats: stats };
 }
 
 export function memoryReaderStateOrDetached(
@@ -227,17 +238,20 @@ export function pickArenaMemoryDeck(opts: {
 }): { cardId: string; count: number }[] | undefined {
   const decks = opts.decks;
   if (!decks) return undefined;
+  // A-06：run.mode 是最高优先级（手选 / 对局 gameType 已定），侧车旗标只在模式未知时参与判断；
+  // 否则陈旧的 undergroundActive=true 会把地下牌集写成普通 run 的权威牌集。
   const knownNormal = opts.mode === 'normal';
-  const knownUnderground = opts.mode === 'underground' || opts.undergroundActive === true;
+  const knownUnderground =
+    opts.mode === 'underground' || (!opts.mode && opts.undergroundActive === true);
 
+  if (knownNormal) {
+    return decks.draft;
+  }
   if (knownUnderground) {
     if (opts.redrafting && decks.undergroundRedraft) return decks.undergroundRedraft;
     if (decks.undergroundDraft) return decks.undergroundDraft;
     if (decks.undergroundRedraft) return decks.undergroundRedraft;
     return undefined;
-  }
-  if (knownNormal) {
-    return decks.draft;
   }
 
   if (opts.redrafting && decks.undergroundRedraft) return decks.undergroundRedraft;
@@ -256,6 +270,136 @@ export function arenaDeckFingerprint(
 ): string {
   if (!slots?.length) return '';
   return slots.map((s) => `${s.cardId}x${s.count}`).join('|');
+}
+
+/* ---------- A-01：侧车权威牌集写入门禁 + 影响度量 ---------- */
+
+export type ArenaDeckFrameStat = { frames: number; firstTs: number; lastTs: number };
+/** 键：`<run|noRun>/<none|empty|nonEmpty>/scene<n|?>`（有无进行中轮次 × 快照 × 侧车场景） */
+export type ArenaDeckFrameStats = Record<string, ArenaDeckFrameStat>;
+
+export function arenaDeckFrameStatKey(opts: {
+  hasRun: boolean;
+  slots: 'none' | 'empty' | 'nonEmpty';
+  scene: number | undefined;
+}): string {
+  return `${opts.hasRun ? 'run' : 'noRun'}/${opts.slots}/scene${opts.scene ?? '?'}`;
+}
+
+export function noteArenaDeckFrame(
+  stats: ArenaDeckFrameStats,
+  key: string,
+  now: number,
+): ArenaDeckFrameStat {
+  const cur = stats[key];
+  if (cur) {
+    cur.frames++;
+    cur.lastTs = now;
+    return cur;
+  }
+  const next: ArenaDeckFrameStat = { frames: 1, firstTs: now, lastTs: now };
+  stats[key] = next;
+  return next;
+}
+
+/** 汇总日志 / 状态页一行："run/nonEmpty/scene10×120 · noRun/empty/scene3×30" */
+export function formatArenaDeckFrameStats(stats: ArenaDeckFrameStats | undefined): string {
+  if (!stats) return '';
+  return Object.entries(stats)
+    .sort((a, b) => b[1].frames - a[1].frames)
+    .map(([k, v]) => `${k}×${v.frames}`)
+    .join(' · ');
+}
+
+/** 汇总日志节流：每 60 s 或键集合变化时打一条 */
+export const ARENA_DECK_FRAME_LOG_MS = 60_000;
+
+export function arenaDeckFrameStatsShouldLog(opts: {
+  now: number;
+  lastLogAt: number;
+  keyCount: number;
+  lastKeyCount: number;
+}): boolean {
+  return (
+    opts.keyCount !== opts.lastKeyCount || opts.now - opts.lastLogAt >= ARENA_DECK_FRAME_LOG_MS
+  );
+}
+
+/** applyMemoryArenaDeck 所需的 ArenaStore 子集（结构类型，便于测试与解耦）。 */
+export interface ArenaMemoryDeckStore {
+  current():
+    | {
+        id: string;
+        deck?: readonly { cardId: string; count: number }[];
+        redrafting?: boolean;
+        mode?: 'normal' | 'underground';
+      }
+    | undefined;
+  applyAuthoritativeSlots(
+    slots: readonly { cardId: string; count: number }[],
+    opts?: { clearRedrafting?: boolean },
+  ): boolean;
+  setCurrentMode(mode: 'normal' | 'underground', matchTs?: number): boolean;
+}
+
+/** 进程内状态：上次写入指纹按 run 复位；stats 为影响度量。 */
+export type ArenaMemoryDeckApplyState = {
+  lastFp: string;
+  lastRunId: string;
+  stats: ArenaDeckFrameStats;
+};
+
+export function createArenaMemoryDeckApplyState(): ArenaMemoryDeckApplyState {
+  return { lastFp: '', lastRunId: '', stats: {} };
+}
+
+/**
+ * 侧车快照 → 当前 run 权威牌集（纯函数化的写入门禁，A-01 / A-04）：
+ * - 无进行中轮次：只计数，直接返回，绝不建轮；
+ * - 空 / 缺失 slots：只计数，不写（空快照的权威来源仍是 Arena.log OnChoicesAndContents）；
+ * - 侧车 m_undergroundActive 只补写 run.mode 未知的进行中轮次，不覆盖手选 / 对局 gameType；
+ * - 指纹按 run 复位：换轮后相同 slots 仍会写入。
+ */
+export function applyMemoryArenaDeck(opts: {
+  store: ArenaMemoryDeckStore;
+  mem: Pick<MemReaderState, 'arenaDecks' | 'arenaUndergroundActive' | 'scene'>;
+  state: ArenaMemoryDeckApplyState;
+  now: number;
+}): { deckChanged: boolean; modeChanged: boolean; key?: string } {
+  const { store, mem, state } = opts;
+  if (!mem.arenaDecks && typeof mem.arenaUndergroundActive !== 'boolean') {
+    return { deckChanged: false, modeChanged: false };
+  }
+  const run = store.current();
+  let modeChanged = false;
+  if (run && !run.mode && typeof mem.arenaUndergroundActive === 'boolean') {
+    modeChanged = store.setCurrentMode(mem.arenaUndergroundActive ? 'underground' : 'normal');
+  }
+  if (!mem.arenaDecks) return { deckChanged: false, modeChanged };
+  const slots = pickArenaMemoryDeck({
+    decks: mem.arenaDecks,
+    undergroundActive: mem.arenaUndergroundActive,
+    redrafting: run?.redrafting,
+    mode: run?.mode ?? '',
+  });
+  const key = arenaDeckFrameStatKey({
+    hasRun: !!run,
+    slots: !slots ? 'none' : slots.length ? 'nonEmpty' : 'empty',
+    scene: mem.scene,
+  });
+  noteArenaDeckFrame(state.stats, key, opts.now);
+  if (!run || !slots?.length) return { deckChanged: false, modeChanged, key };
+  if (state.lastRunId !== run.id) {
+    state.lastRunId = run.id;
+    state.lastFp = '';
+  }
+  const fp = arenaDeckFingerprint(slots);
+  if (fp === state.lastFp && arenaDeckFingerprint(run.deck) === fp) {
+    return { deckChanged: false, modeChanged, key };
+  }
+  const changed = store.applyAuthoritativeSlots(slots, { clearRedrafting: true });
+  if (changed) state.lastFp = fp;
+  return { deckChanged: changed, modeChanged, key };
 }
 
 function medalFromRaw(m?: RankMedalRaw): RankMedal | undefined {
@@ -468,23 +612,48 @@ function findBuildScript(): string | null {
   return null;
 }
 
+/** 开发态现场编译上限；超时杀掉 powershell 并按失败处理 */
+export const SIDECAR_BUILD_TIMEOUT_MS = 60_000;
+
 /**
- * 尝试编译侧车；失败返回 false（静默降级）。测试可不依赖 csc。
+ * 尝试编译侧车（异步，A-20：不再 spawnSync 冻结主进程）；失败 resolve false（静默降级）。
  * 只执行受信目录里的随包脚本，杜绝「cwd 放同名脚本诱导 Bypass 执行」的劫持。
  */
-export function tryBuildSidecar(): boolean {
+export function tryBuildSidecar(): Promise<boolean> {
   const script = findBuildScript();
-  if (!script) return false;
-  try {
-    const r = spawnSync(
-      powershellExePath(process.env.SystemRoot),
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', script],
-      { windowsHide: true, timeout: 60_000, encoding: 'utf8' },
-    );
-    return r.status === 0 && !!findExe();
-  } catch {
-    return false;
-  }
+  if (!script) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(ok && !!findExe());
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(
+        powershellExePath(process.env.SystemRoot),
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', script],
+        { windowsHide: true, stdio: 'ignore' },
+      );
+    } catch {
+      finish(false);
+      return;
+    }
+    timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+      finish(false);
+    }, SIDECAR_BUILD_TIMEOUT_MS);
+    timer.unref?.();
+    child.on('error', () => finish(false));
+    child.on('exit', (code) => finish(code === 0));
+  });
 }
 
 export type MemReaderListener = () => void;
@@ -531,7 +700,9 @@ export class MemoryReaderService {
   private restartDelayMs: number;
   private allowBuildSidecar: boolean;
   private findExecutable: () => string | null;
-  private buildSidecar: () => boolean;
+  /** 同步或异步均可；异步编译期间 stop/重启会使在途结果作废（startGeneration） */
+  private buildSidecar: () => boolean | Promise<boolean>;
+  private startGeneration = 0;
   /** 进程存活超过此时长后才把重启计数清零，避免「打一行就崩」绕过上限 */
   private stableMs: number;
   private childStartedAt = 0;
@@ -545,7 +716,7 @@ export class MemoryReaderService {
     /** 仅开发环境允许现场编译；打包版缺失 exe 必须立即降级。 */
     allowBuildSidecar?: boolean;
     findExecutable?: () => string | null;
-    buildSidecar?: () => boolean;
+    buildSidecar?: () => boolean | Promise<boolean>;
   }) {
     this.spawnCommand = opts?.spawnCommand ?? null;
     this.spawnArgs = opts?.spawnArgs ?? [];
@@ -581,6 +752,8 @@ export class MemoryReaderService {
 
   stop(): void {
     this.intentionalStop = true;
+    // 在途的异步编译结果作废
+    this.startGeneration++;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -653,42 +826,54 @@ export class MemoryReaderService {
     }
   }
 
-  private resolveSpawn(): { cmd: string; args: string[] } | null {
-    if (this.spawnCommand) return { cmd: this.spawnCommand, args: this.spawnArgs };
-    let exe = this.findExecutable();
-    const needsBuild = !exe || (this.allowBuildSidecar && sidecarArtifactStale());
-    if (needsBuild) {
-      if (!this.allowBuildSidecar) {
-        this.state = { attached: false, error: 'sidecar missing' };
-        this.emit();
-        return null;
-      }
-      if (!this.buildSidecar()) {
-        // 源码变更后重编失败：若仍有旧产物则继续用（降级），完全缺失才报错
-        if (!exe) {
-          this.state = { attached: false, error: 'sidecar build failed' };
-          this.emit();
-          return null;
-        }
-      } else {
-        exe = this.findExecutable() ?? exe;
-      }
-    }
-    if (!exe) {
-      this.state = { attached: false, error: 'sidecar missing' };
-      this.emit();
-      return null;
-    }
-    return { cmd: exe, args: [] };
-  }
-
+  /**
+   * 决定可执行文件并启动。缺产物 / 源码变更时的现场编译是异步的（A-20）；
+   * 无需编译的路径保持同步，状态（sidecar missing 等）立即可见。
+   */
   private start(): void {
     if (!this.enabled) return;
     this.intentionalStop = false;
     this.killChild();
-    const spec = this.resolveSpawn();
-    if (!spec) return;
+    if (this.spawnCommand) {
+      this.spawnChild({ cmd: this.spawnCommand, args: this.spawnArgs });
+      return;
+    }
+    const exe = this.findExecutable();
+    const needsBuild = !exe || (this.allowBuildSidecar && sidecarArtifactStale());
+    if (!needsBuild) {
+      this.spawnChild({ cmd: exe!, args: [] });
+      return;
+    }
+    if (!this.allowBuildSidecar) {
+      this.state = { attached: false, error: 'sidecar missing' };
+      this.emit();
+      return;
+    }
+    const generation = ++this.startGeneration;
+    let built: boolean | Promise<boolean>;
+    try {
+      built = this.buildSidecar();
+    } catch {
+      built = false;
+    }
+    void Promise.resolve(built)
+      .catch(() => false)
+      .then((ok) => {
+        if (generation !== this.startGeneration || !this.enabled || this.intentionalStop) return;
+        // 源码变更后重编失败：若仍有旧产物则继续用（降级），完全缺失才报错
+        const target = ok ? (this.findExecutable() ?? exe) : exe;
+        if (!target) {
+          this.state = { attached: false, error: ok ? 'sidecar missing' : 'sidecar build failed' };
+          this.emit();
+          return;
+        }
+        this.spawnChild({ cmd: target, args: [] });
+      });
+  }
 
+  private spawnChild(spec: { cmd: string; args: string[] }): void {
+    if (!this.enabled || this.intentionalStop) return;
+    this.killChild();
     try {
       const child = spawn(spec.cmd, spec.args, {
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -842,6 +1027,8 @@ export class MemoryReaderService {
     };
     this.emit();
     this.invalidLineStreak = 0;
+    // A-28：先杀掉仍在输出垃圾的旧子进程，再排期重启；否则 30 s 内旧进程继续刷无效行
+    this.killChild();
     this.scheduleRestart();
   }
 

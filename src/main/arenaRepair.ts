@@ -66,23 +66,19 @@ function listArenaSessionDirsEx(logsRoot: string, limit = 40): { dirs: string[];
   return { dirs: names.map((d) => path.join(logsRoot, d)), failed: false };
 }
 
-/** 把单份 Arena.log 以 catchup 口径喂进 store（begin 时 resetPicks） */
+/** 把单份 Arena.log 以 catchup 口径喂进 store（begin 时 resetPicks）。 */
 export function feedArenaLogFile(store: ArenaStore, arenaLogFile: string): boolean {
   return feedArenaLogFileEx(store, arenaLogFile).ok;
 }
 
-function feedArenaLogFileEx(
-  store: ArenaStore,
-  arenaLogFile: string,
-): { ok: boolean; skipped: boolean; failed: boolean } {
-  if (!fs.existsSync(arenaLogFile)) return { ok: false, skipped: true, failed: false };
-  let text: string;
-  try {
-    text = fs.readFileSync(arenaLogFile, 'utf8');
-  } catch (err) {
-    warnRepairOnce(arenaLogFile, err);
-    return { ok: false, skipped: false, failed: true };
-  }
+type FeedResult = { ok: boolean; skipped: boolean; failed: boolean };
+
+/**
+ * 已读入的日志文本喂进 store；同步/异步入口共用。
+ * 文件结束时 endReplaySession：mode 队列 / 结束边沿 / 传说预览 / 快照暂存都只在单个会话内有意义，
+ * 不重置会让相邻会话的信号串连（上一会话未消费的快照队列吞掉本会话的结束信号）。
+ */
+function feedArenaLogText(store: ArenaStore, arenaLogFile: string, text: string): FeedResult {
   const lines = splitCatchupLogLines(text);
   if (!lines.length) return { ok: false, skipped: true, failed: false };
   const parser = new ArenaLogParser();
@@ -104,15 +100,57 @@ function feedArenaLogFileEx(
       store.markDone(ev.mode);
     }
   };
-  for (const line of lines) parser.handleLine(line, true);
-  store.finishContains();
+  store.beginReplaySession();
+  try {
+    for (const line of lines) parser.handleLine(line, true);
+  } finally {
+    store.endReplaySession();
+  }
   return { ok: true, skipped: false, failed: false };
+}
+
+function feedArenaLogFileEx(store: ArenaStore, arenaLogFile: string): FeedResult {
+  if (!fs.existsSync(arenaLogFile)) return { ok: false, skipped: true, failed: false };
+  let text: string;
+  try {
+    text = fs.readFileSync(arenaLogFile, 'utf8');
+  } catch (err) {
+    warnRepairOnce(arenaLogFile, err);
+    return { ok: false, skipped: false, failed: true };
+  }
+  return feedArenaLogText(store, arenaLogFile, text);
+}
+
+async function feedArenaLogFileAsyncEx(
+  store: ArenaStore,
+  arenaLogFile: string,
+): Promise<FeedResult> {
+  let text: string;
+  try {
+    text = await fs.promises.readFile(arenaLogFile, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { ok: false, skipped: true, failed: false };
+    }
+    warnRepairOnce(arenaLogFile, err);
+    return { ok: false, skipped: false, failed: true };
+  }
+  return feedArenaLogText(store, arenaLogFile, text);
+}
+
+/** 异步读单份 Arena.log（A-14：不在主线程同步读最多 40 个文件）。 */
+export async function feedArenaLogFileAsync(
+  store: ArenaStore,
+  arenaLogFile: string,
+): Promise<boolean> {
+  return (await feedArenaLogFileAsyncEx(store, arenaLogFile)).ok;
 }
 
 /**
  * 扫描 Logs 下最近会话的 Arena.log，按时间顺序 catchup 重放。
  * 返回成功读入的文件数（与旧签名兼容，main.ts 的 files=${n} / if (files) 无需改）。
  * 结构化计数见 repairArenaFromLogs。
+ * @deprecated 同步读盘会冻结主进程；启动路径请改用 repairArenaFromLogsAsync（A-14）。
  */
 export function repairArenaStoreFromLogs(
   store: ArenaStore,
@@ -122,7 +160,7 @@ export function repairArenaStoreFromLogs(
   return repairArenaFromLogs(store, logsRoot, opts).ok;
 }
 
-/** 一次性修复的结构化结果：scanned / skipped / failed / ok。 */
+/** 一次性修复的结构化结果：scanned / skipped / failed / ok（同步版；见 repairArenaFromLogsAsync）。 */
 export function repairArenaFromLogs(
   store: ArenaStore,
   logsRoot: string,
@@ -137,6 +175,52 @@ export function repairArenaFromLogs(
   };
   for (const dir of listed.dirs) {
     const r = feedArenaLogFileEx(store, path.join(dir, 'Arena.log'));
+    if (r.ok) counts.ok++;
+    else if (r.failed) counts.failed++;
+    else counts.skipped++;
+  }
+  return counts;
+}
+
+async function listArenaSessionDirsAsync(
+  logsRoot: string,
+  limit: number,
+): Promise<{ dirs: string[]; failed: boolean }> {
+  if (!logsRoot) return { dirs: [], failed: false };
+  let names: string[];
+  try {
+    names = (await fs.promises.readdir(logsRoot))
+      .filter((d) => d.startsWith('Hearthstone_'))
+      .sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { dirs: [], failed: false };
+    warnRepairOnce(logsRoot, err);
+    return { dirs: [], failed: true };
+  }
+  if (names.length > limit) names = names.slice(-limit);
+  return { dirs: names.map((d) => path.join(logsRoot, d)), failed: false };
+}
+
+/**
+ * 异步版一次性修复（A-14）：目录与文件都用 fs.promises，文件间让出事件循环；
+ * 语义与 repairArenaFromLogs 相同。调用方应在窗口创建后再跑（M 组接线）。
+ * 卡库尚未就绪也安全：重放期读不到稀有度的轮次会被 store 记下，
+ * 卡库就绪调用 setRarityOf 时补做传说团队预览折叠（A-22）。
+ */
+export async function repairArenaFromLogsAsync(
+  store: ArenaStore,
+  logsRoot: string,
+  opts?: { sessionLimit?: number },
+): Promise<ArenaRepairCounts> {
+  const listed = await listArenaSessionDirsAsync(logsRoot, opts?.sessionLimit ?? 40);
+  const counts: ArenaRepairCounts = {
+    scanned: listed.dirs.length,
+    skipped: 0,
+    failed: listed.failed ? 1 : 0,
+    ok: 0,
+  };
+  for (const dir of listed.dirs) {
+    const r = await feedArenaLogFileAsyncEx(store, path.join(dir, 'Arena.log'));
     if (r.ok) counts.ok++;
     else if (r.failed) counts.failed++;
     else counts.skipped++;

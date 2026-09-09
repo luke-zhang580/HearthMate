@@ -21,7 +21,12 @@ import {
 } from './cloudStats';
 import { redactSettings } from './settingsSchema';
 import { httpOverlayListenReady } from './httpOverlay';
-import { memoryReaderStateOrDetached, resolveSidecarManifest } from './memoryReader';
+import {
+  memoryReaderStateOrDetached,
+  resolveSidecarManifest,
+  withArenaDeckFrameStats,
+} from './memoryReader';
+import { arenaRunsView } from './arenaRuns';
 import { pickArenaStatBundle, arenaStatsAsMeta, mergeArenaMetaInto } from './arenaPickScore';
 import { lookupOppMmr } from './bgLeaderboard';
 import {
@@ -423,6 +428,13 @@ function buildState(): AppState {
         appCtx.settings.all.twitchEnabled,
         twitchBotConnected(appCtx.twitchBot?.connected),
       ),
+      // Twitch 登录失败（已停重连）：状态页据此提示换 OAuth 令牌（A-17）
+      twitchAuthError: whenEnabled(appCtx.settings.all.twitchEnabled, appCtx.twitchBot?.authError),
+      // OBS 非本机地址未 opt-in 被拒连：明确提示而非只在控制台 warn（A-18）
+      obsRemoteBlocked: whenEnabled(
+        appCtx.settings.all.obsEnabled,
+        appCtx.obsClient?.isRemoteBlocked ?? false,
+      ),
       // 带 token 的地址不再广播（悬浮层窗口/截图无需知道）；就绪态供状态页展示，
       // 主窗口用 get-http-overlay-url 按需取完整 URL
       httpOverlayReady: whenEnabled(
@@ -433,11 +445,15 @@ function buildState(): AppState {
       cloudStatsFetchedAt: appCtx.cloudStatsFetchedAt,
       memReader: whenEnabled(
         appCtx.settings.all.memoryReaderEnabled,
-        memoryReaderStateOrDetached(appCtx.memoryReader?.current),
+        withArenaDeckFrameStats(
+          memoryReaderStateOrDetached(appCtx.memoryReader?.current),
+          appCtx.arenaDeckFrameStatsPublished,
+        ),
       ),
       arenaOffer: buildArenaOffer(),
       arenaDraftMode: appCtx.arenaStore?.draftMode(),
-      arenaSeason: appCtx.arenaSeasonCache,
+      // 按 arenaRevision 等记忆化（arenaRuns.ts）：竞技场页打开前就有值（A-30 / M-08）
+      arenaSeason: appCtx.arenaStore ? arenaRunsView(appCtx).season : undefined,
     },
     cardsDb: {
       status: appCtx.cardsDb.status,

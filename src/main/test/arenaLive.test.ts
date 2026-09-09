@@ -84,7 +84,7 @@ test('buildArenaOfferFrom：normal 模式 run 用 normal 表', () => {
   assert.equal(offer?.cards[0].wr, 90);
 });
 
-test('buildArenaOfferFrom：未知模式回退地下城表并如实标注 statsMode', () => {
+test('buildArenaOfferFrom：未知模式回退「先有数据的表」（先地下后普通）并如实标注 statsMode（A-04）', () => {
   const normal = new Map<string, ArenaCardCloudStat>([
     ['CS2_029', { deckWr: 90, deckN: 200 }],
     ['EX1_116', { deckWr: 50, deckN: 200 }],
@@ -95,16 +95,41 @@ test('buildArenaOfferFrom：未知模式回退地下城表并如实标注 statsM
     ['EX1_116', { deckWr: 62, deckN: 200 }],
     ['NEW1_019', { deckWr: 40, deckN: 200 }],
   ]);
-  const offer = buildArenaOfferFrom({
+  const both = buildArenaOfferFrom({
     rawChoices: ['CS2_029', 'EX1_116', 'NEW1_019'],
     lookupCard,
     cardsDbPresent: true,
     currentRun: { done: false, picks: [] },
     maps: { normal: { global: normal }, underground: { global: underground } },
   });
-  assert.equal(offer?.statsMode, 'underground');
-  assert.equal(offer?.cards[1].recommended, true);
-  assert.equal(offer?.cards[0].wr, 51);
+  assert.equal(both?.statsMode, 'underground');
+  assert.equal(both?.cards[1].recommended, true);
+  assert.equal(both?.cards[0].wr, 51);
+  // 旧行为把「未知」硬编码成地下城：地下表为空时整组无统计。现在回退到有数据的普通表。
+  const normalOnly = buildArenaOfferFrom({
+    rawChoices: ['CS2_029', 'EX1_116', 'NEW1_019'],
+    lookupCard,
+    cardsDbPresent: true,
+    currentRun: { done: false, picks: [] },
+    maps: { normal: { global: normal }, underground: { global: null } },
+  });
+  assert.equal(normalOnly?.statsMode, 'normal');
+  assert.equal(normalOnly?.cards[0].wr, 90);
+  assert.equal(normalOnly?.cards[0].recommended, true);
+  // 已标明地下城：地下表为空也绝不交叉回退到普通表
+  const knownUg = buildArenaOfferFrom({
+    rawChoices: ['CS2_029', 'EX1_116', 'NEW1_019'],
+    lookupCard,
+    cardsDbPresent: true,
+    currentRun: { done: false, picks: [], mode: 'underground' },
+    maps: { normal: { global: normal }, underground: { global: null } },
+  });
+  // statsMode 如实标注为 underground（口径没变），但地下表缺失时整组无统计
+  assert.equal(knownUg?.statsMode, 'underground');
+  assert.equal(
+    knownUg?.cards.every((c) => c.wr == null),
+    true,
+  );
 });
 
 test('buildArenaOfferFrom：rootOf 让 reprint id 命中根卡统计', () => {

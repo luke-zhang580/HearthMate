@@ -600,11 +600,11 @@ test('obsEffectiveInGame：Windows 无进程 / 等新对局都不算可录', () 
       obsUrl: 'ws://127.0.0.1:4455',
       obsPassword: 'p',
     }),
-    { enabled: true, url: 'ws://127.0.0.1:4455', password: 'p' },
+    { enabled: true, url: 'ws://127.0.0.1:4455', password: 'p', allowRemote: false },
   );
   assert.deepEqual(
     obsClientConfigFromSettings({ obsUrl: 'ws://127.0.0.1:4455', obsPassword: '' }),
-    { enabled: false, url: 'ws://127.0.0.1:4455', password: '' },
+    { enabled: false, url: 'ws://127.0.0.1:4455', password: '', allowRemote: false },
   );
   assert.equal(
     obsEffectiveInGame({
@@ -852,4 +852,41 @@ test('ObsClient: 握手超时（无 Hello）后 teardown 并调度重连', async
   assert.equal(client.isConnected, false);
   assert.equal(client.authErrorReason, undefined);
   client.disconnect();
+});
+
+test('obsClientConfigFromSettings：allowRemote 只在设置显式 opt-in 时接通（A-18）', () => {
+  assert.deepEqual(
+    obsClientConfigFromSettings({
+      obsEnabled: true,
+      obsUrl: 'ws://10.0.0.2:4455',
+      obsPassword: 'p',
+    }),
+    { enabled: true, url: 'ws://10.0.0.2:4455', password: 'p', allowRemote: false },
+  );
+  assert.equal(
+    obsClientConfigFromSettings({
+      obsEnabled: true,
+      obsUrl: 'ws://10.0.0.2:4455',
+      obsPassword: 'p',
+      obsAllowRemote: true,
+    }).allowRemote,
+    true,
+  );
+});
+
+test('ObsClient：非本机地址未 opt-in 被拒连时 isRemoteBlocked 置位并广播；禁用后清除（A-18）', async () => {
+  const client = new ObsClient();
+  let statusCalls = 0;
+  client.onStatusChange = () => {
+    statusCalls += 1;
+  };
+  assert.equal(client.isRemoteBlocked, false);
+  client.configure({ enabled: true, url: 'ws://192.168.1.20:4455', password: 'x' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(client.isRemoteBlocked, true);
+  assert.equal(client.isConnected, false);
+  assert.ok(statusCalls >= 1, '拒连必须走状态广播链路，状态页才能提示');
+  client.configure({ enabled: false, url: 'ws://192.168.1.20:4455', password: 'x' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(client.isRemoteBlocked, false);
 });
