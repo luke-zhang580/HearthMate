@@ -34,9 +34,8 @@ import { arenaHeroCardClass, arenaClassContext, resolveArenaLiveOffer } from './
 import { buildArenaOfferFrom } from './arenaLive';
 import {
   BG_LEADERBOARD_REGIONS,
-  bgLeaderboardUrl,
-  parseBgLeaderboardRows,
-  type BgLeaderboardRow,
+  fetchBgLeaderboardRegion,
+  mergeBgLeaderboardRows,
 } from './bgLeaderboard';
 import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 import {
@@ -90,30 +89,29 @@ export async function refreshBgLeaderboard(now = Date.now()): Promise<void> {
     return;
   }
   try {
-    const pages = await Promise.allSettled(
+    // B-23：各区并行、区内顺序翻页（最多 BG_LEADERBOARD_MAX_PAGES 页，不足一页即停），含 CN 区
+    const regions = await Promise.allSettled(
       BG_LEADERBOARD_REGIONS.map((region) =>
-        fetchJsonLimited(bgLeaderboardUrl(region, 1), {
-          maxBytes: 512_000,
-          timeoutMs: 8000,
-          userAgent: HEARTHMATE_USER_AGENT,
-        }),
+        fetchBgLeaderboardRegion(region, (url) =>
+          fetchJsonLimited(url, {
+            maxBytes: 512_000,
+            timeoutMs: 8000,
+            userAgent: HEARTHMATE_USER_AGENT,
+          }),
+        ),
       ),
     );
-    const merged: BgLeaderboardRow[] = [];
-    const seen = new Set<string>();
     let rejected = 0;
-    for (const page of pages) {
-      if (page.status !== 'fulfilled') {
+    const pages = [];
+    for (const region of regions) {
+      if (region.status !== 'fulfilled' || !region.value) {
         rejected += 1;
         continue;
       }
-      for (const row of parseBgLeaderboardRows(page.value)) {
-        const key = row.name.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        merged.push(row);
-      }
+      pages.push(region.value);
     }
+    // 合并按归一昵称去重（B-03）；返回新数组，lookupOppMmr 的索引按数组身份缓存
+    const merged = mergeBgLeaderboardRows(pages);
     if (merged.length) {
       host.ctx.bgLeaderboardFetchedAt = now;
       host.ctx.bgLeaderboardRows = merged;
@@ -123,7 +121,7 @@ export async function refreshBgLeaderboard(now = Date.now()): Promise<void> {
     }
     bgLeaderboardFailedAt = now;
     console.warn(
-      `[cloud] bg leaderboard: all ${pages.length} regions failed` +
+      `[cloud] bg leaderboard: all ${regions.length} regions failed` +
         (rejected ? ` (${rejected} rejected)` : ''),
     );
   } catch (err) {

@@ -623,6 +623,8 @@ export interface MatchBgCombatMinion {
   techLevel?: number;
   cleave?: boolean;
   megaWindfury?: boolean;
+  /** 盘面导出 v2（B-10）：附加效果 cardId，pro 引擎 enchantments 来源 */
+  enchantCardIds?: string[];
 }
 
 export interface MatchBgCombat {
@@ -632,6 +634,11 @@ export interface MatchBgCombat {
   oppHero?: string;
   myTier?: number;
   oppTier?: number;
+  /** 盘面导出 v2（B-10）：有效生命（生命 + 护甲）、本局异常、可用部落 */
+  myHealth?: number;
+  oppHealth?: number;
+  anomaly?: string;
+  availableRaces?: string[];
 }
 
 /** 酒馆战棋：阵容中的单张随从（含战斗属性；旧客户端可忽略新字段） */
@@ -696,6 +703,10 @@ export interface BgSimResultVM {
   trinketsUnknown?: boolean;
   /** 最优站位搜索返回的我方顺序；缺省表示未搜索 */
   bestMine?: { cardId: string; atk: number; health: number }[];
+  /** B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注 */
+  proFallback?: boolean;
+  /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */
+  damageCapUnknown?: boolean;
 }
 
 /** 酒馆战棋：单个英雄行 */
@@ -749,9 +760,12 @@ export interface BgVM {
    * 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆。
    * 'anomaly' = 本局异常不在官方引擎白名单内（P0-2 fail-close）。
    */
-  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly';
-  /** 伤害上限所需上下文；缺省时致死率必须隐藏。 */
-  simContext?: { currentTurn: number; numberOfPlayersAlive: number };
+  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury';
+  /**
+   * 伤害上限所需上下文；缺省时致死率必须隐藏。
+   * partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）。
+   */
+  simContext?: { currentTurn: number; numberOfPlayersAlive: number; partial?: boolean };
   /** 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC */
   simTiers?: { mine: number; opp: number };
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */

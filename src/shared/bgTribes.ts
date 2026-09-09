@@ -21,8 +21,12 @@ export type BgTribeRace = (typeof BG_TRIBE_RACES)[number];
 
 const TRIBE_SET = new Set<string>(BG_TRIBE_RACES);
 
-/** HearthSim TAG_RACE → 战棋部落。只收录会进酒馆的种族。 */
-const TAG_RACE_INT: Record<number, BgTribeRace> = {
+/**
+ * HearthSim TAG_RACE → 战棋部落。只收录会进酒馆的种族。
+ * 手写值必须与 @firestone-hs/reference-data 的 `Race` 枚举逐值一致
+ * （bgTribes.test 有自动断言，B-17）；改这里先看那份测试。
+ */
+export const BG_TAG_RACE_INT: Readonly<Record<number, BgTribeRace>> = {
   11: 'UNDEAD',
   14: 'MURLOC',
   15: 'DEMON',
@@ -64,7 +68,7 @@ export function raceFromBaconSubsetTag(tag: string): BgTribeRace | null {
 
 export function raceFromTagRaceInt(n: number): BgTribeRace | null {
   if (!Number.isInteger(n)) return null;
-  return TAG_RACE_INT[n] ?? null;
+  return BG_TAG_RACE_INT[n] ?? null;
 }
 
 export function applyBaconSubsetTag(set: Set<string>, tag: string, value: number): boolean {
@@ -85,7 +89,8 @@ export function parseMemRaceInts(raw: unknown): BgTribeRace[] {
     if (!race || seen.has(race)) continue;
     seen.add(race);
     out.push(race);
-    if (out.length >= 8) break;
+    // 上限与 MAX_VALID_TRIBES 单源（B-17）：以前写死 8，比部落总数 10 还小
+    if (out.length >= MAX_VALID_TRIBES) break;
   }
   return out.sort((a, b) => a.localeCompare(b));
 }
@@ -111,13 +116,13 @@ export function tribesForDisplay(
  * 与 TAG_RACE_INT 互逆：只含会进酒馆的部落。
  */
 const TRIBE_TO_RACE_INT = Object.fromEntries(
-  Object.entries(TAG_RACE_INT).map(([n, race]) => [race, Number(n)]),
+  Object.entries(BG_TAG_RACE_INT).map(([n, race]) => [race, Number(n)]),
 ) as Record<BgTribeRace, number>;
 
-const RACE_INT_SET = new Set(Object.keys(TAG_RACE_INT).map(Number));
+const RACE_INT_SET = new Set(Object.keys(BG_TAG_RACE_INT).map(Number));
 
-/** 战棋部落 Race 整型上限（当前会轮换的部落数）；IPC 防撑大 */
-export const MAX_VALID_TRIBES = 10;
+/** 战棋部落 Race 整型上限（= 当前会轮换的部落数）；IPC / 内存侧车防撑大 */
+export const MAX_VALID_TRIBES = BG_TRIBE_RACES.length;
 
 /** 是否为会进酒馆的 Race 整型（11=UNDEAD … 92=NAGA） */
 export function isBgTribeRaceInt(n: number): boolean {

@@ -21,6 +21,10 @@
  * 【线程治理】worker 超时采用 generation 代次方案：先递增代次使旧线程
  * 全部后续事件失效，terminate 完成后才放行队列，过期结果一律丢弃，
  * 避免新旧线程并存时 inflight 结果串扰（见 armJobTimeout / ensureWorker）。
+ *
+ * 【请求流】自动模拟（tracker.refreshBgSim）与交互重摆（IPC）是两条独立请求流（B-04）：
+ * 「新任务作废旧任务」只在同一条流内生效，各流各有一个排队槽；否则先提交的一方
+ * 会被另一条流静默作废（已复现：重摆一次即丢掉正在跑的自动模拟）。
  */
 
 import { Worker } from 'node:worker_threads';
@@ -37,9 +41,10 @@ import { writeFileAtomic } from './fsSafe';
  * 【超时双轨语义 · 交互线】IPC 手动重摆的等待上限：用户在等结果，超过即回退
  * basic。与 DEFAULT_JOB_TIMEOUT_MS（worker 侧硬上限）是两条不同语义的超时线，
  * 数值有意不同，不存在「与 worker 一致」的约束。
- * 由 simulateBattleProRaced 实现：超时除返回 null 外还必须作废底层作业
- * （升 workerGeneration + terminate，复用 worker 卡死的既有处置路径），
- * 否则 worker 会继续空烧至多 DEFAULT_JOB_TIMEOUT_MS，期间自动模拟只能排队/被丢弃。
+ * 由 simulateBattleProRaced 实现：超时只「放弃等待」（排队中出队、执行中结 null
+ * 并让迟到结果按 jobId 丢弃），**不** terminate 热 worker（B-05）——终止会丢掉
+ * 已加载的 22 MB 卡库，冷启动 1.0–1.2 s 纯属浪费；单次作业实测远短于 2.5 s，
+ * 真正卡死只由 DEFAULT_JOB_TIMEOUT_MS 兜底线回收。
  */
 export const BG_SIM_PRO_TIMEOUT_MS = 2500;
 
@@ -145,8 +150,17 @@ let cacheDir = path.join(process.cwd(), '.hm-bg-sim-cache');
 let proEnabled = false;
 let shuttingDown = false;
 let nextJobId = 0;
-/** 当前生效任务 id；更新时旧任务结果丢弃 */
-let activeJobId = 0;
+/**
+ * 请求流（B-04）：'auto'=tracker 自动模拟，'interactive'=IPC 手动重摆 / 最佳站位。
+ * 「新任务作废旧任务」与排队槽都按流分组，两条流互不作废。
+ */
+export type SimStream = 'auto' | 'interactive';
+/** 各流当前生效任务 id；同流内更新时旧任务结果丢弃 */
+const activeJobByStream = new Map<SimStream, number>();
+/** jobId → 所属流（settle 时查同流 active） */
+const jobStream = new Map<number, SimStream>();
+/** worker 正在执行的作业 id；0=空闲。兜底超时只回收仍在执行的那一个作业 */
+let runningJobId = 0;
 let worker: Worker | null = null;
 let workerBusy = false;
 /**
@@ -156,11 +170,15 @@ let workerBusy = false;
  */
 let workerGeneration = 0;
 let jobTimeoutMs = DEFAULT_JOB_TIMEOUT_MS;
-let queued: {
+interface QueuedJob {
   jobId: number;
   battleInfo: BgsBattleInfo;
   resolve: (r: SimResult | null) => void;
-} | null = null;
+}
+/** 每条流一个排队槽：同流新任务顶掉旧的排队任务，不同流互不影响（B-04） */
+const queued = new Map<SimStream, QueuedJob>();
+/** 出队优先级：用户正在等的交互流优先 */
+const STREAM_FLUSH_ORDER: readonly SimStream[] = ['interactive', 'auto'];
 const inflight = new Map<number, (r: SimResult | null) => void>();
 const jobTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -214,9 +232,11 @@ export function simMinionToBoardEntity(
     poisonous: !!m.poisonous,
     venomous: !!m.venomous,
     reborn: !!m.reborn,
-    // 该版本引擎按 windfury 固定打 2 次且 BoardEntity 无 megaWindfury 字段：
-    // 超级风怒折叠为风怒——第 3/4 次攻击是官方引擎侧的已知缺口（简化引擎已建模 4 次）
-    windfury: !!m.windfury || !!m.megaWindfury,
+    // 该版本引擎按 windfury 固定打 2 次且 BoardEntity 无 megaWindfury 字段。
+    // 契约（B-19）：带超级风怒的盘面在上游（simProAllowed / tracker proUnsupported）
+    // 一律早拒，手牌侧由 sanitizeSimExtras 剥掉该字段；这里不再做「折叠为风怒」
+    // 的死映射，避免让读者以为 pro 会以 2 次攻击近似超级风怒。
+    windfury: !!m.windfury,
     definitelyDead: false,
     stealth: false,
     cleave: !!m.cleave,
@@ -414,20 +434,24 @@ function settleJob(jobId: number, result: SimResult | null): void {
     clearTimeout(t);
     jobTimers.delete(jobId);
   }
+  if (runningJobId === jobId) runningJobId = 0;
   const resolve = inflight.get(jobId);
   inflight.delete(jobId);
+  const stream = jobStream.get(jobId);
+  jobStream.delete(jobId);
   if (!resolve) return;
-  // 已被更新的任务：丢弃结果
-  if (jobId !== activeJobId) resolve(null);
+  // 同流内已被更新的任务：丢弃结果（另一条流的新任务不作废本任务，B-04）
+  if (stream && jobId !== activeJobByStream.get(stream)) resolve(null);
   else resolve(result);
 }
 
 function rejectAll(result: SimResult | null): void {
   for (const id of [...inflight.keys()]) settleJob(id, result);
-  if (queued) {
-    queued.resolve(null);
-    queued = null;
+  for (const job of queued.values()) {
+    jobStream.delete(job.jobId);
+    job.resolve(null);
   }
+  queued.clear();
 }
 
 function ensureWorker(): Worker {
@@ -455,6 +479,7 @@ function ensureWorker(): Worker {
     workerGeneration++; // 废弃该代次：其后续 message/exit 全部失效
     worker = null;
     workerBusy = false;
+    runningJobId = 0;
     rejectAll(null);
   });
   w.on('exit', (code) => {
@@ -463,6 +488,7 @@ function ensureWorker(): Worker {
     workerGeneration++;
     worker = null;
     workerBusy = false;
+    runningJobId = 0;
     // exit 不一定伴随 error：必须把挂起的 promise 结掉，否则永不 resolve
     rejectAll(null);
   });
@@ -470,15 +496,20 @@ function ensureWorker(): Worker {
 }
 
 function flushQueue(): void {
-  if (workerBusy || !queued) return;
-  const job = queued;
-  queued = null;
-  dispatch(job.jobId, job.battleInfo, job.resolve);
+  if (workerBusy) return;
+  for (const stream of STREAM_FLUSH_ORDER) {
+    const job = queued.get(stream);
+    if (!job) continue;
+    queued.delete(stream);
+    dispatch(job.jobId, job.battleInfo, job.resolve);
+    return;
+  }
 }
 
 /**
- * 作废一个在跑的作业：worker 卡死（90s 兜底）与交互超时（raced 2.5s）共用的处置路径。
- * 调用方立即拿到 null；Tracker 的 Solo 可回退 basic，Duo 必须 fail-closed。
+ * 回收一个疑似卡死的作业（仅 DEFAULT_JOB_TIMEOUT_MS 兜底线调用）：
+ * 结 null 并升代次 + terminate。调用方立即拿到 null；Tracker 的 Solo 可回退 basic，
+ * Duo 必须 fail-closed。交互超时不走这里（B-05，见 expireJob）。
  */
 function expireInflightJob(jobId: number): void {
   settleJob(jobId, null);
@@ -488,6 +519,7 @@ function expireInflightJob(jobId: number): void {
   const staleGen = ++workerGeneration;
   const hung = worker;
   worker = null;
+  runningJobId = 0;
   if (!hung) {
     workerBusy = false;
     flushQueue();
@@ -516,19 +548,26 @@ function expireInflightJob(jobId: number): void {
 }
 
 /**
- * 作废指定作业（simulateBattleProRaced 交互超时用）：
- * 仍在排队 → 直接出队结 null，不动正在为别的作业忙碌的 worker；
- * 正在执行 → 走 expireInflightJob（升代次 + terminate）；
+ * 放弃等待指定作业（simulateBattleProRaced 交互超时用，B-05）：
+ * 仍在排队 → 直接出队结 null；
+ * 正在执行 → 只结 null 放弃等待，worker 继续算完（其结果因 inflight 已删而丢弃），
+ *   随后照常 flushQueue；热 worker 与 22 MB 卡库保留，不 terminate；
  * 已结算 → 无操作。
+ * 真正卡死的作业仍由 armJobTimeout 的 90 s 兜底线回收（runningJobId 仍是它时）。
  */
 function expireJob(jobId: number): void {
-  if (queued?.jobId === jobId) {
-    queued.resolve(null);
-    queued = null;
+  for (const [stream, job] of queued) {
+    if (job.jobId !== jobId) continue;
+    queued.delete(stream);
+    jobStream.delete(jobId);
+    job.resolve(null);
     return;
   }
   if (!inflight.has(jobId)) return;
-  expireInflightJob(jobId);
+  const resolve = inflight.get(jobId);
+  inflight.delete(jobId);
+  jobStream.delete(jobId);
+  resolve?.(null);
 }
 
 function armJobTimeout(jobId: number): void {
@@ -536,6 +575,8 @@ function armJobTimeout(jobId: number): void {
   if (prev) clearTimeout(prev);
   const t = setTimeout(() => {
     jobTimers.delete(jobId);
+    // 作业已被结算 / 放弃等待后 worker 早已跑完：不得因过期计时器误杀热 worker
+    if (runningJobId !== jobId) return;
     expireInflightJob(jobId);
   }, jobTimeoutMs);
   t.unref?.();
@@ -550,6 +591,7 @@ function dispatch(
   try {
     const w = ensureWorker();
     workerBusy = true;
+    runningJobId = jobId;
     inflight.set(jobId, resolve);
     armJobTimeout(jobId);
     w.postMessage({
@@ -562,13 +604,18 @@ function dispatch(
     console.warn('[bgSimPro] dispatch failed', e);
     // inflight 已登记则 settleJob 负责 resolve；未登记（ensureWorker 抛错）才直接 resolve
     if (inflight.has(jobId)) settleJob(jobId, null);
-    else resolve(null);
+    else {
+      jobStream.delete(jobId);
+      resolve(null);
+    }
+    runningJobId = 0;
     workerBusy = false;
   }
 }
 
 /** 提交作业内核：返回作业 id（供 raced 版按 id 作废）与结果 promise */
 function submitBattle(
+  stream: SimStream,
   mine: SimMinion[],
   opp: SimMinion[],
   ctx: SimProContext,
@@ -577,13 +624,18 @@ function submitBattle(
   if (!proEnabled) return null;
   try {
     const jobId = ++nextJobId;
-    activeJobId = jobId;
+    activeJobByStream.set(stream, jobId);
+    jobStream.set(jobId, stream);
     const battleInfo = buildBattleInfo(mine, opp, ctx, iterations);
     const promise = new Promise<SimResult | null>((resolve) => {
       if (workerBusy) {
-        // 丢弃排队中的旧任务
-        if (queued) queued.resolve(null);
-        queued = { jobId, battleInfo, resolve };
+        // 只顶掉同流排队中的旧任务；另一条流的排队任务保留（B-04）
+        const prev = queued.get(stream);
+        if (prev) {
+          jobStream.delete(prev.jobId);
+          prev.resolve(null);
+        }
+        queued.set(stream, { jobId, battleInfo, resolve });
         return;
       }
       dispatch(jobId, battleInfo, resolve);
@@ -607,14 +659,14 @@ export function simulateBattlePro(
   ctx: SimProContext = {},
   iterations: number = DEFAULT_ITERS,
 ): Promise<SimResult | null> {
-  return submitBattle(mine, opp, ctx, iterations)?.promise ?? Promise.resolve(null);
+  return submitBattle('auto', mine, opp, ctx, iterations)?.promise ?? Promise.resolve(null);
 }
 
 /**
  * 带交互超时的官方引擎模拟（IPC 手动重摆用，替代 main 侧裸 Promise.race）。
- * 超时 → 返回 null，且同步作废底层作业：排队中直接出队；执行中升代次 +
- * terminate worker（复用既有代次机制）——绝不让被放弃的作业继续占忙 worker
- * 至多 DEFAULT_JOB_TIMEOUT_MS，饿死后续自动模拟。
+ * 走独立的 'interactive' 流，不作废自动模拟（B-04）。
+ * 超时 → 返回 null 并放弃等待：排队中直接出队；执行中让 worker 算完后丢弃结果，
+ * 不 terminate 热 worker（B-05）。
  */
 export function simulateBattleProRaced(
   mine: SimMinion[],
@@ -623,7 +675,7 @@ export function simulateBattleProRaced(
   iterations: number = DEFAULT_ITERS,
   timeoutMs: number = BG_SIM_PRO_TIMEOUT_MS,
 ): Promise<SimResult | null> {
-  const submitted = submitBattle(mine, opp, ctx, iterations);
+  const submitted = submitBattle('interactive', mine, opp, ctx, iterations);
   if (!submitted) return Promise.resolve(null);
   return new Promise((resolve) => {
     let done = false;
@@ -682,14 +734,24 @@ export function debugBgSimProState(): {
   hasWorker: boolean;
   workerBusy: boolean;
   generation: number;
+  inflight: number;
+  queued: number;
 } {
-  return { hasWorker: !!worker, workerBusy, generation: workerGeneration };
+  return {
+    hasWorker: !!worker,
+    workerBusy,
+    generation: workerGeneration,
+    inflight: inflight.size,
+    queued: queued.size,
+  };
 }
 
 /** 测试结束后可关闭 worker，避免挂起 */
 export async function shutdownBgSimPro(): Promise<void> {
   shuttingDown = true;
-  activeJobId = 0;
+  activeJobByStream.clear();
+  jobStream.clear();
+  runningJobId = 0;
   workerGeneration++; // 使一切在途 worker 事件 / 迟到结果失效
   rejectAll(null);
   for (const t of jobTimers.values()) clearTimeout(t);
