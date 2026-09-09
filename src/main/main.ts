@@ -354,6 +354,10 @@ function buildState(): AppStateWire {
   // gameVM() 带写副作用（noteOpeningCoinPlay）：一帧只取一次（M-11）
   const game = appCtx.tracker.gameVM();
   const deck = withDeckRecord(appCtx.tracker.deckVM());
+  // 每帧只取一次（T-19 / T-06）：gameVM 三处复用，effects / board 传给 gameChangersVM 不重算
+  const game = appCtx.tracker.gameVM();
+  const effects = appCtx.tracker.effectsVM();
+  const board = appCtx.tracker.boardVM();
   let bg = appCtx.tracker.bgVM();
   // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
   if (instancePresent(bg)) {
@@ -447,6 +451,7 @@ function buildState(): AppStateWire {
       updateCheckError: appCtx.updateCheckError,
       hotkeyRegisterError: appCtx.hotkeyRegisterError,
       autoLaunchError: appCtx.autoLaunchError,
+      pendingMatchWrites: appCtx.tracker.pendingMatchWritesVM(),
       updateSourceConfigured: updateSourceConfigured(UPDATE_REPO),
       obsConnected: whenEnabled(
         appCtx.settings.all.obsEnabled,
@@ -516,10 +521,10 @@ function buildState(): AppStateWire {
     game,
     secrets: appCtx.tracker.secretVM(),
     grave: appCtx.tracker.graveVM(),
-    board: appCtx.tracker.boardVM(),
+    board,
     counters: appCtx.tracker.countersVM(),
-    effects: appCtx.tracker.effectsVM(),
-    gameChangers: appCtx.tracker.gameChangersVM(),
+    effects,
+    gameChangers: appCtx.tracker.gameChangersVM({ effects, board }),
     discover: (() => {
       const d = appCtx.tracker.discoverVM();
       if (!d) return null;

@@ -459,6 +459,26 @@ function renderStatus(): void {
     setV('#st-ingest', fmt('status.logIngestError', { err: hs.logIngestError }), 'err');
   }
 
+  // 战绩落库重试 / 永久失败 / spill 文件异常（T-02）：有挂起才显示行
+  const pendingMatchesRow = $('#st-pending-matches-row');
+  const pendingMatches = hs.pendingMatchWrites;
+  if (pendingMatches) {
+    pendingMatchesRow.classList.remove('hidden');
+    const detail = fmt('status.pendingMatchesDetail', {
+      retrying: pendingMatches.retrying,
+      failed: pendingMatches.failed,
+    });
+    setV(
+      '#st-pending-matches',
+      pendingMatches.spillError
+        ? `${detail}; ${fmt('status.pendingMatchesSpillError', { err: pendingMatches.spillError })}`
+        : detail,
+      pendingMatches.failed || pendingMatches.spillError ? 'err' : 'warn',
+    );
+  } else {
+    pendingMatchesRow.classList.add('hidden');
+  }
+
   const cloudRow = $('#st-cloud-row');
   cloudRow.classList.toggle('hidden', !state.settings.cloudStatsEnabled);
   if (state.settings.cloudStatsEnabled) {
