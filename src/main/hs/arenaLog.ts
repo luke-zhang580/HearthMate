@@ -85,6 +85,23 @@ const RE_SESSION_DIR_DATE = /(20\d{2})[_-](\d{2})[_-](\d{2})/;
 const RE_SESSION_DIR_START = /Hearthstone_(20\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})/;
 /** 行内时间比上一行回退超过该阈值才视为跨日，避免秒级乱序误加一天 */
 const CATCHUP_DAY_ROLLBACK_MS = 60 * 60 * 1000;
+/** catchup 前向推进不得把事件推到"现在"之后超过该容差（时钟偏差 / 秒级乱序留余量，L-10） */
+export const CATCHUP_FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
+/**
+ * `Client chooses` 回显窗口：真实日志把同一选择连打两行（毫秒级间隔）；
+ * 同名同 id 且相隔不超过该窗口才算回显，之后再选同一张牌是合法的新一轮选择（L-09）。
+ */
+export const CLIENT_CHOOSE_ECHO_WINDOW_MS = 2000;
+
+/** 行内时间 → 日内毫秒（无日期）；不可解析返回 -1 */
+function timeOfDayMs(timePart: string | undefined): number {
+  const time = RE_LINE_TIME.exec(timePart ?? '');
+  if (!time) return -1;
+  const millis = Number(`0.${time[4] ?? '0'}`) * 1000;
+  return (
+    ((Number(time[1]) * 60 + Number(time[2])) * 60 + Number(time[3])) * 1000 + Math.floor(millis)
+  );
+}
 
 /**
  * 从会话目录名解析炉石启动时刻。完整 Hearthstone_YYYY_MM_DD_HH_MM_SS 优先；
@@ -124,6 +141,12 @@ function isHeroPowerId(cardId: string): boolean {
 
 export class ArenaLogParser {
   onEvent?: (ev: ArenaEvent) => void;
+  private nowMs: () => number;
+
+  /** @param nowMs 可选墙钟（测试注入）；缺省 Date.now */
+  constructor(nowMs?: () => number) {
+    this.nowMs = nowMs ?? Date.now;
+  }
 
   /** OnChoicesAndContents 之后进入「牌集重放」模式，解析 contains 行 */
   private replaying = false;
@@ -131,6 +154,8 @@ export class ArenaLogParser {
   private pendingBeginRunKey?: string;
   /** 上一条 Client chooses 原始内容（日志会相邻回显重复，需去重） */
   private lastChoose = '';
+  /** 上一条（非回显的）Client chooses 的日内毫秒；-1 = 无时间前缀 */
+  private lastChooseTodMs = -1;
   /** catchup 重放的日期锚（Arena.log mtime / 目录名日期）；0 = 不可用 */
   private sessionAnchorMs = 0;
   /** 会话目录名解析出的启动时刻；>0 时 catchup 走多日前向推进 */
@@ -139,8 +164,10 @@ export class ArenaLogParser {
   private catchupCursorDayMs = 0;
   /** 上一行（或会话启动）的日内毫秒；-1 = 尚无参照 */
   private catchupLastTodMs = -1;
-  /** 单调防御：本解析器生命周期内已发出的最大事件时间 */
+  /** 单调防御（仅限 catchup 前向推进）：多日 catchup 折叠错误不得让事件回退 */
   private lastTs = 0;
+  /** 单调防御（仅限实时行）：与 catchup 的钳制互不影响，catchup 多次 +24h 不会把实时事件钳到未来 */
+  private liveLastTs = 0;
   /** 当前行解析出的绝对时间；handleLine 每行重算，emit 附到事件上 */
   private currentLineTs: number | undefined;
   /** 当前 handleLine 是否处于 catchup（供 store beginRun 重置 picks） */
@@ -159,7 +186,9 @@ export class ArenaLogParser {
     this.replaying = false;
     this.pendingBeginRunKey = undefined;
     this.lastChoose = '';
+    this.lastChooseTodMs = -1;
     this.lastTs = 0;
+    this.liveLastTs = 0;
     this.currentLineTs = undefined;
     this.sessionAnchorMs = 0;
     this.sessionStartMs = 0;
@@ -211,21 +240,26 @@ export class ArenaLogParser {
     const millis = Number(`0.${time[4] ?? '0'}`) * 1000;
     const tod =
       ((Number(time[1]) * 60 + Number(time[2])) * 60 + Number(time[3])) * 1000 + Math.floor(millis);
+    const now = this.nowMs();
 
     if (catchup && this.sessionStartMs && this.catchupCursorDayMs) {
-      // 行内时间比上一行（首行则比会话启动时刻）显著回退 → 跨日，可累计多日
+      // 行内时间比上一行（首行则比会话启动时刻）显著回退 → 跨日，可累计多日；
+      // 但推进后若落到"现在"之后（超容差）说明回退是误判，拒绝推进
       if (this.catchupLastTodMs >= 0 && this.catchupLastTodMs - tod > CATCHUP_DAY_ROLLBACK_MS) {
-        this.catchupCursorDayMs += 24 * 60 * 60 * 1000;
+        const advanced = this.catchupCursorDayMs + 24 * 60 * 60 * 1000;
+        if (advanced + tod <= now + CATCHUP_FUTURE_TOLERANCE_MS) this.catchupCursorDayMs = advanced;
       }
       this.catchupLastTodMs = tod;
       let candidate = this.catchupCursorDayMs + tod;
+      if (candidate > now + CATCHUP_FUTURE_TOLERANCE_MS) candidate = now;
+      // 钳制只限本次 catchup 内（lastTs 随 reset 清零），实时行另有 liveLastTs
       if (candidate < this.lastTs) candidate = this.lastTs;
       this.lastTs = candidate;
       return candidate;
     }
 
     // 实时行必须锚到当前墙钟（会话可跨日）；catchup 且目录名失败才用 mtime 单次午夜回卷
-    const anchor = catchup ? this.sessionAnchorMs : Date.now();
+    const anchor = catchup ? this.sessionAnchorMs : now;
     if (!anchor) return undefined;
     const base = new Date(anchor);
     let candidate = new Date(
@@ -239,9 +273,15 @@ export class ArenaLogParser {
     ).getTime();
     // 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天（跨午夜回卷）
     if (candidate > anchor + 6 * 60 * 60 * 1000) candidate -= 24 * 60 * 60 * 1000;
-    // 单调防御：文件内行序即时间序；折叠错误不得让事件回退，否则 W/L 窗口串轮
-    if (candidate < this.lastTs) candidate = this.lastTs;
-    this.lastTs = candidate;
+    // 单调防御：文件内行序即时间序；折叠错误不得让事件回退，否则 W/L 窗口串轮。
+    // catchup（mtime 兜底）与实时各用各的水位：catchup 推到未来的水位不得钳住实时事件
+    if (catchup) {
+      if (candidate < this.lastTs) candidate = this.lastTs;
+      this.lastTs = candidate;
+    } else {
+      if (candidate < this.liveLastTs) candidate = this.liveLastTs;
+      this.liveLastTs = candidate;
+    }
     return candidate;
   }
 
@@ -252,6 +292,8 @@ export class ArenaLogParser {
 
   handleLine(raw: string, catchup = false): void {
     this.currentCatchup = catchup;
+    // BOM 容错（解码出口已统一剥除，这里兜底）
+    if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
     const lm = RE_LOG_LINE.exec(raw);
     const t = (lm ? lm[2] : raw).trim();
     if (!t) return;
@@ -260,15 +302,22 @@ export class ArenaLogParser {
     let m: RegExpExecArray | null;
 
     if ((m = RE_CLIENT_CHOOSE.exec(t))) {
-      // 相邻回显只吞一次：真实日志会把同一选择连打两行，但连续两轮选同一张
-      // 普通卡时，两条 pick 之间不一定夹杂其他行。吞掉回显后清空 lastChoose，
-      // 第三条同名同 id 视为新一轮选择。
+      // 回显判定用行内时间：同名同 id 且与上一条真实选择相隔 ≤ 回显窗口才是回显；
+      // 回显不成对时（只打了一行）连续两轮选同一张牌不会再被误吞。
+      // 无时间前缀的行退回"相邻同 key 吞一次"的旧口径。
       const key = `${m[1]}|${m[2]}`;
+      const tod = timeOfDayMs(lm?.[1]);
       if (key === this.lastChoose) {
-        this.lastChoose = '';
-        return;
+        if (tod < 0 || this.lastChooseTodMs < 0) {
+          this.lastChoose = '';
+          return;
+        }
+        const gap = tod - this.lastChooseTodMs;
+        const wrapped = gap < 0 ? gap + 24 * 60 * 60 * 1000 : gap;
+        if (wrapped <= CLIENT_CHOOSE_ECHO_WINDOW_MS) return;
       }
       this.lastChoose = key;
+      this.lastChooseTodMs = tod;
 
       const name = m[1].trim();
       const cardId = m[2].trim();

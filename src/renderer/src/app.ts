@@ -435,6 +435,12 @@ function renderStatus(): void {
   } else {
     autoLaunchRow.classList.add('hidden');
   }
+  // 日志摄入故障（L-02 追赶降级 / L-20 解析异常超阈值）：失败才显示行
+  const ingestRow = $('#st-ingest-row');
+  ingestRow.classList.toggle('hidden', !hs.logIngestError);
+  if (hs.logIngestError) {
+    setV('#st-ingest', fmt('status.logIngestError', { err: hs.logIngestError }), 'err');
+  }
 
   const cloudRow = $('#st-cloud-row');
   cloudRow.classList.remove('hidden');

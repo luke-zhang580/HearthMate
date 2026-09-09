@@ -5,15 +5,22 @@ import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  CATCHUP_FAIL_BUDGET_MS,
+  CATCHUP_MAX_FAILURES,
   findLineStart,
+  lineExceedsBytes,
   LogWatcher,
+  logIngestErrorText,
   mergePowerLoadingLines,
   interleaveDecksIntoBatches,
   deckLineDueAt,
   splitCatchupLogLines,
+  SPECTATE_CONTROL_BEGIN_LINE,
+  SPECTATE_CONTROL_END_LINE,
   wholeCatchupStart,
   MAX_WHOLE_CATCHUP_BYTES,
 } from '../hs/logWatcher';
+import { LoadingScreenParser } from '../hs/loadingScreen';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
@@ -946,4 +953,301 @@ test('latestSessionDir: 旧会话仍在增长时缓存期内不误切到尚未�
   fs.appendFileSync(powerFile, POWER('TAG_CHANGE Entity=old tag=TURN value=3') + '\r\n');
   tick(w);
   assert.equal(w.logsDir, sess, '仅旧会话增长不得提前放弃当前目录');
+});
+
+/** 让指定文件名的 openSync 持续抛错（其余文件正常）；返回恢复函数 */
+function failOpenFor(fileName: string, code: string): () => void {
+  const mutableFs = fsDefault as unknown as { openSync: typeof fs.openSync };
+  const originalOpen = mutableFs.openSync;
+  mutableFs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
+    if (String(args[0]).endsWith(fileName)) {
+      const error = new Error(`persistent ${code}`) as NodeJS.ErrnoException;
+      error.code = code;
+      throw error;
+    }
+    return (originalOpen as (...values: Parameters<typeof fs.openSync>) => number)(...args);
+  }) as typeof fs.openSync;
+  return () => {
+    mutableFs.openSync = originalOpen;
+  };
+}
+
+test('L-02 initSession: Decks.log 持续 EACCES 不再卡死整条摄入链：其它文件照常追赶，超次数预算后降级进增量并透出', () => {
+  const { hsDir, sess } = makeSession();
+  const decksFile = path.join(sess, 'Decks.log');
+  fs.writeFileSync(decksFile, `${P('Finding Game With Deck:')}\r\n${P('### 旧卡组')}\r\n`);
+  fs.writeFileSync(path.join(sess, 'LoadingScreen.log'), `${LOADING('HUB', 'GAMEPLAY')}\r\n`);
+  fs.writeFileSync(path.join(sess, 'Arena.log'), `${P('DraftManager.OnBegin - x')}\r\n`);
+  fs.writeFileSync(path.join(sess, 'Power.log'), `${P(CREATE_GAME)}\r\n`);
+  const restore = failOpenFor('Decks.log', 'EACCES');
+  const watcher = new LogWatcher(() => hsDir);
+  const got: { kind: string; catchup: boolean; lines: string[] }[] = [];
+  for (const kind of ['power-lines', 'decks-lines', 'loading-lines', 'arena-lines']) {
+    watcher.on(kind, (lines: string[], catchup: boolean) => got.push({ kind, catchup, lines }));
+  }
+  let statusEvents = 0;
+  watcher.on('status', () => statusEvents++);
+  let catchupEnds = 0;
+  watcher.on('power-catchup-end', () => catchupEnds++);
+  try {
+    watcher.start();
+    watcher.stop();
+    // 首次 tick：Decks 失败，但 Loading / Arena 各自独立完成；Power 等 Decks 收口
+    assert.deepEqual(
+      got.map((g) => g.kind),
+      ['loading-lines', 'arena-lines'],
+      'Decks 失败不阻塞 Loading / Arena 的追赶',
+    );
+    assert.equal(watcher.ingestError, undefined, '预算内重试不报错');
+    for (let i = 1; i < CATCHUP_MAX_FAILURES - 1; i++) tick(watcher);
+    assert.equal(catchupEnds, 0, '降级前 Power 仍在等待');
+    tick(watcher); // 第 CATCHUP_MAX_FAILURES 次失败 → 降级
+  } finally {
+    restore();
+  }
+  assert.ok(watcher.ingestError, '降级必须透出');
+  assert.match(watcher.ingestError!, /Decks\.log: EACCES ×5/);
+  assert.ok(statusEvents >= 2, '降级时发 status 让状态页立即刷新');
+  const power = got.filter((g) => g.kind === 'power-lines');
+  assert.equal(power.length, 1, 'Decks 降级后 Power 追赶随即进行');
+  assert.equal(power[0].catchup, true);
+  assert.ok(power[0].lines[0].includes(CREATE_GAME));
+  assert.equal(catchupEnds, 1);
+  assert.equal(got.filter((g) => g.kind === 'decks-lines').length, 0, '跳过的存量 Decks 不重放');
+
+  // 降级后进入增量：故障恢复后新写入的 Decks 行按实时下发，存量不重放
+  fs.appendFileSync(decksFile, `${P('Finished Editing Deck:')}\r\n`);
+  tick(watcher);
+  const decks = got.filter((g) => g.kind === 'decks-lines');
+  assert.equal(decks.length, 1);
+  assert.equal(decks[0].catchup, false);
+  assert.deepEqual(decks[0].lines, [P('Finished Editing Deck:')]);
+  assert.match(watcher.ingestError!, /Decks\.log/, '故障文案保留到会话解除');
+});
+
+test('L-02 initSession: Power.log 持续 EIO 超时间预算后降级：存量 Decks 仍整批下发，power-catchup-end 照发', () => {
+  const { hsDir, sess } = makeSession();
+  fs.writeFileSync(path.join(sess, 'Decks.log'), `${P('Finding Game With Deck:')}\r\n`);
+  fs.writeFileSync(path.join(sess, 'Power.log'), `${P(CREATE_GAME)}\r\n`);
+  let now = 1_000_000;
+  const restore = failOpenFor('Power.log', 'EIO');
+  const watcher = new LogWatcher(
+    () => hsDir,
+    undefined,
+    () => now,
+  );
+  const got: { kind: string; catchup: boolean; lines: string[] }[] = [];
+  for (const kind of ['power-lines', 'decks-lines']) {
+    watcher.on(kind, (lines: string[], catchup: boolean) => got.push({ kind, catchup, lines }));
+  }
+  let catchupEnds = 0;
+  watcher.on('power-catchup-end', () => catchupEnds++);
+  try {
+    watcher.start();
+    watcher.stop();
+    assert.equal(got.length, 0, 'Decks 存量等 Power 追赶交错，Power 失败时不提前下发');
+    now += CATCHUP_FAIL_BUDGET_MS - 1;
+    tick(watcher);
+    assert.equal(catchupEnds, 0, '时间预算内继续重试');
+    now += 1;
+    tick(watcher);
+  } finally {
+    restore();
+  }
+  assert.equal(catchupEnds, 1, '降级即结束 Power 追赶阶段');
+  assert.deepEqual(
+    got.map((g) => g.kind),
+    ['decks-lines'],
+    '存量 Decks 不因 Power 降级而丢',
+  );
+  assert.equal(got[0].catchup, true);
+  assert.match(watcher.ingestError!, /Power\.log: EIO ×3, catchup skipped/);
+
+  // 增量继续：之后的新对局照常实时下发
+  fs.appendFileSync(path.join(sess, 'Power.log'), `${P(CREATE_GAME)}\r\n`);
+  tick(watcher);
+  const power = got.filter((g) => g.kind === 'power-lines');
+  assert.equal(power.length, 1);
+  assert.equal(power[0].catchup, false);
+
+  // 会话解除清空故障文案
+  fs.rmSync(path.join(hsDir, 'Logs'), { recursive: true, force: true });
+  tick(watcher);
+  assert.equal(watcher.ingestError, undefined);
+});
+
+test('logIngestErrorText：watcher 降级与 parser 异常摘要合成，均无则 undefined', () => {
+  assert.equal(logIngestErrorText(undefined, undefined), undefined);
+  assert.equal(
+    logIngestErrorText('Decks.log: EIO ×5, catchup skipped', undefined),
+    'Decks.log: EIO ×5, catchup skipped',
+  );
+  assert.match(
+    logIngestErrorText(undefined, { count: 12, last: 'boom' })!,
+    /12 parse errors.*boom/,
+  );
+  assert.match(logIngestErrorText('a', { count: 1, last: 'b' })!, /^a; Power\.log/);
+});
+
+test('L-08 / L-16 initSession: 保守观战 Begin 在流式回放抛错时仍无条件配对 End；追赶批 catchupFinal 显式 false', () => {
+  const { hsDir, sess } = makeSession();
+  const file = path.join(sess, 'Power.log');
+  const create = Buffer.from(P(CREATE_GAME) + '\r\n');
+  // CREATE_GAME 之前超过 64MiB 无标记 → 观战状态无法有界确认 → 合成 Begin 守卫
+  const anchor = 65 * 1024 * 1024;
+  const fd = fs.openSync(file, 'w');
+  try {
+    fs.writeSync(fd, Buffer.from('\n'), 0, 1, anchor - 1);
+    fs.writeSync(fd, create, 0, create.length, anchor);
+    fs.ftruncateSync(fd, anchor + create.length);
+  } finally {
+    fs.closeSync(fd);
+  }
+  type ReadSyncFn = (
+    fd: number,
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
+    position: number | null,
+  ) => number;
+  const mutableFs = fsDefault as unknown as { readSync: ReadSyncFn };
+  const originalRead = mutableFs.readSync;
+  let failOnce = true;
+  mutableFs.readSync = (fd, buffer, offset, length, position) => {
+    // 只让流式回放的那次读（起点恰为 CREATE_GAME 行首、长度恰为该行）失败一次
+    if (failOnce && position === anchor && length === create.length) {
+      failOnce = false;
+      const error = new Error('stream EIO') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalRead(fd, buffer, offset, length, position);
+  };
+  const watcher = new LogWatcher(() => hsDir);
+  const got: { lines: string[]; catchup: boolean; final: boolean | undefined }[] = [];
+  watcher.on('power-lines', (lines: string[], catchup: boolean, final?: boolean) =>
+    got.push({ lines, catchup, final }),
+  );
+  try {
+    watcher.start();
+    watcher.stop();
+    assert.deepEqual(
+      got.map((g) => g.lines[0]),
+      [SPECTATE_CONTROL_BEGIN_LINE, SPECTATE_CONTROL_END_LINE],
+      '抛错的追赶也必须 Begin/End 配对，否则 spectating 悬挂',
+    );
+    tick(watcher); // 重试成功
+  } finally {
+    mutableFs.readSync = originalRead;
+  }
+  const lines = got.map((g) => g.lines[0]);
+  assert.deepEqual(lines.slice(2, 3), [SPECTATE_CONTROL_BEGIN_LINE]);
+  assert.ok(lines[3].includes(CREATE_GAME));
+  assert.equal(lines[4], SPECTATE_CONTROL_END_LINE);
+  assert.ok(
+    got.every((g) => g.catchup === true && g.final === false),
+    '追赶期所有 power-lines（含控制信号）catchupFinal 显式 false，收尾只由 power-catchup-end 驱动',
+  );
+});
+
+test('L-13 initSession / Tail: UTF-8 BOM 在解码出口剥除，首行不丢', () => {
+  const { hsDir, sess } = makeSession();
+  const powerFile = path.join(sess, 'Power.log');
+  const filler = POWER(`TAG_CHANGE Entity=GameEntity tag=NUM_TURNS_LEFT value=${'9'.repeat(200)}`);
+  fs.writeFileSync(powerFile, `\uFEFF${P(CREATE_GAME)}\r\n${filler}\r\n`);
+  fs.writeFileSync(path.join(sess, 'Decks.log'), `\uFEFF${P('Finding Game With Deck:')}\r\n`);
+  const { w, power, decks } = startCapturing(hsDir);
+  assert.equal(power.length, 1);
+  assert.equal(power[0].lines[0], P(CREATE_GAME), 'catchup 首行无 BOM');
+  assert.equal(decks[0]?.lines[0], P('Finding Game With Deck:'), '整读追赶首行无 BOM');
+
+  // 文件被截断重建（变短 → 从 0 起增量读）时同样剥除
+  const short = POWER('TAG_CHANGE Entity=GameEntity tag=TURN value=1');
+  fs.writeFileSync(powerFile, `\uFEFF${short}\r\n`);
+  tick(w);
+  assert.equal(power.length, 2);
+  assert.deepEqual(power[1].lines, [short], 'Tail 首块无 BOM');
+});
+
+test('L-24 interleaveDecksIntoBatches：三十万行同类批次合并不因参数展开栈溢出', () => {
+  const big = Array.from({ length: 300_000 }, () => POWER('TAG_CHANGE Entity=1 tag=TURN value=1'));
+  const out = interleaveDecksIntoBatches(
+    [
+      { kind: 'power-lines', lines: [POWER(CREATE_GAME)] },
+      { kind: 'power-lines', lines: big },
+    ],
+    [P('Finding Game With Deck:')],
+  );
+  assert.equal(
+    out.reduce((sum, batch) => sum + batch.lines.length, 0),
+    300_002,
+  );
+});
+
+test('L-25 lineExceedsBytes / Tail：超长行按 UTF-8 字节而非字符数判定', () => {
+  assert.equal(lineExceedsBytes('x'.repeat(10), 10), false);
+  assert.equal(lineExceedsBytes('x'.repeat(11), 10), true);
+  assert.equal(lineExceedsBytes('中'.repeat(4), 10), true, '4 个中文 = 12 字节');
+  assert.equal(lineExceedsBytes('中'.repeat(3), 10), false);
+
+  const { hsDir, sess } = makeSession();
+  const powerFile = path.join(sess, 'Power.log');
+  fs.writeFileSync(powerFile, '');
+  const { w, power } = startCapturing(hsDir);
+  const tooLong = P('中'.repeat(400 * 1024)); // ≈1.2 MiB，字符数 < 1 MiB
+  const okLong = P('中'.repeat(300 * 1024)); // ≈0.9 MiB
+  fs.appendFileSync(powerFile, `${tooLong}\n${okLong}\n`);
+  tick(w);
+  assert.equal(power.length, 1);
+  assert.deepEqual(
+    power[0].lines.map((l) => l.length),
+    [okLong.length],
+    '超 1 MiB 字节的行丢弃，未超的保留',
+  );
+});
+
+test('L-26 LoadingScreenParser：只取 currMode，prevMode 不再捕获', () => {
+  const parser = new LoadingScreenParser();
+  const seen: string[] = [];
+  parser.onChange = (scene) => seen.push(scene);
+  parser.handleLine(LOADING('HUB', 'GAMEPLAY'));
+  parser.handleLine(LOADING('GAMEPLAY', 'GAMEPLAY'));
+  parser.handleLine(LOADING('GAMEPLAY', 'HUB'));
+  assert.deepEqual(seen, ['GAMEPLAY', 'HUB']);
+  assert.equal(parser.scene, 'HUB');
+});
+
+test('L-06 interleaveDecksIntoBatches：Decks 发完后不再逐行算时间，剩余行照原序原样透传', () => {
+  const anchor = new Date(2026, 7, 14, 12, 0, 0).getTime();
+  const tail = [
+    'D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=TURN value=1',
+    // 无时间前缀 / 时间乱序的行在跳过分支下同样不得被丢弃或重排
+    'GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=TURN value=2',
+    'D 09:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=TURN value=3',
+  ];
+  const power = ['D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME', ...tail];
+  const merged = interleaveDecksIntoBatches(
+    [{ kind: 'power-lines', lines: power }],
+    ['D 09:59:00.0000000 Decks - deck=A'],
+    anchor,
+    anchor,
+    anchor,
+  );
+  assert.deepEqual(
+    merged.map((batch) => batch.kind),
+    ['decks-lines', 'power-lines'],
+  );
+  assert.deepEqual(merged[1].lines, power, 'Decks 发完后的行原序原样');
+
+  // 完全没有 Decks 时是恒等映射（同一条跳过分支的极端情形），且返回的是副本
+  const batches = [
+    { kind: 'power-lines' as const, lines: power },
+    { kind: 'loading-lines' as const, lines: [LOADING('HUB', 'GAMEPLAY')] },
+  ];
+  const none = interleaveDecksIntoBatches(batches, [], anchor, anchor, anchor);
+  assert.deepEqual(none, [
+    { kind: 'power-lines', lines: power },
+    { kind: 'loading-lines', lines: [LOADING('HUB', 'GAMEPLAY')] },
+  ]);
+  assert.notEqual(none[0].lines, batches[0].lines, '不得把调用方的数组直接透出');
 });

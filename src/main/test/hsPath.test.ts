@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   hsInstallCandidates,
+  hsInstallDirsFromProductDb,
+  detectHsInstallDirs,
   HS_INSTALL_CANDIDATES,
   HS_POWERSHELL_TIMEOUT_MS,
   HS_PROCESS_CHECK_MS,
@@ -21,20 +23,30 @@ import {
   overlayShouldFollowHsProcess,
   pickHsInstallDir,
   powershellExePath,
+  productDbPath,
   resolveHsLogsDir,
   stdoutOrEmpty,
   tasklistExePath,
   windowsSystem32Path,
 } from '../hsPath';
 
-test('isHsInstallDir：有 exe 或 Logs 即算安装目录', () => {
+test('isHsInstallDir：exe / Hearthstone_Data 即算；孤立 Logs 不算，Logs+Data 才算（L-15）', () => {
   const files = new Set(['D:\\Hearthstone\\Hearthstone.exe']);
   assert.equal(
     isHsInstallDir('D:\\Hearthstone', (p) => files.has(p)),
     true,
   );
   assert.equal(
+    isHsInstallDir('F:\\Hearthstone', (p) => p.endsWith('\\Hearthstone_Data')),
+    true,
+  );
+  assert.equal(
     isHsInstallDir('E:\\Hearthstone', (p) => p.endsWith('\\Logs')),
+    false,
+    '任何带 Logs 子目录的文件夹都不该被当成炉石',
+  );
+  assert.equal(
+    isHsInstallDir('E:\\Hearthstone', (p) => p.endsWith('\\Logs') || p.endsWith('\\Data')),
     true,
   );
   assert.equal(
@@ -43,15 +55,92 @@ test('isHsInstallDir：有 exe 或 Logs 即算安装目录', () => {
   );
 });
 
-test('pickHsInstallDir：自定义优先；空串跳过；都不中返回空', () => {
-  const files = new Set(['D:\\Hearthstone\\Logs']);
+test('hsInstallDirsFromProductDb：从 product.db 二进制里扫出炉石路径（正斜杠归一、去重、排除 .exe/_Data）', () => {
+  const db = Buffer.concat([
+    Buffer.from([0x0a, 0x2a]),
+    Buffer.from('C:/Program Files (x86)/Hearthstone'),
+    Buffer.from([0x12, 0x05, 0x00]),
+    Buffer.from('C:/Program Files (x86)/Hearthstone/Hearthstone.exe'),
+    Buffer.from([0x1a]),
+    Buffer.from('D:\\Games\\Hearthstone\\Hearthstone_Data'),
+    Buffer.from([0x22]),
+    Buffer.from('E:/Games/Overwatch'),
+  ]);
+  assert.deepEqual(hsInstallDirsFromProductDb(db), [
+    'C:\\Program Files (x86)\\Hearthstone',
+    'D:\\Games\\Hearthstone',
+  ]);
+  assert.deepEqual(hsInstallDirsFromProductDb(Buffer.alloc(0)), []);
+  assert.equal(productDbPath(undefined), 'C:\\ProgramData\\Battle.net\\Agent\\product.db');
+  assert.equal(productDbPath('D:\\PD'), 'D:\\PD\\Battle.net\\Agent\\product.db');
+});
+
+test('HS_INSTALL_CANDIDATES：前 5 个保持原序，其后覆盖 C–Z 盘符常见布局且不重复', () => {
+  assert.deepEqual(HS_INSTALL_CANDIDATES.slice(0, 5), [
+    'C:\\Program Files (x86)\\Hearthstone',
+    'C:\\Program Files\\Hearthstone',
+    'D:\\Program Files (x86)\\Hearthstone',
+    'D:\\Hearthstone',
+    'E:\\Hearthstone',
+  ]);
+  assert.ok(HS_INSTALL_CANDIDATES.includes('F:\\Games\\Hearthstone'));
+  assert.ok(HS_INSTALL_CANDIDATES.includes('Z:\\Program Files\\Hearthstone'));
+  assert.equal(new Set(HS_INSTALL_CANDIDATES).size, HS_INSTALL_CANDIDATES.length);
+  // 自定义路径去空白后排最前，并对默认候选去重（大小写不敏感）
+  const list = hsInstallCandidates(' c:\\program files\\hearthstone ');
+  assert.equal(list[0], 'c:\\program files\\hearthstone');
+  assert.equal(list.filter((d) => d.toLowerCase() === 'c:\\program files\\hearthstone').length, 1);
+  assert.deepEqual(hsInstallCandidates(undefined), [...HS_INSTALL_CANDIDATES]);
+});
+
+test('pickHsInstallDir：自定义优先；空串跳过；静态候选全落空才读 product.db 兜底（L-15）', () => {
+  const files = new Set(['D:\\Hearthstone\\Logs', 'D:\\Hearthstone\\Data']);
   const exists = (p: string) => files.has(p);
+  let detectCalls = 0;
+  const detect = (): string[] => {
+    detectCalls++;
+    return ['Q:\\Steam\\Hearthstone'];
+  };
   assert.equal(
-    pickHsInstallDir(['', 'D:\\Hearthstone', 'E:\\Hearthstone'], exists),
+    pickHsInstallDir(['', 'D:\\Hearthstone', 'E:\\Hearthstone'], exists, detect),
     'D:\\Hearthstone',
   );
-  assert.equal(pickHsInstallDir(['C:\\Nope', 'E:\\Hearthstone'], exists), '');
-  assert.equal(pickHsInstallDir(['  D:\\Hearthstone  '], exists), 'D:\\Hearthstone');
+  assert.equal(detectCalls, 0, '静态候选命中时不读 product.db');
+  assert.equal(pickHsInstallDir(['C:\\Nope', 'E:\\Hearthstone'], exists, detect), '');
+  assert.equal(detectCalls, 1, '全落空才读一次');
+  assert.equal(pickHsInstallDir(['  D:\\Hearthstone  '], exists, detect), 'D:\\Hearthstone');
+
+  // 兜底命中：product.db 里的目录经同一套 isHsInstallDir 校验
+  const q = new Set(['Q:\\Steam\\Hearthstone\\Hearthstone.exe']);
+  assert.equal(
+    pickHsInstallDir(['C:\\Nope'], (p) => q.has(p), detect),
+    'Q:\\Steam\\Hearthstone',
+  );
+  // 探测到但校验不过 → 仍返回空串
+  assert.equal(
+    pickHsInstallDir(['C:\\Nope'], () => false, detect),
+    '',
+  );
+});
+
+test('detectHsInstallDirs：读盘失败退化成空数组，不抛到调用方（L-15）', () => {
+  assert.deepEqual(
+    detectHsInstallDirs(() => {
+      const err = new Error('nope') as NodeJS.ErrnoException;
+      err.code = 'ENOENT';
+      throw err;
+    }, 'C:\\PD'),
+    [],
+  );
+  const seen: string[] = [];
+  assert.deepEqual(
+    detectHsInstallDirs((p) => {
+      seen.push(p);
+      return Buffer.from('junk C:/Games/Hearthstone junk');
+    }, 'D:\\PD'),
+    ['C:\\Games\\Hearthstone'],
+  );
+  assert.deepEqual(seen, ['D:\\PD\\Battle.net\\Agent\\product.db']);
 });
 
 test('hsProcessListedInTasklist：大小写不敏感；缺进程为 false', () => {

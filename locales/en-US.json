@@ -368,6 +368,8 @@
   "status.hotkeyRegisterFailed": "Hotkey {accel} failed to register (possibly taken by another app); change it in Settings",
   "status.autoLaunch": "Auto-launch",
   "status.autoLaunchFailed": "Failed to apply the auto-launch setting (rejected by the OS); retry or configure it manually",
+  "status.logIngest": "Log ingest",
+  "status.logIngestError": "Degraded: {err}",
   "overlay.myDeck": "My deck",
   "overlay.opponent": "Opponent",
   "overlay.yourOpponent": "Your Opponent",

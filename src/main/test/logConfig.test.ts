@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   clipLogConfigError,
+  editLogConfigText,
   ensureLogConfig,
   logConfigHasLocalAppData,
   logConfigPath,
@@ -87,4 +88,87 @@ test('clipLogConfigError：Error 与非 Error 都截到 300', () => {
   assert.equal(logConfigHasLocalAppData('C:\\Users\\x\\AppData\\Local'), true);
   assert.equal(logConfigShouldEnsure(false), true);
   assert.equal(logConfigShouldEnsure(true), false);
+});
+
+test('L-04 ensureLogConfig：行内替换——注释 / 空行 / 未知 section / 孤儿键原样保留，只改需要的行', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-logcfg-'));
+  const file = logConfigPath(dir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const original = [
+    '; 用户自己的注释',
+    'OrphanKey=1', // 首个 section 之前的孤儿键：不得并入任何 section
+    '',
+    '[Zone]',
+    'LogLevel=1',
+    'FilePrinting=true',
+    '',
+    '[Power]',
+    'LogLevel=1',
+    'FilePrinting=false', // 需要改的行
+    '# Power 段内注释',
+    'ConsolePrinting=false',
+    'ScreenPrinting=false',
+    '',
+    '[FullScreenFX]',
+    'LogLevel=1',
+    '',
+  ].join('\r\n');
+  fs.writeFileSync(file, original);
+  const res = ensureLogConfig(dir);
+  assert.equal(res.changed, true);
+  const text = fs.readFileSync(file, 'utf8');
+  const lines = text.split('\r\n');
+  assert.equal(lines[0], '; 用户自己的注释');
+  assert.equal(lines[1], 'OrphanKey=1', '孤儿键留在原位');
+  assert.ok(text.includes('[Zone]\r\nLogLevel=1\r\nFilePrinting=true\r\n'), '用户 section 原样');
+  assert.ok(text.includes('[FullScreenFX]\r\nLogLevel=1'), '用户 section 原样');
+  assert.ok(text.includes('# Power 段内注释'), 'section 内注释保留');
+  const power = sectionOf(text, 'Power');
+  assert.equal(power.get('FilePrinting'), 'true', '只把需要的行改掉');
+  assert.equal(power.get('Verbose'), 'true', '缺键补在该 section 内');
+  const powerIdx = lines.indexOf('[Power]');
+  const verboseIdx = lines.indexOf('Verbose=true');
+  const fxIdx = lines.indexOf('[FullScreenFX]');
+  assert.ok(powerIdx < verboseIdx && verboseIdx < fxIdx, '补的键落在 Power 段内');
+  assert.equal(sectionOf(text, 'Zone').has('Verbose'), false, '不污染其它 section');
+  for (const sec of ['Decks', 'LoadingScreen', 'Arena']) {
+    assert.equal(sectionOf(text, sec).get('FilePrinting'), 'true', `${sec} 追加到文件尾`);
+  }
+  // 第二遍无改动、文本逐字不变
+  assert.equal(ensureLogConfig(dir).changed, false);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+});
+
+test('editLogConfigText：行尾风格与末尾换行跟随原文；空文本用 CRLF', () => {
+  const lf = editLogConfigText(
+    '[Power]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Decks]\nLogLevel=1\n',
+  );
+  assert.equal(lf.changed, true);
+  assert.ok(!lf.text.includes('\r\n'), 'LF 原文保持 LF');
+  assert.ok(lf.text.endsWith('\n'));
+  assert.equal(sectionOf(lf.text, 'Decks').get('FilePrinting'), 'true');
+  const noTrailing = editLogConfigText('[Power]\r\nLogLevel=1');
+  assert.ok(!noTrailing.text.endsWith('\n'), '原文无末尾换行则不加');
+  const empty = editLogConfigText('');
+  assert.ok(empty.text.startsWith('[Power]\r\n'));
+  assert.ok(empty.text.endsWith('\r\n'));
+  const fine = editLogConfigText(empty.text);
+  assert.equal(fine.changed, false);
+  assert.equal(fine.text, empty.text);
+});
+
+test('L-05 ensureLogConfig：读失败（非 ENOENT）中止并抛出，绝不把读不到当空文件覆盖用户配置', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-logcfg-'));
+  const file = logConfigPath(dir);
+  // 把 log.config 位置做成目录：readFileSync 抛 EISDIR（非 ENOENT）
+  fs.mkdirSync(file, { recursive: true });
+  assert.throws(
+    () => ensureLogConfig(dir),
+    (err: NodeJS.ErrnoException) => err.code === 'EISDIR',
+  );
+  assert.ok(fs.statSync(file).isDirectory(), '未做任何写入');
+  assert.equal(
+    fs.readdirSync(path.dirname(file)).some((n) => n.includes('.tmp')),
+    false,
+  );
 });
