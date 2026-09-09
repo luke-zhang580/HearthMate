@@ -5,6 +5,8 @@
  * `draws > pool` 时按抽完池计。overlay 抽牌%与持有%共用此口径。
  */
 export function atLeastOneDrawProb(copies: number, pool: number, draws: number): number {
+  // NaN 与 ±Infinity 不进乘法链（NaN <= 0 为 false 会一路算成 NaN）
+  if (!Number.isFinite(copies) || !Number.isFinite(pool) || !Number.isFinite(draws)) return 0;
   if (copies <= 0 || draws <= 0 || pool <= 0) return 0;
   const k = draws > pool ? pool : draws;
   const r = copies > pool ? pool : copies;

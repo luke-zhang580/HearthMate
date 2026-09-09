@@ -15,7 +15,8 @@ test('atLeastOneHoldPercent: 无法抽满非目标则 100%；无未知手牌或�
   assert.equal(atLeastOneHoldPercent(2, 2, 1), 100);
   assert.equal(atLeastOneHoldPercent(1, 3, 0), 0);
   assert.equal(atLeastOneHoldPercent(0, 3, 1), 0);
-  assert.equal(atLeastOneHoldPercent(1, 2, 3), 0);
+  // 未知手牌比池还多是记账不一致：按池已抽完计 → 100%，不能断言「绝对不在手」（C-18）
+  assert.equal(atLeastOneHoldPercent(1, 2, 3), 100);
   assert.equal(Math.round(atLeastOneDrawProb(1, 3, 1) * 100), 33);
   assert.equal(atLeastOneDrawProb(2, 2, 1), 1);
   assert.equal(atLeastOneDrawProb(1, 2, 5), 1);
@@ -41,4 +42,12 @@ test('holdChanceForCard: 已知在手为 100；无未知槽不猜', () => {
     holdChanceForCard({ remaining: 1, pool: 3, unknownHand: 1, knownInHand: false }),
     33,
   );
+});
+
+test('atLeastOneDrawProb: NaN / Infinity 不进乘法链，一律 0（C-18）', () => {
+  assert.equal(atLeastOneDrawProb(Number.NaN, 3, 1), 0);
+  assert.equal(atLeastOneDrawProb(1, Number.NaN, 1), 0);
+  assert.equal(atLeastOneDrawProb(1, 3, Number.NaN), 0);
+  assert.equal(atLeastOneDrawProb(1, Number.POSITIVE_INFINITY, 1), 0);
+  assert.equal(Number.isNaN(atLeastOneDrawProb(2, 30, 4)), false);
 });

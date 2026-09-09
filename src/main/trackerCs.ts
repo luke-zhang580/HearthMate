@@ -1431,7 +1431,10 @@ export class CsOps {
 
   collectGrave(mine: boolean, ev: Extract<PowerEvent, { type: 'zone' }>): void {
     let kind: GraveKind | null = null;
-    if (ev.from === 'PLAY' && this.cardsDb.get(ev.cardId)?.type === 'MINION') {
+    // 随从阵亡与武器从场上进墓地（被摧毁 / 替换）都记 died：武器亡语（斩星巨刃 GDB_726
+    // 的圣契减费）靠这条入账（C-02）；机制池 / 阵亡计数只看随从，不受武器影响
+    const fromPlayType = ev.from === 'PLAY' ? this.cardsDb.get(ev.cardId)?.type : undefined;
+    if (fromPlayType === 'MINION' || fromPlayType === 'WEAPON') {
       kind = 'died';
     } else if (ev.from === 'HAND' && !ev.beingPlayed) {
       kind = 'discarded';

@@ -636,7 +636,8 @@ test('heroPower / menagerie auto 显隐', () => {
   assert.equal(cthunPiecesCount(1, 1, 1, 1), 4);
   assert.deepEqual(boardKeywordMarks({ taunt: true, silenced: true }), ['taunt', 'silence']);
   assert.equal(playOrderRightWithMarks(2, '3/4', ['嘲讽']), '3/4 #2 嘲讽');
-  assert.equal(bgPoolRemaining(4), 12);
+  assert.equal(bgPoolRemaining(4, 15), 11, 'T1 现行 15 份（B-25）');
+  assert.equal(bgPoolRemaining(4, undefined), undefined, '份数未知则剩余未知');
   assert.equal(titanAbilityLine(2), '2/3');
   assert.equal(titanAbilityLine(undefined), undefined);
 });

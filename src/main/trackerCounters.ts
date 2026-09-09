@@ -1,8 +1,12 @@
 /**
  * 计数器视图（CountersVM）：构筑会话计数 + 我方卡组/对手牌表的协同判定。
  * 读 Tracker 的 cs / entries / sideboards，不持有自己的对局状态。
+ *
+ * 协同判定（deckTouches* / oppTouches*）按「卡组版本」记忆化（C-05）：
+ * 我方看 entries + 备牌的 dbf 集合，对手看已打出 id 集合 + 导入牌表；
+ * 签名不变就复用上一帧的 86 个布尔，不再每次广播重遍历整副牌。
  */
-import type { CardsDb } from './cards';
+import type { CardData, CardsDb } from './cards';
 import {
   ABYSSAL_COUNTER_CARDS,
   ABYSSAL_CURSE_TOKENS,
@@ -22,7 +26,6 @@ import {
   WATCH_POST_CARDS,
   WATCH_POST_COUNTER_CARDS,
   cardHasMechanic,
-  countInPlayWithMechanic,
   countPlayedAgainst,
   countPlayedSpellSchool,
   countPlayedWithMechanic,
@@ -68,6 +71,134 @@ import type { ConstructedSession } from './gameSession';
 import type { CountersVM } from './types';
 import { schoolsToList, type DeckEntry } from './trackerModel';
 
+/** 我方卡组（entries + 备牌）触及的协同标志；键名即 CountersVM 字段 */
+type MySynergyFlags = Pick<
+  CountersVM,
+  | 'myOverloadSynergy'
+  | 'myElementalsSynergy'
+  | 'myDragonsSynergy'
+  | 'myExcavateSynergy'
+  | 'myCorpsesSynergy'
+  | 'mySchoolsSynergy'
+  | 'myCthunSynergy'
+  | 'myJadeSynergy'
+  | 'myGalakrondSynergy'
+  | 'myCthunShatteredSynergy'
+  | 'myPogoSynergy'
+  | 'myWatchPostSynergy'
+  | 'myLibramSynergy'
+  | 'myRelicSynergy'
+  | 'myAbyssalSynergy'
+  | 'myImbueSynergy'
+  | 'myStarshipSynergy'
+  | 'mySecretsSynergy'
+  | 'myHolySynergy'
+  | 'mySpellsPlayedSynergy'
+  | 'myComboSynergy'
+  | 'myOtherClassSynergy'
+  | 'myShuffledSynergy'
+  | 'myHeroAttacksSynergy'
+  | 'myElementalStreakSynergy'
+  | 'myLocationsUsedSynergy'
+  | 'myDamageOnTurnSynergy'
+  | 'myDragonsSummonedSynergy'
+  | 'myPiratesSummonedSynergy'
+  | 'myTreantsSynergy'
+  | 'myTreantsDeadSynergy'
+  | 'myEarthenGolemsSynergy'
+  | 'myVolatileSkeletonsSynergy'
+  | 'myElwynnBoarsSynergy'
+  | 'myChaoticTendrilsSynergy'
+  | 'myNotInDeckSynergy'
+  | 'myOverloadGameSynergy'
+  | 'mySpellManaSynergy'
+  | 'myLibramReductionSynergy'
+  | 'myDiscoversSynergy'
+  | 'myDragonsInHandSynergy'
+> & { myCeaselessSynergy: boolean };
+
+/** 对手（已打出 + 导入牌表）触及的协同标志 */
+type OppSynergyFlags = Pick<
+  CountersVM,
+  | 'oppOverloadSynergy'
+  | 'oppElementalsSynergy'
+  | 'oppDragonsSynergy'
+  | 'oppExcavateSynergy'
+  | 'oppCorpsesSynergy'
+  | 'oppSchoolsSynergy'
+  | 'oppCthunSynergy'
+  | 'oppJadeSynergy'
+  | 'oppGalakrondSynergy'
+  | 'oppCthunShatteredSynergy'
+  | 'oppPogoSynergy'
+  | 'oppWatchPostSynergy'
+  | 'oppLibramSynergy'
+  | 'oppRelicSynergy'
+  | 'oppAbyssalSynergy'
+  | 'oppImbueSynergy'
+  | 'oppStarshipSynergy'
+  | 'oppSecretsSynergy'
+  | 'oppHolySynergy'
+  | 'oppSpellsPlayedSynergy'
+  | 'oppComboSynergy'
+  | 'oppOtherClassSynergy'
+  | 'oppShuffledSynergy'
+  | 'oppHeroAttacksSynergy'
+  | 'oppElementalStreakSynergy'
+  | 'oppLocationsUsedSynergy'
+  | 'oppDamageOnTurnSynergy'
+  | 'oppDragonsSummonedSynergy'
+  | 'oppPiratesSummonedSynergy'
+  | 'oppTreantsSynergy'
+  | 'oppTreantsDeadSynergy'
+  | 'oppEarthenGolemsSynergy'
+  | 'oppVolatileSkeletonsSynergy'
+  | 'oppElwynnBoarsSynergy'
+  | 'oppChaoticTendrilsSynergy'
+  | 'oppNotInDeckSynergy'
+  | 'oppOverloadGameSynergy'
+  | 'oppSpellManaSynergy'
+  | 'oppLibramReductionSynergy'
+> & { oppCeaselessSynergy: boolean };
+
+/** 已解析的卡（协同扫描只看这几个字段） */
+type SynergyCard = {
+  id: string;
+  mechanics?: string[];
+  races?: string[];
+  type?: string;
+  spellSchool?: string;
+};
+
+/**
+ * 回合切换时我方 / 对手的「本回合 → 上一回合」归档（C-03）：
+ * 元素连击推进、法术 / 元素本回合数归档为上一回合、本回合出牌 / 抽牌 / 阵亡清零。
+ * 正常翻边与额外回合（TURN 前进但仍是我）都必须走这一份，否则额外回合期间
+ * 女王护卫（上一回合法术数）虚高、元素连击少加 1（C-25）。
+ */
+export function rollTurnCounters(cs: ConstructedSession, side: 'me' | 'opp'): void {
+  if (side === 'me') {
+    // 元素连击：刚结束的回合打过元素则连续回合 +1，否则归零（艾泽里特巨人 / 燃灯元素口径）
+    cs.myElementalStreak = cs.myElementalsThisTurn > 0 ? cs.myElementalStreak + 1 : 0;
+    cs.mySpellsLastTurn = cs.mySpellsThisTurn;
+    cs.myElementalsLastTurn = cs.myElementalsThisTurn;
+    cs.mySpellsThisTurn = 0;
+    cs.myElementalsThisTurn = 0;
+    cs.myCardsPlayedThisTurn = 0;
+    cs.myCardsDrawnThisTurn = 0;
+    cs.myMinionsDiedThisTurn = 0;
+  } else {
+    cs.oppElementalStreak = cs.oppElementalsThisTurn > 0 ? cs.oppElementalStreak + 1 : 0;
+    cs.oppSpellsLastTurn = cs.oppSpellsThisTurn;
+    cs.oppElementalsLastTurn = cs.oppElementalsThisTurn;
+    cs.oppSpellsThisTurn = 0;
+    cs.oppElementalsThisTurn = 0;
+    cs.oppCardsPlayedThisTurn = 0;
+    cs.oppCardsDrawnThisTurn = 0;
+    cs.oppMinionsDiedThisTurn = 0;
+  }
+}
+
 export interface CountersHost {
   cs: ConstructedSession;
   entries: Map<number, DeckEntry>;
@@ -99,456 +230,224 @@ export class CountersOps {
     return this.host.resolveOppPid(candidates);
   }
 
+  /** 卡牌查找统一口径（C-13）：精确 id → 剥 CORE_/VAN_ / 复刻前缀，数值计数与协同点亮同用 */
+  private lookup(id: string): CardData | undefined {
+    return this.cardsDb.getByAlias(id);
+  }
+
+  /**
+   * 「谁是对手」单一判定（C-11）：不是我的 controller 且（对手 pid 已解析则必须相等）。
+   * 场攻 / 星舰零件都用它，不再一处 else 兜底、一处严格相等。
+   */
+  private isOppController(controller: number, oppPid: number): boolean {
+    if (controller === this.cs.myPlayerId) return false;
+    return oppPid <= 0 || controller === oppPid;
+  }
+
+  /**
+   * 记忆化槽：sig 是 dbf / id 集合签名；probe 是签名里第一张卡的对象引用——
+   * 卡库重载（换语言 / 刷新）会换出新对象，签名不变也要重算。
+   */
+  private mySynergyMemo: { sig: string; probe: CardData | null; flags: MySynergyFlags } | null =
+    null;
+  private oppSynergyMemo: { sig: string; probe: CardData | null; flags: OppSynergyFlags } | null =
+    null;
+
   countersVM(): CountersVM | null {
-    const myFatigue = this.cs.fatigue.get(this.cs.myPlayerId) ?? 0;
-    const oppFatigue = this.cs.fatigue.get(this.resolveOppPid()) ?? 0;
-    const mySpellSchools = schoolsToList(this.cs.mySpellSchools);
-    const oppSpellSchools = schoolsToList(this.cs.oppSpellSchools);
+    const oppPid = this.resolveOppPid();
+    const values = this.counterValues(oppPid);
+    if (!this.cs.game.inGame && this.allZero(values)) return null;
+    const mine = this.mySynergies();
+    const opp = this.oppSynergies();
+    const { myCeaselessSynergy, ...myFlags } = mine;
+    const { oppCeaselessSynergy, ...oppFlags } = opp;
+    return {
+      ...values,
+      ...myFlags,
+      ...oppFlags,
+      ceaselessSynergy: myCeaselessSynergy || oppCeaselessSynergy,
+    };
+  }
+
+  /** 数值 / 列表类计数（每帧算，都是 O(状态大小) 的轻量累加） */
+  private counterValues(
+    oppPid: number,
+  ): Omit<CountersVM, keyof MySynergyFlags | keyof OppSynergyFlags> {
+    const cs = this.cs;
+    const me = cs.myPlayerId;
+    const myOf = (m: Map<number, number>): number => m.get(me) ?? 0;
+    const oppOf = (m: Map<number, number>): number => m.get(oppPid) ?? 0;
     let myBoardAtk = 0;
     let oppBoardAtk = 0;
-    for (const [eid, m] of this.cs.minionsInPlay) {
-      const atk = this.cs.playAtk.get(eid)?.atk ?? 0;
-      if (m.controller === this.cs.myPlayerId) myBoardAtk += atk;
-      else oppBoardAtk += atk;
+    for (const [eid, m] of cs.minionsInPlay) {
+      const atk = cs.playAtk.get(eid)?.atk ?? 0;
+      if (m.controller === me) myBoardAtk += atk;
+      else if (this.isOppController(m.controller, oppPid)) oppBoardAtk += atk;
     }
-    const oppPid = this.resolveOppPid();
-    const myCorpses = this.cs.corpses.get(this.cs.myPlayerId) ?? 0;
-    const oppCorpses = this.cs.corpses.get(oppPid) ?? 0;
-    const myCorpsesSpent = this.cs.corpsesSpent.get(this.cs.myPlayerId) ?? 0;
-    const oppCorpsesSpent = this.cs.corpsesSpent.get(oppPid) ?? 0;
-    const myExcavate = this.cs.excavateTier.get(this.cs.myPlayerId) ?? 0;
-    const oppExcavate = this.cs.excavateTier.get(oppPid) ?? 0;
-    const myMaxResources = this.cs.maxResources.get(this.cs.myPlayerId) ?? 0;
-    const oppMaxResources = this.cs.maxResources.get(oppPid) ?? 0;
-    const myOverloadOwed = this.cs.overloadOwed.get(this.cs.myPlayerId) ?? 0;
-    const oppOverloadOwed = this.cs.overloadOwed.get(oppPid) ?? 0;
-    const myOverloadLocked = this.cs.overloadLocked.get(this.cs.myPlayerId) ?? 0;
-    const oppOverloadLocked = this.cs.overloadLocked.get(oppPid) ?? 0;
-    const myHeroPower = this.cs.heroPowerUsed.get(this.cs.myPlayerId) ?? 0;
-    const oppHeroPower = this.cs.heroPowerUsed.get(oppPid) ?? 0;
-    const myTribes = uniqueMinionRaces(this.cs.myPlayed.keys(), (id) =>
-      this.cardsDb.getByAlias(id),
-    );
-    const oppTribes = uniqueMinionRaces(this.cs.oppPlayed.keys(), (id) =>
-      this.cardsDb.getByAlias(id),
-    );
-    const myCthunAtk = this.cs.cthunAtkBuff.get(this.cs.myPlayerId) ?? 0;
-    const myCthunHp = this.cs.cthunHpBuff.get(this.cs.myPlayerId) ?? 0;
-    const oppCthunAtk = this.cs.cthunAtkBuff.get(oppPid) ?? 0;
-    const oppCthunHp = this.cs.cthunHpBuff.get(oppPid) ?? 0;
-    const myJade = this.cs.jadeGolem.get(this.cs.myPlayerId) ?? 0;
-    const oppJade = this.cs.jadeGolem.get(oppPid) ?? 0;
-    const myGalakrond = this.cs.invokeCount.get(this.cs.myPlayerId) ?? 0;
-    const oppGalakrond = this.cs.invokeCount.get(oppPid) ?? 0;
-    const myCthunPieces = cthunPiecesCount(
-      this.cs.cthunEye.get(this.cs.myPlayerId) ?? 0,
-      this.cs.cthunBody.get(this.cs.myPlayerId) ?? 0,
-      this.cs.cthunMaw.get(this.cs.myPlayerId) ?? 0,
-      this.cs.cthunHeart.get(this.cs.myPlayerId) ?? 0,
-    );
-    const oppCthunPieces = cthunPiecesCount(
-      this.cs.cthunEye.get(oppPid) ?? 0,
-      this.cs.cthunBody.get(oppPid) ?? 0,
-      this.cs.cthunMaw.get(oppPid) ?? 0,
-      this.cs.cthunHeart.get(oppPid) ?? 0,
-    );
-    const myPogo = countPlayedAgainst(this.cs.myPlayed, POGO_COUNTER_CARDS);
-    const oppPogo = countPlayedAgainst(this.cs.oppPlayed, POGO_COUNTER_CARDS);
-    const myWatchPost = countPlayedAgainst(this.cs.myPlayed, WATCH_POST_CARDS);
-    const oppWatchPost = countPlayedAgainst(this.cs.oppPlayed, WATCH_POST_CARDS);
-    const myLibram = countPlayedAgainst(this.cs.myPlayed, LIBRAM_CARDS);
-    const oppLibram = countPlayedAgainst(this.cs.oppPlayed, LIBRAM_CARDS);
-    const myRelic = countPlayedAgainst(this.cs.myPlayed, RELIC_CARDS);
-    const oppRelic = countPlayedAgainst(this.cs.oppPlayed, RELIC_CARDS);
+    const lookup = (id: string) => this.lookup(id);
     const myAbyssalCurse = this.abyssalCurseInHand(true);
     const oppAbyssalCurse = this.abyssalCurseInHand(false);
-    const myImbue = this.cs.imbue.get(this.cs.myPlayerId) ?? 0;
-    const oppImbue = this.cs.imbue.get(oppPid) ?? 0;
-    const myStarship = this.cs.starshipDiscount.get(this.cs.myPlayerId) ?? 0;
-    const oppStarship = this.cs.starshipDiscount.get(oppPid) ?? 0;
-    const lookup = (id: string) => this.cardsDb.getByAlias(id);
-    const mySecrets = countPlayedWithMechanic(this.cs.myPlayed, 'SECRET', lookup);
-    const oppSecrets = countPlayedWithMechanic(this.cs.oppPlayed, 'SECRET', lookup);
-    const myHoly = countPlayedSpellSchool(this.cs.myPlayed, 'HOLY', lookup);
-    const oppHoly = countPlayedSpellSchool(this.cs.oppPlayed, 'HOLY', lookup);
-    const myStarshipPieces = countInPlayWithMechanic(
-      this.cs.minionsInPlay.values(),
-      this.cs.myPlayerId,
-      'STARSHIP',
-      lookup,
-    );
-    const oppStarshipPieces = countInPlayWithMechanic(
-      this.cs.minionsInPlay.values(),
-      oppPid,
-      'STARSHIP',
-      lookup,
-    );
-
-    // ---- 2026-09 扩充（对标 Firestone；见 specialCounters 表注释）----
-    const myKlass = this.classOfPlayer(this.cs.myPlayerId);
-    const oppKlass = this.classOfPlayer(oppPid);
-    const mySpellsPlayed = countPlayedWithType(this.cs.myPlayed, 'SPELL', lookup);
-    const oppSpellsPlayed = countPlayedWithType(this.cs.oppPlayed, 'SPELL', lookup);
-    const myCombo = countPlayedWithMechanic(this.cs.myPlayed, 'COMBO', lookup);
-    const oppCombo = countPlayedWithMechanic(this.cs.oppPlayed, 'COMBO', lookup);
-    const myOtherClass = countPlayedOtherClass(this.cs.myPlayed, myKlass, lookup);
-    const oppOtherClass = countPlayedOtherClass(this.cs.oppPlayed, oppKlass, lookup);
-    const myElementalStreak = elementalStreakDisplay(
-      this.cs.myElementalStreak,
-      this.cs.myElementalsThisTurn,
-    );
-    const oppElementalStreak = elementalStreakDisplay(
-      this.cs.oppElementalStreak,
-      this.cs.oppElementalsThisTurn,
-    );
-    const myTreantsDead = countDiedAgainst(this.cs.myGrave.values(), TREANT_TOKEN_IDS);
-    const oppTreantsDead = countDiedAgainst(this.cs.oppGrave.values(), TREANT_TOKEN_IDS);
-    const myVolatileSkeletons = countDiedAgainst(this.cs.myGrave.values(), VOLATILE_SKELETON_IDS);
-    const oppVolatileSkeletons = countDiedAgainst(this.cs.oppGrave.values(), VOLATILE_SKELETON_IDS);
-    const myElwynnBoars = countDiedAgainst(this.cs.myGrave.values(), ELWYNN_BOAR_IDS);
-    const oppElwynnBoars = countDiedAgainst(this.cs.oppGrave.values(), ELWYNN_BOAR_IDS);
-    const myChaoticTendrils = countPlayedAgainst(this.cs.myPlayed, CHAOTIC_TENDRIL_IDS);
-    const oppChaoticTendrils = countPlayedAgainst(this.cs.oppPlayed, CHAOTIC_TENDRIL_IDS);
-    const ceaseless = ceaselessEvents({
-      myPlayed: sumCounts(this.cs.myPlayed),
-      oppPlayed: sumCounts(this.cs.oppPlayed),
-      myDrawn: this.cs.myCardsDrawn,
-      oppDrawn: this.cs.oppCardsDrawn,
-      myDied: this.cs.myMinionsDied,
-      oppDied: this.cs.oppMinionsDied,
-    });
-    const myDragonsInHand = countHandWithRace(this.cs.myHand.values(), 'DRAGON', lookup);
-    const myOverloadGame = this.cs.overloadThisGame.get(this.cs.myPlayerId) ?? 0;
-    const oppOverloadGame = this.cs.overloadThisGame.get(oppPid) ?? 0;
-    const myLibramReduction = libramReductionTotal(this.cs.myPlayed, this.cs.myGrave.values());
-    const oppLibramReduction = libramReductionTotal(this.cs.oppPlayed, this.cs.oppGrave.values());
-    const empty =
-      myFatigue === 0 &&
-      oppFatigue === 0 &&
-      this.cs.myMinionsDied === 0 &&
-      this.cs.oppMinionsDied === 0 &&
-      this.cs.myMinionsDiedThisTurn === 0 &&
-      this.cs.oppMinionsDiedThisTurn === 0 &&
-      this.cs.myCardsDrawnThisTurn === 0 &&
-      this.cs.oppCardsDrawnThisTurn === 0 &&
-      mySpellSchools.length === 0 &&
-      oppSpellSchools.length === 0 &&
-      this.cs.myCardsDrawn === 0 &&
-      this.cs.oppCardsDrawn === 0 &&
-      myBoardAtk === 0 &&
-      oppBoardAtk === 0 &&
-      this.cs.myCardsPlayedThisTurn === 0 &&
-      this.cs.oppCardsPlayedThisTurn === 0 &&
-      myCorpses === 0 &&
-      oppCorpses === 0 &&
-      myCorpsesSpent === 0 &&
-      oppCorpsesSpent === 0 &&
-      myExcavate === 0 &&
-      oppExcavate === 0 &&
-      this.cs.myDragonsPlayed === 0 &&
-      this.cs.oppDragonsPlayed === 0 &&
-      this.cs.myClassPlayed === 0 &&
-      this.cs.oppClassPlayed === 0 &&
-      myMaxResources === 0 &&
-      oppMaxResources === 0 &&
-      myOverloadOwed === 0 &&
-      oppOverloadOwed === 0 &&
-      myOverloadLocked === 0 &&
-      oppOverloadLocked === 0 &&
-      this.cs.mySpellsThisTurn === 0 &&
-      this.cs.oppSpellsThisTurn === 0 &&
-      this.cs.mySpellsLastTurn === 0 &&
-      this.cs.oppSpellsLastTurn === 0 &&
-      this.cs.myElementalsThisTurn === 0 &&
-      this.cs.oppElementalsThisTurn === 0 &&
-      this.cs.myElementalsLastTurn === 0 &&
-      this.cs.oppElementalsLastTurn === 0 &&
-      myHeroPower === 0 &&
-      oppHeroPower === 0 &&
-      myTribes.length === 0 &&
-      oppTribes.length === 0 &&
-      myCthunAtk === 0 &&
-      myCthunHp === 0 &&
-      oppCthunAtk === 0 &&
-      oppCthunHp === 0 &&
-      myJade === 0 &&
-      oppJade === 0 &&
-      myGalakrond === 0 &&
-      oppGalakrond === 0 &&
-      myCthunPieces === 0 &&
-      oppCthunPieces === 0 &&
-      myPogo === 0 &&
-      oppPogo === 0 &&
-      myWatchPost === 0 &&
-      oppWatchPost === 0 &&
-      myLibram === 0 &&
-      oppLibram === 0 &&
-      myRelic === 0 &&
-      oppRelic === 0 &&
-      (myAbyssalCurse ?? 0) === 0 &&
-      (oppAbyssalCurse ?? 0) === 0 &&
-      myImbue === 0 &&
-      oppImbue === 0 &&
-      myStarship === 0 &&
-      oppStarship === 0 &&
-      mySecrets === 0 &&
-      oppSecrets === 0 &&
-      myHoly === 0 &&
-      oppHoly === 0 &&
-      myStarshipPieces === 0 &&
-      oppStarshipPieces === 0 &&
-      mySpellsPlayed === 0 &&
-      oppSpellsPlayed === 0 &&
-      myCombo === 0 &&
-      oppCombo === 0 &&
-      myOtherClass === 0 &&
-      oppOtherClass === 0 &&
-      this.cs.myShuffled === 0 &&
-      this.cs.oppShuffled === 0 &&
-      this.cs.myDiscovers === 0 &&
-      this.cs.myHeroAttacks === 0 &&
-      this.cs.oppHeroAttacks === 0 &&
-      myElementalStreak === 0 &&
-      oppElementalStreak === 0 &&
-      this.cs.myLocationsUsed === 0 &&
-      this.cs.oppLocationsUsed === 0 &&
-      this.cs.myDamageOnTurn === 0 &&
-      this.cs.oppDamageOnTurn === 0 &&
-      this.cs.myDragonsSummoned === 0 &&
-      this.cs.oppDragonsSummoned === 0 &&
-      this.cs.myPiratesSummoned === 0 &&
-      this.cs.oppPiratesSummoned === 0 &&
-      this.cs.myTreants === 0 &&
-      this.cs.oppTreants === 0 &&
-      myTreantsDead === 0 &&
-      oppTreantsDead === 0 &&
-      this.cs.myEarthenGolems === 0 &&
-      this.cs.oppEarthenGolems === 0 &&
-      myVolatileSkeletons === 0 &&
-      oppVolatileSkeletons === 0 &&
-      myElwynnBoars === 0 &&
-      oppElwynnBoars === 0 &&
-      myChaoticTendrils === 0 &&
-      oppChaoticTendrils === 0 &&
-      ceaseless === 0 &&
-      myDragonsInHand === 0 &&
-      this.cs.myNotInDeckPlayed === 0 &&
-      this.cs.oppNotInDeckPlayed === 0 &&
-      myOverloadGame === 0 &&
-      oppOverloadGame === 0 &&
-      this.cs.mySpellMana === 0 &&
-      this.cs.oppSpellMana === 0 &&
-      myLibramReduction === 0 &&
-      oppLibramReduction === 0;
-    if (!this.cs.game.inGame && empty) return null;
     return {
-      myFatigue,
-      oppFatigue,
-      myMinionsDied: this.cs.myMinionsDied,
-      oppMinionsDied: this.cs.oppMinionsDied,
-      myMinionsDiedThisTurn: this.cs.myMinionsDiedThisTurn,
-      oppMinionsDiedThisTurn: this.cs.oppMinionsDiedThisTurn,
-      mySpellSchools,
-      oppSpellSchools,
-      myCardsDrawn: this.cs.myCardsDrawn,
-      oppCardsDrawn: this.cs.oppCardsDrawn,
-      myCardsDrawnThisTurn: this.cs.myCardsDrawnThisTurn,
-      oppCardsDrawnThisTurn: this.cs.oppCardsDrawnThisTurn,
+      myFatigue: myOf(cs.fatigue),
+      oppFatigue: oppOf(cs.fatigue),
+      myMinionsDied: cs.myMinionsDied,
+      oppMinionsDied: cs.oppMinionsDied,
+      myMinionsDiedThisTurn: cs.myMinionsDiedThisTurn,
+      oppMinionsDiedThisTurn: cs.oppMinionsDiedThisTurn,
+      mySpellSchools: schoolsToList(cs.mySpellSchools),
+      oppSpellSchools: schoolsToList(cs.oppSpellSchools),
+      myCardsDrawn: cs.myCardsDrawn,
+      oppCardsDrawn: cs.oppCardsDrawn,
+      myCardsDrawnThisTurn: cs.myCardsDrawnThisTurn,
+      oppCardsDrawnThisTurn: cs.oppCardsDrawnThisTurn,
       myBoardAtk,
       oppBoardAtk,
-      myCardsPlayedThisTurn: this.cs.myCardsPlayedThisTurn,
-      oppCardsPlayedThisTurn: this.cs.oppCardsPlayedThisTurn,
-      myCorpses,
-      oppCorpses,
-      myCorpsesSpent,
-      oppCorpsesSpent,
-      myExcavate,
-      oppExcavate,
-      myDragonsPlayed: this.cs.myDragonsPlayed,
-      oppDragonsPlayed: this.cs.oppDragonsPlayed,
-      myClassPlayed: this.cs.myClassPlayed,
-      oppClassPlayed: this.cs.oppClassPlayed,
-      myMaxResources,
-      oppMaxResources,
-      myOverloadOwed,
-      oppOverloadOwed,
-      myOverloadLocked,
-      oppOverloadLocked,
-      mySpellsThisTurn: this.cs.mySpellsThisTurn,
-      oppSpellsThisTurn: this.cs.oppSpellsThisTurn,
-      mySpellsLastTurn: this.cs.mySpellsLastTurn,
-      oppSpellsLastTurn: this.cs.oppSpellsLastTurn,
-      myElementalsThisTurn: this.cs.myElementalsThisTurn,
-      oppElementalsThisTurn: this.cs.oppElementalsThisTurn,
-      myElementalsLastTurn: this.cs.myElementalsLastTurn,
-      oppElementalsLastTurn: this.cs.oppElementalsLastTurn,
-      myHeroPower,
-      oppHeroPower,
-      myTribes,
-      oppTribes,
-      myOverloadSynergy: this.deckTouchesMechanic('OVERLOAD'),
-      oppOverloadSynergy: this.oppTouchesMechanic('OVERLOAD'),
-      myElementalsSynergy: this.deckTouchesRace('ELEMENTAL'),
-      oppElementalsSynergy: this.oppTouchesRace('ELEMENTAL'),
-      myDragonsSynergy: this.deckTouchesCounter(DRAGON_COUNTER_CARDS),
-      oppDragonsSynergy: this.oppTouchesCounter(DRAGON_COUNTER_CARDS),
-      myExcavateSynergy: this.deckTouchesCounter(EXCAVATE_COUNTER_CARDS),
-      oppExcavateSynergy: this.oppTouchesCounter(EXCAVATE_COUNTER_CARDS),
-      myCorpsesSynergy: this.deckTouchesCounter(CORPSE_COUNTER_CARDS),
-      oppCorpsesSynergy: this.oppTouchesCounter(CORPSE_COUNTER_CARDS),
-      mySchoolsSynergy: this.deckTouchesCounter(SCHOOL_COUNTER_CARDS),
-      oppSchoolsSynergy: this.oppTouchesCounter(SCHOOL_COUNTER_CARDS),
-      myCthunAtk,
-      myCthunHp,
-      oppCthunAtk,
-      oppCthunHp,
-      myJade,
-      oppJade,
-      myGalakrond,
-      oppGalakrond,
-      myCthunPieces,
-      oppCthunPieces,
-      myPogo,
-      oppPogo,
-      myWatchPost,
-      oppWatchPost,
-      myLibram,
-      oppLibram,
-      myRelic,
-      oppRelic,
+      myCardsPlayedThisTurn: cs.myCardsPlayedThisTurn,
+      oppCardsPlayedThisTurn: cs.oppCardsPlayedThisTurn,
+      myCorpses: myOf(cs.corpses),
+      oppCorpses: oppOf(cs.corpses),
+      myCorpsesSpent: myOf(cs.corpsesSpent),
+      oppCorpsesSpent: oppOf(cs.corpsesSpent),
+      myExcavate: myOf(cs.excavateTier),
+      oppExcavate: oppOf(cs.excavateTier),
+      myDragonsPlayed: cs.myDragonsPlayed,
+      oppDragonsPlayed: cs.oppDragonsPlayed,
+      myClassPlayed: cs.myClassPlayed,
+      oppClassPlayed: cs.oppClassPlayed,
+      myMaxResources: myOf(cs.maxResources),
+      oppMaxResources: oppOf(cs.maxResources),
+      myOverloadOwed: myOf(cs.overloadOwed),
+      oppOverloadOwed: oppOf(cs.overloadOwed),
+      myOverloadLocked: myOf(cs.overloadLocked),
+      oppOverloadLocked: oppOf(cs.overloadLocked),
+      mySpellsThisTurn: cs.mySpellsThisTurn,
+      oppSpellsThisTurn: cs.oppSpellsThisTurn,
+      mySpellsLastTurn: cs.mySpellsLastTurn,
+      oppSpellsLastTurn: cs.oppSpellsLastTurn,
+      myElementalsThisTurn: cs.myElementalsThisTurn,
+      oppElementalsThisTurn: cs.oppElementalsThisTurn,
+      myElementalsLastTurn: cs.myElementalsLastTurn,
+      oppElementalsLastTurn: cs.oppElementalsLastTurn,
+      myHeroPower: myOf(cs.heroPowerUsed),
+      oppHeroPower: oppOf(cs.heroPowerUsed),
+      myTribes: uniqueMinionRaces(cs.myPlayed.keys(), lookup),
+      oppTribes: uniqueMinionRaces(cs.oppPlayed.keys(), lookup),
+      myCthunAtk: myOf(cs.cthunAtkBuff),
+      myCthunHp: myOf(cs.cthunHpBuff),
+      oppCthunAtk: oppOf(cs.cthunAtkBuff),
+      oppCthunHp: oppOf(cs.cthunHpBuff),
+      myJade: myOf(cs.jadeGolem),
+      oppJade: oppOf(cs.jadeGolem),
+      myGalakrond: myOf(cs.invokeCount),
+      oppGalakrond: oppOf(cs.invokeCount),
+      myCthunPieces: cthunPiecesCount(
+        myOf(cs.cthunEye),
+        myOf(cs.cthunBody),
+        myOf(cs.cthunMaw),
+        myOf(cs.cthunHeart),
+      ),
+      oppCthunPieces: cthunPiecesCount(
+        oppOf(cs.cthunEye),
+        oppOf(cs.cthunBody),
+        oppOf(cs.cthunMaw),
+        oppOf(cs.cthunHeart),
+      ),
+      myPogo: countPlayedAgainst(cs.myPlayed, POGO_COUNTER_CARDS),
+      oppPogo: countPlayedAgainst(cs.oppPlayed, POGO_COUNTER_CARDS),
+      // 岗哨「打出」口径：卡戈尔卡文是「召唤」，但构筑中没有任何牌能召唤岗哨，
+      // 打出 = 召唤，差值恒 0（C-14）；若日后出现召唤岗哨的牌需改为进场计数。
+      myWatchPost: countPlayedAgainst(cs.myPlayed, WATCH_POST_CARDS),
+      oppWatchPost: countPlayedAgainst(cs.oppPlayed, WATCH_POST_CARDS),
+      myLibram: countPlayedAgainst(cs.myPlayed, LIBRAM_CARDS),
+      oppLibram: countPlayedAgainst(cs.oppPlayed, LIBRAM_CARDS),
+      myRelic: countPlayedAgainst(cs.myPlayed, RELIC_CARDS),
+      oppRelic: countPlayedAgainst(cs.oppPlayed, RELIC_CARDS),
       myAbyssalCurse,
       oppAbyssalCurse,
-      myCthunSynergy: this.deckTouchesCounter(CTHUN_COUNTER_CARDS),
-      oppCthunSynergy: this.oppTouchesCounter(CTHUN_COUNTER_CARDS),
-      myJadeSynergy:
-        this.deckTouchesCounter(JADE_COUNTER_CARDS) || this.deckTouchesMechanic('JADE_GOLEM'),
-      oppJadeSynergy:
-        this.oppTouchesCounter(JADE_COUNTER_CARDS) || this.oppTouchesMechanic('JADE_GOLEM'),
-      myGalakrondSynergy:
-        this.deckTouchesCounter(GALAKROND_COUNTER_CARDS) || this.deckTouchesMechanic('INVOKE'),
-      oppGalakrondSynergy:
-        this.oppTouchesCounter(GALAKROND_COUNTER_CARDS) || this.oppTouchesMechanic('INVOKE'),
-      myCthunShatteredSynergy: this.deckTouchesCounter(CTHUN_SHATTERED_COUNTER_CARDS),
-      oppCthunShatteredSynergy: this.oppTouchesCounter(CTHUN_SHATTERED_COUNTER_CARDS),
-      myPogoSynergy: this.deckTouchesCounter(POGO_COUNTER_CARDS),
-      oppPogoSynergy: this.oppTouchesCounter(POGO_COUNTER_CARDS),
-      myWatchPostSynergy: this.deckTouchesCounter(WATCH_POST_COUNTER_CARDS),
-      oppWatchPostSynergy: this.oppTouchesCounter(WATCH_POST_COUNTER_CARDS),
-      myLibramSynergy:
-        this.deckTouchesCounter(LIBRAM_COUNTER_CARDS) || this.deckTouchesMechanic('LIBRAM'),
-      oppLibramSynergy:
-        this.oppTouchesCounter(LIBRAM_COUNTER_CARDS) || this.oppTouchesMechanic('LIBRAM'),
-      myRelicSynergy: this.deckTouchesCounter(RELIC_COUNTER_CARDS),
-      oppRelicSynergy: this.oppTouchesCounter(RELIC_COUNTER_CARDS),
-      myAbyssalSynergy: this.deckTouchesCounter(ABYSSAL_COUNTER_CARDS),
-      oppAbyssalSynergy: this.oppTouchesCounter(ABYSSAL_COUNTER_CARDS),
-      myImbue,
-      oppImbue,
-      myStarship,
-      oppStarship,
-      mySecrets,
-      oppSecrets,
-      myHoly,
-      oppHoly,
-      myStarshipPieces,
-      oppStarshipPieces,
-      myImbueSynergy: this.deckTouchesMechanic('IMBUE'),
-      oppImbueSynergy: this.oppTouchesMechanic('IMBUE'),
-      myStarshipSynergy: this.deckTouchesMechanic('STARSHIP'),
-      oppStarshipSynergy: this.oppTouchesMechanic('STARSHIP'),
-      mySecretsSynergy: this.deckTouchesMechanic('SECRET'),
-      oppSecretsSynergy: this.oppTouchesMechanic('SECRET'),
-      myHolySynergy: this.deckTouchesSpellSchool('HOLY'),
-      oppHolySynergy: this.oppTouchesSpellSchool('HOLY'),
-      mySpellsPlayed: mySpellsPlayed,
-      oppSpellsPlayed: oppSpellsPlayed,
-      mySpellsPlayedSynergy: this.deckTouchesCounter(SPELLS_PLAYED_COUNTER_CARDS),
-      oppSpellsPlayedSynergy: this.oppTouchesCounter(SPELLS_PLAYED_COUNTER_CARDS),
-      myCombo: myCombo,
-      oppCombo: oppCombo,
-      myComboSynergy: this.deckTouchesCounter(COMBO_COUNTER_CARDS),
-      oppComboSynergy: this.oppTouchesCounter(COMBO_COUNTER_CARDS),
-      myOtherClass: myOtherClass,
-      oppOtherClass: oppOtherClass,
-      myOtherClassSynergy: this.deckTouchesCounter(OTHER_CLASS_COUNTER_CARDS),
-      oppOtherClassSynergy: this.oppTouchesCounter(OTHER_CLASS_COUNTER_CARDS),
-      myShuffled: this.cs.myShuffled,
-      oppShuffled: this.cs.oppShuffled,
-      myShuffledSynergy: this.deckTouchesCounter(SHUFFLED_COUNTER_CARDS),
-      oppShuffledSynergy: this.oppTouchesCounter(SHUFFLED_COUNTER_CARDS),
-      myHeroAttacks: this.cs.myHeroAttacks,
-      oppHeroAttacks: this.cs.oppHeroAttacks,
-      myHeroAttacksSynergy: this.deckTouchesCounter(HERO_ATTACK_COUNTER_CARDS),
-      oppHeroAttacksSynergy: this.oppTouchesCounter(HERO_ATTACK_COUNTER_CARDS),
-      myElementalStreak: myElementalStreak,
-      oppElementalStreak: oppElementalStreak,
-      myElementalStreakSynergy: this.deckTouchesCounter(ELEMENTAL_STREAK_COUNTER_CARDS),
-      oppElementalStreakSynergy: this.oppTouchesCounter(ELEMENTAL_STREAK_COUNTER_CARDS),
-      myLocationsUsed: this.cs.myLocationsUsed,
-      oppLocationsUsed: this.cs.oppLocationsUsed,
-      myLocationsUsedSynergy: this.deckTouchesCounter(LOCATIONS_USED_COUNTER_CARDS),
-      oppLocationsUsedSynergy: this.oppTouchesCounter(LOCATIONS_USED_COUNTER_CARDS),
-      myDamageOnTurn: this.cs.myDamageOnTurn,
-      oppDamageOnTurn: this.cs.oppDamageOnTurn,
-      myDamageOnTurnSynergy: this.deckTouchesCounter(DAMAGE_ON_TURN_COUNTER_CARDS),
-      oppDamageOnTurnSynergy: this.oppTouchesCounter(DAMAGE_ON_TURN_COUNTER_CARDS),
-      myDragonsSummoned: this.cs.myDragonsSummoned,
-      oppDragonsSummoned: this.cs.oppDragonsSummoned,
-      myDragonsSummonedSynergy: this.deckTouchesCounter(DRAGONS_SUMMONED_COUNTER_CARDS),
-      oppDragonsSummonedSynergy: this.oppTouchesCounter(DRAGONS_SUMMONED_COUNTER_CARDS),
-      myPiratesSummoned: this.cs.myPiratesSummoned,
-      oppPiratesSummoned: this.cs.oppPiratesSummoned,
-      myPiratesSummonedSynergy: this.deckTouchesCounter(PIRATES_SUMMONED_COUNTER_CARDS),
-      oppPiratesSummonedSynergy: this.oppTouchesCounter(PIRATES_SUMMONED_COUNTER_CARDS),
-      myTreants: this.cs.myTreants,
-      oppTreants: this.cs.oppTreants,
-      myTreantsSynergy: this.deckTouchesCounter(TREANT_COUNTER_CARDS),
-      oppTreantsSynergy: this.oppTouchesCounter(TREANT_COUNTER_CARDS),
-      myTreantsDead: myTreantsDead,
-      oppTreantsDead: oppTreantsDead,
-      myTreantsDeadSynergy: this.deckTouchesCounter(TREANT_DEAD_COUNTER_CARDS),
-      oppTreantsDeadSynergy: this.oppTouchesCounter(TREANT_DEAD_COUNTER_CARDS),
-      myEarthenGolems: this.cs.myEarthenGolems,
-      oppEarthenGolems: this.cs.oppEarthenGolems,
-      myEarthenGolemsSynergy: this.deckTouchesCounter(EARTHEN_GOLEM_COUNTER_CARDS),
-      oppEarthenGolemsSynergy: this.oppTouchesCounter(EARTHEN_GOLEM_COUNTER_CARDS),
-      myVolatileSkeletons: myVolatileSkeletons,
-      oppVolatileSkeletons: oppVolatileSkeletons,
-      myVolatileSkeletonsSynergy: this.deckTouchesCounter(VOLATILE_SKELETON_COUNTER_CARDS),
-      oppVolatileSkeletonsSynergy: this.oppTouchesCounter(VOLATILE_SKELETON_COUNTER_CARDS),
-      myElwynnBoars: myElwynnBoars,
-      oppElwynnBoars: oppElwynnBoars,
-      myElwynnBoarsSynergy: this.deckTouchesCounter(ELWYNN_BOAR_IDS),
-      oppElwynnBoarsSynergy: this.oppTouchesCounter(ELWYNN_BOAR_IDS),
-      myChaoticTendrils: myChaoticTendrils,
-      oppChaoticTendrils: oppChaoticTendrils,
-      myChaoticTendrilsSynergy: this.deckTouchesCounter(CHAOTIC_TENDRIL_COUNTER_CARDS),
-      oppChaoticTendrilsSynergy: this.oppTouchesCounter(CHAOTIC_TENDRIL_COUNTER_CARDS),
-      myNotInDeck: this.cs.myNotInDeckPlayed,
-      oppNotInDeck: this.cs.oppNotInDeckPlayed,
-      myNotInDeckSynergy: this.deckTouchesCounter(NOT_IN_DECK_COUNTER_CARDS),
-      oppNotInDeckSynergy: this.oppTouchesCounter(NOT_IN_DECK_COUNTER_CARDS),
-      myOverloadGame: myOverloadGame,
-      oppOverloadGame: oppOverloadGame,
-      myOverloadGameSynergy: this.deckTouchesCounter(OVERLOAD_GAME_COUNTER_CARDS),
-      oppOverloadGameSynergy: this.oppTouchesCounter(OVERLOAD_GAME_COUNTER_CARDS),
-      mySpellMana: this.cs.mySpellMana,
-      oppSpellMana: this.cs.oppSpellMana,
-      mySpellManaSynergy: this.deckTouchesCounter(SPELL_MANA_COUNTER_CARDS),
-      oppSpellManaSynergy: this.oppTouchesCounter(SPELL_MANA_COUNTER_CARDS),
-      myLibramReduction: myLibramReduction,
-      oppLibramReduction: oppLibramReduction,
-      myLibramReductionSynergy: this.deckTouchesCounter(LIBRAM_REDUCTION_COUNTER_CARDS),
-      oppLibramReductionSynergy: this.oppTouchesCounter(LIBRAM_REDUCTION_COUNTER_CARDS),
-      myDiscovers: this.cs.myDiscovers,
-      myDiscoversSynergy: this.deckTouchesCounter(DISCOVER_COUNTER_CARDS),
-      myDragonsInHand,
-      myDragonsInHandSynergy: this.deckTouchesCounter(DRAGONS_IN_HAND_COUNTER_CARDS),
-      ceaseless,
-      ceaselessSynergy:
-        this.deckTouchesCounter(CEASELESS_COUNTER_CARDS) ||
-        this.oppTouchesCounter(CEASELESS_COUNTER_CARDS),
+      myImbue: myOf(cs.imbue),
+      oppImbue: oppOf(cs.imbue),
+      myStarship: myOf(cs.starshipDiscount),
+      oppStarship: oppOf(cs.starshipDiscount),
+      mySecrets: countPlayedWithMechanic(cs.myPlayed, 'SECRET', lookup),
+      oppSecrets: countPlayedWithMechanic(cs.oppPlayed, 'SECRET', lookup),
+      myHoly: countPlayedSpellSchool(cs.myPlayed, 'HOLY', lookup),
+      oppHoly: countPlayedSpellSchool(cs.oppPlayed, 'HOLY', lookup),
+      myStarshipPieces: this.starshipPieces((c) => c === me, lookup),
+      oppStarshipPieces: this.starshipPieces((c) => this.isOppController(c, oppPid), lookup),
+      // ---- 2026-09 扩充（对标 Firestone；见 specialCounters 表注释）----
+      mySpellsPlayed: countPlayedWithType(cs.myPlayed, 'SPELL', lookup),
+      oppSpellsPlayed: countPlayedWithType(cs.oppPlayed, 'SPELL', lookup),
+      myCombo: countPlayedWithMechanic(cs.myPlayed, 'COMBO', lookup),
+      oppCombo: countPlayedWithMechanic(cs.oppPlayed, 'COMBO', lookup),
+      myOtherClass: countPlayedOtherClass(cs.myPlayed, this.classOfPlayer(me), lookup),
+      oppOtherClass: countPlayedOtherClass(cs.oppPlayed, this.classOfPlayer(oppPid), lookup),
+      myShuffled: cs.myShuffled,
+      oppShuffled: cs.oppShuffled,
+      myHeroAttacks: cs.myHeroAttacks,
+      oppHeroAttacks: cs.oppHeroAttacks,
+      // 元素连击 / 女王护卫：额外回合也走 rollTurnCounters 归档，不会虚高（C-03 / C-25）
+      myElementalStreak: elementalStreakDisplay(cs.myElementalStreak, cs.myElementalsThisTurn),
+      oppElementalStreak: elementalStreakDisplay(cs.oppElementalStreak, cs.oppElementalsThisTurn),
+      myLocationsUsed: cs.myLocationsUsed,
+      oppLocationsUsed: cs.oppLocationsUsed,
+      myDamageOnTurn: cs.myDamageOnTurn,
+      oppDamageOnTurn: cs.oppDamageOnTurn,
+      myDragonsSummoned: cs.myDragonsSummoned,
+      oppDragonsSummoned: cs.oppDragonsSummoned,
+      myPiratesSummoned: cs.myPiratesSummoned,
+      oppPiratesSummoned: cs.oppPiratesSummoned,
+      myTreants: cs.myTreants,
+      oppTreants: cs.oppTreants,
+      myTreantsDead: countDiedAgainst(cs.myGrave.values(), TREANT_TOKEN_IDS),
+      oppTreantsDead: countDiedAgainst(cs.oppGrave.values(), TREANT_TOKEN_IDS),
+      myEarthenGolems: cs.myEarthenGolems,
+      oppEarthenGolems: cs.oppEarthenGolems,
+      myVolatileSkeletons: countDiedAgainst(cs.myGrave.values(), VOLATILE_SKELETON_IDS),
+      oppVolatileSkeletons: countDiedAgainst(cs.oppGrave.values(), VOLATILE_SKELETON_IDS),
+      myElwynnBoars: countDiedAgainst(cs.myGrave.values(), ELWYNN_BOAR_IDS),
+      oppElwynnBoars: countDiedAgainst(cs.oppGrave.values(), ELWYNN_BOAR_IDS),
+      myChaoticTendrils: countPlayedAgainst(cs.myPlayed, CHAOTIC_TENDRIL_IDS),
+      oppChaoticTendrils: countPlayedAgainst(cs.oppPlayed, CHAOTIC_TENDRIL_IDS),
+      myNotInDeck: cs.myNotInDeckPlayed,
+      oppNotInDeck: cs.oppNotInDeckPlayed,
+      myOverloadGame: myOf(cs.overloadThisGame),
+      oppOverloadGame: oppOf(cs.overloadThisGame),
+      mySpellMana: cs.mySpellMana,
+      oppSpellMana: cs.oppSpellMana,
+      myLibramReduction: libramReductionTotal(cs.myPlayed, cs.myGrave.values()),
+      oppLibramReduction: libramReductionTotal(cs.oppPlayed, cs.oppGrave.values()),
+      myDiscovers: cs.myDiscovers,
+      myDragonsInHand: countHandWithRace(cs.myHand.values(), 'DRAGON', lookup),
+      ceaseless: ceaselessEvents({
+        myPlayed: sumCounts(cs.myPlayed),
+        oppPlayed: sumCounts(cs.oppPlayed),
+        myDrawn: cs.myCardsDrawn,
+        oppDrawn: cs.oppCardsDrawn,
+        myDied: cs.myMinionsDied,
+        oppDied: cs.oppMinionsDied,
+      }),
     };
+  }
+
+  /** 局外且全部计数为空（0 / 空列表 / 未知）→ 不下发计数器面板 */
+  private allZero(values: Record<string, unknown>): boolean {
+    for (const v of Object.values(values)) {
+      if (v == null) continue;
+      if (Array.isArray(v) ? v.length > 0 : v !== 0) return false;
+    }
+    return true;
+  }
+
+  private starshipPieces(
+    isSide: (controller: number) => boolean,
+    lookup: (id: string) => { mechanics?: readonly string[] } | undefined,
+  ): number {
+    let n = 0;
+    for (const m of this.cs.minionsInPlay.values()) {
+      if (!isSide(m.controller)) continue;
+      if (cardHasMechanic(lookup(m.cardId), 'STARSHIP')) n++;
+    }
+    return n;
   }
 
   /**
@@ -576,107 +475,180 @@ export class CountersOps {
     return total;
   }
 
-  private deckTouchesCounter(table: ReadonlySet<string>): boolean {
-    const ids: string[] = [];
+  /** 我方卡组版本签名：entries + 备牌的 dbf 集合 */
+  private myDeckSig(): string {
+    const parts: number[] = [];
+    for (const dbf of this.entries.keys()) parts.push(dbf);
+    for (const cardMap of this.sideboards.values()) {
+      for (const dbf of cardMap.keys()) parts.push(dbf);
+    }
+    return parts.join(',');
+  }
+
+  /** 对手牌表版本签名：已打出 id 集合 + 导入牌表 dbf 集合 */
+  private oppDeckSig(): string {
+    const cs = this.cs;
+    const played = [...cs.oppPlayed.keys()].join(',');
+    const deck = cs.oppDeckImported ? [...cs.oppEntries.keys()].join(',') : '';
+    return `${played}|${deck}`;
+  }
+
+  /** 卡组卡对象列表：每张 dbf 查一次（记忆化命中时也只做这一遍 O(n) 查表，不再做 86 次扫描） */
+  private myDeckCards(): CardData[] {
+    const out: CardData[] = [];
     const push = (dbf: number): void => {
-      const id = this.cardsDb.getByDbf(dbf)?.id;
-      if (id) ids.push(id);
+      const c = this.cardsDb.getByDbf(dbf);
+      if (c) out.push(c);
     };
     for (const e of this.entries.values()) push(e.dbfId);
     for (const cardMap of this.sideboards.values()) {
       for (const dbf of cardMap.keys()) push(dbf);
     }
-    return idsTouchCounter(ids, table);
+    return out;
   }
 
-  private oppTouchesCounter(table: ReadonlySet<string>): boolean {
-    if (idsTouchCounter(this.cs.oppPlayed.keys(), table)) return true;
-    if (!this.cs.oppDeckImported) return false;
-    const ids: string[] = [];
-    for (const e of this.cs.oppEntries.values()) {
-      const id = this.cardsDb.getByDbf(e.dbfId)?.id;
-      if (id) ids.push(id);
+  /** 对手已知卡：已打出（卡库缺卡时仍保留 id 供白名单比对）+ 导入牌表 */
+  private oppKnownCards(): { card: SynergyCard; resolved: boolean }[] {
+    const out: { card: SynergyCard; resolved: boolean }[] = [];
+    for (const id of this.cs.oppPlayed.keys()) {
+      const c = this.lookup(id);
+      out.push(c ? { card: c, resolved: true } : { card: { id }, resolved: false });
     }
-    return idsTouchCounter(ids, table);
-  }
-
-  private eachDeckCard(
-    fn: (card: {
-      mechanics?: string[];
-      races?: string[];
-      type?: string;
-      spellSchool?: string;
-    }) => boolean,
-  ): boolean {
-    const visit = (dbf: number): boolean => {
-      const card = this.cardsDb.getByDbf(dbf);
-      return !!card && fn(card);
-    };
-    for (const e of this.entries.values()) {
-      if (visit(e.dbfId)) return true;
-    }
-    for (const cardMap of this.sideboards.values()) {
-      for (const dbf of cardMap.keys()) {
-        if (visit(dbf)) return true;
+    if (this.cs.oppDeckImported) {
+      for (const e of this.cs.oppEntries.values()) {
+        const c = this.cardsDb.getByDbf(e.dbfId);
+        if (c) out.push({ card: c, resolved: true });
       }
     }
-    return false;
+    return out;
   }
 
-  private deckTouchesMechanic(mechanic: string): boolean {
-    return this.eachDeckCard((c) => cardHasMechanic(c, mechanic));
+  private mySynergies(): MySynergyFlags {
+    const sig = this.myDeckSig();
+    const cards = this.myDeckCards();
+    const probe = cards[0] ?? null;
+    const memo = this.mySynergyMemo;
+    if (memo && memo.sig === sig && memo.probe === probe) return memo.flags;
+    const ids = cards.map((c) => c.id);
+    const touches = (table: ReadonlySet<string>): boolean => idsTouchCounter(ids, table);
+    const mech = (m: string): boolean => cards.some((c) => cardHasMechanic(c, m));
+    const race = (r: string): boolean => cards.some((c) => hasRace(c, r));
+    const school = (sc: string): boolean => cards.some((c) => isSpellOfSchool(c, sc));
+    const flags: MySynergyFlags = {
+      myOverloadSynergy: mech('OVERLOAD'),
+      myElementalsSynergy: race('ELEMENTAL'),
+      myDragonsSynergy: touches(DRAGON_COUNTER_CARDS),
+      myExcavateSynergy: touches(EXCAVATE_COUNTER_CARDS),
+      myCorpsesSynergy: touches(CORPSE_COUNTER_CARDS),
+      mySchoolsSynergy: touches(SCHOOL_COUNTER_CARDS),
+      myCthunSynergy: touches(CTHUN_COUNTER_CARDS),
+      myJadeSynergy: touches(JADE_COUNTER_CARDS) || mech('JADE_GOLEM'),
+      myGalakrondSynergy: touches(GALAKROND_COUNTER_CARDS) || mech('INVOKE'),
+      myCthunShatteredSynergy: touches(CTHUN_SHATTERED_COUNTER_CARDS),
+      myPogoSynergy: touches(POGO_COUNTER_CARDS),
+      myWatchPostSynergy: touches(WATCH_POST_COUNTER_CARDS),
+      myLibramSynergy: touches(LIBRAM_COUNTER_CARDS) || mech('LIBRAM'),
+      myRelicSynergy: touches(RELIC_COUNTER_CARDS),
+      myAbyssalSynergy: touches(ABYSSAL_COUNTER_CARDS),
+      myImbueSynergy: mech('IMBUE'),
+      myStarshipSynergy: mech('STARSHIP'),
+      mySecretsSynergy: mech('SECRET'),
+      myHolySynergy: school('HOLY'),
+      mySpellsPlayedSynergy: touches(SPELLS_PLAYED_COUNTER_CARDS),
+      myComboSynergy: touches(COMBO_COUNTER_CARDS),
+      myOtherClassSynergy: touches(OTHER_CLASS_COUNTER_CARDS),
+      myShuffledSynergy: touches(SHUFFLED_COUNTER_CARDS),
+      myHeroAttacksSynergy: touches(HERO_ATTACK_COUNTER_CARDS),
+      myElementalStreakSynergy: touches(ELEMENTAL_STREAK_COUNTER_CARDS),
+      myLocationsUsedSynergy: touches(LOCATIONS_USED_COUNTER_CARDS),
+      myDamageOnTurnSynergy: touches(DAMAGE_ON_TURN_COUNTER_CARDS),
+      myDragonsSummonedSynergy: touches(DRAGONS_SUMMONED_COUNTER_CARDS),
+      myPiratesSummonedSynergy: touches(PIRATES_SUMMONED_COUNTER_CARDS),
+      myTreantsSynergy: touches(TREANT_COUNTER_CARDS),
+      myTreantsDeadSynergy: touches(TREANT_DEAD_COUNTER_CARDS),
+      myEarthenGolemsSynergy: touches(EARTHEN_GOLEM_COUNTER_CARDS),
+      myVolatileSkeletonsSynergy: touches(VOLATILE_SKELETON_COUNTER_CARDS),
+      myElwynnBoarsSynergy: touches(ELWYNN_BOAR_IDS),
+      myChaoticTendrilsSynergy: touches(CHAOTIC_TENDRIL_COUNTER_CARDS),
+      myNotInDeckSynergy: touches(NOT_IN_DECK_COUNTER_CARDS),
+      myOverloadGameSynergy: touches(OVERLOAD_GAME_COUNTER_CARDS),
+      mySpellManaSynergy: touches(SPELL_MANA_COUNTER_CARDS),
+      myLibramReductionSynergy: touches(LIBRAM_REDUCTION_COUNTER_CARDS),
+      myDiscoversSynergy: touches(DISCOVER_COUNTER_CARDS),
+      myDragonsInHandSynergy: touches(DRAGONS_IN_HAND_COUNTER_CARDS),
+      myCeaselessSynergy: touches(CEASELESS_COUNTER_CARDS),
+    };
+    this.mySynergyMemo = { sig, probe, flags };
+    return flags;
   }
 
-  private deckTouchesRace(race: string): boolean {
-    const want = race.toUpperCase();
-    return this.eachDeckCard((c) => !!c.races?.some((r) => r.toUpperCase() === want));
+  private oppSynergies(): OppSynergyFlags {
+    const sig = this.oppDeckSig();
+    const known = this.oppKnownCards();
+    const probe = (known.find((c) => c.resolved)?.card as CardData | undefined) ?? null;
+    const memo = this.oppSynergyMemo;
+    if (memo && memo.sig === sig && memo.probe === probe) return memo.flags;
+    const cards = known.map((c) => c.card);
+    const ids = cards.map((c) => c.id);
+    const touches = (table: ReadonlySet<string>): boolean => idsTouchCounter(ids, table);
+    const mech = (m: string): boolean => cards.some((c) => cardHasMechanic(c, m));
+    const race = (r: string): boolean => cards.some((c) => hasRace(c, r));
+    const school = (sc: string): boolean => cards.some((c) => isSpellOfSchool(c, sc));
+    const flags: OppSynergyFlags = {
+      oppOverloadSynergy: mech('OVERLOAD'),
+      oppElementalsSynergy: race('ELEMENTAL'),
+      oppDragonsSynergy: touches(DRAGON_COUNTER_CARDS),
+      oppExcavateSynergy: touches(EXCAVATE_COUNTER_CARDS),
+      oppCorpsesSynergy: touches(CORPSE_COUNTER_CARDS),
+      oppSchoolsSynergy: touches(SCHOOL_COUNTER_CARDS),
+      oppCthunSynergy: touches(CTHUN_COUNTER_CARDS),
+      oppJadeSynergy: touches(JADE_COUNTER_CARDS) || mech('JADE_GOLEM'),
+      oppGalakrondSynergy: touches(GALAKROND_COUNTER_CARDS) || mech('INVOKE'),
+      oppCthunShatteredSynergy: touches(CTHUN_SHATTERED_COUNTER_CARDS),
+      oppPogoSynergy: touches(POGO_COUNTER_CARDS),
+      oppWatchPostSynergy: touches(WATCH_POST_COUNTER_CARDS),
+      oppLibramSynergy: touches(LIBRAM_COUNTER_CARDS) || mech('LIBRAM'),
+      oppRelicSynergy: touches(RELIC_COUNTER_CARDS),
+      oppAbyssalSynergy: touches(ABYSSAL_COUNTER_CARDS),
+      oppImbueSynergy: mech('IMBUE'),
+      oppStarshipSynergy: mech('STARSHIP'),
+      oppSecretsSynergy: mech('SECRET'),
+      oppHolySynergy: school('HOLY'),
+      oppSpellsPlayedSynergy: touches(SPELLS_PLAYED_COUNTER_CARDS),
+      oppComboSynergy: touches(COMBO_COUNTER_CARDS),
+      oppOtherClassSynergy: touches(OTHER_CLASS_COUNTER_CARDS),
+      oppShuffledSynergy: touches(SHUFFLED_COUNTER_CARDS),
+      oppHeroAttacksSynergy: touches(HERO_ATTACK_COUNTER_CARDS),
+      oppElementalStreakSynergy: touches(ELEMENTAL_STREAK_COUNTER_CARDS),
+      oppLocationsUsedSynergy: touches(LOCATIONS_USED_COUNTER_CARDS),
+      oppDamageOnTurnSynergy: touches(DAMAGE_ON_TURN_COUNTER_CARDS),
+      oppDragonsSummonedSynergy: touches(DRAGONS_SUMMONED_COUNTER_CARDS),
+      oppPiratesSummonedSynergy: touches(PIRATES_SUMMONED_COUNTER_CARDS),
+      oppTreantsSynergy: touches(TREANT_COUNTER_CARDS),
+      oppTreantsDeadSynergy: touches(TREANT_DEAD_COUNTER_CARDS),
+      oppEarthenGolemsSynergy: touches(EARTHEN_GOLEM_COUNTER_CARDS),
+      oppVolatileSkeletonsSynergy: touches(VOLATILE_SKELETON_COUNTER_CARDS),
+      oppElwynnBoarsSynergy: touches(ELWYNN_BOAR_IDS),
+      oppChaoticTendrilsSynergy: touches(CHAOTIC_TENDRIL_COUNTER_CARDS),
+      oppNotInDeckSynergy: touches(NOT_IN_DECK_COUNTER_CARDS),
+      oppOverloadGameSynergy: touches(OVERLOAD_GAME_COUNTER_CARDS),
+      oppSpellManaSynergy: touches(SPELL_MANA_COUNTER_CARDS),
+      oppLibramReductionSynergy: touches(LIBRAM_REDUCTION_COUNTER_CARDS),
+      oppCeaselessSynergy: touches(CEASELESS_COUNTER_CARDS),
+    };
+    this.oppSynergyMemo = { sig, probe, flags };
+    return flags;
   }
+}
 
-  private deckTouchesSpellSchool(school: string): boolean {
-    const want = school.toUpperCase();
-    return this.eachDeckCard(
-      (c) =>
-        (c.type ?? '').toUpperCase() === 'SPELL' && (c.spellSchool ?? '').toUpperCase() === want,
-    );
-  }
+function hasRace(card: { races?: string[] }, race: string): boolean {
+  const want = race.toUpperCase();
+  return !!card.races?.some((r) => r.toUpperCase() === want);
+}
 
-  private oppTouchesMechanic(mechanic: string): boolean {
-    for (const id of this.cs.oppPlayed.keys()) {
-      if (cardHasMechanic(this.cardsDb.get(id), mechanic)) return true;
-    }
-    if (!this.cs.oppDeckImported) return false;
-    for (const e of this.cs.oppEntries.values()) {
-      if (cardHasMechanic(this.cardsDb.getByDbf(e.dbfId), mechanic)) return true;
-    }
-    return false;
-  }
-
-  private oppTouchesSpellSchool(school: string): boolean {
-    const want = school.toUpperCase();
-    const hit = (card: { type?: string; spellSchool?: string } | undefined): boolean =>
-      (card?.type ?? '').toUpperCase() === 'SPELL' &&
-      (card?.spellSchool ?? '').toUpperCase() === want;
-    for (const id of this.cs.oppPlayed.keys()) {
-      if (hit(this.cardsDb.get(id))) return true;
-    }
-    if (!this.cs.oppDeckImported) return false;
-    for (const e of this.cs.oppEntries.values()) {
-      if (hit(this.cardsDb.getByDbf(e.dbfId))) return true;
-    }
-    return false;
-  }
-
-  private oppTouchesRace(race: string): boolean {
-    const want = race.toUpperCase();
-    const has = (card: { races?: string[] } | undefined): boolean =>
-      !!card?.races?.some((r) => r.toUpperCase() === want);
-    for (const id of this.cs.oppPlayed.keys()) {
-      if (has(this.cardsDb.get(id))) return true;
-    }
-    if (!this.cs.oppDeckImported) return false;
-    for (const e of this.cs.oppEntries.values()) {
-      if (has(this.cardsDb.getByDbf(e.dbfId))) return true;
-    }
-    return false;
-  }
+function isSpellOfSchool(card: { type?: string; spellSchool?: string }, school: string): boolean {
+  return (
+    (card.type ?? '').toUpperCase() === 'SPELL' &&
+    (card.spellSchool ?? '').toUpperCase() === school.toUpperCase()
+  );
 }

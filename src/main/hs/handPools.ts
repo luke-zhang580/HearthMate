@@ -4,7 +4,7 @@
  */
 import { cardIdLookupKeys } from '../firestonePack';
 import { compareCardName, compareKey } from '../collate';
-import { stripSetPrefix } from './poolRules';
+import { stripSetPrefix } from '../../shared/cardId.js';
 
 export const SPECIAL_HAND_POOLS = [
   'CONCOCTIONS',

@@ -88,6 +88,9 @@ test('grave pools: resurrect / deathrattle / murloc + POOL_RULES dynamicRelated'
   assert.equal(poolKindOf('OG_999', '恩佐斯，深渊之神'), 'deathrattle');
   assert.equal(poolKindOf('X_1', 'Anyfin Can Happen'), 'murloc');
   assert.equal(poolKindOf('X_2', '复生鱼人'), undefined, '「复生」随从不应命中复活查询');
+  assert.equal(poolKindOf('X_3', "N'Zoth, Last Resort", 'HERO'), undefined, '英雄皮肤不走名称兜底');
+  assert.equal(poolKindOf('X_4', 'Anyfin Can Happen', 'WEAPON'), undefined, '非随从 / 法术不兜底');
+  assert.equal(poolKindOf('X_5', 'Anyfin Can Happen', 'SPELL'), 'murloc');
 
   const db = new CardsDb(os.tmpdir());
   loadGravePoolCards(db);
