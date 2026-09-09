@@ -10,3 +10,7 @@ release-audit-*/
 sidecar/*.exe
 sidecar/*.pdb
 data/archetypes.draft.json
+
+# tsc -b 在仓库根留下的增量信息（正常流程不产生）
+*.tsbuildinfo
+node_modules

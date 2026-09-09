@@ -64,11 +64,11 @@ export interface DeckVM {
   /** 备牌区（乐队经理 ETC / 千变机甲）分组 */
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
-  mulliganHand?: { cardId: string; name: string; cost: number }[];
+  mulliganHand?: CardLiteVM[];
   /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION） */
   hand?: OwnHandCardVM[];
   /** 我方已盖下的奥秘（有 cardId）；对手隐藏奥秘走 secrets 助手 */
-  secrets?: { cardId: string; name: string; cost: number }[];
+  secrets?: CardLiteVM[];
   /**
    * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
    * 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。
@@ -178,7 +178,7 @@ export interface OppVM {
   /** 本地原型匹配结果（疑似套路） */
   archetype?: { name: string; matchedCount: number; confidence?: number; ambiguous?: boolean };
   /** 未导入对手卡组时：命中原型的核心卡（已见/未见） */
-  guess?: { cardId: string; name: string; cost: number; seen: boolean }[];
+  guess?: (CardLiteVM & { seen: boolean })[];
   /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
   history?: { wins: number; losses: number };
 }
@@ -202,7 +202,7 @@ export interface SecretVM {
   count: number;
   candidates: SecretCardVM[];
   /** 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。 */
-  known?: { cardId: string; name: string; cost: number }[];
+  known?: CardLiteVM[];
 }
 
 export interface GraveCardVM {
@@ -608,11 +608,12 @@ export interface GameChangersVM {
 }
 
 /** 战绩/剪贴板里的战棋随从快照（字段与模拟器载荷对齐） */
-export interface MatchBgCombatMinion {
+export interface MatchBgCombatMinion extends BgMinionTraits {
   cardId: string;
   name?: string;
   atk: number;
   health: number;
+  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）；本波为避免与并行分支冲突保留，第二波删除
   cost?: number;
   taunt?: boolean;
   divineShield?: boolean;
@@ -635,12 +636,14 @@ export interface MatchBgCombat {
 }
 
 /** 酒馆战棋：阵容中的单张随从（含战斗属性；旧客户端可忽略新字段） */
-export interface BgBoardCardVM {
+export interface BgBoardCardVM extends BgMinionTraits {
   cardId: string;
   name: string;
+  /** 与 BgMinionTraits.cost 同义，这里收窄为必填 */
   cost: number;
   atk?: number;
   health?: number;
+  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;
@@ -782,7 +785,7 @@ export interface BgVM {
   /** 本局英雄有效生命曲线（按回合） */
   hpCurve?: { turn: number; mine: number; opp?: number }[];
   /** 鲍勃商店随从（控制者为 Bob） */
-  shop?: { cardId: string; name: string; cost: number }[];
+  shop?: CardLiteVM[];
   /** 官方榜命中的对手 MMR；未命中或缺网缺省 */
   oppMmr?: { name: string; rating: number; rank?: number }[];
 }
@@ -928,10 +931,7 @@ export interface HsVM {
     /** 内存读到的商店 cardId（有则覆盖日志商店） */
     bgShop?: string[];
     /** 结构化段位（标准/狂野）；展示串仍走 rank */
-    rankDetail?: {
-      standard?: { league?: number; stars?: number; legend?: number };
-      wild?: { league?: number; stars?: number; legend?: number };
-    };
+    rankDetail?: RankDetail;
     /** 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名 */
     bgRaces?: string[];
   };
@@ -973,12 +973,7 @@ export interface OverlaySize {
 }
 
 /** 独立面板窗口的位置与尺寸；x/y=-1 表示居中偏移 */
-export interface ExtraWinBounds {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+export type ExtraWinBounds = OverlayPos & OverlaySize;
 
 export interface AppSettings {
   lang: 'zh-CN' | 'en-US';
@@ -1167,7 +1162,7 @@ export interface MatchRecord {
   /** 战棋：终局时上次战斗双方阵容（喂模拟器）；旧记录缺省 */
   bgLastCombat?: MatchBgCombat;
   /** 构筑：终局时内存侧车读到的段位；缺省表示未读到 */
-  rank?: { league?: number; stars?: number; legend?: number };
+  rank?: RankMedal;
   /** 开局先后手；旧记录或缺证据时缺省 */
   coinPlay?: 'coin' | 'play';
 }
@@ -1388,10 +1383,11 @@ export interface ArenaOfferVM {
  * UI 应显示「估算中/估算」，精确结果由 bgSimPro（engine:'pro'）覆盖。
  */
 
-export interface SimMinion {
+export interface SimMinion extends BgMinionTraits {
   cardId: string;
   atk: number;
   health: number;
+  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;
@@ -1415,4 +1411,41 @@ export interface SimMinion {
    * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
    */
   enchantCardIds?: string[];
+}
+
+/* ---------------- 共享基础形状（E-08 / E-14；追加于文件末尾，避免移动既有声明） ---------------- */
+
+/** 段位徽章（标准 / 狂野各一份）：league 段位、stars 星数、legend 传奇名次；只在侧车读到时填 */
+export interface RankMedal {
+  league?: number;
+  stars?: number;
+  legend?: number;
+}
+
+/** 结构化段位：标准 / 狂野；展示串仍走 HsVM.memoryReader.rank */
+export interface RankDetail {
+  standard?: RankMedal;
+  wild?: RankMedal;
+}
+
+/**
+ * 战棋随从的战斗特征（MatchBgCombatMinion / BgBoardCardVM / SimMinion 的公共部分）。
+ * 身材（atk / health）与名字按各形状自行声明（可选性不同），这里只收共同的可选字段。
+ */
+export interface BgMinionTraits {
+  /** 酒馆等级兜底：真实 techLevel 不可得时用 cost 估算英雄伤害 */
+  cost?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  /** 毒性：首次实际伤害随从时摧毁该目标，随后失效 */
+  venomous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+  /** 真实酒馆等级；估算英雄伤害时优先于 cost */
+  techLevel?: number;
+  /** 顺劈：攻击时溅射目标相邻随从 */
+  cleave?: boolean;
+  /** 超级风怒：一轮攻击 4 次 */
+  megaWindfury?: boolean;
 }

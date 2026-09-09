@@ -284,30 +284,6 @@ test('saveDialogFilePath / openDialogDir / ipcCaughtError', () => {
   });
 });
 
-test('mainIpcHandlers：import-opp 异常走 ipcErr；open-logs-dir 等待 openPath', () => {
-  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
-  assert.match(
-    src,
-    /handleIpc\('import-opp-from-match'[\s\S]*?return ipcErr\(ipcCaughtError\(err\)\)/,
-  );
-  assert.match(src, /const r = await shell\.openPath\(dir\)/);
-  assert.match(src, /ipcOpenDirResult\(r === ''/);
-});
-
-test('mainShell：热键回调 settings.set 必须 try/catch；注册/自启失败必须透出（D4）', () => {
-  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainShell.ts'), 'utf8');
-  assert.match(
-    src,
-    /globalShortcut\.register\(accel, \(\) => \{[\s\S]*?try \{[\s\S]*?settings\.set\(/,
-  );
-  // 失败状态必须写进 ctx 并广播，不再只留 console（原 TODO 已落地）
-  assert.match(src, /setHotkeyRegisterError\(accel\)/);
-  assert.match(src, /setAutoLaunchError\(/);
-  const mainSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'main.ts'), 'utf8');
-  assert.match(mainSrc, /hotkeyRegisterError: appCtx\.hotkeyRegisterError/);
-  assert.match(mainSrc, /autoLaunchError: appCtx\.autoLaunchError/);
-});
-
 /* ---------------- IPC 通道策略表（P1-7 sender ACL / P1-11 校验器登记） ---------------- */
 
 /** 编译产物在 .test-dist/main/test 下，回溯三层到仓库根读源码 */

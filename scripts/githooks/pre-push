@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# git 钩子入口：逻辑在 scripts/pre-push.sh（便于手动运行）。
+exec sh "$(git rev-parse --show-toplevel)/scripts/pre-push.sh" "$@"

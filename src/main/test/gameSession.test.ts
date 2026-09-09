@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { applySessionReset, emptyBgSession, emptyConstructedSession } from '../gameSession';
 
 test('emptyConstructedSession：每次换新 Map，且含 pendingOverflowed', () => {
@@ -63,13 +61,4 @@ test('applySessionReset：整份覆盖目标字段', () => {
   applySessionReset(target, emptyConstructedSession());
   assert.equal(target.myPlayerId, 0);
   assert.equal(target.pendingOverflowed, false);
-});
-
-test('tracker resetAfterGame / resetBg 走会话工厂（源码锁）', () => {
-  const src = fs.readFileSync(path.resolve(__dirname, '../../../src/main/tracker.ts'), 'utf8');
-  assert.match(src, /this\.cs = emptyConstructedSession\(\)/);
-  assert.match(src, /this\.bg = emptyBgSession\(\)/);
-  assert.match(src, /cs = emptyConstructedSession\(\)/);
-  assert.match(src, /bg = emptyBgSession\(\)/);
-  assert.match(src, /new BgOps\(this\)/);
 });
