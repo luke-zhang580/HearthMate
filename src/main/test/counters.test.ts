@@ -1438,3 +1438,66 @@ test('deckVM 手牌来源提示：生成者 / 获得 / 减费 / 在手回合 / �
   assert.equal(gen.creatorName, '河爪豺狼人');
   assert.equal(gen.baseCost, undefined, '费用未变不给 baseCost');
 });
+
+test('counters(C-03): 额外回合也归档元素连击 / 上一回合法术数，不虚高不少加', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(70, 'WW_025', 'HAND', 1, 'MINION'),
+      ...playFromHand(70, 'WW_025', 1),
+      ...fullEntity(71, 'CS2_029', 'HAND', 1, 'SPELL'),
+      ...playFromHand(71, 'CS2_029', 1),
+      ...fullEntity(72, 'CS2_029', 'HAND', 1, 'SPELL'),
+      ...playFromHand(72, 'CS2_029', 1),
+    ],
+    false,
+  );
+  let vm = tracker.countersVM()!;
+  assert.equal(vm.myElementalStreak, 1, '本回合已打元素');
+  assert.equal(vm.mySpellsThisTurn, 2);
+  assert.equal(vm.mySpellsLastTurn, 0);
+  // 额外回合：CURRENT_PLAYER 仍是我，TURN 前进，MAIN_START_TRIGGERS 确认
+  tracker.feedPower(
+    [
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_START_TRIGGERS'),
+    ],
+    false,
+  );
+  vm = tracker.countersVM()!;
+  assert.equal(vm.mySpellsLastTurn, 2, '额外回合：上一回合法术数 = 刚结束回合的 2（女王护卫口径）');
+  assert.equal(vm.mySpellsThisTurn, 0, '额外回合本回合法术数清零');
+  assert.equal(vm.myElementalsLastTurn, 1);
+  assert.equal(vm.myElementalsThisTurn, 0);
+  assert.equal(vm.myElementalStreak, 1, '已完成 1 回合；额外回合尚未打元素');
+  assert.equal(vm.myCardsPlayedThisTurn, 0);
+  tracker.feedPower(
+    [...fullEntity(73, 'WW_025', 'HAND', 1, 'MINION'), ...playFromHand(73, 'WW_025', 1)],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.myElementalStreak, 2, '1 完成 + 额外回合本回合');
+  tracker.feedPower(flipToOpp(3), false);
+  assert.equal(tracker.countersVM()!.myElementalStreak, 2, '额外回合也算一个完成回合：连击 2');
+  assert.equal(tracker.countersVM()!.mySpellsLastTurn, 0, '额外回合没打法术 → 上一回合 0');
+});
+
+test('counters(C-05): 协同点亮按卡组版本记忆化，卡组 / 对手已打出 / 卡库重载都能失效', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(fixtureHeader(), false);
+  const before = tracker.countersVM()!;
+  assert.equal(before.myElementalStreakSynergy, false);
+  // 导入含艾泽里特巨人（WW_025）的卡组 → 我方协同点亮
+  assert.equal(tracker.importDeck(makeCode({ heroes: [7], x1: [90006] })), null);
+  const after = tracker.countersVM()!;
+  assert.equal(after.myElementalStreakSynergy, true, '卡组变更后重算');
+  // 同一版本再取：布尔一致（记忆化命中）
+  assert.equal(tracker.countersVM()!.myElementalStreakSynergy, true);
+  // 对手打出 WW_025 → 对手协同点亮（签名含已打出 id 集合）
+  assert.equal(tracker.countersVM()!.oppElementalStreakSynergy, false);
+  tracker.feedPower(
+    [...fullEntity(80, 'WW_025', 'HAND', 2, 'MINION'), ...playFromHand(80, 'WW_025', 2)],
+    false,
+  );
+  assert.equal(tracker.countersVM()!.oppElementalStreakSynergy, true);
+});

@@ -1,64 +1,12 @@
-/** 专用计数器 id 表与 Auto/Always/Never 模式类型（主进程 specialCounters/types 与渲染层共用）。 */
+/**
+ * 专用计数器 id 表与 Auto/Always/Never 模式类型（主进程 specialCounters/types 与渲染层共用）。
+ * `SPECIAL_COUNTER_IDS` 是 `SpecialCounterId` 的唯一定义源：联合类型由数组推导，
+ * 新增计数器只需在数组里加一项，遗漏会在编译期被 `Record<SpecialCounterId, …>` 拦下。
+ */
 
 export type CounterVis = 'auto' | 'always' | 'never';
 
-export type SpecialCounterId =
-  | 'fatigue'
-  | 'died'
-  | 'drawn'
-  | 'played'
-  | 'atk'
-  | 'schools'
-  | 'corpses'
-  | 'corpsesSpent'
-  | 'excavate'
-  | 'dragons'
-  | 'maxResources'
-  | 'overload'
-  | 'spells'
-  | 'elementals'
-  | 'heroPower'
-  | 'menagerie'
-  | 'classPlayed'
-  | 'cthun'
-  | 'jade'
-  | 'galakrond'
-  | 'cthunShattered'
-  | 'pogo'
-  | 'watchPost'
-  | 'libram'
-  | 'relic'
-  | 'abyssalCurse'
-  | 'imbue'
-  | 'starship'
-  | 'secrets'
-  | 'holy'
-  | 'starshipPieces'
-  | 'spellsPlayed'
-  | 'combo'
-  | 'otherClass'
-  | 'shuffled'
-  | 'discovers'
-  | 'heroAttacks'
-  | 'elementalStreak'
-  | 'locationsUsed'
-  | 'damageOnTurn'
-  | 'dragonsSummoned'
-  | 'piratesSummoned'
-  | 'treants'
-  | 'treantsDead'
-  | 'earthenGolem'
-  | 'volatileSkeleton'
-  | 'elwynnBoar'
-  | 'chaoticTendril'
-  | 'ceaseless'
-  | 'dragonsInHand'
-  | 'notInDeck'
-  | 'overloadGame'
-  | 'spellMana'
-  | 'libramReduction';
-
-export const SPECIAL_COUNTER_IDS: readonly SpecialCounterId[] = [
+export const SPECIAL_COUNTER_IDS = [
   'fatigue',
   'died',
   'drawn',
@@ -115,5 +63,44 @@ export const SPECIAL_COUNTER_IDS: readonly SpecialCounterId[] = [
   'libramReduction',
 ] as const;
 
+export type SpecialCounterId = (typeof SPECIAL_COUNTER_IDS)[number];
+
 export type CounterSideModes = { mine: CounterVis; opp: CounterVis };
 export type CounterModes = Record<SpecialCounterId, CounterSideModes>;
+
+/** 三态可见性：never 压过一切，always 显示 0，auto 交给协同判定。主进程与渲染层共用的唯一实现。 */
+export function shouldShowCounter(mode: CounterVis | undefined, auto: boolean): boolean {
+  if (mode === 'never') return false;
+  if (mode === 'always') return true;
+  return auto;
+}
+
+/** 设置页下拉：只认 always/never，其余当 auto */
+export function counterVisSelectValue(value: string): CounterVis {
+  return value === 'always' || value === 'never' ? value : 'auto';
+}
+
+/**
+ * 只有一份、不分敌我的计数器（无界空宇：双方事件合计，费用对双方同值）。
+ * 悬浮层不渲染对手侧徽章，设置页不给对手侧下拉。
+ */
+export const SINGLETON_COUNTER_IDS: ReadonlySet<SpecialCounterId> = new Set<SpecialCounterId>([
+  'ceaseless',
+]);
+
+/**
+ * 对手侧日志不可得的计数器：悬浮层与设置页同表（C-22 之前是两份手抄）。
+ * 口径以悬浮层实际渲染为准（overlayHud 的 `oppUnavailable`）：
+ * 发现次数与手牌龙数在对手侧无从得知，`drawn` 的对手抽牌**张数**是可得的
+ * （`oppCardsDrawn`，悬浮层照常渲染对手徽章），只有抽到的**身份**不可知——
+ * 设置页此前把 `drawn` 也一并禁用，是第三份手抄独有的过度限制。
+ */
+export const OPP_UNAVAILABLE_COUNTER_IDS: ReadonlySet<SpecialCounterId> = new Set<SpecialCounterId>(
+  ['discovers', 'dragonsInHand'],
+);
+
+/** 该侧是否存在可设置 / 可渲染的计数器（singleton 与对手侧不可得都只有我方一份）。 */
+export function counterSideAvailable(id: SpecialCounterId, side: 'mine' | 'opp'): boolean {
+  if (side === 'mine') return true;
+  return !SINGLETON_COUNTER_IDS.has(id) && !OPP_UNAVAILABLE_COUNTER_IDS.has(id);
+}

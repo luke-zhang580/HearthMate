@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { BgOps, type BgHost } from './trackerBg';
 import { CsOps, type CsHost } from './trackerCs';
-import { CountersOps, type CountersHost } from './trackerCounters';
+import { CountersOps, rollTurnCounters, type CountersHost } from './trackerCounters';
 import { DeckOps, type DeckHost } from './trackerDeck';
 import { MatchOps, type MatchHost } from './trackerMatch';
 import { OppOps, type OppHost } from './trackerOpp';
@@ -718,9 +718,8 @@ export class Tracker
         // 必须用 currentPlayerAtTurn（上一拍 TURN 快照）而不能用 wasMyTurn。
         if (this.cs.extraTurnCandidate && nowMyTurn && !turnAdvanced) {
           this.beginSecretAction();
-          this.cs.myCardsPlayedThisTurn = 0;
-          this.cs.myCardsDrawnThisTurn = 0;
-          this.cs.myMinionsDiedThisTurn = 0;
+          // 与正常翻边同一份归档：元素连击 / 上一回合法术数也要推进（C-03）
+          rollTurnCounters(this.cs, 'me');
           this.cs.extraTurnCandidate = false;
         }
         // 真实回合翻转才是动作边界（TURN 与 CURRENT_PLAYER 双发时第二个事件不得
@@ -744,22 +743,8 @@ export class Tracker
         }
         // 回合切换清零"本回合出牌数"（END_MY_TURN 采样之后）
         if (flipped) {
-          if (wasMyTurn) {
-            // 元素连击：刚结束的回合打过元素则连续回合 +1，否则归零（艾泽里特巨人 / 燃灯元素口径）
-            this.cs.myElementalStreak =
-              this.cs.myElementalsThisTurn > 0 ? this.cs.myElementalStreak + 1 : 0;
-            this.cs.mySpellsLastTurn = this.cs.mySpellsThisTurn;
-            this.cs.myElementalsLastTurn = this.cs.myElementalsThisTurn;
-            this.cs.mySpellsThisTurn = 0;
-            this.cs.myElementalsThisTurn = 0;
-          } else {
-            this.cs.oppElementalStreak =
-              this.cs.oppElementalsThisTurn > 0 ? this.cs.oppElementalStreak + 1 : 0;
-            this.cs.oppSpellsLastTurn = this.cs.oppSpellsThisTurn;
-            this.cs.oppElementalsLastTurn = this.cs.oppElementalsThisTurn;
-            this.cs.oppSpellsThisTurn = 0;
-            this.cs.oppElementalsThisTurn = 0;
-          }
+          rollTurnCounters(this.cs, wasMyTurn ? 'me' : 'opp');
+          // 对侧的「本回合」计数在翻边时也清零（原行为，双方同步归零）
           this.cs.myCardsPlayedThisTurn = 0;
           this.cs.oppCardsPlayedThisTurn = 0;
           this.cs.myCardsDrawnThisTurn = 0;

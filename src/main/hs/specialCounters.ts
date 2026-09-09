@@ -7,18 +7,22 @@
  * pogo、watchpost、libram-played、relic、abyssal-curse、lightray）。
  */
 
-import { stripSetPrefix } from './poolRules';
-
+import { stripSetPrefix } from '../../shared/cardId.js';
 import {
   SPECIAL_COUNTER_IDS,
+  counterVisSelectValue,
+  shouldShowCounter,
   type CounterModes,
   type CounterSideModes,
   type CounterVis,
   type SpecialCounterId,
 } from '../../shared/counters.js';
+import { ruleTable, type RuleTable } from './ruleMeta';
 
 export {
   SPECIAL_COUNTER_IDS,
+  counterVisSelectValue,
+  shouldShowCounter,
   type CounterModes,
   type CounterSideModes,
   type CounterVis,
@@ -28,11 +32,13 @@ export {
 const VIS: ReadonlySet<string> = new Set(['auto', 'always', 'never']);
 
 export function defaultCounterModes(): CounterModes {
-  const modes = {} as CounterModes;
+  // SPECIAL_COUNTER_IDS 就是 SpecialCounterId 的定义源（shared/counters.ts），循环必然覆盖全部键；
+  // Partial 只在循环内出现，返回前的断言由 ruleTables.test 的「键集 = 数组」用例兜底。
+  const modes: Partial<CounterModes> = {};
   for (const id of SPECIAL_COUNTER_IDS) {
     modes[id] = { mine: 'auto', opp: 'auto' };
   }
-  return modes;
+  return modes as CounterModes;
 }
 
 export function sanitizeCounterModes(raw: unknown): CounterModes | undefined {
@@ -47,17 +53,6 @@ export function sanitizeCounterModes(raw: unknown): CounterModes | undefined {
     if (VIS.has(String(rec.opp))) out[id].opp = rec.opp as CounterVis;
   }
   return out;
-}
-
-export function shouldShowCounter(mode: CounterVis | undefined, auto: boolean): boolean {
-  if (mode === 'never') return false;
-  if (mode === 'always') return true;
-  return auto;
-}
-
-/** 设置页下拉：只认 always/never，其余当 auto */
-export function counterVisSelectValue(value: string): CounterVis {
-  return value === 'always' || value === 'never' ? value : 'auto';
 }
 
 /** 龙打出计数：Firestone 同源核实卡（HSJSON 2026-08） */
@@ -267,29 +262,45 @@ export function bgPoolBaseId(cardId: string): string {
 }
 
 /**
- * 战棋共享池每酒馆等级份数。
- * @firestone-hs/reference-data 与 simulate-bgs-battle 未收录该表；
- * 社区公认值（HSReplay / Firestone 对局池口径：16/15/13/11/9/7），随补丁可能变化。
+ * 战棋共享池每酒馆等级份数（T1–T7）。
+ * 出处（2026-09-09 核对）：
+ * - Hearthstone Wiki「Battlegrounds」条目的「Tavern Tier / Copies of each minion」表
+ *   （https://hearthstone.wiki.gg/wiki/Battlegrounds），本日抓取实读为
+ *   1→15、2→15、3→13、4→11、5→9、6→7、7→5；该表在 wiki 上标注了官方出处引用。
+ * - `@firestone-hs/reference-data` 3.0.204 与 `@firestone-hs/simulate-bgs-battle` 1.1.737
+ *   均未收录每等级份数常量（grep copies / pool 只有 IS_BACON_POOL_MINION 等标签），
+ *   无法交叉核对；本表为单一来源，改版后需重新核对。
+ * 注意本仓库旧值把 T1 写成 16（2019 上线时的口径），现行为 15。
+ * 单人模式份数；Duos 另有一套（wiki 另表），本表不覆盖。表锁见 bgPool.test。
  */
 export const BG_POOL_COPIES_BY_TIER: Readonly<Record<number, number>> = {
-  1: 16,
+  1: 15,
   2: 15,
   3: 13,
   4: 11,
   5: 9,
   6: 7,
+  7: 5,
 };
 
-export const BG_POOL_DEFAULT_COPIES = 16;
+/** 表内最高酒馆等级；更高等级视为未知，不再按 T1 口径估计。 */
+export const BG_POOL_MAX_TIER = 7;
 
-/** 未知 / 缺 tier 回退默认份数（T1 口径）。 */
-export function bgPoolCopiesForTier(tier?: number): number {
+/** 酒馆等级未知（无 techLevel）时的份数：取 T1 口径，只在调用方明确无 tier 时使用。 */
+export const BG_POOL_DEFAULT_COPIES = BG_POOL_COPIES_BY_TIER[1];
+
+/**
+ * 某等级的池份数。tier 缺省 / 非数值 → 默认份数；表外等级（0、8+）→ undefined，
+ * 调用方应当隐藏「剩余」而不是拿 T1 份数去减。
+ */
+export function bgPoolCopiesForTier(tier?: number): number | undefined {
   if (tier == null || !Number.isFinite(tier)) return BG_POOL_DEFAULT_COPIES;
-  const n = BG_POOL_COPIES_BY_TIER[Math.floor(tier)];
-  return n ?? BG_POOL_DEFAULT_COPIES;
+  return BG_POOL_COPIES_BY_TIER[Math.floor(tier)];
 }
 
-export function bgPoolRemaining(seen: number, copies = BG_POOL_DEFAULT_COPIES): number {
+/** 剩余份数；份数未知（表外等级）→ undefined，调用方不显示「剩余」。 */
+export function bgPoolRemaining(seen: number, copies?: number): number | undefined {
+  if (copies == null) return undefined;
   return Math.max(0, copies - Math.max(0, seen));
 }
 
@@ -610,6 +621,10 @@ export const LIBRAM_REDUCTION_ON_PLAY: Readonly<Record<string, number>> = {
   GDB_721: 1, // Interstellar Wayfarer 星际旅行者（战吼）
   GDB_726: 1, // Interstellar Starslicer 斩星巨刃（战吼）
 };
+/**
+ * 亡语减费：随从 / 武器进墓地各 +1。武器从 PLAY 进墓地由 trackerCs.collectGrave 记成
+ * kind='died'（C-02 之前只记随从，GDB_726 这条是死路径）。
+ */
 export const LIBRAM_REDUCTION_ON_DEATH: Readonly<Record<string, number>> = {
   GDB_721: 1, // 亡语
   GDB_726: 1, // 武器亡语
@@ -749,3 +764,141 @@ export function sumCounts(map: Map<string, number>): number {
   for (const v of map.values()) n += v;
   return n;
 }
+
+/* ======================================================================
+ * 规则表登记（C-12）：ruleTables.test 用 HSJSON 快照逐 id 核对存在性与表语义。
+ * src 以 Firestone counters/impl 为准的表也写 HSJSON——id 与卡文都以 HSJSON 为核对源。
+ * ====================================================================== */
+const HSJSON = 'HSJSON enUS cards.json';
+const FS = 'Firestone 18.13.9 counters/impl + HSJSON enUS cards.json';
+const V = '2026-09-09';
+
+export const SPECIAL_COUNTER_RULE_TABLES: readonly RuleTable[] = [
+  ruleTable('DRAGON_COUNTER_CARDS', HSJSON, V, DRAGON_COUNTER_CARDS, { textPattern: /dragon/i }),
+  ruleTable('EXCAVATE_COUNTER_CARDS', HSJSON, V, EXCAVATE_COUNTER_CARDS, {
+    textPattern: /excavat/i,
+  }),
+  ruleTable('CORPSE_COUNTER_CARDS', HSJSON, V, CORPSE_COUNTER_CARDS, { textPattern: /corpse/i }),
+  ruleTable('SCHOOL_COUNTER_CARDS', HSJSON, V, SCHOOL_COUNTER_CARDS, {
+    textPattern: /spell school/i,
+  }),
+  ruleTable('CTHUN_COUNTER_CARDS', FS, V, CTHUN_COUNTER_CARDS, {
+    namePatternOrText: /c'thun/i,
+  }),
+  ruleTable('CTHUN_SHATTERED_COUNTER_CARDS', FS, V, CTHUN_SHATTERED_COUNTER_CARDS, {
+    namePattern: /shattered/i,
+  }),
+  ruleTable('JADE_COUNTER_CARDS', FS, V, JADE_COUNTER_CARDS, { namePatternOrText: /jade/i }),
+  // 迦拉克隆流派整套出自「巨龙降临」（DRAGONS）：用系列锁表比卡文更可靠——
+  // 涌动的风暴 DRG_216 / 心灵掠夺者卡赫基 DRG_308 的卡文不含 Invoke 字样，但同属该流派。
+  ruleTable('GALAKROND_COUNTER_CARDS', FS, V, GALAKROND_COUNTER_CARDS, { set: 'DRAGONS' }),
+  ruleTable('POGO_COUNTER_CARDS', FS, V, POGO_COUNTER_CARDS, { namePattern: /pogo/i }),
+  ruleTable('WATCH_POST_CARDS', FS, V, WATCH_POST_CARDS, {
+    types: ['MINION'],
+    namePattern: /watch post/i,
+  }),
+  ruleTable('WATCH_POST_COUNTER_CARDS', FS, V, WATCH_POST_COUNTER_CARDS, {
+    namePatternOrText: /watch post/i,
+  }),
+  ruleTable('LIBRAM_CARDS', FS, V, LIBRAM_CARDS, { namePattern: /^libram of/i }),
+  ruleTable('LIBRAM_COUNTER_CARDS', FS, V, LIBRAM_COUNTER_CARDS, {
+    namePatternOrText: /libram/i,
+    // 莉亚德琳复制「本局施放于友方角色的法术」，圣契正是这类；卡文不点名圣契
+    exceptions: ['BT_334'],
+  }),
+  ruleTable('RELIC_CARDS', FS, V, RELIC_CARDS, { types: ['SPELL'], namePattern: /^relic of/i }),
+  // 遗物流派整套出自「纳斯利亚堡的悬案」（REVENDRETH）；工匠希莫斯三张的 HSJSON
+  // 卡文是 {0}{1}{2} 模板占位符，卡文匹配对它们无意义，改用系列锁表。
+  ruleTable('RELIC_COUNTER_CARDS', FS, V, RELIC_COUNTER_CARDS, { set: 'REVENDRETH' }),
+  ruleTable('ABYSSAL_COUNTER_CARDS', FS, V, ABYSSAL_COUNTER_CARDS, {
+    textPattern: /abyssal curse/i,
+  }),
+  ruleTable('ABYSSAL_CURSE_TOKENS', FS, V, ABYSSAL_CURSE_TOKENS, {
+    namePattern: /^abyssal curse$/i,
+  }),
+  ruleTable('SPELLS_PLAYED_COUNTER_CARDS', FS, V, SPELLS_PLAYED_COUNTER_CARDS, {
+    textPattern: /spell/i,
+  }),
+  ruleTable('COMBO_COUNTER_CARDS', FS, V, COMBO_COUNTER_CARDS, { textPattern: /combo/i }),
+  ruleTable('OTHER_CLASS_COUNTER_CARDS', FS, V, OTHER_CLASS_COUNTER_CARDS, {
+    textPattern: /class/i,
+  }),
+  ruleTable('SHUFFLED_COUNTER_CARDS', FS, V, SHUFFLED_COUNTER_CARDS, { textPattern: /shuffl/i }),
+  ruleTable('DISCOVER_COUNTER_CARDS', FS, V, DISCOVER_COUNTER_CARDS, {
+    textPattern: /discover/i,
+  }),
+  ruleTable('HERO_ATTACK_COUNTER_CARDS', FS, V, HERO_ATTACK_COUNTER_CARDS, {
+    textPattern: /attack/i,
+  }),
+  ruleTable('ELEMENTAL_STREAK_COUNTER_CARDS', FS, V, ELEMENTAL_STREAK_COUNTER_CARDS, {
+    textPattern: /elemental/i,
+  }),
+  ruleTable('LOCATIONS_USED_COUNTER_CARDS', FS, V, LOCATIONS_USED_COUNTER_CARDS, {
+    textPattern: /location/i,
+  }),
+  ruleTable('DAMAGE_ON_TURN_COUNTER_CARDS', FS, V, DAMAGE_ON_TURN_COUNTER_CARDS, {
+    textPattern: /damage/i,
+  }),
+  ruleTable('DRAGONS_SUMMONED_COUNTER_CARDS', FS, V, DRAGONS_SUMMONED_COUNTER_CARDS, {
+    textPattern: /dragon/i,
+  }),
+  ruleTable('PIRATES_SUMMONED_COUNTER_CARDS', FS, V, PIRATES_SUMMONED_COUNTER_CARDS, {
+    textPattern: /pirate/i,
+  }),
+  ruleTable('TREANT_TOKEN_IDS', HSJSON, V, TREANT_TOKEN_IDS, {
+    types: ['MINION'],
+    namePattern: /^treant$/i,
+  }),
+  ruleTable('TREANT_COUNTER_CARDS', FS, V, TREANT_COUNTER_CARDS, { textPattern: /treant/i }),
+  ruleTable('TREANT_DEAD_COUNTER_CARDS', FS, V, TREANT_DEAD_COUNTER_CARDS, {
+    textPattern: /treant/i,
+  }),
+  ruleTable('EARTHEN_GOLEM_IDS', HSJSON, V, EARTHEN_GOLEM_IDS, {
+    types: ['MINION'],
+    namePattern: /^earthen golem$/i,
+  }),
+  ruleTable('EARTHEN_GOLEM_COUNTER_CARDS', FS, V, EARTHEN_GOLEM_COUNTER_CARDS, {
+    // 卡文写的是 "Earthen"（衍生物名才是 Earthen Golem），别把 golem 也要求上
+    namePatternOrText: /earthen/i,
+  }),
+  ruleTable('VOLATILE_SKELETON_IDS', HSJSON, V, VOLATILE_SKELETON_IDS, {
+    types: ['MINION'],
+    namePattern: /^volatile skeleton$/i,
+  }),
+  // 不稳定的骷髅流派整套出自 REVENDRETH；克尔苏加德两形态卡文同为模板占位符。
+  ruleTable('VOLATILE_SKELETON_COUNTER_CARDS', FS, V, VOLATILE_SKELETON_COUNTER_CARDS, {
+    set: 'REVENDRETH',
+  }),
+  ruleTable('ELWYNN_BOAR_IDS', FS, V, ELWYNN_BOAR_IDS, {
+    types: ['MINION'],
+    namePattern: /^elwynn boar$/i,
+  }),
+  ruleTable('CHAOTIC_TENDRIL_IDS', FS, V, CHAOTIC_TENDRIL_IDS, {
+    namePattern: /^chaotic tendril$/i,
+  }),
+  ruleTable('CHAOTIC_TENDRIL_COUNTER_CARDS', FS, V, CHAOTIC_TENDRIL_COUNTER_CARDS, {
+    namePatternOrText: /tendril/i,
+  }),
+  ruleTable('CEASELESS_COUNTER_CARDS', FS, V, CEASELESS_COUNTER_CARDS, {
+    namePattern: /ceaseless expanse/i,
+  }),
+  ruleTable('DRAGONS_IN_HAND_COUNTER_CARDS', FS, V, DRAGONS_IN_HAND_COUNTER_CARDS, {
+    textPattern: /dragon/i,
+  }),
+  ruleTable('NOT_IN_DECK_COUNTER_CARDS', FS, V, NOT_IN_DECK_COUNTER_CARDS, {
+    textPattern: /didn't start in your deck/i,
+  }),
+  ruleTable('OVERLOAD_GAME_COUNTER_CARDS', FS, V, OVERLOAD_GAME_COUNTER_CARDS, {
+    textPattern: /overload/i,
+  }),
+  ruleTable('SPELL_MANA_COUNTER_CARDS', FS, V, SPELL_MANA_COUNTER_CARDS, {
+    textPattern: /spells/i,
+  }),
+  ruleTable('LIBRAM_REDUCTION_ON_PLAY', FS, V, Object.keys(LIBRAM_REDUCTION_ON_PLAY), {
+    textPattern: /libram/i,
+  }),
+  ruleTable('LIBRAM_REDUCTION_ON_DEATH', FS, V, Object.keys(LIBRAM_REDUCTION_ON_DEATH), {
+    mechanic: 'DEATHRATTLE',
+    textPattern: /libram/i,
+  }),
+];

@@ -8,9 +8,13 @@ export { atLeastOneDrawProb };
  * 生成牌未知槽、隐藏变形不得混入；本模块不做来源推断。
  */
 
-/** 未知手牌 h 张抽自 N 张未结算池、其中 K 张为目标时，至少一张在手的百分比（四舍五入 0–100）。 */
+/**
+ * 未知手牌 h 张抽自 N 张未结算池、其中 K 张为目标时，至少一张在手的百分比（四舍五入 0–100）。
+ * unknownHand > pool 是记账不一致（未知手牌比池还多），按「池已抽完」计 → 有目标即 100%；
+ * 不能返回 0%——那是「绝对不在手」的断言，方向不安全（C-18）。
+ */
 export function atLeastOneHoldPercent(copies: number, pool: number, unknownHand: number): number {
-  if (copies <= 0 || unknownHand <= 0 || pool <= 0 || unknownHand > pool) return 0;
+  if (copies <= 0 || unknownHand <= 0 || pool <= 0) return 0;
   return Math.min(100, Math.round(atLeastOneDrawProb(copies, pool, unknownHand) * 100));
 }
 

@@ -6,11 +6,11 @@ import type { CardsDb, CardData, CardPoolFormat } from './cards';
 import { compareCardName } from './collate';
 import { genPoolNeedsKlass, genPoolOf, type GenPoolFilter } from './hs/outFinder';
 import { oracleBaseId, oracleOf, type OracleKind } from './hs/oracles';
-import { poolKindOf, stripSetPrefix, type DrawPoolFilter, type PoolKind } from './hs/poolRules';
+import { poolKindOf, type DrawPoolFilter, type PoolKind } from './hs/poolRules';
+import { stripSetPrefix } from '../shared/cardId.js';
 import type { DeckAffectKind } from './hs/deckAffect';
 import {
   collectGraveGenPoolCards,
-  diedAfterMyLastTurn,
   excludeGenPoolSelf,
   fizzleHandPreview,
   genPoolCostBuckets,
@@ -25,9 +25,9 @@ import {
   tessOracleCards,
   zoneMatchesGenPool,
 } from './trackerRelated';
-import { graveVMFrom, mechanicPoolCards, poolBadgeOf, sideGraveVM } from './trackerViews';
+import { graveVMFrom, mechanicPoolCards } from './trackerViews';
 import type { ConstructedSession } from './gameSession';
-import type { GraveCardVM, GravePoolBadgeVM, GraveVM } from './types';
+import type { GraveVM } from './types';
 import type { DeckEntry, GraveEntry, GraveKind } from './trackerModel';
 
 /** dynamicRelated 的返回形状：卡图弹层「对局相关」区块。 */
@@ -85,10 +85,6 @@ export class PoolOps {
     return this.host.unknownInDeckCount();
   }
 
-  private sideGraveVM(map: Map<string, GraveEntry>): GraveCardVM[] {
-    return sideGraveVM(map, (id) => this.cardsDb.get(id));
-  }
-
   /**
    * 我方墓地机制池：仅 kind='died' 的随从，按 filter 筛选。
    * 返回 CardData 列表（按费用/名排序；同 id 多死一次仍只出现一次）。
@@ -122,17 +118,22 @@ export class PoolOps {
     return this.mechanicPoolCards((c) => !!c.mechanics?.includes('TAUNT'));
   }
 
+  /** 穷尽分派：新增 PoolKind 而没接池时编译期报错，不会静默落到嘲讽池。 */
   private poolByKind(kind: PoolKind): CardData[] {
-    if (kind === 'resurrect') return this.resurrectPool();
-    if (kind === 'deathrattle') return this.deathrattlePool();
-    if (kind === 'murloc') return this.murlocPool();
-    if (kind === 'mech') return this.mechPool();
-    return this.tauntPool();
-  }
-
-  /** 徽章：数量按死亡次数累加；names 取费用序前几张；cards 供墓地专用列表 */
-  private poolBadge(cards: CardData[], titleLimit = 5): GravePoolBadgeVM {
-    return poolBadgeOf(cards, this.cs.myGrave, titleLimit);
+    switch (kind) {
+      case 'resurrect':
+        return this.resurrectPool();
+      case 'deathrattle':
+        return this.deathrattlePool();
+      case 'murloc':
+        return this.murlocPool();
+      case 'mech':
+        return this.mechPool();
+      case 'taunt':
+        return this.tauntPool();
+      default:
+        return assertNeverPoolKind(kind);
+    }
   }
 
   graveVM(): GraveVM | null {
@@ -154,10 +155,12 @@ export class PoolOps {
       let ownerDbf: number | null =
         card.dbfId && this.sideboards.has(card.dbfId) ? card.dbfId : null;
       if (ownerDbf == null) {
-        // 变体（核心系列/金色版）按名字兜底
+        // 变体（核心系列复刻）按剥前缀后的基础 id 兜底；不按名字——同名异卡
+        // （如复刻 / 皮肤）会被误判成备牌主人并提前 return，屏蔽其抽牌 / 生成 / Oracle 池（C-21）
+        const base = stripSetPrefix(card.id);
         for (const dbf of this.sideboards.keys()) {
           const c = this.cardsDb.getByDbf(dbf);
-          if (c && c.name === card.name) {
+          if (c && stripSetPrefix(c.id) === base) {
             ownerDbf = dbf;
             break;
           }
@@ -197,8 +200,9 @@ export class PoolOps {
       if (cards.length === 0 && unknownCount === 0) return null;
       return { kind: 'affected', cards, unknownCount };
     }
-    // 墓地机制池：白名单 + 名称启发式（恩佐斯/任何鳍/复活术）
-    const poolKind = poolKindOf(baseId, card?.name);
+    // 墓地机制池：白名单 + 名称启发式（恩佐斯/任何鳍/复活术）；
+    // 有声明式生成 / 抽牌规则的 id 与非随从 / 法术不走名称兜底（poolRules 表级不变量）
+    const poolKind = poolKindOf(baseId, card?.name, card?.type);
     if (poolKind) {
       const cards = this.poolByKind(poolKind);
       if (cards.length === 0) return null;
@@ -245,11 +249,6 @@ export class PoolOps {
   /** 对局内集合的相对过滤器：最高费 / 前 N 张不同卡。墓地的本回合与最后一只在收集时已裁。 */
   private refineDiedGenPool(cards: CardData[], filter: GenPoolFilter): CardData[] {
     return refineDiedGenPool(cards, filter);
-  }
-
-  /** 已亡集合：对手回合 + 当前你的回合（「上一回合之后」）。无上一回合时含本局已发生的死亡。 */
-  private diedAfterMyLastTurn(turns: number[] | undefined): boolean {
-    return diedAfterMyLastTurn(turns, this.cs.game.turn, this.cs.game.myTurn);
   }
 
   private collectDiedGenPool(
@@ -320,6 +319,7 @@ export class PoolOps {
     if (filter.branches && filter.branches.length > 0) return null;
     if (filter.any && filter.any.length > 0) {
       const seen = new Map<string, CardData>();
+      let resolved = false;
       for (const sub of filter.any) {
         const part = this.resolveGenPoolCards(
           cardId,
@@ -340,8 +340,11 @@ export class PoolOps {
           klass,
         );
         if (!part) continue;
+        resolved = true;
         for (const c of part) seen.set(c.id, c);
       }
+      // 子池全部无法解析（无卡组 / 职业未知）→ 隐藏，不显示空池（C-09）
+      if (!resolved) return null;
       return this.sortGenPool(this.refineDiedGenPool([...seen.values()], filter));
     }
     if (filter.ids && filter.ids.length > 0 && (filter.source ?? 'collectible') === 'collectible') {
@@ -424,7 +427,8 @@ export class PoolOps {
       return this.sortGenPool(this.refineDiedGenPool(cards, filter));
     }
     const poolKlass = source === 'oppClass' ? this.classOfPlayer(this.resolveOppPid()) : klass;
-    if (source === 'oppClass' && !poolKlass) return [];
+    // 对手职业未知：不猜 → 隐藏（null），与本模块「返回 null 即隐藏」语义一致（C-09）
+    if (source === 'oppClass' && !poolKlass) return null;
     if (source !== 'oppClass' && genPoolNeedsKlass(filter) && !klass) return null;
     return this.cardsDb.collectiblePool(
       { ...filter, source: undefined },
@@ -566,4 +570,8 @@ export class PoolOps {
       filter,
     );
   }
+}
+
+function assertNeverPoolKind(kind: never): never {
+  throw new Error(`未接池的 PoolKind: ${String(kind)}`);
 }

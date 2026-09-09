@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CardsDb, type CardData } from '../cards';
 import { cardMatchesGenPool, GENPOOL_RULES, genPoolOf } from '../hs/outFinder';
+import {
+  DRAW_POOL_RULES,
+  POOL_RULES,
+  drawPoolOf,
+  hasDeclaredPoolRule,
+  poolKindOf,
+} from '../hs/poolRules';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 import { fullEntity, G, gameHeader, P } from './fixtures/powerLog';
@@ -69,8 +76,8 @@ function card(partial: CardData): CardData {
   return partial;
 }
 
-function makeDb(): CardsDb {
-  return cardsDb([
+function makeCards(): CardData[] {
+  return [
     card({ id: 'HERO_04', dbfId: 930, name: 'Valeera', cost: 0, type: 'HERO', cardClass: 'ROGUE' }),
     card({ id: 'HERO_05', dbfId: 671, name: 'Uther', cost: 0, type: 'HERO', cardClass: 'PALADIN' }),
     card({ id: 'HERO_08', dbfId: 7, name: 'Jaina', cost: 0, type: 'HERO', cardClass: 'MAGE' }),
@@ -654,7 +661,11 @@ function makeDb(): CardsDb {
       collectible: false,
       set: 'TIME_TRAVEL',
     }),
-  ]);
+  ];
+}
+
+function makeDb(): CardsDb {
+  return cardsDb(makeCards());
 }
 
 test('GENPOOL_RULES: HSJSON 批量生成表覆盖已核实查询卡', () => {
@@ -884,10 +895,12 @@ test('genpool: Carrier Whelp 为跨职业 3 费及以下龙池', () => {
   const dyn = tracker.dynamicRelated('CATA_556');
   assert.ok(dyn && dyn.kind === 'genpool');
   const ids = dyn.cards.map((card) => card.id);
-  assert.ok(!ids.includes('CATA_556'), '来源卡不能随机生成自身');
+  // 「Get a random Dragon that costs (3) or less」不是 Discover：自己就是 1 费龙，
+  // 完全可以随机到自己（C-06；旧断言把 Discover 的排除自身规则错套到随机生成上）
+  assert.ok(ids.includes('CATA_556'), '随机生成可以产出来源卡自身');
   assert.ok(ids.includes('CATA_DRAGON_2'), '随机龙池不按玩家职业过滤');
   assert.ok(!ids.includes('CATA_DRAGON_4'));
-  assert.deepEqual(dyn.costBuckets, { '2': 1 });
+  assert.deepEqual(dyn.costBuckets, { '1': 1, '2': 1 }, '自身（1 费）也占一格');
 });
 
 test('genpool: HSJSON Core_ 前缀归一化且不同来源各自排除自身', () => {
@@ -1381,10 +1394,8 @@ test('genpool: Southsea Scoundrel 未导入对手卡组为空；导入后只列 
 
 test('genpool: Burgle 用对手职业且职业未知不猜；手牌恶魔只看手里', () => {
   const unknown = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
-  const missing = unknown.dynamicRelated('AT_033');
-  assert.ok(missing && missing.kind === 'genpool');
-  assert.equal(missing.poolSource, 'oppClass');
-  assert.deepEqual(missing.cards, []);
+  // 对手职业未知：隐藏（null），不显示一个空池（C-09）
+  assert.equal(unknown.dynamicRelated('AT_033'), null);
 
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(header('HERO_04', 'FT_STANDARD'), false);
@@ -2223,4 +2234,111 @@ test("genpool: Lo'Gosh Blood Fighter 只列手牌里的 Blood Fighter", () => {
     tracker.dynamicRelated('TIME_850t')?.cards.map((c) => c.id),
     ['TIME_850t1'],
   );
+});
+
+test('poolRules 表级不变量：GENPOOL / DRAW_POOL 内 id 不走名称兜底；英雄皮肤不查墓地（C-01）', () => {
+  // 真实卡名：此前夹具无真名，恩佐斯正则从未被触发
+  const real = [
+    card({
+      id: 'DMF_002',
+      dbfId: 61091,
+      name: "N'Zoth, God of the Deep",
+      cost: 10,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+      set: 'DARKMOON_FAIRE',
+    }),
+    card({
+      id: 'WON_057',
+      dbfId: 105473,
+      name: '玛瑙主教',
+      cost: 5,
+      type: 'MINION',
+      cardClass: 'PRIEST',
+      collectible: true,
+      set: 'WONDERS',
+    }),
+    card({
+      id: 'HERO_07at',
+      dbfId: 93312,
+      name: "N'Zoth, Last Resort",
+      cost: 0,
+      type: 'HERO',
+      cardClass: 'WARLOCK',
+      collectible: true,
+      set: 'HERO_SKINS',
+    }),
+    card({
+      id: 'OG_133',
+      dbfId: 38496,
+      name: "N'Zoth, the Corruptor",
+      cost: 10,
+      type: 'MINION',
+      cardClass: 'NEUTRAL',
+      collectible: true,
+      set: 'OG',
+    }),
+  ];
+  for (const c of real) {
+    const declared = GENPOOL_RULES[c.id] !== undefined || drawPoolOf(c.id) !== undefined;
+    assert.equal(hasDeclaredPoolRule(c.id), declared, c.id);
+  }
+  assert.equal(poolKindOf('DMF_002', "N'Zoth, God of the Deep", 'MINION'), undefined);
+  assert.equal(poolKindOf('DMF_002', '恩佐斯，深海之神', 'MINION'), undefined);
+  assert.equal(poolKindOf('WON_057', '玛瑙主教', 'MINION'), undefined);
+  assert.equal(poolKindOf('HERO_07at', "N'Zoth, Last Resort", 'HERO'), undefined, '英雄皮肤');
+  assert.equal(poolKindOf('HERO_07at', '恩佐斯，最后的手段', 'HERO'), undefined);
+  assert.equal(
+    poolKindOf('OG_133', "N'Zoth, the Corruptor", 'MINION'),
+    'deathrattle',
+    '白名单仍生效',
+  );
+  assert.equal(
+    poolKindOf('OG_999', '恩佐斯，深渊之神', 'MINION'),
+    'deathrattle',
+    '未知新卡仍走兜底',
+  );
+  assert.equal(poolKindOf('OG_999', '恩佐斯，深渊之神'), 'deathrattle', '类型未知也允许兜底');
+  // 表级不变量：全表扫描——任何有声明式规则的 id，换上什么名字都不得被兜底命中
+  const NAMES = [
+    "N'Zoth, God of the Deep",
+    '恩佐斯，深海之神',
+    'Anyfin Can Happen',
+    '玛瑙主教',
+    '复活术',
+  ];
+  for (const id of [...Object.keys(GENPOOL_RULES), ...Object.keys(DRAW_POOL_RULES)]) {
+    if (POOL_RULES[id]) continue;
+    for (const name of NAMES) {
+      assert.equal(poolKindOf(id, name, 'MINION'), undefined, `${id} 被名称兜底命中：${name}`);
+    }
+  }
+
+  // 端到端：真名 DMF_002 悬停必须弹「各种族一只」生成池（genpool），不是亡语池（affected）
+  const tracker = new Tracker(cardsDb([...makeCards(), ...real]), () => defaultSettings('zh-CN'));
+  tracker.feedPower(header('HERO_07at', 'FT_STANDARD'), false);
+  tracker.feedPower(
+    [
+      ...fullEntity(40, 'DEM_A', 'PLAY', 1, 'MINION'),
+      P(
+        'TAG_CHANGE Entity=[entityName=恶魔随从 id=40 zone=PLAY zonePos=1 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      ...fullEntity(41, 'DR_MIN', 'PLAY', 1, 'MINION'),
+      P(
+        'TAG_CHANGE Entity=[entityName=亡语随从 id=41 zone=PLAY zonePos=1 cardId=DR_MIN player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+    ],
+    false,
+  );
+  const nzoth = tracker.dynamicRelated('DMF_002');
+  assert.ok(nzoth && nzoth.kind === 'genpool', '走生成池而不是墓地亡语池');
+  assert.deepEqual(
+    nzoth.cards.map((c) => c.id),
+    ['DEM_A'],
+    '各种族一只：无种族亡语不是候选',
+  );
+  const bishop = tracker.dynamicRelated('WON_057');
+  assert.ok(bishop && bishop.kind === 'genpool', '玛瑙主教复刻走 GENPOOL 规则（格式裁剪）');
+  assert.equal(tracker.dynamicRelated('HERO_07at'), null, '英雄皮肤不弹亡语池');
 });

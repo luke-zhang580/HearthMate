@@ -36,7 +36,12 @@ test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () 
   // poolRules 只再导出 src/shared/cardId.ts 的实现，自己不再持有正则
   assert.match(pool, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
   assert.doesNotMatch(pool, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
-  assert.match(secrets, /from '\.\/poolRules'/);
+  // C-23：hs/* 不再为了一个 stripSetPrefix 绕道 poolRules，一律直连 shared/cardId
+  for (const f of ['secrets', 'outFinder', 'handPools', 'oracles', 'deckAffect']) {
+    const src = fs.readFileSync(path.join(SRC, `main/hs/${f}.ts`), 'utf8');
+    assert.match(src, /import \{ stripSetPrefix \} from '\.\.\/\.\.\/shared\/cardId\.js'/, f);
+    assert.doesNotMatch(src, /\{[^}]*\bstripSetPrefix\b[^}]*\} from '\.\/poolRules'/, f);
+  }
   assert.match(secrets, /stripSetPrefix\(cardId\)/);
   assert.equal(stripSetPrefix, sharedStripSetPrefix);
 });

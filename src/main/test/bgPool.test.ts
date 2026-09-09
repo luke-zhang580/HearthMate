@@ -4,6 +4,12 @@ import * as os from 'node:os';
 import { CardsDb, type CardData } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import {
+  BG_POOL_COPIES_BY_TIER,
+  BG_POOL_MAX_TIER,
+  bgPoolCopiesForTier,
+  bgPoolRemaining,
+} from '../hs/specialCounters';
 import { bgGameHeader, fullEntity, G, gameHeader } from './fixtures/powerLog';
 
 function card(partial: Partial<CardData> & Pick<CardData, 'id' | 'name'>): CardData {
@@ -92,7 +98,11 @@ test('tracker: bgPoolVM null outside BG; non-empty in GT_BATTLEGROUNDS', () => {
   assert.equal(t1!.minions.length, 1);
   assert.equal(t1!.minions[0].cardId, 'BG_M1');
   assert.deepEqual(t1!.minions[0].races, ['BEAST']);
-  assert.equal(t1!.minions[0].remaining, 16);
+  assert.equal(
+    t1!.minions[0].remaining,
+    15,
+    'T1 现行 15 份（B-25，Hearthstone Wiki 2026-09-09 核对）',
+  );
 
   // memo：输入不变（同一 byTier 缓存）时返回同一 VM 引用（buildState 每拍调用不重建）
   assert.equal(bg.bgPoolVM(), pool, '卡库未重载时应复用同一 VM 对象');
@@ -133,13 +143,19 @@ test('tracker: 战棋 PLAY 随从计入池已见并减少估余；Bob 商店不�
   const row = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
   assert.ok(row);
   assert.equal(row!.seen, 1, 'Bob 商店那只不计，只计玩家 1 的 PLAY');
-  assert.equal(row!.remaining, 15);
+  assert.equal(
+    row!.remaining,
+    14,
+    'T1 现行 15 份（B-25，Hearthstone Wiki 2026-09-09 核对），见过 1 只剩 14',
+  );
 });
 
-test('tracker: 战棋池份数按酒馆等级（T6=7）', () => {
+test('tracker: 战棋池份数按酒馆等级（T6=7 / T7=5；表外等级不按 T1 估）', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
     card({ id: 'BG_T6', name: '六级随从', techLevel: 6, races: ['BEAST'], bgPool: true, cost: 6 }),
+    card({ id: 'BG_T7', name: '七级随从', techLevel: 7, races: ['BEAST'], bgPool: true, cost: 7 }),
+    card({ id: 'BG_T9', name: '表外随从', techLevel: 9, races: ['BEAST'], bgPool: true, cost: 9 }),
     card({ id: 'TB_BaconShop_HERO_01', name: '英雄甲', cost: 0 }),
     card({ id: 'TB_BaconShop_HERO_02', name: '英雄乙', cost: 0 }),
   ]);
@@ -155,8 +171,30 @@ test('tracker: 战棋池份数按酒馆等级（T6=7）', () => {
     ],
     false,
   );
-  const row = bg.bgPoolVM()?.tiers.find((x) => x.tier === 6)?.minions[0];
+  const vm = bg.bgPoolVM();
+  const row = vm?.tiers.find((x) => x.tier === 6)?.minions[0];
   assert.ok(row);
   assert.equal(row!.remaining, 7, 'T6 未见时剩余应为 7 份，不是默认 16');
   assert.equal(row!.seen, undefined);
+  const t7 = vm?.tiers.find((x) => x.tier === 7)?.minions[0];
+  assert.equal(t7?.remaining, 5, 'T7 = 5 份（B-25），不再回退 T1 口径');
+  const t9 = vm?.tiers.find((x) => x.tier === 9)?.minions[0];
+  assert.ok(t9, '表外等级仍列出随从');
+  assert.equal(t9!.remaining, undefined, '份数未知 → 不显示剩余，而不是拿 T1 份数去减');
+});
+
+test('bgPoolCopiesForTier: 表锁 T1–T7 = 15/15/13/11/9/7/5，缺 tier 显式 undefined（B-25）', () => {
+  const expected: Record<number, number> = { 1: 15, 2: 15, 3: 13, 4: 11, 5: 9, 6: 7, 7: 5 };
+  assert.deepEqual({ ...BG_POOL_COPIES_BY_TIER }, expected);
+  assert.equal(BG_POOL_MAX_TIER, 7);
+  for (let tier = 1; tier <= BG_POOL_MAX_TIER; tier++) {
+    assert.equal(bgPoolCopiesForTier(tier), expected[tier], `T${tier} 必须在表内`);
+  }
+  assert.equal(bgPoolCopiesForTier(undefined), 15, '无 techLevel → T1 口径（调用方明确无 tier）');
+  assert.equal(bgPoolCopiesForTier(Number.NaN), 15);
+  assert.equal(bgPoolCopiesForTier(0), undefined, 'T0 不存在');
+  assert.equal(bgPoolCopiesForTier(8), undefined, '表外等级不回退 T1');
+  assert.equal(bgPoolRemaining(3, undefined), undefined, '份数未知 → 剩余未知');
+  assert.equal(bgPoolRemaining(3, 5), 2);
+  assert.equal(bgPoolRemaining(9, 5), 0);
 });
