@@ -3,75 +3,57 @@
 > 2026-09-09 重写：与 [REVIEW.md](REVIEW.md)（唯一的审阅台账）配套。本文只记「现在做什么、按什么顺序、哪些已裁决」；问题的证据与修法在 REVIEW.md 按编号查（L/T/C/B/M/D/A/R/O/E-xx）。
 > 原则不变：**纯本地日志优先**；云统计与只读内存侧车可关；不注入、不改内存、不自动操作。
 
-## 当前状态（2026-09-09，基线 `cce267f`）
+## 当前状态（2026-09-09 晚，分支 `review-fixes @ db40501`，基于 `master @ cce267f`）
 
-- 版本 0.9.0；TS 非测试 51.8k 行 + 测试 35.0k 行（89 文件 / 1102 用例）+ C# 侧车 2.4k 行；`origin/master == master`，无未推送提交。
-- 门禁实跑：`npm test` 1102/1102、lint 0 error / 47 warn、tsc（TS 7.0.2 与 6.0.2）0 错误、format 通过、build 通过、`audit --omit=dev` 0 漏洞。无 CI（见 D1）。
-- 2026-09-09 全量审阅 + 6 轮对抗式复核：确认 **2 条 P0、32 条 P1、约 120 条 P2**，集中在七个主题（REVIEW.md §3）：破坏性数据操作无保护、失败路径静默、「单源」靠注释维持、每帧全量重建与主线程同步 I/O、隐式跨模块不变量、规则表无报警机制、竞技场模式是脆弱的隐式状态。
-- 既有结构性工作已完成并移出台账（REVIEW.md §10）：god-file 拆分、`src/shared` 单源工程、超几何单源、热键 / 自启失败透出、战棋模拟输入补全（代码侧）、调度数据按对阵职业切片、计数器扩到 54 项。
-- **未在 Windows 真机验证**（REVIEW.md §8）：`require(esm)` / asar / `<script type="module">` 跨目录引用、worker 在 asar 内加载、23 项新计数器与悬浮层重设计、战棋 `HERO_POWER` / `BATTLEGROUND_QUEST_REWARD` 真实日志形态、smoke。**下次 Windows 起一局构筑 + 一局战棋 + `npm run dist` 打包 smoke 是最高优先的验证项。**
+- 版本 0.9.0；TS 非测试 58.1k 行 + 测试 43.6k 行（108 文件 / 1389 用例）+ C# 侧车 2.6k 行。`review-fixes` **未合回 master、未推送**：它包含 2026-09-09 审阅台账的全部修复（10 个模块分支 + 第二波跨组收尾 + 工程收口），等待 Windows 真机验证后再合并。
+- 门禁实跑：`npm test` 1389/1389、lint 0 error / 24 warn（账本三条规则）、`lint:baseline` 通过、tsc 单包 6.0.3（`noUnusedLocals` / `noUnusedParameters` 开启）0 错误、`typecheck:dts` 0 错误、format 通过、build 通过（含产物结构与打包面断言）、`audit --omit=dev` 0 漏洞。CI 已恢复（`.github/workflows/ci.yml`），尚未在 GitHub 上跑过。
+- 2026-09-09 审阅（2 条 P0、32 条 P1、约 120 条 P2、其余 P3）**已全部修复**，只剩 5 条 P3 残项（REVIEW.md §4）与真机事项（§8）。七个系统性主题（§3）各自的「机制」已落地：备份先行与损坏三态回调、`AppState` 降级通道与渲染层全局兜底、单源 import + 源码锁、每帧记忆化与启动 I/O 后移、指纹切片纯函数化、规则表来源登记与夹具不变量、竞技场模式由侧车回写。
+- **未在 Windows 真机验证**（REVIEW.md §8）：原有的 `require(esm)` / asar / worker / 23 项计数器 / smoke，加上本批次的 C# 侧车缓存改动、手动清除战绩对话框、跟屏 TTL、`contain: paint`、Q6 侧车影响度量、B-25 份数表。**下次 Windows：起一局构筑 + 一局战棋 + 一局好友局 + `npm run dist` 打包 smoke，并读状态页新增的几行（日志摄入 / 挂起战绩 / 存档问题 / 侧车帧统计）。**
 
 ## 裁决记录
 
-| #   | 事项              | 裁决与现状                                                                                                                                                                                                        |
-| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | CI                | 2026-09-03：仓库私有 = 非免费 → **CI 已移除**（恢复版留存于 `ca826d8`，`git checkout ca826d8 -- .github` 可取回）。待重议：1102 用例无自动执行入口，`eslint.config.mjs:2` 仍写「CI 门禁」（REVIEW E-01 / Q3）     |
-| D2  | docs 治理         | 只保留 ROADMAP.md + REVIEW.md 两份滚动维护；旧审阅文档已合并并删除，历史见 git                                                                                                                                    |
-| D3  | 更新检查源        | 2026-09-03：收费即弃用 → **`UPDATE_REPO` 已清空**，设置页开关呈禁用态，404 静默逻辑保留备用（REVIEW E-07：整条链路与 8 个测试用例目前是死代码，要么可配置化要么下线）                                             |
-| D4  | 热键/自启失败透出 | **已完成**（ctx 字段 + VM + 状态页 + 双语 i18n）                                                                                                                                                                  |
-| D5  | 战棋模拟输入补全  | **代码侧已完成**（英雄技能 / 任务奖励 / 手牌 / 血宝石，全部日志可得，无需侧车）；真机日志复验待办。**新发现**：手动重摆 / 最佳站位的 IPC 路径完全没接这些输入（REVIEW B-02，待裁决 Q4）；手牌未按随从过滤（B-06） |
-| D6  | 静态数据维护      | **已完成**半自动刷新（`refresh-archetypes` 草稿 + 对账）；`data/archetypes.json` 仍是补丁 36.2 快照，大补丁后需人工跑一遍（REVIEW §6）                                                                            |
-| D7  | uncaughtException | **续命**（维持）。但 `onAppReady` 抛错会被续命策略接成无窗口僵尸进程（REVIEW M-02），需在 `whenReady().then()` 加 catch                                                                                           |
+| #   | 事项                 | 裁决与现状                                                                                                                                                                                                                                                                                |
+| --- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | CI                   | 2026-09-09 **改为 Q3 = b**：GitHub Actions 免费额度内最小工作流（ubuntu 单作业、master push / PR、concurrency 取消、`npm ci --ignore-scripts` → lint → lint:baseline → format:check → test → build → typecheck:dts）；本地 `git config core.hooksPath scripts/githooks` 可选启用 pre-push |
+| D2  | docs 治理            | 只保留 ROADMAP.md + REVIEW.md 两份滚动维护；旧审阅文档已合并并删除，历史见 git                                                                                                                                                                                                            |
+| D3  | 更新检查源           | 维持「收费即弃用」，但 E-07 已把 `UPDATE_REPO` 改为可配置（环境变量 `HEARTHMATE_UPDATE_REPO` > `package.json hearthmate.updateRepo`，缺省空 = 不检查）；更新链路与测试因此不再是死代码                                                                                                    |
+| D4  | 热键/自启失败透出    | 已完成；同一通道本批次扩到 `logIngestError` / `pendingMatchWrites` / `storeIssues` / `twitchAuthError` / `obsRemoteBlocked` / `httpOverlayTokenReset` / `localUnresolved` / `arenaDeckFrameStats`                                                                                         |
+| D5  | 战棋模拟输入补全     | 代码侧已完成；**Q4 = 做**：手动重摆 / 最佳站位随请求带 extras（B-02），手牌只收随从（B-06）；真机日志复验待办                                                                                                                                                                             |
+| D6  | 静态数据维护         | 半自动刷新已完成；本批次加规则表 `src:` / `verified:` 登记与 `ruleTables.test.ts` 报警（C-12）、`build-genpool` 离线与幂等（C-10）；`data/archetypes.json` 仍是补丁 36.2 快照                                                                                                             |
+| D7  | uncaughtException    | 续命维持；`whenReady().then(onAppReady)` 已加 catch（显式提示后退出，M-02）                                                                                                                                                                                                               |
+| Q1  | 升级即清空战绩       | **删除**；改为设置页「清除战绩」按钮：确认框 → 先备份 `matches.pre-clear-<ts>.json` → 失败即放弃 → 清空（M-01）                                                                                                                                                                           |
+| Q2  | 战绩上限语义         | **2000 条滚动**：最旧记录先追加到 `matches.archive.jsonl` 再移出活动集，归档失败不裁剪；活动集之外的历史靠归档文件与备份（D-01）                                                                                                                                                          |
+| Q5  | `src/shared/overlay` | **逐步 import**：渲染层手抄副本清零，无生产消费者导出 151 → 0（O-03）                                                                                                                                                                                                                     |
+| Q6  | 侧车 `m_draftDeck`   | **保留非选秀读取**，代码侧不再建幽灵轮次，并用 `hs.memReader.arenaDeckFrameStats` 记录影响（A-01）；**真机跑一段时间后再裁决是否去掉**                                                                                                                                                    |
+| Q7  | 好友局本地玩家认定   | **修**（L-01）：调度期揭示交叉校验，冲突不记战绩                                                                                                                                                                                                                                          |
+| Q8  | 战棋随从池份数       | **对照当前版本重建**：15/15/13/11/9/7/5（T1 16→15，Wiki 单一来源），待真机核对（B-25）                                                                                                                                                                                                    |
+| Q9  | 双 TypeScript 别名   | **已归一为单包 `typescript@6.0.3`**（typescript-eslint 8.70 上限 TS < 6.1）；`tsc` 由 TS 7 原生 0.8 s 变 TS 6 8 s，可接受；typescript-eslint 支持 TS ≥ 7.1 后再升                                                                                                                         |
 
-## 待办（按优先级；编号见 REVIEW.md §4）
+## 待办（按优先级；编号见 REVIEW.md §4 / §8）
 
-### P0（数据安全，先做）
+### P0：Windows 真机验证（REVIEW.md §8）
 
-- [ ] M-01 首启一次性清洗：先备份、标记先于动作原子写、失败即放弃；并裁决 Q1「升级即清空全部战绩」是否保留
-- [ ] D-01 战绩 5000 条破坏性截断：归档或分页层限量；裁决 Q2
-- [ ] D-02 / D-09 `matches.json` 元素级损坏静默丢弃无备份；内容损坏后 compact 覆盖无提示无恢复入口
-- [ ] T-02 + T-04 退出时挂起战绩丢弃；永久失败无限重试
-- [ ] A-01 / A-25 侧车帧凭空建竞技场轮次；`clearCompletedRuns` 无备份
+- [ ] 一局构筑 + 一局战棋 + 一局好友局（GT_VS_FRIEND，本地 PlayerID=2）+ `npm run dist` 打包 smoke；确认 `require(esm)` / asar / worker 加载。
+- [ ] C# 侧车：A-02 / A-03 / A-08–A-13 / A-19 / A-21 / A-26 的缓存与退避在真机的行为（带宽、每帧耗时、退避是否生效）；`build-sidecar.ps1` 目录语义。
+- [ ] 状态页新行是否按预期出现 / 隐藏：日志摄入（L-02 / L-20）、挂起战绩（T-02）、存档问题（D-02 / D-09）、侧车帧统计（Q6）、Twitch / OBS 拒连、本地玩家未判定（L-23）。
+- [ ] Q6 数据：跑几局后按 `arenaDeckFrameStats` 决定是否去掉非选秀 `m_draftDeck` 读取；Q8：核对 `BG_POOL_COPIES_BY_TIER`。
+- [ ] `clear-matches` 对话框、M-03 跟屏 TTL、M-13 smoke 覆盖面、M-23 `will-frame-navigate`、O-08 `contain: paint` 裁切、L-15 `product.db` 探测。
+- [ ] 推送 `review-fixes` 让 CI 首跑；通过后合回 master。
 
-### P1（用户可见错误行为）
+### P1：残项（REVIEW.md §4）
 
-- [ ] 启动兜底三处：M-02（主进程 `onAppReady`）、R-02（主窗 `main()`）、O-02（悬浮层 `main()`）+ 渲染层全局 `unhandledrejection`
-- [ ] 日志解析：L-01 本地玩家认定交叉校验（并补断言胜负的好友局用例）；L-02 catchup 失败隔离与透出；L-03 CONCEDED 守卫；L-21 战棋 oppName
-- [ ] Tracker：T-01 合成快照手牌「获得」标记
-- [ ] 竞技场模式：A-04 + A-06 + A-07（侧车 `undergroundActive` 回写 `run.mode`、`pickArenaMemoryDeck` 优先级、混模式时间窗）；同改 `arenaLive.test.ts:87`
-- [ ] A-05 `get-arena-runs` 按 revision 缓存（实测 189 ms/次）
-- [ ] 卡池：C-01 表级不变量（精确规则表内 id 禁走名称兜底）+ fixture 补真实卡名
-- [ ] 战棋：B-01 + B-04 + B-02 同一链路（占位迭代、`activeJobId`、extras；裁决 Q4）；B-03 榜单昵称归一（用真实响应夹具重写测试）
-- [ ] 渲染层：R-03 备份按钮永久禁用；R-04 卡图弹层并发重复区块；O-01 主播模式退出残留；O-04 + O-05 + O-06 指纹漏项；R-01 删除 `types.d.ts:317-687` 并对项目 `.d.ts` 跑 `--skipLibCheck false`
-- [ ] 数据 / 云端：D-03 写盘失败不丢数据；D-04 `updatedAt` 倒退；D-05 构筑聚合 `CORE_` 归一；D-07 云缓存淘汰；D-08 卡库下载 single-flight + 可取消
-- [ ] 主进程：M-03 每 8 秒 PowerShell（改为状态变化触发 + TTL）；M-04 每帧整份 state（先把 i18n 摘出单独通道）
-- [ ] 侧车：A-02 + A-03 + A-08（缓存 rootFn / ProcMem / 模块信息，选秀重扫加退避）
-- [ ] 工程：E-02 `files` 否定模式移到末尾 + 构建期断言；E-01 / Q3 决定 CI 或 pre-push hook
+- [ ] A-18：设置页加 `obsAllowRemote` 复选框 + 文案（schema / 默认值 / 同步键已就位）。
+- [ ] O-03 残留：把 `isBattlegroundsType` / `streamerMask*` / `boardToSimPayload` 搬进 `src/shared`，消除悬浮层最后 5 处「同口径」注释。
+- [ ] E-06：`@typescript-eslint/no-misused-promises` 22 条单独立项清零。
 
-### P2（性能、结构债，按 REVIEW.md §9 第三、四批）
+### P2：可选改进
 
-- [ ] 主线程与每帧：C-05 `countersVM` 记忆化；T-06 + T-07 + M-11 + M-19 重复 VM 计算；B-12 战棋 VM 深拷贝；O-07 计数徽章原位更新；D-06 + M-09 + A-14 启动同步 I/O 后移；L-06 + L-07 catchup 与实体表
-- [ ] 单源：O-03 + R-14（裁决 Q5）；D-17 卡牌 id 归一单源；T-11 / C-04 死副本清理；R-16 `COUNTER_MODE_IDS` 三份
-- [ ] 不变量：T-08 `DeckIndex` 封装；T-09 快照字段表单点化；O-12 `OverlayPos` 拆类型；B-13 IPC 层 fail-close
-- [ ] 规则表：C-12 来源字段 + 一致性测试；C-06 `excludeSelf` 按 kind；C-07 两份「仅手动」表派生；C-10 `build-genpool` 离线 fixture 与 diff 报表
-- [ ] 集成：A-16 + A-17 Twitch 心跳 / 退避 / 透出；A-18 OBS `allowRemote` 入口或提示；A-09 侧车 JSON 转义；A-10 + A-11 + A-21 侧车防御（跳数上限、visited、EOF 退出）
-- [ ] 工程：E-03 `verify-production-build` 结构断言（含 worker 入口）；E-04 prune `.test-dist/shared`；E-05 `tsc -b`；E-06 eslint 账本机器化 + `prefer-const` / `no-useless-assignment` 升回 error；E-09 + E-10 死委托与无消费者导出；M-17 + M-18 + D-27 上帝对象与一行谓词包装
-- [ ] lint 47 warn 还债（22 条 `no-misused-promises` 单独立项）
-
-### P3（测试与真机）
-
-- [ ] 渲染层最小行为测试：面板指纹切片抽纯函数做表驱动测试（REVIEW §5 ①）；jsdom 起步锁布局纯函数与排序
-- [ ] 最小 electron 假模块，让 `registerAppIpc` 可逐条 invoke（§5 ③）
-- [ ] 夹具：卡库真实卡名、Power.log 时间参数、好友局胜负断言、`PLAYING → CONCEDED`、BOM、持久 I/O 故障、元素级损坏、5000 截断去向
-- [ ] 删除 `appSplit` / `testBuild` 源码文本锁（E-11）
-- [ ] `overlayCounters.test.ts` 437 行单 test 按助手分组拆分（0 LOC）
-- [ ] Windows 真机验证清单（REVIEW §8）
-
-### 产品向（依裁决）
-
-- [ ] 云端 API 防御层剩余一半：`readCacheStale` 只用于 `arena-meta-patch`，其余端点无过期降级；无端点格式漂移的主动探测 / 告警
-- [ ] 计数器：23 项「未做」按需补（清单见 REVIEW §6）；修 C-02 / C-03 口径
-- [ ] `mainWindows.ts` 9 个模块级 `export let` 收进 AppContext（REVIEW-09-02 S3）；CsHost / BgHost 面宽（S4）
+- [ ] R-28 游标分页；D-22 `DeckLibrary` 增量写盘（需 WAL）。
+- [ ] `npm run unused-exports` 全仓口径零 import 269 / 仅测试 322 个导出：按模块逐步收敛（第一批已做 `src/shared/overlay.ts`）。
+- [ ] 最小 electron 假模块，让 `registerAppIpc` 可逐条 invoke（REVIEW §5 ③）；渲染层 jsdom 起步。
+- [ ] 云端 API 防御层剩余一半：`readCacheStale` 只用于 `arena-meta-patch`，其余端点无过期降级；无端点格式漂移的主动探测 / 告警。
+- [ ] 计数器：23 项「未做」按需补（清单见 REVIEW §6）。
+- [ ] `mainWindows.ts` 模块级 `export let` 收进 AppContext；CsHost / BgHost 面宽。
 
 ## 明确非目标（维持）
 
@@ -79,6 +61,7 @@
 
 ## 维护提醒
 
-- 炉石大补丁后：`npm run fetch-related`、`npm run refresh-archetypes`（人工合并草稿）；核对奥秘表 / poolRules / genpool / `BG_POOL_COPIES_BY_TIER` / `STANDARD_SETS` 新卡与轮换。
-- typescript-eslint 支持 TS ≥7.1 后：撤销双 TypeScript 别名恢复单包（`eslint.config.mjs` 头注释）。
+- 炉石大补丁后：`npm run fetch-related`、`npm run refresh-archetypes`（人工合并草稿）；核对奥秘表 / poolRules / genpool / `BG_POOL_COPIES_BY_TIER` / `STANDARD_SETS` 新卡与轮换；改任一规则表后 `node scripts/build-rule-fixture.mjs` 重生成夹具，否则 `ruleTables.test` 报警。
+- lint 账本：warn 实测下降后 `npm run lint:baseline:write` 刷新；`npm run lint:baseline` 高于账本即失败。
+- typescript-eslint 支持 TS ≥ 7.1 后：把 `typescript` 升到 7 并撤掉 `eslint.config.mjs` 头注释里的条件说明。
 - 修复 REVIEW.md 中任一条后：删除该行并在其 §10 追加；不要留「已修」状态行。
