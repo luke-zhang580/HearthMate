@@ -1,6 +1,6 @@
 # HearthMate 技术审阅台账（滚动维护）
 
-> 本文件是唯一的审阅台账。**2026-09-09 修复批次已完成**：§4 全部条目与裁决 Q1–Q9 按 §10 落地在分支 `review-fixes`（db40501，基于 `cce267f`），残项只剩 §4 的几条 P3 与 §8 的真机事项。原始合并自 `REVIEW-2026-09-02`、`LEAN-2026-09-03`、`COUNTERS-VS-FIRESTONE-2026-09-03`、`REVIEW-2026-09-09`（含 10 份分模块附录）以及随后的 6 轮对抗式复核。**只保留 `review-fixes` 上仍未修复的问题**；已核实完成的条目已清除（§10 留索引），历史文本见 git。
+> 本文件是唯一的审阅台账。**2026-09-09 修复批次已完成**：§4 全部条目与裁决 Q1–Q9 按 §10 落地在分支 `review-fixes`；2026-09-10 最后 5 条 P3 残项（D-22 / A-18 / R-28 / O-03 / E-06）亦已收口（f3ca8b8），`review-fixes` 已合回 `master`。**§4 现为空**，只剩 §8 的 Windows 真机事项。原始合并自 `REVIEW-2026-09-02`、`LEAN-2026-09-03`、`COUNTERS-VS-FIRESTONE-2026-09-03`、`REVIEW-2026-09-09`（含 10 份分模块附录）以及随后的 6 轮对抗式复核。**只保留 `review-fixes` 上仍未修复的问题**；已核实完成的条目已清除（§10 留索引），历史文本见 git。
 > 待办的优先级与裁决记录见 [ROADMAP.md](ROADMAP.md)；本文负责「问题是什么、证据在哪、怎么修」。
 > 修复某条后：删除该行，并在 §10 追加一行；不要保留「已修」状态行。
 
@@ -18,13 +18,13 @@
 
 ---
 
-## 1. 当前状态快照（2026-09-09）
+## 1. 当前状态快照（2026-09-10）
 
 | 项                               | 值                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 版本 / 基线                      | 0.9.0 / 分支 `review-fixes @ db40501`（基于 `master @ cce267f`，未推送）；第一波 10 个 `fix/*` 分支 + 第二波 `wave2/*` 全部合并                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 规模                             | TS 非测试 58.1k 行（main 41.2k / renderer 12.6k / shared 4.2k）+ html/css 6.0k；测试 43.6k 行（108 文件 / 1389 用例 / 约 8057 断言）；C# 侧车 2587 行                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 门禁（实跑）                     | `npm test` 1389/1389、`lint` 0 error / 24 warn（账本三条：`no-misused-promises` 22 / `no-unused-expressions` 1 / `switch-exhaustiveness-check` 1）、`lint:baseline` 通过、`tsc` 单包 6.0.3（`noUnusedLocals` / `noUnusedParameters` 开启）0 错误、`typecheck:dts`（`--skipLibCheck false`）0 错误、`format:check` 通过、`build` 通过（含产物结构 / 打包面断言）、`audit --omit=dev` 0 漏洞                                                                                                                                                                                                                |
+| 版本 / 基线                      | 0.9.0 / `master`（2026-09-10 合入 `review-fixes`，含 2026-09-09 十模块批次、第二波、工程收口与 §4 残项收口 f3ca8b8；未推送）；`fix/*` / `wave2/*` 分支与 `hm-wt/*` 工作树已清理                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 规模                             | TS 非测试 58.3k 行 + html/css 6.0k；测试 43.8k 行（108 文件 / 1394 用例 / 约 8093 断言）；C# 侧车 2587 行                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 门禁（实跑）                     | `npm test` 1394/1394、`lint` 0 error / 0 warn（账本清零，`no-misused-promises` / `no-unused-expressions` / `switch-exhaustiveness-check` 已升 error）、`lint:baseline` 通过、`tsc` 单包 6.0.3（`noUnusedLocals` / `noUnusedParameters` 开启）0 错误、`typecheck:dts`（`--skipLibCheck false`）0 错误、`format:check` 通过、`build` 通过（含产物结构 / 打包面断言）、`audit --omit=dev` 0 漏洞                                                                                                                                                                                                             |
 | 门禁盲区                         | 渲染层 DOM 行为 / Electron 编排层 / C# 侧车仍无运行时测试（纯逻辑已抽到 `src/shared` 测）；Windows 真机与打包 smoke 未跑（§8）；CI 已恢复（`.github/workflows/ci.yml`），但本批次尚未在 GitHub 上跑过一次                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 架构                             | 日志（Power / Decks / LoadingScreen / Arena）→ `LogWatcher` 增量 tail + 有界 catchup → `Tracker`（cs / bg 会话块 + 8 个 Ops 子模块）→ 80 ms 去抖 `broadcast` → `buildState()` 全量 VM → 内容指纹去重 → IPC 到主窗 / 悬浮层 / 独立面板 / httpOverlay；侧车 `HmReader.exe` 经 stdout JSON 补充内存态；持久层原子写 + WAL + 战绩滚动归档（2000 条活动集 / `matches.archive.jsonl`）+ 落库失败 spill 重投；i18n 字典按窗口语言变化单独下发，重字段按修订键记忆化                                                                                                                                              |
 | 仍成立的安全基线（本轮逐条复核） | 三窗口 `contextIsolation / nodeIntegration:false / sandbox`，`hardenWindow` deny window-open + will-navigate，全部 `loadFile` 本地页，CSP 齐备（仅 `style-src 'unsafe-inline'`），preload 无任意通道透传，IPC 34 通道策略表 + sender ACL + 逐通道校验，httpOverlay 绑 127.0.0.1 + 128-bit token + Host 白名单 + `timingSafeEqual`，`safeStorage` 不可用时拒写密钥，出站 URL 硬编码（用户覆盖端点强制 https + 主机白名单），`fetchSafe` 体积硬上限，无 `rejectUnauthorized`，侧车只读访问掩码 + exe 内容寻址 + sha256 清单，渲染层无 `eval` / 动态 `innerHTML`，`shell.openExternal` 零使用，空 catch 2 处 |
@@ -72,7 +72,7 @@ A-04（含 `get-arena-runs` 与直播三选一兜底策略不同）、A-06（`pi
 
 ## 4. 分模块未修复清单
 
-每条：编号 | 级别 | 位置 | 问题与修法要点 | 核实。2026-09-09 修复批次后只剩下面的残项（原条目见 §10 与 git 历史）。
+每条：编号 | 级别 | 位置 | 问题与修法要点 | 核实。2026-09-09 批次修完全部 P0–P2，2026-09-10 收口最后 5 条 P3（D-22 / A-18 / R-28 / O-03 / E-06）；**当前无未修条目**（原条目见 §10 与 git 历史）。真机才能结案的部分见 §8。
 
 ### 4.1 日志采集与解析（`src/main/hs/*`、`hsPath.ts`、`fsSafe.ts`）— L
 
@@ -96,39 +96,29 @@ A-04（含 `get-arena-runs` 与直播三选一兜底策略不同）、A-06（`pi
 
 ### 4.6 卡牌数据 / 云端统计 / 原型 / 卡组 / 战绩存储（`cards.ts`、`officialCards.ts`、`relatedData.ts`、`firestone*.ts`、`cloud*.ts`、`fetchSafe.ts`、`metaStats.ts`、`archetypes*.ts`、`deckstring.ts`、`deckLibrary.ts`、`deckAnalysis.ts`、`stats.ts`、`sessionRecap.ts`、`tools/*`）— D
 
-| 编号 | 级别 | 位置                     | 问题与修法                                                                                                                                                                                           | 核实 |
-| ---- | ---- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| D-22 | P3   | `deckLibrary.ts:persist` | `list()` 已改返回快照拷贝；`persist` 仍是每次 save / update / remove 全量原子重写——按「写盘成功再改内存」不变量刻意保留（规模上界 1000 副 × 截断后字段，已在注释说明）。若要增量写盘需引入 WAL，暂缓 | ✅   |
+本批次全部修复，见 §10；无未修条目。
 
 ### 4.7 竞技场 / 内存侧车 / 主播集成（`arena*.ts`、`memoryReader.ts`、`sidecar/HmReader.cs`、`build-sidecar.ps1`、`obs.ts`、`twitchBot.ts`、`httpOverlay.ts`、`mainIntegrations.ts`）— A
 
-| 编号 | 级别 | 位置                                                               | 问题与修法                                                                                                                                                                              | 核实 |
-| ---- | ---- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| A-18 | P3   | `settingsSchema.ts:obsAllowRemote` + `renderer/src/appSettings.ts` | 非本机 OBS 地址已明确拒连并经 `hs.obsRemoteBlocked` 提示；`obsAllowRemote` 设置项（默认 false）已入 schema 与同步键，但设置页缺一个复选框 + 文案，用户暂只能手改 `settings.json` opt-in | ✅   |
+本批次全部修复，见 §10；无未修条目。
 
 ### 4.8 渲染层 · 主窗口（`app.ts`、`appDeck.ts`、`appDeckLib.ts`、`appBuilder.ts`、`appArena.ts`、`appSettings.ts`、`appMatches*.ts`、`renderer/src/shared/*`、`types.d.ts`）— R
 
-| 编号 | 级别 | 位置                                       | 问题与修法                                                                                                                                                                                               | 核实 |
-| ---- | ---- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| R-28 | P3   | `stats.ts:page()` + `appMatches/paging.ts` | 分页仍用「从尾部倒数」的 offset，依赖活动集只追加；本批次已把 `total:0` 兜底与 `MATCH_PAGE_SIZE` / `MATCH_DISPLAY_STEP` 常量化，滚动归档（D-01）只从头部移出记录、不破坏倒数语义。改游标分页仍更稳，暂缓 | ✅   |
+本批次全部修复，见 §10；无未修条目。
 
 ### 4.9 渲染层 · 悬浮层（`overlay.ts`、`overlayFrame.ts`、`overlayHud.ts`、`overlayMath.ts`、`overlayConstructed/*`、`overlayBg/*`、`shared/cardPop.ts`、`overlay.css`、`src/shared/overlay.ts`）— O
 
-| 编号 | 级别 | 位置                                         | 问题与修法                                                                                                                                                                                                                                                                                | 核实 |
-| ---- | ---- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| O-03 | P3   | `overlayHud.ts` ×4、`overlayBg/combat.ts` ×1 | `src/shared/overlay.ts` 的手抄副本已清零、无生产消费者导出 151→0（Q5 = a）。残留 5 处「同口径」注释指向主进程模块（`tracker.isBattlegroundsType`、`streamerMode.streamerMask*`、`bgSimSanitize.boardToSimPayload`）——渲染层不能 import `src/main`，要消除需把这几个函数搬进 `src/shared/` | ✅   |
+本批次全部修复，见 §10；无未修条目。
 
 ### 4.10 工程 / 构建 / 依赖 / 测试体系（`package.json`、`tsconfig*.json`、`eslint.config.mjs`、`scripts/*`、`src/shared/types.ts`、`src/main/test`）— E
 
-| 编号 | 级别 | 位置                | 问题与修法                                                                                                                                                                                                                                 | 核实 |
-| ---- | ---- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---- |
-| E-06 | P3   | `eslint.config.mjs` | `prefer-const` / `no-useless-assignment` 已清零并升回 error，账本机器生成比对（`npm run lint:baseline`）；剩 `@typescript-eslint/no-misused-promises`（22）、`no-unused-expressions`、`switch-exhaustiveness-check` 三条 warn 规则单独立项 | 🔬   |
+本批次全部修复，见 §10；无未修条目。
 
 ---
 
 ## 5. 测试体系现状与缺口
 
-**现状**：108 文件 / 1389 用例 / 约 8057 断言，0 skip，0 todo；本批次新增约 290 个用例，为行为测试或「单源 / 不变量」源码锁。
+**现状**：108 文件 / 1394 用例 / 约 8093 断言，0 skip，0 todo；2026-09-09 批次新增约 290 个用例，为行为测试或「单源 / 不变量」源码锁。
 
 **结构性缺口**（按价值排序；标 ✔ 者本批次已解决）：
 
@@ -160,17 +150,17 @@ A-04（含 `get-arena-runs` 与直播三选一兜底策略不同）、A-06（`pi
 
 ## 7. 待裁决事项
 
-| #   | 事项                                                  | 裁决（2026-09-09，用户）                                         | 落地状态                                                                                                                                                 |
-| --- | ----------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Q1  | 「升级即清空全部战绩」是否保留                        | a) 删除清洗；改为设置页手动清除按钮，先备份再清                  | 完成（M-01：`clear-matches` IPC，确认框 → 备份 `matches.pre-clear-<ts>.json` → 失败即放弃 → `clearAll`；`history-wiped-v1` 语义全部删除）                |
-| Q2  | 战绩存储上限的语义                                    | 2000 条滚动，最旧记录移出活动集                                  | 完成（D-01：被挤出记录先原子追加到 `matches.archive.jsonl` 再裁剪，归档失败不裁剪；`page / summary / CSV` 只基于活动集；归档文件入备份白名单）           |
-| Q3  | CI                                                    | b) GitHub Actions 免费额度内最小 lint + test                     | 完成（E-01：`.github/workflows/ci.yml` + 可选 pre-push 钩子；尚未在 GitHub 上实跑一次）                                                                  |
-| Q4  | 手动重摆 / 最佳站位是否接入 extras                    | 做                                                               | 完成（B-02：payload `myExtras` / `oppExtras` 经 sanitize，缺省按 tracker 快照补齐）                                                                      |
-| Q5  | `src/shared/overlay.ts` 的去向                        | a) 逐步 import                                                   | 完成（O-03：渲染层手抄副本清零，无生产消费者导出 151 → 0；残留 5 处注释指向 `src/main`，见 §4.9）                                                        |
-| Q6  | 侧车是否在非选秀场景仍保留 `m_draftDeck`              | 保留，但记录数据评估影响                                         | 代码完成（A-01：无轮次 / 空快照只计数不建轮；`hs.memReader.arenaDeckFrameStats` 状态页 + 60 s 日志）；**待真机跑一段时间后再裁决是否去掉非选秀读取**     |
-| Q7  | 好友局 Power.log 是否按 PlayerID 顺序同批打印双方真名 | 修（L-01）                                                       | 完成（调度期揭示交叉校验，冲突 `localResolved=false` 不记战绩；好友局用例证明胜负不再反转）；真实 GT_VS_FRIEND 日志仍值得补一份夹具                      |
-| Q8  | `BG_POOL_COPIES_BY_TIER` 与当前版本是否一致、T7 缺项  | 对照当前版本重建                                                 | 完成（15/15/13/11/9/7/5，T1 16→15，Wiki 单一来源）；**待真机核对**                                                                                       |
-| Q9  | 双 TypeScript 别名归一                                | 要完成（typescript-eslint 8.70 仍只支持 TS < 6.1，归一到 6.0.x） | 完成（`typescript@6.0.3` 单包，`@typescript/native` 别名删除；`tsc` 由 TS 7 原生 0.8 s 变为 TS 6 8.2 s，可接受；typescript-eslint 支持 TS ≥ 7.1 后再升） |
+| #   | 事项                                                  | 裁决（2026-09-09，用户）                                         | 落地状态                                                                                                                                                                                    |
+| --- | ----------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | 「升级即清空全部战绩」是否保留                        | a) 删除清洗；改为设置页手动清除按钮，先备份再清                  | 完成（M-01：`clear-matches` IPC，确认框 → 备份 `matches.pre-clear-<ts>.json` → 失败即放弃 → `clearAll`；`history-wiped-v1` 语义全部删除）                                                   |
+| Q2  | 战绩存储上限的语义                                    | 2000 条滚动，最旧记录移出活动集                                  | 完成（D-01：被挤出记录先原子追加到 `matches.archive.jsonl` 再裁剪，归档失败不裁剪；`page / summary / CSV` 只基于活动集；归档文件入备份白名单）                                              |
+| Q3  | CI                                                    | b) GitHub Actions 免费额度内最小 lint + test                     | 完成（E-01：`.github/workflows/ci.yml` + 可选 pre-push 钩子；尚未在 GitHub 上实跑一次）                                                                                                     |
+| Q4  | 手动重摆 / 最佳站位是否接入 extras                    | 做                                                               | 完成（B-02：payload `myExtras` / `oppExtras` 经 sanitize，缺省按 tracker 快照补齐）                                                                                                         |
+| Q5  | `src/shared/overlay.ts` 的去向                        | a) 逐步 import                                                   | 完成（O-03：渲染层手抄副本清零，无生产消费者导出 151 → 0；2026-09-10 把 `isBattlegroundsType` / `streamerMask*` / `boardToSimPayload` 搬进 `src/shared`，渲染层指向 `src/main` 的注释清零） |
+| Q6  | 侧车是否在非选秀场景仍保留 `m_draftDeck`              | 保留，但记录数据评估影响                                         | 代码完成（A-01：无轮次 / 空快照只计数不建轮；`hs.memReader.arenaDeckFrameStats` 状态页 + 60 s 日志）；**待真机跑一段时间后再裁决是否去掉非选秀读取**                                        |
+| Q7  | 好友局 Power.log 是否按 PlayerID 顺序同批打印双方真名 | 修（L-01）                                                       | 完成（调度期揭示交叉校验，冲突 `localResolved=false` 不记战绩；好友局用例证明胜负不再反转）；真实 GT_VS_FRIEND 日志仍值得补一份夹具                                                         |
+| Q8  | `BG_POOL_COPIES_BY_TIER` 与当前版本是否一致、T7 缺项  | 对照当前版本重建                                                 | 完成（15/15/13/11/9/7/5，T1 16→15，Wiki 单一来源）；**待真机核对**                                                                                                                          |
+| Q9  | 双 TypeScript 别名归一                                | 要完成（typescript-eslint 8.70 仍只支持 TS < 6.1，归一到 6.0.x） | 完成（`typescript@6.0.3` 单包，`@typescript/native` 别名删除；`tsc` 由 TS 7 原生 0.8 s 变为 TS 6 8.2 s，可接受；typescript-eslint 支持 TS ≥ 7.1 后再升）                                    |
 
 ---
 
@@ -184,17 +174,17 @@ A-04（含 `get-arena-runs` 与直播三选一兜底策略不同）、A-06（`pi
 4. 战棋模拟输入的 `HERO_POWER` / `BATTLEGROUND_QUEST_REWARD` 两个 CARDTYPE 只有合成夹具证据，需真机战棋 Power.log 复验。
 5. `npm run smoke` 与打包 smoke。
 6. Q6（侧车 `m_draftDeck` 影响度量数据）/ Q7（真实好友局日志）/ Q8（份数表）。
-7. **本批次新增的真机项**：C# 侧车 A-02 / A-03 / A-08–A-13 / A-19 / A-21 / A-26 与 `build-sidecar.ps1` 目录语义（本机无 csc / PowerShell，仅括号配平与两遍自审）；`clear-matches` 的 `dialog.showMessageBox` 交互；M-03 跟屏 TTL 与 PowerShell 探测；M-13 smoke 覆盖面（watcher / 托盘 / 热键）；M-23 `will-frame-navigate` / `will-attach-webview`；O-08 `.panel { contain: paint }` 是否裁切伸出面板的元素；L-15 `product.db` 与 C–Z 安装目录探测；B-27 Duo 过滤需真实 Duo 日志；R-02 / O-02 兜底横幅在真实 IPC 失败下的表现；T-02 `pending-matches.json` 跨启动重投。
+7. **2026-09-09 批次新增的真机项**：C# 侧车 A-02 / A-03 / A-08–A-13 / A-19 / A-21 / A-26 与 `build-sidecar.ps1` 目录语义（本机无 csc / PowerShell，仅括号配平与两遍自审）；`clear-matches` 的 `dialog.showMessageBox` 交互；M-03 跟屏 TTL 与 PowerShell 探测；M-13 smoke 覆盖面（watcher / 托盘 / 热键）；M-23 `will-frame-navigate` / `will-attach-webview`；O-08 `.panel { contain: paint }` 是否裁切伸出面板的元素；L-15 `product.db` 与 C–Z 安装目录探测；B-27 Duo 过滤需真实 Duo 日志；R-02 / O-02 兜底横幅在真实 IPC 失败下的表现；T-02 `pending-matches.json` 跨启动重投。
+8. **2026-09-10 收口新增**：A-18 设置页开关的显示与写回（`set-obs-allow-remote` → `obsAllowRemote` → ObsClient 重连）；R-28「加载更早」带游标翻页在真实战绩页的行为（两页之间新落库一局不重叠 / 不漏）；D-22 `decks.json.wal` 在真实用户目录的追加 / 压缩与备份包收录；E-06 `onAsync` 包装后 22 个按钮的失败提示仍能显示（渲染层无 DOM 测试）。
 
 ---
 
 ## 9. 建议修复顺序
 
-2026-09-09 批次已按原第一至第四批全部完成（§10）。剩余顺序：
+2026-09-09 批次已按原第一至第四批全部完成，2026-09-10 §4 残项收口（§10）。剩余顺序：
 
-1. **Windows 真机**：§8 全部，其中 Q6 度量数据、B-25 份数、C# 侧车缓存最优先。
-2. **残项**（§4）：A-18 设置页开关 UI；O-03 把 `isBattlegroundsType` / `streamerMask*` / `boardToSimPayload` 搬进 `src/shared` 后消除最后 5 处注释；E-06 `no-misused-promises` 清零；R-28 游标分页与 D-22 增量写盘视需要再做。
-3. **CI 首跑**：推送 `review-fixes` 后确认 `.github/workflows/ci.yml` 在 GitHub 上通过。
+1. **Windows 真机**：§8 全部，其中 Q6 度量数据、B-25 份数、C# 侧车缓存最优先；本次收口新增的真机项见 §8 第 8 条。
+2. **CI 首跑**：推送 `master` 后确认 `.github/workflows/ci.yml` 在 GitHub 上通过。
 
 ---
 
@@ -226,6 +216,15 @@ A-04（含 `get-arena-runs` 与直播三选一兜底策略不同）、A-06（`pi
 - **第二波（跨组收尾）**：R-18 `summary().bg.places`；R-21 `setArenaMode` 三态；D-06 / A-14 调用侧改异步；`arenaModeShouldApplyOnMatch` 删除；`build:sidecar` 传目录；备份白名单加归档与 spill 文件；T-23 `bgPoolSeen/Counted` 迁 `BgSession`；`'mega-windfury'` 入会话联合类型；L-16 显式 `spectate-guard`；C-23 `poolRules` 不再二次导出；A-18 `obsAllowRemote` 设置项；渲染层单源化（Q5）+ T-11 / C-04 / C-22 / D-17 渲染侧 + R-24 收尾 + L-23 UI。
 - **工程收口**：Q9 TypeScript 归一为单包 6.0.3；E-06 `prefer-const` / `no-useless-assignment` 清零升 error、账本刷新（24 warn）；E-09 `noUnusedLocals` / `noUnusedParameters` 三工程开启（第一波已删净死委托，仅剩 2 处测试未用 import）；R-01 `typecheck:dts` 接入 `build` / CI / pre-push；`toolchainConfig.test.ts` 锁住这些配置。`npm run unused-exports` 全仓口径仍报零 import 269 / 仅测试 import 322 个导出（主进程内部结构与测试入口居多），未删。
 - **合并方式**：10 个模块各一个 git worktree 分支并行修复（Opus 5 子代理），主协调者逐分支审阅 diff 后依次合并到 `review-fixes` 并解决冲突（`mainIpcHandlers` 按 M 组分组结构承载 A / B 正文；赛季摘要、`tileLoader`、`errorText`、`makeScopedSlot`、`MATCH_PAGE_SIZE` 各去重为一份）。
+
+### 2026-09-10 §4 残项收口（f3ca8b8，随后 `review-fixes` 合回 `master`）
+
+- **A-18**：设置页 OBS 段新增「允许连接非本机 OBS 地址」开关（`data-setting="obsAllowRemote"`，走既有声明式绑定）+ 双语提示（说明默认只连 loopback、密码会发往该地址）；`settingsSchema.test` 锁 index.html 与两份 locale。
+- **O-03**：`isBattlegroundsType` → `src/shared/matches.ts`（`powerLog` 只再导出）；`STREAMER_MASK_SHOW_MS` 与 `streamerMask{WithinWindow,MainVisible,BgVisible,TimerDelay}` → `src/shared/streamer.ts`（`streamerMode` 只再导出）；`boardCardToSimMinion` / `boardToSimPayload` → 新文件 `src/shared/bgSimPayload.ts`（`bgSimSanitize` 只再导出，`trackerBg` 与测试入口不变）。`overlayHud` 删本地 `STREAMER_MASK_SHOW_MS` 与手写显隐表达式，`overlayBg/combat` 删 `toSimPayload` 副本，`appMatches/charts` 两处前缀判断改调用；渲染层指向 `src/main` 的「同口径」注释 5 → 0。
+- **R-28**：`MatchStore.page(offset, limit, filter, before?)` 增游标：`before` = 客户端已持有的最旧记录键（`recordMatchesKey` 同时接受 `source:` / `legacy:` / 旧记录 `ts:`），命中则严格取其之前的 `limit` 条，两页之间追加新局不再重叠 / 错位；未命中（已归档 / 已清空 / 键漂移）回退到原「尾部倒数 offset」。`parseMatchPageQuery` 增 `before`（`parseMatchKey` 限长 128）、`preload` / `types.d.ts` 贯通，`paging.ts` 每次「加载更早」带 `matchRecordKey(matchesCache[0])`。`exportCsv.test` 覆盖命中 / 回退 / 筛选内定位 / `ts:` 游标 / 指向最旧一条返回空页。
+- **D-22**：`DeckLibrary` 改增量写盘——`save` / `update` / `remove` 只把一条 `put` / `remove` 操作 fsync 追加到 `decks.json.wal`（每条前置换行，半行可恢复），成功后才改内存（不变量不变、追加失败即抛错）；累计 `MAX_DECK_WAL_OPS`(50) 条整体压成快照并清空 WAL，压缩失败只记 `persist-failed`（数据已在 WAL）；读失败仍拒写且不压缩。启动重放 WAL（坏行跳过并重写为合法行）；`decks.json.wal` 入备份白名单。`deckLibrary.test` 覆盖「首条不重写快照 / 三次操作三行 / 到阈值压缩 / 压缩后 remove 只进 WAL / 半行与校验不过的行被跳过清理」，写失败用例改为让 WAL `openSync` 抛错。
+- **E-06**：`renderer/src/shared/dom.ts` 新增 `onAsync(el, type, handler)`（显式 `void` Promise，`null` 目标不注册），22 处 `addEventListener(..., async)` 改经它注册；`trackerOpp` 逗号表达式改语句块；`trackerCs.handleGameEvent` 把不消费的 7 类事件显式列出（不再 `default`）。`no-misused-promises` / `no-unused-expressions` / `switch-exhaustiveness-check` 升 error，账本块清空（lint 0 error / 0 warn），`lint-baseline` 空账本可解析，`toolchainConfig.test` 锁三条规则为 error。
+- 门禁：`npm test` 1394/1394、lint 0 / 0、`lint:baseline` 通过、`format:check` 通过、`build`（含 `typecheck:dts`）通过、`audit --omit=dev` 0。
 
 ---
 
