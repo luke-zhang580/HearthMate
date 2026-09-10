@@ -1610,3 +1610,120 @@ test('R-21：set-arena-mode IPC 三态直达渲染层（源码锁）', () => {
   assert.match(appArena, /if \(result === 'notfound'\) mode\.value = previous;/);
   assert.doesNotMatch(appArena, /if \(!changed\) mode\.value = previous;/);
 });
+
+test('P2-15：元素级损坏且备份复制失败后，任何后续写入都不得覆盖原始坏档', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-unprot-el-'));
+  const file = path.join(dir, 'arena.json');
+  const body = JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] });
+  fs.writeFileSync(file, body);
+  const mutableFs = fsDefault as unknown as { copyFileSync: typeof fs.copyFileSync };
+  const originalCopy = mutableFs.copyFileSync;
+  mutableFs.copyFileSync = (() => {
+    throw new Error('backup denied');
+  }) as typeof fs.copyFileSync;
+  let store: ArenaStore;
+  try {
+    store = new ArenaStore(file, { persistDebounceMs: 0 });
+  } finally {
+    mutableFs.copyFileSync = originalCopy;
+  }
+  assert.equal(store.list().length, 1, '内存里只剩通过校验的轮次');
+  // 构造之后的任意一次写入（addPick → persist → writeNow）
+  store.addPick('AAA_1', '测试卡');
+  store.flush();
+  store.dispose();
+  assert.equal(fs.readFileSync(file, 'utf8'), body, '没有备份时绝不能用净化后的内存覆盖原档');
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.corrupt-')),
+    false,
+  );
+});
+
+test('P2-15：根形状不认识且改名备份失败后，后续写入不得覆盖原档', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-unprot-shape-'));
+  const file = path.join(dir, 'arena.json');
+  const body = JSON.stringify({ version: 3, runs: { r1: { id: 'x' } } });
+  fs.writeFileSync(file, body);
+  const mutableFs = fsDefault as unknown as { renameSync: typeof fs.renameSync };
+  const originalRename = mutableFs.renameSync;
+  mutableFs.renameSync = ((oldPath: fs.PathLike, newPath: fs.PathLike) => {
+    if (String(oldPath) === file) {
+      const error = new Error('busy') as NodeJS.ErrnoException;
+      error.code = 'EBUSY';
+      throw error;
+    }
+    return originalRename(oldPath, newPath);
+  }) as typeof fs.renameSync;
+  let store: ArenaStore;
+  try {
+    store = new ArenaStore(file, { persistDebounceMs: 0 });
+  } finally {
+    mutableFs.renameSync = originalRename;
+  }
+  assert.equal(store.list().length, 0);
+  store.addPick('AAA_1', '测试卡');
+  store.flush();
+  store.dispose();
+  assert.equal(fs.readFileSync(file, 'utf8'), body, '备份失败时不得把历史轮次替换成新建轮次');
+});
+
+test('P2-15：损坏但备份成功时仍可正常写盘（保护到位才允许破坏）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-prot-ok-'));
+  const file = path.join(dir, 'arena.json');
+  fs.writeFileSync(file, JSON.stringify({ runs: [{ id: 'ok', startTs: 1, picks: [] }, null] }));
+  const store = new ArenaStore(file, { persistDebounceMs: 0 });
+  store.addPick('AAA_1', '测试卡');
+  assert.equal(store.flush(), true, '已有 .corrupt- 备份时不应拒写');
+  store.dispose();
+  const after = JSON.parse(fs.readFileSync(file, 'utf8')) as { runs: { picks: unknown[] }[] };
+  assert.equal(after.runs.length, 1);
+  assert.ok(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')));
+});
+
+test('P2-16：读失败 / 损坏 / 写盘失败都必须进 issues() 供状态页透出', () => {
+  // (a) 读 I/O 失败
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-issue-read-'));
+  const fileA = path.join(dirA, 'arena.json');
+  fs.writeFileSync(fileA, JSON.stringify({ runs: [] }));
+  const mutableFs = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
+  const originalRead = mutableFs.readFileSync;
+  mutableFs.readFileSync = ((file: fs.PathOrFileDescriptor, options?: unknown) => {
+    if (String(file) === fileA) {
+      const error = new Error('mock EIO') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return (originalRead as (a: unknown, b?: unknown) => unknown)(file, options);
+  }) as typeof fs.readFileSync;
+  let readFailed: ArenaStore;
+  try {
+    readFailed = new ArenaStore(fileA, { persistDebounceMs: 0 });
+  } finally {
+    mutableFs.readFileSync = originalRead;
+  }
+  const readIssue = readFailed.issues().find((issue) => issue.kind === 'read-error');
+  assert.ok(readIssue, '读失败必须透出');
+  assert.equal(readIssue.store, 'arena');
+  readFailed.dispose();
+
+  // (b) 损坏并已备份
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-issue-corrupt-'));
+  const fileB = path.join(dirB, 'arena.json');
+  fs.writeFileSync(fileB, '{not json');
+  const corrupted = new ArenaStore(fileB, { persistDebounceMs: 0 });
+  const corruptIssue = corrupted.issues().find((issue) => issue.kind === 'corrupt');
+  assert.ok(corruptIssue, '损坏必须透出');
+  assert.ok(corruptIssue.backup, '已备份时带上备份文件名');
+  corrupted.dispose();
+
+  // (c) 写盘失败：父路径是一个普通文件，writeJsonAtomic 必然失败
+  const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-issue-persist-'));
+  const blocker = path.join(dirC, 'blocked');
+  fs.writeFileSync(blocker, 'not a directory');
+  const store = new ArenaStore(path.join(blocker, 'arena.json'), { persistDebounceMs: 0 });
+  store.addPick('AAA_1', '测试卡');
+  assert.equal(store.flush(), false);
+  const persistIssue = store.issues().find((issue) => issue.kind === 'persist-failed');
+  assert.ok(persistIssue, '写盘失败必须透出，而不是只留一个内存 dirty 标志');
+  store.dispose();
+});

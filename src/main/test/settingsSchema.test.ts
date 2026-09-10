@@ -737,3 +737,30 @@ test('A-18：设置页有 obsAllowRemote 开关（data-setting 声明式绑定�
     assert.ok(dict['settings.obsAllowRemoteHint'], `${locale} 缺 settings.obsAllowRemoteHint`);
   }
 });
+
+test('P2-18：构造期一次性回写失败不得把异常抛出构造函数（应用仍能启动）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-nowrite-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // 目标目录位置放一个普通文件：mkdirSync/writeFileSync 必然 ENOTDIR
+  const blocker = path.join(dir, 'blocked');
+  fs.writeFileSync(blocker, 'not a directory');
+  const file = path.join(blocker, 'settings.json');
+  let store: SettingsStore | undefined;
+  assert.doesNotThrow(() => {
+    store = new SettingsStore(file, defaultSettings('zh-CN'));
+  }, '首装/迁移落盘失败不应让应用起不来');
+  assert.ok(store);
+  assert.equal(store.all.lang, 'zh-CN', '内存里的设置仍然可用');
+  assert.ok(store.persistError, '落盘失败必须留下可透出的原因，不能静默');
+});
+
+test('P2-18：显式 set() 落盘失败仍然抛错并回滚（用户动作必须可见）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-setfail-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const blocker = path.join(dir, 'blocked');
+  fs.writeFileSync(blocker, 'not a directory');
+  const file = path.join(blocker, 'settings.json');
+  const store = new SettingsStore(file, defaultSettings('zh-CN'));
+  assert.throws(() => store.set({ lang: 'en-US' }));
+  assert.equal(store.all.lang, 'zh-CN', '写盘失败必须回滚内存');
+});

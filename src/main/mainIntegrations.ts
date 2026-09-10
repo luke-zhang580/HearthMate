@@ -42,7 +42,12 @@ import {
   formatArenaDeckFrameStats,
   rankForFormat,
 } from './memoryReader';
-import { enqueuePendingSidecarEnrichment, type PendingSidecarEnrichment } from './stats';
+import {
+  enqueuePendingSidecarEnrichment,
+  partitionSidecarEnrichment,
+  stampSidecarEnrichment,
+  type PendingSidecarEnrichment,
+} from './stats';
 import {
   wrapEncryptedSecret,
   unwrapEncryptedSecret,
@@ -272,17 +277,29 @@ export function syncHttpOverlay(): void {
 let pendingSidecarEnrichment: PendingSidecarEnrichment[] = [];
 
 export function rememberPendingSidecarEnrichment(item: PendingSidecarEnrichment): void {
-  pendingSidecarEnrichment = enqueuePendingSidecarEnrichment(pendingSidecarEnrichment, item);
+  // 入队打时间戳（P2-20）：出队侧据此用同一个补录窗口，超时即弃。
+  pendingSidecarEnrichment = enqueuePendingSidecarEnrichment(
+    pendingSidecarEnrichment,
+    stampSidecarEnrichment(item),
+  );
 }
 
-/** 侧车首次读到有效分数时一次性补写；每个 id 补一次即删。 */
+/**
+ * 侧车首次读到有效分数时一次性补写；每个 id 补一次即删。
+ * 超出补录窗口的条目直接丢弃（P2-20）：否则玩家离开战棋两小时后侧车才读到的 rating
+ * 会被写进那局老对局，且 patchMissingSidecar「已有值不覆盖」让错值永久固化。
+ */
 export function applyPendingSidecarEnrichment(): boolean {
   const store = host.ctx.matches;
   const mem = host.ctx.memoryReader?.current;
   if (!store || !mem || !pendingSidecarEnrichment.length) return false;
   let changed = false;
   const keep: PendingSidecarEnrichment[] = [];
-  for (const item of pendingSidecarEnrichment) {
+  const { live, expired } = partitionSidecarEnrichment(pendingSidecarEnrichment, Date.now());
+  if (expired.length) {
+    console.warn(`[stats] sidecar enrich: dropped ${expired.length} stale item(s)`);
+  }
+  for (const item of live) {
     if (item.kind === 'bg') {
       const rating = mem.bgRating;
       if (typeof rating === 'number' && Number.isFinite(rating) && rating > 0) {

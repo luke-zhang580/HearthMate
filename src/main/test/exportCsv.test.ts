@@ -13,6 +13,9 @@ import {
   readMatchArchive,
   shouldEnqueueSidecarEnrichment,
   enqueuePendingSidecarEnrichment,
+  partitionSidecarEnrichment,
+  stampSidecarEnrichment,
+  SIDECAR_ENRICH_MAX_AGE_MS,
   SIDECAR_ENRICH_PENDING_CAP,
 } from '../stats';
 import { MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT } from '../../shared/matches.js';
@@ -24,7 +27,7 @@ test('matchesToCsv: 空数组只有表头且以 BOM 开头', () => {
   const body = csv.slice(1);
   assert.equal(
     body.trim(),
-    'time,gameType,formatType,myClass,oppClass,oppName,result,turns,durationSec,deckName,deckCode,coinPlay',
+    'time,gameType,formatType,myClass,oppClass,oppName,result,turns,durationSec,deckName,deckCode,coinPlay,bgPlace,bgRating,rankLeague,rankStars,rankLegend,note',
   );
 });
 
@@ -993,4 +996,76 @@ test('R-18 summary().bg.places：8 格名次墙与其余 bg 字段同口径（�
   const filtered = store.summary({ result: 'LOST' });
   assert.deepEqual(filtered.bg.places, [0, 0, 0, 0, 0, 0, 0, 2]);
   assert.deepEqual(store.summary({ gameType: 'GT_RANKED' }).bg.places, [0, 0, 0, 0, 0, 0, 0, 0]);
+});
+
+test('P3：CSV 导出带上战棋名次 / 分数、段位与备注', () => {
+  const csv = matchesToCsv([
+    {
+      ts: 1_700_000_000_000,
+      result: 'WON',
+      turns: 12,
+      durationSec: 600,
+      gameType: 'GT_BATTLEGROUNDS',
+      bgPlace: 2,
+      bgRating: 9200,
+      note: '打得不错',
+    },
+    {
+      ts: 1_700_000_100_000,
+      result: 'LOST',
+      turns: 8,
+      durationSec: 300,
+      gameType: 'GT_RANKED',
+      rank: { league: 5, stars: 3 },
+    },
+    {
+      ts: 1_700_000_200_000,
+      result: 'WON',
+      turns: 9,
+      durationSec: 400,
+      gameType: 'GT_RANKED',
+      rank: { legend: 120 },
+    },
+  ]);
+  const rows = csv.slice(1).trim().split('\n');
+  const header = rows[0].split(',');
+  const cell = (row: string, name: string): string => row.split(',')[header.indexOf(name)];
+  assert.equal(cell(rows[1], 'bgPlace'), '2');
+  assert.equal(cell(rows[1], 'bgRating'), '9200');
+  assert.equal(cell(rows[1], 'note'), '打得不错');
+  assert.equal(cell(rows[2], 'rankLeague'), '5');
+  assert.equal(cell(rows[2], 'rankStars'), '3');
+  assert.equal(cell(rows[2], 'rankLegend'), '');
+  assert.equal(cell(rows[3], 'rankLegend'), '120');
+  assert.equal(cell(rows[3], 'bgPlace'), '');
+});
+
+test('P2-20：补录队列出队与入队用同一个 10 分钟窗口，超时即弃', () => {
+  const now = 1_700_000_000_000;
+  const stamped = stampSidecarEnrichment({ key: 'a', kind: 'bg' }, now);
+  assert.equal(stamped.enqueuedAt, now);
+  // 已带时间戳的不被改写（重投 / 跨启动）
+  assert.equal(stampSidecarEnrichment(stamped, now + 5_000).enqueuedAt, now);
+
+  const queue = [
+    stampSidecarEnrichment({ key: 'fresh', kind: 'bg' }, now - 60_000),
+    stampSidecarEnrichment({ key: 'stale', kind: 'bg' }, now - 2 * 60 * 60_000),
+    // 边界：恰好到窗口上限即算过期，与 shouldEnqueueSidecarEnrichment 的 >= 一致
+    stampSidecarEnrichment({ key: 'edge', kind: 'ladder' }, now - SIDECAR_ENRICH_MAX_AGE_MS),
+    { key: 'no-stamp', kind: 'bg' as const },
+  ];
+  const { live, expired } = partitionSidecarEnrichment(queue, now);
+  assert.deepEqual(
+    live.map((item) => item.key),
+    ['fresh'],
+  );
+  assert.deepEqual(
+    expired.map((item) => item.key),
+    ['stale', 'edge', 'no-stamp'],
+  );
+  // 入队侧同一时刻的判定必须同向：两小时前的对局根本不该入队
+  assert.equal(
+    shouldEnqueueSidecarEnrichment({ endedAt: now - 2 * 60 * 60_000, now, kind: 'bg' }),
+    false,
+  );
 });

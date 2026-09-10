@@ -388,3 +388,62 @@ test('fsSafe 源码锁：同步路径不再用 Atomics.wait 阻塞主线程（L-
   assert.doesNotMatch(src, /SharedArrayBuffer/);
   assert.match(src, /new Promise\(\(resolve\) => setTimeout\(resolve, ms\)\)/);
 });
+
+/* ---------- P2-19 清除全部战绩必须一并处理归档 ---------- */
+
+test('P2-19：clearAll 先把归档备份成 .archive.pre-clear-<ts>.jsonl，再清空归档', () => {
+  const dir = tmpDir('clear-archive');
+  const file = path.join(dir, 'matches.json');
+  const archive = matchArchivePath(file);
+  appendMatchArchive(archive, [
+    { ...rec(1), oppName: 'Foo#1234' },
+    { ...rec(3), oppName: 'Bar#9' },
+  ]);
+  fs.writeFileSync(file, JSON.stringify([rec(2)]));
+  const store = new MatchStore(file);
+  assert.equal(store.clearAll(), 1);
+  assert.deepEqual(readMatchArchive(archive), [], '归档里的对手名必须一并清除');
+  const backups = fs.readdirSync(dir).filter((name) => name.includes('.archive.pre-clear-'));
+  assert.equal(backups.length, 1, '清除前必须留下归档备份');
+  const saved = readMatchArchive(path.join(dir, backups[0]));
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].oppName, 'Foo#1234');
+});
+
+test('P2-19：归档备份失败即放弃清除（备份先行，M-01 口径）', () => {
+  const dir = tmpDir('clear-archive-nobak');
+  const file = path.join(dir, 'matches.json');
+  const archive = matchArchivePath(file);
+  appendMatchArchive(archive, [{ ...rec(1), oppName: 'Foo#1234' }]);
+  fs.writeFileSync(file, JSON.stringify([rec(2)]));
+  const store = new MatchStore(file);
+  const mutableFs = fsDefault as unknown as { copyFileSync: typeof fs.copyFileSync };
+  const originalCopy = mutableFs.copyFileSync;
+  mutableFs.copyFileSync = (() => {
+    throw new Error('backup denied');
+  }) as typeof fs.copyFileSync;
+  try {
+    assert.throws(() => store.clearAll());
+  } finally {
+    mutableFs.copyFileSync = originalCopy;
+  }
+  assert.equal(store.list().length, 1, '放弃时内存不动');
+  assert.equal(readMatchArchive(archive).length, 1, '放弃时归档不动');
+  assert.equal(
+    (JSON.parse(fs.readFileSync(file, 'utf8')) as unknown[]).length,
+    1,
+    '放弃时快照不动',
+  );
+});
+
+test('P2-19：没有归档文件时 clearAll 行为不变（不造空备份）', () => {
+  const dir = tmpDir('clear-archive-none');
+  const file = path.join(dir, 'matches.json');
+  fs.writeFileSync(file, JSON.stringify([rec(2)]));
+  const store = new MatchStore(file);
+  assert.equal(store.clearAll(), 1);
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.archive.pre-clear-')),
+    false,
+  );
+});

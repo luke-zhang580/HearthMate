@@ -1,6 +1,14 @@
 import * as fs from 'node:fs';
-import { readTextFileWithRetry, writeJsonAtomic } from './fsSafe';
+import * as path from 'node:path';
+import { pruneCorruptBackups, readTextFileWithRetry, writeJsonAtomic } from './fsSafe';
 import { compareKey } from './collate';
+import type { StoreIssue } from './types';
+
+/**
+ * 竞技场存档问题（P2-16）：形状与 StoreIssue 完全一致，只是 store 判别值多一个 'arena'。
+ * shared/types.ts 的 StoreIssue.store 联合类型补上 'arena' 后即可直接并入 storeIssuesOf。
+ */
+export type ArenaStoreIssue = Omit<StoreIssue, 'store'> & { store: 'arena' };
 
 export interface ArenaPick {
   cardId: string;
@@ -26,6 +34,10 @@ export interface ArenaRun {
 
 function newId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** 轮抽记录滚动上限（随使用无限增长，而非卡池封顶） */
@@ -438,6 +450,15 @@ export class ArenaStore {
   private lastModeSignal: string | undefined;
   private dirty = false;
   private loadFailed = false;
+  /**
+   * P2-15：磁盘上的档案已判损坏，但保护动作（copy / rename 备份）失败，磁盘上没有任何副本。
+   * 与 MatchStore.snapshotUnprotected 同口径：此后一律拒写，绝不用净化后的内存覆盖原始坏档。
+   */
+  private snapshotUnprotected = false;
+  /** P2-16：本次启动以来的存档问题（读失败 / 损坏 / 落盘失败），供状态页透出。 */
+  private issueList: ArenaStoreIssue[] = [];
+  /** 落盘失败只 console.warn 一次，避免防抖写盘每次刷屏。 */
+  private persistWarned = false;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private persistDebounceMs: number;
   /** 稀有度查询：用于选牌张数上限；卡库未就绪时可缺省 */
@@ -479,9 +500,10 @@ export class ArenaStore {
       let text: string | undefined;
       try {
         text = readTextFileWithRetry(file);
-      } catch {
+      } catch (error) {
         // 瞬时/持续 I/O 故障不等于 JSON 损坏；不得改名合法存档。
         this.loadFailed = true;
+        this.noteIssue({ kind: 'read-error', detail: errorText(error) });
       }
       if (text !== undefined) {
         try {
@@ -489,25 +511,42 @@ export class ArenaStore {
           if (Array.isArray(raw?.runs) || Array.isArray(raw)) {
             // 兼容旧版"裸数组"与新版 {runs} 两种格式
             const candidates: unknown[] = Array.isArray(raw?.runs) ? raw.runs : raw;
-            this.runs = candidates
+            const sane = candidates
               .map(sanitizeArenaRun)
               .filter((run): run is ArenaRun => run !== null);
-            if (this.runs.length > MAX_ARENA_RUNS) this.runs = this.runs.slice(-MAX_ARENA_RUNS);
+            // 通不过清洗的条目算元素级损坏；超上限的滚动裁剪只是容量策略，不是损坏。
+            const dropped = candidates.length - sane.length;
+            this.runs = sane.length > MAX_ARENA_RUNS ? sane.slice(-MAX_ARENA_RUNS) : sane;
             if (this.runs.length !== candidates.length) {
-              if (this.copyCorrupt()) {
+              // 备份先行（M-01 / D-01 口径）：复制成功才允许用净化结果重写原文件；
+              // 复制失败时磁盘上没有第二份副本，本次启动一律拒写（P2-15）——
+              // 否则构造函数末尾的 clampAllPicks 或第一次 addPick 就会把丢条后的
+              // runs 原子写回，被丢掉的轮次再也找不回来。
+              const backup = this.copyCorrupt();
+              if (backup) {
                 try {
                   writeJsonAtomic(this.file, { runs: this.runs }, 1);
                 } catch {
-                  /* 原文件仍在；内存继续使用通过校验的项目 */
+                  /* 原文件仍在（原子写失败不破坏目标）；内存继续使用通过校验的项目 */
                 }
+              } else {
+                this.snapshotUnprotected = true;
+              }
+              if (dropped > 0) {
+                this.noteIssue({
+                  kind: 'corrupt',
+                  ...(backup ? { backup: path.basename(backup) } : {}),
+                  dropped,
+                  total: candidates.length,
+                });
               }
             }
           } else {
-            this.backupCorrupt();
+            this.onRootCorrupt();
           }
         } catch {
           this.runs = [];
-          this.backupCorrupt();
+          this.onRootCorrupt();
         }
       }
     }
@@ -623,28 +662,62 @@ export class ArenaStore {
     process.off('exit', this.onProcessExit);
   }
 
-  /** 损坏档案改名备份（不阻断启动），便于用户/排查找回数据 */
-  private backupCorrupt(): void {
+  /**
+   * 根级损坏（形状不认识 / JSON 解析失败）：先改名备份让位，备份失败即进入拒写模式（P2-15）。
+   * 备份成功时原文件已改名 .corrupt-<ts>，后续写盘不会毁掉任何东西。
+   */
+  private onRootCorrupt(): void {
+    const backup = this.backupCorrupt();
+    if (!backup) this.snapshotUnprotected = true;
+    this.noteIssue({
+      kind: 'corrupt',
+      ...(backup ? { backup: path.basename(backup) } : {}),
+    });
+  }
+
+  /** 损坏档案改名备份（不阻断启动），便于用户/排查找回数据；成功返回备份路径。 */
+  private backupCorrupt(): string | undefined {
     try {
-      if (fs.existsSync(this.file)) {
-        fs.renameSync(this.file, `${this.file}.corrupt-${Date.now()}`);
-      }
+      if (!fs.existsSync(this.file)) return undefined;
+      const dest = `${this.file}.corrupt-${Date.now()}`;
+      fs.renameSync(this.file, dest);
+      pruneCorruptBackups(this.file);
+      return dest;
     } catch {
-      /* 备份失败不阻断 */
+      /* 备份失败不阻断启动，但调用方据此进入拒写模式 */
+      return undefined;
     }
   }
 
-  /** 部分记录损坏时先复制备份；原文件保留到净化后的原子写成功。 */
-  private copyCorrupt(): boolean {
+  /** 部分记录损坏时先复制备份；原文件保留到净化后的原子写成功。成功返回备份路径。 */
+  private copyCorrupt(): string | undefined {
     try {
-      if (fs.existsSync(this.file)) {
-        fs.copyFileSync(this.file, `${this.file}.corrupt-${Date.now()}`);
-      }
-      return true;
+      if (!fs.existsSync(this.file)) return undefined;
+      const dest = `${this.file}.corrupt-${Date.now()}`;
+      fs.copyFileSync(this.file, dest);
+      pruneCorruptBackups(this.file);
+      return dest;
     } catch {
       // 没有可恢复副本时绝不覆盖原始坏档。
-      return false;
+      return undefined;
     }
+  }
+
+  private noteIssue(issue: Omit<ArenaStoreIssue, 'store' | 'ts'>): void {
+    this.issueList = this.issueList.filter((item) => item.kind !== issue.kind);
+    this.issueList.push({ store: 'arena', ts: Date.now(), ...issue });
+  }
+
+  private clearIssue(kind: ArenaStoreIssue['kind']): void {
+    this.issueList = this.issueList.filter((item) => item.kind !== kind);
+  }
+
+  /**
+   * 本次启动以来的存档问题（P2-16）：读失败 / 损坏已备份 / 落盘失败。
+   * main.ts 的 storeIssuesOf 把它与 matches / decks / quality 一并聚合后即可在状态页显示。
+   */
+  issues(): ArenaStoreIssue[] {
+    return this.issueList.map((item) => ({ ...item }));
   }
 
   list(): ArenaRun[] {
@@ -1099,14 +1172,23 @@ export class ArenaStore {
   }
 
   private writeNow(): boolean {
-    // 未成功加载原存档时禁止以空/部分内存覆盖它；留待下次启动恢复。
-    if (this.loadFailed) return false;
+    // 未成功加载原存档、或损坏档案没能留下备份时，禁止以空/部分内存覆盖它（P2-15）；
+    // 留待下次启动恢复，用户也还能从原文件 / .corrupt-<ts> 里捞回历史轮次。
+    if (this.loadFailed || this.snapshotUnprotected) return false;
     try {
       writeJsonAtomic(this.file, { runs: this.runs }, 1);
       this.dirty = false;
+      this.clearIssue('persist-failed');
+      this.persistWarned = false;
       return true;
-    } catch {
+    } catch (error) {
+      // P2-16：写盘失败此前只留一个内存标志，状态页完全看不到。
       this.dirty = true;
+      this.noteIssue({ kind: 'persist-failed', detail: errorText(error) });
+      if (!this.persistWarned) {
+        this.persistWarned = true;
+        console.warn('[arena] persist failed:', errorText(error));
+      }
       return false;
     }
   }

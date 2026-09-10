@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { CardsDb } from '../cards';
@@ -147,7 +148,14 @@ test('T-02：dispose 把仍失败的战绩 spill 到文件；新进程 replay �
   assert.equal(saved[0].catchup, true, '重投按 catchup 语义，不重放实时副作用');
   assert.equal(next.pendingMatchWrites.length, 0);
   assert.equal(next.pendingMatchWritesVM(), undefined);
-  assert.equal(fs.existsSync(spill.file), false, '全部投递成功后删文件');
+  // P1-1：「全空即删」不再是 write() 的隐式副作用——留下空队列文件即可
+  assert.equal(fs.existsSync(spill.file), true);
+  const emptied = JSON.parse(fs.readFileSync(spill.file, 'utf8')) as {
+    pending: unknown[];
+    failed: unknown[];
+  };
+  assert.deepEqual(emptied.pending, [], '全部投递成功后队列清空');
+  assert.deepEqual(emptied.failed, []);
   next.dispose();
 });
 
@@ -248,4 +256,58 @@ test('pendingMatches：错误分类与去重键', () => {
     'sourceKey 相同即同一局，不看其它字段',
   );
   assert.notEqual(pendingMatchKey(base), pendingMatchKey({ ...base, ts: 2 }));
+});
+
+test('P1-1：spill 读 I/O 失败时既不删除也不覆盖原文件（读失败 ≠ 空队列）', (t) => {
+  const spill = tmpSpill(t);
+  const record: MatchRecord = {
+    ts: 1,
+    sourceKey: 'keep-me',
+    result: 'WON',
+    turns: 1,
+    durationSec: 1,
+  };
+  const body = JSON.stringify({
+    v: 1,
+    pending: [{ record, context: { catchup: true }, attempts: 1 }],
+    failed: [{ record: { ...record, sourceKey: 'lost-one' }, reason: 'exhausted', at: 1 }],
+  });
+  fs.writeFileSync(spill.file, body, 'utf8');
+
+  const mutableFs = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
+  const originalRead = mutableFs.readFileSync;
+  mutableFs.readFileSync = ((file: fs.PathOrFileDescriptor, options?: unknown) => {
+    if (String(file) === spill.file) {
+      const error = new Error('mock EIO') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    return (originalRead as (a: unknown, b?: unknown) => unknown)(file, options);
+  }) as typeof fs.readFileSync;
+
+  const tracker = makeTracker();
+  tracker.matchSpill = spill;
+  tracker.onMatch = () => {};
+  try {
+    tracker.replayPendingMatchSpill();
+  } finally {
+    mutableFs.readFileSync = originalRead;
+  }
+  assert.ok(tracker.pendingMatchWritesVM()?.spillError, '读失败必须透出 spillError');
+  assert.equal(fs.existsSync(spill.file), true, '读失败绝不能 unlink spill 文件');
+  assert.equal(fs.readFileSync(spill.file, 'utf8'), body, '读失败绝不能覆盖 spill 文件');
+  // 退出冲刷（内存队列仍为空）同样不得删除/覆盖
+  tracker.dispose();
+  assert.equal(fs.existsSync(spill.file), true, '退出冲刷也不得 unlink');
+  assert.equal(fs.readFileSync(spill.file, 'utf8'), body, '退出冲刷也不得覆盖');
+});
+
+test('P1-1：全空写入不再隐式删除文件，而是留下空队列文件', (t) => {
+  const spill = tmpSpill(t);
+  assert.equal(spill.write([], []), undefined);
+  assert.equal(fs.existsSync(spill.file), true, '「全空即删」的隐式副作用必须去掉');
+  const onDisk = spill.read();
+  assert.deepEqual(onDisk.pending, []);
+  assert.deepEqual(onDisk.failed, []);
+  assert.equal(onDisk.error, undefined, '空队列文件不得被判成损坏');
 });

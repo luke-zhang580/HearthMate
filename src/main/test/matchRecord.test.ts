@@ -33,6 +33,7 @@ import {
   countPlaysByCard,
   matchDurationBucket,
 } from '../matchRecord';
+import { MATCH_RANK_LEGEND_BASE } from '../../shared/matches.js';
 
 test('rematchHistoryFrom：精确对手名；平局不计；0-0 不返回', () => {
   const matches = [
@@ -125,7 +126,7 @@ test('matchPageFilterOf：透出筛选字段含对手名', () => {
     coinPlay: '',
     duration: '',
   });
-  assert.equal(matchRankScore({ legend: 120 }), 9880);
+  assert.equal(matchRankScore({ legend: 120 }), MATCH_RANK_LEGEND_BASE - 120);
   assert.equal(matchRankScore({ league: 1, stars: 2 }), 8);
   assert.equal(matchNoteHits('hello World', 'world'), true);
   assert.equal(matchNoteHits(undefined, 'x'), false);

@@ -284,3 +284,61 @@ test('QualityStore: 瞬时读失败后仍可内存学习，但 flush/dispose 不
   store.dispose();
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
+
+test('P2-17：global 字段损坏（null）算损坏——先备份再允许覆盖，并向状态页透出', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-global-null-'));
+  const file = path.join(dir, 'quality.json');
+  fs.writeFileSync(file, JSON.stringify({ version: QUALITY_FILE_VERSION, global: null }), 'utf8');
+
+  const store = new QualityStore(file, { persistDebounceMs: 0 });
+  assert.ok(
+    store.issues().some((issue) => issue.kind === 'corrupt'),
+    'global 损坏必须进 issues()',
+  );
+  assert.ok(
+    fs.readdirSync(dir).some((name) => name.includes('.corrupt-')),
+    '覆盖前必须留下 .corrupt- 备份',
+  );
+  store.set('deck:a', 1001, 1);
+  store.flush();
+  const after = JSON.parse(fs.readFileSync(file, 'utf8')) as { global: Record<string, number> };
+  assert.equal(after.global['1001'], 1);
+});
+
+test('P2-17：global 损坏且备份失败时绝不用空档案覆盖用户积累', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-global-nobak-'));
+  const file = path.join(dir, 'quality.json');
+  const body = JSON.stringify({ version: QUALITY_FILE_VERSION, global: null });
+  fs.writeFileSync(file, body, 'utf8');
+  const mutableFs = fsDefault as unknown as { copyFileSync: typeof fs.copyFileSync };
+  const originalCopy = mutableFs.copyFileSync;
+  mutableFs.copyFileSync = (() => {
+    throw new Error('backup denied');
+  }) as typeof fs.copyFileSync;
+  let store: QualityStore;
+  try {
+    store = new QualityStore(file, { persistDebounceMs: 0 });
+  } finally {
+    mutableFs.copyFileSync = originalCopy;
+  }
+  store.set('deck:a', 1001, 1);
+  store.flush();
+  assert.equal(fs.readFileSync(file, 'utf8'), body, '备份失败即拒写，原档原样保留');
+  assert.ok(store.issues().some((issue) => issue.kind === 'corrupt'));
+});
+
+test('P2-17：global 里的非法条目被丢弃属元素级损坏——备份 + dropped/total 透出', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-quality-global-drop-'));
+  const file = path.join(dir, 'quality.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ version: QUALITY_FILE_VERSION, global: { 111: 3, 222: 'x', 333: 2 } }),
+    'utf8',
+  );
+  const store = new QualityStore(file, { persistDebounceMs: 0 });
+  const corrupt = store.issues().find((issue) => issue.kind === 'corrupt');
+  assert.ok(corrupt, '丢条目必须透出');
+  assert.equal(corrupt.dropped, 1);
+  assert.equal(corrupt.total, 3);
+  assert.ok(fs.readdirSync(dir).some((name) => name.includes('.corrupt-')));
+});
