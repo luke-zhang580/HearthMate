@@ -85,6 +85,7 @@ const RE_SESSION_DIR_DATE = /(20\d{2})[_-](\d{2})[_-](\d{2})/;
 const RE_SESSION_DIR_START = /Hearthstone_(20\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})/;
 /** 行内时间比上一行回退超过该阈值才视为跨日，避免秒级乱序误加一天 */
 const CATCHUP_DAY_ROLLBACK_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** catchup 前向推进不得把事件推到"现在"之后超过该容差（时钟偏差 / 秒级乱序留余量，L-10） */
 export const CATCHUP_FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
 /**
@@ -129,6 +130,47 @@ export function parseHearthstoneSessionDirStartMs(sessionDir: string): number {
   return new Date(Number(date[1]), month - 1, day, 0, 0, 0).getTime();
 }
 
+/**
+ * catchup 日期对齐的预扫上限（与 logWatcher.MAX_WHOLE_CATCHUP_BYTES 同口径）：
+ * 超过该大小的 Arena.log 追赶时只喂尾部，预扫出来的序列与实际喂入不一致，直接放弃对齐。
+ */
+const MAX_CATCHUP_ALIGN_BYTES = 8 * 1024 * 1024;
+
+/**
+ * 预扫 Arena.log，数出「日内时刻回退 > CATCHUP_DAY_ROLLBACK_MS」的次数（判据与逐行前向推进完全相同），
+ * 并带回首个带时间的行的日内毫秒供一致性校验。读不了 / 超上限 / 没有带时间的行返回 null。
+ *
+ * 序列头是会话启动时刻（与 catchupLastTodMs 的初值同源），因此计数覆盖「会话启动 → 首行」那一次比较。
+ */
+function scanCatchupDayRollbacks(
+  arenaLogFile: string,
+  sessionStartTodMs: number,
+): { firstTodMs: number; rollbacks: number } | null {
+  let text: string;
+  try {
+    const stat = fs.statSync(arenaLogFile);
+    if (!stat.isFile() || stat.size > MAX_CATCHUP_ALIGN_BYTES) return null;
+    text = fs.readFileSync(arenaLogFile, 'utf8');
+  } catch {
+    return null;
+  }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  let prev = sessionStartTodMs;
+  let firstTodMs = -1;
+  let rollbacks = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (!line) continue;
+    const tod = timeOfDayMs(RE_LOG_LINE.exec(line)?.[1]);
+    if (tod < 0) continue;
+    if (firstTodMs < 0) firstTodMs = tod;
+    if (prev >= 0 && prev - tod > CATCHUP_DAY_ROLLBACK_MS) rollbacks++;
+    prev = tod;
+  }
+  if (firstTodMs < 0) return null;
+  return { firstTodMs, rollbacks };
+}
+
 function draftRunKey(line: string): string | undefined {
   const id = RE_DRAFT_DECK_ID.exec(line)?.[1];
   return id ? `draft:${id}` : undefined;
@@ -164,6 +206,11 @@ export class ArenaLogParser {
   private catchupCursorDayMs = 0;
   /** 上一行（或会话启动）的日内毫秒；-1 = 尚无参照 */
   private catchupLastTodMs = -1;
+  /**
+   * P2-13：待生效的 catchup 日期对齐（reset 时按 Arena.log 全文预扫得到）。
+   * 首个带时间的 catchup 行到达时校验 firstTodMs 一致后生效，随即清空。
+   */
+  private catchupAlign: { firstTodMs: number; baseDayMs: number } | null = null;
   /** 单调防御（仅限 catchup 前向推进）：多日 catchup 折叠错误不得让事件回退 */
   private lastTs = 0;
   /** 单调防御（仅限实时行）：与 catchup 的钳制互不影响，catchup 多次 +24h 不会把实时事件钳到未来 */
@@ -194,11 +241,13 @@ export class ArenaLogParser {
     this.sessionStartMs = 0;
     this.catchupCursorDayMs = 0;
     this.catchupLastTodMs = -1;
+    this.catchupAlign = null;
     if (!sessionDir) return;
     this.sessionStartMs = parseHearthstoneSessionDirStartMs(sessionDir);
     this.initCatchupCursorFromSessionStart();
     try {
       this.sessionAnchorMs = fs.statSync(path.join(sessionDir, 'Arena.log')).mtimeMs;
+      this.prepareCatchupAlignment(path.join(sessionDir, 'Arena.log'));
     } catch {
       // Arena.log 尚不存在：目录名已写入 sessionStartMs 时走前向推进；
       // 目录名也失败才用日期正午兜底旧 mtime 口径
@@ -214,6 +263,36 @@ export class ArenaLogParser {
         }
       }
     }
+  }
+
+  /**
+   * P2-13：把 catchup 前向推进的日期游标对齐到「文件最后一行 = Arena.log mtime」。
+   *
+   * 前向推进只在「日内时刻回退 >1h」时 +24h，两行真实相差 ≥24h 而时刻不回退
+   * （第一天 11:00 抽牌、第三天 12:00 再抽）时游标停在旧日期，整批事件被定早一天以上——
+   * 竞技场轮次的 begin/pick 时间戳因此错位，arenaStore 按轮次时间窗归属对局时会串轮丢 W/L。
+   *
+   * 与 logWatcher.unfoldedAnchoredLogTimes 同口径：以文件尾锚死最后一行。前向与反向展开
+   * 只差一个常数天数，所以不必改逐行算法——先整文件数一遍回退次数 R（判据同逐行推进），
+   * 起始日设成 anchorDay - R 天，前向跑完最后一行就正好落在 anchorDay。
+   *
+   * 只在预扫序列与实际喂入一致时生效（首个带时间行的日内毫秒必须相同），
+   * 且只把起始日**往后**挪；任何不一致或读不到文件都保持原有前向推进行为。
+   */
+  private prepareCatchupAlignment(arenaLogFile: string): void {
+    this.catchupAlign = null;
+    if (!this.sessionStartMs || !this.catchupCursorDayMs || !this.sessionAnchorMs) return;
+    const scan = scanCatchupDayRollbacks(arenaLogFile, this.catchupLastTodMs);
+    if (!scan) return;
+    const anchor = new Date(this.sessionAnchorMs);
+    const anchorDayMs = new Date(
+      anchor.getFullYear(),
+      anchor.getMonth(),
+      anchor.getDate(),
+    ).getTime();
+    const baseDayMs = anchorDayMs - scan.rollbacks * DAY_MS;
+    if (baseDayMs <= this.catchupCursorDayMs) return;
+    this.catchupAlign = { firstTodMs: scan.firstTodMs, baseDayMs };
   }
 
   private initCatchupCursorFromSessionStart(): void {
@@ -243,6 +322,14 @@ export class ArenaLogParser {
     const now = this.nowMs();
 
     if (catchup && this.sessionStartMs && this.catchupCursorDayMs) {
+      // P2-13：首个带时间的 catchup 行到达时把起始日对齐到 mtime 锚（校验预扫序列一致）
+      if (this.catchupAlign) {
+        const align = this.catchupAlign;
+        this.catchupAlign = null;
+        if (align.firstTodMs === tod && align.baseDayMs > this.catchupCursorDayMs) {
+          this.catchupCursorDayMs = align.baseDayMs;
+        }
+      }
       // 行内时间比上一行（首行则比会话启动时刻）显著回退 → 跨日，可累计多日；
       // 但推进后若落到"现在"之后（超容差）说明回退是误判，拒绝推进
       if (this.catchupLastTodMs >= 0 && this.catchupLastTodMs - tod > CATCHUP_DAY_ROLLBACK_MS) {

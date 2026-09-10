@@ -5,9 +5,12 @@ import {
   Lcg,
   MAX_SIM_ITERATIONS,
   setBgSimPlaceholderMode,
+  simResultHasSamples,
+  simSummaryUsable,
   simulateBattle,
   summarizeSimResult,
   type SimMinion,
+  type SimResult,
 } from '../bgSim';
 
 const SEED = 42;
@@ -393,4 +396,41 @@ test('B-18：攻击结算——毒性首次穿盾后消费、圣盾挡毒、反�
     SEED,
   );
   assert.equal(r2.win, 20);
+});
+
+test('P2-37 summarizeSimResult：零样本不得编出 25/25/25，返回显式无数据态', () => {
+  // bgSimPro.worker.toSimResult 在 won+tied+lost===0 时把 iterations 回退成 numberOfSimulations，
+  // 正好构造出「分母非零、计数全 0」的输入；旧实现的最大余数补齐会退化成四路平分。
+  const zero: SimResult = {
+    win: 0,
+    tie: 0,
+    loss: 0,
+    avgDmgDealt: 0,
+    avgDmgTaken: 0,
+    iterations: 2000,
+    engine: 'pro',
+  };
+  assert.equal(simResultHasSamples(zero), false);
+  const summary = summarizeSimResult(zero);
+  assert.equal(summary.noData, true, '必须显式标注无数据');
+  assert.deepEqual(
+    [summary.win, summary.tie, summary.loss],
+    [0, 0, 0],
+    '不得编出 25/25/25 这样既非真实又不自洽（合计 75%）的概率',
+  );
+  assert.equal(summary.unknown, undefined);
+  assert.equal(summary.engine, 'pro');
+  assert.equal(simSummaryUsable(summary), false, '调用方据此走回退 / 隐藏通道');
+  assert.equal(simSummaryUsable(null), false);
+  // unknown 单路有样本时仍按原口径出 100%
+  const unknownOnly: SimResult = { ...zero, unknown: 2000 };
+  assert.equal(simResultHasSamples(unknownOnly), true);
+  const ok = summarizeSimResult(unknownOnly);
+  assert.equal(ok.noData, undefined);
+  assert.equal(ok.unknown, 100);
+  assert.equal(simSummaryUsable(ok), true);
+  // 标注仍随零样本一起带出，便于 UI 说明原因
+  const flagged = summarizeSimResult(zero, { mine: false, opp: false }, { proFallback: true });
+  assert.equal(flagged.noData, true);
+  assert.equal(flagged.proFallback, true);
 });

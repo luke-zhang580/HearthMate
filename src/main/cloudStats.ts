@@ -234,6 +234,22 @@ function pickPreferredConstructedArchetype(
   return null;
 }
 
+/** getConstructedCardStats 的在途条目（P2-7）：promise + 所有等待方的 selection 回调 */
+interface ConstructedInflightEntry {
+  promise: Promise<Record<string, ConstructedCardCloudStat> | null>;
+  reporters: ((
+    selection: ConstructedSelection | undefined,
+    timestamps?: { sourceUpdatedAt?: number; fetchedAt?: number },
+  ) => void)[];
+  /** 该轮已上报过的最后一次选择结果；中途加入的复用方据此补发 */
+  reported:
+    | {
+        selection: ConstructedSelection | undefined;
+        timestamps?: { sourceUpdatedAt?: number; fetchedAt?: number };
+      }
+    | undefined;
+}
+
 export class CloudStatsService {
   private readonly fetchFn: FetchFn;
   private readonly now: () => number;
@@ -256,10 +272,7 @@ export class CloudStatsService {
   staleUpdatedAt: number | undefined;
   /** getConstructedCardStats 调用代际：只有最新一次调用可提交实例字段（D-23） */
   private constructedGeneration = 0;
-  private readonly constructedInflight = new Map<
-    string,
-    Promise<Record<string, ConstructedCardCloudStat> | null>
-  >();
+  private readonly constructedInflight = new Map<string, ConstructedInflightEntry>();
   /** 当前构筑单卡统计实际对应的缓存/拉取时间，不受并行其它端点覆盖。 */
   constructedUpdatedAt: number | undefined;
   /** 当前构筑数据源自报更新时间；与本地抓取/缓存时间严格分离。 */
@@ -890,11 +903,6 @@ export class CloudStatsService {
     slice?: ConstructedMulliganSlice,
   ): Promise<Record<string, ConstructedCardCloudStat> | null> {
     if (!this.enabled) return null;
-    const generation = ++this.constructedGeneration;
-    this.constructedSelection = undefined;
-    this.constructedUpdatedAt = undefined;
-    this.constructedSourceUpdatedAt = undefined;
-    reportSelection?.(undefined);
     const key = [
       this.slice.constructedRank,
       this.slice.constructedTime,
@@ -902,19 +910,52 @@ export class CloudStatsService {
       slice?.coinPlay ?? '',
       slice?.opponentClass ?? '',
     ].join('\0');
+    // P2-7：去重判断必须**先于**抬代际与清实例字段。反过来的话，被去重的第二个调用
+    // 会把代际抬到 N+1，让正在跑的那一轮 current() 恒 false——commit()/select() 于是
+    // 一个实例字段都不写，constructedSelection / constructedUpdatedAt 整轮停在 undefined。
     const existing = this.constructedInflight.get(key);
-    if (existing) return existing;
+    if (existing) {
+      if (reportSelection) {
+        // 复用方也要拿到选择结果：登记进在途那一轮的回调表；已上报过的先补发一次。
+        existing.reporters.push(reportSelection);
+        if (existing.reported) {
+          reportSelection(existing.reported.selection, existing.reported.timestamps);
+        } else {
+          reportSelection(undefined);
+        }
+      }
+      return existing.promise;
+    }
+    const generation = ++this.constructedGeneration;
+    this.constructedSelection = undefined;
+    this.constructedUpdatedAt = undefined;
+    this.constructedSourceUpdatedAt = undefined;
+    reportSelection?.(undefined);
+    const entry: ConstructedInflightEntry = {
+      promise: undefined as unknown as Promise<Record<string, ConstructedCardCloudStat> | null>,
+      reporters: reportSelection ? [reportSelection] : [],
+      reported: undefined,
+    };
+    const notify = (
+      selection: CloudStatsService['constructedSelection'],
+      timestamps?: { sourceUpdatedAt?: number; fetchedAt?: number },
+    ): void => {
+      entry.reported = { selection, timestamps };
+      // 回调可能在遍历期间再登记（新的复用方）：先快照一份再逐个调用
+      for (const report of [...entry.reporters]) report(selection, timestamps);
+    };
     const pending = this.getConstructedCardStatsUnshared(
       generation,
       preferredCardIds,
-      reportSelection,
+      notify,
       slice,
     );
-    this.constructedInflight.set(key, pending);
+    entry.promise = pending;
+    this.constructedInflight.set(key, entry);
     try {
       return await pending;
     } finally {
-      if (this.constructedInflight.get(key) === pending) this.constructedInflight.delete(key);
+      if (this.constructedInflight.get(key) === entry) this.constructedInflight.delete(key);
     }
   }
 

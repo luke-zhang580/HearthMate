@@ -15,7 +15,12 @@ import {
 } from '../arenaRepair';
 import { ArenaStore } from '../arenaStore';
 import { setBgSimProCacheDir, setBgSimProEnabled } from '../bgSimPro';
-import { CardsDb, cardsLoadOnReady } from '../cards';
+import {
+  CardsDb,
+  cardsLoadOnReady,
+  firestonePackEntryCount,
+  snapshotRegression,
+} from '../cards';
 import { DeckLibrary } from '../deckLibrary';
 import {
   compareFirestoneVersion,
@@ -95,7 +100,18 @@ export async function refreshFirestonePackFromInstall(
       return false;
     }
     const extracted = await extractFirestonePackFromInstallAsync(local);
-    if (Object.keys(extracted.related).length === 0) return false;
+    // P2-8：非空不等于可用。Firestone 换打包器后三组正则可能只捞到零星几条 related，
+    // 而 loadFirestonePack 纯按版本号择优——写进去就凭更高版本永久压过内置好快照。
+    // 判据与 cards.refreshRelated（P2-6）同一口径，见 snapshotRegression 注释。
+    const regression = snapshotRegression(
+      'firestone pack',
+      firestonePackEntryCount(extracted),
+      firestonePackEntryCount(ctx.firestonePack),
+    );
+    if (regression) {
+      console.warn('[firestone]', regression, `(local version ${local.version})`);
+      return false;
+    }
     writeJsonAtomic(packPaths[0]!, extracted);
     ctx.firestonePack = extracted;
     ctx.cardsDb.loadFirestonePack(extracted);

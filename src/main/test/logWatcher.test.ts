@@ -1271,3 +1271,70 @@ test('L-06 interleaveDecksIntoBatches：Decks 发完后不再逐行算时间，�
   ]);
   assert.notEqual(none[0].lines, batches[0].lines, '不得把调用方的数组直接透出');
 });
+
+test('P2-14: 增量读被独占（EBUSY）时连续失败达阈值即经 ingestError 透出，恢复后清空', () => {
+  const { hsDir, sess } = makeSession();
+  const powerFile = path.join(sess, 'Power.log');
+  fs.writeFileSync(powerFile, `${P(CREATE_GAME)}\r\n`);
+  const watcher = new LogWatcher(() => hsDir);
+  let statuses = 0;
+  watcher.on('status', () => statuses++);
+  watcher.start(); // 首次 tick：追赶完成，进入增量模式
+  watcher.stop();
+  assert.equal(watcher.ingestError, undefined, '前置：追赶正常，无故障');
+
+  // 增量阶段文件继续增长，但被杀软 / 备份软件独占 → openSync EBUSY
+  fs.appendFileSync(powerFile, `${POWER('TAG_CHANGE Entity=x tag=y value=1')}\r\n`);
+  const mutableFs = fsDefault as unknown as { openSync: typeof fs.openSync };
+  const originalOpen = mutableFs.openSync;
+  let busy = true;
+  mutableFs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
+    if (busy && String(args[0]).endsWith('Power.log')) {
+      const error = new Error('locked by another process') as NodeJS.ErrnoException;
+      error.code = 'EBUSY';
+      throw error;
+    }
+    return (originalOpen as (...v: Parameters<typeof fs.openSync>) => number)(...args);
+  }) as typeof fs.openSync;
+  const warn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+  try {
+    const before = statuses;
+    tick(watcher);
+    tick(watcher);
+    assert.equal(watcher.ingestError, undefined, '阈值以下不打扰（瞬时独占常自愈）');
+    tick(watcher);
+    assert.match(
+      watcher.ingestError ?? '',
+      /Power\.log: EBUSY ×3, incremental read failing/,
+      '增量读持续失败必须像追赶降级一样进 ingestError',
+    );
+    assert.ok(statuses > before, '必须 emit status 让状态页立刻刷新');
+    assert.ok(warnings.some((w) => /incremental read failing/.test(w)));
+    // 稳态不重复打扰
+    const steady = statuses;
+    tick(watcher);
+    assert.equal(statuses, steady, '同一故障签名不重复 emit');
+  } finally {
+    console.warn = warn;
+    busy = false;
+    mutableFs.openSync = originalOpen;
+  }
+  tick(watcher);
+  assert.equal(watcher.ingestError, undefined, '恢复一次即清零');
+});
+
+test('P2-14: 文件不存在（ENOENT）不算读故障，也不被计入 ingestError', () => {
+  const { hsDir, sess } = makeSession();
+  fs.writeFileSync(path.join(sess, 'Power.log'), `${P(CREATE_GAME)}\r\n`);
+  // Decks/LoadingScreen/Arena 三个文件都不存在
+  const watcher = new LogWatcher(() => hsDir);
+  watcher.start();
+  watcher.stop();
+  tick(watcher);
+  tick(watcher);
+  tick(watcher);
+  tick(watcher);
+  assert.equal(watcher.ingestError, undefined, '缺文件是常态，不得刷成摄入故障');
+});
