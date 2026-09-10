@@ -89,5 +89,15 @@ if (missing.length) {
 const today = new Date().toISOString().slice(0, 10);
 const doc = { source: cardsPath ? path.basename(cardsPath) : url, generated: today, cards: out };
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
-fs.writeFileSync(outPath, JSON.stringify(doc, null, 2) + '\n');
+// 仓库门禁跑 prettier --check（ci.yml 的 npm run format:check），而 outPath 在 src/ 下、
+// 不在 .prettierignore 里：JSON.stringify(…, 2) 的展开数组过不了 prettier（它会把能放下的
+// 数组折成一行）。生成物必须自带仓库格式，否则每次重生成规则夹具都要手动补跑 prettier --write，
+// 且本地 pre-push 不跑 format:check，只有推上去才会红。做法与 scripts/build-genpool.mjs 一致。
+const prettier = await import('prettier');
+const prettierCfg = (await prettier.resolveConfig(outPath)) ?? {};
+const text = await prettier.format(JSON.stringify(doc, null, 2) + '\n', {
+  ...prettierCfg,
+  filepath: outPath,
+});
+fs.writeFileSync(outPath, text);
 console.log(`wrote ${out.length} cards to ${path.relative(root, outPath)}`);

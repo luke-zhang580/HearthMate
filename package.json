@@ -15,7 +15,7 @@
     "typecheck:dts": "tsc -p tsconfig.dts.json",
     "start": "npm run build && node scripts/sidecar-dev.mjs && electron .",
     "smoke": "npm run build && electron . --smoke",
-    "test": "npm run build:test && node --test \".test-dist/main/test/**/*.test.js\"",
+    "test": "npm run build:test && node scripts/run-tests.mjs",
     "lint": "eslint .",
     "lint:baseline": "node scripts/lint-baseline.mjs",
     "lint:baseline:write": "node scripts/lint-baseline.mjs --write",
@@ -77,13 +77,13 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^26.2.0",
+    "@types/node": "^22.20.2",
     "electron": "^43.4.0",
     "electron-builder": "^26.15.3",
     "eslint": "^10.8.1",
     "globals": "^17.11.0",
     "prettier": "^3.9.6",
-    "typescript": "^6.0.3",
+    "typescript": "~6.0.3",
     "typescript-eslint": "^8.67.0"
   },
   "dependencies": {
