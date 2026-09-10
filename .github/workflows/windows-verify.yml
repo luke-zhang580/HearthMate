@@ -1,0 +1,197 @@
+# Windows 真机验证（2026-09-10 恢复）
+#
+# 背景：完整的 Windows 双矩阵 + 打包 + smoke 曾存在于 `git show ca826d8:.github/workflows/ci.yml`，
+# 于 1486d9b 因 GitHub Actions 免费额度被整体砍掉，退成 ci.yml 里的单 ubuntu 作业。代价是
+# docs/REVIEW.md §8 的一整批事项失去自动化证据：asar 内 `require(esm)`、worker 加载、
+# C# 侧车 csc 编译与握手、`npm run dist` 打包、NSIS 静默装卸、便携版启动。
+# 一个 Electron 桌面应用最核心的「能不能装上并启动」，此前没有任何自动化证明。
+#
+# 成本约束（仓库保持私有）：私有仓库的 Actions 分钟按套餐扣，且 **windows runner 按 2 倍计费**。
+# 因此本工作流**不在每次 push 上跑**，只在下面三种情况触发：
+#   · workflow_dispatch —— 需要证据时手动跑（改了打包面 / 侧车 / 主进程加载路径后）
+#   · schedule —— 每周一次，保证 §8 的证据不会长期过期
+#   · push tags v* —— 发版前必须绿
+# 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
+# 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
+name: Windows verify
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每周一 04:17 UTC。错开整点，避开 GitHub 的排队高峰。
+    - cron: '17 4 * * 1'
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Windows 单测与构建
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # 与 .nvmrc / package.json engines 同源。历史版本跑 22.12.0 与 24.x 双矩阵；
+          # 本工作流的目的是「真机证据」而非矩阵覆盖，收成单版本以省一半计费。
+          node-version-file: .nvmrc
+          cache: npm
+      # 与 ci.yml 的 `npm ci --ignore-scripts` 不同：这里**要**下载 electron 二进制，
+      # 否则 dist / smoke 无从谈起——这正是 ubuntu 作业覆盖不到的那一段。
+      - run: npm ci
+      # 生产依赖只有 2 个（Firestone 引擎与参考数据），保持阻塞门禁。
+      - run: npm audit --omit=dev
+      - run: npm test
+      - run: npm run build
+      # C# 侧车：csc 编译与 build-sidecar.ps1 的目录语义只有 Windows 能验（REVIEW §8）。
+      - run: npm run build:sidecar
+
+  package:
+    name: 打包、装卸与侧车握手
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run dist
+      - name: Smoke packaged app and verify sidecar
+        shell: pwsh
+        run: |
+          function Invoke-HearthMateSmoke([string]$Exe, [string]$Label) {
+            $safeLabel = $Label -replace '[^A-Za-z0-9_-]', '_'
+            $stdoutFile = Join-Path $env:RUNNER_TEMP "$safeLabel.stdout.log"
+            $stderrFile = Join-Path $env:RUNNER_TEMP "$safeLabel.stderr.log"
+            $resultFile = Join-Path $env:RUNNER_TEMP "$safeLabel.$([guid]::NewGuid().ToString('N')).result"
+            $process = Start-Process `
+              -FilePath $Exe `
+              -ArgumentList '--smoke', "--smoke-result=$resultFile" `
+              -PassThru `
+              -RedirectStandardOutput $stdoutFile `
+              -RedirectStandardError $stderrFile
+            $null = $process.Handle
+            if (-not $process.WaitForExit(45000)) {
+              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+              throw "$Label smoke timed out after 45 seconds"
+            }
+            $process.WaitForExit()
+            $process.Refresh()
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            while (-not (Test-Path $resultFile) -and [DateTime]::UtcNow -lt $deadline) {
+              Start-Sleep -Milliseconds 200
+            }
+            $stdout = if (Test-Path $stdoutFile) { Get-Content $stdoutFile -Raw } else { '' }
+            $stderr = if (Test-Path $stderrFile) { Get-Content $stderrFile -Raw } else { '' }
+            $result = if (Test-Path $resultFile) { (Get-Content $resultFile -Raw).Trim() } else { '' }
+            Write-Output $stdout
+            if ($stderr) { Write-Output $stderr }
+            if ($process.ExitCode -ne 0 -or $result -ne 'SMOKE_OK') {
+              throw "$Label smoke failed with exit code $($process.ExitCode)"
+            }
+          }
+
+          Invoke-HearthMateSmoke '.\release\win-unpacked\HearthMate.exe' 'win-unpacked'
+          $sidecarDir = '.\release\win-unpacked\resources\sidecar'
+          $manifest = Get-Content (Join-Path $sidecarDir 'current.json') -Raw | ConvertFrom-Json
+          if ($manifest.file -notmatch '^HmReader\.[a-f0-9]{16}\.exe$') {
+            throw 'invalid packaged sidecar manifest'
+          }
+          if ($manifest.binaryHash -notmatch '^[a-f0-9]{64}$') {
+            throw 'packaged sidecar manifest has no full SHA-256'
+          }
+          $nameHashPrefix = ($manifest.file -replace '^HmReader\.([a-f0-9]{16})\.exe$', '$1')
+          if ($nameHashPrefix.ToLowerInvariant() -ne $manifest.binaryHash.Substring(0, 16).ToLowerInvariant()) {
+            throw 'packaged sidecar filename/hash prefix mismatch'
+          }
+          $sidecarExe = Join-Path $sidecarDir $manifest.file
+          if (-not (Test-Path $sidecarExe)) {
+            throw 'packaged sidecar artifact is missing'
+          }
+          $actualHash = (Get-FileHash -LiteralPath $sidecarExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $manifest.binaryHash.ToLowerInvariant()) {
+            throw 'packaged sidecar SHA-256 mismatch'
+          }
+          $sidecarStart = New-Object System.Diagnostics.ProcessStartInfo
+          $sidecarStart.FileName = (Resolve-Path $sidecarExe).Path
+          $sidecarStart.UseShellExecute = $false
+          $sidecarStart.RedirectStandardOutput = $true
+          $sidecarStart.RedirectStandardInput = $true
+          $sidecarStart.CreateNoWindow = $true
+          $sidecarProcess = New-Object System.Diagnostics.Process
+          $sidecarProcess.StartInfo = $sidecarStart
+          if (-not $sidecarProcess.Start()) { throw 'sidecar failed to start' }
+          $lineTask = $sidecarProcess.StandardOutput.ReadLineAsync()
+          if (-not $lineTask.Wait(10000)) {
+            $sidecarProcess.Kill()
+            throw 'sidecar handshake timed out'
+          }
+          $sidecarLine = $lineTask.Result
+          try { $sidecarJson = $sidecarLine | ConvertFrom-Json } catch {
+            $sidecarProcess.Kill()
+            throw "sidecar emitted invalid JSON: $sidecarLine"
+          }
+          if ($sidecarJson.ok -ne $true) {
+            $sidecarProcess.Kill()
+            throw "sidecar handshake failed: $sidecarLine"
+          }
+          $sidecarProcess.StandardInput.WriteLine('exit')
+          if (-not $sidecarProcess.WaitForExit(10000)) {
+            $sidecarProcess.Kill()
+            throw 'sidecar exit timed out'
+          }
+          $sidecarProcess.Refresh()
+          if ($sidecarProcess.ExitCode -ne 0) {
+            throw "sidecar exit failed with code $($sidecarProcess.ExitCode)"
+          }
+
+          $portable = Get-ChildItem '.\release' -Filter '*.exe' |
+            Where-Object { $_.Name -notmatch 'Setup' } |
+            Select-Object -First 1
+          if (-not $portable) { throw 'portable artifact not found' }
+          Invoke-HearthMateSmoke $portable.FullName 'portable'
+
+          $installer = Get-ChildItem '.\release' -Filter '*Setup*.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'NSIS installer not found' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'HearthMate-Nsis-Smoke'
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -PassThru
+          $null = $install.Handle
+          if (-not $install.WaitForExit(120000)) {
+            Stop-Process -Id $install.Id -Force -ErrorAction SilentlyContinue
+            throw 'NSIS silent install timed out'
+          }
+          $install.Refresh()
+          if ($install.ExitCode -ne 0) { throw "NSIS install failed with exit code $($install.ExitCode)" }
+          $installedExe = Join-Path $installDir 'HearthMate.exe'
+          if (-not (Test-Path $installedExe)) { throw 'installed HearthMate.exe missing' }
+          Invoke-HearthMateSmoke $installedExe 'nsis-installed'
+          $uninstaller = Join-Path $installDir 'Uninstall HearthMate.exe'
+          if (-not (Test-Path $uninstaller)) { throw 'NSIS uninstaller missing' }
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
+          $null = $uninstall.Handle
+          if (-not $uninstall.WaitForExit(60000)) {
+            Stop-Process -Id $uninstall.Id -Force -ErrorAction SilentlyContinue
+            throw 'NSIS uninstall timed out'
+          }
+          $uninstall.Refresh()
+          if ($uninstall.ExitCode -ne 0) {
+            throw "NSIS uninstall failed with exit code $($uninstall.ExitCode)"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hearthmate-windows
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/*.exe
+            release/win-unpacked/**

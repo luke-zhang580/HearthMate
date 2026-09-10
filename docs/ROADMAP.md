@@ -3,10 +3,10 @@
 > 2026-09-09 重写：与 [REVIEW.md](REVIEW.md)（唯一的审阅台账）配套。本文只记「现在做什么、按什么顺序、哪些已裁决」；问题的证据与修法在 REVIEW.md 按编号查（L/T/C/B/M/D/A/R/O/E-xx）。
 > 原则不变：**纯本地日志优先**；云统计与只读内存侧车可关；不注入、不改内存、不自动操作。
 
-## 当前状态（2026-09-10，`master` 已合入 `review-fixes`，未推送）
+## 当前状态（2026-09-10，`master` 已合入 `review-fixes` 并已推送）
 
-- 版本 0.9.0；TS 非测试 58.3k 行 + 测试 43.8k 行（108 文件 / 1394 用例）+ C# 侧车 2.6k 行。`review-fixes`（2026-09-09 审阅台账的全部修复：10 个模块分支 + 第二波跨组收尾 + 工程收口 + 2026-09-10 §4 残项收口）**已合回 `master`、未推送**；`fix/*` / `wave2/*` 分支与 `hm-wt/*` 工作树已清理。
-- 门禁实跑：`npm test` 1394/1394、lint 0 error / 0 warn（账本清零）、`lint:baseline` 通过、tsc 单包 6.0.3（`noUnusedLocals` / `noUnusedParameters` 开启）0 错误、`typecheck:dts` 0 错误、format 通过、build 通过（含产物结构与打包面断言）、`audit --omit=dev` 0 漏洞。CI 已恢复（`.github/workflows/ci.yml`），尚未在 GitHub 上跑过。
+- 版本 0.9.0；TS 非测试 58.3k 行 + 测试 43.8k 行（108 文件 / 1394 用例）+ C# 侧车 2.6k 行。`review-fixes`（2026-09-09 审阅台账的全部修复：10 个模块分支 + 第二波跨组收尾 + 工程收口 + 2026-09-10 §4 残项收口）**已合回 `master` 并已推送**（`origin/master` reflog：2026-09-10 03:20:09 update by push）；`fix/*` / `wave2/*` 分支与 `hm-wt/*` 工作树已清理。
+- 门禁实跑：`npm test` 1394/1394、lint 0 error / 0 warn（账本清零）、`lint:baseline` 通过、tsc 单包 6.0.3（`noUnusedLocals` / `noUnusedParameters` 开启）0 错误、`typecheck:dts` 0 错误、format 通过、build 通过（含产物结构与打包面断言）、`audit --omit=dev` 0 漏洞。CI 已恢复（`.github/workflows/ci.yml`）；`master` 已于 2026-09-10 03:20 推送，该次 push 应已触发 CI，但**运行结果未在本机核实**（本机无 GitHub 凭据）。2026-09-10 新增 `.github/workflows/windows-verify.yml`：恢复 1486d9b 砍掉的 Windows 真机验证（单测 / build / `build:sidecar` csc 编译 / `npm run dist` / 便携版与 NSIS 静默装卸 smoke / 侧车清单与握手校验）。仓库保持私有、Windows runner 按 2 倍计费，故只在 `workflow_dispatch`、每周一次 `schedule` 与 `push tags v*` 触发，不进每次 push。
 - 2026-09-09 审阅（2 条 P0、32 条 P1、约 120 条 P2、其余 P3）**已全部修复**，最后 5 条 P3 残项（D-22 / A-18 / R-28 / O-03 / E-06）于 2026-09-10 收口，REVIEW.md §4 已清空；只剩真机事项（§8）。七个系统性主题（§3）各自的「机制」已落地：备份先行与损坏三态回调、`AppState` 降级通道与渲染层全局兜底、单源 import + 源码锁、每帧记忆化与启动 I/O 后移、指纹切片纯函数化、规则表来源登记与夹具不变量、竞技场模式由侧车回写。
 - **未在 Windows 真机验证**（REVIEW.md §8）：原有的 `require(esm)` / asar / worker / 23 项计数器 / smoke，加上本批次的 C# 侧车缓存改动、手动清除战绩对话框、跟屏 TTL、`contain: paint`、Q6 侧车影响度量、B-25 份数表。**下次 Windows：起一局构筑 + 一局战棋 + 一局好友局 + `npm run dist` 打包 smoke，并读状态页新增的几行（日志摄入 / 挂起战绩 / 存档问题 / 侧车帧统计）。**
 
