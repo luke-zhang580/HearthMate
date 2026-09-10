@@ -12,6 +12,7 @@ import {
   deckPanelHiddenForBg,
   deckRunesVisible,
   drawBucketPct,
+  drawBucketUnknownRemaining,
   drawOddsColumnVisible,
   drawStatsVisible,
   mullKeepTone as mullKeepToneOf,
@@ -41,17 +42,21 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
   const N = deck.totalRemaining;
   if (!drawStatsVisible(!!liveState()?.game.inGame, N, deck.drawOddsUnreliable)) return null;
 
-  // 牌库剩余按费用桶（top-deck 概率只用牌库 remaining）
+  // 牌库内已知身份的牌按费用桶：卡组码牌 remaining + 洗入的生成牌 createdCards。
+  // 两者都在牌库里、cost 都已知，必须与分母 N = deck.totalRemaining（日志牌库区实张数，
+  // 含生成牌与未知牌）同口径；此前分子漏掉 createdCards，七档合计恒小于 100%，
+  // 还和紧挨着的同名曲线柱对不上（P2-32）。曲线与徽章现在共用同一份桶。
   const deckBuckets = new Array(COST_BUCKETS.length).fill(0) as number[];
   for (const c of deck.cards) {
     if (c.remaining > 0) deckBuckets[costBucketIndex(c.cost)] += c.remaining;
   }
-  // 法力曲线：牌库 remaining + createdCards
-  const curveBuckets = deckBuckets.slice();
   for (const c of deck.createdCards) {
-    if (c.count > 0) curveBuckets[costBucketIndex(c.cost)] += c.count;
+    if (c.count > 0) deckBuckets[costBucketIndex(c.cost)] += c.count;
   }
+  const curveBuckets = deckBuckets;
   const curveMax = Math.max(1, ...curveBuckets);
+  // 分母减去七档已知张数 = 身份未知的牌，单列一档补足 100%
+  const unknownRemaining = drawBucketUnknownRemaining(N, deckBuckets);
 
   const wrap = document.createElement('div');
   wrap.className = 'draw-stats-block';
@@ -78,6 +83,13 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
       b.className = 'draw-stats-badge';
       b.textContent = `${COST_BUCKETS[i].label} ${pct}%`;
       b.title = fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n: sum });
+      badges.append(b);
+    }
+    if (unknownRemaining > 0) {
+      const b = document.createElement('span');
+      b.className = 'draw-stats-badge is-unknown';
+      b.textContent = `${t('deck.unknown')} ${drawBucketPct(unknownRemaining, N)}%`;
+      b.title = `${t('deck.unknown')} · ${fmt('deck.remaining', { n: unknownRemaining })}`;
       badges.append(b);
     }
     wrap.append(badges);

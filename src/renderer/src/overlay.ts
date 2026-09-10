@@ -15,6 +15,10 @@ import { errorText } from '../../shared/format.js';
 import {
   cardPopPosition,
   fitMoreTotal,
+  genPoolSearchEnabled,
+  isSoloPanelName,
+  SOLO_PANEL_NAMES,
+  type SoloPanelName,
   overlayFontPx,
   fitPopExtraRows,
   fitPopKeepItems,
@@ -128,6 +132,17 @@ const cardPop = $('#card-pop');
 const handMarksStrip = document.getElementById('hand-marks');
 const streamerMask = document.getElementById('streamer-mask');
 const streamerMaskBg = document.getElementById('streamer-mask-bg');
+
+/**
+ * ?panel= 名字 → 面板元素（solo 布局与 main() 的「只留自己」共用一张表）。
+ * Record<SoloPanelName,…> 保证名单里新增面板时这里编译期就会缺键报错。
+ */
+const panelByName: Record<SoloPanelName, HTMLElement | null> = {
+  deck: deckPanel,
+  opp: oppPanel,
+  bg: bgPanel,
+  arena: arenaDraftPanel,
+};
 
 /** 枚举翻译（缺 raw 回退空串，与主窗 misc.unknown 不同）；口径单源见 i18n.tEnumOr */
 function tEnum(prefix: string, raw?: string): string {
@@ -275,14 +290,9 @@ function renderOverlayFrame(): void {
   let deckExplicitH: boolean;
   let oppExplicitH: boolean;
 
-  if (soloPanel === 'deck' || soloPanel === 'opp' || soloPanel === 'bg' || soloPanel === 'arena') {
-    const byPanel: Record<string, HTMLElement | null> = {
-      deck: deckPanel,
-      opp: oppPanel,
-      bg: bgPanel,
-      arena: arenaDraftPanel,
-    };
-    for (const [name, el] of Object.entries(byPanel)) {
+  if (isSoloPanelName(soloPanel)) {
+    for (const name of SOLO_PANEL_NAMES) {
+      const el = panelByName[name];
       if (!el) continue;
       if (name === soloPanel) {
         el.classList.remove('hidden');
@@ -455,6 +465,8 @@ const cardPopCtl = createCardPop({
   buildMetaLine: buildPopMetaLine,
   // 详情返回时锚点已脱离 DOM：收起，避免大图按旧矩形跳位
   hideWhenDetailAnchorLost: true,
+  // 全屏悬浮层窗口 focusable:false，搜索框永远收不到键盘（P2-24）：只在独立面板窗渲染
+  genPoolSearch: genPoolSearchEnabled(soloPanel),
 });
 
 function hideCardPop(): void {
@@ -511,9 +523,8 @@ function fitPopToViewport(): void {
     .forEach((g) => g.classList.add('two-col'));
   h = cardPop.offsetHeight;
   if (h <= limit) return;
-  const genHost = cardPop.querySelector('.pop-gen-search');
-  const isGenGrid = (grid: HTMLElement): boolean =>
-    !!genHost && !!grid.closest('.pop-related-wrap')?.contains(genHost);
+  // 生成池网格已自带分页，禁止再裁行；按区块 class 认（搜索框在全屏悬浮层不渲染，P2-24）
+  const isGenGrid = (grid: HTMLElement): boolean => !!grid.closest('.pop-genpool');
   // 2) 仍超高：按行高估算需删行数后批量删（不在循环里反复读 offsetHeight 强制同步布局）
   const grids = [...cardPop.querySelectorAll('.pop-rel-grid')].filter(
     (g) => !isGenGrid(g as HTMLElement),
@@ -605,11 +616,14 @@ function unknownRow(count: number): HTMLElement {
 }
 
 async function main(): Promise<void> {
-  // 单面板独立窗口：隐藏另一侧，标题栏可拖动窗口
-  if (soloPanel === 'deck' || soloPanel === 'opp') {
+  // 单面板独立窗口（deck/opp/bg/arena 四种，与 main/overlayPolicy.EXTRA_PANELS 同口径）：
+  // 隐藏其余面板；标题栏靠 body.solo-panel 的 -webkit-app-region:drag 拖动整窗，
+  // 同一条 CSS 还负责清掉无边框窗口里多余的圆角/边框/投影（P1-2 / P2-30）。
+  if (isSoloPanelName(soloPanel)) {
     document.body.classList.add('solo-panel');
-    if (soloPanel === 'deck') oppPanel.classList.add('hidden');
-    else deckPanel.classList.add('hidden');
+    for (const name of SOLO_PANEL_NAMES) {
+      if (name !== soloPanel) panelByName[name]?.classList.add('hidden');
+    }
   }
   state = await api.getState();
   lastOverlayMyTurn = !!(state.game.inGame && state.game.myTurn);
@@ -618,6 +632,12 @@ async function main(): Promise<void> {
   bindDrag(oppPanel, 'overlayPosOpp');
   if (bgPanel) bindDrag(bgPanel, 'overlayPosBg');
   if (arenaDraftPanel) bindDrag(arenaDraftPanel, 'overlayPosArena');
+  // 三选一评分舞台：舞台本身 pointer-events:none 穿透游戏，只有左上角手柄可抓（P2-30）。
+  // 与列表面板共用 overlayPosArena —— 两者互斥出现（全屏走舞台、solo 窗走列表面板）。
+  if (arenaDraftStage) {
+    const arenaHandle = document.getElementById('arena-draft-handle');
+    if (arenaHandle) bindDrag(arenaDraftStage, 'overlayPosArena', arenaHandle);
+  }
   if (streamerMask) bindDrag(streamerMask, 'overlayPosStreamerMask');
   if (streamerMaskBg) bindDrag(streamerMaskBg, 'overlayPosStreamerMaskBg');
   if (handMarksStrip) {

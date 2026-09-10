@@ -2,10 +2,15 @@
  * 竞技场选秀：三选一评分叠在游戏候选卡下（全屏）或独立列表面板（solo）。
  */
 import { currentState as liveState } from '../shared/context.js';
-import { t, fmt } from '../shared/i18n.js';
+import { t, fmt, tOr } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { arenaOfferWrTone, arenaImpactTone, arenaOfferParentCards } from '../overlayMath.js';
-import { arenaOfferScoreLabel } from '../../../shared/overlay.js';
+import {
+  arenaDraftStagePos,
+  arenaDraftStageRect,
+  arenaOfferScoreLabel,
+  arenaSynergyI18nKey,
+} from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 
 function hideArenaDraftUi(): void {
@@ -37,12 +42,7 @@ function arenaOfferTip(p: NonNullable<AppState['hs']['arenaOffer']>['cards'][num
     p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
     p.synergies?.length
       ? fmt('arena.offerSynergy', {
-          n: p.synergies
-            .map((s) => {
-              const tr = t(`arena.synergy.${s}`);
-              return tr === `arena.synergy.${s}` ? s : tr;
-            })
-            .join(', '),
+          n: p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
         })
       : '',
     p.lowData ? t('arena.offerLowData') : '',
@@ -69,6 +69,28 @@ function appendArenaStat(
   host.append(cell);
 }
 
+/** 上次写进舞台的几何键；未变则整帧不碰 style，拖拽中的舞台不会被状态推送拽回原位 */
+let lastStageGeom = '';
+
+/**
+ * 舞台几何（P2-30）：宽高固定为 1.4H × H 像素，不再靠 CSS 的 `width:140vh; max-width:100vw`
+ * ——`max-width` 会在视口宽高比 < 1.4 时夹住舞台，而内部 13vh/55vh/80vh 三列区仍按
+ * 未夹取的坐标系算，评分块整体右移。落位默认水平居中（可为负，两侧溢出由 body 裁掉），
+ * 用户拖过则用保存的 overlayPosArena。
+ */
+function layoutArenaDraftStage(stage: HTMLElement): void {
+  const saved = liveState()?.settings.overlayPosArena;
+  const rect = arenaDraftStageRect(innerWidth, innerHeight);
+  const { x, y } = arenaDraftStagePos(saved, rect, innerWidth, innerHeight);
+  const geom = `${rect.width}x${rect.height}@${x},${y}`;
+  if (geom === lastStageGeom) return;
+  lastStageGeom = geom;
+  stage.style.width = `${rect.width}px`;
+  stage.style.height = `${rect.height}px`;
+  stage.style.left = `${x}px`;
+  stage.style.top = `${y}px`;
+}
+
 /** Firestone 风格：三张父卡评分叠在游戏候选卡下方 */
 function renderArenaDraftUnderCards(
   offer: NonNullable<AppState['hs']['arenaOffer']>,
@@ -88,6 +110,7 @@ function renderArenaDraftUnderCards(
   stage.classList.remove('hidden');
   stage.setAttribute('aria-hidden', 'false');
   stage.style.setProperty('--arena-draft-font-scale', String(fontScale));
+  layoutArenaDraftStage(stage);
   options.innerHTML = '';
   for (const p of parents) {
     const widget = document.createElement('section');
@@ -239,6 +262,11 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
 
   const fontScale = state.settings.overlayFontScale ?? 1;
   const underCards = !ui.soloPanel;
+  // 舞台已在屏上时每帧核对几何：窗口尺寸变化 / 拖拽落盘后的新坐标不受内容指纹早退影响
+  const liveStage = ui.arenaDraftStage;
+  if (underCards && liveStage && !liveStage.classList.contains('hidden')) {
+    layoutArenaDraftStage(liveStage);
+  }
   const fp = contentFp({
     lang: state.lang,
     offer,

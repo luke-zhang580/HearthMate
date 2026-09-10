@@ -8,6 +8,7 @@ import {
   matchDurationBucket,
   matchRankScore,
 } from '../../../shared/matches.js';
+import { bgPlaceBarHeightPx } from '../../../shared/overlay.js';
 import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
 
@@ -219,7 +220,8 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
       const col = document.createElement('span');
       col.className = 'col';
       const bar = document.createElement('i');
-      bar.style.height = `${Math.round((count / max) * 100)}%`;
+      // 像素高度（单源：shared/overlay.bgPlaceBarHeightPx）；百分比在 auto 高度的父列里失效（P2-27）
+      bar.style.height = `${bgPlaceBarHeightPx(count, max)}px`;
       const lab = document.createElement('span');
       lab.textContent = String(i + 1);
       col.append(bar, lab);

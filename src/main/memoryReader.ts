@@ -3,7 +3,7 @@
  * 默认开启；启用后 spawn sidecar/HmReader.exe，解析 stdout JSON 行。
  * 不注入、不修改游戏；找不到 exe / 编译失败时写 state.error 并降级，不弹窗。
  */
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -665,6 +665,12 @@ export type MemReaderListener = () => void;
 export const MAX_STDOUT_BUF = 256 * 1024;
 /** 连续无效 stdout 行达到该阈值则置 error 并重启侧车 */
 export const SIDECAR_INVALID_LINE_LIMIT = 50;
+/**
+ * killChild 的退出观察窗（A-20 同口径的异步收尾，P2-36）：
+ * SIGTERM + Windows taskkill /f /t 都发出去之后，还没等到 exit 就补一发 SIGKILL。
+ * 定时器 unref，不会拖住主进程退出。
+ */
+export const SIDECAR_KILL_TIMEOUT_MS = 3000;
 /** 保留的 stderr 尾部字节数（摘要写入 state.error） */
 export const SIDECAR_STDERR_TAIL = 2048;
 const DEFAULT_STABLE_MS = 60_000;
@@ -705,6 +711,8 @@ export class MemoryReaderService {
   private startGeneration = 0;
   /** 进程存活超过此时长后才把重启计数清零，避免「打一行就崩」绕过上限 */
   private stableMs: number;
+  /** killChild 的退出观察窗；<=0 关闭升级（测试可注入更短的值） */
+  private killTimeoutMs: number;
   private childStartedAt = 0;
   onChange: MemReaderListener | null = null;
 
@@ -713,6 +721,8 @@ export class MemoryReaderService {
     spawnArgs?: string[];
     restartDelayMs?: number;
     stableMs?: number;
+    /** killChild 发完 SIGTERM 后等多久补 SIGKILL（P2-36） */
+    killTimeoutMs?: number;
     /** 仅开发环境允许现场编译；打包版缺失 exe 必须立即降级。 */
     allowBuildSidecar?: boolean;
     findExecutable?: () => string | null;
@@ -722,6 +732,7 @@ export class MemoryReaderService {
     this.spawnArgs = opts?.spawnArgs ?? [];
     this.restartDelayMs = opts?.restartDelayMs ?? 30_000;
     this.stableMs = opts?.stableMs ?? DEFAULT_STABLE_MS;
+    this.killTimeoutMs = opts?.killTimeoutMs ?? SIDECAR_KILL_TIMEOUT_MS;
     this.allowBuildSidecar = opts?.allowBuildSidecar ?? true;
     this.findExecutable = opts?.findExecutable ?? findExe;
     this.buildSidecar = opts?.buildSidecar ?? tryBuildSidecar;
@@ -809,21 +820,43 @@ export class MemoryReaderService {
     } catch {
       /* ignore */
     }
-    // Windows 上再兜底杀进程树，避免测试/主进程被孤儿侧车拖住
+    // Windows 上再兜底杀进程树，避免测试/主进程被孤儿侧车拖住。
+    // 必须异步：spawnSync 会同步阻塞 Electron 主进程事件循环（最长到 timeout），
+    // 而调用点之一 noteInvalidLine 挂在 child.stdout 的 data 回调链上——侧车狂刷无效行时
+    // IPC / state 广播 / 悬浮层重绘 / 托盘会整体停摆（P2-36，与 619 行 A-20 注释同口径）。
     if (process.platform === 'win32' && c.pid) {
       try {
-        spawnSync(
+        const killer = spawn(
           windowsSystem32Path(process.env.SystemRoot, 'taskkill.exe'),
           ['/pid', String(c.pid), '/f', '/t'],
-          {
-            windowsHide: true,
-            timeout: 3000,
-          },
+          { windowsHide: true, stdio: 'ignore' },
         );
+        // taskkill.exe 缺失等异步 error 无监听会升级成 uncaughtException
+        killer.on('error', () => undefined);
+        killer.unref();
       } catch {
         /* ignore */
       }
     }
+    // 退出等待的超时兜底：观察窗内仍未 exit 就硬杀，杜绝「异步了但进程根本没死」
+    this.scheduleKillEscalation(c);
+  }
+
+  /**
+   * SIGTERM/taskkill 之后的兜底：到点仍未退出就 SIGKILL。
+   * 监听器已全部摘除，进程是否已退出改看 exitCode/signalCode（node 内部照常回填）。
+   */
+  private scheduleKillEscalation(c: ChildProcessWithoutNullStreams): void {
+    if (this.killTimeoutMs <= 0) return;
+    const timer = setTimeout(() => {
+      if (c.exitCode !== null || c.signalCode !== null) return;
+      try {
+        c.kill('SIGKILL');
+      } catch {
+        /* 进程已消失 */
+      }
+    }, this.killTimeoutMs);
+    timer.unref?.();
   }
 
   /**

@@ -2,7 +2,7 @@
  * 主窗 / 悬浮层 / 独立面板窗口生命周期。
  * 资源路径一律相对 mainDir（main.ts 的 __dirname），避免本文件编译到子目录后找错 preload。
  */
-import { BrowserWindow, screen } from 'electron';
+import { BrowserWindow, dialog, screen } from 'electron';
 import * as path from 'path';
 import { execFile } from 'node:child_process';
 import { arenaHasDraftChoices } from './arenaPickScore';
@@ -46,12 +46,14 @@ import {
   windowVisibilityAction,
 } from './overlayPolicy';
 import {
+  HS_DISPLAY_SYNC_TTL_MS,
   HS_POWERSHELL_TIMEOUT_MS,
   overlayDisplaySyncAllowed,
   overlayDisplaySyncDue,
   overlayHsCenterCallbackOk,
   powershellExePath,
 } from './hsPath';
+import { overlayDisplayProbeTtlMs } from '../shared/overlay.js';
 import type { AppSettings } from './types';
 
 export interface MainWindowsHooks {
@@ -105,8 +107,19 @@ function extraWindowsList(): BrowserWindow[] {
 export let overlayIgnoring = true;
 export let hsBoundsCheckInFlight = false;
 export let hsWindowCenter: { x: number; y: number } | null = null;
-/** 最近一次成功探到炉石窗口中心的时刻（M-03 TTL 节流用；0 = 从未） */
+/**
+ * 最近一次**成功**探到炉石窗口中心的时刻（0 = 从未）。
+ * 节流水位自 P2-34 起改看 hsDisplayProbedAt，这里只留作诊断/排障口径（M-03 保留字段）。
+ */
 export let hsDisplaySyncedAt = 0;
+/**
+ * 最近一次「发起」跟屏探测的时刻（成功与否都记；0 = 从未）。
+ * 节流水位必须记尝试而不是成功，否则失败时 lastSyncAt 恒为 0、
+ * overlayDisplaySyncDue 无条件放行，调用点每 8 s 就起一个现场编译 C# 的 powershell（P2-34）。
+ */
+export let hsDisplayProbedAt = 0;
+/** 连续探测失败次数：驱动 overlayDisplayProbeTtlMs 的指数退避，成功即清零 */
+export let hsDisplayFailStreak = 0;
 
 /**
  * 我方主动 destroy 的窗口实例（主窗关闭 / 退出 / 崩溃清理）：closed 回调按实例查表，
@@ -119,6 +132,10 @@ const extraUserClosing = new Set<ExtraPanel>();
 const extraCrashPending = new Set<ExtraPanel>();
 const extraRebuildPending = new Set<ExtraPanel>();
 const extraRebuildGate = new LostWindowRebuildGate();
+/** 主窗渲染进程崩溃后的限频重载闸门（与悬浮层/独立面板的再建同一套预算口径，M-35） */
+const mainReloadGate = new LostWindowRebuildGate();
+/** 主窗首帧加载失败只弹一次错误框，避免重试风暴里刷屏 */
+let mainLoadFailureAnnounced = false;
 
 export function initMainWindows(next: MainWindowsHooks): void {
   hooks = next;
@@ -285,6 +302,72 @@ export function hardenWindow(win: BrowserWindow): void {
   });
 }
 
+/**
+ * 主窗渲染进程崩溃 / 首帧加载失败的恢复与透出（P2-35）。
+ *
+ * 此前 createMainWindow 只挂了 ready-to-show/show/hide/focus/close/closed：
+ * webContents 上既没有 render-process-gone 也没有 did-fail-load，loadFile 还是
+ * fire-and-forget。渲染进程 OOM / GPU 崩溃后 BrowserWindow 还在、页面变空白，
+ * 托盘「显示主窗口」只会把白屏窗拿到前台，state 广播照发给一个已死的 webContents，
+ * 用户没有任何提示。悬浮层（attachOverlayRecovery）与独立面板（attachLostWindowWatchers）
+ * 早就有这套，主窗是唯一缺口。
+ */
+function announceMainLoadFailure(detail: string): void {
+  if (mainLoadFailureAnnounced || h().isQuitting() || h().smoke) return;
+  mainLoadFailureAnnounced = true;
+  const title = h().t('win.mainLoadFailedTitle', 'HearthMate failed to load');
+  const body = h().t(
+    'win.mainLoadFailedBody',
+    'The main window could not load its interface. Please restart HearthMate.',
+  );
+  try {
+    dialog.showErrorBox(title, `${body}\n\n${detail}`);
+  } catch (err) {
+    console.warn('[main] showErrorBox failed', err instanceof Error ? err.message : err);
+  }
+}
+
+function attachMainWindowRecovery(win: BrowserWindow): void {
+  win.webContents.on('render-process-gone', (_e, details) => {
+    if (h().isQuitting()) return;
+    console.warn('[main] render-process-gone', details.reason);
+    const accepted = mainReloadGate.request(() => {
+      if (h().isQuitting() || !windowIsOpen(win)) return;
+      try {
+        win.reload();
+      } catch (err) {
+        console.warn('[main] reload failed', err instanceof Error ? err.message : err);
+      }
+    });
+    if (!accepted) {
+      console.warn('[main] reload suppressed (crash storm)');
+      announceMainLoadFailure(`render-process-gone: ${details.reason}`);
+    }
+  });
+  win.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    // ERR_ABORTED(-3)：hardenWindow 拦下的导航等，不是加载失败
+    if (!isMainFrame || code === -3 || h().isQuitting()) return;
+    console.warn(`[main] did-fail-load ${code} ${desc} ${url}`);
+    announceMainLoadFailure(`${desc || 'load failed'} (${code})`);
+  });
+}
+
+/** loadFile 是 Promise：不接管就落到 unhandledRejection，生产分支只剩一行 warn */
+function loadRendererPage(
+  win: BrowserWindow,
+  file: string,
+  opts: { search?: string } | undefined,
+  tag: string,
+  onFail?: (detail: string) => void,
+): void {
+  const p = opts ? win.loadFile(file, opts) : win.loadFile(file);
+  void p.catch((err: unknown) => {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.warn(`[${tag}] loadFile failed:`, detail);
+    onFail?.(detail);
+  });
+}
+
 export function createMainWindow(): void {
   const { mainDir, packaged, smoke } = h();
   mainWin = new BrowserWindow({
@@ -299,8 +382,15 @@ export function createMainWindow(): void {
     webPreferences: rendererWebPreferences(path.join(mainDir, 'preload.js'), packaged),
   });
   hardenWindow(mainWin);
+  attachMainWindowRecovery(mainWin);
   h().registerIpcSenderRole(mainWin, 'main');
-  void mainWin.loadFile(path.join(mainDir, '../renderer/index.html'));
+  loadRendererPage(
+    mainWin,
+    path.join(mainDir, '../renderer/index.html'),
+    undefined,
+    'main',
+    announceMainLoadFailure,
+  );
   h().attachRendererSync(mainWin);
   mainWin.once('ready-to-show', () => {
     if (!smoke) mainWin?.show();
@@ -332,6 +422,7 @@ export function createMainWindow(): void {
     mainWin = null;
     overlayRebuildGate.cancelPending();
     extraRebuildGate.cancelPending();
+    mainReloadGate.cancelPending();
     if (windowIsOpen(overlayWin)) {
       ownedClosing.add(overlayWin);
       overlayWin.destroy();
@@ -365,7 +456,12 @@ export function createOverlayWindow(): void {
   overlayWin.setAlwaysOnTop(true, OVERLAY_ALWAYS_ON_TOP_LEVEL);
   overlayWin.setIgnoreMouseEvents(true, overlayIgnoreMouseOpts());
   overlayIgnoring = true;
-  void overlayWin.loadFile(path.join(mainDir, '../renderer/overlay.html'));
+  loadRendererPage(
+    overlayWin,
+    path.join(mainDir, '../renderer/overlay.html'),
+    undefined,
+    'overlay',
+  );
   h().attachRendererSync(overlayWin);
   attachOverlayRecovery();
 }
@@ -406,18 +502,22 @@ export function syncOverlayToHearthstoneDisplay(
   opts: { force?: boolean; now?: number } = {},
 ): void {
   if (!overlayDisplaySyncAllowed(process.platform, hsBoundsCheckInFlight, h().isQuitting())) return;
+  const now = opts.now ?? Date.now();
   if (
     !overlayDisplaySyncDue({
       hsRunning: h().hsProcessRunning(),
       overlayWanted: windowIsOpen(overlayWin) && overlayShouldShow(),
       force: !!opts.force,
-      lastSyncAt: hsDisplaySyncedAt,
-      now: opts.now ?? Date.now(),
+      // 水位取「上次尝试」而非「上次成功」：失败也算探过一次（P2-34）
+      lastSyncAt: hsDisplayProbedAt,
+      now,
+      ttlMs: overlayDisplayProbeTtlMs(hsDisplayFailStreak, HS_DISPLAY_SYNC_TTL_MS),
     })
   ) {
     return;
   }
   hsBoundsCheckInFlight = true;
+  hsDisplayProbedAt = now;
   const powershell = powershellExePath(process.env.SystemRoot);
   const script =
     "$sig='using System; using System.Runtime.InteropServices; public static class HMWin { " +
@@ -433,15 +533,30 @@ export function syncOverlayToHearthstoneDisplay(
     { windowsHide: true, timeout: HS_POWERSHELL_TIMEOUT_MS },
     (error, stdout) => {
       hsBoundsCheckInFlight = false;
-      if (!overlayHsCenterCallbackOk(error, h().isQuitting())) return;
+      if (!overlayHsCenterCallbackOk(error, h().isQuitting())) {
+        // 退出中不计账（不是探测失败）；execFile 出错（超时 / 受限执行策略）才退避
+        if (!h().isQuitting()) hsDisplayFailStreak += 1;
+        return;
+      }
+      let center: { x: number; y: number } | undefined;
       try {
-        const center = parseHsWindowCenter(String(stdout));
-        if (!hsWindowCenterKnown(center)) return;
-        hsWindowCenter = center;
-        hsDisplaySyncedAt = Date.now();
-        applyOverlayDisplayForPoint(hsWindowCenter);
+        center = parseHsWindowCenter(String(stdout));
       } catch {
-        /* 无可见主窗口时保留上次 display */
+        center = undefined;
+      }
+      if (!hsWindowCenterKnown(center)) {
+        // 登录/加载期 MainWindowHandle 仍为 0 等：保留上次 display，并退避下一次探测
+        hsDisplayFailStreak += 1;
+        return;
+      }
+      hsDisplayFailStreak = 0;
+      hsWindowCenter = center;
+      hsDisplaySyncedAt = Date.now();
+      try {
+        applyOverlayDisplayForPoint(hsWindowCenter);
+      } catch (err) {
+        // 显示器刚被拔掉等：保留上次 display，别让 execFile 回调里抛出去
+        console.warn('[overlay] follow display failed', err instanceof Error ? err.message : err);
       }
     },
   );
@@ -486,9 +601,12 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
   hardenWindow(win);
   h().registerIpcSenderRole(win, 'extra');
   win.setAlwaysOnTop(true, OVERLAY_ALWAYS_ON_TOP_LEVEL);
-  void win.loadFile(path.join(mainDir, '../renderer/overlay.html'), {
-    search: extraPanelSearch(panel),
-  });
+  loadRendererPage(
+    win,
+    path.join(mainDir, '../renderer/overlay.html'),
+    { search: extraPanelSearch(panel) },
+    `extra:${panel}`,
+  );
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   const scheduleSaveBounds = () => {

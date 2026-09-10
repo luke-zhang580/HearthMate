@@ -82,7 +82,15 @@ export function renderDeck(): void {
 
 /** 卡组元信息行文本（整建与原位 patch 共用）；分析结果只读缓存，不发 IPC */
 export function deckMetaRestText(deck: DeckVM): string {
-  const sourceLabel = deck.source === 'manual' ? t('deck.source.manual') : t('deck.source.auto');
+  // DeckVM.source 是三态：'none' 表示既没有手动导入、也没自动识别到卡组码
+  //（对局中只靠手牌立起来的临时卡组也会走到这里）。此前被收窄成两态，
+  // 'none' 一律显示「自动检测」，把「什么都没检测到」说成「已自动检测」（P3）。
+  const sourceLabel =
+    deck.source === 'manual'
+      ? t('deck.source.manual')
+      : deck.source === 'auto'
+        ? t('deck.source.auto')
+        : t('deck.source.none');
   const inMatch =
     !!liveState() && deckMetaInMatch(liveState()!.game.inGame, !!liveState()!.game.result);
   const metaParts = [sourceLabel];

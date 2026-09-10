@@ -275,6 +275,51 @@ export function deckRunesVisible(
   return !!runes && (runes.blood > 0 || runes.frost > 0 || runes.unholy > 0);
 }
 
+/**
+ * 独立面板窗口的合法 `?panel=` 取值（单源：与 main/overlayPolicy.EXTRA_PANELS 逐字对齐，
+ * 由 rendererShared.test 的一致性断言锁死；渲染层不能 import main，故在 shared 留一份）。
+ */
+export const SOLO_PANEL_NAMES = ['deck', 'opp', 'bg', 'arena'] as const;
+export type SoloPanelName = (typeof SOLO_PANEL_NAMES)[number];
+
+/**
+ * `?panel=` 是否为受支持的独立面板窗口（P1-2）。
+ * 之前渲染层只认 deck/opp，bg/arena 窗口拿不到 body.solo-panel，
+ * 于是既没有 -webkit-app-region:drag 的可拖标题栏，也没清掉圆角/边框/投影。
+ */
+export function isSoloPanelName(panel: string | null | undefined): panel is SoloPanelName {
+  return !!panel && (SOLO_PANEL_NAMES as readonly string[]).includes(panel);
+}
+
+/* ---- 跟屏探测（主进程 mainWindows.syncOverlayToHearthstoneDisplay）的退避口径 ---- */
+
+/** 跟屏探测连续失败时的退避上限（5 min）：失败常态化时不再每分钟起一次 PowerShell */
+const OVERLAY_DISPLAY_PROBE_MAX_TTL_MS = 300_000;
+
+/**
+ * 下一次允许跟屏探测的最小间隔（P2-34）。
+ *
+ * 探测体是 `powershell -Command "... Add-Type -TypeDefinition $sig ..."`：每次都要
+ * CodeDom → csc.exe 现场编译一段 C#。原实现只在**成功**解析出窗口中心后才落节流水位，
+ * 两条失败路径（execFile error / 中心解析不出来）直接 return，于是 lastSyncAt 永远是 0、
+ * overlayDisplaySyncDue 无条件放行，调用点每 8 s 一次就等于每 8 s 起一个 powershell.exe。
+ *
+ * 修好的口径是：水位记「尝试时刻」，并对连续失败做指数退避（baseTtl → 2× → 4× …，
+ * 封顶 OVERLAY_DISPLAY_PROBE_MAX_TTL_MS），成功即复位到 baseTtl。
+ */
+export function overlayDisplayProbeTtlMs(
+  failStreak: number,
+  baseTtlMs: number,
+  maxTtlMs = OVERLAY_DISPLAY_PROBE_MAX_TTL_MS,
+): number {
+  const base = Math.max(0, baseTtlMs);
+  const n = Math.max(0, Math.floor(failStreak));
+  if (n === 0) return base;
+  // 指数增长前先夹一次幂次，避免 2**大数 变成 Infinity
+  const factor = 2 ** Math.min(n, 20);
+  return Math.min(Math.max(base, maxTtlMs === 0 ? 0 : base * factor), Math.max(base, maxTtlMs));
+}
+
 /** overlay 面板坐标：负值走默认，夹进视口并留 60px 边 */
 export function clampOverlayPanelPos(
   pos: { x: number; y: number },
@@ -708,6 +753,46 @@ const HAND_ARC_TOP_RAW: Record<number, readonly number[]> = {
 
 const HAND_ARC_VH_SCALE = 0.2;
 
+/** 竞技场三选一评分舞台的宽高比（Firestone 140vh × 100vh） */
+const ARENA_DRAFT_STAGE_W_PER_H = 1.4;
+
+/**
+ * 竞技场三选一评分舞台几何（P2-30）。
+ *
+ * 原先纯 CSS：`width:140vh; max-width:100vw; left:50%; transform:translateX(-50%)`。
+ * `max-width:100vw` 在视口宽高比 < 1.4 时把 140vh 夹成 100vw，
+ * 而内部 13vh/55vh/80vh 三列区仍按未夹取的 140vh 坐标系算 → 评分块整体右移
+ * (1.4H − W)/2。这里改由 JS 写死像素宽高，舞台永远是 1.4H × H，
+ * 不再被视口宽度夹取；默认位置与原 `left:50%` 等价（可为负，即两侧溢出屏幕，
+ * 由 body 的 overflow:hidden 裁掉，正是 Firestone 的原始口径）。
+ */
+export function arenaDraftStageRect(
+  innerW: number,
+  innerH: number,
+): { width: number; height: number; defaultX: number; defaultY: number } {
+  const h = Math.max(1, innerH);
+  const w = Math.max(1, innerW);
+  const width = Math.round(h * ARENA_DRAFT_STAGE_W_PER_H);
+  return { width, height: h, defaultX: Math.round((w - width) / 2), defaultY: 0 };
+}
+
+/**
+ * 评分舞台落位（P2-30）：坐标为 -1 的哨兵走 arenaDraftStageRect 的居中默认值
+ * （可为负——舞台按设计溢出窗口两侧），用户拖过则夹进视口内至少留 60px 可抓。
+ */
+export function arenaDraftStagePos(
+  pos: { x: number; y: number } | null | undefined,
+  rect: { defaultX: number; defaultY: number },
+  innerW: number,
+  innerH: number,
+  margin = 60,
+): { x: number; y: number } {
+  return {
+    x: pos && pos.x >= 0 ? Math.max(0, Math.min(pos.x, innerW - margin)) : rect.defaultX,
+    y: pos && pos.y >= 0 ? Math.max(0, Math.min(pos.y, innerH - margin)) : rect.defaultY,
+  };
+}
+
 /**
  * Firestone opponent-hand-widget：宽 = 游戏高（正方形条），高 = 0.1×游戏高，
  * 水平居中 left = 0.5×(W−H)。vh 偏移在此坐标系下才与原表对齐。
@@ -1066,8 +1151,56 @@ export function isArenaLiveGameType(gameType?: string): boolean {
   return gameType === 'GT_ARENA' || gameType === 'GT_UNDERGROUND_ARENA';
 }
 
+/**
+ * 战棋名次分布柱的绘图轨道高度（px），与 main.css `.bg-place-wall{height:60px}` 配套：
+ * 40 柱 + 2 间距 + 一行 11px/1.45 名次标签 ≈ 58。
+ */
+const BG_PLACE_WALL_TRACK_PX = 40;
+
+/**
+ * 名次分布柱高（P2-27）。原实现写的是百分比高度，而父列在 `align-items:flex-end`
+ * 下高度是内容驱动的 auto，百分比对 auto 包含块退化为 auto，八根柱子一律塌成
+ * min-height:2px、完全不传达信息。改成按轨道像素算，不依赖包含块高度解析。
+ */
+export function bgPlaceBarHeightPx(
+  count: number,
+  max: number,
+  trackPx = BG_PLACE_WALL_TRACK_PX,
+): number {
+  const m = Math.max(1, max);
+  const n = Math.max(0, count);
+  return Math.max(2, Math.round((n / m) * Math.max(2, trackPx)));
+}
+
 export function drawBucketPct(sum: number, pool: number): number {
   return pool > 0 ? Math.round((sum / pool) * 100) : 0;
+}
+
+/**
+ * 顶牌概率里「未知身份」补足档（P2-32）。
+ *
+ * 分母 deck.totalRemaining 取自日志牌库区实张数（含生成牌与未知牌），
+ * 因此各费用段必须把 createdCards 一并计入，剩下的差额才是真正数不清身份的牌。
+ * 七档 + 未知 = 100%，用户不会再看到「合计只有 50%」的费用段。
+ */
+export function drawBucketUnknownRemaining(
+  totalRemaining: number,
+  bucketSums: readonly number[],
+): number {
+  let known = 0;
+  for (const n of bucketSums) known += n > 0 ? n : 0;
+  return Math.max(0, Math.round(totalRemaining) - known);
+}
+
+/**
+ * 竞技场协同提示的 i18n 键（P2-22）。
+ *
+ * arenaPickScore 往 synergies 里塞的是 `race.toUpperCase()`（MURLOC / DRAGON…）
+ * 外加一个 'RELATED'；locales 只有 arena.synergy.RELATED 一个键，
+ * 其余种族走现成的 race.* 字典，缺键时由 tOr 回退原 slug。
+ */
+export function arenaSynergyI18nKey(slug: string): string {
+  return slug === 'RELATED' ? 'arena.synergy.RELATED' : `race.${slug}`;
 }
 
 /** 战棋随从根 id：剥 CORE_/VAN_ 与金色 `_G`，供商店对三连。 */
@@ -1361,9 +1494,20 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
   return now > 0 && Math.abs(now - avail) > slop;
 }
 
+/**
+ * 生成池浏览器是否渲染搜索框（P2-24）。
+ *
+ * 全屏悬浮层窗口建在 `focusable:false`（Windows WS_EX_NOACTIVATE）上，永远拿不到键盘焦点：
+ * 输入框能点出光标却一个字符也收不到，按键全被送进炉石本体。
+ * 独立面板窗口（?panel=…）没有该限制，照常给搜索框。费用/属性 chip 与翻页是纯点击，两处都保留。
+ */
+export function genPoolSearchEnabled(soloPanel: string | null | undefined): boolean {
+  return !!soloPanel;
+}
+
 /** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10） */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
+  '.panel, .arena-draft-handle, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
 
 /* ---- 2026-09 扩充计数器的 Auto 口径（renderer overlayHud COUNTER_SPECS 同口径）---- */
 
