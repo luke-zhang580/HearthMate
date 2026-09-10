@@ -327,6 +327,52 @@ export function cardsLoadOnReady(smoke: boolean, hasCache: boolean): boolean {
   return !smoke || hasCache;
 }
 
+/**
+ * 「劣化快照」判据的统一口径（P2-6 衍生卡 / P2-8 Firestone 包共用，两处不得各写一套）。
+ *
+ * 两种上游故障最终都表现为**条目数骤减**，因此用同一个数量闸门覆盖：
+ * - 分页截断：官网 /api/cards 自报 `pageCount: 1`（灰度、热点缓存首页、分页默认值变更），
+ *   抓取「正常结束」但只拿到首页，children/parents 从数千条掉到几十条；
+ * - 解析器失配：Firestone 换打包器后三组正则只捞到零星几条 related。
+ *
+ * 判据：新快照条目数必须 ≥ 当前快照的 SNAPSHOT_MIN_RATIO；低于即拒绝落盘、保留旧数据。
+ * 当前快照为空（首次抓取 / 内置快照缺失）时不设闸门，否则永远起不来。
+ */
+export const SNAPSHOT_MIN_RATIO = 0.6;
+
+/**
+ * 返回劣化原因文案；未劣化返回 undefined。
+ * 调用方负责「记录原因 + 保留旧快照 + 不写盘」，不得只 warn 就继续覆盖。
+ */
+export function snapshotRegression(
+  label: string,
+  nextCount: number,
+  prevCount: number,
+  ratio = SNAPSHOT_MIN_RATIO,
+): string | undefined {
+  if (!(nextCount > 0)) return `${label}: empty payload (0 entries)`;
+  if (!(prevCount > 0)) return undefined;
+  const floor = Math.ceil(prevCount * ratio);
+  if (nextCount >= floor) return undefined;
+  return (
+    `${label}: entry count collapsed ${prevCount} -> ${nextCount} ` +
+    `(< ${Math.round(ratio * 100)}% of current snapshot); keeping existing data`
+  );
+}
+
+/** 衍生关系快照的条目数口径：母卡条目 + 衍生卡条目（与内置快照 children/parents 同口径） */
+export function relatedDataEntryCount(data: Pick<RelatedData, 'children' | 'parents'>): number {
+  return Object.keys(data.children).length + Object.keys(data.parents).length;
+}
+
+/** Firestone 包的条目数口径：related 源卡条目 + 具名分组条目 */
+export function firestonePackEntryCount(
+  pack: Pick<FirestonePack, 'related' | 'groups'> | null | undefined,
+): number {
+  if (!pack) return 0;
+  return Object.keys(pack.related).length + Object.keys(pack.groups).length;
+}
+
 function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((item) => typeof item === 'string');
 }
@@ -1105,14 +1151,62 @@ export class CardsDb {
   lastRelatedError?: { message: string; page?: number; attempts?: number };
 
   /**
+   * refreshRelated 的 single-flight（P2-10，与 load() 的 inflight 复用同一手法）：
+   * 同一 saveTo 在途时连点「刷新卡牌数据」复用同一 promise，不再各自发起 40 页串行全量爬取；
+   * 结束（成功或失败）即清空，允许重试。
+   */
+  private relatedInflight: { saveTo: string; promise: Promise<boolean> } | null = null;
+
+  /** 在途的衍生卡刷新任务（测试与状态页可读；无在途为 false） */
+  get relatedRefreshInFlight(): boolean {
+    return this.relatedInflight !== null;
+  }
+
+  /** 当前生效的衍生关系条目数（母卡 + 衍生卡）；劣化闸门与诊断用 */
+  get relatedEntryCount(): number {
+    return relatedDataEntryCount(this.related);
+  }
+
+  /**
    * 从官网卡牌库 API 重新抓取衍生关系并缓存；抓取失败保留旧数据并记录 lastRelatedError。
    * 抓取成功即切换内存（D-03），落盘只是 best-effort：写失败记 relatedPersistError，仍返回 true。
+   * 同一 saveTo 的并发调用复用在途 promise（P2-10）。
    */
-  async refreshRelated(saveTo: string): Promise<boolean> {
+  refreshRelated(saveTo: string): Promise<boolean> {
+    const existing = this.relatedInflight;
+    // 非 async：在途时必须原样返回同一个 promise 对象（async 包装会每次新建一层）
+    if (existing && existing.saveTo === saveTo) return existing.promise;
+    const entry: { saveTo: string; promise: Promise<boolean> } = {
+      saveTo,
+      promise: undefined as unknown as Promise<boolean>,
+    };
+    entry.promise = this.refreshRelatedUnshared(saveTo).finally(() => {
+      // 失败后必须放行重试：无论 resolve/reject 都清空在途标记
+      if (this.relatedInflight === entry) this.relatedInflight = null;
+    });
+    this.relatedInflight = entry;
+    return entry.promise;
+  }
+
+  private async refreshRelatedUnshared(saveTo: string): Promise<boolean> {
     try {
-      const data = await fetchRelatedFromBlizzard();
-      if (Object.keys(data.children).length === 0) {
-        this.lastRelatedError = { message: 'empty related data from API' };
+      // 上游自报的总页数：只用于诊断文案（截断时通常是 1），闸门本身按条目数判（见 snapshotRegression）
+      let reportedPageCount: number | undefined;
+      const data = await fetchRelatedFromBlizzard((_page, pageCount) => {
+        reportedPageCount ??= pageCount;
+      });
+      // P2-6：非空不等于可用。上游截断分页时抓取会「正常结束」但只有几十条，
+      // 直接覆盖内存 + 写盘会让这份残缺快照凭 mtime 永久压过内置好快照（loadRelated 按 mtime 择优）。
+      const regression = snapshotRegression(
+        'related cards',
+        relatedDataEntryCount(data),
+        relatedDataEntryCount(this.related),
+      );
+      if (regression) {
+        this.lastRelatedError = {
+          message: `${regression} (api pageCount=${reportedPageCount ?? '?'})`,
+        };
+        console.warn('[cards]', this.lastRelatedError.message);
         return false;
       }
       this.related = data;

@@ -1356,6 +1356,96 @@ test('ArenaLogParser: catchup 用会话起始前向推进；跨午夜回卷；�
   assert.ok(events[2].ts! >= events[1].ts!, '异常折叠不得让事件时间回退（W/L 窗口防串轮）');
 });
 
+test('P2-13 ArenaLogParser: catchup 相邻两行相差 ≥24h 且时刻不回退时，按 Arena.log mtime 锚死最后一行', (t) => {
+  // 炉石不重启连开多天：会话目录名是 08-10 10:00，日志里 11:00 抽牌、两天后 12:00 再抽，
+  // 两行日内时刻不回退 → 旧实现唯一的推进路径（>1h 回退）不触发，整批被定早两天。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-24h-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sessionDir = path.join(root, 'Hearthstone_2026_08_10_10_00_00');
+  fs.mkdirSync(sessionDir);
+  const lines = [
+    LT('11:00:00.0000000', 'Client chooses: 甲 (CARD_A)'),
+    LT('12:00:00.0000000', 'Client chooses: 乙 (CARD_B)'),
+  ];
+  const logFile = path.join(sessionDir, 'Arena.log');
+  fs.writeFileSync(logFile, `${lines.join('\n')}\n`);
+  // 最后一行真实发生在 08-12 12:00（mtime 即该时刻）
+  const anchor = new Date(2026, 7, 12, 12, 0, 30);
+  fs.utimesSync(logFile, anchor, anchor);
+
+  const now = new Date(2026, 7, 12, 15, 0, 0).getTime();
+  const parser = new ArenaLogParser(() => now);
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(sessionDir);
+  for (const line of lines) parser.handleLine(line, true);
+
+  assert.equal(events.length, 2);
+  assert.equal(
+    events[1].ts,
+    new Date(2026, 7, 12, 12, 0, 0).getTime(),
+    '最后一行必须锚到 mtime 当天，而不是会话起始日（旧实现早两天，W/L 窗口串轮）',
+  );
+  assert.equal(events[0].ts, new Date(2026, 7, 12, 11, 0, 0).getTime(), '同一天内相对次序不变');
+  assert.ok(events[0].ts! < events[1].ts!, '文件行序即时间序');
+});
+
+test('P2-13 ArenaLogParser: 回退型跨日的多日展开不变（对齐只平移常数天数）', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-align-rollback-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sessionDir = path.join(root, 'Hearthstone_2026_08_10_20_00_00');
+  fs.mkdirSync(sessionDir);
+  const lines = [
+    LT('21:00:00.0000000', 'DraftManager.OnBegin - Got new draft deck with ID: 1'),
+    LT('23:30:00.0000000', 'Client chooses: 甲 (CS2_029)'),
+    LT('00:30:00.0000000', 'Client chooses: 乙 (EX1_116)'),
+    LT('23:50:00.0000000', 'Client chooses: 丙 (NEW1_019)'),
+    LT('01:10:00.0000000', 'SetDraftMode - IN_REWARDS'),
+  ];
+  const logFile = path.join(sessionDir, 'Arena.log');
+  fs.writeFileSync(logFile, `${lines.join('\n')}\n`);
+  // 两次回退型跨日 → 最后一行落在 08-12 01:10，mtime 与之一致
+  const anchor = new Date(2026, 7, 12, 1, 10, 5);
+  fs.utimesSync(logFile, anchor, anchor);
+
+  const now = new Date(2026, 7, 12, 9, 0, 0).getTime();
+  const parser = new ArenaLogParser(() => now);
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(sessionDir);
+  for (const line of lines) parser.handleLine(line, true);
+
+  assert.equal(events[0].ts, new Date(2026, 7, 10, 21, 0, 0).getTime());
+  assert.equal(events[1].ts, new Date(2026, 7, 10, 23, 30, 0).getTime());
+  assert.equal(events[2].ts, new Date(2026, 7, 11, 0, 30, 0).getTime());
+  assert.equal(events[3].ts, new Date(2026, 7, 11, 23, 50, 0).getTime());
+  assert.equal(events[4].ts, new Date(2026, 7, 12, 1, 10, 0).getTime());
+});
+
+test('P2-13 ArenaLogParser: 预扫序列与实际喂入不一致时不做对齐（只喂尾部 / 合成行）', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-align-mismatch-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sessionDir = path.join(root, 'Hearthstone_2026_08_10_10_00_00');
+  fs.mkdirSync(sessionDir);
+  const logFile = path.join(sessionDir, 'Arena.log');
+  // 文件首行是 09:00，但喂进来的第一条是 11:00（模拟只喂尾部）
+  fs.writeFileSync(logFile, `${LT('09:00:00.0000000', 'SetDraftMode - DRAFTING')}\n`);
+  const anchor = new Date(2026, 7, 12, 12, 0, 30);
+  fs.utimesSync(logFile, anchor, anchor);
+
+  const now = new Date(2026, 7, 12, 15, 0, 0).getTime();
+  const parser = new ArenaLogParser(() => now);
+  const events: ArenaEvent[] = [];
+  parser.onEvent = (ev) => events.push(ev);
+  parser.reset(sessionDir);
+  parser.handleLine(LT('11:00:00.0000000', 'Client chooses: 甲 (CARD_A)'), true);
+  assert.equal(
+    events[0].ts,
+    new Date(2026, 7, 10, 11, 0, 0).getTime(),
+    '对不上就保持原有前向推进口径，不拿锚点乱移',
+  );
+});
+
 test('ArenaLogParser: catchup 跨两日累计推进，不被 lastTs 压扁（P1-5）', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-twoday-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

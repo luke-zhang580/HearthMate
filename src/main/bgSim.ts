@@ -86,6 +86,25 @@ export interface SimSummary {
    * 伤害数值可能偏高。UI 据此标注「伤害未按上限封顶」。
    */
   damageCapUnknown?: boolean;
+  /**
+   * P2-37：样本数为 0（引擎早停 / 输入退化，win=tie=loss=unknown=0）时的显式「无数据」态。
+   * 最大余数补齐在全 0 输入下会退化成四路平分并输出 25/25/25 这样既非真实又不自洽的假概率，
+   * 与战棋模块处处 fail-close 的口径正好相反。带该标记的摘要**不得**当成概率下发：
+   * 调用方应按「引擎不可用」走既有回退 / 隐藏通道。
+   */
+  noData?: true;
+}
+
+/** 模拟结果是否真的有样本（P2-37）：全 0 意味着没跑出任何一局，不能拿去算百分比。 */
+export function simResultHasSamples(
+  r: Pick<SimResult, 'win' | 'tie' | 'loss' | 'unknown'>,
+): boolean {
+  return r.win + r.tie + r.loss + (r.unknown ?? 0) > 0;
+}
+
+/** 摘要是否可作为概率展示（P2-37）；noData 摘要只应触发回退/隐藏 */
+export function simSummaryUsable(s: Pick<SimSummary, 'noData'> | null | undefined): boolean {
+  return !!s && !s.noData;
 }
 
 /** summarizeSimResult 的可选标注；见 SimSummary 同名字段 */
@@ -100,6 +119,16 @@ export function summarizeSimResult(
   knownHealth: { mine: boolean; opp: boolean } = { mine: false, opp: false },
   flags: SimSummaryFlags = {},
 ): SimSummary {
+  // P2-37 零样本闸门：没有任何一局结果时不编数字，返回显式「无数据」态。
+  // （bgSimPro.worker.toSimResult 在 won+tied+lost===0 时会把 iterations 回退成
+  //  numberOfSimulations，正好构造出「分母非零、计数全 0」的输入。）
+  if (!simResultHasSamples(r)) {
+    const empty: SimSummary = { win: 0, tie: 0, loss: 0, noData: true };
+    if (r.engine) empty.engine = r.engine;
+    if (flags.damageCapKnown === false) empty.damageCapUnknown = true;
+    if (flags.proFallback) empty.proFallback = true;
+    return empty;
+  }
   const total = Math.max(1, r.iterations);
   const counts = [r.win, r.tie, r.loss, r.unknown ?? 0];
   const rawUnits = counts.map((n) => (n / total) * 10_000);

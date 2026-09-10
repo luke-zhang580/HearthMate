@@ -45,6 +45,11 @@ export const MAX_WHOLE_CATCHUP_BYTES = 8 * 1024 * 1024;
  */
 export const CATCHUP_MAX_FAILURES = 5;
 export const CATCHUP_FAIL_BUDGET_MS = 8000;
+/**
+ * 增量阶段（追赶收口后）连续读失败达到该次数才透出到状态页（P2-14）。
+ * 杀软/备份软件的瞬时独占常在一两个 tick 内自愈，低于阈值不打扰。
+ */
+export const INCREMENTAL_READ_ALERT_FAILURES = 3;
 
 /**
  * AppState.hs.logIngestError 的合成：LogWatcher 追赶降级文案 + powerLog 本局解析异常摘要，
@@ -480,8 +485,29 @@ class Tail {
   anchorMs = 0;
   /** 最近一次 readNew 是否观察到文件变长/截断 */
   grew = false;
+  /**
+   * 增量读失败的连续次数与最近一条错误码（P2-14）。追赶阶段的失败预算只覆盖 CatchupSlot，
+   * 收口进增量模式后 readNew 的两处 catch 原本完全静默——记牌器停住却没有任何可诊断信息。
+   * ENOENT 不计（文件尚未生成是常态，与 readCatchupWholeFile 同口径）。
+   */
+  consecutiveFailures = 0;
+  lastError = '';
 
   constructor(public file: string) {}
+
+  private noteReadFailure(err: unknown): void {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      this.clearReadFailure();
+      return;
+    }
+    this.consecutiveFailures++;
+    this.lastError = errorLabel(err);
+  }
+
+  private clearReadFailure(): void {
+    this.consecutiveFailures = 0;
+    this.lastError = '';
+  }
 
   /** 返回新增的完整行 */
   readNew(): string[] {
@@ -491,7 +517,10 @@ class Tail {
       const stat = fs.statSync(this.file);
       size = stat.size;
       this.anchorMs = stat.mtimeMs;
-    } catch {
+      // 这里不清零：stat 成功只说明文件存在，随后的 openSync/readSync 仍可能被独占挡住。
+      // 清零放在真正读到内容（或确认无新增）之后，否则失败计数每 tick 都被抹平（永远到不了阈值）。
+    } catch (err) {
+      this.noteReadFailure(err);
       return [];
     }
     if (size < this.offset) {
@@ -501,7 +530,10 @@ class Tail {
       this.droppingOversizedLine = false;
       this.grew = true;
     }
-    if (size === this.offset) return [];
+    if (size === this.offset) {
+      this.clearReadFailure();
+      return [];
+    }
     this.grew = true;
 
     let fd: number | undefined;
@@ -510,6 +542,7 @@ class Tail {
       const len = Math.min(size - this.offset, MAX_TAIL_READ_BYTES);
       const buf = Buffer.allocUnsafe(len);
       const read = fs.readSync(fd, buf, 0, len, this.offset);
+      this.clearReadFailure();
       if (read <= 0) return [];
       const fromFileStart = this.offset === 0;
       this.offset += read;
@@ -555,7 +588,10 @@ class Tail {
         .filter(
           (l) => l.length > 0 && !lineExceedsBytes(l, MAX_TAIL_LINE_BYTES) && !l.includes('\0'),
         );
-    } catch {
+    } catch (err) {
+      // openSync / readSync 失败（杀软实时扫描 / OneDrive / 备份软件短暂独占 → EBUSY/EACCES）：
+      // 计数并留下错误码，由 LogWatcher 连续失败达阈值后经 ingestError 透出（P2-14）
+      this.noteReadFailure(err);
       return [];
     } finally {
       closeFdQuietly(fd);
@@ -614,6 +650,8 @@ export class LogWatcher extends EventEmitter {
   };
   private pendingDecksLines: string[] = [];
   private pendingDecksAnchor = 0;
+  /** 已透出的增量读故障签名（P2-14）：变化才 warn + emit('status') */
+  private tailReadHealthKey = '';
   logsDir?: string;
 
   /**
@@ -629,7 +667,37 @@ export class LogWatcher extends EventEmitter {
         );
       }
     }
+    // P2-14：增量阶段的读失败与追赶降级同一通道透出，不再只在追赶期才有诊断信息
+    parts.push(...this.tailReadErrors());
     return parts.length ? parts.join('; ') : undefined;
+  }
+
+  /** 连续失败已达阈值的增量读文案（P2-14）；未达阈值不打扰（瞬时 EBUSY 常见） */
+  private tailReadErrors(): string[] {
+    const out: string[] = [];
+    for (const tail of this.tails) {
+      if (tail.consecutiveFailures < INCREMENTAL_READ_ALERT_FAILURES) continue;
+      out.push(
+        `${path.basename(tail.file)}: ${tail.lastError || 'read failed'} ` +
+          `×${tail.consecutiveFailures}, incremental read failing`,
+      );
+    }
+    return out;
+  }
+
+  /**
+   * 增量读健康度同步（P2-14）：进入 / 离开「持续读失败」状态或错误码变化时
+   * console.warn 一次并 emit('status')，稳态不重复打扰。
+   */
+  private syncTailReadHealth(): void {
+    const key = this.tails
+      .filter((tail) => tail.consecutiveFailures >= INCREMENTAL_READ_ALERT_FAILURES)
+      .map((tail) => `${path.basename(tail.file)}:${tail.lastError}`)
+      .join('|');
+    if (key === this.tailReadHealthKey) return;
+    if (key) console.warn('[logWatcher] incremental read failing:', key);
+    this.tailReadHealthKey = key;
+    this.emit('status');
   }
 
   private get anyCatchupPending(): boolean {
@@ -679,6 +747,9 @@ export class LogWatcher extends EventEmitter {
       return ACTIVE_POLL_MS;
     }
     if (this.isHsRunning?.() === false) return IDLE_POLL_MS;
+    // P2-14：增量读正在失败时 grew 恒 false、lastGrowthAt 不再更新，按原逻辑会降到 IDLE
+    // 轮询——表现得像「炉石没在跑」。读失败期间保持高频，恢复后第一时间跟上。
+    if (this.tails.some((tail) => tail.consecutiveFailures > 0)) return ACTIVE_POLL_MS;
     if (this.lastGrowthAt > 0 && now - this.lastGrowthAt >= IDLE_AFTER_MS) {
       return IDLE_POLL_MS;
     }
@@ -707,6 +778,7 @@ export class LogWatcher extends EventEmitter {
     this.resetCatchupSlots();
     this.pendingDecksLines = [];
     this.pendingDecksAnchor = 0;
+    this.tailReadHealthKey = '';
     if (hadSession) {
       this.emit('session-detached');
       this.emit('status');
@@ -861,6 +933,7 @@ export class LogWatcher extends EventEmitter {
     if (powerTail.grew || decksTail.grew || loadingTail.grew || arenaTail.grew) {
       this.lastGrowthAt = this.nowMs();
     }
+    this.syncTailReadHealth();
   }
 
   /**
@@ -891,6 +964,7 @@ export class LogWatcher extends EventEmitter {
     for (const slot of Object.values(this.catchup)) slot.pending = true;
     this.pendingDecksLines = [];
     this.pendingDecksAnchor = 0;
+    this.tailReadHealthKey = '';
     this.retryInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
     this.emit('status');
   }

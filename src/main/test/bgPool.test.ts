@@ -10,7 +10,7 @@ import {
   bgPoolCopiesForTier,
   bgPoolRemaining,
 } from '../hs/specialCounters';
-import { bgGameHeader, fullEntity, G, gameHeader } from './fixtures/powerLog';
+import { bgGameHeader, fullEntity, G, gameHeader, P } from './fixtures/powerLog';
 
 function card(partial: Partial<CardData> & Pick<CardData, 'id' | 'name'>): CardData {
   return {
@@ -197,4 +197,62 @@ test('bgPoolCopiesForTier: 表锁 T1–T7 = 15/15/13/11/9/7/5，缺 tier 显式 
   assert.equal(bgPoolRemaining(3, undefined), undefined, '份数未知 → 剩余未知');
   assert.equal(bgPoolRemaining(3, 5), 2);
   assert.equal(bgPoolRemaining(9, 5), 0);
+});
+
+test('P2-38: 3 张普通 + 三连金卡只消耗 3 份池；对手的金卡仍计满 3 份', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    card({ id: 'BG_M1', name: '淘气的地精', techLevel: 1, races: ['MECH'], bgPool: true, cost: 1 }),
+    card({ id: 'TB_BaconShop_HERO_01', name: '英雄甲', cost: 0 }),
+    card({ id: 'TB_BaconShop_HERO_02', name: '英雄乙', cost: 0 }),
+  ]);
+  const bg = new Tracker(db, () => defaultSettings('zh-CN'));
+  // FULL_ENTITY 定义块要等下一条非缩进行才收口，每批末尾补一条中性行确保 zone 事件已派发
+  const flush = P('TAG_CHANGE Entity=GameEntity tag=TURN value=2');
+  bg.feedPower(
+    [
+      ...bgGameHeader({ zonePlay: false }),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Rival#1'),
+      // 我方买了 3 张普通「淘气的地精」并逐一上场
+      ...fullEntity(40, 'BG_M1', 'PLAY', 1, 'MINION'),
+      ...fullEntity(41, 'BG_M1', 'PLAY', 1, 'MINION'),
+      ...fullEntity(42, 'BG_M1', 'PLAY', 1, 'MINION'),
+      flush,
+    ],
+    false,
+  );
+  const beforeTriple = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
+  assert.equal(beforeTriple?.seen, 3, '前置：3 张普通各计 1 份');
+  assert.equal(beforeTriple?.remaining, 12);
+
+  // 三连生成的金卡是**新实体**，bgPoolCounted 拦不住；组成它的 3 份已经记过账
+  bg.feedPower([...fullEntity(50, 'BG_M1_G', 'PLAY', 1, 'MINION'), flush], false);
+  const afterTriple = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
+  assert.equal(afterTriple?.seen, 3, '三连金卡不得再另计 3 份（旧实现累计 6，虚减 3）');
+  assert.equal(afterTriple?.remaining, 12, 'T1 15 份，真实消耗 3 → 剩 12（旧实现显示 9）');
+
+  // 对手战斗中亮出的金卡：其 3 张普通从未进过我方视野的 PLAY，仍应计满 3 份
+  bg.feedPower([...fullEntity(60, 'BG_M1_G', 'PLAY', 2, 'MINION'), flush], false);
+  const afterOpp = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
+  assert.equal(afterOpp?.seen, 6, '对手金卡按 controller 分桶，credit 为 0 → 计 3 份');
+  assert.equal(afterOpp?.remaining, 9);
+
+  // 我方再凑一次三连：抵扣额度已被上一次金卡用掉，新的 3 张普通重新记账
+  bg.feedPower(
+    [
+      ...fullEntity(70, 'BG_M1', 'PLAY', 1, 'MINION'),
+      ...fullEntity(71, 'BG_M1', 'PLAY', 1, 'MINION'),
+      ...fullEntity(72, 'BG_M1', 'PLAY', 1, 'MINION'),
+      ...fullEntity(73, 'BG_M1_G', 'PLAY', 1, 'MINION'),
+      flush,
+    ],
+    false,
+  );
+  const second = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
+  assert.equal(second?.seen, 9, '第二次三连同样只消耗 3 份（6 + 3）');
+  assert.equal(second?.remaining, 6);
 });

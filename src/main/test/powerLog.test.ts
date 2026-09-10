@@ -1953,7 +1953,32 @@ test('L-13 parser: 带 UTF-8 BOM 的首行不被行首锚定丢掉', () => {
   );
 });
 
-test('L-20 parser: 单局解析异常计数，超阈值经 parseErrorReport 透出，新局清零', () => {
+test('P3 parser: onEvent 下游抛错逐事件隔离——同一行其余事件照常派发', () => {
+  // `PlayerID=1, PlayerName=...` 一行会连发 playerName + localPlayer。
+  // 旧实现里 handleLine 的 try/catch 会把整条下游派发一并吞掉：第一个消费者抛错，
+  // 同一行后面的 localPlayer 就永远发不出去（解析器状态却已经改了）。
+  const parser = new PowerLogParser();
+  let perLine: string[] = [];
+  const byLine: string[][] = [];
+  parser.onEvent = (ev) => {
+    perLine.push(ev.type);
+    if (ev.type === 'playerName') throw new Error('consumer boom');
+  };
+  for (const line of [...gameHeader(), ...rankedGameInfo()]) {
+    perLine = [];
+    parser.handleLine(line);
+    byLine.push(perLine);
+  }
+  const nameLine = byLine.find((types) => types.includes('playerName'));
+  assert.ok(nameLine, '前置：确有一行发出 playerName');
+  assert.deepEqual(
+    nameLine,
+    ['playerName', 'localPlayer'],
+    '同一行里排在抛错事件之后的派发不得被连带吞掉',
+  );
+});
+
+test('P3 parser: 下游派发异常第 1 次就经 parseErrorReport 透出，新局清零', () => {
   const parser = new PowerLogParser();
   let n = 0;
   parser.onEvent = () => {
@@ -1961,17 +1986,29 @@ test('L-20 parser: 单局解析异常计数，超阈值经 parseErrorReport 透�
     throw new Error(`downstream boom ${n}`);
   };
   for (const line of gameHeader()) parser.handleLine(line);
-  assert.equal(parser.parseErrorReport(), undefined, '阈值以下不打扰');
+  const first = parser.parseErrorReport();
+  assert.ok(first, '下游消费者抛异常从来不是正常日志形态，不套用畸形行的 <10 次阈值');
+  assert.match(first.last, /event dispatch failed/);
+  assert.match(first.last, /downstream boom/);
   for (let i = 0; i < PARSE_ERROR_ALERT_THRESHOLD + 1; i++) {
     parser.handleLine(P(`TAG_CHANGE Entity=GameEntity tag=TURN value=${i + 1}`));
   }
   const report = parser.parseErrorReport();
-  assert.ok(report, '超阈值必须透出');
+  assert.ok(report);
   assert.ok(report.count >= PARSE_ERROR_ALERT_THRESHOLD);
   assert.match(report.last, /downstream boom/);
-  // 新局清零（CREATE_GAME 自身的 gameStart 回调也抛，只算 1 次）
+  // 新局清零（CREATE_GAME 自身的 gameStart 回调也抛，只算 1 次，但已达「第 1 次即透出」）
   parser.handleLine(P('CREATE_GAME'));
-  assert.equal(parser.parseErrorReport(), undefined);
+  const afterReset = parser.parseErrorReport();
+  assert.ok(afterReset);
+  assert.equal(afterReset.count, 1, '计数必须随新局清零后重新起算');
+});
+
+test('L-20 parser: 无下游异常时畸形行计数仍按阈值透出（正常日志偶发不打扰）', () => {
+  const parser = new PowerLogParser();
+  parser.onEvent = () => {};
+  for (const line of gameHeader()) parser.handleLine(line);
+  assert.equal(parser.parseErrorReport(), undefined, '没有异常就不该有报告');
 });
 
 test('L-07 parser: 终态实体在软上限之上按回合宽限回收；栈内 / 定义块引用的不回收', () => {

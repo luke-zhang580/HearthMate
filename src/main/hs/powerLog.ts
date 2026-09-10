@@ -356,6 +356,32 @@ export class PowerLogParser {
   /** 本局 handleLine 吞掉的异常数 / 最近一条异常文案（L-20 透出） */
   private parseErrorCount = 0;
   private lastParseError = '';
+  /** 本局 onEvent 下游派发抛出的异常数 / 最近一条文案（P3 · HM-LOG） */
+  private dispatchErrorCount = 0;
+  private lastDispatchError = '';
+
+  /**
+   * onEvent 下游派发隔离（P3 · HM-LOG）。
+   *
+   * 以前下游消费者（tracker 的各 note 系列与 VM 重算）抛错会被 handleLine 的 try/catch 吞掉：
+   * 一是**整行剩余的派发被一并中止**——解析器内部状态已经改了，事件却没发出去，
+   * 记牌器与真实对局静默错位；二是被计成「畸形行」parse error，与真正的日志格式问题混在一起。
+   *
+   * 现在每个事件各自兜底：一个消费者抛错不影响同一行的其它事件；
+   * 且下游抛异常从来不是正常日志形态，从第 1 次起就进 parseErrorReport
+   * （不套用畸形行的 <10 次不打扰阈值）。
+   */
+  private dispatch(ev: PowerEvent): void {
+    try {
+      this.onEvent(ev);
+    } catch (err) {
+      this.dispatchErrorCount++;
+      this.lastDispatchError = err instanceof Error ? err.message : String(err);
+      if (this.dispatchErrorCount <= PARSE_ERROR_ALERT_THRESHOLD) {
+        console.warn('[powerLog] event consumer threw on', ev.type, err);
+      }
+    }
+  }
 
   handleLine(raw: string): void {
     try {
@@ -372,10 +398,20 @@ export class PowerLogParser {
   }
 
   /**
-   * 本局解析异常摘要：超过阈值才给出（正常日志偶发畸形行不打扰）。
+   * 本局解析异常摘要：畸形行超过阈值才给出（正常日志偶发畸形行不打扰），
+   * 下游派发异常则第 1 次就给出（见 dispatch 注释）。
    * 主进程 buildState 合并进 AppState.hs.logIngestError。
    */
   parseErrorReport(): { count: number; last: string } | undefined {
+    if (this.dispatchErrorCount > 0) {
+      const parseTail = this.parseErrorCount
+        ? `; ${this.parseErrorCount} malformed lines (${this.lastParseError})`
+        : '';
+      return {
+        count: this.parseErrorCount + this.dispatchErrorCount,
+        last: `event dispatch failed ×${this.dispatchErrorCount}: ${this.lastDispatchError}${parseTail}`,
+      };
+    }
     if (this.parseErrorCount < PARSE_ERROR_ALERT_THRESHOLD) return undefined;
     return { count: this.parseErrorCount, last: this.lastParseError };
   }
@@ -432,7 +468,7 @@ export class PowerLogParser {
       if (this.pendingDiscover) {
         const prevId = this.pendingDiscover.id;
         this.pendingDiscover = null;
-        this.onEvent({ type: 'discoverEnd', choiceId: prevId });
+        this.dispatch({ type: 'discoverEnd', choiceId: prevId });
       }
       const playerRef = head[2].trim();
       const pid = this.resolvePlayerRef(playerRef);
@@ -469,14 +505,14 @@ export class PowerLogParser {
     const head = RE_CHOSEN_HEAD.exec(rest);
     if (head) {
       this.flushDiscover();
-      this.onEvent({ type: 'discoverEnd', choiceId: parseInt(head[1], 10) });
+      this.dispatch({ type: 'discoverEnd', choiceId: parseInt(head[1], 10) });
     }
   }
 
   private emitDiscoverSnapshot(): void {
     const d = this.pendingDiscover;
     if (!d || d.choiceType.toUpperCase() !== 'GENERAL' || d.cards.length === 0) return;
-    this.onEvent({
+    this.dispatch({
       type: 'discover',
       choiceId: d.id,
       ...(d.playerId ? { playerId: d.playerId } : {}),
@@ -513,7 +549,7 @@ export class PowerLogParser {
     if (t === 'CREATE_GAME') {
       this.resetGame();
       this.running = true;
-      this.onEvent({ type: 'gameStart', ...(logTime ? { logTime } : {}) });
+      this.dispatch({ type: 'gameStart', ...(logTime ? { logTime } : {}) });
       return;
     }
     if (!this.running) {
@@ -525,7 +561,7 @@ export class PowerLogParser {
       this.running = true;
       this.synthesizedStart = true;
       this.synthesizedSnapshotActive = true;
-      this.onEvent({
+      this.dispatch({
         type: 'gameStart',
         synthesized: true,
         ...(logTime ? { logTime } : {}),
@@ -650,7 +686,7 @@ export class PowerLogParser {
           const tgt = tm && tm[1] !== '0' ? this.resolveRef(tm[1]) : null;
           if (tgt) {
             frame.targetEntityId = tgt.id;
-            this.onEvent({
+            this.dispatch({
               type: 'attack',
               attackerController: parseInt(actor.tags.get('CONTROLLER') ?? '0', 10),
               attackerIsHero: entityIsHero(actor),
@@ -695,7 +731,7 @@ export class PowerLogParser {
       const slot = this.players.get(pid) ?? { playerId: pid, entityId: 0 };
       if (name && name !== UNKNOWN_PLAYER) {
         slot.name = name;
-        this.onEvent({ type: 'playerName', playerId: pid, name });
+        this.dispatch({ type: 'playerName', playerId: pid, name });
       }
       this.players.set(pid, slot);
       this.tryResolveLocalFromNames();
@@ -705,7 +741,7 @@ export class PowerLogParser {
     const key = `${this.meta.buildNumber ?? ''}|${this.meta.gameType ?? ''}|${this.meta.formatType ?? ''}|${this.meta.scenarioId ?? ''}`;
     if (key === this.lastMetaKey) return;
     this.lastMetaKey = key;
-    this.onEvent({ type: 'gameMeta', ...this.meta });
+    this.dispatch({ type: 'gameMeta', ...this.meta });
   }
 
   /**
@@ -753,7 +789,7 @@ export class PowerLogParser {
     if (this.localPlayerId) return;
     this.localPlayerId = playerId;
     this.localViaNames = viaNames;
-    this.onEvent({ type: 'localPlayer', playerId, name: this.players.get(playerId)?.name });
+    this.dispatch({ type: 'localPlayer', playerId, name: this.players.get(playerId)?.name });
   }
 
   private ensureEntity(id: number): HsEntity {
@@ -910,7 +946,7 @@ export class PowerLogParser {
     }
 
     if (tag.startsWith('BACON_SUBSET_') && e.id === this.gameEntityId) {
-      this.onEvent({
+      this.dispatch({
         type: 'entityTag',
         entityId: e.id,
         controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
@@ -978,7 +1014,7 @@ export class PowerLogParser {
             : undefined;
         const creatorDbfId = tag === 'CREATOR_DBID' ? parseInt(value, 10) || undefined : undefined;
         if (creatorCardId || creatorDbfId) {
-          this.onEvent({
+          this.dispatch({
             type: 'creatorUpdate',
             entityId: e.id,
             controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
@@ -999,7 +1035,7 @@ export class PowerLogParser {
           if (!this.pendingCtrl) this.pendingCtrl = { from: fromC, to: toC };
           else this.pendingCtrl.to = toC;
         } else {
-          this.onEvent({
+          this.dispatch({
             type: 'controlChange',
             entityId: e.id,
             cardId: e.cardId,
@@ -1088,14 +1124,14 @@ export class PowerLogParser {
         // 供 tracker 识别队友（队友随从/计数不得混入"对手"侧）
         const pid = this.playerIdOfEntity(e.id);
         if (pid) {
-          this.onEvent({ type: 'playerTeam', playerId: pid, teamId: parseInt(value, 10) || 0 });
+          this.dispatch({ type: 'playerTeam', playerId: pid, teamId: parseInt(value, 10) || 0 });
         }
         break;
       }
       case 'FATIGUE': {
         const pid = this.playerIdOfEntity(e.id);
         if (pid) {
-          this.onEvent({ type: 'fatigue', playerId: pid, value: parseInt(value, 10) || 0 });
+          this.dispatch({ type: 'fatigue', playerId: pid, value: parseInt(value, 10) || 0 });
         }
         break;
       }
@@ -1117,7 +1153,7 @@ export class PowerLogParser {
       case 'BLOOD_GEM_HEALTH': {
         const pid = this.playerIdOfEntity(e.id);
         if (pid) {
-          this.onEvent({
+          this.dispatch({
             type: 'playerTag',
             playerId: pid,
             tag,
@@ -1134,7 +1170,7 @@ export class PowerLogParser {
         // 只认玩家实体。青玉魔像随从若带 JADE_GOLEM，用 CONTROLLER 会盖掉玩家计数。
         const pid = this.playerIdOfEntity(e.id);
         if (pid) {
-          this.onEvent({
+          this.dispatch({
             type: 'playerTag',
             playerId: pid,
             tag,
@@ -1151,7 +1187,7 @@ export class PowerLogParser {
         // 祈求/灌注/星舰可能挂在英雄上；克苏恩加成常挂在 SETASIDE 代理随从上。
         const pid = this.playerIdOfEntity(e.id) || parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
         if (pid) {
-          this.onEvent({
+          this.dispatch({
             type: 'playerTag',
             playerId: pid,
             tag,
@@ -1166,7 +1202,7 @@ export class PowerLogParser {
           this.playerIdOfEntity(e.id) ||
           (e.tags.get('CARDTYPE') === 'HERO' ? parseInt(e.tags.get('CONTROLLER') ?? '0', 10) : 0);
         if (pid) {
-          this.onEvent({
+          this.dispatch({
             type: 'playerTag',
             playerId: pid,
             tag,
@@ -1185,7 +1221,7 @@ export class PowerLogParser {
       case 'TITAN_ABILITY_USED_1':
       case 'TITAN_ABILITY_USED_2':
       case 'TITAN_ABILITY_USED_3': {
-        this.onEvent({
+        this.dispatch({
           type: 'entityTag',
           entityId: e.id,
           controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
@@ -1203,7 +1239,7 @@ export class PowerLogParser {
       }
       case 'PREMIUM': {
         // 战棋三连提示必须按实体品质排除金色随从，不能依赖并不通用的 `_G` cardId 约定。
-        this.onEvent({
+        this.dispatch({
           type: 'entityTag',
           entityId: e.id,
           controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
@@ -1267,7 +1303,7 @@ export class PowerLogParser {
   }
 
   private emitEntityTag(e: HsEntity, tag: string, value: string): void {
-    this.onEvent({
+    this.dispatch({
       type: 'entityTag',
       entityId: e.id,
       controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
@@ -1340,7 +1376,7 @@ export class PowerLogParser {
       if (a && (!lab || lab === a.id)) attacker = a;
     }
     if (!isHero && !(cardType === 'MINION' && attacker)) return;
-    this.onEvent({
+    this.dispatch({
       type: 'damage',
       entityId: e.id,
       controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
@@ -1455,7 +1491,7 @@ export class PowerLogParser {
     }
     const attached = e.tags.get('ATTACHED');
     if (attached && e.tags.get('CARDTYPE') === 'ENCHANTMENT') {
-      this.onEvent({
+      this.dispatch({
         type: 'entityTag',
         entityId: e.id,
         controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
@@ -1485,7 +1521,7 @@ export class PowerLogParser {
     } else if (this.pendingCtrl) {
       const c = this.pendingCtrl;
       this.pendingCtrl = null;
-      this.onEvent({
+      this.dispatch({
         type: 'controlChange',
         entityId: e.id,
         cardId: e.cardId,
@@ -1505,7 +1541,7 @@ export class PowerLogParser {
       // 观战时被揭示的是"被观战者"，故弱启发解析的 local 不可用于战绩（localViaNames=false）
       this.noteSetupReveal(controller, zone);
       const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
-      this.onEvent({
+      this.dispatch({
         type: 'reveal',
         entityId: e.id,
         cardId: e.cardId,
@@ -1529,11 +1565,11 @@ export class PowerLogParser {
   private emitHero(playerId: number, heroCardId: string): void {
     if (this.heroEmitted.has(playerId)) return;
     this.heroEmitted.add(playerId);
-    this.onEvent({ type: 'hero', playerId, heroCardId });
+    this.dispatch({ type: 'hero', playerId, heroCardId });
   }
 
   private emitTurn(): void {
-    this.onEvent({ type: 'turn', turn: this.lastTurn, currentPlayerId: this.currentPlayerId });
+    this.dispatch({ type: 'turn', turn: this.lastTurn, currentPlayerId: this.currentPlayerId });
   }
 
   private emitZoneChange(
@@ -1562,7 +1598,7 @@ export class PowerLogParser {
       from === 'SECRET' &&
       to !== 'SECRET' &&
       this.playStack.some((b) => b.blockType === 'TRIGGER' && b.entityId === e.id);
-    this.onEvent({
+    this.dispatch({
       type: 'zone',
       entityId: e.id,
       cardId: e.cardId,
@@ -1602,7 +1638,7 @@ export class PowerLogParser {
     const last = this.lastCounts;
     if (last && sameCounts(last.hand, hand) && sameCounts(last.deck, deck)) return;
     this.lastCounts = { hand, deck };
-    this.onEvent({ type: 'counts', hand, deck });
+    this.dispatch({ type: 'counts', hand, deck });
   }
 
   /** PLAYSTATE 的实体引用可能是玩家名、数字实体 id 或 [] 引用，统一解析到 playerId */
@@ -1679,7 +1715,7 @@ export class PowerLogParser {
       !this.localConflictPid &&
       !this.spectating &&
       !this.synthesizedStart;
-    this.onEvent({
+    this.dispatch({
       type: 'gameOver',
       result,
       turns: this.lastTurn,
@@ -1785,6 +1821,8 @@ export class PowerLogParser {
     this.lastMetaKey = '';
     this.parseErrorCount = 0;
     this.lastParseError = '';
+    this.dispatchErrorCount = 0;
+    this.lastDispatchError = '';
     // spectating 有意保留：观战会话跨多局，由 ==== 标记行 / resetSpectating() 控制
   }
 }

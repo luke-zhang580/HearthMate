@@ -220,8 +220,10 @@ function registerCoreIpc(host: MainIpcHost): void {
       : restrictSettingsPatchToOverlayKeys(rawPatch);
     const patch = sanitizeSettingsPatch(scopedPatch);
     if (settingsPatchEmpty(patch)) return ipcInvalid();
+    const prevHotkey = host.ctx.settings.all.hotkeyToggleOverlay;
+    // P2-33 第一段：只有「设置本身没写成」才回 ipcWrite（渲染层据此闪「保存失败」）。
+    // settings.set 在 save() 抛错时已回滚内存并 rethrow，所以这一段的异常确实等于没落盘。
     try {
-      const prevHotkey = host.ctx.settings.all.hotkeyToggleOverlay;
       if (settingsPatchHasKey(patch, 'lang')) {
         // lang 经 set-setting 写入也要触发 i18n / 托盘 / 卡库副作用（M-06），与 set-lang 同一条路
         const { lang, ...rest } = patch;
@@ -231,46 +233,100 @@ function registerCoreIpc(host: MainIpcHost): void {
       } else {
         host.ctx.settings.set(patch);
       }
-      if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
-        seedOverlayIgnoring(
-          overlayIgnoringForceRefreshSeed(settingEnabled(patch.clickThroughLocked)),
-        );
-        applyOverlayIgnore(true);
-      }
-      if (settingsPatchHotkeyChanged(patch, prevHotkey)) {
-        host.registerOverlayHotkey();
-      }
-      if (settingsPatchHasKey(patch, 'minimizeToTray')) host.syncTray();
-      if (settingsPatchHasKey(patch, 'autoLaunch')) host.applyAutoLaunch();
-      if (settingsPatchHasKey(patch, 'clipboardWatch')) host.syncClipboardWatch();
-      if (settingsPatchShouldScheduleUpdates(patch)) host.scheduleUpdateCheck();
-      if (settingsPatchHasKey(patch, 'extraWindows')) syncExtraWindows();
-      if (settingsPatchHasAny(patch, SETTINGS_OBS_SYNC_KEYS)) host.syncObsClient();
-      if (settingsPatchHasAny(patch, SETTINGS_TWITCH_SYNC_KEYS)) {
-        host.syncTwitchBot();
-      }
-      if (settingsPatchHasAny(patch, SETTINGS_HTTP_OVERLAY_SYNC_KEYS)) host.syncHttpOverlay();
-      if (settingsPatchHasAny(patch, SETTINGS_CLOUD_SYNC_KEYS)) {
-        host.syncCloudStats();
-      }
-      if (settingsPatchHasKey(patch, 'memoryReaderEnabled')) host.syncMemoryReader();
-      if (settingsPatchStreamerFlush(patch)) {
-        // 隐私边界不走 80ms 合并：同步向 overlay/独立窗口推送已脱敏快照。
-        if (hasActiveTimer(host.ctx.broadcastTimer)) {
-          clearTimeout(host.ctx.broadcastTimer);
-          host.ctx.broadcastTimer = null;
-        }
-        host.flushState(host.buildState());
-        updateOverlayVisibility();
-      } else {
-        host.broadcast();
-      }
-      return ipcOk();
     } catch (error) {
       console.warn('[settings] save failed', error);
       return ipcWrite();
     }
+    // P2-33 第二段：设置已落盘，后续副作用逐个隔离（见 runSettingsSideEffects）。
+    const steps: SettingsSideEffect[] = [];
+    if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
+      steps.push([
+        'clickThroughLocked',
+        () => {
+          seedOverlayIgnoring(
+            overlayIgnoringForceRefreshSeed(settingEnabled(patch.clickThroughLocked)),
+          );
+          applyOverlayIgnore(true);
+        },
+      ]);
+    }
+    if (settingsPatchHotkeyChanged(patch, prevHotkey)) {
+      steps.push(['registerOverlayHotkey', () => host.registerOverlayHotkey()]);
+    }
+    if (settingsPatchHasKey(patch, 'minimizeToTray')) steps.push(['syncTray', () => host.syncTray()]);
+    if (settingsPatchHasKey(patch, 'autoLaunch')) {
+      steps.push(['applyAutoLaunch', () => host.applyAutoLaunch()]);
+    }
+    if (settingsPatchHasKey(patch, 'clipboardWatch')) {
+      steps.push(['syncClipboardWatch', () => host.syncClipboardWatch()]);
+    }
+    if (settingsPatchShouldScheduleUpdates(patch)) {
+      steps.push(['scheduleUpdateCheck', () => host.scheduleUpdateCheck()]);
+    }
+    if (settingsPatchHasKey(patch, 'extraWindows')) {
+      steps.push(['syncExtraWindows', () => syncExtraWindows()]);
+    }
+    if (settingsPatchHasAny(patch, SETTINGS_OBS_SYNC_KEYS)) {
+      steps.push(['syncObsClient', () => host.syncObsClient()]);
+    }
+    if (settingsPatchHasAny(patch, SETTINGS_TWITCH_SYNC_KEYS)) {
+      steps.push(['syncTwitchBot', () => host.syncTwitchBot()]);
+    }
+    if (settingsPatchHasAny(patch, SETTINGS_HTTP_OVERLAY_SYNC_KEYS)) {
+      steps.push(['syncHttpOverlay', () => host.syncHttpOverlay()]);
+    }
+    if (settingsPatchHasAny(patch, SETTINGS_CLOUD_SYNC_KEYS)) {
+      steps.push(['syncCloudStats', () => host.syncCloudStats()]);
+    }
+    if (settingsPatchHasKey(patch, 'memoryReaderEnabled')) {
+      steps.push(['syncMemoryReader', () => host.syncMemoryReader()]);
+    }
+    if (settingsPatchStreamerFlush(patch)) {
+      // 隐私边界不走 80ms 合并：同步向 overlay/独立窗口推送已脱敏快照。
+      steps.push([
+        'streamerFlush',
+        () => {
+          if (hasActiveTimer(host.ctx.broadcastTimer)) {
+            clearTimeout(host.ctx.broadcastTimer);
+            host.ctx.broadcastTimer = null;
+          }
+          host.flushState(host.buildState());
+          updateOverlayVisibility();
+        },
+      ]);
+    } else {
+      steps.push(['broadcast', () => host.broadcast()]);
+    }
+    runSettingsSideEffects(steps);
+    return ipcOk();
   });
+}
+
+/** set-setting 的单个副作用步骤：[诊断名, 执行体] */
+export type SettingsSideEffect = readonly [name: string, run: () => void];
+
+/**
+ * P2-33：设置副作用的隔离执行器。
+ *
+ * settings.set 成功后设置**已经落盘**，此后任何副作用抛错都不等于「保存失败」：
+ * 原实现把 settings.set 与其后十来个 sync 放在同一个 try 里，syncExtraWindows
+ * （内部 new BrowserWindow）或 syncTray 抛错时既向渲染层回 ipcWrite（界面闪「保存失败」，
+ * 与实际落盘矛盾），又整体跳过排在后面的 obs / twitch / httpOverlay / cloud / memoryReader
+ * 同步——多键补丁下集成会一直停在旧配置直到重启。
+ *
+ * 这里逐个执行、逐个兜底：单步失败只 console.warn 并继续后续步骤。返回失败的步骤名。
+ */
+export function runSettingsSideEffects(steps: readonly SettingsSideEffect[]): string[] {
+  const failed: string[] = [];
+  for (const [name, run] of steps) {
+    try {
+      run();
+    } catch (error) {
+      failed.push(name);
+      console.warn(`[settings] side effect failed: ${name}`, error);
+    }
+  }
+  return failed;
 }
 
 /**
@@ -626,11 +682,15 @@ function registerBgIpc(host: MainIpcHost): void {
    */
   handleIpc('simulate-bg-battle', async (_e, payload: unknown) => {
     const bgOps = host.ctx.tracker.bgOps;
-    return runBgManualSim(parseSimBattlePayload(payload), {
+    const reply = await runBgManualSim(parseSimBattlePayload(payload), {
       liveBlockReason: () => bgOps.bgLiveSimBlockReason(),
       liveExtras: (myHero, oppHero) => bgOps.bgManualSimExtras(myHero, oppHero),
       pro: (mine, opp, ctx, iterations) => simulateBattleProRaced(mine, opp, ctx, iterations),
     });
+    // P2-37：零样本摘要（noData）不是结果，按「引擎不可用」回 null，
+    // 不把 0/0/0（旧实现是 25/25/25）当概率下发给悬浮层。
+    if (reply && typeof reply === 'object' && 'noData' in reply && reply.noData) return null;
+    return reply;
   });
 }
 

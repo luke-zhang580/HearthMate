@@ -376,15 +376,20 @@ export function currentArenaHeroClass(run = host.ctx.arenaStore?.current()): str
 export async function ensureArenaClassStats(heroClass?: string): Promise<void> {
   const ctx = arenaClassContext(heroClass);
   if (!ctx || !host.ctx.cloudStats || !host.ctx.settings.all.cloudStatsEnabled) return;
-  if (host.ctx.cloudArenaClassNormal.has(ctx) || host.ctx.cloudArenaClassUg.has(ctx)) return;
+  // P2-9：两张表分属普通 / 地下两个模式，arenaCardStats 半成功（一个 200 一个 404）是常规路径。
+  // 原来用 `||` 判「已有数据就别再拉」，于是任一模式先成功就永久阻塞另一模式在整个 TTL 周期内重试。
+  // 改为按模式各判各的，只补拉真正缺的那一个（已有的不重复打网）。
+  const needNormal = !host.ctx.cloudArenaClassNormal.has(ctx);
+  const needUnderground = !host.ctx.cloudArenaClassUg.has(ctx);
+  if (!needNormal && !needUnderground) return;
   const slice = host.ctx.cloudStats.currentSlice().arenaTimeSlice ?? 'last-patch';
   const key = `${ctx}@${slice}`;
   if (host.ctx.arenaClassFetchKey === key) return;
   host.ctx.arenaClassFetchKey = key;
   try {
     const [normal, underground] = await Promise.all([
-      host.ctx.cloudStats.arenaCardStats('arena', ctx),
-      host.ctx.cloudStats.arenaCardStats('underground', ctx),
+      needNormal ? host.ctx.cloudStats.arenaCardStats('arena', ctx) : null,
+      needUnderground ? host.ctx.cloudStats.arenaCardStats('underground', ctx) : null,
     ]);
     if (normal?.size) host.ctx.cloudArenaClassNormal.set(ctx, normal);
     if (underground?.size) host.ctx.cloudArenaClassUg.set(ctx, underground);

@@ -4,6 +4,7 @@
 import {
   FULL_BASIC_ITERS,
   getBgDamageCap,
+  simResultHasSamples,
   simulateBattle,
   summarizeSimResult,
   type SimMinion,
@@ -34,6 +35,9 @@ import { isBgAnomalyCard, isBgTrinketCard } from './trackerModel';
 
 /** 随从附魔 cardId 上限：防快照膨胀；与 sanitize / 引擎侧 8 条对齐 */
 export const MAX_BG_ENCHANT_IDS = 8;
+
+/** 一张金卡 / 三连体在共享池里占的份数（与 bgPoolBaseId 的注释同一口径） */
+export const BG_GOLDEN_POOL_COPIES = 3;
 
 /**
  * 从通用 ATTACHED 表收集挂在某随从上的附魔 cardId（全表线性扫描版，供单测与索引缺失时兜底）。
@@ -129,6 +133,27 @@ export class BgOps {
   } | null = null;
   /** bgPoolSeen 修订号（B-12）：只在 noteBgPoolSeen 写入时递增，替代每次广播排序拼签名 */
   private bgPoolSeenRev = 0;
+
+  /**
+   * P2-38：三连金卡的池份抵扣账本。key = `${controller}\0${base}`，
+   * 值 = 该玩家已按普通卡计过池份、尚未被金卡抵扣的实体数。
+   *
+   * 去重键是 entityId，而三连生成的金卡是**新实体**：组成它的 3 张普通卡此前各自进过 PLAY
+   * 已各计 1 份（共 3），金卡再按 `golden ? 3 : 1` 计 3 → 同一 base 累计 6，
+   * 而真实池消耗只有 3，剩余份数系统性低估。这里在金卡入场时抵扣已记账的那部分。
+   *
+   * 对手 / 队友的金卡（战斗中才见到，其 3 张普通卡从未进过我方视野的 PLAY）credit 为 0，
+   * 仍照旧计 3 份——账本按 controller 分桶正是为此。
+   * 随从池计数挂 BgSession，账本与 bgPoolCache 同一手法按会话身份判活，不跨局残留。
+   */
+  private bgPoolGoldenCredit: { session: BgSession; byKey: Map<string, number> } | null = null;
+
+  private bgPoolGoldenCreditMap(): Map<string, number> {
+    if (this.bgPoolGoldenCredit?.session !== this.bg) {
+      this.bgPoolGoldenCredit = { session: this.bg, byKey: new Map() };
+    }
+    return this.bgPoolGoldenCredit.byKey;
+  }
 
   /**
    * 附魔反向索引（B-14）：宿主 entityId → 附魔 entityId。
@@ -869,10 +894,13 @@ export class BgOps {
       );
       // trinketsUnknown：上方守卫保证进到这里时日志里没有任何已知饰品，
       // 但日志无法证明对手「没有」饰品 → 所有出概率的结果都标注乐观偏差（P3-31）。
-      this.bg.bgSimResult = {
-        ...summarizeSimResult(basic, knownHealth, summaryFlags),
-        trinketsUnknown: true,
-      };
+      // P2-37：零样本结果不出概率（与饰品/异常等 fail-close 分支同口径）。
+      this.bg.bgSimResult = simResultHasSamples(basic)
+        ? {
+            ...summarizeSimResult(basic, knownHealth, summaryFlags),
+            trinketsUnknown: true,
+          }
+        : null;
     } else {
       this.bg.bgSimResult = null;
     }
@@ -938,7 +966,9 @@ export class BgOps {
     });
     const applyPro = (pro: Awaited<typeof proPromise>): void => {
       if (seq !== this.bgSimProSeq) return;
-      if (!pro) {
+      // P2-37：pro 返回非 null 但 won=tied=lost=0（引擎早停 / 输入退化）时不是「有结果」，
+      // 走与 pro 失败完全相同的通道（Solo 回退 basic、Duo/异常局隐藏），不得编出 25/25/25。
+      if (!pro || !simResultHasSamples(pro)) {
         // 异常局 basic 不可信（不建模异常）：pro 失败时保持隐藏，不回退 basic。
         if (isDuo || anomalyActive) {
           this.bg.bgSimResult = null;
@@ -952,10 +982,12 @@ export class BgOps {
           damageCapKnown,
           damageCap,
         });
-        this.bg.bgSimResult = {
-          ...summarizeSimResult(fullBasic, knownHealth, { ...summaryFlags, proFallback: true }),
-          trinketsUnknown: true,
-        };
+        this.bg.bgSimResult = simResultHasSamples(fullBasic)
+          ? {
+              ...summarizeSimResult(fullBasic, knownHealth, { ...summaryFlags, proFallback: true }),
+              trinketsUnknown: true,
+            }
+          : null;
         this.onChange();
         return;
       }
@@ -1032,7 +1064,21 @@ export class BgOps {
     this.bg.bgPoolCounted.add(ev.entityId);
     const base = bgPoolBaseId(ev.cardId);
     const golden = this.bg.bgPremiumEntities.has(ev.entityId) || /_G$/i.test(ev.cardId);
-    const n = golden ? 3 : 1;
+    const credit = this.bgPoolGoldenCreditMap();
+    const creditKey = `${ev.controller}\0${base}`;
+    let n: number;
+    if (golden) {
+      // P2-38：本玩家已计过池份的同名普通实体先抵扣，抵扣多少扣多少（见 bgPoolGoldenCredit 注释）
+      const offset = Math.min(BG_GOLDEN_POOL_COPIES, credit.get(creditKey) ?? 0);
+      n = BG_GOLDEN_POOL_COPIES - offset;
+      const left = (credit.get(creditKey) ?? 0) - offset;
+      if (left > 0) credit.set(creditKey, left);
+      else credit.delete(creditKey);
+    } else {
+      n = 1;
+      credit.set(creditKey, (credit.get(creditKey) ?? 0) + 1);
+    }
+    if (n <= 0) return;
     this.bg.bgPoolSeen.set(base, (this.bg.bgPoolSeen.get(base) ?? 0) + n);
     this.bgPoolSeenRev++;
   }
