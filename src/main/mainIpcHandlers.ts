@@ -253,7 +253,8 @@ function registerCoreIpc(host: MainIpcHost): void {
     if (settingsPatchHotkeyChanged(patch, prevHotkey)) {
       steps.push(['registerOverlayHotkey', () => host.registerOverlayHotkey()]);
     }
-    if (settingsPatchHasKey(patch, 'minimizeToTray')) steps.push(['syncTray', () => host.syncTray()]);
+    if (settingsPatchHasKey(patch, 'minimizeToTray'))
+      steps.push(['syncTray', () => host.syncTray()]);
     if (settingsPatchHasKey(patch, 'autoLaunch')) {
       steps.push(['applyAutoLaunch', () => host.applyAutoLaunch()]);
     }

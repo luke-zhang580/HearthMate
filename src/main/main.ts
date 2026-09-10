@@ -344,12 +344,29 @@ function withDeckRecord(deck: DeckVM | null): DeckVM | null {
   return record ? { ...deck, record } : deck;
 }
 
-/** 战绩 / 卡组库 / 品质档案的存档问题（D-02 / D-09 / D-01）；无问题时缺省，避免每帧多一个空数组 */
+/**
+ * 战绩 / 卡组库 / 品质档案 / 竞技场的存档问题（D-02 / D-09 / D-01，竞技场为 2026-09-10 审阅 P2-16）；
+ * 无问题时缺省，避免每帧多一个空数组
+ */
+let settingsIssueMemo: StoreIssue | undefined;
+/**
+ * 设置在构造期回写失败（P2-18）：应用照常启动，但这一条必须让用户看见，否则改了设置重启就丢。
+ * 记一次即固定，ts 不能每帧刷新——否则状态帧永远在变。
+ */
+function settingsPersistIssue(ctx: AppContext): StoreIssue | undefined {
+  const detail = ctx.settings?.persistError;
+  if (!detail) return undefined;
+  settingsIssueMemo ??= { store: 'settings', kind: 'persist-failed', ts: Date.now(), detail };
+  return settingsIssueMemo;
+}
+
 function storeIssuesOf(ctx: AppContext): StoreIssue[] | undefined {
   const issues = [
     ...(ctx.matches?.issues() ?? []),
     ...(ctx.deckLib?.issues() ?? []),
     ...(ctx.tracker?.quality.issues() ?? []),
+    ...(ctx.arenaStore?.issues() ?? []),
+    ...(settingsPersistIssue(ctx) ? [settingsPersistIssue(ctx)!] : []),
   ];
   return issues.length ? issues : undefined;
 }

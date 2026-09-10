@@ -15,12 +15,7 @@ import {
 } from '../arenaRepair';
 import { ArenaStore } from '../arenaStore';
 import { setBgSimProCacheDir, setBgSimProEnabled } from '../bgSimPro';
-import {
-  CardsDb,
-  cardsLoadOnReady,
-  firestonePackEntryCount,
-  snapshotRegression,
-} from '../cards';
+import { CardsDb, cardsLoadOnReady, firestonePackEntryCount, snapshotRegression } from '../cards';
 import { DeckLibrary } from '../deckLibrary';
 import {
   compareFirestoneVersion,
