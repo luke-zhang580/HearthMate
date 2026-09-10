@@ -281,7 +281,11 @@ export function renderHandMarks(): boolean {
   strip.style.width = `${arc.width}px`;
   strip.style.height = `${arc.height}px`;
   ui.positionPanel(strip, s.overlayPosHandMarks ?? { x: -1, y: -1 }, arc.defaultX, arc.defaultY);
-  strip.style.transform = `scale(${s.overlayScale})`;
+  // 缩放只作用到圆球自身（CSS 变量 --arc-scale），舞台保持 1:1（P2-23）。
+  // 整条 scale + .panel 的 transform-origin:top left 会把弧心从 defaultX + w/2
+  // 推到 defaultX + scale·w/2（1920×1080、scale 1.3 时右移 162px），与游戏手牌扇形脱开。
+  strip.style.transform = '';
+  strip.style.setProperty('--arc-scale', String(s.overlayScale));
   return !skipped;
 }
 

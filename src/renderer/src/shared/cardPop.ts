@@ -97,9 +97,14 @@ export function popRelGroup(title: string, cards: CardLiteVM[], twoCol: boolean)
   return [head, grid];
 }
 
+/**
+ * 生成池浏览器。showSearch=false 时不渲染搜索框（全屏悬浮层窗口 focusable:false，
+ * 键盘焦点永远拿不到，输入框只会骗用户；P2-24），费用/属性 chip 与翻页照常可用。
+ */
 export function appendGenPoolSection(
   wrap: HTMLElement,
   dyn: NonNullable<CardDetailVM['dynamic']>,
+  showSearch: boolean,
 ): void {
   const branches = dyn.branches ?? [];
   let branchIdx = 0;
@@ -113,16 +118,18 @@ export function appendGenPoolSection(
 
   const tabs = document.createElement('div');
   tabs.className = 'pop-cost-chips';
-  const search = document.createElement('input');
-  search.type = 'search';
-  search.className = 'pop-gen-search';
-  search.placeholder = t('pop.genPoolSearch');
-  search.addEventListener('input', () => {
-    query = search.value.trim();
-    page = 0;
-    paint();
-  });
-  search.addEventListener('click', (e) => e.stopPropagation());
+  const search = showSearch ? document.createElement('input') : null;
+  if (search) {
+    search.type = 'search';
+    search.className = 'pop-gen-search';
+    search.placeholder = t('pop.genPoolSearch');
+    search.addEventListener('input', () => {
+      query = search.value.trim();
+      page = 0;
+      paint();
+    });
+    search.addEventListener('click', (e) => e.stopPropagation());
+  }
   const chips = document.createElement('div');
   chips.className = 'pop-cost-chips';
   const listHost = document.createElement('div');
@@ -293,12 +300,13 @@ export function appendGenPoolSection(
   };
 
   if (branches.length > 1) wrap.append(tabs);
-  wrap.append(search, chips, listHost, pager);
+  if (search) wrap.append(search);
+  wrap.append(chips, listHost, pager);
   paint();
 }
 
 /** 对局动态关联区块：备牌区 / 受影响的牌 / 已知抽牌池 */
-export function dynamicSection(det: CardDetailVM): HTMLElement | null {
+export function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLElement | null {
   const dyn = det.dynamic;
   if (!dyn) return null;
   const emptyOk = dynamicEmptyOk(dyn.kind, dyn.unknownCount);
@@ -328,7 +336,10 @@ export function dynamicSection(det: CardDetailVM): HTMLElement | null {
               ? t(oracleKeys.title)
               : t('pop.affected');
   if (dyn.kind === 'genpool') {
-    appendGenPoolSection(wrap, dyn);
+    // 生成池区块打标：悬浮层裁高时按 .pop-genpool 认出「已分页、禁止再裁行」的网格，
+    // 不再依赖搜索框是否存在（搜索框在全屏悬浮层里已不渲染，P2-24）
+    wrap.classList.add('pop-genpool');
+    appendGenPoolSection(wrap, dyn, genPoolSearch);
   } else if (dyn.cards.length > 0) {
     wrap.append(
       ...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX), popRelTwoCol(dyn.cards.length)),
@@ -411,6 +422,11 @@ export interface CardPopConfig {
    * 主窗可聚焦、已有 keydown 监听，传 false 不再注册 document 级 mousemove 每帧回调（R-13）。
    */
   mouseCtrlPin?: boolean;
+  /**
+   * 生成池浏览器是否带搜索框（缺省 true）。全屏悬浮层窗口 focusable:false，
+   * 输入框拿不到键盘焦点，传 false 直接不渲染（P2-24）。
+   */
+  genPoolSearch?: boolean;
 }
 
 export interface CardPopController {
@@ -615,7 +631,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       const rel = relatedSection(det);
       if (rel) pop.append(rel);
     }
-    const dyn = dynamicSection(det);
+    const dyn = dynamicSection(det, cfg.genPoolSearch !== false);
     if (dyn) pop.append(dyn);
     if (cfg.buildMetaLine) {
       // 本地 meta 表现（有数据才显示）

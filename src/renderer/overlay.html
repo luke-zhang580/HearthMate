@@ -53,8 +53,18 @@
       <div class="panel-body" id="arena-draft-body"></div>
     </div>
 
-    <!-- 竞技场三选一：Firestone 风格，评分叠在游戏候选卡正下方（140vh 舞台 + 三列网格） -->
+    <!-- 竞技场三选一：Firestone 风格，评分叠在游戏候选卡正下方（1.4H × H 舞台 + 三列网格）。
+       舞台尺寸/落位由 JS 写像素（shared/overlay.arenaDraftStageRect），窗口化 / 非 16:9 下
+       可用左上角手柄整体拖到候选卡下方，位置持久化到 overlayPosArena（P2-30） -->
     <div id="arena-draft-stage" class="arena-draft-stage hidden" aria-hidden="true">
+      <div
+        class="arena-draft-handle"
+        id="arena-draft-handle"
+        role="button"
+        aria-label="Drag arena pick scores"
+      >
+        ⠿
+      </div>
       <div id="arena-draft-options" class="arena-draft-options"></div>
     </div>
 

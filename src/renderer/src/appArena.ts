@@ -13,6 +13,7 @@ import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 import { arenaPanelSlice } from '../../shared/fpSlices.js';
 import { arenaSeasonHighWinRuns } from '../../shared/arena.js';
+import { arenaSynergyI18nKey } from '../../shared/overlay.js';
 
 export interface AppArenaHost {
   $(sel: string): HTMLElement;
@@ -220,12 +221,7 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
         p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
         p.synergies?.length
           ? fmt('arena.offerSynergy', {
-              n: p.synergies
-                .map((s) => {
-                  const tr = t(`arena.synergy.${s}`);
-                  return tr === `arena.synergy.${s}` ? s : tr;
-                })
-                .join(', '),
+              n: p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
             })
           : '',
         p.lowData ? t('arena.offerLowData') : '',
@@ -543,12 +539,7 @@ function renderArenaContent(state: AppState): void {
           p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
           p.synergies?.length
             ? fmt('arena.offerSynergy', {
-                n: p.synergies
-                  .map((s) => {
-                    const tr = t(`arena.synergy.${s}`);
-                    return tr === `arena.synergy.${s}` ? s : tr;
-                  })
-                  .join(', '),
+                n: p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
               })
             : '',
         ].filter(Boolean);

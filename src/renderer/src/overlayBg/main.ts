@@ -120,7 +120,8 @@ export function renderBgMain(bg: BgVM): void {
     const boards = h.boards && h.boards.length > 0 ? h.boards : undefined;
     if (hasLast || boards) {
       const board = document.createElement('div');
-      board.className = 'bg-last-board hidden';
+      // 显隐完全交给 CSS（.bg-hero-group:hover / .linger）：重建后不再需要 JS 复位
+      board.className = 'bg-last-board';
       const head = document.createElement('div');
       head.className = 'sep';
       head.textContent = t('bg.lastBoard');
@@ -152,8 +153,11 @@ export function renderBgMain(bg: BgVM): void {
         foot.textContent = fmt('bg.encounters', { n: nEnc });
         board.append(foot);
       }
-      // hero 行与阵容包进同一 hover 容器：从行移到阵容不再触发 mouseleave 秒隐藏；
-      // 离开整个容器后短延时收起，斜向滑出/短暂越界也不会闪没
+      // hero 行与阵容包进同一 hover 容器：从行移到阵容不再触发 mouseleave 秒隐藏。
+      // 展开态由 CSS `.bg-hero-group:hover` 直接驱动（P2-21）：renderBgMain 每次都整建
+      // #bg-main，而金币/血量/商店任一变化都会翻指纹，靠 JS 在新元素上等 mouseenter
+      // 就会「鼠标没动 → 阵容当场消失」。JS 只留 `.linger` 延时类，保住原来的
+      // 150ms 宽限（斜向滑出 / 短暂越界不闪没）。
       const group = document.createElement('div');
       group.className = 'bg-hero-group';
       group.append(row, board);
@@ -163,13 +167,14 @@ export function renderBgMain(bg: BgVM): void {
           clearTimeout(hideTimer);
           hideTimer = null;
         }
-        board.classList.remove('hidden');
+        group.classList.remove('linger');
       });
       group.addEventListener('mouseleave', () => {
         if (hideTimer) clearTimeout(hideTimer);
+        group.classList.add('linger');
         hideTimer = setTimeout(() => {
           hideTimer = null;
-          board.classList.add('hidden');
+          group.classList.remove('linger');
         }, 150);
       });
       body.append(group);

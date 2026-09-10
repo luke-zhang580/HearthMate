@@ -169,6 +169,10 @@ body.solo-panel .resize-grip {
   letter-spacing: -0.02em;
   color: var(--hm-label);
   white-space: nowrap;
+  /* flex 子项默认 min-width:auto = min-content，nowrap 文本的 min-content 就是整行宽：
+     不写 min-width:0 的话标题永不收缩，ellipsis 形同虚设、长卡组名被 .panel 硬切，
+     还会把同一行的 #deck-runes / #deck-hp 挤到下一行（P2-28，与 .panel-sub 同口径） */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -671,7 +675,9 @@ body.solo-panel .resize-grip {
   background-color: rgba(232, 200, 114, 0.12);
 }
 
-.hand-chip.known {
+/* 衍生牌走绿边体系，不吃 known 的蓝色 inset（P2-29）：
+   这样 forged / gift / buffed 的金环 / 紫环 / 黄底条在衍生 chip 上照常可见 */
+.hand-chip.known:not(.derived) {
   border-color: rgba(10, 132, 255, 0.55);
   color: var(--hm-label);
   box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.18);
@@ -958,6 +964,12 @@ body.solo-panel .resize-grip {
   padding: 1px 5px;
   line-height: 1.45;
   white-space: nowrap;
+}
+
+/* 身份未知的牌单列一档，凑齐 100%（P2-32）；弱化配色，不与费用段抢读 */
+.draw-stats-badge.is-unknown {
+  color: var(--hm-tertiary);
+  font-style: italic;
 }
 
 .mana-curve {
@@ -1506,13 +1518,15 @@ body.solo-panel .resize-grip {
   padding: 2px 0 4px;
   border-left: 2px solid rgba(10, 132, 255, 0.45);
   padding-left: 6px;
-}
-
-.bg-last-board.hidden {
+  /* 默认收起：显隐由 :hover 直接驱动，不再依赖 JS 在新建元素上等 mouseenter（P2-21）。
+     renderBgMain 每次状态推送都整建 #bg-main，JS 驱动时鼠标不动就永远等不到事件。 */
   display: none;
 }
 
-.bg-last-board:not(.hidden) {
+/* .linger：mouseleave 后的 150ms 宽限类，斜向滑出 / 短暂越界不闪没 */
+.bg-hero-group:hover > .bg-last-board,
+.bg-hero-group.linger > .bg-last-board {
+  display: block;
   animation: hm-fade-in 120ms ease-out;
 }
 
@@ -1875,7 +1889,10 @@ body.solo-panel .resize-grip {
   background: #48484a;
 }
 
-/* 衍生入手：绿边优先于 known 蓝边（选择器写在 known 之后） */
+/* 衍生入手：绿边优先于 known 蓝边（选择器写在 known 之后）。
+   这里不再写 box-shadow:none —— 它本意只是压掉 .known 的蓝色 inset，
+   却把同为 (0,2,0) 且写在前面的 .forged / .gift / .buffed 标记一并抹掉（P2-29）。
+   压 known 的活改由 `.hand-chip.known:not(.derived)` 自己让位。 */
 .hand-chip.derived {
   border-color: rgba(48, 209, 88, 0.7);
   color: #c8f5d4;
@@ -1883,7 +1900,6 @@ body.solo-panel .resize-grip {
   background-size: cover;
   background-position: right center;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  box-shadow: none;
 }
 
 .hand-created-count {
@@ -1977,7 +1993,10 @@ body.solo-panel .resize-grip {
   border: 2px solid #9fb6d7;
   background: #07081f;
   overflow: hidden;
-  transform: translateX(-50%);
+  /* 「悬浮层缩放」只放大圆球本身，舞台保持 1:1（P2-23）：
+     整条 scale 会连同 vh 偏移一起放大，把弧心从 defaultX+w/2 推到 defaultX+scale·w/2。
+     transform-origin:center + translateX(-50%) 使圆球圆心恒等于 left 值，与缩放无关。 */
+  transform: translateX(-50%) scale(var(--arc-scale, 1));
   transform-origin: center center;
   font-size: 15px;
   font-weight: 700;
@@ -2243,18 +2262,56 @@ body.solo-panel .resize-grip {
   line-height: 1.4;
 }
 
-/* 竞技场三选一卡下评分：对齐 Firestone 140vh 舞台 + 13/55/80 vh 三列区 */
+/* 竞技场三选一卡下评分：对齐 Firestone 140vh 舞台 + 13/55/80 vh 三列区。
+   宽高与落位由 JS 按像素写入（shared/overlay.arenaDraftStageRect / arenaDraftStagePos）：
+   原来的 `width:140vh; max-width:100vw; left:50%; translateX(-50%)` 在视口宽高比 < 1.4 时
+   被 max-width 夹住，而内部 13vh/55vh/80vh 仍按未夹取的坐标系算 → 评分块整体右移（P2-30）。
+   舞台仍 pointer-events:none 穿透游戏，只有左上角手柄可抓着整体拖。 */
 .arena-draft-stage {
   position: absolute;
-  left: 50%;
+  left: 0;
   top: 0;
   width: 140vh;
   height: 100vh;
-  max-width: 100vw;
-  transform: translateX(-50%);
   pointer-events: none;
   z-index: 40;
   animation: none;
+}
+
+/* 拖动手柄：与手牌弧形条同款（⠿），舞台内唯一可交互元素 */
+.arena-draft-stage .arena-draft-handle {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  min-width: 18px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--hm-tertiary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  background: rgba(22, 22, 26, 0.55);
+  border: 1px solid var(--hm-hairline);
+  transition:
+    color var(--hm-ease),
+    background var(--hm-ease);
+}
+
+.arena-draft-stage .arena-draft-handle:hover {
+  color: var(--hm-secondary);
+  background: rgba(44, 44, 46, 0.85);
+}
+
+.arena-draft-stage .arena-draft-handle:active {
+  cursor: grabbing;
 }
 
 .arena-draft-options {
