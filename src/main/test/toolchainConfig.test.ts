@@ -10,8 +10,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createRequire } from 'node:module';
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+/**
+ * semver 已在 package-lock 根层（dev，7.8.x），但仓库没装 @types/semver，
+ * 所以这里只声明本文件用到的三个入口，避免为一条门禁再加一个 devDependency。
+ */
+interface SemverLite {
+  /** range a 的取值集合是否完全落在 range b 内 */
+  subset(a: string, b: string): boolean;
+  major(version: string): number;
+  /** '22.12.0' / '>=22.12.0' → { version } */
+  coerce(input: string): { version: string } | null;
+  /** range → 满足它的最小版本 */
+  minVersion(range: string): { version: string } | null;
+}
+const req = createRequire(__filename);
+const semver = req('semver') as SemverLite;
 const readText = (rel: string) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 const readJson = <T>(rel: string): T => JSON.parse(readText(rel)) as T;
 
@@ -24,7 +40,7 @@ interface TsConfig {
   compilerOptions?: Record<string, unknown>;
 }
 
-test('Q9：TypeScript 单包——devDependencies 无 npm: 别名，typescript 为真 6.0.x', () => {
+test('Q9：TypeScript 单包——devDependencies 无 npm: 别名', () => {
   const pkg = readJson<PkgJson>('package.json');
   assert.equal(
     Object.hasOwn(pkg.devDependencies, '@typescript/native'),
@@ -34,8 +50,46 @@ test('Q9：TypeScript 单包——devDependencies 无 npm: 别名，typescript �
   for (const [name, spec] of Object.entries(pkg.devDependencies)) {
     assert.equal(spec.startsWith('npm:'), false, `${name} 仍是 npm: 别名：${spec}`);
   }
-  // typescript-eslint（≤8.70）的 peerDependencies 仍是 >=4.8.4 <6.1.0，所以锁在 6.0.x
-  assert.match(pkg.devDependencies.typescript, /^\^6\.0\./);
+});
+
+test('Q9：typescript 的声明范围必须整体落在 typescript-eslint 的 peer 上界内', () => {
+  const pkg = readJson<PkgJson>('package.json');
+  // 旧写法只查字符串前缀（/^\^6\.0\./），而 ^6.0.3 的上界是 <7.0.0，越过了 peer 的 <6.1.0：
+  // npm 装到 6.1.x 就会让 typescript-eslint 在未支持的 TS API 上跑。这里直接按 semver 做范围包含。
+  const peer = (
+    req('@typescript-eslint/typescript-estree/package.json') as {
+      peerDependencies: { typescript: string };
+    }
+  ).peerDependencies.typescript;
+  const declared = pkg.devDependencies.typescript;
+  assert.ok(
+    semver.subset(declared, peer),
+    `package.json 的 typescript "${declared}" 不是 typescript-eslint peer "${peer}" 的子集`,
+  );
+  // 断言不是空转：当前正被诟病的 ^6.0.3 必须判不通过
+  assert.equal(semver.subset('^6.0.3', peer), false);
+  // 锁文件里的根声明必须同步，否则 npm ci 与 package.json 不一致
+  const lock = readJson<{ packages: Record<string, { devDependencies?: Record<string, string> }> }>(
+    'package-lock.json',
+  );
+  assert.equal(lock.packages['']?.devDependencies?.typescript, declared);
+});
+
+test('Q9：@types/node 主版本必须与 .nvmrc / engines / CI 的 Node 主版本一致', () => {
+  const pkg = readJson<PkgJson & { engines: { node: string } }>('package.json');
+  // 类型面比运行期新，就会出现「tsc 全绿、装机即崩」：Node 22.12 上没有的 API 照样编译通过。
+  // 主进程运行在 Electron 43（其 engines 也是 node >= 22.12.0），CI 与 .nvmrc 同为 22.12.0。
+  const nvmrcMajor = semver.major(semver.coerce(readText('.nvmrc').trim())!.version);
+  const enginesMajor = semver.major(semver.coerce(pkg.engines.node)!.version);
+  const typesMajor = semver.major(semver.minVersion(pkg.devDependencies['@types/node'])!.version);
+  assert.equal(enginesMajor, nvmrcMajor, 'engines.node 与 .nvmrc 主版本不一致');
+  assert.equal(
+    typesMajor,
+    nvmrcMajor,
+    `@types/node 是 ${typesMajor}.x，而 .nvmrc / engines 是 Node ${nvmrcMajor}.x`,
+  );
+  // CI 用 node-version-file 指向 .nvmrc，别改成写死版本号
+  assert.match(readText('.github/workflows/ci.yml'), /node-version-file:\s*\.nvmrc/);
 });
 
 test('Q9：eslint.config.mjs 头注释描述的是单包布局，且写明升 TS 7 的条件', () => {

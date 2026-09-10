@@ -188,3 +188,126 @@ export function verifyPackageFiles(build) {
   }
   return violations;
 }
+
+/* ---------------------------------------------------------------------------
+ * 打包布局（E-14）：files 之外的真实打包面——asar、extraResources（侧车）、输出目录、
+ * win/nsis 目标——此前完全没有自动验证，只能靠 Windows 真机 `npm run dist` 才发现。
+ * 下面这些常量是运行期代码 / 侧车构建脚本已经写死的契约，任意一侧漂移都会让打包版
+ * 找不到侧车或整包为空，而 CI 与 npm run build 全绿。
+ * ------------------------------------------------------------------------- */
+
+/** 侧车的打包契约：三处（PS1 产物名 / package.json extraResources / memoryReader 解析）必须一致 */
+export const SIDECAR_LAYOUT = Object.freeze({
+  /** memoryReader.sidecarDirs()：path.join(process.resourcesPath, 'sidecar')；即 extraResources.to */
+  resourcesDir: 'sidecar',
+  /** scripts/build-sidecar.ps1 的 -OutputPath（npm run build:sidecar 传的值）；即 extraResources.from */
+  buildDir: 'build/sidecar-dist',
+  /** build-sidecar.ps1 的不可变产物名；resolveSidecarManifest 只收 ^HmReader\.[a-f0-9]{16}\.exe$ */
+  mustShip: ['HmReader.0123456789abcdef.exe', 'current.json'],
+  /** 同目录里必须被 filter 挡住的东西：源码、调试符号、崩溃残留的临时文件、旧命名 */
+  mustNotShip: [
+    'HmReader.cs',
+    'HmReader.pdb',
+    'HmReader.exe',
+    '.HmReader.4242.0123456789abcdef0123456789abcdef.tmp.exe',
+    'notes.txt',
+  ],
+});
+
+/** 复现 electron-builder 对 extraResources 条目 filter 的匹配（同一个 FileMatcher / minimatch-all） */
+export function createExtraResourceFilter(fromDir, patterns) {
+  const from = path.resolve(path.sep, 'hm-extra', fromDir);
+  const matcher = new FileMatcher(from, path.resolve(path.sep, 'hm-out'), identity, patterns);
+  const filter = matcher.createFilter();
+  return (relativeFile) => filter(path.join(from, ...relativeFile.split('/')), FILE_STAT);
+}
+
+/**
+ * files 之外的打包面断言，返回违例描述（空数组 = 通过）。
+ * @param {Record<string, unknown>} build package.json build
+ * @param {Record<string, string>} scripts package.json scripts（用于交叉核对 build:sidecar 的输出目录）
+ */
+export function verifyPackageLayout(build, scripts = {}) {
+  const violations = [];
+  const L = SIDECAR_LAYOUT;
+
+  // --- 输出目录：默认值是 'dist'，而本项目的 tsc 产物就在 dist/。一旦 directories.output
+  // 缺省或被改成 dist，electron-builder 会往 files 前面插 `!dist{,/**/*}`，整包变空。
+  const output = build?.directories?.output;
+  if (typeof output !== 'string' || !output) {
+    violations.push(
+      'build.directories.output 必须显式设置（缺省是 dist，会把 tsc 产物整个排除出包）',
+    );
+  } else if (output === 'dist' || output.startsWith('dist/')) {
+    violations.push(
+      `build.directories.output 不得落在 dist（当前 ${output}）：产物目录会被自身的默认排除吃掉`,
+    );
+  }
+
+  // --- asar：运行期 memoryReader.trustedRoots() 会剔除 .asar 虚拟路径、只留 process.resourcesPath，
+  // bgSimPro.worker.js 也是按「在 asar 内」的前提验证过的。显式关掉 asar 等于换一套磁盘布局。
+  if (build?.asar === false) {
+    violations.push(
+      'build.asar 被显式关闭：打包布局与 memoryReader.trustedRoots / worker 加载的既有前提不一致',
+    );
+  }
+  if (build?.asarUnpack !== undefined) {
+    violations.push(
+      'build.asarUnpack 新增了解包规则：会把文件搬出 asar，需同步复核 worker 与侧车路径',
+    );
+  }
+
+  // --- extraResources：侧车唯一的入包通道（build/ 是 buildResources，已被 files 默认排除）
+  const extra = build?.extraResources;
+  if (!Array.isArray(extra) || extra.length !== 1) {
+    violations.push('build.extraResources 必须恰好一条（侧车）');
+    return violations;
+  }
+  const entry = extra[0];
+  if (entry?.from !== L.buildDir) {
+    violations.push(
+      `extraResources.from 必须是 ${L.buildDir}（build-sidecar.ps1 的输出目录），当前 ${String(entry?.from)}`,
+    );
+  }
+  if (entry?.to !== L.resourcesDir) {
+    violations.push(
+      `extraResources.to 必须是 ${L.resourcesDir}（memoryReader 按 path.join(process.resourcesPath, '${L.resourcesDir}') 找侧车），当前 ${String(entry?.to)}`,
+    );
+  }
+  if (
+    typeof scripts['build:sidecar'] === 'string' &&
+    !scripts['build:sidecar'].includes(L.buildDir)
+  ) {
+    violations.push(
+      `npm run build:sidecar 的 -OutputPath 与 extraResources.from（${L.buildDir}）不一致`,
+    );
+  }
+
+  const patterns = entry?.filter;
+  if (!Array.isArray(patterns) || patterns.length === 0) {
+    violations.push('extraResources.filter 缺失：侧车源码 / pdb / 临时文件会一起进安装包');
+    return violations;
+  }
+  const matches = createExtraResourceFilter(L.buildDir, patterns);
+  for (const name of L.mustShip) {
+    if (!matches(name)) violations.push(`侧车必需文件被 extraResources.filter 挡住: ${name}`);
+  }
+  for (const name of L.mustNotShip) {
+    if (matches(name)) violations.push(`不该进安装包的侧车目录文件被 filter 放行: ${name}`);
+  }
+
+  // --- Windows 目标：nsis 的这两项决定安装体验，portable 是免安装分发口径
+  const targets = build?.win?.target;
+  for (const t of ['nsis', 'portable']) {
+    if (!Array.isArray(targets) || !targets.includes(t)) {
+      violations.push(`build.win.target 缺少 ${t}`);
+    }
+  }
+  if (build?.nsis?.oneClick !== false) {
+    violations.push('build.nsis.oneClick 必须为 false（否则无安装向导、也不能选安装目录）');
+  }
+  if (build?.nsis?.allowToChangeInstallationDirectory !== true) {
+    violations.push('build.nsis.allowToChangeInstallationDirectory 必须为 true');
+  }
+  return violations;
+}

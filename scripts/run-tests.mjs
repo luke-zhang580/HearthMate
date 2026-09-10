@@ -1,0 +1,126 @@
+/**
+ * `npm test` 的测试运行器 + 用例数下限守卫（E-13）。
+ *
+ * 为什么不直接 `node --test ".test-dist/main/test/**\/*.test.js"`：
+ * glob 零命中时 node --test 打印 `tests 0 / pass 0 / fail 0` 并**退出 0**。整条门禁链
+ * （.github/workflows/ci.yml 的 `npm test`、scripts/pre-push.sh）只看退出码，于是任何让
+ * `.test-dist/main/test` 不出 .js 的改动——把 tsconfig.main.test.json 的 extends 指向
+ * 排除了 test 的 tsconfig.main.prod.json、重命名 test 目录、tsbuildinfo 认为已产出而产物
+ * 被外部删除——都会让整套回归保护静默归零而 CI 全绿。
+ *
+ * 本脚本因此做两层下限：
+ *   1. 收集到的 .test.js 文件数 < MIN_TEST_FILES → 直接失败（连跑都不跑）；
+ *   2. 实际执行的用例数 < MIN_TESTS → 失败（防「文件在但里面没用例了」）。
+ * 下限是棘轮：真删了测试就把常量调低并在提交信息里说明，不要把守卫拆掉。
+ *
+ * 人类可读输出仍是 spec reporter；计数走并行的 tap reporter 落到临时文件后解析。
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/** 编译产物里主进程测试的根目录（相对仓库根） */
+export const TEST_ROOT = '.test-dist/main/test';
+
+/**
+ * 下限。当前实测 108 个文件 / 1394 个用例（2026-09-10），留出正常增删的余量。
+ * 调低必须是一次有意的、写进提交信息的决定。
+ */
+export const MIN_TEST_FILES = 100;
+export const MIN_TESTS = 1300;
+
+/** 递归收集 *.test.js（不用 fs.glob：Node 22 上它仍是 experimental，会往门禁日志里打警告） */
+export function collectTestFiles(root) {
+  const out = [];
+  const walk = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir).sort()) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (name.endsWith('.test.js')) out.push(full);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+/**
+ * 解析 tap reporter 结尾的汇总行（顶层汇总不缩进；子测试的同名行有缩进，不会误命中）。
+ * @returns {{ tests: number | null; pass: number | null; fail: number | null }}
+ */
+export function parseTapCounts(tap) {
+  const num = (key) => {
+    const m = new RegExp(String.raw`^# ${key} (\d+)\s*$`, 'm').exec(tap.replaceAll('\r', ''));
+    return m ? Number(m[1]) : null;
+  };
+  return { tests: num('tests'), pass: num('pass'), fail: num('fail') };
+}
+
+/**
+ * 下限判定（纯函数，便于用例直接锁住「零匹配必须失败」）。
+ * @param {{ fileCount: number; counts?: { tests: number | null; fail: number | null } }} input
+ * @returns {string[]} 违例说明；空数组 = 通过
+ */
+export function guardViolations({ fileCount, counts }) {
+  const problems = [];
+  if (fileCount < MIN_TEST_FILES) {
+    problems.push(
+      `${TEST_ROOT} 下只收集到 ${fileCount} 个 *.test.js，低于下限 ${MIN_TEST_FILES}——` +
+        `多半是 build:test 没产出测试（检查 tsconfig.main.test.json 的 extends / outDir 与 test 目录名），` +
+        `而不是真的没有测试。`,
+    );
+  }
+  if (counts) {
+    if (counts.tests === null) {
+      problems.push('无法从 tap 汇总里解析出用例数（reporter 输出格式变了？）');
+    } else if (counts.tests < MIN_TESTS) {
+      problems.push(`实际执行 ${counts.tests} 个用例，低于下限 ${MIN_TESTS}`);
+    }
+  }
+  return problems;
+}
+
+function main() {
+  const projectRoot = fileURLToPath(new URL('..', import.meta.url));
+  const root = path.join(projectRoot, TEST_ROOT);
+  const files = collectTestFiles(root);
+
+  const preflight = guardViolations({ fileCount: files.length });
+  if (preflight.length) {
+    for (const p of preflight) console.error(`用例数下限守卫失败：${p}`);
+    process.exit(1);
+  }
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hm-test-'));
+  const tapPath = path.join(tmpDir, 'run.tap');
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--test',
+        '--test-reporter=spec',
+        '--test-reporter-destination=stdout',
+        '--test-reporter=tap',
+        `--test-reporter-destination=${tapPath}`,
+        ...files,
+      ],
+      { cwd: projectRoot, stdio: 'inherit' },
+    );
+    if (result.error) throw result.error;
+
+    const counts = parseTapCounts(existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : '');
+    const violations = guardViolations({ fileCount: files.length, counts });
+    if (violations.length) {
+      for (const v of violations) console.error(`用例数下限守卫失败：${v}`);
+      process.exit(1);
+    }
+    if (result.status !== 0) process.exit(result.status ?? 1);
+    console.log(`用例数下限守卫通过：${files.length} 个测试文件 / ${counts.tests} 个用例`);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main();

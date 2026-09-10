@@ -2,15 +2,18 @@
  * 生产构建自检（npm run build 末步）。
  * - 清单：package.json / lockfile / tsconfig 的一致性；
  * - 打包面（E-02）：用 app-builder-lib 复现 electron-builder 的 files 过滤，断言测试 / 工具 / 草稿 / .map 不入包；
+ * - 打包布局（E-14）：asar、输出目录、侧车 extraResources（from/to/filter）与 win/nsis 目标——
+ *   这些是真机 `npm run dist` 才会暴露的路径契约，这里按声明做静态核对；
  * - 结构（E-03）：三棵产物树与源码树一一对应（源文件数 == 产物数，无缺失无僵尸），worker 入口必在；
- * - 可解析性：dist/main、dist/shared、dist/renderer/js 的相对 import / require 全部能落到文件；
+ * - 可解析性：dist/main（CJS，允许 .js / index.js 兜底）与 dist/shared、dist/renderer/js
+ *   （ESM，说明符必须原样存在）的相对 import / require 全部能落到文件；
  * - HTML 引用的脚本存在且为 type=module。
  */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyPackageFiles } from './lib/packageFiles.mjs';
+import { verifyPackageFiles, verifyPackageLayout } from './lib/packageFiles.mjs';
 import {
   BUILD_TREES,
   expectedProducts,
@@ -57,6 +60,14 @@ assert.equal(
   packageViolations.length,
   0,
   `electron-builder files 过滤不符合预期:\n  ${packageViolations.join('\n  ')}`,
+);
+
+/* ---------- 打包布局（E-14）：asar / 输出目录 / 侧车 extraResources / win 目标 ---------- */
+const layoutViolations = verifyPackageLayout(pkg.build, pkg.scripts);
+assert.equal(
+  layoutViolations.length,
+  0,
+  `electron-builder 打包布局不符合预期:\n  ${layoutViolations.join('\n  ')}`,
 );
 
 /* ---------- 结构：源码树 ↔ 产物树（E-03） ---------- */
@@ -124,8 +135,14 @@ for (const tree of BUILD_TREES) {
   for (const file of walk(outRoot).filter((f) => f.endsWith('.js'))) {
     const src = readFileSync(file, 'utf8');
     for (const spec of importSpecifiers(src)) {
-      const resolved = resolveRelativeImport(path.dirname(file), spec, existsSync);
-      if (!resolved) missingImports.push(`${rel(file)} -> ${spec}`);
+      const resolved = resolveRelativeImport(path.dirname(file), spec, existsSync, {
+        esm: tree.esm,
+      });
+      if (!resolved) {
+        missingImports.push(
+          `${rel(file)} -> ${spec}${tree.esm ? '（ESM 树：说明符必须带扩展名、原样存在）' : ''}`,
+        );
+      }
     }
   }
 }

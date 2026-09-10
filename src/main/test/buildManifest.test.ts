@@ -14,16 +14,36 @@ interface PackageFilesLib {
   createAppFilter(files: string[]): (file: string, stat: { isDirectory(): boolean }) => boolean;
   packageIncludes(filter: unknown, rel: string): boolean;
   PACKAGE_FILE_EXPECTATIONS: { appIncluded: string[]; appExcluded: string[] };
+  verifyPackageLayout(build: unknown, scripts?: Record<string, string>): string[];
+  createExtraResourceFilter(fromDir: string, patterns: string[]): (rel: string) => boolean;
+  SIDECAR_LAYOUT: {
+    resourcesDir: string;
+    buildDir: string;
+    mustShip: string[];
+    mustNotShip: string[];
+  };
 }
 interface BuildTreeLib {
-  BUILD_TREES: { src: string; out: string; exclude?: (rel: string) => boolean }[];
+  BUILD_TREES: { src: string; out: string; esm: boolean; exclude?: (rel: string) => boolean }[];
   expectedProducts(tree: { exclude?: (rel: string) => boolean }, sources: string[]): string[];
   importSpecifiers(source: string): string[];
   resolveRelativeImport(
     fromDir: string,
     spec: string,
     exists: (p: string) => boolean,
+    opts?: { esm?: boolean },
   ): string | null;
+}
+interface RunTestsLib {
+  TEST_ROOT: string;
+  MIN_TEST_FILES: number;
+  MIN_TESTS: number;
+  collectTestFiles(root: string): string[];
+  parseTapCounts(tap: string): { tests: number | null; pass: number | null; fail: number | null };
+  guardViolations(input: {
+    fileCount: number;
+    counts?: { tests: number | null; fail: number | null };
+  }): string[];
 }
 interface TestDistLib {
   TEST_DIST_TREES: { out: string; src: string }[];
@@ -35,12 +55,26 @@ const loadPackageFiles = () =>
   import(scriptUrl('lib/packageFiles.mjs')) as Promise<PackageFilesLib>;
 const loadBuildTree = () => import(scriptUrl('lib/buildTree.mjs')) as Promise<BuildTreeLib>;
 const loadTestDist = () => import(scriptUrl('lib/testDist.mjs')) as Promise<TestDistLib>;
+const loadRunTests = () => import(scriptUrl('run-tests.mjs')) as Promise<RunTestsLib>;
 
 const readPkg = () =>
   JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
     build: { files: string[]; directories?: Record<string, string> };
     scripts: Record<string, string>;
   };
+
+/** package.json build 里 files 之外的打包布局字段（E-14 用） */
+interface BuildLayout {
+  directories: { output?: string };
+  asar?: boolean;
+  asarUnpack?: string[];
+  extraResources: { from: string; to: string; filter: string[] }[];
+  win: { target: string[] };
+  nsis: { oneClick: boolean; allowToChangeInstallationDirectory: boolean };
+}
+/** 每次返回一份独立深拷贝，改坏用例之间互不影响 */
+const readBuildLayout = (): BuildLayout =>
+  JSON.parse(JSON.stringify(readPkg().build)) as BuildLayout;
 
 /* ---------------- E-02：electron-builder files 过滤 ---------------- */
 
@@ -88,13 +122,70 @@ test('E-02：缺少 !dist/main/tools 时开发工具会入包；electron-builder
   assert.equal(lib.packageIncludes(filter, 'dist/main/main.js'), true);
 });
 
+/* ---------------- E-14：files 之外的打包布局（asar / extraResources / win） ---------------- */
+
+test('E-14：当前 package.json 的打包布局通过断言（asar / 输出目录 / 侧车 extraResources / win 目标）', async () => {
+  const lib = await loadPackageFiles();
+  const pkg = readPkg();
+  assert.deepEqual(lib.verifyPackageLayout(pkg.build, pkg.scripts), []);
+  // 侧车目录名是三处共同的硬契约：build-sidecar.ps1 的输出、extraResources.to、
+  // 以及 memoryReader 的 path.join(process.resourcesPath, 'sidecar')
+  assert.equal(lib.SIDECAR_LAYOUT.resourcesDir, 'sidecar');
+  assert.equal(lib.SIDECAR_LAYOUT.buildDir, 'build/sidecar-dist');
+  assert.match(pkg.scripts['build:sidecar']!, /build[\\/]sidecar-dist/);
+});
+
+test('E-14：侧车 filter 只放行不可变产物与 manifest（源码 / pdb / 旧命名 / 临时文件挡在包外）', async () => {
+  const lib = await loadPackageFiles();
+  const entry = readBuildLayout().extraResources[0]!;
+  const matches = lib.createExtraResourceFilter(entry.from, entry.filter);
+  assert.equal(matches('HmReader.0123456789abcdef.exe'), true);
+  assert.equal(matches('current.json'), true);
+  // 崩溃残留的 .HmReader.<pid>.<guid>.tmp.exe 与旧命名 HmReader.exe 都不匹配 HmReader.*.exe
+  assert.equal(matches('HmReader.exe'), false);
+  assert.equal(matches('.HmReader.4242.0123456789abcdef0123456789abcdef.tmp.exe'), false);
+  assert.equal(matches('HmReader.cs'), false);
+  assert.equal(matches('HmReader.pdb'), false);
+});
+
+test('E-14：打包布局断言不是空转——逐项改坏都必须被抓住', async () => {
+  const lib = await loadPackageFiles();
+  const pkg = readPkg();
+  const mutate = (fn: (b: BuildLayout) => void): string[] => {
+    const build = readBuildLayout();
+    fn(build);
+    return lib.verifyPackageLayout(build, pkg.scripts);
+  };
+  // 侧车落到别的 resources 子目录 → 打包版 findExe() 永远找不到
+  assert.notEqual(mutate((b) => (b.extraResources[0].to = 'sidecar-bin')).length, 0);
+  // 侧车从别的目录取 → npm run build:sidecar 的产物根本没进包
+  assert.notEqual(mutate((b) => (b.extraResources[0].from = 'build/sidecar-dev')).length, 0);
+  // filter 放宽 → HmReader.cs / pdb 一起进安装包
+  assert.notEqual(mutate((b) => (b.extraResources[0].filter = ['*'])).length, 0);
+  // manifest 漏掉 → resolveSidecarManifest 读不到 current.json，侧车整体降级
+  assert.notEqual(mutate((b) => (b.extraResources[0].filter = ['HmReader.*.exe'])).length, 0);
+  // directories.output 缺省即 'dist'，会让 electron-builder 把 tsc 产物整个排除出包
+  assert.notEqual(mutate((b) => delete b.directories.output).length, 0);
+  assert.notEqual(mutate((b) => (b.directories.output = 'dist')).length, 0);
+  assert.notEqual(mutate((b) => (b.asar = false)).length, 0);
+  assert.notEqual(mutate((b) => (b.asarUnpack = ['**/*.node'])).length, 0);
+  assert.notEqual(mutate((b) => (b.win.target = ['nsis'])).length, 0);
+  assert.notEqual(mutate((b) => (b.nsis.oneClick = true)).length, 0);
+  assert.notEqual(mutate((b) => (b.nsis.allowToChangeInstallationDirectory = false)).length, 0);
+});
+
 /* ---------------- E-03：源码树 ↔ 产物树 ---------------- */
 
 test('E-03：三棵构建树覆盖全部 tsconfig 输出，worker 入口在 main 树的期望产物里', async () => {
   const lib = await loadBuildTree();
+  // out 顺序 + 模块格式（esm 决定可解析性用哪套规则，见下一条用例）
   assert.deepEqual(
-    lib.BUILD_TREES.map((t) => t.out),
-    ['dist/main', 'dist/shared', 'dist/renderer/js'],
+    lib.BUILD_TREES.map((t) => [t.out, t.esm]),
+    [
+      ['dist/main', false],
+      ['dist/shared', true],
+      ['dist/renderer/js', true],
+    ],
   );
   const main = lib.BUILD_TREES[0]!;
   const products = lib.expectedProducts(main, [
@@ -104,6 +195,7 @@ test('E-03：三棵构建树覆盖全部 tsconfig 输出，worker 入口在 main
     'test/tracker.test.ts',
     'test/fixtures/powerLog.ts',
     'tools/replay.ts',
+    'globals.d.ts',
     'notes.md',
   ]);
   assert.deepEqual(products, [
@@ -112,13 +204,17 @@ test('E-03：三棵构建树覆盖全部 tsconfig 输出，worker 入口在 main
     'hs/powerLog.js',
     'tools/replay.js',
   ]);
+  // .d.ts 是纯声明，tsc 不会为它产出 .js —— 三棵树口径一致，且与 tsconfig.dts.json
+  //（include: src/**/*.d.ts，即 src 下任意位置都可以放）不冲突
+  const shared = lib.BUILD_TREES[1]!;
+  assert.deepEqual(lib.expectedProducts(shared, ['format.ts', 'env.d.ts']), ['format.js']);
   const renderer = lib.BUILD_TREES[2]!;
   assert.deepEqual(lib.expectedProducts(renderer, ['app.ts', 'types.d.ts']), ['app.js']);
   // 真实源码树里 worker 确实存在（bgSimPro.ts 以文件名硬引用）
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'src', 'main', 'bgSimPro.worker.ts')));
 });
 
-test('E-03：相对 import 抽取覆盖 CJS require / ESM from / 动态 import()，解析按 .js / index.js 兜底', async () => {
+test('E-03：相对 import 抽取覆盖 CJS require / ESM from / 动态 import()；CJS 树兜底、ESM 树不兜底', async () => {
   const lib = await loadBuildTree();
   const src = [
     `const a = require("./tracker");`,
@@ -138,10 +234,25 @@ test('E-03：相对 import 抽取覆盖 CJS require / ESM from / 动态 import()
   ]);
   const files = new Set(['/d/tracker.js', '/d/lazy/index.js', '/shared/format.js']);
   const exists = (p: string) => files.has(p);
+  // CJS 树（dist/main）：Node 的 CommonJS 解析，允许 .js / 目录 index.js 兜底
   assert.equal(lib.resolveRelativeImport('/d', './tracker', exists), '/d/tracker.js');
   assert.equal(lib.resolveRelativeImport('/d', './lazy', exists), '/d/lazy/index.js');
   assert.equal(lib.resolveRelativeImport('/d', '../shared/format.js', exists), '/shared/format.js');
   assert.equal(lib.resolveRelativeImport('/d', './missing', exists), null);
+  // ESM 树（dist/shared、dist/renderer/js）：没有扩展名补全、没有目录 index，
+  // 无扩展名说明符在渲染进程 / 浏览器里必然 404，必须判不可解析。
+  // 触发路径：renderer 的 moduleResolution=Bundler 允许源码写 `from './shared/dom'`，
+  // tsc 零报错且原样输出说明符——只有这条门禁能拦住。
+  assert.equal(lib.resolveRelativeImport('/d', './tracker', exists, { esm: true }), null);
+  assert.equal(lib.resolveRelativeImport('/d', './lazy', exists, { esm: true }), null);
+  assert.equal(
+    lib.resolveRelativeImport('/d', './tracker.js', exists, { esm: true }),
+    '/d/tracker.js',
+  );
+  assert.equal(
+    lib.resolveRelativeImport('/d', '../shared/format.js', exists, { esm: true }),
+    '/shared/format.js',
+  );
 });
 
 /* ---------------- E-04：.test-dist 增量清理同时覆盖 shared ---------------- */
@@ -218,9 +329,44 @@ test('E-05：npm test 只写 .test-dist（渲染层检查走 tsconfig.renderer.t
   );
 });
 
-test('E-12：测试 glob 递归；npm start 的侧车步骤可选；typecheck:dts 独立存在', () => {
+test('E-13：npm test 走用例数下限守卫，零匹配 / 零用例必须失败（旧写法在这里退出 0）', async () => {
   const pkg = readPkg();
-  assert.match(pkg.scripts.test!, /\*\*\/\*\.test\.js/);
+  assert.match(pkg.scripts.test!, /node scripts\/run-tests\.mjs/);
+  assert.doesNotMatch(pkg.scripts.test!, /node --test/, 'node --test 必须经守卫调用，不能裸跑');
+  const guard = await loadRunTests();
+  // 收集不到文件（tsconfig.main.test.json 被改坏 / test 目录改名 / 产物被外部删）
+  assert.notEqual(guard.guardViolations({ fileCount: 0 }).length, 0);
+  assert.notEqual(guard.guardViolations({ fileCount: guard.MIN_TEST_FILES - 1 }).length, 0);
+  assert.deepEqual(guard.guardViolations({ fileCount: guard.MIN_TEST_FILES }), []);
+  // 文件在、但里面一个用例都没跑
+  const files = guard.MIN_TEST_FILES;
+  assert.notEqual(
+    guard.guardViolations({ fileCount: files, counts: { tests: 0, fail: 0 } }).length,
+    0,
+  );
+  // reporter 汇总解析不出来也算失败（不能因为解析失败就默认放行）
+  assert.notEqual(
+    guard.guardViolations({ fileCount: files, counts: { tests: null, fail: null } }).length,
+    0,
+  );
+  assert.deepEqual(
+    guard.guardViolations({ fileCount: files, counts: { tests: guard.MIN_TESTS, fail: 0 } }),
+    [],
+  );
+  // tap 汇总只认顶层（不缩进）的行，子测试的缩进同名行不得误命中
+  assert.deepEqual(guard.parseTapCounts('    # tests 3\n# tests 1394\n# pass 1394\n# fail 0\n'), {
+    tests: 1394,
+    pass: 1394,
+    fail: 0,
+  });
+  // 守卫在真实仓库里确实能收集到这批测试（路径 / 后缀口径没写错）
+  assert.ok(
+    guard.collectTestFiles(path.join(REPO_ROOT, guard.TEST_ROOT)).length >= guard.MIN_TEST_FILES,
+  );
+});
+
+test('E-12：npm start 的侧车步骤可选；typecheck:dts 独立存在', () => {
+  const pkg = readPkg();
   assert.match(pkg.scripts.start!, /scripts\/sidecar-dev\.mjs/);
   assert.doesNotMatch(pkg.scripts.start!, /build:sidecar/);
   assert.equal(pkg.scripts['typecheck:dts'], 'tsc -p tsconfig.dts.json');
