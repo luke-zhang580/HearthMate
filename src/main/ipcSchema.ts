@@ -39,6 +39,8 @@ export interface ParsedMatchFilter {
 export interface ParsedMatchPageQuery extends ParsedMatchFilter {
   offset: number;
   limit: number;
+  /** 游标：客户端已持有的最旧记录键（R-28）；空串 = 只按 offset */
+  before: string;
 }
 
 export const MAX_IPC_PAGE_LIMIT = 1000;
@@ -96,13 +98,14 @@ export function parseMatchFilter(raw: unknown): ParsedMatchFilter {
 export function parseMatchPageQuery(raw: unknown): ParsedMatchPageQuery {
   const filter = parseMatchFilter(raw);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...filter, offset: 0, limit: 500 };
+    return { ...filter, offset: 0, limit: 500, before: '' };
   }
   const src = raw as Record<string, unknown>;
   return {
     ...filter,
     offset: clampPageInt(src.offset, 0, 0, Number.MAX_SAFE_INTEGER),
     limit: clampPageInt(src.limit, 500, 1, MAX_IPC_PAGE_LIMIT),
+    before: parseMatchKey(src.before),
   };
 }
 

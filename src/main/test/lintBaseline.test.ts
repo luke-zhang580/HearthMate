@@ -25,7 +25,7 @@ test('E-06：eslint.config.mjs 内的账本块可被机器解析，且只记 war
   const text = fs.readFileSync(path.join(REPO_ROOT, 'eslint.config.mjs'), 'utf8');
   const ledger = lib.parseLedger(text);
   assert.ok(ledger, '缺少 LINT_BASELINE_BEGIN/END 块');
-  assert.ok(ledger.size > 0);
+  // 2026-09-10 起账本清零（全部规则升回 error），空块必须仍可解析；有内容时逐条校验格式
   for (const [rule, n] of ledger) {
     assert.match(rule, /^[@a-z][\w/-]*$/, rule);
     assert.ok(Number.isInteger(n) && n >= 0, `${rule}: ${n}`);

@@ -60,7 +60,7 @@ contextBridge.exposeInMainWorld('api', {
   importOppDeck: (text: string) => ipcRenderer.invoke('import-opp-deck', text),
   clearOppDeck: () => ipcRenderer.invoke('clear-opp-deck'),
   refreshCards: () => ipcRenderer.invoke('refresh-cards'),
-  getMatchPage: (query: MatchFilter & { offset?: number; limit?: number }) =>
+  getMatchPage: (query: MatchFilter & { offset?: number; limit?: number; before?: string }) =>
     ipcRenderer.invoke('get-match-page', query),
   getMatchSummary: (query: MatchFilter) => ipcRenderer.invoke('get-match-summary', query),
   getArenaRuns: () => ipcRenderer.invoke('get-arena-runs'),

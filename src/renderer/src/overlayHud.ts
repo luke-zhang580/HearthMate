@@ -65,7 +65,14 @@ import {
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
 import { cardIdLookupKeys } from '../../shared/cardId.js';
-import { streamerMaskGameStartAction } from '../../shared/streamer.js';
+import {
+  streamerMaskBgVisible,
+  streamerMaskGameStartAction,
+  streamerMaskMainVisible,
+  streamerMaskTimerDelay,
+  streamerMaskWithinWindow,
+} from '../../shared/streamer.js';
+import { isBattlegroundsType } from '../../shared/matches.js';
 import type { OverlayRatioPos } from '../../shared/types.js';
 
 export interface OverlayHudHost {
@@ -90,7 +97,6 @@ let graveMineCollapsed = true;
 let graveOppCollapsed = true;
 /** 回合秒表：对齐整秒边界的 setTimeout 链（O-16），局外不空跑 */
 let turnElapsedTimer: ReturnType<typeof setTimeout> | null = null;
-const STREAMER_MASK_SHOW_MS = 20_000;
 const STREAMER_MASK_DEF: OverlayRatioPos = { x: 0.72, y: 0.58 };
 const STREAMER_MASK_BG_DEF: OverlayRatioPos = { x: 0.035, y: 0.12 };
 let streamerMaskGameStart = 0;
@@ -1352,8 +1358,7 @@ function visibleCounters(side: 'mine' | 'opp'): CounterBadgeItem[] {
   const klass = side === 'mine' ? liveState()?.game.myClass : liveState()?.opp.klass;
   const ctx: CounterCtx = {
     inGame: !!liveState()?.game.inGame,
-    // 与 tracker.isBattlegroundsType 同口径
-    bg: String(liveState()?.game.gameType ?? '').startsWith('GT_BATTLEGROUNDS'),
+    bg: isBattlegroundsType(liveState()?.game.gameType),
     klass,
     isDk: klass === 'DEATHKNIGHT',
     deckLeft:
@@ -1569,18 +1574,21 @@ export function renderStreamerMasks(): void {
   const inGame = liveState()!.game.inGame;
   const enabled = !ui.soloPanel && s.overlayEnabled && !!s.streamerMode;
   const preview = !inGame && !!s.overlayPreview;
-  // 与 streamerMode.streamerMaskWithinWindow / streamerMaskMainVisible / streamerMaskBgVisible 同口径
   const now = Date.now();
-  const withinWindow =
-    streamerMaskGameStart > 0 && now - streamerMaskGameStart < STREAMER_MASK_SHOW_MS;
-  const showMain = enabled && (preview || (inGame && (!!s.streamerMaskAlways || withinWindow)));
-  const showBg = enabled && (preview || (inGame && !!liveState()!.bg));
+  const withinWindow = streamerMaskWithinWindow(streamerMaskGameStart, now);
+  const showMain = streamerMaskMainVisible({
+    enabled,
+    preview,
+    inGame,
+    always: !!s.streamerMaskAlways,
+    withinWindow,
+  });
+  const showBg = streamerMaskBgVisible({ enabled, preview, inGame, hasBg: !!liveState()!.bg });
   ui.streamerMask.classList.toggle('hidden', !showMain);
   ui.streamerMaskBg.classList.toggle('hidden', !showBg);
   // 默认档：窗口期内挂一只到期重绘的定时器把遮罩收起（render 自愈重挂，幂等）
   if (showMain && inGame && !s.streamerMaskAlways && !streamerMaskTimer) {
-    // 与 streamerMode.streamerMaskTimerDelay 同口径
-    const left = Math.max(250, streamerMaskGameStart + STREAMER_MASK_SHOW_MS - now + 250);
+    const left = streamerMaskTimerDelay(streamerMaskGameStart, now);
     streamerMaskTimer = setTimeout(() => {
       streamerMaskTimer = null;
       ui.scheduleRender();

@@ -1,4 +1,5 @@
 import { initSharedState } from './shared/context.js';
+import { onAsync } from './shared/dom.js';
 import { t, fmt, fmtOr, tOr } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { activeTileLoader } from './shared/tileLoader.js';
@@ -854,7 +855,7 @@ function bindStatusEvents(): void {
       );
     });
   });
-  $('#btn-open-logs').addEventListener('click', async () => {
+  onAsync($('#btn-open-logs'), 'click', async () => {
     const btn = $('#btn-open-logs');
     let error = '';
     try {
@@ -898,7 +899,7 @@ async function main(): Promise<void> {
   api.onClipboardDeck((code) => {
     showClipboardBanner(code);
   });
-  $('#clipboard-import').addEventListener('click', async () => {
+  onAsync($('#clipboard-import'), 'click', async () => {
     if (!pendingClipboardCode) return;
     const code = pendingClipboardCode;
     const btn = $('#clipboard-import') as HTMLButtonElement;

@@ -4,7 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt, displayDeckName } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { preserveScrollTop, makeTileLazyLoader } from './shared/dom.js';
+import { preserveScrollTop, makeTileLazyLoader, onAsync } from './shared/dom.js';
 import { withTileLoader } from './shared/tileLoader.js';
 import { buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import { deckPanelStructureSlice, deckPanelValueSlice } from '../../shared/fpSlices.js';
@@ -264,7 +264,7 @@ function setFormMsg(sel: string, ok: boolean, text: string): void {
  * 四个高频按钮的 IPC 拒绝路径统一走 catch 写提示（与 appMatches/io.ts 同范式，R-07）。
  */
 export function bindDeckEvents(): void {
-  ui.$('#btn-import').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-import'), 'click', async () => {
     const ta = ui.$('#deck-import') as HTMLTextAreaElement;
     const btn = ui.$('#btn-import') as HTMLButtonElement;
     if (!ta.value.trim()) return;
@@ -284,7 +284,7 @@ export function bindDeckEvents(): void {
     ui.api.clearDeck().catch(() => setFormMsg('#import-msg', false, t('deck.import.err')));
   });
 
-  ui.$('#btn-import-opp').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-import-opp'), 'click', async () => {
     const ta = ui.$('#opp-deck-import') as HTMLTextAreaElement;
     const btn = ui.$('#btn-import-opp') as HTMLButtonElement;
     if (!ta.value.trim()) return;
@@ -304,7 +304,7 @@ export function bindDeckEvents(): void {
     ui.api.clearOppDeck().catch(() => setFormMsg('#opp-import-msg', false, t('oppdeck.err')));
   });
 
-  ui.$('#btn-decklib-add').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-decklib-add'), 'click', async () => {
     const name = (ui.$('#decklib-name') as HTMLInputElement).value.trim();
     const code = (ui.$('#decklib-code') as HTMLTextAreaElement).value;
     const btn = ui.$('#btn-decklib-add') as HTMLButtonElement;
@@ -328,7 +328,7 @@ export function bindDeckEvents(): void {
     }
   });
 
-  ui.$('#btn-decklib-save-current').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-decklib-save-current'), 'click', async () => {
     const btn = ui.$('#btn-decklib-save-current') as HTMLButtonElement;
     btn.disabled = true;
     try {

@@ -2,6 +2,7 @@
  * 「上次战斗」区块：双方快照、胜率估算、手动重摆 / 最佳站位 / 盘面导入导出；本模块持有重摆与 IO 状态。
  */
 import { currentState as liveState } from '../shared/context.js';
+import { onAsync } from '../shared/dom.js';
 import { t, fmt } from '../shared/i18n.js';
 import { bgRound } from '../overlayMath.js';
 import {
@@ -23,6 +24,7 @@ import {
   trinketsUnknownShouldShow,
   pickOppCombatBoard as sharedPickOppCombatBoard,
 } from '../../../shared/overlay.js';
+import { boardToSimPayload } from '../../../shared/bgSimPayload.js';
 import { host } from './state.js';
 
 /* 下面四个是对 src/shared/overlay.ts 泛型实现的 BgVM 适配（只传英雄数组 / 拆 opts），无独立逻辑。 */
@@ -123,27 +125,6 @@ function parseOverlayBoardJson(
   return { mine, opp };
 }
 
-/** 与 bgSimSanitize.boardToSimPayload 同口径（主进程仍会再 sanitize） */
-function toSimPayload(cards: BgBoardCardVM[]) {
-  return cards.map((c) => ({
-    cardId: c.cardId,
-    atk: c.atk ?? 0,
-    health: c.health ?? 0,
-    cost: c.cost,
-    taunt: c.taunt,
-    divineShield: c.divineShield,
-    poisonous: c.poisonous,
-    venomous: c.venomous,
-    windfury: c.windfury,
-    reborn: c.reborn,
-    // 与自动模拟同一契约：真实酒馆等级与顺劈/超级风怒不丢失（重摆精度对齐）
-    techLevel: c.techLevel,
-    cleave: c.cleave,
-    megaWindfury: c.megaWindfury,
-    enchantCardIds: c.enchantCardIds,
-  }));
-}
-
 /**
  * 手动重摆 / 最佳站位共用上下文：异常 + 可用部落。
  * 非白名单异常时 rerunBgResim 已因 simUnsupportedReason 提前 return，此处只带白名单内的。
@@ -179,8 +160,8 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
     const mine = bgHeroMine(bg);
     const opponent = bgHeroOpp(bg);
     const r = await host.api.simulateBgBattle({
-      mine: toSimPayload(mineCards),
-      opp: toSimPayload(bgResimOpp ?? oppCards),
+      mine: boardToSimPayload(mineCards),
+      opp: boardToSimPayload(bgResimOpp ?? oppCards),
       myTier: bgTierFromHeroes(bg, true),
       oppTier: bgTierFromHeroes(bg, false),
       // 英雄上下文：pro 引擎可用英雄技能/特性提高重摆精度
@@ -364,7 +345,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
     best.type = 'button';
     best.className = 'bg-resim-btn';
     best.textContent = t('bg.bestPos');
-    best.addEventListener('click', async (e) => {
+    onAsync(best, 'click', async (e) => {
       e.stopPropagation();
       if (!host.api.simulateBgBattle || !mine?.cards.length || !opp?.cards.length) return;
       // 与 rerunBgResim 同口径：进入时 ++ 序号，盘面变化或连点使在途请求作废
@@ -376,8 +357,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       host.render();
       try {
         const r = await host.api.simulateBgBattle({
-          mine: toSimPayload(bgResimMine),
-          opp: toSimPayload(bgResimOpp ?? opp.cards),
+          mine: boardToSimPayload(bgResimMine),
+          opp: boardToSimPayload(bgResimOpp ?? opp.cards),
           myTier: bgTierFromHeroes(bg, true),
           oppTier: bgTierFromHeroes(bg, false),
           myHero: bgHeroMine(bg)?.heroCardId,
@@ -428,8 +409,11 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       e.stopPropagation();
       const named = {
         v: 1,
-        mine: (bgResimMine ?? mine.cards).map((c) => ({ ...toSimPayload([c])[0], name: c.name })),
-        opp: (bgResimOpp ?? opp.cards).map((c) => ({ ...toSimPayload([c])[0], name: c.name })),
+        mine: (bgResimMine ?? mine.cards).map((c) => ({
+          ...boardToSimPayload([c])[0],
+          name: c.name,
+        })),
+        opp: (bgResimOpp ?? opp.cards).map((c) => ({ ...boardToSimPayload([c])[0], name: c.name })),
         myHero: bgHeroMine(bg)?.heroCardId,
         oppHero: bgHeroOpp(bg)?.heroCardId,
         myTier: bgTierFromHeroes(bg, true),

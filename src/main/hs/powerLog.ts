@@ -3,6 +3,7 @@
  * 还原成实体(entity)/标签(tag)状态机，并对外发出语义化事件。
  * 参考 HearthSim 社区（HDT / Firestone）对该日志格式的公开研究。
  */
+import { isBattlegroundsType } from '../../shared/matches.js';
 
 export type PowerEvent =
   | { type: 'gameStart'; synthesized?: boolean; logTime?: string }
@@ -194,10 +195,8 @@ export function entityIsHero(e: { cardId: string; tags: Map<string, string> }): 
   return id.includes('_HERO_') || /_HERO\d*$/.test(id);
 }
 
-/** 覆盖全部战棋变体：GT_BATTLEGROUNDS / _FRIENDLY / _DUO / _DUO_FRIENDLY / _DUO_VS_AI / _AI … */
-export function isBattlegroundsType(gt?: string): boolean {
-  return !!gt && gt.startsWith('GT_BATTLEGROUNDS');
-}
+/** 战棋类对局判定单源在 src/shared/matches.ts（O-03）；这里再导出供 tracker / stats 沿用旧入口 */
+export { isBattlegroundsType };
 
 interface PlayerSlot {
   playerId: number;

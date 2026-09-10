@@ -428,7 +428,12 @@ function registerDeckIpc(host: MainIpcHost): void {
 function registerMatchIpc(host: MainIpcHost): void {
   handleIpc('get-match-page', (_e, raw?: unknown) => {
     const query = parseMatchPageQuery(raw);
-    const page = host.ctx.matches.page(query.offset, query.limit, matchPageFilterOf(query));
+    const page = host.ctx.matches.page(
+      query.offset,
+      query.limit,
+      matchPageFilterOf(query),
+      query.before || undefined,
+    );
     const visibleRecords = visibleMatchRecords(
       page.records,
       host.ctx.settings.all.streamerMode,

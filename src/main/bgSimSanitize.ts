@@ -1,6 +1,7 @@
 import { MAX_SIM_ITERATIONS, type SimMinion } from './bgSim';
 import { isBgSimProSupportedAnomaly, type SimSideExtras } from './bgSimPro';
 import { isBgTribeRaceInt, MAX_VALID_TRIBES, racesToValidTribes } from '../shared/bgTribes.js';
+import { boardCardToSimMinion, boardToSimPayload } from '../shared/bgSimPayload.js';
 
 /**
  * simulate-bg-battle 迭代上限：单源在 bgSim.MAX_SIM_ITERATIONS（引擎入口自身限流），
@@ -320,43 +321,5 @@ export function simBoardHasMegaWindfury(...boards: readonly (readonly SimMinion[
   return boards.some((board) => board.some((m) => m.megaWindfury));
 }
 
-/** overlay 重摆 / 手动模拟：把盘面卡映射成引擎字段（主进程仍会再走 sanitizeSimBoard） */
-export function boardCardToSimMinion(c: {
-  cardId: string;
-  atk?: number;
-  health?: number;
-  cost?: number;
-  taunt?: boolean;
-  divineShield?: boolean;
-  poisonous?: boolean;
-  venomous?: boolean;
-  windfury?: boolean;
-  reborn?: boolean;
-  techLevel?: number;
-  cleave?: boolean;
-  megaWindfury?: boolean;
-  enchantCardIds?: string[];
-}): SimMinion {
-  return {
-    cardId: c.cardId,
-    atk: c.atk ?? 0,
-    health: c.health ?? 0,
-    cost: c.cost,
-    taunt: c.taunt,
-    divineShield: c.divineShield,
-    poisonous: c.poisonous,
-    venomous: c.venomous,
-    windfury: c.windfury,
-    reborn: c.reborn,
-    techLevel: c.techLevel,
-    cleave: c.cleave,
-    megaWindfury: c.megaWindfury,
-    enchantCardIds: c.enchantCardIds,
-  };
-}
-
-export function boardToSimPayload(
-  cards: readonly Parameters<typeof boardCardToSimMinion>[0][],
-): SimMinion[] {
-  return cards.map(boardCardToSimMinion);
-}
+/** 盘面卡 → 引擎随从映射单源在 src/shared/bgSimPayload.ts（O-03 / B-20）；这里再导出供 trackerBg 与测试沿用 */
+export { boardCardToSimMinion, boardToSimPayload };

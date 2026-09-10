@@ -633,6 +633,51 @@ test('MatchStore.page: 从最新记录向前分页且页内保持升序', () => 
   assert.equal(store.page(0, 0).records.length, 1);
 });
 
+test('MatchStore.page: 游标 before 命中取其之前的记录，追加新局不错位；未命中回退 offset（R-28）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-match-cursor-'));
+  const store = new MatchStore(path.join(dir, 'matches.json'));
+  for (let ts = 1; ts <= 5; ts++) {
+    store.append({ ts, result: 'WON', turns: ts, durationSec: ts, sourceKey: `k${ts}` });
+  }
+  // 客户端持有最新两条 [4,5]；两页之间又落库一局
+  const first = store.page(0, 2);
+  assert.deepEqual(
+    first.records.map((r) => r.ts),
+    [4, 5],
+  );
+  const cursor = matchRecordKey(first.records[0]);
+  store.append({ ts: 6, result: 'LOST', turns: 6, durationSec: 6, sourceKey: 'k6' });
+  // 纯 offset 会把窗口推成 [3,4]（4 重复、2 被跳过）；游标命中则严格是 [2,3]
+  assert.deepEqual(
+    store.page(2, 2).records.map((r) => r.ts),
+    [3, 4],
+  );
+  const next = store.page(2, 2, undefined, cursor);
+  assert.deepEqual(
+    next.records.map((r) => r.ts),
+    [2, 3],
+  );
+  assert.equal(next.total, 6);
+  // 旧记录（无 sourceKey）也可用 ts:<ts> 形式做游标
+  store.append({ ts: 7, result: 'WON', turns: 7, durationSec: 7 });
+  assert.deepEqual(
+    store.page(0, 1, undefined, 'ts:7').records.map((r) => r.ts),
+    [6],
+  );
+  // 游标配合服务端筛选：只在筛选后的集合里定位
+  assert.deepEqual(
+    store.page(0, 5, { result: 'WON' }, 'source:k4').records.map((r) => r.ts),
+    [1, 2, 3],
+  );
+  // 未命中（记录已归档 / 键漂移）：回退到 offset 倒数语义
+  assert.deepEqual(
+    store.page(2, 2, undefined, 'source:nope').records.map((r) => r.ts),
+    [4, 5],
+  );
+  // 游标指向最旧一条：没有更早记录，返回空页而非回退
+  assert.deepEqual(store.page(0, 2, undefined, 'source:k1').records, []);
+});
+
 test('MatchStore.page/summary: 服务端筛选、全量 facets、byDeck 跟随筛选与连胜', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-match-filter-'));
   const store = new MatchStore(path.join(dir, 'matches.json'));

@@ -1,0 +1,47 @@
+/**
+ * 战棋盘面卡 → 模拟引擎随从的字段映射（O-03 / B-20 单源）：
+ * 主进程 trackerBg（自动模拟）与渲染层 overlayBg/combat（手动重摆 / 最佳站位）共用同一份，
+ * 两条路径发给引擎的 payload 契约不会再各抄一份而漂移。
+ */
+import type { SimMinion } from './types.js';
+
+/** overlay 重摆 / 手动模拟：把盘面卡映射成引擎字段（主进程 IPC 入口仍会再走 sanitizeSimBoard） */
+export function boardCardToSimMinion(c: {
+  cardId: string;
+  atk?: number;
+  health?: number;
+  cost?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  venomous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+  techLevel?: number;
+  cleave?: boolean;
+  megaWindfury?: boolean;
+  enchantCardIds?: string[];
+}): SimMinion {
+  return {
+    cardId: c.cardId,
+    atk: c.atk ?? 0,
+    health: c.health ?? 0,
+    cost: c.cost,
+    taunt: c.taunt,
+    divineShield: c.divineShield,
+    poisonous: c.poisonous,
+    venomous: c.venomous,
+    windfury: c.windfury,
+    reborn: c.reborn,
+    techLevel: c.techLevel,
+    cleave: c.cleave,
+    megaWindfury: c.megaWindfury,
+    enchantCardIds: c.enchantCardIds,
+  };
+}
+
+export function boardToSimPayload(
+  cards: readonly Parameters<typeof boardCardToSimMinion>[0][],
+): SimMinion[] {
+  return cards.map(boardCardToSimMinion);
+}

@@ -193,6 +193,8 @@ export const BACKUP_USER_DATA_FILES = [
   'matches.archive.jsonl',
   'pending-matches.json',
   'decks.json',
+  // 卡组库的增量 WAL（D-22）：不备份等于丢掉最近几次保存 / 删除
+  'decks.json.wal',
   'settings.json',
   'arena.json',
   'quality.json',

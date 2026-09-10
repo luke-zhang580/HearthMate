@@ -2,6 +2,7 @@
  * 主窗设置页。
  */
 import { currentState as liveState } from './shared/context.js';
+import { onAsync } from './shared/dom.js';
 import { t, tOr, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
@@ -254,7 +255,7 @@ export function bindSettingsEvents(): void {
   });
   bindDataSettings();
 
-  ui.$('#btn-http-overlay-copy').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-http-overlay-copy'), 'click', async () => {
     const url = ui.getHttpOverlayUrl();
     if (!url) return;
     const btn = ui.$('#btn-http-overlay-copy') as HTMLButtonElement;
@@ -266,7 +267,7 @@ export function bindSettingsEvents(): void {
       flashElementText(btn, tOr('settings.httpOverlay.copyFailed', 'Copy failed'));
     }
   });
-  ui.$('#btn-http-overlay-rotate').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-http-overlay-rotate'), 'click', async () => {
     if (!ui.getHttpOverlayUrl() || !confirm(t('settings.httpOverlay.rotateConfirm'))) return;
     const button = ui.$('#btn-http-overlay-rotate') as HTMLButtonElement;
     button.disabled = true;
@@ -409,7 +410,7 @@ export function bindRangeInput(el: HTMLInputElement, key: string): void {
 export function bindSecretInput(input: HTMLInputElement, key: string): void {
   // 失败提示不再挂死在控件上：再次输入即清除（R-26）
   input.addEventListener('input', () => input.setCustomValidity(''));
-  input.addEventListener('change', async () => {
+  onAsync(input, 'change', async () => {
     input.setCustomValidity('');
     try {
       const res = await ui.api.setSetting({ [key]: input.value } as Partial<AppSettings>);

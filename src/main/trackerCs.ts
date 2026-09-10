@@ -152,7 +152,15 @@ export class CsOps {
       case 'reveal':
         this.onReveal(ev);
         break;
-      default:
+      // 以下事件由 tracker 主体（会话 / 对局元数据 / 战绩）消费，不进构筑会话块；
+      // 显式列出而非 default，让新增事件类型时由 switch-exhaustiveness-check 逼着表态（E-06）
+      case 'gameStart':
+      case 'gameMeta':
+      case 'localPlayer':
+      case 'turn':
+      case 'playerTeam':
+      case 'playerName':
+      case 'gameOver':
         break;
     }
   }

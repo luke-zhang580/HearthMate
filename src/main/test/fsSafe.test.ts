@@ -235,6 +235,7 @@ test('writeFileAtomic: rename 重试耗尽时抛错、保留旧目标且清理�
 test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WAL、token，不再含已删除的清洗标记', () => {
   assert.equal(backupDirStamp('2026-08-15T06:10:00.123Z'), '2026-08-15T06-10-00-123Z');
   assert.equal(BACKUP_USER_DATA_FILES.includes('matches.json.wal'), true);
+  assert.equal(BACKUP_USER_DATA_FILES.includes('decks.json.wal'), true);
   assert.equal(BACKUP_USER_DATA_FILES.includes('http-overlay.token'), true);
   // D 跨模块 4 / T-02：滚动归档与退出时 spill 的待重投队列同属战绩历史，必须进备份包
   assert.equal(BACKUP_USER_DATA_FILES.includes('matches.archive.jsonl'), true);

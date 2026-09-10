@@ -42,6 +42,14 @@ export function matchRankScore(rank: RankMedal | undefined): number | undefined 
   return rank.league * 10 - (rank.stars ?? 0);
 }
 
+/**
+ * 是否战棋类对局：覆盖全部战棋变体 GT_BATTLEGROUNDS / _FRIENDLY / _DUO / _DUO_FRIENDLY / _DUO_VS_AI / _AI …
+ * 主进程（powerLog / tracker / stats）与渲染层（悬浮层计数器、战绩图表）单源（O-03）。
+ */
+export function isBattlegroundsType(gt?: string): boolean {
+  return !!gt && gt.startsWith('GT_BATTLEGROUNDS');
+}
+
 /** 战绩活动集上限（D-01）：超出即滚动归档到 matches.archive.jsonl；page / summary / CSV 只基于活动集。 */
 export const MATCH_ACTIVE_RECORDS_MAX = 2000;
 /** 分页 IPC 单页缺省 / 上限（服务端夹紧口径） */

@@ -186,6 +186,8 @@ interface MainApi {
   getMatchPage(query: {
     offset?: number;
     limit?: number;
+    /** 游标：本地缓存里最旧记录的 recordKey（R-28）；命中则服务端严格取其之前的记录 */
+    before?: string;
     gameType?: string;
     myClass?: string;
     result?: string;

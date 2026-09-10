@@ -7,7 +7,7 @@ import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import { mkCurveChart } from './appDeckLib.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop, makeTileLazyLoader } from './shared/dom.js';
+import { restoreScrollTop, makeTileLazyLoader, onAsync } from './shared/dom.js';
 import { withTileLoader } from './shared/tileLoader.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
@@ -111,7 +111,7 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     mode.prepend(ph);
   }
   modeWrap.append(modeLab, mode);
-  mode.addEventListener('change', async () => {
+  onAsync(mode, 'change', async () => {
     const selected = mode.value;
     if (selected !== 'normal' && selected !== 'underground') return;
     const previous = run.mode ?? '';

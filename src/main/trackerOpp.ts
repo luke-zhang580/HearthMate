@@ -74,8 +74,12 @@ export class OppOps {
       this.cs.oppDbfByCardId.clear();
       for (const [dbf, count] of def.cards) {
         const cur = this.cs.oppEntries.get(dbf);
-        if (cur) ((cur.initial += count), (cur.remaining += count));
-        else this.cs.oppEntries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
+        if (cur) {
+          cur.initial += count;
+          cur.remaining += count;
+        } else {
+          this.cs.oppEntries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
+        }
       }
       this.cs.oppDeckImported = true;
       // 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining，

@@ -43,12 +43,10 @@ export default tseslint.config(
       // 账本由 scripts/lint-baseline.mjs 机器生成 / 比对（含下面类型感知块的 warn）：
       //   npm run lint:baseline         逐规则比对，高于账本即失败
       //   npm run lint:baseline:write   实测下降后刷新账本
-      // 勿手改标记块内的数字。prefer-const / no-useless-assignment 已于第二波清零并升回 error（E-06），
-      // 因此不再出现在账本里；剩余三条见下方标记块，no-misused-promises（22）单独立项。
-      // LINT_BASELINE_BEGIN 2026-09-09
-      //   @typescript-eslint/no-misused-promises: 22
-      //   @typescript-eslint/no-unused-expressions: 1
-      //   @typescript-eslint/switch-exhaustiveness-check: 1
+      // 勿手改标记块内的数字。prefer-const / no-useless-assignment（第二波）与
+      // no-misused-promises / no-unused-expressions / switch-exhaustiveness-check（2026-09-10）
+      // 已全部清零并升回 error（E-06）；账本目前为空，仍保留标记块供下次降级记账。
+      // LINT_BASELINE_BEGIN 2026-09-10
       // LINT_BASELINE_END
       'no-useless-assignment': 'error',
       'prefer-const': 'error',
@@ -56,7 +54,7 @@ export default tseslint.config(
         'warn',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },
       ],
-      '@typescript-eslint/no-unused-expressions': 'warn',
+      '@typescript-eslint/no-unused-expressions': 'error',
       // ---- 领域豁免（按设计如此，不是债务）----
       // 日志解析 / IRC 出站净化 / CSV·WAL 清洗按设计匹配 \x00-\x1f 控制字符
       'no-control-regex': 'off',
@@ -73,8 +71,8 @@ export default tseslint.config(
   },
   {
     // TS 源码（main + renderer + shared）：启用类型感知规则。
-    // 全部设 warn：这些规则对本库价值高（fail-close 哲学 + 大量 async 边界），
-    // 但存量代码尚未清零，先记账不阻断。
+    // 这些规则对本库价值高（fail-close 哲学 + 大量 async 边界）；no-misused-promises 与
+    // switch-exhaustiveness-check 已清零升 error（E-06），其余两条实测 0 条、先维持 warn 记账。
     // 注意：src 下每个 .ts 必须归属于下列某个 tsconfig，否则此处会报
     // "not found in any of the provided project(s)"——这是特性：孤儿文件意味着它未被任何工程编译。
     files: ['src/**/*.ts'],
@@ -86,9 +84,9 @@ export default tseslint.config(
     },
     rules: {
       '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-misused-promises': 'warn',
+      '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'warn',
-      '@typescript-eslint/switch-exhaustiveness-check': 'warn',
+      '@typescript-eslint/switch-exhaustiveness-check': 'error',
     },
   },
   {

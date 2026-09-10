@@ -2,6 +2,7 @@
  * 「加载更早」分页：先放宽本地显示上限，再按筛选向后翻页拉取并合并去重。
  */
 import { currentState as liveState } from '../shared/context.js';
+import { onAsync } from '../shared/dom.js';
 import { t } from '../shared/i18n.js';
 import {
   MATCH_DISPLAY_STEP,
@@ -14,11 +15,12 @@ import { matchRecordKey, filteredMatches, matchFilterQuery, matchFilterKey } fro
 
 /**
  * 「加载更早」分页：先放宽本地显示上限，再按筛选向后翻页拉取并合并去重。
- * 分页仍是「从尾部倒数」的 offset（主进程 stats.page；游标分页归 D 组跟进，R-28），
- * 渲染层只做 total:0 兜底与缓存上限（D-10）。
+ * 请求带游标 before = 本地缓存最旧一条的 recordKey（R-28）：主进程命中则严格取其之前的记录，
+ * 两页之间新落库的对局不会让窗口错位；游标失效（已归档 / 已清空）时主进程回退到 offset 倒数，
+ * 渲染层仍按键去重并做 total:0 兜底与缓存上限（D-10）。
  */
 export function bindMatchesMoreButton(): void {
-  host.$('#btn-matches-more').addEventListener('click', async () => {
+  onAsync(host.$('#btn-matches-more'), 'click', async () => {
     const button = host.$('#btn-matches-more') as HTMLButtonElement;
     if (button.disabled) return;
     if (filteredMatches().length > st.matchesDisplayLimit) {
@@ -34,9 +36,11 @@ export function bindMatchesMoreButton(): void {
     const ioMsg = host.$('#matches-io-msg');
     button.disabled = true;
     try {
+      const oldest = st.matchesCache[0];
       const page = await host.api.getMatchPage({
         offset: st.matchesCache.length,
         limit: MATCH_PAGE_SIZE,
+        ...(oldest ? { before: matchRecordKey(oldest) } : {}),
         ...matchFilterQuery(),
       });
       if (

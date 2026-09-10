@@ -114,6 +114,7 @@ test('parseMatchPageQuery：缺省 offset/limit；非法数字回退', () => {
     duration: '',
     offset: 0,
     limit: 500,
+    before: '',
   });
   assert.equal(parseMatchFilter({ month: '2026-08', formatType: 'FT_STANDARD' }).month, '2026-08');
   assert.equal(parseMatchFilter({ month: 'nope' }).month, '');
@@ -125,6 +126,10 @@ test('parseMatchPageQuery：缺省 offset/limit；非法数字回退', () => {
   assert.equal(parseMatchPageQuery({ offset: -8, limit: 0 }).offset, 0);
   assert.equal(parseMatchPageQuery({ offset: -8, limit: 0 }).limit, 1);
   assert.equal(parseMatchPageQuery({ limit: 1e9 }).limit, MAX_IPC_PAGE_LIMIT);
+  // R-28 游标：字符串 trim + 长度上限，非字符串回退空串（= 只按 offset）
+  assert.equal(parseMatchPageQuery({ before: ' source:abc ' }).before, 'source:abc');
+  assert.equal(parseMatchPageQuery({ before: 42 }).before, '');
+  assert.equal(parseMatchPageQuery({ before: 'k'.repeat(1000) }).before.length, 128);
 });
 
 test('parseCardSearch：字符串与对象；非法职业/费用丢弃', () => {

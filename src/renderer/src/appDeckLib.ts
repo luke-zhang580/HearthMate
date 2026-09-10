@@ -4,7 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop } from './shared/dom.js';
+import { restoreScrollTop, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import { setBounded } from '../../shared/cache.js';
 import { curveBarHeightPct, curveBarLabel } from '../../shared/overlay.js';
@@ -301,7 +301,7 @@ export function renderDeckLib(): void {
     btnUse.type = 'button';
     btnUse.className = 'btn primary';
     btnUse.textContent = t('decklib.use');
-    btnUse.addEventListener('click', async () => {
+    onAsync(btnUse, 'click', async () => {
       try {
         const res = await ui.api.importDeck(d.code);
         setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
@@ -314,7 +314,7 @@ export function renderDeckLib(): void {
     btnCopy.type = 'button';
     btnCopy.className = 'btn';
     btnCopy.textContent = t('decklib.copy');
-    btnCopy.addEventListener('click', async () => {
+    onAsync(btnCopy, 'click', async () => {
       try {
         await navigator.clipboard.writeText(d.code);
         setDeckLibMsg(true, t('decklib.copied'));
@@ -327,7 +327,7 @@ export function renderDeckLib(): void {
     btnAnalyze.type = 'button';
     btnAnalyze.className = 'btn';
     btnAnalyze.textContent = t('decklib.analyze');
-    btnAnalyze.addEventListener('click', async () => {
+    onAsync(btnAnalyze, 'click', async () => {
       if (expandedAnalyzeIds.has(d.id)) {
         expandedAnalyzeIds.delete(d.id);
         renderDeckLib();
@@ -362,7 +362,7 @@ export function renderDeckLib(): void {
     btnDel.type = 'button';
     btnDel.className = 'btn danger';
     btnDel.textContent = t('decklib.delete');
-    btnDel.addEventListener('click', async () => {
+    onAsync(btnDel, 'click', async () => {
       if (!confirm(t('decklib.deleteConfirm'))) return;
       try {
         const res = await ui.api.deckLibDelete(d.id);
@@ -436,7 +436,7 @@ export function renderDeckLib(): void {
       saveBtn.type = 'button';
       saveBtn.className = 'btn primary';
       saveBtn.textContent = t('decklib.save');
-      saveBtn.addEventListener('click', async () => {
+      onAsync(saveBtn, 'click', async () => {
         saveDraft();
         const tags = inpTags.value
           .split(/[,，]/)

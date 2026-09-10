@@ -3,7 +3,11 @@
  */
 import { t, fmt } from '../shared/i18n.js';
 import { tEnum, wrTone } from '../shared/format.js';
-import { matchDurationBucket, matchRankScore } from '../../../shared/matches.js';
+import {
+  isBattlegroundsType,
+  matchDurationBucket,
+  matchRankScore,
+} from '../../../shared/matches.js';
 import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
 
@@ -151,8 +155,7 @@ function bgPlacesFromRecords(recs: readonly MatchRecord[]): number[] {
 }
 
 export function isBattlegroundsMatch(m: MatchRecord): boolean {
-  // 前缀判定覆盖 Duo 等全部战棋变体，与 tracker.isBattlegroundsType 同口径
-  return !!m.gameType && m.gameType.startsWith('GT_BATTLEGROUNDS');
+  return isBattlegroundsType(m.gameType);
 }
 
 /** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏 */
@@ -163,7 +166,7 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   const bgRecs = filtered.filter(isBattlegroundsMatch);
   const bgSummary = summary?.bg;
   const bgGames = bgSummary?.games ?? bgRecs.length;
-  const modeIsNonBg = !!mode && !mode.startsWith('GT_BATTLEGROUNDS'); // bgStatsShouldShow
+  const modeIsNonBg = !!mode && !isBattlegroundsType(mode); // bgStatsShouldShow
   if (!bgGames || modeIsNonBg) {
     wrap.style.display = 'none';
     return;

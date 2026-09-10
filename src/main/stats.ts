@@ -645,11 +645,17 @@ export class MatchStore {
     return n;
   }
 
-  /** 从最新记录向前分页；records 保持时间升序，便于客户端前置拼接。只基于活动集。 */
+  /**
+   * 从最新记录向前分页；records 保持时间升序，便于客户端前置拼接。只基于活动集。
+   * 游标优先（R-28）：before 是客户端已持有的最旧记录键（matchRecordKey；旧记录可用 ts:<ts>），
+   * 命中则严格取它之前的 limit 条，活动集在两页之间追加新局也不会重叠或错位；
+   * 未命中（记录已归档 / 被清空 / 键漂移）回退到「从尾部倒数 offset」的旧语义。
+   */
   page(
     offset = 0,
     limit = MATCH_PAGE_DEFAULT_LIMIT,
     filter?: MatchFilter,
+    before?: string,
   ): { records: MatchRecord[]; total: number } {
     const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
     const rawLimit = Number(limit);
@@ -663,7 +669,16 @@ export class MatchStore {
     const records = filter
       ? this.records.filter((record) => matchesFilter(record, filter))
       : this.records;
-    const end = Math.max(0, records.length - safeOffset);
+    let end = Math.max(0, records.length - safeOffset);
+    if (before) {
+      // 游标通常在尾部附近（客户端缓存的是最新 N 条），从尾部倒着找
+      for (let i = records.length - 1; i >= 0; i--) {
+        if (recordMatchesKey(records[i], before)) {
+          end = i;
+          break;
+        }
+      }
+    }
     const start = Math.max(0, end - safeLimit);
     return { records: records.slice(start, end), total: records.length };
   }

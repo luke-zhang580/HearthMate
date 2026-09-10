@@ -724,3 +724,16 @@ test('A-18：obsAllowRemote 设置项（默认 false）接通 ObsClient 的远�
   assert.equal(obsClientConfigFromSettings(base).allowRemote, false);
   assert.equal(obsClientConfigFromSettings({ ...base, obsAllowRemote: true }).allowRemote, true);
 });
+
+test('A-18：设置页有 obsAllowRemote 开关（data-setting 声明式绑定）与双语文案', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/index.html'), 'utf8');
+  assert.match(html, /data-setting="obsAllowRemote"/);
+  assert.match(html, /data-i18n="settings\.obsAllowRemoteHint"/);
+  for (const locale of ['zh-CN', 'en-US']) {
+    const dict = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, `../../../locales/${locale}.json`), 'utf8'),
+    ) as Record<string, string>;
+    assert.ok(dict['settings.obsAllowRemote'], `${locale} 缺 settings.obsAllowRemote`);
+    assert.ok(dict['settings.obsAllowRemoteHint'], `${locale} 缺 settings.obsAllowRemoteHint`);
+  }
+});

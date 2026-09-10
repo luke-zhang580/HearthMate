@@ -1,4 +1,13 @@
-export { type StreamerMaskStartAction, streamerMaskGameStartAction } from '../shared/streamer.js';
+// 遮罩显隐 / 窗口期 / 定时器口径全部单源在 src/shared/streamer.ts（O-03）：主进程只再导出
+export {
+  type StreamerMaskStartAction,
+  STREAMER_MASK_SHOW_MS,
+  streamerMaskBgVisible,
+  streamerMaskGameStartAction,
+  streamerMaskMainVisible,
+  streamerMaskTimerDelay,
+  streamerMaskWithinWindow,
+} from '../shared/streamer.js';
 
 /**
  * 主播模式对手名脱敏（纯函数，无 electron 依赖，可单测）。
@@ -115,43 +124,4 @@ export function visibleMatchRecords<T extends { oppName?: string }>(
   opponentLabel: string,
 ): T[] {
   return streamerMode ? maskMatchOpponentNames(records, opponentLabel) : records;
-}
-
-/** 默认档遮罩显示时长：对局开始起约 20 秒，覆盖 VS 加载画面 */
-export const STREAMER_MASK_SHOW_MS = 20_000;
-
-export function streamerMaskWithinWindow(
-  startTs: number,
-  now: number,
-  windowMs = STREAMER_MASK_SHOW_MS,
-): boolean {
-  return startTs > 0 && now - startTs < windowMs;
-}
-
-export function streamerMaskMainVisible(opts: {
-  enabled: boolean;
-  preview: boolean;
-  inGame: boolean;
-  always: boolean;
-  withinWindow: boolean;
-}): boolean {
-  return opts.enabled && (opts.preview || (opts.inGame && (opts.always || opts.withinWindow)));
-}
-
-export function streamerMaskBgVisible(opts: {
-  enabled: boolean;
-  preview: boolean;
-  inGame: boolean;
-  hasBg: boolean;
-}): boolean {
-  return opts.enabled && (opts.preview || (opts.inGame && opts.hasBg));
-}
-
-export function streamerMaskTimerDelay(
-  startTs: number,
-  now: number,
-  windowMs = STREAMER_MASK_SHOW_MS,
-  pad = 250,
-): number {
-  return Math.max(pad, startTs + windowMs - now + pad);
 }

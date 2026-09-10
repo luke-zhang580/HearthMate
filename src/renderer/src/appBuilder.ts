@@ -4,7 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { mkCurveChart, reloadDeckLib } from './appDeckLib.js';
-import { fillSelect } from './shared/dom.js';
+import { fillSelect, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import { picksToCurve } from '../../shared/curve.js';
 import {
@@ -247,7 +247,7 @@ export function bindBuilderEvents(): void {
   document.getElementById('btn-builder-encode')?.addEventListener('click', () => {
     void encode();
   });
-  document.getElementById('btn-builder-save')?.addEventListener('click', async () => {
+  onAsync(document.getElementById('btn-builder-save'), 'click', async () => {
     const code = await encode();
     if (!code) return;
     const klass =
@@ -261,7 +261,7 @@ export function bindBuilderEvents(): void {
       setBuilderMsg(t('builder.saveFail'));
     }
   });
-  document.getElementById('btn-builder-copy')?.addEventListener('click', async () => {
+  onAsync(document.getElementById('btn-builder-copy'), 'click', async () => {
     const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
     const msg = document.getElementById('builder-msg');
     if (!ta?.value) return;

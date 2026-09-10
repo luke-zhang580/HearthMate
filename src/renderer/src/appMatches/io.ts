@@ -2,6 +2,7 @@
  * IO 按钮：导出 CSV / 备份 / 分享图。
  */
 import { t, fmt } from '../shared/i18n.js';
+import { onAsync } from '../shared/dom.js';
 import { host, st } from './state.js';
 import { filteredMatches, matchFilterKey } from './filters.js';
 import { buildShareImageDataUrl } from './share.js';
@@ -14,7 +15,7 @@ export function bindMatchesIoButtons(): void {
     msg.className = ok ? 'hint ok' : 'hint';
   };
 
-  host.$('#btn-export-csv').addEventListener('click', async () => {
+  onAsync(host.$('#btn-export-csv'), 'click', async () => {
     const btn = host.$('#btn-export-csv') as HTMLButtonElement;
     btn.disabled = true;
     try {
@@ -29,7 +30,7 @@ export function bindMatchesIoButtons(): void {
     }
   });
 
-  host.$('#btn-backup').addEventListener('click', async () => {
+  onAsync(host.$('#btn-backup'), 'click', async () => {
     const btn = host.$('#btn-backup') as HTMLButtonElement;
     btn.disabled = true;
     try {
@@ -48,7 +49,7 @@ export function bindMatchesIoButtons(): void {
     }
   });
 
-  host.$('#btn-share-image').addEventListener('click', async () => {
+  onAsync(host.$('#btn-share-image'), 'click', async () => {
     const btn = host.$('#btn-share-image') as HTMLButtonElement;
     btn.disabled = true;
     try {

@@ -58,6 +58,22 @@ test('E-06：prefer-const / no-useless-assignment 已升回 error 且退出账�
   assert.equal(ledger[0].includes('no-useless-assignment'), false);
 });
 
+test('E-06：no-misused-promises / no-unused-expressions / switch-exhaustiveness-check 已升 error 且退出账本', () => {
+  const cfg = readText('eslint.config.mjs');
+  assert.match(cfg, /'@typescript-eslint\/no-misused-promises': 'error'/);
+  assert.match(cfg, /'@typescript-eslint\/no-unused-expressions': 'error'/);
+  assert.match(cfg, /'@typescript-eslint\/switch-exhaustiveness-check': 'error'/);
+  const ledger = /LINT_BASELINE_BEGIN[\s\S]*?LINT_BASELINE_END/.exec(cfg);
+  assert.ok(ledger, '账本块缺失');
+  for (const rule of [
+    'no-misused-promises',
+    'no-unused-expressions',
+    'switch-exhaustiveness-check',
+  ]) {
+    assert.equal(ledger[0].includes(rule), false, `${rule} 已是 error，不该留在 warn 账本里`);
+  }
+});
+
 test('E-09：三个根 tsconfig 开启 noUnusedLocals / noUnusedParameters', () => {
   for (const rel of ['tsconfig.shared.json', 'tsconfig.main.json', 'tsconfig.renderer.json']) {
     const co = readJson<TsConfig>(rel).compilerOptions ?? {};
