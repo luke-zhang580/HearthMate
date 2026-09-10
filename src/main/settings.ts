@@ -1,3 +1,4 @@
+import * as fs from 'node:fs';
 import { defaultCounterModes } from './hs/specialCounters';
 import { readJsonObjectSafe, writeJsonAtomic } from './fsSafe';
 import { CURRENT_SETTINGS_VERSION, migrateStoredSettings } from './settingsMigrate';
@@ -81,6 +82,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     obsEnabled: false,
     obsUrl: 'ws://127.0.0.1:4455',
     obsPassword: '',
+    // A-18：远程 OBS 默认不连（密码派生鉴权材料会发往对端），需用户显式 opt-in
+    obsAllowRemote: false,
     turnSound: false,
     turnSoundVolume: 0.5,
     twitchEnabled: false,
@@ -134,6 +137,8 @@ export class SettingsStore {
     // 先按版本迁移，再净化：认识的键校验，不认识的键默认丢弃。
     // 未来版本例外：未知键进 futureUnknown，保存时合并回去且不降 settingsVersion。
     // 文件不存在（全新安装）不算读失败；onReadError 只在存在却读不动时触发。
+    // 全新安装不跑迁移（M-25），但仍要把默认值落一次盘，后续启动才有版本号可读。
+    const fresh = !fs.existsSync(file);
     const loaded = readJsonObjectSafe<Record<string, unknown>>(file, {}, () => {
       this.loadFailed = true;
     });
@@ -152,7 +157,7 @@ export class SettingsStore {
     }
     this.data = { ...defaults, ...clean, settingsVersion: migrated.version };
     if (migrated.future) this.futureUnknown = migrated.leftover;
-    if ((migrateSecrets || migrated.migrated) && !this.loadFailed) this.save();
+    if ((fresh || migrateSecrets || migrated.migrated) && !this.loadFailed) this.save();
     if (this.loadFailed)
       console.warn('[settings] read failed; running on defaults, writes disabled');
   }

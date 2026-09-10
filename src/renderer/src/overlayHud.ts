@@ -14,8 +14,66 @@ import {
   turnProgressPct,
 } from './overlayMath.js';
 import { formatMmSs } from '../../shared/format.js';
-import { CEASELESS_BASE_COST, NAGA_GIANT_BASE_COST } from '../../shared/overlay.js';
-import { streamerMaskGameStartAction } from '../../shared/streamer.js';
+import {
+  BOARD_MARK_I18N,
+  DEMO_SECRET_IDS,
+  GRAVE_POOL_KEYS,
+  abyssalAutoVisible,
+  boardAtkHp,
+  boardKeywordMarks,
+  cardSpecificCounterAuto,
+  ceaselessLabel,
+  classPlayedAutoVisible,
+  collapseChevron,
+  counterHostNeedsRefit,
+  counterBadgeTitle,
+  counterTurnSuffix,
+  countersPatchPlan,
+  cthunBodyStats,
+  elementalStreakAuto,
+  fatigueAutoVisible,
+  fatigueNextDamage,
+  gravePoolBadgeVisible,
+  graveTotalCount,
+  handCostDelta,
+  heroPowerAutoVisible,
+  manaCrystalLine,
+  maskTilePixel,
+  maskTileRatio,
+  menagerieAutoVisible,
+  mullKeepAdviceTrusted,
+  mullKeepTone as mullKeepToneOf,
+  mulliganSectionVisible,
+  nagaGiantCost,
+  nextJadeSize,
+  overloadLabel,
+  playOrderRight,
+  playedThisTurnVisible,
+  ratioPosState,
+  secretPossibleCount,
+  secretsUseDemo,
+  sortSecretCandidates,
+  synergyOnlyAuto,
+  timesCountLabel,
+  turnElapsedSec,
+  weaponAtkDurability,
+  thinkLineShouldShow,
+  turnProgressScale,
+  turnTickDelayMs,
+  turnTimerShouldRun,
+  type CounterBadgeItem,
+} from '../../shared/overlay.js';
+import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
+import { cardIdLookupKeys } from '../../shared/cardId.js';
+import {
+  streamerMaskBgVisible,
+  streamerMaskGameStartAction,
+  streamerMaskMainVisible,
+  streamerMaskTimerDelay,
+  streamerMaskWithinWindow,
+} from '../../shared/streamer.js';
+import { isBattlegroundsType } from '../../shared/matches.js';
+import type { OverlayRatioPos } from '../../shared/types.js';
 
 export interface OverlayHudHost {
   soloPanel: string | null;
@@ -31,20 +89,16 @@ export interface OverlayHudHost {
   tEnum(prefix: string, raw?: string): string;
   streamerMask: HTMLElement | null;
   streamerMaskBg: HTMLElement | null;
-  positionMask?(
-    el: HTMLElement,
-    pos: { x: number; y: number } | undefined,
-    def: { x: number; y: number },
-  ): void;
+  positionMask?(el: HTMLElement, pos: OverlayRatioPos | undefined, def: OverlayRatioPos): void;
 }
 
 let ui: OverlayHudHost;
 let graveMineCollapsed = true;
 let graveOppCollapsed = true;
-let turnElapsedTimer: ReturnType<typeof setInterval> | null = null;
-const STREAMER_MASK_SHOW_MS = 20_000;
-const STREAMER_MASK_DEF = { x: 0.72, y: 0.58 };
-const STREAMER_MASK_BG_DEF = { x: 0.035, y: 0.12 };
+/** 回合秒表：对齐整秒边界的 setTimeout 链（O-16），局外不空跑 */
+let turnElapsedTimer: ReturnType<typeof setTimeout> | null = null;
+const STREAMER_MASK_DEF: OverlayRatioPos = { x: 0.72, y: 0.58 };
+const STREAMER_MASK_BG_DEF: OverlayRatioPos = { x: 0.035, y: 0.12 };
 let streamerMaskGameStart = 0;
 let streamerMaskTimer: ReturnType<typeof setTimeout> | null = null;
 let lastStreamerModeOn: boolean | null = null;
@@ -82,27 +136,31 @@ export function noteStreamerGameFlow(inGame: boolean, streamerModeOn: boolean): 
   lastStreamerModeOn = streamerModeOn;
 }
 
-/** 本地 meta 查询（CORE_ 归一化，与 archetypes.lookupCoreVan 同口径） */
+/** 本地 meta 查询（CORE_/VAN_ 归一化单源：shared/cardId，见 overlayMath.metaOf） */
 type MetaCardVM = NonNullable<AppState['metaStats']>[string];
 
 /** 奥秘助手区块（左键排除/恢复） */
 /** 预览模式的奥秘演示数据（不在对局中且开了预览时展示，便于确认样式与位置） */
-/** 演示奥秘 ID 与 overlayCounters.DEMO_SECRET_IDS 同口径（不新造） */
+/** 演示奥秘 ID 单源：shared/overlay.DEMO_SECRET_IDS（不新造） */
 export function demoSecrets(): SecretVM {
+  const [mirror, barrier, runes] = DEMO_SECRET_IDS;
   return {
     count: 1,
     candidates: [
-      { cardId: 'CORE_EX1_294', name: t('overlay.secretsDemoMirror'), cost: 3, possible: true },
-      { cardId: 'CORE_EX1_289', name: t('overlay.secretsDemoBarrier'), cost: 3, possible: true },
-      { cardId: 'CORE_LOOT_101', name: t('overlay.secretsDemoRunes'), cost: 3, possible: false },
+      { cardId: mirror, name: t('overlay.secretsDemoMirror'), cost: 3, possible: true },
+      { cardId: barrier, name: t('overlay.secretsDemoBarrier'), cost: 3, possible: true },
+      { cardId: runes, name: t('overlay.secretsDemoRunes'), cost: 3, possible: false },
     ],
   };
 }
 
 export function secretSection(): HTMLElement | null {
   if (!liveState()) return null;
-  const preview =
-    !liveState()!.game.inGame && liveState()!.settings.overlayPreview && !liveState()!.secrets; // 与 overlayCounters.secretsUseDemo 同口径
+  const preview = secretsUseDemo(
+    liveState()!.game.inGame,
+    !!liveState()!.settings.overlayPreview,
+    !!liveState()!.secrets,
+  );
   const sec = preview ? demoSecrets() : liveState()!.secrets;
   if (!sec) return null;
   const wrap = document.createElement('div');
@@ -119,12 +177,11 @@ export function secretSection(): HTMLElement | null {
   label.className = 'sep-label';
   label.textContent = `${ui.overlayFoldMark('secrets')} ${secretsTitle}`;
   head.append(label);
-  // 与 overlayCounters.secretPossibleCount 同口径：可能 x / 总 y
-  const possibleN = sec.candidates.filter((c) => c.possible).length;
-  if (sec.candidates.length > 0) {
+  const { possible: possibleN, total: totalN } = secretPossibleCount(sec.candidates);
+  if (totalN > 0) {
     const cnt = document.createElement('span');
     cnt.className = 'sep-count';
-    cnt.textContent = fmt('overlay.secretsPossible', { x: possibleN, y: sec.candidates.length });
+    cnt.textContent = fmt('overlay.secretsPossible', { x: possibleN, y: totalN });
     head.append(cnt);
   }
   head.title = t('overlay.secretHint');
@@ -137,11 +194,7 @@ export function secretSection(): HTMLElement | null {
     row.title = t('overlay.secretConfirmed');
     wrap.append(row);
   }
-  // 与 overlayCounters.sortSecretCandidates 同口径：可能的在前、已排除沉底
-  const ordered = [
-    ...sec.candidates.filter((c) => c.possible),
-    ...sec.candidates.filter((c) => !c.possible),
-  ];
+  const ordered = sortSecretCandidates(sec.candidates);
   for (const c of ordered) {
     const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
     row.classList.add('secret-row');
@@ -243,14 +296,12 @@ export function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
       e.kind === 'quest'
         ? fmt('overlay.questProgress', { x: e.progress ?? 0, y: e.total ?? 0 })
         : e.kind === 'weapon'
-          ? (() => {
-              const dur =
-                e.durability != null ? Math.max(0, e.durability - (e.damage ?? 0)) : undefined;
-              if (e.atk != null && dur != null) return `${e.atk}/${dur}`;
-              if (e.atk != null) return String(e.atk);
-              if (dur != null) return fmt('overlay.weaponDurability', { n: dur });
-              return '';
-            })()
+          ? // 攻/剩余耐久口径单源：shared/overlay.weaponAtkDurability；只有耐久时用带单位的文案
+            e.atk == null && e.durability != null
+            ? fmt('overlay.weaponDurability', {
+                n: weaponAtkDurability(undefined, e.durability, e.damage),
+              })
+            : weaponAtkDurability(e.atk, e.durability, e.damage)
           : e.kind === 'location'
             ? [
                 e.uses != null ? fmt('overlay.locationUses', { n: e.uses }) : '',
@@ -278,27 +329,11 @@ export function playOrderSection(side: 'mine' | 'opp'): HTMLElement | null {
   wrap.append(head);
   if (ui.overlayFold[foldKey]) return wrap;
   for (const m of list) {
-    const atkHp = m.atk != null || m.health != null ? `${m.atk ?? '?'}/${m.health ?? '?'}` : '';
-    const marks = [
-      m.taunt ? t('overlay.boardTaunt') : '',
-      m.divineShield ? t('overlay.boardShield') : '',
-      m.poisonous ? t('overlay.boardPoison') : '',
-      m.reborn ? t('overlay.boardReborn') : '',
-      m.windfury ? t('overlay.boardWindfury') : '',
-      m.stealth ? t('overlay.boardStealth') : '',
-      m.frozen ? t('overlay.boardFrozen') : '',
-      m.dormant ? t('overlay.boardDormant') : '',
-      m.lifesteal ? t('overlay.boardLifesteal') : '',
-      m.silenced ? t('overlay.boardSilence') : '',
-      m.immune ? t('overlay.boardImmune') : '',
-      m.cantAttack ? t('overlay.boardCantAttack') : '',
-    ].filter(Boolean);
+    // 关键词表与 i18n 键单源：shared/overlay.boardKeywordMarks / BOARD_MARK_I18N
+    const atkHp = boardAtkHp(m.atk, m.health);
+    const marks = boardKeywordMarks(m).map((k) => t(BOARD_MARK_I18N[k]));
     const titan = m.titanUsed != null ? fmt('overlay.titanAbilities', { n: m.titanUsed }) : '';
-    const rightBits = [
-      atkHp ? `${atkHp} #${m.playIndex}` : `#${m.playIndex}`,
-      titan,
-      ...marks,
-    ].filter(Boolean);
+    const rightBits = [playOrderRight(m.playIndex, atkHp), titan, ...marks].filter(Boolean);
     const row = ui.mkRow({
       cost: m.cost,
       name: m.name,
@@ -371,7 +406,7 @@ export function patchHeroHp(): void {
       delete el.dataset.sig;
       return;
     }
-    // 与 overlayCounters.heroHudLine 同口径的文本，拆成胶囊：生命(+护甲) / 攻 / 法伤 / 法力
+    // heroHudLine 的同一批字段，拆成胶囊：生命(+护甲) / 攻 / 法伤 / 法力
     const pills: { cls: string; text: string; tip: string }[] = [];
     if (opts.hp != null) {
       const armor = opts.armor ?? 0;
@@ -391,14 +426,7 @@ export function patchHeroHp(): void {
         tip: `${t('overlay.spellPower')} ${opts.spellPower}`,
       });
     }
-    const manaText =
-      opts.mana == null && (opts.manaMax == null || opts.manaMax <= 0)
-        ? ''
-        : opts.mana == null
-          ? String(opts.manaMax)
-          : opts.manaMax == null || opts.manaMax <= 0
-            ? String(opts.mana)
-            : `${opts.mana}/${opts.manaMax}`;
+    const manaText = manaCrystalLine(opts.mana, opts.manaMax) ?? '';
     if (manaText)
       pills.push({ cls: 'mana', text: manaText, tip: `${t('overlay.hudMana')} ${manaText}` });
     const sig = pills.map((p) => `${p.cls}:${p.text}`).join('|');
@@ -472,9 +500,9 @@ export function currentHandSection(): HTMLElement | null {
     const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
     row.classList.add('own-hand-row');
     const tips: string[] = [];
-    // 与 overlayCounters.handCostDelta 同口径：负=减费 / 正=加费
+    // 负=减费 / 正=加费（单源：shared/overlay.handCostDelta）
     const base = c.baseCost ?? c.cost;
-    const delta = c.cost - base;
+    const delta = handCostDelta(c.cost, base);
     if (delta < 0) {
       row.classList.add('cost-down');
       tips.push(
@@ -486,7 +514,8 @@ export function currentHandSection(): HTMLElement | null {
       tips.push(fmt('overlay.handCostUp', { n: delta }), fmt('overlay.handBaseCost', { n: base }));
     }
     const marks = document.createElement('span');
-    marks.className = 'hand-marks';
+    // 与顶部 #hand-marks 弧形容器同名异义：改为 own-hand-marks（O-18）
+    marks.className = 'own-hand-marks';
     const mark = (cls: string, text: string, tip: string) => {
       const m = document.createElement('span');
       m.className = `hand-mark ${cls}`;
@@ -526,9 +555,13 @@ export function currentHandSection(): HTMLElement | null {
 /** 调度助手：对局中 turn≤1 且有我方手牌时，列在卡组面板顶部 */
 export function mulliganSection(): HTMLElement | null {
   if (!liveState()) return null;
-  const mullPhase = !!(liveState()!.game.inGame && liveState()!.game.turn <= 1); // mulliganPhase
   const hand = liveState()!.deck?.mulliganHand;
-  if (!mullPhase || !hand?.length) return null;
+  if (
+    !mulliganSectionVisible(liveState()!.game.inGame, liveState()!.game.turn, hand?.length ?? 0)
+  ) {
+    return null;
+  }
+  if (!hand?.length) return null;
 
   const wrap = document.createElement('div');
   wrap.className = 'mull-block';
@@ -555,12 +588,13 @@ export function mulliganSection(): HTMLElement | null {
         }) +
         metaSampleSuffix(keepSource) +
         (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
-      if (
-        liveState()!.metaStatsSample ||
-        (keepSource === 'cloud' && liveState()!.cloud?.constructed?.aggregate) ||
-        meta.mullKeepReliable !== true ||
-        !meta.mullKeepN
-      ) {
+      const trusted = mullKeepAdviceTrusted({
+        sample: !!liveState()!.metaStatsSample,
+        cloudAggregate: keepSource === 'cloud' && !!liveState()!.cloud?.constructed?.aggregate,
+        reliable: meta.mullKeepReliable,
+        n: meta.mullKeepN,
+      });
+      if (!trusted) {
         // 演示、跨原型聚合、无样本口径或低样本数据：只展示数值，不伪装成可信建议。
         mullKeepTone = 'mid';
         advKey = liveState()!.metaStatsSample
@@ -570,11 +604,11 @@ export function mulliganSection(): HTMLElement | null {
             : 'overlay.mullAggregate';
         advCls = 'mull-adv-none';
       } else {
-        mullKeepTone = k >= 55 ? 'high' : k <= 45 ? 'low' : 'mid'; // mullKeepTone（不是 arenaOfferWrTone）
-        if (k >= 55) {
+        mullKeepTone = mullKeepToneOf(k); // 不是 arenaOfferWrTone
+        if (mullKeepTone === 'high') {
           advKey = 'overlay.mullAdvKeep';
           advCls = 'mull-adv-keep';
-        } else if (k <= 45) {
+        } else if (mullKeepTone === 'low') {
           advKey = 'overlay.mullAdvSwap';
           advCls = 'mull-adv-swap';
         } else {
@@ -604,12 +638,16 @@ export function mulliganSection(): HTMLElement | null {
   return wrap;
 }
 
+/** 墓地机制池徽章 / 子列表规格：键表来自 shared GRAVE_POOL_KEYS（单源，O-18） */
+const GRAVE_POOL_SPECS: readonly { key: (typeof GRAVE_POOL_KEYS)[number]; locale: string }[] =
+  GRAVE_POOL_KEYS.map((key) => ({ key, locale: `grave.pool.${key}` }));
+
 /** 面板末尾的可折叠墓地区块 */
 export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const cards = side === 'mine' ? liveState()?.grave?.mine : liveState()?.grave?.opp;
   if (!cards || cards.length === 0) return null;
   const collapsed = side === 'mine' ? graveMineCollapsed : graveOppCollapsed;
-  const total = cards.reduce((s, c) => s + c.count, 0); // graveTotalCount
+  const total = graveTotalCount(cards);
 
   const wrap = document.createElement('div');
   wrap.className = 'grave-block';
@@ -617,7 +655,7 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const head = document.createElement('div');
   head.className = 'sep grave-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${collapsed ? '▸' : '▾'} ${fmt('overlay.graveyard', { n: total })}`; // collapseChevron
+  head.textContent = `${collapseChevron(collapsed)} ${fmt('overlay.graveyard', { n: total })}`;
   ui.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -632,15 +670,10 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   if (side === 'mine' && pools) {
     const badges = document.createElement('div');
     badges.className = 'grave-pool-badges';
-    const specs: { key: 'resurrect' | 'deathrattle' | 'murloc'; locale: string }[] = [
-      { key: 'resurrect', locale: 'grave.pool.resurrect' },
-      { key: 'deathrattle', locale: 'grave.pool.deathrattle' },
-      { key: 'murloc', locale: 'grave.pool.murloc' },
-    ];
     let any = false;
-    for (const s of specs) {
+    for (const s of GRAVE_POOL_SPECS) {
       const p = pools[s.key];
-      if (!p || p.count <= 0) continue;
+      if (!gravePoolBadgeVisible(p?.count)) continue;
       any = true;
       const b = document.createElement('span');
       b.className = 'grave-pool-badge';
@@ -653,12 +686,7 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
 
   if (!collapsed) {
     if (side === 'mine' && pools) {
-      const specs: { key: 'resurrect' | 'deathrattle' | 'murloc'; locale: string }[] = [
-        { key: 'resurrect', locale: 'grave.pool.resurrect' },
-        { key: 'deathrattle', locale: 'grave.pool.deathrattle' },
-        { key: 'murloc', locale: 'grave.pool.murloc' },
-      ];
-      for (const s of specs) {
+      for (const s of GRAVE_POOL_SPECS) {
         const p = pools[s.key];
         if (!p?.cards?.length) continue;
         const sub = document.createElement('div');
@@ -667,8 +695,13 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
         wrap.append(sub);
         for (const c of p.cards) {
           wrap.append(
-            ui.mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }),
-          ); // timesCountLabel
+            ui.mkRow({
+              cost: c.cost,
+              name: c.name,
+              right: timesCountLabel(c.count),
+              cardId: c.cardId,
+            }),
+          );
         }
       }
     }
@@ -676,7 +709,14 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
     const discarded = cards.filter((c) => c.kind === 'discarded');
     const milled = cards.filter((c) => c.kind === 'milled');
     for (const c of died) {
-      wrap.append(ui.mkRow({ cost: c.cost, name: c.name, right: `×${c.count}`, cardId: c.cardId }));
+      wrap.append(
+        ui.mkRow({
+          cost: c.cost,
+          name: c.name,
+          right: timesCountLabel(c.count),
+          cardId: c.cardId,
+        }),
+      );
     }
     if (discarded.length) {
       const sub = document.createElement('div');
@@ -712,22 +752,23 @@ export function updateTurnElapsed(): void {
   const g = liveState()?.game;
   if (!g?.inGame) {
     if (el) el.textContent = '';
-    if (bar) bar.style.width = '0%';
+    if (bar) bar.style.transform = 'scaleX(0)';
     ribbon?.classList.remove('tone-warn', 'tone-rope');
     return;
   }
   const now = Date.now();
   const bits: string[] = [];
   let tone: 'ok' | 'warn' | 'rope' = 'ok';
-  if (g.matchStartedAt) bits.push(formatMmSs((now - g.matchStartedAt) / 1000));
+  if (g.matchStartedAt) bits.push(formatMmSs(turnElapsedSec(now, g.matchStartedAt)));
   if (g.turnStartedAt) {
-    const sec = (now - g.turnStartedAt) / 1000;
+    const sec = turnElapsedSec(now, g.turnStartedAt);
     bits.push(`⏱ ${formatMmSs(sec)}`);
-    // 与 overlayCounters.turnTimerTone / turnProgressPct 同口径（75s 预算，最后 20s 预警）
+    // 75s 预算，最后 20s 预警（单源：shared/overlay.turnTimerTone / turnProgressPct）
     tone = turnTimerTone(sec);
-    if (bar) bar.style.width = `${turnProgressPct(sec)}%`;
+    // 进度条走 transform: scaleX（合成层，不触发布局；CSS 已去掉 width 过渡，O-08）
+    if (bar) bar.style.transform = `scaleX(${turnProgressScale(turnProgressPct(sec)).toFixed(4)})`;
   } else if (bar) {
-    bar.style.width = '0%';
+    bar.style.transform = 'scaleX(0)';
   }
   if (el) el.textContent = bits.length ? bits.join(' · ') : '';
   if (ribbon) {
@@ -736,17 +777,40 @@ export function updateTurnElapsed(): void {
   }
 }
 
+/**
+ * 回合秒表定时器：对齐 turnStartedAt / matchStartedAt 的整秒边界逐跳（不跳秒、不停两拍），
+ * 局外 / 关闭计时时自行停掉（不再每秒空跑）；对局开始由 onState / 卡组面板重建再次 ensure（O-16）。
+ */
 export function ensureTurnElapsedTimer(): void {
   if (turnElapsedTimer) return;
-  turnElapsedTimer = setInterval(updateTurnElapsed, 1000);
+  if (!turnTimerAlive()) return;
+  scheduleTurnTick();
+}
+
+function turnTimerAlive(): boolean {
+  const s = liveState();
+  const g = s?.game;
+  return turnTimerShouldRun({
+    inGame: !!g?.inGame,
+    showTimer: !!s?.settings.showTimer,
+    turnStartedAt: g?.turnStartedAt,
+    matchStartedAt: g?.matchStartedAt,
+  });
+}
+
+function scheduleTurnTick(): void {
+  const g = liveState()?.game;
+  const delay = turnTickDelayMs(Date.now(), g?.turnStartedAt || g?.matchStartedAt);
+  turnElapsedTimer = setTimeout(() => {
+    turnElapsedTimer = null;
+    updateTurnElapsed();
+    if (turnTimerAlive()) scheduleTurnTick();
+  }, delay);
 }
 
 export function counterVis(id: SpecialCounterId, side: 'mine' | 'opp', auto: boolean): boolean {
-  const mode = liveState()?.settings.counterModes?.[id]?.[side];
-  // 与 specialCounters.shouldShowCounter 同口径
-  if (mode === 'never') return false;
-  if (mode === 'always') return true;
-  return auto;
+  // 三态口径单源：shared/counters.shouldShowCounter（C-04）
+  return shouldShowCounter(liveState()?.settings.counterModes?.[id]?.[side], auto);
 }
 
 type CounterSide = 'mine' | 'opp';
@@ -770,18 +834,14 @@ interface CounterCtx {
 /**
  * 计数徽章规格（表驱动）。id 与 SPECIAL_COUNTER_IDS 同表——specialCounters.test 源码锁
  * 扫描每个 `id: 'x'` 字面量。value 返回 null = 该侧无数据（连 Always 也隐藏）。
- * auto 与 overlayCounters 的纯函数同口径（fatigueAutoVisible / cardSpecificCounterAuto /
- * synergyOnlyAuto / elementalStreakAuto …）。
+ * auto 直接调用 shared/overlay 的纯函数（fatigueAutoVisible / cardSpecificCounterAuto /
+ * synergyOnlyAuto / elementalStreakAuto …），不再手抄。
  */
 interface CounterSpec {
   id: SpecialCounterId;
   tone: CounterTone;
   value(c: CountersVM, side: CounterSide, ctx: CounterCtx): string | null;
   auto(c: CountersVM, side: CounterSide, ctx: CounterCtx): boolean;
-  /** 对手侧日志不可得（发现次数 / 手牌龙数）——与 app.ts 设置页禁用项同表 */
-  oppUnavailable?: boolean;
-  /** 单例：双方同值，只挂在我方面板（无界空宇） */
-  singleton?: boolean;
 }
 
 function num(c: CountersVM, side: CounterSide, mine: NumKey, opp: NumKey): number {
@@ -793,12 +853,7 @@ function flag(c: CountersVM, side: CounterSide, mine: FlagKey, opp: FlagKey): bo
   return !!c[side === 'mine' ? mine : opp];
 }
 
-/** 本局累计 + 本回合（与 overlayCounters.counterTurnSuffix 同口径） */
-function turnSuffix(total: number, thisTurn: number): string {
-  return thisTurn > 0 ? `${total} (${thisTurn})` : String(total);
-}
-
-/** 「有数值或有协同」的卡牌专属计数（与 overlayCounters.cardSpecificCounterAuto 同口径） */
+/** 「有数值或有协同」的卡牌专属计数（单源：shared/overlay.cardSpecificCounterAuto） */
 function cardCounter(
   id: SpecialCounterId,
   tone: CounterTone,
@@ -812,11 +867,12 @@ function cardCounter(
     id,
     tone,
     value: (c, s) => format(num(c, s, mine, opp)),
-    auto: (c, s, x) => !x.bg && (num(c, s, mine, opp) > 0 || flag(c, s, mineSyn, oppSyn)),
+    auto: (c, s, x) =>
+      cardSpecificCounterAuto(x.bg, num(c, s, mine, opp), flag(c, s, mineSyn, oppSyn)),
   };
 }
 
-/** 只有协同卡（卡组 / 对手已打出或导入）才自动显示（Firestone `cards` 门控；与 overlayCounters.synergyOnlyAuto 同口径） */
+/** 只有协同卡（卡组 / 对手已打出或导入）才自动显示（Firestone `cards` 门控；单源：shared/overlay.synergyOnlyAuto） */
 function synergyCounter(
   id: SpecialCounterId,
   tone: CounterTone,
@@ -830,7 +886,7 @@ function synergyCounter(
     id,
     tone,
     value: (c, s) => format(num(c, s, mine, opp)),
-    auto: (c, s, x) => !x.bg && flag(c, s, mineSyn, oppSyn),
+    auto: (c, s, x) => synergyOnlyAuto(x.bg, flag(c, s, mineSyn, oppSyn)),
   };
 }
 
@@ -838,19 +894,17 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
   {
     id: 'fatigue',
     tone: 'resource',
-    // 下次伤害 = overlayCounters.fatigueNextDamage
-    value: (c, s) => String(num(c, s, 'myFatigue', 'oppFatigue') + 1),
-    // 与 overlayCounters.fatigueAutoVisible 同口径：任一方疲劳>0 或牌库≤6
-    auto: (c, s, x) => {
-      const any = c.myFatigue > 0 || c.oppFatigue > 0 || x.deckLeft <= 6;
-      return any && (num(c, s, 'myFatigue', 'oppFatigue') > 0 || x.deckLeft <= 6);
-    },
+    value: (c, s) => String(fatigueNextDamage(num(c, s, 'myFatigue', 'oppFatigue'))),
+    // 任一方疲劳>0 或牌库≤6（单源：shared/overlay.fatigueAutoVisible），再按本侧收窄
+    auto: (c, s, x) =>
+      fatigueAutoVisible(c.myFatigue, c.oppFatigue, x.deckLeft) &&
+      (num(c, s, 'myFatigue', 'oppFatigue') > 0 || x.deckLeft <= 6),
   },
   {
     id: 'died',
     tone: 'game',
     value: (c, s) =>
-      turnSuffix(
+      counterTurnSuffix(
         num(c, s, 'myMinionsDied', 'oppMinionsDied'),
         num(c, s, 'myMinionsDiedThisTurn', 'oppMinionsDiedThisTurn'),
       ),
@@ -862,7 +916,7 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
     id: 'drawn',
     tone: 'game',
     value: (c, s) =>
-      turnSuffix(
+      counterTurnSuffix(
         num(c, s, 'myCardsDrawn', 'oppCardsDrawn'),
         num(c, s, 'myCardsDrawnThisTurn', 'oppCardsDrawnThisTurn'),
       ),
@@ -874,8 +928,9 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
     id: 'played',
     tone: 'turn',
     value: (c, s) => String(num(c, s, 'myCardsPlayedThisTurn', 'oppCardsPlayedThisTurn')),
-    // 与 overlayCounters.playedThisTurnVisible 同口径：结算画面不残留本回合出牌
-    auto: (c, s, x) => x.inGame && num(c, s, 'myCardsPlayedThisTurn', 'oppCardsPlayedThisTurn') > 0,
+    // 结算画面不残留本回合出牌（单源：shared/overlay.playedThisTurnVisible）
+    auto: (c, s, x) =>
+      playedThisTurnVisible(x.inGame, num(c, s, 'myCardsPlayedThisTurn', 'oppCardsPlayedThisTurn')),
   },
   {
     id: 'atk',
@@ -944,7 +999,7 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
     value: (c, s) => {
       const owed = num(c, s, 'myOverloadOwed', 'oppOverloadOwed');
       const locked = num(c, s, 'myOverloadLocked', 'oppOverloadLocked');
-      return `${owed}${locked ? `/${locked}` : ''}`;
+      return overloadLabel(owed, locked);
     },
     auto: (c, s, x) =>
       num(c, s, 'myOverloadOwed', 'oppOverloadOwed') > 0 ||
@@ -975,47 +1030,52 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
     id: 'heroPower',
     tone: 'game',
     value: (c, s) => String(num(c, s, 'myHeroPower', 'oppHeroPower')),
-    // 与 overlayCounters.heroPowerAutoVisible 同口径
-    auto: (c, s) => num(c, s, 'myHeroPower', 'oppHeroPower') > 0,
+    auto: (c, s) => heroPowerAutoVisible(num(c, s, 'myHeroPower', 'oppHeroPower')),
   },
   {
     id: 'menagerie',
     tone: 'tribe',
     value: (c, s) =>
       (s === 'mine' ? c.myTribes : c.oppTribes).map((r) => ui.tEnum('race', r)).join(' '),
-    // 与 overlayCounters.menagerieAutoVisible 同口径
-    auto: (c, s) => (s === 'mine' ? c.myTribes : c.oppTribes).length >= 2,
+    auto: (c, s) => menagerieAutoVisible((s === 'mine' ? c.myTribes : c.oppTribes).length),
   },
   {
     id: 'classPlayed',
     tone: 'game',
     value: (c, s) => String(num(c, s, 'myClassPlayed', 'oppClassPlayed')),
-    // 与 overlayCounters.classPlayedAutoVisible 同口径
-    auto: (c, s, x) => !x.bg && num(c, s, 'myClassPlayed', 'oppClassPlayed') > 0,
+    auto: (c, s, x) => classPlayedAutoVisible(num(c, s, 'myClassPlayed', 'oppClassPlayed'), x.bg),
   },
   {
     id: 'cthun',
     tone: 'card',
-    // overlayCounters.cthunBodyStats：本体 6/6 + 加成
-    value: (c, s) =>
-      `${6 + Math.max(0, num(c, s, 'myCthunAtk', 'oppCthunAtk'))}/${6 + Math.max(0, num(c, s, 'myCthunHp', 'oppCthunHp'))}`,
+    // 本体 6/6 + 加成（单源：shared/overlay.cthunBodyStats）
+    value: (c, s) => {
+      const body = cthunBodyStats(
+        num(c, s, 'myCthunAtk', 'oppCthunAtk'),
+        num(c, s, 'myCthunHp', 'oppCthunHp'),
+      );
+      return `${body.atk}/${body.hp}`;
+    },
     auto: (c, s, x) =>
-      !x.bg &&
-      (num(c, s, 'myCthunAtk', 'oppCthunAtk') > 0 ||
-        num(c, s, 'myCthunHp', 'oppCthunHp') > 0 ||
-        flag(c, s, 'myCthunSynergy', 'oppCthunSynergy')),
+      cardSpecificCounterAuto(
+        x.bg,
+        Math.max(num(c, s, 'myCthunAtk', 'oppCthunAtk'), num(c, s, 'myCthunHp', 'oppCthunHp')),
+        flag(c, s, 'myCthunSynergy', 'oppCthunSynergy'),
+      ),
   },
   {
     id: 'jade',
     tone: 'card',
-    // overlayCounters.nextJadeSize
     value: (c, s) => {
-      const n = Math.max(0, num(c, s, 'myJade', 'oppJade')) + 1;
+      const n = nextJadeSize(num(c, s, 'myJade', 'oppJade'));
       return `${n}/${n}`;
     },
     auto: (c, s, x) =>
-      !x.bg &&
-      (num(c, s, 'myJade', 'oppJade') > 0 || flag(c, s, 'myJadeSynergy', 'oppJadeSynergy')),
+      cardSpecificCounterAuto(
+        x.bg,
+        num(c, s, 'myJade', 'oppJade'),
+        flag(c, s, 'myJadeSynergy', 'oppJadeSynergy'),
+      ),
   },
   cardCounter(
     'galakrond',
@@ -1053,9 +1113,8 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
       const v = s === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse;
       return v == null ? null : String(v);
     },
-    // 与 overlayCounters.abyssalAutoVisible 同口径
     auto: (c, s, x) =>
-      !x.bg && (s === 'mine' ? (c.myAbyssalCurse ?? 0) : (c.oppAbyssalCurse ?? 0)) > 0,
+      abyssalAutoVisible(s === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse, x.bg),
   },
   cardCounter('imbue', 'card', 'myImbue', 'oppImbue', 'myImbueSynergy', 'oppImbueSynergy'),
   cardCounter(
@@ -1112,10 +1171,9 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
   ),
   {
     id: 'discovers',
-    tone: 'game',
-    oppUnavailable: true,
     value: (c) => String(c.myDiscovers),
-    auto: (c, _s, x) => !x.bg && !!c.myDiscoversSynergy,
+    tone: 'game',
+    auto: (c, _s, x) => synergyOnlyAuto(x.bg, !!c.myDiscoversSynergy),
   },
   synergyCounter(
     'heroAttacks',
@@ -1129,11 +1187,14 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
     id: 'elementalStreak',
     tone: 'tribe',
     value: (c, s) => String(num(c, s, 'myElementalStreak', 'oppElementalStreak')),
-    // 与 overlayCounters.elementalStreakAuto 同口径：协同卡，或对手已连 ≥2 回合
+    // 协同卡，或对手已连 ≥2 回合（单源：shared/overlay.elementalStreakAuto）
     auto: (c, s, x) =>
-      !x.bg &&
-      (flag(c, s, 'myElementalStreakSynergy', 'oppElementalStreakSynergy') ||
-        (s === 'opp' && num(c, s, 'myElementalStreak', 'oppElementalStreak') >= 2)),
+      elementalStreakAuto(
+        s,
+        num(c, s, 'myElementalStreak', 'oppElementalStreak'),
+        flag(c, s, 'myElementalStreakSynergy', 'oppElementalStreakSynergy'),
+        x.bg,
+      ),
   },
   synergyCounter(
     'locationsUsed',
@@ -1220,17 +1281,15 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
   {
     id: 'ceaseless',
     tone: 'card',
-    singleton: true,
-    // 与 overlayCounters.ceaselessLabel 同口径：当前费用 (事件数)
-    value: (c) => `${Math.max(0, CEASELESS_BASE_COST - Math.max(0, c.ceaseless))} (${c.ceaseless})`,
-    auto: (c, _s, x) => !x.bg && !!c.ceaselessSynergy,
+    // 当前费用 (事件数)（单源：shared/overlay.ceaselessLabel）
+    value: (c) => ceaselessLabel(c.ceaseless),
+    auto: (c, _s, x) => synergyOnlyAuto(x.bg, !!c.ceaselessSynergy),
   },
   {
     id: 'dragonsInHand',
     tone: 'tribe',
-    oppUnavailable: true,
     value: (c) => String(c.myDragonsInHand),
-    auto: (c, _s, x) => !x.bg && !!c.myDragonsInHandSynergy,
+    auto: (c, _s, x) => synergyOnlyAuto(x.bg, !!c.myDragonsInHandSynergy),
   },
   synergyCounter(
     'notInDeck',
@@ -1255,8 +1314,8 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
     'oppSpellMana',
     'mySpellManaSynergy',
     'oppSpellManaSynergy',
-    // 与 overlayCounters.nagaGiantCost 同口径：花费 → 纳迦巨人当前费用
-    (v) => `${v} → ${Math.max(0, NAGA_GIANT_BASE_COST - v)}`,
+    // 花费 → 纳迦巨人当前费用（单源：shared/overlay.nagaGiantCost）
+    (v) => `${v} → ${nagaGiantCost(v)}`,
   ),
   synergyCounter(
     'libramReduction',
@@ -1282,25 +1341,24 @@ function counterBadge(spec: CounterSpec, value: string): HTMLElement {
   val.className = 'counter-val';
   val.textContent = value;
   el.append(lab, val);
-  const tip = tOr(`counterTip.${spec.id}`, '');
-  el.title = tip ? `${label} · ${value}\n${tip}` : `${label} · ${value}`;
+  el.title = counterBadgeTitle(label, value, tOr(`counterTip.${spec.id}`, ''));
   return el;
 }
 
-export function renderCounters(
-  hostId: 'deck-counters' | 'opp-counters',
-  side: 'mine' | 'opp',
-): void {
-  const host = document.getElementById(hostId);
-  if (!host) return;
-  host.innerHTML = '';
+const COUNTER_SPEC_BY_ID: ReadonlyMap<string, CounterSpec> = new Map(
+  COUNTER_SPECS.map((spec) => [spec.id, spec]),
+);
+
+/** 本帧某侧可见的计数徽章（id 序即 DOM 序）；关闭计数器或无数据时为空 */
+function visibleCounters(side: 'mine' | 'opp'): CounterBadgeItem[] {
+  const out: CounterBadgeItem[] = [];
+  if (!liveState()?.settings.showCounters) return out;
   const c = liveState()?.counters;
-  if (!c) return;
+  if (!c) return out;
   const klass = side === 'mine' ? liveState()?.game.myClass : liveState()?.opp.klass;
   const ctx: CounterCtx = {
     inGame: !!liveState()?.game.inGame,
-    // 与 tracker.isBattlegroundsType 同口径
-    bg: String(liveState()?.game.gameType ?? '').startsWith('GT_BATTLEGROUNDS'),
+    bg: isBattlegroundsType(liveState()?.game.gameType),
     klass,
     isDk: klass === 'DEATHKNIGHT',
     deckLeft:
@@ -1309,20 +1367,56 @@ export function renderCounters(
         : (liveState()?.opp.deckCount ?? 99),
   };
   for (const spec of COUNTER_SPECS) {
-    if (side === 'opp' && (spec.oppUnavailable || spec.singleton)) continue;
+    // 对手侧不可得 / 单例：与设置页同表（shared/counters.counterSideAvailable，C-22）
+    if (!counterSideAvailable(spec.id, side)) continue;
     const value = spec.value(c, side, ctx);
     if (value == null) continue;
     if (!counterVis(spec.id, side, spec.auto(c, side, ctx))) continue;
-    host.append(counterBadge(spec, value));
+    out.push({ id: spec.id, value });
   }
+  return out;
+}
+
+function renderCounterItems(host: HTMLElement, items: readonly CounterBadgeItem[]): void {
+  host.innerHTML = '';
+  for (const item of items) {
+    const spec = COUNTER_SPEC_BY_ID.get(item.id);
+    if (spec) host.append(counterBadge(spec, item.value));
+  }
+}
+
+/** 徽章集合不变、只有数值变：原位改 .counter-val 与 title，不重建、不打断悬停 tooltip */
+function patchCounterValues(host: HTMLElement, items: readonly CounterBadgeItem[]): boolean {
+  const badges = host.children;
+  if (badges.length !== items.length) return false;
+  for (let i = 0; i < items.length; i++) {
+    const badge = badges[i] as HTMLElement;
+    const item = items[i]!;
+    if (badge.dataset.counter !== item.id) return false;
+    const val = badge.querySelector<HTMLElement>('.counter-val');
+    if (!val) return false;
+    if (val.textContent !== item.value) {
+      val.textContent = item.value;
+      badge.title = counterBadgeTitle(
+        t(`counter.${item.id}`),
+        item.value,
+        tOr(`counterTip.${item.id}`, ''),
+      );
+    }
+  }
+  return true;
 }
 
 export function thinkLineText(): string | null {
   const game = liveState()?.game;
-  // 与 overlayCounters.thinkLineShouldShow 同口径
-  if (!liveState()?.settings.showTimer) return null;
-  if (!game || (!game.inGame && !game.result)) return null;
-  if ((game.myThinkSec ?? 0) === 0 && (game.oppThinkSec ?? 0) === 0 && !game.inGame) return null;
+  const show = thinkLineShouldShow({
+    showTimer: !!liveState()?.settings.showTimer,
+    inGame: game?.inGame,
+    result: game?.result,
+    myThinkSec: game?.myThinkSec,
+    oppThinkSec: game?.oppThinkSec,
+  });
+  if (!show || !game) return null;
   return fmt('counter.think', {
     my: formatMmSs(game.myThinkSec ?? 0),
     opp: formatMmSs(game.oppThinkSec ?? 0),
@@ -1379,20 +1473,33 @@ export function metaSourcesForIds(ids: string[]): unknown {
   const out: Record<string, NonNullable<AppState['metaStatsSources']>[string]> = {};
   for (const id of ids) {
     if (!id || out[id]) continue;
-    const norm = id.replace(/^(CORE_|VAN_)/i, '');
-    const sources = sourceMap[id] ?? sourceMap[norm] ?? sourceMap[`CORE_${norm}`];
+    // 多键查找单源：shared/cardId.cardIdLookupKeys（D-17）
+    let sources: NonNullable<AppState['metaStatsSources']>[string] | undefined;
+    for (const key of cardIdLookupKeys(id)) {
+      sources = sourceMap[key];
+      if (sources) break;
+    }
     if (sources) out[id] = sources;
   }
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** 两侧徽章上次渲染的 (id, value) 序列；null = 尚未渲染过 */
+const lastCounterItems: { deck: CounterBadgeItem[] | null; opp: CounterBadgeItem[] | null } = {
+  deck: null,
+  opp: null,
+};
+
 /**
  * 跳过整面板重建时只刷新计数器徽章。
  * 计数器数值（含场攻、疲劳、亡语数等）一律不进面板内容指纹：
  * 徽章位于 .panel-body 之外，每帧在此独立刷新，面板 body 不读 counters。
+ * O-07：按 (spec.id, value) 序列决策——全同则零 DOM 写零布局读；只有数值变则原位改 .counter-val；
+ * 集合变才整建。语言切换（lang）会经面板整建路径连带重建徽章文案（见下）。
  */
 export function patchCounters(): { deck: boolean; opp: boolean } {
   const changed = { deck: false, opp: false };
+  const lang = liveState()?.lang ?? '';
   const patchHost = (
     hostId: 'deck-counters' | 'opp-counters',
     side: 'mine' | 'opp',
@@ -1400,29 +1507,59 @@ export function patchCounters(): { deck: boolean; opp: boolean } {
   ) => {
     const host = document.getElementById(hostId);
     if (!host) return;
-    const prev = { count: host.childElementCount, height: host.offsetHeight };
-    if (liveState()?.settings.showCounters) renderCounters(hostId, side);
-    else host.innerHTML = '';
-    const next = { count: host.childElementCount, height: host.offsetHeight };
-    // 与 overlayCounters.counterHostNeedsRefit 同口径
-    if (prev.count !== next.count || prev.height !== next.height) changed[key] = true;
+    const items = visibleCounters(side);
+    let plan = countersPatchPlan(lastCounterItems[key], items);
+    // 徽章标签 / tooltip 随语言：语言切换时强制整建
+    if (plan !== 'rebuild' && host.dataset.lang !== lang) plan = items.length ? 'rebuild' : plan;
+    if (plan === 'none') return;
+    if (plan === 'values' && patchCounterValues(host, items)) {
+      lastCounterItems[key] = items;
+      // 数值变宽可能改变换行：只在真的改了数值时各测一次高度
+      const h = host.offsetHeight;
+      if (
+        counterHostNeedsRefit(
+          { count: Number(host.dataset.count ?? -1), height: Number(host.dataset.h) },
+          { count: items.length, height: h },
+        )
+      ) {
+        host.dataset.h = String(h);
+        host.dataset.count = String(items.length);
+        changed[key] = true;
+      }
+      return;
+    }
+    renderCounterItems(host, items);
+    host.dataset.lang = lang;
+    lastCounterItems[key] = items;
+    // 集合变化（含首帧）：徽章增减会改变内容区可用高度，交给 refit
+    host.dataset.h = String(host.offsetHeight);
+    host.dataset.count = String(items.length);
+    changed[key] = true;
   };
   if (ui.soloPanel !== 'opp') patchHost('deck-counters', 'mine', 'deck');
   if (ui.soloPanel !== 'deck') patchHost('opp-counters', 'opp', 'opp');
   return changed;
 }
 
-/** 遮罩贴片定位：位置为屏幕比例（0–1），-1 用默认；夹紧到视口内 */
+/** 比例坐标非法（像素值误入）只告警一次，避免每帧刷屏 */
+const ratioPosWarned = new WeakSet<HTMLElement>();
+
+/** 遮罩贴片定位：位置为屏幕比例（0–1，OverlayRatioPos），-1 用默认；夹紧到视口内 */
 export function positionMaskTile(
   el: HTMLElement,
-  pos: { x: number; y: number } | undefined,
-  def: { x: number; y: number },
+  pos: OverlayRatioPos | undefined,
+  def: OverlayRatioPos,
 ): void {
-  // 与 overlayCounters.maskTileRatio / maskTilePixel 同口径
-  const xr = pos && pos.x >= 0 && pos.x <= 1 ? pos.x : def.x;
-  const yr = pos && pos.y >= 0 && pos.y <= 1 ? pos.y : def.y;
-  el.style.left = `${Math.max(0, Math.min(Math.round(xr * innerWidth), innerWidth - 48))}px`;
-  el.style.top = `${Math.max(0, Math.min(Math.round(yr * innerHeight), innerHeight - 24))}px`;
+  // 比例/像素换算单源：shared/overlay.maskTileRatio / maskTilePixel；>1 不再静默回退而是告警（O-12）
+  const state = ratioPosState(pos);
+  if (state === 'invalid' && !ratioPosWarned.has(el)) {
+    ratioPosWarned.add(el);
+    console.warn('[overlay] ratio position out of range (pixel value stored?):', el.id, pos);
+  }
+  // 非法（像素值误入）整体回退默认，不做单轴混用
+  const { x: xr, y: yr } = maskTileRatio(state === 'ratio' ? pos : undefined, def);
+  el.style.left = `${maskTilePixel(xr, innerWidth, 48)}px`;
+  el.style.top = `${maskTilePixel(yr, innerHeight, 24)}px`;
 }
 
 /**
@@ -1437,18 +1574,21 @@ export function renderStreamerMasks(): void {
   const inGame = liveState()!.game.inGame;
   const enabled = !ui.soloPanel && s.overlayEnabled && !!s.streamerMode;
   const preview = !inGame && !!s.overlayPreview;
-  // 与 streamerMode.streamerMaskWithinWindow / streamerMaskMainVisible / streamerMaskBgVisible 同口径
   const now = Date.now();
-  const withinWindow =
-    streamerMaskGameStart > 0 && now - streamerMaskGameStart < STREAMER_MASK_SHOW_MS;
-  const showMain = enabled && (preview || (inGame && (!!s.streamerMaskAlways || withinWindow)));
-  const showBg = enabled && (preview || (inGame && !!liveState()!.bg));
+  const withinWindow = streamerMaskWithinWindow(streamerMaskGameStart, now);
+  const showMain = streamerMaskMainVisible({
+    enabled,
+    preview,
+    inGame,
+    always: !!s.streamerMaskAlways,
+    withinWindow,
+  });
+  const showBg = streamerMaskBgVisible({ enabled, preview, inGame, hasBg: !!liveState()!.bg });
   ui.streamerMask.classList.toggle('hidden', !showMain);
   ui.streamerMaskBg.classList.toggle('hidden', !showBg);
   // 默认档：窗口期内挂一只到期重绘的定时器把遮罩收起（render 自愈重挂，幂等）
   if (showMain && inGame && !s.streamerMaskAlways && !streamerMaskTimer) {
-    // 与 streamerMode.streamerMaskTimerDelay 同口径
-    const left = Math.max(250, streamerMaskGameStart + STREAMER_MASK_SHOW_MS - now + 250);
+    const left = streamerMaskTimerDelay(streamerMaskGameStart, now);
     streamerMaskTimer = setTimeout(() => {
       streamerMaskTimer = null;
       ui.scheduleRender();

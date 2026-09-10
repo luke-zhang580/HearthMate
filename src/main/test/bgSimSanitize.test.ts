@@ -22,6 +22,8 @@ import {
   simProResultReady,
   boardToSimPayload,
 } from '../bgSimSanitize';
+import * as sanitizeMod from '../bgSimSanitize';
+import { MAX_SIM_ITERATIONS as ENGINE_MAX_SIM_ITERATIONS } from '../bgSim';
 
 const SEED = 1;
 
@@ -192,4 +194,110 @@ test('sanitizeSimAnomalies：白名单放行、名单外丢弃', () => {
   assert.deepEqual(parseSimBattlePayload({ anomalies: ['BG27_Anomaly_802'] }).anomalies, [
     'BG27_Anomaly_802',
   ]);
+});
+
+test('B-13：splitSimAnomalies 区分名单内 / 名单外；simManualBlockReason 纯判定', () => {
+  const { splitSimAnomalies, simManualBlockReason, simBlockError } = sanitizeMod;
+  const split = splitSimAnomalies([
+    'BG27_Anomaly_802',
+    'BG27_Anomaly_000',
+    '',
+    7,
+    'BG27_Anomaly_802',
+  ]);
+  assert.deepEqual(split, { accepted: ['BG27_Anomaly_802'], rejected: ['BG27_Anomaly_000'] });
+  assert.equal(
+    simManualBlockReason({
+      rejectedAnomalies: ['X'],
+      anomalies: [],
+      megaWindfury: false,
+      live: 'duo',
+    }),
+    'anomaly',
+    '入参携带名单外异常优先于对局原因',
+  );
+  assert.equal(
+    simManualBlockReason({
+      rejectedAnomalies: [],
+      anomalies: [],
+      megaWindfury: true,
+      live: 'trinket',
+    }),
+    'trinket',
+  );
+  assert.equal(
+    simManualBlockReason({
+      rejectedAnomalies: [],
+      anomalies: ['BG27_Anomaly_802'],
+      megaWindfury: true,
+    }),
+    'mega-windfury',
+  );
+  assert.equal(
+    simManualBlockReason({
+      rejectedAnomalies: [],
+      anomalies: ['BG27_Anomaly_802'],
+      megaWindfury: false,
+    }),
+    undefined,
+  );
+  assert.equal(simBlockError('dark-gift'), 'unsupported:dark-gift');
+  const parsed = parseSimBattlePayload({ anomalies: ['BG27_Anomaly_000'] });
+  assert.deepEqual(
+    parsed.rejectedAnomalies,
+    ['BG27_Anomaly_000'],
+    'payload 记录被拒异常而非静默丢弃',
+  );
+  // ipcSchema 的 validator 先 parse 一遍、handler 再 parse 一遍：被拒异常不得被洗掉
+  const twice = parseSimBattlePayload(parseSimBattlePayload({ anomalies: ['BG27_Anomaly_000'] }));
+  assert.deepEqual(twice.rejectedAnomalies, ['BG27_Anomaly_000'], '二次 parse 幂等');
+  assert.deepEqual(
+    parseSimBattlePayload(
+      parseSimBattlePayload({ anomalies: ['BG27_Anomaly_802', 'BG27_Anomaly_000'] }),
+    ).anomalies,
+    ['BG27_Anomaly_802'],
+  );
+});
+
+test('B-02：sanitizeSimExtras 字段重建——手牌上限 10、剥 megaWindfury、任务 ≤ 4、血宝石取整', () => {
+  const { sanitizeSimExtras } = sanitizeMod;
+  assert.equal(sanitizeSimExtras(null), undefined);
+  assert.equal(sanitizeSimExtras({}), undefined, '无有效项 → undefined');
+  assert.equal(sanitizeSimExtras({ heroPower: { cardId: '' } }), undefined);
+  const e = sanitizeSimExtras({
+    heroPower: { cardId: 'HP'.padEnd(80, 'x'), used: 'yes' },
+    questRewards: ['Q1', 'Q1', 'Q2', 3, 'Q3', 'Q4', 'Q5'],
+    hand: Array.from({ length: 12 }, (_, i) => ({
+      cardId: `H${i}`,
+      atk: i,
+      health: 1,
+      megaWindfury: true,
+    })),
+    bloodGem: { atk: '2.7', health: -3 },
+  })!;
+  assert.equal(e.heroPower?.cardId.length, 64);
+  assert.equal(e.heroPower?.used, false, 'used 只认 true');
+  assert.deepEqual(e.questRewards, ['Q1', 'Q2', 'Q3', 'Q4']);
+  assert.equal(e.hand?.length, 10);
+  assert.ok(
+    e.hand!.every((m) => m.megaWindfury === undefined),
+    '手牌不得夹带超级风怒进 pro',
+  );
+  assert.deepEqual(e.bloodGem, { atk: 2, health: 0 });
+  const p = parseSimBattlePayload({
+    myExtras: { bloodGem: { atk: 1, health: 1 } },
+    oppExtras: 'x',
+  });
+  assert.deepEqual(p.myExtras, { bloodGem: { atk: 1, health: 1 } });
+  assert.equal(p.oppExtras, undefined);
+});
+
+test('B-19 / B-20：simProAllowed 覆盖任意多盘（含队友）；MAX_SIM_ITERATIONS 与引擎同一常量', () => {
+  const { simProAllowed, simBoardHasMegaWindfury, MAX_SIM_ITERATIONS } = sanitizeMod;
+  const plain = [{ cardId: 'A', atk: 1, health: 1 }];
+  const mega = [{ cardId: 'B', atk: 1, health: 1, megaWindfury: true }];
+  assert.equal(simProAllowed(plain, plain), true);
+  assert.equal(simProAllowed(plain, plain, plain, mega), false, '队友盘带超级风怒同样不可');
+  assert.equal(simBoardHasMegaWindfury(plain, mega), true);
+  assert.equal(MAX_SIM_ITERATIONS, ENGINE_MAX_SIM_ITERATIONS, '单源');
 });

@@ -5,6 +5,7 @@ import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { arenaOfferWrTone, arenaImpactTone, arenaOfferParentCards } from '../overlayMath.js';
+import { arenaOfferScoreLabel } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 
 function hideArenaDraftUi(): void {
@@ -30,7 +31,9 @@ function arenaOfferTip(p: NonNullable<AppState['hs']['arenaOffer']>['cards'][num
     p.projectedDeckScore != null
       ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) })
       : '',
-    p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
+    arenaOfferScoreLabel(p.rankScore)
+      ? fmt('arena.offerScore', { n: arenaOfferScoreLabel(p.rankScore)! })
+      : '',
     p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
     p.synergies?.length
       ? fmt('arena.offerSynergy', {
@@ -182,8 +185,8 @@ function renderArenaDraftListPanel(
       name: p.name || p.cardId,
       right: p.recommended
         ? t('arena.offerRecommended')
-        : p.rankScore != null
-          ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) })
+        : arenaOfferScoreLabel(p.rankScore)
+          ? fmt('arena.offerScore', { n: arenaOfferScoreLabel(p.rankScore)! })
           : '',
       pct: p.wr != null ? fmt('cloud.wr', { n: Math.round(p.wr) }) : '',
       cardId: p.cardId,
@@ -208,13 +211,16 @@ function renderArenaDraftListPanel(
   }
 }
 
-/** 选秀中显示三选一评分，并隐藏对局面板。返回是否处于选秀。 */
-export function renderArenaDraftPanel(): boolean {
+/**
+ * 选秀中显示三选一评分，并隐藏对局面板。
+ * 返回 drafting（是否处于选秀）与 dirty（本帧是否重建了评分 DOM：内存读卡悬停高亮据此重涂）。
+ */
+export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   const state = liveState();
-  if (!state) return false;
+  if (!state) return { drafting: false, dirty: false };
   if (ui.soloPanel && ui.soloPanel !== 'arena') {
     hideArenaDraftUi();
-    return false;
+    return { drafting: false, dirty: false };
   }
   const offer = state.hs.arenaOffer;
   const draftMode = state.hs.arenaDraftMode;
@@ -224,7 +230,7 @@ export function renderArenaDraftPanel(): boolean {
   if (!drafting || state.game.inGame) {
     hideArenaDraftUi();
     lastFp.arena = '';
-    return false;
+    return { drafting: false, dirty: false };
   }
   ui.deckPanel.classList.add('hidden');
   ui.oppPanel.classList.add('hidden');
@@ -241,15 +247,16 @@ export function renderArenaDraftPanel(): boolean {
     underCards,
     fontScale,
   });
-  if (fp === lastFp.arena) return true;
+  if (fp === lastFp.arena) return { drafting: true, dirty: false };
   lastFp.arena = fp;
 
   if (underCards) {
-    if (offer && renderArenaDraftUnderCards(offer, fontScale)) return true;
+    if (offer && renderArenaDraftUnderCards(offer, fontScale))
+      return { drafting: true, dirty: true };
     // 全屏：尚未读到三张父卡时不挡画面（侧车等待中）
     hideArenaDraftUi();
-    return true;
+    return { drafting: true, dirty: true };
   }
   renderArenaDraftListPanel(offer, fontScale);
-  return true;
+  return { drafting: true, dirty: true };
 }

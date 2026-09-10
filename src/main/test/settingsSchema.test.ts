@@ -32,6 +32,7 @@ import {
   redactSettings,
   restrictSettingsPatchToOverlayKeys,
   sanitizeHsPath,
+  sanitizeRatioPos,
   sanitizeSettingsPatch,
   sanitizeStoredSettings,
   SECRET_PLACEHOLDER,
@@ -49,6 +50,7 @@ import {
   SETTINGS_HTTP_OVERLAY_SYNC_KEYS,
   SETTINGS_CLOUD_SYNC_KEYS,
 } from '../settingsSchema';
+import { obsClientConfigFromSettings } from '../obs';
 
 test('SECRET_PLACEHOLDER: 六个 U+2022（与旧 "***" 不碰撞）', () => {
   assert.equal(SECRET_PLACEHOLDER, '\u2022'.repeat(6));
@@ -327,6 +329,43 @@ test('sanitizeSettingsPatch: streamer 四键注册且 0-1 小数 pos 原样保�
   assert.deepEqual(out.overlayPosStreamerMask, { x: 0.123456, y: 0.999 });
 });
 
+test('SETTING_SCHEMA / sanitizeRatioPos: 像素位置与比例位置两种 kind；比例越界拒收而非透传（O-12）', () => {
+  for (const k of [
+    'overlayPosDeck',
+    'overlayPosOpp',
+    'overlayPosBg',
+    'overlayPosArena',
+    'overlayPosHandMarks',
+  ]) {
+    assert.equal(SETTING_SCHEMA[k as keyof typeof SETTING_SCHEMA], 'posPx', k);
+  }
+  assert.equal(SETTING_SCHEMA.overlayPosStreamerMask, 'posRatio');
+  assert.equal(SETTING_SCHEMA.overlayPosStreamerMaskBg, 'posRatio');
+  // 像素坐标：任意有限数（多屏负坐标、超出 1 的像素值都合法）
+  assert.deepEqual(sanitizeSettingsPatch({ overlayPosDeck: { x: 1280, y: -40 } }), {
+    overlayPosDeck: { x: 1280, y: -40 },
+  });
+  // 比例：0–1 闭区间与哨兵 (-1,-1) 放行
+  assert.deepEqual(sanitizeRatioPos({ x: 0, y: 0 }), { x: 0, y: 0 });
+  assert.deepEqual(sanitizeRatioPos({ x: 1, y: 1 }), { x: 1, y: 1 });
+  assert.deepEqual(sanitizeRatioPos({ x: -1, y: -1 }), { x: -1, y: -1 });
+  // 越界 / 像素误写 / 单边哨兵 / 非数：拒收
+  assert.equal(sanitizeRatioPos({ x: 1.01, y: 0.5 }), undefined);
+  assert.equal(sanitizeRatioPos({ x: 0.5, y: -0.01 }), undefined);
+  assert.equal(sanitizeRatioPos({ x: 640, y: 360 }), undefined);
+  assert.equal(sanitizeRatioPos({ x: -1, y: 0.5 }), undefined);
+  assert.equal(sanitizeRatioPos({ x: 0.5, y: -1 }), undefined);
+  assert.equal(sanitizeRatioPos({ x: Number.NaN, y: 0.5 }), undefined);
+  assert.equal(sanitizeRatioPos(null), undefined);
+  assert.deepEqual(sanitizeSettingsPatch({ overlayPosStreamerMask: { x: 640, y: 360 } }), {});
+  assert.deepEqual(sanitizeSettingsPatch({ overlayPosStreamerMaskBg: { x: 2, y: 0.5 } }), {});
+  // 磁盘读入同样拒收越界比例（回退默认值由 SettingsStore 合并）
+  assert.equal(
+    sanitizeStoredSettings({ overlayPosStreamerMask: { x: 5, y: 5 } }).overlayPosStreamerMask,
+    undefined,
+  );
+});
+
 test('sanitizeSettingsPatch: pos/size/bounds 字段重建（多余属性剥离、缺字段整体丢弃）', () => {
   // bounds：只保留 x/y/w/h，注入的多余属性不落盘
   const out = sanitizeSettingsPatch({
@@ -461,7 +500,10 @@ test('settings 迁移表：v1 有实现、到 CURRENT 无缺口（v2 空位待�
   for (let v = LEGACY_SETTINGS_VERSION; v < CURRENT_SETTINGS_VERSION; v++) {
     assert.equal(typeof SETTINGS_MIGRATIONS[v], 'function', `缺 v${v} → v${v + 1}`);
   }
-  assert.equal(readSettingsVersion({}), LEGACY_SETTINGS_VERSION);
+  // 全新安装（空对象）没有历史可迁：当前版本，不跑 v1→v2 翻转（M-25）
+  assert.equal(readSettingsVersion({}), MIGRATE_CURRENT);
+  // 有内容但无版本键才是历史 v1 文件
+  assert.equal(readSettingsVersion({ lang: 'zh-CN' }), LEGACY_SETTINGS_VERSION);
   assert.equal(readSettingsVersion({ settingsVersion: 2 }), 2);
   // 键存在但非法（手改/损坏）：按当前版本处理，不重跑 v1→v2 的开关翻转
   assert.equal(readSettingsVersion({ settingsVersion: '2' }), MIGRATE_CURRENT);
@@ -648,4 +690,50 @@ test('SettingsStore: 首启空文件落盘新默认（云/侧车 true + version=
   assert.equal(disk.settingsVersion, 2);
   assert.equal(disk.cloudStatsEnabled, true);
   assert.equal(disk.memoryReaderEnabled, true);
+});
+
+test('migrateStoredSettings：迁移表缺步不抛，停在可达版本且不回写（M-25）', () => {
+  const saved = { ...SETTINGS_MIGRATIONS };
+  try {
+    for (const k of Object.keys(SETTINGS_MIGRATIONS)) delete SETTINGS_MIGRATIONS[Number(k)];
+    const r = migrateStoredSettings({ lang: 'en-US', cloudStatsEnabled: false });
+    assert.equal(r.migrated, false);
+    assert.equal(r.future, false);
+    assert.equal(r.version, LEGACY_SETTINGS_VERSION);
+    assert.match(r.error ?? '', /migration missing: v1/);
+    assert.equal(r.data.cloudStatsEnabled, false, '缺步时不得半迁移');
+    assert.equal(r.data.settingsVersion, LEGACY_SETTINGS_VERSION);
+    // 空对象（全新安装）不需要迁移，缺步也无影响
+    assert.equal(migrateStoredSettings({}).error, undefined);
+  } finally {
+    Object.assign(SETTINGS_MIGRATIONS, saved);
+  }
+});
+
+test('A-18：obsAllowRemote 设置项（默认 false）接通 ObsClient 的远程 opt-in', () => {
+  const base = defaultSettings('zh-CN');
+  assert.equal(base.obsAllowRemote, false, '默认不允许连非本机 OBS');
+  // 走 sanitizeSettingsPatch 的 bool 校验：非法值不落库
+  assert.deepEqual(sanitizeSettingsPatch({ obsAllowRemote: true }), { obsAllowRemote: true });
+  assert.deepEqual(sanitizeSettingsPatch({ obsAllowRemote: 'yes' }), {});
+  // 悬浮层不得改（只有 overlayPos*/overlaySize* 可写）
+  assert.equal(overlaySettingKeyWritable('obsAllowRemote'), false);
+  // 改了要触发 syncObsClient，否则要重启才生效
+  assert.equal(settingsPatchHasAny({ obsAllowRemote: true }, SETTINGS_OBS_SYNC_KEYS), true);
+  // 设置 → configure 参数：默认拒远程，opt-in 后放行
+  assert.equal(obsClientConfigFromSettings(base).allowRemote, false);
+  assert.equal(obsClientConfigFromSettings({ ...base, obsAllowRemote: true }).allowRemote, true);
+});
+
+test('A-18：设置页有 obsAllowRemote 开关（data-setting 声明式绑定）与双语文案', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/index.html'), 'utf8');
+  assert.match(html, /data-setting="obsAllowRemote"/);
+  assert.match(html, /data-i18n="settings\.obsAllowRemoteHint"/);
+  for (const locale of ['zh-CN', 'en-US']) {
+    const dict = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, `../../../locales/${locale}.json`), 'utf8'),
+    ) as Record<string, string>;
+    assert.ok(dict['settings.obsAllowRemote'], `${locale} 缺 settings.obsAllowRemote`);
+    assert.ok(dict['settings.obsAllowRemoteHint'], `${locale} 缺 settings.obsAllowRemoteHint`);
+  }
 });

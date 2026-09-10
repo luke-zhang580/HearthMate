@@ -387,12 +387,14 @@ export function buildDeckHtml(
 </html>`;
 }
 
-function escapeHtml(s: string): string {
+/** 元素文本与属性值通用转义：含单引号（A-27），供单引号属性插入点也安全。 */
+export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export class HttpOverlayServer {

@@ -4,37 +4,21 @@
  */
 import { currentState } from './context.js';
 import { t, tEnumOr } from './i18n.js';
+import { FMT_TIME_OPTS, formatPaddedMmSs } from '../../../shared/overlay.js';
+import { arenaOfferWrTone } from '../../../shared/arena.js';
 
-/** 与 overlayCounters.i18nEnumValue 同口径（缺 raw 回退 misc.unknown） */
+/** 枚举翻译（缺 raw 回退 misc.unknown）；口径单源见 i18n.tEnumOr → shared/overlay.i18nEnumValue */
 export function tEnum(prefix: string, raw?: string): string {
   return tEnumOr(prefix, raw, t('misc.unknown'));
 }
 
-/** 短时间：月/日 时:分（选项与 overlayCounters.FMT_TIME_OPTS 同口径） */
+/** 短时间：月/日 时:分（选项单源：src/shared/overlay.FMT_TIME_OPTS） */
 export function fmtTime(ts: number): string {
-  return new Date(ts).toLocaleString(currentState()?.lang ?? 'zh-CN', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return new Date(ts).toLocaleString(currentState()?.lang ?? 'zh-CN', FMT_TIME_OPTS);
 }
 
-/** mm:ss，满小时 hh:mm:ss；分钟也补零（与 overlayCounters.formatPaddedMmSs 同口径） */
-export function fmtDuration(sec: number): string {
-  const n = Math.max(0, Math.floor(sec));
-  const h = Math.floor(n / 3600);
-  const m = Math.floor((n % 3600) / 60);
-  const s = n % 60;
-  if (h > 0) {
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
+/** mm:ss，满小时 hh:mm:ss；分钟也补零。单源：src/shared/overlay.formatPaddedMmSs（R-14） */
+export const fmtDuration: (sec: number) => string = formatPaddedMmSs;
 
-/** 竞技场/胜率色阶（与 arenaPickScore.arenaOfferWrTone 同口径）：≥56 绿 / ≥45 中性 / 其余红 */
-export function wrTone(wr: number): 'wr-high' | 'wr-mid' | 'wr-low' {
-  if (wr >= 56) return 'wr-high';
-  if (wr < 45) return 'wr-low';
-  return 'wr-mid';
-}
+/** 竞技场/胜率色阶：≥56 绿 / ≥45 中性 / 其余红。单源：src/shared/arena.arenaOfferWrTone（R-14） */
+export const wrTone: (wr: number) => 'wr-high' | 'wr-mid' | 'wr-low' = arenaOfferWrTone;

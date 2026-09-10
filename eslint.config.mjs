@@ -1,12 +1,16 @@
-// ESLint flat config（P2-18）。
-// 基线原则：务实宽松 —— 现有代码零 error 通过 CI 门禁；
-// 有价值但现状尚不满足的规则降为 warn 作为还债清单（见 docs/REVIEW-2026-08.md P2-18 / 6.1-3）。
-// 收紧任何规则前先跑 `npm run lint` 确认不引入新 error。
+// ESLint flat config。
+// 基线原则：务实宽松 —— 现有代码零 error；有价值但存量尚未清零的规则降为 warn 作为还债清单。
+// 门禁：`npm run lint`（0 error）+ `npm run lint:baseline`（warn 数逐规则不得高于下方账本；
+// 本地 pre-push 钩子与 .github/workflows/ci.yml 都跑这两步）。收紧任何规则前先跑 `npm run lint` 确认不引入新 error。
+// 旧注释引用的 P2-18 与 docs/REVIEW-2026-08.md 在仓库里已不存在（docs/ 目录 8ce6488 起重建），现行台账是 docs/REVIEW.md（E-06）。
 //
-// TypeScript 双版本布局（typescript-eslint 尚不支持 TS 7 API，官方过渡方案）：
-//   devDependencies["typescript"] = npm:@typescript/typescript6 —— 仅供 typescript-eslint 取 TS6 API（另含 tsc6 可执行）；
-//   devDependencies["@typescript/native"] = npm:typescript@^7 —— 提供构建用的 tsc 7，`tsc -p` 行为不变。
-// typescript-eslint 支持 TS ≥7.1 后（跟踪 issue #10940）可撤销别名恢复单包。
+// TypeScript 单包布局（2026-09-09 Q9 归一，此前是 typescript6 / @typescript/native 双别名）：
+//   devDependencies["typescript"] = ^6.0.3 —— 唯一一份 TS，同时供 tsc 构建与 typescript-eslint 取类型 API；
+//   node_modules/.bin 只有一个 tsc（6.0.x），不再有 tsc6。
+// 何时可升 TS 7：typescript-eslint 的 @typescript-eslint/typescript-estree 声明
+//   peerDependencies.typescript = ">=4.8.4 <6.1.0"（8.70.0 实测仍如此），TS 7 的原生 API 尚未被支持。
+//   等该 peer 范围放宽到 >=7（跟踪 typescript-eslint issue #10940）后，把 typescript 直接提到 ^7 即可，
+//   无需再引别名——本仓库所有 tsconfig 在 6 与 7 下均 0 错误（REVIEW §7 Q9）。
 import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -36,15 +40,21 @@ export default tseslint.config(
     },
     rules: {
       // ---- 存量降级（真实债务，先记账不阻断；清零后应升回 error）----
-      // 2026-08-15 首跑基线：no-useless-assignment 6 处、prefer-const 3 处、
-      // no-unused-vars 4 处（另 ^_ 前缀按惯例忽略）、no-unused-expressions 2 处（tracker 逗号表达式）。
-      'no-useless-assignment': 'warn',
-      'prefer-const': 'warn',
+      // 账本由 scripts/lint-baseline.mjs 机器生成 / 比对（含下面类型感知块的 warn）：
+      //   npm run lint:baseline         逐规则比对，高于账本即失败
+      //   npm run lint:baseline:write   实测下降后刷新账本
+      // 勿手改标记块内的数字。prefer-const / no-useless-assignment（第二波）与
+      // no-misused-promises / no-unused-expressions / switch-exhaustiveness-check（2026-09-10）
+      // 已全部清零并升回 error（E-06）；账本目前为空，仍保留标记块供下次降级记账。
+      // LINT_BASELINE_BEGIN 2026-09-10
+      // LINT_BASELINE_END
+      'no-useless-assignment': 'error',
+      'prefer-const': 'error',
       '@typescript-eslint/no-unused-vars': [
         'warn',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },
       ],
-      '@typescript-eslint/no-unused-expressions': 'warn',
+      '@typescript-eslint/no-unused-expressions': 'error',
       // ---- 领域豁免（按设计如此，不是债务）----
       // 日志解析 / IRC 出站净化 / CSV·WAL 清洗按设计匹配 \x00-\x1f 控制字符
       'no-control-regex': 'off',
@@ -61,8 +71,8 @@ export default tseslint.config(
   },
   {
     // TS 源码（main + renderer + shared）：启用类型感知规则。
-    // 全部设 warn：这些规则对本库价值高（fail-close 哲学 + 大量 async 边界），
-    // 但存量代码尚未清零，先记账不阻断。
+    // 这些规则对本库价值高（fail-close 哲学 + 大量 async 边界）；no-misused-promises 与
+    // switch-exhaustiveness-check 已清零升 error（E-06），其余两条实测 0 条、先维持 warn 记账。
     // 注意：src 下每个 .ts 必须归属于下列某个 tsconfig，否则此处会报
     // "not found in any of the provided project(s)"——这是特性：孤儿文件意味着它未被任何工程编译。
     files: ['src/**/*.ts'],
@@ -74,9 +84,9 @@ export default tseslint.config(
     },
     rules: {
       '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-misused-promises': 'warn',
+      '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'warn',
-      '@typescript-eslint/switch-exhaustiveness-check': 'warn',
+      '@typescript-eslint/switch-exhaustiveness-check': 'error',
     },
   },
   {

@@ -2,7 +2,8 @@
  * 主窗设置页。
  */
 import { currentState as liveState } from './shared/context.js';
-import { t, tOr } from './shared/i18n.js';
+import { onAsync } from './shared/dom.js';
+import { t, tOr, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
   maybeRefetchMatches,
@@ -116,7 +117,9 @@ function flashElementText(el: HTMLElement, message: string, ms = 1600): void {
 
 function flashSettingFailed(key: string): void {
   const msg = tOr('settings.saveFailed', 'Failed to save setting');
-  const el = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`);
+  const el =
+    document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`) ??
+    (key === 'lang' ? document.getElementById('set-lang') : null);
   if (!el) return;
   const label = el
     .closest('label')
@@ -174,7 +177,7 @@ export function renderSettings(): void {
   (ui.$('#set-streamer-mode') as HTMLInputElement).checked = !!s.streamerMode;
   // 密钥：只回显主进程下发的占位/掩码，不走声明式以免覆盖编辑中的明文
   setIfIdle(ui.$('#set-obs-password') as HTMLInputElement, s.obsPassword);
-  setIfIdle(ui.$('#set-twitch-oauth') as HTMLInputElement, s.twitchOauth ?? '');
+  setIfIdle(ui.$('#set-twitch-oauth') as HTMLInputElement, s.twitchOauth);
   const urlEl = ui.$('#set-http-overlay-url');
   if (s.httpOverlayEnabled && !liveState()!.hs.httpOverlayReady) {
     urlEl.textContent = t('status.httpOverlay.failed');
@@ -192,17 +195,67 @@ export function renderSettings(): void {
 }
 
 /** 设置页：语言、data-setting 驱动的声明式绑定、HTTP 浏览器源与复位按钮 */
+/** 清除战绩的结果文案（M-01）：成功带备份路径，各失败原因各自成句，绝不静默 */
+function clearMatchesResultText(res: {
+  ok: boolean;
+  cleared: number;
+  backupPath?: string;
+  error?: string;
+}): string {
+  if (res.ok) {
+    return res.backupPath
+      ? fmt('settings.clearMatches.ok', { n: String(res.cleared), path: res.backupPath })
+      : fmt('settings.clearMatches.okNoBackup', { n: String(res.cleared) });
+  }
+  if (res.error === 'cancel') return t('settings.clearMatches.cancel');
+  if (res.error === 'backup') return t('settings.clearMatches.backupFailed');
+  return res.backupPath
+    ? fmt('settings.clearMatches.writeFailed', { path: res.backupPath })
+    : t('settings.clearMatches.err');
+}
+
+/** 点「清除全部战绩」：禁用按钮 → 等主进程确认框与清除结果 → 回写提示 */
+async function runClearMatches(): Promise<void> {
+  const btn = ui.$('#btn-clear-matches') as HTMLButtonElement;
+  const msg = ui.$('#clear-matches-msg');
+  btn.disabled = true;
+  try {
+    const res = await ui.api.clearMatches();
+    msg.className = res.ok ? 'hint ok' : 'hint';
+    msg.textContent = clearMatchesResultText(res);
+  } catch (err) {
+    console.warn('[settings] clear matches failed', err);
+    msg.className = 'hint';
+    msg.textContent = t('settings.clearMatches.err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 export function bindSettingsEvents(): void {
   // 启动期断言：每个 data-setting 必须命中设置 schema 已知键（拼错即抛，防静默失效）
   if (liveState()) assertDataSettingsKnown(liveState()!.settings);
 
   // 语言不是 AppSettings 补丁键，走专用 setLang IPC，不进 data-setting 循环
   (ui.$('#set-lang') as HTMLSelectElement).addEventListener('change', (e) => {
-    void ui.api.setLang((e.target as HTMLSelectElement).value);
+    const select = e.target as HTMLSelectElement;
+    // set-lang 现在返回 {ok,error}（M-07）：保存失败要回退到 state 里的当前语言并提示（R-07）
+    const failed = (reason: unknown) => {
+      console.warn('[settings] set-lang failed', reason);
+      const cur = liveState()?.settings.lang;
+      if (cur) select.value = cur;
+      flashSettingFailed('lang');
+    };
+    ui.api
+      .setLang(select.value)
+      .then((res) => {
+        if (res && res.ok === false) failed(res.error);
+      })
+      .catch(failed);
   });
   bindDataSettings();
 
-  ui.$('#btn-http-overlay-copy').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-http-overlay-copy'), 'click', async () => {
     const url = ui.getHttpOverlayUrl();
     if (!url) return;
     const btn = ui.$('#btn-http-overlay-copy') as HTMLButtonElement;
@@ -214,7 +267,7 @@ export function bindSettingsEvents(): void {
       flashElementText(btn, tOr('settings.httpOverlay.copyFailed', 'Copy failed'));
     }
   });
-  ui.$('#btn-http-overlay-rotate').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-http-overlay-rotate'), 'click', async () => {
     if (!ui.getHttpOverlayUrl() || !confirm(t('settings.httpOverlay.rotateConfirm'))) return;
     const button = ui.$('#btn-http-overlay-rotate') as HTMLButtonElement;
     button.disabled = true;
@@ -224,11 +277,18 @@ export function bindSettingsEvents(): void {
         ui.setHttpOverlayUrl(result.url ?? null);
         ui.clearHttpOverlayUrlKey();
         ui.scheduleRender();
+      } else {
+        flashElementText(button, tOr('settings.saveFailed', 'Failed to save setting'));
       }
+    } catch {
+      flashElementText(button, tOr('settings.saveFailed', 'Failed to save setting'));
     } finally {
       button.disabled = !ui.getHttpOverlayUrl();
     }
   });
+
+  // 手动清除战绩（M-01）：二次确认在主进程弹原生对话框；结果文案含备份路径
+  ui.$('#btn-clear-matches').addEventListener('click', () => void runClearMatches());
 
   ui.$('#btn-reset-overlay').addEventListener('click', () => {
     if (!confirm(t('settings.resetOverlayConfirm'))) return;
@@ -327,9 +387,9 @@ export function bindDataSettings(): void {
   });
 }
 
-/** 滑条：input 只做本地预览（相邻 <em> 百分比标签），change/去抖后才持久化，不再每帧打 IPC */
+/** 滑条：input 只做本地预览（百分比标签，查找口径与 rangeLabelFor 单源，R-21），change/去抖后才持久化 */
 export function bindRangeInput(el: HTMLInputElement, key: string): void {
-  const label = el.nextElementSibling as HTMLElement | null;
+  const label = rangeLabelFor(el);
   let timer: number | null = null;
   const commit = () => {
     timer = null;
@@ -348,7 +408,9 @@ export function bindRangeInput(el: HTMLInputElement, key: string): void {
 
 /** 密钥输入（OBS 密码 / Twitch OAuth）：成功后回显掩码，失败保留原值并提示 */
 export function bindSecretInput(input: HTMLInputElement, key: string): void {
-  input.addEventListener('change', async () => {
+  // 失败提示不再挂死在控件上：再次输入即清除（R-26）
+  input.addEventListener('input', () => input.setCustomValidity(''));
+  onAsync(input, 'change', async () => {
     input.setCustomValidity('');
     try {
       const res = await ui.api.setSetting({ [key]: input.value } as Partial<AppSettings>);

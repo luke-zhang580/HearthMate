@@ -3,8 +3,8 @@
  * 只认解包 groups 白名单，不猜卡名。
  */
 import { cardIdLookupKeys } from '../firestonePack';
-import { compareCardName } from '../collate';
-import { stripSetPrefix } from './poolRules';
+import { compareCardName, compareKey } from '../collate';
+import { stripSetPrefix } from '../../shared/cardId.js';
 
 export const SPECIAL_HAND_POOLS = [
   'CONCOCTIONS',
@@ -131,6 +131,6 @@ export function handBuffVMs(
     if (!cardId) continue;
     out.push({ cardId, name: nameOf(cardId) });
   }
-  out.sort((a, b) => compareCardName(a.name, b.name) || a.cardId.localeCompare(b.cardId));
+  out.sort((a, b) => compareCardName(a.name, b.name) || compareKey(a.cardId, b.cardId));
   return out.slice(0, 8);
 }

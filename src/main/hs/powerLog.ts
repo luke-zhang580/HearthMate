@@ -3,6 +3,7 @@
  * 还原成实体(entity)/标签(tag)状态机，并对外发出语义化事件。
  * 参考 HearthSim 社区（HDT / Firestone）对该日志格式的公开研究。
  */
+import { isBattlegroundsType } from '../../shared/matches.js';
 
 export type PowerEvent =
   | { type: 'gameStart'; synthesized?: boolean; logTime?: string }
@@ -194,10 +195,8 @@ export function entityIsHero(e: { cardId: string; tags: Map<string, string> }): 
   return id.includes('_HERO_') || /_HERO\d*$/.test(id);
 }
 
-/** 覆盖全部战棋变体：GT_BATTLEGROUNDS / _FRIENDLY / _DUO / _DUO_FRIENDLY / _DUO_VS_AI / _AI … */
-export function isBattlegroundsType(gt?: string): boolean {
-  return !!gt && gt.startsWith('GT_BATTLEGROUNDS');
-}
+/** 战棋类对局判定单源在 src/shared/matches.ts（O-03）；这里再导出供 tracker / stats 沿用旧入口 */
+export { isBattlegroundsType };
 
 interface PlayerSlot {
   playerId: number;
@@ -207,7 +206,19 @@ interface PlayerSlot {
 
 const UNKNOWN_PLAYER = 'UNKNOWN HUMAN PLAYER';
 
-const RE_LINE = /^[DWEI] [\d:.]+\s+(.*)$/;
+/** 单局内 handleLine 吞掉的异常达到该数即视为摄入故障，经 parseErrorReport 透出到状态页 */
+export const PARSE_ERROR_ALERT_THRESHOLD = 10;
+/** 局内实体表软上限：超过后在顶层 BLOCK_END 回收已进终态区的实体（见 recycleTerminalEntities） */
+const ENTITY_SOFT_CAP = 3000;
+/** 终态实体至少跨过这么多个回合才回收（亡语 / CREATOR 引用多在死亡当回合内完成） */
+const ENTITY_RECYCLE_TURN_GRACE = 2;
+/** 终态区：进入后实体不再回到对局（SETASIDE 不算，战棋阵容缓存会取回） */
+const TERMINAL_ZONES = new Set(['GRAVEYARD', 'REMOVEDFROMGAME']);
+/** 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 BLOCK_END */
+const MAX_PLAY_STACK = 64;
+
+/** 行前缀：级别 + 时间；一次捕获时间段，避免热路径再跑第二遍正则 */
+const RE_LINE = /^[DWEI] ([\d:.]+)\s+(.*)$/;
 const RE_POWER = /^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$/;
 const RE_GAME_INFO = /^GameState\.DebugPrintGame\(\)\s+-\s+(.*)$/;
 const RE_CHOICES_HEAD =
@@ -325,25 +336,57 @@ export class PowerLogParser {
   private spectating = false;
   /** localPlayer 是否由玩家名解析（false = 未解析或仅靠 turn≤1 揭示的弱启发） */
   private localViaNames = false;
+  /**
+   * 双方 BattleTag 同批打印（好友局 / 观战）时按"先被命名"暂定本地玩家；调度期只有本地手牌会被
+   * SHOW_ENTITY 揭示，若揭示的是另一方即冲突：记下证据 pid，gameOver 按证据方给结果且不记战绩。
+   */
+  private localConflictPid = 0;
   /** 本局由重连快照合成（未见 CREATE_GAME），战绩不可信 */
   private synthesizedStart = false;
   /** synthesized 初始 FULL_ENTITY 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。 */
   private synthesizedSnapshotActive = false;
+  /** 战棋：本地玩家实体最近一次 NEXT_OPPONENT_PLAYER_ID（gameOver.oppName 只认它） */
+  private bgNextOppPid = 0;
+  /** 进入终态区的实体 → 当时的回合数；顶层 BLOCK_END 时按软上限回收 */
+  private terminalSince = new Map<number, number>();
+  /** 上一次发出的 counts（值未变不重发） */
+  private lastCounts: { hand: Record<number, number>; deck: Record<number, number> } | null = null;
+  /** 上一次发出的 gameMeta 快照键（只在 meta 变化时发） */
+  private lastMetaKey = '';
+  /** 本局 handleLine 吞掉的异常数 / 最近一条异常文案（L-20 透出） */
+  private parseErrorCount = 0;
+  private lastParseError = '';
 
   handleLine(raw: string): void {
     try {
       this.dispatchLine(raw);
     } catch (err) {
-      // 单行异常不得中断整局解析循环（畸形行 / 未知引用形态）
-      console.warn('[powerLog] skip malformed line:', raw, err);
+      // 单行异常不得中断整局解析循环（畸形行 / 未知引用形态）；但要计数，
+      // 超阈值经 parseErrorReport 透出到状态页，避免"记牌器忽然不动了"无从诊断
+      this.parseErrorCount++;
+      this.lastParseError = err instanceof Error ? err.message : String(err);
+      if (this.parseErrorCount <= PARSE_ERROR_ALERT_THRESHOLD) {
+        console.warn('[powerLog] skip malformed line:', raw, err);
+      }
     }
   }
 
+  /**
+   * 本局解析异常摘要：超过阈值才给出（正常日志偶发畸形行不打扰）。
+   * 主进程 buildState 合并进 AppState.hs.logIngestError。
+   */
+  parseErrorReport(): { count: number; last: string } | undefined {
+    if (this.parseErrorCount < PARSE_ERROR_ALERT_THRESHOLD) return undefined;
+    return { count: this.parseErrorCount, last: this.lastParseError };
+  }
+
   private dispatchLine(raw: string): void {
+    // BOM 容错：解码出口（logWatcher）已统一剥除，这里兜底防止首行被行首锚定丢掉
+    if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
     const lm = RE_LINE.exec(raw);
     if (!lm) return;
-    const rest = lm[1];
-    const logTime = /^[DWEI] ([\d:.]+)/.exec(raw)?.[1];
+    const logTime = lm[1];
+    const rest = lm[2];
 
     // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信
     if (rest.startsWith('====')) {
@@ -439,7 +482,9 @@ export class PowerLogParser {
       ...(d.playerId ? { playerId: d.playerId } : {}),
       ...(d.sourceCardId ? { sourceCardId: d.sourceCardId } : {}),
       ...(d.sourceEntityId ? { sourceEntityId: d.sourceEntityId } : {}),
-      cards: d.cards.map((c) => ({ ...c })),
+      // 候选对象 push 后不再变更，下游（trackerCs）自己另存一份拷贝：
+      // 每条候选都重建 k 个对象是 O(k²) 分配，这里只复制数组本身（L-19）
+      cards: d.cards.slice(),
     });
   }
 
@@ -597,6 +642,8 @@ export class PowerLogParser {
           blockType,
           entityId: actor?.id ?? 0,
         };
+        // 深度上限：损坏日志漏 BLOCK_END 时丢最老的帧，栈不得无界增长
+        if (this.playStack.length >= MAX_PLAY_STACK) this.playStack.shift();
         this.playStack.push(frame);
         if (blockType === 'ATTACK' && actor) {
           const tm = /\bTarget=(.+?)(?: SubOption=|$)/.exec(t);
@@ -624,6 +671,7 @@ export class PowerLogParser {
       const ending = this.playStack[this.playStack.length - 1];
       if (ending?.blockType === 'PLAY') this.flushPendingPlayZone();
       this.playStack.pop();
+      if (this.playStack.length === 0) this.recycleTerminalEntities();
       return;
     }
 
@@ -651,15 +699,53 @@ export class PowerLogParser {
       }
       this.players.set(pid, slot);
       this.tryResolveLocalFromNames();
+      return;
     }
+    // 每局 6–10 行 DebugPrintGame，下游按快照幂等：只在 meta 真变化时发
+    const key = `${this.meta.buildNumber ?? ''}|${this.meta.gameType ?? ''}|${this.meta.formatType ?? ''}|${this.meta.scenarioId ?? ''}`;
+    if (key === this.lastMetaKey) return;
+    this.lastMetaKey = key;
     this.onEvent({ type: 'gameMeta', ...this.meta });
   }
 
+  /**
+   * 天梯局对手初始为 UNKNOWN HUMAN PLAYER，唯一有名者即本地；好友局 / 观战双方真名同批打印，
+   * 先被命名者只是暂定，由 noteSetupReveal 用调度期揭示交叉校验（冲突 → 不记战绩）。
+   */
   private tryResolveLocalFromNames(): void {
     if (this.localPlayerId || this.players.size < 2) return;
     const named = [...this.players.values()].filter((p) => p.name);
     if (named.length === 1) {
       this.setLocalPlayer(named[0].playerId, true);
+    }
+  }
+
+  private namedPlayerCount(): number {
+    let n = 0;
+    for (const p of this.players.values()) if (p.name) n++;
+    return n;
+  }
+
+  /**
+   * 调度期（turn≤1）手牌/牌库揭示只发生在本地玩家身上：
+   * - 尚未解析 local 时作弱启发解析（战绩不可信）；
+   * - 已按玩家名解析、且对方也有真名（同批打印，谁先命名并不可靠）时做交叉校验，
+   *   揭示方不是暂定 local 即冲突。战棋所有玩家都有名且无手牌揭示语义，不参与校验。
+   */
+  private noteSetupReveal(controller: number, zone: string): void {
+    if (!controller || (zone !== 'HAND' && zone !== 'DECK') || this.lastTurn > 1) return;
+    if (!this.localPlayerId) {
+      this.setLocalPlayer(controller, false);
+      return;
+    }
+    if (
+      controller !== this.localPlayerId &&
+      this.localViaNames &&
+      !this.localConflictPid &&
+      this.namedPlayerCount() >= 2 &&
+      !isBattlegroundsType(this.meta.gameType)
+    ) {
+      this.localConflictPid = controller;
     }
   }
 
@@ -757,6 +843,10 @@ export class PowerLogParser {
       e.tags.set(tag, value);
       return false;
     }
+    if (tag === 'ZONE') {
+      if (TERMINAL_ZONES.has(value)) this.terminalSince.set(e.id, this.lastTurn);
+      else this.terminalSince.delete(e.id);
+    }
     const before = this.countSlot(e);
     e.tags.set(tag, value);
     const after = this.countSlot(e);
@@ -764,6 +854,35 @@ export class PowerLogParser {
     if (before) this.bumpCount(before.zone, before.controller, -1);
     if (after) this.bumpCount(after.zone, after.controller, +1);
     return true;
+  }
+
+  /**
+   * 局内实体表只在 resetGame 清空；长局（战棋）数万实体 × 十余标签可堆到 ~20 MB。
+   * 顶层 BLOCK_END 且实体数超软上限时，回收已进 GRAVEYARD/REMOVEDFROMGAME 至少
+   * ENTITY_RECYCLE_TURN_GRACE 回合、且未被 playStack / 定义块 / 玩家槽 / 英雄槽引用的实体。
+   * 被回收的 id 若再被 [ ] 引用，resolveRef 会按引用携带的 cardId/zone/player 重建。
+   */
+  private recycleTerminalEntities(): void {
+    if (this.entities.size <= ENTITY_SOFT_CAP || this.terminalSince.size === 0) return;
+    const referenced = new Set<number>();
+    for (const b of this.playStack) {
+      referenced.add(b.entityId);
+      if (b.targetEntityId) referenced.add(b.targetEntityId);
+    }
+    if (this.pendingDefId != null) referenced.add(this.pendingDefId);
+    if (this.pendingPlayZone) referenced.add(this.pendingPlayZone.entityId);
+    for (const p of this.players.values()) referenced.add(p.entityId);
+    for (const [id, since] of this.terminalSince) {
+      if (this.lastTurn - since < ENTITY_RECYCLE_TURN_GRACE) continue;
+      if (referenced.has(id) || this.heroWanted.has(id) || id === this.gameEntityId) continue;
+      const e = this.entities.get(id);
+      if (e && !TERMINAL_ZONES.has(e.tags.get('ZONE') ?? '')) {
+        this.terminalSince.delete(id);
+        continue;
+      }
+      this.entities.delete(id);
+      this.terminalSince.delete(id);
+    }
   }
 
   private bumpCount(zone: string, controller: number, delta: number): void {
@@ -1097,8 +1216,14 @@ export class PowerLogParser {
       case 'QUEST_PROGRESS':
       case 'QUEST_PROGRESS_TOTAL':
       case 'PLAYER_LEADERBOARD_PLACE':
-      case 'PLAYER_TECH_LEVEL':
+      case 'PLAYER_TECH_LEVEL': {
+        this.emitEntityTag(e, tag, value);
+        break;
+      }
       case 'NEXT_OPPONENT_PLAYER_ID': {
+        // 战棋：只记本地玩家实体上的交手对手，gameOver.oppName 据此取名（不取"最后一个有名者"）
+        const pid = this.playerIdOfEntity(e.id);
+        if (pid && pid === this.localPlayerId) this.bgNextOppPid = parseInt(value, 10) || 0;
         this.emitEntityTag(e, tag, value);
         break;
       }
@@ -1257,10 +1382,13 @@ export class PowerLogParser {
   /**
    * 构筑手牌中的战斗标签会被有意过滤；实体之后只以 ZONE 变化入场时，
    * 需用缓存值初始化场攻/血/关键词。战棋战斗标签在任意区域都会发出，不在这里重复。
+   * 块内路径（closePending）与块外路径（TAG_CHANGE ZONE→PLAY）共用本函数，BG 门禁只此一处；
+   * skip 为本块已发出的标签。
    */
-  private emitCachedConstructedPlayCombat(e: HsEntity): void {
+  private emitCachedConstructedPlayCombat(e: HsEntity, skip: readonly string[] = []): void {
     if (isBattlegroundsType(this.meta.gameType)) return;
     for (const tag of PowerLogParser.CONSTRUCTED_PLAY_COMBAT_TAGS) {
+      if (skip.length && skip.includes(tag)) continue;
       const value = e.tags.get(tag);
       if (value !== undefined) this.emitCombatTag(e, tag, value);
     }
@@ -1310,8 +1438,12 @@ export class PowerLogParser {
     this.pendingSynthesizedSnapshot = false;
     this.pendingDefId = null;
     if (!e) {
+      // 防御分支（定义块实体总经 ensureEntity 建立）：把块级状态全部清干净，不留到下一块
       this.pendingZone = null;
       this.pendingCtrl = null;
+      this.pendingIsCreate = false;
+      this.pendingRevealed = false;
+      this.pendingIdentityChanged = false;
       return;
     }
 
@@ -1369,16 +1501,9 @@ export class PowerLogParser {
       this.pendingIdentityChanged = false;
       const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
       const zone = e.tags.get('ZONE') ?? '';
-      // 本地玩家判定兜底（弱启发）：调度阶段只有"我"的手牌会被揭示。
-      // 观战时被揭示的是"被观战者"，故此路径解析的 local 不可用于战绩（localViaNames=false）
-      if (
-        !this.localPlayerId &&
-        controller &&
-        (zone === 'HAND' || zone === 'DECK') &&
-        this.lastTurn <= 1
-      ) {
-        this.setLocalPlayer(controller, false);
-      }
+      // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有"我"的手牌会被揭示。
+      // 观战时被揭示的是"被观战者"，故弱启发解析的 local 不可用于战绩（localViaNames=false）
+      this.noteSetupReveal(controller, zone);
       const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
       this.onEvent({
         type: 'reveal',
@@ -1395,13 +1520,8 @@ export class PowerLogParser {
     // 英雄实体揭示
     const heroPid = this.heroWanted.get(e.id);
     if (heroPid && e.cardId) this.emitHero(heroPid, e.cardId);
-    if (enteredPlay) {
-      for (const tag of PowerLogParser.CONSTRUCTED_PLAY_COMBAT_TAGS) {
-        if (combatTags.includes(tag)) continue;
-        const value = e.tags.get(tag);
-        if (value !== undefined) this.emitCombatTag(e, tag, value);
-      }
-    }
+    // 块内已发过的战斗标签不重复；块外缓存的（手牌期被过滤的）按入场补发，BG 门禁同块外路径
+    if (enteredPlay) this.emitCachedConstructedPlayCombat(e, combatTags);
     if ((e.tags.get('ZONE') ?? '') === 'HAND') this.emitCachedHandCost(e);
     if (countDirty && !countsPublished) this.emitCounts();
   }
@@ -1478,6 +1598,10 @@ export class PowerLogParser {
     }
     for (const [c, n] of this.handCount) hand[c] = n;
     for (const [c, n] of this.deckCount) deck[c] = n;
+    // 值未变不发：每次区变都会走到这里，绝大多数只动一侧计数
+    const last = this.lastCounts;
+    if (last && sameCounts(last.hand, hand) && sameCounts(last.deck, deck)) return;
+    this.lastCounts = { hand, deck };
     this.onEvent({ type: 'counts', hand, deck });
   }
 
@@ -1501,7 +1625,11 @@ export class PowerLogParser {
     }
     if (!pid) return;
     if (value === 'CONCEDED') {
-      if (!this.resultsByPid.has(pid)) this.resultsByPid.set(pid, 'CONCEDED');
+      // 开局已写 PLAYING，投降只能覆盖非终局态；日志止于 CONCEDED（无后续 LOST）时结果仍可判
+      const prev = this.resultsByPid.get(pid);
+      if (prev === undefined || prev === 'PLAYING' || prev === 'INVALID') {
+        this.resultsByPid.set(pid, 'CONCEDED');
+      }
       return;
     }
     this.resultsByPid.set(pid, value);
@@ -1512,15 +1640,18 @@ export class PowerLogParser {
     this.gameOverEmitted = true;
     this.running = false;
 
-    const myName = this.localPlayerId ? this.players.get(this.localPlayerId)?.name : undefined;
+    // 双名局交叉校验冲突：调度期揭示证明本地是另一方，结果/姓名按证据方给（胜负不反转），
+    // 但下游按 localPlayerId 记的牌不可信 → localResolved=false 不记战绩
+    const localPid = this.localConflictPid || this.localPlayerId;
+    const myName = localPid ? this.players.get(localPid)?.name : undefined;
     let result = 'UNKNOWN';
-    const mine = this.localPlayerId ? this.resultsByPid.get(this.localPlayerId) : undefined;
+    const mine = localPid ? this.resultsByPid.get(localPid) : undefined;
     if (mine && mine !== 'PLAYING' && mine !== 'INVALID') {
       result = mine === 'CONCEDED' ? 'LOST' : mine;
     } else {
       // 反推：用对手的结果取反（对手投降/离开 = 我方胜）
       for (const [pid, v] of this.resultsByPid) {
-        if (pid === this.localPlayerId) continue;
+        if (pid === localPid) continue;
         if (v === 'WON') result = 'LOST';
         else if (v === 'LOST' || v === 'CONCEDED') result = 'WON';
         else if (v === 'TIED') result = 'TIED';
@@ -1528,16 +1659,26 @@ export class PowerLogParser {
       }
     }
     let oppName: string | undefined;
-    const myTeam = this.teamIdOf(this.localPlayerId);
-    for (const p of this.players.values()) {
-      if (p.playerId === this.localPlayerId || !p.name) continue;
-      // 战棋 Duo：同队（TEAM_ID 相同）的是队友，不是对手
-      if (myTeam != null && this.teamIdOf(p.playerId) === myTeam) continue;
-      oppName = p.name;
+    if (isBattlegroundsType(this.meta.gameType)) {
+      // 战棋大厅 8 人都有名，"最后一个有名者"是无关玩家；只认当前交手对手，没有就不写
+      const opp = this.bgNextOppPid ? this.players.get(this.bgNextOppPid) : undefined;
+      if (opp && opp.playerId !== localPid) oppName = opp.name;
+    } else {
+      const myTeam = this.teamIdOf(localPid);
+      for (const p of this.players.values()) {
+        if (p.playerId === localPid || !p.name) continue;
+        // 同队（TEAM_ID 相同）的是队友，不是对手
+        if (myTeam != null && this.teamIdOf(p.playerId) === myTeam) continue;
+        oppName = p.name;
+      }
     }
-    // 战绩可信门槛：local 已解析且由玩家名解析（弱启发不算）、非观战、非重连合成局
+    // 战绩可信门槛：local 已解析且由玩家名解析（弱启发不算）、双名局校验无冲突、非观战、非重连合成局
     const localResolved =
-      this.localPlayerId > 0 && this.localViaNames && !this.spectating && !this.synthesizedStart;
+      this.localPlayerId > 0 &&
+      this.localViaNames &&
+      !this.localConflictPid &&
+      !this.spectating &&
+      !this.synthesizedStart;
     this.onEvent({
       type: 'gameOver',
       result,
@@ -1570,11 +1711,20 @@ export class PowerLogParser {
   }
 
   /**
+   * 观战状态的显式写入口（L-16）。除日志里的 "==== Begin/End Spectat…" 真行外，
+   * LogWatcher 追赶期的守卫经 spectate-guard 事件 → Tracker.setSpectateGuard 直达这里，
+   * 不再合成伪日志行塞进 power-lines 通道。
+   */
+  setSpectating(on: boolean): void {
+    this.spectating = on;
+  }
+
+  /**
    * 清除观战标记。观战是客户端会话级状态（一次观战跨多局），对局级 reset 不清；
    * 仅在日志会话重建（炉石重启/换目录）时由 Tracker.resetSession 调用。
    */
   resetSpectating(): void {
-    this.spectating = false;
+    this.setSpectating(false);
   }
 
   /** 测试用：跨局内存回归，暴露内部集合尺寸 */
@@ -1625,9 +1775,24 @@ export class PowerLogParser {
     this.meta = {};
     this.gameOverEmitted = false;
     this.localViaNames = false;
+    this.localConflictPid = 0;
     this.synthesizedStart = false;
     this.synthesizedSnapshotActive = false;
     this.pendingDiscover = null;
+    this.bgNextOppPid = 0;
+    this.terminalSince.clear();
+    this.lastCounts = null;
+    this.lastMetaKey = '';
+    this.parseErrorCount = 0;
+    this.lastParseError = '';
     // spectating 有意保留：观战会话跨多局，由 ==== 标记行 / resetSpectating() 控制
   }
+}
+
+function sameCounts(a: Record<number, number>, b: Record<number, number>): boolean {
+  const ea = Object.entries(a);
+  if (ea.length !== Object.keys(b).length) return false;
+  const bs: Record<string, number> = b;
+  for (const [k, v] of ea) if (bs[k] !== v) return false;
+  return true;
 }

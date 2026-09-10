@@ -3,53 +3,20 @@
  * 只收录对记牌有用的关键词，芯片上最多 3 个。
  */
 import { POSSIBLE_POOL_MAX } from './firestonePack';
-import { compareCardName } from './collate';
+import { compareCardName, compareKey } from './collate';
+import { stripSetPrefix } from '../shared/cardId.js';
 
-export const TRACKED_MECHANICS = [
-  'TAUNT',
-  'DEATHRATTLE',
-  'DIVINE_SHIELD',
-  'POISONOUS',
-  'LIFESTEAL',
-  'RUSH',
-  'CHARGE',
-  'STEALTH',
-  'SECRET',
-  'REBORN',
-  'WINDFURY',
-  'DISCOVER',
-  'OVERLOAD',
-  'COMBO',
-  'OUTCAST',
-  'FORGE',
-  'TRADEABLE',
-  'TITAN',
-] as const;
+import {
+  TRACKED_MECHANICS,
+  type TrackedMechanic,
+  MARKER_I18N,
+  isTrackedMechanic,
+  showPossibleCount,
+} from '../shared/cardMarkers.js';
 
-export type TrackedMechanic = (typeof TRACKED_MECHANICS)[number];
-
-const TRACKED_SET: ReadonlySet<string> = new Set(TRACKED_MECHANICS);
-
-export const MARKER_I18N: Record<TrackedMechanic, string> = {
-  TAUNT: 'marker.TAUNT',
-  DEATHRATTLE: 'marker.DEATHRATTLE',
-  DIVINE_SHIELD: 'marker.DIVINE_SHIELD',
-  POISONOUS: 'marker.POISONOUS',
-  LIFESTEAL: 'marker.LIFESTEAL',
-  RUSH: 'marker.RUSH',
-  CHARGE: 'marker.CHARGE',
-  STEALTH: 'marker.STEALTH',
-  SECRET: 'marker.SECRET',
-  REBORN: 'marker.REBORN',
-  WINDFURY: 'marker.WINDFURY',
-  DISCOVER: 'marker.DISCOVER',
-  OVERLOAD: 'marker.OVERLOAD',
-  COMBO: 'marker.COMBO',
-  OUTCAST: 'marker.OUTCAST',
-  FORGE: 'marker.FORGE',
-  TRADEABLE: 'marker.TRADEABLE',
-  TITAN: 'marker.TITAN',
-};
+// 单源在 src/shared/cardMarkers.ts（渲染层可直接 import）；这里再导出保持既有引用路径。
+export { TRACKED_MECHANICS, MARKER_I18N, isTrackedMechanic, showPossibleCount };
+export type { TrackedMechanic };
 
 export interface PossibleCardLite {
   cardId: string;
@@ -90,15 +57,6 @@ export function mechanicMarkersFromPool(
   return out;
 }
 
-/** 身份已知时行上不写「可能 N」，悬停仍可用 possibleJson。 */
-export function showPossibleCount(knownCardId: string | undefined, poolLen: number): boolean {
-  return !knownCardId && poolLen > 0;
-}
-
-export function isTrackedMechanic(id: string): id is TrackedMechanic {
-  return TRACKED_SET.has(id);
-}
-
 const SKIP_TYPES = new Set(['ENCHANTMENT', 'HERO', 'HERO_POWER', 'GAME', 'PLAYER']);
 
 function cardIdRank(id: string): number {
@@ -119,14 +77,9 @@ export function clipPossibleCards<
     }
   }
   const out = [...byName.values()].sort(
-    (a, b) =>
-      a.cost - b.cost || compareCardName(a.name, b.name) || a.cardId.localeCompare(b.cardId),
+    (a, b) => a.cost - b.cost || compareCardName(a.name, b.name) || compareKey(a.cardId, b.cardId),
   );
   return out.slice(0, max);
-}
-
-function stripCoreVan(cardId: string): string {
-  return cardId.replace(/^(CORE_|VAN_)/i, '');
 }
 
 /** 只有一张且就是已知身份（含 CORE_/VAN_ 复刻）时不算「可能牌池」 */
@@ -136,7 +89,7 @@ export function possiblePoolWorthShowing(
 ): boolean {
   if (pool.length === 0) return false;
   if (pool.length === 1 && knownCardId) {
-    return stripCoreVan(pool[0]!.cardId) !== stripCoreVan(knownCardId);
+    return stripSetPrefix(pool[0]!.cardId) !== stripSetPrefix(knownCardId);
   }
   return true;
 }

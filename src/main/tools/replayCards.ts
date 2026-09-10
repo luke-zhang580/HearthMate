@@ -7,19 +7,17 @@ import * as path from 'node:path';
 import { CardsDb, type CardData } from '../cards';
 
 /**
- * 加载回放用卡牌库：优先 CardsDb 标准路径（cards-{locale}-v6.json），
- * 失败则尝试目录下任意 cards-*.json（兼容旧缓存文件名）并用 loadFromArray 注入。
+ * 加载回放用卡牌库：优先 CardsDb 标准缓存（cards-{locale}-v6/v5.json，只读盘不联网——
+ * D-32：此前走 load() 在缓存过期时会真去下载），失败则尝试目录下任意 cards-*.json
+ * （兼容旧缓存文件名）并用 loadFromArray 注入。
  */
 export async function loadReplayCardsDb(
   db: CardsDb,
   cardsDir: string | undefined,
   locale: string,
-): Promise<'v5' | 'legacy' | 'none'> {
+): Promise<'cache' | 'legacy' | 'none'> {
   if (!cardsDir) return 'none';
-  if (db.hasCache(locale)) {
-    await db.load(locale);
-    return 'v5';
-  }
+  if (db.hasCache(locale) && db.loadCacheOnly(locale)) return 'cache';
   let files: string[];
   try {
     files = fs.readdirSync(cardsDir).filter((f) => /^cards-.+\.json$/i.test(f));

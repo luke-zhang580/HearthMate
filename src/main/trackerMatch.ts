@@ -1,6 +1,7 @@
 /**
  * 战绩：日志时间锚定、MatchRecord 组装、落库失败的受控重试队列。
  * 重试队列字段仍在 Tracker 上（dispose / flushPersistence 走这里冲刷）。
+ * 队列策略（限次 / 限长 / 永久失败 / spill 重投）见 pendingMatches.ts。
  */
 import * as path from 'node:path';
 import type { CardsDb } from './cards';
@@ -9,6 +10,15 @@ import type { BgSession, ConstructedSession } from './gameSession';
 import type { MatchRecord } from './types';
 import { snapshotBgBoardExport } from './bgBoardIo';
 import type { BgOps } from './trackerBg';
+import {
+  classifyMatchWriteFailure,
+  pendingMatchKey,
+  type FailedMatchReason,
+  type FailedMatchWrite,
+  type MatchDeliverOutcome,
+  type PendingMatchSpill,
+  type PendingMatchWrite,
+} from './pendingMatches';
 
 export interface MatchHost {
   cs: ConstructedSession;
@@ -22,9 +32,14 @@ export interface MatchHost {
   readonly activeName: string;
   readonly gameStartWall: number;
   readonly matchRetryMs: number;
-  pendingMatchWrites: { record: MatchRecord; context: { catchup: boolean } }[];
+  readonly maxPendingMatchWrites: number;
+  readonly maxMatchWriteAttempts: number;
+  pendingMatchWrites: PendingMatchWrite[];
+  failedMatchWrites: FailedMatchWrite[];
   matchRetryTimer: ReturnType<typeof setTimeout> | null;
   matchRetryAttempt: number;
+  matchSpill: PendingMatchSpill | null;
+  matchSpillError: string | undefined;
   onMatch(m: MatchRecord, context: { catchup: boolean }): void;
   classOfPlayer(pid: number): string | undefined;
   resolveOppPid(candidates?: number[]): number;
@@ -69,8 +84,11 @@ export class MatchOps {
   private get pendingMatchWrites() {
     return this.host.pendingMatchWrites;
   }
-  private set pendingMatchWrites(v: { record: MatchRecord; context: { catchup: boolean } }[]) {
+  private set pendingMatchWrites(v: PendingMatchWrite[]) {
     this.host.pendingMatchWrites = v;
+  }
+  private get failedMatchWrites() {
+    return this.host.failedMatchWrites;
   }
   private get matchRetryTimer() {
     return this.host.matchRetryTimer;
@@ -94,22 +112,54 @@ export class MatchOps {
     return this.host.resolveOppPid(candidates);
   }
 
-  deliverMatch(record: MatchRecord, context: { catchup: boolean }): boolean {
+  /**
+   * 投递一次：ok=已落库；retry=瞬时失败可重试；permanent=记录非法或重试耗尽（已进 failed）。
+   * attemptsSoFar 为本条此前已尝试次数（用于限次）。
+   */
+  deliverMatch(
+    record: MatchRecord,
+    context: { catchup: boolean },
+    attemptsSoFar = 0,
+  ): MatchDeliverOutcome {
     try {
       this.onMatch(record, context);
-      return true;
+      return 'ok';
     } catch (err) {
-      console.warn('[tracker] persist match', err);
-      return false;
+      const verdict = classifyMatchWriteFailure(
+        err,
+        attemptsSoFar,
+        this.host.maxMatchWriteAttempts,
+      );
+      if (verdict.outcome === 'permanent') {
+        console.warn(`[tracker] persist match: giving up (${verdict.reason})`, err);
+        this.noteFailedMatch(record, verdict.reason ?? 'invalid');
+        return 'permanent';
+      }
+      console.warn('[tracker] persist match (will retry)', err);
+      return 'retry';
     }
   }
 
-  queueMatchWrite(record: MatchRecord, context: { catchup: boolean }): void {
-    const duplicate = this.pendingMatchWrites.some(
-      (item) => JSON.stringify(item.record) === JSON.stringify(record),
-    );
-    if (!duplicate) this.pendingMatchWrites.push({ record, context });
+  /** 进入受控重试队列：按 sourceKey 去重、限长（溢出最旧转 failed）。 */
+  queueMatchWrite(record: MatchRecord, context: { catchup: boolean }, attempts = 1): void {
+    const key = pendingMatchKey(record);
+    const existing = this.pendingMatchWrites.find((item) => pendingMatchKey(item.record) === key);
+    if (existing) {
+      existing.attempts = Math.max(existing.attempts, attempts);
+    } else {
+      this.pendingMatchWrites.push({ record, context, attempts });
+      while (this.pendingMatchWrites.length > this.host.maxPendingMatchWrites) {
+        const dropped = this.pendingMatchWrites.shift();
+        if (dropped) this.noteFailedMatch(dropped.record, 'overflow');
+      }
+    }
     this.scheduleMatchRetry();
+  }
+
+  private noteFailedMatch(record: MatchRecord, reason: FailedMatchReason): void {
+    const key = pendingMatchKey(record);
+    if (this.failedMatchWrites.some((item) => pendingMatchKey(item.record) === key)) return;
+    this.failedMatchWrites.push({ record, reason, at: Date.now() });
   }
 
   private scheduleMatchRetry(): void {
@@ -133,31 +183,79 @@ export class MatchOps {
     const pending = this.pendingMatchWrites;
     this.pendingMatchWrites = [];
     for (const item of pending) {
-      if (!this.deliverMatch(item.record, item.context)) this.pendingMatchWrites.push(item);
+      const outcome = this.deliverMatch(item.record, item.context, item.attempts);
+      if (outcome === 'retry') {
+        item.attempts++;
+        this.pendingMatchWrites.push(item);
+      }
     }
     if (this.pendingMatchWrites.length) this.matchRetryAttempt++;
     else this.matchRetryAttempt = 0;
     if (reschedule) this.scheduleMatchRetry();
   }
 
+  /**
+   * 退出 / 显式冲刷：先再投一次，仍失败的连同 failed 列表写入 spill 文件（全空则删文件）。
+   * 写失败只记 matchSpillError 透出状态页——退出路径无法再做别的。
+   */
+  spillPendingMatchWrites(): void {
+    this.flushPendingMatchWrites(false);
+    const spill = this.host.matchSpill;
+    if (!spill) return;
+    const error = spill.write(this.pendingMatchWrites, this.failedMatchWrites);
+    if (error) console.warn('[tracker] spill pending matches failed:', error);
+    this.host.matchSpillError = error;
+  }
+
+  /** 启动重投：读取上次退出 spill 的队列，按原 attempts 继续限次重试。 */
+  replayPendingMatchSpill(): void {
+    const spill = this.host.matchSpill;
+    if (!spill) return;
+    const { pending, failed, error } = spill.read();
+    this.host.matchSpillError = error;
+    for (const item of failed) {
+      if (
+        !this.failedMatchWrites.some(
+          (f) => pendingMatchKey(f.record) === pendingMatchKey(item.record),
+        )
+      ) {
+        this.failedMatchWrites.push(item);
+      }
+    }
+    // 重投一律按 catchup 语义：不重放竞技场模式切换等实时副作用。
+    for (const item of pending) {
+      this.queueMatchWrite(item.record, { catchup: true }, item.attempts);
+    }
+    if (this.pendingMatchWrites.length) {
+      if (this.matchRetryTimer) {
+        clearTimeout(this.matchRetryTimer);
+        this.matchRetryTimer = null;
+      }
+      this.flushPendingMatchWrites(true);
+    }
+    // 已消费的 spill 立即回写（成功投递的不再留在磁盘；失败的保留待下次）。
+    const writeError = spill.write(this.pendingMatchWrites, this.failedMatchWrites);
+    if (writeError) this.host.matchSpillError = writeError;
+  }
+
+  pendingMatchWritesVM(): { retrying: number; failed: number; spillError?: string } | undefined {
+    const retrying = this.pendingMatchWrites.length;
+    const failed = this.failedMatchWrites.length;
+    const spillError = this.host.matchSpillError;
+    if (!retrying && !failed && !spillError) return undefined;
+    return { retrying, failed, ...(spillError ? { spillError } : {}) };
+  }
+
   /** 把已打牌 Map 转成战绩条目（name 在记录时刻从卡库补齐） */
   playedList(map: Map<string, number>): { cardId: string; name: string; count: number }[] {
+    // 每张牌只查一次卡库（T-06）：排序用的费用随条目暂存，输出形状不变。
     const list = [...map.entries()].map(([cardId, count]) => {
       const card = this.cardsDb.get(cardId);
-      return {
-        cardId,
-        name: card?.name ?? cardId,
-        count,
-      };
+      return { cardId, name: card?.name ?? cardId, count, cost: card?.cost ?? 0 };
     });
     // count 降序，同 count 按费用再按名
-    list.sort((a, b) => {
-      if (b.count !== a.count) return b.count - a.count;
-      const ca = this.cardsDb.get(a.cardId)?.cost ?? 0;
-      const cb = this.cardsDb.get(b.cardId)?.cost ?? 0;
-      return ca - cb || compareCardName(a.name, b.name);
-    });
-    return list;
+    list.sort((a, b) => b.count - a.count || a.cost - b.cost || compareCardName(a.name, b.name));
+    return list.map(({ cardId, name, count }) => ({ cardId, name, count }));
   }
 
   logTimestamp(logTime?: string): number | undefined {
@@ -207,7 +305,8 @@ export class MatchOps {
       myClass: this.classOfPlayer(this.cs.myPlayerId),
       oppClass: this.classOfPlayer(this.resolveOppPid()),
       myName: this.cs.myName,
-      oppName: this.cs.oppName,
+      // 战棋大厅 8 人无「对手」概念（L-21）：不写 oppName，交手记录不被无关 BattleTag 污染
+      oppName: this.bg.bgMode ? undefined : this.cs.oppName,
       result,
       turns,
       deckName: this.activeName || undefined,

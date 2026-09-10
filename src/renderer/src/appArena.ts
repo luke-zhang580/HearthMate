@@ -7,15 +7,17 @@ import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import { mkCurveChart } from './appDeckLib.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import { restoreScrollTop, makeTileLazyLoader, onAsync } from './shared/dom.js';
+import { withTileLoader } from './shared/tileLoader.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
+import { arenaPanelSlice } from '../../shared/fpSlices.js';
+import { arenaSeasonHighWinRuns } from '../../shared/arena.js';
 
 export interface AppArenaHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   mkDeckRow(opts: CardRowOpts): HTMLElement;
-  setActiveTileLoader(loader: TileLazyLoader | null): void;
   reconcileMainCardPop(): void;
 }
 
@@ -34,6 +36,10 @@ export function isArenaLoaded(): boolean {
 let arenaCache: ArenaRunVM[] = [];
 let arenaKey = '';
 let arenaLoaded = false;
+/** 最近一次拉取失败（R-06）：页面显示失败提示而不是永不渲染 */
+let arenaLoadError = false;
+/** 拉取序号：乱序返回的旧列表不得覆盖新列表（R-06） */
+let arenaFetchSeq = 0;
 let arenaRefetchTimer: number | null = null;
 /** 竞技场列表折叠：默认只渲染前 50 条，点「显示更多」后展开 */
 let arenaShowAll = false;
@@ -105,15 +111,16 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     mode.prepend(ph);
   }
   modeWrap.append(modeLab, mode);
-  mode.addEventListener('change', async () => {
+  onAsync(mode, 'change', async () => {
     const selected = mode.value;
     if (selected !== 'normal' && selected !== 'underground') return;
     const previous = run.mode ?? '';
     mode.disabled = true;
     try {
-      const changed = await ui.api.setArenaMode(run.id, selected);
-      if (!changed) mode.value = previous;
-      else scheduleArenaRefetch();
+      // R-21：只有「轮次已不存在」才回滚显示值；「值没变」保留用户的选择不动
+      const result = await ui.api.setArenaMode(run.id, selected);
+      if (result === 'notfound') mode.value = previous;
+      else if (result === 'ok') scheduleArenaRefetch();
     } catch {
       mode.value = previous;
     } finally {
@@ -137,9 +144,10 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
   const title = document.createElement('div');
   title.className = 'arena-offer-title';
   const offerHead = currentArenaOffer(run);
+  // tEnum：缺译时显示原始职业名而不是裸 class.X 键（R-21）
   const ctxLabel =
     offerHead?.statsContext && offerHead.statsContext !== 'global'
-      ? fmt('arena.statsClass', { klass: t(`class.${offerHead.statsContext.toUpperCase()}`) })
+      ? fmt('arena.statsClass', { klass: tEnum('class', offerHead.statsContext.toUpperCase()) })
       : offerHead?.cards.length
         ? t('arena.statsGlobal')
         : '';
@@ -316,85 +324,48 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   return wrap;
 }
 
-/** 与 main arenaSeasonStartTs 同口径：有补丁日用补丁日，否则近 30 天。 */
-function arenaSeasonFromRuns(
-  runs: ArenaRunVM[],
-  startTs?: number,
-): NonNullable<AppState['hs']['arenaSeason']> | undefined {
-  const now = Date.now();
-  const start =
-    startTs != null && Number.isFinite(startTs) && startTs > 0 && startTs <= now
-      ? startTs
-      : now - 30 * 24 * 60 * 60 * 1000;
-  let games = 0;
-  let wins = 0;
-  let losses = 0;
-  let winSum = 0;
-  let done = 0;
-  let scoreSum = 0;
-  let scoreN = 0;
-  let highWins = 0;
-  for (const run of runs) {
-    if (run.startTs < start) continue;
-    games++;
-    wins += Math.max(0, run.wins);
-    losses += Math.max(0, run.losses);
-    if (run.done) {
-      done++;
-      winSum += Math.max(0, run.wins);
-    }
-    if (run.score != null && Number.isFinite(run.score)) {
-      scoreSum += run.score;
-      scoreN++;
-    }
-    if (run.wins >= 10) highWins++;
-  }
-  if (games === 0) return undefined;
-  const out: NonNullable<AppState['hs']['arenaSeason']> = {
-    games,
-    wins,
-    losses,
-    highWins,
-    startTs: start,
-  };
-  if (done > 0) out.avgWins = Math.round((winSum / done) * 10) / 10;
-  if (scoreN > 0) out.avgScore = Math.round((scoreSum / scoreN) * 10) / 10;
-  return out;
-}
-
 export function renderArena(): void {
   const state = liveState();
   if (!state) return;
-  const fp = contentFp({
-    lang: state.lang,
-    rev: arenaRev,
-    showAll: arenaShowAll,
-    refCollapsed: arenaRefCollapsed,
-    offer: state.hs.arenaOffer ?? null,
-    mem: !!state.settings.memoryReaderEnabled,
-    cloud: !!state.settings.cloudStatsEnabled,
-    classLadder: state.cloud?.arenaClasses ?? null,
-    seasonStart: state.hs.arenaSeason?.startTs ?? 0,
-  });
+  // 切片是 src/shared/fpSlices 的纯函数：赛季摘要整体进指纹（R-20），失败态进指纹（R-06）
+  const fp = contentFp(
+    arenaPanelSlice({
+      lang: state.lang,
+      rev: arenaRev,
+      showAll: arenaShowAll,
+      refCollapsed: arenaRefCollapsed,
+      offer: state.hs.arenaOffer,
+      memoryReaderEnabled: state.settings.memoryReaderEnabled,
+      cloudStatsEnabled: state.settings.cloudStatsEnabled,
+      classLadder: state.cloud?.arenaClasses,
+      season: state.hs.arenaSeason,
+      loadError: arenaLoadError,
+    }),
+  );
   if (fp === lastArenaFp) return;
   lastArenaFp = fp;
   // 重建前记录滚动位置，重建后恢复（P2-15a）
   const contentScroll = ui.$('#content').scrollTop;
+  // 竞技场列表可达数千行卡牌：tile 背景懒加载（P2-15c）；作用域槽位 try/finally 保证出口恢复（R-08）
+  arenaTiles.reset();
+  withTileLoader(arenaTiles, () => renderArenaContent(state));
+  restoreScrollTop(ui.$('#content'), contentScroll);
+  ui.reconcileMainCardPop();
+}
+
+function renderArenaContent(state: AppState): void {
   const list = ui.$('#arena-list');
   const empty = ui.$('#arena-empty');
   const legend = ui.$('#arena-legend');
   list.innerHTML = '';
-  // 竞技场列表可达数千行卡牌：tile 背景懒加载（P2-15c）
-  arenaTiles.reset();
-  ui.setActiveTileLoader(arenaTiles);
+  // 拉取失败：空态位显示失败文案（R-06）；正常时恢复 data-i18n 的空态文案
   empty.style.display = arenaCache.length ? 'none' : '';
+  empty.textContent = arenaLoadError ? t('arena.loadFailed') : t('arena.empty');
+  empty.classList.toggle('err', arenaLoadError);
   legend.classList.toggle('hidden', !arenaCache.length);
 
-  const season =
-    arenaSeasonFromRuns(arenaCache, liveState()!.hs.arenaSeason?.startTs) ??
-    liveState()!.hs.arenaSeason;
-  const oldSeason = list.querySelector('.arena-season');
-  if (oldSeason) oldSeason.remove();
+  // 赛季摘要单源：主进程随 get-arena-runs 计算并经 state.hs.arenaSeason 下发（R-12）
+  const season = state.hs.arenaSeason;
   if (season && season.games > 0) {
     const bar = document.createElement('div');
     bar.className = 'arena-season';
@@ -410,7 +381,7 @@ export function renderArena(): void {
     list.append(bar);
   }
 
-  const ladders = liveState()!.cloud?.arenaClasses;
+  const ladders = state.cloud?.arenaClasses;
   if (ladders && (ladders.underground?.length || ladders.normal?.length)) {
     const mkLadder = (
       titleKey: string,
@@ -439,9 +410,10 @@ export function renderArena(): void {
     mkLadder('arena.classLadderNormal', ladders.normal);
   }
 
-  const high = arenaCache
-    .filter((r) => r.wins >= 10)
-    .sort((a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0));
+  // 「高胜场次」与 season.highWins 同口径：只算本赛季窗口内（R-27）；无赛季信息时退回全部
+  const high = arenaSeasonHighWinRuns(arenaCache, season?.startTs ?? 0).sort(
+    (a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0),
+  );
   if (high.length) {
     const wrap = document.createElement('div');
     wrap.className = 'arena-high-wins';
@@ -462,13 +434,13 @@ export function renderArena(): void {
         .filter(Boolean)
         .join(' · ');
       row.addEventListener('click', () => {
-        arenaShowAll = true;
         const target = list.querySelector(`[data-run-id="${CSS.escape(run.id)}"]`);
         if (target) {
+          // 已渲染行：直接跳转，不改 arenaShowAll（改了不重渲染会让指纹与 DOM 脱节，R-19）
           target.scrollIntoView({ block: 'nearest' });
           return;
         }
-        lastArenaFp = '';
+        arenaShowAll = true;
         renderArena();
         list.querySelector(`[data-run-id="${CSS.escape(run.id)}"]`)?.scrollIntoView({
           block: 'nearest',
@@ -599,18 +571,30 @@ export function renderArena(): void {
     });
     list.append(more);
   }
-  ui.setActiveTileLoader(null);
-  restoreScrollTop(ui.$('#content'), contentScroll);
-  ui.reconcileMainCardPop();
 }
 
+/**
+ * 拉取竞技场轮次（R-06）：请求序号丢弃乱序旧响应；失败不再让 arenaLoaded 恒 false，
+ * 而是保留上次缓存、标记失败态并照常渲染（页面显示失败提示），下次 state 变化 / 切回本页重试。
+ */
 export async function maybeRefetchArena(force = false): Promise<void> {
   const state = liveState();
   if (!state) return;
   const key = `${state.game.inGame}|${state.game.result ?? ''}|${getMatchesCache().length}`;
-  if (!force && key === arenaKey && arenaLoaded) return;
+  if (!force && key === arenaKey && arenaLoaded && !arenaLoadError) return;
   arenaKey = key;
-  arenaCache = await ui.api.getArenaRuns();
+  const seq = ++arenaFetchSeq;
+  try {
+    const runs = await ui.api.getArenaRuns();
+    if (seq !== arenaFetchSeq) return;
+    arenaCache = runs;
+    arenaLoadError = false;
+  } catch {
+    if (seq !== arenaFetchSeq) return;
+    arenaLoadError = true;
+    // 允许下一次 maybeRefetchArena（非 force）重试
+    arenaKey = '';
+  }
   arenaRev++;
   arenaLoaded = true;
   renderArena();

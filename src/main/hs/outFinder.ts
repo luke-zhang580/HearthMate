@@ -9,8 +9,9 @@
  * 职业未解析且非 anyClass / poolClasses 时不猜测。
  * 复刻 ID（WON_/Core_ 等）单独入表，不把未核实的同名卡猜进来。
  */
-import { stripSetPrefix } from './poolRules';
-import { GENERATED_GENPOOL } from './genPoolGenerated';
+import { stripSetPrefix } from '../../shared/cardId.js';
+import { GENERATED_GENPOOL, GENERATED_GENPOOL_VERIFIED } from './genPoolGenerated';
+import { ruleTable, type RuleTable } from './ruleMeta';
 
 export interface GenPoolFilter {
   type?: 'MINION' | 'SPELL';
@@ -29,7 +30,11 @@ export interface GenPoolFilter {
   minAttack?: number;
   /** 精确生命值（如 Jepetto 的 1 血已打出随从） */
   health?: number;
-  /** 缺省 true：Discover/随机生成不可产生来源卡自身；仅核实例外时设 false。 */
+  /**
+   * 缺省 true：Discover 不会发现来源卡自身（游戏规则）。
+   * 随机生成 / 召唤 / 施放（Add a random …）可以产生自身（BOT_533 自己就是元素），
+   * build-genpool.mjs 对非 Discover 子句一律写 excludeSelf: false（C-06）。
+   */
   excludeSelf?: boolean;
   /** true：不限职业；缺省为玩家职业+中立 */
   anyClass?: boolean;
@@ -85,8 +90,8 @@ export interface GenPoolFilter {
   ids?: readonly string[];
 }
 
-export const GENPOOL_RULES: Record<string, GenPoolFilter> = {
-  ...GENERATED_GENPOOL,
+/** 手写补充规则（对局内集合 / token 固定集），与生成表合并成 GENPOOL_RULES。 */
+export const MANUAL_GENPOOL: Record<string, GenPoolFilter> = {
   // 已亡集合：非 Discover 的复活/召唤查询（HSJSON 2026-08 核实）。
   AV_207: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Xyrella, the Devout
   BAR_334: { source: 'died', anyClass: true, mechanic: 'FRENZY', type: 'MINION' }, // Overlord Saurfang
@@ -353,6 +358,22 @@ export const GENPOOL_RULES: Record<string, GenPoolFilter> = {
   }, // Valeera, Blood Fighter
 };
 
+export const GENPOOL_RULES: Record<string, GenPoolFilter> = {
+  ...GENERATED_GENPOOL,
+  ...MANUAL_GENPOOL,
+};
+
+/** 规则表登记（C-12）：生成表的核对日期由 build-genpool.mjs 写入。 */
+export const GENPOOL_RULE_TABLES: readonly RuleTable[] = [
+  ruleTable(
+    'GENERATED_GENPOOL',
+    'HSJSON enUS cards.collectible.json via scripts/build-genpool.mjs',
+    GENERATED_GENPOOL_VERIFIED,
+    Object.keys(GENERATED_GENPOOL),
+  ),
+  ruleTable('MANUAL_GENPOOL', 'HSJSON enUS cards.json', '2026-09-09', Object.keys(MANUAL_GENPOOL)),
+];
+
 export function genPoolBaseId(cardId: string): string {
   return stripSetPrefix(cardId);
 }
@@ -374,30 +395,33 @@ export function genPoolNeedsKlass(filter: GenPoolFilter): boolean {
   return !filter.anyClass && !(filter.poolClasses && filter.poolClasses.length > 0);
 }
 
-export function cardMatchesGenPool(
-  card: {
-    id?: string;
-    type?: string;
-    mechanics?: string[];
-    races?: string[];
-    spellSchool?: string;
-    rarity?: string;
-    cost: number;
-    attack?: number;
-    health?: number;
-    cardClass?: string;
-    classes?: string[];
-  },
-  filter: GenPoolFilter,
-  klass?: string,
-): boolean {
+/** cardMatchesGenPool 看到的卡字段（CardsDb 卡的子集） */
+export type GenPoolCard = {
+  id?: string;
+  type?: string;
+  mechanics?: string[];
+  races?: string[];
+  spellSchool?: string;
+  rarity?: string;
+  cost: number;
+  attack?: number;
+  health?: number;
+  cardClass?: string;
+  classes?: string[];
+};
+
+/**
+ * 形态匹配：类型 / 机制 / 种族 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id，不看职业。
+ * 对局内集合（牌库 / 手牌 / 墓地 …）只用这一半（trackerRelated.zoneMatchesGenPool）。
+ */
+export function cardMatchesGenPoolShape(card: GenPoolCard, filter: GenPoolFilter): boolean {
   if (filter.ids && filter.ids.length > 0) {
     const id = card.id ? stripSetPrefix(card.id) : '';
     if (!id || !filter.ids.some((x) => stripSetPrefix(x) === id)) return false;
   }
   if (filter.any && filter.any.length > 0) {
     return filter.any.some((sub) =>
-      cardMatchesGenPool(card, { ...filter, any: undefined, ...sub }, klass),
+      cardMatchesGenPoolShape(card, { ...filter, any: undefined, ...sub }),
     );
   }
   if (filter.type && card.type !== filter.type) return false;
@@ -414,28 +438,49 @@ export function cardMatchesGenPool(
   if (filter.attack != null && card.attack !== filter.attack) return false;
   if (filter.minAttack != null && (card.attack ?? 0) < filter.minAttack) return false;
   if (filter.health != null && card.health !== filter.health) return false;
+  return true;
+}
+
+/**
+ * 职业匹配：poolClasses > excludePlayerClass > anyClass > 玩家职业 + 中立（classOnly 不含中立）。
+ * 多职业卡只属于 classes 明列职业；即使兼容字段写成 NEUTRAL 也不能泄漏给其它职业。
+ */
+export function cardMatchesGenPoolClass(
+  card: Pick<GenPoolCard, 'cardClass' | 'classes'>,
+  filter: GenPoolFilter,
+  klass?: string,
+): boolean {
+  const classes = (card.classes ?? []).filter(Boolean);
   if (filter.poolClasses && filter.poolClasses.length > 0) {
     const allowed = filter.poolClasses;
-    const classes = (card.classes ?? []).filter(Boolean);
     if (classes.length > 0) return classes.some((c) => allowed.includes(c));
     return !!card.cardClass && allowed.includes(card.cardClass);
   }
   if (filter.excludePlayerClass) {
     if (!klass) return false;
-    const classes = (card.classes ?? []).filter(Boolean);
     if (classes.length > 0) return classes.every((c) => c !== klass && c !== 'NEUTRAL');
     const cc = card.cardClass;
     return !!cc && cc !== 'NEUTRAL' && cc !== klass;
   }
   if (filter.anyClass) return true;
   if (!klass) return false;
-  const classes = (card.classes ?? []).filter(Boolean);
-  if (classes.length > 0) {
-    // 多职业卡只属于 classes 明列职业；即使兼容字段写成 NEUTRAL 也不能泄漏给其它职业。
-    return classes.includes(klass);
-  }
+  if (classes.length > 0) return classes.includes(klass);
   const cc = card.cardClass;
   if (!cc) return false;
   if (filter.classOnly) return cc === klass;
   return cc === 'NEUTRAL' || cc === klass;
+}
+
+export function cardMatchesGenPool(
+  card: GenPoolCard,
+  filter: GenPoolFilter,
+  klass?: string,
+): boolean {
+  if (filter.any && filter.any.length > 0) {
+    // any 子池各自带职业约束（如 SCH_181 手牌 anyClass + 牌库本职业），逐子池整体判定
+    return filter.any.some((sub) =>
+      cardMatchesGenPool(card, { ...filter, any: undefined, ...sub }, klass),
+    );
+  }
+  return cardMatchesGenPoolShape(card, filter) && cardMatchesGenPoolClass(card, filter, klass);
 }

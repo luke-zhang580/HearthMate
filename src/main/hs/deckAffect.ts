@@ -2,12 +2,9 @@
  * 手牌/场面「减费或改牌库」联动：列出当前仍受影响的牌（剩余牌库或手牌）。
  * 只收录能用声明式过滤器编码的卡；查询 id 不含 CORE_/VAN_（与抽牌池同口径）。
  */
-import {
-  cardMatchesDrawPool,
-  stripSetPrefix,
-  type DrawPoolCard,
-  type DrawPoolFilter,
-} from './poolRules';
+import { stripSetPrefix } from '../../shared/cardId.js';
+import { cardMatchesDrawPool, type DrawPoolCard, type DrawPoolFilter } from './poolRules';
+import { ruleTable, type RuleTable } from './ruleMeta';
 
 export type DeckAffectKind = 'costReduce' | 'buff';
 export type DeckAffectSource = 'deck' | 'hand';
@@ -35,6 +32,17 @@ export const DECK_AFFECT_RULES: Record<string, DeckAffectRule> = {
   DAL_752: { affect: 'costReduce', source: 'deck', type: 'MINION' }, // Jepetto Joybuzz：抽到的随从费用变为 1
   DMF_069: { affect: 'buff', source: 'deck', type: 'MINION' }, // Claw Machine：抽到的随从 +3/+3
 };
+
+/** 规则表登记（C-12） */
+export const DECK_AFFECT_RULE_TABLES: readonly RuleTable[] = [
+  ruleTable(
+    'DECK_AFFECT_RULES',
+    'HSJSON enUS cards.json',
+    '2026-09-09',
+    Object.keys(DECK_AFFECT_RULES),
+    { types: ['MINION', 'SPELL', 'WEAPON'] },
+  ),
+];
 
 export function deckAffectOf(cardId: string): DeckAffectRule | undefined {
   return DECK_AFFECT_RULES[stripSetPrefix(cardId)];

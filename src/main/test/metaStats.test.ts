@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import fsDefault from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  MAX_META_CARDS,
   MetaStatsDb,
   discoverWrFromStats,
   metaStatsOrNull,
@@ -326,4 +328,89 @@ test('sanitize/merge：保留 N-only 低样本束，merge 后 wrN/wrReliable 可
   assert.equal(db.get('LOCAL')?.wr, 50, '本地百分比不得被孤立 N 束覆盖');
   assert.equal(db.get('LOCAL')?.wrN, 80);
   assert.equal(db.get('LOCAL')?.wrReliable, true);
+});
+
+test('loadFromFiles: CORE_ 与基础 id 两条别名按分母加权合并（D-05）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-merge-'));
+  const file = writeMeta(dir, 'meta.json', {
+    CS2_029: { wr: 60, wrN: 100, wrReliable: true },
+    CORE_CS2_029: { wr: 50, wrN: 300, wrReliable: true },
+  });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  // (60×100 + 50×300) / 400 = 52.5；此前整组替换会直接丢掉 100 场那条
+  assert.equal(db.get('CS2_029')?.wr, 52.5);
+  assert.equal(db.get('CS2_029')?.wrN, 400);
+  assert.equal(db.get('CS2_029')?.wrReliable, true);
+  assert.equal(Object.keys(db.toMap()).length, 1, '归一化后只留一条');
+
+  // 任一边缺分母 → 退回整组替换（新条目胜出）
+  const file2 = writeMeta(dir, 'meta2.json', {
+    EX1_294: { wr: 60, wrN: 100 },
+    CORE_EX1_294: { wr: 40 },
+  });
+  const db2 = new MetaStatsDb();
+  db2.loadFromFiles([file2]);
+  assert.equal(db2.get('EX1_294')?.wr, 40);
+  assert.equal(db2.get('EX1_294')?.wrN, undefined);
+});
+
+test('mergeExternal: 同规范 id 的云端别名同样加权合并（D-05）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-merge-ext-'));
+  const file = writeMeta(dir, 'meta.json', { OTHER: { wr: 10, wrN: 1 } });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  db.mergeExternal({
+    CS2_029: { wr: 60, wrN: 100 },
+    CORE_CS2_029: { wr: 50, wrN: 300 },
+  });
+  assert.equal(db.get('CORE_CS2_029')?.wr, 52.5);
+  assert.equal(db.get('CS2_029')?.wrN, 400);
+});
+
+test('MAX_META_CARDS: 上游失控时按护栏截断并只 warn 一次（D-36）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-cap-'));
+  const cards: Record<string, unknown> = {};
+  for (let i = 0; i < MAX_META_CARDS + 50; i++) cards[`CARD_${i}`] = { wr: 50, wrN: 10 };
+  const db = new MetaStatsDb();
+  db.loadFromFiles([writeMeta(dir, 'huge.json', cards)]);
+  assert.equal(Object.keys(db.toMap()).length, MAX_META_CARDS);
+  assert.ok(MAX_META_CARDS <= 10_000, '可收藏卡全集约 5 千，护栏不应是 5 万');
+});
+
+test('loadFromFiles: 文件未变时复用上次解析结果，不再重复读盘（M-26）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-memo-'));
+  const file = writeMeta(dir, 'meta.json', { CS2_029: { wr: 60, wrN: 10 } });
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  assert.equal(db.get('CS2_029')?.wr, 60);
+
+  // 记忆命中：文件签名（mtime + size）未变时不再读盘解析
+  const mutable = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
+  const original = mutable.readFileSync;
+  let reads = 0;
+  mutable.readFileSync = ((f: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+    if (String(f) === file) reads++;
+    return (original as (...a: unknown[]) => string)(f, ...rest);
+  }) as typeof fs.readFileSync;
+  try {
+    db.loadFromFiles([file]);
+    db.loadFromFiles([file]);
+  } finally {
+    mutable.readFileSync = original;
+  }
+  assert.equal(reads, 0, '签名未变即复用记忆，一局两三次卡组变化不再重读 meta-stats.json');
+  assert.equal(db.get('CS2_029')?.wr, 60);
+
+  // mtime 变化即重新解析
+  fs.writeFileSync(file, JSON.stringify({ version: 1, cards: { CS2_029: { wr: 33, wrN: 10 } } }));
+  const later = new Date(Date.now() + 5_000);
+  fs.utimesSync(file, later, later);
+  db.loadFromFiles([file]);
+  assert.equal(db.get('CS2_029')?.wr, 33);
+
+  // 记忆恢复的是拷贝：mergeExternal 不得污染下一次恢复
+  db.mergeExternal({ CS2_029: { wr: 99, wrN: 10 } });
+  db.loadFromFiles([file]);
+  assert.equal(db.get('CS2_029')?.wr, 33);
 });

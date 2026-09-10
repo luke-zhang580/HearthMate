@@ -5,7 +5,7 @@ import { app, clipboard, dialog, nativeImage, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { WebContents } from 'electron';
-import type { AppContext } from './mainContext';
+import type { AppContext, AppStateWire } from './mainContext';
 import type { AppState } from './types';
 import type { ArenaOfferVM, ArenaStatBundle } from './arenaPickScore';
 import type { ArenaCardCloudStat } from './cloudStats';
@@ -20,31 +20,17 @@ import {
   heroDbfForClass,
   playedToDeckCards,
   preferredDeckstring,
-  preferredDeckstringOrNull,
 } from './deckstring';
 import { normalizeLang } from './i18n';
+import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
+import { arenaCurrentOffer } from './arenaPickScore';
+import { arenaRunsView } from './arenaRuns';
 import {
-  sortArenaRunsChronologically,
-  arenaRunWindowRecord,
-  arenaModeDidChange,
-  arenaFlushOk,
-  arenaRunNextStartTs,
-  arenaHeroDisplayName,
-  arenaRunRefCards,
-  arenaPickDisplayName,
-  arenaRunListExtras,
-  arenaMatchesOf,
-  arenaRunsNewestFirst,
-} from './arenaStore';
-import {
-  pickArenaStatBundle,
-  arenaHeroCardClass,
-  arenaCurrentOffer,
-  arenaOfferLookupFromCard,
-} from './arenaPickScore';
-import { scoreArenaRunPicks } from './arenaLive';
-import { arenaRunScoreAvg, arenaSeasonRecap, arenaSeasonStartTs } from './arenaSeason';
-import { arenaClassWinrate, topArenaCardsForClass } from './cloudStats';
+  clearMatchesCanceled,
+  clearMatchesConfirmed,
+  clearMatchesDialogOpts,
+  runClearMatches,
+} from './matchesClear';
 import {
   officialPremiumImageShouldFetch,
   officialImages,
@@ -71,6 +57,7 @@ import {
   parseDeckLibUpdate,
   parseDeckText,
   parseMatchFilter,
+  parseMatchKey,
   parseMatchNotePayload,
   parseMatchPageQuery,
   parseOverlayIgnore,
@@ -129,7 +116,6 @@ import {
   backupManifestJson,
   backupOpenDialogOpts,
   backupStagingDir,
-  ensureHistoryWipedAfterRestore,
   relatedCardsJsonPaths,
   writeFileAtomic,
 } from './fsSafe';
@@ -137,17 +123,9 @@ import { matchRecordKey, matchesToCsv } from './stats';
 import { matchPageFilterOf, matchPagePayload } from './matchRecord';
 import { visibleMatchRecords } from './streamerMode';
 import { hsLogsDirKnown, resolveHsLogsDir } from './hsPath';
-import { getBgDamageCap, simulateBattle, summarizeSimResult } from './bgSim';
-import {
-  parseSimBattlePayload,
-  simBasicFallbackAllowed,
-  simDamageCapKnown,
-  simKnownHealth,
-  simProAllowed,
-  simProResultReady,
-} from './bgSimSanitize';
+import { parseSimBattlePayload } from './bgSimSanitize';
 import { simulateBattleProRaced } from './bgSimPro';
-import { searchBestBgLineup } from './bgBestPos';
+import { runBgManualSim } from './bgManualSim';
 import {
   hasActiveTimer,
   instancePresent,
@@ -156,14 +134,17 @@ import {
   settingEnabled,
   windowIsOpen,
 } from './overlayPolicy';
-import { smokeShouldNoteRenderer } from './smokeArgs';
 
 export interface MainIpcHost {
   ctx: AppContext;
   smoke: boolean;
-  buildState(): AppState;
+  /** 完整快照（含 i18n 字典），供 get-state；广播帧走 buildState */
+  buildFullState(): AppState;
+  buildState(): AppStateWire;
   broadcast(): void;
-  flushState(state: AppState): void;
+  flushState(state: AppStateWire): void;
+  /** 记录某窗口已拿到当前语言的字典（get-state 内联下发时调用） */
+  noteI18nPushed(contents: WebContents, lang: string): void;
   noteSmokeRendererReady(contents: WebContents): void;
   destroyTray(): void;
   createTray(): void;
@@ -192,24 +173,43 @@ export interface MainIpcHost {
   encryptSecretForDisk(value: string): string | undefined;
 }
 
+/**
+ * 通道登记入口（M-17）：按所有权拆成若干注册函数，每个函数只碰自己那组 ctx 字段。
+ * 竞技场（registerArenaIpc）与战棋模拟（registerBgIpc）的 handler 分别由竞技场 / 战棋模块维护。
+ */
 export function registerAppIpc(host: MainIpcHost): void {
-  handleIpc('get-state', () => host.buildState());
+  registerCoreIpc(host);
+  registerDeckIpc(host);
+  registerMatchIpc(host);
+  registerArenaIpc(host);
+  registerCardIpc(host);
+  registerShellIpc(host);
+  registerBgIpc(host);
+  registerExportIpc(host);
+}
+
+/** 状态快照 / 就绪信号 / 语言 / 设置补丁（写：settings、i18n、托盘、悬浮层可见性） */
+function registerCoreIpc(host: MainIpcHost): void {
+  handleIpc('get-state', (e) => {
+    const state = host.buildFullState();
+    host.noteI18nPushed(e.sender, state.lang);
+    return state;
+  });
+  // 渲染层就绪：只有 --smoke 消费（判定页面能跑起来）；常规运行下 did-finish-load 已补发快照
   onIpc('renderer-ready', (event) => {
-    if (smokeShouldNoteRenderer(host.smoke)) host.noteSmokeRendererReady(event.sender);
+    if (host.smoke) host.noteSmokeRendererReady(event.sender);
   });
 
-  handleIpc('set-lang', async (_e, lang: unknown) => {
+  handleIpc('set-lang', (_e, lang: unknown) => {
     // 白名单归一化：非法值回退默认语言，不抛异常、不拼路径
-    const safe = normalizeLang(lang);
-    host.ctx.settings.set({ lang: safe });
-    host.ctx.i18n.load(safe);
-    // 语言变更后重建托盘菜单文案
-    if (instancePresent(host.ctx.tray)) {
-      host.destroyTray();
-      host.createTray();
+    try {
+      applyLanguage(host, normalizeLang(lang));
+      return ipcOk();
+    } catch (error) {
+      // settings 读失败会话 / 加密不可用时 set 会抛：不能让渲染层拿到未处理拒绝（M-07）
+      console.warn('[settings] set-lang failed', error);
+      return ipcWrite();
     }
-    host.broadcast();
-    void host.ctx.cardsDb.load(CardsDb.localeOf(safe)).then(() => host.broadcast());
   });
 
   handleIpc('set-setting', (e, rawPatch: Record<string, unknown>) => {
@@ -222,7 +222,15 @@ export function registerAppIpc(host: MainIpcHost): void {
     if (settingsPatchEmpty(patch)) return ipcInvalid();
     try {
       const prevHotkey = host.ctx.settings.all.hotkeyToggleOverlay;
-      host.ctx.settings.set(patch);
+      if (settingsPatchHasKey(patch, 'lang')) {
+        // lang 经 set-setting 写入也要触发 i18n / 托盘 / 卡库副作用（M-06），与 set-lang 同一条路
+        const { lang, ...rest } = patch;
+        applyLanguage(host, normalizeLang(lang));
+        if (settingsPatchEmpty(rest)) return ipcOk();
+        host.ctx.settings.set(rest);
+      } else {
+        host.ctx.settings.set(patch);
+      }
       if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
         seedOverlayIgnoring(
           overlayIgnoringForceRefreshSeed(settingEnabled(patch.clickThroughLocked)),
@@ -263,7 +271,31 @@ export function registerAppIpc(host: MainIpcHost): void {
       return ipcWrite();
     }
   });
+}
 
+/**
+ * 语言切换的唯一路径（set-lang 与 set-setting{lang} 共用）：持久化 → 重载字典 →
+ * 重建托盘文案 → 广播（字典按 lang 变化自动随下一帧补发）→ 后台切卡库语言。
+ * settings.set 抛错时向上抛，由调用方决定返回值。
+ */
+function applyLanguage(host: MainIpcHost, safe: ReturnType<typeof normalizeLang>): void {
+  host.ctx.settings.set({ lang: safe });
+  host.ctx.i18n.load(safe);
+  if (instancePresent(host.ctx.tray)) {
+    host.destroyTray();
+    host.createTray();
+  }
+  host.broadcast();
+  host.ctx.cardsDb
+    .load(CardsDb.localeOf(safe))
+    .then(() => host.broadcast())
+    .catch((err: unknown) => {
+      console.warn('[cards] load after lang switch failed', err);
+    });
+}
+
+/** 我方 / 对手卡组导入与卡组库 CRUD（写：tracker 手动卡组、deckLib） */
+function registerDeckIpc(host: MainIpcHost): void {
   handleIpc('import-deck', (_e, text: unknown) => {
     const err = host.ctx.tracker.importDeck(parseDeckText(text));
     return ipcImportResult(err);
@@ -282,149 +314,13 @@ export function registerAppIpc(host: MainIpcHost): void {
     host.ctx.tracker.clearOpponentDeck();
   });
 
-  handleIpc('refresh-cards', async () => {
-    // 后台同步刷新衍生卡关系（官网卡牌库 API；失败保留旧数据）
-    void host.ctx.cardsDb
-      .refreshRelated(relatedCardsJsonPaths(app.getPath('userData'), app.getAppPath())[0])
-      .then(() => host.broadcast());
-    await host.ctx.cardsDb.load(CardsDb.localeOf(host.ctx.settings.all.lang), true);
-    // 重新加载本地 meta 表现（用户目录优先）
-    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
-    host.broadcast();
-  });
-
-  handleIpc('get-match-page', (_e, raw?: unknown) => {
-    const query = parseMatchPageQuery(raw);
-    const page = host.ctx.matches.page(query.offset, query.limit, matchPageFilterOf(query));
-    const visibleRecords = visibleMatchRecords(
-      page.records,
-      host.ctx.settings.all.streamerMode,
-      host.streamerMaskLabels().opponent,
-    );
-    return matchPagePayload(page, visibleRecords, matchRecordKey);
-  });
-  handleIpc('get-match-summary', (_e, raw?: unknown) =>
-    host.ctx.matches.summary(parseMatchFilter(raw)),
-  );
-
-  /** 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L */
-  handleIpc('get-arena-runs', () => {
-    const runs = sortArenaRunsChronologically(host.ctx.arenaStore.list());
-    const arenaMatches = arenaMatchesOf(host.ctx.matches.list());
-    const out = runs.map((run, i) => {
-      const nextStart = arenaRunNextStartTs(runs[i + 1]);
-      const { wins, losses, observedMode } = arenaRunWindowRecord(
-        run.startTs,
-        nextStart,
-        run.mode,
-        arenaMatches,
-      );
-      const heroName = arenaHeroDisplayName(run.heroCardId, (id) => host.ctx.cardsDb.get(id));
-      // 普通/地下竞技场口径不可互相回退；缺对应数据时明确无统计。
-      // 参考榜仍只给进行中；每抓评分对已结束 run 同样计算（历史选牌回顾）。
-      const heroClass = arenaHeroCardClass(
-        run.heroCardId,
-        (id) => host.ctx.cardsDb.get(id)?.cardClass,
-      );
-      // 进行中且尚未标 mode 时允许回退到已有云表（与直播三选一「先有数据的表」同口径）；
-      // 已标明普通/地下则绝不交叉回退。
-      const scored = pickArenaStatBundle({
-        runMode: observedMode,
-        heroClass,
-        maps: host.arenaStatMaps(),
-        fallbackWhenUnknown: !run.done,
-      });
-      const listMap = run.done ? null : scored.map;
-      const scoreMap = scored.map;
-      const cloudMap = listMap;
-      const lookup = (id: string) => arenaOfferLookupFromCard(host.ctx.cardsDb.get(id));
-      // 有权威牌集快照时优先展示；每抓相对「选它当时已有的牌」打分（不是事后全套）。
-      const namedPicks = run.picks.map((p) => ({
-        cardId: p.cardId,
-        name: arenaPickDisplayName(p.name, host.ctx.cardsDb.get(p.cardId)?.name, p.cardId),
-      }));
-      const picks = scoreArenaRunPicks({
-        picks: namedPicks,
-        deck: run.deck,
-        stats: scoreMap,
-        globalStats:
-          scored.statsContext && scored.statsContext !== 'global'
-            ? scored.statsMode === 'underground'
-              ? host.ctx.cloudArenaUgCards
-              : host.ctx.cloudArenaCards
-            : undefined,
-        classWinrate: arenaClassWinrate(
-          scored.statsMode === 'underground'
-            ? host.ctx.cloudArenaClassOverviewUg
-            : host.ctx.cloudArenaClassOverviewNormal,
-          heroClass,
-        ),
-        lookup,
-        rootOf: (id) => host.ctx.cardsDb.getRootCardId(id),
-        relatedIdsOf: (id) => host.ctx.cardsDb.firestoneRelatedIds(id),
-      });
-      // 进行中 run 附带职业+中立高胜率参考；云端 Map 缺失则不带 refCards（前端空态）
-      const runClass = heroClass;
-      const refCards = arenaRunRefCards(run.done, cloudMap, runClass, (map, klass) =>
-        topArenaCardsForClass(map, (id) => host.ctx.cardsDb.get(id), klass),
-      );
-      const offer = arenaCurrentOffer(run.done, run.id, host.ctx.arenaStore.current()?.id, () =>
-        host.buildArenaOffer(),
-      );
-      const score = arenaRunScoreAvg(picks);
-      return {
-        ...run,
-        heroName,
-        picks,
-        wins,
-        losses,
-        ...(score != null ? { score } : {}),
-        ...arenaRunListExtras({
-          cloudMap,
-          observedMode,
-          refCards,
-          offer,
-        }),
-      };
-    });
-    const newest = arenaRunsNewestFirst(out);
-    host.ctx.arenaSeasonCache = arenaSeasonRecap(
-      newest.map((r) => ({
-        startTs: r.startTs,
-        wins: r.wins,
-        losses: r.losses,
-        done: r.done,
-        score: r.score,
-      })),
-      arenaSeasonStartTs(Date.now(), host.ctx.arenaPatchStartMs),
-    );
-    return newest;
-  });
-
-  handleIpc('set-arena-mode', (_e, raw: unknown) => {
-    const parsed = parseArenaModePayload(raw);
-    if (!ipcPayloadParsed(parsed)) return false;
-    const changed = host.ctx.arenaStore.setRunMode(parsed.runId, parsed.mode);
-    if (arenaModeDidChange(changed)) {
-      host.ctx.arenaRevision++;
-      host.broadcast();
-    }
-    return changed;
-  });
-
-  handleIpc('set-match-note', (_e, payload: unknown) => {
-    const parsed = parseMatchNotePayload(payload);
-    if (!ipcPayloadParsed(parsed)) return false;
-    return host.ctx.matches.setNote(parsed.key, parsed.note);
-  });
-
   handleIpc('deck-lib-list', () => host.ctx.deckLib.list());
 
   /** 卡组分析：解码卡组码后计算曲线/类型/尘/符文；失败返回 null */
   handleIpc('analyze-deck', (_e, code: unknown) => {
     try {
       const raw = parseDeckText(code);
-      const extracted = preferredDeckstringOrNull(raw);
+      const extracted = preferredDeckstring(raw);
       if (!ipcNonEmpty(extracted)) return null;
       const def = decodeDeckstring(extracted);
       return analyzeDeck(def, host.ctx.cardsDb);
@@ -500,29 +396,119 @@ export function registerAppIpc(host: MainIpcHost): void {
     }
   });
 
-  handleIpc('overlay-set-ignore', (_e, ignore: boolean) => {
-    applyOverlayIgnore(parseOverlayIgnore(ignore));
+  handleIpc('encode-deck', (_e, raw: unknown) => {
+    const def = parseEncodeDeck(raw);
+    if (!def) return ipcBadData();
+    try {
+      return { ...ipcOk(), code: encodeDeckstring(def) };
+    } catch (err) {
+      return ipcErr(ipcCaughtError(err));
+    }
   });
 
-  handleIpc('open-logs-dir', async () => {
-    // 优先 watcher 已定位的日志目录；否则回退炉石安装目录下的 Logs 子目录（而非炉石根目录）
-    const dir = resolveHsLogsDir(host.ctx.watcher?.logsDir, host.resolveHsDir(), (p) =>
-      fs.existsSync(p),
+  handleIpc('import-opp-from-match', (_e, raw: unknown) => {
+    const key = parseMatchKey(raw);
+    const rec = host.ctx.matches.list().find((m) => matchRecordKey(m) === key);
+    if (!rec?.oppPlayed?.length) return ipcNotFound();
+    const hero = heroDbfForClass(rec.oppClass, (id) => host.ctx.cardsDb.get(id));
+    if (!hero) return ipcBadCode();
+    const cards = playedToDeckCards(rec.oppPlayed, (id) => host.ctx.cardsDb.get(id));
+    if (!cards.length) return ipcNoDeck();
+    try {
+      const code = encodeDeckstring({ format: 2, heroes: [hero], cards, sideboards: [] });
+      const err = host.ctx.tracker.importOpponentDeck(code);
+      return ipcImportResult(err);
+    } catch (err) {
+      return ipcErr(ipcCaughtError(err));
+    }
+  });
+}
+
+/** 战绩分页 / 汇总 / 备注（读 matches；主播模式出口脱敏） */
+function registerMatchIpc(host: MainIpcHost): void {
+  handleIpc('get-match-page', (_e, raw?: unknown) => {
+    const query = parseMatchPageQuery(raw);
+    const page = host.ctx.matches.page(
+      query.offset,
+      query.limit,
+      matchPageFilterOf(query),
+      query.before || undefined,
     );
-    if (hsLogsDirKnown(dir)) {
-      const r = await shell.openPath(dir);
-      return ipcOpenDirResult(r === '', r || undefined);
+    const visibleRecords = visibleMatchRecords(
+      page.records,
+      host.ctx.settings.all.streamerMode,
+      host.streamerMaskLabels().opponent,
+    );
+    return matchPagePayload(page, visibleRecords, matchRecordKey);
+  });
+  handleIpc('get-match-summary', (_e, raw?: unknown) =>
+    host.ctx.matches.summary(parseMatchFilter(raw)),
+  );
+
+  handleIpc('set-match-note', (_e, payload: unknown) => {
+    const parsed = parseMatchNotePayload(payload);
+    if (!ipcPayloadParsed(parsed)) return false;
+    return host.ctx.matches.setNote(parsed.key, parsed.note);
+  });
+}
+
+/** 竞技场轮次列表与模式（竞技场模块维护；写：arenaStore、arenaRevision） */
+function registerArenaIpc(host: MainIpcHost): void {
+  /**
+   * 竞技场轮抽列表（倒序）+ 关联 GT_ARENA / GT_UNDERGROUND_ARENA 战绩 W/L。
+   * 行与赛季摘要由 arenaRuns.arenaRunsView 按修订键记忆化（A-05）；只有当前轮的三选一
+   * offer 随内存侧车每帧变化，在这里按需附加。读接口不再暗写 ctx 上的赛季缓存（M-08）。
+   */
+  handleIpc('get-arena-runs', () => {
+    const { rows } = arenaRunsView(host.ctx);
+    const currentId = host.ctx.arenaStore.current()?.id;
+    let offer: ArenaOfferVM | undefined;
+    let offerBuilt = false;
+    const buildOffer = () => {
+      if (!offerBuilt) {
+        offerBuilt = true;
+        offer = host.buildArenaOffer();
+      }
+      return offer;
+    };
+    return arenaRunsNewestFirst(
+      rows.map((row) => {
+        const rowOffer = arenaCurrentOffer(row.done, row.id, currentId, buildOffer);
+        return rowOffer ? { ...row, offer: rowOffer } : row;
+      }),
+    );
+  });
+
+  // R-21：返回三态而非布尔——渲染层只在 'notfound' 时回滚下拉，
+  // 「值没变」不再被误判成「设置失败」。载荷非法与轮次不存在同归 'notfound'（都没写成）。
+  handleIpc('set-arena-mode', (_e, raw: unknown): SetRunModeResult => {
+    const parsed = parseArenaModePayload(raw);
+    if (!ipcPayloadParsed(parsed)) return 'notfound';
+    const result = host.ctx.arenaStore.setRunMode(parsed.runId, parsed.mode);
+    if (result === 'ok') {
+      host.ctx.arenaRevision++;
+      host.broadcast();
     }
-    if (windowIsOpen(mainWin)) {
-      void dialog.showMessageBox(mainWin, {
-        type: 'info',
-        message: host.ctx.i18n.t(
-          'hs.logsDirMissing',
-          '未找到炉石日志目录（Logs）。请先启动一次炉石传说。',
-        ),
+    return result;
+  });
+}
+
+/** 卡库刷新 / 卡牌详情 / 搜索 / 奥秘勾选（写：cardsDb、metaStats、tracker 奥秘） */
+function registerCardIpc(host: MainIpcHost): void {
+  handleIpc('refresh-cards', async () => {
+    // 后台同步刷新衍生卡关系（官网卡牌库 API；失败保留旧数据）
+    host.ctx.cardsDb
+      .refreshRelated(relatedCardsJsonPaths(app.getPath('userData'), app.getAppPath())[0])
+      .then(() => host.broadcast())
+      .catch((err: unknown) => {
+        console.warn('[cards] refreshRelated failed', err);
       });
-    }
-    return ipcOpenDirResult(false);
+    await host.ctx.cardsDb.load(CardsDb.localeOf(host.ctx.settings.all.lang), true);
+    // 重新加载本地 meta 表现（用户目录优先）；内容版本 +1 让 buildState 的 memo 失效
+    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+    host.ctx.metaStatsHasCloud = false;
+    host.ctx.metaStatsRevision++;
+    host.broadcast();
   });
 
   handleIpc('get-card-details', async (_e, cardId: unknown, premium?: unknown) => {
@@ -555,6 +541,48 @@ export function registerAppIpc(host: MainIpcHost): void {
     host.ctx.tracker.toggleSecret(id);
   });
 
+  handleIpc('search-cards', (_e, raw: unknown) => {
+    const q = parseCardSearch(raw);
+    if (q.query.length < 2 && !q.cardClass) return [];
+    return host.ctx.cardsDb.searchCollectible(q.query, 80, q).map((c) => ({
+      cardId: c.id,
+      name: c.name,
+      cost: c.cost,
+      dbfId: c.dbfId,
+      ...(c.rarity ? { rarity: c.rarity } : {}),
+      ...(c.cardClass ? { cardClass: c.cardClass } : {}),
+      ...(c.type ? { type: c.type } : {}),
+    }));
+  });
+}
+
+/** 悬浮层穿透 / 日志目录 / OBS 浏览器源 token（写：overlay 窗口态、httpOverlay） */
+function registerShellIpc(host: MainIpcHost): void {
+  handleIpc('overlay-set-ignore', (_e, ignore: boolean) => {
+    applyOverlayIgnore(parseOverlayIgnore(ignore));
+  });
+
+  handleIpc('open-logs-dir', async () => {
+    // 优先 watcher 已定位的日志目录；否则回退炉石安装目录下的 Logs 子目录（而非炉石根目录）
+    const dir = resolveHsLogsDir(host.ctx.watcher?.logsDir, host.resolveHsDir(), (p) =>
+      fs.existsSync(p),
+    );
+    if (hsLogsDirKnown(dir)) {
+      const r = await shell.openPath(dir);
+      return ipcOpenDirResult(r === '', r || undefined);
+    }
+    if (windowIsOpen(mainWin)) {
+      void dialog.showMessageBox(mainWin, {
+        type: 'info',
+        message: host.ctx.i18n.t(
+          'hs.logsDirMissing',
+          '未找到炉石日志目录（Logs）。请先启动一次炉石传说。',
+        ),
+      });
+    }
+    return ipcOpenDirResult(false);
+  });
+
   /**
    * OBS 浏览器源完整地址（含随机 token）。有意不进 host.buildState 广播（token 会
    * 流向悬浮层窗口与状态截图），仅主窗口 preload 暴露、用户点击复制时按需获取。
@@ -577,6 +605,8 @@ export function registerAppIpc(host: MainIpcHost): void {
         host.ctx.httpOverlayTokenFile,
         httpOverlayTokenFileBody(encodeHttpOverlayTokenForDisk(token, host.encryptSecretForDisk)),
       );
+      // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示（M-28）
+      host.ctx.httpOverlayTokenReset = false;
       host.broadcast();
       return httpOverlayRotateOk(host.ctx.httpOverlay.url);
     } catch {
@@ -584,81 +614,28 @@ export function registerAppIpc(host: MainIpcHost): void {
       return ipcWrite();
     }
   });
+}
 
-  /** 战棋本地战斗模拟（悬浮层「重摆」重跑；pro 优先，失败回退 basic） */
+/** 战棋本地战斗模拟（战棋模块维护）；只读 tracker 快照，不碰 host 上的任何 store */
+function registerBgIpc(host: MainIpcHost): void {
+  /**
+   * 战棋本地战斗模拟（悬浮层「重摆」/「最佳站位」/ 导入盘面；pro 优先，失败回退 basic）。
+   * 内核在 bgManualSim.runBgManualSim（B-01 / B-02 / B-09 / B-13 / B-16 见其注释）；
+   * 这里只注入 tracker 快照与官方引擎。交互线超时（默认 2.5s）由 simulateBattleProRaced
+   * 内部处理：超时只放弃等待，不 terminate 热 worker（B-05）。
+   */
   handleIpc('simulate-bg-battle', async (_e, payload: unknown) => {
-    const parsed = parseSimBattlePayload(payload);
-    let {
-      mine,
-      opp,
-      myTier,
-      oppTier,
-      iterations,
-      myHealth,
-      oppHealth,
-      currentTurn,
-      numberOfPlayersAlive,
-    } = parsed;
-    let bestMine: { cardId: string; atk: number; health: number }[] | undefined;
-    if (parsed.searchBest) {
-      const found = searchBestBgLineup(mine, opp, (m, o) => {
-        const r = simulateBattle(m, o, myTier, oppTier, 80, undefined, {
-          myHealth,
-          oppHealth,
-          damageCapKnown: false,
-        });
-        return { win: r.win, tie: r.tie, loss: r.loss };
-      });
-      if (found) {
-        mine = found.mine;
-        bestMine = found.mine.map((m) => ({ cardId: m.cardId, atk: m.atk, health: m.health }));
-      }
-    }
-    const damageCap = getBgDamageCap(currentTurn, numberOfPlayersAlive, false);
-    const damageCapKnown = simDamageCapKnown(damageCap);
-    const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
-    try {
-      // 交互线超时（默认 2.5s）由 simulateBattleProRaced 内部处理：超时即升代次
-      // 作废底层作业，绝不让被放弃的作业空占 worker 至 90s 兜底线（P1-4）。
-      const pro = simProAllowed(mine, opp)
-        ? await simulateBattleProRaced(
-            mine,
-            opp,
-            {
-              myHero: parsed.myHero,
-              oppHero: parsed.oppHero,
-              myTier,
-              oppTier,
-              myHealth,
-              oppHealth,
-              currentTurn,
-              numberOfPlayersAlive,
-              damageCapKnown,
-              anomalies: parsed.anomalies,
-              validTribes: parsed.validTribes,
-            },
-            iterations,
-          )
-        : null;
-      if (simProResultReady(pro)) {
-        const sum = summarizeSimResult(pro, knownHealth);
-        return bestMine ? { ...sum, bestMine } : sum;
-      }
-    } catch (e) {
-      console.warn('[simulate-bg-battle] pro failed', e);
-    }
-    // 异常局禁止回退 basic（P0-2）：basic 不建模异常，回退即系统性错报，宁可无结果
-    if (!simBasicFallbackAllowed(parsed.anomalies)) return null;
-    const r = simulateBattle(mine, opp, myTier, oppTier, iterations, undefined, {
-      myHealth,
-      oppHealth,
-      damageCapKnown,
-      damageCap,
+    const bgOps = host.ctx.tracker.bgOps;
+    return runBgManualSim(parseSimBattlePayload(payload), {
+      liveBlockReason: () => bgOps.bgLiveSimBlockReason(),
+      liveExtras: (myHero, oppHero) => bgOps.bgManualSimExtras(myHero, oppHero),
+      pro: (mine, opp, ctx, iterations) => simulateBattleProRaced(mine, opp, ctx, iterations),
     });
-    const sum = summarizeSimResult(r, knownHealth);
-    return bestMine ? { ...sum, bestMine } : sum;
   });
+}
 
+/** 文件对话框类：CSV / 备份 / 清除战绩 / 分享图 / 回放导出（主窗口独占的特权面） */
+function registerExportIpc(host: MainIpcHost): void {
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
   // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（host.buildState/get-matches 已脱敏）不同。
   handleIpc('export-matches-csv', async () => {
@@ -697,7 +674,7 @@ export function registerAppIpc(host: MainIpcHost): void {
         clearTimeout(host.ctx.arenaContainsTimer);
         host.ctx.arenaContainsTimer = null;
       }
-      if (!arenaFlushOk(host.ctx.arenaStore.flush())) throw new Error('arena flush failed');
+      if (!host.ctx.arenaStore.flush()) throw new Error('arena flush failed');
       host.ctx.tracker.flushPersistence();
       const stamp = backupDirStamp(new Date().toISOString());
       const finalDir = backupDestDir(parent, stamp);
@@ -709,9 +686,6 @@ export function registerAppIpc(host: MainIpcHost): void {
         copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
       });
       copied.push(...copiedNames);
-      // 备份包即恢复源。恢复的数据是用户明确要保留的，首启一次性清洗不得吃掉它；
-      // 即使源 userData / 旧版备份没有 history-wiped-v1，也要写进包内，用户意图优先于历史清洗。
-      applyRestoreHistoryWipedGuard(tempDir);
       writeFileAtomic(
         path.join(tempDir, 'manifest.json'),
         backupManifestJson({
@@ -737,20 +711,42 @@ export function registerAppIpc(host: MainIpcHost): void {
   });
 
   /**
-   * 恢复成功后的防护：目标 userData 若缺 history-wiped-v1，主动写入。
-   * 恢复的数据是用户明确要保留的，一次性清洗不得吃掉它；
-   * 即使备份来自没有标记的旧版本，用户意图也优先于历史清洗。
-   * 与 backup-data 相邻：目前没有独立 restore-data 通道，备份落盘时先把标记写进备份包，
-   * 用户把备份文件拷回 userData 即恢复，标记已在案。
+   * 手动清除全部战绩（M-01 / Q1a，替代已删除的首启一次性清洗）：
+   * 主进程二次确认 → 冲刷待落盘战绩 → 备份 matches.json + WAL 为 matches.pre-clear-<ts>.json
+   * → 备份失败即放弃 → clearAll → 抬 matchesRevision / arenaRevision 并广播。
+   * 竞技场轮次不在本功能内（需要时另加独立按钮，同样先备份）。
    */
-  function applyRestoreHistoryWipedGuard(targetUserData: string): void {
-    ensureHistoryWipedAfterRestore(targetUserData, {
-      exists: (p) => fs.existsSync(p),
-      write: (p, data) => fs.writeFileSync(p, data),
+  handleIpc('clear-matches', async () => {
+    const opts = clearMatchesDialogOpts((key, fallback) => host.ctx.i18n.t(key, fallback));
+    const dialogParent = nativeDialogParent(mainWin);
+    const res = dialogParent
+      ? await dialog.showMessageBox(dialogParent, opts)
+      : await dialog.showMessageBox(opts);
+    if (!clearMatchesConfirmed(res.response, opts)) return clearMatchesCanceled();
+    try {
+      host.ctx.tracker.flushPersistence();
+    } catch (err) {
+      console.warn('[matches] flush before clear', err);
+    }
+    return runClearMatches({
+      matchesFile: host.ctx.matchesFile,
+      nowMs: Date.now(),
+      io: {
+        exists: (p) => fs.existsSync(p),
+        copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
+      },
+      clearAll: () => host.ctx.matches.clearAll(),
+      onCleared: () => {
+        host.ctx.matchesRevision++;
+        // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
+        host.ctx.arenaRevision++;
+        host.ctx.rematchCache = null;
+        host.broadcast();
+      },
     });
-  }
+  });
 
-  /** 保存战绩分享图：弹保存对话框写 PNG，并复制到剪贴板 */
+  /** 保存战绩分享图：弹保存对话框写 PNG，用户确认保存后再复制到剪贴板 */
   handleIpc('save-share-image', async (_e, dataURL: unknown) => {
     try {
       const raw = parseShareImageDataUrl(dataURL);
@@ -758,11 +754,6 @@ export function registerAppIpc(host: MainIpcHost): void {
       const { width, height } = img.getSize();
       if (shareImageRejectReason({ parsed: raw, empty: img.isEmpty(), width, height })) {
         return ipcBadData();
-      }
-      try {
-        clipboard.writeImage(img);
-      } catch (err) {
-        console.warn('[share] clipboard', err);
       }
       const opts = sharePngSaveDialogOpts(new Date().toISOString());
       const dialogParent = nativeDialogParent(mainWin);
@@ -773,6 +764,12 @@ export function registerAppIpc(host: MainIpcHost): void {
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
       const buf = img.toPNG();
       writeFileAtomic(filePath, buf);
+      // 用户确认保存后才覆盖剪贴板（M-15）：取消对话框不得动用户剪贴板
+      try {
+        clipboard.writeImage(img);
+      } catch (err) {
+        console.warn('[share] clipboard', err);
+      }
       return ipcSavedPath(filePath);
     } catch (err) {
       console.warn('[share] save', err);
@@ -780,35 +777,8 @@ export function registerAppIpc(host: MainIpcHost): void {
     }
   });
 
-  handleIpc('encode-deck', (_e, raw: unknown) => {
-    const def = parseEncodeDeck(raw);
-    if (!def) return ipcBadData();
-    try {
-      return { ...ipcOk(), code: encodeDeckstring(def) };
-    } catch (err) {
-      return ipcErr(ipcCaughtError(err));
-    }
-  });
-
-  handleIpc('import-opp-from-match', (_e, raw: unknown) => {
-    const key = parseCardId(raw);
-    const rec = host.ctx.matches.list().find((m) => matchRecordKey(m) === key);
-    if (!rec?.oppPlayed?.length) return ipcNotFound();
-    const hero = heroDbfForClass(rec.oppClass, (id) => host.ctx.cardsDb.get(id));
-    if (!hero) return ipcBadCode();
-    const cards = playedToDeckCards(rec.oppPlayed, (id) => host.ctx.cardsDb.get(id));
-    if (!cards.length) return ipcNoDeck();
-    try {
-      const code = encodeDeckstring({ format: 2, heroes: [hero], cards, sideboards: [] });
-      const err = host.ctx.tracker.importOpponentDeck(code);
-      return ipcImportResult(err);
-    } catch (err) {
-      return ipcErr(ipcCaughtError(err));
-    }
-  });
-
   handleIpc('export-match-replay', async (_e, raw: unknown) => {
-    const key = parseCardId(raw);
+    const key = parseMatchKey(raw);
     const rec = host.ctx.matches.list().find((m) => matchRecordKey(m) === key);
     if (!rec) return ipcNotFound();
     try {
@@ -840,19 +810,5 @@ export function registerAppIpc(host: MainIpcHost): void {
       console.warn('[export] replay', err);
       return ipcWrite();
     }
-  });
-
-  handleIpc('search-cards', (_e, raw: unknown) => {
-    const q = parseCardSearch(raw);
-    if (q.query.length < 2 && !q.cardClass) return [];
-    return host.ctx.cardsDb.searchCollectible(q.query, 80, q).map((c) => ({
-      cardId: c.id,
-      name: c.name,
-      cost: c.cost,
-      dbfId: c.dbfId,
-      ...(c.rarity ? { rarity: c.rarity } : {}),
-      ...(c.cardClass ? { cardClass: c.cardClass } : {}),
-      ...(c.type ? { type: c.type } : {}),
-    }));
   });
 }

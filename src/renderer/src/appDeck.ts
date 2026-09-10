@@ -4,8 +4,11 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt, displayDeckName } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { preserveScrollTop, makeTileLazyLoader, type TileLazyLoader } from './shared/dom.js';
+import { preserveScrollTop, makeTileLazyLoader, onAsync } from './shared/dom.js';
+import { withTileLoader } from './shared/tileLoader.js';
 import { buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
+import { deckPanelStructureSlice, deckPanelValueSlice } from '../../shared/fpSlices.js';
+import { deckInitialTotal, deckMetaInMatch } from '../../shared/overlay.js';
 import {
   hasDeckAnalysis,
   peekDeckAnalysis,
@@ -14,12 +17,12 @@ import {
   reloadDeckLib,
   setDeckLibMsg,
 } from './appDeckLib.js';
+import { getMatchesRev, getMatchesSummaryKey } from './appMatches.js';
 
 export interface AppDeckHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   mkDeckRow(opts: CardRowOpts): HTMLElement;
-  setActiveTileLoader(loader: TileLazyLoader | null): void;
   reconcileMainCardPop(): void;
   syncActionButtons(): void;
 }
@@ -42,50 +45,26 @@ export function renderDeck(): void {
   const code = liveState()!.deck?.code;
   const deck = liveState()!.deck;
   /**
-   * 两级指纹（P2-15b）：
-   * - 结构指纹：行集合/顺序与静态展示位（名称/费用/稀有度/品质）、来源/分析状态——变化整页重建；
+   * 两级指纹（P2-15b；切片是 src/shared/fpSlices 的纯函数，表驱动测试锁「改字段 → 指纹必变」）：
+   * - 结构指纹：行集合/顺序与静态展示位（名称/费用/稀有度/品质）、来源/分析状态、
+   *   战绩版本（对阵分布读 matchesCache / matchesSummary，R-15）——变化整页重建；
    * - 数值指纹：每行 remaining、totalRemaining、handSize——变化只做原位 patch。
    */
-  const fp = contentFp({
-    lang: liveState()!.lang,
-    deck: deck
-      ? {
-          name: deck.name,
-          source: deck.source,
-          code: deck.code ?? null,
-          unknownCount: deck.unknownCount,
-          runes: deck.runes ?? null,
-          drawOddsUnreliable: deck.drawOddsUnreliable ?? null,
-          sideboards: deck.sideboards,
-          createdCards: deck.createdCards,
-          mulliganHand: deck.mulliganHand ?? null,
-          cards: deck.cards.map((c) => [
-            c.cardId,
-            c.name,
-            c.cost,
-            c.rarity ?? '',
-            c.premium ?? 0,
-            c.initial,
-          ]),
-        }
-      : null,
-    game: {
-      inGame: liveState()!.game.inGame,
-      result: liveState()!.game.result ?? null,
-      gameType: liveState()!.game.gameType ?? null,
-    },
-    analysis: code
-      ? hasDeckAnalysis(code)
-        ? (peekDeckAnalysis(code) ?? 'failed')
-        : 'pending'
-      : null,
-    record: deck?.record ?? null,
-  });
-  const valueFp = contentFp(
-    deck
-      ? { r: deck.cards.map((c) => c.remaining), total: deck.totalRemaining, hand: deck.handSize }
-      : null,
+  const fp = contentFp(
+    deckPanelStructureSlice({
+      lang: liveState()!.lang,
+      deck,
+      game: liveState()!.game,
+      analysis: code
+        ? hasDeckAnalysis(code)
+          ? (peekDeckAnalysis(code) ?? 'failed')
+          : 'pending'
+        : null,
+      matchesRev: getMatchesRev(),
+      summaryKey: getMatchesSummaryKey(),
+    }),
   );
+  const valueFp = contentFp(deckPanelValueSlice(deck));
   if (fp === lastFp.deck) {
     if (valueFp === lastFp.deckValue) return;
     // 结构未变、仅数值变：原位 patch（滚动与悬停锚点天然保持）；失败落回整建
@@ -104,7 +83,8 @@ export function renderDeck(): void {
 /** 卡组元信息行文本（整建与原位 patch 共用）；分析结果只读缓存，不发 IPC */
 export function deckMetaRestText(deck: DeckVM): string {
   const sourceLabel = deck.source === 'manual' ? t('deck.source.manual') : t('deck.source.auto');
-  const inMatch = !!liveState() && (liveState()!.game.inGame || !!liveState()!.game.result); // deckMetaInMatch
+  const inMatch =
+    !!liveState() && deckMetaInMatch(liveState()!.game.inGame, !!liveState()!.game.result);
   const metaParts = [sourceLabel];
   if (inMatch) {
     // 对局中：显示实时剩余与手牌
@@ -114,7 +94,7 @@ export function deckMetaRestText(deck: DeckVM): string {
     );
   } else {
     // 非对局：显示卡组总张数
-    metaParts.push(fmt('deck.cards', { n: deck.cards.reduce((s, c) => s + c.initial, 0) })); // deckInitialTotal
+    metaParts.push(fmt('deck.cards', { n: deckInitialTotal(deck.cards) }));
   }
   // 有卡组码且分析已缓存时追加尘成本与 DK 符文
   const code = deck.code;
@@ -169,19 +149,21 @@ export function patchDeckContentValues(deck: DeckVM): boolean {
 
 export function renderDeckContent(): void {
   if (!liveState()) return;
+  // 本列表 build 期间 mkDeckRow 全部走懒加载（P2-15c）；作用域槽位 try/finally 保证出口恢复（R-08）
+  deckTiles.reset();
+  withTileLoader(deckTiles, renderDeckContentInner);
+}
+
+function renderDeckContentInner(): void {
   const meta = ui.$('#deck-meta');
   const list = ui.$('#deck-cards');
   list.innerHTML = '';
-  // 本列表 build 期间 mkDeckRow 全部走懒加载（P2-15c）；各出口清空
-  deckTiles.reset();
-  ui.setActiveTileLoader(deckTiles);
   const deck = liveState()!.deck;
   if (!deck) {
     meta.textContent = t('deck.none');
     meta.classList.add('is-empty');
     const muEmpty = document.getElementById('deck-matchup');
     if (muEmpty) muEmpty.innerHTML = '';
-    ui.setActiveTileLoader(null);
     return;
   }
   meta.classList.remove('is-empty');
@@ -268,52 +250,61 @@ export function renderDeckContent(): void {
     }
     if (deck.unknownCount > 0) list.append(unknownDeckRow(deck.unknownCount));
   }
-  ui.setActiveTileLoader(null);
 }
 
-/** 卡组页与卡组库：导入/清除/入库 + 输入联动按钮可用态 */
+/** 卡组页表单提示（#import-msg / #opp-import-msg） */
+function setFormMsg(sel: string, ok: boolean, text: string): void {
+  const msg = ui.$(sel);
+  msg.textContent = text;
+  msg.className = 'form-msg ' + (ok ? 'ok' : 'err');
+}
+
+/**
+ * 卡组页与卡组库：导入/清除/入库 + 输入联动按钮可用态。
+ * 四个高频按钮的 IPC 拒绝路径统一走 catch 写提示（与 appMatches/io.ts 同范式，R-07）。
+ */
 export function bindDeckEvents(): void {
-  ui.$('#btn-import').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-import'), 'click', async () => {
     const ta = ui.$('#deck-import') as HTMLTextAreaElement;
     const btn = ui.$('#btn-import') as HTMLButtonElement;
     if (!ta.value.trim()) return;
     btn.disabled = true;
     try {
       const res = await ui.api.importDeck(ta.value);
-      const msg = ui.$('#import-msg');
-      msg.textContent = res.ok ? t('deck.import.ok') : t('deck.import.err');
-      msg.className = 'form-msg ' + (res.ok ? 'ok' : 'err');
+      setFormMsg('#import-msg', res.ok, res.ok ? t('deck.import.ok') : t('deck.import.err'));
       if (res.ok) ta.value = '';
+    } catch {
+      setFormMsg('#import-msg', false, t('deck.import.err'));
     } finally {
       ui.syncActionButtons();
     }
   });
   ui.$('#btn-clear-manual').addEventListener('click', () => {
     if (!confirm(t('deck.clearConfirm'))) return;
-    void ui.api.clearDeck();
+    ui.api.clearDeck().catch(() => setFormMsg('#import-msg', false, t('deck.import.err')));
   });
 
-  ui.$('#btn-import-opp').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-import-opp'), 'click', async () => {
     const ta = ui.$('#opp-deck-import') as HTMLTextAreaElement;
     const btn = ui.$('#btn-import-opp') as HTMLButtonElement;
     if (!ta.value.trim()) return;
     btn.disabled = true;
     try {
       const res = await ui.api.importOppDeck(ta.value);
-      const msg = ui.$('#opp-import-msg');
-      msg.textContent = res.ok ? t('oppdeck.ok') : t('oppdeck.err');
-      msg.className = 'form-msg ' + (res.ok ? 'ok' : 'err');
+      setFormMsg('#opp-import-msg', res.ok, res.ok ? t('oppdeck.ok') : t('oppdeck.err'));
       if (res.ok) ta.value = '';
+    } catch {
+      setFormMsg('#opp-import-msg', false, t('oppdeck.err'));
     } finally {
       ui.syncActionButtons();
     }
   });
   ui.$('#btn-clear-opp').addEventListener('click', () => {
     if (!confirm(t('oppdeck.clearConfirm'))) return;
-    void ui.api.clearOppDeck();
+    ui.api.clearOppDeck().catch(() => setFormMsg('#opp-import-msg', false, t('oppdeck.err')));
   });
 
-  ui.$('#btn-decklib-add').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-decklib-add'), 'click', async () => {
     const name = (ui.$('#decklib-name') as HTMLInputElement).value.trim();
     const code = (ui.$('#decklib-code') as HTMLTextAreaElement).value;
     const btn = ui.$('#btn-decklib-add') as HTMLButtonElement;
@@ -330,12 +321,14 @@ export function bindDeckEvents(): void {
         const errKey = res.error === 'badcode' ? 'decklib.err.badcode' : 'decklib.err';
         setDeckLibMsg(false, t(errKey));
       }
+    } catch {
+      setDeckLibMsg(false, t('decklib.err'));
     } finally {
       ui.syncActionButtons();
     }
   });
 
-  ui.$('#btn-decklib-save-current').addEventListener('click', async () => {
+  onAsync(ui.$('#btn-decklib-save-current'), 'click', async () => {
     const btn = ui.$('#btn-decklib-save-current') as HTMLButtonElement;
     btn.disabled = true;
     try {
@@ -347,6 +340,8 @@ export function bindDeckEvents(): void {
         const errKey = res.error === 'nodeck' ? 'decklib.err.nodeck' : 'decklib.err';
         setDeckLibMsg(false, t(errKey));
       }
+    } catch {
+      setDeckLibMsg(false, t('decklib.err'));
     } finally {
       ui.syncActionButtons();
     }

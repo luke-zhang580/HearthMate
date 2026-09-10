@@ -10,6 +10,13 @@
     <link rel="stylesheet" href="./styles/main.css" />
   </head>
   <body>
+    <!-- 致命错误横幅（R-02）：main() 失败 / 未处理拒绝 / 未捕获异常；文案由 app.ts 写入 -->
+    <div id="fatal-banner" class="fatal-banner hidden" role="alert">
+      <span id="fatal-banner-text"></span>
+      <button type="button" id="fatal-banner-dismiss" class="btn ghost" data-i18n="fatal.dismiss">
+        ×
+      </button>
+    </div>
     <div id="clipboard-banner" class="clipboard-banner hidden" role="status">
       <span id="clipboard-banner-text"></span>
       <div class="clipboard-banner-actions">
@@ -109,6 +116,10 @@
                 <span class="k" data-i18n="status.memReader"></span
                 ><span class="v" id="st-mem">—</span>
               </div>
+              <div class="kv hidden" id="st-mem-arena-row">
+                <span class="k" data-i18n="status.memReader.arenaDeckFrames"></span
+                ><span class="v" id="st-mem-arena">—</span>
+              </div>
               <div class="kv hidden" id="st-update-row">
                 <span class="k" data-i18n="status.update"></span
                 ><span class="v ok" id="st-update">—</span>
@@ -120,6 +131,26 @@
               <div class="kv hidden" id="st-autolaunch-row">
                 <span class="k" data-i18n="status.autoLaunch"></span
                 ><span class="v err" id="st-autolaunch">—</span>
+              </div>
+              <div class="kv hidden" id="st-http-token-row">
+                <span class="k" data-i18n="status.httpOverlay"></span
+                ><span class="v err" id="st-http-token">—</span>
+              </div>
+              <div class="kv hidden" id="st-ingest-row">
+                <span class="k" data-i18n="status.logIngest"></span
+                ><span class="v err" id="st-ingest">—</span>
+              </div>
+              <div class="kv hidden" id="st-pending-matches-row">
+                <span class="k" data-i18n="status.pendingMatches"></span
+                ><span class="v err" id="st-pending-matches">—</span>
+              </div>
+              <div class="kv hidden" id="st-store-row">
+                <span class="k" data-i18n="status.storeIssue"></span
+                ><span class="v err" id="st-store">—</span>
+              </div>
+              <div class="kv hidden" id="st-local-unresolved-row">
+                <span class="k" data-i18n="status.localUnresolved"></span
+                ><span class="v warn" id="st-local-unresolved">—</span>
               </div>
               <div class="kv" id="st-session-row">
                 <span class="k" data-i18n="session.title"></span
@@ -883,6 +914,16 @@
             </label>
             <p class="hint" data-i18n="settings.obsHint"></p>
             <label class="row">
+              <span data-i18n="settings.obsAllowRemote"></span>
+              <span class="switch"
+                ><input
+                  type="checkbox"
+                  id="set-obs-allow-remote"
+                  data-setting="obsAllowRemote" /><span class="switch-knob"></span
+              ></span>
+            </label>
+            <p class="hint" data-i18n="settings.obsAllowRemoteHint"></p>
+            <label class="row">
               <span data-i18n="settings.streamer.twitchEnabled"></span>
               <span class="switch"
                 ><input type="checkbox" id="set-twitch" data-setting="twitchEnabled" /><span
@@ -979,7 +1020,15 @@
                 class="btn"
                 data-i18n="btn.resetOverlay"
               ></button>
+              <button
+                type="button"
+                id="btn-clear-matches"
+                class="btn"
+                data-i18n="btn.clearMatches"
+              ></button>
+              <span id="clear-matches-msg" class="hint"></span>
             </div>
+            <p class="hint" data-i18n="settings.clearMatchesHint"></p>
             <p class="hint" data-i18n="settings.hint"></p>
           </div>
         </section>

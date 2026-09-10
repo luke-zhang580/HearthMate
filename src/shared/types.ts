@@ -1,5 +1,6 @@
 import type { CounterModes } from './counters.js';
 import type { ArenaStatContext } from './arena.js';
+import type { TrackedMechanic } from './cardMarkers.js';
 
 export interface CardVM {
   cardId: string;
@@ -64,11 +65,11 @@ export interface DeckVM {
   /** 备牌区（乐队经理 ETC / 千变机甲）分组 */
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
-  mulliganHand?: { cardId: string; name: string; cost: number }[];
+  mulliganHand?: CardLiteVM[];
   /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION） */
   hand?: OwnHandCardVM[];
   /** 我方已盖下的奥秘（有 cardId）；对手隐藏奥秘走 secrets 助手 */
-  secrets?: { cardId: string; name: string; cost: number }[];
+  secrets?: CardLiteVM[];
   /**
    * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
    * 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。
@@ -85,11 +86,17 @@ export interface DeckVM {
 
 /** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */
 export interface DeckAnalysis {
+  /** 法力曲线：0–6 费各一桶，索引 7 为 7+ 费；主卡组 + 备牌区合计，未知卡不计入 */
   curve: number[];
   types: { minion: number; spell: number; weapon: number; location: number };
   rarity: { common: number; rare: number; epic: number; legendary: number };
+  /** 合成尘总成本（CORE / EVENT 计 0） */
   dust: number;
   runes: { blood: number; frost: number; unholy: number };
+  /** 卡牌库查不到的张数（不进曲线 / 类型 / 尘） */
+  unknownCards?: number;
+  /** 备牌区单列（UI 可区分显示）；无备牌区时缺省 */
+  sideboard?: { cards: number; curve: number[]; dust: number };
 }
 
 export interface OppCardVM {
@@ -128,8 +135,8 @@ export interface OppHandCardVM {
   possibleCards?: PossibleCardVM[];
   /** 噩梦礼品（DARK_GIFTS）池或本身是礼品 */
   gift?: boolean;
-  /** 已揭示手牌的机制标记（嘲讽/亡语等） */
-  markers?: string[];
+  /** 已揭示手牌的机制标记（嘲讽/亡语等）；文案键见 shared/cardMarkers MARKER_I18N */
+  markers?: TrackedMechanic[];
   /** ATTACHED 附魔（对手手牌上的 buff） */
   buffs?: { cardId: string; name: string }[];
   /** Firestone 具名生成池（CONCOCTIONS / 动物伙伴等） */
@@ -148,7 +155,7 @@ export interface OppSummonedVM {
   /** 创建者可能生成的牌（不只标「衍生物」） */
   possibleCards?: PossibleCardVM[];
   gift?: boolean;
-  markers?: string[];
+  markers?: TrackedMechanic[];
 }
 
 export interface OppVM {
@@ -178,7 +185,7 @@ export interface OppVM {
   /** 本地原型匹配结果（疑似套路） */
   archetype?: { name: string; matchedCount: number; confidence?: number; ambiguous?: boolean };
   /** 未导入对手卡组时：命中原型的核心卡（已见/未见） */
-  guess?: { cardId: string; name: string; cost: number; seen: boolean }[];
+  guess?: (CardLiteVM & { seen: boolean })[];
   /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
   history?: { wins: number; losses: number };
 }
@@ -202,7 +209,7 @@ export interface SecretVM {
   count: number;
   candidates: SecretCardVM[];
   /** 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。 */
-  known?: { cardId: string; name: string; cost: number }[];
+  known?: CardLiteVM[];
 }
 
 export interface GraveCardVM {
@@ -608,11 +615,12 @@ export interface GameChangersVM {
 }
 
 /** 战绩/剪贴板里的战棋随从快照（字段与模拟器载荷对齐） */
-export interface MatchBgCombatMinion {
+export interface MatchBgCombatMinion extends BgMinionTraits {
   cardId: string;
   name?: string;
   atk: number;
   health: number;
+  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）；本波为避免与并行分支冲突保留，第二波删除
   cost?: number;
   taunt?: boolean;
   divineShield?: boolean;
@@ -623,6 +631,8 @@ export interface MatchBgCombatMinion {
   techLevel?: number;
   cleave?: boolean;
   megaWindfury?: boolean;
+  /** 盘面导出 v2（B-10）：附加效果 cardId，pro 引擎 enchantments 来源 */
+  enchantCardIds?: string[];
 }
 
 export interface MatchBgCombat {
@@ -632,15 +642,22 @@ export interface MatchBgCombat {
   oppHero?: string;
   myTier?: number;
   oppTier?: number;
+  /** 盘面导出 v2（B-10）：有效生命（生命 + 护甲）、本局异常、可用部落 */
+  myHealth?: number;
+  oppHealth?: number;
+  anomaly?: string;
+  availableRaces?: string[];
 }
 
 /** 酒馆战棋：阵容中的单张随从（含战斗属性；旧客户端可忽略新字段） */
-export interface BgBoardCardVM {
+export interface BgBoardCardVM extends BgMinionTraits {
   cardId: string;
   name: string;
+  /** 与 BgMinionTraits.cost 同义，这里收窄为必填 */
   cost: number;
   atk?: number;
   health?: number;
+  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;
@@ -696,6 +713,10 @@ export interface BgSimResultVM {
   trinketsUnknown?: boolean;
   /** 最优站位搜索返回的我方顺序；缺省表示未搜索 */
   bestMine?: { cardId: string; atk: number; health: number }[];
+  /** B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注 */
+  proFallback?: boolean;
+  /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */
+  damageCapUnknown?: boolean;
 }
 
 /** 酒馆战棋：单个英雄行 */
@@ -749,9 +770,12 @@ export interface BgVM {
    * 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆。
    * 'anomaly' = 本局异常不在官方引擎白名单内（P0-2 fail-close）。
    */
-  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly';
-  /** 伤害上限所需上下文；缺省时致死率必须隐藏。 */
-  simContext?: { currentTurn: number; numberOfPlayersAlive: number };
+  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury';
+  /**
+   * 伤害上限所需上下文；缺省时致死率必须隐藏。
+   * partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）。
+   */
+  simContext?: { currentTurn: number; numberOfPlayersAlive: number; partial?: boolean };
   /** 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC */
   simTiers?: { mine: number; opp: number };
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
@@ -782,7 +806,7 @@ export interface BgVM {
   /** 本局英雄有效生命曲线（按回合） */
   hpCurve?: { turn: number; mine: number; opp?: number }[];
   /** 鲍勃商店随从（控制者为 Bob） */
-  shop?: { cardId: string; name: string; cost: number }[];
+  shop?: CardLiteVM[];
   /** 官方榜命中的对手 MMR；未命中或缺网缺省 */
   oppMmr?: { name: string; rating: number; rank?: number }[];
 }
@@ -814,6 +838,11 @@ export interface GameVM {
    * 回放后的对局视图可能不完整，渲染层应显示警示。
    */
   pendingOverflow?: boolean;
+  /**
+   * 本局 localPlayer 至今未解析（L-23）：事件仍在环形缓冲里等待，面板为空不是没牌。
+   * 弱启发（仅我方手牌带身份）解析成功后清除；启发与解析器结论冲突时保留并告警。
+   */
+  localUnresolved?: boolean;
   /** 日志无法完整跟踪的模式；有值时 UI 只提示、不造假面板 */
   unsupportedMode?: 'mercenaries';
   /** 构筑英雄剩余生命（HEALTH−DAMAGE）；战棋或缺标签缺省 */
@@ -871,6 +900,21 @@ export interface SessionRecapVM {
   bgRatingDelta?: number;
 }
 
+/**
+ * 本地存档问题（D-02 / D-09 / D-01）：损坏已备份、读失败、归档失败、落盘失败。
+ * 正常时缺省；状态页据此提示用户（i18n: status.storeIssue.*）。backup 为备份文件名（同目录）。
+ */
+export interface StoreIssue {
+  store: 'matches' | 'decks' | 'quality';
+  kind: 'corrupt' | 'read-error' | 'archive-failed' | 'persist-failed';
+  ts: number;
+  backup?: string;
+  /** 元素级损坏：丢弃条数 / 总条数 */
+  dropped?: number;
+  total?: number;
+  detail?: string;
+}
+
 export interface HsVM {
   appVersion?: string;
   hsPath?: string;
@@ -881,6 +925,8 @@ export interface HsVM {
   processDetectionError?: boolean;
   logConfigChanged?: boolean;
   logConfigError?: string;
+  /** 日志摄入故障（某日志追赶超预算被跳过 / 本局解析异常超阈值）；正常时缺省。i18n: status.logIngestError */
+  logIngestError?: string;
   /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
   updateAvailable?: string;
   /** 最近一次更新检查失败原因（超时/网络/解析）；成功后清掉，不弹窗打扰用户 */
@@ -891,6 +937,14 @@ export interface HsVM {
   hotkeyRegisterError?: string;
   /** 开机自启设置写入失败信息；成功后缺省。i18n: status.autoLaunchFailed */
   autoLaunchError?: string;
+  /**
+   * 战绩落库受控重试队列（T-02/T-04）：retrying=仍在重试（含上次退出 spill 到
+   * pending-matches.json 后本次启动重投的）；failed=已判永久失败、不再重试；
+   * spillError=spill 文件读/写失败原因。队列为空且无错误时缺省。i18n: status.pendingMatches
+   */
+  pendingMatchWrites?: { retrying: number; failed: number; spillError?: string };
+  /** 战绩 / 卡组库 / 品质档案的存档问题；无问题时缺省。i18n: status.storeIssue.* */
+  storeIssues?: StoreIssue[];
   /** OBS WebSocket 是否已连接（Identified） */
   obsConnected?: boolean;
   /**
@@ -903,11 +957,20 @@ export interface HsVM {
   extraDeckWindowReady?: boolean;
   /** Twitch IRC 机器人是否已连接 */
   twitchConnected?: boolean;
+  /** Twitch 登录失败原文（凭据错误时已停重连）；未启用 / 未失败时缺省。i18n: status.twitchAuthFailed */
+  twitchAuthError?: string;
+  /** OBS 地址为非本机且未 opt-in 远程连接而被拒连；未启用 OBS 时缺省。i18n: status.obsRemoteBlocked */
+  obsRemoteBlocked?: boolean;
   /**
    * OBS 浏览器源 HTTP 服务是否已就绪：undefined=功能关闭 / false=启动失败或尚未监听 /
    * true=已监听。带 token 的完整地址不再随 state 广播，主窗口经 getHttpOverlayUrl() 按需获取。
    */
   httpOverlayReady?: boolean;
+  /**
+   * http-overlay.token 曾持久化但本机解不开（跨机器恢复的 safeStorage 密文）而被重新生成，
+   * OBS 浏览器源旧地址已失效；未启用或未发生时缺省。i18n: status.httpOverlay.tokenReset
+   */
+  httpOverlayTokenReset?: boolean;
   /** Firestone 数据源自报更新时间（epoch ms）；未提供时缺省，不能用抓取时间冒充 */
   cloudStatsUpdatedAt?: number;
   /** 本地最近一次成功抓取时间；状态页用它判断拉取完成，与 sourced 时间分开 */
@@ -928,12 +991,14 @@ export interface HsVM {
     /** 内存读到的商店 cardId（有则覆盖日志商店） */
     bgShop?: string[];
     /** 结构化段位（标准/狂野）；展示串仍走 rank */
-    rankDetail?: {
-      standard?: { league?: number; stars?: number; legend?: number };
-      wild?: { league?: number; stars?: number; legend?: number };
-    };
+    rankDetail?: RankDetail;
     /** 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名 */
     bgRaces?: string[];
+    /**
+     * A-01 影响度量：侧车 m_draftDeck 帧按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数；
+     * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）
+     */
+    arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
   };
   /** 本赛季本地竞技场摘要 */
   arenaSeason?: {
@@ -972,13 +1037,26 @@ export interface OverlaySize {
   h: number;
 }
 
-/** 独立面板窗口的位置与尺寸；x/y=-1 表示居中偏移 */
-export interface ExtraWinBounds {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+/**
+ * OverlayPos 的量纲拆分（O-12）：面板位置是像素、主播遮罩位置是 0–1 屏幕比例，
+ * 此前共用一个类型只靠渲染层 RATIO_POS_KEYS 区分。可选品牌字段让两者互不兼容，
+ * 但普通 `{ x, y }` 字面量仍可赋给任一方（schema 侧 'pos' 产出不受影响）。
+ * AppSettings 字段与 settingsSchema 的量纲校验由主进程侧跟进切换。
+ */
+export interface OverlayPixelPos extends OverlayPos {
+  readonly __unit?: 'px';
 }
+export interface OverlayRatioPos extends OverlayPos {
+  readonly __unit?: 'ratio';
+}
+/** 以像素记忆位置的悬浮层设置键 */
+export type OverlayPixelPosKey =
+  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosHandMarks';
+/** 以 0–1 屏幕比例记忆位置的悬浮层设置键（主播遮罩贴片） */
+export type OverlayRatioPosKey = 'overlayPosStreamerMask' | 'overlayPosStreamerMaskBg';
+
+/** 独立面板窗口的位置与尺寸；x/y=-1 表示居中偏移 */
+export type ExtraWinBounds = OverlayPos & OverlaySize;
 
 export interface AppSettings {
   lang: 'zh-CN' | 'en-US';
@@ -1020,14 +1098,14 @@ export interface AppSettings {
   showSession: boolean;
   autoDetectDeck: boolean;
   hsPath: string;
-  overlayPosDeck: OverlayPos;
-  overlayPosOpp: OverlayPos;
+  overlayPosDeck: OverlayPixelPos;
+  overlayPosOpp: OverlayPixelPos;
   /** 战棋面板位置；{-1,-1} 表示用默认角落 */
-  overlayPosBg: OverlayPos;
+  overlayPosBg: OverlayPixelPos;
   /** 竞技场逐 pick 评分面板位置 */
-  overlayPosArena: OverlayPos;
+  overlayPosArena: OverlayPixelPos;
   /** 对手手牌标记条位置 */
-  overlayPosHandMarks: OverlayPos;
+  overlayPosHandMarks: OverlayPixelPos;
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
   /** 我方回合开始时任务栏闪烁提醒 */
@@ -1060,6 +1138,11 @@ export interface AppSettings {
   obsUrl: string;
   /** OBS WebSocket 密码（可空） */
   obsPassword: string;
+  /**
+   * 允许连接非本机 OBS 地址（A-18）。默认 false：密码会派生鉴权材料发往对端，
+   * 非 loopback 地址必须用户显式 opt-in 才连；未开时状态页给 hs.obsRemoteBlocked 提示。
+   */
+  obsAllowRemote: boolean;
   /** 我方回合开始时播放轻提示音 */
   turnSound: boolean;
   /** 回合提示音量 0.1-1 */
@@ -1107,9 +1190,9 @@ export interface AppSettings {
   /** 主播遮罩整局常驻；false = 仅对局开始约 20 秒（覆盖 VS 加载画面时段） */
   streamerMaskAlways: boolean;
   /** 主播遮罩位置（屏幕比例 0–1，分辨率无关）；{-1,-1} 表示用默认位置 */
-  overlayPosStreamerMask: OverlayPos;
+  overlayPosStreamerMask: OverlayRatioPos;
   /** 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 表示用默认位置 */
-  overlayPosStreamerMaskBg: OverlayPos;
+  overlayPosStreamerMaskBg: OverlayRatioPos;
   /**
    * 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
    * 由主进程迁移管线维护，渲染进程不可写。
@@ -1167,7 +1250,7 @@ export interface MatchRecord {
   /** 战棋：终局时上次战斗双方阵容（喂模拟器）；旧记录缺省 */
   bgLastCombat?: MatchBgCombat;
   /** 构筑：终局时内存侧车读到的段位；缺省表示未读到 */
-  rank?: { league?: number; stars?: number; legend?: number };
+  rank?: RankMedal;
   /** 开局先后手；旧记录或缺证据时缺省 */
   coinPlay?: 'coin' | 'play';
 }
@@ -1302,6 +1385,11 @@ export interface MatchSummary extends MatchSummaryBucket {
     placeSum: number;
     top4: number;
     top1: number;
+    /**
+     * 名次墙（索引 0..7 = 第 1..8 名的场次），服务端全量口径（stats.summary 与其余 bg 字段
+     * 同一遍筛选后填充）；缺省时渲染层退回本地已加载记录并在提示里标明样本范围（R-18）。
+     */
+    places?: number[];
     heroes: Record<
       string,
       { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
@@ -1388,10 +1476,11 @@ export interface ArenaOfferVM {
  * UI 应显示「估算中/估算」，精确结果由 bgSimPro（engine:'pro'）覆盖。
  */
 
-export interface SimMinion {
+export interface SimMinion extends BgMinionTraits {
   cardId: string;
   atk: number;
   health: number;
+  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;
@@ -1415,4 +1504,41 @@ export interface SimMinion {
    * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
    */
   enchantCardIds?: string[];
+}
+
+/* ---------------- 共享基础形状（E-08 / E-14；追加于文件末尾，避免移动既有声明） ---------------- */
+
+/** 段位徽章（标准 / 狂野各一份）：league 段位、stars 星数、legend 传奇名次；只在侧车读到时填 */
+export interface RankMedal {
+  league?: number;
+  stars?: number;
+  legend?: number;
+}
+
+/** 结构化段位：标准 / 狂野；展示串仍走 HsVM.memoryReader.rank */
+export interface RankDetail {
+  standard?: RankMedal;
+  wild?: RankMedal;
+}
+
+/**
+ * 战棋随从的战斗特征（MatchBgCombatMinion / BgBoardCardVM / SimMinion 的公共部分）。
+ * 身材（atk / health）与名字按各形状自行声明（可选性不同），这里只收共同的可选字段。
+ */
+export interface BgMinionTraits {
+  /** 酒馆等级兜底：真实 techLevel 不可得时用 cost 估算英雄伤害 */
+  cost?: number;
+  taunt?: boolean;
+  divineShield?: boolean;
+  poisonous?: boolean;
+  /** 毒性：首次实际伤害随从时摧毁该目标，随后失效 */
+  venomous?: boolean;
+  windfury?: boolean;
+  reborn?: boolean;
+  /** 真实酒馆等级；估算英雄伤害时优先于 cost */
+  techLevel?: number;
+  /** 顺劈：攻击时溅射目标相邻随从 */
+  cleave?: boolean;
+  /** 超级风怒：一轮攻击 4 次 */
+  megaWindfury?: boolean;
 }

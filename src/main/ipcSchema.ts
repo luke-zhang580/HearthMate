@@ -13,6 +13,8 @@ export const MAX_IPC_KEY = 256;
 export const MAX_IPC_NAME = 500;
 export const MAX_IPC_NOTE = 100_000;
 export const MAX_IPC_CARD_ID = 128;
+/** 对局键 matchRecordKey：`${ts}:${gameType}:${myClass}:${oppClass}:${result}`，实测最长 101（M-21） */
+export const MAX_IPC_MATCH_KEY = 128;
 export const MAX_IPC_DECK_TEXT = 256 * 1024;
 export const MAX_IPC_TAGS = 100;
 export const MAX_IPC_TAG_LEN = 100;
@@ -37,6 +39,8 @@ export interface ParsedMatchFilter {
 export interface ParsedMatchPageQuery extends ParsedMatchFilter {
   offset: number;
   limit: number;
+  /** 游标：客户端已持有的最旧记录键（R-28）；空串 = 只按 offset */
+  before: string;
 }
 
 export const MAX_IPC_PAGE_LIMIT = 1000;
@@ -94,13 +98,14 @@ export function parseMatchFilter(raw: unknown): ParsedMatchFilter {
 export function parseMatchPageQuery(raw: unknown): ParsedMatchPageQuery {
   const filter = parseMatchFilter(raw);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...filter, offset: 0, limit: 500 };
+    return { ...filter, offset: 0, limit: 500, before: '' };
   }
   const src = raw as Record<string, unknown>;
   return {
     ...filter,
     offset: clampPageInt(src.offset, 0, 0, Number.MAX_SAFE_INTEGER),
     limit: clampPageInt(src.limit, 500, 1, MAX_IPC_PAGE_LIMIT),
+    before: parseMatchKey(src.before),
   };
 }
 
@@ -212,10 +217,15 @@ export function parseEncodeDeck(raw: unknown): {
   return { format, heroes, cards, sideboards };
 }
 
+/** 对局键（set-match-note / import-opp-from-match / export-match-replay 共用一套上限与净化） */
+export function parseMatchKey(raw: unknown): string {
+  return boundedString(raw, MAX_IPC_MATCH_KEY).trim();
+}
+
 export function parseMatchNotePayload(raw: unknown): { key: string; note: string } | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const src = raw as Record<string, unknown>;
-  const key = boundedString(src.key, MAX_IPC_KEY);
+  const key = parseMatchKey(src.key);
   if (!key) return null;
   return { key, note: boundedString(src.note, MAX_IPC_NOTE) };
 }
@@ -481,13 +491,15 @@ const OVERLAY_WINDOWS = ['overlay', 'extra'] as const;
  * 通道策略表：channel → { 注册方式, 允许角色, 入参校验器 }。
  * - 新增通道必须先在此登记：main.ts 的 handleIpc/onIpc 只接受本表键（编译期 keyof 约束），
  *   测试再扫描 main.ts / preload* 源码锁定集合一致，防"注册了通道却漏登记/漏校验"。
- * - overlay/extra 的授权面与 preload-overlay.ts 的 7 个 API 一一对应，其余通道仅主窗口可调
- *   （文件对话框、CSV 导出、备份、卡组库 CRUD、httpOverlay token 等特权面不下发悬浮层）。
+ * - overlay/extra 的授权面与 preload-overlay.ts 的 7 个通道一一对应（8 个成员里 onState 是
+ *   推送订阅、不走 invoke），其余通道仅主窗口可调
+ *   （文件对话框、CSV 导出、备份、清除战绩、卡组库 CRUD、httpOverlay token 等特权面不下发悬浮层）。
  * - set-setting 虽对悬浮层开放，但 main 侧还会按角色过滤键（settingsSchema.ts
  *   restrictSettingsPatchToOverlayKeys：仅 overlayPos* 与 overlaySize*），与 preload 过滤构成纵深。
  */
 export const IPC_CHANNEL_POLICY = {
   'get-state': { kind: 'handle', roles: ALL_WINDOWS, validators: 'none' },
+  /** 渲染层就绪信号：仅 --smoke 消费（判定页面能跑起来）；常规运行下无副作用 */
   'renderer-ready': { kind: 'on', roles: ALL_WINDOWS, validators: 'none' },
   'set-lang': { kind: 'handle', roles: MAIN_ONLY, validators: [normalizeLang] },
   'set-setting': { kind: 'handle', roles: ALL_WINDOWS, validators: [sanitizeSettingsPatch] },
@@ -524,10 +536,12 @@ export const IPC_CHANNEL_POLICY = {
   },
   'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 手动清除全部战绩：主进程二次确认 + 先备份后清空（M-01 / Q1a） */
+  'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },
   'encode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseEncodeDeck] },
-  'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardId] },
-  'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardId] },
+  'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
+  'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },
 } as const satisfies Record<string, IpcChannelPolicy>;
 

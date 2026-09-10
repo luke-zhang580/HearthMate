@@ -10,7 +10,8 @@
  * macaw：将重复的上一个战吼随从（不含自身）。
  * 未知身份只计数量，不推断。
  */
-import { stripSetPrefix } from './poolRules';
+import { stripSetPrefix } from '../../shared/cardId.js';
+import { ruleTable, type RuleTable } from './ruleMeta';
 
 export type OracleKind = 'tess' | 'mixtape' | 'held3' | 'fizzle' | 'macaw';
 
@@ -26,6 +27,13 @@ export const ORACLE_RULES: Record<string, OracleKind> = {
   ETC_113t: 'fizzle', // Fizzle's Snapshot
   DED_509: 'macaw', // Brilliant Macaw
 };
+
+/** 规则表登记（C-12） */
+export const ORACLE_RULE_TABLES: readonly RuleTable[] = [
+  ruleTable('ORACLE_RULES', 'HSJSON enUS cards.json', '2026-09-09', Object.keys(ORACLE_RULES), {
+    types: ['MINION', 'SPELL'],
+  }),
+];
 
 export function oracleBaseId(cardId: string): string {
   return stripSetPrefix(cardId);

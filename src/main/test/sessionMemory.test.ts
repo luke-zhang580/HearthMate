@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { fullEntity, G, gameHeader, minimalGameHeader, P } from './fixtures/powerLog';
+import { bgGameHeader, fullEntity, G, gameHeader, minimalGameHeader, P } from './fixtures/powerLog';
 
 /** 一局紧凑日志：若干实体、对手手牌、墓地、对局结束 */
 function oneGame(): string[] {
@@ -112,6 +112,8 @@ test('detachSession 清空进行中对局 VM，语义同 resetSession', (t) => {
   db.loadFromArray([{ id: 'CS2_120', dbfId: 2001, name: '河爪豺狼人', cost: 2, type: 'MINION' }]);
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
   t.after(() => tracker.dispose());
+  // 宽限 0 = 立即解绑（L-22 宽限行为另有用例）
+  tracker.detachGraceMs = 0;
   tracker.feedPower(
     [
       ...minimalGameHeader(),
@@ -128,4 +130,119 @@ test('detachSession 清空进行中对局 VM，语义同 resetSession', (t) => {
   assert.equal(tracker.gameVM().inGame, false);
   assert.equal(tracker.debugCollectionSizes().entities, 0);
   assert.equal(tracker.debugCollectionSizes().activeSecrets, 0);
+});
+
+function inGameLines(): string[] {
+  return [
+    ...minimalGameHeader(),
+    ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
+    ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+  ];
+}
+
+test('L-22：detachSession 有宽限，宽限内 resetSession 回绑不丢对局；到期才清场', async (t) => {
+  const db = new CardsDb(os.tmpdir());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  t.after(() => tracker.dispose());
+  tracker.detachGraceMs = 30;
+  tracker.feedPower(inGameLines(), false);
+  assert.equal(tracker.gameVM().inGame, true);
+
+  // 日志根瞬时不可读 → detach 进入宽限，状态仍在
+  tracker.detachSession();
+  assert.equal(tracker.debugDetachPending(), true);
+  assert.equal(tracker.gameVM().inGame, true, '宽限内不得清场');
+  // 重复 detach 幂等
+  tracker.detachSession();
+  assert.equal(tracker.debugDetachPending(), true);
+
+  // 目录恢复：watcher 重新发 session → resetSession 取消挂起的解绑（随后由 catchup 重建对局）
+  tracker.resetSession('/tmp/hs-session-a');
+  assert.equal(tracker.debugDetachPending(), false);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(tracker.debugDetachPending(), false);
+
+  // 再次 detach 且无人回绑：到期清场
+  tracker.feedPower(inGameLines(), false);
+  assert.equal(tracker.gameVM().inGame, true);
+  tracker.detachSession();
+  assert.equal(tracker.gameVM().inGame, true);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(tracker.debugDetachPending(), false);
+  assert.equal(tracker.gameVM().inGame, false, '宽限到期必须清场');
+  assert.equal(tracker.debugCollectionSizes().entities, 0);
+});
+
+test('T-21：debugCollectionSizes 暴露 playHp / playAtk / myDeckOrigin / pendingMatchWrites / playTimeline 并跨局回落', (t) => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([{ id: 'CS2_120', dbfId: 2001, name: '河爪豺狼人', cost: 2, type: 'MINION' }]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  t.after(() => tracker.dispose());
+  tracker.postGameClearMs = 60_000;
+  const sizes: ReturnType<Tracker['debugCollectionSizes']>[] = [];
+  for (let i = 0; i < 4; i++) {
+    tracker.feedPower(oneGame(), false);
+    sizes.push(tracker.debugCollectionSizes());
+  }
+  for (const s of sizes) {
+    assert.equal(typeof s.playHp, 'number');
+    assert.equal(typeof s.playAtk, 'number');
+    assert.equal(typeof s.myDeckOrigin, 'number');
+    assert.equal(typeof s.playTimeline, 'number');
+    assert.equal(typeof s.stolenHand, 'number');
+    assert.equal(typeof s.myHandCreator, 'number');
+    assert.equal(s.pendingMatchWrites, 0);
+  }
+  for (let i = 1; i < sizes.length; i++) {
+    assert.equal(sizes[i].playHp, sizes[0].playHp);
+    assert.equal(sizes[i].playAtk, sizes[0].playAtk);
+    assert.equal(sizes[i].myDeckOrigin, sizes[0].myDeckOrigin);
+    assert.equal(sizes[i].playTimeline, sizes[0].playTimeline);
+    assert.equal(sizes[i].stolenHand, 0);
+  }
+});
+
+test('T-23：随从池计数挂战棋会话——构筑局不写、跨局不累积', (t) => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    { id: 'CS2_120', dbfId: 2001, name: '河爪豺狼人', cost: 2, type: 'MINION' },
+    { id: 'BG_OPP_A', dbfId: 2002, name: '对手随从', cost: 1, type: 'MINION', techLevel: 1 },
+    { id: 'TB_BaconShop_HERO_01', dbfId: 2003, name: '我方英雄', cost: 0, type: 'HERO' },
+    { id: 'TB_BaconShop_HERO_02', dbfId: 2004, name: '对手英雄', cost: 0, type: 'HERO' },
+  ]);
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  t.after(() => tracker.dispose());
+  tracker.postGameClearMs = 60_000;
+
+  // 构筑局：热路径不再往任何会话写池计数
+  tracker.feedPower(oneGame(), false);
+  assert.equal('bgPoolSeen' in tracker.cs, false, '构筑会话不再背随从池集合');
+  assert.equal(tracker.bg.bgPoolSeen.size, 0);
+  assert.equal(tracker.bg.bgPoolCounted.size, 0);
+
+  const bgGame = () => [
+    ...bgGameHeader(),
+    ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+    ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+    G('GameType=GT_BATTLEGROUNDS'),
+    G('PlayerID=1, PlayerName=Me#123'),
+    G('PlayerID=2, PlayerName=RivalA#1'),
+    ...fullEntity(60, 'BG_OPP_A', 'PLAY', 2, 'MINION'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+  ];
+
+  tracker.feedPower(bgGame(), false);
+  const afterFirst = new Map(tracker.bg.bgPoolSeen);
+  assert.deepEqual([...afterFirst.entries()], [['BG_OPP_A', 1]], '战棋局写入战棋会话');
+
+  tracker.feedPower(bgGame(), false);
+  assert.deepEqual(
+    [...tracker.bg.bgPoolSeen.entries()],
+    [['BG_OPP_A', 1]],
+    '新一局 resetBg 换新集合，计数不跨局累积',
+  );
+  assert.equal(tracker.bg.bgPoolCounted.size, 1);
 });

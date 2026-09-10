@@ -1,4 +1,6 @@
-import { readJsonObjectSafe, writeJsonAtomic } from './fsSafe';
+import * as path from 'node:path';
+import { cleanupStaleTempFiles, readJsonObjectSafe, writeJsonAtomic } from './fsSafe';
+import type { StoreIssue } from './types';
 
 /**
  * 品质档案：记住"某张卡（dbfId）见过的最高品质"（1 金色 / 2 钻石 / 3 异画），
@@ -75,6 +77,7 @@ export class QualityStore {
   private futureVersion = false;
   private persistRetries = 0;
   private persistWarned = false;
+  private issueList: StoreIssue[] = [];
 
   constructor(
     private file?: string,
@@ -82,10 +85,28 @@ export class QualityStore {
   ) {
     this.persistDebounceMs = opts?.persistDebounceMs ?? 250;
     if (!file) return;
-    // 根不是对象（null / 数组 / 半截 JSON）时回退空对象并备份坏文件
-    const raw = readJsonObjectSafe<Record<string, unknown>>(file, {}, () => {
-      this.loadFailed = true;
-    });
+    cleanupStaleTempFiles(path.dirname(file), { baseName: path.basename(file) });
+    // 根不是对象（null / 数组 / 半截 JSON）时回退空对象并备份坏文件；备份失败则本生命周期禁写（D-09）
+    const raw = readJsonObjectSafe<Record<string, unknown>>(
+      file,
+      {},
+      (error) => {
+        this.loadFailed = true;
+        this.noteIssue({
+          kind: 'read-error',
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      },
+      {
+        onCorrupt: (info) => {
+          if (!info.backup) this.loadFailed = true;
+          this.noteIssue({
+            kind: 'corrupt',
+            ...(info.backup ? { backup: path.basename(info.backup) } : {}),
+          });
+        },
+      },
+    );
     if (typeof raw.version === 'number') {
       // 版本化格式：只认识 v2。未知（更新）版本从空档案开始、标 futureVersion，
       // 避免降级运行时学到品质后用 v2 空档案覆盖新格式文件。
@@ -138,6 +159,16 @@ export class QualityStore {
     }
     this.scheduleSave();
     return true;
+  }
+
+  private noteIssue(issue: Omit<StoreIssue, 'store' | 'ts'>): void {
+    this.issueList = this.issueList.filter((item) => item.kind !== issue.kind);
+    this.issueList.push({ store: 'quality', ts: Date.now(), ...issue });
+  }
+
+  /** 本次启动以来的档案问题；供状态页透出 */
+  issues(): StoreIssue[] {
+    return this.issueList.map((item) => ({ ...item }));
   }
 
   private persistBlocked(): boolean {
@@ -194,6 +225,10 @@ export class QualityStore {
         this.schedulePersistRetry();
       } else if (!this.persistWarned) {
         this.persistWarned = true;
+        this.noteIssue({
+          kind: 'persist-failed',
+          detail: err instanceof Error ? err.message : String(err),
+        });
         console.warn('[quality] persist failed after retries', err);
       }
     }

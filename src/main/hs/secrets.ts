@@ -9,7 +9,8 @@
  * 无法确认时宁可漏排除也不误排除。
  */
 
-import { stripSetPrefix } from './poolRules';
+import { stripSetPrefix } from '../../shared/cardId.js';
+import { ruleTable, type RuleTable } from './ruleMeta';
 
 export type SecretTrigger =
   | 'MINION_PLAYED' // 我方打出随从
@@ -186,7 +187,7 @@ function ownerBoardFree(c: SecretTriggerCtx): boolean {
  * （返回 true）而奥秘仍未触发时才可排除；返回 false 则保留候选。
  * 宁可漏排除也不要误排除。
  */
-export const SECRET_TRIGGER_CONDITIONS: Record<string, (ctx: SecretTriggerCtx) => boolean> = {
+const CONDITIONAL_SECRETS: Record<string, (ctx: SecretTriggerCtx) => boolean> = {
   // ---- 召唤/复制类：奥秘方场满（随从+地标占格）不触发（HDT FreeSpaceOnBoard 同口径）----
   EX1_294: ownerBoardFree, // 镜像实体
   EX1_130: ownerBoardFree, // 崇高牺牲（召唤防御者）
@@ -263,11 +264,6 @@ export const SECRET_TRIGGER_CONDITIONS: Record<string, (ctx: SecretTriggerCtx) =
     c.playedEnteredHandThisTurn === true && c.ownerHandSize != null && c.ownerHandSize < 10,
   // Shenanigans：本回合第 2 张抽牌才触发
   YOP_017: (c) => c.actorCardsDrawnThisTurn != null && c.actorCardsDrawnThisTurn >= 2,
-  // 失时往生：死亡窗口（打出后的下一回合）判定口径未实证，永不自动排除
-  TIME_620: () => false,
-  // 暗藏深意 / 双面生意：剩余法力日志不可知，永不自动排除
-  JAM_003: () => false,
-  REV_825: () => false,
   // 救赎/轮回：死亡随从腾出自己的场位，但亡语召唤 / 复生先结算可能抢占——带亡语或复生时不排除
   EX1_136: (c) => c.diedHasDeathrattle === false,
   AT_002: (c) => c.diedHasDeathrattle === false,
@@ -278,24 +274,41 @@ export const SECRET_TRIGGER_CONDITIONS: Record<string, (ctx: SecretTriggerCtx) =
   // requireInPlayEntityId 把关：清算要摧毁该随从，随从已阵亡/离场则可能未触发
   // （HDT 同口径：等待结算后查 dealer.Health>0 且未进坟场）。
   CS3_016: (c) => c.minionDamageDealt != null && c.minionDamageDealt >= 3 && c.isActorTurn === true,
-  // 军备宝箱：需要奥秘方手牌里有随从——日志不可知，永不自动排除（仅手动）
-  CFM_026: () => false,
-  // 复仇：需要死亡结算后仍有存活友方随从；群体死亡按事件逐条到达，
-  // 无法从日志顺序可靠确认"结算后仍存活"，故永不自动排除（仅手动）
-  FP1_020: () => false,
 };
 
 /**
- * 永不自动排除的奥秘（条件在日志里不可知或口径未实证；见上方评估注释与
- * SECRET_TRIGGER_CONDITIONS 里返回常量 false 的条目）。UI 用来标「仅手动」。
+ * 永不自动排除的奥秘（条件在日志里不可知或口径未实证；见上方评估注释）。
+ * 这是唯一一份「仅手动」表达：SECRET_TRIGGER_CONDITIONS 里的常量 false 条件由此派生（C-07），
+ * 只加 Set 不会漏条件，只加条件不会漏 UI 标记。
  */
 export const SECRET_MANUAL_ONLY_IDS: ReadonlySet<string> = new Set([
-  'TIME_620', // 失时往生
-  'JAM_003', // 暗藏深意
-  'REV_825', // 双面生意
-  'CFM_026', // 军备宝箱
-  'FP1_020', // 复仇
+  'TIME_620', // 失时往生：死亡窗口（打出后的下一回合）判定口径未实证
+  'JAM_003', // 暗藏深意：对手回合结束且法力耗尽——剩余法力日志不可知
+  'REV_825', // 双面生意：对手花光全部法力——同上
+  'CFM_026', // 军备宝箱：需要奥秘方手牌里有随从——日志不可知
+  'FP1_020', // 复仇：需要死亡结算后仍有存活友方随从；群体死亡逐条到达，无法可靠确认
 ]);
+
+const NEVER = (): boolean => false;
+
+export const SECRET_TRIGGER_CONDITIONS: Record<string, (ctx: SecretTriggerCtx) => boolean> = {
+  ...CONDITIONAL_SECRETS,
+  ...Object.fromEntries([...SECRET_MANUAL_ONLY_IDS].map((id) => [id, NEVER])),
+};
+
+/** 规则表登记（C-12）：触发表内全是奥秘法术；条件表 / 仅手动表必须是触发表的子集。 */
+export const SECRET_RULE_TABLES: readonly RuleTable[] = [
+  ruleTable(
+    'SECRET_TRIGGERS',
+    'HSJSON enUS cards.json',
+    '2026-09-09',
+    Object.keys(SECRET_TRIGGERS),
+    {
+      types: ['SPELL'],
+      mechanic: 'SECRET',
+    },
+  ),
+];
 
 export interface SecretTriggerInfo {
   /** 会被哪些我方动作检验（触发表；空 = 不在表内） */
@@ -326,16 +339,29 @@ export function normalizeSecretId(cardId: string): string {
   return SECRET_ID_ALIASES[base] ?? base;
 }
 
+/** 触发 → 候选奥秘 id 的倒排索引（模块加载时建一次，不再每次触发重建 70 项表；C-15） */
+const SECRETS_BY_TRIGGER: ReadonlyMap<SecretTrigger, readonly string[]> = (() => {
+  const m = new Map<SecretTrigger, string[]>();
+  for (const [id, triggers] of Object.entries(SECRET_TRIGGERS)) {
+    for (const t of triggers) {
+      const list = m.get(t);
+      if (list) list.push(id);
+      else m.set(t, [id]);
+    }
+  }
+  return m;
+})();
+
 /**
  * 返回该动作可排除的奥秘列表。
  * 条件型奥秘仅在 ctx 能确认条件满足时列入；不传 ctx（或字段缺失）时一律保留。
  */
 export function secretsEliminatedBy(trigger: SecretTrigger, ctx?: SecretTriggerCtx): string[] {
   const out: string[] = [];
-  for (const [id, triggers] of Object.entries(SECRET_TRIGGERS)) {
-    if (!triggers.includes(trigger)) continue;
+  const c = ctx ?? {};
+  for (const id of SECRETS_BY_TRIGGER.get(trigger) ?? []) {
     const cond = SECRET_TRIGGER_CONDITIONS[id];
-    if (cond && !cond(ctx ?? {})) continue;
+    if (cond && !cond(c)) continue;
     out.push(id);
   }
   return out;

@@ -22,9 +22,22 @@ import * as path from 'node:path';
  */
 export const SECRET_PLACEHOLDER = '••••••';
 
-/** set-setting 白名单：AppSettings 全键 → 校验类别（Record 保证键增删时编译期报错） */
+/**
+ * set-setting 白名单：AppSettings 全键 → 校验类别（Record 保证键增删时编译期报错）。
+ * 位置类拆成两种语义（O-12）：posPx = 像素坐标（任意有限数）；posRatio = 屏幕比例，
+ * 只接受 0≤x,y≤1 或哨兵 (-1,-1)，越界拒收而非透传。
+ */
 export type SettingKind =
-  'lang' | 'bool' | 'num' | 'str' | 'pos' | 'size' | 'bounds' | 'counterModes' | 'version';
+  | 'lang'
+  | 'bool'
+  | 'num'
+  | 'str'
+  | 'posPx'
+  | 'posRatio'
+  | 'size'
+  | 'bounds'
+  | 'counterModes'
+  | 'version';
 
 export const SETTING_SCHEMA = {
   lang: 'lang',
@@ -51,11 +64,11 @@ export const SETTING_SCHEMA = {
   showSession: 'bool',
   autoDetectDeck: 'bool',
   hsPath: 'str',
-  overlayPosDeck: 'pos',
-  overlayPosOpp: 'pos',
-  overlayPosBg: 'pos',
-  overlayPosArena: 'pos',
-  overlayPosHandMarks: 'pos',
+  overlayPosDeck: 'posPx',
+  overlayPosOpp: 'posPx',
+  overlayPosBg: 'posPx',
+  overlayPosArena: 'posPx',
+  overlayPosHandMarks: 'posPx',
   overlaySizeDeck: 'size',
   overlaySizeOpp: 'size',
   notifyTurnFlash: 'bool',
@@ -73,6 +86,7 @@ export const SETTING_SCHEMA = {
   obsEnabled: 'bool',
   obsUrl: 'str',
   obsPassword: 'str',
+  obsAllowRemote: 'bool',
   turnSound: 'bool',
   turnSoundVolume: 'num',
   twitchEnabled: 'bool',
@@ -90,13 +104,24 @@ export const SETTING_SCHEMA = {
   memoryReaderEnabled: 'bool',
   streamerMode: 'bool',
   streamerMaskAlways: 'bool',
-  overlayPosStreamerMask: 'pos',
-  overlayPosStreamerMaskBg: 'pos',
+  overlayPosStreamerMask: 'posRatio',
+  overlayPosStreamerMaskBg: 'posRatio',
   settingsVersion: 'version',
 } as const satisfies Record<keyof AppSettings, SettingKind>;
 
 export const MAX_SETTING_STR_LEN = 4096;
 export const MAX_SETTING_NUM = 1e9;
+
+/** 比例位置：0≤x,y≤1，或整体哨兵 (-1,-1)；其余（含单边 -1、像素坐标误写）拒收 */
+export function sanitizeRatioPos(value: unknown): { x: number; y: number } | undefined {
+  const o = value as { x?: unknown; y?: unknown } | null;
+  const x = finiteNum(o?.x);
+  const y = finiteNum(o?.y);
+  if (x === undefined || y === undefined) return undefined;
+  if (x === -1 && y === -1) return { x, y };
+  if (x < 0 || x > 1 || y < 0 || y > 1) return undefined;
+  return { x, y };
+}
 
 function finiteNum(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_SETTING_NUM
@@ -195,13 +220,16 @@ function sanitizeSettings(raw: unknown, dropSecretPlaceholders: boolean): Partia
                         ? value
                         : undefined;
         break;
-      case 'pos': {
+      case 'posPx': {
         const o = value as { x?: unknown; y?: unknown } | null;
         const x = finiteNum(o?.x);
         const y = finiteNum(o?.y);
         v = x !== undefined && y !== undefined ? { x, y } : undefined;
         break;
       }
+      case 'posRatio':
+        v = sanitizeRatioPos(value);
+        break;
       case 'size': {
         const o = value as { w?: unknown; h?: unknown } | null;
         const w = finiteNum(o?.w);
@@ -301,7 +329,13 @@ export function autoLaunchLoginSettings(
   };
 }
 
-export const SETTINGS_OBS_SYNC_KEYS = ['obsEnabled', 'obsUrl', 'obsPassword'] as const;
+export const SETTINGS_OBS_SYNC_KEYS = [
+  'obsEnabled',
+  'obsUrl',
+  'obsPassword',
+  // A-18：opt-in 开关改了也必须重配客户端，否则要重启才生效
+  'obsAllowRemote',
+] as const;
 export const SETTINGS_TWITCH_SYNC_KEYS = [
   'twitchEnabled',
   'twitchChannel',

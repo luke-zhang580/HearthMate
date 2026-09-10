@@ -6,12 +6,16 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   MatchStore,
+  MAX_RECORDS,
+  matchArchivePath,
   matchRecordKey,
   matchesToCsv,
+  readMatchArchive,
   shouldEnqueueSidecarEnrichment,
   enqueuePendingSidecarEnrichment,
   SIDECAR_ENRICH_PENDING_CAP,
 } from '../stats';
+import { MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT } from '../../shared/matches.js';
 import type { MatchRecord } from '../types';
 
 test('matchesToCsv: 空数组只有表头且以 BOM 开头', () => {
@@ -43,7 +47,10 @@ test('matchesToCsv: 逗号/引号/中文正确转义', () => {
   assert.ok(csv.includes('"对手,名""字"""'));
   assert.ok(csv.includes('"中文卡组,测试"'));
   assert.ok(csv.includes('"AAEB""xx"""'));
-  assert.ok(csv.includes('2024-01-15T12:00:00.000Z'));
+  // D-33：时间列用本地时区（带偏移）而非 UTC，与按月分组同口径；解析回来仍是同一时刻
+  const timeCell = csv.split('\n')[1]!.split(',')[0]!;
+  assert.match(timeCell, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+  assert.equal(Date.parse(timeCell), Date.UTC(2024, 0, 15, 12, 0, 0));
 });
 
 test('matchesToCsv: 电子表格公式前缀按纯文本导出', () => {
@@ -464,10 +471,17 @@ test('MatchStore: compact 快照已提交但 WAL 未清理时按 checkpoint 恢�
     mutableFs.renameSync = originalRename;
   }
 
-  const recovered = new MatchStore(file).list();
-  assert.equal(recovered.length, 5_000);
-  assert.equal(recovered[0].ts, 1_001);
+  // 快照按 checkpoint 采信（5000 条），随后 D-01 升级路径把超出 2000 的部分归档后移出活动集
+  const reopened = new MatchStore(file);
+  const recovered = reopened.list();
+  assert.equal(recovered.length, MAX_RECORDS);
+  assert.equal(recovered[0].ts, 6_000 - MAX_RECORDS + 1);
   assert.equal(recovered.at(-1)?.ts, 6_000);
+  // 被挤出的记录一条都不能少：构造阶段 4000 条 + 本次 3000 条 = 1..4000 与 1001..4000
+  const archived = readMatchArchive(matchArchivePath(file)).map((r) => r.ts);
+  assert.equal(archived.length, 4_000 + (5_000 - MAX_RECORDS));
+  assert.deepEqual(archived.slice(0, 3), [1, 2, 3]);
+  assert.equal(archived.at(-1), 6_000 - MAX_RECORDS);
 });
 
 test('MatchStore: 旧记录补 sourceKey 时保留用户笔记', () => {
@@ -559,10 +573,10 @@ test('MatchStore: WAL 半行后下一帧仍可独立恢复', () => {
   );
 });
 
-test('MatchStore: 达到 5000 条后按 WAL 批量压缩而非每局重写全量快照', () => {
+test('MatchStore: 满 2000 条后每局归档 1 条，快照仍按 WAL 阈值批量压缩', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-cap-batched-'));
   const file = path.join(dir, 'matches.json');
-  const initial: MatchRecord[] = Array.from({ length: 5000 }, (_, i) => ({
+  const initial: MatchRecord[] = Array.from({ length: MAX_RECORDS }, (_, i) => ({
     ts: i + 1,
     result: 'WON',
     turns: 1,
@@ -571,14 +585,24 @@ test('MatchStore: 达到 5000 条后按 WAL 批量压缩而非每局重写全量
   fs.writeFileSync(file, JSON.stringify(initial));
   const before = fs.readFileSync(file, 'utf8');
   const store = new MatchStore(file);
-  store.append({ ts: 5001, result: 'LOST', turns: 1, durationSec: 1 });
-  store.append({ ts: 5002, result: 'LOST', turns: 1, durationSec: 1 });
-  assert.equal(fs.readFileSync(file, 'utf8'), before, '未到 WAL 阈值前不应重写 5000 条快照');
+  store.append({ ts: MAX_RECORDS + 1, result: 'LOST', turns: 1, durationSec: 1 });
+  store.append({ ts: MAX_RECORDS + 2, result: 'LOST', turns: 1, durationSec: 1 });
+  assert.equal(fs.readFileSync(file, 'utf8'), before, '未到 WAL 阈值前不应重写整份快照');
+  assert.equal(store.list().length, MAX_RECORDS, '活动集立即滚动');
+  assert.deepEqual(
+    readMatchArchive(matchArchivePath(file)).map((r) => r.ts),
+    [1, 2],
+    '被挤出的最旧记录已进归档',
+  );
   const restored = new MatchStore(file).list();
-  assert.equal(restored.length, 5000);
+  assert.equal(restored.length, MAX_RECORDS, 'WAL trim 记录重放后不重复归档');
+  assert.deepEqual(
+    readMatchArchive(matchArchivePath(file)).map((r) => r.ts),
+    [1, 2],
+  );
   assert.deepEqual(
     restored.slice(-2).map((record) => record.ts),
-    [5001, 5002],
+    [MAX_RECORDS + 1, MAX_RECORDS + 2],
   );
   assert.equal(restored[0].ts, 3);
 });
@@ -607,6 +631,51 @@ test('MatchStore.page: 从最新记录向前分页且页内保持升序', () => 
   store.append({ ts: 6, result: 'TIED', turns: 1, durationSec: 0 });
   assert.equal(store.summary({ result: 'TIED' }).byDuration.short?.total, 1);
   assert.equal(store.page(0, 0).records.length, 1);
+});
+
+test('MatchStore.page: 游标 before 命中取其之前的记录，追加新局不错位；未命中回退 offset（R-28）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-match-cursor-'));
+  const store = new MatchStore(path.join(dir, 'matches.json'));
+  for (let ts = 1; ts <= 5; ts++) {
+    store.append({ ts, result: 'WON', turns: ts, durationSec: ts, sourceKey: `k${ts}` });
+  }
+  // 客户端持有最新两条 [4,5]；两页之间又落库一局
+  const first = store.page(0, 2);
+  assert.deepEqual(
+    first.records.map((r) => r.ts),
+    [4, 5],
+  );
+  const cursor = matchRecordKey(first.records[0]);
+  store.append({ ts: 6, result: 'LOST', turns: 6, durationSec: 6, sourceKey: 'k6' });
+  // 纯 offset 会把窗口推成 [3,4]（4 重复、2 被跳过）；游标命中则严格是 [2,3]
+  assert.deepEqual(
+    store.page(2, 2).records.map((r) => r.ts),
+    [3, 4],
+  );
+  const next = store.page(2, 2, undefined, cursor);
+  assert.deepEqual(
+    next.records.map((r) => r.ts),
+    [2, 3],
+  );
+  assert.equal(next.total, 6);
+  // 旧记录（无 sourceKey）也可用 ts:<ts> 形式做游标
+  store.append({ ts: 7, result: 'WON', turns: 7, durationSec: 7 });
+  assert.deepEqual(
+    store.page(0, 1, undefined, 'ts:7').records.map((r) => r.ts),
+    [6],
+  );
+  // 游标配合服务端筛选：只在筛选后的集合里定位
+  assert.deepEqual(
+    store.page(0, 5, { result: 'WON' }, 'source:k4').records.map((r) => r.ts),
+    [1, 2, 3],
+  );
+  // 未命中（记录已归档 / 键漂移）：回退到 offset 倒数语义
+  assert.deepEqual(
+    store.page(2, 2, undefined, 'source:nope').records.map((r) => r.ts),
+    [4, 5],
+  );
+  // 游标指向最旧一条：没有更早记录，返回空页而非回退
+  assert.deepEqual(store.page(0, 2, undefined, 'source:k1').records, []);
 });
 
 test('MatchStore.page/summary: 服务端筛选、全量 facets、byDeck 跟随筛选与连胜', () => {
@@ -874,4 +943,54 @@ test('MatchStore.patchMissingSidecar：只补缺失字段，幂等且不覆盖�
   assert.equal(reloaded.list()[0]?.bgRating, 4500, 'WAL/快照重放后仍在');
   assert.deepEqual(reloaded.list()[1]?.rank, { league: 2, stars: 1 });
   assert.equal(reloaded.patchMissingSidecar(bgKey, { bgRating: 1 }), false);
+});
+
+test('page / summary / CSV 只基于活动集，归档不参与（D-01）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-active-only-'));
+  const file = path.join(dir, 'matches.json');
+  const store = new MatchStore(file);
+  for (let i = 1; i <= MAX_RECORDS + 5; i++) {
+    store.append({ ts: i, sourceKey: `k-${i}`, result: 'WON', turns: 1, durationSec: 1 });
+  }
+  assert.equal(store.summary().total, MAX_RECORDS, 'summary 不含归档');
+  assert.equal(store.page(0, 10).total, MAX_RECORDS);
+  assert.equal(matchesToCsv(store.list()).trim().split('\n').length, MAX_RECORDS + 1);
+  assert.equal(readMatchArchive(store.archivePath()).length, 5);
+
+  // 服务端夹紧口径：limit 上下界与缺省来自 shared/matches 常量
+  assert.equal(store.page(0, 0).records.length, 1);
+  assert.equal(store.page(0, 99_999).records.length, MATCH_PAGE_MAX_LIMIT);
+  assert.equal(store.page(0, Number.NaN).records.length, MATCH_PAGE_DEFAULT_LIMIT);
+});
+
+test('R-18 summary().bg.places：8 格名次墙与其余 bg 字段同口径（全量活动集 + 同一遍筛选）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stats-bgplaces-'));
+  const store = new MatchStore(path.join(dir, 'matches.json'));
+  const bg = (ts: number, bgPlace: number, gameType = 'GT_BATTLEGROUNDS') => ({
+    ts,
+    result: (bgPlace <= 4 ? 'WON' : 'LOST') as 'WON' | 'LOST',
+    turns: 1,
+    durationSec: 1,
+    gameType,
+    bgPlace,
+  });
+  for (const place of [1, 1, 3, 8]) store.append(bg(place * 10, place));
+  // 战棋以外的对局不进名次墙
+  store.append({ ts: 99, result: 'WON', turns: 1, durationSec: 1, gameType: 'GT_RANKED' });
+  // 越界名次已被 append 钳到 1..8，名次墙不会越界写
+  store.append(bg(120, 12));
+  const all = store.summary();
+  assert.equal(all.bg.places?.length, 8, '固定 8 元素（第 1..8 名）');
+  assert.deepEqual(all.bg.places, [2, 0, 1, 0, 0, 0, 0, 2]);
+  assert.equal(
+    all.bg.places!.reduce((a, b) => a + b, 0),
+    all.bg.placeN,
+    '名次墙总和 = placeN，两者同一遍循环产出',
+  );
+  assert.equal(all.bg.top1, 2);
+  assert.equal(all.bg.top4, 3);
+  // 与 bg.games / top4 一样受同一份筛选影响
+  const filtered = store.summary({ result: 'LOST' });
+  assert.deepEqual(filtered.bg.places, [0, 0, 0, 0, 0, 0, 0, 2]);
+  assert.deepEqual(store.summary({ gameType: 'GT_RANKED' }).bg.places, [0, 0, 0, 0, 0, 0, 0, 0]);
 });

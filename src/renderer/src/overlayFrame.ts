@@ -3,15 +3,29 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { clampBodyZoom } from './overlayMath.js';
+import {
+  bodyZoomFromMeasure,
+  bodyZoomNeedsFix,
+  clampOverlayPanelPos,
+  measureContentSpan,
+  nextIgnoreSend,
+  overlayDragPos,
+  overlayPanelFixedHeight,
+  overlayPanelWidth,
+  overlayPanelZoomKey,
+  overlayResizeWidth,
+  OVERLAY_IGNORE_CLOSEST_SEL,
+  type IgnoreSendMemo,
+} from '../../shared/overlay.js';
+import type {
+  OverlayPixelPos,
+  OverlayPixelPosKey,
+  OverlayRatioPos,
+  OverlayRatioPosKey,
+} from '../../shared/types.js';
 
-export type DragPosKey =
-  | 'overlayPosDeck'
-  | 'overlayPosOpp'
-  | 'overlayPosBg'
-  | 'overlayPosArena'
-  | 'overlayPosHandMarks'
-  | 'overlayPosStreamerMask'
-  | 'overlayPosStreamerMaskBg';
+/** 可拖拽位置键：像素键与比例键在类型层分开（O-12），commitDrag 按键类型产出对应量纲 */
+export type DragPosKey = OverlayPixelPosKey | OverlayRatioPosKey;
 
 export interface OverlayFrameHost {
   soloPanel: string | null;
@@ -22,11 +36,17 @@ export interface OverlayFrameHost {
 }
 
 let ui: OverlayFrameHost;
-let lastIgnoreSent: boolean | null = null;
-const RATIO_POS_KEYS: ReadonlySet<DragPosKey> = new Set([
+/** 穿透状态去重记忆：clickThroughLocked 翻转时上次已发值失效（O-22） */
+let ignoreMemo: IgnoreSendMemo = { lastSent: null, lastLocked: null };
+/** 最近一次指针位置：解锁时据此立刻重算穿透，不等下一次移动 */
+let lastPointer: { x: number; y: number } | null = null;
+const RATIO_POS_KEYS: ReadonlySet<DragPosKey> = new Set<OverlayRatioPosKey>([
   'overlayPosStreamerMask',
   'overlayPosStreamerMaskBg',
 ]);
+function isRatioPosKey(key: DragPosKey): key is OverlayRatioPosKey {
+  return RATIO_POS_KEYS.has(key);
+}
 let drag: {
   el: HTMLElement;
   key: DragPosKey;
@@ -62,30 +82,27 @@ export function isOverlayPointerBusy(): boolean {
 
 export function positionPanel(
   panel: HTMLElement,
-  pos: { x: number; y: number },
+  pos: OverlayPixelPos,
   defX: number,
   defY: number,
-): { x: number; y: number } | null {
+): OverlayPixelPos | null {
   // 独立窗口单面板：由窗口本身定位，禁用绝对定位
   if (ui.soloPanel) return null;
-  // 与 overlayCounters.clampOverlayPanelPos 同口径
-  const x = Math.max(0, Math.min(pos.x >= 0 ? pos.x : defX, innerWidth - 60));
-  const y = Math.max(0, Math.min(pos.y >= 0 ? pos.y : defY, innerHeight - 60));
+  const { x, y } = clampOverlayPanelPos(pos, defX, defY, innerWidth, innerHeight);
   panel.style.left = `${x}px`;
   panel.style.top = `${y}px`;
   return { x, y };
 }
 
-/** 宽默认 280；固定高夹进视口（与 overlayCounters.overlayPanelWidth / overlayPanelFixedHeight 同口径） */
+/** 宽默认 280；固定高夹进视口（单源：shared/overlay.overlayPanelWidth / overlayPanelFixedHeight） */
 export function applySize(panel: HTMLElement, size: { w: number; h: number }, top?: number): void {
-  const w = size.w > 0 ? size.w : 280;
+  const w = overlayPanelWidth(size.w);
   panel.style.width = `${w}px`;
   // h>0：面板整体固定高（内容随之缩放）；h<=0：自动高度（随内容，CSS 上限 82vh）
   if (size.h > 0) {
     const scale = liveState()?.settings.overlayScale ?? 1;
     const y = top ?? panel.offsetTop;
-    const maxH = (innerHeight - y) / scale;
-    panel.style.height = `${Math.max(160, Math.min(size.h, maxH))}px`;
+    panel.style.height = `${overlayPanelFixedHeight(size.h, y, innerHeight, scale)}px`;
     panel.style.maxHeight = 'none';
   } else {
     panel.style.height = '';
@@ -100,7 +117,7 @@ export function measureContentH(body: HTMLElement): number {
   if (!first || !last) return 0;
   const cs = getComputedStyle(body);
   const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-  return last.offsetTop + last.offsetHeight - first.offsetTop + pad; // measureContentSpan
+  return measureContentSpan(first.offsetTop, last.offsetTop, last.offsetHeight, pad);
 }
 
 /**
@@ -135,8 +152,7 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
       m.panel.style.removeProperty('--body-zoom');
       continue;
     }
-    // 与 overlayCounters.bodyZoomFromMeasure 同口径
-    const z = clampBodyZoom(m.avail / m.natural);
+    const z = bodyZoomFromMeasure(m.avail, m.natural);
     m.panel.style.setProperty('--body-zoom', z.toFixed(3));
     second.push({ panel: m.panel, body: m.body, z, avail: m.avail });
   }
@@ -144,8 +160,8 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
   const fixes: { panel: HTMLElement; z: number }[] = [];
   for (const m of second) {
     const now = measureContentH(m.body);
-    // 与 overlayCounters.bodyZoomNeedsFix 同口径（偏差 > 2px 才二次校正）
-    if (now > 0 && Math.abs(now - m.avail) > 2) {
+    // 偏差 > 2px 才二次校正（单源：shared/overlay.bodyZoomNeedsFix）
+    if (bodyZoomNeedsFix(now, m.avail)) {
       fixes.push({ panel: m.panel, z: clampBodyZoom((m.z * m.avail) / now) });
     }
   }
@@ -156,10 +172,18 @@ export function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
   fitBodiesZoom([{ panel, explicitH }]);
 }
 
-/** 与 overlayCounters.overlayPanelZoomKey 同口径 */
+/** 单源：shared/overlay.overlayPanelZoomKey */
 export function panelZoomKey(panel: HTMLElement, explicitH: boolean): string {
   const s = liveState()?.settings;
-  return `${explicitH ? 1 : 0}|${s?.overlayFontScale ?? 1}|${s?.overlayScale ?? 1}|${panel.style.width}|${panel.style.height}|${innerWidth}x${innerHeight}`;
+  return overlayPanelZoomKey({
+    explicitH,
+    fontScale: s?.overlayFontScale ?? 1,
+    overlayScale: s?.overlayScale ?? 1,
+    width: panel.style.width,
+    height: panel.style.height,
+    innerW: innerWidth,
+    innerH: innerHeight,
+  });
 }
 
 export function enqueueZoom(
@@ -216,10 +240,26 @@ export function bindBodyLoadRefit(panel: HTMLElement): void {
 export function setIgnore(ignore: boolean): void {
   // 独立窗口不走鼠标穿透
   if (ui.soloPanel) return;
-  const finalIgnore = liveState()?.settings.clickThroughLocked ? true : ignore;
-  if (finalIgnore === lastIgnoreSent) return;
-  lastIgnoreSent = finalIgnore;
-  void ui.api.overlaySetIgnore(finalIgnore);
+  const locked = !!liveState()?.settings.clickThroughLocked;
+  const next = nextIgnoreSend(ignoreMemo, locked, ignore);
+  ignoreMemo = next.memo;
+  if (!next.send) return;
+  void ui.api.overlaySetIgnore(next.value);
+}
+
+/**
+ * 每帧由 renderOverlayFrame 调用：穿透锁翻转时立刻按锁定值重发一次，
+ * 不等下一次鼠标移动才自愈（锁上 → 立即穿透；解锁 → 记忆作废，下次移动按位置重算）。
+ */
+export function syncClickThroughLock(locked: boolean): void {
+  if (ui.soloPanel) return;
+  if (ignoreMemo.lastLocked === locked) return;
+  if (locked) {
+    setIgnore(true);
+    return;
+  }
+  ignoreMemo = { lastSent: null, lastLocked: locked };
+  if (lastPointer) updateIgnoreAt(lastPointer.x, lastPointer.y);
 }
 
 /** 以指针捕获开始拖拽：指针移出窗口仍持续收到 move/up，不会卡在拖拽态 */
@@ -299,14 +339,17 @@ export function commitDrag(): void {
   const { el, key, pointerId, captureEl } = drag;
   drag = null;
   releaseCapture(pointerId, captureEl);
-  // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关；其余面板沿用像素坐标
-  const pos = RATIO_POS_KEYS.has(key)
-    ? {
-        x: Math.max(0, Math.min(1, el.offsetLeft / Math.max(1, innerWidth))),
-        y: Math.max(0, Math.min(1, el.offsetTop / Math.max(1, innerHeight))),
-      }
-    : { x: el.offsetLeft, y: el.offsetTop };
-  void ui.api.setSetting({ [key]: pos } as Partial<AppSettings>);
+  // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关；其余面板沿用像素坐标（量纲由类型区分，O-12）
+  if (isRatioPosKey(key)) {
+    const ratio: OverlayRatioPos = {
+      x: Math.max(0, Math.min(1, el.offsetLeft / Math.max(1, innerWidth))),
+      y: Math.max(0, Math.min(1, el.offsetTop / Math.max(1, innerHeight))),
+    };
+    void ui.api.setSetting({ [key]: ratio } as Partial<AppSettings>);
+    return;
+  }
+  const px: OverlayPixelPos = { x: el.offsetLeft, y: el.offsetTop };
+  void ui.api.setSetting({ [key]: px } as Partial<AppSettings>);
 }
 
 /** 提交拉伸（保存尺寸），与 commitDrag 同为统一出口 */
@@ -315,7 +358,7 @@ export function commitResize(): void {
   const { el, key, hTouched, pointerId, captureEl } = resize;
   resize = null;
   releaseCapture(pointerId, captureEl);
-  const w = Math.max(220, Math.min(el.offsetWidth, 420));
+  const w = overlayResizeWidth(el.offsetWidth, 0);
   const prev =
     key === 'overlaySizeDeck'
       ? liveState()?.settings.overlaySizeDeck
@@ -330,11 +373,9 @@ export function commitPointerOps(): void {
 }
 
 export function updateIgnoreAt(x: number, y: number): void {
+  lastPointer = { x, y };
   const el = document.elementFromPoint(x, y);
-  // 与 overlayCounters.OVERLAY_IGNORE_CLOSEST_SEL 同口径
-  setIgnore(
-    !el?.closest('.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip'),
-  );
+  setIgnore(!el?.closest(OVERLAY_IGNORE_CLOSEST_SEL));
 }
 
 function bindOverlayPointerChrome(): void {
@@ -347,9 +388,14 @@ function bindOverlayPointerChrome(): void {
       }
     }
     if (drag) {
-      // 与 overlayCounters.overlayDragPos 同口径（边距 60）
-      const x = Math.max(0, Math.min(e.clientX - drag.dx, innerWidth - 60));
-      const y = Math.max(0, Math.min(e.clientY - drag.dy, innerHeight - 60));
+      const { x, y } = overlayDragPos(
+        e.clientX,
+        e.clientY,
+        drag.dx,
+        drag.dy,
+        innerWidth,
+        innerHeight,
+      );
       drag.el.style.left = `${x}px`;
       drag.el.style.top = `${y}px`;
       return;
@@ -358,8 +404,7 @@ function bindOverlayPointerChrome(): void {
       const scale = liveState()?.settings.overlayScale ?? 1;
       const dw = (e.clientX - resize.startX) / scale;
       const dh = (e.clientY - resize.startY) / scale;
-      // 与 overlayCounters.overlayResizeWidth 同口径（220–420）
-      const w = Math.max(220, Math.min(resize.startW + dw, 420));
+      const w = overlayResizeWidth(resize.startW, dw);
       resize.el.style.width = `${w}px`;
       if (Math.abs(dh) >= 3) resize.hTouched = true;
       if (resize.hTouched) {

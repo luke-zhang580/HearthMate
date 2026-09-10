@@ -7,6 +7,14 @@ import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { preserveScrollTop } from './shared/dom.js';
 import { tEnum, fmtTime, fmtDuration } from './shared/format.js';
+import {
+  MATCH_CACHE_MAX,
+  MATCH_PAGE_SIZE,
+  dropReplayCursor,
+  matchesCanLoadOlder,
+  matchesTotalFromPage,
+  replayArrowTarget,
+} from '../../shared/matches.js';
 import { host, st, hooks, setHost, type AppMatchesHost } from './appMatches/state.js';
 import {
   wlOf,
@@ -47,6 +55,11 @@ export function getMatchesCache(): MatchRecord[] {
 
 export function getMatchesSummary(): MatchSummary | null {
   return st.matchesSummary;
+}
+
+/** 当前摘要对应的筛选键（卡组页对阵分布指纹用；R-15） */
+export function getMatchesSummaryKey(): string {
+  return st.matchesSummaryKey;
 }
 
 export function onStreamerMatchesOptimistic(): void {
@@ -103,10 +116,9 @@ function renderMatchesContent(): void {
   empty.textContent = st.matchesCache.length ? t('matches.emptyFiltered') : t('matches.empty'); // matchesEmptyKey
   table.style.display = hasRows ? '' : 'none';
   clickHint.style.display = hasRows ? '' : 'none';
-  more.classList.toggle(
-    'hidden',
-    recs.length <= st.matchesDisplayLimit && st.matchesCache.length >= st.matchesTotal, // matchesMoreHidden
-  );
+  // 「加载更早」：本地还有未显示的，或服务端还有更早且缓存未达上限（D-10 渲染层上限）
+  const canLoadOlder = matchesCanLoadOlder(st.matchesCache.length, st.matchesTotal);
+  more.classList.toggle('hidden', recs.length <= st.matchesDisplayLimit && !canLoadOlder);
 
   const localWl = wlOf(filtered);
   const w = summary?.w ?? localWl.w;
@@ -125,10 +137,14 @@ function renderMatchesContent(): void {
   const shown = recs.slice(0, st.matchesDisplayLimit);
   if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
     cap.classList.remove('hidden');
-    cap.textContent = fmt('matches.showingLatest', {
+    const capText = fmt('matches.showingLatest', {
       n: shown.length,
       total: summary?.total ?? Math.max(recs.length, st.matchesTotal),
     });
+    cap.textContent =
+      st.matchesCache.length < st.matchesTotal && !canLoadOlder
+        ? `${capText} · ${fmt('matches.cacheFull', { n: MATCH_CACHE_MAX })}`
+        : capText;
   } else {
     cap.classList.add('hidden');
     cap.textContent = '';
@@ -190,6 +206,9 @@ function renderMatchesContent(): void {
       if (st.expandedMatchKeys.has(recordKey)) {
         st.expandedMatchKeys.delete(recordKey);
         if (st.matchReplayPlayKey === recordKey) stopMatchReplayPlay();
+        // 折叠即删游标：不再累积进指纹序列化，方向键也不会驱动已折叠行（R-10）
+        dropReplayCursor(st.matchReplayStep, recordKey);
+        if (st.matchReplayFocus === recordKey) st.matchReplayFocus = '';
       } else {
         st.expandedMatchKeys.add(recordKey);
       }
@@ -248,8 +267,13 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
   const filterKey = matchFilterKey();
   const key = `${reason}|${streamerMode ? 1 : 0}|${filterKey}`;
   if (key === st.matchesKey) return;
+  // 筛选变更后 matchesLoaded=false，随后的普通 render 会以 reason=initial 再发一次同筛选的
+  // 全量分页：同（主播模式|筛选键）在途时非 force 调用直接跳过（R-26）
+  const flightKey = `${streamerMode ? 1 : 0}|${filterKey}`;
+  if (!force && st.matchesInFlightKey === flightKey) return;
   st.matchesKey = key;
   const seq = ++st.matchesFetchSeq;
+  st.matchesInFlightKey = flightKey;
   // 隐私边界优先：切入主播模式后，在脱敏 IPC 返回前绝不保留旧的真实 BattleTag DOM/缓存。
   if (streamerMode && st.matchesCacheStreamerMode !== true) {
     st.matchesCache = [];
@@ -259,7 +283,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
   try {
     const page = await host.api.getMatchPage({
       offset: 0,
-      limit: 200,
+      limit: MATCH_PAGE_SIZE,
       ...matchFilterQuery(),
     });
     if (
@@ -270,8 +294,8 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
       return;
     }
     st.matchesCache = page.records;
-    st.matchesTotal = page.total || page.records.length;
-    st.matchesDisplayLimit = 200;
+    st.matchesTotal = matchesTotalFromPage(page.total, page.records.length);
+    st.matchesDisplayLimit = MATCH_PAGE_SIZE;
     st.matchesLoaded = true;
     st.matchesCacheStreamerMode = streamerMode;
     if (st.matchesRetryTimer != null) {
@@ -285,6 +309,8 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     void refreshMatchSummary();
     host.renderDeckLibIfLoaded();
     host.syncActionButtons();
+    // 卡组页对阵分布读战绩缓存：当前 tab 按指纹补渲染（R-15）
+    host.scheduleRender();
   } catch {
     if (seq !== st.matchesFetchSeq) return;
     // 允许后续 state/render 重试；主播模式下继续保持空缓存，绝不回显未脱敏旧值。
@@ -297,6 +323,8 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
       renderMatches();
     }
     scheduleMatchesRetry();
+  } finally {
+    if (seq === st.matchesFetchSeq) st.matchesInFlightKey = null;
   }
 }
 
@@ -313,8 +341,9 @@ export function bindMatchesEvents(): void {
     st.matchesCache = [];
     st.matchesTotal = 0;
     st.matchesSummaryKey = '';
-    st.matchesDisplayLimit = 200;
+    st.matchesDisplayLimit = MATCH_PAGE_SIZE;
     renderMatches();
+    // 分页与摘要并行；两者都有同键在途去重，不再多发一次全量请求（R-26）
     void maybeRefetchMatches(true);
     void refreshMatchSummary();
     host.syncActionButtons();
@@ -343,6 +372,8 @@ export function bindMatchesEvents(): void {
   }
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    // 只在战绩页生效，且只驱动仍展开的步进行；未命中不 preventDefault（R-09）
+    if (!document.querySelector('#tab-matches.active')) return;
     const target = e.target;
     if (
       target instanceof HTMLInputElement ||
@@ -351,46 +382,36 @@ export function bindMatchesEvents(): void {
     ) {
       return;
     }
-    const recordKey = st.matchReplayFocus || [...st.matchReplayStep.keys()].at(-1);
-    if (!recordKey || !st.matchReplayStep.has(recordKey)) return;
+    const recordKey = replayArrowTarget(
+      st.matchReplayFocus,
+      st.matchReplayStep.keys(),
+      st.expandedMatchKeys,
+    );
+    if (!recordKey) return;
     const cur = st.matchReplayStep.get(recordKey) ?? 0;
     setMatchReplayStep(recordKey, e.key === 'ArrowLeft' ? cur - 1 : cur + 1);
     e.preventDefault();
   });
-  const oppInput = host.$('#match-filter-opp') as HTMLInputElement | null;
-  if (oppInput) {
+  // 文本筛选框：input 去抖 280 ms，Enter 立即生效（对手名 / 笔记共用，R-21）
+  const bindDebouncedFilter = (input: HTMLInputElement | null, delayMs = 280) => {
+    if (!input) return;
     let timer: number | null = null;
     const fire = () => {
       timer = null;
       bumpMatchFilters();
     };
-    oppInput.addEventListener('input', () => {
+    input.addEventListener('input', () => {
       if (timer != null) window.clearTimeout(timer);
-      timer = window.setTimeout(fire, 280);
+      timer = window.setTimeout(fire, delayMs);
     });
-    oppInput.addEventListener('keydown', (e) => {
+    input.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       if (timer != null) window.clearTimeout(timer);
       fire();
     });
-  }
-  const noteInput = host.$('#match-filter-note') as HTMLInputElement | null;
-  if (noteInput) {
-    let timer: number | null = null;
-    const fire = () => {
-      timer = null;
-      bumpMatchFilters();
-    };
-    noteInput.addEventListener('input', () => {
-      if (timer != null) window.clearTimeout(timer);
-      timer = window.setTimeout(fire, 280);
-    });
-    noteInput.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      if (timer != null) window.clearTimeout(timer);
-      fire();
-    });
-  }
+  };
+  bindDebouncedFilter(host.$('#match-filter-opp') as HTMLInputElement | null);
+  bindDebouncedFilter(host.$('#match-filter-note') as HTMLInputElement | null);
 
   bindMatchesIoButtons();
   bindMatchesMoreButton();

@@ -1,49 +1,130 @@
+import * as fs from 'node:fs';
 import path from 'node:path';
 
 /** 本模块拼的全是 Windows 盘符/System32 路径；固定用 win32 语义，避免在
  * 非 Windows 机器上（离线回放、跑测试）产出混合分隔符。 */
 const winPath = path.win32;
 
-export const HS_INSTALL_CANDIDATES = [
-  'C:\\Program Files (x86)\\Hearthstone',
-  'C:\\Program Files\\Hearthstone',
-  'D:\\Program Files (x86)\\Hearthstone',
-  'D:\\Hearthstone',
-  'E:\\Hearthstone',
-] as const;
+/** 默认安装目录候选：先是最常见的 5 个，再按盘符 C–Z 枚举常见布局（自定义路径与 product.db 探测结果都排在前面） */
+export const HS_INSTALL_CANDIDATES: readonly string[] = (() => {
+  const primary = [
+    'C:\\Program Files (x86)\\Hearthstone',
+    'C:\\Program Files\\Hearthstone',
+    'D:\\Program Files (x86)\\Hearthstone',
+    'D:\\Hearthstone',
+    'E:\\Hearthstone',
+  ];
+  const out = new Set<string>(primary);
+  for (let c = 'C'.charCodeAt(0); c <= 'Z'.charCodeAt(0); c++) {
+    const drive = String.fromCharCode(c);
+    for (const sub of [
+      'Program Files (x86)\\Hearthstone',
+      'Program Files\\Hearthstone',
+      'Hearthstone',
+      'Games\\Hearthstone',
+      'Battle.net\\Hearthstone',
+    ]) {
+      out.add(`${drive}:\\${sub}`);
+    }
+  }
+  return [...out];
+})();
 
-export function isHsInstallDir(dir: string, exists: (p: string) => boolean): boolean {
-  return exists(winPath.join(dir, 'Hearthstone.exe')) || exists(winPath.join(dir, 'Logs'));
+/**
+ * 从 Battle.net Agent 的 product.db（%ProgramData%\Battle.net\Agent\product.db，protobuf 二进制）
+ * 里扫出炉石安装路径：不解 protobuf，只匹配形如 `X:\...\Hearthstone` / `X:/.../Hearthstone` 的
+ * 路径字符串（Agent 写入时用正斜杠）。返回去重后的 Windows 路径，找不到为空数组。
+ */
+export function hsInstallDirsFromProductDb(db: Buffer | string): string[] {
+  const text = typeof db === 'string' ? db : db.toString('latin1');
+  // 结尾不能再接字母/下划线/点：排除 Hearthstone.exe / Hearthstone_Data / HearthstoneXxx；
+  // 其它字节（protobuf 字段 tag 可能是任意可打印字节）不做限制，误报候选只多一次 exists 探测
+  const re = /[A-Za-z]:[\\/](?:[^\x00-\x1f"<>|*?\\/]+[\\/])*Hearthstone(?![A-Za-z_.])/g;
+  const out = new Set<string>();
+  for (const m of text.matchAll(re)) out.add(m[0].replace(/\//g, '\\'));
+  return [...out];
 }
 
-/** 自定义路径优先，再跟默认盘符候选 */
+/** product.db 的默认位置（ProgramData 缺省 C:\ProgramData） */
+export function productDbPath(programData: string | undefined): string {
+  return winPath.join(programData || 'C:\\ProgramData', 'Battle.net', 'Agent', 'product.db');
+}
+
+/**
+ * 安装目录判定：Hearthstone.exe 或 Unity 数据目录 Hearthstone_Data 任一存在；
+ * 只有 Logs 时还要伴随 Data 目录——孤立的 Logs 子目录不足以证明是炉石（L-15）。
+ */
+export function isHsInstallDir(dir: string, exists: (p: string) => boolean): boolean {
+  if (exists(winPath.join(dir, 'Hearthstone.exe'))) return true;
+  if (exists(winPath.join(dir, 'Hearthstone_Data'))) return true;
+  return exists(winPath.join(dir, 'Logs')) && exists(winPath.join(dir, 'Data'));
+}
+
+/** 自定义路径优先，再跟默认盘符候选（product.db 探测是 pickHsInstallDir 的兜底，不进这份静态列表） */
 export function hsInstallCandidates(customPath: string | undefined): string[] {
   const custom = customPath?.trim();
-  return custom ? [custom, ...HS_INSTALL_CANDIDATES] : [...HS_INSTALL_CANDIDATES];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const dir of [...(custom ? [custom] : []), ...HS_INSTALL_CANDIDATES]) {
+    const key = dir.toLowerCase();
+    if (!dir || seen.has(key)) continue;
+    seen.add(key);
+    out.push(dir);
+  }
+  return out;
 }
 
-/** 自定义路径优先；命中 Hearthstone.exe 或 Logs 即返回，都不中则空串 */
+/**
+ * 读 product.db 兜底探测（L-15）。只在静态候选全落空时调用：Agent 数据库可达数 MB，
+ * 不能每次解析安装目录都整读。任何 I/O / 解析失败都退化成"探测不到"，不得抛到调用方。
+ */
+export function detectHsInstallDirs(
+  readDb: (p: string) => Buffer = (p) => fs.readFileSync(p),
+  programData: string | undefined = process.env.PROGRAMDATA,
+): string[] {
+  try {
+    return hsInstallDirsFromProductDb(readDb(productDbPath(programData)));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 自定义路径优先；命中即返回，都不中则读 Battle.net product.db 兜底（自定义盘符安装），
+ * 仍不中返回空串。
+ */
 export function pickHsInstallDir(
   candidates: readonly string[],
   exists: (p: string) => boolean,
+  detect: () => string[] = detectHsInstallDirs,
 ): string {
-  for (const dir of candidates) {
+  const tryDir = (dir: string): string => {
     const trimmed = dir.trim();
-    if (!trimmed) continue;
+    if (!trimmed) return '';
     try {
       if (isHsInstallDir(trimmed, exists)) return trimmed;
     } catch {
       /* 单条候选失败继续下一条 */
     }
+    return '';
+  };
+  for (const dir of candidates) {
+    const hit = tryDir(dir);
+    if (hit) return hit;
+  }
+  for (const dir of detect()) {
+    const hit = tryDir(dir);
+    if (hit) return hit;
   }
   return '';
 }
 
-/** tasklist /NH 输出是否含炉石进程（大小写不敏感） */
+/** exec 回调的 stdout 可能为 null/undefined，统一成字符串 */
 export function stdoutOrEmpty(stdout: string | null | undefined): string {
   return stdout || '';
 }
 
+/** tasklist /NH 输出是否含炉石进程（大小写不敏感） */
 export function hsProcessListedInTasklist(stdout: string): boolean {
   return stdout.toLowerCase().includes('hearthstone.exe');
 }
@@ -107,12 +188,34 @@ export function overlayDisplaySyncAllowed(
   return platform === 'win32' && !inFlight && !isQuitting;
 }
 
-export function overlayHsCenterCallbackOk(error: unknown, isQuitting: boolean): boolean {
-  return !error && !isQuitting;
+/**
+ * 跟屏探测（PowerShell + Add-Type）的节流 TTL（M-03）：只在炉石进程状态变化 / display 事件时
+ * 强制跟屏，其余时刻至少隔这么久才允许再探一次，且悬浮层根本不显示时不探。
+ */
+export const HS_DISPLAY_SYNC_TTL_MS = 60_000;
+
+/**
+ * 本次是否该 spawn PowerShell 找炉石窗口：
+ * - 炉石没在跑 / 悬浮层不需要显示 → 不探（跟屏只服务可见的悬浮层）；
+ * - force（进程刚起 / 显示器变化）→ 探；否则距上次成功探测超过 TTL 才探。
+ */
+export function overlayDisplaySyncDue(opts: {
+  hsRunning: boolean;
+  overlayWanted: boolean;
+  force: boolean;
+  lastSyncAt: number;
+  now: number;
+  ttlMs?: number;
+}): boolean {
+  if (!opts.hsRunning || !opts.overlayWanted) return false;
+  if (opts.force) return true;
+  return (
+    opts.lastSyncAt <= 0 || opts.now - opts.lastSyncAt >= (opts.ttlMs ?? HS_DISPLAY_SYNC_TTL_MS)
+  );
 }
 
-export function overlayShouldFollowHsProcess(running: boolean): boolean {
-  return running;
+export function overlayHsCenterCallbackOk(error: unknown, isQuitting: boolean): boolean {
+  return !error && !isQuitting;
 }
 
 export function hsProcessErrorShouldAnnounce(alreadyErrored: boolean): boolean {

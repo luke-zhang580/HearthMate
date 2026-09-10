@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
+  smokeCoverageLine,
   parseSmokeResultFile,
   smokeCleanupScript,
   smokeConsoleMessagePayload,
@@ -88,6 +89,19 @@ test('smokeCleanupScript：轮询父进程仍在，再重试删目录', () => {
   assert.match(script, /attempts >= 1200/);
   assert.match(script, /rmSync/);
   assert.match(script, /process\.kill\(parentPid, 0\)/);
+});
+
+test('smokeCoverageLine：如实打印 smoke 覆盖面（M-13）', () => {
+  assert.equal(
+    smokeCoverageLine({
+      watcher: 'ok',
+      tray: 'ok',
+      hotkey: 'busy:Alt+H',
+      skipped: 'cloud,sidecar',
+    }),
+    'SMOKE_COVERAGE watcher=ok tray=ok hotkey=busy:Alt+H skipped=cloud,sidecar',
+  );
+  assert.equal(smokeCoverageLine({}), 'SMOKE_COVERAGE ');
 });
 
 test('smokeResultFileBody / smokeExitLogLine / smokePackagedSidecarMissing', () => {

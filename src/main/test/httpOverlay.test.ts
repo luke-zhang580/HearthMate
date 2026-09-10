@@ -25,6 +25,7 @@ import {
   httpOverlayUrlIfReady,
   isAllowedHostHeader,
   maskedHttpOverlayUrl,
+  escapeHtml,
 } from '../httpOverlay';
 import { ENCRYPTED_SECRET_PREFIX, unwrapEncryptedSecret, wrapEncryptedSecret } from '../settings';
 import { SECRET_PLACEHOLDER } from '../settingsSchema';
@@ -571,4 +572,12 @@ test('twitchDeckShare：无卡组返回 null，只带出名字和卡组码', () 
   assert.equal(twitchBotConnected(true), true);
   assert.equal(twitchBotConnected(false), false);
   assert.equal(twitchBotConnected(undefined), false);
+});
+
+test('escapeHtml：五个 HTML 特殊字符全部转义，含单引号（A-27）', () => {
+  assert.equal(
+    escapeHtml(`<a href='x' title="y">&</a>`),
+    '&lt;a href=&#39;x&#39; title=&quot;y&quot;&gt;&amp;&lt;/a&gt;',
+  );
+  assert.equal(escapeHtml('plain'), 'plain');
 });

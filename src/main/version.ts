@@ -63,6 +63,41 @@ export function updateSourceConfigured(ownerRepo: string): boolean {
   return !!githubReleasesLatestUrl(ownerRepo);
 }
 
+/** 运行期覆盖更新检查源的环境变量名（开发 / 自建发布仓库时用） */
+export const UPDATE_REPO_ENV = 'HEARTHMATE_UPDATE_REPO';
+
+/** package.json 里的构建期常量 `hearthmate.updateRepo`；缺省 / 非字符串回空串 */
+export function readPackageUpdateRepo(json: string): string {
+  try {
+    const pkg = JSON.parse(json) as { hearthmate?: { updateRepo?: unknown } };
+    const v = pkg.hearthmate?.updateRepo;
+    return typeof v === 'string' ? v.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 更新检查源解析（E-07 / ROADMAP D3）：环境变量 HEARTHMATE_UPDATE_REPO 优先，其次 package.json 的
+ * `hearthmate.updateRepo`（打包时随 package.json 进 asar，即构建期常量）。两者都必须是 `owner/repo`
+ * 形状，否则视为未配置（回空串 → 不检查更新，设置页开关呈禁用态）。读取 package.json 失败同样回空串。
+ */
+export function resolveUpdateRepo(
+  env: Record<string, string | undefined>,
+  readPackageJson: () => string,
+): string {
+  const fromEnv = (env[UPDATE_REPO_ENV] ?? '').trim();
+  if (fromEnv) return updateSourceConfigured(fromEnv) ? fromEnv : '';
+  let pkgJson: string;
+  try {
+    pkgJson = readPackageJson();
+  } catch {
+    return '';
+  }
+  const fromPkg = readPackageUpdateRepo(pkgJson);
+  return updateSourceConfigured(fromPkg) ? fromPkg : '';
+}
+
 /** package.json 的 version 字段；缺省/非法回退 0.0.0 */
 export function readPackageVersion(json: string): string {
   try {

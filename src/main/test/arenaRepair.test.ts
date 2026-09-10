@@ -6,8 +6,10 @@ import * as path from 'node:path';
 import { ArenaStore } from '../arenaStore';
 import {
   feedArenaLogFile,
+  feedArenaLogFileAsync,
   listArenaSessionDirs,
   repairArenaFromLogs,
+  repairArenaFromLogsAsync,
   repairArenaStoreFromLogs,
   shouldRepairArenaFromLogs,
 } from '../arenaRepair';
@@ -139,4 +141,152 @@ test('repairArenaFromLogs：缺日志 skipped；读失败 failed 并 warn 一次
   } finally {
     console.warn = origWarn;
   }
+});
+
+test('repairArenaFromLogsAsync：异步读盘，计数与同步版一致；缺文件 skipped、缺根目录不报错（A-14）', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-repair-async-'));
+  const s1 = path.join(root, 'Hearthstone_2026_08_30_10_00_00');
+  const s2 = path.join(root, 'Hearthstone_2026_08_31_10_00_00');
+  fs.mkdirSync(s1);
+  fs.mkdirSync(s2);
+  fs.writeFileSync(
+    path.join(s1, 'Arena.log'),
+    [
+      L('DraftManager.OnBegin - Got new draft deck with ID: 7'),
+      L('Client chooses: 火球术 (CS2_029)'),
+    ].join('\n'),
+    'utf8',
+  );
+  const store = new ArenaStore(path.join(root, 'arena.json'), { persistDebounceMs: 0 });
+  const counts = await repairArenaFromLogsAsync(store, root);
+  assert.deepEqual(counts, { scanned: 2, skipped: 1, failed: 0, ok: 1 });
+  assert.equal(store.current()?.picks.length, 1);
+  assert.equal(await feedArenaLogFileAsync(store, path.join(s2, 'Arena.log')), false);
+  const missingRoot = await repairArenaFromLogsAsync(store, path.join(root, 'nope'));
+  assert.deepEqual(missingRoot, { scanned: 0, skipped: 0, failed: 0, ok: 0 });
+  store.dispose();
+});
+
+test('跨文件重放：上一会话未消费的快照队列不得吞掉本会话的结束信号（A-14）', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-repair-cross-'));
+  const s1 = path.join(root, 'Hearthstone_2026_08_30_10_00_00');
+  const s2 = path.join(root, 'Hearthstone_2026_08_31_10_00_00');
+  fs.mkdirSync(s1);
+  fs.mkdirSync(s2);
+  // 会话 1：新轮 + 权威快照，随后游戏被关掉（没有 IN_REWARDS）
+  fs.writeFileSync(
+    path.join(s1, 'Arena.log'),
+    [
+      L('DraftManager.OnBegin - Got new draft deck with ID: 1'),
+      L('DraftManager.OnChoicesAndContents - Draft Deck ID: 1, Hero Card = HERO_08'),
+      L('DraftManager.OnChoicesAndContents - Draft deck contains card CS2_029'),
+    ].join('\n'),
+    'utf8',
+  );
+  // 会话 2：另一轮 + 快照 + 结束信号
+  fs.writeFileSync(
+    path.join(s2, 'Arena.log'),
+    [
+      L('DraftManager.OnBegin - Got new draft deck with ID: 2'),
+      L('DraftManager.OnChoicesAndContents - Draft Deck ID: 2, Hero Card = HERO_08'),
+      L('DraftManager.OnChoicesAndContents - Draft deck contains card EX1_116'),
+      L('SetDraftMode - IN_REWARDS'),
+    ].join('\n'),
+    'utf8',
+  );
+  for (const sync of [true, false]) {
+    const store = new ArenaStore(path.join(root, `arena-${sync ? 's' : 'a'}.json`), {
+      persistDebounceMs: 0,
+    });
+    if (sync) repairArenaFromLogs(store, root);
+    else await repairArenaFromLogsAsync(store, root);
+    const two = store.list().find((r) => r.runKey === 'draft:2');
+    assert.ok(two, '第二轮必须建立');
+    assert.equal(
+      two.done,
+      true,
+      '本会话的 IN_REWARDS 必须结束 draft:2，而不是被 draft:1 的队列截胡',
+    );
+    assert.equal(store.current(), undefined);
+    store.dispose();
+  }
+});
+
+test('重放在卡库就绪前跑：传说团队预览由 setRarityOf 补折叠，结果与卡库就绪时一致（A-22）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-repair-rarity-'));
+  const dir = path.join(root, 'Hearthstone_2026_08_30_10_00_00');
+  fs.mkdirSync(dir);
+  // 开局传说随从团队三选一：预览两队也会打出 Client chooses，最后确认第三张
+  fs.writeFileSync(
+    path.join(dir, 'Arena.log'),
+    [
+      L('DraftManager.OnBegin - Got new draft deck with ID: 9'),
+      L('Client chooses: 传说甲 (LEG_A)'),
+      L('Client chooses: 传说乙 (LEG_B)'),
+      L('Client chooses: 传说丙 (LEG_C)'),
+      L('Client chooses: 火球术 (CS2_029)'),
+    ].join('\n'),
+    'utf8',
+  );
+  const rarity: Record<string, string> = {
+    LEG_A: 'LEGENDARY',
+    LEG_B: 'LEGENDARY',
+    LEG_C: 'LEGENDARY',
+    CS2_029: 'COMMON',
+  };
+
+  // 卡库就绪后才重放（理想顺序）：实时缓冲分支生效，只留最后确认的那张
+  const hot = new ArenaStore(path.join(root, 'hot.json'), {
+    persistDebounceMs: 0,
+    rarityOf: (id) => rarity[id],
+  });
+  repairArenaFromLogs(hot, root);
+  const hotPicks = hot.list()[0]!.picks.map((p) => p.cardId);
+  assert.deepEqual(hotPicks, ['LEG_C', 'CS2_029']);
+  hot.dispose();
+
+  // 卡库未就绪时重放（实际启动顺序）：落盘时三张都在，setRarityOf 后必须收敛到同一结果
+  const cold: Record<string, string> = {};
+  const store = new ArenaStore(path.join(root, 'cold.json'), {
+    persistDebounceMs: 0,
+    rarityOf: (id) => cold[id],
+  });
+  repairArenaFromLogs(store, root);
+  assert.deepEqual(
+    store.list()[0]!.picks.map((p) => p.cardId),
+    ['LEG_A', 'LEG_B', 'LEG_C', 'CS2_029'],
+    '卡库未就绪时无法识别传说，先原样落下',
+  );
+  assert.equal(store.clampAllPicks(), false, '卡库仍未就绪：不得凭空裁剪');
+  assert.equal(
+    store.setRarityOf((id) => rarity[id]),
+    true,
+  );
+  assert.deepEqual(
+    store.list()[0]!.picks.map((p) => p.cardId),
+    hotPicks,
+    'A-22：结果与就绪顺序无关',
+  );
+  // 幂等：再次 setRarityOf 不再改动
+  assert.equal(
+    store.setRarityOf((id) => rarity[id]),
+    false,
+  );
+  store.dispose();
+
+  // 非重放路径（实时 addPick）不受 assumeBrowse 影响：真·连续两张不同传说不被折叠
+  const live = new ArenaStore(path.join(root, 'live.json'), { persistDebounceMs: 0 });
+  live.beginRun('draft:live', 100);
+  live.addPick('LEG_A', 'a');
+  live.addPick('LEG_B', 'b');
+  live.addPick('CS2_029', 'f');
+  assert.equal(
+    live.setRarityOf((id) => rarity[id]),
+    false,
+  );
+  assert.deepEqual(
+    live.list()[0]!.picks.map((p) => p.cardId),
+    ['LEG_A', 'LEG_B', 'CS2_029'],
+  );
+  live.dispose();
 });

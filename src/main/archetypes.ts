@@ -1,7 +1,7 @@
 export { lookupArchetypeStat } from '../shared/lookup.js';
 
 import * as fs from 'node:fs';
-import { stripSetPrefix } from './hs/poolRules';
+import { stripSetPrefix } from '../shared/cardId.js';
 
 /**
  * 核心卡条目（v3 起支持两种形态，加载器向后兼容）：
@@ -152,16 +152,32 @@ export function normalizeCardId(cardId: string): string {
   return stripSetPrefix(cardId);
 }
 
-/** Record 查找：原 id → 剥 CORE_/VAN_ → CORE_+norm */
-export function lookupCoreVan<T>(
-  map: Record<string, T> | undefined | null,
-  cardId: string,
-): T | undefined {
-  if (!map || !cardId) return undefined;
-  if (map[cardId]) return map[cardId];
-  const norm = normalizeCardId(cardId);
-  if (map[norm]) return map[norm];
-  return map[`CORE_${norm}`];
+/** 加载期预归一的原型（D-19）：match() 不再对每张核心卡逐次 normalizeCardId */
+interface CompiledArchetype {
+  arch: Archetype;
+  coreNorm: string[];
+  weights: number[];
+  totalWeight: number;
+  excludeNorm: string[];
+}
+
+function compileArchetype(arch: Archetype): CompiledArchetype {
+  const coreNorm: string[] = [];
+  const weights: number[] = [];
+  let totalWeight = 0;
+  for (const entry of arch.coreCards) {
+    const w = archetypeCardWeight(entry);
+    coreNorm.push(normalizeCardId(archetypeCardId(entry)));
+    weights.push(w);
+    totalWeight += w;
+  }
+  return {
+    arch,
+    coreNorm,
+    weights,
+    totalWeight,
+    excludeNorm: (arch.excludeCards ?? []).map(normalizeCardId),
+  };
 }
 
 /** 输出用：分数/置信度保留 3 位小数，保证 VM 序列化指纹稳定 */
@@ -175,10 +191,16 @@ function round3(v: number): number {
  */
 export class ArchetypeDb {
   private list: Archetype[] = [];
+  private compiled: CompiledArchetype[] = [];
+
+  private setList(list: Archetype[]): void {
+    this.list = list;
+    this.compiled = list.map(compileArchetype);
+  }
 
   /** 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试 */
   loadFromFiles(paths: string[]): void {
-    this.list = [];
+    this.setList([]);
     for (const f of paths) {
       try {
         if (!fs.existsSync(f)) continue;
@@ -192,7 +214,7 @@ export class ArchetypeDb {
         const valid = raw.archetypes.slice(0, MAX_ARCHETYPES).filter(isValidArchetype);
         // 空文件或只有半合法条目的高优先级文件不能遮蔽后续内置数据。
         if (valid.length === 0) continue;
-        this.list = valid;
+        this.setList(valid);
         return;
       } catch {
         /* 损坏则尝试下一个 */
@@ -202,15 +224,16 @@ export class ArchetypeDb {
 
   /** 测试注入：不经文件直接设置原型列表 */
   loadFromArray(archetypes: Archetype[]): void {
-    this.list = archetypes.slice(0, MAX_ARCHETYPES).filter(isValidArchetype);
+    this.setList(archetypes.slice(0, MAX_ARCHETYPES).filter(isValidArchetype));
   }
 
   /**
    * 在已打牌中匹配原型（v3 带权评分 + 置信门槛）。
    *
    * 逐原型计算（仅同职业）：
-   *   matchedCount = 命中核心卡张数（id 归一化后交集）；
-   *   score        = 命中卡权重之和，再按负信号惩罚：每命中一张 excludeCards 乘 0.25；
+   *   matchedCount = 命中核心卡张数（id 归一化后交集）；**不受负信号惩罚**，UI 显示的是真实命中数；
+   *   rawScore     = 命中卡权重之和；
+   *   score        = rawScore 按负信号惩罚：每命中一张 excludeCards 乘 0.25（只作用于 evidence 与排序）；
    *   totalWeight  = 该原型全部核心卡权重之和。
    *
    * 硬门槛（不满足直接淘汰，fail-close）：
@@ -220,8 +243,8 @@ export class ArchetypeDb {
    *   3) confidence ≥ ARCHETYPE_CONFIDENCE_GATE(0.3)。
    *
    * 置信度公式（三个线性因子相乘，全部 0–1、可口算）：
-   *   evidence = min(1, score / 4)          —— 绝对证据量：带权命中 4 分即视为充分；
-   *   coverage = score / totalWeight        —— 命中权重占比：签名看到得越全越像；
+   *   evidence = min(1, score / 4)          —— 绝对证据量：带权命中 4 分即视为充分（含负信号惩罚）；
+   *   coverage = rawScore / totalWeight     —— 命中权重占比：签名看到得越全越像（D-18：不再二次吃惩罚）；
    *   sample   = min(1, 已打出张数 / 4)      —— 观测样本量：打出 4 张后视为观测充分；
    *   confidence = evidence × (0.6 + 0.4 × coverage) × (0.8 + 0.2 × sample)
    *   （coverage/sample 只做 0.6–1 / 0.8–1 的调制，避免长核心表原型或开局早期被过度惩罚；
@@ -245,33 +268,29 @@ export class ArchetypeDb {
       confidence: number;
     }> = [];
 
-    for (const arch of this.list) {
+    for (const { arch, coreNorm, weights, totalWeight, excludeNorm } of this.compiled) {
       if (arch.klass !== klass) continue;
       let matchedCount = 0;
-      let score = 0;
-      let totalWeight = 0;
+      let rawScore = 0;
       let maxHitWeight = 0;
-      for (const entry of arch.coreCards) {
-        const w = archetypeCardWeight(entry);
-        totalWeight += w;
-        if (played.has(normalizeCardId(archetypeCardId(entry)))) {
-          matchedCount++;
-          score += w;
-          if (w > maxHitWeight) maxHitWeight = w;
-        }
+      for (let i = 0; i < coreNorm.length; i++) {
+        if (!played.has(coreNorm[i])) continue;
+        const w = weights[i];
+        matchedCount++;
+        rawScore += w;
+        if (w > maxHitWeight) maxHitWeight = w;
       }
       if (matchedCount < arch.minMatches) continue;
       if (matchedCount === 1 && maxHitWeight < SINGLE_HIT_MIN_WEIGHT) continue;
 
-      // 负信号：打出 excludeCards 即强降权（不清零：可能是随机生成卡）
-      if (arch.excludeCards) {
-        for (const id of arch.excludeCards) {
-          if (played.has(normalizeCardId(id))) score *= EXCLUDE_SCORE_PENALTY;
-        }
+      // 负信号：打出 excludeCards 即强降权（不清零：可能是随机生成卡）；只降 score，coverage 用原始命中
+      let score = rawScore;
+      for (const id of excludeNorm) {
+        if (played.has(id)) score *= EXCLUDE_SCORE_PENALTY;
       }
 
       const evidence = Math.min(1, score / EVIDENCE_FULL_SCORE);
-      const coverage = totalWeight > 0 ? score / totalWeight : 0;
+      const coverage = totalWeight > 0 ? rawScore / totalWeight : 0;
       const sample = Math.min(1, played.size / SAMPLE_FULL_PLAYED);
       const confidence = evidence * (0.6 + 0.4 * coverage) * (0.8 + 0.2 * sample);
       if (confidence < ARCHETYPE_CONFIDENCE_GATE) continue;
@@ -286,10 +305,11 @@ export class ArchetypeDb {
     const runner = candidates[1];
     const ambiguous = !!runner && best.score - runner.score < AMBIGUOUS_SCORE_MARGIN;
 
-    const core = best.arch.coreCards.map((entry) => {
-      const cardId = archetypeCardId(entry);
-      return { cardId, seen: played.has(normalizeCardId(cardId)) };
-    });
+    const bestCompiled = this.compiled.find((item) => item.arch === best.arch)!;
+    const core = best.arch.coreCards.map((entry, i) => ({
+      cardId: archetypeCardId(entry),
+      seen: played.has(bestCompiled.coreNorm[i]),
+    }));
     return {
       name: lang === 'zh' ? best.arch.name.zh : best.arch.name.en,
       matchedCount: best.matchedCount,

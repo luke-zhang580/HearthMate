@@ -90,15 +90,22 @@ export function obsProcessAllowsRecording(platform: string, hsProcessRunning: bo
   return hsProcessAllowsAction(platform, hsProcessRunning);
 }
 
+/**
+ * 设置 → ObsClient.configure 参数。allowRemote 已接通设置项 obsAllowRemote（A-18，默认 false）：
+ * 未 opt-in 时非本机地址仍被拒连，并由 isRemoteBlocked → hs.obsRemoteBlocked 明确提示。
+ * 参数保持可选，兼容只传三个 obs 字段的旧调用点与测试。
+ */
 export function obsClientConfigFromSettings(s: {
   obsEnabled?: boolean;
   obsUrl: string;
   obsPassword: string;
-}): { enabled: boolean; url: string; password: string } {
+  obsAllowRemote?: boolean;
+}): { enabled: boolean; url: string; password: string; allowRemote: boolean } {
   return {
     enabled: !!s.obsEnabled,
     url: s.obsUrl,
     password: s.obsPassword,
+    allowRemote: s.obsAllowRemote === true,
   };
 }
 
@@ -197,6 +204,8 @@ export class ObsClient {
   private enabled = false;
   /** 允许连接非本机地址（默认 false：仅 127.0.0.1/localhost/::1） */
   private allowRemote = false;
+  /** 已配置非本机地址且未 opt-in 而被拒连（A-18）：状态页据此提示，而非只在控制台 warn */
+  private remoteBlocked = false;
   private intentionalClose = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelayMs = RECONNECT_MIN_MS;
@@ -258,6 +267,10 @@ export class ObsClient {
     return this.authError ? OBS_AUTH_FAILED_I18N : undefined;
   }
 
+  get isRemoteBlocked(): boolean {
+    return this.remoteBlocked;
+  }
+
   /**
    * 按设置启用/禁用；启用时连接，禁用时断开。
    * url 默认仅允许本机（127.0.0.0/8、localhost、::1）；连接局域网 OBS 需显式
@@ -306,7 +319,10 @@ export class ObsClient {
       opts.allowRemote !== this.allowRemote;
 
     this.clearAuthError();
+    const wasRemoteBlocked = this.remoteBlocked;
+    this.remoteBlocked = false;
     if (!opts.enabled) {
+      if (wasRemoteBlocked) this.onStatusChange?.(this.connected);
       await this.settleAndDisconnectNow();
       if (generation !== this.configureGeneration) return;
       this.enabled = false;
@@ -348,10 +364,13 @@ export class ObsClient {
     this.allowRemote = opts.allowRemote;
     if (!this.allowRemote && !isLoopbackObsUrl(opts.url)) {
       console.warn('[obs] non-loopback url blocked (pass allowRemote to opt in):', opts.url);
+      this.remoteBlocked = true;
       this.disconnectNow();
       this.endpointMigration = false;
+      this.onStatusChange?.(this.connected);
       return;
     }
+    if (wasRemoteBlocked) this.onStatusChange?.(this.connected);
     this.endpointMigration = false;
     if (changed || !this.connected) this.connect();
   }

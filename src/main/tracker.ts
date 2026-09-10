@@ -1,9 +1,24 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import {
+  MAX_MATCH_WRITE_ATTEMPTS,
+  MAX_PENDING_MATCH_WRITES,
+  type FailedMatchWrite,
+  type PendingMatchSpill,
+  type PendingMatchWrite,
+} from './pendingMatches';
+import {
+  captureReconnectHistory,
+  reconnectSnapshotUsable,
+  restoreReconnectHistory,
+  RECONNECT_SNAPSHOT_TTL_MS,
+  type ReconnectHistoryState,
+  type ReconnectStamp,
+} from './trackerReconnect';
 import { BgOps, type BgHost } from './trackerBg';
 import { CsOps, type CsHost } from './trackerCs';
-import { CountersOps, type CountersHost } from './trackerCounters';
+import { CountersOps, rollTurnCounters, type CountersHost } from './trackerCounters';
 import { DeckOps, type DeckHost } from './trackerDeck';
 import { MatchOps, type MatchHost } from './trackerMatch';
 import { OppOps, type OppHost } from './trackerOpp';
@@ -24,8 +39,8 @@ import {
   emptyConstructedSession,
   type BgSession,
   type ConstructedSession,
-  type OppHandRec,
 } from './gameSession';
+import { stripSetPrefix } from '../shared/cardId.js';
 import { constructedHeroVitals, remainingMana } from '../shared/overlay.js';
 import type {
   AppSettings,
@@ -49,6 +64,7 @@ import type {
 import { cardIdLookupKeys } from './firestonePack';
 import { gameChangersFrom } from './gameChangers';
 import {
+  DeckIndex,
   EFFECT_KIND_ORDER,
   MAX_PENDING,
   emptyGame,
@@ -56,7 +72,6 @@ import {
   unsupportedGameMode,
   isBattlegroundsType,
   type DeckEntry,
-  type GraveEntry,
 } from './trackerModel';
 
 export {
@@ -73,34 +88,14 @@ export {
 } from './trackerModel';
 export { constructedHeroVitalField } from './trackerCs';
 
+/** L-23 弱启发：每积累多少个缓冲事件试一次 / 至少几张带身份的手牌才敢下结论 */
+const LOCAL_GUESS_EVERY = 64;
+const LOCAL_GUESS_MIN_HAND = 2;
+
 /**
  * Tracker：把三个日志解析器的事件聚合成 UI 需要的视图状态
  * （我的卡组剩余、对手已用牌、对局信息、战绩）。
  */
-/** 重连快照：GraveEntry 含 diedTurns 数组，必须展开拷贝以免与现会话共引用。 */
-function cloneGraveMap(map: Map<string, GraveEntry>): Map<string, GraveEntry> {
-  return new Map(
-    [...map].map(([key, entry]) => [
-      key,
-      {
-        cardId: entry.cardId,
-        count: entry.count,
-        kind: entry.kind,
-        ...(entry.diedTurns ? { diedTurns: [...entry.diedTurns] } : {}),
-        ...(entry.lastSeq !== undefined ? { lastSeq: entry.lastSeq } : {}),
-      },
-    ]),
-  );
-}
-
-function cloneOppEntries(map: Map<number, DeckEntry>): Map<number, DeckEntry> {
-  return new Map([...map].map(([dbf, entry]) => [dbf, { ...entry }]));
-}
-
-function cloneOppHand(map: Map<number, OppHandRec>): Map<number, OppHandRec> {
-  return new Map([...map].map(([entityId, rec]) => [entityId, { ...rec }]));
-}
-
 export class Tracker
   implements BgHost, CsHost, CountersHost, DeckHost, PoolHost, OppHost, SecretHost, MatchHost
 {
@@ -124,7 +119,12 @@ export class Tracker
    */
   bg = emptyBgSession();
 
-  entries = new Map<number, DeckEntry>(); // dbfId -> entry
+  /** 我方卡组条目 + cardId→dbf 缓存的单写端（T-08）：成员只经 DeckIndex 变更 */
+  readonly deck = new DeckIndex();
+  /** 只读遍历视图（PoolHost / CountersHost 仍按 Map 形状读；不得在此 set / clear） */
+  get entries(): Map<number, DeckEntry> {
+    return this.deck.entries;
+  }
   /** 日志会话重建期间暂存同一局的对手牌库变形污染。 */
   private reconnectOppDeckModelTainted = false;
   /** 备牌区（乐队经理 ETC / 千变机甲）：owner dbfId → (card dbfId → count) */
@@ -151,61 +151,23 @@ export class Tracker
     lastBattlecryCardId: string | null;
   } | null = null;
   /**
-   * 历史结算状态：墓地/计数/对手导入牌表/对手手牌来源。
+   * 历史结算状态：墓地/计数/对手导入牌表/对手手牌来源（字段清单见 trackerReconnect）。
    * 与我方卡组码无关，synthesized gameStart 无条件恢复。
    */
-  private reconnectHistoryState: {
-    myGrave: Map<string, GraveEntry>;
-    oppGrave: Map<string, GraveEntry>;
-    deathSeq: number;
-    myMinionsDied: number;
-    oppMinionsDied: number;
-    mySpellSchools: Map<string, number>;
-    oppSpellSchools: Map<string, number>;
-    myCardsDrawn: number;
-    oppCardsDrawn: number;
-    myDragonsPlayed: number;
-    oppDragonsPlayed: number;
-    myClassPlayed: number;
-    oppClassPlayed: number;
-    myHeroAttacks: number;
-    oppHeroAttacks: number;
-    myDamageOnTurn: number;
-    oppDamageOnTurn: number;
-    myShuffled: number;
-    oppShuffled: number;
-    myLocationsUsed: number;
-    oppLocationsUsed: number;
-    myDiscovers: number;
-    myElementalStreak: number;
-    oppElementalStreak: number;
-    myDragonsSummoned: number;
-    oppDragonsSummoned: number;
-    myPiratesSummoned: number;
-    oppPiratesSummoned: number;
-    myTreants: number;
-    oppTreants: number;
-    myEarthenGolems: number;
-    oppEarthenGolems: number;
-    mySpellMana: number;
-    oppSpellMana: number;
-    myNotInDeckPlayed: number;
-    oppNotInDeckPlayed: number;
-    oppEntries: Map<number, DeckEntry>;
-    oppDeckImported: boolean;
-    oppDeckOrigin: Map<number, string>;
-    oppDeckDebited: Set<number>;
-    oppDeckGenerated: Set<number>;
-    oppHand: Map<number, OppHandRec>;
-  } | null = null;
+  private reconnectHistoryState: ReconnectHistoryState | null = null;
+  /** 三份重连快照的会话 / 时间印记（T-03）：过期或对局已结束即作废，不得被别的局吞入 */
+  private reconnectStamp: ReconnectStamp | null = null;
+  /** 重连快照有效期；测试可调小 */
+  reconnectSnapshotTtlMs = RECONNECT_SNAPSHOT_TTL_MS;
   logSessionKey = '';
+  /**
+   * catchup 行的日期锚（Power.log mtime）。不在 resetSession 里同步 stat（T-22），
+   * 而是每批 catchup 行到达时刷新：拖到跨日后才成功的追赶也拿到当天的 mtime（L-29）。
+   */
   logSessionAnchorTs = 0;
   private gameStartLogTs?: number;
-
-  /** cardId → 当前卡组 dbf；entries 变更时清空 */
-  dbfByCardId = new Map<string, number | null>();
-  /** cardId → 对手导入卡组 dbf；oppEntries 变更时清空 */
-  oppDbfByCardId = new Map<string, number | null>();
+  /** 本局由合成 gameStart（崩溃重连）开始：乱斗守卫不得再解绑刚放行的卡组（L-28） */
+  private synthesizedBind = false;
 
   /** 异步 pro 模拟序号：过期结果丢弃 */
   bgSimProSeq = 0;
@@ -217,6 +179,8 @@ export class Tracker
   activeCode: string | null = null;
   activeName = '';
   activeSource: 'auto' | 'manual' | 'none' = 'none';
+  /** activeCode 解码一次得到的英雄 dbf（T-07） */
+  activeHeroDbf: number | undefined = undefined;
   manualCode: string | null = null;
   manualBaselineSeq = 0;
   /** 品质档案的键：优先卡组槽位 id（编辑后不变），其次卡组码 */
@@ -234,14 +198,18 @@ export class Tracker
   private readonly matchOps = new MatchOps(this);
   gameStartWall = 0;
   private matchRecorded = false;
-  /** WAL/磁盘瞬时失败时保留完整战绩，后台重试而不是把该局永久标成已处理。 */
-  pendingMatchWrites: {
-    record: MatchRecord;
-    context: { catchup: boolean };
-  }[] = [];
+  /** WAL/磁盘瞬时失败时保留完整战绩，后台重试而不是把该局永久标成已处理（策略见 pendingMatches）。 */
+  pendingMatchWrites: PendingMatchWrite[] = [];
+  /** 已判永久失败（记录非法 / 重试耗尽 / 队列溢出）的战绩：不再重试，只透出计数并随 spill 落盘 */
+  failedMatchWrites: FailedMatchWrite[] = [];
   matchRetryTimer: ReturnType<typeof setTimeout> | null = null;
   matchRetryAttempt = 0;
   matchRetryMs = 1000;
+  maxPendingMatchWrites = MAX_PENDING_MATCH_WRITES;
+  maxMatchWriteAttempts = MAX_MATCH_WRITE_ATTEMPTS;
+  /** 退出前 spill / 启动重投的文件；main 接线，测试可注入 */
+  matchSpill: PendingMatchSpill | null = null;
+  matchSpillError: string | undefined = undefined;
   /**
    * 已被对局消费掉的排队/编辑卡组 seq（gameOver 时打点）。
    * 乱斗守卫用：GT_TAVERNBRAWL 开局若没有比它更新的卡组事件，视为"乱斗未知卡组"。
@@ -251,6 +219,12 @@ export class Tracker
   /** 对局结束后自动清空残留的延迟（结果先展示片刻）；测试可调小 */
   postGameClearMs = 10000;
   private postGameTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * 日志根目录瞬时不可读（网络盘 / 杀毒）时的解绑宽限（L-22）：宽限内同会话回绑则不清场；
+   * 0 = 立即解绑。测试可调。
+   */
+  detachGraceMs = 3000;
+  private detachTimer: ReturnType<typeof setTimeout> | null = null;
   /** Firestone 竞技场 discover/latest 池；非竞技场对局不用 */
   private arenaDiscoverIds: Set<string> | null = null;
 
@@ -265,7 +239,7 @@ export class Tracker
       const prev = this.scene;
       this.scene = s;
       // 对局结束离开战斗场景：清空上一局的残留状态
-      if (prev === 'GAMEPLAY' && s !== 'GAMEPLAY') this.clearAfterGame();
+      if (prev === 'GAMEPLAY' && s !== 'GAMEPLAY') this.clearAfterGame('gameEnded');
       this.onChange();
     };
     // 排队 / 在收藏界面保存卡组时，立即同步当前卡组（对局中不切换）
@@ -279,6 +253,7 @@ export class Tracker
   }
 
   feedPower(lines: string[], catchup: boolean, catchupFinal = true): void {
+    if (catchup) this.refreshLogAnchor();
     this.catchup = catchup;
     for (const l of lines) this.power.handleLine(l);
     this.catchup = false;
@@ -290,13 +265,22 @@ export class Tracker
     this.onChange();
   }
 
+  /**
+   * 追赶期观战守卫（L-16）：LogWatcher 的 spectate-guard 事件直达 parser 的显式写入口，
+   * 不再合成伪日志行经 power-lines。begin=true 期间重放出的对局不记战绩，
+   * 追赶收尾（含抛错路径）无条件以 false 配对。
+   */
+  setSpectateGuard(begin: boolean): void {
+    this.power.setSpectating(begin);
+  }
+
   /** LogWatcher 分块回放完整结束后才允许清理；中间块不得重置 parser/sourceKey。 */
   finishPowerCatchup(): void {
     if (
       (this.scene && this.scene !== 'GAMEPLAY') ||
       (!this.cs.game.inGame && this.cs.game.result)
     ) {
-      this.clearAfterGame();
+      this.clearAfterGame('gameEnded');
     }
     this.onChange();
   }
@@ -310,6 +294,7 @@ export class Tracker
   }
 
   resetSession(logSessionKey = ''): void {
+    this.cancelDetach();
     if (this.cs.game.inGame) {
       this.reconnectOppDeckModelTainted = this.cs.oppDeckModelTainted;
       this.reconnectOracleState = {
@@ -331,7 +316,7 @@ export class Tracker
       this.reconnectDeckState = this.activeCode
         ? {
             code: this.activeCode,
-            entries: new Map([...this.entries].map(([dbf, e]) => [dbf, e.remaining])),
+            entries: new Map([...this.deck.entries].map(([dbf, e]) => [dbf, e.remaining])),
             myDeckCount: this.cs.counts.myDeck,
             created: new Map(this.cs.created),
             myDeckOrigin: new Map(this.cs.myDeckOrigin),
@@ -343,50 +328,9 @@ export class Tracker
           }
         : null;
       // 历史结算与卡组码无关：inGame 崩溃重连必须带走，否则合成局永久归零。
-      this.reconnectHistoryState = {
-        myGrave: cloneGraveMap(this.cs.myGrave),
-        oppGrave: cloneGraveMap(this.cs.oppGrave),
-        deathSeq: this.cs.deathSeq,
-        myMinionsDied: this.cs.myMinionsDied,
-        oppMinionsDied: this.cs.oppMinionsDied,
-        mySpellSchools: new Map(this.cs.mySpellSchools),
-        oppSpellSchools: new Map(this.cs.oppSpellSchools),
-        myCardsDrawn: this.cs.myCardsDrawn,
-        oppCardsDrawn: this.cs.oppCardsDrawn,
-        myDragonsPlayed: this.cs.myDragonsPlayed,
-        oppDragonsPlayed: this.cs.oppDragonsPlayed,
-        myClassPlayed: this.cs.myClassPlayed,
-        oppClassPlayed: this.cs.oppClassPlayed,
-        myHeroAttacks: this.cs.myHeroAttacks,
-        oppHeroAttacks: this.cs.oppHeroAttacks,
-        myDamageOnTurn: this.cs.myDamageOnTurn,
-        oppDamageOnTurn: this.cs.oppDamageOnTurn,
-        myShuffled: this.cs.myShuffled,
-        oppShuffled: this.cs.oppShuffled,
-        myLocationsUsed: this.cs.myLocationsUsed,
-        oppLocationsUsed: this.cs.oppLocationsUsed,
-        myDiscovers: this.cs.myDiscovers,
-        myElementalStreak: this.cs.myElementalStreak,
-        oppElementalStreak: this.cs.oppElementalStreak,
-        myDragonsSummoned: this.cs.myDragonsSummoned,
-        oppDragonsSummoned: this.cs.oppDragonsSummoned,
-        myPiratesSummoned: this.cs.myPiratesSummoned,
-        oppPiratesSummoned: this.cs.oppPiratesSummoned,
-        myTreants: this.cs.myTreants,
-        oppTreants: this.cs.oppTreants,
-        myEarthenGolems: this.cs.myEarthenGolems,
-        oppEarthenGolems: this.cs.oppEarthenGolems,
-        mySpellMana: this.cs.mySpellMana,
-        oppSpellMana: this.cs.oppSpellMana,
-        myNotInDeckPlayed: this.cs.myNotInDeckPlayed,
-        oppNotInDeckPlayed: this.cs.oppNotInDeckPlayed,
-        oppEntries: cloneOppEntries(this.cs.oppEntries),
-        oppDeckImported: this.cs.oppDeckImported,
-        oppDeckOrigin: new Map(this.cs.oppDeckOrigin),
-        oppDeckDebited: new Set(this.cs.oppDeckDebited),
-        oppDeckGenerated: new Set(this.cs.oppDeckGenerated),
-        oppHand: cloneOppHand(this.cs.oppHand),
-      };
+      this.reconnectHistoryState = captureReconnectHistory(this.cs);
+      // 印记（T-03）：记下被打断的会话与时刻，合成局只在有效期内消费
+      this.reconnectStamp = { logSessionKey: this.logSessionKey, wall: Date.now() };
     } else if (
       !this.reconnectOracleState &&
       !this.reconnectDeckState &&
@@ -396,27 +340,58 @@ export class Tracker
       this.reconnectOppDeckModelTainted = false;
     }
     this.logSessionKey = logSessionKey;
-    try {
-      this.logSessionAnchorTs = fs.statSync(path.join(logSessionKey, 'Power.log')).mtimeMs;
-    } catch {
-      this.logSessionAnchorTs = 0;
-    }
+    // 日期锚延迟到首批 catchup 行到达时再 stat（T-22 / L-29）
+    this.logSessionAnchorTs = 0;
     this.decks.reset();
     this.loading.reset();
     this.scene = undefined;
     // 日志会话重建（炉石重启 / 换目录）：必须清掉上一会话的对局集合与解析器实体表；
     // 观战标记属于客户端会话级状态，也一并清除（新进程从非观战开始）
-    this.clearAfterGame();
+    this.clearAfterGame('session');
     this.power.resetSpectating();
     this.onChange();
+  }
+
+  /** catchup 行的日期锚：读取时的 Power.log mtime（每批刷新，跨日拖延的追赶也正确） */
+  private refreshLogAnchor(): void {
+    if (!this.logSessionKey) {
+      this.logSessionAnchorTs = 0;
+      return;
+    }
+    try {
+      this.logSessionAnchorTs = fs.statSync(path.join(this.logSessionKey, 'Power.log')).mtimeMs;
+    } catch {
+      this.logSessionAnchorTs = 0;
+    }
   }
 
   /**
    * 日志会话解除（炉石目录消失等）：清空当前对局 VM。
    * 走 resetSession('')，reconnectHistoryState 语义与换会话重置相同。
+   * 带宽限（L-22）：日志根瞬时不可读时先不清场，宽限内 resetSession 回绑则取消。
    */
   detachSession(): void {
-    this.resetSession('');
+    if (this.detachTimer) return;
+    if (this.detachGraceMs <= 0) {
+      this.resetSession('');
+      return;
+    }
+    this.detachTimer = setTimeout(() => {
+      this.detachTimer = null;
+      this.resetSession('');
+    }, this.detachGraceMs);
+    this.detachTimer.unref?.();
+  }
+
+  private cancelDetach(): void {
+    if (!this.detachTimer) return;
+    clearTimeout(this.detachTimer);
+    this.detachTimer = null;
+  }
+
+  /** 测试用：是否处于解绑宽限期 */
+  debugDetachPending(): boolean {
+    return this.detachTimer !== null;
   }
 
   private autoCandidate() {
@@ -445,8 +420,8 @@ export class Tracker
   refreshNames(): void {
     // 卡库异步加载/换语言重载会改变 getByAlias 的可见性：
     // 就绪前 dbfOf/oppDbfOf 可能把 null 负缓存进记忆化表，就绪后不清会整局毒化逐张扣减。
-    this.dbfByCardId.clear();
-    this.oppDbfByCardId.clear();
+    this.deck.invalidateLookup();
+    this.cs.oppDbfByCardId.clear();
     this.onChange();
   }
 
@@ -463,25 +438,25 @@ export class Tracker
       clearTimeout(this.bgSimDebounce);
       this.bgSimDebounce = null;
     }
-    this.flushPendingMatchWrites(false);
+    this.cancelDetach();
+    // 落库仍失败的战绩 spill 到磁盘（T-02），下次启动 replayPendingMatchSpill 重投
+    this.matchOps.spillPendingMatchWrites();
     this.quality.dispose();
   }
 
   flushPersistence(): void {
-    this.flushPendingMatchWrites(false);
+    this.matchOps.spillPendingMatchWrites();
     this.quality.flush();
   }
 
-  private deliverMatch(record: MatchRecord, context: { catchup: boolean }): boolean {
-    return this.matchOps.deliverMatch(record, context);
+  /** 启动时重投上次退出 spill 的战绩（main 在 onMatch 接线完成后调用） */
+  replayPendingMatchSpill(): void {
+    this.matchOps.replayPendingMatchSpill();
   }
 
-  private queueMatchWrite(record: MatchRecord, context: { catchup: boolean }): void {
-    this.matchOps.queueMatchWrite(record, context);
-  }
-
-  private flushPendingMatchWrites(reschedule: boolean): void {
-    this.matchOps.flushPendingMatchWrites(reschedule);
+  /** 状态页：重试中 / 永久失败 / spill 读写错误；全空缺省 */
+  pendingMatchWritesVM(): { retrying: number; failed: number; spillError?: string } | undefined {
+    return this.matchOps.pendingMatchWritesVM();
   }
 
   /**
@@ -494,7 +469,6 @@ export class Tracker
       this.postGameTimer = null;
     }
     this.cs = emptyConstructedSession();
-    this.oppDbfByCardId.clear();
     this.resetBg();
     this.applyActiveDeck();
   }
@@ -502,10 +476,27 @@ export class Tracker
   /**
    * 对局结束后的完整回收：tracker 集合 + Power.log 实体表。
    * 不可从 gameStart 调用（CREATE_GAME 已 resetGame 并置 running=true）。
+   * reason='gameEnded'（结算清场 / 离开对局场景）：一并作废重连快照（T-03）——
+   * 对局已确认结束，快照再被随后的合成局吞入就是串局；'session' 只换会话，快照保留待消费。
    */
-  private clearAfterGame(): void {
+  private clearAfterGame(reason: 'session' | 'gameEnded'): void {
+    this.synthesizedBind = false;
     this.resetAfterGame();
     this.power.reset();
+    if (reason === 'gameEnded') this.dropReconnectSnapshots();
+  }
+
+  /** 测试用：本局是否由合成 gameStart 开始（L-28 守卫状态） */
+  debugSynthesizedBind(): boolean {
+    return this.synthesizedBind;
+  }
+
+  private dropReconnectSnapshots(): void {
+    this.reconnectDeckState = null;
+    this.reconnectOracleState = null;
+    this.reconnectHistoryState = null;
+    this.reconnectStamp = null;
+    this.reconnectOppDeckModelTainted = false;
   }
 
   private resetBg(): void {
@@ -522,7 +513,12 @@ export class Tracker
 
   private enqueuePending(ev: PowerEvent): void {
     this.cs.pending.push(ev);
-    if (this.cs.pending.length - this.cs.pendingHead <= MAX_PENDING) return;
+    const buffered = this.cs.pending.length - this.cs.pendingHead;
+    // localPlayer 迟迟不解析（合成重连局 turn>1，解析器弱启发失效；catchup 起点晚于
+    // DebugPrintGame 块）时，每积累一批就试一次 tracker 侧弱启发（L-23），
+    // 否则整局事件会在环形缓冲里被静默丢弃。
+    if (buffered % LOCAL_GUESS_EVERY === 0 && this.tryGuessLocalPlayer()) return;
+    if (buffered <= MAX_PENDING) return;
     this.cs.pendingHead++;
     // 已丢事件：本局视图可能不完整，置位供 GameVM 警示（P3-25）
     this.cs.pendingOverflowed = true;
@@ -538,312 +534,59 @@ export class Tracker
     }
   }
 
+  /**
+   * 只有客户端自己的手牌在日志里带身份：缓冲里 to:'HAND' / zone:'HAND' 且 cardId 非空的
+   * 事件若只集中在一个 controller，该 controller 就是本地玩家。观战 / 双方都有揭示时不猜。
+   * 返回是否已解析（解析后按原顺序重放缓冲）。
+   */
+  private tryGuessLocalPlayer(): boolean {
+    if (this.cs.myPlayerId) return false;
+    const tally = new Map<number, number>();
+    for (let i = this.cs.pendingHead; i < this.cs.pending.length; i++) {
+      const ev = this.cs.pending[i]!;
+      let controller = 0;
+      if (ev.type === 'zone' && ev.to === 'HAND' && ev.cardId) controller = ev.controller;
+      else if (ev.type === 'reveal' && ev.zone === 'HAND' && ev.cardId) controller = ev.controller;
+      if (controller > 0) tally.set(controller, (tally.get(controller) ?? 0) + 1);
+    }
+    if (tally.size !== 1) return false;
+    const [pid, count] = [...tally][0]!;
+    if (count < LOCAL_GUESS_MIN_HAND) return false;
+    console.warn(
+      `[tracker] localPlayer unresolved; heuristic picks player ${pid} from hand reveals`,
+    );
+    this.cs.localHeuristic = true;
+    this.onLocalPlayer({ type: 'localPlayer', playerId: pid, name: this.cs.playerNames.get(pid) });
+    return true;
+  }
+
+  /**
+   * 解析器事件入口：每个事件类型一个命名方法（T-10），方法体与原 switch 分支逐字相同；
+   * 需要 localPlayer 的事件在解析前进环形缓冲。
+   */
   private onPower(ev: PowerEvent): void {
     switch (ev.type) {
-      case 'gameStart': {
-        // 崩溃重连合成局：会话已重建（queuedStale），但对局仍是上次排队的卡组 →
-        // 一次性放行 stale lastQueued，让 resetAfterGame → applyActiveDeck 能回绑
-        if (ev.synthesized) this.decks.allowStaleBind();
-        const reconnect = ev.synthesized ? this.reconnectDeckState : null;
-        const reconnectOracle = ev.synthesized ? this.reconnectOracleState : null;
-        const reconnectHistory = ev.synthesized ? this.reconnectHistoryState : null;
-        const reconnectOppDeckModelTainted = !!ev.synthesized && this.reconnectOppDeckModelTainted;
-        this.resetAfterGame();
-        this.cs.oppDeckModelTainted = reconnectOppDeckModelTainted;
-        this.reconnectOppDeckModelTainted = false;
-        this.cs.game = emptyGame(true);
-        const stableSessionKey = this.logSessionKey
-          ? path.basename(path.normalize(this.logSessionKey)).toLowerCase()
-          : '';
-        this.cs.matchSourceKey =
-          stableSessionKey && ev.logTime
-            ? createHash('sha256')
-                .update(`${stableSessionKey}\0${ev.logTime}`, 'utf8')
-                .digest('hex')
-            : undefined;
-        this.gameStartLogTs = this.logTimestamp(ev.logTime);
-        if (reconnect && this.activeCode === reconnect.code) {
-          for (const [dbf, remaining] of reconnect.entries) {
-            const entry = this.entries.get(dbf);
-            if (entry) entry.remaining = Math.max(0, Math.min(entry.initial, remaining));
-          }
-          this.cs.counts.myDeck = Math.max(0, reconnect.myDeckCount);
-          this.cs.created = new Map(reconnect.created);
-          this.cs.myDeckOrigin = new Map(reconnect.myDeckOrigin);
-          this.cs.myDeckDebited = new Set(reconnect.myDeckDebited);
-          this.cs.myDeckGenerated = new Set(reconnect.myDeckGenerated);
-          this.cs.pendingDeckExit = new Map(
-            [...reconnect.pendingDeckExit].map(([entityId, value]) => [entityId, { ...value }]),
-          );
-        }
-        if (reconnectOracle) {
-          this.cs.myPlayed = new Map(reconnectOracle.myPlayed);
-          this.cs.oppPlayed = new Map(reconnectOracle.oppPlayed);
-          this.cs.playTimeline = reconnectOracle.playTimeline.map((play) => ({ ...play }));
-          this.cs.heldSpellCasts = new Map(
-            [...reconnectOracle.heldSpellCasts].map(([entityId, value]) => [
-              entityId,
-              { cardId: value.cardId, spells: [...value.spells] },
-            ]),
-          );
-          this.cs.reconnectHeldReplay = new Set(reconnectOracle.heldInHand);
-          this.cs.fizzleSnapshot = reconnectOracle.fizzleSnapshot
-            ? [...reconnectOracle.fizzleSnapshot]
-            : null;
-          this.cs.lastBattlecryCardId = reconnectOracle.lastBattlecryCardId;
-        }
-        // 历史结算不看 activeCode：墓地/计数/对手牌表与我方卡组码无关。
-        if (reconnectHistory) {
-          this.cs.myGrave = cloneGraveMap(reconnectHistory.myGrave);
-          this.cs.oppGrave = cloneGraveMap(reconnectHistory.oppGrave);
-          this.cs.deathSeq = reconnectHistory.deathSeq;
-          this.cs.myMinionsDied = reconnectHistory.myMinionsDied;
-          this.cs.oppMinionsDied = reconnectHistory.oppMinionsDied;
-          this.cs.mySpellSchools = new Map(reconnectHistory.mySpellSchools);
-          this.cs.oppSpellSchools = new Map(reconnectHistory.oppSpellSchools);
-          this.cs.myCardsDrawn = reconnectHistory.myCardsDrawn;
-          this.cs.oppCardsDrawn = reconnectHistory.oppCardsDrawn;
-          this.cs.myDragonsPlayed = reconnectHistory.myDragonsPlayed;
-          this.cs.oppDragonsPlayed = reconnectHistory.oppDragonsPlayed;
-          this.cs.myClassPlayed = reconnectHistory.myClassPlayed;
-          this.cs.oppClassPlayed = reconnectHistory.oppClassPlayed;
-          this.cs.myHeroAttacks = reconnectHistory.myHeroAttacks;
-          this.cs.oppHeroAttacks = reconnectHistory.oppHeroAttacks;
-          this.cs.myDamageOnTurn = reconnectHistory.myDamageOnTurn;
-          this.cs.oppDamageOnTurn = reconnectHistory.oppDamageOnTurn;
-          this.cs.myShuffled = reconnectHistory.myShuffled;
-          this.cs.oppShuffled = reconnectHistory.oppShuffled;
-          this.cs.myLocationsUsed = reconnectHistory.myLocationsUsed;
-          this.cs.oppLocationsUsed = reconnectHistory.oppLocationsUsed;
-          this.cs.myDiscovers = reconnectHistory.myDiscovers;
-          this.cs.myElementalStreak = reconnectHistory.myElementalStreak;
-          this.cs.oppElementalStreak = reconnectHistory.oppElementalStreak;
-          this.cs.myDragonsSummoned = reconnectHistory.myDragonsSummoned;
-          this.cs.oppDragonsSummoned = reconnectHistory.oppDragonsSummoned;
-          this.cs.myPiratesSummoned = reconnectHistory.myPiratesSummoned;
-          this.cs.oppPiratesSummoned = reconnectHistory.oppPiratesSummoned;
-          this.cs.myTreants = reconnectHistory.myTreants;
-          this.cs.oppTreants = reconnectHistory.oppTreants;
-          this.cs.myEarthenGolems = reconnectHistory.myEarthenGolems;
-          this.cs.oppEarthenGolems = reconnectHistory.oppEarthenGolems;
-          this.cs.mySpellMana = reconnectHistory.mySpellMana;
-          this.cs.oppSpellMana = reconnectHistory.oppSpellMana;
-          this.cs.myNotInDeckPlayed = reconnectHistory.myNotInDeckPlayed;
-          this.cs.oppNotInDeckPlayed = reconnectHistory.oppNotInDeckPlayed;
-          this.cs.oppEntries = cloneOppEntries(reconnectHistory.oppEntries);
-          this.cs.oppDeckImported = reconnectHistory.oppDeckImported;
-          this.cs.oppDeckOrigin = new Map(reconnectHistory.oppDeckOrigin);
-          this.cs.oppDeckDebited = new Set(reconnectHistory.oppDeckDebited);
-          this.cs.oppDeckGenerated = new Set(reconnectHistory.oppDeckGenerated);
-          // 不整表还原 oppHand：断线期间对手打出的牌不会再有 from:'HAND' 离手事件，
-          // 整表还原会留幽灵手牌。成员关系交给合成重放重建（每张仍在手的牌都会走
-          // to:'HAND'），这里只备好来源快照供命中时原样恢复。
-          this.cs.reconnectOppHandReplay = cloneOppHand(reconnectHistory.oppHand);
-          // oppEntries 变更须清 dbf 缓存，否则旧负缓存会毒化扣减。
-          this.oppDbfByCardId.clear();
-        }
-        this.reconnectDeckState = null;
-        this.reconnectOracleState = null;
-        this.reconnectHistoryState = null;
-        this.cs.myName = undefined;
-        this.matchRecorded = false;
-        this.gameStartWall = Date.now();
+      case 'gameStart':
+        this.onGameStart(ev);
         break;
-      }
-      case 'gameMeta': {
-        this.cs.meta = {
-          buildNumber: ev.buildNumber,
-          gameType: ev.gameType,
-          formatType: ev.formatType,
-          scenarioId: ev.scenarioId,
-        };
-        this.cs.game.gameType = ev.gameType;
-        this.cs.game.formatType = ev.formatType;
-        const unsupported = unsupportedGameMode(ev.gameType);
-        if (unsupported) this.cs.game.unsupportedMode = unsupported;
-        if (isBattlegroundsType(ev.gameType)) this.bg.bgMode = true;
-        this.bg.bgDarkGiftSeason =
-          isBattlegroundsType(ev.gameType) &&
-          (ev.buildNumber ?? 0) >= 248348 &&
-          (ev.buildNumber ?? 0) < 250000;
-        if (this.bg.bgDarkGiftSeason) this.bgOps.failCloseBgDarkGift();
-        // 乱斗常为随机/预设卡组：本局没有新的排队事件时不得沿用上一局的 lastQueued
-        if (ev.gameType === 'GT_TAVERNBRAWL') this.dropStaleBrawlDeck();
+      case 'gameMeta':
+        this.onGameMeta(ev);
         break;
-      }
-      case 'playerName': {
+      case 'playerName':
         if (ev.name) this.cs.playerNames.set(ev.playerId, ev.name);
         break;
-      }
-      case 'playerTeam': {
-        // 战棋 Duo 队伍归属；与 localPlayer 解析无关，立即入表（不进 pending 缓冲）
-        const previous = this.bg.bgTeamByPid.get(ev.playerId);
-        this.bg.bgTeamByPid.set(ev.playerId, ev.teamId);
-        // TEAM_ID 可能晚于首攻冻结盘；冻结盘仍按 playerId 保留，补齐关系后立即重建四盘输入。
-        if (
-          previous !== ev.teamId &&
-          this.bg.bgBoardFrozen &&
-          this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')
-        ) {
-          this.bgOps.completeFrozenDuoTeamBoards();
-          this.bgOps.refreshBgSim();
-        }
+      case 'playerTeam':
+        this.onPlayerTeam(ev);
         break;
-      }
-      case 'localPlayer': {
-        this.cs.myPlayerId = ev.playerId;
-        this.cs.myName = ev.name ?? this.cs.myName;
-        const buffered = this.cs.pending;
-        const head = this.cs.pendingHead;
-        this.cs.pending = [];
-        this.cs.pendingHead = 0;
-        // turn 也可能早于 localPlayer；必须重新走完整分派，不能只走 zone/reveal 处理器。
-        for (let i = head; i < buffered.length; i++) this.onPower(buffered[i]!);
+      case 'localPlayer':
+        this.onLocalPlayer(ev);
         break;
-      }
-      case 'turn': {
-        if (!this.cs.myPlayerId) {
-          this.enqueuePending(ev);
-          return;
-        }
-        const wasMyTurn = this.cs.game.myTurn;
-        const prevTurn = this.cs.game.turn;
-        const turnAdvanced = prevTurn > 0 && ev.turn !== prevTurn;
-        this.cs.game.turn = ev.turn;
-        const nowMyTurn = this.cs.myPlayerId > 0 && ev.currentPlayerId === this.cs.myPlayerId;
-        const flipped = wasMyTurn !== nowMyTurn;
-        // 额外回合确认：TURN 前进且上一拍 TURN 时已经是我，随后 MAIN_START_TRIGGERS 仍是我。
-        // 只清出牌计数 + 动作边界；不发 END_MY_TURN。
-        // 真实顺序 CURRENT_PLAYER → TURN：myTurn 在 TURN 前进前已是 true，
-        // 必须用 currentPlayerAtTurn（上一拍 TURN 快照）而不能用 wasMyTurn。
-        if (this.cs.extraTurnCandidate && nowMyTurn && !turnAdvanced) {
-          this.beginSecretAction();
-          this.cs.myCardsPlayedThisTurn = 0;
-          this.cs.myCardsDrawnThisTurn = 0;
-          this.cs.myMinionsDiedThisTurn = 0;
-          this.cs.extraTurnCandidate = false;
-        }
-        // 真实回合翻转才是动作边界（TURN 与 CURRENT_PLAYER 双发时第二个事件不得
-        // 提前提交 END_MY_TURN 的缓冲——争强好胜的触发揭示在 TURN 变更之后才到）
-        if (flipped) this.beginSecretAction();
-        // 思考计时：翻边切墙钟；开局尚未翻边（对手先手 false→false）也要启动。
-        // MAIN_START_TRIGGERS / 同值 TURN 再发时 turnStartWall 已非 0，不得重置。
-        if (!this.catchup && ev.currentPlayerId > 0 && (flipped || this.cs.turnStartWall === 0)) {
-          if (this.cs.turnStartWall > 0) {
-            const dt = Date.now() - this.cs.turnStartWall;
-            if (wasMyTurn) this.cs.myThinkMs += dt;
-            else this.cs.oppThinkMs += dt;
-          }
-          this.cs.turnStartWall = Date.now();
-          this.cs.game.turnStartedAt = this.cs.turnStartWall;
-        }
-        this.cs.game.myTurn = nowMyTurn;
-        if (wasMyTurn && !this.cs.game.myTurn) {
-          this.fireSecretTrigger('END_MY_TURN');
-          this.cs.extraTurnCandidate = false;
-        }
-        // 回合切换清零"本回合出牌数"（END_MY_TURN 采样之后）
-        if (flipped) {
-          if (wasMyTurn) {
-            // 元素连击：刚结束的回合打过元素则连续回合 +1，否则归零（艾泽里特巨人 / 燃灯元素口径）
-            this.cs.myElementalStreak =
-              this.cs.myElementalsThisTurn > 0 ? this.cs.myElementalStreak + 1 : 0;
-            this.cs.mySpellsLastTurn = this.cs.mySpellsThisTurn;
-            this.cs.myElementalsLastTurn = this.cs.myElementalsThisTurn;
-            this.cs.mySpellsThisTurn = 0;
-            this.cs.myElementalsThisTurn = 0;
-          } else {
-            this.cs.oppElementalStreak =
-              this.cs.oppElementalsThisTurn > 0 ? this.cs.oppElementalStreak + 1 : 0;
-            this.cs.oppSpellsLastTurn = this.cs.oppSpellsThisTurn;
-            this.cs.oppElementalsLastTurn = this.cs.oppElementalsThisTurn;
-            this.cs.oppSpellsThisTurn = 0;
-            this.cs.oppElementalsThisTurn = 0;
-          }
-          this.cs.myCardsPlayedThisTurn = 0;
-          this.cs.oppCardsPlayedThisTurn = 0;
-          this.cs.myCardsDrawnThisTurn = 0;
-          this.cs.oppCardsDrawnThisTurn = 0;
-          this.cs.myMinionsDiedThisTurn = 0;
-          this.cs.oppMinionsDiedThisTurn = 0;
-        }
-        const prevCp = this.cs.currentPlayerAtTurn;
-        if (turnAdvanced && nowMyTurn && prevCp === this.cs.myPlayerId) {
-          this.cs.extraTurnCandidate = true;
-        }
-        if (ev.turn !== prevTurn) this.cs.currentPlayerAtTurn = ev.currentPlayerId;
-        else if (this.cs.currentPlayerAtTurn === 0 && ev.currentPlayerId > 0) {
-          // 开局 TURN 先于 CURRENT_PLAYER：补记，否则随后的额外回合 TURN 看不到「已经是我」
-          this.cs.currentPlayerAtTurn = ev.currentPlayerId;
-        }
-        // 战棋：我方回合结束 → 进入对战阶段，开始收集对手场上随从快照
-        if (this.bg.bgMode && wasMyTurn && !nowMyTurn) this.bgOps.beginBgBoardSnap();
-        // 战棋：我方回合开始 → 结束收集，把缓冲提交到交手英雄 / 全局槽；解冻三连提示
-        if (this.bg.bgMode && !wasMyTurn && nowMyTurn) {
-          this.bg.bgTriplesFrozen = false;
-          this.bgOps.commitBgBoardSnap();
-          this.bgOps.refreshBgTriplesNear();
-        }
-        if (this.bg.bgMode) this.bgOps.noteBgHpCurve();
+      case 'turn':
+        this.onTurn(ev);
         break;
-      }
-      case 'gameOver': {
-        if (!this.catchup && this.cs.turnStartWall > 0) {
-          const dt = Date.now() - this.cs.turnStartWall;
-          if (this.cs.game.myTurn) this.cs.myThinkMs += dt;
-          else this.cs.oppThinkMs += dt;
-          this.cs.turnStartWall = 0;
-        }
-        this.cs.game.inGame = false;
-        this.cs.game.result = ev.result;
-        this.cs.game.turnStartedAt = undefined;
-        this.cs.myCardsPlayedThisTurn = 0;
-        this.cs.oppCardsPlayedThisTurn = 0;
-        this.cs.myName = ev.myName ?? this.cs.myName;
-        this.cs.oppName = ev.oppName ?? this.cs.oppName;
-        // 战棋模拟防抖挂账：局已结束，排队中的回调不得再跑
-        if (this.bgSimDebounce) {
-          clearTimeout(this.bgSimDebounce);
-          this.bgSimDebounce = null;
-        }
-        // 排队卡组消费打点（乱斗守卫用）：本局用过的 lastQueued/lastEdited 不再算"新"
-        const consumed = this.autoCandidate();
-        if (consumed) this.usedQueueSeq = Math.max(this.usedQueueSeq, consumed.seq);
-        // 战绩纯度门禁：localPlayer 不可信（观战/弱启发/重连合成/未解析）不记；
-        // AI 练习与教程局不记（UNRECORDED_GAME_TYPES）。记牌 UI 照常展示结果。
-        const recordable = ev.localResolved && !isUnrecordedGameType(this.cs.meta.gameType);
-        if ((!this.catchup || !!this.cs.matchSourceKey) && !this.matchRecorded && recordable) {
-          // 实时与 catchup 均使用日志结束时间，保证同一 sourceKey 重放时 ts/duration 一致。
-          let endTs = this.logTimestamp(ev.logTime);
-          if (endTs != null && this.gameStartLogTs != null && endTs < this.gameStartLogTs) {
-            endTs += 24 * 60 * 60 * 1000;
-          }
-          const durationSec =
-            endTs != null &&
-            this.gameStartLogTs != null &&
-            endTs >= this.gameStartLogTs &&
-            endTs - this.gameStartLogTs <= 12 * 60 * 60 * 1000
-              ? Math.round((endTs - this.gameStartLogTs) / 1000)
-              : undefined;
-          const record = this.buildMatchRecord(ev.result, ev.turns, endTs, durationSec);
-          const context = { catchup: this.catchup };
-          if (!this.deliverMatch(record, context)) this.queueMatchWrite(record, context);
-          // 已成功写入或进入受控重试队列；重复 gameOver 不得重复排队。
-          this.matchRecorded = true;
-        }
-        // 结果展示片刻后自动清空残留（不等回主菜单的场景切换）
-        if (!this.catchup) {
-          if (this.postGameTimer) clearTimeout(this.postGameTimer);
-          this.postGameTimer = setTimeout(() => {
-            this.postGameTimer = null;
-            if (!this.cs.game.inGame && this.cs.game.result) {
-              this.clearAfterGame();
-              this.onChange();
-            }
-          }, this.postGameClearMs);
-        }
+      case 'gameOver':
+        this.onGameOver(ev);
         break;
-      }
       case 'fatigue':
       case 'playerTag':
       case 'discover':
@@ -867,6 +610,270 @@ export class Tracker
       }
     }
   }
+
+  private onGameStart(ev: Extract<PowerEvent, { type: 'gameStart' }>): void {
+    // 崩溃重连合成局：会话已重建（queuedStale），但对局仍是上次排队的卡组 →
+    // 一次性放行 stale lastQueued，让 resetAfterGame → applyActiveDeck 能回绑
+    this.synthesizedBind = !!ev.synthesized;
+    if (ev.synthesized) this.decks.allowStaleBind();
+    // 快照只在印记有效期内被合成局消费（T-03）：过期的属于别的局，直接作废
+    const snapshotUsable =
+      !!ev.synthesized &&
+      reconnectSnapshotUsable(this.reconnectStamp, Date.now(), this.reconnectSnapshotTtlMs);
+    if (ev.synthesized && !snapshotUsable && this.reconnectStamp) {
+      console.warn('[tracker] reconnect snapshot expired; starting synthesized game clean');
+    }
+    const reconnect = snapshotUsable ? this.reconnectDeckState : null;
+    const reconnectOracle = snapshotUsable ? this.reconnectOracleState : null;
+    const reconnectHistory = snapshotUsable ? this.reconnectHistoryState : null;
+    const reconnectOppDeckModelTainted = snapshotUsable && this.reconnectOppDeckModelTainted;
+    this.resetAfterGame();
+    this.cs.oppDeckModelTainted = reconnectOppDeckModelTainted;
+    this.reconnectOppDeckModelTainted = false;
+    this.cs.game = emptyGame(true);
+    const stableSessionKey = this.logSessionKey
+      ? path.basename(path.normalize(this.logSessionKey)).toLowerCase()
+      : '';
+    this.cs.matchSourceKey =
+      stableSessionKey && ev.logTime
+        ? createHash('sha256').update(`${stableSessionKey}\0${ev.logTime}`, 'utf8').digest('hex')
+        : undefined;
+    this.gameStartLogTs = this.logTimestamp(ev.logTime);
+    if (reconnect && this.activeCode === reconnect.code) {
+      for (const [dbf, remaining] of reconnect.entries) {
+        const entry = this.deck.get(dbf);
+        if (entry) entry.remaining = Math.max(0, Math.min(entry.initial, remaining));
+      }
+      this.cs.counts.myDeck = Math.max(0, reconnect.myDeckCount);
+      this.cs.created = new Map(reconnect.created);
+      this.cs.myDeckOrigin = new Map(reconnect.myDeckOrigin);
+      this.cs.myDeckDebited = new Set(reconnect.myDeckDebited);
+      this.cs.myDeckGenerated = new Set(reconnect.myDeckGenerated);
+      this.cs.pendingDeckExit = new Map(
+        [...reconnect.pendingDeckExit].map(([entityId, value]) => [entityId, { ...value }]),
+      );
+    }
+    if (reconnectOracle) {
+      this.cs.myPlayed = new Map(reconnectOracle.myPlayed);
+      this.cs.oppPlayed = new Map(reconnectOracle.oppPlayed);
+      this.cs.playTimeline = reconnectOracle.playTimeline.map((play) => ({ ...play }));
+      this.cs.heldSpellCasts = new Map(
+        [...reconnectOracle.heldSpellCasts].map(([entityId, value]) => [
+          entityId,
+          { cardId: value.cardId, spells: [...value.spells] },
+        ]),
+      );
+      this.cs.reconnectHeldReplay = new Set(reconnectOracle.heldInHand);
+      this.cs.fizzleSnapshot = reconnectOracle.fizzleSnapshot
+        ? [...reconnectOracle.fizzleSnapshot]
+        : null;
+      this.cs.lastBattlecryCardId = reconnectOracle.lastBattlecryCardId;
+    }
+    // 历史结算不看 activeCode：墓地/计数/对手牌表与我方卡组码无关。
+    // 字段按 trackerReconnect 的清单循环恢复（T-09）；oppHand / myHandGained 只备好
+    // 来源快照供合成重放逐张命中时恢复（整表还原会留幽灵条目）。
+    if (reconnectHistory) restoreReconnectHistory(this.cs, reconnectHistory);
+    // 真实 CREATE_GAME 与已消费 / 已过期的快照都在这里作废：快照只能被紧接的合成局消费一次
+    this.dropReconnectSnapshots();
+    this.cs.myName = undefined;
+    this.matchRecorded = false;
+    this.gameStartWall = Date.now();
+  }
+
+  private onGameMeta(ev: Extract<PowerEvent, { type: 'gameMeta' }>): void {
+    this.cs.meta = {
+      buildNumber: ev.buildNumber,
+      gameType: ev.gameType,
+      formatType: ev.formatType,
+      scenarioId: ev.scenarioId,
+    };
+    this.cs.game.gameType = ev.gameType;
+    this.cs.game.formatType = ev.formatType;
+    const unsupported = unsupportedGameMode(ev.gameType);
+    if (unsupported) this.cs.game.unsupportedMode = unsupported;
+    if (isBattlegroundsType(ev.gameType)) this.bg.bgMode = true;
+    this.bg.bgDarkGiftSeason =
+      isBattlegroundsType(ev.gameType) &&
+      (ev.buildNumber ?? 0) >= 248348 &&
+      (ev.buildNumber ?? 0) < 250000;
+    if (this.bg.bgDarkGiftSeason) this.bgOps.failCloseBgDarkGift();
+    // 乱斗常为随机/预设卡组：本局没有新的排队事件时不得沿用上一局的 lastQueued。
+    // 合成重连局例外（L-28）：allowStaleBind 刚刚特意放行了同一局的 lastQueued，
+    // 这里再按 seq 判"陈旧"就会把重连回来的乱斗卡组第二次解绑，两个守卫意图相反。
+    if (ev.gameType === 'GT_TAVERNBRAWL' && !this.synthesizedBind) this.dropStaleBrawlDeck();
+  }
+
+  private onPlayerTeam(ev: Extract<PowerEvent, { type: 'playerTeam' }>): void {
+    // 战棋 Duo 队伍归属；与 localPlayer 解析无关，立即入表（不进 pending 缓冲）
+    const previous = this.bg.bgTeamByPid.get(ev.playerId);
+    this.bg.bgTeamByPid.set(ev.playerId, ev.teamId);
+    // TEAM_ID 可能晚于首攻冻结盘；冻结盘仍按 playerId 保留，补齐关系后立即重建四盘输入。
+    if (
+      previous !== ev.teamId &&
+      this.bg.bgBoardFrozen &&
+      this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')
+    ) {
+      this.bgOps.completeFrozenDuoTeamBoards();
+      this.bgOps.refreshBgSim();
+    }
+  }
+
+  private onLocalPlayer(ev: Extract<PowerEvent, { type: 'localPlayer' }>): void {
+    if (this.cs.myPlayerId && this.cs.localHeuristic) {
+      // 解析器随后给出的权威结论（L-23）：与弱启发一致只补名字；不一致无法重建，只告警透出
+      if (ev.playerId !== this.cs.myPlayerId) {
+        console.warn(
+          `[tracker] localPlayer heuristic picked ${this.cs.myPlayerId} but parser says ${ev.playerId}; view untrusted`,
+        );
+        this.cs.localHeuristicConflict = true;
+      }
+      this.cs.myName = ev.name ?? this.cs.myName;
+      return;
+    }
+    this.cs.myPlayerId = ev.playerId;
+    this.cs.myName = ev.name ?? this.cs.myName;
+    const buffered = this.cs.pending;
+    const head = this.cs.pendingHead;
+    this.cs.pending = [];
+    this.cs.pendingHead = 0;
+    // turn 也可能早于 localPlayer；必须重新走完整分派，不能只走 zone/reveal 处理器。
+    for (let i = head; i < buffered.length; i++) this.onPower(buffered[i]!);
+  }
+
+  private onTurn(ev: Extract<PowerEvent, { type: 'turn' }>): void {
+    if (!this.cs.myPlayerId) {
+      // 回合推进是弱启发的自然检查点（L-23）：先猜一次，猜中则缓冲已重放、本事件直接处理
+      if (!this.tryGuessLocalPlayer()) {
+        this.enqueuePending(ev);
+        return;
+      }
+    }
+    const wasMyTurn = this.cs.game.myTurn;
+    const prevTurn = this.cs.game.turn;
+    const turnAdvanced = prevTurn > 0 && ev.turn !== prevTurn;
+    this.cs.game.turn = ev.turn;
+    const nowMyTurn = this.cs.myPlayerId > 0 && ev.currentPlayerId === this.cs.myPlayerId;
+    const flipped = wasMyTurn !== nowMyTurn;
+    // 额外回合确认：TURN 前进且上一拍 TURN 时已经是我，随后 MAIN_START_TRIGGERS 仍是我。
+    // 只清出牌计数 + 动作边界；不发 END_MY_TURN。
+    // 真实顺序 CURRENT_PLAYER → TURN：myTurn 在 TURN 前进前已是 true，
+    // 必须用 currentPlayerAtTurn（上一拍 TURN 快照）而不能用 wasMyTurn。
+    if (this.cs.extraTurnCandidate && nowMyTurn && !turnAdvanced) {
+      this.beginSecretAction();
+      // 与正常翻边同一份归档：元素连击 / 上一回合法术数也要推进（C-03）
+      rollTurnCounters(this.cs, 'me');
+      this.cs.extraTurnCandidate = false;
+    }
+    // 真实回合翻转才是动作边界（TURN 与 CURRENT_PLAYER 双发时第二个事件不得
+    // 提前提交 END_MY_TURN 的缓冲——争强好胜的触发揭示在 TURN 变更之后才到）
+    if (flipped) this.beginSecretAction();
+    // 思考计时：翻边切墙钟；开局尚未翻边（对手先手 false→false）也要启动。
+    // MAIN_START_TRIGGERS / 同值 TURN 再发时 turnStartWall 已非 0，不得重置。
+    if (!this.catchup && ev.currentPlayerId > 0 && (flipped || this.cs.turnStartWall === 0)) {
+      if (this.cs.turnStartWall > 0) {
+        const dt = Date.now() - this.cs.turnStartWall;
+        if (wasMyTurn) this.cs.myThinkMs += dt;
+        else this.cs.oppThinkMs += dt;
+      }
+      this.cs.turnStartWall = Date.now();
+      // game.turnStartedAt 由 gameVM 从 turnStartWall 派生（T-20），这里不再写死值
+    }
+    this.cs.game.myTurn = nowMyTurn;
+    if (wasMyTurn && !this.cs.game.myTurn) {
+      this.fireSecretTrigger('END_MY_TURN');
+      this.cs.extraTurnCandidate = false;
+    }
+    // 回合切换清零"本回合出牌数"（END_MY_TURN 采样之后）
+    if (flipped) {
+      rollTurnCounters(this.cs, wasMyTurn ? 'me' : 'opp');
+      // 对侧的「本回合」计数在翻边时也清零（原行为，双方同步归零）
+      this.cs.myCardsPlayedThisTurn = 0;
+      this.cs.oppCardsPlayedThisTurn = 0;
+      this.cs.myCardsDrawnThisTurn = 0;
+      this.cs.oppCardsDrawnThisTurn = 0;
+      this.cs.myMinionsDiedThisTurn = 0;
+      this.cs.oppMinionsDiedThisTurn = 0;
+    }
+    const prevCp = this.cs.currentPlayerAtTurn;
+    if (turnAdvanced && nowMyTurn && prevCp === this.cs.myPlayerId) {
+      this.cs.extraTurnCandidate = true;
+    }
+    if (ev.turn !== prevTurn) this.cs.currentPlayerAtTurn = ev.currentPlayerId;
+    else if (this.cs.currentPlayerAtTurn === 0 && ev.currentPlayerId > 0) {
+      // 开局 TURN 先于 CURRENT_PLAYER：补记，否则随后的额外回合 TURN 看不到「已经是我」
+      this.cs.currentPlayerAtTurn = ev.currentPlayerId;
+    }
+    // 战棋：我方回合结束 → 进入对战阶段，开始收集对手场上随从快照
+    if (this.bg.bgMode && wasMyTurn && !nowMyTurn) this.bgOps.beginBgBoardSnap();
+    // 战棋：我方回合开始 → 结束收集，把缓冲提交到交手英雄 / 全局槽；解冻三连提示
+    if (this.bg.bgMode && !wasMyTurn && nowMyTurn) {
+      this.bg.bgTriplesFrozen = false;
+      this.bgOps.commitBgBoardSnap();
+      this.bgOps.refreshBgTriplesNear();
+    }
+    if (this.bg.bgMode) this.bgOps.noteBgHpCurve();
+  }
+
+  private onGameOver(ev: Extract<PowerEvent, { type: 'gameOver' }>): void {
+    if (!this.catchup && this.cs.turnStartWall > 0) {
+      const dt = Date.now() - this.cs.turnStartWall;
+      if (this.cs.game.myTurn) this.cs.myThinkMs += dt;
+      else this.cs.oppThinkMs += dt;
+      this.cs.turnStartWall = 0;
+    }
+    this.cs.game.inGame = false;
+    this.cs.game.result = ev.result;
+    this.cs.myCardsPlayedThisTurn = 0;
+    this.cs.oppCardsPlayedThisTurn = 0;
+    this.cs.myName = ev.myName ?? this.cs.myName;
+    // 战棋 gameOver.oppName 只是大厅里 PlayerID 最大的玩家（L-21）：不当作对手名
+    if (!this.bg.bgMode) this.cs.oppName = ev.oppName ?? this.cs.oppName;
+    // 战棋模拟防抖挂账：局已结束，排队中的回调不得再跑
+    if (this.bgSimDebounce) {
+      clearTimeout(this.bgSimDebounce);
+      this.bgSimDebounce = null;
+    }
+    // 排队卡组消费打点（乱斗守卫用）：本局用过的 lastQueued/lastEdited 不再算"新"
+    const consumed = this.autoCandidate();
+    if (consumed) this.usedQueueSeq = Math.max(this.usedQueueSeq, consumed.seq);
+    // 战绩纯度门禁：localPlayer 不可信（观战/弱启发/重连合成/未解析）不记；
+    // AI 练习与教程局不记（UNRECORDED_GAME_TYPES）。记牌 UI 照常展示结果。
+    const recordable = ev.localResolved && !isUnrecordedGameType(this.cs.meta.gameType);
+    if ((!this.catchup || !!this.cs.matchSourceKey) && !this.matchRecorded && recordable) {
+      // 实时与 catchup 均使用日志结束时间，保证同一 sourceKey 重放时 ts/duration 一致。
+      let endTs = this.logTimestamp(ev.logTime);
+      if (endTs != null && this.gameStartLogTs != null && endTs < this.gameStartLogTs) {
+        endTs += 24 * 60 * 60 * 1000;
+      }
+      const durationSec =
+        endTs != null &&
+        this.gameStartLogTs != null &&
+        endTs >= this.gameStartLogTs &&
+        endTs - this.gameStartLogTs <= 12 * 60 * 60 * 1000
+          ? Math.round((endTs - this.gameStartLogTs) / 1000)
+          : undefined;
+      const record = this.buildMatchRecord(ev.result, ev.turns, endTs, durationSec);
+      const context = { catchup: this.catchup };
+      // ok / permanent（已进 failed）都不排队；只有瞬时失败进受控重试队列
+      if (this.matchOps.deliverMatch(record, context) === 'retry') {
+        this.matchOps.queueMatchWrite(record, context);
+      }
+      // 已成功写入或进入受控重试队列；重复 gameOver 不得重复排队。
+      this.matchRecorded = true;
+    }
+    // 结果展示片刻后自动清空残留（不等回主菜单的场景切换）
+    if (!this.catchup) {
+      if (this.postGameTimer) clearTimeout(this.postGameTimer);
+      this.postGameTimer = setTimeout(() => {
+        this.postGameTimer = null;
+        if (!this.cs.game.inGame && this.cs.game.result) {
+          this.clearAfterGame('gameEnded');
+          this.onChange();
+        }
+      }, this.postGameClearMs);
+    }
+  }
+
   private handleGameEvent(ev: PowerEvent): void {
     this.csOps.handleGameEvent(ev);
   }
@@ -949,19 +956,24 @@ export class Tracker
     return this.bgOps.bgPoolVM();
   }
 
-  private snapshotMyCombatBoard(): void {
+  /*
+   * 战棋快照的四个委托：生产路径全部走 bgOps，但 battlegrounds.test 直接驱动它们。
+   * E-09 只删真正零消费者的私有委托（decRemaining）；这四个改为公开的测试入口，
+   * 既消除 TS6133 又不必把 bgOps 整个暴露出去。
+   */
+  snapshotMyCombatBoard(): void {
     this.bgOps.snapshotMyCombatBoard();
   }
 
-  private commitBgBoardSnap(): void {
-    this.bgOps.commitBgBoardSnap();
-  }
-
-  private beginBgBoardSnap(): void {
+  beginBgBoardSnap(): void {
     this.bgOps.beginBgBoardSnap();
   }
 
-  private latestOppBoardCards(): BgBoardCardVM[] | null {
+  commitBgBoardSnap(): void {
+    this.bgOps.commitBgBoardSnap();
+  }
+
+  latestOppBoardCards(): BgBoardCardVM[] | null {
     return this.bgOps.latestOppBoardCards();
   }
 
@@ -1005,10 +1017,17 @@ export class Tracker
     return { mine, opp };
   }
 
-  gameChangersVM(): GameChangersVM | null {
+  /**
+   * 关键牌摘要。buildState 已算过 effects / board 时传入复用（T-06），不再每帧重算三遍。
+   * 未传时自行计算（测试 / 其它调用方）。
+   */
+  gameChangersVM(pre?: {
+    effects?: EffectsVM | null;
+    board?: BoardVM | null;
+  }): GameChangersVM | null {
     return gameChangersFrom({
-      effects: this.effectsVM(),
-      board: this.boardVM(),
+      effects: pre?.effects !== undefined ? pre.effects : this.effectsVM(),
+      board: pre?.board !== undefined ? pre.board : this.boardVM(),
       playedMine: this.playedList(this.cs.myPlayed),
       playedOpp: this.playedList(this.cs.oppPlayed),
       lookup: (id) => this.cardsDb.get(id),
@@ -1022,9 +1041,6 @@ export class Tracker
   }
   oppDecRemaining(cardId: string): void {
     this.csOps.oppDecRemaining(cardId);
-  }
-  private decRemaining(cardId: string): void {
-    this.csOps.decRemaining(cardId);
   }
 
   private applyActiveDeck(): void {
@@ -1137,8 +1153,14 @@ export class Tracker
     return this.cs.myName;
   }
 
+  /** 纯读视图（T-19）：不再在这里写 openingCoinPlay，先后手判定由事件路径触发 */
   gameVM(): GameVM {
-    this.noteOpeningCoinPlay();
+    const oppPid = this.bg.bgMode ? 0 : this.resolveOppPid();
+    // localPlayer 未解析且事件仍在缓冲（L-23）；弱启发与解析器冲突时同样告警
+    const localUnresolved =
+      this.cs.game.inGame &&
+      ((this.cs.myPlayerId === 0 && this.cs.pending.length - this.cs.pendingHead > 0) ||
+        this.cs.localHeuristicConflict);
     return {
       ...this.cs.game,
       myClass: this.classOfPlayer(this.cs.myPlayerId),
@@ -1149,6 +1171,7 @@ export class Tracker
       ...(this.cs.openingCoinPlay ? { coinPlay: this.cs.openingCoinPlay } : {}),
       // pending 溢出（P3-25）：本局回放不完整，渲染层应显示警示
       ...(this.cs.pendingOverflowed ? { pendingOverflow: true } : {}),
+      ...(localUnresolved ? { localUnresolved: true } : {}),
       ...(this.cs.game.unsupportedMode ? { unsupportedMode: this.cs.game.unsupportedMode } : {}),
       ...(this.cs.game.inGame
         ? (() => {
@@ -1162,9 +1185,8 @@ export class Tracker
       ...(!this.bg.bgMode
         ? (() => {
             const mine = constructedHeroVitals(this.cs.heroVitals.get(this.cs.myPlayerId));
-            const opp = constructedHeroVitals(this.cs.heroVitals.get(this.resolveOppPid()));
+            const opp = constructedHeroVitals(this.cs.heroVitals.get(oppPid));
             const myPid = this.cs.myPlayerId;
-            const oppPid = this.resolveOppPid();
             const myMana = remainingMana(this.cs.mana.get(myPid), this.cs.manaUsed.get(myPid));
             const oppMana = remainingMana(this.cs.mana.get(oppPid), this.cs.manaUsed.get(oppPid));
             const myAtk = this.cs.heroAtk.get(myPid);
@@ -1225,7 +1247,7 @@ export class Tracker
     for (const cardId of this.cs.myHand.values()) {
       if (!cardId) continue;
       known++;
-      if (cardId.replace(/^(CORE_|VAN_)/i, '') === 'GAME_005') hasCoin = true;
+      if (stripSetPrefix(cardId) === 'GAME_005') hasCoin = true;
     }
     if (hasCoin) {
       this.cs.openingCoinPlay = 'coin';
@@ -1265,6 +1287,15 @@ export class Tracker
     bgMinionCombat: number;
     bgMyPlayMinions: number;
     oppSummoned: number;
+    playHp: number;
+    playAtk: number;
+    myDeckOrigin: number;
+    pendingMatchWrites: number;
+    playTimeline: number;
+    stolenHand: number;
+    myHandCreator: number;
+    recentDiscovers: number;
+    deckLookup: number;
   } {
     const ps = this.power.debugStats();
     return {
@@ -1286,6 +1317,15 @@ export class Tracker
       bgMinionCombat: this.bg.bgMinionCombat.size,
       bgMyPlayMinions: this.bg.bgMyPlayMinions.size,
       oppSummoned: this.cs.oppSummoned.size,
+      playHp: this.cs.playHp.size,
+      playAtk: this.cs.playAtk.size,
+      myDeckOrigin: this.cs.myDeckOrigin.size,
+      pendingMatchWrites: this.pendingMatchWrites.length,
+      playTimeline: this.cs.playTimeline.length,
+      stolenHand: this.cs.stolenHand.size,
+      myHandCreator: this.cs.myHandCreator.size,
+      recentDiscovers: this.cs.recentDiscovers.size,
+      deckLookup: this.deck.debugLookupSize(),
     };
   }
 }

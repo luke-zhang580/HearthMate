@@ -1,7 +1,7 @@
 /**
  * 悬浮层战棋面板共享：宿主接口与实例、主区/随从池上次指纹、随从池 tile 懒加载器。
  */
-import { makeTileLazyLoader, type TileLazyLoader } from '../shared/dom.js';
+import { makeTileLazyLoader } from '../shared/dom.js';
 import type { CardRowOpts } from '../shared/cardRow.js';
 
 export interface OverlayBgHost {
@@ -9,7 +9,6 @@ export interface OverlayBgHost {
   bgPanel: HTMLElement | null;
   $(sel: string): HTMLElement;
   mkRow(opts: CardRowOpts): HTMLElement;
-  setActiveTileLoader(loader: TileLazyLoader | null): void;
   render(): void;
   makeKeyboardClickable(el: HTMLElement): void;
   tEnum(prefix: string, raw?: string): string;

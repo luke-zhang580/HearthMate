@@ -7,8 +7,9 @@ import { contentFp } from './shared/schedule.js';
 import { restoreScrollTop } from './shared/dom.js';
 import { host, setHost, lastBgFp, bgPoolTiles, type OverlayBgHost } from './overlayBg/state.js';
 import { renderBgMain } from './overlayBg/main.js';
-import { combatSliceState } from './overlayBg/combat.js';
+import { combatSliceState, syncBgCombatSignature } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
+import { bgMainFpSlice, bgPanelShouldShow } from '../../shared/overlay.js';
 
 export type { OverlayBgHost } from './overlayBg/state.js';
 
@@ -16,17 +17,22 @@ export function initOverlayBg(h: OverlayBgHost): void {
   setHost(h);
 }
 
-/** 战棋主区（英雄/战斗）指纹切片；随从池有独立指纹，不进这里 */
+/**
+ * 战棋主区（英雄/战斗）指纹切片；随从池有独立指纹，不进这里。
+ * 切片本体是 shared 纯函数（表驱动测试锁字段）：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip（O-20）。
+ */
 function bgContentSlice(): unknown {
   const s = liveState()!;
   const st = s.settings;
-  return {
+  return bgMainFpSlice({
     lang: s.lang,
     bg: s.bg,
     showBgPanel: st.showBgPanel,
     showBgSim: st.showBgSim,
-    ...combatSliceState(),
-  };
+    bgMmrSlice: st.bgMmrSlice,
+    bgTimeSlice: st.bgTimeSlice,
+    combat: combatSliceState(),
+  });
 }
 
 /** 酒馆战棋英雄面板 */
@@ -37,7 +43,7 @@ export function renderBgPanel(): boolean {
     return false;
   }
   const bg = liveState()!.bg;
-  const show = !!bg && liveState()!.settings.showBgPanel !== false; // bgPanelShouldShow
+  const show = bgPanelShouldShow(!!bg, liveState()!.settings.showBgPanel);
   host.bgPanel.classList.toggle('hidden', !show);
   if (!show || !bg) {
     lastBgFp.bg = '';
@@ -53,6 +59,8 @@ export function renderBgPanel(): boolean {
   // 主区或随从池任一重建都会把 #bg-body 滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const bgBody = host.$('#bg-body');
   const prevScroll = bgBody.scrollTop;
+  // 新一轮战斗先重置重摆状态，再取指纹：否则 lastBgFp.bg 存的是重置前指纹，下一帧再整建一次（O-19）
+  syncBgCombatSignature(bg);
   const fp = contentFp(bgContentSlice());
   if (fp !== lastBgFp.bg) {
     dirty = true;

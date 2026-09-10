@@ -5,10 +5,16 @@
  * - t()：缺键显示键名（便于发现漏收录的 key）；
  * - tOr()/fmtOr()：缺键回退到调用点给定的英文文案（fallback 串一律用英文书写）；
  * - tEnumOr()：raw 缺失时的展示由各窗口自定（主窗 misc.unknown / 悬浮层空串），
- *   经 emptyFallback 参数传入，与 overlayCounters.i18nEnumValue 同口径。
+ *   经 emptyFallback 参数传入；口径单源为 src/shared/overlay.i18nEnumValue。
  */
 
 import { currentState } from './context.js';
+import {
+  i18nEnumValue,
+  isArenaLiveGameType,
+  overlayArtLocale,
+  overlayDeckDisplayName,
+} from '../../../shared/overlay.js';
 
 export function t(key: string): string {
   return currentState()?.i18n[key] ?? key;
@@ -41,29 +47,24 @@ export function fmtOr(
  * raw 缺失时的回退由调用方窗口指定（主窗传 t('misc.unknown')，悬浮层传 ''）。
  */
 export function tEnumOr(prefix: string, raw: string | undefined, emptyFallback: string): string {
-  if (!raw) return emptyFallback;
-  return currentState()?.i18n[`${prefix}.${raw}`] ?? raw;
+  return i18nEnumValue(currentState()?.i18n, prefix, raw, emptyFallback);
 }
 
-/** 与 arenaStore.isArenaMatchGameType 同口径：renderer 不能 import main */
-export function isArenaGameType(gt?: string): boolean {
-  return gt === 'GT_ARENA' || gt === 'GT_UNDERGROUND_ARENA';
-}
+/** 竞技场 / 地下竞技场对局类型。单源：src/shared/overlay.isArenaLiveGameType（R-14） */
+export const isArenaGameType: (gt?: string) => boolean = isArenaLiveGameType;
 
-/** 卡组名展示：竞技场/地下竞技场无名字时用模式名兜底（与 overlayCounters.overlayDeckDisplayName 同口径） */
+/** 卡组名展示：竞技场/地下竞技场无名字时用模式名兜底。单源：overlayDeckDisplayName（R-14） */
 export function displayDeckName(
   name: string | undefined | null,
   gameType?: string,
   emptyFallback = '',
 ): string {
-  const trimmed = (name ?? '').trim();
-  if (trimmed) return trimmed;
   // isArenaGameType 为真时 gameType 必有值，两窗口的 tEnum 空值回退差异在此不生效
-  if (isArenaGameType(gameType)) return tEnumOr('gt', gameType, '');
-  return emptyFallback;
+  const arenaFallback = isArenaGameType(gameType) ? tEnumOr('gt', gameType, '') : undefined;
+  return overlayDeckDisplayName(name, arenaFallback, emptyFallback);
 }
 
-/** state.lang → 卡图 CDN 路径段（与 overlayCounters.overlayArtLocale 同口径） */
+/** state.lang → 卡图 CDN 路径段。单源：src/shared/overlay.overlayArtLocale（R-14） */
 export function artLocale(): string {
-  return currentState()?.lang === 'en-US' ? 'enUS' : 'zhCN';
+  return overlayArtLocale(currentState()?.lang);
 }

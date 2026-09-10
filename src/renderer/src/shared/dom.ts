@@ -5,10 +5,17 @@ import {
   firestoneCardRenderUrl,
   firestonePremiumSuffix,
   hsArtRenderUrl,
+  hsArtTileCss,
   hsArtTileUrl,
 } from '../../../shared/overlay.js';
 
-export { firestoneCardRenderUrl, firestonePremiumSuffix, hsArtRenderUrl, hsArtTileUrl };
+export {
+  firestoneCardRenderUrl,
+  firestonePremiumSuffix,
+  hsArtRenderUrl,
+  hsArtTileCss,
+  hsArtTileUrl,
+};
 
 /** 为大图 img 设置多级回退 src（按序尝试，全部失败则 onExhausted） */
 export function bindImgSrcFallback(
@@ -87,7 +94,7 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
   if (typeof IntersectionObserver === 'undefined') {
     return {
       prepare(row: HTMLElement, cardId: string): void {
-        row.style.backgroundImage = `url(${hsArtTileUrl(cardId)})`;
+        row.style.backgroundImage = hsArtTileCss(cardId);
       },
       reset(): void {},
     };
@@ -99,7 +106,7 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
         const el = en.target as HTMLElement;
         const id = el.dataset.tileSrc;
         if (id) {
-          el.style.backgroundImage = `url(${hsArtTileUrl(id)})`;
+          el.style.backgroundImage = hsArtTileCss(id);
           delete el.dataset.tileSrc;
         }
         observer.unobserve(el);
@@ -117,4 +124,19 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
       observer.disconnect();
     },
   };
+}
+
+/**
+ * async 事件处理器的注册入口：Promise 在这里显式丢弃（E-06 `no-misused-promises`），
+ * 处理器自身负责 try/catch 给 UI 反馈；漏网的拒绝走全局 unhandledrejection 兜底横幅（R-02）。
+ * 目标为 null 时不注册（与 `el?.addEventListener` 的可选链语义一致）。
+ */
+export function onAsync<K extends keyof HTMLElementEventMap>(
+  el: EventTarget | null | undefined,
+  type: K,
+  handler: (ev: HTMLElementEventMap[K]) => Promise<void>,
+): void {
+  el?.addEventListener(type, (ev) => {
+    void handler(ev as HTMLElementEventMap[K]);
+  });
 }

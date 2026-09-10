@@ -76,12 +76,29 @@ export interface SimSummary {
    * 存在乐观偏差（P3-31）。由 tracker 在出结果时标注；UI 应据此加提示。
    */
   trinketsUnknown?: boolean;
+  /**
+   * B-01：本次结果来自 pro 引擎失败 / 超时后的 basic 回退（已跑满 FULL_BASIC_ITERS），
+   * 与「pro 尚未完成的占位估算」不同；UI 据此标注「官方引擎不可用，已用简化估算」。
+   */
+  proFallback?: boolean;
+  /**
+   * B-08：伤害上限口径未知（在场英雄生命不全）→ basic 隐藏致死率、pro 完全不封顶，
+   * 伤害数值可能偏高。UI 据此标注「伤害未按上限封顶」。
+   */
+  damageCapUnknown?: boolean;
+}
+
+/** summarizeSimResult 的可选标注；见 SimSummary 同名字段 */
+export interface SimSummaryFlags {
+  damageCapKnown?: boolean;
+  proFallback?: boolean;
 }
 
 /** 0.01% 最大余数法百分比 + 可选伤害/致死摘要，自动模拟与重摆 IPC 共用。 */
 export function summarizeSimResult(
   r: SimResult,
   knownHealth: { mine: boolean; opp: boolean } = { mine: false, opp: false },
+  flags: SimSummaryFlags = {},
 ): SimSummary {
   const total = Math.max(1, r.iterations);
   const counts = [r.win, r.tie, r.loss, r.unknown ?? 0];
@@ -134,6 +151,8 @@ export function summarizeSimResult(
   };
   if (knownHealth.opp && r.lethalWin != null) out.lethalFor = visiblePercent(r.lethalWin);
   if (knownHealth.mine && r.lethalLoss != null) out.lethalAgainst = visiblePercent(r.lethalLoss);
+  if (flags.damageCapKnown === false) out.damageCapUnknown = true;
+  if (flags.proFallback) out.proFallback = true;
   return out;
 }
 
@@ -259,19 +278,12 @@ function dealFrom(source: Fighter, target: Fighter): void {
 }
 
 /**
- * 攻击结算：主目标双方同时交换（先快照开战前攻/毒，避免顺序依赖），
- * 顺劈溅射 splash 只承受攻击方等量伤害、不反击。
+ * 攻击结算：主目标双方互相造成伤害，顺劈溅射 splash 只承受攻击方等量伤害、不反击。
+ * 本引擎不建模攻击中途改变攻击力 / 剧毒状态的效果（dealDamage 只减 health、改圣盾），
+ * 因此按当前字段顺序结算即等价于「同时结算」，无需另存开战前快照（B-18）。
+ * 毒性由 dealFrom 在首次穿盾伤害后消费，且只影响后续攻击，不影响本次反击。
  */
 function exchange(attacker: Fighter, defender: Fighter, splash: Fighter[]): void {
-  const aAtk = attacker.atk;
-  const dAtk = defender.atk;
-  const aPoison = attacker.poisonous;
-  const dPoison = defender.poisonous;
-  // 永久剧毒仍按攻击瞬间快照；毒性由 dealFrom 在首次穿盾伤害后消费。
-  attacker.atk = aAtk;
-  attacker.poisonous = aPoison;
-  defender.atk = dAtk;
-  defender.poisonous = dPoison;
   dealFrom(attacker, defender);
   for (const s of splash) dealFrom(attacker, s);
   dealFrom(defender, attacker);
@@ -363,7 +375,7 @@ function fightOnce(
 
     const atkBoard = myTurn ? mine : opp;
     const defBoard = myTurn ? opp : mine;
-    let nextPtr = myTurn ? myNext : oppNext;
+    const nextPtr = myTurn ? myNext : oppNext;
 
     const atkIdx = findAttacker(atkBoard, nextPtr);
     if (atkIdx < 0) {

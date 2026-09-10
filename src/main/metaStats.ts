@@ -28,7 +28,21 @@ interface MetaStatsFile {
   cards?: Record<string, MetaCardStats>;
 }
 
-const MAX_META_CARDS = 50_000;
+/**
+ * 单文件 / 单次合入的条目护栏（D-36）：可收藏卡全集约 5 千、标准环境实际数百条；
+ * 上游一旦失控（例如把整张明细表塞进来）也不会让 AppState 广播随之膨胀。超出部分丢弃并 warn 一次。
+ */
+export const MAX_META_CARDS = 10_000;
+let metaCapWarned = false;
+
+function capEntries<T>(entries: [string, T][], source: string): [string, T][] {
+  if (entries.length <= MAX_META_CARDS) return entries;
+  if (!metaCapWarned) {
+    metaCapWarned = true;
+    console.warn(`[metaStats] ${source}: ${entries.length} entries exceed cap ${MAX_META_CARDS}`);
+  }
+  return entries.slice(0, MAX_META_CARDS);
+}
 
 export function metaStatsOrNull<T>(empty: boolean, value: T): T | null {
   return empty ? null : value;
@@ -130,6 +144,38 @@ function replaceMetricBundles(target: MetaCardStats, incoming: MetaCardStats): v
   applyMetricBundle(target, incoming, 'mullWr', 'mullWrN', 'mullWrReliable');
 }
 
+/**
+ * 同一规范化 id 的两个别名条目（CORE_X 与 X）合并（D-05）：两边都带分母时按分母加权合并
+ * （value = Σ value×N / ΣN，N 相加，reliable 需两边同时可靠）；任一边缺分母则退回
+ * 「完整指标组替换」（新条目胜出，不继承旧元数据）。
+ */
+function mergeMetricBundlesWeighted(target: MetaCardStats, incoming: MetaCardStats): void {
+  const bundles = [
+    ['wr', 'wrN', 'wrReliable'],
+    ['mullKeep', 'mullKeepN', 'mullKeepReliable'],
+    ['mullWr', 'mullWrN', 'mullWrReliable'],
+  ] as const;
+  for (const [valueKey, nKey, reliableKey] of bundles) {
+    const tv = target[valueKey];
+    const tn = target[nKey];
+    const iv = incoming[valueKey];
+    const inN = incoming[nKey];
+    if (
+      tv !== undefined &&
+      tn !== undefined &&
+      iv !== undefined &&
+      inN !== undefined &&
+      tn + inN > 0
+    ) {
+      target[valueKey] = (tv * tn + iv * inN) / (tn + inN);
+      target[nKey] = tn + inN;
+      target[reliableKey] = target[reliableKey] === true && incoming[reliableKey] === true;
+      continue;
+    }
+    applyMetricBundle(target, incoming, valueKey, nKey, reliableKey);
+  }
+}
+
 function applyMetricBundle(
   target: MetaCardStats,
   incoming: MetaCardStats,
@@ -170,6 +216,28 @@ export function discoverWrFromStats(
  * 本地 meta 表现库：用户目录优先、内置 data/ 兜底。
  * 无有效 cards 时 isEmpty()，悬浮层自动隐藏相关 UI。
  */
+/** 一次成功加载的解析结果（M-26 记忆化用）；条目对象视为不可变，恢复时只浅拷贝容器 */
+interface LoadedMeta {
+  signature: string;
+  cards: Record<string, MetaCardStats>;
+  provenance: Map<string, 'sample' | 'real'>;
+  metricSources: Map<string, MetaCardSources>;
+}
+
+/** 文件集签名：路径 + mtime + size；任一变化即重新解析 */
+function metaFilesSignature(paths: string[]): string {
+  return paths
+    .map((f) => {
+      try {
+        const st = fs.statSync(f);
+        return `${f}|${st.mtimeMs}|${st.size}`;
+      } catch {
+        return `${f}|missing`;
+      }
+    })
+    .join('\n');
+}
+
 export class MetaStatsDb {
   private cards: Record<string, MetaCardStats> = {};
   /** 归一化 id → 条目，支持 CORE_ 双向匹配 */
@@ -178,9 +246,19 @@ export class MetaStatsDb {
   private provenance = new Map<string, 'sample' | 'real'>();
   /** 指标级来源，防止部分云字段把保留的本地指标伪装成云数据。 */
   private metricSources = new Map<string, MetaCardSources>();
+  /** 最近一次成功解析（M-26：卡组 / 切片每次变化都会重读 meta-stats.json，一局两三次） */
+  private lastLoaded: LoadedMeta | null = null;
 
-  /** 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试 */
+  /**
+   * 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试。
+   * 文件集（路径 + mtime + size）与上次成功加载一致时直接从记忆恢复，不再读盘解析。
+   */
   loadFromFiles(paths: string[]): void {
+    const signature = metaFilesSignature(paths);
+    if (this.lastLoaded && this.lastLoaded.signature === signature) {
+      this.restore(this.lastLoaded);
+      return;
+    }
     this.cards = {};
     this.byNorm.clear();
     this.provenance.clear();
@@ -203,18 +281,16 @@ export class MetaStatsDb {
           continue;
         }
         const next: Record<string, MetaCardStats> = {};
-        const index = new Map<string, MetaCardStats>();
         const provenance = new Map<string, 'sample' | 'real'>();
         const metricSources = new Map<string, MetaCardSources>();
-        for (const [id, st] of Object.entries(raw.cards).slice(0, MAX_META_CARDS)) {
+        for (const [id, st] of capEntries(Object.entries(raw.cards), f)) {
           if (!id || id.length > 128) continue;
           const normalized = normalizeCardId(id);
           const entry = normalized ? sanitizeStats(st) : undefined;
           if (!entry) continue;
           const merged = { ...(next[normalized] ?? {}) };
-          replaceMetricBundles(merged, entry);
+          mergeMetricBundlesWeighted(merged, entry);
           next[normalized] = merged;
-          index.set(normalized, next[normalized]);
           provenance.set(normalized, raw._sample === true ? 'sample' : 'real');
           const source: MetaMetricSource = raw._sample === true ? 'sample' : 'local';
           const sources = metricSources.get(normalized) ?? {};
@@ -227,15 +303,29 @@ export class MetaStatsDb {
           // 合法但空（cards:{} 或条目全部无效）：视为未命中，继续尝试下一路径（内置样本兜底）
           continue;
         }
-        this.cards = next;
-        this.byNorm = index;
-        this.provenance = provenance;
-        this.metricSources = metricSources;
+        this.lastLoaded = { signature, cards: next, provenance, metricSources };
+        this.restore(this.lastLoaded);
         return;
       } catch {
         /* 损坏则尝试下一个 */
       }
     }
+    // 全部未命中：也记住「空」结果，避免每次卡组变化都重复 stat + 读盘
+    this.lastLoaded = {
+      signature,
+      cards: {},
+      provenance: new Map(),
+      metricSources: new Map(),
+    };
+  }
+
+  private restore(loaded: LoadedMeta): void {
+    this.cards = { ...loaded.cards };
+    this.byNorm = new Map(Object.entries(loaded.cards));
+    this.provenance = new Map(loaded.provenance);
+    this.metricSources = new Map(
+      [...loaded.metricSources].map(([id, sources]) => [id, { ...sources }]),
+    );
   }
 
   /** 按 cardId 查询（含 CORE_ 前缀归一化） */
@@ -269,13 +359,13 @@ export class MetaStatsDb {
   mergeExternal(map: Record<string, MetaCardStats>): void {
     if (!map || typeof map !== 'object' || Array.isArray(map)) return;
     const external = new Map<string, MetaCardStats>();
-    for (const [id, st] of Object.entries(map).slice(0, MAX_META_CARDS)) {
+    for (const [id, st] of capEntries(Object.entries(map), 'mergeExternal')) {
       if (!id || id.length > 128) continue;
       const normalized = normalizeCardId(id);
       const entry = normalized ? sanitizeStats(st) : undefined;
       if (!entry) continue;
       const merged = { ...(external.get(normalized) ?? {}) };
-      replaceMetricBundles(merged, entry);
+      mergeMetricBundlesWeighted(merged, entry);
       external.set(normalized, merged);
     }
     if (external.size === 0) return;
@@ -316,7 +406,7 @@ export class MetaStatsDb {
     return false;
   }
 
-  /** 供 AppState 广播的原始 map（量小，直接拷贝） */
+  /** 供 AppState 广播的原始 map（条目数受 MAX_META_CARDS 护栏约束，浅拷贝即可） */
   toMap(): Record<string, MetaCardStats> {
     return { ...this.cards };
   }

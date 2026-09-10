@@ -1,14 +1,19 @@
-import { readJsonArraySafe, writeFileAtomic, writeJsonAtomic } from './fsSafe';
-import type { MatchRecord, MatchSummary, MatchSummaryBucket } from './types';
+import {
+  cleanupStaleTempFiles,
+  readJsonArraySafe,
+  writeFileAtomic,
+  writeJsonAtomic,
+  type JsonCorruptInfo,
+} from './fsSafe';
+import type { MatchRecord, MatchSummary, MatchSummaryBucket, StoreIssue } from './types';
+import {
+  MATCH_ACTIVE_RECORDS_MAX,
+  MATCH_PAGE_DEFAULT_LIMIT,
+  MATCH_PAGE_MAX_LIMIT,
+} from '../shared/matches.js';
 
 export type { MatchSummary, MatchSummaryBucket };
-import {
-  matchStreakFrom,
-  matchMonthKey,
-  matchOppNameHits,
-  matchNoteHits,
-  matchDurationBucket,
-} from './matchRecord';
+import { matchMonthKey, matchOppNameHits, matchNoteHits, matchDurationBucket } from './matchRecord';
 import { parseBgBoardExport } from './bgBoardIo';
 import { deckListFingerprint } from './deckstring';
 import { isBattlegroundsType } from './hs/powerLog';
@@ -16,13 +21,29 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 
-const MAX_RECORDS = 5000;
+/**
+ * 活动集上限（D-01）。语义是滚动而非截断：超出即把最旧记录**先追加进归档文件**
+ * （append-only 的 matches.archive.jsonl），成功后才从活动集移除；归档失败则本轮不裁剪。
+ */
+export const MAX_RECORDS = MATCH_ACTIVE_RECORDS_MAX;
 const MAX_WAL_OPS = 100;
+/** matches.json → matches.archive.jsonl */
+export function matchArchivePath(file: string): string {
+  return `${file.replace(/\.json$/i, '')}.archive.jsonl`;
+}
+/** 读盘失败 / 损坏未备份时 clearAll 拒绝执行的可判别错误前缀（磁盘可能还有内存里没有的历史） */
+export const MATCH_STORE_UNPROTECTED = 'match-store-unprotected';
+/** summary() 记忆化缓存条数上限（按筛选键） */
+const SUMMARY_CACHE_MAX = 16;
+const FINGERPRINT_CACHE_MAX = 4096;
+
 type MatchWalOp =
   | { op: 'append'; rec: MatchRecord }
   | { op: 'note'; key: string; note: string }
   | { op: 'note'; ts: number; note: string }
   | { op: 'sidecar'; key: string; bgRating?: number; rank?: NonNullable<MatchRecord['rank']> }
+  /** 已归档并移出活动集的记录键；重放时按键移除，不再重复归档 */
+  | { op: 'trim'; keys: string[] }
   | { op: 'checkpoint'; snapshotHash: string };
 
 /** 启动 catchup 时侧车尚未就绪；只补最近结束、且缺分数的对局 */
@@ -284,8 +305,113 @@ function collisionSourceKey(record: MatchRecord, rootSourceKey: string): string 
   return `${collisionFamilyPrefix(rootSourceKey)}${identityHash}`;
 }
 
+/**
+ * 键序无关的 JSON 序列化（D-26）：setNote / mergeReplayInto 会让对象键序漂移，
+ * 直接 JSON.stringify 会使 checkpoint 哈希对等价快照不相等。语义对齐 JSON.stringify：
+ * undefined / 函数属性跳过，数组里的 undefined 写成 null。
+ */
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? 'null' : stableStringify(item))).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const parts: string[] = [];
+  for (const key of Object.keys(obj).sort()) {
+    const v = obj[key];
+    if (v === undefined || typeof v === 'function') continue;
+    parts.push(`${JSON.stringify(key)}:${stableStringify(v)}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
 function recordsSnapshotHash(records: readonly MatchRecord[]): string {
-  return createHash('sha256').update(JSON.stringify(records), 'utf8').digest('hex');
+  return createHash('sha256').update(stableStringify(records), 'utf8').digest('hex');
+}
+
+const fingerprintCache = new Map<string, string | undefined>();
+
+/** deckListFingerprint 记忆化（D-10）：5000 条 summary 每次解码全部卡组码 65 ms → memo 后 <1 ms */
+function deckListFingerprintMemo(code: string): string | undefined {
+  if (fingerprintCache.has(code)) return fingerprintCache.get(code);
+  const fp = deckListFingerprint(code);
+  if (fingerprintCache.size >= FINGERPRINT_CACHE_MAX) {
+    fingerprintCache.delete(fingerprintCache.keys().next().value!);
+  }
+  fingerprintCache.set(code, fp);
+  return fp;
+}
+
+/** 已按 ts 降序的记录求连胜/连败；与 matchRecord.matchStreakFrom 同口径但不再重复排序 */
+function streakOfNewestFirst(
+  newest: readonly { result: string }[],
+): { result: 'WON' | 'LOST'; count: number } | undefined {
+  const first = newest[0]?.result;
+  if (first !== 'WON' && first !== 'LOST') return undefined;
+  let count = 0;
+  for (const m of newest) {
+    if (m.result !== first) break;
+    count++;
+  }
+  return count ? { result: first, count } : undefined;
+}
+
+/**
+ * 追加归档（D-01）：一次 O_APPEND 写入 + fsync；批次前置换行隔离上次崩溃可能留下的半行
+ * （JSONL 读取方跳过空行即可）。抛错表示未写入，调用方不得裁剪。
+ */
+export function appendMatchArchive(file: string, records: readonly MatchRecord[]): void {
+  if (records.length === 0) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const fd = fs.openSync(file, 'a');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const body = records.map((rec) => `${JSON.stringify(rec)}\n`).join('');
+    const payload = Buffer.from(size > 0 ? `\n${body}` : body, 'utf8');
+    let offset = 0;
+    while (offset < payload.length) {
+      offset += fs.writeSync(fd, payload, offset, payload.length - offset);
+    }
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** 读取归档文件（工具 / 测试用）：跳过空行与半行。 */
+export function readMatchArchive(file: string): MatchRecord[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const out: MatchRecord[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const rec = sanitizeMatchRecord(JSON.parse(line));
+      if (rec) out.push(rec);
+    } catch {
+      /* 半行：跳过 */
+    }
+  }
+  return out;
+}
+
+/** 本地时区 ISO 8601（带偏移），与按月分组的本地日历口径一致（D-33） */
+export function formatLocalIso(ts: number): string {
+  const d = new Date(ts);
+  if (!Number.isFinite(d.getTime())) return '';
+  const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+  const offset = -d.getTimezoneOffset();
+  const sign = offset >= 0 ? '+' : '-';
+  const abs = Math.abs(offset);
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
+    `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
+  );
 }
 
 const CSV_HEADERS = [
@@ -312,12 +438,12 @@ function csvEscape(v: string): string {
   return safe;
 }
 
-/** 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开 */
+/** 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开；只导出活动集（归档不在内） */
 export function matchesToCsv(records: MatchRecord[]): string {
   const lines: string[] = [CSV_HEADERS.join(',')];
   for (const m of records) {
     const row = [
-      new Date(m.ts).toISOString(),
+      formatLocalIso(m.ts),
       m.gameType ?? '',
       m.formatType ?? '',
       m.myClass ?? '',
@@ -386,51 +512,173 @@ function summaryDictionary<T>(): Record<string, T> {
   return Object.create(null) as Record<string, T>;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export class MatchStore {
   private records: MatchRecord[] = [];
   private walFile: string;
+  private archiveFile: string;
   private walOps = 0;
+  /**
+   * 本次启动未能得到「磁盘上已被安全保留」的快照：I/O 读失败、根级损坏（原文件已改名备份，
+   * 用户可手动把 .corrupt 改回来后由 WAL 重放补齐）、元素级损坏但未能备份+重写。
+   * 置位后 compact 只追加 WAL，绝不用不完整内存覆盖磁盘历史。
+   */
   private snapshotLoadFailed = false;
+  /** 磁盘可能还有内存里没有、也没有备份的历史（读失败 / 损坏且备份失败）：clearAll 拒绝执行 */
+  private snapshotUnprotected = false;
+  private issueList: StoreIssue[] = [];
+  /** 任何内存变更递增；summary() 记忆化据此失效 */
+  private revision = 0;
+  private summaryCache = new Map<string, MatchSummary>();
 
   constructor(private file: string) {
-    // 根不是数组（{} / null / 半截 JSON）时回退空数组并备份坏文件，避免后续 push/find 崩溃
-    this.records = readJsonArraySafe<unknown>(file, [], () => {
-      this.snapshotLoadFailed = true;
-    })
-      .map(sanitizeMatchRecord)
-      .filter((rec): rec is MatchRecord => !!rec)
-      .slice(-MAX_RECORDS);
     this.walFile = `${file}.wal`;
+    this.archiveFile = matchArchivePath(file);
+    // L-27：清理上次崩溃遗留的原子写临时文件（只清本文件、非本进程、超龄的）
+    cleanupStaleTempFiles(path.dirname(file), { baseName: path.basename(file) });
+    // 根不是数组（{} / null / 半截 JSON）时回退空数组并备份坏文件；
+    // 元素级损坏（D-02）先复制备份、再用清洗结果重写原文件，并向状态页透出。
+    this.records = readJsonArraySafe<MatchRecord>(
+      file,
+      [],
+      (error) => {
+        this.snapshotLoadFailed = true;
+        this.snapshotUnprotected = true;
+        this.noteIssue({ kind: 'read-error', detail: errorMessage(error) });
+      },
+      {
+        element: sanitizeMatchRecord,
+        rewrite: true,
+        indent: 1,
+        onCorrupt: (info) => this.onSnapshotCorrupt(info),
+      },
+    );
     this.replayWal();
+    // D-01 升级路径：旧版本可能留下 2000–5000 条。读入后先归档、再压缩快照，
+    // 让磁盘立刻反映裁剪结果，避免下次启动重复归档同一批。
+    if (this.trimToCap() && !this.snapshotLoadFailed) {
+      try {
+        this.compact();
+      } catch (error) {
+        this.noteIssue({ kind: 'persist-failed', detail: errorMessage(error) });
+      }
+    }
+  }
+
+  private onSnapshotCorrupt(info: JsonCorruptInfo): void {
+    if (info.kind === 'elements') {
+      // 备份 + 重写都成功：磁盘已是清洗后的合法快照，可正常运行；否则本次启动只追加 WAL
+      if (!info.backup || !info.rewritten) this.snapshotLoadFailed = true;
+      if (!info.backup) this.snapshotUnprotected = true;
+    } else {
+      // 根级损坏：原文件已改名让位。本次启动禁止 compact，用户可把 .corrupt 改回原名后重启，
+      // WAL 会在其上重放本次新增对局（恢复入口）。
+      this.snapshotLoadFailed = true;
+      if (!info.backup) this.snapshotUnprotected = true;
+    }
+    this.noteIssue({
+      kind: 'corrupt',
+      ...(info.backup ? { backup: path.basename(info.backup) } : {}),
+      ...(info.dropped !== undefined ? { dropped: info.dropped } : {}),
+      ...(info.total !== undefined ? { total: info.total } : {}),
+    });
+  }
+
+  private noteIssue(issue: Omit<StoreIssue, 'store' | 'ts'>): void {
+    this.issueList = this.issueList.filter((item) => item.kind !== issue.kind);
+    this.issueList.push({ store: 'matches', ts: Date.now(), ...issue });
+  }
+
+  private clearIssue(kind: StoreIssue['kind']): void {
+    this.issueList = this.issueList.filter((item) => item.kind !== kind);
+  }
+
+  /** 本次启动以来的存档问题（损坏已备份 / 读失败 / 归档失败 / 落盘失败）；供状态页透出 */
+  issues(): StoreIssue[] {
+    return this.issueList.map((item) => ({ ...item }));
+  }
+
+  /** 归档文件路径（只追加；page / summary / CSV 不读它） */
+  archivePath(): string {
+    return this.archiveFile;
+  }
+
+  private bumpRevision(): void {
+    this.revision++;
+    this.summaryCache.clear();
   }
 
   list(): MatchRecord[] {
     return this.records;
   }
 
-  /** 清空全部对局记录（含 WAL）；写盘失败抛错且内存不变。返回删除条数。 */
+  /**
+   * 清空全部对局记录（含 WAL），返回删除条数。三步原子（D-29）：
+   * 快照写空 → WAL 写空 → 改内存；第二步失败则回滚快照并抛错，内存不变。
+   * 磁盘可能还有内存里没有、也没备份的历史时（读失败 / 损坏未备份）拒绝执行。
+   */
   clearAll(): number {
-    const n = this.records.length;
+    if (this.snapshotUnprotected) {
+      throw new Error(`${MATCH_STORE_UNPROTECTED}: snapshot could not be read or backed up`);
+    }
+    const prev = this.records;
+    const n = prev.length;
     writeJsonAtomic(this.file, [], 1);
-    writeFileAtomic(this.walFile, '');
+    try {
+      writeFileAtomic(this.walFile, '');
+    } catch (error) {
+      try {
+        writeJsonAtomic(this.file, prev, 1);
+      } catch (rollbackError) {
+        // 回滚也失败：快照为空但 WAL 仍在、内存未清；透出并让调用方处理
+        this.noteIssue({ kind: 'persist-failed', detail: errorMessage(rollbackError) });
+      }
+      throw error;
+    }
     this.records = [];
     this.snapshotLoadFailed = false;
     this.walOps = 0;
+    this.bumpRevision();
     return n;
   }
 
-  /** 从最新记录向前分页；records 保持时间升序，便于客户端前置拼接。 */
-  page(offset = 0, limit = 500, filter?: MatchFilter): { records: MatchRecord[]; total: number } {
+  /**
+   * 从最新记录向前分页；records 保持时间升序，便于客户端前置拼接。只基于活动集。
+   * 游标优先（R-28）：before 是客户端已持有的最旧记录键（matchRecordKey；旧记录可用 ts:<ts>），
+   * 命中则严格取它之前的 limit 条，活动集在两页之间追加新局也不会重叠或错位；
+   * 未命中（记录已归档 / 被清空 / 键漂移）回退到「从尾部倒数 offset」的旧语义。
+   */
+  page(
+    offset = 0,
+    limit = MATCH_PAGE_DEFAULT_LIMIT,
+    filter?: MatchFilter,
+    before?: string,
+  ): { records: MatchRecord[]; total: number } {
     const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
     const rawLimit = Number(limit);
     const safeLimit = Math.max(
       1,
-      Math.min(1000, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 500),
+      Math.min(
+        MATCH_PAGE_MAX_LIMIT,
+        Number.isFinite(rawLimit) ? Math.floor(rawLimit) : MATCH_PAGE_DEFAULT_LIMIT,
+      ),
     );
     const records = filter
       ? this.records.filter((record) => matchesFilter(record, filter))
       : this.records;
-    const end = Math.max(0, records.length - safeOffset);
+    let end = Math.max(0, records.length - safeOffset);
+    if (before) {
+      // 游标通常在尾部附近（客户端缓存的是最新 N 条），从尾部倒着找
+      for (let i = records.length - 1; i >= 0; i--) {
+        if (recordMatchesKey(records[i], before)) {
+          end = i;
+          break;
+        }
+      }
+    }
     const start = Math.max(0, end - safeLimit);
     return { records: records.slice(start, end), total: records.length };
   }
@@ -440,6 +688,19 @@ export class MatchStore {
    * facets 刻意为全集（筛选下拉需要列出所有出现过的模式/职业，与聚合口径无关）。
    */
   summary(filter?: MatchFilter): MatchSummary {
+    // 记忆化（D-10）：同一筛选在记录不变时直接复用（返回值视为只读）
+    const cacheKey = filter ? JSON.stringify(filter) : '';
+    const cached = this.summaryCache.get(cacheKey);
+    if (cached) return cached;
+    const out = this.computeSummary(filter);
+    if (this.summaryCache.size >= SUMMARY_CACHE_MAX) {
+      this.summaryCache.delete(this.summaryCache.keys().next().value!);
+    }
+    this.summaryCache.set(cacheKey, out);
+    return out;
+  }
+
+  private computeSummary(filter?: MatchFilter): MatchSummary {
     const out: MatchSummary = {
       ...summaryBucket(),
       byClass: summaryDictionary(),
@@ -457,6 +718,9 @@ export class MatchStore {
         placeSum: 0,
         top4: 0,
         top1: 0,
+        // R-18：名次墙（索引 0..7 = 第 1..8 名）与其余 bg 字段同口径（全量活动集经同一筛选），
+        // 渲染层优先消费它，缺省才退回本地已加载的分页记录
+        places: [0, 0, 0, 0, 0, 0, 0, 0],
         heroes: summaryDictionary(),
       },
     };
@@ -483,7 +747,7 @@ export class MatchStore {
       // byDeck 与 byClass 同口径（筛选后）：筛"标准天梯"时卡组胜率不再混入战棋等其他模式
       if (record.deckCode) {
         addSummaryResult((out.byDeck[record.deckCode] ??= summaryBucket()), record.result);
-        const listKey = deckListFingerprint(record.deckCode) ?? record.deckCode;
+        const listKey = deckListFingerprintMemo(record.deckCode) ?? record.deckCode;
         out.deckListKeys[record.deckCode] = listKey;
         addSummaryResult((out.byDeckList[listKey] ??= summaryBucket()), record.result);
       }
@@ -503,6 +767,8 @@ export class MatchStore {
         out.bg.placeSum += record.bgPlace;
         if (record.bgPlace <= 4) out.bg.top4++;
         if (record.bgPlace === 1) out.bg.top1++;
+        // 越界名次（脏数据）只进 placeN/placeSum，不污染 8 格名次墙
+        if (record.bgPlace >= 1 && record.bgPlace <= 8) out.bg.places![record.bgPlace - 1]++;
       }
       if (record.bgHeroCardId) {
         const hero = (out.bg.heroes[record.bgHeroCardId] ??= {
@@ -541,7 +807,7 @@ export class MatchStore {
     const newest = this.records
       .filter((record) => matchesFilter(record, streakFilter))
       .sort((a, b) => b.ts - a.ts);
-    const streak = matchStreakFrom(newest);
+    const streak = streakOfNewestFirst(newest);
     if (streak) out.streak = streak;
     return out;
   }
@@ -551,11 +817,10 @@ export class MatchStore {
     if (!clean) throw new Error('invalid match record');
     this.appendWal({ op: 'append', rec: clean });
     this.records.push(clean);
+    this.bumpRevision();
     const compact = this.walOps >= MAX_WAL_OPS;
-    if (this.records.length > MAX_RECORDS) {
-      this.records = this.records.slice(-MAX_RECORDS);
-      // WAL replay 后同样会裁到 MAX_RECORDS；按正常 WAL 阈值批量 compact。
-    }
+    // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
+    this.trimToCap();
     if (compact) this.compact();
   }
 
@@ -606,12 +871,35 @@ export class MatchStore {
     this.appendWal({ op: 'append', rec: clean });
     if (legacy >= 0) this.records[legacy] = clean;
     else this.records.push(clean);
+    this.bumpRevision();
     const compact = this.walOps >= MAX_WAL_OPS;
-    if (this.records.length > MAX_RECORDS) {
-      this.records = this.records.slice(-MAX_RECORDS);
-      // WAL replay 后同样会裁到 MAX_RECORDS；无需每新增一局都同步重写 5000 条快照。
-    }
+    this.trimToCap();
     if (compact) this.compact();
+    return true;
+  }
+
+  /**
+   * 活动集超出 MAX_RECORDS 时：最旧的记录先追加进归档文件，成功后写 WAL trim 记录并移出内存；
+   * 归档失败则本轮不裁剪、不覆盖，并向状态页透出。返回是否发生裁剪。
+   */
+  private trimToCap(): boolean {
+    const overflow = this.records.length - MAX_RECORDS;
+    if (overflow <= 0) return false;
+    const evicted = this.records.slice(0, overflow);
+    try {
+      appendMatchArchive(this.archiveFile, evicted);
+    } catch (error) {
+      this.noteIssue({ kind: 'archive-failed', detail: errorMessage(error) });
+      return false;
+    }
+    this.clearIssue('archive-failed');
+    try {
+      this.appendWal({ op: 'trim', keys: evicted.map(matchRecordKey) });
+    } catch {
+      // 归档已成功；trim 记录缺失只会让下次启动把同一批再归档一次（重复而非丢失）
+    }
+    this.records = this.records.slice(overflow);
+    this.bumpRevision();
     return true;
   }
 
@@ -622,6 +910,7 @@ export class MatchStore {
     const clean = String(note).slice(0, 100_000);
     this.appendWal({ op: 'note', key: matchRecordKey(rec), note: clean });
     rec.note = clean;
+    this.bumpRevision();
     if (this.walOps >= MAX_WAL_OPS) this.compact();
     return true;
   }
@@ -652,6 +941,7 @@ export class MatchStore {
     });
     if (writeBg) rec.bgRating = nextBg;
     if (writeRank) rec.rank = nextRank;
+    this.bumpRevision();
     if (this.walOps >= MAX_WAL_OPS) this.compact();
     return true;
   }
@@ -671,6 +961,7 @@ export class MatchStore {
     if (!sameMatchFingerprint(existing, merged)) {
       this.appendWal({ op: 'append', rec: merged });
       this.records[index] = merged;
+      this.bumpRevision();
     }
   }
 
@@ -688,7 +979,7 @@ export class MatchStore {
   }
 
   private replayWal(): void {
-    let text = '';
+    let text: string;
     try {
       text = fs.readFileSync(this.walFile, 'utf8');
     } catch {
@@ -752,6 +1043,12 @@ export class MatchStore {
           });
         }
       } else if (
+        candidate.op === 'trim' &&
+        Array.isArray(candidate.keys) &&
+        candidate.keys.every((key) => typeof key === 'string' && key.length > 0)
+      ) {
+        parsed.push({ line, op: { op: 'trim', keys: candidate.keys as string[] } });
+      } else if (
         candidate.op === 'checkpoint' &&
         typeof candidate.snapshotHash === 'string' &&
         /^[a-f0-9]{64}$/.test(candidate.snapshotHash)
@@ -799,6 +1096,12 @@ export class MatchStore {
           if (op.bgRating != null && rec.bgRating == null) rec.bgRating = op.bgRating;
           if (op.rank && rec.rank == null) rec.rank = op.rank;
         }
+      } else if (op.op === 'trim') {
+        // 这些记录已进归档；按键移除最旧的一条同键记录，不再重复归档
+        for (const key of op.keys) {
+          const index = this.records.findIndex((record) => matchRecordKey(record) === key);
+          if (index >= 0) this.records.splice(index, 1);
+        }
       }
       if (op.op !== 'checkpoint') this.walOps++;
     }
@@ -810,7 +1113,7 @@ export class MatchStore {
         // 原 WAL 仍保留；本次已按合法前缀恢复，下一次启动可再次尝试修复。
       }
     }
-    if (this.records.length > MAX_RECORDS) this.records = this.records.slice(-MAX_RECORDS);
+    // 超出上限的部分由构造函数 trimToCap 归档后再移除，这里不截断。
   }
 
   private compact(): void {

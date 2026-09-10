@@ -11,7 +11,6 @@ import {
   archetypeCardId,
   archetypeCardWeight,
   normalizeCardId,
-  lookupCoreVan,
   lookupArchetypeStat,
 } from '../archetypes';
 
@@ -43,9 +42,6 @@ const sample: Archetype[] = [
 test('normalizeCardId strips CORE_ prefix', () => {
   assert.equal(normalizeCardId('CORE_BAR_801'), 'BAR_801');
   assert.equal(normalizeCardId('BAR_801'), 'BAR_801');
-  assert.equal(lookupCoreVan({ BAR_801: 1 }, 'CORE_BAR_801'), 1);
-  assert.equal(lookupCoreVan({ CORE_BAR_801: 2 }, 'BAR_801'), 2);
-  assert.equal(lookupCoreVan({ x: 1 }, 'BAR_801'), undefined);
   assert.deepEqual(lookupArchetypeStat('Secret Mage', { 'secret mage': { wr: 55 } }), { wr: 55 });
   assert.deepEqual(lookupArchetypeStat('Secret Mage', { 'secret-mage': { wr: 60 } }), { wr: 60 });
   assert.equal(lookupArchetypeStat('', { a: 1 }), undefined);
@@ -568,4 +564,68 @@ test('内置 archetypes.json：同职业各原型 coreCards 互不相交（归�
       }
     }
   }
+});
+
+test('负信号只降 score，coverage / matchedCount 用原始命中（D-18）', () => {
+  const arch: Archetype[] = [
+    {
+      id: 'p',
+      klass: 'PRIEST',
+      name: { zh: '牧师', en: 'Priest' },
+      coreCards: [
+        { id: 'P_1', weight: 3 },
+        { id: 'P_2', weight: 3 },
+      ],
+      minMatches: 2,
+      excludeCards: ['X_9'],
+    },
+  ];
+  const db = new ArchetypeDb();
+  db.loadFromArray(arch);
+  const clean = db.match('PRIEST', ['P_1', 'P_2', 'A', 'B'], 'zh');
+  const penalized = db.match('PRIEST', ['P_1', 'P_2', 'X_9', 'B'], 'zh');
+  assert.ok(clean && penalized);
+  assert.equal(clean.matchedCount, 2);
+  assert.equal(penalized.matchedCount, 2, 'matchedCount 是 UI 显示的真实命中数，不吃惩罚');
+  assert.equal(penalized.score, clean.score * 0.25);
+  // coverage = rawScore/totalWeight = 1（两张全中）：惩罚只经 evidence 一次，不再二次相乘
+  const sample = Math.min(1, 4 / 4);
+  const expected = Math.min(1, penalized.score / 4) * (0.6 + 0.4 * 1) * (0.8 + 0.2 * sample);
+  assert.equal(penalized.confidence, Math.round(expected * 1000) / 1000);
+});
+
+test('match: 核心卡在加载期预归一，CORE_ 写法与打出 id 仍能对上（D-19）', () => {
+  const db = new ArchetypeDb();
+  db.loadFromArray([
+    {
+      id: 'dh',
+      klass: 'DEMONHUNTER',
+      name: { zh: '恶魔猎手', en: 'DH' },
+      coreCards: ['CORE_D_1', { id: 'VAN_D_2', weight: 2 }],
+      minMatches: 2,
+    },
+  ]);
+  const hit = db.match('DEMONHUNTER', ['D_1', 'D_2'], 'zh');
+  assert.equal(hit?.name, '恶魔猎手');
+  assert.equal(hit?.matchedCount, 2);
+  // core 列表回显的是原始写法，seen 用归一化后的键判断
+  assert.deepEqual(
+    hit?.core?.map((c) => [c.cardId, c.seen]),
+    [
+      ['CORE_D_1', true],
+      ['VAN_D_2', true],
+    ],
+  );
+  // 重新加载后编译结果同步更新（不能留着上一份预归一）
+  db.loadFromArray([]);
+  assert.equal(db.match('DEMONHUNTER', ['D_1', 'D_2'], 'zh'), null);
+});
+
+test('lookupArchetypeStat: 用 Object.hasOwn，0 / 空串不穿透且原型链键不命中（D-30）', () => {
+  assert.equal(lookupArchetypeStat('a', { a: 0 }), 0, '真值判断会把 0 当未命中');
+  assert.equal(lookupArchetypeStat('a', { a: '' }), '');
+  assert.equal(lookupArchetypeStat('A', { a: 0 }), 0, '小写回退同样不吃真值判断');
+  assert.equal(lookupArchetypeStat('constructor', { a: 1 }), undefined);
+  assert.equal(lookupArchetypeStat('toString', { a: 1 }), undefined);
+  assert.equal(lookupArchetypeStat('a', null), undefined);
 });

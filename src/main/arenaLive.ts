@@ -34,16 +34,11 @@ export type ArenaClassOverviewMaps = {
 };
 
 /**
- * Firestone ArenaOverlayDraftStatsService 曾固定地下城表（"most relevant"）。
- * 模式已知时改走真实模式表（含 classOverview / global 回退）；未知时仍默认地下城，
- * 并在 statsMode 上如实标注，让 UI 能看出数据来源模式。
+ * 直播三选一统计表束（A-04）。模式已知时走真实模式表（含 classOverview / global 回退）；
+ * 未知时不再硬编码地下城，而是 fallbackWhenUnknown：先地下后普通「先有数据的那张表」，
+ * 与 get-arena-runs 同口径，并在 statsMode 上如实标注来源模式。
+ * （run.mode 在选秀期由侧车 m_undergroundActive 回写，见 applyMemoryArenaDeck。）
  */
-function arenaLiveStatMode(
-  run?: { mode?: 'normal' | 'underground' } | null,
-): 'normal' | 'underground' {
-  return run?.mode === 'normal' || run?.mode === 'underground' ? run.mode : 'underground';
-}
-
 function pickArenaLiveScoreBundle(opts: {
   run?: { mode?: 'normal' | 'underground' } | null;
   heroClass?: string;
@@ -56,15 +51,18 @@ function pickArenaLiveScoreBundle(opts: {
   classWr: number | undefined;
   globalStats: ArenaStatBundle<ArenaCardCloudStat>['global'] | undefined;
 } {
-  const runMode = arenaLiveStatMode(opts.run);
+  const runMode =
+    opts.run?.mode === 'normal' || opts.run?.mode === 'underground' ? opts.run.mode : undefined;
   const { map, statsMode, statsContext } = pickArenaStatBundle({
     runMode,
     heroClass: opts.heroClass,
     maps: opts.maps,
+    fallbackWhenUnknown: true,
   });
-  const modeMaps = runMode === 'normal' ? opts.maps.normal : opts.maps.underground;
+  const usedMode = statsMode ?? runMode;
+  const modeMaps = usedMode === 'normal' ? opts.maps.normal : opts.maps.underground;
   const classWr = arenaClassWinrate(
-    runMode === 'normal' ? opts.classOverview?.normal : opts.classOverview?.underground,
+    usedMode === 'normal' ? opts.classOverview?.normal : opts.classOverview?.underground,
     opts.heroClass,
   );
   const globalStats = statsContext && statsContext !== 'global' ? modeMaps.global : undefined;

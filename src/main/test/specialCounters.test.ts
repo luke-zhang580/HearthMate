@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as shared from '../../shared/counters.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
@@ -213,15 +214,17 @@ test('克苏恩/青玉那串：白名单、CORE_ 归一化、碎片计数', () =
     1,
   );
   assert.equal(bgPoolBaseId('BG26_001_G'), 'BG26_001');
-  assert.equal(bgPoolRemaining(3), 13);
-  assert.equal(bgPoolRemaining(20), 0);
-  assert.equal(bgPoolCopiesForTier(1), 16);
+  // B-25：T1 现行 15 份（2019 上线时才是 16），T7 = 5 份；表外等级不再回退 T1 口径
+  assert.equal(bgPoolRemaining(3, BG_POOL_DEFAULT_COPIES), 12);
+  assert.equal(bgPoolRemaining(20, BG_POOL_DEFAULT_COPIES), 0);
+  assert.equal(bgPoolCopiesForTier(1), 15);
   assert.equal(bgPoolCopiesForTier(2), 15);
   assert.equal(bgPoolCopiesForTier(3), 13);
   assert.equal(bgPoolCopiesForTier(4), 11);
   assert.equal(bgPoolCopiesForTier(5), 9);
   assert.equal(bgPoolCopiesForTier(6), 7);
-  assert.equal(bgPoolCopiesForTier(7), BG_POOL_DEFAULT_COPIES, '未知 tier 回退默认份数');
+  assert.equal(bgPoolCopiesForTier(7), 5, 'T7 入表，不再回退默认份数');
+  assert.equal(bgPoolCopiesForTier(8), undefined, '表外等级不猜');
   assert.equal(bgPoolCopiesForTier(undefined), BG_POOL_DEFAULT_COPIES);
   assert.equal(bgPoolRemaining(2, bgPoolCopiesForTier(6)), 5);
   assert.equal(titanAbilitiesUsed(1, 0, 1), 2);
@@ -233,10 +236,13 @@ test('SPECIAL_COUNTER_IDS 与设置页 / overlay counterVis 同表', () => {
     fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/overlay.ts'), 'utf8'),
     fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/overlayHud.ts'), 'utf8'),
   ].join('\n');
-  const block = app.match(/const COUNTER_MODE_IDS = \[([\s\S]*?)\] as const/);
-  assert.ok(block, 'app.ts 缺少 COUNTER_MODE_IDS');
-  const uiIds = [...block[1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(uiIds, [...SPECIAL_COUNTER_IDS]);
+  // R-16：设置页不再手抄 id 表，直接 import src/shared/counters.SPECIAL_COUNTER_IDS（单源）
+  assert.match(
+    app,
+    /\bSPECIAL_COUNTER_IDS,?\s*[\s\S]{0,200}?from '\.\.\/\.\.\/shared\/counters\.js'/,
+  );
+  assert.match(app, /const COUNTER_MODE_IDS = SPECIAL_COUNTER_IDS;/);
+  assert.doesNotMatch(app, /const COUNTER_MODE_IDS = \[/);
   for (const id of SPECIAL_COUNTER_IDS) {
     // 徽章表驱动后每个 id 以 `id: 'x'` 字面量或 cardCounter('x')/synergyCounter('x') 工厂登记（旧式 counterVis('x') 直调同样接受）
     assert.match(overlay, new RegExp(`(?:counterVis\\(\\s*|\\bid:\\s*|Counter\\(\\s*)'${id}'`));
@@ -330,9 +336,12 @@ test('2026-09 扩充：计数助手函数', () => {
       [
         { cardId: 'GDB_721', count: 1, kind: 'died' },
         { cardId: 'GDB_726', count: 1, kind: 'discarded' },
+        // 武器从场上进墓地记 died（trackerCs.collectGrave）：斩星巨刃亡语 +1（C-02）
+        { cardId: 'CORE_GDB_726', count: 2, kind: 'died' },
       ],
     ),
-    2 + 2 + 1 + 1,
+    2 + 2 + 1 + 1 + 2,
+    '打出 2+2+1；旅行者亡语 1；斩星巨刃被摧毁两次亡语 2；弃掉的斩星巨刃不计',
   );
   assert.equal(elementalStreakDisplay(2, 0), 2);
   assert.equal(elementalStreakDisplay(2, 1), 3);
@@ -352,4 +361,48 @@ test('2026-09 扩充：计数助手函数', () => {
     ),
     5,
   );
+});
+
+test('shared/counters 是三态显示 / 侧可用性的唯一实现（C-04 / C-20 / C-22）', () => {
+  assert.equal(shared.shouldShowCounter, shouldShowCounter, 'specialCounters 只转发 shared 的实现');
+  assert.equal(shared.counterVisSelectValue, counterVisSelectValue);
+  // 数组即联合类型定义源：默认模式表键集 = 数组
+  assert.deepEqual(Object.keys(defaultCounterModes()), [...SPECIAL_COUNTER_IDS]);
+  // singleton 与对手侧不可得都只有我方一份；设置页 / 悬浮层共用同一判定
+  assert.equal(shared.counterSideAvailable('ceaseless', 'mine'), true);
+  assert.equal(shared.counterSideAvailable('ceaseless', 'opp'), false);
+  for (const id of ['discovers', 'dragonsInHand'] as const) {
+    assert.equal(shared.counterSideAvailable(id, 'opp'), false, id);
+    assert.equal(shared.counterSideAvailable(id, 'mine'), true, id);
+  }
+  assert.equal(shared.counterSideAvailable('spells', 'opp'), true);
+  // 对手抽牌张数可得（overlayHud 照常渲染 oppCardsDrawn 徽章），只有身份不可知
+  assert.equal(shared.counterSideAvailable('drawn', 'opp'), true);
+  for (const id of shared.SINGLETON_COUNTER_IDS) assert.ok(SPECIAL_COUNTER_IDS.includes(id));
+  for (const id of shared.OPP_UNAVAILABLE_COUNTER_IDS) assert.ok(SPECIAL_COUNTER_IDS.includes(id));
+  // 源码锁（第二波 O-03/C-22）：渲染层不再有 singleton / oppUnavailable 手抄标记，
+  // 悬浮层与设置页都 import shared/counters 的判定，两边不可能再脱节。
+  const hud = fs.readFileSync(
+    path.resolve(__dirname, '../../../src/renderer/src/overlayHud.ts'),
+    'utf8',
+  );
+  const app = fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/src/app.ts'), 'utf8');
+  for (const [name, src] of [
+    ['overlayHud.ts', hud],
+    ['app.ts', app],
+  ] as const) {
+    assert.doesNotMatch(src, /\bsingleton: true/, `${name} 仍有 singleton 手抄标记`);
+    assert.doesNotMatch(src, /\boppUnavailable: true/, `${name} 仍有 oppUnavailable 手抄标记`);
+    assert.match(
+      src,
+      /\bcounterSideAvailable\b[\s\S]{0,200}?from '\.\.\/\.\.\/shared\/counters\.js'/,
+      `${name} 未 import shared/counters.counterSideAvailable`,
+    );
+  }
+  // 悬浮层三态显示直接调 shared.shouldShowCounter，不再手抄 never/always 分支
+  assert.match(hud, /\bshouldShowCounter\b[\s\S]{0,200}?from '\.\.\/\.\.\/shared\/counters\.js'/);
+  assert.match(hud, /return shouldShowCounter\(/);
+  // 设置页禁用名单不再是第三份手抄字面量
+  assert.doesNotMatch(app, /id === 'drawn' \|\| id === 'discovers'/);
+  assert.match(app, /!counterSideAvailable\(id, 'opp'\)/);
 });

@@ -16,7 +16,7 @@ import type { ArenaOfferCard, ArenaOfferVM } from './types';
 
 export type { ArenaOfferCard, ArenaOfferVM };
 import { ARENA_CLASS_CONTEXTS, type ArenaStatContext } from '../shared/arena.js';
-import { stripSetPrefix } from './hs/poolRules';
+import { stripSetPrefix } from '../shared/cardId.js';
 import { relatedSynergyHit } from './firestonePack';
 
 export type ArenaStatsMode = 'normal' | 'underground';
@@ -710,12 +710,16 @@ export function scoreArenaOffer(opts: {
     return row;
   });
 
+  // 推荐排序（A-15）：样本可靠 → rankScore（projectedDeckScore / deckImpact / wr，即 impact 口径）
+  // → 样本量 → 胜率 → 入组口径优先 → 高胜挑选率差。wrKind 只作末位平手键：
+  // 不能让 deck 口径 45% 稳定压过 drawn 口径 70%。
   let best = -1;
   let bestReliable = -1;
   let bestKind = -1;
   let bestScore = Number.NEGATIVE_INFINITY;
   let bestN = -1;
   let bestWr = -1;
+  let bestImpact = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < cards.length; i++) {
     const card = cards[i];
     if (!arenaOfferRecommendable(card)) continue;
@@ -727,24 +731,20 @@ export function scoreArenaOffer(opts: {
     const n = card.n ?? 0;
     const wr = card.wr ?? 0;
     const impact = card.pickRateImpact ?? Number.NEGATIVE_INFINITY;
-    const better =
-      reliable > bestReliable ||
-      (reliable === bestReliable &&
-        (kind > bestKind ||
-          (kind === bestKind &&
-            (score > bestScore + 1e-9 ||
-              (Math.abs(score - bestScore) <= 1e-9 &&
-                (n > bestN ||
-                  (n === bestN &&
-                    (wr > bestWr ||
-                      (wr === bestWr &&
-                        impact > (cards[best]?.pickRateImpact ?? Number.NEGATIVE_INFINITY))))))))));
-    if (better) {
+    const cmp =
+      reliable - bestReliable ||
+      (Math.abs(score - bestScore) <= 1e-9 ? 0 : score - bestScore) ||
+      n - bestN ||
+      wr - bestWr ||
+      kind - bestKind ||
+      impact - bestImpact;
+    if (cmp > 0) {
       bestReliable = reliable;
       bestKind = kind;
       bestScore = score;
       bestN = n;
       bestWr = wr;
+      bestImpact = impact;
       best = i;
     }
   }

@@ -22,7 +22,14 @@ import {
   parseArenaDraftDecks,
   pickArenaMemoryDeck,
   arenaDeckFingerprint,
+  applyMemoryArenaDeck,
+  createArenaMemoryDeckApplyState,
+  arenaDeckFrameStatsShouldLog,
+  formatArenaDeckFrameStats,
+  withArenaDeckFrameStats,
+  ARENA_DECK_FRAME_LOG_MS,
 } from '../memoryReader';
+import { ArenaStore } from '../arenaStore';
 
 /** 写入临时假侧车脚本（测试不依赖真实内存 / csc） */
 function writeFakeSidecar(mode: 'ok' | 'fail' | 'crash' | 'hello' | 'diag'): string {
@@ -660,6 +667,8 @@ setTimeout(() => process.exit(0), 12000);
   assert.match(String(svc.current.error), /invalid lines/);
   assert.match(String(svc.current.error), /sidecar boom/);
   assert.equal(svc.current.attached, false);
+  // A-28：达阈值即杀掉旧子进程，不让它在 30 s 重启窗口内继续刷垃圾
+  assert.equal((svc as unknown as { child: unknown }).child, null);
 });
 
 test('MemoryReaderService: 中途一行合法 JSON 清零无效行计数', async (t) => {
@@ -696,4 +705,219 @@ setTimeout(() => process.exit(0), 12000);
   assert.equal(svc.current.attached, true);
   assert.equal(svc.current.scene, 5);
   assert.equal(svc.current.error, undefined, '合法行复位后不得因前后各 N-1 行坏数据置 error');
+});
+
+test('pickArenaMemoryDeck：run.mode 已知时侧车陈旧旗标不得跨模式（A-06）', () => {
+  const draft = [{ cardId: 'CS2_029', count: 1 }];
+  const undergroundDraft = [{ cardId: 'EX1_116', count: 1 }];
+  const both = { draft, undergroundDraft };
+  // 手选普通后旗标仍为 true（陈旧）：必须走普通牌集
+  assert.deepEqual(
+    pickArenaMemoryDeck({ decks: both, mode: 'normal', undergroundActive: true }),
+    draft,
+  );
+  assert.equal(
+    pickArenaMemoryDeck({ decks: { undergroundDraft }, mode: 'normal', undergroundActive: true }),
+    undefined,
+    '普通 run 缺普通牌集时宁可不写，也不吃地下牌集',
+  );
+  assert.deepEqual(
+    pickArenaMemoryDeck({ decks: both, mode: 'underground', undergroundActive: false }),
+    undergroundDraft,
+  );
+  // 模式未知时旗标才参与判断
+  assert.deepEqual(pickArenaMemoryDeck({ decks: both, undergroundActive: true }), undergroundDraft);
+  assert.deepEqual(pickArenaMemoryDeck({ decks: both, undergroundActive: false }), draft);
+});
+
+test('applyMemoryArenaDeck：无进行中轮次 / 空快照只计数不建轮；指纹按 run 复位（A-01）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-mem-arena-apply-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const state = createArenaMemoryDeckApplyState();
+  const draft = [{ cardId: 'CS2_029', count: 2 }];
+  // 无 run：只计数，绝不建轮
+  let r = applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { draft }, scene: 10 },
+    state,
+    now: 1000,
+  });
+  assert.equal(r.deckChanged, false);
+  assert.equal(store.list().length, 0);
+  assert.equal(r.key, 'noRun/nonEmpty/scene10');
+  assert.deepEqual(state.stats['noRun/nonEmpty/scene10'], {
+    frames: 1,
+    firstTs: 1000,
+    lastTs: 1000,
+  });
+  // 有 run、空 slots：只计数，不清 picks
+  store.beginRun('draft:1', 100);
+  store.addPick('EX1_116', 'Leeroy');
+  r = applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { draft: [] }, scene: 10 },
+    state,
+    now: 2000,
+  });
+  assert.equal(r.deckChanged, false);
+  assert.equal(r.key, 'run/empty/scene10');
+  assert.equal(store.current()?.picks.length, 1);
+  assert.equal(store.current()?.deck, undefined);
+  // 模式已知但对应牌集缺失：none
+  store.setCurrentMode('underground');
+  r = applyMemoryArenaDeck({ store, mem: { arenaDecks: { draft }, scene: 10 }, state, now: 2500 });
+  assert.equal(r.deckChanged, false);
+  assert.equal(r.key, 'run/none/scene10');
+  store.setRunMode(store.current()!.id, 'normal');
+  // 有 run、非空：写入；同一帧重复只计数不重写
+  r = applyMemoryArenaDeck({ store, mem: { arenaDecks: { draft }, scene: 10 }, state, now: 3000 });
+  assert.equal(r.deckChanged, true);
+  assert.deepEqual(store.current()?.deck, draft);
+  r = applyMemoryArenaDeck({ store, mem: { arenaDecks: { draft }, scene: 4 }, state, now: 4000 });
+  assert.equal(r.deckChanged, false);
+  assert.deepEqual(state.stats['run/nonEmpty/scene4'], { frames: 1, firstTs: 4000, lastTs: 4000 });
+  // A-01 端到端：markDone 后同一帧再来，不得落第二条轮次
+  store.markDone();
+  r = applyMemoryArenaDeck({ store, mem: { arenaDecks: { draft }, scene: 10 }, state, now: 5000 });
+  assert.equal(r.deckChanged, false);
+  assert.equal(store.list().length, 1);
+  assert.deepEqual(state.stats['noRun/nonEmpty/scene10'], {
+    frames: 2,
+    firstTs: 1000,
+    lastTs: 5000,
+  });
+  // 新轮：指纹复位，相同 slots 仍要写入新轮
+  store.beginRun('draft:2', 200);
+  r = applyMemoryArenaDeck({ store, mem: { arenaDecks: { draft }, scene: 10 }, state, now: 6000 });
+  assert.equal(r.deckChanged, true);
+  assert.deepEqual(store.current()?.deck, draft);
+  assert.equal(state.lastRunId, store.current()!.id);
+  const text = formatArenaDeckFrameStats(state.stats);
+  assert.ok(text.includes('noRun/nonEmpty/scene10×2'));
+  assert.ok(text.includes('run/nonEmpty/scene10×2'));
+  assert.ok(text.includes('run/empty/scene10×1'));
+  store.dispose();
+});
+
+test('applyMemoryArenaDeck：侧车 undergroundActive 只补写未知 mode，不覆盖手选（A-04）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-mem-arena-mode-'));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const state = createArenaMemoryDeckApplyState();
+  // 无 run：旗标不落任何地方
+  let r = applyMemoryArenaDeck({ store, mem: { arenaUndergroundActive: true }, state, now: 1 });
+  assert.deepEqual(r, { deckChanged: false, modeChanged: false });
+  assert.equal(store.list().length, 0);
+  store.beginRun('draft:1', 100);
+  r = applyMemoryArenaDeck({ store, mem: { arenaUndergroundActive: true }, state, now: 2 });
+  assert.equal(r.modeChanged, true);
+  assert.equal(r.key, undefined, '无牌集快照的帧不计入牌集帧统计');
+  assert.equal(store.current()?.mode, 'underground');
+  // 已知 mode 不被旗标改写
+  r = applyMemoryArenaDeck({ store, mem: { arenaUndergroundActive: false }, state, now: 3 });
+  assert.equal(r.modeChanged, false);
+  assert.equal(store.current()?.mode, 'underground');
+  // 同一帧带旗标 + 牌集：先回写 mode 再按 mode 选牌集
+  store.beginRun('draft:2', 200);
+  const undergroundDraft = [{ cardId: 'EX1_116', count: 1 }];
+  r = applyMemoryArenaDeck({
+    store,
+    mem: {
+      arenaUndergroundActive: true,
+      arenaDecks: { draft: [{ cardId: 'CS2_029', count: 1 }], undergroundDraft },
+      scene: 10,
+    },
+    state,
+    now: 4,
+  });
+  assert.equal(r.modeChanged, true);
+  assert.equal(r.deckChanged, true);
+  assert.deepEqual(store.current()?.deck, undergroundDraft);
+  // 无任何竞技场字段的帧：直接返回
+  assert.deepEqual(applyMemoryArenaDeck({ store, mem: {}, state, now: 5 }), {
+    deckChanged: false,
+    modeChanged: false,
+  });
+  store.dispose();
+});
+
+test('arenaDeckFrameStatsShouldLog / withArenaDeckFrameStats：低频快照，无数据同引用', () => {
+  assert.equal(
+    arenaDeckFrameStatsShouldLog({ now: 10, lastLogAt: 0, keyCount: 1, lastKeyCount: 0 }),
+    true,
+    '键集合变化立即记',
+  );
+  assert.equal(
+    arenaDeckFrameStatsShouldLog({ now: 10, lastLogAt: 5, keyCount: 1, lastKeyCount: 1 }),
+    false,
+  );
+  assert.equal(
+    arenaDeckFrameStatsShouldLog({
+      now: 5 + ARENA_DECK_FRAME_LOG_MS,
+      lastLogAt: 5,
+      keyCount: 1,
+      lastKeyCount: 1,
+    }),
+    true,
+  );
+  const st = { attached: true, scene: 3 };
+  assert.equal(withArenaDeckFrameStats(st, undefined), st);
+  assert.equal(withArenaDeckFrameStats(st, {}), st);
+  const stats = { 'run/nonEmpty/scene10': { frames: 2, firstTs: 1, lastTs: 2 } };
+  assert.deepEqual(withArenaDeckFrameStats(st, stats), { ...st, arenaDeckFrameStats: stats });
+  assert.equal(formatArenaDeckFrameStats(undefined), '');
+});
+
+test('MemoryReaderService: 开发态现场编译异步进行，不阻塞也不抢先报错；stop 使在途编译作废（A-20）', async (t) => {
+  let built = false;
+  let resolveBuild: ((ok: boolean) => void) | null = null;
+  const svc = new MemoryReaderService({
+    allowBuildSidecar: true,
+    findExecutable: () => (built ? process.execPath : null),
+    buildSidecar: () =>
+      new Promise<boolean>((resolve) => {
+        resolveBuild = (ok) => {
+          built = ok;
+          resolve(ok);
+        };
+      }),
+  });
+  registerServiceCleanup(t, svc);
+  svc.setEnabled(true);
+  assert.equal(svc.current.error, undefined, '编译进行中不得报 sidecar missing');
+  assert.equal((svc as unknown as { child: unknown }).child, null);
+  resolveBuild!(true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.notEqual((svc as unknown as { child: unknown }).child, null, '编译完成后才 spawn');
+  svc.stop();
+
+  // stop 后编译才完成：结果作废，不得再 spawn
+  built = false;
+  const svc2 = new MemoryReaderService({
+    allowBuildSidecar: true,
+    findExecutable: () => (built ? process.execPath : null),
+    buildSidecar: () =>
+      new Promise<boolean>((resolve) => {
+        resolveBuild = (ok) => {
+          built = ok;
+          resolve(ok);
+        };
+      }),
+  });
+  registerServiceCleanup(t, svc2);
+  svc2.setEnabled(true);
+  svc2.stop();
+  resolveBuild!(true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((svc2 as unknown as { child: unknown }).child, null);
+
+  // 编译失败且无旧产物：报 build failed
+  const svc3 = new MemoryReaderService({
+    allowBuildSidecar: true,
+    findExecutable: () => null,
+    buildSidecar: () => Promise.resolve(false),
+  });
+  registerServiceCleanup(t, svc3);
+  svc3.setEnabled(true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(svc3.current.error, 'sidecar build failed');
 });

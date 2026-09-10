@@ -1,6 +1,5 @@
-import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { writeFileAtomic } from '../fsSafe';
+import { readTextFileWithRetry, writeFileAtomic } from '../fsSafe';
 
 /**
  * 确保 %LOCALAPPDATA%\Blizzard\Hearthstone\log.config 打开了我们需要的日志开关。
@@ -42,62 +41,109 @@ export function logConfigPath(localAppData: string): string {
   return path.join(localAppData, 'Blizzard', 'Hearthstone', 'log.config');
 }
 
+/**
+ * 行内编辑而非整档重生成（L-04）：注释、空行、未知 section / 键、文件前段的孤儿键原样保留，
+ * 只改动需要修正的 `key=value` 行；缺失的键插到该 section 最后一个键行之后，缺失的 section 追加到文件尾。
+ * 读取失败（非 ENOENT）直接抛出（L-05）：绝不能把读不到当空文件，否则用户原有的
+ * `[Zone]` `[FullScreenFX]` 等 section 会被"补齐"成只剩我们需要的四个。调用方（bootEnv）
+ * 捕获后写入 logConfigError 透出到状态页。
+ */
 export function ensureLogConfig(localAppData: string): { path: string; changed: boolean } {
   const file = logConfigPath(localAppData);
-  let text = '';
+  let text: string;
   try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
+    text = readTextFileWithRetry(file);
+  } catch (err) {
+    // ENOENT = 首次生成；其它错误（EACCES / EIO / EISDIR）必须中止
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     text = '';
   }
+  const edited = editLogConfigText(text);
+  if (edited.changed) writeFileAtomic(file, edited.text);
+  return { path: file, changed: edited.changed };
+}
 
-  // 解析为 section -> key -> value
-  const sections = new Map<string, Map<string, string>>();
-  let cur: Map<string, string> | null = null;
-  for (const line of text.split(/\r?\n/)) {
-    const s = line.trim();
+interface ConfigLine {
+  text: string;
+  section: string | null;
+  key: string | null;
+}
+
+/**
+ * 纯函数：对 log.config 文本做最小行内修正，返回新文本与是否有改动。
+ * 行尾风格跟随原文（首个换行是 CRLF 则全用 CRLF，否则 LF；空文件用 CRLF），
+ * 末尾换行的有无也保持原样。
+ */
+export function editLogConfigText(text: string): { text: string; changed: boolean } {
+  const eol = text.includes('\r\n') || !text.includes('\n') ? '\r\n' : '\n';
+  const hadTrailingNewline = /\r?\n$/.test(text);
+  const rawLines = text === '' ? [] : text.split(/\r?\n/);
+  if (hadTrailingNewline) rawLines.pop();
+
+  const lines: ConfigLine[] = [];
+  let section: string | null = null;
+  for (const raw of rawLines) {
+    const s = raw.trim();
     const sm = /^\[(.+)\]$/.exec(s);
     if (sm) {
-      cur = sections.get(sm[1]) ?? new Map();
-      sections.set(sm[1], cur);
+      section = sm[1];
+      lines.push({ text: raw, section, key: null });
       continue;
     }
     const kv = /^(\w+)\s*=\s*(.+)$/.exec(s);
-    if (kv && cur) cur.set(kv[1], kv[2]);
+    lines.push({ text: raw, section, key: kv && section !== null ? kv[1] : null });
   }
 
   let changed = false;
-  for (const [section, keys] of Object.entries(REQUIRED)) {
-    let sec = sections.get(section);
-    if (!sec) {
-      sec = new Map();
-      sections.set(section, sec);
+  for (const [name, keys] of Object.entries(REQUIRED)) {
+    const headerIdx = lines.findIndex(
+      (l) => l.key === null && l.section === name && /^\s*\[/.test(l.text),
+    );
+    if (headerIdx < 0) {
+      // 缺整个 section：追加到文件尾（前面留一个空行分隔）
+      if (lines.length && lines[lines.length - 1].text.trim() !== '') {
+        lines.push({ text: '', section: null, key: null });
+      }
+      lines.push({ text: `[${name}]`, section: name, key: null });
+      for (const [k, v] of Object.entries(keys))
+        lines.push({ text: `${k}=${v}`, section: name, key: k });
       changed = true;
+      continue;
     }
     for (const [k, v] of Object.entries(keys)) {
-      const existing = sec.get(k);
-      // 大小写不敏感比较（true/True 均可）
-      if (existing !== undefined && existing.toLowerCase() === v.toLowerCase()) continue;
-      if (k === 'LogLevel' && existing !== undefined) {
-        // 保留用户配置的更高 LogLevel；但低于所需最小值（如 0=静默无日志）或非数字时强制提升
-        const cur = Number(existing);
-        if (Number.isFinite(cur) && cur >= Number(v)) continue;
+      const idx = lines.findIndex((l) => l.section === name && l.key === k);
+      if (idx >= 0) {
+        const existing = /^\s*\w+\s*=\s*(.+)$/.exec(lines[idx].text.trim())?.[1] ?? '';
+        // 大小写不敏感比较（true/True 均可）
+        if (existing.toLowerCase() === v.toLowerCase()) continue;
+        if (k === 'LogLevel') {
+          // 保留用户配置的更高 LogLevel；低于所需最小值（如 0=静默无日志）或非数字时强制提升
+          const level = Number(existing);
+          if (Number.isFinite(level) && level >= Number(v)) continue;
+        }
+        lines[idx] = { text: `${k}=${v}`, section: name, key: k };
+        changed = true;
+        continue;
       }
-      sec.set(k, v);
+      // 缺键：插到该 section（最后一次出现）最后一个键行之后；无键行则紧跟 section 头
+      let insertAt = -1;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const l = lines[i];
+        if (l.section !== name) continue;
+        if (l.key !== null || /^\s*\[/.test(l.text)) {
+          insertAt = i + 1;
+          break;
+        }
+      }
+      if (insertAt < 0) insertAt = headerIdx + 1;
+      lines.splice(insertAt, 0, { text: `${k}=${v}`, section: name, key: k });
       changed = true;
     }
   }
 
-  if (changed) {
-    const out: string[] = [];
-    for (const [section, keys] of sections) {
-      out.push(`[${section}]`);
-      for (const [k, v] of keys) out.push(`${k}=${v}`);
-      out.push('');
-    }
-    writeFileAtomic(file, out.join('\r\n'));
-  }
-  return { path: file, changed };
+  if (!changed) return { text, changed: false };
+  const out = lines.map((l) => l.text).join(eol) + (hadTrailingNewline || text === '' ? eol : '');
+  return { text: out, changed: true };
 }
 
 /** 日志配置失败文案截断后下发，避免超长异常塞进 AppState */

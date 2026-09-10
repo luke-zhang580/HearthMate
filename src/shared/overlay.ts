@@ -184,7 +184,7 @@ export function bgTierFromHeroes(
   return bgTechLevelOrDefault(hero?.techLevel);
 }
 
-export function bgTechLevelOrDefault(techLevel?: number): number {
+function bgTechLevelOrDefault(techLevel?: number): number {
   return techLevel && techLevel > 0 ? techLevel : 1;
 }
 
@@ -201,7 +201,7 @@ export function sceneI18nKey(raw?: string): string {
 }
 
 /** 随从池单档：31 进制滚动 hash，id 间用 0x7c 分隔 */
-export function bgPoolTierHash(cardIds: readonly string[]): number {
+function bgPoolTierHash(cardIds: readonly string[]): number {
   let h = 0;
   for (const id of cardIds) {
     for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
@@ -331,7 +331,7 @@ export function secretsUseDemo(
 export const DEMO_SECRET_IDS = ['CORE_EX1_294', 'CORE_EX1_289', 'CORE_LOOT_101'] as const;
 
 /** locale 枚举键：`prefix.raw`；无 raw 由调用方自己回退 */
-export function i18nEnumKey(prefix: string, raw?: string): string | undefined {
+function i18nEnumKey(prefix: string, raw?: string): string | undefined {
   return raw ? `${prefix}.${raw}` : undefined;
 }
 
@@ -341,8 +341,9 @@ export function i18nEnumValue(
   raw: string | undefined,
   emptyFallback: string,
 ): string {
-  if (!raw) return emptyFallback;
-  return i18n?.[`${prefix}.${raw}`] ?? raw;
+  const key = i18nEnumKey(prefix, raw);
+  if (!key || !raw) return emptyFallback;
+  return i18n?.[key] ?? raw;
 }
 
 /** 主窗短时间：月/日 时:分（本地时区） */
@@ -385,7 +386,7 @@ export function pickOppCombatBoard<
   return { turn: pick.latest.turn, cards: pick.latest.cards, label: pick.hero.name };
 }
 
-export function bgCombatCardFields(c: {
+function bgCombatCardFields(c: {
   cardId: string;
   atk?: number;
   health?: number;
@@ -413,9 +414,9 @@ export function bgCombatCardFields(c: {
   ];
 }
 
-export type BgCombatCardLike = Parameters<typeof bgCombatCardFields>[0];
+type BgCombatCardLike = Parameters<typeof bgCombatCardFields>[0];
 
-export function bgCombatCardsSig(list: readonly BgCombatCardLike[] | undefined): unknown[][] {
+function bgCombatCardsSig(list: readonly BgCombatCardLike[] | undefined): unknown[][] {
   return (list ?? []).map((c) => bgCombatCardFields(c));
 }
 
@@ -550,8 +551,8 @@ export function abyssalAutoVisible(damage: number | undefined | null, bg: boolea
   return !bg && damage != null && damage > 0;
 }
 
-export const CTHUN_BASE_ATK = 6;
-export const CTHUN_BASE_HP = 6;
+const CTHUN_BASE_ATK = 6;
+const CTHUN_BASE_HP = 6;
 
 /** CTHUN_*_BUFF 是加成；本体 6/6（Firestone CthunParser：DEFAULT + tag） */
 export function cthunBodyStats(atkBuff: number, hpBuff: number): { atk: number; hp: number } {
@@ -569,7 +570,7 @@ export function nextJadeSize(jadeTag: number): number {
 /** 弹窗相关卡上限 / 生成池每页（overlay 与主窗同口径） */
 export const POP_REL_MAX = 16;
 export const GEN_PAGE = 16;
-export const POP_REL_TWO_COL_MIN = 8;
+const POP_REL_TWO_COL_MIN = 8;
 
 export function popRelTwoCol(count: number, threshold = POP_REL_TWO_COL_MIN): boolean {
   return count > threshold;
@@ -602,24 +603,28 @@ export function maskTilePixel(ratio: number, inner: number, margin: number): num
   return Math.max(0, Math.min(Math.round(ratio * inner), inner - margin));
 }
 
-export const HS_ART_TILE_BASE = 'https://art.hearthstonejson.com/v1/tiles/';
+const HS_ART_TILE_BASE = 'https://art.hearthstonejson.com/v1/tiles/';
 
 export function hsArtTileUrl(cardId: string): string {
   return `${HS_ART_TILE_BASE}${encodeURIComponent(cardId)}.png`;
 }
 
+/**
+ * 背景图 CSS 值。双引号包裹：encodeURIComponent 不转义 `(` `)` `'` `!` `*`，
+ * 裸 url(...) 里一个 `)` 就能截断声明（R-24；`"` 会被 encodeURIComponent 编成 %22，包裹安全）。
+ */
 export function hsArtTileCss(cardId: string): string {
-  return `url(${hsArtTileUrl(cardId)})`;
+  return `url("${hsArtTileUrl(cardId)}")`;
 }
 
-export const HS_ART_RENDER_BASE = 'https://art.hearthstonejson.com/v1/render/latest/';
+const HS_ART_RENDER_BASE = 'https://art.hearthstonejson.com/v1/render/latest/';
 
 export function hsArtRenderUrl(locale: string, cardId: string, size = '256x'): string {
   return `${HS_ART_RENDER_BASE}${locale}/${size}/${encodeURIComponent(cardId)}.png`;
 }
 
 /** Firestone 整卡渲染 CDN（含 _golden / _diamond / _signature） */
-export const FIRESTONE_CARD_RENDER_BASE = 'https://static.firestoneapp.com/cards/';
+const FIRESTONE_CARD_RENDER_BASE = 'https://static.firestoneapp.com/cards/';
 
 export function firestonePremiumSuffix(premium: number): 'golden' | 'diamond' | 'signature' | null {
   if (premium === 1) return 'golden';
@@ -767,10 +772,6 @@ export function handMarksShouldShow(opts: {
   );
 }
 
-export function handMarksDefaultX(innerW: number, stripW: number): number {
-  return Math.max(0, (innerW - stripW) / 2);
-}
-
 export function curveBarHeightPct(count: number, max: number): number {
   return Math.round((count / Math.max(1, max)) * 100);
 }
@@ -790,7 +791,7 @@ export function measureContentSpan(
 }
 
 /** 调度助手：对局中且 turn≤1 */
-export function mulliganPhase(inGame: boolean, turn: number): boolean {
+function mulliganPhase(inGame: boolean, turn: number): boolean {
   return inGame && turn <= 1;
 }
 
@@ -827,7 +828,7 @@ export function bgHeroHpText(health: number, armor: number): string {
 }
 
 /** 构筑英雄剩余生命：HEALTH − DAMAGE，不低于 0 */
-export function remainingHeroHp(health: number, damage: number): number {
+function remainingHeroHp(health: number, damage: number): number {
   return Math.max(0, Math.floor(health) - Math.floor(damage));
 }
 
@@ -862,7 +863,7 @@ export function bgRecentBoards<T extends { turn: number }>(boards: readonly T[],
   return [...boards].sort((a, b) => b.turn - a.turn).slice(0, n);
 }
 
-export function playOrderIndexLabel(playIndex: number): string {
+function playOrderIndexLabel(playIndex: number): string {
   return `#${playIndex}`;
 }
 
@@ -874,8 +875,23 @@ export function boardAtkHp(atk: number | undefined, health: number | undefined):
 }
 
 export function playOrderRight(playIndex: number, atkHp: string): string {
-  return atkHp ? `${atkHp} #${playIndex}` : `#${playIndex}`;
+  const idx = playOrderIndexLabel(playIndex);
+  return atkHp ? `${atkHp} ${idx}` : idx;
 }
+
+type BoardKeywordMark =
+  | 'taunt'
+  | 'shield'
+  | 'poison'
+  | 'reborn'
+  | 'windfury'
+  | 'stealth'
+  | 'frozen'
+  | 'dormant'
+  | 'lifesteal'
+  | 'silence'
+  | 'immune'
+  | 'cantAttack';
 
 /** 入场序行右侧可见关键词短标（完整列表仍可放 title） */
 export function boardKeywordMarks(flags: {
@@ -891,8 +907,8 @@ export function boardKeywordMarks(flags: {
   silenced?: boolean;
   immune?: boolean;
   cantAttack?: boolean;
-}): string[] {
-  const out: string[] = [];
+}): BoardKeywordMark[] {
+  const out: BoardKeywordMark[] = [];
   if (flags.taunt) out.push('taunt');
   if (flags.divineShield) out.push('shield');
   if (flags.poisonous) out.push('poison');
@@ -908,15 +924,21 @@ export function boardKeywordMarks(flags: {
   return out;
 }
 
-export function playOrderRightWithMarks(playIndex: number, atkHp: string, marks: string[]): string {
-  const base = playOrderRight(playIndex, atkHp);
-  return marks.length ? `${base} ${marks.join('·')}` : base;
-}
-
-export function titanAbilityLine(used: number | undefined): string | undefined {
-  if (used == null || used < 0) return undefined;
-  return `${Math.min(3, used)}/3`;
-}
+/** 关键词短标 → i18n 键（渲染层按此取文案，不再各自手拼 overlay.boardXxx） */
+export const BOARD_MARK_I18N: Readonly<Record<BoardKeywordMark, string>> = {
+  taunt: 'overlay.boardTaunt',
+  shield: 'overlay.boardShield',
+  poison: 'overlay.boardPoison',
+  reborn: 'overlay.boardReborn',
+  windfury: 'overlay.boardWindfury',
+  stealth: 'overlay.boardStealth',
+  frozen: 'overlay.boardFrozen',
+  dormant: 'overlay.boardDormant',
+  lifesteal: 'overlay.boardLifesteal',
+  silence: 'overlay.boardSilence',
+  immune: 'overlay.boardImmune',
+  cantAttack: 'overlay.boardCantAttack',
+};
 
 export function manaCrystalLine(
   current: number | undefined,
@@ -951,26 +973,6 @@ export function weaponAtkDurability(
   if (atk == null) return String(dur);
   if (dur == null) return String(atk);
   return `${atk}/${dur}`;
-}
-
-export function heroHudLine(opts: {
-  hp?: number;
-  armor?: number;
-  atk?: number;
-  spellPower?: number;
-  mana?: number;
-  manaMax?: number;
-}): string {
-  const hp =
-    opts.hp == null ? '' : (opts.armor ?? 0) > 0 ? `${opts.hp}+${opts.armor}` : String(opts.hp);
-  const atk = opts.atk && opts.atk > 0 ? String(opts.atk) : '';
-  const sp = opts.spellPower && opts.spellPower > 0 ? String(opts.spellPower) : '';
-  const mana = manaCrystalLine(opts.mana, opts.manaMax) ?? '';
-  return [hp, atk, sp, mana].filter(Boolean).join(' · ');
-}
-
-export function playedCardLine(name: string, count: number): string {
-  return `${name} ×${count}`;
 }
 
 export function collapseChevron(collapsed: boolean): '▸' | '▾' {
@@ -1038,21 +1040,18 @@ export function cloudStatusClock(sourceUpdatedAt?: number, fetchedAt?: number): 
   return undefined;
 }
 
-export function obsStatusForeign(
-  enabled: boolean,
-  connected?: boolean,
-  foreign?: boolean,
-): boolean {
-  return enabled && !!connected && !!foreign;
-}
+const SIM_UNSUPPORTED_REASONS: ReadonlySet<string> = new Set([
+  'duo',
+  'trinket',
+  'dark-gift',
+  'anomaly',
+  'mega-windfury',
+]);
 
-export function simUnsupportedI18nKey(
-  reason: 'duo' | 'trinket' | 'dark-gift' | 'anomaly' | string | undefined,
-): string {
-  if (reason === 'duo' || reason === 'trinket' || reason === 'dark-gift' || reason === 'anomaly') {
-    return `bg.simUnsupported.${reason}`;
-  }
-  return 'bg.simUnsupported.unknown';
+export function simUnsupportedI18nKey(reason: string | undefined): string {
+  return reason && SIM_UNSUPPORTED_REASONS.has(reason)
+    ? `bg.simUnsupported.${reason}`
+    : 'bg.simUnsupported.unknown';
 }
 
 export function handChipSlotLabel(pos?: number): string | undefined {
@@ -1072,7 +1071,7 @@ export function drawBucketPct(sum: number, pool: number): number {
 }
 
 /** 战棋随从根 id：剥 CORE_/VAN_ 与金色 `_G`，供商店对三连。 */
-export function bgBaseMinionId(cardId: string): string {
+function bgBaseMinionId(cardId: string): string {
   return stripSetPrefix(cardId).replace(/_G$/i, '');
 }
 
@@ -1192,11 +1191,6 @@ export function oppCreatedHandCount(
   return hand.filter((c) => handChipDerived(c.origin, c.creatorCardId)).length;
 }
 
-/** CORE_/VAN_ 剥前缀：与 poolRules.stripSetPrefix 同一源。renderer overlayMath 有同口径副本。 */
-export function stripCoreVanPrefix(cardId: string): string {
-  return stripSetPrefix(cardId);
-}
-
 export type OppLinkCard = {
   origin?: string;
   cardId?: string;
@@ -1211,7 +1205,7 @@ export function oppCreatedLinkKeys(opp: {
 }): string[] {
   const keys = new Set<string>();
   const add = (id?: string) => {
-    if (id) keys.add(stripCoreVanPrefix(id));
+    if (id) keys.add(stripSetPrefix(id));
   };
   const visit = (c: OppLinkCard, created: boolean) => {
     if (!created && !c.creatorCardId && !(c.possibleCards && c.possibleCards.length)) return;
@@ -1231,7 +1225,7 @@ export function remainingDeckLinkKeys(
   const seen = new Set<string>();
   for (const c of cards ?? []) {
     if (c.remaining <= 0) continue;
-    const k = stripCoreVanPrefix(c.cardId);
+    const k = stripSetPrefix(c.cardId);
     if (!k || seen.has(k)) continue;
     seen.add(k);
     keys.push(k);
@@ -1240,7 +1234,7 @@ export function remainingDeckLinkKeys(
 }
 
 export function cardLinkedToOpp(cardId: string, linkKeys: readonly string[]): boolean {
-  const key = stripCoreVanPrefix(cardId);
+  const key = stripSetPrefix(cardId);
   return !!key && linkKeys.includes(key);
 }
 
@@ -1252,13 +1246,11 @@ export function chipLinkedToDeck(card: OppLinkCard, deckKeys: readonly string[])
     card.creatorCardId,
     ...(card.possibleCards ?? []).map((p) => p.cardId),
   ];
-  return hits.some((id) => !!id && set.has(stripCoreVanPrefix(id)));
+  return hits.some((id) => !!id && set.has(stripSetPrefix(id)));
 }
 
-/** 与 cardMarkers.showPossibleCount 同口径：身份已知不在行上写「可能 N」。 */
-export function showPossibleCount(knownCardId: string | undefined, poolLen: number): boolean {
-  return !knownCardId && poolLen > 0;
-}
+/** 身份已知不在行上写「可能 N」。单源：src/shared/cardMarkers.showPossibleCount（T-11） */
+export { showPossibleCount } from './cardMarkers.js';
 
 export function oppDeckGuessVisible(
   showOppDeckGuess: boolean,
@@ -1369,9 +1361,9 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
   return now > 0 && Math.abs(now - avail) > slop;
 }
 
-/** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件 */
+/** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10） */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip';
+  '.panel, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
 
 /* ---- 2026-09 扩充计数器的 Auto 口径（renderer overlayHud COUNTER_SPECS 同口径）---- */
 
@@ -1390,7 +1382,7 @@ export function elementalStreakAuto(
   return !bg && (synergy || (side === 'opp' && streak >= 2));
 }
 
-export const CEASELESS_BASE_COST = 100;
+const CEASELESS_BASE_COST = 100;
 
 /** 无界空宇徽章：当前费用 (事件数) */
 export function ceaselessLabel(events: number): string {
@@ -1398,7 +1390,7 @@ export function ceaselessLabel(events: number): string {
   return `${Math.max(0, CEASELESS_BASE_COST - n)} (${n})`;
 }
 
-export const NAGA_GIANT_BASE_COST = 20;
+const NAGA_GIANT_BASE_COST = 20;
 
 /** 纳迦巨人当前费用 = max(0, 20 − 法术花费法力) */
 export function nagaGiantCost(spellMana: number): number {
@@ -1409,12 +1401,6 @@ export function nagaGiantCost(spellMana: number): number {
 export function overloadLabel(owed: number, locked: number): string {
   return `${owed}${locked ? `/${locked}` : ''}`;
 }
-
-/** 对手侧日志不可得的计数器（发现次数 / 手牌龙数）：设置页禁用 + 悬浮层不渲染 */
-export const OPP_UNAVAILABLE_COUNTERS: ReadonlySet<string> = new Set([
-  'discovers',
-  'dragonsInHand',
-]);
 
 /* ---- 回合计时预算（renderer overlayMath 同口径） ---- */
 /** 炉石单回合 75 秒；最后 20 秒拉绳。计时自日志读到 TURN 起算，与客户端有数秒偏差 */
@@ -1435,7 +1421,7 @@ export function turnProgressPct(elapsedSec: number): number {
 }
 
 /** 对手手牌 chip「在手已久」阈值（回合） */
-export const HAND_AGE_OLD_TURNS = 4;
+const HAND_AGE_OLD_TURNS = 4;
 
 export function handChipAgeOld(turnsInHand: number | undefined): boolean {
   return (turnsInHand ?? 0) >= HAND_AGE_OLD_TURNS;
@@ -1460,4 +1446,406 @@ export function secretPossibleCount(list: readonly { possible: boolean }[]): {
 export function handCostDelta(cost: number, baseCost: number | undefined): number {
   if (baseCost == null) return 0;
   return cost - baseCost;
+}
+
+/* ======================================================================
+ * 悬浮层指纹切片与原位 patch 的纯逻辑（2026-09 审阅 O-01/O-04/O-06/O-07/O-20 等）。
+ * 渲染层无测试框架：切片在这里定义成不依赖 window 的纯函数，
+ * src/main/test/overlayFp.test.ts 做「改字段 → 指纹必变」表驱动锁定，
+ * 渲染层只负责把 state 喂进来，不再各自手抄切片。
+ * ====================================================================== */
+
+/** 早退分支清空 DOM 后同步清指纹：返回被清的键（便于断言）。默认全清。 */
+export function invalidateFps<T extends Record<string, string>>(
+  store: T,
+  keys: readonly (keyof T)[] = Object.keys(store) as (keyof T)[],
+): (keyof T)[] {
+  const cleared: (keyof T)[] = [];
+  for (const k of keys) {
+    if (!(k in store)) continue;
+    (store as Record<keyof T, string>)[k] = '';
+    cleared.push(k);
+  }
+  return cleared;
+}
+
+/** 战棋「上次战斗」区块本地状态（折叠 / 重摆 / 盘面 IO）——全部进主区指纹 */
+interface BgCombatLocalState<Card, Odds> {
+  bgCombatCollapsed: boolean;
+  bgResimMode: boolean;
+  bgResimMine: readonly Card[] | null;
+  bgResimOpp: readonly Card[] | null;
+  bgResimOdds: Odds | null;
+  /** O-04：错误 / loading 态不进指纹时 resimError 永不显示、odds 已为 null 时 loading 也不显示 */
+  bgResimStatus: 'idle' | 'loading' | 'error';
+  bgBoardIoOpen: boolean;
+  bgBoardIoText: string;
+  bgBoardIoMsg: string;
+}
+
+/** O-04：战棋「上次战斗」本地状态 → 指纹切片（键序固定；每个字段都被 render 读到） */
+export function bgCombatFpSlice<Card, Odds>(
+  st: BgCombatLocalState<Card, Odds>,
+): BgCombatLocalState<Card, Odds> {
+  return {
+    bgCombatCollapsed: st.bgCombatCollapsed,
+    bgResimMode: st.bgResimMode,
+    bgResimMine: st.bgResimMine,
+    bgResimOpp: st.bgResimOpp,
+    bgResimOdds: st.bgResimOdds,
+    bgResimStatus: st.bgResimStatus,
+    bgBoardIoOpen: st.bgBoardIoOpen,
+    bgBoardIoText: st.bgBoardIoText,
+    bgBoardIoMsg: st.bgBoardIoMsg,
+  };
+}
+
+/** 战棋主区指纹输入（O-20：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip，必须进指纹） */
+interface BgMainFpInput<Bg, Combat> {
+  lang: string;
+  bg: Bg;
+  showBgPanel: boolean | undefined;
+  showBgSim: boolean | undefined;
+  bgMmrSlice: string | undefined;
+  bgTimeSlice: string | undefined;
+  combat: Combat;
+}
+
+export function bgMainFpSlice<Bg, Combat extends object>(
+  input: BgMainFpInput<Bg, Combat>,
+): Record<string, unknown> {
+  return {
+    lang: input.lang,
+    bg: input.bg,
+    showBgPanel: input.showBgPanel,
+    showBgSim: input.showBgSim,
+    bgMmrSlice: input.bgMmrSlice,
+    bgTimeSlice: input.bgTimeSlice,
+    ...input.combat,
+  };
+}
+
+/** 对手面板指纹输入：settings 显隐开关 + 对手 VM + 面板读到的其它 state 片段 */
+interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
+  lang: string;
+  solo: string | null;
+  opp: Opp;
+  /** O-06：手牌 chip 的 linked 高亮依赖我方剩余牌库联动键，抽走联动牌时必须重建 */
+  deckLinkKeys: readonly string[];
+  inGame: boolean;
+  gameType: string | undefined;
+  secrets: Secrets | null;
+  secretsKnown: unknown;
+  preview: boolean;
+  effects: unknown;
+  gameChangers: unknown;
+  board: unknown;
+  grave: unknown;
+  settings: {
+    showOpponentPanel: boolean;
+    showSecrets: boolean;
+    showEffects: boolean;
+    showPlayOrder: boolean;
+    showOppHand: boolean;
+    showOppDeckGuess: boolean;
+    showGrave: boolean;
+    showCounters: boolean;
+  };
+  graveCollapsed: boolean;
+  overlayFold: Record<string, boolean>;
+  archStat: unknown;
+  cloudConstructed: Cloud | null;
+}
+
+interface OppFpVmLike {
+  klass?: string;
+  name?: string;
+  handSize: number;
+  deckCount: number;
+  played: unknown;
+  summoned: unknown;
+  hand?: unknown;
+  mulliganCount: number;
+  deck: unknown;
+  deckImported?: boolean;
+  deckModelReliable?: boolean;
+  holdModelReliable?: boolean;
+  holdUnknownHand?: number;
+  holdPool?: number;
+  archetype?: unknown;
+  guess?: unknown;
+  history?: unknown;
+}
+
+export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
+  input: OppPanelFpInput<Opp, Secrets, Cloud>,
+): Record<string, unknown> {
+  const st = input.settings;
+  const opp = input.opp;
+  return {
+    lang: input.lang,
+    solo: input.solo,
+    opp: {
+      klass: opp.klass,
+      name: opp.name,
+      handSize: opp.handSize,
+      deckCount: opp.deckCount,
+      played: opp.played,
+      summoned: opp.summoned,
+      hand: st.showOppHand ? opp.hand : null,
+      mulliganCount: opp.mulliganCount,
+      deck: st.showOppDeckGuess ? opp.deck : null,
+      deckImported: opp.deckImported,
+      deckModelReliable: opp.deckModelReliable,
+      holdModelReliable: opp.holdModelReliable,
+      holdUnknownHand: opp.holdUnknownHand,
+      holdPool: opp.holdPool,
+      archetype: opp.archetype,
+      guess: st.showOppDeckGuess ? opp.guess : null,
+      history: opp.history,
+    },
+    // 手牌 chip 只在 showOppHand 时构建；联动键只在那时影响 DOM
+    deckLink: st.showOppHand ? input.deckLinkKeys : null,
+    inGame: input.inGame,
+    gameType: input.gameType,
+    secrets: st.showSecrets ? input.secrets : null,
+    secretsKnown: st.showSecrets ? input.secretsKnown : null,
+    preview: input.preview,
+    effects: st.showEffects ? input.effects : null,
+    gameChangers: st.showEffects ? input.gameChangers : null,
+    board: st.showPlayOrder ? input.board : null,
+    grave: st.showGrave ? input.grave : null,
+    showOpponentPanel: st.showOpponentPanel,
+    showSecrets: st.showSecrets,
+    showEffects: st.showEffects,
+    showPlayOrder: st.showPlayOrder,
+    showOppHand: st.showOppHand,
+    showOppDeckGuess: st.showOppDeckGuess,
+    showGrave: st.showGrave,
+    showCounters: st.showCounters,
+    graveCollapsed: input.graveCollapsed,
+    overlayFold: { ...input.overlayFold },
+    archStat: input.archStat ?? null,
+    cloudConstructed: input.cloudConstructed ?? null,
+  };
+}
+
+/** 对手手牌弧形标记条指纹输入 */
+interface HandMarksFpInput<Hand> {
+  lang: string;
+  hand: Hand;
+  inGame: boolean;
+  overlayEnabled: boolean;
+  showOppHandMarks: boolean;
+  /** chip linked 高亮依赖我方剩余牌库联动键 */
+  deckLinkKeys: readonly string[];
+}
+
+export function handMarksFpSlice<Hand>(input: HandMarksFpInput<Hand>): Record<string, unknown> {
+  return {
+    lang: input.lang,
+    hand: input.hand,
+    inGame: input.inGame,
+    overlayEnabled: input.overlayEnabled,
+    showOppHandMarks: input.showOppHandMarks,
+    deckLink: input.deckLinkKeys,
+    arc: 1,
+  };
+}
+
+/** 计数徽章一帧的可见集合（id 序即 DOM 序） */
+export interface CounterBadgeItem {
+  id: string;
+  value: string;
+}
+
+type CountersPatchPlan = 'none' | 'values' | 'rebuild';
+
+/**
+ * O-07：计数徽章 patch 决策——
+ * - id 序列与数值全同：什么都不做（不清 DOM、不读布局，tooltip 不被打断）；
+ * - id 序列同、只有数值变：原位改 .counter-val；
+ * - id 序列变（含首帧）：整建。
+ */
+export function countersPatchPlan(
+  prev: readonly CounterBadgeItem[] | null,
+  next: readonly CounterBadgeItem[],
+): CountersPatchPlan {
+  if (!prev) return next.length === 0 ? 'none' : 'rebuild';
+  if (prev.length !== next.length) return 'rebuild';
+  let valuesChanged = false;
+  for (let i = 0; i < next.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (a.id !== b.id) return 'rebuild';
+    if (a.value !== b.value) valuesChanged = true;
+  }
+  return valuesChanged ? 'values' : 'none';
+}
+
+/** 计数徽章 title（悬停解释）：与 counterBadge 整建路径同口径，原位 patch 也用它 */
+export function counterBadgeTitle(label: string, value: string, tip: string): string {
+  return tip ? `${label} · ${value}\n${tip}` : `${label} · ${value}`;
+}
+
+/**
+ * O-16：回合秒表下一跳的延时——对齐到 startedAt 的整秒边界（而非 setInterval 漂移），
+ * 显示秒数恰在跨秒瞬间翻转，不跳秒不停两拍。无起点则按墙钟整秒。
+ */
+export function turnTickDelayMs(now: number, startedAt?: number | null): number {
+  const base = startedAt && startedAt > 0 ? startedAt : 0;
+  const phase = ((now - base) % 1000) + (now - base < 0 ? 1000 : 0);
+  const delay = 1000 - phase;
+  return delay <= 0 || delay > 1000 ? 1000 : delay;
+}
+
+/** O-16：秒表定时器是否该活着（局外 / 不显示计时 / 无起点都停） */
+export function turnTimerShouldRun(opts: {
+  inGame: boolean;
+  showTimer: boolean;
+  turnStartedAt?: number | null;
+  matchStartedAt?: number | null;
+}): boolean {
+  if (!opts.inGame || !opts.showTimer) return false;
+  return !!(opts.turnStartedAt || opts.matchStartedAt);
+}
+
+/** O-08：进度条改 transform: scaleX，填充比例 0–1（pct 0–100） */
+export function turnProgressScale(pct: number): number {
+  const p = Number.isFinite(pct) ? pct : 0;
+  return Math.max(0, Math.min(1, p / 100));
+}
+
+/** O-15：「还有 N 张」累计——二次裁剪时不得用小数覆盖 */
+export function fitMoreTotal(prevShown: number | undefined | null, trimmedNow: number): number {
+  const prev = typeof prevShown === 'number' && Number.isFinite(prevShown) ? prevShown : 0;
+  return Math.max(0, prev) + Math.max(0, trimmedNow);
+}
+
+/**
+ * O-15：生成池仍超高时一次算出卡图 max-height（vh）：按超出像素直接减，
+ * 6vh 步进向下取整，下限 16vh；不再在 while 里逐步减并反复读 offsetHeight。
+ */
+export function popArtMaxHeightVh(opts: {
+  overPx: number;
+  artPx: number;
+  innerH: number;
+  startVh?: number;
+  minVh?: number;
+  step?: number;
+}): number {
+  const start = opts.startVh ?? 52;
+  const min = opts.minVh ?? 16;
+  const step = opts.step ?? 6;
+  if (opts.overPx <= 0 || opts.innerH <= 0 || opts.artPx <= 0) return start;
+  const targetPx = opts.artPx - opts.overPx;
+  const rawVh = (targetPx / opts.innerH) * 100;
+  const stepped = Math.floor(rawVh / step) * step;
+  return Math.max(min, Math.min(start, stepped));
+}
+
+/**
+ * O-15：估算误差校正轮——按一次测量的超出像素与行高算出还要删的行数（≤ maxRows），
+ * 不在 while 里每删一行读一次 offsetHeight。
+ */
+export function fitPopExtraRows(overPx: number, rowH: number, maxRows = 8): number {
+  if (overPx <= 0 || rowH <= 0) return 0;
+  return Math.max(0, Math.min(maxRows, Math.ceil(overPx / rowH)));
+}
+
+/**
+ * O-13 / O-21：悬停协同高亮键集合（CORE_/VAN_ 归一）。
+ * 渲染层只缓存这个 Set，不再长期持有整份 CardDetailVM；DOM 重建后按 Set 重涂。
+ */
+export function synergyKeySet(
+  cardId: string,
+  det: {
+    related: readonly { cardId: string }[];
+    parents: readonly { cardId: string }[];
+    dynamic?: { cards?: readonly { cardId: string }[] } | null;
+  },
+  possibleIds: string,
+): Set<string> {
+  const ids = new Set<string>([stripSetPrefix(cardId)]);
+  for (const c of det.related) ids.add(stripSetPrefix(c.cardId));
+  for (const c of det.parents) ids.add(stripSetPrefix(c.cardId));
+  for (const c of det.dynamic?.cards ?? []) ids.add(stripSetPrefix(c.cardId));
+  for (const id of possibleIds.split(',')) {
+    if (id) ids.add(stripSetPrefix(id));
+  }
+  return ids;
+}
+
+/** 某个 [data-card-id] 元素是否应带 .synergy（与 applyDeckSynergy 同口径） */
+export function synergyLinked(opts: {
+  elCardId: string | undefined;
+  elPossibleIds: string | undefined;
+  hoverKey: string;
+  keys: ReadonlySet<string>;
+  includeSelf: boolean;
+}): boolean {
+  if (!opts.elCardId) return false;
+  const selfKey = stripSetPrefix(opts.elCardId);
+  const selfOk = opts.includeSelf || selfKey !== opts.hoverKey;
+  if (opts.keys.has(selfKey) && selfOk) return true;
+  const poolKeys = (opts.elPossibleIds ?? '').split(',').filter(Boolean);
+  return poolKeys.some((k) => stripSetPrefix(k) === opts.hoverKey);
+}
+
+/**
+ * O-22：穿透状态去重——clickThroughLocked 翻转时上次已发值失效，必须重发；
+ * 否则只在最终值变化时发。返回下一份记忆与是否发送。
+ */
+export interface IgnoreSendMemo {
+  lastSent: boolean | null;
+  lastLocked: boolean | null;
+}
+
+export function nextIgnoreSend(
+  memo: IgnoreSendMemo,
+  locked: boolean,
+  ignore: boolean,
+): { send: boolean; value: boolean; memo: IgnoreSendMemo } {
+  const value = locked ? true : ignore;
+  const lockFlipped = memo.lastLocked !== null && memo.lastLocked !== locked;
+  const send = lockFlipped || memo.lastSent !== value;
+  return { send, value, memo: { lastSent: send ? value : memo.lastSent, lastLocked: locked } };
+}
+
+/**
+ * O-05：对手列显示的盘面——只有重摆模式内才用导入的假对手盘；退出重摆立即回到真实对手。
+ */
+export function bgCombatOppColumn<Card>(
+  resimMode: boolean,
+  resimOpp: readonly Card[] | null,
+  opp: { turn: number; cards: readonly Card[] } | null,
+): { turn: number; cards: readonly Card[] } | null {
+  if (resimMode && resimOpp) return { turn: opp?.turn ?? 0, cards: resimOpp };
+  return opp;
+}
+
+/**
+ * O-12：主播遮罩位置必须是 0–1 比例；像素值误入（>1）不再静默回退默认而是报告非法，
+ * 渲染层据此告警一次。{-1,-1} 是「用默认」哨兵，视为合法。
+ */
+export function ratioPosState(
+  pos: { x: number; y: number } | undefined | null,
+): 'default' | 'ratio' | 'invalid' {
+  if (!pos) return 'default';
+  if (pos.x < 0 || pos.y < 0) return 'default';
+  if (pos.x <= 1 && pos.y <= 1) return 'ratio';
+  return 'invalid';
+}
+
+/** O-14：联动键 Set 版（原位 patch 每行 O(1)） */
+export function oppCreatedLinkKeySet(opp: {
+  hand?: readonly OppLinkCard[];
+  summoned?: readonly OppLinkCard[];
+}): ReadonlySet<string> {
+  return new Set(oppCreatedLinkKeys(opp));
+}
+
+export function cardLinkedToOppSet(cardId: string, linkKeys: ReadonlySet<string>): boolean {
+  const key = stripSetPrefix(cardId);
+  return !!key && linkKeys.has(key);
 }

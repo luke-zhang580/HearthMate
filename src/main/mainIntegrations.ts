@@ -37,8 +37,9 @@ import {
 } from './httpOverlay';
 import {
   MemoryReaderService,
-  arenaDeckFingerprint,
-  pickArenaMemoryDeck,
+  applyMemoryArenaDeck,
+  arenaDeckFrameStatsShouldLog,
+  formatArenaDeckFrameStats,
   rankForFormat,
 } from './memoryReader';
 import { enqueuePendingSidecarEnrichment, type PendingSidecarEnrichment } from './stats';
@@ -146,6 +147,8 @@ export function syncTwitchBot(): void {
       host.ctx.twitchBot = new TwitchBot(
         () => twitchDeckShare(host.ctx.tracker?.deckVM()),
         () => todayRecord(),
+        // 机器人回复走 locales（A-29）
+        { text: (key, fallback) => host.ctx.i18n.t(key, fallback) },
       );
       host.ctx.twitchBot.setStatusListener(() => host.broadcast());
     }
@@ -198,6 +201,8 @@ export function syncHttpOverlay(): void {
       } catch {
         persistedToken = '';
       }
+      // 曾有 token 却解不开（跨机器恢复的 safeStorage 密文）：重新生成并标记，状态页提示旧地址失效（M-28）
+      host.ctx.httpOverlayTokenReset = !!persistedRaw && !persistedToken;
       const candidate = new HttpOverlayServer(persistedToken);
       if (
         httpOverlayTokenNeedsPersist(
@@ -260,9 +265,6 @@ export function syncHttpOverlay(): void {
   }
 }
 
-/** 上次已写入 ArenaStore 的内存牌集指纹，避免每轮 sidecar 轮询重复 persist */
-let lastAppliedArenaDeckFp = '';
-
 /**
  * 启动 catchup 时侧车尚未就绪的对局；进程内有效，上限见 enqueuePendingSidecarEnrichment。
  * 不写 mainContext（避免与并行代理抢 types/context），语义等同 appCtx 上的内存列表。
@@ -301,31 +303,44 @@ export function applyPendingSidecarEnrichment(): boolean {
   return changed;
 }
 
-/** Firestone m_slots → 当前 run 权威牌集；有变更时抬 arenaRevision。 */
+/**
+ * Firestone m_slots → 当前 run 权威牌集；侧车 m_undergroundActive 回写 run.mode。
+ * 门禁与计数在 applyMemoryArenaDeck（A-01 / A-04）：无进行中轮次 / 空快照只计数不写、不建轮。
+ * 有变更时抬 arenaRevision。
+ */
 export function applyMemoryArenaDeckFromReader(): boolean {
   const store = host.ctx.arenaStore;
   const mem = host.ctx.memoryReader?.current;
-  if (!store || !mem?.arenaDecks) return false;
-  const run = store.current();
-  const slots = pickArenaMemoryDeck({
-    decks: mem.arenaDecks,
-    undergroundActive: mem.arenaUndergroundActive,
-    redrafting: run?.redrafting,
-    mode: run?.mode ?? '',
-  });
-  if (!slots) return false;
-  const fp = arenaDeckFingerprint(slots);
-  // 空 slots 也是合法权威态（刚开打）；与上次相同则跳过
-  if (fp === lastAppliedArenaDeckFp && run?.deck) {
-    const curFp = arenaDeckFingerprint(run.deck);
-    if (curFp === fp) return false;
-  }
-  const changed = store.applyAuthoritativeSlots(slots, { clearRedrafting: true });
-  if (changed) {
-    lastAppliedArenaDeckFp = fp;
-    host.ctx.arenaRevision++;
-  }
+  if (!store || !mem) return false;
+  const now = Date.now();
+  const r = applyMemoryArenaDeck({ store, mem, state: host.ctx.arenaMemoryDeckApply, now });
+  if (r.key) publishArenaDeckFrameStats(now);
+  const changed = r.deckChanged || r.modeChanged;
+  if (changed) host.ctx.arenaRevision++;
   return changed;
+}
+
+/**
+ * A-01 影响度量的低频出口：每 60 s 或键集合变化时刷新 AppState 快照并打一条汇总日志，
+ * 便于真机评估后再裁决是否去掉非选秀场景的 m_draftDeck 读取（Q6）。
+ */
+function publishArenaDeckFrameStats(now: number): void {
+  const stats = host.ctx.arenaMemoryDeckApply.stats;
+  const keyCount = Object.keys(stats).length;
+  if (
+    !arenaDeckFrameStatsShouldLog({
+      now,
+      lastLogAt: host.ctx.arenaDeckFrameStatsLogAt,
+      keyCount,
+      lastKeyCount: host.ctx.arenaDeckFrameStatsLogKeys,
+    })
+  ) {
+    return;
+  }
+  host.ctx.arenaDeckFrameStatsLogAt = now;
+  host.ctx.arenaDeckFrameStatsLogKeys = keyCount;
+  host.ctx.arenaDeckFrameStatsPublished = JSON.parse(JSON.stringify(stats));
+  console.log(`[arena] sidecar deck frames: ${formatArenaDeckFrameStats(stats)}`);
 }
 
 export function syncMemoryReader(): void {

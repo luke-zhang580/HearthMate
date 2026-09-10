@@ -4,8 +4,10 @@ import {
   diedAfterMyLastTurn,
   handAffectCards,
   lastPlayedTurnOf,
+  mixtapeOracleCards,
   remainingDrawPoolCards,
   resolveDeckAffectRelated,
+  zoneMatchesGenPool,
 } from '../trackerRelated';
 import type { CardData } from '../cards';
 import type { DeckEntry } from '../trackerModel';
@@ -95,4 +97,36 @@ test('diedAfterMyLastTurn / lastPlayedTurnOf', () => {
   assert.equal(lastPlayedTurnOf('me', 4, true), 2);
   assert.equal(lastPlayedTurnOf('opp', 4, true), 3);
   assert.equal(lastPlayedTurnOf('me', 0, false), null);
+});
+
+test('mixtapeOracleCards：X 与 CORE_X 同一张卡只列一次，未知身份只计数（C-19）', () => {
+  const coreFireball = { ...fireball, id: 'CORE_CS2_029' };
+  const res = mixtapeOracleCards(
+    [
+      ['CS2_029', 1],
+      ['CORE_CS2_029', 2],
+      ['CS2_182', 1],
+      ['UNKNOWN_1', 3],
+    ],
+    (id) => ({ CS2_029: fireball, CORE_CS2_029: coreFireball, CS2_182: yeti })[id],
+  );
+  assert.deepEqual(
+    res.cards.map((c) => c.id),
+    ['CS2_029', 'CS2_182'],
+  );
+  assert.equal(res.unknownCount, 3);
+});
+
+test('zoneMatchesGenPool：无职业限定只做形态匹配，不再靠魔法串冒充职业（C-08）', () => {
+  const rogueSpell = { ...fireball, cardClass: 'ROGUE' };
+  // anyClass 未写、klass 未知：对局内集合仍按形态匹配（牌库里的牌本来就是自己的）
+  assert.equal(zoneMatchesGenPool(rogueSpell, { type: 'SPELL' }, undefined), true);
+  assert.equal(zoneMatchesGenPool(rogueSpell, { type: 'MINION' }, undefined), false);
+  // classOnly 仍要职业：未知职业 → 不匹配；已知同职业 → 匹配
+  assert.equal(
+    zoneMatchesGenPool(rogueSpell, { type: 'SPELL', classOnly: true }, undefined),
+    false,
+  );
+  assert.equal(zoneMatchesGenPool(rogueSpell, { type: 'SPELL', classOnly: true }, 'ROGUE'), true);
+  assert.equal(zoneMatchesGenPool(rogueSpell, { type: 'SPELL', classOnly: true }, 'MAGE'), false);
 });

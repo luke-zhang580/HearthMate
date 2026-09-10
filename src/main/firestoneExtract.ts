@@ -54,14 +54,19 @@ export function firestoneExtensionsRoot(
   return path.join(localAppData, 'Overwolf', 'Extensions', FIRESTONE_EXT_ID);
 }
 
+/** 同前缀多份 chunk 时取 mtime 最新者（D-32：此前按文件大小取「最新」）；同 mtime 再按大小 */
 function newestJs(dir: string, prefix: string): string | undefined {
   if (!fs.existsSync(dir)) return undefined;
   const hits = fs
     .readdirSync(dir)
     .filter((name) => name.startsWith(prefix) && name.endsWith('.js'))
-    .map((name) => path.join(dir, name));
-  hits.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
-  return hits[0];
+    .map((name) => {
+      const file = path.join(dir, name);
+      const stat = fs.statSync(file);
+      return { file, mtimeMs: stat.mtimeMs, size: stat.size };
+    });
+  hits.sort((a, b) => b.mtimeMs - a.mtimeMs || b.size - a.size);
+  return hits[0]?.file;
 }
 
 export function findLocalFirestone(
@@ -153,7 +158,9 @@ function parseListBody(
   return out;
 }
 
-function parseNamedCardLists(src: string, cardIds: Map<string, string>): Map<string, string[]> {
+const NAMED_LIST_PASSES = 8;
+
+function collectNamedListBodies(src: string): Map<string, string> {
   const raw = new Map<string, string>();
   const declRe = /(?:const\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[/g;
   for (const m of src.matchAll(declRe)) {
@@ -165,19 +172,33 @@ function parseNamedCardLists(src: string, cardIds: Map<string, string>): Map<str
     if (close < 0) continue;
     raw.set(name, src.slice(bracket + 1, close));
   }
-  const named = new Map<string, string[]>();
-  for (let pass = 0; pass < 8; pass++) {
-    let progress = false;
-    for (const [name, body] of raw) {
-      const resolved = parseListBody(body, cardIds, named);
-      if (!resolved) continue;
-      const prev = named.get(name);
-      if (!prev || prev.length < resolved.length) {
-        named.set(name, resolved.slice(0, MAX_GROUP_CARDS));
-        progress = true;
-      }
+  return raw;
+}
+
+/** 一轮具名组解析；返回本轮是否有新进展（有则需再跑一轮解析嵌套 spread） */
+function resolveNamedListsPass(
+  raw: Map<string, string>,
+  cardIds: Map<string, string>,
+  named: Map<string, string[]>,
+): boolean {
+  let progress = false;
+  for (const [name, body] of raw) {
+    const resolved = parseListBody(body, cardIds, named);
+    if (!resolved) continue;
+    const prev = named.get(name);
+    if (!prev || prev.length < resolved.length) {
+      named.set(name, resolved.slice(0, MAX_GROUP_CARDS));
+      progress = true;
     }
-    if (!progress) break;
+  }
+  return progress;
+}
+
+function parseNamedCardLists(src: string, cardIds: Map<string, string>): Map<string, string[]> {
+  const raw = collectNamedListBodies(src);
+  const named = new Map<string, string[]>();
+  for (let pass = 0; pass < NAMED_LIST_PASSES; pass++) {
+    if (!resolveNamedListsPass(raw, cardIds, named)) break;
   }
   return named;
 }
@@ -325,6 +346,64 @@ export function extractFirestonePackFromInstall(install: FirestoneInstall): Fire
     version: install.version,
     mainJs,
   });
+}
+
+/** 让出事件循环一拍（setImmediate），避免多 MB 全文正则连续占用主线程 */
+function yieldToLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/**
+ * 分块异步解包（D-06 内部实现）：每个解析阶段（CardIds 表、具名组每一轮、三张 related 表、
+ * 端点抓取）之间让出事件循环，供协调层在窗口创建后后台执行。结果与同步版本完全一致；
+ * 同步 extractFirestonePackFromSource 保留给测试与 CLI。
+ */
+export async function extractFirestonePackFromSourceAsync(
+  relatedJs: string,
+  opts?: { version?: string; mainJs?: string; now?: number; yieldFn?: () => Promise<void> },
+): Promise<FirestonePack> {
+  const yieldFn = opts?.yieldFn ?? yieldToLoop;
+  const cardIds = parseCardIds(relatedJs);
+  await yieldFn();
+  const raw = collectNamedListBodies(relatedJs);
+  const named = new Map<string, string[]>();
+  for (let pass = 0; pass < NAMED_LIST_PASSES; pass++) {
+    if (!resolveNamedListsPass(raw, cardIds, named)) break;
+    await yieldFn();
+  }
+  const groups = Object.fromEntries(named);
+  const tables: Record<string, string[]>[] = [];
+  for (const exportName of ['BG_RELATED_CARDS', 'JAIL_RELATED_CARDS', 'RELATED_CARDS_DATA']) {
+    tables.push(parseRelatedObject(relatedJs, exportName, cardIds, named));
+    await yieldFn();
+  }
+  const pack: FirestonePack = {
+    version: opts?.version ?? '0',
+    extractedAt: opts?.now ?? Date.now(),
+    related: mergeRelated(...tables),
+    groups,
+  };
+  if (opts?.mainJs) {
+    const endpoints = extractEndpointsFromMain(opts.mainJs);
+    if (Object.keys(endpoints).length) pack.endpoints = endpoints;
+  }
+  return pack;
+}
+
+/** 异步读盘 + 分块解包；协调层（bootStores）应在 whenReady 之后调用此版本 */
+export async function extractFirestonePackFromInstallAsync(
+  install: FirestoneInstall,
+): Promise<FirestonePack> {
+  const relatedJs = await fs.promises.readFile(install.relatedJs, 'utf8');
+  let mainJs: string | undefined;
+  if (install.mainJs) {
+    try {
+      mainJs = await fs.promises.readFile(install.mainJs, 'utf8');
+    } catch {
+      mainJs = undefined;
+    }
+  }
+  return extractFirestonePackFromSourceAsync(relatedJs, { version: install.version, mainJs });
 }
 
 export function extractLocalFirestonePack(

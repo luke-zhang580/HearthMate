@@ -4,7 +4,17 @@ import * as os from 'node:os';
 import { CardsDb, CardData } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { secretIdsFromRelatedCards, secretSourceEliminations } from '../hs/secrets';
+import {
+  SECRET_MANUAL_ONLY_IDS,
+  SECRET_TRIGGER_CONDITIONS,
+  SECRET_TRIGGERS,
+  secretIdsFromRelatedCards,
+  secretSourceEliminations,
+  secretsEliminatedBy,
+  secretTriggerInfo,
+  type SecretTrigger,
+  type SecretTriggerCtx,
+} from '../hs/secrets';
 import {
   fullEntity,
   G,
@@ -378,4 +388,64 @@ test('secret pool: CORE 复刻候选经归一化命中基础 id 规则（CORE_CS
   atk([P('TAG_CHANGE Entity=11 tag=DAMAGE value=4')]);
   atk([]);
   assert.equal(reck().possible, false, '规则表按基础 id（CS3_016）命中 CORE 复刻候选');
+});
+
+/** 让每个「可确认」条件都满足的上下文：非仅手动的条件必须全部返回 true */
+const SATISFIED_CTX: SecretTriggerCtx = {
+  ownerMinionsInPlay: 2,
+  ownerBoardOccupancy: 2,
+  actorMinionsInPlay: 3,
+  ownerHandSize: 5,
+  actorCardsPlayedThisTurn: 3,
+  actorCardsDrawnThisTurn: 2,
+  playedEnteredHandThisTurn: true,
+  targetHasDivineShield: false,
+  attackerIsHero: false,
+  diedHasDeathrattle: false,
+  isActorTurn: true,
+  ownerHasUnknownInPlay: false,
+  minionDamageDealt: 3,
+};
+
+test('SECRET_MANUAL_ONLY_IDS 与常量 false 条件双向一致（C-07）', () => {
+  for (const id of SECRET_MANUAL_ONLY_IDS) {
+    assert.ok(SECRET_TRIGGERS[id], `${id} 仅手动但不在触发表`);
+    const cond = SECRET_TRIGGER_CONDITIONS[id];
+    assert.ok(cond, `${id} 仅手动却没有条件（条件应由 Set 派生）`);
+    assert.equal(cond!(SATISFIED_CTX), false, `${id} 仅手动条件必须恒 false`);
+    assert.equal(secretTriggerInfo(id).manualOnly, true);
+    assert.equal(secretTriggerInfo(id).conditional, false);
+  }
+  for (const [id, cond] of Object.entries(SECRET_TRIGGER_CONDITIONS)) {
+    assert.ok(SECRET_TRIGGERS[id], `${id} 有条件但不在触发表`);
+    if (SECRET_MANUAL_ONLY_IDS.has(id)) continue;
+    assert.equal(
+      cond(SATISFIED_CTX),
+      true,
+      `${id} 条件在全满足上下文下应为 true，否则它其实是仅手动`,
+    );
+  }
+  // 任一触发都不会把仅手动奥秘排除掉
+  const triggers = new Set<SecretTrigger>();
+  for (const list of Object.values(SECRET_TRIGGERS)) for (const t of list) triggers.add(t);
+  for (const t of triggers) {
+    const out = secretsEliminatedBy(t, SATISFIED_CTX);
+    for (const id of SECRET_MANUAL_ONLY_IDS)
+      assert.ok(!out.includes(id), `${t} 排除了仅手动 ${id}`);
+  }
+});
+
+test('secretsEliminatedBy 倒排索引与逐表扫描结果一致（C-15）', () => {
+  const triggers = new Set<SecretTrigger>();
+  for (const list of Object.values(SECRET_TRIGGERS)) for (const t of list) triggers.add(t);
+  for (const t of triggers) {
+    const expected = Object.entries(SECRET_TRIGGERS)
+      .filter(([, list]) => list.includes(t))
+      .map(([id]) => id)
+      .filter((id) => {
+        const cond = SECRET_TRIGGER_CONDITIONS[id];
+        return !cond || cond({});
+      });
+    assert.deepEqual(secretsEliminatedBy(t), expected, `trigger ${t}`);
+  }
 });

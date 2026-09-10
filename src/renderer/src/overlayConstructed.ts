@@ -2,7 +2,12 @@
  * 悬浮层构筑 / 对手 / 竞技场选秀面板入口（barrel）。
  * 分节在 ./overlayConstructed/：state（宿主 + 指纹）、deck、opp、arena。
  */
-export { initOverlayConstructed, type OverlayConstructedHost } from './overlayConstructed/state.js';
+export {
+  initOverlayConstructed,
+  invalidateOverlayFps,
+  type OverlayConstructedHost,
+  type OverlayFpKey,
+} from './overlayConstructed/state.js';
 export {
   drawStatsSection,
   renderDeckPanel,

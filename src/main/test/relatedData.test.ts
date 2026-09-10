@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { fetchRelatedFromBlizzard, isValidRelatedData, RelatedFetchError } from '../relatedData';
 
 /** 永不返回数据、但会响应 AbortSignal 的假 fetch（真实 fetch 被 abort 时以 AbortError 拒绝） */
@@ -198,4 +200,52 @@ test('fetchRelatedFromBlizzard: 缺字段或非法卡牌结构整体失败', asy
   } finally {
     globalThis.fetch = orig;
   }
+});
+
+test('fetchRelatedFromBlizzard: 走 fetchSafe 统一重试，4xx 不再白重试（D-24）', async () => {
+  const orig = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response('nope', { status: 404 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      () => fetchRelatedFromBlizzard(undefined, 40, { maxAttempts: 3, retryBaseDelayMs: 1 }),
+      (err: unknown) => err instanceof RelatedFetchError && err.page === 1,
+    );
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal(calls, 1, '确定性 4xx 只发一次；此前自造退避会重试满 3 次');
+});
+
+test('fetchRelatedFromBlizzard: 结构非法是确定性失败，不进入重试（D-24）', async () => {
+  const orig = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response(JSON.stringify({ pageCount: 1, cards: 'nope' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      () => fetchRelatedFromBlizzard(undefined, 40, { maxAttempts: 3, retryBaseDelayMs: 1 }),
+      (err: unknown) =>
+        err instanceof RelatedFetchError && /invalid cards payload/.test(err.message),
+    );
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal(calls, 1);
+});
+
+test('relatedData 源码锁：不再自造 AbortController + 裸 fetch + 自实现退避（D-24）', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../src/main/relatedData.ts'), 'utf8');
+  assert.doesNotMatch(src, /new AbortController\(\)/);
+  assert.doesNotMatch(src, /await fetch\(/);
+  assert.doesNotMatch(src, /function sleep\(/);
+  assert.match(src, /fetchJsonLimited/);
 });

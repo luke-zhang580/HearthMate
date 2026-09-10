@@ -10,14 +10,10 @@ import {
   type DeckAffectKind,
   type DeckAffectRule,
 } from './hs/deckAffect';
-import { cardMatchesGenPool, type GenPoolFilter } from './hs/outFinder';
+import { cardMatchesGenPool, cardMatchesGenPoolShape, type GenPoolFilter } from './hs/outFinder';
 import { oracleBaseId, type OracleKind } from './hs/oracles';
-import {
-  cardMatchesDrawPool,
-  drawPoolOf,
-  stripSetPrefix,
-  type DrawPoolFilter,
-} from './hs/poolRules';
+import { cardMatchesDrawPool, drawPoolOf, type DrawPoolFilter } from './hs/poolRules';
+import { stripSetPrefix } from '../shared/cardId.js';
 import type { DeckEntry, GraveEntry, GraveKind } from './trackerModel';
 
 export function sortRelatedCards(cards: CardData[]): CardData[] {
@@ -124,7 +120,10 @@ export function sortGenPool(cards: CardData[]): CardData[] {
   return sortRelatedCards(cards);
 }
 
-/** 对局内集合：无职业限定时不按玩家职业+中立裁剪；classOnly / excludePlayerClass / poolClasses 仍要职业。 */
+/**
+ * 对局内集合：无职业限定时只做形态匹配（不按玩家职业+中立裁剪）；
+ * classOnly / excludePlayerClass / poolClasses 仍要职业，走完整匹配。
+ */
 export function zoneMatchesGenPool(card: CardData, filter: GenPoolFilter, klass?: string): boolean {
   const classLocked = !!(
     filter.classOnly ||
@@ -134,7 +133,7 @@ export function zoneMatchesGenPool(card: CardData, filter: GenPoolFilter, klass?
   if (classLocked) {
     return cardMatchesGenPool(card, { ...filter, source: undefined, anyClass: undefined }, klass);
   }
-  return cardMatchesGenPool(card, { ...filter, source: undefined, anyClass: true }, 'ZONE');
+  return cardMatchesGenPoolShape(card, { ...filter, source: undefined });
 }
 
 /** 对局内集合的相对过滤器：最高费 / 前 N 张不同卡。 */
@@ -285,17 +284,25 @@ export function tessOracleCards(
   };
 }
 
+/** Mixtape：同一张卡（剥 CORE_/VAN_ 后同 id）只列一次，X 与 CORE_X 不再各成一条（C-19）。 */
 export function mixtapeOracleCards(
   oppPlayed: Iterable<[string, number]>,
   getCard: (cardId: string) => CardData | undefined,
 ): { kind: 'oracle'; oracleKind: 'mixtape'; cards: CardData[]; unknownCount?: number } {
   const cards: CardData[] = [];
+  const seen = new Set<string>();
   let unknownCount = 0;
   for (const [id, n] of oppPlayed) {
     if (n <= 0) continue;
     const card = getCard(id);
-    if (card) cards.push(card);
-    else unknownCount += n;
+    if (!card) {
+      unknownCount += n;
+      continue;
+    }
+    const key = stripSetPrefix(card.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cards.push(card);
   }
   return {
     kind: 'oracle',

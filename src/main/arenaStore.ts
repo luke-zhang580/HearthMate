@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import { readTextFileWithRetry, writeJsonAtomic } from './fsSafe';
+import { compareKey } from './collate';
 
 export interface ArenaPick {
   cardId: string;
@@ -29,6 +30,12 @@ function newId(): string {
 
 /** 轮抽记录滚动上限（随使用无限增长，而非卡池封顶） */
 export const MAX_ARENA_RUNS = 500;
+
+/** clearCompletedRuns 的备份文件名：`<arena.json 去掉扩展名>.pre-clear-<ts>.json` */
+export function arenaPreClearBackupFile(file: string, ts: number): string {
+  const base = file.endsWith('.json') ? file.slice(0, -'.json'.length) : file;
+  return `${base}.pre-clear-${ts}.json`;
+}
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 
 function sanitizeArenaRun(raw: unknown): ArenaRun | null {
@@ -99,10 +106,16 @@ function sanitizeArenaRun(raw: unknown): ArenaRun | null {
 
 /** run 数组可能为“当前项置尾”的操作顺序；统计窗口必须按真实开始时间计算。 */
 export function sortArenaRunsChronologically(runs: readonly ArenaRun[]): ArenaRun[] {
-  return [...runs].sort((a, b) => a.startTs - b.startTs || a.id.localeCompare(b.id));
+  return [...runs].sort((a, b) => a.startTs - b.startTs || compareKey(a.id, b.id));
 }
 
 export type ArenaMode = 'normal' | 'underground';
+
+/**
+ * setRunMode 的三态结果（R-21）：'ok' 已写入、'unchanged' 轮次在但值没变、'notfound' 轮次不存在。
+ * 调用方（IPC → 渲染层下拉）只在 'notfound' 时回滚显示值。
+ */
+export type SetRunModeResult = 'ok' | 'unchanged' | 'notfound';
 
 export function arenaModeFromGameType(gameType: string | undefined): ArenaMode | undefined {
   if (gameType === 'GT_UNDERGROUND_ARENA') return 'underground';
@@ -118,18 +131,6 @@ export function isArenaMatchGameType(gameType: string | undefined): boolean {
   return arenaModeFromGameType(gameType) !== undefined;
 }
 
-export function arenaModeShouldApplyOnMatch(catchup: boolean): boolean {
-  return !catchup;
-}
-
-export function arenaModeDidChange(changed: boolean): boolean {
-  return changed;
-}
-
-export function arenaFlushOk(ok: boolean): boolean {
-  return ok;
-}
-
 export function arenaStatsModeField<T>(
   mode: T | undefined | null,
   present = true,
@@ -141,8 +142,9 @@ export function arenaMatchesOf<T extends { gameType?: string }>(matches: readonl
   return matches.filter((m) => isArenaMatchGameType(m.gameType));
 }
 
-export function arenaRunsNewestFirst<T>(rows: T[]): T[] {
-  return rows.reverse();
+/** 倒序副本；不改动入参（纯函数）。 */
+export function arenaRunsNewestFirst<T>(rows: readonly T[]): T[] {
+  return [...rows].reverse();
 }
 
 export function arenaRunNextStartTs(nextRun: { startTs: number } | undefined): number {
@@ -204,12 +206,14 @@ export function arenaCardIsLegendary(rarity: string | undefined): boolean {
  * 折叠开头连续多张不同传说，只保留最终确认的那张面卡；其后的非传说/普通选牌不动。
  * - 前缀内出现重复 id → 视为再次点开/确认，取最后一次；
  * - 若提供 packageOwnerOf 且前缀后第一张属于某面卡礼包 → 取该面卡；
- * - 否则无法判断时不折叠（交给快照/日志缓冲路径）。
+ * - 否则无法判断时不折叠（交给快照/日志缓冲路径）；
+ * - assumeBrowse（A-22）：调用方已确知这段前缀是在「卡库未就绪、实时缓冲分支未生效」的
+ *   重放里落下的，此时按 commitLegendaryBrowse 同口径取最后一张，使结果与卡库就绪时一致。
  */
 export function collapseArenaLegendaryBrowsePrefix<T extends { cardId: string }>(
   picks: readonly T[],
   isLegendary: (cardId: string) => boolean,
-  opts?: { packageOwnerOf?: (cardId: string) => string | undefined },
+  opts?: { packageOwnerOf?: (cardId: string) => string | undefined; assumeBrowse?: boolean },
 ): T[] {
   let i = 0;
   while (i < picks.length && isLegendary(picks[i]!.cardId)) i++;
@@ -233,6 +237,7 @@ export function collapseArenaLegendaryBrowsePrefix<T extends { cardId: string }>
     }
     if (hasDup) selectedId = ids[ids.length - 1];
   }
+  if (!selectedId && opts?.assumeBrowse) selectedId = ids[ids.length - 1];
   if (!selectedId) return [...picks];
 
   const selected = [...prefix].reverse().find((p) => p.cardId === selectedId);
@@ -265,7 +270,7 @@ export function clampArenaPicksByCopyLimits<T extends { cardId: string }>(
 export function normalizeArenaPicks<T extends { cardId: string }>(
   picks: readonly T[],
   rarityOf: (cardId: string) => string | undefined,
-  opts?: { packageOwnerOf?: (cardId: string) => string | undefined },
+  opts?: { packageOwnerOf?: (cardId: string) => string | undefined; assumeBrowse?: boolean },
 ): T[] {
   const collapsed = collapseArenaLegendaryBrowsePrefix(
     picks,
@@ -305,32 +310,95 @@ export function arenaRunRefCards<M, T>(
   return make(cloudMap, runClass);
 }
 
+export type ArenaRunRecord = {
+  wins: number;
+  losses: number;
+  observedMode?: ArenaMode;
+  /** 每局按自身 gameType 归到各自模式的分账（混模式窗口不再整体丢弃） */
+  byMode: {
+    normal: { wins: number; losses: number };
+    underground: { wins: number; losses: number };
+  };
+};
+
 /**
- * 把时间窗内的竞技场对局记到一轮：普通/地下不可互相回退；
- * 窗口里出现两种模式且 run 未标明时，不记 W/L。
+ * 把一轮时间窗内的竞技场对局记账：每局按自身 gameType 归到各自模式（byMode）。
+ * - run 已标明模式：W/L 只取该模式（普通/地下不可互相回退）；
+ * - 未标明：窗口只出现一种模式 → 该模式；两种都有 → 取局数多的一方为 observedMode，
+ *   局数相同则 observedMode 未知、W/L 为两模式合计（不再归零）。
  */
+export function arenaRunRecordFromMatches(
+  storedMode: ArenaMode | undefined,
+  windowMatches: readonly { gameType?: string; result: string }[],
+): ArenaRunRecord {
+  const byMode = {
+    normal: { wins: 0, losses: 0 },
+    underground: { wins: 0, losses: 0 },
+  };
+  for (const m of windowMatches) {
+    const mode = arenaModeFromGameType(m.gameType ?? '');
+    if (!mode) continue;
+    if (m.result === 'WON') byMode[mode].wins++;
+    else if (m.result === 'LOST') byMode[mode].losses++;
+  }
+  const games = (mode: ArenaMode) => byMode[mode].wins + byMode[mode].losses;
+  let observedMode = storedMode;
+  if (!observedMode) {
+    const n = games('normal');
+    const u = games('underground');
+    if (n > u) observedMode = 'normal';
+    else if (u > n) observedMode = 'underground';
+  }
+  if (observedMode) {
+    return {
+      wins: byMode[observedMode].wins,
+      losses: byMode[observedMode].losses,
+      observedMode,
+      byMode,
+    };
+  }
+  return {
+    wins: byMode.normal.wins + byMode.underground.wins,
+    losses: byMode.normal.losses + byMode.underground.losses,
+    byMode,
+  };
+}
+
+/** 兼容签名：先按时间窗过滤再记账（批量场景请用 groupArenaMatchesByRun 避免 O(轮次×战绩)）。 */
 export function arenaRunWindowRecord(
   startTs: number,
   nextStartTs: number,
   storedMode: ArenaMode | undefined,
   matches: readonly { ts: number; gameType?: string; result: string }[],
-): { wins: number; losses: number; observedMode?: ArenaMode } {
-  const windowMatches = matches.filter((m) => m.ts >= startTs && m.ts < nextStartTs);
-  const inferred = new Set<ArenaMode>();
-  for (const m of windowMatches) {
-    const mode = arenaModeFromGameType(m.gameType ?? '');
-    if (mode) inferred.add(mode);
+): ArenaRunRecord {
+  return arenaRunRecordFromMatches(
+    storedMode,
+    matches.filter((m) => m.ts >= startTs && m.ts < nextStartTs),
+  );
+}
+
+/**
+ * 把竞技场战绩按轮次时间窗分组（双指针，O(runs + matches log matches)）。
+ * runs 必须已按 startTs 升序（sortArenaRunsChronologically）；每轮窗口 [startTs, 下一轮 startTs)。
+ * 早于首轮的对局不归任何轮。
+ */
+export function groupArenaMatchesByRun<M extends { ts: number }>(
+  runs: readonly { startTs: number }[],
+  matches: readonly M[],
+): M[][] {
+  const sorted = [...matches].sort((a, b) => a.ts - b.ts);
+  const out: M[][] = runs.map(() => []);
+  let j = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const start = runs[i]!.startTs;
+    const end = arenaRunNextStartTs(runs[i + 1]);
+    while (j < sorted.length && sorted[j]!.ts < start) j++;
+    while (j < sorted.length && sorted[j]!.ts < end) {
+      out[i]!.push(sorted[j]!);
+      j++;
+    }
   }
-  const observedMode = storedMode ?? (inferred.size === 1 ? [...inferred][0] : undefined);
-  let wins = 0;
-  let losses = 0;
-  for (const m of windowMatches) {
-    const matchMode = arenaModeFromGameType(m.gameType ?? '');
-    if (!observedMode || matchMode !== observedMode) continue;
-    if (m.result === 'WON') wins++;
-    else if (m.result === 'LOST') losses++;
-  }
-  return { wins, losses, observedMode };
+  return out;
 }
 
 /** 竞技场轮抽记录（arena.json） */
@@ -381,6 +449,15 @@ export class ArenaStore {
    * 直到出现非传说选牌 / 快照 / 结束时，只提交最后确认的那一队。
    */
   private legendaryBrowse: ArenaPick[] = [];
+  /**
+   * A-22：一次性日志重放（arenaRepair）在卡库异步加载前执行，rarityOf 对所有 id 返回 undefined，
+   * 于是「传说团队预览」的实时缓冲分支（addPick → legendaryBrowse）整段不生效，
+   * 三张互不相同的传说会被原样落成三次选牌，而卡库就绪时只会留最后确认的那张。
+   * 重放期间把「读不到稀有度」的轮次记下来，setRarityOf 拿到真表后按同一口径补做折叠，
+   * 让结果不再取决于「修复 / 卡库加载」谁先跑（调用顺序仍建议由 M 组挪到卡库就绪后）。
+   */
+  private replaying = false;
+  private rarityBlindRunIds = new Set<string>();
   private readonly onProcessExit = (): void => {
     this.flush();
   };
@@ -443,7 +520,31 @@ export class ArenaStore {
   /** 卡库就绪后注入/更新稀有度查询，并裁剪已有选牌 */
   setRarityOf(rarityOf: ((cardId: string) => string | undefined) | undefined): boolean {
     this.rarityOf = rarityOf;
-    return rarityOf ? this.clampAllPicks() : false;
+    if (!rarityOf) return false;
+    // 先补做重放期缺失的团队预览折叠（A-22），再走常规裁剪
+    const renormalized = this.renormalizeRarityBlindRuns();
+    return this.clampAllPicks() || renormalized;
+  }
+
+  /** 重放期读不到稀有度的轮次：卡库就绪后按 commitLegendaryBrowse 同口径补折叠（A-22）。 */
+  private renormalizeRarityBlindRuns(): boolean {
+    const rarityOf = this.rarityOf;
+    if (!rarityOf || this.rarityBlindRunIds.size === 0) return false;
+    let changed = false;
+    for (const run of this.runs) {
+      if (!this.rarityBlindRunIds.has(run.id)) continue;
+      const next = normalizeArenaPicks(run.picks, rarityOf, { assumeBrowse: true });
+      if (
+        next.length !== run.picks.length ||
+        next.some((p, idx) => p.cardId !== run.picks[idx]?.cardId)
+      ) {
+        run.picks = next;
+        changed = true;
+      }
+    }
+    this.rarityBlindRunIds.clear();
+    if (changed) this.persist();
+    return changed;
   }
 
   /** 内存侧车礼包表：面卡 id → 子卡 id 列表 */
@@ -505,6 +606,10 @@ export class ArenaStore {
     }
     const safeCardId = String(cardId ?? '').slice(0, 128);
     if (!safeCardId || run.picks.length >= 100) return;
+    // A-22：重放期卡库还没就绪，读不到稀有度；记下该轮，setRarityOf 后补做团队预览折叠
+    if (this.replaying && this.rarityOf?.(safeCardId) === undefined) {
+      this.rarityBlindRunIds.add(run.id);
+    }
     const max = arenaPickMaxCopies(this.rarityOf?.(safeCardId));
     const have = run.picks.reduce((n, p) => n + (p.cardId === safeCardId ? 1 : 0), 0);
     if (have >= max) return;
@@ -716,27 +821,70 @@ export class ArenaStore {
     this.persist();
   }
 
+  /**
+   * 对局 gameType 回写轮次模式。给了 matchTs 时按时间窗定位轮次
+   * （[startTs, 下一轮 startTs)，与 W/L 归档同口径），冷启动 catchup 重放历史对局也能回写；
+   * 早于首轮的对局不落任何轮。不给 matchTs 时写 current()。
+   */
   setCurrentMode(mode: 'normal' | 'underground', matchTs?: number): boolean {
-    const run = this.current();
-    if (
-      !run ||
-      run.mode === mode ||
-      (matchTs != null && (!Number.isFinite(matchTs) || matchTs < run.startTs))
-    ) {
-      return false;
+    let run: ArenaRun | undefined;
+    if (matchTs != null) {
+      if (!Number.isFinite(matchTs)) return false;
+      run = this.runForMatchTs(matchTs);
+    } else {
+      run = this.current();
     }
+    if (!run || run.mode === mode) return false;
     run.mode = mode;
     this.persist();
     return true;
   }
 
-  /** UI 显式选择当前/历史轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次。 */
-  setRunMode(runId: string, mode: 'normal' | 'underground'): boolean {
+  /** 时间窗包含 matchTs 的轮次；早于首轮返回 undefined。 */
+  runForMatchTs(matchTs: number): ArenaRun | undefined {
+    const ordered = sortArenaRunsChronologically(this.runs);
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      if (ordered[i]!.startTs <= matchTs) return ordered[i];
+    }
+    return undefined;
+  }
+
+  /**
+   * 开始一份日志文件的重放（arenaRepair）。只用于标记「重放期读不到稀有度的轮次」（A-22），
+   * 不改变任何解析行为。
+   */
+  beginReplaySession(): void {
+    this.replaying = true;
+  }
+
+  /**
+   * 结束一份日志文件的重放（arenaRepair 跨文件重放）：提交缓冲，并清掉只在单个会话内
+   * 有意义的状态——mode 队列、结束边沿、传说预览、快照暂存——避免相邻会话的信号串连。
+   */
+  endReplaySession(): void {
+    this.replaying = false;
+    this.commitLegendaryBrowse();
+    this.finishContains();
+    this.modeRunIds = [];
+    this.lastModeSignal = undefined;
+    this.legendaryBrowse = [];
+    this.staging = null;
+    this.stagingRunId = null;
+    this.stagingTs = undefined;
+  }
+
+  /**
+   * UI 显式选择当前/历史轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次。
+   * 返回三态（R-21）：'ok' 写入成功、'unchanged' 轮次存在但值没变（UI 不必回滚下拉）、
+   * 'notfound' 轮次已不存在（UI 必须回滚下拉，否则显示一个从未生效的选择）。
+   */
+  setRunMode(runId: string, mode: 'normal' | 'underground'): SetRunModeResult {
     const run = this.runs.find((item) => item.id === runId);
-    if (!run || run.mode === mode) return false;
+    if (!run) return 'notfound';
+    if (run.mode === mode) return 'unchanged';
     run.mode = mode;
     this.persist();
-    return true;
+    return 'ok';
   }
 
   /**
@@ -814,25 +962,36 @@ export class ArenaStore {
     this.staging = null;
     const stagingTs = this.stagingTs;
     this.stagingTs = undefined;
-    let run = this.stagingRunId
+    const run = this.stagingRunId
       ? this.runs.find((item) => item.id === this.stagingRunId)
       : undefined;
     if (run && !this.modeRunIds.includes(run.id)) this.modeRunIds.push(run.id);
     this.stagingRunId = null;
-    this.applyAuthoritativeCardIds(ids, { run, ts: stagingTs, clearRedrafting: true });
+    // 日志快照是权威来源：没有可绑定的轮次时兜底新建（内存侧车路径不建轮，见 A-01）。
+    this.applyAuthoritativeCardIds(ids, {
+      run,
+      ts: stagingTs,
+      clearRedrafting: true,
+      createRun: true,
+    });
   }
 
   /**
    * 用权威 cardId 列表（Firestone DeckList / 日志 contains）替换当前 run 的 deck，
    * 并按数量对齐 picks。返回是否写入。
+   * 默认不新建轮次（A-01：侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 addPick）；
+   * 只有日志快照路径显式传 createRun 才兜底建轮。
    */
   applyAuthoritativeCardIds(
     ids: readonly string[],
-    opts?: { run?: ArenaRun; ts?: number; clearRedrafting?: boolean },
+    opts?: { run?: ArenaRun; ts?: number; clearRedrafting?: boolean; createRun?: boolean },
   ): boolean {
     let run = opts?.run;
     if (!run) run = this.current();
-    if (!run) run = this.appendRun(undefined, opts?.ts);
+    if (!run) {
+      if (!opts?.createRun) return false;
+      run = this.appendRun(undefined, opts?.ts);
+    }
     const safeIds = ids
       .map((id) => String(id ?? '').slice(0, 128))
       .filter(Boolean)
@@ -884,8 +1043,28 @@ export class ArenaStore {
     });
   }
 
-  /** 移除已结束轮次的历史记录（保留进行中）；返回删除条数。 */
+  /** 最近一次 clearCompletedRuns 的备份失败原因；成功或从未清理时 undefined。 */
+  lastClearError: string | undefined;
+
+  /**
+   * 移除已结束轮次的历史记录（保留进行中）；返回删除条数。
+   * 破坏性操作：先把当前全量写到 `<file>.pre-clear-<ts>.json`，备份失败即放弃（返回 0，
+   * lastClearError 透出原因），绝不在无备份的情况下删数据（§3.1）。
+   */
   clearCompletedRuns(): number {
+    this.lastClearError = undefined;
+    const doomed = this.runs.filter((r) => !!r.done).length;
+    if (doomed === 0) return 0;
+    try {
+      writeJsonAtomic(arenaPreClearBackupFile(this.file, Date.now()), { runs: this.runs }, 1);
+    } catch (err) {
+      this.lastClearError = err instanceof Error ? err.message : String(err);
+      console.warn(
+        '[arena] clearCompletedRuns: backup failed, nothing removed:',
+        this.lastClearError,
+      );
+      return 0;
+    }
     const before = this.runs.length;
     this.runs = this.runs.filter((r) => !r.done);
     const removed = before - this.runs.length;

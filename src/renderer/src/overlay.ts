@@ -1,7 +1,7 @@
 import { initSharedState } from './shared/context.js';
-import { t, fmt, fmtOr, tEnumOr } from './shared/i18n.js';
+import { t, fmt, fmtOr, tEnumOr, tOr } from './shared/i18n.js';
 import { makeRenderScheduler } from './shared/schedule.js';
-import type { TileLazyLoader } from './shared/dom.js';
+import { activeTileLoader } from './shared/tileLoader.js';
 import {
   buildCardRow,
   buildUnknownRow,
@@ -11,8 +11,22 @@ import {
 import { createCardPop } from './shared/cardPop.js';
 import { initOverlayBg, renderBgPanel } from './overlayBg.js';
 import { metaOf, metaNum } from './overlayMath.js';
+import { errorText } from '../../shared/format.js';
+import {
+  cardPopPosition,
+  fitMoreTotal,
+  overlayFontPx,
+  fitPopExtraRows,
+  fitPopKeepItems,
+  popArtMaxHeightVh,
+  synergyKeySet,
+  synergyLinked,
+  turnChimeVolume,
+} from '../../shared/overlay.js';
+import { stripSetPrefix } from '../../shared/cardId.js';
 import {
   initOverlayConstructed,
+  invalidateOverlayFps,
   renderArenaDraftPanel,
   renderDeckPanel,
   renderOppPanel,
@@ -29,6 +43,7 @@ import {
   bindResize,
   startDrag,
   isOverlayPointerBusy,
+  syncClickThroughLock,
 } from './overlayFrame.js';
 import {
   initOverlayHud,
@@ -103,9 +118,6 @@ function makeKeyboardClickable(el: HTMLElement): void {
   });
 }
 
-/** 各面板上次 DOM 重建的内容指纹；相同则跳过重建与 fitBodyZoom。bgPool 与 bg 分离，池不随英雄状态重建 */
-const lastContentFp = { hand: '' };
-
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 const deckPanel = $('#deck-panel');
 const oppPanel = $('#opp-panel');
@@ -117,7 +129,7 @@ const handMarksStrip = document.getElementById('hand-marks');
 const streamerMask = document.getElementById('streamer-mask');
 const streamerMaskBg = document.getElementById('streamer-mask-bg');
 
-/** 与 overlayCounters.i18nEnumValue 同口径（缺 raw 回退空串，与主窗 misc.unknown 不同） */
+/** 枚举翻译（缺 raw 回退空串，与主窗 misc.unknown 不同）；口径单源见 i18n.tEnumOr */
 function tEnum(prefix: string, raw?: string): string {
   return tEnumOr(prefix, raw, t('misc.unknown'));
 }
@@ -131,14 +143,12 @@ const ROW_STYLE: CardRowStyle = {
 
 /* ---------- 卡行 tile 背景懒加载（P2-15c，战棋池方案共享化） ---------- */
 /**
- * 当前面板构建期间生效的懒加载器：面板 build 开始时指到自己的 loader、
- * 出口清空；期间所有 mkRow（含各区块构建器）自动走懒加载。
- * 为 null 时 mkRow 保持同步写背景（战棋主区、弹层等小列表）。
+ * 面板 build 期间由 withTileLoader 把共享槽位指到自己的 loader（shared/tileLoader.ts，
+ * try/finally 保证出口恢复），期间所有 mkRow（含各区块构建器）自动走懒加载；
+ * 槽位为 null 时 mkRow 保持同步写背景（战棋主区、弹层等小列表）。
  */
-let activeTileLoader: TileLazyLoader | null = null;
-
 function mkRow(opts: CardRowOpts): HTMLElement {
-  return buildCardRow(ROW_STYLE, opts, activeTileLoader);
+  return buildCardRow(ROW_STYLE, opts, activeTileLoader());
 }
 
 /**
@@ -178,9 +188,6 @@ initOverlayConstructed({
   handMarksStrip,
   $,
   mkRow,
-  setActiveTileLoader: (loader) => {
-    activeTileLoader = loader;
-  },
   tEnum,
   api,
   render,
@@ -216,9 +223,6 @@ initOverlayBg({
   bgPanel,
   $,
   mkRow,
-  setActiveTileLoader: (loader) => {
-    activeTileLoader = loader;
-  },
   render,
   makeKeyboardClickable,
   tEnum,
@@ -232,15 +236,18 @@ function renderOverlayFrame(): void {
   document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
 
   // 根字号驱动面板内 em 文字缩放（布局尺寸仍用 px）
-  const fontPx = `${Math.round(13 * (s.overlayFontScale ?? 1))}px`;
+  const fontPx = `${overlayFontPx(s.overlayFontScale)}px`;
   deckPanel.style.fontSize = fontPx;
   oppPanel.style.fontSize = fontPx;
   if (bgPanel) bgPanel.style.fontSize = fontPx;
   if (arenaDraftPanel) arenaDraftPanel.style.fontSize = fontPx;
+  // 穿透锁翻转时上次已发的穿透值失效（O-22）
+  syncClickThroughLock(!!s.clickThroughLocked);
 
   // 双屏主播模式：extraWindows + streamerMode 时主进程保持全屏悬浮层可见，
   // 但它只承载主播遮罩贴片——deck/opp/bg/手牌标记全部隐藏（遮罩拖拽仍可用）。
-  // 独立面板窗（soloPanel）不受影响。指纹不清空：面板重显时按内容指纹自行补渲染。
+  // 独立面板窗（soloPanel）不受影响。deck/opp/bg 只加 hidden 不清 DOM，指纹保留；
+  // 竞技场评分层与手牌弧形条被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
   if (!soloPanel && s.extraWindows && s.streamerMode) {
     deckPanel.classList.add('hidden');
     oppPanel.classList.add('hidden');
@@ -254,18 +261,19 @@ function renderOverlayFrame(): void {
     }
     if (handMarksStrip) {
       handMarksStrip.classList.add('hidden');
-      // 与 renderHandMarks 的隐藏路径一致：清空 chips 与指纹
+      // 与 renderHandMarks 的隐藏路径一致：清空 chips
       const chipsHost = document.getElementById('hand-marks-chips');
       if (chipsHost?.childElementCount) chipsHost.innerHTML = '';
-      lastContentFp.hand = '';
     }
+    // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
+    invalidateOverlayFps(['hand', 'arena']);
     if (cardPopCtl.activeCardId()) hideCardPop();
     renderStreamerMasks();
     return;
   }
 
-  let deckExplicitH = false;
-  let oppExplicitH = false;
+  let deckExplicitH: boolean;
+  let oppExplicitH: boolean;
 
   if (soloPanel === 'deck' || soloPanel === 'opp' || soloPanel === 'bg' || soloPanel === 'arena') {
     const byPanel: Record<string, HTMLElement | null> = {
@@ -319,7 +327,7 @@ function renderOverlayFrame(): void {
     oppExplicitH = s.overlaySizeOpp.h > 0;
   }
 
-  const drafting = renderArenaDraftPanel();
+  const { drafting, dirty: arenaDirty } = renderArenaDraftPanel();
   const deckDirty = drafting ? false : renderDeckPanel();
   const oppDirty = drafting ? false : renderOppPanel();
   const bgDirty = drafting ? false : renderBgPanel();
@@ -343,8 +351,10 @@ function renderOverlayFrame(): void {
   }
   if (zoomJobs.length) fitBodiesZoom(zoomJobs);
 
-  if (deckDirty || oppDirty || bgDirty || handDirty) reconcileCardPop();
-  void applyMemHover();
+  const anyDirty = deckDirty || oppDirty || bgDirty || handDirty || arenaDirty;
+  if (anyDirty) reconcileCardPop();
+  // 内存读卡悬停高亮：只在 DOM 重建或悬停卡变化时重涂（O-13）
+  void applyMemHover(anyDirty);
 }
 
 /**
@@ -383,6 +393,27 @@ function buildPopMetaLine(cardId: string): HTMLElement | null {
   return line;
 }
 
+/** 按键集合给全文档 [data-card-id] 涂 .synergy（键集合由 shared synergyKeySet 计算） */
+function applySynergyKeys(
+  hoverCardId: string,
+  keys: ReadonlySet<string>,
+  includeSelf: boolean,
+): void {
+  const hoverKey = stripSetPrefix(hoverCardId);
+  document.querySelectorAll<HTMLElement>('[data-card-id]').forEach((el) => {
+    el.classList.toggle(
+      'synergy',
+      synergyLinked({
+        elCardId: el.dataset.cardId,
+        elPossibleIds: el.dataset.possibleIds,
+        hoverKey,
+        keys,
+        includeSelf,
+      }),
+    );
+  });
+}
+
 function applyDeckSynergy(
   cardId: string,
   det: {
@@ -392,35 +423,15 @@ function applyDeckSynergy(
   },
   possibleIds: string,
   opts?: { includeSelf?: boolean },
-): void {
-  const keyOf = (id: string) => id.replace(/^(CORE_|VAN_)/i, '');
-  const hoverKey = keyOf(cardId);
-  const ids = new Set<string>([hoverKey]);
-  for (const c of det.related) ids.add(keyOf(c.cardId));
-  for (const c of det.parents) ids.add(keyOf(c.cardId));
-  for (const c of det.dynamic?.cards ?? []) ids.add(keyOf(c.cardId));
-  for (const id of possibleIds.split(',')) {
-    if (id) ids.add(keyOf(id));
-  }
-  document.querySelectorAll<HTMLElement>('[data-card-id]').forEach((el) => {
-    const id = el.dataset.cardId;
-    if (!id) {
-      el.classList.remove('synergy');
-      return;
-    }
-    const poolKeys = (el.dataset.possibleIds ?? '').split(',').filter(Boolean).map(keyOf);
-    const selfOk = opts?.includeSelf || keyOf(id) !== hoverKey;
-    const linked = (ids.has(keyOf(id)) && selfOk) || poolKeys.includes(hoverKey);
-    el.classList.toggle('synergy', linked);
-  });
+): ReadonlySet<string> {
+  const keys = synergyKeySet(cardId, det, possibleIds);
+  applySynergyKeys(cardId, keys, !!opts?.includeSelf);
+  return keys;
 }
 
 let lastMemHover = '';
-let lastMemHoverDet: {
-  related: { cardId: string }[];
-  parents: { cardId: string }[];
-  dynamic?: { cards?: { cardId: string }[] } | null;
-} | null = null;
+/** 内存读卡悬停的协同键集合（只留 Set，不长期持有整份 CardDetailVM，O-21） */
+let lastMemHoverKeys: ReadonlySet<string> | null = null;
 
 const cardPopCtl = createCardPop({
   pop: cardPop,
@@ -435,7 +446,7 @@ const cardPopCtl = createCardPop({
   onHide: () => {
     document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
     lastMemHover = '';
-    lastMemHoverDet = null;
+    lastMemHoverKeys = null;
   },
   // 卡图异步加载：onload 后重新按视口裁剪+定位（否则加载前测得偏矮而溢出）
   asyncArt: true,
@@ -450,34 +461,37 @@ function hideCardPop(): void {
   cardPopCtl.hide();
 }
 
-async function applyMemHover(): Promise<void> {
+/**
+ * 内存读卡悬停协同高亮。同一张卡且本帧无面板重建时什么都不做（O-13：不再每帧全文档扫 class）；
+ * 只有 DOM 重建（dirty）或悬停卡变化时才重涂。
+ */
+async function applyMemHover(dirty: boolean): Promise<void> {
   if (!state || cardPopCtl.activeCardId()) return;
   const id = state.hs.memReader?.hoverCardId;
   if (!id) {
     if (lastMemHover) {
       lastMemHover = '';
-      lastMemHoverDet = null;
+      lastMemHoverKeys = null;
       document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
     }
     return;
   }
-  // DOM 重建后 .synergy 会丢：同一张卡用缓存重涂，避免每帧 IPC
-  if (id === lastMemHover && lastMemHoverDet) {
-    applyDeckSynergy(id, lastMemHoverDet, '', { includeSelf: true });
+  // DOM 重建后 .synergy 会丢：同一张卡用缓存键集合重涂，避免每帧 IPC 与全文档扫描
+  if (id === lastMemHover && lastMemHoverKeys) {
+    if (dirty) applySynergyKeys(id, lastMemHoverKeys, true);
     return;
   }
   if (id !== lastMemHover) {
     document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
-    lastMemHoverDet = null;
+    lastMemHoverKeys = null;
     lastMemHover = id;
   }
   try {
     const det = await api.getCardDetails(id, 0);
     if (lastMemHover !== id || cardPopCtl.activeCardId()) return;
-    lastMemHoverDet = det;
-    applyDeckSynergy(id, det, '', { includeSelf: true });
+    lastMemHoverKeys = applyDeckSynergy(id, det, '', { includeSelf: true });
   } catch {
-    if (lastMemHover === id) lastMemHoverDet = null;
+    if (lastMemHover === id) lastMemHoverKeys = null;
   }
 }
 
@@ -485,6 +499,7 @@ async function applyMemHover(): Promise<void> {
  * 把弹窗内容压进视口高度：弹窗大体鼠标穿透无法滚动，故超高时
  * 先把相关卡网格切成双列，再从尾部逐行裁掉并累加到「还有 N 张」提示。
  * 生成池浏览器已分页，禁止再裁行，以免搜索/分页失效。
+ * 布局读取有上限：切列后 1 次、批量删行后 1 次、校正后 1 次、卡图压缩后 1 次（O-15）。
  */
 function fitPopToViewport(): void {
   const limit = innerHeight - 16;
@@ -499,42 +514,41 @@ function fitPopToViewport(): void {
   const genHost = cardPop.querySelector('.pop-gen-search');
   const isGenGrid = (grid: HTMLElement): boolean =>
     !!genHost && !!grid.closest('.pop-related-wrap')?.contains(genHost);
-  // 2) 仍超高：按行高估算需删行数后批量删（不在 while 里反复读 offsetHeight 强制同步布局）
+  // 2) 仍超高：按行高估算需删行数后批量删（不在循环里反复读 offsetHeight 强制同步布局）
   const grids = [...cardPop.querySelectorAll('.pop-rel-grid')].filter(
     (g) => !isGenGrid(g as HTMLElement),
   ) as HTMLElement[];
   let trimmed = 0;
-  for (let gi = grids.length - 1; gi >= 0 && h > limit; gi--) {
-    const grid = grids[gi];
-    const items = grid.children.length;
-    if (items === 0) continue;
+  let lastRowH = 26 + 3;
+  const trimRows = (grid: HTMLElement, rowsToDrop: number): number => {
     const cols = grid.classList.contains('two-col') ? 2 : 1;
-    const firstRow = grid.firstElementChild as HTMLElement | null;
-    const rowH = (firstRow?.offsetHeight || 26) + 3; // 3 = 网格 gap
-    // 与 overlayCounters.fitPopKeepItems 同口径
-    const rows = Math.ceil(items / cols);
-    const needRows = Math.min(rows, Math.ceil((h - limit) / rowH));
-    const keepItems = Math.max(0, Math.min(items, (rows - needRows) * cols));
+    const items = grid.children.length;
+    // 行数 → 保留张数换算单源：shared/overlay.fitPopKeepItems（rowH=1 时 overflow 即行数）
+    const { needRows, keepItems } = fitPopKeepItems({ items, cols, overflow: rowsToDrop, rowH: 1 });
     for (let i = items; i > keepItems; i--) {
       const last = grid.lastElementChild;
       if (!last) break;
       grid.removeChild(last);
       trimmed++;
     }
-    h -= needRows * rowH;
+    return needRows;
+  };
+  for (let gi = grids.length - 1; gi >= 0 && h > limit; gi--) {
+    const grid = grids[gi];
+    if (grid.children.length === 0) continue;
+    const firstRow = grid.firstElementChild as HTMLElement | null;
+    const rowH = (firstRow?.offsetHeight || 26) + 3; // 3 = 网格 gap
+    lastRowH = rowH;
+    const dropped = trimRows(grid, Math.ceil((h - limit) / rowH));
+    h -= dropped * rowH;
   }
-  // 3) 估算误差校正：通常 0–1 轮，最多再删几行兜底
-  let guard = 8;
-  while (guard-- > 0 && cardPop.offsetHeight > limit) {
+  // 3) 估算误差校正：只读一次布局，按超出像素一次算出还要删的行数（最多 8 行）
+  const over = cardPop.offsetHeight - limit;
+  let extra = fitPopExtraRows(over, lastRowH);
+  while (extra > 0) {
     const grid = grids.filter((g) => g.children.length > 0).pop();
     if (!grid) break;
-    const cols = grid.classList.contains('two-col') ? 2 : 1;
-    for (let i = 0; i < cols; i++) {
-      const last = grid.lastElementChild;
-      if (!last) break;
-      grid.removeChild(last);
-      trimmed++;
-    }
+    extra -= trimRows(grid, extra);
   }
   if (trimmed > 0) {
     const wrap = cardPop.querySelector('.pop-related-wrap') ?? cardPop;
@@ -544,14 +558,23 @@ function fitPopToViewport(): void {
       more.className = 'pop-rel-more fit-more';
       wrap.append(more);
     }
-    more.textContent = fmt('pop.more', { n: trimmed });
+    // 二次调用（如卡图 onload 后再裁）累计，不用本轮的小数覆盖上轮的「还有 N 张」
+    const total = fitMoreTotal(Number(more.dataset.trimmed), trimmed);
+    more.dataset.trimmed = String(total);
+    more.textContent = fmt('pop.more', { n: total });
   }
-  // 生成池仍超高：压缩卡图，不裁池
+  // 生成池仍超高：一次算出卡图 max-height，不裁池
   const art = cardPop.querySelector('.pop-art img') as HTMLElement | null;
   if (art) {
-    let mh = 52;
-    while (cardPop.offsetHeight > limit && mh > 16) {
-      mh -= 6;
+    const overPx = cardPop.offsetHeight - limit;
+    if (overPx > 0) {
+      const cur = parseFloat(art.style.maxHeight);
+      const mh = popArtMaxHeightVh({
+        overPx,
+        artPx: art.offsetHeight,
+        innerH: innerHeight,
+        startVh: Number.isFinite(cur) && cur > 0 ? cur : 52,
+      });
       art.style.maxHeight = `${mh}vh`;
     }
   }
@@ -562,13 +585,16 @@ function positionPop(anchor: HTMLElement): void {
   const ar = anchor.getBoundingClientRect();
   const popW = cardPop.offsetWidth || 270;
   const popH = cardPop.offsetHeight || 360;
-  // 与 overlayCounters.cardPopPosition(prefer: 'left') 同口径
-  let x = ar.left - popW - 10;
-  if (x < 8) x = ar.right + 10;
-  if (x + popW > innerWidth - 8) x = Math.max(8, innerWidth - popW - 8);
-  let y = ar.top;
-  if (y + popH > innerHeight - 8) y = Math.max(8, innerHeight - popH - 8);
-  if (y < 8) y = 8;
+  const { x, y } = cardPopPosition({
+    prefer: 'left',
+    anchorLeft: ar.left,
+    anchorRight: ar.right,
+    anchorTop: ar.top,
+    popW,
+    popH,
+    innerW: innerWidth,
+    innerH: innerHeight,
+  });
   cardPop.style.left = `${x}px`;
   cardPop.style.top = `${y}px`;
 }
@@ -595,7 +621,9 @@ async function main(): Promise<void> {
   if (streamerMask) bindDrag(streamerMask, 'overlayPosStreamerMask');
   if (streamerMaskBg) bindDrag(streamerMaskBg, 'overlayPosStreamerMaskBg');
   if (handMarksStrip) {
-    // 标记条只经专属手柄拖动，chip 区域不再整条抢占；Alt+左键在条上任意处仍可拖
+    // 标记条只经专属手柄拖动，chip 区域不再整条抢占。
+    // 舞台本身 pointer-events:none（CSS），指针事件只从手柄与圆球（pointer-events:auto）冒泡上来：
+    // 因此「Alt+左键」只在按住圆球时可整条拖动，条上空白处不可拖（O-17，与 CSS 口径一致）。
     const handle = document.getElementById('hand-marks-handle');
     bindDrag(handMarksStrip, 'overlayPosHandMarks', handle ?? undefined);
     if (!soloPanel) {
@@ -606,7 +634,7 @@ async function main(): Promise<void> {
       });
     }
     document.getElementById('hand-marks-chips')?.addEventListener('pointerdown', (e) => {
-      // chip 悬停/按下不触发拖拽；按住 Alt 时放行给标记条的整体拖拽
+      // 圆球按下不触发拖拽；按住 Alt 时放行给标记条的整体拖拽（上面的 Alt 监听）
       if (!e.altKey) e.stopPropagation();
     });
     cardPopCtl.bindHoverContainer(handMarksStrip);
@@ -626,8 +654,8 @@ async function main(): Promise<void> {
   bindBodyLoadRefit(oppPanel);
   if (bgPanel) bindBodyLoadRefit(bgPanel);
   window.addEventListener('resize', () => scheduleRender());
-  ensureTurnElapsedTimer();
   render();
+  ensureTurnElapsedTimer();
   api.onState((s) => {
     if (state && s.seq <= state.seq) return;
     const prevTurn = lastOverlayMyTurn;
@@ -641,17 +669,59 @@ async function main(): Promise<void> {
     lastOverlayMyTurn = myTurn;
     scheduleRender();
     updateTurnElapsed();
+    // 秒表按对局起停（局外不空跑，O-16）：每次状态推送确保该活着时活着
+    ensureTurnElapsedTimer();
   });
   api.rendererReady();
 }
+
+/* ---------- 启动失败兜底（O-02） ---------- */
+/**
+ * 悬浮层没有主窗那样的状态页：getState() / 初始化抛错时 onState 永不注册、整窗白屏。
+ * 这里至少在左上角落一行错误（不依赖 i18n——state 可能根本没拿到），并写 console 便于排查。
+ */
+let fatalHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showFatalBanner(kind: 'boot' | 'unhandled', err: unknown): void {
+  const msg = errorText(err);
+  console.error(`[overlay] ${kind}:`, err);
+  let el = document.getElementById('overlay-fatal');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'overlay-fatal';
+    el.setAttribute('role', 'alert');
+    document.body.append(el);
+  }
+  const head = tOr(
+    kind === 'boot' ? 'overlay.fatalBoot' : 'overlay.fatalUnhandled',
+    kind === 'boot' ? 'HearthMate overlay failed to start' : 'HearthMate overlay error',
+  );
+  el.textContent = `${head}: ${msg}`;
+  el.classList.remove('hidden');
+  // 启动失败常驻；运行期偶发错误提示几秒后收起，不长期挡住游戏画面
+  if (fatalHideTimer) clearTimeout(fatalHideTimer);
+  fatalHideTimer = null;
+  if (kind !== 'boot') {
+    fatalHideTimer = setTimeout(() => {
+      fatalHideTimer = null;
+      el?.classList.add('hidden');
+    }, 8000);
+  }
+}
+
+window.addEventListener('unhandledrejection', (e) => {
+  showFatalBanner('unhandled', e.reason);
+});
+window.addEventListener('error', (e) => {
+  showFatalBanner('unhandled', e.error ?? e.message);
+});
 
 /** WebAudio 两声提示：880Hz / 1320Hz 各 120ms，音量随设置（默认 0.5） */
 let chimeCtx: AudioContext | null = null;
 
 function playTurnChime(): void {
   try {
-    // 与 overlayCounters.turnChimeVolume 同口径（缺省 0.5，夹在 0.05–1）
-    const vol = Math.min(1, Math.max(0.05, state?.settings.turnSoundVolume ?? 0.5));
+    const vol = turnChimeVolume(state?.settings.turnSoundVolume);
     // 复用单例 AudioContext：每回合 new + close 会反复建销音频线程
     if (!chimeCtx) {
       const Ctx =
@@ -680,4 +750,4 @@ function playTurnChime(): void {
   }
 }
 
-void main();
+main().catch((err: unknown) => showFatalBanner('boot', err));

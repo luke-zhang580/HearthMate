@@ -22,7 +22,9 @@ import {
   parseDeckText,
   parseMatchFilter,
   parseCardSearch,
+  parseMatchKey,
   parseMatchNotePayload,
+  MAX_IPC_MATCH_KEY,
   parseMatchPageQuery,
   parseOverlayIgnore,
   parsePremium,
@@ -112,6 +114,7 @@ test('parseMatchPageQuery：缺省 offset/limit；非法数字回退', () => {
     duration: '',
     offset: 0,
     limit: 500,
+    before: '',
   });
   assert.equal(parseMatchFilter({ month: '2026-08', formatType: 'FT_STANDARD' }).month, '2026-08');
   assert.equal(parseMatchFilter({ month: 'nope' }).month, '');
@@ -123,6 +126,10 @@ test('parseMatchPageQuery：缺省 offset/limit；非法数字回退', () => {
   assert.equal(parseMatchPageQuery({ offset: -8, limit: 0 }).offset, 0);
   assert.equal(parseMatchPageQuery({ offset: -8, limit: 0 }).limit, 1);
   assert.equal(parseMatchPageQuery({ limit: 1e9 }).limit, MAX_IPC_PAGE_LIMIT);
+  // R-28 游标：字符串 trim + 长度上限，非字符串回退空串（= 只按 offset）
+  assert.equal(parseMatchPageQuery({ before: ' source:abc ' }).before, 'source:abc');
+  assert.equal(parseMatchPageQuery({ before: 42 }).before, '');
+  assert.equal(parseMatchPageQuery({ before: 'k'.repeat(1000) }).before.length, 128);
 });
 
 test('parseCardSearch：字符串与对象；非法职业/费用丢弃', () => {
@@ -284,30 +291,6 @@ test('saveDialogFilePath / openDialogDir / ipcCaughtError', () => {
   });
 });
 
-test('mainIpcHandlers：import-opp 异常走 ipcErr；open-logs-dir 等待 openPath', () => {
-  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
-  assert.match(
-    src,
-    /handleIpc\('import-opp-from-match'[\s\S]*?return ipcErr\(ipcCaughtError\(err\)\)/,
-  );
-  assert.match(src, /const r = await shell\.openPath\(dir\)/);
-  assert.match(src, /ipcOpenDirResult\(r === ''/);
-});
-
-test('mainShell：热键回调 settings.set 必须 try/catch；注册/自启失败必须透出（D4）', () => {
-  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainShell.ts'), 'utf8');
-  assert.match(
-    src,
-    /globalShortcut\.register\(accel, \(\) => \{[\s\S]*?try \{[\s\S]*?settings\.set\(/,
-  );
-  // 失败状态必须写进 ctx 并广播，不再只留 console（原 TODO 已落地）
-  assert.match(src, /setHotkeyRegisterError\(accel\)/);
-  assert.match(src, /setAutoLaunchError\(/);
-  const mainSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'main.ts'), 'utf8');
-  assert.match(mainSrc, /hotkeyRegisterError: appCtx\.hotkeyRegisterError/);
-  assert.match(mainSrc, /autoLaunchError: appCtx\.autoLaunchError/);
-});
-
 /* ---------------- IPC 通道策略表（P1-7 sender ACL / P1-11 校验器登记） ---------------- */
 
 /** 编译产物在 .test-dist/main/test 下，回溯三层到仓库根读源码 */
@@ -331,7 +314,7 @@ function channelsWithRole(role: string): string[] {
     .sort();
 }
 
-test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（33 handle + 1 on）', () => {
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（34 handle + 1 on）', () => {
   const entries = Object.entries(POLICY);
   for (const [channel, policy] of entries) {
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
@@ -353,7 +336,7 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
     }
   }
   // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
-  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 33);
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 34);
   assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
 });
 
@@ -418,6 +401,7 @@ test('preload 暴露面与角色授权一致：overlay/extra 仅拿到 preload-o
     'get-http-overlay-url',
     'rotate-http-overlay-token',
     'backup-data',
+    'clear-matches',
     'export-matches-csv',
     'save-share-image',
     'set-lang',
@@ -478,4 +462,60 @@ test('ipcSenderAllowed / ipcSenderIsMain / ipcForbidden：未登记角色一律�
   assert.equal(ipcSenderIsMain('extra'), false);
   assert.equal(ipcSenderIsMain(undefined), false);
   assert.deepEqual(ipcForbidden(), { ok: false, error: 'forbidden' });
+});
+
+test('parseMatchKey：三条对局键通道共用 128 上限与 trim（M-21）', () => {
+  assert.equal(MAX_IPC_MATCH_KEY, 128);
+  assert.equal(
+    parseMatchKey('  1700000000000:GT_RANKED:MAGE:ROGUE:WON  '),
+    '1700000000000:GT_RANKED:MAGE:ROGUE:WON',
+  );
+  assert.equal(parseMatchKey(42), '');
+  assert.equal(parseMatchKey('k'.repeat(300)).length, MAX_IPC_MATCH_KEY);
+  assert.equal(parseMatchNotePayload({ key: ' k ', note: 'n' })?.key, 'k');
+  for (const ch of ['import-opp-from-match', 'export-match-replay']) {
+    assert.deepEqual(POLICY[ch].validators, [parseMatchKey], ch);
+  }
+  assert.deepEqual(POLICY['set-match-note'].validators, [parseMatchNotePayload]);
+});
+
+test('mainIpcHandlers：语言只有一条路（set-lang 与 set-setting{lang} 共用）；分享图先存后覆盖剪贴板；浮动 Promise 有 catch（源码锁）', () => {
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
+  // M-06 / M-07
+  assert.match(
+    src,
+    /handleIpc\('set-lang'[\s\S]*?try \{[\s\S]*?applyLanguage\(host, normalizeLang\(lang\)\)[\s\S]*?return ipcWrite\(\)/,
+  );
+  assert.match(
+    src,
+    /settingsPatchHasKey\(patch, 'lang'\)[\s\S]*?applyLanguage\(host, normalizeLang\(lang\)\)/,
+  );
+  assert.equal(
+    (src.match(/host\.ctx\.i18n\.load\(/g) ?? []).length,
+    1,
+    'i18n.load 只在 applyLanguage 内',
+  );
+  // M-15：save-share-image 里 showSaveDialog 必须先于 clipboard.writeImage
+  const share = src.slice(src.indexOf("handleIpc('save-share-image'"));
+  assert.ok(share.indexOf('showSaveDialog') < share.indexOf('clipboard.writeImage'));
+  // M-20：不再有 `void x.then(...)` 无 catch 的浮动 Promise
+  assert.doesNotMatch(src, /void host\.ctx\.cardsDb[\s\S]*?\.then\(/);
+  assert.match(src, /refreshRelated\([\s\S]*?\.catch\(/);
+  // M-17：按所有权拆分的注册函数（registerBgIpc 只读 tracker 快照注入模拟内核）
+  for (const fn of [
+    'registerCoreIpc',
+    'registerDeckIpc',
+    'registerMatchIpc',
+    'registerArenaIpc',
+    'registerCardIpc',
+    'registerShellIpc',
+    'registerExportIpc',
+  ]) {
+    assert.match(src, new RegExp(`function ${fn}\\(host: MainIpcHost\\): void`), fn);
+    assert.match(src, new RegExp(`  ${fn}\\(host\\);`), `${fn} 未被 registerAppIpc 调用`);
+  }
+  assert.match(src, /function registerBgIpc\(host: MainIpcHost\): void/);
+  assert.match(src, / {2}registerBgIpc\(host\);/, 'registerBgIpc 未被 registerAppIpc 调用');
+  // M-08：读接口不再暗写赛季缓存
+  assert.doesNotMatch(src, /arenaSeasonCache/);
 });

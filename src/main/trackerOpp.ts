@@ -23,10 +23,10 @@ import {
   possiblePoolWorthShowing,
 } from './cardMarkers';
 import { handBuffVMs } from './hs/handPools';
+import { replayDeckHistory } from './trackerModel';
 
 export interface OppHost {
   cs: ConstructedSession;
-  oppDbfByCardId: Map<string, number | null>;
   cardsDb: CardsDb;
   readonly archetypes?: ArchetypeDb;
   getSettings(): AppSettings;
@@ -41,9 +41,6 @@ export class OppOps {
 
   private get cs() {
     return this.host.cs;
-  }
-  private get oppDbfByCardId() {
-    return this.host.oppDbfByCardId;
   }
   private get cardsDb() {
     return this.host.cardsDb;
@@ -74,37 +71,36 @@ export class OppOps {
     try {
       const def = decodeDeckstring(code);
       this.cs.oppEntries.clear();
-      this.oppDbfByCardId.clear();
+      this.cs.oppDbfByCardId.clear();
       for (const [dbf, count] of def.cards) {
         const cur = this.cs.oppEntries.get(dbf);
-        if (cur) ((cur.initial += count), (cur.remaining += count));
-        else this.cs.oppEntries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
+        if (cur) {
+          cur.initial += count;
+          cur.remaining += count;
+        } else {
+          this.cs.oppEntries.set(dbf, { dbfId: dbf, initial: count, remaining: count });
+        }
       }
       this.cs.oppDeckImported = true;
-      // 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining：
-      // - 已打出（oppPlayed）
-      // - 被磨掉（oppGrave milled：DECK→GRAVEYARD）
-      // - 抽后已揭示且仍在手（oppHand origin='drawn' 且已知 cardId）
-      // 隐藏离库挂账（pendingDeckExit）身份未知无法按卡扣，待 reveal/打出时走正常扣减
-      const debitedOrigins = [...this.cs.oppDeckDebited]
-        .filter((eid) => !this.cs.oppDeckGenerated.has(eid))
-        .map((eid) => this.cs.oppDeckOrigin.get(eid))
-        .filter((id): id is string => !!id);
-      if (this.cs.oppDeckDebited.size > 0) {
-        for (const cardId of debitedOrigins) this.oppDecRemaining(cardId);
-      } else {
-        // 兼容从未看到实体级 DECK 事件的旧/不完整追赶日志。
-        for (const [cardId, n] of this.cs.oppPlayed) {
-          for (let i = 0; i < n; i++) this.oppDecRemaining(cardId);
-        }
-        for (const g of this.cs.oppGrave.values()) {
-          if (g.kind !== 'milled') continue;
-          for (let i = 0; i < g.count; i++) this.oppDecRemaining(g.cardId);
-        }
-        for (const rec of this.cs.oppHand.values()) {
-          if (rec.origin === 'drawn' && rec.cardId) this.oppDecRemaining(rec.cardId);
-        }
+      // 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining，
+      // 口径与我方共用 replayDeckHistory（T-05）；仍在手的只算抽后已揭示的（origin='drawn'）。
+      const handFromDeck: string[] = [];
+      for (const rec of this.cs.oppHand.values()) {
+        if (rec.origin === 'drawn' && rec.cardId) handFromDeck.push(rec.cardId);
       }
+      replayDeckHistory(
+        {
+          debited: this.cs.oppDeckDebited,
+          generated: this.cs.oppDeckGenerated,
+          origins: this.cs.oppDeckOrigin,
+          played: this.cs.oppPlayed,
+          grave: this.cs.oppGrave.values(),
+          handFromDeck,
+        },
+        (cardId, n) => {
+          for (let i = 0; i < n; i++) this.oppDecRemaining(cardId);
+        },
+      );
       this.onChange();
       return null;
     } catch {
@@ -114,7 +110,7 @@ export class OppOps {
 
   clearOpponentDeck(): void {
     this.cs.oppEntries.clear();
-    this.oppDbfByCardId.clear();
+    this.cs.oppDbfByCardId.clear();
     this.cs.oppDeckImported = false;
     this.onChange();
   }

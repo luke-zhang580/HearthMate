@@ -4,8 +4,10 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop } from './shared/dom.js';
+import { restoreScrollTop, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
+import { setBounded } from '../../shared/cache.js';
+import { curveBarHeightPct, curveBarLabel } from '../../shared/overlay.js';
 import {
   getMatchesCache,
   getMatchesSummary,
@@ -41,7 +43,7 @@ export function peekDeckAnalysis(code: string): DeckAnalysis | null | undefined 
 }
 
 export function rememberDeckAnalysis(code: string, value: DeckAnalysis | null): void {
-  deckAnalysisCache.set(code, value);
+  setBounded(deckAnalysisCache, code, value, DECK_ANALYSIS_CACHE_MAX);
 }
 
 let deckLibCache: SavedDeck[] = [];
@@ -49,8 +51,9 @@ let deckLibLoaded = false;
 let editingDeckId: string | null = null;
 /** 卡组库中已展开分析面板的卡组 id */
 const expandedAnalyzeIds = new Set<string>();
-/** 卡组码 → 分析结果缓存（避免 render 重复 IPC） */
+/** 卡组码 → 分析结果缓存（避免 render 重复 IPC）；有界，按插入顺序淘汰（R-10） */
 const deckAnalysisCache = new Map<string, DeckAnalysis | null>();
+const DECK_ANALYSIS_CACHE_MAX = 128;
 
 /** 卡组库编辑草稿：重建时回填未保存的 name/tags/notes，避免被旧值覆盖 */
 let deckEditDraft: { id: string; name: string; tags: string; notes: string } | null = null;
@@ -129,12 +132,12 @@ export function mkCurveChart(curve: number[], titleKey = 'analysis.curve'): HTML
     track.className = 'deck-analysis-bar-track';
     const bar = document.createElement('div');
     bar.className = 'deck-analysis-bar';
-    bar.style.height = `${Math.round((curve[i] / max) * 100)}%`; // curveBarHeightPct
-    bar.title = `${i === 7 ? '7+' : i}: ${curve[i]}`; // curveBarLabel
+    bar.style.height = `${curveBarHeightPct(curve[i]!, max)}%`;
+    bar.title = `${curveBarLabel(i)}: ${curve[i]}`;
     track.append(bar);
     const lab = document.createElement('span');
     lab.className = 'deck-analysis-bar-lab';
-    lab.textContent = i === 7 ? '7+' : String(i);
+    lab.textContent = curveBarLabel(i);
     col.append(track, lab);
     bars.append(col);
   }
@@ -298,16 +301,20 @@ export function renderDeckLib(): void {
     btnUse.type = 'button';
     btnUse.className = 'btn primary';
     btnUse.textContent = t('decklib.use');
-    btnUse.addEventListener('click', async () => {
-      const res = await ui.api.importDeck(d.code);
-      setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
+    onAsync(btnUse, 'click', async () => {
+      try {
+        const res = await ui.api.importDeck(d.code);
+        setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
+      } catch {
+        setDeckLibMsg(false, t('deck.import.err'));
+      }
     });
 
     const btnCopy = document.createElement('button');
     btnCopy.type = 'button';
     btnCopy.className = 'btn';
     btnCopy.textContent = t('decklib.copy');
-    btnCopy.addEventListener('click', async () => {
+    onAsync(btnCopy, 'click', async () => {
       try {
         await navigator.clipboard.writeText(d.code);
         setDeckLibMsg(true, t('decklib.copied'));
@@ -320,7 +327,7 @@ export function renderDeckLib(): void {
     btnAnalyze.type = 'button';
     btnAnalyze.className = 'btn';
     btnAnalyze.textContent = t('decklib.analyze');
-    btnAnalyze.addEventListener('click', async () => {
+    onAsync(btnAnalyze, 'click', async () => {
       if (expandedAnalyzeIds.has(d.id)) {
         expandedAnalyzeIds.delete(d.id);
         renderDeckLib();
@@ -328,8 +335,12 @@ export function renderDeckLib(): void {
       }
       expandedAnalyzeIds.add(d.id);
       if (!deckAnalysisCache.has(d.code)) {
-        const a = await ui.api.analyzeDeck(d.code);
-        deckAnalysisCache.set(d.code, a);
+        try {
+          rememberDeckAnalysis(d.code, await ui.api.analyzeDeck(d.code));
+        } catch {
+          // 分析 IPC 拒绝：不缓存（下次可重试），面板显示失败文案（R-07）
+          setDeckLibMsg(false, t('decklib.analyzeFailed'));
+        }
       }
       renderDeckLib();
     });
@@ -351,7 +362,7 @@ export function renderDeckLib(): void {
     btnDel.type = 'button';
     btnDel.className = 'btn danger';
     btnDel.textContent = t('decklib.delete');
-    btnDel.addEventListener('click', async () => {
+    onAsync(btnDel, 'click', async () => {
       if (!confirm(t('decklib.deleteConfirm'))) return;
       try {
         const res = await ui.api.deckLibDelete(d.id);
@@ -425,7 +436,7 @@ export function renderDeckLib(): void {
       saveBtn.type = 'button';
       saveBtn.className = 'btn primary';
       saveBtn.textContent = t('decklib.save');
-      saveBtn.addEventListener('click', async () => {
+      onAsync(saveBtn, 'click', async () => {
         saveDraft();
         const tags = inpTags.value
           .split(/[,，]/)
@@ -464,7 +475,12 @@ export function renderDeckLib(): void {
 }
 
 export async function reloadDeckLib(): Promise<void> {
-  deckLibCache = await ui.api.deckLibList();
+  try {
+    deckLibCache = await ui.api.deckLibList();
+  } catch {
+    // 列表拉取失败：保留上次缓存并提示；deckLibLoaded 置真让页面照常渲染而非空白（R-07）
+    setDeckLibMsg(false, t('decklib.loadFailed'));
+  }
   deckLibLoaded = true;
   renderDeckLib();
 }

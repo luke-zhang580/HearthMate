@@ -1,12 +1,16 @@
 /**
  * 战绩页分节模块共享的宿主与可变状态；分节只通过这里读写，入口经 hooks 提供 renderMatches。
  */
+import { MATCH_PAGE_SIZE } from '../../../shared/matches.js';
+
 export interface AppMatchesHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   syncActionButtons(): void;
   reconcileMainCardPop(): void;
   renderDeckLibIfLoaded(): void;
+  /** 战绩缓存/摘要变化后让当前 tab 按指纹补渲染（卡组页对阵分布读战绩，R-15） */
+  scheduleRender(): void;
 }
 
 /** 注入的宿主（app.ts）；initAppMatches 时写入 */
@@ -28,7 +32,7 @@ export const st = {
   lastMatchesBaseFp: '',
   matchesCache: [] as MatchRecord[],
   matchesTotal: 0,
-  matchesDisplayLimit: 200,
+  matchesDisplayLimit: MATCH_PAGE_SIZE,
   matchesSummary: null as MatchSummary | null,
   matchesSummaryKey: '',
   matchesSummarySeq: 0,
@@ -41,6 +45,10 @@ export const st = {
   matchesCacheStreamerMode: null as boolean | null,
   /** 战绩请求序号：主播模式切换或状态突发时丢弃乱序旧响应。 */
   matchesFetchSeq: 0,
+  /** 在途分页请求键（主播模式|筛选键）：同键非 force 调用不再重复发 get-match-page（R-26） */
+  matchesInFlightKey: null as string | null,
+  /** 在途摘要请求的筛选键：同键调用去重（R-26） */
+  matchesSummaryInFlightKey: null as string | null,
   matchesRetryTimer: null as number | null,
   matchesRetryDelayMs: 1000,
   /** 战绩表展开中的稳定记录键（sourceKey；旧记录回退 ts）。 */
