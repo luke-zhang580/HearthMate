@@ -1,5 +1,11 @@
+import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { cleanupStaleTempFiles, readJsonObjectSafe, writeJsonAtomic } from './fsSafe';
+import {
+  cleanupStaleTempFiles,
+  pruneCorruptBackups,
+  readJsonObjectSafe,
+  writeJsonAtomic,
+} from './fsSafe';
 import type { StoreIssue } from './types';
 
 /**
@@ -32,15 +38,32 @@ function validQualityEntry(dbfId: string, premium: unknown): premium is number {
   );
 }
 
-/** v2 格式的 global 字段清洗：丢非法条目，超上限保留最后 N 条 */
-function sanitizeGlobalCards(raw: unknown): Map<string, number> {
+/**
+ * v2 格式的 global 字段清洗（P2-17）：丢非法条目，超上限保留最后 N 条。
+ * 返回三态信息，让调用方能像 MatchStore/DeckLibrary 一样区分
+ * 「根形状坏」（shapeBroken：global 不是纯对象）与「元素级坏」（dropped > 0），
+ * 而不是把两者都当成「空档案 / 精简档案」静默接受。
+ */
+function sanitizeGlobalCards(raw: unknown): {
+  map: Map<string, number>;
+  shapeBroken: boolean;
+  dropped: number;
+  total: number;
+} {
   const out = new Map<string, number>();
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [dbfId, premium] of Object.entries(raw).slice(-MAX_QUALITY_ENTRIES)) {
-    if (!validQualityEntry(dbfId, premium)) continue;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { map: out, shapeBroken: true, dropped: 0, total: 0 };
+  }
+  const entries = Object.entries(raw);
+  let dropped = 0;
+  for (const [dbfId, premium] of entries.slice(-MAX_QUALITY_ENTRIES)) {
+    if (!validQualityEntry(dbfId, premium)) {
+      dropped++;
+      continue;
+    }
     out.set(dbfId, premium);
   }
-  return out;
+  return { map: out, shapeBroken: false, dropped, total: entries.length };
 }
 
 /** 旧 per-deck 格式迁移：合并所有卡组的档案，同 dbf 取最高品质（宁可保守多显示） */
@@ -110,7 +133,7 @@ export class QualityStore {
     if (typeof raw.version === 'number') {
       // 版本化格式：只认识 v2。未知（更新）版本从空档案开始、标 futureVersion，
       // 避免降级运行时学到品质后用 v2 空档案覆盖新格式文件。
-      if (raw.version === QUALITY_FILE_VERSION) this.global = sanitizeGlobalCards(raw.global);
+      if (raw.version === QUALITY_FILE_VERSION) this.loadGlobal(raw.global);
       else this.futureVersion = true;
       return;
     }
@@ -159,6 +182,44 @@ export class QualityStore {
     }
     this.scheduleSave();
     return true;
+  }
+
+  /**
+   * v2 的真实数据全在 raw.global 里，此前它坏掉既不备份也不透出，
+   * 下一次 set() 就把清零 / 精简后的档案原子写回，几千张卡的积累无声消失（P2-17）。
+   * 现在与根形状损坏同一套三态：先备份（保护先于破坏，M-01 口径），
+   * 备份成功才允许后续覆盖；备份失败即本生命周期拒写，两种情况都进 issues()。
+   */
+  private loadGlobal(rawGlobal: unknown): void {
+    const parsed = sanitizeGlobalCards(rawGlobal);
+    this.global = parsed.map;
+    if (!parsed.shapeBroken && parsed.dropped === 0) return;
+    const backup = this.copyCorrupt();
+    if (!backup) this.loadFailed = true;
+    this.noteIssue({
+      kind: 'corrupt',
+      ...(backup ? { backup: path.basename(backup) } : {}),
+      ...(parsed.shapeBroken ? {} : { dropped: parsed.dropped, total: parsed.total }),
+    });
+  }
+
+  /**
+   * 复制备份原档（原文件原位保留，直到后续原子写覆盖它）；成功返回备份路径。
+   * 与 fsSafe 的元素级损坏备份同名同轮转规则（.corrupt-<ts>，保留最新 CORRUPT_BACKUP_KEEP 份）。
+   */
+  private copyCorrupt(): string | undefined {
+    const file = this.file;
+    if (!file) return undefined;
+    try {
+      if (!fs.existsSync(file)) return undefined;
+      const dest = `${file}.corrupt-${Date.now()}`;
+      fs.copyFileSync(file, dest);
+      pruneCorruptBackups(file);
+      return dest;
+    } catch {
+      // 没有可恢复副本时绝不覆盖用户积累。
+      return undefined;
+    }
   }
 
   private noteIssue(issue: Omit<StoreIssue, 'store' | 'ts'>): void {

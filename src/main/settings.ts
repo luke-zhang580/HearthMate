@@ -127,6 +127,12 @@ export class SettingsStore {
    * 空密钥立即覆盖原文件，用户设置与 Twitch token 永久丢失。
    */
   private loadFailed = false;
+  /**
+   * 构造期那次「机会主义回写」（首装 / 迁移 / 密钥加密迁移）失败的原因（P2-18）。
+   * 内存里的设置此刻完全正确、磁盘上的旧文件也原封没动，所以不该让应用起不来；
+   * 记下原因交给状态页提示（与 QualityStore 的 persist-failed 同口径）。
+   */
+  private initialSaveError: string | undefined;
 
   constructor(
     private file: string,
@@ -157,13 +163,31 @@ export class SettingsStore {
     }
     this.data = { ...defaults, ...clean, settingsVersion: migrated.version };
     if (migrated.future) this.futureUnknown = migrated.leftover;
-    if ((fresh || migrateSecrets || migrated.migrated) && !this.loadFailed) this.save();
+    if ((fresh || migrateSecrets || migrated.migrated) && !this.loadFailed) {
+      // best-effort：磁盘写不动（盘满 / 只读 userData / 杀软拦住 rename）时降级运行，
+      // 而不是把异常抛出构造函数——那条链路会一路冒到 whenReady().catch → app.exit(1)，
+      // 让用户每次重启都重跑同一次迁移、被永久锁在启动界面外（P2-18）。
+      try {
+        this.save();
+      } catch (error) {
+        this.initialSaveError = error instanceof Error ? error.message : String(error);
+        console.warn('[settings] initial save failed; running from memory:', this.initialSaveError);
+      }
+    }
     if (this.loadFailed)
       console.warn('[settings] read failed; running on defaults, writes disabled');
   }
 
   get all(): AppSettings {
     return this.data;
+  }
+
+  /**
+   * 构造期回写失败的原因；成功 / 未发生回写时 undefined（P2-18）。
+   * 状态页据此提示「设置无法保存到磁盘」——用户显式 set() 那条路径仍然抛错并回滚。
+   */
+  get persistError(): string | undefined {
+    return this.initialSaveError;
   }
 
   set(patch: Partial<AppSettings>): AppSettings {

@@ -195,8 +195,9 @@ export class MatchOps {
   }
 
   /**
-   * 退出 / 显式冲刷：先再投一次，仍失败的连同 failed 列表写入 spill 文件（全空则删文件）。
-   * 写失败只记 matchSpillError 透出状态页——退出路径无法再做别的。
+   * 退出 / 显式冲刷：先再投一次，仍失败的连同 failed 列表写入 spill 文件。
+   * 写失败（含本次启动读盘失败后的拒写，P1-1）只记 matchSpillError 透出状态页——
+   * 退出路径无法再做别的，但绝不会为了「写干净」去覆盖 / 删除读不动的原文件。
    */
   spillPendingMatchWrites(): void {
     this.flushPendingMatchWrites(false);
@@ -234,8 +235,9 @@ export class MatchOps {
       this.flushPendingMatchWrites(true);
     }
     // 已消费的 spill 立即回写（成功投递的不再留在磁盘；失败的保留待下次）。
+    // 读失败时 spill 自身会拒写（P1-1）；此处保留更具体的读错误原文透出给状态页。
     const writeError = spill.write(this.pendingMatchWrites, this.failedMatchWrites);
-    if (writeError) this.host.matchSpillError = writeError;
+    if (writeError) this.host.matchSpillError = error ?? writeError;
   }
 
   pendingMatchWritesVM(): { retrying: number; failed: number; spillError?: string } | undefined {

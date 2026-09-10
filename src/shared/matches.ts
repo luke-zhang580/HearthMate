@@ -34,10 +34,27 @@ export function countPlaysByCard(
   return [...map.values()];
 }
 
-/** 段位曲线：传奇名次越小越好；非传奇用段位×10−星。缺样本返回 undefined。 */
+/** 传奇名次的 sanitize 上限（与 stats.sanitizeMatchRank 的 clamp(legend, 1, 20_000) 同源）。 */
+export const MATCH_RANK_LEGEND_MAX = 20_000;
+/** 非传奇分域上界：league 上限 10 × 10 − stars 0。 */
+export const MATCH_RANK_LEAGUE_SCORE_MAX = 100;
+/**
+ * 传奇分基数（P2-31）：任何传奇名次的分数都严格高于任何非传奇分数。
+ * 旧实现用 10_000 − legend，与非传奇的 league×10 − stars 在 legend ≥ 9900 起撞区、
+ * legend > 10_000 直接变负，于是传奇 #12000 会被段位折线画在青铜之下。
+ */
+export const MATCH_RANK_LEGEND_BASE = MATCH_RANK_LEGEND_MAX + MATCH_RANK_LEAGUE_SCORE_MAX + 1;
+
+/**
+ * 段位曲线：传奇名次越小越好；非传奇用段位×10−星。缺样本返回 undefined。
+ * 两个分域互不重叠（传奇恒 ≥ 101，非传奇恒 ≤ 100），折线的高低与真实段位序一致。
+ * legend 超出 sanitize 上限（未净化的侧车脏值）先夹到上限，避免掉出传奇域。
+ */
 export function matchRankScore(rank: RankMedal | undefined): number | undefined {
   if (!rank) return undefined;
-  if (rank.legend != null && rank.legend > 0) return 10_000 - rank.legend;
+  if (rank.legend != null && rank.legend > 0) {
+    return MATCH_RANK_LEGEND_BASE - Math.min(rank.legend, MATCH_RANK_LEGEND_MAX);
+  }
   if (rank.league == null || !Number.isFinite(rank.league)) return undefined;
   return rank.league * 10 - (rank.stars ?? 0);
 }

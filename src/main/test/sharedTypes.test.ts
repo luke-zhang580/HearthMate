@@ -19,7 +19,7 @@ import type {
   RankMedal,
   SimMinion,
 } from '../../shared/types.js';
-import { matchRankScore } from '../../shared/matches.js';
+import { MATCH_RANK_LEGEND_BASE, matchRankScore } from '../../shared/matches.js';
 import { rankDetailFromLine, rankForFormat } from '../memoryReader';
 
 test('E-08：rank 形状单源——memoryReader / MatchRecord / matchRankScore 共用 RankMedal', () => {
@@ -34,7 +34,7 @@ test('E-08：rank 形状单源——memoryReader / MatchRecord / matchRankScore 
   assert.deepEqual(forWild, { legend: 120 });
   const record: Pick<MatchRecord, 'rank'> = { rank: rankForFormat(detail, 'FT_STANDARD') };
   assert.equal(matchRankScore(record.rank), 5 * 10 - 3);
-  assert.equal(matchRankScore(detail.wild), 10_000 - 120);
+  assert.equal(matchRankScore(detail.wild), MATCH_RANK_LEGEND_BASE - 120);
 });
 
 test('E-14：三份战棋随从形状都可赋给 BgMinionTraits；SimMinion 与 MatchBgCombatMinion 互相兼容', () => {
@@ -73,4 +73,20 @@ test('E-14：{cardId,name,cost} 内联形状已归 CardLiteVM；ExtraWinBounds =
   const asPos: OverlayPos = bounds;
   const asSize: OverlaySize = bounds;
   assert.deepEqual([asPos.x, asSize.h], [-1, 480]);
+});
+
+test('P2-31：传奇分数必须严格高于任何非传奇分数，且名次越小分越高', () => {
+  const leagueMax = matchRankScore({ league: 10, stars: 0 })!;
+  const leagueMin = matchRankScore({ league: 0, stars: 10 })!;
+  const legendWorst = matchRankScore({ legend: 20_000 })!;
+  const legendBad = matchRankScore({ legend: 12_000 })!;
+  const legendMid = matchRankScore({ legend: 9961 })!;
+  const legendBest = matchRankScore({ legend: 1 })!;
+  assert.ok(legendWorst > leagueMax, '最差的传奇也高于最高的非传奇');
+  assert.ok(legendBad > leagueMax);
+  assert.ok(legendMid > leagueMax);
+  assert.ok(legendWorst > leagueMin);
+  assert.ok(legendBest > legendMid && legendMid > legendBad && legendBad > legendWorst);
+  // sanitize 上限之外的脏值也不得掉出传奇域
+  assert.ok(matchRankScore({ legend: 99_999 })! > leagueMax);
 });

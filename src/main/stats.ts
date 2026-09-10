@@ -31,6 +31,13 @@ const MAX_WAL_OPS = 100;
 export function matchArchivePath(file: string): string {
   return `${file.replace(/\.json$/i, '')}.archive.jsonl`;
 }
+/**
+ * 归档的清除前备份（P2-19）：matches.archive.jsonl → matches.archive.pre-clear-<ts>.jsonl。
+ * 与 matchesClear 的 matches.pre-clear-<ts>.json 同一命名口径，用户改名即可恢复。
+ */
+export function matchArchivePreClearPath(archiveFile: string, nowMs: number): string {
+  return `${archiveFile.replace(/\.jsonl$/i, '')}.pre-clear-${nowMs}.jsonl`;
+}
 /** 读盘失败 / 损坏未备份时 clearAll 拒绝执行的可判别错误前缀（磁盘可能还有内存里没有的历史） */
 export const MATCH_STORE_UNPROTECTED = 'match-store-unprotected';
 /** summary() 记忆化缓存条数上限（按筛选键） */
@@ -56,7 +63,40 @@ export type PendingSidecarEnrichment = {
   key: string;
   kind: SidecarEnrichKind;
   formatType?: string;
+  /**
+   * 入队时刻（P2-20）：出队侧据此按与入队同一个 SIDECAR_ENRICH_MAX_AGE_MS 窗口丢弃过期条目。
+   * 缺省视为过期——补录窗口内的条目一律由 stampSidecarEnrichment 打上时间戳。
+   */
+  enqueuedAt?: number;
 };
+
+/** 入队打时间戳（P2-20）：已带 enqueuedAt 的原样保留（重投 / 测试注入）。 */
+export function stampSidecarEnrichment(
+  item: PendingSidecarEnrichment,
+  nowMs: number = Date.now(),
+): PendingSidecarEnrichment {
+  return item.enqueuedAt != null ? item : { ...item, enqueuedAt: nowMs };
+}
+
+/**
+ * 出队前按补录窗口分流（P2-20）：入队有 10 分钟窗口、出队却完全不看时间，
+ * 于是一条两小时前的战棋对局会被后来某一帧读到的 MMR 补写上去，且「已有值不覆盖」
+ * 让这个错值永久固化。窗口口径必须入队出队一致：超时直接丢弃，而不是无限期保留。
+ */
+export function partitionSidecarEnrichment<T extends { enqueuedAt?: number }>(
+  queue: readonly T[],
+  now: number,
+  maxAgeMs = SIDECAR_ENRICH_MAX_AGE_MS,
+): { live: T[]; expired: T[] } {
+  const live: T[] = [];
+  const expired: T[] = [];
+  for (const item of queue) {
+    const at = item.enqueuedAt;
+    const fresh = typeof at === 'number' && Number.isFinite(at) && at <= now && now - at < maxAgeMs;
+    (fresh ? live : expired).push(item);
+  }
+  return { live, expired };
+}
 
 /** 结束不足 10 分钟且对应分数缺失才登记，避免把整份历史塞进补写队列 */
 export function shouldEnqueueSidecarEnrichment(opts: {
@@ -427,6 +467,13 @@ const CSV_HEADERS = [
   'deckName',
   'deckCode',
   'coinPlay',
+  // 战棋名次 / MMR、构筑段位与用户笔记：此前只存不导，导出件里整段缺失
+  'bgPlace',
+  'bgRating',
+  'rankLeague',
+  'rankStars',
+  'rankLegend',
+  'note',
 ] as const;
 
 /** CSV 字段转义：含逗号/引号/换行时用双引号包裹，引号翻倍 */
@@ -455,6 +502,12 @@ export function matchesToCsv(records: MatchRecord[]): string {
       m.deckName ?? '',
       m.deckCode ?? '',
       m.coinPlay ?? '',
+      m.bgPlace ?? '',
+      m.bgRating ?? '',
+      m.rank?.league ?? '',
+      m.rank?.stars ?? '',
+      m.rank?.legend ?? '',
+      m.note ?? '',
     ].map((c) => csvEscape(String(c)));
     lines.push(row.join(','));
   }
@@ -606,6 +659,9 @@ export class MatchStore {
     return this.archiveFile;
   }
 
+  /** 最近一次 clearAll 写出的归档备份路径（P2-19）；没有归档可清时 undefined。 */
+  lastClearArchiveBackup: string | undefined;
+
   private bumpRevision(): void {
     this.revision++;
     this.summaryCache.clear();
@@ -616,9 +672,15 @@ export class MatchStore {
   }
 
   /**
-   * 清空全部对局记录（含 WAL），返回删除条数。三步原子（D-29）：
-   * 快照写空 → WAL 写空 → 改内存；第二步失败则回滚快照并抛错，内存不变。
+   * 清空全部对局记录（含 WAL 与归档），返回删除条数。
+   * 顺序按「保护先于破坏」（§3.1 / M-01）：
+   *   归档备份 → 归档清空 → 快照写空 → WAL 写空 → 改内存；
+   * 归档备份失败即抛错放弃（此时磁盘一字未动），WAL 失败则回滚快照并抛错，内存不变。
    * 磁盘可能还有内存里没有、也没备份的历史时（读失败 / 损坏未备份）拒绝执行。
+   *
+   * P2-19：此前 clearAll 完全不碰 matches.archive.jsonl，超过 2000 条被滚动归档的历史
+   *（含每个对手的完整 BattleTag）会原封留在 userData 里，与「清除全部本地战绩」的承诺不符，
+   * 随后一次 backup-data 还会把这份「已清除」的历史打进备份包。
    */
   clearAll(): number {
     if (this.snapshotUnprotected) {
@@ -626,6 +688,15 @@ export class MatchStore {
     }
     const prev = this.records;
     const n = prev.length;
+    this.lastClearArchiveBackup = undefined;
+    if (fs.existsSync(this.archiveFile)) {
+      // 备份先行：复制失败即放弃，绝不在没有副本的情况下截断归档。
+      const backup = matchArchivePreClearPath(this.archiveFile, Date.now());
+      fs.copyFileSync(this.archiveFile, backup, fs.constants.COPYFILE_EXCL);
+      // 截断失败同样在破坏快照之前抛出：磁盘仍是清除前的完整状态（多一份备份而已）。
+      writeFileAtomic(this.archiveFile, '');
+      this.lastClearArchiveBackup = backup;
+    }
     writeJsonAtomic(this.file, [], 1);
     try {
       writeFileAtomic(this.walFile, '');
