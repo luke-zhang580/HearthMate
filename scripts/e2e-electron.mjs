@@ -99,10 +99,16 @@ function runElectronSmoke() {
     console.log('E2E_SKIP dist/ missing; run npm run build to exercise Electron smoke');
     return;
   }
+  // X-05：VS Code / Cursor 等终端会向子进程注入 ELECTRON_RUN_AS_NODE=1，Electron 会因此以纯 Node
+  // 方式启动——require('electron') 变成路径字符串，dist/main/main.js 在 app.setPath 处崩掉，smoke 必失败。
+  // 用显式 delete 而不是 `ELECTRON_RUN_AS_NODE: undefined`：意图一眼可见，也不依赖 spawn 对 undefined 的处理。
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(electron, [root, '--smoke'], {
     cwd: root,
     encoding: 'utf8',
     timeout: 60_000,
+    env,
   });
   const out = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
   if (result.status !== 0 || !out.includes('SMOKE_OK')) {

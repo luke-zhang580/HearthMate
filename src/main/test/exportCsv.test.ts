@@ -133,7 +133,7 @@ test('MatchStore: 快照持续 EIO 时只追加 WAL，不以空内存覆盖合�
   fs.writeFileSync(file, originalSnapshot);
   const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
   const originalRead = mutableFs.readFileSync;
-  mutableFs.readFileSync = ((target, ...args) => {
+  mutableFs.readFileSync = ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
     if (String(target) === file) {
       const error = new Error('persistent EIO') as NodeJS.ErrnoException;
       error.code = 'EIO';

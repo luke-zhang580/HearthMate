@@ -31,7 +31,12 @@ export const TEST_ROOT = '.test-dist/main/test';
 export const MIN_TEST_FILES = 100;
 export const MIN_TESTS = 1300;
 
-/** 递归收集 *.test.js（不用 fs.glob：Node 22 上它仍是 experimental，会往门禁日志里打警告） */
+/**
+ * 递归收集 *.test.js。
+ * 原先不用 fs.glob 是因为 Node 22.12 上它仍是 experimental、会往门禁日志里打警告；fs.glob 已在
+ * Node 24.0.0 / 22.17.0 标为 stable，仓库固定 Node 升到 26.8.1 后试跑也无 ExperimentalWarning。这里仍保留手写递归：
+ * 结果按目录名排序、行为与 Node 版本无关，且没有必要为一处调用引入 glob 语义（隐藏文件、符号链接等差异）。
+ */
 export function collectTestFiles(root) {
   const out = [];
   const walk = (dir) => {

@@ -138,7 +138,7 @@ test('ArenaStore: 合法存档瞬时 EIO 重试后加载且不生成 corrupt 备
   const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
   const original = mutableFs.readFileSync;
   let failed = false;
-  mutableFs.readFileSync = ((target, ...args) => {
+  mutableFs.readFileSync = ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
     if (!failed && String(target) === file) {
       failed = true;
       const error = new Error('transient EIO') as NodeJS.ErrnoException;
@@ -168,7 +168,7 @@ test('ArenaStore: 持续 EIO 后进入只读保护，不以新空状态覆盖合
   fs.writeFileSync(file, originalText);
   const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
   const original = mutableFs.readFileSync;
-  mutableFs.readFileSync = ((target, ...args) => {
+  mutableFs.readFileSync = ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
     if (String(target) === file) {
       const error = new Error('persistent EIO') as NodeJS.ErrnoException;
       error.code = 'EIO';

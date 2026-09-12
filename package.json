@@ -6,15 +6,15 @@
   "author": "HearthMate",
   "license": "MIT",
   "private": true,
-  "packageManager": "npm@11.17.0",
+  "packageManager": "npm@11.19.0",
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
     "build": "npm run clean && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.main.prod.json && tsc -p tsconfig.renderer.json && npm run typecheck:dts && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs",
     "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.test.json",
     "typecheck:renderer": "tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.renderer.json --noEmit",
     "typecheck:dts": "tsc -p tsconfig.dts.json",
-    "start": "npm run build && node scripts/sidecar-dev.mjs && electron .",
-    "smoke": "npm run build && electron . --smoke",
+    "start": "npm run build && node scripts/sidecar-dev.mjs && node scripts/start-electron.mjs",
+    "smoke": "npm run build && node scripts/start-electron.mjs --smoke",
     "test": "npm run build:test && node scripts/run-tests.mjs",
     "test:e2e": "node scripts/e2e-electron.mjs",
     "verify-restore": "node scripts/verify-restore.mjs",
@@ -74,14 +74,14 @@
     }
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=26.8.1"
   },
   "hearthmate": {
     "updateRepo": ""
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^22.20.2",
+    "@types/node": "^26.5.1",
     "electron": "^43.4.0",
     "electron-builder": "^26.15.3",
     "eslint": "^10.8.1",
