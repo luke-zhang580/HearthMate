@@ -10,6 +10,7 @@ import { buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import { deckPanelStructureSlice, deckPanelValueSlice } from '../../shared/fpSlices.js';
 import { deckInitialTotal, deckMetaInMatch } from '../../shared/overlay.js';
 import {
+  getDeckStatsRev,
   hasDeckAnalysis,
   peekDeckAnalysis,
   rememberDeckAnalysis,
@@ -47,7 +48,8 @@ export function renderDeck(): void {
   /**
    * 两级指纹（P2-15b；切片是 src/shared/fpSlices 的纯函数，表驱动测试锁「改字段 → 指纹必变」）：
    * - 结构指纹：行集合/顺序与静态展示位（名称/费用/稀有度/品质）、来源/分析状态、
-   *   战绩版本（对阵分布读 matchesCache / matchesSummary，R-15）——变化整页重建；
+   *   战绩版本（对阵分布读 matchesCache / matchesSummary，R-15）、
+   *   卡组统计缓存版本（对阵分布读 ensureDeckStats，回包到达必须触发重建，X-03）——变化整页重建；
    * - 数值指纹：每行 remaining、totalRemaining、handSize——变化只做原位 patch。
    */
   const fp = contentFp(
@@ -62,6 +64,7 @@ export function renderDeck(): void {
         : null,
       matchesRev: getMatchesRev(),
       summaryKey: getMatchesSummaryKey(),
+      deckStatsRev: getDeckStatsRev(),
     }),
   );
   const valueFp = contentFp(deckPanelValueSlice(deck));
@@ -327,7 +330,7 @@ export function bindDeckEvents(): void {
         (ui.$('#decklib-name') as HTMLInputElement).value = '';
         (ui.$('#decklib-code') as HTMLTextAreaElement).value = '';
         setDeckLibMsg(true, t('decklib.saved'));
-        await reloadDeckLib();
+        await reloadDeckLib({ force: true });
       } else {
         const errKey = res.error === 'badcode' ? 'decklib.err.badcode' : 'decklib.err';
         setDeckLibMsg(false, t(errKey));
@@ -346,7 +349,7 @@ export function bindDeckEvents(): void {
       const res = await ui.api.deckLibSaveCurrent();
       if (res.ok) {
         setDeckLibMsg(true, t('decklib.saved'));
-        await reloadDeckLib();
+        await reloadDeckLib({ force: true });
       } else {
         const errKey = res.error === 'nodeck' ? 'decklib.err.nodeck' : 'decklib.err';
         setDeckLibMsg(false, t(errKey));

@@ -983,6 +983,7 @@
   "builder.copiesCap": "这张牌已达张数上限",
   "builder.tooMany": "卡牌过多：最多 {cap} 张",
   "builder.searchFailed": "卡牌搜索失败",
+  "builder.standardSetsStale": "卡牌库出现仓库未登记的新系列，标准过滤表可能已过期；可切换为狂野查看全部",
   "builder.needClass": "请先选择职业",
   "builder.cardsUnavailable": "卡牌数据尚未就绪，请稍后重试",
   "builder.heroMissing": "找不到该职业的英雄卡，无法生成卡组码",
