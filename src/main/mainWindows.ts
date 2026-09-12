@@ -377,7 +377,7 @@ export function createMainWindow(): void {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#131120',
+    backgroundColor: '#151517',
     title: 'HearthMate',
     webPreferences: rendererWebPreferences(path.join(mainDir, 'preload.js'), packaged),
   });
@@ -593,7 +593,7 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
     alwaysOnTop: true,
     skipTaskbar: false,
     resizable: true,
-    backgroundColor: '#131120',
+    backgroundColor: '#151517',
     show: false,
     title: h().t(extraPanelTitleKey(panel), extraPanelTitleFallback(panel)),
     webPreferences: rendererWebPreferences(path.join(mainDir, 'preload-overlay.js'), packaged),

@@ -2,37 +2,33 @@
    布局尺寸 / display / flex 方向 / --body-zoom 相关计算值保持原样，
    仅重塑配色、圆角、边框、阴影、字体与交互过渡。 */
 
-/* ===== 设计令牌 ===== */
+/* ===== 设计令牌 =====
+   统一收口到 ./tokens.css（FINAL-SPEC v1.1 §2.1）。旧名永久保留、只改值；
+   --hm-glass 的下限保持**字面 .4**，让 §5.2「任何层不得把面板拉到全透」由 CSS 自证（§3.9）。 */
 :root {
-  --hm-font:
-    -apple-system, 'SF Pro Text', 'SF Pro Display', 'Segoe UI Variable Text', 'Segoe UI',
-    'PingFang SC', 'Microsoft YaHei UI', sans-serif;
-  --hm-accent: #0a84ff;
-  --hm-green: #30d158;
-  --hm-red: #ff453a;
-  --hm-yellow: #ffd60a;
-  --hm-orange: #ff9f0a;
-  --hm-purple: #bf5af2;
-  --hm-teal: #64d2ff;
-  --hm-pink: #ff375f;
-  --hm-label: #f5f5f7;
-  --hm-secondary: #a1a1a6;
-  --hm-tertiary: #8e8e93;
-  --hm-fill: rgba(255, 255, 255, 0.06);
-  --hm-fill-hover: rgba(255, 255, 255, 0.1);
-  --hm-hairline: rgba(255, 255, 255, 0.1);
-  --hm-divider: rgba(255, 255, 255, 0.08);
-  --hm-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  --hm-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --hm-ease: 150ms ease;
-  --hm-radius-panel: 14px;
-  --hm-radius: 8px;
-  --hm-radius-sm: 6px;
-  /* 2026-09 重设计：玻璃底 + 职业色带（--klass 由 [data-klass] 映射，缺省中性蓝灰） */
-  --hm-glass: rgba(15, 16, 22, max(var(--panel-alpha, 0.86), 0.4));
+  --hm-green: var(--hm-ok);
+  --hm-red: var(--hm-err);
+  --hm-yellow: var(--hm-warn);
+  --hm-orange: var(--hm-warn);
+  --hm-purple: var(--hm-sample);
+  --hm-teal: var(--hm-tone-resource);
+  --hm-pink: var(--hm-q-signature);
+  --hm-label: var(--hm-text);
+  --hm-secondary: var(--hm-text-2);
+  --hm-tertiary: var(--hm-text-3);
+  --hm-fill: var(--hm-surface-1);
+  --hm-fill-hover: var(--hm-surface-hover);
+  --hm-hairline: var(--hm-line);
+  --hm-divider: var(--hm-line);
+  --hm-shadow: var(--hm-shadow-2);
+  --hm-inset: var(--hm-inset-top);
+  --hm-ease: var(--hm-motion-enter) ease;
+  --hm-radius: var(--hm-radius-md);
+  /* 玻璃底 + 职业色带（--klass 由 [data-klass] 映射，缺省中性蓝灰） */
+  --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4));
   --hm-glass-top: rgba(255, 255, 255, 0.05);
   --klass: #7f8fa6;
-  --klass-soft: color-mix(in srgb, var(--klass) 22%, transparent);
+  --klass-soft: color-mix(in srgb, var(--klass) var(--klass-soft-pct, 22%), transparent);
   --klass-line: color-mix(in srgb, var(--klass) 55%, transparent);
 
   /* ===== 压层设计（三档，由低到高） =====

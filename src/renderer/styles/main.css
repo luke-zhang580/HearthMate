@@ -1,25 +1,33 @@
+/* 设计令牌统一收口到 ./tokens.css（FINAL-SPEC v1.1 §2.1）。
+   这里的旧名**永久保留为一等公民**（§0.1 #2：renderShellFixes.test.ts 锁定了
+   var(--surface) / var(--radius-sm) / var(--accent) / var(--surface-hover) 等字面），
+   只把「值」改为由 --hm-* 派生；不改名、不删。 */
 :root {
-  --bg: #1c1c1e;
-  --bg-sidebar: #161617;
-  --surface: rgba(255, 255, 255, 0.05);
-  --surface-hover: rgba(255, 255, 255, 0.08);
-  --surface-solid: #2c2c2e;
-  --border: rgba(255, 255, 255, 0.08);
-  --text: #f5f5f7;
-  --text-dim: rgba(255, 255, 255, 0.6);
-  --text-faint: rgba(255, 255, 255, 0.42);
-  --accent: #0a84ff;
-  --accent-hover: #409cff;
-  --green: #30d158;
-  --red: #ff453a;
-  --orange: #ff9f0a;
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 8px 24px rgba(0, 0, 0, 0.12);
-  --ease: 160ms ease;
-  --font:
-    -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', sans-serif;
+  --bg: var(--hm-base);
+  --bg-sidebar: var(--hm-base-sidebar);
+  --bg-2: var(--hm-base-elevated);
+  --bg-input: var(--hm-surface-3);
+  --surface: var(--hm-surface-1);
+  --surface-hover: var(--hm-surface-hover);
+  --surface-active: var(--hm-surface-active);
+  --surface-solid: var(--hm-base-elevated);
+  --border: var(--hm-line);
+  --border-strong: var(--hm-line-strong);
+  --text: var(--hm-text);
+  --text-dim: var(--hm-text-2);
+  --text-faint: var(--hm-text-3);
+  --muted: var(--hm-text-3);
+  --accent: var(--hm-accent);
+  --accent-hover: var(--hm-accent-hover);
+  --green: var(--hm-ok);
+  --red: var(--hm-err);
+  --danger: var(--hm-err);
+  --orange: var(--hm-warn);
+  --radius: var(--hm-radius-lg);
+  --radius-sm: var(--hm-radius-md);
+  --shadow: var(--hm-shadow-2);
+  --ease: var(--hm-motion-base) ease;
+  --font: var(--hm-font);
 }
 
 * {
