@@ -449,6 +449,14 @@ export class Tracker
     this.quality.flush();
   }
 
+  /**
+   * 手动清除战绩成功后丢弃内存里的挂起 / 永久失败队列并停掉重试定时器（X-04），
+   * 否则重投与退出 spill 会把「已清除」的记录写回。磁盘文件由 MatchStore.clearAll 负责。
+   */
+  discardPendingMatchWrites(): void {
+    this.matchOps.discardPendingMatchWrites();
+  }
+
   /** 启动时重投上次退出 spill 的战绩（main 在 onMatch 接线完成后调用） */
   replayPendingMatchSpill(): void {
     this.matchOps.replayPendingMatchSpill();

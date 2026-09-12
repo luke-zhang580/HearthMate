@@ -208,6 +208,25 @@ export class MatchOps {
     this.host.matchSpillError = error;
   }
 
+  /**
+   * 丢弃内存里全部挂起写入（X-04，「手动清除战绩」成功后调用）：
+   * 取消重投定时器、清空 pending / failed 两队列、重置退避计数。
+   * MatchStore.clearAll 只清磁盘 pending-matches.json；若内存队列不动，下一次重投 /
+   * 退出 spill 会把刚清掉的对局重新 append 回空库、状态页「挂起战绩 N」也不变。
+   * 之后 spillPendingMatchWrites() 写出的是空的 v1 结构（PendingMatchSpill.write 对空队列
+   * 不会保留旧内容，也不删文件）。只清队列本身，不清 matchSpillError——那是 spill 文件
+   * 读写故障的诊断信息，与队列内容无关。调用方必须保证已完成磁盘备份（clearAll 成功之后）。
+   */
+  discardPendingMatchWrites(): void {
+    if (this.matchRetryTimer) {
+      clearTimeout(this.matchRetryTimer);
+      this.matchRetryTimer = null;
+    }
+    this.pendingMatchWrites = [];
+    this.failedMatchWrites.length = 0;
+    this.matchRetryAttempt = 0;
+  }
+
   /** 启动重投：读取上次退出 spill 的队列，按原 attempts 继续限次重试。 */
   replayPendingMatchSpill(): void {
     const spill = this.host.matchSpill;

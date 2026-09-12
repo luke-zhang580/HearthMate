@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  afterMatchesCleared,
   attachClearDiagnostics,
   backupMatchesBeforeClear,
   clearMatchesBackupPaths,
@@ -132,6 +133,47 @@ test('runClearMatches：clearAll 抛错 → write 失败但备份路径仍回传
     backups: [path.join(dir, 'matches.pre-clear-9.json')],
   });
   assert.equal(onCleared, 0);
+});
+
+test('X-04 afterMatchesCleared：先丢弃内存挂起队列，再抬 revision / 清缓存，最后广播', () => {
+  const calls: string[] = [];
+  afterMatchesCleared({
+    discardPendingMatchWrites: () => calls.push('discard'),
+    bumpRevisions: () => calls.push('bump'),
+    clearRematchCache: () => calls.push('rematch'),
+    broadcast: () => calls.push('broadcast'),
+  });
+  assert.deepEqual(calls, ['discard', 'bump', 'rematch', 'broadcast']);
+});
+
+test('X-04 runClearMatches：clearAll 抛错时 onCleared 不触发，内存挂起队列必须原样保留', (t) => {
+  const dir = tmp(t);
+  const file = path.join(dir, 'matches.json');
+  fs.writeFileSync(file, '[{"ts":1}]');
+  const pending = [{ sourceKey: 'a' }, { sourceKey: 'b' }];
+  const calls: string[] = [];
+  const r = runClearMatches({
+    matchesFile: file,
+    nowMs: 11,
+    io: realIo,
+    clearAll: () => {
+      calls.push('clearAll');
+      throw new Error('EPERM');
+    },
+    onCleared: () =>
+      afterMatchesCleared({
+        discardPendingMatchWrites: () => {
+          calls.push('discard');
+          pending.length = 0;
+        },
+        bumpRevisions: () => calls.push('bump'),
+        clearRematchCache: () => calls.push('rematch'),
+        broadcast: () => calls.push('broadcast'),
+      }),
+  });
+  assert.ok(!r.ok && r.error === 'write');
+  assert.deepEqual(calls, ['clearAll'], 'clearAll 失败后不得丢弃队列、不得广播');
+  assert.equal(pending.length, 2, '内存挂起队列保持不动');
 });
 
 test('attachClearDiagnostics：失败结果带上步骤与全部备份路径', () => {
