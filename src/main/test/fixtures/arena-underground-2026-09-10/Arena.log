@@ -1,4 +1,4 @@
-D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft Deck ID: 9499677408, Hero Card = HERO_01q
+D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft Deck ID: 1000000003, Hero Card = HERO_01q
 D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_106
 D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_103
 D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_105
@@ -26,7 +26,7 @@ D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft deck contains card 
 D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_102
 D 21:36:56.1903081 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_572
 D 21:36:56.1903081 SetDraftMode - ACTIVE_DRAFT_DECK
-D 21:41:57.2745508 DraftManager.OnChoicesAndContents - Draft Deck ID: 9499677408, Hero Card = HERO_01q
+D 21:41:57.2745508 DraftManager.OnChoicesAndContents - Draft Deck ID: 1000000003, Hero Card = HERO_01q
 D 21:41:57.2745508 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_106
 D 21:41:57.2745508 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_103
 D 21:41:57.2745508 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_105

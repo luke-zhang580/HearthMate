@@ -64,8 +64,8 @@ test('Starting Arena Game 标记 queueKind=arena，构筑排队为 constructed',
   assert.equal(p.lastQueued?.queueKind, 'constructed');
   p.handleLine(D('Starting Arena Game With Deck:'));
   p.handleLine(D('### '));
-  p.handleLine(D('# Deck ID: 9499677408'));
+  p.handleLine(D('# Deck ID: 1000000003'));
   p.handleLine(D(CODE));
   assert.equal(p.lastQueued?.queueKind, 'arena');
-  assert.equal(p.lastQueued?.deckId, '9499677408');
+  assert.equal(p.lastQueued?.deckId, '1000000003');
 });

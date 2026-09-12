@@ -7,7 +7,7 @@ D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=ENTITY_ID value=1
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=937 value=5511
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=GAME_SEED value=168366195
-D 21:37:31.5476207 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=144115211015832391 lo=67126811]
+D 21:37:31.5476207 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=1001]
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=PLAYER_ID value=1
@@ -20,7 +20,7 @@ D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=ENTITY_ID value=2
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=MAXRESOURCES value=10
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=MAX_EXCAVATE_TIER value=3
-D 21:37:31.5476207 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=144115211015832391 lo=115789516]
+D 21:37:31.5476207 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=1002]
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=CONTROLLER value=2
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
 D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=PLAYER_ID value=2
@@ -510,7 +510,7 @@ D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=ENTITY_ID v
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=937 value=5511
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=SPAWN_TIME_COUNT value=1
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=GAME_SEED value=168366195
-D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -         Player EntityID=2 PlayerID=1 GameAccountId=[hi=144115211015832391 lo=67126811]
+D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -         Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=1001]
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=CONTROLLER value=1
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=CARDTYPE value=PLAYER
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=PLAYER_ID value=1
@@ -523,7 +523,7 @@ D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=ENTITY_ID v
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=MAXRESOURCES value=10
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=SPAWN_TIME_COUNT value=1
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=MAX_EXCAVATE_TIER value=3
-D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -         Player EntityID=3 PlayerID=2 GameAccountId=[hi=144115211015832391 lo=115789516]
+D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -         Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=1002]
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=CONTROLLER value=2
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=CARDTYPE value=PLAYER
 D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=PLAYER_ID value=2
