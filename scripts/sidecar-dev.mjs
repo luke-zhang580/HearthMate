@@ -23,6 +23,10 @@ function skip(reason) {
 if (process.platform !== 'win32') {
   skip(`当前平台 ${process.platform} 无法编译 C# 侧车`);
 } else {
+  // X-05：与 e2e-electron.mjs / start-electron.mjs 保持一致，不把编辑器终端注入的
+  // ELECTRON_RUN_AS_NODE 往下传（这里 spawn 的是 PowerShell，剥离无害）。
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(
     'powershell',
     [
@@ -34,7 +38,7 @@ if (process.platform !== 'win32') {
       '-OutputPath',
       path.join(projectRoot, 'build', 'sidecar-dev', 'HmReader.exe'),
     ],
-    { cwd: projectRoot, stdio: 'inherit' },
+    { cwd: projectRoot, stdio: 'inherit', env },
   );
   if (result.error) {
     skip(`无法启动 PowerShell：${result.error.message}`);
