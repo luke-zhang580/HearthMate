@@ -147,6 +147,27 @@ export function clearMatchesOk(
   return backupPath ? { ok: true, cleared, backupPath } : { ok: true, cleared };
 }
 
+export interface AfterMatchesClearedDeps {
+  /** Tracker 内存里的重试 / 永久失败队列（X-04：文件已被 clearAll 清空，内存不丢会写回） */
+  discardPendingMatchWrites(): void;
+  /** matchesRevision / arenaRevision（竞技场 W/L、对手重逢、卡组战绩都派生自 matches） */
+  bumpRevisions(): void;
+  clearRematchCache(): void;
+  broadcast(): void;
+}
+
+/**
+ * clearAll 成功后的收尾（只在 runClearMatches.onCleared 里调用，clearAll 抛错不会走到这里）：
+ * 先丢弃 Tracker 内存挂起队列，再抬 revision、清派生缓存，最后广播——
+ * 顺序保证渲染端收到的新快照里既没有旧战绩，状态页「挂起战绩」也已归零。
+ */
+export function afterMatchesCleared(deps: AfterMatchesClearedDeps): void {
+  deps.discardPendingMatchWrites();
+  deps.bumpRevisions();
+  deps.clearRematchCache();
+  deps.broadcast();
+}
+
 /**
  * 先备份、后清空的固定顺序（store 由调用方注入，便于单测）：
  * 备份抛错 → backup 失败且 store 未被调用；clearAll 抛错 → write 失败但备份已在。

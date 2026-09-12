@@ -228,6 +228,67 @@ test('T-02：spill 文件损坏 → 备份为 .corrupt 并透出 spillError；�
   t2.dispose();
 });
 
+test('X-04：discardPendingMatchWrites 清空内存队列与定时器；之后 flush / dispose / 重投都不写回旧记录', async (t) => {
+  const spill = tmpSpill(t);
+  const tracker = makeTracker();
+  tracker.matchSpill = spill;
+  tracker.maxMatchWriteAttempts = 3;
+  tracker.resetSession('/tmp/hs/Logs/Hearthstone_2026_09_09_10_00_00');
+  const appended: MatchRecord[] = [];
+  let writable = false;
+  tracker.onMatch = (record) => {
+    if (record.result === 'LOST') throw new Error('invalid match record');
+    if (!writable) throw new Error('mock ENOSPC');
+    appended.push(record);
+  };
+  // 一条可重试（进 pending）+ 一条永久失败（进 failed）
+  playOne(tracker, { startLogTime: '10:00:00.0000000', result: 'WON' });
+  playOne(tracker, { startLogTime: '11:00:00.0000000', result: 'LOST' });
+  assert.equal(tracker.pendingMatchWrites.length, 1);
+  assert.equal(tracker.failedMatchWrites.length, 1);
+  assert.ok(tracker.matchRetryTimer, '有可重试项时应挂着定时器');
+  // 模拟队列已 spill 到磁盘（直接写文件，保留进程内重试定时器以复现 X-04 的重投路径）
+  assert.equal(spill.write(tracker.pendingMatchWrites, tracker.failedMatchWrites), undefined);
+  const spilled = JSON.parse(fs.readFileSync(spill.file, 'utf8')) as {
+    pending: unknown[];
+    failed: unknown[];
+  };
+  assert.equal(spilled.pending.length, 1);
+  assert.equal(spilled.failed.length, 1);
+
+  // 模拟 clearAll 成功后（文件已被 store 备份并清空）的收尾
+  fs.rmSync(spill.file);
+  assert.ok(tracker.matchRetryTimer, '丢弃前定时器仍在挂着');
+  tracker.discardPendingMatchWrites();
+  assert.equal(tracker.pendingMatchWrites.length, 0);
+  assert.equal(tracker.failedMatchWrites.length, 0);
+  assert.equal(tracker.matchRetryTimer, null, '重试定时器必须一并取消');
+  assert.equal(tracker.matchRetryAttempt, 0);
+  assert.equal(tracker.pendingMatchWritesVM(), undefined, '状态页「挂起战绩」归零');
+
+  // 磁盘随后可写：原定时器若没被取消，会把旧 WON 记录 append 回刚清空的库
+  writable = true;
+  await wait(30);
+  assert.deepEqual(appended, [], '丢弃后不得再重投旧记录');
+
+  // 显式冲刷 / 退出 spill：空队列写成空结构，不含旧记录
+  tracker.flushPersistence();
+  const afterFlush = JSON.parse(fs.readFileSync(spill.file, 'utf8')) as {
+    pending: unknown[];
+    failed: unknown[];
+  };
+  assert.deepEqual(afterFlush.pending, []);
+  assert.deepEqual(afterFlush.failed, []);
+  tracker.dispose();
+  const afterDispose = JSON.parse(fs.readFileSync(spill.file, 'utf8')) as {
+    pending: unknown[];
+    failed: unknown[];
+  };
+  assert.deepEqual(afterDispose.pending, [], 'dispose 不得把旧记录写回');
+  assert.deepEqual(afterDispose.failed, []);
+  assert.deepEqual(appended, [], 'dispose 内的再投递也不得触及旧记录');
+});
+
 test('pendingMatches：错误分类与去重键', () => {
   assert.equal(isPermanentMatchWriteError(new Error('invalid match record')), true);
   assert.equal(isPermanentMatchWriteError(new Error('ENOSPC: no space')), false);

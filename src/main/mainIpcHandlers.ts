@@ -27,6 +27,7 @@ import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
 import { arenaCurrentOffer } from './arenaPickScore';
 import { arenaRunsView } from './arenaRuns';
 import {
+  afterMatchesCleared,
   attachClearDiagnostics,
   clearMatchesCanceled,
   clearMatchesConfirmed,
@@ -819,7 +820,9 @@ function registerExportIpc(host: MainIpcHost): void {
   /**
    * 手动清除全部战绩（M-01 / Q1a，替代已删除的首启一次性清洗）：
    * 主进程二次确认 → 冲刷待落盘战绩 → 备份 matches.json + WAL 为 matches.pre-clear-<ts>.json
-   * → 备份失败即放弃 → clearAll → 抬 matchesRevision / arenaRevision 并广播。
+   * → 备份失败即放弃 → clearAll（同时备份并清空 pending-matches.json）
+   * → 丢弃 Tracker 内存挂起队列（X-04，否则重投 / 退出 spill 会把旧记录写回）
+   * → 抬 matchesRevision / arenaRevision 并广播。
    * 竞技场轮次不在本功能内（需要时另加独立按钮，同样先备份）。
    */
   handleIpc('clear-matches', async () => {
@@ -842,13 +845,19 @@ function registerExportIpc(host: MainIpcHost): void {
         copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
       },
       clearAll: () => host.ctx.matches.clearAll(),
-      onCleared: () => {
-        host.ctx.matchesRevision++;
-        // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
-        host.ctx.arenaRevision++;
-        host.ctx.rematchCache = null;
-        host.broadcast();
-      },
+      onCleared: () =>
+        afterMatchesCleared({
+          discardPendingMatchWrites: () => host.ctx.tracker.discardPendingMatchWrites(),
+          bumpRevisions: () => {
+            host.ctx.matchesRevision++;
+            // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
+            host.ctx.arenaRevision++;
+          },
+          clearRematchCache: () => {
+            host.ctx.rematchCache = null;
+          },
+          broadcast: () => host.broadcast(),
+        }),
     });
     if (result.ok || result.error === 'write') {
       return attachClearDiagnostics(result, {
