@@ -27,6 +27,7 @@ import {
   arenaStatsModeField,
   clampArenaPicksByCopyLimits,
   collapseArenaLegendaryBrowsePrefix,
+  deckstringCoversDeck,
   isArenaMatchGameType,
   sortArenaRunsChronologically,
 } from '../arenaStore';
@@ -1349,6 +1350,177 @@ test('ArenaStore：完整 30 张权威牌组不被 26 行 contains 降级', (t) 
     store.current()?.deck?.some((r) => r.cardId === 'KEEP'),
     '26 行 contains 不得丢掉权威牌',
   );
+  store.dispose();
+});
+
+const x01Ids = (n: number, prefix: string) =>
+  Array.from({ length: n }, (_, i) => ({ cardId: `${prefix}${i}`, count: 1 }));
+const x01Sum = (run: { deck?: readonly { count: number }[] } | undefined) =>
+  (run?.deck ?? []).reduce((n, d) => n + d.count, 0);
+
+test('deckstringCoversDeck（X-01）：按张数覆盖才通过；空牌组视为覆盖', () => {
+  const existing = [
+    { cardId: 'A', count: 2 },
+    { cardId: 'B', count: 1 },
+  ];
+  assert.equal(deckstringCoversDeck(existing, existing), true);
+  assert.equal(
+    deckstringCoversDeck(
+      [
+        { cardId: 'A', count: 2 },
+        { cardId: 'B', count: 2 },
+        { cardId: 'C', count: 1 },
+      ],
+      existing,
+    ),
+    true,
+    '只补复份 / 补全通过',
+  );
+  assert.equal(
+    deckstringCoversDeck(
+      [
+        { cardId: 'A', count: 1 },
+        { cardId: 'B', count: 1 },
+      ],
+      existing,
+    ),
+    false,
+    '张数不足不通过',
+  );
+  assert.equal(
+    deckstringCoversDeck(
+      [
+        { cardId: 'A', count: 2 },
+        { cardId: 'C', count: 1 },
+      ],
+      existing,
+    ),
+    false,
+    '缺牌不通过',
+  );
+  assert.equal(deckstringCoversDeck([{ cardId: 'Z', count: 1 }], undefined), true);
+  assert.equal(deckstringCoversDeck([{ cardId: 'Z', count: 1 }], []), true);
+  assert.equal(deckstringCoversDeck([], existing), false);
+});
+
+test('ArenaStore（X-01 S1）：重抽后旧开局码晚到被丢弃，牌组仍 30 且不含换掉的牌', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-x01-s1-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:1', 100);
+  const before = x01Ids(30, 'A');
+  store.applyAuthoritativeSlots(before);
+  store.beginRedraft();
+  assert.equal(store.current()?.redrafted, true);
+  const after = [...before.slice(5), ...x01Ids(5, 'N')];
+  store.beginContains();
+  for (const c of after) store.addContains(c.cardId);
+  store.finishContains();
+  assert.equal(x01Sum(store.current()), 30);
+  assert.equal(store.current()?.redrafting, undefined);
+  assert.equal(store.current()?.redrafted, true, 'redrafted 不随快照清除');
+
+  // 重抽前的开局码（同 deckId）晚到：catchup Arena.log → Decks.log 顺序 / 卡库晚就绪冲刷
+  assert.equal(store.applyQueuedArenaDeck('1', before), false);
+  assert.equal(x01Sum(store.current()), 30);
+  assert.equal(
+    store.current()?.deck?.some((d) => d.cardId === 'A0'),
+    false,
+    '不得把换掉的 A0 加回来',
+  );
+  assert.equal(store.current()?.picks.length, 30);
+  // 已丢弃：再次冲刷不会重复写
+  assert.equal(store.flushPendingQueuedDecks(), false);
+  assert.equal(store.applyQueuedArenaDeck('1', before), false);
+  assert.equal(x01Sum(store.current()), 30);
+  store.dispose();
+});
+
+test("ArenaStore（X-01 S1'）：重抽后 26 张快照缺复份，重抽后的完整开局码补到 30", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-x01-s1b-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:2', 100);
+  store.applyAuthoritativeSlots(x01Ids(30, 'A'));
+  store.beginRedraft();
+  // 重抽后 contains 快照：26 行（套牌包 PACK 只写 1 行，实际 3 张；其余 2 张各 1 行）
+  const snapshot = [...x01Ids(25, 'B'), { cardId: 'PACK', count: 1 }];
+  store.beginContains();
+  for (const c of snapshot) store.addContains(c.cardId);
+  store.finishContains();
+  assert.equal(x01Sum(store.current()), 26);
+  // 重抽后的完整开局码：每张 ≥ 当前，通过守卫并整表替换
+  const full = [...x01Ids(25, 'B'), { cardId: 'PACK', count: 3 }, { cardId: 'EXTRA', count: 2 }];
+  assert.equal(store.applyQueuedArenaDeck('2', full), true);
+  assert.equal(x01Sum(store.current()), 30);
+  assert.equal(store.current()?.deck?.find((d) => d.cardId === 'PACK')?.count, 3);
+  assert.equal(store.current()?.picks.length, 30);
+  store.dispose();
+});
+
+test('ArenaStore（X-01）：未重抽轮次开局码整表替换，含已结束轮', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-x01-replace-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:3', 100);
+  store.applyAuthoritativeSlots([...x01Ids(29, 'C'), { cardId: 'WRONG', count: 1 }]);
+  store.markDone('NO_ACTIVE_DRAFT');
+  assert.equal(store.current(), undefined);
+  const full = [...x01Ids(29, 'C'), { cardId: 'RIGHT', count: 1 }];
+  assert.equal(store.applyQueuedArenaDeck('3', full), true);
+  const run = store.list().find((r) => r.runKey === 'draft:3');
+  assert.equal(x01Sum(run), 30);
+  assert.equal(
+    run?.deck?.some((d) => d.cardId === 'WRONG'),
+    false,
+    '整表替换应删掉错牌',
+  );
+  assert.equal(run?.done, true);
+  store.dispose();
+});
+
+test('ArenaStore（X-01）：redrafted 落盘重载保留；beginRun resetPicks 清掉', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-x01-persist-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'arena.json');
+  const store = new ArenaStore(file, { persistDebounceMs: 0 });
+  store.beginRun('draft:4', 100);
+  store.addPick('OLD', '旧牌');
+  store.beginRedraft();
+  store.beginContains();
+  store.addContains('NEW');
+  store.finishContains();
+  assert.equal(store.current()?.redrafting, undefined);
+  assert.equal(store.current()?.redrafted, true);
+  store.flush();
+
+  const reloaded = new ArenaStore(file, { persistDebounceMs: 0 });
+  assert.equal(reloaded.current()?.redrafted, true, '重载后仍带 redrafted');
+  assert.ok(!('redrafting' in (reloaded.current() ?? {})));
+
+  reloaded.beginRun('draft:4', 100, { resetPicks: true });
+  const run = reloaded.current()!;
+  assert.equal(run.redrafted, undefined);
+  assert.ok(!('redrafted' in run), '清除时删除键');
+  assert.deepEqual(run.picks, []);
+  assert.equal(run.deck, undefined);
+  store.dispose();
+  reloaded.dispose();
+});
+
+test('ArenaStore（X-01）：侧车非重抽期少牌帧整表替换，不再合并', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-x01-sidecar-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:5', 100);
+  store.applyAuthoritativeSlots(x01Ids(30, 'O'));
+  assert.equal(x01Sum(store.current()), 30);
+  assert.equal(
+    store.applyAuthoritativeSlots([{ cardId: 'P0', count: 1 }], { clearRedrafting: false }),
+    true,
+  );
+  assert.deepEqual(store.current()?.deck, [{ cardId: 'P0', count: 1 }]);
+  assert.equal(store.current()?.picks.length, 1);
   store.dispose();
 });
 
