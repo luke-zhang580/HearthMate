@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  attachClearDiagnostics,
   backupMatchesBeforeClear,
   clearMatchesBackupPaths,
   clearMatchesConfirmed,
@@ -101,6 +102,7 @@ test('runClearMatches：成功路径返回条数与备份路径，并触发 onCl
     ok: true,
     cleared: 2,
     backupPath: path.join(dir, 'matches.pre-clear-7.json'),
+    backups: [path.join(dir, 'matches.pre-clear-7.json')],
   });
   assert.equal(cleared, 1);
   assert.equal(fs.existsSync(path.join(dir, 'matches.pre-clear-7.json')), true);
@@ -127,6 +129,35 @@ test('runClearMatches：clearAll 抛错 → write 失败但备份路径仍回传
     cleared: 0,
     error: 'write',
     backupPath: path.join(dir, 'matches.pre-clear-9.json'),
+    backups: [path.join(dir, 'matches.pre-clear-9.json')],
   });
   assert.equal(onCleared, 0);
+});
+
+test('attachClearDiagnostics：失败结果带上步骤与全部备份路径', () => {
+  const out = attachClearDiagnostics(
+    { ok: false, cleared: 0, error: 'write', backupPath: 'a.json' },
+    { steps: ['archive-clear', 'snapshot'], backups: ['a.json', 'b.jsonl'], detail: 'EPERM' },
+  );
+  assert.deepEqual(out.steps, ['archive-clear', 'snapshot']);
+  assert.deepEqual(out.backups, ['a.json', 'b.jsonl']);
+  assert.equal(out.detail, 'EPERM');
+});
+
+test('attachClearDiagnostics：合并 result.backups 与 extra.backups', () => {
+  const out = attachClearDiagnostics(
+    {
+      ok: true,
+      cleared: 1,
+      backupPath: 'matches.pre-clear-1.json',
+      backups: ['matches.pre-clear-1.json', 'matches.pre-clear-1.json.wal'],
+    },
+    { backups: ['matches.archive.pre-clear-1.jsonl', 'pending-matches.pre-clear-1.json'] },
+  );
+  assert.deepEqual(out.backups, [
+    'matches.pre-clear-1.json',
+    'matches.pre-clear-1.json.wal',
+    'matches.archive.pre-clear-1.jsonl',
+    'pending-matches.pre-clear-1.json',
+  ]);
 });

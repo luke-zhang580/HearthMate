@@ -416,7 +416,7 @@ test('T-19：gameVM / deckVM 不再写 openingCoinPlay，先后手由入手事�
   raw(tracker).onPower({
     type: 'zone',
     entityId: 4,
-    cardId: 'GAME_005',
+    cardId: 'REV_COIN2',
     controller: 1,
     from: 'DECK',
     to: 'HAND',

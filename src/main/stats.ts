@@ -13,7 +13,13 @@ import {
 } from '../shared/matches.js';
 
 export type { MatchSummary, MatchSummaryBucket };
-import { matchMonthKey, matchOppNameHits, matchNoteHits, matchDurationBucket } from './matchRecord';
+import {
+  matchMonthKey,
+  matchOppNameHits,
+  matchNoteHits,
+  matchDurationBucket,
+  matchRateFromWl,
+} from './matchRecord';
 import { parseBgBoardExport } from './bgBoardIo';
 import { deckListFingerprint } from './deckstring';
 import { isBattlegroundsType } from './hs/powerLog';
@@ -38,10 +44,50 @@ export function matchArchivePath(file: string): string {
 export function matchArchivePreClearPath(archiveFile: string, nowMs: number): string {
   return `${archiveFile.replace(/\.jsonl$/i, '')}.pre-clear-${nowMs}.jsonl`;
 }
+
+/** pending-matches.json → pending-matches.pre-clear-<ts>.json */
+export function matchPendingPreClearPath(pendingFile: string, nowMs: number): string {
+  const dir = path.dirname(pendingFile);
+  const base = path.basename(pendingFile).replace(/\.json$/i, '');
+  return path.join(dir, `${base}.pre-clear-${nowMs}.json`);
+}
+
+export function matchClearJournalPath(file: string): string {
+  return path.join(path.dirname(file), 'matches.clear-journal.json');
+}
+
+type MatchClearJournal = {
+  v: 1;
+  phase: 'mutating';
+  snapshotBackup?: string;
+  walBackup?: string;
+  archiveBackup?: string;
+  pendingBackup?: string;
+};
+
+function restoreFileFromBackup(dest: string, backup?: string): void {
+  if (!dest || !backup || !fs.existsSync(backup)) return;
+  // 读后直写，避免 copyFileSync 在部分平台/mock 下走 rename 撞上 WAL 故障注入
+  fs.writeFileSync(dest, fs.readFileSync(backup));
+}
 /** 读盘失败 / 损坏未备份时 clearAll 拒绝执行的可判别错误前缀（磁盘可能还有内存里没有的历史） */
 export const MATCH_STORE_UNPROTECTED = 'match-store-unprotected';
 /** summary() 记忆化缓存条数上限（按筛选键） */
 const SUMMARY_CACHE_MAX = 16;
+const DECK_STATS_CACHE_MAX = 64;
+
+export interface DeckStats {
+  /** 始终基于活动集，不复用战绩页当前筛选 */
+  scope: 'active';
+  activeLimit: number;
+  listKey: string;
+  w: number;
+  l: number;
+  tied: number;
+  total: number;
+  rate: number;
+  byOpp: Record<string, MatchSummaryBucket>;
+}
 const FINGERPRINT_CACHE_MAX = 4096;
 
 type MatchWalOp =
@@ -586,10 +632,17 @@ export class MatchStore {
   /** 任何内存变更递增；summary() 记忆化据此失效 */
   private revision = 0;
   private summaryCache = new Map<string, MatchSummary>();
+  private deckStatsCache = new Map<string, DeckStats>();
+  private pendingFile: string | undefined;
 
-  constructor(private file: string) {
+  constructor(
+    private file: string,
+    opts?: { pendingFile?: string },
+  ) {
+    this.pendingFile = opts?.pendingFile;
     this.walFile = `${file}.wal`;
     this.archiveFile = matchArchivePath(file);
+    this.recoverInterruptedClear();
     // L-27：清理上次崩溃遗留的原子写临时文件（只清本文件、非本进程、超龄的）
     cleanupStaleTempFiles(path.dirname(file), { baseName: path.basename(file) });
     // 根不是数组（{} / null / 半截 JSON）时回退空数组并备份坏文件；
@@ -661,10 +714,35 @@ export class MatchStore {
 
   /** 最近一次 clearAll 写出的归档备份路径（P2-19）；没有归档可清时 undefined。 */
   lastClearArchiveBackup: string | undefined;
+  lastClearSteps: string[] = [];
+  lastClearBackups: string[] = [];
+  lastClearError: string | undefined;
+
+  private recoverInterruptedClear(): void {
+    const journalFile = matchClearJournalPath(this.file);
+    if (!fs.existsSync(journalFile)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(journalFile, 'utf8')) as MatchClearJournal;
+      if (raw?.v === 1 && raw.phase === 'mutating') {
+        restoreFileFromBackup(this.file, raw.snapshotBackup);
+        restoreFileFromBackup(this.walFile, raw.walBackup);
+        restoreFileFromBackup(this.archiveFile, raw.archiveBackup);
+        if (this.pendingFile) restoreFileFromBackup(this.pendingFile, raw.pendingBackup);
+      }
+    } catch {
+      /* 日志损坏时仍删 journal，避免启动死循环 */
+    }
+    try {
+      fs.rmSync(journalFile, { force: true });
+    } catch {
+      /* ignore */
+    }
+  }
 
   private bumpRevision(): void {
     this.revision++;
     this.summaryCache.clear();
+    this.deckStatsCache.clear();
   }
 
   list(): MatchRecord[] {
@@ -688,32 +766,110 @@ export class MatchStore {
     }
     const prev = this.records;
     const n = prev.length;
+    const ts = Date.now();
     this.lastClearArchiveBackup = undefined;
-    if (fs.existsSync(this.archiveFile)) {
-      // 备份先行：复制失败即放弃，绝不在没有副本的情况下截断归档。
-      const backup = matchArchivePreClearPath(this.archiveFile, Date.now());
-      fs.copyFileSync(this.archiveFile, backup, fs.constants.COPYFILE_EXCL);
-      // 截断失败同样在破坏快照之前抛出：磁盘仍是清除前的完整状态（多一份备份而已）。
-      writeFileAtomic(this.archiveFile, '');
-      this.lastClearArchiveBackup = backup;
-    }
-    writeJsonAtomic(this.file, [], 1);
+    this.lastClearSteps = [];
+    this.lastClearBackups = [];
+    this.lastClearError = undefined;
+    const journal: MatchClearJournal = { v: 1, phase: 'mutating' };
+    const restoreCopies: string[] = [];
+    const journalFile = matchClearJournalPath(this.file);
+    const rollback = (): void => {
+      restoreFileFromBackup(this.file, journal.snapshotBackup);
+      restoreFileFromBackup(this.walFile, journal.walBackup);
+      restoreFileFromBackup(this.archiveFile, journal.archiveBackup);
+      if (this.pendingFile) restoreFileFromBackup(this.pendingFile, journal.pendingBackup);
+    };
     try {
-      writeFileAtomic(this.walFile, '');
+      if (fs.existsSync(this.archiveFile)) {
+        const backup = matchArchivePreClearPath(this.archiveFile, ts);
+        fs.copyFileSync(this.archiveFile, backup, fs.constants.COPYFILE_EXCL);
+        this.lastClearArchiveBackup = backup;
+        this.lastClearBackups.push(backup);
+        this.lastClearSteps.push('archive-backup');
+        const restore = `${this.archiveFile}.clear-restore-${ts}`;
+        fs.copyFileSync(this.archiveFile, restore, fs.constants.COPYFILE_EXCL);
+        journal.archiveBackup = restore;
+        restoreCopies.push(restore);
+      }
+      if (fs.existsSync(this.file) || prev.length) {
+        const restore = `${this.file}.clear-restore-${ts}`;
+        if (fs.existsSync(this.file)) {
+          fs.copyFileSync(this.file, restore, fs.constants.COPYFILE_EXCL);
+        } else {
+          writeJsonAtomic(restore, prev, 1);
+        }
+        journal.snapshotBackup = restore;
+        restoreCopies.push(restore);
+      }
+      if (fs.existsSync(this.walFile)) {
+        const restore = `${this.walFile}.clear-restore-${ts}`;
+        fs.copyFileSync(this.walFile, restore, fs.constants.COPYFILE_EXCL);
+        journal.walBackup = restore;
+        restoreCopies.push(restore);
+      }
+      if (this.pendingFile && fs.existsSync(this.pendingFile)) {
+        const backup = matchPendingPreClearPath(this.pendingFile, ts);
+        fs.copyFileSync(this.pendingFile, backup, fs.constants.COPYFILE_EXCL);
+        this.lastClearBackups.push(backup);
+        this.lastClearSteps.push('pending-backup');
+        const restore = `${this.pendingFile}.clear-restore-${ts}`;
+        fs.copyFileSync(this.pendingFile, restore, fs.constants.COPYFILE_EXCL);
+        journal.pendingBackup = restore;
+        restoreCopies.push(restore);
+      }
+      writeJsonAtomic(journalFile, journal, 1);
+      this.lastClearSteps.push('journal');
+      if (journal.archiveBackup) {
+        writeFileAtomic(this.archiveFile, '');
+        this.lastClearSteps.push('archive-clear');
+      }
+      writeJsonAtomic(this.file, [], 1);
+      this.lastClearSteps.push('snapshot');
+      try {
+        writeFileAtomic(this.walFile, '');
+        this.lastClearSteps.push('wal');
+      } catch (error) {
+        rollback();
+        this.lastClearError = errorMessage(error);
+        throw error;
+      }
+      if (this.pendingFile && fs.existsSync(this.pendingFile)) {
+        writeJsonAtomic(this.pendingFile, { v: 1, pending: [], failed: [] }, 1);
+        this.lastClearSteps.push('pending');
+      }
+      this.records = [];
+      this.snapshotLoadFailed = false;
+      this.walOps = 0;
+      this.bumpRevision();
+      try {
+        fs.rmSync(journalFile, { force: true });
+      } catch {
+        /* journal 残留会在下次启动按 done 后的缺省路径删除 */
+      }
+      for (const extra of restoreCopies) {
+        try {
+          fs.rmSync(extra, { force: true });
+        } catch {
+          /* 恢复副本清不掉不影响已提交的空库 */
+        }
+      }
+      return n;
     } catch (error) {
+      this.lastClearError = errorMessage(error);
+      rollback();
       try {
         writeJsonAtomic(this.file, prev, 1);
-      } catch (rollbackError) {
-        // 回滚也失败：快照为空但 WAL 仍在、内存未清；透出并让调用方处理
-        this.noteIssue({ kind: 'persist-failed', detail: errorMessage(rollbackError) });
+      } catch {
+        /* 磁盘恢复副本已尽量还原；内存仍是 prev */
+      }
+      try {
+        fs.rmSync(journalFile, { force: true });
+      } catch {
+        /* ignore */
       }
       throw error;
     }
-    this.records = [];
-    this.snapshotLoadFailed = false;
-    this.walOps = 0;
-    this.bumpRevision();
-    return n;
   }
 
   /**
@@ -768,6 +924,46 @@ export class MatchStore {
       this.summaryCache.delete(this.summaryCache.keys().next().value!);
     }
     this.summaryCache.set(cacheKey, out);
+    return out;
+  }
+
+  /**
+   * 卡组库 / 对阵图专用：按牌表指纹聚合活动集，不接受战绩页筛选。
+   * 缓存键包含范围，禁止拿局部列表冒充完整统计（N02）。
+   */
+  deckStats(deckCode: string): DeckStats {
+    const code = String(deckCode ?? '').trim();
+    const listKey = (code ? deckListFingerprintMemo(code) : undefined) ?? code;
+    const cacheKey = `${listKey}|active|${MAX_RECORDS}`;
+    const cached = this.deckStatsCache.get(cacheKey);
+    if (cached) return cached;
+    const byOpp = summaryDictionary<MatchSummaryBucket>();
+    const bucket = summaryBucket();
+    if (listKey) {
+      for (const record of this.records) {
+        if (!record.deckCode) continue;
+        const recKey = deckListFingerprintMemo(record.deckCode) ?? record.deckCode;
+        if (recKey !== listKey) continue;
+        addSummaryResult(bucket, record.result);
+        const opp = record.oppClass || '_';
+        addSummaryResult((byOpp[opp] ??= summaryBucket()), record.result);
+      }
+    }
+    const out: DeckStats = {
+      scope: 'active',
+      activeLimit: MAX_RECORDS,
+      listKey,
+      w: bucket.w,
+      l: bucket.l,
+      tied: bucket.tied,
+      total: bucket.total,
+      rate: matchRateFromWl(bucket.w, bucket.l),
+      byOpp,
+    };
+    if (this.deckStatsCache.size >= DECK_STATS_CACHE_MAX) {
+      this.deckStatsCache.delete(this.deckStatsCache.keys().next().value!);
+    }
+    this.deckStatsCache.set(cacheKey, out);
     return out;
   }
 

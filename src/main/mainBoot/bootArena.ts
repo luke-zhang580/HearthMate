@@ -2,6 +2,7 @@
  * onAppReady 步骤：Arena.log 解析器接线（轮次 / 重抽 / 英雄 / 选牌 / 牌集快照静默提交 / 模式），
  * 以及 contains 快照的静默窗计时器——watcher 会话切换时也要取消，故单独导出。
  */
+import { flushPendingArenaQueueCodes, bindArenaQueueDeck } from '../arenaDeckSync';
 import { arenaHeroCardClass } from '../arenaPickScore';
 import { arenaPickDisplayName } from '../arenaStore';
 import {
@@ -14,6 +15,34 @@ import {
 import { ensureArenaClassStats } from '../mainCloud';
 import type { AppContext } from '../mainContext';
 import { generationStillCurrent, hasActiveTimer, timerShouldUnref } from '../overlayPolicy';
+
+function flushArenaQueueDeckCodes(ctx: AppContext): boolean {
+  return flushPendingArenaQueueCodes({
+    store: ctx.arenaStore,
+    cardIdOf: (dbf) => ctx.cardsDb.getByDbf(dbf)?.id,
+    pendingCodes: ctx.arenaQueueDeckCodes,
+  });
+}
+
+/** Tracker 建好后接线：竞技场开局码写入匹配轮次。 */
+export function wireArenaQueuedDeck(ctx: AppContext, broadcast: () => void): void {
+  const prev = ctx.tracker.decks.onQueued;
+  ctx.tracker.decks.onQueued = (block) => {
+    prev?.(block);
+    if (block.queueKind !== 'arena') return;
+    const changed = bindArenaQueueDeck({
+      store: ctx.arenaStore,
+      deckId: block.deckId,
+      code: block.code,
+      cardIdOf: (dbf) => ctx.cardsDb.getByDbf(dbf)?.id,
+      pendingCodes: ctx.arenaQueueDeckCodes,
+    });
+    if (changed) {
+      ctx.arenaRevision++;
+      broadcast();
+    }
+  };
+}
 
 /** 取消待提交的 contains 快照静默窗（并使在途回调失效）。 */
 export function cancelArenaContainsTimer(ctx: AppContext): void {
@@ -92,6 +121,7 @@ export function initArenaParser(ctx: AppContext, broadcast: () => void): void {
         ctx.arenaStore.markDone(ev.mode);
       }
     }
+    if (flushArenaQueueDeckCodes(ctx)) broadcastNow = true;
     if (!broadcastNow) return;
     ctx.arenaRevision++;
     broadcast();

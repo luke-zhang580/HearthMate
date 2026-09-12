@@ -18,6 +18,7 @@ import {
   arenaRunNextStartTs,
   arenaPreClearBackupFile,
   arenaRunPickRows,
+  mergeArenaSnapshotCounts,
   arenaRunRecordFromMatches,
   arenaRunRefCards,
   arenaRunsNewestFirst,
@@ -381,7 +382,8 @@ test('ArenaStore: 重抽快照整体替换 + markDone 结束当前轮', () => {
   store.finishContains();
   assert.equal(store.current()!.deck?.length, 2);
 
-  // 重抽后的新快照整体替换旧牌集
+  // 重抽后的新快照整体替换旧牌集（必须先 beginRedraft，普通 contains 只合并不删牌）
+  store.beginRedraft();
   store.beginContains();
   store.addContains('REDRAFTED');
   store.finishContains();
@@ -455,6 +457,7 @@ test('ArenaStore: 重抽快照按权威牌集裁剪 picks（被移除的牌不�
   store.finishContains();
   assert.equal(store.current()!.picks.length, 3);
   // 重抽：GONE_1 被移除，快照只剩 KEEP_1 x2 + 新补的牌
+  store.beginRedraft();
   store.beginContains();
   store.addContains('KEEP_1');
   store.addContains('KEEP_1');
@@ -543,6 +546,7 @@ test('ArenaStore: list/current 穿插读取不会隐式切分 contains 批次', 
 
   store.finishContains();
   assert.deepEqual(store.current()!.deck, [
+    { cardId: 'OLD', count: 1 },
     { cardId: 'NEW_A', count: 1 },
     { cardId: 'NEW_B', count: 1 },
   ]);
@@ -600,7 +604,10 @@ test('ArenaStore: beginContains 显式提交上一批并保持下一批独立', 
   assert.deepEqual(store.current()!.deck, [{ cardId: 'BATCH_A', count: 1 }]);
   store.addContains('BATCH_B');
   store.finishContains();
-  assert.deepEqual(store.current()!.deck, [{ cardId: 'BATCH_B', count: 1 }]);
+  assert.deepEqual(store.current()!.deck, [
+    { cardId: 'BATCH_A', count: 1 },
+    { cardId: 'BATCH_B', count: 1 },
+  ]);
   store.dispose();
 });
 
@@ -1143,18 +1150,21 @@ test('ArenaStore.clearCompletedRuns：先备份 arena.pre-clear-<ts>.json，备�
   // 没有可删项时不写备份
   assert.equal(store.clearCompletedRuns(), 0);
   assert.equal(fs.readdirSync(dir).filter((n) => n.includes('pre-clear')).length, 1);
-  // 备份写不进去：放弃删除并透出原因（root 下 chmod 不生效，跳过该段）
+  // 备份写不进去：用目录占位目标路径（Windows ACL / chmod 不可依赖）
   store.beginRun('draft:3', 300);
-  if (process.getuid?.() !== 0) {
-    fs.chmodSync(dir, 0o555);
-    try {
-      assert.equal(store.clearCompletedRuns(), 0);
-      assert.ok(store.lastClearError, '备份失败必须透出');
-      assert.equal(store.list().length, 2, '无备份不得删数据');
-    } finally {
-      fs.chmodSync(dir, 0o755);
-    }
-  }
+  const failAt = 1_700_000_000_000;
+  const blocked = new ArenaStore(path.join(dir, 'arena-fail.json'), {
+    persistDebounceMs: 0,
+    now: () => failAt,
+  });
+  blocked.beginRun('draft:ok', 100);
+  blocked.beginRun('draft:live', 200);
+  const conflict = arenaPreClearBackupFile(path.join(dir, 'arena-fail.json'), failAt);
+  fs.mkdirSync(conflict);
+  assert.equal(blocked.clearCompletedRuns(), 0);
+  assert.ok(blocked.lastClearError, '备份失败必须透出');
+  assert.equal(blocked.list().length, 2, '无备份不得删数据');
+  blocked.dispose();
   store.dispose();
 });
 
@@ -1251,6 +1261,104 @@ test('arenaRunPickRows：有权威 deck 以 deck 为准；名称从 picks 回填
     ['CS2_029:火球术'],
   );
   assert.deepEqual(arenaRunPickRows({ picks: [], deck: undefined, rowOf }), []);
+});
+
+test('mergeArenaSnapshotCounts：非重抽保留套牌包更高张数与快照未列出的牌；重抽整表替换', () => {
+  const incoming = new Map([
+    ['CAP_105', 1],
+    ['CAP_103', 1],
+  ]);
+  const existing = [
+    { cardId: 'CAP_105', count: 3 },
+    { cardId: 'CAP_103', count: 2 },
+    { cardId: 'GONE', count: 1 },
+  ];
+  assert.deepEqual(
+    [...mergeArenaSnapshotCounts(incoming, existing, false)],
+    [
+      ['CAP_105', 3],
+      ['CAP_103', 2],
+      ['GONE', 1],
+    ],
+  );
+  assert.deepEqual(
+    [...mergeArenaSnapshotCounts(incoming, existing, true)],
+    [
+      ['CAP_105', 1],
+      ['CAP_103', 1],
+    ],
+  );
+  assert.deepEqual(
+    [...mergeArenaSnapshotCounts(new Map(), existing, false)],
+    [
+      ['CAP_105', 3],
+      ['CAP_103', 2],
+      ['GONE', 1],
+    ],
+    '空 contains 不得把已有权威牌组清空',
+  );
+});
+
+test('ArenaStore：非重抽 contains 不得压低已有套牌包张数；beginRedraft 后整表替换', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-pack-merge-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:1');
+  store.applyAuthoritativeSlots([
+    { cardId: 'CAP_105', count: 3 },
+    { cardId: 'KEEP', count: 1 },
+  ]);
+  store.beginContains();
+  store.addContains('CAP_105');
+  store.addContains('KEEP');
+  store.finishContains();
+  assert.deepEqual(store.current()?.deck, [
+    { cardId: 'CAP_105', count: 3 },
+    { cardId: 'KEEP', count: 1 },
+  ]);
+
+  store.beginRedraft();
+  store.beginContains();
+  store.addContains('CAP_105');
+  store.addContains('NEW');
+  store.finishContains();
+  assert.deepEqual(store.current()?.deck, [
+    { cardId: 'CAP_105', count: 1 },
+    { cardId: 'NEW', count: 1 },
+  ]);
+  store.dispose();
+});
+
+test('ArenaStore：完整 30 张权威牌组不被 26 行 contains 降级', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-30-keep-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  store.beginRun('draft:30');
+  store.applyAuthoritativeSlots([
+    ...Array.from({ length: 29 }, (_, i) => ({ cardId: `C${i}`, count: 1 })),
+    { cardId: 'KEEP', count: 1 },
+  ]);
+  store.beginContains();
+  for (let i = 0; i < 26; i++) store.addContains(`C${i}`);
+  store.finishContains();
+  assert.equal(
+    store.current()?.deck?.reduce((n, r) => n + r.count, 0),
+    30,
+  );
+  assert.ok(
+    store.current()?.deck?.some((r) => r.cardId === 'KEEP'),
+    '26 行 contains 不得丢掉权威牌',
+  );
+  store.dispose();
+});
+
+test('Decks.log 竞技场开局码接入轮次（源码锁）', () => {
+  const SRC = path.resolve(__dirname, '../../../src');
+  const main = fs.readFileSync(path.join(SRC, 'main/main.ts'), 'utf8');
+  const boot = fs.readFileSync(path.join(SRC, 'main/mainBoot/bootArena.ts'), 'utf8');
+  assert.match(boot, /export function wireArenaQueuedDeck/);
+  assert.match(main, /wireArenaQueuedDeck\(appCtx, broadcast\)/);
+  assert.match(boot, /block\.queueKind !== 'arena'/);
 });
 
 test('arenaRunHeroClass：缺英雄或库未命中则无职业', () => {

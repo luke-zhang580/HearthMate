@@ -1,0 +1,137 @@
+/**
+ * Decks.log 竞技场开局码 → ArenaStore 权威牌集。
+ * 卡库未就绪、映射不完整或轮次尚未出现时把卡组码挂起，完整映射后再冲刷。
+ *
+ * 提交优先级（N03；后到者不得用更残的快照改短已有权威牌组）：
+ *  1. 重抽 snapshot（Arena.log finishContains，且 run.redrafting）：整表替换并清标志
+ *  2. 完整开局码：权威写入，张数只升不降
+ *  3. 侧车 slots：重抽期整表替换（不清除 redrafting），非重抽期合并
+ *  4. contains 快照：非重抽合并张数，不删除已有牌
+ *  5. 部分解码 / 空映射：不提交，保留 pending
+ */
+import type { ArenaStore } from './arenaStore';
+import { decodeDeckstring } from './deckstring';
+
+export const MAX_PENDING_ARENA_CODES = 16;
+
+export const ARENA_DECK_SOURCE_RULES = [
+  { source: 'redraft-snapshot', authoritative: true, replace: true },
+  { source: 'complete-deckstring', authoritative: true, replace: false },
+  /** sidecar-slots：重抽期整表替换、非重抽期合并（replace 取 run.redrafting，本行是非重抽默认） */
+  { source: 'sidecar-slots', authoritative: true, replace: false },
+  { source: 'contains-snapshot', authoritative: false, replace: false },
+  { source: 'partial-deckstring', authoritative: false, replace: false },
+] as const;
+
+export type ArenaDeckDecode = {
+  slots: { cardId: string; count: number }[];
+  totalCards: number;
+  mappedCards: number;
+  missingDbfs: number[];
+  complete: boolean;
+};
+
+export function decodeArenaDeckstring(
+  code: string,
+  cardIdOf: (dbf: number) => string | undefined,
+): ArenaDeckDecode {
+  const empty: ArenaDeckDecode = {
+    slots: [],
+    totalCards: 0,
+    mappedCards: 0,
+    missingDbfs: [],
+    complete: false,
+  };
+  try {
+    const missingDbfs: number[] = [];
+    const slots: { cardId: string; count: number }[] = [];
+    let totalCards = 0;
+    let mappedCards = 0;
+    for (const [dbf, count] of decodeDeckstring(code).cards) {
+      const n = Math.min(30, Math.floor(count));
+      if (n <= 0) continue;
+      totalCards += n;
+      const cardId = cardIdOf(dbf);
+      if (!cardId) {
+        missingDbfs.push(dbf);
+        continue;
+      }
+      mappedCards += n;
+      slots.push({ cardId, count: n });
+    }
+    return {
+      slots,
+      totalCards,
+      mappedCards,
+      missingDbfs,
+      complete: totalCards > 0 && missingDbfs.length === 0,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/** 兼容旧调用：只返回已映射槽，不表示完整。权威路径请用 decodeArenaDeckstring。 */
+export function arenaSlotsFromDeckstring(
+  code: string,
+  cardIdOf: (dbf: number) => string | undefined,
+): { cardId: string; count: number }[] {
+  return decodeArenaDeckstring(code, cardIdOf).slots;
+}
+
+export function rememberPendingArenaCode(
+  pendingCodes: Map<string, string>,
+  deckId: string,
+  code: string,
+  cap = MAX_PENDING_ARENA_CODES,
+): void {
+  if (!pendingCodes.has(deckId) && pendingCodes.size >= cap) {
+    const oldest = pendingCodes.keys().next().value;
+    if (oldest) pendingCodes.delete(oldest);
+  }
+  pendingCodes.set(deckId, code);
+}
+
+export function bindArenaQueueDeck(opts: {
+  store: ArenaStore;
+  deckId: string;
+  code: string;
+  cardIdOf: (dbf: number) => string | undefined;
+  pendingCodes: Map<string, string>;
+}): boolean {
+  const deckId = String(opts.deckId ?? '').trim();
+  const code = String(opts.code ?? '').trim();
+  if (!deckId || !code) return false;
+  const decoded = decodeArenaDeckstring(code, opts.cardIdOf);
+  if (!decoded.complete) {
+    rememberPendingArenaCode(opts.pendingCodes, deckId, code);
+    return false;
+  }
+  opts.pendingCodes.delete(deckId);
+  return opts.store.applyQueuedArenaDeck(deckId, decoded.slots);
+}
+
+export function flushPendingArenaQueueCodes(opts: {
+  store: ArenaStore;
+  cardIdOf: (dbf: number) => string | undefined;
+  pendingCodes: Map<string, string>;
+}): boolean {
+  let any = false;
+  for (const [deckId, code] of [...opts.pendingCodes]) {
+    if (bindArenaQueueDeck({ ...opts, deckId, code })) any = true;
+  }
+  return any;
+}
+
+/** 卡库就绪 / 刷新 / 切语言后的统一补偿入口（N03） */
+export function retryPendingArenaDecks(opts: {
+  store: ArenaStore;
+  cardIdOf: (dbf: number) => string | undefined;
+  pendingCodes: Map<string, string>;
+  rarityOf?: (cardId: string) => string | undefined;
+}): boolean {
+  if (opts.rarityOf) opts.store.setRarityOf(opts.rarityOf);
+  const queued = flushPendingArenaQueueCodes(opts);
+  const clamped = opts.store.clampAllPicks();
+  return queued || clamped;
+}

@@ -13,6 +13,7 @@ import {
   repairArenaFromLogsAsync,
   shouldRepairArenaFromLogs,
 } from '../arenaRepair';
+import { retryPendingArenaDecks } from '../arenaDeckSync';
 import { ArenaStore } from '../arenaStore';
 import { setBgSimProCacheDir, setBgSimProEnabled } from '../bgSimPro';
 import { CardsDb, cardsLoadOnReady, firestonePackEntryCount, snapshotRegression } from '../cards';
@@ -34,6 +35,7 @@ import { I18n } from '../i18n';
 import type { AppContext } from '../mainContext';
 import { decryptSecretFromDisk, encryptSecretForDisk } from '../mainIntegrations';
 import { defaultSettings, SettingsStore } from '../settings';
+import { PENDING_MATCHES_FILE } from '../pendingMatches';
 import { MatchStore } from '../stats';
 
 export interface StoreBootDeps {
@@ -70,7 +72,9 @@ export function initAppStores(ctx: AppContext, deps: StoreBootDeps): void {
   ctx.cardsDb.loadFirestonePack(ctx.firestonePack);
 
   ctx.matchesFile = userDataFile(userData, 'matches.json');
-  ctx.matches = new MatchStore(ctx.matchesFile);
+  ctx.matches = new MatchStore(ctx.matchesFile, {
+    pendingFile: userDataFile(userData, PENDING_MATCHES_FILE),
+  });
   ctx.deckLib = new DeckLibrary(userDataFile(userData, 'decks.json'));
   ctx.arenaStore = new ArenaStore(userDataFile(userData, 'arena.json'), {
     rarityOf: (id) => ctx.cardsDb.get(id)?.rarity,
@@ -188,8 +192,16 @@ export function loadCardsOnReady(ctx: AppContext, smoke: boolean, broadcast: () 
       .load(locale)
       .then(() => {
         // 权威牌集改走内存 m_slots；实时路径不再整份 Arena.log 重放。
-        ctx.arenaStore.setRarityOf((id) => ctx.cardsDb.get(id)?.rarity);
-        if (ctx.arenaStore.clampAllPicks()) ctx.arenaRevision++;
+        if (
+          retryPendingArenaDecks({
+            store: ctx.arenaStore,
+            cardIdOf: (dbf) => ctx.cardsDb.getByDbf(dbf)?.id,
+            pendingCodes: ctx.arenaQueueDeckCodes,
+            rarityOf: (id) => ctx.cardsDb.get(id)?.rarity,
+          })
+        ) {
+          ctx.arenaRevision++;
+        }
         broadcast();
       })
       .catch((err: unknown) => {

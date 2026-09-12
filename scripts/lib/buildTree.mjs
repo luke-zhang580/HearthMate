@@ -49,11 +49,11 @@ export function importSpecifiers(source) {
  *   必须在构建自检里判为不可解析。
  * @returns {string | null} 解析到的绝对路径；找不到返回 null
  */
-export function resolveRelativeImport(fromDir, spec, exists, { esm = false } = {}) {
-  const base = path.normalize(path.join(fromDir, spec));
+export function resolveRelativeImport(fromDir, spec, exists, { esm = false, pathApi = path } = {}) {
+  const base = pathApi.normalize(pathApi.join(fromDir, spec));
   const candidates = esm
     ? [base]
-    : [base, `${base}.js`, `${base}.json`, path.join(base, 'index.js')];
+    : [base, `${base}.js`, `${base}.json`, pathApi.join(base, 'index.js')];
   for (const candidate of candidates) {
     if (exists(candidate)) return candidate;
   }

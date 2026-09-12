@@ -31,7 +31,10 @@ interface BuildTreeLib {
     fromDir: string,
     spec: string,
     exists: (p: string) => boolean,
-    opts?: { esm?: boolean },
+    opts?: {
+      esm?: boolean;
+      pathApi?: { join: (...args: string[]) => string; normalize: (p: string) => string };
+    },
   ): string | null;
 }
 interface RunTestsLib {
@@ -232,12 +235,27 @@ test('E-03：相对 import 抽取覆盖 CJS require / ESM from / 动态 import()
     './side-effect.js',
     './lazy',
   ]);
-  const files = new Set(['/d/tracker.js', '/d/lazy/index.js', '/shared/format.js']);
-  const exists = (p: string) => files.has(p);
+  const files = new Set(
+    [
+      path.normalize(path.join('/d', 'tracker.js')),
+      path.normalize(path.join('/d', 'lazy', 'index.js')),
+      path.normalize(path.join('/shared', 'format.js')),
+    ].map((p) => path.normalize(p)),
+  );
+  const exists = (p: string) => files.has(path.normalize(p));
   // CJS 树（dist/main）：Node 的 CommonJS 解析，允许 .js / 目录 index.js 兜底
-  assert.equal(lib.resolveRelativeImport('/d', './tracker', exists), '/d/tracker.js');
-  assert.equal(lib.resolveRelativeImport('/d', './lazy', exists), '/d/lazy/index.js');
-  assert.equal(lib.resolveRelativeImport('/d', '../shared/format.js', exists), '/shared/format.js');
+  assert.equal(
+    lib.resolveRelativeImport('/d', './tracker', exists),
+    path.normalize(path.join('/d', 'tracker.js')),
+  );
+  assert.equal(
+    lib.resolveRelativeImport('/d', './lazy', exists),
+    path.normalize(path.join('/d', 'lazy', 'index.js')),
+  );
+  assert.equal(
+    lib.resolveRelativeImport('/d', '../shared/format.js', exists),
+    path.normalize(path.join('/shared', 'format.js')),
+  );
   assert.equal(lib.resolveRelativeImport('/d', './missing', exists), null);
   // ESM 树（dist/shared、dist/renderer/js）：没有扩展名补全、没有目录 index，
   // 无扩展名说明符在渲染进程 / 浏览器里必然 404，必须判不可解析。
@@ -247,11 +265,44 @@ test('E-03：相对 import 抽取覆盖 CJS require / ESM from / 动态 import()
   assert.equal(lib.resolveRelativeImport('/d', './lazy', exists, { esm: true }), null);
   assert.equal(
     lib.resolveRelativeImport('/d', './tracker.js', exists, { esm: true }),
-    '/d/tracker.js',
+    path.normalize(path.join('/d', 'tracker.js')),
   );
   assert.equal(
     lib.resolveRelativeImport('/d', '../shared/format.js', exists, { esm: true }),
+    path.normalize(path.join('/shared', 'format.js')),
+  );
+});
+
+test('E-03：resolveRelativeImport 分别按 path.posix / path.win32 归一', async () => {
+  const lib = await loadBuildTree();
+  const posixFiles = new Set(['/d/tracker.js', '/d/lazy/index.js', '/shared/format.js']);
+  const posixExists = (p: string) => posixFiles.has(p);
+  assert.equal(
+    lib.resolveRelativeImport('/d', './tracker', posixExists, { pathApi: path.posix }),
+    '/d/tracker.js',
+  );
+  assert.equal(
+    lib.resolveRelativeImport('/d', './lazy', posixExists, { pathApi: path.posix }),
+    '/d/lazy/index.js',
+  );
+  assert.equal(
+    lib.resolveRelativeImport('/d', '../shared/format.js', posixExists, { pathApi: path.posix }),
     '/shared/format.js',
+  );
+
+  const winFiles = new Set(['\\d\\tracker.js', '\\d\\lazy\\index.js', '\\shared\\format.js']);
+  const winExists = (p: string) => winFiles.has(p);
+  assert.equal(
+    lib.resolveRelativeImport('\\d', './tracker', winExists, { pathApi: path.win32 }),
+    '\\d\\tracker.js',
+  );
+  assert.equal(
+    lib.resolveRelativeImport('\\d', './lazy', winExists, { pathApi: path.win32 }),
+    '\\d\\lazy\\index.js',
+  );
+  assert.equal(
+    lib.resolveRelativeImport('\\d', '../shared/format.js', winExists, { pathApi: path.win32 }),
+    '\\shared\\format.js',
   );
 });
 

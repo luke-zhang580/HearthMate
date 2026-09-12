@@ -312,6 +312,9 @@ export function bindDeckEvents(): void {
     ui.api.clearOppDeck().catch(() => setFormMsg('#opp-import-msg', false, t('oppdeck.err')));
   });
 
+  ui.$('#btn-decklib-retry')?.addEventListener('click', () => {
+    void reloadDeckLib();
+  });
   onAsync(ui.$('#btn-decklib-add'), 'click', async () => {
     const name = (ui.$('#decklib-name') as HTMLInputElement).value.trim();
     const code = (ui.$('#decklib-code') as HTMLTextAreaElement).value;

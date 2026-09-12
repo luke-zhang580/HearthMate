@@ -46,7 +46,11 @@ import {
 } from './mainWindows';
 import { registerIpcSenderRole } from './mainIpc';
 import { registerAppIpc } from './mainIpcHandlers';
-import { cancelArenaContainsTimer, initArenaParser } from './mainBoot/bootArena';
+import {
+  cancelArenaContainsTimer,
+  initArenaParser,
+  wireArenaQueuedDeck,
+} from './mainBoot/bootArena';
 import { ensureHsLogConfig, hardenRendererSession } from './mainBoot/bootEnv';
 import { installSmokeRendererProbes } from './mainBoot/bootSmoke';
 import { initStatsServices } from './mainBoot/bootStats';
@@ -821,6 +825,7 @@ function onAppReady(): void {
   initArenaParser(appCtx, broadcast);
   const archetypes = initStatsServices(appCtx, { userData, appPath });
   initTracker(appCtx, { userData, archetypes, broadcast });
+  wireArenaQueuedDeck(appCtx, broadcast);
   ensureHsLogConfig(appCtx, SMOKE);
 
   appCtx.watcher = new LogWatcher(
@@ -830,6 +835,7 @@ function onAppReady(): void {
   appCtx.watcher.on('session', (dir: string) => {
     appCtx.tracker.resetSession(dir);
     cancelArenaContainsTimer(appCtx);
+    appCtx.arenaQueueDeckCodes.clear();
     appCtx.arenaStore.finishContains();
     // 传入会话目录：竞技场解析器据此锚定日志时间（Arena.log mtime / 目录名日期），P1-5
     appCtx.arenaParser.reset(dir);

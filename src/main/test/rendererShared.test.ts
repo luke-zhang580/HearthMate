@@ -19,8 +19,11 @@ import {
   DECK_MAX_SIZE,
   DECK_STANDARD_SIZE,
   builderCanAdd,
+  builderCanEncode,
   builderCapFor,
+  builderDraftProblems,
   builderEncodeProblem,
+  builderIsLegalDeck,
   builderMaxCopies,
   builderTotal,
 } from '../../shared/deckBuilder.js';
@@ -176,6 +179,17 @@ test('builderEncodeProblem：本地预检与主进程 parseEncodeDeck 的拒绝�
   const kinds = Array.from({ length: 121 }, (_, i) => ({ dbfId: i + 1, count: 1 }));
   assert.equal(builderEncodeProblem(kinds), 'tooManyKinds');
   assert.equal(encode(kinds), null);
+});
+
+test('builderDraftProblems：职业冲突与未完成草稿可编码但不是合法卡组', () => {
+  const draft = [{ dbfId: 1, count: 2, cardClass: 'MAGE' }];
+  const problems = builderDraftProblems(draft, 'WARRIOR');
+  assert.ok(problems.includes('classConflict'));
+  assert.ok(problems.includes('incomplete'));
+  assert.equal(builderCanEncode(problems), true);
+  assert.equal(builderIsLegalDeck(problems), false);
+  assert.deepEqual(new Set(builderDraftProblems([], '')), new Set(['empty', 'noClass']));
+  assert.equal(builderCanEncode(['empty', 'noClass']), false);
 });
 
 /* ---------- R-02：致命提示文案 ---------- */

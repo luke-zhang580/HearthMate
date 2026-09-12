@@ -749,10 +749,17 @@ export class PowerLogParser {
    * 先被命名者只是暂定，由 noteSetupReveal 用调度期揭示交叉校验（冲突 → 不记战绩）。
    */
   private tryResolveLocalFromNames(): void {
-    if (this.localPlayerId || this.players.size < 2) return;
+    if (this.players.size < 2) return;
     const named = [...this.players.values()].filter((p) => p.name);
-    if (named.length === 1) {
-      this.setLocalPlayer(named[0].playerId, true);
+    if (named.length !== 1) return;
+    const namedPid = named[0]!.playerId;
+    if (!this.localPlayerId) {
+      this.setLocalPlayer(namedPid, true);
+      return;
+    }
+    // CREATE_GAME 常先揭示起手、后打印 BattleTag：弱启发已锁同一 pid 时升级为名字解析。
+    if (!this.localViaNames && namedPid === this.localPlayerId) {
+      this.localViaNames = true;
     }
   }
 
@@ -763,13 +770,16 @@ export class PowerLogParser {
   }
 
   /**
-   * 调度期（turn≤1）手牌/牌库揭示只发生在本地玩家身上：
-   * - 尚未解析 local 时作弱启发解析（战绩不可信）；
+   * 开局/调度阶段手牌/牌库揭示只发生在本地玩家身上：
+   * - 尚未解析 local 时作弱启发解析（战绩不可信，除非随后唯一 BattleTag 与之重合并升级）；
    * - 已按玩家名解析、且对方也有真名（同批打印，谁先命名并不可靠）时做交叉校验，
    *   揭示方不是暂定 local 即冲突。战棋所有玩家都有名且无手牌揭示语义，不参与校验。
    */
   private noteSetupReveal(controller: number, zone: string): void {
-    if (!controller || (zone !== 'HAND' && zone !== 'DECK') || this.lastTurn > 1) return;
+    if (!controller || (zone !== 'HAND' && zone !== 'DECK')) return;
+    // 只用开局/调度阶段。MAIN 里对手打出牌也会 SHOW_ENTITY 且 zone 仍是 HAND，
+    // 不能凭 lastTurn≤1 把对方出牌当成「本地手牌揭示」而标冲突。
+    if (!this.setupPhase && !this.mulliganPhase) return;
     if (!this.localPlayerId) {
       this.setLocalPlayer(controller, false);
       return;

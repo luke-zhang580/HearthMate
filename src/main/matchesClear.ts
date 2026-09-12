@@ -86,8 +86,45 @@ export function backupMatchesBeforeClear(
 }
 
 export type ClearMatchesResult =
-  | { ok: true; cleared: number; backupPath?: string }
-  | { ok: false; cleared: 0; error: 'cancel' | 'backup' | 'write'; backupPath?: string };
+  | {
+      ok: true;
+      cleared: number;
+      backupPath?: string;
+      backups?: string[];
+      steps?: string[];
+      detail?: string;
+    }
+  | {
+      ok: false;
+      cleared: 0;
+      error: 'cancel' | 'backup' | 'write';
+      backupPath?: string;
+      backups?: string[];
+      steps?: string[];
+      detail?: string;
+    };
+
+/** 把 store 事务步骤与全部备份路径附到清除结果上，供 UI 展示（N07） */
+export function attachClearDiagnostics(
+  result: ClearMatchesResult,
+  extra: { steps?: string[]; backups?: string[]; detail?: string },
+): ClearMatchesResult {
+  const backups = [
+    ...new Set(
+      [
+        ...(result.backupPath ? [result.backupPath] : []),
+        ...(result.backups ?? []),
+        ...(extra.backups ?? []),
+      ].filter(Boolean),
+    ),
+  ];
+  return {
+    ...result,
+    ...(extra.steps?.length ? { steps: extra.steps } : {}),
+    ...(backups.length ? { backups } : {}),
+    ...(extra.detail ? { detail: extra.detail } : {}),
+  };
+}
 
 export function clearMatchesCanceled(): ClearMatchesResult {
   return { ok: false, cleared: 0, error: 'cancel' };
@@ -122,8 +159,11 @@ export function runClearMatches(opts: {
   onCleared(): void;
 }): ClearMatchesResult {
   let backupPath: string | undefined;
+  let copied: string[];
   try {
-    backupPath = backupMatchesBeforeClear(opts.matchesFile, opts.nowMs, opts.io).backupPath;
+    const backup = backupMatchesBeforeClear(opts.matchesFile, opts.nowMs, opts.io);
+    backupPath = backup.backupPath;
+    copied = backup.copied;
   } catch (err) {
     console.warn('[matches] pre-clear backup failed', err instanceof Error ? err.message : err);
     return clearMatchesBackupFailed();
@@ -133,8 +173,10 @@ export function runClearMatches(opts: {
     cleared = opts.clearAll();
   } catch (err) {
     console.warn('[matches] clearAll failed', err instanceof Error ? err.message : err);
-    return clearMatchesWriteFailed(backupPath);
+    const failed = clearMatchesWriteFailed(backupPath);
+    return copied.length ? { ...failed, backups: copied } : failed;
   }
   opts.onCleared();
-  return clearMatchesOk(cleared, backupPath);
+  const ok = clearMatchesOk(cleared, backupPath);
+  return copied.length ? { ...ok, backups: copied } : ok;
 }

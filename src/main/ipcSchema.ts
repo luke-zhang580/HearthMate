@@ -144,10 +144,37 @@ export interface ParsedCardSearch {
   rarity: string;
   type: string;
   cost: string;
+  format: number;
+}
+
+export function parseHeroClass(raw: unknown): string {
+  const src =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? ((raw as { cardClass?: unknown; klass?: unknown }).cardClass ??
+        (raw as { klass?: unknown }).klass)
+      : raw;
+  const klass = boundedString(src, MAX_IPC_FILTER_STR).toUpperCase();
+  if (!klass || klass === 'NEUTRAL' || !CARD_SEARCH_CLASSES.has(klass)) return '';
+  return klass;
+}
+
+export function parseDeckStatsQuery(raw: unknown): { deckCode: string } {
+  if (typeof raw === 'string') return { deckCode: boundedString(raw, MAX_IPC_DECK_TEXT).trim() };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { deckCode: '' };
+  return {
+    deckCode: boundedString((raw as { deckCode?: unknown }).deckCode, MAX_IPC_DECK_TEXT).trim(),
+  };
 }
 
 export function parseCardSearch(raw: unknown): ParsedCardSearch {
-  const empty: ParsedCardSearch = { query: '', cardClass: '', rarity: '', type: '', cost: '' };
+  const empty: ParsedCardSearch = {
+    query: '',
+    cardClass: '',
+    rarity: '',
+    type: '',
+    cost: '',
+    format: 0,
+  };
   if (typeof raw === 'string') return { ...empty, query: boundedString(raw, 80).trim() };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
   const src = raw as Record<string, unknown>;
@@ -155,12 +182,14 @@ export function parseCardSearch(raw: unknown): ParsedCardSearch {
   const rarity = boundedString(src.rarity, 20).toUpperCase();
   const type = boundedString(src.type, 20).toUpperCase();
   const costRaw = boundedString(src.cost, 8);
+  const format = Number(src.format);
   return {
     query: boundedString(src.query, 80).trim(),
     cardClass: CARD_SEARCH_CLASSES.has(cardClass) ? cardClass : '',
     rarity: CARD_SEARCH_RARITIES.has(rarity) ? rarity : '',
     type: CARD_SEARCH_TYPES.has(type) ? type : '',
     cost: CARD_SEARCH_COST.test(costRaw) ? costRaw : '',
+    format: format === 1 || format === 2 ? format : 0,
   };
 }
 
@@ -543,6 +572,8 @@ export const IPC_CHANNEL_POLICY = {
   'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },
+  'hero-dbf-for-class': { kind: 'handle', roles: MAIN_ONLY, validators: [parseHeroClass] },
+  'get-deck-stats': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckStatsQuery] },
 } as const satisfies Record<string, IpcChannelPolicy>;
 
 export type IpcChannelName = keyof typeof IPC_CHANNEL_POLICY;

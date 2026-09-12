@@ -24,7 +24,7 @@ export interface ArenaRun {
   startTs: number;
   heroCardId?: string;
   picks: ArenaPick[];
-  /** 权威牌集快照（来自最近一次 OnChoicesAndContents 完整重放；重抽后整体替换） */
+  /** 权威牌集快照（内存 m_slots / Decks.log 开局码 / OnChoicesAndContents；套牌包复份取较高张数，重抽整表替换） */
   deck?: { cardId: string; count: number }[];
   /** 地下竞技场重抽进行中（OnRedraftBegin 置位；下一次快照替换牌集时清除） */
   redrafting?: boolean;
@@ -202,6 +202,32 @@ export function arenaPickDisplayName(
   cardId: string,
 ): string {
   return nameHint || cardName || cardId;
+}
+
+/**
+ * Arena.log 的 contains 快照往往不写套牌包复份。
+ * 非重抽：快照里的牌取更高张数；快照未列出的牌保留（不得把更完整的权威牌组改短）。
+ * 重抽（replace）才整表替换。
+ */
+export function mergeArenaSnapshotCounts(
+  incoming: ReadonlyMap<string, number>,
+  existing: readonly { cardId: string; count: number }[] | undefined,
+  replace: boolean,
+): Map<string, number> {
+  // 重抽才整表替换。非重抽：空 contains / 缺套牌包复份不得把更完整的权威牌组改短。
+  if (replace) return new Map(incoming);
+  const prev = new Map<string, number>();
+  for (const row of existing ?? []) {
+    if (!row.cardId) continue;
+    prev.set(row.cardId, Math.max(0, row.count));
+  }
+  if (incoming.size === 0) return prev;
+  if (prev.size === 0) return new Map(incoming);
+  const out = new Map(prev);
+  for (const [id, n] of incoming) {
+    out.set(id, Math.max(n, out.get(id) ?? 0));
+  }
+  return out;
 }
 
 /** 竞技场构筑规则：传说 1 张，其余最多 2 张（无稀有度信息时按 2）。 */
@@ -444,6 +470,8 @@ export class ArenaStore {
   private stagingRunId: string | null = null;
   /** 当前快照批次的日志时间；finishContains 兜底新建 run 时作 startTs */
   private stagingTs: number | undefined;
+  /** Decks.log 开局码已解出、但对应 draft:id 轮次尚未出现 */
+  private pendingQueuedSlots = new Map<string, { cardId: string; count: number }[]>();
   /** 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。 */
   private modeRunIds: string[] = [];
   /** 相邻 IN_REWARDS→NO_ACTIVE_DRAFT 属于同一结束边沿，不能消费两个 run。 */
@@ -461,6 +489,7 @@ export class ArenaStore {
   private persistWarned = false;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private persistDebounceMs: number;
+  private now: () => number;
   /** 稀有度查询：用于选牌张数上限；卡库未就绪时可缺省 */
   private rarityOf: ((cardId: string) => string | undefined) | undefined;
   /** 面卡 → 礼包子卡（内存侧车）；提交团队选择时一并入组 */
@@ -492,10 +521,13 @@ export class ArenaStore {
     opts?: {
       persistDebounceMs?: number;
       rarityOf?: (cardId: string) => string | undefined;
+      /** 备份文件名等墙钟；测试注入固定值，避免用 chmod 猜测 Windows ACL */
+      now?: () => number;
     },
   ) {
     this.persistDebounceMs = opts?.persistDebounceMs ?? DEFAULT_PERSIST_DEBOUNCE_MS;
     this.rarityOf = opts?.rarityOf;
+    this.now = opts?.now ?? Date.now;
     if (fs.existsSync(file)) {
       let text: string | undefined;
       try {
@@ -808,6 +840,7 @@ export class ArenaStore {
           changed = true;
         }
         if (changed) this.persist();
+        this.flushPendingQueuedDecks();
         return run;
       }
     }
@@ -817,6 +850,7 @@ export class ArenaStore {
     }
     const run = this.appendRun(key, ts);
     this.persist();
+    this.flushPendingQueuedDecks();
     return run;
   }
 
@@ -1016,6 +1050,7 @@ export class ArenaStore {
     }
     if (!this.stagingRunId) this.stagingRunId = this.current()?.id ?? null;
     this.staging = [];
+    this.flushPendingQueuedDecks();
   }
 
   /** 追加快照中的一张牌 */
@@ -1026,8 +1061,9 @@ export class ArenaStore {
   }
 
   /**
-   * 显式结束当前 contains 批次并整体替换权威牌集。
-   * 空批次同样有效：它会清空旧 deck/picks，并结束 redrafting。
+   * 显式结束当前 contains 批次并写入权威牌集。
+   * 重抽：整表替换（空批次会清空旧 deck/picks），并结束 redrafting。
+   * 非重抽：按 mergeArenaSnapshotCounts 合并——空快照保留旧牌组；非空则张数只升不降、不删未列出的牌。
    */
   finishContains(): void {
     if (this.staging === null) return;
@@ -1047,6 +1083,7 @@ export class ArenaStore {
       clearRedrafting: true,
       createRun: true,
     });
+    this.flushPendingQueuedDecks();
   }
 
   /**
@@ -1057,7 +1094,13 @@ export class ArenaStore {
    */
   applyAuthoritativeCardIds(
     ids: readonly string[],
-    opts?: { run?: ArenaRun; ts?: number; clearRedrafting?: boolean; createRun?: boolean },
+    opts?: {
+      run?: ArenaRun;
+      ts?: number;
+      clearRedrafting?: boolean;
+      createRun?: boolean;
+      replace?: boolean;
+    },
   ): boolean {
     let run = opts?.run;
     if (!run) run = this.current();
@@ -1069,8 +1112,10 @@ export class ArenaStore {
       .map((id) => String(id ?? '').slice(0, 128))
       .filter(Boolean)
       .slice(0, 100);
-    const counts = new Map<string, number>();
-    for (const id of safeIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const incoming = new Map<string, number>();
+    for (const id of safeIds) incoming.set(id, (incoming.get(id) ?? 0) + 1);
+    const replace = opts?.replace ?? !!run.redrafting;
+    const counts = mergeArenaSnapshotCounts(incoming, run.deck, replace);
     const nextDeck = [...counts.entries()].map(([cardId, count]) => ({ cardId, count }));
     const prevFp = (run.deck ?? []).map((d) => `${d.cardId}x${d.count}`).join('|');
     const nextFp = nextDeck.map((d) => `${d.cardId}x${d.count}`).join('|');
@@ -1102,7 +1147,7 @@ export class ArenaStore {
   /** 按 Firestone slots（cardId×count）写入权威牌集。 */
   applyAuthoritativeSlots(
     slots: readonly { cardId: string; count: number }[],
-    opts?: { clearRedrafting?: boolean },
+    opts?: { clearRedrafting?: boolean; run?: ArenaRun; replace?: boolean },
   ): boolean {
     const ids: string[] = [];
     for (const s of slots) {
@@ -1113,7 +1158,45 @@ export class ArenaStore {
     }
     return this.applyAuthoritativeCardIds(ids, {
       clearRedrafting: opts?.clearRedrafting,
+      run: opts?.run,
+      replace: opts?.replace,
     });
+  }
+
+  /**
+   * Decks.log「Starting Arena Game With Deck」：按 Draft Deck ID 写入匹配轮次。
+   * 轮次尚未出现时先挂起，beginRun / 快照绑定后再冲刷。
+   */
+  applyQueuedArenaDeck(
+    deckId: string,
+    slots: readonly { cardId: string; count: number }[],
+  ): boolean {
+    const id = String(deckId ?? '').trim();
+    if (!id || !slots.length) return false;
+    this.pendingQueuedSlots.set(id, [...slots]);
+    return this.flushPendingQueuedDecks();
+  }
+
+  /** 把已解出的开局码牌集落到 `draft:<Deck ID>` 轮次（含已结束轮）。 */
+  flushPendingQueuedDecks(): boolean {
+    if (this.pendingQueuedSlots.size === 0) return false;
+    let any = false;
+    for (const [deckId, slots] of [...this.pendingQueuedSlots]) {
+      const key = `draft:${deckId}`;
+      let run: ArenaRun | undefined;
+      for (let i = this.runs.length - 1; i >= 0; i--) {
+        if (this.hasRunKey(this.runs[i]!, key)) {
+          run = this.runs[i];
+          break;
+        }
+      }
+      if (!run || run.redrafting) continue;
+      this.pendingQueuedSlots.delete(deckId);
+      if (this.applyAuthoritativeSlots(slots, { run, clearRedrafting: false, replace: false })) {
+        any = true;
+      }
+    }
+    return any;
   }
 
   /** 最近一次 clearCompletedRuns 的备份失败原因；成功或从未清理时 undefined。 */
@@ -1129,7 +1212,7 @@ export class ArenaStore {
     const doomed = this.runs.filter((r) => !!r.done).length;
     if (doomed === 0) return 0;
     try {
-      writeJsonAtomic(arenaPreClearBackupFile(this.file, Date.now()), { runs: this.runs }, 1);
+      writeJsonAtomic(arenaPreClearBackupFile(this.file, this.now()), { runs: this.runs }, 1);
     } catch (err) {
       this.lastClearError = err instanceof Error ? err.message : String(err);
       console.warn(

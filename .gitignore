@@ -6,6 +6,7 @@ release/
 release-audit-*/
 .cache/
 *.log
+!src/main/test/fixtures/**/*.log
 .DS_Store
 sidecar/*.exe
 sidecar/*.pdb

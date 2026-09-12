@@ -436,6 +436,113 @@ test('P2-19：归档备份失败即放弃清除（备份先行，M-01 口径）'
   );
 });
 
+test('N07：归档已清空后快照写入失败必须恢复归档', () => {
+  const dir = tmpDir('clear-archive-snapfail');
+  const file = path.join(dir, 'matches.json');
+  const archive = matchArchivePath(file);
+  appendMatchArchive(archive, [{ ...rec(1), oppName: 'Keep#1' }]);
+  fs.writeFileSync(file, JSON.stringify([rec(2)]));
+  const store = new MatchStore(file);
+  const mutable = fsDefault as unknown as { renameSync: typeof fs.renameSync };
+  const original = mutable.renameSync;
+  mutable.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to) === file) throw new Error('snapshot fail after archive clear');
+    return original(from, to);
+  }) as typeof fs.renameSync;
+  try {
+    assert.throws(() => store.clearAll(), /snapshot fail after archive clear/);
+  } finally {
+    mutable.renameSync = original;
+  }
+  assert.equal(store.list().length, 1, '失败时内存不动');
+  assert.equal(readMatchArchive(archive).length, 1, '已清空的归档必须回滚');
+  assert.equal(readMatchArchive(archive)[0]?.oppName, 'Keep#1');
+});
+
+test('N07：启动时发现 mutating journal 则恢复快照与归档', () => {
+  const dir = tmpDir('clear-journal-recover');
+  const file = path.join(dir, 'matches.json');
+  const archive = matchArchivePath(file);
+  fs.writeFileSync(file, '[]');
+  fs.writeFileSync(archive, '');
+  const snapBak = `${file}.clear-restore-1`;
+  const archBak = `${archive}.clear-restore-1`;
+  fs.writeFileSync(snapBak, JSON.stringify([rec(9)]));
+  fs.writeFileSync(archBak, `${JSON.stringify({ ...rec(9), oppName: 'Keep#1' })}\n`);
+  fs.writeFileSync(
+    path.join(dir, 'matches.clear-journal.json'),
+    JSON.stringify({
+      v: 1,
+      phase: 'mutating',
+      snapshotBackup: snapBak,
+      archiveBackup: archBak,
+    }),
+  );
+  const store = new MatchStore(file);
+  assert.equal(store.list().length, 1);
+  assert.equal(store.list()[0]?.sourceKey, 'm-9');
+  assert.equal(readMatchArchive(archive).length, 1);
+  assert.equal(readMatchArchive(archive)[0]?.oppName, 'Keep#1');
+  assert.equal(fs.existsSync(path.join(dir, 'matches.clear-journal.json')), false);
+});
+
+test('N02：deckStats 不受 summary 筛选影响，一胜一负恒 50%', () => {
+  const dir = tmpDir('deck-stats-filter');
+  const store = new MatchStore(path.join(dir, 'matches.json'));
+  const code = 'AAEBAZICApcD7AIOHLACkAOkA+0E7QXtBYgH2QqWqgKDrwKRsAL2vwKQ0QLY0QIA';
+  store.append({
+    ts: 1,
+    result: 'WON',
+    turns: 1,
+    durationSec: 1,
+    deckCode: code,
+    oppClass: 'WARRIOR',
+  });
+  store.append({
+    ts: 2,
+    result: 'LOST',
+    turns: 1,
+    durationSec: 1,
+    deckCode: code,
+    oppClass: 'PRIEST',
+  });
+  const filtered = store.summary({ result: 'WON' });
+  assert.equal(filtered.w, 1);
+  assert.equal(filtered.l, 0);
+  const stats = store.deckStats(code);
+  assert.equal(stats.scope, 'active');
+  assert.equal(stats.activeLimit, MAX_RECORDS);
+  assert.equal(stats.w, 1);
+  assert.equal(stats.l, 1);
+  assert.equal(stats.rate, 50);
+  assert.equal(stats.total, 2);
+});
+
+test('N07：clearAll 成功后保留 pending-matches.pre-clear 并列入 lastClearBackups', () => {
+  const dir = tmpDir('clear-pending-bak');
+  const file = path.join(dir, 'matches.json');
+  const pending = path.join(dir, 'pending-matches.json');
+  const pendingBody = JSON.stringify({ v: 1, pending: [{ ts: 1 }], failed: [] });
+  fs.writeFileSync(file, JSON.stringify([rec(2)]));
+  fs.writeFileSync(pending, pendingBody);
+  const store = new MatchStore(file, { pendingFile: pending });
+  assert.equal(store.clearAll(), 1);
+  const backups = fs
+    .readdirSync(dir)
+    .filter((name) => /^pending-matches\.pre-clear-\d+\.json$/.test(name));
+  assert.equal(backups.length, 1, '成功路径须留下 pending 持久备份');
+  assert.equal(fs.readFileSync(path.join(dir, backups[0]!), 'utf8'), pendingBody);
+  assert.ok(
+    store.lastClearBackups.some((p) => path.basename(p) === backups[0]),
+    'lastClearBackups 须含 pending-matches.pre-clear-*',
+  );
+  assert.equal(
+    fs.readdirSync(dir).some((name) => name.includes('.clear-restore-')),
+    false,
+    '事务副本成功后应删除',
+  );
+});
+
 test('P2-19：没有归档文件时 clearAll 行为不变（不造空备份）', () => {
   const dir = tmpDir('clear-archive-none');
   const file = path.join(dir, 'matches.json');

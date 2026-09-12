@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'path';
 import { normalizeCardId } from '../archetypes';
-import { stripSetPrefix } from '../../shared/cardId.js';
+import { isTheCoin, stripSetPrefix } from '../../shared/cardId.js';
 import { normalizeSecretId } from '../hs/secrets';
 import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
 
@@ -17,6 +17,19 @@ test('CORE_/VAN_ 剥前缀：main 三处与 stripSetPrefix 同结果', () => {
   assert.equal(stripSetPrefix('CORE_EX1_294'), 'EX1_294');
   assert.equal(normalizeSecretId('CORE_EX1_611'), 'EX1_611');
   assert.equal(normalizeSecretId('WON_018'), 'EX1_609');
+});
+
+test('isTheCoin：经典 id、CORE_ 复刻与资料片皮肤；排除附魔/剧情币', () => {
+  assert.equal(isTheCoin('GAME_005'), true);
+  assert.equal(isTheCoin('CORE_GAME_005'), true);
+  assert.equal(isTheCoin('REV_COIN2'), true);
+  assert.equal(isTheCoin('TLC_COIN1'), true);
+  assert.equal(isTheCoin('JAIL_EVENT_COIN'), true);
+  assert.equal(isTheCoin('AT_COIN'), true);
+  assert.equal(isTheCoin('GAME_005e'), false);
+  assert.equal(isTheCoin('BOM_02_OneCoin_01s'), false);
+  assert.equal(isTheCoin('CS2_029'), false);
+  assert.equal(isTheCoin(''), false);
 });
 
 test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () => {
@@ -55,8 +68,9 @@ test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () 
   assert.match(secrets, /stripSetPrefix\(cardId\)/);
   // D-17：tracker.ts 的行内 CORE_|VAN_ 正则也换成单源函数
   const trackerSrc = fs.readFileSync(path.join(SRC, 'main/tracker.ts'), 'utf8');
-  assert.match(trackerSrc, /import \{ stripSetPrefix \} from '\.\.\/shared\/cardId\.js'/);
-  assert.match(trackerSrc, /stripSetPrefix\(cardId\) === 'GAME_005'/);
+  assert.match(trackerSrc, /import \{ isTheCoin \} from '\.\.\/shared\/cardId\.js'/);
+  assert.match(trackerSrc, /isTheCoin\(cardId\)/);
+  assert.doesNotMatch(trackerSrc, /=== 'GAME_005'/);
   assert.doesNotMatch(trackerSrc, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
 });
 

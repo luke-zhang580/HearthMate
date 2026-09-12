@@ -35,7 +35,13 @@ import {
   scheduleArenaRefetch,
   isArenaLoaded,
 } from './appArena.js';
-import { initAppDeckLib, renderDeckLib, reloadDeckLib, isDeckLibLoaded } from './appDeckLib.js';
+import {
+  initAppDeckLib,
+  renderDeckLib,
+  reloadDeckLib,
+  isDeckLibLoaded,
+  deckLibLoadState,
+} from './appDeckLib.js';
 import { initAppBuilder, bindBuilderEvents, fillBuilderHeroSelect } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
 import {
@@ -161,6 +167,10 @@ function visSelect(id: SpecialCounterId, side: 'mine' | 'opp', value: string): H
   const sel = document.createElement('select');
   sel.dataset.counterId = id;
   sel.dataset.counterSide = side;
+  sel.setAttribute(
+    'aria-label',
+    `${t(`counter.${id}`)} ${t(side === 'mine' ? 'settings.counter.mine' : 'settings.counter.opp')}`,
+  );
   for (const vis of ['auto', 'always', 'never'] as const) {
     const opt = document.createElement('option');
     opt.value = vis;
@@ -207,12 +217,28 @@ function ensureCounterModesUi(): void {
     const label = document.createElement('span');
     label.className = 'cm-label';
     label.dataset.counterLabel = id;
+    const rowId = `cm-label-${id}`;
+    label.id = rowId;
+    const mineSel = visSelect(id, 'mine', 'auto');
     const oppSel = visSelect(id, 'opp', 'auto');
     // 对手侧不可得 / 单例计数器：与悬浮层同表（shared/counters.counterSideAvailable，C-22）；
     // `drawn` 的对手抽牌张数可得，此前设置页多禁了一项
     if (!counterSideAvailable(id, 'opp')) oppSel.disabled = true;
-    host.append(label, visSelect(id, 'mine', 'auto'), oppSel);
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-row';
+    wrap.dataset.counterRow = id;
+    wrap.append(label, mineSel, oppSel);
+    host.append(wrap);
   }
+  const search = document.getElementById('counter-modes-search') as HTMLInputElement | null;
+  search?.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase();
+    host.querySelectorAll<HTMLElement>('[data-counter-row]').forEach((row) => {
+      const id = row.dataset.counterRow ?? '';
+      const name = t(`counter.${id}`).toLowerCase();
+      row.hidden = !!q && !name.includes(q) && !id.toLowerCase().includes(q);
+    });
+  });
 }
 
 function refreshCounterModesLabels(): void {
@@ -226,6 +252,14 @@ function refreshCounterModesLabels(): void {
   if (heads[2]) heads[2].textContent = t('settings.counter.opp');
   host.querySelectorAll<HTMLElement>('[data-counter-label]').forEach((el) => {
     el.textContent = t(`counter.${el.dataset.counterLabel}`);
+  });
+  host.querySelectorAll<HTMLSelectElement>('select[data-counter-id]').forEach((sel) => {
+    const id = sel.dataset.counterId ?? '';
+    const side = sel.dataset.counterSide === 'opp' ? 'opp' : 'mine';
+    sel.setAttribute(
+      'aria-label',
+      `${t(`counter.${id}`)} ${t(side === 'mine' ? 'settings.counter.mine' : 'settings.counter.opp')}`,
+    );
   });
   host.querySelectorAll('select option').forEach((opt) => {
     opt.textContent = t(`settings.counter.${(opt as HTMLOptionElement).value}`);
@@ -811,7 +845,7 @@ function bindNavEvents(): void {
       btn.classList.add('active');
       $(`#tab-${btn.dataset.tab}`).classList.add('active');
       $('#content').scrollTop = 0;
-      if (btn.dataset.tab === 'decklib' && !isDeckLibLoaded()) void reloadDeckLib();
+      if (btn.dataset.tab === 'decklib' && deckLibLoadState() !== 'ready') void reloadDeckLib();
       if (btn.dataset.tab === 'arena') void maybeRefetchArena(true);
       // 隐藏期间跳过的更新，切回该 tab 时按指纹补渲染
       renderActivePanels();

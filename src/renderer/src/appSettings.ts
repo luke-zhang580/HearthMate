@@ -6,6 +6,12 @@ import { onAsync } from './shared/dom.js';
 import { t, tOr, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
+  beginSettingWrite,
+  createSettingWriteBook,
+  finishSettingWrite,
+  settingWriteFingerprint,
+} from '../../shared/settingWrite.js';
+import {
   maybeRefetchMatches,
   onStreamerMatchesOptimistic,
   onStreamerMatchesRollback,
@@ -25,6 +31,8 @@ export interface AppSettingsHost {
 
 let ui: AppSettingsHost;
 let lastSettingsFp = '';
+const settingWrites = createSettingWriteBook();
+let settingsChromeReady = false;
 
 export function initAppSettings(h: AppSettingsHost): void {
   ui = h;
@@ -72,6 +80,7 @@ function applyDataSettingsFromState(s: AppSettings): void {
     if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLSelectElement)) return;
     if (el instanceof HTMLInputElement && el.type === 'password') return;
 
+    if (settingWrites.pending.has(key)) return;
     const raw = settingField(s, key);
     if (el instanceof HTMLSelectElement) {
       setIfIdle(el, raw == null ? '' : String(raw));
@@ -144,11 +153,14 @@ export function renderSettings(): void {
     httpReady: liveState()!.hs.httpOverlayReady ?? null,
     httpUrl: ui.getHttpOverlayUrl(),
     updateSrc: liveState()!.hs.updateSourceConfigured ?? null,
+    writes: settingWriteFingerprint(settingWrites),
   });
   if (fp === lastSettingsFp) return;
   lastSettingsFp = fp;
   const s = liveState()!.settings;
+  ensureSettingsChrome();
   applyDataSettingsFromState(s);
+  syncSettingErrorUi();
 
   // 语言不是 AppSettings 的 data-setting 键，走专用 setLang
   setIfIdle(ui.$('#set-lang') as HTMLSelectElement, s.lang);
@@ -200,6 +212,9 @@ function clearMatchesResultText(res: {
   ok: boolean;
   cleared: number;
   backupPath?: string;
+  backups?: string[];
+  steps?: string[];
+  detail?: string;
   error?: string;
 }): string {
   if (res.ok) {
@@ -209,9 +224,14 @@ function clearMatchesResultText(res: {
   }
   if (res.error === 'cancel') return t('settings.clearMatches.cancel');
   if (res.error === 'backup') return t('settings.clearMatches.backupFailed');
-  return res.backupPath
+  const base = res.backupPath
     ? fmt('settings.clearMatches.writeFailed', { path: res.backupPath })
     : t('settings.clearMatches.err');
+  if (!res.steps?.length && !res.backups?.length) return base;
+  return `${base} ${fmt('settings.clearMatches.steps', {
+    steps: (res.steps ?? []).join(', ') || '—',
+    paths: (res.backups ?? []).join('; ') || res.backupPath || '—',
+  })}`;
 }
 
 /** 点「清除全部战绩」：禁用按钮 → 等主进程确认框与清除结果 → 回写提示 */
@@ -320,18 +340,99 @@ export function bindSettingsEvents(): void {
 
 /** data-setting 写回：键已过启动断言，值类型由主进程 settingsSchema 校验兜底 */
 export function writeSetting(key: string, value: unknown): void {
+  const seq = beginSettingWrite(settingWrites, key, value);
+  lastSettingsFp = '';
   void ui.api
     .setSetting({ [key]: value } as Partial<AppSettings>)
     .then((res) => {
-      if (res && res.ok === false) {
-        console.warn('[settings] setSetting failed', key, res.error);
+      const outcome = finishSettingWrite(
+        settingWrites,
+        key,
+        seq,
+        !(res && res.ok === false),
+        res && res.ok === false ? (res.error ?? 'write') : undefined,
+      );
+      if (outcome === 'stale') return;
+      if (outcome === 'fail') {
+        console.warn('[settings] setSetting failed', key, res?.error);
         flashSettingFailed(key);
       }
+      lastSettingsFp = '';
+      ui.scheduleRender();
     })
     .catch((err: unknown) => {
+      const outcome = finishSettingWrite(settingWrites, key, seq, false, 'write');
+      if (outcome === 'stale') return;
       console.warn('[settings] setSetting failed', key, err);
       flashSettingFailed(key);
+      lastSettingsFp = '';
+      ui.scheduleRender();
     });
+}
+
+function ensureSettingsChrome(): void {
+  if (settingsChromeReady) return;
+  const card = document.querySelector('.card.settings');
+  if (!card) return;
+  const children = [...card.children];
+  let fold: HTMLDetailsElement | null = null;
+  for (const el of children) {
+    if (el.matches('h2.settings-group')) {
+      fold = document.createElement('details');
+      fold.className = 'settings-fold';
+      fold.open = true;
+      const sum = document.createElement('summary');
+      sum.className = 'settings-group';
+      const key = (el as HTMLElement).dataset.i18n;
+      if (key) sum.dataset.i18n = key;
+      sum.textContent = el.textContent;
+      fold.append(sum);
+      el.replaceWith(fold);
+    } else if (fold) {
+      fold.append(el);
+    }
+  }
+  const search = document.getElementById('settings-search') as HTMLInputElement | null;
+  search?.addEventListener('input', () => filterSettings(search.value));
+  settingsChromeReady = true;
+}
+
+function filterSettings(raw: string): void {
+  const q = raw.trim().toLowerCase();
+  document.querySelectorAll<HTMLDetailsElement>('.settings-fold').forEach((fold) => {
+    let any = !q;
+    fold
+      .querySelectorAll<HTMLElement>('.row, .hint, .btn-row, .counter-modes-wrap')
+      .forEach((el) => {
+        const text = el.textContent?.toLowerCase() ?? '';
+        const hide = !!q && !text.includes(q);
+        el.hidden = hide;
+        if (!hide) any = true;
+      });
+    fold.hidden = !!q && !any;
+    if (q && any) fold.open = true;
+  });
+}
+
+function syncSettingErrorUi(): void {
+  document.querySelectorAll<HTMLElement>('[data-setting]').forEach((el) => {
+    const key = el.dataset.setting ?? '';
+    const err = key ? settingWrites.errors.get(key) : undefined;
+    el.classList.toggle('setting-error', !!err);
+    el.title = err ? tOr('settings.saveFailed', 'Failed to save setting') : '';
+    const row = el.closest('.row');
+    let hint = row?.querySelector<HTMLElement>('.setting-error-msg');
+    if (err) {
+      if (!hint && row) {
+        hint = document.createElement('span');
+        hint.className = 'setting-error-msg hint';
+        row.append(hint);
+      }
+      if (hint) hint.textContent = tOr('settings.saveFailed', 'Failed to save setting');
+    } else {
+      hint?.remove();
+    }
+  });
 }
 
 /** 启动期断言：拼错的 data-setting 直接抛错，绝不静默失效（P2-17） */

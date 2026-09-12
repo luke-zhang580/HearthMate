@@ -3,6 +3,7 @@
  * 段位/战棋分数补录、侧车补录排队、战绩落库）与卡库 onChange。
  */
 import type { ArchetypeDb } from '../archetypes';
+import { retryPendingArenaDecks } from '../arenaDeckSync';
 import { arenaModeFromGameType, arenaModeKnown } from '../arenaStore';
 import { userDataFile } from '../fsSafe';
 import type { AppContext } from '../mainContext';
@@ -74,6 +75,12 @@ export function initTracker(
   };
   ctx.cardsDb.onChange = () => {
     ctx.tracker.refreshNames();
+    retryPendingArenaDecks({
+      store: ctx.arenaStore,
+      cardIdOf: (dbf) => ctx.cardsDb.getByDbf(dbf)?.id,
+      pendingCodes: ctx.arenaQueueDeckCodes,
+      rarityOf: (id) => ctx.cardsDb.get(id)?.rarity,
+    });
     ctx.arenaRevision++;
     broadcast();
   };

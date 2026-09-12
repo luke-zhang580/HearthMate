@@ -14,6 +14,52 @@ export const ENCODE_MAX_COPIES = 40;
 export interface BuilderCardLike {
   dbfId: number;
   count: number;
+  cardClass?: string;
+}
+
+export type BuilderDraftProblem =
+  'empty' | 'noClass' | 'tooMany' | 'tooManyKinds' | 'badCount' | 'classConflict' | 'incomplete';
+
+export function builderCardClassConflict(
+  cards: readonly BuilderCardLike[],
+  klass: string,
+): boolean {
+  const want = klass.trim().toUpperCase();
+  if (!want) return false;
+  return cards.some((c) => {
+    const have = (c.cardClass ?? '').toUpperCase();
+    return !!have && have !== want && have !== 'NEUTRAL';
+  });
+}
+
+/** 编码成功 ≠ 合法性通过：区分可编码草稿与可用卡组 */
+export function builderDraftProblems(
+  cards: readonly BuilderCardLike[],
+  klass: string,
+): BuilderDraftProblem[] {
+  const problems: BuilderDraftProblem[] = [];
+  if (!klass.trim()) problems.push('noClass');
+  const encode = builderEncodeProblem(cards);
+  if (encode) problems.push(encode);
+  if (builderCardClassConflict(cards, klass)) problems.push('classConflict');
+  const n = builderTotal(cards);
+  if (n > 0 && n < DECK_STANDARD_SIZE) problems.push('incomplete');
+  return problems;
+}
+
+export function builderCanEncode(problems: readonly BuilderDraftProblem[]): boolean {
+  return !problems.some(
+    (p) =>
+      p === 'empty' ||
+      p === 'noClass' ||
+      p === 'tooMany' ||
+      p === 'tooManyKinds' ||
+      p === 'badCount',
+  );
+}
+
+export function builderIsLegalDeck(problems: readonly BuilderDraftProblem[]): boolean {
+  return problems.length === 0;
 }
 
 export function builderTotal(cards: readonly BuilderCardLike[]): number {

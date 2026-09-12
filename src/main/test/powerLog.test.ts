@@ -802,6 +802,45 @@ test('localPlayer 未解析或仅弱启发解析时 gameOver 不记战绩', () =
   assert.equal(rec2.length, 0);
 });
 
+test('CREATE_GAME 先揭示起手、后打印唯一 BattleTag：升级 localViaNames 并记战绩', () => {
+  const db = new CardsDb(os.tmpdir());
+  const tracker = new Tracker(db, () => defaultSettings('zh-CN'));
+  const recorded: { result: string; myName?: string }[] = [];
+  tracker.onMatch = (m) => recorded.push(m);
+  const events: PowerEvent[] = [];
+  const orig = tracker.power.onEvent;
+  tracker.power.onEvent = (e) => {
+    events.push(e);
+    orig(e);
+  };
+  tracker.feedPower(
+    [
+      ...minimalGameHeader(),
+      ...fullEntity(20, '', 'DECK', 1, 'INVALID'),
+      // 现行客户端：起手 SHOW 在 DebugPrintGame 名字行之前
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=CS2_029',
+      ),
+      P('    tag=ZONE value=HAND'),
+      G('GameType=GT_UNDERGROUND_ARENA'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+      P('TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON '),
+      P('TAG_CHANGE Entity=3 tag=PLAYSTATE value=LOST '),
+      P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+    ],
+    false,
+  );
+  const over = events.find((e) => e.type === 'gameOver');
+  assert.ok(over && over.type === 'gameOver');
+  assert.equal(over.localResolved, true, '唯一 BattleTag 与弱启发同 pid 应升级');
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0]!.result, 'WON');
+  assert.equal(recorded[0]!.myName, 'Me#123');
+});
+
 test('重连恢复：无 CREATE_GAME 的实体快照合成伪对局开始，可跟踪但不记战绩', () => {
   const db = new CardsDb(os.tmpdir());
   const tracker = new Tracker(db, () => defaultSettings('zh-CN'));

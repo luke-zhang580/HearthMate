@@ -8,13 +8,7 @@ import { restoreScrollTop, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import { setBounded } from '../../shared/cache.js';
 import { curveBarHeightPct, curveBarLabel } from '../../shared/overlay.js';
-import {
-  getMatchesCache,
-  getMatchesSummary,
-  getMatchesRev,
-  wlOf,
-  renderBarStats,
-} from './appMatches.js';
+import { renderBarStats } from './appMatches.js';
 
 export interface AppDeckLibHost {
   $(sel: string): HTMLElement;
@@ -30,8 +24,14 @@ export function initAppDeckLib(h: AppDeckLibHost): void {
   ui = h;
 }
 
+export type DeckLibLoadState = 'idle' | 'loading' | 'ready' | 'error';
+
 export function isDeckLibLoaded(): boolean {
-  return deckLibLoaded;
+  return deckLibState === 'ready' || (deckLibState === 'error' && deckLibCache.length > 0);
+}
+
+export function deckLibLoadState(): DeckLibLoadState {
+  return deckLibState;
 }
 
 export function hasDeckAnalysis(code: string): boolean {
@@ -47,7 +47,64 @@ export function rememberDeckAnalysis(code: string, value: DeckAnalysis | null): 
 }
 
 let deckLibCache: SavedDeck[] = [];
-let deckLibLoaded = false;
+let deckLibState: DeckLibLoadState = 'idle';
+let deckLibFetchSeq = 0;
+let deckLibInflight: Promise<void> | null = null;
+type DeckStatsVM = {
+  scope: 'active';
+  activeLimit: number;
+  listKey: string;
+  w: number;
+  l: number;
+  tied: number;
+  total: number;
+  rate: number;
+  byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
+};
+const deckStatsByCode = new Map<string, DeckStatsVM>();
+let deckStatsStoreRev = -1;
+const deckStatsInflight = new Map<string, Promise<void>>();
+/** 卡组码 → 失败时的 matchesRevision；同一修订内不再自动重发 */
+const deckStatsFailed = new Map<string, number>();
+
+function deckStoreRev(): number {
+  return liveState()?.matchesRevision ?? 0;
+}
+
+function rememberDeckStatsFailure(code: string, rev: number): void {
+  deckStatsFailed.set(code, rev);
+}
+
+function ensureDeckStats(code: string): DeckStatsVM | undefined {
+  if (!code) return undefined;
+  const rev = deckStoreRev();
+  if (deckStatsStoreRev !== rev) {
+    deckStatsByCode.clear();
+    deckStatsFailed.clear();
+    deckStatsStoreRev = rev;
+  }
+  const hit = deckStatsByCode.get(code);
+  if (hit) return hit;
+  if (deckStatsFailed.has(code)) return undefined;
+  if (!deckStatsInflight.has(code)) {
+    const req = ui.api
+      .getDeckStats(code)
+      .then((res) => {
+        if (res.ok && 'stats' in res && res.stats) {
+          deckStatsByCode.set(code, res.stats);
+          deckStatsFailed.delete(code);
+        } else rememberDeckStatsFailure(code, rev);
+      })
+      .catch(() => rememberDeckStatsFailure(code, rev))
+      .finally(() => {
+        deckStatsInflight.delete(code);
+        lastDeckLibFp = '';
+        ui.scheduleRender();
+      });
+    deckStatsInflight.set(code, req);
+  }
+  return undefined;
+}
 let editingDeckId: string | null = null;
 /** 卡组库中已展开分析面板的卡组 id */
 const expandedAnalyzeIds = new Set<string>();
@@ -73,40 +130,34 @@ export function renderDeckMatchup(deck: DeckVM): void {
   if (!host) return;
   host.innerHTML = '';
   if (!deck.code) return;
-  const summary = getMatchesSummary();
-  const fp = summary?.deckListKeys?.[deck.code];
-  const recs = getMatchesCache().filter((m) => {
-    if (!m.deckCode) return false;
-    if (m.deckCode === deck.code) return true;
-    return !!(fp && summary?.deckListKeys?.[m.deckCode] === fp);
-  });
-  if (!recs.length) return;
-  const byOpp = new Map<string, MatchRecord[]>();
-  for (const m of recs) {
-    const k = m.oppClass || '_';
-    if (!byOpp.has(k)) byOpp.set(k, []);
-    byOpp.get(k)!.push(m);
+  const stats = ensureDeckStats(deck.code);
+  if (!stats || deckStatsFailed.has(deck.code) || !Object.keys(stats.byOpp).length) return;
+  const byOpp = new Map<string, { result: string }[]>();
+  for (const [klass, bucket] of Object.entries(stats.byOpp)) {
+    const recs: { result: string }[] = [
+      ...Array.from({ length: bucket.w }, () => ({ result: 'WON' })),
+      ...Array.from({ length: bucket.l }, () => ({ result: 'LOST' })),
+      ...Array.from({ length: bucket.tied }, () => ({ result: 'TIED' })),
+    ];
+    byOpp.set(klass, recs);
   }
   renderBarStats(host, byOpp, (key) => (key === '_' ? t('misc.unknown') : tEnum('class', key)));
   const title = document.createElement('div');
   title.className = 'deck-analysis-label';
   title.textContent = t('deck.matchup');
   host.insertBefore(title, host.firstChild);
+  const scope = document.createElement('div');
+  scope.className = 'hint';
+  scope.textContent = fmt('stats.activeScope', { n: stats.activeLimit });
+  host.append(scope);
 }
 
 export function deckRecordText(code: string): string {
-  const summary = getMatchesSummary();
-  const listKey = summary?.deckListKeys?.[code];
-  const bucket = (listKey ? summary?.byDeckList?.[listKey] : undefined) ?? summary?.byDeck[code];
-  if (bucket) {
-    const decided = bucket.w + bucket.l;
-    const rate = decided ? Math.round((bucket.w / decided) * 100) : 0; // matchRateFromWl
-    return fmt('decklib.record', { w: bucket.w, l: bucket.l, rate });
-  }
-  const recs = getMatchesCache().filter((m) => m.deckCode === code);
-  if (!recs.length) return t('decklib.noRecord');
-  const { w, l, rate } = wlOf(recs);
-  return fmt('decklib.record', { w, l, rate });
+  const stats = ensureDeckStats(code);
+  if (deckStatsFailed.has(code)) return t('decklib.recordFailed');
+  if (!stats) return t('decklib.recordLoading');
+  if (!stats.total) return t('decklib.noRecord');
+  return fmt('decklib.record', { w: stats.w, l: stats.l, rate: stats.rate });
 }
 
 export function setDeckLibMsg(ok: boolean, text: string): void {
@@ -236,7 +287,9 @@ export function renderDeckLib(): void {
       const d = deckLibCache.find((x) => x.id === id);
       return d ? (deckAnalysisCache.get(d.code) ?? null) : null;
     }),
-    matchesRev: getMatchesRev(),
+    storeRev: deckStoreRev(),
+    loadState: deckLibState,
+    stats: [...deckStatsByCode.entries()],
   });
   if (fp === lastDeckLibFp) return;
   // 编辑中（焦点在表单输入框）跳过重建保住焦点；fp 不落盘，编辑结束后的下一次渲染补上
@@ -244,6 +297,8 @@ export function renderDeckLib(): void {
   lastDeckLibFp = fp;
   // 重建前记录滚动位置，重建后恢复（P2-15a）
   const contentScroll = ui.$('#content').scrollTop;
+  const retry = document.getElementById('btn-decklib-retry');
+  if (retry) retry.classList.toggle('hidden', deckLibState !== 'error');
   const list = ui.$('#decklib-list');
   const empty = ui.$('#decklib-empty');
   list.innerHTML = '';
@@ -475,12 +530,25 @@ export function renderDeckLib(): void {
 }
 
 export async function reloadDeckLib(): Promise<void> {
-  try {
-    deckLibCache = await ui.api.deckLibList();
-  } catch {
-    // 列表拉取失败：保留上次缓存并提示；deckLibLoaded 置真让页面照常渲染而非空白（R-07）
-    setDeckLibMsg(false, t('decklib.loadFailed'));
-  }
-  deckLibLoaded = true;
-  renderDeckLib();
+  if (deckLibInflight) return deckLibInflight;
+  deckStatsFailed.clear();
+  const seq = ++deckLibFetchSeq;
+  deckLibState = 'loading';
+  deckLibInflight = (async () => {
+    try {
+      const list = await ui.api.deckLibList();
+      if (seq !== deckLibFetchSeq) return;
+      deckLibCache = list;
+      deckLibState = 'ready';
+    } catch {
+      if (seq !== deckLibFetchSeq) return;
+      deckLibState = 'error';
+      setDeckLibMsg(false, t('decklib.loadFailed'));
+    } finally {
+      if (seq === deckLibFetchSeq) deckLibInflight = null;
+      lastDeckLibFp = '';
+      renderDeckLib();
+    }
+  })();
+  return deckLibInflight;
 }

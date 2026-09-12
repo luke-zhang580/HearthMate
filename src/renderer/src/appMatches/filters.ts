@@ -9,7 +9,7 @@ import { facetOptions, matchDurationBucket, matchOppNameHits } from '../../../sh
 import { host, st, hooks } from './state.js';
 
 /** 与 matchRecord.matchWlOf 同口径 */
-export function wlOf(recs: MatchRecord[]): {
+export function wlOf(recs: { result: string }[]): {
   w: number;
   l: number;
   tied: number;

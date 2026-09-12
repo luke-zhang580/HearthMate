@@ -44,7 +44,7 @@
 - **本地 meta 数据层**：放入 `meta-stats.json`（社区/自制数据）即可在卡组行显示卡牌胜率与调度期留牌率徽章；只有同时提供样本量与可靠性标记时才生成“留/换”建议，否则只展示数值，无数据时自动隐藏
 - **云端环境数据（默认开启，可在设置中关闭）**：接入 Firestone 公开统计（数据来源致谢 [Firestone / Zero-to-Heroes](https://github.com/Zero-to-Heroes)）——战棋英雄场均名次/前四率、竞技场卡牌胜率与选率、构筑原型环境胜率；12 小时磁盘缓存，离线自动回落
 - **内存读取侧车（默认开启，可在设置中关闭，实验性）**：C# 只读侧车进程（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），读取当前场景、竞技场三选一候选等日志拿不到的信息；找不到侧车 exe 时自动降级为纯日志模式并在状态页提示；Windows 自带 csc 编译，零额外依赖
-- **中英双语**：界面文案与卡牌名独立切换（卡牌数据来自 [HearthstoneJSON](https://hearthstonejson.com)，本地缓存）
+- **中英双语**：界面语言与卡牌名**联动切换**（设置里只有一个 `lang`；切换时同时重载 [HearthstoneJSON](https://hearthstonejson.com) 卡牌缓存）
 - **数据边界**：核心功能只读取炉石官方输出的日志文件；云统计只拉取公开聚合数据（不上传你的对局）；内存侧车只读、不注入、不修改游戏、不自动操作。云统计与侧车均可在设置中一键关闭，关闭后回到纯日志模式
 
 ## 快速开始
@@ -58,13 +58,15 @@ npm install
 
 npm start        # 开发模式运行
 npm test         # 单元测试（递归 .test-dist/main/test/**/*.test.js；只写 .test-dist/，不碰生产 dist/）
+npm run test:e2e # 可选：N01/N02/N05 逻辑检查；本机有 electron 且已 build 时再跑 --smoke（不进常规 CI）
 npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 ```
 
 ### 质量门禁与 CI
 
 - `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言源码树 ↔ 产物树一一对应、相对 import 可解析，并用 electron-builder 自带的文件匹配器复现 `build.files`，保证 `dist/main/test`、`dist/main/tools`、`data/archetypes.draft.json`、`*.map` 不进安装包）。
-- `.github/workflows/ci.yml`：单个 Ubuntu 作业，只在 `master` push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts`（不下载 electron 二进制）后依次跑上述门禁；不打包、不跑侧车、不 smoke（这些需要 Windows 真机）。
+- `.github/workflows/ci.yml`：单个 Ubuntu 作业，只在 `master` push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts`（不下载 electron 二进制）后依次跑上述门禁；不打包、不跑侧车、不 smoke、不跑 `test:e2e`。
+- `.github/workflows/windows-verify.yml`：Windows 验证（手动 / 每周定时 / `v*` 标签），含本机单测与构建；不替代每次 PR 的 Ubuntu 门禁。
 - 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
 - 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型——`references` 需要先出 shared 声明，所以裸跑 `tsc -p tsconfig.renderer.json --noEmit` 只在 `npm run build` 之后有效）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明；已接入 `npm run build`、CI 与 pre-push，单跑用于快速定位）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
 
@@ -93,7 +95,18 @@ npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 - 鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」后完全穿透、不响应鼠标
 - 炉石请使用**窗口化或无边框全屏**运行——独占全屏模式下任何软件的悬浮层都无法显示在游戏上方
 - 战绩保存在 `%APPDATA%\hearthmate\matches.json`，设置在 `settings.json`
-- 「设置 → 数据 → 清除全部战绩」会先弹二次确认，再把 `matches.json`（含 WAL）备份为同目录的 `matches.pre-clear-<时间戳>.json` 后才清空；备份失败则不清除。误删时把备份改名回 `matches.json` 重启即可恢复。程序不再在升级后自动清空任何战绩
+- 战绩统计、筛选、CSV 导出默认只覆盖**最近 2000 条活动记录**；更早对局在 `matches.archive.jsonl`，不会自动读回。分享图使用当前筛选；CSV 导出整份活动集。
+- 「设置 → 数据 → 清除全部战绩」会先弹二次确认，再备份并清空下列文件（任一步失败按 `matches.clear-journal.json` 回滚，不会留下半清空数据）：
+  - 活动快照 `matches.json` 与 WAL `matches.json.wal` → `matches.pre-clear-<时间戳>.json`（WAL 同名加 `.wal`）
+  - 归档 `matches.archive.jsonl` → `matches.archive.pre-clear-<时间戳>.jsonl`
+  - 待落盘 `pending-matches.json`（若存在）→ `pending-matches.pre-clear-<时间戳>.json`
+- **手动恢复**（不要只改名一个文件）：
+  1. 退出 HearthMate。
+  2. 把对应的 `matches.pre-clear-<时间戳>.json`（及同名 `.wal`）、`matches.archive.pre-clear-<时间戳>.jsonl`、`pending-matches.pre-clear-<时间戳>.json`，或仍在的 `.clear-restore-*` 副本，分别改回 `matches.json`、`matches.json.wal`、`matches.archive.jsonl`、`pending-matches.json`。
+  3. 若仍有 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 restore 副本后重启，程序会按日志回滚；成功后该日志会被删除。
+  4. 运行 `npm run verify-restore -- "%APPDATA%\\hearthmate"` 核对 JSON / JSONL 能解析、journal 不处于中断态。
+  5. 跨机器拷贝备份时，OBS / Twitch / 浏览器源等本机加密密钥无法解密，需要在新机器上重新填写。
+- 程序不再在升级后自动清空任何战绩
 - 云统计端点可用 `%APPDATA%\hearthmate\cloud-endpoints.json` 覆盖（逐字段校验：`base` 必须是 https、路径必须相对且保留全部占位符，非法字段回退内置）。**信任边界**：这是本机用户目录下的文件，没有任何 IPC / 网络写入路径，能改它的人已经能改本机一切；因此不做主机白名单，只做格式校验。改成第三方主机意味着把对局切片查询发给该主机，请自行评估
 
 ## 冒烟测试覆盖面
@@ -155,6 +168,6 @@ Core features parse local logs only. Cloud stats (Firestone public aggregates; n
 - Deck library (tags, notes, per-deck win rate); match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export and backup
 - Battlegrounds panel (heroes' hp/armor/tier/place, last seen boards, minion pool browser with per-tier remaining estimates) with a local battle simulator powered by the official Firestone engine (win/tie/loss odds, incl. available tribes, enchantments and whitelisted anomalies); Arena draft recording with run stats and cloud pick-rate hints
 - QoL: turn taskbar flash, global hotkey, tray, auto-launch, clipboard deck-code detection; update checks activate only after a real release repository is configured
-- Bilingual UI and card names (zh-CN / en-US via HearthstoneJSON)
+- Bilingual UI and card names switch together (one `lang` setting; HearthstoneJSON cache reloads with it)
 
-Requires Windows, Node.js `22.12.0` (`.nvmrc`), npm `11.17.0`; packaging (`npm run dist`) also needs a C# `csc.exe` for the sidecar. `npm start` tries to build the development sidecar but skips it on non-Windows hosts and only warns on failure (the app falls back to log-only mode). CI (`.github/workflows/ci.yml`) runs lint / format / test / build on Ubuntu without the electron binary; an optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `hearthmate.updateRepo` in package.json or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. `npm install && npm start` runs the app; `npm run dist` builds the installer and portable target in `release/`. Run Hearthstone in windowed/borderless mode so the overlay can appear above it.
+Requires Windows, Node.js `22.12.0` (`.nvmrc`), npm `11.17.0`; packaging (`npm run dist`) also needs a C# `csc.exe` for the sidecar. `npm start` tries to build the development sidecar but skips it on non-Windows hosts and only warns on failure (the app falls back to log-only mode). Regular CI (`.github/workflows/ci.yml`) runs lint / format / test / build on Ubuntu without the electron binary. Windows packaging, sidecar, and smoke evidence live in `.github/workflows/windows-verify.yml` (manual / weekly / `v*` tags), not in every PR. An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `hearthmate.updateRepo` in package.json or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. `npm install && npm start` runs the app; `npm run dist` builds the installer and portable target in `release/`. Run Hearthstone in windowed/borderless mode so the overlay can appear above it. Match stats and CSV export cover the latest 2000 active records; restore after a clear must put back snapshot, WAL, archive, and pending files together (`npm run verify-restore`).

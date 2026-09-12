@@ -176,6 +176,15 @@ export function parseSidecarHandshake(line: SidecarLine): SidecarHandshake | nul
   return hs;
 }
 
+/** 当前侧车偏移方案族；hello 行必须落在此前缀下，否则视为协议不兼容 */
+const SIDECAR_OFFSETS_FAMILY = 'unity2019-22/';
+
+export function sidecarHandshakeCompatible(hs: SidecarHandshake): boolean {
+  return (
+    typeof hs.offsetsSchema === 'string' && hs.offsetsSchema.startsWith(SIDECAR_OFFSETS_FAMILY)
+  );
+}
+
 /** 快照是否带任一关键读取字段（scene/rank/bgRating/arenaChoices）——用于撤销偏移疑点 */
 export function memStateHasCriticalData(st: MemReaderState): boolean {
   return (
@@ -397,7 +406,9 @@ export function applyMemoryArenaDeck(opts: {
   if (fp === state.lastFp && arenaDeckFingerprint(run.deck) === fp) {
     return { deckChanged: false, modeChanged, key };
   }
-  const changed = store.applyAuthoritativeSlots(slots, { clearRedrafting: true });
+  // 侧车是完整牌集来源：重抽期仍整表替换（replace 默认 !!run.redrafting）。
+  // 清 redrafting 只由 Arena.log finishContains 负责，避免陈旧侧车帧提前结束重抽、后续只合并膨胀。
+  const changed = store.applyAuthoritativeSlots(slots, { clearRedrafting: false });
   if (changed) state.lastFp = fp;
   return { deckChanged: changed, modeChanged, key };
 }
@@ -671,6 +682,45 @@ export const SIDECAR_INVALID_LINE_LIMIT = 50;
  * 定时器 unref，不会拖住主进程退出。
  */
 export const SIDECAR_KILL_TIMEOUT_MS = 3000;
+
+/** 可注入的进程退出动作：测试用适配器验证超时升级，不依赖 POSIX SIGTERM 语义 */
+export type SidecarChildHandle = {
+  pid?: number;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+  kill(signal?: NodeJS.Signals): boolean;
+};
+
+export type SidecarKillAdapter = {
+  terminate(child: SidecarChildHandle): void;
+  forceKill(child: SidecarChildHandle): void;
+  killTree?(pid: number): void;
+};
+
+export function defaultSidecarKillAdapter(): SidecarKillAdapter {
+  return {
+    terminate: (child) => {
+      child.kill('SIGTERM');
+    },
+    forceKill: (child) => {
+      child.kill('SIGKILL');
+    },
+    killTree: (pid) => {
+      if (process.platform !== 'win32' || !pid) return;
+      try {
+        const killer = spawn(
+          windowsSystem32Path(process.env.SystemRoot, 'taskkill.exe'),
+          ['/pid', String(pid), '/f', '/t'],
+          { windowsHide: true, stdio: 'ignore' },
+        );
+        killer.on('error', () => undefined);
+        killer.unref();
+      } catch {
+        /* taskkill 缺失时仍走 SIGKILL 兜底 */
+      }
+    },
+  };
+}
 /** 保留的 stderr 尾部字节数（摘要写入 state.error） */
 export const SIDECAR_STDERR_TAIL = 2048;
 const DEFAULT_STABLE_MS = 60_000;
@@ -713,6 +763,7 @@ export class MemoryReaderService {
   private stableMs: number;
   /** killChild 的退出观察窗；<=0 关闭升级（测试可注入更短的值） */
   private killTimeoutMs: number;
+  private killAdapter: SidecarKillAdapter;
   private childStartedAt = 0;
   onChange: MemReaderListener | null = null;
 
@@ -723,6 +774,7 @@ export class MemoryReaderService {
     stableMs?: number;
     /** killChild 发完 SIGTERM 后等多久补 SIGKILL（P2-36） */
     killTimeoutMs?: number;
+    killAdapter?: SidecarKillAdapter;
     /** 仅开发环境允许现场编译；打包版缺失 exe 必须立即降级。 */
     allowBuildSidecar?: boolean;
     findExecutable?: () => string | null;
@@ -733,6 +785,7 @@ export class MemoryReaderService {
     this.restartDelayMs = opts?.restartDelayMs ?? 30_000;
     this.stableMs = opts?.stableMs ?? DEFAULT_STABLE_MS;
     this.killTimeoutMs = opts?.killTimeoutMs ?? SIDECAR_KILL_TIMEOUT_MS;
+    this.killAdapter = opts?.killAdapter ?? defaultSidecarKillAdapter();
     this.allowBuildSidecar = opts?.allowBuildSidecar ?? true;
     this.findExecutable = opts?.findExecutable ?? findExe;
     this.buildSidecar = opts?.buildSidecar ?? tryBuildSidecar;
@@ -812,11 +865,12 @@ export class MemoryReaderService {
     try {
       c.stdin.on('error', () => undefined);
       c.stdin.write('exit\n');
+      c.stdin.end();
     } catch {
       /* ignore */
     }
     try {
-      c.kill('SIGTERM');
+      this.killAdapter.terminate(c);
     } catch {
       /* ignore */
     }
@@ -826,14 +880,7 @@ export class MemoryReaderService {
     // IPC / state 广播 / 悬浮层重绘 / 托盘会整体停摆（P2-36，与 619 行 A-20 注释同口径）。
     if (process.platform === 'win32' && c.pid) {
       try {
-        const killer = spawn(
-          windowsSystem32Path(process.env.SystemRoot, 'taskkill.exe'),
-          ['/pid', String(c.pid), '/f', '/t'],
-          { windowsHide: true, stdio: 'ignore' },
-        );
-        // taskkill.exe 缺失等异步 error 无监听会升级成 uncaughtException
-        killer.on('error', () => undefined);
-        killer.unref();
+        this.killAdapter.killTree?.(c.pid);
       } catch {
         /* ignore */
       }
@@ -851,7 +898,7 @@ export class MemoryReaderService {
     const timer = setTimeout(() => {
       if (c.exitCode !== null || c.signalCode !== null) return;
       try {
-        c.kill('SIGKILL');
+        this.killAdapter.forceKill(c);
       } catch {
         /* 进程已消失 */
       }
@@ -999,6 +1046,14 @@ export class MemoryReaderService {
   private applyLine(parsed: SidecarLine): void {
     const handshake = parseSidecarHandshake(parsed);
     if (handshake) {
+      if (!sidecarHandshakeCompatible(handshake)) {
+        this.state = {
+          attached: false,
+          error: `sidecar protocol: incompatible handshake offsetsSchema=${handshake.offsetsSchema ?? 'missing'}`,
+        };
+        this.killChild();
+        return;
+      }
       this.handshake = handshake;
       this.state = this.withMeta(this.state);
       return;

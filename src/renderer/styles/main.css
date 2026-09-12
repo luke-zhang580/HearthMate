@@ -1564,6 +1564,22 @@ tr.match-detail-row td {
 .counter-modes .cm-label {
   color: var(--text-dim);
 }
+.counter-modes .cm-row {
+  display: contents;
+}
+.counter-modes-wrap {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.counter-modes-search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
 .counter-modes select {
   background: var(--surface-solid);
   color: var(--text);
@@ -1576,6 +1592,37 @@ tr.match-detail-row td {
 .settings .hint {
   margin-top: 6px;
   margin-bottom: 4px;
+}
+
+.settings-search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.settings-fold {
+  margin: 0;
+  border: none;
+  padding: 0;
+}
+.settings-fold > summary.settings-group {
+  cursor: pointer;
+  list-style: none;
+}
+.settings-fold > summary.settings-group::-webkit-details-marker {
+  display: none;
+}
+.setting-error-msg {
+  display: block;
+  color: var(--danger, #f66);
+}
+.settings select:focus-visible,
+.settings input:focus-visible,
+.counter-modes select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 select {

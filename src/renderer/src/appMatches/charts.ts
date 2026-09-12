@@ -14,7 +14,7 @@ import { wlOf, monthKey } from './filters.js';
 
 export function renderBarStats(
   container: HTMLElement,
-  groups: Map<string, MatchRecord[]>,
+  groups: Map<string, { result: string }[]>,
   labelOf: (k: string) => string,
 ): void {
   container.innerHTML = '';

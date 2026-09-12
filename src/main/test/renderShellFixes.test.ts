@@ -32,7 +32,8 @@ import { HS_DISPLAY_SYNC_TTL_MS, overlayDisplaySyncDue } from '../hsPath';
 import { MemoryReaderService, SIDECAR_KILL_TIMEOUT_MS } from '../memoryReader';
 
 const ROOT = path.resolve(__dirname, '../../..');
-const readSrc = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readSrc = (rel: string): string =>
+  fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const locale = (lang: string): Record<string, string> =>
   JSON.parse(fs.readFileSync(path.join(ROOT, 'locales', `${lang}.json`), 'utf8')) as Record<
     string,
@@ -222,6 +223,35 @@ test('P2-25：组卡器搜索框吃到深色输入框样式，且不改动战绩
   // #builder-search 只在 .decklib-form 里，够不到 .matches-filters 的作用域（本条的成因）
   const html = readSrc('src/renderer/index.html');
   assert.match(html, /<input\s*\n?\s*type="search"\s*\n?\s*id="builder-search"/);
+});
+
+test('N01 / N02：组卡器走职业英雄 IPC，卡组库不读战绩页筛选', () => {
+  const builder = readSrc('src/renderer/src/appBuilder.ts');
+  assert.match(builder, /heroDbfForClass/);
+  assert.doesNotMatch(builder, /searchCards\([^)]*HERO_/);
+  assert.doesNotMatch(builder, /liveState\(\)\?\.deck\.heroDbf/);
+  const deckLib = readSrc('src/renderer/src/appDeckLib.ts');
+  assert.match(deckLib, /getDeckStats/);
+  assert.doesNotMatch(deckLib, /getMatchesSummary/);
+  assert.doesNotMatch(deckLib, /getMatchesCache/);
+  const ipc = readSrc('src/main/mainIpcHandlers.ts');
+  assert.match(ipc, /handleIpc\('hero-dbf-for-class'/);
+  assert.match(ipc, /heroDbfForClass\(klass, \(id\) => host\.ctx\.cardsDb\.get\(id\)\)/);
+});
+
+test('N02：ensureDeckStats 失败有记忆，locale 含 decklib.recordFailed', () => {
+  const src = readSrc('src/renderer/src/appDeckLib.ts');
+  assert.match(src, /const deckStatsFailed = new Map<string, number>\(\)/);
+  assert.match(src, /decklib\.recordFailed/);
+  assert.match(src, /reloadDeckLib[\s\S]*deckStatsFailed\.clear\(\)/);
+  for (const lang of ['zh-CN', 'en-US']) {
+    const dict = locale(lang);
+    assert.ok(dict['decklib.recordFailed'], `${lang} 缺 decklib.recordFailed`);
+    assert.ok(
+      dict['decklib.recordFailed']!.trim().length > 0,
+      `${lang} decklib.recordFailed 不得为空`,
+    );
+  }
 });
 
 test('P2-26：组卡器结果行（<button>）拿到深色皮肤，不再是系统默认按钮', () => {
@@ -481,23 +511,23 @@ test('P2-36：memoryReader 全文件不再有 spawnSync（taskkill 改异步 spa
   assert.doesNotMatch(src, /import \{[^}]*spawnSync/);
   const start = src.indexOf('  private killChild(): void {');
   const kill = src.slice(start, src.indexOf('\n  /**', start));
-  assert.match(kill, /const killer = spawn\(/);
-  assert.match(kill, /killer\.on\('error', \(\) => undefined\)/);
-  assert.match(kill, /killer\.unref\(\)/);
+  assert.match(kill, /this\.killAdapter\.terminate\(c\)/);
+  assert.match(kill, /this\.killAdapter\.killTree\?\./);
   assert.match(kill, /this\.scheduleKillEscalation\(c\)/);
+  assert.match(src, /function defaultSidecarKillAdapter\(/);
+  assert.match(src, /taskkill\.exe/);
   // 观察窗默认 3s：与原 spawnSync 的 timeout 同量级，但不再阻塞事件循环
   assert.equal(SIDECAR_KILL_TIMEOUT_MS, 3000);
 });
 
-/** 忽略 SIGTERM 的假侧车：每 30ms 往 beat 文件写 `pid time`，用于观测「还活着没」 */
-function writeStubbornSidecar(): string {
-  const file = path.join(os.tmpdir(), `hm-stubborn-sidecar-${process.pid}.js`);
+/** 普通假侧车：握手后写心跳，不拦截信号（Windows 上 SIGTERM 即终止） */
+function writeHeartbeatSidecar(): string {
+  const file = path.join(os.tmpdir(), `hm-heartbeat-sidecar-${process.pid}.js`);
   fs.writeFileSync(
     file,
     [
       "const fs = require('fs');",
       'const beat = process.argv[2];',
-      "process.on('SIGTERM', () => {});",
       'process.stdin.resume();',
       "process.stdout.write(JSON.stringify({ ok: true, attached: true }) + '\\n');",
       'setInterval(() => { fs.writeFileSync(beat, process.pid + " " + Date.now()); }, 30);',
@@ -522,60 +552,145 @@ const readBeat = (beat: string): { pid: number; at: number } => {
   return { pid: Number(pid), at: Number(at) };
 };
 
-test('P2-36：stop() 后侧车赖着不退，退出等待的超时兜底会补 SIGKILL', async () => {
-  const script = writeStubbornSidecar();
-  const beat = path.join(os.tmpdir(), `hm-stubborn-beat-${process.pid}-kill.txt`);
+test('P2-36：受控适配器在超时后升级 forceKill（不依赖 POSIX SIGTERM）', async () => {
+  const script = writeHeartbeatSidecar();
+  const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-escalate.txt`);
   fs.rmSync(beat, { force: true });
+  const calls: string[] = [];
   const svc = new MemoryReaderService({
     spawnCommand: process.execPath,
     spawnArgs: [script, beat],
     allowBuildSidecar: false,
-    killTimeoutMs: 120,
+    killTimeoutMs: 80,
     restartDelayMs: 10_000,
+    killAdapter: {
+      terminate: () => {
+        calls.push('term');
+      },
+      forceKill: (child) => {
+        calls.push('kill');
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* 已退出 */
+        }
+      },
+    },
   });
   svc.setEnabled(true);
   assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
-
   svc.stop();
-  // SIGTERM 被忽略：兜底定时器到点前后各测一次心跳
-  await sleep(500);
-  const a = readBeat(beat);
   await sleep(250);
-  const b = readBeat(beat);
-  assert.equal(b.at, a.at, `侧车仍在写心跳（pid ${a.pid}），SIGKILL 兜底没生效`);
-
+  assert.deepEqual(calls, ['term', 'kill']);
   fs.rmSync(beat, { force: true });
   fs.rmSync(script, { force: true });
 });
 
-test('P2-36：killTimeoutMs=0 时不升级——证明上一条杀掉进程的确实是超时兜底', async () => {
-  const script = writeStubbornSidecar();
-  const beat = path.join(os.tmpdir(), `hm-stubborn-beat-${process.pid}-noesc.txt`);
+test('P2-36：killTimeoutMs=0 时适配器只 terminate、不升级', async () => {
+  const script = writeHeartbeatSidecar();
+  const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-noesc.txt`);
   fs.rmSync(beat, { force: true });
+  const calls: string[] = [];
   const svc = new MemoryReaderService({
     spawnCommand: process.execPath,
     spawnArgs: [script, beat],
     allowBuildSidecar: false,
     killTimeoutMs: 0,
     restartDelayMs: 10_000,
+    killAdapter: {
+      terminate: () => {
+        calls.push('term');
+      },
+      forceKill: () => {
+        calls.push('kill');
+      },
+    },
   });
   svc.setEnabled(true);
   assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
-
   svc.stop();
-  await sleep(500);
+  await sleep(200);
+  assert.deepEqual(calls, ['term']);
   const a = readBeat(beat);
-  await sleep(250);
-  const b = readBeat(beat);
-  assert.ok(b.at > a.at, '关掉升级后侧车本应还活着（对照组）');
-
-  // 对照组自己收尾，别把进程漏出去
   try {
     process.kill(a.pid, 'SIGKILL');
   } catch {
     /* 已经没了 */
   }
-  await sleep(100);
+  await sleep(80);
+  fs.rmSync(beat, { force: true });
+  fs.rmSync(script, { force: true });
+});
+
+test(
+  'P2-36：假侧车忽略 SIGTERM 时超时后 SIGKILL 能真正杀掉',
+  { skip: process.platform === 'win32' ? 'Windows 无可忽略的 SIGTERM' : false },
+  async () => {
+    const file = path.join(os.tmpdir(), `hm-ignore-term-sidecar-${process.pid}.js`);
+    const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-sigkill.txt`);
+    fs.writeFileSync(
+      file,
+      [
+        "const fs = require('fs');",
+        'const beat = process.argv[2];',
+        "process.on('SIGTERM', () => {});",
+        'process.stdin.resume();',
+        "process.stdout.write(JSON.stringify({ ok: true, attached: true }) + '\\n');",
+        'setInterval(() => { fs.writeFileSync(beat, process.pid + " " + Date.now()); }, 30);',
+      ].join('\n'),
+    );
+    fs.rmSync(beat, { force: true });
+    const svc = new MemoryReaderService({
+      spawnCommand: process.execPath,
+      spawnArgs: [file, beat],
+      allowBuildSidecar: false,
+      killTimeoutMs: 150,
+      restartDelayMs: 10_000,
+    });
+    svc.setEnabled(true);
+    assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
+    const { pid } = readBeat(beat);
+    svc.stop();
+    await sleep(600);
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    assert.equal(alive, false, 'SIGKILL 兜底后进程应已退出');
+    const afterStop = fs.existsSync(beat) ? readBeat(beat).at : 0;
+    await sleep(200);
+    const later = fs.existsSync(beat) ? readBeat(beat).at : 0;
+    assert.equal(later, afterStop, '心跳应已停止');
+    fs.rmSync(beat, { force: true });
+    fs.rmSync(file, { force: true });
+  },
+);
+
+test('P2-36：默认适配器 stop() 能结束本平台普通侧车进程', async () => {
+  const script = writeHeartbeatSidecar();
+  const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-real.txt`);
+  fs.rmSync(beat, { force: true });
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [script, beat],
+    allowBuildSidecar: false,
+    killTimeoutMs: 200,
+    restartDelayMs: 10_000,
+  });
+  svc.setEnabled(true);
+  assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
+  const { pid } = readBeat(beat);
+  svc.stop();
+  await sleep(400);
+  let alive = true;
+  try {
+    process.kill(pid, 0);
+  } catch {
+    alive = false;
+  }
+  assert.equal(alive, false, 'stop() 后进程应已退出');
   fs.rmSync(beat, { force: true });
   fs.rmSync(script, { force: true });
 });

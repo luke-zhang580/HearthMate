@@ -58,6 +58,7 @@ function makeDb(): CardsDb {
       collectible: true,
     },
     { id: 'GAME_005', dbfId: 1746, name: '幸运币', cost: 0, type: 'SPELL', cardClass: 'NEUTRAL' },
+    { id: 'REV_COIN2', dbfId: 78376, name: '幸运币', cost: 0, type: 'SPELL', cardClass: 'NEUTRAL' },
   ]);
 }
 
@@ -343,6 +344,30 @@ test('调度助手：起手 4 张 + 幸运币按费用升序列入 mulliganHand'
   );
   assert.deepEqual(mullIds(tracker), ['GAME_005', 'A1', 'B2', 'C3', 'D4']);
   assert.equal(tracker.gameVM().coinPlay, 'coin');
+});
+
+test('资料片皮肤硬币 REV_COIN2 也判定后手（先 3 张再出现硬币）', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  tracker.importDeck(makeCode([101, 102, 103, 104, 105]));
+  tracker.feedPower(
+    [
+      ...header([20, 21, 22, 23, 24]),
+      ...showToHand(20, 'A1', 1),
+      ...showToHand(21, 'B2', 1),
+      ...showToHand(22, 'C3', 1),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().coinPlay, 'play', '恰好 3 张已知且无硬币暂标先手');
+  tracker.feedPower(
+    [
+      ...fullEntity(40, 'REV_COIN2', 'HAND', 1, 'SPELL'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN'),
+    ],
+    false,
+  );
+  assert.equal(tracker.gameVM().coinPlay, 'coin', 'REV_COIN2 应覆盖为后手');
 });
 
 test('调度助手：换牌后 mulliganHand 实时更新', () => {

@@ -10,6 +10,8 @@ export interface DeckBlock {
   deckId: string;
   code: string;
   trigger: 'queue' | 'edit' | 'library';
+  /** 仅 queue：区分竞技场开局码与构筑/决斗排队 */
+  queueKind?: 'arena' | 'duels' | 'constructed';
   seq: number;
 }
 
@@ -48,6 +50,7 @@ export class DecksLogParser {
 
   private seq = 0;
   private mode: 'queue' | 'edit' | 'library' | null = null;
+  private queueKind: 'arena' | 'duels' | 'constructed' | null = null;
   private curName = '';
   private curDeckId = '';
 
@@ -79,6 +82,14 @@ export class DecksLogParser {
       this.mode = newMode;
       this.curName = '';
       this.curDeckId = '';
+      this.queueKind =
+        newMode === 'queue'
+          ? t.includes('Starting Arena Game With Deck:')
+            ? 'arena'
+            : t.includes('Starting Duels Game With Deck:')
+              ? 'duels'
+              : 'constructed'
+          : null;
       return;
     }
     if (!this.mode) return;
@@ -101,6 +112,7 @@ export class DecksLogParser {
         code: m[1],
         trigger: this.mode,
         seq: ++this.seq,
+        ...(this.mode === 'queue' ? { queueKind: this.queueKind ?? 'constructed' } : {}),
       };
       if (this.mode === 'library') {
         this.lastLibrary = block;
@@ -125,6 +137,7 @@ export class DecksLogParser {
 
   reset(): void {
     this.mode = null;
+    this.queueKind = null;
     this.curName = '';
     this.curDeckId = '';
     this.lastEdited = undefined;

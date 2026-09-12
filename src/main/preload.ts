@@ -86,8 +86,17 @@ contextBridge.exposeInMainWorld('api', {
   searchCards: (
     query:
       | string
-      | { query?: string; cardClass?: string; rarity?: string; type?: string; cost?: string },
+      | {
+          query?: string;
+          cardClass?: string;
+          rarity?: string;
+          type?: string;
+          cost?: string;
+          format?: number;
+        },
   ) => ipcRenderer.invoke('search-cards', query),
+  heroDbfForClass: (cardClass: string) => ipcRenderer.invoke('hero-dbf-for-class', cardClass),
+  getDeckStats: (deckCode: string) => ipcRenderer.invoke('get-deck-stats', { deckCode }),
   saveShareImage: (dataURL: string) => {
     const raw = String(dataURL ?? '');
     if (!raw.startsWith('data:image/png;base64,') || raw.length > 12 * 1024 * 1024) {

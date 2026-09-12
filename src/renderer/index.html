@@ -188,11 +188,14 @@
           </div>
           <div class="card">
             <h2 data-i18n="deck.import.title"></h2>
-            <textarea
-              id="deck-import"
-              rows="3"
-              data-i18n-placeholder="deck.import.placeholder"
-            ></textarea>
+            <label>
+              <span data-i18n="deck.import.label"></span>
+              <textarea
+                id="deck-import"
+                rows="3"
+                data-i18n-placeholder="deck.import.placeholder"
+              ></textarea>
+            </label>
             <div class="btn-row">
               <button
                 type="button"
@@ -211,11 +214,14 @@
           </div>
           <div class="card">
             <h2 data-i18n="oppdeck.title"></h2>
-            <textarea
-              id="opp-deck-import"
-              rows="3"
-              data-i18n-placeholder="oppdeck.placeholder"
-            ></textarea>
+            <label>
+              <span data-i18n="oppdeck.label"></span>
+              <textarea
+                id="opp-deck-import"
+                rows="3"
+                data-i18n-placeholder="oppdeck.placeholder"
+              ></textarea>
+            </label>
             <div class="btn-row">
               <button
                 type="button"
@@ -240,16 +246,22 @@
           <div class="card">
             <h2 data-i18n="decklib.add"></h2>
             <div class="decklib-form">
-              <input
-                type="text"
-                id="decklib-name"
-                data-i18n-placeholder="decklib.namePlaceholder"
-              />
-              <textarea
-                id="decklib-code"
-                rows="2"
-                data-i18n-placeholder="decklib.codePlaceholder"
-              ></textarea>
+              <label>
+                <span data-i18n="decklib.name"></span>
+                <input
+                  type="text"
+                  id="decklib-name"
+                  data-i18n-placeholder="decklib.namePlaceholder"
+                />
+              </label>
+              <label>
+                <span data-i18n="decklib.code"></span>
+                <textarea
+                  id="decklib-code"
+                  rows="2"
+                  data-i18n-placeholder="decklib.codePlaceholder"
+                ></textarea>
+              </label>
               <div class="btn-row">
                 <button
                   type="button"
@@ -264,6 +276,12 @@
                   data-i18n="decklib.saveCurrent"
                 ></button>
                 <span id="decklib-msg" class="form-msg"></span>
+                <button
+                  type="button"
+                  id="btn-decklib-retry"
+                  class="btn ghost hidden"
+                  data-i18n="decklib.retry"
+                ></button>
               </div>
             </div>
           </div>
@@ -320,11 +338,14 @@
                   </select>
                 </label>
               </div>
-              <input
-                type="search"
-                id="builder-search"
-                data-i18n-placeholder="builder.searchPlaceholder"
-              />
+              <label class="builder-search-label">
+                <span data-i18n="builder.search"></span>
+                <input
+                  type="search"
+                  id="builder-search"
+                  data-i18n-placeholder="builder.searchPlaceholder"
+                />
+              </label>
               <div id="builder-results" class="deck-list"></div>
               <div id="builder-meta"></div>
               <div id="builder-list" class="deck-list"></div>
@@ -347,6 +368,12 @@
                   class="btn"
                   data-i18n="builder.copy"
                 ></button>
+                <button
+                  type="button"
+                  id="btn-builder-clear"
+                  class="btn ghost"
+                  data-i18n="builder.clear"
+                ></button>
                 <span id="builder-msg" class="form-msg"></span>
               </div>
               <textarea id="builder-code" rows="2" readonly></textarea>
@@ -357,6 +384,7 @@
         <!-- 战绩 -->
         <section id="tab-matches" class="tab">
           <h1 data-i18n="matches.title">Matches</h1>
+          <p id="matches-scope" class="hint" data-i18n="stats.activeScopeHint"></p>
           <div class="card">
             <div class="matches-filters">
               <label>
@@ -427,6 +455,7 @@
               </label>
             </div>
             <div id="winrate" class="winrate"></div>
+            <p class="hint" data-i18n="matches.exportScope"></p>
             <div class="matches-actions btn-row">
               <button
                 type="button"
@@ -535,6 +564,10 @@
         <!-- 设置 -->
         <section id="tab-settings" class="tab">
           <h1 data-i18n="settings.title">设置</h1>
+          <label class="settings-search">
+            <span data-i18n="settings.search"></span>
+            <input type="search" id="settings-search" data-i18n-placeholder="settings.searchPh" />
+          </label>
           <div class="card settings">
             <h2 class="settings-group" data-i18n="settings.group.overlay">悬浮层</h2>
             <label class="row">
@@ -643,7 +676,18 @@
               ></span>
             </label>
             <p class="hint" data-i18n="settings.counterModesHint"></p>
-            <div id="counter-modes" class="counter-modes"></div>
+            <fieldset class="counter-modes-wrap">
+              <legend data-i18n="settings.counterModes"></legend>
+              <label class="counter-modes-search">
+                <span data-i18n="settings.counterSearch"></span>
+                <input
+                  type="search"
+                  id="counter-modes-search"
+                  data-i18n-placeholder="settings.counterSearchPh"
+                />
+              </label>
+              <div id="counter-modes" class="counter-modes"></div>
+            </fieldset>
             <label class="row">
               <span data-i18n="settings.showGrave"></span>
               <span class="switch"

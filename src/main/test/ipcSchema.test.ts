@@ -22,6 +22,8 @@ import {
   parseDeckText,
   parseMatchFilter,
   parseCardSearch,
+  parseDeckStatsQuery,
+  parseHeroClass,
   parseMatchKey,
   parseMatchNotePayload,
   MAX_IPC_MATCH_KEY,
@@ -139,10 +141,11 @@ test('parseCardSearch：字符串与对象；非法职业/费用丢弃', () => {
     rarity: '',
     type: '',
     cost: '',
+    format: 0,
   });
   assert.deepEqual(
     parseCardSearch({ query: 'bolt', cardClass: 'mage', rarity: 'rare', type: 'spell', cost: '3' }),
-    { query: 'bolt', cardClass: 'MAGE', rarity: 'RARE', type: 'SPELL', cost: '3' },
+    { query: 'bolt', cardClass: 'MAGE', rarity: 'RARE', type: 'SPELL', cost: '3', format: 0 },
   );
   assert.equal(parseCardSearch({ cardClass: 'pirate', cost: '9', rarity: 'gold' }).cardClass, '');
   assert.equal(parseCardSearch({ cost: '7+' }).cost, '7+');
@@ -314,7 +317,7 @@ function channelsWithRole(role: string): string[] {
     .sort();
 }
 
-test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（34 handle + 1 on）', () => {
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（36 handle + 1 on）', () => {
   const entries = Object.entries(POLICY);
   for (const [channel, policy] of entries) {
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
@@ -336,7 +339,7 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
     }
   }
   // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
-  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 34);
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 36);
   assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
 });
 
@@ -518,4 +521,19 @@ test('mainIpcHandlers：语言只有一条路（set-lang 与 set-setting{lang} �
   assert.match(src, / {2}registerBgIpc\(host\);/, 'registerBgIpc 未被 registerAppIpc 调用');
   // M-08：读接口不再暗写赛季缓存
   assert.doesNotMatch(src, /arenaSeasonCache/);
+});
+
+test('parseHeroClass / parseDeckStatsQuery：组卡职业与卡组统计入参', () => {
+  assert.equal(parseHeroClass('mage'), 'MAGE');
+  assert.equal(parseHeroClass({ cardClass: 'WARRIOR' }), 'WARRIOR');
+  assert.equal(parseHeroClass('NEUTRAL'), '');
+  assert.equal(parseHeroClass(''), '');
+  assert.equal(parseHeroClass({ klass: 'PRIEST' }), 'PRIEST');
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: '  AAEB  ' }), { deckCode: 'AAEB' });
+  assert.deepEqual(parseDeckStatsQuery('AAEB'), { deckCode: 'AAEB' });
+  assert.deepEqual(parseDeckStatsQuery(null), { deckCode: '' });
+  assert.equal(applyIpcChannelArgs('hero-dbf-for-class', ['mage'])[0], 'MAGE');
+  assert.deepEqual(applyIpcChannelArgs('get-deck-stats', [{ deckCode: ' X ' }])[0], {
+    deckCode: 'X',
+  });
 });

@@ -112,6 +112,8 @@ export class AppContext {
   arenaDeckFrameStatsPublished: ArenaDeckFrameStats | undefined;
   arenaDeckFrameStatsLogAt = 0;
   arenaDeckFrameStatsLogKeys = 0;
+  /** Decks.log 竞技场开局码：卡库未就绪时先挂 deckId→code，load 后再冲刷 */
+  readonly arenaQueueDeckCodes = new Map<string, string>();
 
   // --- 炉石进程 / 日志（写：main.ts checkHsProcess / bootEnv） ---
   watcher: LogWatcher | null = null;

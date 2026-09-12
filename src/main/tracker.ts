@@ -40,7 +40,7 @@ import {
   type BgSession,
   type ConstructedSession,
 } from './gameSession';
-import { stripSetPrefix } from '../shared/cardId.js';
+import { isTheCoin } from '../shared/cardId.js';
 import { constructedHeroVitals, remainingMana } from '../shared/overlay.js';
 import type {
   AppSettings,
@@ -1247,7 +1247,7 @@ export class Tracker
     for (const cardId of this.cs.myHand.values()) {
       if (!cardId) continue;
       known++;
-      if (stripSetPrefix(cardId) === 'GAME_005') hasCoin = true;
+      if (isTheCoin(cardId)) hasCoin = true;
     }
     if (hasCoin) {
       this.cs.openingCoinPlay = 'coin';

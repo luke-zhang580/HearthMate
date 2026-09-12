@@ -10,8 +10,11 @@ import { picksToCurve } from '../../shared/curve.js';
 import {
   DECK_MAX_SIZE,
   builderCanAdd,
+  builderCanEncode,
   builderCapFor,
+  builderDraftProblems,
   builderEncodeProblem,
+  builderIsLegalDeck,
   builderMaxCopies,
   builderTotal as builderTotalOf,
 } from '../../shared/deckBuilder.js';
@@ -28,8 +31,18 @@ export function initAppBuilder(h: AppBuilderHost): void {
   ui = h;
 }
 
-type BuilderCard = { cardId: string; name: string; cost: number; dbfId: number; count: number };
+type BuilderCard = {
+  cardId: string;
+  name: string;
+  cost: number;
+  dbfId: number;
+  count: number;
+  cardClass?: string;
+  rarity?: string;
+};
 const builderCards: BuilderCard[] = [];
+let builderDraftRev = 0;
+let builderCodeRev = -1;
 
 function builderTotal(): number {
   return builderTotalOf(builderCards);
@@ -74,6 +87,7 @@ function renderBuilderList(): void {
         const i = builderCards.indexOf(c);
         if (i >= 0) builderCards.splice(i, 1);
       }
+      invalidateBuilderCode();
       renderBuilderList();
     });
     row.append(minus);
@@ -94,19 +108,25 @@ function renderBuilderList(): void {
   }
 }
 
-const BUILDER_HERO_ID: Record<string, string> = {
-  WARRIOR: 'HERO_01',
-  SHAMAN: 'HERO_02',
-  ROGUE: 'HERO_03',
-  PALADIN: 'HERO_04',
-  HUNTER: 'HERO_05',
-  DRUID: 'HERO_06',
-  WARLOCK: 'HERO_07',
-  MAGE: 'HERO_08',
-  PRIEST: 'HERO_09',
-  DEMONHUNTER: 'HERO_10',
-  DEATHKNIGHT: 'HERO_11',
-};
+const BUILDER_CLASSES = [
+  'WARRIOR',
+  'SHAMAN',
+  'ROGUE',
+  'PALADIN',
+  'HUNTER',
+  'DRUID',
+  'WARLOCK',
+  'MAGE',
+  'PRIEST',
+  'DEMONHUNTER',
+  'DEATHKNIGHT',
+] as const;
+
+function invalidateBuilderCode(): void {
+  builderDraftRev++;
+  const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
+  if (ta) ta.value = '';
+}
 
 export function fillBuilderHeroSelect(): void {
   const sel = document.getElementById('builder-hero') as HTMLSelectElement | null;
@@ -114,22 +134,37 @@ export function fillBuilderHeroSelect(): void {
   const keep = sel.value || liveState()?.game.myClass || '';
   fillSelect(
     sel,
-    Object.keys(BUILDER_HERO_ID).map((k) => ({ value: k, label: tEnum('class', k) })),
+    BUILDER_CLASSES.map((k) => ({ value: k, label: tEnum('class', k) })),
     keep,
   );
 }
 
-async function heroDbfForBuilder(): Promise<number | undefined> {
+async function heroDbfForBuilder(): Promise<{ dbfId?: number; error?: string }> {
   const klass = (document.getElementById('builder-hero') as HTMLSelectElement | null)?.value;
-  const st = liveState();
-  if (klass && st?.game.myClass === klass && st.deck?.heroDbf) return st.deck.heroDbf;
-  const id = klass ? BUILDER_HERO_ID[klass] : undefined;
-  if (id) {
-    const hits = await ui.api.searchCards(id);
-    const hit = hits.find((h) => h.cardId === id);
-    if (hit?.dbfId) return hit.dbfId;
+  if (!klass) return { error: 'no-class' };
+  try {
+    const res = await ui.api.heroDbfForClass(klass);
+    if (res.ok && res.dbfId) return { dbfId: res.dbfId };
+    return { error: res.error ?? 'hero-missing' };
+  } catch {
+    return { error: 'hero-missing' };
   }
-  return liveState()?.deck?.heroDbf;
+}
+
+function builderHeroClass(): string {
+  return (document.getElementById('builder-hero') as HTMLSelectElement | null)?.value ?? '';
+}
+
+function builderFormat(): number {
+  return (
+    Number((document.getElementById('builder-format') as HTMLSelectElement | null)?.value) || 2
+  );
+}
+
+function applyBuilderStatus(): void {
+  const problems = builderDraftProblems(builderCards, builderHeroClass());
+  if (!problems.length) return;
+  if (problems.includes('classConflict')) setBuilderMsg(t('builder.classConflict'));
 }
 
 let builderSearchSeq = 0;
@@ -139,12 +174,12 @@ async function runBuilderSearch(): Promise<void> {
   if (!results) return;
   const query =
     (document.getElementById('builder-search') as HTMLInputElement | null)?.value.trim() ?? '';
-  const cardClass =
-    (document.getElementById('builder-hero') as HTMLSelectElement | null)?.value ?? '';
+  const cardClass = builderHeroClass();
   const rarity =
     (document.getElementById('builder-rarity') as HTMLSelectElement | null)?.value ?? '';
   const type = (document.getElementById('builder-type') as HTMLSelectElement | null)?.value ?? '';
   const cost = (document.getElementById('builder-cost') as HTMLSelectElement | null)?.value ?? '';
+  const format = builderFormat();
   const seq = ++builderSearchSeq;
   if (query.length < 2 && !cardClass) {
     results.innerHTML = '';
@@ -152,13 +187,18 @@ async function runBuilderSearch(): Promise<void> {
   }
   let hits: Awaited<ReturnType<MainApi['searchCards']>>;
   try {
-    hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost });
+    hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost, format });
   } catch {
     if (seq === builderSearchSeq) setBuilderMsg(t('builder.searchFailed'));
     return;
   }
   if (seq !== builderSearchSeq) return;
   results.innerHTML = '';
+  if (!hits.length) {
+    setBuilderMsg(query.length >= 2 || cardClass ? t('builder.searchEmpty') : '');
+    return;
+  }
+  if (hits.length >= 80) setBuilderMsg(t('builder.searchTruncated'));
   for (const c of hits) {
     if (!c.dbfId) continue;
     const dbfId = c.dbfId;
@@ -181,8 +221,19 @@ async function runBuilderSearch(): Promise<void> {
       }
       const exist = builderCards.find((x) => x.dbfId === dbfId);
       if (exist) exist.count = Math.min(builderMaxCopies(c.rarity), exist.count + 1);
-      else builderCards.push({ cardId: c.cardId, name: c.name, cost: c.cost, dbfId, count: 1 });
+      else
+        builderCards.push({
+          cardId: c.cardId,
+          name: c.name,
+          cost: c.cost,
+          dbfId,
+          count: 1,
+          cardClass: c.cardClass,
+          rarity: c.rarity,
+        });
+      invalidateBuilderCode();
       setBuilderMsg('');
+      applyBuilderStatus();
       renderBuilderList();
     });
     results.append(row);
@@ -200,42 +251,59 @@ export function bindBuilderEvents(): void {
     }, 200);
   };
   search?.addEventListener('input', schedule);
-  for (const id of ['#builder-hero', '#builder-type', '#builder-rarity', '#builder-cost']) {
+  for (const id of [
+    '#builder-hero',
+    '#builder-type',
+    '#builder-rarity',
+    '#builder-cost',
+    '#builder-format',
+  ]) {
     document.querySelector(id)?.addEventListener('change', () => {
+      if (id === '#builder-hero' || id === '#builder-format') invalidateBuilderCode();
+      applyBuilderStatus();
       void runBuilderSearch();
     });
   }
-  /** 格式下拉缺省：2 = 标准（FT_STANDARD） */
-  const DEFAULT_FORMAT = 2;
+  document.getElementById('btn-builder-clear')?.addEventListener('click', () => {
+    builderCards.splice(0, builderCards.length);
+    invalidateBuilderCode();
+    setBuilderMsg(t('builder.cleared'));
+    renderBuilderList();
+  });
   const encode = async (): Promise<string | undefined> => {
-    // 本地预检与主进程 parseEncodeDeck 同口径 + 总量上限，避免生成非法卡组码（R-11）
-    const problem = builderEncodeProblem(builderCards);
-    if (problem === 'empty') {
-      setBuilderMsg(t('builder.needCards'));
+    const problems = builderDraftProblems(builderCards, builderHeroClass());
+    if (!builderCanEncode(problems)) {
+      if (problems.includes('noClass')) setBuilderMsg(t('builder.needClass'));
+      else if (problems.includes('empty')) setBuilderMsg(t('builder.needCards'));
+      else if (problems.includes('tooMany') || problems.includes('tooManyKinds'))
+        setBuilderMsg(fmt('builder.tooMany', { cap: DECK_MAX_SIZE }));
+      else setBuilderMsg(t('builder.encodeFail'));
       return undefined;
     }
-    if (problem) {
+    const encodeProblem = builderEncodeProblem(builderCards);
+    if (encodeProblem && encodeProblem !== 'empty') {
       setBuilderMsg(fmt('builder.tooMany', { cap: DECK_MAX_SIZE }));
       return undefined;
     }
     try {
       const hero = await heroDbfForBuilder();
-      if (!hero) {
-        setBuilderMsg(t('builder.needCards'));
+      if (!hero.dbfId) {
+        if (hero.error === 'no-class') setBuilderMsg(t('builder.needClass'));
+        else if (hero.error === 'cards-unavailable') setBuilderMsg(t('builder.cardsUnavailable'));
+        else setBuilderMsg(t('builder.heroMissing'));
         return undefined;
       }
-      const format =
-        Number((document.getElementById('builder-format') as HTMLSelectElement | null)?.value) ||
-        DEFAULT_FORMAT;
       const res = await ui.api.encodeDeck({
-        format,
-        heroes: [hero],
+        format: builderFormat(),
+        heroes: [hero.dbfId],
         cards: builderCards.map((c) => [c.dbfId, c.count]),
       });
       const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
       if (res.ok && res.code && ta) {
         ta.value = res.code;
-        setBuilderMsg(t('builder.encoded'));
+        builderCodeRev = builderDraftRev;
+        if (!builderIsLegalDeck(problems)) setBuilderMsg(t('builder.encodedDraft'));
+        else setBuilderMsg(t('builder.encoded'));
         return res.code;
       }
     } catch {
@@ -262,11 +330,15 @@ export function bindBuilderEvents(): void {
     }
   });
   onAsync(document.getElementById('btn-builder-copy'), 'click', async () => {
-    const ta = document.getElementById('builder-code') as HTMLTextAreaElement | null;
     const msg = document.getElementById('builder-msg');
-    if (!ta?.value) return;
+    let code: string | undefined;
+    if (builderCodeRev === builderDraftRev) {
+      code = (document.getElementById('builder-code') as HTMLTextAreaElement | null)?.value;
+    }
+    if (!code) code = await encode();
+    if (!code) return;
     try {
-      await navigator.clipboard.writeText(ta.value);
+      await navigator.clipboard.writeText(code);
       if (msg) msg.textContent = t('settings.httpOverlay.copied');
     } catch {
       if (msg) msg.textContent = t('settings.httpOverlay.copyFailed');

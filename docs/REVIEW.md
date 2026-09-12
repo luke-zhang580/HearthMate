@@ -1,5 +1,90 @@
 # HearthMate 技术审阅台账（滚动维护）
 
+> **当前结论已于 2026-09-12 更新**。N01–N17 已按 [ROADMAP.md](ROADMAP.md) 修复并销项；原文证据仍可在本节历史段落与 [review-evidence/2026-09-12.json](review-evidence/2026-09-12.json) 查阅。本文后半部分保留 2026-09-10 历史快照。
+> 原有未提交的竞技场改动已并入本轮修复，未撤销。
+
+## 2026-09-12 当前审查
+
+### 结论与范围
+
+项目已具备较完整的日志解析、卡组跟踪、竞技场、战棋、战绩及桌面集成功能。2026-09-12 登记的 N01–N17 已按路线图修复并核验销项。当前待办只剩**真机验证矩阵**、**恢复向导 / 可选导出范围**（阶段 5），以及 N13/N14 中不阻塞正确性的持续维护项。
+
+本轮曾登记 **17 项：4 项 P1、11 项 P2、2 项 P3**；未发现有证据支持的新增 P0。独立 cardLocale 与跨归档全历史查询按计划不实施，只改正文案。
+
+检查涵盖源码调用链、当前未提交的竞技场修复、115 个单测文件、六个主窗口标签页、Electron preload/IPC、文件存储与归档、侧车构建及 Windows 打包目录。没有宣称逐行穷尽全项目，也没有把单测数量等同于功能覆盖率。
+
+### 审查当时的验证结果
+
+下表是发现问题当时的门禁快照（N04 / N17 尚未修）。结构化摘要在 [review-evidence/2026-09-12.json](review-evidence/2026-09-12.json)。
+
+| 检查                             | 审查当时                                                              | 边界                                                                    |
+| -------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 环境                             | Windows；Node 26.8.1 / npm 11.19.0；Electron 43.4.0 内置 Node 24.18.1 | 仓库固定基线是 Node 22.12.0 / npm 11.17.0，当时与修复后均未在该组合重跑 |
+| `npm test`                       | **1490 / 1494 通过，4 失败**                                          | 4 项即 N04 平台测试                                                     |
+| `npm run format:check`           | **失败，3 个文件**                                                    | 即 N17                                                                  |
+| `npm run lint` / `lint:baseline` | **0 error / 0 warn**                                                  | 当前工作区                                                              |
+| `npm run build`                  | **通过**                                                              | shared / main / renderer、声明检查、产物与打包范围                      |
+| 开发版 `electron . --smoke`      | **SMOKE_OK**                                                          | 主窗 / overlay 加载、watcher、托盘、热键                                |
+| C# 侧车                          | **编译、JSON 握手、stdin EOF 后退出通过**                             | v0.5.4，schema unity2019-22/v2；未验证游戏内存字段                      |
+| Windows 打包目录                 | **electron-builder --win --dir 通过；包内 --smoke 为 SMOKE_OK**       | 未执行 NSIS 安装 / 卸载、portable 自解压和签名发布                      |
+
+审查当时没有查询远端 GitHub Actions，没有连接 OBS / Twitch，也没有新开炉石对局。真实地下竞技场夹具已随单测执行；它只证明该样本。
+
+### 修复后核验（本机 Windows，2026-09-12）
+
+| 检查                          | 结果                                                                      | 边界                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `npm test`                    | **1514 用例 / 1513 通过 / 0 失败 / 1 平台 skip**（复核修正后）            | Node 26.8.1，非仓库固定 22.12.0；skip 为 Windows 无可忽略 SIGTERM 的 P2-36 真实进程用例 |
+| `npm run format:check` / lint | **通过**；lint / baseline **0 error / 0 warn**                            |                                                                                         |
+| `npm run test:e2e`            | `E2E_OK logic N01 N02 N05`；本机已 build 时另有 `E2E_OK electron --smoke` | 不进 Ubuntu 常规 CI；未覆盖主窗全标签 DOM 旅程                                          |
+| `npm run build`               | 审查当时已通过；修复批次未再全量重跑                                      |                                                                                         |
+| 远端 CI / Windows workflow    | **未查询、未重跑**                                                        |                                                                                         |
+
+### 问题清单（已销项）
+
+N01–N17 已从当前待办移除。2026-09-12 审查稿**从未提交**（git HEAD `af7b087` 的本文件仍是 2026-09-10 版本），下表按 [review-evidence/2026-09-12.json](review-evidence/2026-09-12.json) 的 uiProbe / coreProbe、[ROADMAP.md](ROADMAP.md) 与本节 §10 重建，不是原稿回放。实现与回归见下方「2026-09-12 修复批次」。
+
+| 编号 | 级别 | 位置                             | 问题是什么                                                       | 证据                                                                                                                                                                                |
+| ---- | ---- | -------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| N01  | P1   | 组卡器 / `hero-dbf-for-class`    | 已有战士卡组时选 MAGE，编码仍用战士英雄 dbf                      | `builderWithExistingWarriorDeck`：selected `MAGE`，`decoded.heroes` 为 `[7]`，code `AAECAQcBuwIAAA==`（据 evidence JSON / §10 重建）                                                |
+| N02  | P1   | 卡组库战绩 / `getMatchesSummary` | 战绩页筛选「胜」后卡组战绩被污染                                 | `deckRecordBeforeResultFilter` 为 1-1（50%），`deckRecordAfterWonFilter` 为 1-0（100%）（据 evidence JSON / §10 重建）                                                              |
+| N03  | P1   | 竞技场部分解码 / contains        | 不完整映射把 2 张权威牌组裁成 1 张，且不保留 pending             | `arenaBefore` 为 AAA+BBB；`arenaPartial.deck` 仅 AAA、`pendingSize` 0；`arenaAfterCardsReady` 仍仅 AAA（据 evidence JSON / §10 重建）                                               |
+| N04  | P2   | 平台测试 / 路径与侧车超时        | Windows 上门禁 4 项失败（目录占位写、path 导入、CRLF、侧车超时） | `checks.tests` 1490/1494 通过、4 失败即此项（据 evidence JSON / §10 重建）                                                                                                          |
+| N05  | P2   | 设置写入 / `settingWrite`        | 保存失败后 UI 与持久值不一致                                     | `settingFailure`：`persisted` true，`ui.checked` false、label「设置保存失败」（据 evidence JSON / §10 重建）                                                                        |
+| N06  | P2   | 组卡器草稿 / 编码                | 加减牌后列表已变但卡组码仍是旧码                                 | `builderStale`：list 含「火球术 ×2」，code 仍 `AAECAQcBuwIAAA==`（据 evidence JSON / §10 重建）                                                                                     |
+| N07  | P1   | `MatchStore.clearAll`            | 清除中途失败留下半清空（归档已空、活动集仍在）                   | `clearError` 为 EPERM；`clearAfterFailure`：`activeRecords` 1、`archiveBytes` 0、`archiveBackups` 含 `matches.archive.pre-clear-1789190419503.jsonl`（据 evidence JSON / §10 重建） |
+| N08  | P2   | 卡组库加载                       | 首次 IPC 失败无明确状态、无重试                                  | §10 补 `idle` / `loading` / `ready` / `error` 与 `#btn-decklib-retry`（据 evidence JSON / §10 重建）                                                                                |
+| N09  | P2   | 设置页计数器下拉                 | 大量 combobox 无名称                                             | `accessibility.unnamedExposedComboboxes` 108 / `totalExposedComboboxes` 113（据 evidence JSON / §10 重建）                                                                          |
+| N10  | P2   | README 恢复说明                  | 只讲改名 `matches.json`，未覆盖 WAL / 归档 / pending             | §10 补 snapshot + WAL + archive + pending 与 `verify-restore`（据 evidence JSON / §10 重建）                                                                                        |
+| N11  | P2   | 战绩 / CSV / 分享图范围          | 统计与导出范围未标明活动集边界                                   | §10：战绩页与 CSV = 活动集 2000、分享图 = 当前筛选（据 evidence JSON / §10 重建）                                                                                                   |
+| N12  | P2   | 行为测试入口                     | 缺少覆盖 N01 / N02 / N03 的 Electron / IPC 行为测试              | ROADMAP 阶段 1 要求合成档案与真实 preload / IPC；§10 实际只做了 `test:e2e` 逻辑项与 smoke（据 evidence JSON / §10 重建）                                                            |
+| N13  | P2   | 主进程编排 / 跨页污染            | 卡组统计与竞技场补偿缺少领域入口，导致 N02 / N03 类污染          | §10：未重写 `mainContext`，已隔离 `deckStats` 与竞技场补偿（据 evidence JSON / §10 重建）                                                                                           |
+| N14  | P2   | 规则表元数据                     | 规则无 `gameBuild` / `fetchedAt` / `support`，夹具差异不可审     | §10：`RuleTable` 可选字段 + `rule-diff`（据 evidence JSON / §10 重建）                                                                                                              |
+| N15  | P3   | 地下竞技场真实夹具               | 夹具含真实 BattleTag                                             | §10：改为 `PlayerOne#1001` / `PlayerTwo#1002`（据 evidence JSON / §10 重建）                                                                                                        |
+| N16  | P2   | README 语言切换                  | 文案写成独立 `cardLocale`，实现是联动                            | §10：改为界面文案与卡牌名联动切换（据 evidence JSON / §10 重建）                                                                                                                    |
+| N17  | P3   | Prettier                         | `format:check` 失败                                              | `checks.format.files`：`src/main/main.ts`、`arenaDeckSync.test.ts`、`arenaRealGame.test.ts`（据 evidence JSON / §10 重建）                                                          |
+
+### 仍未闭环（不阻塞本轮正确性销项）
+
+- **阶段 4 真机矩阵**：构筑 / 好友局 / 地下重抽 / 重连 / 战棋 Duo / 多屏 DPI / NSIS 安装运行 / OBS·Twitch 仍须真机记录，不能用 `npm test` 或 smoke 代替。
+- **阶段 5**：备份恢复向导 UI、CSV「当前筛选 / 活动集全部」可选导出、组卡草稿体验补齐。
+- **N13 其余**：未重写 `mainContext`；已做卡组统计与竞技场补偿的领域入口，以及 `npm run perf-baseline` 本地分布记录。日志追赶 / IPC / 渲染 / 侧车帧成本的退化阈值尚未约定。
+- **N14 其余**：规则表可带 `gameBuild` / `fetchedAt` / `support`，`npm run rule-diff` 出夹具差异；各表尚未逐条补 build，云端过期 / 不支持 UI 未做新的逐端点核查。
+- **N12 其余**：`npm run test:e2e` 已覆盖 N01/N02/N05 逻辑与可选 `--smoke`；真实 preload / IPC 旅程与 N03 行为测试未做。主窗全标签 DOM 旅程、屏幕阅读器与 DPI 视觉验收仍待补。
+- **N16 产品选择**：未做独立 cardLocale，README 已改为联动切换。
+
+### 保留的工程基础与未闭环事项
+
+窗口隔离 / sandbox、导航拦截、preload 白名单、IPC sender 角色控制、HTTP overlay 本地绑定与 token、文件原子写 / WAL、云请求大小限制、worker 模拟和关键故障提示已存在。本轮抽查与测试未发现应推翻这些设计的证据。
+
+仍需执行：NSIS / portable 安装运行、包内实际战棋 worker 模拟、真实多屏 / DPI / 拖动缩放 / 穿透 / 热键冲突、OBS 起停与重连、Twitch 拒连与重连、云端超时 / 离线 / 格式变化、游戏日志轮转 / 重连 / 新版本、侧车内存偏移及持续运行开销。具体场景和退出条件见 ROADMAP，不能仅用“smoke 通过”结案。
+
+---
+
+## 历史审查快照（截至 2026-09-10）
+
+以下保留原审查过程、裁决背景、未实施的计数器扩展和历史修复索引。**当前待办以本文开头「仍未闭环」与 [ROADMAP.md](ROADMAP.md) 阶段 4–5 为准。**
+
 > 本文件是唯一的审阅台账。**2026-09-09 修复批次已完成**：§4 全部条目与裁决 Q1–Q9 按 §10 落地在分支 `review-fixes`；2026-09-10 最后 5 条 P3 残项（D-22 / A-18 / R-28 / O-03 / E-06）亦已收口（f3ca8b8），`review-fixes` 已合回 `master`。**§4 现为空**，只剩 §8 的 Windows 真机事项。原始合并自 `REVIEW-2026-09-02`、`LEAN-2026-09-03`、`COUNTERS-VS-FIRESTONE-2026-09-03`、`REVIEW-2026-09-09`（含 10 份分模块附录）以及随后的 6 轮对抗式复核。**只保留 `review-fixes` 上仍未修复的问题**；已核实完成的条目已清除（§10 留索引），历史文本见 git。
 > 待办的优先级与裁决记录见 [ROADMAP.md](ROADMAP.md)；本文负责「问题是什么、证据在哪、怎么修」。
 > 修复某条后：删除该行，并在 §10 追加一行；不要保留「已修」状态行。
@@ -225,6 +310,38 @@ A-04（含 `get-arena-runs` 与直播三选一兜底策略不同）、A-06（`pi
 - **D-22**：`DeckLibrary` 改增量写盘——`save` / `update` / `remove` 只把一条 `put` / `remove` 操作 fsync 追加到 `decks.json.wal`（每条前置换行，半行可恢复），成功后才改内存（不变量不变、追加失败即抛错）；累计 `MAX_DECK_WAL_OPS`(50) 条整体压成快照并清空 WAL，压缩失败只记 `persist-failed`（数据已在 WAL）；读失败仍拒写且不压缩。启动重放 WAL（坏行跳过并重写为合法行）；`decks.json.wal` 入备份白名单。`deckLibrary.test` 覆盖「首条不重写快照 / 三次操作三行 / 到阈值压缩 / 压缩后 remove 只进 WAL / 半行与校验不过的行被跳过清理」，写失败用例改为让 WAL `openSync` 抛错。
 - **E-06**：`renderer/src/shared/dom.ts` 新增 `onAsync(el, type, handler)`（显式 `void` Promise，`null` 目标不注册），22 处 `addEventListener(..., async)` 改经它注册；`trackerOpp` 逗号表达式改语句块；`trackerCs.handleGameEvent` 把不消费的 7 类事件显式列出（不再 `default`）。`no-misused-promises` / `no-unused-expressions` / `switch-exhaustiveness-check` 升 error，账本块清空（lint 0 error / 0 warn），`lint-baseline` 空账本可解析，`toolchainConfig.test` 锁三条规则为 error。
 - 门禁：`npm test` 1394/1394、lint 0 / 0、`lint:baseline` 通过、`format:check` 通过、`build`（含 `typecheck:dts`）通过、`audit --omit=dev` 0。
+
+### 2026-09-12 修复批次（N01–N17 正确性销项）
+
+对照 [ROADMAP.md](ROADMAP.md) 阶段 0–3 最小集与 N16 文案。工作区原有未提交竞技场改动一并保留。本机 Windows 核验：`npm test` 1509/1509、`format:check` 通过、lint / baseline 0、`npm run test:e2e` 逻辑项 + 可选 `--smoke` 通过。未在 Node 22.12.0 重跑，未查询远端 CI。
+
+- **N01**：IPC `hero-dbf-for-class` 走 `heroDbfForClass` + `cardsDb.get`，不搜可收藏索引；组卡器取消当前卡组 `heroDbf` 兜底与 `searchCards('HERO_08')`。错误：`no-class` / `cards-unavailable` / `hero-missing`。
+- **N02**：`MatchStore.deckStats(deckCode)` 只聚合活动集，缓存键含 `active` 与上限；卡组库 / 对阵图走 `get-deck-stats`，不再读战绩页 `getMatchesSummary` / 分页缓存。
+- **N03**：`decodeArenaDeckstring` 返回完整度；不完整不提交、保留 pending（容量 16）；`retryPendingArenaDecks` 为卡库就绪 / 刷新 / 语言切换统一补偿。非重抽 contains 不裁短权威牌组；重抽须 `beginRedraft()` 才整表替换。
+- **N04**：Windows 四处门禁——目录占位写失败、`path.posix` / `path.win32` 导入解析、源码 CRLF 归一、侧车超时用受控适配器。
+- **N05**：`settingWrite` 每键序号；乱序旧失败为 `stale` 不覆盖；pending 不回写控件；失败回退并保留错误文案。
+- **N06**：`builderDraftRev` / `builderCodeRev`；加减牌 / 换职业 / 格式使旧码过期，复制前重编码。共享 `builderDraftProblems` 区分草稿、可编码与合法卡组。
+- **N07**：`clearAll` 用 journal + 归档 / 快照 / WAL / pending 备份；失败 `rollback()`，启动 `recoverInterruptedClear()`；UI 展示步骤与备份路径。
+- **N08**：卡组库 `idle | loading | ready | error`；失败保留旧缓存；在途去重；`#btn-decklib-retry`。
+- **N09**：计数器下拉 `aria-label` = 名称 + 我方/对手；每行 `display: contents`；fieldset + 搜索；导入 / 组卡 / 卡组库持久 label；设置组折叠。未做屏幕阅读器与 DPI 真机验收。
+- **N10**：README 恢复须同时处理 snapshot + WAL + archive + pending + journal；`npm run verify-restore`。恢复向导 UI 仍属阶段 5。
+- **N11**：战绩页范围说明；CSV = 活动集 2000，分享图 = 当前筛选；卡组对阵旁标注活动集。CSV 双模式仍属阶段 5。
+- **N12**：`npm run test:e2e` 覆盖 N01 / N02 / N05 逻辑与可选 smoke；侧车握手不兼容杀进程、stdin EOF。真实 preload / IPC 旅程与 N03 行为测试未做。主窗全标签 DOM 旅程未做。
+- **N13**：未重写 `mainContext`；已隔离卡组统计与竞技场补偿入口。`npm run perf-baseline` 记录 2000 条 append / summary / deckStats。未约定运行时退化阈值。
+- **N14**：`RuleTable` 可选 `gameBuild` / `fetchedAt` / `support`；`npm run rule-diff`。各表尚未逐条补 build；云端 UI 未做新的逐端点核查。
+- **N15**：地下竞技场夹具 BattleTag 改为 `PlayerOne#1001` / `PlayerTwo#1002`；README 不写真实映射。
+- **N16**：README 中英改为界面文案与卡牌名**联动切换**；写明 Ubuntu 常规门禁与 `windows-verify.yml`、2000 条活动集、恢复四文件、`verify-restore`、`test:e2e`。未做独立 `cardLocale`。
+- **N17**：相关源文件与既有走样文件 Prettier 收口；`format:check` 全绿。
+
+#### 2026-09-12 复核修正
+
+- **问题 1（N03 回归）**：侧车 `applyMemoryArenaDeck` 改为 `clearRedrafting: false`；重抽期仍整表替换（`replace` 默认 `!!run.redrafting`），清标志只由 Arena.log `finishContains` 负责。新增 `applyMemoryArenaDeck：地下重抽侧车帧不清除 redrafting，第二帧整表替换收敛到 30 且不含旧牌`。修前第一帧即把 `redrafting` 清成 `undefined`；修后通过。
+- **问题 2**：`ensureDeckStats` 失败写入 `deckStatsFailed`，同一 `matchesRevision` 不再自动重发；`deckRecordText` 用 `decklib.recordFailed`。新增 `N02：ensureDeckStats 失败有记忆，locale 含 decklib.recordFailed`。
+- **问题 3**：重建 N01–N17 问题表；写明 2026-09-12 审查稿未提交，本表为重建。
+- **问题 4**：ROADMAP 阶段 1 的 N12 拆成已做逻辑项 / 未做 preload·IPC·N03；REVIEW 中 N12 描述与此对齐。
+- **问题 5**：`clearAll` 成功后保留 `pending-matches.pre-clear-<ts>.json` 并列入 `lastClearBackups`；`runClearMatches` 透出 `copied`，`attachClearDiagnostics` 合并全部持久备份。新增 `N07：clearAll 成功后保留 pending-matches.pre-clear 并列入 lastClearBackups`、`attachClearDiagnostics：合并 result.backups 与 extra.backups`。
+- **问题 6**：加回 `P2-36：假侧车忽略 SIGTERM 时超时后 SIGKILL 能真正杀掉`（Windows skip）。`scripts/run-tests.mjs` 无「0 skip」守卫，未改。
+- **门禁（本机 Windows）**：`npm test` **1514 tests / 1513 pass / 0 fail / 1 skip**；lint / baseline **0 error / 0 warn**；`format:check` 通过；`npm run build` 通过；`npm run test:e2e` 输出 `E2E_OK logic N01 N02 N05` 与 `E2E_OK electron --smoke`。
 
 ---
 

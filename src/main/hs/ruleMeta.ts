@@ -37,6 +37,12 @@ export interface RuleTable {
   /** 表内全部卡牌 id（不含 CORE_/VAN_ 前缀的基础 id 或精确 token id） */
   ids: readonly string[];
   expect?: RuleExpect;
+  /** 核对时所对照的游戏 / 客户端 build；缺省表示尚未登记 */
+  gameBuild?: string;
+  /** 上游数据抓取时间 ISO-8601；与 verified（人工核对日）分开 */
+  fetchedAt?: string;
+  /** 当前支持状态：完整 / 部分 / 暂不支持 */
+  support?: 'full' | 'partial' | 'unsupported';
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -48,7 +54,17 @@ export function ruleTable(
   verified: string,
   ids: Iterable<string>,
   expect?: RuleExpect,
+  meta?: Pick<RuleTable, 'gameBuild' | 'fetchedAt' | 'support'>,
 ): RuleTable {
   if (!DATE_RE.test(verified)) throw new Error(`ruleTable ${name}: verified 须为 YYYY-MM-DD`);
-  return { name, src, verified, ids: [...ids], ...(expect ? { expect } : {}) };
+  return {
+    name,
+    src,
+    verified,
+    ids: [...ids],
+    ...(expect ? { expect } : {}),
+    ...(meta?.gameBuild ? { gameBuild: meta.gameBuild } : {}),
+    ...(meta?.fetchedAt ? { fetchedAt: meta.fetchedAt } : {}),
+    ...(meta?.support ? { support: meta.support } : {}),
+  };
 }

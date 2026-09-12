@@ -10,7 +10,7 @@ import type { AppState } from './types';
 import type { ArenaOfferVM, ArenaStatBundle } from './arenaPickScore';
 import type { ArenaCardCloudStat } from './cloudStats';
 import { handleIpc, ipcSenderRole, onIpc } from './mainIpc';
-import { CardsDb, cardDetailsDynamic, cardDetailsPayload } from './cards';
+import { CardsDb, STANDARD_SETS, cardDetailsDynamic, cardDetailsPayload } from './cards';
 import { analyzeDeck } from './deckAnalysis';
 import { deckHeroClassFromDbf, deckLibDisplayName } from './deckLibrary';
 import {
@@ -22,10 +22,12 @@ import {
   preferredDeckstring,
 } from './deckstring';
 import { normalizeLang } from './i18n';
+import { retryPendingArenaDecks } from './arenaDeckSync';
 import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
 import { arenaCurrentOffer } from './arenaPickScore';
 import { arenaRunsView } from './arenaRuns';
 import {
+  attachClearDiagnostics,
   clearMatchesCanceled,
   clearMatchesConfirmed,
   clearMatchesDialogOpts,
@@ -65,6 +67,8 @@ import {
   parseShareImageDataUrl,
   parseEncodeDeck,
   parseCardSearch,
+  parseHeroClass,
+  parseDeckStatsQuery,
   sharePngSaveDialogOpts,
   matchesCsvSaveDialogOpts,
   saveDialogFilePath,
@@ -345,7 +349,19 @@ function applyLanguage(host: MainIpcHost, safe: ReturnType<typeof normalizeLang>
   host.broadcast();
   host.ctx.cardsDb
     .load(CardsDb.localeOf(safe))
-    .then(() => host.broadcast())
+    .then(() => {
+      if (
+        retryPendingArenaDecks({
+          store: host.ctx.arenaStore,
+          cardIdOf: (dbf) => host.ctx.cardsDb.getByDbf(dbf)?.id,
+          pendingCodes: host.ctx.arenaQueueDeckCodes,
+          rarityOf: (id) => host.ctx.cardsDb.get(id)?.rarity,
+        })
+      ) {
+        host.ctx.arenaRevision++;
+      }
+      host.broadcast();
+    })
     .catch((err: unknown) => {
       console.warn('[cards] load after lang switch failed', err);
     });
@@ -501,6 +517,11 @@ function registerMatchIpc(host: MainIpcHost): void {
   handleIpc('get-match-summary', (_e, raw?: unknown) =>
     host.ctx.matches.summary(parseMatchFilter(raw)),
   );
+  handleIpc('get-deck-stats', (_e, raw: unknown) => {
+    const q = parseDeckStatsQuery(raw);
+    if (!q.deckCode) return ipcBadData();
+    return { ...ipcOk(), stats: host.ctx.matches.deckStats(q.deckCode) };
+  });
 
   handleIpc('set-match-note', (_e, payload: unknown) => {
     const parsed = parseMatchNotePayload(payload);
@@ -561,6 +582,16 @@ function registerCardIpc(host: MainIpcHost): void {
         console.warn('[cards] refreshRelated failed', err);
       });
     await host.ctx.cardsDb.load(CardsDb.localeOf(host.ctx.settings.all.lang), true);
+    if (
+      retryPendingArenaDecks({
+        store: host.ctx.arenaStore,
+        cardIdOf: (dbf) => host.ctx.cardsDb.getByDbf(dbf)?.id,
+        pendingCodes: host.ctx.arenaQueueDeckCodes,
+        rarityOf: (id) => host.ctx.cardsDb.get(id)?.rarity,
+      })
+    ) {
+      host.ctx.arenaRevision++;
+    }
     // 重新加载本地 meta 表现（用户目录优先）；内容版本 +1 让 buildState 的 memo 失效
     host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
     host.ctx.metaStatsHasCloud = false;
@@ -601,15 +632,29 @@ function registerCardIpc(host: MainIpcHost): void {
   handleIpc('search-cards', (_e, raw: unknown) => {
     const q = parseCardSearch(raw);
     if (q.query.length < 2 && !q.cardClass) return [];
-    return host.ctx.cardsDb.searchCollectible(q.query, 80, q).map((c) => ({
-      cardId: c.id,
-      name: c.name,
-      cost: c.cost,
-      dbfId: c.dbfId,
-      ...(c.rarity ? { rarity: c.rarity } : {}),
-      ...(c.cardClass ? { cardClass: c.cardClass } : {}),
-      ...(c.type ? { type: c.type } : {}),
-    }));
+    return host.ctx.cardsDb
+      .searchCollectible(q.query, 80, q)
+      .filter((c) => q.format !== 2 || !c.set || STANDARD_SETS.has(c.set))
+      .map((c) => ({
+        cardId: c.id,
+        name: c.name,
+        cost: c.cost,
+        dbfId: c.dbfId,
+        ...(c.rarity ? { rarity: c.rarity } : {}),
+        ...(c.cardClass ? { cardClass: c.cardClass } : {}),
+        ...(c.type ? { type: c.type } : {}),
+      }));
+  });
+
+  handleIpc('hero-dbf-for-class', (_e, raw: unknown) => {
+    const klass = parseHeroClass(raw);
+    if (!klass) return ipcErr('no-class');
+    if (host.ctx.cardsDb.status !== 'ready' && host.ctx.cardsDb.count === 0) {
+      return ipcErr('cards-unavailable');
+    }
+    const dbfId = heroDbfForClass(klass, (id) => host.ctx.cardsDb.get(id));
+    if (!dbfId) return ipcErr('hero-missing');
+    return { ...ipcOk(), dbfId };
   });
 }
 
@@ -789,7 +834,7 @@ function registerExportIpc(host: MainIpcHost): void {
     } catch (err) {
       console.warn('[matches] flush before clear', err);
     }
-    return runClearMatches({
+    const result = runClearMatches({
       matchesFile: host.ctx.matchesFile,
       nowMs: Date.now(),
       io: {
@@ -805,6 +850,14 @@ function registerExportIpc(host: MainIpcHost): void {
         host.broadcast();
       },
     });
+    if (result.ok || result.error === 'write') {
+      return attachClearDiagnostics(result, {
+        steps: host.ctx.matches.lastClearSteps,
+        backups: host.ctx.matches.lastClearBackups,
+        detail: host.ctx.matches.lastClearError,
+      });
+    }
+    return result;
   });
 
   /** 保存战绩分享图：弹保存对话框写 PNG，用户确认保存后再复制到剪贴板 */

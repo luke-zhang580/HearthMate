@@ -220,10 +220,16 @@ interface MainApi {
   setMatchNote(key: string, note: string): Promise<boolean>;
   exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
-  /** 手动清除全部战绩：主进程二次确认、先备份为 matches.pre-clear-<ts>.json 再清空（M-01） */
-  clearMatches(): Promise<{ ok: boolean; cleared: number; backupPath?: string; error?: string }>;
-  /** 手动清除全部战绩：主进程二次确认、先备份为 matches.pre-clear-<ts>.json 再清空（M-01） */
-  clearMatches(): Promise<{ ok: boolean; cleared: number; backupPath?: string; error?: string }>;
+  /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
+  clearMatches(): Promise<{
+    ok: boolean;
+    cleared: number;
+    backupPath?: string;
+    backups?: string[];
+    steps?: string[];
+    detail?: string;
+    error?: string;
+  }>;
   /** 保存并复制战绩分享图（dataURL → PNG） */
   encodeDeck(payload: {
     format: number;
@@ -236,7 +242,14 @@ interface MainApi {
   searchCards(
     query:
       | string
-      | { query?: string; cardClass?: string; rarity?: string; type?: string; cost?: string },
+      | {
+          query?: string;
+          cardClass?: string;
+          rarity?: string;
+          type?: string;
+          cost?: string;
+          format?: number;
+        },
   ): Promise<
     {
       cardId: string;
@@ -247,6 +260,25 @@ interface MainApi {
       cardClass?: string;
       type?: string;
     }[]
+  >;
+  heroDbfForClass(cardClass: string): Promise<{ ok: boolean; dbfId?: number; error?: string }>;
+  getDeckStats(deckCode: string): Promise<
+    | {
+        ok: true;
+        error: null;
+        stats: {
+          scope: 'active';
+          activeLimit: number;
+          listKey: string;
+          w: number;
+          l: number;
+          tied: number;
+          total: number;
+          rate: number;
+          byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
+        };
+      }
+    | { ok: false; error: string }
   >;
   saveShareImage(dataURL: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   deckLibList(): Promise<SavedDeck[]>;

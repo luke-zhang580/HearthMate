@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import {
   parseSidecarLine,
   parseSidecarHandshake,
+  sidecarHandshakeCompatible,
   lineToMemState,
   rankForFormat,
   rankDetailFromLine,
@@ -162,6 +163,79 @@ test('parseSidecarHandshake: 握手行解析 / 快照行返回 null / 畸形字�
     }),
     { capabilities: ['scene'] },
   );
+  assert.equal(sidecarHandshakeCompatible({ offsetsSchema: 'unity2019-22/v2' }), true);
+  assert.equal(sidecarHandshakeCompatible({ offsetsSchema: 'unity2019-22/v1' }), true);
+  assert.equal(sidecarHandshakeCompatible({ offsetsSchema: 'other/v1' }), false);
+  assert.equal(sidecarHandshakeCompatible({}), false);
+});
+
+test('MemoryReaderService: 握手偏移方案不兼容则置 error 并杀掉子进程', async (t) => {
+  t.mock.method(console, 'warn', () => undefined);
+  const file = path.join(os.tmpdir(), `hm-fake-sidecar-hs-bad-${process.pid}.js`);
+  fs.writeFileSync(
+    file,
+    `
+process.stdout.write(JSON.stringify({
+  ok: true, hello: true, sidecarVersion: '9.9.9', offsetsSchema: 'unknown-engine/v9'
+}) + '\\n');
+process.stdin.resume();
+setTimeout(() => process.exit(0), 12000);
+`,
+    'utf8',
+  );
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [file],
+    restartDelayMs: 60_000,
+    stableMs: 10_000,
+  });
+  registerServiceCleanup(t, svc, file);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout incompatible handshake')), 5000);
+    svc.onChange = () => {
+      if (String(svc.current.error || '').includes('incompatible handshake')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  assert.match(String(svc.current.error), /incompatible handshake/);
+  assert.equal(svc.current.attached, false);
+});
+
+test('MemoryReaderService: stdin EOF 后子进程退出则保持 detached', async (t) => {
+  const file = path.join(os.tmpdir(), `hm-fake-sidecar-eof-${process.pid}.js`);
+  fs.writeFileSync(
+    file,
+    `
+process.stdout.write(JSON.stringify({ ok: true, attached: true, scene: 3 }) + '\\n');
+process.stdin.on('end', () => process.exit(0));
+process.stdin.resume();
+`,
+    'utf8',
+  );
+  const svc = new MemoryReaderService({
+    spawnCommand: process.execPath,
+    spawnArgs: [file],
+    restartDelayMs: 60_000,
+    stableMs: 10_000,
+    killTimeoutMs: 200,
+  });
+  registerServiceCleanup(t, svc, file);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting attach')), 5000);
+    svc.onChange = () => {
+      if (svc.current.attached && svc.current.scene === 3) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    svc.setEnabled(true);
+  });
+  svc.stop();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal((svc as unknown as { child: unknown }).child, null);
 });
 
 test('memStateHasCriticalData: 任一关键字段（含 0 值）即视为有数据', () => {
@@ -837,6 +911,82 @@ test('applyMemoryArenaDeck：侧车 undergroundActive 只补写未知 mode，不
     deckChanged: false,
     modeChanged: false,
   });
+  store.dispose();
+});
+
+test('applyMemoryArenaDeck：地下重抽侧车帧不清除 redrafting，第二帧整表替换收敛到 30 且不含旧牌', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-mem-arena-redraft-sidecar-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const state = createArenaMemoryDeckApplyState();
+  const oldIds = Array.from({ length: 30 }, (_, i) => `C${i}`);
+  const newIds = [...oldIds.slice(5), ...Array.from({ length: 5 }, (_, i) => `N${i}`)];
+  const toSlots = (ids: string[]) => ids.map((cardId) => ({ cardId, count: 1 }));
+  const old30 = toSlots(oldIds);
+  const new30 = toSlots(newIds);
+  const total = (deck: { count: number }[] | undefined) =>
+    (deck ?? []).reduce((n, r) => n + r.count, 0);
+
+  store.beginRun('draft:ug', 100);
+  store.applyAuthoritativeSlots(old30);
+  store.beginRedraft();
+  assert.equal(store.current()?.redrafting, true);
+  assert.equal(total(store.current()?.deck), 30);
+
+  applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { undergroundRedraft: old30 }, arenaUndergroundActive: true, scene: 10 },
+    state,
+    now: 1000,
+  });
+  assert.equal(
+    store.current()?.redrafting,
+    true,
+    '侧车帧不得清除 redrafting（只由 finishContains 清）',
+  );
+  assert.equal(total(store.current()?.deck), 30);
+
+  const r2 = applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { undergroundRedraft: new30 }, arenaUndergroundActive: true, scene: 10 },
+    state,
+    now: 2000,
+  });
+  assert.equal(r2.deckChanged, true);
+  assert.equal(total(store.current()?.deck), 30, '重抽期第二帧应整表替换，不得膨胀到 35');
+  assert.equal(
+    store.current()?.deck?.some((r) => r.cardId === 'C0'),
+    false,
+    '整表替换后不得保留已换掉的 C0',
+  );
+  assert.equal(store.current()?.redrafting, true);
+
+  store.beginContains();
+  for (const id of newIds) store.addContains(id);
+  store.finishContains();
+  assert.equal(total(store.current()?.deck), 30);
+  assert.equal(store.current()?.redrafting, undefined, 'Arena.log 快照才清除 redrafting');
+  assert.ok(!('redrafting' in (store.current() ?? {})));
+
+  const deckAfterLog = store
+    .current()
+    ?.deck?.map((r) => `${r.cardId}x${r.count}`)
+    .join('|');
+  applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { undergroundRedraft: new30 }, arenaUndergroundActive: true, scene: 10 },
+    state,
+    now: 3000,
+  });
+  assert.equal(total(store.current()?.deck), 30);
+  assert.equal(
+    store
+      .current()
+      ?.deck?.map((r) => `${r.cardId}x${r.count}`)
+      .join('|'),
+    deckAfterLog,
+    '标志清除后再来同 30 张侧车不得改牌组',
+  );
   store.dispose();
 });
 
