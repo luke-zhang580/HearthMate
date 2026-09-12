@@ -21,7 +21,7 @@ interface SemverLite {
   /** range a 的取值集合是否完全落在 range b 内 */
   subset(a: string, b: string): boolean;
   major(version: string): number;
-  /** '22.12.0' / '>=22.12.0' → { version } */
+  /** '26.8.1' / '>=26.8.1' → { version } */
   coerce(input: string): { version: string } | null;
   /** range → 满足它的最小版本 */
   minVersion(range: string): { version: string } | null;
@@ -77,8 +77,14 @@ test('Q9：typescript 的声明范围必须整体落在 typescript-eslint 的 pe
 
 test('Q9：@types/node 主版本必须与 .nvmrc / engines / CI 的 Node 主版本一致', () => {
   const pkg = readJson<PkgJson & { engines: { node: string } }>('package.json');
-  // 类型面比运行期新，就会出现「tsc 全绿、装机即崩」：Node 22.12 上没有的 API 照样编译通过。
-  // 主进程运行在 Electron 43（其 engines 也是 node >= 22.12.0），CI 与 .nvmrc 同为 22.12.0。
+  // 类型面比运行期新，就会出现「tsc 全绿、装机即崩」：运行时没有的 API 照样编译通过。
+  // 本条只锁「@types/node 主版本 = .nvmrc / engines 主版本」（当前均为 26；.nvmrc 与 CI 同为 26.8.1，
+  // npm 11.19.0 随附），保证开发 / CI 的 Node 与类型面一致。
+  //
+  // 已知风险（2026-09-12 用户裁决「严格」方案时明确接受，不要为此放宽规则）：
+  // Electron 43 主进程实际运行在其内置 Node 24.18.1（node_modules/electron 的 engines 仍是 >= 22.12.0），
+  // 比 @types/node 26 旧——Node 26 独有的 API 在这里会编译通过，但打包后主进程运行时缺失。
+  // 主进程代码新用 node: API 时须对照 Node 24 文档，不能只看 tsc 是否通过。
   const nvmrcMajor = semver.major(semver.coerce(readText('.nvmrc').trim())!.version);
   const enginesMajor = semver.major(semver.coerce(pkg.engines.node)!.version);
   const typesMajor = semver.major(semver.minVersion(pkg.devDependencies['@types/node'])!.version);

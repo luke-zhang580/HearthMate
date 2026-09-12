@@ -64,7 +64,7 @@ test('readJsonArraySafe: 瞬时 EIO 重试成功且不把合法文件改名为 c
   const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
   const original = mutableFs.readFileSync;
   let failed = false;
-  mutableFs.readFileSync = ((target, ...args) => {
+  mutableFs.readFileSync = ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
     if (!failed && String(target) === file) {
       failed = true;
       const error = new Error('transient EIO') as NodeJS.ErrnoException;
@@ -330,7 +330,7 @@ test('backupIpcCanceled / backupIpcOk / backupIpcFailed', () => {
 function mockPersistentReadFail(file: string): () => void {
   const mutableFs = require('node:fs') as { readFileSync: typeof fs.readFileSync };
   const original = mutableFs.readFileSync;
-  mutableFs.readFileSync = ((target, ...args) => {
+  mutableFs.readFileSync = ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
     if (String(target) === file) {
       const error = new Error('persistent EBUSY') as NodeJS.ErrnoException;
       error.code = 'EBUSY';
