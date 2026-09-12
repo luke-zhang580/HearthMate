@@ -990,6 +990,71 @@ test('applyMemoryArenaDeck：地下重抽侧车帧不清除 redrafting，第二�
   store.dispose();
 });
 
+test('applyMemoryArenaDeck（X-01 S2）：新轮吃到上一轮陈旧 30 张侧车帧，正确帧整表替换自愈为 1 张', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-mem-arena-x01-s2-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const state = createArenaMemoryDeckApplyState();
+  const old30 = Array.from({ length: 30 }, (_, i) => ({ cardId: `O${i}`, count: 1 }));
+  const total = (deck: readonly { count: number }[] | undefined) =>
+    (deck ?? []).reduce((n, r) => n + r.count, 0);
+
+  store.beginRun('draft:old', 100);
+  store.applyAuthoritativeSlots(old30);
+  store.markDone('NO_ACTIVE_DRAFT');
+  store.beginRun('draft:new', 200);
+  store.setCurrentMode('normal');
+  // 上一轮的陈旧帧落到新轮
+  const r1 = applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { draft: old30 }, scene: 10 },
+    state,
+    now: 1,
+  });
+  assert.equal(r1.deckChanged, true);
+  assert.equal(total(store.current()?.deck), 30);
+  // 正确帧到达：非重抽期也整表替换，不得合并成 31
+  store.addPick('P0', 'p0', 300);
+  const r2 = applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { draft: [{ cardId: 'P0', count: 1 }] }, scene: 10 },
+    state,
+    now: 2,
+  });
+  assert.equal(r2.deckChanged, true);
+  assert.deepEqual(store.current()?.deck, [{ cardId: 'P0', count: 1 }]);
+  assert.equal(store.current()?.picks.length, 1);
+  assert.equal(store.current()?.picks[0]?.cardId, 'P0');
+  store.dispose();
+});
+
+test('applyMemoryArenaDeck（X-01）：非重抽期少牌帧整表替换，不再按 max 合并', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-mem-arena-x01-shrink-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
+  const state = createArenaMemoryDeckApplyState();
+  store.beginRun('draft:1', 100);
+  store.setCurrentMode('normal');
+  applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { draft: [{ cardId: 'CS2_029', count: 2 }] }, scene: 10 },
+    state,
+    now: 1,
+  });
+  assert.deepEqual(store.current()?.deck, [{ cardId: 'CS2_029', count: 2 }]);
+  const r = applyMemoryArenaDeck({
+    store,
+    mem: { arenaDecks: { draft: [{ cardId: 'CS2_029', count: 1 }] }, scene: 10 },
+    state,
+    now: 2,
+  });
+  assert.equal(r.deckChanged, true);
+  assert.deepEqual(store.current()?.deck, [{ cardId: 'CS2_029', count: 1 }]);
+  assert.equal(store.current()?.picks.length, 1);
+  assert.equal(store.current()?.redrafting, undefined);
+  store.dispose();
+});
+
 test('arenaDeckFrameStatsShouldLog / withArenaDeckFrameStats：低频快照，无数据同引用', () => {
   assert.equal(
     arenaDeckFrameStatsShouldLog({ now: 10, lastLogAt: 0, keyCount: 1, lastKeyCount: 0 }),

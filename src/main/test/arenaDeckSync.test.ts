@@ -104,3 +104,17 @@ test('ARENA_DECK_SOURCE_RULES：部分解码不是权威来源', () => {
   assert.equal(partial?.authoritative, false);
   assert.equal(complete?.authoritative, true);
 });
+
+test('ARENA_DECK_SOURCE_RULES（X-01）：完整来源整表替换，合并只留给 contains 快照', () => {
+  const rule = (source: string) => ARENA_DECK_SOURCE_RULES.find((r) => r.source === source);
+  assert.equal(rule('redraft-snapshot')?.replace, true);
+  assert.equal(rule('complete-deckstring')?.replace, true);
+  assert.equal(
+    (rule('complete-deckstring') as { redraftGuard?: boolean } | undefined)?.redraftGuard,
+    true,
+    '完整开局码须过重抽守卫',
+  );
+  assert.equal(rule('sidecar-slots')?.replace, true);
+  assert.equal(rule('contains-snapshot')?.replace, false);
+  assert.equal(rule('partial-deckstring')?.replace, false);
+});

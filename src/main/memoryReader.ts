@@ -406,8 +406,9 @@ export function applyMemoryArenaDeck(opts: {
   if (fp === state.lastFp && arenaDeckFingerprint(run.deck) === fp) {
     return { deckChanged: false, modeChanged, key };
   }
-  // 侧车是完整牌集来源：重抽期仍整表替换（replace 默认 !!run.redrafting）。
-  // 清 redrafting 只由 Arena.log finishContains 负责，避免陈旧侧车帧提前结束重抽、后续只合并膨胀。
+  // 侧车是完整牌集来源：重抽期与非重抽期都整表替换（replace 默认 true，X-01），
+  // 陈旧帧写错一次，下一帧正确快照即可纠正；合并只留给 Arena.log contains 快照。
+  // 清 redrafting 只由 Arena.log finishContains 负责，避免陈旧侧车帧提前结束重抽。
   const changed = store.applyAuthoritativeSlots(slots, { clearRedrafting: false });
   if (changed) state.lastFp = fp;
   return { deckChanged: changed, modeChanged, key };

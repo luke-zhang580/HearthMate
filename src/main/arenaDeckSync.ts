@@ -2,11 +2,12 @@
  * Decks.log 竞技场开局码 → ArenaStore 权威牌集。
  * 卡库未就绪、映射不完整或轮次尚未出现时把卡组码挂起，完整映射后再冲刷。
  *
- * 提交优先级（N03；后到者不得用更残的快照改短已有权威牌组）：
+ * 提交优先级（N03 / X-01；完整来源整表替换，错一帧下一帧即纠正；只有残缺的 contains 才合并）：
  *  1. 重抽 snapshot（Arena.log finishContains，且 run.redrafting）：整表替换并清标志
- *  2. 完整开局码：权威写入，张数只升不降
- *  3. 侧车 slots：重抽期整表替换（不清除 redrafting），非重抽期合并
- *  4. contains 快照：非重抽合并张数，不删除已有牌
+ *  2. 完整开局码：整表替换；轮次重抽过时须按张数覆盖当前牌组（deckstringCoversDeck），
+ *     否则视为重抽前的陈旧开局码直接丢弃；run.redrafting 期间挂起
+ *  3. 侧车 slots：重抽期与非重抽期都整表替换（不清除 redrafting）
+ *  4. contains 快照：非重抽合并张数，不删除已有牌（往往缺套牌包复份，26 行不得压回 30）
  *  5. 部分解码 / 空映射：不提交，保留 pending
  */
 import type { ArenaStore } from './arenaStore';
@@ -16,9 +17,10 @@ export const MAX_PENDING_ARENA_CODES = 16;
 
 export const ARENA_DECK_SOURCE_RULES = [
   { source: 'redraft-snapshot', authoritative: true, replace: true },
-  { source: 'complete-deckstring', authoritative: true, replace: false },
-  /** sidecar-slots：重抽期整表替换、非重抽期合并（replace 取 run.redrafting，本行是非重抽默认） */
-  { source: 'sidecar-slots', authoritative: true, replace: false },
+  /** complete-deckstring：整表替换，重抽过的轮次须通过 deckstringCoversDeck 守卫 */
+  { source: 'complete-deckstring', authoritative: true, replace: true, redraftGuard: true },
+  /** sidecar-slots：重抽期与非重抽期都整表替换（不清除 redrafting） */
+  { source: 'sidecar-slots', authoritative: true, replace: true },
   { source: 'contains-snapshot', authoritative: false, replace: false },
   { source: 'partial-deckstring', authoritative: false, replace: false },
 ] as const;

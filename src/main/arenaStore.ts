@@ -24,10 +24,19 @@ export interface ArenaRun {
   startTs: number;
   heroCardId?: string;
   picks: ArenaPick[];
-  /** 权威牌集快照（内存 m_slots / Decks.log 开局码 / OnChoicesAndContents；套牌包复份取较高张数，重抽整表替换） */
+  /**
+   * 权威牌集快照。侧车 m_slots / Decks.log 完整开局码一律整表替换（错一帧下一帧即纠正）；
+   * 只有 Arena.log contains 快照在非重抽期按 mergeArenaSnapshotCounts 合并（往往缺套牌包复份，
+   * 26 行不得压回 30 张），重抽期同样整表替换。
+   */
   deck?: { cardId: string; count: number }[];
   /** 地下竞技场重抽进行中（OnRedraftBegin 置位；下一次快照替换牌集时清除） */
   redrafting?: boolean;
+  /**
+   * 本轮发生过重抽（OnRedraftBegin 置位后不再清除；beginRun resetPicks 整文件重放时删掉重来）。
+   * 用于 flushPendingQueuedDecks 的重抽守卫：重抽前的陈旧开局码晚到不得覆盖重抽后的牌组。
+   */
+  redrafted?: true;
   mode?: 'normal' | 'underground';
   done?: boolean;
 }
@@ -111,6 +120,7 @@ function sanitizeArenaRun(raw: unknown): ArenaRun | null {
     picks,
     ...(deck ? { deck } : {}),
     ...(value.redrafting === true ? { redrafting: true } : {}),
+    ...(value.redrafted === true ? { redrafted: true as const } : {}),
     ...(value.mode === 'normal' || value.mode === 'underground' ? { mode: value.mode } : {}),
     ...(value.done === true ? { done: true } : {}),
   };
@@ -206,8 +216,8 @@ export function arenaPickDisplayName(
 
 /**
  * Arena.log 的 contains 快照往往不写套牌包复份。
- * 非重抽：快照里的牌取更高张数；快照未列出的牌保留（不得把更完整的权威牌组改短）。
- * 重抽（replace）才整表替换。
+ * 非重抽（replace=false，只有 finishContains 走这条）：快照里的牌取更高张数；快照未列出的牌保留
+ * （不得把更完整的权威牌组改短）。replace=true 整表替换（重抽快照、侧车 slots、完整开局码）。
  */
 export function mergeArenaSnapshotCounts(
   incoming: ReadonlyMap<string, number>,
@@ -228,6 +238,29 @@ export function mergeArenaSnapshotCounts(
     out.set(id, Math.max(n, out.get(id) ?? 0));
   }
   return out;
+}
+
+/**
+ * 重抽守卫（X-01）：incoming 开局码是否「按张数覆盖」当前牌组——existing 每张牌在 incoming 中的
+ * 张数 ≥ 当前张数。重抽后 contains 快照缺套牌包复份（26 张）时，重抽后的完整开局码（30 张）仍能
+ * 通过；重抽前的陈旧开局码缺少换进来的新牌，判 false，调用方应丢弃而不是覆盖重抽后的牌组。
+ * existing 为空视为覆盖（无可比对象）。
+ */
+export function deckstringCoversDeck(
+  incoming: readonly { cardId: string; count: number }[],
+  existing: readonly { cardId: string; count: number }[] | undefined,
+): boolean {
+  if (!existing?.length) return true;
+  const have = new Map<string, number>();
+  for (const row of incoming) {
+    if (!row.cardId) continue;
+    have.set(row.cardId, (have.get(row.cardId) ?? 0) + Math.max(0, row.count));
+  }
+  for (const row of existing) {
+    if (!row.cardId || row.count <= 0) continue;
+    if ((have.get(row.cardId) ?? 0) < row.count) return false;
+  }
+  return true;
 }
 
 /** 竞技场构筑规则：传说 1 张，其余最多 2 张（无稀有度信息时按 2）。 */
@@ -797,7 +830,8 @@ export class ArenaStore {
    * 开始新一轮；若传入稳定 runKey，则对已有轮次 upsert。
    * 不传 key 保持旧 API 语义：总是开始新轮并结束此前未完成轮次。
    * ts = 日志事件时间（新建轮次的 startTs；已有轮次不改写历史，见 runStartTs 口径）。
-   * resetPicks：catchup 整文件重放时清空 picks/deck，避免多次启动把同一选择叠成传说多份。
+   * resetPicks：catchup 整文件重放时清空 picks/deck/redrafting/redrafted，避免多次启动把同一选择
+   * 叠成传说多份；重放会再次经过 OnRedraftBegin，redrafted 由 beginRedraft 重新置位。
    */
   beginRun(runKey?: string, ts?: number, opts?: { resetPicks?: boolean }): ArenaRun {
     this.noteRunActivity();
@@ -827,10 +861,11 @@ export class ArenaStore {
           changed = true;
         }
         if (opts?.resetPicks) {
-          if (run.picks.length || run.deck || run.redrafting) {
+          if (run.picks.length || run.deck || run.redrafting || run.redrafted) {
             run.picks = [];
             delete run.deck;
             delete run.redrafting;
+            delete run.redrafted;
             changed = true;
           }
         }
@@ -912,7 +947,10 @@ export class ArenaStore {
     this.pushPickRaw(safeCardId, name);
   }
 
-  /** 重抽开始（OnRedraftBegin）：当前 run 显式置位；快照替换牌集时自动清除 */
+  /**
+   * 重抽开始（OnRedraftBegin）：当前 run 显式置位 redrafting（快照替换牌集时自动清除），
+   * 并永久标记 redrafted（供开局码重抽守卫使用，只在 resetPicks 重放时删掉）。
+   */
   beginRedraft(ts?: number): void {
     this.noteRunActivity();
     this.commitLegendaryBrowse();
@@ -920,6 +958,7 @@ export class ArenaStore {
     let run = this.current();
     if (!run) run = this.beginRun(undefined, ts);
     run.mode = 'underground';
+    run.redrafted = true;
     if (run.redrafting) {
       this.persist();
       return;
@@ -1063,7 +1102,8 @@ export class ArenaStore {
   /**
    * 显式结束当前 contains 批次并写入权威牌集。
    * 重抽：整表替换（空批次会清空旧 deck/picks），并结束 redrafting。
-   * 非重抽：按 mergeArenaSnapshotCounts 合并——空快照保留旧牌组；非空则张数只升不降、不删未列出的牌。
+   * 非重抽：按 mergeArenaSnapshotCounts 合并——空快照保留旧牌组；非空则张数只升不降、不删未列出的牌
+   * （contains 往往缺套牌包复份，26 行不得把 30 张权威牌组压短）。合并语义只在这条路径使用（X-01）。
    */
   finishContains(): void {
     if (this.staging === null) return;
@@ -1077,18 +1117,23 @@ export class ArenaStore {
     if (run && !this.modeRunIds.includes(run.id)) this.modeRunIds.push(run.id);
     this.stagingRunId = null;
     // 日志快照是权威来源：没有可绑定的轮次时兜底新建（内存侧车路径不建轮，见 A-01）。
+    // 目标轮次与 applyAuthoritativeCardIds 同口径（绑定轮 → current → 兜底新建）：重抽期整表替换，否则合并。
+    const replace = !!(run ?? this.current())?.redrafting;
     this.applyAuthoritativeCardIds(ids, {
       run,
       ts: stagingTs,
       clearRedrafting: true,
       createRun: true,
+      replace,
     });
     this.flushPendingQueuedDecks();
   }
 
   /**
-   * 用权威 cardId 列表（Firestone DeckList / 日志 contains）替换当前 run 的 deck，
+   * 用权威 cardId 列表（侧车 slots / 开局码 / 日志 contains）写入当前 run 的 deck，
    * 并按数量对齐 picks。返回是否写入。
+   * replace 默认 true：整表替换，错一帧下一帧即纠正（X-01）；只有 finishContains 的非重抽
+   * contains 快照显式传 replace:false 走 mergeArenaSnapshotCounts 合并。
    * 默认不新建轮次（A-01：侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 addPick）；
    * 只有日志快照路径显式传 createRun 才兜底建轮。
    */
@@ -1114,7 +1159,7 @@ export class ArenaStore {
       .slice(0, 100);
     const incoming = new Map<string, number>();
     for (const id of safeIds) incoming.set(id, (incoming.get(id) ?? 0) + 1);
-    const replace = opts?.replace ?? !!run.redrafting;
+    const replace = opts?.replace ?? true;
     const counts = mergeArenaSnapshotCounts(incoming, run.deck, replace);
     const nextDeck = [...counts.entries()].map(([cardId, count]) => ({ cardId, count }));
     const prevFp = (run.deck ?? []).map((d) => `${d.cardId}x${d.count}`).join('|');
@@ -1144,7 +1189,7 @@ export class ArenaStore {
     return true;
   }
 
-  /** 按 Firestone slots（cardId×count）写入权威牌集。 */
+  /** 按 Firestone slots（cardId×count）写入权威牌集；默认整表替换（见 applyAuthoritativeCardIds）。 */
   applyAuthoritativeSlots(
     slots: readonly { cardId: string; count: number }[],
     opts?: { clearRedrafting?: boolean; run?: ArenaRun; replace?: boolean },
@@ -1164,8 +1209,9 @@ export class ArenaStore {
   }
 
   /**
-   * Decks.log「Starting Arena Game With Deck」：按 Draft Deck ID 写入匹配轮次。
-   * 轮次尚未出现时先挂起，beginRun / 快照绑定后再冲刷。
+   * Decks.log「Starting Arena Game With Deck」：按 Draft Deck ID 整表写入匹配轮次。
+   * 轮次尚未出现时先挂起，beginRun / 快照绑定后再冲刷。返回是否有写入
+   * （被重抽守卫丢弃的陈旧开局码返回 false，且不再挂起）。
    */
   applyQueuedArenaDeck(
     deckId: string,
@@ -1177,7 +1223,15 @@ export class ArenaStore {
     return this.flushPendingQueuedDecks();
   }
 
-  /** 把已解出的开局码牌集落到 `draft:<Deck ID>` 轮次（含已结束轮）。 */
+  /**
+   * 把已解出的开局码牌集整表落到 `draft:<Deck ID>` 轮次。
+   * - 含已结束轮：重启后 Arena.log 整文件重放先把历史轮收敛成 26 张（contains 缺复份），
+   *   Decks.log 随后补到 30；deckId → `draft:<id>` 精确定位，不会跨轮污染。
+   * - run.redrafting 期间保持挂起，等重抽快照落地后再冲刷。
+   * - 重抽守卫（X-01）：轮次重抽过且已有牌组时，开局码必须按张数覆盖当前牌组
+   *   （只允许补复份 / 补全）；否则是重抽前的陈旧开局码（catchup 顺序 Arena.log → Decks.log、
+   *   卡库晚就绪后冲刷都会晚到），直接丢弃，不得把换掉的牌加回来。
+   */
   flushPendingQueuedDecks(): boolean {
     if (this.pendingQueuedSlots.size === 0) return false;
     let any = false;
@@ -1192,7 +1246,8 @@ export class ArenaStore {
       }
       if (!run || run.redrafting) continue;
       this.pendingQueuedSlots.delete(deckId);
-      if (this.applyAuthoritativeSlots(slots, { run, clearRedrafting: false, replace: false })) {
+      if (run.redrafted && run.deck?.length && !deckstringCoversDeck(slots, run.deck)) continue;
+      if (this.applyAuthoritativeSlots(slots, { run, clearRedrafting: false, replace: true })) {
         any = true;
       }
     }
