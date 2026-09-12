@@ -15,6 +15,11 @@ export interface DeckPanelStructureInput {
   matchesRev: number;
   /** 当前生效的摘要键（摘要与筛选键不一致时对阵分布回退本地口径） */
   summaryKey: string;
+  /**
+   * 卡组统计缓存版本（appDeckLib.getDeckStatsRev）：对阵分布读 ensureDeckStats，首次未命中
+   * 只发请求不出图；统计回包后版本自增 → 指纹必变 → 整页重建补出图（X-03）
+   */
+  deckStatsRev: number;
 }
 
 /** 卡组页结构指纹：行集合/顺序与静态展示位、来源/分析状态、战绩版本——变化整页重建 */
@@ -52,6 +57,7 @@ export function deckPanelStructureSlice(input: DeckPanelStructureInput): unknown
     analysis: input.analysis,
     matchesRev: input.matchesRev,
     summaryKey: input.summaryKey,
+    deckStatsRev: input.deckStatsRev,
   };
 }
 

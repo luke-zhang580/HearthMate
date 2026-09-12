@@ -90,6 +90,22 @@ export function builderCanAdd(
   return 'ok';
 }
 
+/** 组卡器格式下拉：2 = 标准（默认）、1 = 狂野；与 ipcSchema.parseSearchCards 同口径 */
+export const BUILDER_FORMAT_WILD = 1;
+export const BUILDER_FORMAT_STANDARD = 2;
+
+/**
+ * 「标准过滤表可能过期」提示是否显示（X-07）：主进程 search-cards 在标准格式下按手维护的
+ * STANDARD_SETS 过滤，卡牌库出现基线外新系列（cards.arenaSetsSentinel 置 degraded）时新扩展
+ * 的牌会在默认搜索里静默消失；只在「标准 + 哨兵降级」时提示，狂野下全部可见无需提示。
+ */
+export function builderStandardSetsStaleVisible(
+  format: number,
+  cardSetsDegraded: boolean | undefined,
+): boolean {
+  return format === BUILDER_FORMAT_STANDARD && cardSetsDegraded === true;
+}
+
 export type BuilderEncodeProblem = 'empty' | 'tooMany' | 'tooManyKinds' | 'badCount';
 
 /** 编码前本地预检：与 parseEncodeDeck 的拒绝条件一致，另加总量上限，避免生成非法卡组码 */

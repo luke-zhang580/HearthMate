@@ -16,6 +16,8 @@ import {
 import { matchDurationBucket as mainDurationBucket } from '../matchRecord';
 import { setBounded } from '../../shared/cache.js';
 import {
+  BUILDER_FORMAT_STANDARD,
+  BUILDER_FORMAT_WILD,
   DECK_MAX_SIZE,
   DECK_STANDARD_SIZE,
   builderCanAdd,
@@ -25,8 +27,15 @@ import {
   builderEncodeProblem,
   builderIsLegalDeck,
   builderMaxCopies,
+  builderStandardSetsStaleVisible,
   builderTotal,
 } from '../../shared/deckBuilder.js';
+import {
+  deckLibReloadIsCurrent,
+  deckLibReloadReusesInflight,
+  newDeckLibReloadCtl,
+  runDeckLibReload,
+} from '../../shared/deckLibReload.js';
 import { parseEncodeDeck } from '../ipcSchema';
 import { errorText } from '../../shared/format.js';
 import {
@@ -236,6 +245,7 @@ function deckInput(): DeckPanelStructureInput {
     analysis: 'pending',
     matchesRev: 0,
     summaryKey: '',
+    deckStatsRev: 0,
   };
 }
 
@@ -275,6 +285,7 @@ test('deckPanelStructureSlice：render 读到的每个字段变化都必须改�
     ['analysis', (i) => (i.analysis = 'failed')],
     ['matchesRev', (i) => (i.matchesRev = 1)],
     ['summaryKey', (i) => (i.summaryKey = 'k')],
+    ['deckStatsRev', (i) => (i.deckStatsRev = 1)],
     ['deck → null', (i) => (i.deck = null)],
   ];
   for (const [label, mutate] of mutations) {
@@ -478,6 +489,69 @@ test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本
   assert.doesNotMatch(opp, /renderer 不能 import main/);
   assert.match(opp, /handArcOffsetVh/);
   assert.doesNotMatch(opp, /HAND_ARC_LEFT_RAW/, '扇形偏移表必须只留 shared 一份');
+});
+
+test('X-06：deckLibReload 默认复用在途；force 推进序号，旧请求晚回被忽略', async () => {
+  const ctl = newDeckLibReloadCtl();
+  assert.equal(deckLibReloadReusesInflight(ctl), false);
+  assert.equal(deckLibReloadReusesInflight(ctl, { force: true }), false);
+
+  let resolveA!: (v: string[]) => void;
+  const a = new Promise<string[]>((r) => {
+    resolveA = r;
+  });
+  const calls: string[] = [];
+  const first = runDeckLibReload(ctl, {
+    fetch: () => a,
+    onStart: () => calls.push('start-1'),
+    onList: (list) => calls.push(`list-1:${list.join(',')}`),
+    onError: () => calls.push('err-1'),
+    onSettle: () => calls.push('settle-1'),
+  });
+  assert.equal(deckLibReloadReusesInflight(ctl), true);
+  assert.equal(deckLibReloadReusesInflight(ctl, { force: true }), false);
+
+  let resolveB!: (v: string[]) => void;
+  const b = new Promise<string[]>((r) => {
+    resolveB = r;
+  });
+  const reused = runDeckLibReload(ctl, {
+    fetch: () => Promise.resolve(['should-not-run']),
+    onStart: () => calls.push('start-reuse'),
+    onList: () => calls.push('list-reuse'),
+    onError: () => calls.push('err-reuse'),
+    onSettle: () => calls.push('settle-reuse'),
+  });
+  assert.equal(reused, first);
+
+  const second = runDeckLibReload(
+    ctl,
+    {
+      fetch: () => b,
+      onStart: () => calls.push('start-2'),
+      onList: (list) => calls.push(`list-2:${list.join(',')}`),
+      onError: () => calls.push('err-2'),
+      onSettle: () => calls.push('settle-2'),
+    },
+    { force: true },
+  );
+  assert.notEqual(second, first);
+  assert.equal(deckLibReloadIsCurrent(ctl, 1), false);
+  assert.equal(deckLibReloadIsCurrent(ctl, 2), true);
+
+  resolveA(['old']);
+  await first;
+  resolveB(['new']);
+  await second;
+  assert.deepEqual(calls, ['start-1', 'start-2', 'settle-1', 'list-2:new', 'settle-2']);
+});
+
+test('X-07：builderStandardSetsStaleVisible 只在标准 + 哨兵 degraded 时为真', () => {
+  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_STANDARD, true), true);
+  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_STANDARD, false), false);
+  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_STANDARD, undefined), false);
+  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_WILD, true), false);
+  assert.equal(builderStandardSetsStaleVisible(2, true), true);
 });
 
 test('R-24：overlayBg/main.ts 的英雄行背景走 hsArtTileCss，不再手拼 url(...)', () => {

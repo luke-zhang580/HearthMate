@@ -530,6 +530,8 @@ function buildState(): AppStateWire {
       arenaDraftMode: appCtx.arenaStore?.draftMode(),
       // 按 arenaRevision 等记忆化（arenaRuns.ts）：竞技场页打开前就有值（A-30 / M-08）
       arenaSeason: appCtx.arenaStore ? arenaRunsView(appCtx).season : undefined,
+      // 卡牌库哨兵发现未登记新系列：组卡器标准过滤可能已过期，提示位（X-07）；未降级时缺省
+      cardSetsDegraded: whenEnabled(appCtx.cardsDb.arenaSetsStatus().degraded, true),
     },
     cardsDb: {
       status: appCtx.cardsDb.status,

@@ -983,6 +983,7 @@
   "builder.copiesCap": "Copy limit reached for this card",
   "builder.tooMany": "Too many cards: at most {cap}",
   "builder.searchFailed": "Card search failed",
+  "builder.standardSetsStale": "The card library contains new sets unknown to this build; the Standard filter may be outdated. Switch to Wild to browse everything.",
   "builder.needClass": "Pick a class first",
   "builder.cardsUnavailable": "Card data is not ready yet; please retry",
   "builder.heroMissing": "No hero card for this class; cannot encode",

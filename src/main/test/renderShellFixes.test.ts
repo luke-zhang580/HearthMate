@@ -239,6 +239,44 @@ test('N01 / N02：组卡器走职业英雄 IPC，卡组库不读战绩页筛选'
   assert.match(ipc, /heroDbfForClass\(klass, \(id\) => host\.ctx\.cardsDb\.get\(id\)\)/);
 });
 
+test('X-03 / X-06：卡组统计修订进结构指纹，变更后重载强制 force', () => {
+  const deck = readSrc('src/renderer/src/appDeck.ts');
+  assert.match(deck, /deckStatsRev:\s*getDeckStatsRev\(\)/);
+  assert.match(deck, /reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
+  assert.match(deck, /btn-decklib-retry[\s\S]*void reloadDeckLib\(\);/);
+
+  const lib = readSrc('src/renderer/src/appDeckLib.ts');
+  assert.match(lib, /export function getDeckStatsRev/);
+  assert.match(lib, /runDeckLibReload/);
+  assert.match(lib, /await reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
+
+  const builder = readSrc('src/renderer/src/appBuilder.ts');
+  assert.match(builder, /reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
+
+  const app = readSrc('src/renderer/src/app.ts');
+  assert.match(app, /void reloadDeckLib\(\);/);
+  assert.doesNotMatch(app, /reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
+});
+
+test('X-07：组卡器标准过滤过期提示接线', () => {
+  const html = readSrc('src/renderer/index.html');
+  assert.match(html, /id="builder-standard-stale"/);
+  assert.match(html, /data-i18n="builder.standardSetsStale"/);
+  const builder = readSrc('src/renderer/src/appBuilder.ts');
+  assert.match(builder, /renderBuilderStandardStaleHint/);
+  assert.match(builder, /builderStandardSetsStaleVisible/);
+  const main = readSrc('src/main/main.ts');
+  assert.match(
+    main,
+    /cardSetsDegraded:\s*whenEnabled\(appCtx\.cardsDb\.arenaSetsStatus\(\)\.degraded,\s*true\)/,
+  );
+  for (const lang of ['zh-CN', 'en-US']) {
+    const dict = locale(lang);
+    assert.ok(dict['builder.standardSetsStale'], `${lang} 缺 builder.standardSetsStale`);
+    assert.ok(dict['builder.standardSetsStale']!.trim().length > 0);
+  }
+});
+
 test('N02：ensureDeckStats 失败有记忆，locale 含 decklib.recordFailed', () => {
   const src = readSrc('src/renderer/src/appDeckLib.ts');
   assert.match(src, /const deckStatsFailed = new Map<string, number>\(\)/);

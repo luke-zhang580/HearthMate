@@ -8,6 +8,11 @@ import { restoreScrollTop, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import { setBounded } from '../../shared/cache.js';
 import { curveBarHeightPct, curveBarLabel } from '../../shared/overlay.js';
+import {
+  newDeckLibReloadCtl,
+  runDeckLibReload,
+  type DeckLibReloadOpts,
+} from '../../shared/deckLibReload.js';
 import { renderBarStats } from './appMatches.js';
 
 export interface AppDeckLibHost {
@@ -48,8 +53,8 @@ export function rememberDeckAnalysis(code: string, value: DeckAnalysis | null): 
 
 let deckLibCache: SavedDeck[] = [];
 let deckLibState: DeckLibLoadState = 'idle';
-let deckLibFetchSeq = 0;
-let deckLibInflight: Promise<void> | null = null;
+/** 重载请求的序号 / 在途位（判定逻辑在 shared/deckLibReload，X-06） */
+const deckLibReloadCtl = newDeckLibReloadCtl();
 type DeckStatsVM = {
   scope: 'active';
   activeLimit: number;
@@ -66,6 +71,20 @@ let deckStatsStoreRev = -1;
 const deckStatsInflight = new Map<string, Promise<void>>();
 /** 卡组码 → 失败时的 matchesRevision；同一修订内不再自动重发 */
 const deckStatsFailed = new Map<string, number>();
+/**
+ * 卡组统计缓存版本（X-03）：deckStatsByCode / deckStatsFailed 每次写入或清空都自增，
+ * 进 appDeck.renderDeck 的结构指纹——统计回包到达后卡组页必然重建对阵分布，
+ * 不再依赖恰好有别的异步回包晚于它触发重绘。
+ */
+let deckStatsRev = 0;
+
+export function getDeckStatsRev(): number {
+  return deckStatsRev;
+}
+
+function touchDeckStats(): void {
+  deckStatsRev++;
+}
 
 function deckStoreRev(): number {
   return liveState()?.matchesRevision ?? 0;
@@ -73,6 +92,7 @@ function deckStoreRev(): number {
 
 function rememberDeckStatsFailure(code: string, rev: number): void {
   deckStatsFailed.set(code, rev);
+  touchDeckStats();
 }
 
 function ensureDeckStats(code: string): DeckStatsVM | undefined {
@@ -82,6 +102,7 @@ function ensureDeckStats(code: string): DeckStatsVM | undefined {
     deckStatsByCode.clear();
     deckStatsFailed.clear();
     deckStatsStoreRev = rev;
+    touchDeckStats();
   }
   const hit = deckStatsByCode.get(code);
   if (hit) return hit;
@@ -93,6 +114,7 @@ function ensureDeckStats(code: string): DeckStatsVM | undefined {
         if (res.ok && 'stats' in res && res.stats) {
           deckStatsByCode.set(code, res.stats);
           deckStatsFailed.delete(code);
+          touchDeckStats();
         } else rememberDeckStatsFailure(code, rev);
       })
       .catch(() => rememberDeckStatsFailure(code, rev))
@@ -433,7 +455,7 @@ export function renderDeckLib(): void {
       // 收起态也可能留有该卡组的草稿，一并清理
       if (deckEditDraft?.id === d.id) deckEditDraft = null;
       expandedAnalyzeIds.delete(d.id);
-      await reloadDeckLib();
+      await reloadDeckLib({ force: true });
     });
 
     actions.append(btnUse, btnCopy, btnAnalyze, btnEdit, btnDel);
@@ -510,7 +532,7 @@ export function renderDeckLib(): void {
           editingDeckId = null;
           deckEditDraft = null;
           setDeckLibMsg(true, t('decklib.saved'));
-          await reloadDeckLib();
+          await reloadDeckLib({ force: true });
         } catch {
           // 保留 editingDeckId + deckEditDraft，用户可重试且不会丢稿。
           setDeckLibMsg(false, t('decklib.err'));
@@ -529,26 +551,33 @@ export function renderDeckLib(): void {
   restoreScrollTop(ui.$('#content'), contentScroll);
 }
 
-export async function reloadDeckLib(): Promise<void> {
-  if (deckLibInflight) return deckLibInflight;
-  deckStatsFailed.clear();
-  const seq = ++deckLibFetchSeq;
-  deckLibState = 'loading';
-  deckLibInflight = (async () => {
-    try {
-      const list = await ui.api.deckLibList();
-      if (seq !== deckLibFetchSeq) return;
-      deckLibCache = list;
-      deckLibState = 'ready';
-    } catch {
-      if (seq !== deckLibFetchSeq) return;
-      deckLibState = 'error';
-      setDeckLibMsg(false, t('decklib.loadFailed'));
-    } finally {
-      if (seq === deckLibFetchSeq) deckLibInflight = null;
-      lastDeckLibFp = '';
-      renderDeckLib();
-    }
-  })();
-  return deckLibInflight;
+/**
+ * 重载卡组库。默认复用在途请求（tab 切换 / 重试 / 只读加载）；
+ * 变更后重载必须传 `{ force: true }`，否则会拿到变更前发出的旧回包（X-06）。
+ */
+export function reloadDeckLib(opts?: DeckLibReloadOpts): Promise<void> {
+  return runDeckLibReload(
+    deckLibReloadCtl,
+    {
+      fetch: () => ui.api.deckLibList(),
+      onStart: () => {
+        deckStatsFailed.clear();
+        touchDeckStats();
+        deckLibState = 'loading';
+      },
+      onList: (list) => {
+        deckLibCache = list;
+        deckLibState = 'ready';
+      },
+      onError: () => {
+        deckLibState = 'error';
+        setDeckLibMsg(false, t('decklib.loadFailed'));
+      },
+      onSettle: () => {
+        lastDeckLibFp = '';
+        renderDeckLib();
+      },
+    },
+    opts,
+  );
 }

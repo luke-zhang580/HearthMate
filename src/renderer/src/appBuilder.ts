@@ -16,6 +16,7 @@ import {
   builderEncodeProblem,
   builderIsLegalDeck,
   builderMaxCopies,
+  builderStandardSetsStaleVisible,
   builderTotal as builderTotalOf,
 } from '../../shared/deckBuilder.js';
 
@@ -161,6 +162,19 @@ function builderFormat(): number {
   );
 }
 
+/**
+ * 「标准过滤表可能已过期」提示（X-07）：格式为标准且卡牌库哨兵 degraded 时显示；
+ * 文案走 data-i18n，这里只管显隐。state 推送（renderActivePanels）与格式切换都会调到。
+ */
+export function renderBuilderStandardStaleHint(): void {
+  const hint = document.getElementById('builder-standard-stale');
+  if (!hint) return;
+  hint.classList.toggle(
+    'hidden',
+    !builderStandardSetsStaleVisible(builderFormat(), liveState()?.hs.cardSetsDegraded),
+  );
+}
+
 function applyBuilderStatus(): void {
   const problems = builderDraftProblems(builderCards, builderHeroClass());
   if (!problems.length) return;
@@ -260,6 +274,7 @@ export function bindBuilderEvents(): void {
   ]) {
     document.querySelector(id)?.addEventListener('change', () => {
       if (id === '#builder-hero' || id === '#builder-format') invalidateBuilderCode();
+      if (id === '#builder-format') renderBuilderStandardStaleHint();
       applyBuilderStatus();
       void runBuilderSearch();
     });
@@ -324,7 +339,7 @@ export function bindBuilderEvents(): void {
     try {
       const saved = await ui.api.deckLibSave({ name, code, tags: [], notes: '' });
       setBuilderMsg(saved.ok ? t('builder.saved') : t('builder.saveFail'));
-      if (saved.ok) void reloadDeckLib();
+      if (saved.ok) void reloadDeckLib({ force: true });
     } catch {
       setBuilderMsg(t('builder.saveFail'));
     }

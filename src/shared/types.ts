@@ -1014,6 +1014,11 @@ export interface HsVM {
   arenaOffer?: ArenaOfferVM;
   /** Arena.log SetDraftMode；未读到时缺省 */
   arenaDraftMode?: string;
+  /**
+   * 卡牌库赛季哨兵（cards.arenaSetsSentinel）：出现仓库未登记的新系列，STANDARD_SETS /
+   * ARENA_SETS_* 白名单可能已过期；未降级或卡牌库未加载时缺省。i18n: builder.standardSetsStale
+   */
+  cardSetsDegraded?: boolean;
 }
 
 export interface CardsDbVM {

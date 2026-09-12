@@ -42,7 +42,12 @@ import {
   isDeckLibLoaded,
   deckLibLoadState,
 } from './appDeckLib.js';
-import { initAppBuilder, bindBuilderEvents, fillBuilderHeroSelect } from './appBuilder.js';
+import {
+  initAppBuilder,
+  bindBuilderEvents,
+  fillBuilderHeroSelect,
+  renderBuilderStandardStaleHint,
+} from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
 import {
   initAppSettings,
@@ -740,6 +745,8 @@ function renderActivePanels(): void {
       break;
     case 'decklib':
       if (isDeckLibLoaded()) renderDeckLib();
+      // 组卡器与卡组库同页：哨兵状态随 state 推送变化，不依赖卡组库是否已加载（X-07）
+      renderBuilderStandardStaleHint();
       break;
     case 'matches':
       renderMatches();
