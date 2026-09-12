@@ -62,18 +62,29 @@ contextBridge.exposeInMainWorld('api', {
     };
   },
   /**
-   * 悬浮层只允许写面板位置/尺寸类设置（overlayPos* / overlaySize*）。
+   * 悬浮层只允许写面板位置/尺寸类设置（overlayPos* / overlaySize*），外加就地工具条的
+   * 三个**显式枚举**键（FINAL-SPEC §6.1 / §0.1 #17：不透明度 / 字号 / 锁定穿透）。
    * 其余键（含 obsPassword/twitchOauth/memoryReaderEnabled 等敏感项）在
    * preload 层直接丢弃，悬浮层被注入也无法篡改集成配置（最小权限）。
+   * overlayScale 影响窗口几何，默认不放行（§11 开放项 INPANEL_SCALE）。
+   * 主进程侧还会按角色再过滤一次（settingsSchema.restrictSettingsPatchToOverlayKeys），构成纵深。
    */
   setSetting: (patch: Record<string, unknown>) => {
+    const inPanel = ['overlayOpacity', 'overlayFontScale', 'clickThroughLocked'];
     const filtered: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(patch ?? {})) {
-      if (k.startsWith('overlayPos') || k.startsWith('overlaySize')) filtered[k] = v;
+      if (k.startsWith('overlayPos') || k.startsWith('overlaySize') || inPanel.includes(k))
+        filtered[k] = v;
     }
     if (Object.keys(filtered).length === 0) return Promise.resolve(undefined);
     return ipcRenderer.invoke('set-setting', filtered);
   },
+  /** 「更多设置…」退化路径：把主窗拉到前台并跳到目标设置行（§6.1 工具 1） */
+  focusMain: (tab: string, anchor?: string) => ipcRenderer.invoke('focus-main', { tab, anchor }),
+  /** 教练提示已展示一次：悬浮层不直写 overlayHintsSeen，由主进程自增（§7.5） */
+  overlayHintShown: () => ipcRenderer.invoke('overlay-hint-shown'),
+  /** 锁定穿透后在主窗补一条 toast（用户此刻在游戏里，主窗在后台）（§6.1 工具 3） */
+  notifyMain: (kind: string, key: string) => ipcRenderer.invoke('overlay-notify', { kind, key }),
   overlaySetIgnore: (ignore: boolean) => ipcRenderer.invoke('overlay-set-ignore', ignore),
   getCardDetails: (cardId: string, premium?: number) =>
     ipcRenderer.invoke('get-card-details', cardId, premium),

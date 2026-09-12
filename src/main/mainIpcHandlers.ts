@@ -95,6 +95,9 @@ import {
   ipcHasDeckCode,
   shareImageRejectReason,
   ipcSenderIsMain,
+  parseFocusMainTarget,
+  parseOverlayNotice,
+  parseSkinExportPayload,
 } from './ipcSchema';
 import {
   encodeHttpOverlayTokenForDisk,
@@ -110,6 +113,16 @@ import {
   syncExtraWindows,
   updateOverlayVisibility,
 } from './mainWindows';
+import { showMainWindow } from './mainShell';
+import {
+  SKIN_IMAGE_EXTS,
+  checkSkinImage,
+  isSkinImportName,
+  skinBgDest,
+  skinCurrentDir,
+  skinExportFileName,
+  toFileUrl,
+} from './skinFiles';
 import {
   BACKUP_USER_DATA_FILES,
   backupCopyUserDataFiles,
@@ -191,6 +204,8 @@ export function registerAppIpc(host: MainIpcHost): void {
   registerShellIpc(host);
   registerBgIpc(host);
   registerExportIpc(host);
+  registerSkinIpc(host);
+  registerOverlayBridgeIpc(host);
 }
 
 /** 状态快照 / 就绪信号 / 语言 / 设置补丁（写：settings、i18n、托盘、悬浮层可见性） */
@@ -738,6 +753,149 @@ function registerBgIpc(host: MainIpcHost): void {
     // 不把 0/0/0（旧实现是 25/25/25）当概率下发给悬浮层。
     if (reply && typeof reply === 'object' && 'noData' in reply && reply.noData) return null;
     return reply;
+  });
+}
+
+/**
+ * 皮肤的文件面（§7.1-3 / §7.4）：选底图 / 移除底图 / 导入导出皮肤 JSON。
+ *
+ * 底图**一律复制**到 `userData/skins/current/bg.<ext>` 再回 `file://`：设置里永远不存
+ * 用户原路径，避免 `file://` 指向任意磁盘位置，也避免原文件被移动后皮肤就坏掉（§7.1-3）。
+ */
+function registerSkinIpc(host: MainIpcHost): void {
+  handleIpc('skin-pick-image', async () => {
+    try {
+      const opts = {
+        title: host.ctx.i18n.t('skin.pick', '选择图片…'),
+        properties: ['openFile' as const],
+        filters: [{ name: 'Image', extensions: SKIN_IMAGE_EXTS.map((e) => e.slice(1)) }],
+      };
+      const dialogParent = nativeDialogParent(mainWin);
+      const res = dialogParent
+        ? await dialog.showOpenDialog(dialogParent, opts)
+        : await dialog.showOpenDialog(opts);
+      const src = openDialogDir(res);
+      if (!ipcNonEmpty(src)) return ipcCanceled();
+      const check = checkSkinImage(src, fs.statSync(src).size);
+      if (!check.ok || !check.ext) return ipcErr(check.reason ?? 'invalid');
+      const userData = app.getPath('userData');
+      fs.mkdirSync(skinCurrentDir(userData), { recursive: true });
+      // 换图即覆盖：先把同名的其它后缀清掉，避免 bg.png 与 bg.jpg 并存后指向旧图
+      for (const ext of SKIN_IMAGE_EXTS) {
+        if (ext === check.ext) continue;
+        try {
+          fs.rmSync(skinBgDest(userData, ext), { force: true });
+        } catch {
+          /* 清理失败不影响本次写入 */
+        }
+      }
+      const dest = skinBgDest(userData, check.ext);
+      fs.copyFileSync(src, dest);
+      return { ok: true as const, url: toFileUrl(dest) };
+    } catch (err) {
+      console.warn('[skin] pick image', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-remove-image', () => {
+    const userData = app.getPath('userData');
+    let removed = false;
+    for (const ext of SKIN_IMAGE_EXTS) {
+      try {
+        if (!fs.existsSync(skinBgDest(userData, ext))) continue;
+        fs.rmSync(skinBgDest(userData, ext), { force: true });
+        removed = true;
+      } catch (err) {
+        console.warn('[skin] remove image', err);
+        return ipcWrite();
+      }
+    }
+    return ipcOkFlag(removed || true);
+  });
+
+  handleIpc('skin-export', async (_e, payload: unknown) => {
+    const parsed = parseSkinExportPayload(payload);
+    if (!ipcPayloadParsed(parsed)) return ipcInvalid();
+    try {
+      const opts = {
+        defaultPath: skinExportFileName(parsed.name),
+        filters: [{ name: 'HearthMate skin', extensions: ['json'] }],
+      };
+      const dialogParent = nativeDialogParent(mainWin);
+      const res = dialogParent
+        ? await dialog.showSaveDialog(dialogParent, opts)
+        : await dialog.showSaveDialog(opts);
+      const filePath = saveDialogFilePath(res);
+      if (!ipcNonEmpty(filePath)) return ipcCanceled();
+      writeFileAtomic(filePath, parsed.json);
+      return ipcSavedPath(filePath);
+    } catch (err) {
+      console.warn('[skin] export', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-import', async () => {
+    try {
+      const opts = {
+        properties: ['openFile' as const],
+        filters: [{ name: 'HearthMate skin', extensions: ['json'] }],
+      };
+      const dialogParent = nativeDialogParent(mainWin);
+      const res = dialogParent
+        ? await dialog.showOpenDialog(dialogParent, opts)
+        : await dialog.showOpenDialog(opts);
+      const src = openDialogDir(res);
+      if (!ipcNonEmpty(src)) return ipcCanceled();
+      if (!isSkinImportName(src)) return ipcBadData();
+      // 体积上限与 shared/skin.ts 的 MAX_SKIN_JSON_BYTES 同值：先看大小再读，别把大文件读进内存
+      if (fs.statSync(src).size > 64 * 1024) return ipcBadData();
+      const json = fs.readFileSync(src, 'utf8');
+      // 语义校验（schemaVersion / 颜色白名单 / 对比度）在渲染层的 validateSkin 做，这里只保证是对象
+      if (!parseSkinExportPayload({ name: '', json })) return ipcBadData();
+      return { ok: true as const, json };
+    } catch (err) {
+      console.warn('[skin] import', err);
+      return ipcWrite();
+    }
+  });
+}
+
+/**
+ * 悬浮层 → 主窗的三条桥（§6.1 工具 1/3、§6.13）。
+ * 全部是**无自由文本**的窄接口：深链只收页签 + id，提示只收状态 + i18n 键。
+ */
+function registerOverlayBridgeIpc(host: MainIpcHost): void {
+  handleIpc('focus-main', (_e, target: unknown) => {
+    const parsed = parseFocusMainTarget(target);
+    if (!ipcPayloadParsed(parsed)) return ipcInvalid();
+    showMainWindow();
+    if (!windowIsOpen(mainWin)) return ipcUnavailable();
+    mainWin.webContents.send('focus-main', parsed);
+    return ipcOk();
+  });
+
+  /** 悬浮层不直写 overlayHintsSeen（不在白名单里），只发这条无参 IPC，主进程自增，上限 9 */
+  handleIpc('overlay-hint-shown', () => {
+    const seen = host.ctx.settings.all.overlayHintsSeen;
+    if (seen >= 9) return ipcOk();
+    try {
+      host.ctx.settings.set({ overlayHintsSeen: Math.min(9, seen + 1) });
+    } catch (err) {
+      console.warn('[overlay] hint counter', err);
+      return ipcWrite();
+    }
+    host.broadcast();
+    return ipcOk();
+  });
+
+  handleIpc('overlay-notify', (_e, notice: unknown) => {
+    const parsed = parseOverlayNotice(notice);
+    if (!ipcPayloadParsed(parsed)) return ipcInvalid();
+    if (!windowIsOpen(mainWin)) return ipcUnavailable();
+    mainWin.webContents.send('overlay-notify', parsed);
+    return ipcOk();
   });
 }
 

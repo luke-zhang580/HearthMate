@@ -421,7 +421,7 @@ test('defaultSettings：云统计与内存侧车默认开启，并带当前 sett
   assert.equal(zh.memoryReaderEnabled, true);
   assert.equal(zh.settingsVersion, CURRENT_SETTINGS_VERSION);
   assert.equal(CURRENT_SETTINGS_VERSION, MIGRATE_CURRENT);
-  assert.equal(CURRENT_SETTINGS_VERSION, 2);
+  assert.equal(CURRENT_SETTINGS_VERSION, 3);
   assert.equal(LEGACY_SETTINGS_VERSION, 1);
 });
 
@@ -494,9 +494,10 @@ test('settingsPatchEmpty：无键才算空补丁', () => {
   assert.equal(settingsPatchEmpty({ overlayEnabled: true }), false);
 });
 
-test('settings 迁移表：v1 有实现、到 CURRENT 无缺口（v2 空位待升 v3）', () => {
+test('settings 迁移表：v1 / v2 有实现、到 CURRENT 无缺口（v3 空位待升 v4）', () => {
   assert.equal(typeof SETTINGS_MIGRATIONS[1], 'function');
-  assert.equal(SETTINGS_MIGRATIONS[2], undefined);
+  assert.equal(typeof SETTINGS_MIGRATIONS[2], 'function');
+  assert.equal(SETTINGS_MIGRATIONS[3], undefined);
   for (let v = LEGACY_SETTINGS_VERSION; v < CURRENT_SETTINGS_VERSION; v++) {
     assert.equal(typeof SETTINGS_MIGRATIONS[v], 'function', `缺 v${v} → v${v + 1}`);
   }
@@ -541,21 +542,21 @@ test('SettingsStore: 无版本旧文件升级到 v2，云/侧车重置为 true�
     },
   };
   const store = new SettingsStore(file, defaultSettings('zh-CN'), codec);
-  assert.equal(store.all.settingsVersion, 2);
+  assert.equal(store.all.settingsVersion, 3);
   assert.equal(store.all.cloudStatsEnabled, true);
   assert.equal(store.all.memoryReaderEnabled, true);
   assert.equal(store.all.lang, 'en-US');
   assert.equal(store.all.obsPassword, 'obs-keep');
   assert.equal(store.all.twitchOauth, 'oauth:keep');
   const disk = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-  assert.equal(disk.settingsVersion, 2);
+  assert.equal(disk.settingsVersion, 3);
   assert.equal(disk.cloudStatsEnabled, true);
   assert.equal(disk.memoryReaderEnabled, true);
   assert.ok(String(disk.obsPassword).startsWith(ENCRYPTED_SECRET_PREFIX));
   assert.ok(String(disk.twitchOauth).startsWith(ENCRYPTED_SECRET_PREFIX));
 });
 
-test('SettingsStore: 已是 v2 的 false 不再被迁移翻转（用户升级后的主动关闭）', (t) => {
+test('SettingsStore: 已是 v2 的 false 不再被迁移翻转（用户升级后的主动关闭），并补跑 v2→v3', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-v2-keep-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'settings.json');
@@ -568,9 +569,12 @@ test('SettingsStore: 已是 v2 的 false 不再被迁移翻转（用户升级后
     }),
   );
   const store = new SettingsStore(file, defaultSettings('zh-CN'));
-  assert.equal(store.all.settingsVersion, 2);
+  assert.equal(store.all.settingsVersion, 3);
   assert.equal(store.all.cloudStatsEnabled, false);
   assert.equal(store.all.memoryReaderEnabled, false);
+  // v2→v3：老用户升级不得被改现状 —— 引导直接算走完、信息量记为 all（FINAL-SPEC §5.2 / §11-10）
+  assert.equal(store.all.onboardingDone, true);
+  assert.equal(store.all.helpLevel, 'all');
 });
 
 test('SettingsStore: 未来版本不降级、未知键与密钥在保存后仍在', (t) => {
@@ -614,7 +618,7 @@ test('SettingsStore: 未来版本不降级、未知键与密钥在保存后仍�
   assert.ok(String(disk.obsPassword).startsWith(ENCRYPTED_SECRET_PREFIX));
 });
 
-test('migrateStoredSettings：无版本走 v1→v2；未来版本 fail-safe', () => {
+test('migrateStoredSettings：无版本一路走 v1→v2→v3；未来版本 fail-safe', () => {
   const upgraded = migrateStoredSettings({
     cloudStatsEnabled: false,
     memoryReaderEnabled: false,
@@ -622,11 +626,13 @@ test('migrateStoredSettings：无版本走 v1→v2；未来版本 fail-safe', ()
   });
   assert.equal(upgraded.migrated, true);
   assert.equal(upgraded.future, false);
-  assert.equal(upgraded.version, 2);
+  assert.equal(upgraded.version, 3);
   assert.equal(upgraded.data.cloudStatsEnabled, true);
   assert.equal(upgraded.data.memoryReaderEnabled, true);
   assert.equal(upgraded.data.obsPassword, 'keep-me');
-  assert.equal(upgraded.data.settingsVersion, 2);
+  assert.equal(upgraded.data.onboardingDone, true);
+  assert.equal(upgraded.data.helpLevel, 'all');
+  assert.equal(upgraded.data.settingsVersion, 3);
 
   const future = migrateStoredSettings({
     settingsVersion: 7,
@@ -678,16 +684,19 @@ test('SettingsStore: 文件存在但 I/O 读失败时禁止一切写盘（防默
   assert.equal(fs.readFileSync(file, 'utf8'), original, 'set 拒写后原文件仍原样');
 });
 
-test('SettingsStore: 首启空文件落盘新默认（云/侧车 true + version=2）', (t) => {
+test('SettingsStore: 首启空文件落盘新默认（云/侧车 true + version=3，引导未完成）', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-firstrun-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'settings.json');
   const store = new SettingsStore(file, defaultSettings('zh-CN'));
   assert.equal(store.all.cloudStatsEnabled, true);
   assert.equal(store.all.memoryReaderEnabled, true);
-  assert.equal(store.all.settingsVersion, 2);
+  assert.equal(store.all.settingsVersion, 3);
+  // 全新安装不跑迁移（M-25），所以引导仍是未完成态，首启五步卡才会出现
+  assert.equal(store.all.onboardingDone, false);
+  assert.equal(store.all.helpLevel, 'recommended');
   const disk = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-  assert.equal(disk.settingsVersion, 2);
+  assert.equal(disk.settingsVersion, 3);
   assert.equal(disk.cloudStatsEnabled, true);
   assert.equal(disk.memoryReaderEnabled, true);
 });

@@ -6,17 +6,18 @@
 import { SETTING_SCHEMA } from './settingsSchema';
 
 /** 当前写入磁盘的版本。v1 = 历史无 settingsVersion 字段的文件。 */
-export const CURRENT_SETTINGS_VERSION = 2;
+export const CURRENT_SETTINGS_VERSION = 3;
 export const LEGACY_SETTINGS_VERSION = 1;
 
 export type SettingsMigration = (raw: Record<string, unknown>) => Record<string, unknown>;
 
 /**
  * fromVersion → 产出 fromVersion+1 的迁移函数。
- * 升到 v3 时在此登记 2: migrateV2toV3（空位）。
+ * 升到 v4 时在此登记 3: migrateV3toV4（空位）。
  */
 export const SETTINGS_MIGRATIONS: Record<number, SettingsMigration> = {
   1: migrateV1toV2,
+  2: migrateV2toV3,
 };
 
 /**
@@ -28,6 +29,19 @@ export function migrateV1toV2(raw: Record<string, unknown>): Record<string, unkn
     ...raw,
     cloudStatsEnabled: true,
     memoryReaderEnabled: true,
+  };
+}
+
+/**
+ * v2→v3：UI 升级引入就绪旅程与信息量档位（FINAL-SPEC v1.1 §5.2 / §11-10）。
+ * 老用户升级**不得**被改现状：直接标记引导已完成、档位记为 'all'，
+ * 首启五步卡与「信息量」预设写入都只对 onboardingDone=false 的全新安装生效。
+ */
+export function migrateV2toV3(raw: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...raw,
+    onboardingDone: true,
+    helpLevel: 'all',
   };
 }
 

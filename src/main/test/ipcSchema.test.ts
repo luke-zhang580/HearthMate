@@ -317,7 +317,7 @@ function channelsWithRole(role: string): string[] {
     .sort();
 }
 
-test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（36 handle + 1 on）', () => {
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（43 handle + 1 on）', () => {
   const entries = Object.entries(POLICY);
   for (const [channel, policy] of entries) {
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
@@ -339,7 +339,8 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
     }
   }
   // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
-  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 36);
+  // UI 升级（FINAL-SPEC v1.1）新增 7 条：皮肤文件面 4 + 悬浮层桥 3
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 43);
   assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
 });
 

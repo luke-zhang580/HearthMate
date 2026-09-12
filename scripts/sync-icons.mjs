@@ -39,15 +39,30 @@ export function injectSprite(html, svg) {
   return `${html.slice(0, startLineEnd + 1)}${indent(svg)}\n    ${html.slice(endAt)}`;
 }
 
+/** 注入后 prettier 会重排这段 SVG，所以一致性按「去空白后的内容」比，而不是逐字节比 */
+const normalize = (s) =>
+  s
+    .replace(/>\s+</g, '><')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*\/>/g, '/>') // prettier 会写成 `… />`，源文件是 `…/>`
+    .trim();
+
+/** @returns {string} HTML 里当前内联的 sprite（不含标记行本身） */
+export function currentSprite(html) {
+  const startAt = html.indexOf(MARK_START);
+  const endAt = html.indexOf(MARK_END);
+  if (startAt < 0 || endAt < 0) throw new Error(`HTML 缺少 ${MARK_START} … ${MARK_END} 标记`);
+  return html.slice(html.indexOf('\n', startAt) + 1, endAt);
+}
+
 const check = process.argv.includes('--check');
 const svg = readFileSync(at(ICONS_SRC), 'utf8');
 let dirty = 0;
 for (const host of ICON_HOSTS) {
   const before = readFileSync(at(host), 'utf8');
-  const after = injectSprite(before, svg);
-  if (before === after) continue;
+  if (normalize(currentSprite(before)) === normalize(svg)) continue;
   dirty += 1;
-  if (!check) writeFileSync(at(host), after);
+  if (!check) writeFileSync(at(host), injectSprite(before, svg));
   console.log(`${check ? 'stale' : 'updated'}: ${host}`);
 }
 if (check && dirty) {

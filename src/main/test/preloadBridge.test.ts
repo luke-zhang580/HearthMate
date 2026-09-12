@@ -148,18 +148,35 @@ for (const which of ['../preload', '../preload-overlay'] as const) {
   });
 }
 
-test('preload-overlay：setSetting 只放行 overlayPos* / overlaySize*，其余键在 preload 层丢弃', async () => {
+test('preload-overlay：setSetting 只放行 overlayPos* / overlaySize* 与三个就地键，其余在 preload 层丢弃', async () => {
   const b = loadPreload('../preload-overlay');
   await call<Promise<unknown>>(b, 'setSetting', {
     overlayPosX: 12,
     overlaySizeW: 340,
+    // FINAL-SPEC §6.1 就地工具条的三个显式枚举键
+    overlayOpacity: 0.7,
+    overlayFontScale: 1.15,
+    clickThroughLocked: true,
+    // 白名单外：overlayScale 影响窗口几何，默认不放行（§11 开放项 INPANEL_SCALE）
+    overlayScale: 1.3,
     obsPassword: 'secret',
     twitchOauth: 'oauth:xxx',
     memoryReaderEnabled: false,
     overlayLocked: true,
   });
   assert.deepEqual(b.invokes, [
-    { channel: 'set-setting', args: [{ overlayPosX: 12, overlaySizeW: 340 }] },
+    {
+      channel: 'set-setting',
+      args: [
+        {
+          overlayPosX: 12,
+          overlaySizeW: 340,
+          overlayOpacity: 0.7,
+          overlayFontScale: 1.15,
+          clickThroughLocked: true,
+        },
+      ],
+    },
   ]);
 });
 
@@ -174,12 +191,15 @@ test('preload-overlay：全部键都被过滤掉时不发 IPC，直接 resolve u
   assert.deepEqual(b.invokes, [], '空补丁不得触发一次 set-setting');
 });
 
-test('preload-overlay：暴露面就是 overlay.ts 用到的 8 个成员，特权 API 不下发悬浮层', () => {
+test('preload-overlay：暴露面就是 overlay.ts 用到的 11 个成员，特权 API 不下发悬浮层', () => {
   const b = loadPreload('../preload-overlay');
   assert.deepEqual(Object.keys(b.api).sort(), [
+    'focusMain',
     'getCardDetails',
     'getState',
+    'notifyMain',
     'onState',
+    'overlayHintShown',
     'overlaySetIgnore',
     'rendererReady',
     'setSetting',
@@ -215,8 +235,14 @@ test('preload / preload-overlay：两侧暴露面按角色分家，特权 API �
     assert.ok(main.has(privileged), `主窗口 preload 应有特权成员 ${privileged}`);
     assert.equal(overlay.has(privileged), false, `${privileged} 不得下发悬浮层`);
   }
-  // 反向：悬浮层专属成员也不在主窗口（对应策略表里 roles 为 OVERLAY_WINDOWS 的两条通道）
-  for (const overlayOnly of ['toggleSecret', 'simulateBgBattle']) {
+  // 反向：悬浮层专属成员也不在主窗口（对应策略表里 roles 为 OVERLAY_WINDOWS 的五条通道）
+  for (const overlayOnly of [
+    'toggleSecret',
+    'simulateBgBattle',
+    'focusMain',
+    'overlayHintShown',
+    'notifyMain',
+  ]) {
     assert.ok(overlay.has(overlayOnly), `悬浮层 preload 缺少 ${overlayOnly}`);
     assert.equal(main.has(overlayOnly), false, `${overlayOnly} 不应出现在主窗口 preload`);
   }

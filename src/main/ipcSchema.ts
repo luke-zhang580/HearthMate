@@ -480,6 +480,68 @@ export function ipcOpenDirResult(
   return error ? { ok: false, error } : { ok: false };
 }
 
+/* ---- 皮肤 / 引导 / 悬浮层深链的入参（FINAL-SPEC v1.1 §6.1 / §7.4） ---- */
+
+/** 主窗可跳转的页签（与 index.html 的 section#tab-* 同集合） */
+export const MAIN_TABS = ['status', 'deck', 'decklib', 'matches', 'arena', 'settings'] as const;
+export type MainTab = (typeof MAIN_TABS)[number];
+
+export interface FocusMainTarget {
+  tab: MainTab;
+  /** 可选的高亮锚点 id（`#set-opacity` 这类）；只接受 id 字符集，不接受选择器 */
+  anchor?: string;
+}
+
+/** 悬浮层「更多设置…」深链：`focusMain('settings', 'set-opacity')`（§6.1 工具 1） */
+export function parseFocusMainTarget(raw: unknown): FocusMainTarget | null {
+  const o = raw as { tab?: unknown; anchor?: unknown } | null;
+  const tab = o?.tab;
+  if (typeof tab !== 'string' || !(MAIN_TABS as readonly string[]).includes(tab)) return null;
+  const anchor =
+    typeof o?.anchor === 'string' && /^[A-Za-z][\w-]{0,63}$/.test(o.anchor) ? o.anchor : undefined;
+  return { tab: tab as MainTab, anchor };
+}
+
+/** 悬浮层给主窗的次要提示（§6.1 工具 3 的锁定穿透 toast）：只传状态与 i18n 键，不传自由文本 */
+export const OVERLAY_NOTICE_KINDS = ['ok', 'warn', 'err', 'info'] as const;
+export type OverlayNoticeKind = (typeof OVERLAY_NOTICE_KINDS)[number];
+
+export interface OverlayNotice {
+  kind: OverlayNoticeKind;
+  key: string;
+}
+
+export function parseOverlayNotice(raw: unknown): OverlayNotice | null {
+  const o = raw as { kind?: unknown; key?: unknown } | null;
+  const kind = o?.kind;
+  const key = o?.key;
+  if (typeof kind !== 'string' || !(OVERLAY_NOTICE_KINDS as readonly string[]).includes(kind))
+    return null;
+  // 只接受 i18n 键形态，杜绝把任意串渲染进主窗 toast
+  if (typeof key !== 'string' || !/^[a-z][\w.]{0,63}$/i.test(key)) return null;
+  return { kind: kind as OverlayNoticeKind, key };
+}
+
+/** 皮肤导出：名字 + 已校验过的 JSON 文本（体积上限与 shared/skin.ts 同值 64KB） */
+export interface SkinExportPayload {
+  name: string;
+  json: string;
+}
+
+export function parseSkinExportPayload(raw: unknown): SkinExportPayload | null {
+  const o = raw as { name?: unknown; json?: unknown } | null;
+  const name = typeof o?.name === 'string' ? o.name.slice(0, 48) : '';
+  const json = o?.json;
+  if (typeof json !== 'string' || !json || json.length > 64 * 1024) return null;
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  } catch {
+    return null;
+  }
+  return { name, json };
+}
+
 /* ------------------------------------------------------------------------------------------------
  * IPC 通道注册表：sender 角色 ACL × 入参校验器（P1-7 / P1-11，一张表解决）
  * ---------------------------------------------------------------------------------------------- */
@@ -574,6 +636,19 @@ export const IPC_CHANNEL_POLICY = {
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },
   'hero-dbf-for-class': { kind: 'handle', roles: MAIN_ONLY, validators: [parseHeroClass] },
   'get-deck-stats': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckStatsQuery] },
+  /* ---- 皮肤文件面（§7.1-3 / §7.4）：对话框与磁盘写入是特权面，只对主窗开放 ---- */
+  'skin-pick-image': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'skin-remove-image': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'skin-export': { kind: 'handle', roles: MAIN_ONLY, validators: [parseSkinExportPayload] },
+  'skin-import': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /* ---- 悬浮层就地工具条的三条退化 / 反馈通道（§6.1 / §6.13） ---- */
+  'focus-main': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseFocusMainTarget] },
+  /**
+   * 教练提示已展示一次。悬浮层**不直写** `overlayHintsSeen`（它不在写入白名单里），
+   * 只发这条无参 IPC，由主进程自增并落盘，上限 9（§7.5）。
+   */
+  'overlay-hint-shown': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: 'none' },
+  'overlay-notify': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseOverlayNotice] },
 } as const satisfies Record<string, IpcChannelPolicy>;
 
 export type IpcChannelName = keyof typeof IPC_CHANNEL_POLICY;

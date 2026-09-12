@@ -1198,6 +1198,49 @@ export interface AppSettings {
   overlayPosStreamerMask: OverlayRatioPos;
   /** 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 表示用默认位置 */
   overlayPosStreamerMaskBg: OverlayRatioPos;
+  /* ───── 外观 / 皮肤（FINAL-SPEC v1.1 §7.5，全部扁平键：assertDataSettingsKnown 只认扁平） ───── */
+  /** 当前主题预设 id；`custom:<slug>` 表示用户槽，故是 str 而非 enum */
+  skinPreset: string;
+  /** 基底明暗；light 时 html[data-base="light"] 生效，悬浮层 alpha 由 JS 钳 ≥.55 */
+  skinBase: 'dark' | 'light';
+  /** 背景：纯色或图片，二选一 */
+  skinBgMode: 'color' | 'image';
+  /** 纯色背景色（#rgb / #rrggbb / #rrggbbaa） */
+  skinBgColor: string;
+  /** 图片背景：`asset:<file>`（随包只读）或 userData/skins 下的 file:// 路径；空串 = 未设置 */
+  skinBgImage: string;
+  /** 底图色罩强度 .3–.9（三处同值：简单层 range / SETTING_NUM_RANGES / 高级层 image.mask） */
+  skinBgMask: number;
+  /** 底图模糊 0–20px；只作用于底图自身，不模糊游戏画面 */
+  skinBgBlur: number;
+  /** 底图铺法 */
+  skinBgFit: 'cover' | 'contain' | 'tile';
+  /** 强调色（全产品唯一强调色） */
+  skinAccent: string;
+  /** 职业色表：WoW 职业色 / 卡框色 */
+  skinClassScheme: 'wow' | 'frame';
+  /** 色盲方案：替换 ok / err / sample 三色（warn 按方案例外处理） */
+  skinSemanticScheme: 'default' | 'deuteranopia' | 'tritanopia' | 'high-contrast';
+  /** 高级层 token JSON（≤64KB）；只在 validateSkin.ok 时落盘 */
+  skinAdvancedJson: string;
+
+  /* ───── 引导与提示（§5.2 / §6.13） ───── */
+  /** 五步就绪旅程是否走完；老用户由 v2→v3 迁移置 true */
+  onboardingDone: boolean;
+  /** 就绪旅程当前步 0–5 */
+  onboardingStep: number;
+  /** 信息量档位；老用户迁移为 'all'（不改现状） */
+  helpLevel: 'lean' | 'recommended' | 'all';
+  /** 首启信息量改写前的设置快照（≤16KB），供「恢复上次设置」回滚 */
+  prevSettingsSnapshot: string;
+  /**
+   * 悬浮层教练提示已展示次数 0–9。
+   * **只由主进程经 IPC `overlayHintShown()` 自增**：悬浮层不在写入白名单里（§7.5）。
+   */
+  overlayHintsSeen: number;
+  /** 更新横幅「永久关闭」记住的版本号 */
+  lastSeenVersion: string;
+
   /**
    * 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
    * 由主进程迁移管线维护，渲染进程不可写。

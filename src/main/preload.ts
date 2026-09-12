@@ -128,4 +128,26 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.removeListener('clipboard-deck', listener);
     };
   },
+  /* ---- 皮肤文件面（FINAL-SPEC §7.1-3 / §7.4）：对话框与磁盘写入只在主窗口暴露 ---- */
+  skinPickImage: () => ipcRenderer.invoke('skin-pick-image'),
+  skinRemoveImage: () => ipcRenderer.invoke('skin-remove-image'),
+  skinExport: (payload: { name: string; json: string }) =>
+    ipcRenderer.invoke('skin-export', payload),
+  skinImport: () => ipcRenderer.invoke('skin-import'),
+  /** 悬浮层「更多设置…」深链落到主窗：跳页签 + 高亮锚点行（§6.1 工具 1 / §4.3 深链高亮） */
+  onFocusMain: (cb: (target: { tab: string; anchor?: string }) => void) => {
+    const listener = (_e: IpcRendererEvent, target: { tab: string; anchor?: string }) => cb(target);
+    ipcRenderer.on('focus-main', listener);
+    return () => {
+      ipcRenderer.removeListener('focus-main', listener);
+    };
+  },
+  /** 悬浮层锁定穿透后的次要提示（§6.1 工具 3）：只收状态 + i18n 键 */
+  onOverlayNotify: (cb: (notice: { kind: string; key: string }) => void) => {
+    const listener = (_e: IpcRendererEvent, notice: { kind: string; key: string }) => cb(notice);
+    ipcRenderer.on('overlay-notify', listener);
+    return () => {
+      ipcRenderer.removeListener('overlay-notify', listener);
+    };
+  },
 });
