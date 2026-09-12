@@ -1,0 +1,25 @@
+HearthMate Windows gate — 2026-09-12 adversarial follow-up
+os=Windows 10.0.26200
+node=v26.8.1
+npm=11.19.0
+nvm=1.2.2 (26.8.1 current)
+.nvmrc=26.8.1
+
+npm test
+  tests 1533
+  pass 1532
+  fail 0
+  skipped 1
+
+npm run lint          exit 0
+npm run lint:baseline exit 0
+npm run format:check  All matched files use Prettier code style
+npm run build         production build manifest verified
+
+npm run test:e2e  (ELECTRON_RUN_AS_NODE=1)
+  E2E_OK logic N01 N02 N05
+  E2E_OK electron --smoke
+
+npm run test:e2e  (variable removed)
+  E2E_OK logic N01 N02 N05
+  E2E_OK electron --smoke

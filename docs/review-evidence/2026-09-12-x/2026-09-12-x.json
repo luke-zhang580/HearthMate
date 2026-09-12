@@ -1,0 +1,93 @@
+{
+  "reviewDate": "2026-09-12",
+  "kind": "adversarial-followup",
+  "source": "docs/09-HearthMate-2388b9b-对抗审阅-2026-09-12.md",
+  "baseline": {
+    "reviewedCommit": "2388b9b3490472f001b6349d6a482d90db555f10",
+    "parent": "af7b087"
+  },
+  "environment": {
+    "os": "Windows 10.0.26200",
+    "node": "26.8.1",
+    "npm": "11.19.0",
+    "nvm": "1.2.2",
+    "electron": "43.4.0",
+    "electronNode": "24.18.1",
+    "repositoryPinnedNode": "26.8.1",
+    "repositoryPinnedNpm": "11.19.0",
+    "note": "Main process still runs Electron 43 bundled Node 24.18.1; @types/node 26 is a user-accepted mismatch."
+  },
+  "commitsByDomain": [
+    {
+      "domain": "fixtures",
+      "hash": "3af7b42",
+      "title": "fix(fixtures): 地下竞技场真机夹具补全匿名化（X-02 / N15）"
+    },
+    {
+      "domain": "arena",
+      "hash": "822fc92",
+      "title": "fix(arena): 权威牌组恢复整表替换，合并只留给 contains 快照并加重抽守卫（X-01）"
+    },
+    {
+      "domain": "matches",
+      "hash": "80ac57c",
+      "title": "fix(matches): 清除战绩后同步丢弃 Tracker 内存挂起队列（X-04）"
+    },
+    {
+      "domain": "renderer",
+      "hash": "045d096",
+      "title": "fix(renderer): 卡组统计到达触发重绘、卡组库变更强制重载、标准过滤过期提示（X-03 / X-06 / X-07）"
+    },
+    {
+      "domain": "scripts",
+      "hash": "271698f",
+      "title": "fix(scripts): Electron 启动脚本剥离 ELECTRON_RUN_AS_NODE（X-05）"
+    },
+    {
+      "domain": "toolchain",
+      "hash": "6127c4d",
+      "title": "chore(toolchain): 仓库固定 Node 升至 26.8.1 / npm 11.19.0，@types/node 26"
+    }
+  ],
+  "checks": {
+    "tests": {
+      "total": 1533,
+      "pass": 1532,
+      "fail": 0,
+      "skipped": 1,
+      "skipReason": "P2-36 real SIGKILL on win32"
+    },
+    "testFiles": 117,
+    "lint": { "errors": 0, "warnings": 0, "baseline": "pass" },
+    "format": "pass",
+    "build": "pass including typecheck:dts and production manifest",
+    "e2eWithElectronRunAsNode": {
+      "env": { "ELECTRON_RUN_AS_NODE": "1" },
+      "logic": "E2E_OK logic N01 N02 N05",
+      "smoke": "E2E_OK electron --smoke"
+    },
+    "e2eWithoutElectronRunAsNode": {
+      "env": {},
+      "logic": "E2E_OK logic N01 N02 N05",
+      "smoke": "E2E_OK electron --smoke"
+    }
+  },
+  "x07CardSetCheck": {
+    "cardsCache": "%APPDATA%/HearthMate/cards/cards-zhCN-v6.json",
+    "capSet": "ESCAPEFROM_VIOLET_HOLD",
+    "endSet": "TIME_TRAVEL",
+    "inStandardSets": true,
+    "hintOnly": true
+  },
+  "reproX01": {
+    "S1": "deck = 30, A0 = false, picks = 30",
+    "S2": "deck = 1, picks = 1"
+  },
+  "screenshots": ["node-nvm.png", "npm-test.png", "e2e-smoke.png"],
+  "limitations": [
+    "Remote GitHub Actions / windows-verify.yml not queried",
+    "NSIS / portable install not rerun",
+    "No new live Hearthstone match",
+    "X-07 stale hint UI only appears when arenaSetsSentinel is degraded; current local card cache is not degraded"
+  ]
+}

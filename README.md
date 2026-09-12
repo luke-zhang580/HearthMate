@@ -99,7 +99,7 @@ npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 - 「设置 → 数据 → 清除全部战绩」会先弹二次确认，再备份并清空下列文件（任一步失败按 `matches.clear-journal.json` 回滚，不会留下半清空数据）：
   - 活动快照 `matches.json` 与 WAL `matches.json.wal` → `matches.pre-clear-<时间戳>.json`（WAL 同名加 `.wal`）
   - 归档 `matches.archive.jsonl` → `matches.archive.pre-clear-<时间戳>.jsonl`
-  - 待落盘 `pending-matches.json`（若存在）→ `pending-matches.pre-clear-<时间戳>.json`
+  - 待落盘 `pending-matches.json`（若存在）→ `pending-matches.pre-clear-<时间戳>.json`；成功后同时丢弃进程内的重试 / 永久失败队列，避免重投或退出时把已清除记录写回
 - **手动恢复**（不要只改名一个文件）：
   1. 退出 HearthMate。
   2. 把对应的 `matches.pre-clear-<时间戳>.json`（及同名 `.wal`）、`matches.archive.pre-clear-<时间戳>.jsonl`、`pending-matches.pre-clear-<时间戳>.json`，或仍在的 `.clear-restore-*` 副本，分别改回 `matches.json`、`matches.json.wal`、`matches.archive.jsonl`、`pending-matches.json`。
