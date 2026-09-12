@@ -2,7 +2,7 @@
  * 主窗设置页。
  */
 import { currentState as liveState } from './shared/context.js';
-import { onAsync } from './shared/dom.js';
+import { btnLabel, onAsync } from './shared/dom.js';
 import { t, tOr, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
@@ -111,15 +111,17 @@ const flashTimers = new WeakMap<HTMLElement, number>();
 function flashElementText(el: HTMLElement, message: string, ms = 1600): void {
   const prev = flashTimers.get(el);
   if (prev != null) window.clearTimeout(prev);
-  if (el.dataset.flashOrig == null) el.dataset.flashOrig = el.textContent ?? '';
-  el.textContent = message;
+  // 图标是兄弟 <svg>，文案在内层 <span>：只改文案槽，避免抹掉图标（FINAL-SPEC §2.4）
+  const slot = btnLabel(el);
+  if (slot.dataset.flashOrig == null) slot.dataset.flashOrig = slot.textContent ?? '';
+  slot.textContent = message;
   flashTimers.set(
     el,
     window.setTimeout(() => {
       flashTimers.delete(el);
-      const i18nKey = el.dataset.i18n;
-      el.textContent = i18nKey ? t(i18nKey) : (el.dataset.flashOrig ?? '');
-      delete el.dataset.flashOrig;
+      const i18nKey = slot.dataset.i18n;
+      slot.textContent = i18nKey ? t(i18nKey) : (slot.dataset.flashOrig ?? '');
+      delete slot.dataset.flashOrig;
     }, ms),
   );
 }

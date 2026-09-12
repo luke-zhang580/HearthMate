@@ -1,5 +1,5 @@
 import { initSharedState } from './shared/context.js';
-import { onAsync } from './shared/dom.js';
+import { btnLabel, onAsync } from './shared/dom.js';
 import { t, fmt, fmtOr, tOr } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { activeTileLoader } from './shared/tileLoader.js';
@@ -456,7 +456,7 @@ function renderStatus(): void {
     }
   }
 
-  $('#btn-preview').textContent = state.settings.overlayPreview
+  btnLabel($('#btn-preview')).textContent = state.settings.overlayPreview
     ? t('btn.overlayPreview.on')
     : t('btn.overlayPreview.off');
 
@@ -866,13 +866,15 @@ const statusFlashTimers = new WeakMap<HTMLElement, number>();
 function flashStatusButton(btn: HTMLElement, message: string): void {
   const prev = statusFlashTimers.get(btn);
   if (prev != null) window.clearTimeout(prev);
-  btn.textContent = message;
+  // 图标是兄弟 <svg>，文案在内层 <span>：只改文案槽，避免抹掉图标（FINAL-SPEC §2.4）
+  const slot = btnLabel(btn);
+  slot.textContent = message;
   statusFlashTimers.set(
     btn,
     window.setTimeout(() => {
       statusFlashTimers.delete(btn);
-      const key = btn.dataset.i18n;
-      btn.textContent = key ? t(key) : '';
+      const key = slot.dataset.i18n;
+      slot.textContent = key ? t(key) : '';
     }, 1600),
   );
 }

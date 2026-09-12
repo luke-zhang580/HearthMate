@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data: file:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
     />
     <title>HearthMate</title>
     <link rel="stylesheet" href="./styles/tokens.css" />
@@ -2107,410 +2107,738 @@
       </symbol>
     </svg>
     <!-- icons:end -->
-    <!-- 致命错误横幅（R-02）：main() 失败 / 未处理拒绝 / 未捕获异常；文案由 app.ts 写入 -->
-    <div id="fatal-banner" class="fatal-banner hidden" role="alert">
-      <span id="fatal-banner-text"></span>
-      <button type="button" id="fatal-banner-dismiss" class="btn ghost" data-i18n="fatal.dismiss">
-        ×
-      </button>
-    </div>
-    <div id="clipboard-banner" class="clipboard-banner hidden" role="status">
-      <span id="clipboard-banner-text"></span>
-      <div class="clipboard-banner-actions">
-        <button
-          type="button"
-          id="clipboard-import"
-          class="btn primary"
-          data-i18n="clipboard.import"
-        ></button>
-        <button
-          type="button"
-          id="clipboard-dismiss"
-          class="btn ghost"
-          data-i18n="clipboard.dismiss"
-        ></button>
-      </div>
-    </div>
     <div id="app">
       <aside id="sidebar">
         <div id="logo">
-          <div class="logo-gem"></div>
+          <div class="logo-gem">
+            <svg class="ic" aria-hidden="true"><use href="#i-deck"></use></svg>
+          </div>
           <span data-i18n="app.title">HearthMate</span>
         </div>
         <nav>
-          <button type="button" class="nav-btn active" data-tab="status" data-i18n="nav.status">
-            Status
+          <button type="button" class="nav-btn active" data-tab="status" aria-current="page">
+            <svg class="ic" aria-hidden="true"><use href="#i-status"></use></svg
+            ><span data-i18n="nav.status">Status</span>
           </button>
-          <button type="button" class="nav-btn" data-tab="deck" data-i18n="nav.deck">Deck</button>
-          <button type="button" class="nav-btn" data-tab="decklib" data-i18n="nav.decklib">
-            Library
+          <button type="button" class="nav-btn" data-tab="deck">
+            <svg class="ic" aria-hidden="true"><use href="#i-deck"></use></svg
+            ><span data-i18n="nav.deck">Deck</span>
           </button>
-          <button type="button" class="nav-btn" data-tab="matches" data-i18n="nav.matches">
-            Matches
+          <button type="button" class="nav-btn" data-tab="decklib">
+            <svg class="ic" aria-hidden="true"><use href="#i-library"></use></svg
+            ><span data-i18n="nav.decklib">Library</span>
           </button>
-          <button type="button" class="nav-btn" data-tab="arena" data-i18n="nav.arena">
-            Arena
+          <button type="button" class="nav-btn" data-tab="matches">
+            <svg class="ic" aria-hidden="true"><use href="#i-matches"></use></svg
+            ><span data-i18n="nav.matches">Matches</span>
           </button>
-          <button type="button" class="nav-btn" data-tab="settings" data-i18n="nav.settings">
-            Settings
+          <button type="button" class="nav-btn" data-tab="arena">
+            <svg class="ic" aria-hidden="true"><use href="#i-arena"></use></svg
+            ><span data-i18n="nav.arena">Arena</span>
+          </button>
+          <button type="button" class="nav-btn" data-tab="settings">
+            <svg class="ic" aria-hidden="true"><use href="#i-settings"></use></svg
+            ><span data-i18n="nav.settings">Settings</span>
           </button>
         </nav>
+        <button type="button" id="health-pill" class="health-pill hidden">
+          <svg class="ic" aria-hidden="true"><use href="#i-ok-f"></use></svg>
+          <span class="txt"></span>
+        </button>
+        <div class="readiness hidden">
+          <span class="txt"></span>
+          <div class="readiness-bar"><i></i></div>
+        </div>
         <div id="sidebar-footer">
           <span id="version">v0.9.0</span>
+          <button
+            type="button"
+            id="btn-lang-quick"
+            class="btn icon xs"
+            aria-label="切换语言 / Switch language"
+            data-tip="切换语言 / Switch language"
+          >
+            <svg class="ic" aria-hidden="true"><use href="#i-external"></use></svg>
+          </button>
         </div>
       </aside>
 
       <main id="content">
-        <!-- 状态 -->
-        <section id="tab-status" class="tab active">
-          <h1 data-i18n="status.title">Status</h1>
-          <div class="grid">
-            <div class="card">
-              <div class="kv">
-                <span class="k" data-i18n="status.hsPath"></span
-                ><span class="v" id="st-hspath">—</span>
-              </div>
-              <div class="kv">
-                <span class="k" data-i18n="status.logsDir"></span
-                ><span class="v" id="st-logsdir">—</span>
-              </div>
-              <div class="kv">
-                <span class="k" data-i18n="status.process"></span
-                ><span class="v" id="st-process">—</span>
-              </div>
-              <div class="kv">
-                <span class="k" data-i18n="status.scene"></span
-                ><span class="v" id="st-scene">—</span>
-              </div>
-              <div class="kv">
-                <span class="k" data-i18n="status.logConfig"></span
-                ><span class="v" id="st-logconfig">—</span>
-              </div>
-              <div class="kv">
-                <span class="k" data-i18n="status.cards"></span
-                ><span class="v" id="st-cards">—</span>
-              </div>
-              <div class="kv hidden" id="st-related-row">
-                <span class="k" data-i18n="status.related"></span
-                ><span class="v" id="st-related">—</span>
-              </div>
-              <div class="kv hidden" id="st-obs-row">
-                <span class="k" data-i18n="status.obs"></span><span class="v" id="st-obs">—</span>
-              </div>
-              <div class="kv hidden" id="st-twitch-row">
-                <span class="k" data-i18n="status.twitch"></span
-                ><span class="v" id="st-twitch">—</span>
-              </div>
-              <div class="kv hidden" id="st-http-overlay-row">
-                <span class="k" data-i18n="status.httpOverlay"></span
-                ><span class="v" id="st-http-overlay" style="user-select: all">—</span>
-              </div>
-              <div class="kv" id="st-cloud-row">
-                <span class="k" data-i18n="status.cloudStats"></span
-                ><span class="v" id="st-cloud">—</span>
-              </div>
-              <div class="kv hidden" id="st-mem-row">
-                <span class="k" data-i18n="status.memReader"></span
-                ><span class="v" id="st-mem">—</span>
-              </div>
-              <div class="kv hidden" id="st-mem-arena-row">
-                <span class="k" data-i18n="status.memReader.arenaDeckFrames"></span
-                ><span class="v" id="st-mem-arena">—</span>
-              </div>
-              <div class="kv hidden" id="st-update-row">
-                <span class="k" data-i18n="status.update"></span
-                ><span class="v ok" id="st-update">—</span>
-              </div>
-              <div class="kv hidden" id="st-hotkey-row">
-                <span class="k" data-i18n="status.hotkey"></span
-                ><span class="v err" id="st-hotkey">—</span>
-              </div>
-              <div class="kv hidden" id="st-autolaunch-row">
-                <span class="k" data-i18n="status.autoLaunch"></span
-                ><span class="v err" id="st-autolaunch">—</span>
-              </div>
-              <div class="kv hidden" id="st-http-token-row">
-                <span class="k" data-i18n="status.httpOverlay"></span
-                ><span class="v err" id="st-http-token">—</span>
-              </div>
-              <div class="kv hidden" id="st-ingest-row">
-                <span class="k" data-i18n="status.logIngest"></span
-                ><span class="v err" id="st-ingest">—</span>
-              </div>
-              <div class="kv hidden" id="st-pending-matches-row">
-                <span class="k" data-i18n="status.pendingMatches"></span
-                ><span class="v err" id="st-pending-matches">—</span>
-              </div>
-              <div class="kv hidden" id="st-store-row">
-                <span class="k" data-i18n="status.storeIssue"></span
-                ><span class="v err" id="st-store">—</span>
-              </div>
-              <div class="kv hidden" id="st-local-unresolved-row">
-                <span class="k" data-i18n="status.localUnresolved"></span
-                ><span class="v warn" id="st-local-unresolved">—</span>
-              </div>
-              <div class="kv" id="st-session-row">
-                <span class="k" data-i18n="session.title"></span
-                ><span class="v" id="st-session">—</span>
-              </div>
-            </div>
-            <div class="card">
-              <div class="btn-row">
-                <button type="button" id="btn-preview" class="btn primary"></button>
-                <button
-                  type="button"
-                  id="btn-refresh-cards"
-                  class="btn"
-                  data-i18n="btn.refreshCards"
-                ></button>
-                <button
-                  type="button"
-                  id="btn-open-logs"
-                  class="btn"
-                  data-i18n="btn.openLogs"
-                ></button>
-              </div>
-              <p class="hint" data-i18n="status.tip"></p>
+        <div id="banner-stack">
+          <!-- 致命错误横幅（R-02）：main() 失败 / 未处理拒绝 / 未捕获异常；文案由 app.ts 写入 -->
+          <div id="fatal-banner" class="fatal-banner hidden" role="alert">
+            <span id="fatal-banner-text"></span>
+            <button type="button" id="fatal-banner-dismiss" class="btn ghost">
+              <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+              ><span data-i18n="fatal.dismiss"></span>
+            </button>
+          </div>
+          <div id="clipboard-banner" class="clipboard-banner hidden" role="status">
+            <span id="clipboard-banner-text"></span>
+            <div class="clipboard-banner-actions">
+              <button type="button" id="clipboard-import" class="btn primary">
+                <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                ><span data-i18n="clipboard.import"></span>
+              </button>
+              <button type="button" id="clipboard-dismiss" class="btn ghost">
+                <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                ><span data-i18n="clipboard.dismiss"></span>
+              </button>
             </div>
           </div>
+          <!-- 更新横幅（§4.3 Banner 第三条）：文案与显隐由 TS 写入 -->
+          <div id="update-banner" class="banner info hidden" role="status">
+            <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg>
+            <span class="txt" id="update-banner-text"></span>
+            <button type="button" id="btn-update-view" class="btn secondary">
+              <svg class="ic" aria-hidden="true"><use href="#i-external"></use></svg>
+              <span data-i18n="banner.updateView"></span>
+            </button>
+            <button
+              type="button"
+              id="btn-update-dismiss"
+              class="btn ghost icon"
+              aria-label="关闭更新提示"
+              data-tip="关闭更新提示"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+        </div>
+        <!-- 状态 -->
+        <section id="tab-status" class="tab active">
+          <div class="page-head">
+            <h1 data-i18n="status.title">Status</h1>
+            <div class="page-tools"></div>
+          </div>
+
+          <!-- ① 就绪旅程（条件显示，内容由 TS 填） -->
+          <section id="onboard-card" class="card col-12 hidden">
+            <h2>
+              <span data-i18n="onboard.title"></span>
+              <span class="card-tools">
+                <button type="button" id="btn-onboard-dismiss" class="btn ghost">
+                  <span data-i18n="onboard.dismiss"></span>
+                </button>
+              </span>
+            </h2>
+            <div class="step" data-step="hsPath">
+              <span class="num"></span><span class="title" data-i18n="onboard.step.hsPath"></span
+              ><span class="state"></span><span class="act"></span>
+            </div>
+            <div class="step" data-step="logConfig">
+              <span class="num"></span><span class="title" data-i18n="onboard.step.logConfig"></span
+              ><span class="state"></span><span class="act"></span>
+            </div>
+            <div class="step" data-step="cards">
+              <span class="num"></span><span class="title" data-i18n="onboard.step.cards"></span
+              ><span class="state"></span><span class="act"></span>
+            </div>
+            <div class="step" data-step="preview">
+              <span class="num"></span><span class="title" data-i18n="onboard.step.preview"></span
+              ><span class="state"></span><span class="act"></span>
+            </div>
+            <div class="step" data-step="helpLevel">
+              <span class="num"></span><span class="title" data-i18n="onboard.step.helpLevel"></span
+              ><span class="state"></span>
+              <div class="act">
+                <div class="seg" id="onboard-help-level" role="radiogroup">
+                  <button
+                    type="button"
+                    class="seg-item"
+                    data-level="lean"
+                    role="radio"
+                    aria-checked="false"
+                  >
+                    <span data-i18n="onboard.helpLevel.lean"></span>
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-item"
+                    data-level="recommended"
+                    role="radio"
+                    aria-checked="false"
+                  >
+                    <span data-i18n="onboard.helpLevel.recommended"></span>
+                  </button>
+                  <button
+                    type="button"
+                    class="seg-item"
+                    data-level="all"
+                    role="radio"
+                    aria-checked="false"
+                  >
+                    <span data-i18n="onboard.helpLevel.all"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="seg-help">
+              <p class="hint" data-i18n="onboard.helpLevel.leanDesc"></p>
+              <p class="hint" data-i18n="onboard.helpLevel.recommendedDesc"></p>
+              <p class="hint" data-i18n="onboard.helpLevel.allDesc"></p>
+            </div>
+          </section>
+
+          <!-- ② 健康总览 -->
+          <div class="card status-hero col-12">
+            <svg class="ic lg" aria-hidden="true"><use href="#i-ok-f"></use></svg>
+            <span class="lead" id="status-hero-lead"></span>
+            <div class="btn-row">
+              <button type="button" id="btn-preview" class="btn primary">
+                <svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg><span></span>
+              </button>
+              <button type="button" id="btn-refresh-cards" class="btn">
+                <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                ><span data-i18n="btn.refreshCards"></span>
+              </button>
+              <button type="button" id="btn-open-logs" class="btn">
+                <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
+                ><span data-i18n="btn.openLogs"></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- ③ 四组状态行 -->
+          <section class="st-group col-12" data-group="game">
+            <h2><span data-i18n="status.group.game"></span><span class="normal"></span></h2>
+            <div class="kv">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.hsPath"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-hspath"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.logsDir"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-logsdir"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.process"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-process"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.scene"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-scene"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.logConfig"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-logconfig"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+          </section>
+
+          <section class="st-group col-12" data-group="data">
+            <h2><span data-i18n="status.group.data"></span><span class="normal"></span></h2>
+            <div class="kv">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.cards"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-cards"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-related-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.related"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-related"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-update-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-info-f"></use></svg
+              ><span class="k" data-i18n="status.update"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v ok" id="st-update"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-store-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
+              ><span class="k" data-i18n="status.storeIssue"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v err" id="st-store"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-pending-matches-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-warn-f"></use></svg
+              ><span class="k" data-i18n="status.pendingMatches"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v err" id="st-pending-matches"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-ingest-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
+              ><span class="k" data-i18n="status.logIngest"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v err" id="st-ingest"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-local-unresolved-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-unknown"></use></svg
+              ><span class="k" data-i18n="status.localUnresolved"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v warn" id="st-local-unresolved"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+          </section>
+
+          <section class="st-group col-12" data-group="integrations">
+            <h2><span data-i18n="status.group.integrations"></span><span class="normal"></span></h2>
+            <div class="kv hidden" id="st-obs-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.obs"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-obs"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-twitch-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.twitch"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-twitch"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-http-overlay-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.httpOverlay"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-http-overlay" style="user-select: all"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-http-token-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
+              ><span class="k" data-i18n="status.httpOverlay"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v err" id="st-http-token"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv" id="st-cloud-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.cloudStats"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-cloud"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-mem-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.memReader"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-mem"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-mem-arena-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.memReader.arenaDeckFrames"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-mem-arena"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+          </section>
+
+          <section class="st-group col-12" data-group="system">
+            <h2><span data-i18n="status.group.system"></span><span class="normal"></span></h2>
+            <div class="kv hidden" id="st-hotkey-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
+              ><span class="k" data-i18n="status.hotkey"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v err" id="st-hotkey"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-autolaunch-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
+              ><span class="k" data-i18n="status.autoLaunch"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v err" id="st-autolaunch"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+          </section>
+
+          <!-- ④ 今日会话指标条（#st-session-row 契约节点搬进首格，不新建） -->
+          <div class="metric-strip col-12" id="status-session-strip">
+            <div class="metric" data-metric="session">
+              <div class="kv" id="st-session-row">
+                <span class="k" data-i18n="session.title"
+                  ><span class="skel" style="width: 48px"></span></span
+                ><span class="v" id="st-session"
+                  ><span class="skel" style="width: 60px"></span
+                ></span>
+              </div>
+              <div class="sub" id="st-session-sub"></div>
+            </div>
+            <div class="metric mini" data-metric="bgAvg">
+              <div class="label" data-i18n="session.metric.bgAvg"></div>
+              <div class="value empty" id="st-session-bgavg">—</div>
+            </div>
+            <div class="metric mini" data-metric="bgTop4">
+              <div class="label" data-i18n="session.metric.bgTop4"></div>
+              <div class="value empty" id="st-session-bgtop4">—</div>
+            </div>
+            <div class="metric mini" data-metric="bgTop1">
+              <div class="label" data-i18n="session.metric.bgTop1"></div>
+              <div class="value empty" id="st-session-bgtop1">—</div>
+            </div>
+          </div>
+
+          <!-- ⑤ 提示 -->
+          <p class="note info col-12">
+            <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg
+            ><span data-i18n="status.tip"></span>
+          </p>
         </section>
 
         <!-- 卡组 -->
         <section id="tab-deck" class="tab">
-          <h1 data-i18n="deck.title">Current deck</h1>
-          <div class="card" id="deck-info">
-            <div id="deck-meta">—</div>
-            <div id="deck-matchup" class="bar-stats"></div>
-            <div id="deck-cards" class="deck-list"></div>
+          <div class="page-head">
+            <h1 data-i18n="deck.title">Current deck</h1>
+            <div class="page-tools"></div>
           </div>
-          <div class="card">
-            <h2 data-i18n="deck.import.title"></h2>
-            <label>
-              <span data-i18n="deck.import.label"></span>
-              <textarea
-                id="deck-import"
-                rows="3"
-                data-i18n-placeholder="deck.import.placeholder"
-              ></textarea>
-            </label>
-            <div class="btn-row">
-              <button
-                type="button"
-                id="btn-import"
-                class="btn primary"
-                data-i18n="btn.import"
-              ></button>
-              <button
-                type="button"
-                id="btn-clear-manual"
-                class="btn"
-                data-i18n="btn.clearManual"
-              ></button>
+          <div class="card-grid col-7">
+            <div class="card" id="deck-info">
+              <div id="deck-meta">—</div>
+            </div>
+            <div id="deck-empty" class="empty-state hidden">
+              <svg class="ic" aria-hidden="true"><use href="#i-deck"></use></svg>
+              <div class="title" data-i18n="deck.empty.title"></div>
+              <div class="desc" data-i18n="deck.empty.desc"></div>
+              <div class="btn-row">
+                <button type="button" id="btn-deck-paste" class="btn primary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                  ><span data-i18n="deck.empty.paste"></span>
+                </button>
+              </div>
+            </div>
+            <div class="card" id="deck-cards-card">
+              <div id="deck-cards" class="deck-list"></div>
+            </div>
+          </div>
+          <aside class="card-grid is-sticky col-5">
+            <div class="card">
+              <h2 data-i18n="deck.import.title"></h2>
+              <label>
+                <span data-i18n="deck.import.label"></span>
+                <textarea
+                  id="deck-import"
+                  rows="3"
+                  data-i18n-placeholder="deck.import.placeholder"
+                ></textarea>
+              </label>
+              <div class="btn-row">
+                <button type="button" id="btn-import" class="btn primary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                  ><span data-i18n="btn.import"></span>
+                </button>
+                <button type="button" id="btn-clear-manual" class="btn">
+                  <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg
+                  ><span data-i18n="btn.clearManual"></span>
+                </button>
+              </div>
               <span id="import-msg" class="form-msg"></span>
             </div>
-          </div>
-          <div class="card">
-            <h2 data-i18n="oppdeck.title"></h2>
-            <label>
-              <span data-i18n="oppdeck.label"></span>
-              <textarea
-                id="opp-deck-import"
-                rows="3"
-                data-i18n-placeholder="oppdeck.placeholder"
-              ></textarea>
-            </label>
-            <div class="btn-row">
-              <button
-                type="button"
-                id="btn-import-opp"
-                class="btn primary"
-                data-i18n="btn.importOpp"
-              ></button>
-              <button
-                type="button"
-                id="btn-clear-opp"
-                class="btn"
-                data-i18n="btn.clearOpp"
-              ></button>
+            <div class="card">
+              <h2 data-i18n="oppdeck.title"></h2>
+              <label>
+                <span data-i18n="oppdeck.label"></span>
+                <textarea
+                  id="opp-deck-import"
+                  rows="3"
+                  data-i18n-placeholder="oppdeck.placeholder"
+                ></textarea>
+              </label>
+              <div class="btn-row">
+                <button type="button" id="btn-import-opp" class="btn primary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                  ><span data-i18n="btn.importOpp"></span>
+                </button>
+                <button type="button" id="btn-clear-opp" class="btn">
+                  <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg
+                  ><span data-i18n="btn.clearOpp"></span>
+                </button>
+              </div>
               <span id="opp-import-msg" class="form-msg"></span>
             </div>
-          </div>
+            <div class="card">
+              <h2>
+                <span data-i18n="deck.matchupTitle"></span
+                ><span class="t-meta t-3" id="deck-matchup-sample"></span>
+              </h2>
+              <div id="deck-matchup" class="bar-stats"></div>
+            </div>
+          </aside>
         </section>
 
         <!-- 卡组库 -->
         <section id="tab-decklib" class="tab">
-          <h1 data-i18n="nav.decklib">Library</h1>
-          <div class="card">
-            <h2 data-i18n="decklib.add"></h2>
-            <div class="decklib-form">
-              <label>
-                <span data-i18n="decklib.name"></span>
-                <input
-                  type="text"
-                  id="decklib-name"
-                  data-i18n-placeholder="decklib.namePlaceholder"
-                />
-              </label>
-              <label>
-                <span data-i18n="decklib.code"></span>
-                <textarea
-                  id="decklib-code"
-                  rows="2"
-                  data-i18n-placeholder="decklib.codePlaceholder"
-                ></textarea>
-              </label>
+          <div class="page-head">
+            <h1 data-i18n="nav.decklib">Library</h1>
+            <div class="page-tools"></div>
+          </div>
+          <div class="seg col-12" id="decklib-nav">
+            <button type="button" class="seg-item" data-anchor="decklib-list">
+              <span data-i18n="decklib.nav.list"></span>
+            </button>
+            <button type="button" class="seg-item" data-anchor="decklib-form">
+              <span data-i18n="decklib.nav.add"></span>
+            </button>
+            <button type="button" class="seg-item" data-anchor="builder-section">
+              <span data-i18n="decklib.nav.builder"></span>
+            </button>
+          </div>
+          <div class="card-grid col-8">
+            <div id="decklib-list"></div>
+            <div id="decklib-empty" class="empty-state">
+              <svg class="ic" aria-hidden="true"><use href="#i-library"></use></svg>
+              <div class="title" data-i18n="decklib.empty"></div>
+              <div class="desc" data-i18n="decklib.emptyDesc"></div>
               <div class="btn-row">
-                <button
-                  type="button"
-                  id="btn-decklib-add"
-                  class="btn primary"
-                  data-i18n="decklib.save"
-                ></button>
-                <button
-                  type="button"
-                  id="btn-decklib-save-current"
-                  class="btn"
-                  data-i18n="decklib.saveCurrent"
-                ></button>
+                <button type="button" id="btn-decklib-empty-add" class="btn primary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg
+                  ><span data-i18n="decklib.add"></span>
+                </button>
+                <button type="button" id="btn-decklib-empty-save-current" class="btn secondary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                  ><span data-i18n="decklib.saveCurrent"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <aside class="card-grid is-sticky col-4">
+            <div class="card" id="decklib-form">
+              <h2 data-i18n="decklib.add"></h2>
+              <div class="decklib-form">
+                <label>
+                  <span data-i18n="decklib.name"></span>
+                  <input
+                    type="text"
+                    id="decklib-name"
+                    data-i18n-placeholder="decklib.namePlaceholder"
+                  />
+                </label>
+                <label>
+                  <span data-i18n="decklib.code"></span>
+                  <textarea
+                    id="decklib-code"
+                    rows="2"
+                    data-i18n-placeholder="decklib.codePlaceholder"
+                  ></textarea>
+                </label>
+                <div class="btn-row">
+                  <button type="button" id="btn-decklib-add" class="btn primary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg
+                    ><span data-i18n="decklib.save"></span>
+                  </button>
+                  <button type="button" id="btn-decklib-save-current" class="btn">
+                    <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                    ><span data-i18n="decklib.saveCurrent"></span>
+                  </button>
+                  <button type="button" id="btn-decklib-retry" class="btn ghost hidden">
+                    <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                    ><span data-i18n="decklib.retry"></span>
+                  </button>
+                </div>
                 <span id="decklib-msg" class="form-msg"></span>
-                <button
-                  type="button"
-                  id="btn-decklib-retry"
-                  class="btn ghost hidden"
-                  data-i18n="decklib.retry"
-                ></button>
               </div>
             </div>
-          </div>
-          <div id="decklib-list"></div>
-          <p id="decklib-empty" class="empty-state" data-i18n="decklib.empty"></p>
-          <div class="card">
-            <h2 data-i18n="builder.title"></h2>
-            <p class="hint" data-i18n="builder.hint"></p>
-            <div class="decklib-form">
-              <div class="matches-filters">
-                <label>
-                  <span data-i18n="builder.hero"></span>
-                  <select id="builder-hero"></select>
-                </label>
-                <label>
-                  <span data-i18n="builder.format"></span>
-                  <select id="builder-format">
-                    <option value="2" data-i18n="ft.FT_STANDARD"></option>
-                    <option value="1" data-i18n="ft.FT_WILD"></option>
-                  </select>
-                </label>
-                <label>
-                  <span data-i18n="builder.type"></span>
-                  <select id="builder-type">
-                    <option value="" data-i18n="matches.filter.all"></option>
-                    <option value="MINION" data-i18n="analysis.minion"></option>
-                    <option value="SPELL" data-i18n="analysis.spell"></option>
-                    <option value="WEAPON" data-i18n="analysis.weapon"></option>
-                    <option value="LOCATION" data-i18n="analysis.location"></option>
-                  </select>
-                </label>
-                <label>
-                  <span data-i18n="builder.rarity"></span>
-                  <select id="builder-rarity">
-                    <option value="" data-i18n="matches.filter.all"></option>
-                    <option value="COMMON" data-i18n="analysis.rarity.common"></option>
-                    <option value="RARE" data-i18n="analysis.rarity.rare"></option>
-                    <option value="EPIC" data-i18n="analysis.rarity.epic"></option>
-                    <option value="LEGENDARY" data-i18n="analysis.rarity.legendary"></option>
-                  </select>
-                </label>
-                <label>
-                  <span data-i18n="builder.cost"></span>
-                  <select id="builder-cost">
-                    <option value="" data-i18n="matches.filter.all"></option>
-                    <option value="0">0</option>
-                    <option value="1">1</option>
-                    <option value="2">2</option>
-                    <option value="3">3</option>
-                    <option value="4">4</option>
-                    <option value="5">5</option>
-                    <option value="6">6</option>
-                    <option value="7+" data-i18n="builder.cost7"></option>
-                  </select>
-                </label>
+          </aside>
+          <section id="builder-section" class="col-12">
+            <div class="card">
+              <h2 data-i18n="builder.title"></h2>
+              <p class="hint" data-i18n="builder.hint"></p>
+              <div class="decklib-form">
+                <div class="toolbar">
+                  <div class="matches-filters">
+                    <label>
+                      <span data-i18n="builder.hero"></span>
+                      <select id="builder-hero"></select>
+                    </label>
+                    <label>
+                      <span data-i18n="builder.format"></span>
+                      <select id="builder-format">
+                        <option value="2" data-i18n="ft.FT_STANDARD"></option>
+                        <option value="1" data-i18n="ft.FT_WILD"></option>
+                      </select>
+                    </label>
+                    <label>
+                      <span data-i18n="builder.type"></span>
+                      <select id="builder-type">
+                        <option value="" data-i18n="matches.filter.all"></option>
+                        <option value="MINION" data-i18n="analysis.minion"></option>
+                        <option value="SPELL" data-i18n="analysis.spell"></option>
+                        <option value="WEAPON" data-i18n="analysis.weapon"></option>
+                        <option value="LOCATION" data-i18n="analysis.location"></option>
+                      </select>
+                    </label>
+                    <label>
+                      <span data-i18n="builder.rarity"></span>
+                      <select id="builder-rarity">
+                        <option value="" data-i18n="matches.filter.all"></option>
+                        <option value="COMMON" data-i18n="analysis.rarity.common"></option>
+                        <option value="RARE" data-i18n="analysis.rarity.rare"></option>
+                        <option value="EPIC" data-i18n="analysis.rarity.epic"></option>
+                        <option value="LEGENDARY" data-i18n="analysis.rarity.legendary"></option>
+                      </select>
+                    </label>
+                    <label>
+                      <span data-i18n="builder.cost"></span>
+                      <select id="builder-cost">
+                        <option value="" data-i18n="matches.filter.all"></option>
+                        <option value="0">0</option>
+                        <option value="1">1</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4">4</option>
+                        <option value="5">5</option>
+                        <option value="6">6</option>
+                        <option value="7+" data-i18n="builder.cost7"></option>
+                      </select>
+                    </label>
+                  </div>
+                  <label class="builder-search-label">
+                    <span data-i18n="builder.search"></span>
+                    <span class="input-wrap">
+                      <svg class="ic prefix" aria-hidden="true"><use href="#i-search"></use></svg>
+                      <input
+                        type="search"
+                        id="builder-search"
+                        data-i18n-placeholder="builder.searchPlaceholder"
+                      />
+                    </span>
+                  </label>
+                </div>
+                <p
+                  id="builder-standard-stale"
+                  class="hint hidden"
+                  data-i18n="builder.standardSetsStale"
+                ></p>
+                <div id="builder-results" class="deck-list"></div>
+                <div class="builder-draft">
+                  <svg
+                    class="builder-ring"
+                    viewBox="0 0 32 32"
+                    width="32"
+                    height="32"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="16"
+                      cy="16"
+                      r="14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="3"
+                      opacity="0.18"
+                    ></circle>
+                    <circle
+                      class="fg"
+                      cx="16"
+                      cy="16"
+                      r="14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                      stroke-dasharray="0 88"
+                      transform="rotate(-90 16 16)"
+                    ></circle>
+                  </svg>
+                  <div id="builder-meta"></div>
+                </div>
+                <div id="builder-list" class="deck-list"></div>
+                <div class="btn-row">
+                  <button type="button" id="btn-builder-encode" class="btn primary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-copy"></use></svg
+                    ><span data-i18n="builder.encode"></span>
+                  </button>
+                  <button type="button" id="btn-builder-save" class="btn">
+                    <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                    ><span data-i18n="builder.saveLib"></span>
+                  </button>
+                  <button type="button" id="btn-builder-copy" class="btn">
+                    <svg class="ic" aria-hidden="true"><use href="#i-copy"></use></svg
+                    ><span data-i18n="builder.copy"></span>
+                  </button>
+                  <button type="button" id="btn-builder-clear" class="btn ghost">
+                    <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg
+                    ><span data-i18n="builder.clear"></span>
+                  </button>
+                  <span id="builder-msg" class="form-msg"></span>
+                </div>
+                <div class="input-wrap builder-code-wrap">
+                  <textarea id="builder-code" rows="2" readonly></textarea>
+                  <button
+                    type="button"
+                    id="btn-builder-code-copy"
+                    class="btn icon sm suffix"
+                    aria-label="复制卡组码 / Copy deck code"
+                  >
+                    <svg class="ic" aria-hidden="true"><use href="#i-copy"></use></svg>
+                  </button>
+                </div>
               </div>
-              <label class="builder-search-label">
-                <span data-i18n="builder.search"></span>
-                <input
-                  type="search"
-                  id="builder-search"
-                  data-i18n-placeholder="builder.searchPlaceholder"
-                />
-              </label>
-              <p
-                id="builder-standard-stale"
-                class="hint hidden"
-                data-i18n="builder.standardSetsStale"
-              ></p>
-              <div id="builder-results" class="deck-list"></div>
-              <div id="builder-meta"></div>
-              <div id="builder-list" class="deck-list"></div>
-              <div class="btn-row">
-                <button
-                  type="button"
-                  id="btn-builder-encode"
-                  class="btn primary"
-                  data-i18n="builder.encode"
-                ></button>
-                <button
-                  type="button"
-                  id="btn-builder-save"
-                  class="btn"
-                  data-i18n="builder.saveLib"
-                ></button>
-                <button
-                  type="button"
-                  id="btn-builder-copy"
-                  class="btn"
-                  data-i18n="builder.copy"
-                ></button>
-                <button
-                  type="button"
-                  id="btn-builder-clear"
-                  class="btn ghost"
-                  data-i18n="builder.clear"
-                ></button>
-                <span id="builder-msg" class="form-msg"></span>
-              </div>
-              <textarea id="builder-code" rows="2" readonly></textarea>
             </div>
-          </div>
+          </section>
         </section>
 
         <!-- 战绩 -->
         <section id="tab-matches" class="tab">
-          <h1 data-i18n="matches.title">Matches</h1>
-          <p id="matches-scope" class="hint" data-i18n="stats.activeScopeHint"></p>
-          <div class="card">
-            <div class="matches-filters">
-              <label>
-                <span data-i18n="matches.filter.mode"></span>
+          <div class="page-head">
+            <h1 data-i18n="matches.title">Matches</h1>
+            <div class="page-tools">
+              <button type="button" id="btn-export-csv" class="btn secondary">
+                <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                ><span data-i18n="btn.exportCsv"></span>
+              </button>
+              <button type="button" id="btn-backup" class="btn secondary">
+                <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg
+                ><span data-i18n="btn.backup"></span>
+              </button>
+              <button type="button" id="btn-share-image" class="btn secondary">
+                <svg class="ic" aria-hidden="true"><use href="#i-share"></use></svg
+                ><span data-i18n="matches.shareImage"></span>
+              </button>
+              <span id="matches-io-msg" class="hint"></span>
+            </div>
+          </div>
+          <p id="matches-scope" class="note info col-12">
+            <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg
+            ><span data-i18n="stats.activeScopeHint"></span>
+          </p>
+          <div class="card col-12">
+            <div class="filter-bar matches-filters">
+              <label class="fb-field">
+                <span class="t-meta t-3" data-i18n="matches.filter.mode"></span>
                 <select id="match-filter-mode"></select>
               </label>
-              <label>
-                <span data-i18n="matches.filter.myClass"></span>
+              <label class="fb-field">
+                <span class="t-meta t-3" data-i18n="matches.filter.myClass"></span>
                 <select id="match-filter-class"></select>
               </label>
-              <label>
-                <span data-i18n="matches.filter.oppClass"></span>
+              <label class="fb-field">
+                <span class="t-meta t-3" data-i18n="matches.filter.oppClass"></span>
                 <select id="match-filter-oppclass"></select>
               </label>
-              <label>
-                <span data-i18n="matches.filter.format"></span>
-                <select id="match-filter-format"></select>
-              </label>
-              <label>
-                <span data-i18n="matches.filter.month"></span>
-                <select id="match-filter-month"></select>
-              </label>
-              <label>
-                <span data-i18n="matches.filter.result"></span>
+              <label class="fb-field">
+                <span class="t-meta t-3" data-i18n="matches.filter.result"></span>
                 <select id="match-filter-result">
                   <option value="" data-i18n="matches.filter.all"></option>
                   <option value="WON" data-i18n="matches.filter.won"></option>
@@ -2518,96 +2846,131 @@
                   <option value="TIED" data-i18n="matches.filter.tied"></option>
                 </select>
               </label>
-              <label>
-                <span data-i18n="matches.filter.oppName"></span>
-                <input
-                  id="match-filter-opp"
-                  type="search"
-                  autocomplete="off"
-                  spellcheck="false"
-                  data-i18n-placeholder="matches.filter.oppNamePh"
-                />
-              </label>
-              <label>
-                <span data-i18n="matches.filter.note"></span>
-                <input
-                  id="match-filter-note"
-                  type="search"
-                  autocomplete="off"
-                  spellcheck="false"
-                  data-i18n-placeholder="matches.filter.notePh"
-                />
-              </label>
-              <label>
-                <span data-i18n="matches.filter.coinPlay"></span>
-                <select id="match-filter-coinplay">
-                  <option value="" data-i18n="matches.filter.all"></option>
-                  <option value="play" data-i18n="matches.filter.play"></option>
-                  <option value="coin" data-i18n="matches.filter.coin"></option>
-                </select>
-              </label>
-              <label>
-                <span data-i18n="matches.filter.duration"></span>
-                <select id="match-filter-duration">
-                  <option value="" data-i18n="matches.filter.all"></option>
-                  <option value="short" data-i18n="matches.filter.durShort"></option>
-                  <option value="mid" data-i18n="matches.filter.durMid"></option>
-                  <option value="long" data-i18n="matches.filter.durLong"></option>
-                </select>
-              </label>
+              <button type="button" id="btn-filter-more" class="btn secondary">
+                <svg class="ic" aria-hidden="true"><use href="#i-filter"></use></svg
+                ><span data-i18n="matches.filterMore"></span>
+              </button>
+              <button type="button" id="btn-filter-clear" class="btn ghost">
+                <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
+                ><span data-i18n="matches.clearFilters"></span>
+              </button>
+              <div class="filter-bar filter-bar-more hidden">
+                <label class="fb-field">
+                  <span class="t-meta t-3" data-i18n="matches.filter.format"></span>
+                  <select id="match-filter-format"></select>
+                </label>
+                <label class="fb-field">
+                  <span class="t-meta t-3" data-i18n="matches.filter.month"></span>
+                  <select id="match-filter-month"></select>
+                </label>
+                <label class="fb-field">
+                  <span class="t-meta t-3" data-i18n="matches.filter.coinPlay"></span>
+                  <select id="match-filter-coinplay">
+                    <option value="" data-i18n="matches.filter.all"></option>
+                    <option value="play" data-i18n="matches.filter.play"></option>
+                    <option value="coin" data-i18n="matches.filter.coin"></option>
+                  </select>
+                </label>
+                <label class="fb-field">
+                  <span class="t-meta t-3" data-i18n="matches.filter.duration"></span>
+                  <select id="match-filter-duration">
+                    <option value="" data-i18n="matches.filter.all"></option>
+                    <option value="short" data-i18n="matches.filter.durShort"></option>
+                    <option value="mid" data-i18n="matches.filter.durMid"></option>
+                    <option value="long" data-i18n="matches.filter.durLong"></option>
+                  </select>
+                </label>
+                <label class="fb-field">
+                  <span class="t-meta t-3" data-i18n="matches.filter.oppName"></span>
+                  <input
+                    id="match-filter-opp"
+                    type="search"
+                    autocomplete="off"
+                    spellcheck="false"
+                    data-i18n-placeholder="matches.filter.oppNamePh"
+                  />
+                </label>
+                <label class="fb-field">
+                  <span class="t-meta t-3" data-i18n="matches.filter.note"></span>
+                  <input
+                    id="match-filter-note"
+                    type="search"
+                    autocomplete="off"
+                    spellcheck="false"
+                    data-i18n-placeholder="matches.filter.notePh"
+                  />
+                </label>
+              </div>
             </div>
-            <div id="winrate" class="winrate"></div>
             <p class="hint" data-i18n="matches.exportScope"></p>
-            <div class="matches-actions btn-row">
-              <button
-                type="button"
-                id="btn-export-csv"
-                class="btn"
-                data-i18n="btn.exportCsv"
-              ></button>
-              <button type="button" id="btn-backup" class="btn" data-i18n="btn.backup"></button>
-              <button
-                type="button"
-                id="btn-share-image"
-                class="btn"
-                data-i18n="matches.shareImage"
-              ></button>
-              <span id="matches-io-msg" class="hint"></span>
+          </div>
+          <div class="metric-row col-12">
+            <div class="metric">
+              <span class="label" data-i18n="matches.metric.winrate"></span>
+              <div id="winrate" class="value winrate"></div>
+              <span class="sub" id="winrate-sub"></span>
             </div>
-            <div class="card stats-card matches-trend">
-              <div class="trend-head">
-                <h2 data-i18n="matches.trend"></h2>
-                <span id="matches-streak" class="streak-badge" style="display: none"></span>
-              </div>
-              <div id="matches-trend-chart" class="trend-chart"></div>
-              <div id="matches-rank-chart" class="rank-chart" style="display: none"></div>
+            <div class="metric">
+              <span class="label" data-i18n="matches.metric.games"></span>
+              <span class="value" id="matches-games"></span>
+              <span class="sub" id="matches-games-sub"></span>
             </div>
-            <div class="stats-grid">
-              <div class="card stats-card">
-                <h2 data-i18n="matches.byClass"></h2>
-                <div id="stats-by-class" class="bar-stats"></div>
-              </div>
-              <div class="card stats-card">
-                <h2 data-i18n="matches.vsClass"></h2>
-                <div id="stats-vs-class" class="bar-stats"></div>
-              </div>
-              <div class="card stats-card">
-                <h2 data-i18n="matches.byCoin"></h2>
-                <div id="stats-by-coin" class="bar-stats"></div>
-              </div>
-              <div class="card stats-card">
-                <h2 data-i18n="matches.byDuration"></h2>
-                <div id="stats-by-duration" class="bar-stats"></div>
+            <div class="metric">
+              <span class="label" data-i18n="matches.metric.streak"></span>
+              <span id="matches-streak" class="value streak-badge" style="display: none"></span>
+            </div>
+            <div class="metric">
+              <span class="label" data-i18n="matches.metric.bgAvg"></span>
+              <span class="value" id="matches-bg-avg"></span>
+            </div>
+          </div>
+          <div class="card stats-card matches-trend chart col-12">
+            <div class="trend-head">
+              <h2 data-i18n="matches.trend"></h2>
+              <div class="legend">
+                <span class="legend-item"
+                  ><i class="sw win"></i><span data-i18n="matches.filter.won"></span
+                ></span>
+                <span class="legend-item"
+                  ><i class="sw tie"></i><span data-i18n="matches.filter.tied"></span
+                ></span>
+                <span class="legend-item"
+                  ><i class="sw loss"></i><span data-i18n="matches.filter.lost"></span
+                ></span>
               </div>
             </div>
-            <div
-              id="matches-bg-stats"
-              class="card stats-card matches-bg-stats"
-              style="display: none"
-            >
-              <h2 data-i18n="matches.bgTitle"></h2>
-              <div id="matches-bg-overview" class="bg-overview"></div>
-              <table id="matches-bg-heroes" class="bg-heroes-table">
+            <div id="matches-trend-chart" class="trend-chart cols"></div>
+            <div class="axis" id="matches-trend-axis" aria-hidden="true"></div>
+            <div class="chart-ticks" id="matches-trend-ticks" aria-hidden="true"></div>
+            <div id="matches-rank-chart" class="rank-chart" style="display: none"></div>
+          </div>
+          <div class="stats-grid col-12">
+            <div class="card stats-card">
+              <h2 data-i18n="matches.byClass"></h2>
+              <div id="stats-by-class" class="bar-stats"></div>
+            </div>
+            <div class="card stats-card">
+              <h2 data-i18n="matches.vsClass"></h2>
+              <div id="stats-vs-class" class="bar-stats"></div>
+            </div>
+            <div class="card stats-card">
+              <h2 data-i18n="matches.byCoin"></h2>
+              <div id="stats-by-coin" class="bar-stats"></div>
+            </div>
+            <div class="card stats-card">
+              <h2 data-i18n="matches.byDuration"></h2>
+              <div id="stats-by-duration" class="bar-stats"></div>
+            </div>
+          </div>
+          <div
+            id="matches-bg-stats"
+            class="card stats-card matches-bg-stats col-12"
+            style="display: none"
+          >
+            <h2 data-i18n="matches.bgTitle"></h2>
+            <div id="matches-bg-overview" class="bg-overview metric-row"></div>
+            <div class="table-wrap">
+              <table id="matches-bg-heroes" class="table bg-heroes-table">
                 <thead>
                   <tr>
                     <th data-i18n="matches.bgHero"></th>
@@ -2620,567 +2983,1180 @@
                 <tbody id="matches-bg-heroes-body"></tbody>
               </table>
             </div>
-            <p id="matches-cap" class="hint hidden"></p>
-            <div class="table-scroll">
-              <table id="matches-table">
-                <thead>
-                  <tr>
-                    <th data-i18n="matches.time"></th>
-                    <th data-i18n="matches.mode"></th>
-                    <th data-i18n="matches.my"></th>
-                    <th data-i18n="matches.opp"></th>
-                    <th data-i18n="matches.result"></th>
-                    <th data-i18n="matches.turns"></th>
-                    <th data-i18n="matches.duration"></th>
-                  </tr>
-                </thead>
-                <tbody id="matches-body"></tbody>
-              </table>
+          </div>
+          <div class="card col-12" id="matches-table-card">
+            <div class="card-tools">
+              <h2 data-i18n="matches.title"></h2>
+              <p id="matches-cap" class="hint hidden"></p>
             </div>
             <p id="matches-click-hint" class="hint" data-i18n="matches.clickHint">
               点击对局行可展开出牌明细与笔记
             </p>
-            <button
-              type="button"
-              id="btn-matches-more"
-              class="btn"
-              data-i18n="matches.loadOlder"
-            ></button>
-            <p id="matches-empty" class="empty-state" data-i18n="matches.empty"></p>
+            <div class="table-wrap">
+              <div class="table-scroll">
+                <table id="matches-table" class="table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="matches.time"></th>
+                      <th data-i18n="matches.mode"></th>
+                      <th data-i18n="matches.my"></th>
+                      <th data-i18n="matches.opp"></th>
+                      <th data-i18n="matches.result"></th>
+                      <th data-i18n="matches.turns"></th>
+                      <th data-i18n="matches.duration"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="matches-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <button type="button" id="btn-matches-more" class="btn ghost">
+              <svg class="ic" aria-hidden="true"><use href="#i-chevron-down"></use></svg
+              ><span data-i18n="matches.loadOlder"></span>
+            </button>
+            <div id="matches-empty" class="matches-empty">
+              <div class="empty-state" data-variant="filtered">
+                <svg class="ic" aria-hidden="true"><use href="#i-filter"></use></svg>
+                <div class="title" data-i18n="matches.empty.filtered"></div>
+                <div class="btn-row">
+                  <button type="button" id="btn-matches-empty-clear" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
+                    ><span data-i18n="matches.clearFilters"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="empty-state hidden" data-variant="none">
+                <svg class="ic" aria-hidden="true"><use href="#i-matches"></use></svg>
+                <div class="title" data-i18n="matches.empty.none"></div>
+                <div class="desc" data-i18n="matches.empty.noneDesc"></div>
+              </div>
+            </div>
           </div>
         </section>
 
         <!-- 竞技场：进行中 run 的曲线/参考面板由 app.ts 插入 #arena-list 卡片内 -->
         <section id="tab-arena" class="tab">
-          <h1 data-i18n="arena.title">竞技场轮抽</h1>
-          <div id="arena-legend" class="arena-legend hidden">
-            <span class="arena-legend-label" data-i18n="arena.wrLegend"></span>
-            <span class="arena-legend-item wr-high" data-i18n="arena.wrHigh"></span>
-            <span class="arena-legend-item wr-mid" data-i18n="arena.wrMid"></span>
-            <span class="arena-legend-item wr-low" data-i18n="arena.wrLow"></span>
+          <div class="page-head">
+            <h1 data-i18n="arena.title">竞技场轮抽</h1>
+            <div class="page-tools"></div>
           </div>
-          <div id="arena-list"></div>
-          <p id="arena-empty" class="empty-state" data-i18n="arena.empty"></p>
+          <div id="arena-legend" class="arena-legend hidden col-12">
+            <span class="arena-legend-label" data-i18n="arena.wrLegend"></span>
+            <span class="chip"
+              ><span class="shape pre good"></span><span data-i18n="arena.legend.high"></span
+            ></span>
+            <span class="chip"
+              ><span class="shape pre neutral"></span><span data-i18n="arena.legend.mid"></span
+            ></span>
+            <span class="chip"
+              ><span class="shape pre bad"></span><span data-i18n="arena.legend.low"></span
+            ></span>
+            <span class="chip"
+              ><span class="shape pre sample"></span><span data-i18n="arena.legend.lowSample"></span
+            ></span>
+          </div>
+          <div class="card-grid col-8" id="arena-main">
+            <div id="arena-list"></div>
+            <button type="button" id="btn-arena-more" class="btn ghost hidden">
+              <svg class="ic" aria-hidden="true"><use href="#i-chevron-down"></use></svg
+              ><span data-i18n="arena.loadMoreRuns"></span>
+            </button>
+            <div id="arena-empty" class="empty-state">
+              <svg class="ic" aria-hidden="true"><use href="#i-arena"></use></svg>
+              <div class="title" data-i18n="arena.empty"></div>
+              <div class="desc" data-i18n="arena.emptyDesc"></div>
+            </div>
+            <div id="arena-empty-err" class="empty-state err hidden">
+              <svg class="ic" aria-hidden="true"><use href="#i-err-f"></use></svg>
+              <div class="title" data-i18n="arena.loadFailed"></div>
+              <div class="btn-row">
+                <button type="button" id="btn-arena-retry" class="btn secondary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                  ><span data-i18n="arena.retry"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <aside class="card-grid is-sticky col-4" id="arena-side">
+            <div id="arena-season-host"></div>
+            <div id="arena-class-ladder-host"></div>
+            <div id="arena-high-wins-host"></div>
+          </aside>
         </section>
-
         <!-- 设置 -->
         <section id="tab-settings" class="tab">
-          <h1 data-i18n="settings.title">设置</h1>
-          <label class="settings-search">
-            <span data-i18n="settings.search"></span>
-            <input type="search" id="settings-search" data-i18n-placeholder="settings.searchPh" />
-          </label>
-          <div class="card settings">
-            <h2 class="settings-group" data-i18n="settings.group.overlay">悬浮层</h2>
-            <label class="row">
-              <span data-i18n="settings.overlayEnabled"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-overlay" data-setting="overlayEnabled" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.extraWindows"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-extra-windows" data-setting="extraWindows" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <p class="hint" data-i18n="settings.extraWindowsHint"></p>
-            <label class="row">
-              <span data-i18n="settings.showOpp"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-showopp" data-setting="showOpponentPanel" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.clickThrough"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-clickthrough"
-                  data-setting="clickThroughLocked" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.overlayScale"></span>
-              <span class="range-wrap"
-                ><input
-                  type="range"
-                  id="set-scale"
-                  data-setting="overlayScale"
-                  min="0.7"
-                  max="1.6"
-                  step="0.05" /><em id="set-scale-v"></em
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.overlayOpacity"></span>
-              <span class="range-wrap"
-                ><input
-                  type="range"
-                  id="set-opacity"
-                  data-setting="overlayOpacity"
-                  min="0.4"
-                  max="1"
-                  step="0.02" /><em id="set-opacity-v"></em
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.fontScale"></span>
-              <span class="range-wrap"
-                ><input
-                  type="range"
-                  id="set-font-scale"
-                  data-setting="overlayFontScale"
-                  min="0.85"
-                  max="1.3"
-                  step="0.05" /><em id="set-font-scale-v"></em
-              ></span>
-            </label>
-
-            <h2 class="settings-group" data-i18n="settings.group.modules">模块开关</h2>
-            <label class="row">
-              <span data-i18n="settings.showSecrets"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-secrets" data-setting="showSecrets" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showOppHand"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-opphand" data-setting="showOppHand" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showOppHandMarks"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-show-handmarks"
-                  data-setting="showOppHandMarks" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showCounters"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-counters" data-setting="showCounters" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <p class="hint" data-i18n="settings.counterModesHint"></p>
-            <fieldset class="counter-modes-wrap">
-              <legend data-i18n="settings.counterModes"></legend>
-              <label class="counter-modes-search">
-                <span data-i18n="settings.counterSearch"></span>
+          <div class="page-head">
+            <h1 data-i18n="settings.title">设置</h1>
+            <div class="page-tools">
+              <span class="input-wrap">
+                <svg class="ic prefix" aria-hidden="true"><use href="#i-search"></use></svg>
                 <input
                   type="search"
-                  id="counter-modes-search"
-                  data-i18n-placeholder="settings.counterSearchPh"
+                  id="settings-search"
+                  aria-label="搜索设置 / Search settings"
+                  data-i18n-placeholder="settings.searchPh"
                 />
+              </span>
+              <button type="button" id="btn-settings-new" class="chip">
+                <svg class="ic" aria-hidden="true"><use href="#i-sparkle"></use></svg
+                ><span data-i18n="settings.newInVersion"></span>
+              </button>
+            </div>
+          </div>
+          <nav class="settings-nav col-4">
+            <button type="button" class="nav-btn" data-group="appearance">
+              <svg class="ic" aria-hidden="true"><use href="#i-palette"></use></svg
+              ><span data-i18n="settings.group.appearance"></span>
+            </button>
+            <button type="button" class="nav-btn" data-group="overlay">
+              <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg
+              ><span data-i18n="settings.group.overlay"></span>
+            </button>
+            <button type="button" class="nav-btn" data-group="modules">
+              <svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg
+              ><span data-i18n="settings.group.modules"></span>
+            </button>
+            <button type="button" class="nav-btn" data-group="counters">
+              <svg class="ic" aria-hidden="true"><use href="#i-tier"></use></svg
+              ><span data-i18n="settings.group.counters"></span>
+            </button>
+            <button type="button" class="nav-btn" data-group="system">
+              <svg class="ic" aria-hidden="true"><use href="#i-settings"></use></svg
+              ><span data-i18n="settings.group.system"></span>
+            </button>
+            <button type="button" class="nav-btn" data-group="streamer">
+              <svg class="ic" aria-hidden="true"><use href="#i-eye"></use></svg
+              ><span data-i18n="settings.group.streamer"></span>
+            </button>
+            <button type="button" class="nav-btn" data-group="data">
+              <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
+              ><span data-i18n="settings.group.data"></span>
+            </button>
+            <div class="settings-nav-advanced">
+              <span class="lbl" data-i18n="settings.advanced"></span>
+              <label class="switch">
+                <input type="checkbox" id="set-advanced" />
+                <span class="track"></span>
               </label>
-              <div id="counter-modes" class="counter-modes"></div>
-            </fieldset>
-            <label class="row">
-              <span data-i18n="settings.showGrave"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-grave" data-setting="showGrave" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showTimer"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-timer" data-setting="showTimer" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showOppDeckGuess"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-show-oppdeckguess"
-                  data-setting="showOppDeckGuess" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showEffects"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-effects" data-setting="showEffects" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showPlayOrder"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-playorder" data-setting="showPlayOrder" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showBgPanel"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-bg" data-setting="showBgPanel" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showDiscover"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-discover" data-setting="showDiscover" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showSession"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-session" data-setting="showSession" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.showBgSim"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-show-bgsim" data-setting="showBgSim" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-
-            <h2 class="settings-group" data-i18n="settings.group.system">系统</h2>
-            <label class="row">
-              <span data-i18n="settings.language"></span>
-              <select id="set-lang">
-                <option value="zh-CN">简体中文</option>
-                <option value="en-US">English</option>
-              </select>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.autoDetect"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-autodetect" data-setting="autoDetectDeck" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row col">
-              <span data-i18n="settings.hsPath"></span>
-              <input type="text" id="set-hspath" data-setting="hsPath" spellcheck="false" />
-            </label>
-            <label class="row">
-              <span data-i18n="settings.notifyTurnFlash"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-notify-turn" data-setting="notifyTurnFlash" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.turnSound"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-turn-sound" data-setting="turnSound" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.turnSoundVolume"></span>
-              <span class="range-wrap"
-                ><input
-                  type="range"
-                  id="set-turn-volume"
-                  data-setting="turnSoundVolume"
-                  min="0.1"
-                  max="1"
-                  step="0.05" /><em id="set-turn-volume-v"></em
-              ></span>
-            </label>
-            <label class="row col">
-              <span data-i18n="settings.hotkey"></span>
-              <input
-                type="text"
-                id="set-hotkey"
-                data-setting="hotkeyToggleOverlay"
-                spellcheck="false"
-                placeholder="Alt+H"
-              />
-            </label>
-            <label class="row">
-              <span data-i18n="settings.tray"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-tray" data-setting="minimizeToTray" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.autoLaunch"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-autolaunch" data-setting="autoLaunch" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.clipboardWatch"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-clipboard" data-setting="clipboardWatch" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.checkUpdates"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-updates" data-setting="checkUpdates" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <!-- 更新源未配置时的提示，文案由 renderSettings 以 tOr 填充 -->
-            <p class="hint hidden" id="set-updates-nosource"></p>
-            <label class="row">
-              <span data-i18n="settings.cloudStats"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-cloud-stats"
-                  data-setting="cloudStatsEnabled" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.constructedRank"></span>
-              <select id="set-constructed-rank" data-setting="constructedRank">
-                <option value="legend-diamond" data-i18n="slice.legend-diamond"></option>
-                <option value="legend" data-i18n="slice.legend"></option>
-              </select>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.constructedTime"></span>
-              <select id="set-constructed-time" data-setting="constructedTime">
-                <option value="last-patch" data-i18n="slice.last-patch"></option>
-                <option value="past-seven" data-i18n="slice.past-seven"></option>
-                <option value="past-three" data-i18n="slice.past-three"></option>
-              </select>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.bgTimeSlice"></span>
-              <select id="set-bg-time" data-setting="bgTimeSlice">
-                <option value="last-patch" data-i18n="slice.last-patch"></option>
-                <option value="past-seven" data-i18n="slice.past-seven"></option>
-                <option value="past-three" data-i18n="slice.past-three"></option>
-              </select>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.arenaTimeSlice"></span>
-              <select id="set-arena-time" data-setting="arenaTimeSlice">
-                <option value="last-patch" data-i18n="slice.last-patch"></option>
-                <option value="current-season" data-i18n="slice.current-season"></option>
-                <option value="past-3" data-i18n="slice.past-3"></option>
-                <option value="past-7" data-i18n="slice.past-7"></option>
-                <option value="past-20" data-i18n="slice.past-20"></option>
-              </select>
-            </label>
-            <p class="hint" data-i18n="settings.arenaTimeSliceHint"></p>
-            <p class="hint" data-i18n="settings.bgMmrHint"></p>
-            <p class="hint" data-i18n="settings.cloudStatsHint"></p>
-            <label class="row">
-              <span data-i18n="settings.memoryReader"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-memory-reader"
-                  data-setting="memoryReaderEnabled" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <p class="hint" data-i18n="settings.memoryReaderHint"></p>
-
-            <h2 class="settings-group" data-i18n="settings.group.streamer">主播工具</h2>
-            <label class="row">
-              <span data-i18n="settings.streamerMode"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-streamer-mode" data-setting="streamerMode" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row">
-              <span data-i18n="settings.streamerMaskAlways"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-streamer-mask-always"
-                  data-setting="streamerMaskAlways" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <p class="hint" data-i18n="settings.streamerModeHint"></p>
-            <label class="row">
-              <span data-i18n="settings.obsEnabled"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-obs-enabled" data-setting="obsEnabled" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row col">
-              <span data-i18n="settings.obsUrl"></span>
-              <input
-                type="text"
-                id="set-obs-url"
-                data-setting="obsUrl"
-                spellcheck="false"
-                placeholder="ws://127.0.0.1:4455"
-              />
-            </label>
-            <label class="row col">
-              <span data-i18n="settings.obsPassword"></span>
-              <input
-                type="password"
-                id="set-obs-password"
-                data-setting="obsPassword"
-                spellcheck="false"
-              />
-            </label>
-            <p class="hint" data-i18n="settings.obsHint"></p>
-            <label class="row">
-              <span data-i18n="settings.obsAllowRemote"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-obs-allow-remote"
-                  data-setting="obsAllowRemote" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <p class="hint" data-i18n="settings.obsAllowRemoteHint"></p>
-            <label class="row">
-              <span data-i18n="settings.streamer.twitchEnabled"></span>
-              <span class="switch"
-                ><input type="checkbox" id="set-twitch" data-setting="twitchEnabled" /><span
-                  class="switch-knob"
-                ></span
-              ></span>
-            </label>
-            <label class="row col">
-              <span data-i18n="settings.streamer.twitchChannel"></span>
-              <input
-                type="text"
-                id="set-twitch-channel"
-                data-setting="twitchChannel"
-                spellcheck="false"
-              />
-            </label>
-            <label class="row col">
-              <span data-i18n="settings.streamer.twitchNick"></span>
-              <input
-                type="text"
-                id="set-twitch-nick"
-                data-setting="twitchNick"
-                spellcheck="false"
-              />
-            </label>
-            <p class="hint" data-i18n="settings.streamer.twitchNickHint"></p>
-            <label class="row col">
-              <span data-i18n="settings.streamer.twitchOauth"></span>
-              <input
-                type="password"
-                id="set-twitch-oauth"
-                data-setting="twitchOauth"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </label>
-            <p class="hint" data-i18n="settings.streamer.twitchOauthHint"></p>
-            <label class="row">
-              <span data-i18n="settings.streamer.httpOverlayEnabled"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-http-overlay"
-                  data-setting="httpOverlayEnabled" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <label class="row col">
-              <span data-i18n="settings.streamer.httpOverlayPort"></span>
-              <input
-                type="number"
-                id="set-http-overlay-port"
-                data-setting="httpOverlayPort"
-                data-setting-default="9666"
-                min="1024"
-                max="65535"
-                step="1"
-              />
-            </label>
-            <div class="kv">
-              <span class="k" data-i18n="settings.streamer.httpOverlayUrl"></span>
-              <span class="v" id="set-http-overlay-url">—</span>
             </div>
-            <div class="row actions">
-              <button
-                type="button"
-                class="btn"
-                id="btn-http-overlay-copy"
-                data-i18n="settings.httpOverlay.copy"
-              ></button>
-              <button
-                type="button"
-                class="btn danger"
-                id="btn-http-overlay-rotate"
-                data-i18n="settings.httpOverlay.rotate"
-              ></button>
-            </div>
-
-            <h2 class="settings-group" data-i18n="settings.group.data">数据</h2>
-            <!-- 战绩相关：好友对战是否计入战绩；文案由 renderSettings 以 tOr 填充 -->
-            <label class="row">
-              <span id="set-record-friendly-label"></span>
-              <span class="switch"
-                ><input
-                  type="checkbox"
-                  id="set-record-friendly"
-                  data-setting="recordFriendlyMatches" /><span class="switch-knob"></span
-              ></span>
-            </label>
-            <p class="hint" id="set-record-friendly-hint"></p>
-            <div class="btn-row" style="margin-top: 10px">
-              <button
-                type="button"
-                id="btn-reset-overlay"
-                class="btn"
-                data-i18n="btn.resetOverlay"
-              ></button>
-              <button
-                type="button"
-                id="btn-clear-matches"
-                class="btn"
-                data-i18n="btn.clearMatches"
-              ></button>
-              <span id="clear-matches-msg" class="hint"></span>
-            </div>
-            <p class="hint" data-i18n="settings.clearMatchesHint"></p>
-            <p class="hint" data-i18n="settings.hint"></p>
+          </nav>
+          <div class="card settings col-8">
+            <details class="settings-fold" data-group="appearance" open>
+              <summary><h2 data-i18n="settings.group.appearance"></h2></summary>
+              <aside class="skin-preview is-sticky" id="skin-preview"></aside>
+              <div class="skin-presets" id="skin-presets"></div>
+              <div class="setting-row row" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.base"></span>
+                <span class="ctl">
+                  <span class="seg" id="set-skin-base" data-setting="skinBase" role="radiogroup">
+                    <button type="button" class="seg-item" role="radio" data-value="dark">
+                      <span data-i18n="skin.baseDark"></span>
+                    </button>
+                    <button type="button" class="seg-item" role="radio" data-value="light">
+                      <span data-i18n="skin.baseLight"></span>
+                    </button>
+                  </span>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.bgMode"></span>
+                <span class="ctl">
+                  <span
+                    class="seg"
+                    id="set-skin-bg-mode"
+                    data-setting="skinBgMode"
+                    role="radiogroup"
+                  >
+                    <button type="button" class="seg-item" role="radio" data-value="color">
+                      <span data-i18n="skin.color"></span>
+                    </button>
+                    <button type="button" class="seg-item" role="radio" data-value="image">
+                      <span data-i18n="skin.image"></span>
+                    </button>
+                  </span>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row dep dep-skin-color" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.color"></span>
+                <span class="ctl">
+                  <input type="color" id="set-skin-bg-color" data-setting="skinBgColor" />
+                  <span class="hex" id="skin-bg-hex"></span>
+                  <button
+                    type="button"
+                    class="color-dot reset"
+                    id="btn-skin-bg-color-reset"
+                    data-color="#151517"
+                    aria-label="恢复默认背景色 / Reset background color"
+                  ></button>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row dep dep-skin-image" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.image"></span>
+                <span class="ctl">
+                  <button type="button" id="btn-skin-bg-pick" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-image"></use></svg
+                    ><span data-i18n="skin.pick"></span>
+                  </button>
+                  <span class="skin-bg-thumb" id="skin-bg-thumb"></span>
+                  <button type="button" id="btn-skin-bg-remove" class="btn ghost">
+                    <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg
+                    ><span data-i18n="skin.remove"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row dep dep-skin-image" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.mask"></span>
+                <span class="ctl">
+                  <span class="range-wrap"
+                    ><input
+                      type="range"
+                      id="set-skin-bg-mask"
+                      data-setting="skinBgMask"
+                      min="0.3"
+                      max="0.9"
+                      step="0.05" /><em id="set-skin-bg-mask-v" class="val"></em
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row dep dep-skin-image" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.blur"></span>
+                <span class="hnt" data-i18n="skin.blurNote"></span>
+                <span class="ctl">
+                  <span class="range-wrap"
+                    ><input
+                      type="range"
+                      id="set-skin-bg-blur"
+                      data-setting="skinBgBlur"
+                      min="0"
+                      max="20"
+                      step="1" /><em id="set-skin-bg-blur-v" class="val"></em
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row dep dep-skin-image" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.fit"></span>
+                <span class="ctl">
+                  <select id="set-skin-bg-fit" data-setting="skinBgFit">
+                    <option value="cover" data-i18n="skin.fitCover"></option>
+                    <option value="contain" data-i18n="skin.fitContain"></option>
+                    <option value="tile" data-i18n="skin.fitTile"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.accent"></span>
+                <span class="ctl">
+                  <input type="color" id="set-skin-accent" data-setting="skinAccent" />
+                  <span class="color-dots">
+                    <button
+                      type="button"
+                      class="color-dot"
+                      data-color="#3b8de0"
+                      aria-label="蓝 / Blue"
+                    ></button>
+                    <button
+                      type="button"
+                      class="color-dot"
+                      data-color="#30b0c7"
+                      aria-label="青 / Cyan"
+                    ></button>
+                    <button
+                      type="button"
+                      class="color-dot"
+                      data-color="#2fa3a0"
+                      aria-label="青绿 / Teal"
+                    ></button>
+                    <button
+                      type="button"
+                      class="color-dot"
+                      data-color="#e0a13a"
+                      aria-label="琥珀 / Amber"
+                    ></button>
+                    <button
+                      type="button"
+                      class="color-dot"
+                      data-color="#d94f9a"
+                      aria-label="玫红 / Magenta"
+                    ></button>
+                    <button
+                      type="button"
+                      class="color-dot"
+                      data-color="#6a7fe0"
+                      aria-label="蓝紫 / Indigo"
+                    ></button>
+                    <button
+                      type="button"
+                      class="color-dot reset"
+                      id="btn-skin-accent-reset"
+                      data-color="#3b8de0"
+                      aria-label="恢复默认强调色 / Reset accent color"
+                    ></button>
+                  </span>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.overlayOpacity"></span>
+                <span class="ctl">
+                  <span class="range-wrap"
+                    ><input
+                      type="range"
+                      id="set-opacity"
+                      data-setting="overlayOpacity"
+                      min="0.4"
+                      max="1"
+                      step="0.02" /><em id="set-opacity-v"></em
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.overlayScale"></span>
+                <span class="ctl">
+                  <span class="range-wrap"
+                    ><input
+                      type="range"
+                      id="set-scale"
+                      data-setting="overlayScale"
+                      min="0.7"
+                      max="1.6"
+                      step="0.05" /><em id="set-scale-v"></em
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.fontScale"></span>
+                <span class="ctl">
+                  <span class="range-wrap"
+                    ><input
+                      type="range"
+                      id="set-font-scale"
+                      data-setting="overlayFontScale"
+                      min="0.85"
+                      max="1.3"
+                      step="0.05" /><em id="set-font-scale-v"></em
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <div class="setting-row row" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.classScheme"></span>
+                <span class="ctl">
+                  <select id="set-skin-class-scheme" data-setting="skinClassScheme">
+                    <option value="wow" data-i18n="skin.classScheme.wow"></option>
+                    <option value="frame" data-i18n="skin.classScheme.frame"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="setting-row row" data-new-in="0.9.1">
+                <span class="lbl" data-i18n="skin.semanticScheme"></span>
+                <span class="ctl">
+                  <select id="set-skin-semantic-scheme" data-setting="skinSemanticScheme">
+                    <option value="default" data-i18n="skin.semanticScheme.default"></option>
+                    <option
+                      value="deuteranopia"
+                      data-i18n="skin.semanticScheme.deuteranopia"
+                    ></option>
+                    <option value="tritanopia" data-i18n="skin.semanticScheme.tritanopia"></option>
+                    <option
+                      value="high-contrast"
+                      data-i18n="skin.semanticScheme.highContrast"
+                    ></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <details class="fold" id="skin-advanced-fold">
+                <summary data-i18n="skin.advanced"></summary>
+                <textarea
+                  id="set-skin-json"
+                  data-setting="skinAdvancedJson"
+                  rows="10"
+                  spellcheck="false"
+                ></textarea>
+                <div class="btn-row">
+                  <button type="button" id="btn-skin-validate" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-ok"></use></svg
+                    ><span data-i18n="skin.validate"></span>
+                  </button>
+                  <button type="button" id="btn-skin-format" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-json"></use></svg
+                    ><span data-i18n="skin.format"></span>
+                  </button>
+                  <button type="button" id="btn-skin-import" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg
+                    ><span data-i18n="skin.import"></span>
+                  </button>
+                  <button type="button" id="btn-skin-export" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                    ><span data-i18n="skin.export"></span>
+                  </button>
+                  <button type="button" id="btn-skin-generate" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-sparkle"></use></svg
+                    ><span data-i18n="skin.generate"></span>
+                  </button>
+                  <button type="button" id="btn-skin-clear" class="btn ghost">
+                    <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg
+                    ><span data-i18n="skin.clear"></span>
+                  </button>
+                </div>
+                <p id="skin-msg" class="form-msg"></p>
+              </details>
+              <div class="btn-row">
+                <button type="button" id="btn-skin-reset-all" class="btn ghost">
+                  <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
+                  ><span data-i18n="skin.resetAll"></span>
+                </button>
+                <button type="button" id="btn-skin-save-preset" class="btn secondary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-star-f"></use></svg
+                  ><span data-i18n="skin.saveAsPreset"></span>
+                </button>
+              </div>
+            </details>
+            <details class="settings-fold" data-group="overlay" open>
+              <summary><h2 data-i18n="settings.group.overlay">悬浮层</h2></summary>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.overlayEnabled"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-overlay" data-setting="overlayEnabled" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <p class="note info">
+                <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg
+                ><span data-i18n="settings.movedToAppearance"></span>
+              </p>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.extraWindows"></span>
+                <span class="hnt" data-i18n="settings.extraWindowsHint"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-extra-windows"
+                      data-setting="extraWindows" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showOpp"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-showopp"
+                      data-setting="showOpponentPanel" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.clickThrough"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-clickthrough"
+                      data-setting="clickThroughLocked" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkey"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey"
+                    data-setting="hotkeyToggleOverlay"
+                    spellcheck="false"
+                    readonly
+                    placeholder="Alt+H"
+                  />
+                  <button type="button" id="btn-hotkey-clear" class="btn ghost">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.notifyTurnFlash"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-notify-turn"
+                      data-setting="notifyTurnFlash" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.turnSound"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-turn-sound" data-setting="turnSound" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-turn-sound dep-overlay">
+                <span class="lbl" data-i18n="settings.turnSoundVolume"></span>
+                <span class="ctl">
+                  <span class="range-wrap"
+                    ><input
+                      type="range"
+                      id="set-turn-volume"
+                      data-setting="turnSoundVolume"
+                      min="0.1"
+                      max="1"
+                      step="0.05" /><em id="set-turn-volume-v"></em
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <div class="btn-row">
+                <button type="button" id="btn-reset-overlay" class="btn secondary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
+                  ><span data-i18n="btn.resetOverlay"></span>
+                </button>
+              </div>
+              <p class="hnt hint" data-i18n="settings.hint2"></p>
+            </details>
+            <details class="settings-fold" data-group="modules" open>
+              <summary><h2 data-i18n="settings.group.modules">模块开关</h2></summary>
+              <div class="section-title" data-i18n="settings.modules.deckPanel"></div>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showCounters"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-show-counters"
+                      data-setting="showCounters" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showGrave"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-grave" data-setting="showGrave" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showTimer"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-timer" data-setting="showTimer" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showEffects"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-effects" data-setting="showEffects" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showPlayOrder"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-show-playorder"
+                      data-setting="showPlayOrder" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showDiscover"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-show-discover"
+                      data-setting="showDiscover" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showSession"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-session" data-setting="showSession" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showOppHandMarks"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-show-handmarks"
+                      data-setting="showOppHandMarks" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <div class="section-title" data-i18n="settings.modules.oppBg"></div>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showSecrets"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-secrets" data-setting="showSecrets" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showOppHand"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-opphand" data-setting="showOppHand" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showOppDeckGuess"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-show-oppdeckguess"
+                      data-setting="showOppDeckGuess" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showBgPanel"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-bg" data-setting="showBgPanel" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.showBgSim"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-show-bgsim" data-setting="showBgSim" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <p class="hnt hint" data-i18n="settings.hint3"></p>
+            </details>
+            <details class="settings-fold" data-group="counters" open>
+              <summary><h2 data-i18n="settings.group.counters"></h2></summary>
+              <p class="hnt hint" data-i18n="settings.counterModesHint"></p>
+              <label class="counter-modes-search">
+                <span class="t-meta t-3" data-i18n="settings.counterSearch"></span>
+                <span class="input-wrap">
+                  <svg class="ic prefix" aria-hidden="true"><use href="#i-search"></use></svg>
+                  <input
+                    type="search"
+                    id="counter-modes-search"
+                    data-i18n-placeholder="settings.counterSearchPh"
+                  />
+                </span>
+              </label>
+              <fieldset class="counter-modes-wrap">
+                <legend data-i18n="settings.counterModes"></legend>
+                <div id="counter-modes" class="counter-modes"></div>
+                <details class="fold" data-tone="turn">
+                  <summary data-i18n="settings.counterTone.turn"></summary>
+                  <div class="counter-tone-rows" data-tone="turn"></div>
+                </details>
+                <details class="fold" data-tone="match">
+                  <summary data-i18n="settings.counterTone.match"></summary>
+                  <div class="counter-tone-rows" data-tone="match"></div>
+                </details>
+                <details class="fold" data-tone="resource">
+                  <summary data-i18n="settings.counterTone.resource"></summary>
+                  <div class="counter-tone-rows" data-tone="resource"></div>
+                </details>
+                <details class="fold" data-tone="tribe">
+                  <summary data-i18n="settings.counterTone.tribe"></summary>
+                  <div class="counter-tone-rows" data-tone="tribe"></div>
+                </details>
+                <details class="fold" data-tone="card">
+                  <summary data-i18n="settings.counterTone.card"></summary>
+                  <div class="counter-tone-rows" data-tone="card"></div>
+                </details>
+              </fieldset>
+              <p class="hnt hint" data-i18n="settings.hint4"></p>
+            </details>
+            <details class="settings-fold" data-group="system" open>
+              <summary><h2 data-i18n="settings.group.system">系统</h2></summary>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.language"></span>
+                <span class="ctl">
+                  <select id="set-lang">
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en-US">English</option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.autoDetect"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-autodetect"
+                      data-setting="autoDetectDeck" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col">
+                <span class="lbl" data-i18n="settings.hsPath"></span>
+                <span class="ctl">
+                  <input type="text" id="set-hspath" data-setting="hsPath" spellcheck="false" />
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.tray"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-tray" data-setting="minimizeToTray" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.autoLaunch"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-autolaunch" data-setting="autoLaunch" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.clipboardWatch"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-clipboard" data-setting="clipboardWatch" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.checkUpdates"></span>
+                <!-- 更新源未配置时的提示，文案由 renderSettings 以 tOr 填充 -->
+                <span class="hnt hint hidden" id="set-updates-nosource"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-updates" data-setting="checkUpdates" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.cloudStats"></span>
+                <span class="hnt" data-i18n="settings.cloudStatsHint"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-cloud-stats"
+                      data-setting="cloudStatsEnabled" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-cloud">
+                <span class="lbl" data-i18n="settings.constructedRank"></span>
+                <span class="ctl">
+                  <select id="set-constructed-rank" data-setting="constructedRank">
+                    <option value="legend-diamond" data-i18n="slice.legend-diamond"></option>
+                    <option value="legend" data-i18n="slice.legend"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-cloud">
+                <span class="lbl" data-i18n="settings.constructedTime"></span>
+                <span class="ctl">
+                  <select id="set-constructed-time" data-setting="constructedTime">
+                    <option value="last-patch" data-i18n="slice.last-patch"></option>
+                    <option value="past-seven" data-i18n="slice.past-seven"></option>
+                    <option value="past-three" data-i18n="slice.past-three"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-cloud">
+                <span class="lbl" data-i18n="settings.bgTimeSlice"></span>
+                <span class="hnt" data-i18n="settings.bgMmrHint"></span>
+                <span class="ctl">
+                  <select id="set-bg-time" data-setting="bgTimeSlice">
+                    <option value="last-patch" data-i18n="slice.last-patch"></option>
+                    <option value="past-seven" data-i18n="slice.past-seven"></option>
+                    <option value="past-three" data-i18n="slice.past-three"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-cloud">
+                <span class="lbl" data-i18n="settings.arenaTimeSlice"></span>
+                <span class="hnt" data-i18n="settings.arenaTimeSliceHint"></span>
+                <span class="ctl">
+                  <select id="set-arena-time" data-setting="arenaTimeSlice">
+                    <option value="last-patch" data-i18n="slice.last-patch"></option>
+                    <option value="current-season" data-i18n="slice.current-season"></option>
+                    <option value="past-3" data-i18n="slice.past-3"></option>
+                    <option value="past-7" data-i18n="slice.past-7"></option>
+                    <option value="past-20" data-i18n="slice.past-20"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.memoryReader"></span>
+                <span class="badge sample" data-i18n="settings.experimental"></span>
+                <span class="hnt" data-i18n="settings.memoryReaderHint"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-memory-reader"
+                      data-setting="memoryReaderEnabled" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <div class="section-title" data-i18n="settings.group.guide"></div>
+              <div class="setting-row row">
+                <span class="lbl" data-i18n="onboard.step.helpLevel"></span>
+                <span class="ctl">
+                  <div class="seg" id="settings-help-level" role="radiogroup">
+                    <button type="button" class="seg-item" role="radio" data-value="lean">
+                      <span data-i18n="onboard.helpLevel.lean"></span>
+                    </button>
+                    <button type="button" class="seg-item" role="radio" data-value="recommended">
+                      <span data-i18n="onboard.helpLevel.recommended"></span>
+                    </button>
+                    <button type="button" class="seg-item" role="radio" data-value="all">
+                      <span data-i18n="onboard.helpLevel.all"></span>
+                    </button>
+                  </div>
+                </span>
+                <span class="save-dot"></span>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="btn-onboard-reshow" class="btn secondary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg
+                  ><span data-i18n="onboard.reshow"></span>
+                </button>
+                <button type="button" id="btn-restore-prev" class="btn ghost" disabled>
+                  <svg class="ic" aria-hidden="true"><use href="#i-undo"></use></svg
+                  ><span data-i18n="onboard.restorePrev"></span>
+                </button>
+              </div>
+              <p class="hnt hint" data-i18n="settings.hint1"></p>
+            </details>
+            <details class="settings-fold" data-group="streamer" open>
+              <summary><h2 data-i18n="settings.group.streamer">主播工具</h2></summary>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.streamerMode"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-streamer-mode"
+                      data-setting="streamerMode" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <p class="hnt hint" data-i18n="settings.streamerModeHint1"></p>
+              <p class="hnt hint" data-i18n="settings.streamerModeHint2"></p>
+              <p class="hnt hint" data-i18n="settings.streamerModeHint3"></p>
+              <label class="setting-row row dep dep-streamer">
+                <span class="lbl" data-i18n="settings.streamerMaskAlways"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-streamer-mask-always"
+                      data-setting="streamerMaskAlways" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.obsEnabled"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-obs-enabled" data-setting="obsEnabled" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-obs">
+                <span class="lbl" data-i18n="settings.obsUrl"></span>
+                <span class="hnt" data-i18n="settings.obsHint"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-obs-url"
+                    data-setting="obsUrl"
+                    spellcheck="false"
+                    placeholder="ws://127.0.0.1:4455"
+                  />
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-obs">
+                <span class="lbl" data-i18n="settings.obsPassword"></span>
+                <span class="ctl">
+                  <span class="input-wrap">
+                    <input
+                      type="password"
+                      id="set-obs-password"
+                      data-setting="obsPassword"
+                      spellcheck="false"
+                    />
+                    <button
+                      type="button"
+                      class="btn icon suffix"
+                      id="btn-obs-password-eye"
+                      aria-label="显示 / 隐藏密钥 · Show / hide secret"
+                    >
+                      <svg class="ic" aria-hidden="true"><use href="#i-eye"></use></svg>
+                    </button>
+                  </span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-obs">
+                <span class="lbl" data-i18n="settings.obsAllowRemote"></span>
+                <span class="hnt" data-i18n="settings.obsAllowRemoteHint"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-obs-allow-remote"
+                      data-setting="obsAllowRemote" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.streamer.twitchEnabled"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input type="checkbox" id="set-twitch" data-setting="twitchEnabled" /><span
+                      class="switch-knob"
+                    ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-twitch">
+                <span class="lbl" data-i18n="settings.streamer.twitchChannel"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-twitch-channel"
+                    data-setting="twitchChannel"
+                    spellcheck="false"
+                  />
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-twitch">
+                <span class="lbl" data-i18n="settings.streamer.twitchNick"></span>
+                <span class="hnt" data-i18n="settings.streamer.twitchNickHint"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-twitch-nick"
+                    data-setting="twitchNick"
+                    spellcheck="false"
+                  />
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-twitch">
+                <span class="lbl" data-i18n="settings.streamer.twitchOauth"></span>
+                <span class="hnt" data-i18n="settings.streamer.twitchOauthHint"></span>
+                <span class="ctl">
+                  <span class="input-wrap">
+                    <input
+                      type="password"
+                      id="set-twitch-oauth"
+                      data-setting="twitchOauth"
+                      spellcheck="false"
+                      autocomplete="off"
+                    />
+                    <button
+                      type="button"
+                      class="btn icon suffix"
+                      id="btn-twitch-oauth-eye"
+                      aria-label="显示 / 隐藏令牌 · Show / hide token"
+                    >
+                      <svg class="ic" aria-hidden="true"><use href="#i-eye"></use></svg>
+                    </button>
+                  </span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.streamer.httpOverlayEnabled"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-http-overlay"
+                      data-setting="httpOverlayEnabled" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-http">
+                <span class="lbl" data-i18n="settings.streamer.httpOverlayPort"></span>
+                <span class="ctl">
+                  <input
+                    type="number"
+                    id="set-http-overlay-port"
+                    data-setting="httpOverlayPort"
+                    data-setting-default="9666"
+                    min="1024"
+                    max="65535"
+                    step="1"
+                  />
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <div class="kv dep dep-http">
+                <span class="k" data-i18n="settings.streamer.httpOverlayUrl"></span>
+                <span class="v" id="set-http-overlay-url">—</span>
+              </div>
+              <div class="row actions btn-row dep dep-http">
+                <button type="button" class="btn secondary" id="btn-http-overlay-copy">
+                  <svg class="ic" aria-hidden="true"><use href="#i-copy"></use></svg
+                  ><span data-i18n="settings.httpOverlay.copy"></span>
+                </button>
+                <button type="button" class="btn danger" id="btn-http-overlay-rotate">
+                  <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                  ><span data-i18n="settings.httpOverlay.rotate"></span>
+                </button>
+              </div>
+            </details>
+            <details class="settings-fold" data-group="data" open>
+              <summary><h2 data-i18n="settings.group.data">数据</h2></summary>
+              <!-- 战绩相关：好友对战是否计入战绩；文案由 renderSettings 以 tOr 填充 -->
+              <label class="setting-row row">
+                <span class="lbl" id="set-record-friendly-label"></span>
+                <span class="hnt hint" id="set-record-friendly-hint"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-record-friendly"
+                      data-setting="recordFriendlyMatches" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <div class="btn-row" style="margin-top: 10px">
+                <button type="button" id="btn-clear-matches" class="btn danger">
+                  <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg
+                  ><span data-i18n="btn.clearMatches"></span>
+                </button>
+                <span id="clear-matches-msg" class="hint"></span>
+              </div>
+              <details class="fold" id="backup-restore-fold">
+                <summary data-i18n="settings.backupRestore"></summary>
+                <p class="hnt hint" data-i18n="settings.clearMatchesHint1"></p>
+                <p class="hnt hint" data-i18n="settings.clearMatchesHint2"></p>
+                <p class="hnt hint" data-i18n="settings.clearMatchesHint3"></p>
+                <div class="btn-row">
+                  <button type="button" id="btn-restore-doc" class="btn ghost">
+                    <svg class="ic" aria-hidden="true"><use href="#i-external"></use></svg
+                    ><span data-i18n="settings.restoreHint"></span>
+                  </button>
+                </div>
+              </details>
+            </details>
           </div>
         </section>
       </main>
     </div>
     <div id="main-card-pop" class="hidden"></div>
+    <div id="toast-host" aria-live="polite"></div>
+    <div id="hm-tip" class="tip" role="tooltip" hidden></div>
+    <dialog id="hm-modal" class="hm-modal">
+      <h2 id="hm-modal-title"></h2>
+      <p id="hm-modal-body"></p>
+      <div class="actions">
+        <button type="button" id="hm-modal-cancel" class="btn secondary"></button>
+        <button type="button" id="hm-modal-confirm" class="btn primary"></button>
+      </div>
+    </dialog>
     <script type="module" src="./js/app.js"></script>
   </body>
 </html>

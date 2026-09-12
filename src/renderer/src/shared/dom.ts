@@ -17,6 +17,11 @@ export {
   hsArtTileUrl,
 };
 
+/** 按钮文案槽：图标是兄弟 <svg>，文案在内层 <span>（FINAL-SPEC §2.4），没有 span 时退回按钮本体 */
+export function btnLabel(el: HTMLElement): HTMLElement {
+  return el.querySelector<HTMLElement>(':scope > span') ?? el;
+}
+
 /** 为大图 img 设置多级回退 src（按序尝试，全部失败则 onExhausted） */
 export function bindImgSrcFallback(
   img: HTMLImageElement,

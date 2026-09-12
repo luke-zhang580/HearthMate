@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data: file:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
     />
     <title>HearthMate Overlay</title>
     <link rel="stylesheet" href="./styles/tokens.css" />
@@ -2119,33 +2119,167 @@
 
     <div id="deck-panel" class="panel hidden">
       <div class="panel-header">
-        <span class="panel-title" id="deck-title"></span>
-        <!-- DK 符文色块（deck.runes 存在时由 renderDeckRunes 填充；空时 :empty 折叠） -->
-        <span class="deck-runes" id="deck-runes"></span>
-        <span class="panel-sub" id="deck-sub"></span>
-        <span class="panel-hp" id="deck-hp"></span>
+        <div class="panel-title-row">
+          <span class="klass-dot" aria-hidden="true"></span>
+          <span class="panel-title" id="deck-title"></span>
+          <span class="hud-pills panel-hp" id="deck-hp"></span>
+        </div>
+        <div class="panel-sub-row">
+          <!-- DK 符文色块（deck.runes 存在时由 renderDeckRunes 填充；空时 :empty 折叠） -->
+          <span class="deck-runes" id="deck-runes"></span>
+          <span class="panel-sub" id="deck-sub"></span>
+          <!-- 工具条：绝对定位锚在副标题行右端，内容由 overlay.ts 绑定（§6.1 槽②） -->
+          <div class="panel-tools" tabindex="-1">
+            <button
+              type="button"
+              class="btn icon xs"
+              id="deck-tool-adjust"
+              data-tool="adjust"
+              aria-label="Adjust overlay"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="deck-tool-blocks"
+              data-tool="blocks"
+              aria-label="Toggle blocks"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="deck-tool-lock"
+              data-tool="lock"
+              aria-label="Lock click-through"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="deck-tool-legend"
+              data-tool="legend"
+              aria-label="Legend"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-question"></use></svg>
+            </button>
+          </div>
+        </div>
       </div>
+      <!-- 工具条弹层与一次性提示行：内容由 overlay.ts 渲染 -->
+      <div class="tools-pop hidden" id="deck-tools-pop"></div>
+      <div class="tip-once hidden" id="deck-tool-tip"></div>
       <div class="panel-turn" id="turn-line"></div>
-      <div class="panel-body" id="deck-body"></div>
-      <div class="panel-counters" id="deck-counters"></div>
+      <div class="alert-line hidden" id="deck-alert">
+        <svg class="ic" aria-hidden="true"></svg>
+        <span class="txt"></span>
+        <span class="more"></span>
+      </div>
+      <div class="panel-body" id="deck-body">
+        <div class="waiting-card hidden" id="deck-waiting">
+          <div class="head">
+            <svg class="ic" aria-hidden="true"><use href="#i-hourglass"></use></svg>
+            <span class="t"></span>
+          </div>
+          <div class="state"></div>
+          <div class="coach"></div>
+          <div class="btn-row"></div>
+        </div>
+      </div>
+      <div class="panel-counters" id="deck-counters">
+        <button type="button" class="counter-more hidden" id="deck-counter-more"></button>
+      </div>
       <div class="panel-footer" id="deck-footer"></div>
+      <div class="resize-grip" aria-hidden="true">
+        <svg class="ic xs" aria-hidden="true"><use href="#i-resize"></use></svg>
+      </div>
     </div>
 
     <div id="opp-panel" class="panel hidden">
       <div class="panel-header">
-        <span class="panel-title" id="opp-title"></span>
-        <span class="panel-sub" id="opp-sub"></span>
-        <span class="panel-hp" id="opp-hp"></span>
+        <div class="panel-title-row">
+          <span class="klass-dot opp" aria-hidden="true"></span>
+          <span class="panel-title" id="opp-title"></span>
+          <span class="hud-pills panel-hp" id="opp-hp"></span>
+        </div>
+        <div class="panel-sub-row">
+          <span class="panel-sub" id="opp-sub"></span>
+          <div class="panel-tools" tabindex="-1">
+            <button
+              type="button"
+              class="btn icon xs"
+              id="opp-tool-adjust"
+              data-tool="adjust"
+              aria-label="Adjust overlay"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="opp-tool-blocks"
+              data-tool="blocks"
+              aria-label="Toggle blocks"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="opp-tool-lock"
+              data-tool="lock"
+              aria-label="Lock click-through"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="opp-tool-legend"
+              data-tool="legend"
+              aria-label="Legend"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-question"></use></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="tools-pop hidden" id="opp-tools-pop"></div>
+      <div class="tip-once hidden" id="opp-tool-tip"></div>
+      <div class="alert-line hidden" id="opp-alert">
+        <svg class="ic" aria-hidden="true"></svg>
+        <span class="txt"></span>
+        <span class="more"></span>
       </div>
       <div class="panel-body" id="opp-body"></div>
-      <div class="panel-counters" id="opp-counters"></div>
+      <div class="panel-counters" id="opp-counters">
+        <button type="button" class="counter-more hidden" id="opp-counter-more"></button>
+      </div>
       <div class="panel-footer" id="opp-footer"></div>
+      <div class="resize-grip" aria-hidden="true">
+        <svg class="ic xs" aria-hidden="true"><use href="#i-resize"></use></svg>
+      </div>
     </div>
 
     <div id="arena-draft-panel" class="panel hidden">
       <div class="panel-header">
-        <span class="panel-title" id="arena-draft-title"></span>
-        <span class="panel-sub" id="arena-draft-sub"></span>
+        <div class="panel-title-row">
+          <span class="panel-title" id="arena-draft-title"></span>
+        </div>
+        <div class="panel-sub-row">
+          <span class="panel-sub" id="arena-draft-sub"></span>
+        </div>
       </div>
       <div class="panel-body" id="arena-draft-body"></div>
     </div>
@@ -2160,20 +2294,78 @@
         role="button"
         aria-label="Drag arena pick scores"
       >
-        ⠿
+        <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
       </div>
       <div id="arena-draft-options" class="arena-draft-options"></div>
     </div>
 
     <div id="bg-panel" class="panel hidden">
       <div class="panel-header">
-        <span class="panel-title" id="bg-title"></span>
-        <span class="panel-sub" id="bg-sub"></span>
+        <div class="panel-title-row">
+          <span class="panel-title" id="bg-title"></span>
+        </div>
+        <div class="panel-sub-row">
+          <span class="panel-sub" id="bg-sub"></span>
+          <div class="panel-tools" tabindex="-1">
+            <button
+              type="button"
+              class="btn icon xs"
+              id="bg-tool-adjust"
+              data-tool="adjust"
+              aria-label="Adjust overlay"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="bg-tool-blocks"
+              data-tool="blocks"
+              aria-label="Toggle blocks"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="bg-tool-lock"
+              data-tool="lock"
+              aria-label="Lock click-through"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg>
+            </button>
+            <button
+              type="button"
+              class="btn icon xs"
+              id="bg-tool-legend"
+              data-tool="legend"
+              aria-label="Legend"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-question"></use></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="tools-pop hidden" id="bg-tools-pop"></div>
+      <div class="tip-once hidden" id="bg-tool-tip"></div>
+      <div class="alert-line hidden" id="bg-alert">
+        <svg class="ic" aria-hidden="true"></svg>
+        <span class="txt"></span>
+        <span class="more"></span>
       </div>
       <!-- 主区（英雄/战斗）与随从池分属两个稳定宿主，各自按独立指纹重建 -->
       <div class="panel-body" id="bg-body">
+        <!-- 上次战斗比例条宿主（§6.11 ③）：内容由 bg.ts 渲染 -->
+        <div class="bg-combat-block hidden" id="bg-combat"></div>
         <div id="bg-main"></div>
         <div id="bg-pool-host"></div>
+      </div>
+      <div class="resize-grip" aria-hidden="true">
+        <svg class="ic xs" aria-hidden="true"><use href="#i-resize"></use></svg>
       </div>
     </div>
 
@@ -2186,7 +2378,7 @@
         role="button"
         aria-label="Drag hand-arc hints"
       >
-        ⠿
+        <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
       </div>
       <div class="hand-marks-chips" id="hand-marks-chips"></div>
     </div>

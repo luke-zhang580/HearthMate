@@ -2,6 +2,7 @@
  * 战绩明细行：卡组名/格式/时间轴/操作按钮/双方出牌/笔记。
  */
 import { t, tOr, displayDeckName } from '../shared/i18n.js';
+import { btnLabel } from '../shared/dom.js';
 import { tEnum } from '../shared/format.js';
 import { host, st, hooks } from './state.js';
 import { matchRecordKey } from './filters.js';
@@ -56,15 +57,17 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
     const importOpp = document.createElement('button');
     importOpp.type = 'button';
     importOpp.className = 'btn';
-    importOpp.textContent = t('matches.importOppDeck');
+    btnLabel(importOpp).textContent = t('matches.importOppDeck');
     importOpp.addEventListener('click', () => {
       const key = matchRecordKey(m);
       host.api.importOppFromMatch(key).then(
         (res) => {
-          importOpp.textContent = res.ok ? t('matches.importOppOk') : t('matches.importOppFail');
+          btnLabel(importOpp).textContent = res.ok
+            ? t('matches.importOppOk')
+            : t('matches.importOppFail');
         },
         () => {
-          importOpp.textContent = t('matches.importOppFail');
+          btnLabel(importOpp).textContent = t('matches.importOppFail');
         },
       );
     });
@@ -73,21 +76,21 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   const exportReplay = document.createElement('button');
   exportReplay.type = 'button';
   exportReplay.className = 'btn';
-  exportReplay.textContent = t('matches.exportReplay');
+  btnLabel(exportReplay).textContent = t('matches.exportReplay');
   exportReplay.addEventListener('click', () => {
     // 成功 / 取消 / 失败都在按钮上给反馈（原先无任何反馈；R-07）
     exportReplay.disabled = true;
     host.api
       .exportMatchReplay(matchRecordKey(m))
       .then((res) => {
-        exportReplay.textContent = res.ok
+        btnLabel(exportReplay).textContent = res.ok
           ? t('matches.exportReplayOk')
           : res.error === 'cancel'
             ? t('matches.exportReplayCancel')
             : t('matches.exportReplayFail');
       })
       .catch(() => {
-        exportReplay.textContent = t('matches.exportReplayFail');
+        btnLabel(exportReplay).textContent = t('matches.exportReplayFail');
       })
       .finally(() => {
         exportReplay.disabled = false;
@@ -98,15 +101,15 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
     const copyBoard = document.createElement('button');
     copyBoard.type = 'button';
     copyBoard.className = 'btn';
-    copyBoard.textContent = t('matches.copyBoard');
+    btnLabel(copyBoard).textContent = t('matches.copyBoard');
     copyBoard.addEventListener('click', () => {
       const json = JSON.stringify({ v: 1, ...m.bgLastCombat });
       void navigator.clipboard.writeText(json).then(
         () => {
-          copyBoard.textContent = t('matches.copyBoardOk');
+          btnLabel(copyBoard).textContent = t('matches.copyBoardOk');
         },
         () => {
-          copyBoard.textContent = t('matches.copyBoardFail');
+          btnLabel(copyBoard).textContent = t('matches.copyBoardFail');
         },
       );
     });
