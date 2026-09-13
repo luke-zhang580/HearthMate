@@ -369,39 +369,6 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* 调度留牌率 meta 徽章 */
-.meta-keep-badge {
-  flex-shrink: 0;
-  margin-right: calc(4px * var(--body-zoom, 1));
-  padding: 0 calc(4px * var(--body-zoom, 1));
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.35;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-
-.meta-keep-high {
-  color: var(--hm-ok-text);
-  background: var(--hm-ok-soft);
-  border-color: var(--hm-ok-line);
-}
-
-.meta-keep-mid {
-  color: var(--hm-text-2);
-  background: var(--hm-chip-bg);
-  border-color: var(--hm-line);
-}
-
-.meta-keep-low {
-  color: var(--hm-err-text);
-  background: var(--hm-err-soft);
-  border-color: var(--hm-err-line);
-}
-
 /* 区块标题 .sep：20 高 / .81em 兜底公式 / letter-spacing / 默认 text-2 在 tokens.css。 */
 .sep {
   flex-shrink: 0;
@@ -626,29 +593,8 @@ body.solo-panel .resize-grip {
   background: rgba(255, 255, 255, 0.32);
 }
 
-/* ===== 金卡 / 钻石卡 / 签名卡（§6.5 通道 ②）=====
-   品质只走「宝石 2px 内环」一处，内环规则在 tokens.css（`.q-1 > .gem` 等）。
-   行上原来的第二道 1px 彩框已删（§2.3 禁 2px 装饰框 / 双线框）；
-   品质字形 .qmark 仍在名字右侧，走 --hm-q-* 三色。 */
-.qmark {
-  position: relative;
-  flex-shrink: 0;
-  width: 13px;
-  text-align: center;
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  text-shadow: var(--hm-text-shadow);
-}
-
-.qmark.qm-1 {
-  color: var(--hm-q-gold);
-}
-.qmark.qm-2 {
-  color: var(--hm-q-diamond);
-}
-.qmark.qm-3 {
-  color: var(--hm-q-signature);
-}
+/* 品质（§6.5 通道 ②）只走两处：宝石 2px 内环（tokens.css 的 `.q-1 > .gem` 等）
+   与 .marks 槽的 i-star-f / i-diamond-f / i-brush-f。原来的 .qmark 字形已停产。 */
 
 /* 弹层卡图品质光晕：工程里 <img> 是 .pop-art 的子节点（tokens.css 版作用在 .pop-art 自身） */
 .pop-art.pq-1 img {

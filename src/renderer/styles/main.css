@@ -245,27 +245,6 @@ h2 {
   color: var(--text-dim);
 }
 
-/* 品质三色：2px 宝石内环由 tokens.css 的 `.q-1 > .gem` 系列给出（通道 ②），
-   行本身不再画发光外框（§2.3 / 铁律：禁止发光与双线框）。 */
-.qmark {
-  position: relative;
-  flex: none;
-  width: 14px;
-  text-align: center;
-  font-size: 10px;
-  text-shadow: var(--hm-text-shadow);
-}
-
-.qmark.qm-1 {
-  color: var(--hm-q-gold);
-}
-.qmark.qm-2 {
-  color: var(--hm-q-diamond);
-}
-.qmark.qm-3 {
-  color: var(--hm-q-signature);
-}
-
 /* cardRow.ts 拼的是大写稀有度 class（r-COMMON / r-RARE / r-EPIC / r-LEGENDARY / r-FREE），
    tokens.css 的 .gem.r-* 是小写，class 选择器大小写敏感 —— 这里补大写别名，
    值仍取 --hm-gem-*（第 3 档 TS 改小写后本块可删）。 */
@@ -1021,30 +1000,10 @@ tr.match-detail-row td {
   font-variant-numeric: tabular-nums;
 }
 
-.deck-analysis-type-row,
 .deck-analysis-runes {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.deck-analysis-type-badge {
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-  font: 500 11px/1 var(--hm-font);
-  font-variant-numeric: tabular-nums;
-}
-
-.deck-analysis-dust {
-  font: 400 13px/19px var(--hm-font);
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
 }
 
 /* 符文（§3.7）：不随 accent 变，用 --hm-rune-* */
@@ -1714,12 +1673,6 @@ tr.match-detail-row td {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 4px 8px;
-}
-
-.arena-show-more {
-  display: block;
-  width: 100%;
-  margin: 8px 0 16px;
 }
 
 /* prefers-reduced-motion 的全 0ms 兜底在 tokens.css H 段，这里不重复。 */
