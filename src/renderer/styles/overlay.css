@@ -1195,9 +1195,16 @@ body.solo-panel .resize-grip {
   pointer-events: none;
 }
 
+/* .shade 是 absolute 的整行底色，会盖住同级内容 —— 行内所有实际内容都要抬一层。
+   §6.11 新加的 .bg-place / .avatar / .me-dot / .next-ic 一并列进来。 */
 .bg-hero-row .bg-mark,
 .bg-hero-row .name,
-.bg-hero-row .bg-meta {
+.bg-hero-row .bg-meta,
+.bg-hero-row .bg-place,
+.bg-hero-row .avatar,
+.bg-hero-row .me-dot,
+.bg-hero-row .next-ic,
+.bg-hero-row .bg-tier {
   position: relative;
   z-index: 1;
 }

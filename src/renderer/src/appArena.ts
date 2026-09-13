@@ -100,11 +100,8 @@ function mkOfferStat(
     .filter(Boolean)
     .join(' ');
   el.textContent = `${label} ${value}`;
-  el.style.fontSize = '11px';
-  el.style.fontVariantNumeric = 'tabular-nums';
+  // 字号 / 数字对齐 / pos-neg 配色都在 main.css 的 .arena-offer-stat，不再就地写 style
   el.style.whiteSpace = 'nowrap';
-  if (tone === 'pos') el.style.color = 'var(--hm-ok-text)';
-  else if (tone === 'neg') el.style.color = 'var(--hm-err-text)';
   return el;
 }
 

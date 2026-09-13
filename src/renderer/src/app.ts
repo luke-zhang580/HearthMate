@@ -384,7 +384,9 @@ function setKvAct(row: Element | null | undefined, act: KvAct | null): void {
 function activateTab(tab: string): void {
   // 切 tab 先收起悬停大图：原 tab 隐藏后不会触发 mouseout，大图会残留在新 tab 上
   hideCardPop();
-  document.querySelectorAll<HTMLElement>('.nav-btn').forEach((b) => {
+  // 同样只认 [data-tab]：设置页左栏那七枚 [data-group] 的 .active / aria-current
+  // 由 appSettings.markNav 维护，这里扫到它们只会把高亮抹掉。
+  document.querySelectorAll<HTMLElement>('.nav-btn[data-tab]').forEach((b) => {
     const on = b.dataset.tab === tab;
     b.classList.toggle('active', on);
     if (on) b.setAttribute('aria-current', 'page');
@@ -1395,7 +1397,10 @@ function syncActionButtons(): void {
 
 /** 当前激活 tab（nav 按钮 data-tab） */
 function activeTab(): string {
-  return (document.querySelector('.nav-btn.active') as HTMLElement | null)?.dataset.tab ?? 'status';
+  return (
+    (document.querySelector('.nav-btn[data-tab].active') as HTMLElement | null)?.dataset.tab ??
+    'status'
+  );
 }
 
 /** 语言变化时才重刷静态 data-i18n 文案 */
@@ -1519,13 +1524,16 @@ function bindEvents(): void {
 
 /** 导航切页 */
 function bindNavEvents(): void {
-  document.querySelectorAll<HTMLButtonElement>('.nav-btn').forEach((btn) => {
+  // 必须带 [data-tab]：设置页左栏的分组导航也叫 .nav-btn（七枚 [data-group]），
+  // 不限定的话点分组会走 activateTab(undefined ?? 'status')，把人弹回状态页。
+  // 那七枚由 appSettings.bindSettingsHeader 负责滚动定位。
+  document.querySelectorAll<HTMLButtonElement>('.nav-btn[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activateTab(btn.dataset.tab ?? 'status');
     });
   });
   // 首屏把 aria-current 同步到 HTML 里已经 .active 的那一枚（§5.1）
-  const current = document.querySelector<HTMLElement>('.nav-btn.active');
+  const current = document.querySelector<HTMLElement>('.nav-btn[data-tab].active');
   current?.setAttribute('aria-current', 'page');
   // 侧栏健康胶囊点击跳状态页；语言快捷键就地切 zh / en
   document.getElementById('health-pill')?.addEventListener('click', () => {

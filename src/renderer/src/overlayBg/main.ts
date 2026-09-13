@@ -25,12 +25,6 @@ import { renderBgLastCombatSection } from './combat.js';
  * 而 `.shade` 是 absolute，会盖住新增的静态子节点（名次 tile / 头像 / 圆点 / 箭头）。
  * 本轮不改 CSS，故在 TS 里内联抬层；CSS 补上同名规则后可删。
  */
-function liftAboveShade<T extends HTMLElement | SVGElement>(el: T): T {
-  el.style.position = 'relative';
-  el.style.zIndex = '1';
-  return el;
-}
-
 /** 战棋主区：环境行 + 英雄列表 + 上次战斗（写入 #bg-main，不碰随从池宿主） */
 export function renderBgMain(bg: BgVM): void {
   host.$('#bg-title').textContent = t('overlay.bgTitle');
@@ -165,18 +159,19 @@ export function renderBgMain(bg: BgVM): void {
     }
 
     row.append(shade);
-    if (place) row.append(liftAboveShade(place));
-    row.append(liftAboveShade(avatar), name);
+    // 抬到 .shade 之上由 overlay.css 的 .bg-hero-row 抬层规则负责，不再就地写 style
+    if (place) row.append(place);
+    row.append(avatar, name);
     if (h.isMine) {
       // 自己那行：实心圆点标记（行本体走 .me 的左缘线）
       const dot = document.createElement('span');
       dot.className = 'me-dot';
-      row.append(liftAboveShade(dot));
+      row.append(dot);
     }
     if (h.isNextOpponent) {
       const nextIc = svgIcon('i-arrow-right-f', 'ic next-ic');
       setTip(nextIc, t('bg.nextOpp'));
-      row.append(liftAboveShade(nextIc));
+      row.append(nextIc);
     }
     row.append(meta);
 

@@ -371,21 +371,6 @@ function computeStreak(recs: MatchRecord[]): { kind: 'WON' | 'LOST'; n: number }
  * 图例（§5.5）：三个 8px 方块 + 文字，颜色**必须**与柱子实际色一致。
  * 方块底色 CSS 没给（`.chart .legend i` 只定尺寸），这里按 token 写行内色。
  */
-function paintTrendLegend(): void {
-  const legend = q('.matches-trend .legend');
-  if (!legend) return;
-  const tones: [string, string][] = [
-    ['win', 'var(--hm-ok)'],
-    ['tie', 'var(--hm-tie)'],
-    ['loss', 'var(--hm-err)'],
-  ];
-  for (const [cls, color] of tones) {
-    legend.querySelectorAll<HTMLElement>(`i.sw.${cls}`).forEach((sw) => {
-      sw.style.background = color;
-    });
-  }
-}
-
 /**
  * 底轴 + 三条网格线 + 0 / 50% / max 标签（§5.5 / §8）。
  * 网格线绝对定位挂在柱图容器上（脱离 flex 流，不影响柱子排布）；
@@ -403,15 +388,30 @@ function renderTrendGrid(chart: HTMLElement, maxN: number): void {
     line.style.top = `${frac * 100}%`;
     chart.append(line);
   }
-  const ticks = q('#matches-trend-ticks');
-  if (!ticks) return;
+  // 刻度是 y 轴值标签，必须和网格线同一个坐标系，所以挂进柱图容器里按同一 frac 定位。
+  // 柱图每次渲染都 innerHTML = ''，HTML 里那个 #matches-trend-ticks 第一次会被搬进来、
+  // 之后被清掉 —— 所以这里「找不到就重建」，两种情形都成立。
+  let ticks = document.getElementById('matches-trend-ticks');
+  if (!ticks) {
+    ticks = document.createElement('div');
+    ticks.id = 'matches-trend-ticks';
+    ticks.className = 'chart-ticks';
+    ticks.setAttribute('aria-hidden', 'true');
+  }
   ticks.replaceChildren();
-  for (const text of ['0', '50%', String(maxN)]) {
+  // top:0 是柱图顶 = 最大值，top:100% 是底 = 0
+  for (const [frac, text] of [
+    [0, String(maxN)],
+    [0.5, '50%'],
+    [1, '0'],
+  ] as const) {
     const tick = document.createElement('span');
     tick.className = 'tick';
+    tick.style.top = `${frac * 100}%`;
     tick.textContent = text;
     ticks.append(tick);
   }
+  chart.append(ticks);
 }
 
 /** 连胜 / 连败胶囊（§5.5 指标卡③）：`.pill.ok` + `i-ok-f`；无连胜写空值态「—」 */
@@ -461,7 +461,6 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     return;
   }
 
-  paintTrendLegend();
   const maxN = Math.max(
     ...months.map((key) => summary?.months[key]?.total ?? byMonth.get(key)?.length ?? 0),
     1,

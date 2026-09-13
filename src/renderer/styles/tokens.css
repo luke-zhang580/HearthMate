@@ -3084,6 +3084,7 @@ html[data-base='light'] .row .name > span,
   padding: 0 4px;
   border-radius: 3px;
 }
+.deck-row .marks,
 .row .marks,
 .hm-cardrow .marks {
   display: flex;
@@ -3093,6 +3094,7 @@ html[data-base='light'] .row .name > span,
   opacity: 0.85;
   color: var(--hm-mark);
 }
+.deck-row .marks .ic,
 .row .marks .ic,
 .hm-cardrow .marks .ic {
   width: 14px;

@@ -1783,13 +1783,20 @@ tr.match-detail-row td {
   background: var(--hm-err);
 }
 
-/* 趋势图 x 轴刻度行（内容由 TS 填 .tick） */
+/* 趋势图 y 轴刻度：TS 把它挂进柱图容器（position:relative 由 TS 就地写），
+   三枚 .tick 用 top 与三条 .grid-line 对齐，不挡鼠标 */
 .chart-ticks {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px 2px 0;
-  overflow: hidden;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.chart-ticks .tick {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  padding-right: 4px;
+  background: var(--hm-base);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 设置页左导航底部的「高级」开关，与上方分组之间留一条线 */
@@ -1837,4 +1844,34 @@ tr.match-detail-row td {
   gap: 4px 10px;
   align-items: center;
   padding: 4px 0 8px;
+}
+
+/* 设置页搜索命中高亮：<mark> 的 UA 默认是亮黄底黑字，落在深色面板上极刺眼 */
+.settings mark {
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
+  border-radius: var(--hm-radius-xs);
+  padding: 0 2px;
+}
+
+/* .pct 带上 .shape 后变成 inline-flex，text-align:right 对 flex 子项不生效，
+   数字会不再贴右（§4.1 形状是主通道，但不能因此把列对齐弄丢） */
+.deck-row .pct.shape,
+.row .pct.shape,
+.hm-cardrow .pct.shape {
+  justify-content: flex-end;
+}
+
+/* 竞技场三选一的 mini stat：悬浮层版在 tokens.css（vh 单位），主窗这份用 px */
+.arena-offer-stat {
+  font: 400 11px/1 var(--hm-font);
+  color: var(--hm-text-3);
+  font-variant-numeric: tabular-nums;
+}
+/* pos / neg 是同一元素上的修饰类，不是子节点 */
+.arena-offer-stat.pos {
+  color: var(--hm-ok-text);
+}
+.arena-offer-stat.neg {
+  color: var(--hm-err-text);
 }
