@@ -2543,8 +2543,19 @@ body.has-bg-image::after {
   animation: hm-fade-in var(--hm-motion-enter) ease-out;
 }
 .panel .empty-slot:empty,
-.panel :is(#turn-line, .alert-line, .panel-counters):empty {
+.panel :is(#turn-line, .alert-line):empty {
   display: none;
+}
+/* 计数器区常驻一个 .counter-more 溢出按钮，永远不再 :empty —— 改按「有没有徽章」判空，
+   否则空计数器区的 padding 与上边框会常驻（§6.1 槽⑥「空槽 :empty 折 0」） */
+.panel .panel-counters:not(:has(.counter-badge)) {
+  display: none;
+}
+/* 通用隐藏：悬浮层此前只有 .panel.hidden / #card-pop.hidden 等逐个规则，
+   第 2 档新增的 .tools-pop / .tip-once / .alert-line / .waiting-card /
+   .counter-more / .bg-combat-block 都靠 .hidden 初始收起，需要一条通用规则兜底。 */
+.hidden {
+  display: none !important;
 }
 
 /* ---- ① header 44（标题行 24 + 副标题行 18），拖拽把手 ---- */
@@ -4277,15 +4288,20 @@ body.solo-panel #streamer-mask {
     background: var(--surface);
   }
 }
-.fold {
+/*
+ * 高度动画版折叠（div 折叠用，配 .open）。
+ * 必须排除 <details class="fold">：设置页计数器五小节用的是原生 details，
+ * 套上 grid-template-rows: 0fr 会连 <summary> 一起压成 0 高，整组消失。
+ */
+.fold:not(details) {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows var(--hm-motion-base) ease-out;
 }
-.fold.open {
+.fold:not(details).open {
   grid-template-rows: 1fr;
 }
-.fold > * {
+.fold:not(details) > * {
   overflow: hidden;
   min-height: 0;
 }
