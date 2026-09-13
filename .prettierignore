@@ -12,4 +12,7 @@ sidecar/
 # 对抗审阅附件与长表台账：保持原排版，不进 format:check
 docs/09-附件/
 docs/09-HearthMate-2388b9b-对抗审阅-2026-09-12.md
+# 原型：boards/*.html 是按画板手写的片段，prototype.html 是 assemble.mjs 的装配产物
+docs/ui-design/prototype/boards/
+docs/ui-design/prototype/prototype.html
 package-lock.json
