@@ -3,6 +3,7 @@
  */
 import { t, fmt } from '../shared/i18n.js';
 import { countPlaysByCard, playsThroughStep } from '../../../shared/matches.js';
+import { setTip } from '../ui/tip.js';
 import { st } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { syncMatchesReplayFp } from './fingerprint.js';
@@ -22,7 +23,7 @@ export function renderPlayedList(
   for (const c of cards) {
     const li = document.createElement('li');
     li.textContent = `${c.name} ×${c.count}`; // playedCardLine
-    li.title = c.name;
+    setTip(li, c.name);
     ul.append(li);
   }
   return ul;

@@ -24,7 +24,6 @@ import {
   cardSpecificCounterAuto,
   ceaselessLabel,
   classPlayedAutoVisible,
-  collapseChevron,
   counterHostNeedsRefit,
   counterBadgeTitle,
   counterTurnSuffix,
@@ -61,9 +60,20 @@ import {
   turnProgressScale,
   turnTickDelayMs,
   turnTimerShouldRun,
+  TURN_BUDGET_SEC,
   type CounterBadgeItem,
+  type TurnTimerTone,
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
+import { setTip, setTipKv } from './ui/tip.js';
+import {
+  addMarks,
+  chevronize,
+  footPill,
+  icon,
+  shape,
+  type ShapeTone,
+} from './overlayConstructed/ui.js';
 import { cardIdLookupKeys } from '../../shared/cardId.js';
 import {
   streamerMaskBgVisible,
@@ -93,6 +103,8 @@ export interface OverlayHudHost {
 }
 
 let ui: OverlayHudHost;
+/** §6.2：生命低于此值时生命胶囊转 err 态并补 ▼ 形状 */
+const HP_LOW_THRESHOLD = 15;
 let graveMineCollapsed = true;
 let graveOppCollapsed = true;
 /** 回合秒表：对齐整秒边界的 setTimeout 链（O-16），局外不空跑 */
@@ -113,6 +125,12 @@ export function getGraveMineCollapsed(): boolean {
 }
 export function getGraveOppCollapsed(): boolean {
   return graveOppCollapsed;
+}
+
+/** 墓地折叠态写入口（工具条「区块」弹层走既有本地 collapse 键，不写 show*） */
+export function setGraveCollapsed(side: 'mine' | 'opp', collapsed: boolean): void {
+  if (side === 'mine') graveMineCollapsed = collapsed;
+  else graveOppCollapsed = collapsed;
 }
 
 /** 跟踪 inGame 与 streamerMode 的上升/下降沿，驱动「对局开始约 20 秒」窗口 */
@@ -180,18 +198,23 @@ export function secretSection(): HTMLElement | null {
   const { possible: possibleN, total: totalN } = secretPossibleCount(sec.candidates);
   if (totalN > 0) {
     const cnt = document.createElement('span');
-    cnt.className = 'sep-count';
+    // §6.8「可能 3/6」是样本 / 不确定语义：sample 胶囊 + ○ 形状通道
+    cnt.className = 'sep-count pill sample';
     cnt.textContent = fmt('overlay.secretsPossible', { x: possibleN, y: totalN });
+    cnt.append(shape('sample'));
     head.append(cnt);
   }
-  head.title = t('overlay.secretHint');
+  setTip(head, t('overlay.secretHint'));
+  chevronize(head, ui.overlayFold.secrets);
   ui.bindOverlayFold(head, 'secrets');
   wrap.append(head);
   if (ui.overlayFold.secrets) return wrap;
   for (const k of sec.known ?? []) {
-    const row = ui.mkRow({ cost: k.cost, name: `✓ ${k.name}`, right: '', cardId: k.cardId });
+    const row = ui.mkRow({ cost: k.cost, name: k.name, right: '', cardId: k.cardId });
     row.classList.add('secret-row', 'secret-known');
-    row.title = t('overlay.secretConfirmed');
+    // 通道①：左缘 2px ok 线（CSS）+ marks 槽的 i-ok-f，不再用 ✓ 字符拼名字
+    addMarks(row, ['i-ok-f']);
+    setTip(row, t('overlay.secretConfirmed'));
     wrap.append(row);
   }
   const ordered = sortSecretCandidates(sec.candidates);
@@ -208,7 +231,7 @@ export function secretSection(): HTMLElement | null {
     if (c.manualOnly) {
       const chip = document.createElement('span');
       chip.className = 'secret-trig manual';
-      chip.textContent = '✋';
+      chip.append(icon('i-undo'));
       trigs.append(chip);
       tips.push(t('overlay.secretManualOnly'));
     } else {
@@ -225,7 +248,8 @@ export function secretSection(): HTMLElement | null {
       if (c.conditional) {
         const chip = document.createElement('span');
         chip.className = 'secret-trig cond';
-        chip.textContent = '?';
+        // 「?」是数据语义形状：走 .shape.unknown（CSS ::after），不写字符
+        chip.append(shape('unknown'));
         trigs.append(chip);
         tips.push(t('overlay.secretConditional'));
       }
@@ -238,7 +262,7 @@ export function secretSection(): HTMLElement | null {
     if (!c.possible)
       tips.push(c.manual ? t('overlay.secretManualExcluded') : t('overlay.secretAutoExcluded'));
     tips.push(t('overlay.secretHint'));
-    row.title = tips.join('\n');
+    setTip(row, tips.join(' · '));
     ui.makeKeyboardClickable(row);
     row.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -262,7 +286,8 @@ export function gameChangersSection(side: 'mine' | 'opp'): HTMLElement | null {
   wrap.className = 'effects-block game-changers-block';
   const head = document.createElement('div');
   head.className = 'sep effects-head';
-  head.textContent = `${ui.overlayFoldMark(foldKey)} ${t('overlay.gameChangers')}`;
+  head.textContent = t('overlay.gameChangers');
+  chevronize(head, ui.overlayFold[foldKey]);
   ui.bindOverlayFold(head, foldKey);
   wrap.append(head);
   if (ui.overlayFold[foldKey]) return wrap;
@@ -287,7 +312,8 @@ export function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
   wrap.className = 'effects-block';
   const head = document.createElement('div');
   head.className = 'sep effects-head';
-  head.textContent = `${ui.overlayFoldMark(foldKey)} ${t('overlay.effects')}`;
+  head.textContent = t('overlay.effects');
+  chevronize(head, ui.overlayFold[foldKey]);
   ui.bindOverlayFold(head, foldKey);
   wrap.append(head);
   if (ui.overlayFold[foldKey]) return wrap;
@@ -324,7 +350,8 @@ export function playOrderSection(side: 'mine' | 'opp'): HTMLElement | null {
   wrap.className = 'play-order-block';
   const head = document.createElement('div');
   head.className = 'sep play-order-head';
-  head.textContent = `${ui.overlayFoldMark(foldKey)} ${t(side === 'mine' ? 'overlay.playOrderMine' : 'overlay.playOrderOpp')}`;
+  head.textContent = t(side === 'mine' ? 'overlay.playOrderMine' : 'overlay.playOrderOpp');
+  chevronize(head, ui.overlayFold[foldKey]);
   ui.bindOverlayFold(head, foldKey);
   wrap.append(head);
   if (ui.overlayFold[foldKey]) return wrap;
@@ -340,7 +367,7 @@ export function playOrderSection(side: 'mine' | 'opp'): HTMLElement | null {
       right: rightBits.join(' '),
       cardId: m.cardId,
     });
-    if (marks.length || titan) row.title = rightBits.join(' · ');
+    if (marks.length || titan) setTip(row, rightBits.join(' · '));
     wrap.append(row);
   }
   return wrap;
@@ -375,13 +402,27 @@ export function discoverSection(): HTMLElement | null {
     });
     if (c.inArenaPool) row.classList.add('arena-offer-best');
     if (wr != null) {
-      row.title = c.wrN
-        ? fmt('overlay.discoverWrSample', { n: Math.round(wr), s: c.wrN })
-        : fmt('overlay.discoverWr', { n: Math.round(wr) });
+      setTip(
+        row,
+        c.wrN
+          ? fmt('overlay.discoverWrSample', { n: Math.round(wr), s: c.wrN })
+          : fmt('overlay.discoverWr', { n: Math.round(wr) }),
+      );
     }
     wrap.append(row);
   }
   return wrap;
+}
+
+/** §6.2 行 1 胶囊组：生命 / 攻击 / 法伤 / 法力，各带 12px 图标 */
+interface HudPill {
+  cls: string;
+  iconId: string;
+  text: string;
+  /** 护甲数（`--hm-text-2` 次级，跟在生命后） */
+  armor?: string;
+  tip: [string, string][];
+  low?: boolean;
 }
 
 export function patchHeroHp(): void {
@@ -400,47 +441,83 @@ export function patchHeroHp(): void {
     const el = document.getElementById(id);
     if (!el) return;
     if (!liveState()?.game.inGame) {
-      el.textContent = '';
+      el.replaceChildren();
       el.removeAttribute('title');
+      el.removeAttribute('data-tip-kv');
+      el.removeAttribute('data-tip');
       // 清掉签名：下一局同值胶囊才会重新渲染
       delete el.dataset.sig;
       return;
     }
     // heroHudLine 的同一批字段，拆成胶囊：生命(+护甲) / 攻 / 法伤 / 法力
-    const pills: { cls: string; text: string; tip: string }[] = [];
+    const pills: HudPill[] = [];
     if (opts.hp != null) {
       const armor = opts.armor ?? 0;
+      const tip: [string, string][] = [[t('overlay.hudHp'), String(opts.hp)]];
+      if (armor > 0) tip.push([t('overlay.hudArmor'), String(armor)]);
       pills.push({
         cls: 'hp',
-        text: armor > 0 ? `${opts.hp}+${armor}` : String(opts.hp),
-        tip: `${t('overlay.hudHp')} ${opts.hp}${armor > 0 ? ` · ${t('overlay.hudArmor')} ${armor}` : ''}`,
+        iconId: 'i-heart-f',
+        text: String(opts.hp),
+        armor: armor > 0 ? `+${armor}` : undefined,
+        tip,
+        // §6.2：hp <15 整胶囊 err-soft 底 + err-text 字 + ▼（形状通道，不只靠颜色）
+        low: opts.hp < HP_LOW_THRESHOLD,
       });
     }
     if (opts.atk && opts.atk > 0) {
-      pills.push({ cls: 'atk', text: `⚔${opts.atk}`, tip: `${t('overlay.heroAtk')} ${opts.atk}` });
+      pills.push({
+        cls: 'atk',
+        iconId: 'i-sword',
+        text: String(opts.atk),
+        tip: [[t('overlay.heroAtk'), String(opts.atk)]],
+      });
     }
     if (opts.spellPower && opts.spellPower > 0) {
       pills.push({
-        cls: 'sp',
-        text: `✦${opts.spellPower}`,
-        tip: `${t('overlay.spellPower')} ${opts.spellPower}`,
+        cls: 'spell',
+        iconId: 'i-spell',
+        text: `+${opts.spellPower}`,
+        tip: [[t('overlay.spellPower'), `+${opts.spellPower}`]],
       });
     }
     const manaText = manaCrystalLine(opts.mana, opts.manaMax) ?? '';
-    if (manaText)
-      pills.push({ cls: 'mana', text: manaText, tip: `${t('overlay.hudMana')} ${manaText}` });
-    const sig = pills.map((p) => `${p.cls}:${p.text}`).join('|');
+    if (manaText) {
+      pills.push({
+        cls: 'mana',
+        iconId: 'i-mana',
+        text: manaText,
+        tip: [[t('overlay.hudMana'), manaText]],
+      });
+    }
+    const sig = pills.map((p) => `${p.cls}:${p.text}${p.armor ?? ''}${p.low ? '!' : ''}`).join('|');
     if (el.dataset.sig === sig) return;
     el.dataset.sig = sig;
-    el.innerHTML = '';
+    el.replaceChildren();
     for (const p of pills) {
       const span = document.createElement('span');
       span.className = `hud-pill ${p.cls}`;
-      span.textContent = p.text;
-      span.title = p.tip;
+      span.append(icon(p.iconId));
+      const val = document.createElement('span');
+      val.textContent = p.text;
+      span.append(val);
+      if (p.armor) {
+        const armor = document.createElement('span');
+        armor.className = 'armor';
+        armor.textContent = p.armor;
+        span.append(armor);
+      }
+      if (p.low) {
+        span.dataset.hpLow = '1';
+        span.append(shape('bad'));
+      }
+      setTipKv(span, p.tip);
       el.append(span);
     }
-    el.title = pills.map((p) => p.tip).join(' · ');
+    setTipKv(
+      el,
+      pills.flatMap((p) => p.tip),
+    );
   };
   fillHud('deck-hp', {
     hp: g?.myHeroHp,
@@ -491,10 +568,13 @@ export function currentHandSection(): HTMLElement | null {
   if (gainedN > 0) {
     const cnt = document.createElement('span');
     cnt.className = 'sep-count gained';
-    cnt.textContent = `✦ ${gainedN}`;
+    cnt.append(icon('i-sparkle'));
+    const n = document.createElement('span');
+    n.textContent = String(gainedN);
+    cnt.append(n);
     head.append(cnt);
   }
-  head.title = t('overlay.handLegend');
+  setTip(head, t('overlay.handLegend'));
   wrap.append(head);
   for (const c of hand) {
     const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
@@ -516,11 +596,17 @@ export function currentHandSection(): HTMLElement | null {
     const marks = document.createElement('span');
     // 与顶部 #hand-marks 弧形容器同名异义：改为 own-hand-marks（O-18）
     marks.className = 'own-hand-marks';
-    const mark = (cls: string, text: string, tip: string) => {
+    /** 标记一律「图标 [+ 数字]」，不用 ✦ / ⏳ 等字符（§0.1 #4） */
+    const mark = (cls: string, iconId: string, tip: string, num?: number) => {
       const m = document.createElement('span');
       m.className = `hand-mark ${cls}`;
-      m.textContent = text;
-      m.title = tip;
+      m.append(icon(iconId));
+      if (num != null) {
+        const n = document.createElement('span');
+        n.textContent = String(num);
+        m.append(n);
+      }
+      setTip(m, tip);
       marks.append(m);
     };
     if (c.gained || c.creatorCardId) {
@@ -528,17 +614,17 @@ export function currentHandSection(): HTMLElement | null {
       const tip = c.creatorName
         ? fmt('overlay.createdBy', { name: c.creatorName })
         : t('overlay.handGained');
-      mark('gained', '✦', tip);
+      mark('gained', 'i-sparkle', tip);
       tips.push(tip);
     }
     const held = c.turnsInHand ?? 0;
     if (held >= 3) {
       const tip = fmt('overlay.turnsInHand', { n: held });
-      mark('held', `⏳${held}`, tip);
+      mark('held', 'i-hourglass', tip, held);
       tips.push(tip);
     }
     if (c.forged) {
-      mark('forged', t('overlay.forged'), t('overlay.forged'));
+      mark('forged', 'i-forge', t('overlay.forged'));
       tips.push(t('overlay.forged'));
     }
     if (marks.childElementCount) {
@@ -546,7 +632,7 @@ export function currentHandSection(): HTMLElement | null {
       if (cnt) row.insertBefore(marks, cnt);
       else row.append(marks);
     }
-    if (tips.length) row.title = tips.join(' · ');
+    if (tips.length) setTip(row, tips.join(' · '));
     wrap.append(row);
   }
   return wrap;
@@ -628,7 +714,7 @@ export function mulliganSection(): HTMLElement | null {
     });
     row.classList.add('mull-row');
     // 悬停整行给出留牌率/留牌胜率；无数据时不设 title，避免空提示
-    if (mullKeepTitle) row.title = mullKeepTitle;
+    if (mullKeepTitle) setTip(row, mullKeepTitle);
     const adv = document.createElement('div');
     adv.className = `mull-adv ${advCls}`;
     adv.textContent = t(advKey);
@@ -655,7 +741,8 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   const head = document.createElement('div');
   head.className = 'sep grave-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${collapseChevron(collapsed)} ${fmt('overlay.graveyard', { n: total })}`;
+  head.textContent = fmt('overlay.graveyard', { n: total });
+  chevronize(head, collapsed);
   ui.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -678,7 +765,7 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
       const b = document.createElement('span');
       b.className = 'grave-pool-badge';
       b.textContent = fmt(s.locale, { n: p.count });
-      if (p.names.length) b.title = p.names.join(' · ');
+      if (p.names.length) setTip(b, p.names.join(' · '));
       badges.append(b);
     }
     if (any) wrap.append(badges);
@@ -744,37 +831,88 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   return wrap;
 }
 
+/**
+ * §6.2 回合行右端时钟 + 底部 2px 预算条。
+ * 文案「07:12 · ⏱ 00:41」：对局总时长在前、本回合在后（`i-timer` 图标，不用 ⏱ 字符）。
+ * 三条孤儿键（turnBudgetTip / turnRope / matchClock）挂在时钟的键值表提示里。
+ */
 export function updateTurnElapsed(): void {
   const el = document.getElementById('turn-elapsed');
   const bar = document.getElementById('turn-progress');
+  const track = bar?.parentElement ?? null;
   const ribbon = document.getElementById('turn-line');
   if (!el && !bar) return;
   const g = liveState()?.game;
+  const setBar = (pct: number): void => {
+    if (!bar) return;
+    const scale = turnProgressScale(pct);
+    // 内联 transform 与 --p 同写：tokens.css 用 var(--p)，overlay.css 用内联值（两份样式并存期）
+    bar.style.setProperty('--p', scale.toFixed(4));
+    bar.style.transform = `scaleX(${scale.toFixed(4)})`;
+  };
   if (!g?.inGame) {
-    if (el) el.textContent = '';
-    if (bar) bar.style.transform = 'scaleX(0)';
+    if (el) el.replaceChildren();
+    setBar(0);
     ribbon?.classList.remove('tone-warn', 'tone-rope');
+    track?.classList.remove('warn', 'rope');
+    el?.classList.remove('warn', 'rope');
     return;
   }
   const now = Date.now();
-  const bits: string[] = [];
-  let tone: 'ok' | 'warn' | 'rope' = 'ok';
-  if (g.matchStartedAt) bits.push(formatMmSs(turnElapsedSec(now, g.matchStartedAt)));
+  let tone: TurnTimerTone = 'ok';
+  const matchText = g.matchStartedAt ? formatMmSs(turnElapsedSec(now, g.matchStartedAt)) : '';
+  let turnText = '';
   if (g.turnStartedAt) {
     const sec = turnElapsedSec(now, g.turnStartedAt);
-    bits.push(`⏱ ${formatMmSs(sec)}`);
+    turnText = formatMmSs(sec);
     // 75s 预算，最后 20s 预警（单源：shared/overlay.turnTimerTone / turnProgressPct）
     tone = turnTimerTone(sec);
-    // 进度条走 transform: scaleX（合成层，不触发布局；CSS 已去掉 width 过渡，O-08）
-    if (bar) bar.style.transform = `scaleX(${turnProgressScale(turnProgressPct(sec)).toFixed(4)})`;
-  } else if (bar) {
-    bar.style.transform = 'scaleX(0)';
+    setBar(turnProgressPct(sec));
+  } else {
+    setBar(0);
   }
-  if (el) el.textContent = bits.length ? bits.join(' · ') : '';
+  if (el) {
+    const sig = `${matchText}|${turnText}|${liveState()?.lang ?? ''}`;
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.replaceChildren();
+      el.classList.add('turn-elapsed');
+      if (matchText) {
+        const m = document.createElement('span');
+        m.textContent = matchText;
+        el.append(m);
+      }
+      if (turnText) {
+        el.append(icon('i-timer'));
+        const c = document.createElement('span');
+        c.textContent = turnText;
+        el.append(c);
+      }
+      const rows: [string, string][] = [];
+      // 「对局 {t}」模板去掉占位符即得标签，不新增文案键
+      if (matchText) rows.push([tLabel('overlay.matchClock', 't'), matchText]);
+      rows.push([t('overlay.turnRope'), `${TURN_BUDGET_SEC}s`]);
+      setTipKv(el, rows, t('overlay.turnBudgetTip'));
+    }
+    el.classList.toggle('warn', tone === 'warn');
+    el.classList.toggle('rope', tone === 'rope');
+  }
+  track?.classList.toggle('warn', tone === 'warn');
+  track?.classList.toggle('rope', tone === 'rope');
   if (ribbon) {
     ribbon.classList.toggle('tone-warn', tone === 'warn');
     ribbon.classList.toggle('tone-rope', tone === 'rope');
   }
+}
+
+/**
+ * 带占位符的文案模板 → 键值表用的「键」（如「对局 {t}」→「对局」）。
+ * 只为复用既有文案键，不新增 i18n 键（§10）。
+ */
+function tLabel(key: string, ph = 'n'): string {
+  const raw = t(key);
+  const label = raw.replaceAll(`{${ph}}`, '').trim();
+  return label || raw;
 }
 
 /**
@@ -1329,6 +1467,39 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
 ];
 
 /** 计数徽章：色调点 + 标签 + 数值；悬停出解释文案（counterTip.*） */
+/**
+ * §6.6 / §0.1 #6：计数徽章默认中性（`--tone` 不上色、无形状）；
+ * 只有「值本身带语义」的两种情况才上色并补形状——疲劳即将致命（err ▼）、进度达成（ok ▲）。
+ */
+function counterSemantics(id: string, value: string): { cls?: 'good' | 'bad'; tone?: ShapeTone } {
+  if (id === 'fatigue') {
+    const left = liveState()?.deck?.totalRemaining ?? 99;
+    const dmg = Number(value);
+    if (Number.isFinite(dmg) && (dmg > 1 || left <= 3)) return { cls: 'bad', tone: 'bad' };
+    return {};
+  }
+  if (id.toLowerCase().includes('quest')) {
+    const m = /^(\d+)\s*\/\s*(\d+)$/.exec(value);
+    if (m && Number(m[1]) >= Number(m[2])) return { cls: 'good', tone: 'good' };
+  }
+  return {};
+}
+
+function counterTipText(id: string, label: string, value: string): string {
+  return counterBadgeTitle(label, value, tOr(`counterTip.${id}`, ''));
+}
+
+/** 徽章上色 / 形状 / 零值降级的统一落点（整建与原位 patch 共用） */
+function applyCounterTone(el: HTMLElement, id: string, value: string): void {
+  const { cls, tone } = counterSemantics(id, value);
+  el.classList.toggle('good', cls === 'good');
+  el.classList.toggle('bad', cls === 'bad');
+  el.classList.toggle('zero', value === '0');
+  const old = el.querySelector('.shape');
+  if (old) old.remove();
+  if (tone) el.append(shape(tone));
+}
+
 function counterBadge(spec: CounterSpec, value: string): HTMLElement {
   const el = document.createElement('span');
   el.className = `counter-badge tone-${spec.tone}`;
@@ -1341,7 +1512,8 @@ function counterBadge(spec: CounterSpec, value: string): HTMLElement {
   val.className = 'counter-val';
   val.textContent = value;
   el.append(lab, val);
-  el.title = counterBadgeTitle(label, value, tOr(`counterTip.${spec.id}`, ''));
+  applyCounterTone(el, spec.id, value);
+  setTip(el, counterTipText(spec.id, label, value));
   return el;
 }
 
@@ -1377,31 +1549,76 @@ function visibleCounters(side: 'mine' | 'opp'): CounterBadgeItem[] {
   return out;
 }
 
-function renderCounterItems(host: HTMLElement, items: readonly CounterBadgeItem[]): void {
-  host.innerHTML = '';
-  for (const item of items) {
-    const spec = COUNTER_SPEC_BY_ID.get(item.id);
-    if (spec) host.append(counterBadge(spec, item.value));
-  }
+/** §6.6 默认最多 6 枚，其余进「+N」；锁定穿透或用户展开后全显 */
+const COUNTER_MAX_SHOWN = 6;
+const countersExpanded: Record<'deck' | 'opp', boolean> = { deck: false, opp: false };
+
+function counterShownCount(total: number, key: 'deck' | 'opp'): number {
+  if (countersExpanded[key]) return total;
+  if (liveState()?.settings.clickThroughLocked) return total;
+  return Math.min(total, COUNTER_MAX_SHOWN);
 }
 
-/** 徽章集合不变、只有数值变：原位改 .counter-val 与 title，不重建、不打断悬停 tooltip */
+/** 溢出按钮是 HTML 里的常驻节点（`#deck-counter-more`），重建徽章时不能被清掉 */
+function counterMoreBtn(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>('.counter-more');
+}
+
+function syncCounterMore(
+  host: HTMLElement,
+  total: number,
+  shown: number,
+  key: 'deck' | 'opp',
+): void {
+  const btn = counterMoreBtn(host);
+  if (!btn) return;
+  const hidden = total - shown;
+  btn.classList.toggle('hidden', hidden <= 0);
+  if (hidden <= 0) return;
+  btn.textContent = `+${hidden}`;
+  setTip(btn, `+${hidden}`);
+  if (btn.dataset.bound === '1') return;
+  btn.dataset.bound = '1';
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    countersExpanded[key] = !countersExpanded[key];
+    ui.render();
+  });
+}
+
+function renderCounterItems(
+  host: HTMLElement,
+  items: readonly CounterBadgeItem[],
+  key: 'deck' | 'opp',
+): void {
+  for (const badge of [...host.querySelectorAll('.counter-badge')]) badge.remove();
+  const more = counterMoreBtn(host);
+  const shown = counterShownCount(items.length, key);
+  for (const item of items.slice(0, shown)) {
+    const spec = COUNTER_SPEC_BY_ID.get(item.id);
+    if (!spec) continue;
+    const badge = counterBadge(spec, item.value);
+    if (more) host.insertBefore(badge, more);
+    else host.append(badge);
+  }
+  host.dataset.shown = String(shown);
+  syncCounterMore(host, items.length, shown, key);
+}
+
+/** 徽章集合不变、只有数值变：原位改 .counter-val 与提示，不重建、不打断悬停 tooltip */
 function patchCounterValues(host: HTMLElement, items: readonly CounterBadgeItem[]): boolean {
-  const badges = host.children;
+  const badges = host.querySelectorAll<HTMLElement>('.counter-badge');
   if (badges.length !== items.length) return false;
   for (let i = 0; i < items.length; i++) {
-    const badge = badges[i] as HTMLElement;
+    const badge = badges[i]!;
     const item = items[i]!;
     if (badge.dataset.counter !== item.id) return false;
     const val = badge.querySelector<HTMLElement>('.counter-val');
     if (!val) return false;
     if (val.textContent !== item.value) {
       val.textContent = item.value;
-      badge.title = counterBadgeTitle(
-        t(`counter.${item.id}`),
-        item.value,
-        tOr(`counterTip.${item.id}`, ''),
-      );
+      applyCounterTone(badge, item.id, item.value);
+      setTip(badge, counterTipText(item.id, t(`counter.${item.id}`), item.value));
     }
   }
   return true;
@@ -1426,30 +1643,58 @@ export function thinkLineText(): string | null {
 export function fillFooterThink(foot: HTMLElement): void {
   const text = thinkLineText();
   if (!text) return;
-  const think = document.createElement('div');
-  think.className = 'think-line';
-  think.textContent = text;
-  foot.title = text;
-  foot.append(think);
+  // class 保留 think-line：patchFooterThink 与既有选择器按它定位
+  const pill = footPill('i-timer', text, 'think think-line');
+  setTip(pill, text);
+  foot.append(pill);
 }
 
 /** 跳过整面板重建时，只刷新思考时间这一行（每秒变，不进内容指纹） */
 export function patchFooterThink(foot: HTMLElement): void {
   const text = thinkLineText();
-  const el = foot.querySelector('.think-line') as HTMLElement | null;
+  const el = foot.querySelector<HTMLElement>('.think-line');
   if (!text) {
     el?.remove();
     return;
   }
   if (el) {
-    if (el.textContent !== text) {
-      el.textContent = text;
-      foot.title = text;
+    const span = el.querySelector('span');
+    if (span && span.textContent !== text) {
+      span.textContent = text;
+      setTip(el, text);
     }
   } else {
     // 面板跳过重建期间思考时间从无到有：走创建逻辑补上节点
     fillFooterThink(foot);
   }
+}
+
+/**
+ * §6.1 槽⑦「今日」胶囊：面上只放「今日 3-1」，
+ * 战棋场均 / 吃鸡 / 前四 / 段位四项底栏放不下，一律进键值表提示。
+ */
+export function sessionFootPill(): HTMLElement | null {
+  const st = liveState();
+  const session = st?.session;
+  if (!st?.settings.showSession || !session) return null;
+  const pill = footPill(
+    'i-matches',
+    fmt('session.today', { w: session.wins, l: session.losses }),
+    'today',
+  );
+  const rows: [string, string][] = [];
+  if (session.bgAvgPlace != null) rows.push([tLabel('session.bgAvg'), String(session.bgAvgPlace)]);
+  if (session.bgTop1 != null) rows.push([tLabel('session.bgTop1'), String(session.bgTop1)]);
+  if (session.bgTop4 != null) rows.push([tLabel('session.bgTop4'), String(session.bgTop4)]);
+  if (session.bgRatingDelta != null) {
+    rows.push([
+      tLabel('session.bgRating'),
+      `${session.bgRatingDelta > 0 ? '+' : ''}${session.bgRatingDelta}`,
+    ]);
+  }
+  if (rows.length)
+    setTipKv(pill, rows, fmt('session.today', { w: session.wins, l: session.losses }));
+  return pill;
 }
 
 export function metaForIds(ids: string[]): unknown {
@@ -1511,11 +1756,15 @@ export function patchCounters(): { deck: boolean; opp: boolean } {
     let plan = countersPatchPlan(lastCounterItems[key], items);
     // 徽章标签 / tooltip 随语言：语言切换时强制整建
     if (plan !== 'rebuild' && host.dataset.lang !== lang) plan = items.length ? 'rebuild' : plan;
+    // 「+N」展开 / 收起、锁定态切换都会改变可见枚数：与集合变化同等对待
+    const shown = counterShownCount(items.length, key);
+    if (plan !== 'rebuild' && host.dataset.shown !== String(shown)) plan = 'rebuild';
     if (plan === 'none') return;
-    if (plan === 'values' && patchCounterValues(host, items)) {
+    if (plan === 'values' && patchCounterValues(host, items.slice(0, shown))) {
       lastCounterItems[key] = items;
       // 数值变宽可能改变换行：只在真的改了数值时各测一次高度
       const h = host.offsetHeight;
+      syncCounterMore(host, items.length, shown, key);
       if (
         counterHostNeedsRefit(
           { count: Number(host.dataset.count ?? -1), height: Number(host.dataset.h) },
@@ -1528,7 +1777,7 @@ export function patchCounters(): { deck: boolean; opp: boolean } {
       }
       return;
     }
-    renderCounterItems(host, items);
+    renderCounterItems(host, items, key);
     host.dataset.lang = lang;
     lastCounterItems[key] = items;
     // 集合变化（含首帧）：徽章增减会改变内容区可用高度，交给 refit
@@ -1604,8 +1853,8 @@ export function renderStreamerMasks(): void {
     ui.streamerMask.textContent = tOr('overlay.yourOpponent', 'Your Opponent');
     ui.streamerMaskBg.textContent = t('overlay.opponent');
     const tip = tOr('overlay.streamerMaskTip', '');
-    ui.streamerMask.title = tip;
-    ui.streamerMaskBg.title = tip;
+    setTip(ui.streamerMask, tip);
+    setTip(ui.streamerMaskBg, tip);
   }
   // 位置每次渲染都应用（开销小），窗口 resize 后按比例自动跟随
   if (showMain) positionMaskTile(ui.streamerMask, s.overlayPosStreamerMask, STREAMER_MASK_DEF);

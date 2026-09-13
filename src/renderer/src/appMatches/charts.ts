@@ -3,6 +3,8 @@
  */
 import { t, fmt } from '../shared/i18n.js';
 import { tEnum, wrTone } from '../shared/format.js';
+import { setTip, setTipKv } from '../ui/tip.js';
+import { SAMPLE_MIN, icon, placeShape, q, wrShape } from './ui.js';
 import {
   isBattlegroundsType,
   matchDurationBucket,
@@ -12,38 +14,68 @@ import { bgPlaceBarHeightPx } from '../../../shared/overlay.js';
 import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
+type MatchRankMedal = NonNullable<MatchRecord['rank']>;
+
+/** 单行条形统计（§5.5 / §8）：label 72 + track 6 + text 11 tabular 右 + 形状 */
+function appendBarRow(
+  container: HTMLElement,
+  label: string,
+  wl: { w: number; l: number; rate: number; total: number },
+): void {
+  const { w, l, rate, total } = wl;
+  const row = document.createElement('div');
+  row.className = 'bar-row';
+  const lab = document.createElement('div');
+  lab.className = 'bar-label';
+  lab.textContent = label;
+  const track = document.createElement('div');
+  track.className = 'bar-track';
+  const fill = document.createElement('div');
+  fill.className = `bar-fill ${wrTone(rate)}`;
+  fill.style.width = `${rate}%`;
+  track.append(fill);
+  const text = document.createElement('div');
+  // 形状是主通道、颜色是副通道（§3.8）：▲ / ● / ▼ 紧跟数字
+  text.className = `bar-text shape ${wrShape(rate)} ${wrTone(rate)}`;
+  text.textContent = fmt('matches.barLine', { w, l, rate });
+  row.append(lab, track, text);
+  // .bar-row 是 72px/1fr/64px 三列栅格：样本量不另占一格，进 tooltip（§5.5 四宫格示例无 ○）
+  const rows: [string, string][] = [
+    [t('matches.filter.won'), String(w)],
+    [t('matches.filter.lost'), String(l)],
+    [t('matches.metric.winrate'), `${rate}%`],
+  ];
+  if (total > 0 && total < SAMPLE_MIN)
+    rows.push([t('state.lowSample'), fmt('state.sampleN', { n: total })]);
+  setTipKv(row, rows, label);
+  container.append(row);
+}
+
+function appendNoStats(container: HTMLElement): void {
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = t('matches.noStats');
+  container.append(hint);
+}
+
 export function renderBarStats(
   container: HTMLElement,
   groups: Map<string, { result: string }[]>,
   labelOf: (k: string) => string,
 ): void {
+  if (!container) return;
   container.innerHTML = '';
   const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
   if (!entries.length) {
-    const hint = document.createElement('p');
-    hint.className = 'hint';
-    hint.textContent = t('matches.noStats');
-    container.append(hint);
+    appendNoStats(container);
     return;
   }
   for (const [key, recs] of entries) {
-    const { w, l, rate } = wlOf(recs);
-    const row = document.createElement('div');
-    row.className = 'bar-row';
-    const lab = document.createElement('div');
-    lab.className = 'bar-label';
-    lab.textContent = labelOf(key);
-    const track = document.createElement('div');
-    track.className = 'bar-track';
-    const fill = document.createElement('div');
-    fill.className = 'bar-fill ' + wrTone(rate);
-    fill.style.width = `${rate}%`;
-    track.append(fill);
-    const text = document.createElement('div');
-    text.className = 'bar-text';
-    text.textContent = fmt('matches.barLine', { w, l, rate });
-    row.append(lab, track, text);
-    container.append(row);
+    const { w, l, rate, total } = wlOf(recs);
+    appendBarRow(container, labelOf(key), { w, l, rate, total });
   }
 }
 
@@ -52,34 +84,22 @@ function renderBarSummary(
   groups: Record<string, MatchSummaryBucket>,
   labelOf: (key: string) => string,
 ): void {
+  if (!container) return;
   container.innerHTML = '';
   const entries = Object.entries(groups).sort((a, b) => b[1].total - a[1].total);
   if (!entries.length) {
-    const hint = document.createElement('p');
-    hint.className = 'hint';
-    hint.textContent = t('matches.noStats');
-    container.append(hint);
+    appendNoStats(container);
     return;
   }
   for (const [key, bucket] of entries) {
     const decided = bucket.w + bucket.l;
     const rate = decided ? Math.round((bucket.w / decided) * 100) : 0;
-    const row = document.createElement('div');
-    row.className = 'bar-row';
-    const lab = document.createElement('div');
-    lab.className = 'bar-label';
-    lab.textContent = labelOf(key);
-    const track = document.createElement('div');
-    track.className = 'bar-track';
-    const fill = document.createElement('div');
-    fill.className = `bar-fill ${wrTone(rate)}`;
-    fill.style.width = `${rate}%`;
-    track.append(fill);
-    const text = document.createElement('div');
-    text.className = 'bar-text';
-    text.textContent = fmt('matches.barLine', { w: bucket.w, l: bucket.l, rate });
-    row.append(lab, track, text);
-    container.append(row);
+    appendBarRow(container, labelOf(key), {
+      w: bucket.w,
+      l: bucket.l,
+      rate,
+      total: bucket.total,
+    });
   }
 }
 
@@ -90,6 +110,9 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
   if (!(summary?.total ?? recs.length)) {
     if (trendCard) trendCard.style.display = 'none';
     if (statsGrid) statsGrid.style.display = 'none';
+    // 趋势卡整块隐藏，但指标卡③④ 还在页面上：写空值态而不是留旧值
+    const streakEl = q('#matches-streak');
+    if (streakEl) renderStreakMetric(streakEl, null);
     renderBgStats(recs, summary);
     return;
   }
@@ -159,25 +182,46 @@ export function isBattlegroundsMatch(m: MatchRecord): boolean {
   return isBattlegroundsType(m.gameType);
 }
 
-/** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏 */
+/**
+ * 指标卡④ 战棋场均名次（§5.5）。无战棋数据写「—」+ `.value.empty`，
+ * **不再 display:none**：四格指标卡不能塌成三格。
+ */
+function renderBgAvgMetric(avg: number | null): void {
+  const el = q('#matches-bg-avg');
+  if (!el) return;
+  el.replaceChildren();
+  if (avg == null) {
+    el.className = 'value empty';
+    el.textContent = '—';
+    setTip(el, '');
+    return;
+  }
+  // ≤3.5 ok / ≥5 err / 其余中（§3.6）
+  el.className = `value shape ${placeShape(avg)}`;
+  el.textContent = avg.toFixed(1);
+  setTip(el, t('matches.bgAvgPlace'));
+}
+
+/** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏（指标卡④ 仍写空值态） */
 function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   const wrap = host.$('#matches-bg-stats') as HTMLElement | null;
-  if (!wrap) return;
   const mode = (host.$('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '';
   const bgRecs = filtered.filter(isBattlegroundsMatch);
   const bgSummary = summary?.bg;
   const bgGames = bgSummary?.games ?? bgRecs.length;
   const modeIsNonBg = !!mode && !isBattlegroundsType(mode); // bgStatsShouldShow
+  const withPlace = bgRecs.filter((m) => m.bgPlace != null);
+  const n = bgSummary?.placeN ?? withPlace.length;
+  const placeSum = bgSummary?.placeSum ?? withPlace.reduce((s, m) => s + (m.bgPlace ?? 0), 0);
+  const avgPlace = n ? placeSum / n : 0;
+  renderBgAvgMetric(!bgGames || modeIsNonBg || !n ? null : avgPlace);
+  if (!wrap) return;
   if (!bgGames || modeIsNonBg) {
     wrap.style.display = 'none';
     return;
   }
   wrap.style.display = '';
 
-  const withPlace = bgRecs.filter((m) => m.bgPlace != null);
-  const n = bgSummary?.placeN ?? withPlace.length;
-  const placeSum = bgSummary?.placeSum ?? withPlace.reduce((s, m) => s + (m.bgPlace ?? 0), 0);
-  const avgPlace = n ? placeSum / n : 0;
   const top4 = bgSummary?.top4 ?? (n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0);
   const top1 = bgSummary?.top1 ?? (n ? withPlace.filter((m) => m.bgPlace === 1).length : 0);
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0); // pctOf
@@ -212,9 +256,12 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   if (wallCounts.some((n) => n > 0)) {
     const wall = document.createElement('div');
     wall.className = 'bg-place-wall';
-    wall.title = wallFromSummary
-      ? t('matches.bgPlaceWall')
-      : `${t('matches.bgPlaceWall')} · ${fmt('matches.showingLatest', { n: bgRecs.length, total: bgGames })}`;
+    setTip(
+      wall,
+      wallFromSummary
+        ? t('matches.bgPlaceWall')
+        : `${t('matches.bgPlaceWall')} · ${fmt('matches.showingLatest', { n: bgRecs.length, total: bgGames })}`,
+    );
     const max = Math.max(1, ...wallCounts);
     wallCounts.forEach((count, i) => {
       const col = document.createElement('span');
@@ -291,7 +338,7 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
     const mk = (text: string, num = false) => {
       const td = document.createElement('td');
       td.textContent = text;
-      td.title = text;
+      setTip(td, text);
       if (num) td.className = 'num';
       return td;
     };
@@ -320,27 +367,86 @@ function computeStreak(recs: MatchRecord[]): { kind: 'WON' | 'LOST'; n: number }
   return n > 0 ? { kind: first, n } : null;
 }
 
-/** 按月柱状趋势：柱高=场次，柱内绿/红比例=胜率 */
-function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
-  const chart = host.$('#matches-trend-chart');
-  const streakEl = host.$('#matches-streak');
-  if (!chart || !streakEl) return;
-  chart.innerHTML = '';
+/**
+ * 图例（§5.5）：三个 8px 方块 + 文字，颜色**必须**与柱子实际色一致。
+ * 方块底色 CSS 没给（`.chart .legend i` 只定尺寸），这里按 token 写行内色。
+ */
+function paintTrendLegend(): void {
+  const legend = q('.matches-trend .legend');
+  if (!legend) return;
+  const tones: [string, string][] = [
+    ['win', 'var(--hm-ok)'],
+    ['tie', 'var(--hm-tie)'],
+    ['loss', 'var(--hm-err)'],
+  ];
+  for (const [cls, color] of tones) {
+    legend.querySelectorAll<HTMLElement>(`i.sw.${cls}`).forEach((sw) => {
+      sw.style.background = color;
+    });
+  }
+}
 
+/**
+ * 底轴 + 三条网格线 + 0 / 50% / max 标签（§5.5 / §8）。
+ * 网格线绝对定位挂在柱图容器上（脱离 flex 流，不影响柱子排布）；
+ * 底轴由 `#matches-trend-axis` 的 `.axis` border-top 画。
+ */
+function renderTrendGrid(chart: HTMLElement, maxN: number): void {
+  chart.style.position = 'relative';
+  for (const frac of [0, 0.5, 1]) {
+    const line = document.createElement('div');
+    line.className = 'grid-line';
+    line.setAttribute('aria-hidden', 'true');
+    line.style.position = 'absolute';
+    line.style.left = '0';
+    line.style.right = '0';
+    line.style.top = `${frac * 100}%`;
+    chart.append(line);
+  }
+  const ticks = q('#matches-trend-ticks');
+  if (!ticks) return;
+  ticks.replaceChildren();
+  for (const text of ['0', '50%', String(maxN)]) {
+    const tick = document.createElement('span');
+    tick.className = 'tick';
+    tick.textContent = text;
+    ticks.append(tick);
+  }
+}
+
+/** 连胜 / 连败胶囊（§5.5 指标卡③）：`.pill.ok` + `i-ok-f`；无连胜写空值态「—」 */
+function renderStreakMetric(
+  streakEl: HTMLElement,
+  streak: { kind: string; n: number } | null,
+): void {
+  streakEl.replaceChildren();
+  streakEl.style.display = '';
+  if (!streak) {
+    streakEl.className = 'value empty';
+    streakEl.textContent = '—';
+    setTip(streakEl, '');
+    return;
+  }
+  const won = streak.kind === 'WON';
+  // .pill.ok/.err 走 --st-* 六态；保留 .streak-badge.win/.loss 兼容旧规则
+  streakEl.className = `pill ${won ? 'ok' : 'err'} streak-badge ${won ? 'win' : 'loss'}`;
+  streakEl.append(icon(won ? 'i-ok-f' : 'i-err-f', 'ic sm f'));
+  const text = document.createElement('span');
+  text.textContent = fmt(won ? 'matches.streakWin' : 'matches.streakLoss', { n: streak.n });
+  streakEl.append(text);
+}
+
+/** 按月柱状趋势：柱高=场次，柱内绿/平/红比例=胜负构成 */
+function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
+  const chart = q('#matches-trend-chart');
+  const streakEl = q('#matches-streak');
   const streak = summary?.streak
     ? { kind: summary.streak.result, n: summary.streak.count }
     : computeStreak(recs);
-  if (streak) {
-    streakEl.textContent = fmt(streak.kind === 'WON' ? 'matches.streakWin' : 'matches.streakLoss', {
-      n: streak.n,
-    });
-    streakEl.className = 'streak-badge ' + (streak.kind === 'WON' ? 'win' : 'loss');
-    streakEl.style.display = '';
-  } else {
-    streakEl.textContent = '';
-    streakEl.className = 'streak-badge';
-    streakEl.style.display = 'none';
-  }
+  // 连胜指标卡不依赖柱图节点是否存在（独立面板窗可能只有指标卡）
+  if (streakEl) renderStreakMetric(streakEl, streak);
+  if (!chart) return;
+  chart.innerHTML = '';
 
   const byMonth = new Map<string, MatchRecord[]>();
   for (const m of recs) {
@@ -350,17 +456,17 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   }
   const months = summary ? Object.keys(summary.months).sort() : [...byMonth.keys()].sort();
   if (!months.length) {
-    const hint = document.createElement('p');
-    hint.className = 'hint';
-    hint.textContent = t('matches.noStats');
-    chart.append(hint);
+    appendNoStats(chart);
+    q('#matches-trend-ticks')?.replaceChildren();
     return;
   }
 
+  paintTrendLegend();
   const maxN = Math.max(
     ...months.map((key) => summary?.months[key]?.total ?? byMonth.get(key)?.length ?? 0),
     1,
   );
+  let lastYear = '';
   for (const ym of months) {
     const list = byMonth.get(ym) ?? [];
     const bucket = summary?.months[ym];
@@ -374,7 +480,7 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     const rate = decided ? Math.round((w / decided) * 100) : 0;
     const col = document.createElement('div');
     col.className = 'trend-col';
-    col.title = fmt('matches.monthBar', { ym, n: total, rate });
+    setTip(col, fmt('matches.monthBar', { ym, n: total, rate }));
 
     const bar = document.createElement('div');
     bar.className = 'trend-bar';
@@ -393,23 +499,35 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
 
     const lab = document.createElement('div');
     lab.className = 'trend-label';
-    lab.textContent = ym.slice(5); // MM
+    // 月 MM；跨年首月补「'26」（§5.5）
+    const year = ym.slice(0, 4);
+    lab.textContent =
+      lastYear && year !== lastYear ? `${ym.slice(5)} '${year.slice(2)}` : ym.slice(5);
+    lastYear = year;
 
     col.append(bar, lab);
     chart.append(col);
   }
+  renderTrendGrid(chart, maxN);
   renderRankSparkline(recs);
 }
 
+/** 段位标注：只有传说名次有现成文案（`slice.legend`），普通段位没有名称键，留空 */
+function rankEndLabel(rank: MatchRankMedal | undefined): string {
+  if (!rank) return '';
+  if (rank.legend != null && rank.legend > 0) return `${t('slice.legend')} #${rank.legend}`;
+  return '';
+}
+
 function renderRankSparkline(recs: MatchRecord[]): void {
-  const chartEl = host.$('#matches-rank-chart');
+  const chartEl = q('#matches-rank-chart');
   if (!chartEl) return;
   chartEl.innerHTML = '';
   const points = recs
     .filter((m) => m.rank)
     .sort((a, b) => a.ts - b.ts)
-    .map((m) => ({ ts: m.ts, score: matchRankScore(m.rank) }))
-    .filter((p): p is { ts: number; score: number } => p.score != null);
+    .map((m) => ({ ts: m.ts, score: matchRankScore(m.rank), rank: m.rank }))
+    .filter((p): p is { ts: number; score: number; rank: MatchRankMedal } => p.score != null);
   if (points.length < 2) {
     chartEl.style.display = 'none';
     return;
@@ -427,19 +545,47 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   const span = Math.max(1, max - min);
   const w = 320;
   const h = 48;
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
   svg.setAttribute('class', 'rank-spark');
-  const coords = points.map((p, i) => {
-    const x = (i / (points.length - 1)) * (w - 4) + 2;
-    const y = h - 4 - ((p.score - min) / span) * (h - 8);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  poly.setAttribute('fill', 'none');
-  poly.setAttribute('stroke', 'currentColor');
-  poly.setAttribute('stroke-width', '1.5');
-  poly.setAttribute('points', coords.join(' '));
+  const coords = points.map((p, i) => ({
+    x: (i / (points.length - 1)) * (w - 4) + 2,
+    y: h - 4 - ((p.score - min) / span) * (h - 8),
+  }));
+  const pts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`);
+  // 折线下 12% 面积（§5.5）：首尾垂到底边闭合
+  const area = document.createElementNS(SVG_NS, 'polygon');
+  area.setAttribute('class', 'area');
+  area.setAttribute(
+    'points',
+    [
+      `${coords[0]!.x.toFixed(1)},${h}`,
+      ...pts,
+      `${coords[coords.length - 1]!.x.toFixed(1)},${h}`,
+    ].join(' '),
+  );
+  svg.append(area);
+  const poly = document.createElementNS(SVG_NS, 'polyline');
+  poly.setAttribute('points', pts.join(' '));
   svg.append(poly);
+  // 末点 4px 圆 + 段位名标注（§5.5）
+  const last = coords[coords.length - 1]!;
+  const dot = document.createElementNS(SVG_NS, 'circle');
+  dot.setAttribute('cx', last.x.toFixed(1));
+  dot.setAttribute('cy', last.y.toFixed(1));
+  dot.setAttribute('r', '2');
+  dot.setAttribute('fill', 'currentColor');
+  svg.append(dot);
+  const label = rankEndLabel(points[points.length - 1]!.rank);
+  if (label) {
+    const text = document.createElementNS(SVG_NS, 'text');
+    text.setAttribute('x', (last.x - 4).toFixed(1));
+    text.setAttribute('y', Math.max(10, last.y - 6).toFixed(1));
+    text.setAttribute('text-anchor', 'end');
+    text.setAttribute('font-size', '11');
+    text.setAttribute('fill', 'currentColor');
+    text.textContent = label;
+    svg.append(text);
+  }
   chartEl.append(title, svg);
 }

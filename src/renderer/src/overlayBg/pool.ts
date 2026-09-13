@@ -3,6 +3,7 @@
  */
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
+import { svgIcon } from '../shared/cardRow.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import {
   bgPoolFilterMinions,
@@ -10,7 +11,6 @@ import {
   bgPoolRenderKey,
   bgPoolSelectedRace,
   bgPoolSignature,
-  collapseChevron,
 } from '../../../shared/overlay.js';
 import { host, lastBgFp, bgPoolTiles } from './state.js';
 
@@ -86,7 +86,12 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
   const head = document.createElement('div');
   head.className = 'sep bg-pool-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${collapseChevron(bgPoolCollapsed)} ${t('overlay.bgPool')}`;
+  // 折叠箭头走 SVG 图标（§0.1 #4），不再用 ▸ / ▾ 字符
+  head.append(svgIcon(bgPoolCollapsed ? 'i-chevron-right' : 'i-chevron-down', 'ic chev'));
+  const headLabel = document.createElement('span');
+  headLabel.className = 'sep-label';
+  headLabel.textContent = t('overlay.bgPool');
+  head.append(headLabel);
   host.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -131,9 +136,13 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
         // tier 手风琴：只有展开的等级才生成随从行，避免整池全量 DOM
         const opened = bgPoolOpenTiers.has(group.tier);
         const tierHead = document.createElement('div');
-        tierHead.className = 'sep bg-pool-tier';
+        tierHead.className = 'sep bg-pool-tier tier-head';
         tierHead.style.cursor = 'pointer';
-        tierHead.textContent = `${collapseChevron(!opened)} ${fmt('bg.tier', { n: group.tier })} ×${minions.length}`;
+        tierHead.append(svgIcon(opened ? 'i-chevron-down' : 'i-chevron-right', 'ic chev'));
+        const tierLabel = document.createElement('span');
+        tierLabel.className = 'sep-label';
+        tierLabel.textContent = `${fmt('bg.tier', { n: group.tier })} ×${minions.length}`;
+        tierHead.append(tierLabel);
         host.makeKeyboardClickable(tierHead);
         tierHead.addEventListener('click', (e) => {
           e.stopPropagation();

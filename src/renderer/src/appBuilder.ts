@@ -3,9 +3,11 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
-import { mkCurveChart, reloadDeckLib } from './appDeckLib.js';
+import { mkCurveChart, mkIcon, mkKlassTile, reloadDeckLib } from './appDeckLib.js';
 import { fillSelect, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
+import { setTip } from './ui/tip.js';
+import { toast } from './ui/toast.js';
 import { picksToCurve } from '../../shared/curve.js';
 import {
   DECK_MAX_SIZE,
@@ -49,9 +51,20 @@ function builderTotal(): number {
   return builderTotalOf(builderCards);
 }
 
-function setBuilderMsg(text: string): void {
+/**
+ * `#builder-msg` 三态（§4.1：成功与失败永远不能长得一样）。
+ * tone 缺省按内容归 neutral —— 清空文案时连同状态类一起清掉。
+ */
+function setBuilderMsg(text: string, tone: 'ok' | 'err' | 'warn' | '' = ''): void {
   const msg = document.getElementById('builder-msg');
-  if (msg) msg.textContent = text;
+  if (!msg) return;
+  msg.className = tone ? `form-msg ${tone}` : 'form-msg';
+  msg.replaceChildren();
+  if (!text) return;
+  if (tone) msg.append(mkIcon(tone === 'ok' ? 'i-ok-f' : tone === 'warn' ? 'i-warn-f' : 'i-err-f'));
+  const span = document.createElement('span');
+  span.textContent = text;
+  msg.append(span);
 }
 
 /** 组卡器行：.gem 费用 + .name 卡名子节点（悬停弹层卡图失败时回退读取，R-23） */
@@ -63,7 +76,7 @@ function builderRowBody(row: HTMLElement, cost: number, name: string, suffix = '
   const nameEl = document.createElement('span');
   nameEl.className = 'name';
   nameEl.textContent = suffix ? `${name} ${suffix}` : name;
-  nameEl.title = name;
+  setTip(nameEl, name);
   row.dataset.cardName = name;
   row.dataset.cardCost = String(cost);
   row.append(gem, nameEl);
@@ -80,8 +93,11 @@ function renderBuilderList(): void {
     builderRowBody(row, c.cost, c.name, `×${c.count}`);
     const minus = document.createElement('button');
     minus.type = 'button';
-    minus.className = 'btn ghost';
-    minus.textContent = '−';
+    // 图标按钮，不用「−」字符当图标（§2.4 / 铁律 4）
+    minus.className = 'btn ghost icon sm';
+    minus.append(mkIcon('i-minus'));
+    minus.setAttribute('aria-label', t('decklib.delete'));
+    setTip(minus, t('decklib.delete'));
     minus.addEventListener('click', () => {
       c.count -= 1;
       if (c.count <= 0) {
@@ -98,15 +114,43 @@ function renderBuilderList(): void {
   if (meta) {
     meta.innerHTML = '';
     const n = builderTotal();
+    const cap = builderCapFor(n);
     const count = document.createElement('div');
     count.className = 'hint';
     // 分母随总量：≤30 标准卡组，超过按 40 张（雷纳索尔）；硬上限 DECK_MAX_SIZE（R-11）
-    count.textContent = fmt('builder.count', { n, cap: builderCapFor(n) });
+    count.textContent = fmt('builder.count', { n, cap });
     meta.append(count);
     // 每张按 count 展开进曲线（与 analyzeDeck.curve 同桶）
     const expanded = builderCards.flatMap((c) => Array.from({ length: c.count }, () => c));
     if (n > 0) meta.append(mkCurveChart(picksToCurve(expanded), 'analysis.curve'));
+    syncBuilderRing(n, cap);
   }
+}
+
+/**
+ * 草稿栏 32px 环形进度（§5.4）：HTML 里已有 `.builder-ring` 骨架（r=14，周长 2πr≈88），
+ * 这里只按 n / cap 写 `stroke-dasharray`。没有骨架（旧 HTML / 独立窗）就跳过。
+ */
+function syncBuilderRing(n: number, cap: number): void {
+  const ring = document.querySelector<SVGSVGElement>('.builder-ring');
+  const fg = ring?.querySelector<SVGCircleElement>('circle.fg');
+  if (!ring || !fg) return;
+  const CIRC = 2 * Math.PI * 14;
+  const pct = cap > 0 ? Math.max(0, Math.min(1, n / cap)) : 0;
+  fg.setAttribute('stroke-dasharray', `${(CIRC * pct).toFixed(1)} ${CIRC.toFixed(1)}`);
+  setTip(ring, fmt('builder.count', { n, cap }));
+}
+
+/** `#builder-hero` 前缀职业 tile（§5.4）：select 本身没法带图，tile 插在它前面 */
+function syncBuilderHeroTile(): void {
+  const sel = document.getElementById('builder-hero') as HTMLSelectElement | null;
+  if (!sel?.parentElement) return;
+  let tile = sel.parentElement.querySelector<HTMLElement>(':scope > .klass-tile');
+  if (!tile) {
+    tile = mkKlassTile(sel.value, 'sm');
+    sel.parentElement.insertBefore(tile, sel);
+  }
+  tile.dataset.klass = (sel.value || 'NEUTRAL').toUpperCase();
 }
 
 const BUILDER_CLASSES = [
@@ -138,6 +182,7 @@ export function fillBuilderHeroSelect(): void {
     BUILDER_CLASSES.map((k) => ({ value: k, label: tEnum('class', k) })),
     keep,
   );
+  syncBuilderHeroTile();
 }
 
 async function heroDbfForBuilder(): Promise<{ dbfId?: number; error?: string }> {
@@ -178,7 +223,7 @@ export function renderBuilderStandardStaleHint(): void {
 function applyBuilderStatus(): void {
   const problems = builderDraftProblems(builderCards, builderHeroClass());
   if (!problems.length) return;
-  if (problems.includes('classConflict')) setBuilderMsg(t('builder.classConflict'));
+  if (problems.includes('classConflict')) setBuilderMsg(t('builder.classConflict'), 'warn');
 }
 
 let builderSearchSeq = 0;
@@ -203,7 +248,7 @@ async function runBuilderSearch(): Promise<void> {
   try {
     hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost, format });
   } catch {
-    if (seq === builderSearchSeq) setBuilderMsg(t('builder.searchFailed'));
+    if (seq === builderSearchSeq) setBuilderMsg(t('builder.searchFailed'), 'err');
     return;
   }
   if (seq !== builderSearchSeq) return;
@@ -212,13 +257,14 @@ async function runBuilderSearch(): Promise<void> {
     setBuilderMsg(query.length >= 2 || cardClass ? t('builder.searchEmpty') : '');
     return;
   }
-  if (hits.length >= 80) setBuilderMsg(t('builder.searchTruncated'));
+  if (hits.length >= 80) setBuilderMsg(t('builder.searchTruncated'), 'warn');
   for (const c of hits) {
     if (!c.dbfId) continue;
     const dbfId = c.dbfId;
     const row = document.createElement('button');
     row.type = 'button';
-    row.className = 'card-row';
+    // `card-row` 必须保留（CSS 字面声明被 renderShellFixes.test 锁住）；`.hm-cardrow` 是 34px 规范类
+    row.className = 'card-row hm-cardrow';
     row.dataset.cardId = c.cardId;
     const klass = c.cardClass ? tEnum('class', c.cardClass) : '';
     builderRowBody(row, c.cost, c.name, klass);
@@ -226,11 +272,11 @@ async function runBuilderSearch(): Promise<void> {
       // 总量与单卡份数上限（R-11）：满了给提示而不是静默不加
       const verdict = builderCanAdd(builderCards, dbfId, c.rarity);
       if (verdict === 'full') {
-        setBuilderMsg(fmt('builder.full', { cap: DECK_MAX_SIZE }));
+        setBuilderMsg(fmt('builder.full', { cap: DECK_MAX_SIZE }), 'err');
         return;
       }
       if (verdict === 'copies') {
-        setBuilderMsg(t('builder.copiesCap'));
+        setBuilderMsg(t('builder.copiesCap'), 'err');
         return;
       }
       const exist = builderCards.find((x) => x.dbfId === dbfId);
@@ -249,6 +295,11 @@ async function runBuilderSearch(): Promise<void> {
       setBuilderMsg('');
       applyBuilderStatus();
       renderBuilderList();
+      // 加入草稿：该行 120ms accent 闪一下（§5.4），动画时长由 --hm-motion-fast 决定
+      row.classList.remove('just-added');
+      row.getBoundingClientRect();
+      row.classList.add('just-added');
+      window.setTimeout(() => row.classList.remove('just-added'), 120);
     });
     results.append(row);
   }
@@ -274,6 +325,7 @@ export function bindBuilderEvents(): void {
   ]) {
     document.querySelector(id)?.addEventListener('change', () => {
       if (id === '#builder-hero' || id === '#builder-format') invalidateBuilderCode();
+      if (id === '#builder-hero') syncBuilderHeroTile();
       if (id === '#builder-format') renderBuilderStandardStaleHint();
       applyBuilderStatus();
       void runBuilderSearch();
@@ -282,30 +334,31 @@ export function bindBuilderEvents(): void {
   document.getElementById('btn-builder-clear')?.addEventListener('click', () => {
     builderCards.splice(0, builderCards.length);
     invalidateBuilderCode();
-    setBuilderMsg(t('builder.cleared'));
+    setBuilderMsg(t('builder.cleared'), 'ok');
     renderBuilderList();
   });
   const encode = async (): Promise<string | undefined> => {
     const problems = builderDraftProblems(builderCards, builderHeroClass());
     if (!builderCanEncode(problems)) {
-      if (problems.includes('noClass')) setBuilderMsg(t('builder.needClass'));
-      else if (problems.includes('empty')) setBuilderMsg(t('builder.needCards'));
+      if (problems.includes('noClass')) setBuilderMsg(t('builder.needClass'), 'err');
+      else if (problems.includes('empty')) setBuilderMsg(t('builder.needCards'), 'err');
       else if (problems.includes('tooMany') || problems.includes('tooManyKinds'))
-        setBuilderMsg(fmt('builder.tooMany', { cap: DECK_MAX_SIZE }));
-      else setBuilderMsg(t('builder.encodeFail'));
+        setBuilderMsg(fmt('builder.tooMany', { cap: DECK_MAX_SIZE }), 'err');
+      else setBuilderMsg(t('builder.encodeFail'), 'err');
       return undefined;
     }
     const encodeProblem = builderEncodeProblem(builderCards);
     if (encodeProblem && encodeProblem !== 'empty') {
-      setBuilderMsg(fmt('builder.tooMany', { cap: DECK_MAX_SIZE }));
+      setBuilderMsg(fmt('builder.tooMany', { cap: DECK_MAX_SIZE }), 'err');
       return undefined;
     }
     try {
       const hero = await heroDbfForBuilder();
       if (!hero.dbfId) {
-        if (hero.error === 'no-class') setBuilderMsg(t('builder.needClass'));
-        else if (hero.error === 'cards-unavailable') setBuilderMsg(t('builder.cardsUnavailable'));
-        else setBuilderMsg(t('builder.heroMissing'));
+        if (hero.error === 'no-class') setBuilderMsg(t('builder.needClass'), 'err');
+        else if (hero.error === 'cards-unavailable')
+          setBuilderMsg(t('builder.cardsUnavailable'), 'err');
+        else setBuilderMsg(t('builder.heroMissing'), 'err');
         return undefined;
       }
       const res = await ui.api.encodeDeck({
@@ -317,14 +370,14 @@ export function bindBuilderEvents(): void {
       if (res.ok && res.code && ta) {
         ta.value = res.code;
         builderCodeRev = builderDraftRev;
-        if (!builderIsLegalDeck(problems)) setBuilderMsg(t('builder.encodedDraft'));
-        else setBuilderMsg(t('builder.encoded'));
+        if (!builderIsLegalDeck(problems)) setBuilderMsg(t('builder.encodedDraft'), 'warn');
+        else setBuilderMsg(t('builder.encoded'), 'ok');
         return res.code;
       }
     } catch {
       /* IPC 拒绝与编码失败同一提示（R-07） */
     }
-    setBuilderMsg(t('builder.encodeFail'));
+    setBuilderMsg(t('builder.encodeFail'), 'err');
     return undefined;
   };
   document.getElementById('btn-builder-encode')?.addEventListener('click', () => {
@@ -338,14 +391,16 @@ export function bindBuilderEvents(): void {
     const name = tEnum('class', klass) || t('builder.title');
     try {
       const saved = await ui.api.deckLibSave({ name, code, tags: [], notes: '' });
-      setBuilderMsg(saved.ok ? t('builder.saved') : t('builder.saveFail'));
+      setBuilderMsg(saved.ok ? t('builder.saved') : t('builder.saveFail'), saved.ok ? 'ok' : 'err');
+      toast(saved.ok ? 'ok' : 'err', saved.ok ? t('toast.saved') : t('builder.saveFail'));
       if (saved.ok) void reloadDeckLib({ force: true });
     } catch {
-      setBuilderMsg(t('builder.saveFail'));
+      setBuilderMsg(t('builder.saveFail'), 'err');
+      toast('err', t('builder.saveFail'));
     }
   });
-  onAsync(document.getElementById('btn-builder-copy'), 'click', async () => {
-    const msg = document.getElementById('builder-msg');
+  /** 复制卡组码：没有现成码就先编码一次；成功 / 失败都走 toast + 行内双写（§4.3） */
+  const copyBuilderCode = async (): Promise<void> => {
     let code: string | undefined;
     if (builderCodeRev === builderDraftRev) {
       code = (document.getElementById('builder-code') as HTMLTextAreaElement | null)?.value;
@@ -354,9 +409,14 @@ export function bindBuilderEvents(): void {
     if (!code) return;
     try {
       await navigator.clipboard.writeText(code);
-      if (msg) msg.textContent = t('settings.httpOverlay.copied');
+      setBuilderMsg(t('settings.httpOverlay.copied'), 'ok');
+      toast('ok', t('toast.copied'));
     } catch {
-      if (msg) msg.textContent = t('settings.httpOverlay.copyFailed');
+      setBuilderMsg(t('settings.httpOverlay.copyFailed'), 'err');
+      toast('err', t('settings.httpOverlay.copyFailed'));
     }
-  });
+  };
+  onAsync(document.getElementById('btn-builder-copy'), 'click', copyBuilderCode);
+  // `#builder-code` 右侧的图标按钮走同一条路径（§5.4）
+  onAsync(document.getElementById('btn-builder-code-copy'), 'click', copyBuilderCode);
 }

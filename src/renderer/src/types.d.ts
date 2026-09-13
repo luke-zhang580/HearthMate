@@ -304,6 +304,19 @@ interface MainApi {
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 preload 实现一致） */
   onClipboardDeck(cb: (code: string) => void): () => void;
+  /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
+  /** 选底图 → 主进程复制进 userData/skins/current/bg.<ext> 后回 file:// */
+  skinPickImage(): Promise<{ ok: true; url: string } | { ok: false; error: string }>;
+  skinRemoveImage(): Promise<{ ok: boolean; error: string | null }>;
+  skinExport(payload: {
+    name: string;
+    json: string;
+  }): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  skinImport(): Promise<{ ok: true; json: string } | { ok: false; error: string }>;
+  /** 悬浮层「更多设置…」深链：跳页签并高亮目标行（§6.1 工具 1 / §4.3 深链高亮） */
+  onFocusMain(cb: (target: { tab: string; anchor?: string }) => void): () => void;
+  /** 悬浮层锁定穿透后的次要提示（§6.1 工具 3）：只收状态 + i18n 键 */
+  onOverlayNotify(cb: (notice: { kind: string; key: string }) => void): () => void;
 }
 
 /**
@@ -317,13 +330,20 @@ interface OverlayApi {
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   /**
-   * 仅 overlayPos* / overlaySize* 键会透传（preload 层过滤）；
+   * 仅 overlayPos* / overlaySize* 与就地工具条三键（overlayOpacity / overlayFontScale /
+   * clickThroughLocked，FINAL-SPEC §6.1）会透传（preload 层过滤）；
    * patch 全部被过滤时不发 IPC，返回 undefined。
    */
   setSetting(
     patch: Partial<AppSettings>,
   ): Promise<{ ok: boolean; error: string | null } | undefined>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
+  /** 「更多设置…」退化路径：把主窗拉到前台并跳到目标设置行 */
+  focusMain(tab: string, anchor?: string): Promise<{ ok: boolean; error?: string | null }>;
+  /** 教练提示已展示一次：悬浮层不直写 overlayHintsSeen，由主进程自增（上限 9） */
+  overlayHintShown(): Promise<{ ok: boolean; error?: string | null }>;
+  /** 锁定穿透后在主窗补一条 toast（用户此刻在游戏里，主窗在后台） */
+  notifyMain(kind: string, key: string): Promise<{ ok: boolean; error?: string | null }>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
   /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */

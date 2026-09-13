@@ -8,7 +8,8 @@
 
 import { t, fmt, artLocale } from './i18n.js';
 import { hsArtTileCss, hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
-import { rarityClass, premiumTier } from './cardRow.js';
+import { rarityClass, premiumTier, svgIcon } from './cardRow.js';
+import { setTip } from '../ui/tip.js';
 import {
   GEN_PAGE,
   POP_REL_MAX,
@@ -392,6 +393,117 @@ export function relatedSection(det: CardDetailVM): HTMLElement | null {
   return wrap;
 }
 
+/* ---------- 文字模式（§6.10）：非卡牌锚点复用同一个 #card-pop ---------- */
+
+/**
+ * 由 createCardPop 登记的弹层宿主。悬浮层不另起 `#hm-tip`（避免 `.panel` 的
+ * `contain: paint` 裁切与新 z 层），计数器 / pct / sep / hud 胶囊 / 工具条「图例」
+ * 这类非卡牌锚点一律走这里。没有控制器（旧 HTML / 独立面板窗）时全部静默跳过。
+ */
+let textPopCtx: {
+  pop: HTMLElement;
+  position: (anchor: HTMLElement) => void;
+  hide: () => void;
+} | null = null;
+
+/** 文字模式骨架：`.pop-text`（`.t` 标题 + 调用方补的正文），宽 220 由 `.text-mode` 给 */
+function openTextPop(
+  title: string,
+  fill: (body: HTMLElement) => void,
+  anchor?: HTMLElement | null,
+): void {
+  const ctx = textPopCtx;
+  if (!ctx) return;
+  const pop = ctx.pop;
+  pop.innerHTML = '';
+  pop.classList.remove('hidden', 'two-col', 'is-pinned');
+  pop.classList.add('text-mode');
+  const wrap = document.createElement('div');
+  wrap.className = 'pop-text';
+  if (title) {
+    const head = document.createElement('div');
+    head.className = 't';
+    head.textContent = title;
+    wrap.append(head);
+  }
+  fill(wrap);
+  pop.append(wrap);
+  if (anchor && document.contains(anchor)) ctx.position(anchor);
+}
+
+/** 模板一：纯文本（标题 + 正文段） */
+export function showTextPop(title: string, body: string, anchor?: HTMLElement | null): void {
+  openTextPop(
+    title,
+    (wrap) => {
+      if (!body) return;
+      const p = document.createElement('div');
+      p.className = 'b';
+      p.textContent = body;
+      wrap.append(p);
+    },
+    anchor,
+  );
+}
+
+/** 模板二：键值表（`.pop-tip .kv-tbl` 的 `.key` / `.val`；>30 字的说明一律拆两列） */
+export function showKvPop(
+  title: string,
+  rows: readonly (readonly [string, string])[],
+  anchor?: HTMLElement | null,
+): void {
+  openTextPop(
+    title,
+    (wrap) => {
+      if (rows.length === 0) return;
+      const tip = document.createElement('div');
+      tip.className = 'pop-tip';
+      const tbl = document.createElement('div');
+      tbl.className = 'kv-tbl';
+      for (const [k, v] of rows) {
+        const key = document.createElement('span');
+        key.className = 'key';
+        key.textContent = k;
+        const val = document.createElement('span');
+        val.className = 'val';
+        val.textContent = v;
+        tbl.append(key, val);
+      }
+      tip.append(tbl);
+      wrap.append(tip);
+    },
+    anchor,
+  );
+}
+
+/** 模板三：图例列表（每行 14px 图标 + ≤10 字；图标 id 必须在 icons.svg 里存在） */
+export function showLegendPop(
+  title: string,
+  rows: readonly (readonly [string, string])[],
+  anchor?: HTMLElement | null,
+): void {
+  openTextPop(
+    title,
+    (wrap) => {
+      for (const [iconId, text] of rows) {
+        const row = document.createElement('div');
+        row.className = 'legend-row';
+        row.append(svgIcon(iconId));
+        const span = document.createElement('span');
+        span.textContent = text;
+        row.append(span);
+        wrap.append(row);
+      }
+    },
+    anchor,
+  );
+}
+
+/** 收起文字模式；与卡牌模式共用同一次 hide（未登记宿主时静默跳过） */
+export function hideTextPop(): void {
+  textPopCtx?.hide();
+}
+
 /* ---------- 悬停弹层控制器 ---------- */
 
 export interface CardPopConfig {
@@ -462,22 +574,38 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   /** show() 请求序号：A→B→A 时迟到的 A#1 详情不得追加到 A#2 的弹层上（R-04） */
   let showSeq = 0;
   const pop = cfg.pop;
+  // 文字模式（§6.10）复用同一个 #card-pop 与同一套定位：这里登记宿主，
+  // showTextPop / showKvPop / showLegendPop 才能在没有 cardId 锚点时也工作。
+  textPopCtx = { pop, position: cfg.position, hide: () => hide() };
 
   function syncPinChrome(): void {
     pop.classList.toggle('is-pinned', pinned);
     pop.querySelector('.pop-pin-hint')?.remove();
+    pop.querySelector('.pop-pin-note')?.remove();
     if (!pinned) return;
+    // §6.10：胶囊只留 ≤4 字（`i-pin` + 「已固定」），说明句「Ctrl 或点击取消」移进 .pop-meta。
+    // 文案键不新增：pop.pinnedHint 本身就是「已固定 · Ctrl 或点击取消」，按分隔符拆两段。
+    const [badge, ...rest] = t('pop.pinnedHint').split(' · ');
     const hint = document.createElement('button');
     hint.type = 'button';
     hint.className = 'pop-pin-hint';
-    hint.textContent = t('pop.pinnedHint');
-    hint.title = t('pop.pinnedHint');
+    hint.append(svgIcon('i-pin'));
+    const label = document.createElement('span');
+    label.textContent = badge ?? '';
+    hint.append(label);
+    setTip(hint, t('pop.pinnedHint'));
     hint.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       hide();
     });
     pop.append(hint);
+    if (rest.length > 0) {
+      const note = document.createElement('div');
+      note.className = 'pop-meta pop-pin-note';
+      note.textContent = rest.join(' · ');
+      pop.append(note);
+    }
   }
 
   function setPinned(next: boolean): void {
@@ -506,6 +634,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     pinned = false;
     prevCtrlKey = false;
     pop.classList.remove('is-pinned');
+    pop.classList.remove('text-mode');
     pop.classList.add('hidden');
     pop.innerHTML = '';
     cfg.onHide?.();
@@ -533,6 +662,8 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     const premium = premiumTier(parseInt(anchor.dataset.premium ?? '0', 10) || 0);
 
     pop.innerHTML = '';
+    // 卡牌模式与文字模式共用 #card-pop：进卡牌模式先摘掉文字模式的宽度类（§6.10）
+    pop.classList.remove('text-mode');
     const art = document.createElement('div');
     art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
     const img = document.createElement('img');

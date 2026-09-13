@@ -297,8 +297,21 @@ export function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLEleme
 }
 
 export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlaySizeOpp'): void {
-  const grip = document.createElement('div');
-  grip.className = 'resize-grip';
+  // §6.1 槽⑧：HTML 里已有常驻 `.resize-grip`（内含 i-resize），复用它作把手；
+  // 旧 HTML / 独立面板窗缺节点时退回原来的「运行期造一个」路径。
+  const existing = panel.querySelector<HTMLElement>(':scope > .resize-grip');
+  const grip = existing ?? document.createElement('div');
+  if (!existing) {
+    grip.className = 'resize-grip';
+    grip.setAttribute('aria-hidden', 'true');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ic xs');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#i-resize');
+    svg.append(use);
+    grip.append(svg);
+  }
   grip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -321,7 +334,7 @@ export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlay
       captureEl: grip,
     };
   });
-  panel.append(grip);
+  if (!existing) panel.append(grip);
 }
 
 export function releaseCapture(pointerId?: number, captureEl?: HTMLElement): void {

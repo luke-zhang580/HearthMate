@@ -102,11 +102,8 @@ import {
   mullKeepAdviceTrusted,
   bgPanelShouldShow,
   bgHeroHpText,
-  bgTierStars,
-  bgHeroPlacePrefix,
   bgTrinketNames,
   bgRecentBoards,
-  collapseChevron,
   graveTotalCount,
   GRAVE_POOL_KEYS,
   gravePoolBadgeVisible,
@@ -414,16 +411,11 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(bgPanelShouldShow(true, false), false);
   assert.equal(bgHeroHpText(30, 4), '30+4');
   assert.equal(bgHeroHpText(30, 0), '30');
-  assert.equal(bgTierStars(3), '⭐⭐⭐');
-  assert.equal(bgTierStars(9), '⭐⭐⭐⭐⭐⭐⭐');
-  assert.equal(bgHeroPlacePrefix(2), '#2 ');
   assert.equal(bgTrinketNames([{ name: 'A' }, { name: 'B' }]), 'A · B');
   assert.deepEqual(
     bgRecentBoards([{ turn: 1 }, { turn: 4 }, { turn: 2 }], 2).map((b) => b.turn),
     [4, 2],
   );
-  assert.equal(collapseChevron(true), '▸');
-  assert.equal(collapseChevron(false), '▾');
   assert.equal(graveTotalCount([{ count: 2 }, { count: 3 }]), 5);
   assert.deepEqual([...GRAVE_POOL_KEYS], ['resurrect', 'deathrattle', 'murloc']);
   assert.equal(gravePoolBadgeVisible(0), false);

@@ -5,7 +5,10 @@ import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { restoreScrollTop, onAsync } from './shared/dom.js';
-import { tEnum } from './shared/format.js';
+import { tEnum, wrTone } from './shared/format.js';
+import { setTip, setTipKv } from './ui/tip.js';
+import { toast, setButtonLoading } from './ui/toast.js';
+import { confirmModal } from './ui/modal.js';
 import { setBounded } from '../../shared/cache.js';
 import { curveBarHeightPct, curveBarLabel } from '../../shared/overlay.js';
 import {
@@ -27,6 +30,148 @@ let lastDeckLibFp = '';
 
 export function initAppDeckLib(h: AppDeckLibHost): void {
   ui = h;
+}
+
+/* ---------- 卡组 / 组卡 / 竞技场四个模块共用的小构件（§3 / §8） ----------
+ * 这一小组只服务 appDeck / appDeckLib / appBuilder / appArena；
+ * 跨页共享的 toast / modal / tip 在 src/renderer/src/ui/，此处不重复造。
+ * 所有构件都只 createElement，不读 DOM，缺节点的降级由调用方负责（铁律 5）。 */
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** `<svg class="ic"><use href="#i-x"></use></svg>`；name 必须是 icons.svg 里真实存在的 id */
+export function mkIcon(name: string, cls = 'ic'): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** `.chip` 20px 小片（§8）；extra 传六态类（ok / warn / err / info / sample / unknown）或 `active` */
+export function mkChip(text: string, extra = ''): HTMLElement {
+  const el = document.createElement('span');
+  el.className = extra ? `chip ${extra}` : 'chip';
+  el.textContent = text;
+  return el;
+}
+
+/** `.badge` 18px 胶囊（§8）；tone 走六态类 */
+export function mkBadge(text: string, tone = ''): HTMLElement {
+  const el = document.createElement('span');
+  el.className = tone ? `badge ${tone}` : 'badge';
+  el.textContent = text;
+  return el;
+}
+
+/**
+ * 职业 tile（§3.1 出现位置③）：底 `--klass-soft` + 1px `--klass-line`，
+ * 职业色靠 `[data-klass]` 取；**没有职业图标资源时就是纯色块，不放首字**（美学评审）。
+ */
+export function mkKlassTile(klass: string | undefined, size: '' | 'md' | 'sm' = ''): HTMLElement {
+  const el = document.createElement('span');
+  el.className = size ? `klass-tile ${size}` : 'klass-tile';
+  el.dataset.klass = (klass || 'NEUTRAL').toUpperCase();
+  return el;
+}
+
+/** 胜率形状（§3.6 / §3.8）：与 wrTone 同阈值，形状是主通道、颜色是副通道 */
+export function wrShapeClass(rate: number): 'good' | 'neutral' | 'bad' {
+  const tone = wrTone(rate);
+  return tone === 'wr-high' ? 'good' : tone === 'wr-low' ? 'bad' : 'neutral';
+}
+
+/** `.metric.mini`（§8）：标签 11 上、值 20/600 tabular、可选副行 */
+export function mkMetric(label: string, value: string | HTMLElement, sub?: string): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'metric mini';
+  const lab = document.createElement('div');
+  lab.className = 'label';
+  lab.textContent = label;
+  const val = document.createElement('div');
+  val.className = 'value';
+  if (typeof value === 'string') {
+    if (value) val.textContent = value;
+    else {
+      val.classList.add('empty');
+      val.textContent = '—';
+    }
+  } else val.append(value);
+  box.append(lab, val);
+  if (sub) {
+    const s = document.createElement('div');
+    s.className = 'sub';
+    s.textContent = sub;
+    box.append(s);
+  }
+  return box;
+}
+
+/**
+ * 拿现成的模板键当短标签用（**不新增文案键**）：去掉 `{n}` 之类的占位符，
+ * 两侧都是 CJK 时不留空格，否则留一个；顺带削掉收尾的冒号 / 间隔号。
+ * 例：「本季 {n} 场」→「本季场」、"Season {n} runs" → "Season runs"。
+ */
+export function labelFromTemplate(key: string): string {
+  const cjk = /[㐀-鿿豈-﫿]/;
+  return t(key)
+    .replace(/\s*\{[a-zA-Z]+\}\s*/g, (_m, off: number, full: string) => {
+      const before = full.slice(0, off).trimEnd().slice(-1);
+      const after = full
+        .slice(off + _m.length)
+        .trimStart()
+        .slice(0, 1);
+      return before && after && cjk.test(before) && cjk.test(after) ? '' : ' ';
+    })
+    .replace(/\s+/g, ' ')
+    .replace(/[:：·]\s*$/, '')
+    .trim();
+}
+
+/** `.note` 单行提示（§4.1 六态）：16px 状态图标 + 12px 文字，可挂一个动作按钮 */
+export function mkNote(
+  tone: 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown',
+  text: string,
+  act?: { label: string; onClick: () => void },
+): HTMLElement {
+  const p = document.createElement('p');
+  p.className = `note ${tone}`;
+  const ICONS = {
+    ok: 'i-ok-f',
+    warn: 'i-warn-f',
+    err: 'i-err-f',
+    info: 'i-info-f',
+    sample: 'i-sample-f',
+    unknown: 'i-unknown',
+  } as const;
+  p.append(mkIcon(ICONS[tone]));
+  const span = document.createElement('span');
+  span.textContent = text;
+  p.append(span);
+  if (act) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn ghost';
+    const lab = document.createElement('span');
+    lab.textContent = act.label;
+    btn.append(lab);
+    btn.addEventListener('click', act.onClick);
+    p.append(btn);
+  }
+  return p;
+}
+
+/** 图标按钮（28px ghost）：文案只进 `data-tip` / `aria-label`，不占行宽 */
+function mkIconButton(iconName: string, tip: string, extra = ''): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `btn ghost icon${extra ? ` ${extra}` : ''}`;
+  btn.append(mkIcon(iconName));
+  btn.setAttribute('aria-label', tip);
+  setTip(btn, tip);
+  return btn;
 }
 
 export type DeckLibLoadState = 'idle' | 'loading' | 'ready' | 'error';
@@ -149,12 +294,17 @@ function deckLibEditFocused(): boolean {
 /** 卡组库战绩行：有汇总用 bucket，否则现场 wlOf（胜率与 matchRecord.matchRateFromWl 同口径） */
 export function renderDeckMatchup(deck: DeckVM): void {
   const host = document.getElementById('deck-matchup');
+  // 卡片标题右侧的样本数槽（新壳有；旧 HTML / 独立面板窗没有就整块跳过，铁律 5）
+  const sampleSlot = document.getElementById('deck-matchup-sample');
+  if (sampleSlot) sampleSlot.textContent = '';
   if (!host) return;
   host.innerHTML = '';
   if (!deck.code) return;
   const stats = ensureDeckStats(deck.code);
   if (!stats || deckStatsFailed.has(deck.code) || !Object.keys(stats.byOpp).length) return;
   const byOpp = new Map<string, { result: string }[]>();
+  /** 条目标签 → 职业枚举，回填 `.bar-label` 的 data-klass（renderBarStats 在 appMatches，不动它） */
+  const klassOfLabel = new Map<string, string>();
   for (const [klass, bucket] of Object.entries(stats.byOpp)) {
     const recs: { result: string }[] = [
       ...Array.from({ length: bucket.w }, () => ({ result: 'WON' })),
@@ -162,16 +312,93 @@ export function renderDeckMatchup(deck: DeckVM): void {
       ...Array.from({ length: bucket.tied }, () => ({ result: 'TIED' })),
     ];
     byOpp.set(klass, recs);
+    klassOfLabel.set(klass === '_' ? t('misc.unknown') : tEnum('class', klass), klass);
   }
   renderBarStats(host, byOpp, (key) => (key === '_' ? t('misc.unknown') : tEnum('class', key)));
-  const title = document.createElement('div');
-  title.className = 'deck-analysis-label';
-  title.textContent = t('deck.matchup');
-  host.insertBefore(title, host.firstChild);
-  const scope = document.createElement('div');
-  scope.className = 'hint';
-  scope.textContent = fmt('stats.activeScope', { n: stats.activeLimit });
-  host.append(scope);
+  // `.bar-label` 前置 16px 职业 tile（§5.3 / §3.1）：按标签文本回查职业，查不到按中立
+  for (const lab of host.querySelectorAll<HTMLElement>('.bar-row .bar-label')) {
+    const text = lab.textContent ?? '';
+    const klass = klassOfLabel.get(text);
+    if (!klass || klass === '_') continue;
+    lab.dataset.klass = klass.toUpperCase();
+    lab.prepend(mkKlassTile(klass, 'sm'));
+  }
+  if (sampleSlot) sampleSlot.textContent = fmt('deck.matchupSample', { n: stats.total });
+  else {
+    // 旧壳没有 h2 槽位：保留原来的行内标题，别让这块失去标题
+    const title = document.createElement('div');
+    title.className = 'deck-analysis-label';
+    title.textContent = t('deck.matchup');
+    host.insertBefore(title, host.firstChild);
+  }
+  host.append(mkNote('info', fmt('stats.activeScope', { n: stats.activeLimit })));
+}
+
+/** 战绩统计重试：清掉该卡组码的失败记忆，下一次渲染重新发 IPC（§5.4 战绩三态之一） */
+function retryDeckStats(code: string): void {
+  deckStatsFailed.delete(code);
+  touchDeckStats();
+  lastDeckLibFp = '';
+  renderDeckLib();
+}
+
+/**
+ * 卡组库战绩三态（§5.4）：加载中 `.skel` / 失败 `i-warn-f` +「统计失败」+ 重试 / 有数 W-L 胶囊 + 胜率。
+ * 文案口径仍单源 deckRecordText（同一套 decklib.* 键），这里只负责形态。
+ */
+function fillDeckRecord(host: HTMLElement, code: string): void {
+  host.replaceChildren();
+  const text = deckRecordText(code);
+  setTip(host, text);
+  if (deckStatsFailed.has(code)) {
+    host.append(mkIcon('i-warn-f', 'ic sm'));
+    const span = document.createElement('span');
+    span.textContent = t('state.statsFailed');
+    host.append(span);
+    const retry = mkIconButton('i-refresh', t('act.retry'), 'sm');
+    retry.addEventListener('click', (e) => {
+      e.stopPropagation();
+      retryDeckStats(code);
+    });
+    host.append(retry);
+    return;
+  }
+  const stats = ensureDeckStats(code);
+  if (!stats) {
+    const skel = document.createElement('span');
+    skel.className = 'skel';
+    host.append(skel);
+    return;
+  }
+  if (!stats.total) {
+    const span = document.createElement('span');
+    span.textContent = t('decklib.noRecord');
+    host.append(span);
+    return;
+  }
+  setTipKv(
+    host,
+    [
+      [t('matches.filter.won'), String(stats.w)],
+      [t('matches.filter.lost'), String(stats.l)],
+      [t('matches.metric.winrate'), `${stats.rate}%`],
+    ],
+    text,
+  );
+  const pill = document.createElement('span');
+  pill.className = 'pill';
+  pill.textContent = fmt('arena.record', { w: stats.w, l: stats.l });
+  const rate = document.createElement('span');
+  rate.className = `shape ${wrShapeClass(stats.rate)} ${wrTone(stats.rate)}`;
+  rate.textContent = fmt('cloud.wr', { n: stats.rate });
+  host.append(pill, rate);
+  // 样本不足（§3.6 <200）：○ +「样本 n」，数值不变灰
+  if (stats.total < 200) {
+    const mark = document.createElement('span');
+    mark.className = 'shape pre sample';
+    mark.textContent = fmt('state.sampleN', { n: stats.total });
+    host.append(mark);
+  }
 }
 
 export function deckRecordText(code: string): string {
@@ -183,9 +410,14 @@ export function deckRecordText(code: string): string {
 }
 
 export function setDeckLibMsg(ok: boolean, text: string): void {
-  const msg = ui.$('#decklib-msg');
-  msg.textContent = text;
+  const msg = document.getElementById('decklib-msg');
+  if (!msg) return;
+  // §4.1：成功与失败永远不能长得一样——图标 + 色 + 文案三件套
   msg.className = 'form-msg ' + (ok ? 'ok' : 'err');
+  msg.replaceChildren(mkIcon(ok ? 'i-ok-f' : 'i-err-f'));
+  const span = document.createElement('span');
+  span.textContent = text;
+  msg.append(span);
 }
 
 /** 迷你法力曲线柱图 */
@@ -199,55 +431,34 @@ export function mkCurveChart(curve: number[], titleKey = 'analysis.curve'): HTML
   bars.className = 'deck-analysis-bars';
   const max = Math.max(1, ...curve);
   for (let i = 0; i < 8; i++) {
+    const n = curve[i]!;
     const col = document.createElement('div');
     col.className = 'deck-analysis-bar-col';
+    // 柱顶数字（§5.4）：0 不写，避免 8 列全是 0 的噪声
+    const num = document.createElement('span');
+    num.className = 'deck-analysis-bar-lab';
+    num.textContent = n > 0 ? String(n) : '';
     const track = document.createElement('div');
     track.className = 'deck-analysis-bar-track';
     const bar = document.createElement('div');
     bar.className = 'deck-analysis-bar';
-    bar.style.height = `${curveBarHeightPct(curve[i]!, max)}%`;
-    bar.title = `${curveBarLabel(i)}: ${curve[i]}`;
+    bar.style.height = `${curveBarHeightPct(n, max)}%`;
     track.append(bar);
     const lab = document.createElement('span');
     lab.className = 'deck-analysis-bar-lab';
     lab.textContent = curveBarLabel(i);
-    col.append(track, lab);
+    col.append(num, track, lab);
+    setTip(col, `${curveBarLabel(i)}: ${n}`);
     bars.append(col);
   }
   wrap.append(title, bars);
   return wrap;
 }
 
-/** 类型分布徽章 */
-function mkTypeBadges(types: DeckAnalysis['types']): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.className = 'deck-analysis-types';
-  const title = document.createElement('div');
-  title.className = 'deck-analysis-label';
-  title.textContent = t('analysis.types');
-  const row = document.createElement('div');
-  row.className = 'deck-analysis-type-row';
-  const entries: [string, number][] = [
-    [t('analysis.minion'), types.minion],
-    [t('analysis.spell'), types.spell],
-    [t('analysis.weapon'), types.weapon],
-    [t('analysis.location'), types.location],
-  ];
-  for (const [label, n] of entries) {
-    if (!n) continue;
-    const badge = document.createElement('span');
-    badge.className = 'deck-analysis-type-badge';
-    badge.textContent = `${label} ${n}`;
-    row.append(badge);
-  }
-  wrap.append(title, row);
-  return wrap;
-}
-
-/** DK 符文色块行（仅当有需求时） */
-function mkRuneRow(runes: DeckAnalysis['runes']): HTMLElement | null {
+/** DK 符文 chip 组（§3.7）：14px `.rune-chip`，符文色不随 accent 变；没有符文需求返回 null */
+export function mkRuneChips(runes: DeckAnalysis['runes']): HTMLElement | null {
   if (runes.blood <= 0 && runes.frost <= 0 && runes.unholy <= 0) return null;
-  const row = document.createElement('div');
+  const row = document.createElement('span');
   row.className = 'deck-analysis-runes';
   const items: [string, string, number][] = [
     ['blood', t('rune.blood'), runes.blood],
@@ -255,45 +466,69 @@ function mkRuneRow(runes: DeckAnalysis['runes']): HTMLElement | null {
     ['unholy', t('rune.unholy'), runes.unholy],
   ];
   for (const [cls, label, n] of items) {
-    if (n <= 0) continue;
-    const chip = document.createElement('span');
-    chip.className = `deck-analysis-rune rune-${cls}`;
-    chip.textContent = `${label} ${n}`;
-    row.append(chip);
+    // 三系各占一枚 chip，重数写在 chip 里（合法卡组三系总和 ≤3）
+    for (let i = 0; i < n; i++) {
+      const chip = document.createElement('span');
+      chip.className = `rune-chip ${cls}`;
+      chip.textContent = label;
+      row.append(chip);
+    }
   }
+  setTip(
+    row,
+    items
+      .filter(([, , n]) => n > 0)
+      .map(([, label, n]) => `${label} ${n}`)
+      .join(' · '),
+  );
   return row;
 }
 
-/** 卡组分析展开区内容 */
+/** 类型分布一行文字（进指标卡副行） */
+function typeBreakdown(types: DeckAnalysis['types']): string {
+  return (
+    [
+      [t('analysis.minion'), types.minion],
+      [t('analysis.spell'), types.spell],
+      [t('analysis.weapon'), types.weapon],
+      [t('analysis.location'), types.location],
+    ] as [string, number][]
+  )
+    .filter(([, n]) => n > 0)
+    .map(([label, n]) => `${label} ${n}`)
+    .join(' · ');
+}
+
+/** 卡组分析展开区内容（§5.4：四块 `.metric.mini` + 法力曲线） */
 function renderAnalysisPanel(a: DeckAnalysis | null | undefined): HTMLElement {
   const panel = document.createElement('div');
   panel.className = 'deck-analysis';
   if (!a) {
-    const fail = document.createElement('div');
-    fail.className = 'hint';
-    fail.textContent = t('analysis.fail');
-    panel.append(fail);
+    panel.append(mkNote('err', t('analysis.fail')));
     return panel;
   }
-  panel.append(mkCurveChart(a.curve), mkTypeBadges(a.types));
+  const metrics = document.createElement('div');
+  metrics.className = 'metric-row';
+  metrics.append(mkMetric(t('analysis.dust'), String(a.dust)));
+  metrics.append(
+    mkMetric(t('analysis.types'), `${a.types.minion}/${a.types.spell}`, typeBreakdown(a.types)),
+  );
   if (a.rarity) {
-    const rarity = document.createElement('div');
-    rarity.className = 'deck-analysis-rarity';
-    rarity.textContent = [
-      `${t('analysis.rarity.common')} ${a.rarity.common}`,
-      `${t('analysis.rarity.rare')} ${a.rarity.rare}`,
-      `${t('analysis.rarity.epic')} ${a.rarity.epic}`,
-      `${t('analysis.rarity.legendary')} ${a.rarity.legendary}`,
-    ].join(' · ');
-    panel.append(rarity);
+    metrics.append(
+      mkMetric(
+        t('analysis.rarity.legendary'),
+        String(a.rarity.legendary),
+        [
+          `${t('analysis.rarity.common')} ${a.rarity.common}`,
+          `${t('analysis.rarity.rare')} ${a.rarity.rare}`,
+          `${t('analysis.rarity.epic')} ${a.rarity.epic}`,
+        ].join(' · '),
+      ),
+    );
   }
-  const dust = document.createElement('div');
-  dust.className = 'deck-analysis-dust';
-  dust.textContent = `💨 ${a.dust}`;
-  dust.title = t('analysis.dust');
-  panel.append(dust);
-  const runes = mkRuneRow(a.runes);
-  if (runes) panel.append(runes);
+  const runes = mkRuneChips(a.runes);
+  metrics.append(mkMetric(t('deck.runes'), runes ?? ''));
+  panel.append(metrics, mkCurveChart(a.curve));
   return panel;
 }
 
@@ -321,17 +556,35 @@ export function renderDeckLib(): void {
   const contentScroll = ui.$('#content').scrollTop;
   const retry = document.getElementById('btn-decklib-retry');
   if (retry) retry.classList.toggle('hidden', deckLibState !== 'error');
-  const list = ui.$('#decklib-list');
-  const empty = ui.$('#decklib-empty');
+  const list = document.getElementById('decklib-list');
+  const empty = document.getElementById('decklib-empty');
+  if (!list) {
+    restoreScrollTop(ui.$('#content'), contentScroll);
+    return;
+  }
   list.innerHTML = '';
-  empty.style.display = deckLibCache.length ? 'none' : '';
+  // 首次加载（缓存还空）：3 条 `.skel-row` 占位，别闪一下空态再闪出列表（§5.4）
+  const skeleton = deckLibState === 'loading' && deckLibCache.length === 0;
+  if (empty) empty.classList.toggle('hidden', skeleton || deckLibCache.length > 0);
+  if (skeleton) {
+    for (let i = 0; i < 3; i++) {
+      const row = document.createElement('div');
+      row.className = 'skel-row';
+      list.append(row);
+    }
+    restoreScrollTop(ui.$('#content'), contentScroll);
+    return;
+  }
 
   for (const d of [...deckLibCache].reverse()) {
     const item = document.createElement('div');
     item.className = 'decklib-item';
 
+    // 左缘色条早已作废：28px 职业 tile（§3.1 出现位置③ / §5.4）
     const bar = document.createElement('div');
-    bar.className = 'decklib-klass-bar' + (d.klass ? ` k-${d.klass}` : '');
+    // 职业色一律走 [data-klass]（§3.1 一张表在 tokens.css）；旧的 k-<klass> 类没有任何规则，不再拼
+    bar.className = 'decklib-klass-bar klass-tile';
+    bar.dataset.klass = (d.klass || 'NEUTRAL').toUpperCase();
 
     const body = document.createElement('div');
     body.className = 'decklib-body';
@@ -341,13 +594,13 @@ export function renderDeckLib(): void {
     const nameEl = document.createElement('div');
     nameEl.className = 'decklib-name';
     nameEl.textContent = d.name;
-    nameEl.title = d.name;
+    setTip(nameEl, d.name);
     const klassEl = document.createElement('div');
     klassEl.className = 'decklib-klass';
     klassEl.textContent = tEnum('class', d.klass);
     const recEl = document.createElement('div');
     recEl.className = 'decklib-record';
-    recEl.textContent = deckRecordText(d.code);
+    fillDeckRecord(recEl, d.code);
     head.append(nameEl, klassEl, recEl);
 
     body.append(head);
@@ -355,11 +608,19 @@ export function renderDeckLib(): void {
     if (d.tags.length) {
       const tags = document.createElement('div');
       tags.className = 'decklib-tags';
-      for (const tag of d.tags) {
+      // §5.4：最多 3 枚，其余折成「+N」（整串进 data-tip）
+      for (const tag of d.tags.slice(0, 3)) {
         const badge = document.createElement('span');
         badge.className = 'decklib-tag';
         badge.textContent = tag;
         tags.append(badge);
+      }
+      if (d.tags.length > 3) {
+        const more = document.createElement('span');
+        more.className = 'decklib-tag';
+        more.textContent = `+${d.tags.length - 3}`;
+        setTip(more, d.tags.slice(3).join(' · '));
+        tags.append(more);
       }
       body.append(tags);
     }
@@ -368,6 +629,7 @@ export function renderDeckLib(): void {
       const notes = document.createElement('div');
       notes.className = 'decklib-notes';
       notes.textContent = d.notes;
+      setTip(notes, d.notes);
       body.append(notes);
     }
 
@@ -377,33 +639,36 @@ export function renderDeckLib(): void {
     const btnUse = document.createElement('button');
     btnUse.type = 'button';
     btnUse.className = 'btn primary';
-    btnUse.textContent = t('decklib.use');
+    btnUse.append(mkIcon('i-play'));
+    const useLabel = document.createElement('span');
+    useLabel.textContent = t('decklib.use');
+    btnUse.append(useLabel);
     onAsync(btnUse, 'click', async () => {
       try {
         const res = await ui.api.importDeck(d.code);
         setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
+        if (res.ok) toast('ok', t('decklib.used'));
+        else toast('err', t('deck.import.err'));
       } catch {
         setDeckLibMsg(false, t('deck.import.err'));
+        toast('err', t('deck.import.err'));
       }
     });
 
-    const btnCopy = document.createElement('button');
-    btnCopy.type = 'button';
-    btnCopy.className = 'btn';
-    btnCopy.textContent = t('decklib.copy');
+    const btnCopy = mkIconButton('i-copy', t('decklib.copy'));
     onAsync(btnCopy, 'click', async () => {
       try {
         await navigator.clipboard.writeText(d.code);
         setDeckLibMsg(true, t('decklib.copied'));
+        toast('ok', t('toast.copied'));
       } catch {
         setDeckLibMsg(false, t('decklib.err'));
+        toast('err', t('decklib.err'));
       }
     });
 
-    const btnAnalyze = document.createElement('button');
-    btnAnalyze.type = 'button';
-    btnAnalyze.className = 'btn';
-    btnAnalyze.textContent = t('decklib.analyze');
+    const btnAnalyze = mkIconButton('i-layers', t('decklib.analyze'));
+    btnAnalyze.setAttribute('aria-expanded', String(expandedAnalyzeIds.has(d.id)));
     onAsync(btnAnalyze, 'click', async () => {
       if (expandedAnalyzeIds.has(d.id)) {
         expandedAnalyzeIds.delete(d.id);
@@ -417,15 +682,14 @@ export function renderDeckLib(): void {
         } catch {
           // 分析 IPC 拒绝：不缓存（下次可重试），面板显示失败文案（R-07）
           setDeckLibMsg(false, t('decklib.analyzeFailed'));
+          toast('err', t('decklib.analyzeFailed'));
         }
       }
       renderDeckLib();
     });
 
-    const btnEdit = document.createElement('button');
-    btnEdit.type = 'button';
-    btnEdit.className = 'btn';
-    btnEdit.textContent = t('decklib.edit');
+    const btnEdit = mkIconButton('i-edit', t('decklib.edit'));
+    btnEdit.setAttribute('aria-expanded', String(editingDeckId === d.id));
     btnEdit.addEventListener('click', () => {
       const collapsing = editingDeckId === d.id;
       editingDeckId = collapsing ? null : d.id;
@@ -435,22 +699,28 @@ export function renderDeckLib(): void {
       renderDeckLib();
     });
 
-    const btnDel = document.createElement('button');
-    btnDel.type = 'button';
-    btnDel.className = 'btn danger';
-    btnDel.textContent = t('decklib.delete');
+    // 破坏性动作：danger + 二次确认（§4.3）。没有 modal.deleteDeck.* 键，直接传翻译好的文案
+    const btnDel = mkIconButton('i-trash', t('decklib.delete'), 'danger');
     onAsync(btnDel, 'click', async () => {
-      if (!confirm(t('decklib.deleteConfirm'))) return;
+      const ok = await confirmModal({
+        title: t('decklib.delete'),
+        body: t('decklib.deleteConfirm'),
+        danger: true,
+      });
+      if (!ok) return;
       try {
         const res = await ui.api.deckLibDelete(d.id);
         if (!res.ok) {
           setDeckLibMsg(false, t('decklib.err'));
+          toast('err', t('decklib.err'));
           return;
         }
       } catch {
         setDeckLibMsg(false, t('decklib.err'));
+        toast('err', t('decklib.err'));
         return;
       }
+      toast('ok', t('toast.cleared'));
       if (editingDeckId === d.id) editingDeckId = null;
       // 收起态也可能留有该卡组的草稿，一并清理
       if (deckEditDraft?.id === d.id) deckEditDraft = null;
@@ -512,14 +782,17 @@ export function renderDeckLib(): void {
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'btn primary';
-      saveBtn.textContent = t('decklib.save');
+      const saveLab = document.createElement('span');
+      saveLab.textContent = t('decklib.save');
+      saveBtn.append(saveLab);
       onAsync(saveBtn, 'click', async () => {
         saveDraft();
         const tags = inpTags.value
           .split(/[,，]/)
           .map((s) => s.trim())
           .filter(Boolean);
-        saveBtn.disabled = true;
+        // §4.3：按钮文字不再变，只进 loading 态
+        setButtonLoading(saveBtn, true);
         try {
           const res = await ui.api.deckLibUpdate({
             id: d.id,
@@ -527,21 +800,39 @@ export function renderDeckLib(): void {
           });
           if (!res.ok) {
             setDeckLibMsg(false, t('decklib.err'));
+            toast('err', t('decklib.err'));
             return;
           }
           editingDeckId = null;
           deckEditDraft = null;
           setDeckLibMsg(true, t('decklib.saved'));
+          toast('ok', t('toast.saved'));
           await reloadDeckLib({ force: true });
         } catch {
           // 保留 editingDeckId + deckEditDraft，用户可重试且不会丢稿。
           setDeckLibMsg(false, t('decklib.err'));
+          toast('err', t('decklib.err'));
         } finally {
-          saveBtn.disabled = false;
+          setButtonLoading(saveBtn, false);
         }
       });
 
-      form.append(labName, inpName, labTags, inpTags, labNotes, inpNotes, saveBtn);
+      // 取消：就地收起编辑表单（草稿保留，重新展开还在）
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn';
+      const cancelLab = document.createElement('span');
+      cancelLab.textContent = t('modal.cancel');
+      cancelBtn.append(cancelLab);
+      cancelBtn.addEventListener('click', () => {
+        editingDeckId = null;
+        renderDeckLib();
+      });
+      const formActions = document.createElement('div');
+      formActions.className = 'btn-row';
+      formActions.append(saveBtn, cancelBtn);
+
+      form.append(labName, inpName, labTags, inpTags, labNotes, inpNotes, formActions);
       body.append(form);
     }
 
@@ -572,6 +863,7 @@ export function reloadDeckLib(opts?: DeckLibReloadOpts): Promise<void> {
       onError: () => {
         deckLibState = 'error';
         setDeckLibMsg(false, t('decklib.loadFailed'));
+        toast('err', t('decklib.loadFailed'));
       },
       onSettle: () => {
         lastDeckLibFp = '';

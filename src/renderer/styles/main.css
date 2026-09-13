@@ -805,6 +805,16 @@ tr.match-detail-row td {
   }
 }
 
+/* 三列明细的列本体：grid 子项默认 min-width:auto，长卡名会把整列撑出卡片 */
+.match-detail-col {
+  min-width: 0;
+}
+/* 出牌两列可以很长，给一个视口相关的高度上限，笔记列不限 */
+.match-played-col {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
 .match-detail-grid h3 {
   font: 600 13px/18px var(--hm-font);
   color: var(--text-dim);

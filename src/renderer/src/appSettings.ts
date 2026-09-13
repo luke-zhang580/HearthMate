@@ -16,6 +16,24 @@ import {
   onStreamerMatchesOptimistic,
   onStreamerMatchesRollback,
 } from './appMatches.js';
+import { confirmByKey, confirmModal } from './ui/modal.js';
+import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
+import { setTip } from './ui/tip.js';
+import { applySkinFromSettings, clearSkin, onSkinImageFailed } from './skin.js';
+import type { SkinApplyInput } from './skin.js';
+import {
+  classColor,
+  deriveSimple,
+  presetSkin,
+  resolveColor,
+  validateSkin,
+  DEFAULT_SKIN,
+  PRESET_IDS,
+  SKIN_PRESETS,
+} from '../../shared/skin.js';
+import type { PresetId, SkinJson } from '../../shared/skin.js';
+import { counterSideAvailable, SPECIAL_COUNTER_IDS } from '../../shared/counters.js';
+import type { CounterModes, CounterSideModes } from '../../shared/counters.js';
 
 export interface AppSettingsHost {
   $(sel: string): HTMLElement;
@@ -55,6 +73,19 @@ function setRangeIfIdle(
   if (label) label.textContent = labelText;
 }
 
+/**
+ * range 数值标签文案：默认百分比；px 型滑杆（底图模糊 0–20）按 px 显示，
+ * 否则 6 会写成「600%」。applyDataSettingsFromState 与 bindRangeInput 共用一份口径。
+ */
+function rangeLabelText(el: HTMLInputElement, value: number): string {
+  return PX_RANGE_KEYS.has(el.dataset.setting ?? '')
+    ? `${Math.round(value)}px`
+    : `${Math.round(value * 100)}%`;
+}
+
+/** 以 px 显示数值的滑杆（其余一律百分比） */
+const PX_RANGE_KEYS = new Set(['skinBgBlur']);
+
 /** range 百分比标签：优先 #${id}-v（现有约定），否则相邻兄弟（与 bindRangeInput 一致） */
 function rangeLabelFor(el: HTMLInputElement): HTMLElement | null {
   if (el.id) {
@@ -93,7 +124,7 @@ function applyDataSettingsFromState(s: AppSettings): void {
       case 'range': {
         const n = typeof raw === 'number' ? raw : Number(raw);
         const value = Number.isFinite(n) ? n : 0;
-        setRangeIfIdle(el, rangeLabelFor(el), String(value), `${Math.round(value * 100)}%`);
+        setRangeIfIdle(el, rangeLabelFor(el), String(value), rangeLabelText(el, value));
         return;
       }
       case 'number':
@@ -126,8 +157,31 @@ function flashElementText(el: HTMLElement, message: string, ms = 1600): void {
   );
 }
 
+/** 成功反馈：同 notifyErr 的降级口径（按钮文字不再变，只在无 toast 宿主时才回退） */
+function notifyOk(text: string, fallbackEl?: HTMLElement | null): void {
+  if (document.getElementById('toast-host')) {
+    toastOk(text);
+    return;
+  }
+  if (fallbackEl) flashElementText(fallbackEl, text);
+}
+
+/** 有 toast 宿主就走 toast（§4.3），否则退回按钮 / 标签文字替换 */
+function notifyErr(text: string, fallbackEl?: HTMLElement | null): void {
+  if (document.getElementById('toast-host')) {
+    toastErr(text);
+    return;
+  }
+  if (fallbackEl) flashElementText(fallbackEl, text);
+  else console.warn('[settings]', text);
+}
+
 function flashSettingFailed(key: string): void {
   const msg = tOr('settings.saveFailed', 'Failed to save setting');
+  if (document.getElementById('toast-host')) {
+    toastErr(tOr('toast.settingFailed', msg));
+    return;
+  }
   const el =
     document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`) ??
     (key === 'lang' ? document.getElementById('set-lang') : null);
@@ -155,6 +209,7 @@ export function renderSettings(): void {
     httpReady: liveState()!.hs.httpOverlayReady ?? null,
     httpUrl: ui.getHttpOverlayUrl(),
     updateSrc: liveState()!.hs.updateSourceConfigured ?? null,
+    hotkeyErr: liveState()!.hs.hotkeyRegisterError ?? null,
     writes: settingWriteFingerprint(settingWrites),
   });
   if (fp === lastSettingsFp) return;
@@ -163,6 +218,14 @@ export function renderSettings(): void {
   ensureSettingsChrome();
   applyDataSettingsFromState(s);
   syncSettingErrorUi();
+  // 外观组 / 依赖联动 / 密钥 / 热键：新节点缺失时各自静默跳过（独立面板窗与旧 HTML）
+  syncDepDisabled(s);
+  syncAppearanceUi(s);
+  applyLiveSkin(s);
+  syncHotkeyUi(s);
+  syncSecretUi(s);
+  syncHsPathUi(s);
+  syncGuideUi(s);
 
   // 语言不是 AppSettings 的 data-setting 键，走专用 setLang
   setIfIdle(ui.$('#set-lang') as HTMLSelectElement, s.lang);
@@ -240,17 +303,24 @@ function clearMatchesResultText(res: {
 async function runClearMatches(): Promise<void> {
   const btn = ui.$('#btn-clear-matches') as HTMLButtonElement;
   const msg = ui.$('#clear-matches-msg');
-  btn.disabled = true;
+  // 破坏性动作：.btn.danger + modal 二次确认（§4.3）
+  if (!(await confirmByKey('clearMatches', true))) return;
   try {
-    const res = await ui.api.clearMatches();
-    msg.className = res.ok ? 'hint ok' : 'hint';
-    msg.textContent = clearMatchesResultText(res);
+    const res = await withButtonLoading(btn, () => ui.api.clearMatches());
+    const text = clearMatchesResultText(res);
+    if (msg) {
+      msg.className = res.ok ? 'hint ok' : 'hint';
+      msg.textContent = text;
+    }
+    if (res.ok) toastOk(text);
+    else if (res.error !== 'cancel') notifyErr(text, btn);
   } catch (err) {
     console.warn('[settings] clear matches failed', err);
-    msg.className = 'hint';
-    msg.textContent = t('settings.clearMatches.err');
-  } finally {
-    btn.disabled = false;
+    if (msg) {
+      msg.className = 'hint';
+      msg.textContent = t('settings.clearMatches.err');
+    }
+    notifyErr(t('settings.clearMatches.err'), btn);
   }
 }
 
@@ -283,28 +353,31 @@ export function bindSettingsEvents(): void {
     const btn = ui.$('#btn-http-overlay-copy') as HTMLButtonElement;
     try {
       await navigator.clipboard.writeText(url);
-      flashElementText(btn, tOr('settings.httpOverlay.copied', 'Copied'));
+      notifyOk(tOr('settings.httpOverlay.copied', 'Copied'), btn);
     } catch {
-      /* 剪贴板失败时不暴露 token 到 DOM，只改按钮文案 */
-      flashElementText(btn, tOr('settings.httpOverlay.copyFailed', 'Copy failed'));
+      /* 剪贴板失败时不暴露 token 到 DOM：只给 toast / 按钮文案，不写进页面 */
+      notifyErr(tOr('settings.httpOverlay.copyFailed', 'Copy failed'), btn);
     }
   });
   onAsync(ui.$('#btn-http-overlay-rotate'), 'click', async () => {
-    if (!ui.getHttpOverlayUrl() || !confirm(t('settings.httpOverlay.rotateConfirm'))) return;
+    if (!ui.getHttpOverlayUrl()) return;
     const button = ui.$('#btn-http-overlay-rotate') as HTMLButtonElement;
-    button.disabled = true;
+    if (!(await confirmByKey('rotateToken', true))) return;
+    setButtonLoading(button, true);
     try {
       const result = await ui.api.rotateHttpOverlayToken();
       if (result.ok) {
         ui.setHttpOverlayUrl(result.url ?? null);
         ui.clearHttpOverlayUrlKey();
         ui.scheduleRender();
+        toastOk(tOr('toast.saved', 'Saved'));
       } else {
-        flashElementText(button, tOr('settings.saveFailed', 'Failed to save setting'));
+        notifyErr(tOr('settings.saveFailed', 'Failed to save setting'), button);
       }
     } catch {
-      flashElementText(button, tOr('settings.saveFailed', 'Failed to save setting'));
+      notifyErr(tOr('settings.saveFailed', 'Failed to save setting'), button);
     } finally {
+      setButtonLoading(button, false);
       button.disabled = !ui.getHttpOverlayUrl();
     }
   });
@@ -312,10 +385,10 @@ export function bindSettingsEvents(): void {
   // 手动清除战绩（M-01）：二次确认在主进程弹原生对话框；结果文案含备份路径
   ui.$('#btn-clear-matches').addEventListener('click', () => void runClearMatches());
 
-  ui.$('#btn-reset-overlay').addEventListener('click', () => {
-    if (!confirm(t('settings.resetOverlayConfirm'))) return;
+  onAsync(ui.$('#btn-reset-overlay'), 'click', async () => {
+    if (!(await confirmByKey('resetLayout', false))) return;
     const btn = ui.$('#btn-reset-overlay');
-    void ui.api
+    await ui.api
       .setSetting({
         overlayPosDeck: { x: -1, y: -1 },
         overlayPosOpp: { x: -1, y: -1 },
@@ -330,19 +403,31 @@ export function bindSettingsEvents(): void {
       .then((res) => {
         if (res && res.ok === false) {
           console.warn('[settings] reset overlay failed', res.error);
-          flashElementText(btn, tOr('settings.saveFailed', 'Failed to save setting'));
+          notifyErr(tOr('settings.saveFailed', 'Failed to save setting'), btn);
+        } else {
+          toastOk(tOr('toast.saved', 'Saved'));
         }
       })
       .catch((err: unknown) => {
         console.warn('[settings] reset overlay failed', err);
-        flashElementText(btn, tOr('settings.saveFailed', 'Failed to save setting'));
+        notifyErr(tOr('settings.saveFailed', 'Failed to save setting'), btn);
       });
   });
+
+  bindSettingsHeader();
+  bindAppearanceEvents();
+  bindHotkeyCapture();
+  bindSecretEyes();
+  bindHsPathValidation();
+  bindGuideEvents();
+  // 底图加载失败 → 回退纯色并提示（§7.6）
+  onSkinImageFailed(() => toast('warn', tOr('skin.imageFailed', 'Background image failed')));
 }
 
 /** data-setting 写回：键已过启动断言，值类型由主进程 settingsSchema 校验兜底 */
 export function writeSetting(key: string, value: unknown): void {
   const seq = beginSettingWrite(settingWrites, key, value);
+  setSaveDot(key, 'saving');
   lastSettingsFp = '';
   void ui.api
     .setSetting({ [key]: value } as Partial<AppSettings>)
@@ -355,6 +440,7 @@ export function writeSetting(key: string, value: unknown): void {
         res && res.ok === false ? (res.error ?? 'write') : undefined,
       );
       if (outcome === 'stale') return;
+      setSaveDot(key, outcome === 'fail' ? 'err' : 'ok');
       if (outcome === 'fail') {
         console.warn('[settings] setSetting failed', key, res?.error);
         flashSettingFailed(key);
@@ -365,6 +451,7 @@ export function writeSetting(key: string, value: unknown): void {
     .catch((err: unknown) => {
       const outcome = finishSettingWrite(settingWrites, key, seq, false, 'write');
       if (outcome === 'stale') return;
+      setSaveDot(key, 'err');
       console.warn('[settings] setSetting failed', key, err);
       flashSettingFailed(key);
       lastSettingsFp = '';
@@ -394,26 +481,144 @@ function ensureSettingsChrome(): void {
       fold.append(el);
     }
   }
-  const search = document.getElementById('settings-search') as HTMLInputElement | null;
-  search?.addEventListener('input', () => filterSettings(search.value));
+  bindSettingsHeader();
   settingsChromeReady = true;
 }
 
+let filterQuery = '';
+let filterNewOnly = false;
+
+/**
+ * 一个折叠组里的「过滤单元」：整行优先，行内的 hint 不单独隐藏
+ *（`.setting-row.row` 同时命中两个选择器，querySelectorAll 只会返回一次）。
+ */
+function settingUnits(fold: HTMLElement): HTMLElement[] {
+  const all = [
+    ...fold.querySelectorAll<HTMLElement>(
+      '.setting-row, .row, .hint, .btn-row, .counter-modes-wrap, .skin-presets, .fold',
+    ),
+  ];
+  return all.filter((unit) => !all.some((other) => other !== unit && other.contains(unit)));
+}
+
+/** 匹配面：可见文本 + `data-keywords` 别名（§5.7） */
+function unitText(unit: HTMLElement): string {
+  return `${unit.textContent ?? ''} ${unit.dataset.keywords ?? ''}`.toLowerCase();
+}
+
 function filterSettings(raw: string): void {
-  const q = raw.trim().toLowerCase();
-  document.querySelectorAll<HTMLDetailsElement>('.settings-fold').forEach((fold) => {
-    let any = !q;
-    fold
-      .querySelectorAll<HTMLElement>('.row, .hint, .btn-row, .counter-modes-wrap')
-      .forEach((el) => {
-        const text = el.textContent?.toLowerCase() ?? '';
-        const hide = !!q && !text.includes(q);
-        el.hidden = hide;
-        if (!hide) any = true;
-      });
-    fold.hidden = !!q && !any;
-    if (q && any) fold.open = true;
+  filterQuery = raw.trim().toLowerCase();
+  applySettingsFilter();
+}
+
+function applySettingsFilter(): void {
+  const q = filterQuery;
+  const filtering = !!q || filterNewOnly;
+  document.querySelectorAll<HTMLElement>('.settings-fold').forEach((fold) => {
+    let any = false;
+    for (const unit of settingUnits(fold)) {
+      const show =
+        (!q || unitText(unit).includes(q)) && (!filterNewOnly || unit.hasAttribute('data-new-in'));
+      unit.hidden = !show;
+      if (show) any = true;
+      highlightUnit(unit, show ? q : '');
+    }
+    fold.hidden = filtering && !any;
+    if (filtering && any && fold instanceof HTMLDetailsElement) fold.open = true;
   });
+}
+
+/** 命中词高亮：只动 label / hint 这类纯文本槽，原文存 data-hl-text 以便还原 */
+function highlightUnit(unit: HTMLElement, q: string): void {
+  unit.querySelectorAll<HTMLElement>('.lbl, .hnt, .name, .desc').forEach((slot) => {
+    const original = slot.dataset.hlText ?? slot.textContent ?? '';
+    const idx = q ? original.toLowerCase().indexOf(q) : -1;
+    if (idx < 0) {
+      if (slot.dataset.hlText != null) {
+        slot.textContent = original;
+        delete slot.dataset.hlText;
+      }
+      return;
+    }
+    slot.dataset.hlText = original;
+    const hit = document.createElement('mark');
+    hit.textContent = original.slice(idx, idx + q.length);
+    slot.replaceChildren(
+      document.createTextNode(original.slice(0, idx)),
+      hit,
+      document.createTextNode(original.slice(idx + q.length)),
+    );
+  });
+}
+
+/** 顶部页头：搜索框（Esc 清空）、「本版本新增」chip、左侧分组导航 */
+function bindSettingsHeader(): void {
+  const search = document.getElementById('settings-search') as HTMLInputElement | null;
+  if (search && !search.dataset.bound) {
+    search.dataset.bound = '1';
+    search.addEventListener('input', () => filterSettings(search.value));
+    search.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key !== 'Escape') return;
+      search.value = '';
+      filterSettings('');
+    });
+  }
+  const newBtn = document.getElementById('btn-settings-new');
+  if (newBtn && !newBtn.dataset.bound) {
+    newBtn.dataset.bound = '1';
+    newBtn.addEventListener('click', () => {
+      filterNewOnly = !filterNewOnly;
+      newBtn.classList.toggle('active', filterNewOnly);
+      newBtn.setAttribute('aria-pressed', String(filterNewOnly));
+      applySettingsFilter();
+    });
+  }
+  bindSettingsNav();
+}
+
+function foldOf(group: string): HTMLDetailsElement | null {
+  return document.querySelector<HTMLDetailsElement>(
+    `.settings-fold[data-group="${CSS.escape(group)}"]`,
+  );
+}
+
+function markNav(group: string): void {
+  document.querySelectorAll<HTMLElement>('.settings-nav .nav-btn[data-group]').forEach((btn) => {
+    const on = btn.dataset.group === group;
+    btn.classList.toggle('active', on);
+    if (on) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+}
+
+function bindSettingsNav(): void {
+  const nav = document.querySelector<HTMLElement>('.settings-nav');
+  if (!nav || nav.dataset.bound) return;
+  nav.dataset.bound = '1';
+  nav.querySelectorAll<HTMLButtonElement>('.nav-btn[data-group]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const group = btn.dataset.group ?? '';
+      const fold = foldOf(group);
+      if (!fold) return;
+      fold.open = true;
+      fold.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      markNav(group);
+    });
+  });
+  const folds = [...document.querySelectorAll<HTMLElement>('.settings-fold[data-group]')];
+  if (!folds.length || typeof IntersectionObserver !== 'function') return;
+  // 滚动同步高亮：取当前可见的最靠上一组
+  const io = new IntersectionObserver(
+    (entries) => {
+      const top = entries
+        .filter((e) => e.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      const group = (top?.target as HTMLElement | undefined)?.dataset.group;
+      if (group) markNav(group);
+    },
+    { rootMargin: '-72px 0px -60% 0px', threshold: 0 },
+  );
+  folds.forEach((fold) => io.observe(fold));
 }
 
 function syncSettingErrorUi(): void {
@@ -421,9 +626,10 @@ function syncSettingErrorUi(): void {
     const key = el.dataset.setting ?? '';
     const err = key ? settingWrites.errors.get(key) : undefined;
     el.classList.toggle('setting-error', !!err);
-    el.title = err ? tOr('settings.saveFailed', 'Failed to save setting') : '';
-    const row = el.closest('.row');
-    let hint = row?.querySelector<HTMLElement>('.setting-error-msg');
+    setTip(el, err ? tOr('settings.saveFailed', 'Failed to save setting') : '');
+    const row = el.closest('.setting-row, .row');
+    // data-local 的错误行由热键 / 安装目录校验自己维护，写回事务不得清掉它
+    let hint = row?.querySelector<HTMLElement>('.setting-error-msg:not([data-local])');
     if (err) {
       if (!hint && row) {
         hint = document.createElement('span');
@@ -485,7 +691,8 @@ export function bindDataSettings(): void {
         });
         return;
       default:
-        el.addEventListener('change', () => writeSetting(key, el.value.trim()));
+        // 只读捕获框（热键）由 bindHotkeyCapture 负责写回，不挂通用 change
+        if (!el.readOnly) el.addEventListener('change', () => writeSetting(key, el.value.trim()));
     }
   });
 }
@@ -499,7 +706,7 @@ export function bindRangeInput(el: HTMLInputElement, key: string): void {
     writeSetting(key, parseFloat(el.value));
   };
   el.addEventListener('input', () => {
-    if (label) label.textContent = `${Math.round(parseFloat(el.value) * 100)}%`;
+    if (label) label.textContent = rangeLabelText(el, parseFloat(el.value));
     if (timer != null) window.clearTimeout(timer);
     timer = window.setTimeout(commit, 200);
   });
@@ -596,4 +803,1093 @@ export function bindPrivacyEvents(): void {
       })
       .catch(rollback);
   });
+}
+
+/* ═══════════════════ 通用小件（图标 / 保存点 / 行内错误） ═══════════════════ */
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** 图标节点：一律 `<svg><use href="#i-x">`，不拼 innerHTML、不用字符当图标（§2.4 / §4.4） */
+function icon(name: string, cls = 'ic'): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** 行内定位小件：新 DOM 缺失时一律返回 null，调用方直接跳过（旧 HTML / 独立面板窗） */
+function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
+  const el = document.getElementById(id);
+  return el instanceof HTMLElement ? (el as T) : null;
+}
+
+type SaveDotState = 'saving' | 'ok' | 'err';
+const saveDotTimers = new Map<string, number>();
+
+/**
+ * 每行右侧 16px 保存点（§4.3「状态点」，启用孤儿键 `settings.saving`）：
+ * 写入中 `i-loading`、成功 `i-ok-f` 1.2s 后淡出、失败 `i-err-f` 常驻。
+ */
+function setSaveDot(key: string, state: SaveDotState): void {
+  const target = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`);
+  const dot = target?.closest('.setting-row, .row')?.querySelector<HTMLElement>('.save-dot');
+  if (!dot) return;
+  const prev = saveDotTimers.get(key);
+  if (prev != null) window.clearTimeout(prev);
+  const iconName = state === 'saving' ? 'i-loading' : state === 'ok' ? 'i-ok-f' : 'i-err-f';
+  dot.className = `save-dot ${state === 'saving' ? 'info' : state}`;
+  dot.replaceChildren(icon(iconName));
+  setTip(
+    dot,
+    state === 'err'
+      ? tOr('settings.saveFailed', 'Failed to save setting')
+      : tOr('settings.saving', 'Saving…'),
+  );
+  if (state !== 'ok') return;
+  saveDotTimers.set(
+    key,
+    window.setTimeout(() => {
+      saveDotTimers.delete(key);
+      dot.className = 'save-dot';
+      dot.replaceChildren();
+      setTip(dot, '');
+    }, 1200),
+  );
+}
+
+/** 行内错误（`.setting-error-msg` + `i-err-f`）；`data-local` 标记不被写回事务清掉 */
+function setRowError(anchor: HTMLElement | null, text: string): void {
+  const row = anchor?.closest('.setting-row, .row');
+  if (!row) return;
+  let msg = row.querySelector<HTMLElement>('.setting-error-msg[data-local]');
+  if (!text) {
+    msg?.remove();
+    return;
+  }
+  if (!msg) {
+    msg = document.createElement('span');
+    msg.className = 'setting-error-msg';
+    msg.dataset.local = '1';
+    row.append(msg);
+  }
+  msg.replaceChildren(icon('i-err-f'), document.createTextNode(text));
+}
+
+/** `.seg` 单选同步：aria-checked + `.on` + roving tabindex */
+function syncSeg(seg: HTMLElement | null, value: string): void {
+  if (!seg) return;
+  seg.querySelectorAll<HTMLElement>('[data-value]').forEach((item) => {
+    const on = item.dataset.value === value;
+    item.setAttribute('aria-checked', String(on));
+    item.classList.toggle('on', on);
+    item.tabIndex = on ? 0 : -1;
+  });
+}
+
+/* ═══════════════════ 批量写回（预设 / 信息量档位 / 全部重置） ═══════════════════ */
+
+/** 一次 IPC 写多键：每键各自记账与保存点，语义与 writeSetting 一致 */
+export function writeSettings(patch: Partial<AppSettings>): void {
+  const keys = Object.keys(patch);
+  if (!keys.length) return;
+  const seqs = new Map<string, number>();
+  for (const key of keys) {
+    seqs.set(key, beginSettingWrite(settingWrites, key, (patch as Record<string, unknown>)[key]));
+    setSaveDot(key, 'saving');
+  }
+  lastSettingsFp = '';
+  const settle = (ok: boolean, error?: string): void => {
+    let failed = false;
+    for (const key of keys) {
+      const outcome = finishSettingWrite(settingWrites, key, seqs.get(key) ?? 0, ok, error);
+      if (outcome === 'stale') continue;
+      setSaveDot(key, outcome === 'fail' ? 'err' : 'ok');
+      if (outcome === 'fail') failed = true;
+    }
+    if (failed) notifyErr(tOr('toast.settingFailed', 'Failed to save setting'));
+    lastSettingsFp = '';
+    ui.scheduleRender();
+  };
+  void ui.api
+    .setSetting(patch)
+    .then((res) => {
+      const ok = !(res && res.ok === false);
+      settle(ok, ok ? undefined : (res?.error ?? 'write'));
+    })
+    .catch((err: unknown) => {
+      console.warn('[settings] setSetting batch failed', keys, err);
+      settle(false, 'write');
+    });
+}
+
+/** 被改动键的快照（§5.2 / §7.8「恢复上一个」；超 16KB 直接放弃，不写半截） */
+function snapshotOf(s: AppSettings, keys: readonly string[]): string {
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (key === 'prevSettingsSnapshot') continue;
+    out[key] = settingField(s, key);
+  }
+  const json = JSON.stringify(out);
+  return json.length <= 16 * 1024 ? json : '{}';
+}
+
+function readSnapshot(s: AppSettings): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(s.prevSettingsSnapshot || '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function hasSnapshot(s: AppSettings): boolean {
+  return Object.keys(readSnapshot(s)).some((key) => key in s);
+}
+
+/** 「恢复上一个 / 恢复上次设置」：把快照里的键写回，并清空快照槽 */
+function restorePrev(): void {
+  const s = liveState()?.settings;
+  if (!s) return;
+  const snap = readSnapshot(s);
+  const keys = Object.keys(snap).filter((key) => key in s && key !== 'prevSettingsSnapshot');
+  if (!keys.length) return;
+  const patch: Record<string, unknown> = {};
+  for (const key of keys) patch[key] = snap[key];
+  patch.prevSettingsSnapshot = '{}';
+  writeSettings(patch as Partial<AppSettings>);
+  applyLiveSkin({ ...s, ...patch } as AppSettings);
+  toastOk(tOr('toast.saved', 'Saved'));
+}
+
+/* ═══════════════════ 外观组 · 皮肤（§5.7 / §7.1 / §7.3 / §7.8） ═══════════════════ */
+
+const SKIN_KEYS = [
+  'skinPreset',
+  'skinBase',
+  'skinBgMode',
+  'skinBgColor',
+  'skinBgImage',
+  'skinBgMask',
+  'skinBgBlur',
+  'skinBgFit',
+  'skinAccent',
+  'skinClassScheme',
+  'skinSemanticScheme',
+  'skinAdvancedJson',
+] as const;
+
+/** 12 个 skin* 键的出厂值（与主进程 defaultSettings 同值；渲染层不 import main） */
+const SKIN_DEFAULTS: Pick<AppSettings, (typeof SKIN_KEYS)[number]> = {
+  skinPreset: 'slate',
+  skinBase: 'dark',
+  skinBgMode: 'color',
+  skinBgColor: '#151517',
+  skinBgImage: '',
+  skinBgMask: 0.55,
+  skinBgBlur: 6,
+  skinBgFit: 'cover',
+  skinAccent: '#3b8de0',
+  skinClassScheme: 'wow',
+  skinSemanticScheme: 'default',
+  skinAdvancedJson: '{}',
+};
+
+function skinInput(s: AppSettings): SkinApplyInput {
+  return {
+    skinPreset: s.skinPreset,
+    skinBase: s.skinBase,
+    skinBgMode: s.skinBgMode,
+    skinBgColor: s.skinBgColor,
+    skinBgImage: s.skinBgImage,
+    skinBgMask: s.skinBgMask,
+    skinBgBlur: s.skinBgBlur,
+    skinBgFit: s.skinBgFit,
+    skinAccent: s.skinAccent,
+    skinClassScheme: s.skinClassScheme,
+    skinSemanticScheme: s.skinSemanticScheme,
+    skinAdvancedJson: s.skinAdvancedJson,
+    overlayOpacity: s.overlayOpacity,
+  };
+}
+
+/** 上次注入的皮肤输入指纹：拖滑杆 / render 循环里重复注入同一套 token 没有意义 */
+let lastSkinSig = '';
+
+/** 注入皮肤并把回退原因渲染成 `.note.warn`（§7.8）；注入失败不阻断设置页 */
+function applyLiveSkin(s: AppSettings): void {
+  const input = skinInput(s);
+  const sig = JSON.stringify(input);
+  if (sig === lastSkinSig) return;
+  lastSkinSig = sig;
+  try {
+    const res = applySkinFromSettings(input);
+    renderSkinNotes(res.warnings, res.errors);
+  } catch (err) {
+    console.warn('[settings] apply skin failed', err);
+  }
+  renderSkinPreview();
+}
+
+function skinNoteHost(): HTMLElement | null {
+  const existing = byId('skin-warn-host');
+  if (existing) return existing;
+  const msg = byId('skin-msg');
+  const fold = document.querySelector<HTMLElement>('.settings-fold[data-group="appearance"]');
+  if (!msg && !fold) return null;
+  const host = document.createElement('div');
+  host.id = 'skin-warn-host';
+  if (msg) msg.after(host);
+  else fold!.append(host);
+  return host;
+}
+
+/** 回退原因行：errors 走 `.note.err`，warnings 走 `.note.warn`（§7.8） */
+function renderSkinNotes(warnings: string[], errors: string[]): void {
+  const host = skinNoteHost();
+  if (!host) return;
+  host.replaceChildren();
+  const rows: [string, string[]][] = [
+    ['err', errors],
+    ['warn', warnings],
+  ];
+  for (const [kind, list] of rows) {
+    for (const text of list) {
+      const note = document.createElement('p');
+      note.className = `note ${kind}`;
+      note.append(icon(kind === 'err' ? 'i-err-f' : 'i-warn-f'), document.createTextNode(text));
+      host.append(note);
+    }
+  }
+}
+
+function isPresetId(id: string): id is PresetId {
+  return Object.prototype.hasOwnProperty.call(SKIN_PRESETS, id);
+}
+
+/** `charcoal-gold` → `skin.preset.charcoalGold.*` */
+function presetLabel(id: string): { name: string; desc: string } {
+  const camel = id.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+  return {
+    name: tOr(`skin.preset.${camel}.name`, id),
+    desc: tOr(`skin.preset.${camel}.desc`, ''),
+  };
+}
+
+function box(css: string): HTMLElement {
+  const el = document.createElement('span');
+  el.style.cssText = css;
+  return el;
+}
+
+/** 纯 CSS 变量渲染的缩略图（§7.1-1：无图片、无 <img>，颜色绑定该预设 token） */
+function paintThumb(thumb: HTMLElement, skin: SkinJson): void {
+  const base = skin.base;
+  const bg = resolveColor(skin.surface.baseColor, base, SKIN_DEFAULTS.skinBgColor);
+  const side = resolveColor(skin.surface.sidebarColor, base, bg);
+  const elevated = resolveColor(skin.surface.elevatedColor, base, bg);
+  const line = resolveColor(skin.surface.line, base, 'rgba(255,255,255,.08)');
+  const accent = resolveColor(skin.accent.color, base, SKIN_DEFAULTS.skinAccent);
+  thumb.style.display = 'block';
+  thumb.style.setProperty('--p-base', bg);
+  thumb.style.setProperty('--hm-base', bg);
+  thumb.style.setProperty('--hm-base-sidebar', side);
+  thumb.style.setProperty('--hm-base-elevated', elevated);
+  thumb.style.setProperty('--hm-accent', accent);
+  thumb.replaceChildren(
+    box('position:absolute;left:0;top:0;width:34%;height:100%;background:var(--hm-base-sidebar)'),
+    box(
+      `position:absolute;left:40%;top:12%;width:24%;height:28%;border-radius:4px;background:var(--hm-base-elevated);border:1px solid ${line}`,
+    ),
+    box(
+      `position:absolute;right:6%;top:12%;width:26%;height:72%;border-radius:6px;background:rgb(${skin.overlay.surfaceRgb} / .92);border:1px solid ${line}`,
+    ),
+    box(
+      `position:absolute;left:40%;top:50%;width:24%;height:3px;border-radius:2px;background:${classColor(
+        'MAGE',
+        skin.semantic.classScheme,
+        base,
+      )}`,
+    ),
+    box(
+      'position:absolute;left:40%;top:62%;width:10px;height:10px;border-radius:50%;background:var(--hm-accent)',
+    ),
+  );
+}
+
+function cardShell(name: string, desc: string): { card: HTMLButtonElement; thumb: HTMLElement } {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'skin-card';
+  // 用 <button> 拿键盘可达性；UA 按钮外观在这里清掉（CSS 只给 .skin-card 排版）
+  card.style.cssText =
+    'background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left';
+  const thumb = document.createElement('span');
+  thumb.className = 'thumb';
+  const nameEl = document.createElement('span');
+  nameEl.className = 'name';
+  nameEl.style.display = 'block';
+  nameEl.textContent = name;
+  const descEl = document.createElement('span');
+  descEl.className = 'desc';
+  descEl.style.display = 'block';
+  descEl.textContent = desc;
+  card.append(thumb, nameEl, descEl);
+  return { card, thumb };
+}
+
+/** 预设 → 简单层键（画廊点一下就要真的换色，故连同 base / accent / 底图一起写） */
+function presetPatch(id: PresetId): Partial<AppSettings> {
+  const skin = presetSkin(id);
+  const base = skin.base;
+  const img = skin.surface.image;
+  return {
+    skinPreset: id,
+    skinBase: base,
+    skinAccent: resolveColor(skin.accent.color, base, SKIN_DEFAULTS.skinAccent),
+    skinBgColor: resolveColor(skin.surface.baseColor, base, SKIN_DEFAULTS.skinBgColor),
+    skinClassScheme: skin.semantic.classScheme,
+    skinSemanticScheme: skin.semantic.semanticScheme,
+    skinBgMode: img.src ? 'image' : 'color',
+    skinBgImage: img.src,
+    skinBgMask: img.mask,
+    skinBgBlur: img.blur,
+    skinBgFit: img.fit,
+  };
+}
+
+/** 应用预设前先把当前 skin 存进「上一个」槽（§7.4 回滚入口） */
+function applyPreset(id: string): void {
+  const s = liveState()?.settings;
+  if (!s || !isPresetId(id)) return;
+  const patch = presetPatch(id);
+  patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS]);
+  writeSettings(patch);
+  applyLiveSkin({ ...s, ...patch } as AppSettings);
+}
+
+function renderPresetGallery(s: AppSettings): void {
+  const host = byId('skin-presets');
+  if (!host) return;
+  const custom = s.skinPreset.startsWith('custom:') ? s.skinPreset : '';
+  const sig = `${liveState()?.lang ?? ''}|${custom}`;
+  if (host.dataset.sig !== sig) {
+    host.dataset.sig = sig;
+    host.replaceChildren();
+
+    // 首位「恢复上一个」槽
+    const restore = cardShell(tOr('skin.restorePrev', 'Restore previous'), '');
+    restore.card.dataset.role = 'restore';
+    const snap = readSnapshot(s);
+    paintThumb(
+      restore.thumb,
+      Object.keys(snap).length
+        ? deriveSimple(skinInput({ ...s, ...snap } as AppSettings))
+        : DEFAULT_SKIN,
+    );
+    restore.card.append(icon('i-undo'));
+    restore.card.addEventListener('click', () => restorePrev());
+    host.append(restore.card);
+
+    for (const id of PRESET_IDS) {
+      const label = presetLabel(id);
+      const { card, thumb } = cardShell(label.name, label.desc);
+      card.dataset.preset = id;
+      paintThumb(thumb, presetSkin(id));
+      setTip(card, label.desc || label.name);
+      card.addEventListener('click', () => applyPreset(id));
+      host.append(card);
+    }
+
+    if (custom) {
+      const slug = custom.slice('custom:'.length);
+      const { card, thumb } = cardShell(slug, tOr('skin.saveAsPreset', ''));
+      card.dataset.preset = custom;
+      paintThumb(thumb, deriveSimple(skinInput(s)));
+      card.addEventListener('click', () => writeSetting('skinPreset', custom));
+      host.append(card);
+    }
+  }
+  host.querySelectorAll<HTMLElement>('.skin-card').forEach((card) => {
+    card.classList.toggle(
+      'selected',
+      !!card.dataset.preset && card.dataset.preset === s.skinPreset,
+    );
+  });
+  const restoreBtn = host.querySelector<HTMLButtonElement>('.skin-card[data-role="restore"]');
+  if (restoreBtn) restoreBtn.disabled = !hasSnapshot(s);
+}
+
+/** `#skin-preview`：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板（纯 div + 变量） */
+function renderSkinPreview(): void {
+  const host = byId('skin-preview');
+  if (!host) return;
+  const wrap = box('position:relative;width:100%;height:100%;background:var(--hm-base)');
+  const card = box(
+    'position:absolute;left:8px;top:8px;width:120px;height:124px;box-sizing:border-box;padding:8px;' +
+      'border-radius:var(--hm-radius-lg);background:var(--hm-base-elevated);border:1px solid var(--hm-line)',
+  );
+  card.append(
+    box('display:block;width:58px;height:8px;border-radius:3px;background:var(--hm-text-2)'),
+    box(
+      'display:block;margin-top:8px;width:44px;height:14px;border-radius:var(--hm-radius-sm);' +
+        'background:var(--hm-accent-soft);border:1px solid var(--hm-accent-line)',
+    ),
+    box(
+      'display:block;margin-top:10px;width:100%;height:6px;border-radius:3px;background:var(--hm-line-strong)',
+    ),
+    box(
+      'display:block;margin-top:6px;width:80%;height:6px;border-radius:3px;background:var(--hm-line-strong)',
+    ),
+    box(
+      'display:block;margin-top:6px;width:64%;height:6px;border-radius:3px;background:var(--hm-line)',
+    ),
+  );
+  const panel = box(
+    'position:absolute;right:8px;top:8px;width:96px;height:124px;box-sizing:border-box;padding:6px;' +
+      'border-radius:var(--hm-radius-panel);border:1px solid var(--hm-line-strong);' +
+      'background:rgb(var(--hm-surface-rgb) / var(--panel-alpha, .94))',
+  );
+  panel.append(
+    box('display:block;width:52px;height:7px;border-radius:3px;background:var(--hm-accent)'),
+    box(
+      'display:block;margin-top:7px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
+    ),
+    box(
+      'display:block;margin-top:4px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
+    ),
+    box(
+      'display:block;margin-top:4px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
+    ),
+    box(
+      'display:block;margin-top:8px;width:40%;height:6px;border-radius:3px;background:var(--hm-ok)',
+    ),
+  );
+  wrap.append(card, panel);
+  host.replaceChildren(wrap);
+}
+
+/** 外观组控件回显（缺节点即跳过） */
+function syncAppearanceUi(s: AppSettings): void {
+  renderPresetGallery(s);
+  syncSeg(byId('set-skin-base'), s.skinBase);
+  syncSeg(byId('set-skin-bg-mode'), s.skinBgMode);
+
+  const hex = byId('skin-bg-hex');
+  if (hex) hex.textContent = s.skinBgColor;
+
+  const thumb = byId('skin-bg-thumb');
+  if (thumb) {
+    const src = s.skinBgImage.replace(/["\\\n\r]/g, '');
+    thumb.style.cssText = src
+      ? `display:inline-block;width:48px;height:30px;border-radius:4px;border:1px solid var(--hm-line);background:center/cover no-repeat url("${src}")`
+      : 'display:none';
+  }
+  const remove = byId<HTMLButtonElement>('btn-skin-bg-remove');
+  if (remove && s.skinBgMode === 'image') remove.disabled = !s.skinBgImage;
+
+  const blurV = byId('set-skin-bg-blur-v');
+  if (blurV && document.activeElement !== byId('set-skin-bg-blur')) {
+    blurV.textContent = `${Math.round(s.skinBgBlur)}px`;
+  }
+
+  document.querySelectorAll<HTMLElement>('.color-dot[data-color]').forEach((dot) => {
+    const color = dot.dataset.color ?? '';
+    dot.style.background = color;
+    const isAccentDot = !dot.classList.contains('reset');
+    const on = isAccentDot && color.toLowerCase() === s.skinAccent.toLowerCase();
+    dot.setAttribute('aria-pressed', String(on));
+  });
+
+  const json = byId<HTMLTextAreaElement>('set-skin-json');
+  if (json && document.activeElement !== json && !settingWrites.pending.has('skinAdvancedJson')) {
+    json.value = s.skinAdvancedJson || '{}';
+  }
+}
+
+/* ---------- 高级层 JSON（§7.2 / §7.8：只在 validateSkin.ok 时落盘） ---------- */
+
+function skinMsgEl(): HTMLElement | null {
+  return byId('skin-msg');
+}
+
+function showSkinMsg(kind: 'ok' | 'warn' | 'err', text: string): void {
+  const msg = skinMsgEl();
+  if (!msg) return;
+  msg.className = `form-msg ${kind}`;
+  const name = kind === 'ok' ? 'i-ok-f' : kind === 'warn' ? 'i-warn-f' : 'i-err-f';
+  msg.replaceChildren(icon(name), document.createTextNode(text));
+}
+
+function advancedText(): string {
+  const ta = byId<HTMLTextAreaElement>('set-skin-json');
+  return ta ? ta.value : (liveState()?.settings.skinAdvancedJson ?? '{}');
+}
+
+/**
+ * 校验高级层文本；`save=true` 时只有 ok 才落盘（§7.8「应用失败不落盘」）。
+ * @returns 是否通过校验
+ */
+function validateAdvanced(save: boolean): boolean {
+  const s = liveState()?.settings;
+  if (!s) return false;
+  const text = advancedText();
+  const res = validateSkin(text, deriveSimple(skinInput(s)));
+  if (!res.ok) {
+    showSkinMsg('err', res.errors[0] ?? tOr('settings.saveFailed', 'Invalid'));
+    renderSkinNotes([], res.errors);
+    return false;
+  }
+  if (res.warnings.length) {
+    showSkinMsg('warn', fmt('skin.msg.warn', { n: String(res.warnings.length) }));
+  } else {
+    showSkinMsg('ok', fmt('skin.msg.ok', { n: String(Object.keys(res.tokens).length) }));
+  }
+  renderSkinNotes(res.warnings, []);
+  if (save) {
+    writeSetting('skinAdvancedJson', text);
+    applyLiveSkin({ ...s, skinAdvancedJson: text } as AppSettings);
+  }
+  return true;
+}
+
+/** 当前生效的完整 skin（简单层 + 通过校验的高级层），用于导出与另存 */
+function effectiveSkin(s: AppSettings): SkinJson {
+  const simple = deriveSimple(skinInput(s));
+  const advanced = validateSkin(s.skinAdvancedJson || '{}', simple);
+  return advanced.ok ? advanced.skin : simple;
+}
+
+function slugify(raw: string): string {
+  const slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 20);
+  return slug || 'skin';
+}
+
+/** 「另存为预设」：当前简单层 → `custom:<slug>` + skinAdvancedJson */
+function saveCurrentAsPreset(): void {
+  const s = liveState()?.settings;
+  if (!s) return;
+  const skin = deriveSimple(skinInput(s));
+  const stamp = `${Date.now() % 100000}`;
+  const slug = `${slugify(skin.name || s.skinPreset)}-${stamp}`.slice(0, 32);
+  const json = JSON.stringify(skin, null, 2);
+  const check = validateSkin(json, skin);
+  if (!check.ok) {
+    notifyErr(check.errors[0] ?? tOr('settings.saveFailed', 'Failed to save setting'));
+    return;
+  }
+  writeSettings({ skinPreset: `custom:${slug}`, skinAdvancedJson: json });
+  toastOk(tOr('toast.saved', 'Saved'));
+}
+
+/** 「全部重置外观」：12 个 skin* 键回默认（破坏性 → modal 二次确认，§4.3） */
+async function resetAppearance(): Promise<void> {
+  if (
+    !(await confirmModal({
+      title: tOr('skin.resetAll', 'Reset appearance'),
+      body: t('modal.danger'),
+      danger: true,
+    }))
+  ) {
+    return;
+  }
+  const s = liveState()?.settings;
+  const patch: Partial<AppSettings> = { ...SKIN_DEFAULTS };
+  if (s) patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS]);
+  writeSettings(patch);
+  clearSkin();
+  lastSkinSig = '';
+  if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
+  toastOk(tOr('toast.saved', 'Saved'));
+}
+
+/** 底图选择失败原因 → 已有文案；没有对应键就退回 `toast.imageFailed` */
+function skinImageErrText(reason: string): string {
+  return tOr(`skin.${reason}`, tOr('toast.imageFailed', 'Image failed'));
+}
+
+function bindAppearanceEvents(): void {
+  bindSkinSeg('set-skin-base', 'skinBase');
+  bindSkinSeg('set-skin-bg-mode', 'skinBgMode');
+  bindSkinLivePreview();
+  bindColorDots();
+
+  onAsync(byId('btn-skin-bg-pick'), 'click', async () => {
+    const btn = byId<HTMLButtonElement>('btn-skin-bg-pick');
+    const res = await withButtonLoading(btn, () => ui.api.skinPickImage());
+    if (!res.ok) {
+      if (res.error !== 'cancel') notifyErr(skinImageErrText(res.error), btn);
+      return;
+    }
+    const s = liveState()?.settings;
+    const patch: Partial<AppSettings> = { skinBgImage: res.url, skinBgMode: 'image' };
+    writeSettings(patch);
+    if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
+    toastOk(tOr('toast.saved', 'Saved'));
+  });
+
+  onAsync(byId('btn-skin-bg-remove'), 'click', async () => {
+    const btn = byId<HTMLButtonElement>('btn-skin-bg-remove');
+    const res = await withButtonLoading(btn, () => ui.api.skinRemoveImage());
+    if (!res.ok) {
+      notifyErr(skinImageErrText(res.error ?? 'imageFailed'), btn);
+      return;
+    }
+    const s = liveState()?.settings;
+    const patch: Partial<AppSettings> = { skinBgImage: '', skinBgMode: 'color' };
+    writeSettings(patch);
+    if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
+    toastOk(tOr('toast.cleared', 'Cleared'));
+  });
+
+  const json = byId<HTMLTextAreaElement>('set-skin-json');
+  if (json && !json.dataset.bound) {
+    json.dataset.bound = '1';
+    // 失焦校验，通过才落盘（§7.2 编辑器约定）
+    json.addEventListener('blur', () => void validateAdvanced(true));
+  }
+
+  byId('btn-skin-validate')?.addEventListener('click', () => void validateAdvanced(false));
+
+  byId('btn-skin-format')?.addEventListener('click', () => {
+    const ta = byId<HTMLTextAreaElement>('set-skin-json');
+    if (!ta) return;
+    try {
+      ta.value = JSON.stringify(JSON.parse(ta.value.trim() || '{}'), null, 2);
+      validateAdvanced(false);
+    } catch (err) {
+      showSkinMsg('err', (err as Error).message);
+    }
+  });
+
+  onAsync(byId('btn-skin-import'), 'click', async () => {
+    const btn = byId<HTMLButtonElement>('btn-skin-import');
+    const res = await withButtonLoading(btn, () => ui.api.skinImport());
+    if (!res.ok) {
+      if (res.error !== 'cancel') notifyErr(tOr('toast.settingFailed', 'Import failed'), btn);
+      return;
+    }
+    const ta = byId<HTMLTextAreaElement>('set-skin-json');
+    if (ta) ta.value = res.json;
+    if (validateAdvanced(true)) toastOk(tOr('toast.imported', 'Imported'));
+  });
+
+  onAsync(byId('btn-skin-export'), 'click', async () => {
+    const s = liveState()?.settings;
+    if (!s) return;
+    const btn = byId<HTMLButtonElement>('btn-skin-export');
+    const skin = effectiveSkin(s);
+    const res = await withButtonLoading(btn, () =>
+      ui.api.skinExport({ name: skin.name || s.skinPreset, json: JSON.stringify(skin, null, 2) }),
+    );
+    if (res.ok) toastOk(tOr('toast.exported', 'Exported'));
+    else if (res.error !== 'cancel') notifyErr(tOr('toast.settingFailed', 'Export failed'), btn);
+  });
+
+  byId('btn-skin-generate')?.addEventListener('click', () => {
+    const s = liveState()?.settings;
+    const ta = byId<HTMLTextAreaElement>('set-skin-json');
+    if (!s || !ta) return;
+    ta.value = JSON.stringify(deriveSimple(skinInput(s)), null, 2);
+    validateAdvanced(true);
+  });
+
+  byId('btn-skin-clear')?.addEventListener('click', () => {
+    const ta = byId<HTMLTextAreaElement>('set-skin-json');
+    if (ta) ta.value = '{}';
+    validateAdvanced(true);
+  });
+
+  onAsync(byId('btn-skin-reset-all'), 'click', () => resetAppearance());
+  byId('btn-skin-save-preset')?.addEventListener('click', () => saveCurrentAsPreset());
+}
+
+/** 外观组的两个 `.seg`：写枚举键 + 同步 aria-checked + 即时换肤 */
+function bindSkinSeg(id: string, key: 'skinBase' | 'skinBgMode'): void {
+  const seg = byId(id);
+  if (!seg || seg.dataset.bound) return;
+  seg.dataset.bound = '1';
+  seg.addEventListener('click', (e) => {
+    const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
+    if (!item || !seg.contains(item)) return;
+    const value = item.dataset.value ?? '';
+    if (!value) return;
+    syncSeg(seg, value);
+    writeSetting(key, value);
+    const s = liveState()?.settings;
+    if (s) applyLiveSkin({ ...s, [key]: value } as AppSettings);
+  });
+}
+
+/** 所有 skin* 控件：拖动 / 取色期间就即时换肤（落盘仍由声明式绑定负责） */
+function bindSkinLivePreview(): void {
+  document.querySelectorAll<HTMLElement>('[data-setting]').forEach((el) => {
+    const key = el.dataset.setting ?? '';
+    if (!key.startsWith('skin') || key === 'skinAdvancedJson' || el.dataset.skinLive) return;
+    if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLSelectElement)) return;
+    el.dataset.skinLive = '1';
+    const preview = (): void => {
+      const s = liveState()?.settings;
+      if (!s) return;
+      const raw =
+        el instanceof HTMLInputElement && el.type === 'range' ? parseFloat(el.value) : el.value;
+      if (key === 'skinBgColor') {
+        const hex = byId('skin-bg-hex');
+        if (hex) hex.textContent = String(raw);
+      }
+      if (key === 'skinBgBlur') {
+        const blurV = byId('set-skin-bg-blur-v');
+        if (blurV) blurV.textContent = `${Math.round(Number(raw))}px`;
+      }
+      applyLiveSkin({ ...s, [key]: raw } as AppSettings);
+    };
+    el.addEventListener('input', preview);
+    el.addEventListener('change', preview);
+  });
+}
+
+/** 六个预置色点 + 单项重置点（背景色行的重置点写 skinBgColor） */
+function bindColorDots(): void {
+  document.querySelectorAll<HTMLElement>('.color-dot[data-color]').forEach((dot) => {
+    if (dot.dataset.bound) return;
+    dot.dataset.bound = '1';
+    const row = dot.closest('.setting-row, .row');
+    const key = row?.querySelector('#set-skin-bg-color') ? 'skinBgColor' : 'skinAccent';
+    dot.addEventListener('click', () => {
+      const color = dot.dataset.color ?? '';
+      if (!color) return;
+      const s = liveState()?.settings;
+      writeSetting(key, color);
+      const input = byId<HTMLInputElement>(
+        key === 'skinBgColor' ? 'set-skin-bg-color' : 'set-skin-accent',
+      );
+      if (input) input.value = color;
+      if (s) applyLiveSkin({ ...s, [key]: color } as AppSettings);
+    });
+  });
+}
+
+/* ═══════════════════ 依赖子项（第 3 档：补 disabled 阻断键盘） ═══════════════════ */
+
+const DEP_RULES: { cls: string; on: (s: AppSettings) => boolean }[] = [
+  { cls: 'dep-overlay', on: (s) => s.overlayEnabled },
+  { cls: 'dep-obs', on: (s) => s.obsEnabled },
+  { cls: 'dep-twitch', on: (s) => s.twitchEnabled },
+  { cls: 'dep-http', on: (s) => s.httpOverlayEnabled },
+  { cls: 'dep-turn-sound', on: (s) => s.turnSound },
+  { cls: 'dep-cloud', on: (s) => s.cloudStatsEnabled },
+  { cls: 'dep-streamer', on: (s) => s.streamerMode },
+  // 背景两组没有 :has 规则，`.off` 由这里挂（CSS 只提供 `.dep.off`）
+  { cls: 'dep-skin-color', on: (s) => s.skinBgMode === 'color' },
+  { cls: 'dep-skin-image', on: (s) => s.skinBgMode === 'image' },
+];
+
+function syncDepDisabled(s: AppSettings): void {
+  for (const rule of DEP_RULES) {
+    const on = rule.on(s);
+    document.querySelectorAll<HTMLElement>(`.${rule.cls}`).forEach((row) => {
+      row.classList.toggle('off', !on);
+      row.querySelectorAll<HTMLElement>('input, select, textarea, button').forEach((ctl) => {
+        if (
+          ctl instanceof HTMLInputElement ||
+          ctl instanceof HTMLSelectElement ||
+          ctl instanceof HTMLTextAreaElement ||
+          ctl instanceof HTMLButtonElement
+        ) {
+          ctl.disabled = !on;
+        }
+      });
+    });
+  }
+}
+
+/* ═══════════════════ 热键捕获框（§5.7） ═══════════════════ */
+
+let hotkeyCapturing = false;
+
+function mainKeyOf(e: KeyboardEvent): string {
+  const code = e.code;
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^Numpad\d$/.test(code)) return `num${code.slice(6)}`;
+  if (/^F\d{1,2}$/.test(code)) return code;
+  const named: Record<string, string> = {
+    Space: 'Space',
+    Enter: 'Return',
+    Tab: 'Tab',
+    Backquote: '`',
+    Minus: '-',
+    Equal: '=',
+    BracketLeft: '[',
+    BracketRight: ']',
+    Backslash: '\\',
+    Semicolon: ';',
+    Quote: "'",
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    Insert: 'Insert',
+  };
+  return named[code] ?? '';
+}
+
+/** KeyboardEvent → Electron accelerator；纯修饰键或裸字母（F 键除外）返回空串 */
+function accelFromEvent(e: KeyboardEvent): string {
+  const mods: string[] = [];
+  if (e.ctrlKey) mods.push('Ctrl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (e.metaKey) mods.push('Super');
+  const key = mainKeyOf(e);
+  if (!key) return '';
+  if (!mods.length && !/^F\d{1,2}$/.test(key)) return '';
+  return [...mods, key].join('+');
+}
+
+function bindHotkeyCapture(): void {
+  const input = byId<HTMLInputElement>('set-hotkey');
+  if (input && !input.dataset.bound) {
+    input.dataset.bound = '1';
+    const stop = (): void => {
+      hotkeyCapturing = false;
+      input.classList.remove('is-capturing');
+      input.placeholder = input.dataset.phOrig ?? '';
+    };
+    const start = (): void => {
+      if (hotkeyCapturing) return;
+      hotkeyCapturing = true;
+      if (input.dataset.phOrig == null) input.dataset.phOrig = input.placeholder;
+      input.placeholder = tOr('settings.hotkeyCapture', 'Press a key combination…');
+      input.classList.add('is-capturing');
+    };
+    input.addEventListener('focus', start);
+    input.addEventListener('click', start);
+    input.addEventListener('blur', stop);
+    input.addEventListener('keydown', (e) => {
+      if (!hotkeyCapturing) return;
+      e.preventDefault();
+      if (e.key === 'Escape') {
+        stop();
+        input.blur();
+        return;
+      }
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        input.value = '';
+        writeSetting('hotkeyToggleOverlay', '');
+        stop();
+        return;
+      }
+      const accel = accelFromEvent(e);
+      if (!accel) return;
+      input.value = accel;
+      writeSetting('hotkeyToggleOverlay', accel);
+      stop();
+      input.blur();
+    });
+  }
+  const clear = byId('btn-hotkey-clear');
+  if (clear && !clear.dataset.bound) {
+    clear.dataset.bound = '1';
+    clear.addEventListener('click', () => {
+      const el = byId<HTMLInputElement>('set-hotkey');
+      if (el) el.value = '';
+      writeSetting('hotkeyToggleOverlay', '');
+    });
+  }
+}
+
+/** 注册失败（被别的程序占用）：行内 `.setting-error-msg` + `i-err-f` */
+function syncHotkeyUi(s: AppSettings): void {
+  const input = byId<HTMLInputElement>('set-hotkey');
+  if (!input) return;
+  const failed = liveState()?.hs.hotkeyRegisterError ?? '';
+  input.classList.toggle('is-invalid', !!failed);
+  setRowError(
+    input,
+    failed ? fmt('status.hotkeyRegisterFailed', { accel: failed || s.hotkeyToggleOverlay }) : '',
+  );
+}
+
+/* ═══════════════════ 密钥显隐与已设置态（§5.7） ═══════════════════ */
+
+const SECRET_FIELDS: { eye: string; input: string; has: (s: AppSettings) => boolean }[] = [
+  { eye: 'btn-obs-password-eye', input: 'set-obs-password', has: (s) => !!s.obsPassword },
+  { eye: 'btn-twitch-oauth-eye', input: 'set-twitch-oauth', has: (s) => !!s.twitchOauth },
+];
+
+function bindSecretEyes(): void {
+  for (const field of SECRET_FIELDS) {
+    const btn = byId(field.eye);
+    const input = byId<HTMLInputElement>(field.input);
+    if (!btn || !input || btn.dataset.bound) continue;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.replaceChildren(icon(show ? 'i-eye-off' : 'i-eye'));
+      btn.setAttribute('aria-pressed', String(show));
+    });
+  }
+}
+
+function syncSecretUi(s: AppSettings): void {
+  for (const field of SECRET_FIELDS) {
+    const input = byId<HTMLInputElement>(field.input);
+    const host = input?.closest('.ctl') ?? input?.parentElement ?? null;
+    if (!host) continue;
+    const set = field.has(s);
+    let tag = host.querySelector<HTMLElement>('.secret-set');
+    if (!tag && set) {
+      tag = document.createElement('span');
+      tag.className = 'hnt secret-set';
+      host.append(tag);
+    }
+    if (!tag) continue;
+    tag.textContent = tOr('settings.secretSet', 'Set');
+    tag.hidden = !set;
+  }
+}
+
+/* ═══════════════════ 炉石安装目录校验（§5.7） ═══════════════════ */
+
+/** 与主进程 sanitizeHsPath 同口径：拒 UNC，只收本地盘符绝对路径；空串合法 */
+function hsPathValid(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (/^[\\/]{2}/.test(trimmed)) return false;
+  return /^[A-Za-z]:[\\/]/.test(trimmed);
+}
+
+function showHsPathState(input: HTMLInputElement, value: string): void {
+  const ok = hsPathValid(value);
+  input.classList.toggle('is-invalid', !ok);
+  setRowError(input, ok ? '' : tOr('settings.hsPathInvalid', 'Invalid install path'));
+}
+
+function bindHsPathValidation(): void {
+  const input = byId<HTMLInputElement>('set-hspath');
+  if (!input || input.dataset.boundPath) return;
+  input.dataset.boundPath = '1';
+  const check = (): void => showHsPathState(input, input.value);
+  input.addEventListener('input', check);
+  input.addEventListener('change', check);
+}
+
+function syncHsPathUi(s: AppSettings): void {
+  const input = byId<HTMLInputElement>('set-hspath');
+  if (!input || document.activeElement === input) return;
+  showHsPathState(input, s.hsPath);
+}
+
+/* ═══════════════════ 引导小节：信息量档位 / 重新显示 / 恢复上次 ═══════════════════ */
+
+const HELP_LEVELS = ['lean', 'recommended', 'all'] as const;
+type HelpLevel = (typeof HELP_LEVELS)[number];
+
+/** 「全部」档会打开的区块开关（与 defaultSettings 的 show* 同集合） */
+const SHOW_KEYS = [
+  'showOpponentPanel',
+  'showSecrets',
+  'showOppHand',
+  'showOppHandMarks',
+  'showCounters',
+  'showGrave',
+  'showTimer',
+  'showOppDeckGuess',
+  'showEffects',
+  'showPlayOrder',
+  'showBgPanel',
+  'showBgSim',
+  'showDiscover',
+  'showSession',
+] as const;
+
+function counterModesAll(mode: 'auto' | 'always'): CounterModes {
+  const out = {} as CounterModes;
+  for (const id of SPECIAL_COUNTER_IDS) {
+    const side: CounterSideModes = {
+      mine: counterSideAvailable(id, 'mine') ? mode : 'auto',
+      opp: counterSideAvailable(id, 'opp') ? mode : 'auto',
+    };
+    out[id] = side;
+  }
+  return out;
+}
+
+/**
+ * 档位 → 设置补丁（§5.2 第 5 步同源）。
+ * 精简特意不动 `showSession`：它同时控制状态页今日会话摘要。
+ */
+function helpLevelPatch(level: HelpLevel): Partial<AppSettings> {
+  const patch: Partial<AppSettings> = { helpLevel: level };
+  if (level === 'lean') {
+    patch.showEffects = false;
+    patch.showPlayOrder = false;
+    patch.showDiscover = false;
+    patch.showCounters = true;
+    patch.counterModes = counterModesAll('auto');
+    return patch;
+  }
+  for (const key of SHOW_KEYS) (patch as Record<string, unknown>)[key] = true;
+  patch.counterModes = counterModesAll(level === 'all' ? 'always' : 'auto');
+  return patch;
+}
+
+/** 设置页里每次切换都改写，且改写前先把被改动键刷新进 prevSettingsSnapshot（§5.7） */
+function writeHelpLevel(level: HelpLevel): void {
+  const s = liveState()?.settings;
+  if (!s) return;
+  const patch = helpLevelPatch(level);
+  patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch));
+  writeSettings(patch);
+  ui.syncCounterModesUi({ ...s, ...patch } as AppSettings);
+}
+
+function bindGuideEvents(): void {
+  const seg = byId('settings-help-level');
+  if (seg && !seg.dataset.bound) {
+    seg.dataset.bound = '1';
+    seg.addEventListener('click', (e) => {
+      const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
+      if (!item || !seg.contains(item)) return;
+      const raw = item.dataset.value ?? '';
+      if (!(HELP_LEVELS as readonly string[]).includes(raw)) return;
+      syncSeg(seg, raw);
+      writeHelpLevel(raw as HelpLevel);
+    });
+  }
+  const reshow = byId('btn-onboard-reshow');
+  if (reshow && !reshow.dataset.bound) {
+    reshow.dataset.bound = '1';
+    reshow.addEventListener('click', () => {
+      writeSettings({ onboardingDone: false, onboardingStep: 0 });
+      toastOk(tOr('toast.saved', 'Saved'));
+    });
+  }
+  const restore = byId('btn-restore-prev');
+  if (restore && !restore.dataset.bound) {
+    restore.dataset.bound = '1';
+    restore.addEventListener('click', () => restorePrev());
+  }
+}
+
+function syncGuideUi(s: AppSettings): void {
+  syncSeg(byId('settings-help-level'), s.helpLevel);
+  const restore = byId<HTMLButtonElement>('btn-restore-prev');
+  if (restore) restore.disabled = !hasSnapshot(s);
 }

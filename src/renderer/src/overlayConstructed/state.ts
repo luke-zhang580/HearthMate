@@ -31,6 +31,8 @@ export interface OverlayConstructedHost {
   currentHandSection(): HTMLElement | null;
   mulliganSection(): HTMLElement | null;
   fillFooterThink(foot: HTMLElement): void;
+  /** §6.1 槽⑦「今日」胶囊（战棋四项进 tooltip 键值表）；关闭会话摘要时为 null */
+  sessionFootPill(): HTMLElement | null;
   unknownRow(count: number): HTMLElement;
   overlayFold: Record<string, boolean>;
   graveMineCollapsed: boolean;

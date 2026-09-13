@@ -5,8 +5,9 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { preserveScrollTop } from './shared/dom.js';
-import { tEnum, fmtTime, fmtDuration } from './shared/format.js';
+import { preserveScrollTop, btnLabel } from './shared/dom.js';
+import { tEnum, fmtTime, fmtDuration, wrTone } from './shared/format.js';
+import { setTip } from './ui/tip.js';
 import {
   MATCH_CACHE_MAX,
   MATCH_PAGE_SIZE,
@@ -33,7 +34,22 @@ import {
   applyMatchReplayDom,
   setMatchReplayStep,
 } from './appMatches/replay.js';
-import { renderMatchDetailRow } from './appMatches/detail.js';
+import { renderMatchDetailRow, matchTableColCount } from './appMatches/detail.js';
+import {
+  SAMPLE_MIN,
+  anyFilterActive,
+  clearMatchFilterControls,
+  fillSkeletonRows,
+  icon,
+  matchesLoading,
+  moreFilterActiveCount,
+  placeResultClass,
+  q,
+  resultClass,
+  sampleMark,
+  setMatchesLoading,
+  wrShape,
+} from './appMatches/ui.js';
 import { bindMatchesIoButtons } from './appMatches/io.js';
 import { bindMatchesMoreButton } from './appMatches/paging.js';
 
@@ -97,28 +113,124 @@ export function renderMatches(): void {
   host.reconcileMainCardPop();
 }
 
+/**
+ * 空态：两份 `data-variant` 容器按「有没有筛选」切换（§5.5）。
+ * 旧 HTML 没有变体容器时退回单行文案（铁律 5）。
+ */
+function renderMatchesEmpty(hide: boolean): void {
+  const empty = q('#matches-empty');
+  if (!empty) return;
+  empty.style.display = hide ? 'none' : '';
+  const filteredVariant = empty.querySelector<HTMLElement>('[data-variant="filtered"]');
+  const noneVariant = empty.querySelector<HTMLElement>('[data-variant="none"]');
+  if (!filteredVariant || !noneVariant) {
+    empty.textContent = st.matchesCache.length ? t('matches.emptyFiltered') : t('matches.empty'); // matchesEmptyKey
+    return;
+  }
+  // 缓存里有记录却筛没了，或十个控件里还有值 —— 都归「筛选筛空了」那一份
+  const byFilter = anyFilterActive() || st.matchesCache.length > 0;
+  filteredVariant.classList.toggle('hidden', !byFilter);
+  noneVariant.classList.toggle('hidden', byFilter);
+}
+
+/** 「更多筛选 · n」：n = 第二行已激活的筛选数（§5.5） */
+export function syncFilterMoreLabel(): void {
+  const btn = q<HTMLButtonElement>('#btn-filter-more');
+  if (!btn) return;
+  btnLabel(btn).textContent = fmt('matches.filterMore', { n: moreFilterActiveCount() });
+  const more = q('.filter-bar-more');
+  if (more) btn.setAttribute('aria-expanded', more.classList.contains('hidden') ? 'false' : 'true');
+}
+
+/**
+ * 指标卡（§5.5 四格）：胜率大数 + 形状 + 副行战绩、场次 + 范围副行。
+ * 连胜与战棋场均名次由 charts.ts 写（数据在那边算）。
+ */
+function renderMatchMetrics(wl: {
+  w: number;
+  l: number;
+  tied: number;
+  total: number;
+  decided: number;
+  rate: number;
+  shown: number;
+}): void {
+  const { w, l, tied, total, decided, rate } = wl;
+  const wrEl = q('#winrate');
+  if (wrEl) {
+    // 大数一位小数（§5.5「56.3%」）；无对局时空值态「—」而不是隐藏
+    wrEl.textContent = decided ? `${((w / decided) * 100).toFixed(1)}%` : '—';
+    wrEl.className = decided
+      ? `value winrate shape ${wrShape(rate)} ${wrTone(rate)}`
+      : 'value winrate empty';
+    // 完整口径句进 tooltip，副行只留紧凑战绩
+    setTip(
+      wrEl,
+      total
+        ? tied
+          ? fmt('matches.winrateWithTies', { rate, won: w, lost: l, tied, decided, total })
+          : fmt('matches.winrate', { rate, won: w, total: decided })
+        : '',
+    );
+  }
+  const wrSub = q('#winrate-sub');
+  if (wrSub) {
+    wrSub.replaceChildren();
+    if (total) {
+      const record = document.createElement('span');
+      record.textContent = tied ? `${w}-${l}（${tied} ${t('matches.filter.tied')}）` : `${w}-${l}`;
+      wrSub.append(record);
+      // 样本不足：○ +「样本 n」，数值本身不变灰（§4.2）
+      if (decided < SAMPLE_MIN) wrSub.append(' ', sampleMark(decided));
+    }
+  }
+  const games = q('#matches-games');
+  if (games) {
+    games.textContent = total ? String(total) : '—';
+    games.className = total ? 'value' : 'value empty';
+    setTip(games, t('stats.activeScopeHint'));
+  }
+  const gamesSub = q('#matches-games-sub');
+  if (gamesSub) {
+    gamesSub.textContent = total ? fmt('matches.showingLatest', { n: wl.shown, total }) : '';
+  }
+}
+
+/** 结果列：胜 / 负 / 平永远带字（§3.6）；战棋写名次，第 1 名加星 */
+function fillResultCell(td: HTMLTableCellElement, m: MatchRecord, isBg: boolean): void {
+  if (isBg && m.bgPlace != null) {
+    td.className = placeResultClass(m.bgPlace);
+    if (m.bgPlace === 1) td.append(icon('i-star-f', 'ic sm'));
+    td.append(fmt('matches.bgPlace', { n: m.bgPlace }));
+    return;
+  }
+  td.className = resultClass(m.result);
+  td.textContent = tEnum('result', m.result);
+}
+
 function renderMatchesContent(): void {
   if (!liveState()) return;
   refreshMatchFilters();
-  const body = host.$('#matches-body');
+  syncFilterMoreLabel();
+  const body = q('#matches-body');
+  if (!body) return;
   body.innerHTML = '';
-  const empty = host.$('#matches-empty');
-  const wr = host.$('#winrate');
-  const table = host.$('#matches-table');
-  const clickHint = host.$('#matches-click-hint');
-  const cap = host.$('#matches-cap');
-  const more = host.$('#btn-matches-more') as HTMLButtonElement;
+  const table = q('#matches-table');
+  const clickHint = q('#matches-click-hint');
+  const cap = q('#matches-cap');
+  const more = q<HTMLButtonElement>('#btn-matches-more');
   const filtered = filteredMatches();
   const recs = [...filtered].reverse();
   const summary = st.matchesSummaryKey === matchFilterKey() ? st.matchesSummary : null;
   const hasRows = recs.length > 0;
-  empty.style.display = hasRows ? 'none' : '';
-  empty.textContent = st.matchesCache.length ? t('matches.emptyFiltered') : t('matches.empty'); // matchesEmptyKey
-  table.style.display = hasRows ? '' : 'none';
-  clickHint.style.display = hasRows ? '' : 'none';
+  // 筛选变更在途：先出骨架，不闪空态（§5.5 加载态）
+  const loading = !hasRows && matchesLoading();
+  renderMatchesEmpty(hasRows || loading);
+  if (table) table.style.display = hasRows || loading ? '' : 'none';
+  if (clickHint) clickHint.style.display = hasRows ? '' : 'none';
   // 「加载更早」：本地还有未显示的，或服务端还有更早且缓存未达上限（D-10 渲染层上限）
   const canLoadOlder = matchesCanLoadOlder(st.matchesCache.length, st.matchesTotal);
-  more.classList.toggle('hidden', recs.length <= st.matchesDisplayLimit && !canLoadOlder);
+  more?.classList.toggle('hidden', recs.length <= st.matchesDisplayLimit && !canLoadOlder);
 
   const localWl = wlOf(filtered);
   const w = summary?.w ?? localWl.w;
@@ -127,27 +239,34 @@ function renderMatchesContent(): void {
   const total = summary?.total ?? localWl.total;
   const decided = w + l;
   const rate = decided ? Math.round((w / decided) * 100) : 0;
-  wr.textContent = total
-    ? tied
-      ? fmt('matches.winrateWithTies', { rate, won: w, lost: l, tied, decided, total })
-      : fmt('matches.winrate', { rate, won: w, total: decided })
-    : '';
+  const shown = recs.slice(0, st.matchesDisplayLimit);
+  renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length });
   renderMatchCharts(filtered, summary ?? undefined);
 
-  const shown = recs.slice(0, st.matchesDisplayLimit);
-  if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
-    cap.classList.remove('hidden');
-    const capText = fmt('matches.showingLatest', {
-      n: shown.length,
-      total: summary?.total ?? Math.max(recs.length, st.matchesTotal),
-    });
-    cap.textContent =
-      st.matchesCache.length < st.matchesTotal && !canLoadOlder
-        ? `${capText} · ${fmt('matches.cacheFull', { n: MATCH_CACHE_MAX })}`
-        : capText;
-  } else {
-    cap.classList.add('hidden');
-    cap.textContent = '';
+  if (loading) {
+    fillSkeletonRows(body, matchTableColCount());
+    if (cap) {
+      cap.classList.add('hidden');
+      cap.textContent = '';
+    }
+    return;
+  }
+
+  if (cap) {
+    if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
+      cap.classList.remove('hidden');
+      const capText = fmt('matches.showingLatest', {
+        n: shown.length,
+        total: summary?.total ?? Math.max(recs.length, st.matchesTotal),
+      });
+      cap.textContent =
+        st.matchesCache.length < st.matchesTotal && !canLoadOlder
+          ? `${capText} · ${fmt('matches.cacheFull', { n: MATCH_CACHE_MAX })}`
+          : capText;
+    } else {
+      cap.classList.add('hidden');
+      cap.textContent = '';
+    }
   }
 
   for (const m of shown) {
@@ -164,25 +283,20 @@ function renderMatchesContent(): void {
     if (expanded) tr.classList.add('expanded');
 
     const isBg = isBattlegroundsMatch(m);
-    const resultText =
-      isBg && m.bgPlace != null
-        ? fmt('matches.bgPlace', { n: m.bgPlace })
-        : tEnum('result', m.result);
-    const resultCls = m.result === 'WON' ? 'win' : m.result === 'LOST' ? 'loss' : '';
     const oppText = isBg
       ? t('matches.bgLobby')
       : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
 
-    const cells: [string, string?][] = [
-      [fmtTime(m.ts)],
-      [tEnum('gt', m.gameType)],
-      [tEnum('class', m.myClass)],
-      [oppText],
-      [resultText, resultCls],
-      [String(m.turns)],
-      [m.durationSec ? fmtDuration(m.durationSec) : '—'],
+    const cells: string[] = [
+      fmtTime(m.ts),
+      tEnum('gt', m.gameType),
+      tEnum('class', m.myClass),
+      oppText,
+      '', // 结果列单独填（形状 / 颜色 / 星）
+      String(m.turns),
+      m.durationSec ? fmtDuration(m.durationSec) : '—',
     ];
-    cells.forEach(([text, cls], i) => {
+    cells.forEach((text, i) => {
       const td = document.createElement('td');
       if (i === 0) {
         const span = document.createElement('span');
@@ -190,15 +304,16 @@ function renderMatchesContent(): void {
         td.append(span);
         const mark = document.createElement('span');
         mark.className = 'match-note-mark';
-        mark.title = t('matches.hasNote');
-        mark.textContent = '✎';
+        setTip(mark, t('matches.hasNote'));
+        mark.append(icon('i-note', 'ic sm'));
         mark.style.display = hasNote ? '' : 'none';
         td.append(mark);
+      } else if (i === 4) {
+        fillResultCell(td, m, isBg);
       } else {
         td.textContent = text;
       }
-      if (i === 3) td.title = text;
-      if (cls) td.className = cls;
+      if (i === 3) setTip(td, text);
       tr.append(td);
     });
 
@@ -305,6 +420,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     st.matchesRetryDelayMs = 1000;
     st.matchesKey = '';
     st.matchesRev++;
+    setMatchesLoading(false);
     renderMatches();
     void refreshMatchSummary();
     host.renderDeckLibIfLoaded();
@@ -316,12 +432,13 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     // 允许后续 state/render 重试；主播模式下继续保持空缓存，绝不回显未脱敏旧值。
     st.matchesKey = '';
     st.matchesLoaded = false;
+    setMatchesLoading(false);
     if (streamerMode) {
       st.matchesCache = [];
       st.matchesCacheStreamerMode = true;
       st.matchesRev++;
-      renderMatches();
     }
+    renderMatches();
     scheduleMatchesRetry();
   } finally {
     if (seq === st.matchesFetchSeq) st.matchesInFlightKey = null;
@@ -342,6 +459,8 @@ export function bindMatchesEvents(): void {
     st.matchesTotal = 0;
     st.matchesSummaryKey = '';
     st.matchesDisplayLimit = MATCH_PAGE_SIZE;
+    // 拉取在途：表格区骨架，不闪空态（§5.5）
+    setMatchesLoading(true);
     renderMatches();
     // 分页与摘要并行；两者都有同键在途去重，不再多发一次全量请求（R-26）
     void maybeRefetchMatches(true);
@@ -410,8 +529,26 @@ export function bindMatchesEvents(): void {
       fire();
     });
   };
-  bindDebouncedFilter(host.$('#match-filter-opp') as HTMLInputElement | null);
-  bindDebouncedFilter(host.$('#match-filter-note') as HTMLInputElement | null);
+  bindDebouncedFilter(q<HTMLInputElement>('#match-filter-opp'));
+  bindDebouncedFilter(q<HTMLInputElement>('#match-filter-note'));
+
+  // 「更多筛选 · n」：切第二行显隐；标签里的 n 由 syncFilterMoreLabel 维护
+  const moreBtn = q<HTMLButtonElement>('#btn-filter-more');
+  moreBtn?.addEventListener('click', () => {
+    const more = q('.filter-bar-more');
+    if (!more) return;
+    more.classList.toggle('hidden');
+    syncFilterMoreLabel();
+  });
+  // 清除筛选：十个控件置空 + 重新拉取（页头 ghost 与空态里的那颗共用）
+  const clearFilters = () => {
+    if (!clearMatchFilterControls()) return;
+    syncFilterMoreLabel();
+    bumpMatchFilters();
+  };
+  q('#btn-filter-clear')?.addEventListener('click', clearFilters);
+  q('#btn-matches-empty-clear')?.addEventListener('click', clearFilters);
+  syncFilterMoreLabel();
 
   bindMatchesIoButtons();
   bindMatchesMoreButton();

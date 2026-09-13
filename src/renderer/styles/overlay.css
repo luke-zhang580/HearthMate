@@ -2256,3 +2256,20 @@ body.solo-panel .resize-grip {
 #overlay-fatal.hidden {
   display: none;
 }
+
+/* 工具弹层里可点的行（模块折叠项）：只有这一类行是可点的，给出可点的样子 */
+.trow.clickable {
+  cursor: pointer;
+  border-radius: var(--hm-radius-xs);
+}
+.trow.clickable:hover {
+  background: var(--hm-surface-hover);
+}
+
+/* 战棋模拟的「+N 条不确定」chip：形状由 .bg-chip 给，这里只补 warn 副通道
+   （图标 i-warn-f 是主通道，§4.1 颜色不单独承载语义） */
+.bg-chip.bg-sim-warn {
+  color: var(--hm-warn-text);
+  background: var(--hm-warn-soft);
+  border-color: var(--hm-warn-line);
+}

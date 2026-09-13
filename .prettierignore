@@ -12,6 +12,11 @@ sidecar/
 # 对抗审阅附件与长表台账：保持原排版，不进 format:check
 docs/09-附件/
 docs/09-HearthMate-2388b9b-对抗审阅-2026-09-12.md
+# 设计稿三件套：宽表格被 prettier 撑成整列等宽会让 6500 行纯空白改动淹掉真实修订
+docs/ui-design/UI-DESIGN-SPEC.md
+docs/ui-design/SCREENS.md
+docs/ui-design/REVIEW-CRITIC.md
+docs/ui-design/tokens.css
 # 原型：boards/*.html 是按画板手写的片段，prototype.html 是 assemble.mjs 的装配产物
 docs/ui-design/prototype/boards/
 docs/ui-design/prototype/prototype.html

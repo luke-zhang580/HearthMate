@@ -932,14 +932,6 @@ export function counterTurnSuffix(total: number, thisTurn: number): string {
   return thisTurn > 0 ? `${total} (${thisTurn})` : String(total);
 }
 
-export function bgTierStars(techLevel: number): string {
-  return '⭐'.repeat(Math.max(1, Math.min(techLevel, 7)));
-}
-
-export function bgHeroPlacePrefix(place: number | undefined | null): string {
-  return place != null ? `#${place} ` : '';
-}
-
 export function bgTrinketNames(trinkets: readonly { name: string }[] | undefined): string {
   return (trinkets ?? []).map((x) => x.name).join(' · ');
 }
@@ -1058,10 +1050,6 @@ export function weaponAtkDurability(
   if (atk == null) return String(dur);
   if (dur == null) return String(atk);
   return `${atk}/${dur}`;
-}
-
-export function collapseChevron(collapsed: boolean): '▸' | '▾' {
-  return collapsed ? '▸' : '▾';
 }
 
 export function graveTotalCount(cards: readonly { count: number }[]): number {

@@ -5,8 +5,39 @@ import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { tEnum } from '../shared/format.js';
 import { wlOf, monthKey } from './filters.js';
+import { cssVarColor } from './ui.js';
 
-/** 离屏 canvas 绘制 900×500 战绩分享图（深色底 + 系统蓝描边） */
+/**
+ * 分享图调色板（§5.5）：从 `getComputedStyle(:root)` 读 `--hm-base / --hm-text /
+ * --hm-accent / --hm-ok / --hm-err`，换肤后分享图跟着变；读不到（无 CSS / 测试环境）
+ * 回退到原来的硬编码值。
+ */
+function sharePalette(): {
+  accent: string;
+  accentDim: string;
+  bg: string;
+  panel: string;
+  text: string;
+  muted: string;
+  track: string;
+  ok: string;
+  err: string;
+} {
+  const text = cssVarColor('--hm-text', '#f5f5f7');
+  return {
+    accent: cssVarColor('--hm-accent', '#0a84ff'),
+    accentDim: cssVarColor('--hm-accent-hover', '#409cff'),
+    bg: cssVarColor('--hm-base', '#1c1c1e'),
+    panel: cssVarColor('--hm-surface-1', '#2c2c2e'),
+    text,
+    muted: cssVarColor('--hm-text-2', 'rgba(255, 255, 255, 0.6)'),
+    track: cssVarColor('--hm-surface-3', '#3a3a3c'),
+    ok: cssVarColor('--hm-ok', '#30d158'),
+    err: cssVarColor('--hm-err', '#ff453a'),
+  };
+}
+
+/** 离屏 canvas 绘制 900×500 战绩分享图（底色/强调色跟随当前皮肤） */
 export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSummary): string {
   const W = 900;
   const H = 500;
@@ -14,12 +45,13 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
-  const gold = '#0a84ff';
-  const goldDim = '#409cff';
-  const bg = '#1c1c1e';
-  const panel = '#2c2c2e';
-  const text = '#f5f5f7';
-  const muted = 'rgba(255, 255, 255, 0.6)';
+  const palette = sharePalette();
+  const gold = palette.accent;
+  const goldDim = palette.accentDim;
+  const bg = palette.bg;
+  const panel = palette.panel;
+  const text = palette.text;
+  const muted = palette.muted;
 
   // 背景
   ctx.fillStyle = bg;
@@ -129,12 +161,13 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
     ctx.font = '13px "Segoe UI", "Microsoft YaHei", sans-serif';
     ctx.fillText(label, 48, y + 12);
     // 条背景
-    ctx.fillStyle = '#3a3a3c';
+    ctx.fillStyle = palette.track;
     roundRect(ctx, 160, y, 280, 14, 4);
     ctx.fill();
     // 胜率填充
     if (st.rate > 0) {
-      ctx.fillStyle = st.rate >= 56 ? '#30d158' : st.rate < 45 ? '#ff453a' : '#0a84ff';
+      // wrTone 同阈值（§3.6）：≥56 ok / <45 err / 其余 accent
+      ctx.fillStyle = st.rate >= 56 ? palette.ok : st.rate < 45 ? palette.err : palette.accent;
       roundRect(ctx, 160, y, Math.max(4, (280 * st.rate) / 100), 14, 4);
       ctx.fill();
     }
@@ -181,12 +214,12 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
     const x = baseX + i * (barW + gap);
     const barY = baseY - h;
     // 负部分（红）在下、胜部分（金）在上 —— 简化为整柱金色按胜率混合
-    ctx.fillStyle = '#3a3a3c';
+    ctx.fillStyle = palette.track;
     roundRect(ctx, x, barY, barW, h, 4);
     ctx.fill();
     const winH = Math.round((h * rate) / 100);
     if (winH > 0) {
-      ctx.fillStyle = '#30d158';
+      ctx.fillStyle = palette.ok;
       roundRect(ctx, x, baseY - winH, barW, winH, 4);
       ctx.fill();
     }

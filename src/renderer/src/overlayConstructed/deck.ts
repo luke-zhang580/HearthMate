@@ -8,7 +8,6 @@ import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import {
   cardLinkedToOppSet,
-  collapseChevron,
   deckPanelHiddenForBg,
   deckRunesVisible,
   drawBucketPct,
@@ -34,9 +33,31 @@ import {
 } from '../overlayMath.js';
 import { costBucketIndex } from '../../../shared/format.js';
 import { ui, lastFp } from './state.js';
+import { setTip, setTipKv } from '../ui/tip.js';
+import {
+  chevronize,
+  fallbackAlertPlaceholders,
+  footPill,
+  renderAlertLine,
+  renderSubChips,
+  setOrder,
+  orderAll,
+  DECK_ORDER,
+  type AlertItem,
+  type SubChip,
+} from './ui.js';
 
 let drawStatsCollapsed = false;
 const deckTiles = makeTileLazyLoader();
+
+/** 抽牌概率块折叠态（工具条「区块」弹层与本模块共用同一本地键，不写 show*） */
+export function getDrawStatsCollapsed(): boolean {
+  return drawStatsCollapsed;
+}
+
+export function setDrawStatsCollapsed(v: boolean): void {
+  drawStatsCollapsed = v;
+}
 
 export function drawStatsSection(deck: DeckVM): HTMLElement | null {
   const N = deck.totalRemaining;
@@ -64,7 +85,8 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
   const head = document.createElement('div');
   head.className = 'sep draw-stats-head';
   head.style.cursor = 'pointer';
-  head.textContent = `${collapseChevron(drawStatsCollapsed)} ${t('overlay.drawStats')}`;
+  head.textContent = t('overlay.drawStats');
+  chevronize(head, drawStatsCollapsed);
   ui.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -82,14 +104,14 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
       const b = document.createElement('span');
       b.className = 'draw-stats-badge';
       b.textContent = `${COST_BUCKETS[i].label} ${pct}%`;
-      b.title = fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n: sum });
+      setTip(b, fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n: sum }));
       badges.append(b);
     }
     if (unknownRemaining > 0) {
       const b = document.createElement('span');
       b.className = 'draw-stats-badge is-unknown';
       b.textContent = `${t('deck.unknown')} ${drawBucketPct(unknownRemaining, N)}%`;
-      b.title = `${t('deck.unknown')} · ${fmt('deck.remaining', { n: unknownRemaining })}`;
+      setTip(b, `${t('deck.unknown')} · ${fmt('deck.remaining', { n: unknownRemaining })}`);
       badges.append(b);
     }
     wrap.append(badges);
@@ -100,7 +122,7 @@ export function drawStatsSection(deck: DeckVM): HTMLElement | null {
       const n = curveBuckets[i];
       const col = document.createElement('div');
       col.className = 'mana-curve-col';
-      col.title = fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n });
+      setTip(col, fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n }));
       const bar = document.createElement('div');
       bar.className = 'mana-curve-bar';
       bar.style.height = `${Math.max(n > 0 ? 8 : 2, Math.round((n / curveMax) * 36))}px`;
@@ -303,10 +325,10 @@ function renderDeckRunes(deck: DeckVM | null): void {
   host.innerHTML = '';
   const runes = deck?.runes;
   if (!runes || !deckRunesVisible(runes)) {
-    host.removeAttribute('title');
+    setTip(host, '');
     return;
   }
-  host.title = tOr('deck.runes', 'Runes');
+  setTip(host, tOr('deck.runes', 'Runes'));
   const items: [cls: 'blood' | 'frost' | 'unholy', n: number][] = [
     ['blood', runes.blood],
     ['frost', runes.frost],
@@ -348,19 +370,26 @@ export function renderDeckPanel(): boolean {
   const game = liveState()!.game;
 
   ui.$('#deck-title').textContent = displayDeckName(deck?.name, game.gameType, t('overlay.myDeck'));
-  const subBits: string[] = [];
-  if (game.myClass) subBits.push(ui.tEnum('class', game.myClass));
-  if (game.formatType) subBits.push(ui.tEnum('ft', game.formatType));
-  if (game.coinPlay === 'play') subBits.push(t('overlay.goesFirst'));
-  if (game.coinPlay === 'coin') subBits.push(t('overlay.goesSecond'));
+  // §6.2 行 2：chip 化，各 ≤6 字；放不下时按「先后手 > W-L > 格式 > 职业」保留优先级截断
+  const subChips: SubChip[] = [];
+  if (game.myClass) subChips.push({ text: ui.tEnum('class', game.myClass), prio: 1 });
+  if (game.formatType) subChips.push({ text: ui.tEnum('ft', game.formatType), prio: 2 });
   if (deck?.record) {
-    subBits.push(
-      fmt('decklib.record', { w: deck.record.w, l: deck.record.l, rate: deck.record.rate }),
-    );
+    subChips.push({
+      text: fmt('decklib.record', { w: deck.record.w, l: deck.record.l, rate: deck.record.rate }),
+      prio: 3,
+    });
   }
-  ui.$('#deck-sub').textContent = subBits.join(' · ');
-  // 面板职业色带（CSS [data-klass]）
+  if (game.coinPlay === 'play') subChips.push({ text: t('overlay.goesFirst'), prio: 4 });
+  if (game.coinPlay === 'coin') subChips.push({ text: t('overlay.goesSecond'), prio: 4 });
+  renderSubChips(ui.$('#deck-sub'), subChips);
+  // 面板职业色带（CSS [data-klass]）+ 行 1 职业点（我方实心圆）
   ui.deckPanel.dataset.klass = game.myClass ?? '';
+  const dot = ui.deckPanel.querySelector<HTMLElement>('.klass-dot');
+  if (dot) {
+    dot.dataset.klass = game.myClass ?? '';
+    setTip(dot, game.myClass ? ui.tEnum('class', game.myClass) : '');
+  }
   renderDeckRunes(deck);
 
   const turnLine = ui.$('#turn-line');
@@ -368,20 +397,24 @@ export function renderDeckPanel(): boolean {
   turnLine.classList.remove('tone-warn', 'tone-rope');
   const lineMode = turnLineMode({ result: game.result, inGame: game.inGame, turn: game.turn });
   if (lineMode === 'result') {
+    // §6.13 结算态：胜 ok / 负 err / 平中性，永远带字（不靠颜色单通道）
     const res = document.createElement('span');
-    res.className = 'turn-result';
+    const tone = game.result === 'WON' ? 'win' : game.result === 'LOST' ? 'loss' : 'draw';
+    res.className = `turn-result ${tone}`;
     res.textContent = ui.tEnum('result', game.result);
     turnLine.append(res);
-    turnLine.className = 'panel-turn ' + (game.result === 'WON' ? 'my-turn' : '');
+    // my-turn 是 overlay.css 的既有类名，mine 是 tokens.css 第 2 档类名：两份样式并存期同写
+    turnLine.className = 'panel-turn' + (game.result === 'WON' ? ' my-turn mine' : '');
   } else if (lineMode === 'turn') {
     const no = document.createElement('span');
     no.className = 'turn-no';
     no.textContent = fmt('overlay.turn', { n: Math.ceil(game.turn / 2) });
     const who = document.createElement('span');
-    who.className = game.myTurn ? 'turn-who my' : 'turn-who';
+    // 我方回合 = 「当前」用 accent（.my 旧类 / .mine 新类同写），对手回合空心圆
+    who.className = game.myTurn ? 'turn-who my mine' : 'turn-who';
     who.textContent = game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn');
     turnLine.append(no, who);
-    turnLine.className = 'panel-turn' + (game.myTurn ? ' my-turn' : '');
+    turnLine.className = 'panel-turn' + (game.myTurn ? ' my-turn mine' : '');
   } else {
     turnLine.className = 'panel-turn';
   }
@@ -396,8 +429,10 @@ export function renderDeckPanel(): boolean {
     // 进度条按 75s 回合预算（shared/overlay.TURN_BUDGET_SEC）
     const elapsed = document.createElement('span');
     elapsed.id = 'turn-elapsed';
-    elapsed.className = 'turn-clock';
-    elapsed.title = t('overlay.turnBudgetTip');
+    // turn-clock 是 overlay.css 既有类名，turn-elapsed 是 tokens.css 第 2 档类名
+    elapsed.className = 'turn-clock turn-elapsed';
+    // 三条孤儿键（turnBudgetTip / turnRope / matchClock）的键值表由 updateTurnElapsed 写
+    setTipKv(elapsed, [[t('overlay.turnRope'), t('overlay.turnBudgetTip')]]);
     turnLine.append(elapsed);
     const prog = document.createElement('div');
     prog.className = 'turn-progress';
@@ -422,40 +457,44 @@ export function renderDeckPanel(): boolean {
 }
 
 function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
+  // §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）
+  const alerts: AlertItem[] = [];
   if (game.unsupportedMode) {
-    const warn = document.createElement('div');
-    warn.className = 'placeholder';
-    warn.textContent = t(`overlay.unsupported.${game.unsupportedMode}`);
-    body.append(warn);
+    alerts.push({ state: 'unknown', text: t(`overlay.unsupported.${game.unsupportedMode}`) });
   }
   // L-23：本地玩家未解析 → 整局事件被丢弃，面板为空不是「没牌」
-  if (game.localUnresolved) {
-    const warn = document.createElement('div');
-    warn.className = 'placeholder';
-    warn.textContent = t('overlay.localUnresolved');
-    body.append(warn);
-  }
+  if (game.localUnresolved) alerts.push({ state: 'err', text: t('overlay.localUnresolved') });
   if (pendingOverflowShouldShow(game.inGame, game.pendingOverflow)) {
-    const warn = document.createElement('div');
-    warn.className = 'placeholder';
-    warn.textContent = t('overlay.pendingOverflow');
-    body.append(warn);
+    alerts.push({ state: 'warn', text: t('overlay.pendingOverflow') });
   }
   if (deck?.drawOddsUnreliable) {
-    const warn = document.createElement('div');
-    warn.className = 'placeholder';
-    warn.textContent = t('overlay.drawOddsUnreliable');
-    body.append(warn);
+    alerts.push({ state: 'unknown', text: t('overlay.drawOddsUnreliable') });
+  }
+  if (!renderAlertLine(document.getElementById('deck-alert'), alerts, setTip)) {
+    fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
   }
 
+  // §6.4 阶段区块（B 级，同一时刻最多 1 个）：调度 / 当前手牌 / 发现
   const mull = ui.mulliganSection();
-  if (mull) body.append(mull);
+  if (mull) {
+    setOrder(mull, DECK_ORDER.stage);
+    body.append(mull);
+  }
   const handNow = ui.currentHandSection();
-  if (handNow) body.append(handNow);
+  if (handNow) {
+    setOrder(handNow, DECK_ORDER.stage);
+    body.append(handNow);
+  }
   const mineSecrets = ui.mySecretsSection();
-  if (mineSecrets) body.append(mineSecrets);
+  if (mineSecrets) {
+    setOrder(mineSecrets, DECK_ORDER.stage);
+    body.append(mineSecrets);
+  }
   const disc = ui.discoverSection();
-  if (disc) body.append(disc);
+  if (disc) {
+    setOrder(disc, DECK_ORDER.stage);
+    body.append(disc);
+  }
   const session = liveState()?.session;
   if (liveState()?.settings.showSession && session) {
     const recap = document.createElement('div');
@@ -472,6 +511,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
         : '',
     ].filter(Boolean);
     recap.textContent = bits.join(' · ');
+    setOrder(recap, DECK_ORDER.session);
     body.append(recap);
   }
 
@@ -483,37 +523,57 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     )
   ) {
     const sec = ui.secretSection();
-    if (sec) body.append(sec);
+    if (sec) {
+      setOrder(sec, DECK_ORDER.stage);
+      body.append(sec);
+    }
   }
 
+  // §6.4 C 级折叠区块：关键牌 → 场上 → 入场序（抽牌概率 / 备牌 / 获得见下）
   if (liveState()!.settings.showEffects) {
     const gcMine = ui.gameChangersSection('mine');
-    if (gcMine) body.append(gcMine);
+    if (gcMine) {
+      setOrder(gcMine, DECK_ORDER.keyCards);
+      body.append(gcMine);
+    }
     const fxMine = ui.effectsSection('mine');
-    if (fxMine) body.append(fxMine);
+    if (fxMine) {
+      setOrder(fxMine, DECK_ORDER.board);
+      body.append(fxMine);
+    }
   }
   if (liveState()!.settings.showPlayOrder) {
     const po = ui.playOrderSection('mine');
-    if (po) body.append(po);
+    if (po) {
+      setOrder(po, DECK_ORDER.playOrder);
+      body.append(po);
+    }
   }
 
   if (!deck || deck.cards.length === 0) {
     const ph = document.createElement('div');
     ph.className = 'placeholder';
     ph.textContent = t('overlay.noDeck');
+    setOrder(ph, DECK_ORDER.placeholder);
     body.append(ph);
     if (liveState()!.settings.showGrave) {
       const gEmpty = ui.graveSection('mine');
-      if (gEmpty) body.append(gEmpty);
+      if (gEmpty) {
+        setOrder(gEmpty, DECK_ORDER.grave);
+        body.append(gEmpty);
+      }
     }
     const footEmpty = ui.$('#deck-footer');
-    footEmpty.innerHTML = '';
+    footEmpty.replaceChildren();
     if (liveState()!.settings.showTimer) ui.fillFooterThink(footEmpty);
     return;
   }
 
   const stats = drawStatsSection(deck);
-  if (stats) body.append(stats);
+  if (stats) {
+    setOrder(stats, DECK_ORDER.drawStats);
+    body.append(stats);
+  }
 
   const N = deck.totalRemaining;
   // 调度阶段：对局中且回合 ≤1（换牌/起手揭示期）
@@ -562,8 +622,10 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     rowEl.dataset.deckMain = '1';
     if (c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys)) {
       rowEl.classList.add('linked');
-      rowEl.title = rowEl.title ? `${t('overlay.linked')} · ${rowEl.title}` : t('overlay.linked');
+      const prev = rowEl.getAttribute('title');
+      setTip(rowEl, prev ? `${t('overlay.linked')} · ${prev}` : t('overlay.linked'));
     }
+    setOrder(rowEl, DECK_ORDER.main);
     body.append(rowEl);
   }
   // 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）
@@ -571,39 +633,51 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = `${g.ownerName} · ${t('deck.sideboard')}`;
+    const spare: HTMLElement[] = [sep];
     body.append(sep);
     for (const c of g.cards) {
-      body.append(
-        ui.mkRow({
-          cost: c.cost,
-          name: c.name,
-          right: timesCountLabel(c.remaining),
-          cardId: c.cardId,
-          rarity: c.rarity,
-        }),
-      );
+      const row = ui.mkRow({
+        cost: c.cost,
+        name: c.name,
+        right: timesCountLabel(c.remaining),
+        cardId: c.cardId,
+        rarity: c.rarity,
+      });
+      spare.push(row);
+      body.append(row);
     }
+    // 「.sep + 其下裸行」是同一区段：整段同 order，才不会被主列表行插花
+    orderAll(spare, DECK_ORDER.spare);
   }
   if (deck.createdCards.length || deck.unknownCount > 0) {
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.created');
+    const gained: HTMLElement[] = [sep];
     body.append(sep);
     for (const c of deck.createdCards) {
-      body.append(
-        ui.mkRow({
-          cost: c.cost,
-          name: c.name,
-          right: timesCountLabel(c.count),
-          cardId: c.cardId,
-        }),
-      );
+      const row = ui.mkRow({
+        cost: c.cost,
+        name: c.name,
+        right: timesCountLabel(c.count),
+        cardId: c.cardId,
+      });
+      gained.push(row);
+      body.append(row);
     }
-    if (deck.unknownCount > 0) body.append(ui.unknownRow(deck.unknownCount));
+    if (deck.unknownCount > 0) {
+      const unknown = ui.unknownRow(deck.unknownCount);
+      gained.push(unknown);
+      body.append(unknown);
+    }
+    orderAll(gained, DECK_ORDER.gained);
   }
   if (liveState()!.settings.showGrave) {
     const g = ui.graveSection('mine');
-    if (g) body.append(g);
+    if (g) {
+      setOrder(g, DECK_ORDER.grave);
+      body.append(g);
+    }
   }
   renderDeckFooter(deck);
 }
@@ -631,19 +705,12 @@ function deckRowPct(c: CardVM, N: number): { pct: string; pctTitle?: string } {
 /** 卡组面板底栏（整建与原位 patch 共用） */
 function renderDeckFooter(deck: DeckVM): void {
   const foot = ui.$('#deck-footer');
-  foot.innerHTML = '';
-  const row = document.createElement('div');
-  row.style.display = 'flex';
-  row.style.justifyContent = 'space-between';
-  row.style.width = '100%';
-  const left = document.createElement('span');
-  left.className = 'foot-pill deck';
-  left.textContent = `${t('overlay.deck')} ${deck.totalRemaining}`;
-  const right = document.createElement('span');
-  right.className = 'foot-pill hand';
-  right.textContent = `${t('overlay.hand')} ${deck.handSize}`;
-  row.append(left, right);
-  foot.append(row);
+  foot.replaceChildren();
+  // §6.1 槽⑦：牌库 / 手牌 / 今日 / 思考，四枚 .foot-pill（图标 + 数字）
+  foot.append(footPill('i-deck', `${t('overlay.deck')} ${deck.totalRemaining}`, 'deck'));
+  foot.append(footPill('i-hand', `${t('overlay.hand')} ${deck.handSize}`, 'hand'));
+  const today = ui.sessionFootPill();
+  if (today) foot.append(today);
   if (liveState()?.settings.showTimer) ui.fillFooterThink(foot);
 }
 
@@ -672,8 +739,7 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
     cnt.textContent = `×${c.remaining}`;
     const { pct, pctTitle } = deckRowPct(c, N);
     pctEl.textContent = pct;
-    if (pctTitle) pctEl.title = pctTitle;
-    else pctEl.removeAttribute('title');
+    setTip(pctEl, pctTitle ?? '');
     row.classList.toggle('depleted', c.remaining === 0);
     const linked = c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys);
     row.classList.toggle('linked', linked);

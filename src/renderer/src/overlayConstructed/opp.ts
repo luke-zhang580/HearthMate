@@ -33,6 +33,20 @@ import {
 } from '../../../shared/overlay.js';
 import { MARKER_I18N } from '../../../shared/cardMarkers.js';
 import { ui, lastFp } from './state.js';
+import { setTip, setTipKv } from '../ui/tip.js';
+import {
+  addMarks,
+  fallbackAlertPlaceholders,
+  footPill,
+  icon,
+  renderAlertLine,
+  renderSubChips,
+  setOrder,
+  orderAll,
+  OPP_ORDER,
+  type AlertItem,
+  type SubChip,
+} from './ui.js';
 
 const oppTiles = makeTileLazyLoader();
 
@@ -83,50 +97,52 @@ function buildHandChip(
     `linear-gradient(rgba(10,8,20,.5),rgba(10,8,20,.5)), ${hsArtTileCss(cardId)}`;
   const chip = document.createElement('div');
   chip.className = opts?.arc ? 'hand-chip hand-chip-arc' : 'hand-chip';
+  // 提示逐条往前累积，出口一次性写 setTip（悬浮层没有 #hm-tip，setTip 同时写 title，行为不变）
+  let tip = '';
   const originClass = handChipOriginClass(c.origin);
   if (originClass) chip.classList.add(originClass);
   // 生成入手或带创建者的抽到复制（单源：shared/overlay.handChipDerived）
   const derived = handChipDerived(c.origin, c.creatorCardId);
   if (derived) {
     chip.classList.add('derived');
-    chip.title = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
+    tip = fmt('overlay.createdBy', { name: c.creatorName ?? c.creatorCardId ?? '?' });
   }
   const slotLabel = handChipSlotLabel(c.pos);
   if (slotLabel) {
     chip.dataset.slot = slotLabel;
     const slot = fmt('overlay.oppHandSlot', { n: slotLabel });
-    chip.title = chip.title ? `${slot} · ${chip.title}` : slot;
+    tip = tip ? `${slot} · ${tip}` : slot;
   }
   if (c.turnsInHand && c.turnsInHand > 0) {
     const held = fmt('overlay.turnsInHand', { n: c.turnsInHand });
-    chip.title = chip.title ? `${held} · ${chip.title}` : held;
+    tip = tip ? `${held} · ${tip}` : held;
     // 久持标记（单源：shared/overlay.handChipAgeOld）
     if (handChipAgeOld(c.turnsInHand)) chip.classList.add('age-old');
   }
   if (c.forged) {
     chip.classList.add('forged');
     const tag = t('overlay.forged');
-    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+    tip = tip ? `${tag} · ${tip}` : tag;
   }
   if (c.stolen) {
     chip.classList.add('stolen');
     const tag = t('overlay.stolen');
-    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+    tip = tip ? `${tag} · ${tip}` : tag;
   }
   if (c.gift) {
     chip.classList.add('gift');
     const tag = t('overlay.gift');
-    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+    tip = tip ? `${tag} · ${tip}` : tag;
   }
   if (c.poolKey) {
     chip.classList.add('pool');
     const tag = tOr(`pool.${c.poolKey}`, c.poolKey);
-    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+    tip = tip ? `${tag} · ${tip}` : tag;
   }
   if (c.buffs?.length) {
     chip.classList.add('buffed');
     const tag = c.buffs.map((b) => b.name).join(' · ');
-    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+    tip = tip ? `${tag} · ${tip}` : tag;
   }
   if (c.possibleCards?.length) {
     chip.dataset.possiblePool = '1';
@@ -135,17 +151,17 @@ function buildHandChip(
     // 身份已知时不在标题写「可能 N」（单源：shared/overlay.showPossibleCount → cardMarkers）
     if (showPossibleCount(c.cardId, c.possibleCards.length)) {
       const pool = fmt('overlay.possibleCount', { n: c.possibleCards.length });
-      chip.title = chip.title ? `${pool} · ${chip.title}` : pool;
+      tip = tip ? `${pool} · ${tip}` : pool;
     }
   }
   if (c.markers?.length) {
     const labels = c.markers.map((m) => t(MARKER_I18N[m])).join(' ');
-    chip.title = chip.title ? `${labels} · ${chip.title}` : labels;
+    tip = tip ? `${labels} · ${tip}` : labels;
   }
   if (chipLinkedToDeck(c, deckKeys)) {
     chip.classList.add('linked');
     const tag = t('overlay.linked');
-    chip.title = chip.title ? `${tag} · ${chip.title}` : tag;
+    tip = tip ? `${tag} · ${tip}` : tag;
   }
 
   // 弧形：对齐 Firestone——已知/生成显示圆形卡图，未知显示入手回合；悬停出大图与衍生物池
@@ -155,7 +171,7 @@ function buildHandChip(
       chip.classList.add('known');
       if (c.cardId) {
         const own = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
-        chip.title = chip.title ? `${own} · ${chip.title}` : own;
+        tip = tip ? `${own} · ${tip}` : own;
         chip.dataset.cardId = c.cardId;
       } else if (c.creatorCardId) {
         chip.dataset.cardId = c.creatorCardId;
@@ -171,7 +187,7 @@ function buildHandChip(
       if (derived && !c.cardId) {
         const badge = document.createElement('span');
         badge.className = 'chip-created-badge';
-        badge.textContent = '✦';
+        badge.append(icon('i-sparkle'));
         chip.append(badge);
       }
     } else {
@@ -181,21 +197,24 @@ function buildHandChip(
       main.textContent = label;
       chip.append(main);
     }
+    setTip(chip, tip);
     return chip;
   }
 
   let label: string;
+  let labelIcon = '';
   if (c.cardId) {
     chip.classList.add('known');
     const own = `${c.cost ?? 0} ${c.name ?? c.cardId}`;
-    chip.title = chip.title ? `${own} · ${chip.title}` : own;
+    tip = tip ? `${own} · ${tip}` : own;
     chip.dataset.cardId = c.cardId;
     label = String(c.cost ?? '?');
     chip.style.backgroundImage = tileBg(c.cardId);
   } else if (derived) {
-    // 未知生成牌：✦ + 可能张数；悬停展示创建者大图与可能牌池
+    // 未知生成牌：i-sparkle + 可能张数（字符 ✦ 由 §0.1 #4 禁用）；悬停展示创建者大图与可能牌池
     const n = c.possibleCards?.length ?? 0;
-    label = n > 0 ? `✦${n}` : '✦';
+    label = n > 0 ? String(n) : '';
+    labelIcon = 'i-sparkle';
     if (c.creatorCardId && !chip.dataset.cardId) {
       chip.style.backgroundImage = tileBg(c.creatorCardId);
       chip.dataset.cardId = c.creatorCardId;
@@ -207,7 +226,12 @@ function buildHandChip(
   }
   const main = document.createElement('span');
   main.className = 'chip-label';
-  main.textContent = label;
+  if (labelIcon) main.append(icon(labelIcon));
+  if (label) {
+    const num = document.createElement('span');
+    num.textContent = label;
+    main.append(num);
+  }
   chip.append(main);
   const markBits: string[] = [];
   if (c.markers?.length) markBits.push(...c.markers.map((m) => t(MARKER_I18N[m])));
@@ -219,6 +243,23 @@ function buildHandChip(
     marks.textContent = markBits.join('');
     chip.append(marks);
   }
+  // §6.5 手牌 chip 角标：礼物 / 锻造 / 偷取 / buff 各一枚单色图标（优先级取第一条命中）
+  const badgeIcon = c.gift
+    ? 'i-gift'
+    : c.forged
+      ? 'i-forge'
+      : c.stolen
+        ? 'i-steal'
+        : c.buffs?.length
+          ? 'i-buff'
+          : '';
+  if (badgeIcon && !chip.querySelector('.chip-created-badge')) {
+    const badge = document.createElement('span');
+    badge.className = 'chip-created-badge';
+    badge.append(icon(badgeIcon));
+    chip.append(badge);
+  }
+  setTip(chip, tip);
   return chip;
 }
 
@@ -271,7 +312,7 @@ export function renderHandMarks(): boolean {
     const handle = document.getElementById('hand-marks-handle');
     if (handle) {
       const label = tOr('overlay.dragHandle', 'Drag hand-arc hints');
-      handle.title = label;
+      setTip(handle, label);
       handle.setAttribute('aria-label', label);
     }
     lastFp.hand = fp;
@@ -313,6 +354,10 @@ export function renderOppPanel(): boolean {
   ui.$('#opp-title').textContent = t('overlay.opponent');
   const klass = opp.klass ? ui.tEnum('class', opp.klass) : '';
   const name = opp.name ? opp.name.split('#')[0] : ''; // battleTagNick
+  // §6.7 行 2 chip 化：职业 / 昵称 / 疑似套路（sample 形状通道）/ 历史交手
+  const subChips: SubChip[] = [];
+  if (klass) subChips.push({ text: klass, prio: 1 });
+  if (name) subChips.push({ text: name, prio: 2 });
   const parts = [klass, name].filter(Boolean);
   if (opp.archetype) {
     const label = fmtOr('overlay.archetypeCount', '{label} ({n})', {
@@ -320,18 +365,24 @@ export function renderOppPanel(): boolean {
       n: opp.archetype.matchedCount,
     });
     parts.push(label);
+    // 推算结果是「样本 / 不确定」语义：sample chip（CSS 已给 .sub-chip.sample）
+    subChips.push({ text: label, prio: 4, cls: 'sample' });
   }
   if (opp.history) {
-    parts.push(
-      fmtOr('overlay.rematchBadge', '⚔ {text}', {
-        text: fmt('overlay.rematch', { w: opp.history.wins, l: opp.history.losses }),
-      }),
-    );
+    const rematch = fmt('overlay.rematch', { w: opp.history.wins, l: opp.history.losses });
+    parts.push(fmtOr('overlay.rematchBadge', '{text}', { text: rematch }));
+    subChips.push({ text: rematch, prio: 3 });
   }
   const oppSub = ui.$('#opp-sub');
   const subText = parts.join(' · ');
-  oppSub.textContent = subText;
+  renderSubChips(oppSub, subChips);
   ui.oppPanel.dataset.klass = opp.klass ?? '';
+  // 行 1 职业点：对手侧 2px 环空心圆（CSS .klass-dot.opp）
+  const dot = ui.oppPanel.querySelector<HTMLElement>('.klass-dot');
+  if (dot) {
+    dot.dataset.klass = opp.klass ?? '';
+    setTip(dot, klass);
+  }
   // 副标题窄时省略号截断：完整信息（职业+昵称+疑似套路+历史战绩）常驻 title；
   // 云端原型环境胜率有数据时追加一行（按英文 slug / 本地名双向尝试）
   let subTitle = subText;
@@ -355,8 +406,7 @@ export function renderOppPanel(): boolean {
       }
     }
   }
-  if (subTitle) oppSub.title = subTitle;
-  else oppSub.removeAttribute('title');
+  setTip(oppSub, subTitle);
 
   const body = ui.$('#opp-body');
   // 重建前记录滚动位置，重建后恢复（P2-15a）
@@ -376,20 +426,34 @@ function buildOppBody(
   opp: OppVM,
   deckKeys: readonly string[],
 ): void {
+  // §6.4 对手面板顺序：告警 → 奥秘 → 手牌 chips → 已使用 → 牌库推算 → 衍生 / 召唤 → 墓地
+  const alerts: AlertItem[] = [];
   if (s.showSecrets) {
     const sec = ui.secretSection();
-    if (sec) body.append(sec);
+    if (sec) {
+      setOrder(sec, OPP_ORDER.secrets);
+      body.append(sec);
+    }
   }
 
   if (s.showEffects) {
     const gcOpp = ui.gameChangersSection('opp');
-    if (gcOpp) body.append(gcOpp);
+    if (gcOpp) {
+      setOrder(gcOpp, OPP_ORDER.keyCards);
+      body.append(gcOpp);
+    }
     const fxOpp = ui.effectsSection('opp');
-    if (fxOpp) body.append(fxOpp);
+    if (fxOpp) {
+      setOrder(fxOpp, OPP_ORDER.board);
+      body.append(fxOpp);
+    }
   }
   if (s.showPlayOrder) {
     const po = ui.playOrderSection('opp');
-    if (po) body.append(po);
+    if (po) {
+      setOrder(po, OPP_ORDER.playOrder);
+      body.append(po);
+    }
   }
 
   // 对手手牌 chips（在「已使用的牌」之前）
@@ -401,7 +465,7 @@ function buildOppBody(
     title.className = 'sep-label';
     title.textContent = fmt('overlay.oppHand', { n: hand.length });
     head.append(title);
-    head.title = t('overlay.oppHandLegend');
+    setTip(head, t('overlay.oppHandLegend'));
     // 生成/衍生牌计数徽章（含带创建者标记的抽到复制）
     const createdN = oppCreatedHandCount(hand);
     if (createdN > 0) {
@@ -416,27 +480,37 @@ function buildOppBody(
       mul.textContent = fmt('overlay.oppMulligan', { n: opp.mulliganCount });
       head.append(mul);
     }
+    setOrder(head, OPP_ORDER.hand);
     body.append(head);
 
     if (hand.length > 0) {
       const chips = document.createElement('div');
       chips.className = 'hand-chips';
       for (const c of hand) chips.append(buildHandChip(c, deckKeys));
+      setOrder(chips, OPP_ORDER.hand);
       body.append(chips);
     }
   }
 
   if (oppDeckGuessVisible(s.showOppDeckGuess, opp.deckImported, (opp.guess?.length ?? 0) > 0)) {
+    const guessBlock: HTMLElement[] = [];
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.oppDeckGuess');
     if (opp.archetype?.confidence != null) {
-      sep.title = fmt('overlay.archetypeConfidence', {
-        n: Math.round(opp.archetype.confidence * 100),
-      });
+      setTipKv(sep, [
+        [
+          t('overlay.oppDeckGuess'),
+          fmt('overlay.archetypeConfidence', {
+            n: Math.round(opp.archetype.confidence * 100),
+          }),
+        ],
+      ]);
     }
-    if (opp.deckImported && !opp.deckModelReliable)
-      sep.title = t('overlay.oppDrawChanceUnreliable');
+    if (opp.deckImported && !opp.deckModelReliable) {
+      setTip(sep, t('overlay.oppDrawChanceUnreliable'));
+    }
+    guessBlock.push(sep);
     body.append(sep);
     if (opp.guess?.length && !opp.deckImported) {
       for (const g of opp.guess) {
@@ -447,14 +521,13 @@ function buildOppBody(
           cardId: g.cardId,
           depleted: g.seen,
         });
+        guessBlock.push(row);
         body.append(row);
       }
     }
+    // 不可靠推算不再在列表里占一行 .placeholder：合并进 header 下的告警行（§6.4）
     if (opp.deckImported && !opp.deckModelReliable) {
-      const warning = document.createElement('div');
-      warning.className = 'placeholder';
-      warning.textContent = t('overlay.oppDrawChanceUnreliable');
-      body.append(warning);
+      alerts.push({ state: 'unknown', text: t('overlay.oppDrawChanceUnreliable') });
     }
     if (opp.deckImported) {
       const holdOf = (c: CardVM) => (opp.holdModelReliable ? c.holdChance : undefined);
@@ -489,53 +562,63 @@ function buildOppBody(
             pool: opp.holdPool,
           });
         }
-        body.append(
-          ui.mkRow({
-            cost: c.cost,
-            name: c.name,
-            right: opp.deckModelReliable
-              ? timesCountLabel(c.remaining)
-              : c.remaining > 0
-                ? `≤${c.remaining}`
-                : '',
-            cardId: c.cardId,
-            rarity: c.rarity,
-            depleted: opp.deckModelReliable && c.remaining === 0 && holdChance !== 100,
-            pct,
-            pctTitle,
-          }),
-        );
+        const row = ui.mkRow({
+          cost: c.cost,
+          name: c.name,
+          right: opp.deckModelReliable
+            ? timesCountLabel(c.remaining)
+            : c.remaining > 0
+              ? `≤${c.remaining}`
+              : '',
+          cardId: c.cardId,
+          rarity: c.rarity,
+          depleted: opp.deckModelReliable && c.remaining === 0 && holdChance !== 100,
+          pct,
+          pctTitle,
+        });
+        // 「≤N」不确定上界：CSS .cnt.upper 用 text-2，不用 warn 字（§6.3）
+        if (!opp.deckModelReliable && c.remaining > 0) {
+          row.querySelector('.cnt')?.classList.add('upper');
+        }
+        guessBlock.push(row);
+        body.append(row);
       }
     }
+    orderAll(guessBlock, OPP_ORDER.guess);
   }
 
   if (opp.played.length === 0) {
     const ph = document.createElement('div');
     ph.className = 'placeholder';
     ph.textContent = t('overlay.played') + ' —';
+    setOrder(ph, OPP_ORDER.played);
     body.append(ph);
   } else {
     const sep = document.createElement('div');
-    sep.className = 'sep';
+    // A 级主列表标题（§6.4「已使用的牌」用 .sep.primary）
+    sep.className = 'sep primary';
     sep.textContent = t('overlay.played');
+    setOrder(sep, OPP_ORDER.played);
     body.append(sep);
     for (const c of opp.played) {
-      body.append(
-        ui.mkRow({
-          cost: c.cost,
-          name: c.name,
-          right: timesCountLabel(c.count),
-          cardId: c.cardId,
-          premium: c.premium,
-        }),
-      );
+      const row = ui.mkRow({
+        cost: c.cost,
+        name: c.name,
+        right: timesCountLabel(c.count),
+        cardId: c.cardId,
+        premium: c.premium,
+      });
+      setOrder(row, OPP_ORDER.played);
+      body.append(row);
     }
   }
   // 衍生/召唤进场的牌（非从手牌打出）：token、复活、从牌库拉出
   if (opp.summoned.length) {
+    const summonedBlock: HTMLElement[] = [];
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.oppSummoned');
+    summonedBlock.push(sep);
     body.append(sep);
     for (const c of opp.summoned) {
       const marks = (c.markers ?? []).map((m) => t(MARKER_I18N[m])).join('');
@@ -548,25 +631,34 @@ function buildOppBody(
         row.dataset.possibleIds = c.possibleCards.map((p) => p.cardId).join(',');
         row.dataset.possibleJson = JSON.stringify(c.possibleCards);
       }
-      if (c.gift) row.classList.add('gift');
+      if (c.gift) {
+        row.classList.add('gift');
+        // §6.5 marks 槽：礼物图标（不再靠边框区分）
+        addMarks(row, ['i-gift']);
+      }
       const bits = [
         c.creatorName ? fmt('overlay.createdBy', { name: c.creatorName }) : '',
         marks,
       ].filter(Boolean);
-      if (bits.length) row.title = bits.join(' · ');
+      if (bits.length) setTip(row, bits.join(' · '));
+      summonedBlock.push(row);
       body.append(row);
     }
+    orderAll(summonedBlock, OPP_ORDER.summoned);
   }
   if (s.showGrave) {
     const gOpp = ui.graveSection('opp');
-    if (gOpp) body.append(gOpp);
+    if (gOpp) {
+      setOrder(gOpp, OPP_ORDER.grave);
+      body.append(gOpp);
+    }
   }
-  ui.$('#opp-footer').innerHTML = '';
-  const left = document.createElement('span');
-  left.className = 'foot-pill hand';
-  left.textContent = `${t('overlay.hand')} ${opp.handSize}`;
-  const right = document.createElement('span');
-  right.className = 'foot-pill deck';
-  right.textContent = `${t('overlay.deck')} ${opp.deckCount}`;
-  ui.$('#opp-footer').append(left, right);
+  if (!renderAlertLine(document.getElementById('opp-alert'), alerts, setTip)) {
+    fallbackAlertPlaceholders(body, alerts, OPP_ORDER.placeholder);
+  }
+  const foot = ui.$('#opp-footer');
+  foot.replaceChildren();
+  // §6.7 底栏顺序保留（手牌左、牌库右）
+  foot.append(footPill('i-hand', `${t('overlay.hand')} ${opp.handSize}`, 'hand'));
+  foot.append(footPill('i-deck', `${t('overlay.deck')} ${opp.deckCount}`, 'deck'));
 }
