@@ -177,7 +177,7 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
   const SAMPLES = [
     'onboard.title',
     'onboard.step.hsPath',
-    'onboard.helpLevel.recommended',
+    'onboard.uiMode.normal',
     'status.hero.ok',
     'status.health.ok',
     'status.readiness',

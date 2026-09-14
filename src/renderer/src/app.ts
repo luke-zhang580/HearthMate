@@ -666,38 +666,35 @@ function mapCounterModes(pick: (v: CounterVis) => CounterVis): CounterModes {
 }
 
 /**
- * 信息量档位 → 设置补丁（§5.2 第 5 步）。
- * 精简**不动 showSession**：它同时控制状态页今日会话摘要，关掉会让指标条首格变「—」。
- * 推荐 = 保持当前默认，不改写既有开关。
+ * 界面模式 → 设置补丁（§5.2 第 5 步）。
+ * 普通**不动 showSession**：它同时控制状态页今日会话摘要，关掉会让指标条首格变「—」。
+ * 助手类区块在普通模式下由渲染层直接不出，这里只把「模块」开关调到相称的位置。
  */
-function helpLevelSettings(level: AppSettings['helpLevel']): Partial<AppSettings> {
-  if (level === 'lean') {
+function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
+  if (mode === 'normal') {
     return {
       showEffects: false,
       showPlayOrder: false,
       showDiscover: false,
-      showCounters: true,
+      showCounters: false,
       counterModes: mapCounterModes(() => 'auto'),
     };
   }
-  if (level === 'all') {
-    return {
-      ...SHOW_ALL_SETTINGS,
-      counterModes: mapCounterModes((v) => (v === 'auto' ? 'always' : v)),
-    };
-  }
-  return {};
+  return {
+    ...SHOW_ALL_SETTINGS,
+    counterModes: mapCounterModes((v) => (v === 'auto' ? 'always' : v)),
+  };
 }
 
-/** 写档位；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */
-async function applyHelpLevel(raw: string, btn: HTMLButtonElement | null): Promise<void> {
+/** 写模式；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */
+async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<void> {
   if (!state) return;
-  if (raw !== 'lean' && raw !== 'recommended' && raw !== 'all') return;
-  const level: AppSettings['helpLevel'] = raw;
+  if (raw !== 'normal' && raw !== 'expert') return;
+  const mode: AppSettings['uiMode'] = raw;
   const settings = state.settings;
-  const patch: Partial<AppSettings> = { helpLevel: level, onboardingStep: 5 };
+  const patch: Partial<AppSettings> = { uiMode: mode, onboardingStep: 5 };
   if (!settings.onboardingDone) {
-    const changes = helpLevelSettings(level);
+    const changes = uiModeSettings(mode);
     Object.assign(patch, changes);
     const snapshot: Record<string, unknown> = {};
     for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
@@ -711,12 +708,12 @@ async function applyHelpLevel(raw: string, btn: HTMLButtonElement | null): Promi
 }
 
 /** 第 5 步 `.seg` 的选中态（CSS 认 aria-checked） */
-function syncHelpLevelSeg(): void {
-  const seg = document.getElementById('onboard-help-level');
+function syncUiModeSeg(): void {
+  const seg = document.getElementById('onboard-ui-mode');
   if (!seg || !state) return;
-  const level = state.settings.helpLevel;
+  const mode = state.settings.uiMode;
   seg.querySelectorAll<HTMLElement>('.seg-item').forEach((item) => {
-    item.setAttribute('aria-checked', item.dataset.level === level ? 'true' : 'false');
+    item.setAttribute('aria-checked', item.dataset.level === mode ? 'true' : 'false');
   });
 }
 
@@ -810,7 +807,7 @@ function onboardStepModels(): OnboardStep[] {
       done: state.settings.onboardingStep >= 5,
       err: false,
       loading: false,
-      text: t(`onboard.helpLevel.${state.settings.helpLevel}`),
+      text: t(`onboard.uiMode.${state.settings.uiMode}`),
       act: null,
     },
   ];
@@ -862,7 +859,7 @@ function renderOnboard(steps: OnboardStep[]): void {
       if (model.act) act.append(mkActButton(model.act));
     }
   });
-  syncHelpLevelSeg();
+  syncUiModeSeg();
   if (!steps.every((s) => s.done) || onboardCollapseTimer) return;
   onboardCollapseTimer = window.setTimeout(() => {
     onboardCollapseTimer = 0;
@@ -954,7 +951,7 @@ function renderStatus(): void {
     showSession: state.settings.showSession,
     onboardingDone: state.settings.onboardingDone,
     onboardingStep: state.settings.onboardingStep,
-    helpLevel: state.settings.helpLevel,
+    uiMode: state.settings.uiMode,
     lastSeenVersion: state.settings.lastSeenVersion,
   });
   if (fp === lastFp.status) return;
@@ -1605,9 +1602,9 @@ function bindStatusEvents(): void {
 
 /** 就绪旅程：档位三选一 + 「不再显示」（§5.2） */
 function bindOnboardEvents(): void {
-  document.querySelectorAll<HTMLButtonElement>('#onboard-help-level .seg-item').forEach((item) => {
+  document.querySelectorAll<HTMLButtonElement>('#onboard-ui-mode .seg-item').forEach((item) => {
     onAsync(item, 'click', async () => {
-      await applyHelpLevel(item.dataset.level ?? '', item);
+      await applyUiMode(item.dataset.level ?? '', item);
     });
   });
   document.getElementById('btn-onboard-dismiss')?.addEventListener('click', () => {

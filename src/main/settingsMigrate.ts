@@ -33,15 +33,16 @@ export function migrateV1toV2(raw: Record<string, unknown>): Record<string, unkn
 }
 
 /**
- * v2→v3：UI 升级引入就绪旅程与信息量档位（FINAL-SPEC v1.1 §5.2 / §11-10）。
- * 老用户升级**不得**被改现状：直接标记引导已完成、档位记为 'all'，
- * 首启五步卡与「信息量」预设写入都只对 onboardingDone=false 的全新安装生效。
+ * v2→v3：UI 升级引入就绪旅程与「普通 / 专家」模式。
+ * 老用户升级**不得**被改现状：标记引导已完成，并落到 `expert`——
+ * 他们习惯的就是现在这套完整界面，不该在升级后被悄悄砍简。
+ * 默认 `normal` 只对全新安装生效（settings.defaultSettings）。
  */
 export function migrateV2toV3(raw: Record<string, unknown>): Record<string, unknown> {
   return {
     ...raw,
     onboardingDone: true,
-    helpLevel: 'all',
+    uiMode: 'expert',
   };
 }
 

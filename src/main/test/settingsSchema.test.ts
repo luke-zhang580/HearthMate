@@ -572,9 +572,9 @@ test('SettingsStore: 已是 v2 的 false 不再被迁移翻转（用户升级后
   assert.equal(store.all.settingsVersion, 3);
   assert.equal(store.all.cloudStatsEnabled, false);
   assert.equal(store.all.memoryReaderEnabled, false);
-  // v2→v3：老用户升级不得被改现状 —— 引导直接算走完、信息量记为 all（FINAL-SPEC §5.2 / §11-10）
+  // v2→v3：老用户升级不得被改现状 —— 引导直接算走完、界面留在 expert（FINAL-SPEC §5.2 / §11-10）
   assert.equal(store.all.onboardingDone, true);
-  assert.equal(store.all.helpLevel, 'all');
+  assert.equal(store.all.uiMode, 'expert');
 });
 
 test('SettingsStore: 未来版本不降级、未知键与密钥在保存后仍在', (t) => {
@@ -631,7 +631,7 @@ test('migrateStoredSettings：无版本一路走 v1→v2→v3；未来版本 fai
   assert.equal(upgraded.data.memoryReaderEnabled, true);
   assert.equal(upgraded.data.obsPassword, 'keep-me');
   assert.equal(upgraded.data.onboardingDone, true);
-  assert.equal(upgraded.data.helpLevel, 'all');
+  assert.equal(upgraded.data.uiMode, 'expert');
   assert.equal(upgraded.data.settingsVersion, 3);
 
   const future = migrateStoredSettings({
@@ -692,9 +692,9 @@ test('SettingsStore: 首启空文件落盘新默认（云/侧车 true + version=
   assert.equal(store.all.cloudStatsEnabled, true);
   assert.equal(store.all.memoryReaderEnabled, true);
   assert.equal(store.all.settingsVersion, 3);
-  // 全新安装不跑迁移（M-25），所以引导仍是未完成态，首启五步卡才会出现
+  // 全新安装不跑迁移（M-25）：引导仍是未完成态，且默认落在普通模式
   assert.equal(store.all.onboardingDone, false);
-  assert.equal(store.all.helpLevel, 'recommended');
+  assert.equal(store.all.uiMode, 'normal');
   const disk = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
   assert.equal(disk.settingsVersion, 3);
   assert.equal(disk.cloudStatsEnabled, true);

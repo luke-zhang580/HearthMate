@@ -1230,7 +1230,7 @@ export interface AppSettings {
   /** 就绪旅程当前步 0–5 */
   onboardingStep: number;
   /** 信息量档位；老用户迁移为 'all'（不改现状） */
-  helpLevel: 'lean' | 'recommended' | 'all';
+  uiMode: 'normal' | 'expert';
   /** 首启信息量改写前的设置快照（≤16KB），供「恢复上次设置」回滚 */
   prevSettingsSnapshot: string;
   /**

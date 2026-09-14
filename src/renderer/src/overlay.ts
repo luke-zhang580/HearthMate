@@ -410,7 +410,7 @@ function setAllFolds(collapsed: boolean): void {
  *   · 自动展开本局只发生一次且只增不减——这里只会把 collapsed 置 false，从不置 true；
  *   · 手动折叠 / 展开本局优先（写的是同一批 collapse 键，下一帧不会被覆盖，因为场景没变）；
  *   · 跨局重置为默认集；
- *   · helpLevel=lean 时抽牌概率 / 关键牌不自动展开，all 时全部展开；
+ *   · 专家模式全部自动展开；普通模式按 lean 档（多余区块本就不渲染）；
  *   · 锁定穿透时按 more 档渲染：B 级展开、C 级标题全可见（计数器另见 patchCounters）。
  */
 function applyDefaultBlockSets(s: AppSettings): void {
@@ -427,12 +427,14 @@ function applyDefaultBlockSets(s: AppSettings): void {
   const locked = !!s.clickThroughLocked;
   if (phase === lastScenePhase && !locked) return;
   lastScenePhase = phase;
-  if (s.helpLevel === 'all' || locked) {
+  const expert = s.uiMode === 'expert';
+  if (expert || locked) {
     setAllFolds(false);
-    if (s.helpLevel === 'all') setDrawStatsCollapsed(false);
+    if (expert) setDrawStatsCollapsed(false);
     return;
   }
-  const lean = s.helpLevel === 'lean';
+  // 普通模式：助手区块根本不进面板，剩下的按最精简档展开
+  const lean = true;
   if (phase === 'mull') {
     // 调度：调度助手（B）+ 主列表；抽牌概率折
     return;

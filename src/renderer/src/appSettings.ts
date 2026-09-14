@@ -1796,12 +1796,11 @@ function syncHsPathUi(s: AppSettings): void {
   showHsPathState(input, s.hsPath);
 }
 
-/* ═══════════════════ 引导小节：信息量档位 / 重新显示 / 恢复上次 ═══════════════════ */
+/* ═══════════════════ 引导小节：界面模式 / 重新显示 / 恢复上次 ═══════════════════ */
 
-const HELP_LEVELS = ['lean', 'recommended', 'all'] as const;
-type HelpLevel = (typeof HELP_LEVELS)[number];
+type UiMode = AppSettings['uiMode'];
 
-/** 「全部」档会打开的区块开关（与 defaultSettings 的 show* 同集合） */
+/** 专家模式会打开的区块开关（与 defaultSettings 的 show* 同集合） */
 const SHOW_KEYS = [
   'showOpponentPanel',
   'showSecrets',
@@ -1832,45 +1831,40 @@ function counterModesAll(mode: 'auto' | 'always'): CounterModes {
 }
 
 /**
- * 档位 → 设置补丁（§5.2 第 5 步同源）。
- * 精简特意不动 `showSession`：它同时控制状态页今日会话摘要。
+ * 模式 → 设置补丁（§5.2 第 5 步同源）。
+ * 普通特意不动 `showSession`：它同时控制状态页今日会话摘要。
  */
-function helpLevelPatch(level: HelpLevel): Partial<AppSettings> {
-  const patch: Partial<AppSettings> = { helpLevel: level };
-  if (level === 'lean') {
+function uiModePatch(mode: UiMode): Partial<AppSettings> {
+  const patch: Partial<AppSettings> = { uiMode: mode };
+  if (mode === 'normal') {
     patch.showEffects = false;
     patch.showPlayOrder = false;
     patch.showDiscover = false;
-    patch.showCounters = true;
+    patch.showCounters = false;
     patch.counterModes = counterModesAll('auto');
     return patch;
   }
   for (const key of SHOW_KEYS) (patch as Record<string, unknown>)[key] = true;
-  patch.counterModes = counterModesAll(level === 'all' ? 'always' : 'auto');
+  patch.counterModes = counterModesAll('always');
   return patch;
 }
 
 /** 设置页里每次切换都改写，且改写前先把被改动键刷新进 prevSettingsSnapshot（§5.7） */
-function writeHelpLevel(level: HelpLevel): void {
+function writeUiMode(mode: UiMode): void {
   const s = liveState()?.settings;
   if (!s) return;
-  const patch = helpLevelPatch(level);
+  const patch = uiModePatch(mode);
   patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch));
   writeSettings(patch);
   ui.syncCounterModesUi({ ...s, ...patch } as AppSettings);
 }
 
 function bindGuideEvents(): void {
-  const seg = byId('settings-help-level');
-  if (seg && !seg.dataset.bound) {
-    seg.dataset.bound = '1';
-    seg.addEventListener('click', (e) => {
-      const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
-      if (!item || !seg.contains(item)) return;
-      const raw = item.dataset.value ?? '';
-      if (!(HELP_LEVELS as readonly string[]).includes(raw)) return;
-      syncSeg(seg, raw);
-      writeHelpLevel(raw as HelpLevel);
+  const modeBox = byId<HTMLInputElement>('set-ui-mode');
+  if (modeBox && !modeBox.dataset.bound) {
+    modeBox.dataset.bound = '1';
+    modeBox.addEventListener('change', () => {
+      writeUiMode(modeBox.checked ? 'expert' : 'normal');
     });
   }
   const reshow = byId('btn-onboard-reshow');
@@ -1889,7 +1883,8 @@ function bindGuideEvents(): void {
 }
 
 function syncGuideUi(s: AppSettings): void {
-  syncSeg(byId('settings-help-level'), s.helpLevel);
+  const modeBox = byId<HTMLInputElement>('set-ui-mode');
+  if (modeBox) modeBox.checked = s.uiMode === 'expert';
   const restore = byId<HTMLButtonElement>('btn-restore-prev');
   if (restore) restore.disabled = !hasSnapshot(s);
 }

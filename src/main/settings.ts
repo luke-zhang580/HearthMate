@@ -123,7 +123,7 @@ export function defaultSettings(osLocale: string): AppSettings {
     /* 引导：全新安装从第 1 步开始；老用户由 v2→v3 迁移置 true / 'all'（§5.2 / §11-10） */
     onboardingDone: false,
     onboardingStep: 0,
-    helpLevel: 'recommended',
+    uiMode: 'normal',
     prevSettingsSnapshot: '{}',
     overlayHintsSeen: 0,
     lastSeenVersion: '',

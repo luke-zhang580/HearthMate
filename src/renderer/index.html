@@ -2238,45 +2238,35 @@
               <span class="num"></span><span class="title" data-i18n="onboard.step.preview"></span
               ><span class="state"></span><span class="act"></span>
             </div>
-            <div class="step" data-step="helpLevel">
-              <span class="num"></span><span class="title" data-i18n="onboard.step.helpLevel"></span
+            <div class="step" data-step="uiMode">
+              <span class="num"></span><span class="title" data-i18n="onboard.step.uiMode"></span
               ><span class="state"></span>
               <div class="act">
-                <div class="seg" id="onboard-help-level" role="radiogroup">
+                <div class="seg" id="onboard-ui-mode" role="radiogroup">
                   <button
                     type="button"
                     class="seg-item"
-                    data-level="lean"
+                    data-level="normal"
                     role="radio"
                     aria-checked="false"
                   >
-                    <span data-i18n="onboard.helpLevel.lean"></span>
+                    <span data-i18n="onboard.uiMode.normal"></span>
                   </button>
                   <button
                     type="button"
                     class="seg-item"
-                    data-level="recommended"
+                    data-level="expert"
                     role="radio"
                     aria-checked="false"
                   >
-                    <span data-i18n="onboard.helpLevel.recommended"></span>
-                  </button>
-                  <button
-                    type="button"
-                    class="seg-item"
-                    data-level="all"
-                    role="radio"
-                    aria-checked="false"
-                  >
-                    <span data-i18n="onboard.helpLevel.all"></span>
+                    <span data-i18n="onboard.uiMode.expert"></span>
                   </button>
                 </div>
               </div>
             </div>
             <div class="seg-help">
-              <p class="hint" data-i18n="onboard.helpLevel.leanDesc"></p>
-              <p class="hint" data-i18n="onboard.helpLevel.recommendedDesc"></p>
-              <p class="hint" data-i18n="onboard.helpLevel.allDesc"></p>
+              <p class="hint" data-i18n="onboard.uiMode.normalDesc"></p>
+              <p class="hint" data-i18n="onboard.uiMode.expertDesc"></p>
             </div>
           </section>
 
@@ -3886,20 +3876,14 @@
                 <span class="save-dot"></span>
               </label>
               <div class="section-title" data-i18n="settings.group.guide"></div>
-              <div class="setting-row row">
-                <span class="lbl" data-i18n="onboard.step.helpLevel"></span>
+              <div class="setting-row row" data-ui-mode-row>
+                <span class="lbl" data-i18n="settings.uiMode"></span>
+                <span class="hnt" data-i18n="settings.uiModeHint"></span>
                 <span class="ctl">
-                  <div class="seg" id="settings-help-level" role="radiogroup">
-                    <button type="button" class="seg-item" role="radio" data-value="lean">
-                      <span data-i18n="onboard.helpLevel.lean"></span>
-                    </button>
-                    <button type="button" class="seg-item" role="radio" data-value="recommended">
-                      <span data-i18n="onboard.helpLevel.recommended"></span>
-                    </button>
-                    <button type="button" class="seg-item" role="radio" data-value="all">
-                      <span data-i18n="onboard.helpLevel.all"></span>
-                    </button>
-                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="set-ui-mode" />
+                    <span class="track"></span>
+                  </label>
                 </span>
                 <span class="save-dot"></span>
               </div>

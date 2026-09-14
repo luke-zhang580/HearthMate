@@ -127,7 +127,7 @@ export const SETTING_SCHEMA = {
   /* 引导与提示（§5.2 / §6.13） */
   onboardingDone: 'bool',
   onboardingStep: 'num',
-  helpLevel: 'enum',
+  uiMode: 'enum',
   prevSettingsSnapshot: 'json',
   overlayHintsSeen: 'num',
   lastSeenVersion: 'str',
@@ -222,7 +222,7 @@ export const SETTING_ENUM_VALUES: Record<EnumSettingKey, readonly string[]> = {
   skinBgFit: ['cover', 'contain', 'tile'],
   skinClassScheme: ['wow', 'frame'],
   skinSemanticScheme: ['default', 'deuteranopia', 'tritanopia', 'high-contrast'],
-  helpLevel: ['lean', 'recommended', 'all'],
+  uiMode: ['normal', 'expert'],
 };
 
 /** 颜色白名单：只接受 #rgb / #rrggbb / #rrggbbaa —— 拒绝 url() / var() / calc() / 分号（防 JSON 注入 CSS） */
