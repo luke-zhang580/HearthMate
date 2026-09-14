@@ -57,32 +57,40 @@ const oppTiles = makeTileLazyLoader();
 function oppContentSlice(deckLinkKeys: readonly string[]): unknown {
   const s = liveState()!;
   const st = s.settings;
+  const normal = s.settings.uiMode !== 'expert';
   const opp = s.opp;
   const archStat =
     opp.archetype && s.cloud?.archetypes
       ? lookupArchetypeStat(opp.archetype.name, s.cloud.archetypes)
       : undefined;
 
-  return oppPanelFpSlice({
-    lang: s.lang,
-    solo: ui.soloPanel,
-    opp,
-    deckLinkKeys,
-    inGame: s.game.inGame,
-    gameType: s.game.gameType,
-    secrets: s.secrets ?? null,
-    secretsKnown: s.secrets?.known ?? null,
-    preview: st.overlayPreview,
-    effects: s.effects?.opp ?? null,
-    gameChangers: s.gameChangers?.opp ?? null,
-    board: s.board?.opp ?? null,
-    grave: s.grave?.opp ?? null,
-    settings: st,
-    graveCollapsed: ui.graveOppCollapsed,
-    overlayFold: ui.overlayFold,
-    archStat: archStat ?? null,
-    cloudConstructed: s.cloud?.constructed ?? null,
-  });
+  return {
+    ...oppPanelFpSlice({
+      lang: s.lang,
+      solo: ui.soloPanel,
+      opp,
+      deckLinkKeys,
+      inGame: s.game.inGame,
+      gameType: s.game.gameType,
+      secrets: s.secrets ?? null,
+      secretsKnown: s.secrets?.known ?? null,
+      preview: st.overlayPreview,
+      effects: s.effects?.opp ?? null,
+      // 关键牌普通模式搬去贴屏竖条：留在指纹里会让每次场上变化白重建整个面板
+      gameChangers: normal ? null : (s.gameChangers?.opp ?? null),
+      board: s.board?.opp ?? null,
+      grave: s.grave?.opp ?? null,
+      // 奥秘助手与手牌推测普通模式不出：指纹按「开关关闭」计，口径与渲染处早退一致
+      // （settings 本身不改，只是喂给纯函数的那份副本——纯函数签名有测试锁，不动）
+      settings: normal ? { ...st, showSecrets: false, showOppHand: false } : st,
+      graveCollapsed: ui.graveOppCollapsed,
+      overlayFold: ui.overlayFold,
+      archStat: archStat ?? null,
+      cloudConstructed: s.cloud?.constructed ?? null,
+    }),
+    // 显隐随模式翻转：不进指纹的话切模式后面板不重建
+    normal,
+  };
 }
 
 /** 构造一个对手手牌标记 chip（面板列表与弧形标记条共用）；deckKeys 由调用方整帧算一次 */
@@ -346,8 +354,9 @@ export function renderOppPanel(): boolean {
     if (!s.showOpponentPanel) return false;
   }
 
-  // 联动键整帧算一次（此前每张 chip 重算一次整副牌库键）
-  const deckKeys = s.showOppHand ? remainingDeckLinkKeys(liveState()!.deck?.cards) : [];
+  // 联动键整帧算一次（此前每张 chip 重算一次整副牌库键）；普通模式不建手牌 chip，省掉
+  const normal = liveState()!.settings.uiMode !== 'expert';
+  const deckKeys = s.showOppHand && !normal ? remainingDeckLinkKeys(liveState()!.deck?.cards) : [];
   const fp = contentFp(oppContentSlice(deckKeys));
   if (fp === lastFp.opp) return false;
 
@@ -426,9 +435,12 @@ function buildOppBody(
   opp: OppVM,
   deckKeys: readonly string[],
 ): void {
+  // 普通模式只回答「对手打出过什么」：奥秘候选 / 对手手牌推测 / 关键牌都不进面板
+  // （前两者搬去贴屏浮窗与手牌弧形条）。早退放在渲染处，shared 的可见性纯函数不动。
+  const normal = s.uiMode !== 'expert';
   // §6.4 对手面板顺序：告警 → 奥秘 → 手牌 chips → 已使用 → 牌库推算 → 衍生 / 召唤 → 墓地
   const alerts: AlertItem[] = [];
-  if (s.showSecrets) {
+  if (s.showSecrets && !normal) {
     const sec = ui.secretSection();
     if (sec) {
       setOrder(sec, OPP_ORDER.secrets);
@@ -437,7 +449,7 @@ function buildOppBody(
   }
 
   if (s.showEffects) {
-    const gcOpp = ui.gameChangersSection('opp');
+    const gcOpp = normal ? null : ui.gameChangersSection('opp');
     if (gcOpp) {
       setOrder(gcOpp, OPP_ORDER.keyCards);
       body.append(gcOpp);
@@ -458,7 +470,7 @@ function buildOppBody(
 
   // 对手手牌 chips（在「已使用的牌」之前）
   const hand = opp.hand ?? [];
-  if (oppHandSectionVisible(s.showOppHand, hand.length, opp.mulliganCount)) {
+  if (!normal && oppHandSectionVisible(s.showOppHand, hand.length, opp.mulliganCount)) {
     const head = document.createElement('div');
     head.className = 'sep hand-head';
     const title = document.createElement('span');

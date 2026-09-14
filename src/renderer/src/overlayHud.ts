@@ -74,6 +74,7 @@ import {
   shape,
   type ShapeTone,
 } from './overlayConstructed/ui.js';
+import { GC_REASON_ICON } from './overlayBoard.js';
 import { cardIdLookupKeys } from '../../shared/cardId.js';
 import {
   streamerMaskBgVisible,
@@ -279,6 +280,9 @@ export function secretSection(): HTMLElement | null {
 }
 
 export function gameChangersSection(side: 'mine' | 'opp'): HTMLElement | null {
+  // 普通模式：关键牌改由战场竖条（overlayBoard.renderKeyCards）就地呈现，不再占面板行；
+  // 缺 state 时按普通处理（与全库 uiMode 判断同口径），宁可少显示也不要抢面板高度
+  if (liveState()?.settings.uiMode !== 'expert') return null;
   const list = side === 'mine' ? liveState()?.gameChangers?.mine : liveState()?.gameChangers?.opp;
   if (!list || list.length === 0) return null;
   const foldKey: string = side === 'mine' ? 'gcMine' : 'gcOpp';
@@ -298,6 +302,9 @@ export function gameChangersSection(side: 'mine' | 'opp'): HTMLElement | null {
       right: t(`overlay.gameChanger.${e.reason}`),
       cardId: e.cardId,
     });
+    // 五类原来只靠右侧一个文字标签区分：扫一眼全是同色同形的行，认哪类得逐个读字。
+    // 形状是主通道（FINAL-SPEC §4.1），marks 槽补上与战场竖条同一张表的类图标。
+    addMarks(row, [GC_REASON_ICON[e.reason]]);
     wrap.append(row);
   }
   return wrap;

@@ -2105,6 +2105,112 @@
           stroke-linejoin="round"
         />
       </symbol>
+
+      <!-- ===== Added for 关键牌五类（FINAL-SPEC §4.1 形状主通道）：另两类复用 i-pin / i-star-f ===== -->
+
+      <symbol id="i-quest" viewBox="0 0 20 20">
+        <rect
+          x="5.5"
+          y="5"
+          width="9"
+          height="10"
+          rx="1.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <line
+          x1="3.5"
+          y1="5"
+          x2="16.5"
+          y2="5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <line
+          x1="3.5"
+          y1="15"
+          x2="16.5"
+          y2="15"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <line
+          x1="8"
+          y1="8.4"
+          x2="12"
+          y2="8.4"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <line
+          x1="8"
+          y1="11.6"
+          x2="12"
+          y2="11.6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+
+      <symbol id="i-titan" viewBox="0 0 20 20">
+        <circle
+          cx="10"
+          cy="10"
+          r="7"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M10 5.8 L13.65 12.1 H6.35 Z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+
+      <symbol id="i-target" viewBox="0 0 20 20">
+        <circle
+          cx="10"
+          cy="10"
+          r="7"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <circle
+          cx="10"
+          cy="10"
+          r="3.4"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none" />
+      </symbol>
     </svg>
     <!-- icons:end -->
     <!-- 标题由 render() 按 state.lang 填充；HTML 内保持中性占位，避免 enUS 首帧闪中文。
@@ -2382,6 +2488,15 @@
       </div>
       <div class="hand-marks-chips" id="hand-marks-chips"></div>
     </div>
+
+    <!-- 关键牌竖条（我方 / 对手各一条）：内容由 overlayBoard.ts 按帧重建，
+       这里只留空宿主 —— TS 侧一律「缺节点就跳过」，宿主不在就是静默失效 -->
+    <div id="gc-mine" class="gc-strip hidden"></div>
+    <div id="gc-opp" class="gc-strip gc-opp hidden"></div>
+
+    <!-- 奥秘候选：已排除项压暗 + 删除线，留在原地不移除，
+       否则每排除一条整列上移会让人对错行（§4.1 形状/位置都是识别通道） -->
+    <div id="secret-cands" class="secret-cands hidden"></div>
 
     <div id="card-pop" class="hidden"></div>
 

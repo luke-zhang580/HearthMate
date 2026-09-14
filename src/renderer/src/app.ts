@@ -1,6 +1,6 @@
 import { initSharedState } from './shared/context.js';
 import { btnLabel, onAsync } from './shared/dom.js';
-import { t, fmt, fmtOr, tOr } from './shared/i18n.js';
+import { t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
@@ -380,8 +380,85 @@ function setKvAct(row: Element | null | undefined, act: KvAct | null): void {
   if (act) slot.append(mkActButton(act));
 }
 
+/* ---------- 侧栏导航分模式（uiMode） ---------- */
+
+/**
+ * 普通模式保留的侧栏页：主页 / 卡组 / 战绩 + 设置。卡组库（组卡器与它同页）只给专家。
+ * 用白名单而不是黑名单：以后新增的页默认不在普通模式露出，要露出得显式登记进来——
+ * 漏登记只是少一项，错漏进来则违背「普通模式只留必需」的初衷。
+ */
+const NORMAL_NAV_TABS: readonly string[] = ['status', 'deck', 'matches', 'settings'];
+
+/**
+ * 竞技场上下文一经出现就留到本次会话结束。
+ * 证据本身是会消失的（战绩缓存分页/筛选/主播模式清空、赛季窗口翻篇、对局结束），
+ * 侧栏项跟着时有时无比多显示一项更糟，所以只升不降。
+ */
+let arenaTabSeen = false;
+
+/** 有没有「这个人玩竞技场」的现成信号；只读 state 与已加载的战绩缓存，不额外发 IPC */
+function hasArenaContext(): boolean {
+  if (!state) return false;
+  const hs = state.hs;
+  // 本赛季轮次数：主进程随 arenaRuns 记忆化下发，竞技场页没打开过也有值（A-30 / M-08）
+  if ((hs.arenaSeason?.games ?? 0) > 0) return true;
+  // 正在轮抽：三选一评分 / Arena.log 的 SetDraftMode / 内存侧车读到的候选，任一即可
+  if (hs.arenaOffer || hs.arenaDraftMode) return true;
+  if ((hs.memReader?.arenaChoices?.length ?? 0) > 0) return true;
+  // 正在打竞技场
+  if (isArenaGameType(state.game.gameType)) return true;
+  // 已加载的战绩里有竞技场对局：历史比赛季窗口长时的兜底（缓存只有当前页，故只作补充信号）
+  return getMatchesCache().some((m) => isArenaGameType(m.gameType));
+}
+
+/** 某个侧栏页在当前模式下该不该出现 */
+function navTabVisible(tab: string): boolean {
+  const normal = state ? state.settings.uiMode !== 'expert' : true; // 缺 state 时按普通
+  if (!normal) return true;
+  if (tab === 'arena') {
+    if (!arenaTabSeen && hasArenaContext()) arenaTabSeen = true;
+    return arenaTabSeen;
+  }
+  return NORMAL_NAV_TABS.includes(tab);
+}
+
+/** 上次应用的导航显隐指纹；模式或竞技场可见性没变就不动 DOM */
+let lastNavFp = '';
+/** 重入闸：本函数可能回调 activateTab，而 activateTab 也会回调本函数 */
+let navSyncing = false;
+
+/** 侧栏项按模式显隐；藏掉的正好是当前页时落回主页 */
+function syncNavVisibility(): void {
+  if (!state || navSyncing) return;
+  const normal = state.settings.uiMode !== 'expert';
+  const fp = `${normal ? 'n' : 'e'}|${navTabVisible('arena') ? '1' : '0'}`;
+  if (fp === lastNavFp) return;
+  lastNavFp = fp;
+  navSyncing = true;
+  let activeHidden = false;
+  try {
+    // 只认 [data-tab]：设置页左栏那七枚 .nav-btn 是 [data-group]，扫到它们会把整栏藏掉
+    document.querySelectorAll<HTMLElement>('.nav-btn[data-tab]').forEach((btn) => {
+      const show = navTabVisible(btn.dataset.tab ?? '');
+      btn.classList.toggle('hidden', !show);
+      if (!show && btn.classList.contains('active')) activeHidden = true;
+    });
+  } finally {
+    navSyncing = false;
+  }
+  // 专家→普通时人可能正停在卡组库：那个 tab 已经看不见了，落回主页
+  if (activeHidden) activateTab('status');
+}
+
 /** 切页：导航点击 / 深链 / 健康胶囊共用；`aria-current="page"` 与 `.active` 同步（§5.1） */
-function activateTab(tab: string): void {
+function activateTab(want: string): void {
+  // 目标页当前不在侧栏时先收口：竞技场是「有上下文才出现」，被点名（深链 / 程序化切页）
+  // 就算上下文，就地点亮；专家页（卡组库）在普通模式下不认，落回主页，免得停在看不见的 tab 上。
+  if (want === 'arena' && !navTabVisible(want)) {
+    arenaTabSeen = true;
+    syncNavVisibility();
+  }
+  const tab = navTabVisible(want) ? want : 'status';
   // 切 tab 先收起悬停大图：原 tab 隐藏后不会触发 mouseout，大图会残留在新 tab 上
   hideCardPop();
   // 同样只认 [data-tab]：设置页左栏那七枚 [data-group] 的 .active / aria-current
@@ -1440,6 +1517,8 @@ function renderMainWindow(): void {
   applySkinIfChanged();
   maybeRefetchHttpOverlayUrl();
   applyI18nIfChanged();
+  // 先按模式收拢侧栏（可能把当前页顶回主页），再渲染，免得白渲染一个马上要换掉的 tab
+  syncNavVisibility();
   // 状态页同时喂养侧栏健康胶囊 / 就绪进度 / 更新横幅，故不论当前在哪个 tab 都按指纹汇总一次
   renderStatus();
   renderActivePanels();

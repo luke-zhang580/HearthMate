@@ -58,12 +58,32 @@ export function currentSprite(html) {
 const check = process.argv.includes('--check');
 const svg = readFileSync(at(ICONS_SRC), 'utf8');
 let dirty = 0;
+const written = [];
 for (const host of ICON_HOSTS) {
   const before = readFileSync(at(host), 'utf8');
   if (normalize(currentSprite(before)) === normalize(svg)) continue;
   dirty += 1;
-  if (!check) writeFileSync(at(host), injectSprite(before, svg));
+  if (!check) {
+    writeFileSync(at(host), injectSprite(before, svg));
+    written.push(host);
+  }
   console.log(`${check ? 'stale' : 'updated'}: ${host}`);
+}
+// 注入的是 icons.svg 的紧凑原文，而入库的 HTML 里 sprite 是 prettier 展开过的形态。
+// 不在这里补一次格式化，就会凭空多出几千行纯排版 diff、并让 format:check 变红；
+// --check 走的是去空白比较，察觉不到这个差异，所以只能在写盘这一侧收口。
+if (written.length) {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync('npx', ['prettier', '--write', ...written.map((h) => at(h))], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+  });
+  if (r.status !== 0) {
+    console.error('prettier 格式化失败，请手动跑：npx prettier --write ' + written.join(' '));
+    process.exit(1);
+  }
+  console.log(`formatted: ${written.join(', ')}`);
 }
 if (check && dirty) {
   console.error('图标 sprite 与 icons.svg 不一致，请运行 `node scripts/sync-icons.mjs`');

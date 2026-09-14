@@ -4,7 +4,8 @@ import { applySkinFromSettings } from './skin.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { getDrawStatsCollapsed, setDrawStatsCollapsed } from './overlayConstructed/deck.js';
-import { makeRenderScheduler } from './shared/schedule.js';
+import { contentFp, makeRenderScheduler } from './shared/schedule.js';
+import { renderKeyCards, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import {
   buildCardRow,
@@ -252,10 +253,29 @@ initOverlayBg({
   api,
 });
 
+/** 关键牌 / 奥秘候选两条贴屏竖条上次渲染的内容指纹（与面板指纹分开：它们不在面板里） */
+let lastBoardFp = '';
+
+/**
+ * 贴屏竖条（关键牌 + 奥秘候选）。show=false 时两个渲染函数各自加 hidden 并清空，
+ * 所以隐藏路径也要走这里，指纹才不会和 DOM 脱节（同 O-01 的教训）。
+ */
+function renderOverlayBoard(show: boolean): void {
+  const gc = show ? (state?.gameChangers ?? null) : null;
+  const sec = show ? (state?.secrets ?? null) : null;
+  // 与面板同一套节流：一帧一次、内容没变就不进重建路径
+  const fp = contentFp({ show, lang: state?.lang ?? '', gc, sec });
+  if (fp === lastBoardFp) return;
+  lastBoardFp = fp;
+  renderKeyCards(gc, show);
+  renderSecretCandidates(sec, show);
+}
+
 function renderOverlayFrame(): void {
   if (!state) return;
   document.documentElement.lang = state.lang;
   const s = state.settings;
+  const normal = state.settings.uiMode !== 'expert';
   // §7.5 悬浮层注入点：皮肤 token + `--panel-alpha`（按 preset / base 钳制）统一交给
   // applySkinFromSettings，渲染层不再另写 --panel-alpha，避免两处打架。
   try {
@@ -308,6 +328,8 @@ function renderOverlayFrame(): void {
     }
     // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
     invalidateOverlayFps(['hand', 'arena']);
+    // 主播模式全屏层只承载遮罩：贴屏竖条跟 deck/opp/手牌条一样收起
+    renderOverlayBoard(false);
     if (cardPopCtl.activeCardId()) hideCardPop();
     renderStreamerMasks();
     return;
@@ -368,6 +390,9 @@ function renderOverlayFrame(): void {
   const oppDirty = drafting ? false : renderOppPanel();
   const bgDirty = drafting ? false : renderBgPanel();
   const handDirty = drafting ? false : renderHandMarks();
+  // 贴屏竖条只属于全屏战场视图：独立面板窗（?panel=）与选秀期都不出，
+  // overlayEnabled / soloPanel 两项与手牌弧形条 handMarksShouldShow 同口径。
+  renderOverlayBoard(normal && !soloPanel && !drafting && !!s.overlayEnabled);
   renderStreamerMasks();
 
   // 思考时间每秒变，不进内容指纹；跳过重建时只改这一行文本

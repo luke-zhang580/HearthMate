@@ -216,6 +216,8 @@ export function renderSettings(): void {
   lastSettingsFp = fp;
   const s = liveState()!.settings;
   ensureSettingsChrome();
+  // 形态先定（普通模式要搬行、建「显示内容」行），再铺值 —— 新建的行才吃得到这一轮回显
+  applyUiModeLayout(s);
   applyDataSettingsFromState(s);
   syncSettingErrorUi();
   // 外观组 / 依赖联动 / 密钥 / 热键：新节点缺失时各自静默跳过（独立面板窗与旧 HTML）
@@ -511,20 +513,29 @@ function filterSettings(raw: string): void {
   applySettingsFilter();
 }
 
+/** 过滤宿主：专家模式是 7 个折叠组，普通模式折叠组整体退场，只过滤平铺容器里那 12 行 */
+function filterHosts(): HTMLElement[] {
+  if (!normalLayoutOn) return [...document.querySelectorAll<HTMLElement>('.settings-fold')];
+  const host = byId(NORMAL_HOST_ID);
+  return host ? [host] : [];
+}
+
 function applySettingsFilter(): void {
   const q = filterQuery;
   const filtering = !!q || filterNewOnly;
-  document.querySelectorAll<HTMLElement>('.settings-fold').forEach((fold) => {
+  filterHosts().forEach((host) => {
     let any = false;
-    for (const unit of settingUnits(fold)) {
+    for (const unit of settingUnits(host)) {
       const show =
         (!q || unitText(unit).includes(q)) && (!filterNewOnly || unit.hasAttribute('data-new-in'));
-      unit.hidden = !show;
+      setHidden(unit, !show);
       if (show) any = true;
       highlightUnit(unit, show ? q : '');
     }
-    fold.hidden = filtering && !any;
-    if (filtering && any && fold instanceof HTMLDetailsElement) fold.open = true;
+    // 平铺容器本身不整体收起：普通模式只有它一个宿主，收了就是白屏
+    if (!(host instanceof HTMLDetailsElement)) return;
+    setHidden(host, filtering && !any);
+    if (filtering && any) host.open = true;
   });
 }
 
@@ -1856,7 +1867,10 @@ function writeUiMode(mode: UiMode): void {
   const patch = uiModePatch(mode);
   patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch));
   writeSettings(patch);
-  ui.syncCounterModesUi({ ...s, ...patch } as AppSettings);
+  const next = { ...s, ...patch } as AppSettings;
+  ui.syncCounterModesUi(next);
+  // 切模式立刻重排成对应形态，不等 IPC 往返；写失败时下一轮 renderSettings 会按真实 state 扳回来
+  applyUiModeLayout(next);
 }
 
 function bindGuideEvents(): void {
@@ -1887,4 +1901,273 @@ function syncGuideUi(s: AppSettings): void {
   if (modeBox) modeBox.checked = s.uiMode === 'expert';
   const restore = byId<HTMLButtonElement>('btn-restore-prev');
   if (restore) restore.disabled = !hasSnapshot(s);
+}
+
+/* ═══════════════════ 普通模式：设置页平铺（§5.2） ═══════════════════ */
+
+/**
+ * 「显示内容」档位收编的 13 个 show* 开关 = SHOW_KEYS 去掉 showSession。
+ * showSession 同时管状态页的今日会话摘要，不只是悬浮层信息量，档位不碰它
+ *（与 uiModePatch 里「普通特意不动 showSession」同一理由）。
+ */
+const DETAIL_KEYS: readonly string[] = SHOW_KEYS.filter((key) => key !== 'showSession');
+
+type DetailLevel = 'lite' | 'standard' | 'all';
+
+/** 高档位关掉的模块：越靠前越「专家」，lite 在此基础上再关干净 */
+const DETAIL_EXPERT_ONLY: readonly string[] = [
+  'showEffects',
+  'showPlayOrder',
+  'showDiscover',
+  'showCounters',
+];
+
+/**
+ * 三档语义（累进；档位越高开的模块越多）：
+ * · lite     只留我方卡组面板 —— 13 个 show* 全关；
+ * · standard 加对手与战棋 —— 对手面板 / 奥秘 / 对手手牌 / 手牌弧标 / 墓地 / 计时 /
+ *            牌库推算 / 战棋面板 / 战棋估算 开，持续物、入场顺序、发现助手、
+ *            机制计数器 关（与 uiModePatch('normal') 同一口径，切模式后档位正好落在这里）；
+ * · all      13 个全开（= 专家模式默认那套）。
+ * 档位不写 counterModes：每个计数器的我方/对手模式是用户逐个调的，
+ * 档位只决定「显不显示计数器区块」，越权覆盖会把人家调好的表冲掉。
+ */
+const DETAIL_ON: Record<DetailLevel, readonly string[]> = {
+  lite: [],
+  standard: DETAIL_KEYS.filter((key) => !DETAIL_EXPERT_ONLY.includes(key)),
+  all: DETAIL_KEYS,
+};
+
+/**
+ * 档位文案一律借现成键（本分支不许新增 locales 键）：
+ * 「模块开关」组里的两个小节名当前两档，第三档借战绩筛选的「全部」。
+ */
+const DETAIL_LABELS: Record<DetailLevel, string> = {
+  lite: 'settings.overlayDensity.lite',
+  standard: 'settings.overlayDensity.standard',
+  all: 'settings.overlayDensity.all',
+};
+
+const DETAIL_LEVELS: readonly DetailLevel[] = ['lite', 'standard', 'all'];
+
+function detailPatch(level: DetailLevel): Partial<AppSettings> {
+  const on = new Set<string>(DETAIL_ON[level]);
+  const patch: Record<string, unknown> = {};
+  for (const key of DETAIL_KEYS) patch[key] = on.has(key);
+  return patch as Partial<AppSettings>;
+}
+
+/** 当前落在哪一档；专家模式逐个改出来的组合三档都不命中，返回空串（seg 三格全不高亮，不假装命中） */
+function detailLevelOf(s: AppSettings): DetailLevel | '' {
+  for (const level of DETAIL_LEVELS) {
+    const on = new Set<string>(DETAIL_ON[level]);
+    if (DETAIL_KEYS.every((key) => Boolean(settingField(s, key)) === on.has(key))) return level;
+  }
+  return '';
+}
+
+const DETAIL_ROW_SEL = '#set-detail-level';
+let detailRow: HTMLElement | null = null;
+
+/**
+ * 「显示内容」行由本文件动态生成（index.html 里没有这一档）。
+ * 挂 `dep dep-overlay`：悬浮层关掉时跟其它悬浮层项一起变灰禁用（syncDepDisabled + 页级 :has 规则）。
+ * 不挂 data-setting——它一次写 13 个键，不是单键控件；保存点因此留空，
+ * 失败反馈走 writeSettings 的 toast。
+ */
+function ensureDetailRow(): HTMLElement | null {
+  if (detailRow) return detailRow;
+  const row = document.createElement('div');
+  row.className = 'setting-row row dep dep-overlay';
+  const lbl = document.createElement('span');
+  lbl.className = 'lbl';
+  lbl.dataset.i18n = 'settings.overlayDensity';
+  lbl.textContent = t('settings.overlayDensity');
+  // 三档是累进的（标准 = 简洁 + 对手与奥秘），标题看不出来，补一行说明
+  const hnt = document.createElement('span');
+  hnt.className = 'hnt';
+  hnt.dataset.i18n = 'settings.overlayDensityHint';
+  hnt.textContent = t('settings.overlayDensityHint');
+  const ctl = document.createElement('span');
+  ctl.className = 'ctl';
+  const seg = document.createElement('span');
+  seg.className = 'seg';
+  seg.id = DETAIL_ROW_SEL.slice(1);
+  seg.setAttribute('role', 'radiogroup');
+  for (const level of DETAIL_LEVELS) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'seg-item';
+    item.setAttribute('role', 'radio');
+    item.dataset.value = level;
+    const text = document.createElement('span');
+    text.dataset.i18n = DETAIL_LABELS[level];
+    text.textContent = t(DETAIL_LABELS[level]);
+    item.append(text);
+    seg.append(item);
+  }
+  ctl.append(seg);
+  const dot = document.createElement('span');
+  dot.className = 'save-dot';
+  row.append(lbl, hnt, ctl, dot);
+  bindDetailSeg(seg);
+  detailRow = row;
+  return row;
+}
+
+/** 点一格 = 一次 IPC 写 13 个 show* 键（口径同 bindSkinSeg：先本地高亮再落盘） */
+function bindDetailSeg(seg: HTMLElement): void {
+  seg.addEventListener('click', (e) => {
+    const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
+    if (!item || !seg.contains(item)) return;
+    const level = DETAIL_LEVELS.find((lv) => lv === item.dataset.value);
+    if (!level) return;
+    syncSeg(seg, level);
+    writeSettings(detailPatch(level));
+  });
+}
+
+function syncDetailUi(s: AppSettings): void {
+  syncSeg(byId(DETAIL_ROW_SEL.slice(1)), detailLevelOf(s));
+}
+
+const NORMAL_HOST_ID = 'settings-normal';
+
+/** 普通模式保留的 12 项，数组顺序即页面顺序；专家模式开关固定收尾（要求 3） */
+const NORMAL_ROWS: readonly string[] = [
+  '#set-lang', // 语言
+  '#set-autolaunch', // 开机自启动
+  '#set-tray', // 最小化到托盘
+  '#set-overlay', // 显示悬浮层
+  '#set-opacity', // 悬浮层不透明度
+  '#set-scale', // 悬浮层大小
+  DETAIL_ROW_SEL, // 显示内容（本文件生成）
+  '#set-hotkey', // 显示 / 隐藏快捷键
+  '#set-skin-base', // 外观（深色 / 浅色）
+  '#set-cloud-stats', // 上传匿名统计（现有键是「联网拉取环境统计」）
+  '#set-updates', // 自动检查更新
+  '[data-ui-mode-row]', // 专家模式开关
+];
+
+/**
+ * 普通模式下换标签的行：`skin.base`（「基底」）离开外观组就没了上下文，
+ * 借组名「外观」；退出时按 data-expert-i18n 还原，换语言仍由 applyI18n 统一刷。
+ */
+const NORMAL_RELABEL: readonly { sel: string; key: string }[] = [
+  { sel: '#set-skin-base', key: 'settings.group.appearance' },
+];
+
+/** 行 → 专家模式下的原位锚点（注释节点，选择器 / CSS / i18n 遍历都看不见它） */
+const expertHome = new Map<HTMLElement, Comment>();
+let normalLayoutOn = false;
+
+function settingsCard(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.card.settings');
+}
+
+/**
+ * 作者样式里带 display 的节点（`.setting-row` / `.settings-nav` 都是 flex）
+ * 光靠 hidden 属性盖不住——作者声明压过 UA 的 `[hidden]{display:none}`，
+ * 必须同时挂 `.hidden`（`display:none !important`）。
+ */
+function setHidden(el: HTMLElement | null, hide: boolean): void {
+  if (!el) return;
+  el.hidden = hide;
+  el.classList.toggle('hidden', hide);
+}
+
+function normalRow(sel: string): HTMLElement | null {
+  if (sel === DETAIL_ROW_SEL) return ensureDetailRow();
+  return document.querySelector<HTMLElement>(sel)?.closest<HTMLElement>('.setting-row') ?? null;
+}
+
+function applyNormalLabels(on: boolean): void {
+  for (const { sel, key } of NORMAL_RELABEL) {
+    const lbl = normalRow(sel)?.querySelector<HTMLElement>('.lbl');
+    if (!lbl) continue;
+    if (on) {
+      if (lbl.dataset.expertI18n == null) lbl.dataset.expertI18n = lbl.dataset.i18n ?? '';
+      lbl.dataset.i18n = key;
+    } else {
+      if (lbl.dataset.expertI18n == null) continue;
+      lbl.dataset.i18n = lbl.dataset.expertI18n;
+      delete lbl.dataset.expertI18n;
+    }
+    if (lbl.dataset.i18n) lbl.textContent = t(lbl.dataset.i18n);
+  }
+}
+
+/**
+ * 平铺容器：12 行按 NORMAL_ROWS 顺序搬进来，折叠组与左侧分组导航整体退场。
+ * @returns 是否真的动过 DOM（没动就别白跑一次过滤，也别把焦点从拖动中的滑杆上挪走）
+ */
+function enterNormalLayout(card: HTMLElement): boolean {
+  let host = byId(NORMAL_HOST_ID);
+  if (!host) {
+    host = document.createElement('div');
+    host.id = NORMAL_HOST_ID;
+    card.prepend(host);
+  }
+  const want = NORMAL_ROWS.map((sel) => normalRow(sel)).filter(
+    (row): row is HTMLElement => !!row, // 旧 HTML / 独立面板窗缺节点：跳过，不抛
+  );
+  const kids = [...host.children];
+  const same = !host.hidden && kids.length === want.length && want.every((r, i) => kids[i] === r);
+  if (same) return false;
+  for (const row of want) {
+    if (row.parentElement && row.parentElement !== host && !expertHome.has(row)) {
+      const anchor = document.createComment('hm-expert-home');
+      row.before(anchor);
+      expertHome.set(row, anchor);
+    }
+    host.append(row);
+  }
+  applyNormalLabels(true);
+  setHidden(host, false);
+  card.querySelectorAll<HTMLElement>('.settings-fold').forEach((fold) => setHidden(fold, true));
+  setHidden(document.querySelector<HTMLElement>('.settings-nav'), true);
+  // 左列导航退场后整页占满栅格（两个类都是 tokens.css 现成的）
+  card.classList.remove('col-8');
+  card.classList.add('col-12');
+  return true;
+}
+
+/** 专家模式：12 行按锚点归位，折叠组与导航回来；平铺容器留着但隐藏（下次切回直接复用） */
+function exitNormalLayout(card: HTMLElement): boolean {
+  if (!normalLayoutOn && !expertHome.size) return false;
+  applyNormalLabels(false);
+  for (const [row, anchor] of expertHome) {
+    if (anchor.isConnected) {
+      anchor.replaceWith(row);
+      continue;
+    }
+    // 锚点没了（理论上不会）：宁可把行挂回卡片末尾，也不能把一项设置弄丢
+    console.warn('[settings] 普通模式行缺原位锚点，已挂回卡片末尾');
+    card.append(row);
+  }
+  expertHome.clear();
+  setHidden(byId(NORMAL_HOST_ID), true);
+  card.querySelectorAll<HTMLElement>('.settings-fold').forEach((fold) => setHidden(fold, false));
+  setHidden(document.querySelector<HTMLElement>('.settings-nav'), false);
+  card.classList.remove('col-12');
+  card.classList.add('col-8');
+  return true;
+}
+
+/** 设置页形态跟着 uiMode 走；缺 `.card.settings`（旧 HTML / 独立面板窗）直接跳过 */
+function applyUiModeLayout(s: AppSettings): void {
+  const card = settingsCard();
+  if (!card) return;
+  const normal = s.uiMode !== 'expert'; // 缺值时按普通（跨文件契约）
+  // 搬 DOM 会让正在操作的控件失焦（键盘按空格切模式最明显）：搬完再还回去
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const changed = normal ? enterNormalLayout(card) : exitNormalLayout(card);
+  normalLayoutOn = normal;
+  if (normal) syncDetailUi(s);
+  if (!changed) return;
+  // 搬完行 / 显隐折叠组之后，搜索与「本版本新增」的过滤面变了，重跑一遍
+  applySettingsFilter();
+  if (focused?.isConnected && !focused.closest('.hidden') && document.activeElement !== focused) {
+    focused.focus();
+  }
 }

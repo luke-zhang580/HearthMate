@@ -210,6 +210,8 @@ function coverDeckStructure<T extends DeckStructureMustCover>(slice: T): T {
 function deckStructureSlice(): unknown {
   const s = liveState()!;
   const st = s.settings;
+  // 普通模式少渲染好几段：显隐是结构性的，必须进指纹，否则切模式后面板不重建
+  const normal = s.settings.uiMode !== 'expert';
   const deck = s.deck;
   const ids: string[] = [];
   if (deck) {
@@ -222,9 +224,9 @@ function deckStructureSlice(): unknown {
   }
   if (st.showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
   if (st.showEffects && s.effects?.mine) for (const e of s.effects.mine) ids.push(e.cardId);
-  if (st.showEffects && s.gameChangers?.mine)
+  if (st.showEffects && !normal && s.gameChangers?.mine)
     for (const e of s.gameChangers.mine) ids.push(e.cardId);
-  const secretsOnDeck = st.showSecrets && !st.showOpponentPanel;
+  const secretsOnDeck = st.showSecrets && !normal && !st.showOpponentPanel;
   if (secretsOnDeck && s.secrets) {
     for (const c of s.secrets.candidates) ids.push(c.cardId);
     for (const c of s.secrets.known ?? []) ids.push(c.cardId);
@@ -233,6 +235,7 @@ function deckStructureSlice(): unknown {
   return coverDeckStructure({
     lang: s.lang,
     solo: ui.soloPanel,
+    normal,
     deck: deck
       ? {
           name: deck.name,
@@ -243,7 +246,8 @@ function deckStructureSlice(): unknown {
           drawOddsUnreliable: deck.drawOddsUnreliable ?? null,
           sideboards: deck.sideboards,
           createdCards: deck.createdCards,
-          mulliganHand: deck.mulliganHand ?? null,
+          // 调度助手普通模式不出：手牌变化不该白重建整个面板
+          mulliganHand: normal ? null : (deck.mulliganHand ?? null),
           hand: deck.hand ?? null,
           secrets: deck.secrets ?? null,
           // 主列表行的结构面：id/名称/费用/稀有度/品质/初始张数（remaining 走数值指纹）
@@ -256,7 +260,12 @@ function deckStructureSlice(): unknown {
             c.initial,
           ]),
           // 抽牌概率区块显隐是结构性的（区块内数值变化由原位 patch 整块换新）
-          hasDrawStats: !!(s.game.inGame && deck.totalRemaining > 0 && !deck.drawOddsUnreliable),
+          hasDrawStats: !!(
+            !normal &&
+            s.game.inGame &&
+            deck.totalRemaining > 0 &&
+            !deck.drawOddsUnreliable
+          ),
           record: deck.record ?? null,
         }
       : null,
@@ -279,7 +288,7 @@ function deckStructureSlice(): unknown {
     secretsKnown: secretsOnDeck ? (s.secrets?.known ?? null) : null,
     preview: st.overlayPreview,
     effects: st.showEffects ? (s.effects?.mine ?? null) : null,
-    gameChangers: st.showEffects ? (s.gameChangers?.mine ?? null) : null,
+    gameChangers: st.showEffects && !normal ? (s.gameChangers?.mine ?? null) : null,
     session: st.showSession ? (s.session ?? null) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
     grave: st.showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
@@ -474,8 +483,12 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
   }
 
+  // 普通模式只回答「牌库里还剩什么」：调度助手 / 抽牌概率 / 关键牌 / 奥秘候选 /
+  // 衍生牌这几段一律不进面板——助手信息要么搬去贴屏竖条，要么只对专家有意义。
+  // 早退放在渲染处，shared/overlay 的可见性纯函数（有测试锁）一个都不动。
+  const normal = liveState()!.settings.uiMode !== 'expert';
   // §6.4 阶段区块（B 级，同一时刻最多 1 个）：调度 / 当前手牌 / 发现
-  const mull = ui.mulliganSection();
+  const mull = normal ? null : ui.mulliganSection();
   if (mull) {
     setOrder(mull, DECK_ORDER.stage);
     body.append(mull);
@@ -517,6 +530,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
 
   // 对手面板被关闭时，奥秘助手退而显示在卡组面板顶部
   if (
+    !normal &&
     secretsFallbackToDeck(
       !!liveState()?.settings.showSecrets,
       !!liveState()?.settings.showOpponentPanel,
@@ -531,7 +545,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
 
   // §6.4 C 级折叠区块：关键牌 → 场上 → 入场序（抽牌概率 / 备牌 / 获得见下）
   if (liveState()!.settings.showEffects) {
-    const gcMine = ui.gameChangersSection('mine');
+    const gcMine = normal ? null : ui.gameChangersSection('mine');
     if (gcMine) {
       setOrder(gcMine, DECK_ORDER.keyCards);
       body.append(gcMine);
@@ -569,7 +583,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     return;
   }
 
-  const stats = drawStatsSection(deck);
+  const stats = normal ? null : drawStatsSection(deck);
   if (stats) {
     setOrder(stats, DECK_ORDER.drawStats);
     body.append(stats);
@@ -649,7 +663,15 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     // 「.sep + 其下裸行」是同一区段：整段同 order，才不会被主列表行插花
     orderAll(spare, DECK_ORDER.spare);
   }
-  if (deck.createdCards.length || deck.unknownCount > 0) {
+  if (normal) {
+    // 「获得」分节整段不出；但未知身份的牌仍在牌库里，是「还剩什么」的一部分，
+    // 保留成一条裸行（沿用 gained 档位，位置不动），否则底栏牌库数会对不上列表。
+    if (deck.unknownCount > 0) {
+      const unknown = ui.unknownRow(deck.unknownCount);
+      setOrder(unknown, DECK_ORDER.gained);
+      body.append(unknown);
+    }
+  } else if (deck.createdCards.length || deck.unknownCount > 0) {
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.created');
