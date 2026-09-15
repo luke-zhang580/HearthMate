@@ -238,7 +238,8 @@ h2 {
   border-radius: var(--hm-radius-md);
   background: var(--hm-row-bg);
   background-position: right 0 top 32%;
-  background-size: auto 100%;
+  /* master 口径：按行高的 210% 缩放（放大 2.1 倍再贴右），比 `auto 100%` 多露一倍画面 */
+  background-size: auto 210%;
   background-repeat: no-repeat;
   overflow: hidden;
   color: var(--hm-text-on-tile);

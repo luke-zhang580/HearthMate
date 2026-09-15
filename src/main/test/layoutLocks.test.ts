@@ -211,3 +211,22 @@ test('挂了 .is-sticky 的节点必须是 .tab 的直接子元素 —— 否则
   assert.ok(nav, 'index.html 缺 <nav class="settings-nav">');
   assert.ok(nav!.cls.split(/\s+/).includes('is-sticky'), '.settings-nav 必须挂 .is-sticky');
 });
+
+test('卡图铺法回到 master 口径 —— auto 100% 会让左边一半没有画面', () => {
+  // tile 原图 256×59。`auto 100%` 是按行高缩放再贴右：27px 行高只算出 117px 宽，
+  // 而行宽约 264px —— 左边一半根本没有画面（真机报障「卡牌只有一半插画」）。
+  const tokens = read('src/renderer/styles/tokens.css');
+  // 锚点挑「同时写了 background-position 的那一组」——`.hm-cardrow,` 在本文件出现两次，
+  // 前一处只定义 --row-h / --gem-w 之类的自定义属性，不是卡图铺法所在的基组
+  const at = tokens.indexOf('background-position: right 0 top 32%');
+  assert.ok(at > 0, 'tokens.css 缺卡牌行基组的 background-position');
+  const block = tokens.slice(at, tokens.indexOf('\n}', at));
+  assert.match(block, /background-size:\s*cover/, '悬浮层卡行必须 cover（master 口径）');
+  assert.doesNotMatch(block, /background-size:\s*auto 100%/, '卡行不得用 auto 100%');
+
+  const main = read('src/renderer/styles/main.css');
+  const dr = main.indexOf('.deck-row {');
+  assert.ok(dr > 0, 'main.css 缺 .deck-row');
+  const drBlock = main.slice(dr, main.indexOf('\n}', dr));
+  assert.match(drBlock, /background-size:\s*auto 210%/, '主窗卡行必须 auto 210%（master 口径）');
+});

@@ -3014,7 +3014,10 @@ body.solo-panel .panel-tools {
   overflow: hidden;
   color: var(--hm-text-on-tile);
   background-position: right 0 top 32%;
-  background-size: auto 100%;
+  /* 卡图铺满整行（master 口径）。`auto 100%` 是按行高缩放、贴右对齐——tile 原图 256×59，
+     27px 行高算出来只有 117px 宽，而行宽约 264px，于是左边一半根本没有画面。
+     `cover` 按宽度铺满、纵向裁切，配合上面的 top 32% 取画面中上段。 */
+  background-size: cover;
   background-repeat: no-repeat; /* JS 写 background-image 卡图 tile */
   cursor: default;
 }
