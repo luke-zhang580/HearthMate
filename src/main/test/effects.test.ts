@@ -174,3 +174,36 @@ test('effects: location PLAY appears as location kind', () => {
   assert.equal(fx!.mine[0].kind, 'location');
   assert.equal(fx!.mine[0].cardId, 'REV_290');
 });
+
+test('任务住在 SECRET 区，但不得被登记成「我方奥秘」（真机：传说任务被识别成奥秘）', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P(
+        'BLOCK_START BlockType=PLAY Entity=[entityName=打开时空之门 id=51 zone=HAND zonePos=1 cardId=UNG_028 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=打开时空之门 id=51 zone=HAND zonePos=1 cardId=UNG_028 player=1] tag=ZONE value=SECRET ',
+      ),
+      P('BLOCK_END'),
+      // SHOW_ENTITY 补揭示也是一条登记路径（偷取 / 迟到的身份），同样不能收任务
+      P(
+        'SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN id=51 zone=SECRET zonePos=0 cardId= player=1] CardID=UNG_028',
+      ),
+    ],
+    false,
+  );
+  // 它仍然是个任务（effects 那边照常）
+  assert.ok(
+    tracker.effectsVM()?.mine.some((e) => e.kind === 'quest' && e.cardId === 'UNG_028'),
+    '任务本身必须仍在 effectsVM 里',
+  );
+  // 但不该出现在「我方奥秘」
+  const secrets = tracker.deckVM()?.secrets ?? [];
+  assert.deepEqual(
+    secrets.filter((s) => s.cardId === 'UNG_028'),
+    [],
+    '任务被登记成了我方奥秘：SECRET 区住着任务 / 任务线 / 支线任务，登记时必须按机制排掉',
+  );
+});

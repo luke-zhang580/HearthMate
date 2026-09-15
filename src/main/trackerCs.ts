@@ -728,8 +728,13 @@ export class CsOps {
     this.cs.activeSecrets.delete(ev.entityId);
     this.cs.secretCreators.delete(ev.entityId);
     this.cs.oppKnownSecrets.delete(ev.entityId);
-    // 偷取瞬间可能无 cardId，SHOW_ENTITY 后补揭示时再登记我方奥秘
-    if (ev.zone === 'SECRET' && ev.controller === this.cs.myPlayerId && ev.cardId) {
+    // 偷取瞬间可能无 cardId，SHOW_ENTITY 后补揭示时再登记我方奥秘（任务类不收，见 isQuestCard）
+    if (
+      ev.zone === 'SECRET' &&
+      ev.controller === this.cs.myPlayerId &&
+      ev.cardId &&
+      !this.isQuestCard(ev.cardId)
+    ) {
       this.cs.mySecretCards.set(ev.entityId, ev.cardId);
     }
     if (ev.zone === 'PLAY' && ev.cardId) {
@@ -1286,13 +1291,30 @@ export class CsOps {
     }
   }
 
+  /**
+   * 任务 / 任务线 / 支线任务也住在 SECRET 区（炉石就是这么放的），但它们不是奥秘。
+   * 同一个实体在别处已经被登记成 `kind: 'quest'` 的 effect，奥秘这边再收一份，
+   * 就会让「传说任务」出现在「我方奥秘」列表里（真机报障）。
+   */
+  private isQuestCard(cardId: string | undefined): boolean {
+    if (!cardId) return false;
+    return !!this.cardsDb.get(cardId)?.mechanics?.some((m) => QUEST_MECHANICS.has(m));
+  }
+
   /** 奥秘区跟踪：对手盖下隐藏奥秘 / 奥秘离区 */
   applySecretsZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
-    if (ev.to === 'SECRET' && ev.cardId && ev.controller === this.cs.myPlayerId) {
+    if (
+      ev.to === 'SECRET' &&
+      ev.cardId &&
+      ev.controller === this.cs.myPlayerId &&
+      !this.isQuestCard(ev.cardId)
+    ) {
       this.cs.mySecretCards.set(ev.entityId, ev.cardId);
     } else if (ev.to === 'SECRET' && !ev.cardId && ev.controller === this.cs.myPlayerId) {
       // 我方奥秘 SHOW_ENTITY 迟到（T-15）：身份等 reveal 补登记，绝不进对手 activeSecrets
     } else if (ev.to === 'SECRET' && !ev.cardId) {
+      // 对手侧盖下时无身份，只能先按奥秘收着；一旦 SHOW_ENTITY 揭示成任务，
+      // 上面的揭示分支会把它从 activeSecrets 里删掉（那条本就无条件 delete）
       this.cs.activeSecrets.set(ev.entityId, new Set());
       const creator =
         ev.creatorCardId ??
