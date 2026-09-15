@@ -8,9 +8,7 @@ import { stripSetPrefix } from '../../shared/cardId.js';
 export {
   bgRound,
   cardLinkedToOpp,
-  chipLinkedToDeck,
   clampBodyZoom,
-  handChipAgeOld,
   oppCreatedLinkKeys,
   overlayMetaNum as metaNum,
   remainingDeckLinkKeys,

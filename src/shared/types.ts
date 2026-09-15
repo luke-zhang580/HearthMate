@@ -1045,7 +1045,7 @@ export interface OverlayRatioPos extends OverlayPos {
 }
 /** 以像素记忆位置的悬浮层设置键 */
 export type OverlayPixelPosKey =
-  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosHandMarks';
+  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena';
 /** 以 0–1 屏幕比例记忆位置的悬浮层设置键（主播遮罩贴片） */
 export type OverlayRatioPosKey = 'overlayPosStreamerMask' | 'overlayPosStreamerMaskBg';
 
@@ -1065,9 +1065,7 @@ export interface AppSettings {
   /** 悬浮层模块：奥秘助手 */
   showSecrets: boolean;
   /** 悬浮层模块：对手手牌 chips */
-  showOppHand: boolean;
   /** 游戏画面顶部的对手手牌标记条 */
-  showOppHandMarks: boolean;
   /** 悬浮层模块：机制计数器 */
   showCounters: boolean;
   /** 各计数器双方 Auto/Always/Never；缺省全 auto */
@@ -1099,7 +1097,6 @@ export interface AppSettings {
   /** 竞技场逐 pick 评分面板位置 */
   overlayPosArena: OverlayPixelPos;
   /** 对手手牌标记条位置 */
-  overlayPosHandMarks: OverlayPixelPos;
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
   /** 我方回合开始时任务栏闪烁提醒 */

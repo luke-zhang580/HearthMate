@@ -197,7 +197,7 @@ test('全新安装的默认值就是 normal 的那套模块开关 —— 不能�
 });
 
 test('uiModeShowPatch：专家全开、普通只关 NORMAL_MODULE_OFF 四项', () => {
-  assert.equal(UI_MODE_SHOW_KEYS.length, 14, 'show* 全集数量变了，请同步 defaultSettings');
+  assert.equal(UI_MODE_SHOW_KEYS.length, 12, 'show* 全集数量变了，请同步 defaultSettings');
   const expert = uiModeShowPatch('expert') as Record<string, boolean>;
   assert.equal(Object.keys(expert).length, UI_MODE_SHOW_KEYS.length);
   assert.ok(
@@ -289,4 +289,42 @@ test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同
   assert.match(board, /excluded: !c\.possible/, 'buildSecretRow 没用 buildCardRow 的 excluded');
   assert.doesNotMatch(board, /classList\.add\('out'\)/, '仍在造平行类名 .out');
   assert.doesNotMatch(read('src/renderer/styles/overlay.css'), /\.secret-cands \.row\.out/);
+});
+
+/* ───────────────── 对手手牌推测已移除 / 回合单位 ───────────────── */
+
+test('对手手牌推测已移除 —— 面板 chip、屏幕弧形条、两个设置键都不留', () => {
+  const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
+    (f) => !f.endsWith('uiMode.test.ts'),
+  );
+  assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  const banned =
+    /handChip|handMarks|oppHandSection|oppCreatedHandCount|showOppHand|overlayPosHandMarks/;
+  const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
+  assert.deepEqual(hits, [], `仍引用对手手牌推测：${hits.join(', ')}`);
+  // 宿主节点与两个设置行也要一起走
+  const overlayHtml = read('src/renderer/overlay.html');
+  assert.doesNotMatch(overlayHtml, /id="hand-marks"/, 'overlay.html 仍有弧形条宿主');
+  const indexHtml = read('src/renderer/index.html');
+  assert.doesNotMatch(indexHtml, /showOppHand/, 'index.html 仍有对手手牌设置行');
+});
+
+test('回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRound', () => {
+  const shared = read('src/shared/overlay.ts');
+  assert.match(shared, /export function gameRound\(turn: number\): number/, '缺 gameRound');
+  // 真机报过「回合 5 / 在手 10 回合」：同屏两套单位，就是漏了这一步换算
+  const deck = read('src/renderer/src/overlayConstructed/deck.ts');
+  assert.match(
+    deck,
+    /fmt\('overlay\.turn', \{ n: gameRound\(game\.turn\) \}\)/,
+    '回合行未过 gameRound',
+  );
+  const hud = read('src/renderer/src/overlayHud.ts');
+  assert.match(hud, /gameRound\(c\.turnsInHand \?\? 0\)/, '在手回合未过 gameRound');
+  // 除 2 上取整只许有这一处实现
+  for (const rel of [
+    'src/renderer/src/overlayConstructed/deck.ts',
+    'src/renderer/src/overlayHud.ts',
+  ])
+    assert.doesNotMatch(read(rel), /Math\.ceil\([^)]*turn[^)]*\/ 2\)/i, `${rel} 自己又除了一次 2`);
 });

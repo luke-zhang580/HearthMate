@@ -10,6 +10,7 @@ import {
   cardLinkedToOppSet,
   deckPanelHiddenForBg,
   deckRunesVisible,
+  gameRound,
   mullKeepTone as mullKeepToneOf,
   oppCreatedLinkKeySet,
   pendingOverflowShouldShow,
@@ -307,7 +308,7 @@ export function renderDeckPanel(): boolean {
   } else if (lineMode === 'turn') {
     const no = document.createElement('span');
     no.className = 'turn-no';
-    no.textContent = fmt('overlay.turn', { n: Math.ceil(game.turn / 2) });
+    no.textContent = fmt('overlay.turn', { n: gameRound(game.turn) });
     const who = document.createElement('span');
     // 我方回合 = 「当前」用 accent（.my 旧类 / .mine 新类同写），对手回合空心圆
     who.className = game.myTurn ? 'turn-who my mine' : 'turn-who';

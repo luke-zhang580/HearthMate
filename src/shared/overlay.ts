@@ -17,9 +17,22 @@ export function counterHostNeedsRefit(
   return prev.count !== next.count || prev.height !== next.height;
 }
 
-/** 战棋玩家感知的酒馆轮数（TURN tag 双方各计一步，除 2 上取整） */
-export function bgRound(turn: number): number {
+/**
+ * 玩家感知的「回合数」。
+ *
+ * 炉石日志的 TURN tag 与卡牌的 NUM_TURNS_IN_HAND 都是**双方各计一步**：一个玩家回合 +1。
+ * 而界面上说的「回合 N」是双方各走一次算一轮，所以一律除 2 上取整。
+ *
+ * 两处都必须过这个函数，否则会出现「回合 5」与「在手 10 回合」这种同屏两套单位
+ * ——那正是真机上报过的一个 bug。
+ */
+export function gameRound(turn: number): number {
   return Math.ceil(turn / 2);
+}
+
+/** 战棋玩家感知的酒馆轮数；与 gameRound 同口径，保留旧名给战棋调用点 */
+export function bgRound(turn: number): number {
+  return gameRound(turn);
 }
 
 /** 战绩时长：mm:ss，满小时 hh:mm:ss；分钟也补零，便于 tabular-nums 对齐 */
@@ -691,68 +704,6 @@ export function firestoneCardRenderUrl(
   return `${FIRESTONE_CARD_RENDER_BASE}${locale}/${size}/${file}`;
 }
 
-export function handChipDerived(origin?: string, creatorCardId?: string): boolean {
-  return origin === 'created' || !!creatorCardId;
-}
-
-export function handChipOriginClass(
-  origin?: string,
-): 'origin-created' | 'origin-start' | undefined {
-  if (origin === 'created') return 'origin-created';
-  if (origin === 'start') return 'origin-start';
-  return undefined;
-}
-
-/**
- * 未知手牌圆球文案：对齐 Firestone turn-number。
- * 起手/调度为 M，其余为入手回合（非酒馆轮数）。
- */
-export function handChipTurnLabel(turn: number, origin?: string): string {
-  if (origin === 'start' || turn <= 0) return 'M';
-  return String(turn);
-}
-
-/** HSJSON 圆形肖像（Firestone cardart 同用途） */
-export function hsArtPortraitUrl(cardId: string): string {
-  return `https://art.hearthstonejson.com/v1/256x/${encodeURIComponent(cardId)}.jpg`;
-}
-
-/**
- * Firestone opponent-card-infos 扇形偏移表（原始整数 × 0.2 → vh）。
- * 索引为手牌 ZONE_POSITION 顺序（0 起）；手牌数钳到 1–12。
- */
-const HAND_ARC_LEFT_RAW: Record<number, readonly number[]> = {
-  1: [-31],
-  2: [-58, -4],
-  3: [-75, -25, 23],
-  4: [-95, -52, -7, 39],
-  5: [-99, -65, -29, 6, 42],
-  6: [-103, -75, -45, -15, 17, 45],
-  7: [-106, -81, -56, -29, -3, 22, 46],
-  8: [-104, -84, -62, -40, -17, 6, 28, 48],
-  9: [-106, -87, -69, -49, -30, -10, 9, 29, 49],
-  10: [-108, -90, -74, -56, -39, -21, -3, 15, 33, 50],
-  11: [-109, -92, -76, -60, -44, -28, -13, 3, 20, 35, 50],
-  12: [-109, -95, -80, -66, -51, -37, -22, -7, 9, 23, 38, 53],
-};
-
-const HAND_ARC_TOP_RAW: Record<number, readonly number[]> = {
-  1: [29],
-  2: [28, 29],
-  3: [28, 28, 28],
-  4: [14, 24, 29, 25],
-  5: [15, 23, 30, 27, 21],
-  6: [10, 21, 27, 31, 29, 23],
-  7: [11, 21, 28, 31, 30, 26, 19],
-  8: [9, 19, 25, 29, 31, 30, 26, 19],
-  9: [3, 14, 23, 29, 31, 30, 28, 23, 15],
-  10: [5, 14, 21, 26, 31, 32, 31, 29, 23, 16],
-  11: [7, 15, 22, 28, 32, 34, 34, 32, 28, 23, 19],
-  12: [3, 11, 18, 25, 29, 32, 33, 33, 31, 28, 23, 18],
-};
-
-const HAND_ARC_VH_SCALE = 0.2;
-
 /** 竞技场三选一评分舞台的宽高比（Firestone 140vh × 100vh） */
 const ARENA_DRAFT_STAGE_W_PER_H = 1.4;
 
@@ -791,70 +742,6 @@ export function arenaDraftStagePos(
     x: pos && pos.x >= 0 ? Math.max(0, Math.min(pos.x, innerW - margin)) : rect.defaultX,
     y: pos && pos.y >= 0 ? Math.max(0, Math.min(pos.y, innerH - margin)) : rect.defaultY,
   };
-}
-
-/**
- * Firestone opponent-hand-widget：宽 = 游戏高（正方形条），高 = 0.1×游戏高，
- * 水平居中 left = 0.5×(W−H)。vh 偏移在此坐标系下才与原表对齐。
- */
-export function handMarksArcSize(
-  innerW: number,
-  innerH: number,
-): {
-  width: number;
-  height: number;
-  defaultX: number;
-  defaultY: number;
-} {
-  const h = Math.max(1, innerH);
-  const w = Math.max(1, innerW);
-  const width = Math.min(w, h);
-  return {
-    width,
-    height: Math.round(h * 0.1),
-    defaultX: Math.max(0, 0.5 * (w - h)),
-    defaultY: 0,
-  };
-}
-
-/**
- * 第 index 张手牌相对容器中线的 vh 偏移（Firestone 同口径）。
- * handSize>12 时按 12 张表比例映射。
- */
-export function handArcOffsetVh(
-  handSize: number,
-  index: number,
-): { leftVh: number; topVh: number } {
-  if (handSize <= 0 || index < 0) return { leftVh: 0, topVh: 5.8 };
-  const tableN = Math.max(1, Math.min(12, handSize));
-  const leftTable = HAND_ARC_LEFT_RAW[tableN]!;
-  const topTable = HAND_ARC_TOP_RAW[tableN]!;
-  let i = index;
-  if (handSize > 12) {
-    i = Math.round((index / Math.max(1, handSize - 1)) * (tableN - 1));
-  }
-  i = Math.max(0, Math.min(leftTable.length - 1, i));
-  const round1 = (n: number) => Math.round(n * 10) / 10;
-  return {
-    leftVh: round1(leftTable[i]! * HAND_ARC_VH_SCALE),
-    topVh: round1(topTable[i]! * HAND_ARC_VH_SCALE),
-  };
-}
-
-export function handMarksShouldShow(opts: {
-  soloPanel: boolean;
-  overlayEnabled: boolean;
-  showOppHandMarks: boolean;
-  inGame: boolean;
-  handLen: number;
-}): boolean {
-  return (
-    !opts.soloPanel &&
-    opts.overlayEnabled &&
-    opts.showOppHandMarks &&
-    opts.inGame &&
-    opts.handLen > 0
-  );
 }
 
 export function curveBarHeightPct(count: number, max: number): number {
@@ -1111,10 +998,6 @@ export function simUnsupportedI18nKey(reason: string | undefined): string {
     : 'bg.simUnsupported.unknown';
 }
 
-export function handChipSlotLabel(pos?: number): string | undefined {
-  return pos != null && Number.isFinite(pos) && pos > 0 ? String(Math.floor(pos)) : undefined;
-}
-
 export function arenaOfferScoreLabel(rankScore?: number): string | undefined {
   return rankScore != null && Number.isFinite(rankScore) ? rankScore.toFixed(1) : undefined;
 }
@@ -1262,20 +1145,6 @@ export function overlayFontPx(scale: number | undefined, base = 13): number {
   return Math.round(base * (scale ?? 1));
 }
 
-export function oppHandSectionVisible(
-  showOppHand: boolean,
-  handLen: number,
-  mulliganCount: number,
-): boolean {
-  return showOppHand && (handLen > 0 || mulliganCount > 0);
-}
-
-export function oppCreatedHandCount(
-  hand: readonly { origin?: string; creatorCardId?: string }[],
-): number {
-  return hand.filter((c) => handChipDerived(c.origin, c.creatorCardId)).length;
-}
-
 export type OppLinkCard = {
   origin?: string;
   cardId?: string;
@@ -1321,17 +1190,6 @@ export function remainingDeckLinkKeys(
 export function cardLinkedToOpp(cardId: string, linkKeys: readonly string[]): boolean {
   const key = stripSetPrefix(cardId);
   return !!key && linkKeys.includes(key);
-}
-
-export function chipLinkedToDeck(card: OppLinkCard, deckKeys: readonly string[]): boolean {
-  if (deckKeys.length === 0) return false;
-  const set = new Set(deckKeys);
-  const hits = [
-    card.cardId,
-    card.creatorCardId,
-    ...(card.possibleCards ?? []).map((p) => p.cardId),
-  ];
-  return hits.some((id) => !!id && set.has(stripSetPrefix(id)));
 }
 
 /** 身份已知不在行上写「可能 N」。单源：src/shared/cardMarkers.showPossibleCount（T-11） */
@@ -1510,13 +1368,6 @@ export function turnProgressPct(elapsedSec: number): number {
   return Math.max(0, Math.min(100, Math.round((elapsedSec / TURN_BUDGET_SEC) * 100)));
 }
 
-/** 对手手牌 chip「在手已久」阈值（回合） */
-const HAND_AGE_OLD_TURNS = 4;
-
-export function handChipAgeOld(turnsInHand: number | undefined): boolean {
-  return (turnsInHand ?? 0) >= HAND_AGE_OLD_TURNS;
-}
-
 /** 奥秘候选排序：可能的在前（保持池内原序），已排除沉底 */
 export function sortSecretCandidates<T extends { possible: boolean }>(list: readonly T[]): T[] {
   const possible = list.filter((c) => c.possible);
@@ -1621,7 +1472,6 @@ interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
   solo: string | null;
   opp: Opp;
   /** O-06：手牌 chip 的 linked 高亮依赖我方剩余牌库联动键，抽走联动牌时必须重建 */
-  deckLinkKeys: readonly string[];
   inGame: boolean;
   gameType: string | undefined;
   secrets: Secrets | null;
@@ -1635,7 +1485,6 @@ interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
     showSecrets: boolean;
     showEffects: boolean;
     showPlayOrder: boolean;
-    showOppHand: boolean;
     showOppDeckGuess: boolean;
     showGrave: boolean;
     showCounters: boolean;
@@ -1678,7 +1527,6 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
       deckCount: opp.deckCount,
       played: opp.played,
       summoned: opp.summoned,
-      hand: st.showOppHand ? opp.hand : null,
       mulliganCount: opp.mulliganCount,
       deck: st.showOppDeckGuess ? opp.deck : null,
       deckImported: opp.deckImported,
@@ -1687,8 +1535,6 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
       guess: st.showOppDeckGuess ? opp.guess : null,
       history: opp.history,
     },
-    // 手牌 chip 只在 showOppHand 时构建；联动键只在那时影响 DOM
-    deckLink: st.showOppHand ? input.deckLinkKeys : null,
     inGame: input.inGame,
     gameType: input.gameType,
     secrets: st.showSecrets ? input.secrets : null,
@@ -1701,7 +1547,6 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
     showSecrets: st.showSecrets,
     showEffects: st.showEffects,
     showPlayOrder: st.showPlayOrder,
-    showOppHand: st.showOppHand,
     showOppDeckGuess: st.showOppDeckGuess,
     showGrave: st.showGrave,
     showCounters: st.showCounters,
@@ -1709,29 +1554,6 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
     overlayFold: { ...input.overlayFold },
     archStat: input.archStat ?? null,
     cloudConstructed: input.cloudConstructed ?? null,
-  };
-}
-
-/** 对手手牌弧形标记条指纹输入 */
-interface HandMarksFpInput<Hand> {
-  lang: string;
-  hand: Hand;
-  inGame: boolean;
-  overlayEnabled: boolean;
-  showOppHandMarks: boolean;
-  /** chip linked 高亮依赖我方剩余牌库联动键 */
-  deckLinkKeys: readonly string[];
-}
-
-export function handMarksFpSlice<Hand>(input: HandMarksFpInput<Hand>): Record<string, unknown> {
-  return {
-    lang: input.lang,
-    hand: input.hand,
-    inGame: input.inGame,
-    overlayEnabled: input.overlayEnabled,
-    showOppHandMarks: input.showOppHandMarks,
-    deckLink: input.deckLinkKeys,
-    arc: 1,
   };
 }
 

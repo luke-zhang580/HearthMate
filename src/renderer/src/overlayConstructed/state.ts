@@ -12,7 +12,6 @@ export interface OverlayConstructedHost {
   bgPanel: HTMLElement | null;
   arenaDraftPanel: HTMLElement | null;
   arenaDraftStage: HTMLElement | null;
-  handMarksStrip: HTMLElement | null;
   $(sel: string): HTMLElement;
   mkRow(opts: CardRowOpts): HTMLElement;
   tEnum(prefix: string, raw?: string): string;

@@ -39,7 +39,6 @@ import {
   renderArenaDraftPanel,
   renderDeckPanel,
   renderOppPanel,
-  renderHandMarks,
 } from './overlayConstructed.js';
 import {
   initOverlayFrame,
@@ -50,8 +49,6 @@ import {
   bindBodyLoadRefit,
   bindDrag,
   bindResize,
-  startDrag,
-  isOverlayPointerBusy,
   syncClickThroughLock,
 } from './overlayFrame.js';
 import {
@@ -133,7 +130,6 @@ const bgPanel = $('#bg-panel');
 const arenaDraftPanel = document.getElementById('arena-draft-panel');
 const arenaDraftStage = document.getElementById('arena-draft-stage');
 const cardPop = $('#card-pop');
-const handMarksStrip = document.getElementById('hand-marks');
 const streamerMask = document.getElementById('streamer-mask');
 const streamerMaskBg = document.getElementById('streamer-mask-bg');
 
@@ -204,7 +200,6 @@ initOverlayConstructed({
   bgPanel,
   arenaDraftPanel,
   arenaDraftStage,
-  handMarksStrip,
   $,
   mkRow,
   tEnum,
@@ -306,15 +301,9 @@ function renderOverlayFrame(): void {
       const opts = document.getElementById('arena-draft-options');
       if (opts?.childElementCount) opts.innerHTML = '';
     }
-    if (handMarksStrip) {
-      handMarksStrip.classList.add('hidden');
-      // 与 renderHandMarks 的隐藏路径一致：清空 chips
-      const chipsHost = document.getElementById('hand-marks-chips');
-      if (chipsHost?.childElementCount) chipsHost.innerHTML = '';
-    }
     // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
-    invalidateOverlayFps(['hand', 'arena']);
-    // 主播模式全屏层只承载遮罩：贴屏竖条跟 deck/opp/手牌条一样收起
+    invalidateOverlayFps(['arena']);
+    // 主播模式全屏层只承载遮罩：贴屏浮窗跟 deck/opp 一样收起
     renderOverlayBoard(false);
     if (cardPopCtl.activeCardId()) hideCardPop();
     renderStreamerMasks();
@@ -375,7 +364,6 @@ function renderOverlayFrame(): void {
   const deckDirty = drafting ? false : renderDeckPanel();
   const oppDirty = drafting ? false : renderOppPanel();
   const bgDirty = drafting ? false : renderBgPanel();
-  const handDirty = drafting ? false : renderHandMarks();
   // 贴屏浮窗只属于全屏战场视图：独立面板窗（?panel=）与选秀期都不出。
   // soloPanel / overlayEnabled / inGame 三项与手牌弧形条同口径——少了 inGame，
   // 对局结束回到炉石主界面时它会继续糊在屏幕中央。showSecrets 关掉时也必须真的不出。
@@ -402,7 +390,7 @@ function renderOverlayFrame(): void {
 
   markJustShown();
 
-  const anyDirty = deckDirty || oppDirty || bgDirty || handDirty || arenaDirty;
+  const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty;
   if (anyDirty) reconcileCardPop();
   // 内存读卡悬停高亮：只在 DOM 重建或悬停卡变化时重涂（O-13）
   void applyMemHover(anyDirty);
@@ -995,7 +983,7 @@ function bindPanelTools(): void {
     }
   }
   // 悬停卡牌行会让 #card-pop 换成卡图：图例让位（只摘宽度类，不动显隐）
-  for (const sel of ['#deck-body', '#opp-body', '#bg-body', '#arena-draft-body', '#hand-marks']) {
+  for (const sel of ['#deck-body', '#opp-body', '#bg-body', '#arena-draft-body']) {
     document.querySelector(sel)?.addEventListener('mouseover', releaseLegend, true);
   }
   // 面板外任意按下即收起弹层与图例（弹层自身与工具条按钮除外）
@@ -1284,25 +1272,6 @@ async function main(): Promise<void> {
   }
   if (streamerMask) bindDrag(streamerMask, 'overlayPosStreamerMask');
   if (streamerMaskBg) bindDrag(streamerMaskBg, 'overlayPosStreamerMaskBg');
-  if (handMarksStrip) {
-    // 标记条只经专属手柄拖动，chip 区域不再整条抢占。
-    // 舞台本身 pointer-events:none（CSS），指针事件只从手柄与圆球（pointer-events:auto）冒泡上来：
-    // 因此「Alt+左键」只在按住圆球时可整条拖动，条上空白处不可拖（O-17，与 CSS 口径一致）。
-    const handle = document.getElementById('hand-marks-handle');
-    bindDrag(handMarksStrip, 'overlayPosHandMarks', handle ?? undefined);
-    if (!soloPanel) {
-      handMarksStrip.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || !e.altKey || isOverlayPointerBusy()) return;
-        e.preventDefault();
-        startDrag(handMarksStrip, 'overlayPosHandMarks', handMarksStrip, e);
-      });
-    }
-    document.getElementById('hand-marks-chips')?.addEventListener('pointerdown', (e) => {
-      // 圆球按下不触发拖拽；按住 Alt 时放行给标记条的整体拖拽（上面的 Alt 监听）
-      if (!e.altKey) e.stopPropagation();
-    });
-    cardPopCtl.bindHoverContainer(handMarksStrip);
-  }
   // 独立窗口由 OS 缩放，不再绑面板内拉伸把手
   if (!soloPanel) {
     bindResize(deckPanel, 'overlaySizeDeck');

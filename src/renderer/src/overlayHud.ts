@@ -63,6 +63,7 @@ import {
   TURN_BUDGET_SEC,
   type CounterBadgeItem,
   type TurnTimerTone,
+  gameRound,
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
 import { setTip, setTipKv } from './ui/tip.js';
@@ -592,10 +593,13 @@ export function currentHandSection(): HTMLElement | null {
       mark('gained', 'i-sparkle', tip);
       tips.push(tip);
     }
-    const held = c.turnsInHand ?? 0;
-    if (held >= 3) {
-      const tip = fmt('overlay.turnsInHand', { n: held });
-      mark('held', 'i-hourglass', tip, held);
+    // NUM_TURNS_IN_HAND 与 TURN tag 同单位（双方各计一步），而界面上的「回合 N」是
+    // 双方各走一次算一轮 —— 不换算就会出现「回合 5 / 在手 10 回合」这种同屏两套单位。
+    // 阈值同步折半：原来的 held >= 3 恰好等价于 heldRounds >= 2。
+    const heldRounds = gameRound(c.turnsInHand ?? 0);
+    if (heldRounds >= 2) {
+      const tip = fmt('overlay.turnsInHand', { n: heldRounds });
+      mark('held', 'i-hourglass', tip, heldRounds);
       tips.push(tip);
     }
     if (c.forged) {

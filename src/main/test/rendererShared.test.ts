@@ -486,7 +486,6 @@ test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本
   // opp.ts 的「renderer 不能 import main」是过时说法（overlayMath 一直在 import shared）
   const opp = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/opp.ts'), 'utf8');
   assert.doesNotMatch(opp, /renderer 不能 import main/);
-  assert.match(opp, /handArcOffsetVh/);
   assert.doesNotMatch(opp, /HAND_ARC_LEFT_RAW/, '扇形偏移表必须只留 shared 一份');
 });
 

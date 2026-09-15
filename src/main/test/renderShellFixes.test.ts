@@ -20,8 +20,6 @@ import {
   arenaSynergyI18nKey,
   bgPlaceBarHeightPx,
   genPoolSearchEnabled,
-  handArcOffsetVh,
-  handMarksArcSize,
   isSoloPanelName,
   overlayDisplayProbeTtlMs,
 } from '../../shared/overlay.js';
@@ -140,41 +138,6 @@ test('P2-22：三处渲染点都改走 tOr(arenaSynergyI18nKey(...))，不再有
     (readSrc('src/renderer/src/overlayConstructed/arena.ts').match(/arenaSynergyI18nKey\(/g) ?? [])
       .length;
   assert.equal(n, 3);
-});
-
-/* ───────────────────────── P2-23：悬浮层缩放不再挪动手牌弧心 ───────────────────────── */
-
-test('P2-23：弧心横坐标与 overlayScale 无关（缩放只作用到圆球本身）', () => {
-  const arc = handMarksArcSize(1920, 1080);
-  assert.equal(arc.width, 1080);
-  assert.equal(arc.defaultX, 420);
-
-  // 修复前：整条 strip 被 scale()，.panel 的 transform-origin:top left 把弧心推到
-  // defaultX + scale·w/2；1920×1080 + scale 1.3 时右移 0.15×1080 = 162px。
-  const before = (scale: number) => arc.defaultX + (scale * arc.width) / 2;
-  assert.equal(before(1.3) - before(1), 162);
-
-  // 修复后：舞台 1:1，圆球 left = 50% + Xvh，圆心恒等于 left（translateX(-50%) + 缩放绕自身中心）
-  const after = (_scale: number) => arc.defaultX + arc.width / 2;
-  for (const s of [1, 1.3, 1.6, 0.8]) assert.equal(after(s), after(1));
-
-  // vh 偏移表本身与缩放无关：同一手牌数/位次恒定，不随 overlayScale 变
-  assert.deepEqual(handArcOffsetVh(5, 2), handArcOffsetVh(5, 2));
-  assert.equal(handArcOffsetVh(1, 0).leftVh, -6.2);
-});
-
-test('P2-23：renderHandMarks 清掉整条 transform，改写 --arc-scale；CSS 只缩放圆球', () => {
-  const src = readSrc('src/renderer/src/overlayConstructed/opp.ts');
-  assert.doesNotMatch(src, /strip\.style\.transform = `scale\(/);
-  assert.match(src, /strip\.style\.transform = '';/);
-  assert.match(src, /strip\.style\.setProperty\('--arc-scale', String\(s\.overlayScale\)\)/);
-
-  const css = readSrc('src/renderer/styles/overlay.css');
-  assert.match(
-    css,
-    /\.hand-marks-arc \.hand-chip-arc \{[^}]*transform: translateX\(-50%\) scale\(var\(--arc-scale, 1\)\);/,
-  );
-  assert.match(css, /\.hand-marks-arc \.hand-chip-arc \{[^}]*transform-origin: center center;/);
 });
 
 /* ───────────────────────── P2-24：全屏悬浮层不渲染拿不到焦点的搜索框 ───────────── */

@@ -264,7 +264,6 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   ui.deckPanel.classList.add('hidden');
   ui.oppPanel.classList.add('hidden');
   if (ui.bgPanel) ui.bgPanel.classList.add('hidden');
-  if (ui.handMarksStrip) ui.handMarksStrip.classList.add('hidden');
 
   const fontScale = state.settings.overlayFontScale ?? 1;
   const underCards = !ui.soloPanel;

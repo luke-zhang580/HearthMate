@@ -49,7 +49,6 @@ import {
   TURN_BUDGET_SEC,
   turnTimerTone,
   turnProgressPct,
-  handChipAgeOld,
   sortSecretCandidates,
   secretPossibleCount,
   handCostDelta,
@@ -87,13 +86,6 @@ import {
   maskTilePixel,
   hsArtTileUrl,
   hsArtTileCss,
-  handChipDerived,
-  handChipOriginClass,
-  handChipTurnLabel,
-  hsArtPortraitUrl,
-  handArcOffsetVh,
-  handMarksArcSize,
-  handMarksShouldShow,
   curveBarHeightPct,
   curveBarLabel,
   measureContentSpan,
@@ -121,12 +113,9 @@ import {
   deckMetaInMatch,
   deckInitialTotal,
   overlayFontPx,
-  oppHandSectionVisible,
-  oppCreatedHandCount,
   oppCreatedLinkKeys,
   remainingDeckLinkKeys,
   cardLinkedToOpp,
-  chipLinkedToDeck,
   showPossibleCount,
   oppDeckGuessVisible,
   bgPoolRaces,
@@ -148,7 +137,6 @@ import {
   cloudStatusDegraded,
   cloudStatusClock,
   simUnsupportedI18nKey,
-  handChipSlotLabel,
   arenaOfferScoreLabel,
   isArenaLiveGameType,
 } from '../../shared/overlay.js';
@@ -348,46 +336,8 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(maskTilePixel(1, 800, 48), 752);
   assert.equal(hsArtTileUrl('CS2_029'), 'https://art.hearthstonejson.com/v1/tiles/CS2_029.png');
   assert.ok(hsArtTileCss('A B').includes('A%20B'));
-  assert.equal(handChipDerived('created'), true);
-  assert.equal(handChipDerived('drawn', 'CS2_029'), true);
-  assert.equal(handChipDerived('drawn'), false);
-  assert.equal(handChipOriginClass('start'), 'origin-start');
   // Firestone：起手 M，其余为入手回合（非酒馆轮数）
-  assert.equal(handChipTurnLabel(3), '3');
-  assert.equal(handChipTurnLabel(0, 'start'), 'M');
-  assert.equal(handChipTurnLabel(1, 'start'), 'M');
-  assert.equal(handChipTurnLabel(10, 'drawn'), '10');
-  assert.ok(hsArtPortraitUrl('CS2_029').includes('/256x/CS2_029.jpg'));
-  assert.deepEqual(handMarksArcSize(1920, 1080), {
-    width: 1080,
-    height: 108,
-    defaultX: 420,
-    defaultY: 0,
-  });
   // Firestone 10 张手牌：首末偏移 ×0.2 vh
-  assert.deepEqual(handArcOffsetVh(10, 0), { leftVh: -21.6, topVh: 1 });
-  assert.deepEqual(handArcOffsetVh(10, 9), { leftVh: 10, topVh: 3.2 });
-  assert.deepEqual(handArcOffsetVh(1, 0), { leftVh: -6.2, topVh: 5.8 });
-  assert.equal(
-    handMarksShouldShow({
-      soloPanel: false,
-      overlayEnabled: true,
-      showOppHandMarks: true,
-      inGame: true,
-      handLen: 1,
-    }),
-    true,
-  );
-  assert.equal(
-    handMarksShouldShow({
-      soloPanel: true,
-      overlayEnabled: true,
-      showOppHandMarks: true,
-      inGame: true,
-      handLen: 1,
-    }),
-    false,
-  );
   assert.equal(curveBarHeightPct(3, 6), 50);
   assert.equal(curveBarLabel(7), '7+');
   assert.equal(measureContentSpan(10, 80, 20, 8), 98);
@@ -428,8 +378,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(cloudStatusClock(undefined, undefined), undefined);
   assert.equal(simUnsupportedI18nKey('anomaly'), 'bg.simUnsupported.anomaly');
   assert.equal(simUnsupportedI18nKey('nope'), 'bg.simUnsupported.unknown');
-  assert.equal(handChipSlotLabel(3), '3');
-  assert.equal(handChipSlotLabel(0), undefined);
   assert.equal(arenaOfferScoreLabel(61.2), '61.2');
   assert.equal(isArenaLiveGameType('GT_UNDERGROUND_ARENA'), true);
   assert.equal(isArenaLiveGameType('GT_RANKED'), false);
@@ -483,12 +431,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(deckMetaInMatch(false, true), true);
   assert.equal(deckInitialTotal([{ initial: 2 }, { initial: 1 }]), 3);
   assert.equal(overlayFontPx(1.2), 16);
-  assert.equal(oppHandSectionVisible(true, 0, 1), true);
-  assert.equal(oppHandSectionVisible(true, 0, 0), false);
-  assert.equal(
-    oppCreatedHandCount([{ origin: 'drawn' }, { origin: 'created' }, { creatorCardId: 'X' }]),
-    2,
-  );
   assert.deepEqual(
     oppCreatedLinkKeys({
       hand: [
@@ -512,12 +454,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   );
   assert.equal(cardLinkedToOpp('VAN_NEW1_034', ['NEW1_034']), true);
   assert.equal(cardLinkedToOpp('CS2_029', ['NEW1_034']), false);
-  assert.equal(
-    chipLinkedToDeck({ origin: 'created', possibleCards: [{ cardId: 'CORE_NEW1_034' }] }, [
-      'NEW1_034',
-    ]),
-    true,
-  );
   assert.equal(showPossibleCount(undefined, 2), true);
   assert.equal(showPossibleCount('TOK1', 2), false);
   assert.equal(oppDeckGuessVisible(true, false), false);
@@ -666,7 +602,4 @@ test('奥秘候选排序 / 计数、手牌费用差、对手手牌久持阈值',
   assert.equal(handCostDelta(2, 4), -2);
   assert.equal(handCostDelta(5, 4), 1);
   assert.equal(handCostDelta(4, undefined), 0);
-  assert.equal(handChipAgeOld(3), false);
-  assert.equal(handChipAgeOld(4), true);
-  assert.equal(handChipAgeOld(undefined), false);
 });

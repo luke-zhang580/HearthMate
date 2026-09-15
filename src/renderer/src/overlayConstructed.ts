@@ -9,5 +9,5 @@ export {
   type OverlayFpKey,
 } from './overlayConstructed/state.js';
 export { renderDeckPanel, patchDeckPanelValues } from './overlayConstructed/deck.js';
-export { renderHandMarks, renderOppPanel } from './overlayConstructed/opp.js';
+export { renderOppPanel } from './overlayConstructed/opp.js';
 export { renderArenaDraftPanel } from './overlayConstructed/arena.js';

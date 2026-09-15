@@ -330,13 +330,7 @@ test('sanitizeSettingsPatch: streamer 四键注册且 0-1 小数 pos 原样保�
 });
 
 test('SETTING_SCHEMA / sanitizeRatioPos: 像素位置与比例位置两种 kind；比例越界拒收而非透传（O-12）', () => {
-  for (const k of [
-    'overlayPosDeck',
-    'overlayPosOpp',
-    'overlayPosBg',
-    'overlayPosArena',
-    'overlayPosHandMarks',
-  ]) {
+  for (const k of ['overlayPosDeck', 'overlayPosOpp', 'overlayPosBg', 'overlayPosArena']) {
     assert.equal(SETTING_SCHEMA[k as keyof typeof SETTING_SCHEMA], 'posPx', k);
   }
   assert.equal(SETTING_SCHEMA.overlayPosStreamerMask, 'posRatio');

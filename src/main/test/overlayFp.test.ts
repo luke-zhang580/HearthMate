@@ -15,7 +15,6 @@ import {
   countersPatchPlan,
   fitMoreTotal,
   fitPopExtraRows,
-  handMarksFpSlice,
   invalidateFps,
   nextIgnoreSend,
   oppCreatedLinkKeySet,
@@ -182,7 +181,6 @@ const oppBase = (): OppInput => ({
     guess: ['g1'],
     history: { wins: 1 },
   },
-  deckLinkKeys: ['X1'],
   inGame: true,
   gameType: 'GT_RANKED',
   secrets: { count: 1 },
@@ -196,7 +194,6 @@ const oppBase = (): OppInput => ({
     showSecrets: true,
     showEffects: true,
     showPlayOrder: true,
-    showOppHand: true,
     showOppDeckGuess: true,
     showGrave: true,
     showCounters: true,
@@ -217,7 +214,6 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     'opp.deckCount': (s) => (s.opp.deckCount = 19),
     'opp.played': (s) => (s.opp.played = ['a', 'b']),
     'opp.summoned': (s) => (s.opp.summoned = ['t']),
-    'opp.hand': (s) => (s.opp.hand = ['h2']),
     'opp.mulliganCount': (s) => (s.opp.mulliganCount = 2),
     'opp.deck': (s) => (s.opp.deck = ['d2']),
     'opp.deckImported': (s) => (s.opp.deckImported = true),
@@ -226,7 +222,6 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     'opp.guess': (s) => (s.opp.guess = ['g2']),
     'opp.history': (s) => (s.opp.history = { wins: 2 }),
     // O-06 本体：我抽走联动牌后 chip linked 高亮必须重建
-    deckLinkKeys: (s) => (s.deckLinkKeys = []),
     inGame: (s) => (s.inGame = false),
     gameType: (s) => (s.gameType = 'GT_ARENA'),
     secrets: (s) => (s.secrets = { count: 2 }),
@@ -239,7 +234,6 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     showSecrets: (s) => (s.settings.showSecrets = false),
     showEffects: (s) => (s.settings.showEffects = false),
     showPlayOrder: (s) => (s.settings.showPlayOrder = false),
-    showOppHand: (s) => (s.settings.showOppHand = false),
     showOppDeckGuess: (s) => (s.settings.showOppDeckGuess = false),
     showGrave: (s) => (s.settings.showGrave = false),
     showCounters: (s) => (s.settings.showCounters = false),
@@ -252,42 +246,14 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
 
 test('oppPanelFpSlice：关掉的区块其数据不进指纹（不因不可见数据变化空转重建）', () => {
   const off = oppBase();
-  off.settings.showOppHand = false;
   off.settings.showSecrets = false;
   const a = fp(oppPanelFpSlice(off));
   const b = oppBase();
-  b.settings.showOppHand = false;
   b.settings.showSecrets = false;
   b.opp.hand = ['h9'];
-  b.deckLinkKeys = ['Z'];
   b.secrets = { count: 9 };
   assert.equal(fp(oppPanelFpSlice(b)), a);
 });
-
-/* ---------- O-01：弧形标记条切片 ---------- */
-
-type HandInput = Parameters<typeof handMarksFpSlice<{ cardId?: string; turn: number }[]>>[0];
-const handBase = (): HandInput => ({
-  lang: 'zh-CN',
-  hand: [{ cardId: 'A', turn: 1 }],
-  inGame: true,
-  overlayEnabled: true,
-  showOppHandMarks: true,
-  deckLinkKeys: ['A'],
-});
-
-test('handMarksFpSlice：手牌 / 显隐开关 / 联动键都进指纹', () => {
-  assertEveryFieldChangesFp('handMarksFpSlice', handBase, handMarksFpSlice, {
-    lang: (s) => (s.lang = 'en-US'),
-    hand: (s) => (s.hand = [{ turn: 2 }]),
-    inGame: (s) => (s.inGame = false),
-    overlayEnabled: (s) => (s.overlayEnabled = false),
-    showOppHandMarks: (s) => (s.showOppHandMarks = false),
-    deckLinkKeys: (s) => (s.deckLinkKeys = []),
-  });
-});
-
-/* ---------- O-05：退出重摆后对手列回到真实盘面 ---------- */
 
 test('bgCombatOppColumn：只有重摆模式内才用导入的假对手盘', () => {
   const real = { turn: 6, cards: [{ cardId: 'R' }] };

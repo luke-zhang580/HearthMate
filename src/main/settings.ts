@@ -52,8 +52,6 @@ export function defaultSettings(osLocale: string): AppSettings {
        `{ ...defaults, ...clean }` 里 clean 压过默认值。 */
     showOpponentPanel: true,
     showSecrets: true,
-    showOppHand: true,
-    showOppHandMarks: true,
     showCounters: false,
     counterModes: defaultCounterModes(), // 全 auto = uiModeCounterModes('normal', …)
     showGrave: true,
@@ -71,7 +69,6 @@ export function defaultSettings(osLocale: string): AppSettings {
     overlayPosOpp: { x: -1, y: -1 },
     overlayPosBg: { x: -1, y: -1 },
     overlayPosArena: { x: -1, y: -1 },
-    overlayPosHandMarks: { x: -1, y: -1 },
     overlaySizeDeck: { w: 280, h: -1 },
     overlaySizeOpp: { w: 280, h: -1 },
     notifyTurnFlash: true,

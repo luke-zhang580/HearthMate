@@ -22,8 +22,6 @@ export type UiMode = 'normal' | 'expert';
 export const UI_MODE_SHOW_KEYS = [
   'showOpponentPanel',
   'showSecrets',
-  'showOppHand',
-  'showOppHandMarks',
   'showCounters',
   'showGrave',
   'showTimer',
