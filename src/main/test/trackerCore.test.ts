@@ -144,44 +144,6 @@ test('T-05：我方对局中导入不再对生成牌离库多扣卡组条目', (
   tracker.dispose();
 });
 
-/* ------------------------------------------------------------------ T-06 */
-
-test('T-06：gameChangersVM 接受已算好的 effects / board，不再自行重算', () => {
-  const tracker = makeTracker();
-  tracker.feedPower(
-    [
-      ...header(),
-      ...fullEntity(40, 'A1', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=3'),
-    ],
-    false,
-  );
-  let effectsCalls = 0;
-  let boardCalls = 0;
-  const spy = tracker as unknown as {
-    effectsVM: () => unknown;
-    boardVM: () => unknown;
-  };
-  const origEffects = spy.effectsVM.bind(tracker);
-  const origBoard = spy.boardVM.bind(tracker);
-  spy.effectsVM = () => (effectsCalls++, origEffects());
-  spy.boardVM = () => (boardCalls++, origBoard());
-
-  const effects = tracker.effectsVM();
-  const board = tracker.boardVM();
-  effectsCalls = 0;
-  boardCalls = 0;
-  const reused = tracker.gameChangersVM({ effects, board });
-  assert.equal(effectsCalls, 0, '传入后不得重算 effectsVM');
-  assert.equal(boardCalls, 0, '传入后不得重算 boardVM');
-  // 结果与自行计算的一致
-  const recomputed = tracker.gameChangersVM();
-  assert.equal(effectsCalls, 1);
-  assert.equal(boardCalls, 1);
-  assert.deepEqual(reused, recomputed);
-  tracker.dispose();
-});
-
 /* ------------------------------------------------------------------ T-07 */
 
 test('T-07：英雄 dbf 在绑定卡组时解码一次，deckVM 不再每帧解码', () => {

@@ -76,8 +76,6 @@ function oppContentSlice(deckLinkKeys: readonly string[]): unknown {
       secretsKnown: s.secrets?.known ?? null,
       preview: st.overlayPreview,
       effects: s.effects?.opp ?? null,
-      // 关键牌普通模式搬去贴屏竖条：留在指纹里会让每次场上变化白重建整个面板
-      gameChangers: normal ? null : (s.gameChangers?.opp ?? null),
       board: s.board?.opp ?? null,
       grave: s.grave?.opp ?? null,
       // 奥秘助手与手牌推测普通模式不出：指纹按「开关关闭」计，口径与渲染处早退一致
@@ -449,11 +447,6 @@ function buildOppBody(
   }
 
   if (s.showEffects) {
-    const gcOpp = normal ? null : ui.gameChangersSection('opp');
-    if (gcOpp) {
-      setOrder(gcOpp, OPP_ORDER.keyCards);
-      body.append(gcOpp);
-    }
     const fxOpp = ui.effectsSection('opp');
     if (fxOpp) {
       setOrder(fxOpp, OPP_ORDER.board);

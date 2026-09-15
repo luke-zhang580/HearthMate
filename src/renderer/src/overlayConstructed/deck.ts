@@ -183,7 +183,6 @@ type DeckStructureMustCover = {
   secretsKnown: NonNullable<SecretVM['known']> | null;
   preview: boolean;
   effects: EffectVM[] | null;
-  gameChangers: GameChangerVM[] | null;
   session: SessionRecapVM | null;
   board: BoardMinionVM[] | null;
   grave: { mine: GraveCardVM[] | null; pools: GravePoolsVM | null } | null;
@@ -225,8 +224,6 @@ function deckStructureSlice(): unknown {
   }
   if (st.showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
   if (st.showEffects && s.effects?.mine) for (const e of s.effects.mine) ids.push(e.cardId);
-  if (st.showEffects && !normal && s.gameChangers?.mine)
-    for (const e of s.gameChangers.mine) ids.push(e.cardId);
   const secretsOnDeck = st.showSecrets && !normal && !st.showOpponentPanel;
   if (secretsOnDeck && s.secrets) {
     for (const c of s.secrets.candidates) ids.push(c.cardId);
@@ -290,7 +287,6 @@ function deckStructureSlice(): unknown {
     secretsKnown: secretsOnDeck ? (s.secrets?.known ?? null) : null,
     preview: st.overlayPreview,
     effects: st.showEffects ? (s.effects?.mine ?? null) : null,
-    gameChangers: st.showEffects && !normal ? (s.gameChangers?.mine ?? null) : null,
     session: st.showSession ? (s.session ?? null) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
     grave: st.showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
@@ -545,13 +541,8 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     }
   }
 
-  // §6.4 C 级折叠区块：关键牌 → 场上 → 入场序（抽牌概率 / 备牌 / 获得见下）
+  // §6.4 C 级折叠区块：场上 → 入场序（备牌 / 获得见下）
   if (liveState()!.settings.showEffects) {
-    const gcMine = normal ? null : ui.gameChangersSection('mine');
-    if (gcMine) {
-      setOrder(gcMine, DECK_ORDER.keyCards);
-      body.append(gcMine);
-    }
     const fxMine = ui.effectsSection('mine');
     if (fxMine) {
       setOrder(fxMine, DECK_ORDER.board);

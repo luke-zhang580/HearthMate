@@ -382,7 +382,7 @@ function buildFullState(): AppState {
 
 function buildState(): AppStateWire {
   const now = Date.now();
-  // 每帧只取一次（M-11 / T-19 / T-06）：gameVM 多处复用，effects / board 传给 gameChangersVM 不重算
+  // 每帧只取一次（M-11 / T-19 / T-06）：gameVM / effects / board 多处复用，不重算
   const game = appCtx.tracker.gameVM();
   const deck = withDeckRecord(appCtx.tracker.deckVM());
   const effects = appCtx.tracker.effectsVM();
@@ -561,7 +561,6 @@ function buildState(): AppStateWire {
     board,
     counters: appCtx.tracker.countersVM(),
     effects,
-    gameChangers: appCtx.tracker.gameChangersVM({ effects, board }),
     discover: (() => {
       const d = appCtx.tracker.discoverVM();
       if (!d) return null;

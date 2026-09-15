@@ -600,19 +600,6 @@ export interface EffectsVM {
 }
 
 /** 本局仍在场上改变对局的牌（任务/地标/传说随从/泰坦）；无则 null */
-export type GameChangerReason = 'quest' | 'location' | 'legendary' | 'titan' | 'objective';
-
-export interface GameChangerVM {
-  cardId: string;
-  name: string;
-  cost: number;
-  reason: GameChangerReason;
-}
-
-export interface GameChangersVM {
-  mine: GameChangerVM[];
-  opp: GameChangerVM[];
-}
 
 /** 战绩/剪贴板里的战棋随从快照（字段与模拟器载荷对齐） */
 export interface MatchBgCombatMinion extends BgMinionTraits {
@@ -1331,7 +1318,6 @@ export interface AppState {
   counters: CountersVM | null;
   effects: EffectsVM | null;
   /** 本局关键牌摘要；无则 null */
-  gameChangers: GameChangersVM | null;
   /** 发现/三选；无进行中的选择时为 null */
   discover: DiscoverVM | null;
   /** 今日会话；无战绩时仍给出 0-0 */

@@ -62,12 +62,6 @@ type EffectVM = import('../../shared/types.js').EffectVM;
 
 type EffectsVM = import('../../shared/types.js').EffectsVM;
 
-type GameChangerReason = GameChangerVM['reason'];
-
-type GameChangerVM = import('../../shared/types.js').GameChangerVM;
-
-type GameChangersVM = import('../../shared/types.js').GameChangersVM;
-
 type BgBoardCardVM = import('../../shared/types.js').BgBoardCardVM;
 
 type SimPayloadMinion = import('../../shared/types.js').SimMinion;

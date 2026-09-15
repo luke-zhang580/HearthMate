@@ -195,7 +195,6 @@ const oppBase = (): OppInput => ({
   secretsKnown: ['s1'],
   preview: false,
   effects: ['e'],
-  gameChangers: ['g'],
   board: ['b'],
   grave: ['gr'],
   settings: {
@@ -243,7 +242,6 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     secretsKnown: (s) => (s.secretsKnown = ['s2']),
     preview: (s) => (s.preview = true),
     effects: (s) => (s.effects = ['e2']),
-    gameChangers: (s) => (s.gameChangers = ['g2']),
     board: (s) => (s.board = ['b2']),
     grave: (s) => (s.grave = ['gr2']),
     showOpponentPanel: (s) => (s.settings.showOpponentPanel = false),

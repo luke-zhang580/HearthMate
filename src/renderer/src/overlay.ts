@@ -5,7 +5,7 @@ import { setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { getDrawStatsCollapsed, setDrawStatsCollapsed } from './overlayConstructed/deck.js';
 import { makeRenderScheduler } from './shared/schedule.js';
-import { renderKeyCards, renderSecretCandidates } from './overlayBoard.js';
+import { renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import {
   buildCardRow,
@@ -61,7 +61,6 @@ import {
   graveSection,
   effectsSection,
   playOrderSection,
-  gameChangersSection,
   discoverSection,
   mySecretsSection,
   currentHandSection,
@@ -94,8 +93,6 @@ const api = window.api as OverlayApi;
 /** 悬浮层分区折叠（默认展开） */
 const overlayFold = {
   secrets: false,
-  gcMine: false,
-  gcOpp: false,
   fxMine: false,
   fxOpp: false,
   poMine: false,
@@ -221,7 +218,6 @@ initOverlayConstructed({
   graveSection,
   effectsSection,
   playOrderSection,
-  gameChangersSection,
   discoverSection,
   mySecretsSection,
   currentHandSection,
@@ -254,16 +250,11 @@ initOverlayBg({
 });
 
 /**
- * 贴屏竖条（关键牌 + 奥秘候选）。gcOn=false / secOn=false 时对应渲染函数各自加 hidden
- * 并清空，所以隐藏路径也要走这里，指纹才不会和 DOM 脱节（同 O-01 的教训）。
- *
- * 这里**刻意不套外层指纹**：关键牌的进度 / 剩余次数 / 冷却只存在于 `state.effects`，
- * `GameChangerVM` 里一个都没有——一层只看 gameChangers/secrets 的外层指纹会把
- * 「任务进度 2/5 → 3/5」判成没变，把竖条冻在第一次渲染的值上。节流由
- * overlayBoard 内部那两份（已含 fx 字段的）指纹负责，单点即可。
+ * 贴屏浮窗（奥秘候选）。on=false 时渲染函数自己加 hidden 并清空，所以隐藏路径也要走
+ * 这里，指纹才不会和 DOM 脱节（同 O-01 的教训）。节流收在 overlayBoard 内部那份指纹上，
+ * 这里刻意不再套一层——外层指纹漏字段就会把内容冻住（D1 的教训）。
  */
-function renderOverlayBoard(gcOn: boolean, secOn: boolean): void {
-  renderKeyCards(gcOn ? (state?.gameChangers ?? null) : null, gcOn);
+function renderOverlayBoard(secOn: boolean): void {
   renderSecretCandidates(secOn ? (state?.secrets ?? null) : null, secOn);
 }
 
@@ -325,7 +316,7 @@ function renderOverlayFrame(): void {
     // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
     invalidateOverlayFps(['hand', 'arena']);
     // 主播模式全屏层只承载遮罩：贴屏竖条跟 deck/opp/手牌条一样收起
-    renderOverlayBoard(false, false);
+    renderOverlayBoard(false);
     if (cardPopCtl.activeCardId()) hideCardPop();
     renderStreamerMasks();
     return;
@@ -386,12 +377,11 @@ function renderOverlayFrame(): void {
   const oppDirty = drafting ? false : renderOppPanel();
   const bgDirty = drafting ? false : renderBgPanel();
   const handDirty = drafting ? false : renderHandMarks();
-  // 贴屏竖条只属于全屏战场视图：独立面板窗（?panel=）与选秀期都不出。
-  // soloPanel / overlayEnabled / inGame 三项与手牌弧形条 handMarksShouldShow 同口径——
-  // 少了 inGame，对局结束回到炉石主界面时这两块会继续糊在屏幕中央。
-  // 两块各吃自己的模块开关：把「显示内容」拉到简洁（show* 全关）必须真的关掉它们。
+  // 贴屏浮窗只属于全屏战场视图：独立面板窗（?panel=）与选秀期都不出。
+  // soloPanel / overlayEnabled / inGame 三项与手牌弧形条同口径——少了 inGame，
+  // 对局结束回到炉石主界面时它会继续糊在屏幕中央。showSecrets 关掉时也必须真的不出。
   const boardBase = normal && !soloPanel && !drafting && !!s.overlayEnabled && state.game.inGame;
-  renderOverlayBoard(boardBase && !!s.showEffects, boardBase && !!s.showSecrets);
+  renderOverlayBoard(boardBase && !!s.showSecrets);
   renderStreamerMasks();
 
   // 思考时间每秒变，不进内容指纹；跳过重建时只改这一行文本
@@ -654,7 +644,6 @@ function blockToggles(name: ToolPanelName): BlockToggle[] {
         collapsed: () => getDrawStatsCollapsed(),
         toggle: () => setDrawStatsCollapsed(!getDrawStatsCollapsed()),
       },
-      foldRow(t('overlay.gameChangers'), 'gcMine'),
       foldRow(t('overlay.effects'), 'fxMine'),
       foldRow(t('overlay.playOrderMine'), 'poMine'),
       {
@@ -667,7 +656,6 @@ function blockToggles(name: ToolPanelName): BlockToggle[] {
   if (name === 'opp') {
     return [
       foldRow(t('overlay.secrets'), 'secrets'),
-      foldRow(t('overlay.gameChangers'), 'gcOpp'),
       foldRow(t('overlay.effects'), 'fxOpp'),
       foldRow(t('overlay.playOrderOpp'), 'poOpp'),
       {

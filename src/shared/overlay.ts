@@ -1670,7 +1670,6 @@ interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
   secretsKnown: unknown;
   preview: boolean;
   effects: unknown;
-  gameChangers: unknown;
   board: unknown;
   grave: unknown;
   settings: {
@@ -1744,7 +1743,6 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
     secretsKnown: st.showSecrets ? input.secretsKnown : null,
     preview: input.preview,
     effects: st.showEffects ? input.effects : null,
-    gameChangers: st.showEffects ? input.gameChangers : null,
     board: st.showPlayOrder ? input.board : null,
     grave: st.showGrave ? input.grave : null,
     showOpponentPanel: st.showOpponentPanel,

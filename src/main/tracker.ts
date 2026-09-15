@@ -52,7 +52,6 @@ import type {
   DeckVM,
   EffectVM,
   EffectsVM,
-  GameChangersVM,
   GameVM,
   GraveVM,
   BoardVM,
@@ -62,7 +61,6 @@ import type {
   SecretVM,
 } from './types';
 import { cardIdLookupKeys } from './firestonePack';
-import { gameChangersFrom } from './gameChangers';
 import {
   DeckIndex,
   EFFECT_KIND_ORDER,
@@ -1025,22 +1023,6 @@ export class Tracker
     return { mine, opp };
   }
 
-  /**
-   * 关键牌摘要。buildState 已算过 effects / board 时传入复用（T-06），不再每帧重算三遍。
-   * 未传时自行计算（测试 / 其它调用方）。
-   */
-  gameChangersVM(pre?: {
-    effects?: EffectsVM | null;
-    board?: BoardVM | null;
-  }): GameChangersVM | null {
-    return gameChangersFrom({
-      effects: pre?.effects !== undefined ? pre.effects : this.effectsVM(),
-      board: pre?.board !== undefined ? pre.board : this.boardVM(),
-      playedMine: this.playedList(this.cs.myPlayed),
-      playedOpp: this.playedList(this.cs.oppPlayed),
-      lookup: (id) => this.cardsDb.get(id),
-    });
-  }
   dbfOf(cardId: string): number | null {
     return this.csOps.dbfOf(cardId);
   }
@@ -1057,10 +1039,6 @@ export class Tracker
 
   private dropStaleBrawlDeck(): void {
     this.deckOps.dropStaleBrawlDeck();
-  }
-
-  private playedList(map: Map<string, number>): { cardId: string; name: string; count: number }[] {
-    return this.matchOps.playedList(map);
   }
 
   private logTimestamp(logTime?: string): number | undefined {

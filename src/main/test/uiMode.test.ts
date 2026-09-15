@@ -85,46 +85,40 @@ test('模式判定一律写 !== expert —— 缺 state 时必须安全地落到
   assert.deepEqual(bad, [], `这些判定在缺值时会倒向专家：\n${bad.join('\n')}`);
 });
 
-/* ───────────────── 关键牌五分类 ───────────────── */
+/* ───────────────── 关键牌已彻底移除 ───────────────── */
 
-test('关键牌五类各有自己的图标，且都能在 sprite 里解析到（形状是主通道）', () => {
-  const board = read('src/renderer/src/overlayBoard.ts');
-  const map = board.slice(board.indexOf('GC_REASON_ICON'));
-  const pairs = [
-    ...map.matchAll(/(quest|location|legendary|titan|objective):\s*'(i-[a-z0-9-]+)'/g),
-  ];
-  assert.equal(pairs.length, 5, `五类映射只找到 ${pairs.length} 条`);
-  const icons = pairs.map((p) => p[2]!);
-  assert.equal(new Set(icons).size, 5, `五类图标有重复：${icons.join(', ')}——颜色可以重，形状不行`);
-  const syms = new Set(
-    [...read('src/renderer/icons.svg').matchAll(/<symbol id="(i-[a-z0-9-]+)"/g)].map((m) => m[1]),
+test('关键牌（gameChangers）已彻底移除 —— 留半截比没有更糟', () => {
+  const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
+    (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(syms.size > 80, `sprite 只解析到 ${syms.size} 枚，扫描不作数`);
-  for (const ic of icons) assert.ok(syms.has(ic), `icons.svg 缺 ${ic}`);
-});
-
-test('普通模式下关键牌不进面板，改由战场竖条呈现', () => {
-  const hud = read('src/renderer/src/overlayHud.ts');
-  const at = hud.indexOf('export function gameChangersSection');
-  assert.ok(at > 0, '找不到 gameChangersSection');
-  // 闸必须在取 list 之前，否则普通模式仍会白算一遍
-  const head = hud.slice(at, at + 700);
-  assert.match(head, /uiMode !== 'expert'\)\s*return null;/, 'gameChangersSection 缺普通模式早退');
-  const board = read('src/renderer/src/overlayBoard.ts');
-  for (const fn of ['renderKeyCards', 'renderSecretCandidates'])
-    assert.match(board, new RegExp(`export function ${fn}\\(`), `overlayBoard 缺导出 ${fn}`);
+  assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  const hits = files.filter((f) =>
+    /gameChanger/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')),
+  );
+  assert.deepEqual(hits, [], `仍引用 gameChangers：${hits.join(', ')}`);
+  for (const rel of [
+    'locales/zh-CN.json',
+    'locales/en-US.json',
+    'src/renderer/overlay.html',
+    'src/renderer/styles/overlay.css',
+  ])
+    assert.doesNotMatch(read(rel), /gameChanger|gc-strip|gc-card/i, `${rel} 仍有关键牌残留`);
+  // 三枚只为五分类加的图标随之退场
+  const sprite = read('src/renderer/icons.svg');
+  for (const ic of ['i-quest"', 'i-titan"', 'i-target"'])
+    assert.ok(!sprite.includes(`id="${ic}`), `icons.svg 仍有 ${ic}`);
 });
 
 /* ───────────────── 战场宿主节点 ───────────────── */
 
 test('战场部件的宿主节点都在，且初始 hidden（TS 侧一律「缺节点就跳过」）', () => {
   const html = read('src/renderer/overlay.html');
-  for (const id of ['gc-mine', 'gc-opp', 'secret-cands']) {
+  for (const id of ['secret-cands']) {
     const re = new RegExp(`id="${id}"[^>]*class="[^"]*hidden`);
     assert.match(html, re, `overlay.html 缺 #${id}，或它没带 hidden`);
   }
-  // 这三个节点不该带 data-i18n：内容全由 TS 渲染，applyI18n 会把子节点抹掉
-  for (const id of ['gc-mine', 'gc-opp', 'secret-cands']) {
+  // 这个节点不该带 data-i18n：内容全由 TS 渲染，applyI18n 会把子节点抹掉
+  for (const id of ['secret-cands']) {
     const tag = html.slice(html.indexOf(`id="${id}"`) - 200, html.indexOf(`id="${id}"`) + 200);
     assert.doesNotMatch(tag, new RegExp(`id="${id}"[^>]*data-i18n`), `#${id} 不该带 data-i18n`);
   }
@@ -132,15 +126,15 @@ test('战场部件的宿主节点都在，且初始 hidden（TS 侧一律「缺�
 
 test('战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击', () => {
   const css = read('src/renderer/styles/overlay.css');
-  const at = css.indexOf('.gc-strip');
-  assert.ok(at > 0, 'overlay.css 缺 .gc-strip');
-  const block = css.slice(at, at + 2600);
-  assert.match(block, /pointer-events:\s*none/, '.gc-strip 必须 pointer-events: none');
+  const at = css.indexOf('.secret-cands {');
+  assert.ok(at > 0, 'overlay.css 缺 .secret-cands');
+  const block = css.slice(at, at + 1600);
+  assert.match(block, /pointer-events:\s*none/, '.secret-cands 必须 pointer-events: none');
 });
 
 /* ───────────────── 战场部件的闸门与节流（D1 / D2 / D6） ───────────────── */
 
-test('贴屏竖条闸门：inGame + 各自的模块开关，且不得再套外层指纹', () => {
+test('贴屏浮窗闸门：inGame + showSecrets，且不得再套外层指纹', () => {
   const ov = read('src/renderer/src/overlay.ts');
   const at = ov.indexOf('const boardBase =');
   assert.ok(at > 0, 'overlay.ts 缺 boardBase 闸门');
@@ -150,25 +144,14 @@ test('贴屏竖条闸门：inGame + 各自的模块开关，且不得再套外�
   assert.match(gate, /!soloPanel/, 'boardBase 缺 soloPanel');
   assert.match(gate, /!drafting/, 'boardBase 缺 drafting');
   assert.match(gate, /overlayEnabled/, 'boardBase 缺 overlayEnabled');
-  // 两块各吃自己的模块开关：简洁档（show* 全关）必须真的关掉它们
-  assert.match(gate, /boardBase && !!s\.showEffects/, '关键牌竖条未吃 showEffects');
+  // 简洁档（show* 全关）必须真的关掉它
   assert.match(gate, /boardBase && !!s\.showSecrets/, '奥秘候选浮窗未吃 showSecrets');
 
-  // 进度 / 剩余次数 / 冷却只在 state.effects 里，GameChangerVM 一个都没有：
-  // renderOverlayBoard 一旦自带指纹早退，进度变化就会被判成「没变」，竖条冻住。
+  // 外层指纹漏字段会把内容冻住（D1 的教训）：节流单点收在 overlayBoard 内部那份上。
   const fnAt = ov.indexOf('function renderOverlayBoard(');
   assert.ok(fnAt > 0, '找不到 renderOverlayBoard');
   const body = ov.slice(fnAt, ov.indexOf('\n}', fnAt));
   assert.doesNotMatch(body, /contentFp|lastBoardFp/, 'renderOverlayBoard 不得自带指纹早退（D1）');
-});
-
-test('关键牌竖条的指纹含 effects 字段 —— 它是这块唯一的节流闸', () => {
-  const board = read('src/renderer/src/overlayBoard.ts');
-  const at = board.indexOf('function renderKeyCardSide(');
-  assert.ok(at > 0, '找不到 renderKeyCardSide');
-  const fn = board.slice(at, at + 900);
-  for (const field of ['progress', 'total', 'uses', 'cooldown'])
-    assert.match(fn, new RegExp(`fx\\?\\.${field}`), `renderKeyCardSide 指纹缺 fx.${field}`);
 });
 
 /* ───────────────── 模式补丁的口径单源（D4 / D5） ───────────────── */

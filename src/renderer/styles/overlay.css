@@ -2227,16 +2227,15 @@ body.solo-panel .resize-grip {
   border-color: var(--hm-warn-line);
 }
 
-/* ===== 战场部件：关键牌竖条 / 奥秘候选浮窗 =====
-   这三块都**不在 .panel 里**：不吃 .panel 的 transform: scale(--overlay-scale)、不吃玻璃底与
+/* ===== 战场部件：奥秘候选浮窗 =====
+   这块**不在 .panel 里**：不吃 .panel 的 transform: scale(--overlay-scale)、不吃玻璃底与
    职业色带，而是像 .arena-draft-stage 一样直接贴在游戏画面上。所以落位一律 vh（跟着分辨率缩放，
    §6 悬浮层口径），只有「躲开面板默认落位」的横向下限被迫带一个 px（见 --board-inset）。
 
-   压层：不写 z-index —— 与 .panel 同属第 1 档按 DOM 序互叠；新节点排在 #hand-marks 之后，
+   压层：不写 z-index —— 与 .panel 同属第 1 档按 DOM 序互叠；节点排在 #hand-marks 之后，
    因而落在面板之上、主播遮罩（--z-streamer-mask）与 #card-pop 之下，与文件头的三档表一致。
    pointer-events: none 是硬要求：overlayFrame.updateIgnoreAt 用 elementFromPoint 决定穿透，
-   这三块一旦可命中，游戏中间那片区域的点击就会被悬浮层吞掉。 */
-.gc-strip,
+   它一旦可命中，游戏中间那片区域的点击就会被悬浮层吞掉。 */
 .secret-cands {
   position: absolute;
   /* 离屏边的横向留白。面板默认落位（overlay.ts positionPanel）：对手面板 left 28 + 宽 280，
@@ -2247,7 +2246,7 @@ body.solo-panel .resize-grip {
   --board-inset: max(34vh, 332px);
   /* 字号基准也走 vh：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
      分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。
-     这里额外乘 --overlay-scale：这两块不在 .panel 里、吃不到那条 transform: scale()，
+     这里额外乘 --overlay-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
      不乘的话「悬浮层大小」对它们完全无效——一个叫这个名字的设置项不该管不着屏上的部件。
      宽度与内距全是 em，乘进字号等价于整块缩放。 */
   --fs: calc(1.3vh * var(--overlay-font-scale, 1) * var(--overlay-scale, 1));
@@ -2265,147 +2264,20 @@ body.solo-panel .resize-grip {
 
 /* 块内后代（尤其 tokens.css 的 `.row .name` / `.gem`，奥秘候选行直接复用它们）都写着
    面板那条兜底公式 `max(var(--fs), calc(9px / var(--overlay-scale, 1)))`。那个分母是给被
-   `transform: scale()` 缩过的 `.panel` 做的补偿；这三块没有 transform，除一次反而会在
+   `transform: scale()` 缩过的 `.panel` 做的补偿；这块没有 transform，除一次反而会在
    0.7 档把下限抬到 12.9px —— 比容器字号本身还大。就地把 `--overlay-scale` 置 1，
    让那条公式在本块内退化成真实的 9px 下限；本块整体的缩放已经乘进上面的 `--fs` 了。
    不能写在容器自己身上：那样上面那行的 `var(--overlay-scale)` 会先读到这个 1。 */
-.gc-strip *,
 .secret-cands * {
   --overlay-scale: 1;
 }
 
 /* JS 清空内容后忘了加 hidden 时不要留一个空盒子在场上（.hidden 仍是主开关） */
-.gc-strip:empty,
 .secret-cands:empty {
   display: none;
 }
 
-/* 我方关键牌贴我方英雄一侧（下半场，bottom 锚点让条随牌数向上长），
-   对手的贴对手一侧（上半场）。13vh 的上边界同时让开手牌弧形条（高 = 0.1×游戏高）。 */
-.gc-strip {
-  left: var(--board-inset);
-  bottom: 13vh;
-  display: flex;
-  flex-direction: column;
-  /* 关键牌超过 max-height 时，被裁掉的应该是离英雄最远的那几张：
-     贴底的条向上溢出（flex-end），贴顶的条向下溢出（flex-start）。 */
-  justify-content: flex-end;
-  gap: 0.35em;
-  width: 15em;
-  max-height: 30vh;
-  overflow: hidden;
-}
-
-.gc-strip.gc-opp {
-  top: 13vh;
-  bottom: auto;
-  justify-content: flex-start;
-}
-
-/* --gc 是 JS 按五类写进来的 rgb 三元组（逗号式，如 "224,161,58"）。
-   形状（.gc-head 的图标）才是主通道，这里的颜色只是副通道（FINAL-SPEC §4.1）。 */
-.gc-card {
-  /* JS 漏写 --gc 时的中性兜底：没有它，rgba(var(--gc),…) 会整条声明失效、边框退回 currentColor。
-     这是「强调色」不是面积色，所以允许字面三元组（面积色仍一律走 --hm-surface-rgb）。 */
-  --gc: 150, 155, 170;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2em;
-  padding: 0.35em 0.5em;
-  border-radius: var(--hm-radius-md);
-  border: 1px solid rgba(var(--gc), 0.5);
-  /* 卡图由 JS 写 background-image：此处只能写 background-color，用 background 简写会把卡图清掉 */
-  background-color: rgba(var(--hm-surface-rgb) / 0.72);
-  background-position: right 0 top 32%;
-  background-size: auto 100%;
-  background-repeat: no-repeat;
-  box-shadow: var(--hm-shadow-chip);
-  overflow: hidden;
-}
-
-/* 左浓右淡：卡图留在右侧，左边压实到几乎不透明，保住牌名与类名可读 */
-.gc-card .shade {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    to right,
-    rgba(var(--hm-shade-rgb) / 0.98) 34%,
-    rgba(var(--hm-shade-rgb) / 0.6) 70%,
-    rgba(var(--hm-shade-rgb) / 0.06)
-  );
-}
-
-/* .shade 是铺满整卡的 absolute 层，会盖住同级内容 —— 实际内容都要抬一层（与 .row 同规矩） */
-.gc-card > *:not(.shade) {
-  position: relative;
-  z-index: 1;
-}
-
-.gc-card .gc-head {
-  display: flex;
-  align-items: center;
-  gap: 0.25em;
-  --fs: 0.78em;
-  font-size: max(var(--fs), var(--fs-min));
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: rgb(var(--gc));
-}
-
-/* 图标是主通道，必须跟着字号走；tokens.css 的 .ic 是 16px 死值，在这里会把行撑歪 */
-.gc-card .gc-head .ic {
-  width: 1.15em;
-  height: 1.15em;
-  vertical-align: -0.15em;
-}
-
-.gc-card .gc-head span {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* 进度 / 次数靠右：右边正好是卡图最亮的一侧，故加粗 + 继承类色，别让它糊进画里 */
-.gc-card .gc-head em {
-  margin-left: auto;
-  flex: none;
-  font-style: normal;
-  font-weight: 700;
-}
-
-.gc-card .gc-name {
-  --fs: 0.95em;
-  font-size: max(var(--fs), var(--fs-min));
-  font-weight: 600;
-  color: var(--hm-text-on-tile);
-  text-shadow: var(--hm-text-shadow);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.gc-card .gc-bar {
-  height: 0.28em;
-  min-height: 2px;
-  border-radius: var(--hm-radius-pill);
-  background: rgba(var(--hm-surface-rgb) / 0.55);
-  overflow: hidden;
-}
-
-.gc-card .gc-bar > i {
-  display: block;
-  height: 100%;
-  /* 两种驱动都吃：JS 写内联 style.width（.readiness-bar 口径）或写 --p 0–1（.turn-progress 口径）。
-     两个都没写时是 0 宽 —— 宁可看不见，也不要拿一条满格进度条骗人。 */
-  width: calc(var(--p, 0) * 100%);
-  background: rgb(var(--gc));
-}
-
-/* 奥秘候选：贴对手一侧、放在与关键牌条镜像的另一列，同样让开两块面板的默认落位。
+/* 奥秘候选：贴对手一侧，让开两块面板的默认落位。
    行骨架直接复用 tokens.css 的 .secret-row，这里只补浮窗容器与「已排除」的表现。 */
 .secret-cands {
   right: var(--board-inset);
@@ -2433,21 +2305,3 @@ body.solo-panel .resize-grip {
 /* 已排除的候选**留在原地不移除**（位置是用户的记忆锚点，抽走会让整列上移、让人对错行）；
    「压暗 + 灰度 + 删除线」直接吃 .row.secret-row.excluded —— 那两条规则在 overlay.css
    与 tokens.css 里都没有 .panel 限定，浮窗里现成可用，不必另造同义类名。 */
-
-/* 浅色底：shade 跟着 --hm-surface-rgb 变浅，白字会糊在卡图上（tokens.css 对 .row .name
-   是给文字加底片，这里没有 span 可套，直接换回正文色更稳） */
-html[data-base='light'] .gc-card .gc-name {
-  color: var(--hm-text);
-  text-shadow: none;
-}
-/* 五类色是按深底调的（金 224,161,58 在浅底上只有约 2.3:1）。类名与进度条在浅色下
-   压深 42% 再用，形状通道（图标）不变，所以类别仍分得开。 */
-html[data-base='light'] .gc-card .gc-head {
-  color: color-mix(in srgb, rgb(var(--gc)) 58%, #000);
-}
-html[data-base='light'] .gc-card .gc-bar > i {
-  background: color-mix(in srgb, rgb(var(--gc)) 58%, #000);
-}
-html[data-base='light'] .gc-card {
-  border-color: color-mix(in srgb, rgb(var(--gc)) 62%, transparent);
-}

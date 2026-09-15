@@ -25,7 +25,6 @@ export interface OverlayConstructedHost {
   graveSection(side: 'mine' | 'opp'): HTMLElement | null;
   effectsSection(side: 'mine' | 'opp'): HTMLElement | null;
   playOrderSection(side: 'mine' | 'opp'): HTMLElement | null;
-  gameChangersSection(side: 'mine' | 'opp'): HTMLElement | null;
   discoverSection(): HTMLElement | null;
   mySecretsSection(): HTMLElement | null;
   currentHandSection(): HTMLElement | null;
