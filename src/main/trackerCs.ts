@@ -426,12 +426,13 @@ export class CsOps {
         this.cs.activeSecrets.delete(ev.entityId);
         this.cs.secretCreators.delete(ev.entityId);
         this.cs.oppKnownSecrets.delete(ev.entityId);
-        if (ev.cardId) this.cs.mySecretCards.set(ev.entityId, ev.cardId);
+        // 同样只收真·奥秘：偷取链路也可能搬动任务线实体
+        if (this.isSecretCard(ev.cardId)) this.cs.mySecretCards.set(ev.entityId, ev.cardId);
       } else if (fromMe) {
         // 我方奥秘被偷：清幽灵条目，记入对手活跃奥秘；身份对我已知则登记 known
         this.cs.mySecretCards.delete(ev.entityId);
         this.cs.activeSecrets.set(ev.entityId, new Set());
-        if (ev.cardId) this.cs.oppKnownSecrets.set(ev.entityId, ev.cardId);
+        if (this.isSecretCard(ev.cardId)) this.cs.oppKnownSecrets.set(ev.entityId, ev.cardId);
       }
     }
   }
@@ -728,12 +729,11 @@ export class CsOps {
     this.cs.activeSecrets.delete(ev.entityId);
     this.cs.secretCreators.delete(ev.entityId);
     this.cs.oppKnownSecrets.delete(ev.entityId);
-    // 偷取瞬间可能无 cardId，SHOW_ENTITY 后补揭示时再登记我方奥秘（任务类不收，见 isQuestCard）
+    // 偷取瞬间可能无 cardId，SHOW_ENTITY 后补揭示时再登记我方奥秘（只收真·奥秘，见 isSecretCard）
     if (
       ev.zone === 'SECRET' &&
       ev.controller === this.cs.myPlayerId &&
-      ev.cardId &&
-      !this.isQuestCard(ev.cardId)
+      this.isSecretCard(ev.cardId)
     ) {
       this.cs.mySecretCards.set(ev.entityId, ev.cardId);
     }
@@ -1292,22 +1292,33 @@ export class CsOps {
   }
 
   /**
-   * 任务 / 任务线 / 支线任务也住在 SECRET 区（炉石就是这么放的），但它们不是奥秘。
-   * 同一个实体在别处已经被登记成 `kind: 'quest'` 的 effect，奥秘这边再收一份，
-   * 就会让「传说任务」出现在「我方奥秘」列表里（真机报障）。
+   * 真·奥秘的**正向**判定：SPELL 且 mechanics 含 SECRET。
+   * 与 cards.ts 的奥秘池、hs/secrets.ts 的关联卡判定同一口径（那两处早就是这么认的）。
+   *
+   * 为什么必须正向判定：SECRET 分区里住的**不只有奥秘**——任务、任务线及其各个后续阶段
+   * （SW_450 / SW_450t / SW_450t2 …）、支线任务都在这儿。先前那版写的是「排除任务机制」，
+   * 依赖那些牌被标了 QUEST / QUESTLINE / SIDEQUEST；只要有一张没标（任务线的后续阶段
+   * 尤其常见），就会漏网变成「我方奥秘」——真机上「我方奥秘 · 寻求指引」就是这么来的。
+   *
+   * 分两档，避免「卡牌库缺一张就静默丢奥秘」：
+   *   · 查得到 → 必须是 SPELL + SECRET（任务线及其阶段在这一档被挡住）；
+   *   · 查不到（新系列 / 下载失败 / 未收录）→ 无从判断，按旧口径收下。
+   * 第二档不会让任务漏回来：真机上出问题的那张任务线是**查得到**的
+   * （面板上名字和费用都正常显示），所以它走的是第一档。
    */
-  private isQuestCard(cardId: string | undefined): boolean {
+  private isSecretCard(cardId: string | undefined): boolean {
     if (!cardId) return false;
-    return !!this.cardsDb.get(cardId)?.mechanics?.some((m) => QUEST_MECHANICS.has(m));
+    const card = this.cardsDb.get(cardId);
+    if (!card) return true;
+    return card.type === 'SPELL' && !!card.mechanics?.includes('SECRET');
   }
 
   /** 奥秘区跟踪：对手盖下隐藏奥秘 / 奥秘离区 */
   applySecretsZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
     if (
       ev.to === 'SECRET' &&
-      ev.cardId &&
       ev.controller === this.cs.myPlayerId &&
-      !this.isQuestCard(ev.cardId)
+      this.isSecretCard(ev.cardId)
     ) {
       this.cs.mySecretCards.set(ev.entityId, ev.cardId);
     } else if (ev.to === 'SECRET' && !ev.cardId && ev.controller === this.cs.myPlayerId) {

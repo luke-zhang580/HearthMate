@@ -43,6 +43,9 @@ function fixtureHeader(): string[] {
 function makeTracker(): Tracker {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
+    // 镜像实体：真·法师奥秘（SPELL + SECRET）。此前这张牌压根没进夹具卡牌库，
+    // 「我方盖下奥秘列出名字」那条是靠「查不到就收下」蒙过去的，证明不了正路。
+    { id: 'EX1_294', dbfId: 1099, name: '镜像实体', cost: 3, type: 'SPELL', mechanics: ['SECRET'] },
     {
       id: 'CS2_029',
       dbfId: 1001,
