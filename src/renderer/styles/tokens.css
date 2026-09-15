@@ -2244,11 +2244,11 @@ dialog.hm-modal .actions {
 }
 
 /* ---- 设置行 ---- */
+/* 粘顶三件套（position/top/align-self）一律由 .is-sticky 提供，这里不再复制一份——
+   复制出来的那份没挂类名，main.css 里「窄屏取消 sticky」的 .tab > .is-sticky 扫不到它，
+   单列布局下左栏就会钉在 72px 不动、让正文整段从它底下滑过去。 */
 .settings-nav {
   width: 168px;
-  position: sticky;
-  top: 72px;
-  align-self: start;
   display: flex;
   flex-direction: column;
   gap: 2px;

@@ -3199,7 +3199,7 @@
               </button>
             </div>
           </div>
-          <nav class="settings-nav col-4">
+          <nav class="settings-nav col-4 is-sticky">
             <button type="button" class="nav-btn" data-group="appearance">
               <svg class="ic" aria-hidden="true"><use href="#i-palette"></use></svg
               ><span data-i18n="settings.group.appearance"></span>
@@ -3239,7 +3239,10 @@
           <div class="card settings col-8">
             <details class="settings-fold" data-group="appearance" open>
               <summary><h2 data-i18n="settings.group.appearance"></h2></summary>
-              <aside class="skin-preview is-sticky" id="skin-preview"></aside>
+              <!-- 不挂 .is-sticky：那个类是给 .tab 的直接子栅格列用的（窄屏由 .tab > .is-sticky 取消）。
+                   这里它在折叠组的块流里，既够不着取消规则，也没有任何人给它预留槽位——
+                   粘住之后 240×140 的框会直接压在「基底 / 背景 / 遮罩强度 / 模糊」等行的标签上。 -->
+              <aside class="skin-preview" id="skin-preview"></aside>
               <div class="skin-presets" id="skin-presets"></div>
               <div class="setting-row row" data-new-in="0.9.1">
                 <span class="lbl" data-i18n="skin.base"></span>

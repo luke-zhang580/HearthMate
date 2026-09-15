@@ -124,6 +124,24 @@ nav {
   .tab > .is-sticky {
     position: static;
   }
+
+  /* 单列后设置页左栏分组导航改横向排布：竖着摆会在正文上方白占一屏三分之一。
+     .nav-btn 基础规则是 width:100%（那是给主侧栏写的），横排时必须让它按内容宽，
+     否则 flex-wrap 会每行只放得下一枚。 */
+  .tab > .settings-nav {
+    width: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+
+  .tab > .settings-nav .nav-btn {
+    width: auto;
+  }
+
+  .tab > .settings-nav .settings-nav-advanced {
+    margin-left: auto;
+  }
 }
 
 /* 820 宽：内容区 padding 16 20，页头不再 sticky（§5.1 / §2.3） */
