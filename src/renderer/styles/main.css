@@ -1073,13 +1073,22 @@ tr.match-detail-row td {
 }
 
 /* tokens.css 的悬浮层卡牌行规则 `.row` 与设置行的 `class="setting-row row"` 同名同特异性，
-   且 .row 在 tokens.css 里更靠后 —— 这里按行本义还原底色 / 文字 / 裁剪（行高、边线在 .setting-row）。 */
+   且 .row 在 tokens.css 里更靠后 —— 这里按行本义还原底色 / 文字 / 裁剪（边线仍在 .setting-row）。
+
+   **行高也必须在这里还原**：`.row` 是悬浮层的定高卡牌行，写了
+   `height: calc(var(--row-h) * var(--body-zoom))`（27px）与 `min-height: 0`，
+   两条都压过 `.setting-row` 的 `min-height`。结果是每条设置行都被钉成 27px 的定高盒，
+   内容一超过就整段溢出压在下一行上——换行的标签溢 4px、带 hint 的行溢 37px、
+   `.col` 行（炉石目录 / OBS 地址 / Twitch 令牌等 8 条，输入框自成一行）溢 47–87px。
+   行高归还给内容：下限仍取 .setting-row 的 --setting-row-h，高度由内容撑。 */
 .settings .row {
   background: none;
   color: inherit;
   border-radius: 0;
   overflow: visible;
   cursor: auto;
+  height: auto;
+  min-height: var(--setting-row-h);
 }
 
 .settings .row.col {

@@ -1,7 +1,18 @@
 /**
- * 「粘顶列」的布局锁（源码锁；渲染层进不了 .test-dist，Electron 在 CI 里起不来）。
+ * 设置页布局锁（源码锁；渲染层进不了 .test-dist，Electron 在 CI 里起不来）。
  *
- * 由来：设置页在真机上整页糊成一团——左栏分组导航钉在 72px 不动，正文整段从它底下滑过去。
+ * 两个真机反馈过的「糊成一团」，根子是同一件事：**设置行复用了悬浮层的类名，
+ * 被那边的声明压过，而压过之后没人把差异还回来**。
+ *
+ * ── 其一：行高（`class="setting-row row"` 里的 `.row`）
+ * tokens.css 的 `.row` 是悬浮层的**定高**卡牌行，写了
+ * `height: calc(var(--row-h) * var(--body-zoom))`（27px）与 `min-height: 0`；
+ * 它和 `.setting-row` 同特异性、在 tokens.css 里更靠后，于是每条设置行都被钉成 27px。
+ * 内容一超过就整段溢出压在下一行上——换行的标签溢 4px、带 hint 的行溢 37px、
+ * `.col` 行（炉石目录 / OBS 地址 / Twitch 令牌等 8 条）溢 47–87px。
+ *
+ * ── 其二：粘顶（`.is-sticky`）
+ * 设置页左栏分组导航钉在 72px 不动，正文整段从它底下滑过去。
  * 根因不是某一条规则写错了，而是**取消粘顶的规则够不着它**：
  *
  *   main.css  @container (max-width: 1099px) { .tab > .is-sticky { position: static } }
@@ -68,6 +79,28 @@ function elementsWithAncestors(html: string): { tag: string; cls: string; parent
   }
   return out;
 }
+
+test('设置行的高度由内容决定 —— 别被悬浮层那条定高的 .row 钉住', () => {
+  const tokens = read('src/renderer/styles/tokens.css');
+  // 行高下限单源：main.css 要用同一个变量把 .row 的定高顶回去
+  const rowAt = tokens.indexOf('.setting-row {');
+  assert.ok(rowAt > 0, 'tokens.css 缺 .setting-row');
+  const rowBlock = tokens.slice(rowAt, tokens.indexOf('}', rowAt));
+  assert.match(rowBlock, /--setting-row-h:\s*\d+px/, '.setting-row 缺 --setting-row-h 单源');
+  assert.match(rowBlock, /min-height:\s*var\(--setting-row-h\)/, '.setting-row 未用该变量');
+
+  const main = read('src/renderer/styles/main.css');
+  const at = main.indexOf('.settings .row {');
+  assert.ok(at > 0, 'main.css 缺 .settings .row 还原块');
+  const block = main.slice(at, main.indexOf('}', at));
+  // tokens.css 的 .row 同时写了 height 与 min-height: 0，两条都要顶回去，少一条都不够
+  assert.match(block, /height:\s*auto/, '.settings .row 必须把 .row 的定高还原成 auto');
+  assert.match(
+    block,
+    /min-height:\s*var\(--setting-row-h\)/,
+    '.settings .row 必须把 .row 的 min-height: 0 顶回 --setting-row-h',
+  );
+});
 
 test('粘顶三件套只有 .is-sticky 一个出处 —— 复制一份就等于绕开了取消规则', () => {
   const tokens = read('src/renderer/styles/tokens.css');

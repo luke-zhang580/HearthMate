@@ -2257,10 +2257,13 @@ dialog.hm-modal .actions {
   height: 30px;
 }
 .setting-row {
+  /* 行高下限单源；main.css 的 .settings .row 要用同一个值把 tokens.css 里
+     `.row` 的定高（悬浮层卡牌行 27px）顶回去，见那里的注释 */
+  --setting-row-h: 44px;
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
+  min-height: var(--setting-row-h);
   padding: 6px 0;
   border-bottom: 1px solid var(--hm-line);
 }
