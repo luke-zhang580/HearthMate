@@ -12,6 +12,13 @@ import * as path from 'node:path';
 import { defaultSettings } from '../settings';
 import { SETTING_SCHEMA, SETTING_ENUM_VALUES } from '../settingsSchema';
 import { migrateV2toV3, CURRENT_SETTINGS_VERSION } from '../settingsMigrate';
+import {
+  NORMAL_MODULE_OFF,
+  UI_MODE_SHOW_KEYS,
+  uiModeCounterModes,
+  uiModeShowPatch,
+} from '../../shared/uiMode.js';
+import { SPECIAL_COUNTER_IDS } from '../../shared/counters.js';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const read = (rel: string): string => {
@@ -60,10 +67,13 @@ test('helpLevel 已彻底删除（留着会和模式开关重复调同一个复�
 
 test('模式判定一律写 !== expert —— 缺 state 时必须安全地落到普通', () => {
   const files = walk('src/renderer/src');
+  // 与 helpLevel 那条同理：遍历全量文件时守的是「文件数」，不是每个文件的大小
+  //（renderer 里合法地存在只有几行的再导出桩，套 read() 的 200 字节门槛会无关地红）
+  assert.ok(files.length > 30, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   let checked = 0;
   const bad: string[] = [];
   for (const rel of files) {
-    const src = read(rel);
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     for (const m of src.matchAll(/uiMode\s*(===|!==)\s*'(normal|expert)'/g)) {
       checked++;
       // 允许 `=== 'expert'`（判专家）与 `!== 'expert'`（判普通）；
@@ -126,4 +136,155 @@ test('战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击
   assert.ok(at > 0, 'overlay.css 缺 .gc-strip');
   const block = css.slice(at, at + 2600);
   assert.match(block, /pointer-events:\s*none/, '.gc-strip 必须 pointer-events: none');
+});
+
+/* ───────────────── 战场部件的闸门与节流（D1 / D2 / D6） ───────────────── */
+
+test('贴屏竖条闸门：inGame + 各自的模块开关，且不得再套外层指纹', () => {
+  const ov = read('src/renderer/src/overlay.ts');
+  const at = ov.indexOf('const boardBase =');
+  assert.ok(at > 0, 'overlay.ts 缺 boardBase 闸门');
+  const gate = ov.slice(at, at + 400);
+  // handMarksShouldShow 同口径：少了 inGame，对局结束后这两块会继续糊在游戏画面上
+  assert.match(gate, /state\.game\.inGame/, 'boardBase 缺 inGame');
+  assert.match(gate, /!soloPanel/, 'boardBase 缺 soloPanel');
+  assert.match(gate, /!drafting/, 'boardBase 缺 drafting');
+  assert.match(gate, /overlayEnabled/, 'boardBase 缺 overlayEnabled');
+  // 两块各吃自己的模块开关：简洁档（show* 全关）必须真的关掉它们
+  assert.match(gate, /boardBase && !!s\.showEffects/, '关键牌竖条未吃 showEffects');
+  assert.match(gate, /boardBase && !!s\.showSecrets/, '奥秘候选浮窗未吃 showSecrets');
+
+  // 进度 / 剩余次数 / 冷却只在 state.effects 里，GameChangerVM 一个都没有：
+  // renderOverlayBoard 一旦自带指纹早退，进度变化就会被判成「没变」，竖条冻住。
+  const fnAt = ov.indexOf('function renderOverlayBoard(');
+  assert.ok(fnAt > 0, '找不到 renderOverlayBoard');
+  const body = ov.slice(fnAt, ov.indexOf('\n}', fnAt));
+  assert.doesNotMatch(body, /contentFp|lastBoardFp/, 'renderOverlayBoard 不得自带指纹早退（D1）');
+});
+
+test('关键牌竖条的指纹含 effects 字段 —— 它是这块唯一的节流闸', () => {
+  const board = read('src/renderer/src/overlayBoard.ts');
+  const at = board.indexOf('function renderKeyCardSide(');
+  assert.ok(at > 0, '找不到 renderKeyCardSide');
+  const fn = board.slice(at, at + 900);
+  for (const field of ['progress', 'total', 'uses', 'cooldown'])
+    assert.match(fn, new RegExp(`fx\\?\\.${field}`), `renderKeyCardSide 指纹缺 fx.${field}`);
+});
+
+/* ───────────────── 模式补丁的口径单源（D4 / D5） ───────────────── */
+
+test('全新安装的默认值就是 normal 的那套模块开关 —— 不能等用户点完引导第 5 步', () => {
+  const d = defaultSettings('zh-CN');
+  assert.equal(d.uiMode, 'normal');
+  const patch = uiModeShowPatch('normal') as Record<string, boolean>;
+  const rec = d as unknown as Record<string, unknown>;
+  for (const [key, want] of Object.entries(patch)) {
+    assert.equal(rec[key], want, `defaultSettings.${key} 与 uiModeShowPatch('normal') 不一致`);
+  }
+  // 普通模式关掉的四项确实落在默认值里（这条是 D4 的正题：否则新用户拿到 54 项计数器）
+  assert.ok(NORMAL_MODULE_OFF.length >= 4, '普通模式关掉的模块清单为空，扫描不作数');
+  for (const key of NORMAL_MODULE_OFF) assert.equal(rec[key], false, `默认值里 ${key} 仍是 true`);
+  // showSession 普通模式不动（它同时管状态页今日会话摘要）
+  assert.equal(d.showSession, true);
+  assert.ok(!(('showSession' as string) in patch), 'showSession 不该进普通模式的补丁');
+  // counterModes 默认全 auto，与 uiModeCounterModes('normal', …) 等价
+  assert.deepEqual(
+    d.counterModes,
+    uiModeCounterModes('normal', () => 'always'),
+  );
+});
+
+test('uiModeShowPatch：专家全开、普通只关 NORMAL_MODULE_OFF 四项', () => {
+  assert.equal(UI_MODE_SHOW_KEYS.length, 14, 'show* 全集数量变了，请同步 defaultSettings');
+  const expert = uiModeShowPatch('expert') as Record<string, boolean>;
+  assert.equal(Object.keys(expert).length, UI_MODE_SHOW_KEYS.length);
+  assert.ok(
+    Object.values(expert).every(Boolean),
+    '专家模式必须把 14 个模块全打开（uiModeHint 就是这么写的）',
+  );
+  const normal = uiModeShowPatch('normal') as Record<string, boolean>;
+  const off = Object.entries(normal)
+    .filter(([, v]) => !v)
+    .map(([k]) => k);
+  assert.deepEqual([...off].sort(), [...NORMAL_MODULE_OFF].sort());
+});
+
+test('uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调的 never', () => {
+  const id = SPECIAL_COUNTER_IDS[0]!;
+  const asNever = uiModeCounterModes('expert', () => 'never');
+  assert.equal(asNever[id].mine, 'never', '专家模式不得把用户调好的 never 推平成 always');
+  const asAuto = uiModeCounterModes('expert', () => 'auto');
+  assert.equal(asAuto[id].mine, 'always');
+  assert.equal(uiModeCounterModes('normal', () => 'never')[id].mine, 'auto');
+});
+
+test('模式补丁只有一份 —— 两个调用点都吃 shared/uiMode，不得再自带 show* 字面表', () => {
+  for (const rel of ['src/renderer/src/app.ts', 'src/renderer/src/appSettings.ts']) {
+    const src = read(rel);
+    assert.match(src, /from '\.\.\/\.\.\/shared\/uiMode\.js'/, `${rel} 没吃 shared/uiMode`);
+    // 两处此前各有一份 14 键字面表（SHOW_ALL_SETTINGS / SHOW_KEYS），expert 分支已经分叉过
+    assert.doesNotMatch(src, /SHOW_ALL_SETTINGS|const SHOW_KEYS\b/, `${rel} 仍自带 show* 字面表`);
+  }
+});
+
+/* ───────────────── 「显示内容」只有两档（D14） ───────────────── */
+
+test('普通模式「显示内容」只有 简洁 / 标准 —— 没有名不副实的「全部」', () => {
+  const src = read('src/renderer/src/appSettings.ts');
+  const m = /const DETAIL_LEVELS: readonly DetailLevel\[\] = \[([^\]]*)\]/.exec(src);
+  assert.ok(m, '找不到 DETAIL_LEVELS');
+  const levels = [...m![1]!.matchAll(/'([a-z]+)'/g)].map((x) => x[1]);
+  assert.deepEqual(levels, ['lite', 'standard']);
+  // 普通模式下关键牌 / 奥秘 / 对手手牌推测等由渲染层硬早退，开关全开也回不来，
+  // 所以那一档不能叫「全部」；对应文案键也必须一并删掉，免得留成孤儿
+  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json'])
+    assert.doesNotMatch(read(rel), /settings\.overlayDensity\.all/, `${rel} 仍有孤儿档位文案`);
+});
+
+/* ───────────────── 深链在普通模式下必须可达（D3） ───────────────── */
+
+test('深链先摘掉整组的 .hidden 再滚 —— 普通模式下折叠组是 display:none', () => {
+  const set = read('src/renderer/src/appSettings.ts');
+  const at = set.indexOf('export function revealSettingAnchor');
+  assert.ok(at > 0, 'appSettings 缺导出 revealSettingAnchor');
+  const fn = set.slice(at, at + 700);
+  // 只 details.open = true 摘不掉 .hidden（display:none !important），页面会毫无反应
+  assert.match(fn, /classList\.contains\('hidden'\)/, 'revealSettingAnchor 没处理 .hidden');
+  assert.match(fn, /setHidden\(p, false\)/, 'revealSettingAnchor 没真的摘掉 .hidden');
+  assert.match(fn, /p\.open = true/, 'revealSettingAnchor 没展开 <details>');
+
+  // 两个深链实现都得过它；漏一个就是一条排障路径静默失效
+  for (const rel of ['src/renderer/src/app.ts', 'src/renderer/src/appArena.ts'])
+    assert.match(
+      read(rel),
+      /revealSettingAnchor\(anchor\)/,
+      `${rel} 的深链没过 revealSettingAnchor`,
+    );
+
+  // 深链锚点里真正落在折叠组（而非普通模式那 12 行）里的那几个
+  const app = read('src/renderer/src/app.ts');
+  for (const anchor of ['set-hspath', 'backup-restore-fold'])
+    assert.ok(app.includes(anchor), `app.ts 不再深链 ${anchor}？请同步本用例`);
+});
+
+test('普通模式的搜索会告诉用户「还有 N 项在专家模式下」', () => {
+  const src = read('src/renderer/src/appSettings.ts');
+  assert.match(src, /function hiddenMatchCount\(/, '缺 hiddenMatchCount：搜不到就只剩一片空白');
+  assert.match(src, /settings\.filterMoreInExpert/, '缺提示文案');
+  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json'])
+    for (const key of [
+      'settings.filterMoreInExpert',
+      'settings.filterSwitchExpert',
+      'settings.filterEmpty',
+    ])
+      assert.ok(read(rel).includes(key), `${rel} 缺 ${key}`);
+});
+
+/* ───────────────── 已排除候选复用现成类名（D9） ───────────────── */
+
+test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同义类名', () => {
+  const board = read('src/renderer/src/overlayBoard.ts');
+  assert.match(board, /excluded: !c\.possible/, 'buildSecretRow 没用 buildCardRow 的 excluded');
+  assert.doesNotMatch(board, /classList\.add\('out'\)/, '仍在造平行类名 .out');
+  assert.doesNotMatch(read('src/renderer/styles/overlay.css'), /\.secret-cands \.row\.out/);
 });

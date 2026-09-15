@@ -8,7 +8,7 @@
  * 用法：`node scripts/sync-icons.mjs`（改过 icons.svg 后跑）；
  *       `node scripts/sync-icons.mjs --check` 只校验、不写（CI / 测试用），不一致时退出码 1。
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -74,12 +74,24 @@ for (const host of ICON_HOSTS) {
 // --check 走的是去空白比较，察觉不到这个差异，所以只能在写盘这一侧收口。
 if (written.length) {
   const { spawnSync } = await import('node:child_process');
-  const r = spawnSync('npx', ['prettier', '--write', ...written.map((h) => at(h))], {
+  // 直连 node_modules/.bin 里的本地 prettier，不走 npx：npx 在包缺失时会**静默联网下载**
+  // （沙箱 / 离线机器上表现为长时间卡住或莫名其妙的网络错误），而这里要的只是仓库自带的那份。
+  // 同时避开 shell:true —— Windows 上仓库路径带空格时 cmd.exe 的转义并不可靠。
+  const bin = at(
+    'node_modules',
+    '.bin',
+    process.platform === 'win32' ? 'prettier.cmd' : 'prettier',
+  );
+  if (!existsSync(bin)) {
+    console.error(`找不到本地 prettier（${bin}）：请先 npm install，或手动跑 npx prettier --write`);
+    process.exit(1);
+  }
+  const r = spawnSync(bin, ['--write', ...written.map((h) => at(h))], {
     cwd: projectRoot,
     encoding: 'utf8',
-    shell: process.platform === 'win32',
   });
   if (r.status !== 0) {
+    console.error(r.stderr || r.stdout || '');
     console.error('prettier 格式化失败，请手动跑：npx prettier --write ' + written.join(' '));
     process.exit(1);
   }

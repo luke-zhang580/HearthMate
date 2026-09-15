@@ -153,7 +153,8 @@ type DeckStructureMustCover = {
     runes: DeckVM['runes'] | null;
     drawOddsUnreliable: boolean | null;
     sideboards: DeckVM['sideboards'];
-    createdCards: DeckVM['createdCards'];
+    /** 普通模式整段不渲染「获得」分节，此时置 null（见 deckStructureSlice） */
+    createdCards: DeckVM['createdCards'] | null;
     mulliganHand: NonNullable<DeckVM['mulliganHand']> | null;
     hand: NonNullable<DeckVM['hand']> | null;
     secrets: NonNullable<DeckVM['secrets']> | null;
@@ -245,7 +246,8 @@ function deckStructureSlice(): unknown {
           runes: deck.runes ?? null,
           drawOddsUnreliable: deck.drawOddsUnreliable ?? null,
           sideboards: deck.sideboards,
-          createdCards: deck.createdCards,
+          // 「获得」分节普通模式整段不出：留在指纹里会让每张衍生牌变化白重建整个面板
+          createdCards: normal ? null : deck.createdCards,
           // 调度助手普通模式不出：手牌变化不该白重建整个面板
           mulliganHand: normal ? null : (deck.mulliganHand ?? null),
           hand: deck.hand ?? null,

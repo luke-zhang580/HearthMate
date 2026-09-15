@@ -387,6 +387,8 @@ function buildState(): AppStateWire {
   const deck = withDeckRecord(appCtx.tracker.deckVM());
   const effects = appCtx.tracker.effectsVM();
   const board = appCtx.tracker.boardVM();
+  // 同理只取一次：hs.arenaSeason 与 hs.arenaRunsTotal 都从这一份里拿
+  const arenaRuns = appCtx.arenaStore ? arenaRunsView(appCtx) : undefined;
   let bg = appCtx.tracker.bgVM();
   // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
   if (instancePresent(bg)) {
@@ -529,7 +531,10 @@ function buildState(): AppStateWire {
       arenaOffer: buildArenaOffer(),
       arenaDraftMode: appCtx.arenaStore?.draftMode(),
       // 按 arenaRevision 等记忆化（arenaRuns.ts）：竞技场页打开前就有值（A-30 / M-08）
-      arenaSeason: appCtx.arenaStore ? arenaRunsView(appCtx).season : undefined,
+      arenaSeason: arenaRuns?.season,
+      // 全量轮次数（不限赛季窗口）：普通模式侧栏靠它判断该不该露出竞技场入口。
+      // 与 arenaSeason 同一次调用（buildState 按帧跑，别让它算两遍记忆化键）。
+      arenaRunsTotal: arenaRuns?.rows.length,
       // 卡牌库哨兵发现未登记新系列：组卡器标准过滤可能已过期，提示位（X-07）；未降级时缺省
       cardSetsDegraded: whenEnabled(appCtx.cardsDb.arenaSetsStatus().degraded, true),
     },

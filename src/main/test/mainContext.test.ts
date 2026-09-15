@@ -77,8 +77,19 @@ test('main.ts：启动兜底 / 跟屏节流 / 每帧只取一次 gameVM / 字典
   assert.match(src, /contents\.send\('i18n', appCtx\.i18n\.all\)/);
   assert.match(src, /metaStatsMemo\.get\(/);
   assert.match(src, /sessionMemo\.get\(memoKey\(appCtx\.matchesRevision, dayKeyOf\(now\)\)/);
-  // hs.arenaSeason 由 arenaRuns.arenaRunsView 按修订键记忆化（A-30 / M-08 合并后单源）
-  assert.match(src, /arenaSeason: appCtx\.arenaStore \? arenaRunsView\(appCtx\)\.season/);
+  // hs.arenaSeason / hs.arenaRunsTotal 由 arenaRuns.arenaRunsView 按修订键记忆化
+  //（A-30 / M-08 合并后单源），且与 gameVM 同规矩：每帧只取一次，两个字段共用那一份
+  assert.match(
+    build,
+    /const arenaRuns = appCtx\.arenaStore \? arenaRunsView\(appCtx\) : undefined;/,
+  );
+  assert.match(build, /arenaSeason: arenaRuns\?\.season/);
+  assert.match(build, /arenaRunsTotal: arenaRuns\?\.rows\.length/);
+  assert.equal(
+    (build.match(/arenaRunsView\(/g) ?? []).length,
+    1,
+    'buildState 里 arenaRunsView 只该调一次（记忆化键每次都要重算一遍字符串）',
+  );
   // M-12：云请求在 flushState，而 buildArenaOffer 不再发
   const flush = src.slice(src.indexOf('function flushState('), src.indexOf('function broadcast('));
   assert.match(flush, /ensureArenaClassStats\(currentArenaHeroClass\(\)\)/);

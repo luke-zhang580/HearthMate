@@ -4,7 +4,7 @@ import { applySkinFromSettings } from './skin.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { getDrawStatsCollapsed, setDrawStatsCollapsed } from './overlayConstructed/deck.js';
-import { contentFp, makeRenderScheduler } from './shared/schedule.js';
+import { makeRenderScheduler } from './shared/schedule.js';
 import { renderKeyCards, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import {
@@ -253,22 +253,18 @@ initOverlayBg({
   api,
 });
 
-/** 关键牌 / 奥秘候选两条贴屏竖条上次渲染的内容指纹（与面板指纹分开：它们不在面板里） */
-let lastBoardFp = '';
-
 /**
- * 贴屏竖条（关键牌 + 奥秘候选）。show=false 时两个渲染函数各自加 hidden 并清空，
- * 所以隐藏路径也要走这里，指纹才不会和 DOM 脱节（同 O-01 的教训）。
+ * 贴屏竖条（关键牌 + 奥秘候选）。gcOn=false / secOn=false 时对应渲染函数各自加 hidden
+ * 并清空，所以隐藏路径也要走这里，指纹才不会和 DOM 脱节（同 O-01 的教训）。
+ *
+ * 这里**刻意不套外层指纹**：关键牌的进度 / 剩余次数 / 冷却只存在于 `state.effects`，
+ * `GameChangerVM` 里一个都没有——一层只看 gameChangers/secrets 的外层指纹会把
+ * 「任务进度 2/5 → 3/5」判成没变，把竖条冻在第一次渲染的值上。节流由
+ * overlayBoard 内部那两份（已含 fx 字段的）指纹负责，单点即可。
  */
-function renderOverlayBoard(show: boolean): void {
-  const gc = show ? (state?.gameChangers ?? null) : null;
-  const sec = show ? (state?.secrets ?? null) : null;
-  // 与面板同一套节流：一帧一次、内容没变就不进重建路径
-  const fp = contentFp({ show, lang: state?.lang ?? '', gc, sec });
-  if (fp === lastBoardFp) return;
-  lastBoardFp = fp;
-  renderKeyCards(gc, show);
-  renderSecretCandidates(sec, show);
+function renderOverlayBoard(gcOn: boolean, secOn: boolean): void {
+  renderKeyCards(gcOn ? (state?.gameChangers ?? null) : null, gcOn);
+  renderSecretCandidates(secOn ? (state?.secrets ?? null) : null, secOn);
 }
 
 function renderOverlayFrame(): void {
@@ -329,7 +325,7 @@ function renderOverlayFrame(): void {
     // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
     invalidateOverlayFps(['hand', 'arena']);
     // 主播模式全屏层只承载遮罩：贴屏竖条跟 deck/opp/手牌条一样收起
-    renderOverlayBoard(false);
+    renderOverlayBoard(false, false);
     if (cardPopCtl.activeCardId()) hideCardPop();
     renderStreamerMasks();
     return;
@@ -390,9 +386,12 @@ function renderOverlayFrame(): void {
   const oppDirty = drafting ? false : renderOppPanel();
   const bgDirty = drafting ? false : renderBgPanel();
   const handDirty = drafting ? false : renderHandMarks();
-  // 贴屏竖条只属于全屏战场视图：独立面板窗（?panel=）与选秀期都不出，
-  // overlayEnabled / soloPanel 两项与手牌弧形条 handMarksShouldShow 同口径。
-  renderOverlayBoard(normal && !soloPanel && !drafting && !!s.overlayEnabled);
+  // 贴屏竖条只属于全屏战场视图：独立面板窗（?panel=）与选秀期都不出。
+  // soloPanel / overlayEnabled / inGame 三项与手牌弧形条 handMarksShouldShow 同口径——
+  // 少了 inGame，对局结束回到炉石主界面时这两块会继续糊在屏幕中央。
+  // 两块各吃自己的模块开关：把「显示内容」拉到简洁（show* 全关）必须真的关掉它们。
+  const boardBase = normal && !soloPanel && !drafting && !!s.overlayEnabled && state.game.inGame;
+  renderOverlayBoard(boardBase && !!s.showEffects, boardBase && !!s.showSecrets);
   renderStreamerMasks();
 
   // 思考时间每秒变，不进内容指纹；跳过重建时只改这一行文本
@@ -458,19 +457,9 @@ function applyDefaultBlockSets(s: AppSettings): void {
     if (expert) setDrawStatsCollapsed(false);
     return;
   }
-  // 普通模式：助手区块根本不进面板，剩下的按最精简档展开
-  const lean = true;
-  if (phase === 'mull') {
-    // 调度：调度助手（B）+ 主列表；抽牌概率折
-    return;
-  }
-  if (phase === 'mine') {
-    if (!lean) {
-      setDrawStatsCollapsed(false);
-      overlayFold.gcMine = false;
-    }
-    return;
-  }
+  // 普通模式按最精简档：助手区块（调度 / 抽牌概率 / 关键牌）根本不进面板，
+  // 没有什么可以自动展开——调度与我方回合两个场景在这里就是无操作。
+  if (phase === 'mull' || phase === 'mine') return;
   if (phase === 'opp') {
     // 对方回合：奥秘展开；已展开的区块不回折（只增不减）
     overlayFold.secrets = false;

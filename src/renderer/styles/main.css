@@ -1767,6 +1767,17 @@ tr.match-detail-row td {
   color: var(--hm-text-2);
 }
 
+/* 搜索脚注：空态 /「另有 N 项在专家模式下 · 切换」。
+   普通模式的过滤面只有平铺的 12 行，没有这一行的话搜「备份」「OBS」就是一片空白，
+   等于让搜索假装那些设置不存在（由 appSettings.syncFilterNote 填内容）。 */
+.settings-filter-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 0 4px;
+}
+
 /* 背景色旁的 hex 文本：等宽对齐，改色时不抖 */
 .setting-row .hex {
   min-width: 68px;

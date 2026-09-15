@@ -141,11 +141,17 @@ function buildKeyCard(side: Side, vm: GameChangerVM): HTMLElement {
   return card;
 }
 
-/** 单侧竖条：内容没变就整段跳过；隐藏时连同指纹一起清，下次显示必然重建 */
-function renderKeyCardSide(side: Side, list: readonly GameChangerVM[], normal: boolean): void {
+/**
+ * 单侧竖条：内容没变就整段跳过；隐藏时连同指纹一起清，下次显示必然重建。
+ *
+ * 这份指纹是本块**唯一**的节流闸（调用方不得再套一层外层指纹）：进度 / 剩余次数 /
+ * 冷却只存在于 `state.effects`，`GameChangerVM` 里一个都没有——任何只看 gameChangers
+ * 的外层指纹都会把「任务进度 2/5 → 3/5」判成「没变」，让竖条整局停在第一次的值。
+ */
+function renderKeyCardSide(side: Side, list: readonly GameChangerVM[], on: boolean): void {
   const host = document.getElementById(GC_HOST_ID[side]);
   if (!host) return;
-  const show = normal && list.length > 0;
+  const show = on && list.length > 0;
   host.classList.toggle('hidden', !show);
   if (!show) {
     if (host.childElementCount) host.replaceChildren();
@@ -166,35 +172,45 @@ function renderKeyCardSide(side: Side, list: readonly GameChangerVM[], normal: b
 
 /**
  * 关键牌竖条（我方贴下半场、对手贴上半场）。
- * normal=false（专家模式）时两条都收起 —— 那边的关键牌仍在面板里，不重复占战场。
+ * `show` 由调用方按「普通模式 + 局内 + showEffects + 全屏战场视图」一次算齐；
+ * 为 false 时两条都收起 —— 专家模式下关键牌仍在面板里，不重复占战场。
  */
-export function renderKeyCards(gc: GameChangersVM | null, normal: boolean): void {
-  renderKeyCardSide('mine', gc?.mine ?? [], normal);
-  renderKeyCardSide('opp', gc?.opp ?? [], normal);
+export function renderKeyCards(gc: GameChangersVM | null, show: boolean): void {
+  renderKeyCardSide('mine', gc?.mine ?? [], show);
+  renderKeyCardSide('opp', gc?.opp ?? [], show);
 }
 
-/** 候选行：骨架复用 `.row.secret-row`，已排除只加 `.out`（浮窗里的「压暗 + 删除线」类名） */
+/**
+ * 候选行：骨架复用 `.row.secret-row`，已排除走 buildCardRow 现成的 `excluded`
+ * ——`.row.secret-row.excluded`（压暗 + 灰度 + 删除线）在 overlay.css / tokens.css 里
+ * 都没有 `.panel` 限定，浮窗里直接就能用，不必另造一套同义类名。
+ */
 function buildSecretRow(c: SecretVM['candidates'][number]): HTMLElement {
-  const row = buildCardRow(ROW_STYLE, { cost: c.cost, name: c.name, right: '', cardId: c.cardId });
+  const row = buildCardRow(ROW_STYLE, {
+    cost: c.cost,
+    name: c.name,
+    right: '',
+    cardId: c.cardId,
+    excluded: !c.possible,
+  });
   row.classList.add('secret-row');
-  if (!c.possible) row.classList.add('out');
   // 手动排除与自动排除表现不同（CSS 给 .manual 的名字后缀一个 ↺）：谁排的必须能看出来
   if (c.manual) row.classList.add('manual');
   return row;
 }
 
 /**
- * 奥秘候选浮窗。已排除的候选**留在原地**加 `.out`，不从列表里移除：
+ * 奥秘候选浮窗。已排除的候选**留在原地**压暗，不从列表里移除：
  * 「排除了什么」和「还剩什么」一样有用，而且位置本身就是用户的记忆锚点，
  * 抽走一行会让整列上移、让人对错行。
  */
-export function renderSecretCandidates(sec: SecretVM | null, normal: boolean): void {
+export function renderSecretCandidates(sec: SecretVM | null, on: boolean): void {
   const host = document.getElementById(SECRET_HOST_ID);
   if (!host) return;
   const known = sec?.known ?? [];
   const candidates = sec?.candidates ?? [];
   // count 是对手场上仍未破的奥秘数：为 0 说明候选池只是残留，没有东西要猜了
-  const show = normal && (sec?.count ?? 0) > 0 && (known.length > 0 || candidates.length > 0);
+  const show = on && (sec?.count ?? 0) > 0 && (known.length > 0 || candidates.length > 0);
   host.classList.toggle('hidden', !show);
   if (!show) {
     if (host.childElementCount) host.replaceChildren();

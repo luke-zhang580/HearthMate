@@ -43,21 +43,28 @@ export function defaultSettings(osLocale: string): AppSettings {
     overlayOpacity: 0.94,
     overlayFontScale: 1,
     clickThroughLocked: false,
+    /* 模块开关按下面的 `uiMode: 'normal'` 落，口径单源 shared/uiMode.uiModeShowPatch
+       （uiMode.test.ts 逐键锁死两边一致）。此前这里 14 键全 true，而「普通模式关掉
+       持续物 / 入场顺序 / 发现助手 / 机制计数器」只在用户点完引导第 5 步、或在设置页
+       扳开关时才落——中间那段时间全新安装拿到的是「普通模式外壳 + 全部模块」：
+       54 项机制计数器、入场顺序、发现助手、持续物全在，正是要治的那个「太复杂」。
+       老用户不受影响：v2→v3 迁移落 expert，且他们文件里这些键本来就有值，
+       `{ ...defaults, ...clean }` 里 clean 压过默认值。 */
     showOpponentPanel: true,
     showSecrets: true,
     showOppHand: true,
     showOppHandMarks: true,
-    showCounters: true,
-    counterModes: defaultCounterModes(),
+    showCounters: false,
+    counterModes: defaultCounterModes(), // 全 auto = uiModeCounterModes('normal', …)
     showGrave: true,
     showTimer: true,
     showOppDeckGuess: true,
-    showEffects: true,
-    showPlayOrder: true,
+    showEffects: false,
+    showPlayOrder: false,
     showBgPanel: true,
     showBgSim: true,
-    showDiscover: true,
-    showSession: true,
+    showDiscover: false,
+    showSession: true, // 普通模式不动它（同时管状态页今日会话摘要），故不在补丁里
     autoDetectDeck: true,
     hsPath: '',
     overlayPosDeck: { x: -1, y: -1 },

@@ -11,6 +11,7 @@ import {
   counterSideAvailable,
   counterVisSelectValue,
 } from '../../shared/counters.js';
+import { uiModeCounterModes, uiModeShowPatch } from '../../shared/uiMode.js';
 import {
   appVersionLabel,
   cardPopPosition,
@@ -57,6 +58,8 @@ import {
   renderSettings,
   bindSettingsEvents,
   bindPrivacyEvents,
+  revealSettingAnchor,
+  clearRevealedSettingFolds,
 } from './appSettings.js';
 
 let state: AppState | null = null;
@@ -400,7 +403,10 @@ let arenaTabSeen = false;
 function hasArenaContext(): boolean {
   if (!state) return false;
   const hs = state.hs;
-  // 本赛季轮次数：主进程随 arenaRuns 记忆化下发，竞技场页没打开过也有值（A-30 / M-08）
+  // 全量轮次数：主进程随 arenaRuns 记忆化下发，不限赛季窗口，也不需要打开竞技场页。
+  // 这是首选信号——下面几条都是有窗口 / 有时效的，单靠它们会漏掉「上个赛季玩过」的人。
+  if ((hs.arenaRunsTotal ?? 0) > 0) return true;
+  // 本赛季轮次数：旧主进程（或 arenaStore 未就绪）没有上面那个字段时的兜底
   if ((hs.arenaSeason?.games ?? 0) > 0) return true;
   // 正在轮抽：三选一评分 / Arena.log 的 SetDraftMode / 内存侧车读到的候选，任一即可
   if (hs.arenaOffer || hs.arenaDraftMode) return true;
@@ -461,6 +467,8 @@ function activateTab(want: string): void {
   const tab = navTabVisible(want) ? want : 'status';
   // 切 tab 先收起悬停大图：原 tab 隐藏后不会触发 mouseout，大图会残留在新 tab 上
   hideCardPop();
+  // 上一次深链在普通模式下临时露出的折叠组到此为止；本次深链要露的那组在 rAF 里重新露
+  clearRevealedSettingFolds();
   // 同样只认 [data-tab]：设置页左栏那七枚 [data-group] 的 .active / aria-current
   // 由 appSettings.markNav 维护，这里扫到它们只会把高亮抹掉。
   document.querySelectorAll<HTMLElement>('.nav-btn[data-tab]').forEach((b) => {
@@ -485,12 +493,11 @@ function deepLink(tab: string, anchor?: string): void {
   activateTab(tab);
   if (!anchor) return;
   requestAnimationFrame(() => {
+    // 折在 <details> 里的设置行先展开；普通模式下还要摘掉整组的 .hidden，
+    // 否则 scrollIntoView 落在一个 display:none 的壳上、页面看着毫无反应（D3）
+    if (!revealSettingAnchor(anchor)) return;
     const el = document.getElementById(anchor);
     if (!el) return;
-    // 折在 <details> 里的设置行先展开，否则 scrollIntoView 落在收起的壳上
-    for (let p: Element | null = el; p; p = p.parentElement) {
-      if (p instanceof HTMLDetailsElement) p.open = true;
-    }
     const hit = el.closest('.setting-row, .kv, .fold, .card') ?? el;
     el.scrollIntoView({ block: 'center' });
     const prev = deeplinkTimers.get(hit);
@@ -712,55 +719,19 @@ function syncUpdateBanner(): void {
 
 /* ---------- 就绪旅程 #onboard-card（§5.2「就绪旅程」） ---------- */
 
-/** 「全部」档要打开的所有悬浮层区块开关（`show*`，与 AppSettings 同名） */
-const SHOW_ALL_SETTINGS = {
-  showOpponentPanel: true,
-  showSecrets: true,
-  showOppHand: true,
-  showOppHandMarks: true,
-  showCounters: true,
-  showGrave: true,
-  showTimer: true,
-  showOppDeckGuess: true,
-  showEffects: true,
-  showPlayOrder: true,
-  showBgPanel: true,
-  showBgSim: true,
-  showDiscover: true,
-  showSession: true,
-} as const;
-
-/** 全表重建 counterModes（与 visSelect 同口径：以「state ⊕ 待确认层」为底） */
-function mapCounterModes(pick: (v: CounterVis) => CounterVis): CounterModes {
-  const next = {} as CounterModes;
-  for (const id of COUNTER_MODE_IDS) {
-    next[id] = {
-      mine: pick(counterModeValue(state?.settings, id, 'mine')),
-      opp: pick(counterModeValue(state?.settings, id, 'opp')),
-    };
-  }
-  return next;
-}
-
 /**
- * 界面模式 → 设置补丁（§5.2 第 5 步）。
- * 普通**不动 showSession**：它同时控制状态页今日会话摘要，关掉会让指标条首格变「—」。
+ * 界面模式 → 设置补丁（§5.2 第 5 步）。口径单源在 shared/uiMode.ts —— 设置页那个开关
+ * （appSettings.uiModePatch）吃的是同一张表。counterModes 以「state ⊕ 待确认层」为底
+ * （与 visSelect 同口径），所以 read 走本地的 counterModeValue。
  * 助手类区块在普通模式下由渲染层直接不出，这里只把「模块」开关调到相称的位置。
  */
 function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
-  if (mode === 'normal') {
-    return {
-      showEffects: false,
-      showPlayOrder: false,
-      showDiscover: false,
-      showCounters: false,
-      counterModes: mapCounterModes(() => 'auto'),
-    };
-  }
   return {
-    ...SHOW_ALL_SETTINGS,
-    counterModes: mapCounterModes((v) => (v === 'auto' ? 'always' : v)),
-  };
+    ...uiModeShowPatch(mode),
+    counterModes: uiModeCounterModes(mode, (id, side) =>
+      counterModeValue(state?.settings, id, side),
+    ),
+  } as Partial<AppSettings>;
 }
 
 /** 写模式；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */

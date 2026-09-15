@@ -2246,14 +2246,32 @@ body.solo-panel .resize-grip {
      （1px 发丝线、2px 进度条下限属于视觉下限，不在此列）。 */
   --board-inset: max(34vh, 332px);
   /* 字号基准也走 vh：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
-     分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。 */
-  --fs: calc(1.3vh * var(--overlay-font-scale, 1));
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+     分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。
+     这里额外乘 --overlay-scale：这两块不在 .panel 里、吃不到那条 transform: scale()，
+     不乘的话「悬浮层大小」对它们完全无效——一个叫这个名字的设置项不该管不着屏上的部件。
+     宽度与内距全是 em，乘进字号等价于整块缩放。 */
+  --fs: calc(1.3vh * var(--overlay-font-scale, 1) * var(--overlay-scale, 1));
+  /* 同理，字号下限是真实下限，不再除以 --overlay-scale（那是给被 transform 缩过的面板
+     做的分母补偿；这里没有 transform，除一次反而会在 0.7 档把下限抬到 12.9px）。
+     写成变量而不是 `max(var(--fs), 9px)`，是为了不在 font-size 行里留裸 px 字面。 */
+  --fs-min: 9px;
+  font-size: max(var(--fs), var(--fs-min));
   font-family: var(--hm-font);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--hm-text);
   pointer-events: none;
+}
+
+/* 块内后代（尤其 tokens.css 的 `.row .name` / `.gem`，奥秘候选行直接复用它们）都写着
+   面板那条兜底公式 `max(var(--fs), calc(9px / var(--overlay-scale, 1)))`。那个分母是给被
+   `transform: scale()` 缩过的 `.panel` 做的补偿；这三块没有 transform，除一次反而会在
+   0.7 档把下限抬到 12.9px —— 比容器字号本身还大。就地把 `--overlay-scale` 置 1，
+   让那条公式在本块内退化成真实的 9px 下限；本块整体的缩放已经乘进上面的 `--fs` 了。
+   不能写在容器自己身上：那样上面那行的 `var(--overlay-scale)` 会先读到这个 1。 */
+.gc-strip *,
+.secret-cands * {
+  --overlay-scale: 1;
 }
 
 /* JS 清空内容后忘了加 hidden 时不要留一个空盒子在场上（.hidden 仍是主开关） */
@@ -2331,7 +2349,7 @@ body.solo-panel .resize-grip {
   align-items: center;
   gap: 0.25em;
   --fs: 0.78em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-size: max(var(--fs), var(--fs-min));
   font-weight: 600;
   letter-spacing: 0.02em;
   color: rgb(var(--gc));
@@ -2361,7 +2379,7 @@ body.solo-panel .resize-grip {
 
 .gc-card .gc-name {
   --fs: 0.95em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-size: max(var(--fs), var(--fs-min));
   font-weight: 600;
   color: var(--hm-text-on-tile);
   text-shadow: var(--hm-text-shadow);
@@ -2412,16 +2430,9 @@ body.solo-panel .resize-grip {
   --gem-w: 1.8em;
 }
 
-/* 已排除：压暗 + 删除线，**留在原地不移除** —— 位置是用户的记忆锚点，抽走会让列表跳动。
-   与面板内 .row.secret-row.excluded 同一副表现，只是浮窗里的类名叫 .out。 */
-.secret-cands .row.out {
-  opacity: 0.34;
-  filter: grayscale(1);
-}
-
-.secret-cands .row.out .name {
-  text-decoration: line-through;
-}
+/* 已排除的候选**留在原地不移除**（位置是用户的记忆锚点，抽走会让整列上移、让人对错行）；
+   「压暗 + 灰度 + 删除线」直接吃 .row.secret-row.excluded —— 那两条规则在 overlay.css
+   与 tokens.css 里都没有 .panel 限定，浮窗里现成可用，不必另造同义类名。 */
 
 /* 浅色底：shade 跟着 --hm-surface-rgb 变浅，白字会糊在卡图上（tokens.css 对 .row .name
    是给文字加底片，这里没有 span 可套，直接换回正文色更稳） */

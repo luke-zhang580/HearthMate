@@ -32,8 +32,13 @@ import {
   SKIN_PRESETS,
 } from '../../shared/skin.js';
 import type { PresetId, SkinJson } from '../../shared/skin.js';
-import { counterSideAvailable, SPECIAL_COUNTER_IDS } from '../../shared/counters.js';
-import type { CounterModes, CounterSideModes } from '../../shared/counters.js';
+import { counterVisSelectValue } from '../../shared/counters.js';
+import {
+  UI_MODE_SHOW_KEYS,
+  uiModeCounterModes,
+  uiModeShowPatch,
+  type UiMode,
+} from '../../shared/uiMode.js';
 
 export interface AppSettingsHost {
   $(sel: string): HTMLElement;
@@ -520,16 +525,41 @@ function filterHosts(): HTMLElement[] {
   return host ? [host] : [];
 }
 
+/** 单个单元是否命中当前查询面（搜索词 + 「本版本新增」两项条件同时成立） */
+function unitMatches(unit: HTMLElement, q: string): boolean {
+  return (!q || unitText(unit).includes(q)) && (!filterNewOnly || unit.hasAttribute('data-new-in'));
+}
+
+/**
+ * 普通模式下被整组藏起来的设置里还有多少条命中。
+ * 普通模式的过滤面只有平铺容器那 12 行，搜「备份」「OBS」「内存」一律 0 命中、
+ * 页面整片空白——不告诉用户「东西在专家模式里」，等于让搜索假装这些设置不存在。
+ * 深链临时露出的那一组（data-hm-revealed）已经可见，不算在内。
+ */
+function hiddenMatchCount(q: string): number {
+  if (!normalLayoutOn) return 0;
+  let n = 0;
+  for (const fold of document.querySelectorAll<HTMLElement>(
+    '.settings-fold:not([data-hm-revealed])',
+  )) {
+    for (const unit of settingUnits(fold)) if (unitMatches(unit, q)) n += 1;
+  }
+  return n;
+}
+
 function applySettingsFilter(): void {
   const q = filterQuery;
   const filtering = !!q || filterNewOnly;
+  let shown = 0;
   filterHosts().forEach((host) => {
     let any = false;
     for (const unit of settingUnits(host)) {
-      const show =
-        (!q || unitText(unit).includes(q)) && (!filterNewOnly || unit.hasAttribute('data-new-in'));
+      const show = unitMatches(unit, q);
       setHidden(unit, !show);
-      if (show) any = true;
+      if (show) {
+        any = true;
+        shown += 1;
+      }
       highlightUnit(unit, show ? q : '');
     }
     // 平铺容器本身不整体收起：普通模式只有它一个宿主，收了就是白屏
@@ -537,6 +567,58 @@ function applySettingsFilter(): void {
     setHidden(host, filtering && !any);
     if (filtering && any) host.open = true;
   });
+  syncFilterNote(filtering, shown, hiddenMatchCount(q));
+}
+
+const FILTER_NOTE_ID = 'settings-filter-note';
+
+/**
+ * 过滤脚注：空态 +「另有 N 项在专家模式下 · 切换」。
+ * 挂在 `.card.settings` 末尾而不是任何一个过滤宿主里——它自己不是一条设置，
+ * 进了 settingUnits 会被当成 `.hint` 单元参与匹配、并把宿主的 any 判成真。
+ */
+function ensureFilterNote(): HTMLElement | null {
+  const existing = byId(FILTER_NOTE_ID);
+  if (existing) return existing;
+  const card = settingsCard();
+  if (!card) return null;
+  const note = document.createElement('div');
+  note.id = FILTER_NOTE_ID;
+  note.className = 'settings-filter-note hidden';
+  card.append(note);
+  return note;
+}
+
+function syncFilterNote(filtering: boolean, shown: number, hidden: number): void {
+  const note = ensureFilterNote();
+  if (!note) return;
+  if (!filtering || (shown > 0 && hidden === 0)) {
+    note.classList.add('hidden');
+    if (note.childElementCount) note.replaceChildren();
+    return;
+  }
+  note.replaceChildren();
+  const text = document.createElement('span');
+  // `.hint` 是全局的（tokens.css），`.hnt` 只在 .setting-row 里有规则；两个都挂，
+  // 与 index.html 里 `<p class="hnt hint">` 同一写法。脚注不在任何过滤宿主里，
+  // 所以带 .hint 也不会被 settingUnits 当成一个「设置单元」扫进去。
+  text.className = 'hnt hint';
+  text.textContent =
+    hidden > 0 ? fmt('settings.filterMoreInExpert', { n: hidden }) : t('settings.filterEmpty');
+  note.append(text);
+  if (hidden > 0) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn ghost';
+    const label = document.createElement('span');
+    label.textContent = t('settings.filterSwitchExpert');
+    btn.append(label);
+    // 切过去后 renderSettings 会按新 state 重排，applySettingsFilter 随之重跑，
+    // 当前查询原样保留 —— 用户刚打的那几个字不该被模式切换吃掉
+    btn.addEventListener('click', () => writeUiMode('expert'));
+    note.append(btn);
+  }
+  note.classList.remove('hidden');
 }
 
 /** 命中词高亮：只动 label / hint 这类纯文本槽，原文存 data-hl-text 以便还原 */
@@ -1809,55 +1891,19 @@ function syncHsPathUi(s: AppSettings): void {
 
 /* ═══════════════════ 引导小节：界面模式 / 重新显示 / 恢复上次 ═══════════════════ */
 
-type UiMode = AppSettings['uiMode'];
-
-/** 专家模式会打开的区块开关（与 defaultSettings 的 show* 同集合） */
-const SHOW_KEYS = [
-  'showOpponentPanel',
-  'showSecrets',
-  'showOppHand',
-  'showOppHandMarks',
-  'showCounters',
-  'showGrave',
-  'showTimer',
-  'showOppDeckGuess',
-  'showEffects',
-  'showPlayOrder',
-  'showBgPanel',
-  'showBgSim',
-  'showDiscover',
-  'showSession',
-] as const;
-
-function counterModesAll(mode: 'auto' | 'always'): CounterModes {
-  const out = {} as CounterModes;
-  for (const id of SPECIAL_COUNTER_IDS) {
-    const side: CounterSideModes = {
-      mine: counterSideAvailable(id, 'mine') ? mode : 'auto',
-      opp: counterSideAvailable(id, 'opp') ? mode : 'auto',
-    };
-    out[id] = side;
-  }
-  return out;
-}
-
 /**
- * 模式 → 设置补丁（§5.2 第 5 步同源）。
- * 普通特意不动 `showSession`：它同时控制状态页今日会话摘要。
+ * 模式 → 设置补丁。口径单源在 shared/uiMode.ts —— 引导第 5 步（app.ts）吃的是同一张表，
+ * 此前两份各写各的，expert 分支已经分叉（一份保留用户手调的 never，一份全推平）。
  */
 function uiModePatch(mode: UiMode): Partial<AppSettings> {
-  const patch: Partial<AppSettings> = { uiMode: mode };
-  if (mode === 'normal') {
-    patch.showEffects = false;
-    patch.showPlayOrder = false;
-    patch.showDiscover = false;
-    patch.showCounters = false;
-    patch.counterModes = counterModesAll('auto');
-    return patch;
-  }
-  for (const key of SHOW_KEYS) (patch as Record<string, unknown>)[key] = true;
-  patch.counterModes = counterModesAll('always');
-  return patch;
+  const s = liveState()?.settings;
+  return {
+    uiMode: mode,
+    ...uiModeShowPatch(mode),
+    counterModes: uiModeCounterModes(mode, (id, side) =>
+      counterVisSelectValue(s?.counterModes?.[id]?.[side] ?? ''),
+    ),
+  } as Partial<AppSettings>;
 }
 
 /** 设置页里每次切换都改写，且改写前先把被改动键刷新进 prevSettingsSnapshot（§5.7） */
@@ -1910,9 +1956,9 @@ function syncGuideUi(s: AppSettings): void {
  * showSession 同时管状态页的今日会话摘要，不只是悬浮层信息量，档位不碰它
  *（与 uiModePatch 里「普通特意不动 showSession」同一理由）。
  */
-const DETAIL_KEYS: readonly string[] = SHOW_KEYS.filter((key) => key !== 'showSession');
+const DETAIL_KEYS: readonly string[] = UI_MODE_SHOW_KEYS.filter((key) => key !== 'showSession');
 
-type DetailLevel = 'lite' | 'standard' | 'all';
+type DetailLevel = 'lite' | 'standard';
 
 /** 高档位关掉的模块：越靠前越「专家」，lite 在此基础上再关干净 */
 const DETAIL_EXPERT_ONLY: readonly string[] = [
@@ -1923,32 +1969,30 @@ const DETAIL_EXPERT_ONLY: readonly string[] = [
 ];
 
 /**
- * 三档语义（累进；档位越高开的模块越多）：
+ * 两档语义（累进；档位越高开的模块越多）：
  * · lite     只留我方卡组面板 —— 13 个 show* 全关；
  * · standard 加对手与战棋 —— 对手面板 / 奥秘 / 对手手牌 / 手牌弧标 / 墓地 / 计时 /
  *            牌库推算 / 战棋面板 / 战棋估算 开，持续物、入场顺序、发现助手、
- *            机制计数器 关（与 uiModePatch('normal') 同一口径，切模式后档位正好落在这里）；
- * · all      13 个全开（= 专家模式默认那套）。
+ *            机制计数器 关（与 uiModeShowPatch('normal') 同一口径，切模式后正好落在这里）。
+ *
+ * **没有「全部」档**：普通模式下关键牌 / 奥秘候选 / 对手手牌推测 / 调度助手 / 抽牌概率
+ * 由渲染层直接不进面板，开关再全开也不会回来——那种「全部」名不副实，比少一个选择更伤。
+ * 要那套完整界面就是专家模式（settings.uiModeHint 已经这么写）。
+ *
  * 档位不写 counterModes：每个计数器的我方/对手模式是用户逐个调的，
  * 档位只决定「显不显示计数器区块」，越权覆盖会把人家调好的表冲掉。
  */
 const DETAIL_ON: Record<DetailLevel, readonly string[]> = {
   lite: [],
   standard: DETAIL_KEYS.filter((key) => !DETAIL_EXPERT_ONLY.includes(key)),
-  all: DETAIL_KEYS,
 };
 
-/**
- * 档位文案一律借现成键（本分支不许新增 locales 键）：
- * 「模块开关」组里的两个小节名当前两档，第三档借战绩筛选的「全部」。
- */
 const DETAIL_LABELS: Record<DetailLevel, string> = {
   lite: 'settings.overlayDensity.lite',
   standard: 'settings.overlayDensity.standard',
-  all: 'settings.overlayDensity.all',
 };
 
-const DETAIL_LEVELS: readonly DetailLevel[] = ['lite', 'standard', 'all'];
+const DETAIL_LEVELS: readonly DetailLevel[] = ['lite', 'standard'];
 
 function detailPatch(level: DetailLevel): Partial<AppSettings> {
   const on = new Set<string>(DETAIL_ON[level]);
@@ -1957,7 +2001,7 @@ function detailPatch(level: DetailLevel): Partial<AppSettings> {
   return patch as Partial<AppSettings>;
 }
 
-/** 当前落在哪一档；专家模式逐个改出来的组合三档都不命中，返回空串（seg 三格全不高亮，不假装命中） */
+/** 当前落在哪一档；逐个改出来的组合两档都不命中时返回空串（seg 全不高亮，不假装命中） */
 function detailLevelOf(s: AppSettings): DetailLevel | '' {
   for (const level of DETAIL_LEVELS) {
     const on = new Set<string>(DETAIL_ON[level]);
@@ -2124,7 +2168,11 @@ function enterNormalLayout(card: HTMLElement): boolean {
   }
   applyNormalLabels(true);
   setHidden(host, false);
-  card.querySelectorAll<HTMLElement>('.settings-fold').forEach((fold) => setHidden(fold, true));
+  // 深链临时露出的那一组不在这里收回（它由 clearRevealedSettingFolds 负责），
+  // 否则排障路上随便一次设置写回就会把刚露出来的行又藏掉
+  card
+    .querySelectorAll<HTMLElement>('.settings-fold:not([data-hm-revealed])')
+    .forEach((fold) => setHidden(fold, true));
   setHidden(document.querySelector<HTMLElement>('.settings-nav'), true);
   // 左列导航退场后整页占满栅格（两个类都是 tokens.css 现成的）
   card.classList.remove('col-8');
@@ -2135,6 +2183,10 @@ function enterNormalLayout(card: HTMLElement): boolean {
 /** 专家模式：12 行按锚点归位，折叠组与导航回来；平铺容器留着但隐藏（下次切回直接复用） */
 function exitNormalLayout(card: HTMLElement): boolean {
   if (!normalLayoutOn && !expertHome.size) return false;
+  // 专家模式下折叠组本来就都露着，标记没有意义（留着会让下次切回普通漏藏一组）
+  document.querySelectorAll<HTMLElement>('[data-hm-revealed]').forEach((el) => {
+    delete el.dataset.hmRevealed;
+  });
   applyNormalLabels(false);
   for (const [row, anchor] of expertHome) {
     if (anchor.isConnected) {
@@ -2152,6 +2204,43 @@ function exitNormalLayout(card: HTMLElement): boolean {
   card.classList.remove('col-12');
   card.classList.add('col-8');
   return true;
+}
+
+/* ───────── 普通模式下的深链逃生口 ───────── */
+
+/**
+ * 普通模式把 7 个折叠组整体 `display:none !important` 了，而深链只会 `details.open = true`、
+ * 摘不掉 `.hidden` —— 状态页「未找到炉石目录 → 去设置」「存档损坏 → 打开备份」、竞技场页
+ * 「内存读卡」这类**排障入口**会切到设置页然后什么也不发生。
+ *
+ * 这里给深链开一个临时逃生口：就地把目标祖先链上的 `.hidden` 摘掉并打标，下次进设置页
+ * 时收回（activateTab 调 clearRevealedSettingFolds）。不改 uiMode、不落盘 ——
+ * 排障路径不该先要求用户理解「模式」这个概念。
+ */
+export function revealSettingAnchor(anchorId: string): boolean {
+  const el = document.getElementById(anchorId);
+  if (!el) return false;
+  // 只在设置页范围内摘 `.hidden`：那里的隐藏就是「普通模式整组收起」，正是要解决的；
+  // 别的页上的 `.hidden` 各有各的理由（空态、依赖联动、告警行未触发），
+  // 深链（`focus-main` 的 tab 不限于 settings）不该顺手把它们掀开。
+  const inSettings = !!el.closest('#tab-settings');
+  for (let p: HTMLElement | null = el; p; p = p.parentElement) {
+    if (p instanceof HTMLDetailsElement) p.open = true;
+    if (inSettings && p.classList.contains('hidden')) {
+      p.dataset.hmRevealed = '1';
+      setHidden(p, false);
+    }
+    if (p.id === 'tab-settings') break;
+  }
+  return true;
+}
+
+/** 收回上一次深链临时露出的节点；只有仍是普通形态时才需要真的再藏回去 */
+export function clearRevealedSettingFolds(): void {
+  document.querySelectorAll<HTMLElement>('[data-hm-revealed]').forEach((el) => {
+    delete el.dataset.hmRevealed;
+    if (normalLayoutOn) setHidden(el, true);
+  });
 }
 
 /** 设置页形态跟着 uiMode 走；缺 `.card.settings`（旧 HTML / 独立面板窗）直接跳过 */

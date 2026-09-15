@@ -16,6 +16,7 @@ import {
   mkNote,
   wrShapeClass,
 } from './appDeckLib.js';
+import { revealSettingAnchor } from './appSettings.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
@@ -66,15 +67,15 @@ let arenaRev = 0;
 /**
  * 深链（§4.3）：切到设置页 → 滚到目标行 → 1.2s `.deeplink-hit` 渐隐。
  * app.ts 的 deepLink 没有导出，这里按同一口径本地实现；缺节点一律跳过（铁律 5）。
+ * 「展开 / 露出目标」那一步与 app.ts 共用 revealSettingAnchor —— 普通模式下
+ * 整组折叠组是 display:none，只 `details.open = true` 摘不掉（D3）。
  */
 function deepLinkSetting(anchor: string): void {
   document.querySelector<HTMLButtonElement>('.nav-btn[data-tab="settings"]')?.click();
   requestAnimationFrame(() => {
+    if (!revealSettingAnchor(anchor)) return;
     const el = document.getElementById(anchor);
     if (!el) return;
-    for (let p: Element | null = el; p; p = p.parentElement) {
-      if (p instanceof HTMLDetailsElement) p.open = true;
-    }
     const hit = el.closest('.setting-row, .kv, .fold, .card') ?? el;
     el.scrollIntoView({ block: 'center' });
     hit.classList.remove('deeplink-hit');

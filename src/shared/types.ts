@@ -1000,6 +1000,13 @@ export interface HsVM {
      */
     arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
   };
+  /**
+   * 本地竞技场**全量**轮次数（不限赛季窗口）。
+   * 普通模式的侧栏靠它判断「这个人玩不玩竞技场」——只看 arenaSeason（近 30 天）的话，
+   * 只在更早赛季打过竞技场、近期战绩里又没有竞技场对局的用户，会看不到那个入口。
+   * 与 arenaSeason 同一次记忆化计算，不额外扫盘。
+   */
+  arenaRunsTotal?: number;
   /** 本赛季本地竞技场摘要 */
   arenaSeason?: {
     games: number;
