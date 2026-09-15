@@ -1,8 +1,9 @@
 /**
- * 设置页布局锁（源码锁；渲染层进不了 .test-dist，Electron 在 CI 里起不来）。
+ * 布局回归锁（源码锁；渲染层进不了 .test-dist，Electron 在 CI 里起不来）。
  *
- * 两个真机反馈过的「糊成一团」，根子是同一件事：**设置行复用了悬浮层的类名，
- * 被那边的声明压过，而压过之后没人把差异还回来**。
+ * 真机反馈过四处「糊成一团 / 看不见」，全部来自同两种毛病：
+ *   ① **定高容器遇上可变内容** —— 盒子写死 height，内容一超过就整段溢出压在别人身上；
+ *   ② **复用了别处的类名，被那边的声明压过，而压过之后没人把差异还回来**。
  *
  * ── 其一：行高（`class="setting-row row"` 里的 `.row`）
  * tokens.css 的 `.row` 是悬浮层的**定高**卡牌行，写了
@@ -79,6 +80,62 @@ function elementsWithAncestors(html: string): { tag: string; cls: string; parent
   }
   return out;
 }
+
+/**
+ * 取包含全部给定声明的那个规则块（选择器列表 + 块体）；用于把「名单」从 CSS 里读出来。
+ * 先剥注释：`/* … *\/` 紧贴在选择器前面时会被当成选择器的一部分。
+ */
+function ruleWith(
+  css: string,
+  decls: readonly string[],
+): { selectors: string[]; body: string } | null {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const body = m[2] ?? '';
+    if (!decls.every((d) => body.includes(d))) continue;
+    return {
+      selectors: (m[1] ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      body,
+    };
+  }
+  return null;
+}
+
+test('卡组库的行展开（分析 / 编辑）时由内容撑高 —— 写死 height 会溢出 200+px', () => {
+  const tokens = read('src/renderer/styles/tokens.css');
+  const at = tokens.indexOf('.decklib-item {');
+  assert.ok(at > 0, 'tokens.css 缺 .decklib-item');
+  const block = tokens.slice(at, tokens.indexOf('}', at));
+  // 分析面板与编辑表单都是追加进 .decklib-body 的，行盒必须是下限而非定值
+  assert.doesNotMatch(block, /(^|[^-])height:\s*\d+px/m, '.decklib-item 不得写死 height');
+  assert.match(block, /min-height:\s*56px/, '.decklib-item 缺 min-height');
+  assert.match(tokens, /\.decklib-item\.is-expanded/, '缺展开态规则');
+  // 展开态靠 TS 挂类名，漏了的话行会长高但左侧职业方块吊在正中
+  const ts = read('src/renderer/src/appDeckLib.ts');
+  assert.match(ts, /classList\.toggle\(\s*'is-expanded'/, 'appDeckLib 未挂 is-expanded');
+});
+
+test('浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏', () => {
+  const tokens = read('src/renderer/styles/tokens.css');
+  // 卡牌行基组：全表唯一同时写这两条的块
+  const base = ruleWith(tokens, [
+    'color: var(--hm-text-on-tile)',
+    'background-position: right 0 top 32%',
+  ]);
+  assert.ok(base, '找不到卡牌行基组（.row / .hm-cardrow / …）');
+  assert.ok(base!.selectors.length >= 5, `基组只有 ${base!.selectors.length} 个选择器，扫描不作数`);
+  const light = ruleWith(tokens, ['background: var(--hm-tile-text-bg)']);
+  assert.ok(light, '找不到浅色底片规则');
+  // .deck-row 只定义了自定义属性，但实测计算色同样是白字（主窗卡组页 / 竞技场参考列表），
+  // 所以它也必须在名单里 —— 这正是当初漏掉、导致浅色皮肤下卡名整列不可见的那个。
+  const missing = [...base!.selectors, '.deck-row'].filter(
+    (k) => !light!.selectors.includes(`html[data-base='light'] ${k} .name > span`),
+  );
+  assert.deepEqual(missing, [], '这些卡图行在浅色皮肤下是白字无底片，卡名会看不见：');
+});
 
 test('设置行的高度由内容决定 —— 别被悬浮层那条定高的 .row 钉住', () => {
   const tokens = read('src/renderer/styles/tokens.css');

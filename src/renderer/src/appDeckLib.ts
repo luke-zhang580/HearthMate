@@ -836,6 +836,9 @@ export function renderDeckLib(): void {
       body.append(form);
     }
 
+    // 展开态（分析面板 / 编辑表单）行要长高：CSS 靠这个类把 align-items 从 center 改成
+    // flex-start，并补上下内边距。行本身的高度是 min-height，内容撑得开。
+    item.classList.toggle('is-expanded', expandedAnalyzeIds.has(d.id) || editingDeckId === d.id);
     item.append(bar, body);
     list.append(item);
   }

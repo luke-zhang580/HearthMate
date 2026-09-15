@@ -2440,14 +2440,24 @@ dialog.hm-modal .actions {
   background: var(--hm-surface-1);
   border-radius: var(--hm-radius-md);
 }
+/* 收起态是一行 56px；但「分析」面板与编辑表单都是**追加进 .decklib-body 里**的，
+   写死 height 会让展开的内容整段溢出、糊在上方的分组导航与右侧「新增卡组」卡片上。
+   所以这里是下限不是定值。 */
 .decklib-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 56px;
+  min-height: 56px;
   padding: 0 12px;
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-md);
+}
+
+/* 展开态：行长高之后，左侧职业方块不该吊在几百像素高的行正中 */
+.decklib-item.is-expanded {
+  align-items: flex-start;
+  padding-top: 14px;
+  padding-bottom: 14px;
 }
 .decklib-name {
   font: 600 14px/18px var(--hm-font);
@@ -3081,7 +3091,17 @@ body.solo-panel .panel-tools {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 浅色皮肤下卡图 tile 上的白字必须加底片，否则浅底卡图上整列卡名直接看不见。
+   这张名单要与上面 `color: var(--hm-text-on-tile)` 的那组一一对应：此前只写了 `.row`
+   （悬浮层的行），于是主窗的 .deck-row / .hm-cardrow（卡组页、竞技场高胜率参考）、
+   .pop-rel-row（卡牌弹层关联卡）、.secret-row、.mull-row 全是白字无底片。
+   深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。 */
 html[data-base='light'] .row .name > span,
+html[data-base='light'] .hm-cardrow .name > span,
+html[data-base='light'] .deck-row .name > span,
+html[data-base='light'] .pop-rel-row .name > span,
+html[data-base='light'] .secret-row .name > span,
+html[data-base='light'] .mull-row .name > span,
 .row .name.on-tile > span {
   background: var(--hm-tile-text-bg);
   padding: 0 4px;
