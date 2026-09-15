@@ -930,24 +930,41 @@ export function skinToCssVars(
   })();
   const contrastBg = host === 'main' ? bgRgb : overlayBg;
 
-  /* ---- 文字 ---- */
+  /* ---- 文字 ----
+     三个文字令牌一律按**真实底色的明暗**取，而不是按名义 base。
+
+     为什么：`base` 只是调色板的名字，真正画在屏上的底色是 `--hm-base`，它可能被
+     自定义纯色背景压过——而 `skinBgColor` 的默认值就是深色 `#151517`、`skinBgMode`
+     默认又是 'color'。于是「基底 = 浅色」的常规路径会得到「深底 + 浅色调色板文字」：
+     `--hm-text` 有 ensureContrast 兜底还在，`--hm-text-2/-3` 没有，rgba(28,28,30) 压在
+     #151517 上只有约 1.05:1 —— 真机上表现为「浅色模式下所有菜单项都不见了」。
+
+     底色是深的就取深底那套文字，反之亦然；用户的「基底」选择仍然决定其余一切。 */
+  const textBase: SkinBase = luminance(contrastBg) < 0.5 ? 'dark' : 'light';
   out['--hm-text'] = ensureContrast(
-    resolveColor(skin.text.primary, base, resolveColor(def.text.primary, base, '#f2f2f4')),
+    resolveColor(skin.text.primary, textBase, resolveColor(def.text.primary, textBase, '#f2f2f4')),
     contrastBg,
-    resolveColor(def.text.primary, base, '#f2f2f4'),
+    resolveColor(def.text.primary, textBase, '#f2f2f4'),
     'text.primary',
     warnings,
     fixed,
   );
-  out['--hm-text-2'] = resolveColor(
-    skin.text.secondary,
-    base,
-    resolveColor(def.text.secondary, base, ''),
+  // 次要 / 三级文字同样过一遍对比度兜底：它们此前是全表唯一没有护栏的文字令牌
+  out['--hm-text-2'] = ensureContrast(
+    resolveColor(skin.text.secondary, textBase, resolveColor(def.text.secondary, textBase, '')),
+    contrastBg,
+    resolveColor(def.text.secondary, textBase, ''),
+    'text.secondary',
+    warnings,
+    fixed,
   );
-  out['--hm-text-3'] = resolveColor(
-    skin.text.tertiary,
-    base,
-    resolveColor(def.text.tertiary, base, ''),
+  out['--hm-text-3'] = ensureContrast(
+    resolveColor(skin.text.tertiary, textBase, resolveColor(def.text.tertiary, textBase, '')),
+    contrastBg,
+    resolveColor(def.text.tertiary, textBase, ''),
+    'text.tertiary',
+    warnings,
+    fixed,
   );
   out['--hm-text-on-tile'] = resolveColor(skin.text.onTile, base, '#ffffff');
   const noShadow = skin.text.tileShadow === 'none' || light;

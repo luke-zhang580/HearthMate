@@ -452,3 +452,65 @@ test('职业色两表齐全；浅色基底只深化 wow 表的五个职业', () 
   assert.equal(classColor('', 'wow', 'dark'), CLASS_COLORS.wow.NEUTRAL);
   assert.equal(classColor('NOT_A_CLASS', 'wow', 'dark'), CLASS_COLORS.wow.NEUTRAL);
 });
+
+/* ────────── 文字必须相对**真实底色**可读（真机：浅色模式下菜单全不见了） ────────── */
+
+/** sRGB 相对亮度 / 对比度：独立实现，不复用被测模块里的那份 */
+function contrastRatio(fg: string, bg: string): number | null {
+  const lin = (c: number): number => {
+    const x = c / 255;
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  };
+  const lum = (rgb: number[]): number =>
+    0.2126 * lin(rgb[0]!) + 0.7152 * lin(rgb[1]!) + 0.0722 * lin(rgb[2]!);
+  const parse = (s: string): { rgb: number[]; a: number } | null => {
+    const v = s.trim();
+    if (v.startsWith('#')) {
+      const h = v.slice(1);
+      if (h.length !== 6) return null;
+      return { rgb: [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)), a: 1 };
+    }
+    const m = /rgba?\(([^)]+)\)/.exec(v);
+    if (!m) return null;
+    const p = m[1]!.split(',').map((x) => parseFloat(x.trim()));
+    return { rgb: [p[0]!, p[1]!, p[2]!], a: p[3] === undefined ? 1 : p[3]! };
+  };
+  const f = parse(fg);
+  const b = parse(bg);
+  if (!f || !b) return null;
+  // 半透明文字先合成到底色上再比
+  const flat = f.rgb.map((c, i) => c * f.a + b.rgb[i]! * (1 - f.a));
+  const l1 = lum(flat);
+  const l2 = lum(b.rgb);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+test('三个文字令牌对真实底色都 ≥3:1 —— 基底与自定义背景可以不同向', () => {
+  // 报障路径：skinBgColor 默认就是深色 #151517、skinBgMode 默认就是 'color'，
+  // 于是「基底 = 浅色」这条常规路径会得到深底 + 浅色调色板文字。
+  // 修复前这一格是 text 1.07 / text-2 1.04 / text-3 1.04 —— 与背景同色，整屏文字消失。
+  const cases: { label: string; patch: Partial<SkinSettings> }[] = [];
+  for (const preset of PRESET_IDS) {
+    if (preset === 'photo') continue; // 图片预设的底色由底图决定，不在本条覆盖面内
+    for (const skinBase of ['dark', 'light'] as const) {
+      for (const skinBgColor of ['#151517', '#f2f2f5']) {
+        cases.push({
+          label: `${preset} / ${skinBase} / ${skinBgColor}`,
+          patch: { skinPreset: preset, skinBase, skinBgColor },
+        });
+      }
+    }
+  }
+  assert.ok(cases.length >= 24, `只生成了 ${cases.length} 个组合，扫描不作数`);
+  const bad: string[] = [];
+  for (const { label, patch } of cases) {
+    const vars = skinToCssVars(deriveSimple(simple(patch)), 'main', {});
+    const bg = vars['--hm-base']!;
+    for (const key of ['--hm-text', '--hm-text-2', '--hm-text-3'] as const) {
+      const r = contrastRatio(vars[key]!, bg);
+      assert.ok(r != null, `${label} 的 ${key} 解析不出颜色（${vars[key]}）`);
+      if (r! < 3) bad.push(`${label} ${key}=${vars[key]} on ${bg} → ${r!.toFixed(2)}:1`);
+    }
+  }
+  assert.deepEqual(bad, [], '这些组合的文字在真实底色上看不见：\n' + bad.join('\n'));
+});
