@@ -2997,33 +2997,6 @@ body.solo-panel .panel-tools {
   color: var(--hm-text-3);
   font-weight: 400;
 }
-.draw-badges {
-  display: flex;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-.draw-badge {
-  height: 20px;
-  padding: 0 5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  font-size: 0.77em;
-  color: var(--hm-text-2);
-}
-.draw-badge b {
-  color: var(--hm-text);
-  font-weight: 700;
-}
-.draw-curve {
-  height: 36px;
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-}
 
 /* ---- 卡牌行 .row 27 / .hm-cardrow 34 / .pop-rel-row 26 ---- */
 .row,

@@ -260,7 +260,6 @@ test('deckPanelStructureSlice：render 读到的每个字段变化都必须改�
     ['deck.code', (i) => (i.deck!.code = 'BBBB')],
     ['deck.unknownCount', (i) => (i.deck!.unknownCount = 1)],
     ['deck.runes', (i) => (i.deck!.runes = { blood: 1, frost: 0, unholy: 0 })],
-    ['deck.drawOddsUnreliable', (i) => (i.deck!.drawOddsUnreliable = true)],
     [
       'deck.sideboards',
       (i) =>

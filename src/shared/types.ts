@@ -13,7 +13,6 @@ export interface CardVM {
   /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
   premium?: number;
   /** 导入对手卡组且持有模型可信时：至少一张在手的百分比 */
-  holdChance?: number;
 }
 
 export interface CreatedCardVM {
@@ -79,7 +78,6 @@ export interface DeckVM {
    * 乱斗异形计数已观测（P3-26，超大手牌/牌库变体）：抽牌概率模型失真，
    * 渲染层应隐藏下一抽概率列（顶牌 % 与费用段概率）。本局粘性。
    */
-  drawOddsUnreliable?: boolean;
   /** 本机同牌表战绩（含卡组码不同的版本）；无对局缺省 */
   record?: { w: number; l: number; rate: number };
 }
@@ -177,11 +175,8 @@ export interface OppVM {
    * remaining 总和 = 物理牌库 + 未知来源（非生成）手牌、且无污染时，
    * 才可解释为「至少一张在手」超几何概率。生成牌未知槽不计入分子分母。
    */
-  holdModelReliable: boolean;
   /** 持有模型用的未知来源手牌张数；不可信时为 0 */
-  holdUnknownHand: number;
   /** 持有模型未结算池（remaining 总和）；不可信时为 0 */
-  holdPool: number;
   /** 本地原型匹配结果（疑似套路） */
   archetype?: { name: string; matchedCount: number; confidence?: number; ambiguous?: boolean };
   /** 未导入对手卡组时：命中原型的核心卡（已见/未见） */

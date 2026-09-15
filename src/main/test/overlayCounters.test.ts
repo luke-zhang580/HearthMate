@@ -108,8 +108,6 @@ import {
   GRAVE_POOL_KEYS,
   gravePoolBadgeVisible,
   timesCountLabel,
-  drawStatsVisible,
-  drawBucketPct,
   bgEnvRowShouldShow,
   bgShopCompletesTriple,
   bgPoolRenderKey,
@@ -131,7 +129,6 @@ import {
   chipLinkedToDeck,
   showPossibleCount,
   oppDeckGuessVisible,
-  oppDeckDrawPct,
   bgPoolRaces,
   bgPoolSelectedRace,
   bgPoolFilterMinions,
@@ -145,7 +142,6 @@ import {
   dynamicEmptyOk,
   relatedHiddenCount,
   appVersionLabel,
-  drawOddsColumnVisible,
   pendingOverflowShouldShow,
   trinketsUnknownShouldShow,
   statusProcessKind,
@@ -420,11 +416,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.deepEqual([...GRAVE_POOL_KEYS], ['resurrect', 'deathrattle', 'murloc']);
   assert.equal(gravePoolBadgeVisible(0), false);
   assert.equal(timesCountLabel(4), '×4');
-  assert.equal(drawStatsVisible(true, 0), false);
-  assert.equal(drawStatsVisible(true, 12), true);
-  assert.equal(drawStatsVisible(true, 12, true), false);
-  assert.equal(drawOddsColumnVisible(true, 4, true), false);
-  assert.equal(drawOddsColumnVisible(true, 4, false), true);
   assert.equal(pendingOverflowShouldShow(true, true), true);
   assert.equal(pendingOverflowShouldShow(false, true), false);
   assert.equal(trinketsUnknownShouldShow(true, { trinketsUnknown: true }), true);
@@ -442,7 +433,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(arenaOfferScoreLabel(61.2), '61.2');
   assert.equal(isArenaLiveGameType('GT_UNDERGROUND_ARENA'), true);
   assert.equal(isArenaLiveGameType('GT_RANKED'), false);
-  assert.equal(drawBucketPct(3, 10), 30);
   assert.equal(
     bgEnvRowShouldShow({ anomaly: false, trinkets: false, races: false, triples: false }),
     false,
@@ -533,8 +523,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(oppDeckGuessVisible(true, false), false);
   assert.equal(oppDeckGuessVisible(true, false, true), true);
   assert.equal(oppDeckGuessVisible(true, true, false), true);
-  assert.equal(oppDeckDrawPct(2, 10, true), 20);
-  assert.equal(oppDeckDrawPct(2, 10, false), 0);
   assert.deepEqual(
     bgPoolRaces([{ minions: [{ races: ['MURLOC', 'BEAST'] }, { races: ['BEAST'] }] }]),
     ['BEAST', 'MURLOC'],

@@ -1,10 +1,9 @@
 /**
- * 悬浮层纯函数：抽牌概率、CORE_/VAN_ 归一、费用桶、链接键、meta 文案。
+ * 悬浮层纯函数：CORE_/VAN_ 归一、链接键、meta 文案。
  */
 import { currentState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { stripSetPrefix } from '../../shared/cardId.js';
-import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
 
 export {
   bgRound,
@@ -100,23 +99,6 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
     fetched,
   })}`;
 }
-
-export function drawCumHint(N: number, r: number): string {
-  if (N <= 0 || r <= 0) return '';
-  const p2 = Math.round(atLeastOneDrawProb(r, N, 2) * 100);
-  const p3 = Math.round(atLeastOneDrawProb(r, N, 3) * 100);
-  return `${fmt('overlay.drawWithin', { k: 2, p: p2 })} · ${fmt('overlay.drawWithin', { k: 3, p: p3 })}`;
-}
-
-export const COST_BUCKETS: { label: string; min: number; max: number }[] = [
-  { label: '0-1', min: 0, max: 1 },
-  { label: '2', min: 2, max: 2 },
-  { label: '3', min: 3, max: 3 },
-  { label: '4', min: 4, max: 4 },
-  { label: '5', min: 5, max: 5 },
-  { label: '6', min: 6, max: 6 },
-  { label: '7+', min: 7, max: 99 },
-];
 
 /** 影响值色阶：正绿 / 负红 / 零中性 */
 export function arenaImpactTone(n: number): 'impact-pos' | 'impact-neg' | 'impact-mid' {

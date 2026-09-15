@@ -155,9 +155,6 @@ type OppInput = Parameters<
       deck: string[];
       deckImported?: boolean;
       deckModelReliable?: boolean;
-      holdModelReliable?: boolean;
-      holdUnknownHand?: number;
-      holdPool?: number;
       archetype?: { name: string };
       guess?: string[];
       history?: { wins: number };
@@ -181,9 +178,6 @@ const oppBase = (): OppInput => ({
     deck: ['d1'],
     deckImported: false,
     deckModelReliable: true,
-    holdModelReliable: false,
-    holdUnknownHand: 2,
-    holdPool: 10,
     archetype: { name: 'Tempo' },
     guess: ['g1'],
     history: { wins: 1 },
@@ -228,9 +222,6 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     'opp.deck': (s) => (s.opp.deck = ['d2']),
     'opp.deckImported': (s) => (s.opp.deckImported = true),
     'opp.deckModelReliable': (s) => (s.opp.deckModelReliable = false),
-    'opp.holdModelReliable': (s) => (s.opp.holdModelReliable = true),
-    'opp.holdUnknownHand': (s) => (s.opp.holdUnknownHand = 3),
-    'opp.holdPool': (s) => (s.opp.holdPool = 11),
     'opp.archetype': (s) => (s.opp.archetype = { name: 'Control' }),
     'opp.guess': (s) => (s.opp.guess = ['g2']),
     'opp.history': (s) => (s.opp.history = { wins: 2 }),

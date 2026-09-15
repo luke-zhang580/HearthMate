@@ -16,7 +16,6 @@ import {
   extraPanelTitleFallback,
   extraPanelBoundsSettingKey,
   mainWindowCloseShouldHide,
-  oppDeckRowPctKind,
   overlayClickThroughIgnore,
   overlayIgnoringForceRefreshSeed,
   overlayShouldShow,
@@ -146,25 +145,6 @@ test('overlayShouldShow：预览优先；Windows 炉石已退必须藏', () => {
       sceneGameplay: false,
     }),
     false,
-  );
-});
-
-test('oppDeckRowPctKind：格子不并列抽牌%与持有%', () => {
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 2, deckModelReliable: true, holdChance: 33 }),
-    'draw',
-  );
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 2, deckModelReliable: false, holdChance: 33 }),
-    'none',
-  );
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 0, deckModelReliable: true, holdChance: 100 }),
-    'holdKnown',
-  );
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 0, deckModelReliable: true, holdChance: 40 }),
-    'none',
   );
 });
 

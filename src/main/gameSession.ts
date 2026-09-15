@@ -198,7 +198,6 @@ export interface ConstructedSession {
   playSeq: number;
   pendingDropWarned: boolean;
   pendingOverflowed: boolean;
-  brawlCountsAbnormal: boolean;
   myGrave: Map<string, GraveEntry>;
   oppGrave: Map<string, GraveEntry>;
   deathSeq: number;
@@ -428,7 +427,6 @@ export function emptyConstructedSession(): ConstructedSession {
     playSeq: 0,
     pendingDropWarned: false,
     pendingOverflowed: false,
-    brawlCountsAbnormal: false,
     myGrave: new Map(),
     oppGrave: new Map(),
     deathSeq: 0,

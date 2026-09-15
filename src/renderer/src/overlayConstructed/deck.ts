@@ -10,10 +10,6 @@ import {
   cardLinkedToOppSet,
   deckPanelHiddenForBg,
   deckRunesVisible,
-  drawBucketPct,
-  drawBucketUnknownRemaining,
-  drawOddsColumnVisible,
-  drawStatsVisible,
   mullKeepTone as mullKeepToneOf,
   oppCreatedLinkKeySet,
   pendingOverflowShouldShow,
@@ -23,19 +19,15 @@ import {
   turnLineMode,
 } from '../../../shared/overlay.js';
 import {
-  COST_BUCKETS,
-  drawCumHint,
   oppCreatedLinkKeys,
   metaOf,
   metaNum,
   metaSourceOf,
   metaSampleSuffix,
 } from '../overlayMath.js';
-import { costBucketIndex } from '../../../shared/format.js';
 import { ui, lastFp } from './state.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import {
-  chevronize,
   fallbackAlertPlaceholders,
   footPill,
   renderAlertLine,
@@ -47,95 +39,7 @@ import {
   type SubChip,
 } from './ui.js';
 
-let drawStatsCollapsed = false;
 const deckTiles = makeTileLazyLoader();
-
-/** 抽牌概率块折叠态（工具条「区块」弹层与本模块共用同一本地键，不写 show*） */
-export function getDrawStatsCollapsed(): boolean {
-  return drawStatsCollapsed;
-}
-
-export function setDrawStatsCollapsed(v: boolean): void {
-  drawStatsCollapsed = v;
-}
-
-export function drawStatsSection(deck: DeckVM): HTMLElement | null {
-  const N = deck.totalRemaining;
-  if (!drawStatsVisible(!!liveState()?.game.inGame, N, deck.drawOddsUnreliable)) return null;
-
-  // 牌库内已知身份的牌按费用桶：卡组码牌 remaining + 洗入的生成牌 createdCards。
-  // 两者都在牌库里、cost 都已知，必须与分母 N = deck.totalRemaining（日志牌库区实张数，
-  // 含生成牌与未知牌）同口径；此前分子漏掉 createdCards，七档合计恒小于 100%，
-  // 还和紧挨着的同名曲线柱对不上（P2-32）。曲线与徽章现在共用同一份桶。
-  const deckBuckets = new Array(COST_BUCKETS.length).fill(0) as number[];
-  for (const c of deck.cards) {
-    if (c.remaining > 0) deckBuckets[costBucketIndex(c.cost)] += c.remaining;
-  }
-  for (const c of deck.createdCards) {
-    if (c.count > 0) deckBuckets[costBucketIndex(c.cost)] += c.count;
-  }
-  const curveBuckets = deckBuckets;
-  const curveMax = Math.max(1, ...curveBuckets);
-  // 分母减去七档已知张数 = 身份未知的牌，单列一档补足 100%
-  const unknownRemaining = drawBucketUnknownRemaining(N, deckBuckets);
-
-  const wrap = document.createElement('div');
-  wrap.className = 'draw-stats-block';
-
-  const head = document.createElement('div');
-  head.className = 'sep draw-stats-head';
-  head.style.cursor = 'pointer';
-  head.textContent = t('overlay.drawStats');
-  chevronize(head, drawStatsCollapsed);
-  ui.makeKeyboardClickable(head);
-  head.addEventListener('click', (e) => {
-    e.stopPropagation();
-    drawStatsCollapsed = !drawStatsCollapsed;
-    ui.render();
-  });
-  wrap.append(head);
-
-  if (!drawStatsCollapsed) {
-    const badges = document.createElement('div');
-    badges.className = 'draw-stats-badges';
-    for (let i = 0; i < COST_BUCKETS.length; i++) {
-      const sum = deckBuckets[i];
-      const pct = drawBucketPct(sum, N);
-      const b = document.createElement('span');
-      b.className = 'draw-stats-badge';
-      b.textContent = `${COST_BUCKETS[i].label} ${pct}%`;
-      setTip(b, fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n: sum }));
-      badges.append(b);
-    }
-    if (unknownRemaining > 0) {
-      const b = document.createElement('span');
-      b.className = 'draw-stats-badge is-unknown';
-      b.textContent = `${t('deck.unknown')} ${drawBucketPct(unknownRemaining, N)}%`;
-      setTip(b, `${t('deck.unknown')} · ${fmt('deck.remaining', { n: unknownRemaining })}`);
-      badges.append(b);
-    }
-    wrap.append(badges);
-
-    const curve = document.createElement('div');
-    curve.className = 'mana-curve';
-    for (let i = 0; i < COST_BUCKETS.length; i++) {
-      const n = curveBuckets[i];
-      const col = document.createElement('div');
-      col.className = 'mana-curve-col';
-      setTip(col, fmt('overlay.manaLeft', { c: COST_BUCKETS[i].label, n }));
-      const bar = document.createElement('div');
-      bar.className = 'mana-curve-bar';
-      bar.style.height = `${Math.max(n > 0 ? 8 : 2, Math.round((n / curveMax) * 36))}px`;
-      const lab = document.createElement('div');
-      lab.className = 'mana-curve-lab';
-      lab.textContent = COST_BUCKETS[i].label;
-      col.append(bar, lab);
-      curve.append(col);
-    }
-    wrap.append(curve);
-  }
-  return wrap;
-}
 
 /**
  * 内容指纹直接用共享 contentFp（默认稳定哨兵 fp:err，不再令面板每帧 dirty 空转）。
@@ -151,7 +55,6 @@ type DeckStructureMustCover = {
     name: string;
     unknownCount: number;
     runes: DeckVM['runes'] | null;
-    drawOddsUnreliable: boolean | null;
     sideboards: DeckVM['sideboards'];
     /** 普通模式整段不渲染「获得」分节，此时置 null（见 deckStructureSlice） */
     createdCards: DeckVM['createdCards'] | null;
@@ -159,7 +62,6 @@ type DeckStructureMustCover = {
     hand: NonNullable<DeckVM['hand']> | null;
     secrets: NonNullable<DeckVM['secrets']> | null;
     cards: unknown;
-    hasDrawStats: boolean;
     record: NonNullable<DeckVM['record']> | null;
   } | null;
   game: {
@@ -199,7 +101,6 @@ type DeckStructureMustCover = {
   metaSources: unknown;
   cloudConstructed: NonNullable<AppState['cloud']>['constructed'] | null;
   graveCollapsed: boolean;
-  drawCollapsed: boolean;
   meta: unknown;
 };
 
@@ -241,7 +142,6 @@ function deckStructureSlice(): unknown {
           code: deck.code ?? null,
           unknownCount: deck.unknownCount,
           runes: deck.runes ?? null,
-          drawOddsUnreliable: deck.drawOddsUnreliable ?? null,
           sideboards: deck.sideboards,
           // 「获得」分节普通模式整段不出：留在指纹里会让每张衍生牌变化白重建整个面板
           createdCards: normal ? null : deck.createdCards,
@@ -258,13 +158,6 @@ function deckStructureSlice(): unknown {
             c.premium ?? 0,
             c.initial,
           ]),
-          // 抽牌概率区块显隐是结构性的（区块内数值变化由原位 patch 整块换新）
-          hasDrawStats: !!(
-            !normal &&
-            s.game.inGame &&
-            deck.totalRemaining > 0 &&
-            !deck.drawOddsUnreliable
-          ),
           record: deck.record ?? null,
         }
       : null,
@@ -304,7 +197,6 @@ function deckStructureSlice(): unknown {
     metaSources: ui.metaSourcesForIds(ids),
     cloudConstructed: s.cloud?.constructed ?? null,
     graveCollapsed: ui.graveMineCollapsed,
-    drawCollapsed: drawStatsCollapsed,
     meta: ui.metaForIds(ids),
   });
 }
@@ -474,9 +366,6 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   if (pendingOverflowShouldShow(game.inGame, game.pendingOverflow)) {
     alerts.push({ state: 'warn', text: t('overlay.pendingOverflow') });
   }
-  if (deck?.drawOddsUnreliable) {
-    alerts.push({ state: 'unknown', text: t('overlay.drawOddsUnreliable') });
-  }
   if (!renderAlertLine(document.getElementById('deck-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
   }
@@ -576,18 +465,11 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     return;
   }
 
-  const stats = normal ? null : drawStatsSection(deck);
-  if (stats) {
-    setOrder(stats, DECK_ORDER.drawStats);
-    body.append(stats);
-  }
-
-  const N = deck.totalRemaining;
   // 调度阶段：对局中且回合 ≤1（换牌/起手揭示期）
   const mullPhase = !!(liveState()!.game.inGame && liveState()!.game.turn <= 1);
   const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
   for (const c of deck.cards) {
-    const { pct, pctTitle } = deckRowPct(c, N);
+    const { pct, pctTitle } = deckRowPct(c);
     const meta = metaOf(c.cardId);
     const keepSource = metaSourceOf(c.cardId, 'mullKeep');
     let mullKeepBadge: string | undefined;
@@ -697,14 +579,13 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   renderDeckFooter(deck);
 }
 
-/** 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致） */
-function deckRowPct(c: CardVM, N: number): { pct: string; pctTitle?: string } {
-  const inGame = !!liveState()?.game.inGame;
-  // 顶牌概率用实时牌库张数 N（含未知/获得牌），不用「仅列表 remaining 之和」
-  const oddsOk =
-    drawOddsColumnVisible(inGame, c.remaining, liveState()?.deck?.drawOddsUnreliable) && N > 0;
-  const pct = oddsOk ? `${Math.round((c.remaining / N) * 100)}%` : '';
-  let pctTitle = oddsOk ? drawCumHint(N, c.remaining) : undefined;
+/**
+ * 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致）。
+ * 抽牌概率已整体移除，pct 格现在只承载云端胜率提示（没有胜率时整格为空）。
+ */
+function deckRowPct(c: CardVM): { pct: string; pctTitle?: string } {
+  const pct = '';
+  let pctTitle: string | undefined;
   const meta = metaOf(c.cardId);
   const wrSource = metaSourceOf(c.cardId, 'wr');
   if (meta?.wr != null) {
@@ -740,7 +621,6 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
   const body = ui.$('#deck-body');
   const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
   if (rows.length !== deck.cards.length) return false;
-  const N = deck.totalRemaining;
   // 联动键在循环外算一次、Set 查找（O-14；整建路径同口径）
   const liveOpp = liveState()?.opp;
   const linkKeys: ReadonlySet<string> = liveOpp ? oppCreatedLinkKeySet(liveOpp) : new Set();
@@ -752,19 +632,12 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
     const pctEl = row.querySelector<HTMLElement>('.pct');
     if (!cnt || !pctEl) return false;
     cnt.textContent = `×${c.remaining}`;
-    const { pct, pctTitle } = deckRowPct(c, N);
+    const { pct, pctTitle } = deckRowPct(c);
     pctEl.textContent = pct;
     setTip(pctEl, pctTitle ?? '');
     row.classList.toggle('depleted', c.remaining === 0);
     const linked = c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys);
     row.classList.toggle('linked', linked);
-  }
-  // 抽牌概率区块依赖 remaining 分布：整块原位换新（元素结构固定，高度不变）。
-  // 显隐翻转属结构指纹（hasDrawStats），此处新旧必然同侧。
-  const oldStats = body.querySelector<HTMLElement>('.draw-stats-block');
-  if (oldStats) {
-    const fresh = drawStatsSection(deck);
-    if (fresh) oldStats.replaceWith(fresh);
   }
   renderDeckFooter(deck);
   return true;

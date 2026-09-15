@@ -5,7 +5,6 @@ import * as path from 'path';
 import { normalizeCardId } from '../archetypes';
 import { isTheCoin, stripSetPrefix } from '../../shared/cardId.js';
 import { normalizeSecretId } from '../hs/secrets';
-import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
 
 const SRC = path.resolve(__dirname, '../../../src');
 
@@ -84,9 +83,6 @@ test('overlayMath 剥前缀/缩放/回合数改为从 src/shared 单源 import�
   );
   assert.match(math, /from '\.\.\/\.\.\/shared\/overlay\.js'/);
   assert.match(math, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
-  // 超几何只剩 src/shared/hypergeom.ts 一份实现（overlayMath 的 drawCumHint 直接调用它）
-  assert.match(math, /from '\.\.\/\.\.\/shared\/hypergeom\.js'/);
-  assert.equal(atLeastOneDrawProb(1, 3, 2), 1 - (2 / 3) * (1 / 2));
 });
 
 test('组卡器搜索 200ms 去抖（源码锁）', () => {

@@ -34,7 +34,6 @@ export function deckPanelStructureSlice(input: DeckPanelStructureInput): unknown
           code: deck.code ?? null,
           unknownCount: deck.unknownCount,
           runes: deck.runes ?? null,
-          drawOddsUnreliable: deck.drawOddsUnreliable ?? null,
           sideboards: deck.sideboards,
           createdCards: deck.createdCards,
           mulliganHand: deck.mulliganHand ?? null,

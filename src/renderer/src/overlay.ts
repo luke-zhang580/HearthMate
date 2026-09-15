@@ -3,7 +3,6 @@ import { t, fmt, fmtOr, tEnumOr, tOr } from './shared/i18n.js';
 import { applySkinFromSettings } from './skin.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
-import { getDrawStatsCollapsed, setDrawStatsCollapsed } from './overlayConstructed/deck.js';
 import { makeRenderScheduler } from './shared/schedule.js';
 import { renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
@@ -435,7 +434,6 @@ function applyDefaultBlockSets(s: AppSettings): void {
     lastScenePhase = '';
     // 跨局重置：等待场景全折，进对局后按下面的场景集逐步展开
     setAllFolds(true);
-    setDrawStatsCollapsed(true);
   }
   const phase: ScenePhase = !g?.inGame ? 'wait' : g.turn <= 1 ? 'mull' : g.myTurn ? 'mine' : 'opp';
   const locked = !!s.clickThroughLocked;
@@ -444,7 +442,6 @@ function applyDefaultBlockSets(s: AppSettings): void {
   const expert = s.uiMode === 'expert';
   if (expert || locked) {
     setAllFolds(false);
-    if (expert) setDrawStatsCollapsed(false);
     return;
   }
   // 普通模式按最精简档：助手区块（调度 / 抽牌概率 / 关键牌）根本不进面板，
@@ -639,11 +636,6 @@ function blockToggles(name: ToolPanelName): BlockToggle[] {
   });
   if (name === 'deck') {
     return [
-      {
-        label: t('overlay.drawStats'),
-        collapsed: () => getDrawStatsCollapsed(),
-        toggle: () => setDrawStatsCollapsed(!getDrawStatsCollapsed()),
-      },
       foldRow(t('overlay.effects'), 'fxMine'),
       foldRow(t('overlay.playOrderMine'), 'poMine'),
       {

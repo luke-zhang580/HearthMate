@@ -8,7 +8,6 @@ test('emptyConstructedSession：每次换新 Map，且含 pendingOverflowed', ()
   assert.notEqual(a.pending, b.pending);
   assert.notEqual(a.created, b.created);
   assert.equal(a.pendingOverflowed, false);
-  assert.equal(a.brawlCountsAbnormal, false);
   assert.equal(a.game.inGame, false);
   assert.equal(a.discover, null);
   assert.ok(a.overloadOwed instanceof Map);

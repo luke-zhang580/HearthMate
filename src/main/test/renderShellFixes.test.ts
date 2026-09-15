@@ -19,8 +19,6 @@ import {
   arenaDraftStageRect,
   arenaSynergyI18nKey,
   bgPlaceBarHeightPx,
-  drawBucketPct,
-  drawBucketUnknownRemaining,
   genPoolSearchEnabled,
   handArcOffsetVh,
   handMarksArcSize,
@@ -422,35 +420,6 @@ test('P2-30：舞台有拖动手柄、被穿透白名单放行，CSS 不再写 m
 });
 
 /* ───────────────────────── P2-32：费用段 top-deck 概率口径 ───────────────────── */
-
-test('P2-32：分子含 createdCards，七档 + 未知 = 100%', () => {
-  // 报告里的场景：牌库 10 张 = 已知 2 张 1 费 + 3 张 5 费 + 5 张生成 1 费
-  const N = 10;
-  const bucketsBefore = [2, 0, 0, 0, 0, 3, 0]; // 只数 deck.cards
-  const bucketsAfter = [7, 0, 0, 0, 0, 3, 0]; // 叠上 createdCards
-
-  const sumPct = (b: number[]) => b.reduce((a, n) => a + drawBucketPct(n, N), 0);
-  assert.equal(drawBucketPct(bucketsBefore[0]!, N), 20); // 修复前显示 0-1 → 20%
-  assert.equal(sumPct(bucketsBefore), 50); // 七档合计只有 50%
-  assert.equal(drawBucketPct(bucketsAfter[0]!, N), 70); // 修复后 0-1 → 70%
-  assert.equal(sumPct(bucketsAfter), 100);
-  assert.equal(drawBucketUnknownRemaining(N, bucketsAfter), 0);
-
-  // 还有身份不明的牌时，差额单列一档补足 100%
-  assert.equal(drawBucketUnknownRemaining(12, bucketsAfter), 2);
-  assert.equal(sumPct(bucketsAfter.map((n) => n)) + 0, 100);
-  assert.equal(drawBucketUnknownRemaining(8, bucketsAfter), 0, '分母偏小不得出负数');
-  assert.equal(drawBucketUnknownRemaining(0, []), 0);
-
-  const deck = readSrc('src/renderer/src/overlayConstructed/deck.ts');
-  // 徽章与曲线共用同一份桶
-  assert.match(deck, /const curveBuckets = deckBuckets;/);
-  assert.match(
-    deck,
-    /for \(const c of deck\.createdCards\) \{\s*\n\s*if \(c\.count > 0\) deckBuckets\[costBucketIndex\(c\.cost\)\] \+= c\.count;/,
-  );
-  assert.match(deck, /drawBucketUnknownRemaining\(N, deckBuckets\)/);
-});
 
 /* ───────────────────────── P2-34：跟屏探测节流与退避 ───────────────────────── */
 

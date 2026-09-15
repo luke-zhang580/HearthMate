@@ -1066,22 +1066,6 @@ export function timesCountLabel(count: number): string {
   return `×${count}`;
 }
 
-export function drawOddsColumnVisible(
-  inGame: boolean,
-  remaining: number,
-  unreliable?: boolean,
-): boolean {
-  return inGame && remaining > 0 && !unreliable;
-}
-
-export function drawStatsVisible(
-  inGame: boolean,
-  remaining: number,
-  unreliable?: boolean,
-): boolean {
-  return drawOddsColumnVisible(inGame, remaining, unreliable);
-}
-
 export function pendingOverflowShouldShow(inGame: boolean, overflow?: boolean): boolean {
   return inGame && !!overflow;
 }
@@ -1158,26 +1142,6 @@ export function bgPlaceBarHeightPx(
   const m = Math.max(1, max);
   const n = Math.max(0, count);
   return Math.max(2, Math.round((n / m) * Math.max(2, trackPx)));
-}
-
-export function drawBucketPct(sum: number, pool: number): number {
-  return pool > 0 ? Math.round((sum / pool) * 100) : 0;
-}
-
-/**
- * 顶牌概率里「未知身份」补足档（P2-32）。
- *
- * 分母 deck.totalRemaining 取自日志牌库区实张数（含生成牌与未知牌），
- * 因此各费用段必须把 createdCards 一并计入，剩下的差额才是真正数不清身份的牌。
- * 七档 + 未知 = 100%，用户不会再看到「合计只有 50%」的费用段。
- */
-export function drawBucketUnknownRemaining(
-  totalRemaining: number,
-  bucketSums: readonly number[],
-): number {
-  let known = 0;
-  for (const n of bucketSums) known += n > 0 ? n : 0;
-  return Math.max(0, Math.round(totalRemaining) - known);
 }
 
 /**
@@ -1379,12 +1343,6 @@ export function oppDeckGuessVisible(
   hasGuess = false,
 ): boolean {
   return showOppDeckGuess && (deckImported || hasGuess);
-}
-
-export function oppDeckDrawPct(remaining: number, deckCount: number, reliable: boolean): number {
-  return reliable && deckCount > 0 && remaining > 0
-    ? Math.min(100, Math.round((remaining / deckCount) * 100))
-    : 0;
 }
 
 export function bgPoolRaces(
@@ -1700,9 +1658,6 @@ interface OppFpVmLike {
   deck: unknown;
   deckImported?: boolean;
   deckModelReliable?: boolean;
-  holdModelReliable?: boolean;
-  holdUnknownHand?: number;
-  holdPool?: number;
   archetype?: unknown;
   guess?: unknown;
   history?: unknown;
@@ -1728,9 +1683,6 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
       deck: st.showOppDeckGuess ? opp.deck : null,
       deckImported: opp.deckImported,
       deckModelReliable: opp.deckModelReliable,
-      holdModelReliable: opp.holdModelReliable,
-      holdUnknownHand: opp.holdUnknownHand,
-      holdPool: opp.holdPool,
       archetype: opp.archetype,
       guess: st.showOppDeckGuess ? opp.guess : null,
       history: opp.history,

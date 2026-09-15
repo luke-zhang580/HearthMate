@@ -254,7 +254,6 @@ export const DECK_ORDER = {
   stage: -1,
   session: -1,
   main: 0,
-  drawStats: 1,
   spare: 2,
   gained: 3,
   board: 5,

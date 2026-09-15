@@ -424,7 +424,6 @@ export class DeckOps {
       ...(mySecrets?.length ? { secrets: mySecrets } : {}),
       ...(runes ? { runes } : {}),
       // 乱斗异形计数（P3-26）：本局抽牌概率模型失真，渲染层应隐藏概率列
-      ...(this.cs.brawlCountsAbnormal ? { drawOddsUnreliable: true } : {}),
     };
   }
 

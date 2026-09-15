@@ -23,7 +23,6 @@ import {
   handMarksShouldShow,
   hsArtPortraitUrl,
   oppCreatedHandCount,
-  oppDeckDrawPct,
   oppDeckGuessVisible,
   oppHandSectionVisible,
   showPossibleCount,
@@ -512,9 +511,6 @@ function buildOppBody(
         ],
       ]);
     }
-    if (opp.deckImported && !opp.deckModelReliable) {
-      setTip(sep, t('overlay.oppDrawChanceUnreliable'));
-    }
     guessBlock.push(sep);
     body.append(sep);
     if (opp.guess?.length && !opp.deckImported) {
@@ -532,41 +528,13 @@ function buildOppBody(
     }
     // 不可靠推算不再在列表里占一行 .placeholder：合并进 header 下的告警行（§6.4）
     if (opp.deckImported && !opp.deckModelReliable) {
-      alerts.push({ state: 'unknown', text: t('overlay.oppDrawChanceUnreliable') });
+      alerts.push({ state: 'unknown', text: t('overlay.oppDeckGuessUnreliable') });
     }
     if (opp.deckImported) {
-      const holdOf = (c: CardVM) => (opp.holdModelReliable ? c.holdChance : undefined);
+      // 抽牌 / 持有概率已整体移除：这里只回答「这副牌里还剩什么」，剩余为 0 的沉底压暗
       const alive = opp.deck.filter((c) => c.remaining > 0);
-      const inHand = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) === 100);
-      const gone = opp.deck.filter((c) => c.remaining === 0 && holdOf(c) !== 100);
-      for (const c of [...alive, ...inHand, ...gone]) {
-        const drawChance = oppDeckDrawPct(c.remaining, opp.deckCount, opp.deckModelReliable);
-        const holdChance = holdOf(c);
-        // 格子只放一种含义（与 overlayPolicy.oppDeckRowPctKind 一致）：有剩余显示下一抽，已揭示在手用短标记，持有%只进 tooltip
-        const pct =
-          c.remaining > 0 && opp.deckModelReliable
-            ? `${drawChance}%`
-            : c.remaining === 0 && holdChance === 100
-              ? t('overlay.oppHoldInHandShort')
-              : '';
-        let pctTitle: string | undefined;
-        if (opp.deckModelReliable && c.remaining > 0 && holdChance != null) {
-          pctTitle = fmt('overlay.oppDrawHoldChance', {
-            draw: drawChance,
-            count: opp.deckCount,
-            hold: holdChance,
-          });
-        } else if (opp.deckModelReliable && c.remaining > 0) {
-          pctTitle = fmt('overlay.oppDrawChance', { n: drawChance, count: opp.deckCount });
-        } else if (holdChance === 100 && c.remaining === 0) {
-          pctTitle = t('overlay.oppHoldChanceKnown');
-        } else if (holdChance != null) {
-          pctTitle = fmt('overlay.oppHoldChance', {
-            n: holdChance,
-            hand: opp.holdUnknownHand,
-            pool: opp.holdPool,
-          });
-        }
+      const gone = opp.deck.filter((c) => c.remaining === 0);
+      for (const c of [...alive, ...gone]) {
         const row = ui.mkRow({
           cost: c.cost,
           name: c.name,
@@ -577,9 +545,7 @@ function buildOppBody(
               : '',
           cardId: c.cardId,
           rarity: c.rarity,
-          depleted: opp.deckModelReliable && c.remaining === 0 && holdChance !== 100,
-          pct,
-          pctTitle,
+          depleted: opp.deckModelReliable && c.remaining === 0,
         });
         // 「≤N」不确定上界：CSS .cnt.upper 用 text-2，不用 warn 字（§6.3）
         if (!opp.deckModelReliable && c.remaining > 0) {

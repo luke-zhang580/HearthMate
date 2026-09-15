@@ -313,7 +313,6 @@ body.solo-panel .resize-grip {
   order: -1;
 }
 
-.panel-body > .draw-stats-block,
 .panel-body > .effects-block,
 .panel-body > .play-order-block,
 .panel-body > .grave-block,
@@ -414,7 +413,6 @@ body.solo-panel .resize-grip {
   font-weight: 600;
 }
 
-.sep.draw-stats-head,
 .sep.effects-head,
 .sep.grave-head,
 .sep.play-order-head,
@@ -738,89 +736,6 @@ body.solo-panel .resize-grip {
 
 .bg-env-tribes.approx {
   opacity: 0.85;
-}
-
-/* ===== 抽牌统计 / 法力曲线 ===== */
-.draw-stats-block {
-  display: flex;
-  flex-direction: column;
-  gap: calc(4px * var(--body-zoom, 1));
-  padding-bottom: calc(6px * var(--body-zoom, 1));
-  margin-bottom: calc(4px * var(--body-zoom, 1));
-  border-bottom: 1px solid var(--hm-line);
-  flex-shrink: 0;
-}
-
-.draw-stats-head {
-  transition: color var(--hm-motion-fast) ease;
-}
-
-.draw-stats-head:hover {
-  color: var(--hm-text);
-}
-
-.draw-stats-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: calc(3px * var(--body-zoom, 1));
-  padding: 0 6px;
-}
-
-.draw-stats-badge {
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--hm-text-2);
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  border-radius: var(--hm-radius-xs);
-  padding: 1px 5px;
-  line-height: 1.45;
-  white-space: nowrap;
-}
-
-/* 身份未知的牌单列一档，凑齐 100%（P2-32）；走 unknown 语义色，不与费用段抢读 */
-.draw-stats-badge.is-unknown {
-  color: var(--hm-unknown);
-  font-style: italic;
-}
-
-.mana-curve {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 2px;
-  height: calc(52px * var(--body-zoom, 1));
-  padding: calc(2px * var(--body-zoom, 1)) 6px 0;
-}
-
-.mana-curve-col {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  height: 100%;
-  gap: 2px;
-}
-
-.mana-curve-bar {
-  width: 70%;
-  max-width: 14px;
-  min-height: 2px;
-  border-radius: var(--hm-radius-xs) var(--hm-radius-xs) 0 0;
-  background: var(--hm-accent);
-}
-
-.mana-curve-lab {
-  --fs: 0.7em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  color: var(--hm-text-3);
-  line-height: 1;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ===== 墓地 ===== */

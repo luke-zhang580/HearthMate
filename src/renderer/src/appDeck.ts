@@ -24,7 +24,6 @@ import {
   mkChip,
   mkIcon,
   mkKlassTile,
-  mkNote,
   mkRuneChips,
   wrShapeClass,
 } from './appDeckLib.js';
@@ -226,7 +225,6 @@ export function patchDeckContentValues(deck: DeckVM): boolean {
   const list = ui.$('#deck-cards');
   const rows = list.querySelectorAll<HTMLElement>('.deck-row[data-deck-main]');
   if (rows.length !== deck.cards.length) return false;
-  const total = deck.totalRemaining;
   for (let i = 0; i < deck.cards.length; i++) {
     const c = deck.cards[i]!;
     const row = rows[i]!;
@@ -235,10 +233,7 @@ export function patchDeckContentValues(deck: DeckVM): boolean {
     const pctEl = row.querySelector<HTMLElement>('.pct');
     if (!cnt || !pctEl) return false;
     cnt.textContent = `×${c.remaining}`;
-    pctEl.textContent =
-      c.remaining > 0 && total > 0 && liveState()?.game.inGame && !deck.drawOddsUnreliable
-        ? `${Math.round((c.remaining / total) * 100)}%`
-        : '';
+    pctEl.textContent = '';
     row.classList.toggle('depleted', c.remaining === 0);
   }
   const rest = document.getElementById('deck-meta')?.querySelector<HTMLElement>('.deck-meta-rest');
@@ -302,21 +297,11 @@ function renderDeckContentInner(): void {
   fillDeckMetaRest(rest, deck);
   meta.append(nameB, rest);
   renderDeckMatchup(deck);
-  // 概率不可靠（§4.2 N14 分派表）：unknown 态「不可靠 · 原因」，不再是灰 hint
-  if (deck.drawOddsUnreliable) meta.append(mkNote('unknown', t('deck.unreliable')));
-
-  // 顶牌概率分母与悬浮层一致：deck.totalRemaining（含未知/获得牌），两处百分比一致
-  const total = deck.totalRemaining;
   for (const c of deck.cards) {
-    const pct =
-      c.remaining > 0 && total > 0 && liveState()!.game.inGame && !deck.drawOddsUnreliable
-        ? `${Math.round((c.remaining / total) * 100)}%`
-        : '';
     const rowEl = deckRow({
       cost: c.cost,
       name: c.name,
       right: `×${c.remaining}`,
-      pct,
       cardId: c.cardId,
       rarity: c.rarity,
       depleted: c.remaining === 0,

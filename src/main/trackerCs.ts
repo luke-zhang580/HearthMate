@@ -697,15 +697,6 @@ export class CsOps {
       oppHand: Math.max(0, oppId ? (ev.hand[oppId] ?? 0) : 0),
       oppDeck: Math.max(0, oppId ? (ev.deck[oppId] ?? 0) : 0),
     };
-    // 乱斗异形变体（P3-26）：超大手牌（>10）/牌库（>60，如 80 张起手）说明
-    // 本模式计数超出常规模型 → 粘性置位，本局降级隐藏下一抽概率列。
-    // 仅限 GT_TAVERNBRAWL，构筑正规模式不误伤（正常上限内永不触发）。
-    if (
-      this.cs.meta.gameType === 'GT_TAVERNBRAWL' &&
-      (this.cs.counts.myHand > 10 || this.cs.counts.myDeck > 60)
-    ) {
-      this.cs.brawlCountsAbnormal = true;
-    }
   }
 
   onHero(ev: Extract<PowerEvent, { type: 'hero' }>): void {

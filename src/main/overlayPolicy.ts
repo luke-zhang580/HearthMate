@@ -58,22 +58,6 @@ export function overlayShouldShow(opts: {
   return opts.inGame || opts.sceneGameplay || !!opts.arenaDrafting;
 }
 
-export type OppDeckRowPctKind = 'draw' | 'holdKnown' | 'none';
-
-/**
- * overlay 对手卡组百分比列只表达一种含义：
- * 有剩余且模型可信 → 下一抽；已揭示在手 → 短标记；持有%只进 tooltip，不与抽牌%并列。
- */
-export function oppDeckRowPctKind(opts: {
-  remaining: number;
-  deckModelReliable: boolean;
-  holdChance?: number;
-}): OppDeckRowPctKind {
-  if (opts.remaining > 0 && opts.deckModelReliable) return 'draw';
-  if (opts.remaining === 0 && opts.holdChance === 100) return 'holdKnown';
-  return 'none';
-}
-
 /** 仅本地 file:// 页面允许写入已净化剪贴板；其它权限一律拒绝 */
 export function rendererClipboardWriteAllowed(url: string, permission: string): boolean {
   return url.startsWith('file://') && permission === 'clipboard-sanitized-write';
