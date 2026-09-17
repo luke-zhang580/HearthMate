@@ -123,7 +123,7 @@ test('浅色皮肤：卡图行上的白字都要有底片，一个类名都不�
   // 卡牌行基组：全表唯一同时写这两条的块
   const base = ruleWith(tokens, [
     'color: var(--hm-text-on-tile)',
-    'background-position: right 0 top 32%',
+    'background-position: right center',
   ]);
   assert.ok(base, '找不到卡牌行基组（.row / .hm-cardrow / …）');
   assert.ok(base!.selectors.length >= 5, `基组只有 ${base!.selectors.length} 个选择器，扫描不作数`);
@@ -212,21 +212,50 @@ test('挂了 .is-sticky 的节点必须是 .tab 的直接子元素 —— 否则
   assert.ok(nav!.cls.split(/\s+/).includes('is-sticky'), '.settings-nav 必须挂 .is-sticky');
 });
 
-test('卡图铺法回到 master 口径 —— auto 100% 会让左边一半没有画面', () => {
-  // tile 原图 256×59。`auto 100%` 是按行高缩放再贴右：27px 行高只算出 117px 宽，
-  // 而行宽约 264px —— 左边一半根本没有画面（真机报障「卡牌只有一半插画」）。
+test('卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌口径）', () => {
+  // 口径沿革（两次真机反馈方向相反，本条锁的是后一次的裁决）：
+  //   2026-09-15  报障「卡牌只有一半插画」→ 改 cover（9673a0e），并在本文件锁住 cover。
+  //   2026-09-17  报障「展示不清晰、很难看清牌」，附 Firestone 记牌器图示 → 用户拍板 auto 100%。
+  // cover 是按行宽铺满：tile 原图 256×59 先按 280px 行宽放大到约 64px 高，再纵切掉 58%，
+  // 整行铺是铺满了，剩下的却只是一截认不出卡的色带。auto 100% 按行高等比贴右，露出的
+  // 就是原画本身（行高 30 → 130px 宽），左侧留给名牌区 —— 与图示的 Firestone 同构。
+  //
+  // 「左边一半没有画面」那次报障之所以成立，是因为当时的 .shade 站点是百分比写死的
+  // （.98@34% → .6@70% → .06），淡出位置与 art 左缘对不上，看上去就是「图到这儿断了」。
+  // 所以本条把两件事一起锁住：铺法是 auto 100%，且 .shade 的站点以 --art-w 为基准
+  // ——只锁前者、丢了后者，就会退回那次报障的观感。
   const tokens = read('src/renderer/styles/tokens.css');
   // 锚点挑「同时写了 background-position 的那一组」——`.hm-cardrow,` 在本文件出现两次，
   // 前一处只定义 --row-h / --gem-w 之类的自定义属性，不是卡图铺法所在的基组
-  const at = tokens.indexOf('background-position: right 0 top 32%');
+  const at = tokens.indexOf('background-position: right center');
   assert.ok(at > 0, 'tokens.css 缺卡牌行基组的 background-position');
   const block = tokens.slice(at, tokens.indexOf('\n}', at));
-  assert.match(block, /background-size:\s*cover/, '悬浮层卡行必须 cover（master 口径）');
-  assert.doesNotMatch(block, /background-size:\s*auto 100%/, '卡行不得用 auto 100%');
+  assert.ok(block.length > 20, '卡牌行基组规则体扫空了，断言不作数');
+  assert.match(block, /background-size:\s*auto 100%/, '悬浮层卡行必须 auto 100%（认牌口径）');
+  assert.doesNotMatch(block, /background-size:\s*cover/, '卡行不得回到 cover（纵切 58% 认不出牌）');
+
+  // .shade：站点必须按 --art-w 算，且 --art-w 必须由 --row-h 推出（行高一改就跟着走）
+  const shadeAt = tokens.indexOf('.row .shade,');
+  assert.ok(shadeAt > 0, 'tokens.css 缺 `.row .shade` 基组');
+  const shade = tokens.slice(shadeAt, tokens.indexOf('\n}', shadeAt));
+  assert.ok(shade.includes('linear-gradient'), '.shade 规则体扫空了，断言不作数');
+  assert.match(
+    shade,
+    /--art-w:\s*calc\(var\(--row-h\)[^;]*256[^;]*59[^;]*\)/,
+    '--art-w 必须按 行高 × 256/59 推出（tile 原图尺寸）',
+  );
+  const stops = shade.match(/var\(--art-w\)/g) ?? [];
+  assert.ok(
+    stops.length >= 3,
+    `.shade 的渐变站点只有 ${stops.length} 处引用 --art-w，淡出位置咬不住 art 左缘`,
+  );
 
   const main = read('src/renderer/styles/main.css');
   const dr = main.indexOf('.deck-row {');
   assert.ok(dr > 0, 'main.css 缺 .deck-row');
   const drBlock = main.slice(dr, main.indexOf('\n}', dr));
-  assert.match(drBlock, /background-size:\s*auto 210%/, '主窗卡行必须 auto 210%（master 口径）');
+  assert.ok(drBlock.includes('background-size'), '.deck-row 规则体扫空了，断言不作数');
+  // 主窗与悬浮层同口径：旧值 auto 210% 是「放大 2.1 倍再纵切一半」，同样认不出牌
+  assert.match(drBlock, /background-size:\s*auto 100%/, '主窗卡行必须与悬浮层同口径');
+  assert.doesNotMatch(drBlock, /background-size:\s*auto 210%/, '主窗卡行不得回到 auto 210%');
 });

@@ -339,8 +339,8 @@ body.solo-panel .resize-grip {
    name / marks / cnt / pct 的字号兜底公式与配色）整套在 tokens.css G 段；
    本文件只保留「悬浮层要吃 --body-zoom 的尺寸」与工程实际用到的大写稀有度类名。 */
 .row {
-  --row-h: 27px;
-  --gem-w: calc(24px * var(--body-zoom, 1));
+  --row-h: 30px;
+  --gem-w: calc(26px * var(--body-zoom, 1));
   flex-shrink: 0;
 }
 
@@ -2088,7 +2088,7 @@ body.solo-panel .resize-grip {
   line-height: 1.5;
   white-space: nowrap;
   color: var(--hm-mark);
-  background: var(--hm-chip-bg);
+  background: var(--hm-chip-bg-strong); /* 压在贴右的全亮卡图上：同 .row .cnt 的一档 */
   border: 1px solid var(--hm-line);
   text-shadow: none;
 }
@@ -2210,11 +2210,11 @@ body.solo-panel .resize-grip {
   overflow: hidden;
 }
 
-/* 行高与宝石宽在 tokens.css 里是 27/24 px 死值，且**声明在 .row 自身**（就近声明胜过继承），
+/* 行高与宝石宽在 tokens.css 里是 30/26 px 死值，且**声明在 .row 自身**（就近声明胜过继承），
    所以必须在这里按 .secret-cands .row 重写成 em，行才会跟着上面的 vh 字号缩放。 */
 .secret-cands .row {
-  --row-h: 2.05em;
-  --gem-w: 1.8em;
+  --row-h: 2.3em;
+  --gem-w: 2em;
 }
 
 /* 已排除的候选**留在原地不移除**（位置是用户的记忆锚点，抽走会让整列上移、让人对错行）；
