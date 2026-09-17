@@ -62,6 +62,7 @@
   --hm-text-on-tile: #ffffff;
   --hm-text-shadow:
     0 1px 1px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6); /* C 双层，替换 17 处字面 */
+  --hm-on-tile-halo: rgba(0, 0, 0, 0.85); /* 压在卡图上的单色图标描边（marks / trig） */
   --hm-gem-text-shadow: var(--hm-text-shadow);
   --hm-font:
     -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
@@ -192,7 +193,8 @@ body.solo-panel,
     var(--hm-row-rgb) / calc(0.55 + 0.45 * var(--panel-alpha, 0.86))
   ); /* D 联动公式 */
   --hm-row-bg-hover: rgba(var(--hm-row-rgb) / calc(0.7 + 0.3 * var(--panel-alpha, 0.86)));
-  --hm-chip-bg: rgba(var(--hm-surface-rgb) / 0.8); /* 手牌 chip、计数徽章、cnt 胶囊、hud 胶囊 */
+  --hm-chip-bg: rgba(var(--hm-surface-rgb) / 0.8); /* 手牌 chip、计数徽章、hud 胶囊 */
+  --hm-chip-bg-strong: rgba(var(--hm-surface-rgb) / 0.92); /* 压在全亮卡图上的胶囊（卡牌行 .cnt） */
   --hm-pop-bg: rgba(
     var(--hm-surface-rgb) / 0.96
   ); /* #card-pop、#hm-tip、.tools-pop（不吃 --panel-alpha） */
@@ -231,6 +233,7 @@ html[data-base='light'] {
   --hm-text-2: rgba(28, 28, 30, 0.64); /* 实效 #5f5f66 5.7:1 */
   --hm-text-3: rgba(28, 28, 30, 0.62); /* 实效 #6d6d70 4.6:1（.45 实测仅 2.8:1） */
   --hm-text-shadow: none;
+  --hm-on-tile-halo: rgba(255, 255, 255, 0.92); /* 浅色皮肤下 --hm-mark 是深色，描白才拱得出来 */
   --hm-gem-text-shadow:
     0 1px 0 #3a3a3c, 0 -1px 0 #3a3a3c, 1px 0 0 #3a3a3c, -1px 0 0 #3a3a3c; /* B 四向描边，gem 仍白字 */
   --hm-accent: #2468c4; /* 4.9:1 */
@@ -2998,7 +3001,7 @@ body.solo-panel .panel-tools {
   font-weight: 400;
 }
 
-/* ---- 卡牌行 .row 27 / .hm-cardrow 34 / .pop-rel-row 26 ---- */
+/* ---- 卡牌行 .row 30 / .hm-cardrow 34 / .pop-rel-row 26 ---- */
 .row,
 .hm-cardrow,
 .pop-rel-row,
@@ -3013,17 +3016,28 @@ body.solo-panel .panel-tools {
   background: var(--hm-row-bg);
   overflow: hidden;
   color: var(--hm-text-on-tile);
-  background-position: right 0 top 32%;
+  /* 卡图按行高等比缩放、贴右对齐（§6.3 认牌口径）。tile 原图 256×59：
+     `auto 100%` 落在行右端的就是原画本身，不拉伸也不纵切，露出的宽度 = 行高 × 256/59。
+     曾用的 `cover` 是按行宽铺满：256×59 先放大到约 64px 高再纵切掉 58%，整条只剩一截
+     色带——「看不清是哪张牌」正出在这里。左侧留白交给 .gem/.name 的名牌区，art 左缘的
+     硬缝由 .shade 化开。 */
+  background-position: right center;
   background-size: auto 100%;
   background-repeat: no-repeat; /* JS 写 background-image 卡图 tile */
+  /* 行尾留 5px 净空：空 pct 格收掉以后，末位元素（.cnt / marks / 奥秘触发 chip /
+     留换胶囊…）会直接贴到行右缘。净空写成 padding 而不是给每个末位元素挂 margin——
+     末位是谁由各区块的 append 顺序决定，挨个挂必漏。
+     background-origin 改 border-box，让卡图照旧铺到行右缘、不被这 5px 推回去。 */
+  padding-right: 5px;
+  background-origin: border-box;
   cursor: default;
 }
 .row,
 .secret-row,
 .mull-row {
-  --row-h: 27px;
-  --gem-w: 24px;
-} /* 悬浮层 27px；.hm-cardrow 34 见 F 段，.pop-rel-row 26 见下 */
+  --row-h: 30px;
+  --gem-w: 26px;
+} /* 悬浮层 30px；.hm-cardrow 34 见 F 段，.pop-rel-row 26 见下 */
 .pop-rel-row {
   --row-h: 26px;
   --gem-w: 22px;
@@ -3036,11 +3050,19 @@ body.solo-panel .panel-tools {
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  /* 卡图贴右后的实际宽度：渐变站点全部以它为基准，面板宽在 220–420 之间任意拖动时
+     淡出位置始终咬住 art 左缘（用百分比站点会脱靶，宽面板压掉画面、窄面板露出硬缝）。 */
+  --art-w: calc(var(--row-h) * var(--body-zoom, 1) * 256 / 59);
+  /* 由右向左：art 右 42% 全亮（认牌就靠这一段），随后 24% 化开，到 art 左缘已压到 .86 以上，
+     不留硬缝；名牌区恒 .96（与旧口径 .98 同档，不改面板通透度）。 */
   background: linear-gradient(
-    to right,
-    rgba(var(--hm-shade-rgb) / 0.98) 34%,
-    rgba(var(--hm-shade-rgb) / 0.6) 70%,
-    rgba(var(--hm-shade-rgb) / 0.06)
+    to left,
+    rgba(var(--hm-shade-rgb) / 0) 0,
+    rgba(var(--hm-shade-rgb) / 0.06) calc(var(--art-w) * 0.42),
+    rgba(var(--hm-shade-rgb) / 0.46) calc(var(--art-w) * 0.66),
+    rgba(var(--hm-shade-rgb) / 0.86) calc(var(--art-w) * 0.88),
+    rgba(var(--hm-shade-rgb) / 0.96) var(--art-w),
+    rgba(var(--hm-shade-rgb) / 0.96) 100%
   );
 }
 .row > *:not(.shade),
@@ -3055,8 +3077,10 @@ body.solo-panel .panel-tools {
   flex: 1;
   min-width: 0;
   padding: 0 6px;
-  font-weight: 500;
-  --fs: 0.92em;
+  /* 卡名压在卡图上，500 / .92em 在亮底原画上糊成一团：提到 600 / 1em（面板基准 13px，
+     与主窗 .deck-row 同号），配 --hm-text-shadow 才在任意一张原画上都读得出来。 */
+  font-weight: 600;
+  --fs: 1em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
   color: var(--hm-text-on-tile);
   text-shadow: var(--hm-text-shadow);
@@ -3082,12 +3106,20 @@ html[data-base='light'] .mull-row .name > span,
 }
 .deck-row .marks,
 .row .marks,
+.hm-cardrow .marks,
+.secret-row .trig {
+  /* marks 槽正落在贴右的全亮卡图上，单色 14px 图标原样放上去会被原画吃掉。
+     §6.3 不许给它们加底板（那是 .cnt / .hand-mark 的做法），所以补一圈 halo；
+     halo 随皮肤翻面（深色底描黑、浅色底描白），两边都拱得出轮廓。 */
+  filter: drop-shadow(0 0 1.5px var(--hm-on-tile-halo));
+}
+.deck-row .marks,
+.row .marks,
 .hm-cardrow .marks {
   display: flex;
   gap: 2px;
   flex: none;
   max-width: 32px;
-  opacity: 0.85;
   color: var(--hm-mark);
 }
 .deck-row .marks .ic,
@@ -3111,17 +3143,23 @@ html[data-base='light'] .mull-row .name > span,
   align-items: center;
   justify-content: center;
   border-radius: var(--hm-radius-pill);
-  background: var(--hm-chip-bg);
+  /* 剩余张数现在压在全亮的原画上：.8 的 --hm-chip-bg + text-2 在亮底卡图上读不出来，
+     换 --hm-chip-bg-strong + 正文色（两档都只由 --hm-surface-rgb 派生，浅色皮肤同样成立）。 */
+  background: var(--hm-chip-bg-strong);
   border: 1px solid var(--hm-line);
-  font-weight: 600;
+  font-weight: 700;
   --fs: 0.885em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  color: var(--hm-text-2);
+  color: var(--hm-text);
   font-variant-numeric: tabular-nums;
 }
 .row .cnt.upper {
   color: var(--hm-text-2);
 } /* 「≤2」不确定上界：text-2，不用 warn */
+/* pct 是压在卡图最亮那一段上的小号粗体数字，还要再分 wr-high/mid/low 三档色。
+   原先只靠 `color: #fff` + text-shadow：深色皮肤下压在亮底原画上本就勉强，浅色皮肤把
+   --hm-text-shadow 置成 none、wr-mid 又取 --hm-text-2 这种深字，整列直接读不出来。
+   两个皮肤统一垫一层不透光底片（同 .cnt 的一档），三档色就都落在自己该配的底上了。 */
 .row .pct,
 .hm-cardrow .pct {
   flex: none;
@@ -3129,11 +3167,16 @@ html[data-base='light'] .mull-row .name > span,
   margin: 0 4px 0 2px;
   text-align: right;
   font-weight: 700;
-  color: #fff;
+  color: var(--hm-text);
   --fs: 0.885em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
   font-variant-numeric: tabular-nums;
-  text-shadow: var(--hm-text-shadow);
+}
+.row .pct:not(:empty),
+.hm-cardrow .pct:not(:empty) {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--hm-chip-bg-strong);
 }
 .row .pct.unreliable {
   color: var(--hm-unknown);
@@ -3142,9 +3185,16 @@ html[data-base='light'] .mull-row .name > span,
 .row .pct.unreliable::before {
   content: '≤';
 }
+/* 抽牌概率整体移除后，卡组主列表的 pct 格恒空：再留 34px 占位等于把行宽的 1/8 从卡图
+   上切走（280px 面板上 art 只有 130px）。默认收掉，只有真会混排有值/无值的轮抽三选一
+   保留占位——那里 3 行并排，塌一格会让整列错位。 */
 .row .pct:empty {
+  display: none;
+}
+#arena-draft-body .row .pct:empty {
+  display: block;
   visibility: hidden;
-} /* 占位保留 34px，不抖动 */
+}
 /* 行态 */
 .row:hover:not(.locked),
 .hm-cardrow:hover {
@@ -3168,7 +3218,9 @@ html[data-base='light'] .mull-row .name > span,
 .row.arena-offer-best .cnt,
 .hm-cardrow.arena-offer-best .cnt,
 .row .cnt.best {
-  background: var(--hm-ok-soft);
+  /* --hm-ok-soft 只有 14% 不透明，单独铺在全亮卡图上等于没有底；垫一层 --hm-chip-bg-strong
+     把它托住（色由 token 出，这里只负责让它不透光）。 */
+  background: linear-gradient(var(--hm-ok-soft), var(--hm-ok-soft)), var(--hm-chip-bg-strong);
   border-color: var(--hm-ok-line);
   color: var(--hm-ok-text);
 }
@@ -3211,12 +3263,26 @@ html[data-base='light'] .mull-row .name > span,
   border: 0;
 } /* [LOCK] .row.gift 选择器存在；内容改为 marks 规则，无边框 */
 /* 留 / 换 / 中（§3.5）：胶囊占 pct 槽 */
+/* 调度行右端有「留牌率 + 留/换胶囊」约 90px 的字，正压在贴右的全亮卡图上。
+   本行不靠原画认牌（卡名就在左边、又只有起手 3–4 张），所以整条 art 压到 .28 的可见度：
+   留个色调够认，字仍读得出。其余行型不受影响。 */
+.mull-row .shade {
+  background: linear-gradient(
+    to left,
+    rgba(var(--hm-shade-rgb) / 0.72) 0,
+    rgba(var(--hm-shade-rgb) / 0.72) calc(var(--art-w) * 0.5),
+    rgba(var(--hm-shade-rgb) / 0.9) calc(var(--art-w) * 0.9),
+    rgba(var(--hm-shade-rgb) / 0.96) var(--art-w),
+    rgba(var(--hm-shade-rgb) / 0.96) 100%
+  );
+}
 .mull-row .keep-rate {
   width: 34px;
   text-align: right;
   font-size: 0.885em;
   font-variant-numeric: tabular-nums;
-  color: var(--hm-text-2);
+  color: var(--hm-text);
+  text-shadow: var(--hm-text-shadow);
 }
 .mull-pill {
   display: inline-flex;
@@ -3227,7 +3293,7 @@ html[data-base='light'] .mull-row .name > span,
   border-radius: var(--hm-radius-pill);
   font-weight: 600;
   font-size: 0.81em;
-  background: var(--hm-chip-bg);
+  background: var(--hm-chip-bg-strong); /* 压在卡图上：同 .row .cnt 的一档 */
   border: 1px solid var(--hm-line);
   margin: 0 4px;
 }
