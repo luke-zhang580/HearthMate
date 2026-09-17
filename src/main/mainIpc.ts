@@ -1,6 +1,6 @@
 /**
  * IPC 注册面：sender ACL + handle/on 包装。
- * 通道集合仍由 main.ts 的 registerIpc() 登记（测试锁源码路径）。
+ * 通道集合由 mainIpcHandlers.registerAppIpc() 登记；main.ts 的 registerIpc() 只负责注入 host。
  */
 import {
   ipcMain,
@@ -36,9 +36,9 @@ export function ipcSenderRole(event: { sender: WebContents }): IpcRole | undefin
 
 /**
  * ipcMain.handle 的统一注册面：通道必须先在 IPC_CHANNEL_POLICY 登记（编译期 keyof 约束，
- * 测试另扫描 main.ts 源码锁定集合一致），按 sender 角色做 ACL，未授权调用返回统一
- * ipcErr('forbidden')。ACL 通过后按策略表顺序自动应用 validators，再交给 handler。
- * handler 内部既有的同函数调用保留（均为幂等净化，重复应用无害）。
+ * 测试另扫描 mainIpcHandlers 与 main.ts 的 registerAppIpc 接线），按 sender 角色做 ACL，
+ * 未授权调用返回统一 ipcErr('forbidden')。ACL 通过后按策略表顺序自动应用 validators，
+ * 再交给 handler。handler 内部既有的同函数调用保留（均为幂等净化，重复应用无害）。
  */
 export function handleIpc(
   channel: IpcHandleChannel,

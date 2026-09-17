@@ -90,6 +90,13 @@ export { constructedHeroVitalField } from './trackerCs';
 const LOCAL_GUESS_EVERY = 64;
 const LOCAL_GUESS_MIN_HAND = 2;
 
+/** 备份 / 退出冲刷：spill 与 quality 必须各自报告是否落盘。 */
+export interface PersistenceFlushResult {
+  ok: boolean;
+  spillError?: string;
+  qualityOk: boolean;
+}
+
 /**
  * Tracker：把三个日志解析器的事件聚合成 UI 需要的视图状态
  * （我的卡组剩余、对手已用牌、对局信息、战绩）。
@@ -442,9 +449,14 @@ export class Tracker
     this.quality.dispose();
   }
 
-  flushPersistence(): void {
-    this.matchOps.spillPendingMatchWrites();
-    this.quality.flush();
+  flushPersistence(): PersistenceFlushResult {
+    const spillError = this.matchOps.spillPendingMatchWrites();
+    const qualityOk = this.quality.flush();
+    return {
+      ok: !spillError && qualityOk,
+      ...(spillError ? { spillError } : {}),
+      qualityOk,
+    };
   }
 
   /**

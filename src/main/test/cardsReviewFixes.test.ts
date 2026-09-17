@@ -379,10 +379,9 @@ test('P2-33 runSettingsSideEffects：单步抛错不阻断后续同步，返回�
 
 test('P2-33 set-setting：settings.set 失败才回 ipcWrite，副作用走隔离执行器（源码锁）', () => {
   const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'main', 'mainIpcHandlers.ts'), 'utf8');
-  const handler = src.slice(
-    src.indexOf("handleIpc('set-setting'"),
-    src.indexOf("handleIpc('set-setting'") + 4000,
-  );
+  const start = src.indexOf("handleIpc('set-setting'");
+  const next = src.indexOf("handleIpc('", start + 20);
+  const handler = src.slice(start, next > 0 ? next : start + 8000);
   // ipcWrite 只能出现在包着 settings.set 的那一段 catch 里
   assert.equal(
     (handler.match(/return ipcWrite\(\)/g) ?? []).length,
@@ -393,8 +392,9 @@ test('P2-33 set-setting：settings.set 失败才回 ipcWrite，副作用走隔�
     handler,
     /host\.ctx\.settings\.set\(patch\);[\s\S]{0,120}\}[\s\S]{0,120}catch[\s\S]{0,200}return ipcWrite\(\)/,
   );
-  // 副作用不得再与 settings.set 共用一个 try
-  assert.match(handler, /runSettingsSideEffects\(steps\);\s*\n\s*return ipcOk\(\);/);
+  // 副作用不得再与 settings.set 共用一个 try；失败步骤经 ipcOkApplied 回传
+  assert.match(handler, /return ipcOkApplied\(runSettingsSideEffects\(steps\)\);/);
+  assert.match(handler, /steps\.push\(\['applyLanguage'/);
   for (const name of [
     'syncTray',
     'syncExtraWindows',

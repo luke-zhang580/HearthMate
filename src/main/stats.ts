@@ -1,5 +1,6 @@
 import {
   cleanupStaleTempFiles,
+  isNotFoundError,
   readJsonArraySafe,
   writeFileAtomic,
   writeJsonAtomic,
@@ -621,9 +622,9 @@ export class MatchStore {
   private archiveFile: string;
   private walOps = 0;
   /**
-   * 本次启动未能得到「磁盘上已被安全保留」的快照：I/O 读失败、根级损坏（原文件已改名备份，
-   * 用户可手动把 .corrupt 改回来后由 WAL 重放补齐）、元素级损坏但未能备份+重写。
-   * 置位后 compact 只追加 WAL，绝不用不完整内存覆盖磁盘历史。
+   * 本次启动未能得到「磁盘上已被安全保留」的完整活动集：快照 I/O 读失败、根级损坏、
+   * 元素级损坏但未能备份+重写，或 WAL 读失败（非 ENOENT）。置位后 compact 只追加 WAL，
+   * 绝不用不完整内存覆盖磁盘历史，也不清空尚未重放的 WAL。
    */
   private snapshotLoadFailed = false;
   /** 磁盘可能还有内存里没有、也没有备份的历史（读失败 / 损坏且备份失败）：clearAll 拒绝执行 */
@@ -1249,7 +1250,12 @@ export class MatchStore {
     let text: string;
     try {
       text = fs.readFileSync(this.walFile, 'utf8');
-    } catch {
+    } catch (error) {
+      // ENOENT = 首次使用，没有增量；EACCES / EIO / EISDIR 等必须拒压，否则不完整内存会清空 WAL。
+      if (isNotFoundError(error)) return;
+      this.snapshotLoadFailed = true;
+      this.snapshotUnprotected = true;
+      this.noteIssue({ kind: 'read-error', detail: `wal: ${errorMessage(error)}` });
       return;
     }
     const parsed: { line: string; op: MatchWalOp }[] = [];
@@ -1384,7 +1390,7 @@ export class MatchStore {
   }
 
   private compact(): void {
-    // 本次启动未能读取合法快照时只追加 WAL；绝不能用不完整内存覆盖磁盘历史。
+    // 快照或 WAL 未能完整读入时只追加 WAL；绝不能用不完整内存覆盖磁盘历史或清空未重放的增量。
     // 下次启动读取恢复后会重放本次 WAL 并按正常阈值压缩。
     if (this.snapshotLoadFailed) return;
     const snapshotHash = recordsSnapshotHash(this.records);

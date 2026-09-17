@@ -9,6 +9,7 @@ import { withTileLoader } from '../shared/tileLoader.js';
 import {
   cardLinkedToOppSet,
   deckPanelHiddenForBg,
+  deckTrackerVisibleCards,
   deckRunesVisible,
   gameRound,
   mullKeepTone as mullKeepToneOf,
@@ -150,8 +151,9 @@ function deckStructureSlice(): unknown {
           mulliganHand: normal ? null : (deck.mulliganHand ?? null),
           hand: deck.hand ?? null,
           secrets: deck.secrets ?? null,
-          // 主列表行的结构面：id/名称/费用/稀有度/品质/初始张数（remaining 走数值指纹）
-          cards: deck.cards.map((c) => [
+          // 主列表只渲染 remaining>0：抽光（在手/离库）进出列表是结构性的；
+          // 仍可见行的张数变化走数值指纹。
+          cards: deckTrackerVisibleCards(deck.cards).map((c) => [
             c.cardId,
             c.name,
             c.cost,
@@ -207,7 +209,7 @@ function deckValueSlice(): unknown {
   const deck = liveState()?.deck;
   if (!deck) return null;
   return {
-    r: deck.cards.map((c) => c.remaining),
+    r: deckTrackerVisibleCards(deck.cards).map((c) => c.remaining),
     total: deck.totalRemaining,
     hand: deck.handSize,
     // 对手生成/衍生物可能牌变化时原位刷新「卡组联动」高亮
@@ -469,7 +471,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   // 调度阶段：对局中且回合 ≤1（换牌/起手揭示期）
   const mullPhase = !!(liveState()!.game.inGame && liveState()!.game.turn <= 1);
   const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
-  for (const c of deck.cards) {
+  for (const c of deckTrackerVisibleCards(deck.cards)) {
     const { pct, pctTitle } = deckRowPct(c);
     const meta = metaOf(c.cardId);
     const keepSource = metaSourceOf(c.cardId, 'mullKeep');
@@ -619,14 +621,15 @@ function renderDeckFooter(deck: DeckVM): void {
 export function patchDeckPanelValues(deck: DeckVM): boolean {
   // 空卡组走占位分支（底栏为空），与主列表路径结构不同：交回整建处理
   if (deck.cards.length === 0) return false;
+  const visible = deckTrackerVisibleCards(deck.cards);
   const body = ui.$('#deck-body');
   const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
-  if (rows.length !== deck.cards.length) return false;
+  if (rows.length !== visible.length) return false;
   // 联动键在循环外算一次、Set 查找（O-14；整建路径同口径）
   const liveOpp = liveState()?.opp;
   const linkKeys: ReadonlySet<string> = liveOpp ? oppCreatedLinkKeySet(liveOpp) : new Set();
-  for (let i = 0; i < deck.cards.length; i++) {
-    const c = deck.cards[i]!;
+  for (let i = 0; i < visible.length; i++) {
+    const c = visible[i]!;
     const row = rows[i]!;
     if (row.dataset.cardId !== c.cardId) return false;
     const cnt = row.querySelector<HTMLElement>('.cnt');

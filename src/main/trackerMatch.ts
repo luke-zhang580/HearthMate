@@ -199,13 +199,15 @@ export class MatchOps {
    * 写失败（含本次启动读盘失败后的拒写，P1-1）只记 matchSpillError 透出状态页——
    * 退出路径无法再做别的，但绝不会为了「写干净」去覆盖 / 删除读不动的原文件。
    */
-  spillPendingMatchWrites(): void {
+  /** 退出 / 显式冲刷。成功或无需 spill 返回 undefined；写失败返回错误串。 */
+  spillPendingMatchWrites(): string | undefined {
     this.flushPendingMatchWrites(false);
     const spill = this.host.matchSpill;
-    if (!spill) return;
+    if (!spill) return undefined;
     const error = spill.write(this.pendingMatchWrites, this.failedMatchWrites);
     if (error) console.warn('[tracker] spill pending matches failed:', error);
     this.host.matchSpillError = error;
+    return error;
   }
 
   /**

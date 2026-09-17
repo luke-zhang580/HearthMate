@@ -3,7 +3,7 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { btnLabel, onAsync } from './shared/dom.js';
-import { t, tOr, fmt } from './shared/i18n.js';
+import { t, tOr, fmt, fmtOr } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
   beginSettingWrite,
@@ -296,6 +296,7 @@ function clearMatchesResultText(res: {
   }
   if (res.error === 'cancel') return t('settings.clearMatches.cancel');
   if (res.error === 'backup') return t('settings.clearMatches.backupFailed');
+  if (res.error === 'flush') return t('settings.clearMatches.flushFailed');
   const base = res.backupPath
     ? fmt('settings.clearMatches.writeFailed', { path: res.backupPath })
     : t('settings.clearMatches.err');
@@ -349,6 +350,7 @@ export function bindSettingsEvents(): void {
       .setLang(select.value)
       .then((res) => {
         if (res && res.ok === false) failed(res.error);
+        else noteApplyErrors(res);
       })
       .catch(failed);
   });
@@ -450,6 +452,8 @@ export function writeSetting(key: string, value: unknown): void {
       if (outcome === 'fail') {
         console.warn('[settings] setSetting failed', key, res?.error);
         flashSettingFailed(key);
+      } else {
+        noteApplyErrors(res);
       }
       lastSettingsFp = '';
       ui.scheduleRender();
@@ -983,17 +987,27 @@ function syncSeg(seg: HTMLElement | null, value: string): void {
 
 /* ═══════════════════ 批量写回（预设 / 信息量档位 / 全部重置） ═══════════════════ */
 
+function noteApplyErrors(res: { applyErrors?: string[] } | undefined): void {
+  if (!res?.applyErrors?.length) return;
+  toast(
+    'warn',
+    fmtOr('toast.settingApplyFailed', 'Saved, but some features did not apply: {steps}', {
+      steps: res.applyErrors.join(', '),
+    }),
+  );
+}
+
 /** 一次 IPC 写多键：每键各自记账与保存点，语义与 writeSetting 一致 */
-export function writeSettings(patch: Partial<AppSettings>): void {
+export function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
   const keys = Object.keys(patch);
-  if (!keys.length) return;
+  if (!keys.length) return Promise.resolve(true);
   const seqs = new Map<string, number>();
   for (const key of keys) {
     seqs.set(key, beginSettingWrite(settingWrites, key, (patch as Record<string, unknown>)[key]));
     setSaveDot(key, 'saving');
   }
   lastSettingsFp = '';
-  const settle = (ok: boolean, error?: string): void => {
+  const settle = (ok: boolean, error?: string): boolean => {
     let failed = false;
     for (const key of keys) {
       const outcome = finishSettingWrite(settingWrites, key, seqs.get(key) ?? 0, ok, error);
@@ -1004,16 +1018,20 @@ export function writeSettings(patch: Partial<AppSettings>): void {
     if (failed) notifyErr(tOr('toast.settingFailed', 'Failed to save setting'));
     lastSettingsFp = '';
     ui.scheduleRender();
+    return ok && !failed;
   };
-  void ui.api
+  return ui.api
     .setSetting(patch)
     .then((res) => {
       const ok = !(res && res.ok === false);
-      settle(ok, ok ? undefined : (res?.error ?? 'write'));
+      const saved = settle(ok, ok ? undefined : (res?.error ?? 'write'));
+      if (saved) noteApplyErrors(res);
+      return saved;
     })
     .catch((err: unknown) => {
       console.warn('[settings] setSetting batch failed', keys, err);
       settle(false, 'write');
+      return false;
     });
 }
 
@@ -1052,7 +1070,7 @@ function restorePrev(): void {
   const patch: Record<string, unknown> = {};
   for (const key of keys) patch[key] = snap[key];
   patch.prevSettingsSnapshot = '{}';
-  writeSettings(patch as Partial<AppSettings>);
+  void writeSettings(patch as Partial<AppSettings>);
   applyLiveSkin({ ...s, ...patch } as AppSettings);
   toastOk(tOr('toast.saved', 'Saved'));
 }
@@ -1259,7 +1277,7 @@ function applyPreset(id: string): void {
   if (!s || !isPresetId(id)) return;
   const patch = presetPatch(id);
   patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS]);
-  writeSettings(patch);
+  void writeSettings(patch);
   applyLiveSkin({ ...s, ...patch } as AppSettings);
 }
 
@@ -1477,7 +1495,7 @@ function saveCurrentAsPreset(): void {
     notifyErr(check.errors[0] ?? tOr('settings.saveFailed', 'Failed to save setting'));
     return;
   }
-  writeSettings({ skinPreset: `custom:${slug}`, skinAdvancedJson: json });
+  void writeSettings({ skinPreset: `custom:${slug}`, skinAdvancedJson: json });
   toastOk(tOr('toast.saved', 'Saved'));
 }
 
@@ -1495,7 +1513,7 @@ async function resetAppearance(): Promise<void> {
   const s = liveState()?.settings;
   const patch: Partial<AppSettings> = { ...SKIN_DEFAULTS };
   if (s) patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS]);
-  writeSettings(patch);
+  void writeSettings(patch);
   clearSkin();
   lastSkinSig = '';
   if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
@@ -1521,9 +1539,7 @@ function bindAppearanceEvents(): void {
       return;
     }
     const s = liveState()?.settings;
-    const patch: Partial<AppSettings> = { skinBgImage: res.url, skinBgMode: 'image' };
-    writeSettings(patch);
-    if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
+    if (s) applyLiveSkin({ ...s, skinBgImage: res.url, skinBgMode: 'image' } as AppSettings);
     toastOk(tOr('toast.saved', 'Saved'));
   });
 
@@ -1535,9 +1551,7 @@ function bindAppearanceEvents(): void {
       return;
     }
     const s = liveState()?.settings;
-    const patch: Partial<AppSettings> = { skinBgImage: '', skinBgMode: 'color' };
-    writeSettings(patch);
-    if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
+    if (s) applyLiveSkin({ ...s, skinBgImage: '', skinBgMode: 'color' } as AppSettings);
     toastOk(tOr('toast.cleared', 'Cleared'));
   });
 
@@ -1911,7 +1925,7 @@ function writeUiMode(mode: UiMode): void {
   if (!s) return;
   const patch = uiModePatch(mode);
   patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch));
-  writeSettings(patch);
+  void writeSettings(patch);
   const next = { ...s, ...patch } as AppSettings;
   ui.syncCounterModesUi(next);
   // 切模式立刻重排成对应形态，不等 IPC 往返；写失败时下一轮 renderSettings 会按真实 state 扳回来
@@ -1930,7 +1944,7 @@ function bindGuideEvents(): void {
   if (reshow && !reshow.dataset.bound) {
     reshow.dataset.bound = '1';
     reshow.addEventListener('click', () => {
-      writeSettings({ onboardingDone: false, onboardingStep: 0 });
+      void writeSettings({ onboardingDone: false, onboardingStep: 0 });
       toastOk(tOr('toast.saved', 'Saved'));
     });
   }
@@ -2066,7 +2080,7 @@ function bindDetailSeg(seg: HTMLElement): void {
     const level = DETAIL_LEVELS.find((lv) => lv === item.dataset.value);
     if (!level) return;
     syncSeg(seg, level);
-    writeSettings(detailPatch(level));
+    void writeSettings(detailPatch(level));
   });
 }
 

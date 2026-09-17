@@ -34,9 +34,44 @@ export function skinCurrentDir(userData: string): string {
   return path.join(userData, 'skins', 'current');
 }
 
-/** 当前底图的目标路径：固定叫 `bg.<ext>`，换图即覆盖，不留垃圾 */
+/** 历史固定文件名；换图请用 `skinBgUniqueDest`，提交设置后再回收旧文件。 */
 export function skinBgDest(userData: string, ext: SkinImageExt): string {
   return path.join(skinCurrentDir(userData), `bg${ext}`);
+}
+
+/** 事务化换图：先落到唯一文件名，设置提交后再回收旧文件（A03）。 */
+export function skinBgUniqueDest(userData: string, ext: SkinImageExt, token: string): string {
+  const safe = token.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
+  return path.join(skinCurrentDir(userData), `bg-${safe || 'new'}${ext}`);
+}
+
+function listSkinCurrentFiles(
+  dir: string,
+  io: { readdir: (p: string) => string[] },
+): string[] {
+  try {
+    return io.readdir(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** 删除 skins/current 下除 keepAbs 以外的文件；失败忽略。 */
+export function cleanupSkinCurrentExcept(
+  dir: string,
+  keepAbs: string | undefined,
+  io: { readdir: (p: string) => string[]; rm: (p: string) => void },
+): void {
+  const keep = keepAbs ? path.resolve(keepAbs) : undefined;
+  for (const name of listSkinCurrentFiles(dir, io)) {
+    const full = path.join(dir, name);
+    if (keep && path.resolve(full) === keep) continue;
+    try {
+      io.rm(full);
+    } catch {
+      /* 残留不影响新引用 */
+    }
+  }
 }
 
 /**

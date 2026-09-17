@@ -141,3 +141,38 @@ export function replayArrowTarget(
 export function dropReplayCursor(steps: Map<string, number>, recordKey: string): boolean {
   return steps.delete(recordKey);
 }
+
+/** 战绩摘要请求所有权（R06）：失效旧请求时必须释放在途键，否则同键刷新会永久被跳过。 */
+export interface MatchSummaryReqCtl {
+  matchesSummarySeq: number;
+  matchesSummaryInFlightKey: string | null;
+}
+
+export function invalidateMatchSummaryReq(ctl: MatchSummaryReqCtl): void {
+  ctl.matchesSummarySeq++;
+  ctl.matchesSummaryInFlightKey = null;
+}
+
+/** 同键已在途则跳过；否则占有该键并返回本次序号 */
+export function beginMatchSummaryReq(ctl: MatchSummaryReqCtl, key: string): number | null {
+  if (ctl.matchesSummaryInFlightKey === key) return null;
+  const seq = ++ctl.matchesSummarySeq;
+  ctl.matchesSummaryInFlightKey = key;
+  return seq;
+}
+
+export function acceptMatchSummaryReq(
+  ctl: MatchSummaryReqCtl,
+  seq: number,
+  reqKey: string,
+  currentKey: string,
+): boolean {
+  return seq === ctl.matchesSummarySeq && reqKey === currentKey;
+}
+
+/** 只有当前序号的请求能清在途键，避免旧回包误清新请求 */
+export function settleMatchSummaryReq(ctl: MatchSummaryReqCtl, seq: number): boolean {
+  if (seq !== ctl.matchesSummarySeq) return false;
+  ctl.matchesSummaryInFlightKey = null;
+  return true;
+}

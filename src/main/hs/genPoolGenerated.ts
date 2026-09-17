@@ -1,7 +1,7 @@
 /**
- * 由 scripts/build-genpool.mjs 根据 HearthstoneJSON cards.collectible.json 生成。
- * 只收录能用声明式过滤器表示的 Discover / 随机生成池。不要手改。
- * 来源：cards.collectible.json；核对日期：2026-09-09（--date 可指定）。
+ * 由仓库根 `scripts/build-genpool.mjs` 根据 HearthstoneJSON cards.collectible.json 生成。
+ * 只收录能用声明式过滤器表示的 Discover / 随机生成池。不要手改本文件。
+ * 消费方：`hs/outFinder.ts` 与 MANUAL_GENPOOL 合并。核对日期：2026-09-09（--date 可指定）。
  */
 import type { GenPoolFilter } from './outFinder';
 

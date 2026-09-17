@@ -8,6 +8,7 @@ import {
   CURRENT_SETTINGS_VERSION,
   defaultSettings,
   ENCRYPTED_SECRET_PREFIX,
+  SETTINGS_LOAD_FAILED,
   SettingsStore,
   wrapEncryptedSecret,
   unwrapEncryptedSecret,
@@ -755,6 +756,102 @@ test('P2-18：构造期一次性回写失败不得把异常抛出构造函数（
   assert.ok(store);
   assert.equal(store.all.lang, 'zh-CN', '内存里的设置仍然可用');
   assert.ok(store.persistError, '落盘失败必须留下可透出的原因，不能静默');
+});
+
+test('A06：构造期 persistError 在后续 set() 成功后清除；读失败进 issues 且拒写', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-a06-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  const mutableFs = fsDefault as unknown as { writeFileSync: typeof fs.writeFileSync };
+  const originalWrite = mutableFs.writeFileSync;
+  let failWrites = 1;
+  mutableFs.writeFileSync = ((target: fs.PathLike, ...args: unknown[]) => {
+    if (String(target).startsWith(dir) && failWrites > 0) {
+      failWrites -= 1;
+      throw new Error('mock ENOSPC');
+    }
+    return (originalWrite as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.writeFileSync;
+  try {
+    const store = new SettingsStore(file, defaultSettings('zh-CN'));
+    assert.ok(store.persistError, '构造期回写失败必须留下 persistError');
+    assert.ok(store.issues().some((issue) => issue.kind === 'persist-failed'));
+    store.set({ lang: 'en-US' });
+    assert.equal(store.persistError, undefined, '写成功后必须清掉旧 persistError');
+    assert.deepEqual(store.issues(), []);
+    assert.equal(store.all.lang, 'en-US');
+  } finally {
+    mutableFs.writeFileSync = originalWrite;
+  }
+
+  const locked = path.join(dir, 'locked.json');
+  fs.writeFileSync(locked, JSON.stringify({ lang: 'en-US', settingsVersion: 2 }));
+  const mutableRead = fsDefault as unknown as { readFileSync: typeof fs.readFileSync };
+  const originalRead = mutableRead.readFileSync;
+  mutableRead.readFileSync = ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
+    if (String(target) === locked) {
+      throw new Error('persistent read denied');
+    }
+    return (originalRead as (...values: unknown[]) => unknown)(target, ...args);
+  }) as typeof fs.readFileSync;
+  try {
+    const store = new SettingsStore(locked, defaultSettings('zh-CN'));
+    assert.equal(store.readFailed, true);
+    assert.equal(store.issues().find((issue) => issue.kind === 'read-error')?.store, 'settings');
+    assert.throws(() => store.set({ lang: 'en-US' }), new RegExp(SETTINGS_LOAD_FAILED));
+    assert.equal(store.all.lang, 'zh-CN', '读失败会话不得用默认值覆盖内存后再假装可写');
+  } finally {
+    mutableRead.readFileSync = originalRead;
+  }
+  assert.match(fs.readFileSync(locked, 'utf8'), /en-US/, '原文件必须原样保留');
+});
+
+test('R02 SettingsStore：解析/根形状错误覆盖备份成功与失败四条路径', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-r02-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const parseOk = path.join(dir, 'parse-ok.json');
+  fs.writeFileSync(parseOk, '{"lang":"en-US","settingsVersion":');
+  const parseStore = new SettingsStore(parseOk, defaultSettings('zh-CN'));
+  assert.equal(parseStore.readFailed, false);
+  assert.ok(parseStore.issues().some((issue) => issue.kind === 'corrupt' && issue.backup));
+  parseStore.set({ lang: 'zh-CN' });
+  assert.equal(JSON.parse(fs.readFileSync(parseOk, 'utf8')).lang, 'zh-CN');
+
+  const shapeOk = path.join(dir, 'shape-ok.json');
+  fs.writeFileSync(shapeOk, '[]');
+  const shapeStore = new SettingsStore(shapeOk, defaultSettings('zh-CN'));
+  assert.equal(shapeStore.readFailed, false);
+  assert.ok(shapeStore.issues().some((issue) => issue.kind === 'corrupt' && issue.backup));
+  shapeStore.set({ lang: 'en-US' });
+  assert.equal(JSON.parse(fs.readFileSync(shapeOk, 'utf8')).lang, 'en-US');
+
+  const mutableRename = fsDefault as unknown as { renameSync: typeof fs.renameSync };
+  const originalRename = mutableRename.renameSync;
+  mutableRename.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to).includes('.corrupt-')) throw new Error('backup denied');
+    return originalRename(from, to);
+  }) as typeof fs.renameSync;
+  try {
+    const parseFail = path.join(dir, 'parse-fail.json');
+    const parseBody = '{"lang":"en-US","twitchOauth":"oauth:keep"';
+    fs.writeFileSync(parseFail, parseBody);
+    const parseBlocked = new SettingsStore(parseFail, defaultSettings('zh-CN'));
+    assert.equal(parseBlocked.readFailed, true);
+    assert.ok(parseBlocked.issues().some((issue) => issue.kind === 'corrupt' && !issue.backup));
+    assert.throws(() => parseBlocked.set({ lang: 'en-US' }), new RegExp(SETTINGS_LOAD_FAILED));
+    assert.equal(fs.readFileSync(parseFail, 'utf8'), parseBody, '备份失败不得覆盖原坏档');
+
+    const shapeFail = path.join(dir, 'shape-fail.json');
+    const shapeBody = 'null';
+    fs.writeFileSync(shapeFail, shapeBody);
+    const shapeBlocked = new SettingsStore(shapeFail, defaultSettings('zh-CN'));
+    assert.equal(shapeBlocked.readFailed, true);
+    assert.throws(() => shapeBlocked.set({ overlayOpacity: 0.5 }), new RegExp(SETTINGS_LOAD_FAILED));
+    assert.equal(fs.readFileSync(shapeFail, 'utf8'), shapeBody);
+  } finally {
+    mutableRename.renameSync = originalRename;
+  }
 });
 
 test('P2-18：显式 set() 落盘失败仍然抛错并回滚（用户动作必须可见）', (t) => {

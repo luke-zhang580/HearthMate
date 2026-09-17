@@ -2193,10 +2193,11 @@ body.solo-panel .resize-grip {
 }
 
 /* 奥秘候选：贴对手一侧，让开两块面板的默认落位。
+   top 用 36vh：20vh 会压住对手英雄、武器和场上奥秘 3/3 计数；下移到英雄簇下方。
    行骨架直接复用 tokens.css 的 .secret-row，这里只补浮窗容器与「已排除」的表现。 */
 .secret-cands {
   right: var(--board-inset);
-  top: 20vh;
+  top: 36vh;
   display: flex;
   flex-direction: column;
   gap: 0.2em;

@@ -26,7 +26,7 @@ import {
   readJsonArraySafe,
   type JsonCorruptInfo,
 } from '../fsSafe';
-import { DeckLibrary } from '../deckLibrary';
+import { DeckLibrary, DECK_LIBRARY_LOAD_FAILED, MAX_DECK_WAL_OPS } from '../deckLibrary';
 import type { MatchRecord } from '../types';
 
 function tmpDir(tag: string): string {
@@ -541,6 +541,80 @@ test('N07：clearAll 成功后保留 pending-matches.pre-clear 并列入 lastCle
     false,
     '事务副本成功后应删除',
   );
+});
+
+/* ---------- R01 WAL 读失败不得当成无增量 ---------- */
+
+function occupyWalPath(wal: string): string {
+  const hidden = `${wal}.hidden`;
+  if (fs.existsSync(wal)) fs.renameSync(wal, hidden);
+  fs.mkdirSync(wal);
+  return hidden;
+}
+
+function restoreWalPath(wal: string, hidden: string): void {
+  fs.rmSync(wal, { recursive: true, force: true });
+  if (fs.existsSync(hidden)) fs.renameSync(hidden, wal);
+}
+
+test('R01 MatchStore：WAL 读失败有 issue、不 compact 清空原 WAL；ENOENT 仍可建新库', () => {
+  const dir = tmpDir('stats-wal-eacces');
+  const file = path.join(dir, 'matches.json');
+  const wal = `${file}.wal`;
+  const first = new MatchStore(file);
+  first.append(rec(42));
+  assert.ok(fs.existsSync(wal), '首条应在 WAL');
+  const hidden = occupyWalPath(wal);
+  const blocked = new MatchStore(file);
+  restoreWalPath(wal, hidden);
+  assert.equal(blocked.list().length, 0, '读失败时内存只有旧快照');
+  const issue = blocked.issues().find((item) => item.kind === 'read-error');
+  assert.ok(issue, 'WAL 读失败必须透出');
+  assert.match(issue?.detail ?? '', /wal:/);
+  assert.throws(() => blocked.clearAll(), new RegExp(MATCH_STORE_UNPROTECTED));
+  for (let i = 0; i < 100; i++) blocked.append(rec(1_000 + i));
+  const reopened = new MatchStore(file);
+  assert.ok(
+    reopened.list().some((r) => r.sourceKey === 'm-42'),
+    '原 WAL 增量在压缩后仍在',
+  );
+  assert.ok(
+    reopened.list().some((r) => r.sourceKey === 'm-1000'),
+    '读失败后允许追加的新记录也保留',
+  );
+
+  const freshDir = tmpDir('stats-wal-enoent');
+  const freshFile = path.join(freshDir, 'matches.json');
+  const fresh = new MatchStore(freshFile);
+  assert.deepEqual(fresh.issues(), []);
+  fresh.append(rec(1));
+  assert.equal(new MatchStore(freshFile).list()[0]?.sourceKey, 'm-1');
+});
+
+test('R01 DeckLibrary：WAL 读失败拒写且不 compact；ENOENT 可建新库', () => {
+  const dir = tmpDir('decklib-wal-eacces');
+  const file = path.join(dir, 'decks.json');
+  const wal = `${file}.wal`;
+  const lib = new DeckLibrary(file);
+  const saved = lib.save({ name: 'Keep', code: 'AAEBKEEP' });
+  const hidden = occupyWalPath(wal);
+  const blocked = new DeckLibrary(file);
+  restoreWalPath(wal, hidden);
+  assert.deepEqual(blocked.list(), []);
+  assert.ok(blocked.issues().some((item) => item.kind === 'read-error' && item.detail?.startsWith('wal:')));
+  assert.throws(() => blocked.save({ name: 'ghost', code: 'AAEBNEW' }), new RegExp(DECK_LIBRARY_LOAD_FAILED));
+  for (let i = 0; i < MAX_DECK_WAL_OPS; i++) {
+    assert.throws(() => blocked.save({ name: `x${i}`, code: `C${i}` }), new RegExp(DECK_LIBRARY_LOAD_FAILED));
+  }
+  const recovered = new DeckLibrary(file);
+  assert.equal(recovered.list().some((d) => d.id === saved.id), true, '原 WAL 未被清空');
+
+  const freshDir = tmpDir('decklib-wal-enoent');
+  const freshFile = path.join(freshDir, 'decks.json');
+  const fresh = new DeckLibrary(freshFile);
+  assert.deepEqual(fresh.issues(), []);
+  fresh.save({ name: 'A', code: 'AAEB' });
+  assert.equal(new DeckLibrary(freshFile).list().length, 1);
 });
 
 test('P2-19：没有归档文件时 clearAll 行为不变（不造空备份）', () => {

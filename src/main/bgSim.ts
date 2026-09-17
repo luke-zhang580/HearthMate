@@ -22,6 +22,10 @@ export interface SimResult {
    * 'pro'=Firestone 官方引擎。两引擎出口必定填写；可选仅为兼容既有构造处。
    */
   engine?: 'basic' | 'pro';
+  /** 卡库抓取时间（pro worker）；缺省表示未知 */
+  cardsFetchedAt?: number;
+  /** 使用了过期磁盘缓存或内存未刷新的卡库 */
+  cardsStale?: boolean;
 }
 
 export interface SimHealthContext {
@@ -60,6 +64,8 @@ export interface SimSummary {
   loss: number;
   unknown?: number;
   engine?: 'basic' | 'pro';
+  cardsFetchedAt?: number;
+  cardsStale?: boolean;
   avgDamageDealt?: number;
   minDamageDealt?: number;
   maxDamageDealt?: number;
@@ -125,6 +131,8 @@ export function summarizeSimResult(
   if (!simResultHasSamples(r)) {
     const empty: SimSummary = { win: 0, tie: 0, loss: 0, noData: true };
     if (r.engine) empty.engine = r.engine;
+    if (r.cardsFetchedAt != null) empty.cardsFetchedAt = r.cardsFetchedAt;
+    if (r.cardsStale) empty.cardsStale = true;
     if (flags.damageCapKnown === false) empty.damageCapUnknown = true;
     if (flags.proFallback) empty.proFallback = true;
     return empty;
@@ -158,6 +166,8 @@ export function summarizeSimResult(
   }
   const pct = units.map((value) => value / 100);
   const out: SimSummary = { win: pct[0], tie: pct[1], loss: pct[2], engine: r.engine };
+  if (r.cardsFetchedAt != null) out.cardsFetchedAt = r.cardsFetchedAt;
+  if (r.cardsStale) out.cardsStale = true;
   if ((r.unknown ?? 0) > 0) out.unknown = pct[3];
   const oneDecimal = (n: number): number => Math.round(n * 10) / 10;
   if (r.win > 0) {

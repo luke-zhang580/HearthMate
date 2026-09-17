@@ -147,8 +147,9 @@ test('战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击
   const css = read('src/renderer/styles/overlay.css');
   const at = css.indexOf('.secret-cands {');
   assert.ok(at > 0, 'overlay.css 缺 .secret-cands');
-  const block = css.slice(at, at + 1600);
+  const block = css.slice(at, at + 2800);
   assert.match(block, /pointer-events:\s*none/, '.secret-cands 必须 pointer-events: none');
+  assert.match(block, /top:\s*36vh/, '奥秘浮窗须在对手英雄/武器/奥秘计数下方');
 });
 
 /* ───────────────── 战场部件的闸门与节流（D1 / D2 / D6） ───────────────── */

@@ -26,7 +26,7 @@ import {
   trinketsUnknownShouldShow,
   pickOppCombatBoard as sharedPickOppCombatBoard,
 } from '../../../shared/overlay.js';
-import { boardToSimPayload } from '../../../shared/bgSimPayload.js';
+import { applyBestMineOrder, boardToSimPayload } from '../../../shared/bgSimPayload.js';
 import { host } from './state.js';
 
 /* 下面四个是对 src/shared/overlay.ts 泛型实现的 BgVM 适配（只传英雄数组 / 拆 opts），无独立逻辑。 */
@@ -332,6 +332,7 @@ function buildCombatOdds(
   }
   if (odds.proFallback) warns.push([t('bg.lastCombat'), t('bg.simProFallback')]);
   if (odds.damageCapUnknown) warns.push([t('bg.simLethalFor'), t('bg.simDamageCapUnknown')]);
+  if (odds.cardsStale) warns.push([t('bg.lastCombat'), t('bg.simCardsStale')]);
   if (warns.length > 0) {
     const chip = document.createElement('span');
     chip.className = 'bg-chip bg-sim-warn';
@@ -522,20 +523,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
         bgResimBlockReason = reply.blockReason;
         bgResimStatus = reply.odds ? 'idle' : 'error';
         if (reply.odds?.bestMine?.length) {
-          const unused = bgResimMine.slice();
-          bgResimMine = reply.odds.bestMine.map((m) => {
-            const idx = unused.findIndex((c) => c.cardId === m.cardId);
-            const prev = idx >= 0 ? unused.splice(idx, 1)[0] : undefined;
-            return prev
-              ? { ...prev, atk: m.atk, health: m.health }
-              : {
-                  cardId: m.cardId,
-                  name: m.cardId,
-                  cost: 0,
-                  atk: m.atk,
-                  health: m.health,
-                };
-          });
+          const next = applyBestMineOrder(bgResimMine, reply.odds.bestMine);
+          if (next) bgResimMine = next;
         }
         host.render();
       } catch {

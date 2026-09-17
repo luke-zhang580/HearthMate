@@ -5,7 +5,14 @@ import { currentState as liveState } from '../shared/context.js';
 import { t } from '../shared/i18n.js';
 import { fillSelect } from '../shared/dom.js';
 import { tEnum } from '../shared/format.js';
-import { facetOptions, matchDurationBucket, matchOppNameHits } from '../../../shared/matches.js';
+import {
+  acceptMatchSummaryReq,
+  beginMatchSummaryReq,
+  facetOptions,
+  matchDurationBucket,
+  matchOppNameHits,
+  settleMatchSummaryReq,
+} from '../../../shared/matches.js';
 import { host, st, hooks } from './state.js';
 
 /** 与 matchRecord.matchWlOf 同口径 */
@@ -114,12 +121,11 @@ function scheduleMatchSummaryRetry(key: string): void {
 export async function refreshMatchSummary(): Promise<void> {
   const key = matchFilterKey();
   // 同一筛选键已有在途请求：不重复发（分页成功回调与筛选变更都会调到这里，R-26）
-  if (st.matchesSummaryInFlightKey === key) return;
-  const seq = ++st.matchesSummarySeq;
-  st.matchesSummaryInFlightKey = key;
+  const seq = beginMatchSummaryReq(st, key);
+  if (seq == null) return;
   try {
     const summary = await host.api.getMatchSummary(matchFilterQuery());
-    if (seq !== st.matchesSummarySeq || key !== matchFilterKey()) return;
+    if (!acceptMatchSummaryReq(st, seq, key, matchFilterKey())) return;
     st.matchesSummary = summary;
     st.matchesSummaryKey = key;
     cancelMatchSummaryRetry();
@@ -128,12 +134,12 @@ export async function refreshMatchSummary(): Promise<void> {
     hooks.renderMatches();
     host.renderDeckLibIfLoaded();
   } catch {
-    if (seq === st.matchesSummarySeq && key === matchFilterKey()) {
+    if (acceptMatchSummaryReq(st, seq, key, matchFilterKey())) {
       // 保留上一份同键有效摘要，瞬时 IPC 失败按筛选键退避重试。
       scheduleMatchSummaryRetry(key);
     }
   } finally {
-    if (seq === st.matchesSummarySeq) st.matchesSummaryInFlightKey = null;
+    settleMatchSummaryReq(st, seq);
   }
 }
 

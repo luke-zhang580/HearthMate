@@ -1,9 +1,10 @@
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { defaultCounterModes } from './hs/specialCounters';
-import { readJsonObjectSafe, writeJsonAtomic } from './fsSafe';
+import { readJsonObjectSafe, writeJsonAtomic, type JsonCorruptInfo } from './fsSafe';
 import { CURRENT_SETTINGS_VERSION, migrateStoredSettings } from './settingsMigrate';
 import { sanitizeStoredSettings } from './settingsSchema';
-import type { AppSettings } from './types';
+import type { AppSettings, StoreIssue } from './types';
 
 export { CURRENT_SETTINGS_VERSION } from './settingsMigrate';
 
@@ -151,12 +152,18 @@ export class SettingsStore {
    * 空密钥立即覆盖原文件，用户设置与 Twitch token 永久丢失。
    */
   private loadFailed = false;
+  private loadFailedAt: number | undefined;
+  /** 坏档已备份或备份失败；备份失败时与 loadFailed 同时置位，禁止覆盖原文件。 */
+  private corruptInfo: JsonCorruptInfo | undefined;
+  private corruptAt: number | undefined;
   /**
    * 构造期那次「机会主义回写」（首装 / 迁移 / 密钥加密迁移）失败的原因（P2-18）。
    * 内存里的设置此刻完全正确、磁盘上的旧文件也原封没动，所以不该让应用起不来；
    * 记下原因交给状态页提示（与 QualityStore 的 persist-failed 同口径）。
+   * 后续显式 set() 写成功后必须清掉，否则状态页会一直显示已恢复的旧故障（A06）。
    */
   private initialSaveError: string | undefined;
+  private initialSaveErrorAt: number | undefined;
 
   constructor(
     private file: string,
@@ -169,9 +176,25 @@ export class SettingsStore {
     // 文件不存在（全新安装）不算读失败；onReadError 只在存在却读不动时触发。
     // 全新安装不跑迁移（M-25），但仍要把默认值落一次盘，后续启动才有版本号可读。
     const fresh = !fs.existsSync(file);
-    const loaded = readJsonObjectSafe<Record<string, unknown>>(file, {}, () => {
-      this.loadFailed = true;
-    });
+    const loaded = readJsonObjectSafe<Record<string, unknown>>(
+      file,
+      {},
+      () => {
+        this.loadFailed = true;
+        this.loadFailedAt = Date.now();
+      },
+      {
+        onCorrupt: (info) => {
+          this.corruptInfo = info;
+          this.corruptAt = Date.now();
+          // 没有成功备份时内存是默认值，原文件仍在：后续 set() 必须拒写，否则覆盖唯一原档。
+          if (!info.backup) {
+            this.loadFailed = true;
+            this.loadFailedAt = this.corruptAt;
+          }
+        },
+      },
+    );
     const migrated = migrateStoredSettings(loaded);
     const clean = sanitizeStoredSettings(migrated.data);
     let migrateSecrets = false;
@@ -195,6 +218,7 @@ export class SettingsStore {
         this.save();
       } catch (error) {
         this.initialSaveError = error instanceof Error ? error.message : String(error);
+        this.initialSaveErrorAt = Date.now();
         console.warn('[settings] initial save failed; running from memory:', this.initialSaveError);
       }
     }
@@ -214,6 +238,43 @@ export class SettingsStore {
     return this.initialSaveError;
   }
 
+  /** 文件存在但读失败：本次会话拒写，状态页走 read-error。 */
+  get readFailed(): boolean {
+    return this.loadFailed;
+  }
+
+  /**
+   * 读失败 / 构造期回写失败。时间戳在故障发生时固定，恢复成功后对应项消失。
+   */
+  issues(): StoreIssue[] {
+    const out: StoreIssue[] = [];
+    if (this.corruptInfo) {
+      out.push({
+        store: 'settings',
+        kind: 'corrupt',
+        ts: this.corruptAt ?? 0,
+        ...(this.corruptInfo.backup ? { backup: path.basename(this.corruptInfo.backup) } : {}),
+      });
+    }
+    if (this.loadFailed) {
+      out.push({
+        store: 'settings',
+        kind: 'read-error',
+        ts: this.loadFailedAt ?? 0,
+        detail: SETTINGS_LOAD_FAILED,
+      });
+    }
+    if (this.initialSaveError) {
+      out.push({
+        store: 'settings',
+        kind: 'persist-failed',
+        ts: this.initialSaveErrorAt ?? 0,
+        detail: this.initialSaveError,
+      });
+    }
+    return out;
+  }
+
   set(patch: Partial<AppSettings>): AppSettings {
     const previousData = this.data;
     const previousDirty = new Set(this.dirtySecrets);
@@ -228,6 +289,8 @@ export class SettingsStore {
       this.dirtySecrets = previousDirty;
       throw error;
     }
+    this.initialSaveError = undefined;
+    this.initialSaveErrorAt = undefined;
     return this.data;
   }
 

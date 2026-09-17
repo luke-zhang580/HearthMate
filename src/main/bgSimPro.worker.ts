@@ -10,6 +10,7 @@ import { simulateBattle } from '@firestone-hs/simulate-bgs-battle';
 import { CardsData } from '@firestone-hs/simulate-bgs-battle/dist/cards/cards-data';
 import type { BgsBattleInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-battle-info';
 import type { SimulationResult } from '@firestone-hs/simulate-bgs-battle/dist/simulation-result';
+import { BG_SIM_CARDS_TTL_MS, bgSimCardsNeedRefresh } from './bgSimCards';
 import type { SimResult } from './bgSim';
 import { writeFileAtomic } from './fsSafe';
 
@@ -21,12 +22,39 @@ let cards: AllCardsService | null = null;
 let cardsData: CardsData | null = null;
 let initPromise: Promise<boolean> | null = null;
 let chain: Promise<void> = Promise.resolve();
-const CARDS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CARDS_CACHE_TTL_MS = BG_SIM_CARDS_TTL_MS;
+let cardsFetchedAt = 0;
+let cardsStale = false;
+let lastRefreshAttempt = 0;
+
+function cardsNeedRefresh(now = Date.now()): boolean {
+  return bgSimCardsNeedRefresh({
+    hasCards: Boolean(cards?.getCards()?.length),
+    fetchedAt: cardsFetchedAt,
+    stale: cardsStale,
+    lastAttempt: lastRefreshAttempt,
+    now,
+  });
+}
 
 async function loadCards(cachePath: string): Promise<boolean> {
-  if (cards && cards.getCards()?.length) return true;
+  const previous =
+    cards && cardsData && cards.getCards()?.length
+      ? { cards, cardsData, cardsFetchedAt, cardsStale }
+      : null;
+  if (previous && !cardsNeedRefresh()) return true;
+  lastRefreshAttempt = Date.now();
+  const keepPrevious = (): boolean => {
+    if (!previous) return false;
+    cards = previous.cards;
+    cardsData = previous.cardsData;
+    cardsFetchedAt = previous.cardsFetchedAt;
+    cardsStale = true;
+    return true;
+  };
   const svc = new AllCardsService();
   let staleCards: unknown[] | null = null;
+  let diskFetchedAt = 0;
   try {
     if (cachePath && fs.existsSync(cachePath)) {
       const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as
@@ -35,6 +63,7 @@ async function loadCards(cachePath: string): Promise<boolean> {
       const fetchedAt = Array.isArray(parsed)
         ? fs.statSync(cachePath).mtimeMs
         : Number(parsed.fetchedAt ?? 0);
+      if (Number.isFinite(fetchedAt) && fetchedAt > 0) diskFetchedAt = fetchedAt;
       if (Array.isArray(raw) && raw.length > 0) {
         staleCards = raw;
       }
@@ -51,6 +80,8 @@ async function loadCards(cachePath: string): Promise<boolean> {
         cards = svc;
         cardsData = new CardsData(cards, false);
         cardsData.inititialize();
+        cardsFetchedAt = fetchedAt;
+        cardsStale = false;
         return true;
       }
     }
@@ -60,13 +91,15 @@ async function loadCards(cachePath: string): Promise<boolean> {
   try {
     await svc.initializeCardsDb();
     const all = svc.getCards();
-    if (!all?.length) return false;
+    if (!all?.length) return keepPrevious();
     cards = svc;
     cardsData = new CardsData(cards, false);
     cardsData.inititialize();
+    cardsFetchedAt = Date.now();
+    cardsStale = false;
     try {
       // 原子写（内部会建目录）：防中途崩溃留下半截 JSON 毒化缓存
-      writeFileAtomic(cachePath, JSON.stringify({ version: 1, fetchedAt: Date.now(), cards: all }));
+      writeFileAtomic(cachePath, JSON.stringify({ version: 1, fetchedAt: cardsFetchedAt, cards: all }));
     } catch (e) {
       console.warn('[bgSimPro.worker] cache write failed', e);
     }
@@ -82,12 +115,14 @@ async function loadCards(cachePath: string): Promise<boolean> {
         cards = svc;
         cardsData = new CardsData(cards, false);
         cardsData.inititialize();
+        cardsFetchedAt = diskFetchedAt || Date.now();
+        cardsStale = true;
         return true;
       } catch (fallbackErr) {
         console.warn('[bgSimPro.worker] stale cache fallback failed', fallbackErr);
       }
     }
-    return false;
+    return keepPrevious();
   }
 }
 
@@ -112,6 +147,8 @@ function toSimResult(r: SimulationResult | null | undefined, iterations: number)
     iterations: total > 0 ? total : iterations,
     // 官方引擎结果标记；主进程 settle 时亦会归一，双保险
     engine: 'pro',
+    ...(cardsFetchedAt ? { cardsFetchedAt } : {}),
+    ...(cardsStale ? { cardsStale: true } : {}),
   };
 }
 
@@ -142,8 +179,13 @@ parentPort.on(
             reply(null);
             return;
           }
-          if (!initPromise) initPromise = loadCards(msg.cachePath);
-          else if (!cards) initPromise = loadCards(msg.cachePath);
+          if (cardsNeedRefresh()) {
+            initPromise = loadCards(msg.cachePath);
+          } else if (!initPromise) {
+            initPromise = loadCards(msg.cachePath);
+          } else if (!cards) {
+            initPromise = loadCards(msg.cachePath);
+          }
           const ok = await initPromise;
           if (!ok) {
             reply(null);

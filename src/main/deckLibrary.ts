@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
   cleanupStaleTempFiles,
+  isNotFoundError,
   readJsonArraySafe,
   writeFileAtomic,
   writeJsonAtomic,
@@ -227,7 +228,14 @@ export class DeckLibrary {
     let text: string;
     try {
       text = fs.readFileSync(this.walFile, 'utf8');
-    } catch {
+    } catch (error) {
+      // ENOENT = 首次使用；其它读失败按快照读失败同口径拒写，禁止用不完整内存压缩覆盖 WAL。
+      if (isNotFoundError(error)) return;
+      this.loadFailed = true;
+      this.noteIssue({
+        kind: 'read-error',
+        detail: `wal: ${error instanceof Error ? error.message : String(error)}`,
+      });
       return;
     }
     const validLines: string[] = [];

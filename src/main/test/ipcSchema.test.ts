@@ -7,6 +7,7 @@ import {
   applyIpcChannelArgs,
   applyIpcValidators,
   ipcForbidden,
+  ipcOkApplied,
   ipcSenderAllowed,
   ipcSenderIsMain,
   MAX_IPC_DECK_TEXT,
@@ -261,6 +262,12 @@ test('saveDialogFilePath / openDialogDir / ipcCaughtError', () => {
   assert.equal(ipcCaughtError(new Error('boom')), 'boom');
   assert.equal(ipcCaughtError('nope'), 'error');
   assert.deepEqual(ipcOk(), { ok: true, error: null });
+  assert.deepEqual(ipcOkApplied(), { ok: true, error: null });
+  assert.deepEqual(ipcOkApplied(['syncTray']), {
+    ok: true,
+    error: null,
+    applyErrors: ['syncTray'],
+  });
   assert.deepEqual(ipcErr('invalid'), { ok: false, error: 'invalid' });
   assert.deepEqual(ipcErr('write'), { ok: false, error: 'write' });
   assert.deepEqual(ipcImportResult(undefined), { ok: true, error: undefined });
@@ -488,17 +495,30 @@ test('mainIpcHandlers：语言只有一条路（set-lang 与 set-setting{lang} �
   // M-06 / M-07
   assert.match(
     src,
-    /handleIpc\('set-lang'[\s\S]*?try \{[\s\S]*?applyLanguage\(host, normalizeLang\(lang\)\)[\s\S]*?return ipcWrite\(\)/,
+    /handleIpc\('set-lang'[\s\S]*?try \{[\s\S]*?host\.ctx\.settings\.set\(\{ lang: safe \}\)[\s\S]*?return ipcOkApplied\(/,
   );
   assert.match(
     src,
-    /settingsPatchHasKey\(patch, 'lang'\)[\s\S]*?applyLanguage\(host, normalizeLang\(lang\)\)/,
+    /settingsPatchHasKey\(patch, 'lang'\)[\s\S]*?applyLanguage\(host, safe\)/,
   );
+  assert.match(
+    src,
+    /const persist = host\.ctx\.tracker\.flushPersistence\(\);[\s\S]*?if \(!persist\.ok\)/,
+  );
+  assert.match(src, /runClearMatchesAfterFlush\(/);
+  assert.match(src, /flush: \(\) => host\.ctx\.tracker\.flushPersistence\(\)/);
+  assert.match(src, /skinBgUniqueDest\(/);
+  assert.match(src, /BACKUP_USER_DATA_TREES/);
   assert.equal(
     (src.match(/host\.ctx\.i18n\.load\(/g) ?? []).length,
     1,
     'i18n.load 只在 applyLanguage 内',
   );
+  const applyFn = src.slice(
+    src.indexOf('function applyLanguage'),
+    src.indexOf("handleIpc('import-deck'"),
+  );
+  assert.doesNotMatch(applyFn, /settings\.set/, '语言副作用不再二次写盘');
   // M-15：save-share-image 里 showSaveDialog 必须先于 clipboard.writeImage
   const share = src.slice(src.indexOf("handleIpc('save-share-image'"));
   assert.ok(share.indexOf('showSaveDialog') < share.indexOf('clipboard.writeImage'));

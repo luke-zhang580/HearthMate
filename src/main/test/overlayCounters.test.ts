@@ -100,6 +100,7 @@ import {
   GRAVE_POOL_KEYS,
   gravePoolBadgeVisible,
   timesCountLabel,
+  deckTrackerVisibleCards,
   bgEnvRowShouldShow,
   bgShopCompletesTriple,
   bgPoolRenderKey,
@@ -366,6 +367,15 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.deepEqual([...GRAVE_POOL_KEYS], ['resurrect', 'deathrattle', 'murloc']);
   assert.equal(gravePoolBadgeVisible(0), false);
   assert.equal(timesCountLabel(4), '×4');
+  assert.deepEqual(
+    deckTrackerVisibleCards([
+      { cardId: 'IN_HAND', remaining: 0 },
+      { cardId: 'IN_DECK', remaining: 1 },
+      { cardId: 'TWO_LEFT', remaining: 2 },
+    ]).map((c) => c.cardId),
+    ['IN_DECK', 'TWO_LEFT'],
+    '已在手/离库（remaining=0）不进我方记牌器；同名剩余仍显示',
+  );
   assert.equal(pendingOverflowShouldShow(true, true), true);
   assert.equal(pendingOverflowShouldShow(false, true), false);
   assert.equal(trinketsUnknownShouldShow(true, { trinketsUnknown: true }), true);

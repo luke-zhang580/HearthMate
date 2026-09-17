@@ -18,7 +18,7 @@ import {
   type SimResult,
   type SimSummary,
 } from './bgSim';
-import { bgPosScore, searchBestBgLineupAsync } from './bgBestPos';
+import { bgPosScore, lineupSourceOrder, searchBestBgLineupAsync } from './bgBestPos';
 import type { SimProContext, SimSideExtras } from './bgSimPro';
 import {
   simBasicFallbackAllowed,
@@ -58,7 +58,7 @@ export interface BgManualSimDeps {
 }
 
 export type BgManualSimReply =
-  | (SimSummary & { bestMine?: { cardId: string; atk: number; health: number }[] })
+  | (SimSummary & { bestMine?: number[] })
   | { ok: false; error: string }
   | null;
 
@@ -98,8 +98,7 @@ export async function runBgManualSim(
     ...(myExtras ? { myExtras } : {}),
     ...(oppExtras ? { oppExtras } : {}),
   };
-  const toBestMine = (board: readonly SimMinion[]) =>
-    board.map((m) => ({ cardId: m.cardId, atk: m.atk, health: m.health }));
+  const toBestMine = (board: readonly SimMinion[]) => lineupSourceOrder(board);
   const proFor = async (board: SimMinion[]): Promise<SimResult | null> => {
     if (!simProAllowed(board, opp)) return null;
     try {

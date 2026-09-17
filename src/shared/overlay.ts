@@ -953,6 +953,16 @@ export function timesCountLabel(count: number): string {
   return `×${count}`;
 }
 
+/**
+ * 我方记牌器主列表：只展示仍在牌库里的牌。
+ * remaining=0（已抽到手或已离开牌库）整行隐藏；同名还有剩余时继续显示。
+ */
+export function deckTrackerVisibleCards<T extends { remaining: number }>(
+  cards: readonly T[],
+): T[] {
+  return cards.filter((c) => c.remaining > 0);
+}
+
 export function pendingOverflowShouldShow(inGame: boolean, overflow?: boolean): boolean {
   return inGame && !!overflow;
 }

@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 /**
  * 原子写文件：先写入同目录临时文件，再 rename 覆盖目标。
@@ -16,6 +16,12 @@ const RENAME_RETRY_BASE_DELAY_MS = 5;
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EEXIST', 'EBUSY']);
 const READ_MAX_ATTEMPTS = 3;
 const RETRYABLE_READ_CODES = new Set(['EIO', 'EPERM', 'EACCES', 'EBUSY']);
+
+/** 文件不存在（首次使用）；其它 I/O（EACCES / EIO / EISDIR）必须当读失败，不能当成空库。 */
+export function isNotFoundError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException)?.code === 'ENOENT';
+}
+
 /** 同一目标最多保留的 .corrupt-* 备份数；超出删最旧（L-27：每次启动多一份无上限） */
 export const CORRUPT_BACKUP_KEEP = 5;
 /** 启动期清理：不属于本进程、且超过此年龄的 .tmp 残留才删（避免误删并行进程正在写的文件） */
@@ -201,7 +207,11 @@ export const BACKUP_USER_DATA_FILES = [
   'meta-stats.json',
   'archetypes.json',
   'http-overlay.token',
+  'cloud-endpoints.json',
 ] as const;
+/** 需要整树复制的用户资源（皮肤底图等）；相对 userData 的单层目录名 */
+export const BACKUP_USER_DATA_TREES = ['skins'] as const;
+export const BACKUP_MANIFEST_FORMAT = 2;
 // 注：旧版备份包里可能还有 history-wiped-v1（已删除的首启清洗标记）；不在白名单内即被忽略，无需特判。
 
 /** ISO 时间戳改成目录名安全片段 */
@@ -230,13 +240,16 @@ export function backupCopyUserDataFiles(
   io: {
     exists: (p: string) => boolean;
     copy: (src: string, dest: string) => void;
+    mkdir?: (p: string) => void;
   },
 ): string[] {
   const copied: string[] = [];
   for (const name of names) {
-    const src = userDataFile(userData, name);
+    const src = backupJoin(userData, name);
     if (!io.exists(src)) continue;
-    io.copy(src, userDataFile(destDir, name));
+    const dest = backupJoin(destDir, name);
+    io.mkdir?.(path.dirname(dest));
+    io.copy(src, dest);
     copied.push(name);
   }
   return copied;
@@ -245,16 +258,33 @@ export function backupCopyUserDataFiles(
 export const BACKUP_MANIFEST_NOTE =
   'Integration secrets use machine-bound safeStorage and may require re-entry.';
 
+export interface BackupManifestEntry {
+  name: string;
+  bytes: number;
+  sha256: string;
+}
+
+export function backupDigestOf(name: string, data: Buffer): BackupManifestEntry {
+  return { name, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+}
+
+export function backupFileDigest(name: string, file: string): BackupManifestEntry {
+  return backupDigestOf(name, fs.readFileSync(file));
+}
+
 export function backupManifestJson(opts: {
   version: string;
   createdAt: string;
   files: readonly string[];
+  entries?: readonly BackupManifestEntry[];
 }): string {
   return `${JSON.stringify(
     {
+      format: BACKUP_MANIFEST_FORMAT,
       version: opts.version,
       createdAt: opts.createdAt,
       files: opts.files,
+      ...(opts.entries ? { entries: opts.entries } : {}),
       note: BACKUP_MANIFEST_NOTE,
     },
     null,
@@ -303,6 +333,60 @@ export function userDataFile(userData: string, fileName: string): string {
     throw new Error('userData fileName must be a single path segment');
   }
   return path.join(userData, fileName);
+}
+
+/** 用户目录下的相对路径（备份皮肤树用）；拒绝 `.` / `..` 与绝对路径。 */
+export function userDataRel(userData: string, rel: string): string {
+  const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error('userData rel must be a safe relative path');
+  }
+  const dest = path.resolve(userData, ...parts);
+  const root = path.resolve(userData);
+  if (dest !== root && !dest.startsWith(root + path.sep)) {
+    throw new Error('userData rel escapes userData');
+  }
+  return dest;
+}
+
+export function backupJoin(root: string, name: string): string {
+  return name.includes('/') || name.includes('\\') ? userDataRel(root, name) : userDataFile(root, name);
+}
+
+/** 复制 userData 下的一棵目录树；返回 POSIX 相对路径。缺目录跳过。 */
+export function backupCopyUserDataTree(
+  relDir: string,
+  userData: string,
+  destDir: string,
+  io: {
+    exists: (p: string) => boolean;
+    stat: (p: string) => { isDirectory(): boolean; isFile(): boolean };
+    readdir: (p: string) => string[];
+    mkdir: (p: string) => void;
+    copy: (src: string, dest: string) => void;
+  },
+): string[] {
+  const copied: string[] = [];
+  const walk = (rel: string): void => {
+    const src = userDataRel(userData, rel);
+    if (!io.exists(src)) return;
+    const st = io.stat(src);
+    if (st.isDirectory()) {
+      io.mkdir(userDataRel(destDir, rel));
+      for (const name of io.readdir(src)) {
+        if (name === '.' || name === '..') continue;
+        walk(`${rel}/${name}`);
+      }
+      return;
+    }
+    if (!st.isFile()) return;
+    const dest = userDataRel(destDir, rel);
+    io.mkdir(path.dirname(dest));
+    io.copy(src, dest);
+    copied.push(rel.replace(/\\/g, '/'));
+  };
+  walk(relDir.replace(/\\/g, '/'));
+  return copied;
 }
 
 /** 用户目录优先、安装包 data/ 兜底；fileName 必须是单层文件名 */

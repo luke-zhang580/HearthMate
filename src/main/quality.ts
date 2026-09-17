@@ -265,13 +265,15 @@ export class QualityStore {
     this.persistTimer.unref?.();
   }
 
-  flush(): void {
+  /** 成功或无需写盘返回 true；有脏数据却写不出返回 false（备份须据此中止）。 */
+  flush(): boolean {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
     }
-    // dispose/flush 同样跳过：读失败 / 未来版本不得把空/v2 档案写回磁盘
-    if (this.persistBlocked() || !this.dirty) return;
+    if (!this.dirty) return true;
+    // 读失败 / 未来版本：品质可再学习，但绝不能覆盖用户积累或新格式文件
+    if (this.persistBlocked()) return false;
     try {
       writeJsonAtomic(this.file!, {
         version: QUALITY_FILE_VERSION,
@@ -280,6 +282,7 @@ export class QualityStore {
       this.dirty = false;
       this.persistRetries = 0;
       this.persistWarned = false;
+      return true;
     } catch (err) {
       this.persistRetries += 1;
       if (this.persistRetries < QUALITY_PERSIST_MAX_RETRIES) {
@@ -292,6 +295,7 @@ export class QualityStore {
         });
         console.warn('[quality] persist failed after retries', err);
       }
+      return false;
     }
   }
 

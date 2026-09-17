@@ -2,6 +2,7 @@
  * IPC 通道登记：业务 handler 从 main.ts 抽出，ACL 仍走 mainIpc.handleIpc/onIpc。
  */
 import { app, clipboard, dialog, nativeImage, shell } from 'electron';
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { WebContents } from 'electron';
@@ -33,6 +34,7 @@ import {
   clearMatchesConfirmed,
   clearMatchesDialogOpts,
   runClearMatches,
+  runClearMatchesAfterFlush,
 } from './matchesClear';
 import {
   officialPremiumImageShouldFetch,
@@ -76,6 +78,7 @@ import {
   openDialogDir,
   ipcCaughtError,
   ipcOk,
+  ipcOkApplied,
   ipcErr,
   ipcImportResult,
   ipcCanceled,
@@ -117,20 +120,25 @@ import { showMainWindow } from './mainShell';
 import {
   SKIN_IMAGE_EXTS,
   checkSkinImage,
+  cleanupSkinCurrentExcept,
   isSkinImportName,
-  skinBgDest,
+  skinBgUniqueDest,
   skinCurrentDir,
   skinExportFileName,
   toFileUrl,
 } from './skinFiles';
 import {
   BACKUP_USER_DATA_FILES,
+  BACKUP_USER_DATA_TREES,
   backupCopyUserDataFiles,
+  backupCopyUserDataTree,
   backupDestDir,
   backupDirStamp,
+  backupFileDigest,
   backupIpcCanceled,
   backupIpcFailed,
   backupIpcOk,
+  backupJoin,
   backupManifestJson,
   backupOpenDialogOpts,
   backupStagingDir,
@@ -222,14 +230,17 @@ function registerCoreIpc(host: MainIpcHost): void {
 
   handleIpc('set-lang', (_e, lang: unknown) => {
     // 白名单归一化：非法值回退默认语言，不抛异常、不拼路径
+    const safe = normalizeLang(lang);
     try {
-      applyLanguage(host, normalizeLang(lang));
-      return ipcOk();
+      host.ctx.settings.set({ lang: safe });
     } catch (error) {
       // settings 读失败会话 / 加密不可用时 set 会抛：不能让渲染层拿到未处理拒绝（M-07）
       console.warn('[settings] set-lang failed', error);
       return ipcWrite();
     }
+    return ipcOkApplied(
+      runSettingsSideEffects([['applyLanguage', () => applyLanguage(host, safe)]]),
+    );
   });
 
   handleIpc('set-setting', (e, rawPatch: Record<string, unknown>) => {
@@ -244,21 +255,19 @@ function registerCoreIpc(host: MainIpcHost): void {
     // P2-33 第一段：只有「设置本身没写成」才回 ipcWrite（渲染层据此闪「保存失败」）。
     // settings.set 在 save() 抛错时已回滚内存并 rethrow，所以这一段的异常确实等于没落盘。
     try {
-      if (settingsPatchHasKey(patch, 'lang')) {
-        // lang 经 set-setting 写入也要触发 i18n / 托盘 / 卡库副作用（M-06），与 set-lang 同一条路
-        const { lang, ...rest } = patch;
-        applyLanguage(host, normalizeLang(lang));
-        if (settingsPatchEmpty(rest)) return ipcOk();
-        host.ctx.settings.set(rest);
-      } else {
-        host.ctx.settings.set(patch);
-      }
+      // A02：含 lang 的补丁也只落盘一次。语言副作用（字典/托盘/卡库）进隔离执行器，
+      // 不得先 set({lang}) 再 set(rest)，否则第二次失败会留下半份设置却回 ipcWrite。
+      host.ctx.settings.set(patch);
     } catch (error) {
       console.warn('[settings] save failed', error);
       return ipcWrite();
     }
     // P2-33 第二段：设置已落盘，后续副作用逐个隔离（见 runSettingsSideEffects）。
     const steps: SettingsSideEffect[] = [];
+    if (settingsPatchHasKey(patch, 'lang')) {
+      const safe = normalizeLang(patch.lang);
+      steps.push(['applyLanguage', () => applyLanguage(host, safe)]);
+    }
     if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
       steps.push([
         'clickThroughLocked',
@@ -318,8 +327,7 @@ function registerCoreIpc(host: MainIpcHost): void {
     } else {
       steps.push(['broadcast', () => host.broadcast()]);
     }
-    runSettingsSideEffects(steps);
-    return ipcOk();
+    return ipcOkApplied(runSettingsSideEffects(steps));
   });
 }
 
@@ -351,12 +359,11 @@ export function runSettingsSideEffects(steps: readonly SettingsSideEffect[]): st
 }
 
 /**
- * 语言切换的唯一路径（set-lang 与 set-setting{lang} 共用）：持久化 → 重载字典 →
- * 重建托盘文案 → 广播（字典按 lang 变化自动随下一帧补发）→ 后台切卡库语言。
- * settings.set 抛错时向上抛，由调用方决定返回值。
+ * 语言切换的副作用（set-lang 与 set-setting{lang} 共用）：重载字典 →
+ * 重建托盘文案 → 广播 → 后台切卡库语言。
+ * 持久化由调用方一次性 settings.set 完成，这里不再写盘（A02）。
  */
 function applyLanguage(host: MainIpcHost, safe: ReturnType<typeof normalizeLang>): void {
-  host.ctx.settings.set({ lang: safe });
   host.ctx.i18n.load(safe);
   if (instancePresent(host.ctx.tray)) {
     host.destroyTray();
@@ -759,11 +766,12 @@ function registerBgIpc(host: MainIpcHost): void {
 /**
  * 皮肤的文件面（§7.1-3 / §7.4）：选底图 / 移除底图 / 导入导出皮肤 JSON。
  *
- * 底图**一律复制**到 `userData/skins/current/bg.<ext>` 再回 `file://`：设置里永远不存
- * 用户原路径，避免 `file://` 指向任意磁盘位置，也避免原文件被移动后皮肤就坏掉（§7.1-3）。
+ * 底图**一律复制**到 `userData/skins/current/` 再回 `file://`：设置里永远不存
+ * 用户原路径。换图先落到唯一文件名并提交设置，成功后再回收旧文件（A03）。
  */
 function registerSkinIpc(host: MainIpcHost): void {
   handleIpc('skin-pick-image', async () => {
+    let incoming = '';
     try {
       const opts = {
         title: host.ctx.i18n.t('skin.pick', '选择图片…'),
@@ -779,20 +787,36 @@ function registerSkinIpc(host: MainIpcHost): void {
       const check = checkSkinImage(src, fs.statSync(src).size);
       if (!check.ok || !check.ext) return ipcErr(check.reason ?? 'invalid');
       const userData = app.getPath('userData');
-      fs.mkdirSync(skinCurrentDir(userData), { recursive: true });
-      // 换图即覆盖：先把同名的其它后缀清掉，避免 bg.png 与 bg.jpg 并存后指向旧图
-      for (const ext of SKIN_IMAGE_EXTS) {
-        if (ext === check.ext) continue;
+      const currentDir = skinCurrentDir(userData);
+      fs.mkdirSync(currentDir, { recursive: true });
+      incoming = skinBgUniqueDest(userData, check.ext, randomBytes(4).toString('hex'));
+      fs.copyFileSync(src, incoming);
+      const url = toFileUrl(incoming);
+      try {
+        host.ctx.settings.set({ skinBgImage: url, skinBgMode: 'image' });
+      } catch (err) {
         try {
-          fs.rmSync(skinBgDest(userData, ext), { force: true });
+          fs.rmSync(incoming, { force: true });
         } catch {
-          /* 清理失败不影响本次写入 */
+          /* 回滚新文件失败时旧引用仍在 */
+        }
+        console.warn('[skin] persist image setting', err);
+        return ipcWrite();
+      }
+      cleanupSkinCurrentExcept(currentDir, incoming, {
+        readdir: (p) => fs.readdirSync(p),
+        rm: (p) => fs.rmSync(p, { force: true }),
+      });
+      host.broadcast();
+      return { ok: true as const, url };
+    } catch (err) {
+      if (incoming) {
+        try {
+          fs.rmSync(incoming, { force: true });
+        } catch {
+          /* ignore */
         }
       }
-      const dest = skinBgDest(userData, check.ext);
-      fs.copyFileSync(src, dest);
-      return { ok: true as const, url: toFileUrl(dest) };
-    } catch (err) {
       console.warn('[skin] pick image', err);
       return ipcWrite();
     }
@@ -800,18 +824,18 @@ function registerSkinIpc(host: MainIpcHost): void {
 
   handleIpc('skin-remove-image', () => {
     const userData = app.getPath('userData');
-    let removed = false;
-    for (const ext of SKIN_IMAGE_EXTS) {
-      try {
-        if (!fs.existsSync(skinBgDest(userData, ext))) continue;
-        fs.rmSync(skinBgDest(userData, ext), { force: true });
-        removed = true;
-      } catch (err) {
-        console.warn('[skin] remove image', err);
-        return ipcWrite();
-      }
+    try {
+      host.ctx.settings.set({ skinBgImage: '', skinBgMode: 'color' });
+    } catch (err) {
+      console.warn('[skin] persist remove image', err);
+      return ipcWrite();
     }
-    return ipcOkFlag(removed || true);
+    cleanupSkinCurrentExcept(skinCurrentDir(userData), undefined, {
+      readdir: (p) => fs.readdirSync(p),
+      rm: (p) => fs.rmSync(p, { force: true }),
+    });
+    host.broadcast();
+    return ipcOkFlag(true);
   });
 
   handleIpc('skin-export', async (_e, payload: unknown) => {
@@ -940,7 +964,10 @@ function registerExportIpc(host: MainIpcHost): void {
         host.ctx.arenaContainsTimer = null;
       }
       if (!host.ctx.arenaStore.flush()) throw new Error('arena flush failed');
-      host.ctx.tracker.flushPersistence();
+      const persist = host.ctx.tracker.flushPersistence();
+      if (!persist.ok) {
+        throw new Error(persist.spillError ?? 'quality flush failed');
+      }
       const stamp = backupDirStamp(new Date().toISOString());
       const finalDir = backupDestDir(parent, stamp);
       tempDir = backupStagingDir(parent, process.pid, Date.now());
@@ -949,14 +976,28 @@ function registerExportIpc(host: MainIpcHost): void {
       const copiedNames = backupCopyUserDataFiles(BACKUP_USER_DATA_FILES, userData, tempDir, {
         exists: (p) => fs.existsSync(p),
         copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
+        mkdir: (p) => fs.mkdirSync(p, { recursive: true }),
       });
       copied.push(...copiedNames);
+      for (const tree of BACKUP_USER_DATA_TREES) {
+        copied.push(
+          ...backupCopyUserDataTree(tree, userData, tempDir, {
+            exists: (p) => fs.existsSync(p),
+            stat: (p) => fs.statSync(p),
+            readdir: (p) => fs.readdirSync(p),
+            mkdir: (p) => fs.mkdirSync(p, { recursive: true }),
+            copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
+          }),
+        );
+      }
+      const entries = copied.map((name) => backupFileDigest(name, backupJoin(tempDir, name)));
       writeFileAtomic(
         path.join(tempDir, 'manifest.json'),
         backupManifestJson({
           version: app.getVersion(),
           createdAt: new Date().toISOString(),
           files: copied,
+          entries,
         }),
       );
       fs.renameSync(tempDir, finalDir);
@@ -990,31 +1031,30 @@ function registerExportIpc(host: MainIpcHost): void {
       ? await dialog.showMessageBox(dialogParent, opts)
       : await dialog.showMessageBox(opts);
     if (!clearMatchesConfirmed(res.response, opts)) return clearMatchesCanceled();
-    try {
-      host.ctx.tracker.flushPersistence();
-    } catch (err) {
-      console.warn('[matches] flush before clear', err);
-    }
-    const result = runClearMatches({
-      matchesFile: host.ctx.matchesFile,
-      nowMs: Date.now(),
-      io: {
-        exists: (p) => fs.existsSync(p),
-        copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
-      },
-      clearAll: () => host.ctx.matches.clearAll(),
-      onCleared: () =>
-        afterMatchesCleared({
-          discardPendingMatchWrites: () => host.ctx.tracker.discardPendingMatchWrites(),
-          bumpRevisions: () => {
-            host.ctx.matchesRevision++;
-            // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
-            host.ctx.arenaRevision++;
+    const result = runClearMatchesAfterFlush({
+      flush: () => host.ctx.tracker.flushPersistence(),
+      runClear: () =>
+        runClearMatches({
+          matchesFile: host.ctx.matchesFile,
+          nowMs: Date.now(),
+          io: {
+            exists: (p) => fs.existsSync(p),
+            copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
           },
-          clearRematchCache: () => {
-            host.ctx.rematchCache = null;
-          },
-          broadcast: () => host.broadcast(),
+          clearAll: () => host.ctx.matches.clearAll(),
+          onCleared: () =>
+            afterMatchesCleared({
+              discardPendingMatchWrites: () => host.ctx.tracker.discardPendingMatchWrites(),
+              bumpRevisions: () => {
+                host.ctx.matchesRevision++;
+                // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
+                host.ctx.arenaRevision++;
+              },
+              clearRematchCache: () => {
+                host.ctx.rematchCache = null;
+              },
+              broadcast: () => host.broadcast(),
+            }),
         }),
     });
     if (result.ok || result.error === 'write') {

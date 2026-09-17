@@ -170,8 +170,10 @@ interface MainApi {
   rendererReady(): void;
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
-  setLang(lang: string): Promise<{ ok: boolean; error: string | null }>;
-  setSetting(patch: Partial<AppSettings>): Promise<{ ok: boolean; error: string | null }>;
+  setLang(lang: string): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
+  setSetting(
+    patch: Partial<AppSettings>,
+  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
   importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
   clearDeck(): Promise<void>;
   importOppDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
@@ -299,7 +301,7 @@ interface MainApi {
   /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 preload 实现一致） */
   onClipboardDeck(cb: (code: string) => void): () => void;
   /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
-  /** 选底图 → 主进程复制进 userData/skins/current/bg.<ext> 后回 file:// */
+  /** 选底图 → 主进程复制进 userData/skins/current/ 并提交设置后回 file:// */
   skinPickImage(): Promise<{ ok: true; url: string } | { ok: false; error: string }>;
   skinRemoveImage(): Promise<{ ok: boolean; error: string | null }>;
   skinExport(payload: {
@@ -330,7 +332,7 @@ interface OverlayApi {
    */
   setSetting(
     patch: Partial<AppSettings>,
-  ): Promise<{ ok: boolean; error: string | null } | undefined>;
+  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] } | undefined>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   /** 「更多设置…」退化路径：把主窗拉到前台并跳到目标设置行 */
   focusMain(tab: string, anchor?: string): Promise<{ ok: boolean; error?: string | null }>;

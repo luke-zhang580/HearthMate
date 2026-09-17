@@ -12,6 +12,7 @@ import {
   MATCH_CACHE_MAX,
   MATCH_PAGE_SIZE,
   dropReplayCursor,
+  invalidateMatchSummaryReq,
   matchesCanLoadOlder,
   matchesTotalFromPage,
   replayArrowTarget,
@@ -451,7 +452,7 @@ export function bindMatchesEvents(): void {
     stopMatchReplayPlay();
     cancelMatchSummaryRetry();
     st.matchesSummaryRetryDelayMs = 1000;
-    st.matchesSummarySeq++;
+    invalidateMatchSummaryReq(st);
     st.matchesFetchSeq++;
     st.matchesKey = '';
     st.matchesLoaded = false;

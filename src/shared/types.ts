@@ -679,6 +679,8 @@ export interface BgSimResultVM {
   loss: number;
   unknown?: number;
   engine?: 'pro' | 'basic';
+  cardsFetchedAt?: number;
+  cardsStale?: boolean;
   avgDamageDealt?: number;
   minDamageDealt?: number;
   maxDamageDealt?: number;
@@ -693,8 +695,8 @@ export interface BgSimResultVM {
    * 存在乐观偏差（P3-31）。UI 应据此加提示标注。
    */
   trinketsUnknown?: boolean;
-  /** 最优站位搜索返回的我方顺序；缺省表示未搜索 */
-  bestMine?: { cardId: string; atk: number; health: number }[];
+  /** 最优站位：原输入 mine 的下标排列；缺省表示未搜索 */
+  bestMine?: number[];
   /** B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注 */
   proFallback?: boolean;
   /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */

@@ -88,6 +88,25 @@ test('B-09：候选榜按分数降序、互不重复、含最佳；B-21 结果�
   assert.ok(big!.candidates.length >= 1 && big!.candidates.length <= 3, '爬山分支同样给候选');
 });
 
+test('R04：同卡同身材不同圣盾不得被候选榜合并', () => {
+  const mine: SimMinion[] = [
+    { cardId: 'A', atk: 3, health: 3 },
+    { cardId: 'A', atk: 3, health: 3, divineShield: true },
+  ];
+  const opp: SimMinion[] = [{ cardId: 'X', atk: 1, health: 1 }];
+  const r = searchBestBgLineup(
+    mine,
+    opp,
+    (board) => (board[0]?.divineShield ? { win: 100, tie: 0, loss: 0 } : { win: 0, tie: 0, loss: 0 }),
+    { topK: 3 },
+  );
+  assert.ok(r);
+  assert.equal(r!.mine[0]?.divineShield, true);
+  assert.equal(r!.candidates[0]![0]!.divineShield, true, '榜首必须是圣盾在前的真实盘面');
+  const keys = r!.candidates.map((c) => c.map((m) => `${m.cardId}:${m.divineShield ? 1 : 0}`).join('|'));
+  assert.equal(new Set(keys).size, keys.length, '不同圣盾排列不得合并');
+});
+
 test('B-16：permute 按需生成 120 个互异排列；异步驱动与同步结果一致且让出事件循环', async () => {
   const items = ['a', 'b', 'c', 'd', 'e'];
   const gen = permute(items);

@@ -438,6 +438,15 @@ export function ipcOk(): { ok: true; error: null } {
   return { ok: true, error: null };
 }
 
+/** 设置已落盘，但部分副作用未生效（A05）。空列表与 ipcOk() 同形，避免调用方误判失败。 */
+export function ipcOkApplied(failed: readonly string[] = []): {
+  ok: true;
+  error: null;
+  applyErrors?: string[];
+} {
+  return failed.length ? { ok: true, error: null, applyErrors: [...failed] } : ipcOk();
+}
+
 export function ipcErr(error: string): { ok: false; error: string } {
   return { ok: false, error };
 }

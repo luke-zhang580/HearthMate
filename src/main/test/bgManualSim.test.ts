@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { applyBestMineOrder } from '../../shared/bgSimPayload.js';
 import { runBgManualSim, type BgManualSimDeps } from '../bgManualSim';
 import {
   FULL_BASIC_ITERS,
@@ -157,11 +158,7 @@ test('runBgManualSim：最佳站位由 pro 复评 top-3 定胜负，而非 basic
   );
   assert.ok(r && 'win' in r);
   assert.equal(r.engine, 'pro');
-  assert.deepEqual(
-    r.bestMine?.map((m) => m.cardId),
-    ['A', 'B'],
-    '最终站位取 pro 复评最高者',
-  );
+  assert.deepEqual(r.bestMine, [0, 1], '最终站位取 pro 复评最高者（原输入下标）');
   assert.equal(r.win, 95);
   assert.ok(proCalls.length >= 2 && proCalls.length <= 3, `复评 top-K：${proCalls.join(',')}`);
   assert.ok(new Set(proCalls).size === proCalls.length, '候选互不重复');
@@ -194,4 +191,41 @@ test('runBgManualSim：最佳站位 pro 首次超时即停止复评并回退 bas
     deps(),
   );
   assert.equal(anomaly, null);
+});
+
+test('R05：最佳站位回包是原输入下标，应用后只改顺序不改实例字段', async () => {
+  const mine = [
+    { cardId: 'A', atk: 3, health: 3, divineShield: true },
+    { cardId: 'A', atk: 8, health: 8 },
+    { cardId: 'A', atk: 3, health: 3, divineShield: true },
+  ];
+  const basic: typeof simulateBattle = (board) => ({
+    win: board[0]?.atk === 8 ? 80 : 20,
+    tie: 0,
+    loss: board[0]?.atk === 8 ? 20 : 80,
+    avgDmgDealt: 0,
+    avgDmgTaken: 0,
+    iterations: 80,
+    engine: 'basic',
+  });
+  const r = await runBgManualSim(
+    parseSimBattlePayload({ mine, opp: OPP, searchBest: true }),
+    deps({
+      basic,
+      pro: async (board) => proResult(board[0]?.atk === 8 ? 90 : 10),
+    }),
+  );
+  assert.ok(r && 'win' in r);
+  assert.ok(r.bestMine);
+  assert.equal(r.bestMine![0], 1, '8/8 实例必须排到首位');
+  assert.deepEqual([...r.bestMine!].sort((a, b) => a - b), [0, 1, 2]);
+  const applied = applyBestMineOrder(mine, r.bestMine);
+  assert.ok(applied);
+  assert.equal(applied[0], mine[1]);
+  assert.equal(applied[0]?.divineShield, undefined);
+  assert.equal(applied[0]?.atk, 8);
+  for (const card of applied.slice(1)) {
+    assert.equal(card.atk, 3);
+    assert.equal(card.divineShield, true);
+  }
 });

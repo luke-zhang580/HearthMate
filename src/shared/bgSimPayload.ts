@@ -45,3 +45,19 @@ export function boardToSimPayload(
 ): SimMinion[] {
   return cards.map(boardCardToSimMinion);
 }
+
+/**
+ * 按原输入下标重排盘面；只改顺序，不改实例字段。
+ * 下标不是完整排列时返回 null，调用方保持原盘。
+ */
+export function applyBestMineOrder<T>(board: readonly T[], order: readonly number[]): T[] | null {
+  if (order.length !== board.length) return null;
+  const seen = new Set<number>();
+  const next: T[] = [];
+  for (const i of order) {
+    if (!Number.isInteger(i) || i < 0 || i >= board.length || seen.has(i)) return null;
+    seen.add(i);
+    next.push(board[i]!);
+  }
+  return next;
+}

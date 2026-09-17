@@ -6,13 +6,18 @@ import { execFileSync } from 'node:child_process';
 import {
   MATCH_CACHE_MAX,
   MATCH_PAGE_SIZE,
+  acceptMatchSummaryReq,
+  beginMatchSummaryReq,
   dropReplayCursor,
   facetOptions,
+  invalidateMatchSummaryReq,
   matchDurationBucket,
   matchesCanLoadOlder,
   matchesTotalFromPage,
   replayArrowTarget,
+  settleMatchSummaryReq,
 } from '../../shared/matches.js';
+import { applyBestMineOrder } from '../../shared/bgSimPayload.js';
 import { matchDurationBucket as mainDurationBucket } from '../matchRecord';
 import { setBounded } from '../../shared/cache.js';
 import {
@@ -552,6 +557,15 @@ test('X-07：builderStandardSetsStaleVisible 只在标准 + 哨兵 degraded 时�
   assert.equal(builderStandardSetsStaleVisible(2, true), true);
 });
 
+test('R05：悬浮层按 applyBestMineOrder 重排，不再按 cardId 拼实例', () => {
+  const src = fs.readFileSync(
+    path.resolve(__dirname, '../../../src/renderer/src/overlayBg/combat.ts'),
+    'utf8',
+  );
+  assert.match(src, /applyBestMineOrder\(/);
+  assert.doesNotMatch(src, /unused\.findIndex\(\(c\) => c\.cardId === m\.cardId\)/);
+});
+
 test('R-24：overlayBg/main.ts 的英雄行背景走 hsArtTileCss，不再手拼 url(...)', () => {
   const src = fs.readFileSync(
     path.resolve(__dirname, '../../../src/renderer/src/overlayBg/main.ts'),
@@ -566,6 +580,7 @@ test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告�
   const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
   const app = fs.readFileSync(path.join(SRC, 'renderer/src/app.ts'), 'utf8');
   const html = fs.readFileSync(path.join(SRC, 'renderer/index.html'), 'utf8');
+  assert.match(deck, /deckTrackerVisibleCards\(deck\.cards\)/);
   assert.match(deck, /game\.localUnresolved/);
   assert.match(deck, /overlay\.localUnresolved/);
   // 告警显隐必须进卡组面板结构指纹，否则整局不重建就永远看不到
@@ -579,4 +594,66 @@ test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告�
     assert.ok(dict['overlay.localUnresolved'], `${locale} 缺 overlay.localUnresolved`);
     assert.ok(dict['status.localUnresolved'], `${locale} 缺 status.localUnresolved`);
   }
+});
+
+test('R05 applyBestMineOrder：按原下标重排，同卡异特征与完全相同实例都只改顺序', () => {
+  const stats = [
+    { cardId: 'A', atk: 3, health: 3, divineShield: true },
+    { cardId: 'A', atk: 8, health: 8 },
+  ];
+  const byStats = applyBestMineOrder(stats, [1, 0]);
+  assert.deepEqual(byStats, [stats[1], stats[0]]);
+  assert.equal(byStats?.[0], stats[1]);
+
+  const shields = [
+    { cardId: 'A', atk: 3, health: 3, divineShield: true, tag: 'first' },
+    { cardId: 'A', atk: 3, health: 3, tag: 'second' },
+  ];
+  const byShield = applyBestMineOrder(shields, [1, 0]);
+  assert.equal(byShield?.[0]?.tag, 'second');
+  assert.equal(byShield?.[0]?.divineShield, undefined);
+  assert.equal(byShield?.[1]?.divineShield, true);
+
+  const twins = [
+    { cardId: 'A', atk: 3, health: 3, id: 1 },
+    { cardId: 'A', atk: 3, health: 3, id: 2 },
+  ];
+  const same = applyBestMineOrder(twins, [1, 0]);
+  assert.equal(same?.[0]?.id, 2);
+  assert.equal(same?.[1]?.id, 1);
+  assert.equal(applyBestMineOrder(twins, [0, 0]), null);
+  assert.equal(applyBestMineOrder(twins, [0]), null);
+});
+
+test('R06：同键失效后释放在途所有权；旧回包不能清新请求的标记', async () => {
+  const ctl = { matchesSummarySeq: 0, matchesSummaryInFlightKey: null as string | null };
+  let resolveA!: (v: string) => void;
+  const a = new Promise<string>((r) => {
+    resolveA = r;
+  });
+  const key = 'K';
+  const seqA = beginMatchSummaryReq(ctl, key);
+  assert.equal(seqA, 1);
+  assert.equal(ctl.matchesSummaryInFlightKey, key);
+  invalidateMatchSummaryReq(ctl);
+  assert.equal(ctl.matchesSummaryInFlightKey, null, '失效必须释放在途键');
+  const seqBSkipped = beginMatchSummaryReq(ctl, key);
+  assert.ok(seqBSkipped != null, '同键在失效后必须能再发');
+  settleMatchSummaryReq(ctl, seqA!);
+  assert.equal(ctl.matchesSummaryInFlightKey, key, '过期 A 不得清掉 B 的在途键');
+  resolveA('stale');
+  await a;
+  assert.equal(acceptMatchSummaryReq(ctl, seqA!, key, key), false);
+  assert.equal(acceptMatchSummaryReq(ctl, seqBSkipped!, key, key), true);
+  settleMatchSummaryReq(ctl, seqBSkipped!);
+  assert.equal(ctl.matchesSummaryInFlightKey, null);
+
+  const other = { matchesSummarySeq: 0, matchesSummaryInFlightKey: null as string | null };
+  const seqOld = beginMatchSummaryReq(other, 'old');
+  invalidateMatchSummaryReq(other);
+  const seqNew = beginMatchSummaryReq(other, 'new');
+  settleMatchSummaryReq(other, seqOld!);
+  assert.equal(other.matchesSummaryInFlightKey, 'new', '旧请求不得清理新请求标记');
+  settleMatchSummaryReq(other, seqNew!);
+  assert.equal(other.matchesSummaryInFlightKey, null);
 });
