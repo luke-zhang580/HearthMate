@@ -1521,9 +1521,13 @@ pub enum BgSimUnknownInput {
 
 /// `BgVM.simUnsupportedReason`：当前模拟器不能可靠覆盖的模式。
 ///
-/// 本项目恒为 `Unsupported`（战斗模拟不移植）。TS 侧的联合只有下面五个值，
-/// 规格 §0.1 要求新增 `'unsupported'`——那是 W1-bg 改 TS 契约时一并加的，
-/// 这里先按 TS 现状翻译，新增值随契约变更同步（规格 §5.1：先改 hm-core::types）。
+/// 本项目恒为 [`Unsupported`](Self::Unsupported)：战斗模拟不移植（规格 §0.1）。
+/// 另外五个值是 TS 版的判定结果，读旧战绩 / 旧缓存时还会遇到，故整份保留。
+///
+/// **契约变更（W1-bg）**：`'unsupported'` 是本包新加的，已同步进
+/// `src/shared/types.ts` 的联合、`src/shared/overlay/bg.ts` 的
+/// `SIM_UNSUPPORTED_REASONS` 白名单与 `locales/{zh-CN,en-US}.json` 的
+/// `bg.simUnsupported.unsupported`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgSimUnsupportedReason {
@@ -1537,6 +1541,9 @@ pub enum BgSimUnsupportedReason {
     Anomaly,
     #[serde(rename = "mega-windfury")]
     MegaWindfury,
+    /// 本构建不提供战斗模拟（用户定案，规格 §0.1）
+    #[serde(rename = "unsupported")]
+    Unsupported,
 }
 
 contract! {

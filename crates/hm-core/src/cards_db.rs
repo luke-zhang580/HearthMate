@@ -3,7 +3,39 @@
 //! `hm-core` 不做 IO，对卡库的全部需求收口在 [`CardsDb`] 这一个 trait 上，由 `hm-data`
 //! 实现。测试里用内存实现（W1 各包自带的 fake）即可。
 
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+
 use crate::types::CardLiteVM;
+
+/// 战棋追踪读到的卡面（= TS `CardsDb.get(cardId)` 返回的 `CardData` 子集）。
+///
+/// 规格 §1 的 [`CardsDb`] 原表只有 `get_by_alias -> CardLiteVM`，而 `CardLiteVM`
+/// 是 IPC 契约类型，**没有** `races` / `techLevel`——战棋两者都要（种族进「已见部落」
+/// 与随从池过滤，酒馆等级进 `BgBoardCardVM.techLevel`）。因此单开这个非契约结构，
+/// 不去动 `CardLiteVM`（那会改 `src/shared/types.ts`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BgCard {
+    /// `CardData.id`
+    pub id: String,
+    pub name: String,
+    pub cost: i64,
+    /// `CardData.type`（`MINION` / `HERO` / `SPELL` / `BATTLEGROUND_TRINKET` …）
+    pub card_type: Option<String>,
+    /// `CardData.races`（无则空表）
+    pub races: Vec<String>,
+    /// `CardData.techLevel`（酒馆等级）
+    pub tech_level: Option<i64>,
+    pub attack: Option<i64>,
+    pub health: Option<i64>,
+}
+
+/// 战棋随从池：酒馆等级 → 该档随从，**组内序即 TS `bgMinionsByTier` 的 `cost → 卡名` 序**。
+///
+/// 用 [`Arc`] 传出而不是每次重建：TS 侧 `bgMinionsByTier()` 带缓存，调用方
+/// （`BgOps::bg_pool_vm`）按 `Map` 身份判定缓存命中；Rust 侧对应 [`Arc::ptr_eq`]。
+pub type BgMinionPool = Arc<IndexMap<i64, Vec<BgCard>>>;
 
 /// hm-core 对卡库的唯一需求面。
 ///
@@ -42,4 +74,18 @@ pub trait CardsDb: Send + Sync {
 
     /// 卡名（当前语言）。
     fn name_of(&self, card_id: &str) -> Option<String>;
+
+    /* ── 以下三项由 W1-bg 追加（规格 §5.1：跨包接口变更记在提交信息里） ── */
+
+    /// 战棋卡面，**精确 id**，不做别名归一（对应 TS `CardsDb.get`）。
+    fn bg_card(&self, card_id: &str) -> Option<BgCard>;
+
+    /// 战棋卡面，先精确再剥 `CORE_`/`VAN_` 前缀（对应 TS `CardsDb.getByAlias`）。
+    fn bg_card_by_alias(&self, card_id: &str) -> Option<BgCard>;
+
+    /// 当前随从池按酒馆等级分组（对应 TS `CardsDb.bgMinionsByTier`）。
+    ///
+    /// 只含 `isBattlegroundsPoolMinion`（`CardData.bgPool`）且 `techLevel` 有值的随从；
+    /// 组内已按 `cost → compare_card_name(name)` 排好，hm-core 侧**原样保序**。
+    fn bg_minions_by_tier(&self) -> BgMinionPool;
 }

@@ -429,8 +429,16 @@ fn literal_enums_roundtrip_every_value() {
             BgSimUnsupportedReason::DarkGift,
             BgSimUnsupportedReason::Anomaly,
             BgSimUnsupportedReason::MegaWindfury,
+            BgSimUnsupportedReason::Unsupported,
         ],
-        &["duo", "trinket", "dark-gift", "anomaly", "mega-windfury"],
+        &[
+            "duo",
+            "trinket",
+            "dark-gift",
+            "anomaly",
+            "mega-windfury",
+            "unsupported",
+        ],
     );
     check(&[BgPoolRemainingDoubt::Duo], &["duo"]);
     check(&[CoinPlay::Coin, CoinPlay::Play], &["coin", "play"]);
