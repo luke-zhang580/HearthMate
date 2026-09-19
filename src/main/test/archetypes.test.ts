@@ -519,11 +519,11 @@ test('内置 archetypes.json：任务卡负信号压制同职业兄弟原型', (
   const db = new ArchetypeDb();
   db.loadFromFiles([DATA_FILE]);
   const list = readBuiltinArchetypes();
-  const face = list.find((a) => a.id.startsWith('hunter-face'));
+  const face = list.find((a) => a.id.startsWith('hunter-companion'));
   const quest = list.find((a) => a.id.startsWith('hunter-quest'));
-  assert.ok(face && quest, '应存在打脸猎与任务猎原型');
+  assert.ok(face && quest, '应存在伙伴猎与任务猎原型');
   assert.deepEqual(face!.excludeCards, [archetypeCardId(quest!.coreCards[0])]);
-  // 打脸猎全核心 + 任务卡：负信号把打脸猎压到门槛之下，任务猎无歧义胜出
+  // 伙伴猎全核心 + 任务卡：负信号把伙伴猎压到门槛之下，任务猎无歧义胜出
   const played = [...face!.coreCards.map(archetypeCardId), archetypeCardId(quest!.coreCards[0])];
   const hit = db.match('HUNTER', played, 'zh');
   assert.ok(hit);
@@ -534,8 +534,8 @@ test('内置 archetypes.json：任务卡负信号压制同职业兄弟原型', (
 test('内置 archetypes.json：CORE_ 前缀归一化对真实数据生效', () => {
   const db = new ArchetypeDb();
   db.loadFromFiles([DATA_FILE]);
-  const face = readBuiltinArchetypes().find((a) => a.id.startsWith('hunter-face'));
-  assert.ok(face, '应存在打脸猎原型');
+  const face = readBuiltinArchetypes().find((a) => a.id.startsWith('hunter-companion'));
+  assert.ok(face, '应存在伙伴猎原型（核心含 CORE_ 前缀卡）');
   // 打出的 id 统一翻转 CORE_ 前缀（有则去、无则加），仍应命中同一原型
   const flipped = face!.coreCards
     .map(archetypeCardId)
@@ -637,20 +637,26 @@ test('lookupArchetypeStat: 用 Object.hasOwn，0 / 空串不穿透且原型链�
 test('D12 archetypePatchNumber / archetypesStale：只比主版本，信息不全不下结论', () => {
   assert.equal(archetypePatchNumber('36.2'), 3602);
   assert.equal(archetypePatchNumber('37'), 3700);
+  assert.equal(archetypePatchNumber('36.4.2'), 3604);
   assert.equal(archetypePatchNumber(''), undefined);
   assert.equal(archetypePatchNumber('补丁 36.2'), undefined);
   assert.equal(archetypePatchNumber(undefined), undefined);
 
   // 小版本推进不算过期：只动数值平衡，不至于让整套原型失效
-  assert.equal(archetypesStale('36.2', 3605), false);
-  assert.equal(archetypesStale('36.2', 3602), false);
+  assert.equal(archetypesStale('36.2', '36.5'), false);
+  assert.equal(archetypesStale('36.2', '36.4.2'), false);
+  assert.equal(archetypesStale('36.2', '36.2'), false);
   // 主版本翻篇才算过期
-  assert.equal(archetypesStale('36.2', 3700), true);
+  assert.equal(archetypesStale('36.2', '37.0'), true);
+  assert.equal(archetypesStale('36.2', '37'), true);
   // 上游补丁号更旧（本地超前）不算过期
-  assert.equal(archetypesStale('37.0', 3602), false);
+  assert.equal(archetypesStale('37.0', '36.2'), false);
   // 任一侧缺信息一律不下结论，不拿猜测吓唬用户
-  assert.equal(archetypesStale(undefined, 3700), false);
+  assert.equal(archetypesStale(undefined, '37.0'), false);
   assert.equal(archetypesStale('36.2', undefined), false);
+  // 构建号不是版本号：喂进来解析不出，按信息不全处理，不得误报过期（真机曾因此常年报「待更新」）
+  assert.equal(archetypePatchNumber('251952'), undefined);
+  assert.equal(archetypesStale('36.2', '251952'), false);
 });
 
 test('D12 ArchetypeDb：读出文件里的 patch 并据此判过期；旧文件无 patch 不误报', () => {
@@ -675,8 +681,8 @@ test('D12 ArchetypeDb：读出文件里的 patch 并据此判过期；旧文件�
   const db = new ArchetypeDb();
   db.loadFromFiles([tagged]);
   assert.equal(db.patchTag(), '36.2');
-  assert.equal(db.isStale(3700), true);
-  assert.equal(db.isStale(3605), false);
+  assert.equal(db.isStale('37.0'), true);
+  assert.equal(db.isStale('36.5'), false);
   assert.equal(db.isStale(undefined), false);
 
   const untagged = path.join(dir, 'untagged.json');
@@ -698,7 +704,7 @@ test('D12 ArchetypeDb：读出文件里的 patch 并据此判过期；旧文件�
   const legacy = new ArchetypeDb();
   legacy.loadFromFiles([untagged]);
   assert.equal(legacy.patchTag(), undefined);
-  assert.equal(legacy.isStale(3700), false, '未标注补丁的旧文件不得被判成过期');
+  assert.equal(legacy.isStale('37.0'), false, '未标注补丁的旧文件不得被判成过期');
 });
 
 test('D12 内置 data/archetypes.json 带机读补丁号，与散文注释一致', () => {

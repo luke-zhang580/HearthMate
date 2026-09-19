@@ -295,9 +295,10 @@ export async function refreshCloudStats(): Promise<void> {
     svc.configureSlice({
       ...(await resolveArenaCloudSlice(hostOf().ctx.settings.all, async () => {
         const p = await svc.loadArenaMetaPatch();
-        // D12：上游补丁号此前拿到就扔，只留日期；留下来才能和 archetypes.json 的 patch 比对
-        if (p?.number != null && p.number !== hostOf().ctx.upstreamPatchNumber) {
-          hostOf().ctx.upstreamPatchNumber = p.number;
+        // D12：原型库过期判定比的是构筑补丁的版本串（36.6），不是构建号；两个字段读同一份 patches.json
+        const cp = await svc.loadConstructedMetaPatch();
+        if (cp?.version && cp.version !== hostOf().ctx.upstreamConstructedPatch) {
+          hostOf().ctx.upstreamConstructedPatch = cp.version;
         }
         const ms = arenaPatchDateMs(p?.date, Date.now());
         if (ms != null && ms !== hostOf().ctx.arenaPatchStartMs) {

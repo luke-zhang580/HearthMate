@@ -83,8 +83,8 @@ export class AppContext {
   bgLeaderboardFetchedAt = 0;
   /** Firestone patches 配置里的当前补丁日（ms）；赛季摘要窗口起点 */
   arenaPatchStartMs: number | undefined;
-  /** 上游自报的当前补丁号（patches.json currentArenaMetaPatch）；D12 据此判原型库是否过期 */
-  upstreamPatchNumber: number | undefined;
+  /** 上游当前构筑补丁版本（patches.json 的 version，如 `36.6`）；原型库过期判定只比它的主版本 */
+  upstreamConstructedPatch: string | undefined;
   cloudArenaCards: Map<string, ArenaCardCloudStat> | null = null;
   cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
   cloudArenaClassNormal = new Map<string, Map<string, ArenaCardCloudStat>>();
