@@ -404,6 +404,10 @@ function dumpRealGame(
         hasVm: true,
         feedsDecksLog: true,
         feedsArenaLog: true,
+        // 该 case 的输入不止 Power.log：重放器要按这张表把另外两份日志也喂进去
+        // （顺序即此处 feed 的顺序：Decks → Arena → Power）。合成 case 只有
+        // input.log，不写这个键。
+        inputs: ['decks.log', 'arena.log', 'input.log'],
       }),
     );
     stat.events += events.length;

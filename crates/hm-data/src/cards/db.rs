@@ -1839,17 +1839,14 @@ impl hm_core::CardsDb for CardsDb {
         self.secrets_of_class_with(class, format.into(), |_| false)
     }
 
-    /// 可收藏卡池（阶段 0 骨架签名：只按格式裁剪，不带 `GenPoolFilter`）。
-    ///
-    /// 带过滤器的那版是 [`CardsDb::collectible_pool_filtered`]（已接
-    /// `hm_core::rules::gen_pool::card_matches_gen_pool`）；trait 侧的重整留给 W1-rules
-    /// 收口签名后再做，见 `hm_core::cards_db` 模块头。
-    fn collectible_pool(&self, format: Option<i64>) -> Vec<String> {
-        let fmt = CardPoolFormat::from_format_code(format);
-        self.collectible_pool_with("#all", fmt, |_| true)
-            .into_iter()
-            .map(|c| c.id)
-            .collect()
+    /// 生成 / 发现池（W2-core 收口后的签名，直通 [`CardsDb::collectible_pool_filtered`]）。
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: hm_core::cards_db::CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        self.collectible_pool_filtered(filter, format.into(), klass)
     }
 
     fn class_of(&self, card_id: &str) -> Option<String> {
@@ -1887,19 +1884,9 @@ impl hm_core::CardsDb for CardsDb {
 /// 用这个只读子集传参。字段一一对应，没有任何口径转换。
 #[must_use]
 pub fn gen_pool_card_of(c: &CardData) -> GenPoolCard {
-    GenPoolCard {
-        id: Some(c.id.clone()),
-        card_type: c.card_type.clone(),
-        mechanics: c.mechanics.clone(),
-        races: c.races.clone(),
-        spell_school: c.spell_school.clone(),
-        rarity: c.rarity.clone(),
-        cost: c.cost,
-        attack: c.attack,
-        health: c.health,
-        card_class: c.card_class.clone(),
-        classes: c.classes.clone(),
-    }
+    // 本体在 hm-core（W2-core 把它挪过去了：`dynamicRelated` 的生成池支也要同一份投影，
+    // 两边各写一份迟早会漂）。这里保留同名薄封装，不动既有调用点。
+    hm_core::rules::gen_pool::gen_pool_card_of(c)
 }
 
 /* ═══════════════════════ 内部类型与工具 ═══════════════════════ */
@@ -2211,22 +2198,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// trait 侧的 `collectible_pool`（W2-core 签名）与本包的
+    /// `collectible_pool_filtered` 同口径：格式裁剪照旧，过滤器为空即全卡池。
     #[test]
-    fn trait_collectible_pool_maps_format_code() {
+    fn trait_collectible_pool_applies_format_and_filter() {
         let dir = tmp_dir("fmt");
         let mut db = db_in(&dir);
         let mut wild_only = card("W_1", 1, 1.0);
         wild_only.set = Some("GVG".into());
         db.load_from_array(vec![card("S_1", 2, 1.0), wild_only]);
+        let any = GenPoolFilter {
+            any_class: Some(true),
+            ..GenPoolFilter::default()
+        };
+        let ids = |v: Vec<CardData>| -> Vec<String> { v.into_iter().map(|c| c.id).collect() };
         assert_eq!(
-            hm_core::CardsDb::collectible_pool(&db, Some(2)),
+            ids(hm_core::CardsDb::collectible_pool(
+                &db,
+                &any,
+                hm_core::cards_db::CardPoolFormat::Standard,
+                None
+            )),
             vec!["S_1".to_string()],
-            "format=2 是标准"
+            "standard 只留标准系列"
         );
         assert_eq!(
-            hm_core::CardsDb::collectible_pool(&db, None).len(),
+            hm_core::CardsDb::collectible_pool(
+                &db,
+                &any,
+                hm_core::cards_db::CardPoolFormat::Wild,
+                None
+            )
+            .len(),
             2,
-            "不限 = 全卡池"
+            "wild = 全卡池"
+        );
+        assert!(
+            hm_core::CardsDb::collectible_pool(
+                &db,
+                &any,
+                hm_core::cards_db::CardPoolFormat::None,
+                None
+            )
+            .is_empty(),
+            "none 不出候选"
+        );
+        let minions_only = GenPoolFilter {
+            any_class: Some(true),
+            card_type: Some("MINION".into()),
+            ..GenPoolFilter::default()
+        };
+        assert!(
+            hm_core::CardsDb::collectible_pool(
+                &db,
+                &minions_only,
+                hm_core::cards_db::CardPoolFormat::Wild,
+                None
+            )
+            .is_empty(),
+            "夹具卡没有 type，随从过滤器一张都不该命中"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

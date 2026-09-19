@@ -45,55 +45,21 @@ pub struct EffectEntry {
     pub cooldown: Option<i64>,
 }
 
-/// 战棋阵容快照（TS `BgBoardSnap`）。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgBoardSnap {
-    pub turn: i64,
-    pub cards: Vec<crate::types::BgBoardCardVM>,
-}
-
-/// 战棋随从战斗状态（TS `BgMinionCombat`）。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgMinionCombat {
-    pub atk: i64,
-    pub health: i64,
-    pub damage: i64,
-    pub taunt: Option<bool>,
-    pub divine_shield: Option<bool>,
-    pub poisonous: Option<bool>,
-    pub venomous: Option<bool>,
-    pub windfury: Option<bool>,
-    pub windfury_own: Option<bool>,
-    pub reborn: Option<bool>,
-    pub cleave: Option<bool>,
-    pub mega_windfury: Option<bool>,
-}
-
-/// 战棋英雄条目（TS `BgHeroEntry`）。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgHeroEntry {
-    pub entity_id: i64,
-    pub player_id: i64,
-    pub hero_card_id: String,
-    pub health: i64,
-    pub health_known: Option<bool>,
-    pub armor: i64,
-    pub damage: i64,
-    pub tech_level: Option<i64>,
-    pub place: Option<i64>,
-    pub is_next_opponent: Option<bool>,
-    pub last_board: Option<Vec<crate::types::BgBoardCardVM>>,
-    pub boards: Option<Vec<BgBoardSnap>>,
-    pub trinkets: Option<Vec<BgHeroTrinket>>,
-    pub tier_ups: Option<Vec<crate::types::BgTierUpVM>>,
-}
-
-/// TS `BgHeroEntry.trinkets[]`：`{ entityId; cardId }`。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgHeroTrinket {
-    pub entity_id: i64,
-    pub card_id: String,
-}
+// ───────────────────────── 战棋模型（W2-core 收口） ─────────────────────────
+//
+// 波次 1 两个包并行，`trackerModel.ts` 的四个战棋结构在
+// `tracker::model` 与 [`crate::bg::session`] 里各翻译了一遍：字段同名，但
+// W1-tracker 把 `taunt` / `healthKnown` / `isNextOpponent` 这些 TS 侧的
+// `boolean | undefined` 写成了 `Option<bool>`，W1-bg 写成 `bool`（TS 的
+// `!!x` 读法，`undefined` 与 `false` 在全部读点同义）。两份定义会让
+// `BgSession` 变成两个互不兼容的类型，战棋实现因此接不上追踪器。
+//
+// W2-core 统一到 W1-bg 那份（它是 2.6k 行状态机的自用类型，且已由
+// `bg_vm` 金标 107/107 锁住），本模块只保留**再导出**。`BgHeroTrinket` 在
+// W1-bg 叫 `BgTrinketRef`，这里保留旧名以免动 `tracker` 侧调用点。
+pub use crate::bg::session::{
+    BgBoardSnap, BgHeroEntry, BgMinionCombat, BgTrinketRef as BgHeroTrinket,
+};
 
 /// TS `BG_BOARDS_MAX`。
 pub const BG_BOARDS_MAX: usize = 6;

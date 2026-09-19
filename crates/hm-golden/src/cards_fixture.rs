@@ -26,6 +26,8 @@ use hm_core::cards_db::{
     BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups, RuneCost,
 };
 use hm_core::collate::compare_card_name;
+use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
+use hm_core::rules::RuleSet;
 use indexmap::IndexMap;
 
 /// `src/main/cards.ts:215 STANDARD_SETS`（赛季轮换必改；与 TS 同步）。
@@ -75,9 +77,32 @@ pub struct FixtureCardsDb {
     /// `bg_minions_by_tier` 的缓存：TS 同名方法带缓存，`BgOps::bg_pool_vm` 按
     /// `Map` 身份判缓存命中，Rust 侧对应 `Arc::ptr_eq`，因此必须每次返回同一个 `Arc`。
     bg_pool: OnceLock<BgMinionPool>,
+    /// 规则表（可选）。只有一个用处：`secrets_of_class` 同名多版本时，
+    /// 优先保留**触发表覆盖到**的那一版（TS `SECRET_TRIGGERS[normalizeSecretId(id)]`，
+    /// 正式实现是 `hm_data::cards::db::CardsDb::secrets_of_class_ruled`）。
+    /// 不设时退化成「保留先到的一张」，等同于空规则表。
+    rules: Option<Arc<RuleSet>>,
 }
 
 impl FixtureCardsDb {
+    /// 注入规则表（见 [`FixtureCardsDb::rules`] 的注释：只影响 `secrets_of_class`
+    /// 的同名去重取舍，对应 `hm_data` 的 `secrets_of_class_ruled`）。
+    #[must_use]
+    pub fn with_rules(mut self, rules: Arc<RuleSet>) -> Self {
+        self.rules = Some(rules);
+        self
+    }
+
+    /// TS `SECRET_TRIGGERS[normalizeSecretId(id)] !== undefined`。
+    fn known_secret(&self, card_id: &str) -> bool {
+        self.rules.as_ref().is_some_and(|r| {
+            let secrets = r.secrets();
+            secrets
+                .triggers()
+                .contains_key(&secrets.normalize_secret_id(card_id))
+        })
+    }
+
     /// 从 `cards.json` 的种子操作序列重放（`meta.cardsDb == "fake"`）。
     pub fn from_seed_file(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -323,8 +348,13 @@ impl CardsDb for SharedCardsDb {
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
         self.0.secrets_of_class(class, format)
     }
-    fn collectible_pool(&self, format: Option<i64>) -> Vec<String> {
-        self.0.collectible_pool(format)
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        self.0.collectible_pool(filter, format, klass)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         self.0.class_of(card_id)
@@ -522,9 +552,18 @@ impl CardsDb for FixtureCardsDb {
             {
                 continue;
             }
-            // 同名多版本：TS 用 SECRET_TRIGGERS 决定保留哪版；规则表为空实现时
-            // prevKnown / curKnown 都是 false，等价于「保留先到的一张」。
-            by_name.entry(c.name.clone()).or_insert_with(|| c.clone());
+            // 同名多版本：TS 用 SECRET_TRIGGERS 决定保留哪版（`curKnown && !prevKnown`
+            // 才换）。未注入规则表时两边都 false，退化成「保留先到的一张」。
+            match by_name.get(&c.name) {
+                None => {
+                    by_name.insert(c.name.clone(), c.clone());
+                }
+                Some(prev) => {
+                    if self.known_secret(&c.id) && !self.known_secret(&prev.id) {
+                        by_name.insert(c.name.clone(), c.clone());
+                    }
+                }
+            }
         }
         let mut out: Vec<CardData> = by_name.into_values().collect();
         out.sort_by(|a, b| {
@@ -535,9 +574,52 @@ impl CardsDb for FixtureCardsDb {
         out
     }
 
-    fn collectible_pool(&self, _format: Option<i64>) -> Vec<String> {
-        // W1-rules 会按 TS 的 collectiblePool(filter, format, klass?) 重整签名。
-        Vec::new()
+    /// TS `collectiblePool(filter, format, klass?)`（W2-core 收口后的签名）。
+    ///
+    /// 口径与 `hm_data::cards::db::CardsDb::collectible_pool_filtered` 同：
+    /// 可收藏、非 `VANILLA`、格式合法、`card_matches_gen_pool` 命中；按卡名去重，
+    /// 同名多版本优先保留 `CORE`；按（费用，卡名）排序。**不带缓存**——
+    /// 夹具库每个 case 新建一份，缓存只会让「同一实例先后查不同过滤器」的用例更难读。
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        if format == CardPoolFormat::None {
+            return Vec::new();
+        }
+        let mut by_name: IndexMap<String, CardData> = IndexMap::new();
+        for c in self.by_id.values() {
+            if !c.collectible || c.set.as_deref() == Some("VANILLA") {
+                continue;
+            }
+            if format == CardPoolFormat::Standard
+                && !self.is_standard_set(c.set.as_deref().unwrap_or(""))
+            {
+                continue;
+            }
+            if !card_matches_gen_pool(&gen_pool_card_of(c), filter, klass) {
+                continue;
+            }
+            match by_name.get(&c.name) {
+                None => {
+                    by_name.insert(c.name.clone(), c.clone());
+                }
+                Some(prev) => {
+                    if c.set.as_deref() == Some("CORE") && prev.set.as_deref() != Some("CORE") {
+                        by_name.insert(c.name.clone(), c.clone());
+                    }
+                }
+            }
+        }
+        let mut out: Vec<CardData> = by_name.into_values().collect();
+        out.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+        out
     }
 
     fn class_of(&self, card_id: &str) -> Option<String> {

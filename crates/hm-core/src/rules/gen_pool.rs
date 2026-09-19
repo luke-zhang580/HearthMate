@@ -151,8 +151,10 @@ pub struct GenPoolFilter {
 
 impl GenPoolFilter {
     /// 复刻 TS 的 `{ ...filter, any: undefined, ...sub }`。
+    ///
+    /// 「JSON 里不存在的键不会覆盖父值」——所以是 `sub.x.or(self.x)` 而不是直接取 `sub.x`。
     #[must_use]
-    fn merged_with(&self, sub: &Self) -> Self {
+    pub fn merged_with(&self, sub: &Self) -> Self {
         Self {
             card_type: sub.card_type.clone().or_else(|| self.card_type.clone()),
             types: sub.types.clone().or_else(|| self.types.clone()),
@@ -192,6 +194,78 @@ impl GenPoolFilter {
             has_race: sub.has_race.or(self.has_race),
             ids: sub.ids.clone().or_else(|| self.ids.clone()),
         }
+    }
+}
+
+impl GenPoolFilter {
+    /// TS `trackerPools.resolveGenPoolCards` 展开 `any` 子池时的合并口径。
+    ///
+    /// 与 [`GenPoolFilter::merged_with`] 的差别：父的九个「相对过滤器 / 结构字段」
+    /// （`highestCost` / `highestDistinct` / `lastDied` / `lastPlayed` / `firstPlayed` /
+    /// `playedThisTurn` / `playedLastTurn` / `branches` / `ids`）先被显式清空，
+    /// 只有子池自己写了才生效——TS 那一大串 `xxx: undefined` 就是这个意思。
+    /// 相对过滤器要在**合并后的整体结果**上再施加一次（见调用点），
+    /// 在子池内先做会把「最高费」算成每个子池各自的最高费。
+    #[must_use]
+    pub fn merged_for_any_branch(&self, sub: &Self) -> Self {
+        let mut base = self.clone();
+        base.any = None;
+        base.highest_cost = None;
+        base.highest_distinct = None;
+        base.last_died = None;
+        base.last_played = None;
+        base.first_played = None;
+        base.played_this_turn = None;
+        base.played_last_turn = None;
+        base.branches = None;
+        base.ids = None;
+        base.merged_with(sub)
+    }
+
+    /// TS `{ ...filter, source: undefined }`：对局内集合不再按「取材来源」二次裁剪。
+    #[must_use]
+    pub fn without_source(&self) -> Self {
+        Self {
+            source: None,
+            ..self.clone()
+        }
+    }
+
+    /// TS `{ ...filter, source: undefined, anyClass: undefined }`。
+    #[must_use]
+    pub fn without_source_and_any_class(&self) -> Self {
+        Self {
+            source: None,
+            any_class: None,
+            ..self.clone()
+        }
+    }
+
+    /// 是否属于「时间线相对过滤器」（TS 里四选一即走 `timelineCards`）。
+    #[must_use]
+    pub fn needs_play_timeline(&self) -> bool {
+        self.last_played == Some(true)
+            || self.first_played == Some(true)
+            || self.played_this_turn == Some(true)
+            || self.played_last_turn == Some(true)
+    }
+}
+
+/// `CardsDb` 卡 → 生成池判定用的投影（TS 里直接传 `CardData`）。
+#[must_use]
+pub fn gen_pool_card_of(c: &crate::cards_db::CardData) -> GenPoolCard {
+    GenPoolCard {
+        id: Some(c.id.clone()),
+        card_type: c.card_type.clone(),
+        mechanics: c.mechanics.clone(),
+        races: c.races.clone(),
+        spell_school: c.spell_school.clone(),
+        rarity: c.rarity.clone(),
+        cost: c.cost,
+        attack: c.attack,
+        health: c.health,
+        card_class: c.card_class.clone(),
+        classes: c.classes.clone(),
     }
 }
 

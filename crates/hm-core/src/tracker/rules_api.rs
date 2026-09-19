@@ -20,19 +20,22 @@
 //! | [`RulesProvider::libram_reduction_on_play`] / [`RulesProvider::libram_reduction_on_death`] | `hs/specialCounters.ts` 的 `LIBRAM_REDUCTION_ON_PLAY/_ON_DEATH` | 经默认方法 [`RulesProvider::libram_reduction_total`]（`hs/specialCounters.ts:589`）→ `trackerCounters.ts:417,418` |
 //! | [`RulesProvider::pool_kind_of`] | `hs/poolRules.ts:58 poolKindOf` | `trackerPools.ts:205` |
 //!
-//! ## 本波**未**进 trait 的规则层接口（波次 2 接）
+//! ## 声明式过滤器三件（W2-core 补上）
 //!
-//! `hs/poolRules.drawPoolOf` / `cardMatchesDrawPool`、`hs/outFinder.genPoolOf` /
-//! `genPoolNeedsKlass` / `cardMatchesGenPool` / `cardMatchesGenPoolShape`、
-//! `hs/deckAffect.deckAffectOf` / `cardMatchesDeckAffect`、以及
-//! `CardsDb.collectiblePool(filter, …)`。
+//! `drawPoolOf` / `genPoolOf` / `deckAffectOf` 波次 1 没进 trait，理由是它们的返回值
+//! 形状（`GenPoolFilter` 34 个字段、含递归 `any` / `branches`；`DrawPoolFilter`；
+//! `DeckAffectRule`）属规则层，在这里替 W1-rules 定死等于替它做设计。W1-rules 落地后
+//! 形状已定，W2-core 直接用规则层自己的类型接进来，**不另造一份投影**：
+//! [`RulesProvider::draw_pool_of`] / [`RulesProvider::gen_pool_of`] /
+//! [`RulesProvider::deck_affect_of`]，三者都带「返回 `None`」的默认实现。
 //!
-//! 理由：它们的参数是 `GenPoolFilter`（34 个字段，含递归 `any` / `branches`）、
-//! `DrawPoolFilter`、`DeckAffectRule` —— 这三个形状属规则层，在这里替 W1-rules
-//! 定死等于替它做设计。它们**只**被 `dynamicRelated` 的 drawpool / genpool / affected
-//! 三支消费，而 `dynamicRelated` 不在 `vm.json` 的比对面里（金标只比
-//! `game/deck/opp/secrets/grave/board/counters/effects/discover/bg/bgPool`），
-//! 本波因此在 [`super::pools`] 里把这三支留空并登记为已知差异。
+//! 判定函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
+//! `cardMatchesDeckAffect` / `genPoolNeedsKlass`）是**纯函数**，不查表，
+//! 因此不进 trait：[`super::related`] 与 [`super::pools`] 直接调
+//! `crate::rules::{pools, gen_pool, deck_affect}` 的同名自由函数。
+//!
+//! `CardsDb::collectible_pool` 的签名也随之重整（`&GenPoolFilter` + 格式 + 职业），
+//! 见 [`crate::cards_db::CardsDb::collectible_pool`]。
 //!
 //! ## 不属于 `RulesProvider` 的三类
 //!
@@ -50,6 +53,9 @@
 use indexmap::IndexMap;
 
 use crate::cards_db::CardData;
+use crate::rules::deck_affect::DeckAffectRule;
+use crate::rules::gen_pool::GenPoolFilter;
+use crate::rules::pools::DrawPoolFilter;
 use crate::types::OracleKind;
 
 use super::model::GraveEntry;
@@ -271,6 +277,114 @@ pub enum CounterTable {
     LibramReductionCounterCards,
 }
 
+impl CounterTable {
+    /// 规则 JSON（`data/rules/specialCounters.json` 的 `tables` 键）里的表名。
+    ///
+    /// 与 `crate::rules::special_counters::COUNTER_TABLE_NAMES` 同集同序；
+    /// 两边的一致性由 `crate::rules::provider` 的用例锁住。
+    #[must_use]
+    pub fn as_key(self) -> &'static str {
+        use CounterTable as T;
+        match self {
+            T::DragonCounterCards => "DRAGON_COUNTER_CARDS",
+            T::ExcavateCounterCards => "EXCAVATE_COUNTER_CARDS",
+            T::CorpseCounterCards => "CORPSE_COUNTER_CARDS",
+            T::SchoolCounterCards => "SCHOOL_COUNTER_CARDS",
+            T::CthunCounterCards => "CTHUN_COUNTER_CARDS",
+            T::CthunShatteredCounterCards => "CTHUN_SHATTERED_COUNTER_CARDS",
+            T::JadeCounterCards => "JADE_COUNTER_CARDS",
+            T::GalakrondCounterCards => "GALAKROND_COUNTER_CARDS",
+            T::PogoCounterCards => "POGO_COUNTER_CARDS",
+            T::WatchPostCards => "WATCH_POST_CARDS",
+            T::WatchPostCounterCards => "WATCH_POST_COUNTER_CARDS",
+            T::LibramCards => "LIBRAM_CARDS",
+            T::LibramCounterCards => "LIBRAM_COUNTER_CARDS",
+            T::RelicCards => "RELIC_CARDS",
+            T::RelicCounterCards => "RELIC_COUNTER_CARDS",
+            T::AbyssalCounterCards => "ABYSSAL_COUNTER_CARDS",
+            T::AbyssalCurseTokens => "ABYSSAL_CURSE_TOKENS",
+            T::SpellsPlayedCounterCards => "SPELLS_PLAYED_COUNTER_CARDS",
+            T::ComboCounterCards => "COMBO_COUNTER_CARDS",
+            T::OtherClassCounterCards => "OTHER_CLASS_COUNTER_CARDS",
+            T::ShuffledCounterCards => "SHUFFLED_COUNTER_CARDS",
+            T::DiscoverCounterCards => "DISCOVER_COUNTER_CARDS",
+            T::HeroAttackCounterCards => "HERO_ATTACK_COUNTER_CARDS",
+            T::ElementalStreakCounterCards => "ELEMENTAL_STREAK_COUNTER_CARDS",
+            T::LocationsUsedCounterCards => "LOCATIONS_USED_COUNTER_CARDS",
+            T::DamageOnTurnCounterCards => "DAMAGE_ON_TURN_COUNTER_CARDS",
+            T::DragonsSummonedCounterCards => "DRAGONS_SUMMONED_COUNTER_CARDS",
+            T::PiratesSummonedCounterCards => "PIRATES_SUMMONED_COUNTER_CARDS",
+            T::TreantTokenIds => "TREANT_TOKEN_IDS",
+            T::TreantCounterCards => "TREANT_COUNTER_CARDS",
+            T::TreantDeadCounterCards => "TREANT_DEAD_COUNTER_CARDS",
+            T::EarthenGolemIds => "EARTHEN_GOLEM_IDS",
+            T::EarthenGolemCounterCards => "EARTHEN_GOLEM_COUNTER_CARDS",
+            T::VolatileSkeletonIds => "VOLATILE_SKELETON_IDS",
+            T::VolatileSkeletonCounterCards => "VOLATILE_SKELETON_COUNTER_CARDS",
+            T::ElwynnBoarIds => "ELWYNN_BOAR_IDS",
+            T::ChaoticTendrilIds => "CHAOTIC_TENDRIL_IDS",
+            T::ChaoticTendrilCounterCards => "CHAOTIC_TENDRIL_COUNTER_CARDS",
+            T::CeaselessCounterCards => "CEASELESS_COUNTER_CARDS",
+            T::DragonsInHandCounterCards => "DRAGONS_IN_HAND_COUNTER_CARDS",
+            T::NotInDeckCounterCards => "NOT_IN_DECK_COUNTER_CARDS",
+            T::OverloadGameCounterCards => "OVERLOAD_GAME_COUNTER_CARDS",
+            T::SpellManaCounterCards => "SPELL_MANA_COUNTER_CARDS",
+            T::LibramReductionCounterCards => "LIBRAM_REDUCTION_COUNTER_CARDS",
+        }
+    }
+}
+
+/// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
+pub const COUNTER_TABLES_ALL: [CounterTable; 44] = {
+    use CounterTable as T;
+    [
+        T::DragonCounterCards,
+        T::ExcavateCounterCards,
+        T::CorpseCounterCards,
+        T::SchoolCounterCards,
+        T::CthunCounterCards,
+        T::CthunShatteredCounterCards,
+        T::JadeCounterCards,
+        T::GalakrondCounterCards,
+        T::PogoCounterCards,
+        T::WatchPostCards,
+        T::WatchPostCounterCards,
+        T::LibramCards,
+        T::LibramCounterCards,
+        T::RelicCards,
+        T::RelicCounterCards,
+        T::AbyssalCounterCards,
+        T::AbyssalCurseTokens,
+        T::SpellsPlayedCounterCards,
+        T::ComboCounterCards,
+        T::OtherClassCounterCards,
+        T::ShuffledCounterCards,
+        T::DiscoverCounterCards,
+        T::HeroAttackCounterCards,
+        T::ElementalStreakCounterCards,
+        T::LocationsUsedCounterCards,
+        T::DamageOnTurnCounterCards,
+        T::DragonsSummonedCounterCards,
+        T::PiratesSummonedCounterCards,
+        T::TreantTokenIds,
+        T::TreantCounterCards,
+        T::TreantDeadCounterCards,
+        T::EarthenGolemIds,
+        T::EarthenGolemCounterCards,
+        T::VolatileSkeletonIds,
+        T::VolatileSkeletonCounterCards,
+        T::ElwynnBoarIds,
+        T::ChaoticTendrilIds,
+        T::ChaoticTendrilCounterCards,
+        T::CeaselessCounterCards,
+        T::DragonsInHandCounterCards,
+        T::NotInDeckCounterCards,
+        T::OverloadGameCounterCards,
+        T::SpellManaCounterCards,
+        T::LibramReductionCounterCards,
+    ]
+};
+
 /// 规则表查询面。由 W1-rules 实现；本包只声明形状并提供 [`NoRules`] 空实现。
 pub trait RulesProvider: Send + Sync {
     /* ───────────── hs/oracles ───────────── */
@@ -335,6 +449,30 @@ pub trait RulesProvider: Send + Sync {
         name: Option<&str>,
         card_type: Option<&str>,
     ) -> Option<PoolKind>;
+
+    /* ─────── 声明式过滤器三件（W2-core 补，`dynamicRelated` 的三支用） ─────── */
+
+    /// TS `poolRules.drawPoolOf`。
+    ///
+    /// 波次 1 没进 trait，理由是 `DrawPoolFilter` 的形状属规则层；W2-core 接线时
+    /// 直接用规则层自己的类型（`hm_core::rules::pools::DrawPoolFilter`），
+    /// 不在这里另造一份。默认实现返回 `None` = 「没有这张表」。
+    fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        let _ = card_id;
+        None
+    }
+
+    /// TS `outFinder.genPoolOf`。
+    fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
+        let _ = card_id;
+        None
+    }
+
+    /// TS `deckAffect.deckAffectOf`。
+    fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
+        let _ = card_id;
+        None
+    }
 
     /* ───────────── 由上面几项推出的默认实现（与 TS 逐行等价） ───────────── */
 

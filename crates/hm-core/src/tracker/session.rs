@@ -28,7 +28,7 @@ use indexmap::{IndexMap, IndexSet};
 use crate::events::DiscoverChoice;
 use crate::types::{DeckKnownSource, DeckPosition, GameVM, MatchTimelinePlay, OppHandOrigin};
 
-use super::model::{BgBoardSnap, BgHeroEntry, BgMinionCombat, DeckEntry, EffectEntry, GraveEntry};
+use super::model::{DeckEntry, EffectEntry, GraveEntry};
 
 /// 对手手牌一条（TS `OppHandRec`）。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -401,104 +401,22 @@ pub struct ConstructedSession {
     pub quest_tag_cache: IndexMap<i64, QuestTagCache>,
 }
 
-/// 战棋会话（TS `BgSession`）。本包只负责**持有**它并交给 [`super::bg_api::BgOps`]；
-/// 具体行为属 W1-bg。
-#[derive(Debug, Clone, Default)]
-pub struct BgSession {
-    pub bg_mode: bool,
-    pub heroes_bg: IndexMap<i64, BgHeroEntry>,
-    pub bg_player_hero: IndexMap<i64, i64>,
-    pub bg_my_hero_eid: i64,
-    pub bg_next_opp_pid: i64,
-    pub bg_team_by_pid: IndexMap<i64, i64>,
-    pub bg_board_buf: IndexMap<i64, crate::types::BgBoardCardVM>,
-    pub bg_duo_board_buf: IndexMap<i64, IndexMap<i64, crate::types::BgBoardCardVM>>,
-    pub bg_duo_observed_pids: IndexSet<i64>,
-    pub bg_duo_combat_boards: IndexMap<i64, BgBoardSnap>,
-    pub bg_board_collecting: bool,
-    pub bg_board_frozen: bool,
-    pub bg_triples_frozen: bool,
-    pub bg_play_pos: IndexMap<i64, i64>,
-    pub bg_board_snap_turn: i64,
-    pub bg_board_owner_pid: i64,
-    pub bg_last_combat_opp_pid: i64,
-    pub bg_last_board_global: Vec<crate::types::BgBoardCardVM>,
-    pub bg_last_board_global_known: bool,
-    pub bg_boards_global: Vec<BgBoardSnap>,
-    pub bg_my_play_minions: IndexMap<i64, BgPlayMinion>,
-    pub bg_triples_near: Vec<crate::types::BgCardRefVM>,
-    pub bg_premium_entities: IndexSet<i64>,
-    pub bg_hand_types: IndexMap<i64, String>,
-    pub bg_minion_combat: IndexMap<i64, BgMinionCombat>,
-    pub my_combat_board: Option<BgBoardSnap>,
-    pub bg_sim_result: Option<crate::types::BgSimResultVM>,
-    pub bg_duo_data_ready: bool,
-    pub bg_sim_unsupported_reason: Option<crate::types::BgSimUnsupportedReason>,
-    pub bg_sim_unknown_inputs: Vec<crate::types::BgSimUnknownInput>,
-    pub bg_dark_gift_seen: bool,
-    pub bg_sim_tiers: Option<crate::types::BgSimTiersVM>,
-    pub bg_anomaly_card_id: Option<String>,
-    pub bg_my_trinkets: IndexMap<i64, String>,
-    pub bg_pending_trinkets: IndexMap<i64, IndexMap<i64, String>>,
-    pub bg_seen_races: IndexSet<String>,
-    pub bg_available_races: IndexSet<String>,
-    pub bg_pool_seen: IndexMap<String, i64>,
-    pub bg_pool_counted: IndexSet<i64>,
-    pub bg_pool_held: IndexMap<i64, BgPoolHold>,
-    pub bg_gold: IndexMap<i64, i64>,
-    pub bg_gold_next: IndexMap<i64, i64>,
-    pub bg_blood_gem_atk: IndexMap<i64, i64>,
-    pub bg_blood_gem_health: IndexMap<i64, i64>,
-    pub bg_hp_curve: Vec<crate::types::BgHpCurvePointVM>,
-    pub bg_shop: IndexMap<i64, BgPlayMinion>,
-    pub bg_hero_power_by_pid: IndexMap<i64, BgHeroPower>,
-    pub bg_quest_reward_eids: IndexMap<i64, BgQuestReward>,
-    pub bg_hero_picks: IndexMap<i64, String>,
-    pub bg_global_counts: BgGlobalCounts,
-}
-
-/// TS `{ cardId: string; name: string; cost: number }`（`bgMyPlayMinions` / `bgShop` 的值）。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgPlayMinion {
-    pub card_id: String,
-    pub name: String,
-    pub cost: i64,
-}
-
-/// TS `{ base: string; copies: number }`。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgPoolHold {
-    pub base: String,
-    pub copies: i64,
-}
-
-/// TS `{ cardId: string; entityId: number; exhausted?: boolean }`。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgHeroPower {
-    pub card_id: String,
-    pub entity_id: i64,
-    pub exhausted: Option<bool>,
-}
-
-/// TS `{ pid: number; cardId: string }`。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BgQuestReward {
-    pub pid: i64,
-    pub card_id: String,
-}
-
-/// TS `BgSession.bgGlobalCounts`。
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct BgGlobalCounts {
-    pub golden_played: i64,
-    pub pirates_played: i64,
-    pub beasts_played: i64,
-    pub tavern_spells_game: i64,
-    pub turn: i64,
-    pub cards_played_turn: i64,
-    pub elementals_played_turn: i64,
-    pub tavern_spells_turn: i64,
-}
+// ───────────────────────── 战棋会话（W2-core 收口） ─────────────────────────
+//
+// 理由同 [`super::model`] 的战棋模型：`gameSession.ts` 的 `BgSession` 与
+// `bgMyPlayMinions` / `bgPoolHeld` / `bgHeroPowerByPid` / `bgQuestRewardEids`
+// 四个内联值类型，在波次 1 被两个包各翻译了一遍。W2-core 统一到 W1-bg 那份
+// （[`crate::bg::session`]），本模块只保留再导出；[`super::Tracker`] 仍是
+// **唯一**的持有者，每次调用经 [`super::bg_api::BgCtx`] 借给战棋实现。
+//
+// 两份定义的实质差异只有三处，全部按 W1-bg 为准：
+//
+// | 字段 | W1-tracker | W1-bg（采用） | 说明 |
+// | --- | --- | --- | --- |
+// | `bg_seen_races` / `bg_available_races` | `IndexSet<String>` | `BTreeSet<String>` | 进 `BgVM.seenRaces` 时 TS 侧要排序，码点序直接由容器给出 |
+// | `bg_my_turn` | 无 | 有 | W1-bg 自持「上一拍是否我方回合」，免掉「先调 bg 再更新 `game.my_turn`」的隐式时序 |
+// | `bg_sim_result` / `bg_sim_unsupported_reason` / `bg_sim_unknown_inputs` / `bg_sim_tiers` / `bg_duo_data_ready` / `bg_global_counts`、`BgHeroPower.exhausted` | 有 | 无 | 战斗模拟不移植（规格 §0.1），这些字段本就没有读点 |
+pub use crate::bg::session::{BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession};
 
 #[cfg(test)]
 mod tests {

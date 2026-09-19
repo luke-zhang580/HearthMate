@@ -19,8 +19,9 @@
 //!
 //! 抽样是**确定性**的：case 目录名排序后按固定步长取，不用随机数。
 //!
-//! 不比 `collectible_pool`：夹具那一项按阶段 0 骨架故意返回空表（等 W1-rules 重整签名），
-//! 与生产库的真实卡池本来就不同口径。
+//! `collectible_pool` 的签名已由 W2-core 收口成 `(filter, format, klass) -> Vec<CardData>`，
+//! 两边实现口径相同（可收藏 / 非 VANILLA / 格式合法 / `card_matches_gen_pool` 命中，
+//! 按卡名去重且 CORE 优先），本文件末尾单列一组对拍。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,8 +95,13 @@ impl CardsDbTrait for SharedProdDb {
     ) -> Vec<hm_core::cards_db::CardData> {
         CardsDbTrait::secrets_of_class(&*self.0, class, format)
     }
-    fn collectible_pool(&self, format: Option<i64>) -> Vec<String> {
-        CardsDbTrait::collectible_pool(&*self.0, format)
+    fn collectible_pool(
+        &self,
+        filter: &hm_core::rules::gen_pool::GenPoolFilter,
+        format: hm_core::cards_db::CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<hm_core::cards_db::CardData> {
+        CardsDbTrait::collectible_pool(&*self.0, filter, format, klass)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         CardsDbTrait::class_of(&*self.0, card_id)
@@ -298,5 +304,70 @@ fn production_and_fixture_agree_on_tracker_vm() {
     println!(
         "生产库↔夹具库 VM 一致：{checked}/{checked}（抽样自 {} 个）",
         cases.len()
+    );
+}
+
+/// `collectible_pool`（W2-core 收口后的签名）两库同口径。
+///
+/// 喂的是**仓库真表里的过滤器**：`genPool.json` 的 `generated` + `manual` 按键序
+/// 等距抽 40 条，每条在两个库上各跑一次，返回的卡（id 序列，含顺序）必须逐个相等。
+/// 覆盖面比手写几个过滤器大得多——递归 `any`、`ids`、职业限定、费用区间都在真表里。
+///
+/// 只比 `Wild`：`Standard` 的合法系列在生产库来自 `card-sets-v1.json`（可被运行期刷新），
+/// 在夹具库是 `src/main/cards.ts` 的硬编码常量，两者本就不保证同步，比了是假红。
+#[test]
+fn collectible_pool_agrees_between_the_two_dbs() {
+    if !snapshot_file().is_file() {
+        eprintln!("随包快照不存在，跳过");
+        return;
+    }
+    let rules = hm_core::rules::RuleSet::load(&repo_root().join("data").join("rules"));
+    assert!(rules.rule_data_issues().is_empty(), "仓库规则表应当干净");
+    let mut all: Vec<(String, hm_core::rules::gen_pool::GenPoolFilter)> = rules
+        .gen_pool()
+        .rules()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    assert!(
+        all.len() > 100,
+        "生成池规则只有 {} 条，扫描面塌了",
+        all.len()
+    );
+    let picked: Vec<_> = all
+        .iter()
+        .step_by((all.len() / 40).max(1))
+        .take(40)
+        .collect();
+
+    let fixture = fixture_db();
+    let prod = prod_db();
+    let mut checked = 0usize;
+    for (id, filter) in &picked {
+        for klass in [None, Some("MAGE")] {
+            let ids = |v: Vec<hm_core::cards_db::CardData>| -> Vec<String> {
+                v.into_iter().map(|c| c.id).collect()
+            };
+            let a = ids(CardsDbTrait::collectible_pool(
+                fixture.as_ref(),
+                filter,
+                hm_core::cards_db::CardPoolFormat::Wild,
+                klass,
+            ));
+            let b = ids(CardsDbTrait::collectible_pool(
+                prod.as_ref(),
+                filter,
+                hm_core::cards_db::CardPoolFormat::Wild,
+                klass,
+            ));
+            assert_eq!(a, b, "{id}（klass={klass:?}）：两库的生成池不一致");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 40, "抽样面塌了：只比了 {checked} 次");
+    println!(
+        "collectible_pool 两库一致：{checked} 组（抽样自 {} 条规则）",
+        all.len()
     );
 }
