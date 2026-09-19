@@ -6,6 +6,7 @@ import {
   parseConstructedRank,
   parseConstructedTime,
 } from './cloudSlices';
+import { PROXY_MODES } from './fetchSafe';
 import type { AppSettings } from './types';
 import * as path from 'node:path';
 
@@ -74,8 +75,16 @@ export const SETTING_SCHEMA = {
   overlayPosMulligan: 'posPx',
   overlaySizeDeck: 'size',
   overlaySizeOpp: 'size',
+  overlayHideWhenUnfocused: 'bool',
   notifyTurnFlash: 'bool',
   hotkeyToggleOverlay: 'str',
+  hotkeyToggleLock: 'str',
+  hotkeyPanelDeck: 'str',
+  hotkeyPanelOpp: 'str',
+  hotkeyPanelBg: 'str',
+  hotkeyPanelArena: 'str',
+  hotkeyNextDeck: 'str',
+  startMinimized: 'bool',
   minimizeToTray: 'bool',
   autoLaunch: 'bool',
   clipboardWatch: 'bool',
@@ -100,6 +109,8 @@ export const SETTING_SCHEMA = {
   httpOverlayPort: 'num',
   cloudStatsEnabled: 'bool',
   metaDemoMode: 'bool',
+  proxyMode: 'enum',
+  proxyUrl: 'str',
   constructedRank: 'str',
   constructedTime: 'str',
   bgMmrSlice: 'str',
@@ -219,6 +230,7 @@ export const SETTING_ENUM_VALUES: Record<EnumSettingKey, readonly string[]> = {
   skinBase: ['dark', 'light'],
   skinBgMode: ['color', 'image'],
   skinBgFit: ['cover', 'contain', 'tile'],
+  proxyMode: [...PROXY_MODES],
   skinClassScheme: ['wow', 'frame'],
   skinSemanticScheme: ['default', 'deuteranopia', 'tritanopia', 'high-contrast'],
   uiMode: ['normal', 'expert'],
@@ -467,6 +479,24 @@ export function autoLaunchLoginSettings(
   };
 }
 
+/**
+ * 登录项是否需要改写（M8）：原实现每次启动无条件 setLoginItemSettings，
+ * 等于每次启动都动一次注册表 Run 项（杀软会盯这个动作）。值没变就别写。
+ * 便携版带 path：路径变了（换目录运行）也要重写。
+ */
+export function autoLaunchNeedsWrite(
+  current: { openAtLogin?: boolean; path?: string } | null | undefined,
+  desired: { openAtLogin: boolean; path?: string },
+): boolean {
+  if (!current) return true;
+  if (!!current.openAtLogin !== desired.openAtLogin) return true;
+  // 只在我们显式指定 path（便携版）时才比对路径；系统回读的 path 可能带引号/大小写差异
+  if (desired.path === undefined) return false;
+  const a = (current.path ?? '').trim().replace(/^"|"$/g, '').toLowerCase();
+  const b = desired.path.trim().replace(/^"|"$/g, '').toLowerCase();
+  return a !== b;
+}
+
 export const SETTINGS_OBS_SYNC_KEYS = [
   'obsEnabled',
   'obsUrl',
@@ -481,6 +511,37 @@ export const SETTINGS_TWITCH_SYNC_KEYS = [
   'twitchOauth',
 ] as const;
 export const SETTINGS_HTTP_OVERLAY_SYNC_KEYS = ['httpOverlayEnabled', 'httpOverlayPort'] as const;
+/**
+ * 纯几何补丁（M6）：悬浮层面板位置 / 尺寸与独立面板 bounds。
+ * 这类键在拖动期间每秒会打好几次，且丢掉最后一次无伤大雅——走合并写。
+ * 只要补丁里出现任何**非**几何键，就必须走同步 set()（用户动作要立刻可见地成功或失败）。
+ */
+export function settingsPatchIsGeometryOnly(patch: Partial<AppSettings>): boolean {
+  const keys = Object.keys(patch);
+  if (!keys.length) return false;
+  return keys.every(
+    (k) =>
+      k.startsWith('overlayPos') || k.startsWith('overlaySize') || /^extraWin.*Bounds$/.test(k),
+  );
+}
+
+/** 托盘菜单里有勾选态的键（Electron Menu 不可变，改一项要整表重建） */
+export const SETTINGS_TRAY_MENU_KEYS = ['overlayEnabled', 'clickThroughLocked', 'lang'] as const;
+
+/** 任一热键改动都要整组重注册（globalShortcut.unregisterAll 后重来） */
+export const SETTINGS_HOTKEY_KEYS = [
+  'hotkeyToggleOverlay',
+  'hotkeyToggleLock',
+  'hotkeyPanelDeck',
+  'hotkeyPanelOpp',
+  'hotkeyPanelBg',
+  'hotkeyPanelArena',
+  'hotkeyNextDeck',
+] as const;
+
+/** 代理设置改动后必须重配 session（否则要重启才生效） */
+export const SETTINGS_PROXY_SYNC_KEYS = ['proxyMode', 'proxyUrl'] as const;
+
 export const SETTINGS_CLOUD_SYNC_KEYS = [
   'cloudStatsEnabled',
   'constructedRank',

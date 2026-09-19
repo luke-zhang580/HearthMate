@@ -1692,6 +1692,8 @@ const DEP_RULES: { cls: string; on: (s: AppSettings) => boolean }[] = [
   { cls: 'dep-http', on: (s) => s.httpOverlayEnabled },
   { cls: 'dep-turn-sound', on: (s) => s.turnSound },
   { cls: 'dep-cloud', on: (s) => s.cloudStatsEnabled },
+  // 「启动时最小化到托盘」只在有托盘时才有意义
+  { cls: 'dep-tray', on: (s) => s.minimizeToTray },
   { cls: 'dep-streamer', on: (s) => s.streamerMode },
   // 背景两组没有 :has 规则，`.off` 由这里挂（CSS 只提供 `.dep.off`）
   { cls: 'dep-skin-color', on: (s) => s.skinBgMode === 'color' },
@@ -1768,9 +1770,31 @@ function accelFromEvent(e: KeyboardEvent): string {
   return [...mods, key].join('+');
 }
 
+/**
+ * 热键捕获（O5：从一条整层热键扩到一组）。
+ * 绑定面由 `[data-hotkey-capture]` 决定，写回的键取自同一元素的 `data-setting`，
+ * 清除按钮用 `data-hotkey-clear="<input id>"` 关联——新增一行热键只改 HTML。
+ */
 function bindHotkeyCapture(): void {
-  const input = byId<HTMLInputElement>('set-hotkey');
-  if (input && !input.dataset.bound) {
+  document
+    .querySelectorAll<HTMLInputElement>('[data-hotkey-capture]')
+    .forEach((el) => bindOneHotkeyInput(el));
+  document.querySelectorAll<HTMLElement>('[data-hotkey-clear]').forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const el = byId<HTMLInputElement>(btn.dataset.hotkeyClear ?? '');
+      const key = el?.dataset.setting;
+      if (!el || !key) return;
+      el.value = '';
+      writeSetting(key as keyof AppSettings, '');
+    });
+  });
+}
+
+function bindOneHotkeyInput(input: HTMLInputElement): void {
+  const settingKey = input.dataset.setting as keyof AppSettings | undefined;
+  if (settingKey && !input.dataset.bound) {
     input.dataset.bound = '1';
     const stop = (): void => {
       hotkeyCapturing = false;
@@ -1797,25 +1821,16 @@ function bindHotkeyCapture(): void {
       }
       if (e.key === 'Backspace' || e.key === 'Delete') {
         input.value = '';
-        writeSetting('hotkeyToggleOverlay', '');
+        writeSetting(settingKey, '');
         stop();
         return;
       }
       const accel = accelFromEvent(e);
       if (!accel) return;
       input.value = accel;
-      writeSetting('hotkeyToggleOverlay', accel);
+      writeSetting(settingKey, accel);
       stop();
       input.blur();
-    });
-  }
-  const clear = byId('btn-hotkey-clear');
-  if (clear && !clear.dataset.bound) {
-    clear.dataset.bound = '1';
-    clear.addEventListener('click', () => {
-      const el = byId<HTMLInputElement>('set-hotkey');
-      if (el) el.value = '';
-      writeSetting('hotkeyToggleOverlay', '');
     });
   }
 }

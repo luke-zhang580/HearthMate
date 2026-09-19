@@ -1334,6 +1334,22 @@ async function main(): Promise<void> {
     // 秒表按对局起停（局外不空跑，O-16）：每次状态推送确保该活着时活着
     ensureTurnElapsedTimer();
   });
+  // 全局热键（O5，WP-A 推送）：这里只做最小落地——逐面板显隐。
+  // toggle-lock / next-deck 的权威动作在主进程，随后的 state 推送会带来新设置，无需在此重复。
+  // 用行内 display 而不是新 CSS 类：overlay.css 正在 WP-G 手上重整，不给它添一条新规则。
+  // WP-G 会接管细节（动画、就地提示、锁定态解释）。
+  const HOTKEY_PANEL_IDS: Record<string, string> = {
+    deck: 'deck-panel',
+    opp: 'opp-panel',
+    bg: 'bg-panel',
+    arena: 'arena-draft-panel',
+  };
+  api.onOverlayHotkey((payload) => {
+    if (payload.action !== 'toggle-panel' || !payload.panel) return;
+    const host = document.getElementById(HOTKEY_PANEL_IDS[payload.panel] ?? '');
+    if (!host) return;
+    host.style.display = host.style.display === 'none' ? '' : 'none';
+  });
   api.rendererReady();
 }
 

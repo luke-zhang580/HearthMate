@@ -1,9 +1,10 @@
 /**
  * 外部集成：OBS 录像、Twitch 播报、HTTP overlay、只读内存侧车、密钥编解码。
  */
-import { app, safeStorage } from 'electron';
+import { app, net, safeStorage, session } from 'electron';
 import * as fs from 'node:fs';
 import type { AppContext } from './mainContext';
+import { proxyConfigSummary, resolveProxyConfig, setDefaultFetch } from './fetchSafe';
 import {
   OBS_STOP_DELAY_MS,
   ObsClient,
@@ -71,59 +72,73 @@ export interface MainIntegrationsHost {
   broadcast(): void;
 }
 
-let host: MainIntegrationsHost;
+let hostRef: MainIntegrationsHost | null = null;
+
+/**
+ * 初始化守卫：initMainIntegrations 之前碰到 host 会是 undefined，属性读取抛的是
+ * 「Cannot read properties of undefined」——离真正的原因（boot 顺序反了）十万八千里。
+ * 这里换成一句点名的错误，boot 顺序写错时第一时间就能看出是谁没初始化。
+ */
+function hostOf(): MainIntegrationsHost {
+  if (!hostRef) throw new Error('mainIntegrations: initMainIntegrations not called');
+  return hostRef;
+}
 
 export function initMainIntegrations(h: MainIntegrationsHost): void {
-  host = h;
+  hostRef = h;
 }
 
 /** 对局开始 StartRecord；对局结束且有 result 时延迟停录 */
 export function maybeObsRecord(): void {
   try {
-    if (processIsQuitting(host.ctx.isQuitting)) return;
+    if (processIsQuitting(hostOf().ctx.isQuitting)) return;
     if (
-      !obsRecordClientReady(settingEnabled(host.ctx.settings?.all.obsEnabled), host.ctx.obsClient)
+      !obsRecordClientReady(
+        settingEnabled(hostOf().ctx.settings?.all.obsEnabled),
+        hostOf().ctx.obsClient,
+      )
     ) {
-      host.ctx.lastInGame = gameIsInProgress(host.ctx.tracker?.gameVM());
+      hostOf().ctx.lastInGame = gameIsInProgress(hostOf().ctx.tracker?.gameVM());
       return;
     }
-    const game = host.ctx.tracker?.gameVM();
+    const game = hostOf().ctx.tracker?.gameVM();
     const trackerInGame = gameIsInProgress(game);
-    if (obsShouldClearAwaitingFresh(host.ctx.obsAwaitingFreshGameState, trackerInGame)) {
-      host.ctx.obsAwaitingFreshGameState = false;
+    if (obsShouldClearAwaitingFresh(hostOf().ctx.obsAwaitingFreshGameState, trackerInGame)) {
+      hostOf().ctx.obsAwaitingFreshGameState = false;
     }
     const inGame = obsEffectiveInGame({
       trackerInGame,
       processAllowsRecording: obsProcessAllowsRecording(
         process.platform,
-        host.ctx.hsProcessRunning,
+        hostOf().ctx.hsProcessRunning,
       ),
-      awaitingFreshGameState: host.ctx.obsAwaitingFreshGameState,
+      awaitingFreshGameState: hostOf().ctx.obsAwaitingFreshGameState,
     });
-    const action = obsRecordTransition(host.ctx.lastInGame, inGame, gameHasResult(game));
+    const ctx = hostOf().ctx;
+    const action = obsRecordTransition(ctx.lastInGame, inGame, gameHasResult(game));
     if (obsRecordShouldStart(action)) {
-      if (hasActiveTimer(host.ctx.obsStopTimer)) {
-        clearTimeout(host.ctx.obsStopTimer);
-        host.ctx.obsStopTimer = null;
+      if (hasActiveTimer(ctx.obsStopTimer)) {
+        clearTimeout(ctx.obsStopTimer);
+        ctx.obsStopTimer = null;
       }
-      host.ctx.obsClient.startRecord();
+      ctx.obsClient?.startRecord();
     } else if (obsRecordShouldStop(action)) {
-      if (hasActiveTimer(host.ctx.obsStopTimer)) clearTimeout(host.ctx.obsStopTimer);
+      if (hasActiveTimer(ctx.obsStopTimer)) clearTimeout(ctx.obsStopTimer);
       const stop = () => {
-        host.ctx.obsStopTimer = null;
+        ctx.obsStopTimer = null;
         try {
-          host.ctx.obsClient?.stopRecord();
+          ctx.obsClient?.stopRecord();
         } catch (err) {
           console.warn('[obs] stopRecord', err);
         }
       };
       if (obsRecordShouldStopDelayed(action)) {
-        host.ctx.obsStopTimer = setTimeout(stop, OBS_STOP_DELAY_MS);
+        ctx.obsStopTimer = setTimeout(stop, OBS_STOP_DELAY_MS);
       } else {
         stop();
       }
     }
-    host.ctx.lastInGame = inGame;
+    ctx.lastInGame = inGame;
   } catch (err) {
     console.warn('[obs] maybeObsRecord', err);
   }
@@ -131,11 +146,13 @@ export function maybeObsRecord(): void {
 
 export function syncObsClient(): void {
   try {
-    if (!instancePresent(host.ctx.obsClient)) {
-      host.ctx.obsClient = new ObsClient();
-      host.ctx.obsClient.onStatusChange = () => host.broadcast();
+    const ctx = hostOf().ctx;
+    if (!instancePresent(ctx.obsClient)) {
+      const client = new ObsClient();
+      ctx.obsClient = client;
+      client.onStatusChange = () => hostOf().broadcast();
     }
-    host.ctx.obsClient.configure(obsClientConfigFromSettings(host.ctx.settings.all));
+    ctx.obsClient?.configure(obsClientConfigFromSettings(ctx.settings.all));
   } catch (err) {
     console.warn('[obs] syncObsClient', err);
   }
@@ -143,29 +160,31 @@ export function syncObsClient(): void {
 
 /** 今日战绩：按本地日历日过滤 matches.list() */
 export function todayRecord(): { w: number; l: number } {
-  return todayRecordFrom(host.ctx.matches.list());
+  return todayRecordFrom(hostOf().ctx.matches.list());
 }
 
 export function syncTwitchBot(): void {
   try {
-    if (!instancePresent(host.ctx.twitchBot)) {
-      host.ctx.twitchBot = new TwitchBot(
-        () => twitchDeckShare(host.ctx.tracker?.deckVM()),
+    const ctx = hostOf().ctx;
+    if (!instancePresent(ctx.twitchBot)) {
+      const bot = new TwitchBot(
+        () => twitchDeckShare(hostOf().ctx.tracker?.deckVM()),
         () => todayRecord(),
         // 机器人回复走 locales（A-29）
-        { text: (key, fallback) => host.ctx.i18n.t(key, fallback) },
+        { text: (key, fallback) => hostOf().ctx.i18n.t(key, fallback) },
       );
-      host.ctx.twitchBot.setStatusListener(() => host.broadcast());
+      ctx.twitchBot = bot;
+      bot.setStatusListener(() => hostOf().broadcast());
     }
-    const twitch = twitchBotSyncArgs(host.ctx.settings.all);
-    host.ctx.twitchBot.sync(twitch.enabled, twitch.channel, twitch.oauth, twitch.nick);
+    const twitch = twitchBotSyncArgs(ctx.settings.all);
+    ctx.twitchBot?.sync(twitch.enabled, twitch.channel, twitch.oauth, twitch.nick);
   } catch (err) {
     console.warn('[twitch] syncTwitchBot', err);
   }
 }
 
 export function overlayDeckJson() {
-  return deckToOverlayJson(overlayDeckFromTracker(host.ctx.tracker));
+  return deckToOverlayJson(overlayDeckFromTracker(hostOf().ctx.tracker));
 }
 
 /**
@@ -192,13 +211,13 @@ export function decryptSecretFromDisk(value: string): string | undefined {
 
 export function syncHttpOverlay(): void {
   try {
-    if (!instancePresent(host.ctx.httpOverlay)) {
+    if (!instancePresent(hostOf().ctx.httpOverlay)) {
       let persistedRaw = '';
       let persistedToken = '';
       try {
         persistedRaw = httpOverlayPersistedToken(
-          httpOverlayTokenFileReadable(host.ctx.httpOverlayTokenFile)
-            ? fs.readFileSync(host.ctx.httpOverlayTokenFile, 'utf8')
+          httpOverlayTokenFileReadable(hostOf().ctx.httpOverlayTokenFile)
+            ? fs.readFileSync(hostOf().ctx.httpOverlayTokenFile, 'utf8')
             : '',
         );
         // 磁盘形态：safeStorage 密文（safeStorage:v1:）或旧明文；解不开视为无 token 重新生成
@@ -207,11 +226,11 @@ export function syncHttpOverlay(): void {
         persistedToken = '';
       }
       // 曾有 token 却解不开（跨机器恢复的 safeStorage 密文）：重新生成并标记，状态页提示旧地址失效（M-28）
-      host.ctx.httpOverlayTokenReset = !!persistedRaw && !persistedToken;
+      hostOf().ctx.httpOverlayTokenReset = !!persistedRaw && !persistedToken;
       const candidate = new HttpOverlayServer(persistedToken);
       if (
         httpOverlayTokenNeedsPersist(
-          host.ctx.httpOverlayTokenFile,
+          hostOf().ctx.httpOverlayTokenFile,
           persistedToken,
           candidate.accessToken,
         ) ||
@@ -221,51 +240,68 @@ export function syncHttpOverlay(): void {
         )
       ) {
         writeFileAtomic(
-          host.ctx.httpOverlayTokenFile,
+          hostOf().ctx.httpOverlayTokenFile,
           httpOverlayTokenFileBody(
             encodeHttpOverlayTokenForDisk(candidate.accessToken, encryptSecretForDisk),
           ),
         );
       }
       // token 已成功持久化后才发布实例；失败时下次 sync 会重新尝试。
-      host.ctx.httpOverlay = candidate;
+      hostOf().ctx.httpOverlay = candidate;
     }
-    if (!httpOverlayShouldListen(host.ctx.settings.all.httpOverlayEnabled)) {
-      host.ctx.httpOverlay.stop();
-      host.ctx.httpOverlayFailed = false;
+    const ctx = hostOf().ctx;
+    const server = ctx.httpOverlay;
+    if (!server) return;
+    if (!httpOverlayShouldListen(ctx.settings.all.httpOverlayEnabled)) {
+      server.stop();
+      ctx.httpOverlayFailed = false;
       return;
     }
-    const port = httpOverlayListenPort(host.ctx.settings.all.httpOverlayPort);
-    host.ctx.httpOverlayFailed = false;
-    host.ctx.httpOverlay.lang = host.ctx.settings.all.lang;
+    const port = httpOverlayListenPort(ctx.settings.all.httpOverlayPort);
+    ctx.httpOverlayFailed = false;
+    server.lang = ctx.settings.all.lang;
     // listen 成功/失败直接回调：成功必须能清掉轮询抢先打下的失败位
     const applyListen = (event: 'ready' | 'error') => {
-      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled))
+      if (
+        !serviceWorkStillWanted(
+          hostOf().ctx.isQuitting,
+          hostOf().ctx.settings.all.httpOverlayEnabled,
+        )
+      )
         return;
-      host.ctx.httpOverlayFailed = httpOverlayFailedFromListenEvent(event);
+      hostOf().ctx.httpOverlayFailed = httpOverlayFailedFromListenEvent(event);
       if (event === 'error') console.warn('[httpOverlay] port busy or listen failed:', port);
-      host.broadcast();
+      hostOf().broadcast();
     };
-    host.ctx.httpOverlay.onReady = () => applyListen('ready');
-    host.ctx.httpOverlay.onError = () => applyListen('error');
-    host.ctx.httpOverlay.start(port, () => overlayDeckJson());
+    server.onReady = () => applyListen('ready');
+    server.onError = () => applyListen('error');
+    server.start(port, () => overlayDeckJson());
     // listen 是异步的：短暂轮询作兜底，把尚未回调时的失败/URL 刷到状态页
-    if (hasActiveTimer(host.ctx.httpOverlayReadyTimer))
-      clearTimeout(host.ctx.httpOverlayReadyTimer);
-    host.ctx.httpOverlayReadyTimer = setTimeout(() => {
-      host.ctx.httpOverlayReadyTimer = null;
-      if (!serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.httpOverlayEnabled))
+    if (hasActiveTimer(ctx.httpOverlayReadyTimer)) clearTimeout(ctx.httpOverlayReadyTimer);
+    ctx.httpOverlayReadyTimer = setTimeout(() => {
+      ctx.httpOverlayReadyTimer = null;
+      if (
+        !serviceWorkStillWanted(
+          hostOf().ctx.isQuitting,
+          hostOf().ctx.settings.all.httpOverlayEnabled,
+        )
+      )
         return;
-      if (httpOverlayListenLooksFailed(host.ctx.httpOverlay?.failed, host.ctx.httpOverlay?.url)) {
-        host.ctx.httpOverlayFailed = true;
+      if (
+        httpOverlayListenLooksFailed(
+          hostOf().ctx.httpOverlay?.failed,
+          hostOf().ctx.httpOverlay?.url,
+        )
+      ) {
+        hostOf().ctx.httpOverlayFailed = true;
         console.warn('[httpOverlay] port busy or listen failed:', port);
       } else {
-        host.ctx.httpOverlayFailed = false;
+        hostOf().ctx.httpOverlayFailed = false;
       }
-      host.broadcast();
+      hostOf().broadcast();
     }, HTTP_OVERLAY_READY_POLL_MS);
   } catch (err) {
-    host.ctx.httpOverlayFailed = true;
+    hostOf().ctx.httpOverlayFailed = true;
     console.warn('[httpOverlay] syncHttpOverlay', err);
   }
 }
@@ -290,8 +326,8 @@ export function rememberPendingSidecarEnrichment(item: PendingSidecarEnrichment)
  * 会被写进那局老对局，且 patchMissingSidecar「已有值不覆盖」让错值永久固化。
  */
 export function applyPendingSidecarEnrichment(): boolean {
-  const store = host.ctx.matches;
-  const mem = host.ctx.memoryReader?.current;
+  const store = hostOf().ctx.matches;
+  const mem = hostOf().ctx.memoryReader?.current;
   if (!store || !mem || !pendingSidecarEnrichment.length) return false;
   let changed = false;
   const keep: PendingSidecarEnrichment[] = [];
@@ -326,14 +362,14 @@ export function applyPendingSidecarEnrichment(): boolean {
  * 有变更时抬 arenaRevision。
  */
 export function applyMemoryArenaDeckFromReader(): boolean {
-  const store = host.ctx.arenaStore;
-  const mem = host.ctx.memoryReader?.current;
+  const store = hostOf().ctx.arenaStore;
+  const mem = hostOf().ctx.memoryReader?.current;
   if (!store || !mem) return false;
   const now = Date.now();
-  const r = applyMemoryArenaDeck({ store, mem, state: host.ctx.arenaMemoryDeckApply, now });
+  const r = applyMemoryArenaDeck({ store, mem, state: hostOf().ctx.arenaMemoryDeckApply, now });
   if (r.key) publishArenaDeckFrameStats(now);
   const changed = r.deckChanged || r.modeChanged;
-  if (changed) host.ctx.arenaRevision++;
+  if (changed) hostOf().ctx.arenaRevision++;
   return changed;
 }
 
@@ -342,40 +378,67 @@ export function applyMemoryArenaDeckFromReader(): boolean {
  * 便于真机评估后再裁决是否去掉非选秀场景的 m_draftDeck 读取（Q6）。
  */
 function publishArenaDeckFrameStats(now: number): void {
-  const stats = host.ctx.arenaMemoryDeckApply.stats;
+  const stats = hostOf().ctx.arenaMemoryDeckApply.stats;
   const keyCount = Object.keys(stats).length;
   if (
     !arenaDeckFrameStatsShouldLog({
       now,
-      lastLogAt: host.ctx.arenaDeckFrameStatsLogAt,
+      lastLogAt: hostOf().ctx.arenaDeckFrameStatsLogAt,
       keyCount,
-      lastKeyCount: host.ctx.arenaDeckFrameStatsLogKeys,
+      lastKeyCount: hostOf().ctx.arenaDeckFrameStatsLogKeys,
     })
   ) {
     return;
   }
-  host.ctx.arenaDeckFrameStatsLogAt = now;
-  host.ctx.arenaDeckFrameStatsLogKeys = keyCount;
-  host.ctx.arenaDeckFrameStatsPublished = JSON.parse(JSON.stringify(stats));
+  hostOf().ctx.arenaDeckFrameStatsLogAt = now;
+  hostOf().ctx.arenaDeckFrameStatsLogKeys = keyCount;
+  hostOf().ctx.arenaDeckFrameStatsPublished = JSON.parse(JSON.stringify(stats));
   console.log(`[arena] sidecar deck frames: ${formatArenaDeckFrameStats(stats)}`);
 }
 
+/**
+ * 出网走 Electron `net.fetch` + 应用代理设置（M4）。
+ *
+ * Node 全局 fetch（undici）不认系统代理 / PAC / 企业策略，大陆玩家的云统计与卡库刷新
+ * 会静默失败。`net.fetch` 走 Chromium 网络栈，代理由 session 配置决定，所以这里既要换
+ * 实现也要把设置项应用到 defaultSession。必须在 app ready 之后调用。
+ */
+export function applyNetworkFetch(): void {
+  setDefaultFetch((url, init) => net.fetch(url, init));
+  void applyProxySettings();
+}
+
+export function applyProxySettings(): Promise<void> {
+  const s = hostOf().ctx.settings.all;
+  const config = resolveProxyConfig(s.proxyMode, s.proxyUrl);
+  return Promise.resolve(session.defaultSession.setProxy(config))
+    .then(() => {
+      console.log(`[net] proxy = ${proxyConfigSummary(config)}`);
+    })
+    .catch((err: unknown) => {
+      // 代理配置失败不能把出网整条掐断：保留上次配置并如实记一行
+      console.warn('[net] setProxy failed', err instanceof Error ? err.message : err);
+    });
+}
+
 export function syncMemoryReader(): void {
-  if (!instancePresent(host.ctx.memoryReader)) {
-    host.ctx.memoryReader = new MemoryReaderService({ allowBuildSidecar: !app.isPackaged });
-    host.ctx.memoryReader.onChange = () => {
+  const ctx = hostOf().ctx;
+  if (!instancePresent(ctx.memoryReader)) {
+    const reader = new MemoryReaderService({ allowBuildSidecar: !app.isPackaged });
+    ctx.memoryReader = reader;
+    reader.onChange = () => {
       try {
         applyMemoryArenaDeckFromReader();
       } catch (err) {
         console.warn('[arena] memory deck apply', err instanceof Error ? err.message : err);
       }
       try {
-        if (applyPendingSidecarEnrichment()) host.ctx.matchesRevision++;
+        if (applyPendingSidecarEnrichment()) hostOf().ctx.matchesRevision++;
       } catch (err) {
         console.warn('[stats] sidecar enrich', err instanceof Error ? err.message : err);
       }
-      host.broadcast();
+      hostOf().broadcast();
     };
   }
-  host.ctx.memoryReader.setEnabled(settingEnabled(host.ctx.settings.all.memoryReaderEnabled));
+  ctx.memoryReader?.setEnabled(settingEnabled(ctx.settings.all.memoryReaderEnabled));
 }

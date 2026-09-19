@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  crashReporter,
   dialog,
   globalShortcut,
   protocol,
@@ -29,8 +30,10 @@ import {
   arenaClassLadderOf,
 } from './cloudStats';
 import { redactSettings } from './settingsSchema';
+import { LOG_DIR_NAME, RollingFileLogger, installConsoleFileLogger } from './logFile';
 import { httpOverlayListenReady } from './httpOverlay';
 import {
+  memStateForWire,
   memoryReaderStateOrDetached,
   resolveSidecarManifest,
   withArenaDeckFrameStats,
@@ -39,18 +42,17 @@ import { arenaRunsView } from './arenaRuns';
 import { pickArenaStatBundle, arenaStatsAsMeta, mergeArenaMetaInto } from './arenaPickScore';
 import { lookupOppMmr } from './bgLeaderboard';
 import {
-  applyOverlayDisplayForPoint,
+  applyOverlayGeometry,
   createMainWindow,
   createOverlayWindow,
   destroyExtraWindows,
   extraDeckWindowReady,
-  hsWindowCenter,
+  hsWindowVM,
   initMainWindows,
   liveAppWindows,
   mainWin,
   refitExtraWindowsToDisplays,
   syncExtraWindows,
-  syncOverlayToHearthstoneDisplay,
   updateOverlayVisibility,
 } from './mainWindows';
 import { registerIpcSenderRole } from './mainIpc';
@@ -77,6 +79,8 @@ import {
   ensureArenaClassStats,
 } from './mainCloud';
 import {
+  applyNetworkFetch,
+  applyProxySettings,
   initMainIntegrations,
   maybeObsRecord,
   syncObsClient,
@@ -91,6 +95,7 @@ import {
   createTray,
   destroyTray,
   syncTray,
+  syncTrayMenu,
   applyAutoLaunch,
   pollClipboard,
   syncClipboardWatch,
@@ -105,6 +110,8 @@ import {
 import { userThenBundledJson } from './fsSafe';
 import { formatMaskOpponentN, maskOpponentNames, streamerShouldMaskState } from './streamerMode';
 import {
+  detectHsInstallDirsAsync,
+  hsDirCacheFresh,
   pickHsInstallDir,
   hsInstallCandidates,
   hsPathIfKnown,
@@ -119,6 +126,7 @@ import {
   HS_PROCESS_CHECK_MS,
   HS_TASKLIST_TIMEOUT_MS,
   tasklistExePath,
+  type HsDirCacheEntry,
 } from './hsPath';
 import { powerCatchupFinal } from './tracker';
 import { twitchBotConnected } from './twitchBot';
@@ -164,10 +172,16 @@ import {
   singleInstanceLockAcquired,
 } from './smokeArgs';
 import { readPackageVersion, resolveUpdateRepo, updateSourceConfigured } from './version';
-import { hsWindowCenterKnown } from './windowBounds';
 import type { AppSettings, AppState, DeckVM, GameVM, OppVM, StoreIssue } from './types';
 import { createAppContext, type AppContext, type AppStateWire } from './mainContext';
-import { MemoCell, dayKeyOf, memoKey } from './mainState';
+import { MemoCell, dayKeyOf, memoKey, refId } from './mainState';
+import {
+  STATE_SHARD_CHANNEL,
+  mergeSentShards,
+  splitStateShards,
+  stateShardDelta,
+  type StateShards,
+} from './stateShards';
 
 const SMOKE = process.argv.includes('--smoke');
 const smokeResultFile = parseSmokeResultFile(process.argv);
@@ -206,6 +220,31 @@ if (smokeShouldNoteRenderer(SMOKE)) {
       /* 退出清理失败不覆盖 smoke 结果 */
     }
   });
+}
+
+/**
+ * 崩溃转储落盘（M8）。
+ *
+ * 原生崩溃（GPU / 渲染进程 OOM / Chromium 内部）在 JS 层完全看不到，日志文件里
+ * 只会是「上一行之后什么都没有」。crashReporter 把 minidump 写到 userData/Crashpad，
+ * 与诊断包里的日志合在一起才够定位。**绝不上传**：没有服务端，也不该有。
+ * 必须在 app ready 之前 start。
+ */
+try {
+  crashReporter.start({ uploadToServer: false, compress: true });
+} catch (err) {
+  console.warn('[boot] crashReporter unavailable', err instanceof Error ? err.message : err);
+}
+
+/**
+ * 日志落盘（M1）必须在这里装：smoke 已经把 userData 换到临时目录，而下面的
+ * UPDATE_REPO 解析、bootstrap、whenReady 链都会 console，装晚一行就取不到证。
+ */
+try {
+  appCtx.logger = new RollingFileLogger(path.join(app.getPath('userData'), LOG_DIR_NAME));
+  installConsoleFileLogger(appCtx.logger);
+} catch {
+  /* 日志目录不可写（只读介质 / 权限）：降级为纯 console，绝不因此起不来 */
 }
 
 /** 更新检查源（GitHub releases/latest）；空串则跳过更新检查（设置页开关呈禁用态）。
@@ -253,19 +292,51 @@ function noteSmokeRendererReady(contents: WebContents): void {
   }
 }
 
+/**
+ * 炉石安装目录解析（M5）。
+ *
+ * 此前：命中与未命中都只缓存 5 s，于是没装炉石（或装在非常规路径）的机器上，
+ * 每 5 s 就在主线程同步扫 125 条候选路径、再同步整读数 MB 的 Battle.net product.db。
+ * 现在：命中给 10 min 长缓存；未命中按 2 的幂退避到 5 min 封顶；product.db 改成
+ * **异步**探测，结果缓存下来供下一次 pick 使用，主线程里再不做那次大文件读。
+ */
 function resolveHsDir(): string {
   const settingsPath = appCtx.settings.all.hsPath;
   const now = Date.now();
-  if (
-    hsDirCache &&
-    hsDirCache.settingsPath === settingsPath &&
-    now - hsDirCache.at < HS_DIR_CACHE_MS
-  ) {
-    return hsDirCache.dir;
-  }
-  const dir = pickHsInstallDir(hsInstallCandidates(settingsPath), (p) => fs.existsSync(p));
-  hsDirCache = { settingsPath, dir, at: now };
+  const prev = hsDirCache;
+  if (prev && hsDirCacheFresh(prev, settingsPath, now)) return prev.dir;
+  const dir = pickHsInstallDir(
+    hsInstallCandidates(settingsPath),
+    (p) => fs.existsSync(p),
+    // 只用上一次异步探测的结果；绝不在这里同步读 product.db
+    () => productDbDirs,
+  );
+  const missStreak = dir ? 0 : (prev?.settingsPath === settingsPath ? prev.missStreak : 0) + 1;
+  hsDirCache = { settingsPath, dir, at: now, missStreak };
+  if (!dir) scheduleProductDbProbe();
   return dir;
+}
+
+/**
+ * 异步探一次 product.db（M5）：同一时刻只跑一个，拿到新结果才作废缓存并广播，
+ * 让下一次 resolveHsDir 把它并进候选。探不到就什么也不做，等退避到期再说。
+ */
+function scheduleProductDbProbe(): void {
+  if (productDbProbeInFlight) return;
+  productDbProbeInFlight = true;
+  void detectHsInstallDirsAsync()
+    .then((dirs) => {
+      productDbProbeInFlight = false;
+      if (dirs.length === productDbDirs.length && dirs.every((d, i) => d === productDbDirs[i])) {
+        return;
+      }
+      productDbDirs = dirs;
+      hsDirCache = null;
+      broadcast();
+    })
+    .catch(() => {
+      productDbProbeInFlight = false;
+    });
 }
 
 function rematchHistory(oppName: string): { wins: number; losses: number } | undefined {
@@ -292,7 +363,11 @@ function buildOppState(): OppVM {
  * SECRET_PLACEHOLDER（'••••••'）占位（为空则空串），真实密钥仅主进程持有。
  */
 function redactedSettings(): AppSettings {
-  return redactSettings(appCtx.settings.all);
+  const src = appCtx.settings.all;
+  if (redactedSettingsMemo?.src === src) return redactedSettingsMemo.out;
+  const out = redactSettings(src);
+  redactedSettingsMemo = { src, out };
+  return out;
 }
 
 /** 主播模式脱敏文案（i18n 解析后交给纯函数；{n} 为序号占位） */
@@ -310,9 +385,11 @@ function streamerMaskLabels(): {
   };
 }
 
-const HS_DIR_CACHE_MS = 5000;
 let cachedAppVersion: string | undefined;
-let hsDirCache: { settingsPath: string; dir: string; at: number } | null = null;
+let hsDirCache: HsDirCacheEntry | null = null;
+/** product.db 异步探测的最近结果（M5）；空数组表示还没探到 */
+let productDbDirs: string[] = [];
+let productDbProbeInFlight = false;
 let deckRecordMemo: {
   key: string;
   record: { w: number; l: number; rate: number } | undefined;
@@ -322,6 +399,10 @@ const metaStatsMemo = new MemoCell<AppStateWire['metaStats']>();
 const metaSourcesMemo = new MemoCell<AppStateWire['metaStatsSources']>();
 const cloudArchetypesMemo = new MemoCell<NonNullable<AppStateWire['cloud']>['archetypes']>();
 const sessionMemo = new MemoCell<AppStateWire['session']>();
+/** M3：整块 cloud 按输入键记忆化，分片广播靠引用不变判定「未变」 */
+const cloudMemo = new MemoCell<AppStateWire['cloud']>();
+/** 脱敏设置按源对象引用记忆化：SettingsStore.all 只在 set() 时换引用 */
+let redactedSettingsMemo: { src: AppSettings; out: AppSettings } | null = null;
 
 /** 本地 meta（可选叠加当前竞技场模式的云表）：metaStatsRevision / 模式 / 职业 / arenaRevision 变化才重算 */
 function buildMetaStats(game: GameVM): AppStateWire['metaStats'] {
@@ -377,40 +458,8 @@ function buildFullState(): AppState {
   return { ...buildState(), i18n: appCtx.i18n.all };
 }
 
-function buildState(): AppStateWire {
-  const now = Date.now();
-  // 每帧只取一次（M-11 / T-19 / T-06）：gameVM / effects / board 多处复用，不重算
-  const game = appCtx.tracker.gameVM();
-  const deck = withDeckRecord(appCtx.tracker.deckVM());
-  const effects = appCtx.tracker.effectsVM();
-  const board = appCtx.tracker.boardVM();
-  // 同理只取一次：hs.arenaSeason 与 hs.arenaRunsTotal 都从这一份里拿
-  const arenaRuns = appCtx.arenaStore ? arenaRunsView(appCtx) : undefined;
-  let bg = appCtx.tracker.bgVM();
-  // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
-  if (instancePresent(bg)) {
-    bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, appCtx.cloudBgHeroes));
-    const memShop = appCtx.memoryReader?.current?.bgShop;
-    if (memShop?.length) {
-      bg = {
-        ...bg,
-        shop: memShop.map((id) => {
-          const card = appCtx.cardsDb.getByAlias(id);
-          return { cardId: id, name: card?.name ?? id, cost: card?.cost ?? 0 };
-        }),
-      };
-    }
-    const memRaces = appCtx.memoryReader?.current?.bgRaces;
-    if (memRaces?.length && !bg.availableRaces?.length) {
-      bg = { ...bg, availableRaces: memRaces };
-    }
-    if (appCtx.bgLeaderboardRows.length) {
-      const names = bg.heroes.filter((h) => !h.isMine).map((h) => h.playerName);
-      const mmr = lookupOppMmr(appCtx.bgLeaderboardRows, names);
-      if (mmr.length) bg = { ...bg, oppMmr: mmr };
-    }
-  }
-  // 云端原型胜率 → AppState.cloud（供悬浮层 #opp-sub title）
+/** AppState.cloud 的构造（由 buildState 按输入键记忆化调用，M3） */
+function buildCloudState(): AppState['cloud'] {
   let cloud: AppState['cloud'] = null;
   // 数据源降级徽标（P2-20c）：云开启且任一端点降级时必须可见——
   // 即使全部端点无数据（cloud 本会是 null），也要挂出 degraded 供 UI 提示
@@ -461,6 +510,65 @@ function buildState(): AppStateWire {
   if (appCtx.tracker?.archetypes?.isStale(appCtx.upstreamPatchNumber)) {
     (cloud ??= {}).archetypesStale = true;
   }
+  return cloud;
+}
+
+function buildState(): AppStateWire {
+  const now = Date.now();
+  // 每帧只取一次（M-11 / T-19 / T-06）：gameVM / effects / board 多处复用，不重算
+  const game = appCtx.tracker.gameVM();
+  const deck = withDeckRecord(appCtx.tracker.deckVM());
+  const effects = appCtx.tracker.effectsVM();
+  const board = appCtx.tracker.boardVM();
+  // 同理只取一次：hs.arenaSeason 与 hs.arenaRunsTotal 都从这一份里拿
+  const arenaRuns = appCtx.arenaStore ? arenaRunsView(appCtx) : undefined;
+  let bg = appCtx.tracker.bgVM();
+  // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
+  if (instancePresent(bg)) {
+    bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, appCtx.cloudBgHeroes));
+    const memShop = appCtx.memoryReader?.current?.bgShop;
+    if (memShop?.length) {
+      bg = {
+        ...bg,
+        shop: memShop.map((id) => {
+          const card = appCtx.cardsDb.getByAlias(id);
+          return { cardId: id, name: card?.name ?? id, cost: card?.cost ?? 0 };
+        }),
+      };
+    }
+    const memRaces = appCtx.memoryReader?.current?.bgRaces;
+    if (memRaces?.length && !bg.availableRaces?.length) {
+      bg = { ...bg, availableRaces: memRaces };
+    }
+    if (appCtx.bgLeaderboardRows.length) {
+      const names = bg.heroes.filter((h) => !h.isMine).map((h) => h.playerName);
+      const mmr = lookupOppMmr(appCtx.bgLeaderboardRows, names);
+      if (mmr.length) bg = { ...bg, oppMmr: mmr };
+    }
+  }
+  // 云端原型胜率 → AppState.cloud（供悬浮层 #opp-sub title）
+  // M3：整块按「输入引用 + 标量」记忆化——输入没变就复用同一引用，分片广播据此判定未变，
+  // 不再每帧重建对象、也不再参与任何序列化。
+  const cloud = cloudMemo.get(
+    memoKey(
+      appCtx.settings.all.cloudStatsEnabled,
+      !!appCtx.cloudStats?.cloudDegraded(),
+      appCtx.cloudRefreshGeneration,
+      refId(appCtx.cloudArchetypes),
+      cloudMapSize(appCtx.cloudArchetypes),
+      appCtx.cloudStatsFetchedAt,
+      appCtx.cloudStatsUpdatedAt,
+      appCtx.cloudConstructedLoaded,
+      appCtx.cloudConstructedFormat,
+      appCtx.settings.all.constructedRank,
+      appCtx.settings.all.constructedTime,
+      refId(appCtx.cloudConstructedSelection),
+      refId(appCtx.cloudArenaClassOverviewUg),
+      refId(appCtx.cloudArenaClassOverviewNormal),
+      appCtx.upstreamPatchNumber,
+    ),
+    () => buildCloudState(),
+  );
   const state: AppStateWire = {
     seq: ++appCtx.stateSeq,
     arenaRevision: appCtx.arenaRevision,
@@ -527,10 +635,12 @@ function buildState(): AppStateWire {
       memReader: whenEnabled(
         appCtx.settings.all.memoryReaderEnabled,
         withArenaDeckFrameStats(
-          memoryReaderStateOrDetached(appCtx.memoryReader?.current),
+          memStateForWire(memoryReaderStateOrDetached(appCtx.memoryReader?.current)),
           appCtx.arenaDeckFrameStatsPublished,
         ),
       ),
+      // 跟窗快照（DIP）：状态页据 mode==='fullscreen' 提示改无边框窗口（O4）
+      hsWindow: hsWindowVM(),
       arenaOffer: buildArenaOffer(),
       arenaDraftMode: appCtx.arenaStore?.draftMode(),
       // 按 arenaRevision 等记忆化（arenaRuns.ts）：竞技场页打开前就有值（A-30 / M-08）
@@ -610,39 +720,55 @@ function noteI18nPushed(contents: WebContents, lang: string): void {
   appCtx.i18nPushedLang.set(contents, lang);
 }
 
-function sendStateToWindow(win: BrowserWindow, state: AppStateWire): void {
+/**
+ * 单窗口下发（M3）：先补字典、再补该窗口还没拿到的低频分片，最后才推热帧。
+ * 顺序不能反——preload 靠「分片先到」把它们合回 AppState，渲染层才看得到 state.settings。
+ */
+function sendStateToWindow(
+  win: BrowserWindow,
+  hot: Record<string, unknown>,
+  shards: StateShards,
+): void {
   if (!windowContentsSendable(win)) return;
   try {
-    ensureI18nPushed(win.webContents, state.lang);
-    win.webContents.send('state', state);
+    ensureI18nPushed(win.webContents, String(hot.lang ?? ''));
+    const sent = appCtx.shardsPushedTo.get(win.webContents);
+    const delta = stateShardDelta(sent, shards);
+    if (delta) {
+      win.webContents.send(STATE_SHARD_CHANNEL, delta);
+      appCtx.shardsPushedTo.set(win.webContents, mergeSentShards(sent, delta));
+    }
+    win.webContents.send('state', hot);
     appCtx.statePushedTo.add(win.webContents);
   } catch (err) {
     console.warn('[broadcast] send', err);
   }
 }
 
-/** 去重指纹：按版本号记忆化的重字段以版本号参与比对（脏标记），不再每帧全量序列化 */
-function stateFingerprint(state: AppStateWire): string {
-  return stateContentKey(state, {
-    metaStats: metaStatsMemo.currentKey ?? '',
-    metaStatsSources: metaSourcesMemo.currentKey ?? '',
-  });
+/**
+ * 去重指纹：只序列化热帧（对局态）。低频分片已从热帧里拆走，按引用比对，
+ * 于是每帧序列化的体量从「settings + metaStats 全表 + cloud + bgPool + 对局态」
+ * 降到只剩对局态那几十个字段。
+ */
+function stateFingerprint(hot: Record<string, unknown>): string {
+  return stateContentKey(hot as { seq: number; i18n?: unknown });
 }
 
 /** 新窗口 / 刷新后立即补发当前快照（不依赖后续 broadcast） */
 function pushStateToWindow(win: BrowserWindow | null): void {
   if (!windowIsOpen(win)) return;
   const state = appCtx.lastSentState ?? buildState();
+  const { hot, shards } = splitStateShards(state as unknown as Record<string, unknown>);
   if (!appCtx.lastSentState) {
     appCtx.lastSentState = state;
     try {
       // 与 flushState 同口径：剥离单调 seq 后比对（否则内容去重永远失效）
-      appCtx.lastSentJson = stateFingerprint(state);
+      appCtx.lastSentJson = stateFingerprint(hot);
     } catch {
       /* stringify 失败则下次 broadcast 全量推 */
     }
   }
-  sendStateToWindow(win, state);
+  sendStateToWindow(win, hot, shards);
 }
 
 function attachRendererSync(win: BrowserWindow): void {
@@ -664,11 +790,12 @@ function flushState(state: AppStateWire): void {
   } catch (err) {
     console.warn('[flushState] refresh scheduling', err);
   }
+  const { hot, shards } = splitStateShards(state as unknown as Record<string, unknown>);
   let json: string | undefined;
   try {
     // 比对内容时剥离单调 seq（seq 每次 build 必变，带上它去重就永远失效）；
-    // 实际发送仍用带真实 seq 的 state，供 preload 端做乱序丢弃
-    json = stateFingerprint(state);
+    // 实际发送仍用带真实 seq 的热帧，供 preload 端做乱序丢弃
+    json = stateFingerprint(hot);
   } catch {
     json = undefined;
   }
@@ -677,8 +804,11 @@ function flushState(state: AppStateWire): void {
   if (json !== undefined) appCtx.lastSentJson = json;
 
   for (const w of liveWindows()) {
-    if (unchanged && appCtx.statePushedTo.has(w.webContents)) continue;
-    sendStateToWindow(w, state);
+    // 热帧没变也要看分片：settings / metaStats 变了而对局态没变是常态（改个设置、云刷新）
+    const shardsPending =
+      stateShardDelta(appCtx.shardsPushedTo.get(w.webContents), shards) !== null;
+    if (unchanged && !shardsPending && appCtx.statePushedTo.has(w.webContents)) continue;
+    sendStateToWindow(w, hot, shards);
   }
 }
 
@@ -762,8 +892,6 @@ function checkHsProcess(): void {
             syncClipboardWatch();
             broadcast();
           }
-          // 跟屏（M-03）：进程刚起时强制探一次；其余只在 TTL 到期且悬浮层需要显示时探
-          syncOverlayToHearthstoneDisplay({ force: running && !wasRunning });
         } catch (err) {
           console.warn('[hs] checkHsProcess', err);
         }
@@ -789,6 +917,7 @@ function registerIpc(): void {
     createTray,
     registerOverlayHotkey,
     syncTray,
+    syncTrayMenu,
     applyAutoLaunch,
     syncClipboardWatch,
     scheduleUpdateCheck,
@@ -796,6 +925,7 @@ function registerIpc(): void {
     syncTwitchBot,
     syncHttpOverlay,
     syncCloudStats,
+    applyProxySettings,
     syncMemoryReader,
     bundledDataFiles,
     streamerMaskLabels,
@@ -820,6 +950,11 @@ function onAppReady(): void {
     memoryChoices: () => appCtx.memoryReader?.current.arenaChoices,
     arenaDraftMode: () => appCtx.arenaStore?.draftMode(),
     hsProcessRunning: () => appCtx.hsProcessRunning,
+    // 侧车关闭 / 设置关掉时返回 undefined：跟窗与失焦隐藏自动回落到按显示器逻辑
+    hsWindow: () =>
+      appCtx.settings.all.memoryReaderEnabled ? appCtx.memoryReader?.current.hsWindow : undefined,
+    // 没有托盘时绝不隐藏启动：那等于应用打开了却什么都看不见
+    startHidden: () => appCtx.settings.all.startMinimized && appCtx.settings.all.minimizeToTray,
     isQuitting: () => appCtx.isQuitting,
     registerIpcSenderRole,
     attachRendererSync,
@@ -828,6 +963,8 @@ function onAppReady(): void {
     broadcast,
   });
   hardenRendererSession(app.isPackaged);
+  // 出网切 Electron net.fetch 并应用代理设置（M4）：必须在任何云/卡库请求之前
+  applyNetworkFetch();
 
   const userData = app.getPath('userData');
   // 卡图磁盘缓存：命中即本地读（离线也有图），未命中才由主进程回源并落盘。
@@ -895,10 +1032,10 @@ function onAppReady(): void {
   // 完成后抬 arenaRevision 广播，窗口与 ctx 保持一致
   runDeferredStoreBoot(appCtx, storeDeps, broadcast);
   const refitOverlayDisplay = () => {
-    if (hsWindowCenterKnown(hsWindowCenter)) applyOverlayDisplayForPoint(hsWindowCenter);
-    // 独立面板也要重新夹进可用工作区（M-05）；显示器变化是强制跟屏事件（M-03）
+    // 显示器增删 / 分辨率变化：悬浮层重贴跟窗目标（侧车不可用时即主显示器工作区），
+    // 独立面板重新夹进可用工作区（M-05）
+    applyOverlayGeometry();
     refitExtraWindowsToDisplays();
-    syncOverlayToHearthstoneDisplay({ force: true });
   };
   screen.on('display-added', refitOverlayDisplay);
   screen.on('display-removed', refitOverlayDisplay);
@@ -1025,6 +1162,12 @@ function shutdown(): void {
   } catch {
     /* ignore */
   }
+  // 设置的合并写（M6）同样有防抖：退出前冲刷，否则最后一次面板位置丢失
+  try {
+    appCtx.settings?.flush();
+  } catch {
+    /* ignore */
+  }
   // 轮抽记录有 250ms 落盘防抖：退出前立即冲刷（process exit 钩子只是兜底）
   try {
     appCtx.arenaContainsGeneration++;
@@ -1042,6 +1185,12 @@ function shutdown(): void {
   });
   destroyExtraWindows();
   destroyTray();
+  // 日志最后关：上面每一步的失败都要能落盘
+  try {
+    appCtx.logger?.close();
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
@@ -1065,6 +1214,25 @@ function bootstrap(): void {
     app.exit(smokeSingleInstanceExitCode(SMOKE));
     return;
   }
+
+  /**
+   * 子进程消亡（M8）：GPU / 工具进程崩了不会走 render-process-gone，
+   * 此前完全静默——用户只看到「悬浮层花屏」。至少要留一行可取证的记录。
+   */
+  app.on('child-process-gone', (_e, details) => {
+    console.error(
+      `[process] child-process-gone type=${details.type} reason=${details.reason}` +
+        (details.exitCode !== undefined ? ` exit=${details.exitCode}` : ''),
+    );
+    appCtx.logger?.flushSync();
+  });
+
+  app.on('render-process-gone', (_e, _contents, details) => {
+    console.error(
+      `[process] render-process-gone reason=${details.reason} exit=${details.exitCode}`,
+    );
+    appCtx.logger?.flushSync();
+  });
 
   app.on('second-instance', () => {
     if (windowIsOpen(mainWin)) {
@@ -1157,6 +1325,8 @@ process.on('unhandledRejection', (reason) => {
     return;
   }
   console.warn('[process] unhandledRejection:', reason);
+  // 续命之后可能马上又崩：立刻冲刷，别把最要紧的几行留在队列里
+  appCtx.logger?.flushSync();
 });
 process.on('uncaughtException', (err) => {
   if (SMOKE) {
@@ -1166,6 +1336,7 @@ process.on('uncaughtException', (err) => {
     return;
   }
   console.error('[process] uncaughtException:', err);
+  appCtx.logger?.flushSync();
 });
 
 bootstrap();

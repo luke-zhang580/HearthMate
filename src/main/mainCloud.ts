@@ -46,12 +46,22 @@ export interface MainCloudHost {
   bundledDataFiles(fileName: string): string[];
 }
 
-let host: MainCloudHost;
+let hostRef: MainCloudHost | null = null;
+
+/**
+ * 初始化守卫：initMainCloud 之前碰到 host 会是 undefined，属性读取抛的是
+ * 「Cannot read properties of undefined」——离真正的原因（boot 顺序反了）十万八千里。
+ * 这里换成一句点名的错误，boot 顺序写错时第一时间就能看出是谁没初始化。
+ */
+function hostOf(): MainCloudHost {
+  if (!hostRef) throw new Error('mainCloud: initMainCloud not called');
+  return hostRef;
+}
 /** 连续全失败次数；成功刷新归零，stopCloudStats 也必须清掉以免禁用后再开沿用旧退避。 */
 let cloudStatsRetryFailCount = 0;
 
 export function initMainCloud(h: MainCloudHost): void {
-  host = h;
+  hostRef = h;
 }
 
 function resetCloudStatsRetryBackoff(): void {
@@ -79,7 +89,9 @@ export function bgLeaderboardRefreshBlocked(
 }
 
 export async function refreshBgLeaderboard(now = Date.now()): Promise<void> {
-  if (bgLeaderboardRefreshBlocked(now, host.ctx.bgLeaderboardFetchedAt, bgLeaderboardFailedAt)) {
+  if (
+    bgLeaderboardRefreshBlocked(now, hostOf().ctx.bgLeaderboardFetchedAt, bgLeaderboardFailedAt)
+  ) {
     return;
   }
   try {
@@ -107,10 +119,10 @@ export async function refreshBgLeaderboard(now = Date.now()): Promise<void> {
     // 合并按归一昵称去重（B-03）；返回新数组，lookupOppMmr 的索引按数组身份缓存
     const merged = mergeBgLeaderboardRows(pages);
     if (merged.length) {
-      host.ctx.bgLeaderboardFetchedAt = now;
-      host.ctx.bgLeaderboardRows = merged;
+      hostOf().ctx.bgLeaderboardFetchedAt = now;
+      hostOf().ctx.bgLeaderboardRows = merged;
       bgLeaderboardFailedAt = 0;
-      host.broadcast();
+      hostOf().broadcast();
       return;
     }
     bgLeaderboardFailedAt = now;
@@ -127,121 +139,134 @@ export async function refreshBgLeaderboard(now = Date.now()): Promise<void> {
 /** 停止云统计定时器并清空内存态 */
 export function stopCloudStats(): void {
   resetCloudStatsRetryBackoff();
-  host.ctx.cloudRefreshGeneration++;
-  if (hasActiveTimer(host.ctx.cloudStartupTimer)) {
-    clearTimeout(host.ctx.cloudStartupTimer);
-    host.ctx.cloudStartupTimer = null;
+  const ctx = hostOf().ctx;
+  ctx.cloudRefreshGeneration++;
+  if (hasActiveTimer(ctx.cloudStartupTimer)) {
+    clearTimeout(ctx.cloudStartupTimer);
+    ctx.cloudStartupTimer = null;
   }
-  if (hasActiveTimer(host.ctx.cloudRefreshTimer)) {
-    clearInterval(host.ctx.cloudRefreshTimer);
-    host.ctx.cloudRefreshTimer = null;
+  if (hasActiveTimer(ctx.cloudRefreshTimer)) {
+    clearInterval(ctx.cloudRefreshTimer);
+    ctx.cloudRefreshTimer = null;
   }
-  if (hasActiveTimer(host.ctx.cloudDeckRefreshTimer)) {
-    clearTimeout(host.ctx.cloudDeckRefreshTimer);
-    host.ctx.cloudDeckRefreshTimer = null;
+  if (hasActiveTimer(ctx.cloudDeckRefreshTimer)) {
+    clearTimeout(ctx.cloudDeckRefreshTimer);
+    ctx.cloudDeckRefreshTimer = null;
   }
-  host.ctx.cloudBgHeroes = null;
-  host.ctx.cloudArenaCards = null;
-  host.ctx.cloudArenaUgCards = null;
-  host.ctx.cloudArenaClassNormal = new Map();
-  host.ctx.cloudArenaClassUg = new Map();
-  host.ctx.cloudArenaClassOverviewNormal = null;
-  host.ctx.cloudArenaClassOverviewUg = null;
-  host.ctx.arenaClassFetchKey = null;
-  host.ctx.cloudArchetypes = null;
-  host.ctx.cloudConstructedLoaded = false;
-  host.ctx.cloudConstructedFormat = 'standard';
-  host.ctx.cloudConstructedSelection = undefined;
-  host.ctx.cloudConstructedDeckKey = '';
-  host.ctx.cloudStatsUpdatedAt = undefined;
-  host.ctx.cloudStatsFetchedAt = undefined;
-  host.ctx.cloudStatsStaleAt = undefined;
+  hostOf().ctx.cloudBgHeroes = null;
+  hostOf().ctx.cloudArenaCards = null;
+  hostOf().ctx.cloudArenaUgCards = null;
+  hostOf().ctx.cloudArenaClassNormal = new Map();
+  hostOf().ctx.cloudArenaClassUg = new Map();
+  hostOf().ctx.cloudArenaClassOverviewNormal = null;
+  hostOf().ctx.cloudArenaClassOverviewUg = null;
+  hostOf().ctx.arenaClassFetchKey = null;
+  hostOf().ctx.cloudArchetypes = null;
+  hostOf().ctx.cloudConstructedLoaded = false;
+  hostOf().ctx.cloudConstructedFormat = 'standard';
+  hostOf().ctx.cloudConstructedSelection = undefined;
+  hostOf().ctx.cloudConstructedDeckKey = '';
+  hostOf().ctx.cloudStatsUpdatedAt = undefined;
+  hostOf().ctx.cloudStatsFetchedAt = undefined;
+  hostOf().ctx.cloudStatsStaleAt = undefined;
 }
 
 export function scheduleCloudStatsRetry(): void {
-  if (hasActiveTimer(host.ctx.cloudStartupTimer) || !host.ctx.settings.all.cloudStatsEnabled) {
+  if (
+    hasActiveTimer(hostOf().ctx.cloudStartupTimer) ||
+    !hostOf().ctx.settings.all.cloudStatsEnabled
+  ) {
     return;
   }
   const delay = cloudRetryBackoffMs(cloudStatsRetryFailCount);
   cloudStatsRetryFailCount += 1;
-  host.ctx.cloudStartupTimer = setTimeout(() => {
-    host.ctx.cloudStartupTimer = null;
+  const startupTimer = setTimeout(() => {
+    hostOf().ctx.cloudStartupTimer = null;
     void refreshCloudStats();
   }, delay);
-  if (timerShouldUnref(host.ctx.cloudStartupTimer)) host.ctx.cloudStartupTimer.unref();
+  hostOf().ctx.cloudStartupTimer = startupTimer;
+  if (timerShouldUnref(startupTimer)) startupTimer.unref();
 }
 
 export function constructedMulliganSlice(): ConstructedMulliganSlice {
-  if (!instancePresent(host.ctx.tracker)) return {};
+  if (!instancePresent(hostOf().ctx.tracker)) return {};
   return constructedMulliganSliceFrom(
-    host.ctx.tracker.gameVM().coinPlay,
-    host.ctx.tracker.oppVM().klass,
+    hostOf().ctx.tracker.gameVM().coinPlay,
+    hostOf().ctx.tracker.oppVM().klass,
   );
 }
 
 function currentConstructedCloudFormat(): ReturnType<typeof constructedCloudFormat> {
-  if (!instancePresent(host.ctx.tracker)) return constructedCloudFormat();
-  const game = host.ctx.tracker.gameVM();
+  if (!instancePresent(hostOf().ctx.tracker)) return constructedCloudFormat();
+  const game = hostOf().ctx.tracker.gameVM();
   return constructedCloudFormat(game.inGame, game.gameType, game.formatType);
 }
 
 function currentConstructedHeroClass(): string {
-  if (!instancePresent(host.ctx.tracker)) return '';
-  const fromGame = host.ctx.tracker.gameVM().myClass;
+  if (!instancePresent(hostOf().ctx.tracker)) return '';
+  const fromGame = hostOf().ctx.tracker.gameVM().myClass;
   if (fromGame) return fromGame;
-  const heroDbf = host.ctx.tracker.deckVM()?.heroDbf;
+  const heroDbf = hostOf().ctx.tracker.deckVM()?.heroDbf;
   if (heroDbf == null) return '';
-  return host.ctx.cardsDb.getByDbf(heroDbf)?.cardClass ?? '';
+  return hostOf().ctx.cardsDb.getByDbf(heroDbf)?.cardClass ?? '';
 }
 
 export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
-  if (!host.ctx.settings.all.cloudStatsEnabled || !host.ctx.cloudStats) return;
+  if (!hostOf().ctx.settings.all.cloudStatsEnabled || !hostOf().ctx.cloudStats) return;
   const key = buildConstructedRefreshKey(
     constructedDeckCardIds(deck?.cards),
     constructedMulliganSlice(),
     currentConstructedCloudFormat(),
     currentConstructedHeroClass(),
   );
-  if (host.ctx.cloudConstructedDeckKey === key) return;
+  if (hostOf().ctx.cloudConstructedDeckKey === key) return;
   // 卡组 / 环境变化立刻作废旧异步请求；500ms 仅合并新请求。
   // 切片段（先后手 / 对阵）变化保留旧云数据，避免换牌一开始把留牌率打成「无统计」。
   // 牌表 / 格式 / 职业变了才作废，否则刷新失败会永久展示上一套卡组的原型。
-  const prevKey = host.ctx.cloudConstructedDeckKey;
+  const prevKey = hostOf().ctx.cloudConstructedDeckKey;
   if (prevKey && constructedRefreshIdentityKey(prevKey) !== constructedRefreshIdentityKey(key)) {
-    host.ctx.cloudConstructedLoaded = false;
-    host.ctx.cloudConstructedSelection = undefined;
-    host.ctx.cloudStatsUpdatedAt = undefined;
-    host.ctx.cloudStatsFetchedAt = undefined;
-    host.ctx.cloudStatsStaleAt = undefined;
+    hostOf().ctx.cloudConstructedLoaded = false;
+    hostOf().ctx.cloudConstructedSelection = undefined;
+    hostOf().ctx.cloudStatsUpdatedAt = undefined;
+    hostOf().ctx.cloudStatsFetchedAt = undefined;
+    hostOf().ctx.cloudStatsStaleAt = undefined;
     reloadLocalMetaStats();
   }
-  host.ctx.cloudRefreshGeneration++;
-  host.ctx.cloudConstructedDeckKey = key;
-  if (hasActiveTimer(host.ctx.cloudDeckRefreshTimer)) clearTimeout(host.ctx.cloudDeckRefreshTimer);
-  host.ctx.cloudDeckRefreshTimer = setTimeout(() => {
-    host.ctx.cloudDeckRefreshTimer = null;
-    if (serviceWorkStillWanted(host.ctx.isQuitting, host.ctx.settings.all.cloudStatsEnabled))
+  hostOf().ctx.cloudRefreshGeneration++;
+  hostOf().ctx.cloudConstructedDeckKey = key;
+  const pending = hostOf().ctx.cloudDeckRefreshTimer;
+  if (hasActiveTimer(pending)) clearTimeout(pending);
+  const deckTimer = setTimeout(() => {
+    hostOf().ctx.cloudDeckRefreshTimer = null;
+    if (
+      serviceWorkStillWanted(hostOf().ctx.isQuitting, hostOf().ctx.settings.all.cloudStatsEnabled)
+    )
       void refreshCloudStats();
   }, CLOUD_DECK_REFRESH_MS);
-  if (timerShouldUnref(host.ctx.cloudDeckRefreshTimer)) host.ctx.cloudDeckRefreshTimer.unref();
+  hostOf().ctx.cloudDeckRefreshTimer = deckTimer;
+  if (timerShouldUnref(deckTimer)) deckTimer.unref();
 }
 
 /** 拉取并注入 BG / 竞技场 / 原型云统计 */
 export async function refreshCloudStats(): Promise<void> {
-  if (!host.ctx.settings.all.cloudStatsEnabled || !host.ctx.cloudStats) return;
-  const generation = ++host.ctx.cloudRefreshGeneration;
-  host.ctx.cloudStats.enabled = true;
+  const service = hostOf().ctx.cloudStats;
+  if (!hostOf().ctx.settings.all.cloudStatsEnabled || !service) return;
+  const generation = ++hostOf().ctx.cloudRefreshGeneration;
+  service.enabled = true;
   // 每次 await 之后重查：期间设置关闭或新一代刷新启动，本轮结果一律丢弃。
   const refreshStillCurrent = (): boolean =>
-    host.ctx.settings.all.cloudStatsEnabled && generation === host.ctx.cloudRefreshGeneration;
+    hostOf().ctx.settings.all.cloudStatsEnabled &&
+    generation === hostOf().ctx.cloudRefreshGeneration;
   try {
-    const currentDeck = instancePresent(host.ctx.tracker) ? host.ctx.tracker.deckVM() : null;
+    const currentDeck = instancePresent(hostOf().ctx.tracker)
+      ? hostOf().ctx.tracker.deckVM()
+      : null;
     const preferredCardIds = constructedDeckCardIds(currentDeck?.cards);
     const mulliganSlice = constructedMulliganSlice();
     const constructedFormat = currentConstructedCloudFormat();
     const constructedHeroClass = currentConstructedHeroClass();
-    host.ctx.cloudConstructedFormat = constructedFormat;
-    host.ctx.cloudConstructedDeckKey = buildConstructedRefreshKey(
+    hostOf().ctx.cloudConstructedFormat = constructedFormat;
+    hostOf().ctx.cloudConstructedDeckKey = buildConstructedRefreshKey(
       preferredCardIds,
       mulliganSlice,
       constructedFormat,
@@ -250,18 +275,19 @@ export async function refreshCloudStats(): Promise<void> {
     let constructedSelection: CloudStatsService['constructedSelection'];
     let constructedSourceUpdatedAt: number | undefined;
     let constructedFetchedAt: number | undefined;
-    const svc = host.ctx.cloudStats;
+    const svc = hostOf().ctx.cloudStats;
+    if (!svc) return;
     svc.configureSlice({
-      ...(await resolveArenaCloudSlice(host.ctx.settings.all, async () => {
+      ...(await resolveArenaCloudSlice(hostOf().ctx.settings.all, async () => {
         const p = await svc.loadArenaMetaPatch();
         // D12：上游补丁号此前拿到就扔，只留日期；留下来才能和 archetypes.json 的 patch 比对
-        if (p?.number != null && p.number !== host.ctx.upstreamPatchNumber) {
-          host.ctx.upstreamPatchNumber = p.number;
+        if (p?.number != null && p.number !== hostOf().ctx.upstreamPatchNumber) {
+          hostOf().ctx.upstreamPatchNumber = p.number;
         }
         const ms = arenaPatchDateMs(p?.date, Date.now());
-        if (ms != null && ms !== host.ctx.arenaPatchStartMs) {
-          host.ctx.arenaPatchStartMs = ms;
-          host.ctx.arenaRevision++;
+        if (ms != null && ms !== hostOf().ctx.arenaPatchStartMs) {
+          hostOf().ctx.arenaPatchStartMs = ms;
+          hostOf().ctx.arenaRevision++;
         }
         return p;
       })),
@@ -279,7 +305,7 @@ export async function refreshCloudStats(): Promise<void> {
       ]);
     if (!refreshStillCurrent()) return;
     // overview 已由 constructedArchetypes 写入缓存；复用它，避免冷缓存并发请求两次同一端点。
-    const constructed = await host.ctx.cloudStats.getConstructedCardStats(
+    const constructed = await svc.getConstructedCardStats(
       preferredCardIds,
       (selection, timestamps) => {
         constructedSelection = selection;
@@ -301,44 +327,44 @@ export async function refreshCloudStats(): Promise<void> {
     if (!cloudFetchHasAny(sizes)) {
       // 全失败不得伪报“刚更新”；指数退避重试，而不是等待下一个 12h 周期。
       scheduleCloudStatsRetry();
-      host.broadcast();
+      hostOf().broadcast();
       return;
     }
-    host.ctx.cloudBgHeroes = cloudMapIfNonEmpty(bg) ?? host.ctx.cloudBgHeroes;
-    host.ctx.cloudArenaCards = cloudMapIfNonEmpty(arena) ?? host.ctx.cloudArenaCards;
-    host.ctx.cloudArenaUgCards = cloudMapIfNonEmpty(arenaUg) ?? host.ctx.cloudArenaUgCards;
-    if (arenaClass?.size) host.ctx.cloudArenaClassOverviewNormal = arenaClass;
-    if (arenaClassUg?.size) host.ctx.cloudArenaClassOverviewUg = arenaClassUg;
+    hostOf().ctx.cloudBgHeroes = cloudMapIfNonEmpty(bg) ?? hostOf().ctx.cloudBgHeroes;
+    hostOf().ctx.cloudArenaCards = cloudMapIfNonEmpty(arena) ?? hostOf().ctx.cloudArenaCards;
+    hostOf().ctx.cloudArenaUgCards = cloudMapIfNonEmpty(arenaUg) ?? hostOf().ctx.cloudArenaUgCards;
+    if (arenaClass?.size) hostOf().ctx.cloudArenaClassOverviewNormal = arenaClass;
+    if (arenaClassUg?.size) hostOf().ctx.cloudArenaClassOverviewUg = arenaClassUg;
     if (arenaDiscover?.length) {
-      host.ctx.tracker?.setArenaDiscoverIds(arenaDiscover);
+      hostOf().ctx.tracker?.setArenaDiscoverIds(arenaDiscover);
       // 竞技场赛季系列由这份发现池反推（L5）：轮换当天即生效，不必等仓库改 ARENA_SETS_36_0。
       // 命中太少 / 系列数离谱时 applyArenaDiscoverPool 自己回落常量并计 diag，这里只管刷新版本号。
-      if (host.ctx.cardsDb.applyArenaDiscoverPool(arenaDiscover)) host.ctx.arenaRevision++;
+      if (hostOf().ctx.cardsDb.applyArenaDiscoverPool(arenaDiscover)) hostOf().ctx.arenaRevision++;
     }
-    host.ctx.cloudArenaClassNormal = new Map();
-    host.ctx.cloudArenaClassUg = new Map();
-    host.ctx.arenaClassFetchKey = null;
-    if (cloudMapSize(arena) > 0 || cloudMapSize(arenaUg) > 0) host.ctx.arenaRevision++;
+    hostOf().ctx.cloudArenaClassNormal = new Map();
+    hostOf().ctx.cloudArenaClassUg = new Map();
+    hostOf().ctx.arenaClassFetchKey = null;
+    if (cloudMapSize(arena) > 0 || cloudMapSize(arenaUg) > 0) hostOf().ctx.arenaRevision++;
     void ensureArenaClassStats(currentArenaHeroClass());
-    host.ctx.cloudArchetypes = cloudMapIfNonEmpty(archetypes) ?? host.ctx.cloudArchetypes;
+    hostOf().ctx.cloudArchetypes = cloudMapIfNonEmpty(archetypes) ?? hostOf().ctx.cloudArchetypes;
     if (hasConstructed) {
       // 仅有有效新数据时重载本地再合并；部分网络失败保留上次有效 meta。
       reloadLocalMetaStats();
-      host.ctx.metaStats.mergeExternal(constructed);
-      host.ctx.metaStatsHasCloud = true;
-      host.ctx.metaStatsRevision++;
-      host.ctx.cloudConstructedLoaded = true;
-      host.ctx.cloudConstructedSelection = constructedSelection;
+      hostOf().ctx.metaStats.mergeExternal(constructed);
+      hostOf().ctx.metaStatsHasCloud = true;
+      hostOf().ctx.metaStatsRevision++;
+      hostOf().ctx.cloudConstructedLoaded = true;
+      hostOf().ctx.cloudConstructedSelection = constructedSelection;
     }
     // 源自报与本地抓取时刻分开：前者可缺，后者只记**真正抓到新鲜数据**的时刻。
-    host.ctx.cloudStatsUpdatedAt = constructedSourceUpdatedAt;
+    hostOf().ctx.cloudStatsUpdatedAt = constructedSourceUpdatedAt;
     // D-04：updatedAt 只在新鲜路径累进。此前这里 `?? svc.staleUpdatedAt` 把「过期缓存的落盘
     // 时间」当成抓取时间填进来，状态页会拿一份几天前的缓存显示「更新于 …」——正是
     // shared/types.ts 上 cloudStatsFetchedAt 注释明令禁止的「用 stale 时间冒充抓取时间」。
     // 全部 stale 回落时 fetchedAt 保持缺省，改由 cloudStatsStaleAt 如实交代缓存时间；
     // 该路径 cloudDegraded() 同时为真，UI 已有「数据源异常」口径可依。
-    host.ctx.cloudStatsFetchedAt = constructedFetchedAt ?? svc.updatedAt;
-    host.ctx.cloudStatsStaleAt = svc.staleUpdatedAt;
+    hostOf().ctx.cloudStatsFetchedAt = constructedFetchedAt ?? svc.updatedAt;
+    hostOf().ctx.cloudStatsStaleAt = svc.staleUpdatedAt;
     if (cloudFetchIncomplete(sizes)) {
       // 部分切片仍缺：继续累计失败次数走指数退避。此处不得归零，
       // 否则单个端点持续 404 时每轮都被重置回 60s，退避形同虚设。
@@ -346,12 +372,12 @@ export async function refreshCloudStats(): Promise<void> {
     } else {
       resetCloudStatsRetryBackoff();
     }
-    host.broadcast();
+    hostOf().broadcast();
   } catch (err) {
-    if (!generationStillCurrent(generation, host.ctx.cloudRefreshGeneration)) return;
+    if (!generationStillCurrent(generation, hostOf().ctx.cloudRefreshGeneration)) return;
     console.warn('[cloud] refresh failed', err instanceof Error ? err.message : err);
     scheduleCloudStatsRetry();
-    host.broadcast();
+    hostOf().broadcast();
   }
 }
 
@@ -360,36 +386,37 @@ export async function refreshCloudStats(): Promise<void> {
  */
 export function syncCloudStats(): void {
   stopCloudStats();
-  const svc = host.ctx.cloudStats;
+  const svc = hostOf().ctx.cloudStats;
   if (!svc) return;
-  svc.configureSlice(cloudSliceFromSettings(host.ctx.settings.all));
-  if (!host.ctx.settings.all.cloudStatsEnabled) {
+  svc.configureSlice(cloudSliceFromSettings(hostOf().ctx.settings.all));
+  if (!hostOf().ctx.settings.all.cloudStatsEnabled) {
     svc.enabled = false;
     // 关闭时恢复纯本地 meta
-    if (instancePresent(host.ctx.metaStats)) reloadLocalMetaStats();
-    host.broadcast();
+    if (instancePresent(hostOf().ctx.metaStats)) reloadLocalMetaStats();
+    hostOf().broadcast();
     return;
   }
   svc.enabled = true;
-  const generation = host.ctx.cloudRefreshGeneration;
+  const generation = hostOf().ctx.cloudRefreshGeneration;
   // 缓存年龄异步读文件头（D-16）；期间设置又变（stopCloudStats 递增代际）则放弃本次调度
   void (async () => {
     void svc.pruneCache();
     const age = await svc.oldestCacheAgeMs();
-    if (generation !== host.ctx.cloudRefreshGeneration || host.ctx.isQuitting) return;
-    if (hasActiveTimer(host.ctx.cloudStartupTimer)) return;
+    if (generation !== hostOf().ctx.cloudRefreshGeneration || hostOf().ctx.isQuitting) return;
+    if (hasActiveTimer(hostOf().ctx.cloudStartupTimer)) return;
     // 按最老缓存年龄等到 TTL 到期再首刷；刷完才进入固定 12h，避免启动时缓存已近过期却再饿一整段 TTL。
-    host.ctx.cloudStartupTimer = setTimeout(() => {
-      host.ctx.cloudStartupTimer = null;
+    hostOf().ctx.cloudStartupTimer = setTimeout(() => {
+      hostOf().ctx.cloudStartupTimer = null;
       void refreshCloudStats().finally(() => {
-        if (!host.ctx.settings.all.cloudStatsEnabled || !host.ctx.cloudStats) return;
-        if (hasActiveTimer(host.ctx.cloudRefreshTimer)) return;
-        host.ctx.cloudRefreshTimer = setInterval(() => {
+        if (!hostOf().ctx.settings.all.cloudStatsEnabled || !hostOf().ctx.cloudStats) return;
+        if (hasActiveTimer(hostOf().ctx.cloudRefreshTimer)) return;
+        hostOf().ctx.cloudRefreshTimer = setInterval(() => {
           void refreshCloudStats();
         }, CLOUD_CACHE_TTL_MS);
       });
     }, cloudStartupDelayMs(age));
-    if (timerShouldUnref(host.ctx.cloudStartupTimer)) host.ctx.cloudStartupTimer.unref();
+    const startupTimer = hostOf().ctx.cloudStartupTimer;
+    if (timerShouldUnref(startupTimer)) startupTimer.unref();
   })();
 }
 
@@ -404,8 +431,11 @@ export function arenaStatMaps(): {
   };
 } {
   return {
-    normal: { global: host.ctx.cloudArenaCards, byClass: host.ctx.cloudArenaClassNormal },
-    underground: { global: host.ctx.cloudArenaUgCards, byClass: host.ctx.cloudArenaClassUg },
+    normal: { global: hostOf().ctx.cloudArenaCards, byClass: hostOf().ctx.cloudArenaClassNormal },
+    underground: {
+      global: hostOf().ctx.cloudArenaUgCards,
+      byClass: hostOf().ctx.cloudArenaClassUg,
+    },
   };
 }
 
@@ -414,46 +444,50 @@ export function arenaStatMaps(): {
  * 没合并过则内存里就是纯本地，跳过这次同步读盘。改动后抬 metaStatsRevision 供 buildState 记忆化失效。
  */
 function reloadLocalMetaStats(): void {
-  if (!host.ctx.metaStatsHasCloud) return;
-  host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'), {
-    demoMode: host.ctx.settings.all.metaDemoMode,
+  if (!hostOf().ctx.metaStatsHasCloud) return;
+  hostOf().ctx.metaStats.loadFromFiles(hostOf().bundledDataFiles('meta-stats.json'), {
+    demoMode: hostOf().ctx.settings.all.metaDemoMode,
   });
-  host.ctx.metaStatsHasCloud = false;
-  host.ctx.metaStatsRevision++;
+  hostOf().ctx.metaStatsHasCloud = false;
+  hostOf().ctx.metaStatsRevision++;
 }
 
-export function currentArenaHeroClass(run = host.ctx.arenaStore?.current()): string | undefined {
-  return arenaHeroCardClass(run?.heroCardId, (id) => host.ctx.cardsDb.get(id)?.cardClass);
+export function currentArenaHeroClass(
+  run = hostOf().ctx.arenaStore?.current(),
+): string | undefined {
+  return arenaHeroCardClass(run?.heroCardId, (id) => hostOf().ctx.cardsDb.get(id)?.cardClass);
 }
 
 export async function ensureArenaClassStats(heroClass?: string): Promise<void> {
   const ctx = arenaClassContext(heroClass);
-  if (!ctx || !host.ctx.cloudStats || !host.ctx.settings.all.cloudStatsEnabled) return;
+  if (!ctx || !hostOf().ctx.cloudStats || !hostOf().ctx.settings.all.cloudStatsEnabled) return;
   // P2-9：两张表分属普通 / 地下两个模式，arenaCardStats 半成功（一个 200 一个 404）是常规路径。
   // 原来用 `||` 判「已有数据就别再拉」，于是任一模式先成功就永久阻塞另一模式在整个 TTL 周期内重试。
   // 改为按模式各判各的，只补拉真正缺的那一个（已有的不重复打网）。
-  const needNormal = !host.ctx.cloudArenaClassNormal.has(ctx);
-  const needUnderground = !host.ctx.cloudArenaClassUg.has(ctx);
+  const needNormal = !hostOf().ctx.cloudArenaClassNormal.has(ctx);
+  const needUnderground = !hostOf().ctx.cloudArenaClassUg.has(ctx);
   if (!needNormal && !needUnderground) return;
-  const slice = host.ctx.cloudStats.currentSlice().arenaTimeSlice ?? 'last-patch';
+  const svc = hostOf().ctx.cloudStats;
+  if (!svc) return;
+  const slice = svc.currentSlice().arenaTimeSlice ?? 'last-patch';
   const key = `${ctx}@${slice}`;
-  if (host.ctx.arenaClassFetchKey === key) return;
-  host.ctx.arenaClassFetchKey = key;
+  if (hostOf().ctx.arenaClassFetchKey === key) return;
+  hostOf().ctx.arenaClassFetchKey = key;
   try {
     const [normal, underground] = await Promise.all([
-      needNormal ? host.ctx.cloudStats.arenaCardStats('arena', ctx) : null,
-      needUnderground ? host.ctx.cloudStats.arenaCardStats('underground', ctx) : null,
+      needNormal ? svc.arenaCardStats('arena', ctx) : null,
+      needUnderground ? svc.arenaCardStats('underground', ctx) : null,
     ]);
-    if (normal?.size) host.ctx.cloudArenaClassNormal.set(ctx, normal);
-    if (underground?.size) host.ctx.cloudArenaClassUg.set(ctx, underground);
+    if (normal?.size) hostOf().ctx.cloudArenaClassNormal.set(ctx, normal);
+    if (underground?.size) hostOf().ctx.cloudArenaClassUg.set(ctx, underground);
     if ((normal?.size ?? 0) > 0 || (underground?.size ?? 0) > 0) {
-      host.ctx.arenaRevision++;
-      host.broadcast();
+      hostOf().ctx.arenaRevision++;
+      hostOf().broadcast();
     }
   } catch {
     /* 职业表失败保持 global，不打断选秀 */
   } finally {
-    if (host.ctx.arenaClassFetchKey === key) host.ctx.arenaClassFetchKey = null;
+    if (hostOf().ctx.arenaClassFetchKey === key) hostOf().ctx.arenaClassFetchKey = null;
   }
 }
 
@@ -462,34 +496,34 @@ export async function ensureArenaClassStats(heroClass?: string): Promise<void> {
  * （ensureArenaClassStats(currentArenaHeroClass())），buildState 调用栈里没有网络副作用。
  */
 export function buildArenaOffer(): ArenaOfferVM | undefined {
-  const run = host.ctx.arenaStore?.current();
+  const run = hostOf().ctx.arenaStore?.current();
   const heroClass = currentArenaHeroClass(run);
   const computed = buildArenaOfferFrom({
-    rawChoices: host.ctx.memoryReader?.current.arenaChoices,
-    rawPackages: host.ctx.memoryReader?.current.arenaPackages,
-    rawPackagePopup: host.ctx.memoryReader?.current.arenaPackagePopup,
-    lookupCard: (id) => host.ctx.cardsDb.get(id),
-    cardsDbPresent: !!host.ctx.cardsDb,
+    rawChoices: hostOf().ctx.memoryReader?.current.arenaChoices,
+    rawPackages: hostOf().ctx.memoryReader?.current.arenaPackages,
+    rawPackagePopup: hostOf().ctx.memoryReader?.current.arenaPackagePopup,
+    lookupCard: (id) => hostOf().ctx.cardsDb.get(id),
+    cardsDbPresent: !!hostOf().ctx.cardsDb,
     currentRun: run,
     maps: arenaStatMaps(),
     classOverview: {
-      normal: host.ctx.cloudArenaClassOverviewNormal,
-      underground: host.ctx.cloudArenaClassOverviewUg,
+      normal: hostOf().ctx.cloudArenaClassOverviewNormal,
+      underground: hostOf().ctx.cloudArenaClassOverviewUg,
     },
     heroClass,
-    rootOf: (id) => host.ctx.cardsDb.getRootCardId(id),
-    relatedIdsOf: (id) => host.ctx.cardsDb.firestoneRelatedIds(id),
+    rootOf: (id) => hostOf().ctx.cardsDb.getRootCardId(id),
+    relatedIdsOf: (id) => hostOf().ctx.cardsDb.firestoneRelatedIds(id),
   });
   const offer = resolveArenaLiveOffer({
     computed,
-    liveOffer: host.ctx.arenaStore?.liveOffer(),
+    liveOffer: hostOf().ctx.arenaStore?.liveOffer(),
     hasMemoryDraft: !!(
-      host.ctx.memoryReader?.current.arenaChoices?.length ||
-      host.ctx.memoryReader?.current.arenaPackagePopup?.length
+      hostOf().ctx.memoryReader?.current.arenaChoices?.length ||
+      hostOf().ctx.memoryReader?.current.arenaPackagePopup?.length
     ),
-    scene: host.ctx.tracker?.scene,
-    draftMode: host.ctx.arenaStore?.draftMode(),
+    scene: hostOf().ctx.tracker?.scene,
+    draftMode: hostOf().ctx.arenaStore?.draftMode(),
   });
-  host.ctx.arenaStore?.setLiveOffer(offer);
+  hostOf().ctx.arenaStore?.setLiveOffer(offer);
   return offer;
 }

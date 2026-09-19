@@ -17,18 +17,54 @@ let lastPushed: unknown;
  * get-state 的完整快照自带字典。这里把最近字典合回每个交付给渲染层的 state，渲染层契约不变。
  */
 let lastI18n: Record<string, string> | undefined;
+/**
+ * 低频分片（M3）：settings / metaStats / cloud / bgPool 不再随每帧 state 下发，
+ * 主进程只在内容变化时经 'state-shard' 推一次。这里把最近一份合回交付给渲染层的
+ * AppState——渲染层读 state.settings / state.metaStats 的 30 多处路径契约不变。
+ * 键表与 src/main/stateShards.ts 的 STATE_SHARD_KEYS 一一对应（stateShards.test 锁定两边一致）。
+ */
+const SHARD_KEYS = [
+  'settings',
+  'metaStats',
+  'metaStatsSources',
+  'metaStatsSample',
+  'cloud',
+  'bgPool',
+] as const;
+const shards: Record<string, unknown> = {};
+const adoptShards = (s: unknown): void => {
+  if (!s || typeof s !== 'object') return;
+  const src = s as Record<string, unknown>;
+  for (const k of SHARD_KEYS) {
+    if (k in src) shards[k] = src[k];
+  }
+};
 const seqOf = (s: unknown): number => (s as { seq?: number } | undefined)?.seq ?? 0;
 const keepNewest = (s: unknown): void => {
   const dict = (s as { i18n?: unknown } | undefined)?.i18n;
   if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
+  // get-state 的完整快照自带分片：并入缓存，免得随后的热帧把它们补成旧值
+  adoptShards(s);
   if (seqOf(s) >= seqOf(lastPushed)) lastPushed = s;
 };
 const withI18n = (s: unknown): unknown => {
-  if (!s || typeof s !== 'object' || 'i18n' in s) return s;
-  return { ...(s as object), i18n: lastI18n ?? {} };
+  if (!s || typeof s !== 'object') return s;
+  const src = s as Record<string, unknown>;
+  let out: Record<string, unknown> | undefined;
+  if (!('i18n' in src)) out = { ...src, i18n: lastI18n ?? {} };
+  for (const k of SHARD_KEYS) {
+    if (k in src) continue;
+    if (!(k in shards)) continue;
+    out ??= { ...src };
+    out[k] = shards[k];
+  }
+  return out ?? s;
 };
 ipcRenderer.on('i18n', (_e, dict: unknown) => {
   if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
+});
+ipcRenderer.on('state-shard', (_e, delta: unknown) => {
+  adoptShards(delta);
 });
 ipcRenderer.on('state', (_e, s) => {
   keepNewest(s);
@@ -85,6 +121,30 @@ contextBridge.exposeInMainWorld('api', {
   overlayHintShown: () => ipcRenderer.invoke('overlay-hint-shown'),
   /** 锁定穿透后在主窗补一条 toast（用户此刻在游戏里，主窗在后台）（§6.1 工具 3） */
   notifyMain: (kind: string, key: string) => ipcRenderer.invoke('overlay-notify', { kind, key }),
+  /**
+   * 全局热键事件（O5）：主进程按设置注册加速键后推过来，悬浮层据此就地反馈 /
+   * 逐面板显隐。payload 形状在这里先过一道（口径同 overlayPolicy.parseOverlayHotkeyPayload），
+   * 非法帧直接丢弃。返回 unsubscribe。
+   */
+  onOverlayHotkey: (cb: (payload: { action: string; panel?: string }) => void) => {
+    const PANELS = ['deck', 'opp', 'bg', 'arena'];
+    const listener = (_e: IpcRendererEvent, raw: unknown) => {
+      const o = raw as { action?: unknown; panel?: unknown } | null;
+      const action = o?.action;
+      if (action !== 'toggle-lock' && action !== 'toggle-panel' && action !== 'next-deck') return;
+      if (action !== 'toggle-panel') {
+        cb({ action });
+        return;
+      }
+      const panel = o?.panel;
+      if (typeof panel !== 'string' || !PANELS.includes(panel)) return;
+      cb({ action, panel });
+    };
+    ipcRenderer.on('overlay-hotkey', listener);
+    return () => {
+      ipcRenderer.removeListener('overlay-hotkey', listener);
+    };
+  },
   overlaySetIgnore: (ignore: boolean) => ipcRenderer.invoke('overlay-set-ignore', ignore),
   getCardDetails: (cardId: string, premium?: number) =>
     ipcRenderer.invoke('get-card-details', cardId, premium),

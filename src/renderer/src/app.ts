@@ -990,6 +990,7 @@ function renderStatus(): void {
     obsForeign: state.hs.obsForeignRecording ?? false,
     cloudDegraded: state.cloud?.degraded ?? false,
     memSuspect: state.hs.memReader?.offsetsSuspect ?? false,
+    hsWindow: state.hs.hsWindow ?? null,
     memArenaFrames: state.hs.memReader?.arenaDeckFrameStats ?? null,
     twitchAuth: state.hs.twitchAuthError ?? '',
     obsRemoteBlocked: state.hs.obsRemoteBlocked ?? false,
@@ -1320,6 +1321,33 @@ function renderStatus(): void {
   } else {
     memRow.classList.add('hidden');
   }
+  // 跟窗（M2 / O4）：侧车上报窗口时给出模式与尺寸，独占全屏直接给出改无边框窗口的指引
+  const hsWinRow = $('#st-hswindow-row');
+  const win = hs.hsWindow;
+  if (state.settings.overlayEnabled && (win || state.settings.memoryReaderEnabled)) {
+    hsWinRow.classList.remove('hidden');
+    if (!win) {
+      setV('#st-hswindow', t('status.hsWindow.untracked'), 'warn');
+    } else if (win.mode === 'fullscreen') {
+      setV('#st-hswindow', t('status.hsWindow.fullscreen'), 'err');
+    } else if (win.minimized) {
+      setV('#st-hswindow', t('status.hsWindow.minimized'), 'warn');
+    } else if (win.foreground === false) {
+      setV('#st-hswindow', t('status.hsWindow.background'), 'warn');
+    } else {
+      setV(
+        '#st-hswindow',
+        fmt('status.hsWindow.tracking', {
+          mode: win.mode ?? '?',
+          w: win.client.width,
+          h: win.client.height,
+        }),
+        'ok',
+      );
+    }
+  } else {
+    hsWinRow.classList.add('hidden');
+  }
   // A-01 影响度量：侧车牌集帧计数（有/无进行中轮次 × 快照 × 场景），有数据才显示
   const memArenaRow = $('#st-mem-arena-row');
   const frames = state.settings.memoryReaderEnabled ? hs.memReader?.arenaDeckFrameStats : undefined;
@@ -1645,6 +1673,39 @@ function bindStatusEvents(): void {
         error = errorText(err);
       }
       if (error) statusFail(logsBtn, error);
+    });
+  });
+  // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
+  const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;
+  onAsync(diagBtn, 'click', async () => {
+    await withButtonLoading(diagBtn, async () => {
+      let error = '';
+      try {
+        const res = await api.exportDiagnostics();
+        if (res.ok && res.path) toast('ok', fmt('status.diagnosticsSaved', { path: res.path }));
+        else if (res.error !== 'cancel')
+          error = tOr('status.diagnosticsFailed', 'Could not export diagnostics');
+      } catch (err) {
+        error = errorText(err);
+      }
+      if (error) statusFail(diagBtn, error);
+    });
+  });
+  // 从备份恢复（M8）：成功后必须提示重启，内存里的 store 仍是旧的
+  const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
+  onAsync(restoreBtn, 'click', async () => {
+    await withButtonLoading(restoreBtn, async () => {
+      let error = '';
+      try {
+        const res = await api.restoreData();
+        if (res.ok) toast('ok', fmt('status.restoreDone', { n: res.restored?.length ?? 0 }));
+        else if (res.error === 'empty')
+          error = tOr('status.restoreEmpty', 'No data in that folder');
+        else if (res.error !== 'cancel') error = tOr('status.restoreFailed', 'Restore failed');
+      } catch (err) {
+        error = errorText(err);
+      }
+      if (error) statusFail(restoreBtn, error);
     });
   });
   bindOnboardEvents();

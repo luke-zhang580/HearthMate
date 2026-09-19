@@ -103,25 +103,6 @@ export function overlayBoundsMatchWorkArea(
   );
 }
 
-/** 炉石主窗口中心 JSON（PowerShell ConvertTo-Json）；非法则不跟屏 */
-export function parseHsWindowCenter(raw: string): { x: number; y: number } | undefined {
-  try {
-    const point = JSON.parse(raw.trim()) as { x?: unknown; y?: unknown };
-    const x = Number(point.x);
-    const y = Number(point.y);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
-    return { x, y };
-  } catch {
-    return undefined;
-  }
-}
-
-export function hsWindowCenterKnown(
-  center: { x: number; y: number } | null | undefined,
-): center is { x: number; y: number } {
-  return !!center;
-}
-
 export const EXTRA_PANEL_BOUNDS_SAVE_MS = 500;
 
 /** BrowserWindow.getBounds → 设置里的 x/y/w/h */

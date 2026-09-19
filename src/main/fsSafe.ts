@@ -45,7 +45,24 @@ function fsyncBestEffort(fd: number): void {
   }
 }
 
-export function writeFileAtomic(file: string, data: string | Buffer): void {
+/**
+ * 原子写的耐久性档位（M6）。
+ *
+ * `fsync: false` 只省掉三次 fsync（tmp / 目标 / 目录），**rename 仍然是原子的**——
+ * 崩溃时最坏是回到上一份完整内容，绝不会出现半截 JSON。设置这类「丢最后一次改动
+ * 无所谓、但每次拖动面板都要写一遍」的存储用它；战绩 / 竞技场这类不可再生的记录
+ * 保持默认 fsync。
+ */
+export interface AtomicWriteOptions {
+  fsync?: boolean;
+}
+
+export function writeFileAtomic(
+  file: string,
+  data: string | Buffer,
+  opts: AtomicWriteOptions = {},
+): void {
+  const durable = opts.fsync !== false;
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(
@@ -54,11 +71,13 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
   );
   try {
     fs.writeFileSync(tmp, data);
-    const tmpFd = fs.openSync(tmp, 'r+');
-    try {
-      fsyncBestEffort(tmpFd);
-    } finally {
-      fs.closeSync(tmpFd);
+    if (durable) {
+      const tmpFd = fs.openSync(tmp, 'r+');
+      try {
+        fsyncBestEffort(tmpFd);
+      } finally {
+        fs.closeSync(tmpFd);
+      }
     }
     for (let attempt = 1; ; attempt++) {
       try {
@@ -71,26 +90,28 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
         }
       }
     }
-    try {
-      // rename 已是提交点；之后的耐久性增强一律 best-effort，不能把已成功提交误报失败。
-      const finalFd = fs.openSync(file, 'r+');
+    if (durable) {
       try {
-        fsyncBestEffort(finalFd);
-      } finally {
-        fs.closeSync(finalFd);
+        // rename 已是提交点；之后的耐久性增强一律 best-effort，不能把已成功提交误报失败。
+        const finalFd = fs.openSync(file, 'r+');
+        try {
+          fsyncBestEffort(finalFd);
+        } finally {
+          fs.closeSync(finalFd);
+        }
+      } catch {
+        /* 新目标已原子提交；调用方不得据此回滚内存到旧值 */
       }
-    } catch {
-      /* 新目标已原子提交；调用方不得据此回滚内存到旧值 */
-    }
-    try {
-      const dirFd = fs.openSync(dir, 'r');
       try {
-        fsyncBestEffort(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
+        const dirFd = fs.openSync(dir, 'r');
+        try {
+          fsyncBestEffort(dirFd);
+        } finally {
+          fs.closeSync(dirFd);
+        }
+      } catch {
+        /* Windows 可能不允许打开目录句柄；文件本身已 fsync */
       }
-    } catch {
-      /* Windows 可能不允许打开目录句柄；文件本身已 fsync */
     }
   } catch (e) {
     try {
@@ -103,15 +124,35 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
 }
 
 /** 原子写 JSON。indent 传入 JSON.stringify 的第三参（默认紧凑）。 */
-export function writeJsonAtomic(file: string, value: unknown, indent?: number | string): void {
-  writeFileAtomic(file, JSON.stringify(value, null, indent));
+export function writeJsonAtomic(
+  file: string,
+  value: unknown,
+  indent?: number | string,
+  opts?: AtomicWriteOptions,
+): void {
+  writeFileAtomic(file, JSON.stringify(value, null, indent), opts);
+}
+
+/** 异步原子写 JSON（M6 设置合并落盘、D6 卡库缓存都走这条；大文件不再在主线程同步序列化 + 写盘） */
+export async function writeJsonAtomicAsync(
+  file: string,
+  value: unknown,
+  indent?: number | string,
+  opts?: AtomicWriteOptions,
+): Promise<void> {
+  await writeFileAtomicAsync(file, JSON.stringify(value, null, indent), opts);
 }
 
 /**
  * 异步原子写（D-16）：大文件（云缓存可达 16 MB）不再在主线程同步写；
  * rename 退避用真正的定时器而非阻塞等待。语义与 writeFileAtomic 相同：失败保留旧目标。
  */
-export async function writeFileAtomicAsync(file: string, data: string | Buffer): Promise<void> {
+export async function writeFileAtomicAsync(
+  file: string,
+  data: string | Buffer,
+  opts: AtomicWriteOptions = {},
+): Promise<void> {
+  const durable = opts.fsync !== false;
   const fsp = fs.promises;
   const dir = path.dirname(file);
   await fsp.mkdir(dir, { recursive: true });
@@ -123,11 +164,13 @@ export async function writeFileAtomicAsync(file: string, data: string | Buffer):
     const handle = await fsp.open(tmp, 'w');
     try {
       await handle.writeFile(data);
-      try {
-        await handle.sync();
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBADF') throw e;
+      if (durable) {
+        try {
+          await handle.sync();
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code;
+          if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBADF') throw e;
+        }
       }
     } finally {
       await handle.close();
@@ -152,15 +195,6 @@ export async function writeFileAtomicAsync(file: string, data: string | Buffer):
     }
     throw e;
   }
-}
-
-/** 异步原子写 JSON（D6）：大文件（卡库缓存约 20 MB）不再在主线程同步序列化 + 写盘。 */
-export async function writeJsonAtomicAsync(
-  file: string,
-  value: unknown,
-  indent?: number | string,
-): Promise<void> {
-  await writeFileAtomicAsync(file, JSON.stringify(value, null, indent));
 }
 
 const TEMP_FILE_RE = /^\.(.+)\.(\d+)\.[0-9a-f]{8}\.tmp$/;
@@ -318,6 +352,45 @@ export function backupIpcOk(
 
 export function backupIpcFailed(): { ok: false; copied: string[]; error: 'write' } {
   return { ok: false, copied: [], error: 'write' };
+}
+
+/** 备份目录名前缀（backupDestDir 的产物） */
+export const BACKUP_DIR_PREFIX = 'hearthmate-backup-';
+
+/** 目录名是否是本应用产出的备份包 */
+export function isBackupDirName(name: string): boolean {
+  return name.startsWith(BACKUP_DIR_PREFIX);
+}
+
+/**
+ * 恢复入口的候选（M8）：userData 里的 `.corrupt-<ts>` 残留（设置/战绩损坏时自动留下的
+ * 原件）按「目标文件 → 备份文件名（新→旧）」归类。此前这些文件只在磁盘上躺着，
+ * 界面上没有任何入口，用户无从知道「我的战绩其实还在」。
+ */
+export function listCorruptBackups(
+  userData: string,
+  readdir: (p: string) => string[] = (p) => fs.readdirSync(p),
+): { target: string; backups: string[] }[] {
+  let names: string[];
+  try {
+    names = readdir(userData);
+  } catch {
+    return [];
+  }
+  const byTarget = new Map<string, { name: string; ts: number }[]>();
+  for (const name of names) {
+    const m = /^(.+)\.corrupt-(\d+)$/.exec(name);
+    if (!m) continue;
+    const list = byTarget.get(m[1]) ?? [];
+    list.push({ name, ts: Number(m[2]) });
+    byTarget.set(m[1], list);
+  }
+  return [...byTarget.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([target, list]) => ({
+      target,
+      backups: list.sort((a, b) => b.ts - a.ts).map((e) => e.name),
+    }));
 }
 
 /**
@@ -606,4 +679,56 @@ export function pruneCorruptBackups(file: string, keep = CORRUPT_BACKUP_KEEP): s
     }
   }
   return removed;
+}
+
+/* ───────────────────── 数据恢复入口（M8） ───────────────────── */
+
+export interface RestoreConfirmDialogOpts {
+  type: 'warning';
+  buttons: string[];
+  defaultId: number;
+  cancelId: number;
+  title: string;
+  message: string;
+  detail: string;
+  noLink: true;
+}
+
+/** 恢复是整份覆盖，默认落在「取消」上 */
+export function restoreConfirmDialogOpts(
+  t: (key: string, fallback: string) => string,
+): RestoreConfirmDialogOpts {
+  return {
+    type: 'warning',
+    buttons: [t('dialog.restore.confirm', '覆盖并恢复'), t('dialog.restore.cancel', '取消')],
+    defaultId: 1,
+    cancelId: 1,
+    title: t('dialog.restore.title', '从备份恢复'),
+    message: t('dialog.restore.message', '确定要用该备份覆盖当前数据吗？'),
+    detail: t(
+      'dialog.restore.detail',
+      '战绩、卡组库、设置等将被备份里的版本整份替换，当前数据不再保留。恢复后需要重启 HearthMate 才会生效。',
+    ),
+    noLink: true,
+  };
+}
+
+export function restoreConfirmed(response: number): boolean {
+  return response === 0;
+}
+
+export function restoreOk(restored: string[]): { ok: true; restored: string[] } {
+  return { ok: true, restored };
+}
+
+export function restoreCanceled(): { ok: false; error: 'cancel' } {
+  return { ok: false, error: 'cancel' };
+}
+
+export function restoreNotFound(): { ok: false; error: 'empty' } {
+  return { ok: false, error: 'empty' };
+}
+
+export function restoreFailed(): { ok: false; error: 'write' } {
+  return { ok: false, error: 'write' };
 }

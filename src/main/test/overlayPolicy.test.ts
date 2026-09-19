@@ -171,14 +171,16 @@ test('rendererWebPreferences：沙箱隔离且打包后关 DevTools', () => {
   assert.equal(rendererWebPreferences('/p.js', true).devTools, false);
 });
 
-test('fullscreenOverlayShouldShow：独立面板藏全屏；主播模式例外', () => {
+test('fullscreenOverlayShouldShow：独立面板与全屏层可并存（不再互斥）', () => {
+  // 开了独立面板也不再关掉全屏层——留牌舞台 / 竞技场评分舞台 / 主播遮罩只存在于全屏层，
+  // 双屏用户要的只是把卡组面板挪到副屏，不是放弃游戏画面上的一切
   assert.equal(
     fullscreenOverlayShouldShow({
       extraWindows: true,
       streamerMode: false,
       overlayShouldShow: true,
     }),
-    false,
+    true,
   );
   assert.equal(
     fullscreenOverlayShouldShow({
@@ -188,10 +190,19 @@ test('fullscreenOverlayShouldShow：独立面板藏全屏；主播模式例外',
     }),
     true,
   );
+  // 该不该显示仍然只由 overlayShouldShow 一处决定
   assert.equal(
     fullscreenOverlayShouldShow({
       extraWindows: true,
       streamerMode: true,
+      overlayShouldShow: false,
+    }),
+    false,
+  );
+  assert.equal(
+    fullscreenOverlayShouldShow({
+      extraWindows: false,
+      streamerMode: false,
       overlayShouldShow: false,
     }),
     false,

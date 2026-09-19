@@ -2286,6 +2286,14 @@
                 <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
                 ><span data-i18n="btn.openLogs"></span>
               </button>
+              <button type="button" id="btn-export-diagnostics" class="btn">
+                <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                ><span data-i18n="btn.exportDiagnostics"></span>
+              </button>
+              <button type="button" id="btn-restore-data" class="btn">
+                <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg
+                ><span data-i18n="btn.restoreData"></span>
+              </button>
             </div>
           </div>
 
@@ -2432,6 +2440,13 @@
               ><span class="k" data-i18n="status.memReader"
                 ><span class="skel" style="width: 48px"></span></span
               ><span class="v" id="st-mem"><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
+            <div class="kv hidden" id="st-hswindow-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.hsWindow"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v" id="st-hswindow"><span class="skel" style="width: 60px"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-mem-arena-row">
@@ -3476,14 +3491,144 @@
                     type="text"
                     id="set-hotkey"
                     data-setting="hotkeyToggleOverlay"
+                    data-hotkey-capture
                     spellcheck="false"
                     readonly
                     placeholder="Alt+H"
                   />
-                  <button type="button" id="btn-hotkey-clear" class="btn ghost">
+                  <button
+                    type="button"
+                    id="btn-hotkey-clear"
+                    data-hotkey-clear="set-hotkey"
+                    class="btn ghost"
+                  >
                     <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
                     ><span data-i18n="settings.hotkeyClear"></span>
                   </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyLock"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-lock"
+                    data-setting="hotkeyToggleLock"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-lock">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelDeck"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-deck"
+                    data-setting="hotkeyPanelDeck"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-panel-deck">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelOpp"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-opp"
+                    data-setting="hotkeyPanelOpp"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-panel-opp">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelBg"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-bg"
+                    data-setting="hotkeyPanelBg"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-panel-bg">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelArena"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-arena"
+                    data-setting="hotkeyPanelArena"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button
+                    type="button"
+                    class="btn ghost"
+                    data-hotkey-clear="set-hotkey-panel-arena"
+                  >
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyNextDeck"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-next-deck"
+                    data-setting="hotkeyNextDeck"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-next-deck">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-overlay">
+                <span class="lbl" data-i18n="settings.overlayHideWhenUnfocused"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-hide-unfocused"
+                      data-setting="overlayHideWhenUnfocused" /><span class="switch-knob"></span
+                  ></span>
                 </span>
                 <span class="save-dot"></span>
               </label>
@@ -3746,6 +3891,19 @@
                 </span>
                 <span class="save-dot"></span>
               </label>
+              <label class="setting-row row dep dep-tray">
+                <span class="lbl" data-i18n="settings.startMinimized"></span>
+                <span class="hnt" data-i18n="settings.startMinimizedHint"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-start-minimized"
+                      data-setting="startMinimized" /><span class="switch-knob"></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
               <label class="setting-row row">
                 <span class="lbl" data-i18n="settings.autoLaunch"></span>
                 <span class="ctl">
@@ -3778,6 +3936,31 @@
                       class="switch-knob"
                     ></span
                   ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.proxyMode"></span>
+                <span class="hnt" data-i18n="settings.proxyHint"></span>
+                <span class="ctl">
+                  <select id="set-proxy-mode" data-setting="proxyMode">
+                    <option value="system" data-i18n="settings.proxyMode.system"></option>
+                    <option value="direct" data-i18n="settings.proxyMode.direct"></option>
+                    <option value="manual" data-i18n="settings.proxyMode.manual"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col">
+                <span class="lbl" data-i18n="settings.proxyUrl"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-proxy-url"
+                    data-setting="proxyUrl"
+                    spellcheck="false"
+                    placeholder="http://127.0.0.1:7890"
+                  />
                 </span>
                 <span class="save-dot"></span>
               </label>
