@@ -13,16 +13,19 @@
  * 宿主 `.secret-cands` 仍然 `pointer-events: none`——它是一块贴在战场中央的透明区域，
  * 整块吃鼠标会把游戏点击全吞了。只有候选行本身 `pointer-events: auto`，并进
  * `OVERLAY_IGNORE_CLOSEST_SEL` 白名单，于是指针压在行上时才解除穿透。
- * 行上挂两件事：左键排除 / 恢复（与专家模式面板内那份同一个 toggleSecret），
- * 右键出大图。除此之外不挂 tooltip——锁定穿透时 tooltip 根本触发不了，
- * 信息必须在卡面上直接看得见。
+ * 行上挂三件事：左键排除 / 恢复（与专家模式面板内那份同一个 toggleSecret）、右键出大图、
+ * 触发条件的 tooltip。tooltip 此前刻意不挂，理由是「锁定穿透时根本触发不了」——
+ * 自绘 tip 落地后这条理由不成立了：锁定态按住 Alt 就能由坐标唤出（overlayFrame.updateAltTip）。
+ * 卡面上仍然写着能写下的一切，tooltip 只补「会被哪些动作检验」这类放不下的长文案。
  */
 
 import { currentState as liveState } from './shared/context.js';
-import { fmtOr } from './shared/i18n.js';
+
 import { contentFp } from './shared/schedule.js';
 import { buildCardRow, type CardRowStyle } from './shared/cardRow.js';
 import { addMarks } from './overlayConstructed/ui.js';
+import { setTip } from './ui/tip.js';
+import { fmt, fmtOr, t, tOr } from './shared/i18n.js';
 import type { SecretVM } from '../../shared/types.js';
 
 const SECRET_HOST_ID = 'secret-cands';
@@ -86,6 +89,27 @@ const lastFp = { secrets: '' };
  * ——`.row.secret-row.excluded`（压暗 + 灰度 + 删除线）在 overlay.css / tokens.css 里
  * 都没有 `.panel` 限定，浮窗里直接就能用，不必另造一套同义类名。
  */
+/**
+ * 候选行的解释（锁定穿透下按住 Alt 可见）：会被哪些我方动作检验、是不是条件型、
+ * 以及已排除时是谁排的。文案与专家模式面板里那份 secretSection 逐条同源
+ * （同一批 i18n 键，不另起一套说法）。
+ */
+function secretRowTip(c: SecretVM['candidates'][number]): string {
+  const bits: string[] = [];
+  if (c.manualOnly) {
+    bits.push(t('overlay.secretManualOnly'));
+  } else {
+    const names = (c.triggers ?? []).map((tr) => tOr(`secretTrig.${tr}`, tr));
+    if (names.length) bits.push(fmt('overlay.secretTrigHint', { list: names.join(' / ') }));
+    if (c.conditional) bits.push(t('overlay.secretConditional'));
+  }
+  if (!c.possible) {
+    bits.push(c.manual ? t('overlay.secretManualExcluded') : t('overlay.secretAutoExcluded'));
+  }
+  bits.push(t('overlay.secretHint'));
+  return bits.join(' · ');
+}
+
 function buildSecretRow(c: SecretVM['candidates'][number]): HTMLElement {
   const row = buildCardRow(ROW_STYLE, {
     cost: c.cost,
@@ -97,6 +121,7 @@ function buildSecretRow(c: SecretVM['candidates'][number]): HTMLElement {
   row.classList.add('secret-row');
   // 手动排除与自动排除表现不同（CSS 给 .manual 的名字后缀一个 ↺）：谁排的必须能看出来
   if (c.manual) row.classList.add('manual');
+  setTip(row, secretRowTip(c));
   bindSecretRow(row, c.cardId, true);
   return row;
 }

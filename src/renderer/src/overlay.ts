@@ -1,7 +1,7 @@
 import { initSharedState } from './shared/context.js';
 import { t, fmt, fmtOr, tEnumOr, tOr } from './shared/i18n.js';
 import { applySkinFromSettings } from './skin.js';
-import { setTip, setTipKv } from './ui/tip.js';
+import { installTips, setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
 import { initOverlayBoard, renderSecretCandidates } from './overlayBoard.js';
@@ -1322,6 +1322,9 @@ async function main(): Promise<void> {
   bindBodyLoadRefit(oppPanel);
   if (bgPanel) bindBodyLoadRefit(bgPanel);
   bindPanelTools();
+  // 自绘 tooltip（§6.10）：未锁定时走 hover 事件委托，锁定穿透时由 overlayFrame
+  // 在转发的 mousemove 上按 Alt 唤出（docs/12 §4.3）
+  installTips();
   window.addEventListener('resize', () => scheduleRender());
   render();
   ensureTurnElapsedTimer();

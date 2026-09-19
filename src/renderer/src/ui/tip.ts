@@ -209,6 +209,30 @@ export function installTips(): void {
 }
 
 /**
+ * 按坐标命中并**立即**显示（无 350ms 延迟）。
+ *
+ * 给穿透悬浮层用：锁定穿透时 Electron 只转发 mousemove，mouseover / mouseenter
+ * 一个都不来，事件委托那条路整条失效（同 cardPop 用 mousemove.ctrlKey 模拟 Ctrl 的处境）。
+ * 调用方在 mousemove 上判「按住了 Alt」再调这里，坐标交给 elementFromPoint 定位。
+ * 不走延迟是因为用户已经主动按住 Alt 了——那本身就是「我现在就要看」。
+ *
+ * @returns 命中并显示为 true；未命中会顺手收起当前 tip
+ */
+export function showTipAtPoint(x: number, y: number): boolean {
+  if (legacy()) return false;
+  const target = tipTarget(document.elementFromPoint(x, y));
+  if (!target) {
+    hideTip();
+    return false;
+  }
+  if (target === anchor) return true;
+  hideTip();
+  anchor = target;
+  showFor(target);
+  return true;
+}
+
+/**
  * 写 tooltip 的统一入口（94 处 `.title =` 的迁移目标）。
  * **同时**写 `data-tip` 与 `title`：前者给主窗自绘 tip，后者留给独立面板窗与既有测试（§0.1 #15）。
  */
