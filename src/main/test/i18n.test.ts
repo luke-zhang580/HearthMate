@@ -159,3 +159,9 @@ test('动态拼接的 i18n key 全部在语言包里：counter.* / counterTip.* 
   for (const tr of triggers) need(`secretTrig.${tr}`);
   assert.deepEqual(missing, [], `动态 key 缺失：${missing.join(', ')}`);
 });
+
+test('A07：广播语言取 i18n.lang（实际字典），不是 settings 偏好', () => {
+  const mainSrc = fs.readFileSync(path.resolve(__dirname, '../../../src/main/main.ts'), 'utf8');
+  assert.match(mainSrc, /lang:\s*appCtx\.i18n\.lang/);
+  assert.doesNotMatch(mainSrc, /lang:\s*appCtx\.settings\.all\.lang/);
+});

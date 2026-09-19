@@ -12,6 +12,11 @@ import {
   type SimMinion,
   type SimResult,
 } from '../bgSim';
+import {
+  BG_SIM_CARDS_REFRESH_RETRY_MS,
+  BG_SIM_CARDS_TTL_MS,
+  bgSimCardsNeedRefresh,
+} from '../bgSimCards';
 
 const SEED = 42;
 
@@ -433,4 +438,78 @@ test('P2-37 summarizeSimResult：零样本不得编出 25/25/25，返回显式�
   const flagged = summarizeSimResult(zero, { mine: false, opp: false }, { proFallback: true });
   assert.equal(flagged.noData, true);
   assert.equal(flagged.proFallback, true);
+});
+
+test('A09：bgSimCardsNeedRefresh 覆盖 TTL / stale / 再试窗口', () => {
+  const now = 1_000_000;
+  assert.equal(
+    bgSimCardsNeedRefresh({
+      hasCards: false,
+      fetchedAt: now,
+      stale: false,
+      lastAttempt: now,
+      now,
+    }),
+    true,
+  );
+  assert.equal(
+    bgSimCardsNeedRefresh({
+      hasCards: true,
+      fetchedAt: now - 60_000,
+      stale: false,
+      lastAttempt: now,
+      now,
+    }),
+    false,
+    'TTL 内且未陈旧则复用',
+  );
+  assert.equal(
+    bgSimCardsNeedRefresh({
+      hasCards: true,
+      fetchedAt: now - BG_SIM_CARDS_TTL_MS - 1,
+      stale: false,
+      lastAttempt: now,
+      now,
+    }),
+    false,
+    '刚失败过不得立刻再打网络',
+  );
+  assert.equal(
+    bgSimCardsNeedRefresh({
+      hasCards: true,
+      fetchedAt: now - BG_SIM_CARDS_TTL_MS - 1,
+      stale: false,
+      lastAttempt: now - BG_SIM_CARDS_REFRESH_RETRY_MS,
+      now,
+    }),
+    true,
+  );
+  assert.equal(
+    bgSimCardsNeedRefresh({
+      hasCards: true,
+      fetchedAt: now - 1000,
+      stale: true,
+      lastAttempt: now - BG_SIM_CARDS_REFRESH_RETRY_MS,
+      now,
+    }),
+    true,
+    '陈旧缓存到期后应再试刷新',
+  );
+});
+
+test('A09：summarizeSimResult 透出 cardsStale / cardsFetchedAt', () => {
+  const stale: SimResult = {
+    win: 10,
+    tie: 0,
+    loss: 0,
+    avgDmgDealt: 1,
+    avgDmgTaken: 0,
+    iterations: 10,
+    engine: 'pro',
+    cardsFetchedAt: 123,
+    cardsStale: true,
+  };
+  const summary = summarizeSimResult(stale);
+  assert.equal(summary.cardsStale, true);
+  assert.equal(summary.cardsFetchedAt, 123);
 });

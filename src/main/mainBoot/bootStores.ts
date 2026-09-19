@@ -13,7 +13,7 @@ import {
   repairArenaFromLogsAsync,
   shouldRepairArenaFromLogs,
 } from '../arenaRepair';
-import { retryPendingArenaDecks } from '../arenaDeckSync';
+import { retryPendingArenaDecksFor } from '../arenaDeckSync';
 import { ArenaStore } from '../arenaStore';
 import { setBgSimProCacheDir, setBgSimProEnabled } from '../bgSimPro';
 import { CardsDb, cardsLoadOnReady, firestonePackEntryCount, snapshotRegression } from '../cards';
@@ -38,7 +38,7 @@ import { defaultSettings, SettingsStore } from '../settings';
 import { PENDING_MATCHES_FILE } from '../pendingMatches';
 import { MatchStore } from '../stats';
 
-export interface StoreBootDeps {
+interface StoreBootDeps {
   /** app.getPath('userData') */
   userData: string;
   /** app.getAppPath() */
@@ -62,7 +62,10 @@ export function initAppStores(ctx: AppContext, deps: StoreBootDeps): void {
   // I18n.load 内部白名单归一化并兜底默认语言，永不抛异常
   ctx.i18n.load(ctx.settings.all.lang);
 
-  ctx.cardsDb = new CardsDb(userDataFile(userData, 'cards'));
+  // D1：内置裁剪卡库快照随包放在 <appPath>/data，首装离线时先解压它顶上，后台再拉最新。
+  ctx.cardsDb = new CardsDb(userDataFile(userData, 'cards'), {
+    bundledDir: path.join(appPath, 'data'),
+  });
   setBgSimProCacheDir(userDataFile(userData, 'cards'));
   setBgSimProEnabled(true);
   // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）
@@ -127,10 +130,7 @@ export async function refreshFirestonePackFromInstall(
  * A-14 调用侧：走 repairArenaFromLogsAsync——最多 40 个 Arena.log 用 fs.promises 读且文件间
  * 让出事件循环，不再在启动路径上同步 readFileSync。
  */
-export async function repairArenaFromLogsOnce(
-  ctx: AppContext,
-  deps: StoreBootDeps,
-): Promise<boolean> {
+async function repairArenaFromLogsOnce(ctx: AppContext, deps: StoreBootDeps): Promise<boolean> {
   try {
     const repairFlag = userDataFile(deps.userData, ARENA_REPAIR_FLAG);
     const logsRoot = resolveHsLogsDir(undefined, deps.resolveHsDir(), (p) => fs.existsSync(p));
@@ -192,17 +192,12 @@ export function loadCardsOnReady(ctx: AppContext, smoke: boolean, broadcast: () 
       .load(locale)
       .then(() => {
         // 权威牌集改走内存 m_slots；实时路径不再整份 Arena.log 重放。
-        if (
-          retryPendingArenaDecks({
-            store: ctx.arenaStore,
-            cardIdOf: (dbf) => ctx.cardsDb.getByDbf(dbf)?.id,
-            pendingCodes: ctx.arenaQueueDeckCodes,
-            rarityOf: (id) => ctx.cardsDb.get(id)?.rarity,
-          })
-        ) {
-          ctx.arenaRevision++;
-        }
+        if (retryPendingArenaDecksFor(ctx)) ctx.arenaRevision++;
         broadcast();
+        // L5：标准系列从官网卡牌库派生（一次轮换只拉一遍，build 未变即跳过）；失败保留内置常量。
+        void ctx.cardsDb.refreshStandardSets().catch((err: unknown) => {
+          console.warn('[cards] standard sets refresh failed', err);
+        });
       })
       .catch((err: unknown) => {
         console.warn('[cards] load on ready failed', err);

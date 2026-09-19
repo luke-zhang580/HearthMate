@@ -5,7 +5,9 @@
  * 登录时的 Deck Contents Received 产出 trigger:'library'（不绑定当前卡组）。
  */
 
-export interface DeckBlock {
+import { RE_LOG_LINE } from './logTime';
+
+interface DeckBlock {
   name: string;
   deckId: string;
   code: string;
@@ -26,7 +28,6 @@ const EDIT_TRIGGERS = ['Finished Editing Deck:'];
 
 const LIBRARY_TRIGGERS = ['Deck Contents Received:'];
 
-const RE_LOG_LINE = /^[DIWE] [\d:.]+\s+(.*)$/;
 const RE_DECK_NAME = /^### ?(.*)$/;
 const RE_DECK_ID = /^# Deck ID: (\d+)/;
 const RE_DECK_CODE = /^([A-Za-z0-9+/=]{16,})\s*$/;
@@ -68,7 +69,7 @@ export class DecksLogParser {
     // BOM 容错（解码出口已统一剥除，这里兜底；行首锚定的子正则否则失配）
     if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
     const lm = RE_LOG_LINE.exec(raw);
-    const t = (lm ? lm[1] : raw).trim();
+    const t = (lm ? lm[2] : raw).trim();
     if (!t) return;
 
     const modeOf = (): 'queue' | 'edit' | 'library' | null => {

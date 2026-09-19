@@ -8,8 +8,6 @@ type CreatedCardVM = import('../../shared/types.js').CreatedCardVM;
 
 type SideboardGroupVM = import('../../shared/types.js').SideboardGroupVM;
 
-type OwnHandCardVM = import('../../shared/types.js').OwnHandCardVM;
-
 type DeckVM = import('../../shared/types.js').DeckVM;
 
 type OppCardVM = import('../../shared/types.js').OppCardVM;
@@ -61,12 +59,6 @@ type CountersVM = import('../../shared/types.js').CountersVM;
 type EffectVM = import('../../shared/types.js').EffectVM;
 
 type EffectsVM = import('../../shared/types.js').EffectsVM;
-
-type GameChangerReason = GameChangerVM['reason'];
-
-type GameChangerVM = import('../../shared/types.js').GameChangerVM;
-
-type GameChangersVM = import('../../shared/types.js').GameChangersVM;
 
 type BgBoardCardVM = import('../../shared/types.js').BgBoardCardVM;
 
@@ -176,8 +168,10 @@ interface MainApi {
   rendererReady(): void;
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
-  setLang(lang: string): Promise<{ ok: boolean; error: string | null }>;
-  setSetting(patch: Partial<AppSettings>): Promise<{ ok: boolean; error: string | null }>;
+  setLang(lang: string): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
+  setSetting(
+    patch: Partial<AppSettings>,
+  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
   importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
   clearDeck(): Promise<void>;
   importOppDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
@@ -198,7 +192,9 @@ interface MainApi {
     note?: string;
     coinPlay?: string;
     duration?: string;
-  }): Promise<{ records: MatchRecord[]; total: number }>;
+    /** D4：翻到活动集之外时置 true，主进程把已归档历史拼进同一条时间线 */
+    includeArchived?: boolean;
+  }): Promise<{ records: MatchRecord[]; total: number; archived?: number }>;
   getMatchSummary(query: {
     gameType?: string;
     myClass?: string;
@@ -210,7 +206,11 @@ interface MainApi {
     note?: string;
     coinPlay?: string;
     duration?: string;
+    /** D4：摘要是否含已归档历史 */
+    includeArchived?: boolean;
   }): Promise<MatchSummary>;
+  /** 归档概览（D4）：局数与按月胜负，读的是按月聚合索引而非整份归档 */
+  getArchiveSummary(): Promise<{ total: number; months: Record<string, MatchSummaryBucket> }>;
   getArenaRuns(): Promise<ArenaRunVM[]>;
   /** R-21：'ok' 已写入 / 'unchanged' 轮次在但值没变 / 'notfound' 轮次不存在（UI 回滚下拉） */
   setArenaMode(
@@ -218,7 +218,22 @@ interface MainApi {
     mode: 'normal' | 'underground',
   ): Promise<'ok' | 'unchanged' | 'notfound'>;
   setMatchNote(key: string, note: string): Promise<boolean>;
-  exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
+  /** opts.filter 省略 = 全量导出，传入即按战绩页当前筛选（与分享图同口径）；includeArchived 勾选后导出件含已归档历史（D4） */
+  exportMatchesCsv(opts?: {
+    filter?: {
+      gameType?: string;
+      myClass?: string;
+      result?: string;
+      oppName?: string;
+      formatType?: string;
+      month?: string;
+      oppClass?: string;
+      note?: string;
+      coinPlay?: string;
+      duration?: string;
+    };
+    includeArchived?: boolean;
+  }): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
   /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
   clearMatches(): Promise<{
@@ -237,6 +252,28 @@ interface MainApi {
     cards: [number, number][];
     sideboards?: { card: number; owner: number; count: number }[];
   }): Promise<{ ok: boolean; code?: string; error?: string | null }>;
+  /**
+   * 组卡器载入已有卡组码（可含整段分享文本）；失败时 error 为原因。
+   * cards 带卡牌明细：渲染层没有按 dbfId 反查卡库的通道，卡库未就绪时
+   * cardId / name 为空串、cost 为 0，由调用方按 dbfId 降级显示。
+   */
+  decodeDeck(text: string): Promise<{
+    ok: boolean;
+    format?: number;
+    heroes?: number[];
+    heroClass?: string;
+    cards?: {
+      dbfId: number;
+      count: number;
+      cardId: string;
+      name: string;
+      cost: number;
+      rarity?: string;
+      cardClass?: string;
+    }[];
+    sideboards?: { card: number; owner: number; count: number }[];
+    error?: string | null;
+  }>;
   importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
   exportMatchReplay(key: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   searchCards(
@@ -262,7 +299,11 @@ interface MainApi {
     }[]
   >;
   heroDbfForClass(cardClass: string): Promise<{ ok: boolean; dbfId?: number; error?: string }>;
-  getDeckStats(deckCode: string): Promise<
+  /** deckName 给了就按「同名 ∪ 同牌表」聚合（U8）；省略时退回纯牌表匹配 */
+  getDeckStats(
+    deckCode: string,
+    deckName?: string,
+  ): Promise<
     | {
         ok: true;
         error: null;
@@ -276,6 +317,8 @@ interface MainApi {
           total: number;
           rate: number;
           byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
+          /** 有多少局是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
+          byNameCount: number;
         };
       }
     | { ok: false; error: string }
@@ -298,12 +341,40 @@ interface MainApi {
   deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   openLogsDir(): Promise<{ ok: boolean; error?: string }>;
+  /** 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明；ok 时 path 为落地目录 */
+  exportDiagnostics(): Promise<{
+    ok: boolean;
+    path?: string;
+    files?: string[];
+    error?: string;
+  }>;
+  /** 从备份恢复（M8）：ok 时 restored 为回填的文件名，需重启应用 */
+  restoreData(): Promise<{
+    ok: boolean;
+    restored?: string[];
+    error?: string;
+  }>;
+  /** 重跑 log.config 自检；`changed` 为真表示文件刚被改过，仍需重启炉石才生效 */
+  recheckLogConfig(): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 preload 实现一致） */
   onClipboardDeck(cb: (code: string) => void): () => void;
+  /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
+  /** 选底图 → 主进程复制进 userData/skins/current/ 并提交设置后回 file:// */
+  skinPickImage(): Promise<{ ok: true; url: string } | { ok: false; error: string }>;
+  skinRemoveImage(): Promise<{ ok: boolean; error: string | null }>;
+  skinExport(payload: {
+    name: string;
+    json: string;
+  }): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  skinImport(): Promise<{ ok: true; json: string } | { ok: false; error: string }>;
+  /** 悬浮层「更多设置…」深链：跳页签并高亮目标行（§6.1 工具 1 / §4.3 深链高亮） */
+  onFocusMain(cb: (target: { tab: string; anchor?: string }) => void): () => void;
+  /** 悬浮层锁定穿透后的次要提示（§6.1 工具 3）：只收状态 + i18n 键 */
+  onOverlayNotify(cb: (notice: { kind: string; key: string }) => void): () => void;
 }
 
 /**
@@ -317,15 +388,32 @@ interface OverlayApi {
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   /**
-   * 仅 overlayPos* / overlaySize* 键会透传（preload 层过滤）；
+   * 仅 overlayPos* / overlaySize* 与就地工具条三键（overlayOpacity / overlayFontScale /
+   * clickThroughLocked，FINAL-SPEC §6.1）会透传（preload 层过滤）；
    * patch 全部被过滤时不发 IPC，返回 undefined。
    */
   setSetting(
     patch: Partial<AppSettings>,
-  ): Promise<{ ok: boolean; error: string | null } | undefined>;
+  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] } | undefined>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
+  /** 「更多设置…」退化路径：把主窗拉到前台并跳到目标设置行 */
+  focusMain(tab: string, anchor?: string): Promise<{ ok: boolean; error?: string | null }>;
+  /** 教练提示已展示一次：悬浮层不直写 overlayHintsSeen，由主进程自增（上限 9） */
+  overlayHintShown(): Promise<{ ok: boolean; error?: string | null }>;
+  /** 锁定穿透后在主窗补一条 toast（用户此刻在游戏里，主窗在后台） */
+  notifyMain(kind: string, key: string): Promise<{ ok: boolean; error?: string | null }>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
+  /**
+   * 全局热键推送（主进程 `overlay-hotkey`，WP-A 提供）。
+   * 声明成**可选**：本包与 WP-A 各自独立可构建，悬浮层侧一律 `api.onOverlayHotkey?.(…)`
+   * 守卫；载荷交给 shared/overlay.parseOverlayHotkey 校验后再用，故形参是 unknown。
+   */
+  onOverlayHotkey?(cb: (event: unknown) => void): (() => void) | void;
+  /** 悬浮层内切换卡组：列出卡组库（只读） */
+  deckLibList(): Promise<SavedDeck[]>;
+  /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
+  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
   /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */
   simulateBgBattle(payload: {
     mine: SimPayloadMinion[];

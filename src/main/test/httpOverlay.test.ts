@@ -446,7 +446,7 @@ test('deckToOverlayJson：无卡组返回 null；费用与备牌区映射', () =
         { name: '火球术', cost: 4, remaining: 2 },
         { name: '奥术智慧', cost: 3, remaining: 1 },
       ],
-      sideboards: [{ ownerName: '乐队经理', cards: [{ name: '备牌', initial: 3 }] }],
+      sideboards: [{ ownerName: '乐队经理', cards: [{ name: '备牌', remaining: 2, initial: 3 }] }],
     }),
     {
       name: '测试卡组',
@@ -455,7 +455,7 @@ test('deckToOverlayJson：无卡组返回 null；费用与备牌区映射', () =
         { name: '火球术', cost: 4, remaining: 2 },
         { name: '奥术智慧', cost: 3, remaining: 1 },
       ],
-      sideboards: [{ owner: '乐队经理', cards: [{ name: '备牌', count: 3 }] }],
+      sideboards: [{ owner: '乐队经理', cards: [{ name: '备牌', count: 2 }] }],
     },
   );
 });

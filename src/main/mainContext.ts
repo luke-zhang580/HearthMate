@@ -23,6 +23,7 @@ import type { ArenaLogParser } from './hs/arenaLog';
 import type { LogWatcher } from './hs/logWatcher';
 import type { HttpOverlayServer } from './httpOverlay';
 import type { I18n } from './i18n';
+import type { RollingFileLogger } from './logFile';
 import {
   createArenaMemoryDeckApplyState,
   type ArenaDeckFrameStats,
@@ -32,6 +33,7 @@ import {
 import type { MetaStatsDb } from './metaStats';
 import type { ObsClient } from './obs';
 import type { SettingsStore } from './settings';
+import type { StateShards } from './stateShards';
 import type { MatchStore } from './stats';
 import type { Tracker } from './tracker';
 import type { TwitchBot } from './twitchBot';
@@ -49,6 +51,8 @@ export class AppContext {
   smokeFinished = false;
   /** 退出清理只跑一次（before-quit / will-quit 都可能进） */
   didShutdown = false;
+  /** 滚动文件日志（M1）：bootstrap 期装好，console.* 全走它 */
+  logger: RollingFileLogger | null = null;
 
   // --- 核心 store（写：mainBoot/bootStores / bootStats / bootTracker / bootArena，onAppReady 赋值一次） ---
   settings!: SettingsStore;
@@ -79,6 +83,8 @@ export class AppContext {
   bgLeaderboardFetchedAt = 0;
   /** Firestone patches 配置里的当前补丁日（ms）；赛季摘要窗口起点 */
   arenaPatchStartMs: number | undefined;
+  /** 上游自报的当前补丁号（patches.json currentArenaMetaPatch）；D12 据此判原型库是否过期 */
+  upstreamPatchNumber: number | undefined;
   cloudArenaCards: Map<string, ArenaCardCloudStat> | null = null;
   cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
   cloudArenaClassNormal = new Map<string, Map<string, ArenaCardCloudStat>>();
@@ -88,9 +94,14 @@ export class AppContext {
   arenaClassFetchKey: string | null = null;
   cloudArchetypes: Map<string, ConstructedArchetypeCloudStat> | null = null;
   cloudConstructedLoaded = false;
+  cloudConstructedFormat: 'standard' | 'wild' = 'standard';
   cloudConstructedSelection: CloudStatsService['constructedSelection'];
   cloudStatsUpdatedAt: number | undefined;
   cloudStatsFetchedAt: number | undefined;
+  /** 全部端点 stale 回落时所用缓存的落盘时间；与 fetchedAt 严格分离，不得互相冒充 */
+  cloudStatsStaleAt: number | undefined;
+  /** 卡图磁盘缓存（card-art:// 协议的数据层）；app ready 后建立 */
+  cardArt: import('./cardArtCache').CardArtCache | undefined;
   cloudRefreshTimer: ReturnType<typeof setInterval> | null = null;
   cloudDeckRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   cloudConstructedDeckKey = '';
@@ -179,6 +190,8 @@ export class AppContext {
   readonly statePushedTo = new WeakSet<WebContents>();
   /** 各 webContents 最近收到的 i18n 字典语言；与 state.lang 不一致时先补发字典（M-04） */
   readonly i18nPushedLang = new WeakMap<WebContents, string>();
+  /** 各 webContents 最近收到的低频分片（按引用比对，M3）；新窗口缺省即全量补发 */
+  readonly shardsPushedTo = new WeakMap<WebContents, StateShards>();
 }
 
 export function createAppContext(): AppContext {

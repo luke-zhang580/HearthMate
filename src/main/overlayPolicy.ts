@@ -1,4 +1,6 @@
 /** overlay / 剪贴板轮询策略，无 electron 依赖。 */
+import type { SidecarHsWindow } from './memoryReader';
+import type { DipRect, HsWindowVM } from './types';
 
 export function clipboardPollIntervalMs(hiddenToTray: boolean, hsRunning: boolean): number {
   if (hiddenToTray && !hsRunning) return 8000;
@@ -51,27 +53,128 @@ export function overlayShouldShow(opts: {
   sceneGameplay: boolean;
   /** LoadingScreen DRAFT 或内存侧车读到三张候选 */
   arenaDrafting?: boolean;
+  /**
+   * 炉石是否在前台（侧车协议 v2 §3）。**undefined = 未知**（老侧车 / 侧车关闭 / 窗口没找到），
+   * 未知时一律不因失焦隐藏——宁可多显示也不要因为读不到状态把悬浮层整层吞掉（O1 fail-open）。
+   */
+  hsForeground?: boolean;
+  /** 炉石是否最小化；未知同上 */
+  hsMinimized?: boolean;
+  /** 设置项 overlayHideWhenUnfocused */
+  hideWhenUnfocused?: boolean;
+  /** 主播模式：遮罩必须常驻，不随失焦消失 */
+  streamerMode?: boolean;
 }): boolean {
   if (!opts.overlayEnabled) return false;
   if (opts.overlayPreview) return true;
   if (opts.hideWhenHsExited) return false;
-  return opts.inGame || opts.sceneGameplay || !!opts.arenaDrafting;
+  if (!(opts.inGame || opts.sceneGameplay || !!opts.arenaDrafting)) return false;
+  // 最小化：游戏画面根本不在屏幕上，盖着的只会是别的窗口，与设置项无关
+  if (opts.hsMinimized === true) return false;
+  if (opts.streamerMode) return true;
+  if (opts.hideWhenUnfocused && opts.hsForeground === false) return false;
+  return true;
 }
 
-export type OppDeckRowPctKind = 'draw' | 'holdKnown' | 'none';
+/* ────────────────── 侧车跟窗（协议 v2 §4 / M2 / O1-O4） ────────────────── */
+
+/** 悬浮层跟窗的最小客户区（DIP）：比这更小多半是登录/加载期的过渡窗口，宁可回落按显示器 */
+const HS_WINDOW_MIN_FOLLOW_SIDE = 200;
 
 /**
- * overlay 对手卡组百分比列只表达一种含义：
- * 有剩余且模型可信 → 下一抽；已揭示在手 → 短标记；持有%只进 tooltip，不与抽牌%并列。
+ * 跟窗快照的新鲜度（ms）。侧车每 150 ms 采样、变化才发，再加进程卡顿余量取 15 s：
+ * 超期即当作「读不到窗口」回落按显示器逻辑，而不是一直贴在一个早就不存在的矩形上。
  */
-export function oppDeckRowPctKind(opts: {
-  remaining: number;
-  deckModelReliable: boolean;
-  holdChance?: number;
-}): OppDeckRowPctKind {
-  if (opts.remaining > 0 && opts.deckModelReliable) return 'draw';
-  if (opts.remaining === 0 && opts.holdChance === 100) return 'holdKnown';
-  return 'none';
+export const HS_WINDOW_STALE_MS = 15_000;
+
+export function hsWindowFresh(
+  vm: { updatedAt: number } | undefined,
+  now: number,
+  ttlMs = HS_WINDOW_STALE_MS,
+): boolean {
+  return !!vm && now - vm.updatedAt < ttlMs;
+}
+
+/**
+ * 内容指纹：侧车帧带自增 `ts`，直接比对对象会让 updatedAt 每帧变化 → state 指纹每帧变 → 广播风暴。
+ * 只把真正影响显隐与几何的字段入纹。
+ */
+export function hsWindowFingerprint(raw: SidecarHsWindow | undefined): string {
+  if (!raw) return '';
+  if (!raw.present) return 'absent';
+  const c = raw.client;
+  const m = raw.monitor;
+  return [
+    c ? `${c.x},${c.y},${c.w},${c.h}` : '',
+    m ? `${m.workX},${m.workY},${m.workW},${m.workH}` : '',
+    raw.foreground === undefined ? '?' : raw.foreground ? 'fg' : 'bg',
+    raw.minimized === undefined ? '?' : raw.minimized ? 'min' : 'norm',
+    raw.mode ?? '?',
+    raw.dpi ?? '?',
+  ].join('|');
+}
+
+/**
+ * 侧车快照（物理像素）→ AppState.hs.hsWindow（DIP）。
+ * `toDip` 由调用方注入（生产是 Electron `screen.screenToDipRect`，非 Windows 与测试用恒等），
+ * 本函数因此不依赖 electron，可直接单测。
+ */
+export function hsWindowToVM(
+  raw: SidecarHsWindow | undefined,
+  toDip: (rect: DipRect) => DipRect,
+  now: number,
+): HsWindowVM | undefined {
+  if (!raw?.present || !raw.client) return undefined;
+  if (raw.client.w <= 0 || raw.client.h <= 0) return undefined;
+  const client = toDip({
+    x: raw.client.x,
+    y: raw.client.y,
+    width: raw.client.w,
+    height: raw.client.h,
+  });
+  const vm: HsWindowVM = { client, updatedAt: now };
+  if (raw.monitor) {
+    vm.monitorWork = toDip({
+      x: raw.monitor.workX,
+      y: raw.monitor.workY,
+      width: raw.monitor.workW,
+      height: raw.monitor.workH,
+    });
+  }
+  if (raw.foreground !== undefined) vm.foreground = raw.foreground;
+  if (raw.minimized !== undefined) vm.minimized = raw.minimized;
+  if (raw.mode !== undefined) vm.mode = raw.mode;
+  if (raw.dpi !== undefined) vm.dpi = raw.dpi;
+  return vm;
+}
+
+/**
+ * 全屏透明窗的目标矩形：能跟窗就贴炉石客户区（O2/O3——舞台按客户区算，任务栏不再啃掉 40px），
+ * 否则回落到显示器工作区（侧车关闭 / present=false / 快照过期 / 客户区过小）。
+ */
+export function overlayTargetBounds(opts: {
+  hsWindow?: HsWindowVM;
+  fallbackWorkArea: DipRect;
+  now: number;
+  staleMs?: number;
+  minSide?: number;
+}): DipRect {
+  const vm = opts.hsWindow;
+  const minSide = opts.minSide ?? HS_WINDOW_MIN_FOLLOW_SIDE;
+  if (
+    hsWindowFresh(vm, opts.now, opts.staleMs) &&
+    vm &&
+    vm.client.width >= minSide &&
+    vm.client.height >= minSide
+  ) {
+    return vm.client;
+  }
+  return opts.fallbackWorkArea;
+}
+
+/** 独占全屏：Electron 置顶窗画不上去，状态页据此提示改无边框窗口（O4） */
+export function hsWindowExclusiveFullscreen(vm: HsWindowVM | undefined): boolean {
+  return vm?.mode === 'fullscreen';
 }
 
 /** 仅本地 file:// 页面允许写入已净化剪贴板；其它权限一律拒绝 */
@@ -79,7 +182,11 @@ export function rendererClipboardWriteAllowed(url: string, permission: string): 
   return url.startsWith('file://') && permission === 'clipboard-sanitized-write';
 }
 
-/** 主窗口 / overlay / 独立面板共用：沙箱 + 隔离 + 禁 node；打包后关 DevTools */
+/**
+ * 主窗口 / overlay / 独立面板共用：沙箱 + 隔离 + 禁 node；打包后关 DevTools。
+ * spellcheck 必须显式关（M9）：Windows 上 Chromium 默认会去 Google CDN 下词典，
+ * CSP 不约束这一层；本应用没有长文本输入，拼写检查毫无收益却多一条出网。
+ */
 export function rendererWebPreferences(
   preload: string,
   packaged: boolean,
@@ -89,6 +196,7 @@ export function rendererWebPreferences(
   nodeIntegration: false;
   sandbox: true;
   devTools: boolean;
+  spellcheck: false;
 } {
   return {
     preload,
@@ -96,18 +204,24 @@ export function rendererWebPreferences(
     nodeIntegration: false,
     sandbox: true,
     devTools: !packaged,
+    spellcheck: false,
   };
 }
 
 /**
- * 独立面板与全屏 overlay 互斥；主播遮罩只能画在全屏层，因此 streamerMode 时仍显示全屏。
+ * 全屏 overlay 是否显示。
+ *
+ * 原实现里独立面板与全屏层**互斥**：一开独立面板就把整个全屏层关掉，于是留牌舞台、
+ * 竞技场评分舞台、对手手牌标记条、主播遮罩这些只存在于全屏层的东西一起没了——
+ * 双屏用户想要的只是「把卡组面板挪到副屏」，不是「放弃游戏画面上的一切」。
+ * 改为可并存：全屏层只按 overlayShouldShow 走，独立面板是额外的窗口而不是替代品。
+ * （面板本身在两处重复显示的问题由渲染层按 solo-panel 决定，不在这一层。）
  */
 export function fullscreenOverlayShouldShow(opts: {
   extraWindows: boolean;
   streamerMode: boolean;
   overlayShouldShow: boolean;
 }): boolean {
-  if (opts.extraWindows && !opts.streamerMode) return false;
   return opts.overlayShouldShow;
 }
 
@@ -125,9 +239,18 @@ export function isDevToolsToggleKey(input: { key?: string; type?: string }): boo
   return input.key === 'F12' && input.type === 'keyDown';
 }
 
-/** 托盘模式：非退出关闭改隐藏 */
-export function mainWindowCloseShouldHide(isQuitting: boolean, minimizeToTray: boolean): boolean {
-  return !isQuitting && minimizeToTray;
+/**
+ * 托盘模式：非退出关闭改隐藏。
+ * `trayPresent` 是硬前提——托盘建不出来时仍去隐藏，会得到一个「窗口没了、托盘也没有」
+ * 的僵尸进程（close 被 preventDefault，window-all-closed 永不触发，M-02 那一类）。
+ * 2026-09-19 缺省翻到 true 之后这条路径成了默认路径，所以前提必须显式传进来。
+ */
+export function mainWindowCloseShouldHide(
+  isQuitting: boolean,
+  minimizeToTray: boolean,
+  trayPresent: boolean,
+): boolean {
+  return !isQuitting && minimizeToTray && trayPresent;
 }
 
 /** inGame 且 myTurn 从 false→true 时任务栏闪烁 */
@@ -204,6 +327,65 @@ export function stateContentKey<T extends { seq: number; i18n?: unknown }>(
 /** 热键加速键：空白视为未配置 */
 export function overlayHotkeyAccel(raw: string | undefined | null): string {
   return raw?.trim() ?? '';
+}
+
+/* ────────────────── 热键组（O5）：主进程 → 悬浮层推送 ────────────────── */
+
+export const OVERLAY_HOTKEY_CHANNEL = 'overlay-hotkey';
+
+type OverlayHotkeyAction = 'toggle-lock' | 'toggle-panel' | 'next-deck';
+
+export interface OverlayHotkeyPayload {
+  action: OverlayHotkeyAction;
+  panel?: ExtraPanel;
+}
+
+/**
+ * 热键设置键 → 动作。
+ * toggle-lock 与 next-deck 的**权威动作在主进程**（改设置 / 换卡组），推送只是让悬浮层
+ * 能就地给一句反馈；toggle-panel 纯粹是渲染层的显隐，主进程只转发。
+ */
+export const OVERLAY_HOTKEY_BINDINGS: readonly {
+  setting:
+    | 'hotkeyToggleLock'
+    | 'hotkeyPanelDeck'
+    | 'hotkeyPanelOpp'
+    | 'hotkeyPanelBg'
+    | 'hotkeyPanelArena'
+    | 'hotkeyNextDeck';
+  payload: OverlayHotkeyPayload;
+}[] = [
+  { setting: 'hotkeyToggleLock', payload: { action: 'toggle-lock' } },
+  { setting: 'hotkeyPanelDeck', payload: { action: 'toggle-panel', panel: 'deck' } },
+  { setting: 'hotkeyPanelOpp', payload: { action: 'toggle-panel', panel: 'opp' } },
+  { setting: 'hotkeyPanelBg', payload: { action: 'toggle-panel', panel: 'bg' } },
+  { setting: 'hotkeyPanelArena', payload: { action: 'toggle-panel', panel: 'arena' } },
+  { setting: 'hotkeyNextDeck', payload: { action: 'next-deck' } },
+];
+
+/**
+ * 渲染层侧的入参校验（preload-overlay 内联同一口径）：推送通道虽然只来自主进程，
+ * 但 overlay.ts 拿到的 payload 仍要过一道形状检查，免得一个笔误把 panel 名当选择器用。
+ */
+export function parseOverlayHotkeyPayload(raw: unknown): OverlayHotkeyPayload | null {
+  const o = raw as { action?: unknown; panel?: unknown } | null;
+  const action = o?.action;
+  if (action !== 'toggle-lock' && action !== 'toggle-panel' && action !== 'next-deck') return null;
+  if (action !== 'toggle-panel') return { action };
+  const panel = o?.panel;
+  if (typeof panel !== 'string' || !(EXTRA_PANELS as readonly string[]).includes(panel))
+    return null;
+  return { action, panel: panel as ExtraPanel };
+}
+
+/** 卡组库里的下一套：当前不在库里（或库为空）时回到第一套 */
+export function nextDeckCode(
+  decks: readonly { code: string }[],
+  currentCode: string | undefined,
+): string | undefined {
+  if (!decks.length) return undefined;
+  const idx = decks.findIndex((d) => d.code === currentCode);
+  return decks[(idx + 1) % decks.length]?.code;
 }
 
 export function hasActiveTimer<T>(timer: T | null | undefined): timer is T {
@@ -366,7 +548,7 @@ export function lostWindowRebuildBudgetOk(
 }
 
 /** 可注入的窗口外形：测试用 EventEmitter 风格 fake，生产用 BrowserWindow */
-export interface RecoverableWindowLike {
+interface RecoverableWindowLike {
   on(event: string, listener: (...args: unknown[]) => void): void;
   webContents: {
     on(event: string, listener: (...args: unknown[]) => void): void;
@@ -381,7 +563,7 @@ export function attachLostWindowWatchers(
   win.webContents.on('render-process-gone', handlers.onRenderGone);
 }
 
-export interface LostWindowRebuildScheduler {
+interface LostWindowRebuildScheduler {
   now(): number;
   schedule(fn: () => void, ms: number): unknown;
   cancel(id: unknown): void;

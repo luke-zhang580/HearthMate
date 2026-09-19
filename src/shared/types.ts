@@ -13,7 +13,6 @@ export interface CardVM {
   /** 品质：1 金色 / 2 钻石 / 3 异画（无则普通） */
   premium?: number;
   /** 导入对手卡组且持有模型可信时：至少一张在手的百分比 */
-  holdChance?: number;
 }
 
 export interface CreatedCardVM {
@@ -30,7 +29,10 @@ export interface SideboardGroupVM {
   cards: CardVM[];
 }
 
-/** 我方当前手牌一张（对局中 turn>1）；来源提示字段缺省 = 本人牌库正常抽到 */
+/**
+ * 我方当前手牌一张（对局中 turn>1）。
+ * 悬浮层已不再展示我方手牌；此形状留给 HTTP 悬浮层 / 调试导出，不再逐帧上线。
+ */
 export interface OwnHandCardVM {
   cardId: string;
   name: string;
@@ -66,10 +68,6 @@ export interface DeckVM {
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
   mulliganHand?: CardLiteVM[];
-  /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION） */
-  hand?: OwnHandCardVM[];
-  /** 我方已盖下的奥秘（有 cardId）；对手隐藏奥秘走 secrets 助手 */
-  secrets?: CardLiteVM[];
   /**
    * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
    * 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。
@@ -79,9 +77,12 @@ export interface DeckVM {
    * 乱斗异形计数已观测（P3-26，超大手牌/牌库变体）：抽牌概率模型失真，
    * 渲染层应隐藏下一抽概率列（顶牌 % 与费用段概率）。本局粘性。
    */
-  drawOddsUnreliable?: boolean;
   /** 本机同牌表战绩（含卡组码不同的版本）；无对局缺省 */
   record?: { w: number; l: number; rate: number };
+  /** 我方牌库顶已知牌（挖掘 / 「置于牌库顶」效果），越靠前越先抽到（L4） */
+  topKnown: DeckKnownCardVM[];
+  /** 我方牌库底已知牌（挖掘置底等，L4） */
+  bottomKnown: DeckKnownCardVM[];
 }
 
 /** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */
@@ -158,6 +159,15 @@ export interface OppSummonedVM {
   markers?: TrackedMechanic[];
 }
 
+/**
+ * 牌库中身份已知的一张牌（L3/L4）。source 是知道它的原因；position 只在效果
+ * 显式指定了牌库顶 / 底时给出 'top' / 'bottom'，其余为日志里的原始序号。
+ */
+export interface DeckKnownCardVM extends CardLiteVM {
+  source: 'reveal' | 'joust' | 'copied' | 'shuffledByMe' | 'dredge';
+  position?: 'top' | 'bottom' | number;
+}
+
 export interface OppVM {
   klass?: string;
   name?: string;
@@ -177,17 +187,19 @@ export interface OppVM {
    * remaining 总和 = 物理牌库 + 未知来源（非生成）手牌、且无污染时，
    * 才可解释为「至少一张在手」超几何概率。生成牌未知槽不计入分子分母。
    */
-  holdModelReliable: boolean;
   /** 持有模型用的未知来源手牌张数；不可信时为 0 */
-  holdUnknownHand: number;
   /** 持有模型未结算池（remaining 总和）；不可信时为 0 */
-  holdPool: number;
   /** 本地原型匹配结果（疑似套路） */
   archetype?: { name: string; matchedCount: number; confidence?: number; ambiguous?: boolean };
   /** 未导入对手卡组时：命中原型的核心卡（已见/未见） */
   guess?: (CardLiteVM & { seen: boolean })[];
   /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
   history?: { wins: number; losses: number };
+  /**
+   * 对手牌库中身份已知的牌（L3）：揭示 / 斗蛐蛐 / 复制 / 我方洗入。
+   * 与 deck（导入卡组剩余推算）独立——即便没导入卡组码也可能有已知牌。
+   */
+  deckKnown: DeckKnownCardVM[];
 }
 
 export interface SecretCardVM {
@@ -287,6 +299,8 @@ export interface CardLiteVM {
   attack?: number;
   health?: number;
   mechanics?: string[];
+  /** 调度展示牌 ZONE_POSITION；贴牌舞台按此对齐，缺省则按费用排 */
+  pos?: number;
 }
 
 export interface DynamicRelatedVM {
@@ -600,19 +614,6 @@ export interface EffectsVM {
 }
 
 /** 本局仍在场上改变对局的牌（任务/地标/传说随从/泰坦）；无则 null */
-export type GameChangerReason = 'quest' | 'location' | 'legendary' | 'titan' | 'objective';
-
-export interface GameChangerVM {
-  cardId: string;
-  name: string;
-  cost: number;
-  reason: GameChangerReason;
-}
-
-export interface GameChangersVM {
-  mine: GameChangerVM[];
-  opp: GameChangerVM[];
-}
 
 /** 战绩/剪贴板里的战棋随从快照（字段与模拟器载荷对齐） */
 export interface MatchBgCombatMinion extends BgMinionTraits {
@@ -675,6 +676,12 @@ export interface BgBoardCardVM extends BgMinionTraits {
    * 来自 enchParent→enchCards；上限 8，供 pro 引擎 enchantments 建模。
    */
   enchantCardIds?: string[];
+  /**
+   * B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1（引擎
+   * BoardEnchantment.tagScriptDataNum1，如「获得 +N/+N」类附魔的 N）。
+   * 读不到的位置为 0。长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
+   */
+  enchantScriptNums?: number[];
 }
 
 /** 酒馆战棋：单次交手阵容快照 */
@@ -697,6 +704,8 @@ export interface BgSimResultVM {
   loss: number;
   unknown?: number;
   engine?: 'pro' | 'basic';
+  cardsFetchedAt?: number;
+  cardsStale?: boolean;
   avgDamageDealt?: number;
   minDamageDealt?: number;
   maxDamageDealt?: number;
@@ -711,20 +720,75 @@ export interface BgSimResultVM {
    * 存在乐观偏差（P3-31）。UI 应据此加提示标注。
    */
   trinketsUnknown?: boolean;
-  /** 最优站位搜索返回的我方顺序；缺省表示未搜索 */
-  bestMine?: { cardId: string; atk: number; health: number }[];
+  /** 最优站位：原输入 mine 的下标排列；缺省表示未搜索 */
+  bestMine?: number[];
+  /**
+   * B3：bestMine 是**启发式**结果——候选由简化引擎低迭代打分筛出（它不建模亡语召唤 /
+   * 光环 / 开战，而站位价值主要来自这些机制），官方引擎只复评前几名。
+   * UI 必须据此说明排序仅供参考，不得让用户以为是穷举最优。
+   */
+  bestMineHeuristic?: boolean;
   /** B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注 */
   proFallback?: boolean;
   /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */
   damageCapUnknown?: boolean;
+  /**
+   * 官方引擎的一局样本回放摘要（includeOutcomeSamples）：按占比最高的结局取一局，
+   * 压成「谁打谁 / 掉多少血 / 谁死了」的扁平步骤表。UI 折叠展示。
+   */
+  sample?: BgSimSampleVM;
+}
+
+/** 样本回放的单步 */
+export interface BgSimSampleStepVM {
+  type: string;
+  source?: string;
+  target?: string;
+  damage?: number;
+  deaths?: string[];
+}
+
+/** 一局样本回放摘要 */
+export interface BgSimSampleVM {
+  outcome: 'won' | 'lost' | 'tied';
+  steps: BgSimSampleStepVM[];
+  /** 步骤被截断（原始动作数超过上限） */
+  truncated?: boolean;
+}
+
+/**
+ * B4：模拟输入中被默认值顶替的未知项。
+ * 'oppGlobalInfo' 是结构性未知：对手招募阶段日志不可见，其引擎全局计数恒为 0。
+ */
+export type BgSimUnknownInput =
+  'myTier' | 'myHealth' | 'myHero' | 'oppTier' | 'oppHealth' | 'oppHero' | 'oppGlobalInfo';
+
+/** 英雄选择阶段的候选行：身份 + 云端场均（字段与 BgHeroVM 的云端段同名，便于共用合并函数） */
+export interface BgHeroPickVM {
+  heroCardId: string;
+  name: string;
+  /** Firestone 公开统计：场均名次（可选） */
+  avgPlace?: number;
+  /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  top4Pct?: number;
+  /** Firestone 公开统计：冠军率百分比 0–100（可选） */
+  top1Pct?: number;
+  /** Firestone 公开统计样本量 */
+  cloudN?: number;
 }
 
 /** 酒馆战棋：单个英雄行 */
 export interface BgHeroVM {
   heroCardId: string;
   name: string;
+  /** 展示用剩余生命（HEALTH − DAMAGE，不含护甲） */
   health: number;
   armor: number;
+  /**
+   * 有效生命（生命 − 伤害 + 护甲）。由主进程用与自动模拟、存活判定同一套算法算出，
+   * 手动模拟的生命输入应优先用它；生命未知或已出局时缺省。
+   */
+  effectiveHealth?: number;
   techLevel?: number;
   place?: number;
   /** 当前本地玩家；用于重摆时选择正确英雄/等级/生命 */
@@ -772,6 +836,16 @@ export interface BgVM {
    */
   simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury';
   /**
+   * B2：导致 `simUnsupportedReason==='trinket'` 的具体饰品（官方引擎 cardMappings 无实现）。
+   * 引擎卡表尚未就绪导致的保守 fail-close 不填——那属于「未知」，不该点名某张牌。
+   */
+  simUnsupportedTrinkets?: { cardId: string; name: string }[];
+  /**
+   * B4：本次模拟里被引擎默认值顶替的未知输入（酒馆等级→1 / 英雄生命→40 /
+   * 英雄身份→占位英雄 / 对手全局计数→全 0）。有值即说明结果带系统性偏差，UI 必须明示。
+   */
+  simUnknownInputs?: BgSimUnknownInput[];
+  /**
    * 伤害上限所需上下文；缺省时致死率必须隐藏。
    * partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）。
    */
@@ -807,16 +881,38 @@ export interface BgVM {
   hpCurve?: { turn: number; mine: number; opp?: number }[];
   /** 鲍勃商店随从（控制者为 Bob） */
   shop?: CardLiteVM[];
-  /** 官方榜命中的对手 MMR；未命中或缺网缺省 */
-  oppMmr?: { name: string; rating: number; rank?: number }[];
+  /**
+   * 官方榜命中的对手 MMR；未命中或缺网缺省。
+   * B9：approx=true 表示只按 `#` 前昵称匹配上（公开榜不返回 discriminator，现实中几乎恒为真），
+   * UI 必须标「疑似」，不得把可能张冠李戴的分数当事实。
+   */
+  oppMmr?: { name: string; rating: number; rank?: number; approx?: boolean }[];
+  /**
+   * 英雄选择阶段的候选英雄（叠云端 avgPlace/top4/top1）。
+   * 只在选人阶段有值；选定后清空。云端字段由 main 的 mergeBgHeroCloudStats 注入。
+   */
+  heroPicks?: BgHeroPickVM[];
 }
 
 /** 战棋随从池浏览器；非战棋对局为 null */
 export interface BgPoolVM {
   tiers: {
     tier: number;
-    minions: { cardId: string; name: string; races: string[]; seen?: number; remaining?: number }[];
+    minions: {
+      cardId: string;
+      name: string;
+      races: string[];
+      /** B1：**我方当前占用**的份数（金卡算 3），不是「本局见过的份数」 */
+      seen?: number;
+      /** 份数表未知（表外等级）或口径不可信（见 remainingDoubt）时缺省 */
+      remaining?: number;
+    }[];
   }[];
+  /**
+   * B1：「余 n」口径不可信的原因。'duo' = 每等级份数表是单人口径，Duos 另有一套，
+   * 用单人表去减会给出看着精确、实际系统性偏小的数字 → 隐藏数字并说明。
+   */
+  remainingDoubt?: 'duo';
 }
 
 export interface GameVM {
@@ -833,6 +929,8 @@ export interface GameVM {
   oppThinkSec: number;
   /** 开局先后手：coin=后手，play=先手；调度窗口未看全手牌时缺省，不猜 */
   coinPlay?: 'coin' | 'play';
+  /** STEP=BEGIN_MULLIGAN 期间为 true；进入 MAIN_* 回合后清除 */
+  duringMulligan?: boolean;
   /**
    * 本局 pending 事件缓冲曾溢出丢最旧（P3-25，超长 catchup + 极晚 localPlayer）：
    * 回放后的对局视图可能不完整，渲染层应显示警示。
@@ -864,6 +962,11 @@ export interface GameVM {
   oppSpellPower?: number;
   /** 本局开始墙钟（epoch ms）；catchup / 非对局时缺省 */
   matchStartedAt?: number;
+  /**
+   * 本局打出序列已超长被截断（L9）：依赖「最早打出」的生成池条件不再可全信，
+   * UI 据此标注不确定。正常对局缺省。
+   */
+  playTimelineTruncated?: true;
 }
 
 /** 发现/选择助手：当前 EntityChoices 候选 */
@@ -913,6 +1016,33 @@ export interface StoreIssue {
   dropped?: number;
   total?: number;
   detail?: string;
+}
+
+/** DIP（Electron 逻辑像素）矩形；与 BrowserWindow.setBounds 同形 */
+export interface DipRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 炉石窗口显示模式（侧车尽力判定，判不出为 unknown） */
+export type HsWindowMode = 'windowed' | 'borderless' | 'fullscreen' | 'unknown';
+
+/** 侧车跟窗快照（DIP）。`updatedAt` 只在内容真正变化时刷新，避免每帧抖动触发广播。 */
+export interface HsWindowVM {
+  /** 炉石客户区（悬浮层贴合此矩形） */
+  client: DipRect;
+  /** 所在显示器工作区；侧车未给 monitor 时缺省 */
+  monitorWork?: DipRect;
+  /** 炉石是否在前台；侧车未给时缺省（未知不隐藏，fail-open） */
+  foreground?: boolean;
+  minimized?: boolean;
+  mode?: HsWindowMode;
+  /** GetDpiForWindow，96 = 100% */
+  dpi?: number;
+  /** 主进程收到该快照的时刻（epoch ms） */
+  updatedAt: number;
 }
 
 export interface HsVM {
@@ -975,6 +1105,11 @@ export interface HsVM {
   cloudStatsUpdatedAt?: number;
   /** 本地最近一次成功抓取时间；状态页用它判断拉取完成，与 sourced 时间分开 */
   cloudStatsFetchedAt?: number;
+  /**
+   * 全部端点 stale 回落时，所用那份过期缓存的落盘时间。与 fetchedAt 严格分离：
+   * 它不是抓取时间，状态页应按「离线缓存（缓存于 …）」措辞展示，不得当作「更新于 …」。
+   */
+  cloudStatsStaleAt?: number;
   /** 实验性只读内存侧车状态；未启用时缺省 */
   memReader?: {
     attached: boolean;
@@ -994,12 +1129,31 @@ export interface HsVM {
     rankDetail?: RankDetail;
     /** 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名 */
     bgRaces?: string[];
+    /** 握手上报的侧车版本 / 偏移方案 / 能力清单（诊断包与状态页用；老侧车缺省） */
+    sidecarVersion?: string;
+    offsetsSchema?: string;
+    capabilities?: string[];
+    /** 协议 v2 §2：侧车实现（rust）与偏移表来源（embedded / file:<path>） */
+    sidecarImpl?: string;
+    offsetsSource?: string;
     /**
      * A-01 影响度量：侧车 m_draftDeck 帧按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数；
      * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）
      */
     arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
   };
+  /**
+   * 侧车上报的炉石窗口（协议 v2 §4）：矩形已由主进程经 screen.screenToDipRect 转成 DIP。
+   * 侧车未启用 / 未声明 hsWindow 能力 / 炉石窗口未找到时缺省——此时悬浮层回落到按显示器铺满。
+   */
+  hsWindow?: HsWindowVM;
+  /**
+   * 本地竞技场**全量**轮次数（不限赛季窗口）。
+   * 普通模式的侧栏靠它判断「这个人玩不玩竞技场」——只看 arenaSeason（近 30 天）的话，
+   * 只在更早赛季打过竞技场、近期战绩里又没有竞技场对局的用户，会看不到那个入口。
+   * 与 arenaSeason 同一次记忆化计算，不额外扫盘。
+   */
+  arenaRunsTotal?: number;
   /** 本赛季本地竞技场摘要 */
   arenaSeason?: {
     games: number;
@@ -1019,6 +1173,11 @@ export interface HsVM {
    * ARENA_SETS_* 白名单可能已过期；未降级或卡牌库未加载时缺省。i18n: builder.standardSetsStale
    */
   cardSetsDegraded?: boolean;
+  /**
+   * 冷启动日志追赶进度（L1）。追赶按 64 KiB 分块让出主线程，跨多个事件循环轮次完成；
+   * 期间状态页据此显示进度。空闲时缺省。phase: scan=定位对局锚点 / replay=分块回放。
+   */
+  catchup?: { phase: 'scan' | 'replay'; bytesDone: number; bytesTotal: number };
 }
 
 export interface CardsDbVM {
@@ -1030,6 +1189,13 @@ export interface CardsDbVM {
   relatedError?: { message: string; page?: number; attempts?: number };
   /** 本机 Firestone 解包 related 快照；未加载时缺省 */
   firestone?: { version: string; related: number };
+  /**
+   * 当前卡名数据的来源（D1）：'bundled' = 还在用随包快照、后台仍在拉最新卡库。
+   * 状态页据此区分「离线也能看卡名」与「已联网刷新」，不让快照冒充最新数据。
+   */
+  source?: 'bundled' | 'cache' | 'network';
+  /** 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）；未知时缺省 */
+  build?: number;
 }
 
 export interface OverlayPos {
@@ -1056,7 +1222,7 @@ export interface OverlayRatioPos extends OverlayPos {
 }
 /** 以像素记忆位置的悬浮层设置键 */
 export type OverlayPixelPosKey =
-  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosHandMarks';
+  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosMulligan';
 /** 以 0–1 屏幕比例记忆位置的悬浮层设置键（主播遮罩贴片） */
 export type OverlayRatioPosKey = 'overlayPosStreamerMask' | 'overlayPosStreamerMaskBg';
 
@@ -1076,9 +1242,7 @@ export interface AppSettings {
   /** 悬浮层模块：奥秘助手 */
   showSecrets: boolean;
   /** 悬浮层模块：对手手牌 chips */
-  showOppHand: boolean;
   /** 游戏画面顶部的对手手牌标记条 */
-  showOppHandMarks: boolean;
   /** 悬浮层模块：机制计数器 */
   showCounters: boolean;
   /** 各计数器双方 Auto/Always/Never；缺省全 auto */
@@ -1089,6 +1253,10 @@ export interface AppSettings {
   showTimer: boolean;
   /** 悬浮层模块：对手牌库推算 */
   showOppDeckGuess: boolean;
+  /** 我方记牌器主列表：已抽走的牌灰显留在原位（true，默认）还是整行隐藏（false） */
+  overlayShowDrawn: boolean;
+  /** 卡牌行右端显示「下一抽 %」（超几何；悬停给 2 / 3 抽内累计）。默认开 */
+  overlayDrawOdds: boolean;
   /** 悬浮层模块：场上持续物（武器/任务/地标） */
   showEffects: boolean;
   /** 悬浮层模块：场上随从入场序（亡语顺序参考；构筑） */
@@ -1109,16 +1277,33 @@ export interface AppSettings {
   overlayPosBg: OverlayPixelPos;
   /** 竞技场逐 pick 评分面板位置 */
   overlayPosArena: OverlayPixelPos;
+  /** 留牌助手贴牌舞台位置；{-1,-1} 表示用默认居中 */
+  overlayPosMulligan: OverlayPixelPos;
   /** 对手手牌标记条位置 */
-  overlayPosHandMarks: OverlayPixelPos;
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
+  /**
+   * 炉石不在前台时隐藏悬浮层（O1）。默认 true：Alt+Tab 出去后面板不该继续盖在别的窗口上。
+   * 主播模式（遮罩必须常驻）与悬浮层预览为例外；侧车读不到前台状态时不隐藏（fail-open）。
+   */
+  overlayHideWhenUnfocused: boolean;
   /** 我方回合开始时任务栏闪烁提醒 */
   notifyTurnFlash: boolean;
   /** 切换悬浮层的全局热键；空字符串=禁用 */
   hotkeyToggleOverlay: string;
+  /** 锁定 / 解锁鼠标穿透（O5）；空字符串=禁用 */
+  hotkeyToggleLock: string;
+  /** 逐面板显隐（O5）：我方卡组 / 对手 / 战棋 / 竞技场；空字符串=禁用 */
+  hotkeyPanelDeck: string;
+  hotkeyPanelOpp: string;
+  hotkeyPanelBg: string;
+  hotkeyPanelArena: string;
+  /** 切换到卡组库里的下一套卡组；空字符串=禁用 */
+  hotkeyNextDeck: string;
   /** 关闭主窗口时最小化到托盘而非退出 */
   minimizeToTray: boolean;
+  /** 启动时直接最小化到托盘（需同时开启 minimizeToTray） */
+  startMinimized: boolean;
   /** 开机自启 */
   autoLaunch: boolean;
   /** 监听剪贴板中的卡组码 */
@@ -1172,6 +1357,19 @@ export interface AppSettings {
   httpOverlayPort: number;
   /** 联网拉取 Firestone 公开环境统计（默认开启） */
   cloudStatsEnabled: boolean;
+  /**
+   * 演示模式（D5）：内置 data/meta-stats.json 是 `_sample: true` 的合成占位数。
+   * 默认关闭——云统计关掉时宁可空着留换建议与胜率，也不拿伪造数字上屏；
+   * 只有用户显式打开本开关（截图 / 演示）才让样本数据参与显示。
+   */
+  metaDemoMode: boolean;
+  /**
+   * 出网代理（M4）：system=跟随系统 / 企业策略 / PAC（默认）；direct=不走代理；
+   * manual=用 proxyUrl。生产的 fetch 是 Electron net.fetch，走 Chromium 网络栈才认这些。
+   */
+  proxyMode: 'system' | 'direct' | 'manual';
+  /** 手动代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080；仅 proxyMode=manual 生效 */
+  proxyUrl: string;
   /** 构筑云统计段位切片（白名单） */
   constructedRank: 'legend-diamond' | 'legend';
   /** 构筑云统计时间窗（白名单） */
@@ -1198,6 +1396,52 @@ export interface AppSettings {
   overlayPosStreamerMask: OverlayRatioPos;
   /** 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 表示用默认位置 */
   overlayPosStreamerMaskBg: OverlayRatioPos;
+  /* ───── 外观 / 皮肤（FINAL-SPEC v1.1 §7.5，全部扁平键：assertDataSettingsKnown 只认扁平） ───── */
+  /** 当前主题预设 id；`custom:<slug>` 表示用户槽，故是 str 而非 enum */
+  skinPreset: string;
+  /**
+   * 基底明暗；light 时 html[data-base="light"] 生效，悬浮层 alpha 由 JS 钳 ≥.55。
+   * `auto` = 跟随系统深浅色，由渲染层在注入 token 前解析成 dark / light。
+   */
+  skinBase: 'dark' | 'light' | 'auto';
+  /** 背景：纯色或图片，二选一 */
+  skinBgMode: 'color' | 'image';
+  /** 纯色背景色（#rgb / #rrggbb / #rrggbbaa） */
+  skinBgColor: string;
+  /** 图片背景：`asset:<file>`（随包只读）或 userData/skins 下的 file:// 路径；空串 = 未设置 */
+  skinBgImage: string;
+  /** 底图色罩强度 .3–.9（三处同值：简单层 range / SETTING_NUM_RANGES / 高级层 image.mask） */
+  skinBgMask: number;
+  /** 底图模糊 0–20px；只作用于底图自身，不模糊游戏画面 */
+  skinBgBlur: number;
+  /** 底图铺法 */
+  skinBgFit: 'cover' | 'contain' | 'tile';
+  /** 强调色（全产品唯一强调色） */
+  skinAccent: string;
+  /** 职业色表：WoW 职业色 / 卡框色 */
+  skinClassScheme: 'wow' | 'frame';
+  /** 色盲方案：替换 ok / err / sample 三色（warn 按方案例外处理） */
+  skinSemanticScheme: 'default' | 'deuteranopia' | 'tritanopia' | 'high-contrast';
+  /** 高级层 token JSON（≤64KB）；只在 validateSkin.ok 时落盘 */
+  skinAdvancedJson: string;
+
+  /* ───── 引导与提示（§5.2 / §6.13） ───── */
+  /** 五步就绪旅程是否走完；老用户由 v2→v3 迁移置 true */
+  onboardingDone: boolean;
+  /** 就绪旅程当前步 0–5 */
+  onboardingStep: number;
+  /** 信息量档位；老用户迁移为 'all'（不改现状） */
+  uiMode: 'normal' | 'expert';
+  /** 首启信息量改写前的设置快照（≤16KB），供「恢复上次设置」回滚 */
+  prevSettingsSnapshot: string;
+  /**
+   * 悬浮层教练提示已展示次数 0–9。
+   * **只由主进程经 IPC `overlayHintShown()` 自增**：悬浮层不在写入白名单里（§7.5）。
+   */
+  overlayHintsSeen: number;
+  /** 更新横幅「永久关闭」记住的版本号 */
+  lastSeenVersion: string;
+
   /**
    * 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
    * 由主进程迁移管线维护，渲染进程不可写。
@@ -1281,7 +1525,6 @@ export interface AppState {
   counters: CountersVM | null;
   effects: EffectsVM | null;
   /** 本局关键牌摘要；无则 null */
-  gameChangers: GameChangersVM | null;
   /** 发现/三选；无进行中的选择时为 null */
   discover: DiscoverVM | null;
   /** 今日会话；无战绩时仍给出 0-0 */
@@ -1304,6 +1547,9 @@ export interface AppState {
       wrReliable?: boolean;
       mullKeepReliable?: boolean;
       mullWrReliable?: boolean;
+      wrSliced?: boolean;
+      mullKeepSliced?: boolean;
+      mullWrSliced?: boolean;
     }
   > | null;
   /** 逐卡逐指标来源；部分云字段合并时用于正确标注保留的本地字段。 */
@@ -1325,6 +1571,13 @@ export interface AppState {
     /** 任一云端点降级（网络/结构校验失败）：UI 挂"数据源异常"徽标（P2-20c）。
      *  即使全部端点无数据，云开启且降级时本对象也会以 { degraded: true } 形态存在 */
     degraded?: boolean;
+    /**
+     * 本地原型库（data/archetypes.json）标注的补丁与上游当前补丁主版本不一致（D12）：
+     * 对手原型识别可能整体失准，UI 应提示「原型库待更新」。信息不全时不下结论、不置位。
+     */
+    archetypesStale?: boolean;
+    /** 本地原型库标注的补丁号（如 `36.2`）；只在 archetypesStale 为真时随之下发，供状态页文案填空 */
+    archetypesPatch?: string;
     archetypes?: Record<string, { wr: number; n: number }>;
     constructed?: {
       source: 'Firestone';
@@ -1400,6 +1653,8 @@ export interface MatchSummary extends MatchSummaryBucket {
       { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
     >;
   };
+  /** 统计范围（D4）：'active' = 仅活动集，'all' = 含已归档历史；缺省按 'active' 解读 */
+  scope?: 'active' | 'all';
 }
 
 export interface SavedDeck {
@@ -1509,6 +1764,8 @@ export interface SimMinion extends BgMinionTraits {
    * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
    */
   enchantCardIds?: string[];
+  /** B5：与 enchantCardIds 逐下标对齐的 tagScriptDataNum1；长度不符即整体丢弃 */
+  enchantScriptNums?: number[];
 }
 
 /* ---------------- 共享基础形状（E-08 / E-14；追加于文件末尾，避免移动既有声明） ---------------- */
@@ -1546,4 +1803,15 @@ export interface BgMinionTraits {
   cleave?: boolean;
   /** 超级风怒：一轮攻击 4 次 */
   megaWindfury?: boolean;
+  /**
+   * B5：与 enchantCardIds 逐下标对齐的 TAG_SCRIPT_DATA_NUM_1（引擎
+   * BoardEnchantment.tagScriptDataNum1）。长度不符即整体丢弃，不错配到别的附魔上。
+   */
+  enchantScriptNums?: number[];
+  /**
+   * 同上，第二个数值（引擎 BoardEnchantment.tagScriptDataNum2）。
+   * 两个数一起才构成一对「攻击/生命」：血宝石附魔就是 num1 记攻、num2 记血，
+   * 只传 num1 会让引擎按 +N/+0 结算，时光扭曲野猪人一类复制血宝石总量的卡直接算错。
+   */
+  enchantScriptNums2?: number[];
 }

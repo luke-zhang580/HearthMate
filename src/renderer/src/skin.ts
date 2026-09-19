@@ -1,0 +1,241 @@
+/**
+ * 皮肤注入器（FINAL-SPEC v1.1 §7.5 「主窗」/「悬浮层」两个注入点）。
+ *
+ * 纯逻辑在 `shared/skin.ts`（主窗 / 悬浮层 / 测试共用）；本文件只做三件事：
+ *   ① 把 token 表逐键写到 `documentElement.style`；
+ *   ② 维护随皮肤联动的宿主属性（`data-base` / `data-class-scheme` / `color-scheme` / `--panel-alpha`）；
+ *   ③ 首屏前从 localStorage 预写上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）。
+ *
+ * 回退开关：`skin.enabled=false`（localStorage `hm.skin.enabled`）时完全不注入，
+ * 界面退回 tokens.css 的静态默认值（§9.5）。
+ */
+import {
+  clampPanelAlpha,
+  deriveSimple,
+  skinToCssVars,
+  validateSkin,
+  type SkinHost,
+  type SkinJson,
+  type SkinSettings,
+} from '../../shared/skin.js';
+
+/**
+ * 系统深浅色偏好。Electron 会把宿主 OS 的主题透给 Chromium，所以 matchMedia 够用，
+ * 不必为此再开一条 nativeTheme IPC。取不到（旧宿主 / 测试环境无 matchMedia）时按深色算。
+ */
+export function prefersLightScheme(): boolean {
+  try {
+    return window.matchMedia?.('(prefers-color-scheme: light)').matches === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 已注册的系统主题监听：同一窗口只挂一次 */
+let schemeListenerBound = false;
+
+/**
+ * 系统深浅色切换时回调。`skinBase === 'auto'` 的窗口靠它跟随——
+ * 媒体查询本身只能改 CSS，而本仓库的颜色全走 JS 注入的 token，必须重算一遍。
+ */
+export function onSystemSchemeChange(cb: () => void): void {
+  if (schemeListenerBound) return;
+  let mql: MediaQueryList | undefined;
+  try {
+    mql = window.matchMedia?.('(prefers-color-scheme: light)');
+  } catch {
+    return;
+  }
+  if (!mql?.addEventListener) return;
+  schemeListenerBound = true;
+  mql.addEventListener('change', () => cb());
+}
+
+const CACHE_KEY = 'hm.skin.vars';
+const CACHE_META_KEY = 'hm.skin.meta';
+const ENABLED_KEY = 'hm.skin.enabled';
+
+/** 上一次注入的键集合：换皮肤时要把这次没写的键删掉，否则旧值会残留 */
+let lastKeys: string[] = [];
+
+function readLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* 隐私模式 / 配额满：缓存只是防闪色的优化，失败不影响功能 */
+  }
+}
+
+/** §9.5 回退开关 */
+function skinEnabled(): boolean {
+  return readLocal(ENABLED_KEY) !== 'false';
+}
+
+/** 逐键写 `--hm-*`，并清掉上一批里这次不再出现的键 */
+function applySkin(vars: Record<string, string>): void {
+  const root = document.documentElement;
+  for (const key of lastKeys) if (!(key in vars)) root.style.removeProperty(key);
+  for (const [key, value] of Object.entries(vars)) root.style.setProperty(key, value);
+  lastKeys = Object.keys(vars);
+}
+
+export interface SkinApplyInput extends SkinSettings {
+  /** 悬浮层不透明度（主窗也要读：外观组的滑杆与 `.skin-preview` 同源） */
+  overlayOpacity: number;
+}
+
+interface SkinApplyResult {
+  skin: SkinJson;
+  vars: Record<string, string>;
+  /** 高级层校验 / hue 守卫 / 对比度兜底产生的回退原因行（§7.8） */
+  warnings: string[];
+  errors: string[];
+}
+
+/**
+ * 简单层 + 高级层 → 生效皮肤。
+ * 顺序即 §7.8 的三层回退：预设打底 → 简单层 → 高级层（`validateSkin.ok` 才采纳）。
+ */
+function resolveSkin(s: SkinApplyInput): SkinApplyResult {
+  const simple = deriveSimple(s, prefersLightScheme());
+  const advanced = validateSkin(s.skinAdvancedJson || '{}', simple);
+  const skin = advanced.ok ? advanced.skin : simple;
+  const warnings = [...advanced.warnings];
+  const vars = skinToCssVars(skin, currentHost(), { warnings });
+  return { skin, vars, warnings, errors: advanced.errors };
+}
+
+/** 本文档是哪个宿主：`overlay.html` 写了 `data-host="overlay"`，独立面板窗另加 `body.solo-panel` */
+function currentHost(): SkinHost {
+  if (document.documentElement.dataset.host !== 'overlay') return 'main';
+  return document.body.classList.contains('solo-panel') ? 'solo' : 'overlay';
+}
+
+/**
+ * 应用皮肤。主窗在 render 循环的设置指纹守卫后调用；悬浮层在写 `--panel-alpha` 的同一处调用。
+ * @returns 回退原因，供设置页外观组渲染 `.note.warn`
+ */
+export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
+  const result = resolveSkin(s);
+  if (!skinEnabled()) return result;
+
+  const root = document.documentElement;
+  const light = result.skin.base === 'light';
+  // 浅 / 深：tokens.css 的 B 段挂在 html[data-base="light"] 上
+  if (light) root.dataset.base = 'light';
+  else delete root.dataset.base;
+  root.dataset.classScheme = result.skin.semantic.classScheme;
+  root.dataset.semanticScheme = result.skin.semantic.semanticScheme;
+  // 测试锁保留 `html, body { color-scheme: dark }` 字面，浅色时 html 与 body 都要写，
+  // 只写 html 覆盖不到 body 上那条同等特异性的声明（§7.5）
+  root.style.colorScheme = light ? 'light' : '';
+  if (document.body) document.body.style.colorScheme = light ? 'light' : '';
+
+  applySkin(result.vars);
+
+  // 悬浮层 alpha 钳制：CSS 下限永远是字面 .4，浅色 / 高对比 / 主播干净的更高下限在这里生效
+  if (currentHost() !== 'main') {
+    root.style.setProperty(
+      '--panel-alpha',
+      String(clampPanelAlpha(s.overlayOpacity, s.skinPreset, result.skin.base)),
+    );
+  }
+
+  const image = result.vars['--hm-panel-image'] ?? 'none';
+  toggleBgImage(image !== 'none');
+  if (image !== 'none') probeBgImage(image);
+
+  writeLocal(CACHE_KEY, JSON.stringify(result.vars));
+  writeLocal(
+    CACHE_META_KEY,
+    JSON.stringify({ base: result.skin.base, classScheme: result.skin.semantic.classScheme }),
+  );
+  return result;
+}
+
+/** 底图层的开关类（主窗 `body::before/::after`、悬浮层 `.panel::before/::after` 都由它驱动） */
+function toggleBgImage(on: boolean): void {
+  document.body?.classList.toggle('has-bg-image', on);
+}
+
+let probedUrl = '';
+let onImageFailed: ((url: string) => void) | undefined;
+
+/** 注册底图加载失败回调（§7.6：回退纯色 + toast warn「背景图加载失败，已改用纯色」） */
+export function onSkinImageFailed(cb: (url: string) => void): void {
+  onImageFailed = cb;
+}
+
+/** `url("…")` → 裸 URL */
+function unwrapUrl(value: string): string {
+  const m = /^url\(["']?(.*?)["']?\)$/.exec(value.trim());
+  return m ? m[1]! : '';
+}
+
+/** 探测底图是否真的能加载；失败就摘掉底图层并通知调用方（§7.6 / §7.8） */
+function probeBgImage(cssValue: string): void {
+  const url = unwrapUrl(cssValue);
+  if (!url || url === probedUrl) return;
+  probedUrl = url;
+  const img = new Image();
+  img.onerror = (): void => {
+    if (probedUrl !== url) return;
+    toggleBgImage(false);
+    document.documentElement.style.setProperty('--hm-panel-image', 'none');
+    onImageFailed?.(url);
+  };
+  img.src = url;
+}
+
+/**
+ * 首屏预写（§5.1 / §11-15）：在 render 跑起来之前用上次生效的 token 铺一遍，
+ * 避免「先闪默认深灰再变成用户皮肤」。缓存损坏时静默跳过。
+ */
+export function primeSkinFromCache(): void {
+  if (!skinEnabled()) return;
+  const raw = readLocal(CACHE_KEY);
+  if (!raw) return;
+  try {
+    const vars = JSON.parse(raw) as unknown;
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return;
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(vars as Record<string, unknown>)) {
+      // 只认我们自己写的键名，防被篡改的 localStorage 注入任意 CSS 属性
+      if (/^--hm-[a-z0-9-]+$/.test(k) && typeof v === 'string' && v.length <= 200) clean[k] = v;
+    }
+    applySkin(clean);
+    const meta = JSON.parse(readLocal(CACHE_META_KEY) ?? '{}') as {
+      base?: string;
+      classScheme?: string;
+    };
+    if (meta.base === 'light') {
+      document.documentElement.dataset.base = 'light';
+      document.documentElement.style.colorScheme = 'light';
+    }
+    if (meta.classScheme === 'frame') document.documentElement.dataset.classScheme = 'frame';
+  } catch {
+    /* 缓存损坏：正常走 render 的注入 */
+  }
+}
+
+/** 设置页「全部重置外观」用：把注入痕迹清干净，回到 tokens.css 静态默认 */
+export function clearSkin(): void {
+  const root = document.documentElement;
+  for (const key of lastKeys) root.style.removeProperty(key);
+  lastKeys = [];
+  delete root.dataset.base;
+  delete root.dataset.classScheme;
+  delete root.dataset.semanticScheme;
+  root.style.colorScheme = '';
+  if (document.body) document.body.style.colorScheme = '';
+  toggleBgImage(false);
+  writeLocal(CACHE_KEY, '');
+}

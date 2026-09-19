@@ -1,5 +1,6 @@
 /**
- * 规则表一致性（C-12）：6 张硬编码卡牌 id 表 × HearthstoneJSON 快照夹具。
+ * 规则表一致性（C-12）：6 张卡牌 id 表 × HearthstoneJSON 快照夹具。
+ * 表本身已外置到 data/rules/*.json（本文件经各模块的导出读到的就是 JSON 内容）；
  * 夹具由 scripts/build-rule-fixture.mjs 生成，只含表内 id；表里新增一个夹具没有的 id
  * 就会在这里报警——先对着 HSJSON 核实，再重生成夹具。
  */
@@ -9,8 +10,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ALL_RULE_TABLES, allRuleCardIds } from '../hs/ruleTables';
 import type { RuleTable } from '../hs/ruleMeta';
-import { GENPOOL_RULES, MANUAL_GENPOOL, genPoolNeedsKlass } from '../hs/outFinder';
-import { GENERATED_GENPOOL } from '../hs/genPoolGenerated';
+import {
+  GENERATED_GENPOOL,
+  GENPOOL_RULES,
+  MANUAL_GENPOOL,
+  genPoolNeedsKlass,
+} from '../hs/outFinder';
 import { DRAW_POOL_RULES, POOL_RULES, poolKindOf } from '../hs/poolRules';
 import { SECRET_MANUAL_ONLY_IDS, SECRET_TRIGGER_CONDITIONS, SECRET_TRIGGERS } from '../hs/secrets';
 import { SPECIAL_COUNTER_IDS } from '../../shared/counters.js';

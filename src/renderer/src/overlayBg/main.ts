@@ -3,22 +3,27 @@
  */
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt, tOr } from '../shared/i18n.js';
+import { setTip, setTipKv } from '../ui/tip.js';
+import { cardArtTileCss, svgIcon } from '../shared/dom.js';
 import { bgRound } from '../overlayMath.js';
 import {
   bgEnvRowShouldShow,
   bgHeroHpText,
-  bgHeroPlacePrefix,
   bgRecentBoards,
   bgShopCompletesTriple,
-  bgTierStars,
   bgTrinketNames,
-  hsArtTileCss,
   latestHeroBoard,
 } from '../../../shared/overlay.js';
 import { tribesForDisplay } from '../../../shared/bgTribes.js';
 import { host } from './state.js';
 import { renderBgLastCombatSection } from './combat.js';
 
+/**
+ * 英雄行里的新节点抬到 `.shade` 之上。
+ * overlay.css 只给 `.bg-mark / .name / .bg-meta` 写了 `position: relative; z-index: 1`，
+ * 而 `.shade` 是 absolute，会盖住新增的静态子节点（名次 tile / 头像 / 圆点 / 箭头）。
+ * 本轮不改 CSS，故在 TS 里内联抬层；CSS 补上同名规则后可删。
+ */
 /** 战棋主区：环境行 + 英雄列表 + 上次战斗（写入 #bg-main，不碰随从池宿主） */
 export function renderBgMain(bg: BgVM): void {
   host.$('#bg-title').textContent = t('overlay.bgTitle');
@@ -28,63 +33,104 @@ export function renderBgMain(bg: BgVM): void {
 
   // 头部下方：异常 / 饰品 / 本局种族（无数据不渲染）
   renderBgEnvRow(body, bg);
+  // 选人阶段：候选英雄 + 云端场均。决策发生在选之前，数据必须在这时候就在屏上
+  renderBgHeroPicks(body, bg);
 
   // 空态占位：刚进战棋、英雄列表还没解析出来时不留一块空面板
   if (bg.heroes.length === 0) {
-    const ph = document.createElement('div');
-    ph.className = 'placeholder';
-    ph.textContent = tOr('bg.waiting', '…');
-    body.append(ph);
+    // §6.13：空态统一走 .waiting-card 结构（图标 + 标题 + 状态行）
+    const card = document.createElement('div');
+    card.className = 'waiting-card';
+    const head = document.createElement('div');
+    head.className = 'head';
+    head.append(svgIcon('i-status'));
+    const title = document.createElement('span');
+    title.textContent = t('overlay.bgTitle');
+    head.append(title);
+    const state = document.createElement('div');
+    state.className = 'state';
+    state.textContent = tOr('bg.waiting', '…');
+    card.append(head, state);
+    body.append(card);
   }
 
   for (const h of bg.heroes) {
     const row = document.createElement('div');
-    row.className = 'bg-hero-row' + (h.isNextOpponent ? ' next-opp' : '');
+    row.className = 'bg-hero-row' + (h.isNextOpponent ? ' next-opp' : '') + (h.isMine ? ' me' : '');
     if (h.heroCardId) {
       row.dataset.cardId = h.heroCardId;
-      row.style.backgroundImage = hsArtTileCss(h.heroCardId);
+      row.style.backgroundImage = cardArtTileCss(h.heroCardId);
     }
     const shade = document.createElement('div');
     shade.className = 'shade';
 
-    const mark = document.createElement('div');
-    mark.className = 'bg-mark';
-    mark.textContent = h.isNextOpponent ? '▶' : '';
-    mark.title = h.isNextOpponent ? t('bg.nextOpp') : '';
+    // 名次 tile 20×20（§6.11 ②）：第 1 名 ok 底 + i-star-f、1–4 top4、5–8 err-soft。
+    // 名次未解析时不建 tile，不留空胶囊。
+    const p = h.place;
+    const place = p != null ? document.createElement('div') : null;
+    if (place && p != null) {
+      place.className = 'bg-place ' + (p === 1 ? 'top1' : p <= 4 ? 'top4' : 'bottom');
+      if (p === 1) place.append(svgIcon('i-star-f', 'ic xs'));
+      else {
+        const n = document.createElement('span');
+        n.textContent = String(p);
+        place.append(n);
+      }
+      setTip(place, fmt('matches.bgPlace', { n: p }));
+    }
+
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    if (h.heroCardId) avatar.style.backgroundImage = cardArtTileCss(h.heroCardId);
 
     const name = document.createElement('div');
     name.className = 'name';
-    name.textContent = `${bgHeroPlacePrefix(h.place)}${h.name}`;
-    name.title = h.name;
+    name.textContent = h.name;
+    setTip(name, h.name);
 
-    // 对手已获得饰品：整行与名字 title 追加饰品名列表（日志可见时才有）
+    // 对手已获得饰品：整行与名字 tooltip 追加饰品名列表（日志可见时才有）
     if (h.trinkets && h.trinkets.length > 0) {
-      const trinketLine = `${t('bg.trinkets')}: ${bgTrinketNames(h.trinkets)}`;
-      row.title = trinketLine;
-      name.title = `${h.name}\n${trinketLine}`;
+      const trinketLine = bgTrinketNames(h.trinkets);
+      setTipKv(row, [[t('bg.trinkets'), trinketLine]], h.name);
+      setTipKv(name, [[t('bg.trinkets'), trinketLine]], h.name);
     }
 
     const meta = document.createElement('div');
     meta.className = 'bg-meta';
     const hp = document.createElement('span');
+    hp.className = 'hp' + (h.health + h.armor < 15 ? ' low' : '');
     hp.textContent = bgHeroHpText(h.health, h.armor);
     meta.append(hp);
     if (h.techLevel != null) {
+      // 酒馆等级不是警告：胶囊字 --hm-text 700，星字符改 i-tier-up 图标（§6.11 ②）
       const tier = document.createElement('span');
       tier.className = 'bg-tier';
-      tier.textContent = bgTierStars(h.techLevel);
-      tier.title = fmt('bg.tier', { n: h.techLevel });
+      tier.append(svgIcon('i-tier-up', 'ic xs'));
+      const lvl = document.createElement('span');
+      lvl.textContent = String(h.techLevel);
+      tier.append(lvl);
+      const ups = h.tierUps ?? [];
+      if (ups.length > 0) {
+        // 胶囊右小字：最近一次升本回合；全部历史进 data-tip 键值表
+        const up = document.createElement('span');
+        up.className = 'up bg-tier-ups';
+        up.append(svgIcon('i-chevron-up', 'ic xs'));
+        const turn = document.createElement('span');
+        turn.textContent = String(bgRound(ups[ups.length - 1]!.turn));
+        up.append(turn);
+        tier.append(up);
+        setTipKv(
+          tier,
+          ups.map((u) => [`T${u.tier}`, fmt('bg.turnLabel', { n: bgRound(u.turn) })]) as [
+            string,
+            string,
+          ][],
+          fmt('bg.tier', { n: h.techLevel }),
+        );
+      } else {
+        setTip(tier, fmt('bg.tier', { n: h.techLevel }));
+      }
       meta.append(tier);
-    }
-    if (h.tierUps && h.tierUps.length > 0) {
-      const up = document.createElement('span');
-      up.className = 'bg-tier-ups';
-      const last = h.tierUps[h.tierUps.length - 1]!;
-      up.textContent = fmt('bg.tierUp', { tier: last.tier, turn: bgRound(last.turn) });
-      up.title = h.tierUps
-        .map((u) => fmt('bg.tierUp', { tier: u.tier, turn: bgRound(u.turn) }))
-        .join('\n');
-      meta.append(up);
     }
     // Firestone 公开场均（设置开启且有数据时）。
     // top1/top4 在缺 placementDistribution 时为 undefined：只在有限数时展示，杜绝 NaN%/0% 误导。
@@ -109,11 +155,26 @@ export function renderBgMain(bg: BgVM): void {
           time: liveState()?.settings.bgTimeSlice ?? 'last-patch',
         }),
       );
-      cloud.title = details.join('\n');
+      setTip(cloud, details.join(' · '));
       meta.append(cloud);
     }
 
-    row.append(shade, mark, name, meta);
+    row.append(shade);
+    // 抬到 .shade 之上由 overlay.css 的 .bg-hero-row 抬层规则负责，不再就地写 style
+    if (place) row.append(place);
+    row.append(avatar, name);
+    if (h.isMine) {
+      // 自己那行：实心圆点标记（行本体走 .me 的左缘线）
+      const dot = document.createElement('span');
+      dot.className = 'me-dot';
+      row.append(dot);
+    }
+    if (h.isNextOpponent) {
+      const nextIc = svgIcon('i-arrow-right-f', 'ic next-ic');
+      setTip(nextIc, t('bg.nextOpp'));
+      row.append(nextIc);
+    }
+    row.append(meta);
 
     // 悬停展开交手阵容：最近一次 + 最近 2–3 次历史 + 交手次数
     const hasLast = !!(h.lastBoard && h.lastBoard.length > 0);
@@ -187,6 +248,109 @@ export function renderBgMain(bg: BgVM): void {
   renderBgLastCombatSection(body);
 }
 
+/** 金币行文案（建与 patch 共用，避免两处拼法漂移） */
+function bgGoldRowText(bg: BgVM): string {
+  return [
+    bg.gold != null ? fmt('bg.gold', { n: bg.gold }) : '',
+    bg.goldNext != null ? fmt('bg.goldNext', { n: bg.goldNext }) : '',
+    bg.bloodGemAtk != null || bg.bloodGemHealth != null
+      ? fmt('bg.bloodGem', { atk: bg.bloodGemAtk ?? 0, hp: bg.bloodGemHealth ?? 0 })
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** 血线柱状条：整行子节点重建（最多十几根柱子，比整建面板便宜两个数量级） */
+function fillBgHpCurve(
+  row: HTMLElement,
+  curve: readonly { turn: number; mine: number; opp?: number }[],
+): void {
+  row.innerHTML = '';
+  const maxHp = Math.max(1, ...curve.map((p) => Math.max(p.mine, p.opp ?? 0)));
+  for (const p of curve) {
+    const col = document.createElement('span');
+    col.className = 'bg-hp-col';
+    const mineBar = document.createElement('i');
+    mineBar.className = 'mine';
+    mineBar.style.height = `${Math.round((p.mine / maxHp) * 100)}%`;
+    col.append(mineBar);
+    if (p.opp != null) {
+      const oppBar = document.createElement('i');
+      oppBar.className = 'opp';
+      oppBar.style.height = `${Math.round((p.opp / maxHp) * 100)}%`;
+      col.append(oppBar);
+    }
+    row.append(col);
+  }
+}
+
+/**
+ * 数值 patch（docs/12 §4.4）：结构指纹不变、只有金币 / 血宝石 / 血线数值变了时走这里，
+ * 不再 `innerHTML=''` 整建英雄列表。宿主节点不在（结构其实变了）→ 返回 false，
+ * 由调用方退回整建，宁可多建一次也不能让面板停在旧数字上。
+ */
+export function patchBgMainValues(bg: BgVM): boolean {
+  const body = host.bgPanel?.querySelector('#bg-main');
+  if (!body) return false;
+  const goldRow = body.querySelector('.bg-gold-row');
+  const hasGold =
+    bg.gold != null || bg.goldNext != null || bg.bloodGemAtk != null || bg.bloodGemHealth != null;
+  if (hasGold !== !!goldRow) return false;
+  if (goldRow) goldRow.textContent = bgGoldRowText(bg);
+  const curveRow = body.querySelector('.bg-hp-curve');
+  const hasCurve = !!bg.hpCurve?.length;
+  if (hasCurve !== !!curveRow) return false;
+  if (curveRow && bg.hpCurve) fillBgHpCurve(curveRow as HTMLElement, bg.hpCurve);
+  return true;
+}
+
+/**
+ * 英雄选择阶段的候选表：每行「英雄名 · 场均 · 前四 · 冠军 · 样本量」。
+ * 云端缺数据时显式写「无云端数据」，不留空行让人以为是 0。
+ */
+function renderBgHeroPicks(body: HTMLElement, bg: BgVM): void {
+  const picks = bg.heroPicks;
+  if (!picks?.length) return;
+  const block = document.createElement('div');
+  block.className = 'bg-env';
+  const head = document.createElement('div');
+  head.className = 'sep';
+  head.textContent = t('bg.heroPicks');
+  setTip(head, t('bg.heroPicksHint'));
+  block.append(head);
+  for (const pick of picks) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-races';
+    row.dataset.cardId = pick.heroCardId;
+    const name = document.createElement('span');
+    name.className = 'bg-env-label';
+    name.textContent = pick.name;
+    row.append(name);
+    const stat = document.createElement('span');
+    const avg =
+      typeof pick.avgPlace === 'number' && Number.isFinite(pick.avgPlace)
+        ? pick.avgPlace
+        : undefined;
+    if (avg == null) {
+      stat.textContent = t('bg.heroPickNoData');
+    } else {
+      const bits = [fmt('cloud.avgPlace', { n: avg.toFixed(2) })];
+      if (typeof pick.top4Pct === 'number' && Number.isFinite(pick.top4Pct)) {
+        bits.push(fmt('cloud.top4', { n: pick.top4Pct.toFixed(1) }));
+      }
+      if (typeof pick.top1Pct === 'number' && Number.isFinite(pick.top1Pct)) {
+        bits.push(fmt('cloud.top1', { n: pick.top1Pct.toFixed(1) }));
+      }
+      if (pick.cloudN != null) bits.push(fmt('meta.sampleN', { n: pick.cloudN }));
+      stat.textContent = bits.join(' · ');
+    }
+    row.append(stat);
+    block.append(row);
+  }
+  body.append(block);
+}
+
 /** 战棋环境信息：异常名（悬停大图）+ 饰品小行 + 种族 chips；无数据不渲染 */
 function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   const hasAnomaly = !!bg.anomaly;
@@ -240,7 +404,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
       chip.className = 'bg-env-trinket';
       chip.dataset.cardId = tr.cardId;
       chip.textContent = tr.name;
-      chip.title = tr.name;
+      setTip(chip, tr.name);
       row.append(chip);
     }
     env.append(row);
@@ -253,8 +417,8 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     lab.className = 'bg-env-label';
     lab.textContent = t(tribes.approx ? 'bg.races' : 'bg.tribes');
     if (tribes.approx) {
-      lab.title = t('bg.racesApprox');
-      row.title = t('bg.racesApprox');
+      setTip(lab, t('bg.racesApprox'));
+      setTip(row, t('bg.racesApprox'));
     }
     row.append(lab);
     for (const race of tribes.races) {
@@ -272,15 +436,15 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
     lab.textContent = t('bg.tripleNear');
-    lab.title = t('bg.tripleNearHint');
-    row.title = t('bg.tripleNearHint');
+    setTip(lab, t('bg.tripleNearHint'));
+    setTip(row, t('bg.tripleNearHint'));
     row.append(lab);
     for (const m of bg.triplesNear) {
       const chip = document.createElement('span');
       chip.className = 'bg-env-trinket';
       chip.dataset.cardId = m.cardId;
       chip.textContent = m.name;
-      chip.title = m.name;
+      setTip(chip, m.name);
       row.append(chip);
     }
     env.append(row);
@@ -288,37 +452,16 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   if (hasGold) {
     const row = document.createElement('div');
-    row.className = 'bg-env-races';
-    const bits = [
-      bg.gold != null ? fmt('bg.gold', { n: bg.gold }) : '',
-      bg.goldNext != null ? fmt('bg.goldNext', { n: bg.goldNext }) : '',
-      bg.bloodGemAtk != null || bg.bloodGemHealth != null
-        ? fmt('bg.bloodGem', { atk: bg.bloodGemAtk ?? 0, hp: bg.bloodGemHealth ?? 0 })
-        : '',
-    ].filter(Boolean);
-    row.textContent = bits.join(' · ');
+    // 数值行给稳定类名：结构不变时按类名原位 patch，不整建面板（见 patchBgMainValues）
+    row.className = 'bg-env-races bg-gold-row';
+    row.textContent = bgGoldRowText(bg);
     env.append(row);
   }
   if (hasCurve && bg.hpCurve) {
     const row = document.createElement('div');
     row.className = 'bg-hp-curve';
-    row.title = t('bg.hpCurve');
-    const maxHp = Math.max(1, ...bg.hpCurve.map((p) => Math.max(p.mine, p.opp ?? 0)));
-    for (const p of bg.hpCurve) {
-      const col = document.createElement('span');
-      col.className = 'bg-hp-col';
-      const mineBar = document.createElement('i');
-      mineBar.className = 'mine';
-      mineBar.style.height = `${Math.round((p.mine / maxHp) * 100)}%`;
-      col.append(mineBar);
-      if (p.opp != null) {
-        const oppBar = document.createElement('i');
-        oppBar.className = 'opp';
-        oppBar.style.height = `${Math.round((p.opp / maxHp) * 100)}%`;
-        col.append(oppBar);
-      }
-      row.append(col);
-    }
+    setTip(row, t('bg.hpCurve'));
+    fillBgHpCurve(row, bg.hpCurve);
     env.append(row);
   }
   if (hasShop && bg.shop) {
@@ -335,7 +478,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
       chip.textContent = m.name;
       if (bgShopCompletesTriple(m.cardId, bg.triplesNear)) {
         chip.classList.add('want');
-        chip.title = t('bg.shopTriple');
+        setTip(chip, t('bg.shopTriple'));
       }
       row.append(chip);
     }
@@ -344,8 +487,12 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   if (hasMmr && bg.oppMmr) {
     const row = document.createElement('div');
     row.className = 'bg-env-races';
+    // B9：公开榜只返回昵称、跨区重名取首条 → 只按昵称匹配上的分数标「疑似」
     row.textContent = bg.oppMmr
-      .map((m) => fmt('bg.oppMmr', { name: m.name, n: m.rating }))
+      .map((m) => {
+        const text = fmt('bg.oppMmr', { name: m.name, n: m.rating });
+        return m.approx ? `${text}（${t('bg.oppMmrApprox')}）` : text;
+      })
       .join(' · ');
     env.append(row);
   }

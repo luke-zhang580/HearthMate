@@ -10,8 +10,6 @@ import {
   extraPanelSavedIsSentinel,
   EXTRA_PANEL_BOUNDS_SAVE_MS,
   overlayBoundsMatchWorkArea,
-  parseHsWindowCenter,
-  hsWindowCenterKnown,
   resolveExtraPanelBounds,
 } from '../windowBounds';
 
@@ -90,15 +88,6 @@ test('overlayBoundsMatchWorkArea：四边完全相等才算已贴合', () => {
   assert.equal(overlayBoundsMatchWorkArea(current, wa), true);
   assert.equal(overlayBoundsMatchWorkArea({ ...current, x: 101 }, wa), false);
   assert.equal(overlayBoundsMatchWorkArea({ ...current, height: 599 }, wa), false);
-});
-
-test('parseHsWindowCenter：合法 JSON 取中心；脏输出拒绝', () => {
-  assert.deepEqual(parseHsWindowCenter('{"x": 640, "y": 360}'), { x: 640, y: 360 });
-  assert.equal(parseHsWindowCenter('not json'), undefined);
-  assert.equal(parseHsWindowCenter('{"x": "nope", "y": 1}'), undefined);
-  assert.equal(parseHsWindowCenter('{"x": 1}'), undefined);
-  assert.equal(hsWindowCenterKnown({ x: 1, y: 2 }), true);
-  assert.equal(hsWindowCenterKnown(undefined), false);
 });
 
 test('extraPanelBoundsPatch：width/height 写成设置里的 w/h', () => {

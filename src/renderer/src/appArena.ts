@@ -3,9 +3,21 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { picksToCurve } from '../../shared/curve.js';
-import { t, fmt, tOr, fmtOr } from './shared/i18n.js';
+import { t, fmt, tOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
-import { mkCurveChart } from './appDeckLib.js';
+import {
+  mkBadge,
+  mkChip,
+  mkCurveChart,
+  mkIcon,
+  mkKlassTile,
+  mkMetric,
+  mkNote,
+  wrShapeClass,
+} from './appDeckLib.js';
+import { deepLinkSetting } from './ui/deepLink.js';
+import { setTip, setTipKv } from './ui/tip.js';
+import { toast, setButtonLoading } from './ui/toast.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader, onAsync } from './shared/dom.js';
 import { withTileLoader } from './shared/tileLoader.js';
@@ -15,7 +27,7 @@ import { arenaPanelSlice } from '../../shared/fpSlices.js';
 import { arenaSeasonHighWinRuns } from '../../shared/arena.js';
 import { arenaSynergyI18nKey } from '../../shared/overlay.js';
 
-export interface AppArenaHost {
+interface AppArenaHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   mkDeckRow(opts: CardRowOpts): HTMLElement;
@@ -50,6 +62,70 @@ let arenaRefCollapsed = false;
 
 /** 竞技场缓存拉取版本号 */
 let arenaRev = 0;
+
+/**
+ * 三选一候选行下行的 mini stat（§5.6）：11px tabular「标签 值」，
+ * 正值 `.pos` / 负值 `.neg` + 形状。主窗没有这几个类的着色规则（只有悬浮层有），
+ * 所以颜色就地写 token，形状仍是主通道（§3.8）。
+ */
+/** 大样本压缩成 1.2k / 3.4M：行内格子只有一两个字的余量（U9） */
+function compactCount(n: number): string {
+  if (!Number.isFinite(n)) return '';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(n));
+}
+
+function mkOfferStat(
+  label: string,
+  value: string,
+  tone: '' | 'pos' | 'neg' = '',
+  shape: '' | 'good' | 'bad' | 'neutral' = '',
+  /** 样本量尾注：跟在数值后面的小一号灰字，不另占一格（U9） */
+  sample?: number,
+): HTMLElement {
+  const el = document.createElement('span');
+  el.className = ['arena-offer-stat', tone, shape ? `shape ${shape}` : '']
+    .filter(Boolean)
+    .join(' ');
+  el.textContent = `${label} ${value}`;
+  if (sample != null && Number.isFinite(sample) && sample > 0) {
+    const n = document.createElement('i');
+    n.className = 'arena-stat-n';
+    n.textContent = compactCount(sample);
+    setTip(n, fmt('meta.sampleN', { n: sample }));
+    el.append(n);
+  }
+  // 字号 / 数字对齐 / pos-neg 配色都在 main.css 的 .arena-offer-stat，不再就地写 style
+  el.style.whiteSpace = 'nowrap';
+  return el;
+}
+
+/**
+ * 把一行 `.hm-cardrow` 改成 44px 两行（§5.6）：宝石保持整行高，
+ * 名字 / 计数 / 徽章进上行，mini stat 进下行。
+ * 布局在 main.css 的 `.arena-offer-body` / `.arena-offer-line1` / `.arena-offer-line2`——
+ * 这里原先逐条写 element.style，样式散在 TS 里既改不动也查不到。
+ */
+function makeTwoLineRow(row: HTMLElement, line1Extra: HTMLElement[], stats: HTMLElement[]): void {
+  row.classList.add('hm-cardrow', 'two-line');
+  const body = document.createElement('div');
+  body.className = 'arena-offer-body';
+  const line1 = document.createElement('div');
+  line1.className = 'arena-offer-line1';
+  const line2 = document.createElement('div');
+  line2.className = 'arena-offer-line2';
+  for (const cls of ['.name', '.cnt', '.pct']) {
+    const el = row.querySelector<HTMLElement>(cls);
+    if (el) line1.append(el);
+  }
+  line1.append(...line1Extra);
+  line2.append(...stats);
+  body.append(line1);
+  if (stats.length) body.append(line2);
+  row.append(body);
+}
 
 /* ---------- 竞技场页 ---------- */
 /** 展示张数：有权威 deck 用 deck 合计（Firestone DeckList），否则用 picks。 */
@@ -90,7 +166,7 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
   modeLab.textContent = t('arena.mode.choose');
   const mode = document.createElement('select');
   mode.className = 'arena-mode-select';
-  mode.title = t('arena.mode.choose');
+  setTip(mode, t('arena.mode.choose'));
   mode.setAttribute('aria-label', t('arena.mode.choose'));
   for (const [value, label] of [
     ['normal', t('arena.mode.normal')],
@@ -110,6 +186,9 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     ph.selected = true;
     ph.disabled = true;
     mode.prepend(ph);
+    // 未选模式（§5.6）：warn 边 + `i-warn-f`，提醒这一轮的统计口径还没定
+    modeWrap.classList.add('warn');
+    modeLab.prepend(mkIcon('i-warn-f', 'ic sm'));
   }
   modeWrap.append(modeLab, mode);
   onAsync(mode, 'change', async () => {
@@ -144,6 +223,7 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
   wrap.className = 'arena-offer';
   const title = document.createElement('div');
   title.className = 'arena-offer-title';
+  title.textContent = t('arena.offerTitle');
   const offerHead = currentArenaOffer(run);
   // tEnum：缺译时显示原始职业名而不是裸 class.X 键（R-21）
   const ctxLabel =
@@ -152,97 +232,169 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       : offerHead?.cards.length
         ? t('arena.statsGlobal')
         : '';
-  title.textContent = ctxLabel ? `${t('arena.offerTitle')} · ${ctxLabel}` : t('arena.offerTitle');
+  // 样本口径进标题右侧的 chip（§4.2「聚合估算 / 样本」一律 chip 承载）
+  if (ctxLabel) title.append(mkChip(ctxLabel, 'sample'));
   wrap.append(title);
 
   const offer = currentArenaOffer(run);
   if (!offer?.cards.length) {
-    const empty = document.createElement('p');
-    empty.className = 'empty-state empty-state-inline';
-    if (!liveState()?.settings.memoryReaderEnabled) empty.textContent = t('arena.offerNeedMemory');
-    else if (!liveState()?.settings.cloudStatsEnabled)
-      empty.textContent = t('arena.offerNeedCloud');
-    else empty.textContent = t('arena.offerWaiting');
-    wrap.append(empty);
+    // 三种空态各带深链（§5.6 / §4.2）：侧车未开 / 云统计关 → info +「去开启」；等待选牌 → unknown
+    if (!liveState()?.settings.memoryReaderEnabled) {
+      wrap.append(
+        mkNote('info', t('arena.offerNeedMemory'), {
+          label: t('act.enable'),
+          onClick: () => deepLinkSetting('set-memory-reader'),
+        }),
+      );
+    } else if (!liveState()?.settings.cloudStatsEnabled) {
+      wrap.append(
+        mkNote('info', t('arena.offerNeedCloud'), {
+          label: t('act.enable'),
+          onClick: () => deepLinkSetting('set-cloud-stats'),
+        }),
+      );
+    } else {
+      wrap.append(mkNote('unknown', t('arena.offerWaiting')));
+    }
     return wrap;
   }
 
   const list = document.createElement('div');
   list.className = 'deck-list arena-picks arena-offer-list';
   for (const p of offer.cards) {
-    let pct = '';
-    let pctClass = '';
-    if (p.wr != null && Number.isFinite(p.wr)) {
-      pct = fmt('cloud.wr', { n: Math.round(p.wr) });
-      pctClass = wrTone(p.wr);
-    }
     const row = ui.mkDeckRow({
       cost: p.cost,
       name: p.name || p.cardId,
-      right: p.recommended
-        ? t('arena.offerRecommended')
-        : p.rankScore != null
-          ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) })
-          : '',
-      pct,
-      pctClass,
+      right: p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
       cardId: p.cardId,
     });
+    // 通道 ⑤：推荐行整行 1px ok inset（CSS 已有），推荐胶囊占 pct 槽
     if (p.recommended) row.classList.add('arena-offer-best');
     if (p.lowData) row.classList.add('arena-offer-low-data');
+    if (p.isPackageCard) row.classList.add('arena-offer-package');
+
+    const line1: HTMLElement[] = [];
+    if (p.recommended) {
+      row.querySelector('.pct')?.remove();
+      line1.push(mkBadge(t('arena.offerRecommended'), 'ok'));
+    }
+    // 低样本（§4.2）：○ +「样本少」，**数值不变灰**
+    if (p.lowData) line1.push(mkBadge(t('state.lowSample'), 'sample'));
+    // 协同原先也只在 tooltip 里，而选牌时它恰恰要跟卡名一起看；取首个，其余折成 +N（U9）
+    if (p.synergies?.length) {
+      const first = tOr(arenaSynergyI18nKey(p.synergies[0]!), p.synergies[0]!);
+      const extra = p.synergies.length - 1;
+      const chip = mkChip(extra > 0 ? `${first} +${extra}` : first);
+      chip.classList.add('arena-offer-synergy');
+      setTip(
+        chip,
+        `${t('arena.synergyLabel')}: ${p.synergies
+          .map((x) => tOr(arenaSynergyI18nKey(x), x))
+          .join(', ')}`,
+      );
+      line1.push(chip);
+    }
     if (p.isPackageCard) {
-      row.classList.add('arena-offer-package');
       const mark = document.createElement('span');
       mark.className = 'arena-offer-package-mark';
       mark.textContent = t('arena.offerPackage');
-      row.append(mark);
+      line1.push(mark);
     }
-    const pctEl = row.querySelector('.pct') as HTMLElement | null;
-    if (pctEl && p.wr != null) {
-      const source = p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr');
-      const bits = [
-        source,
-        p.n != null ? fmt('meta.sampleN', { n: p.n }) : '',
-        p.playedWr != null
-          ? `${t('arena.refPlayedWr')} ${Math.round(p.playedWr)}%${p.playedN != null ? ` (${p.playedN})` : ''}`
-          : '',
-        p.pickRate != null ? `${t('arena.refPickRate')} ${Math.round(p.pickRate)}%` : '',
-        p.pickRateHighWins != null
-          ? `${t('arena.refPickRateHigh')} ${Math.round(p.pickRateHighWins)}%`
-          : '',
-        p.pickRateImpact != null
-          ? fmt('arena.offerPickRateImpact', { n: p.pickRateImpact.toFixed(1) })
-          : '',
-        p.deckImpact != null ? fmt('arena.offerDeckImpact', { n: p.deckImpact.toFixed(1) }) : '',
-        p.projectedDeckScore != null
-          ? fmt('arena.offerProjected', { n: p.projectedDeckScore.toFixed(1) })
-          : '',
-        p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
-        p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
-        p.synergies?.length
-          ? fmt('arena.offerSynergy', {
-              n: p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
-            })
-          : '',
-        p.lowData ? t('arena.offerLowData') : '',
-      ].filter(Boolean);
-      pctEl.title = bits.join(' · ');
+
+    // 下行四格：入组 / 抽到胜率 · 选取率 · 对套牌影响 · 6+胜选取率
+    const stats: HTMLElement[] = [];
+    if (p.wr != null && Number.isFinite(p.wr)) {
+      stats.push(
+        mkOfferStat(
+          p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
+          fmt('cloud.wr', { n: p.wr.toFixed(1) }),
+          '',
+          wrShapeClass(p.wr),
+          // 样本量原先只在 tooltip 里；它是胜率可信度的前提，跟着胜率一起上行内（U9）
+          p.n ?? undefined,
+        ),
+      );
     }
     if (p.pickRate != null && Number.isFinite(p.pickRate)) {
-      const pr = document.createElement('span');
-      pr.className = 'arena-ref-pr';
-      pr.textContent = `${Math.round(p.pickRate)}%`;
-      pr.title = t('arena.refPickRate');
-      row.append(pr);
+      stats.push(
+        mkOfferStat(t('arena.offerPickRateLabel'), fmt('cloud.wr', { n: Math.round(p.pickRate) })),
+      );
     }
+    if (p.deckImpact != null && Number.isFinite(p.deckImpact)) {
+      const v = p.deckImpact;
+      stats.push(
+        mkOfferStat(
+          t('arena.offerDeckImpactLabel'),
+          `${v > 0 ? '+' : ''}${v.toFixed(2)}`,
+          v > 0 ? 'pos' : v < 0 ? 'neg' : '',
+          v > 0 ? 'good' : v < 0 ? 'bad' : 'neutral',
+        ),
+      );
+    }
+    if (p.pickRateHighWins != null && Number.isFinite(p.pickRateHighWins)) {
+      stats.push(
+        mkOfferStat(
+          t('arena.offerPickRateHighLabel'),
+          fmt('cloud.wr', { n: Math.round(p.pickRateHighWins) }),
+        ),
+      );
+    }
+    makeTwoLineRow(row, line1, stats);
+
+    // 原先压在 `.pct` title 里的十二段说明改键值表（§5.6 / §6.10）
+    const kv: [string, string][] = [];
+    if (p.wr != null) {
+      kv.push([
+        p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
+        fmt('cloud.wr', { n: p.wr.toFixed(1) }),
+      ]);
+    }
+    if (p.n != null) kv.push([t('arena.sampleLabel'), String(p.n)]);
+    if (p.playedWr != null) {
+      kv.push([
+        t('arena.refPlayedWr'),
+        p.playedN != null
+          ? `${Math.round(p.playedWr)}% (${p.playedN})`
+          : fmt('cloud.wr', { n: Math.round(p.playedWr) }),
+      ]);
+    }
+    if (p.pickRate != null) {
+      kv.push([t('arena.refPickRate'), fmt('cloud.wr', { n: Math.round(p.pickRate) })]);
+    }
+    if (p.pickRateHighWins != null) {
+      kv.push([t('arena.refPickRateHigh'), fmt('cloud.wr', { n: Math.round(p.pickRateHighWins) })]);
+    }
+    if (p.pickRateImpact != null) {
+      kv.push([t('arena.pickRateImpactLabel'), p.pickRateImpact.toFixed(1)]);
+    }
+    if (p.deckImpact != null) {
+      kv.push([t('arena.offerDeckImpactLabel'), p.deckImpact.toFixed(1)]);
+    }
+    if (p.projectedDeckScore != null) {
+      kv.push([t('arena.projectedLabel'), p.projectedDeckScore.toFixed(1)]);
+    }
+    if (p.rankScore != null) {
+      kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
+    }
+    if (p.deckAdj) kv.push([t('arena.deckAdjLabel'), String(p.deckAdj)]);
+    if (p.synergies?.length) {
+      kv.push([
+        t('arena.synergyLabel'),
+        p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
+      ]);
+    }
+    if (p.lowData) kv.push([t('state.lowSample'), t('arena.offerLowData')]);
+    if (kv.length) setTipKv(row, kv, p.name || p.cardId);
     list.append(row);
   }
   wrap.append(list);
   if (!offer.cards.some((c) => c.wr != null) && !liveState()?.settings.cloudStatsEnabled) {
-    const hint = document.createElement('p');
-    hint.className = 'empty-state empty-state-inline';
-    hint.textContent = t('arena.offerNeedCloud');
-    wrap.append(hint);
+    wrap.append(
+      mkNote('info', t('arena.offerNeedCloud'), {
+        label: t('act.enable'),
+        onClick: () => deepLinkSetting('set-cloud-stats'),
+      }),
+    );
   }
   return wrap;
 }
@@ -255,9 +407,14 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   const head = document.createElement('button');
   head.type = 'button';
   head.className = 'arena-ref-head';
+  head.setAttribute('aria-expanded', String(!arenaRefCollapsed));
   const title = document.createElement('span');
   title.className = 'arena-ref-title';
-  title.textContent = `${arenaRefCollapsed ? '▸' : '▾'} ${t('arena.refTitle')}`;
+  // 折叠箭头用图标，不用 ▸ / ▾ 字符（§2.4）
+  title.append(mkIcon(arenaRefCollapsed ? 'i-chevron-right' : 'i-chevron-down', 'ic sm'));
+  const titleText = document.createElement('span');
+  titleText.textContent = t('arena.refTitle');
+  title.append(titleText);
   const sub = document.createElement('span');
   sub.className = 'arena-ref-sub';
   const statsMode =
@@ -278,40 +435,42 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   body.className = 'arena-ref-body';
   const cards = run.refCards;
   if (!cards || !cards.length) {
-    const empty = document.createElement('p');
-    empty.className = 'empty-state empty-state-inline';
-    empty.textContent = t('arena.refEmpty');
-    body.append(empty);
+    body.append(mkNote('unknown', t('arena.refEmpty')));
   } else {
     const list = document.createElement('div');
     list.className = 'deck-list arena-picks arena-ref-list';
-    for (const p of cards) {
+    // ≤30 行（§5.6）：参考列表只是旁证，不做无限长表
+    for (const p of cards.slice(0, 30)) {
+      const wrLabel = p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr');
       const row = ui.mkDeckRow({
         cost: p.cost,
         name: p.name || p.cardId,
         right: '',
         pct: fmt('cloud.wr', { n: Math.round(p.wr) }),
-        pctClass: wrTone(p.wr),
+        pctClass: `${wrTone(p.wr)} shape ${wrShapeClass(p.wr)}`,
         cardId: p.cardId,
       });
-      const pct = row.querySelector('.pct') as HTMLElement | null;
-      if (pct) {
-        const source = p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr');
-        const samples = [
-          p.n > 0 && Number.isFinite(p.n) ? fmt('meta.sampleN', { n: p.n }) : '',
-          p.offeredN > 0 && Number.isFinite(p.offeredN)
-            ? fmt('arena.offeredN', { n: p.offeredN })
-            : '',
-        ].filter(Boolean);
-        pct.title = [source, ...samples].join(' · ');
+      const kv: [string, string][] = [[wrLabel, fmt('cloud.wr', { n: Math.round(p.wr) })]];
+      // 参考榜原先页面上只有一个胜率百分比，样本与选取率全压在 tooltip 里：
+      // 鼠标不悬停就判断不了这个胜率可不可信。改成与候选行一致的两行形态，
+      // 下行给带标签的 mini stat（U9）。
+      const stats: HTMLElement[] = [];
+      if (p.n > 0 && Number.isFinite(p.n)) {
+        kv.push([t('arena.sampleLabel'), String(p.n)]);
+        stats.push(mkOfferStat(t('arena.sampleLabel'), compactCount(p.n)));
       }
       if (p.pickRate != null && Number.isFinite(p.pickRate)) {
-        const pr = document.createElement('span');
-        pr.className = 'arena-ref-pr';
-        pr.textContent = `${Math.round(p.pickRate)}%`;
-        pr.title = t('arena.refPickRate');
-        row.append(pr);
+        kv.push([t('arena.refPickRate'), fmt('cloud.wr', { n: Math.round(p.pickRate) })]);
+        stats.push(
+          mkOfferStat(t('arena.refPickRate'), fmt('cloud.wr', { n: Math.round(p.pickRate) })),
+        );
       }
+      if (p.offeredN > 0 && Number.isFinite(p.offeredN)) {
+        kv.push([t('arena.offeredLabel'), String(p.offeredN)]);
+        stats.push(mkOfferStat(t('arena.offeredLabel'), compactCount(p.offeredN)));
+      }
+      makeTwoLineRow(row, [], stats);
+      setTipKv(row, kv, p.name || p.cardId);
       list.append(row);
     }
     body.append(list);
@@ -344,39 +503,112 @@ export function renderArena(): void {
   const contentScroll = ui.$('#content').scrollTop;
   // 竞技场列表可达数千行卡牌：tile 背景懒加载（P2-15c）；作用域槽位 try/finally 保证出口恢复（R-08）
   arenaTiles.reset();
+  bindArenaRetry();
   withTileLoader(arenaTiles, () => renderArenaContent(state));
   restoreScrollTop(ui.$('#content'), contentScroll);
   ui.reconcileMainCardPop();
 }
 
+/**
+ * 右栏三个 host（§5.6 两列 8/4）都要每轮清空，缺 host 的旧壳退回主列表，内容不丢（铁律 5）。
+ */
+function sideHost(id: string, fallback: HTMLElement): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) return fallback;
+  el.innerHTML = '';
+  return el;
+}
+
+/** 赛季摘要四格 `.metric.mini`（§5.6）：本季场次 / W-L / 场均胜 / 最高胜 */
+function mkArenaSeasonMetrics(season: NonNullable<AppState['hs']['arenaSeason']>): HTMLElement {
+  const bar = document.createElement('div');
+  bar.className = 'arena-season metric-row';
+  const games = mkMetric(t('arena.seasonGamesLabel'), String(season.games));
+  setTip(games, fmt('arena.seasonGames', { n: season.games }));
+  const record = mkMetric(
+    t('nav.matches'),
+    fmt('arena.record', { w: season.wins, l: season.losses }),
+  );
+  const avg = mkMetric(
+    t('arena.seasonAvgWinsLabel'),
+    season.avgWins != null ? String(season.avgWins) : '',
+    season.avgScore != null ? fmt('arena.seasonAvgScore', { n: season.avgScore }) : undefined,
+  );
+  if (season.avgWins != null) setTip(avg, fmt('arena.seasonAvgWins', { n: season.avgWins }));
+  const high = mkMetric(
+    t('arena.seasonHighWinsLabel'),
+    season.highWins ? String(season.highWins) : '',
+  );
+  if (season.highWins) setTip(high, fmt('arena.seasonHighWins', { n: season.highWins }));
+  bar.append(games, record, avg, high);
+  return bar;
+}
+
+/** 职业梯队一行（§5.6）：名次 + 20px 职业 tile + 职业名 + 胜率（wrTone + 形状）+ 100px 细条 */
+function mkLadderRow(
+  i: number,
+  row: { playerClass: string; games: number; wins: number; wr: number },
+): HTMLElement {
+  const klassKey = row.playerClass.toUpperCase();
+  const klass = tEnum('class', klassKey);
+  const line = document.createElement('div');
+  line.className = 'row arena-ladder-row';
+  const rank = document.createElement('span');
+  rank.className = 't-3 arena-ladder-rank';
+  rank.textContent = String(i + 1);
+  const name = document.createElement('span');
+  name.className = 'arena-ladder-name';
+  name.textContent = klass;
+  const wr = document.createElement('span');
+  wr.className = `shape ${wrShapeClass(row.wr)} ${wrTone(row.wr)} arena-ladder-wr`;
+  wr.textContent = fmt('cloud.wr', { n: row.wr.toFixed(1) });
+  const track = document.createElement('span');
+  track.className = 'bar-track arena-ladder-track';
+  const fill = document.createElement('span');
+  // 配色跟着 wrTone 类走（main.css 的 .bar-fill.wr-*），这里只剩「多长」这一个动态量
+  fill.className = `bar-fill ${wrTone(row.wr)} arena-ladder-fill`;
+  fill.style.width = `${Math.max(0, Math.min(100, row.wr))}%`;
+  track.append(fill);
+  line.append(rank, mkKlassTile(klassKey, 'md'), name, wr, track);
+  setTipKv(
+    line,
+    [
+      [t('matches.metric.winrate'), fmt('cloud.wr', { n: row.wr.toFixed(1) })],
+      [t('matches.metric.games'), String(row.games)],
+      [t('matches.filter.won'), String(row.wins)],
+    ],
+    klass,
+  );
+  return line;
+}
+
 function renderArenaContent(state: AppState): void {
-  const list = ui.$('#arena-list');
-  const empty = ui.$('#arena-empty');
-  const legend = ui.$('#arena-legend');
+  const list = document.getElementById('arena-list');
+  if (!list) return;
+  const empty = document.getElementById('arena-empty');
+  const emptyErr = document.getElementById('arena-empty-err');
+  const legend = document.getElementById('arena-legend');
   list.innerHTML = '';
-  // 拉取失败：空态位显示失败文案（R-06）；正常时恢复 data-i18n 的空态文案
-  empty.style.display = arenaCache.length ? 'none' : '';
-  empty.textContent = arenaLoadError ? t('arena.loadFailed') : t('arena.empty');
-  empty.classList.toggle('err', arenaLoadError);
-  legend.classList.toggle('hidden', !arenaCache.length);
+  const has = arenaCache.length > 0;
+  // 两份空态壳按加载结果切换（§5.6）：有缓存时失败只在列表顶上挂一行 `.note.err`，不吞列表
+  empty?.classList.toggle('hidden', has || arenaLoadError);
+  emptyErr?.classList.toggle('hidden', !arenaLoadError || has);
+  legend?.classList.toggle('hidden', !has);
+  if (arenaLoadError && has) {
+    list.append(
+      mkNote('err', t('arena.loadFailed'), {
+        label: t('act.retry'),
+        onClick: () => void maybeRefetchArena(true),
+      }),
+    );
+  }
 
   // 赛季摘要单源：主进程随 get-arena-runs 计算并经 state.hs.arenaSeason 下发（R-12）
   const season = state.hs.arenaSeason;
-  if (season && season.games > 0) {
-    const bar = document.createElement('div');
-    bar.className = 'arena-season';
-    bar.textContent = [
-      fmt('arena.seasonGames', { n: season.games }),
-      fmt('arena.record', { w: season.wins, l: season.losses }),
-      season.avgWins != null ? fmt('arena.seasonAvgWins', { n: season.avgWins }) : '',
-      season.avgScore != null ? fmt('arena.seasonAvgScore', { n: season.avgScore }) : '',
-      season.highWins ? fmt('arena.seasonHighWins', { n: season.highWins }) : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    list.append(bar);
-  }
+  const seasonHost = sideHost('arena-season-host', list);
+  if (season && season.games > 0) seasonHost.append(mkArenaSeasonMetrics(season));
 
+  const ladderHost = sideHost('arena-class-ladder-host', list);
   const ladders = state.cloud?.arenaClasses;
   if (ladders && (ladders.underground?.length || ladders.normal?.length)) {
     const mkLadder = (
@@ -389,18 +621,8 @@ function renderArenaContent(state: AppState): void {
       const h = document.createElement('h3');
       h.textContent = `${t('arena.classLadder')} · ${t(titleKey)}`;
       box.append(h);
-      for (const row of rows.slice(0, 12)) {
-        const line = document.createElement('div');
-        line.className = 'row';
-        const klass = tEnum('class', row.playerClass.toUpperCase());
-        line.textContent = fmt('arena.classLadderLine', {
-          klass,
-          wr: row.wr.toFixed(1),
-          n: row.games,
-        });
-        box.append(line);
-      }
-      list.append(box);
+      rows.slice(0, 12).forEach((row, i) => box.append(mkLadderRow(i, row)));
+      ladderHost.append(box);
     };
     mkLadder('arena.classLadderUg', ladders.underground);
     mkLadder('arena.classLadderNormal', ladders.normal);
@@ -410,6 +632,7 @@ function renderArenaContent(state: AppState): void {
   const high = arenaSeasonHighWinRuns(arenaCache, season?.startTs ?? 0).sort(
     (a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0),
   );
+  const highHost = sideHost('arena-high-wins-host', list);
   if (high.length) {
     const wrap = document.createElement('div');
     wrap.className = 'arena-high-wins';
@@ -444,7 +667,7 @@ function renderArenaContent(state: AppState): void {
       });
       wrap.append(row);
     }
-    list.append(wrap);
+    highHost.append(wrap);
   }
 
   // 列表很长时默认只渲染前 N 条，减轻 DOM 压力
@@ -466,12 +689,18 @@ function renderArenaContent(state: AppState): void {
     const hero = document.createElement('div');
     hero.className = 'arena-run-hero';
     hero.textContent = run.heroName || run.heroCardId || t('arena.hero'); // arenaHeroLabel
-    hero.title = hero.textContent;
+    setTip(hero, hero.textContent);
     const rec = document.createElement('div');
     rec.className = 'arena-run-record';
-    rec.textContent = fmt('arena.record', { w: run.wins, l: run.losses });
+    // W-L 胶囊（§5.6）：≥7 胜 ok / ≤3 胜 err，套分跟在后面
+    const recPill = document.createElement('span');
+    recPill.className = `pill${run.wins >= 7 ? ' ok' : run.wins <= 3 && run.done ? ' err' : ''}`;
+    recPill.textContent = fmt('arena.record', { w: run.wins, l: run.losses });
+    rec.append(recPill);
     if (run.score != null) {
-      rec.textContent += ` · ${fmt('arena.runScore', { n: run.score.toFixed(1) })}`;
+      const score = document.createElement('span');
+      score.textContent = ` ${fmt('arena.runScore', { n: run.score.toFixed(1) })}`;
+      rec.append(score);
     }
     if (!run.done) {
       const badge = document.createElement('span');
@@ -500,10 +729,7 @@ function renderArenaContent(state: AppState): void {
     card.append(picksTitle);
 
     if (!run.picks.length) {
-      const none = document.createElement('p');
-      none.className = 'empty-state empty-state-inline';
-      none.textContent = t('arena.noPicks');
-      card.append(none);
+      card.append(mkNote('unknown', t('arena.noPicks')));
       list.append(card);
       continue;
     }
@@ -515,7 +741,7 @@ function renderArenaContent(state: AppState): void {
       let pct = '';
       if (p.wr != null && Number.isFinite(p.wr)) {
         pct = fmt('cloud.wr', { n: Math.round(p.wr) });
-        pctClass = wrTone(p.wr);
+        pctClass = `${wrTone(p.wr)} shape ${wrShapeClass(p.wr)}`;
       }
       const row = ui.mkDeckRow({
         cost: p.cost,
@@ -525,25 +751,27 @@ function renderArenaContent(state: AppState): void {
         pctClass,
         cardId: p.cardId,
       });
-      const pctEl = row.querySelector('.pct') as HTMLElement | null;
-      if (pctEl && p.wr != null) {
-        const source = p.wrKind === 'deck' ? t('arena.refDeckWr') : t('arena.refDrawnWr');
-        const bits = [
-          p.wrN
-            ? fmtOr('arena.wrSample', '{source} · sample {n}', {
-                source,
-                n: Math.round(p.wrN),
-              })
-            : source,
-          p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
-          p.deckAdj ? fmt('arena.offerDeckAdj', { n: p.deckAdj }) : '',
-          p.synergies?.length
-            ? fmt('arena.offerSynergy', {
-                n: p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
-              })
-            : '',
-        ].filter(Boolean);
-        pctEl.title = bits.join(' · ');
+      row.classList.add('hm-cardrow');
+      if (p.wr != null) {
+        // 原先挤在一个 title 里的十二段说明改键值表（§5.6）
+        const kv: [string, string][] = [
+          [
+            p.wrKind === 'deck' ? t('arena.refDeckWr') : t('arena.refDrawnWr'),
+            fmt('cloud.wr', { n: Math.round(p.wr) }),
+          ],
+        ];
+        if (p.wrN) kv.push([t('arena.sampleLabel'), String(Math.round(p.wrN))]);
+        if (p.rankScore != null) {
+          kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
+        }
+        if (p.deckAdj) kv.push([t('arena.deckAdjLabel'), String(p.deckAdj)]);
+        if (p.synergies?.length) {
+          kv.push([
+            t('arena.tribeLabel'),
+            p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
+          ]);
+        }
+        setTipKv(row, kv, p.name || p.cardId);
       }
       picks.append(row);
     }
@@ -551,17 +779,40 @@ function renderArenaContent(state: AppState): void {
     list.append(card);
   }
 
-  if (!arenaShowAll && arenaCache.length > ARENA_LIST_LIMIT) {
-    const more = document.createElement('button');
-    more.type = 'button';
-    more.className = 'btn arena-show-more';
-    more.textContent = t('arena.showMore');
-    more.addEventListener('click', () => {
-      arenaShowAll = true;
-      renderArena();
-    });
-    list.append(more);
-  }
+  syncArenaMoreButton();
+}
+
+/** 「加载更早轮次」（§5.6，与战绩页 `#btn-matches-more` 同构）：>50 轮才出场，点击进 loading 态 */
+function syncArenaMoreButton(): void {
+  const more = document.getElementById('btn-arena-more') as HTMLButtonElement | null;
+  if (!more) return;
+  const show = !arenaShowAll && arenaCache.length > ARENA_LIST_LIMIT;
+  more.classList.toggle('hidden', !show);
+  if (more.dataset.bound) return;
+  more.dataset.bound = '1';
+  more.addEventListener('click', () => {
+    setButtonLoading(more, true);
+    arenaShowAll = true;
+    // 指纹里带 showAll，renderArena 必然重建；loading 态在重建后由 syncArenaMoreButton 收尾
+    renderArena();
+    setButtonLoading(more, false);
+  });
+}
+
+/** 失败空态的「重试」（`#btn-arena-retry`）：只绑一次，进 loading 态、结果走 toast */
+function bindArenaRetry(): void {
+  const btn = document.getElementById('btn-arena-retry') as HTMLButtonElement | null;
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = '1';
+  onAsync(btn, 'click', async () => {
+    setButtonLoading(btn, true);
+    try {
+      await maybeRefetchArena(true);
+      if (arenaLoadError) toast('err', t('arena.loadFailed'));
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
 }
 
 /**

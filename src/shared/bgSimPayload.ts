@@ -21,6 +21,8 @@ export function boardCardToSimMinion(c: {
   cleave?: boolean;
   megaWindfury?: boolean;
   enchantCardIds?: string[];
+  enchantScriptNums?: number[];
+  enchantScriptNums2?: number[];
 }): SimMinion {
   return {
     cardId: c.cardId,
@@ -37,6 +39,11 @@ export function boardCardToSimMinion(c: {
     cleave: c.cleave,
     megaWindfury: c.megaWindfury,
     enchantCardIds: c.enchantCardIds,
+    // B5：与 enchantCardIds 逐下标对齐；长度不符即丢弃，宁可不传也不把 N 装到别的附魔上
+    enchantScriptNums:
+      c.enchantScriptNums?.length === c.enchantCardIds?.length ? c.enchantScriptNums : undefined,
+    enchantScriptNums2:
+      c.enchantScriptNums2?.length === c.enchantCardIds?.length ? c.enchantScriptNums2 : undefined,
   };
 }
 
@@ -44,4 +51,20 @@ export function boardToSimPayload(
   cards: readonly Parameters<typeof boardCardToSimMinion>[0][],
 ): SimMinion[] {
   return cards.map(boardCardToSimMinion);
+}
+
+/**
+ * 按原输入下标重排盘面；只改顺序，不改实例字段。
+ * 下标不是完整排列时返回 null，调用方保持原盘。
+ */
+export function applyBestMineOrder<T>(board: readonly T[], order: readonly number[]): T[] | null {
+  if (order.length !== board.length) return null;
+  const seen = new Set<number>();
+  const next: T[] = [];
+  for (const i of order) {
+    if (!Number.isInteger(i) || i < 0 || i >= board.length || seen.has(i)) return null;
+    seen.add(i);
+    next.push(board[i]!);
+  }
+  return next;
 }

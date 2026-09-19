@@ -25,7 +25,7 @@ export const ARENA_DECK_SOURCE_RULES = [
   { source: 'partial-deckstring', authoritative: false, replace: false },
 ] as const;
 
-export type ArenaDeckDecode = {
+type ArenaDeckDecode = {
   slots: { cardId: string; count: number }[];
   totalCards: number;
   mappedCards: number;
@@ -104,13 +104,15 @@ export function bindArenaQueueDeck(opts: {
   const deckId = String(opts.deckId ?? '').trim();
   const code = String(opts.code ?? '').trim();
   if (!deckId || !code) return false;
+  // D3：开局码本身先记到轮次上（不依赖卡库），对局靠牌表指纹钉轮次，时间窗只当兜底。
+  const noted = opts.store.noteQueuedArenaDeckCode(deckId, code);
   const decoded = decodeArenaDeckstring(code, opts.cardIdOf);
   if (!decoded.complete) {
     rememberPendingArenaCode(opts.pendingCodes, deckId, code);
-    return false;
+    return noted;
   }
   opts.pendingCodes.delete(deckId);
-  return opts.store.applyQueuedArenaDeck(deckId, decoded.slots);
+  return opts.store.applyQueuedArenaDeck(deckId, decoded.slots) || noted;
 }
 
 export function flushPendingArenaQueueCodes(opts: {
@@ -126,6 +128,27 @@ export function flushPendingArenaQueueCodes(opts: {
 }
 
 /** 卡库就绪 / 刷新 / 切语言后的统一补偿入口（N03） */
+/**
+ * 四处接线（bootStores 加载完成 / bootTracker.onChange / set-lang / refresh-cards）
+ * 曾各写一遍同一份 ctx→opts 的映射，四处都要记得带 rarityOf。收成一处：
+ * 调用点只管「卡库刚就绪，重投一次」，返回是否有变化（调用方据此抬 arenaRevision）。
+ */
+export function retryPendingArenaDecksFor(ctx: {
+  arenaStore: ArenaStore;
+  cardsDb: {
+    getByDbf(dbf: number): { id: string } | undefined;
+    get(id: string): { rarity?: string } | undefined;
+  };
+  arenaQueueDeckCodes: Map<string, string>;
+}): boolean {
+  return retryPendingArenaDecks({
+    store: ctx.arenaStore,
+    cardIdOf: (dbf) => ctx.cardsDb.getByDbf(dbf)?.id,
+    pendingCodes: ctx.arenaQueueDeckCodes,
+    rarityOf: (id) => ctx.cardsDb.get(id)?.rarity,
+  });
+}
+
 export function retryPendingArenaDecks(opts: {
   store: ArenaStore;
   cardIdOf: (dbf: number) => string | undefined;

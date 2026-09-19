@@ -1,0 +1,712 @@
+<section class="screen" id="scr-ovlstates" data-title="悬浮层 · 调度助手 / 等待 · 结算 / 图例" data-group="Overlay">
+<style>
+  /* ===== 宿主：模拟游戏画面 + 悬浮层 token 覆盖（等价 html[data-host="overlay"]） ===== */
+  #scr-ovlstates .ovl-host {
+    --hm-surface-rgb: 15 16 22;
+    --panel-alpha: .86;
+    --body-zoom: 1;
+    --overlay-scale: 1;
+    position: relative; overflow: hidden;
+    width: 1440px; box-sizing: border-box; padding: 24px;
+    font-family: var(--hm-font); color: var(--hm-text);
+    background:
+      radial-gradient(54% 32% at 50% 20%, color-mix(in srgb, var(--hm-tone-resource) 9%, transparent), transparent 70%),
+      radial-gradient(54% 32% at 50% 78%, color-mix(in srgb, var(--hm-cost-up) 7%, transparent), transparent 70%),
+      radial-gradient(120% 92% at 50% 50%, color-mix(in srgb, var(--hm-base) 88%, white) 0%, var(--hm-base) 40%, color-mix(in srgb, var(--hm-base-sidebar) 70%, black) 100%);
+  }
+  /* 桌面中线 + 两侧战场轮廓（纯 CSS，无贴图 / 无木纹） */
+  #scr-ovlstates .ovl-host::before {
+    content: ''; position: absolute; left: 5%; right: 5%; top: 50%; height: 2px; pointer-events: none;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--hm-text-3) 32%, transparent) 20%, color-mix(in srgb, var(--hm-text-3) 32%, transparent) 80%, transparent);
+  }
+  #scr-ovlstates .ovl-host::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(26% 15% at 50% 32%, transparent 62%, color-mix(in srgb, var(--hm-line-strong) 58%, transparent) 63%, transparent 65%),
+      radial-gradient(26% 15% at 50% 68%, transparent 62%, color-mix(in srgb, var(--hm-line-strong) 58%, transparent) 63%, transparent 65%);
+  }
+
+  #scr-ovlstates .rail { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 24px; }
+  #scr-ovlstates .col { width: 280px; flex: none; display: flex; flex-direction: column; gap: 18px; }
+  #scr-ovlstates .col.wide { width: 480px; }
+
+  /* 画板注记 */
+  #scr-ovlstates .cap { margin-bottom: 8px; min-height: 34px; }
+  #scr-ovlstates .cap-t { font: 600 13px/18px var(--hm-font); color: var(--hm-text); display: flex; align-items: center; gap: 6px; }
+  #scr-ovlstates .cap-s { font: 400 11px/15px var(--hm-font); color: var(--hm-text-3); }
+  #scr-ovlstates .cap .tag { height: 16px; padding: 0 5px; font-size: 10px; }
+  #scr-ovlstates .cap .tag.on { background: var(--hm-accent-soft); border-color: var(--hm-accent-line); color: var(--hm-accent-text); }
+  #scr-ovlstates .note-list { margin: 10px 0 0; padding: 0; list-style: none; }
+  #scr-ovlstates .note-list li { font: 400 11px/16px var(--hm-font); color: var(--hm-text-3); display: flex; gap: 5px; }
+  #scr-ovlstates .note-list li b { color: var(--hm-text-2); font-weight: 600; flex: none; }
+
+  /* 面板高度：原型内取自然高（真实工程为 82vh + 滚动） */
+  #scr-ovlstates .panel { height: auto; }
+  #scr-ovlstates .panel-body { overflow: visible; }
+  #scr-ovlstates .panel.is-hover .panel-tools,
+  #scr-ovlstates .panel.is-hover .resize-grip { opacity: 1; }
+
+  /* 阶段 / 结算相位：等价 body[data-phase="waiting" | "nodeck"]（tokens.css 里选择器挂在 body 上） */
+  #scr-ovlstates [data-phase="waiting"] .panel-body > :not(.waiting-card),
+  #scr-ovlstates [data-phase="waiting"] .panel-turn,
+  #scr-ovlstates [data-phase="waiting"] .panel-counters { display: none; }
+  #scr-ovlstates [data-phase="nodeck"] .panel-body > :not(.waiting-card),
+  #scr-ovlstates [data-phase="nodeck"] .panel-counters { display: none; }   /* 局内无卡组：回合行仍显示 */
+
+  /* 卡图占位：右侧职业色渐变（无素材，不引外链图） */
+  #scr-ovlstates .row.tile {
+    background-image: linear-gradient(270deg,
+      color-mix(in srgb, var(--klass) 40%, transparent) 0%,
+      color-mix(in srgb, var(--klass) 14%, transparent) 46%,
+      transparent 80%);
+    background-size: 64% 100%;
+  }
+
+  /* 静态 hover 复制件（原型不写 JS） */
+  #scr-ovlstates .row.is-hover { background-color: var(--hm-row-bg-hover); box-shadow: inset 0 0 0 1px var(--hm-accent-line); }
+  #scr-ovlstates .hov-tag { height: 14px; display: flex; align-items: center; gap: 4px; padding-left: 26px;
+                            font: 500 10px/14px var(--hm-font); color: var(--hm-accent-text); }
+  #scr-ovlstates .hov-tag .ic { width: 10px; height: 10px; }
+
+  /* 副标题 chip 行（不复用 #deck-sub，避免跨屏重复 id） */
+  #scr-ovlstates .sub-chips { display: flex; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
+
+  /* 结算态：主列表保留但淡化 */
+  #scr-ovlstates .is-dim { opacity: .55; }
+  #scr-ovlstates .turn-meta { margin-left: auto; font-size: .846em; color: var(--hm-text-2); font-variant-numeric: tabular-nums; }
+
+  /* 行态对照盒（面板外的小样，宽度对齐面板内容区） */
+  #scr-ovlstates .rowbox { width: 264px; display: flex; flex-direction: column; gap: 2px;
+                           padding: 8px; border-radius: var(--hm-radius-md);
+                           background: var(--hm-glass); border: 1px solid var(--hm-line); }
+
+  /* ===== O-09 图例：弹层承载（等价 #card-pop.text-mode，两列 220） ===== */
+  #scr-ovlstates .popbox { width: 480px; box-sizing: border-box; padding: 12px; display: flex; gap: 12px;
+                           border-radius: var(--hm-radius-md); background: var(--hm-pop-bg);
+                           border: 1px solid var(--hm-line-strong); box-shadow: var(--hm-shadow-pop);
+                           font-size: 13px; color: var(--hm-text); }
+  #scr-ovlstates .popbox .pop-text { width: 220px; flex: none; }
+  #scr-ovlstates .legend-row .num { width: 12px; flex: none; color: var(--hm-text-3); font-size: .9em; }
+  #scr-ovlstates .legend-row .g { color: var(--hm-text-3); }
+  #scr-ovlstates .legend-sub { margin: 8px 0 2px; padding-top: 6px; border-top: 1px solid var(--hm-line);
+                               font-weight: 600; font-size: .846em; color: var(--hm-text-2); }
+
+  /* 图例里的微缩示意：行色块 38×16 */
+  #scr-ovlstates .rowsw { position: relative; width: 38px; height: 16px; flex: none; border-radius: 4px; background: var(--hm-row-bg); }
+  #scr-ovlstates .rowsw.ch1 { box-shadow: inset 2px 0 0 var(--hm-accent); }
+  #scr-ovlstates .rowsw.ch1b { box-shadow: inset 2px 0 0 var(--hm-ok); }
+  #scr-ovlstates .rowsw.ch4 { opacity: .5; }
+  #scr-ovlstates .rowsw.ch4::after { content: ''; position: absolute; left: 5px; right: 5px; top: 50%; border-top: 1px solid var(--hm-text-3); }
+  #scr-ovlstates .rowsw.ch5 { box-shadow: inset 0 0 0 1px var(--hm-accent-line); }
+  #scr-ovlstates .swset { display: flex; gap: 3px; flex: none; }
+
+  /* 图例里的微缩宝石 16px（复用 .gem 全部规则，仅换尺寸） */
+  #scr-ovlstates .gem.demo { width: 16px; height: 16px; --gem-w: 16px; flex: none;
+                             border-radius: 3px; font-size: 10px; line-height: 1; }
+
+  /* 费用变化形状：▼ 绿 / ▲ 红（与 ok / err 语义分离，仍走 .shape 机制） */
+  #scr-ovlstates .shape.pre.cost-dn::before { content: '▼'; color: var(--hm-cost-down); }
+  #scr-ovlstates .shape.pre.cost-up::before { content: '▲'; color: var(--hm-cost-up); }
+
+  /* ===== 主窗承载条（设置 → 悬浮层组底部「图例与说明」静态版） ===== */
+  #scr-ovlstates .mw-strip { width: 1440px; box-sizing: border-box; padding: 20px 24px 24px;
+                             background: var(--hm-base); border-top: 1px solid var(--hm-line); }
+  #scr-ovlstates .mw-strip .inner { display: flex; align-items: flex-start; gap: 24px; }
+  #scr-ovlstates .mw-strip .card { width: 520px; flex: none; }
+  #scr-ovlstates .tip.static.wide { max-width: 440px; width: 440px; }
+  #scr-ovlstates .tip.static.wide .cols { display: flex; gap: 16px; }
+  #scr-ovlstates .tip.static.wide .cols > div { width: 204px; }
+  #scr-ovlstates .tip .legend-row .num { width: 12px; flex: none; color: var(--hm-text-3); }
+  #scr-ovlstates .tip .legend-row .g { color: var(--hm-text-3); }
+  #scr-ovlstates .tip .hairline { border-top: 1px solid var(--hm-line); margin: 8px 0 6px; }
+  #scr-ovlstates .ctip-row { display: flex; align-items: center; gap: 8px; min-height: 24px; font: 400 12px/16px var(--hm-font); color: var(--hm-text-2); }
+  #scr-ovlstates .fold-head { display: flex; align-items: center; gap: 6px; height: 30px; font: 600 13px/18px var(--hm-font); color: var(--hm-text-2); }
+  #scr-ovlstates .fold-head .ic { width: 14px; height: 14px; color: var(--hm-text-3); }
+  #scr-ovlstates .sep .sample-tag.push { margin-left: auto; }
+  #scr-ovlstates .rowbox.flush { padding: 0; background: transparent; border-color: transparent; }
+  #scr-ovlstates .panel-turn.rounded { border-radius: var(--hm-radius-md); background: var(--hm-glass); border: 1px solid var(--hm-line); }
+  #scr-ovlstates .mw-strip .card.ctip-card { width: 520px; }
+</style>
+
+<div class="ovl-host" data-host="overlay">
+  <div class="rail">
+
+    <!-- ══════════════ ① O-03 调度助手（turn ≤ 1） ══════════════ -->
+    <div class="col">
+      <div class="cap">
+        <div class="cap-t">O-03 调度助手<span class="tag on">turn 0</span></div>
+        <div class="cap-s">B 级阶段区块置顶 · 留 / 换 / 中 / 无数据四态 · 局外 pct 空占位</div>
+      </div>
+
+      <div class="panel" data-klass="MAGE">
+        <!-- ① header 44 -->
+        <div class="panel-header">
+          <div class="panel-title-row">
+            <i class="klass-dot"></i>
+            <span class="panel-title">冰法 · 标准</span>
+            <span class="hud-pills">
+              <span class="hud-pill hp"><svg class="ic" aria-hidden="true"><use href="#i-heart-f"/></svg>30</span>
+              <span class="hud-pill"><svg class="ic" aria-hidden="true"><use href="#i-sword"/></svg>0</span>
+              <span class="hud-pill mana"><svg class="ic" aria-hidden="true"><use href="#i-mana"/></svg>0/0</span>
+            </span>
+          </div>
+          <div class="panel-sub-row">
+            <span class="sub-chips">
+              <span class="sub-chip">法师</span>
+              <span class="sub-chip">标准</span>
+              <span class="sub-chip">后手</span>
+              <span class="sub-chip">—</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- ② 工具条（默认 .35） -->
+        <div class="panel-tools">
+          <button class="btn icon xs" type="button" aria-label="调整"><svg class="ic" aria-hidden="true"><use href="#i-opacity"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="区块"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="锁定"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="图例"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg></button>
+        </div>
+
+        <!-- ③ 回合行 24：调度期，无预算条 -->
+        <div class="panel-turn mine">
+          <span class="turn-no">回合 0</span>
+          <span class="turn-who mine">调度中</span>
+          <span class="turn-elapsed">00:12 · <svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg>00:12</span>
+        </div>
+
+        <!-- ⑤ body -->
+        <div class="panel-body">
+
+          <!-- B 级阶段区块 · 调度助手 -->
+          <div class="block stage">
+            <div class="sep primary">
+              调度助手 · 对 猎人
+              <span class="sep-count pill sample">示例</span>
+              <span class="sep-count sample-tag push">样本 1.2k</span>
+            </div>
+
+            <div class="row mull-row tile">
+              <i class="shade"></i><span class="gem r-common">1</span>
+              <span class="name"><span>寒冰箭</span></span>
+              <span class="keep-rate">62%</span>
+              <span class="mull-pill keep shape good">留</span>
+            </div>
+
+            <div class="row mull-row tile">
+              <i class="shade"></i><span class="gem r-rare">1</span>
+              <span class="name"><span>法力浮龙</span></span>
+              <span class="keep-rate">58%</span>
+              <span class="mull-pill keep shape good">留</span>
+            </div>
+
+            <div class="row mull-row tile">
+              <i class="shade"></i><span class="gem r-rare">4</span>
+              <span class="name"><span>变形术</span></span>
+              <span class="keep-rate">49%</span>
+              <span class="mull-pill mid shape neutral">中</span>
+            </div>
+
+            <div class="row mull-row tile">
+              <i class="shade"></i><span class="gem r-epic">10</span>
+              <span class="name"><span>炎爆术</span></span>
+              <span class="keep-rate">21%</span>
+              <span class="mull-pill swap shape bad">换</span>
+            </div>
+
+            <div class="row mull-row tile q-1">
+              <i class="shade"></i><span class="gem r-common">2</span>
+              <span class="name"><span>巫师学徒</span></span>
+              <span class="marks"><svg class="ic q" aria-hidden="true"><use href="#i-star-f"/></svg></span>
+              <span class="keep-rate">—</span>
+              <span class="mull-pill none shape unknown">—</span>
+            </div>
+          </div>
+
+          <!-- A 级主列表（局外：pct 槽空占位 34px，cnt 显示完整「×2」） -->
+          <div class="block">
+            <div class="sep">牌库 30<span class="sep-count">按费用</span></div>
+            <div class="rows">
+              <div class="row tile">
+                <i class="shade"></i><span class="gem r-rare">2</span>
+                <span class="name"><span>冰枪术</span></span>
+                <span class="cnt">×2</span><span class="pct"></span>
+              </div>
+              <div class="row tile">
+                <i class="shade"></i><span class="gem r-common">4</span>
+                <span class="name"><span>火球术</span></span>
+                <span class="cnt">×2</span><span class="pct"></span>
+              </div>
+              <div class="row tile q-3">
+                <i class="shade"></i><span class="gem r-legendary">7</span>
+                <span class="name"><span>大法师安东尼达斯</span></span>
+                <span class="marks"><svg class="ic q" aria-hidden="true"><use href="#i-brush-f"/></svg></span>
+                <span class="cnt">×1</span><span class="pct"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- C 级：调度场景默认折叠 -->
+          <div class="block collapsed">
+            <div class="sep">
+              <svg class="ic chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              抽牌概率<span class="sep-count">下一抽</span>
+              <svg class="ic q" aria-hidden="true"><use href="#i-question"/></svg>
+            </div>
+          </div>
+          <div class="block collapsed">
+            <div class="sep">
+              <svg class="ic chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              关键牌<span class="sep-count">3</span>
+              <svg class="ic q" aria-hidden="true"><use href="#i-question"/></svg>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ⑦ 底栏 26（⑥ 计数器局外为空 → 折 0，不渲染） -->
+        <div class="panel-footer">
+          <span class="foot-pill deck"><svg class="ic" aria-hidden="true"><use href="#i-deck"/></svg>牌库 <b>30</b></span>
+          <span class="foot-pill"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg>手牌 <b>4</b></span>
+          <span class="foot-pill right">今日 <b>3-1</b></span>
+        </div>
+
+        <span class="resize-grip"><svg class="ic sm" aria-hidden="true"><use href="#i-resize"/></svg></span>
+      </div>
+
+      <!-- 行态对照：hover 复制件（静态原型，不写 JS） -->
+      <div>
+        <div class="cap">
+          <div class="cap-t">调度行 · hover 对照</div>
+          <div class="cap-s">hover：行底 --hm-row-bg-hover + inset 1px accent-line，不放大</div>
+        </div>
+        <div class="rowbox" data-klass="MAGE">
+          <div class="row mull-row tile">
+            <i class="shade"></i><span class="gem r-rare">4</span>
+            <span class="name"><span>变形术</span></span>
+            <span class="keep-rate">49%</span>
+            <span class="mull-pill mid shape neutral">中</span>
+          </div>
+          <div class="row mull-row tile is-hover">
+            <i class="shade"></i><span class="gem r-rare">4</span>
+            <span class="name"><span>变形术</span></span>
+            <span class="keep-rate">49%</span>
+            <span class="mull-pill mid shape neutral">中</span>
+          </div>
+          <div class="hov-tag"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>hover</div>
+        </div>
+        <ul class="note-list">
+          <li><b>阈值</b><span>mullTone(keepRate)：≥.55 留 / ≤.45 换 / 其余中，主窗与悬浮层同一函数</span></li>
+          <li><b>槽位</b><span>留牌率 tabular 34px 在胶囊左，胶囊占 pct 槽，样本量进 B 级标题右</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- ══════════════ ② O-04 等待态 ══════════════ -->
+    <div class="col">
+      <div class="cap">
+        <div class="cap-t">O-04 等待态<span class="tag">data-phase=waiting</span></div>
+        <div class="cap-s">回合行与计数器折 0 · 面板体只剩 .waiting-card</div>
+      </div>
+
+      <div class="panel" data-klass="MAGE" data-phase="waiting">
+        <div class="panel-header">
+          <div class="panel-title-row">
+            <i class="klass-dot"></i>
+            <span class="panel-title">冰法 · 标准</span>
+            <span class="hud-pills">
+              <span class="hud-pill"><svg class="ic" aria-hidden="true"><use href="#i-deck"/></svg>30</span>
+            </span>
+          </div>
+          <div class="panel-sub-row">
+            <span class="sub-chips">
+              <span class="sub-chip">法师</span>
+              <span class="sub-chip">标准</span>
+              <span class="sub-chip sample">示例</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="panel-tools">
+          <button class="btn icon xs" type="button" aria-label="调整"><svg class="ic" aria-hidden="true"><use href="#i-opacity"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="区块"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="锁定"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="图例"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg></button>
+        </div>
+
+        <!-- 这两块在 waiting 相位被规则隐藏，保留在 DOM 里以示机制 -->
+        <div class="panel-turn mine">
+          <span class="turn-no">回合 6</span>
+          <span class="turn-who mine">我方回合</span>
+        </div>
+
+        <div class="panel-body">
+          <div class="waiting-card">
+            <div class="head">
+              <svg class="ic lg" aria-hidden="true"><use href="#i-hourglass"/></svg>
+              等待对局
+            </div>
+            <div class="state ok"><i class="dot"></i>炉石运行中 · 主界面</div>
+            <div class="coach">
+              <span>拖动标题栏移动 · 右下角拉伸</span>
+              <span>悬停卡牌看大图，Ctrl 固定</span>
+              <span>Alt+H 隐藏 / 显示悬浮层</span>
+            </div>
+            <button class="btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>打开设置</button>
+          </div>
+          <div class="block">
+            <div class="sep">牌库 30<span class="sep-count">被 waiting 规则隐藏</span></div>
+          </div>
+        </div>
+
+        <div class="panel-footer">
+          <span class="foot-pill deck"><svg class="ic" aria-hidden="true"><use href="#i-deck"/></svg>牌库 <b>30</b></span>
+          <span class="foot-pill right">今日 <b>3-1</b></span>
+        </div>
+
+        <span class="resize-grip"><svg class="ic sm" aria-hidden="true"><use href="#i-resize"/></svg></span>
+      </div>
+
+      <!-- 等待态 · 降级变体 -->
+      <div>
+        <div class="cap">
+          <div class="cap-t">等待态 · 变体<span class="tag">warn</span></div>
+          <div class="cap-s">未检测到炉石：状态行 warn + 告警行 err 合并一条</div>
+        </div>
+        <div class="panel" data-klass="NEUTRAL" data-phase="waiting">
+          <div class="panel-header">
+            <div class="panel-title-row">
+              <i class="klass-dot"></i>
+              <span class="panel-title">尚未检测到卡组</span>
+            </div>
+            <div class="panel-sub-row">
+              <span class="sub-chips"><span class="sub-chip">预览</span></span>
+            </div>
+          </div>
+          <div class="alert-line err">
+            <svg class="ic" aria-hidden="true"><use href="#i-err-f"/></svg>
+            <span class="txt">未找到炉石</span>
+            <span class="more">+1</span>
+          </div>
+          <div class="panel-body">
+            <div class="waiting-card">
+              <div class="head">
+                <svg class="ic lg" aria-hidden="true"><use href="#i-hourglass"/></svg>
+                等待对局
+              </div>
+              <div class="state warn"><i class="dot"></i>未检测到炉石</div>
+              <div class="coach">
+                <span>在设置里指定安装目录</span>
+                <span>Alt+H 隐藏 / 显示悬浮层</span>
+              </div>
+              <button class="btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>打开设置</button>
+            </div>
+          </div>
+        </div>
+        <ul class="note-list">
+          <li><b>一次性</b><span>overlayHintsSeen ≥3 后 coach 行不再出现（主进程自增 · 跨启动生效）</span></li>
+          <li><b>否决</b><span>无 ready-chip、无 8s 结算延时（§0.2 #14）</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- ══════════════ ③ O-04 结算态 + 未检测到卡组 ══════════════ -->
+    <div class="col">
+      <div class="cap">
+        <div class="cap-t">O-04 结算态<span class="tag on">胜</span></div>
+        <div class="cap-s">回合行只剩 .turn-result 700 · 主列表保留但淡化</div>
+      </div>
+
+      <div class="panel" data-klass="MAGE">
+        <div class="panel-header">
+          <div class="panel-title-row">
+            <i class="klass-dot"></i>
+            <span class="panel-title">冰法 · 标准</span>
+            <span class="hud-pills">
+              <span class="hud-pill hp low shape bad"><svg class="ic" aria-hidden="true"><use href="#i-heart-f"/></svg>11</span>
+              <span class="hud-pill"><svg class="ic" aria-hidden="true"><use href="#i-sword"/></svg>0</span>
+              <span class="hud-pill mana"><svg class="ic" aria-hidden="true"><use href="#i-mana"/></svg>10/10</span>
+            </span>
+          </div>
+          <div class="panel-sub-row">
+            <span class="sub-chips">
+              <span class="sub-chip">法师</span>
+              <span class="sub-chip">标准</span>
+              <span class="sub-chip">先手</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="panel-tools">
+          <button class="btn icon xs" type="button" aria-label="调整"><svg class="ic" aria-hidden="true"><use href="#i-opacity"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="区块"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="锁定"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></button>
+          <button class="btn icon xs" type="button" aria-label="图例"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg></button>
+        </div>
+
+        <div class="panel-turn">
+          <span class="turn-result win">胜</span>
+          <span class="turn-meta">本局 07:12 · 思考 2:40 / 3:05</span>
+        </div>
+
+        <div class="panel-body">
+          <div class="block is-dim">
+            <div class="sep">牌库 12<span class="sep-count">对局已结束</span></div>
+            <div class="rows">
+              <div class="row tile">
+                <i class="shade"></i><span class="gem r-common">4</span>
+                <span class="name"><span>火球术</span></span>
+                <span class="cnt">×1</span><span class="pct">10.5%</span>
+              </div>
+              <div class="row tile depleted">
+                <i class="shade"></i><span class="gem r-rare">1</span>
+                <span class="name"><span>法力浮龙</span></span>
+                <span class="cnt">×0</span><span class="pct"></span>
+              </div>
+              <div class="row tile q-2">
+                <i class="shade"></i><span class="gem r-legendary">2</span>
+                <span class="name"><span>血法师萨尔诺斯</span></span>
+                <span class="marks"><svg class="ic q" aria-hidden="true"><use href="#i-diamond-f"/></svg></span>
+                <span class="cnt">×1</span><span class="pct">5.3%</span>
+              </div>
+              <div class="row tile depleted">
+                <i class="shade"></i><span class="gem r-epic">10</span>
+                <span class="name"><span>炎爆术</span></span>
+                <span class="cnt">×0</span><span class="pct"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-counters">
+          <span class="counter-badge"><span class="counter-label">法术</span><span class="counter-val">7</span></span>
+          <span class="counter-badge"><span class="counter-label">元素</span><span class="counter-val">2</span></span>
+          <span class="counter-badge"><span class="counter-label">已抽</span><span class="counter-val">9</span></span>
+          <span class="counter-more">+3</span>
+        </div>
+
+        <div class="panel-footer">
+          <span class="foot-pill deck"><svg class="ic" aria-hidden="true"><use href="#i-deck"/></svg>牌库 <b>12</b></span>
+          <span class="foot-pill"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg>手牌 <b>3</b></span>
+          <span class="foot-pill right">今日 <b>4-1</b></span>
+        </div>
+
+        <span class="resize-grip"><svg class="ic sm" aria-hidden="true"><use href="#i-resize"/></svg></span>
+      </div>
+
+      <!-- 结算 · 负 变体 + 未检测到卡组 -->
+      <div>
+        <div class="cap">
+          <div class="cap-t">结算态 · 变体<span class="tag">负</span></div>
+          <div class="cap-s">胜 / 负永远带字 700；色盲方案下形状 + 文字为主通道</div>
+        </div>
+        <div class="rowbox flush">
+          <div class="panel-turn rounded">
+            <span class="turn-result loss">负</span>
+            <span class="turn-meta">本局 09:38 · 思考 3:12 / 3:05</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="cap">
+          <div class="cap-t">局内无卡组<span class="tag">data-phase=nodeck</span></div>
+          <div class="cap-s">复用 .waiting-card；回合行仍显示，按钮改「打开卡组页」</div>
+        </div>
+        <div class="panel" data-klass="NEUTRAL" data-phase="nodeck">
+          <div class="panel-header">
+            <div class="panel-title-row">
+              <i class="klass-dot"></i>
+              <span class="panel-title">未检测到卡组</span>
+            </div>
+            <div class="panel-sub-row">
+              <span class="sub-chips"><span class="sub-chip">对局中</span></span>
+            </div>
+          </div>
+          <div class="panel-turn">
+            <span class="turn-no">回合 3</span>
+            <span class="turn-who">对手回合</span>
+            <span class="turn-elapsed">01:44 · <svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg>00:18</span>
+            <span class="turn-progress"><i style="--p:.24"></i></span>
+          </div>
+          <div class="alert-line unknown">
+            <svg class="ic" aria-hidden="true"><use href="#i-unknown"/></svg>
+            <span class="txt">未识别本地玩家</span>
+          </div>
+          <div class="panel-body">
+            <div class="waiting-card">
+              <div class="head">
+                <svg class="ic lg" aria-hidden="true"><use href="#i-deck"/></svg>
+                未检测到卡组
+              </div>
+              <div class="state"><i class="dot unknown"></i>已进入对局 · 未读到卡组码</div>
+              <div class="coach">
+                <span>在主窗粘贴卡组码</span>
+              </div>
+              <button class="btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-deck"/></svg>打开卡组页</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ ④ O-09 图例块（弹层承载） ══════════════ -->
+    <div class="col wide">
+      <div class="cap">
+        <div class="cap-t">O-09 图例<span class="tag on">工具条 i-question</span></div>
+        <div class="cap-s">五通道 5 + 标记 6 + 形状 5 = 16 行；锁定穿透时同样可见</div>
+      </div>
+
+      <div class="popbox">
+        <!-- 左列：五通道 -->
+        <div class="pop-text">
+          <div class="t">图例 · 语义编码五通道</div>
+
+          <div class="legend-row">
+            <span class="num">①</span>
+            <span class="swset"><i class="rowsw ch1"></i><i class="rowsw ch1b"></i></span>
+            <span>左缘 2px 线 <span class="g">关联 / 已抽到</span></span>
+          </div>
+
+          <div class="legend-row">
+            <span class="num">②</span>
+            <span class="swset">
+              <span class="gem demo r-common q-1">2</span>
+              <span class="gem demo r-legendary q-2">2</span>
+              <span class="gem demo r-legendary q-3">7</span>
+            </span>
+            <span>宝石内环 <span class="g">金卡 / 钻石 / 异画</span></span>
+          </div>
+
+          <div class="legend-row">
+            <span class="num">③</span>
+            <span class="swset">
+              <span class="gem demo r-rare cost-down">2</span>
+              <span class="gem demo r-common cost-up">6</span>
+            </span>
+            <span>宝石角标 <span class="shape pre cost-dn">变便宜</span> <span class="shape pre cost-up">变贵</span></span>
+          </div>
+
+          <div class="legend-row">
+            <span class="num">④</span>
+            <span class="swset"><i class="rowsw ch4"></i></span>
+            <span>整行淡化 <span class="g">已用完 / 已排除 / 已见</span></span>
+          </div>
+
+          <div class="legend-row">
+            <span class="num">⑤</span>
+            <span class="swset"><i class="rowsw ch5"></i></span>
+            <span>1px 外框 <span class="g">焦点 / 推荐 / 当前</span></span>
+          </div>
+
+          <div class="legend-sub">通道之外</div>
+          <div class="b">
+            good 色只出现在通道 ③ 的数字与角标；左缘线只用 accent，已确认奥秘是唯一 ok 例外，恒带
+            <svg class="ic sm" aria-hidden="true"><use href="#i-ok-f"/></svg>。
+          </div>
+        </div>
+
+        <!-- 右列：标记 + 形状 -->
+        <div class="pop-text">
+          <div class="t">标记（marks 槽 · 最多 2 枚）</div>
+
+          <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg><span>生成 <span class="g">· 由效果产生</span></span></div>
+          <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg><span>获得 <span class="g">· 进入手牌</span></span></div>
+          <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-forge"/></svg><span>锻造 <span class="g">· 已锻造过</span></span></div>
+          <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-steal"/></svg><span>偷取 <span class="g">· 取自对手</span></span></div>
+          <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-buff"/></svg><span>强化 <span class="g">· 属性被改</span></span></div>
+          <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg><span>关联 <span class="g">· 有联动牌</span></span></div>
+
+          <div class="legend-sub">形状（主通道，颜色为副）</div>
+
+          <div class="legend-row"><span class="shape pre good"></span><span>好 <span class="g">· 高于基准</span></span></div>
+          <div class="legend-row"><span class="shape pre bad"></span><span>差 <span class="g">· 低于基准</span></span></div>
+          <div class="legend-row"><span class="shape pre neutral"></span><span>中 <span class="g">· 接近基准</span></span></div>
+          <div class="legend-row"><span class="shape pre unknown"></span><span>未知 <span class="g">· 数据不可靠</span></span></div>
+          <div class="legend-row"><span class="shape pre sample"></span><span>样本少 <span class="g">· 不足 200 场</span></span></div>
+        </div>
+      </div>
+
+      <ul class="note-list">
+        <li><b>承载</b><span>工具条 i-question → 弹层文字模式（本块）；主窗设置 → 悬浮层组底部静态版（下条）</span></li>
+        <li><b>长文案</b><span>overlay.handLegend / oppHandLegend 拆到本图例，不再挤进面板</span></li>
+        <li><b>锁定态</b><span>clickThroughLocked 时按 more 档渲染，图例与 C 级标题不依赖 hover</span></li>
+      </ul>
+    </div>
+
+  </div>
+</div>
+
+<!-- ══════════════ 主窗承载：设置 → 悬浮层组底部「图例与说明」静态版 ══════════════ -->
+<div class="mw-strip">
+  <div class="inner">
+    <div class="card">
+      <div class="card-title">图例与说明<span class="card-tools"><span class="tag">设置 → 悬浮层</span></span></div>
+      <div class="fold-head">
+        <svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+        展开后与悬浮层弹层同内容（.tip.static）
+      </div>
+
+      <div class="tip static wide">
+        <div class="tip-title">图例</div>
+        <div class="cols">
+          <div>
+            <div class="legend-row"><span class="num">①</span><i class="rowsw ch1"></i><span>左缘线 <span class="g">关联 / 已抽到</span></span></div>
+            <div class="legend-row"><span class="num">②</span><span class="gem demo r-legendary q-1">2</span><span>宝石内环 <span class="g">品质三色</span></span></div>
+            <div class="legend-row"><span class="num">③</span><span class="gem demo r-rare cost-down">2</span><span>宝石角标 <span class="g">费用变化</span></span></div>
+            <div class="legend-row"><span class="num">④</span><i class="rowsw ch4"></i><span>整行淡化 <span class="g">不可用</span></span></div>
+            <div class="legend-row"><span class="num">⑤</span><i class="rowsw ch5"></i><span>1px 外框 <span class="g">焦点</span></span></div>
+          </div>
+          <div>
+            <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg><span>生成</span><span class="g">· 由效果产生</span></div>
+            <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg><span>获得</span><span class="g">· 进入手牌</span></div>
+            <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-forge"/></svg><span>锻造</span><span class="g">· 已锻造过</span></div>
+            <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-steal"/></svg><span>偷取</span><span class="g">· 取自对手</span></div>
+            <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-buff"/></svg><span>强化</span><span class="g">· 属性被改</span></div>
+            <div class="legend-row"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg><span>关联</span><span class="g">· 有联动牌</span></div>
+          </div>
+        </div>
+
+        <div class="hairline"></div>
+        <div class="cols">
+          <div>
+            <div class="legend-row"><span class="shape pre good"></span><span>好 <span class="g">· 高于基准</span></span></div>
+            <div class="legend-row"><span class="shape pre bad"></span><span>差 <span class="g">· 低于基准</span></span></div>
+            <div class="legend-row"><span class="shape pre neutral"></span><span>中 <span class="g">· 接近基准</span></span></div>
+          </div>
+          <div>
+            <div class="legend-row"><span class="shape pre unknown"></span><span>未知 <span class="g">· 数据不可靠</span></span></div>
+            <div class="legend-row"><span class="shape pre sample"></span><span>样本少 <span class="g">· 不足 200 场</span></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card ctip-card">
+      <div class="card-title">计数器说明<span class="card-tools"><span class="tag">counterTip · 54 条</span></span></div>
+      <div class="ctip-row">
+        <span class="counter-badge"><span class="counter-label">法术</span><span class="counter-val">7</span></span>
+        法术 · 本局我方打出的法术数
+      </div>
+      <div class="ctip-row">
+        <span class="counter-badge"><span class="counter-label">元素</span><span class="counter-val">2</span></span>
+        元素 · 上一回合打出的元素数
+      </div>
+      <div class="ctip-row">
+        <span class="counter-badge"><span class="counter-label">已抽</span><span class="counter-val">9</span></span>
+        已抽 · 本局已抽到的牌数
+      </div>
+      <div class="note info">
+        <svg class="ic" aria-hidden="true"><use href="#i-info-f"/></svg>
+        <span>计数器默认 neutral，只有值本身有语义时才上色并带形状；对手侧不可得的计数器不显示。</span>
+      </div>
+      <div class="note sample">
+        <svg class="ic" aria-hidden="true"><use href="#i-sample-f"/></svg>
+        <span>调度助手的留牌率来自云端数据；样本 &lt;200 时叠 <span class="shape sample" aria-hidden="true"></span> 与「样本 n」，数值不变灰、不降透明。</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<p class="hint">状态：调度助手（示例 · 样本 1.2k）／留 62% <span class="shape good" aria-hidden="true"></span> · 留 58% <span class="shape good" aria-hidden="true"></span> · 中 49% <span class="shape neutral" aria-hidden="true"></span> · 换 21% <span class="shape bad" aria-hidden="true"></span> · 无数据 「—」<span class="shape unknown" aria-hidden="true"></span>／局外 pct 空占位 34px · cnt 完整「×2」／C 级折叠 ×2／行 hover 复制件（不放大）／等待态（炉石运行中 ok）· 等待态降级（未检测到炉石 warn + 告警行 err）／结算态（胜 700 · 今日 4-1 · 主列表淡化 · hp&lt;15 err 胶囊 <span class="shape bad" aria-hidden="true"></span> · 计数器 +3 溢出）· 结算负变体／局内无卡组（nodeck · 回合行仍显示 · 告警 unknown）／图例弹层承载 5+6+5=16 行 · 主窗设置静态承载同内容 + 3 条计数器说明。</p>
+</section>

@@ -59,7 +59,7 @@ export function mechanicPoolCards(
   return cards;
 }
 
-export function poolBadgeOf(
+function poolBadgeOf(
   cards: CardData[],
   grave: Map<string, GraveEntry>,
   titleLimit = 5,
@@ -78,7 +78,7 @@ export function poolBadgeOf(
   };
 }
 
-export function myPoolsVMFrom(
+function myPoolsVMFrom(
   grave: Map<string, GraveEntry>,
   getCard: (cardId: string) => CardData | undefined,
 ): GravePoolsVM | undefined {
@@ -112,7 +112,7 @@ export function graveVMFrom(
   };
 }
 
-export type BoardCombatSnap = {
+type BoardCombatSnap = {
   atk?: number;
   health?: number;
   damage?: number;

@@ -1,7 +1,9 @@
 import { initSharedState } from './shared/context.js';
-import { onAsync } from './shared/dom.js';
-import { t, fmt, fmtOr, tOr } from './shared/i18n.js';
+import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
+import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
+import { sidebarStatusHsSlice } from './shared/statusFp.js';
+import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -11,10 +13,10 @@ import {
   counterSideAvailable,
   counterVisSelectValue,
 } from '../../shared/counters.js';
+import { uiModeCounterModes, uiModeShowPatch } from '../../shared/uiMode.js';
 import {
   appVersionLabel,
   cardPopPosition,
-  cloudStatusClock,
   cloudStatusDegraded,
   sceneI18nKey,
   statusProcessKind,
@@ -50,10 +52,23 @@ import {
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
 import {
+  applySkinFromSettings,
+  onSkinImageFailed,
+  onSystemSchemeChange,
+  prefersLightScheme,
+  primeSkinFromCache,
+} from './skin.js';
+import { deepLink, initDeepLink } from './ui/deepLink.js';
+import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
+import { renderArchetypesRow, renderCloudStatsRow } from './ui/statusRows.js';
+import { installTips, setTip } from './ui/tip.js';
+import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
+import {
   initAppSettings,
   renderSettings,
   bindSettingsEvents,
   bindPrivacyEvents,
+  clearRevealedSettingFolds,
 } from './appSettings.js';
 
 let state: AppState | null = null;
@@ -70,18 +85,6 @@ let httpOverlayUrl: string | null = null;
 let httpOverlayUrlKey = '';
 /** 拉取序号：丢弃乱序返回的旧结果 */
 let httpOverlayUrlSeq = 0;
-
-/** 与 httpOverlay.maskedHttpOverlayUrl 同口径（renderer 不能 import main） */
-function maskedHttpOverlayUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    const token = parsed.searchParams.get('token') ?? '';
-    if (token) parsed.searchParams.set('token', `••••••${token.slice(-6)}`);
-    return parsed.toString();
-  } catch {
-    return '••••••';
-  }
-}
 
 /** 开关/端口/就绪态变化时经 IPC 重新拉取浏览器源地址（失败显示空） */
 function maybeRefetchHttpOverlayUrl(): void {
@@ -111,8 +114,11 @@ function maybeRefetchHttpOverlayUrl(): void {
 }
 
 /* ---------- 增量渲染基础设施（对齐悬浮层 scheduleRender 思路） ---------- */
-/** 状态页上次 DOM 重建的内容指纹；相同则跳过重建（其余标签页的指纹在各自模块内持有） */
-const lastFp = { status: '' };
+/**
+ * 状态页上次 DOM 重建的内容指纹（其余标签页的指纹在各自模块内持有）。
+ * `statusSidebar` 是它的子集口径：状态页不在前台时按这一份判重建（U6）。
+ */
+const lastFp = { status: '', statusSidebar: '' };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -126,14 +132,7 @@ function sceneLabel(raw?: string): string {
 function applyI18n(): void {
   document.documentElement.lang = state?.lang ?? 'zh-CN';
   document.title = t('app.title');
-  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
-    el.textContent = t(el.dataset.i18n!);
-  });
-  document
-    .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]')
-    .forEach((el) => {
-      el.placeholder = t(el.dataset.i18nPlaceholder!);
-    });
+  applyI18nAttrs(document);
   refreshCounterModesLabels();
   fillBuilderHeroSelect();
 }
@@ -201,15 +200,22 @@ function visSelect(id: SpecialCounterId, side: 'mine' | 'opp', value: string): H
         if (res.ok) return;
         pendingCounterModes.delete(key);
         if (state) syncCounterModesUi(state.settings);
-        sel.title = tOr('settings.saveFailed', 'Failed to save setting');
+        counterModeSaveFailed(sel);
       })
       .catch(() => {
         pendingCounterModes.delete(key);
         if (state) syncCounterModesUi(state.settings);
-        sel.title = tOr('settings.saveFailed', 'Failed to save setting');
+        counterModeSaveFailed(sel);
       });
   });
   return sel;
+}
+
+/** 计数器格保存失败：toast 报错 + 就地留一条 tooltip（不再直写 .title，§0.1 #15） */
+function counterModeSaveFailed(sel: HTMLSelectElement): void {
+  const msg = tOr('settings.saveFailed', 'Failed to save setting');
+  setTip(sel, msg);
+  toast('err', msg);
 }
 
 function ensureCounterModesUi(): void {
@@ -294,6 +300,621 @@ function syncCounterModesUi(s: AppSettings): void {
   });
 }
 
+/* ---------- 六态 / 图标 / 深链（FINAL-SPEC §4.1–4.3） ---------- */
+
+/** 六态（§4.1）：状态类名单源，行类 / 胶囊 / 结论条共用 */
+type StateKind = 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown';
+const STATE_KINDS: readonly StateKind[] = ['ok', 'warn', 'err', 'info', 'sample', 'unknown'];
+/** 六态 → 图标 id（必须是 icons.svg 里真实存在的 symbol） */
+const STATE_ICON: Record<StateKind, string> = {
+  ok: 'i-ok-f',
+  warn: 'i-warn-f',
+  err: 'i-err-f',
+  info: 'i-info-f',
+  sample: 'i-sample-f',
+  unknown: 'i-unknown',
+};
+/** 只有这三态给值文字上色：ok 行图标绿但文字不变色，避免满屏绿（§4.1） */
+const COLORED_VALUE: readonly StateKind[] = ['warn', 'err', 'unknown'];
+
+/** 旧 setV 的 cls 参数（''/'ok'/'warn'/'err'）收窄为六态；无状态的说明行按 info 处理 */
+function stateKind(cls?: string): StateKind {
+  return (STATE_KINDS as readonly string[]).includes(cls ?? '') ? (cls as StateKind) : 'info';
+}
+
+/** 图标节点；单源：shared/dom.svgIcon */
+const mkIcon: (iconId: string, cls?: string) => SVGSVGElement = svgIcon;
+
+/** 换掉既有 `<svg class="ic">` 里的 `<use href>`；节点缺失时静默跳过（旧 HTML / 独立面板窗） */
+function setIcon(svg: Element | null | undefined, iconId: string): void {
+  const use = svg?.querySelector('use');
+  if (!use) return;
+  use.setAttribute('href', `#${iconId}`);
+}
+
+/** 写六态类：先摘掉其余五个再加，`hidden` / `kv` / `card` 等其它类不动（tokens.css 据此派生 --st 系列） */
+function setStateClass(el: Element | null | undefined, kind: StateKind | ''): void {
+  if (!el) return;
+  for (const k of STATE_KINDS) if (k !== kind) el.classList.remove(k);
+  if (kind) el.classList.add(kind);
+}
+
+/** 状态行 / 引导行的修复动作（§4.2 N14 分派表）：文案键 + 点击行为 */
+interface KvAct {
+  labelKey: string;
+  run: () => void;
+}
+
+/** `.btn.ghost` + 内层 `<span>`（图标槽结构，btnLabel 兼容）；data-i18n 让换语言自动跟上 */
+function mkActButton(act: KvAct): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn ghost';
+  const label = document.createElement('span');
+  label.dataset.i18n = act.labelKey;
+  label.textContent = t(act.labelKey);
+  btn.append(label);
+  btn.addEventListener('click', act.run);
+  return btn;
+}
+
+/** 填 `.kv-act` 插槽；传 null 清空。行或插槽不存在时跳过（铁律 5） */
+function setKvAct(row: Element | null | undefined, act: KvAct | null): void {
+  const slot = row?.querySelector<HTMLElement>('.kv-act');
+  if (!slot) return;
+  slot.textContent = '';
+  if (act) slot.append(mkActButton(act));
+}
+
+/* ---------- 侧栏导航分模式（uiMode） ---------- */
+
+/**
+ * 普通模式保留的侧栏页：主页 / 卡组 / 战绩 + 设置。卡组库（组卡器与它同页）只给专家。
+ * 用白名单而不是黑名单：以后新增的页默认不在普通模式露出，要露出得显式登记进来——
+ * 漏登记只是少一项，错漏进来则违背「普通模式只留必需」的初衷。
+ */
+const NORMAL_NAV_TABS: readonly string[] = ['status', 'deck', 'matches', 'settings'];
+
+/**
+ * 竞技场上下文一经出现就留到本次会话结束。
+ * 证据本身是会消失的（战绩缓存分页/筛选/主播模式清空、赛季窗口翻篇、对局结束），
+ * 侧栏项跟着时有时无比多显示一项更糟，所以只升不降。
+ */
+let arenaTabSeen = false;
+
+/** 有没有「这个人玩竞技场」的现成信号；只读 state 与已加载的战绩缓存，不额外发 IPC */
+function hasArenaContext(): boolean {
+  if (!state) return false;
+  const hs = state.hs;
+  // 全量轮次数：主进程随 arenaRuns 记忆化下发，不限赛季窗口，也不需要打开竞技场页。
+  // 这是首选信号——下面几条都是有窗口 / 有时效的，单靠它们会漏掉「上个赛季玩过」的人。
+  if ((hs.arenaRunsTotal ?? 0) > 0) return true;
+  // 本赛季轮次数：旧主进程（或 arenaStore 未就绪）没有上面那个字段时的兜底
+  if ((hs.arenaSeason?.games ?? 0) > 0) return true;
+  // 正在轮抽：三选一评分 / Arena.log 的 SetDraftMode / 内存侧车读到的候选，任一即可
+  if (hs.arenaOffer || hs.arenaDraftMode) return true;
+  if ((hs.memReader?.arenaChoices?.length ?? 0) > 0) return true;
+  // 正在打竞技场
+  if (isArenaGameType(state.game.gameType)) return true;
+  // 已加载的战绩里有竞技场对局：历史比赛季窗口长时的兜底（缓存只有当前页，故只作补充信号）
+  return getMatchesCache().some((m) => isArenaGameType(m.gameType));
+}
+
+/** 某个侧栏页在当前模式下该不该出现 */
+function navTabVisible(tab: string): boolean {
+  const normal = state ? state.settings.uiMode !== 'expert' : true; // 缺 state 时按普通
+  if (!normal) return true;
+  if (tab === 'arena') {
+    if (!arenaTabSeen && hasArenaContext()) arenaTabSeen = true;
+    return arenaTabSeen;
+  }
+  return NORMAL_NAV_TABS.includes(tab);
+}
+
+/** 上次应用的导航显隐指纹；模式或竞技场可见性没变就不动 DOM */
+let lastNavFp = '';
+/** 重入闸：本函数可能回调 activateTab，而 activateTab 也会回调本函数 */
+let navSyncing = false;
+
+/** 侧栏项按模式显隐；藏掉的正好是当前页时落回主页 */
+function syncNavVisibility(): void {
+  if (!state || navSyncing) return;
+  const normal = state.settings.uiMode !== 'expert';
+  const fp = `${normal ? 'n' : 'e'}|${navTabVisible('arena') ? '1' : '0'}`;
+  if (fp === lastNavFp) return;
+  lastNavFp = fp;
+  navSyncing = true;
+  let activeHidden = false;
+  try {
+    // 只认 [data-tab]：设置页左栏那七枚 .nav-btn 是 [data-group]，扫到它们会把整栏藏掉
+    document.querySelectorAll<HTMLElement>('.nav-btn[data-tab]').forEach((btn) => {
+      const show = navTabVisible(btn.dataset.tab ?? '');
+      btn.classList.toggle('hidden', !show);
+      if (!show && btn.classList.contains('active')) activeHidden = true;
+    });
+  } finally {
+    navSyncing = false;
+  }
+  // 专家→普通时人可能正停在卡组库：那个 tab 已经看不见了，落回主页
+  if (activeHidden) activateTab('status');
+}
+
+/** 切页：导航点击 / 深链 / 健康胶囊共用；`aria-current="page"` 与 `.active` 同步（§5.1） */
+function activateTab(want: string): void {
+  // 目标页当前不在侧栏时先收口：竞技场是「有上下文才出现」，被点名（深链 / 程序化切页）
+  // 就算上下文，就地点亮；专家页（卡组库）在普通模式下不认，落回主页，免得停在看不见的 tab 上。
+  if (want === 'arena' && !navTabVisible(want)) {
+    arenaTabSeen = true;
+    syncNavVisibility();
+  }
+  const tab = navTabVisible(want) ? want : 'status';
+  // 切 tab 先收起悬停大图：原 tab 隐藏后不会触发 mouseout，大图会残留在新 tab 上
+  hideCardPop();
+  // 上一次深链在普通模式下临时露出的折叠组到此为止；本次深链要露的那组在 rAF 里重新露
+  clearRevealedSettingFolds();
+  // 同样只认 [data-tab]：设置页左栏那七枚 [data-group] 的 .active / aria-current
+  // 由 appSettings.markNav 维护，这里扫到它们只会把高亮抹掉。
+  document.querySelectorAll<HTMLElement>('.nav-btn[data-tab]').forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('.tab').forEach((s) => s.classList.remove('active'));
+  document.getElementById(`tab-${tab}`)?.classList.add('active');
+  const content = document.getElementById('content');
+  if (content) content.scrollTop = 0;
+  if (tab === 'decklib' && deckLibLoadState() !== 'ready') void reloadDeckLib();
+  if (tab === 'arena') void maybeRefetchArena(true);
+  // 隐藏期间跳过的更新，切回该 tab 时按指纹补渲染
+  renderActivePanels();
+}
+
+/** 悬浮层 notify 的 kind 收窄（IPC 来的是裸 string） */
+function toToastKind(kind: string): ToastKind {
+  return (STATE_KINDS as readonly string[]).includes(kind) ? (kind as ToastKind) : 'info';
+}
+
+/* ---------- 皮肤注入点（§7.5「主窗」：render 循环 + 设置指纹守卫） ---------- */
+
+/**
+ * 皮肤相关设置键：只有它们变了才重算 token 表并写 documentElement。
+ * 与 shared/skin.SkinSettings 同表（12 键）+ overlayOpacity（`.skin-preview` 与 alpha 钳制要用）。
+ */
+const SKIN_FP_KEYS: readonly (keyof AppSettings)[] = [
+  'skinPreset',
+  'skinBase',
+  'skinBgMode',
+  'skinBgColor',
+  'skinBgImage',
+  'skinBgMask',
+  'skinBgBlur',
+  'skinBgFit',
+  'skinAccent',
+  'skinClassScheme',
+  'skinSemanticScheme',
+  'skinAdvancedJson',
+  'overlayOpacity',
+];
+let lastSkinFp = '';
+
+function applySkinIfChanged(): void {
+  if (!state) return;
+  const s = state.settings;
+  // 系统深浅色进指纹：skinBase === 'auto' 时它就是实际生效的基底，设置键一个都没变
+  // 也必须重算 token（媒体查询只管 CSS，本仓库的颜色全是 JS 注入的）。
+  const fp = [...SKIN_FP_KEYS.map((k) => String(s[k])), prefersLightScheme()].join('|');
+  if (fp === lastSkinFp) return;
+  lastSkinFp = fp;
+  applySkinFromSettings({ ...s, overlayOpacity: s.overlayOpacity });
+}
+
+/* ---------- 反馈通道（§4.3 四通道） ---------- */
+
+/** 正常路径走 toast；没有 toast 宿主（旧 HTML）时降级为按钮文案闪烁 */
+function statusFail(btn: HTMLElement | null, message: string): void {
+  if (document.getElementById('toast-host')) {
+    toast('err', message);
+    return;
+  }
+  if (btn) flashStatusButton(btn, message);
+}
+
+const SAVE_FAILED = (): string => tOr('settings.saveFailed', 'Failed to save setting');
+
+/** 设置写入 + 失败 toast；返回是否成功 */
+async function writeSetting(patch: Partial<AppSettings>): Promise<boolean> {
+  try {
+    const res = await api.setSetting(patch);
+    if (!res.ok) toast('err', SAVE_FAILED());
+    return res.ok;
+  } catch {
+    toast('err', SAVE_FAILED());
+    return false;
+  }
+}
+
+/**
+ * 「我已重启」：先让主进程重跑一次 log.config 自检，再拉 state 并强制重建状态页。
+ * 只拉 state 是不够的——logConfigChanged 原来只在主进程启动时算一次，玩家真重启了炉石
+ * 提示也不会变，得一路挂到下次重启 HearthMate。重算还顺带覆盖另一种情况：
+ * 炉石退出时把 log.config 写回旧内容，此时提示应当继续停在 warn。
+ */
+async function recheckStatus(): Promise<void> {
+  try {
+    await api.recheckLogConfig();
+  } catch {
+    // 重算失败不挡住后面的刷新：下面的 getState 至少能把其它状态刷新一遍
+  }
+  try {
+    const next = await api.getState();
+    if (!state || next.seq >= state.seq) state = next;
+  } catch {
+    toast('err', SAVE_FAILED());
+    return;
+  }
+  // 强制重建：两份指纹都要清，否则不在状态页时按子集判重会把这次刷新吃掉
+  lastFp.status = '';
+  lastFp.statusSidebar = '';
+  render();
+  if (state?.hs.logConfigChanged) toast('warn', t('logConfig.changed'));
+  else toast('ok', t('logConfig.ok'));
+}
+
+/** 侧车「重试」：关掉再打开内存侧车，触发主进程重新附加 */
+async function retryMemoryReader(): Promise<void> {
+  if (!(await writeSetting({ memoryReaderEnabled: false }))) return;
+  await writeSetting({ memoryReaderEnabled: true });
+}
+
+/* ---------- 状态页汇总（§5.2 ②③④ + §5.1 侧栏胶囊） ---------- */
+
+interface HealthCounts {
+  err: number;
+  warn: number;
+}
+
+/**
+ * 扫描四组里可见的 `.kv`：err / warn 计入健康度，unknown 计入「需注意」。
+ * 读 DOM 而不是在 setV 里累加，是为了让「行被隐藏」这件事只有一个真相来源。
+ */
+function summarizeStatusRows(): HealthCounts {
+  let err = 0;
+  let warn = 0;
+  document.querySelectorAll<HTMLElement>('#tab-status .st-group').forEach((group) => {
+    let attention = 0;
+    group.querySelectorAll<HTMLElement>('.kv').forEach((kv) => {
+      if (kv.classList.contains('hidden')) return;
+      if (kv.classList.contains('err')) {
+        err++;
+        attention++;
+      } else if (kv.classList.contains('warn')) {
+        warn++;
+        attention++;
+      } else if (kv.classList.contains('unknown')) {
+        attention++;
+      }
+    });
+    const normal = group.querySelector<HTMLElement>(':scope > h2 .normal');
+    if (normal) {
+      normal.textContent = attention
+        ? fmt('status.attention', { n: attention })
+        : t('status.normal');
+    }
+  });
+  return { err, warn };
+}
+
+/** 健康总览结论条（§5.2 ②） */
+function renderStatusHero(health: HealthCounts): void {
+  const hero = document.querySelector<HTMLElement>('.status-hero');
+  if (!hero) return;
+  const kind: StateKind = health.err ? 'err' : health.warn ? 'warn' : 'ok';
+  setStateClass(hero, kind);
+  setIcon(hero.querySelector(':scope > .ic'), STATE_ICON[kind]);
+  const lead = document.getElementById('status-hero-lead');
+  if (!lead) return;
+  lead.textContent = health.err
+    ? t('status.hero.err')
+    : health.warn
+      ? fmt('status.hero.warn', { n: health.warn })
+      : t('status.hero.ok');
+}
+
+/** 今日会话指标条（§5.2 ④）：首格大数由 #st-session 契约文本承担，三个 mini 格无数据写「—」 */
+function renderSessionMetrics(): void {
+  if (!state) return;
+  const sess = state.settings.showSession ? state.session : null;
+  const sub = document.getElementById('st-session-sub');
+  if (sub) sub.textContent = sess ? t('session.title') : t('matches.empty.none');
+  const games = sess?.bgGames ?? 0;
+  const setMetric = (id: string, text: string | null): void => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text ?? '—';
+    el.classList.toggle('empty', text === null);
+  };
+  const rate = (n: number | undefined): string | null =>
+    games > 0 && n != null ? `${Math.round((n / games) * 100)}%` : null;
+  setMetric('st-session-bgavg', sess?.bgAvgPlace != null ? sess.bgAvgPlace.toFixed(1) : null);
+  setMetric('st-session-bgtop4', rate(sess?.bgTop4));
+  setMetric('st-session-bgtop1', rate(sess?.bgTop1));
+}
+
+/** 侧栏健康胶囊 / 就绪进度（§5.1）：旅程未完成时胶囊让位给 `.readiness` */
+function syncSidebarHealth(health: HealthCounts, readySteps: number): void {
+  const onboarding = !!state && !state.settings.onboardingDone;
+  const pill = document.getElementById('health-pill');
+  if (pill) {
+    pill.classList.toggle('hidden', onboarding);
+    const kind: StateKind = health.err ? 'err' : health.warn ? 'warn' : 'ok';
+    setStateClass(pill, kind);
+    setIcon(pill.querySelector('.ic'), STATE_ICON[kind]);
+    const text = health.err
+      ? t('status.health.err')
+      : health.warn
+        ? fmt('status.health.pending', { n: health.warn })
+        : t('status.health.ok');
+    const txt = pill.querySelector<HTMLElement>('.txt');
+    if (txt) txt.textContent = text;
+    setTip(pill, text);
+  }
+  const readiness = document.querySelector<HTMLElement>('.readiness');
+  if (!readiness) return;
+  readiness.classList.toggle('hidden', !onboarding);
+  if (!onboarding) return;
+  const txt = readiness.querySelector<HTMLElement>('.txt');
+  if (txt) txt.textContent = fmt('status.readiness', { n: readySteps });
+  const bar = readiness.querySelector<HTMLElement>('.readiness-bar > i');
+  if (bar) bar.style.width = `${Math.round((readySteps / 5) * 100)}%`;
+}
+
+/* ---------- 更新横幅（§4.3 Banner / §4.2 版本更新可用） ---------- */
+
+function syncUpdateBanner(): void {
+  const banner = document.getElementById('update-banner');
+  if (!banner || !state) return;
+  const version = state.hs.updateAvailable ?? '';
+  const show = !!version && state.settings.lastSeenVersion !== version;
+  banner.classList.toggle('hidden', !show);
+  if (!show) return;
+  const text = document.getElementById('update-banner-text');
+  if (text) text.textContent = fmt('status.updateAvailable', { v: version });
+}
+
+/* ---------- 就绪旅程 #onboard-card（§5.2「就绪旅程」） ---------- */
+
+/**
+ * 界面模式 → 设置补丁（§5.2 第 5 步）。口径单源在 shared/uiMode.ts —— 设置页那个开关
+ * （appSettings.uiModePatch）吃的是同一张表。counterModes 以「state ⊕ 待确认层」为底
+ * （与 visSelect 同口径），所以 read 走本地的 counterModeValue。
+ * 助手类区块在普通模式下由渲染层直接不出，这里只把「模块」开关调到相称的位置。
+ */
+function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
+  return {
+    ...uiModeShowPatch(mode),
+    counterModes: uiModeCounterModes(mode, (id, side) =>
+      counterModeValue(state?.settings, id, side),
+    ),
+  } as Partial<AppSettings>;
+}
+
+/** 写模式；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */
+async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<void> {
+  if (!state) return;
+  if (raw !== 'normal' && raw !== 'expert') return;
+  const mode: AppSettings['uiMode'] = raw;
+  const settings = state.settings;
+  const patch: Partial<AppSettings> = { uiMode: mode, onboardingStep: 5 };
+  if (!settings.onboardingDone) {
+    const changes = uiModeSettings(mode);
+    Object.assign(patch, changes);
+    const snapshot: Record<string, unknown> = {};
+    for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
+    const json = JSON.stringify(snapshot);
+    // 上限由 SETTING_JSON_MAX_BYTES.prevSettingsSnapshot 定（16KB）；超了就不写，宁可不能回滚
+    if (json.length <= 16 * 1024) patch.prevSettingsSnapshot = json;
+  }
+  await withButtonLoading(btn, async () => {
+    await writeSetting(patch);
+  });
+}
+
+/** 引导档位分段的取值口径：`data-level`（其余分段用 `data-value`） */
+const uiModeLevel = (item: HTMLElement): string => item.dataset.level ?? '';
+
+/** 第 5 步 `.seg` 的选中态（CSS 认 aria-checked） */
+function syncUiModeSeg(): void {
+  const seg = document.getElementById('onboard-ui-mode');
+  if (!seg || !state) return;
+  syncSeg(seg, state.settings.uiMode, uiModeLevel);
+}
+
+interface OnboardStep {
+  done: boolean;
+  err: boolean;
+  loading: boolean;
+  text: string;
+  act: KvAct | null;
+}
+
+/** 预览步骤的本地进度：曾打开又关掉 / 曾进入对局即算完成，落盘到 onboardingStep */
+let previewOpenSeen = false;
+let markedStep = 0;
+
+function markOnboardStep(step: number): void {
+  if (!state || state.settings.onboardingDone) return;
+  if (state.settings.onboardingStep >= step || markedStep >= step) return;
+  markedStep = step;
+  void api.setSetting({ onboardingStep: step }).catch(() => {
+    // 进度记录失败不打扰用户：下次满足条件会再写一次
+    markedStep = 0;
+  });
+}
+
+function trackPreviewProgress(): void {
+  if (!state) return;
+  if (state.settings.overlayPreview) previewOpenSeen = true;
+  else if (previewOpenSeen) markOnboardStep(4);
+  if (state.game.inGame) markOnboardStep(4);
+}
+
+function previewStepDone(): boolean {
+  if (!state) return false;
+  return (
+    state.settings.onboardingStep >= 4 ||
+    state.game.inGame ||
+    (previewOpenSeen && !state.settings.overlayPreview)
+  );
+}
+
+/** 五步完成态全部由现有 state 推导（§5.2） */
+function onboardStepModels(): OnboardStep[] {
+  if (!state) return [];
+  const hs = state.hs;
+  const db = state.cardsDb;
+  const hsPathOk = !!hs.hsPath;
+  const logErr = !!hs.logConfigError;
+  const logChanged = !!hs.logConfigChanged;
+  return [
+    {
+      done: hsPathOk,
+      err: !hsPathOk,
+      loading: false,
+      text: hsPathOk ? hs.hsPath! : t('status.notFound'),
+      act: hsPathOk ? null : { labelKey: 'onboard.act.manualPath', run: goHsPathSetting },
+    },
+    {
+      done: !logErr && !logChanged,
+      err: logErr,
+      loading: false,
+      text: logErr
+        ? fmt('logConfig.error', { err: hs.logConfigError! })
+        : logChanged
+          ? t('onboard.hint.logConfigChanged')
+          : t('logConfig.ok'),
+      act: logChanged ? { labelKey: 'onboard.act.restarted', run: runRecheck } : null,
+    },
+    {
+      done: db.status === 'ready',
+      err: db.status === 'error',
+      loading: db.status === 'downloading',
+      text:
+        db.status === 'ready'
+          ? fmt('cards.ready', { count: db.count, locale: db.locale })
+          : db.status === 'downloading'
+            ? t('cards.downloading')
+            : db.status === 'error'
+              ? fmt('cards.error', { err: db.error ?? '?' })
+              : t('cards.idle'),
+      act: db.status === 'error' ? { labelKey: 'act.retry', run: runRefreshCards } : null,
+    },
+    {
+      done: previewStepDone(),
+      err: false,
+      loading: false,
+      text: state.settings.overlayPreview ? t('btn.overlayPreview.on') : t('onboard.hint.preview'),
+      act: previewStepDone() ? null : { labelKey: 'onboard.act.preview', run: runTogglePreview },
+    },
+    {
+      done: state.settings.onboardingStep >= 5,
+      err: false,
+      loading: false,
+      text: t(`onboard.uiMode.${state.settings.uiMode}`),
+      act: null,
+    },
+  ];
+}
+
+let onboardCollapsed = false;
+let onboardCollapseTimer = 0;
+
+/** 全绿 400ms 后折叠为 32px 行「已就绪 · 重看引导」并落 onboardingDone（§5.2） */
+function collapseOnboardCard(card: HTMLElement): void {
+  card.classList.add('collapsed');
+  for (const child of Array.from(card.children)) child.classList.add('hidden');
+  if (!card.querySelector('[data-onboard-collapsed]')) {
+    const label = document.createElement('span');
+    label.dataset.onboardCollapsed = '1';
+    label.dataset.i18n = 'onboard.done';
+    label.textContent = t('onboard.done');
+    card.append(label);
+  }
+}
+
+function renderOnboard(steps: OnboardStep[]): void {
+  const card = document.getElementById('onboard-card');
+  if (!card || !state) return;
+  if (onboardCollapsed) return;
+  if (state.settings.onboardingDone || steps.length === 0) {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+  card.querySelectorAll<HTMLElement>('.step').forEach((node, i) => {
+    const model = steps[i];
+    if (!model) return;
+    node.classList.toggle('done', model.done);
+    node.classList.toggle('err', model.err);
+    const num = node.querySelector<HTMLElement>('.num');
+    if (num) {
+      num.textContent = '';
+      if (model.done) num.append(mkIcon('i-ok-f'));
+      else if (model.loading) num.append(mkIcon('i-loading'));
+      else num.textContent = String(i + 1);
+    }
+    const stateSlot = node.querySelector<HTMLElement>('.state');
+    if (stateSlot) stateSlot.textContent = model.text;
+    const act = node.querySelector<HTMLElement>('.act');
+    // 第 5 步的 .act 里是静态 `.seg`，不能清
+    if (act && !act.querySelector('.seg')) {
+      act.textContent = '';
+      if (model.act) act.append(mkActButton(model.act));
+    }
+  });
+  syncUiModeSeg();
+  if (!steps.every((s) => s.done) || onboardCollapseTimer) return;
+  onboardCollapseTimer = window.setTimeout(() => {
+    onboardCollapseTimer = 0;
+    onboardCollapsed = true;
+    collapseOnboardCard(card);
+    void writeSetting({ onboardingDone: true });
+  }, 400);
+}
+
+/* ---------- 状态页 / 引导共用的动作 ---------- */
+
+function goHsPathSetting(): void {
+  deepLink('settings', 'set-hspath');
+}
+
+function runRecheck(): void {
+  void recheckStatus();
+}
+
+function runRefreshCards(): void {
+  const btn = document.getElementById('btn-refresh-cards') as HTMLButtonElement | null;
+  void withButtonLoading(btn, async () => {
+    try {
+      await api.refreshCards();
+    } catch (err: unknown) {
+      statusFail(btn, fmtOr('cards.error', 'Card data error: {err}', { err: errorText(err) }));
+    }
+  });
+}
+
+function runTogglePreview(): void {
+  const btn = document.getElementById('btn-preview') as HTMLButtonElement | null;
+  void withButtonLoading(btn, async () => {
+    try {
+      const res = await api.setSetting({ overlayPreview: !state?.settings.overlayPreview });
+      if (!res.ok) statusFail(btn, SAVE_FAILED());
+    } catch {
+      statusFail(btn, SAVE_FAILED());
+    }
+  });
+}
+
 /* ---------- 状态页 ---------- */
 /** StoreIssue → 状态页文案；store 名与错误种类均走 i18n */
 function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number]): string {
@@ -316,7 +937,7 @@ function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number
 
 function renderStatus(): void {
   if (!state) return;
-  const fp = contentFp({
+  const fpInput = {
     lang: state.lang,
     hs: state.hs,
     cardsDb: state.cardsDb,
@@ -333,26 +954,64 @@ function renderStatus(): void {
     session: state.session,
     obsForeign: state.hs.obsForeignRecording ?? false,
     cloudDegraded: state.cloud?.degraded ?? false,
+    archetypesStale: state.cloud?.archetypesStale ?? false,
     memSuspect: state.hs.memReader?.offsetsSuspect ?? false,
+    hsWindow: state.hs.hsWindow ?? null,
     memArenaFrames: state.hs.memReader?.arenaDeckFrameStats ?? null,
     twitchAuth: state.hs.twitchAuthError ?? '',
     obsRemoteBlocked: state.hs.obsRemoteBlocked ?? false,
     localUnresolved: state.game.localUnresolved ?? false,
+    // 就绪旅程 / 侧栏胶囊 / 更新横幅都由本模块汇总，它们的输入也要进指纹
+    inGame: state.game.inGame,
+    showSession: state.settings.showSession,
+    onboardingDone: state.settings.onboardingDone,
+    onboardingStep: state.settings.onboardingStep,
+    uiMode: state.settings.uiMode,
+    lastSeenVersion: state.settings.lastSeenVersion,
+  };
+  const fp = contentFp(fpInput);
+  // 状态页不在前台时，只有「侧栏摘要相关字段」变了才值得重建这 25 行
+  // （renderStatus 每帧都跑：侧栏胶囊 / 就绪进度 / 更新横幅都由它汇总，而胶囊的计数
+  //   是从状态页各行的 .kv 类名统计出来的，所以那些行必须先画对）。
+  const sidebarFp = contentFp({
+    ...fpInput,
+    hs: sidebarStatusHsSlice(state.hs),
+    session: null,
   });
-  if (fp === lastFp.status) return;
+  const onStatusTab = activeTab() === 'status';
+  if (onStatusTab ? fp === lastFp.status : sidebarFp === lastFp.statusSidebar) return;
   lastFp.status = fp;
+  lastFp.statusSidebar = sidebarFp;
   const hs = state.hs;
   if (hs.appVersion) $('#version').textContent = appVersionLabel(hs.appVersion);
 
-  const setV = (id: string, text: string, cls?: string) => {
-    const el = $(id);
+  /**
+   * 六态写行（§4.1 / §4.2）：值文案 + `.v` 上色（只 warn / err / unknown）
+   * + `.kv` 行类 + 行首 `svg.ic.state` 图标 + `.kv-act` 修复动作。
+   * 节点缺失时整行跳过（旧 HTML / 独立面板窗）。
+   */
+  const setV = (id: string, text: string, cls?: string, act?: KvAct | null) => {
+    const el = document.querySelector<HTMLElement>(id);
+    if (!el) return;
+    const kind = stateKind(cls);
     el.textContent = text;
-    el.className = 'v' + (cls ? ` ${cls}` : '');
-    el.title = text;
+    el.className = 'v' + (COLORED_VALUE.includes(kind) ? ` ${kind}` : '');
+    // 单行省略，悬停看全文（setTip 同时写 data-tip 与 title 兜底）
+    setTip(el, text);
+    const row = el.closest('.kv');
+    setStateClass(row, kind);
+    setIcon(row?.querySelector(':scope > .ic.state'), STATE_ICON[kind]);
+    setKvAct(row, act ?? null);
   };
 
-  setV('#st-hspath', hs.hsPath ?? t('status.notFound'), hs.hsPath ? '' : 'err');
-  setV('#st-logsdir', hs.logsDir ?? t('status.notFound'), hs.logsDir ? '' : 'warn');
+  setV(
+    '#st-hspath',
+    hs.hsPath ?? t('status.notFound'),
+    hs.hsPath ? 'ok' : 'err',
+    // N14「未找到炉石」→ 深链设置页安装目录行
+    hs.hsPath ? null : { labelKey: 'act.manualPath', run: goHsPathSetting },
+  );
+  setV('#st-logsdir', hs.logsDir ?? t('status.notFound'), hs.logsDir ? 'ok' : 'warn');
   const processKind = statusProcessKind(!!hs.processRunning, hs.processDetectionError);
   if (processKind === 'err') {
     setV('#st-process', t('status.processError'), 'err');
@@ -371,6 +1030,8 @@ function renderStatus(): void {
       '#st-logconfig',
       hs.logConfigChanged ? t('logConfig.changed') : t('logConfig.ok'),
       hs.logConfigChanged ? 'warn' : 'ok',
+      // N14「需重启炉石」→「我已重启」触发重检
+      hs.logConfigChanged ? { labelKey: 'act.restarted', run: runRecheck } : null,
     );
   }
 
@@ -420,6 +1081,10 @@ function renderStatus(): void {
           : hs.obsConnected
             ? 'ok'
             : 'warn',
+      // N14「OBS 断开 / 认证失败」→ 深链设置页 OBS 密码行
+      hs.obsConnected && !hs.obsAuthError && !hs.obsRemoteBlocked
+        ? null
+        : { labelKey: 'act.fillPassword', run: () => deepLink('settings', 'set-obs-password') },
     );
   } else {
     // 可选集成统一口径（R-22）：关闭即整行隐藏，与 Twitch / HTTP / 侧车一致
@@ -430,7 +1095,11 @@ function renderStatus(): void {
   const localUnresolvedRow = $('#st-local-unresolved-row');
   if (state.game.localUnresolved) {
     localUnresolvedRow.classList.remove('hidden');
-    setV('#st-local-unresolved', t('overlay.localUnresolved'), 'warn');
+    // N14「本地玩家未识别」= unknown（不是 warn），动作是「了解原因」
+    setV('#st-local-unresolved', t('overlay.localUnresolved'), 'unknown', {
+      labelKey: 'act.why',
+      run: () => toast('unknown', t('overlay.localUnresolved')),
+    });
   } else {
     localUnresolvedRow.classList.add('hidden');
   }
@@ -438,6 +1107,7 @@ function renderStatus(): void {
   const sess = state.session;
   const sessEl = document.getElementById('st-session');
   if (sessEl) {
+    sessEl.classList.toggle('empty', !state.settings.showSession || !sess);
     if (!state.settings.showSession || !sess) {
       sessEl.textContent = '—';
     } else {
@@ -456,9 +1126,18 @@ function renderStatus(): void {
     }
   }
 
-  $('#btn-preview').textContent = state.settings.overlayPreview
-    ? t('btn.overlayPreview.on')
-    : t('btn.overlayPreview.off');
+  const previewBtn = document.getElementById('btn-preview');
+  if (previewBtn) {
+    const on = state.settings.overlayPreview;
+    // 文案只写内层 <span>：兄弟 <svg> 图标不能被抹掉（§2.4）
+    btnLabel(previewBtn).textContent = on
+      ? t('btn.overlayPreview.on')
+      : t('btn.overlayPreview.off');
+    previewBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    previewBtn.classList.toggle('primary', !on);
+    previewBtn.classList.toggle('secondary', on);
+    setIcon(previewBtn.querySelector('.ic'), on ? 'i-eye-off' : 'i-play');
+  }
 
   const twitchRow = $('#st-twitch-row');
   if (state.settings.twitchEnabled) {
@@ -495,7 +1174,7 @@ function renderStatus(): void {
   const updateRow = $('#st-update-row');
   if (hs.updateAvailable) {
     updateRow.classList.remove('hidden');
-    setV('#st-update', fmt('status.updateAvailable', { v: hs.updateAvailable }), 'ok');
+    setV('#st-update', fmt('status.updateAvailable', { v: hs.updateAvailable }), 'info');
   } else if (hs.updateCheckError) {
     // 检查失败不弹窗，只在状态页给出可诊断信息
     updateRow.classList.remove('hidden');
@@ -512,6 +1191,8 @@ function renderStatus(): void {
       '#st-hotkey',
       fmt('status.hotkeyRegisterFailed', { accel: hs.hotkeyRegisterError }),
       'err',
+      // §5.2「hotkey 注册失败 → 去设置」
+      { labelKey: 'act.goSettings', run: () => deepLink('settings', 'set-hotkey') },
     );
   } else {
     hotkeyRow.classList.add('hidden');
@@ -563,42 +1244,49 @@ function renderStatus(): void {
   const storeRow = $('#st-store-row');
   if (hs.storeIssues?.length) {
     storeRow.classList.remove('hidden');
-    setV('#st-store', hs.storeIssues.map(storeIssueText).join('；'), 'err');
+    // N14「存档损坏」→「打开备份目录」；渲染层没有 openPath IPC，退而深链「备份与恢复」说明
+    setV('#st-store', hs.storeIssues.map(storeIssueText).join('；'), 'err', {
+      labelKey: 'act.openBackup',
+      run: () => deepLink('settings', 'backup-restore-fold'),
+    });
   } else {
     storeRow.classList.add('hidden');
   }
 
   const cloudRow = $('#st-cloud-row');
   cloudRow.classList.toggle('hidden', !state.settings.cloudStatsEnabled);
+  const statusI18n = {
+    t,
+    fmt,
+    localTime: (ms: number) => new Date(ms).toLocaleString(state!.lang),
+  };
   if (state.settings.cloudStatsEnabled) {
-    if (cloudStatusDegraded(state.settings.cloudStatsEnabled, state.cloud?.degraded)) {
-      setV('#st-cloud', t('status.cloudStats.degraded'), 'err');
-    } else {
-      const cloudClock = cloudStatusClock(hs.cloudStatsUpdatedAt, hs.cloudStatsFetchedAt);
-      if (cloudClock) {
-        setV(
-          '#st-cloud',
-          fmt('status.cloudStats.on', {
-            t: new Date(cloudClock).toLocaleString(state.lang),
-          }),
-          'ok',
-        );
-      } else {
-        setV('#st-cloud', t('status.cloudStats.pending'), 'warn');
-      }
-    }
+    renderCloudStatsRow(setV, statusI18n, {
+      degraded: cloudStatusDegraded(state.settings.cloudStatsEnabled, state.cloud?.degraded),
+      updatedAt: hs.cloudStatsUpdatedAt,
+      fetchedAt: hs.cloudStatsFetchedAt,
+      staleAt: hs.cloudStatsStaleAt,
+    });
   }
+
+  // 原型库过期（D12）：标注补丁落后于上游主版本，对手原型识别可能整体失准
+  renderArchetypesRow(setV, statusI18n, {
+    stale: !!state.cloud?.archetypesStale,
+    patch: state.cloud?.archetypesPatch,
+  });
 
   const memRow = $('#st-mem-row');
   if (state.settings.memoryReaderEnabled) {
     memRow.classList.remove('hidden');
     const mr = hs.memReader;
+    // N14「侧车未读到」→「重试」（关掉再打开，触发主进程重新附加）
+    const retryAct: KvAct = { labelKey: 'act.retry', run: () => void retryMemoryReader() };
     if (!mr) {
-      setV('#st-mem', t('status.memReader.pending'), 'warn');
+      setV('#st-mem', t('status.memReader.pending'), 'warn', retryAct);
     } else if (mr.error) {
-      setV('#st-mem', mr.error, 'err');
+      setV('#st-mem', mr.error, 'err', retryAct);
     } else if (!mr.attached) {
-      setV('#st-mem', t('status.memReader.detached'), 'warn');
+      setV('#st-mem', t('status.memReader.detached'), 'warn', retryAct);
     } else {
       const bits: string[] = [t('status.memReader.attached')];
       if (typeof mr.scene === 'number') bits.push(fmt('status.memReader.scene', { n: mr.scene }));
@@ -611,6 +1299,33 @@ function renderStatus(): void {
   } else {
     memRow.classList.add('hidden');
   }
+  // 跟窗（M2 / O4）：侧车上报窗口时给出模式与尺寸，独占全屏直接给出改无边框窗口的指引
+  const hsWinRow = $('#st-hswindow-row');
+  const win = hs.hsWindow;
+  if (state.settings.overlayEnabled && (win || state.settings.memoryReaderEnabled)) {
+    hsWinRow.classList.remove('hidden');
+    if (!win) {
+      setV('#st-hswindow', t('status.hsWindow.untracked'), 'warn');
+    } else if (win.mode === 'fullscreen') {
+      setV('#st-hswindow', t('status.hsWindow.fullscreen'), 'err');
+    } else if (win.minimized) {
+      setV('#st-hswindow', t('status.hsWindow.minimized'), 'warn');
+    } else if (win.foreground === false) {
+      setV('#st-hswindow', t('status.hsWindow.background'), 'warn');
+    } else {
+      setV(
+        '#st-hswindow',
+        fmt('status.hsWindow.tracking', {
+          mode: win.mode ?? '?',
+          w: win.client.width,
+          h: win.client.height,
+        }),
+        'ok',
+      );
+    }
+  } else {
+    hsWinRow.classList.add('hidden');
+  }
   // A-01 影响度量：侧车牌集帧计数（有/无进行中轮次 × 快照 × 场景），有数据才显示
   const memArenaRow = $('#st-mem-arena-row');
   const frames = state.settings.memoryReaderEnabled ? hs.memReader?.arenaDeckFrameStats : undefined;
@@ -621,6 +1336,16 @@ function renderStatus(): void {
   } else {
     memArenaRow.classList.add('hidden');
   }
+
+  // 汇总：组标题计数 → 结论条 → 指标条 → 就绪旅程 → 侧栏胶囊 → 更新横幅（§5.1 / §5.2）
+  const health = summarizeStatusRows();
+  renderStatusHero(health);
+  renderSessionMetrics();
+  trackPreviewProgress();
+  const steps = onboardStepModels();
+  renderOnboard(steps);
+  syncSidebarHealth(health, steps.filter((step) => step.done).length);
+  syncUpdateBanner();
 }
 
 /** "run/nonEmpty/scene10×120 · noRun/empty/scene3×30"；与主进程 formatArenaDeckFrameStats 同格式 */
@@ -723,7 +1448,10 @@ function syncActionButtons(): void {
 
 /** 当前激活 tab（nav 按钮 data-tab） */
 function activeTab(): string {
-  return (document.querySelector('.nav-btn.active') as HTMLElement | null)?.dataset.tab ?? 'status';
+  return (
+    (document.querySelector('.nav-btn[data-tab].active') as HTMLElement | null)?.dataset.tab ??
+    'status'
+  );
 }
 
 /** 语言变化时才重刷静态 data-i18n 文案 */
@@ -762,8 +1490,14 @@ function renderActivePanels(): void {
 
 function renderMainWindow(): void {
   if (!state) return;
+  // §7.5 主窗注入点：皮肤设置指纹变了才重算 token 表
+  applySkinIfChanged();
   maybeRefetchHttpOverlayUrl();
   applyI18nIfChanged();
+  // 先按模式收拢侧栏（可能把当前页顶回主页），再渲染，免得白渲染一个马上要换掉的 tab
+  syncNavVisibility();
+  // 状态页同时喂养侧栏健康胶囊 / 就绪进度 / 更新横幅，故不论当前在哪个 tab 都按指纹汇总一次
+  renderStatus();
   renderActivePanels();
   syncActionButtons();
   void maybeRefetchMatches();
@@ -843,20 +1577,42 @@ function bindEvents(): void {
 
 /** 导航切页 */
 function bindNavEvents(): void {
-  document.querySelectorAll<HTMLButtonElement>('.nav-btn').forEach((btn) => {
+  // 必须带 [data-tab]：设置页左栏的分组导航也叫 .nav-btn（七枚 [data-group]），
+  // 不限定的话点分组会走 activateTab(undefined ?? 'status')，把人弹回状态页。
+  // 那七枚由 appSettings.bindSettingsHeader 负责滚动定位。
+  document.querySelectorAll<HTMLButtonElement>('.nav-btn[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      // 切 tab 先收起悬停大图：原 tab 隐藏后不会触发 mouseout，大图会残留在新 tab 上
-      hideCardPop();
-      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
-      document.querySelectorAll('.tab').forEach((s) => s.classList.remove('active'));
-      btn.classList.add('active');
-      $(`#tab-${btn.dataset.tab}`).classList.add('active');
-      $('#content').scrollTop = 0;
-      if (btn.dataset.tab === 'decklib' && deckLibLoadState() !== 'ready') void reloadDeckLib();
-      if (btn.dataset.tab === 'arena') void maybeRefetchArena(true);
-      // 隐藏期间跳过的更新，切回该 tab 时按指纹补渲染
-      renderActivePanels();
+      activateTab(btn.dataset.tab ?? 'status');
     });
+  });
+  // 首屏把 aria-current 同步到 HTML 里已经 .active 的那一枚（§5.1）
+  const current = document.querySelector<HTMLElement>('.nav-btn[data-tab].active');
+  current?.setAttribute('aria-current', 'page');
+  // 侧栏健康胶囊点击跳状态页；语言快捷键就地切 zh / en
+  document.getElementById('health-pill')?.addEventListener('click', () => {
+    activateTab('status');
+  });
+  document.getElementById('btn-lang-quick')?.addEventListener('click', () => {
+    const next = state?.lang === 'en-US' ? 'zh-CN' : 'en-US';
+    api
+      .setLang(next)
+      .then((res) => {
+        if (!res.ok) toast('err', SAVE_FAILED());
+      })
+      .catch(() => toast('err', SAVE_FAILED()));
+  });
+  bindUpdateBannerEvents();
+}
+
+/** 更新横幅（§4.3 Banner）：永久关闭写 lastSeenVersion，查看跳设置页 */
+function bindUpdateBannerEvents(): void {
+  document.getElementById('btn-update-dismiss')?.addEventListener('click', () => {
+    const version = state?.hs.updateAvailable ?? '';
+    document.getElementById('update-banner')?.classList.add('hidden');
+    if (version) void writeSetting({ lastSeenVersion: version });
+  });
+  document.getElementById('btn-update-view')?.addEventListener('click', () => {
+    deepLink('settings');
   });
 }
 
@@ -866,46 +1622,86 @@ const statusFlashTimers = new WeakMap<HTMLElement, number>();
 function flashStatusButton(btn: HTMLElement, message: string): void {
   const prev = statusFlashTimers.get(btn);
   if (prev != null) window.clearTimeout(prev);
-  btn.textContent = message;
+  // 图标是兄弟 <svg>，文案在内层 <span>：只改文案槽，避免抹掉图标（FINAL-SPEC §2.4）
+  const slot = btnLabel(btn);
+  slot.textContent = message;
   statusFlashTimers.set(
     btn,
     window.setTimeout(() => {
       statusFlashTimers.delete(btn);
-      const key = btn.dataset.i18n;
-      btn.textContent = key ? t(key) : '';
+      const key = slot.dataset.i18n;
+      slot.textContent = key ? t(key) : '';
     }, 1600),
   );
 }
 
 function bindStatusEvents(): void {
-  $('#btn-preview').addEventListener('click', () => {
-    const btn = $('#btn-preview');
-    api
-      .setSetting({ overlayPreview: !state?.settings.overlayPreview })
-      .then((res) => {
-        if (!res.ok) flashStatusButton(btn, tOr('settings.saveFailed', 'Failed to save setting'));
-      })
-      .catch(() => flashStatusButton(btn, tOr('settings.saveFailed', 'Failed to save setting')));
-  });
-  $('#btn-refresh-cards').addEventListener('click', () => {
-    const btn = $('#btn-refresh-cards');
-    api.refreshCards().catch((err: unknown) => {
-      flashStatusButton(
-        btn,
-        fmtOr('cards.error', 'Card data error: {err}', { err: errorText(err) }),
-      );
+  // 三个按钮统一：期间进 loading 态、文字不变，失败走 toast（§4.3）
+  document.getElementById('btn-preview')?.addEventListener('click', runTogglePreview);
+  document.getElementById('btn-refresh-cards')?.addEventListener('click', runRefreshCards);
+  const logsBtn = document.getElementById('btn-open-logs') as HTMLButtonElement | null;
+  onAsync(logsBtn, 'click', async () => {
+    await withButtonLoading(logsBtn, async () => {
+      let error = '';
+      try {
+        const res = await api.openLogsDir();
+        if (!res.ok)
+          error = res.error || tOr('status.openLogsFailed', 'Could not open logs folder');
+      } catch (err) {
+        error = errorText(err);
+      }
+      if (error) statusFail(logsBtn, error);
     });
   });
-  onAsync($('#btn-open-logs'), 'click', async () => {
-    const btn = $('#btn-open-logs');
-    let error = '';
-    try {
-      const res = await api.openLogsDir();
-      if (!res.ok) error = res.error || tOr('status.openLogsFailed', 'Could not open logs folder');
-    } catch (err) {
-      error = errorText(err);
-    }
-    if (error) flashStatusButton(btn, error);
+  // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
+  const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;
+  onAsync(diagBtn, 'click', async () => {
+    await withButtonLoading(diagBtn, async () => {
+      let error = '';
+      try {
+        const res = await api.exportDiagnostics();
+        if (res.ok && res.path) toast('ok', fmt('status.diagnosticsSaved', { path: res.path }));
+        else if (res.error !== 'cancel')
+          error = tOr('status.diagnosticsFailed', 'Could not export diagnostics');
+      } catch (err) {
+        error = errorText(err);
+      }
+      if (error) statusFail(diagBtn, error);
+    });
+  });
+  // 从备份恢复（M8）：成功后必须提示重启，内存里的 store 仍是旧的
+  const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
+  onAsync(restoreBtn, 'click', async () => {
+    await withButtonLoading(restoreBtn, async () => {
+      let error = '';
+      try {
+        const res = await api.restoreData();
+        if (res.ok) toast('ok', fmt('status.restoreDone', { n: res.restored?.length ?? 0 }));
+        else if (res.error === 'empty')
+          error = tOr('status.restoreEmpty', 'No data in that folder');
+        else if (res.error !== 'cancel') error = tOr('status.restoreFailed', 'Restore failed');
+      } catch (err) {
+        error = errorText(err);
+      }
+      if (error) statusFail(restoreBtn, error);
+    });
+  });
+  bindOnboardEvents();
+}
+
+/** 就绪旅程：档位三选一 + 「不再显示」（§5.2） */
+function bindOnboardEvents(): void {
+  const uiModeSeg = document.getElementById('onboard-ui-mode');
+  labelSeg(uiModeSeg, '.title');
+  bindSeg(uiModeSeg, {
+    value: uiModeLevel,
+    select: (level, item) => {
+      void applyUiMode(level, item as HTMLButtonElement);
+    },
+  });
+  document.getElementById('btn-onboard-dismiss')?.addEventListener('click', () => {
+    document.getElementById('onboard-card')?.classList.add('hidden');
+    void writeSetting({ onboardingDone: true });
   });
 }
 
@@ -924,6 +1720,18 @@ function showClipboardBanner(code: string): void {
 }
 
 async function main(): Promise<void> {
+  // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
+  primeSkinFromCache();
+  installTips();
+  // 深链的切页动作：activateTab 还要管滚动复位、懒加载重拉与按指纹补渲染
+  initDeepLink(activateTab);
+  onSkinImageFailed(() => {
+    toast('warn', t('skin.imageFailed'));
+  });
+  // 「基底 = 跟随系统」时，系统换深浅色不会带来任何 state 变化，只能自己听
+  onSystemSchemeChange(() => {
+    scheduleRender();
+  });
   state = await api.getState();
   bindEvents();
   render();
@@ -967,6 +1775,14 @@ async function main(): Promise<void> {
     }
   });
   $('#clipboard-dismiss').addEventListener('click', () => hideClipboardBanner());
+  // 悬浮层「更多设置…」深链（§6.1 工具 1 / §4.3）
+  api.onFocusMain(({ tab, anchor }) => {
+    deepLink(tab, anchor);
+  });
+  // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）
+  api.onOverlayNotify(({ kind, key }) => {
+    toast(toToastKind(kind), t(key));
+  });
   api.rendererReady();
 }
 

@@ -8,22 +8,19 @@ export const DECK_STANDARD_SIZE = 30;
 /** 雷纳索尔 40 张卡组：组卡器总量硬上限 */
 export const DECK_MAX_SIZE = 40;
 /** 与 ipcSchema.parseEncodeDeck 同口径：卡种上限 / 单种张数上限 */
-export const ENCODE_MAX_KINDS = 120;
-export const ENCODE_MAX_COPIES = 40;
+const ENCODE_MAX_KINDS = 120;
+const ENCODE_MAX_COPIES = 40;
 
-export interface BuilderCardLike {
+interface BuilderCardLike {
   dbfId: number;
   count: number;
   cardClass?: string;
 }
 
-export type BuilderDraftProblem =
+type BuilderDraftProblem =
   'empty' | 'noClass' | 'tooMany' | 'tooManyKinds' | 'badCount' | 'classConflict' | 'incomplete';
 
-export function builderCardClassConflict(
-  cards: readonly BuilderCardLike[],
-  klass: string,
-): boolean {
+function builderCardClassConflict(cards: readonly BuilderCardLike[], klass: string): boolean {
   const want = klass.trim().toUpperCase();
   if (!want) return false;
   return cards.some((c) => {
@@ -76,7 +73,7 @@ export function builderCapFor(total: number): number {
   return total <= DECK_STANDARD_SIZE ? DECK_STANDARD_SIZE : DECK_MAX_SIZE;
 }
 
-export type BuilderAddVerdict = 'ok' | 'copies' | 'full';
+type BuilderAddVerdict = 'ok' | 'copies' | 'full';
 
 /** 再加一张能否放进卡组：总量满 → full；该卡已达份数上限 → copies */
 export function builderCanAdd(
@@ -106,7 +103,7 @@ export function builderStandardSetsStaleVisible(
   return format === BUILDER_FORMAT_STANDARD && cardSetsDegraded === true;
 }
 
-export type BuilderEncodeProblem = 'empty' | 'tooMany' | 'tooManyKinds' | 'badCount';
+type BuilderEncodeProblem = 'empty' | 'tooMany' | 'tooManyKinds' | 'badCount';
 
 /** 编码前本地预检：与 parseEncodeDeck 的拒绝条件一致，另加总量上限，避免生成非法卡组码 */
 export function builderEncodeProblem(

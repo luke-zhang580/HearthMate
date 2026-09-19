@@ -70,6 +70,21 @@ assert.equal(
   `electron-builder 打包布局不符合预期:\n  ${layoutViolations.join('\n  ')}`,
 );
 
+/* ---------- 内置卡库快照（D1）：文件在位且没有悄悄撑大安装包 ---------- */
+const CARDS_SNAPSHOT_MAX_BYTES = 3 * 1024 * 1024;
+for (const locale of ['zhCN', 'enUS']) {
+  const snapshot = path.join(projectRoot, 'data', `cards-snapshot-${locale}.json.gz`);
+  assert.ok(
+    existsSync(snapshot),
+    `缺内置卡库快照 data/cards-snapshot-${locale}.json.gz（npm run build:cards-snapshot 生成）`,
+  );
+  const bytes = statSync(snapshot).size;
+  assert.ok(
+    bytes > 0 && bytes <= CARDS_SNAPSHOT_MAX_BYTES,
+    `内置卡库快照 ${locale} 体积 ${bytes} 字节超出 ${CARDS_SNAPSHOT_MAX_BYTES}`,
+  );
+}
+
 /* ---------- 结构：源码树 ↔ 产物树（E-03） ---------- */
 for (const tree of BUILD_TREES) {
   const srcRoot = path.join(projectRoot, tree.src);
@@ -111,6 +126,12 @@ for (const [relativePath, description] of [
   ['dist/renderer/overlay.html', 'overlay HTML'],
   ['dist/renderer/js/app.js', '主窗口脚本'],
   ['dist/renderer/js/overlay.js', 'overlay 脚本'],
+  ['dist/renderer/styles/tokens.css', '设计令牌（两个宿主都先引它，缺了整套界面退回无样式）'],
+  ['dist/renderer/styles/components-main.css', '主窗组件层（index.html 在 main.css 之前引）'],
+  [
+    'dist/renderer/styles/components-overlay.css',
+    '悬浮层组件层（overlay.html 在 overlay.css 之前引）',
+  ],
   ['dist/renderer/styles/main.css', '主窗口样式'],
   ['dist/renderer/styles/overlay.css', 'overlay 样式'],
   ['dist/shared/package.json', '共享目录 ESM 标记'],

@@ -22,6 +22,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { DAY_ROLLBACK_MS, FUTURE_TOLERANCE_MS, RE_LOG_LINE, RE_LOG_TIME_PART } from './logTime';
 
 export type ArenaEvent =
   | { type: 'begin'; runKey?: string; ts?: number }
@@ -67,9 +68,8 @@ export function arenaEventIs<T extends ArenaEvent['type']>(
   return ev.type === type;
 }
 
-const RE_LOG_LINE = /^[DIWE] ([\d:.]+)\s+(.*)$/;
 /** 行内时间（与 tracker.logTimestamp 同一解析口径；只有时分秒，无日期） */
-const RE_LINE_TIME = /^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?$/;
+const RE_LINE_TIME = RE_LOG_TIME_PART;
 /** Client chooses: 名字 (CARD_ID) —— 名字可能含中文/空格 */
 const RE_CLIENT_CHOOSE = /^Client chooses:\s*(.+?)\s*\((\S+)\)\s*$/;
 const RE_HERO_CARD = /Hero Card\s*=\s*(\S+)/i;
@@ -84,15 +84,15 @@ const RE_SESSION_DIR_DATE = /(20\d{2})[_-](\d{2})[_-](\d{2})/;
 /** 完整会话起始：Hearthstone_YYYY_MM_DD_HH_MM_SS */
 const RE_SESSION_DIR_START = /Hearthstone_(20\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})/;
 /** 行内时间比上一行回退超过该阈值才视为跨日，避免秒级乱序误加一天 */
-const CATCHUP_DAY_ROLLBACK_MS = 60 * 60 * 1000;
+const CATCHUP_DAY_ROLLBACK_MS = DAY_ROLLBACK_MS;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** catchup 前向推进不得把事件推到"现在"之后超过该容差（时钟偏差 / 秒级乱序留余量，L-10） */
-export const CATCHUP_FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
+const CATCHUP_FUTURE_TOLERANCE_MS = FUTURE_TOLERANCE_MS;
 /**
  * `Client chooses` 回显窗口：真实日志把同一选择连打两行（毫秒级间隔）；
  * 同名同 id 且相隔不超过该窗口才算回显，之后再选同一张牌是合法的新一轮选择（L-09）。
  */
-export const CLIENT_CHOOSE_ECHO_WINDOW_MS = 2000;
+const CLIENT_CHOOSE_ECHO_WINDOW_MS = 2000;
 
 /** 行内时间 → 日内毫秒（无日期）；不可解析返回 -1 */
 function timeOfDayMs(timePart: string | undefined): number {

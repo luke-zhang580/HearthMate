@@ -1,21 +1,79 @@
 /**
- * DOM 级共享工具：滚动位置保持、tile 背景懒加载；卡图 CDN 地址来自 src/shared/overlay.ts。
+ * DOM 级共享工具：滚动位置保持、tile 背景懒加载、卡图地址。
+ *
+ * 卡图一律先走 `card-art://`（shared/cardArt.cardArtUrl）：主进程命中磁盘缓存即本地读，
+ * 未命中才回源并落盘，于是同一张卡在牌库面板 / 对手面板 / 悬停浮窗里只走一次网络，
+ * 离线时也还有图。CDN 直连（shared/overlay.ts 的三家地址）保留为回退链的后几档。
  */
-import {
-  firestoneCardRenderUrl,
-  firestonePremiumSuffix,
-  hsArtRenderUrl,
-  hsArtTileCss,
-  hsArtTileUrl,
-} from '../../../shared/overlay.js';
+import { cardArtCss, cardArtUrl } from '../../../shared/cardArt.js';
+import { firestoneCardRenderUrl, hsArtRenderUrl, hsArtTileCss } from '../../../shared/overlay.js';
 
-export {
-  firestoneCardRenderUrl,
-  firestonePremiumSuffix,
-  hsArtRenderUrl,
-  hsArtTileCss,
-  hsArtTileUrl,
-};
+// 整卡渲染的两个 CDN 口径由本模块转发给 cardPop（回退链里仍要直连）；
+// tile 一侧只在本文件内部当回退用，不再转发。
+export { firestoneCardRenderUrl, hsArtRenderUrl };
+
+/**
+ * 列表行的小图背景。
+ *
+ * 背景图没有 error 事件，给不了 `<img>` 那样的多级回退：协议未注册（非 Electron 宿主、
+ * 或 cardId 不合法被 cardArtUrl 拒掉）时退回 CDN 直连，其余情况一律走缓存协议——
+ * 主进程在缓存未命中时会自己回源，所以「协议可用但磁盘没有」并不需要渲染层兜底。
+ */
+export function cardArtTileCss(cardId: string): string {
+  return cardArtCss({ cardId, kind: 'tile' }) || hsArtTileCss(cardId);
+}
+
+/**
+ * 整卡渲染图的回退链（交给 bindImgSrcFallback 逐档尝试）：
+ * `card-art://` → 品质卡的 Firestone 两档 → HearthstoneJSON 普图。
+ * 第一档在协议不可用（非 Electron 宿主）或主进程回源全失败时才轮空，随后的 CDN 直连
+ * 与接这一版之前的行为逐字相同。
+ */
+export function cardArtRenderUrls(
+  locale: string,
+  cardId: string,
+  premium = 0,
+  size: 256 | 512 = 512,
+): string[] {
+  const plain = hsArtRenderUrl(locale, cardId);
+  const cdn =
+    premium > 0
+      ? [
+          firestoneCardRenderUrl(locale, cardId, { size: 512, premium }),
+          firestoneCardRenderUrl(locale, cardId, { size: 256, premium }),
+          plain,
+        ]
+      : [plain];
+  return [cardArtUrl({ cardId, kind: 'render', premium, locale, size }), ...cdn].filter(Boolean);
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * `<svg class="ic"><use href="#i-x"></use></svg>`。
+ *
+ * 主窗此前有 7 份逐字相同的实现（app / appSettings / appDeckLib / appMatches.ui /
+ * ui.toast / ui.tip / settingsRows），只有默认 class 不同。一律 createElementNS，
+ * 不拼 innerHTML、不用 emoji 或 Unicode 字符当图标（§2.4 / 铁律 4）；
+ * `name` 必须是 icons.svg 里真实存在的 symbol id（domI18n 测试会核）。
+ *
+ * 悬浮层侧原先在 shared/cardRow.ts 里还有第 8 份逐字相同的实现，已收编到这里：
+ * cardRow / cardPop / overlayBg 的三个模块一律从本文件取。
+ */
+export function svgIcon(name: string, cls = 'ic'): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** 按钮文案槽：图标是兄弟 <svg>，文案在内层 <span>（FINAL-SPEC §2.4），没有 span 时退回按钮本体 */
+export function btnLabel(el: HTMLElement): HTMLElement {
+  return el.querySelector<HTMLElement>(':scope > span') ?? el;
+}
 
 /** 为大图 img 设置多级回退 src（按序尝试，全部失败则 onExhausted） */
 export function bindImgSrcFallback(
@@ -94,7 +152,7 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
   if (typeof IntersectionObserver === 'undefined') {
     return {
       prepare(row: HTMLElement, cardId: string): void {
-        row.style.backgroundImage = hsArtTileCss(cardId);
+        row.style.backgroundImage = cardArtTileCss(cardId);
       },
       reset(): void {},
     };
@@ -106,7 +164,7 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
         const el = en.target as HTMLElement;
         const id = el.dataset.tileSrc;
         if (id) {
-          el.style.backgroundImage = hsArtTileCss(id);
+          el.style.backgroundImage = cardArtTileCss(id);
           delete el.dataset.tileSrc;
         }
         observer.unobserve(el);

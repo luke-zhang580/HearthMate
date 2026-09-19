@@ -8,7 +8,7 @@ import { stripSetPrefix } from '../shared/cardId.js';
  * - v2 旧格式：纯字符串卡 id，权重取默认 1；
  * - v3 新格式：{ id, weight? }，weight 省略同样取 1。
  */
-export type ArchetypeCardEntry = string | { id: string; weight?: number };
+type ArchetypeCardEntry = string | { id: string; weight?: number };
 
 /** 对手原型定义（本地静态数据） */
 export interface Archetype {
@@ -32,7 +32,7 @@ export interface Archetype {
  * - confidence：0–1 归一置信度，UI 若要显示置信度读这个字段；
  * - ambiguous：true 表示榜首与次名分差过小、判定存疑，UI 可据此展示"疑似/并列"。
  */
-export interface ArchetypeMatch {
+interface ArchetypeMatch {
   name: string;
   matchedCount: number;
   score: number;
@@ -44,7 +44,33 @@ export interface ArchetypeMatch {
 
 interface ArchetypesFile {
   version?: number;
+  /**
+   * 原型库对应的游戏补丁号（D12），形如 "36.2"。此前只写在 `_comment` 散文里，
+   * 运行期无从比对，补丁翻篇后整库悄悄过期也没人知道。
+   */
+  patch?: string;
   archetypes?: Archetype[];
+}
+
+/** 补丁号解析：`36.2` → 3602，便于按数值比较大小；非法返回 undefined */
+export function archetypePatchNumber(patch: string | undefined): number | undefined {
+  const m = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(String(patch ?? '').trim());
+  if (!m) return undefined;
+  return Number(m[1]) * 100 + Number(m[2] ?? 0);
+}
+
+/**
+ * 原型库是否已过期（D12）：上游当前补丁的主版本号大于原型库标注的主版本号即算过期。
+ * 只比主版本（36.2 vs 36.5 不算过期，36.x vs 37.x 才算）——小版本通常只动数值平衡，
+ * 不至于让整套原型失效；缺任一侧信息时不下结论（返回 false），不拿猜测吓唬用户。
+ */
+export function archetypesStale(
+  libraryPatch: string | undefined,
+  upstreamPatchNumber: number | undefined,
+): boolean {
+  const lib = archetypePatchNumber(libraryPatch);
+  if (lib === undefined || upstreamPatchNumber === undefined) return false;
+  return Math.floor(upstreamPatchNumber / 100) > Math.floor(lib / 100);
 }
 
 const MAX_ARCHETYPES = 1000;
@@ -73,7 +99,7 @@ const SAMPLE_FULL_PLAYED = 4;
  */
 export const ARCHETYPE_CONFIDENCE_GATE = 0.3;
 /** 歧义判定：榜首与次名带权分差小于该值（不足一张默认权重卡）时置 ambiguous */
-export const AMBIGUOUS_SCORE_MARGIN = 1;
+const AMBIGUOUS_SCORE_MARGIN = 1;
 
 /** 读核心卡条目的卡 id（兼容 v2 字符串与 v3 对象两种形态） */
 export function archetypeCardId(entry: ArchetypeCardEntry): string {
@@ -192,10 +218,23 @@ function round3(v: number): number {
 export class ArchetypeDb {
   private list: Archetype[] = [];
   private compiled: CompiledArchetype[] = [];
+  /** 当前生效文件标注的补丁号（D12）；旧文件没有这个字段时 undefined */
+  private patch: string | undefined;
 
-  private setList(list: Archetype[]): void {
+  private setList(list: Archetype[], patch?: string): void {
     this.list = list;
     this.compiled = list.map(compileArchetype);
+    this.patch = patch;
+  }
+
+  /** 原型库标注的补丁号；未标注时 undefined（过期判定据此不下结论） */
+  patchTag(): string | undefined {
+    return this.patch;
+  }
+
+  /** 相对上游当前补丁是否已过期（D12）；信息不全时返回 false */
+  isStale(upstreamPatchNumber: number | undefined): boolean {
+    return archetypesStale(this.patch, upstreamPatchNumber);
   }
 
   /** 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试 */
@@ -214,7 +253,7 @@ export class ArchetypeDb {
         const valid = raw.archetypes.slice(0, MAX_ARCHETYPES).filter(isValidArchetype);
         // 空文件或只有半合法条目的高优先级文件不能遮蔽后续内置数据。
         if (valid.length === 0) continue;
-        this.setList(valid);
+        this.setList(valid, typeof raw.patch === 'string' ? raw.patch : undefined);
         return;
       } catch {
         /* 损坏则尝试下一个 */

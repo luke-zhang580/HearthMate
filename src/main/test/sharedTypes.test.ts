@@ -63,7 +63,7 @@ test('E-14：三份战棋随从形状都可赋给 BgMinionTraits；SimMinion 与
 
 test('E-14：{cardId,name,cost} 内联形状已归 CardLiteVM；ExtraWinBounds = OverlayPos & OverlaySize', () => {
   const lite: CardLiteVM = { cardId: 'CS2_029', name: '火球术', cost: 4 };
-  const deck: Pick<DeckVM, 'mulliganHand' | 'secrets'> = { mulliganHand: [lite], secrets: [lite] };
+  const deck: Pick<DeckVM, 'mulliganHand'> = { mulliganHand: [lite] };
   const opp: Pick<OppVM, 'guess'> = { guess: [{ ...lite, seen: true }] };
   assert.equal(deck.mulliganHand?.[0]?.name, '火球术');
   assert.equal(opp.guess?.[0]?.seen, true);

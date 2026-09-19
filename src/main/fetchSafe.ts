@@ -37,8 +37,28 @@ export interface FetchPolicy {
   maxAttempts?: number;
   /** 重试指数退避基数：500ms、1s、2s…封顶 30s */
   retryBaseDelayMs?: number;
-  /** 可注入 fetch（测试用）；缺省调用时解析全局 fetch */
-  fetchFn?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** 可注入 fetch（测试用）；缺省用 defaultFetch()（生产是 Electron net.fetch） */
+  fetchFn?: FetchImpl;
+}
+
+type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * 默认 fetch 实现（M4）。
+ *
+ * 生产环境由 main.ts 在 whenReady 后换成 Electron 的 `net.fetch`：它走 Chromium 网络栈，
+ * 认系统代理 / PAC / 企业策略，而 Node 全局 fetch（undici）不认——大陆玩家的云统计与
+ * 卡库刷新会在代理环境下静默失败。本模块不 import electron（fetchSafe.test 直接在
+ * 纯 Node 里跑），改由注入。
+ */
+let defaultFetchImpl: FetchImpl = (url, init) => fetch(url, init);
+
+export function setDefaultFetch(fn: FetchImpl | undefined): void {
+  defaultFetchImpl = fn ?? ((url, init) => fetch(url, init));
+}
+
+export function defaultFetch(): FetchImpl {
+  return defaultFetchImpl;
 }
 
 const DEFAULT_RETRY_BASE_DELAY_MS = 500;
@@ -146,7 +166,7 @@ async function fetchAttempt(url: string, policy: FetchPolicy): Promise<FetchAtte
     policy.signal?.removeEventListener('abort', onOuterAbort);
   };
   try {
-    const doFetch = policy.fetchFn ?? fetch;
+    const doFetch = policy.fetchFn ?? defaultFetchImpl;
     let current = url;
     for (let hop = 0; ; hop++) {
       const res = await doFetch(current, {
@@ -266,7 +286,7 @@ export async function fetchBytesLimited(
 }
 
 /** 读取 fetch 响应并在流式阶段执行硬上限；避免无 Content-Length 响应耗尽内存。 */
-export async function readResponseBytesLimited(
+async function readResponseBytesLimited(
   response: Response,
   maxBytes: number,
   signal?: AbortSignal,
@@ -306,7 +326,7 @@ export async function readResponseBytesLimited(
   return Buffer.concat(chunks, total);
 }
 
-export async function readJsonResponseLimited(
+async function readJsonResponseLimited(
   response: Response,
   maxBytes: number,
   signal?: AbortSignal,
@@ -329,4 +349,56 @@ export async function parseMaybeGzJson(buf: Buffer, maxOutputLength: number): Pr
     const plain = await gunzipAsync(buf, { maxOutputLength });
     return JSON.parse(plain.toString('utf8')) as unknown;
   }
+}
+
+/* ───────────────────────── 代理设置（M4） ───────────────────────── */
+
+export const PROXY_MODES = ['system', 'direct', 'manual'] as const;
+export type ProxyMode = (typeof PROXY_MODES)[number];
+
+/** 手动代理地址：只接受 http / https / socks4 / socks5 且带主机；端口可缺省 */
+export function sanitizeProxyUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return '';
+  const withScheme = /^[a-z0-9+.-]+:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let url: URL;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    return '';
+  }
+  const scheme = url.protocol.replace(/:$/, '').toLowerCase();
+  if (!['http', 'https', 'socks4', 'socks5'].includes(scheme)) return '';
+  if (!url.hostname) return '';
+  // 凭据不进代理规则：Chromium 的 proxyRules 不接受 user:pass，写进去整条规则会被忽略
+  return `${scheme}://${url.host}`;
+}
+
+interface ProxyConfig {
+  mode?: 'direct' | 'system';
+  proxyRules?: string;
+  proxyBypassRules?: string;
+}
+
+/**
+ * 设置项 → Electron `session.setProxy` 入参（M4）。
+ * manual 但地址非法时退回 system：宁可走系统代理，也不要把出网整条掐断。
+ * 本机地址（OBS / 自建 http overlay）永远绕过代理。
+ */
+export const PROXY_BYPASS_RULES = '<local>;127.0.0.1;localhost;[::1]';
+
+export function resolveProxyConfig(mode: string | undefined, url: string | undefined): ProxyConfig {
+  if (mode === 'direct') return { mode: 'direct' };
+  if (mode === 'manual') {
+    const rules = sanitizeProxyUrl(url);
+    if (rules) return { proxyRules: rules, proxyBypassRules: PROXY_BYPASS_RULES };
+  }
+  return { mode: 'system' };
+}
+
+/** 设置页展示用：当前生效的代理口径一句话 */
+export function proxyConfigSummary(config: ProxyConfig): string {
+  if (config.proxyRules) return config.proxyRules;
+  return config.mode === 'direct' ? 'direct' : 'system';
 }

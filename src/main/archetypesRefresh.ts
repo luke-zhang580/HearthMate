@@ -7,7 +7,7 @@
  */
 import { winrateScaleOf, type ConstructedCardDataRow } from './cloudParse';
 
-export interface CloudArchetypeRow {
+interface CloudArchetypeRow {
   id: number;
   name: string;
   totalGames: number;
@@ -44,7 +44,7 @@ export function parseOverviewArchetypes(json: unknown): CloudArchetypeRow[] {
   return out.sort((a, b) => b.totalGames - a.totalGames);
 }
 
-export interface CoreCardCandidate {
+interface CoreCardCandidate {
   id: string;
   /** 平均每局携带份数（inStartingDeck / totalGames，双份卡上限约 2） */
   perGame: number;
@@ -143,7 +143,7 @@ export function canonicalArchetypeName(name: string): string {
   return out.sort().join('');
 }
 
-export interface LocalArchetypeLite {
+interface LocalArchetypeLite {
   id: string;
   klass?: string;
   nameEn?: string;
@@ -189,7 +189,7 @@ export function localArchetypesLite(json: unknown): LocalArchetypeLite[] {
   return out;
 }
 
-export interface ArchetypeDiffReport {
+interface ArchetypeDiffReport {
   /** 本地条目在云端 top 中找不到同名者——环境版本可能已翻篇 */
   likelyStale: { id: string; nameEn?: string }[];
   /** 云端 top 中本地没有的原型——候选新增 */
@@ -258,7 +258,7 @@ export function diffArchetypes(
   return { likelyStale, missingLocally, unknownCoreCards };
 }
 
-export interface DraftArchetype {
+interface DraftArchetype {
   id: string;
   klass: string | null;
   name: { zh: string; en: string };

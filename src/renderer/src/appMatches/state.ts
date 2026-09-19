@@ -20,9 +20,11 @@ export function setHost(h: AppMatchesHost): void {
   host = h;
 }
 
-/** 入口函数回调槽：分节模块需要触发整表重建时走这里，避免反向 import 入口 */
+/** 入口函数回调槽：分节模块需要触发重建时走这里，避免反向 import 入口 */
 export const hooks = {
   renderMatches: (): void => {},
+  /** 「加载更早」之后的增量渲染：只追加新出现在末尾的那一段（U5） */
+  growMatches: (): void => {},
 };
 
 /** 战绩页共享可变状态（缓存/分页/摘要/回放游标） */
@@ -32,6 +34,8 @@ export const st = {
   lastMatchesBaseFp: '',
   matchesCache: [] as MatchRecord[],
   matchesTotal: 0,
+  /** 已归档局数（D4）：未勾「含归档」时由 get-match-page 顺带回报，null = 尚未问到 */
+  matchesArchived: null as number | null,
   matchesDisplayLimit: MATCH_PAGE_SIZE,
   matchesSummary: null as MatchSummary | null,
   matchesSummaryKey: '',

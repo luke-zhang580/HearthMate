@@ -5,33 +5,44 @@ import { currentState as liveState } from '../shared/context.js';
 import { t } from '../shared/i18n.js';
 import { fillSelect } from '../shared/dom.js';
 import { tEnum } from '../shared/format.js';
-import { facetOptions, matchDurationBucket, matchOppNameHits } from '../../../shared/matches.js';
+import {
+  acceptMatchSummaryReq,
+  beginMatchSummaryReq,
+  facetOptions,
+  matchDurationBucket,
+  matchMonthKey,
+  matchUiRecordKey,
+  matchWlOf,
+  matchOppNameHits,
+  settleMatchSummaryReq,
+} from '../../../shared/matches.js';
 import { host, st, hooks } from './state.js';
 
 /** 与 matchRecord.matchWlOf 同口径 */
-export function wlOf(recs: { result: string }[]): {
+/** 口径单源：src/shared/matches.matchWlOf（主进程 stats 与本页共用一份） */
+export const wlOf: (recs: readonly { result: string }[]) => {
   w: number;
   l: number;
   tied: number;
   decided: number;
   total: number;
   rate: number;
-} {
-  const w = recs.filter((m) => m.result === 'WON').length;
-  const l = recs.filter((m) => m.result === 'LOST').length;
-  const tied = recs.filter((m) => m.result === 'TIED').length;
-  const total = recs.length;
-  const decided = w + l;
-  return { w, l, tied, decided, total, rate: decided ? Math.round((w / decided) * 100) : 0 };
-}
+} = matchWlOf;
 
-/** 与 matchRecord.matchUiRecordKey 同口径（不是 stats.matchRecordKey） */
-export function matchRecordKey(record: MatchRecord): string {
-  return record.recordKey ?? (record.sourceKey ? `source:${record.sourceKey}` : `ts:${record.ts}`);
-}
+/** 口径单源：src/shared/matches.matchUiRecordKey（不是 stats.matchRecordKey） */
+export const matchRecordKey: (record: MatchRecord) => string = matchUiRecordKey;
 
 export function matchOppNameQuery(): string {
   return (host.$('#match-filter-opp') as HTMLInputElement | null)?.value.trim() ?? '';
+}
+
+/**
+ * 统计范围（D4）：勾上「含归档」后分页 / 摘要 / CSV 三条路径一并把已归档历史拼进来。
+ * 它不是第十一个筛选——不进 matchFilterQuery、不被「清除筛选」置空，但必须进 matchFilterKey，
+ * 否则两种范围的分页与摘要会共用同一个去重键而互相串味。
+ */
+export function includeArchivedSelected(): boolean {
+  return (host.$('#match-filter-archived') as HTMLInputElement | null)?.checked === true;
 }
 
 export function filteredMatches(): MatchRecord[] {
@@ -88,10 +99,10 @@ export function matchFilterQuery(): {
   };
 }
 
-/** 与 matchRecord.matchFilterKeyOf 同口径 */
+/** 与 matchRecord.matchFilterKeyOf 同口径；末段是统计范围（D4），不属于筛选本身 */
 export function matchFilterKey(): string {
   const query = matchFilterQuery();
-  return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName}\0${query.formatType}\0${query.month}\0${query.oppClass}\0${query.note}\0${query.coinPlay}\0${query.duration}`;
+  return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName}\0${query.formatType}\0${query.month}\0${query.oppClass}\0${query.note}\0${query.coinPlay}\0${query.duration}\0${includeArchivedSelected() ? 'all' : 'active'}`;
 }
 
 export function cancelMatchSummaryRetry(): void {
@@ -114,12 +125,14 @@ function scheduleMatchSummaryRetry(key: string): void {
 export async function refreshMatchSummary(): Promise<void> {
   const key = matchFilterKey();
   // 同一筛选键已有在途请求：不重复发（分页成功回调与筛选变更都会调到这里，R-26）
-  if (st.matchesSummaryInFlightKey === key) return;
-  const seq = ++st.matchesSummarySeq;
-  st.matchesSummaryInFlightKey = key;
+  const seq = beginMatchSummaryReq(st, key);
+  if (seq == null) return;
   try {
-    const summary = await host.api.getMatchSummary(matchFilterQuery());
-    if (seq !== st.matchesSummarySeq || key !== matchFilterKey()) return;
+    const summary = await host.api.getMatchSummary({
+      ...matchFilterQuery(),
+      includeArchived: includeArchivedSelected(),
+    });
+    if (!acceptMatchSummaryReq(st, seq, key, matchFilterKey())) return;
     st.matchesSummary = summary;
     st.matchesSummaryKey = key;
     cancelMatchSummaryRetry();
@@ -128,12 +141,12 @@ export async function refreshMatchSummary(): Promise<void> {
     hooks.renderMatches();
     host.renderDeckLibIfLoaded();
   } catch {
-    if (seq === st.matchesSummarySeq && key === matchFilterKey()) {
+    if (acceptMatchSummaryReq(st, seq, key, matchFilterKey())) {
       // 保留上一份同键有效摘要，瞬时 IPC 失败按筛选键退避重试。
       scheduleMatchSummaryRetry(key);
     }
   } finally {
-    if (seq === st.matchesSummarySeq) st.matchesSummaryInFlightKey = null;
+    settleMatchSummaryReq(st, seq);
   }
 }
 
@@ -264,8 +277,5 @@ export function refreshMatchFilters(): void {
   }
 }
 
-/** ts → YYYY-MM（本地时区；与 matchRecord.matchMonthKey 同口径） */
-export function monthKey(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
+/** 口径单源：src/shared/matches.matchMonthKey */
+export const monthKey: (ts: number) => string = matchMonthKey;

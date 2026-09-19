@@ -4,9 +4,10 @@
  * 参考 HearthSim 社区（HDT / Firestone）对该日志格式的公开研究。
  */
 import { isBattlegroundsType } from '../../shared/matches.js';
+import { RE_LOG_LINE } from './logTime';
 
 export type PowerEvent =
-  | { type: 'gameStart'; synthesized?: boolean; logTime?: string }
+  | { type: 'gameStart'; synthesized?: boolean; reconnect?: boolean; logTime?: string }
   | {
       type: 'gameMeta';
       buildNumber?: number;
@@ -16,6 +17,7 @@ export type PowerEvent =
     }
   | { type: 'localPlayer'; playerId: number; name?: string }
   | { type: 'turn'; turn: number; currentPlayerId: number }
+  | { type: 'mulligan'; active: boolean }
   | {
       type: 'zone';
       entityId: number;
@@ -81,6 +83,17 @@ export type PowerEvent =
       /** 创建者卡牌 id（由 CREATOR 实体标签解析） */
       creatorCardId?: string;
     }
+  | {
+      /**
+       * 斗蛐蛐（META_DATA Meta=JOUST）：双方各从牌库亮一张，随后放回。
+       * 身份因此已知、位置未知——对手牌库知识模型（L3）的一条来源。
+       */
+      type: 'joust';
+      entityId: number;
+      cardId: string;
+      controller: number;
+      zone: string;
+    }
   | { type: 'counts'; hand: Record<number, number>; deck: Record<number, number> }
   | { type: 'hero'; playerId: number; heroCardId: string }
   | {
@@ -142,6 +155,8 @@ export type PowerEvent =
       tag: string;
       value: number;
       cardType?: string;
+      /** 实体当前 ZONE；构筑英雄血甲只认 PLAY */
+      zone?: string;
     }
   | {
       /** 战棋 Duo：玩家实体的 TEAM_ID（同队同值），tracker 用于队友识别 */
@@ -212,13 +227,18 @@ export const PARSE_ERROR_ALERT_THRESHOLD = 10;
 const ENTITY_SOFT_CAP = 3000;
 /** 终态实体至少跨过这么多个回合才回收（亡语 / CREATOR 引用多在死亡当回合内完成） */
 const ENTITY_RECYCLE_TURN_GRACE = 2;
+/**
+ * 回收前固化的创建者 cardId（L8）。不是炉石真实标签：实体表回收时写进快照，
+ * 之后 CREATOR 指向的实体已不在表里也能答出「由 X 生成」。
+ */
+const CREATOR_CARDID_TAG = 'HM_CREATOR_CARDID';
 /** 终态区：进入后实体不再回到对局（SETASIDE 不算，战棋阵容缓存会取回） */
 const TERMINAL_ZONES = new Set(['GRAVEYARD', 'REMOVEDFROMGAME']);
 /** 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 BLOCK_END */
 const MAX_PLAY_STACK = 64;
 
-/** 行前缀：级别 + 时间；一次捕获时间段，避免热路径再跑第二遍正则 */
-const RE_LINE = /^[DWEI] ([\d:.]+)\s+(.*)$/;
+/** 行前缀：级别 + 时间；一次捕获时间段，避免热路径再跑第二遍正则（口径见 hs/logTime） */
+const RE_LINE = RE_LOG_LINE;
 const RE_POWER = /^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$/;
 const RE_GAME_INFO = /^GameState\.DebugPrintGame\(\)\s+-\s+(.*)$/;
 const RE_CHOICES_HEAD =
@@ -228,6 +248,29 @@ const RE_CHOICES_ENTITY = /^GameState\.DebugPrintEntityChoices\(\)\s+-\s+Entitie
 const RE_CHOSEN_HEAD = /^GameState\.DebugPrintEntitiesChosen\(\)\s+-\s+id=(\d+)/;
 const RE_REF_CARDID = /\bcardId=(\S*?)(?:\s|\])/;
 const RE_GAME_ENTITY = /^GameEntity EntityID=(\d+)/;
+/** 快照头部 GameEntity 块里的 STEP 值；没有则空串 */
+function stepOfSnapshotHead(lines: readonly string[]): string {
+  let inGameEntity = false;
+  for (const line of lines) {
+    if (line.startsWith('GameEntity')) {
+      inGameEntity = true;
+      continue;
+    }
+    if (!inGameEntity) continue;
+    const m = /^tag=STEP value=(\S+)/.exec(line);
+    if (m) return m[1];
+  }
+  return '';
+}
+/**
+ * STEP 是否表示「这局已经在打了」。重连快照重发 CREATE_GAME 时 GameEntity 带的是
+ * 当前步骤（MAIN_* / FINAL_*）；真正的新对局这里是 INVALID / BEGIN_FIRST / 缺省。
+ */
+function isInGameStep(step: string): boolean {
+  return step.startsWith('MAIN_') || step.startsWith('FINAL_');
+}
+const RE_META_DATA = /^META_DATA - Meta=(\w+) Data=\S+ Info(?:Count)?=(\d+)/;
+const RE_META_INFO = /^Info\[\d+\] = (.+)$/;
 const RE_PLAYER_ENTITY = /^Player EntityID=(\d+) PlayerID=(\d+)/;
 const RE_TAG = /^tag=(\S+) value=(.+?)\s*$/;
 const RE_FULL_CREATE = /^FULL_ENTITY - Creating ID=(\d+) CardID=(\S*)\s*$/;
@@ -297,13 +340,14 @@ export class PowerLogParser {
   /**
    * PLAY 块内打出者 HAND→PLAY：等 BLOCK_END 再发，避免 ZONE 行先于 DORMANT
    * 的独立 TAG_CHANGE 把起始休眠当成普通打出。
+   * 栈而非单槽（L10）：嵌套 PLAY 块时另一实体的挂起不得把前一条静默冲掉。
    */
-  private pendingPlayZone: {
+  private pendingPlayZones: {
     entityId: number;
     from: string;
     to: string;
     fromController?: number;
-  } | null = null;
+  }[] = [];
   /** 定义块内推迟发出的控制权变化（若同块还有 zone 变化则并入 zone 事件） */
   private pendingCtrl: { from: number; to: number } | null = null;
   /** 定义块内出现过的战斗标签；收尾时按最终身份/区域仅发一次 */
@@ -311,6 +355,8 @@ export class PowerLogParser {
   /** 定义块内 CARDTYPE 改变了 HAND/DECK 计数槽；收尾统一发布一次。 */
   private pendingCountDirty = false;
   private heroWanted = new Map<number, number>(); // heroEntityId -> playerId
+  /** 当前 HERO_ENTITY：playerId → heroEntityId。旧英雄仍留在 heroWanted 以免被回收。 */
+  private currentHeroByPid = new Map<number, number>();
   private heroEmitted = new Set<number>(); // playerId
   private localPlayerId = 0;
   private mulliganPhase = false;
@@ -345,6 +391,14 @@ export class PowerLogParser {
   private synthesizedStart = false;
   /** synthesized 初始 FULL_ENTITY 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。 */
   private synthesizedSnapshotActive = false;
+  /**
+   * 对局中重打的 CREATE_GAME（客户端内断线重连，L2）：CREATE_GAME 行本身还看不出是
+   * 新对局还是重连快照——判据是紧随其后的 GameEntity 头部 STEP。先把 GameEntity 定义块
+   * 缓存起来，读到该块之外的第一行时定夺，再按结论补发 gameStart 并重放缓存行。
+   */
+  private pendingCreateGame: { logTime?: string; lines: string[] } | null = null;
+  /** 待接收的 META_DATA Meta=JOUST 的 Info 条数（有界，防畸形日志无限吸收） */
+  private pendingJoustInfos = 0;
   /** 战棋：本地玩家实体最近一次 NEXT_OPPONENT_PLAYER_ID（gameOver.oppName 只认它） */
   private bgNextOppPid = 0;
   /** 进入终态区的实体 → 当时的回合数；顶层 BLOCK_END 时按软上限回收 */
@@ -437,6 +491,8 @@ export class PowerLogParser {
       if (pm) this.handlePower(pm[1], logTime);
       return;
     }
+    // 待定的 CREATE_GAME 块只由 Power 行续写；换到别的通道即说明该块已结束（L2）
+    if (this.pendingCreateGame) this.settlePendingCreateGame();
     if (rest.startsWith('GameState.DebugPrintGame()')) {
       const gm = RE_GAME_INFO.exec(rest);
       if (gm) this.handleGameInfo(gm[1].trim());
@@ -529,9 +585,45 @@ export class PowerLogParser {
     this.pendingDiscover = null;
   }
 
+  /**
+   * 定夺缓存的 CREATE_GAME（L2）。快照头部 GameEntity 的 STEP 已进入 MAIN_* / FINAL_*
+   * 说明这局早就开打了——同一局的重连快照，而不是新对局：标 reconnect 让 Tracker 走
+   * 快照恢复而不是 resetAfterGame，并打开 synthesizedSnapshotActive，使随后整副牌库 /
+   * 整手牌的 CREATED→DECK/HAND 按「快照对齐」而不是对局中「获得」处理。
+   */
+  private settlePendingCreateGame(): void {
+    const pending = this.pendingCreateGame;
+    if (!pending) return;
+    this.pendingCreateGame = null;
+    const step = stepOfSnapshotHead(pending.lines);
+    const reconnect = isInGameStep(step);
+    this.resetGame();
+    this.running = true;
+    this.synthesizedSnapshotActive = reconnect;
+    this.dispatch({
+      type: 'gameStart',
+      ...(reconnect ? { reconnect: true } : {}),
+      ...(pending.logTime ? { logTime: pending.logTime } : {}),
+    });
+    for (const line of pending.lines) this.handlePower(line, pending.logTime);
+  }
+
+  /**
+   * 玩家引用 → playerId。名字匹配必须精确（L6）：子串匹配会把 `Bob#1` 的发现事件
+   * 归给 `Bob#12`。先按完整 BattleTag 全等，引用不带 `#` 时再按去掉 `#id` 的全名全等。
+   */
   private resolvePlayerRef(ref: string): number {
-    const byName = [...this.players.values()].find((p) => p.name && ref.includes(p.name));
-    if (byName) return byName.playerId;
+    const name = ref.trim();
+    if (name) {
+      for (const p of this.players.values()) {
+        if (p.name === name) return p.playerId;
+      }
+      if (!name.includes('#')) {
+        for (const p of this.players.values()) {
+          if (p.name && p.name.slice(0, p.name.lastIndexOf('#')) === name) return p.playerId;
+        }
+      }
+    }
     const idM = /\bplayer=(\d+)/i.exec(ref) || /\bid=(\d+)/.exec(ref);
     if (idM) {
       const eid = parseInt(idM[1], 10);
@@ -547,10 +639,25 @@ export class PowerLogParser {
     if (!t) return;
 
     if (t === 'CREATE_GAME') {
+      // 对局中重打 CREATE_GAME = 客户端内断线重连（同一局重发全量实体快照）。
+      // 是不是重连要看 GameEntity 头部的 STEP，先缓存该块再定夺（L2）。
+      if (this.running) {
+        this.pendingCreateGame = { ...(logTime ? { logTime } : {}), lines: [] };
+        return;
+      }
       this.resetGame();
       this.running = true;
       this.dispatch({ type: 'gameStart', ...(logTime ? { logTime } : {}) });
       return;
+    }
+    if (this.pendingCreateGame) {
+      // GameEntity 定义行与它的 tag= 续行属于待定块；其余行标志该块结束
+      if (t.startsWith('GameEntity') || t.startsWith('tag=')) {
+        this.pendingCreateGame.lines.push(t);
+        return;
+      }
+      this.settlePendingCreateGame();
+      // 不 return：本行继续按常规解析
     }
     if (!this.running) {
       // 崩溃重连：新会话目录的 Power.log 没有 CREATE_GAME，直接以完整实体快照续写。
@@ -711,7 +818,35 @@ export class PowerLogParser {
       return;
     }
 
-    // 其他行（META_DATA / SUB_SPELL / 畸形前缀）：关闭当前实体定义块
+    // META_DATA Meta=JOUST：双方各亮一张牌库牌（L3 的一条身份来源）。
+    // 头行给出 InfoCount，随后的 Info[i] 才带实体引用，用一个有界计数器接住。
+    const meta = RE_META_DATA.exec(t);
+    if (meta) {
+      this.closePending();
+      this.pendingJoustInfos = meta[1] === 'JOUST' ? Math.min(parseInt(meta[2], 10) || 0, 16) : 0;
+      return;
+    }
+    if (this.pendingJoustInfos > 0) {
+      const info = RE_META_INFO.exec(t);
+      if (info) {
+        this.pendingJoustInfos--;
+        const e = this.resolveRef(info[1]);
+        const cardId = RE_REF_CARDID.exec(info[1])?.[1] || e?.cardId || '';
+        if (e && cardId) {
+          this.dispatch({
+            type: 'joust',
+            entityId: e.id,
+            cardId,
+            controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
+            zone: e.tags.get('ZONE') ?? '',
+          });
+        }
+        return;
+      }
+      this.pendingJoustInfos = 0;
+    }
+
+    // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
     this.closePending();
   }
 
@@ -916,8 +1051,9 @@ export class PowerLogParser {
       if (b.targetEntityId) referenced.add(b.targetEntityId);
     }
     if (this.pendingDefId != null) referenced.add(this.pendingDefId);
-    if (this.pendingPlayZone) referenced.add(this.pendingPlayZone.entityId);
+    for (const pending of this.pendingPlayZones) referenced.add(pending.entityId);
     for (const p of this.players.values()) referenced.add(p.entityId);
+    const doomed: number[] = [];
     for (const [id, since] of this.terminalSince) {
       if (this.lastTurn - since < ENTITY_RECYCLE_TURN_GRACE) continue;
       if (referenced.has(id) || this.heroWanted.has(id) || id === this.gameEntityId) continue;
@@ -926,9 +1062,37 @@ export class PowerLogParser {
         this.terminalSince.delete(id);
         continue;
       }
+      doomed.push(id);
+    }
+    if (!doomed.length) return;
+    this.freezeCreatorCardIds(new Set(doomed));
+    for (const id of doomed) {
       this.entities.delete(id);
       this.terminalSince.delete(id);
     }
+  }
+
+  /**
+   * 回收前把 CREATOR→cardId 固化进引用方的实体快照（L8）。CREATOR 存的是创建者实体 id，
+   * 创建者被回收后按 id 查 cardId 只能得 undefined，衍生牌就此丢掉「由 X 生成」。
+   */
+  private freezeCreatorCardIds(doomed: ReadonlySet<number>): void {
+    for (const e of this.entities.values()) {
+      if (e.tags.has(CREATOR_CARDID_TAG)) continue;
+      const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
+      if (!creatorEid || !doomed.has(creatorEid)) continue;
+      const cardId = this.entities.get(creatorEid)?.cardId;
+      if (cardId) e.tags.set(CREATOR_CARDID_TAG, cardId);
+    }
+  }
+
+  /** 创建者的 cardId：优先回收前固化下来的快照，其次按实体 id 现查（L8） */
+  private creatorCardIdOf(e: HsEntity): string | undefined {
+    const frozen = e.tags.get(CREATOR_CARDID_TAG);
+    if (frozen) return frozen;
+    const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
+    if (!creatorEid) return undefined;
+    return this.entities.get(creatorEid)?.cardId || undefined;
   }
 
   private bumpCount(zone: string, controller: number, delta: number): void {
@@ -994,17 +1158,19 @@ export class PowerLogParser {
               this.pendingZone.to = value;
             }
           } else {
-            if (this.pendingPlayZone?.entityId === e.id) this.flushPendingPlayZone();
+            this.flushPendingPlayZoneFor(e.id);
             const playActor = this.playStack.some(
               (b) => b.blockType === 'PLAY' && b.entityId === e.id,
             );
             if (playActor && value === 'PLAY' && fromZone !== 'PLAY') {
-              this.pendingPlayZone = {
+              // 深度上限与 playStack 同源：损坏日志漏 BLOCK_END 时丢最老的挂起
+              if (this.pendingPlayZones.length >= MAX_PLAY_STACK) this.pendingPlayZones.shift();
+              this.pendingPlayZones.push({
                 entityId: e.id,
                 from: fromZone,
                 to: value,
                 fromController: parseInt(e.tags.get('CONTROLLER') ?? '0', 10) || undefined,
-              };
+              });
             } else {
               this.emitZoneChange(e, fromZone, value);
               if (value === 'PLAY') this.emitCachedConstructedPlayCombat(e);
@@ -1018,10 +1184,7 @@ export class PowerLogParser {
         // 创建者标签在实体入区之后才补到（如对手手牌的衍生牌）：
         // 定义块内的由 zone/reveal 事件自带，这里只处理块外的独立 TAG_CHANGE
         if (silentZone || this.pendingDefId === e.id || old === value) break;
-        const creatorCardId =
-          tag === 'CREATOR'
-            ? this.entities.get(parseInt(value, 10))?.cardId || undefined
-            : undefined;
+        const creatorCardId = tag === 'CREATOR' ? this.creatorCardIdOf(e) : undefined;
         const creatorDbfId = tag === 'CREATOR_DBID' ? parseInt(value, 10) || undefined : undefined;
         if (creatorCardId || creatorDbfId) {
           this.dispatch({
@@ -1087,11 +1250,15 @@ export class PowerLogParser {
         break;
       }
       case 'STEP':
-        if (value === 'BEGIN_MULLIGAN') {
-          this.setupPhase = false;
-          this.mulliganPhase = true;
-        } else if (this.mulliganPhase && value !== 'BEGIN_MULLIGAN') {
-          this.mulliganPhase = false;
+        if (value === 'BEGIN_MULLIGAN') this.setupPhase = false;
+        if (e.id === this.gameEntityId) {
+          if (value === 'BEGIN_MULLIGAN' && !this.mulliganPhase) {
+            this.mulliganPhase = true;
+            this.dispatch({ type: 'mulligan', active: true });
+          } else if (this.mulliganPhase && value !== 'BEGIN_MULLIGAN') {
+            this.mulliganPhase = false;
+            this.dispatch({ type: 'mulligan', active: false });
+          }
         }
         if (this.setupPhase && (value === 'MAIN_READY' || value === 'MAIN_ACTION')) {
           this.setupPhase = false;
@@ -1114,7 +1281,12 @@ export class PowerLogParser {
         const pid = this.playerIdOfEntity(e.id);
         if (pid) {
           const heroEid = parseInt(value, 10);
-          this.heroWanted.set(heroEid, pid);
+          if (heroEid) {
+            this.heroWanted.set(heroEid, pid);
+            this.currentHeroByPid.set(pid, heroEid);
+          } else {
+            this.currentHeroByPid.delete(pid);
+          }
           const hero = this.entities.get(heroEid);
           if (hero?.cardId) this.emitHero(pid, hero.cardId);
         }
@@ -1221,13 +1393,19 @@ export class PowerLogParser {
         }
         break;
       }
+      // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份。
+      // TAG_SCRIPT_DATA_NUM_1 / 2 是附魔的一对数值（血宝石：攻记 NUM_1、血记 NUM_2），
+      // 两个都收下引擎才结算得对。
       case 'ZONE_POSITION':
+      case 'COPIED_FROM_ENTITY_ID':
+      case 'LINKED_ENTITY':
       case 'DURABILITY':
       case 'LOCATION_ACTION_COOLDOWN':
       case 'FORGED':
       case 'NUM_TURNS_IN_HAND':
       case 'ATTACHED':
       case 'TAG_SCRIPT_DATA_NUM_1':
+      case 'TAG_SCRIPT_DATA_NUM_2':
       case 'TITAN_ABILITY_USED_1':
       case 'TITAN_ABILITY_USED_2':
       case 'TITAN_ABILITY_USED_3': {
@@ -1239,6 +1417,8 @@ export class PowerLogParser {
           tag,
           value: parseInt(value, 10) || 0,
           cardType: e.tags.get('CARDTYPE') || undefined,
+          // 牌库知识模型要按区分流（L3/L4）：库内位置与手牌站位语义完全不同
+          zone: e.tags.get('ZONE') || undefined,
         });
         break;
       }
@@ -1313,6 +1493,7 @@ export class PowerLogParser {
   }
 
   private emitEntityTag(e: HsEntity, tag: string, value: string): void {
+    const zone = e.tags.get('ZONE');
     this.dispatch({
       type: 'entityTag',
       entityId: e.id,
@@ -1321,7 +1502,19 @@ export class PowerLogParser {
       tag,
       value: parseInt(value, 10) || 0,
       cardType: e.tags.get('CARDTYPE') || undefined,
+      ...(zone ? { zone } : {}),
     });
+  }
+
+  /**
+   * 构筑当前英雄：有 HERO_ENTITY 时只认该实体；尚未绑定时只认 PLAY 区，
+   * 避免手牌/牌库/SETASIDE 英雄牌的印刷 HEALTH/ARMOR 盖掉场上英雄。
+   */
+  private isConstructedCurrentHero(e: HsEntity): boolean {
+    const pid = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
+    const current = pid ? this.currentHeroByPid.get(pid) : undefined;
+    if (current != null) return current === e.id;
+    return (e.tags.get('ZONE') ?? '') === 'PLAY';
   }
 
   /** 按实体最终身份/区域过滤并发出战斗标签。 */
@@ -1331,14 +1524,15 @@ export class PowerLogParser {
     const isMinion = cardType === 'MINION';
     const bg = isBattlegroundsType(this.meta.gameType);
 
-    // HEALTH/ARMOR/DAMAGE：英雄始终发出；战棋下随从也发出（战斗快照需要）；
-    // 构筑武器 DAMAGE 用于耐久展示；构筑 PLAY 随从 HEALTH/DAMAGE 用于场面攻血。
+    // HEALTH/ARMOR/DAMAGE：战棋英雄始终发出；构筑只发当前在场英雄（HERO_ENTITY / PLAY）。
+    // 战棋随从也发出（战斗快照需要）；构筑武器 DAMAGE 用于耐久；构筑 PLAY 随从用于场面攻血。
     const zone = e.tags.get('ZONE') ?? '';
     const constructedPlayMinion = !bg && isMinion && zone === 'PLAY';
     if (tag === 'HEALTH' || tag === 'ARMOR' || tag === 'DAMAGE') {
       const isWeapon = cardType === 'WEAPON';
-      if (
-        !isHero &&
+      if (isHero) {
+        if (!bg && !this.isConstructedCurrentHero(e)) return;
+      } else if (
         !(bg && isMinion && tag !== 'ARMOR') &&
         !(tag === 'DAMAGE' && isWeapon) &&
         !(constructedPlayMinion && tag !== 'ARMOR')
@@ -1461,10 +1655,22 @@ export class PowerLogParser {
     return this.playerIdOfEntity(e.id) > 0;
   }
 
+  /** BLOCK_END：发出最近一条挂起的打出区移动（LIFO，与嵌套 PLAY 块的结束顺序一致） */
   private flushPendingPlayZone(): void {
-    const pending = this.pendingPlayZone;
+    this.emitPendingPlayZone(this.pendingPlayZones.pop());
+  }
+
+  /** 同一实体再次移区前先把它自己的挂起发掉，不动栈里别人的（L10） */
+  private flushPendingPlayZoneFor(entityId: number): void {
+    const at = this.pendingPlayZones.findIndex((item) => item.entityId === entityId);
+    if (at < 0) return;
+    this.emitPendingPlayZone(this.pendingPlayZones.splice(at, 1)[0]);
+  }
+
+  private emitPendingPlayZone(
+    pending: { entityId: number; from: string; to: string; fromController?: number } | undefined,
+  ): void {
     if (!pending) return;
-    this.pendingPlayZone = null;
     const e = this.entities.get(pending.entityId);
     if (!e) return;
     this.emitZoneChange(e, pending.from, pending.to, pending.fromController);
@@ -1550,7 +1756,6 @@ export class PowerLogParser {
       // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有"我"的手牌会被揭示。
       // 观战时被揭示的是"被观战者"，故弱启发解析的 local 不可用于战绩（localViaNames=false）
       this.noteSetupReveal(controller, zone);
-      const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
       this.dispatch({
         type: 'reveal',
         entityId: e.id,
@@ -1560,7 +1765,7 @@ export class PowerLogParser {
         premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
         ...(identityChanged ? { identityChanged: true as const } : {}),
         creatorDbfId: parseInt(e.tags.get('CREATOR_DBID') ?? '0', 10) || undefined,
-        creatorCardId: creatorEid ? this.entities.get(creatorEid)?.cardId || undefined : undefined,
+        creatorCardId: this.creatorCardIdOf(e),
       });
     }
     // 英雄实体揭示
@@ -1592,15 +1797,7 @@ export class PowerLogParser {
     const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
     const beingPlayed = this.playStack.some((b) => b.blockType === 'PLAY' && b.entityId === e.id);
     // CREATOR 标签值为创建者实体 id；解析其 cardId。CREATOR_DBID 直接透传 dbfId
-    let creatorCardId: string | undefined;
-    const creatorRaw = e.tags.get('CREATOR');
-    if (creatorRaw) {
-      const creatorEid = parseInt(creatorRaw, 10);
-      if (creatorEid) {
-        const creator = this.entities.get(creatorEid);
-        if (creator?.cardId) creatorCardId = creator.cardId;
-      }
-    }
+    const creatorCardId = this.creatorCardIdOf(e);
     const creatorDbfId = parseInt(e.tags.get('CREATOR_DBID') ?? '0', 10) || undefined;
     // 触发揭示 vs 被摧毁：离开 SECRET 区且处于该奥秘自己的 TRIGGER 块内才算触发
     // （照明弹/秘法吞噬者的摧毁走 POWER 块，不应作废其他奥秘的排除）
@@ -1805,11 +2002,12 @@ export class PowerLogParser {
     this.pendingRevealed = false;
     this.pendingIdentityChanged = false;
     this.pendingZone = null;
-    this.pendingPlayZone = null;
+    this.pendingPlayZones = [];
     this.pendingCtrl = null;
     this.pendingCombatTags.clear();
     this.pendingCountDirty = false;
     this.heroWanted.clear();
+    this.currentHeroByPid.clear();
     this.heroEmitted.clear();
     this.localPlayerId = 0;
     this.mulliganPhase = false;
@@ -1824,6 +2022,8 @@ export class PowerLogParser {
     this.localConflictPid = 0;
     this.synthesizedStart = false;
     this.synthesizedSnapshotActive = false;
+    this.pendingCreateGame = null;
+    this.pendingJoustInfos = 0;
     this.pendingDiscover = null;
     this.bgNextOppPid = 0;
     this.terminalSince.clear();

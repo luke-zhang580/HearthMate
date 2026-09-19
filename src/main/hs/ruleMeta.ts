@@ -1,3 +1,5 @@
+import { ruleGameBuild } from './ruleData';
+
 /**
  * 规则表来源规范（C-12）：每张硬编码卡牌 id 表都登记为一条 RuleTable，
  * 带 `src`（数据来源）与 `verified`（最近一次逐 id 核对日期）；
@@ -7,7 +9,7 @@
  */
 
 /** 表语义约束：全部可选，缺省只检查 id 存在。 */
-export interface RuleExpect {
+interface RuleExpect {
   /** 允许的卡牌类型（MINION / SPELL / WEAPON / HERO / LOCATION …） */
   types?: readonly string[];
   /** 必须带的机制标签 */
@@ -57,13 +59,16 @@ export function ruleTable(
   meta?: Pick<RuleTable, 'gameBuild' | 'fetchedAt' | 'support'>,
 ): RuleTable {
   if (!DATE_RE.test(verified)) throw new Error(`ruleTable ${name}: verified 须为 YYYY-MM-DD`);
+  // gameBuild 此前一直空着（审阅 §1.3-5）：规则表已外置，直接取 data/rules 文件头的
+  // gameBuild，登记处不必再手写一遍；显式传入的优先。
+  const gameBuild = meta?.gameBuild || ruleGameBuild();
   return {
     name,
     src,
     verified,
     ids: [...ids],
     ...(expect ? { expect } : {}),
-    ...(meta?.gameBuild ? { gameBuild: meta.gameBuild } : {}),
+    ...(gameBuild ? { gameBuild } : {}),
     ...(meta?.fetchedAt ? { fetchedAt: meta.fetchedAt } : {}),
     ...(meta?.support ? { support: meta.support } : {}),
   };

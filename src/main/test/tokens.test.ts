@@ -1,0 +1,365 @@
+/**
+ * 设计令牌的回归锁（FINAL-SPEC v1.1 §9.1「第 0 步 · 基线」的测试项）。
+ *
+ * 这一套全是**源码锁**：渲染层 CSS 进不了 .test-dist，Electron 也起不来，所以只能断言
+ * 「那条声明确实按令牌化后的形态存在 / 那个旧字面确实不存在了」。
+ *
+ * 规范特别点名的失效模式（§9.1 末句、§11-5）：
+ *   · grep 型断言**零匹配时会静默全绿** —— 所以每一条扫描都先断言「扫描面本身非空」
+ *     （文件读到了、选择器块找得到、命中数 > 0），再断言内容；
+ *   · `--hm-surface-rgb` 化只要漏改一处，面板拉到 0.4 透明度时就会露出一块不透明的底。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+const ROOT = path.resolve(__dirname, '../../..');
+const read = (rel: string): string => {
+  const text = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+  // 零匹配守卫的第一层：文件本身必须读到了像样的内容
+  assert.ok(text.length > 1000, `${rel} 内容异常（${text.length} 字节），扫描不作数`);
+  return text;
+};
+
+const TOKENS = 'src/renderer/styles/tokens.css';
+/** 原 tokens.css F / G 段：2026-09-19 拆出，两个宿主各自只加载自己那份 */
+const COMP_OVERLAY = 'src/renderer/styles/components-overlay.css';
+const MAIN = 'src/renderer/styles/main.css';
+const OVERLAY = 'src/renderer/styles/overlay.css';
+
+/** 取一条规则的声明体（不含大括号）；找不到就让测试失败，而不是返回空串静默通过 */
+function ruleBody(css: string, selector: string, label: string): string {
+  const start = css.indexOf(selector);
+  assert.ok(start >= 0, `${label}：找不到规则 ${selector}`);
+  const open = css.indexOf('{', start);
+  const close = css.indexOf('}', open);
+  assert.ok(open > 0 && close > open, `${label}：${selector} 规则体不完整`);
+  return css.slice(open + 1, close);
+}
+
+/* ───────────────────────── tokens.css 结构 ───────────────────────── */
+
+test('tokens.css：令牌段齐全（组件层已拆出），--hm-* 原语与旧名派生都在', () => {
+  const css = read(TOKENS);
+  // F / G 段已搬进 components-main.css / components-overlay.css，tokens.css 只剩两窗共用的部分
+  for (const marker of ['A 段', "A'段", 'B 段', 'C 段', 'D 段', 'E 段', 'H 段'])
+    assert.ok(css.includes(marker), `缺 ${marker}`);
+  for (const marker of ['F 段', 'G 段'])
+    assert.ok(!css.includes(`   ${marker} · `), `${marker} 应已移出 tokens.css`);
+  // 原语抽查（§2.1.1–2.1.4 每张表各取几个）
+  for (const token of [
+    '--hm-base:',
+    '--hm-base-sidebar:',
+    '--hm-base-elevated:',
+    '--hm-surface-rgb:',
+    '--hm-row-rgb:',
+    '--hm-surface-1:',
+    '--hm-surface-3:',
+    '--hm-line:',
+    '--hm-line-strong:',
+    '--hm-text:',
+    '--hm-text-2:',
+    '--hm-text-3:',
+    '--hm-accent:',
+    '--hm-ok:',
+    '--hm-warn:',
+    '--hm-err:',
+    '--hm-sample:',
+    '--hm-unknown:',
+    '--hm-radius-xs:',
+    '--hm-radius-sm:',
+    '--hm-radius-md:',
+    '--hm-radius-lg:',
+    '--hm-radius-panel:',
+    '--hm-shadow-1:',
+    '--hm-shadow-2:',
+    '--hm-shadow-pop:',
+    '--hm-motion-fast:',
+    '--hm-motion-base:',
+    '--hm-motion-enter:',
+  ])
+    assert.ok(css.includes(token), `tokens.css 缺原语 ${token}`);
+  // C 段只留仍被 var() 引用的旧名（§2.1「文件与加载」；零引用的别名 2026-09-19 已删）
+  for (const legacy of LIVE_LEGACY)
+    assert.ok(css.includes(`${legacy}:`), `tokens.css 缺旧名派生 ${legacy}`);
+});
+
+test('tokens.css：--radius-sm 保持 8（否决 A 的 →6 错位），.btn 用 --hm-radius-sm（6）', () => {
+  const css = read(TOKENS);
+  // §0.1 #2 / §0.2 #1：旧名 --radius-sm 必须继续指向 8px 那一档
+  assert.match(css, /--radius-sm:\s*var\(--hm-radius-md\)/);
+  assert.match(css, /--hm-radius-md:\s*8px/);
+  assert.match(css, /--hm-radius-sm:\s*6px/);
+  // §8 按钮：border-radius 必须是 --hm-radius-sm，不能误用旧名（过渡期最高风险的 6/8 错位）
+  const btn = ruleBody(read(TOKENS), '.btn {', TOKENS);
+  assert.match(btn, /border-radius:\s*var\(--hm-radius-sm\)/);
+  assert.doesNotMatch(btn, /border-radius:\s*var\(--radius-sm\)/);
+});
+
+test('tokens.css：--hm-glass 的下限是字面 .4，不许变量化（§0.1 #3 / §3.9 硬约束）', () => {
+  for (const rel of [TOKENS, OVERLAY]) {
+    const css = read(rel);
+    const line = css.split('\n').find((l) => l.includes('--hm-glass:'));
+    assert.ok(line, `${rel} 缺 --hm-glass 声明`);
+    assert.match(
+      line,
+      /max\(var\(--panel-alpha[^)]*\),\s*0?\.4\)/,
+      `${rel} 的 --hm-glass 下限必须是字面 .4（不能写成 var(--hm-glass-min)）`,
+    );
+  }
+});
+
+test('tokens.css：行底随 --panel-alpha 联动（§0.1 #4，终结「拉到 0.4 只有缝隙透出」）', () => {
+  // prettier 会把长声明折行，断言前先把空白压平：这里查的是「联动公式在不在」，不是排版
+  const css = read(TOKENS).replace(/\s+/g, ' ');
+  assert.match(css, /--hm-row-bg: rgba\( ?var\(--hm-row-rgb\) \/ calc\(/);
+  assert.match(css, /--hm-row-bg-hover: rgba\( ?var\(--hm-row-rgb\) \/ calc\(/);
+  // 公式必须真的引用 --panel-alpha，否则「拉到 0.4 只有缝隙透出」会原样复发
+  assert.match(css, /--hm-row-bg: rgba\([^;]*var\(--panel-alpha/);
+});
+
+/* ───────────────────────── 旧字面清零 ───────────────────────── */
+
+/** §9.1 点名的旧字面：任何一处残留都会在换肤 / 0.4 透明度下露馅 */
+const DEAD_LITERALS = [
+  '#23242b',
+  '#16161a',
+  '#1c1c22',
+  'rgba(28,28,30',
+  'rgba(10,132,255',
+  '#8cc4ff',
+  '#9cc7ff',
+  '#7ab8ff',
+  'rgba(8,10,16',
+] as const;
+
+test('两份 CSS 都不再含 §9.1 点名的旧字面（漏一处，0.4 透明度就露出不透明块）', () => {
+  assert.ok(DEAD_LITERALS.length === 9, '旧字面清单被改动过，请同步规范 §9.1');
+  for (const rel of [MAIN, OVERLAY]) {
+    const css = read(rel).toLowerCase();
+    for (const lit of DEAD_LITERALS) {
+      // 逐条定位到行号，失败时直接告诉人改哪一行
+      const lines = css
+        .split('\n')
+        .map((l, i) => [i + 1, l] as const)
+        .filter(([, l]) => l.includes(lit.toLowerCase()))
+        .map(([n]) => n);
+      assert.deepEqual(lines, [], `${rel} 仍含旧字面 ${lit}（行 ${lines.join(', ')}）`);
+    }
+  }
+});
+
+test('悬浮层两份 CSS：字号一律 em + 兜底公式，不再有裸 px 字号（§2.2）', () => {
+  const css = read(OVERLAY) + '\n' + read(COMP_OVERLAY);
+  const bare = css
+    .split('\n')
+    .map((l, i) => [i + 1, l] as const)
+    // 兜底公式里的 9px 在 calc() 内，是分母补偿，不算裸字号
+    .filter(([, l]) => /font-size:\s*[0-9.]+px/.test(l) && !l.includes('calc('))
+    .map(([n, l]) => `${n}: ${l.trim()}`);
+  assert.deepEqual(bare, [], `悬浮层 CSS 仍有裸 px 字号：\n${bare.join('\n')}`);
+});
+
+test('overlay.css：兜底公式确实用上了（0.7 缩放下不得低于 9px）', () => {
+  const css = read(OVERLAY);
+  const hits = css.match(/max\(var\(--fs[^)]*\),\s*calc\(9px\s*\/\s*var\(--overlay-scale/g) ?? [];
+  // 零匹配守卫：规范 §2.2 列了 13 个类要用这条公式，少于 8 处说明根本没落实
+  assert.ok(hits.length >= 8, `兜底公式只出现 ${hits.length} 处，§2.2 要求覆盖 13 个类`);
+});
+
+/* ───────────────────────── 两个宿主都挂上了 tokens.css ───────────────────────── */
+
+test('两份 HTML 各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主', () => {
+  for (const [rel, comp, own, foreign] of [
+    [
+      'src/renderer/index.html',
+      'styles/components-main.css',
+      'styles/main.css',
+      'components-overlay',
+    ],
+    [
+      'src/renderer/overlay.html',
+      'styles/components-overlay.css',
+      'styles/overlay.css',
+      'components-main',
+    ],
+  ] as const) {
+    const html = read(rel);
+    const tokensAt = html.indexOf('styles/tokens.css');
+    const compAt = html.indexOf(comp);
+    const ownAt = html.indexOf(own);
+    assert.ok(tokensAt > 0, `${rel} 没引入 tokens.css`);
+    assert.ok(compAt > 0, `${rel} 没引入 ${comp}`);
+    assert.ok(ownAt > 0, `${rel} 没引入 ${own}`);
+    // 覆盖链：令牌在最前，组件层居中，宿主自有样式最后（它要能盖住前两者）
+    assert.ok(tokensAt < compAt, `${rel} 必须先引 tokens.css 再引 ${comp}`);
+    assert.ok(compAt < ownAt, `${rel} 必须先引 ${comp} 再引 ${own}`);
+    // 拆分的全部收益在这一条：别的宿主那份组件层不该被加载
+    assert.ok(!html.includes(foreign), `${rel} 不该加载 ${foreign}`);
+  }
+  // A' 段的 --hm-surface-rgb: 15 16 22 挂在 html[data-host="overlay"] 上
+  assert.match(read('src/renderer/overlay.html'), /<html[^>]*data-host="overlay"/);
+  assert.doesNotMatch(read('src/renderer/index.html'), /<html[^>]*data-host=/);
+});
+
+test('主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（§2.1「文件与加载」）', () => {
+  for (const rel of [MAIN, OVERLAY]) {
+    const css = read(rel);
+    const body = ruleBody(css, ':root {', rel);
+    const decls = body
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('--'));
+    // 零匹配守卫：悬浮层的旧名兼容面 2026-09-19 整体删除，:root 只剩 --hm-glass 一条；
+    // 主窗仍留着在用的旧名派生。两边各按自己的下限校验，不用同一个数字糊过去。
+    if (rel === OVERLAY) {
+      assert.deepEqual(
+        decls.map((d) => d.split(':')[0]?.trim()),
+        ['--hm-glass'],
+        'overlay.css 的 :root 只该剩 --hm-glass，别再往回加旧名别名',
+      );
+    } else {
+      assert.ok(decls.length > 5, `${rel} 的 :root 只有 ${decls.length} 条声明，扫描不作数`);
+    }
+    for (const decl of decls) {
+      const ok =
+        decl.includes('var(--hm-') ||
+        // 允许保留的例外：玻璃底下限（字面 .4 是硬约束）、职业色缺省、压层常量、面板圆角
+        /--hm-glass:|--klass|--z-|--hm-radius-panel:|--hm-glass-top:/.test(decl);
+      assert.ok(ok, `${rel} 的 :root 仍有字面值：${decl}`);
+    }
+  }
+});
+
+/* ─────────────────── 旧名别名清除（2026-09-19 用户裁决） ─────────────────── */
+
+/** C 段留下的旧名：仍被 var() 引用，随引用一起走 */
+const LIVE_LEGACY = [
+  '--bg-2',
+  '--surface',
+  '--surface-hover',
+  '--border',
+  '--text',
+  '--text-dim',
+  '--text-faint',
+  '--muted',
+  '--accent',
+  '--green',
+  '--red',
+  '--radius',
+  '--radius-sm',
+] as const;
+
+/**
+ * 被删的 30 个死变量（零 `var()` 引用）。名单与 UI-DESIGN-SPEC §2.1「文件与加载」同源。
+ * 「旧名是一等公民、永久保留」的口径到此为止：任何一个名字重新出现（声明或引用）
+ * 都要在这里被挡下，否则运行期又会多出一堆没人读的孤儿变量。
+ */
+const DELETED_VARS = [
+  // 主窗旧名
+  '--bg',
+  '--bg-sidebar',
+  '--bg-input',
+  '--surface-solid',
+  '--surface-active',
+  '--font',
+  '--accent-hover',
+  '--orange',
+  '--danger',
+  '--shadow',
+  '--ease',
+  // 悬浮层旧名
+  '--hm-label',
+  '--hm-secondary',
+  '--hm-tertiary',
+  '--hm-hairline',
+  '--hm-divider',
+  '--hm-fill',
+  '--hm-fill-hover',
+  '--hm-green',
+  '--hm-orange',
+  '--hm-yellow',
+  '--hm-red',
+  '--hm-purple',
+  '--hm-teal',
+  '--hm-pink',
+  '--hm-radius',
+  '--hm-shadow',
+  '--hm-inset',
+  '--hm-ease',
+  // 组件局部（非旧名）：色点已废，值色走 --tone-text
+  '--tone',
+  // 间距阶 --hm-sp-1..7：产品 CSS 从未引用，间距一律写字面值
+  '--hm-sp-1',
+  '--hm-sp-2',
+  '--hm-sp-3',
+  '--hm-sp-4',
+  '--hm-sp-5',
+  '--hm-sp-6',
+  '--hm-sp-7',
+] as const;
+
+/** 注释里点名「删了哪些」是合法的文档行为，扫描只看真声明 / 真引用 */
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/<!--[\s\S]*?-->/g, ' ');
+}
+
+function walkTs(dir: string, out: string[]): string[] {
+  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+    const rel = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) walkTs(rel, out);
+    else if (entry.name.endsWith('.ts')) out.push(rel);
+  }
+  return out;
+}
+
+test('被删的 37 个变量名不再出现在任何 CSS / HTML / TS 里（注释除外）', () => {
+  // 30 个是 src/renderer/styles 实测的零 var() 引用声明，7 个是只活在设计系统副本里的间距阶
+  assert.equal(DELETED_VARS.length, 37, '被删名单被改动过，请同步规范 §2.1');
+  const files = [
+    TOKENS,
+    MAIN,
+    OVERLAY,
+    COMP_OVERLAY,
+    'src/renderer/styles/components-main.css',
+    'src/renderer/index.html',
+    'src/renderer/overlay.html',
+    'docs/ui-design/tokens.css',
+    ...fs
+      .readdirSync(path.join(ROOT, 'docs/ui-design/prototype/boards'))
+      .filter((f) => f.endsWith('.html'))
+      .map((f) => `docs/ui-design/prototype/boards/${f}`),
+    ...walkTs('src/renderer/src', []),
+    ...walkTs('src/shared', []),
+  ];
+  // 零匹配守卫：扫描面必须像样，且扫描器要能在同一批文件里真的命中「仍在用」的名字
+  assert.ok(files.length > 60, `扫描面只有 ${files.length} 个文件，扫描不作数`);
+  const texts = files.map(
+    (rel) => [rel, stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'))] as const,
+  );
+  for (const live of ['--surface', '--radius-sm', '--hm-glass'])
+    assert.ok(
+      texts.some(([, t]) => new RegExp(`${live}(?![\\w-])`).test(t)),
+      `扫描器连在用的 ${live} 都找不到，说明扫描逻辑坏了`,
+    );
+  const hits: string[] = [];
+  for (const name of DELETED_VARS) {
+    const re = new RegExp(`${name}(?![\\w-])`);
+    for (const [rel, text] of texts) {
+      const line = text.split('\n').findIndex((l) => re.test(l));
+      if (line >= 0) hits.push(`${rel}:${line + 1} ${name}`);
+    }
+  }
+  assert.deepEqual(hits, [], `被删的变量名又出现了：\n${hits.join('\n')}`);
+});
+
+/* ───────────────────────── 窗口底色 ───────────────────────── */
+
+test('BrowserWindow.backgroundColor 与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）', () => {
+  const win = read('src/main/mainWindows.ts');
+  const hits = win.match(/backgroundColor: '#151517'/g) ?? [];
+  assert.equal(hits.length, 2, `期望两处窗口底色改成 #151517，实际 ${hits.length} 处`);
+  assert.doesNotMatch(win, /#131120/, '仍残留旧底色 #131120');
+  assert.match(read(TOKENS), /--hm-base:\s*#151517/);
+});

@@ -1,7 +1,7 @@
 /**
  * electron-builder `build.files` 的构建期断言（E-02）。
  *
- * 用项目自带的 app-builder-lib（electron-builder 的核心）FileMatcher 复现打包时的文件过滤：
+ * 用 scripts/lib/globFilter.mjs（electron-builder 过滤器的等价实现，见那里的头注释）复现打包时的文件过滤：
  * - 应用目录：`files` 的模式 + electron-builder 自动追加的默认排除（node_modules、buildResources、
  *   输出目录、`.d.ts` / lockfile 等，见 app-builder-lib/out/fileMatcher.js getMainFileMatchers）；
  * - node_modules：只取 `files` 里的 `!` 模式并前置 `**\/*`（getNodeModuleFileMatcher）。
@@ -9,13 +9,10 @@
  * minimatch-all 语义：正向模式只在尚未命中时测试，`!` 模式只在已命中时测试——所以 `!` 必须排在
  * 它要否定的正向模式之后，否则被静默忽略（`cce267f` 之前 `data/archetypes.draft.json` 就是这样漏进安装包的）。
  */
-import { createRequire } from 'node:module';
 import path from 'node:path';
 
-const require = createRequire(import.meta.url);
-const { FileMatcher, excludedExts, excludedNames } = require('app-builder-lib/out/fileMatcher');
+import { EXCLUDED_EXTS, EXCLUDED_NAMES, FileMatcher } from './globFilter.mjs';
 
-const identity = (s) => s;
 const FILE_STAT = { isDirectory: () => false };
 const DIR_STAT = { isDirectory: () => true };
 /** 假想的应用根：过滤器只看相对路径，绝对前缀无关紧要 */
@@ -27,7 +24,7 @@ const APP_ROOT = path.resolve(path.sep, 'hm-app');
  * @param {{ buildResources?: string; output?: string }} [dirs] package.json build.directories
  */
 export function createAppFilter(files, dirs = {}) {
-  const matcher = new FileMatcher(APP_ROOT, APP_ROOT, identity, files);
+  const matcher = new FileMatcher(APP_ROOT, files);
   const patterns = matcher.patterns;
   const customFirst = [];
   if (!matcher.isSpecifiedAsEmptyArray && (matcher.isEmpty() || matcher.containsOnlyIgnore())) {
@@ -46,10 +43,10 @@ export function createAppFilter(files, dirs = {}) {
     }
   }
   patterns.splice(insertIndex, 0, ...customFirst);
-  patterns.push(`!**/*.{${excludedExts},pdb}`);
+  patterns.push(`!**/*.{${EXCLUDED_EXTS},pdb}`);
   patterns.push('!**/._*');
   patterns.push('!**/electron-builder.{yaml,yml,json,json5,toml,ts}');
-  patterns.push(`!**/{${excludedNames}}`);
+  patterns.push(`!**/{${EXCLUDED_NAMES}}`);
   patterns.push('!.yarn{,/**/*}');
   patterns.push('!.editorconfig');
   patterns.push('!.yarnrc.yml');
@@ -58,7 +55,7 @@ export function createAppFilter(files, dirs = {}) {
 
 /** 复现 getNodeModuleFileMatcher：只取 `!` 模式，前置 `**\/*` */
 export function createNodeModulesFilter(files) {
-  const matcher = new FileMatcher(APP_ROOT, APP_ROOT, identity);
+  const matcher = new FileMatcher(APP_ROOT);
   for (const pattern of files) {
     if (typeof pattern === 'string' && pattern.startsWith('!')) matcher.addPattern(pattern);
   }
@@ -117,6 +114,9 @@ export const PACKAGE_FILE_EXPECTATIONS = Object.freeze({
     'data/related-cards.json',
     'data/meta-stats.json',
     'data/firestone-pack.json',
+    // D1 内置卡库快照：漏包即首装离线整屏原始 cardId
+    'data/cards-snapshot-zhCN.json.gz',
+    'data/cards-snapshot-enUS.json.gz',
   ],
   appExcluded: [
     'data/archetypes.draft.json',
@@ -214,10 +214,10 @@ export const SIDECAR_LAYOUT = Object.freeze({
   ],
 });
 
-/** 复现 electron-builder 对 extraResources 条目 filter 的匹配（同一个 FileMatcher / minimatch-all） */
+/** 复现 electron-builder 对 extraResources 条目 filter 的匹配（同一套 FileMatcher / minimatch-all） */
 export function createExtraResourceFilter(fromDir, patterns) {
   const from = path.resolve(path.sep, 'hm-extra', fromDir);
-  const matcher = new FileMatcher(from, path.resolve(path.sep, 'hm-out'), identity, patterns);
+  const matcher = new FileMatcher(from, patterns);
   const filter = matcher.createFilter();
   return (relativeFile) => filter(path.join(from, ...relativeFile.split('/')), FILE_STAT);
 }

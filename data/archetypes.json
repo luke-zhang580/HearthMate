@@ -1,5 +1,6 @@
 {
   "version": 3,
+  "patch": "36.2",
   "_comment": "2026-08（圣甲虫年，逃离紫罗兰监狱 / Escape from Violet Hold，补丁 36.2）标准环境原型库。数据来源：vS Data Reaper Report #353-354（vicioussyndicate.com）+ metastats.net 天梯卡表（2026-08-12），coreCards 全部经 HearthstoneJSON latest cards.collectible.json 校验存在。维护方法：1) 随天梯环境增删 archetypes 条目；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（用 HearthstoneJSON 核对），宁缺毋滥，勿编造；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
   "_comment_v3": "v3 格式（向后兼容 v2）：coreCards 条目可为纯字符串（权重默认 1）或 { id, weight }。权重语义：1=普通签名卡；2=明确招牌卡（原型名片级）；3=独占决定性信号（如任务卡）——只有 weight≥3 的卡允许单卡判定，minMatches:1 但全为默认权重的原型不再单卡命中（防误标）。可选 excludeCards：对手打出其中任意一张即强降权本原型（用于任务卡这类构筑互斥信号；只降权不否决，防随机生成卡误杀）。权重与负信号标注宁少勿滥：只标 _comment 里点得出名字的招牌卡，拿不准的保持默认。",
   "archetypes": [

@@ -35,9 +35,9 @@ export function countPlaysByCard(
 }
 
 /** 传奇名次的 sanitize 上限（与 stats.sanitizeMatchRank 的 clamp(legend, 1, 20_000) 同源）。 */
-export const MATCH_RANK_LEGEND_MAX = 20_000;
+const MATCH_RANK_LEGEND_MAX = 20_000;
 /** 非传奇分域上界：league 上限 10 × 10 − stars 0。 */
-export const MATCH_RANK_LEAGUE_SCORE_MAX = 100;
+const MATCH_RANK_LEAGUE_SCORE_MAX = 100;
 /**
  * 传奇分基数（P2-31）：任何传奇名次的分数都严格高于任何非传奇分数。
  * 旧实现用 10_000 − legend，与非传奇的 league×10 − stars 在 legend ≥ 9900 起撞区、
@@ -79,6 +79,52 @@ export const MATCH_PAGE_MAX_LIMIT = 1000;
 export const MATCH_PAGE_SIZE = 200;
 /** 渲染层「加载更早」每次放宽的本地显示上限 */
 export const MATCH_DISPLAY_STEP = 200;
+
+/** ts → YYYY-MM（本地时区）。主进程 matchRecord 与渲染层战绩筛选单源 */
+export function matchMonthKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 已汇总 W/L 的胜率（与 matchWlOf.rate 同公式） */
+export function matchRateFromWl(w: number, l: number): number {
+  const decided = w + l;
+  return decided ? Math.round((w / decided) * 100) : 0;
+}
+
+/** 一组记录的战绩汇总。平局不进胜率分母 */
+export function matchWlOf(recs: readonly { result: string }[]): {
+  w: number;
+  l: number;
+  tied: number;
+  decided: number;
+  total: number;
+  rate: number;
+} {
+  let w = 0;
+  let l = 0;
+  let tied = 0;
+  for (const m of recs) {
+    if (m.result === 'WON') w++;
+    else if (m.result === 'LOST') l++;
+    else if (m.result === 'TIED') tied++;
+  }
+  const total = recs.length;
+  const decided = w + l;
+  return { w, l, tied, decided, total, rate: matchRateFromWl(w, l) };
+}
+
+/**
+ * 主窗战绩行键（recordKey / `source:` / `ts:`）。
+ * 不是 stats.matchRecordKey（`source:` / sha256 `legacy:`），两者不要合并。
+ */
+export function matchUiRecordKey(record: {
+  recordKey?: string;
+  sourceKey?: string;
+  ts: number;
+}): string {
+  return record.recordKey ?? (record.sourceKey ? `source:${record.sourceKey}` : `ts:${record.ts}`);
+}
 
 /** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟（主进程 matchRecord/stats 与渲染层 filters/charts 单源） */
 export function matchDurationBucket(sec: number): 'short' | 'mid' | 'long' {
@@ -140,4 +186,39 @@ export function replayArrowTarget(
 /** 折叠一行时同步删掉它的回放游标（R-10）；返回是否有游标被删 */
 export function dropReplayCursor(steps: Map<string, number>, recordKey: string): boolean {
   return steps.delete(recordKey);
+}
+
+/** 战绩摘要请求所有权（R06）：失效旧请求时必须释放在途键，否则同键刷新会永久被跳过。 */
+interface MatchSummaryReqCtl {
+  matchesSummarySeq: number;
+  matchesSummaryInFlightKey: string | null;
+}
+
+export function invalidateMatchSummaryReq(ctl: MatchSummaryReqCtl): void {
+  ctl.matchesSummarySeq++;
+  ctl.matchesSummaryInFlightKey = null;
+}
+
+/** 同键已在途则跳过；否则占有该键并返回本次序号 */
+export function beginMatchSummaryReq(ctl: MatchSummaryReqCtl, key: string): number | null {
+  if (ctl.matchesSummaryInFlightKey === key) return null;
+  const seq = ++ctl.matchesSummarySeq;
+  ctl.matchesSummaryInFlightKey = key;
+  return seq;
+}
+
+export function acceptMatchSummaryReq(
+  ctl: MatchSummaryReqCtl,
+  seq: number,
+  reqKey: string,
+  currentKey: string,
+): boolean {
+  return seq === ctl.matchesSummarySeq && reqKey === currentKey;
+}
+
+/** 只有当前序号的请求能清在途键，避免旧回包误清新请求 */
+export function settleMatchSummaryReq(ctl: MatchSummaryReqCtl, seq: number): boolean {
+  if (seq !== ctl.matchesSummarySeq) return false;
+  ctl.matchesSummaryInFlightKey = null;
+  return true;
 }

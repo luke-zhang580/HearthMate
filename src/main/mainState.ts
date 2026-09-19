@@ -29,6 +29,24 @@ export class MemoCell<T> {
   }
 }
 
+/**
+ * 对象引用 → 稳定的小整数 id，用来把「某个 Map/对象是否被整体替换」写进 memo key。
+ * 云端那几张表是刷新时整表替换的，尺寸相同但内容换了一批时按 size 比对会漏；
+ * 按引用取 id 既精确又不必序列化。WeakMap 不阻止回收。
+ */
+const REF_IDS = new WeakMap<object, number>();
+let nextRefId = 1;
+
+export function refId(o: object | null | undefined): number {
+  if (!o) return 0;
+  let id = REF_IDS.get(o);
+  if (id === undefined) {
+    id = nextRefId++;
+    REF_IDS.set(o, id);
+  }
+  return id;
+}
+
 /** 本地日历日 key（YYYY-M-D），跨午夜自然失效 */
 export function dayKeyOf(nowMs: number): string {
   const d = new Date(nowMs);

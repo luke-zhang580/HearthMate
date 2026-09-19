@@ -6,7 +6,6 @@ import type { ArchetypeDb } from './archetypes';
 import type { CardsDb, CardData } from './cards';
 import { decodeDeckstring, extractDeckstring } from './deckstring';
 import { compareCardName } from './collate';
-import { holdChanceForCard } from './hs/holdChance';
 import type { ConstructedSession } from './gameSession';
 import type {
   AppSettings,
@@ -23,7 +22,7 @@ import {
   possiblePoolWorthShowing,
 } from './cardMarkers';
 import { handBuffVMs } from './hs/handPools';
-import { replayDeckHistory } from './trackerModel';
+import { deckKnownVMs, replayDeckHistory } from './trackerModel';
 
 export interface OppHost {
   cs: ConstructedSession;
@@ -31,7 +30,6 @@ export interface OppHost {
   readonly archetypes?: ArchetypeDb;
   getSettings(): AppSettings;
   resolveOppPid(candidates?: number[]): number;
-  oppDbfOf(cardId: string): number | null;
   oppDecRemaining(cardId: string): void;
   onChange(): void;
 }
@@ -53,9 +51,6 @@ export class OppOps {
   }
   private resolveOppPid(candidates?: number[]) {
     return this.host.resolveOppPid(candidates);
-  }
-  private oppDbfOf(cardId: string) {
-    return this.host.oppDbfOf(cardId);
   }
   private oppDecRemaining(cardId: string) {
     this.host.oppDecRemaining(cardId);
@@ -250,30 +245,6 @@ export class OppOps {
       !this.cs.oppDeckModelTainted &&
       importedRemaining === this.cs.counts.oppDeck &&
       ![...this.cs.pendingDeckExit.values()].some((pending) => !pending.mine);
-    const unknownFromDeck = [...this.cs.oppHand.values()].filter(
-      (rec) => !rec.cardId && rec.origin !== 'created' && !rec.creatorCardId,
-    ).length;
-    const holdModelReliable =
-      this.cs.oppDeckImported &&
-      !this.cs.oppDeckModelTainted &&
-      importedRemaining === this.cs.counts.oppDeck + unknownFromDeck;
-    if (holdModelReliable) {
-      const knownDbfs = new Set<number>();
-      for (const rec of this.cs.oppHand.values()) {
-        if (!rec.cardId || rec.origin === 'created' || rec.creatorCardId) continue;
-        const dbf = this.oppDbfOf(rec.cardId);
-        if (dbf != null) knownDbfs.add(dbf);
-      }
-      for (const c of deck) {
-        const hold = holdChanceForCard({
-          remaining: c.remaining,
-          pool: importedRemaining,
-          unknownHand: unknownFromDeck,
-          knownInHand: c.dbfId != null && knownDbfs.has(c.dbfId),
-        });
-        if (hold != null) c.holdChance = hold;
-      }
-    }
     return {
       klass,
       name: this.cs.oppName,
@@ -286,9 +257,8 @@ export class OppOps {
       deck,
       deckImported: this.cs.oppDeckImported,
       deckModelReliable,
-      holdModelReliable,
-      holdUnknownHand: holdModelReliable ? unknownFromDeck : 0,
-      holdPool: holdModelReliable ? importedRemaining : 0,
+      // 对手牌库里身份已知的牌（L3）：与导入模型无关，未导入卡组码时也可能有
+      deckKnown: deckKnownVMs(this.cs.oppDeckKnown, (id) => this.cardsDb.getByAlias(id)),
       ...(archetype ? { archetype } : {}),
       ...(guess?.length ? { guess } : {}),
     };

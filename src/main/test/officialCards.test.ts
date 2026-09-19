@@ -11,6 +11,10 @@ import {
   officialPremiumImageEligible,
   officialPremiumImageShouldFetch,
   resolveOfficialPremiumImage,
+  OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS,
+  OFFICIAL_IMAGES_BREAKER_THRESHOLD,
+  OFFICIAL_IMAGES_MAX_ATTEMPTS,
+  officialImagesBreakerStatus,
 } from '../officialCards';
 
 test('officialImages: LRU 超出上限淘汰最旧；命中刷新', async () => {
@@ -110,18 +114,20 @@ test('officialImages: 传输错误不写负缓存会重试；仅"查无此卡"�
   }) as typeof fetch;
   clearOfficialImagesCache();
   try {
-    // 5xx：返回 null 但不缓存，下一次调用重新请求
+    // 5xx：单次调用内按 OFFICIAL_IMAGES_MAX_ATTEMPTS 退避重试（D7），返回 null 但不缓存
     assert.equal(await officialImages(7, 'card-x', 'en-US'), null);
     assert.equal(officialImagesCacheSize(), 0);
+    assert.equal(calls, OFFICIAL_IMAGES_MAX_ATTEMPTS, '5xx 属可重试失败，单次调用内就该重试');
+    // 下一次调用仍重新请求（传输失败不写负缓存）
     assert.equal(await officialImages(7, 'card-x', 'en-US'), null);
-    assert.equal(calls, 2, '传输失败后应重试');
+    assert.equal(calls, OFFICIAL_IMAGES_MAX_ATTEMPTS * 2, '传输失败后应重试');
 
     // 200 且检索不到该 dbfId：确定性"查无此卡"，写入负缓存，不再重复请求
     failing = false;
     assert.equal(await officialImages(7, 'card-x', 'en-US'), null);
     assert.equal(officialImagesCacheSize(), 1);
     assert.equal(await officialImages(7, 'card-x', 'en-US'), null);
-    assert.equal(calls, 3, '负缓存命中后不应再发请求');
+    assert.equal(calls, OFFICIAL_IMAGES_MAX_ATTEMPTS * 2 + 1, '负缓存命中后不应再发请求');
   } finally {
     clearOfficialImagesCache();
     globalThis.fetch = orig;
@@ -311,5 +317,75 @@ test('officialImages: 同卡并发悬停共用一次请求（D-21）', async () 
   } finally {
     globalThis.fetch = orig;
     clearOfficialImagesCache();
+  }
+});
+
+/* ---------- D7：熔断与降级 ---------- */
+
+test('D7 熔断：连续失败到阈值后冷却期内直接降级，不再打已知挂掉的端点', async () => {
+  const orig = globalThis.fetch;
+  let now = 1_700_000_000_000;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response('down', { status: 503 });
+  }) as typeof fetch;
+  clearOfficialImagesCache();
+  try {
+    const clock = () => now;
+    for (let i = 0; i < OFFICIAL_IMAGES_BREAKER_THRESHOLD; i++) {
+      assert.equal(
+        await officialImages(100 + i, `card-${i}`, 'en-US', { timeoutMs: 50, now: clock }),
+        null,
+      );
+    }
+    const afterThreshold = calls;
+    assert.equal(
+      afterThreshold,
+      OFFICIAL_IMAGES_BREAKER_THRESHOLD * OFFICIAL_IMAGES_MAX_ATTEMPTS,
+      '阈值之前每次调用都真发请求（含重试）',
+    );
+    assert.equal(officialImagesBreakerStatus(now).open, true);
+
+    // 冷却期内：直接降级，一个请求都不发
+    assert.equal(await officialImages(999, 'card-z', 'en-US', { timeoutMs: 50, now: clock }), null);
+    assert.equal(calls, afterThreshold, '熔断打开时不得再发请求');
+
+    // 冷却到期：放行试探，成功即复位
+    now += OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS + 1;
+    assert.equal(officialImagesBreakerStatus(now).open, false);
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response(
+        JSON.stringify({
+          cards: [{ id: 999, imageGold: 'https://art.hearthstonejson.com/x_gold.png' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    const images = await officialImages(999, 'card-z', 'en-US', { timeoutMs: 50, now: clock });
+    assert.equal(images?.imageGold, 'https://art.hearthstonejson.com/x_gold.png');
+    assert.equal(calls, afterThreshold + 1);
+    assert.deepEqual(officialImagesBreakerStatus(now), { open: false, failures: 0, openUntil: 0 });
+  } finally {
+    clearOfficialImagesCache();
+    globalThis.fetch = orig;
+  }
+});
+
+test('D7：4xx 属确定性失败，不做退避重试（沿用 fetchSafe 口径）', async () => {
+  const orig = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response('nope', { status: 404 });
+  }) as typeof fetch;
+  clearOfficialImagesCache();
+  try {
+    assert.equal(await officialImages(7, 'card-x', 'en-US', { timeoutMs: 50 }), null);
+    assert.equal(calls, 1, '404 不该重试');
+  } finally {
+    clearOfficialImagesCache();
+    globalThis.fetch = orig;
   }
 });

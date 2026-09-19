@@ -223,7 +223,9 @@ test('T-02：spill 文件损坏 → 备份为 .corrupt 并透出 spillError；�
     throw new Error('mock ENOSPC');
   };
   playOne(t2);
-  t2.flushPersistence();
+  const persist = t2.flushPersistence();
+  assert.equal(persist.ok, false, 'spill 失败不得让备份当成完整成功');
+  assert.ok(persist.spillError);
   assert.ok(t2.pendingMatchWritesVM()?.spillError, '写失败必须透出 spillError');
   t2.dispose();
 });
@@ -272,7 +274,7 @@ test('X-04：discardPendingMatchWrites 清空内存队列与定时器；之后 f
   assert.deepEqual(appended, [], '丢弃后不得再重投旧记录');
 
   // 显式冲刷 / 退出 spill：空队列写成空结构，不含旧记录
-  tracker.flushPersistence();
+  assert.equal(tracker.flushPersistence().ok, true);
   const afterFlush = JSON.parse(fs.readFileSync(spill.file, 'utf8')) as {
     pending: unknown[];
     failed: unknown[];

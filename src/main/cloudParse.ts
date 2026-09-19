@@ -58,7 +58,28 @@ export const CONSTRUCTED_MIN_CARD_SAMPLE = 30;
 /** 构筑聚合至少覆盖 75% 的目标原型才允许替换旧聚合缓存 */
 export const CONSTRUCTED_MIN_DETAIL_COVERAGE = 0.75;
 
-export const CONSTRUCTED_FORMAT = 'standard';
+/** 构筑云表只有标准 / 狂野两张；竞技场 / 战棋 / 酒馆不走这条路径 */
+type ConstructedFormat = 'standard' | 'wild';
+export const CONSTRUCTED_FORMAT: ConstructedFormat = 'standard';
+
+/** 构筑云表 format：只在标准/狂野对局跟对局走；竞技场/战棋/酒馆保持 standard，避免误切表。 */
+export function constructedCloudFormat(
+  inGame?: boolean,
+  gameType?: string | null,
+  formatType?: string | null,
+): ConstructedFormat {
+  if (!inGame) return CONSTRUCTED_FORMAT;
+  const gt = gameType ?? '';
+  if (gt === 'GT_ARENA' || gt === 'GT_UNDERGROUND_ARENA') return CONSTRUCTED_FORMAT;
+  if (gt.startsWith('GT_BATTLEGROUNDS')) return CONSTRUCTED_FORMAT;
+  if (gt === 'GT_TAVERNBRAWL') return CONSTRUCTED_FORMAT;
+  return formatType === 'FT_WILD' ? 'wild' : CONSTRUCTED_FORMAT;
+}
+
+/** 标准沿用旧缓存键；狂野加 wild- 前缀，避免两套表互相覆盖。 */
+export function constructedCacheSliceKey(format: string, rank: string, time: string): string {
+  return format === 'wild' ? `wild-${rank}-${time}` : `${rank}-${time}`;
+}
 
 /**
  * 战棋英雄环境统计。
@@ -429,7 +450,7 @@ export function arenaClassWinrate(
 }
 
 /** 竞技场选牌参考条目（wr 已是 0–100） */
-export interface ArenaRefCard {
+interface ArenaRefCard {
   cardId: string;
   name: string;
   cost: number;
@@ -447,7 +468,7 @@ export interface ArenaRefCard {
   wrLowerBound: number;
 }
 
-export type ArenaCardLookup = (cardId: string) =>
+type ArenaCardLookup = (cardId: string) =>
   | {
       name?: string;
       cost?: number;
@@ -602,7 +623,7 @@ export interface ConstructedCardDataRow {
 }
 
 /** Firestone 明细里 coin=后手（有幸运币），play=先手 */
-export type ConstructedCoinPlay = 'coin' | 'play';
+type ConstructedCoinPlay = 'coin' | 'play';
 
 /**
  * 调度切片：先后手 / 对手职业。来自已拉的原型明细 `coinPlayInfo` / `matchupInfo`，
@@ -624,7 +645,7 @@ export function constructedMulliganSliceFrom(
   return slice;
 }
 
-export type CloudFetchSizes = {
+type CloudFetchSizes = {
   bg: number;
   arena: number;
   arenaUg: number;
@@ -708,12 +729,124 @@ export function constructedDeckCardIds(
     .sort();
 }
 
-/** 卡组 + 先后手/对阵切片变化时重解析明细；不含新 URL */
+/** 卡组 + 环境 + 职业 + 先后手/对阵切片变化时重解析明细；不含新 URL */
 export function buildConstructedRefreshKey(
   cardIds: readonly string[],
   slice: ConstructedMulliganSlice = {},
+  format: string = CONSTRUCTED_FORMAT,
+  heroClass: string = '',
 ): string {
-  return `${cardIds.join('\0')}\0#slice:${slice.coinPlay ?? ''}:${slice.opponentClass ?? ''}`;
+  return `${format}\0${cardIds.join('\0')}\0#slice:${slice.coinPlay ?? ''}:${slice.opponentClass ?? ''}\0#class:${normalizeConstructedClassKey(heroClass)}`;
+}
+
+/** 刷新键去掉切片段，只留牌表 / 环境 / 职业。切片变化不得作废旧云数据。 */
+export function constructedRefreshIdentityKey(key: string): string {
+  return key.replace(/\0#slice:[^\0]*/, '');
+}
+
+/** 跨原型聚合只看热门 12；当前卡组职业再补若干原型，否则小众套的留牌率进不了表。 */
+const CONSTRUCTED_HOT_ARCHETYPE_LIMIT = 12;
+const CONSTRUCTED_CLASS_ARCHETYPE_LIMIT = 8;
+
+interface ConstructedArchetypePick {
+  id: number;
+  name?: string;
+  totalGames?: number;
+  heroCardClass?: string;
+}
+
+/**
+ * 热门 12 + 本职业未进热门的若干原型。覆盖率仍按热门 12 算，职业补拉失败不得拖垮整表。
+ */
+export function selectConstructedArchetypesToLoad(
+  list: readonly unknown[],
+  heroClass?: string | null,
+  hotLimit = CONSTRUCTED_HOT_ARCHETYPE_LIMIT,
+  classLimit = CONSTRUCTED_CLASS_ARCHETYPE_LIMIT,
+): { hot: ConstructedArchetypePick[]; all: ConstructedArchetypePick[] } {
+  const valid: ConstructedArchetypePick[] = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const id = (raw as { id?: unknown }).id;
+    if (typeof id !== 'number' || !Number.isFinite(id)) continue;
+    const row = raw as {
+      name?: unknown;
+      totalGames?: unknown;
+      heroCardClass?: unknown;
+      heroClass?: unknown;
+    };
+    const klass =
+      typeof row.heroCardClass === 'string'
+        ? row.heroCardClass
+        : typeof row.heroClass === 'string'
+          ? row.heroClass
+          : undefined;
+    valid.push({
+      id,
+      ...(typeof row.name === 'string' ? { name: row.name } : {}),
+      ...(typeof row.totalGames === 'number' ? { totalGames: row.totalGames } : {}),
+      ...(klass ? { heroCardClass: klass } : {}),
+    });
+  }
+  valid.sort((a, b) => (b.totalGames ?? 0) - (a.totalGames ?? 0));
+  const capHot = Math.max(0, Math.floor(hotLimit));
+  const capClass = Math.max(0, Math.floor(classLimit));
+  const hot = valid.slice(0, capHot);
+  const seen = new Set(hot.map((a) => a.id));
+  const all = [...hot];
+  const want = heroClass ? normalizeConstructedClassKey(heroClass) : '';
+  if (want && capClass > 0) {
+    for (const a of valid) {
+      if (all.length - hot.length >= capClass) break;
+      if (seen.has(a.id)) continue;
+      if (normalizeConstructedClassKey(a.heroCardClass ?? '') !== want) continue;
+      all.push(a);
+      seen.add(a.id);
+    }
+  }
+  return { hot, all };
+}
+
+/**
+ * 先后手/对阵切片把单卡样本切瘦后，缺的留牌率/胜率从原型顶层补回。
+ * 换牌一开始就会带 coinPlay，不能因此把已有留牌率打成「无统计」。
+ */
+export function mergeConstructedSliceFallback(
+  sliced: Record<string, ConstructedCardCloudStat>,
+  unsliced: Record<string, ConstructedCardCloudStat>,
+): Record<string, ConstructedCardCloudStat> {
+  const out: Record<string, ConstructedCardCloudStat> = { ...sliced };
+  for (const [id, base] of Object.entries(unsliced)) {
+    const cur = out[id];
+    if (!cur) {
+      out[id] = {
+        ...base,
+        ...(base.wr != null ? { wrSliced: false } : {}),
+        ...(base.mullKeep != null ? { mullKeepSliced: false } : {}),
+        ...(base.mullWr != null ? { mullWrSliced: false } : {}),
+      };
+      continue;
+    }
+    const next = { ...cur };
+    const fill = (
+      valueKey: 'wr' | 'mullKeep' | 'mullWr',
+      nKey: 'wrN' | 'mullKeepN' | 'mullWrN',
+      reliableKey: 'wrReliable' | 'mullKeepReliable' | 'mullWrReliable',
+      slicedKey: 'wrSliced' | 'mullKeepSliced' | 'mullWrSliced',
+    ) => {
+      if (next[valueKey] == null && base[valueKey] != null) {
+        next[valueKey] = base[valueKey];
+        if (base[nKey] != null) next[nKey] = base[nKey];
+        if (base[reliableKey] != null) next[reliableKey] = base[reliableKey];
+        next[slicedKey] = false;
+      }
+    };
+    fill('wr', 'wrN', 'wrReliable', 'wrSliced');
+    fill('mullKeep', 'mullKeepN', 'mullKeepReliable', 'mullKeepSliced');
+    fill('mullWr', 'mullWrN', 'mullWrReliable', 'mullWrSliced');
+    out[id] = next;
+  }
+  return out;
 }
 
 export type ConstructedSelection =
@@ -821,7 +954,7 @@ export function cloudConstructedView(opts: {
 }
 
 /** DEATHKNIGHT / death-knight / deathknight → deathknight，与 Firestone opponentClass 对齐 */
-export function normalizeConstructedClassKey(value: string): string {
+function normalizeConstructedClassKey(value: string): string {
   return value.replace(/[^a-z]/gi, '').toLowerCase();
 }
 
@@ -898,6 +1031,10 @@ export interface ConstructedCardCloudStat extends MetaCardStats {
   wrReliable?: boolean;
   mullKeepReliable?: boolean;
   mullWrReliable?: boolean;
+  /** false：该指标从原型顶层补回，不得当切片样本可信 */
+  wrSliced?: boolean;
+  mullKeepSliced?: boolean;
+  mullWrSliced?: boolean;
 }
 
 /**

@@ -5,6 +5,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   BACKUP_USER_DATA_FILES,
+  BACKUP_USER_DATA_TREES,
+  BACKUP_MANIFEST_FORMAT,
+  backupCopyUserDataTree,
+  backupDigestOf,
   backupDestDir,
   backupDirStamp,
   backupStagingDir,
@@ -240,6 +244,8 @@ test('backupDirStamp：去掉目录名非法的冒号与点；备份名单含 WA
   // D 跨模块 4 / T-02：滚动归档与退出时 spill 的待重投队列同属战绩历史，必须进备份包
   assert.equal(BACKUP_USER_DATA_FILES.includes('matches.archive.jsonl'), true);
   assert.equal(BACKUP_USER_DATA_FILES.includes('pending-matches.json'), true);
+  assert.equal(BACKUP_USER_DATA_FILES.includes('cloud-endpoints.json'), true);
+  assert.deepEqual(BACKUP_USER_DATA_TREES, ['skins']);
   assert.equal(
     matchArchivePath(userDataFile('U', 'matches.json')),
     path.join('U', 'matches.archive.jsonl'),
@@ -311,6 +317,38 @@ test('backupManifestJson：含版本、文件列表与密钥提示', () => {
   assert.deepEqual(parsed.files, ['matches.json']);
   assert.equal(parsed.note, BACKUP_MANIFEST_NOTE);
   assert.equal(text.endsWith('\n'), true);
+  assert.equal((parsed as { format?: number }).format, BACKUP_MANIFEST_FORMAT);
+  const digest = backupDigestOf('settings.json', Buffer.from('abc'));
+  assert.equal(digest.bytes, 3);
+  assert.equal(digest.sha256.length, 64);
+  const withEntries = JSON.parse(
+    backupManifestJson({
+      version: '0.9.0',
+      createdAt: '2026-08-15T06:40:00.000Z',
+      files: ['settings.json'],
+      entries: [digest],
+    }),
+  ) as { format: number; entries: (typeof digest)[] };
+  assert.equal(withEntries.format, 2);
+  assert.deepEqual(withEntries.entries, [digest]);
+});
+
+test('A08：backupCopyUserDataTree 复制 skins 树并返回 POSIX 相对路径', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-backup-tree-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const src = path.join(dir, 'user');
+  const dest = path.join(dir, 'bak');
+  fs.mkdirSync(path.join(src, 'skins', 'current'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'skins', 'current', 'bg-abc.png'), 'img');
+  const copied = backupCopyUserDataTree('skins', src, dest, {
+    exists: (p) => fs.existsSync(p),
+    stat: (p) => fs.statSync(p),
+    readdir: (p) => fs.readdirSync(p),
+    mkdir: (p) => fs.mkdirSync(p, { recursive: true }),
+    copy: (from, to) => fs.copyFileSync(from, to),
+  });
+  assert.deepEqual(copied, ['skins/current/bg-abc.png']);
+  assert.equal(fs.readFileSync(path.join(dest, 'skins', 'current', 'bg-abc.png'), 'utf8'), 'img');
 });
 
 test('backupIpcCanceled / backupIpcOk / backupIpcFailed', () => {
@@ -415,7 +453,10 @@ test('mainIpcHandlers：首启清洗标记已整体删除；手动清除走备�
   );
   assert.doesNotMatch(src, /history-wiped|HistoryWiped/);
   assert.doesNotMatch(boot, /history-wiped|clearAll\(\)|clearCompletedRuns/);
-  assert.match(src, /handleIpc\('clear-matches'[\s\S]*?showMessageBox[\s\S]*?runClearMatches/);
+  assert.match(
+    src,
+    /handleIpc\('clear-matches'[\s\S]*?showMessageBox[\s\S]*?runClearMatchesAfterFlush[\s\S]*?runClearMatches/,
+  );
   assert.match(src, /handleIpc\('deck-lib-update'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
   assert.match(src, /handleIpc\('deck-lib-delete'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
 });

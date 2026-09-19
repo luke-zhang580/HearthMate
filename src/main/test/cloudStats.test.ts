@@ -5,50 +5,58 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import {
+  arenaEndpointSupportsContext,
+  CLOUD_RETRY_MAX_MS,
+  CLOUD_STATS_RETRY_MS,
+  CONSTRUCTED_MIN_CARD_SAMPLE,
+  constructedCacheSliceKey,
+  earliestSourceUpdatedAt,
+  isCacheFresh,
   isValidArenaMatchPayload,
   isValidBgHeroPayload,
   isValidConstructedOverviewPayload,
-} from '../cloudParse';
-import {
-  ARENA_MIN_WR_SAMPLE,
-  CLOUD_CACHE_TTL_MS,
-  CLOUD_STATS_RETRY_MS,
-  CLOUD_RETRY_MAX_MS,
-  CLOUD_DECK_REFRESH_MS,
-  cloudRetryBackoffMs,
-  cloudStartupDelayMs,
-  CONSTRUCTED_MIN_CARD_SAMPLE,
-  CloudStatsService,
-  DEFAULT_CLOUD_ENDPOINTS,
-  fillEndpointTemplate,
-  isCacheFresh,
-  loadCloudEndpointsConfig,
-  firestoneUrlToCloudPath,
-  cloudEndpointsFromFirestonePack,
-  mergeCloudEndpoints,
-  appendQueryIfBare,
+  mergeConstructedSliceFallback,
+  normalizeArenaStatContext,
   parseArenaCardStats,
   parseArenaClassStats,
   parseArenaDiscoverPool,
-  arenaClassWinrate,
-  arenaClassLadderOf,
-  normalizeArenaStatContext,
-  arenaEndpointSupportsContext,
   parseBgHeroStats,
   parseConstructedArchetypes,
   parseConstructedCardStats,
   payloadSourceUpdatedAt,
-  earliestSourceUpdatedAt,
   pickConstructedSliceRows,
+  selectConstructedArchetypesToLoad,
+  winrateScaleOf,
+  wrapCache,
+} from '../cloudParse';
+import {
+  appendQueryIfBare,
+  fillEndpointTemplate,
+  firestoneUrlToCloudPath,
+} from '../cloudEndpoints';
+import {
+  ARENA_MIN_WR_SAMPLE,
+  CLOUD_CACHE_TTL_MS,
+  CLOUD_DECK_REFRESH_MS,
+  cloudRetryBackoffMs,
+  cloudStartupDelayMs,
+  CloudStatsService,
+  DEFAULT_CLOUD_ENDPOINTS,
+  loadCloudEndpointsConfig,
+  cloudEndpointsFromFirestonePack,
+  mergeCloudEndpoints,
+  arenaClassWinrate,
+  arenaClassLadderOf,
   constructedDeckCardIds,
   constructedMulliganSliceFrom,
+  constructedCloudFormat,
   buildConstructedRefreshKey,
+  constructedRefreshIdentityKey,
   cloudFetchHasAny,
   cloudFetchIncomplete,
   cloudMapIfNonEmpty,
   cloudMapSize,
   cloudStatsShouldEnable,
-  winrateScaleOf,
   CLOUD_CACHE_PRUNE_AGE_MS,
   mergeBgHeroCloudStats,
   withMergedBgHeroCloud,
@@ -59,7 +67,6 @@ import {
   cloudSliceFromSettings,
   resolveArenaCloudSlice,
   topArenaCardsForClass,
-  wrapCache,
   type ArenaCardCloudStat,
 } from '../cloudStats';
 
@@ -696,6 +703,37 @@ test('CloudStatsService：过期原型即使命中当前卡组也不得作为单
   assert.equal(svc.constructedUpdatedAt, now - CLOUD_CACHE_TTL_MS - 1);
 });
 
+test('CloudStatsService：有卡组但未命中单一原型时仍用热门明细写聚合缓存', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-agg-hot-'));
+  const now = 1_700_000_000_000;
+  const overview = {
+    archetypeStats: Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      name: `arch-${i + 1}`,
+      winrate: 0.5,
+      totalGames: 2000 - i,
+    })),
+  };
+  const row = (cardId: string) => ({ cardId, drawn: 1000, drawnThenWin: 550 });
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    now: () => now,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        return new Response(JSON.stringify(overview), { status: 200 });
+      }
+      return new Response(JSON.stringify({ cardsData: [row('HOT'), row('RARE_CLASS')] }), {
+        status: 200,
+      });
+    },
+  });
+  const cards = await svc.getConstructedCardStats(['NO_MATCH_A', 'NO_MATCH_B']);
+  assert.ok(cards?.HOT);
+  assert.deepEqual(svc.constructedSelection, { aggregate: true });
+  const aggFile = path.join(dir, 'constructed-cards-agg-legend-diamond-last-patch.json');
+  assert.ok(fs.existsSync(aggFile), '有卡组时也要用热门 12 写聚合缓存');
+});
+
 test('CloudStatsService：构筑更新时间不被其它数据集缓存命中覆盖', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-constructed-time-'));
   const now = 1_700_000_000_000;
@@ -1064,6 +1102,10 @@ test('CloudStatsService：configureSlice 后 URL 与缓存键随切片变化', a
   assert.ok(urls.some((u) => u.includes('/standard/legend/past-seven/')));
   assert.ok(urls.some((u) => u.includes('/bgs/hero-stats/mmr-100/past-three/')));
   assert.equal(svc.currentSlice().constructedRank, 'legend');
+  urls.length = 0;
+  svc.configureSlice({ constructedFormat: 'wild' });
+  await svc.constructedArchetypes();
+  assert.ok(urls.some((u) => u.includes('/wild/legend/past-seven/')));
 });
 
 test('pickConstructedSliceRows：对阵+先后手优先，缺失回退顶层', () => {
@@ -1283,6 +1325,148 @@ test('constructedDeckCardIds / buildConstructedRefreshKey：只计 initial>0，�
     buildConstructedRefreshKey(ids, { coinPlay: 'coin', opponentClass: 'mage' }),
     buildConstructedRefreshKey(ids, { coinPlay: 'coin', opponentClass: 'mage' }),
   );
+  assert.notEqual(buildConstructedRefreshKey(ids, {}, 'wild'), base);
+  assert.equal(buildConstructedRefreshKey(ids, {}, 'standard'), base);
+  assert.notEqual(buildConstructedRefreshKey(ids, {}, 'standard', 'PRIEST'), base);
+  const sliced = buildConstructedRefreshKey(ids, { coinPlay: 'play' }, 'standard', 'MAGE');
+  const unsliced = buildConstructedRefreshKey(ids, {}, 'standard', 'MAGE');
+  assert.equal(
+    constructedRefreshIdentityKey(sliced),
+    constructedRefreshIdentityKey(unsliced),
+    '切片段不得进入作废比较',
+  );
+  assert.notEqual(
+    constructedRefreshIdentityKey(buildConstructedRefreshKey(['X'], {}, 'standard', 'MAGE')),
+    constructedRefreshIdentityKey(unsliced),
+  );
+  assert.notEqual(
+    constructedRefreshIdentityKey(buildConstructedRefreshKey(ids, {}, 'wild', 'MAGE')),
+    constructedRefreshIdentityKey(unsliced),
+  );
+});
+
+test('selectConstructedArchetypesToLoad：热门 12 之外再补本职业原型', () => {
+  const list = [
+    ...Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      name: `hot-${i + 1}`,
+      totalGames: 2000 - i,
+      heroCardClass: 'warlock',
+    })),
+    { id: 100, name: 'quest-priest', totalGames: 80, heroCardClass: 'priest' },
+    { id: 101, name: 'control-priest', totalGames: 60, heroCardClass: 'PRIEST' },
+    { id: 102, name: 'tiny-priest', totalGames: 10, heroCardClass: 'priest' },
+  ];
+  const none = selectConstructedArchetypesToLoad(list);
+  assert.equal(none.hot.length, 12);
+  assert.equal(none.all.length, 12);
+  const priest = selectConstructedArchetypesToLoad(list, 'PRIEST');
+  assert.equal(priest.hot.length, 12);
+  assert.deepEqual(
+    priest.all.slice(12).map((a) => a.id),
+    [100, 101, 102],
+  );
+});
+
+test('getConstructedCardStats：本职业原型不在热门 12 时仍能带上该职业卡的留牌率', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-class-extra-'));
+  const overview = {
+    archetypeStats: [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1,
+        name: `warlock-${i + 1}`,
+        winrate: 0.5,
+        totalGames: 2000 - i,
+        heroCardClass: 'warlock',
+      })),
+      { id: 100, name: 'quest-priest', winrate: 0.52, totalGames: 80, heroCardClass: 'priest' },
+    ],
+  };
+  const row = (cardId: string) => ({
+    cardId,
+    drawn: 1000,
+    drawnThenWin: 500,
+    drawnBeforeMulligan: 400,
+    keptInMulligan: 240,
+  });
+  const urls: string[] = [];
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    fetchFn: async (url: string) => {
+      urls.push(url);
+      if (url.includes('overview-from-hourly')) {
+        return new Response(JSON.stringify(overview), { status: 200 });
+      }
+      const id = Number(/\/archetype\/(\d+)\.gz\.json$/.exec(url)?.[1] ?? 0);
+      if (id === 100) {
+        return new Response(JSON.stringify({ cardsData: [row('SW_433'), row('SW_441')] }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ cardsData: [row(`LOCK_${id}`)] }), { status: 200 });
+    },
+  });
+  const withoutClass = await svc.getConstructedCardStats(['SW_433', 'SW_441']);
+  assert.equal(withoutClass?.SW_433, undefined);
+  urls.length = 0;
+  const withClass = await svc.getConstructedCardStats(
+    ['SW_433', 'SW_441'],
+    undefined,
+    undefined,
+    'PRIEST',
+  );
+  assert.ok(urls.some((u) => u.includes('/archetype/100.gz.json')));
+  assert.ok(withClass?.SW_433?.mullKeep != null);
+  assert.ok(withClass?.SW_441?.mullKeep != null);
+});
+
+test('constructedCloudFormat：只在构筑对局跟对局走，非构筑模式保持 standard', () => {
+  assert.equal(constructedCloudFormat(), 'standard');
+  assert.equal(constructedCloudFormat(false, 'GT_RANKED', 'FT_WILD'), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', 'FT_STANDARD'), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', 'FT_WILD'), 'wild');
+  assert.equal(constructedCloudFormat(true, 'GT_CASUAL', 'FT_WILD'), 'wild');
+  assert.equal(constructedCloudFormat(true, 'GT_ARENA', 'FT_WILD'), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_BATTLEGROUNDS', 'FT_WILD'), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_TAVERNBRAWL', 'FT_WILD'), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', undefined), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', null), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', 'FT_TWIST'), 'standard');
+});
+
+test('constructedCacheSliceKey：标准沿用旧键，狂野加前缀', () => {
+  assert.equal(
+    constructedCacheSliceKey('standard', 'legend-diamond', 'last-patch'),
+    'legend-diamond-last-patch',
+  );
+  assert.equal(
+    constructedCacheSliceKey('wild', 'legend-diamond', 'last-patch'),
+    'wild-legend-diamond-last-patch',
+  );
+});
+
+test('mergeConstructedSliceFallback：切片缺留牌率时从原型顶层补回', () => {
+  const sliced = {
+    A: { wr: 80, wrN: 100, wrReliable: true },
+  };
+  const unsliced = {
+    A: {
+      wr: 50,
+      wrN: 200,
+      wrReliable: true,
+      mullKeep: 61,
+      mullKeepN: 80,
+      mullKeepReliable: true,
+    },
+    B: { mullKeep: 44, mullKeepN: 40, mullKeepReliable: true },
+  };
+  const merged = mergeConstructedSliceFallback(sliced, unsliced);
+  assert.equal(merged.A?.wr, 80);
+  assert.equal(merged.A?.mullKeep, 61);
+  assert.equal(merged.A?.mullKeepN, 80);
+  assert.equal(merged.A?.mullKeepSliced, false, '补回的留牌率不得标成切片可信');
+  assert.equal(merged.B?.mullKeep, 44);
+  assert.equal(merged.B?.mullKeepSliced, false);
 });
 
 test('mergeBgHeroCloudStats：按 heroCardId 贴场均/前四；无云数据保留原数组', () => {
@@ -1908,4 +2092,35 @@ test('parseConstructedCardStats: 跨原型聚合按剥前缀后的 id 累加（D
   assert.deepEqual(Object.keys(cards), ['CS2_029'], '别名不再各算一份，样本量不再被切碎');
   assert.equal(cards.CS2_029.wrN, 400);
   assert.equal(cards.CS2_029.wr, 50);
+});
+
+/* ---------- D7 邻项：端点分类修正 ---------- */
+
+test('inferEndpointKind：配置端点与聚合件不再错分，认不出的键返回 unknown', () => {
+  const svc = new CloudStatsService(fs.mkdtempSync(path.join(os.tmpdir(), 'hm-kind-')), {
+    enabled: true,
+  });
+  const kindOf = (name: string): string =>
+    (svc as unknown as { inferEndpointKind(n: string): string }).inferEndpointKind(name);
+
+  assert.equal(kindOf('arena-meta-patch'), 'arenaMetaPatch', 'patches.json 是配置端点，不是卡表');
+  assert.equal(
+    kindOf('constructed-cards-agg-standard-legend-diamond-last-patch'),
+    'constructedOverview',
+    '合并聚合件属 overview 级，不是单原型明细',
+  );
+  assert.equal(
+    kindOf('constructed-archetypes-standard-legend-diamond-last-patch'),
+    'constructedOverview',
+  );
+  assert.equal(
+    kindOf('constructed-archetype-standard-legend-diamond-last-patch-42'),
+    'constructedDetail',
+  );
+  assert.equal(kindOf('bg-hero-stats-mmr-100-last-patch'), 'bgHero');
+  assert.equal(kindOf('arena-draft-arena-last-patch-ctx'), 'arenaDraft');
+  assert.equal(kindOf('arena-cards-arena-last-patch-ctx'), 'arenaCards');
+  assert.equal(kindOf('arena-classes-arena-last-patch'), 'arenaCards');
+  assert.equal(kindOf('arena-discover-latest'), 'arenaCards');
+  assert.equal(kindOf('something-new'), 'unknown', '兜底不得再一律算成竞技场卡表');
 });

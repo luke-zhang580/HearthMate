@@ -22,16 +22,16 @@ export function obsAuthString(password: string, salt: string, challenge: string)
     .digest('base64');
 }
 
-export type ObsStatusListener = (connected: boolean) => void;
+type ObsStatusListener = (connected: boolean) => void;
 
-export type ObsAuthError = 'auth-required' | 'auth-failed';
+type ObsAuthError = 'auth-required' | 'auth-failed';
 
 /**
  * obs-websocket v5 WebSocketCloseCode（官方 protocol.md）：
  * 4007 NotIdentified、4008 AlreadyIdentified、4009 AuthenticationFailed。
  * 4008/4009 按认证类熔断（错密码 / 未配认证被踢）；4007 同属握手失败，一并停重连。
  */
-export const OBS_CLOSE_NOT_IDENTIFIED = 4007;
+const OBS_CLOSE_NOT_IDENTIFIED = 4007;
 export const OBS_CLOSE_ALREADY_IDENTIFIED = 4008;
 export const OBS_CLOSE_AUTHENTICATION_FAILED = 4009;
 
@@ -78,7 +78,7 @@ export function isLoopbackObsUrl(raw: string): boolean {
   return !!m && m.slice(1).every((part) => Number(part) <= 255);
 }
 
-export type ObsRecordAction = 'start' | 'stopNow' | 'stopDelayed' | 'none';
+type ObsRecordAction = 'start' | 'stopNow' | 'stopDelayed' | 'none';
 
 /** 对局结束有结果时再等一会儿停录，给结算画面留时间 */
 export const OBS_STOP_DELAY_MS = 3000;
@@ -177,12 +177,24 @@ interface ObsHelloAuth {
   salt?: string;
 }
 
+/**
+ * Identify 的事件订阅掩码（M11）。
+ *
+ * 不设这个字段时 obs-websocket v5 按默认订阅推送 General/Config/Scenes/Inputs/
+ * Transitions/Filters/Outputs/SceneItems/MediaInputs/Vendors/Ui 全部事件，而本应用
+ * 一条都不处理——每次场景切换、每个输入音量变化都要过一次 JSON.parse 再丢掉。
+ * 本应用只靠请求-响应对账录制状态，不消费任何事件，所以订阅 0。
+ */
+export const OBS_EVENT_SUBSCRIPTIONS = 0;
+
 interface ObsMessage {
   op?: number;
   d?: {
     /** Hello 里为 {challenge,salt}；Identify 里为认证字符串 */
     authentication?: ObsHelloAuth | string;
     rpcVersion?: number;
+    /** Identify：事件订阅掩码（0 = 一条事件都不要，M11） */
+    eventSubscriptions?: number;
     requestType?: string;
     requestId?: string;
     requestData?: Record<string, unknown>;
@@ -562,7 +574,7 @@ export class ObsClient {
       const authInfo = msg.d?.authentication;
       const identify: ObsMessage = {
         op: 1,
-        d: { rpcVersion: msg.d?.rpcVersion ?? 1 },
+        d: { rpcVersion: msg.d?.rpcVersion ?? 1, eventSubscriptions: OBS_EVENT_SUBSCRIPTIONS },
       };
       if (authInfo && typeof authInfo === 'object' && authInfo.salt && authInfo.challenge) {
         if (this.password) {

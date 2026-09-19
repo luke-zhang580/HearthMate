@@ -8,9 +8,9 @@
 import * as path from 'node:path';
 
 export const MATCHES_FILE_NAME = 'matches.json';
-export const MATCHES_WAL_SUFFIX = '.wal';
+const MATCHES_WAL_SUFFIX = '.wal';
 
-export interface ClearMatchesDialogOpts {
+interface ClearMatchesDialogOpts {
   type: 'warning';
   buttons: string[];
   defaultId: number;
@@ -57,7 +57,7 @@ export function clearMatchesBackupPaths(
   return { json, wal: `${json}${MATCHES_WAL_SUFFIX}` };
 }
 
-export interface ClearMatchesIo {
+interface ClearMatchesIo {
   exists(p: string): boolean;
   copy(src: string, dest: string): void;
 }
@@ -85,7 +85,7 @@ export function backupMatchesBeforeClear(
   return { backupPath: copied[0], copied };
 }
 
-export type ClearMatchesResult =
+type ClearMatchesResult =
   | {
       ok: true;
       cleared: number;
@@ -97,7 +97,7 @@ export type ClearMatchesResult =
   | {
       ok: false;
       cleared: 0;
-      error: 'cancel' | 'backup' | 'write';
+      error: 'cancel' | 'backup' | 'write' | 'flush';
       backupPath?: string;
       backups?: string[];
       steps?: string[];
@@ -130,24 +130,59 @@ export function clearMatchesCanceled(): ClearMatchesResult {
   return { ok: false, cleared: 0, error: 'cancel' };
 }
 
-export function clearMatchesBackupFailed(): ClearMatchesResult {
+function clearMatchesBackupFailed(): ClearMatchesResult {
   return { ok: false, cleared: 0, error: 'backup' };
 }
 
-export function clearMatchesWriteFailed(backupPath: string | undefined): ClearMatchesResult {
+function clearMatchesWriteFailed(backupPath: string | undefined): ClearMatchesResult {
   return backupPath
     ? { ok: false, cleared: 0, error: 'write', backupPath }
     : { ok: false, cleared: 0, error: 'write' };
 }
 
-export function clearMatchesOk(
-  cleared: number,
-  backupPath: string | undefined,
-): ClearMatchesResult {
+/** 清除前冲刷失败：尚未备份的内存队列不能丢弃。 */
+function clearMatchesFlushFailed(detail?: string): ClearMatchesResult {
+  return detail
+    ? { ok: false, cleared: 0, error: 'flush', detail }
+    : { ok: false, cleared: 0, error: 'flush' };
+}
+
+interface PersistFlushView {
+  ok: boolean;
+  spillError?: string;
+  qualityOk: boolean;
+}
+
+/**
+ * 待备份战绩没能落盘（spill 失败）时阻断清除。
+ * 纯 quality 失败不阻断：品质档案与战绩队列无关，且 backup-data 才需要两者都成功。
+ */
+function persistBlocksClear(persist: PersistFlushView): boolean {
+  return !!persist.spillError;
+}
+
+/**
+ * 确认后、备份前：检查冲刷。spill 失败或抛错立即返回，不调用 runClear。
+ */
+export function runClearMatchesAfterFlush(opts: {
+  flush(): PersistFlushView;
+  runClear(): ClearMatchesResult;
+}): ClearMatchesResult {
+  try {
+    const persist = opts.flush();
+    if (persistBlocksClear(persist)) return clearMatchesFlushFailed(persist.spillError);
+  } catch (err) {
+    console.warn('[matches] flush before clear', err instanceof Error ? err.message : err);
+    return clearMatchesFlushFailed(err instanceof Error ? err.message : String(err));
+  }
+  return opts.runClear();
+}
+
+function clearMatchesOk(cleared: number, backupPath: string | undefined): ClearMatchesResult {
   return backupPath ? { ok: true, cleared, backupPath } : { ok: true, cleared };
 }
 
-export interface AfterMatchesClearedDeps {
+interface AfterMatchesClearedDeps {
   /** Tracker 内存里的重试 / 永久失败队列（X-04：文件已被 clearAll 清空，内存不丢会写回） */
   discardPendingMatchWrites(): void;
   /** matchesRevision / arenaRevision（竞技场 W/L、对手重逢、卡组战绩都派生自 matches） */

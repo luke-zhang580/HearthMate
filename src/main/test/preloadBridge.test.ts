@@ -148,18 +148,35 @@ for (const which of ['../preload', '../preload-overlay'] as const) {
   });
 }
 
-test('preload-overlay：setSetting 只放行 overlayPos* / overlaySize*，其余键在 preload 层丢弃', async () => {
+test('preload-overlay：setSetting 只放行 overlayPos* / overlaySize* 与三个就地键，其余在 preload 层丢弃', async () => {
   const b = loadPreload('../preload-overlay');
   await call<Promise<unknown>>(b, 'setSetting', {
     overlayPosX: 12,
     overlaySizeW: 340,
+    // FINAL-SPEC §6.1 就地工具条的三个显式枚举键
+    overlayOpacity: 0.7,
+    overlayFontScale: 1.15,
+    clickThroughLocked: true,
+    // 白名单外：overlayScale 影响窗口几何，默认不放行（§11 开放项 INPANEL_SCALE）
+    overlayScale: 1.3,
     obsPassword: 'secret',
     twitchOauth: 'oauth:xxx',
     memoryReaderEnabled: false,
     overlayLocked: true,
   });
   assert.deepEqual(b.invokes, [
-    { channel: 'set-setting', args: [{ overlayPosX: 12, overlaySizeW: 340 }] },
+    {
+      channel: 'set-setting',
+      args: [
+        {
+          overlayPosX: 12,
+          overlaySizeW: 340,
+          overlayOpacity: 0.7,
+          overlayFontScale: 1.15,
+          clickThroughLocked: true,
+        },
+      ],
+    },
   ]);
 });
 
@@ -174,12 +191,20 @@ test('preload-overlay：全部键都被过滤掉时不发 IPC，直接 resolve u
   assert.deepEqual(b.invokes, [], '空补丁不得触发一次 set-setting');
 });
 
-test('preload-overlay：暴露面就是 overlay.ts 用到的 8 个成员，特权 API 不下发悬浮层', () => {
+test('preload-overlay：暴露面就是 overlay.ts 用到的 14 个成员，特权 API 不下发悬浮层', () => {
   const b = loadPreload('../preload-overlay');
+  // 2026-09-19 增 deckLibList / importDeck（悬浮层内切换卡组，docs/12 §4.3）：
+  // 前者只读、后者入参仍过主进程 parseDeckText，卡组库的写操作（save/update/delete）依旧不下发
   assert.deepEqual(Object.keys(b.api).sort(), [
+    'deckLibList',
+    'focusMain',
     'getCardDetails',
     'getState',
+    'importDeck',
+    'notifyMain',
+    'onOverlayHotkey',
     'onState',
+    'overlayHintShown',
     'overlaySetIgnore',
     'rendererReady',
     'setSetting',
@@ -203,20 +228,32 @@ test('preload / preload-overlay：两侧暴露面按角色分家，特权 API �
     assert.ok(main.has(shared), `主窗口 preload 缺少 ${shared}`);
     assert.ok(overlay.has(shared), `悬浮层 preload 缺少 ${shared}`);
   }
-  // 主窗口独有的特权面（文件对话框 / 导出 / 备份 / 清除战绩 / 卡组库 CRUD / token）不下发悬浮层
+  // 两侧都有的卡组面（悬浮层内切换卡组要用；importDeck 的入参仍由主进程校验）
+  for (const deckShared of ['deckLibList', 'importDeck']) {
+    assert.ok(main.has(deckShared), `主窗口 preload 缺少 ${deckShared}`);
+    assert.ok(overlay.has(deckShared), `悬浮层 preload 缺少 ${deckShared}`);
+  }
+  // 主窗口独有的特权面（文件对话框 / 导出 / 备份 / 清除战绩 / 卡组库**写** / token）不下发悬浮层
   for (const privileged of [
     'exportMatchesCsv',
     'backupData',
     'clearMatches',
     'deckLibSave',
+    'deckLibDelete',
     'rotateHttpOverlayToken',
     'openLogsDir',
   ]) {
     assert.ok(main.has(privileged), `主窗口 preload 应有特权成员 ${privileged}`);
     assert.equal(overlay.has(privileged), false, `${privileged} 不得下发悬浮层`);
   }
-  // 反向：悬浮层专属成员也不在主窗口（对应策略表里 roles 为 OVERLAY_WINDOWS 的两条通道）
-  for (const overlayOnly of ['toggleSecret', 'simulateBgBattle']) {
+  // 反向：悬浮层专属成员也不在主窗口（对应策略表里 roles 为 OVERLAY_WINDOWS 的五条通道）
+  for (const overlayOnly of [
+    'toggleSecret',
+    'simulateBgBattle',
+    'focusMain',
+    'overlayHintShown',
+    'notifyMain',
+  ]) {
     assert.ok(overlay.has(overlayOnly), `悬浮层 preload 缺少 ${overlayOnly}`);
     assert.equal(main.has(overlayOnly), false, `${overlayOnly} 不应出现在主窗口 preload`);
   }
@@ -228,4 +265,29 @@ test('preload：setSetting 不做键过滤（主窗口是全量设置面，过�
   assert.deepEqual(b.invokes, [
     { channel: 'set-setting', args: [{ obsPassword: 'secret', overlayPosX: 1 }] },
   ]);
+});
+
+test('preload：recheckLogConfig 走 recheck-log-config 通道（U4）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'recheckLogConfig');
+  assert.deepEqual(b.invokes, [{ channel: 'recheck-log-config', args: [] }]);
+});
+
+test('preload：exportMatchesCsv 原样转发筛选；无参调用不得凭空造一个空筛选（U3）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'exportMatchesCsv', {
+    filter: { gameType: 'GT_RANKED', result: 'WON' },
+  });
+  await call<Promise<unknown>>(b, 'exportMatchesCsv');
+  assert.deepEqual(b.invokes, [
+    { channel: 'export-matches-csv', args: [{ filter: { gameType: 'GT_RANKED', result: 'WON' } }] },
+    // 无参调用要真的不带参：主进程据此走「全量导出」而不是「空筛选对象」
+    { channel: 'export-matches-csv', args: [undefined] },
+  ]);
+});
+
+test('preload：decodeDeck 走 decode-deck 通道并原样送文本（U7）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'decodeDeck', 'AAECAQ==');
+  assert.deepEqual(b.invokes, [{ channel: 'decode-deck', args: ['AAECAQ=='] }]);
 });

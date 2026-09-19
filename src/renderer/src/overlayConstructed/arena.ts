@@ -12,6 +12,8 @@ import {
   arenaSynergyI18nKey,
 } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
+import { setTip } from '../ui/tip.js';
+import { addMarks } from './ui.js';
 
 function hideArenaDraftUi(): void {
   ui.arenaDraftPanel?.classList.add('hidden');
@@ -117,7 +119,7 @@ function renderArenaDraftUnderCards(
     widget.className = 'arena-draft-card-widget';
     if (p.recommended) widget.classList.add('arena-offer-best');
     if (p.lowData) widget.classList.add('arena-offer-low-data');
-    widget.title = [p.name || p.cardId, arenaOfferTip(p)].filter(Boolean).join('\n');
+    setTip(widget, [p.name || p.cardId, arenaOfferTip(p)].filter(Boolean).join(' · '));
     if (p.recommended) {
       const badge = document.createElement('div');
       badge.className = 'arena-draft-card-badge';
@@ -218,10 +220,14 @@ function renderArenaDraftListPanel(
       const pct = row.querySelector('.pct') as HTMLElement | null;
       if (pct) {
         pct.classList.add(arenaOfferWrTone(p.wr));
-        pct.title = arenaOfferTip(p);
+        setTip(pct, arenaOfferTip(p));
       }
     }
-    if (p.recommended) row.classList.add('arena-offer-best');
+    // §6.5 通道⑤：推荐用 1px ok 外框（CSS .arena-offer-best）+ marks 槽图标
+    if (p.recommended) {
+      row.classList.add('arena-offer-best');
+      addMarks(row, ['i-ok-f']);
+    }
     if (p.lowData) row.classList.add('arena-offer-low-data');
     if (p.isPackageCard) {
       row.classList.add('arena-offer-package');
@@ -258,7 +264,6 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   ui.deckPanel.classList.add('hidden');
   ui.oppPanel.classList.add('hidden');
   if (ui.bgPanel) ui.bgPanel.classList.add('hidden');
-  if (ui.handMarksStrip) ui.handMarksStrip.classList.add('hidden');
 
   const fontScale = state.settings.overlayFontScale ?? 1;
   const underCards = !ui.soloPanel;

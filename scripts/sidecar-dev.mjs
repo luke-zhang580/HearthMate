@@ -1,8 +1,8 @@
 /**
  * `npm start` 的侧车步骤（E-12）：内存侧车是可选功能——缺 exe 时应用自动降级为纯日志模式并在状态页提示，
  * 所以开发启动不应被它卡住。
- * - 非 Windows：直接跳过（侧车只能在 Windows 上编译与运行）。
- * - Windows：调用 scripts/build-sidecar.ps1；PowerShell / csc 缺失或编译失败时告警后继续。
+ * - 调用 scripts/build-sidecar.mjs 走 cargo（Windows 优先 msvc、其它平台交叉编译 windows-gnu）；
+ * - Rust 工具链缺失或编译失败时告警后继续（应用以纯日志模式启动）；
  * - 设 HEARTHMATE_SIDECAR_REQUIRED=1 可把失败变成阻断（真机验证侧车时用）。
  */
 import { spawnSync } from 'node:child_process';
@@ -20,31 +20,29 @@ function skip(reason) {
   console.warn(`[sidecar-dev] ${reason}；跳过侧车构建，应用将以纯日志模式启动`);
 }
 
-if (process.platform !== 'win32') {
-  skip(`当前平台 ${process.platform} 无法编译 C# 侧车`);
+// X-05：与 e2e-electron.mjs / start-electron.mjs 保持一致，不把编辑器终端注入的
+// ELECTRON_RUN_AS_NODE 往下传。
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+
+const cargo = spawnSync('cargo', ['--version'], { encoding: 'utf8', env });
+if (cargo.error || cargo.status !== 0) {
+  skip('未找到 Rust 工具链（cargo）');
 } else {
-  // X-05：与 e2e-electron.mjs / start-electron.mjs 保持一致，不把编辑器终端注入的
-  // ELECTRON_RUN_AS_NODE 往下传（这里 spawn 的是 PowerShell，剥离无害）。
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(
-    'powershell',
+    process.execPath,
     [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      path.join(projectRoot, 'scripts', 'build-sidecar.ps1'),
-      '-OutputPath',
-      path.join(projectRoot, 'build', 'sidecar-dev', 'HmReader.exe'),
+      path.join(projectRoot, 'scripts', 'build-sidecar.mjs'),
+      '--out-dir',
+      path.join('build', 'sidecar-dev'),
     ],
     { cwd: projectRoot, stdio: 'inherit', env },
   );
   if (result.error) {
-    skip(`无法启动 PowerShell：${result.error.message}`);
+    skip(`无法启动构建脚本：${result.error.message}`);
   } else if (result.status !== 0) {
     skip(`侧车构建失败（exit ${result.status}）`);
   } else {
-    console.log('[sidecar-dev] 侧车已构建到 build/sidecar-dev/HmReader.exe');
+    console.log('[sidecar-dev] 侧车已构建到 build/sidecar-dev/');
   }
 }

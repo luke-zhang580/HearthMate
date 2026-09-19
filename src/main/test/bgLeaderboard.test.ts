@@ -60,10 +60,10 @@ test('leaderboardNameKey：去 #discriminator、去空白、小写', () => {
 test('matchLeaderboardName / lookupOppMmr：Power.log 完整 BattleTag 按昵称命中榜单', () => {
   const rows = parseBgLeaderboardRows(realPage(REAL_ROWS));
   // Power.log 的 PlayerName 形如 Foo#1234；榜单 accountid 只有 Foo
-  assert.equal(matchLeaderboardName(rows, 'BeterBabbit#1234')?.rating, 17090);
-  assert.equal(matchLeaderboardName(rows, 'beterbabbit#9')?.rating, 17090, '大小写与序号无关');
-  assert.equal(matchLeaderboardName(rows, 'hsmt')?.rank, 1, '无 # 的名字同样命中');
-  assert.equal(matchLeaderboardName(rows, 'Леший#77')?.rating, 13901);
+  assert.equal(matchLeaderboardName(rows, 'BeterBabbit#1234')?.row.rating, 17090);
+  assert.equal(matchLeaderboardName(rows, 'beterbabbit#9')?.row.rating, 17090, '大小写与序号无关');
+  assert.equal(matchLeaderboardName(rows, 'hsmt')?.row.rank, 1, '无 # 的名字同样命中');
+  assert.equal(matchLeaderboardName(rows, 'Леший#77')?.row.rating, 13901);
   assert.equal(matchLeaderboardName(rows, 'Nobody#1'), undefined);
   assert.equal(matchLeaderboardName(rows, ''), undefined);
   const hits = lookupOppMmr(rows, [
@@ -80,11 +80,34 @@ test('matchLeaderboardName / lookupOppMmr：Power.log 完整 BattleTag 按昵称
   );
 });
 
+test('B9：公开榜只给昵称 → 命中一律标「疑似」；完整 BattleTag 逐字符相同才算精确', () => {
+  const rows = parseBgLeaderboardRows(realPage(REAL_ROWS));
+  // 实测响应的 accountid 不含 #discriminator：现实中的命中全是 approx
+  assert.equal(matchLeaderboardName(rows, 'BeterBabbit#1234')?.kind, 'approx');
+  assert.equal(lookupOppMmr(rows, ['BeterBabbit#1234'])[0]?.approx, true);
+
+  // 榜单行若带上 discriminator 且与日志逐字符相同 → 精确
+  const tagged = [{ name: 'Foo#1234', rating: 12000, rank: 7 }];
+  assert.equal(matchLeaderboardName(tagged, 'Foo#1234')?.kind, 'exact');
+  assert.equal(lookupOppMmr(tagged, ['Foo#1234'])[0]?.approx, undefined);
+  assert.equal(matchLeaderboardName(tagged, 'Foo#9999')?.kind, 'approx', '序号不同不算精确');
+  assert.equal(matchLeaderboardName(tagged, 'Foo')?.kind, 'approx', '日志没有序号也不算精确');
+
+  // 跨区重名：即使某一行带序号也只能算疑似，因为取的是「第一条」
+  const dupes = [
+    { name: 'Foo#1234', rating: 12000 },
+    { name: 'foo', rating: 9000 },
+  ];
+  const hit = matchLeaderboardName(dupes, 'Foo#1234');
+  assert.equal(hit?.dupes, 2);
+  assert.equal(hit?.kind, 'approx', '榜内重名时不得宣称精确');
+});
+
 test('leaderboardIndex：按 rows 数组身份缓存，不重复 toLowerCase 全表（B-23）', () => {
   const rows = parseBgLeaderboardRows(realPage(REAL_ROWS));
   assert.equal(leaderboardIndex(rows), leaderboardIndex(rows), '同一数组复用索引');
   assert.notEqual(leaderboardIndex(rows), leaderboardIndex(rows.slice()), '新数组重建');
-  assert.equal(leaderboardIndex(rows).get('wobbleweezy')?.rank, 3);
+  assert.equal(leaderboardIndex(rows).get('wobbleweezy')?.row.rank, 3);
 });
 
 test('mergeBgLeaderboardRows：跨区按昵称去重，先到先得', () => {

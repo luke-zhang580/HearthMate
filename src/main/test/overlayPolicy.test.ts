@@ -16,7 +16,6 @@ import {
   extraPanelTitleFallback,
   extraPanelBoundsSettingKey,
   mainWindowCloseShouldHide,
-  oppDeckRowPctKind,
   overlayClickThroughIgnore,
   overlayIgnoringForceRefreshSeed,
   overlayShouldShow,
@@ -149,25 +148,6 @@ test('overlayShouldShow：预览优先；Windows 炉石已退必须藏', () => {
   );
 });
 
-test('oppDeckRowPctKind：格子不并列抽牌%与持有%', () => {
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 2, deckModelReliable: true, holdChance: 33 }),
-    'draw',
-  );
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 2, deckModelReliable: false, holdChance: 33 }),
-    'none',
-  );
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 0, deckModelReliable: true, holdChance: 100 }),
-    'holdKnown',
-  );
-  assert.equal(
-    oppDeckRowPctKind({ remaining: 0, deckModelReliable: true, holdChance: 40 }),
-    'none',
-  );
-});
-
 test('rendererClipboardWriteAllowed：仅 file:// 的净化剪贴板写入', () => {
   assert.equal(
     rendererClipboardWriteAllowed('file:///D:/app/index.html', 'clipboard-sanitized-write'),
@@ -191,14 +171,16 @@ test('rendererWebPreferences：沙箱隔离且打包后关 DevTools', () => {
   assert.equal(rendererWebPreferences('/p.js', true).devTools, false);
 });
 
-test('fullscreenOverlayShouldShow：独立面板藏全屏；主播模式例外', () => {
+test('fullscreenOverlayShouldShow：独立面板与全屏层可并存（不再互斥）', () => {
+  // 开了独立面板也不再关掉全屏层——留牌舞台 / 竞技场评分舞台 / 主播遮罩只存在于全屏层，
+  // 双屏用户要的只是把卡组面板挪到副屏，不是放弃游戏画面上的一切
   assert.equal(
     fullscreenOverlayShouldShow({
       extraWindows: true,
       streamerMode: false,
       overlayShouldShow: true,
     }),
-    false,
+    true,
   );
   assert.equal(
     fullscreenOverlayShouldShow({
@@ -208,10 +190,19 @@ test('fullscreenOverlayShouldShow：独立面板藏全屏；主播模式例外',
     }),
     true,
   );
+  // 该不该显示仍然只由 overlayShouldShow 一处决定
   assert.equal(
     fullscreenOverlayShouldShow({
       extraWindows: true,
       streamerMode: true,
+      overlayShouldShow: false,
+    }),
+    false,
+  );
+  assert.equal(
+    fullscreenOverlayShouldShow({
+      extraWindows: false,
+      streamerMode: false,
       overlayShouldShow: false,
     }),
     false,
@@ -236,9 +227,11 @@ test('overlayClickThroughIgnore / F12 / 托盘关窗', () => {
   assert.equal(isDevToolsToggleKey({ key: 'F12', type: 'keyDown' }), true);
   assert.equal(isDevToolsToggleKey({ key: 'F12', type: 'keyUp' }), false);
   assert.equal(isDevToolsToggleKey({ key: 'F11', type: 'keyDown' }), false);
-  assert.equal(mainWindowCloseShouldHide(false, true), true);
-  assert.equal(mainWindowCloseShouldHide(true, true), false);
-  assert.equal(mainWindowCloseShouldHide(false, false), false);
+  assert.equal(mainWindowCloseShouldHide(false, true, true), true);
+  assert.equal(mainWindowCloseShouldHide(true, true, true), false);
+  assert.equal(mainWindowCloseShouldHide(false, false, true), false);
+  // 托盘没建起来就绝不隐藏：否则窗口没了、托盘也没有，进程再也叫不回来
+  assert.equal(mainWindowCloseShouldHide(false, true, false), false);
 });
 
 test('shouldFlashTurn：仅在回合从对手切到我方时闪', () => {

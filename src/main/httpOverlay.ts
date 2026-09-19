@@ -1,9 +1,8 @@
 import * as http from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ENCRYPTED_SECRET_PREFIX } from './settings';
-import { SECRET_PLACEHOLDER } from './settingsSchema';
 
-export interface OverlayDeckCardJson {
+interface OverlayDeckCardJson {
   name: string;
   remaining: number;
   /** 法力费用（CardsDb 解析）；缺省时不渲染费用宝石 */
@@ -11,12 +10,12 @@ export interface OverlayDeckCardJson {
 }
 
 /** 备牌区分组（乐队经理 ETC / 千变机甲）：owner 为主人卡名 */
-export interface OverlaySideboardJson {
+interface OverlaySideboardJson {
   owner: string;
   cards: { name: string; count: number }[];
 }
 
-export interface OverlayDeckJson {
+interface OverlayDeckJson {
   name: string;
   totalRemaining: number;
   cards: OverlayDeckCardJson[];
@@ -36,7 +35,7 @@ export function deckToOverlayJson(
     cards: readonly { name: string; cost: number; remaining: number }[];
     sideboards: readonly {
       ownerName: string;
-      cards: readonly { name: string; initial: number }[];
+      cards: readonly { name: string; remaining?: number; initial?: number }[];
     }[];
   } | null,
 ): OverlayDeckJson | null {
@@ -47,7 +46,7 @@ export function deckToOverlayJson(
     cards: deck.cards.map((c) => ({ name: c.name, cost: c.cost, remaining: c.remaining })),
     sideboards: deck.sideboards.map((sb) => ({
       owner: sb.ownerName,
-      cards: sb.cards.map((c) => ({ name: c.name, count: c.initial })),
+      cards: sb.cards.map((c) => ({ name: c.name, count: c.remaining ?? c.initial ?? 0 })),
     })),
   };
 }
@@ -64,7 +63,7 @@ export function isAllowedHostHeader(host: string | undefined): boolean {
   return name === '127.0.0.1' || name === 'localhost' || name === '[::1]';
 }
 
-export const DEFAULT_HTTP_OVERLAY_PORT = 9666;
+const DEFAULT_HTTP_OVERLAY_PORT = 9666;
 /** listen 是异步的：短暂轮询后再把失败/URL 刷到状态页 */
 export const HTTP_OVERLAY_READY_POLL_MS = 150;
 
@@ -174,17 +173,8 @@ export function httpOverlayTokenFileReadable(path: string | undefined | null): p
   return !!path;
 }
 
-/** 设置页展示用：query token 只留末 6 位，非法 URL 整段占位 */
-export function maskedHttpOverlayUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    const token = parsed.searchParams.get('token') ?? '';
-    if (token) parsed.searchParams.set('token', `${SECRET_PLACEHOLDER}${token.slice(-6)}`);
-    return parsed.toString();
-  } catch {
-    return SECRET_PLACEHOLDER;
-  }
-}
+/** 设置页展示用：query token 只留末 6 位，非法 URL 整段占位。口径单源在 shared/settingsMeta */
+export { maskedHttpOverlayUrl } from '../shared/settingsMeta.js';
 
 /** 常量时间比较 token（先各自哈希对齐长度，长度差异不泄露时序） */
 function safeTokenEqual(a: string, b: string): boolean {

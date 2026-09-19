@@ -4,7 +4,6 @@
  */
 import { BrowserWindow, dialog, screen } from 'electron';
 import * as path from 'path';
-import { execFile } from 'node:child_process';
 import { arenaHasDraftChoices } from './arenaPickScore';
 import type { IpcRole } from './ipcSchema';
 import {
@@ -16,8 +15,6 @@ import {
   extraPanelRequestedSize,
   extraPanelSavedIsSentinel,
   overlayBoundsMatchWorkArea,
-  parseHsWindowCenter,
-  hsWindowCenterKnown,
   resolveExtraPanelBounds,
 } from './windowBounds';
 import {
@@ -39,24 +36,22 @@ import {
   overlayIgnoreMouseOpts,
   overlaySceneFlags,
   overlayShouldShow as overlayShouldShowPolicy,
+  windowContentsSendable,
+  OVERLAY_HOTKEY_CHANNEL,
+  type OverlayHotkeyPayload,
+  hsWindowFingerprint,
+  hsWindowToVM,
+  overlayTargetBounds,
   OVERLAY_ALWAYS_ON_TOP_LEVEL,
   rendererWebPreferences,
   windowIsOpen,
   windowOpenHandlerDeny,
   windowVisibilityAction,
 } from './overlayPolicy';
-import {
-  HS_DISPLAY_SYNC_TTL_MS,
-  HS_POWERSHELL_TIMEOUT_MS,
-  overlayDisplaySyncAllowed,
-  overlayDisplaySyncDue,
-  overlayHsCenterCallbackOk,
-  powershellExePath,
-} from './hsPath';
-import { overlayDisplayProbeTtlMs } from '../shared/overlay.js';
-import type { AppSettings } from './types';
+import type { SidecarHsWindow } from './memoryReader';
+import type { AppSettings, DipRect, HsWindowVM } from './types';
 
-export interface MainWindowsHooks {
+interface MainWindowsHooks {
   mainDir: string;
   packaged: boolean;
   smoke: boolean;
@@ -68,6 +63,12 @@ export interface MainWindowsHooks {
   memoryChoices(): unknown;
   arenaDraftMode(): string | undefined;
   hsProcessRunning(): boolean;
+  /** 侧车最近一帧的炉石窗口快照（物理像素）；未启用 / 读不到时 undefined */
+  hsWindow(): SidecarHsWindow | undefined;
+  /** 启动时是否直接最小化到托盘（startMinimized 且有托盘） */
+  startHidden(): boolean;
+  /** 托盘实例是否真的建起来了：关窗改隐藏的硬前提（见 mainWindowCloseShouldHide） */
+  trayPresent(): boolean;
   isQuitting(): boolean;
   registerIpcSenderRole(win: BrowserWindow, role: IpcRole): void;
   attachRendererSync(win: BrowserWindow): void;
@@ -81,9 +82,9 @@ let hooks: MainWindowsHooks | undefined;
 export let mainWin: BrowserWindow | null = null;
 export let overlayWin: BrowserWindow | null = null;
 export let extraDeckWin: BrowserWindow | null = null;
-export let extraOppWin: BrowserWindow | null = null;
-export let extraBgWin: BrowserWindow | null = null;
-export let extraArenaWin: BrowserWindow | null = null;
+let extraOppWin: BrowserWindow | null = null;
+let extraBgWin: BrowserWindow | null = null;
+let extraArenaWin: BrowserWindow | null = null;
 
 function extraWinOf(panel: ExtraPanel): BrowserWindow | null {
   if (panel === 'deck') return extraDeckWin;
@@ -104,22 +105,13 @@ function extraWindowsList(): BrowserWindow[] {
     windowIsOpen(w),
   );
 }
-export let overlayIgnoring = true;
-export let hsBoundsCheckInFlight = false;
-export let hsWindowCenter: { x: number; y: number } | null = null;
+let overlayIgnoring = true;
+
 /**
- * 最近一次**成功**探到炉石窗口中心的时刻（0 = 从未）。
- * 节流水位自 P2-34 起改看 hsDisplayProbedAt，这里只留作诊断/排障口径（M-03 保留字段）。
+ * 跟窗快照缓存（M2）。VM 的 `updatedAt` 只能在内容真变化时推进：侧车帧自带递增 `ts`，
+ * 若每次 buildState 都重算 updatedAt，state 指纹每帧都变，广播去重会整个失效。
  */
-export let hsDisplaySyncedAt = 0;
-/**
- * 最近一次「发起」跟屏探测的时刻（成功与否都记；0 = 从未）。
- * 节流水位必须记尝试而不是成功，否则失败时 lastSyncAt 恒为 0、
- * overlayDisplaySyncDue 无条件放行，调用点每 8 s 就起一个现场编译 C# 的 powershell（P2-34）。
- */
-export let hsDisplayProbedAt = 0;
-/** 连续探测失败次数：驱动 overlayDisplayProbeTtlMs 的指数退避，成功即清零 */
-export let hsDisplayFailStreak = 0;
+let hsWindowCache: { key: string; vm: HsWindowVM | undefined } = { key: '\u0000', vm: undefined };
 
 /**
  * 我方主动 destroy 的窗口实例（主窗关闭 / 退出 / 崩溃清理）：closed 回调按实例查表，
@@ -150,6 +142,31 @@ function h(): MainWindowsHooks {
   return hooks;
 }
 
+/**
+ * 侧车快照 → DIP 视图，按内容指纹缓存（协议 v2 §4）。
+ * `screen.screenToDipRect` 只在 Windows 上存在，其它平台（本机测试 / macOS）退化为恒等。
+ */
+export function hsWindowVM(): HsWindowVM | undefined {
+  const raw = h().hsWindow();
+  const key = hsWindowFingerprint(raw);
+  if (key === hsWindowCache.key) return hsWindowCache.vm;
+  const vm = hsWindowToVM(raw, toDipRect, Date.now());
+  hsWindowCache = { key, vm };
+  return vm;
+}
+
+function toDipRect(rect: DipRect): DipRect {
+  const convert = (screen as { screenToDipRect?: (w: null, r: DipRect) => DipRect })
+    .screenToDipRect;
+  if (process.platform !== 'win32' || typeof convert !== 'function') return rect;
+  try {
+    return convert.call(screen, null, rect);
+  } catch {
+    // 显示器刚被拔掉等：退回物理像素，最坏是贴错一次，下一帧即纠正
+    return rect;
+  }
+}
+
 export function overlayShouldShow(): boolean {
   const s = h().settings();
   const scene = overlaySceneFlags(
@@ -157,16 +174,21 @@ export function overlayShouldShow(): boolean {
     arenaHasDraftChoices(h().memoryChoices()),
     h().arenaDraftMode(),
   );
+  const win = hsWindowVM();
   return overlayShouldShowPolicy({
     overlayEnabled: s.overlayEnabled,
     overlayPreview: s.overlayPreview,
     hideWhenHsExited: hideOverlayWhenHsExited(process.platform, h().hsProcessRunning()),
     inGame: h().gameInGame(),
     ...scene,
+    hsForeground: win?.foreground,
+    hsMinimized: win?.minimized,
+    hideWhenUnfocused: s.overlayHideWhenUnfocused,
+    streamerMode: s.streamerMode,
   });
 }
 
-export function applyWindowVisibility(win: BrowserWindow, shouldShow: boolean): void {
+function applyWindowVisibility(win: BrowserWindow, shouldShow: boolean): void {
   const action = windowVisibilityAction(shouldShow, win.isVisible());
   if (action === 'show') win.showInactive();
   else if (action === 'hide') win.hide();
@@ -274,6 +296,8 @@ export function updateOverlayVisibility(): void {
     if (overlayShow && !h().isQuitting()) scheduleOverlayRebuild();
     return;
   }
+  // 先贴窗再显隐：showInactive 之前就位，避免用户看到一帧旧位置
+  if (overlayShow) applyOverlayGeometry();
   applyWindowVisibility(overlayWin, overlayShow);
 }
 
@@ -377,7 +401,7 @@ export function createMainWindow(): void {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#131120',
+    backgroundColor: '#151517',
     title: 'HearthMate',
     webPreferences: rendererWebPreferences(path.join(mainDir, 'preload.js'), packaged),
   });
@@ -393,7 +417,8 @@ export function createMainWindow(): void {
   );
   h().attachRendererSync(mainWin);
   mainWin.once('ready-to-show', () => {
-    if (!smoke) mainWin?.show();
+    // 「启动时最小化到托盘」：没有托盘就必须照常显示，否则应用等于没启动
+    if (!smoke && !h().startHidden()) mainWin?.show();
   });
   mainWin.on('show', () => {
     if (h().settings().clipboardWatch) h().pollClipboard();
@@ -413,7 +438,9 @@ export function createMainWindow(): void {
     mainWin?.flashFrame(false);
   });
   mainWin.on('close', (e) => {
-    if (mainWindowCloseShouldHide(h().isQuitting(), h().settings().minimizeToTray)) {
+    if (
+      mainWindowCloseShouldHide(h().isQuitting(), h().settings().minimizeToTray, h().trayPresent())
+    ) {
       e.preventDefault();
       mainWin?.hide();
     }
@@ -435,7 +462,8 @@ export function createMainWindow(): void {
 export function createOverlayWindow(): void {
   if (windowIsOpen(overlayWin)) return;
   const { mainDir, packaged } = h();
-  const wa = screen.getPrimaryDisplay().workArea;
+  // 建窗即贴炉石客户区（侧车已就绪时）；读不到窗口才回落主显示器工作区
+  const wa = overlayBoundsTarget();
   overlayWin = new BrowserWindow({
     x: wa.x,
     y: wa.y,
@@ -466,12 +494,32 @@ export function createOverlayWindow(): void {
   attachOverlayRecovery();
 }
 
-export function applyOverlayDisplayForPoint(point: { x: number; y: number }): void {
+/** 跟窗目标矩形：侧车给了新鲜且够大的客户区就贴它，否则主显示器工作区（O2 回落） */
+function overlayBoundsTarget(): DipRect {
+  return overlayTargetBounds({
+    hsWindow: hsWindowVM(),
+    fallbackWorkArea: screen.getPrimaryDisplay().workArea,
+    now: Date.now(),
+  });
+}
+
+/**
+ * 把全屏透明窗贴到炉石客户区（M2/O2/O3）。
+ *
+ * 此前这里贴的是显示器 workArea：窄边框全屏 + 可见任务栏时窗口比游戏矮约 40px，
+ * 而留牌 / 竞技场舞台按窗口 innerHeight 算 1.4H×H，卡位整体偏移，用户只能手拖修正。
+ * 贴客户区之后 innerHeight 就是游戏客户区高度，舞台几何自然对齐，不必再改舞台纯函数。
+ */
+export function applyOverlayGeometry(): void {
   if (!windowIsOpen(overlayWin)) return;
-  const wa = screen.getDisplayNearestPoint(point).workArea;
+  const target = overlayBoundsTarget();
   const current = overlayWin.getBounds();
-  if (!overlayBoundsMatchWorkArea(current, wa)) {
-    overlayWin.setBounds(wa, false);
+  if (overlayBoundsMatchWorkArea(current, target)) return;
+  try {
+    overlayWin.setBounds(target, false);
+  } catch (err) {
+    // 显示器刚被拔掉 / 窗口正在销毁：保留上次几何，不要把异常抛回广播链
+    console.warn('[overlay] follow window failed', err instanceof Error ? err.message : err);
   }
 }
 
@@ -494,75 +542,7 @@ export function refitExtraWindowsToDisplays(): void {
   }
 }
 
-/**
- * 跟随炉石窗口所在显示器（M-03）：只在炉石进程状态变化 / display 事件（force）或 TTL 到期时
- * 才 spawn PowerShell；悬浮层根本不需要显示时一律不探。
- */
-export function syncOverlayToHearthstoneDisplay(
-  opts: { force?: boolean; now?: number } = {},
-): void {
-  if (!overlayDisplaySyncAllowed(process.platform, hsBoundsCheckInFlight, h().isQuitting())) return;
-  const now = opts.now ?? Date.now();
-  if (
-    !overlayDisplaySyncDue({
-      hsRunning: h().hsProcessRunning(),
-      overlayWanted: windowIsOpen(overlayWin) && overlayShouldShow(),
-      force: !!opts.force,
-      // 水位取「上次尝试」而非「上次成功」：失败也算探过一次（P2-34）
-      lastSyncAt: hsDisplayProbedAt,
-      now,
-      ttlMs: overlayDisplayProbeTtlMs(hsDisplayFailStreak, HS_DISPLAY_SYNC_TTL_MS),
-    })
-  ) {
-    return;
-  }
-  hsBoundsCheckInFlight = true;
-  hsDisplayProbedAt = now;
-  const powershell = powershellExePath(process.env.SystemRoot);
-  const script =
-    "$sig='using System; using System.Runtime.InteropServices; public static class HMWin { " +
-    '[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; } ' +
-    '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); }\';' +
-    'Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue;' +
-    '$p=Get-Process Hearthstone -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1;' +
-    'if($p){$r=New-Object HMWin+RECT;if([HMWin]::GetWindowRect($p.MainWindowHandle,[ref]$r)){' +
-    '@{x=[int](($r.L+$r.R)/2);y=[int](($r.T+$r.B)/2)}|ConvertTo-Json -Compress}}';
-  execFile(
-    powershell,
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { windowsHide: true, timeout: HS_POWERSHELL_TIMEOUT_MS },
-    (error, stdout) => {
-      hsBoundsCheckInFlight = false;
-      if (!overlayHsCenterCallbackOk(error, h().isQuitting())) {
-        // 退出中不计账（不是探测失败）；execFile 出错（超时 / 受限执行策略）才退避
-        if (!h().isQuitting()) hsDisplayFailStreak += 1;
-        return;
-      }
-      let center: { x: number; y: number } | undefined;
-      try {
-        center = parseHsWindowCenter(String(stdout));
-      } catch {
-        center = undefined;
-      }
-      if (!hsWindowCenterKnown(center)) {
-        // 登录/加载期 MainWindowHandle 仍为 0 等：保留上次 display，并退避下一次探测
-        hsDisplayFailStreak += 1;
-        return;
-      }
-      hsDisplayFailStreak = 0;
-      hsWindowCenter = center;
-      hsDisplaySyncedAt = Date.now();
-      try {
-        applyOverlayDisplayForPoint(hsWindowCenter);
-      } catch (err) {
-        // 显示器刚被拔掉等：保留上次 display，别让 execFile 回调里抛出去
-        console.warn('[overlay] follow display failed', err instanceof Error ? err.message : err);
-      }
-    },
-  );
-}
-
-export function resolveExtraBounds(
+function resolveExtraBounds(
   saved: { x: number; y: number; w: number; h: number },
   offsetX: number,
 ): { x: number; y: number; width: number; height: number } {
@@ -593,7 +573,7 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
     alwaysOnTop: true,
     skipTaskbar: false,
     resizable: true,
-    backgroundColor: '#131120',
+    backgroundColor: '#151517',
     show: false,
     title: h().t(extraPanelTitleKey(panel), extraPanelTitleFallback(panel)),
     webPreferences: rendererWebPreferences(path.join(mainDir, 'preload-overlay.js'), packaged),
@@ -734,6 +714,21 @@ export function syncExtraWindows(): void {
     }
   }
   updateOverlayVisibility();
+}
+
+/**
+ * 把热键事件推给悬浮层与独立面板（O5）。
+ * 主窗不在收件人里：它自己有完整界面，用不着热键事件。
+ */
+export function sendOverlayHotkey(payload: OverlayHotkeyPayload): void {
+  for (const win of [overlayWin, ...extraWindowsList()]) {
+    if (!windowContentsSendable(win)) continue;
+    try {
+      win.webContents.send(OVERLAY_HOTKEY_CHANNEL, payload);
+    } catch (err) {
+      console.warn('[hotkey] push failed', err instanceof Error ? err.message : err);
+    }
+  }
 }
 
 export function extraDeckWindowReady(): boolean {

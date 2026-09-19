@@ -1,229 +1,178 @@
+/* 设计令牌统一收口到 ./tokens.css（FINAL-SPEC v1.1 §2.1）。
+   这里只留**仍被 var() 引用**的旧名（renderShellFixes.test.ts 锁着
+   var(--surface) / var(--radius-sm) / var(--accent) / var(--surface-hover) 的字面），
+   值一律由 --hm-* 派生。零引用的旧名别名已于 2026-09-19 按用户裁决清除，
+   被删名单见 docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
+
+   本文件的职责（第 1 档收口后）：**页面级布局** —— 外壳栅格、sticky、容器查询、
+   以及 tokens.css 未覆盖的主窗专属 class。组件本身（.btn / input / select / .card /
+   .table / .kv / .metric / .chip / .badge / .note / .empty-state / .skel / .toast /
+   .banner / .seg / .switch / .range-wrap / 卡牌行 / 设置行 / 皮肤卡…）一律以
+   tokens.css 为唯一定义处，本文件不再重复声明。 */
 :root {
-  --bg: #1c1c1e;
-  --bg-sidebar: #161617;
-  --surface: rgba(255, 255, 255, 0.05);
-  --surface-hover: rgba(255, 255, 255, 0.08);
-  --surface-solid: #2c2c2e;
-  --border: rgba(255, 255, 255, 0.08);
-  --text: #f5f5f7;
-  --text-dim: rgba(255, 255, 255, 0.6);
-  --text-faint: rgba(255, 255, 255, 0.42);
-  --accent: #0a84ff;
-  --accent-hover: #409cff;
-  --green: #30d158;
-  --red: #ff453a;
-  --orange: #ff9f0a;
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 8px 24px rgba(0, 0, 0, 0.12);
-  --ease: 160ms ease;
-  --font:
-    -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', sans-serif;
+  --bg-2: var(--hm-base-elevated);
+  --surface: var(--hm-surface-1);
+  --surface-hover: var(--hm-surface-hover);
+  --border: var(--hm-line);
+  --border-strong: var(--hm-line-strong);
+  --text: var(--hm-text);
+  --text-dim: var(--hm-text-2);
+  --text-faint: var(--hm-text-3);
+  --muted: var(--hm-text-3);
+  --accent: var(--hm-accent);
+  --green: var(--hm-ok);
+  --red: var(--hm-err);
+  --radius: var(--hm-radius-lg);
+  --radius-sm: var(--hm-radius-md);
 }
 
+/* 全局外边距/内边距清零：#builder-results 的 <button> 行依赖它（P2-26 注释），
+   box-sizing 由 tokens.css 的 *,*::before,*::after 给出，这里不重复。 */
 * {
-  box-sizing: border-box;
   margin: 0;
   padding: 0;
 }
 
+/* [LOCK] renderShellFixes P2-25：`html,\nbody { … color-scheme: dark; }` 字面锁定。
+   原生控件（search 清除按钮/放大镜、下拉、滚动条…）走深色，与 overlay.css 同口径。 */
 html,
 body {
   height: 100%;
-  /* 原生控件（search 的清除按钮/放大镜、下拉、滚动条…）走深色，
-     与 overlay.css 的 html,body 同一条声明口径（P2-25） */
   color-scheme: dark;
 }
 
+/* 字体 / 底色 / 字号 / 行高全部在 tokens.css 的 body 规则里；这里只留窗口外壳约束。 */
 body {
-  font-family: var(--font);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-  line-height: 1.45;
   height: 100vh;
   overflow: hidden;
 }
 
+/* tokens.css 给 #app 的是 min-height:100vh；Electron 主窗要定高，内容区自己滚。 */
 #app {
-  display: flex;
   height: 100vh;
 }
 
-/* ---------- 侧边栏（macOS 系统设置） ---------- */
-#sidebar {
-  width: 196px;
-  flex-shrink: 0;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  padding: 16px 10px 12px;
-}
-
-#logo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--text);
-  padding: 6px 10px 16px;
-  letter-spacing: -0.02em;
-}
-
-.logo-gem {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #64d2ff 0%, #0a84ff 100%);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-  flex-shrink: 0;
-}
-
+/* ---------- 侧边栏（#sidebar / #logo / .logo-gem / .nav-btn / #health-pill /
+   .readiness / #sidebar-footer / #version 全部在 tokens.css §5.1）---------- */
+/* <nav> 是 #sidebar 的子容器，tokens.css 只定义了 .settings-nav，没有裸 nav。 */
 nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.nav-btn {
-  text-align: left;
-  padding: 7px 12px;
-  background: transparent;
-  color: var(--text-dim);
-  border: none;
-  border-radius: 8px;
-  font-size: 13px;
-  font-family: inherit;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background var(--ease),
-    color var(--ease),
-    transform 130ms ease;
-}
-
-.nav-btn:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.nav-btn:active {
-  transform: scale(0.98);
-}
-
-.nav-btn.active {
-  background: rgba(10, 132, 255, 0.22);
-  color: var(--text);
-  font-weight: 600;
-}
-
-#sidebar-footer {
-  margin-top: auto;
-  color: var(--text-faint);
-  font-size: 11px;
-  padding: 10px 12px 4px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------- 内容区 ---------- */
+/* ---------- 内容区与页栅格（§2.3 / §5.1） ---------- */
+/* #content 的 flex/overflow 在 tokens.css；这里只加容器查询锚点（§5.1「@container 于 #content」）。 */
 #content {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 0;
-  background: var(--bg);
+  container-type: inline-size;
 }
 
+/* .tab 的 max-width 1240 / padding 24 28 / 12 列 grid / 列距 16 在 tokens.css；
+   这里只管「哪个 tab 可见」。可见态必须回到 grid，不能退回 block。 */
 .tab {
   display: none;
-  padding: 0 28px 40px;
-  max-width: 1080px;
 }
 
 .tab.active {
-  display: block;
-  animation: tab-in 150ms ease;
+  display: grid;
+  animation: tab-in var(--hm-motion-base) ease-out;
 }
 
 @keyframes tab-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
-.tab > h1 {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  margin: 0 -28px 18px;
-  padding: 18px 28px 12px;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  color: var(--text);
-  background: rgba(28, 28, 30, 0.78);
-  backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 1px solid var(--border);
+/* 页头整宽压在栅格顶端，并顶掉 .tab 的内边距（sticky 本体在 tokens.css .page-head）。 */
+.tab > .page-head {
+  grid-column: 1 / -1;
+  margin: -24px -28px 0;
 }
 
+/* .seg 是 inline-flex，作为栅格项要靠左而不是被拉满 */
+.tab > .seg {
+  justify-self: start;
+}
+
+#settings-search {
+  width: 280px;
+}
+
+/* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7） */
+@container (max-width: 1099px) {
+  .tab > .col-7,
+  .tab > .col-5,
+  .tab > .col-8,
+  .tab > .col-4 {
+    grid-column: 1 / -1;
+  }
+
+  .tab > .is-sticky {
+    position: static;
+  }
+
+  /* 单列后设置页左栏分组导航改横向排布：竖着摆会在正文上方白占一屏三分之一。
+     .nav-btn 基础规则是 width:100%（那是给主侧栏写的），横排时必须让它按内容宽，
+     否则 flex-wrap 会每行只放得下一枚。 */
+  .tab > .settings-nav {
+    width: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+
+  .tab > .settings-nav .nav-btn {
+    width: auto;
+  }
+
+  .tab > .settings-nav .settings-nav-advanced {
+    margin-left: auto;
+  }
+}
+
+/* 窄内容区：padding 收到 16 20，页头不再 sticky（§5.1 / §2.3）。
+   原先写的是 `@media (max-width: 820px)`，量的是视口宽而不是 #content：主窗
+   minWidth 是 820（外框），视口再减去 197 的侧栏，`#content` 在最小窗口下也就
+   600 出头——媒体查询只在「视口恰好 ≤820」这十几像素的夹缝里成立，等于没写。
+   改挂到与上面同一个容器上，阈值按最小窗口时的 #content 宽度取 640。 */
+@container (max-width: 640px) {
+  .tab {
+    padding: 16px 20px;
+  }
+
+  .tab > .page-head {
+    position: static;
+    margin: -16px -20px 0;
+    padding: 0 20px;
+  }
+}
+
+/* 卡外的 h2 基线（卡内 h2 与 .card-title 在 tokens.css） */
 h2 {
-  font-size: 15px;
-  margin-bottom: 12px;
-  color: var(--text);
-  font-weight: 600;
+  font: 600 15px/20px var(--hm-font);
   letter-spacing: -0.02em;
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  gap: 14px;
+/* 卡内说明文字的竖向节奏（tokens.css 的 .hint 只给字号与色） */
+.card > .hint,
+.card > p.hint {
+  margin-top: 8px;
 }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px 18px;
-  margin-bottom: 14px;
-  box-shadow: var(--shadow);
-}
-
-.kv {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.kv:last-child {
-  border-bottom: none;
-}
-
-.kv .k {
+/* 分组标题 13/600 text-2（四宫格、战棋、趋势卡） */
+.stats-card h2 {
+  font: 600 13px/18px var(--hm-font);
   color: var(--text-dim);
-  flex-shrink: 0;
-  font-size: 13px;
+  margin-bottom: 10px;
+  letter-spacing: 0;
 }
 
-.kv .v {
-  text-align: right;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
+/* ---------- 状态页（.kv / .st-group / .status-hero / #onboard-card / .metric-strip
+   全在 tokens.css；这里只留超长 URL 的换行兜底） ---------- */
 #st-http-overlay,
 #set-http-overlay-url {
   white-space: normal;
@@ -231,156 +180,30 @@ h2 {
   user-select: all;
 }
 
-.v.ok {
-  color: var(--green);
-}
-.v.warn {
-  color: var(--orange);
-}
-.v.err {
-  color: var(--red);
-}
-
-.btn-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.btn {
-  padding: 6px 14px;
-  min-height: 32px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  font-size: 13px;
-  font-family: inherit;
-  font-weight: 500;
-  transition:
-    background var(--ease),
-    border-color var(--ease),
-    color var(--ease),
-    transform 130ms ease,
-    opacity var(--ease);
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-}
-
-.btn:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
-.btn.primary {
-  background: var(--accent);
-  color: #fff;
-  font-weight: 600;
-  border-color: transparent;
-}
-
-.btn.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  color: #fff;
-}
-
-.btn.ghost {
-  background: transparent;
-  opacity: 0.9;
-}
-
-.btn.danger {
-  color: var(--red);
-  border-color: rgba(255, 69, 58, 0.35);
-  background: rgba(255, 69, 58, 0.08);
-}
-
-.btn.danger:hover:not(:disabled) {
-  background: rgba(255, 69, 58, 0.16);
-}
-
-.btn:focus-visible,
-.nav-btn:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-input:not([type='checkbox']):not([type='hidden']):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.hint {
-  color: var(--text-dim);
-  font-size: 12px;
-  margin-top: 12px;
-  line-height: 1.55;
-}
-
-.hint.ok {
-  color: var(--green);
-}
-
-.form-msg {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.form-msg.ok {
-  color: var(--green);
-}
-.form-msg.err {
-  color: var(--red);
-}
-/* 空态位承载拉取失败提示（竞技场 R-06） */
-.empty-state.err {
-  color: var(--red);
-}
-
-.empty-state {
-  color: var(--text-dim);
-  font-size: 13px;
-  text-align: center;
-  padding: 36px 16px;
-  margin: 0;
-  line-height: 1.6;
-}
-
+/* 空态的行内变体（表格空行）：tokens.css 只给了块级 .empty-state */
 .empty-state-inline {
   padding: 16px 8px;
 }
 
-/* ---------- 当前卡组 ---------- */
+/* ---------- 当前卡组（§5.3） ---------- */
+/* #deck-meta 住在 .card#deck-info 里，自己不再是一张卡：只排版，不画边框底色 */
 #deck-meta {
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  color: var(--text-dim);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 10px;
+  color: var(--text-dim);
 }
 
 #deck-meta.is-empty {
   justify-content: center;
   text-align: center;
-  padding: 28px 16px;
-  color: var(--text-dim);
+  padding: 12px 0;
 }
 
 #deck-meta b {
   color: var(--text);
-  font-size: 15px;
-  font-weight: 600;
+  font: 600 17px/22px var(--hm-font);
   letter-spacing: -0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -389,397 +212,285 @@ input:not([type='checkbox']):not([type='hidden']):focus-visible {
 }
 
 #deck-meta span {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  font: 400 12px/16px var(--hm-font);
 }
 
 .deck-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: 480px;
 }
 
+/* tokens.css 的行基规则只列了 .row / .hm-cardrow / .pop-rel-row / .secret-row / .mull-row；
+   主窗 cardRow.ts 拼的行根 class 是 .deck-row（第 3 档改挂 .hm-cardrow 后本块可删）。
+   --row-h(34) / --gem-w(28) / .shade / 子元素 z-index / 字号都已在 tokens.css，这里只补布局。 */
 .deck-row {
   position: relative;
   display: flex;
   align-items: center;
-  height: 34px;
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: #2c2c2e;
-  background-size: auto 210%;
+  height: calc(var(--row-h) * var(--body-zoom, 1));
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-row-bg);
+  /* 与悬浮层同一口径（tokens.css G 段卡牌行）：按行高等比贴右，原画不拉伸也不纵切。
+     旧的 `auto 210%` 把 tile 放大 2.1 倍再纵切掉一半，铺满了整行却认不出是哪张牌。 */
+  background-position: right center;
+  background-size: auto 100%;
   background-repeat: no-repeat;
-  background-position: right 0 top 32%;
-  box-shadow: inset 0 0 0 1px var(--border);
-  border: 1px solid transparent;
-  transition:
-    transform var(--ease),
-    box-shadow var(--ease),
-    border-color var(--ease);
-}
-
-.deck-row .shade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(28, 28, 30, 0.97) 30%,
-    rgba(28, 28, 30, 0.82) 58%,
-    rgba(28, 28, 30, 0.32) 82%,
-    rgba(28, 28, 30, 0.06) 100%
-  );
+  /* 行尾净空 + 卡图仍铺到行右缘（口径与 tokens.css 的卡牌行基组一致） */
+  padding-right: 5px;
+  background-origin: border-box;
+  overflow: hidden;
+  color: var(--hm-text-on-tile);
+  cursor: default;
 }
 
 .deck-row[data-card-id]:hover {
-  transform: translateY(-1px);
-  box-shadow:
-    inset 0 0 0 1px rgba(10, 132, 255, 0.45),
-    0 4px 12px rgba(0, 0, 0, 0.28);
+  background-color: var(--hm-row-bg-hover);
+  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
 .deck-row.depleted {
-  opacity: 0.42;
-  filter: grayscale(0.75);
+  opacity: 0.5;
+}
+
+.deck-row.depleted .name {
+  color: var(--text-faint);
+  text-decoration: line-through;
 }
 
 .deck-row.depleted .cnt {
   color: var(--text-dim);
 }
 
-.deck-row.q-1 {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 205, 100, 0.55),
-    inset 0 0 12px rgba(255, 195, 90, 0.12);
+/* cardRow.ts 拼的是大写稀有度 class（r-COMMON / r-RARE / r-EPIC / r-LEGENDARY / r-FREE），
+   tokens.css 的 .gem.r-* 是小写，class 选择器大小写敏感 —— 这里补大写别名，
+   值仍取 --hm-gem-*（第 3 档 TS 改小写后本块可删）。 */
+.gem.r-FREE,
+.gem.r-COMMON {
+  background: var(--hm-gem-common);
+}
+.gem.r-RARE {
+  background: var(--hm-gem-rare);
+}
+.gem.r-EPIC {
+  background: var(--hm-gem-epic);
+}
+.gem.r-LEGENDARY {
+  background: var(--hm-gem-legendary);
 }
 
-.deck-row.q-2 {
-  box-shadow:
-    inset 0 0 0 1px rgba(150, 225, 255, 0.6),
-    inset 0 0 12px rgba(150, 225, 255, 0.12);
-}
-
-.deck-row.q-3 {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 145, 220, 0.55),
-    inset 0 0 12px rgba(255, 145, 220, 0.12);
-}
-
-.deck-row.q-1 .gem {
-  box-shadow: inset 0 0 0 2px rgba(255, 213, 120, 0.95);
-}
-.deck-row.q-2 .gem {
-  box-shadow: inset 0 0 0 2px rgba(170, 230, 255, 0.95);
-}
-.deck-row.q-3 .gem {
-  box-shadow: inset 0 0 0 2px rgba(255, 160, 225, 0.95);
-}
-
-.qmark {
-  position: relative;
-  flex-shrink: 0;
-  width: 14px;
-  text-align: center;
-  font-size: 10px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-}
-
-.qmark.qm-1 {
-  color: #ffd76e;
-}
-.qmark.qm-2 {
-  color: #aee4ff;
-}
-.qmark.qm-3 {
-  color: #ff9fdd;
-}
-
-.pop-art.pq-1 img {
-  filter: drop-shadow(0 0 6px rgba(255, 205, 100, 0.45));
-}
-.pop-art.pq-2 img {
-  filter: drop-shadow(0 0 6px rgba(150, 225, 255, 0.5));
-}
-.pop-art.pq-3 img {
-  filter: drop-shadow(0 0 6px rgba(255, 145, 220, 0.45));
-}
-
-.deck-row .gem {
-  position: relative;
-  width: 30px;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 13px;
-  color: #fff;
-  background: linear-gradient(180deg, #3a6fc0, #1f3f7a);
-  box-shadow:
-    inset -1px 0 0 rgba(0, 0, 0, 0.35),
-    inset 1px 1px 0 rgba(255, 255, 255, 0.18);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.deck-row .gem::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22), transparent 55%);
-  pointer-events: none;
-}
-
-.deck-row .gem.r-LEGENDARY {
-  background: linear-gradient(180deg, #f0ad4a, #9a5a16);
-}
-.deck-row .gem.r-EPIC {
-  background: linear-gradient(180deg, #b366d6, #62308a);
-}
-.deck-row .gem.r-RARE {
-  background: linear-gradient(180deg, #4f8ce0, #274b7e);
-}
-.deck-row .gem.r-COMMON {
-  background: linear-gradient(180deg, #8a93a8, #4b5165);
-}
-
+/* 行内元素布局：tokens.css 的 `.row .name/.cnt/.pct` 未把 .deck-row 列进去 */
 .deck-row .name {
-  position: relative;
   flex: 1;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 6px;
+  /* 与 tokens.css 的 `.row .name` 同口径：卡名压在全亮原画上，500 读不出来 */
+  font-weight: 600;
+  color: var(--hm-text-on-tile);
+  text-shadow: var(--hm-text-shadow);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
-  font-weight: 600;
-  text-shadow:
-    0 1px 3px rgba(0, 0, 0, 1),
-    0 0 2px rgba(0, 0, 0, 0.9);
 }
 
 .deck-row .cnt {
-  position: relative;
-  width: 30px;
-  text-align: center;
+  flex: none;
+  min-width: 22px;
+  padding: 0 5px;
+  margin-left: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--hm-radius-pill);
+  /* 同 tokens.css 的 `.row .cnt`：压在全亮卡图上要用更实的一档底 + 正文色 */
+  background: var(--hm-chip-bg-strong);
+  border: 1px solid var(--border);
   font-weight: 700;
-  color: var(--text);
-  font-size: 13px;
-  flex-shrink: 0;
-  letter-spacing: -0.5px;
+  font-size: 11px;
+  color: var(--hm-text);
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 1);
-}
-
-.deck-row .pct:empty {
-  width: 8px;
 }
 
 .deck-row .pct {
-  position: relative;
-  width: 42px;
+  flex: none;
+  margin: 0 6px 0 2px;
   text-align: right;
-  padding-right: 8px;
+  font-weight: 700;
   color: var(--text-dim);
-  font-size: 11px;
-  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+}
+
+.deck-row .pct:empty {
+  visibility: hidden;
 }
 
 .deck-row .pct.wr-high {
-  color: var(--green);
+  color: var(--hm-wr-high);
 }
 .deck-row .pct.wr-mid {
-  color: var(--text-dim);
+  color: var(--hm-wr-mid);
 }
 .deck-row .pct.wr-low {
-  color: var(--red);
+  color: var(--hm-wr-low);
 }
 
-.deck-sep {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0 5px;
+.deck-row.unknown .name {
   color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  max-width: 480px;
+  font-style: italic;
 }
 
-.deck-sep::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border);
+.deck-row.unknown .gem {
+  background: var(--hm-gem-unknown);
+  color: var(--text-dim);
 }
 
+/* ---------- 表单（外观全在 tokens.css） ---------- */
+/* [LOCK] renderShellFixes P2-25：选择器组与换行逐字锁定（组卡器搜索框吃到深色输入样式）。
+   尺寸 / 底色 / 边框 / 圆角 / 聚焦环都在 tokens.css，这里只留主窗表单的竖向节奏。 */
 textarea,
 input[type='text'],
 input[type='password'],
 input[type='number'],
 input[type='search'] {
-  width: 100%;
-  height: 32px;
-  background: rgba(0, 0, 0, 0.28);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 0 10px;
-  font-size: 13px;
-  font-family: inherit;
   margin-bottom: 10px;
-  transition:
-    border-color var(--ease),
-    background var(--ease);
 }
 
-textarea {
-  height: auto;
-  padding: 8px 10px;
-  resize: vertical;
-  line-height: 1.45;
-}
-
-textarea:focus,
-input[type='text']:focus,
-input[type='password']:focus,
-input[type='number']:focus,
+/* [LOCK] `input[type='search']:focus,\nselect:focus` 选择器组（含换行与随后的左花括号）字面保留；
+   聚焦描边由 tokens.css 统一给出，这里只关掉浏览器默认 outline。 */
 input[type='search']:focus,
 select:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.22);
 }
 
-/* ---------- 战绩 ---------- */
-.winrate {
-  font-size: 15px;
-  color: var(--text);
-  margin-bottom: 14px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+/* 主窗的多行输入一律占满卡宽（tokens.css 的基础组按设置页给的是 240） */
+textarea {
+  width: 100%;
 }
 
-.matches-filters {
+.card > label,
+.decklib-form > label {
+  display: block;
+  margin-bottom: 8px;
+  font: 400 12px/16px var(--hm-font);
+  color: var(--text-dim);
+}
+
+/* ---------- 战绩（§5.5） ---------- */
+/* 常显筛选条本体是 tokens.css 的 .filter-bar；.matches-filters 在组卡器工具条里复用，
+   页面级排布放在 .toolbar 作用域下。 */
+.toolbar {
+  height: auto;
+  min-height: 40px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+}
+
+.toolbar .matches-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 18px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.matches-filters label {
-  display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--text-dim);
-  font-size: 13px;
+  flex: 1;
+  min-width: 0;
 }
 
+.toolbar .matches-filters label,
+.toolbar .builder-search-label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  font: 500 11px/14px var(--hm-font);
+  color: var(--text-faint);
+}
+
+.toolbar select {
+  width: 120px;
+}
+
+.toolbar .builder-search-label {
+  flex: 1;
+  min-width: 180px;
+}
+
+.toolbar .builder-search-label .input-wrap,
+.toolbar .builder-search-label input {
+  width: 100%;
+}
+
+/* [LOCK] renderShellFixes P2-25：`.matches-filters input[type='search']` 规则体内
+   必须含 width/height/margin-bottom 三条字面（显式还原筛选区的行内尺寸）。 */
 .matches-filters input[type='search'] {
-  /* 基础输入框组现在也覆盖 search（P2-25）：这里显式还原筛选区原有的行内尺寸 */
   width: auto;
   height: auto;
   margin-bottom: 0;
   min-width: 140px;
   max-width: 220px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-input, rgba(255, 255, 255, 0.06));
-  color: inherit;
-  font: inherit;
 }
 
 #builder-meta {
   margin: 8px 0;
 }
 
-#deck-matchup {
-  margin: 10px 0 12px;
+/* 载入卡组码行：输入框吃掉剩余宽度，按钮与它底对齐（标签在输入框上方一行） */
+.builder-load-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 8px 0;
 }
 
+.builder-load-label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font: 500 11px/14px var(--hm-font);
+  color: var(--text-faint);
+}
+
+.builder-load-label .input-wrap,
+.builder-load-label input {
+  width: 100%;
+}
+
+/* 四宫格：≥1100 四列，否则两列（§5.5） */
 .stats-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 16px;
 }
 
-.stats-card {
-  margin-bottom: 0;
-  padding: 14px;
-}
-
-.card .stats-card {
-  background: rgba(255, 255, 255, 0.04);
-  box-shadow: none;
-}
-
-.stats-card h2 {
-  font-size: 13px;
-  color: var(--text-dim);
-  margin-bottom: 10px;
-  font-weight: 600;
+@container (min-width: 1100px) {
+  .stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .bar-stats {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
-.bar-row {
-  display: grid;
-  grid-template-columns: 72px 1fr auto;
-  gap: 10px;
-  align-items: center;
-  font-size: 12px;
-}
-
-.bar-row .bar-label {
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bar-track {
-  height: 8px;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.bar-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 4px;
-  min-width: 0;
-}
-
-.bar-fill.wr-high {
-  background: var(--green);
-}
-.bar-fill.wr-mid {
-  background: var(--accent);
-}
-.bar-fill.wr-low {
-  background: var(--red);
-}
-
+/* 行 24 / label 72 / track 6 / text 右对齐都在 tokens.css 的 .bar-stats 块；
+   charts.ts 写的是 .bar-text（不是 tokens 的 .text），这一条补齐。 */
 .bar-row .bar-text {
   color: var(--text-dim);
   white-space: nowrap;
+  font: 400 11px/1 var(--hm-font);
+  text-align: right;
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+}
+
+.bar-fill.wr-high {
+  background: var(--hm-wr-high);
+}
+.bar-fill.wr-mid {
+  background: var(--hm-wr-mid);
+}
+.bar-fill.wr-low {
+  background: var(--hm-wr-low);
 }
 
 .bar-stats .hint,
@@ -788,73 +499,28 @@ select:focus {
   padding: 12px 0;
 }
 
-.matches-actions {
-  margin-bottom: 14px;
-  align-items: center;
-}
-
-.matches-actions .hint {
-  margin: 0;
-  font-size: 12px;
-}
-
-.matches-bg-stats {
-  margin-bottom: 16px;
-}
-
-.bg-overview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-  margin-bottom: 14px;
-  font-size: 13px;
-  color: var(--text);
-}
-
+/* 战棋四格：结构仍是 .bg-stat（第 3 档换 .metric.mini），先按指标卡规格排 */
 .bg-overview .bg-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 72px;
+  min-width: 96px;
+  flex: 1;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .bg-overview .bg-stat-label {
-  color: var(--text-dim);
-  font-size: 11px;
+  font: 400 11px/14px var(--hm-font);
+  color: var(--text-faint);
 }
 
 .bg-overview .bg-stat-value {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  font-size: 15px;
+  font: 600 20px/24px var(--hm-font);
   color: var(--text);
-}
-
-.bg-heroes-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.bg-heroes-table th,
-.bg-heroes-table td {
-  padding: 7px 8px;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-}
-
-.bg-heroes-table th {
-  color: var(--text-dim);
-  font-weight: 500;
-  font-size: 11px;
-}
-
-.bg-heroes-table tbody tr[data-card-id] {
-  cursor: default;
-}
-
-.bg-heroes-table tbody tr[data-card-id]:hover {
-  background: var(--surface-hover);
+  font-variant-numeric: tabular-nums;
 }
 
 .bg-heroes-table td:first-child {
@@ -864,8 +530,8 @@ select:focus {
   white-space: nowrap;
 }
 
-.matches-trend {
-  margin-bottom: 16px;
+.bg-heroes-table tbody tr[data-card-id] {
+  cursor: default;
 }
 
 .trend-head {
@@ -880,47 +546,46 @@ select:focus {
   margin-bottom: 0;
 }
 
+/* 连胜胶囊（charts.ts 会整体改写 className，只剩 .streak-badge + win/loss） */
 .streak-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--hm-radius-pill);
   background: var(--surface);
+  border: 1px solid var(--border);
+  font: 600 13px/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
 
 .streak-badge.win {
-  color: var(--green);
+  color: var(--hm-ok-text);
+  background: var(--hm-ok-soft);
+  border-color: var(--hm-ok-line);
 }
+
 .streak-badge.loss {
-  color: var(--red);
+  color: var(--hm-err-text);
+  background: var(--hm-err-soft);
+  border-color: var(--hm-err-line);
 }
 
 .rank-chart {
   margin-top: 12px;
-  color: var(--accent, #6ea8ff);
+  color: var(--accent);
 }
 
 .rank-spark {
   width: 100%;
-  height: 48px;
+  height: 56px;
   display: block;
 }
 
+/* 柱图：flex/gap 由 tokens.css 的 .chart .cols 给出，这里只定高与轴线 */
 .trend-chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
   min-height: 120px;
   padding: 4px 2px 0;
-  background-image: repeating-linear-gradient(
-    to top,
-    transparent,
-    transparent 23px,
-    var(--border) 23px,
-    var(--border) 24px
-  );
-  background-origin: content-box;
 }
 
 .trend-col {
@@ -934,11 +599,11 @@ select:focus {
 }
 
 .trend-bar {
-  width: 70%;
+  width: 18px;
   min-height: 6px;
   display: flex;
   flex-direction: column;
-  border-radius: 4px;
+  border-radius: 2px;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.06);
 }
@@ -949,19 +614,19 @@ select:focus {
 }
 
 .trend-fill.win {
-  background: var(--green);
+  background: var(--hm-ok);
 }
 .trend-fill.loss {
-  background: var(--red);
+  background: var(--hm-err);
 }
 .trend-fill.tie {
-  background: #8e8e93;
+  background: var(--hm-tie);
 }
 
 .trend-label {
   margin-top: 6px;
-  font-size: 11px;
-  color: var(--text-dim);
+  font: 400 11px/14px var(--hm-font);
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -969,34 +634,14 @@ select:focus {
   overflow-x: auto;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-th {
-  text-align: left;
-  color: var(--text-dim);
-  font-weight: 500;
-  font-size: 11px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  font-variant-numeric: tabular-nums;
-}
-
+/* 结果列：胜 ok / 负 err，700（§5.5） */
 td.win {
   color: var(--green);
-  font-weight: 600;
+  font-weight: 700;
 }
 td.loss {
   color: var(--red);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 #matches-table td:nth-child(1),
@@ -1014,40 +659,33 @@ td.loss {
 
 tr.match-row {
   cursor: pointer;
-  transition: background var(--ease);
-}
-
-tr.match-row:hover {
-  background: var(--surface-hover);
 }
 
 tr.match-row.expanded {
-  background: rgba(10, 132, 255, 0.1);
+  background: var(--hm-accent-soft);
 }
 
 .match-note-mark {
   display: inline-block;
   margin-left: 6px;
-  color: var(--accent);
+  color: var(--text-faint);
   font-size: 12px;
-  opacity: 0.9;
   vertical-align: middle;
 }
 
 tr.match-detail-row td {
-  padding: 0;
   border-bottom: 1px solid var(--border);
-  background: rgba(0, 0, 0, 0.18);
+  background: var(--surface);
 }
 
+/* .match-detail 就是那个 td；要压过 tokens.css 的 .table td padding 得留 !important */
 .match-detail {
-  padding: 14px 12px 16px !important;
+  padding: 16px !important;
 }
 
 .match-deck-name {
   margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 14px/18px var(--hm-font);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1057,7 +695,7 @@ tr.match-detail-row td {
 /* 明细「格式」行（标准/狂野/经典/扭曲） */
 .match-format-line {
   margin: -4px 0 10px;
-  font-size: 12px;
+  font: 400 12px/16px var(--hm-font);
   color: var(--text-dim);
 }
 
@@ -1066,8 +704,7 @@ tr.match-detail-row td {
 }
 
 .match-timeline h3 {
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 13px/18px var(--hm-font);
   color: var(--text-dim);
   margin: 0 0 8px;
 }
@@ -1075,18 +712,19 @@ tr.match-detail-row td {
 .match-timeline-list {
   max-height: 220px;
   overflow-y: auto;
-  font-size: 13px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   padding: 4px 0;
 }
 
 .match-timeline-turn {
+  position: sticky;
+  top: 0;
   padding: 6px 10px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-dim);
+  font: 600 11px/14px var(--hm-font);
   letter-spacing: 0.02em;
+  color: var(--text-dim);
+  background: var(--hm-base-elevated);
   cursor: pointer;
 }
 
@@ -1098,24 +736,28 @@ tr.match-detail-row td {
 
 .match-timeline-play {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  padding: 3px 10px;
+  height: 24px;
+  padding: 0 10px;
   cursor: default;
 }
 
 .match-timeline-play .side {
-  flex: 0 0 2.5em;
-  font-size: 11px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  font: 500 11px/1 var(--hm-font);
   color: var(--text-dim);
+  background: var(--surface-hover);
 }
 
 .match-timeline-play.me .side {
-  color: var(--green, #6fbf73);
-}
-
-.match-timeline-play.opp .side {
-  color: var(--red, #e07070);
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
 }
 
 .match-timeline-play .name {
@@ -1126,11 +768,7 @@ tr.match-detail-row td {
 }
 
 .match-timeline-play.dim {
-  opacity: 0.28;
-}
-
-.match-timeline-play.current {
-  background: rgba(255, 255, 255, 0.06);
+  opacity: 0.45;
 }
 
 .match-replay-bar {
@@ -1141,11 +779,9 @@ tr.match-detail-row td {
   margin: 0 0 8px;
 }
 
-.match-replay-bar .hint {
-  font-size: 12px;
-}
-
-/* 名次墙：柱轨道 BG_PLACE_WALL_TRACK_PX(40) + 2px 间距 + 一行 11px 名次标签 */
+/* 名次墙：柱轨道 BG_PLACE_WALL_TRACK_PX(40) + 2px 间距 + 一行 11px 名次标签。
+   [LOCK] renderShellFixes P2-27：`.bg-place-wall { height: 60px }` 与
+   `.bg-place-wall .col i { flex-shrink: 0 }` 两条字面锁定。 */
 .bg-place-wall {
   display: flex;
   gap: 6px;
@@ -1162,16 +798,14 @@ tr.match-detail-row td {
   justify-content: flex-end;
   gap: 2px;
   min-width: 0;
-  font-size: 11px;
-  color: var(--text-dim);
+  font: 400 11px/14px var(--hm-font);
+  color: var(--text-faint);
 }
 
 .bg-place-wall .col i {
   display: block;
   width: 100%;
   max-width: 18px;
-  background: var(--accent, #6ea8ff);
-  border-radius: 3px 3px 0 0;
   min-height: 2px;
   /* 高度由 JS 按像素写（shared/overlay.bgPlaceBarHeightPx）。此前写的是百分比：
      父列在 align-items:flex-end 下高度是内容驱动的 auto，百分比对 auto 包含块
@@ -1182,24 +816,36 @@ tr.match-detail-row td {
 
 .match-detail-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.2fr;
+  grid-template-columns: 1fr;
   gap: 16px;
 }
 
+@container (min-width: 1100px) {
+  .match-detail-grid {
+    grid-template-columns: 1fr 1fr 1.2fr;
+  }
+}
+
+/* 三列明细的列本体：grid 子项默认 min-width:auto，长卡名会把整列撑出卡片 */
+.match-detail-col {
+  min-width: 0;
+}
+/* 出牌两列可以很长，给一个视口相关的高度上限，笔记列不限 */
+.match-played-col {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
 .match-detail-grid h3 {
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 13px/18px var(--hm-font);
   color: var(--text-dim);
   margin: 0 0 8px;
 }
 
 .match-played-list {
   list-style: none;
-  margin: 0;
-  padding: 0;
   max-height: 180px;
   overflow-y: auto;
-  font-size: 13px;
 }
 
 .match-played-list li {
@@ -1211,128 +857,58 @@ tr.match-detail-row td {
   white-space: nowrap;
 }
 
-.match-detail .hint {
-  margin: 0;
-  font-size: 12px;
-}
-
 .match-note-wrap textarea.match-note {
-  width: 100%;
   min-height: 100px;
-  resize: vertical;
-  box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.45;
   margin-bottom: 0;
-}
-
-.match-note-wrap textarea.match-note:focus {
-  outline: none;
-  border-color: var(--accent);
 }
 
 .match-note-hint {
   display: inline-block;
   margin-top: 6px;
-  font-size: 12px;
-  color: var(--green);
+  font: 400 12px/16px var(--hm-font);
+  color: var(--text-dim);
   min-height: 1.2em;
 }
 
-@media (max-width: 900px) {
-  .match-detail-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* ---------- 卡组库 ---------- */
+/* ---------- 卡组库（§5.4） ---------- */
 .decklib-form input,
 .decklib-form textarea {
+  width: 100%;
   margin-bottom: 8px;
 }
 
-.decklib-item {
-  display: flex;
-  gap: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  margin-bottom: 12px;
-  overflow: hidden;
-  box-shadow: var(--shadow);
-  transition:
-    background var(--ease),
-    border-color var(--ease);
-}
-
+/* 条目：56px / 1px 线 / radius 8 / 无阴影在 tokens.css .decklib-item；
+   这里只补 hover 与内部分栏。 */
 .decklib-item:hover {
   background: var(--surface-hover);
 }
 
+/* 铁律：禁止卡片左侧色条 —— 旧的 4px 竖条改为 28px 职业方块（§5.4「→ .klass-tile 28」）。
+   职业色需要元素上有 data-klass（第 3 档 appDeckLib 补），在那之前取 --klass 缺省中性色，
+   不在本文件重抄 §3.1 职业色表。 */
 .decklib-klass-bar {
-  width: 4px;
-  flex-shrink: 0;
-  background: var(--accent);
-}
-
-.decklib-klass-bar.k-MAGE {
-  background: #64d2ff;
-}
-.decklib-klass-bar.k-HUNTER {
-  background: #30d158;
-}
-.decklib-klass-bar.k-PALADIN {
-  background: #ffd60a;
-}
-.decklib-klass-bar.k-WARRIOR {
-  background: #ff453a;
-}
-.decklib-klass-bar.k-DRUID {
-  background: #ac8e68;
-}
-.decklib-klass-bar.k-WARLOCK {
-  background: #bf5af2;
-}
-.decklib-klass-bar.k-SHAMAN {
-  background: #0a84ff;
-}
-.decklib-klass-bar.k-ROGUE {
-  background: #a8b020;
-}
-.decklib-klass-bar.k-PRIEST {
-  background: #e5e5ea;
-}
-.decklib-klass-bar.k-DEMONHUNTER {
-  background: #30d158;
-}
-.decklib-klass-bar.k-DEATHKNIGHT {
-  background: #64d2ff;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--hm-radius-sm);
+  background: var(--klass-soft);
+  border: 1px solid var(--klass-line);
 }
 
 .decklib-body {
   flex: 1;
-  padding: 14px 16px;
   min-width: 0;
+  padding: 8px 0;
 }
 
 .decklib-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px 12px;
-  margin-bottom: 6px;
+  gap: 4px 12px;
 }
 
 .decklib-name {
-  font-weight: 600;
-  color: var(--text);
-  font-size: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1342,13 +918,13 @@ tr.match-detail-row td {
 
 .decklib-klass {
   color: var(--text-dim);
-  font-size: 12px;
+  font: 400 12px/16px var(--hm-font);
 }
 
 .decklib-record {
   margin-left: auto;
   color: var(--text);
-  font-size: 13px;
+  font: 500 13px/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1356,16 +932,19 @@ tr.match-detail-row td {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-top: 4px;
 }
 
 .decklib-tag {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(10, 132, 255, 0.14);
-  color: var(--accent-hover);
-  border: 1px solid rgba(10, 132, 255, 0.28);
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: var(--hm-radius-xs);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font: 500 11px/1 var(--hm-font);
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1373,9 +952,9 @@ tr.match-detail-row td {
 }
 
 .decklib-notes {
-  color: var(--text-dim);
-  font-size: 12px;
-  margin-bottom: 10px;
+  color: var(--text-faint);
+  font: 400 12px/16px var(--hm-font);
+  margin-top: 4px;
   white-space: pre-wrap;
   word-break: break-word;
   display: -webkit-box;
@@ -1399,16 +978,17 @@ tr.match-detail-row td {
 .decklib-edit-form label {
   display: block;
   color: var(--text-dim);
-  font-size: 12px;
+  font: 400 12px/16px var(--hm-font);
   margin-bottom: 4px;
 }
 
 .decklib-edit-form input,
 .decklib-edit-form textarea {
+  width: 100%;
   margin-bottom: 8px;
 }
 
-/* ---------- 卡组分析 ---------- */
+/* ---------- 卡组分析（§5.4 法力曲线） ---------- */
 .deck-analysis {
   margin-top: 12px;
   padding-top: 12px;
@@ -1419,16 +999,15 @@ tr.match-detail-row td {
 }
 
 .deck-analysis-label {
-  font-size: 11px;
-  color: var(--text-dim);
+  font: 600 11px/14px var(--hm-font);
+  color: var(--text-faint);
   margin-bottom: 4px;
-  font-weight: 600;
 }
 
 .deck-analysis-bars {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 6px;
   height: 56px;
 }
 
@@ -1447,40 +1026,19 @@ tr.match-detail-row td {
   width: 100%;
   display: flex;
   align-items: flex-end;
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .deck-analysis-bar {
   width: 100%;
   min-height: 2px;
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--accent);
 }
 
 .deck-analysis-bar-lab {
-  font-size: 10px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-}
-
-.deck-analysis-type-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.deck-analysis-type-badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
-.deck-analysis-dust {
-  font-size: 13px;
-  color: var(--text);
+  font: 400 10px/1 var(--hm-font);
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1490,55 +1048,71 @@ tr.match-detail-row td {
   gap: 6px;
 }
 
+/* 符文（§3.7）：不随 accent 变，用 --hm-rune-* */
 .deck-analysis-rune {
-  font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  color: #fff;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: var(--hm-radius-xs);
+  font: 700 11px/1 var(--hm-font);
+  color: var(--hm-text-on-accent);
   font-variant-numeric: tabular-nums;
 }
 
 .deck-analysis-rune.rune-blood {
-  background: #ff453a;
+  background: var(--hm-rune-blood);
 }
 .deck-analysis-rune.rune-frost {
-  background: #0a84ff;
+  background: var(--hm-rune-frost);
 }
 .deck-analysis-rune.rune-unholy {
-  background: #30d158;
+  background: var(--hm-rune-unholy);
 }
 
-@media (max-width: 900px) {
-  .stats-grid,
-  .grid {
-    grid-template-columns: 1fr;
-  }
+/* ---------- 设置（§5.7） ---------- */
+/* 折叠组标题：summary 里挂 <h2>，组标题 15/600（.settings-fold:has() 依赖联动在 tokens.css） */
+.settings-fold {
+  margin: 0;
+  border: none;
+  padding: 0;
 }
 
-/* ---------- 设置 ---------- */
-.settings .settings-group {
-  margin: 20px 0 4px;
+.settings-fold > summary {
+  cursor: pointer;
+  list-style: none;
+  margin: 24px 0 8px;
   padding-top: 14px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-dim);
   border-top: 1px solid var(--border);
 }
 
-.settings .settings-group:first-child {
+.settings-fold:first-of-type > summary {
   margin-top: 0;
-  border-top: none;
   padding-top: 0;
+  border-top: none;
 }
 
+.settings-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* tokens.css 的悬浮层卡牌行规则 `.row` 与设置行的 `class="setting-row row"` 同名同特异性，
+   且 .row 在 tokens.css 里更靠后 —— 这里按行本义还原底色 / 文字 / 裁剪（边线仍在 .setting-row）。
+
+   **行高也必须在这里还原**：`.row` 是悬浮层的定高卡牌行，写了
+   `height: calc(var(--row-h) * var(--body-zoom))`（27px）与 `min-height: 0`，
+   两条都压过 `.setting-row` 的 `min-height`。结果是每条设置行都被钉成 27px 的定高盒，
+   内容一超过就整段溢出压在下一行上——换行的标签溢 4px、带 hint 的行溢 37px、
+   `.col` 行（炉石目录 / OBS 地址 / Twitch 令牌等 8 条，输入框自成一行）溢 47–87px。
+   行高归还给内容：下限仍取 .setting-row 的 --setting-row-h，高度由内容撑。 */
 .settings .row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
-  gap: 20px;
-  font-size: 13px;
+  background: none;
+  color: inherit;
+  border-radius: 0;
+  overflow: visible;
+  cursor: auto;
+  height: auto;
+  min-height: var(--setting-row-h);
 }
 
 .settings .row.col {
@@ -1547,8 +1121,8 @@ tr.match-detail-row td {
   gap: 8px;
 }
 
-.settings .row:last-of-type {
-  border-bottom: none;
+.settings .row.col .ctl {
+  margin-left: 0;
 }
 
 .counter-modes {
@@ -1558,124 +1132,43 @@ tr.match-detail-row td {
   align-items: center;
   padding: 4px 0 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
 }
+
 .counter-modes .cm-head,
 .counter-modes .cm-label {
   color: var(--text-dim);
+  font: 400 13px/18px var(--hm-font);
 }
+
 .counter-modes .cm-row {
   display: contents;
 }
+
 .counter-modes-wrap {
-  margin: 0;
-  padding: 0;
   border: none;
 }
+
 .counter-modes-search {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 6px 0;
-  font-size: 12px;
-  color: var(--text-dim);
 }
+
 .counter-modes select {
-  background: var(--surface-solid);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px 6px;
-  font-size: 12px;
+  width: 88px;
+  min-width: 0;
 }
 
-.settings .hint {
-  margin-top: 6px;
-  margin-bottom: 4px;
-}
-
-.settings-search {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 8px 0 12px;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-.settings-fold {
-  margin: 0;
-  border: none;
-  padding: 0;
-}
-.settings-fold > summary.settings-group {
-  cursor: pointer;
-  list-style: none;
-}
-.settings-fold > summary.settings-group::-webkit-details-marker {
-  display: none;
-}
-.setting-error-msg {
-  display: block;
-  color: var(--danger, #f66);
-}
-.settings select:focus-visible,
-.settings input:focus-visible,
-.counter-modes select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-select {
-  appearance: none;
-  color-scheme: dark;
-  background: rgba(0, 0, 0, 0.28)
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path fill='%23999' d='M1 1l5 5 5-5'/></svg>")
-    no-repeat right 10px center;
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 0 28px 0 10px;
-  height: 32px;
-  font-size: 13px;
-  font-family: inherit;
-  min-width: 120px;
-}
-
-/* Windows 原生下拉列表不继承页内暗色；显式指定 option，避免白底白字看不见 */
-select option {
-  background-color: #1c1c22;
-  color: #f2f2f2;
-}
-
-/* iOS 风格开关：隐藏原生 checkbox，用轨道+圆钮呈现 */
-.switch {
-  position: relative;
-  width: 42px;
-  height: 26px;
-  flex-shrink: 0;
-  display: inline-block;
-}
-
-.switch input[type='checkbox'] {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 42px;
-  height: 26px;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
+/* ---------- 开关：HTML 里的轨道是 .switch-knob（tokens.css 走的是 .track） ---------- */
 .switch-knob {
   display: block;
-  position: relative;
-  width: 42px;
-  height: 26px;
-  border-radius: 13px;
+  position: absolute;
+  inset: 0;
+  border-radius: var(--hm-radius-pill);
   background: rgba(120, 120, 128, 0.36);
   pointer-events: none;
-  transition: background var(--ease);
+  transition: background var(--hm-motion-fast) ease;
 }
 
 .switch-knob::after {
@@ -1683,12 +1176,12 @@ select option {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-  transition: transform var(--ease);
+  box-shadow: var(--hm-shadow-1);
+  transition: transform var(--hm-motion-fast) ease;
 }
 
 .switch input:checked + .switch-knob {
@@ -1700,7 +1193,8 @@ select option {
 }
 
 .switch input:focus-visible + .switch-knob {
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.28);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* 禁用态（如更新源未配置时的更新检查开关）：变淡 + 禁止光标 */
@@ -1712,40 +1206,17 @@ select option {
   opacity: 0.45;
 }
 
-.range-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
+/* 滑杆右侧数值：HTML 用 <em>，tokens.css 定义的是 .range-wrap .val */
 .range-wrap em {
   font-style: normal;
-  color: var(--text-dim);
   width: 42px;
   text-align: right;
-  font-size: 12px;
+  font: 400 12px/1 var(--hm-font);
+  color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
 
-input[type='range'] {
-  appearance: none;
-  width: 160px;
-  height: 4px;
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 2px;
-  outline: none;
-}
-
-input[type='range']::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  cursor: pointer;
-}
-
+/* ---------- 滚动条（薄叠加层，允许白 alpha） ---------- */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -1753,7 +1224,7 @@ input[type='range']::-webkit-slider-thumb {
 
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
-  border-radius: 5px;
+  border-radius: var(--hm-radius-xs);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -1763,23 +1234,23 @@ input[type='range']::-webkit-slider-thumb {
   background-clip: padding-box;
 }
 
-/* ---------- 卡牌悬停弹窗 ---------- */
+/* ---------- 主窗卡牌悬停弹层（tokens.css 的 #card-pop 是悬浮层那一个） ---------- */
 #main-card-pop {
   position: fixed;
-  z-index: 50;
+  z-index: var(--z-card-pop);
   pointer-events: auto;
   max-width: 280px;
   max-height: calc(100vh - 16px);
   overflow: hidden;
-  background: rgba(28, 28, 30, 0.96);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
   padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  backdrop-filter: saturate(160%) blur(16px);
+  border-radius: var(--hm-radius-md);
+  /* §7.6：弹层必须实心，不跟皮肤底图、不做毛玻璃 */
+  background: var(--hm-pop-bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--hm-shadow-pop);
 }
 
 #main-card-pop.hidden {
@@ -1788,34 +1259,32 @@ input[type='range']::-webkit-slider-thumb {
 
 #main-card-pop.is-pinned {
   box-shadow:
-    0 12px 40px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgba(232, 200, 114, 0.55);
+    0 0 0 1px var(--accent),
+    var(--hm-shadow-pop);
 }
 
-#main-card-pop .pop-pin-hint {
-  appearance: none;
-  border: 1px solid rgba(232, 200, 114, 0.45);
-  background: rgba(232, 200, 114, 0.14);
-  color: #f0d78a;
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 1.2;
-  padding: 4px 8px;
-  cursor: pointer;
-  align-self: center;
+#main-card-pop.has-related {
+  max-width: min(720px, calc(100vw - 16px));
+  width: max-content;
+  flex-direction: row;
+  align-items: flex-start;
+  overflow: auto;
+}
+
+#main-card-pop.has-related .pop-side {
+  min-width: 0;
+}
+
+#main-card-pop.has-related .pop-main {
+  flex: 0 0 auto;
+  width: 256px;
+  max-width: 100%;
 }
 
 #main-card-pop .pop-art img {
-  width: 256px;
-  max-width: 100%;
+  width: 100%;
   display: block;
-  border-radius: 6px;
-}
-
-#main-card-pop .pop-title {
-  color: var(--text-dim);
-  font-size: 12px;
-  padding: 2px 2px 0;
+  border-radius: var(--hm-radius-sm);
 }
 
 #main-card-pop .pop-related-wrap {
@@ -1834,56 +1303,13 @@ input[type='range']::-webkit-slider-thumb {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-#main-card-pop .pop-rel-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 26px;
-  border-radius: 5px;
-  overflow: hidden;
-  background-color: var(--surface-solid);
-  background-size: cover;
-  background-position: right 0 top 32%;
+#main-card-pop .pop-rel-grid.gallery {
+  gap: 4px 6px;
+  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
 }
 
-#main-card-pop .pop-rel-row .shade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(28, 28, 30, 0.97) 32%,
-    rgba(28, 28, 30, 0.5) 70%,
-    rgba(28, 28, 30, 0.18)
-  );
-}
-
-#main-card-pop .pop-rel-row .gem {
-  position: relative;
-  width: 22px;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 11.5px;
-  color: #fff;
-  background: linear-gradient(180deg, #3b6fb5, #274b7e);
-  flex-shrink: 0;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-}
-
-#main-card-pop .pop-rel-row .gem.r-LEGENDARY {
-  background: linear-gradient(180deg, #e8a03e, #a06018);
-}
-#main-card-pop .pop-rel-row .gem.r-EPIC {
-  background: linear-gradient(180deg, #a45ac9, #6d3390);
-}
-#main-card-pop .pop-rel-row .gem.r-RARE {
-  background: linear-gradient(180deg, #4a83d4, #2d5799);
-}
-
+/* .pop-rel-row 的行基样式（26px / gem 22 / shade / z-index）在 tokens.css；这里只补卡名。 */
 #main-card-pop .pop-rel-row .name {
-  position: relative;
   flex: 1;
   min-width: 0;
   padding: 0 6px;
@@ -1891,54 +1317,15 @@ input[type='range']::-webkit-slider-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
-  color: var(--text);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+  color: var(--hm-text-on-tile);
+  text-shadow: var(--hm-text-shadow);
 }
 
 #main-card-pop .pop-rel-more {
   color: var(--text-dim);
-  font-size: 11px;
+  font: 400 11px/14px var(--hm-font);
   text-align: center;
   padding: 1px 0 2px;
-}
-
-#main-card-pop .pop-cost-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 2px 0 4px;
-}
-
-#main-card-pop .pop-cost-chip {
-  appearance: none;
-  border: 1px solid var(--border, #3a3a3e);
-  background: var(--bg-2, #2c2c2e);
-  color: var(--text-dim);
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 1;
-  padding: 4px 7px;
-  cursor: pointer;
-}
-
-#main-card-pop .pop-cost-chip.active {
-  background: rgba(232, 168, 70, 0.18);
-  border-color: rgba(232, 168, 70, 0.5);
-  color: var(--text);
-}
-
-#main-card-pop .pop-gen-search {
-  width: 100%;
-  box-sizing: border-box;
-  appearance: none;
-  border: 1px solid var(--border, #3a3a3e);
-  background: var(--bg-2, #2c2c2e);
-  color: var(--text);
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.3;
-  padding: 5px 8px;
-  outline: none;
 }
 
 #main-card-pop .pop-gen-pager {
@@ -1950,7 +1337,7 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 #main-card-pop .pop-gen-pager .pop-cost-chip:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -1963,32 +1350,28 @@ input[type='range']::-webkit-slider-thumb {
   text-align: center;
   padding: 12px;
   color: var(--text);
-  font-size: 13px;
+  font: 400 13px/19px var(--hm-font);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .hidden {
   display: none !important;
 }
 
+/* ---------- 横幅（#banner-stack 内的两条老横幅；.banner 规格见 tokens.css §8） ---------- */
 .clipboard-banner {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 1000;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px;
-  background: rgba(28, 28, 30, 0.86);
-  backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 1px solid var(--border);
+  min-height: 44px;
+  padding: 0 16px;
+  background: var(--hm-info-soft);
+  border-bottom: 1px solid var(--hm-info-line);
   color: var(--text);
-  font-size: 13px;
+  font: 400 13px/1.4 var(--hm-font);
 }
 
 .clipboard-banner-actions {
@@ -1997,30 +1380,30 @@ input[type='range']::-webkit-slider-thumb {
   flex-shrink: 0;
 }
 
-/* 致命错误横幅（R-02）：置于剪贴板横幅之上，红底可见，不依赖 state / i18n 就绪 */
+/* 致命错误横幅（R-02）：置于横幅栈最前，不依赖 state / i18n 就绪 */
 .fatal-banner {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 1100;
+  position: relative;
+  z-index: var(--z-fatal);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 44px;
   padding: 10px 16px;
-  background: rgba(120, 24, 32, 0.94);
-  border-bottom: 1px solid rgba(255, 96, 96, 0.5);
-  color: #fff;
-  font-size: 13px;
-  line-height: 1.4;
+  background: var(--hm-err-soft);
+  border-bottom: 1px solid var(--hm-err-line);
+  color: var(--hm-err-text);
+  font: 400 13px/1.4 var(--hm-font);
   word-break: break-word;
 }
 
+/* ---------- 组卡器行 ---------- */
 /* 组卡器行：费用 / 卡名子节点（悬停弹层回退读取 .gem / .name；R-23）。
    搜索结果行是 <button>：main.css 没有任何裸 button 选择器（按钮皮肤都挂 .btn），
    顶部 `*{margin:0;padding:0}` 又抹掉了内边距，不补皮就是 ButtonFace 浅灰 + Arial
-   的系统按钮横在深色卡片里（P2-26）。这里给两处 .card-row 补齐与 .deck-row 一致的深色皮。 */
+   的系统按钮横在深色卡片里（P2-26）。
+   [LOCK] renderShellFixes P2-26：规则起始串 `#builder-results .card-row,\n#builder-list .card-row` + 左花括号
+   与六条字面声明逐字锁定；值通过 --surface / --radius-sm 等旧名派生到 --hm-*，不改写成 --hm-*。 */
 #builder-results .card-row,
 #builder-list .card-row {
   display: flex;
@@ -2028,8 +1411,8 @@ input[type='range']::-webkit-slider-thumb {
   gap: 8px;
   text-align: left;
   width: 100%;
-  min-height: 30px;
-  padding: 5px 10px;
+  min-height: 34px;
+  padding: 0 10px;
   appearance: none;
   background: var(--surface);
   color: var(--text);
@@ -2037,26 +1420,28 @@ input[type='range']::-webkit-slider-thumb {
   border-radius: var(--radius-sm);
   font: inherit;
   transition:
-    background var(--ease),
-    border-color var(--ease);
+    background var(--hm-motion-fast) ease,
+    border-color var(--hm-motion-fast) ease;
 }
 
 #builder-results .card-row {
   cursor: pointer;
 }
 
+/* [LOCK] `#builder-results .card-row:hover { … background: var(--surface-hover); … }` */
 #builder-results .card-row:hover {
   background: var(--surface-hover);
-  border-color: rgba(10, 132, 255, 0.45);
+  border-color: var(--hm-accent-line);
 }
 
-/* 裸 button 不在全局 :focus-visible 清单里（那条只列 .btn/.nav-btn/select/textarea/input），
-   键盘走查时必须自己给可见焦点圈 */
+/* 裸 button 不在全局 :focus-visible 清单里，键盘走查时必须自己给可见焦点圈。
+   [LOCK] `#builder-results .card-row:focus-visible { … outline: 2px solid var(--accent); … }` */
 #builder-results .card-row:focus-visible {
   background: var(--surface-hover);
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
 #builder-results .card-row .gem,
 #builder-list .card-row .gem {
   min-width: 1.6em;
@@ -2064,6 +1449,7 @@ input[type='range']::-webkit-slider-thumb {
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
 }
+
 #builder-results .card-row .name,
 #builder-list .card-row .name {
   flex: 1;
@@ -2072,18 +1458,17 @@ input[type='range']::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
-/* ---------- 竞技场 ---------- */
+/* ---------- 竞技场（§5.6） ---------- */
 .arena-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
-  margin: -6px 0 16px;
+  gap: 8px 12px;
   padding: 10px 14px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--radius);
+  font: 400 12px/16px var(--hm-font);
   color: var(--text-dim);
 }
 
@@ -2109,52 +1494,57 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 .arena-legend-item.wr-high::before {
-  background: var(--green);
+  background: var(--hm-wr-high);
 }
 .arena-legend-item.wr-mid::before {
-  background: var(--accent);
+  background: var(--hm-wr-mid);
 }
 .arena-legend-item.wr-low::before {
-  background: var(--red);
+  background: var(--hm-wr-low);
+}
+
+.arena-season,
+.arena-class-ladder,
+.arena-draft-meta,
+.arena-offer,
+.arena-ref {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .arena-season {
-  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font: 400 13px/19px var(--hm-font);
   color: var(--text-dim);
-  padding: 8px 12px;
-  margin-bottom: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
   font-variant-numeric: tabular-nums;
-}
-
-.arena-class-ladder {
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
 }
 
 .arena-class-ladder h3 {
   margin: 0 0 6px;
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 13px/18px var(--hm-font);
+  letter-spacing: 0.02em;
 }
 
+/* 同名冲突：tokens.css 的悬浮层 `.row` 会盖到梯队行上，这里按列表行本义还原 */
 .arena-class-ladder .row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
-  font-size: 13px;
+  height: 28px;
+  padding: 0 2px;
+  background: none;
+  color: inherit;
+  border-radius: 0;
+  overflow: visible;
+  font: 400 13px/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
-  padding: 2px 0;
 }
 
-.arena-high-wins {
-  margin-bottom: 12px;
-}
 .arena-high-win-row {
   display: block;
   width: 100%;
@@ -2164,47 +1554,42 @@ input[type='range']::-webkit-slider-thumb {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 6px 10px;
   margin: 0 0 6px;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
+  transition: border-color var(--hm-motion-fast) ease;
 }
+
 .arena-high-win-row:hover {
   border-color: var(--accent);
 }
 
 .arena-run {
-  margin-bottom: 12px;
-  transition:
-    border-color var(--ease),
-    box-shadow var(--ease);
+  transition: box-shadow var(--hm-motion-fast) ease;
 }
 
 .arena-run.in-progress {
-  border-color: rgba(10, 132, 255, 0.55);
-  box-shadow:
-    0 0 0 1px rgba(10, 132, 255, 0.28),
-    var(--shadow);
+  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
 .arena-run-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 8px 14px;
-  margin-bottom: 8px;
+  min-height: 44px;
 }
 
 .arena-run-time {
-  color: var(--text-dim);
-  font-size: 12px;
+  color: var(--text-faint);
+  font: 400 11px/14px var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
 
 .arena-run-hero {
-  font-weight: 600;
-  font-size: 15px;
+  font: 600 14px/18px var(--hm-font);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2214,22 +1599,24 @@ input[type='range']::-webkit-slider-thumb {
 .arena-run-record {
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .arena-run-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(10, 132, 255, 0.18);
-  color: var(--accent-hover);
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  font: 600 11px/1 var(--hm-font);
+  background: var(--hm-info-soft);
+  color: var(--hm-info-text);
 }
 
-/* 地下竞技场重抽中：同 pill 底样式，换琥珀色调 */
+/* 地下竞技场重抽中：同徽章底样式，换 warn 色调 */
 .arena-run-badge.redraft {
-  background: rgba(255, 159, 10, 0.18);
-  color: #ff9f0a;
+  background: var(--hm-warn-soft);
+  color: var(--hm-warn-text);
 }
 
 .arena-draft-meta {
@@ -2237,16 +1624,10 @@ input[type='range']::-webkit-slider-thumb {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px 20px;
-  margin: 4px 0 12px;
-  padding: 10px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
 }
 
 .arena-picked {
-  font-weight: 600;
-  font-size: 13px;
+  font: 600 13px/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   padding-bottom: 2px;
@@ -2260,26 +1641,15 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 .arena-mode-label {
-  font-size: 11px;
-  color: var(--text-dim);
-  line-height: 1.2;
+  font: 400 11px/14px var(--hm-font);
+  color: var(--text-faint);
 }
 
 .arena-mode-select {
+  width: auto;
   max-width: 220px;
-  min-height: 32px;
-  border: 1px solid var(--accent, #3b82f6);
-  border-radius: 7px;
-  background: #1c1c22;
-  color: #f2f2f2;
-  color-scheme: dark;
-  padding: 4px 28px 4px 10px;
+  border-color: var(--accent);
   font-weight: 600;
-}
-
-.arena-mode-select option {
-  background-color: #1c1c22;
-  color: #f2f2f2;
 }
 
 .arena-curve {
@@ -2292,37 +1662,18 @@ input[type='range']::-webkit-slider-thumb {
   height: 48px;
 }
 
-.arena-curve .deck-analysis-bar-track {
-  background-image: repeating-linear-gradient(
-    to top,
-    transparent,
-    transparent 7px,
-    var(--border) 7px,
-    var(--border) 8px
-  );
-}
-
-.arena-offer {
-  margin: 0 0 12px;
-  padding: 8px 10px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
 .arena-offer-title {
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 13px/18px var(--hm-font);
   margin-bottom: 6px;
 }
 
+/* 通道 ⑤：推荐项用 1px inset，不加外框 / 不发光 */
 .arena-offer-list .arena-offer-best {
-  outline: 1px solid var(--green);
-  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
 .arena-offer-list .arena-offer-low-data {
-  opacity: 0.72;
+  opacity: 0.85;
 }
 
 .arena-offer-list .arena-offer-package {
@@ -2331,16 +1682,8 @@ input[type='range']::-webkit-slider-thumb {
 
 .arena-offer-package-mark {
   margin-left: 6px;
-  font-size: 11px;
-  color: var(--muted, #888);
-}
-
-.arena-ref {
-  margin: 0 0 12px;
-  padding: 8px 10px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  font: 400 11px/14px var(--hm-font);
+  color: var(--muted);
 }
 
 .arena-ref-head {
@@ -2349,14 +1692,15 @@ input[type='range']::-webkit-slider-thumb {
   align-items: flex-start;
   gap: 2px;
   width: 100%;
-  padding: 4px 2px 6px;
+  padding: 4px 6px 6px;
   border: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--hm-radius-sm);
+  transition: background var(--hm-motion-fast) ease;
 }
 
 .arena-ref-head:hover {
@@ -2364,13 +1708,12 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 .arena-ref-title {
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 13px/18px var(--hm-font);
 }
 
 .arena-ref-sub {
-  font-size: 11px;
-  color: var(--text-dim);
+  font: 400 11px/14px var(--hm-font);
+  color: var(--text-faint);
 }
 
 .arena-ref.collapsed .arena-ref-body {
@@ -2382,50 +1725,468 @@ input[type='range']::-webkit-slider-thumb {
   overflow-y: auto;
 }
 
-.arena-ref-pr {
-  position: relative;
-  flex-shrink: 0;
-  width: 36px;
-  padding-right: 6px;
-  font-size: 10px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 .arena-picks-title {
-  font-size: 12px;
+  font: 600 11px/14px var(--hm-font);
+  letter-spacing: 0.02em;
   color: var(--text-dim);
   margin-bottom: 6px;
 }
 
 .arena-picks {
-  max-width: none;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 4px 8px;
 }
 
-.arena-show-more {
+/* prefers-reduced-motion 的全 0ms 兜底在 tokens.css H 段，这里不重复。 */
+
+/* =====================================================================
+   第 2 档补漏：HTML 新加了节点、tokens.css 没有对应规则的九处
+   （逐条都是「不补就渲染成裸元素」，不是锦上添花）
+   ===================================================================== */
+
+/* 组卡器进度环：32px 双环，前环按 stroke-dasharray 由 TS 写（0–88 ≈ 2πr） */
+.builder-draft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+}
+.builder-ring {
+  flex-shrink: 0;
+  color: var(--hm-text-3);
+}
+.builder-ring .fg {
+  color: var(--hm-accent);
+  transition: stroke-dasharray var(--hm-motion-base) ease-out;
+}
+/* 30/30 齐了转 ok —— 形状由旁边的文字给，颜色只是副通道（§4.1） */
+.builder-draft.is-full .builder-ring .fg {
+  color: var(--hm-ok);
+}
+#builder-meta {
+  min-width: 0;
+  font: 400 12px/1.4 var(--hm-font);
+  color: var(--hm-text-2);
+}
+
+/* 战绩筛选栏的「小标题 + 控件」一格（.filter-bar 里横排，窄屏跟着换行） */
+.fb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.fb-field > select,
+.fb-field > input {
+  width: 120px;
+  min-width: 0;
+}
+/* 范围开关（含归档）：勾选框与归档局数横排，整格高度与相邻下拉对齐 */
+.fb-check > .fb-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.fb-check .fb-check-row > input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+}
+
+/* 图例：一枚色块 + 一段文字；色块尺寸由 .chart .legend i 给，这里只管排布与配色 */
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.chart .legend i.sw.win {
+  background: var(--hm-ok);
+}
+.chart .legend i.sw.tie {
+  background: var(--hm-tie);
+}
+.chart .legend i.sw.loss {
+  background: var(--hm-err);
+}
+
+/* 趋势图 y 轴刻度：TS 把它挂进柱图容器（position:relative 由 TS 就地写），
+   三枚 .tick 用 top 与三条 .grid-line 对齐，不挡鼠标 */
+.chart-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.chart-ticks .tick {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  padding-right: 4px;
+  background: var(--hm-base);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 设置页左导航底部的「高级」开关，与上方分组之间留一条线 */
+.settings-nav-advanced {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 10px 0;
+  border-top: 1px solid var(--hm-line);
+}
+.settings-nav-advanced .lbl {
+  font: 400 12px/1 var(--hm-font);
+  color: var(--hm-text-2);
+}
+
+/* 搜索脚注：空态 /「另有 N 项在专家模式下 · 切换」。
+   普通模式的过滤面只有平铺的 12 行，没有这一行的话搜「备份」「OBS」就是一片空白，
+   等于让搜索假装那些设置不存在（由 appSettings.syncFilterNote 填内容）。 */
+.settings-filter-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 0 4px;
+}
+
+/* 背景色旁的 hex 文本：等宽对齐，改色时不抖 */
+.setting-row .hex {
+  min-width: 68px;
+  font:
+    400 12px/1 ui-monospace,
+    monospace;
+  color: var(--hm-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 底图缩略 48×30（§7 外观组「选择图片…」旁），没图时留一个空框而不是塌成 0 宽 */
+.skin-bg-thumb {
+  width: 48px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--hm-radius-xs);
+  border: 1px solid var(--hm-line);
+  background-color: var(--hm-surface-3);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+/* 计数器 tone 五小节的行容器：与 .counter-modes 同一套三列栅格 */
+.counter-tone-rows {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 4px 0 8px;
+}
+
+/* 设置页搜索命中高亮：<mark> 的 UA 默认是亮黄底黑字，落在深色面板上极刺眼 */
+.settings mark {
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
+  border-radius: var(--hm-radius-xs);
+  padding: 0 2px;
+}
+
+/* .pct 带上 .shape 后变成 inline-flex，text-align:right 对 flex 子项不生效，
+   数字会不再贴右（§4.1 形状是主通道，但不能因此把列对齐弄丢） */
+.deck-row .pct.shape,
+.row .pct.shape,
+.hm-cardrow .pct.shape {
+  justify-content: flex-end;
+}
+
+/* 竞技场三选一的 mini stat：悬浮层版在 tokens.css（vh 单位），主窗这份用 px */
+.arena-offer-stat {
+  font: 400 11px/1 var(--hm-font);
+  color: var(--hm-text-3);
+  font-variant-numeric: tabular-nums;
+}
+/* pos / neg 是同一元素上的修饰类，不是子节点 */
+/* ══════ 外观组的预设缩略图与主窗预览 ══════
+   这些几何原先是 appSettings.ts 里一长串 element.style.cssText。放回样式表之后，
+   TS 只剩「随皮肤变的颜色」几个自定义属性（--p-line / --p-overlay / --p-klass）。 */
+
+/* 预设卡：用 <button> 拿键盘可达性，UA 外观在这里清掉（排版在 tokens.css） */
+.skin-card {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.skin-card .name,
+.skin-card .desc {
   display: block;
+}
+
+.skin-card .thumb {
+  display: block;
+}
+
+/* 缩略图里的五个色块（父级 .thumb 已是 position:relative） */
+.skin-thumb-sidebar,
+.skin-thumb-card,
+.skin-thumb-panel,
+.skin-thumb-klass,
+.skin-thumb-dot {
+  position: absolute;
+}
+
+.skin-thumb-sidebar {
+  left: 0;
+  top: 0;
+  width: 34%;
+  height: 100%;
+  background: var(--hm-base-sidebar);
+}
+
+.skin-thumb-card {
+  left: 40%;
+  top: 12%;
+  width: 24%;
+  height: 28%;
+  border-radius: 4px;
+  background: var(--hm-base-elevated);
+  border: 1px solid var(--p-line);
+}
+
+.skin-thumb-panel {
+  right: 6%;
+  top: 12%;
+  width: 26%;
+  height: 72%;
+  border-radius: 6px;
+  background: var(--p-overlay);
+  border: 1px solid var(--p-line);
+}
+
+.skin-thumb-klass {
+  left: 40%;
+  top: 50%;
+  width: 24%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--p-klass);
+}
+
+.skin-thumb-dot {
+  left: 40%;
+  top: 62%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--hm-accent);
+}
+
+/* #skin-preview：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板 */
+.skin-prev-wrap {
+  position: relative;
   width: 100%;
-  margin: 8px 0 16px;
+  height: 100%;
+  background: var(--hm-base);
 }
 
-.deck-row.unknown .name {
-  color: var(--text-dim);
-  font-style: italic;
-}
-.deck-row.unknown .gem {
-  background: #48484a;
+.skin-prev-card {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 120px;
+  height: 124px;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: var(--hm-radius-lg);
+  background: var(--hm-base-elevated);
+  border: 1px solid var(--hm-line);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-    scroll-behavior: auto !important;
-  }
+.skin-prev-title {
+  display: block;
+  width: 58px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--hm-text-2);
+}
+
+.skin-prev-chip {
+  display: block;
+  margin-top: 8px;
+  width: 44px;
+  height: 14px;
+  border-radius: var(--hm-radius-sm);
+  background: var(--hm-accent-soft);
+  border: 1px solid var(--hm-accent-line);
+}
+
+.skin-prev-line {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hm-line-strong);
+}
+
+.skin-prev-line-1 {
+  margin-top: 10px;
+  width: 100%;
+}
+
+.skin-prev-line-2 {
+  margin-top: 6px;
+  width: 80%;
+}
+
+.skin-prev-line-3 {
+  margin-top: 6px;
+  width: 64%;
+  background: var(--hm-line);
+}
+
+.skin-prev-panel {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 96px;
+  height: 124px;
+  box-sizing: border-box;
+  padding: 6px;
+  border-radius: var(--hm-radius-panel);
+  border: 1px solid var(--hm-line-strong);
+  background: rgb(var(--hm-surface-rgb) / var(--panel-alpha, 0.94));
+}
+
+.skin-prev-panel-title {
+  display: block;
+  width: 52px;
+  height: 7px;
+  border-radius: 3px;
+  background: var(--hm-accent);
+}
+
+.skin-prev-row {
+  display: block;
+  margin-top: 4px;
+  width: 100%;
+  height: 12px;
+  border-radius: 3px;
+  background: rgb(var(--hm-row-rgb) / 0.9);
+}
+
+.skin-prev-row:first-of-type + .skin-prev-row {
+  margin-top: 7px;
+}
+
+.skin-prev-ok {
+  display: block;
+  margin-top: 8px;
+  width: 40%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hm-ok);
+}
+
+/* 底图缩略图：只有「哪张图」是动态的，其余尺寸与描边固定 */
+.skin-bg-thumb {
+  display: none;
+}
+
+.skin-bg-thumb.has-image {
+  display: inline-block;
+  width: 48px;
+  height: 30px;
+  border-radius: 4px;
+  border: 1px solid var(--hm-line);
+  background: center / cover no-repeat;
+}
+
+/* ---- 竞技场两行行：宝石保持整行高，名字与徽章进上行，mini stat 进下行（§5.6）。
+   这些声明原先逐条写在 appArena.ts 的 element.style 里，样式散在 TS 里改不动也查不到。 ---- */
+.arena-offer-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.arena-offer-line1 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.arena-offer-line2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 6px;
+}
+
+/* ---- 竞技场职业榜一行：名次 / 职业 / 胜率 / 条 ---- */
+.arena-ladder-row {
+  align-items: center;
+}
+
+.arena-ladder-rank {
+  flex: none;
+  width: 16px;
+  font-size: 11px;
+  color: var(--hm-text-3);
+}
+
+.arena-ladder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arena-ladder-wr {
+  flex: none;
+  font-size: 12px;
+}
+
+.arena-ladder-track {
+  flex: none;
+  width: 100px;
+}
+
+.arena-ladder-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+}
+
+/* 样本量尾注：跟在数值后的小一号灰字，不另占一格（U9） */
+.arena-stat-n {
+  margin-left: 3px;
+  font-style: normal;
+  font-size: 9px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 协同 chip：跟在卡名后，窄到只占一两个词 */
+.arena-offer-synergy {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arena-offer-stat.pos {
+  color: var(--hm-ok-text);
+}
+.arena-offer-stat.neg {
+  color: var(--hm-err-text);
 }

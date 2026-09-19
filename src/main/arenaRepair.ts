@@ -1,13 +1,17 @@
 /**
- * 用磁盘上的 Arena.log 重放修复 arena.json 选牌历史。
- * 解决：多次 catchup 叠 picks、以及礼包阶段 Client chooses 把传说记多份。
+ * 用磁盘上的 Arena.log / Decks.log 重放修复 arena.json 的历史。
+ * 解决：多次 catchup 叠 picks、礼包阶段 Client chooses 把传说记多份，
+ * 以及（v2，D3）历史轮次没有开局卡组码、对局只能按时间窗归属。
  *
  * 这是一次性历史修复，与实时路径「权威牌集改走内存 m_slots、不再整份 Arena.log 重放」不冲突：
- * 启动时若尚无 arena-repaired-v1 标记才跑一遍，之后仍由侧车 m_slots 维护进行中牌集。
+ * 启动时若尚无当前版本标记才跑一遍，之后仍由侧车 m_slots 维护进行中牌集。
  */
 
-/** userData 下的一次性修复标记；存在则跳过，缺 Logs 根时也不写（下次再试） */
-export const ARENA_REPAIR_FLAG = 'arena-repaired-v1';
+/**
+ * userData 下的一次性修复标记；存在则跳过，缺 Logs 根时也不写（下次再试）。
+ * v2（D3）：新增 Decks.log 开局码重绑，因此换标记名让已修过 v1 的用户再跑一次。
+ */
+export const ARENA_REPAIR_FLAG = 'arena-repaired-v2';
 
 /** 启动门禁：标记已在则跳过；Logs 根拿不到则跳过且不写标记。 */
 export function shouldRepairArenaFromLogs(opts: {
@@ -19,10 +23,11 @@ export function shouldRepairArenaFromLogs(opts: {
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ArenaLogParser, arenaDraftModeEndsRun, arenaEventIs } from './hs/arenaLog';
+import { DecksLogParser } from './hs/decksLog';
 import { splitCatchupLogLines } from './hs/logWatcher';
 import type { ArenaStore } from './arenaStore';
 
-export type ArenaRepairCounts = {
+type ArenaRepairCounts = {
   /** 尝试过的会话目录数 */
   scanned: number;
   /** 缺文件 / 空日志（与「本来没有」同类，非异常） */
@@ -109,6 +114,58 @@ function feedArenaLogText(store: ArenaStore, arenaLogFile: string, text: string)
   return { ok: true, skipped: false, failed: false };
 }
 
+/**
+ * 一次性重绑（D3）：把会话里 Decks.log 的竞技场排队块的开局码记到对应轮次上。
+ * 只存码不解牌，卡库未就绪也安全；轮次还没被 Arena.log 建起来时 store 会挂起，
+ * 同会话的 Arena.log 重放（先于本步）已经建好轮次，因此顺序上不会漏。
+ */
+function feedDecksLogText(store: ArenaStore, text: string): FeedResult {
+  const lines = splitCatchupLogLines(text);
+  if (!lines.length) return { ok: false, skipped: true, failed: false };
+  const parser = new DecksLogParser();
+  parser.reset();
+  parser.onQueued = (block) => {
+    if (block.queueKind !== 'arena' || !block.deckId || !block.code) return;
+    store.noteQueuedArenaDeckCode(block.deckId, block.code);
+  };
+  for (const line of lines) parser.handleLine(line);
+  return { ok: true, skipped: false, failed: false };
+}
+
+async function feedDecksLogFileAsyncEx(
+  store: ArenaStore,
+  decksLogFile: string,
+): Promise<FeedResult> {
+  let text: string;
+  try {
+    text = await fs.promises.readFile(decksLogFile, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { ok: false, skipped: true, failed: false };
+    }
+    warnRepairOnce(decksLogFile, err);
+    return { ok: false, skipped: false, failed: true };
+  }
+  return feedDecksLogText(store, text);
+}
+
+function feedDecksLogFileEx(store: ArenaStore, decksLogFile: string): FeedResult {
+  if (!fs.existsSync(decksLogFile)) return { ok: false, skipped: true, failed: false };
+  let text: string;
+  try {
+    text = fs.readFileSync(decksLogFile, 'utf8');
+  } catch (err) {
+    warnRepairOnce(decksLogFile, err);
+    return { ok: false, skipped: false, failed: true };
+  }
+  return feedDecksLogText(store, text);
+}
+
+/** 单份 Decks.log 的竞技场开局码喂进 store（测试 / 工具入口）。 */
+export function feedDecksLogFile(store: ArenaStore, decksLogFile: string): boolean {
+  return feedDecksLogFileEx(store, decksLogFile).ok;
+}
+
 function feedArenaLogFileEx(store: ArenaStore, arenaLogFile: string): FeedResult {
   if (!fs.existsSync(arenaLogFile)) return { ok: false, skipped: true, failed: false };
   let text: string;
@@ -178,6 +235,8 @@ export function repairArenaFromLogs(
     if (r.ok) counts.ok++;
     else if (r.failed) counts.failed++;
     else counts.skipped++;
+    // Arena.log 之后再喂 Decks.log：轮次已建好，开局码可以直接落到对应轮（D3）
+    if (feedDecksLogFileEx(store, path.join(dir, 'Decks.log')).failed) counts.failed++;
   }
   return counts;
 }
@@ -224,6 +283,7 @@ export async function repairArenaFromLogsAsync(
     if (r.ok) counts.ok++;
     else if (r.failed) counts.failed++;
     else counts.skipped++;
+    if ((await feedDecksLogFileAsyncEx(store, path.join(dir, 'Decks.log'))).failed) counts.failed++;
   }
   return counts;
 }

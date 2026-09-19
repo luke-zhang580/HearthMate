@@ -18,7 +18,7 @@ import {
   type SimResult,
   type SimSummary,
 } from './bgSim';
-import { bgPosScore, searchBestBgLineupAsync } from './bgBestPos';
+import { bgPosScore, lineupSourceOrder, searchBestBgLineupAsync } from './bgBestPos';
 import type { SimProContext, SimSideExtras } from './bgSimPro';
 import {
   simBasicFallbackAllowed,
@@ -34,9 +34,9 @@ import {
 } from './bgSimSanitize';
 
 /** 站位搜索的 basic 迭代数（低迭代快筛，胜负由 pro 复评定） */
-export const BG_MANUAL_SEARCH_ITERS = 80;
+const BG_MANUAL_SEARCH_ITERS = 80;
 /** pro 复评的候选数（B-09） */
-export const BG_MANUAL_RECHECK_TOP_K = 3;
+const BG_MANUAL_RECHECK_TOP_K = 3;
 
 export interface BgManualSimDeps {
   /** 当前对局的 fail-close 原因（tracker.bgOps.bgLiveSimBlockReason） */
@@ -57,8 +57,8 @@ export interface BgManualSimDeps {
   basic?: typeof simulateBattle;
 }
 
-export type BgManualSimReply =
-  | (SimSummary & { bestMine?: { cardId: string; atk: number; health: number }[] })
+type BgManualSimReply =
+  | (SimSummary & { bestMine?: number[]; bestMineHeuristic?: boolean })
   | { ok: false; error: string }
   | null;
 
@@ -98,8 +98,7 @@ export async function runBgManualSim(
     ...(myExtras ? { myExtras } : {}),
     ...(oppExtras ? { oppExtras } : {}),
   };
-  const toBestMine = (board: readonly SimMinion[]) =>
-    board.map((m) => ({ cardId: m.cardId, atk: m.atk, health: m.health }));
+  const toBestMine = (board: readonly SimMinion[]) => lineupSourceOrder(board);
   const proFor = async (board: SimMinion[]): Promise<SimResult | null> => {
     if (!simProAllowed(board, opp)) return null;
     try {
@@ -133,10 +132,15 @@ export async function runBgManualSim(
       if (!simProResultReady(pro)) break;
       if (!winner || bgPosScore(pro) > bgPosScore(winner.pro)) winner = { board: candidate, pro };
     }
+    // B3：候选是简化引擎低迭代筛出来的（它不懂亡语召唤 / 光环 / 开战，而站位价值
+    // 主要就来自这些机制），官方引擎只复评前 BG_MANUAL_RECHECK_TOP_K 名。
+    // 把整盘搬进 worker 用 pro 逐候选打分的成本（~121 候选 × 多次单场战斗）放不进
+    // 2.5 s 的交互预算，因此维持启发式，但必须如实标注，见 bestMineHeuristic。
     if (winner) {
       return {
         ...summarizeSimResult(winner.pro, knownHealth, { damageCapKnown }),
         bestMine: toBestMine(winner.board),
+        bestMineHeuristic: true,
       };
     }
     if (!simBasicFallbackAllowed(parsed.anomalies)) return null;
@@ -146,6 +150,7 @@ export async function runBgManualSim(
         proFallback: true,
       }),
       bestMine: toBestMine(found.mine),
+      bestMineHeuristic: true,
     };
   }
 

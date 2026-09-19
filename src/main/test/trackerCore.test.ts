@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { replayDeckHistory } from '../trackerModel';
+import { replayDeckHistory, sideboardRemaining } from '../trackerModel';
 import type { GraveEntry } from '../trackerModel';
 import type { MatchRecord } from '../types';
 import { fullEntity, minimalGameHeader, P, rankedGameInfo } from './fixtures/powerLog';
@@ -59,6 +59,14 @@ function header(): string[] {
 function myDeckCode(): string {
   return makeCode({ heroes: [7], x1: [101, 102, 103] });
 }
+
+test('sideboardRemaining：按打出数扣减，不混入主卡组离库数', () => {
+  assert.equal(sideboardRemaining(1, 0), 1);
+  assert.equal(sideboardRemaining(1, 1), 0, '打出即扣备牌');
+  assert.equal(sideboardRemaining(1, 2), 0, '下限 0');
+  assert.equal(sideboardRemaining(2, 1), 1);
+  assert.equal(sideboardRemaining(1, -1), 1, 'played 负值按 0');
+});
 
 /* ------------------------------------------------------------------ T-05 */
 
@@ -141,44 +149,6 @@ test('T-05：我方对局中导入不再对生成牌离库多扣卡组条目', (
   const deck = tracker.deckVM();
   const a1 = deck?.cards.find((c) => c.cardId === 'A1');
   assert.equal(a1?.remaining, 1, '生成牌离库不得扣卡组条目');
-  tracker.dispose();
-});
-
-/* ------------------------------------------------------------------ T-06 */
-
-test('T-06：gameChangersVM 接受已算好的 effects / board，不再自行重算', () => {
-  const tracker = makeTracker();
-  tracker.feedPower(
-    [
-      ...header(),
-      ...fullEntity(40, 'A1', 'PLAY', 1, 'MINION'),
-      P('TAG_CHANGE Entity=GameEntity tag=TURN value=3'),
-    ],
-    false,
-  );
-  let effectsCalls = 0;
-  let boardCalls = 0;
-  const spy = tracker as unknown as {
-    effectsVM: () => unknown;
-    boardVM: () => unknown;
-  };
-  const origEffects = spy.effectsVM.bind(tracker);
-  const origBoard = spy.boardVM.bind(tracker);
-  spy.effectsVM = () => (effectsCalls++, origEffects());
-  spy.boardVM = () => (boardCalls++, origBoard());
-
-  const effects = tracker.effectsVM();
-  const board = tracker.boardVM();
-  effectsCalls = 0;
-  boardCalls = 0;
-  const reused = tracker.gameChangersVM({ effects, board });
-  assert.equal(effectsCalls, 0, '传入后不得重算 effectsVM');
-  assert.equal(boardCalls, 0, '传入后不得重算 boardVM');
-  // 结果与自行计算的一致
-  const recomputed = tracker.gameChangersVM();
-  assert.equal(effectsCalls, 1);
-  assert.equal(boardCalls, 1);
-  assert.deepEqual(reused, recomputed);
   tracker.dispose();
 });
 
@@ -652,6 +622,36 @@ test('L-23：双方都有带身份手牌时不猜；解析器结论与弱启发�
   } finally {
     console.warn = orig;
   }
+  tracker.dispose();
+});
+
+test('duringMulligan：缓冲回放不得把已关闭的换牌窗重新打开', () => {
+  const tracker = makeTracker();
+  raw(tracker).onPower({ type: 'gameStart', logTime: '10:00:00.0000000' });
+  raw(tracker).onPower({ type: 'mulligan', active: true });
+  assert.equal(tracker.gameVM().duringMulligan, true);
+  raw(tracker).onPower({
+    type: 'zone',
+    entityId: 61,
+    cardId: 'A1',
+    controller: 1,
+    from: 'DECK',
+    to: 'HAND',
+    duringMulligan: true,
+    beingPlayed: false,
+    setupPhase: false,
+    premium: 0,
+  });
+  assert.equal(cs(tracker).myPlayerId, 0, 'zone 进缓冲');
+  raw(tracker).onPower({ type: 'mulligan', active: false });
+  assert.equal(tracker.gameVM().duringMulligan, false);
+  raw(tracker).onPower({ type: 'localPlayer', playerId: 1, name: 'Me#123' });
+  assert.equal(
+    tracker.gameVM().duringMulligan,
+    false,
+    '回放带 duringMulligan=true 的 zone 不得把换牌窗重新打开',
+  );
+  assert.equal(cs(tracker).myHand.size, 1);
   tracker.dispose();
 });
 

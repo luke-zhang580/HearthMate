@@ -6,14 +6,14 @@
  *   直接推进序号发起新请求；旧请求晚回时因序号不匹配被整体忽略（X-06）。
  */
 
-export interface DeckLibReloadCtl {
+interface DeckLibReloadCtl {
   /** 单调递增的请求序号；回包只在 seq 仍是最新时生效 */
   seq: number;
   /** 当前在途请求（最新序号那一次）；结束后置空 */
   inflight: Promise<void> | null;
 }
 
-export interface DeckLibReloadHooks<T> {
+interface DeckLibReloadHooks<T> {
   fetch: () => Promise<T>;
   /** 新请求发出前（置 loading、清失败记忆等） */
   onStart: () => void;

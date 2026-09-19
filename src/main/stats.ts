@@ -1,5 +1,6 @@
 import {
   cleanupStaleTempFiles,
+  isNotFoundError,
   readJsonArraySafe,
   writeFileAtomic,
   writeJsonAtomic,
@@ -37,22 +38,88 @@ const MAX_WAL_OPS = 100;
 export function matchArchivePath(file: string): string {
   return `${file.replace(/\.json$/i, '')}.archive.jsonl`;
 }
+/** matches.archive.jsonl → matches.archive.index.json（按月聚合缓存，D4） */
+export function matchArchiveIndexPath(archiveFile: string): string {
+  return `${archiveFile.replace(/\.jsonl$/i, '')}.index.json`;
+}
+
+/** 归档索引格式版本；口径变化时 +1，旧索引直接重建 */
+const MATCH_ARCHIVE_INDEX_VERSION = 1;
+
+/**
+ * 归档按月聚合索引（D4）。归档文件是 append-only 的，因此**字节数即指纹**：
+ * size 不变就复用索引，不必为了一个「共几局」把整份 JSONL 重读一遍；
+ * clearAll 会把归档截成 0 字节，size 同样变化，不存在「清空后还报旧数字」。
+ */
+interface MatchArchiveIndex {
+  v: number;
+  size: number;
+  total: number;
+  months: Record<string, MatchSummaryBucket>;
+}
+
+function emptyArchiveIndex(): MatchArchiveIndex {
+  return { v: MATCH_ARCHIVE_INDEX_VERSION, size: 0, total: 0, months: {} };
+}
+
+/** 索引反序列化：版本/字段不符一律当缺失（重建成本只是一次顺序读） */
+export function decodeArchiveIndex(text: string): MatchArchiveIndex | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  const o = parsed as Record<string, unknown>;
+  if (o.v !== MATCH_ARCHIVE_INDEX_VERSION) return undefined;
+  if (typeof o.size !== 'number' || !Number.isFinite(o.size) || o.size < 0) return undefined;
+  if (typeof o.total !== 'number' || !Number.isFinite(o.total) || o.total < 0) return undefined;
+  if (!o.months || typeof o.months !== 'object' || Array.isArray(o.months)) return undefined;
+  const months: Record<string, MatchSummaryBucket> = {};
+  for (const [key, value] of Object.entries(o.months as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}$/.test(key)) return undefined;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const b = value as Record<string, unknown>;
+    for (const field of ['w', 'l', 'tied', 'total'] as const) {
+      if (typeof b[field] !== 'number' || !Number.isFinite(b[field])) return undefined;
+    }
+    months[key] = {
+      w: b.w as number,
+      l: b.l as number,
+      tied: b.tied as number,
+      total: b.total as number,
+    };
+  }
+  return { v: MATCH_ARCHIVE_INDEX_VERSION, size: o.size, total: o.total, months };
+}
+
+/** 由归档记录算按月聚合（纯函数：索引重建与测试共用） */
+export function archiveIndexFrom(records: readonly MatchRecord[], size: number): MatchArchiveIndex {
+  const months: Record<string, MatchSummaryBucket> = {};
+  for (const rec of records) {
+    const key = matchMonthKey(rec.ts);
+    addSummaryResult((months[key] ??= summaryBucket()), rec.result);
+  }
+  return { v: MATCH_ARCHIVE_INDEX_VERSION, size, total: records.length, months };
+}
+
 /**
  * 归档的清除前备份（P2-19）：matches.archive.jsonl → matches.archive.pre-clear-<ts>.jsonl。
  * 与 matchesClear 的 matches.pre-clear-<ts>.json 同一命名口径，用户改名即可恢复。
  */
-export function matchArchivePreClearPath(archiveFile: string, nowMs: number): string {
+function matchArchivePreClearPath(archiveFile: string, nowMs: number): string {
   return `${archiveFile.replace(/\.jsonl$/i, '')}.pre-clear-${nowMs}.jsonl`;
 }
 
 /** pending-matches.json → pending-matches.pre-clear-<ts>.json */
-export function matchPendingPreClearPath(pendingFile: string, nowMs: number): string {
+function matchPendingPreClearPath(pendingFile: string, nowMs: number): string {
   const dir = path.dirname(pendingFile);
   const base = path.basename(pendingFile).replace(/\.json$/i, '');
   return path.join(dir, `${base}.pre-clear-${nowMs}.json`);
 }
 
-export function matchClearJournalPath(file: string): string {
+function matchClearJournalPath(file: string): string {
   return path.join(path.dirname(file), 'matches.clear-journal.json');
 }
 
@@ -76,7 +143,7 @@ export const MATCH_STORE_UNPROTECTED = 'match-store-unprotected';
 const SUMMARY_CACHE_MAX = 16;
 const DECK_STATS_CACHE_MAX = 64;
 
-export interface DeckStats {
+interface DeckStats {
   /** 始终基于活动集，不复用战绩页当前筛选 */
   scope: 'active';
   activeLimit: number;
@@ -87,6 +154,8 @@ export interface DeckStats {
   total: number;
   rate: number;
   byOpp: Record<string, MatchSummaryBucket>;
+  /** 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
+  byNameCount: number;
 }
 const FINGERPRINT_CACHE_MAX = 4096;
 
@@ -97,13 +166,22 @@ type MatchWalOp =
   | { op: 'sidecar'; key: string; bgRating?: number; rank?: NonNullable<MatchRecord['rank']> }
   /** 已归档并移出活动集的记录键；重放时按键移除，不再重复归档 */
   | { op: 'trim'; keys: string[] }
-  | { op: 'checkpoint'; snapshotHash: string };
+  /** v1 检查点：全量 sha256（旧 WAL 兼容读，不再产生） */
+  | { op: 'checkpoint'; snapshotHash: string }
+  /**
+   * v2 检查点（D6）：用「记录条数 + 快照字节数」代替全量 stableStringify + sha256。
+   * 快照正文就是 compact 里那一次 JSON.stringify 的产物，字节数顺手就有；
+   * 启动时只需一次 statSync 即可判定「磁盘快照就是这个检查点写下的那份」。
+   * 任何改动（含 setNote 这种只改一个字段的）都会改变字节数，误判方向也只会是
+   * 「多重放一遍 WAL」——重放本身幂等，不会丢数据。
+   */
+  | { op: 'checkpoint'; v: 2; count: number; bytes: number };
 
 /** 启动 catchup 时侧车尚未就绪；只补最近结束、且缺分数的对局 */
 export const SIDECAR_ENRICH_MAX_AGE_MS = 10 * 60 * 1000;
 export const SIDECAR_ENRICH_PENDING_CAP = 20;
 
-export type SidecarEnrichKind = 'bg' | 'ladder';
+type SidecarEnrichKind = 'bg' | 'ladder';
 
 export type PendingSidecarEnrichment = {
   key: string;
@@ -486,7 +564,7 @@ export function readMatchArchive(file: string): MatchRecord[] {
 }
 
 /** 本地时区 ISO 8601（带偏移），与按月分组的本地日历口径一致（D-33） */
-export function formatLocalIso(ts: number): string {
+function formatLocalIso(ts: number): string {
   const d = new Date(ts);
   if (!Number.isFinite(d.getTime())) return '';
   const pad = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -531,8 +609,8 @@ function csvEscape(v: string): string {
   return safe;
 }
 
-/** 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开；只导出活动集（归档不在内） */
-export function matchesToCsv(records: MatchRecord[]): string {
+/** 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开。是否含归档由调用方决定（D4）。 */
+export function matchesToCsv(records: readonly MatchRecord[]): string {
   const lines: string[] = [CSV_HEADERS.join(',')];
   for (const m of records) {
     const row = [
@@ -573,7 +651,8 @@ export interface MatchFilter {
   duration?: string;
 }
 
-function matchesFilter(record: MatchRecord, filter?: MatchFilter): boolean {
+/** 单条记录是否命中筛选；页 / 汇总 / CSV 导出共用一处口径 */
+export function matchesFilter(record: MatchRecord, filter?: MatchFilter): boolean {
   if (filter?.gameType && record.gameType !== filter.gameType) return false;
   if (filter?.myClass && record.myClass !== filter.myClass) return false;
   if (filter?.result && record.result !== filter.result) return false;
@@ -621,9 +700,9 @@ export class MatchStore {
   private archiveFile: string;
   private walOps = 0;
   /**
-   * 本次启动未能得到「磁盘上已被安全保留」的快照：I/O 读失败、根级损坏（原文件已改名备份，
-   * 用户可手动把 .corrupt 改回来后由 WAL 重放补齐）、元素级损坏但未能备份+重写。
-   * 置位后 compact 只追加 WAL，绝不用不完整内存覆盖磁盘历史。
+   * 本次启动未能得到「磁盘上已被安全保留」的完整活动集：快照 I/O 读失败、根级损坏、
+   * 元素级损坏但未能备份+重写，或 WAL 读失败（非 ENOENT）。置位后 compact 只追加 WAL，
+   * 绝不用不完整内存覆盖磁盘历史，也不清空尚未重放的 WAL。
    */
   private snapshotLoadFailed = false;
   /** 磁盘可能还有内存里没有、也没有备份的历史（读失败 / 损坏且备份失败）：clearAll 拒绝执行 */
@@ -634,6 +713,9 @@ export class MatchStore {
   private summaryCache = new Map<string, MatchSummary>();
   private deckStatsCache = new Map<string, DeckStats>();
   private pendingFile: string | undefined;
+  /** 归档记录的惰性缓存（D4）：按归档文件字节数失效；只有用户显式要「含归档」才建 */
+  private archiveCache: { size: number; records: MatchRecord[] } | null = null;
+  private archiveIndexCache: MatchArchiveIndex | null = null;
 
   constructor(
     private file: string,
@@ -743,10 +825,95 @@ export class MatchStore {
     this.revision++;
     this.summaryCache.clear();
     this.deckStatsCache.clear();
+    // 归档缓存按文件字节数自失效，这里不必清；清空战绩走 clearAll 显式重置
   }
 
-  list(): MatchRecord[] {
-    return this.records;
+  /**
+   * 活动集只读视图（D11）。此前返回内部数组本身：任一调用方 sort/splice 都会当场破坏
+   * page() 依赖的「按 ts 升序」不变量，而 10 处调用里没有一处需要可变数组。
+   * 返回类型也收成 ReadonlyArray，让「想改」在编译期就被挡住。
+   */
+  list(): readonly MatchRecord[] {
+    return [...this.records];
+  }
+
+  /* ------------------------------------------------------------------
+   * 归档可查（D4）：此前归档只写不读，超过 2000 局的历史在 UI/摘要/CSV 里彻底消失
+   * ---------------------------------------------------------------- */
+
+  private archiveSize(): number {
+    try {
+      return fs.statSync(this.archiveFile).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * 归档按月聚合索引：归档是 append-only 的，size 即指纹，命中就不必重读整份 JSONL。
+   * 索引缺失 / 版本不符 / size 对不上时顺序读一遍重建并写回（best-effort）。
+   */
+  archiveIndex(): MatchArchiveIndex {
+    const size = this.archiveSize();
+    if (size === 0) {
+      this.archiveIndexCache = emptyArchiveIndex();
+      return this.archiveIndexCache;
+    }
+    if (this.archiveIndexCache?.size === size) return this.archiveIndexCache;
+    const indexFile = matchArchiveIndexPath(this.archiveFile);
+    if (!this.archiveCache || this.archiveCache.size !== size) {
+      try {
+        const onDisk = decodeArchiveIndex(fs.readFileSync(indexFile, 'utf8'));
+        if (onDisk && onDisk.size === size) {
+          this.archiveIndexCache = onDisk;
+          return onDisk;
+        }
+      } catch {
+        /* 索引缺失 / 不可读：重建 */
+      }
+    }
+    const index = archiveIndexFrom(this.archiveRecords(), size);
+    this.archiveIndexCache = index;
+    try {
+      writeJsonAtomic(indexFile, index);
+    } catch (error) {
+      // 索引只是加速件，写不进去不影响本次查询
+      this.noteIssue({ kind: 'persist-failed', detail: `archive index: ${errorMessage(error)}` });
+    }
+    return index;
+  }
+
+  /** 归档局数（不读全文，只看索引） */
+  archivedCount(): number {
+    return this.archiveIndex().total;
+  }
+
+  /** 归档按月胜负（战绩页「含归档」月份筛选与摘要用） */
+  archiveMonths(): Record<string, MatchSummaryBucket> {
+    return { ...this.archiveIndex().months };
+  }
+
+  /** 惰性读全份归档；按 size 记忆化，避免翻页/摘要/CSV 各读一遍 */
+  private archiveRecords(): readonly MatchRecord[] {
+    const size = this.archiveSize();
+    if (size === 0) return [];
+    if (this.archiveCache?.size === size) return this.archiveCache.records;
+    const records = readMatchArchive(this.archiveFile).sort((a, b) => a.ts - b.ts);
+    this.archiveCache = { size, records };
+    return records;
+  }
+
+  /** 归档 + 活动集，按 ts 升序拼接（归档整体早于活动集；仍各自排序保证不变量） */
+  private recordsInScope(includeArchived: boolean): readonly MatchRecord[] {
+    if (!includeArchived) return this.records;
+    const archived = this.archiveRecords();
+    if (archived.length === 0) return this.records;
+    return [...archived, ...this.records];
+  }
+
+  /** CSV / 工具用：按需含归档的全量记录（副本，调用方可自由排序） */
+  allRecords(opts?: { includeArchived?: boolean }): MatchRecord[] {
+    return [...this.recordsInScope(!!opts?.includeArchived)];
   }
 
   /**
@@ -841,6 +1008,13 @@ export class MatchStore {
       this.records = [];
       this.snapshotLoadFailed = false;
       this.walOps = 0;
+      this.archiveCache = null;
+      this.archiveIndexCache = null;
+      try {
+        fs.rmSync(matchArchiveIndexPath(this.archiveFile), { force: true });
+      } catch {
+        /* 索引残留会在下次 archiveIndex() 因 size 不符而重建 */
+      }
       this.bumpRevision();
       try {
         fs.rmSync(journalFile, { force: true });
@@ -883,7 +1057,8 @@ export class MatchStore {
     limit = MATCH_PAGE_DEFAULT_LIMIT,
     filter?: MatchFilter,
     before?: string,
-  ): { records: MatchRecord[]; total: number } {
+    opts?: { includeArchived?: boolean },
+  ): { records: MatchRecord[]; total: number; archived?: number } {
     const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
     const rawLimit = Number(limit);
     const safeLimit = Math.max(
@@ -893,9 +1068,10 @@ export class MatchStore {
         Number.isFinite(rawLimit) ? Math.floor(rawLimit) : MATCH_PAGE_DEFAULT_LIMIT,
       ),
     );
-    const records = filter
-      ? this.records.filter((record) => matchesFilter(record, filter))
-      : this.records;
+    // D4：勾了「含归档」才把归档拼进来——不勾就一行都不读，翻页仍是纯内存操作
+    const includeArchived = !!opts?.includeArchived;
+    const scope = this.recordsInScope(includeArchived);
+    const records = filter ? scope.filter((record) => matchesFilter(record, filter)) : scope;
     let end = Math.max(0, records.length - safeOffset);
     if (before) {
       // 游标通常在尾部附近（客户端缓存的是最新 N 条），从尾部倒着找
@@ -907,19 +1083,26 @@ export class MatchStore {
       }
     }
     const start = Math.max(0, end - safeLimit);
-    return { records: records.slice(start, end), total: records.length };
+    return {
+      records: records.slice(start, end),
+      total: records.length,
+      // 不含归档时也把归档局数告诉前端，「加载更早」才知道后面还有东西可翻
+      ...(includeArchived ? {} : { archived: this.archivedCount() }),
+    };
   }
 
   /**
    * 汇总统计。byClass/vsClass/months/byDeck 均只统计筛选后的记录（同一口径）；
    * facets 刻意为全集（筛选下拉需要列出所有出现过的模式/职业，与聚合口径无关）。
    */
-  summary(filter?: MatchFilter): MatchSummary {
-    // 记忆化（D-10）：同一筛选在记录不变时直接复用（返回值视为只读）
-    const cacheKey = filter ? JSON.stringify(filter) : '';
+  summary(filter?: MatchFilter, opts?: { includeArchived?: boolean }): MatchSummary {
+    const includeArchived = !!opts?.includeArchived;
+    // 记忆化（D-10）：同一筛选在记录不变时直接复用（返回值视为只读）。
+    // 范围必须进缓存键，否则「含归档」与「只看活动集」会互相串味（D4）。
+    const cacheKey = `${includeArchived ? 'all' : 'active'}|${filter ? JSON.stringify(filter) : ''}`;
     const cached = this.summaryCache.get(cacheKey);
     if (cached) return cached;
-    const out = this.computeSummary(filter);
+    const out = this.computeSummary(filter, includeArchived);
     if (this.summaryCache.size >= SUMMARY_CACHE_MAX) {
       this.summaryCache.delete(this.summaryCache.keys().next().value!);
     }
@@ -931,19 +1114,32 @@ export class MatchStore {
    * 卡组库 / 对阵图专用：按牌表指纹聚合活动集，不接受战绩页筛选。
    * 缓存键包含范围，禁止拿局部列表冒充完整统计（N02）。
    */
-  deckStats(deckCode: string): DeckStats {
+  /**
+   * 一套卡组的战绩。
+   *
+   * @param deckName 卡组库里那套牌的名字。给了就按「同名 ∪ 同牌表」聚合：只按牌表指纹匹配
+   *   意味着换一张牌统计就归零，而玩家心里那套牌是跨小改动连续的。名字为空（竞技场、
+   *   未命名卡组）时退回纯牌表匹配，与本参数出现之前的行为一致。
+   */
+  deckStats(deckCode: string, deckName?: string): DeckStats {
     const code = String(deckCode ?? '').trim();
     const listKey = (code ? deckListFingerprintMemo(code) : undefined) ?? code;
-    const cacheKey = `${listKey}|active|${MAX_RECORDS}`;
+    const name = String(deckName ?? '').trim();
+    const cacheKey = `${listKey}|${name}|active|${MAX_RECORDS}`;
     const cached = this.deckStatsCache.get(cacheKey);
     if (cached) return cached;
     const byOpp = summaryDictionary<MatchSummaryBucket>();
     const bucket = summaryBucket();
-    if (listKey) {
+    let byNameCount = 0;
+    if (listKey || name) {
       for (const record of this.records) {
-        if (!record.deckCode) continue;
-        const recKey = deckListFingerprintMemo(record.deckCode) ?? record.deckCode;
-        if (recKey !== listKey) continue;
+        const recKey = record.deckCode
+          ? (deckListFingerprintMemo(record.deckCode) ?? record.deckCode)
+          : '';
+        const sameList = !!listKey && recKey === listKey;
+        const sameName = !!name && (record.deckName ?? '').trim() === name;
+        if (!sameList && !sameName) continue;
+        if (!sameList) byNameCount++;
         addSummaryResult(bucket, record.result);
         const opp = record.oppClass || '_';
         addSummaryResult((byOpp[opp] ??= summaryBucket()), record.result);
@@ -959,6 +1155,7 @@ export class MatchStore {
       total: bucket.total,
       rate: matchRateFromWl(bucket.w, bucket.l),
       byOpp,
+      byNameCount,
     };
     if (this.deckStatsCache.size >= DECK_STATS_CACHE_MAX) {
       this.deckStatsCache.delete(this.deckStatsCache.keys().next().value!);
@@ -967,7 +1164,8 @@ export class MatchStore {
     return out;
   }
 
-  private computeSummary(filter?: MatchFilter): MatchSummary {
+  private computeSummary(filter?: MatchFilter, includeArchived = false): MatchSummary {
+    const scope = this.recordsInScope(includeArchived);
     const out: MatchSummary = {
       ...summaryBucket(),
       byClass: summaryDictionary(),
@@ -996,7 +1194,8 @@ export class MatchStore {
     const formatTypes = new Set<string>();
     const monthKeys = new Set<string>();
     const oppClasses = new Set<string>();
-    for (const record of this.records) {
+    out.scope = includeArchived ? 'all' : 'active';
+    for (const record of scope) {
       if (record.gameType) gameTypes.add(record.gameType);
       if (record.myClass) myClasses.add(record.myClass);
       if (record.oppClass) oppClasses.add(record.oppClass);
@@ -1071,7 +1270,7 @@ export class MatchStore {
       coinPlay: filter?.coinPlay,
       duration: filter?.duration,
     };
-    const newest = this.records
+    const newest = scope
       .filter((record) => matchesFilter(record, streakFilter))
       .sort((a, b) => b.ts - a.ts);
     const streak = streakOfNewestFirst(newest);
@@ -1249,7 +1448,12 @@ export class MatchStore {
     let text: string;
     try {
       text = fs.readFileSync(this.walFile, 'utf8');
-    } catch {
+    } catch (error) {
+      // ENOENT = 首次使用，没有增量；EACCES / EIO / EISDIR 等必须拒压，否则不完整内存会清空 WAL。
+      if (isNotFoundError(error)) return;
+      this.snapshotLoadFailed = true;
+      this.snapshotUnprotected = true;
+      this.noteIssue({ kind: 'read-error', detail: `wal: ${errorMessage(error)}` });
       return;
     }
     const parsed: { line: string; op: MatchWalOp }[] = [];
@@ -1317,6 +1521,20 @@ export class MatchStore {
         parsed.push({ line, op: { op: 'trim', keys: candidate.keys as string[] } });
       } else if (
         candidate.op === 'checkpoint' &&
+        candidate.v === 2 &&
+        typeof candidate.count === 'number' &&
+        Number.isSafeInteger(candidate.count) &&
+        candidate.count >= 0 &&
+        typeof candidate.bytes === 'number' &&
+        Number.isSafeInteger(candidate.bytes) &&
+        candidate.bytes >= 0
+      ) {
+        parsed.push({
+          line,
+          op: { op: 'checkpoint', v: 2, count: candidate.count, bytes: candidate.bytes },
+        });
+      } else if (
+        candidate.op === 'checkpoint' &&
         typeof candidate.snapshotHash === 'string' &&
         /^[a-f0-9]{64}$/.test(candidate.snapshotHash)
       ) {
@@ -1328,11 +1546,20 @@ export class MatchStore {
         invalidTail = true;
       }
     }
-    const loadedHash = recordsSnapshotHash(this.records);
+    // D6：v2 检查点只比「条数 + 磁盘快照字节数」；只有 WAL 里还留着旧版 v1 检查点时，
+    // 才付一次全量 stableStringify + sha256 的代价（新写入的检查点一律是 v2）。
+    const snapshotBytes = this.snapshotFileBytes();
+    let legacyHash: string | undefined;
     let checkpointIndex = -1;
     for (let i = 0; i < parsed.length; i++) {
       const op = parsed[i].op;
-      if (op.op === 'checkpoint' && op.snapshotHash === loadedHash) checkpointIndex = i;
+      if (op.op !== 'checkpoint') continue;
+      if ('v' in op) {
+        if (op.count === this.records.length && op.bytes === snapshotBytes) checkpointIndex = i;
+        continue;
+      }
+      legacyHash ??= recordsSnapshotHash(this.records);
+      if (op.snapshotHash === legacyHash) checkpointIndex = i;
     }
     const active = parsed.slice(checkpointIndex + 1);
     for (const entry of active) {
@@ -1383,13 +1610,29 @@ export class MatchStore {
     // 超出上限的部分由构造函数 trimToCap 归档后再移除，这里不截断。
   }
 
+  /** 磁盘快照的字节数；读不到（首次启动 / 刚被改名让位）返回 -1，必定不匹配任何检查点 */
+  private snapshotFileBytes(): number {
+    try {
+      return fs.statSync(this.file).size;
+    } catch {
+      return -1;
+    }
+  }
+
   private compact(): void {
-    // 本次启动未能读取合法快照时只追加 WAL；绝不能用不完整内存覆盖磁盘历史。
+    // 快照或 WAL 未能完整读入时只追加 WAL；绝不能用不完整内存覆盖磁盘历史或清空未重放的增量。
     // 下次启动读取恢复后会重放本次 WAL 并按正常阈值压缩。
     if (this.snapshotLoadFailed) return;
-    const snapshotHash = recordsSnapshotHash(this.records);
-    this.appendWal({ op: 'checkpoint', snapshotHash });
-    writeJsonAtomic(this.file, this.records, 1);
+    // D6：只序列化一次，检查点直接记这份正文的条数与字节数，不再另做一遍
+    // stableStringify + sha256（2000 条要多跑一遍 10–30 MB 的递归序列化与哈希）。
+    const payload = JSON.stringify(this.records, null, 1);
+    this.appendWal({
+      op: 'checkpoint',
+      v: 2,
+      count: this.records.length,
+      bytes: Buffer.byteLength(payload, 'utf8'),
+    });
+    writeFileAtomic(this.file, payload);
     fs.mkdirSync(path.dirname(this.walFile), { recursive: true });
     writeFileAtomic(this.walFile, '');
     this.walOps = 0;

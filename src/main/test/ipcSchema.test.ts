@@ -7,10 +7,12 @@ import {
   applyIpcChannelArgs,
   applyIpcValidators,
   ipcForbidden,
+  ipcOkApplied,
   ipcSenderAllowed,
   ipcSenderIsMain,
   MAX_IPC_DECK_TEXT,
   MAX_IPC_FILTER_STR,
+  MAX_IPC_NAME,
   MAX_IPC_NOTE,
   MAX_IPC_PAGE_LIMIT,
   MAX_SHARE_IMAGE_CHARS,
@@ -261,6 +263,12 @@ test('saveDialogFilePath / openDialogDir / ipcCaughtError', () => {
   assert.equal(ipcCaughtError(new Error('boom')), 'boom');
   assert.equal(ipcCaughtError('nope'), 'error');
   assert.deepEqual(ipcOk(), { ok: true, error: null });
+  assert.deepEqual(ipcOkApplied(), { ok: true, error: null });
+  assert.deepEqual(ipcOkApplied(['syncTray']), {
+    ok: true,
+    error: null,
+    applyErrors: ['syncTray'],
+  });
   assert.deepEqual(ipcErr('invalid'), { ok: false, error: 'invalid' });
   assert.deepEqual(ipcErr('write'), { ok: false, error: 'write' });
   assert.deepEqual(ipcImportResult(undefined), { ok: true, error: undefined });
@@ -317,7 +325,7 @@ function channelsWithRole(role: string): string[] {
     .sort();
 }
 
-test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（36 handle + 1 on）', () => {
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（48 handle + 1 on）', () => {
   const entries = Object.entries(POLICY);
   for (const [channel, policy] of entries) {
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
@@ -339,7 +347,9 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
     }
   }
   // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
-  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 36);
+  // UI 升级（FINAL-SPEC v1.1）新增 7 条：皮肤文件面 4 + 悬浮层桥 3
+  // D4 归档可查 +1（get-archive-summary）；M1/M8 +2（export-diagnostics、restore-data）；U4/U7 +2（recheck-log-config、decode-deck）
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 48);
   assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
 });
 
@@ -487,17 +497,27 @@ test('mainIpcHandlers：语言只有一条路（set-lang 与 set-setting{lang} �
   // M-06 / M-07
   assert.match(
     src,
-    /handleIpc\('set-lang'[\s\S]*?try \{[\s\S]*?applyLanguage\(host, normalizeLang\(lang\)\)[\s\S]*?return ipcWrite\(\)/,
+    /handleIpc\('set-lang'[\s\S]*?try \{[\s\S]*?host\.ctx\.settings\.set\(\{ lang: safe \}\)[\s\S]*?return ipcOkApplied\(/,
   );
+  assert.match(src, /settingsPatchHasKey\(patch, 'lang'\)[\s\S]*?applyLanguage\(host, safe\)/);
   assert.match(
     src,
-    /settingsPatchHasKey\(patch, 'lang'\)[\s\S]*?applyLanguage\(host, normalizeLang\(lang\)\)/,
+    /const persist = host\.ctx\.tracker\.flushPersistence\(\);[\s\S]*?if \(!persist\.ok\)/,
   );
+  assert.match(src, /runClearMatchesAfterFlush\(/);
+  assert.match(src, /flush: \(\) => host\.ctx\.tracker\.flushPersistence\(\)/);
+  assert.match(src, /skinBgUniqueDest\(/);
+  assert.match(src, /BACKUP_USER_DATA_TREES/);
   assert.equal(
     (src.match(/host\.ctx\.i18n\.load\(/g) ?? []).length,
     1,
     'i18n.load 只在 applyLanguage 内',
   );
+  const applyFn = src.slice(
+    src.indexOf('function applyLanguage'),
+    src.indexOf("handleIpc('import-deck'"),
+  );
+  assert.doesNotMatch(applyFn, /settings\.set/, '语言副作用不再二次写盘');
   // M-15：save-share-image 里 showSaveDialog 必须先于 clipboard.writeImage
   const share = src.slice(src.indexOf("handleIpc('save-share-image'"));
   assert.ok(share.indexOf('showSaveDialog') < share.indexOf('clipboard.writeImage'));
@@ -529,11 +549,29 @@ test('parseHeroClass / parseDeckStatsQuery：组卡职业与卡组统计入参',
   assert.equal(parseHeroClass('NEUTRAL'), '');
   assert.equal(parseHeroClass(''), '');
   assert.equal(parseHeroClass({ klass: 'PRIEST' }), 'PRIEST');
-  assert.deepEqual(parseDeckStatsQuery({ deckCode: '  AAEB  ' }), { deckCode: 'AAEB' });
-  assert.deepEqual(parseDeckStatsQuery('AAEB'), { deckCode: 'AAEB' });
-  assert.deepEqual(parseDeckStatsQuery(null), { deckCode: '' });
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: '  AAEB  ' }), {
+    deckCode: 'AAEB',
+    deckName: '',
+  });
+  // U8：卡组名进入入参，与 deckCode 同样 trim + 截断；字符串写法仍只给卡组码
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: 'AAEB', deckName: '  快攻猎  ' }), {
+    deckCode: 'AAEB',
+    deckName: '快攻猎',
+  });
+  assert.equal(
+    parseDeckStatsQuery({ deckCode: 'AAEB', deckName: 'x'.repeat(MAX_IPC_NAME + 50) }).deckName
+      .length,
+    MAX_IPC_NAME,
+  );
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: 'AAEB', deckName: { evil: 1 } }), {
+    deckCode: 'AAEB',
+    deckName: '',
+  });
+  assert.deepEqual(parseDeckStatsQuery('AAEB'), { deckCode: 'AAEB', deckName: '' });
+  assert.deepEqual(parseDeckStatsQuery(null), { deckCode: '', deckName: '' });
   assert.equal(applyIpcChannelArgs('hero-dbf-for-class', ['mage'])[0], 'MAGE');
   assert.deepEqual(applyIpcChannelArgs('get-deck-stats', [{ deckCode: ' X ' }])[0], {
     deckCode: 'X',
+    deckName: '',
   });
 });

@@ -209,8 +209,7 @@ test('合成重连保留 Tess/Mixtape/Held3/Fizzle/Macaw Oracle 状态', () => {
     myHand: Map<number, string>;
     fizzleSnapshot: string[] | null;
     lastBattlecryCardId: string | null;
-    reconnectDeckState: unknown;
-    reconnectOracleState: unknown;
+    reconnectSnapshot: { deck: unknown; oracle: unknown } | null;
     myPlayerId: number;
     applyActiveDeck: () => void;
     onPower: (ev: unknown) => void;
@@ -226,8 +225,8 @@ test('合成重连保留 Tess/Mixtape/Held3/Fizzle/Macaw Oracle 状态', () => {
   raw.applyActiveDeck = () => {};
 
   tracker.resetSession('');
-  assert.equal(raw.reconnectDeckState, null, '无 activeCode 时不应伪造卡组快照');
-  assert.ok(raw.reconnectOracleState, 'Oracle 快照不依赖 activeCode');
+  assert.equal(raw.reconnectSnapshot?.deck, null, '无 activeCode 时不应伪造卡组快照');
+  assert.ok(raw.reconnectSnapshot?.oracle, 'Oracle 快照不依赖 activeCode');
   raw.onPower({ type: 'gameStart', synthesized: true, logTime: '10:00:00.0000000' });
   assert.equal(cs(tracker).myPlayed.get('CS2_029'), 1);
   assert.equal(cs(tracker).oppPlayed.get('CS2_074'), 1);

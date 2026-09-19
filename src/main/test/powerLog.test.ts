@@ -116,6 +116,12 @@ test('parser: local player, zones, plays, result', () => {
   assert.equal(over.result, 'WON');
   assert.equal(over.myName, 'Me#123');
   assert.equal(over.oppName, 'Rival#456');
+
+  const mullEvents = events.filter((e) => e.type === 'mulligan');
+  assert.deepEqual(
+    mullEvents.map((e) => e.type === 'mulligan' && e.active),
+    [true, false],
+  );
 });
 
 test('tracker: aggregates opponent plays and match record', () => {
@@ -1387,6 +1393,36 @@ test('parser: 构筑 PLAY 区随从 ATK/HEALTH/关键词发出，手牌战斗标
   );
 });
 
+test('parser: 构筑手牌英雄牌不发 HEALTH/ARMOR/DAMAGE', () => {
+  const { parser, events } = newParserHarness();
+  for (const l of [
+    ...gameHeader(),
+    ...rankedGameInfo(),
+    ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO', { HEALTH: 30, ARMOR: 4, DAMAGE: 9 }),
+    ...fullEntity(80, 'ICC_830', 'HAND', 1, 'HERO', { HEALTH: 11, ARMOR: 5, DAMAGE: 0 }),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const tags = events.filter((e) => e.type === 'entityTag') as Extract<
+    PowerEvent,
+    { type: 'entityTag' }
+  >[];
+  assert.ok(
+    tags.some((e) => e.entityId === 10 && e.tag === 'HEALTH' && e.value === 30),
+    '场上英雄 HEALTH 发出',
+  );
+  assert.ok(
+    tags.some((e) => e.entityId === 10 && e.tag === 'ARMOR' && e.value === 4),
+    '场上英雄 ARMOR 发出',
+  );
+  assert.deepEqual(
+    tags.filter((e) => e.entityId === 80),
+    [],
+    '手牌英雄牌血甲不发，避免盖掉场上英雄',
+  );
+});
+
 test('parser: 战棋真实 tag 序中战斗标签早于身份标签，块收尾按最终状态各发一次', () => {
   const { parser, events } = newParserHarness();
   for (const l of [
@@ -2036,8 +2072,10 @@ test('P3 parser: 下游派发异常第 1 次就经 parseErrorReport 透出，新
   assert.ok(report);
   assert.ok(report.count >= PARSE_ERROR_ALERT_THRESHOLD);
   assert.match(report.last, /downstream boom/);
-  // 新局清零（CREATE_GAME 自身的 gameStart 回调也抛，只算 1 次，但已达「第 1 次即透出」）
+  // 新局清零（CREATE_GAME 自身的 gameStart 回调也抛，只算 1 次，但已达「第 1 次即透出」）。
+  // 新局 / 重连的判定要看 CREATE_GAME 之后的 GameEntity 头部，因此必须把块喂完（L2）。
   parser.handleLine(P('CREATE_GAME'));
+  parser.handleLine(P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'));
   const afterReset = parser.parseErrorReport();
   assert.ok(afterReset);
   assert.equal(afterReset.count, 1, '计数必须随新局清零后重新起算');

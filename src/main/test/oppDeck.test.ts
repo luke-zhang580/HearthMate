@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { decodeDeckstring } from '../deckstring';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { fullEntity, G, gameHeader, P, rankedGameInfo } from './fixtures/powerLog';
+import {
+  fullEntity,
+  G,
+  gameHeader,
+  minimalGameHeader,
+  P,
+  rankedGameInfo,
+} from './fixtures/powerLog';
 import { makeTracker } from './fixtures/tracker';
 import { cardsDb } from './fixtures/cards';
 
@@ -84,15 +91,6 @@ function remById(deck: { cardId: string; remaining: number }[], cardId: string):
   return c!.remaining;
 }
 
-function holdById(
-  deck: { cardId: string; holdChance?: number }[],
-  cardId: string,
-): number | undefined {
-  const c = deck.find((x) => x.cardId === cardId);
-  assert.ok(c, `missing ${cardId}`);
-  return c!.holdChance;
-}
-
 test('encodeTinyDeck roundtrip', () => {
   const def = decodeDeckstring(OPP_DECK_CODE);
   assert.deepEqual(
@@ -124,12 +122,6 @@ test('opp deck: play + mill deduct remaining; import-after-play; clear + gameSta
     '暗抽身份未揭示时 remaining/deckCount 不能作为精确下一抽概率',
   );
   assert.equal(opp.deck.length, 3);
-  assert.equal(opp.holdModelReliable, true, '未知来源手牌仍可计算持有概率');
-  assert.equal(opp.holdUnknownHand, 1);
-  assert.equal(opp.holdPool, 3);
-  assert.equal(holdById(opp.deck, 'CS2_120'), 33);
-  assert.equal(holdById(opp.deck, 'CS2_029'), 33);
-  assert.equal(holdById(opp.deck, 'CS2_030'), 33);
   assert.equal(remById(opp.deck, 'CS2_120'), 1);
   assert.equal(remById(opp.deck, 'CS2_029'), 1);
   assert.equal(remById(opp.deck, 'CS2_030'), 1);
@@ -165,9 +157,6 @@ test('opp deck: play + mill deduct remaining; import-after-play; clear + gameSta
   opp = tracker.oppVM();
   assert.equal(opp.deckImported, true);
   assert.equal(opp.deckModelReliable, true, '全部隐藏离库身份结算后概率模型恢复可信');
-  assert.equal(opp.holdModelReliable, true);
-  assert.equal(holdById(opp.deck, 'CS2_120'), undefined, '已打出且无未知手牌不猜持有');
-  assert.equal(holdById(opp.deck, 'CS2_030'), undefined, '确认在牌库且无未知手牌不猜持有');
   assert.equal(remById(opp.deck, 'CS2_120'), 0);
   assert.equal(remById(opp.deck, 'CS2_029'), 0);
   assert.equal(remById(opp.deck, 'CS2_030'), 1);
@@ -231,7 +220,7 @@ test('opp deck: play + mill deduct remaining; import-after-play; clear + gameSta
   // 再导入后 gameStart 应清空
   assert.equal(tracker2.importOpponentDeck(OPP_DECK_CODE), null);
   assert.equal(tracker2.oppVM().deckImported, true);
-  tracker2.feedPower([P('CREATE_GAME')], false);
+  tracker2.feedPower(minimalGameHeader(), false);
   assert.equal(tracker2.oppVM().deckImported, false);
   assert.deepEqual(tracker2.oppVM().deck, []);
 });
@@ -593,8 +582,6 @@ test('opp deck: CHANGE_ENTITY 同块 DECK→HAND 在 zone 扣减前即污染并�
   assert.equal(cs(tracker).oppDeckGenerated.has(30), true);
   assert.equal(remById(opp.deck, 'CS2_120'), 2);
   assert.equal(opp.deckModelReliable, false);
-  assert.equal(opp.holdModelReliable, false, '隐藏变形污染后不得伪报持有概率');
-  assert.equal(holdById(opp.deck, 'CS2_120'), undefined);
 });
 
 test('opp deck: 手牌揭示后该牌持有为 100%', () => {
@@ -611,11 +598,7 @@ test('opp deck: 手牌揭示后该牌持有为 100%', () => {
     false,
   );
   const opp = tracker.oppVM();
-  assert.equal(opp.holdModelReliable, true);
   assert.equal(opp.deckModelReliable, true);
-  assert.equal(holdById(opp.deck, 'CS2_120'), 100);
-  assert.equal(holdById(opp.deck, 'CS2_029'), undefined);
-  assert.equal(holdById(opp.deck, 'CS2_030'), undefined);
 });
 
 test('opp deck: 未知生成牌在手不计入持有槽，暗抽仍 33%', () => {
@@ -632,10 +615,4 @@ test('opp deck: 未知生成牌在手不计入持有槽，暗抽仍 33%', () => 
     false,
   );
   assert.equal(tracker.importOpponentDeck(OPP_DECK_CODE), null);
-  const opp = tracker.oppVM();
-  assert.equal(opp.holdModelReliable, true);
-  assert.equal(opp.holdUnknownHand, 1);
-  assert.equal(holdById(opp.deck, 'CS2_120'), 33);
-  assert.equal(holdById(opp.deck, 'CS2_029'), 33);
-  assert.equal(holdById(opp.deck, 'CS2_030'), 33);
 });

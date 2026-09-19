@@ -4,9 +4,10 @@
 import { currentState as liveState } from '../shared/context.js';
 import { contentFpVolatile as contentFp } from '../shared/schedule.js';
 import { host, st } from './state.js';
-import { matchOppNameQuery } from './filters.js';
+import { includeArchivedSelected, matchOppNameQuery } from './filters.js';
+import { matchesLoading } from './ui.js';
 
-/** 非回放的基线指纹输入：lang / rev / 筛选 / 展开集。回放游标单独拼接 */
+/** 非回放的基线指纹输入：lang / rev / 筛选 / 展开集 / 表格加载态。回放游标单独拼接 */
 export function matchesBaseFpInput(): unknown {
   return {
     lang: liveState()!.lang,
@@ -23,7 +24,13 @@ export function matchesBaseFpInput(): unknown {
       (host.$('#match-filter-coinplay') as HTMLSelectElement | null)?.value ?? '',
       (host.$('#match-filter-duration') as HTMLSelectElement | null)?.value ?? '',
     ],
+    // 统计范围与归档局数（D4）：范围切换会换掉整份数据，归档局数写在筛选栏上
+    scope: includeArchivedSelected(),
+    archived: st.matchesArchived,
     expanded: [...st.expandedMatchKeys],
+    // 加载态进指纹：筛选拉取在途 ↔ 回来之间 rev 可能不变（失败路径），
+    // 不进指纹的话骨架会一直挂着（§5.5 `.is-loading`）。
+    loading: matchesLoading(),
   };
 }
 
@@ -44,5 +51,18 @@ export function matchesContentFp(): string {
 export function syncMatchesReplayFp(): void {
   if (!liveState()) return;
   if (contentFp(matchesBaseFpInput()) !== st.lastMatchesBaseFp) return;
+  st.lastMatchesFp = matchesContentFp();
+}
+
+/**
+ * 局部渲染（展开 / 折叠插拔明细行、加载更早只追加）之后把指纹补齐到「已渲染」的状态。
+ *
+ * 与 syncMatchesReplayFp 的区别：那条只在基线未变时回写，用来保证回放步进不吞掉待渲染的
+ * 变更；这条是**基线本身刚被自己改掉**（展开集 / matchesRev）且 DOM 已同步跟上，两份指纹
+ * 都要落到当前值，否则下一次 renderMatches 会把刚刚局部更新过的表再整体重画一遍。
+ */
+export function syncMatchesRenderedFp(): void {
+  if (!liveState()) return;
+  st.lastMatchesBaseFp = contentFp(matchesBaseFpInput());
   st.lastMatchesFp = matchesContentFp();
 }

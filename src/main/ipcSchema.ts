@@ -8,22 +8,22 @@ import { normalizeLang } from './i18n';
 import { sanitizeSettingsPatch } from './settingsSchema';
 
 export const MAX_IPC_FILTER_STR = 100;
-export const MAX_IPC_ID = 128;
+const MAX_IPC_ID = 128;
 export const MAX_IPC_KEY = 256;
 export const MAX_IPC_NAME = 500;
 export const MAX_IPC_NOTE = 100_000;
-export const MAX_IPC_CARD_ID = 128;
+const MAX_IPC_CARD_ID = 128;
 /** 对局键 matchRecordKey：`${ts}:${gameType}:${myClass}:${oppClass}:${result}`，实测最长 101（M-21） */
 export const MAX_IPC_MATCH_KEY = 128;
 export const MAX_IPC_DECK_TEXT = 256 * 1024;
-export const MAX_IPC_TAGS = 100;
-export const MAX_IPC_TAG_LEN = 100;
+const MAX_IPC_TAGS = 100;
+const MAX_IPC_TAG_LEN = 100;
 export const MAX_SHARE_IMAGE_CHARS = 12 * 1024 * 1024;
 export const SHARE_PNG_PREFIX = 'data:image/png;base64,';
 
-export type MatchResultFilter = 'WON' | 'LOST' | 'TIED' | '';
+type MatchResultFilter = 'WON' | 'LOST' | 'TIED' | '';
 
-export interface ParsedMatchFilter {
+interface ParsedMatchFilter {
   gameType: string;
   myClass: string;
   result: MatchResultFilter;
@@ -36,11 +36,33 @@ export interface ParsedMatchFilter {
   duration: string;
 }
 
-export interface ParsedMatchPageQuery extends ParsedMatchFilter {
+interface ParsedMatchPageQuery extends ParsedMatchFilter {
   offset: number;
   limit: number;
   /** 游标：客户端已持有的最旧记录键（R-28）；空串 = 只按 offset */
   before: string;
+}
+
+/** 「含归档」开关（D4）：仅严格 true 才放开，`Boolean('false')===true` 不能算数 */
+export function parseIncludeArchived(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  return (raw as Record<string, unknown>).includeArchived === true;
+}
+
+/**
+ * CSV 导出入参：`{ filter?, includeArchived? }`。filter 省略 = 全量导出（老行为），
+ * 传入即与战绩页 / 分享图共用同一处 matchesFilter；includeArchived 为真时导出件含已归档历史。
+ */
+export function parseCsvExportOpts(raw: unknown): {
+  filter?: ParsedMatchFilter;
+  includeArchived: boolean;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { includeArchived: false };
+  const r = raw as Record<string, unknown>;
+  return {
+    filter: r.filter === undefined ? undefined : parseMatchFilter(r.filter),
+    includeArchived: r.includeArchived === true,
+  };
 }
 
 export const MAX_IPC_PAGE_LIMIT = 1000;
@@ -51,7 +73,7 @@ function clampPageInt(raw: unknown, fallback: number, min: number, max: number):
   return Math.min(max, Math.max(min, Math.floor(n)));
 }
 
-export function boundedString(raw: unknown, max: number): string {
+function boundedString(raw: unknown, max: number): string {
   return typeof raw === 'string' ? raw.slice(0, max) : '';
 }
 
@@ -138,7 +160,7 @@ const CARD_SEARCH_RARITIES = new Set(['COMMON', 'RARE', 'EPIC', 'LEGENDARY']);
 const CARD_SEARCH_TYPES = new Set(['MINION', 'SPELL', 'WEAPON', 'LOCATION']);
 const CARD_SEARCH_COST = /^(?:[0-6]|7\+)$/;
 
-export interface ParsedCardSearch {
+interface ParsedCardSearch {
   query: string;
   cardClass: string;
   rarity: string;
@@ -158,11 +180,16 @@ export function parseHeroClass(raw: unknown): string {
   return klass;
 }
 
-export function parseDeckStatsQuery(raw: unknown): { deckCode: string } {
-  if (typeof raw === 'string') return { deckCode: boundedString(raw, MAX_IPC_DECK_TEXT).trim() };
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { deckCode: '' };
+export function parseDeckStatsQuery(raw: unknown): { deckCode: string; deckName: string } {
+  if (typeof raw === 'string') {
+    return { deckCode: boundedString(raw, MAX_IPC_DECK_TEXT).trim(), deckName: '' };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { deckCode: '', deckName: '' };
+  const q = raw as { deckCode?: unknown; deckName?: unknown };
   return {
-    deckCode: boundedString((raw as { deckCode?: unknown }).deckCode, MAX_IPC_DECK_TEXT).trim(),
+    deckCode: boundedString(q.deckCode, MAX_IPC_DECK_TEXT).trim(),
+    // 卡组名与 deck-lib-save 同上限
+    deckName: boundedString(q.deckName, MAX_IPC_NAME).trim(),
   };
 }
 
@@ -323,8 +350,8 @@ export function parseShareImageDataUrl(raw: unknown): string | null {
   return dataURL;
 }
 
-export const MAX_SHARE_IMAGE_SIDE = 8192;
-export const MAX_SHARE_IMAGE_PIXELS = 32_000_000;
+const MAX_SHARE_IMAGE_SIDE = 8192;
+const MAX_SHARE_IMAGE_PIXELS = 32_000_000;
 
 export function shareImageSizeOk(width: number, height: number): boolean {
   if (!Number.isFinite(width) || !Number.isFinite(height)) return false;
@@ -430,12 +457,60 @@ export function openDialogDir(res: {
   return res.filePaths[0];
 }
 
+/**
+ * errno → 面向渲染层的稳定错误码（M10）。
+ * 原实现把 `Error.message` 原样回渲染层——里面常含 userData 绝对路径、临时文件名，
+ * 主播模式下这些会直接出现在直播画面的 toast 里。真实 message 仍会进日志文件取证。
+ */
+const IPC_ERRNO_CODES: Record<string, string> = {
+  ENOENT: 'notfound',
+  EACCES: 'denied',
+  EPERM: 'denied',
+  EROFS: 'denied',
+  ENOSPC: 'nospace',
+  EDQUOT: 'nospace',
+  EBUSY: 'busy',
+  EMFILE: 'busy',
+  ENFILE: 'busy',
+  EISDIR: 'write',
+  ENOTDIR: 'write',
+  EEXIST: 'write',
+};
+
+/**
+ * 主进程自定义的语义标识（如 deck-library-load-failed）本身就是码，不含路径，原样回传；
+ * 判据是「kebab-case 单词」——真实的 I/O message 带空格 / 冒号 / 路径分隔符，一律不匹配。
+ */
+const IPC_ERROR_CODE_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export function ipcErrorCode(err: unknown, fallback = 'error'): string {
+  if (!(err instanceof Error)) return fallback;
+  const errno = (err as NodeJS.ErrnoException).code;
+  if (typeof errno === 'string' && IPC_ERRNO_CODES[errno]) return IPC_ERRNO_CODES[errno];
+  const message = err.message.trim();
+  if (message.length <= 64 && IPC_ERROR_CODE_RE.test(message)) return message;
+  return fallback;
+}
+
+/**
+ * 捕获到的异常 → 回渲染层的错误码。**绝不回传原始 message**（M10）：
+ * 取证靠日志文件（console.warn 已接到滚动 appender 上）。
+ */
 export function ipcCaughtError(err: unknown, fallback = 'error'): string {
-  return err instanceof Error ? err.message : fallback;
+  return ipcErrorCode(err, fallback);
 }
 
 export function ipcOk(): { ok: true; error: null } {
   return { ok: true, error: null };
+}
+
+/** 设置已落盘，但部分副作用未生效（A05）。空列表与 ipcOk() 同形，避免调用方误判失败。 */
+export function ipcOkApplied(failed: readonly string[] = []): {
+  ok: true;
+  error: null;
+  applyErrors?: string[];
+} {
+  return failed.length ? { ok: true, error: null, applyErrors: [...failed] } : ipcOk();
 }
 
 export function ipcErr(error: string): { ok: false; error: string } {
@@ -480,6 +555,102 @@ export function ipcOpenDirResult(
   return error ? { ok: false, error } : { ok: false };
 }
 
+/* ---- 皮肤 / 引导 / 悬浮层深链的入参（FINAL-SPEC v1.1 §6.1 / §7.4） ---- */
+
+/** 主窗可跳转的页签（与 index.html 的 section#tab-* 同集合） */
+const MAIN_TABS = ['status', 'deck', 'decklib', 'matches', 'arena', 'settings'] as const;
+type MainTab = (typeof MAIN_TABS)[number];
+
+interface FocusMainTarget {
+  tab: MainTab;
+  /** 可选的高亮锚点 id（`#set-opacity` 这类）；只接受 id 字符集，不接受选择器 */
+  anchor?: string;
+}
+
+/** 悬浮层「更多设置…」深链：`focusMain('settings', 'set-opacity')`（§6.1 工具 1） */
+export function parseFocusMainTarget(raw: unknown): FocusMainTarget | null {
+  const o = raw as { tab?: unknown; anchor?: unknown } | null;
+  const tab = o?.tab;
+  if (typeof tab !== 'string' || !(MAIN_TABS as readonly string[]).includes(tab)) return null;
+  const anchor =
+    typeof o?.anchor === 'string' && /^[A-Za-z][\w-]{0,63}$/.test(o.anchor) ? o.anchor : undefined;
+  return { tab: tab as MainTab, anchor };
+}
+
+/** 悬浮层给主窗的次要提示（§6.1 工具 3 的锁定穿透 toast）：只传状态与 i18n 键，不传自由文本 */
+const OVERLAY_NOTICE_KINDS = ['ok', 'warn', 'err', 'info'] as const;
+type OverlayNoticeKind = (typeof OVERLAY_NOTICE_KINDS)[number];
+
+interface OverlayNotice {
+  kind: OverlayNoticeKind;
+  key: string;
+}
+
+export function parseOverlayNotice(raw: unknown): OverlayNotice | null {
+  const o = raw as { kind?: unknown; key?: unknown } | null;
+  const kind = o?.kind;
+  const key = o?.key;
+  if (typeof kind !== 'string' || !(OVERLAY_NOTICE_KINDS as readonly string[]).includes(kind))
+    return null;
+  // 只接受 i18n 键形态，杜绝把任意串渲染进主窗 toast
+  if (typeof key !== 'string' || !/^[a-z][\w.]{0,63}$/i.test(key)) return null;
+  return { kind: kind as OverlayNoticeKind, key };
+}
+
+/** 皮肤导出：名字 + 已校验过的 JSON 文本（体积上限与 shared/skin.ts 同值 64KB） */
+interface SkinExportPayload {
+  name: string;
+  json: string;
+}
+
+export function parseSkinExportPayload(raw: unknown): SkinExportPayload | null {
+  const o = raw as { name?: unknown; json?: unknown } | null;
+  const name = typeof o?.name === 'string' ? o.name.slice(0, 48) : '';
+  const json = o?.json;
+  if (typeof json !== 'string' || !json || json.length > 64 * 1024) return null;
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  } catch {
+    return null;
+  }
+  return { name, json };
+}
+
+/* ---- get-card-details 的外联限流（M10） ---- */
+
+/**
+ * 卡面详情对所有窗口角色开放，且品质卡会触发官网插画外联。悬浮层 hover 一路划过去
+ * 就能打出几十次请求，被注入的渲染层更可以拿它当代理刷上游。
+ * 这里只限**外联**那一段：本地卡牌数据照常返回，超额时不发网络请求（UI 退化成无插画）。
+ */
+export const CARD_DETAILS_FETCH_WINDOW_MS = 10_000;
+export const CARD_DETAILS_FETCH_MAX = 20;
+
+export class RateLimiter {
+  private hits: number[] = [];
+
+  constructor(
+    private readonly windowMs: number,
+    private readonly max: number,
+  ) {}
+
+  /** 允许则记一次并返回 true；超额返回 false（不记，避免把窗口一直顶满） */
+  allow(now: number): boolean {
+    const from = now - this.windowMs;
+    if (this.hits.length && this.hits[0] < from) {
+      this.hits = this.hits.filter((t) => t >= from);
+    }
+    if (this.hits.length >= this.max) return false;
+    this.hits.push(now);
+    return true;
+  }
+
+  get pending(): number {
+    return this.hits.length;
+  }
+}
+
 /* ------------------------------------------------------------------------------------------------
  * IPC 通道注册表：sender 角色 ACL × 入参校验器（P1-7 / P1-11，一张表解决）
  * ---------------------------------------------------------------------------------------------- */
@@ -488,7 +659,7 @@ export function ipcOpenDirResult(
 export type IpcRole = 'main' | 'overlay' | 'extra';
 
 /** 入参校验器登记：按位置对应 handler 各入参，登记的必须是 handler 内实际调用的同一函数；无入参通道显式 'none' */
-export type IpcValidators = 'none' | readonly ((raw: unknown) => unknown)[];
+type IpcValidators = 'none' | readonly ((raw: unknown) => unknown)[];
 
 /**
  * 按策略表顺序把 validators 应用到 handler 入参（event 之后的位置参数）。
@@ -504,7 +675,7 @@ export function applyIpcValidators(validators: IpcValidators, args: readonly unk
   return out;
 }
 
-export interface IpcChannelPolicy {
+interface IpcChannelPolicy {
   kind: 'handle' | 'on';
   /** 允许调用的窗口角色白名单；sender 未登记角色（未知 webContents）一律拒绝 */
   roles: readonly IpcRole[];
@@ -520,9 +691,11 @@ const OVERLAY_WINDOWS = ['overlay', 'extra'] as const;
  * 通道策略表：channel → { 注册方式, 允许角色, 入参校验器 }。
  * - 新增通道必须先在此登记：main.ts 的 handleIpc/onIpc 只接受本表键（编译期 keyof 约束），
  *   测试再扫描 main.ts / preload* 源码锁定集合一致，防"注册了通道却漏登记/漏校验"。
- * - overlay/extra 的授权面与 preload-overlay.ts 的 7 个通道一一对应（8 个成员里 onState 是
- *   推送订阅、不走 invoke），其余通道仅主窗口可调
- *   （文件对话框、CSV 导出、备份、清除战绩、卡组库 CRUD、httpOverlay token 等特权面不下发悬浮层）。
+ * - overlay/extra 的授权面与 preload-overlay.ts 暴露的成员一一对应（onState 是推送订阅、
+ *   不走 invoke），其余通道仅主窗口可调（文件对话框、CSV 导出、备份、清除战绩、
+ *   卡组库写操作、httpOverlay token 等特权面不下发悬浮层）。
+ *   2026-09-19 为「悬浮层内切换卡组」新增两条：deck-lib-list（只读列表）与
+ *   import-deck（换上某副卡组，入参仍过 parseDeckText）。
  * - set-setting 虽对悬浮层开放，但 main 侧还会按角色过滤键（settingsSchema.ts
  *   restrictSettingsPatchToOverlayKeys：仅 overlayPos* 与 overlaySize*），与 preload 过滤构成纵深。
  */
@@ -532,17 +705,23 @@ export const IPC_CHANNEL_POLICY = {
   'renderer-ready': { kind: 'on', roles: ALL_WINDOWS, validators: 'none' },
   'set-lang': { kind: 'handle', roles: MAIN_ONLY, validators: [normalizeLang] },
   'set-setting': { kind: 'handle', roles: ALL_WINDOWS, validators: [sanitizeSettingsPatch] },
-  'import-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
+  /**
+   * 跨包（WP-G 悬浮层内切换卡组）：对悬浮层开放。入参仍过 parseDeckText，
+   * 主进程侧照旧只认合法卡组码 / 卡组文本，开放的只是「谁能发」。
+   */
+  'import-deck': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseDeckText] },
   'clear-deck': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'import-opp-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'clear-opp-deck': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'refresh-cards': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'get-match-page': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchPageQuery] },
   'get-match-summary': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchFilter] },
+  'get-archive-summary': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'get-arena-runs': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'set-arena-mode': { kind: 'handle', roles: MAIN_ONLY, validators: [parseArenaModePayload] },
   'set-match-note': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchNotePayload] },
-  'deck-lib-list': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 跨包（WP-G）：悬浮层要列出卡组库才能「切到下一套」；只读，无副作用 */
+  'deck-lib-list': { kind: 'handle', roles: ALL_WINDOWS, validators: 'none' },
   'analyze-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'deck-lib-save': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckLibSave] },
   'deck-lib-update': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckLibUpdate] },
@@ -550,6 +729,11 @@ export const IPC_CHANNEL_POLICY = {
   'deck-lib-save-current': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'overlay-set-ignore': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseOverlayIgnore] },
   'open-logs-dir': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /**
+   * 引导第 2 步「我已重启」：重跑一次 log.config 自检。炉石退出时会重写这个文件，
+   * 所以「改过 → 提示重启」的结论在玩家真重启后必须重算，不能只靠启动那一次。
+   */
+  'recheck-log-config': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'get-card-details': {
     kind: 'handle',
     roles: ALL_WINDOWS,
@@ -563,20 +747,40 @@ export const IPC_CHANNEL_POLICY = {
     roles: OVERLAY_WINDOWS,
     validators: [parseSimBattlePayload],
   },
-  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 导出 CSV。入参 { filter?, includeArchived? }：filter 省略 = 全量（与分享图口径一致），includeArchived 勾选后含已归档历史（D4） */
+  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCsvExportOpts] },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 诊断包导出（M1）：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹 */
+  'export-diagnostics': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 数据恢复入口（M8）：从备份目录回填 userData，随后要求重启 */
+  'restore-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 手动清除全部战绩：主进程二次确认 + 先备份后清空（M-01 / Q1a） */
   'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },
   'encode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseEncodeDeck] },
+  /** 组卡器载入已有卡组码：解码成 { format, heroes, cards } 交给草稿 */
+  'decode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },
   'hero-dbf-for-class': { kind: 'handle', roles: MAIN_ONLY, validators: [parseHeroClass] },
   'get-deck-stats': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckStatsQuery] },
+  /* ---- 皮肤文件面（§7.1-3 / §7.4）：对话框与磁盘写入是特权面，只对主窗开放 ---- */
+  'skin-pick-image': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'skin-remove-image': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'skin-export': { kind: 'handle', roles: MAIN_ONLY, validators: [parseSkinExportPayload] },
+  'skin-import': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /* ---- 悬浮层就地工具条的三条退化 / 反馈通道（§6.1 / §6.13） ---- */
+  'focus-main': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseFocusMainTarget] },
+  /**
+   * 教练提示已展示一次。悬浮层**不直写** `overlayHintsSeen`（它不在写入白名单里），
+   * 只发这条无参 IPC，由主进程自增并落盘，上限 9（§7.5）。
+   */
+  'overlay-hint-shown': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: 'none' },
+  'overlay-notify': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseOverlayNotice] },
 } as const satisfies Record<string, IpcChannelPolicy>;
 
-export type IpcChannelName = keyof typeof IPC_CHANNEL_POLICY;
+type IpcChannelName = keyof typeof IPC_CHANNEL_POLICY;
 /** ipcMain.handle 类通道（编译期约束 handleIpc 只能包 handle 通道，onIpc 同理） */
 export type IpcHandleChannel = {
   [K in IpcChannelName]: (typeof IPC_CHANNEL_POLICY)[K]['kind'] extends 'handle' ? K : never;

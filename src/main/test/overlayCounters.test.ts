@@ -49,10 +49,8 @@ import {
   TURN_BUDGET_SEC,
   turnTimerTone,
   turnProgressPct,
-  handChipAgeOld,
   sortSecretCandidates,
   secretPossibleCount,
-  handCostDelta,
   DEMO_SECRET_IDS,
   i18nEnumValue,
   FMT_TIME_OPTS,
@@ -79,7 +77,7 @@ import {
   weaponAtkDurability,
   POP_REL_MAX,
   GEN_PAGE,
-  popRelTwoCol,
+  popRelGalleryCols,
   genPoolPageCount,
   genPoolPageSlice,
   i18nKeyOrRaw,
@@ -87,32 +85,23 @@ import {
   maskTilePixel,
   hsArtTileUrl,
   hsArtTileCss,
-  handChipDerived,
-  handChipOriginClass,
-  handChipTurnLabel,
-  hsArtPortraitUrl,
-  handArcOffsetVh,
-  handMarksArcSize,
-  handMarksShouldShow,
   curveBarHeightPct,
   curveBarLabel,
   measureContentSpan,
+  mulliganOfferCards,
   mulliganSectionVisible,
   mullKeepTone,
   mullKeepAdviceTrusted,
   bgPanelShouldShow,
   bgHeroHpText,
-  bgTierStars,
-  bgHeroPlacePrefix,
   bgTrinketNames,
   bgRecentBoards,
-  collapseChevron,
+  gravePanelVisible,
   graveTotalCount,
   GRAVE_POOL_KEYS,
   gravePoolBadgeVisible,
   timesCountLabel,
-  drawStatsVisible,
-  drawBucketPct,
+  deckTrackerVisibleCards,
   bgEnvRowShouldShow,
   bgShopCompletesTriple,
   bgPoolRenderKey,
@@ -126,15 +115,11 @@ import {
   deckMetaInMatch,
   deckInitialTotal,
   overlayFontPx,
-  oppHandSectionVisible,
-  oppCreatedHandCount,
   oppCreatedLinkKeys,
   remainingDeckLinkKeys,
   cardLinkedToOpp,
-  chipLinkedToDeck,
   showPossibleCount,
   oppDeckGuessVisible,
-  oppDeckDrawPct,
   bgPoolRaces,
   bgPoolSelectedRace,
   bgPoolFilterMinions,
@@ -148,16 +133,22 @@ import {
   dynamicEmptyOk,
   relatedHiddenCount,
   appVersionLabel,
-  drawOddsColumnVisible,
   pendingOverflowShouldShow,
   trinketsUnknownShouldShow,
   statusProcessKind,
   cloudStatusDegraded,
   cloudStatusClock,
   simUnsupportedI18nKey,
-  handChipSlotLabel,
   arenaOfferScoreLabel,
   isArenaLiveGameType,
+  oppHandSource,
+  oppHandAged,
+  oppHandKnown,
+  oppHandTurnLabel,
+  OPP_HAND_AGED_TURNS,
+  nextDeckIndex,
+  parseOverlayHotkey,
+  OVERLAY_HOTKEY_ACTIONS,
 } from '../../shared/overlay.js';
 
 test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
@@ -343,8 +334,11 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(fatigueNextDamage(2), 3);
   assert.equal(POP_REL_MAX, 16);
   assert.equal(GEN_PAGE, 16);
-  assert.equal(popRelTwoCol(8), false);
-  assert.equal(popRelTwoCol(9), true);
+  assert.equal(popRelGalleryCols(0), 1);
+  assert.equal(popRelGalleryCols(1), 1);
+  assert.equal(popRelGalleryCols(3), 3);
+  assert.equal(popRelGalleryCols(4), 4);
+  assert.equal(popRelGalleryCols(9), 4);
   assert.equal(genPoolPageCount(0), 1);
   assert.equal(genPoolPageCount(17), 2);
   assert.deepEqual(genPoolPageSlice(['a', 'b', 'c'], 1, 2), ['c']);
@@ -355,56 +349,58 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(maskTilePixel(1, 800, 48), 752);
   assert.equal(hsArtTileUrl('CS2_029'), 'https://art.hearthstonejson.com/v1/tiles/CS2_029.png');
   assert.ok(hsArtTileCss('A B').includes('A%20B'));
-  assert.equal(handChipDerived('created'), true);
-  assert.equal(handChipDerived('drawn', 'CS2_029'), true);
-  assert.equal(handChipDerived('drawn'), false);
-  assert.equal(handChipOriginClass('start'), 'origin-start');
   // Firestone：起手 M，其余为入手回合（非酒馆轮数）
-  assert.equal(handChipTurnLabel(3), '3');
-  assert.equal(handChipTurnLabel(0, 'start'), 'M');
-  assert.equal(handChipTurnLabel(1, 'start'), 'M');
-  assert.equal(handChipTurnLabel(10, 'drawn'), '10');
-  assert.ok(hsArtPortraitUrl('CS2_029').includes('/256x/CS2_029.jpg'));
-  assert.deepEqual(handMarksArcSize(1920, 1080), {
-    width: 1080,
-    height: 108,
-    defaultX: 420,
-    defaultY: 0,
-  });
   // Firestone 10 张手牌：首末偏移 ×0.2 vh
-  assert.deepEqual(handArcOffsetVh(10, 0), { leftVh: -21.6, topVh: 1 });
-  assert.deepEqual(handArcOffsetVh(10, 9), { leftVh: 10, topVh: 3.2 });
-  assert.deepEqual(handArcOffsetVh(1, 0), { leftVh: -6.2, topVh: 5.8 });
-  assert.equal(
-    handMarksShouldShow({
-      soloPanel: false,
-      overlayEnabled: true,
-      showOppHandMarks: true,
-      inGame: true,
-      handLen: 1,
-    }),
-    true,
-  );
-  assert.equal(
-    handMarksShouldShow({
-      soloPanel: true,
-      overlayEnabled: true,
-      showOppHandMarks: true,
-      inGame: true,
-      handLen: 1,
-    }),
-    false,
-  );
   assert.equal(curveBarHeightPct(3, 6), 50);
   assert.equal(curveBarLabel(7), '7+');
   assert.equal(measureContentSpan(10, 80, 20, 8), 98);
-  assert.equal(mulliganSectionVisible(true, 1, 0), false);
+  assert.equal(mulliganSectionVisible(true, true, 0), false);
+  assert.equal(mulliganSectionVisible(true, true, 3), true);
+  assert.equal(mulliganSectionVisible(true, false, 3), false);
+  assert.equal(mulliganSectionVisible(true, undefined, 3, 0), true);
+  assert.equal(mulliganSectionVisible(true, undefined, 3, 2), false);
+  assert.deepEqual(
+    mulliganOfferCards([
+      { cardId: 'GAME_005', name: '幸运币', cost: 0 },
+      { cardId: 'A1', name: '甲', cost: 1, pos: 2 },
+      { cardId: 'B2', name: '乙', cost: 2, pos: 1 },
+      { cardId: 'C3', name: '丙', cost: 3, pos: 3 },
+    ]).map((c) => c.cardId),
+    ['B2', 'A1', 'C3'],
+  );
+  assert.deepEqual(
+    mulliganOfferCards([
+      { cardId: 'A1', name: '甲', cost: 1 },
+      { cardId: 'B2', name: '乙', cost: 2 },
+      { cardId: 'C3', name: '丙', cost: 3 },
+    ]).map((c) => c.cardId),
+    ['A1', 'B2', 'C3'],
+  );
+  assert.equal(
+    mulliganOfferCards([
+      { cardId: 'A1', name: '甲', cost: 1 },
+      { cardId: 'B2', name: '乙', cost: 2 },
+      { cardId: 'C3', name: '丙', cost: 3 },
+      { cardId: 'D4', name: '丁', cost: 4 },
+    ]).length,
+    4,
+  );
   assert.equal(mullKeepTone(55), 'high');
   assert.equal(mullKeepTone(45), 'low');
   assert.equal(mullKeepTone(50), 'mid');
   assert.equal(
     mullKeepAdviceTrusted({ sample: false, cloudAggregate: false, reliable: true, n: 80 }),
     true,
+  );
+  assert.equal(
+    mullKeepAdviceTrusted({
+      sample: false,
+      cloudAggregate: false,
+      reliable: true,
+      n: 80,
+      sliced: false,
+    }),
+    false,
   );
   assert.equal(
     mullKeepAdviceTrusted({ sample: true, cloudAggregate: false, reliable: true, n: 80 }),
@@ -414,25 +410,40 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(bgPanelShouldShow(true, false), false);
   assert.equal(bgHeroHpText(30, 4), '30+4');
   assert.equal(bgHeroHpText(30, 0), '30');
-  assert.equal(bgTierStars(3), '⭐⭐⭐');
-  assert.equal(bgTierStars(9), '⭐⭐⭐⭐⭐⭐⭐');
-  assert.equal(bgHeroPlacePrefix(2), '#2 ');
   assert.equal(bgTrinketNames([{ name: 'A' }, { name: 'B' }]), 'A · B');
   assert.deepEqual(
     bgRecentBoards([{ turn: 1 }, { turn: 4 }, { turn: 2 }], 2).map((b) => b.turn),
     [4, 2],
   );
-  assert.equal(collapseChevron(true), '▸');
-  assert.equal(collapseChevron(false), '▾');
   assert.equal(graveTotalCount([{ count: 2 }, { count: 3 }]), 5);
+  assert.equal(gravePanelVisible('normal', false), true, '普通模式关开关也显示墓地');
+  assert.equal(gravePanelVisible(undefined, false), true, '缺 uiMode 按普通，必显');
+  assert.equal(gravePanelVisible('expert', false), false);
+  assert.equal(gravePanelVisible('expert', true), true);
   assert.deepEqual([...GRAVE_POOL_KEYS], ['resurrect', 'deathrattle', 'murloc']);
   assert.equal(gravePoolBadgeVisible(0), false);
   assert.equal(timesCountLabel(4), '×4');
-  assert.equal(drawStatsVisible(true, 0), false);
-  assert.equal(drawStatsVisible(true, 12), true);
-  assert.equal(drawStatsVisible(true, 12, true), false);
-  assert.equal(drawOddsColumnVisible(true, 4, true), false);
-  assert.equal(drawOddsColumnVisible(true, 4, false), true);
+  assert.deepEqual(
+    deckTrackerVisibleCards([
+      { cardId: 'IN_HAND', remaining: 0 },
+      { cardId: 'IN_DECK', remaining: 1 },
+      { cardId: 'TWO_LEFT', remaining: 2 },
+    ]).map((c) => c.cardId),
+    ['IN_DECK', 'TWO_LEFT'],
+    '隐藏档：已在手/离库（remaining=0）不进我方记牌器；同名剩余仍显示',
+  );
+  assert.deepEqual(
+    deckTrackerVisibleCards(
+      [
+        { cardId: 'IN_HAND', remaining: 0 },
+        { cardId: 'IN_DECK', remaining: 1 },
+        { cardId: 'TWO_LEFT', remaining: 2 },
+      ],
+      true,
+    ).map((c) => c.cardId),
+    ['IN_HAND', 'IN_DECK', 'TWO_LEFT'],
+    '灰显档：已抽走的牌留在**原位**，不沉底、不移除（位置是记忆锚点）',
+  );
   assert.equal(pendingOverflowShouldShow(true, true), true);
   assert.equal(pendingOverflowShouldShow(false, true), false);
   assert.equal(trinketsUnknownShouldShow(true, { trinketsUnknown: true }), true);
@@ -445,12 +456,9 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(cloudStatusClock(undefined, undefined), undefined);
   assert.equal(simUnsupportedI18nKey('anomaly'), 'bg.simUnsupported.anomaly');
   assert.equal(simUnsupportedI18nKey('nope'), 'bg.simUnsupported.unknown');
-  assert.equal(handChipSlotLabel(3), '3');
-  assert.equal(handChipSlotLabel(0), undefined);
   assert.equal(arenaOfferScoreLabel(61.2), '61.2');
   assert.equal(isArenaLiveGameType('GT_UNDERGROUND_ARENA'), true);
   assert.equal(isArenaLiveGameType('GT_RANKED'), false);
-  assert.equal(drawBucketPct(3, 10), 30);
   assert.equal(
     bgEnvRowShouldShow({ anomaly: false, trinkets: false, races: false, triples: false }),
     false,
@@ -501,12 +509,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(deckMetaInMatch(false, true), true);
   assert.equal(deckInitialTotal([{ initial: 2 }, { initial: 1 }]), 3);
   assert.equal(overlayFontPx(1.2), 16);
-  assert.equal(oppHandSectionVisible(true, 0, 1), true);
-  assert.equal(oppHandSectionVisible(true, 0, 0), false);
-  assert.equal(
-    oppCreatedHandCount([{ origin: 'drawn' }, { origin: 'created' }, { creatorCardId: 'X' }]),
-    2,
-  );
   assert.deepEqual(
     oppCreatedLinkKeys({
       hand: [
@@ -530,19 +532,11 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   );
   assert.equal(cardLinkedToOpp('VAN_NEW1_034', ['NEW1_034']), true);
   assert.equal(cardLinkedToOpp('CS2_029', ['NEW1_034']), false);
-  assert.equal(
-    chipLinkedToDeck({ origin: 'created', possibleCards: [{ cardId: 'CORE_NEW1_034' }] }, [
-      'NEW1_034',
-    ]),
-    true,
-  );
   assert.equal(showPossibleCount(undefined, 2), true);
   assert.equal(showPossibleCount('TOK1', 2), false);
   assert.equal(oppDeckGuessVisible(true, false), false);
   assert.equal(oppDeckGuessVisible(true, false, true), true);
   assert.equal(oppDeckGuessVisible(true, true, false), true);
-  assert.equal(oppDeckDrawPct(2, 10, true), 20);
-  assert.equal(oppDeckDrawPct(2, 10, false), 0);
   assert.deepEqual(
     bgPoolRaces([{ minions: [{ races: ['MURLOC', 'BEAST'] }, { races: ['BEAST'] }] }]),
     ['BEAST', 'MURLOC'],
@@ -683,10 +677,88 @@ test('奥秘候选排序 / 计数、手牌费用差、对手手牌久持阈值',
     '可能在前且保持原序，已排除沉底',
   );
   assert.deepEqual(secretPossibleCount(list), { possible: 2, total: 4 });
-  assert.equal(handCostDelta(2, 4), -2);
-  assert.equal(handCostDelta(5, 4), 1);
-  assert.equal(handCostDelta(4, undefined), 0);
-  assert.equal(handChipAgeOld(3), false);
-  assert.equal(handChipAgeOld(4), true);
-  assert.equal(handChipAgeOld(undefined), false);
+});
+
+/* ───────────────────────── 对手手牌逐张（docs/12 §4.2） ───────────────────────── */
+
+test('oppHandSource：偷来的牌优先标「偷取」，其余照 origin', () => {
+  assert.equal(oppHandSource({ origin: 'start' }), 'start');
+  assert.equal(oppHandSource({ origin: 'drawn' }), 'drawn');
+  assert.equal(oppHandSource({ origin: 'created' }), 'created');
+  // 从我方偷走的牌 origin 记的是 created（对面那侧确实是「凭空多出来一张」），
+  // 但「这张牌本来是我的」信息更有用，必须压过 created
+  assert.equal(oppHandSource({ origin: 'created', stolen: true }), 'stolen');
+  assert.equal(oppHandSource({ origin: 'drawn', stolen: true }), 'stolen');
+});
+
+test('oppHandAged：满 4 回合才算久持，缺 turnsInHand 按 0 计', () => {
+  assert.equal(oppHandAged(undefined), false);
+  assert.equal(oppHandAged(0), false);
+  assert.equal(oppHandAged(3), false);
+  assert.equal(oppHandAged(4), true);
+  assert.equal(oppHandAged(9), true);
+  assert.equal(OPP_HAND_AGED_TURNS, 4);
+});
+
+test('oppHandTurnLabel：起手牌不写回合，其余把 TURN tag 折成游戏回合', () => {
+  assert.deepEqual(oppHandTurnLabel({ origin: 'start', turn: 0 }), { kind: 'start' });
+  // 真机报过「回合 5 / 在手 10 回合」：TURN tag 是半回合，漏了 gameRound 就是两套单位同屏
+  assert.deepEqual(oppHandTurnLabel({ origin: 'drawn', turn: 5 }), { kind: 'turn', round: 3 });
+  assert.deepEqual(oppHandTurnLabel({ origin: 'created', turn: 8 }), { kind: 'turn', round: 4 });
+  // 偷来的起手牌不再算「起手」：它是对面某个回合从我这儿拿走的
+  assert.deepEqual(oppHandTurnLabel({ origin: 'start', turn: 6, stolen: true }), {
+    kind: 'turn',
+    round: 3,
+  });
+});
+
+test('oppHandKnown：cardId 与卡名齐全才算已知身份', () => {
+  assert.equal(oppHandKnown({ cardId: 'EX1_277', name: '奥术飞弹' }), true);
+  // 卡库里查不到（新版本 / 裁剪快照）：当未知牌渲染，比显示一个空卡名诚实
+  assert.equal(oppHandKnown({ cardId: 'EX1_277' }), false);
+  assert.equal(oppHandKnown({ name: '奥术飞弹' }), false);
+  assert.equal(oppHandKnown({}), false);
+});
+
+/* ───────────────────────── 悬浮层内切换卡组（docs/12 §4.3） ───────────────────────── */
+
+test('nextDeckIndex：按卡组码认身份、到底回绕、不在库里从第一套开始', () => {
+  const lib = [{ code: 'AAA' }, { code: 'BBB' }, { code: 'CCC' }];
+  assert.equal(nextDeckIndex(lib, 'AAA'), 1);
+  assert.equal(nextDeckIndex(lib, 'BBB'), 2);
+  assert.equal(nextDeckIndex(lib, 'CCC'), 0, '到底要回绕，不能停在最后一套');
+  // 手动粘贴的临时牌表 / 竞技场套牌不在库里：「下一套」唯一合理的解释是「库里第一套」
+  assert.equal(nextDeckIndex(lib, 'ZZZ'), 0);
+  assert.equal(nextDeckIndex(lib, undefined), 0);
+  assert.equal(nextDeckIndex(lib, null), 0);
+  // 空库返回 -1，调用方据此提示，而不是假装换成功了
+  assert.equal(nextDeckIndex([], 'AAA'), -1);
+  assert.equal(nextDeckIndex([]), -1);
+  // 名字重复、码不同：认码不认名（同名两套各自独立）
+  assert.equal(nextDeckIndex([{ code: 'X' }, { code: 'Y' }], 'Y'), 0);
+});
+
+/* ───────────────────────── 热键推送载荷（docs/12 §4.1 O5） ───────────────────────── */
+
+test('parseOverlayHotkey：三种动作认得出，认不出的一律 null（不让一次推送带崩整帧）', () => {
+  assert.deepEqual(parseOverlayHotkey({ action: 'toggle-lock' }), { action: 'toggle-lock' });
+  assert.deepEqual(parseOverlayHotkey({ action: 'next-deck' }), { action: 'next-deck' });
+  assert.deepEqual(parseOverlayHotkey({ action: 'toggle-panel', panel: 'opp' }), {
+    action: 'toggle-panel',
+    panel: 'opp',
+  });
+  // 非 toggle-panel 的 panel 字段忽略：动作本身不需要它
+  assert.deepEqual(parseOverlayHotkey({ action: 'next-deck', panel: 'deck' }), {
+    action: 'next-deck',
+  });
+  // 「切换某个面板」缺了「某个」没有合理默认值，猜一个只会切错东西
+  assert.equal(parseOverlayHotkey({ action: 'toggle-panel' }), null);
+  assert.equal(parseOverlayHotkey({ action: 'toggle-panel', panel: 'mulligan' }), null);
+  // 版本对不齐时的各种脏输入
+  assert.equal(parseOverlayHotkey({ action: 'reload' }), null);
+  assert.equal(parseOverlayHotkey({ action: 42 }), null);
+  assert.equal(parseOverlayHotkey({}), null);
+  assert.equal(parseOverlayHotkey(null), null);
+  assert.equal(parseOverlayHotkey('toggle-lock'), null);
+  assert.deepEqual([...OVERLAY_HOTKEY_ACTIONS], ['toggle-lock', 'toggle-panel', 'next-deck']);
 });

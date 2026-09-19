@@ -12,10 +12,14 @@ export interface MetaCardStats {
   wrReliable?: boolean;
   mullKeepReliable?: boolean;
   mullWrReliable?: boolean;
+  /** false：该指标从非切片顶层补回，UI 不得当切片可信建议 */
+  wrSliced?: boolean;
+  mullKeepSliced?: boolean;
+  mullWrSliced?: boolean;
 }
 
-export type MetaMetricSource = 'sample' | 'local' | 'cloud';
-export interface MetaCardSources {
+type MetaMetricSource = 'sample' | 'local' | 'cloud';
+interface MetaCardSources {
   wr?: MetaMetricSource;
   mullKeep?: MetaMetricSource;
   mullWr?: MetaMetricSource;
@@ -94,12 +98,19 @@ function sanitizeStats(v: unknown): MetaCardStats | undefined {
       entry[key] = Math.floor(value);
     }
   }
-  for (const key of ['wrReliable', 'mullKeepReliable', 'mullWrReliable'] as const) {
+  for (const key of [
+    'wrReliable',
+    'mullKeepReliable',
+    'mullWrReliable',
+    'wrSliced',
+    'mullKeepSliced',
+    'mullWrSliced',
+  ] as const) {
     if (typeof st[key] === 'boolean') entry[key] = st[key];
   }
-  pruneMetricBundle(entry, 'wr', 'wrN', 'wrReliable');
-  pruneMetricBundle(entry, 'mullKeep', 'mullKeepN', 'mullKeepReliable');
-  pruneMetricBundle(entry, 'mullWr', 'mullWrN', 'mullWrReliable');
+  pruneMetricBundle(entry, 'wr', 'wrN', 'wrReliable', 'wrSliced');
+  pruneMetricBundle(entry, 'mullKeep', 'mullKeepN', 'mullKeepReliable', 'mullKeepSliced');
+  pruneMetricBundle(entry, 'mullWr', 'mullWrN', 'mullWrReliable', 'mullWrSliced');
   if (
     entry.wr === undefined &&
     entry.mullKeep === undefined &&
@@ -122,6 +133,7 @@ function pruneMetricBundle(
   valueKey: 'wr' | 'mullKeep' | 'mullWr',
   nKey: 'wrN' | 'mullKeepN' | 'mullWrN',
   reliableKey: 'wrReliable' | 'mullKeepReliable' | 'mullWrReliable',
+  slicedKey: 'wrSliced' | 'mullKeepSliced' | 'mullWrSliced',
 ): void {
   const hasValue = entry[valueKey] !== undefined;
   const hasN = entry[nKey] !== undefined;
@@ -129,19 +141,28 @@ function pruneMetricBundle(
     delete entry[valueKey];
     delete entry[nKey];
     delete entry[reliableKey];
+    delete entry[slicedKey];
     return;
   }
   if (!hasValue && !hasN) {
     delete entry[nKey];
     delete entry[reliableKey];
+    delete entry[slicedKey];
   }
 }
 
 /** 规范化别名重复时也按完整指标组替换，避免新 value 继承旧 alias 的 N/reliable。 */
 function replaceMetricBundles(target: MetaCardStats, incoming: MetaCardStats): void {
-  applyMetricBundle(target, incoming, 'wr', 'wrN', 'wrReliable');
-  applyMetricBundle(target, incoming, 'mullKeep', 'mullKeepN', 'mullKeepReliable');
-  applyMetricBundle(target, incoming, 'mullWr', 'mullWrN', 'mullWrReliable');
+  applyMetricBundle(target, incoming, 'wr', 'wrN', 'wrReliable', 'wrSliced');
+  applyMetricBundle(
+    target,
+    incoming,
+    'mullKeep',
+    'mullKeepN',
+    'mullKeepReliable',
+    'mullKeepSliced',
+  );
+  applyMetricBundle(target, incoming, 'mullWr', 'mullWrN', 'mullWrReliable', 'mullWrSliced');
 }
 
 /**
@@ -151,11 +172,11 @@ function replaceMetricBundles(target: MetaCardStats, incoming: MetaCardStats): v
  */
 function mergeMetricBundlesWeighted(target: MetaCardStats, incoming: MetaCardStats): void {
   const bundles = [
-    ['wr', 'wrN', 'wrReliable'],
-    ['mullKeep', 'mullKeepN', 'mullKeepReliable'],
-    ['mullWr', 'mullWrN', 'mullWrReliable'],
+    ['wr', 'wrN', 'wrReliable', 'wrSliced'],
+    ['mullKeep', 'mullKeepN', 'mullKeepReliable', 'mullKeepSliced'],
+    ['mullWr', 'mullWrN', 'mullWrReliable', 'mullWrSliced'],
   ] as const;
-  for (const [valueKey, nKey, reliableKey] of bundles) {
+  for (const [valueKey, nKey, reliableKey, slicedKey] of bundles) {
     const tv = target[valueKey];
     const tn = target[nKey];
     const iv = incoming[valueKey];
@@ -170,9 +191,14 @@ function mergeMetricBundlesWeighted(target: MetaCardStats, incoming: MetaCardSta
       target[valueKey] = (tv * tn + iv * inN) / (tn + inN);
       target[nKey] = tn + inN;
       target[reliableKey] = target[reliableKey] === true && incoming[reliableKey] === true;
+      if (target[slicedKey] === false || incoming[slicedKey] === false) {
+        target[slicedKey] = false;
+      } else if (incoming[slicedKey] !== undefined) {
+        target[slicedKey] = incoming[slicedKey];
+      }
       continue;
     }
-    applyMetricBundle(target, incoming, valueKey, nKey, reliableKey);
+    applyMetricBundle(target, incoming, valueKey, nKey, reliableKey, slicedKey);
   }
 }
 
@@ -182,23 +208,28 @@ function applyMetricBundle(
   valueKey: 'wr' | 'mullKeep' | 'mullWr',
   nKey: 'wrN' | 'mullKeepN' | 'mullWrN',
   reliableKey: 'wrReliable' | 'mullKeepReliable' | 'mullWrReliable',
+  slicedKey: 'wrSliced' | 'mullKeepSliced' | 'mullWrSliced',
 ): void {
   const hasValue = incoming[valueKey] !== undefined;
   const hasN = incoming[nKey] !== undefined;
   const hasReliable = incoming[reliableKey] !== undefined;
+  const hasSliced = incoming[slicedKey] !== undefined;
   if (hasValue) {
     target[valueKey] = incoming[valueKey] as number;
     if (hasN) target[nKey] = incoming[nKey] as number;
     else delete target[nKey];
     if (hasReliable) target[reliableKey] = incoming[reliableKey] as boolean;
     else delete target[reliableKey];
+    if (hasSliced) target[slicedKey] = incoming[slicedKey] as boolean;
+    else delete target[slicedKey];
     return;
   }
   // N-only 合法束只填空槽；有本地百分比时不让孤立 N/reliable 污染。
-  if (!hasN && !hasReliable) return;
+  if (!hasN && !hasReliable && !hasSliced) return;
   if (target[valueKey] !== undefined) return;
   if (hasN) target[nKey] = incoming[nKey] as number;
   if (hasReliable) target[reliableKey] = incoming[reliableKey] as boolean;
+  if (hasSliced) target[slicedKey] = incoming[slicedKey] as boolean;
 }
 
 /** 发现助手抽到胜率：样本库或 wrReliable===false 不下伪分。 */
@@ -248,12 +279,32 @@ export class MetaStatsDb {
   private metricSources = new Map<string, MetaCardSources>();
   /** 最近一次成功解析（M-26：卡组 / 切片每次变化都会重读 meta-stats.json，一局两三次） */
   private lastLoaded: LoadedMeta | null = null;
+  /**
+   * 演示模式（D5）。关闭（默认）时内置 `_sample` 合成数不进可见视图：
+   * 云统计关掉宁可空着留换建议与胜率，也不拿伪造数字冒充真实统计——
+   * 靠一行「示例数据」小字挡不住用户当真。样本仍完整解析在 lastLoaded 里，随开关即时切换。
+   */
+  private demoMode = false;
+
+  /** 切换演示模式；实际变化时重建可见视图并返回 true（调用方据此抬 metaStatsRevision）。 */
+  setDemoMode(on: boolean): boolean {
+    const next = !!on;
+    if (this.demoMode === next) return false;
+    this.demoMode = next;
+    if (this.lastLoaded) this.restore(this.lastLoaded);
+    return true;
+  }
+
+  demoModeEnabled(): boolean {
+    return this.demoMode;
+  }
 
   /**
    * 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试。
    * 文件集（路径 + mtime + size）与上次成功加载一致时直接从记忆恢复，不再读盘解析。
    */
-  loadFromFiles(paths: string[]): void {
+  loadFromFiles(paths: string[], opts?: { demoMode?: boolean }): void {
+    if (opts?.demoMode !== undefined) this.demoMode = !!opts.demoMode;
     const signature = metaFilesSignature(paths);
     if (this.lastLoaded && this.lastLoaded.signature === signature) {
       this.restore(this.lastLoaded);
@@ -320,11 +371,20 @@ export class MetaStatsDb {
   }
 
   private restore(loaded: LoadedMeta): void {
-    this.cards = { ...loaded.cards };
-    this.byNorm = new Map(Object.entries(loaded.cards));
-    this.provenance = new Map(loaded.provenance);
+    // D5：演示模式关闭时，`_sample` 条目一律不进可见视图（仍保留在 lastLoaded 里，随开关即时恢复）
+    const hidden = (id: string): boolean =>
+      !this.demoMode && loaded.provenance.get(id) === 'sample';
+    const cards: Record<string, MetaCardStats> = {};
+    for (const [id, stats] of Object.entries(loaded.cards)) {
+      if (!hidden(id)) cards[id] = stats;
+    }
+    this.cards = cards;
+    this.byNorm = new Map(Object.entries(cards));
+    this.provenance = new Map([...loaded.provenance].filter(([id]) => !hidden(id)));
     this.metricSources = new Map(
-      [...loaded.metricSources].map(([id, sources]) => [id, { ...sources }]),
+      [...loaded.metricSources]
+        .filter(([id]) => !hidden(id))
+        .map(([id, sources]) => [id, { ...sources }]),
     );
   }
 

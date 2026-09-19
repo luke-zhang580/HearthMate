@@ -1,17 +1,14 @@
 /**
- * 悬浮层纯函数：抽牌概率、CORE_/VAN_ 归一、费用桶、链接键、meta 文案。
+ * 悬浮层纯函数：CORE_/VAN_ 归一、链接键、meta 文案。
  */
 import { currentState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
-import { stripSetPrefix } from '../../shared/cardId.js';
-import { atLeastOneDrawProb } from '../../shared/hypergeom.js';
+import { cardIdLookupKeys } from '../../shared/cardId.js';
 
 export {
   bgRound,
   cardLinkedToOpp,
-  chipLinkedToDeck,
   clampBodyZoom,
-  handChipAgeOld,
   oppCreatedLinkKeys,
   overlayMetaNum as metaNum,
   remainingDeckLinkKeys,
@@ -31,11 +28,9 @@ type MetaMetric = 'wr' | 'mullKeep' | 'mullWr';
 export function metaOf(cardId: string): MetaCardVM | undefined {
   const map = currentState()?.metaStats;
   if (!map) return undefined;
-  if (map[cardId]) return map[cardId];
-  const norm = stripSetPrefix(cardId);
-  if (map[norm]) return map[norm];
-  const withCore = `CORE_${norm}`;
-  if (map[withCore]) return map[withCore];
+  for (const key of cardIdLookupKeys(cardId)) {
+    if (Object.hasOwn(map, key)) return map[key];
+  }
   return undefined;
 }
 
@@ -45,12 +40,14 @@ export function metaSourceOf(
 ): 'sample' | 'local' | 'cloud' | undefined {
   const map = currentState()?.metaStatsSources;
   if (!map) return undefined;
-  const norm = stripSetPrefix(cardId);
-  const sources = map[cardId] ?? map[norm] ?? map[`CORE_${norm}`];
-  return sources?.[metric];
+  for (const key of cardIdLookupKeys(cardId)) {
+    const sources = Object.hasOwn(map, key) ? map[key] : undefined;
+    if (sources) return sources[metric];
+  }
+  return undefined;
 }
 
-export function constructedSliceSuffix(
+function constructedSliceSuffix(
   source: NonNullable<NonNullable<AppState['cloud']>['constructed']>,
 ): string {
   const bits: string[] = [];
@@ -63,7 +60,10 @@ export function constructedSliceSuffix(
   return bits.length ? ` · ${bits.join(' · ')}` : '';
 }
 
-export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): string {
+export function metaSampleSuffix(
+  metricSource?: 'sample' | 'local' | 'cloud',
+  opts?: { sliced?: boolean },
+): string {
   const state = currentState();
   if (metricSource === 'sample' || (metricSource == null && state?.metaStatsSample)) {
     return `\n${t('meta.sampleTag')}`;
@@ -77,12 +77,13 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
   const fetched = source.fetchedAt
     ? new Date(source.fetchedAt).toLocaleString(state?.lang || undefined)
     : '—';
+  const slice = opts?.sliced === false ? '' : constructedSliceSuffix(source);
   if (!source.aggregate && source.archetypeName) {
     return `\n${fmt('meta.cloudSourceArchetype', {
       source: source.source,
       archetype: source.archetypeName,
       matched: source.matchedCards ?? 0,
-      slice: constructedSliceSuffix(source),
+      slice,
       format: source.format,
       rank: source.rank,
       time: source.time,
@@ -92,7 +93,7 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
   }
   return `\n${fmt('meta.cloudSource', {
     source: source.source,
-    slice: constructedSliceSuffix(source),
+    slice,
     format: source.format,
     rank: source.rank,
     time: source.time,
@@ -100,23 +101,6 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
     fetched,
   })}`;
 }
-
-export function drawCumHint(N: number, r: number): string {
-  if (N <= 0 || r <= 0) return '';
-  const p2 = Math.round(atLeastOneDrawProb(r, N, 2) * 100);
-  const p3 = Math.round(atLeastOneDrawProb(r, N, 3) * 100);
-  return `${fmt('overlay.drawWithin', { k: 2, p: p2 })} · ${fmt('overlay.drawWithin', { k: 3, p: p3 })}`;
-}
-
-export const COST_BUCKETS: { label: string; min: number; max: number }[] = [
-  { label: '0-1', min: 0, max: 1 },
-  { label: '2', min: 2, max: 2 },
-  { label: '3', min: 3, max: 3 },
-  { label: '4', min: 4, max: 4 },
-  { label: '5', min: 5, max: 5 },
-  { label: '6', min: 6, max: 6 },
-  { label: '7+', min: 7, max: 99 },
-];
 
 /** 影响值色阶：正绿 / 负红 / 零中性 */
 export function arenaImpactTone(n: number): 'impact-pos' | 'impact-neg' | 'impact-mid' {

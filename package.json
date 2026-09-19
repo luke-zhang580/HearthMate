@@ -10,7 +10,7 @@
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
     "build": "npm run clean && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.main.prod.json && tsc -p tsconfig.renderer.json && npm run typecheck:dts && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs",
-    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.test.json",
+    "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.main.test.json && tsc -p tsconfig.renderer.test.json && node scripts/write-esm-marker.mjs .test-dist/renderer/js",
     "typecheck:renderer": "tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.renderer.json --noEmit",
     "typecheck:dts": "tsc -p tsconfig.dts.json",
     "start": "npm run build && node scripts/sidecar-dev.mjs && node scripts/start-electron.mjs",
@@ -27,12 +27,13 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build:genpool": "node scripts/build-genpool.mjs",
+    "build:cards-snapshot": "node scripts/build-cards-snapshot.mjs",
     "replay": "node dist/main/tools/replay.js",
     "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
     "refresh-archetypes": "npm run build && node dist/main/tools/refreshArchetypes.js",
     "extract-firestone": "npm run build && node dist/main/tools/extractFirestone.js",
-    "build:sidecar": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dist",
-    "build:sidecar:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1 -OutputPath build/sidecar-dev",
+    "build:sidecar": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dist",
+    "build:sidecar:dev": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dev",
     "dist": "npm run build && npm run build:sidecar && electron-builder --win"
   },
   "build": {
@@ -86,6 +87,7 @@
     "electron-builder": "^26.15.3",
     "eslint": "^10.8.1",
     "globals": "^17.11.0",
+    "happy-dom": "20.14.5",
     "prettier": "^3.9.6",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.67.0"

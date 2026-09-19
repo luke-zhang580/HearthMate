@@ -2,6 +2,7 @@
  * 悬浮层定位 / 缩放 / 拖拽 / 鼠标穿透。
  */
 import { currentState as liveState } from './shared/context.js';
+import { hideTip, showTipAtPoint } from './ui/tip.js';
 import { clampBodyZoom } from './overlayMath.js';
 import {
   bodyZoomFromMeasure,
@@ -25,9 +26,9 @@ import type {
 } from '../../shared/types.js';
 
 /** 可拖拽位置键：像素键与比例键在类型层分开（O-12），commitDrag 按键类型产出对应量纲 */
-export type DragPosKey = OverlayPixelPosKey | OverlayRatioPosKey;
+type DragPosKey = OverlayPixelPosKey | OverlayRatioPosKey;
 
-export interface OverlayFrameHost {
+interface OverlayFrameHost {
   soloPanel: string | null;
   api: OverlayApi;
   deckPanel: HTMLElement;
@@ -111,7 +112,7 @@ export function applySize(panel: HTMLElement, size: { w: number; h: number }, to
 }
 
 /** 内容区自然高度（首尾子元素跨度 + 上下内边距）。scrollHeight 不会小于容器高，不能用于"内容比面板矮"的场景 */
-export function measureContentH(body: HTMLElement): number {
+function measureContentH(body: HTMLElement): number {
   const first = body.firstElementChild as HTMLElement | null;
   const last = body.lastElementChild as HTMLElement | null;
   if (!first || !last) return 0;
@@ -168,12 +169,12 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
   for (const f of fixes) f.panel.style.setProperty('--body-zoom', f.z.toFixed(3));
 }
 
-export function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
+function fitBodyZoom(panel: HTMLElement, explicitH: boolean): void {
   fitBodiesZoom([{ panel, explicitH }]);
 }
 
 /** 单源：shared/overlay.overlayPanelZoomKey */
-export function panelZoomKey(panel: HTMLElement, explicitH: boolean): string {
+function panelZoomKey(panel: HTMLElement, explicitH: boolean): string {
   const s = liveState()?.settings;
   return overlayPanelZoomKey({
     explicitH,
@@ -201,7 +202,7 @@ export function enqueueZoom(
 }
 
 /** 卡图异步 load 后合并到下一帧再测缩放（load 不冒泡，用捕获） */
-export function scheduleFitFromLoad(panel: HTMLElement): void {
+function scheduleFitFromLoad(panel: HTMLElement): void {
   if (panel.classList.contains('hidden')) return;
   zoomDirty.add(panel);
   if (zoomRaf) return;
@@ -237,7 +238,7 @@ export function bindBodyLoadRefit(panel: HTMLElement): void {
 }
 
 /* ---------- 拖拽 / 拉伸 / 鼠标穿透 ---------- */
-export function setIgnore(ignore: boolean): void {
+function setIgnore(ignore: boolean): void {
   // 独立窗口不走鼠标穿透
   if (ui.soloPanel) return;
   const locked = !!liveState()?.settings.clickThroughLocked;
@@ -263,7 +264,7 @@ export function syncClickThroughLock(locked: boolean): void {
 }
 
 /** 以指针捕获开始拖拽：指针移出窗口仍持续收到 move/up，不会卡在拖拽态 */
-export function startDrag(
+function startDrag(
   panel: HTMLElement,
   key: DragPosKey,
   captureEl: HTMLElement,
@@ -297,8 +298,21 @@ export function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLEleme
 }
 
 export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlaySizeOpp'): void {
-  const grip = document.createElement('div');
-  grip.className = 'resize-grip';
+  // §6.1 槽⑧：HTML 里已有常驻 `.resize-grip`（内含 i-resize），复用它作把手；
+  // 旧 HTML / 独立面板窗缺节点时退回原来的「运行期造一个」路径。
+  const existing = panel.querySelector<HTMLElement>(':scope > .resize-grip');
+  const grip = existing ?? document.createElement('div');
+  if (!existing) {
+    grip.className = 'resize-grip';
+    grip.setAttribute('aria-hidden', 'true');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ic xs');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#i-resize');
+    svg.append(use);
+    grip.append(svg);
+  }
   grip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -321,10 +335,10 @@ export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlay
       captureEl: grip,
     };
   });
-  panel.append(grip);
+  if (!existing) panel.append(grip);
 }
 
-export function releaseCapture(pointerId?: number, captureEl?: HTMLElement): void {
+function releaseCapture(pointerId?: number, captureEl?: HTMLElement): void {
   if (pointerId == null || !captureEl) return;
   try {
     captureEl.releasePointerCapture(pointerId);
@@ -334,7 +348,7 @@ export function releaseCapture(pointerId?: number, captureEl?: HTMLElement): voi
 }
 
 /** 提交拖拽（保存位置）。pointerup / blur / 丢失 up 的自愈路径统一走这里，幂等 */
-export function commitDrag(): void {
+function commitDrag(): void {
   if (!drag) return;
   const { el, key, pointerId, captureEl } = drag;
   drag = null;
@@ -353,7 +367,7 @@ export function commitDrag(): void {
 }
 
 /** 提交拉伸（保存尺寸），与 commitDrag 同为统一出口 */
-export function commitResize(): void {
+function commitResize(): void {
   if (!resize) return;
   const { el, key, hTouched, pointerId, captureEl } = resize;
   resize = null;
@@ -367,15 +381,30 @@ export function commitResize(): void {
   void ui.api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
 }
 
-export function commitPointerOps(): void {
+function commitPointerOps(): void {
   commitDrag();
   commitResize();
 }
 
-export function updateIgnoreAt(x: number, y: number): void {
+function updateIgnoreAt(x: number, y: number): void {
   lastPointer = { x, y };
   const el = document.elementFromPoint(x, y);
   setIgnore(!el?.closest(OVERLAY_IGNORE_CLOSEST_SEL));
+}
+
+/**
+ * 锁定穿透态的「按住 Alt 看解释」（docs/12 §4.3：锁定后计数器解释 / 奥秘触发说明 /
+ * 云端样本量完全不可见）。
+ *
+ * 锁定时窗口整体 `setIgnoreMouseEvents(true, { forward: true })`，只有 mousemove 会被
+ * 转发进来，hover 事件委托整条失效。所以这里从转发事件上读 altKey，按坐标直接命中
+ * 带 data-tip 的节点。未锁定时不接管：那时 hover 本来就能用，多一条路只会打架。
+ */
+function updateAltTip(altKey: boolean, x: number, y: number): void {
+  if (ui.soloPanel) return;
+  if (!liveState()?.settings.clickThroughLocked) return;
+  if (altKey) showTipAtPoint(x, y);
+  else hideTip();
 }
 
 function bindOverlayPointerChrome(): void {
@@ -418,12 +447,14 @@ function bindOverlayPointerChrome(): void {
       return;
     }
     updateIgnoreAt(e.clientX, e.clientY);
+    updateAltTip(e.altKey, e.clientX, e.clientY);
   });
 
   // 兜底：仅收到转发 mouse-move 的穿透场景下，穿透开关仍能切换（setIgnore 幂等去重）
   document.addEventListener('mousemove', (e) => {
     if (drag || resize) return;
     updateIgnoreAt(e.clientX, e.clientY);
+    updateAltTip(e.altKey, e.clientX, e.clientY);
   });
 
   // up / cancel / 窗口失焦：统一提交，杜绝拖拽态残留

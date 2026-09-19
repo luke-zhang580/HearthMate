@@ -2,10 +2,10 @@
 export const EXTRA_WIN_MIN_WIDTH = 240;
 export const EXTRA_WIN_MIN_HEIGHT = 300;
 /** 设置里未存宽高时的缺省尺寸 */
-export const EXTRA_PANEL_DEFAULT_WIDTH = 300;
-export const EXTRA_PANEL_DEFAULT_HEIGHT = 600;
+const EXTRA_PANEL_DEFAULT_WIDTH = 300;
+const EXTRA_PANEL_DEFAULT_HEIGHT = 600;
 
-export interface WorkArea {
+interface WorkArea {
   x: number;
   y: number;
   width: number;
@@ -35,7 +35,7 @@ export function fitBoundsToWorkArea(
   };
 }
 
-export interface ExtraPanelSavedBounds {
+interface ExtraPanelSavedBounds {
   x: number;
   y: number;
   w: number;
@@ -101,25 +101,6 @@ export function overlayBoundsMatchWorkArea(
     current.width === wa.width &&
     current.height === wa.height
   );
-}
-
-/** 炉石主窗口中心 JSON（PowerShell ConvertTo-Json）；非法则不跟屏 */
-export function parseHsWindowCenter(raw: string): { x: number; y: number } | undefined {
-  try {
-    const point = JSON.parse(raw.trim()) as { x?: unknown; y?: unknown };
-    const x = Number(point.x);
-    const y = Number(point.y);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
-    return { x, y };
-  } catch {
-    return undefined;
-  }
-}
-
-export function hsWindowCenterKnown(
-  center: { x: number; y: number } | null | undefined,
-): center is { x: number; y: number } {
-  return !!center;
 }
 
 export const EXTRA_PANEL_BOUNDS_SAVE_MS = 500;

@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 /**
  * 原子写文件：先写入同目录临时文件，再 rename 覆盖目标。
@@ -16,6 +16,12 @@ const RENAME_RETRY_BASE_DELAY_MS = 5;
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EEXIST', 'EBUSY']);
 const READ_MAX_ATTEMPTS = 3;
 const RETRYABLE_READ_CODES = new Set(['EIO', 'EPERM', 'EACCES', 'EBUSY']);
+
+/** 文件不存在（首次使用）；其它 I/O（EACCES / EIO / EISDIR）必须当读失败，不能当成空库。 */
+export function isNotFoundError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException)?.code === 'ENOENT';
+}
+
 /** 同一目标最多保留的 .corrupt-* 备份数；超出删最旧（L-27：每次启动多一份无上限） */
 export const CORRUPT_BACKUP_KEEP = 5;
 /** 启动期清理：不属于本进程、且超过此年龄的 .tmp 残留才删（避免误删并行进程正在写的文件） */
@@ -39,7 +45,24 @@ function fsyncBestEffort(fd: number): void {
   }
 }
 
-export function writeFileAtomic(file: string, data: string | Buffer): void {
+/**
+ * 原子写的耐久性档位（M6）。
+ *
+ * `fsync: false` 只省掉三次 fsync（tmp / 目标 / 目录），**rename 仍然是原子的**——
+ * 崩溃时最坏是回到上一份完整内容，绝不会出现半截 JSON。设置这类「丢最后一次改动
+ * 无所谓、但每次拖动面板都要写一遍」的存储用它；战绩 / 竞技场这类不可再生的记录
+ * 保持默认 fsync。
+ */
+interface AtomicWriteOptions {
+  fsync?: boolean;
+}
+
+export function writeFileAtomic(
+  file: string,
+  data: string | Buffer,
+  opts: AtomicWriteOptions = {},
+): void {
+  const durable = opts.fsync !== false;
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(
@@ -48,11 +71,13 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
   );
   try {
     fs.writeFileSync(tmp, data);
-    const tmpFd = fs.openSync(tmp, 'r+');
-    try {
-      fsyncBestEffort(tmpFd);
-    } finally {
-      fs.closeSync(tmpFd);
+    if (durable) {
+      const tmpFd = fs.openSync(tmp, 'r+');
+      try {
+        fsyncBestEffort(tmpFd);
+      } finally {
+        fs.closeSync(tmpFd);
+      }
     }
     for (let attempt = 1; ; attempt++) {
       try {
@@ -65,26 +90,28 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
         }
       }
     }
-    try {
-      // rename 已是提交点；之后的耐久性增强一律 best-effort，不能把已成功提交误报失败。
-      const finalFd = fs.openSync(file, 'r+');
+    if (durable) {
       try {
-        fsyncBestEffort(finalFd);
-      } finally {
-        fs.closeSync(finalFd);
+        // rename 已是提交点；之后的耐久性增强一律 best-effort，不能把已成功提交误报失败。
+        const finalFd = fs.openSync(file, 'r+');
+        try {
+          fsyncBestEffort(finalFd);
+        } finally {
+          fs.closeSync(finalFd);
+        }
+      } catch {
+        /* 新目标已原子提交；调用方不得据此回滚内存到旧值 */
       }
-    } catch {
-      /* 新目标已原子提交；调用方不得据此回滚内存到旧值 */
-    }
-    try {
-      const dirFd = fs.openSync(dir, 'r');
       try {
-        fsyncBestEffort(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
+        const dirFd = fs.openSync(dir, 'r');
+        try {
+          fsyncBestEffort(dirFd);
+        } finally {
+          fs.closeSync(dirFd);
+        }
+      } catch {
+        /* Windows 可能不允许打开目录句柄；文件本身已 fsync */
       }
-    } catch {
-      /* Windows 可能不允许打开目录句柄；文件本身已 fsync */
     }
   } catch (e) {
     try {
@@ -97,15 +124,35 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
 }
 
 /** 原子写 JSON。indent 传入 JSON.stringify 的第三参（默认紧凑）。 */
-export function writeJsonAtomic(file: string, value: unknown, indent?: number | string): void {
-  writeFileAtomic(file, JSON.stringify(value, null, indent));
+export function writeJsonAtomic(
+  file: string,
+  value: unknown,
+  indent?: number | string,
+  opts?: AtomicWriteOptions,
+): void {
+  writeFileAtomic(file, JSON.stringify(value, null, indent), opts);
+}
+
+/** 异步原子写 JSON（M6 设置合并落盘、D6 卡库缓存都走这条；大文件不再在主线程同步序列化 + 写盘） */
+export async function writeJsonAtomicAsync(
+  file: string,
+  value: unknown,
+  indent?: number | string,
+  opts?: AtomicWriteOptions,
+): Promise<void> {
+  await writeFileAtomicAsync(file, JSON.stringify(value, null, indent), opts);
 }
 
 /**
  * 异步原子写（D-16）：大文件（云缓存可达 16 MB）不再在主线程同步写；
  * rename 退避用真正的定时器而非阻塞等待。语义与 writeFileAtomic 相同：失败保留旧目标。
  */
-export async function writeFileAtomicAsync(file: string, data: string | Buffer): Promise<void> {
+export async function writeFileAtomicAsync(
+  file: string,
+  data: string | Buffer,
+  opts: AtomicWriteOptions = {},
+): Promise<void> {
+  const durable = opts.fsync !== false;
   const fsp = fs.promises;
   const dir = path.dirname(file);
   await fsp.mkdir(dir, { recursive: true });
@@ -117,11 +164,13 @@ export async function writeFileAtomicAsync(file: string, data: string | Buffer):
     const handle = await fsp.open(tmp, 'w');
     try {
       await handle.writeFile(data);
-      try {
-        await handle.sync();
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBADF') throw e;
+      if (durable) {
+        try {
+          await handle.sync();
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code;
+          if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBADF') throw e;
+        }
       }
     } finally {
       await handle.close();
@@ -201,7 +250,11 @@ export const BACKUP_USER_DATA_FILES = [
   'meta-stats.json',
   'archetypes.json',
   'http-overlay.token',
+  'cloud-endpoints.json',
 ] as const;
+/** 需要整树复制的用户资源（皮肤底图等）；相对 userData 的单层目录名 */
+export const BACKUP_USER_DATA_TREES = ['skins'] as const;
+export const BACKUP_MANIFEST_FORMAT = 2;
 // 注：旧版备份包里可能还有 history-wiped-v1（已删除的首启清洗标记）；不在白名单内即被忽略，无需特判。
 
 /** ISO 时间戳改成目录名安全片段 */
@@ -230,13 +283,16 @@ export function backupCopyUserDataFiles(
   io: {
     exists: (p: string) => boolean;
     copy: (src: string, dest: string) => void;
+    mkdir?: (p: string) => void;
   },
 ): string[] {
   const copied: string[] = [];
   for (const name of names) {
-    const src = userDataFile(userData, name);
+    const src = backupJoin(userData, name);
     if (!io.exists(src)) continue;
-    io.copy(src, userDataFile(destDir, name));
+    const dest = backupJoin(destDir, name);
+    io.mkdir?.(path.dirname(dest));
+    io.copy(src, dest);
     copied.push(name);
   }
   return copied;
@@ -245,16 +301,33 @@ export function backupCopyUserDataFiles(
 export const BACKUP_MANIFEST_NOTE =
   'Integration secrets use machine-bound safeStorage and may require re-entry.';
 
+interface BackupManifestEntry {
+  name: string;
+  bytes: number;
+  sha256: string;
+}
+
+export function backupDigestOf(name: string, data: Buffer): BackupManifestEntry {
+  return { name, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+}
+
+export function backupFileDigest(name: string, file: string): BackupManifestEntry {
+  return backupDigestOf(name, fs.readFileSync(file));
+}
+
 export function backupManifestJson(opts: {
   version: string;
   createdAt: string;
   files: readonly string[];
+  entries?: readonly BackupManifestEntry[];
 }): string {
   return `${JSON.stringify(
     {
+      format: BACKUP_MANIFEST_FORMAT,
       version: opts.version,
       createdAt: opts.createdAt,
       files: opts.files,
+      ...(opts.entries ? { entries: opts.entries } : {}),
       note: BACKUP_MANIFEST_NOTE,
     },
     null,
@@ -281,6 +354,45 @@ export function backupIpcFailed(): { ok: false; copied: string[]; error: 'write'
   return { ok: false, copied: [], error: 'write' };
 }
 
+/** 备份目录名前缀（backupDestDir 的产物） */
+const BACKUP_DIR_PREFIX = 'hearthmate-backup-';
+
+/** 目录名是否是本应用产出的备份包 */
+export function isBackupDirName(name: string): boolean {
+  return name.startsWith(BACKUP_DIR_PREFIX);
+}
+
+/**
+ * 恢复入口的候选（M8）：userData 里的 `.corrupt-<ts>` 残留（设置/战绩损坏时自动留下的
+ * 原件）按「目标文件 → 备份文件名（新→旧）」归类。此前这些文件只在磁盘上躺着，
+ * 界面上没有任何入口，用户无从知道「我的战绩其实还在」。
+ */
+export function listCorruptBackups(
+  userData: string,
+  readdir: (p: string) => string[] = (p) => fs.readdirSync(p),
+): { target: string; backups: string[] }[] {
+  let names: string[];
+  try {
+    names = readdir(userData);
+  } catch {
+    return [];
+  }
+  const byTarget = new Map<string, { name: string; ts: number }[]>();
+  for (const name of names) {
+    const m = /^(.+)\.corrupt-(\d+)$/.exec(name);
+    if (!m) continue;
+    const list = byTarget.get(m[1]) ?? [];
+    list.push({ name, ts: Number(m[2]) });
+    byTarget.set(m[1], list);
+  }
+  return [...byTarget.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([target, list]) => ({
+      target,
+      backups: list.sort((a, b) => b.ts - a.ts).map((e) => e.name),
+    }));
+}
+
 /**
  * 从备份目录恢复到空/目标 userData：只拷白名单文件（旧版备份包里多出的文件，如已废弃的
  * history-wiped-v1 标记，一律不搬）。IO 可注入，测试不启 Electron。
@@ -303,6 +415,62 @@ export function userDataFile(userData: string, fileName: string): string {
     throw new Error('userData fileName must be a single path segment');
   }
   return path.join(userData, fileName);
+}
+
+/** 用户目录下的相对路径（备份皮肤树用）；拒绝 `.` / `..` 与绝对路径。 */
+function userDataRel(userData: string, rel: string): string {
+  const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error('userData rel must be a safe relative path');
+  }
+  const dest = path.resolve(userData, ...parts);
+  const root = path.resolve(userData);
+  if (dest !== root && !dest.startsWith(root + path.sep)) {
+    throw new Error('userData rel escapes userData');
+  }
+  return dest;
+}
+
+export function backupJoin(root: string, name: string): string {
+  return name.includes('/') || name.includes('\\')
+    ? userDataRel(root, name)
+    : userDataFile(root, name);
+}
+
+/** 复制 userData 下的一棵目录树；返回 POSIX 相对路径。缺目录跳过。 */
+export function backupCopyUserDataTree(
+  relDir: string,
+  userData: string,
+  destDir: string,
+  io: {
+    exists: (p: string) => boolean;
+    stat: (p: string) => { isDirectory(): boolean; isFile(): boolean };
+    readdir: (p: string) => string[];
+    mkdir: (p: string) => void;
+    copy: (src: string, dest: string) => void;
+  },
+): string[] {
+  const copied: string[] = [];
+  const walk = (rel: string): void => {
+    const src = userDataRel(userData, rel);
+    if (!io.exists(src)) return;
+    const st = io.stat(src);
+    if (st.isDirectory()) {
+      io.mkdir(userDataRel(destDir, rel));
+      for (const name of io.readdir(src)) {
+        if (name === '.' || name === '..') continue;
+        walk(`${rel}/${name}`);
+      }
+      return;
+    }
+    if (!st.isFile()) return;
+    const dest = userDataRel(destDir, rel);
+    io.mkdir(path.dirname(dest));
+    io.copy(src, dest);
+    copied.push(rel.replace(/\\/g, '/'));
+  };
+  walk(relDir.replace(/\\/g, '/'));
+  return copied;
 }
 
 /** 用户目录优先、安装包 data/ 兜底；fileName 必须是单层文件名 */
@@ -394,7 +562,7 @@ function readJsonSafe<T>(
 
 const isPlainObject = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
 
-export interface ReadJsonArrayOptions<T> extends ReadJsonOptions {
+interface ReadJsonArrayOptions<T> extends ReadJsonOptions {
   /**
    * 元素级清洗：返回 null 的元素视为损坏元素（D-02）。有任何元素被丢弃时：
    * 先把原文件复制为 .corrupt-<ts>，再按 rewrite 决定是否用清洗后的数组原子重写原文件，
@@ -511,4 +679,56 @@ export function pruneCorruptBackups(file: string, keep = CORRUPT_BACKUP_KEEP): s
     }
   }
   return removed;
+}
+
+/* ───────────────────── 数据恢复入口（M8） ───────────────────── */
+
+interface RestoreConfirmDialogOpts {
+  type: 'warning';
+  buttons: string[];
+  defaultId: number;
+  cancelId: number;
+  title: string;
+  message: string;
+  detail: string;
+  noLink: true;
+}
+
+/** 恢复是整份覆盖，默认落在「取消」上 */
+export function restoreConfirmDialogOpts(
+  t: (key: string, fallback: string) => string,
+): RestoreConfirmDialogOpts {
+  return {
+    type: 'warning',
+    buttons: [t('dialog.restore.confirm', '覆盖并恢复'), t('dialog.restore.cancel', '取消')],
+    defaultId: 1,
+    cancelId: 1,
+    title: t('dialog.restore.title', '从备份恢复'),
+    message: t('dialog.restore.message', '确定要用该备份覆盖当前数据吗？'),
+    detail: t(
+      'dialog.restore.detail',
+      '战绩、卡组库、设置等将被备份里的版本整份替换，当前数据不再保留。恢复后需要重启 HearthMate 才会生效。',
+    ),
+    noLink: true,
+  };
+}
+
+export function restoreConfirmed(response: number): boolean {
+  return response === 0;
+}
+
+export function restoreOk(restored: string[]): { ok: true; restored: string[] } {
+  return { ok: true, restored };
+}
+
+export function restoreCanceled(): { ok: false; error: 'cancel' } {
+  return { ok: false, error: 'cancel' };
+}
+
+export function restoreNotFound(): { ok: false; error: 'empty' } {
+  return { ok: false, error: 'empty' };
+}
+
+export function restoreFailed(): { ok: false; error: 'write' } {
+  return { ok: false, error: 'write' };
 }

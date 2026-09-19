@@ -8,10 +8,7 @@ export {
   type OverlayConstructedHost,
   type OverlayFpKey,
 } from './overlayConstructed/state.js';
-export {
-  drawStatsSection,
-  renderDeckPanel,
-  patchDeckPanelValues,
-} from './overlayConstructed/deck.js';
-export { renderHandMarks, renderOppPanel } from './overlayConstructed/opp.js';
+export { renderDeckPanel, patchDeckPanelValues } from './overlayConstructed/deck.js';
+export { renderOppPanel } from './overlayConstructed/opp.js';
 export { renderArenaDraftPanel } from './overlayConstructed/arena.js';
+export { renderMulliganStage } from './overlayConstructed/mulligan.js';

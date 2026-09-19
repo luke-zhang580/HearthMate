@@ -2,15 +2,25 @@
  * IPC 通道登记：业务 handler 从 main.ts 抽出，ACL 仍走 mainIpc.handleIpc/onIpc。
  */
 import { app, clipboard, dialog, nativeImage, shell } from 'electron';
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { WebContents } from 'electron';
+import type {
+  BrowserWindow,
+  MessageBoxOptions,
+  MessageBoxReturnValue,
+  OpenDialogOptions,
+  OpenDialogReturnValue,
+  SaveDialogOptions,
+  SaveDialogReturnValue,
+  WebContents,
+} from 'electron';
 import type { AppContext, AppStateWire } from './mainContext';
 import type { AppState } from './types';
 import type { ArenaOfferVM, ArenaStatBundle } from './arenaPickScore';
 import type { ArenaCardCloudStat } from './cloudStats';
 import { handleIpc, ipcSenderRole, onIpc } from './mainIpc';
-import { CardsDb, STANDARD_SETS, cardDetailsDynamic, cardDetailsPayload } from './cards';
+import { CardsDb, cardDetailsDynamic, cardDetailsPayload } from './cards';
 import { analyzeDeck } from './deckAnalysis';
 import { deckHeroClassFromDbf, deckLibDisplayName } from './deckLibrary';
 import {
@@ -21,8 +31,19 @@ import {
   playedToDeckCards,
   preferredDeckstring,
 } from './deckstring';
+import { ensureHsLogConfig } from './mainBoot/bootEnv';
 import { normalizeLang } from './i18n';
-import { retryPendingArenaDecks } from './arenaDeckSync';
+import { redactSettings } from './settingsSchema';
+import {
+  LOG_DIR_NAME,
+  diagnosticsCanceled,
+  diagnosticsDirName,
+  diagnosticsEnvironmentText,
+  diagnosticsFailed,
+  diagnosticsOk,
+  redactLogText,
+} from './logFile';
+import { retryPendingArenaDecksFor } from './arenaDeckSync';
 import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
 import { arenaCurrentOffer } from './arenaPickScore';
 import { arenaRunsView } from './arenaRuns';
@@ -33,6 +54,7 @@ import {
   clearMatchesConfirmed,
   clearMatchesDialogOpts,
   runClearMatches,
+  runClearMatchesAfterFlush,
 } from './matchesClear';
 import {
   officialPremiumImageShouldFetch,
@@ -46,12 +68,16 @@ import {
   settingsPatchHasAny,
   settingsPatchHasKey,
   settingsPatchHotkeyChanged,
+  settingsPatchIsGeometryOnly,
   settingsPatchShouldScheduleUpdates,
   settingsPatchStreamerFlush,
   SETTINGS_OBS_SYNC_KEYS,
   SETTINGS_TWITCH_SYNC_KEYS,
   SETTINGS_HTTP_OVERLAY_SYNC_KEYS,
   SETTINGS_CLOUD_SYNC_KEYS,
+  SETTINGS_HOTKEY_KEYS,
+  SETTINGS_PROXY_SYNC_KEYS,
+  SETTINGS_TRAY_MENU_KEYS,
 } from './settingsSchema';
 import {
   parseArenaModePayload,
@@ -62,6 +88,8 @@ import {
   parseMatchFilter,
   parseMatchKey,
   parseMatchNotePayload,
+  parseIncludeArchived,
+  parseCsvExportOpts,
   parseMatchPageQuery,
   parseOverlayIgnore,
   parsePremium,
@@ -74,8 +102,12 @@ import {
   matchesCsvSaveDialogOpts,
   saveDialogFilePath,
   openDialogDir,
+  CARD_DETAILS_FETCH_MAX,
+  CARD_DETAILS_FETCH_WINDOW_MS,
+  RateLimiter,
   ipcCaughtError,
   ipcOk,
+  ipcOkApplied,
   ipcErr,
   ipcImportResult,
   ipcCanceled,
@@ -95,6 +127,9 @@ import {
   ipcHasDeckCode,
   shareImageRejectReason,
   ipcSenderIsMain,
+  parseFocusMainTarget,
+  parseOverlayNotice,
+  parseSkinExportPayload,
 } from './ipcSchema';
 import {
   encodeHttpOverlayTokenForDisk,
@@ -110,21 +145,43 @@ import {
   syncExtraWindows,
   updateOverlayVisibility,
 } from './mainWindows';
+import { showMainWindow } from './mainShell';
+import {
+  SKIN_IMAGE_EXTS,
+  checkSkinImage,
+  cleanupSkinCurrentExcept,
+  isSkinImportName,
+  skinBgUniqueDest,
+  skinCurrentDir,
+  skinExportFileName,
+  toFileUrl,
+} from './skinFiles';
 import {
   BACKUP_USER_DATA_FILES,
+  BACKUP_USER_DATA_TREES,
   backupCopyUserDataFiles,
+  backupCopyUserDataTree,
   backupDestDir,
   backupDirStamp,
+  backupFileDigest,
   backupIpcCanceled,
   backupIpcFailed,
   backupIpcOk,
+  backupJoin,
   backupManifestJson,
   backupOpenDialogOpts,
+  restoreCanceled,
+  restoreConfirmDialogOpts,
+  restoreConfirmed,
+  restoreFailed,
+  restoreNotFound,
+  restoreOk,
+  restoreUserDataFiles,
   backupStagingDir,
   relatedCardsJsonPaths,
   writeFileAtomic,
 } from './fsSafe';
-import { matchRecordKey, matchesToCsv } from './stats';
+import { matchRecordKey, matchesFilter, matchesToCsv } from './stats';
 import { matchPageFilterOf, matchPagePayload } from './matchRecord';
 import { visibleMatchRecords } from './streamerMode';
 import { hsLogsDirKnown, resolveHsLogsDir } from './hsPath';
@@ -155,6 +212,8 @@ export interface MainIpcHost {
   createTray(): void;
   registerOverlayHotkey(): void;
   syncTray(): void;
+  /** 托盘菜单勾选态（悬浮层 / 锁定穿透）随设置刷新 */
+  syncTrayMenu(): void;
   applyAutoLaunch(): void;
   syncClipboardWatch(): void;
   scheduleUpdateCheck(): void;
@@ -162,6 +221,8 @@ export interface MainIpcHost {
   syncTwitchBot(): void;
   syncHttpOverlay(): void;
   syncCloudStats(): void;
+  /** 代理设置变更后重配 session（M4） */
+  applyProxySettings(): Promise<void>;
   syncMemoryReader(): void;
   bundledDataFiles(fileName: string): string[];
   streamerMaskLabels(): {
@@ -182,6 +243,35 @@ export interface MainIpcHost {
  * 通道登记入口（M-17）：按所有权拆成若干注册函数，每个函数只碰自己那组 ctx 字段。
  * 竞技场（registerArenaIpc）与战棋模拟（registerBgIpc）的 handler 分别由竞技场 / 战棋模块维护。
  */
+/**
+ * 「有主窗就当父窗、没有就不传」——此前在 8 个 handler 里各写了一遍同样的三元。
+ * 模态父窗只关系到对话框是否随主窗置中/置顶，收成一处即可（审阅 §1.3 重复项）。
+ */
+/** get-card-details 的外联限流器（进程级，跨窗口共用一个预算） */
+const cardDetailsFetchLimiter = new RateLimiter(
+  CARD_DETAILS_FETCH_WINDOW_MS,
+  CARD_DETAILS_FETCH_MAX,
+);
+
+function dialogParent(): BrowserWindow | undefined {
+  return nativeDialogParent(mainWin);
+}
+
+function showOpenDialogOnMain(opts: OpenDialogOptions): Promise<OpenDialogReturnValue> {
+  const parent = dialogParent();
+  return parent ? dialog.showOpenDialog(parent, opts) : dialog.showOpenDialog(opts);
+}
+
+function showSaveDialogOnMain(opts: SaveDialogOptions): Promise<SaveDialogReturnValue> {
+  const parent = dialogParent();
+  return parent ? dialog.showSaveDialog(parent, opts) : dialog.showSaveDialog(opts);
+}
+
+function showMessageBoxOnMain(opts: MessageBoxOptions): Promise<MessageBoxReturnValue> {
+  const parent = dialogParent();
+  return parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts);
+}
+
 export function registerAppIpc(host: MainIpcHost): void {
   registerCoreIpc(host);
   registerDeckIpc(host);
@@ -191,6 +281,8 @@ export function registerAppIpc(host: MainIpcHost): void {
   registerShellIpc(host);
   registerBgIpc(host);
   registerExportIpc(host);
+  registerSkinIpc(host);
+  registerOverlayBridgeIpc(host);
 }
 
 /** 状态快照 / 就绪信号 / 语言 / 设置补丁（写：settings、i18n、托盘、悬浮层可见性） */
@@ -207,14 +299,17 @@ function registerCoreIpc(host: MainIpcHost): void {
 
   handleIpc('set-lang', (_e, lang: unknown) => {
     // 白名单归一化：非法值回退默认语言，不抛异常、不拼路径
+    const safe = normalizeLang(lang);
     try {
-      applyLanguage(host, normalizeLang(lang));
-      return ipcOk();
+      host.ctx.settings.set({ lang: safe });
     } catch (error) {
       // settings 读失败会话 / 加密不可用时 set 会抛：不能让渲染层拿到未处理拒绝（M-07）
       console.warn('[settings] set-lang failed', error);
       return ipcWrite();
     }
+    return ipcOkApplied(
+      runSettingsSideEffects([['applyLanguage', () => applyLanguage(host, safe)]]),
+    );
   });
 
   handleIpc('set-setting', (e, rawPatch: Record<string, unknown>) => {
@@ -229,21 +324,21 @@ function registerCoreIpc(host: MainIpcHost): void {
     // P2-33 第一段：只有「设置本身没写成」才回 ipcWrite（渲染层据此闪「保存失败」）。
     // settings.set 在 save() 抛错时已回滚内存并 rethrow，所以这一段的异常确实等于没落盘。
     try {
-      if (settingsPatchHasKey(patch, 'lang')) {
-        // lang 经 set-setting 写入也要触发 i18n / 托盘 / 卡库副作用（M-06），与 set-lang 同一条路
-        const { lang, ...rest } = patch;
-        applyLanguage(host, normalizeLang(lang));
-        if (settingsPatchEmpty(rest)) return ipcOk();
-        host.ctx.settings.set(rest);
-      } else {
-        host.ctx.settings.set(patch);
-      }
+      // A02：含 lang 的补丁也只落盘一次。语言副作用（字典/托盘/卡库）进隔离执行器，
+      // 不得先 set({lang}) 再 set(rest)，否则第二次失败会留下半份设置却回 ipcWrite。
+      // M6：纯几何补丁（面板拖动 / 缩放）走合并写，不在拖动路径上同步写盘 + fsync
+      if (settingsPatchIsGeometryOnly(patch)) host.ctx.settings.setDeferred(patch);
+      else host.ctx.settings.set(patch);
     } catch (error) {
       console.warn('[settings] save failed', error);
       return ipcWrite();
     }
     // P2-33 第二段：设置已落盘，后续副作用逐个隔离（见 runSettingsSideEffects）。
     const steps: SettingsSideEffect[] = [];
+    if (settingsPatchHasKey(patch, 'lang')) {
+      const safe = normalizeLang(patch.lang);
+      steps.push(['applyLanguage', () => applyLanguage(host, safe)]);
+    }
     if (settingsPatchHasKey(patch, 'clickThroughLocked')) {
       steps.push([
         'clickThroughLocked',
@@ -255,8 +350,14 @@ function registerCoreIpc(host: MainIpcHost): void {
         },
       ]);
     }
-    if (settingsPatchHotkeyChanged(patch, prevHotkey)) {
+    if (
+      settingsPatchHotkeyChanged(patch, prevHotkey) ||
+      settingsPatchHasAny(patch, SETTINGS_HOTKEY_KEYS)
+    ) {
       steps.push(['registerOverlayHotkey', () => host.registerOverlayHotkey()]);
+    }
+    if (settingsPatchHasAny(patch, SETTINGS_TRAY_MENU_KEYS)) {
+      steps.push(['syncTrayMenu', () => host.syncTrayMenu()]);
     }
     if (settingsPatchHasKey(patch, 'minimizeToTray'))
       steps.push(['syncTray', () => host.syncTray()]);
@@ -281,8 +382,22 @@ function registerCoreIpc(host: MainIpcHost): void {
     if (settingsPatchHasAny(patch, SETTINGS_HTTP_OVERLAY_SYNC_KEYS)) {
       steps.push(['syncHttpOverlay', () => host.syncHttpOverlay()]);
     }
+    if (settingsPatchHasAny(patch, SETTINGS_PROXY_SYNC_KEYS)) {
+      steps.push(['applyProxySettings', () => void host.applyProxySettings()]);
+    }
     if (settingsPatchHasAny(patch, SETTINGS_CLOUD_SYNC_KEYS)) {
       steps.push(['syncCloudStats', () => host.syncCloudStats()]);
+    }
+    if (settingsPatchHasKey(patch, 'metaDemoMode')) {
+      // D5：演示模式即时生效，不必重启；样本已解析在内存里，只是可见视图重建
+      steps.push([
+        'syncMetaDemoMode',
+        () => {
+          if (host.ctx.metaStats.setDemoMode(host.ctx.settings.all.metaDemoMode)) {
+            host.ctx.metaStatsRevision++;
+          }
+        },
+      ]);
     }
     if (settingsPatchHasKey(patch, 'memoryReaderEnabled')) {
       steps.push(['syncMemoryReader', () => host.syncMemoryReader()]);
@@ -303,13 +418,12 @@ function registerCoreIpc(host: MainIpcHost): void {
     } else {
       steps.push(['broadcast', () => host.broadcast()]);
     }
-    runSettingsSideEffects(steps);
-    return ipcOk();
+    return ipcOkApplied(runSettingsSideEffects(steps));
   });
 }
 
 /** set-setting 的单个副作用步骤：[诊断名, 执行体] */
-export type SettingsSideEffect = readonly [name: string, run: () => void];
+type SettingsSideEffect = readonly [name: string, run: () => void];
 
 /**
  * P2-33：设置副作用的隔离执行器。
@@ -336,12 +450,11 @@ export function runSettingsSideEffects(steps: readonly SettingsSideEffect[]): st
 }
 
 /**
- * 语言切换的唯一路径（set-lang 与 set-setting{lang} 共用）：持久化 → 重载字典 →
- * 重建托盘文案 → 广播（字典按 lang 变化自动随下一帧补发）→ 后台切卡库语言。
- * settings.set 抛错时向上抛，由调用方决定返回值。
+ * 语言切换的副作用（set-lang 与 set-setting{lang} 共用）：重载字典 →
+ * 重建托盘文案 → 广播 → 后台切卡库语言。
+ * 持久化由调用方一次性 settings.set 完成，这里不再写盘（A02）。
  */
 function applyLanguage(host: MainIpcHost, safe: ReturnType<typeof normalizeLang>): void {
-  host.ctx.settings.set({ lang: safe });
   host.ctx.i18n.load(safe);
   if (instancePresent(host.ctx.tray)) {
     host.destroyTray();
@@ -351,16 +464,7 @@ function applyLanguage(host: MainIpcHost, safe: ReturnType<typeof normalizeLang>
   host.ctx.cardsDb
     .load(CardsDb.localeOf(safe))
     .then(() => {
-      if (
-        retryPendingArenaDecks({
-          store: host.ctx.arenaStore,
-          cardIdOf: (dbf) => host.ctx.cardsDb.getByDbf(dbf)?.id,
-          pendingCodes: host.ctx.arenaQueueDeckCodes,
-          rarityOf: (id) => host.ctx.cardsDb.get(id)?.rarity,
-        })
-      ) {
-        host.ctx.arenaRevision++;
-      }
+      if (retryPendingArenaDecksFor(host.ctx)) host.ctx.arenaRevision++;
       host.broadcast();
     })
     .catch((err: unknown) => {
@@ -480,6 +584,41 @@ function registerDeckIpc(host: MainIpcHost): void {
     }
   });
 
+  handleIpc('decode-deck', (_e, raw: unknown) => {
+    // 允许粘贴整段分享文本：extractDeckstring 先把卡组码抠出来，再解码
+    const code = extractDeckstring(parseDeckText(raw));
+    if (!code) return ipcBadData();
+    let def;
+    try {
+      def = decodeDeckstring(code);
+    } catch (err) {
+      return ipcErr(ipcCaughtError(err));
+    }
+    // 卡牌明细在这里解析：渲染层只有 dbfId，没有按 dbfId 反查卡库的通道，
+    // 让它为一份 30 张的卡组再发 30 次 IPC 不合算。卡库没就绪时 card 为空，
+    // 渲染层照常按 dbfId 建草稿行（只是显示不出名字与费用）。
+    const cards = def.cards.map(([dbfId, count]) => {
+      const card = host.ctx.cardsDb.getByDbf(dbfId);
+      return {
+        dbfId,
+        count,
+        cardId: card?.id ?? '',
+        name: card?.name ?? '',
+        cost: card?.cost ?? 0,
+        ...(card?.rarity ? { rarity: card.rarity } : {}),
+        ...(card?.cardClass ? { cardClass: card.cardClass } : {}),
+      };
+    });
+    return {
+      ...ipcOk(),
+      format: def.format,
+      heroes: def.heroes,
+      heroClass: deckHeroClassFromDbf(def.heroes[0], (id) => host.ctx.cardsDb.getByDbf(id)),
+      cards,
+      sideboards: def.sideboards ?? [],
+    };
+  });
+
   handleIpc('import-opp-from-match', (_e, raw: unknown) => {
     const key = parseMatchKey(raw);
     const rec = host.ctx.matches.list().find((m) => matchRecordKey(m) === key);
@@ -507,21 +646,32 @@ function registerMatchIpc(host: MainIpcHost): void {
       query.limit,
       matchPageFilterOf(query),
       query.before || undefined,
+      { includeArchived: parseIncludeArchived(raw) },
     );
     const visibleRecords = visibleMatchRecords(
       page.records,
       host.ctx.settings.all.streamerMode,
       host.streamerMaskLabels().opponent,
     );
-    return matchPagePayload(page, visibleRecords, matchRecordKey);
+    return {
+      ...matchPagePayload(page, visibleRecords, matchRecordKey),
+      ...(page.archived !== undefined ? { archived: page.archived } : {}),
+    };
   });
   handleIpc('get-match-summary', (_e, raw?: unknown) =>
-    host.ctx.matches.summary(parseMatchFilter(raw)),
+    host.ctx.matches.summary(parseMatchFilter(raw), {
+      includeArchived: parseIncludeArchived(raw),
+    }),
   );
+  // 归档概览（D4）：只读按月聚合索引，不解析整份 JSONL，战绩页据此决定是否露出「含归档」
+  handleIpc('get-archive-summary', () => ({
+    total: host.ctx.matches.archivedCount(),
+    months: host.ctx.matches.archiveMonths(),
+  }));
   handleIpc('get-deck-stats', (_e, raw: unknown) => {
     const q = parseDeckStatsQuery(raw);
     if (!q.deckCode) return ipcBadData();
-    return { ...ipcOk(), stats: host.ctx.matches.deckStats(q.deckCode) };
+    return { ...ipcOk(), stats: host.ctx.matches.deckStats(q.deckCode, q.deckName) };
   });
 
   handleIpc('set-match-note', (_e, payload: unknown) => {
@@ -583,18 +733,11 @@ function registerCardIpc(host: MainIpcHost): void {
         console.warn('[cards] refreshRelated failed', err);
       });
     await host.ctx.cardsDb.load(CardsDb.localeOf(host.ctx.settings.all.lang), true);
-    if (
-      retryPendingArenaDecks({
-        store: host.ctx.arenaStore,
-        cardIdOf: (dbf) => host.ctx.cardsDb.getByDbf(dbf)?.id,
-        pendingCodes: host.ctx.arenaQueueDeckCodes,
-        rarityOf: (id) => host.ctx.cardsDb.get(id)?.rarity,
-      })
-    ) {
-      host.ctx.arenaRevision++;
-    }
+    if (retryPendingArenaDecksFor(host.ctx)) host.ctx.arenaRevision++;
     // 重新加载本地 meta 表现（用户目录优先）；内容版本 +1 让 buildState 的 memo 失效
-    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'), {
+      demoMode: host.ctx.settings.all.metaDemoMode,
+    });
     host.ctx.metaStatsHasCloud = false;
     host.ctx.metaStatsRevision++;
     host.broadcast();
@@ -608,7 +751,12 @@ function registerCardIpc(host: MainIpcHost): void {
     // 品质卡：拉官网插画（金色有稳定 imageGold；钻石/异画字段若上游提供则一并解析）
     let goldImage: string | undefined;
     let premiumImage: string | undefined;
-    if (quality != null && officialPremiumImageShouldFetch(card, quality)) {
+    // M10：只对外联那一段限流，本地卡牌数据照常返回（超额时 UI 退化成无品质插画）
+    if (
+      quality != null &&
+      officialPremiumImageShouldFetch(card, quality) &&
+      cardDetailsFetchLimiter.allow(Date.now())
+    ) {
       const imgs = await officialImages(card.dbfId, card.name, host.ctx.settings.all.lang);
       goldImage = imgs?.imageGold;
       premiumImage = resolveOfficialPremiumImage(imgs, quality);
@@ -635,7 +783,7 @@ function registerCardIpc(host: MainIpcHost): void {
     if (q.query.length < 2 && !q.cardClass) return [];
     return host.ctx.cardsDb
       .searchCollectible(q.query, 80, q)
-      .filter((c) => q.format !== 2 || !c.set || STANDARD_SETS.has(c.set))
+      .filter((c) => q.format !== 2 || !c.set || host.ctx.cardsDb.isStandardSet(c.set))
       .map((c) => ({
         cardId: c.id,
         name: c.name,
@@ -663,6 +811,18 @@ function registerCardIpc(host: MainIpcHost): void {
 function registerShellIpc(host: MainIpcHost): void {
   handleIpc('overlay-set-ignore', (_e, ignore: boolean) => {
     applyOverlayIgnore(parseOverlayIgnore(ignore));
+  });
+
+  handleIpc('recheck-log-config', () => {
+    // 与启动期同一条路径：ensureHsLogConfig 会重读 log.config，被炉石写回旧内容时再改一次
+    // 并把 logConfigChanged 重新置位，此时提示仍应停留在 warn。
+    ensureHsLogConfig(host.ctx, host.smoke);
+    host.broadcast();
+    return {
+      ...ipcOk(),
+      changed: host.ctx.logConfigChanged,
+      error: host.ctx.logConfigError,
+    };
   });
 
   handleIpc('open-logs-dir', async () => {
@@ -741,20 +901,172 @@ function registerBgIpc(host: MainIpcHost): void {
   });
 }
 
+/**
+ * 皮肤的文件面（§7.1-3 / §7.4）：选底图 / 移除底图 / 导入导出皮肤 JSON。
+ *
+ * 底图**一律复制**到 `userData/skins/current/` 再回 `file://`：设置里永远不存
+ * 用户原路径。换图先落到唯一文件名并提交设置，成功后再回收旧文件（A03）。
+ */
+function registerSkinIpc(host: MainIpcHost): void {
+  handleIpc('skin-pick-image', async () => {
+    let incoming = '';
+    try {
+      const opts = {
+        title: host.ctx.i18n.t('skin.pick', '选择图片…'),
+        properties: ['openFile' as const],
+        filters: [{ name: 'Image', extensions: SKIN_IMAGE_EXTS.map((e) => e.slice(1)) }],
+      };
+      const res = await showOpenDialogOnMain(opts);
+      const src = openDialogDir(res);
+      if (!ipcNonEmpty(src)) return ipcCanceled();
+      const check = checkSkinImage(src, fs.statSync(src).size);
+      if (!check.ok || !check.ext) return ipcErr(check.reason ?? 'invalid');
+      const userData = app.getPath('userData');
+      const currentDir = skinCurrentDir(userData);
+      fs.mkdirSync(currentDir, { recursive: true });
+      incoming = skinBgUniqueDest(userData, check.ext, randomBytes(4).toString('hex'));
+      fs.copyFileSync(src, incoming);
+      const url = toFileUrl(incoming);
+      try {
+        host.ctx.settings.set({ skinBgImage: url, skinBgMode: 'image' });
+      } catch (err) {
+        try {
+          fs.rmSync(incoming, { force: true });
+        } catch {
+          /* 回滚新文件失败时旧引用仍在 */
+        }
+        console.warn('[skin] persist image setting', err);
+        return ipcWrite();
+      }
+      cleanupSkinCurrentExcept(currentDir, incoming, {
+        readdir: (p) => fs.readdirSync(p),
+        rm: (p) => fs.rmSync(p, { force: true }),
+      });
+      host.broadcast();
+      return { ok: true as const, url };
+    } catch (err) {
+      if (incoming) {
+        try {
+          fs.rmSync(incoming, { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+      console.warn('[skin] pick image', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-remove-image', () => {
+    const userData = app.getPath('userData');
+    try {
+      host.ctx.settings.set({ skinBgImage: '', skinBgMode: 'color' });
+    } catch (err) {
+      console.warn('[skin] persist remove image', err);
+      return ipcWrite();
+    }
+    cleanupSkinCurrentExcept(skinCurrentDir(userData), undefined, {
+      readdir: (p) => fs.readdirSync(p),
+      rm: (p) => fs.rmSync(p, { force: true }),
+    });
+    host.broadcast();
+    return ipcOkFlag(true);
+  });
+
+  handleIpc('skin-export', async (_e, payload: unknown) => {
+    const parsed = parseSkinExportPayload(payload);
+    if (!ipcPayloadParsed(parsed)) return ipcInvalid();
+    try {
+      const opts = {
+        defaultPath: skinExportFileName(parsed.name),
+        filters: [{ name: 'HearthMate skin', extensions: ['json'] }],
+      };
+      const res = await showSaveDialogOnMain(opts);
+      const filePath = saveDialogFilePath(res);
+      if (!ipcNonEmpty(filePath)) return ipcCanceled();
+      writeFileAtomic(filePath, parsed.json);
+      return ipcSavedPath(filePath);
+    } catch (err) {
+      console.warn('[skin] export', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-import', async () => {
+    try {
+      const opts = {
+        properties: ['openFile' as const],
+        filters: [{ name: 'HearthMate skin', extensions: ['json'] }],
+      };
+      const res = await showOpenDialogOnMain(opts);
+      const src = openDialogDir(res);
+      if (!ipcNonEmpty(src)) return ipcCanceled();
+      if (!isSkinImportName(src)) return ipcBadData();
+      // 体积上限与 shared/skin.ts 的 MAX_SKIN_JSON_BYTES 同值：先看大小再读，别把大文件读进内存
+      if (fs.statSync(src).size > 64 * 1024) return ipcBadData();
+      const json = fs.readFileSync(src, 'utf8');
+      // 语义校验（schemaVersion / 颜色白名单 / 对比度）在渲染层的 validateSkin 做，这里只保证是对象
+      if (!parseSkinExportPayload({ name: '', json })) return ipcBadData();
+      return { ok: true as const, json };
+    } catch (err) {
+      console.warn('[skin] import', err);
+      return ipcWrite();
+    }
+  });
+}
+
+/**
+ * 悬浮层 → 主窗的三条桥（§6.1 工具 1/3、§6.13）。
+ * 全部是**无自由文本**的窄接口：深链只收页签 + id，提示只收状态 + i18n 键。
+ */
+function registerOverlayBridgeIpc(host: MainIpcHost): void {
+  handleIpc('focus-main', (_e, target: unknown) => {
+    const parsed = parseFocusMainTarget(target);
+    if (!ipcPayloadParsed(parsed)) return ipcInvalid();
+    showMainWindow();
+    if (!windowIsOpen(mainWin)) return ipcUnavailable();
+    mainWin.webContents.send('focus-main', parsed);
+    return ipcOk();
+  });
+
+  /** 悬浮层不直写 overlayHintsSeen（不在白名单里），只发这条无参 IPC，主进程自增，上限 9 */
+  handleIpc('overlay-hint-shown', () => {
+    const seen = host.ctx.settings.all.overlayHintsSeen;
+    if (seen >= 9) return ipcOk();
+    try {
+      host.ctx.settings.set({ overlayHintsSeen: Math.min(9, seen + 1) });
+    } catch (err) {
+      console.warn('[overlay] hint counter', err);
+      return ipcWrite();
+    }
+    host.broadcast();
+    return ipcOk();
+  });
+
+  handleIpc('overlay-notify', (_e, notice: unknown) => {
+    const parsed = parseOverlayNotice(notice);
+    if (!ipcPayloadParsed(parsed)) return ipcInvalid();
+    if (!windowIsOpen(mainWin)) return ipcUnavailable();
+    mainWin.webContents.send('overlay-notify', parsed);
+    return ipcOk();
+  });
+}
+
 /** 文件对话框类：CSV / 备份 / 清除战绩 / 分享图 / 回放导出（主窗口独占的特权面） */
 function registerExportIpc(host: MainIpcHost): void {
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
   // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（host.buildState/get-matches 已脱敏）不同。
-  handleIpc('export-matches-csv', async () => {
+  handleIpc('export-matches-csv', async (_e, raw?: unknown) => {
+    const { filter, includeArchived } = parseCsvExportOpts(raw);
     try {
       const opts = matchesCsvSaveDialogOpts();
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
+      const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.list()));
+      const rows = host.ctx.matches
+        .allRecords({ includeArchived })
+        .filter((record) => matchesFilter(record, filter));
+      writeFileAtomic(filePath, matchesToCsv(rows));
       return ipcSavedPath(filePath);
     } catch (err) {
       console.warn('[export] csv', err);
@@ -768,10 +1080,7 @@ function registerExportIpc(host: MainIpcHost): void {
     const copied: string[] = [];
     try {
       const opts = backupOpenDialogOpts();
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showOpenDialog(dialogParent, opts)
-        : await dialog.showOpenDialog(opts);
+      const res = await showOpenDialogOnMain(opts);
       const parent = openDialogDir(res);
       if (!ipcNonEmpty(parent)) {
         return backupIpcCanceled(copied);
@@ -781,8 +1090,13 @@ function registerExportIpc(host: MainIpcHost): void {
         clearTimeout(host.ctx.arenaContainsTimer);
         host.ctx.arenaContainsTimer = null;
       }
+      // M6：设置有合并写防抖，不冲刷的话备份包里会少最后一次面板位置
+      host.ctx.settings.flush();
       if (!host.ctx.arenaStore.flush()) throw new Error('arena flush failed');
-      host.ctx.tracker.flushPersistence();
+      const persist = host.ctx.tracker.flushPersistence();
+      if (!persist.ok) {
+        throw new Error(persist.spillError ?? 'quality flush failed');
+      }
       const stamp = backupDirStamp(new Date().toISOString());
       const finalDir = backupDestDir(parent, stamp);
       tempDir = backupStagingDir(parent, process.pid, Date.now());
@@ -791,14 +1105,28 @@ function registerExportIpc(host: MainIpcHost): void {
       const copiedNames = backupCopyUserDataFiles(BACKUP_USER_DATA_FILES, userData, tempDir, {
         exists: (p) => fs.existsSync(p),
         copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
+        mkdir: (p) => fs.mkdirSync(p, { recursive: true }),
       });
       copied.push(...copiedNames);
+      for (const tree of BACKUP_USER_DATA_TREES) {
+        copied.push(
+          ...backupCopyUserDataTree(tree, userData, tempDir, {
+            exists: (p) => fs.existsSync(p),
+            stat: (p) => fs.statSync(p),
+            readdir: (p) => fs.readdirSync(p),
+            mkdir: (p) => fs.mkdirSync(p, { recursive: true }),
+            copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
+          }),
+        );
+      }
+      const entries = copied.map((name) => backupFileDigest(name, backupJoin(tempDir, name)));
       writeFileAtomic(
         path.join(tempDir, 'manifest.json'),
         backupManifestJson({
           version: app.getVersion(),
           createdAt: new Date().toISOString(),
           files: copied,
+          entries,
         }),
       );
       fs.renameSync(tempDir, finalDir);
@@ -818,6 +1146,137 @@ function registerExportIpc(host: MainIpcHost): void {
   });
 
   /**
+   * 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明落到用户选的目录。
+   *
+   * 不打 zip：仓库无压缩依赖，为一个排障按钮引一个是不划算的；目录一样能拖进聊天窗口，
+   * 而且用户在发出去之前能逐个文件看一眼——诊断包里有路径与设置，看得见比压起来更重要。
+   */
+  handleIpc('export-diagnostics', async () => {
+    let tempDir = '';
+    try {
+      const opts = backupOpenDialogOpts();
+      const res = await showOpenDialogOnMain(opts);
+      const parent = openDialogDir(res);
+      if (!ipcNonEmpty(parent)) return diagnosticsCanceled();
+
+      const userData = app.getPath('userData');
+      const stamp = new Date().toISOString();
+      const finalDir = path.join(parent, diagnosticsDirName(stamp));
+      tempDir = path.join(parent, `.${diagnosticsDirName(stamp)}.tmp`);
+      fs.mkdirSync(tempDir, { recursive: false });
+      const files: string[] = [];
+
+      // ① 滚动日志全份（含已轮转的）
+      host.ctx.logger?.flushSync();
+      for (const name of host.ctx.logger?.files() ?? []) {
+        try {
+          fs.copyFileSync(path.join(userData, LOG_DIR_NAME, name), path.join(tempDir, name));
+          files.push(name);
+        } catch {
+          /* 单份日志拷不动不影响整包 */
+        }
+      }
+      // ② 脱敏设置（密钥已是占位符，再过一遍日志脱敏兜底 token/密文）
+      try {
+        fs.writeFileSync(
+          path.join(tempDir, 'settings.redacted.json'),
+          redactLogText(JSON.stringify(redactSettings(host.ctx.settings.all), null, 2)),
+          'utf8',
+        );
+        files.push('settings.redacted.json');
+      } catch {
+        /* ignore */
+      }
+      // ③ 环境说明
+      try {
+        const state = host.buildState();
+        const mem = state.hs.memReader;
+        fs.writeFileSync(
+          path.join(tempDir, 'environment.txt'),
+          diagnosticsEnvironmentText({
+            createdAt: stamp,
+            appVersion: app.getVersion(),
+            platform: process.platform,
+            arch: process.arch,
+            locale: app.getLocale(),
+            versions: {
+              electron: process.versions.electron ?? '-',
+              chrome: process.versions.chrome ?? '-',
+              node: process.versions.node,
+            },
+            userData,
+            hsPath: state.hs.hsPath,
+            logsDir: state.hs.logsDir,
+            sidecar: mem
+              ? {
+                  version: mem.sidecarVersion,
+                  offsetsSchema: mem.offsetsSchema,
+                  capabilities: mem.capabilities,
+                  impl: mem.sidecarImpl,
+                  offsetsSource: mem.offsetsSource,
+                }
+              : undefined,
+            hsWindowMode: state.hs.hsWindow?.mode,
+          }),
+          'utf8',
+        );
+        files.push('environment.txt');
+      } catch {
+        /* ignore */
+      }
+
+      fs.renameSync(tempDir, finalDir);
+      tempDir = '';
+      return diagnosticsOk(finalDir, files);
+    } catch (err) {
+      console.warn('[diagnostics]', err);
+      if (tempDir) {
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+      return diagnosticsFailed();
+    }
+  });
+
+  /**
+   * 从备份目录恢复用户数据（M8）。
+   *
+   * `restoreUserDataFiles` 早就有了，却一直没有任何 IPC / 界面入口——设置或战绩被判损坏、
+   * 自动改名成 `.corrupt-<ts>` 之后，用户没有任何办法把数据捞回来。
+   * 恢复是整份覆盖：先让用户确认，成功后要求重启（内存里的 store 仍是旧的）。
+   */
+  handleIpc('restore-data', async () => {
+    try {
+      const res = await showOpenDialogOnMain(backupOpenDialogOpts());
+      const dir = openDialogDir(res);
+      if (!ipcNonEmpty(dir)) return restoreCanceled();
+
+      const confirm = await showMessageBoxOnMain(
+        restoreConfirmDialogOpts((key, fallback) => host.ctx.i18n.t(key, fallback)),
+      );
+      if (!restoreConfirmed(confirm.response)) return restoreCanceled();
+
+      const userData = app.getPath('userData');
+      const restored = restoreUserDataFiles(BACKUP_USER_DATA_FILES, dir, userData, {
+        exists: (p) => fs.existsSync(p),
+        copy: (src, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.copyFileSync(src, dest);
+        },
+      });
+      if (!restored.length) return restoreNotFound();
+      console.warn(`[restore] restored ${restored.length} files from backup`);
+      return restoreOk(restored);
+    } catch (err) {
+      console.warn('[restore]', err);
+      return restoreFailed();
+    }
+  });
+
+  /**
    * 手动清除全部战绩（M-01 / Q1a，替代已删除的首启一次性清洗）：
    * 主进程二次确认 → 冲刷待落盘战绩 → 备份 matches.json + WAL 为 matches.pre-clear-<ts>.json
    * → 备份失败即放弃 → clearAll（同时备份并清空 pending-matches.json）
@@ -827,36 +1286,32 @@ function registerExportIpc(host: MainIpcHost): void {
    */
   handleIpc('clear-matches', async () => {
     const opts = clearMatchesDialogOpts((key, fallback) => host.ctx.i18n.t(key, fallback));
-    const dialogParent = nativeDialogParent(mainWin);
-    const res = dialogParent
-      ? await dialog.showMessageBox(dialogParent, opts)
-      : await dialog.showMessageBox(opts);
+    const res = await showMessageBoxOnMain(opts);
     if (!clearMatchesConfirmed(res.response, opts)) return clearMatchesCanceled();
-    try {
-      host.ctx.tracker.flushPersistence();
-    } catch (err) {
-      console.warn('[matches] flush before clear', err);
-    }
-    const result = runClearMatches({
-      matchesFile: host.ctx.matchesFile,
-      nowMs: Date.now(),
-      io: {
-        exists: (p) => fs.existsSync(p),
-        copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
-      },
-      clearAll: () => host.ctx.matches.clearAll(),
-      onCleared: () =>
-        afterMatchesCleared({
-          discardPendingMatchWrites: () => host.ctx.tracker.discardPendingMatchWrites(),
-          bumpRevisions: () => {
-            host.ctx.matchesRevision++;
-            // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
-            host.ctx.arenaRevision++;
+    const result = runClearMatchesAfterFlush({
+      flush: () => host.ctx.tracker.flushPersistence(),
+      runClear: () =>
+        runClearMatches({
+          matchesFile: host.ctx.matchesFile,
+          nowMs: Date.now(),
+          io: {
+            exists: (p) => fs.existsSync(p),
+            copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
           },
-          clearRematchCache: () => {
-            host.ctx.rematchCache = null;
-          },
-          broadcast: () => host.broadcast(),
+          clearAll: () => host.ctx.matches.clearAll(),
+          onCleared: () =>
+            afterMatchesCleared({
+              discardPendingMatchWrites: () => host.ctx.tracker.discardPendingMatchWrites(),
+              bumpRevisions: () => {
+                host.ctx.matchesRevision++;
+                // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
+                host.ctx.arenaRevision++;
+              },
+              clearRematchCache: () => {
+                host.ctx.rematchCache = null;
+              },
+              broadcast: () => host.broadcast(),
+            }),
         }),
     });
     if (result.ok || result.error === 'write') {
@@ -879,10 +1334,7 @@ function registerExportIpc(host: MainIpcHost): void {
         return ipcBadData();
       }
       const opts = sharePngSaveDialogOpts(new Date().toISOString());
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
+      const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
       const buf = img.toPNG();
@@ -910,10 +1362,7 @@ function registerExportIpc(host: MainIpcHost): void {
         defaultPath: `hearthmate-replay-${key.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'match'}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }],
       };
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
+      const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
       writeFileAtomic(

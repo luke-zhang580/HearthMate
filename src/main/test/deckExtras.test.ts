@@ -144,6 +144,10 @@ test('sideboard: ETC 乐队从卡组码解析并展示，动态关联可查', ()
     sb.cards.map((c) => c.cardId),
     ['M1', 'M2'],
   );
+  assert.deepEqual(
+    sb.cards.map((c) => c.remaining),
+    [1, 1],
+  );
 
   // 动态关联：直接命中 + 核心系列变体按名字兜底
   const dyn = tracker.dynamicRelated('ETC_080');
@@ -151,6 +155,66 @@ test('sideboard: ETC 乐队从卡组码解析并展示，动态关联可查', ()
   assert.equal(dyn.cards.length, 2);
   const dynCore = tracker.dynamicRelated('CORE_ETC_080');
   assert.ok(dynCore && dynCore.kind === 'sideboard');
+});
+
+function playMine(id: number, cardId: string, name: string): string[] {
+  return [
+    P(
+      `BLOCK_START BlockType=PLAY Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1`,
+    ),
+    P(
+      `TAG_CHANGE Entity=[entityName=${name} id=${id} zone=HAND zonePos=1 cardId=${cardId} player=1] tag=ZONE value=PLAY `,
+    ),
+    P('BLOCK_END'),
+  ];
+}
+
+function sideboardRemainingById(tracker: Tracker): Record<string, number> {
+  const sb = tracker.deckVM()?.sideboards[0];
+  assert.ok(sb);
+  return Object.fromEntries(sb.cards.map((c) => [c.cardId, c.remaining]));
+}
+
+test('sideboard: 打出备牌后 remaining 递减；打出主卡组其它牌不误扣', () => {
+  const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
+  const code = makeCode({
+    heroes: [930],
+    x1: [101, 102, 90749],
+    sideboard1: [[201, 90749]],
+  });
+  assert.equal(tracker.importDeck(code), null);
+  assert.deepEqual(sideboardRemainingById(tracker), { M1: 1 });
+
+  tracker.feedPower(
+    [
+      ...gameHeader(),
+      ...fullEntity(40, 'M1', 'HAND', 1, 'MINION'),
+      ...fullEntity(41, 'A1', 'DECK', 1, 'MINION'),
+      G('GameType=GT_RANKED'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER'),
+      ...mulliganToTurn1(),
+    ],
+    false,
+  );
+
+  tracker.feedPower([...playMine(40, 'M1', '乐队成员甲')], false);
+  assert.deepEqual(sideboardRemainingById(tracker), { M1: 0 });
+
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=一费仔 id=41 zone=DECK zonePos=0 cardId=A1 player=1] tag=ZONE value=HAND ',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+      ...playMine(41, 'A1', '一费仔'),
+    ],
+    false,
+  );
+  const mainA1 = tracker.deckVM()!.cards.find((c) => c.cardId === 'A1');
+  assert.ok(mainA1);
+  assert.equal(mainA1.remaining, 0, '主卡组 A1 已打出');
+  assert.deepEqual(sideboardRemainingById(tracker), { M1: 0 }, '主卡组其它牌不得扣备牌');
 });
 
 test('unknown deck cards: 裂魂者式开局复制计入未知牌并随抽牌递减', () => {

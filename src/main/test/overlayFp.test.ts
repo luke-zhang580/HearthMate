@@ -8,14 +8,12 @@ import assert from 'node:assert/strict';
 import {
   bgCombatFpSlice,
   bgCombatOppColumn,
-  bgMainFpSlice,
   cardLinkedToOppSet,
   contentFingerprint,
   counterBadgeTitle,
   countersPatchPlan,
   fitMoreTotal,
   fitPopExtraRows,
-  handMarksFpSlice,
   invalidateFps,
   nextIgnoreSend,
   oppCreatedLinkKeySet,
@@ -28,6 +26,7 @@ import {
   turnTickDelayMs,
   turnTimerShouldRun,
 } from '../../shared/overlay.js';
+import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
 
 /**
  * O-03：切片的入参类型不再单独导出（导出只保留有生产消费者的名字），
@@ -112,12 +111,22 @@ test('bgCombatFpSlice：每个本地状态字段（含 bgResimStatus）都进指
   ]);
 });
 
-/* ---------- O-20：战棋主区切片含 bgMmrSlice / bgTimeSlice ---------- */
+/* ---------- docs/12 §4.4：战棋主区结构 / 数值双指纹（含 O-20 的两个切片） ---------- */
 
-type MainInput = Parameters<typeof bgMainFpSlice<{ heroes: string[] }, CombatState>>[0];
-const mainBase = (): MainInput => ({
+type StructInput = Parameters<
+  typeof bgMainStructureSlice<
+    {
+      heroes: string[];
+      gold?: number;
+      goldNext?: number;
+      hpCurve?: { turn: number; mine: number }[];
+    },
+    CombatState
+  >
+>[0];
+const structBase = (): StructInput => ({
   lang: 'zh-CN',
-  bg: { heroes: ['H1'] },
+  bg: { heroes: ['H1'], gold: 3, hpCurve: [{ turn: 1, mine: 40 }] },
   showBgPanel: true,
   showBgSim: true,
   bgMmrSlice: 'mmr-100',
@@ -125,17 +134,46 @@ const mainBase = (): MainInput => ({
   combat: combatBase(),
 });
 
-test('bgMainFpSlice：lang / bg / 开关 / MMR 与时间切片 / 战斗本地状态都进指纹', () => {
-  assertEveryFieldChangesFp('bgMainFpSlice', mainBase, bgMainFpSlice, {
+test('bgMainStructureSlice：结构字段进指纹，纯数值变化不进', () => {
+  assertEveryFieldChangesFp('bgMainStructureSlice', structBase, bgMainStructureSlice, {
     lang: (s) => (s.lang = 'en-US'),
-    bg: (s) => (s.bg = { heroes: ['H1', 'H2'] }),
+    bg: (s) => (s.bg = { ...s.bg, heroes: ['H1', 'H2'] }),
     showBgPanel: (s) => (s.showBgPanel = false),
     showBgSim: (s) => (s.showBgSim = false),
-    // O-20 本体：两者渲染进英雄场均 tooltip
+    // O-20：两者渲染进英雄场均 tooltip
     bgMmrSlice: (s) => (s.bgMmrSlice = 'mmr-50'),
     bgTimeSlice: (s) => (s.bgTimeSlice = 'past-seven'),
     'combat.bgResimStatus': (s) => (s.combat.bgResimStatus = 'error'),
     'combat.bgCombatCollapsed': (s) => (s.combat.bgCombatCollapsed = true),
+    // 数值行的「有无」属于结构：首次出现 / 消失必须整建
+    hasGold: (s) => (s.bg = { ...s.bg, gold: undefined, goldNext: undefined }),
+    hasCurve: (s) => (s.bg = { ...s.bg, hpCurve: [] }),
+  });
+
+  // 本体：金币 / 血线数字变了不翻结构指纹（否则招募阶段几乎每次操作都整建英雄列表）
+  const base = fp(bgMainStructureSlice(structBase()));
+  const goldChanged = structBase();
+  goldChanged.bg = { ...goldChanged.bg, gold: 7, goldNext: 9 };
+  assert.equal(fp(bgMainStructureSlice(goldChanged)), base, '金币变化不得整建');
+  const curveChanged = structBase();
+  curveChanged.bg = { ...curveChanged.bg, hpCurve: [{ turn: 1, mine: 31 }] };
+  assert.equal(fp(bgMainStructureSlice(curveChanged)), base, '血线数值变化不得整建');
+});
+
+test('bgMainValuesSlice：金币 / 血宝石 / 血线数值全部进数值指纹', () => {
+  const valueBase = () => ({
+    gold: 3,
+    goldNext: 4,
+    bloodGemAtk: 1,
+    bloodGemHealth: 1,
+    hpCurve: [{ turn: 1, mine: 40 }],
+  });
+  assertEveryFieldChangesFp('bgMainValuesSlice', valueBase, bgMainValuesSlice, {
+    gold: (s) => (s.gold = 9),
+    goldNext: (s) => (s.goldNext = 9),
+    bloodGemAtk: (s) => (s.bloodGemAtk = 5),
+    bloodGemHealth: (s) => (s.bloodGemHealth = 5),
+    hpCurve: (s) => (s.hpCurve = [{ turn: 1, mine: 30 }]),
   });
 });
 
@@ -155,9 +193,6 @@ type OppInput = Parameters<
       deck: string[];
       deckImported?: boolean;
       deckModelReliable?: boolean;
-      holdModelReliable?: boolean;
-      holdUnknownHand?: number;
-      holdPool?: number;
       archetype?: { name: string };
       guess?: string[];
       history?: { wins: number };
@@ -181,21 +216,16 @@ const oppBase = (): OppInput => ({
     deck: ['d1'],
     deckImported: false,
     deckModelReliable: true,
-    holdModelReliable: false,
-    holdUnknownHand: 2,
-    holdPool: 10,
     archetype: { name: 'Tempo' },
     guess: ['g1'],
     history: { wins: 1 },
   },
-  deckLinkKeys: ['X1'],
   inGame: true,
   gameType: 'GT_RANKED',
   secrets: { count: 1 },
   secretsKnown: ['s1'],
   preview: false,
   effects: ['e'],
-  gameChangers: ['g'],
   board: ['b'],
   grave: ['gr'],
   settings: {
@@ -203,7 +233,6 @@ const oppBase = (): OppInput => ({
     showSecrets: true,
     showEffects: true,
     showPlayOrder: true,
-    showOppHand: true,
     showOppDeckGuess: true,
     showGrave: true,
     showCounters: true,
@@ -224,33 +253,28 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     'opp.deckCount': (s) => (s.opp.deckCount = 19),
     'opp.played': (s) => (s.opp.played = ['a', 'b']),
     'opp.summoned': (s) => (s.opp.summoned = ['t']),
+    // 手牌逐张 chip 回来之后，hand 必须进指纹：漏了它对手抽一张牌面板不重建
     'opp.hand': (s) => (s.opp.hand = ['h2']),
     'opp.mulliganCount': (s) => (s.opp.mulliganCount = 2),
     'opp.deck': (s) => (s.opp.deck = ['d2']),
     'opp.deckImported': (s) => (s.opp.deckImported = true),
     'opp.deckModelReliable': (s) => (s.opp.deckModelReliable = false),
-    'opp.holdModelReliable': (s) => (s.opp.holdModelReliable = true),
-    'opp.holdUnknownHand': (s) => (s.opp.holdUnknownHand = 3),
-    'opp.holdPool': (s) => (s.opp.holdPool = 11),
     'opp.archetype': (s) => (s.opp.archetype = { name: 'Control' }),
     'opp.guess': (s) => (s.opp.guess = ['g2']),
     'opp.history': (s) => (s.opp.history = { wins: 2 }),
     // O-06 本体：我抽走联动牌后 chip linked 高亮必须重建
-    deckLinkKeys: (s) => (s.deckLinkKeys = []),
     inGame: (s) => (s.inGame = false),
     gameType: (s) => (s.gameType = 'GT_ARENA'),
     secrets: (s) => (s.secrets = { count: 2 }),
     secretsKnown: (s) => (s.secretsKnown = ['s2']),
     preview: (s) => (s.preview = true),
     effects: (s) => (s.effects = ['e2']),
-    gameChangers: (s) => (s.gameChangers = ['g2']),
     board: (s) => (s.board = ['b2']),
     grave: (s) => (s.grave = ['gr2']),
     showOpponentPanel: (s) => (s.settings.showOpponentPanel = false),
     showSecrets: (s) => (s.settings.showSecrets = false),
     showEffects: (s) => (s.settings.showEffects = false),
     showPlayOrder: (s) => (s.settings.showPlayOrder = false),
-    showOppHand: (s) => (s.settings.showOppHand = false),
     showOppDeckGuess: (s) => (s.settings.showOppDeckGuess = false),
     showGrave: (s) => (s.settings.showGrave = false),
     showCounters: (s) => (s.settings.showCounters = false),
@@ -263,42 +287,16 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
 
 test('oppPanelFpSlice：关掉的区块其数据不进指纹（不因不可见数据变化空转重建）', () => {
   const off = oppBase();
-  off.settings.showOppHand = false;
   off.settings.showSecrets = false;
+  off.settings.showGrave = false;
   const a = fp(oppPanelFpSlice(off));
   const b = oppBase();
-  b.settings.showOppHand = false;
   b.settings.showSecrets = false;
-  b.opp.hand = ['h9'];
-  b.deckLinkKeys = ['Z'];
+  b.settings.showGrave = false;
   b.secrets = { count: 9 };
+  b.grave = ['gr9'];
   assert.equal(fp(oppPanelFpSlice(b)), a);
 });
-
-/* ---------- O-01：弧形标记条切片 ---------- */
-
-type HandInput = Parameters<typeof handMarksFpSlice<{ cardId?: string; turn: number }[]>>[0];
-const handBase = (): HandInput => ({
-  lang: 'zh-CN',
-  hand: [{ cardId: 'A', turn: 1 }],
-  inGame: true,
-  overlayEnabled: true,
-  showOppHandMarks: true,
-  deckLinkKeys: ['A'],
-});
-
-test('handMarksFpSlice：手牌 / 显隐开关 / 联动键都进指纹', () => {
-  assertEveryFieldChangesFp('handMarksFpSlice', handBase, handMarksFpSlice, {
-    lang: (s) => (s.lang = 'en-US'),
-    hand: (s) => (s.hand = [{ turn: 2 }]),
-    inGame: (s) => (s.inGame = false),
-    overlayEnabled: (s) => (s.overlayEnabled = false),
-    showOppHandMarks: (s) => (s.showOppHandMarks = false),
-    deckLinkKeys: (s) => (s.deckLinkKeys = []),
-  });
-});
-
-/* ---------- O-05：退出重摆后对手列回到真实盘面 ---------- */
 
 test('bgCombatOppColumn：只有重摆模式内才用导入的假对手盘', () => {
   const real = { turn: 6, cards: [{ cardId: 'R' }] };

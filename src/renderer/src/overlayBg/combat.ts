@@ -1,9 +1,55 @@
 /**
+ * 一局样本回放：折叠按钮 + 展开后的步骤表。
+ * 步骤已在 worker 内压成「谁打谁 / 掉多少血 / 谁死了」，这里只做文案拼装。
+ */
+function buildCombatSample(sample: NonNullable<BgSimResultVM['sample']>): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'btn bg-resim-btn';
+  toggle.textContent = bgSampleOpen ? t('bg.sampleHide') : t('bg.sampleShow');
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    bgSampleOpen = !bgSampleOpen;
+    host.render();
+  });
+  out.push(toggle);
+  if (!bgSampleOpen) return out;
+  const box = document.createElement('div');
+  box.className = 'bg-sim-detail';
+  const head = document.createElement('div');
+  head.textContent = t(`bg.sampleOutcome.${sample.outcome}`);
+  box.append(head);
+  for (const step of sample.steps) {
+    const row = document.createElement('div');
+    const bits: string[] = [];
+    if (step.source || step.target) {
+      bits.push(fmt('bg.sampleStep', { source: step.source ?? '—', target: step.target ?? '—' }));
+    }
+    if (step.damage != null) bits.push(fmt('bg.sampleDamage', { n: step.damage }));
+    if (step.deaths?.length) bits.push(fmt('bg.sampleDeaths', { list: step.deaths.join('、') }));
+    row.textContent = bits.length ? bits.join(' · ') : step.type;
+    box.append(row);
+  }
+  if (sample.truncated) {
+    const more = document.createElement('div');
+    more.textContent = t('bg.sampleTruncated');
+    box.append(more);
+  }
+  out.push(box);
+  return out;
+}
+
+/**
  * 「上次战斗」区块：双方快照、胜率估算、手动重摆 / 最佳站位 / 盘面导入导出；本模块持有重摆与 IO 状态。
  */
 import { currentState as liveState } from '../shared/context.js';
 import { onAsync } from '../shared/dom.js';
 import { t, fmt } from '../shared/i18n.js';
+import { setTip, setTipKv } from '../ui/tip.js';
+import { svgIcon } from '../shared/dom.js';
+import { shapeMark } from '../shared/cardRow.js';
+import { showKvPop, hideTextPop } from '../shared/cardPop.js';
 import { bgRound } from '../overlayMath.js';
 import {
   bgCombatAtkHp,
@@ -19,13 +65,27 @@ import {
   bgResimButtonVisible,
   bgSimUiEnabled,
   bgTierFromHeroes,
-  collapseChevron,
   simUnsupportedI18nKey,
   trinketsUnknownShouldShow,
   pickOppCombatBoard as sharedPickOppCombatBoard,
 } from '../../../shared/overlay.js';
-import { boardToSimPayload } from '../../../shared/bgSimPayload.js';
+import { applyBestMineOrder, boardToSimPayload } from '../../../shared/bgSimPayload.js';
+import {
+  BG_BOARD_EXPORT_VERSION,
+  BG_SIM_ITERS,
+  bgBoardJsonBoards,
+  bgBoardMinionToJson,
+} from '../../../shared/bgView.js';
 import { host } from './state.js';
+
+/**
+ * 英雄有效生命：优先用主进程算好的 effectiveHealth（与自动模拟、存活判定同一算法），
+ * 缺省时才退回 shared 的 `health + armor`——后者在伤害超过生命时会把护甲当成剩余血量。
+ */
+function heroHealthForSim(hero: BgHeroVM | undefined): number | undefined {
+  if (hero?.effectiveHealth != null) return hero.effectiveHealth;
+  return bgHeroEffectiveHealth(hero);
+}
 
 /* 下面四个是对 src/shared/overlay.ts 泛型实现的 BgVM 适配（只传英雄数组 / 拆 opts），无独立逻辑。 */
 const bgHeroMine = (bg: BgVM): BgHeroVM | undefined => sharedBgHeroMine(bg.heroes);
@@ -49,6 +109,9 @@ const bgCombatSignature = (
 
 /** 战棋「上次战斗」区块折叠状态（默认折叠） */
 let bgCombatCollapsed = true;
+
+/** 「查看一局样本」展开状态（默认收起：样本是排障视角，不该挤占常显区） */
+let bgSampleOpen = false;
 
 /** 战棋「重摆」模式：本地调整我方顺序并重跑模拟 */
 let bgResimMode = false;
@@ -76,53 +139,19 @@ function splitSimReply(r: unknown): { odds: BgSimResultVM | null; blockReason: s
   return { odds: (r as BgSimResultVM | null) ?? null, blockReason: '' };
 }
 
-/** overlay 侧盘面 JSON（主进程 simulate-bg-battle 仍会再 sanitize） */
+/**
+ * overlay 侧盘面 JSON（主进程 simulate-bg-battle 仍会再 sanitize）。
+ * B8：结构解析与字段映射走 shared/bgView 的 v2 单源——悬浮层以前自带一份有损的 v1
+ * 解析，把附魔整个丢掉，导入后仍标 engine:'pro'。
+ */
 function parseOverlayBoardJson(
   text: string,
 ): { mine: BgBoardCardVM[]; opp: BgBoardCardVM[] } | null {
-  const t = text.trim();
-  if (!t || t[0] !== '{') return null;
-  let src: unknown;
-  try {
-    src = JSON.parse(t) as unknown;
-  } catch {
-    return null;
-  }
-  if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
-  const obj = src as Record<string, unknown>;
-  const mapBoard = (raw: unknown): BgBoardCardVM[] => {
-    if (!Array.isArray(raw)) return [];
-    const out: BgBoardCardVM[] = [];
-    for (const item of raw) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const row = item as Record<string, unknown>;
-      if (typeof row.cardId !== 'string' || !row.cardId) continue;
-      const atk = Number(row.atk);
-      const health = Number(row.health);
-      out.push({
-        cardId: row.cardId.slice(0, 80),
-        name: typeof row.name === 'string' && row.name ? row.name.slice(0, 200) : row.cardId,
-        cost: Number.isFinite(Number(row.cost)) ? Number(row.cost) : 0,
-        atk: Number.isFinite(atk) ? atk : 0,
-        health: Number.isFinite(health) ? health : 0,
-        taunt: row.taunt === true,
-        divineShield: row.divineShield === true,
-        poisonous: row.poisonous === true,
-        venomous: row.venomous === true,
-        windfury: row.windfury === true,
-        reborn: row.reborn === true,
-        techLevel: Number.isFinite(Number(row.techLevel)) ? Number(row.techLevel) : undefined,
-        cleave: row.cleave === true,
-        megaWindfury: row.megaWindfury === true,
-      });
-      if (out.length >= 7) break;
-    }
-    return out;
-  };
-  const mine = mapBoard(obj.mine);
-  const opp = mapBoard(obj.opp);
-  if (!mine.length && !opp.length) return null;
-  return { mine, opp };
+  const parsed = bgBoardJsonBoards(text);
+  if (!parsed.ok) return null;
+  const toCards = (rows: readonly ReturnType<typeof bgBoardMinionToJson>[]): BgBoardCardVM[] =>
+    rows.map((row) => ({ ...row, name: row.name || row.cardId, cost: row.cost ?? 0 }));
+  return { mine: toCards(parsed.mine), opp: toCards(parsed.opp) };
 }
 
 /**
@@ -167,8 +196,8 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
       // 英雄上下文：pro 引擎可用英雄技能/特性提高重摆精度
       myHero: mine?.heroCardId,
       oppHero: opponent?.heroCardId,
-      myHealth: bgHeroEffectiveHealth(mine),
-      oppHealth: bgHeroEffectiveHealth(opponent),
+      myHealth: heroHealthForSim(mine),
+      oppHealth: heroHealthForSim(opponent),
       currentTurn: bg.simContext?.currentTurn,
       numberOfPlayersAlive: bg.simContext?.numberOfPlayersAlive,
       ...bgManualSimCtx(bg),
@@ -213,93 +242,258 @@ export function syncBgCombatSignature(bg: BgVM): boolean {
   return true;
 }
 
-/** 可折叠「上次战斗」：我方 myCombatBoard + 对手最新 boards + 胜率估算 / 重摆 */
-export function renderBgLastCombatSection(body: HTMLElement): void {
-  const bg = liveState()?.bg;
-  if (!bg) return;
-  const mine = bg.myCombatBoard;
-  const opp = pickOppCombatBoard(bg);
-  if (!bgLastCombatShouldShow(mine, opp)) return;
-  syncBgCombatSignature(bg);
+/** 一个大数：`<b>62</b><small>▲ 胜</small>`（形状是主通道、颜色是副通道，§3.8） */
+function bigNum(kind: 'win' | 'tie' | 'loss', value: number, labelKey: string): HTMLElement {
+  const box = document.createElement('div');
+  box.className = `bg-bignum ${kind}`;
+  const b = document.createElement('b');
+  b.textContent = String(Math.round(value));
+  const small = document.createElement('small');
+  small.append(shapeMark(kind === 'win' ? 'good' : kind === 'loss' ? 'bad' : 'neutral'));
+  const label = document.createElement('span');
+  label.textContent = t(labelKey);
+  small.append(label);
+  box.append(b, small);
+  return box;
+}
 
-  const wrap = document.createElement('div');
-  wrap.className = 'bg-combat-block';
+/** 一行「图标 + 文字」的小提示（虚线条下方的 ≤6 字原因 / 计算中） */
+function whyLine(iconId: string, text: string, cls: string): HTMLElement {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.append(svgIcon(iconId, 'ic xs'));
+  const span = document.createElement('span');
+  span.textContent = text;
+  el.append(span);
+  return el;
+}
 
-  const head = document.createElement('div');
-  head.className = 'sep bg-combat-head';
-  head.style.cursor = 'pointer';
-  const odds = bgResimMode ? bgResimOdds : bg.simResult;
-  const simUi = bgSimUiEnabled(liveState()!.settings.showBgSim);
-  let headText = `${collapseChevron(bgCombatCollapsed)} ${t('bg.lastCombat')}`;
-  if (odds && simUi) {
-    const simKey = odds.engine === 'pro' ? 'bg.simPro' : 'bg.simEstimate';
-    headText += ' · ' + fmt(simKey, { w: odds.win, t: odds.tie, l: odds.loss });
-    if (odds.unknown) headText += ` · ${fmt('bg.simUnknown', { n: odds.unknown })}`;
-    if (trinketsUnknownShouldShow(liveState()!.settings.showBgSim, odds)) {
-      headText += ` · ${t('bg.simTrinketsUnknown')}`;
+/**
+ * §6.11 ③ 常显结果区：6px 三色比例条 + 三大数。
+ * 不支持模拟 → 虚线条 + ? + ≤6 字原因，**不显示伪胜率**；计算中 → 灰条 + `i-loading`。
+ * 附加警告（未判定 / 饰品不可见 / pro 回退 / 伤害未封顶）收进 `i-warn-f`「+n」chip，
+ * hover 走 `#card-pop` 文字模式，不再拼成一长串灰字。
+ */
+function buildCombatOdds(
+  odds: BgSimResultVM | null | undefined,
+  opts: {
+    computing: boolean;
+    unsupportedReason: string;
+    failed: boolean;
+    /** B2：点名是哪张饰品让概率消失；空表示原因不在具体某张牌上 */
+    unsupportedTrinkets?: { cardId: string; name: string }[];
+  },
+): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  if (opts.computing) {
+    const ratio = document.createElement('div');
+    ratio.className = 'bg-ratio computing';
+    out.push(ratio, whyLine('i-loading', t('bg.resimLoading'), 'bg-unsupported-why'));
+    return out;
+  }
+  const total = odds ? odds.win + odds.tie + odds.loss : 0;
+  if (!odds || total <= 0) {
+    // 键名走 simUnsupportedI18nKey 白名单（未知原因 fail-close 到 bg.simUnsupported.unknown）
+    const why = opts.unsupportedReason
+      ? t(simUnsupportedI18nKey(opts.unsupportedReason))
+      : opts.failed
+        ? t('bg.resimError')
+        : '';
+    if (!why) return out;
+    const ratio = document.createElement('div');
+    ratio.className = 'bg-ratio unsupported';
+    setTip(ratio, why);
+    out.push(ratio);
+    out.push(
+      opts.failed && !opts.unsupportedReason
+        ? whyLine('i-err-f', why, 'bg-sim-detail err')
+        : whyLine('i-unknown', why, 'bg-unsupported-why'),
+    );
+    // B2：只说「饰品未建模」用户无从判断影响面，直接列出是哪张
+    if (opts.unsupportedTrinkets?.length) {
+      const list = opts.unsupportedTrinkets.map((tr) => tr.name).join('、');
+      out.push(whyLine('i-info', fmt('bg.simUnsupportedTrinketList', { list }), 'bg-sim-detail'));
     }
-    // B-01 / B-08 标注：pro 回退 basic、伤害未封顶
-    if (odds.proFallback) headText += ` · ${t('bg.simProFallback')}`;
-    if (odds.damageCapUnknown) headText += ` · ${t('bg.simDamageCapUnknown')}`;
-  } else if (bg.simUnsupportedReason && simUi) {
-    headText += ` · ${t(`bg.simUnsupported.${bg.simUnsupportedReason}`)}`;
+    return out;
   }
-  if (bgResimMode && bgResimStatus === 'loading') headText += ` · ${t('bg.resimLoading')}`;
-  else if (bgResimMode && bgResimStatus === 'error') {
-    // B-13：主进程显式拒绝时展示其原因，而非笼统的「计算失败」
-    headText += ` · ${bgResimBlockReason ? t(`bg.simUnsupported.${bgResimBlockReason}`) : t('bg.resimError')}`;
+
+  const ratio = document.createElement('div');
+  ratio.className = 'bg-ratio';
+  for (const [cls, value] of [
+    ['win', odds.win],
+    ['tie', odds.tie],
+    ['loss', odds.loss],
+  ] as const) {
+    const seg = document.createElement('i');
+    seg.className = cls;
+    seg.style.flexGrow = String(Math.max(0, value));
+    seg.style.flexBasis = '0';
+    ratio.append(seg);
   }
-  head.textContent = headText;
-  head.title = bg.simUnsupportedReason
-    ? t(simUnsupportedI18nKey(bg.simUnsupportedReason))
-    : odds?.trinketsUnknown
-      ? t('bg.simTrinketsUnknown')
-      : t(odds?.engine === 'pro' ? 'bg.simNotePro' : 'bg.simNoteBasic');
+  setTipKv(
+    ratio,
+    [
+      [t('matches.filter.won'), `${odds.win}%`],
+      [t('matches.filter.tied'), `${odds.tie}%`],
+      [t('matches.filter.lost'), `${odds.loss}%`],
+    ],
+    t('bg.lastCombat'),
+  );
+  out.push(ratio);
+
+  const nums = document.createElement('div');
+  nums.className = 'bg-bignums';
+  nums.append(
+    bigNum('win', odds.win, 'matches.filter.won'),
+    bigNum('tie', odds.tie, 'matches.filter.tied'),
+    bigNum('loss', odds.loss, 'matches.filter.lost'),
+  );
+  if (odds.lethalFor != null) {
+    const lethal = document.createElement('div');
+    lethal.className = 'bg-lethal';
+    lethal.textContent = fmt('bg.simLethalFor', { n: odds.lethalFor });
+    nums.append(lethal);
+  }
+
+  const warns: [string, string][] = [];
+  if (odds.unknown)
+    warns.push([t('legend.shape.unknown'), fmt('bg.simUnknown', { n: odds.unknown })]);
+  if (trinketsUnknownShouldShow(liveState()?.settings.showBgSim, odds)) {
+    warns.push([t('bg.trinkets'), t('bg.simTrinketsUnknown')]);
+  }
+  if (odds.proFallback) warns.push([t('bg.lastCombat'), t('bg.simProFallback')]);
+  if (odds.damageCapUnknown) warns.push([t('bg.simLethalFor'), t('bg.simDamageCapUnknown')]);
+  if (odds.cardsStale) warns.push([t('bg.lastCombat'), t('bg.simCardsStale')]);
+  if (warns.length > 0) {
+    const chip = document.createElement('span');
+    chip.className = 'bg-chip bg-sim-warn';
+    chip.append(svgIcon('i-warn-f', 'ic xs'));
+    const n = document.createElement('span');
+    n.textContent = `+${warns.length}`;
+    chip.append(n);
+    setTipKv(chip, warns, t('bg.lastCombat'));
+    // 悬浮层没有 #hm-tip：详情走 #card-pop 文字模式（setTipKv 写的 title 是降级路径）
+    chip.addEventListener('mouseenter', () => showKvPop(t('bg.lastCombat'), warns, chip));
+    chip.addEventListener('mouseleave', () => hideTextPop());
+    nums.append(chip);
+  }
+  out.push(nums);
+  return out;
+}
+
+/** 可折叠「上次战斗」：我方 myCombatBoard + 对手最新 boards + 胜率估算 / 重摆 */
+/** ① 标题行：折叠箭头 + 「上次战斗」+ 右侧引擎来源（§6.11 ③） */
+function buildCombatHead(odds: BgSimResultVM | null | undefined, simUi: boolean): HTMLElement {
+  // ① 标题行 20px：chevron + 「上次战斗」+ 右侧 .src 引擎说明（§6.11 ③）
+  const head = document.createElement('div');
+  head.className = 'sep bg-combat-head head';
+  head.style.cursor = 'pointer';
+  head.append(svgIcon(bgCombatCollapsed ? 'i-chevron-right' : 'i-chevron-down', 'ic chev'));
+  const headLabel = document.createElement('span');
+  headLabel.className = 'sep-label';
+  headLabel.textContent = t('bg.lastCombat');
+  head.append(headLabel);
+  if (odds && simUi) {
+    // 引擎长说明不再拼进标题，只进 tooltip（§10 长文案处理）。
+    // 胜 / 平 / 负 数字已在下方三大数，标题右侧只放引擎来源，不重复胜率。
+    const pro = odds.engine === 'pro';
+    if (pro) {
+      const src = document.createElement('span');
+      src.className = 'src';
+      src.textContent = fmt('overlay.bgEngine', { n: BG_SIM_ITERS });
+      setTip(src, t('bg.simNotePro'));
+      head.append(src);
+    } else {
+      setTip(headLabel, t('bg.simNoteBasic'));
+    }
+  }
   host.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     bgCombatCollapsed = !bgCombatCollapsed;
     host.render();
   });
-  wrap.append(head);
+  return head;
+}
 
-  if (!bgCombatCollapsed && odds && simUi) {
-    const parts: string[] = [];
-    if (odds.unknown) parts.push(fmt('bg.simUnknown', { n: odds.unknown }));
-    if (odds.avgDamageDealt != null) {
-      const key =
-        odds.damageRangeKind === 'p10-p90' ? 'bg.simDamageDealtPctl' : 'bg.simDamageDealt';
-      parts.push(
-        fmt(key, {
-          avg: odds.avgDamageDealt,
-          min: odds.minDamageDealt ?? odds.avgDamageDealt,
-          max: odds.maxDamageDealt ?? odds.avgDamageDealt,
-        }),
-      );
+/**
+ * ③ 展开后的细节：伤害 / 致死两行 + 样本回放 + 站位启发式说明 + 未知输入标注。
+ * 折叠态与「没有结果」都不进这里（调用方守卫）。
+ */
+function buildCombatDetails(bg: BgVM, odds: BgSimResultVM): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  // 两行：伤害 / 致死。§4.1：成功与失败不能长得一样 → 补 ok / err 类
+  const damage: string[] = [];
+  if (odds.avgDamageDealt != null) {
+    const key = odds.damageRangeKind === 'p10-p90' ? 'bg.simDamageDealtPctl' : 'bg.simDamageDealt';
+    damage.push(
+      fmt(key, {
+        avg: odds.avgDamageDealt,
+        min: odds.minDamageDealt ?? odds.avgDamageDealt,
+        max: odds.maxDamageDealt ?? odds.avgDamageDealt,
+      }),
+    );
+  }
+  if (odds.avgDamageTaken != null) {
+    const key = odds.damageRangeKind === 'p10-p90' ? 'bg.simDamageTakenPctl' : 'bg.simDamageTaken';
+    damage.push(
+      fmt(key, {
+        avg: odds.avgDamageTaken,
+        min: odds.minDamageTaken ?? odds.avgDamageTaken,
+        max: odds.maxDamageTaken ?? odds.avgDamageTaken,
+      }),
+    );
+  }
+  const lethal: string[] = [];
+  if (odds.lethalFor != null) lethal.push(fmt('bg.simLethalFor', { n: odds.lethalFor }));
+  if (odds.lethalAgainst != null) {
+    lethal.push(fmt('bg.simLethalAgainst', { n: odds.lethalAgainst }));
+  }
+  if (damage.length > 0 || lethal.length > 0) {
+    const detail = document.createElement('div');
+    detail.className = 'bg-sim-detail ok';
+    for (const line of [damage, lethal]) {
+      if (line.length === 0) continue;
+      const row = document.createElement('div');
+      row.textContent = line.join(' · ');
+      detail.append(row);
     }
-    if (odds.lethalFor != null) parts.push(fmt('bg.simLethalFor', { n: odds.lethalFor }));
-    if (odds.avgDamageTaken != null) {
-      const key =
-        odds.damageRangeKind === 'p10-p90' ? 'bg.simDamageTakenPctl' : 'bg.simDamageTaken';
-      parts.push(
-        fmt(key, {
-          avg: odds.avgDamageTaken,
-          min: odds.minDamageTaken ?? odds.avgDamageTaken,
-          max: odds.maxDamageTaken ?? odds.avgDamageTaken,
-        }),
-      );
-    }
-    if (odds.lethalAgainst != null) {
-      parts.push(fmt('bg.simLethalAgainst', { n: odds.lethalAgainst }));
-    }
-    if (parts.length) {
-      const detail = document.createElement('div');
-      detail.className = 'bg-sim-detail';
-      detail.textContent = parts.join(' · ');
-      wrap.append(detail);
-    }
+    out.push(detail);
+  }
+  // 「查看一局样本」：官方引擎 includeOutcomeSamples 录下的一局，按占比最高的结局取
+  if (odds.sample) out.push(...buildCombatSample(odds.sample));
+  // B3：最优站位是启发式排序，不是穷举最优——不说清楚用户会当成定论
+  if (odds.bestMineHeuristic) {
+    const note = document.createElement('div');
+    note.className = 'bg-unsupported-why';
+    note.textContent = t('bg.bestPosHeuristic');
+    setTip(note, t('bg.bestPosHeuristic'));
+    out.push(note);
+  }
+  // B4：被引擎默认值顶替的输入（对手酒馆等级→1 / 英雄生命→40 / 英雄→占位）
+  // 会实打实改变结果，必须明示，不能让用户把默认值当已知。
+  if (bg.simUnknownInputs?.length) {
+    const list = bg.simUnknownInputs.map((k) => t(`bg.simUnknown.${k}`)).join('、');
+    const row = document.createElement('div');
+    row.className = 'bg-unsupported-why';
+    row.textContent = fmt('bg.simUnknownInputs', { list });
+    setTip(row, fmt('bg.simUnknownInputs', { list }));
+    out.push(row);
   }
 
+  return out;
+}
+
+/**
+ * ④ 工具区：重摆 / 最佳站位 / 盘面导出导入。
+ * 全屏悬浮层拿不到键盘焦点，导入面板只在独立窗口里给 textarea（见 overlay.bgIoSolo）。
+ */
+function buildCombatTools(
+  bg: BgVM,
+  mine: BgBoardSnapVM | null | undefined,
+  opp: { turn: number; cards: BgBoardCardVM[]; label: string } | null,
+): HTMLElement[] {
+  const out: HTMLElement[] = [];
   // 重摆按钮（有我方阵容且开启模拟时）
   if (
     bgResimButtonVisible({
@@ -317,9 +511,9 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
     tools.className = 'bg-combat-tools';
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'bg-resim-btn';
+    btn.className = 'btn bg-resim-btn';
     btn.textContent = bgResimMode ? t('bg.resimDone') : t('bg.resim');
-    btn.title = t('bg.simNoteBasic');
+    setTip(btn, t('bg.simNoteBasic'));
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (bgResimMode) {
@@ -343,7 +537,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
     tools.append(btn);
     const best = document.createElement('button');
     best.type = 'button';
-    best.className = 'bg-resim-btn';
+    best.className = 'btn bg-resim-btn';
     best.textContent = t('bg.bestPos');
     onAsync(best, 'click', async (e) => {
       e.stopPropagation();
@@ -363,8 +557,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
           oppTier: bgTierFromHeroes(bg, false),
           myHero: bgHeroMine(bg)?.heroCardId,
           oppHero: bgHeroOpp(bg)?.heroCardId,
-          myHealth: bgHeroEffectiveHealth(bgHeroMine(bg)),
-          oppHealth: bgHeroEffectiveHealth(bgHeroOpp(bg)),
+          myHealth: heroHealthForSim(bgHeroMine(bg)),
+          oppHealth: heroHealthForSim(bgHeroOpp(bg)),
           currentTurn: bg.simContext?.currentTurn,
           numberOfPlayersAlive: bg.simContext?.numberOfPlayersAlive,
           searchBest: true,
@@ -376,20 +570,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
         bgResimBlockReason = reply.blockReason;
         bgResimStatus = reply.odds ? 'idle' : 'error';
         if (reply.odds?.bestMine?.length) {
-          const unused = bgResimMine.slice();
-          bgResimMine = reply.odds.bestMine.map((m) => {
-            const idx = unused.findIndex((c) => c.cardId === m.cardId);
-            const prev = idx >= 0 ? unused.splice(idx, 1)[0] : undefined;
-            return prev
-              ? { ...prev, atk: m.atk, health: m.health }
-              : {
-                  cardId: m.cardId,
-                  name: m.cardId,
-                  cost: 0,
-                  atk: m.atk,
-                  health: m.health,
-                };
-          });
+          const next = applyBestMineOrder(bgResimMine, reply.odds.bestMine);
+          if (next) bgResimMine = next;
         }
         host.render();
       } catch {
@@ -403,21 +585,26 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
     tools.append(best);
     const exp = document.createElement('button');
     exp.type = 'button';
-    exp.className = 'bg-resim-btn';
+    exp.className = 'btn bg-resim-btn';
     exp.textContent = t('bg.exportBoard');
     exp.addEventListener('click', (e) => {
       e.stopPropagation();
+      // B8：导出一律 v2——附魔、有效生命、异常、可用部落都带上，与主进程
+      // bgBoardIo 同一份格式定义（shared/bgView）。旧版这里自拼 v1 且丢掉附魔。
+      const myHealth = heroHealthForSim(bgHeroMine(bg));
+      const oppHealth = heroHealthForSim(bgHeroOpp(bg));
       const named = {
-        v: 1,
-        mine: (bgResimMine ?? mine.cards).map((c) => ({
-          ...boardToSimPayload([c])[0],
-          name: c.name,
-        })),
-        opp: (bgResimOpp ?? opp.cards).map((c) => ({ ...boardToSimPayload([c])[0], name: c.name })),
+        v: BG_BOARD_EXPORT_VERSION,
+        mine: (bgResimMine ?? mine.cards).map((c) => bgBoardMinionToJson(c)),
+        opp: (bgResimOpp ?? opp.cards).map((c) => bgBoardMinionToJson(c)),
         myHero: bgHeroMine(bg)?.heroCardId,
         oppHero: bgHeroOpp(bg)?.heroCardId,
         myTier: bgTierFromHeroes(bg, true),
         oppTier: bgTierFromHeroes(bg, false),
+        ...(myHealth != null ? { myHealth } : {}),
+        ...(oppHealth != null ? { oppHealth } : {}),
+        ...(bg.anomaly?.cardId ? { anomaly: bg.anomaly.cardId } : {}),
+        ...(bg.availableRaces?.length ? { availableRaces: bg.availableRaces.slice() } : {}),
       };
       bgBoardIoText = JSON.stringify(named);
       bgBoardIoOpen = true;
@@ -430,7 +617,7 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
     tools.append(exp);
     const imp = document.createElement('button');
     imp.type = 'button';
-    imp.className = 'bg-resim-btn';
+    imp.className = 'btn bg-resim-btn';
     imp.textContent = t('bg.importBoard');
     imp.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -439,47 +626,81 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       host.render();
     });
     tools.append(imp);
-    wrap.append(tools);
-    if (bgBoardIoOpen) {
-      const io = document.createElement('div');
-      io.className = 'bg-board-io';
-      const ta = document.createElement('textarea');
-      ta.value = bgBoardIoText;
-      ta.addEventListener('click', (e) => e.stopPropagation());
-      ta.addEventListener('input', () => {
-        bgBoardIoText = ta.value;
-      });
-      const apply = document.createElement('button');
-      apply.type = 'button';
-      apply.className = 'bg-resim-btn';
-      apply.textContent = t('bg.importApply');
-      apply.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const parsed = parseOverlayBoardJson(bgBoardIoText || ta.value);
-        if (!parsed) {
-          bgBoardIoMsg = t('bg.importFail');
-          host.render();
-          return;
-        }
-        bgResimMode = true;
-        bgCombatCollapsed = false;
-        bgResimMine = parsed.mine;
-        bgResimOpp = parsed.opp;
-        bgBoardIoMsg = '';
-        void rerunBgResim(bg, parsed.opp);
-        host.render();
-      });
-      io.append(ta, apply);
-      if (bgBoardIoMsg) {
-        const msg = document.createElement('div');
-        msg.className = 'bg-sim-detail';
-        msg.textContent = bgBoardIoMsg;
-        io.append(msg);
-      }
-      wrap.append(io);
-    }
+    out.push(tools);
+    out.push(...buildBoardIoPanel(bg));
   }
+  return out;
+}
 
+/**
+ * 盘面导入面板：全屏悬浮层 focusable:false，textarea 拿不到键盘焦点，
+ * 那里只给一行「请到独立窗口操作」的提示（§6.11 ③ / B）。
+ */
+function buildBoardIoPanel(bg: BgVM): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  if (bgBoardIoOpen && !host.soloPanel) {
+    // 全屏悬浮层 focusable:false，textarea 拿不到键盘焦点：
+    // 只给一行 .note.info 说清楚要去独立窗口（§6.11 ③ / B）
+    const note = document.createElement('div');
+    note.className = 'note info';
+    note.append(svgIcon('i-info-f'));
+    const span = document.createElement('span');
+    span.textContent = t('overlay.bgIoSolo');
+    note.append(span);
+    out.push(note);
+  } else if (bgBoardIoOpen) {
+    const io = document.createElement('div');
+    io.className = 'bg-board-io';
+    const ta = document.createElement('textarea');
+    ta.value = bgBoardIoText;
+    ta.addEventListener('click', (e) => e.stopPropagation());
+    ta.addEventListener('input', () => {
+      bgBoardIoText = ta.value;
+    });
+    const apply = document.createElement('button');
+    apply.type = 'button';
+    apply.className = 'btn bg-resim-btn';
+    apply.textContent = t('bg.importApply');
+    apply.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const parsed = parseOverlayBoardJson(bgBoardIoText || ta.value);
+      if (!parsed) {
+        bgBoardIoMsg = t('bg.importFail');
+        host.render();
+        return;
+      }
+      bgResimMode = true;
+      bgCombatCollapsed = false;
+      bgResimMine = parsed.mine;
+      bgResimOpp = parsed.opp;
+      bgBoardIoMsg = '';
+      void rerunBgResim(bg, parsed.opp);
+      host.render();
+    });
+    io.append(ta, apply);
+    if (bgBoardIoMsg) {
+      // 导入失败 vs 导出成功必须不同色（§4.1）
+      const failedMsg = bgBoardIoMsg === t('bg.importFail');
+      const msg = document.createElement('div');
+      msg.className = `bg-sim-detail ${failedMsg ? 'err' : 'ok'}`;
+      msg.append(svgIcon(failedMsg ? 'i-err-f' : 'i-ok-f', 'ic xs'));
+      const span = document.createElement('span');
+      span.textContent = bgBoardIoMsg;
+      msg.append(span);
+      io.append(msg);
+    }
+    out.push(io);
+  }
+  return out;
+}
+
+/** ⑤ 双方（Duo 四方）阵容列；重摆模式下我方列带上下移动按钮 */
+function buildCombatColumns(
+  bg: BgVM,
+  mine: BgBoardSnapVM | null | undefined,
+  opp: { turn: number; cards: BgBoardCardVM[]; label: string } | null,
+): HTMLElement[] {
+  const out: HTMLElement[] = [];
   if (!bgCombatCollapsed) {
     const cols = document.createElement('div');
     cols.className = 'bg-combat-cols';
@@ -511,8 +732,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
             moves.className = 'bg-resim-moves';
             const up = document.createElement('button');
             up.type = 'button';
-            up.textContent = '▲';
-            up.title = t('bg.resimUp');
+            up.append(svgIcon('i-chevron-up', 'ic sm'));
+            setTip(up, t('bg.resimUp'));
             up.disabled = idx === 0;
             up.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -525,8 +746,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
             });
             const down = document.createElement('button');
             down.type = 'button';
-            down.textContent = '▼';
-            down.title = t('bg.resimDown');
+            down.append(svgIcon('i-chevron-down', 'ic sm'));
+            setTip(down, t('bg.resimDown'));
             down.disabled = idx >= bgResimMine.length - 1;
             down.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -575,8 +796,46 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
           ]
         : []),
     );
-    wrap.append(cols);
+    out.push(cols);
   }
+  return out;
+}
+
+export function renderBgLastCombatSection(body: HTMLElement): void {
+  const bg = liveState()?.bg;
+  if (!bg) return;
+  const mine = bg.myCombatBoard;
+  const opp = pickOppCombatBoard(bg);
+  if (!bgLastCombatShouldShow(mine, opp)) return;
+  syncBgCombatSignature(bg);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'bg-combat-block';
+
+  const odds = bgResimMode ? bgResimOdds : bg.simResult;
+  const simUi = bgSimUiEnabled(liveState()!.settings.showBgSim);
+  const computing = bgResimMode && bgResimStatus === 'loading';
+  const failed = bgResimMode && bgResimStatus === 'error';
+  const unsupportedReason = failed
+    ? bgResimBlockReason || bg.simUnsupportedReason || ''
+    : bg.simUnsupportedReason || '';
+
+  wrap.append(buildCombatHead(odds, simUi));
+  if (simUi) {
+    wrap.append(
+      ...buildCombatOdds(odds, {
+        computing,
+        unsupportedReason,
+        failed,
+        ...(bg.simUnsupportedTrinkets?.length
+          ? { unsupportedTrinkets: bg.simUnsupportedTrinkets }
+          : {}),
+      }),
+    );
+  }
+  if (!bgCombatCollapsed && odds && simUi) wrap.append(...buildCombatDetails(bg, odds));
+  wrap.append(...buildCombatTools(bg, mine, opp));
+  wrap.append(...buildCombatColumns(bg, mine, opp));
 
   body.append(wrap);
 }
@@ -587,15 +846,19 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
  * 否则错误路径与 loading 态切片和 idle 一致，resimError / resimLoading 永不显示（O-04）。
  */
 export function combatSliceState() {
-  return bgCombatFpSlice({
-    bgCombatCollapsed,
-    bgResimMode,
-    bgResimMine,
-    bgResimOpp,
-    bgResimOdds,
-    bgResimStatus,
-    bgBoardIoOpen,
-    bgBoardIoText,
-    bgBoardIoMsg,
-  });
+  return {
+    ...bgCombatFpSlice({
+      bgCombatCollapsed,
+      bgResimMode,
+      bgResimMine,
+      bgResimOpp,
+      bgResimOdds,
+      bgResimStatus,
+      bgBoardIoOpen,
+      bgBoardIoText,
+      bgBoardIoMsg,
+    }),
+    // 样本折叠态不进 shared 切片：src/shared/overlay.ts 正由 WP-G 拆分，本包不改它
+    bgSampleOpen,
+  };
 }

@@ -9,13 +9,13 @@
  */
 import type { SimMinion } from './bgSim';
 
-export interface BgPosScore {
+interface BgPosScore {
   win: number;
   tie: number;
   loss: number;
 }
 
-export interface BgPosSearchResult {
+interface BgPosSearchResult {
   mine: SimMinion[];
   win: number;
   tie: number;
@@ -25,7 +25,7 @@ export interface BgPosSearchResult {
   candidates: SimMinion[][];
 }
 
-export interface BgPosSearchOptions {
+interface BgPosSearchOptions {
   maxFullPermute?: number;
   hillPasses?: number;
   /** 保留的候选数（含最佳）；缺省 3 */
@@ -36,8 +36,26 @@ export function bgPosScore(r: BgPosScore): number {
   return r.win * 2 + r.tie - r.loss;
 }
 
-function cloneBoard(board: readonly SimMinion[]): SimMinion[] {
+type IndexedMinion = SimMinion & { src: number };
+
+function cloneBoard<T extends SimMinion>(board: readonly T[]): T[] {
   return board.map((m) => ({ ...m }));
+}
+
+function stampSrc(board: readonly SimMinion[]): IndexedMinion[] {
+  return board.map((m, i) => ({ ...m, src: i }));
+}
+
+function srcOf(m: SimMinion): number | undefined {
+  const src = (m as Partial<IndexedMinion>).src;
+  return typeof src === 'number' && Number.isInteger(src) ? src : undefined;
+}
+
+/** 原输入下标排列；缺身份时不返回，避免渲染层按 cardId 误拼实例 */
+export function lineupSourceOrder(order: readonly SimMinion[]): number[] | undefined {
+  const idxs = order.map((m) => srcOf(m));
+  if (idxs.some((i) => i == null)) return undefined;
+  return idxs as number[];
 }
 
 /** 按需生成全排列（Heap 算法，迭代版）；每次 yield 一份新数组 */
@@ -68,7 +86,7 @@ export function* permute<T>(items: readonly T[]): Generator<T[]> {
 }
 
 function lineupKey(order: readonly SimMinion[]): string {
-  return order.map((m) => `${m.cardId}:${m.atk}/${m.health}`).join('|');
+  return order.map((m, i) => String(srcOf(m) ?? `fallback:${i}:${m.cardId}`)).join('|');
 }
 
 /** 候选榜：按分数降序保留 topK 份互不相同的站位 */
@@ -109,15 +127,17 @@ function* searchSteps(
   const hillPasses = opts?.hillPasses ?? 3;
   const topK = new TopK(Math.max(1, opts?.topK ?? 3));
   const oppBoard = cloneBoard(opp);
+  // 用入参下标钉住实例身份：同卡同身材不同圣盾/附魔不得被 lineupKey 合并（R04）
+  const indexed = stampSrc(mine);
   // 全排列与爬山两条分支都只持有入参的克隆，绝不与入参共享对象（B-21）
-  let bestMine = cloneBoard(mine);
+  let bestMine = cloneBoard(indexed);
   let best = simulate(cloneBoard(bestMine), oppBoard);
   topK.offer(bestMine, bgPosScore(best));
   let tries = 1;
   yield;
 
   if (mine.length <= maxFull) {
-    for (const order of permute(mine)) {
+    for (const order of permute(indexed)) {
       const r = simulate(cloneBoard(order), oppBoard);
       tries++;
       topK.offer(order, bgPosScore(r));
@@ -128,7 +148,7 @@ function* searchSteps(
       yield;
     }
   } else {
-    const cur = cloneBoard(mine);
+    const cur = cloneBoard(indexed);
     for (let pass = 0; pass < hillPasses; pass++) {
       let improved = false;
       for (let i = 0; i < cur.length; i++) {
@@ -176,7 +196,7 @@ export function searchBestBgLineup(
 }
 
 /** 每处理这么多次模拟就让出一次事件循环（主进程 IPC 路径用，B-16） */
-export const BG_POS_SEARCH_YIELD_EVERY = 8;
+const BG_POS_SEARCH_YIELD_EVERY = 8;
 
 /** 异步驱动：与同步版结果一致，只是分片让出事件循环，不阻塞广播节流 */
 export async function searchBestBgLineupAsync(

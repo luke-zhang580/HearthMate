@@ -68,3 +68,32 @@ export function displayDeckName(
 export function artLocale(): string {
   return overlayArtLocale(currentState()?.lang);
 }
+
+/**
+ * 把一棵 DOM 里的 `data-i18n*` 标记按当前语言写回属性。
+ *
+ * 四种标记，覆盖面就是「切语言时必须跟着变的文字」：
+ * - `data-i18n` → `textContent`（节点内不得有子元素，domI18n 测试锁住这条）；
+ * - `data-i18n-placeholder` → `placeholder`；
+ * - `data-i18n-aria` → `aria-label`，给纯图标按钮与无可见标签的输入框；
+ * - `data-i18n-tip` → `data-tip`，喂给 ui/tip.ts 的自绘 tooltip。
+ *
+ * 后两者是补课：此前这类文案只能硬编码成「中文 / English」双语串塞进 HTML，
+ * 切语言时不变，读屏用户两种语言各听一半。
+ */
+export function applyI18nAttrs(root: ParentNode = document): void {
+  root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n!);
+  });
+  root
+    .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]')
+    .forEach((el) => {
+      el.placeholder = t(el.dataset.i18nPlaceholder!);
+    });
+  root.querySelectorAll<HTMLElement>('[data-i18n-aria]').forEach((el) => {
+    el.setAttribute('aria-label', t(el.dataset.i18nAria!));
+  });
+  root.querySelectorAll<HTMLElement>('[data-i18n-tip]').forEach((el) => {
+    el.setAttribute('data-tip', t(el.dataset.i18nTip!));
+  });
+}

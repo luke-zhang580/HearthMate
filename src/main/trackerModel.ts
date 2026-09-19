@@ -1,6 +1,7 @@
 import { isBattlegroundsType } from './hs/powerLog';
-import { compareKey } from './collate';
-import type { AppSettings, BgBoardCardVM, GameVM, MatchRecord } from './types';
+import { compareCardName, compareKey } from './collate';
+import type { DeckKnownEntry } from './gameSession';
+import type { AppSettings, BgBoardCardVM, DeckKnownCardVM, GameVM, MatchRecord } from './types';
 
 export { isBattlegroundsType };
 
@@ -163,6 +164,15 @@ export function replayDeckHistory(
   return 'fallback';
 }
 
+/**
+ * 备牌区剩余：按本局已打出的同名张数扣减。
+ * 不扣「主卡组离库数」——那一档与打出数单位不同，会把「先抽主卡组同名、再打出备牌」算漏。
+ * ETC 乐队成员不能与主卡组重复；千变机甲模块与本体也不是同一张。发现/衍生的同名复制被打出也会扣。
+ */
+export function sideboardRemaining(initial: number, played: number): number {
+  return Math.max(0, initial - Math.max(0, played));
+}
+
 /** 日志不可完整跟踪的模式：只提示，不造假面板 */
 export function unsupportedGameMode(gt?: string): 'mercenaries' | undefined {
   return gt?.startsWith('GT_MERCENARIES') ? 'mercenaries' : undefined;
@@ -252,7 +262,28 @@ export const EFFECT_KIND_ORDER: Record<EffectEntry['kind'], number> = {
   quest: 1,
   location: 2,
 };
-export const QUEST_MECHANICS = new Set(['QUEST', 'QUESTLINE', 'SIDEQUEST']);
+const QUEST_MECHANICS = new Set(['QUEST', 'QUESTLINE', 'SIDEQUEST']);
+
+type HsSecretFace = { type?: string; rarity?: string; mechanics?: string[] };
+
+/** HSJSON 卡面：真·奥秘必须是 SPELL + SECRET，且不能带任务机制。查不到不当奥秘。 */
+export function isHsSecretCard(card: HsSecretFace | undefined): boolean {
+  if (!card) return false;
+  if (card.mechanics?.some((m) => QUEST_MECHANICS.has(m))) return false;
+  return card.type === 'SPELL' && !!card.mechanics?.includes('SECRET');
+}
+
+/**
+ * SECRET 区里的任务 / 任务线。风暴城任务线本体和阶段在 HSJSON 经常不标 QUESTLINE
+ * （寻求指引 / 发现虚空碎片只有 DISCOVER 或什么都没有），但它们是传说法术且不是奥秘。
+ */
+export function isHsSecretZoneQuest(card: HsSecretFace | undefined): boolean {
+  if (!card) return false;
+  if (card.mechanics?.some((m) => QUEST_MECHANICS.has(m))) return true;
+  return (
+    card.type === 'SPELL' && card.rarity === 'LEGENDARY' && !card.mechanics?.includes('SECRET')
+  );
+}
 
 export function isBgAnomalyCard(card: { type?: string } | undefined, cardId: string): boolean {
   if (!cardId) return false;
@@ -279,3 +310,49 @@ export function schoolsToList(m: Map<string, number>): { school: string; count: 
 }
 
 export const MAX_PENDING = 4000;
+
+/**
+ * 把牌库已知牌表转成 VM（L3/L4）。位置已知的排前面（顶 → 序号 → 底），
+ * 其余按费用 / 名称，保证渲染顺序稳定。
+ */
+export function deckKnownVMs(
+  known: ReadonlyMap<number, DeckKnownEntry>,
+  lookup: (cardId: string) => { name?: string; cost?: number; rarity?: string } | undefined,
+): DeckKnownCardVM[] {
+  const out: DeckKnownCardVM[] = [];
+  for (const entry of known.values()) {
+    if (!entry.cardId) continue;
+    const card = lookup(entry.cardId);
+    out.push({
+      cardId: entry.cardId,
+      name: card?.name ?? entry.cardId,
+      cost: card?.cost ?? 0,
+      ...(card?.rarity ? { rarity: card.rarity } : {}),
+      source: entry.source,
+      ...(entry.position !== undefined ? { position: entry.position } : {}),
+    });
+  }
+  out.sort(
+    (a, b) =>
+      deckKnownOrder(a.position) - deckKnownOrder(b.position) ||
+      a.cost - b.cost ||
+      compareCardName(a.name, b.name),
+  );
+  return out;
+}
+
+/** 排序权重：牌库顶最前、牌库底最后，中间按原始序号 */
+function deckKnownOrder(position: DeckKnownCardVM['position']): number {
+  if (position === 'top') return -1;
+  if (position === 'bottom') return Number.MAX_SAFE_INTEGER;
+  if (typeof position === 'number') return position;
+  return Number.MAX_SAFE_INTEGER - 1;
+}
+
+/** 牌库顶 / 底的已知牌（L4）：只取效果显式指定过位置的那些 */
+export function knownAtDeckEdge(
+  cards: readonly DeckKnownCardVM[],
+  edge: 'top' | 'bottom',
+): DeckKnownCardVM[] {
+  return cards.filter((card) => card.position === edge);
+}

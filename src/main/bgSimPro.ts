@@ -35,6 +35,8 @@ import type { BgsBattleInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-b
 import type { BgsBoardInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-board-info';
 import type { BgsPlayerEntity } from '@firestone-hs/simulate-bgs-battle/dist/bgs-player-entity';
 import { setBgSimPlaceholderMode, type SimMinion, type SimResult } from './bgSim';
+import { setBgEngineCardIds } from './bgEngineCards';
+import { BG_SIM_ITERS } from '../shared/bgView.js';
 import { writeFileAtomic } from './fsSafe';
 
 /**
@@ -48,7 +50,10 @@ import { writeFileAtomic } from './fsSafe';
  */
 export const BG_SIM_PRO_TIMEOUT_MS = 2500;
 
-const DEFAULT_ITERS = 2000;
+/** B8：迭代数单源在 shared/bgView（渲染层标题的「· N 次」用同一个值） */
+const DEFAULT_ITERS = BG_SIM_ITERS;
+/** B6：引擎生成器的 yield 间隔 = worker 侧的取消检查粒度（2000 次约 8 个检查点） */
+export const BG_SIM_CANCEL_CHECK_ITERS = 250;
 /** 缺省英雄（无英雄快照时占位；英雄技能/任务未建模） */
 const DEFAULT_HERO = 'TB_BaconShop_HERO_08';
 const DEFAULT_HP = 40;
@@ -128,6 +133,12 @@ export interface SimProContext {
   myExtras?: SimSideExtras;
   /** D5：对手增强输入（手牌日志不可见，通常无 hand） */
   oppExtras?: SimSideExtras;
+  /**
+   * 要一条样本回放（引擎 includeOutcomeSamples）。
+   * 代价是引擎在主循环结束后额外重跑若干场（每种已出现的结局各录一条即停，
+   * 上限 500，实测通常个位数），因此只在真要展示样本的路径上打开。
+   */
+  includeSamples?: boolean;
 }
 
 /**
@@ -143,7 +154,39 @@ export interface SimSideExtras {
   hand?: SimMinion[];
   /** 血宝石加成（BACON_BLOODGEMBUFF* 标签；引擎 globalInfo 口径为超出 1/1 的加值） */
   bloodGem?: { atk: number; health: number };
+  /**
+   * B2：该侧饰品。调用方必须只传引擎 cardMappings 里有实现的饰品（见 bgEngineCards），
+   * 未建模的饰品应整局 fail-close 而不是悄悄丢弃——丢弃会让胜率看着精确却系统性偏乐观。
+   * scriptDataNum1 取日志 TAG_SCRIPT_DATA_NUM_1（如储蓄型饰品的累计值），读不到即 0。
+   */
+  trinkets?: { cardId: string; scriptDataNum1?: number }[];
+  /**
+   * B5：引擎全局计数（`BgsPlayerGlobalInfo` 子集）。只填日志可得的项，其余留空由引擎按 0 处理。
+   * 血宝石加成仍走 bloodGem，避免两处口径。
+   */
+  globalInfo?: BgsPlayerGlobalInfoPatch;
 }
+
+/**
+ * 可从日志推导的引擎全局计数子集（B5）。刻意不铺满引擎的 50 余个字段：
+ * 只收「我方出牌流水可数、且引擎确有卡牌读取」的几项，猜不到的宁可留 0。
+ */
+export type BgsPlayerGlobalInfoPatch = Pick<
+  NonNullable<BgsPlayerEntity['globalInfo']>,
+  | 'BloodGemAttackBonus'
+  | 'BloodGemHealthBonus'
+  | 'TavernSpellsCastThisGame'
+  | 'TavernSpellsCastThisTurn'
+  | 'CardsPlayedThisTurn'
+  | 'ElementalsPlayedThisTurn'
+  | 'PiratesPlayedThisGame'
+  | 'BeastsSummonedThisGame'
+  | 'GoldenMinionsPlayedThisGame'
+  | 'MagnetizedThisGame'
+>;
+
+/** 单侧最多带入引擎的饰品数（游戏内上限 2，留冗余防日志异常撑大消息体） */
+const MAX_SIM_TRINKETS = 4;
 
 let cacheDir = path.join(process.cwd(), '.hm-bg-sim-cache');
 /** 默认关闭：避免单测里 tracker 无意义拉卡/起 worker；main 启动时开启 */
@@ -154,7 +197,7 @@ let nextJobId = 0;
  * 请求流（B-04）：'auto'=tracker 自动模拟，'interactive'=IPC 手动重摆 / 最佳站位。
  * 「新任务作废旧任务」与排队槽都按流分组，两条流互不作废。
  */
-export type SimStream = 'auto' | 'interactive';
+type SimStream = 'auto' | 'interactive';
 /** 各流当前生效任务 id；同流内更新时旧任务结果丢弃 */
 const activeJobByStream = new Map<SimStream, number>();
 /** jobId → 所属流（settle 时查同流 active） */
@@ -198,7 +241,7 @@ export function setBgSimProJobTimeoutMs(ms: number): void {
   jobTimeoutMs = Math.max(1, ms | 0);
 }
 
-export function getBgSimProCardsCachePath(): string {
+function getBgSimProCardsCachePath(): string {
   return path.join(cacheDir, CARDS_CACHE_NAME);
 }
 
@@ -222,10 +265,18 @@ export function simMinionToBoardEntity(
     maxHealth: health,
     maxAttack: atk,
     // timing 仅用于亡语结算先后；缺日志时间戳时用列表序。未知 cardId 不抛错。
-    enchantments: (m.enchantCardIds ?? []).slice(0, 8).map((cardId, i) => ({
-      cardId,
-      timing: i + 1,
-    })),
+    // B5：tagScriptDataNum1 / 2 逐下标对齐（长度不符时上游已丢弃整份数值数组）。
+    // 两个数各自独立判空：血宝石附魔可以只加血不加攻，把 num2 绑在 num1 有值上会漏掉那一档。
+    enchantments: (m.enchantCardIds ?? []).slice(0, 8).map((cardId, i) => {
+      const n1 = m.enchantScriptNums?.[i];
+      const n2 = m.enchantScriptNums2?.[i];
+      return {
+        cardId,
+        timing: i + 1,
+        ...(n1 != null && n1 > 0 ? { tagScriptDataNum1: n1 } : {}),
+        ...(n2 != null && n2 > 0 ? { tagScriptDataNum2: n2 } : {}),
+      };
+    }),
     friendly,
     taunt: !!m.taunt,
     divineShield: !!m.divineShield,
@@ -256,6 +307,17 @@ function buildPlayer(
   const quests = (extras?.questRewards ?? []).filter((id) => !!id).slice(0, 4);
   const hand = (extras?.hand ?? []).slice(0, 10);
   const gem = extras?.bloodGem;
+  const trinkets = (extras?.trinkets ?? []).filter((t) => !!t.cardId).slice(0, MAX_SIM_TRINKETS);
+  // 血宝石与其余全局计数合成一份：两处来源合并时以显式 bloodGem 为准（单一口径）
+  const globalInfo: BgsPlayerGlobalInfoPatch = {
+    ...extras?.globalInfo,
+    ...(gem
+      ? {
+          BloodGemAttackBonus: Math.max(0, gem.atk | 0),
+          BloodGemHealthBonus: Math.max(0, gem.health | 0),
+        }
+      : {}),
+  };
   return {
     cardId: heroCardId && heroCardId.length > 0 ? heroCardId : DEFAULT_HERO,
     hpLeft: Number.isFinite(health) ? Math.max(0, Number(health) | 0) : DEFAULT_HP,
@@ -283,12 +345,17 @@ function buildPlayer(
       ? { hand: hand.map((m) => simMinionToBoardEntity(m, allocId(), friendly)) }
       : {}),
     friendly,
-    globalInfo: gem
+    // B2：饰品实体 id 与随从同一发号器，避免与盘面实体撞号让引擎认错宿主
+    ...(trinkets.length
       ? {
-          BloodGemAttackBonus: Math.max(0, gem.atk | 0),
-          BloodGemHealthBonus: Math.max(0, gem.health | 0),
+          trinkets: trinkets.map((t) => ({
+            cardId: t.cardId,
+            entityId: allocId?.() ?? 0,
+            scriptDataNum1: Math.max(0, t.scriptDataNum1 ?? 0),
+          })),
         }
-      : {},
+      : {}),
+    globalInfo,
     // Tracker 冻结的是首攻前实战盘面，开战效果已经结算；禁止官方引擎再次触发。
     startOfCombatDone: true,
   };
@@ -405,8 +472,10 @@ export function buildBattleInfo(
     options: {
       numberOfSimulations: Math.max(1, iterations | 0),
       skipInfoLogs: true,
-      includeOutcomeSamples: false,
-      intermediateResults: 0,
+      includeOutcomeSamples: ctx.includeSamples === true,
+      // B6：引擎只在这些中间点 yield；为 0 就没有任何取消检查点，作废的任务也要跑满。
+      // 取值是「取消粒度」与「每次 yield 的 updateSimulationResult 开销」的折中。
+      intermediateResults: BG_SIM_CANCEL_CHECK_ITERS,
       // 静音引擎自带的超时长警告。引擎把 hide 标志与 60s 早停绑在同一条件上，
       // 因此这里的 maxAcceptableDuration 不会真正截断；实际上限是下方 90s worker 超时。
       hideMaxSimulationDurationWarning: true,
@@ -462,7 +531,13 @@ function ensureWorker(): Worker {
   // 本线程的代次；见 workerGeneration 注释的不变量
   const gen = ++workerGeneration;
   worker = w;
-  w.on('message', (msg: { jobId: number; result: SimResult | null }) => {
+  w.on('message', (msg: { type?: string; jobId: number; result: SimResult | null }) => {
+    if (msg.type === 'warm') {
+      // B2：引擎卡表键集只在预热时回传一次；过期代次的回传同样可用（卡表与线程无关）
+      const ids = (msg as { cardIds?: unknown }).cardIds;
+      if (Array.isArray(ids) && ids.length) setBgEngineCardIds(ids as string[]);
+      return;
+    }
     if (gen !== workerGeneration) {
       // 过期代次（已超时终止/被替换）的迟到结果：丢弃，不得覆盖新任务
       settleJob(msg.jobId, null);
@@ -567,7 +642,22 @@ function expireJob(jobId: number): void {
   const resolve = inflight.get(jobId);
   inflight.delete(jobId);
   jobStream.delete(jobId);
+  // 交互超时：用户已不等结果，让 worker 别把剩下的迭代跑完（B6）
+  cancelWorkerJob(jobId);
   resolve?.(null);
+}
+
+/**
+ * B6：通知 worker 放弃某个作业。只有**正在跑**的那个值得通知（排队中的由主进程出队），
+ * 通知本身是尽力而为：worker 不在 / postMessage 抛错都只是白跑一轮，不影响正确性。
+ */
+function cancelWorkerJob(jobId: number): void {
+  if (runningJobId !== jobId || !worker) return;
+  try {
+    worker.postMessage({ type: 'cancel', jobId });
+  } catch {
+    /* worker 正在回收：作业结果本就会被丢弃 */
+  }
 }
 
 function armJobTimeout(jobId: number): void {
@@ -635,6 +725,9 @@ function submitBattle(
           jobStream.delete(prev.jobId);
           prev.resolve(null);
         }
+        // 同流的新任务意味着在跑的那个已无人要结果（B6）：让 worker 提前收工
+        const running = runningJobId;
+        if (running && jobStream.get(running) === stream) cancelWorkerJob(running);
         queued.set(stream, { jobId, battleInfo, resolve });
         return;
       }
@@ -696,6 +789,22 @@ export function simulateBattleProRaced(
       resolve(r);
     });
   });
+}
+
+/**
+ * B6：进入战棋对局时预热 worker（起线程 + 后台加载 22 MB 卡库）并取回引擎卡表键集。
+ * 不占 workerBusy、不排队：worker 侧 'warm' 在作业链之外立即回帧，随后把卡库加载挂进链里，
+ * 因此预热与紧随其后的第一场战斗不会互相阻塞。pro 未启用时是空操作。
+ */
+export function prewarmBgSimPro(): void {
+  // 不看 shuttingDown：那只表示上一次关停已发生，ensureWorker 会把它复位；
+  // 重新进入战棋对局就该重新起线程。
+  if (!proEnabled) return;
+  try {
+    ensureWorker().postMessage({ type: 'warm', cachePath: getBgSimProCardsCachePath() });
+  } catch (e) {
+    console.warn('[bgSimPro] prewarm failed', e);
+  }
 }
 
 /**

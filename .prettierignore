@@ -1,15 +1,22 @@
-# 与 eslint.config.mjs ignores 保持同口径
+# 与 eslint.config.mjs ignores 保持同口径（sidecar/ 随 C# 侧车删除于 23c0a12 一并去掉，
+# Rust 侧车的 sidecar-rs/ 里只有 Cargo/README/偏移表，照常纳入 format:check）
 node_modules/
 dist/
 .test-dist/
 release/
 release-audit-*/
 build/
+coverage/
 .cache/
 data/
 locales/
-sidecar/
-# 对抗审阅附件与长表台账：保持原排版，不进 format:check
-docs/09-附件/
-docs/09-HearthMate-2388b9b-对抗审阅-2026-09-12.md
 package-lock.json
+# 2026-09-19：docs 下原先逐文件点名七条（09 长表与附件、设计稿三件套、tokens.css、原型装配产物），
+# 等于一份「哪些文档可以不排版」的隐形特权名单，加文档就得改名单。改成只按目录划线：
+#   · docs/ui-design/ ——设计稿与原型是按画板手写 / 装配出来的排版产物，prettier 会把宽表格
+#     撑成等宽列、把原型 HTML 整个重排（实测 prototype.html 一次 38 482 行纯排版改动、
+#     tokens.css 4 992 行），真实修订会被淹掉；
+#   · docs/09-附件/ ——一次性 CommonJS 复现脚本，与 eslint.config.mjs 的 ignores 同口径。
+# 这两个目录之外的 docs 一律纳入 format:check（不再有单文件豁免）。
+docs/ui-design/
+docs/09-附件/

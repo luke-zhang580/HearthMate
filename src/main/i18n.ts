@@ -2,8 +2,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 /** 支持的语言白名单：lang 参与文件名拼接，必须严格枚举以防路径穿越 */
-export const SUPPORTED_LANGS = ['zh-CN', 'en-US'] as const;
-export type SupportedLang = (typeof SUPPORTED_LANGS)[number];
+const SUPPORTED_LANGS = ['zh-CN', 'en-US'] as const;
+type SupportedLang = (typeof SUPPORTED_LANGS)[number];
 export const DEFAULT_LANG: SupportedLang = 'zh-CN';
 
 /** 归一化语言值：仅白名单内原样返回，其余（含穿越串/非字符串）回退默认语言 */

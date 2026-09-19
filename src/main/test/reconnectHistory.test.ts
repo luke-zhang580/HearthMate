@@ -286,14 +286,14 @@ test('非重连的新对局不吸入残留快照', () => {
 
   tracker.resetSession();
   const raw = tracker as unknown as {
-    reconnectHistoryState: unknown;
+    reconnectSnapshot: unknown;
     onPower: (ev: unknown) => void;
   };
-  assert.ok(raw.reconnectHistoryState, 'inGame reset 应留下待消费历史快照');
+  assert.ok(raw.reconnectSnapshot, 'inGame reset 应留下待消费历史快照');
 
   // CREATE_GAME 是真实新对局，不得吞掉上一局快照
   tracker.feedPower(fixtureHeader(), false);
-  assert.equal(raw.reconnectHistoryState, null);
+  assert.equal(raw.reconnectSnapshot, null);
   assert.equal(tracker.countersVM()?.myMinionsDied ?? 0, 0);
   assert.equal(tracker.graveVM(), null);
   assert.equal(tracker.oppVM().deckImported, false);

@@ -8,8 +8,15 @@ import type { DecksLogParser } from './hs/decksLog';
 import { compareCardName } from './collate';
 import type { QualityStore } from './quality';
 import type { ConstructedSession } from './gameSession';
-import type { AppSettings, CardVM, CreatedCardVM, DeckVM, OwnHandCardVM } from './types';
-import { replayDeckHistory, type DeckIndex } from './trackerModel';
+import type { AppSettings, CardVM, CreatedCardVM, DeckVM } from './types';
+import { cardIdLookupKeys } from '../shared/cardId.js';
+import {
+  deckKnownVMs,
+  knownAtDeckEdge,
+  replayDeckHistory,
+  sideboardRemaining,
+  type DeckIndex,
+} from './trackerModel';
 
 export interface DeckHost {
   cs: ConstructedSession;
@@ -298,14 +305,15 @@ export class DeckOps {
       const owner = this.cardsDb.getByDbf(ownerDbf);
       const sbCards: CardVM[] = [...cardMap.entries()].map(([dbf, count]) => {
         const card = this.cardsDb.getByDbf(dbf);
+        const cardId = card?.id ?? '';
         return {
-          cardId: card?.id ?? '',
+          cardId,
           dbfId: dbf,
           name: card?.name ?? `#${dbf}`,
           cost: card?.cost ?? 0,
           rarity: card?.rarity,
           initial: count,
-          remaining: count,
+          remaining: sideboardRemaining(count, this.sideboardPlayed(dbf, cardId)),
         };
       });
       sbCards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
@@ -345,67 +353,24 @@ export class DeckOps {
     // 仅调度期物化：对局中且 turn≤1（含换牌过程与 TURN=1 起手揭示）
     let mulliganHand: DeckVM['mulliganHand'];
     if (this.cs.game.inGame && this.cs.game.turn <= 1 && this.cs.myHand.size > 0) {
-      const list: { cardId: string; name: string; cost: number }[] = [];
-      for (const cardId of this.cs.myHand.values()) {
+      const list: { cardId: string; name: string; cost: number; pos?: number }[] = [];
+      for (const [eid, cardId] of this.cs.myHand) {
         if (!cardId) continue;
         const card = this.cardsDb.get(cardId);
-        list.push({ cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0 });
+        const pos = this.cs.entityPos.get(eid);
+        list.push({
+          cardId,
+          name: card?.name ?? cardId,
+          cost: card?.cost ?? 0,
+          ...(pos != null ? { pos } : {}),
+        });
       }
       list.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
       if (list.length) mulliganHand = list;
     }
 
-    let currentHand: DeckVM['hand'];
-    if (this.cs.game.inGame && this.cs.game.turn > 1 && this.cs.myHand.size > 0) {
-      const list: OwnHandCardVM[] = [];
-      for (const [eid, cardId] of this.cs.myHand) {
-        if (!cardId) continue;
-        const card = this.cardsDb.get(cardId);
-        const pos = this.cs.entityPos.get(eid);
-        const baseCost = card?.cost;
-        const cost = this.cs.entityCost.get(eid) ?? baseCost ?? 0;
-        const item: OwnHandCardVM = {
-          cardId,
-          name: card?.name ?? cardId,
-          cost,
-          ...(pos != null ? { pos } : {}),
-        };
-        // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、在手回合、锻造
-        if (baseCost != null && baseCost !== cost) item.baseCost = baseCost;
-        if (this.cs.myHandGained.has(eid)) item.gained = true;
-        const creator = this.cs.myHandCreator.get(eid);
-        if (creator) {
-          item.creatorCardId = creator;
-          const creatorName = this.cardsDb.getByAlias(creator)?.name;
-          if (creatorName) item.creatorName = creatorName;
-        }
-        const enter = this.cs.myHandEnterTurn.get(eid);
-        const inferredTurns =
-          enter && !enter.fromMulligan && this.cs.game.turn > 0 && enter.turn > 0
-            ? Math.max(0, this.cs.game.turn - enter.turn)
-            : 0;
-        const turns = this.cs.turnsInHand.get(eid) ?? inferredTurns;
-        if (turns > 0) item.turnsInHand = turns;
-        if (this.cs.forgedEntities.has(eid)) item.forged = true;
-        list.push(item);
-      }
-      list.sort(
-        (a, b) =>
-          (a.pos ?? 99) - (b.pos ?? 99) || a.cost - b.cost || compareCardName(a.name, b.name),
-      );
-      if (list.length) currentHand = list;
-    }
-
-    let mySecrets: DeckVM['secrets'];
-    if (this.cs.mySecretCards.size > 0) {
-      mySecrets = [];
-      for (const cardId of this.cs.mySecretCards.values()) {
-        const card = this.cardsDb.get(cardId);
-        mySecrets.push({ cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0 });
-      }
-    }
-
     const heroDbf = this.activeHeroDbf;
+    const deckKnown = deckKnownVMs(this.cs.myDeckKnown, (id) => this.cardsDb.getByAlias(id));
 
     return {
       name: this.activeName,
@@ -419,13 +384,24 @@ export class DeckOps {
       createdCards,
       unknownCount: this.unknownInDeckCount(),
       sideboards,
+      // 我方牌库顶 / 底已知牌（L4）：挖掘、「置于牌库顶」等效果指定过位置的牌
+      topKnown: knownAtDeckEdge(deckKnown, 'top'),
+      bottomKnown: knownAtDeckEdge(deckKnown, 'bottom'),
       ...(mulliganHand ? { mulliganHand } : {}),
-      ...(currentHand ? { hand: currentHand } : {}),
-      ...(mySecrets?.length ? { secrets: mySecrets } : {}),
       ...(runes ? { runes } : {}),
       // 乱斗异形计数（P3-26）：本局抽牌概率模型失真，渲染层应隐藏概率列
-      ...(this.cs.brawlCountsAbnormal ? { drawOddsUnreliable: true } : {}),
     };
+  }
+
+  /** 本局打出且能对上该备牌的张数（dbf 或 CORE_/VAN_ 别名）。每条 myPlayed 只计一次。 */
+  private sideboardPlayed(dbf: number, cardId: string): number {
+    const aliases = cardId ? new Set(cardIdLookupKeys(cardId)) : null;
+    let n = 0;
+    for (const [id, count] of this.cs.myPlayed) {
+      if (!id || count <= 0) continue;
+      if (this.cardsDb.getByAlias(id)?.dbfId === dbf || aliases?.has(id)) n += count;
+    }
+    return n;
   }
 
   /**

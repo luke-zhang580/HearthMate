@@ -196,12 +196,12 @@ test('QualityStore: 未知更高版本从空档案开始，且学习后也不覆
 
   const store = new QualityStore(file, { persistDebounceMs: 0 });
   assert.equal(store.get('code:any'), undefined);
-  store.flush(); // 未标脏：不得用空档案覆盖未来格式文件
+  assert.equal(store.flush(), true, '未标脏：flush 成功且不得覆盖未来格式');
   assert.equal(fs.readFileSync(file, 'utf8'), futureJson);
   // 学到品质会标脏，但 futureVersion 生命周期内禁止写盘
   assert.equal(store.set('code:any', 2044, 2), true);
   assert.equal(store.get('code:any')!['2044'], 2);
-  store.flush();
+  assert.equal(store.flush(), false, '有脏数据却 persistBlocked 时备份必须中止');
   store.dispose();
   assert.equal(fs.readFileSync(file, 'utf8'), futureJson);
 });
@@ -235,7 +235,7 @@ test('QualityStore: 写失败保留 dirty 并有限退避重试，最终 warn �
     assert.equal(writeAttempts, QUALITY_PERSIST_MAX_RETRIES);
     assert.equal(warns.length, 1);
     assert.match(String(warns[0][0]), /\[quality\] persist failed/);
-    store.flush();
+    assert.equal(store.flush(), false, '写失败且仍脏时 flush 必须失败');
     store.dispose();
     assert.equal(warns.length, 1, '最终失败只 warn 一次');
     assert.equal(fs.existsSync(file), false);

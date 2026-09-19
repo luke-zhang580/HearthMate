@@ -5,12 +5,14 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { preserveScrollTop } from './shared/dom.js';
-import { tEnum, fmtTime, fmtDuration } from './shared/format.js';
+import { preserveScrollTop, btnLabel } from './shared/dom.js';
+import { tEnum, fmtTime, fmtDuration, wrTone } from './shared/format.js';
+import { setTip } from './ui/tip.js';
 import {
   MATCH_CACHE_MAX,
   MATCH_PAGE_SIZE,
   dropReplayCursor,
+  invalidateMatchSummaryReq,
   matchesCanLoadOlder,
   matchesTotalFromPage,
   replayArrowTarget,
@@ -23,23 +25,43 @@ import {
   matchFilterQuery,
   matchFilterKey,
   cancelMatchSummaryRetry,
+  includeArchivedSelected,
   refreshMatchSummary,
   refreshMatchFilters,
 } from './appMatches/filters.js';
 import { renderMatchCharts, isBattlegroundsMatch } from './appMatches/charts.js';
-import { matchesBaseFpInput, matchesContentFp } from './appMatches/fingerprint.js';
+import {
+  matchesBaseFpInput,
+  matchesContentFp,
+  syncMatchesRenderedFp,
+} from './appMatches/fingerprint.js';
 import {
   stopMatchReplayPlay,
   applyMatchReplayDom,
   setMatchReplayStep,
 } from './appMatches/replay.js';
-import { renderMatchDetailRow } from './appMatches/detail.js';
+import { renderMatchDetailRow, matchTableColCount } from './appMatches/detail.js';
+import {
+  SAMPLE_MIN,
+  anyFilterActive,
+  clearMatchFilterControls,
+  fillSkeletonRows,
+  icon,
+  matchesLoading,
+  moreFilterActiveCount,
+  placeResultClass,
+  q,
+  resultClass,
+  sampleMark,
+  setMatchesLoading,
+  wrShape,
+} from './appMatches/ui.js';
 import { bindMatchesIoButtons } from './appMatches/io.js';
 import { bindMatchesMoreButton } from './appMatches/paging.js';
 
 export type { AppMatchesHost } from './appMatches/state.js';
 export { filteredMatches, wlOf } from './appMatches/filters.js';
-export { renderBarStats } from './appMatches/charts.js';
+export { renderBarSummary } from './appMatches/charts.js';
 
 export function initAppMatches(h: AppMatchesHost): void {
   setHost(h);
@@ -97,28 +119,137 @@ export function renderMatches(): void {
   host.reconcileMainCardPop();
 }
 
-function renderMatchesContent(): void {
-  if (!liveState()) return;
+/**
+ * 空态：两份 `data-variant` 容器按「有没有筛选」切换（§5.5）。
+ * 旧 HTML 没有变体容器时退回单行文案（铁律 5）。
+ */
+function renderMatchesEmpty(hide: boolean): void {
+  const empty = q('#matches-empty');
+  if (!empty) return;
+  empty.style.display = hide ? 'none' : '';
+  const filteredVariant = empty.querySelector<HTMLElement>('[data-variant="filtered"]');
+  const noneVariant = empty.querySelector<HTMLElement>('[data-variant="none"]');
+  if (!filteredVariant || !noneVariant) {
+    empty.textContent = st.matchesCache.length ? t('matches.emptyFiltered') : t('matches.empty'); // matchesEmptyKey
+    return;
+  }
+  // 缓存里有记录却筛没了，或十个控件里还有值 —— 都归「筛选筛空了」那一份
+  const byFilter = anyFilterActive() || st.matchesCache.length > 0;
+  filteredVariant.classList.toggle('hidden', !byFilter);
+  noneVariant.classList.toggle('hidden', byFilter);
+}
+
+/**
+ * 「含归档」旁的归档局数（D4）。主进程只在**未勾选**时顺带回报 archived；勾上之后归档已并入
+ * total、不再单独回报，这里沿用上一次问到的数字，免得切换范围时数字一闪一灭。
+ */
+export function syncArchivedScopeLabel(): void {
+  const label = q('#matches-archived-count');
+  if (!label) return;
+  const n = st.matchesArchived;
+  label.textContent = n ? fmt('matches.archivedCount', { n }) : '';
+}
+
+/** 「更多筛选 · n」：n = 第二行已激活的筛选数（§5.5） */
+function syncFilterMoreLabel(): void {
+  const btn = q<HTMLButtonElement>('#btn-filter-more');
+  if (!btn) return;
+  btnLabel(btn).textContent = fmt('matches.filterMore', { n: moreFilterActiveCount() });
+  const more = q('.filter-bar-more');
+  if (more) btn.setAttribute('aria-expanded', more.classList.contains('hidden') ? 'false' : 'true');
+}
+
+/**
+ * 指标卡（§5.5 四格）：胜率大数 + 形状 + 副行战绩、场次 + 范围副行。
+ * 连胜与战棋场均名次由 charts.ts 写（数据在那边算）。
+ */
+function renderMatchMetrics(wl: {
+  w: number;
+  l: number;
+  tied: number;
+  total: number;
+  decided: number;
+  rate: number;
+  shown: number;
+}): void {
+  const { w, l, tied, total, decided, rate } = wl;
+  const wrEl = q('#winrate');
+  if (wrEl) {
+    // 大数一位小数（§5.5「56.3%」）；无对局时空值态「—」而不是隐藏
+    wrEl.textContent = decided ? `${((w / decided) * 100).toFixed(1)}%` : '—';
+    wrEl.className = decided
+      ? `value winrate shape ${wrShape(rate)} ${wrTone(rate)}`
+      : 'value winrate empty';
+    // 完整口径句进 tooltip，副行只留紧凑战绩
+    setTip(
+      wrEl,
+      total
+        ? tied
+          ? fmt('matches.winrateWithTies', { rate, won: w, lost: l, tied, decided, total })
+          : fmt('matches.winrate', { rate, won: w, total: decided })
+        : '',
+    );
+  }
+  const wrSub = q('#winrate-sub');
+  if (wrSub) {
+    wrSub.replaceChildren();
+    if (total) {
+      const record = document.createElement('span');
+      record.textContent = tied ? `${w}-${l}（${tied} ${t('matches.filter.tied')}）` : `${w}-${l}`;
+      wrSub.append(record);
+      // 样本不足：○ +「样本 n」，数值本身不变灰（§4.2）
+      if (decided < SAMPLE_MIN) wrSub.append(' ', sampleMark(decided));
+    }
+  }
+  const games = q('#matches-games');
+  if (games) {
+    games.textContent = total ? String(total) : '—';
+    games.className = total ? 'value' : 'value empty';
+    setTip(games, t('stats.activeScopeHint'));
+  }
+  const gamesSub = q('#matches-games-sub');
+  if (gamesSub) {
+    gamesSub.textContent = total ? fmt('matches.showingLatest', { n: wl.shown, total }) : '';
+  }
+}
+
+/** 结果列：胜 / 负 / 平永远带字（§3.6）；战棋写名次，第 1 名加星 */
+function fillResultCell(td: HTMLTableCellElement, m: MatchRecord, isBg: boolean): void {
+  if (isBg && m.bgPlace != null) {
+    td.className = placeResultClass(m.bgPlace);
+    if (m.bgPlace === 1) td.append(icon('i-star-f', 'ic sm'));
+    td.append(fmt('matches.bgPlace', { n: m.bgPlace }));
+    return;
+  }
+  td.className = resultClass(m.result);
+  td.textContent = tEnum('result', m.result);
+}
+
+/**
+ * 表外部件：筛选栏、空态、指标四宫格、图表、「显示 n / 共 m」与「加载更早」。
+ * 与表体分开是为了让展开 / 折叠、加载更早这类局部操作能只刷这一半（U5）。
+ * @returns 本轮要显示的记录（已按新→旧排序并截到显示上限）；骨架态返回 null
+ */
+function renderMatchesChrome(): MatchRecord[] | null {
   refreshMatchFilters();
-  const body = host.$('#matches-body');
-  body.innerHTML = '';
-  const empty = host.$('#matches-empty');
-  const wr = host.$('#winrate');
-  const table = host.$('#matches-table');
-  const clickHint = host.$('#matches-click-hint');
-  const cap = host.$('#matches-cap');
-  const more = host.$('#btn-matches-more') as HTMLButtonElement;
+  syncFilterMoreLabel();
+  syncArchivedScopeLabel();
+  const table = q('#matches-table');
+  const clickHint = q('#matches-click-hint');
+  const cap = q('#matches-cap');
+  const more = q<HTMLButtonElement>('#btn-matches-more');
   const filtered = filteredMatches();
   const recs = [...filtered].reverse();
   const summary = st.matchesSummaryKey === matchFilterKey() ? st.matchesSummary : null;
   const hasRows = recs.length > 0;
-  empty.style.display = hasRows ? 'none' : '';
-  empty.textContent = st.matchesCache.length ? t('matches.emptyFiltered') : t('matches.empty'); // matchesEmptyKey
-  table.style.display = hasRows ? '' : 'none';
-  clickHint.style.display = hasRows ? '' : 'none';
+  // 筛选变更在途：先出骨架，不闪空态（§5.5 加载态）
+  const loading = !hasRows && matchesLoading();
+  renderMatchesEmpty(hasRows || loading);
+  if (table) table.style.display = hasRows || loading ? '' : 'none';
+  if (clickHint) clickHint.style.display = hasRows ? '' : 'none';
   // 「加载更早」：本地还有未显示的，或服务端还有更早且缓存未达上限（D-10 渲染层上限）
   const canLoadOlder = matchesCanLoadOlder(st.matchesCache.length, st.matchesTotal);
-  more.classList.toggle('hidden', recs.length <= st.matchesDisplayLimit && !canLoadOlder);
+  more?.classList.toggle('hidden', recs.length <= st.matchesDisplayLimit && !canLoadOlder);
 
   const localWl = wlOf(filtered);
   const w = summary?.w ?? localWl.w;
@@ -127,113 +258,199 @@ function renderMatchesContent(): void {
   const total = summary?.total ?? localWl.total;
   const decided = w + l;
   const rate = decided ? Math.round((w / decided) * 100) : 0;
-  wr.textContent = total
-    ? tied
-      ? fmt('matches.winrateWithTies', { rate, won: w, lost: l, tied, decided, total })
-      : fmt('matches.winrate', { rate, won: w, total: decided })
-    : '';
+  const shown = recs.slice(0, st.matchesDisplayLimit);
+  renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length });
   renderMatchCharts(filtered, summary ?? undefined);
 
-  const shown = recs.slice(0, st.matchesDisplayLimit);
-  if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
-    cap.classList.remove('hidden');
-    const capText = fmt('matches.showingLatest', {
-      n: shown.length,
-      total: summary?.total ?? Math.max(recs.length, st.matchesTotal),
-    });
-    cap.textContent =
-      st.matchesCache.length < st.matchesTotal && !canLoadOlder
-        ? `${capText} · ${fmt('matches.cacheFull', { n: MATCH_CACHE_MAX })}`
-        : capText;
-  } else {
-    cap.classList.add('hidden');
-    cap.textContent = '';
+  if (loading) {
+    if (cap) {
+      cap.classList.add('hidden');
+      cap.textContent = '';
+    }
+    return null;
   }
 
-  for (const m of shown) {
-    const recordKey = matchRecordKey(m);
-    const tr = document.createElement('tr');
-    tr.className = 'match-row';
-    tr.dataset.matchKey = recordKey;
-    tr.tabIndex = 0;
-    tr.setAttribute('role', 'button');
-    const expanded = st.expandedMatchKeys.has(recordKey);
-    tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    const hasNote = !!(m.note && m.note.trim()); // matchRowHasNote
-    if (hasNote) tr.classList.add('has-note');
-    if (expanded) tr.classList.add('expanded');
-
-    const isBg = isBattlegroundsMatch(m);
-    const resultText =
-      isBg && m.bgPlace != null
-        ? fmt('matches.bgPlace', { n: m.bgPlace })
-        : tEnum('result', m.result);
-    const resultCls = m.result === 'WON' ? 'win' : m.result === 'LOST' ? 'loss' : '';
-    const oppText = isBg
-      ? t('matches.bgLobby')
-      : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
-
-    const cells: [string, string?][] = [
-      [fmtTime(m.ts)],
-      [tEnum('gt', m.gameType)],
-      [tEnum('class', m.myClass)],
-      [oppText],
-      [resultText, resultCls],
-      [String(m.turns)],
-      [m.durationSec ? fmtDuration(m.durationSec) : '—'],
-    ];
-    cells.forEach(([text, cls], i) => {
-      const td = document.createElement('td');
-      if (i === 0) {
-        const span = document.createElement('span');
-        span.textContent = text;
-        td.append(span);
-        const mark = document.createElement('span');
-        mark.className = 'match-note-mark';
-        mark.title = t('matches.hasNote');
-        mark.textContent = '✎';
-        mark.style.display = hasNote ? '' : 'none';
-        td.append(mark);
-      } else {
-        td.textContent = text;
-      }
-      if (i === 3) td.title = text;
-      if (cls) td.className = cls;
-      tr.append(td);
-    });
-
-    const toggleExpand = () => {
-      if (st.expandedMatchKeys.has(recordKey)) {
-        st.expandedMatchKeys.delete(recordKey);
-        if (st.matchReplayPlayKey === recordKey) stopMatchReplayPlay();
-        // 折叠即删游标：不再累积进指纹序列化，方向键也不会驱动已折叠行（R-10）
-        dropReplayCursor(st.matchReplayStep, recordKey);
-        if (st.matchReplayFocus === recordKey) st.matchReplayFocus = '';
-      } else {
-        st.expandedMatchKeys.add(recordKey);
-      }
-      renderMatches();
-    };
-    tr.addEventListener('click', toggleExpand);
-    tr.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const tgt = e.target;
-      if (
-        tgt instanceof HTMLElement &&
-        tgt !== tr &&
-        tgt.closest('button, a, input, textarea, select')
-      ) {
-        return;
-      }
-      e.preventDefault();
-      toggleExpand();
-    });
-    body.append(tr);
-
-    if (st.expandedMatchKeys.has(recordKey)) {
-      body.append(renderMatchDetailRow(m));
+  if (cap) {
+    if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
+      cap.classList.remove('hidden');
+      const capText = fmt('matches.showingLatest', {
+        n: shown.length,
+        total: summary?.total ?? Math.max(recs.length, st.matchesTotal),
+      });
+      cap.textContent =
+        st.matchesCache.length < st.matchesTotal && !canLoadOlder
+          ? `${capText} · ${fmt('matches.cacheFull', { n: MATCH_CACHE_MAX })}`
+          : capText;
+    } else {
+      cap.classList.add('hidden');
+      cap.textContent = '';
     }
   }
+  return shown;
+}
+
+/** 已渲染的对局行（不含明细行）；局部追加时用来定位「从第几条接着画」 */
+function renderedMatchRows(body: HTMLElement): HTMLTableRowElement[] {
+  return [...body.querySelectorAll<HTMLTableRowElement>('tr.match-row')];
+}
+
+/** 一行对局的展开明细行：紧跟在它后面、同 data-match-key 的 `tr.match-detail-row` */
+function detailRowOf(body: HTMLElement, recordKey: string): HTMLElement | null {
+  return body.querySelector<HTMLElement>(
+    `tr.match-detail-row[data-match-key="${CSS.escape(recordKey)}"]`,
+  );
+}
+
+/**
+ * 展开 / 折叠一行：只插拔它自己的明细行。
+ *
+ * 旧写法是改完展开集就 renderMatches() 整表重建——累计加载到 2000 级之后，点一下要
+ * 重建上万个节点，滚动位置、焦点、笔记草稿全靠额外的保护逻辑兜。这里改为就地插拔，
+ * 并把指纹补齐到「已渲染」的状态，免得下一次 renderMatches 把整表再画一遍。
+ */
+function toggleMatchExpand(m: MatchRecord, tr: HTMLTableRowElement): void {
+  const body = q('#matches-body');
+  if (!body) return;
+  const recordKey = tr.dataset.matchKey ?? matchRecordKey(m);
+  if (st.expandedMatchKeys.has(recordKey)) {
+    st.expandedMatchKeys.delete(recordKey);
+    if (st.matchReplayPlayKey === recordKey) stopMatchReplayPlay();
+    // 折叠即删游标：不再累积进指纹序列化，方向键也不会驱动已折叠行（R-10）
+    dropReplayCursor(st.matchReplayStep, recordKey);
+    if (st.matchReplayFocus === recordKey) st.matchReplayFocus = '';
+    detailRowOf(body, recordKey)?.remove();
+    tr.classList.remove('expanded');
+    tr.setAttribute('aria-expanded', 'false');
+  } else {
+    st.expandedMatchKeys.add(recordKey);
+    tr.classList.add('expanded');
+    tr.setAttribute('aria-expanded', 'true');
+    tr.after(renderMatchDetailRow(m));
+  }
+  syncMatchesRenderedFp();
+  host.reconcileMainCardPop();
+}
+
+/** 一行对局（不含明细行）。展开态由调用方保证与 st.expandedMatchKeys 一致 */
+function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
+  const recordKey = matchRecordKey(m);
+  const tr = document.createElement('tr');
+  tr.className = 'match-row';
+  tr.dataset.matchKey = recordKey;
+  tr.tabIndex = 0;
+  tr.setAttribute('role', 'button');
+  const expanded = st.expandedMatchKeys.has(recordKey);
+  tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  const hasNote = !!(m.note && m.note.trim()); // matchRowHasNote
+  if (hasNote) tr.classList.add('has-note');
+  if (expanded) tr.classList.add('expanded');
+
+  const isBg = isBattlegroundsMatch(m);
+  const oppText = isBg
+    ? t('matches.bgLobby')
+    : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
+
+  const cells: string[] = [
+    fmtTime(m.ts),
+    tEnum('gt', m.gameType),
+    tEnum('class', m.myClass),
+    oppText,
+    '', // 结果列单独填（形状 / 颜色 / 星）
+    String(m.turns),
+    m.durationSec ? fmtDuration(m.durationSec) : '—',
+  ];
+  cells.forEach((text, i) => {
+    const td = document.createElement('td');
+    if (i === 0) {
+      const span = document.createElement('span');
+      span.textContent = text;
+      td.append(span);
+      const mark = document.createElement('span');
+      mark.className = 'match-note-mark';
+      setTip(mark, t('matches.hasNote'));
+      mark.append(icon('i-note', 'ic sm'));
+      mark.style.display = hasNote ? '' : 'none';
+      td.append(mark);
+    } else if (i === 4) {
+      fillResultCell(td, m, isBg);
+    } else {
+      td.textContent = text;
+    }
+    if (i === 3) setTip(td, text);
+    tr.append(td);
+  });
+
+  tr.addEventListener('click', () => toggleMatchExpand(m, tr));
+  tr.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const tgt = e.target;
+    if (
+      tgt instanceof HTMLElement &&
+      tgt !== tr &&
+      tgt.closest('button, a, input, textarea, select')
+    ) {
+      return;
+    }
+    e.preventDefault();
+    toggleMatchExpand(m, tr);
+  });
+  return tr;
+}
+
+/** 把 recs[from..] 追加到表体（连同展开中的明细行） */
+function appendMatchRows(body: HTMLElement, recs: MatchRecord[], from: number): void {
+  for (const m of recs.slice(from)) {
+    const tr = buildMatchRow(m);
+    body.append(tr);
+    if (st.expandedMatchKeys.has(tr.dataset.matchKey!)) body.append(renderMatchDetailRow(m));
+  }
+}
+
+function renderMatchesContent(): void {
+  if (!liveState()) return;
+  const body = q('#matches-body');
+  if (!body) return;
+  const shown = renderMatchesChrome();
+  body.innerHTML = '';
+  if (!shown) {
+    fillSkeletonRows(body, matchTableColCount());
+    return;
+  }
+  appendMatchRows(body, shown, 0);
+}
+
+/**
+ * 「加载更早」之后的增量渲染（U5）：新记录只会出现在列表末尾
+ * （本地放宽上限是往后多显示几条；服务端翻页拿到的是更早的对局，reverse 之后同样在末尾），
+ * 所以已经画好的行原样留着，只追加多出来的那一段。
+ *
+ * 表体为空（此前是空态 / 骨架）时退回整表重建：没有「已画好的部分」可续。
+ */
+function growMatchesRows(): void {
+  if (!liveState()) return;
+  const body = q('#matches-body');
+  if (!body) return;
+  const rendered = renderedMatchRows(body);
+  if (!rendered.length) {
+    renderMatches();
+    return;
+  }
+  const shown = renderMatchesChrome();
+  if (!shown) {
+    renderMatches();
+    return;
+  }
+  // 已画好的那一段必须与新列表的前缀逐键一致，否则不是「只追加」，老实重建
+  const prefixIntact =
+    shown.length >= rendered.length &&
+    rendered.every((tr, i) => tr.dataset.matchKey === matchRecordKey(shown[i]!));
+  if (!prefixIntact) {
+    renderMatches();
+    return;
+  }
+  appendMatchRows(body, shown, rendered.length);
+  syncMatchesRenderedFp();
+  host.reconcileMainCardPop();
 }
 
 function scheduleMatchesRetry(): void {
@@ -285,6 +502,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
       offset: 0,
       limit: MATCH_PAGE_SIZE,
       ...matchFilterQuery(),
+      includeArchived: includeArchivedSelected(),
     });
     if (
       seq !== st.matchesFetchSeq ||
@@ -295,6 +513,8 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     }
     st.matchesCache = page.records;
     st.matchesTotal = matchesTotalFromPage(page.total, page.records.length);
+    // 勾了「含归档」时主进程不再回报 archived（范围内已含），保留上一次问到的局数
+    if (page.archived !== undefined) st.matchesArchived = page.archived;
     st.matchesDisplayLimit = MATCH_PAGE_SIZE;
     st.matchesLoaded = true;
     st.matchesCacheStreamerMode = streamerMode;
@@ -305,6 +525,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     st.matchesRetryDelayMs = 1000;
     st.matchesKey = '';
     st.matchesRev++;
+    setMatchesLoading(false);
     renderMatches();
     void refreshMatchSummary();
     host.renderDeckLibIfLoaded();
@@ -316,12 +537,13 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     // 允许后续 state/render 重试；主播模式下继续保持空缓存，绝不回显未脱敏旧值。
     st.matchesKey = '';
     st.matchesLoaded = false;
+    setMatchesLoading(false);
     if (streamerMode) {
       st.matchesCache = [];
       st.matchesCacheStreamerMode = true;
       st.matchesRev++;
-      renderMatches();
     }
+    renderMatches();
     scheduleMatchesRetry();
   } finally {
     if (seq === st.matchesFetchSeq) st.matchesInFlightKey = null;
@@ -334,7 +556,7 @@ export function bindMatchesEvents(): void {
     stopMatchReplayPlay();
     cancelMatchSummaryRetry();
     st.matchesSummaryRetryDelayMs = 1000;
-    st.matchesSummarySeq++;
+    invalidateMatchSummaryReq(st);
     st.matchesFetchSeq++;
     st.matchesKey = '';
     st.matchesLoaded = false;
@@ -342,6 +564,8 @@ export function bindMatchesEvents(): void {
     st.matchesTotal = 0;
     st.matchesSummaryKey = '';
     st.matchesDisplayLimit = MATCH_PAGE_SIZE;
+    // 拉取在途：表格区骨架，不闪空态（§5.5）
+    setMatchesLoading(true);
     renderMatches();
     // 分页与摘要并行；两者都有同键在途去重，不再多发一次全量请求（R-26）
     void maybeRefetchMatches(true);
@@ -357,6 +581,8 @@ export function bindMatchesEvents(): void {
       applyMatchReplayDom(key);
     });
   });
+  // 统计范围切换与筛选变更同路：清缓存、重拉分页与摘要（D4）
+  q('#match-filter-archived')?.addEventListener('change', bumpMatchFilters);
   for (const id of [
     '#match-filter-mode',
     '#match-filter-class',
@@ -410,11 +636,30 @@ export function bindMatchesEvents(): void {
       fire();
     });
   };
-  bindDebouncedFilter(host.$('#match-filter-opp') as HTMLInputElement | null);
-  bindDebouncedFilter(host.$('#match-filter-note') as HTMLInputElement | null);
+  bindDebouncedFilter(q<HTMLInputElement>('#match-filter-opp'));
+  bindDebouncedFilter(q<HTMLInputElement>('#match-filter-note'));
+
+  // 「更多筛选 · n」：切第二行显隐；标签里的 n 由 syncFilterMoreLabel 维护
+  const moreBtn = q<HTMLButtonElement>('#btn-filter-more');
+  moreBtn?.addEventListener('click', () => {
+    const more = q('.filter-bar-more');
+    if (!more) return;
+    more.classList.toggle('hidden');
+    syncFilterMoreLabel();
+  });
+  // 清除筛选：十个控件置空 + 重新拉取（页头 ghost 与空态里的那颗共用）
+  const clearFilters = () => {
+    if (!clearMatchFilterControls()) return;
+    syncFilterMoreLabel();
+    bumpMatchFilters();
+  };
+  q('#btn-filter-clear')?.addEventListener('click', clearFilters);
+  q('#btn-matches-empty-clear')?.addEventListener('click', clearFilters);
+  syncFilterMoreLabel();
 
   bindMatchesIoButtons();
   bindMatchesMoreButton();
 }
 
 hooks.renderMatches = renderMatches;
+hooks.growMatches = growMatchesRows;

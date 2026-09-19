@@ -1,3 +1,5 @@
+import { BG_SIM_ITERS } from '../shared/bgView.js';
+import type { BgSimSample } from './bgSimSample';
 import type { SimMinion } from './types';
 
 export type { SimMinion };
@@ -5,6 +7,8 @@ export interface SimResult {
   win: number;
   tie: number;
   loss: number;
+  /** 官方引擎的一局样本回放摘要（仅 includeOutcomeSamples 时有） */
+  sample?: BgSimSample;
   /** basic 引擎达到安全步数上限、无法判定的样本数；绝不能计为平局。 */
   unknown?: number;
   avgDmgDealt: number;
@@ -22,9 +26,13 @@ export interface SimResult {
    * 'pro'=Firestone 官方引擎。两引擎出口必定填写；可选仅为兼容既有构造处。
    */
   engine?: 'basic' | 'pro';
+  /** 卡库抓取时间（pro worker）；缺省表示未知 */
+  cardsFetchedAt?: number;
+  /** 使用了过期磁盘缓存或内存未刷新的卡库 */
+  cardsStale?: boolean;
 }
 
-export interface SimHealthContext {
+interface SimHealthContext {
   myHealth?: number;
   oppHealth?: number;
   /** 伤害上限口径是否可靠；false 时即使生命已知也不计算致死率。 */
@@ -58,8 +66,12 @@ export interface SimSummary {
   win: number;
   tie: number;
   loss: number;
+  /** 一局样本回放摘要（官方引擎 includeOutcomeSamples）；UI 折叠展示 */
+  sample?: BgSimSample;
   unknown?: number;
   engine?: 'basic' | 'pro';
+  cardsFetchedAt?: number;
+  cardsStale?: boolean;
   avgDamageDealt?: number;
   minDamageDealt?: number;
   maxDamageDealt?: number;
@@ -108,7 +120,7 @@ export function simSummaryUsable(s: Pick<SimSummary, 'noData'> | null | undefine
 }
 
 /** summarizeSimResult 的可选标注；见 SimSummary 同名字段 */
-export interface SimSummaryFlags {
+interface SimSummaryFlags {
   damageCapKnown?: boolean;
   proFallback?: boolean;
 }
@@ -125,6 +137,8 @@ export function summarizeSimResult(
   if (!simResultHasSamples(r)) {
     const empty: SimSummary = { win: 0, tie: 0, loss: 0, noData: true };
     if (r.engine) empty.engine = r.engine;
+    if (r.cardsFetchedAt != null) empty.cardsFetchedAt = r.cardsFetchedAt;
+    if (r.cardsStale) empty.cardsStale = true;
     if (flags.damageCapKnown === false) empty.damageCapUnknown = true;
     if (flags.proFallback) empty.proFallback = true;
     return empty;
@@ -158,6 +172,9 @@ export function summarizeSimResult(
   }
   const pct = units.map((value) => value / 100);
   const out: SimSummary = { win: pct[0], tie: pct[1], loss: pct[2], engine: r.engine };
+  if (r.sample) out.sample = r.sample;
+  if (r.cardsFetchedAt != null) out.cardsFetchedAt = r.cardsFetchedAt;
+  if (r.cardsStale) out.cardsStale = true;
   if ((r.unknown ?? 0) > 0) out.unknown = pct[3];
   const oneDecimal = (n: number): number => Math.round(n * 10) / 10;
   if (r.win > 0) {
@@ -228,7 +245,7 @@ interface Fighter {
   tier: number;
 }
 
-export const FULL_BASIC_ITERS = 2000;
+export const FULL_BASIC_ITERS = BG_SIM_ITERS;
 /** 引擎入口自身限流；不能只依赖 IPC 调用方校验。 */
 export const MAX_SIM_ITERATIONS = 5000;
 /**

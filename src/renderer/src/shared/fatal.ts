@@ -9,7 +9,7 @@
 import { fmtOr, tOr } from './i18n.js';
 import { errorText } from '../../../shared/format.js';
 
-export type FatalKind = 'init' | 'unhandled';
+type FatalKind = 'init' | 'unhandled';
 
 function ensureBanner(): { banner: HTMLElement; text: HTMLElement } {
   let banner = document.getElementById('fatal-banner');
@@ -17,20 +17,42 @@ function ensureBanner(): { banner: HTMLElement; text: HTMLElement } {
   if (banner && text) return { banner, text };
   banner = document.createElement('div');
   banner.id = 'fatal-banner';
-  banner.className = 'fatal-banner hidden';
+  // FINAL-SPEC §4.3「Banner」：横幅统一走 .banner.err，高 44、左 20px 图标、-soft 底 + 下 1px -line。
+  // 旧类名 .fatal-banner 保留（各窗口 CSS 与测试都认它）。
+  banner.className = 'banner err fatal fatal-banner hidden';
   banner.setAttribute('role', 'alert');
-  // 无对应 CSS 的窗口也要可见：最小内联样式
+  // 无对应 CSS 的窗口也要可见：最小内联样式。颜色改走 token，值与 .banner.err 同口径；
+  // token 取不到时（tokens.css 没加载）由 color-mix 的第二参数与 currentColor 兜底成深红。
   banner.style.cssText =
-    'position:fixed;top:0;left:0;right:0;z-index:1100;display:flex;align-items:center;gap:12px;' +
-    'padding:10px 16px;background:rgba(120,24,32,.94);color:#fff;font:13px/1.4 sans-serif';
+    'position:fixed;top:0;left:0;right:0;z-index:var(--z-fatal,1100);display:flex;' +
+    'align-items:center;gap:12px;min-height:44px;padding:0 16px;' +
+    'background:var(--hm-err-soft,rgba(120,24,32,.94));color:var(--hm-err-text,#fff);' +
+    'border-bottom:1px solid var(--hm-err-line,transparent);' +
+    'font:13px/1.4 var(--hm-font,sans-serif)';
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('class', 'ic lg f');
+  icon.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#i-err-f');
+  icon.append(use);
   text = document.createElement('span');
   text.id = 'fatal-banner-text';
+  text.className = 'txt';
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
   dismiss.id = 'fatal-banner-dismiss';
   dismiss.className = 'btn ghost';
-  dismiss.textContent = tOr('fatal.dismiss', 'Dismiss');
-  banner.append(text, dismiss);
+  // 文案槽结构与 index.html 一致：图标是兄弟 <svg>，文案在内层 <span>（§2.4 按钮结构）
+  const closeIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  closeIcon.setAttribute('class', 'ic');
+  closeIcon.setAttribute('aria-hidden', 'true');
+  const closeUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  closeUse.setAttribute('href', '#i-close');
+  closeIcon.append(closeUse);
+  const label = document.createElement('span');
+  label.textContent = tOr('fatal.dismiss', 'Dismiss');
+  dismiss.append(closeIcon, label);
+  banner.append(icon, text, dismiss);
   document.body.prepend(banner);
   bindDismiss(dismiss);
   return { banner, text };

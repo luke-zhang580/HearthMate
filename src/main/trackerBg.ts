@@ -9,7 +9,14 @@ import {
   summarizeSimResult,
   type SimMinion,
 } from './bgSim';
-import { isBgSimProSupportedAnomaly, simulateBattlePro, type SimSideExtras } from './bgSimPro';
+import {
+  isBgSimProSupportedAnomaly,
+  prewarmBgSimPro,
+  simulateBattlePro,
+  type BgsPlayerGlobalInfoPatch,
+  type SimSideExtras,
+} from './bgSimPro';
+import { bgEngineKnowsCard, classifyBgTrinkets } from './bgEngineCards';
 import {
   boardCardToSimMinion,
   simBoardHasMegaWindfury,
@@ -22,9 +29,18 @@ import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
 import type { PowerEvent } from './hs/powerLog';
 import { racesToValidTribes } from '../shared/bgTribes.js';
+import { bgMinionInAvailableRaces, bgPoolRemainingDoubt } from '../shared/bgView.js';
 import { snapshotBgHp } from './bgHpCurve';
 import type { BgSession, ConstructedSession } from './gameSession';
-import type { AppSettings, BgBoardCardVM, BgHeroVM, BgPoolVM, BgVM } from './types';
+import type {
+  AppSettings,
+  BgBoardCardVM,
+  BgHeroPickVM,
+  BgHeroVM,
+  BgPoolVM,
+  BgSimUnknownInput,
+  BgVM,
+} from './types';
 import {
   BG_BOARDS_MAX,
   bgTagEffectiveHealth,
@@ -37,7 +53,7 @@ import { isBgAnomalyCard, isBgTrinketCard } from './trackerModel';
 export const MAX_BG_ENCHANT_IDS = 8;
 
 /** 一张金卡 / 三连体在共享池里占的份数（与 bgPoolBaseId 的注释同一口径） */
-export const BG_GOLDEN_POOL_COPIES = 3;
+const BG_GOLDEN_POOL_COPIES = 3;
 
 /**
  * 从通用 ATTACHED 表收集挂在某随从上的附魔 cardId（全表线性扫描版，供单测与索引缺失时兜底）。
@@ -127,33 +143,15 @@ export class BgOps {
   private bgPoolCache: {
     byTier: ReturnType<CardsDb['bgMinionsByTier']>;
     seenRev: number;
+    /** B1：部落过滤与 Duo 口径都会改变整份 VM，命中缓存前必须一起比对 */
+    racesKey: string;
+    duo: boolean;
     /** T-23：随从池计数已迁到 BgSession，缓存的会话身份跟着换成 bg 而非 cs */
     session: BgSession;
     vm: BgPoolVM;
   } | null = null;
-  /** bgPoolSeen 修订号（B-12）：只在 noteBgPoolSeen 写入时递增，替代每次广播排序拼签名 */
+  /** bgPoolSeen 修订号（B-12）：只在占用变化时递增，替代每次广播排序拼签名 */
   private bgPoolSeenRev = 0;
-
-  /**
-   * P2-38：三连金卡的池份抵扣账本。key = `${controller}\0${base}`，
-   * 值 = 该玩家已按普通卡计过池份、尚未被金卡抵扣的实体数。
-   *
-   * 去重键是 entityId，而三连生成的金卡是**新实体**：组成它的 3 张普通卡此前各自进过 PLAY
-   * 已各计 1 份（共 3），金卡再按 `golden ? 3 : 1` 计 3 → 同一 base 累计 6，
-   * 而真实池消耗只有 3，剩余份数系统性低估。这里在金卡入场时抵扣已记账的那部分。
-   *
-   * 对手 / 队友的金卡（战斗中才见到，其 3 张普通卡从未进过我方视野的 PLAY）credit 为 0，
-   * 仍照旧计 3 份——账本按 controller 分桶正是为此。
-   * 随从池计数挂 BgSession，账本与 bgPoolCache 同一手法按会话身份判活，不跨局残留。
-   */
-  private bgPoolGoldenCredit: { session: BgSession; byKey: Map<string, number> } | null = null;
-
-  private bgPoolGoldenCreditMap(): Map<string, number> {
-    if (this.bgPoolGoldenCredit?.session !== this.bg) {
-      this.bgPoolGoldenCredit = { session: this.bg, byKey: new Map() };
-    }
-    return this.bgPoolGoldenCredit.byKey;
-  }
 
   /**
    * 附魔反向索引（B-14）：宿主 entityId → 附魔 entityId。
@@ -388,26 +386,47 @@ export class BgOps {
     const techLevel = this.cardsDb.get(cardId)?.techLevel;
     if (techLevel != null) card.techLevel = techLevel;
     // ATTACHED 表在战棋路径同样填充（trackerCs 不因 bgMode 跳过）
-    const enchants = this.enchantIdsFor(entityId);
-    if (enchants) card.enchantCardIds = enchants;
+    const enchants = this.enchantsFor(entityId);
+    if (enchants) {
+      card.enchantCardIds = enchants.cardIds;
+      // 全 0 时不传：让引擎走自己的默认，而不是被一串显式 0 顶掉
+      if (enchants.scriptNums.some((n) => n > 0)) card.enchantScriptNums = enchants.scriptNums;
+      if (enchants.scriptNums2.some((n) => n > 0)) card.enchantScriptNums2 = enchants.scriptNums2;
+    }
     return card;
   }
 
   /** 附魔反向索引读取（B-14）；见 enchIdx 注释 */
   enchantIdsFor(entityId: number): string[] | undefined {
+    return this.enchantsFor(entityId)?.cardIds;
+  }
+
+  /**
+   * 附魔 cardId 与其两个 TAG_SCRIPT_DATA_NUM（B5）。
+   * 对应引擎 BoardEnchantment.tagScriptDataNum1 / tagScriptDataNum2：前者是「+N/+N」类
+   * 附魔的攻击加成，后者是生命加成——血宝石附魔就把攻与血分记在这两个 tag 上，只喂 num1
+   * 会让引擎按 +N/+0 结算。powerLog 已把两个 tag 落进 cs.scriptDataNum1 / 2，读不到记 0。
+   */
+  enchantsFor(
+    entityId: number,
+  ): { cardIds: string[]; scriptNums: number[]; scriptNums2: number[] } | undefined {
     const idx = this.ensureEnchIdx();
     const children = idx.byParent.get(entityId);
     if (!children?.length) return undefined;
-    const ids: string[] = [];
+    const cardIds: string[] = [];
+    const scriptNums: number[] = [];
+    const scriptNums2: number[] = [];
     for (const enchId of children) {
       // 逐条复核：索引陈旧时只漏不错
       if (this.cs.enchParent.get(enchId) !== entityId) continue;
       const cardId = this.cs.enchCards.get(enchId);
       if (!cardId) continue;
-      ids.push(cardId);
-      if (ids.length >= MAX_BG_ENCHANT_IDS) break;
+      cardIds.push(cardId);
+      scriptNums.push(this.cs.scriptDataNum1.get(enchId) ?? 0);
+      scriptNums2.push(this.cs.scriptDataNum2.get(enchId) ?? 0);
+      if (cardIds.length >= MAX_BG_ENCHANT_IDS) break;
     }
-    return ids.length ? ids : undefined;
+    return cardIds.length ? { cardIds, scriptNums, scriptNums2 } : undefined;
   }
 
   private ensureEnchIdx(): NonNullable<BgOps['enchIdx']> {
@@ -567,7 +586,7 @@ export class BgOps {
   }
 
   commitBgDuoBoards(): void {
-    if (!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) return;
+    if (!this.bgIsDuo()) return;
     this.bg.bgDuoCombatBoards.clear();
     if (this.bg.myCombatBoard) {
       this.bg.bgDuoCombatBoards.set(this.cs.myPlayerId, {
@@ -603,11 +622,26 @@ export class BgOps {
     return h?.techLevel && h.techLevel > 0 ? h.techLevel : 1;
   }
 
+  /**
+   * 英雄有效生命的**唯一**算法（生命 − 伤害 + 护甲；生命未知或已出局 → undefined）。
+   * 原先有三套写法并存：bgTagEffectiveHealth（模拟输入）、`health - damage + armor`
+   * （存活判定）、`Math.max(0, health - damage) + armor`（血线曲线）。第三套在
+   * 伤害超过生命时会把护甲当成「还剩这么多血」，与前两套对不上。
+   */
+  bgHeroHp(hero: BgHeroEntry | undefined): number | undefined {
+    if (!hero) return undefined;
+    return bgTagEffectiveHealth(hero.health, hero.damage, hero.armor, hero.healthKnown);
+  }
+
+  /** 英雄是否已出局；生命未知时返回 undefined（不猜「还活着」也不猜「死了」） */
+  bgHeroEliminated(hero: BgHeroEntry | undefined): boolean | undefined {
+    if (!hero?.healthKnown) return undefined;
+    return (this.bgHeroHp(hero) ?? 0) <= 0;
+  }
+
   bgEffectiveHealthForPlayer(playerId: number): number | undefined {
     const eid = this.bg.bgPlayerHero.get(playerId);
-    const h = eid ? this.bg.heroesBg.get(eid) : undefined;
-    if (!h) return undefined;
-    return bgTagEffectiveHealth(h.health, h.damage, h.armor, h.healthKnown);
+    return this.bgHeroHp(eid ? this.bg.heroesBg.get(eid) : undefined);
   }
 
   /**
@@ -636,9 +670,7 @@ export class BgOps {
     }
     const heroes = [...byPlayer.values()];
     const known = heroes.filter((hero) => hero.healthKnown);
-    const numberOfPlayersAlive = known.filter(
-      (h) => h.health > 0 && h.health - h.damage + h.armor > 0,
-    ).length;
+    const numberOfPlayersAlive = known.filter((h) => this.bgHeroEliminated(h) === false).length;
     if (numberOfPlayersAlive <= 0) return undefined;
     const complete = heroes.length === 8 && known.length === 8;
     if (!complete && numberOfPlayersAlive < 5) return undefined;
@@ -676,7 +708,23 @@ export class BgOps {
     s.enchantCardIds = c.enchantCardIds?.length
       ? c.enchantCardIds.slice(0, MAX_BG_ENCHANT_IDS)
       : undefined;
+    // 与 cardId 同步裁剪，保持逐下标对齐（B5）
+    const clampNums = (nums: number[] | undefined): number[] | undefined =>
+      s.enchantCardIds && nums && nums.length === c.enchantCardIds?.length
+        ? nums.slice(0, MAX_BG_ENCHANT_IDS)
+        : undefined;
+    s.enchantScriptNums = clampNums(c.enchantScriptNums);
+    s.enchantScriptNums2 = clampNums(c.enchantScriptNums2);
     return s;
+  }
+
+  /**
+   * 本局是否双人战棋（Duo）。原先 8 处各写一遍 `meta.gameType?.includes(...)`，
+   * 口径收敛到这里，日后模式标识变化只改一处。
+   */
+  bgIsDuo(): boolean {
+    const gameType = this.cs.meta.gameType;
+    return !!gameType && gameType.includes('BATTLEGROUNDS_DUO');
   }
 
   /** 当前交手对手 pid：盘面归属 > 下一对手 > 上次交手（四处表达式合一，B-20） */
@@ -694,7 +742,8 @@ export class BgOps {
     if (snap) return snap.cards;
     const entityId = this.bg.bgPlayerHero.get(playerId);
     const hero = entityId ? this.bg.heroesBg.get(entityId) : undefined;
-    if (hero?.healthKnown && hero.health - hero.damage + hero.armor <= 0) return [];
+    // 已出局的玩家按真空盘参战（没有随从），而不是「盘面未知」
+    if (this.bgHeroEliminated(hero) === true) return [];
     return null;
   }
 
@@ -704,7 +753,7 @@ export class BgOps {
     myMate: BgBoardCardVM[];
     oppMate: BgBoardCardVM[];
   } | null {
-    if (!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) return null;
+    if (!this.bgIsDuo()) return null;
     const myMatePid = this.bgTeammateOf(this.cs.myPlayerId);
     const oppMatePid = this.bgTeammateOf(oppPid);
     if (!myMatePid || !oppMatePid) return null;
@@ -727,7 +776,7 @@ export class BgOps {
       if (!playerId || this.bg.bgDuoCombatBoards.has(playerId)) continue;
       const heroEntityId = this.bg.bgPlayerHero.get(playerId);
       const hero = heroEntityId ? this.bg.heroesBg.get(heroEntityId) : undefined;
-      if (hero?.healthKnown && hero.health - hero.damage + hero.armor <= 0) continue;
+      if (this.bgHeroEliminated(hero) === true) continue;
       this.bg.bgDuoCombatBoards.set(playerId, {
         turn: this.bg.bgBoardSnapTurn || this.cs.game.turn,
         cards: this.bgDuoBoardCards(playerId),
@@ -735,18 +784,115 @@ export class BgOps {
     }
   }
 
-  bgCombatHasKnownTrinket(oppPid: number, isDuo: boolean): boolean {
-    if (this.bg.bgMyTrinkets.size > 0) return true;
-    const players = [
+  /** 本场战斗涉及的玩家（Duo 含双方队友）；0 与重复项已去除 */
+  bgCombatPids(oppPid: number, isDuo: boolean): number[] {
+    const raw = [
       this.cs.myPlayerId,
       oppPid,
       ...(isDuo ? [this.bgTeammateOf(this.cs.myPlayerId), this.bgTeammateOf(oppPid)] : []),
     ];
-    return players.some((playerId) => {
-      if (playerId > 0 && (this.bg.bgPendingTrinkets.get(playerId)?.size ?? 0) > 0) return true;
-      const entityId = playerId > 0 ? this.bg.bgPlayerHero.get(playerId) : undefined;
-      return !!entityId && !!this.bg.heroesBg.get(entityId)?.trinkets?.length;
-    });
+    return [...new Set(raw.filter((pid) => pid > 0))];
+  }
+
+  /**
+   * 某玩家已知的饰品（英雄条目 + 尚未挂上英雄的 pending + 我方 bgMyTrinkets），按 entityId 去重。
+   * 三处来源合一：以前 fail-close 判定与 VM 展示各自只看其中一两处，口径会分叉。
+   */
+  bgTrinketsForPid(pid: number): { entityId: number; cardId: string }[] {
+    if (pid <= 0) return [];
+    const byEid = new Map<number, string>();
+    const heroEid = this.bg.bgPlayerHero.get(pid);
+    const hero = heroEid ? this.bg.heroesBg.get(heroEid) : undefined;
+    for (const t of hero?.trinkets ?? []) byEid.set(t.entityId, t.cardId);
+    for (const [entityId, cardId] of this.bg.bgPendingTrinkets.get(pid) ?? []) {
+      byEid.set(entityId, cardId);
+    }
+    if (pid === this.cs.myPlayerId) {
+      for (const [entityId, cardId] of this.bg.bgMyTrinkets) byEid.set(entityId, cardId);
+    }
+    return [...byEid.entries()].map(([entityId, cardId]) => ({ entityId, cardId }));
+  }
+
+  /** 本局是否出现过任何饰品（任一玩家）：用于判断当前是否饰品赛季（B10） */
+  bgTrinketSeasonActive(): boolean {
+    if (this.bg.bgMyTrinkets.size > 0) return true;
+    for (const pending of this.bg.bgPendingTrinkets.values()) {
+      if (pending.size > 0) return true;
+    }
+    for (const hero of this.bg.heroesBg.values()) {
+      if (hero.trinkets?.length) return true;
+    }
+    return false;
+  }
+
+  /**
+   * B2：本场战斗的饰品是否全部能进引擎。
+   * 引擎实现了的饰品照常模拟（`SimSideExtras.trinkets`）；只有 cardMappings 里查不到的
+   * 才整局 fail-close，并把是哪张报给 UI。引擎卡表尚未从 worker 回传时按未知 fail-close。
+   */
+  bgTrinketSupport(
+    oppPid: number,
+    isDuo: boolean,
+  ): { block: boolean; unsupported: { cardId: string; name: string }[] } {
+    const refs = this.bgCombatPids(oppPid, isDuo).flatMap((pid) =>
+      this.bgTrinketsForPid(pid).map((t) => ({ ...t, playerId: pid })),
+    );
+    const support = classifyBgTrinkets(refs);
+    if (!support.known) return { block: refs.length > 0, unsupported: [] };
+    const seen = new Set<string>();
+    const unsupported: { cardId: string; name: string }[] = [];
+    for (const t of support.unsupported) {
+      if (seen.has(t.cardId)) continue;
+      seen.add(t.cardId);
+      unsupported.push({ cardId: t.cardId, name: this.cardsDb.get(t.cardId)?.name ?? t.cardId });
+    }
+    return { block: unsupported.length > 0, unsupported };
+  }
+
+  /**
+   * B10：结果是否要标「对手饰品未知」。
+   * 日志能看到对手饰品时已经进了引擎输入，不必再标；本局根本没有饰品时更不该标。
+   * 只有「本局确实是饰品赛季、而对手侧一张都没看见」才是真实的乐观偏差来源。
+   * 局限：对手已亮出 1 张时无法证明没有第 2 张，此时不标（宁可少标，不做恒真警告）。
+   */
+  bgTrinketsUnknown(oppPid: number, isDuo: boolean): boolean {
+    if (!this.bgTrinketSeasonActive()) return false;
+    const theirPids = isDuo
+      ? [oppPid, this.bgTeammateOf(oppPid)].filter((pid) => pid > 0)
+      : oppPid > 0
+        ? [oppPid]
+        : [];
+    if (!theirPids.length) return true;
+    return theirPids.some((pid) => this.bgTrinketsForPid(pid).length === 0);
+  }
+
+  /**
+   * B-13 / B-22 / B2：本局让模拟 fail-close 的原因与证据，**唯一**计算入口。
+   * refreshBgSim（写会话）、bgLiveSimBlockReason（IPC 守卫）、bgVM（上屏）三处共用，
+   * 以前各抄一遍判定链，任何一处漏改就会出现「概率消失但没有原因」或反之。
+   * Duo 与 mega-windfury 不在这里：前者不是「不能算」而是「数据未就绪」，后者由
+   * refreshBgSim 在盘面上判定后写入 bgSimUnsupportedReason。
+   */
+  bgSimBlock(): {
+    reason?: 'trinket' | 'dark-gift' | 'anomaly';
+    trinkets?: { cardId: string; name: string }[];
+  } {
+    if (!this.bg.bgMode) return {};
+    // Dark Gift（B2）：按真实出现过的礼品实体/附魔判定，不再按 build 号锁死整个赛季
+    if (this.bg.bgDarkGiftSeen) return { reason: 'dark-gift' };
+    const isDuo = this.bgIsDuo();
+    const trinkets = this.bgTrinketSupport(this.bgSimOppPid(), isDuo);
+    if (trinkets.block) {
+      return {
+        reason: 'trinket',
+        ...(trinkets.unsupported.length ? { trinkets: trinkets.unsupported } : {}),
+      };
+    }
+    // 白名单外的异常（P0-2）：排在 trinket 之后——两者都隐藏概率，标签取更具体的饰品原因
+    if (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)) {
+      return { reason: 'anomaly' };
+    }
+    return {};
   }
 
   /**
@@ -807,13 +953,39 @@ export class BgOps {
     const gemAtk = this.bg.bgBloodGemAtk.get(pid) ?? 0;
     const gemHp = this.bg.bgBloodGemHealth.get(pid) ?? 0;
     if (gemAtk > 0 || gemHp > 0) out.bloodGem = { atk: gemAtk, health: gemHp };
-    return out.heroPower || out.questRewards || out.hand || out.bloodGem ? out : undefined;
+    // B2：只把引擎确有实现的饰品送进去。未建模的饰品在 bgSimBlock 已整局 fail-close，
+    // 这里再筛一次是防御：任何绕过守卫的路径也不得带着未建模饰品出「精确」胜率。
+    const trinkets = this.bgTrinketsForPid(pid)
+      .filter((t) => bgEngineKnowsCard(t.cardId))
+      .map((t) => {
+        const scriptDataNum1 = this.cs.scriptDataNum1.get(t.entityId);
+        return { cardId: t.cardId, ...(scriptDataNum1 ? { scriptDataNum1 } : {}) };
+      });
+    if (trinkets.length) out.trinkets = trinkets;
+    const globalInfo = this.bgGlobalInfoFor(pid);
+    if (globalInfo) out.globalInfo = globalInfo;
+    return out.heroPower ||
+      out.questRewards ||
+      out.hand ||
+      out.bloodGem ||
+      out.trinkets ||
+      out.globalInfo
+      ? out
+      : undefined;
   }
 
   refreshBgSim(): void {
-    const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
+    // B7：冷启动追赶重放的是历史日志，每条 zone 事件都跑一轮 basic+pro 毫无意义，
+    // 还会把几百个作废任务塞进 worker 队列。追赶期改为只排一次防抖刷新：
+    // 定时器回调落在 feedPower 之外（届时 host.catchup 已复位），用最终盘面算一次。
+    if (this.host.catchup) {
+      this.scheduleBgSimRefresh();
+      return;
+    }
+    const isDuo = this.bgIsDuo();
     this.bg.bgDuoDataReady = false;
     this.bg.bgSimUnsupportedReason = undefined;
+    this.bg.bgSimUnknownInputs = [];
     if (!this.bg.bgMode || this.getSettings().showBgSim === false) {
       this.bgSimProSeq++;
       this.bg.bgSimResult = null;
@@ -824,27 +996,13 @@ export class BgOps {
     const oppPid = this.bgSimOppPid();
     const oppCards = isDuo ? this.bgDuoBoardForPlayer(oppPid) : this.latestOppBoardCards();
     const duoTeams = isDuo ? this.bgDuoTeams(oppPid) : null;
-    if (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason) {
+    // Dark Gift / 未建模饰品 / 白名单外异常：三条 fail-close 走同一判定（见 bgSimBlock）
+    const block = this.bgSimBlock();
+    if (block.reason) {
       this.bgSimProSeq++;
       this.bg.bgSimResult = null;
       this.bg.bgSimTiers = null;
-      this.bg.bgSimUnsupportedReason = 'dark-gift';
-      return;
-    }
-    if (this.bgCombatHasKnownTrinket(oppPid, isDuo)) {
-      this.bgSimProSeq++;
-      this.bg.bgSimResult = null;
-      this.bg.bgSimTiers = null;
-      this.bg.bgSimUnsupportedReason = 'trinket';
-      return;
-    }
-    // 异常局（P0-2）：白名单外的异常无法确认引擎支持度，按 Dark Gift 先例
-    // fail-close（隐藏概率 + 原因标签），绝不带着未建模的异常出伪精确结果。
-    if (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)) {
-      this.bgSimProSeq++;
-      this.bg.bgSimResult = null;
-      this.bg.bgSimTiers = null;
-      this.bg.bgSimUnsupportedReason = 'anomaly';
+      this.bg.bgSimUnsupportedReason = block.reason;
       return;
     }
     // 白名单内的异常：pro 引擎按 gameState.anomalies 正确建模；
@@ -870,6 +1028,12 @@ export class BgOps {
     const damageCapKnown = simDamageCapKnown(damageCap);
     const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
     const summaryFlags = { damageCapKnown };
+    // B10：只有「本局确实是饰品赛季、而对手侧一张饰品都没看见」时才标乐观偏差。
+    // 恒真的警告等于没有警告——对手饰品日志可见时已进引擎输入，无饰品局更不该标。
+    const trinketsUnknown = this.bgTrinketsUnknown(oppPid, isDuo);
+    const trinketFlag = trinketsUnknown ? { trinketsUnknown: true } : {};
+    // B4：记下本次模拟实际吃到的默认值，交给 bgVM 上屏（与结果同批产生，不会漂移）
+    this.bg.bgSimUnknownInputs = this.bgSimUnknownInputs(oppPid, isDuo);
     this.bg.bgSimTiers = { mine: myTier, opp: oppTier };
     const mine = mineCards.map((c) => this.cardToSim(c));
     const opp = oppCards.map((c) => this.cardToSim(c));
@@ -892,13 +1056,11 @@ export class BgOps {
           damageCap,
         },
       );
-      // trinketsUnknown：上方守卫保证进到这里时日志里没有任何已知饰品，
-      // 但日志无法证明对手「没有」饰品 → 所有出概率的结果都标注乐观偏差（P3-31）。
       // P2-37：零样本结果不出概率（与饰品/异常等 fail-close 分支同口径）。
       this.bg.bgSimResult = simResultHasSamples(basic)
         ? {
             ...summarizeSimResult(basic, knownHealth, summaryFlags),
-            trinketsUnknown: true,
+            ...trinketFlag,
           }
         : null;
     } else {
@@ -934,6 +1096,8 @@ export class BgOps {
       currentTurn: capContext?.currentTurn,
       numberOfPlayersAlive: capContext?.numberOfPlayersAlive,
       damageCapKnown,
+      // 「查看一局样本」链路：只在自动模拟这条流上要样本（交互重摆的 2.5 s 预算更紧）
+      includeSamples: true,
       // 白名单内异常入引擎（P0-2）；名单外已在上方 fail-close，不会走到这里
       ...(anomalyActive ? { anomalies: [this.bg.bgAnomalyCardId!] } : {}),
       ...(validTribes ? { validTribes } : {}),
@@ -985,7 +1149,7 @@ export class BgOps {
         this.bg.bgSimResult = simResultHasSamples(fullBasic)
           ? {
               ...summarizeSimResult(fullBasic, knownHealth, { ...summaryFlags, proFallback: true }),
-              trinketsUnknown: true,
+              ...trinketFlag,
             }
           : null;
         this.onChange();
@@ -993,7 +1157,7 @@ export class BgOps {
       }
       this.bg.bgSimResult = {
         ...summarizeSimResult(pro, knownHealth, summaryFlags),
-        trinketsUnknown: true,
+        ...trinketFlag,
       };
       this.onChange();
     };
@@ -1015,13 +1179,9 @@ export class BgOps {
    */
   bgLiveSimBlockReason(): SimBlockReason | undefined {
     if (!this.bg.bgMode) return undefined;
-    const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
-    if (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason) return 'dark-gift';
-    if (this.bgCombatHasKnownTrinket(this.bgSimOppPid(), isDuo)) return 'trinket';
-    if (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)) {
-      return 'anomaly';
-    }
-    if (isDuo) return 'duo';
+    const block = this.bgSimBlock();
+    if (block.reason) return block.reason;
+    if (this.bgIsDuo()) return 'duo';
     if (this.bg.bgSimUnsupportedReason === 'mega-windfury') return 'mega-windfury';
     return undefined;
   }
@@ -1052,35 +1212,191 @@ export class BgOps {
     return out;
   }
 
-  noteBgPoolSeen(ev: Extract<PowerEvent, { type: 'zone' }>): void {
-    if (!ev.cardId || this.bg.bgPoolCounted.has(ev.entityId)) return;
+  /**
+   * B1：随从池占用记账。口径 =「我方当前实际占着的份数」，不是「本局见过的份数」。
+   *
+   * 旧口径按「任何非 Bob 控制、进 PLAY 的随从都计一次，仅按 entityId 去重」，
+   * 有两处按设计就会失真：对手每场战斗的盘面都是新建实体，同一只随从每交手一次
+   * 多扣一份；我方卖出从不回补。结果「余 n」只会单调变小，并且越打越离谱。
+   *
+   * 新口径只记我方占用（进我方 PLAY 或我方 HAND 即占用，离开即释放），因此：
+   * - Bob 商店与对手战斗盘面天然不计（控制者不是我）；
+   * - 卖出 / 回手自动回补，无需识别「卖出」这个日志里并不存在的显式事件；
+   * - 三连自然守恒：3 张普通离场 −3，金卡入场 +3（BG_GOLDEN_POOL_COPIES），净 0，
+   *   旧版为此专门维护的 bgPoolGoldenCredit 抵扣账本可以整个删掉。
+   *
+   * 代价（已在 UI 标注）：其他 7 位玩家的消耗日志不可见，「余 n」只是上界。
+   * 战斗窗口内不释放：战斗中随从进墓地是过程态，战后会回到场上，
+   * 若照常释放会让「余 n」在每场战斗里来回跳。
+   */
+  noteBgPoolHolding(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    if (!this.bg.bgMode) return;
+    const mine = this.cs.myPlayerId > 0 && ev.controller === this.cs.myPlayerId;
+    const held = this.bg.bgPoolHeld.get(ev.entityId);
+    const toHeldZone = ev.to === 'PLAY' || ev.to === 'HAND';
+    if (held && !toHeldZone) {
+      // 战斗窗口内的离场是过程态（阵亡 / 收尾），不释放份额
+      if (this.bg.bgBoardCollecting || this.bg.bgBoardFrozen) return;
+      this.bg.bgPoolHeld.delete(ev.entityId);
+      this.bg.bgPoolCounted.delete(ev.entityId);
+      const left = (this.bg.bgPoolSeen.get(held.base) ?? 0) - held.copies;
+      if (left > 0) this.bg.bgPoolSeen.set(held.base, left);
+      else this.bg.bgPoolSeen.delete(held.base);
+      this.bgPoolSeenRev++;
+      return;
+    }
+    if (held || !mine || !toHeldZone || !ev.cardId) return;
     if (this.isBgBobController(ev.controller)) return;
     const explicitType = ev.cardType && ev.cardType !== 'INVALID' ? ev.cardType : undefined;
     const card = this.cardsDb.get(ev.cardId);
+    // 手牌里混着酒馆法术 / 饰品：日志 CARDTYPE 优先，缺失时才用卡库，都不能确认就不计
     const isMinion = explicitType
       ? explicitType === 'MINION'
-      : !card?.type || card.type === 'MINION';
+      : ev.to === 'HAND'
+        ? card?.type === 'MINION'
+        : !card?.type || card.type === 'MINION';
     if (!isMinion) return;
-    this.bg.bgPoolCounted.add(ev.entityId);
     const base = bgPoolBaseId(ev.cardId);
     const golden = this.bg.bgPremiumEntities.has(ev.entityId) || /_G$/i.test(ev.cardId);
-    const credit = this.bgPoolGoldenCreditMap();
-    const creditKey = `${ev.controller}\0${base}`;
-    let n: number;
-    if (golden) {
-      // P2-38：本玩家已计过池份的同名普通实体先抵扣，抵扣多少扣多少（见 bgPoolGoldenCredit 注释）
-      const offset = Math.min(BG_GOLDEN_POOL_COPIES, credit.get(creditKey) ?? 0);
-      n = BG_GOLDEN_POOL_COPIES - offset;
-      const left = (credit.get(creditKey) ?? 0) - offset;
-      if (left > 0) credit.set(creditKey, left);
-      else credit.delete(creditKey);
-    } else {
-      n = 1;
-      credit.set(creditKey, (credit.get(creditKey) ?? 0) + 1);
-    }
-    if (n <= 0) return;
-    this.bg.bgPoolSeen.set(base, (this.bg.bgPoolSeen.get(base) ?? 0) + n);
+    const copies = golden ? BG_GOLDEN_POOL_COPIES : 1;
+    this.bg.bgPoolHeld.set(ev.entityId, { base, copies });
+    this.bg.bgPoolCounted.add(ev.entityId);
+    this.bg.bgPoolSeen.set(base, (this.bg.bgPoolSeen.get(base) ?? 0) + copies);
     this.bgPoolSeenRev++;
+  }
+
+  /**
+   * B5：从我方出牌流水推导引擎的全局计数（BgsPlayerGlobalInfo 子集）。
+   *
+   * 引擎里约 50 个全局计数以前**全是 0**，凡是读它们的卡（海盗 / 元素 / 野兽 /
+   * 酒馆法术系）在模拟里都按「本局一次都没打过」结算。这里只从日志能直接数到的
+   * 事件推导，且**只数我方**：对手的招募阶段日志不可见，对手侧继续留 0，
+   * 并由 bgSimUnknownInputs 在 UI 上标注为未知，不冒充已知。
+   *
+   * 「本回合」类计数按 cs.game.turn 惰性清零。【待真机复验】酒馆法术的判定按
+   * 「我方 SPELL / BATTLEGROUND_SPELL 离开 HAND」，真实日志里该类牌的 zone 时序未验证。
+   */
+  noteBgGlobalCounts(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    if (!this.bg.bgMode || this.cs.myPlayerId <= 0) return;
+    if (ev.controller !== this.cs.myPlayerId) return;
+    const counts = this.bg.bgGlobalCounts;
+    const turn = this.cs.game.turn;
+    if (counts.turn !== turn) {
+      counts.turn = turn;
+      counts.cardsPlayedTurn = 0;
+      counts.elementalsPlayedTurn = 0;
+      counts.tavernSpellsTurn = 0;
+    }
+    const explicitType = ev.cardType && ev.cardType !== 'INVALID' ? ev.cardType : undefined;
+    const card = ev.cardId ? this.cardsDb.get(ev.cardId) : undefined;
+    const type = explicitType ?? card?.type;
+    if (ev.from === 'HAND' && (type === 'SPELL' || type === 'BATTLEGROUND_SPELL')) {
+      counts.tavernSpellsGame++;
+      counts.tavernSpellsTurn++;
+      counts.cardsPlayedTurn++;
+      return;
+    }
+    if (ev.to !== 'PLAY' || type !== 'MINION') return;
+    if (ev.from === 'HAND') counts.cardsPlayedTurn++;
+    if (this.bg.bgPremiumEntities.has(ev.entityId) || /_G$/i.test(ev.cardId)) counts.goldenPlayed++;
+    for (const race of card?.races ?? []) {
+      if (race === 'PIRATE') counts.piratesPlayed++;
+      else if (race === 'BEAST') counts.beastsPlayed++;
+      else if (race === 'ELEMENTAL') counts.elementalsPlayedTurn++;
+    }
+  }
+
+  /** B5：我方全局计数 → 引擎 globalInfo（全 0 时不传，保持与旧输入一致） */
+  bgGlobalInfoFor(pid: number): BgsPlayerGlobalInfoPatch | undefined {
+    if (pid !== this.cs.myPlayerId) return undefined;
+    const c = this.bg.bgGlobalCounts;
+    const turnFresh = c.turn === this.cs.game.turn;
+    const out: BgsPlayerGlobalInfoPatch = {
+      ...(c.goldenPlayed ? { GoldenMinionsPlayedThisGame: c.goldenPlayed } : {}),
+      ...(c.piratesPlayed ? { PiratesPlayedThisGame: c.piratesPlayed } : {}),
+      ...(c.beastsPlayed ? { BeastsSummonedThisGame: c.beastsPlayed } : {}),
+      ...(c.tavernSpellsGame ? { TavernSpellsCastThisGame: c.tavernSpellsGame } : {}),
+      ...(turnFresh && c.tavernSpellsTurn ? { TavernSpellsCastThisTurn: c.tavernSpellsTurn } : {}),
+      ...(turnFresh && c.cardsPlayedTurn ? { CardsPlayedThisTurn: c.cardsPlayedTurn } : {}),
+      ...(turnFresh && c.elementalsPlayedTurn
+        ? { ElementalsPlayedThisTurn: c.elementalsPlayedTurn }
+        : {}),
+    };
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  /**
+   * B4：本次模拟里被默认值顶替的未知输入。
+   *
+   * 引擎对缺省项有硬编码默认：酒馆等级 → 1（低估英雄伤害）、英雄生命 → 40、
+   * 英雄身份 → TB_BaconShop_HERO_08。这些默认值会实打实改变结果，却一直只有
+   * damageCapUnknown 一项被标注。这里把它们收集出来交给 UI 明示。
+   */
+  bgSimUnknownInputs(oppPid: number, isDuo: boolean): BgSimUnknownInput[] {
+    const out: BgSimUnknownInput[] = [];
+    const myPid = this.cs.myPlayerId;
+    const tierKnown = (pid: number): boolean => {
+      const hero = this.bgHeroEntryForPlayer(pid);
+      return !!hero?.techLevel && hero.techLevel > 0;
+    };
+    if (myPid > 0) {
+      if (!tierKnown(myPid)) out.push('myTier');
+      if (this.bgEffectiveHealthForPlayer(myPid) == null) out.push('myHealth');
+      if (!this.bgHeroForPlayer(myPid)) out.push('myHero');
+    }
+    const theirPids = isDuo
+      ? [oppPid, this.bgTeammateOf(oppPid)].filter((pid) => pid > 0)
+      : oppPid > 0
+        ? [oppPid]
+        : [];
+    if (!theirPids.length) {
+      out.push('oppTier', 'oppHealth', 'oppHero');
+    } else {
+      if (theirPids.some((pid) => !tierKnown(pid))) out.push('oppTier');
+      if (theirPids.some((pid) => this.bgEffectiveHealthForPlayer(pid) == null)) {
+        out.push('oppHealth');
+      }
+      if (theirPids.some((pid) => !this.bgHeroForPlayer(pid))) out.push('oppHero');
+    }
+    // 对手招募阶段不可见 → 其全局计数恒为 0，属于结构性未知而非本局缺数据
+    out.push('oppGlobalInfo');
+    return out;
+  }
+
+  /**
+   * 英雄选择阶段：识别我方 HAND 区的 HERO 候选。
+   *
+   * 选人时 3~4 个候选英雄以 CARDTYPE=HERO 进我方手牌，选定后中选的进 PLAY、其余移出对局。
+   * 以前全仓没有任何 hero-choice 处理，云端 avgPlace/top4 只叠到「已入场的 8 个英雄」——
+   * 也就是只有在选完之后才看得到数据，而决策就发生在选之前。
+   *
+   * 只在对局早期收集：局中换皮肤 / 替身之类同样会让 HERO 实体过手，不能当候选。
+   * 【待真机复验】候选是否一定走 HAND 区、是否带 CARDTYPE=HERO，需真实战棋日志确认；
+   * 识别不到时只是没有候选表，不会产生错误结论。
+   */
+  private static readonly HERO_PICK_MAX_TURN = 2;
+
+  trackBgHeroPick(ev: Extract<PowerEvent, { type: 'zone' }>, isHero: boolean): void {
+    if (!this.bg.bgMode || this.cs.myPlayerId <= 0) return;
+    if (ev.from === 'HAND' && ev.to !== 'HAND') this.bg.bgHeroPicks.delete(ev.entityId);
+    if (!isHero || ev.to !== 'HAND') return;
+    if (ev.controller !== this.cs.myPlayerId) return;
+    if (this.cs.game.turn > BgOps.HERO_PICK_MAX_TURN) return;
+    if (!ev.cardId || this.isBgBobController(ev.controller)) return;
+    this.bg.bgHeroPicks.set(ev.entityId, ev.cardId);
+  }
+
+  /** 候选英雄 VM（云端场均由 main 的 mergeBgHeroCloudStats 叠上去） */
+  bgHeroPicksVm(): BgHeroPickVM[] {
+    if (this.bg.bgHeroPicks.size === 0) return [];
+    const seen = new Set<string>();
+    const out: BgHeroPickVM[] = [];
+    for (const cardId of this.bg.bgHeroPicks.values()) {
+      if (seen.has(cardId)) continue;
+      seen.add(cardId);
+      out.push({ heroCardId: cardId, name: this.cardsDb.get(cardId)?.name ?? cardId });
+    }
+    return out.sort((a, b) => compareCardName(a.name, b.name));
   }
 
   isBgBobController(pid: number): boolean {
@@ -1113,9 +1429,10 @@ export class BgOps {
     // B-07：find(h => h.playerId === me) 会命中匿名真英雄阶段残留的 Player 占位（health=0）
     const mineH = this.bgHeroEntryForPlayer(this.cs.myPlayerId);
     if (!mineH) return;
-    const mine = Math.max(0, mineH.health - mineH.damage) + mineH.armor;
+    // 与模拟输入 / 存活判定同一算法；已出局或未知在曲线上记 0（曲线要有点，不能缺项）
+    const mine = this.bgHeroHp(mineH) ?? 0;
     const oppH = this.bgHeroEntryForPlayer(this.bg.bgLastCombatOppPid || this.bg.bgNextOppPid);
-    const opp = oppH != null ? Math.max(0, oppH.health - oppH.damage) + oppH.armor : undefined;
+    const opp = oppH ? (this.bgHeroHp(oppH) ?? 0) : undefined;
     this.bg.bgHpCurve = snapshotBgHp(this.bg.bgHpCurve, {
       turn: this.cs.game.turn,
       mine,
@@ -1145,7 +1462,20 @@ export class BgOps {
     }
   }
 
+  /**
+   * B6：一进战棋对局就预热 pro worker（起线程 + 后台拉卡库）并取回引擎卡表。
+   * 以前 worker 在第一场战斗才冷启动，1.0–1.2 s 的卡库加载正好压在用户最想看胜率的时刻；
+   * 引擎卡表也要靠它回传，早一点拿到就能早一点判定饰品是否可模拟（B2）。
+   */
+  private bgProWarmedFor: BgSession | null = null;
+  private ensureBgProWarm(): void {
+    if (!this.bg.bgMode || this.bgProWarmedFor === this.bg) return;
+    this.bgProWarmedFor = this.bg;
+    prewarmBgSimPro();
+  }
+
   trackBgZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    this.ensureBgProWarm();
     const explicitType = ev.cardType && ev.cardType !== 'INVALID' ? ev.cardType : undefined;
     const isHero = explicitType ? explicitType === 'HERO' : this.looksLikeBgHero(ev.cardId);
     // D5：英雄技能/任务奖励按日志符号 CARDTYPE 登记（读不到就不猜）；离场即清理
@@ -1168,7 +1498,11 @@ export class BgOps {
     if (ev.to === 'GRAVEYARD' || ev.to === 'REMOVEDFROMGAME') {
       this.bg.bgMinionCombat.delete(ev.entityId);
     }
-    if (ev.to === 'PLAY' && ev.cardId && !isHero) this.noteBgPoolSeen(ev);
+    if (!isHero) {
+      this.noteBgPoolHolding(ev);
+      this.noteBgGlobalCounts(ev);
+    }
+    this.trackBgHeroPick(ev, isHero);
     if (ev.to === 'PLAY' && ev.cardId && isHero) {
       this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
       return;
@@ -1188,7 +1522,7 @@ export class BgOps {
       const card = this.cardsDb.get(ev.cardId);
       // CARDTYPE 可用时只信日志；缺失时再用卡库，二者都缺才保守兼容合成测试 id。
       if (explicitType ? explicitType !== 'MINION' : card?.type && card.type !== 'MINION') return;
-      if (this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) {
+      if (this.bgIsDuo()) {
         if (this.bg.bgBoardFrozen) return;
         // B-27 守卫：队伍关系与交手对手都已知时，只收录本场四人组的随从；
         // 日志若泄露其它组的战斗，不能把无关盘面写进 bgDuoObservedPids / bgDuoBoardBuf。
@@ -1271,8 +1605,15 @@ export class BgOps {
     }
   }
 
+  /**
+   * 噩梦礼品（Dark Gift）出现即 fail-close：引擎不建模礼品带来的战斗效果。
+   * B2：判定只看「本局是否真出现过礼品实体/附魔」——卡库的 DARK_GIFTS 名单优先，
+   * 名单缺失时退回 BG36 礼品附魔 id 形态。以前按 build 号 248348–250000 开窗，
+   * 整个赛季不论有没有礼品都拿不到胜率；而窗口一过，真出现礼品也不再拦。
+   */
   noteBgDarkGift(cardId: string): void {
-    if (!/^BG36_MidGameEffect_.*e\d*$/i.test(cardId)) return;
+    if (!cardId || this.bg.bgDarkGiftSeen) return;
+    if (!this.cardsDb.isDarkGift(cardId) && !/^BG36_MidGameEffect_.*e\d*$/i.test(cardId)) return;
     this.bg.bgDarkGiftSeen = true;
     this.failCloseBgDarkGift();
   }
@@ -1491,12 +1832,16 @@ export class BgOps {
       // 过滤酒馆老板 Bob（常见 id）；仍保留其它 TB_BaconShop 英雄
       if (h.heroCardId === 'TB_BaconShop_HERO_PH' || h.heroCardId === 'TB_BaconShopBob') continue;
       const card = this.cardsDb.get(h.heroCardId);
+      // 展示用剩余生命（不含护甲，护甲单独一栏）；与「有效生命」不是同一个量
       const hp = Math.max(0, h.health - h.damage);
+      const effective = this.bgHeroHp(h);
       const vm: BgHeroVM = {
         heroCardId: h.heroCardId,
         name: card?.name ?? h.heroCardId,
         health: hp,
         armor: h.armor,
+        // 手动模拟的生命输入走这里，与自动模拟同一算法（渲染层自算会在伤害>生命时偏高）
+        ...(effective != null ? { effectiveHealth: effective } : {}),
       };
       const playerName = this.cs.playerNames.get(h.playerId);
       if (playerName) vm.playerName = playerName;
@@ -1561,19 +1906,17 @@ export class BgOps {
         (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
       );
     }
-    const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
+    const isDuo = this.bgIsDuo();
     const simOppPid = this.bgSimOppPid();
-    const unsupportedReason =
-      this.bg.bgSimUnsupportedReason ??
-      (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason ? 'dark-gift' : undefined) ??
-      (this.bgCombatHasKnownTrinket(simOppPid, isDuo) ? 'trinket' : undefined) ??
-      // 白名单外的异常（P0-2）：与 refreshBgSim 同口径 fail-close；
-      // 排在 trinket 之后——两者都隐藏概率，标签取更具体的饰品原因
-      (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)
-        ? 'anomaly'
-        : undefined);
+    // fail-close 原因与 refreshBgSim / IPC 守卫同一入口（bgSimBlock）
+    const block = this.bgSimBlock();
+    const unsupportedReason = this.bg.bgSimUnsupportedReason ?? block.reason;
     if (unsupportedReason) {
       out.simUnsupportedReason = unsupportedReason;
+      // B2：概率因未建模饰品消失时必须点名是哪张，否则用户只看到「不支持」
+      if (unsupportedReason === 'trinket' && block.trinkets?.length) {
+        out.simUnsupportedTrinkets = block.trinkets.map((t) => ({ ...t }));
+      }
     } else if (isDuo && !this.bg.bgDuoDataReady) {
       out.simUnsupportedReason = 'duo';
     }
@@ -1608,8 +1951,13 @@ export class BgOps {
         };
       }
     }
-    if (this.bg.bgSimResult && !unsupportedReason) out.simResult = { ...this.bg.bgSimResult };
-    else if (this.getSettings().showBgSim === false) out.simResult = null;
+    if (this.bg.bgSimResult && !unsupportedReason) {
+      out.simResult = { ...this.bg.bgSimResult };
+      // B4：默认值顶替过的输入随结果一起上屏；没有结果时标注无意义
+      if (this.bg.bgSimUnknownInputs.length) {
+        out.simUnknownInputs = [...this.bg.bgSimUnknownInputs];
+      }
+    } else if (this.getSettings().showBgSim === false) out.simResult = null;
     if (this.bg.bgSimTiers) out.simTiers = { ...this.bg.bgSimTiers };
     if (this.bg.bgAnomalyCardId) {
       out.anomaly = {
@@ -1623,6 +1971,8 @@ export class BgOps {
         name: this.cardsDb.get(id)?.name ?? id,
       }));
     }
+    const heroPicks = this.bgHeroPicksVm();
+    if (heroPicks.length) out.heroPicks = heroPicks;
     if (this.bg.bgSeenRaces.size > 0) {
       out.seenRaces = [...this.bg.bgSeenRaces].sort(compareKey);
     }
@@ -1667,33 +2017,45 @@ export class BgOps {
     const byTier = this.cardsDb.bgMinionsByTier();
     const cached = this.bgPoolCache;
     // B-12：按 bgPoolSeen 修订号 + 会话身份记忆化，不再每次广播排序拼签名
+    const racesKey = [...this.bg.bgAvailableRaces].sort(compareKey).join(',');
+    const duo = this.bgIsDuo();
     if (
       cached &&
       cached.byTier === byTier &&
       cached.session === this.bg &&
-      cached.seenRev === this.bgPoolSeenRev
+      cached.seenRev === this.bgPoolSeenRev &&
+      cached.racesKey === racesKey &&
+      cached.duo === duo
     ) {
       return cached.vm;
     }
+    // B1：本局轮出的部落不该继续占着列表——它们已经不会再出现在酒馆里。
+    // 部落未知（BACON_SUBSET_* 未到）时不过滤，见 bgMinionInAvailableRaces。
+    const available = this.bg.bgAvailableRaces;
+    // B1：份数表是单人口径，Duo 另有一套 → 不可信时隐藏数字并给出原因，而不是照样显示
+    const doubt = bgPoolRemainingDoubt(this.bgIsDuo());
     const tiers = [...byTier.entries()]
       .sort(([a], [b]) => a - b)
       .map(([tier, cards]) => ({
         tier,
-        minions: cards.map((c) => {
-          const seen = this.bg.bgPoolSeen.get(bgPoolBaseId(c.id)) ?? 0;
-          const copies = bgPoolCopiesForTier(tier);
-          return {
-            cardId: c.id,
-            name: c.name,
-            races: c.races ?? [],
-            ...(seen > 0
-              ? { seen, remaining: bgPoolRemaining(seen, copies) }
-              : { remaining: copies }),
-          };
-        }),
-      }));
-    const vm: BgPoolVM = { tiers };
-    this.bgPoolCache = { byTier, seenRev: this.bgPoolSeenRev, session: this.bg, vm };
+        minions: cards
+          .filter((c) => bgMinionInAvailableRaces(c.races, available))
+          .map((c) => {
+            const mine = this.bg.bgPoolSeen.get(bgPoolBaseId(c.id)) ?? 0;
+            const copies = doubt ? undefined : bgPoolCopiesForTier(tier);
+            return {
+              cardId: c.id,
+              name: c.name,
+              races: c.races ?? [],
+              ...(mine > 0
+                ? { seen: mine, remaining: bgPoolRemaining(mine, copies) }
+                : { remaining: copies }),
+            };
+          }),
+      }))
+      .filter((group) => group.minions.length > 0);
+    const vm: BgPoolVM = { tiers, ...(doubt ? { remainingDoubt: doubt } : {}) };
+    this.bgPoolCache = { byTier, seenRev: this.bgPoolSeenRev, session: this.bg, racesKey, duo, vm };
     return vm;
   }
 

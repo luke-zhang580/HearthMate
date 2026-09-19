@@ -1,8 +1,8 @@
 /**
  * 2026-09-10 审阅：渲染层 / 悬浮层样式 / 窗口壳分区（HM-RENDER / HM-SHELL）修复的回归锁。
  *
- * 渲染层不进 .test-dist（tsconfig.renderer.test.json 是 noEmit），Electron 也起不来，
- * 所以这里的覆盖分三档：
+ * 本文件成文时渲染层还不进 .test-dist、Electron 也起不来，所以覆盖分三档（下面第 2 档的源码锁
+ * 是那时的权宜；渲染层 TS 现已编译到 .test-dist/renderer/js，新用例请按 fixtures/dom.ts 写真 DOM 断言）：
  *   1. 抽到 src/shared/overlay.ts 的纯函数 —— 真单元测试（几何 / 百分比 / 退避 / i18n 键）；
  *   2. 渲染层与 CSS —— 源码锁（断言那条选择器/那行代码确实按修复后的形态存在）；
  *   3. 主进程侧车 —— 真进程行为测试（异步 kill + 退出超时兜底）。
@@ -19,16 +19,10 @@ import {
   arenaDraftStageRect,
   arenaSynergyI18nKey,
   bgPlaceBarHeightPx,
-  drawBucketPct,
-  drawBucketUnknownRemaining,
   genPoolSearchEnabled,
-  handArcOffsetVh,
-  handMarksArcSize,
   isSoloPanelName,
-  overlayDisplayProbeTtlMs,
 } from '../../shared/overlay.js';
 import { EXTRA_PANELS } from '../overlayPolicy';
-import { HS_DISPLAY_SYNC_TTL_MS, overlayDisplaySyncDue } from '../hsPath';
 import { MemoryReaderService, SIDECAR_KILL_TIMEOUT_MS } from '../memoryReader';
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -127,56 +121,19 @@ test('P2-22：arenaSynergyI18nKey 把种族 slug 指向现成的 race.* 字典�
   }
 });
 
-test('P2-22：三处渲染点都改走 tOr(arenaSynergyI18nKey(...))，不再有 arena.synergy.${s} 手拼', () => {
+test('P2-22：协同标签不得手拼 arena.synergy.${s}，一律走 arenaSynergyI18nKey', () => {
+  // 原先这条还锁死了「恰好 3 处调用」与实参必须叫 s。U9 给候选行加了行内协同 chip 之后
+  // 调用点变成 5 处，计数当场失效——而它本来也拦不住任何真问题（改名实参即可绕过）。
+  // 留下真正有意义的那一半：不得再有手拼 key；调用面本身由
+  // rendererArena.test.ts「候选行：…协同以 chip 跟在卡名后」用真 DOM 覆盖。
   for (const rel of [
     'src/renderer/src/overlayConstructed/arena.ts',
     'src/renderer/src/appArena.ts',
   ]) {
     const src = readSrc(rel);
     assert.doesNotMatch(src, /arena\.synergy\.\$\{/, rel);
-    assert.match(src, /tOr\(arenaSynergyI18nKey\(s\), s\)/, rel);
+    assert.match(src, /arenaSynergyI18nKey\(/, `${rel} 一处都没调，扫描不作数`);
   }
-  // appArena 两处 + arena.ts 一处
-  const n =
-    (readSrc('src/renderer/src/appArena.ts').match(/arenaSynergyI18nKey\(/g) ?? []).length +
-    (readSrc('src/renderer/src/overlayConstructed/arena.ts').match(/arenaSynergyI18nKey\(/g) ?? [])
-      .length;
-  assert.equal(n, 3);
-});
-
-/* ───────────────────────── P2-23：悬浮层缩放不再挪动手牌弧心 ───────────────────────── */
-
-test('P2-23：弧心横坐标与 overlayScale 无关（缩放只作用到圆球本身）', () => {
-  const arc = handMarksArcSize(1920, 1080);
-  assert.equal(arc.width, 1080);
-  assert.equal(arc.defaultX, 420);
-
-  // 修复前：整条 strip 被 scale()，.panel 的 transform-origin:top left 把弧心推到
-  // defaultX + scale·w/2；1920×1080 + scale 1.3 时右移 0.15×1080 = 162px。
-  const before = (scale: number) => arc.defaultX + (scale * arc.width) / 2;
-  assert.equal(before(1.3) - before(1), 162);
-
-  // 修复后：舞台 1:1，圆球 left = 50% + Xvh，圆心恒等于 left（translateX(-50%) + 缩放绕自身中心）
-  const after = (_scale: number) => arc.defaultX + arc.width / 2;
-  for (const s of [1, 1.3, 1.6, 0.8]) assert.equal(after(s), after(1));
-
-  // vh 偏移表本身与缩放无关：同一手牌数/位次恒定，不随 overlayScale 变
-  assert.deepEqual(handArcOffsetVh(5, 2), handArcOffsetVh(5, 2));
-  assert.equal(handArcOffsetVh(1, 0).leftVh, -6.2);
-});
-
-test('P2-23：renderHandMarks 清掉整条 transform，改写 --arc-scale；CSS 只缩放圆球', () => {
-  const src = readSrc('src/renderer/src/overlayConstructed/opp.ts');
-  assert.doesNotMatch(src, /strip\.style\.transform = `scale\(/);
-  assert.match(src, /strip\.style\.transform = '';/);
-  assert.match(src, /strip\.style\.setProperty\('--arc-scale', String\(s\.overlayScale\)\)/);
-
-  const css = readSrc('src/renderer/styles/overlay.css');
-  assert.match(
-    css,
-    /\.hand-marks-arc \.hand-chip-arc \{[^}]*transform: translateX\(-50%\) scale\(var\(--arc-scale, 1\)\);/,
-  );
-  assert.match(css, /\.hand-marks-arc \.hand-chip-arc \{[^}]*transform-origin: center center;/);
 });
 
 /* ───────────────────────── P2-24：全屏悬浮层不渲染拿不到焦点的搜索框 ───────────── */
@@ -200,6 +157,17 @@ test('P2-24：生成池搜索框只在可聚焦的独立面板窗渲染', () => 
   // 承载窗口确实不可聚焦（本条修复的前提）
   const win = readSrc('src/main/mainWindows.ts');
   assert.match(win, /focusable: false/);
+});
+
+test('记牌器衍生牌用收藏式完整卡面，不再拼 pop-rel-row', () => {
+  const pop = readSrc('src/renderer/src/shared/cardPop.ts');
+  assert.match(pop, /pop-rel-card/);
+  assert.match(pop, /pop-rel-grid gallery/);
+  assert.match(pop, /clickToPin/);
+  assert.doesNotMatch(pop, /pop-rel-row/);
+  const overlay = readSrc('src/renderer/src/overlay.ts');
+  assert.match(overlay, /clickToPin: true/);
+  assert.match(overlay, /:not\(\.gallery\)/);
 });
 
 /* ───────────────────────── P2-25 / P2-26 / P2-27：主窗样式三条 ───────────────────── */
@@ -277,11 +245,11 @@ test('X-07：组卡器标准过滤过期提示接线', () => {
   }
 });
 
-test('N02：ensureDeckStats 失败有记忆，locale 含 decklib.recordFailed', () => {
-  const src = readSrc('src/renderer/src/appDeckLib.ts');
-  assert.match(src, /const deckStatsFailed = new Map<string, number>\(\)/);
-  assert.match(src, /decklib\.recordFailed/);
-  assert.match(src, /reloadDeckLib[\s\S]*deckStatsFailed\.clear\(\)/);
+test('N02：卡组统计失败的两条文案齐备（失败有记忆本身由 DOM 用例覆盖）', () => {
+  // 原先这里用正则盯 `const deckStatsFailed = new Map<string, number>()` 与
+  // `reloadDeckLib[\s\S]*deckStatsFailed.clear()` 两条源码形状。U8 把统计键从「卡组码」
+  // 改成「卡组码\0卡组名」之后，这种形状匹配既拦不住真问题也挡不住改名，
+  // 行为改由 rendererDeckLib.test.ts「单套卡组的统计失败会被记住」覆盖；这里只留文案。
   for (const lang of ['zh-CN', 'en-US']) {
     const dict = locale(lang);
     assert.ok(dict['decklib.recordFailed'], `${lang} 缺 decklib.recordFailed`);
@@ -359,17 +327,27 @@ test('P2-28：.panel-title 补 min-width:0，ellipsis 真正生效', () => {
   assert.ok(css.slice(subStart, css.indexOf('}', subStart)).includes('min-width: 0;'));
 });
 
-test('P2-29：衍生 chip 不再用 box-shadow:none 抹掉锻造/赠予/增益标记', () => {
+test('P2-29 的后继：手牌 chip 样式已随行式改造整套删除，通道映射交给 .row', () => {
+  // P2-29 当年锁的是「`.hand-chip.derived` 不得用 box-shadow:none 把锻造/赠予/增益标记抹掉」。
+  // 2026-09-19 对手手牌逐张改用卡牌行 `.row` 渲染（overlayOppDom.test.ts 锁行为），
+  // `.hand-chip*` 整套（约 190 行）确认无人使用后删除，那条冲突因此不复存在。
+  // 这里改锁「不许长回来」，并确认五通道映射真的落在 `.row` 那套上。
+  for (const rel of [
+    'src/renderer/styles/overlay.css',
+    'src/renderer/styles/components-overlay.css',
+    'src/renderer/styles/tokens.css',
+  ]) {
+    const css = readSrc(rel);
+    assert.ok(css.length > 1000, `${rel} 扫描面为空，断言不作数`);
+    assert.doesNotMatch(css, /\.hand-chip[.\s:[]/, `${rel} 仍有 .hand-chip 样式`);
+  }
   const css = readSrc('src/renderer/styles/overlay.css');
-  const dStart = css.indexOf('.hand-chip.derived {');
-  const derived = css.slice(dStart, css.indexOf('}', dStart));
-  assert.ok(!derived.includes('box-shadow'), '.hand-chip.derived 仍有 box-shadow 声明');
-  // 压 known 蓝色 inset 的活改由 known 自己让位
-  assert.match(css, /\.hand-chip\.known:not\(\.derived\) \{/);
-  // 三种标记规则仍在（它们同为 (0,2,0)，现在不会再被 derived 覆盖）
-  for (const sel of ['.hand-chip.forged {', '.hand-chip.buffed {'])
-    assert.ok(css.includes(sel), sel);
-  assert.match(css, /\.hand-chip\.gift,\s*\n\.row\.gift \{/);
+  // 通道 ①：身份已知 / 卡组联动都走行的左缘 2px accent
+  assert.match(css, /\.row\.linked::before,\s*\n\.row\.known::before \{/);
+  // 礼物仍是行上的表现（对手衍生 / 召唤行会挂 .gift）
+  assert.match(css, /\.row\.gift \{/);
+  // 久持只压右端胶囊，不整行压暗
+  assert.match(css, /\.row\.age-old \.cnt \{/);
 });
 
 /* ───────────────────────── P2-30：竞技场评分舞台几何 + 可拖 ───────────────────── */
@@ -421,95 +399,34 @@ test('P2-30：舞台有拖动手柄、被穿透白名单放行，CSS 不再写 m
   assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.panel'));
 });
 
+test('留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringMulligan 收起', () => {
+  const css = readSrc('src/renderer/styles/overlay.css');
+  const start = css.indexOf('.mulligan-stage {');
+  const rule = css.slice(start, css.indexOf('}', start));
+  assert.ok(start >= 0, '缺少 .mulligan-stage');
+  assert.ok(!rule.includes('max-width'), '.mulligan-stage 仍有 max-width');
+  assert.ok(!rule.includes('transform:'), '.mulligan-stage 仍靠 transform 居中');
+  assert.ok(rule.includes('pointer-events: none;'), '舞台必须继续穿透游戏点击');
+  assert.match(css, /\.mulligan-stage \.mulligan-handle \{[^}]*pointer-events: auto;/);
+  assert.match(css, /\.mulligan-options \{[^}]*top: 16vh;/);
+
+  const html = readSrc('src/renderer/overlay.html');
+  assert.match(html, /id="mulligan-handle"/);
+  assert.match(html, /id="mulligan-options"/);
+  const overlay = readSrc('src/renderer/src/overlay.ts');
+  assert.match(overlay, /bindDrag\(mulliganStage, 'overlayPosMulligan', mullHandle\)/);
+  const mull = readSrc('src/renderer/src/overlayConstructed/mulligan.ts');
+  assert.match(mull, /arenaDraftStageRect\(innerWidth, innerHeight\)/);
+  assert.match(mull, /arenaDraftStagePos\(saved, rect, innerWidth, innerHeight\)/);
+  assert.match(mull, /mulliganSectionVisible\(/);
+  assert.match(mull, /duringMulligan/);
+
+  assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.mulligan-handle'));
+});
+
 /* ───────────────────────── P2-32：费用段 top-deck 概率口径 ───────────────────── */
 
-test('P2-32：分子含 createdCards，七档 + 未知 = 100%', () => {
-  // 报告里的场景：牌库 10 张 = 已知 2 张 1 费 + 3 张 5 费 + 5 张生成 1 费
-  const N = 10;
-  const bucketsBefore = [2, 0, 0, 0, 0, 3, 0]; // 只数 deck.cards
-  const bucketsAfter = [7, 0, 0, 0, 0, 3, 0]; // 叠上 createdCards
-
-  const sumPct = (b: number[]) => b.reduce((a, n) => a + drawBucketPct(n, N), 0);
-  assert.equal(drawBucketPct(bucketsBefore[0]!, N), 20); // 修复前显示 0-1 → 20%
-  assert.equal(sumPct(bucketsBefore), 50); // 七档合计只有 50%
-  assert.equal(drawBucketPct(bucketsAfter[0]!, N), 70); // 修复后 0-1 → 70%
-  assert.equal(sumPct(bucketsAfter), 100);
-  assert.equal(drawBucketUnknownRemaining(N, bucketsAfter), 0);
-
-  // 还有身份不明的牌时，差额单列一档补足 100%
-  assert.equal(drawBucketUnknownRemaining(12, bucketsAfter), 2);
-  assert.equal(sumPct(bucketsAfter.map((n) => n)) + 0, 100);
-  assert.equal(drawBucketUnknownRemaining(8, bucketsAfter), 0, '分母偏小不得出负数');
-  assert.equal(drawBucketUnknownRemaining(0, []), 0);
-
-  const deck = readSrc('src/renderer/src/overlayConstructed/deck.ts');
-  // 徽章与曲线共用同一份桶
-  assert.match(deck, /const curveBuckets = deckBuckets;/);
-  assert.match(
-    deck,
-    /for \(const c of deck\.createdCards\) \{\s*\n\s*if \(c\.count > 0\) deckBuckets\[costBucketIndex\(c\.cost\)\] \+= c\.count;/,
-  );
-  assert.match(deck, /drawBucketUnknownRemaining\(N, deckBuckets\)/);
-});
-
-/* ───────────────────────── P2-34：跟屏探测节流与退避 ───────────────────────── */
-
-test('P2-34：探测水位记「尝试」而非「成功」，失败后不再每 8s 起一个 powershell', () => {
-  const base = HS_DISPLAY_SYNC_TTL_MS;
-  const wanted = { hsRunning: true, overlayWanted: true, force: false };
-
-  // 修复前：失败路径不落水位 → lastSyncAt 恒为 0 → overlayDisplaySyncDue 无条件放行
-  assert.equal(overlayDisplaySyncDue({ ...wanted, lastSyncAt: 0, now: 8_000 }), true);
-  assert.equal(overlayDisplaySyncDue({ ...wanted, lastSyncAt: 0, now: 16_000 }), true);
-
-  // 修复后：尝试即落水位，8s 后的下一次调用被 TTL 挡住
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, lastSyncAt: 1_000, now: 9_000, ttlMs: base }),
-    false,
-  );
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, lastSyncAt: 1_000, now: 1_000 + base, ttlMs: base }),
-    true,
-  );
-  // force（进程刚起 / 显示器变化）仍立即放行
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, force: true, lastSyncAt: 1_000, now: 1_100, ttlMs: base }),
-    true,
-  );
-  // 悬浮层不需要显示时一律不探（原有 gating 不受影响）
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, overlayWanted: false, lastSyncAt: 0, now: 1e9 }),
-    false,
-  );
-});
-
-test('P2-34：连续失败按 2 的幂退避并封顶，成功即复位', () => {
-  const base = HS_DISPLAY_SYNC_TTL_MS;
-  assert.equal(overlayDisplayProbeTtlMs(0, base), base);
-  assert.equal(overlayDisplayProbeTtlMs(1, base), base * 2);
-  assert.equal(overlayDisplayProbeTtlMs(2, base), base * 4);
-  // 封顶
-  // 封顶 5 min（shared/overlay 内部常量 OVERLAY_DISPLAY_PROBE_MAX_TTL_MS）
-  assert.equal(overlayDisplayProbeTtlMs(20, base), 300_000);
-  assert.equal(overlayDisplayProbeTtlMs(1e9, base), 300_000);
-  assert.equal(overlayDisplayProbeTtlMs(9, base, 90_000), 90_000, '上限可注入');
-  assert.ok(Number.isFinite(overlayDisplayProbeTtlMs(1e9, base)));
-  // 负数/小数当 0 处理
-  assert.equal(overlayDisplayProbeTtlMs(-3, base), base);
-  assert.equal(overlayDisplayProbeTtlMs(0.9, base), base);
-
-  const src = readSrc('src/main/mainWindows.ts');
-  assert.match(src, /export let hsDisplayProbedAt = 0;/);
-  assert.match(src, /export let hsDisplayFailStreak = 0;/);
-  assert.match(src, /lastSyncAt: hsDisplayProbedAt,/);
-  assert.match(
-    src,
-    /ttlMs: overlayDisplayProbeTtlMs\(hsDisplayFailStreak, HS_DISPLAY_SYNC_TTL_MS\)/,
-  );
-  assert.match(src, /hsBoundsCheckInFlight = true;\s*\n\s*hsDisplayProbedAt = now;/);
-  assert.match(src, /hsDisplayFailStreak \+= 1;/);
-  assert.match(src, /hsDisplayFailStreak = 0;\s*\n\s*hsWindowCenter = center;/);
-});
+/* ───────────── P2-34 的 PowerShell 跟屏探测已随 M2 删除；退避纯函数保留在 shared/overlay ───────── */
 
 /* ───────────────────────── P2-35：主窗崩溃 / 加载失败的恢复与透出 ─────────────── */
 

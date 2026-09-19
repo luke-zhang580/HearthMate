@@ -11,6 +11,7 @@ import {
   clearMatchesConfirmed,
   clearMatchesDialogOpts,
   runClearMatches,
+  runClearMatchesAfterFlush,
 } from '../matchesClear';
 
 const realIo = {
@@ -184,6 +185,50 @@ test('attachClearDiagnostics：失败结果带上步骤与全部备份路径', (
   assert.deepEqual(out.steps, ['archive-clear', 'snapshot']);
   assert.deepEqual(out.backups, ['a.json', 'b.jsonl']);
   assert.equal(out.detail, 'EPERM');
+});
+
+test('R03：spillError 或冲刷抛错阻断清除；纯 quality 失败不阻断', (t) => {
+  const dir = tmp(t);
+  const file = path.join(dir, 'matches.json');
+  fs.writeFileSync(file, '[{"ts":1}]');
+  const calls: string[] = [];
+  const run = () =>
+    runClearMatches({
+      matchesFile: file,
+      nowMs: 13,
+      io: realIo,
+      clearAll: () => {
+        calls.push('clearAll');
+        return 1;
+      },
+      onCleared: () => {
+        calls.push('discard');
+      },
+    });
+
+  const spill = runClearMatchesAfterFlush({
+    flush: () => ({ ok: false, spillError: 'injected', qualityOk: true }),
+    runClear: run,
+  });
+  assert.deepEqual(spill, { ok: false, cleared: 0, error: 'flush', detail: 'injected' });
+  assert.deepEqual(calls, []);
+
+  const threw = runClearMatchesAfterFlush({
+    flush: () => {
+      throw new Error('flush boom');
+    },
+    runClear: run,
+  });
+  assert.equal(threw.ok, false);
+  if (!threw.ok) assert.equal(threw.error, 'flush');
+  assert.deepEqual(calls, []);
+
+  const qualityOnly = runClearMatchesAfterFlush({
+    flush: () => ({ ok: false, qualityOk: false }),
+    runClear: run,
+  });
+  assert.equal(qualityOnly.ok, true);
+  assert.deepEqual(calls, ['clearAll', 'discard']);
 });
 
 test('attachClearDiagnostics：合并 result.backups 与 extra.backups', () => {

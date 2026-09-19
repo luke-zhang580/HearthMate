@@ -2,10 +2,39 @@
  * 战绩明细行：卡组名/格式/时间轴/操作按钮/双方出牌/笔记。
  */
 import { t, tOr, displayDeckName } from '../shared/i18n.js';
+import { btnLabel } from '../shared/dom.js';
 import { tEnum } from '../shared/format.js';
+import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
 import { host, st, hooks } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { renderPlayedList, renderMatchTimeline } from './replay.js';
+import { icon, makeButton, setButtonIcon } from './ui.js';
+
+/** 笔记保存提示三态（§5.5 / §4.1）：保存中 `i-loading` / 已保存 `i-ok-f` / 失败 `i-err-f` + role=alert */
+type NoteHintState = 'saving' | 'ok' | 'err' | 'none';
+
+function setNoteHint(hint: HTMLElement, state: NoteHintState, text = ''): void {
+  hint.replaceChildren();
+  if (state === 'none') {
+    hint.className = 'match-note-hint';
+    hint.setAttribute('role', 'status');
+    hint.setAttribute('aria-live', 'polite');
+    return;
+  }
+  hint.className = `match-note-hint ${state === 'saving' ? 'info' : state}`;
+  // 失败必须打断读屏（§4.1「成功与失败永远不能长得一样」）
+  hint.setAttribute('role', state === 'err' ? 'alert' : 'status');
+  hint.setAttribute('aria-live', state === 'err' ? 'assertive' : 'polite');
+  hint.append(
+    icon(
+      state === 'saving' ? 'i-loading' : state === 'ok' ? 'i-ok-f' : 'i-err-f',
+      state === 'saving' ? 'ic sm spin' : 'ic sm f',
+    ),
+  );
+  const span = document.createElement('span');
+  span.textContent = text;
+  hint.append(span);
+}
 
 /** 明细行跨列数直接取表头列数：index.html 加减列不再需要同步常量（R-25） */
 export function matchTableColCount(): number {
@@ -53,60 +82,62 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   const actions = document.createElement('div');
   actions.className = 'btn-row';
   if (m.oppPlayed?.length) {
-    const importOpp = document.createElement('button');
-    importOpp.type = 'button';
-    importOpp.className = 'btn';
-    importOpp.textContent = t('matches.importOppDeck');
+    const importOpp = makeButton(t('matches.importOppDeck'), { className: 'btn secondary' });
+    const importFailed = () => {
+      setButtonIcon(importOpp, null);
+      btnLabel(importOpp).textContent = t('matches.importOppFail');
+      toastErr(t('matches.importOppFail'));
+    };
     importOpp.addEventListener('click', () => {
       const key = matchRecordKey(m);
-      host.api.importOppFromMatch(key).then(
+      void withButtonLoading(importOpp, () => host.api.importOppFromMatch(key)).then(
         (res) => {
-          importOpp.textContent = res.ok ? t('matches.importOppOk') : t('matches.importOppFail');
+          if (!res.ok) {
+            importFailed();
+            return;
+          }
+          // 成功态：i-ok-f + 文案（经 btnLabel 写，不抹掉兄弟 svg）
+          setButtonIcon(importOpp, 'i-ok-f');
+          btnLabel(importOpp).textContent = t('matches.importOppOk');
+          toastOk(t('toast.imported'));
         },
         () => {
-          importOpp.textContent = t('matches.importOppFail');
+          importFailed();
         },
       );
     });
     actions.append(importOpp);
   }
-  const exportReplay = document.createElement('button');
-  exportReplay.type = 'button';
-  exportReplay.className = 'btn';
-  exportReplay.textContent = t('matches.exportReplay');
+  const exportReplay = makeButton(t('matches.exportReplay'), {
+    className: 'btn secondary',
+    icon: 'i-download',
+  });
   exportReplay.addEventListener('click', () => {
-    // 成功 / 取消 / 失败都在按钮上给反馈（原先无任何反馈；R-07）
-    exportReplay.disabled = true;
-    host.api
-      .exportMatchReplay(matchRecordKey(m))
+    // 成功 / 取消 / 失败都给反馈（R-07）；按钮只进 loading 态，结果走 toast（§4.3）
+    void withButtonLoading(exportReplay, () => host.api.exportMatchReplay(matchRecordKey(m)))
       .then((res) => {
-        exportReplay.textContent = res.ok
-          ? t('matches.exportReplayOk')
-          : res.error === 'cancel'
-            ? t('matches.exportReplayCancel')
-            : t('matches.exportReplayFail');
+        if (res.ok) toastOk(t('matches.exportReplayOk'));
+        else if (res.error === 'cancel') toast('info', t('matches.exportReplayCancel'));
+        else toastErr(t('matches.exportReplayFail'));
       })
       .catch(() => {
-        exportReplay.textContent = t('matches.exportReplayFail');
-      })
-      .finally(() => {
-        exportReplay.disabled = false;
+        toastErr(t('matches.exportReplayFail'));
       });
   });
   actions.append(exportReplay);
   if (m.bgLastCombat && (m.bgLastCombat.mine.length || m.bgLastCombat.opp.length)) {
-    const copyBoard = document.createElement('button');
-    copyBoard.type = 'button';
-    copyBoard.className = 'btn';
-    copyBoard.textContent = t('matches.copyBoard');
+    const copyBoard = makeButton(t('matches.copyBoard'), {
+      className: 'btn secondary',
+      icon: 'i-copy',
+    });
     copyBoard.addEventListener('click', () => {
       const json = JSON.stringify({ v: 1, ...m.bgLastCombat });
       void navigator.clipboard.writeText(json).then(
         () => {
-          copyBoard.textContent = t('matches.copyBoardOk');
+          toastOk(t('matches.copyBoardOk'));
         },
         () => {
-          copyBoard.textContent = t('matches.copyBoardFail');
+          toastErr(t('matches.copyBoardFail'));
         },
       );
     });
@@ -117,18 +148,21 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   const grid = document.createElement('div');
   grid.className = 'match-detail-grid';
 
+  // ≥1100 三列（我打出的牌 | 对手打出的牌 | 笔记）：三个直接子列都带 .match-detail-col
   const myCol = document.createElement('div');
+  myCol.className = 'match-detail-col match-played-col';
   const myTitle = document.createElement('h3');
   myTitle.textContent = t('matches.myPlayed');
   myCol.append(myTitle, renderPlayedList(m.myPlayed));
 
   const oppCol = document.createElement('div');
+  oppCol.className = 'match-detail-col match-played-col';
   const oppTitle = document.createElement('h3');
   oppTitle.textContent = t('matches.oppPlayed');
   oppCol.append(oppTitle, renderPlayedList(m.oppPlayed));
 
   const noteCol = document.createElement('div');
-  noteCol.className = 'match-note-wrap';
+  noteCol.className = 'match-detail-col match-note-wrap';
   const noteTitle = document.createElement('h3');
   noteTitle.textContent = t('matches.note');
   const ta = document.createElement('textarea');
@@ -137,11 +171,13 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   ta.placeholder = t('matches.notePlaceholder');
   ta.value = m.note ?? '';
   const hint = document.createElement('span');
-  hint.className = 'match-note-hint';
-  hint.setAttribute('role', 'status');
-  hint.setAttribute('aria-live', 'polite');
+  setNoteHint(hint, 'none');
+  // 提示序号：连续两次 blur 时旧的成功/失败不许覆盖新的（1.6s 自动收起也按序号判）
+  let hintSeq = 0;
   ta.addEventListener('blur', () => {
     const value = ta.value;
+    const seq = ++hintSeq;
+    setNoteHint(hint, 'saving', t('settings.saving'));
     // 乐观更新缓存：保存期间若触发重建，新建的行也能拿到最新草稿而非旧值
     const rec = st.matchesCache.find((record) => matchRecordKey(record) === recordKey);
     const prevNote = rec?.note;
@@ -152,14 +188,13 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
         if (!ok) throw new Error('save failed');
       } catch {
         if (rec) rec.note = prevNote;
-        hint.setAttribute('role', 'alert');
-        hint.textContent = t('matches.noteSaveFailed');
+        if (seq === hintSeq) setNoteHint(hint, 'err', t('matches.noteSaveFailed'));
         return;
       }
-      hint.setAttribute('role', 'status');
-      hint.textContent = t('matches.noteSaved');
+      if (seq !== hintSeq) return;
+      setNoteHint(hint, 'ok', t('matches.noteSaved'));
       window.setTimeout(() => {
-        if (hint.textContent === t('matches.noteSaved')) hint.textContent = '';
+        if (seq === hintSeq) setNoteHint(hint, 'none');
       }, 1600);
       // 同步摘要行的笔记标记
       const summary = [...document.querySelectorAll<HTMLTableRowElement>('tr.match-row')].find(
