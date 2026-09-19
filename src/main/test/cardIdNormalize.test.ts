@@ -33,7 +33,10 @@ test('isTheCoin：经典 id、CORE_ 复刻与资料片皮肤；排除附魔/剧�
 
 test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () => {
   const arch = fs.readFileSync(path.join(SRC, 'main/archetypes.ts'), 'utf8');
-  const oc = fs.readFileSync(path.join(SRC, 'shared/overlay.ts'), 'utf8');
+  // shared/overlay 已拆成 src/shared/overlay/*.ts（overlay.ts 只剩再导出桶），
+  // 扫描面跟着换成用到剥前缀的那三份实现，别对着 20 行的桶断言「确实用了」——零匹配会静默全绿
+  const ocFiles = ['shared/overlay/bg.ts', 'shared/overlay/panel.ts', 'shared/overlay/pop.ts'];
+  const oc = ocFiles.map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
   const pool = fs.readFileSync(path.join(SRC, 'main/hs/poolRules.ts'), 'utf8');
   const secrets = fs.readFileSync(path.join(SRC, 'main/hs/secrets.ts'), 'utf8');
   // D-17：archetypes 直接从 src/shared/cardId.ts 取唯一实现，不再经 poolRules 转手
@@ -41,7 +44,7 @@ test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () 
   assert.match(arch, /return stripSetPrefix\(cardId\)/);
   assert.doesNotMatch(arch, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
   // O-03：shared/overlay 不再包一层 stripCoreVanPrefix，直接用 shared/cardId 的唯一实现
-  assert.match(oc, /from '\.\/cardId\.js'/);
+  assert.match(oc, /from '\.\.\/cardId\.js'/);
   assert.doesNotMatch(oc, /stripCoreVanPrefix/);
   assert.doesNotMatch(oc, /replace\(\/\^\(CORE_\|VAN_\)\/i/);
   assert.match(oc, /stripSetPrefix\(/);

@@ -23,6 +23,8 @@ const read = (rel: string): string => {
 };
 
 const TOKENS = 'src/renderer/styles/tokens.css';
+/** 原 tokens.css F / G 段：2026-09-19 拆出，两个宿主各自只加载自己那份 */
+const COMP_OVERLAY = 'src/renderer/styles/components-overlay.css';
 const MAIN = 'src/renderer/styles/main.css';
 const OVERLAY = 'src/renderer/styles/overlay.css';
 
@@ -38,10 +40,13 @@ function ruleBody(css: string, selector: string, label: string): string {
 
 /* ───────────────────────── tokens.css 结构 ───────────────────────── */
 
-test('tokens.css：八段结构齐全，--hm-* 原语与旧名派生都在', () => {
+test('tokens.css：令牌段齐全（组件层已拆出），--hm-* 原语与旧名派生都在', () => {
   const css = read(TOKENS);
-  for (const marker of ['A 段', "A'段", 'B 段', 'C 段', 'D 段', 'E 段', 'F 段', 'G 段', 'H 段'])
+  // F / G 段已搬进 components-main.css / components-overlay.css，tokens.css 只剩两窗共用的部分
+  for (const marker of ['A 段', "A'段", 'B 段', 'C 段', 'D 段', 'E 段', 'H 段'])
     assert.ok(css.includes(marker), `缺 ${marker}`);
+  for (const marker of ['F 段', 'G 段'])
+    assert.ok(!css.includes(`   ${marker} · `), `${marker} 应已移出 tokens.css`);
   // 原语抽查（§2.1.1–2.1.4 每张表各取几个）
   for (const token of [
     '--hm-base:',
@@ -108,7 +113,7 @@ test('tokens.css：--radius-sm 保持 8（否决 A 的 →6 错位），.btn 用
   assert.match(css, /--hm-radius-md:\s*8px/);
   assert.match(css, /--hm-radius-sm:\s*6px/);
   // §8 按钮：border-radius 必须是 --hm-radius-sm，不能误用旧名（过渡期最高风险的 6/8 错位）
-  const btn = ruleBody(css, '.btn {', 'tokens.css');
+  const btn = ruleBody(read(TOKENS), '.btn {', TOKENS);
   assert.match(btn, /border-radius:\s*var\(--hm-radius-sm\)/);
   assert.doesNotMatch(btn, /border-radius:\s*var\(--radius-sm\)/);
 });
@@ -166,15 +171,15 @@ test('两份 CSS 都不再含 §9.1 点名的旧字面（漏一处，0.4 透明�
   }
 });
 
-test('overlay.css：字号一律 em + 兜底公式，不再有裸 px 字号（§2.2，实测 38 处）', () => {
-  const css = read(OVERLAY);
+test('悬浮层两份 CSS：字号一律 em + 兜底公式，不再有裸 px 字号（§2.2）', () => {
+  const css = read(OVERLAY) + '\n' + read(COMP_OVERLAY);
   const bare = css
     .split('\n')
     .map((l, i) => [i + 1, l] as const)
     // 兜底公式里的 9px 在 calc() 内，是分母补偿，不算裸字号
     .filter(([, l]) => /font-size:\s*[0-9.]+px/.test(l) && !l.includes('calc('))
     .map(([n, l]) => `${n}: ${l.trim()}`);
-  assert.deepEqual(bare, [], `overlay.css 仍有裸 px 字号：\n${bare.join('\n')}`);
+  assert.deepEqual(bare, [], `悬浮层 CSS 仍有裸 px 字号：\n${bare.join('\n')}`);
 });
 
 test('overlay.css：兜底公式确实用上了（0.7 缩放下不得低于 9px）', () => {
@@ -186,17 +191,33 @@ test('overlay.css：兜底公式确实用上了（0.7 缩放下不得低于 9px�
 
 /* ───────────────────────── 两个宿主都挂上了 tokens.css ───────────────────────── */
 
-test('两份 HTML 都在各自 css 之前引入 tokens.css，overlay 宿主带 data-host', () => {
-  for (const [rel, own] of [
-    ['src/renderer/index.html', 'styles/main.css'],
-    ['src/renderer/overlay.html', 'styles/overlay.css'],
+test('两份 HTML 各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主', () => {
+  for (const [rel, comp, own, foreign] of [
+    [
+      'src/renderer/index.html',
+      'styles/components-main.css',
+      'styles/main.css',
+      'components-overlay',
+    ],
+    [
+      'src/renderer/overlay.html',
+      'styles/components-overlay.css',
+      'styles/overlay.css',
+      'components-main',
+    ],
   ] as const) {
     const html = read(rel);
     const tokensAt = html.indexOf('styles/tokens.css');
+    const compAt = html.indexOf(comp);
     const ownAt = html.indexOf(own);
     assert.ok(tokensAt > 0, `${rel} 没引入 tokens.css`);
+    assert.ok(compAt > 0, `${rel} 没引入 ${comp}`);
     assert.ok(ownAt > 0, `${rel} 没引入 ${own}`);
-    assert.ok(tokensAt < ownAt, `${rel} 必须先引 tokens.css 再引 ${own}（后者要能覆盖前者）`);
+    // 覆盖链：令牌在最前，组件层居中，宿主自有样式最后（它要能盖住前两者）
+    assert.ok(tokensAt < compAt, `${rel} 必须先引 tokens.css 再引 ${comp}`);
+    assert.ok(compAt < ownAt, `${rel} 必须先引 ${comp} 再引 ${own}`);
+    // 拆分的全部收益在这一条：别的宿主那份组件层不该被加载
+    assert.ok(!html.includes(foreign), `${rel} 不该加载 ${foreign}`);
   }
   // A' 段的 --hm-surface-rgb: 15 16 22 挂在 html[data-host="overlay"] 上
   assert.match(read('src/renderer/overlay.html'), /<html[^>]*data-host="overlay"/);

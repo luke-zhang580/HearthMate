@@ -1,10 +1,10 @@
 import { initSharedState } from './shared/context.js';
-import { t, fmt, fmtOr, tEnumOr, tOr } from './shared/i18n.js';
+import { t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
 import { applySkinFromSettings } from './skin.js';
-import { setTip, setTipKv } from './ui/tip.js';
+import { installTips, setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
-import { renderSecretCandidates } from './overlayBoard.js';
+import { initOverlayBoard, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import {
   buildCardRow,
@@ -22,6 +22,8 @@ import {
   genPoolSearchEnabled,
   graveTotalCount,
   isSoloPanelName,
+  nextDeckIndex,
+  parseOverlayHotkey,
   SOLO_PANEL_NAMES,
   type SoloPanelName,
   overlayFontPx,
@@ -231,6 +233,13 @@ initOverlayConstructed({
   ensureTurnElapsedTimer,
   positionPanel,
 });
+initOverlayBoard({
+  toggleSecret: (cardId) => api.toggleSecret(cardId),
+  showCardPop: (cardId, anchor) => {
+    void cardPopCtl.show(cardId, anchor).catch(() => hideCardPop());
+  },
+  makeKeyboardClickable,
+});
 initOverlayBg({
   soloPanel,
   bgPanel,
@@ -251,11 +260,13 @@ function renderOverlayBoard(secOn: boolean): void {
   renderSecretCandidates(secOn ? (state?.secrets ?? null) : null, secOn);
 }
 
-function renderOverlayFrame(): void {
-  if (!state) return;
-  document.documentElement.lang = state.lang;
-  const s = state.settings;
-  const normal = state.settings.uiMode !== 'expert';
+/**
+ * 每帧都要重刷的「窗壳」：语言、皮肤 token、缩放分母、穿透锁定标记、阶段与默认展开集、
+ * 面板根字号。与面板内容无关，因而不看任何指纹，永远整段跑一遍——这几样加起来只是
+ * 十几次属性写入，比为它们各维护一份指纹便宜。
+ */
+function applyFrameChrome(s: AppSettings): void {
+  document.documentElement.lang = state!.lang;
   // §7.5 悬浮层注入点：皮肤 token + `--panel-alpha`（按 preset / base 钳制）统一交给
   // applySkinFromSettings，渲染层不再另写 --panel-alpha，避免两处打架。
   try {
@@ -284,40 +295,48 @@ function renderOverlayFrame(): void {
   if (arenaDraftPanel) arenaDraftPanel.style.fontSize = fontPx;
   // 穿透锁翻转时上次已发的穿透值失效（O-22）
   syncClickThroughLock(!!s.clickThroughLocked);
+}
 
-  // 双屏主播模式：extraWindows + streamerMode 时主进程保持全屏悬浮层可见，
-  // 但它只承载主播遮罩贴片——deck/opp/bg/手牌标记全部隐藏（遮罩拖拽仍可用）。
-  // 独立面板窗（soloPanel）不受影响。deck/opp/bg 只加 hidden 不清 DOM，指纹保留；
-  // 竞技场/留牌评分层与手牌弧形条被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
-  if (!soloPanel && s.extraWindows && s.streamerMode) {
-    deckPanel.classList.add('hidden');
-    oppPanel.classList.add('hidden');
-    if (bgPanel) bgPanel.classList.add('hidden');
-    if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
-    if (arenaDraftStage) {
-      arenaDraftStage.classList.add('hidden');
-      arenaDraftStage.setAttribute('aria-hidden', 'true');
-      const opts = document.getElementById('arena-draft-options');
-      if (opts?.childElementCount) opts.innerHTML = '';
-    }
-    if (mulliganStage) {
-      mulliganStage.classList.add('hidden');
-      mulliganStage.setAttribute('aria-hidden', 'true');
-      const opts = document.getElementById('mulligan-options');
-      if (opts?.childElementCount) opts.innerHTML = '';
-    }
-    // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
-    invalidateOverlayFps(['arena', 'mulligan']);
-    // 主播模式全屏层只承载遮罩：贴屏浮窗跟 deck/opp 一样收起
-    renderOverlayBoard(false);
-    if (cardPopCtl.activeCardId()) hideCardPop();
-    renderStreamerMasks();
-    return;
+/**
+ * 双屏主播模式的早退分支：extraWindows + streamerMode 时主进程保持全屏悬浮层可见，
+ * 但它只承载主播遮罩贴片——deck/opp/bg 与两个舞台全部隐藏（遮罩拖拽仍可用）。
+ * 独立面板窗（soloPanel）不受影响。deck/opp/bg 只加 hidden 不清 DOM，指纹保留；
+ * 竞技场 / 留牌舞台被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
+ *
+ * @returns 是否吃下了这一帧（true 时调用方直接返回）
+ */
+function renderStreamerOnlyFrame(s: AppSettings): boolean {
+  if (soloPanel || !s.extraWindows || !s.streamerMode) return false;
+  deckPanel.classList.add('hidden');
+  oppPanel.classList.add('hidden');
+  if (bgPanel) bgPanel.classList.add('hidden');
+  if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
+  if (arenaDraftStage) {
+    arenaDraftStage.classList.add('hidden');
+    arenaDraftStage.setAttribute('aria-hidden', 'true');
+    const opts = document.getElementById('arena-draft-options');
+    if (opts?.childElementCount) opts.innerHTML = '';
   }
+  if (mulliganStage) {
+    mulliganStage.classList.add('hidden');
+    mulliganStage.setAttribute('aria-hidden', 'true');
+    const opts = document.getElementById('mulligan-options');
+    if (opts?.childElementCount) opts.innerHTML = '';
+  }
+  // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
+  invalidateOverlayFps(['arena', 'mulligan']);
+  // 主播模式全屏层只承载遮罩：贴屏浮窗跟 deck/opp 一样收起
+  renderOverlayBoard(false);
+  if (cardPopCtl.activeCardId()) hideCardPop();
+  renderStreamerMasks();
+  return true;
+}
 
-  let deckExplicitH: boolean;
-  let oppExplicitH: boolean;
-
+/**
+ * 面板几何：独立面板窗铺满窗口，全屏层按设置落位 / 缩放 / 定高。
+ * @returns 两块主面板是不是被用户拖成了固定高度（决定后面要不要测内容缩放）
+ */
+function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: boolean } {
   if (isSoloPanelName(soloPanel)) {
     for (const name of SOLO_PANEL_NAMES) {
       const el = panelByName[name];
@@ -335,8 +354,7 @@ function renderOverlayFrame(): void {
         el.classList.add('hidden');
       }
     }
-    deckExplicitH = soloPanel === 'deck';
-    oppExplicitH = soloPanel === 'opp';
+    return { deckExplicitH: soloPanel === 'deck', oppExplicitH: soloPanel === 'opp' };
   } else {
     const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
     const deckPos = positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
@@ -361,9 +379,19 @@ function renderOverlayFrame(): void {
     applySize(oppPanel, s.overlaySizeOpp, oppPos?.y);
     deckPanel.style.transform = `scale(${s.overlayScale})`;
     oppPanel.style.transform = `scale(${s.overlayScale})`;
-    deckExplicitH = s.overlaySizeDeck.h > 0;
-    oppExplicitH = s.overlaySizeOpp.h > 0;
+    return { deckExplicitH: s.overlaySizeDeck.h > 0, oppExplicitH: s.overlaySizeOpp.h > 0 };
   }
+}
+
+function renderOverlayFrame(): void {
+  if (!state) return;
+  const s = state.settings;
+  const normal = state.settings.uiMode !== 'expert';
+  applyFrameChrome(s);
+
+  if (renderStreamerOnlyFrame(s)) return;
+
+  const { deckExplicitH, oppExplicitH } = layoutPanels(s);
 
   const { drafting, dirty: arenaDirty } = renderArenaDraftPanel();
   const { dirty: mullDirty } = renderMulliganStage();
@@ -394,6 +422,7 @@ function renderOverlayFrame(): void {
   }
   if (zoomJobs.length) fitBodiesZoom(zoomJobs);
 
+  applyHotkeyPanelHides();
   markJustShown();
 
   const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty;
@@ -806,6 +835,99 @@ function renderAdjustPop(pop: HTMLElement, name: ToolPanelName): void {
   );
 }
 
+/* ---------- 悬浮层内切换卡组（docs/12 §4.3：OverlayApi 原本没有 deck 通道） ---------- */
+
+/** 卡组库缓存：弹层与热键共用；换过卡组或再次打开弹层时刷新 */
+let deckLibCache: SavedDeck[] | null = null;
+
+async function loadDeckLib(): Promise<SavedDeck[]> {
+  try {
+    deckLibCache = await api.deckLibList();
+  } catch {
+    // 主进程不在 / 通道未开放：当作空库，按钮给「卡组库为空」而不是静默什么都不做
+    deckLibCache = [];
+  }
+  return deckLibCache;
+}
+
+/** 当前生效卡组在库里的下标（按卡组码认身份）；不在库里返回 -1 */
+function currentDeckIndex(decks: readonly SavedDeck[]): number {
+  const code = state?.deck?.code;
+  if (!code) return -1;
+  return decks.findIndex((d) => d.code === code);
+}
+
+/** 换上指定卡组；失败时不做局部回滚——state 回推是唯一事实来源 */
+async function applyDeck(deck: SavedDeck): Promise<void> {
+  try {
+    await api.importDeck(deck.code);
+  } catch {
+    // 通道失败没有 state 回推：静默即可，面板仍显示原卡组，不会出现「显示换了实际没换」
+  }
+}
+
+/**
+ * 切到卡组库的下一套（工具条按钮与 next-deck 热键共用）。
+ * 空库直接返回 false，调用方据此给提示而不是假装成功。
+ */
+async function switchToNextDeck(): Promise<boolean> {
+  const decks = await loadDeckLib();
+  const at = nextDeckIndex(decks, state?.deck?.code);
+  if (at < 0) return false;
+  await applyDeck(decks[at]!);
+  return true;
+}
+
+/** 切换卡组弹层：首行「下一套」，其后是卡组库逐套（当前那套标 .on） */
+function renderDeckPickPop(pop: HTMLElement): void {
+  pop.replaceChildren();
+  const loading = toolRow(t('tools.deckLoading'));
+  pop.append(loading);
+  void loadDeckLib().then((decks) => {
+    // 异步回来时弹层可能已被关掉 / 改渲染成别的：认节点还在不在
+    if (!pop.isConnected || !loading.isConnected) return;
+    pop.replaceChildren();
+    if (!decks.length) {
+      pop.append(toolRow(t('tools.deckLibEmpty')));
+      pop.append(
+        toolMoreLink(t('tools.deckLibOpen'), () => {
+          void api.focusMain('decklib');
+        }),
+      );
+      return;
+    }
+    const cur = currentDeckIndex(decks);
+    const nextRow = toolRow(t('tools.deckNext'));
+    nextRow.classList.add('clickable');
+    makeKeyboardClickable(nextRow);
+    nextRow.append(icon('i-chevron-right'));
+    nextRow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeToolPops();
+      void switchToNextDeck();
+    });
+    pop.append(nextRow);
+    for (let i = 0; i < decks.length; i++) {
+      const d = decks[i]!;
+      const row = toolRow(displayDeckName(d.name, undefined, t('overlay.myDeck')));
+      row.classList.add('clickable');
+      if (i === cur) row.classList.add('on');
+      makeKeyboardClickable(row);
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeToolPops();
+        void applyDeck(d);
+      });
+      pop.append(row);
+    }
+    pop.append(
+      toolMoreLink(t('tools.deckLibOpen'), () => {
+        void api.focusMain('decklib');
+      }),
+    );
+  });
+}
+
 function renderBlocksPop(pop: HTMLElement, name: ToolPanelName): void {
   pop.replaceChildren();
   for (const item of blockToggles(name)) {
@@ -969,6 +1091,7 @@ function onToolClick(
   }
   if (kind === 'adjust') renderAdjustPop(pop, name);
   else if (kind === 'blocks') renderBlocksPop(pop, name);
+  else if (kind === 'deck') renderDeckPickPop(pop);
   else return;
   pop.classList.remove('hidden');
 }
@@ -1271,6 +1394,68 @@ function unknownRow(count: number): HTMLElement {
   return buildUnknownRow('row', count);
 }
 
+/* ---------- 全局热键（WP-A 推送 `overlay-hotkey`；docs/12 §4.1 O5） ---------- */
+
+/**
+ * 被热键临时收起的面板。
+ *
+ * 为什么不写 `show*` 设置：那几个键不在悬浮层的写白名单里（preload 只放行
+ * overlayPos* / overlaySize* 与就地工具条三键），写了也会被丢掉。逐面板热键要的是
+ * 「这一局先把它收起来」，本来也不该落盘——退出重开回到设置里的那份配置才合理。
+ */
+const hotkeyHiddenPanels = new Set<SoloPanelName>();
+
+/** 把热键收起的面板压在各面板自己的显隐之后（renderOverlayFrame 末尾调用） */
+function applyHotkeyPanelHides(): void {
+  for (const name of SOLO_PANEL_NAMES) {
+    if (!hotkeyHiddenPanels.has(name)) continue;
+    panelByName[name]?.classList.add('hidden');
+  }
+}
+
+let toolsFlashTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 解锁穿透后把工具条亮出来几秒（O5：锁定后工具条整体隐藏，解锁只能回主窗）。
+ * 工具条平时靠 `.panel:hover` 才现形，而用户此刻手在键盘上、指针可能根本不在面板上，
+ * 不主动亮一下等于解锁了也找不到入口。
+ */
+function flashPanelTools(ms = 2600): void {
+  const bars = [...document.querySelectorAll<HTMLElement>('.panel-tools')];
+  for (const bar of bars) bar.classList.add('show');
+  if (toolsFlashTimer) clearTimeout(toolsFlashTimer);
+  toolsFlashTimer = setTimeout(() => {
+    toolsFlashTimer = null;
+    for (const bar of bars) bar.classList.remove('show');
+  }, ms);
+}
+
+/** 处理一条热键推送；载荷先过 shared 的校验，认不出来就什么都不做 */
+function handleOverlayHotkey(raw: unknown): void {
+  const ev = parseOverlayHotkey(raw);
+  if (!ev || !state) return;
+  if (ev.action === 'toggle-lock') {
+    const next = !state.settings.clickThroughLocked;
+    void api.setSetting({ clickThroughLocked: next });
+    // 解锁：把工具条亮出来；锁定：顺手收起弹层与图例，免得它们留在屏幕上还点不到
+    if (next) {
+      closeToolPops();
+      hideLegend();
+    } else {
+      flashPanelTools();
+    }
+    return;
+  }
+  if (ev.action === 'toggle-panel') {
+    if (!ev.panel) return;
+    if (hotkeyHiddenPanels.has(ev.panel)) hotkeyHiddenPanels.delete(ev.panel);
+    else hotkeyHiddenPanels.add(ev.panel);
+    render();
+    return;
+  }
+  void switchToNextDeck();
+}
+
 async function main(): Promise<void> {
   // 单面板独立窗口（deck/opp/bg/arena 四种，与 main/overlayPolicy.EXTRA_PANELS 同口径）：
   // 隐藏其余面板；标题栏靠 body.solo-panel 的 -webkit-app-region:drag 拖动整窗，
@@ -1315,6 +1500,9 @@ async function main(): Promise<void> {
   bindBodyLoadRefit(oppPanel);
   if (bgPanel) bindBodyLoadRefit(bgPanel);
   bindPanelTools();
+  // 自绘 tooltip（§6.10）：未锁定时走 hover 事件委托，锁定穿透时由 overlayFrame
+  // 在转发的 mousemove 上按 Alt 唤出（docs/12 §4.3）
+  installTips();
   window.addEventListener('resize', () => scheduleRender());
   render();
   ensureTurnElapsedTimer();
@@ -1334,22 +1522,9 @@ async function main(): Promise<void> {
     // 秒表按对局起停（局外不空跑，O-16）：每次状态推送确保该活着时活着
     ensureTurnElapsedTimer();
   });
-  // 全局热键（O5，WP-A 推送）：这里只做最小落地——逐面板显隐。
-  // toggle-lock / next-deck 的权威动作在主进程，随后的 state 推送会带来新设置，无需在此重复。
-  // 用行内 display 而不是新 CSS 类：overlay.css 正在 WP-G 手上重整，不给它添一条新规则。
-  // WP-G 会接管细节（动画、就地提示、锁定态解释）。
-  const HOTKEY_PANEL_IDS: Record<string, string> = {
-    deck: 'deck-panel',
-    opp: 'opp-panel',
-    bg: 'bg-panel',
-    arena: 'arena-draft-panel',
-  };
-  api.onOverlayHotkey((payload) => {
-    if (payload.action !== 'toggle-panel' || !payload.panel) return;
-    const host = document.getElementById(HOTKEY_PANEL_IDS[payload.panel] ?? '');
-    if (!host) return;
-    host.style.display = host.style.display === 'none' ? '' : 'none';
-  });
+  // 全局热键（WP-A 的 `overlay-hotkey` 推送）。可选链守卫：主进程还没带这条通道时
+  // 悬浮层照常工作，不会因为少一个成员整窗挂掉。
+  api.onOverlayHotkey?.((e) => handleOverlayHotkey(e));
   api.rendererReady();
 }
 

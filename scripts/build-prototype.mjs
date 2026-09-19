@@ -1,7 +1,7 @@
 /**
  * 把 docs/ui-design/prototype/boards/*.html 的画板片段装配成一份可交互的高保真原型
  * （单文件 HTML，输出到同目录 prototype.html）。
- * 外壳沿用 HearthMate 自己的 src/renderer/styles/tokens.css 与 src/renderer/icons.svg ——
+ * 外壳沿用 HearthMate 自己的 src/renderer/styles/*.css 与 src/renderer/icons.svg ——
  * 原型和产品必须是同一套设计系统，改了令牌，原型跟着变。
  *
  *   node scripts/build-prototype.mjs
@@ -15,7 +15,11 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HERE = path.join(REPO, 'docs/ui-design/prototype');
 const PROTO = path.join(HERE, 'boards');
 
-const tokens = readFileSync(path.join(REPO, 'src/renderer/styles/tokens.css'), 'utf8');
+// 画板同时画主窗与悬浮层，三份都要：组件层已按宿主拆成 components-main / components-overlay，
+// 单读 tokens.css 会让原型只剩裸令牌。顺序与两个宿主的 <link> 一致。
+const tokens = ['tokens.css', 'components-main.css', 'components-overlay.css']
+  .map((f) => readFileSync(path.join(REPO, 'src/renderer/styles', f), 'utf8'))
+  .join('\n');
 const sprite = readFileSync(path.join(REPO, 'src/renderer/icons.svg'), 'utf8');
 
 /** 片段按文件名排序 = 按画板编号排序（F01 … O01 … S … C01） */

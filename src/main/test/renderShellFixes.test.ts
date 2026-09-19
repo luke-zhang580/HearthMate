@@ -329,17 +329,27 @@ test('P2-28：.panel-title 补 min-width:0，ellipsis 真正生效', () => {
   assert.ok(css.slice(subStart, css.indexOf('}', subStart)).includes('min-width: 0;'));
 });
 
-test('P2-29：衍生 chip 不再用 box-shadow:none 抹掉锻造/赠予/增益标记', () => {
+test('P2-29 的后继：手牌 chip 样式已随行式改造整套删除，通道映射交给 .row', () => {
+  // P2-29 当年锁的是「`.hand-chip.derived` 不得用 box-shadow:none 把锻造/赠予/增益标记抹掉」。
+  // 2026-09-19 对手手牌逐张改用卡牌行 `.row` 渲染（overlayOppDom.test.ts 锁行为），
+  // `.hand-chip*` 整套（约 190 行）确认无人使用后删除，那条冲突因此不复存在。
+  // 这里改锁「不许长回来」，并确认五通道映射真的落在 `.row` 那套上。
+  for (const rel of [
+    'src/renderer/styles/overlay.css',
+    'src/renderer/styles/components-overlay.css',
+    'src/renderer/styles/tokens.css',
+  ]) {
+    const css = readSrc(rel);
+    assert.ok(css.length > 1000, `${rel} 扫描面为空，断言不作数`);
+    assert.doesNotMatch(css, /\.hand-chip[.\s:[]/, `${rel} 仍有 .hand-chip 样式`);
+  }
   const css = readSrc('src/renderer/styles/overlay.css');
-  const dStart = css.indexOf('.hand-chip.derived {');
-  const derived = css.slice(dStart, css.indexOf('}', dStart));
-  assert.ok(!derived.includes('box-shadow'), '.hand-chip.derived 仍有 box-shadow 声明');
-  // 压 known 蓝色 inset 的活改由 known 自己让位
-  assert.match(css, /\.hand-chip\.known:not\(\.derived\) \{/);
-  // 三种标记规则仍在（它们同为 (0,2,0)，现在不会再被 derived 覆盖）
-  for (const sel of ['.hand-chip.forged {', '.hand-chip.buffed {'])
-    assert.ok(css.includes(sel), sel);
-  assert.match(css, /\.hand-chip\.gift,\s*\n\.row\.gift \{/);
+  // 通道 ①：身份已知 / 卡组联动都走行的左缘 2px accent
+  assert.match(css, /\.row\.linked::before,\s*\n\.row\.known::before \{/);
+  // 礼物仍是行上的表现（对手衍生 / 召唤行会挂 .gift）
+  assert.match(css, /\.row\.gift \{/);
+  // 久持只压右端胶囊，不整行压暗
+  assert.match(css, /\.row\.age-old \.cnt \{/);
 });
 
 /* ───────────────────────── P2-30：竞技场评分舞台几何 + 可拖 ───────────────────── */

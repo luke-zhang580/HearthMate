@@ -8,6 +8,8 @@ import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import {
   cardLinkedToOppSet,
+  drawOddsFor,
+  formatDrawPct,
   deckPanelHiddenForBg,
   deckTrackerVisibleCards,
   deckRunesVisible,
@@ -28,6 +30,7 @@ import {
   metaSampleSuffix,
 } from '../overlayMath.js';
 import { ui, lastFp } from './state.js';
+import { appendSectionHost, renderSectionHost } from './sections.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import {
   fallbackAlertPlaceholders,
@@ -49,7 +52,8 @@ const deckTiles = makeTileLazyLoader();
  * IPC 连续 'state' 合并成一帧一次 render，始终以最新 state 为准（共享 rAF 合并基建）。
  *
  * DeckStructureMustCover：renderDeckPanel 及其 section 实际读取、且必须触发整建的字段清单。
- * coverDeckStructure 锁死漏项（切片可多字段）；思考时间 / 英雄血量 / 计数器走 overlay.ts 原位 patch，不进本清单。
+ * coverDeckStructure 锁死漏项（切片可多字段）；思考时间 / 英雄血量 / 计数器走 overlay.ts 原位 patch，
+ * 回合行走 renderTurnLine 自己的指纹，都不进本清单。
  */
 type DeckStructureMustCover = {
   lang: string;
@@ -66,14 +70,11 @@ type DeckStructureMustCover = {
   } | null;
   game: {
     inGame: boolean;
-    turn: number;
-    myTurn: boolean;
     gameType: GameVM['gameType'];
     formatType: GameVM['formatType'];
     coinPlay: GameVM['coinPlay'];
     myClass: GameVM['myClass'];
     result: GameVM['result'];
-    turnStartedAt: GameVM['turnStartedAt'];
     matchStartedAt: GameVM['matchStartedAt'];
     unsupportedMode: GameVM['unsupportedMode'];
     pendingOverflow: boolean;
@@ -84,10 +85,8 @@ type DeckStructureMustCover = {
   /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
   secretsKnown: NonNullable<SecretVM['known']> | null;
   preview: boolean;
-  effects: EffectVM[] | null;
   session: SessionRecapVM | null;
   board: BoardMinionVM[] | null;
-  grave: { mine: GraveCardVM[] | null; pools: GravePoolsVM | null } | null;
   discover: DiscoverVM | null;
   showDiscover: boolean;
   showTimer: boolean;
@@ -100,7 +99,6 @@ type DeckStructureMustCover = {
   metaSample: boolean;
   metaSources: unknown;
   cloudConstructed: NonNullable<AppState['cloud']>['constructed'] | null;
-  graveCollapsed: boolean;
   meta: unknown;
 };
 
@@ -114,6 +112,9 @@ function deckStructureSlice(): unknown {
   // 普通模式少渲染好几段：显隐是结构性的，必须进指纹，否则切模式后面板不重建
   const normal = s.settings.uiMode !== 'expert';
   const deck = s.deck;
+  // meta（云端胜率）只被卡组行的 pct 提示消费（deckRowPct），所以查表 id 只收卡组自己的牌。
+  // 此前把墓地 / 持续物 / 奥秘候选的 id 也收进来，于是「墓地多一张牌」会经 metaForIds
+  // 改变结构指纹、整面板重建——独立宿主就白做了。
   const ids: string[] = [];
   if (deck) {
     for (const c of deck.cards) ids.push(c.cardId);
@@ -121,13 +122,7 @@ function deckStructureSlice(): unknown {
     for (const g of deck.sideboards) for (const c of g.cards) ids.push(c.cardId);
   }
   const showGrave = gravePanelVisible(s.settings.uiMode, st.showGrave);
-  if (showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
-  if (st.showEffects && s.effects?.mine) for (const e of s.effects.mine) ids.push(e.cardId);
   const secretsOnDeck = st.showSecrets && !normal && !st.showOpponentPanel;
-  if (secretsOnDeck && s.secrets) {
-    for (const c of s.secrets.candidates) ids.push(c.cardId);
-    for (const c of s.secrets.known ?? []) ids.push(c.cardId);
-  }
 
   return coverDeckStructure({
     lang: s.lang,
@@ -145,7 +140,9 @@ function deckStructureSlice(): unknown {
           createdCards: normal ? null : deck.createdCards,
           // 主列表只渲染 remaining>0：抽光（在手/离库）进出列表是结构性的；
           // 仍可见行的张数变化走数值指纹。
-          cards: deckTrackerVisibleCards(deck.cards).map((c) => [
+          // 灰显档下 remaining=0 的行留在列表里：进出列表的口径由 overlayShowDrawn 决定，
+          // 两个指纹与两条渲染路径必须用同一个值，否则整建与原位 patch 会对不上行
+          cards: deckTrackerVisibleCards(deck.cards, st.overlayShowDrawn).map((c) => [
             c.cardId,
             c.name,
             c.cost,
@@ -158,14 +155,14 @@ function deckStructureSlice(): unknown {
       : null,
     game: {
       inGame: s.game.inGame,
-      turn: s.game.turn,
-      myTurn: s.game.myTurn,
+      // turn / myTurn / turnStartedAt **不在**结构指纹里：它们只影响 #turn-line 一行，
+      // 放进来等于每次回合切换把 30 个卡条连同卡图背景整建一遍（docs/12 §4.4）。
+      // 那一行由 renderTurnLine 按自己的指纹重建。
       gameType: s.game.gameType,
       formatType: s.game.formatType,
       coinPlay: s.game.coinPlay,
       myClass: s.game.myClass,
       result: s.game.result,
-      turnStartedAt: s.game.turnStartedAt,
       matchStartedAt: s.game.matchStartedAt,
       unsupportedMode: s.game.unsupportedMode,
       pendingOverflow: !!s.game.pendingOverflow,
@@ -174,10 +171,11 @@ function deckStructureSlice(): unknown {
     secrets: secretsOnDeck ? s.secrets : null,
     secretsKnown: secretsOnDeck ? (s.secrets?.known ?? null) : null,
     preview: st.overlayPreview,
-    effects: st.showEffects ? (s.effects?.mine ?? null) : null,
+    // effects / grave 的内容不进结构指纹：它们各有常驻宿主与自己的指纹（sections.ts）。
+    // 开关仍要进——关掉时宿主虽在、内容为空，但空宿主折 0 高不影响布局，
+    // 留着开关是为了让「关掉时其它区块的 order 计算」这类未来改动不至于悄悄失效。
     session: st.showSession ? (s.session ?? null) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
-    grave: showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
     // 发现区块：整段显隐 + 卡序 / 展示字段（sourceName、wr、inArenaPool）；不回退 metaStats
     discover: st.showDiscover ? (s.discover ?? null) : null,
     showDiscover: st.showDiscover,
@@ -187,11 +185,13 @@ function deckStructureSlice(): unknown {
     showEffects: st.showEffects,
     showPlayOrder: st.showPlayOrder,
     showGrave,
+    overlayShowDrawn: !!st.overlayShowDrawn,
+    // 概率列的有无会改变行的子节点结构，必须走整建而不是原位 patch
+    overlayDrawOdds: !!st.overlayDrawOdds,
     overlayFold: { ...ui.overlayFold },
     metaSample: s.metaStatsSample,
     metaSources: ui.metaSourcesForIds(ids),
     cloudConstructed: s.cloud?.constructed ?? null,
-    graveCollapsed: ui.graveMineCollapsed,
     meta: ui.metaForIds(ids),
   });
 }
@@ -201,7 +201,9 @@ function deckValueSlice(): unknown {
   const deck = liveState()?.deck;
   if (!deck) return null;
   return {
-    r: deckTrackerVisibleCards(deck.cards).map((c) => c.remaining),
+    r: deckTrackerVisibleCards(deck.cards, liveState()?.settings.overlayShowDrawn).map(
+      (c) => c.remaining,
+    ),
     total: deck.totalRemaining,
     hand: deck.handSize,
     // 对手生成/衍生物可能牌变化时原位刷新「卡组联动」高亮
@@ -211,6 +213,8 @@ function deckValueSlice(): unknown {
 
 /** 卡组面板上次数值指纹 */
 let lastDeckValueFp = '';
+/** 回合行上次指纹（独立于面板结构指纹） */
+let lastTurnLineFp = '';
 
 /** 卡组面板顶栏 DK 符文色块：血=红 / 霜=蓝 / 邪=绿，各带数量（总计≤3）；非 DK 卡组清空（可见性单源：shared/overlay.deckRunesVisible） */
 function renderDeckRunes(deck: DeckVM | null): void {
@@ -237,6 +241,75 @@ function renderDeckRunes(deck: DeckVM | null): void {
   }
 }
 
+/**
+ * 回合行（§6.2 行 3）单独一条指纹，**不进卡组面板结构指纹**。
+ *
+ * 此前 turn / myTurn / turnStartedAt 都在结构指纹里：每次回合切换整个面板
+ * `innerHTML = ''` 重建一次（docs/12 §4.4）——30 行卡组就是每回合重建 30 个卡条、
+ * 重设 30 张卡图背景，而真正变的只有这一行 24px 的文字。
+ * 现在它按自己的指纹独立重建，回合切换只动这一个节点。
+ *
+ * turnStartedAt / matchStartedAt 只取「有没有」而不取值：秒表每秒推进一次，
+ * 取值会让这条指纹每秒都脏；它们在这里只决定秒表节点造不造。
+ */
+function renderTurnLine(game: GameVM): void {
+  const showTimer = !!liveState()!.settings.showTimer;
+  const fp = contentFp({
+    lang: liveState()!.lang,
+    result: game.result,
+    inGame: game.inGame,
+    turn: game.turn,
+    myTurn: game.myTurn,
+    showTimer,
+    hasTurnStart: game.turnStartedAt != null,
+    hasMatchStart: game.matchStartedAt != null,
+  });
+  if (fp === lastTurnLineFp) return;
+  lastTurnLineFp = fp;
+
+  const turnLine = ui.$('#turn-line');
+  turnLine.innerHTML = '';
+  const lineMode = turnLineMode({ result: game.result, inGame: game.inGame, turn: game.turn });
+  if (lineMode === 'result') {
+    // §6.13 结算态：胜 ok / 负 err / 平中性，永远带字（不靠颜色单通道）
+    const res = document.createElement('span');
+    const tone = game.result === 'WON' ? 'win' : game.result === 'LOST' ? 'loss' : 'draw';
+    res.className = `turn-result ${tone}`;
+    res.textContent = ui.tEnum('result', game.result);
+    turnLine.append(res);
+    turnLine.className = 'panel-turn' + (game.result === 'WON' ? ' mine' : '');
+  } else if (lineMode === 'turn') {
+    const no = document.createElement('span');
+    no.className = 'turn-no';
+    no.textContent = fmt('overlay.turn', { n: gameRound(game.turn) });
+    const who = document.createElement('span');
+    // 我方回合 = 「当前」用 accent；对手回合空心圆
+    who.className = game.myTurn ? 'turn-who mine' : 'turn-who';
+    who.textContent = game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn');
+    turnLine.append(no, who);
+    turnLine.className = 'panel-turn' + (game.myTurn ? ' mine' : '');
+  } else {
+    turnLine.className = 'panel-turn';
+  }
+  if (turnElapsedShouldShow(showTimer, game.inGame, game.turnStartedAt, game.matchStartedAt)) {
+    // 进度条按 75s 回合预算（shared/overlay.TURN_BUDGET_SEC）
+    const elapsed = document.createElement('span');
+    elapsed.id = 'turn-elapsed';
+    elapsed.className = 'turn-elapsed';
+    // 三条孤儿键（turnBudgetTip / turnRope / matchClock）的键值表由 updateTurnElapsed 写
+    setTipKv(elapsed, [[t('overlay.turnRope'), t('overlay.turnBudgetTip')]]);
+    turnLine.append(elapsed);
+    const prog = document.createElement('div');
+    prog.className = 'turn-progress';
+    const fill = document.createElement('i');
+    fill.id = 'turn-progress';
+    prog.append(fill);
+    turnLine.append(prog);
+    ui.updateTurnElapsed();
+    ui.ensureTurnElapsedTimer();
+  }
+}
+
 export function renderDeckPanel(): boolean {
   if (!liveState()) return false;
   if (ui.soloPanel && ui.soloPanel !== 'deck') return false;
@@ -246,6 +319,12 @@ export function renderDeckPanel(): boolean {
     return false;
   }
   if (!ui.soloPanel) ui.deckPanel.classList.remove('hidden');
+
+  // 回合行与墓地 / 持续物都走自己的指纹，且必须在结构早退**之前**跑：
+  // 面板不重建时，正是靠这几行让它们照常更新（docs/12 §4.4）
+  renderTurnLine(liveState()!.game);
+  renderSectionHost('grave', 'mine');
+  renderSectionHost('effects', 'mine');
 
   const fp = contentFp(deckStructureSlice());
   const valueFp = contentFp(deckValueSlice());
@@ -286,57 +365,6 @@ export function renderDeckPanel(): boolean {
   }
   renderDeckRunes(deck);
 
-  const turnLine = ui.$('#turn-line');
-  turnLine.innerHTML = '';
-  turnLine.classList.remove('tone-warn', 'tone-rope');
-  const lineMode = turnLineMode({ result: game.result, inGame: game.inGame, turn: game.turn });
-  if (lineMode === 'result') {
-    // §6.13 结算态：胜 ok / 负 err / 平中性，永远带字（不靠颜色单通道）
-    const res = document.createElement('span');
-    const tone = game.result === 'WON' ? 'win' : game.result === 'LOST' ? 'loss' : 'draw';
-    res.className = `turn-result ${tone}`;
-    res.textContent = ui.tEnum('result', game.result);
-    turnLine.append(res);
-    // my-turn 是 overlay.css 的既有类名，mine 是 tokens.css 第 2 档类名：两份样式并存期同写
-    turnLine.className = 'panel-turn' + (game.result === 'WON' ? ' my-turn mine' : '');
-  } else if (lineMode === 'turn') {
-    const no = document.createElement('span');
-    no.className = 'turn-no';
-    no.textContent = fmt('overlay.turn', { n: gameRound(game.turn) });
-    const who = document.createElement('span');
-    // 我方回合 = 「当前」用 accent（.my 旧类 / .mine 新类同写），对手回合空心圆
-    who.className = game.myTurn ? 'turn-who my mine' : 'turn-who';
-    who.textContent = game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn');
-    turnLine.append(no, who);
-    turnLine.className = 'panel-turn' + (game.myTurn ? ' my-turn mine' : '');
-  } else {
-    turnLine.className = 'panel-turn';
-  }
-  if (
-    turnElapsedShouldShow(
-      !!liveState()!.settings.showTimer,
-      game.inGame,
-      game.turnStartedAt,
-      game.matchStartedAt,
-    )
-  ) {
-    // 进度条按 75s 回合预算（shared/overlay.TURN_BUDGET_SEC）
-    const elapsed = document.createElement('span');
-    elapsed.id = 'turn-elapsed';
-    // turn-clock 是 overlay.css 既有类名，turn-elapsed 是 tokens.css 第 2 档类名
-    elapsed.className = 'turn-clock turn-elapsed';
-    // 三条孤儿键（turnBudgetTip / turnRope / matchClock）的键值表由 updateTurnElapsed 写
-    setTipKv(elapsed, [[t('overlay.turnRope'), t('overlay.turnBudgetTip')]]);
-    turnLine.append(elapsed);
-    const prog = document.createElement('div');
-    prog.className = 'turn-progress';
-    const fill = document.createElement('i');
-    fill.id = 'turn-progress';
-    prog.append(fill);
-    turnLine.append(prog);
-    ui.updateTurnElapsed();
-    ui.ensureTurnElapsedTimer();
-  }
   const body = ui.$('#deck-body');
   // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const prevScroll = body.scrollTop;
@@ -350,8 +378,11 @@ export function renderDeckPanel(): boolean {
   return true;
 }
 
-function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
-  // §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）
+/**
+ * §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）。
+ * header 下那一行不存在（旧 HTML / 独立面板窗）时退回 body 里的 .placeholder。
+ */
+function buildDeckAlerts(body: HTMLElement, game: GameVM): void {
   const alerts: AlertItem[] = [];
   if (game.unsupportedMode) {
     alerts.push({ state: 'unknown', text: t(`overlay.unsupported.${game.unsupportedMode}`) });
@@ -364,36 +395,45 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   if (!renderAlertLine(document.getElementById('deck-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
   }
+}
 
-  // 普通模式只回答「牌库里还剩什么」：奥秘候选 / 衍生牌不进面板。
-  // 墓地两边都渲染（gravePanelVisible），不跟专家档绑在一起。
-  const normal = liveState()!.settings.uiMode !== 'expert';
+/** 今日会话摘要（§6.4 B 级）：一行 `.sep`，战棋四项有值才拼上 */
+function buildSessionRecap(body: HTMLElement): void {
+  const session = liveState()?.session;
+  if (!liveState()?.settings.showSession || !session) return;
+  const recap = document.createElement('div');
+  recap.className = 'sep session-recap';
+  const bits = [
+    fmt('session.today', { w: session.wins, l: session.losses }),
+    session.bgAvgPlace != null ? fmt('session.bgAvg', { n: session.bgAvgPlace }) : '',
+    session.bgTop1 != null ? fmt('session.bgTop1', { n: session.bgTop1 }) : '',
+    session.bgTop4 != null ? fmt('session.bgTop4', { n: session.bgTop4 }) : '',
+    session.bgRatingDelta != null
+      ? fmt('session.bgRating', {
+          n: `${session.bgRatingDelta > 0 ? '+' : ''}${session.bgRatingDelta}`,
+        })
+      : '',
+  ].filter(Boolean);
+  recap.textContent = bits.join(' · ');
+  setOrder(recap, DECK_ORDER.session);
+  body.append(recap);
+}
+
+/**
+ * 主列表之前的区块：发现助手 → 今日会话 → 奥秘助手退路 → 持续物 / 入场顺序。
+ *
+ * 普通模式只回答「牌库里还剩什么」：奥秘候选 / 衍生牌不进面板。
+ * 墓地两边都渲染（gravePanelVisible），不跟专家档绑在一起。
+ * 我方手牌、我方奥秘都不展示（游戏里能看见）；传说任务不得再冒充奥秘上屏。
+ */
+function buildDeckStageSections(body: HTMLElement, normal: boolean): void {
   // §6.4 阶段区块（B 级）：发现。调度助手已搬到换牌展示牌上方的贴牌舞台。
-  // 我方手牌、我方奥秘都不展示（游戏里能看见）；传说任务不得再冒充奥秘上屏。
   const disc = ui.discoverSection();
   if (disc) {
     setOrder(disc, DECK_ORDER.stage);
     body.append(disc);
   }
-  const session = liveState()?.session;
-  if (liveState()?.settings.showSession && session) {
-    const recap = document.createElement('div');
-    recap.className = 'sep session-recap';
-    const bits = [
-      fmt('session.today', { w: session.wins, l: session.losses }),
-      session.bgAvgPlace != null ? fmt('session.bgAvg', { n: session.bgAvgPlace }) : '',
-      session.bgTop1 != null ? fmt('session.bgTop1', { n: session.bgTop1 }) : '',
-      session.bgTop4 != null ? fmt('session.bgTop4', { n: session.bgTop4 }) : '',
-      session.bgRatingDelta != null
-        ? fmt('session.bgRating', {
-            n: `${session.bgRatingDelta > 0 ? '+' : ''}${session.bgRatingDelta}`,
-          })
-        : '',
-    ].filter(Boolean);
-    recap.textContent = bits.join(' · ');
-    setOrder(recap, DECK_ORDER.session);
-    body.append(recap);
-  }
+  buildSessionRecap(body);
 
   // 对手面板被关闭时，奥秘助手退而显示在卡组面板顶部
   if (
@@ -410,14 +450,9 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     }
   }
 
-  // §6.4 C 级折叠区块：场上 → 入场序；备牌在主列表后，默认可收起
-  if (liveState()!.settings.showEffects) {
-    const fxMine = ui.effectsSection('mine');
-    if (fxMine) {
-      setOrder(fxMine, DECK_ORDER.board);
-      body.append(fxMine);
-    }
-  }
+  // §6.4 C 级折叠区块：场上 → 入场序；备牌在主列表后，默认可收起。
+  // 墓地与持续物走常驻宿主（sections.ts），内容按自己的指纹更新，不连累整面板重建。
+  appendSectionHost(body, 'effects', 'mine', DECK_ORDER.board);
   if (liveState()!.settings.showPlayOrder) {
     const po = ui.playOrderSection('mine');
     if (po) {
@@ -425,6 +460,12 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
       body.append(po);
     }
   }
+}
+
+function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
+  buildDeckAlerts(body, game);
+  const normal = liveState()!.settings.uiMode !== 'expert';
+  buildDeckStageSections(body, normal);
 
   if (!deck || deck.cards.length === 0) {
     const ph = document.createElement('div');
@@ -432,13 +473,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     ph.textContent = t('overlay.noDeck');
     setOrder(ph, DECK_ORDER.placeholder);
     body.append(ph);
-    if (gravePanelVisible(liveState()!.settings.uiMode, liveState()!.settings.showGrave)) {
-      const gEmpty = ui.graveSection('mine');
-      if (gEmpty) {
-        setOrder(gEmpty, DECK_ORDER.grave);
-        body.append(gEmpty);
-      }
-    }
+    appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
     const footEmpty = ui.$('#deck-footer');
     footEmpty.replaceChildren();
     if (liveState()!.settings.showTimer) ui.fillFooterThink(footEmpty);
@@ -446,8 +481,9 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   }
 
   const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
-  for (const c of deckTrackerVisibleCards(deck.cards)) {
-    const { pct, pctTitle } = deckRowPct(c);
+  const oddsOn = !!liveState()!.settings.overlayDrawOdds;
+  for (const c of deckTrackerVisibleCards(deck.cards, liveState()!.settings.overlayShowDrawn)) {
+    const { pct, pctTitle } = deckRowPct(c, deck.totalRemaining, oddsOn);
     const rowEl = ui.mkRow({
       cost: c.cost,
       name: c.name,
@@ -469,14 +505,21 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     setOrder(rowEl, DECK_ORDER.main);
     body.append(rowEl);
   }
-  // 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）：C 级可折叠，默认展开
+  buildDeckSideboards(body, deck);
+  buildDeckGained(body, deck, normal);
+  appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
+  renderDeckFooter(deck);
+}
+
+/** 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）：C 级可折叠，默认展开 */
+function buildDeckSideboards(body: HTMLElement, deck: DeckVM): void {
   const spareCollapsed = !!ui.overlayFold.spare;
   for (const g of deck.sideboards) {
     const wrap = document.createElement('div');
     wrap.className = 'sideboard-block';
     const sep = document.createElement('div');
     sep.className = 'sep sideboard-head';
-    const remain = g.cards.reduce((s, c) => s + c.remaining, 0);
+    const remain = g.cards.reduce((sum, c) => sum + c.remaining, 0);
     const label = document.createElement('span');
     label.className = 'sep-label';
     label.textContent = `${g.ownerName} · ${t('deck.sideboard')}`;
@@ -505,6 +548,10 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     setOrder(wrap, DECK_ORDER.spare);
     body.append(wrap);
   }
+}
+
+/** 「获得 / 洗入」分节；普通模式整段不出，只留未知身份那一条裸行 */
+function buildDeckGained(body: HTMLElement, deck: DeckVM, normal: boolean): void {
   if (normal) {
     // 「获得」分节整段不出；但未知身份的牌仍在牌库里，是「还剩什么」的一部分，
     // 保留成一条裸行（沿用 gained 档位，位置不动），否则底栏牌库数会对不上列表。
@@ -513,56 +560,65 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
       setOrder(unknown, DECK_ORDER.gained);
       body.append(unknown);
     }
-  } else if (deck.createdCards.length || deck.unknownCount > 0) {
-    const sep = document.createElement('div');
-    sep.className = 'sep';
-    sep.textContent = t('overlay.created');
-    const gained: HTMLElement[] = [sep];
-    body.append(sep);
-    for (const c of deck.createdCards) {
-      const row = ui.mkRow({
-        cost: c.cost,
-        name: c.name,
-        right: timesCountLabel(c.count),
-        cardId: c.cardId,
-      });
-      gained.push(row);
-      body.append(row);
-    }
-    if (deck.unknownCount > 0) {
-      const unknown = ui.unknownRow(deck.unknownCount);
-      gained.push(unknown);
-      body.append(unknown);
-    }
-    orderAll(gained, DECK_ORDER.gained);
+    return;
   }
-  if (gravePanelVisible(liveState()!.settings.uiMode, liveState()!.settings.showGrave)) {
-    const g = ui.graveSection('mine');
-    if (g) {
-      setOrder(g, DECK_ORDER.grave);
-      body.append(g);
-    }
+  if (!deck.createdCards.length && deck.unknownCount === 0) return;
+  const sep = document.createElement('div');
+  sep.className = 'sep';
+  sep.textContent = t('overlay.created');
+  const gained: HTMLElement[] = [sep];
+  body.append(sep);
+  for (const c of deck.createdCards) {
+    const row = ui.mkRow({
+      cost: c.cost,
+      name: c.name,
+      right: timesCountLabel(c.count),
+      cardId: c.cardId,
+    });
+    gained.push(row);
+    body.append(row);
   }
-  renderDeckFooter(deck);
+  if (deck.unknownCount > 0) {
+    const unknown = ui.unknownRow(deck.unknownCount);
+    gained.push(unknown);
+    body.append(unknown);
+  }
+  orderAll(gained, DECK_ORDER.gained);
 }
 
 /**
  * 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致）。
- * 抽牌概率已整体移除，pct 格现在只承载云端胜率提示（没有胜率时整格为空）。
+ *
+ * pct 列 = 下一抽抽到这张牌的概率（docs/12 §4.2：README 一直承诺，95c215e 删掉后
+ * 这一格空着白占 34px）。分母是牌库剩余张数 `totalRemaining`，与底栏「牌库 N」同一个数；
+ * 悬停再给 2 / 3 抽内的累计（超几何，纯函数在 shared/overlay/prob.ts）。
+ * 已抽光的牌返回空串而不是 0.0%——灰显档下它还在列表里，写个 0 会让人以为还有机会。
+ * 设置关掉时返回 `undefined`：buildCardRow 据此整列不造，34px 还给卡名。
  */
-function deckRowPct(c: CardVM): { pct: string; pctTitle?: string } {
-  const pct = '';
-  let pctTitle: string | undefined;
+function deckRowPct(
+  c: CardVM,
+  deckLeft: number,
+  oddsOn: boolean,
+): { pct: string | undefined; pctTitle?: string } {
+  const odds = oddsOn ? drawOddsFor(c.remaining, deckLeft) : null;
+  const pct = oddsOn ? (odds ? formatDrawPct(odds.next) : '') : undefined;
+  const lines: string[] = [];
+  if (odds) {
+    lines.push(`${t('overlay.drawNext')} ${formatDrawPct(odds.next)}`);
+    for (const w of odds.within) {
+      lines.push(`${fmt('overlay.drawWithin', { n: w.draws })} ${formatDrawPct(w.chance)}`);
+    }
+  }
   const meta = metaOf(c.cardId);
   const wrSource = metaSourceOf(c.cardId, 'wr');
   if (meta?.wr != null) {
-    const wrHint =
+    lines.push(
       fmt('meta.wr', { wr: metaNum(meta.wr) }) +
-      metaSampleSuffix(wrSource) +
-      (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : '');
-    pctTitle = pctTitle ? `${pctTitle}\n${wrHint}` : wrHint;
+        metaSampleSuffix(wrSource) +
+        (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : ''),
+    );
   }
-  return { pct, pctTitle };
+  return { pct, pctTitle: lines.length ? lines.join('\n') : undefined };
 }
 
 /** 卡组面板底栏（整建与原位 patch 共用） */
@@ -585,7 +641,8 @@ function renderDeckFooter(deck: DeckVM): void {
 export function patchDeckPanelValues(deck: DeckVM): boolean {
   // 空卡组走占位分支（底栏为空），与主列表路径结构不同：交回整建处理
   if (deck.cards.length === 0) return false;
-  const visible = deckTrackerVisibleCards(deck.cards);
+  const visible = deckTrackerVisibleCards(deck.cards, liveState()?.settings.overlayShowDrawn);
+  const oddsOn = !!liveState()?.settings.overlayDrawOdds;
   const body = ui.$('#deck-body');
   const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
   if (rows.length !== visible.length) return false;
@@ -597,12 +654,17 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
     const row = rows[i]!;
     if (row.dataset.cardId !== c.cardId) return false;
     const cnt = row.querySelector<HTMLElement>('.cnt');
-    const pctEl = row.querySelector<HTMLElement>('.pct');
-    if (!cnt || !pctEl) return false;
+    if (!cnt) return false;
     cnt.textContent = `×${c.remaining}`;
-    const { pct, pctTitle } = deckRowPct(c);
-    pctEl.textContent = pct;
-    setTip(pctEl, pctTitle ?? '');
+    const { pct, pctTitle } = deckRowPct(c, deck.totalRemaining, oddsOn);
+    const pctEl = row.querySelector<HTMLElement>('.pct');
+    // 概率列的有无是结构性的（结构指纹里有 overlayDrawOdds）：两边对不上说明
+    // 这次 patch 跨过了一次结构变化，交回整建而不是就地补一个槽出来
+    if ((pct === undefined) !== (pctEl === null)) return false;
+    if (pctEl && pct !== undefined) {
+      pctEl.textContent = pct;
+      setTip(pctEl, pctTitle ?? '');
+    }
     row.classList.toggle('depleted', c.remaining === 0);
     const linked = c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys);
     row.classList.toggle('linked', linked);

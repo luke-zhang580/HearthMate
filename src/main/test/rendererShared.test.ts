@@ -586,7 +586,8 @@ test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告�
   const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
   const app = fs.readFileSync(path.join(SRC, 'renderer/src/app.ts'), 'utf8');
   const html = fs.readFileSync(path.join(SRC, 'renderer/index.html'), 'utf8');
-  assert.match(deck, /deckTrackerVisibleCards\(deck\.cards\)/);
+  // 主列表口径带上「已抽走灰显」开关（overlayShowDrawn）：两个指纹与两条渲染路径共用
+  assert.match(deck, /deckTrackerVisibleCards\(\s*deck\.cards,/);
   assert.match(deck, /game\.localUnresolved/);
   assert.match(deck, /overlay\.localUnresolved/);
   // 告警显隐必须进卡组面板结构指纹，否则整局不重建就永远看不到

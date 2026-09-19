@@ -141,6 +141,14 @@ import {
   simUnsupportedI18nKey,
   arenaOfferScoreLabel,
   isArenaLiveGameType,
+  oppHandSource,
+  oppHandAged,
+  oppHandKnown,
+  oppHandTurnLabel,
+  OPP_HAND_AGED_TURNS,
+  nextDeckIndex,
+  parseOverlayHotkey,
+  OVERLAY_HOTKEY_ACTIONS,
 } from '../../shared/overlay.js';
 
 test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
@@ -422,7 +430,19 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
       { cardId: 'TWO_LEFT', remaining: 2 },
     ]).map((c) => c.cardId),
     ['IN_DECK', 'TWO_LEFT'],
-    '已在手/离库（remaining=0）不进我方记牌器；同名剩余仍显示',
+    '隐藏档：已在手/离库（remaining=0）不进我方记牌器；同名剩余仍显示',
+  );
+  assert.deepEqual(
+    deckTrackerVisibleCards(
+      [
+        { cardId: 'IN_HAND', remaining: 0 },
+        { cardId: 'IN_DECK', remaining: 1 },
+        { cardId: 'TWO_LEFT', remaining: 2 },
+      ],
+      true,
+    ).map((c) => c.cardId),
+    ['IN_HAND', 'IN_DECK', 'TWO_LEFT'],
+    '灰显档：已抽走的牌留在**原位**，不沉底、不移除（位置是记忆锚点）',
   );
   assert.equal(pendingOverflowShouldShow(true, true), true);
   assert.equal(pendingOverflowShouldShow(false, true), false);
@@ -657,4 +677,88 @@ test('奥秘候选排序 / 计数、手牌费用差、对手手牌久持阈值',
     '可能在前且保持原序，已排除沉底',
   );
   assert.deepEqual(secretPossibleCount(list), { possible: 2, total: 4 });
+});
+
+/* ───────────────────────── 对手手牌逐张（docs/12 §4.2） ───────────────────────── */
+
+test('oppHandSource：偷来的牌优先标「偷取」，其余照 origin', () => {
+  assert.equal(oppHandSource({ origin: 'start' }), 'start');
+  assert.equal(oppHandSource({ origin: 'drawn' }), 'drawn');
+  assert.equal(oppHandSource({ origin: 'created' }), 'created');
+  // 从我方偷走的牌 origin 记的是 created（对面那侧确实是「凭空多出来一张」），
+  // 但「这张牌本来是我的」信息更有用，必须压过 created
+  assert.equal(oppHandSource({ origin: 'created', stolen: true }), 'stolen');
+  assert.equal(oppHandSource({ origin: 'drawn', stolen: true }), 'stolen');
+});
+
+test('oppHandAged：满 4 回合才算久持，缺 turnsInHand 按 0 计', () => {
+  assert.equal(oppHandAged(undefined), false);
+  assert.equal(oppHandAged(0), false);
+  assert.equal(oppHandAged(3), false);
+  assert.equal(oppHandAged(4), true);
+  assert.equal(oppHandAged(9), true);
+  assert.equal(OPP_HAND_AGED_TURNS, 4);
+});
+
+test('oppHandTurnLabel：起手牌不写回合，其余把 TURN tag 折成游戏回合', () => {
+  assert.deepEqual(oppHandTurnLabel({ origin: 'start', turn: 0 }), { kind: 'start' });
+  // 真机报过「回合 5 / 在手 10 回合」：TURN tag 是半回合，漏了 gameRound 就是两套单位同屏
+  assert.deepEqual(oppHandTurnLabel({ origin: 'drawn', turn: 5 }), { kind: 'turn', round: 3 });
+  assert.deepEqual(oppHandTurnLabel({ origin: 'created', turn: 8 }), { kind: 'turn', round: 4 });
+  // 偷来的起手牌不再算「起手」：它是对面某个回合从我这儿拿走的
+  assert.deepEqual(oppHandTurnLabel({ origin: 'start', turn: 6, stolen: true }), {
+    kind: 'turn',
+    round: 3,
+  });
+});
+
+test('oppHandKnown：cardId 与卡名齐全才算已知身份', () => {
+  assert.equal(oppHandKnown({ cardId: 'EX1_277', name: '奥术飞弹' }), true);
+  // 卡库里查不到（新版本 / 裁剪快照）：当未知牌渲染，比显示一个空卡名诚实
+  assert.equal(oppHandKnown({ cardId: 'EX1_277' }), false);
+  assert.equal(oppHandKnown({ name: '奥术飞弹' }), false);
+  assert.equal(oppHandKnown({}), false);
+});
+
+/* ───────────────────────── 悬浮层内切换卡组（docs/12 §4.3） ───────────────────────── */
+
+test('nextDeckIndex：按卡组码认身份、到底回绕、不在库里从第一套开始', () => {
+  const lib = [{ code: 'AAA' }, { code: 'BBB' }, { code: 'CCC' }];
+  assert.equal(nextDeckIndex(lib, 'AAA'), 1);
+  assert.equal(nextDeckIndex(lib, 'BBB'), 2);
+  assert.equal(nextDeckIndex(lib, 'CCC'), 0, '到底要回绕，不能停在最后一套');
+  // 手动粘贴的临时牌表 / 竞技场套牌不在库里：「下一套」唯一合理的解释是「库里第一套」
+  assert.equal(nextDeckIndex(lib, 'ZZZ'), 0);
+  assert.equal(nextDeckIndex(lib, undefined), 0);
+  assert.equal(nextDeckIndex(lib, null), 0);
+  // 空库返回 -1，调用方据此提示，而不是假装换成功了
+  assert.equal(nextDeckIndex([], 'AAA'), -1);
+  assert.equal(nextDeckIndex([]), -1);
+  // 名字重复、码不同：认码不认名（同名两套各自独立）
+  assert.equal(nextDeckIndex([{ code: 'X' }, { code: 'Y' }], 'Y'), 0);
+});
+
+/* ───────────────────────── 热键推送载荷（docs/12 §4.1 O5） ───────────────────────── */
+
+test('parseOverlayHotkey：三种动作认得出，认不出的一律 null（不让一次推送带崩整帧）', () => {
+  assert.deepEqual(parseOverlayHotkey({ action: 'toggle-lock' }), { action: 'toggle-lock' });
+  assert.deepEqual(parseOverlayHotkey({ action: 'next-deck' }), { action: 'next-deck' });
+  assert.deepEqual(parseOverlayHotkey({ action: 'toggle-panel', panel: 'opp' }), {
+    action: 'toggle-panel',
+    panel: 'opp',
+  });
+  // 非 toggle-panel 的 panel 字段忽略：动作本身不需要它
+  assert.deepEqual(parseOverlayHotkey({ action: 'next-deck', panel: 'deck' }), {
+    action: 'next-deck',
+  });
+  // 「切换某个面板」缺了「某个」没有合理默认值，猜一个只会切错东西
+  assert.equal(parseOverlayHotkey({ action: 'toggle-panel' }), null);
+  assert.equal(parseOverlayHotkey({ action: 'toggle-panel', panel: 'mulligan' }), null);
+  // 版本对不齐时的各种脏输入
+  assert.equal(parseOverlayHotkey({ action: 'reload' }), null);
+  assert.equal(parseOverlayHotkey({ action: 42 }), null);
+  assert.equal(parseOverlayHotkey({}), null);
+  assert.equal(parseOverlayHotkey(null), null);
+  assert.equal(parseOverlayHotkey('toggle-lock'), null);
+  assert.deepEqual([...OVERLAY_HOTKEY_ACTIONS], ['toggle-lock', 'toggle-panel', 'next-deck']);
 });

@@ -2,6 +2,7 @@
  * 悬浮层定位 / 缩放 / 拖拽 / 鼠标穿透。
  */
 import { currentState as liveState } from './shared/context.js';
+import { hideTip, showTipAtPoint } from './ui/tip.js';
 import { clampBodyZoom } from './overlayMath.js';
 import {
   bodyZoomFromMeasure,
@@ -391,6 +392,21 @@ export function updateIgnoreAt(x: number, y: number): void {
   setIgnore(!el?.closest(OVERLAY_IGNORE_CLOSEST_SEL));
 }
 
+/**
+ * 锁定穿透态的「按住 Alt 看解释」（docs/12 §4.3：锁定后计数器解释 / 奥秘触发说明 /
+ * 云端样本量完全不可见）。
+ *
+ * 锁定时窗口整体 `setIgnoreMouseEvents(true, { forward: true })`，只有 mousemove 会被
+ * 转发进来，hover 事件委托整条失效。所以这里从转发事件上读 altKey，按坐标直接命中
+ * 带 data-tip 的节点。未锁定时不接管：那时 hover 本来就能用，多一条路只会打架。
+ */
+function updateAltTip(altKey: boolean, x: number, y: number): void {
+  if (ui.soloPanel) return;
+  if (!liveState()?.settings.clickThroughLocked) return;
+  if (altKey) showTipAtPoint(x, y);
+  else hideTip();
+}
+
 function bindOverlayPointerChrome(): void {
   document.addEventListener('pointermove', (e) => {
     if (drag || resize) {
@@ -431,12 +447,14 @@ function bindOverlayPointerChrome(): void {
       return;
     }
     updateIgnoreAt(e.clientX, e.clientY);
+    updateAltTip(e.altKey, e.clientX, e.clientY);
   });
 
   // 兜底：仅收到转发 mouse-move 的穿透场景下，穿透开关仍能切换（setIgnore 幂等去重）
   document.addEventListener('mousemove', (e) => {
     if (drag || resize) return;
     updateIgnoreAt(e.clientX, e.clientY);
+    updateAltTip(e.altKey, e.clientX, e.clientY);
   });
 
   // up / cancel / 窗口失焦：统一提交，杜绝拖拽态残留

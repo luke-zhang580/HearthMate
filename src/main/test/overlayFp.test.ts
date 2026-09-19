@@ -279,6 +279,8 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     'opp.deckCount': (s) => (s.opp.deckCount = 19),
     'opp.played': (s) => (s.opp.played = ['a', 'b']),
     'opp.summoned': (s) => (s.opp.summoned = ['t']),
+    // 手牌逐张 chip 回来之后，hand 必须进指纹：漏了它对手抽一张牌面板不重建
+    'opp.hand': (s) => (s.opp.hand = ['h2']),
     'opp.mulliganCount': (s) => (s.opp.mulliganCount = 2),
     'opp.deck': (s) => (s.opp.deck = ['d2']),
     'opp.deckImported': (s) => (s.opp.deckImported = true),
@@ -312,11 +314,13 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
 test('oppPanelFpSlice：关掉的区块其数据不进指纹（不因不可见数据变化空转重建）', () => {
   const off = oppBase();
   off.settings.showSecrets = false;
+  off.settings.showGrave = false;
   const a = fp(oppPanelFpSlice(off));
   const b = oppBase();
   b.settings.showSecrets = false;
-  b.opp.hand = ['h9'];
+  b.settings.showGrave = false;
   b.secrets = { count: 9 };
+  b.grave = ['gr9'];
   assert.equal(fp(oppPanelFpSlice(b)), a);
 });
 

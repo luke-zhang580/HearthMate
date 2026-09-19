@@ -8,6 +8,7 @@
     />
     <title>HearthMate Overlay</title>
     <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/components-overlay.css" />
     <link rel="stylesheet" href="./styles/overlay.css" />
   </head>
   <body>
@@ -2130,6 +2131,17 @@
           <span class="panel-sub" id="deck-sub"></span>
           <!-- 工具条：绝对定位锚在副标题行右端，内容由 overlay.ts 绑定（§6.1 槽②） -->
           <div class="panel-tools" tabindex="-1">
+            <!-- 切换卡组（§6.1 槽②，2026-09-19 新增）：只有卡组面板有，列出卡组库换上一套 -->
+            <button
+              type="button"
+              class="btn icon xs"
+              id="deck-tool-deck"
+              data-tool="deck"
+              aria-label="Switch deck"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-library"></use></svg>
+            </button>
             <button
               type="button"
               class="btn icon xs"
@@ -2389,6 +2401,10 @@
     <div id="secret-cands" class="secret-cands hidden"></div>
 
     <div id="card-pop" class="hidden"></div>
+
+    <!-- 自绘 tooltip（§6.10）：锁定穿透时按住 Alt 由 overlayFrame 按坐标唤出；
+         pointer-events: none，不参与穿透判定 -->
+    <div id="hm-tip" class="tip" role="tooltip" hidden></div>
 
     <script type="module" src="./js/overlay.js"></script>
   </body>

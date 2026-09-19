@@ -181,8 +181,8 @@ body.solo-panel .resize-grip {
   --rune: var(--hm-rune-unholy);
 }
 
-/* 回合行 #turn-line：24 高 / padding / 字号兜底公式在 tokens.css（`#turn-line, .panel-turn`）。
-   这里只留本文件独有的态：工程实际类名是 .my-turn / .turn-clock / .tone-warn / .tone-rope。 */
+/* 回合行 #turn-line：24 高 / padding / 字号兜底公式在 components-overlay.css
+   （`#turn-line, .panel-turn`）。本文件只补它没给的三条外观。 */
 .panel-turn {
   flex-shrink: 0;
   color: var(--hm-text-2);
@@ -194,99 +194,12 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* 我方回合：整行 accent 4% 纯色底（不用渐变、不用 ok —— §6.2「accent = 当前」） */
-.panel-turn.my-turn {
-  background: color-mix(in srgb, var(--hm-accent) 4%, transparent);
-}
-
-.panel-turn .turn-no {
-  font-weight: 600;
-  color: var(--hm-text);
-}
-
-.panel-turn .turn-who {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 16px;
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: 0.81em;
-  font-weight: 600;
-  color: var(--hm-text-2);
-  background: rgba(var(--hm-surface-rgb) / 0.5);
-}
-
-.panel-turn .turn-who::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px currentColor;
-}
-
-.panel-turn .turn-who.my {
-  color: var(--hm-accent-text);
-  background: var(--hm-accent-soft);
-}
-
-.panel-turn .turn-who.my::before {
-  background: currentColor;
-  box-shadow: none;
-}
-
-.panel-turn .turn-result {
-  font-weight: 700;
-  color: var(--hm-text);
-}
-
-.panel-turn .turn-clock {
-  margin-left: auto;
-  color: var(--hm-text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 回合预算进度条（75s；≥55s 变琥珀，拉绳段变红并有限次闪烁） */
-.panel-turn .turn-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-
-.panel-turn .turn-progress i {
-  display: block;
-  height: 100%;
-  /* 满宽 + transform: scaleX 由 JS 每秒写一次（合成层，不触发布局）；
-     不再用 width 过渡——每秒重新起一段 900ms 过渡会让透明置顶窗持续重绘（O-08） */
-  width: 100%;
-  transform: scaleX(0);
-  transform-origin: left center;
-  will-change: transform;
-  background: var(--hm-accent);
-}
-
-.panel-turn.tone-warn .turn-clock {
-  color: var(--hm-warn-text);
-}
-
-.panel-turn.tone-warn .turn-progress i {
-  background: var(--hm-warn);
-}
-
-.panel-turn.tone-rope .turn-clock {
-  color: var(--hm-err-text);
-  font-weight: 700;
-  /* 绳子阶段有限次闪烁（6 次，只动 opacity）后停在醒目态，不无限动画（O-08） */
-  animation: hm-rope 900ms ease-in-out 6 alternate;
-}
-
-.panel-turn.tone-rope .turn-progress i {
-  background: var(--hm-err);
-}
+/* 回合行的第 2 档类名（.mine / .turn-elapsed / .turn-progress > i / .turn-result.win…）
+   统一由 components-overlay.css 提供；本文件此前那份 .my-turn / .turn-who.my / .turn-clock /
+   .tone-warn / .tone-rope 旧类名已随「双份并存」收口一并删除，TS 不再双写类名。
+   顺带修掉两处被旧规则压住的表现：`.panel-turn #turn-elapsed` 的 id 特异性盖过
+   `.turn-elapsed.rope`（拉绳段永远不变红）、`.panel-turn .turn-result` 的 color 盖过
+   `.turn-result.win/.loss`（胜负永远同色）。 */
 
 /* 滚动区的 flex / padding / gap 在 tokens.css；这里只加滚动条外观与 §6.4 区块顺序。 */
 .panel-body {
@@ -436,85 +349,22 @@ body.solo-panel .resize-grip {
   font-variant-numeric: tabular-nums;
 }
 
-.hand-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: calc(4px * var(--body-zoom, 1));
-  padding: calc(2px * var(--body-zoom, 1)) 6px calc(6px * var(--body-zoom, 1));
-  flex-shrink: 0;
-}
+/* 面板内手牌 chip（`.hand-chip*`，约 190 行）随对手手牌逐张改用卡牌行 `.row` 一并删除：
+   34e2bb7 删渲染代码时留下了整套样式，2026-09-19 恢复功能时选的是行式而不是 chip 式
+   （280px 面板里一行读得完，30px chip 只装得下一个数字），于是这套样式确定无人再用。
+   它当年承载的五通道映射现在由 `.row` 那套承担：来源 / 锻造 / 礼物 / 增益走 marks 槽的
+   单色图标，「身份已知」走 `.row.known` 的左缘 2px accent，久持走 `.row.age-old`。 */
 
-/* §6.5 五通道：面板内手牌 chip 的底 / 边 / 圆角 / 角标槽在 tokens.css；
-   这里只保留悬浮层要吃 --body-zoom 的尺寸，以及工程实际用到的修饰类。
-   修饰类一律「不改边框颜色、不加彩色环」：来源走 marks 图标（单色 --hm-mark），
-   关系走左缘 2px accent 线（通道 ①），焦点走 1px inset 外框（通道 ⑤）。 */
-.hand-chip {
-  min-width: calc(22px * var(--body-zoom, 1));
-  width: auto;
-  height: calc(22px * var(--body-zoom, 1));
-  padding: 0 calc(5px * var(--body-zoom, 1));
-  font-variant-numeric: tabular-nums;
-  transition:
-    background var(--hm-motion-fast) ease,
-    border-color var(--hm-motion-fast) ease,
-    opacity var(--hm-motion-fast) ease;
-}
-.hand-chip .chip-label {
-  position: relative;
-  z-index: 1;
-}
-.hand-chip .chip-marks {
-  position: absolute;
-  left: 1px;
-  right: 1px;
-  bottom: 1px;
-  /* 22px chip 底部的装饰字条：不套 9px 下限，否则会顶出 chip（§2.2 兜底公式只针对正文级） */
-  font-size: calc(0.54em * var(--body-zoom, 1));
-  font-weight: 700;
-  line-height: 1;
-  text-align: center;
-  color: var(--hm-mark);
-  text-shadow: var(--hm-text-shadow);
-  pointer-events: none;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.hand-chip:has(.chip-marks) {
-  height: calc(30px * var(--body-zoom, 1));
-  padding-top: calc(3px * var(--body-zoom, 1));
-  padding-bottom: calc(9px * var(--body-zoom, 1));
-  align-items: flex-start;
-}
-
-.hand-chip.origin-start {
-  color: var(--hm-text-2);
-}
-
-/* 生成 ≠ good：不用 ok 色，只把标记交给 marks 槽（§6.5 / 原则 2） */
-.hand-chip.origin-created {
-  color: var(--hm-text);
-}
-
-/* [LOCK] .hand-chip.forged / .buffed / .gift / .known / .derived 选择器保留且不得含 box-shadow */
-.hand-chip.forged {
-  color: var(--hm-text);
-}
-.hand-chip.stolen {
-  color: var(--hm-text);
-}
-.hand-chip.gift,
 .row.gift {
   color: var(--hm-text);
 }
-.hand-chip.pool {
-  color: var(--hm-unknown);
-}
-.hand-chip.buffed {
-  color: var(--hm-text);
-}
-/* 通道 ①：关联 / 已知 = 左缘 2px accent 竖线（不改布局，用伪元素贴边） */
+
+/* 通道 ①：关联 / 已知 = 左缘 2px accent 竖线（不改布局，用伪元素贴边）。
+   `.row.known` 是对手手牌里「身份已确认」的那档：与 .linked 同一通道、同一表现，
+   分成两个类名是因为语义不同（linked = 与我方卡组联动，known = 这张牌是什么已经知道了），
+   marks 槽也因此不挂 i-link。 */
 .row.linked::before,
-.hand-chip.linked::before {
+.row.known::before {
   content: '';
   position: absolute;
   left: 0;
@@ -531,35 +381,6 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
   /* 只用 background-color：background 简写会清掉行上的卡图 background-image */
   background-color: var(--hm-accent-soft);
-}
-
-/* 已知牌（有卡图）：左缘 2px accent 线由 tokens.css `.hand-chip.known` 给；
-   这里只补卡图 tile 的铺法，并保持 `:not(.derived)` 让位关系（P2-29）。 */
-.hand-chip.known:not(.derived) {
-  color: var(--hm-text);
-  background-size: cover;
-  background-position: right center;
-  text-shadow: var(--hm-text-shadow);
-}
-
-.hand-chip[data-slot] {
-  position: relative;
-}
-.hand-chip[data-slot]::after {
-  content: attr(data-slot);
-  position: absolute;
-  top: -5px;
-  right: -4px;
-  min-width: 10px;
-  padding: 0 3px;
-  border-radius: var(--hm-radius-xs);
-  --fs: 0.7em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  line-height: 12px;
-  font-weight: 700;
-  color: var(--hm-text-on-tile);
-  background: rgba(0, 0, 0, 0.78);
-  text-shadow: none;
 }
 
 .placeholder {
@@ -1046,11 +867,6 @@ body.solo-panel .resize-grip {
   font-variant-numeric: tabular-nums;
 }
 
-.panel-turn #turn-elapsed {
-  color: var(--hm-text-2);
-  font-variant-numeric: tabular-nums;
-}
-
 /* ===== 战棋英雄行（§6.11 ② 30px 行）===== */
 .bg-hero-row {
   position: relative;
@@ -1518,224 +1334,6 @@ body.solo-panel .resize-grip {
   outline-offset: -2px;
 }
 
-/* 衍生入手（§6.5）：创建者卡图 + 右下 i-sparkle 单色角标（--hm-mark），
-   chip 底与边都不变——生成 ≠ good，不用 ok 色。
-   [LOCK] 本规则体不得含 box-shadow：压 known 左缘线的活由
-   `.hand-chip.known:not(.derived)` 自己让位（P2-29）。 */
-.hand-chip.derived {
-  color: var(--hm-text);
-  font-weight: 700;
-  background-size: cover;
-  background-position: right center;
-  text-shadow: var(--hm-text-shadow);
-}
-
-.hand-created-count {
-  color: var(--hm-text-2);
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 600;
-  margin-left: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 对手手牌弧形标记：透明舞台 + Firestone 扇形绝对定位。
-   容器 pointer-events:none 穿透游戏点击；手柄与圆球可交互。
-   拖动收敛到左侧手柄（或 Alt+左键） */
-.hand-marks-strip.hand-marks-arc {
-  display: block;
-  flex-direction: unset;
-  padding: 0;
-  /* 尺寸由 JS 按 Firestone widget（宽=游戏高、高=0.1×高）写入 */
-  width: auto;
-  height: auto;
-  max-height: none;
-  max-width: none;
-  /* 覆盖 .panel 的 overflow:hidden，否则扇形底部圆球会被裁切 */
-  overflow: visible;
-  background: transparent;
-  background-image: none;
-  background-color: transparent;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  cursor: default;
-  pointer-events: none;
-  /* 弧形舞台不要面板淡入，避免圆球闪一下半透明 */
-  animation: none;
-  /* 以下三条原先散在文件尾部的三个同选择器块里，合并至此（去重）：
-     不吃玻璃与职业色带、不被 contain: paint 裁掉伸出容器的圆球、无投影 */
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  contain: none;
-}
-
-/* JS（bindDrag）按像素写 style.left / top，必须绝对定位；
-   id 选择器用于压过 tokens.css `#hand-marks { position: relative }`（画布预览用的默认值）。 */
-#hand-marks.hand-marks-strip {
-  position: absolute;
-}
-
-/* §6.9 把手：22×22 圆底，条 hover 时才浮现。
-   选择器带 id 是为了压过 tokens.css `#hand-marks-handle` 的居中默认落位（本条是弧形条专用位）。 */
-.hand-marks-arc .hand-marks-handle,
-.hand-marks-arc #hand-marks-handle {
-  position: absolute;
-  left: 4px;
-  top: 4px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  padding: 0;
-  border-radius: 999px;
-  color: var(--hm-text-2);
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  line-height: 1;
-  cursor: grab;
-  touch-action: none;
-  pointer-events: auto;
-  opacity: 0;
-  background: rgba(var(--hm-surface-rgb) / 0.8);
-  border: 1px solid var(--hm-line);
-  transition:
-    color var(--hm-motion-fast) ease,
-    opacity var(--hm-motion-fast) ease,
-    background var(--hm-motion-fast) ease;
-}
-
-.hand-marks-arc:hover .hand-marks-handle,
-.hand-marks-arc #hand-marks-handle:focus-visible {
-  opacity: 1;
-}
-
-.hand-marks-arc #hand-marks-handle:hover {
-  color: var(--hm-text);
-  background: rgba(var(--hm-surface-rgb) / 0.95);
-}
-
-.hand-marks-arc .hand-marks-handle:active {
-  cursor: grabbing;
-}
-
-.hand-marks-arc .hand-marks-chips {
-  position: absolute;
-  inset: 0;
-  display: block;
-  min-width: 0;
-  pointer-events: none;
-}
-
-/* Firestone 风格圆球：已知/生成 = 肖像；未知 = 入手回合。
-   [LOCK] transform / transform-origin 两条一个字都不能改（P2-23）。 */
-.hand-marks-arc .hand-chip-arc {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  padding: 0;
-  margin: 0;
-  border-radius: 50%;
-  border: 1px solid var(--hm-line);
-  background: rgba(var(--hm-surface-rgb) / 0.9);
-  overflow: hidden;
-  /* 「悬浮层缩放」只放大圆球本身，舞台保持 1:1（P2-23）：
-     整条 scale 会连同 vh 偏移一起放大，把弧心从 defaultX+w/2 推到 defaultX+scale·w/2。
-     transform-origin:center + translateX(-50%) 使圆球圆心恒等于 left 值，与缩放无关。 */
-  transform: translateX(-50%) scale(var(--arc-scale, 1));
-  transform-origin: center center;
-  --fs: 0.9em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 700;
-  color: var(--hm-text);
-  text-shadow: none;
-  box-shadow: var(--hm-shadow-chip);
-  pointer-events: auto;
-  flex: 0 0 auto;
-}
-/* hover 不覆写 transform（否则 --arc-scale 的圆心补偿失效），只加 1px 外框（§6.9） */
-.hand-marks-arc .hand-chip-arc:hover {
-  z-index: 20 !important;
-  box-shadow:
-    0 0 0 1px var(--hm-accent-line),
-    var(--hm-shadow-chip);
-}
-
-.hand-marks-arc .hand-chip-arc .chip-label {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  font-family: var(--hm-font);
-  line-height: 1;
-  padding-bottom: 1px;
-}
-
-.hand-marks-arc .hand-chip-arc .chip-art {
-  width: 340%;
-  max-width: none;
-  height: auto;
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -42%);
-  clip-path: ellipse(50% 50% at 50% 50%);
-  pointer-events: none;
-}
-
-/* §6.5 手牌 chip 五通道同映射：known = 卡图 + 左缘 2px accent（通道 ①）；
-   derived / buffed / gift / forged 只换角标图标，不再一种修饰一种彩色环。 */
-.hand-marks-arc .hand-chip-arc.known {
-  box-shadow:
-    inset 2px 0 0 var(--hm-accent),
-    var(--hm-shadow-chip);
-}
-
-.hand-marks-arc .hand-chip-arc.derived {
-  /* 生成角标伸出圆外，需可见溢出 */
-  overflow: visible;
-}
-
-.hand-marks-arc .hand-chip-arc.age-old {
-  color: var(--hm-text-3);
-}
-
-.hand-marks-arc .hand-chip-arc .chip-created-badge {
-  position: absolute;
-  right: -4px;
-  bottom: -4px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  --fs: 0.7em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 700;
-  line-height: 1;
-  color: var(--hm-mark);
-  background: rgba(var(--hm-surface-rgb) / 0.95);
-  border: 1px solid var(--hm-line);
-  z-index: 2;
-  pointer-events: none;
-}
-
-.hand-marks-arc .hand-chip-arc[data-slot]::after {
-  display: none;
-}
-
-.hand-marks-arc .hand-chip-arc.linked::before {
-  display: none;
-}
-
 /* ===== 主播模式遮罩贴片 =====
    §6.15：必须完全不透明（遮住游戏内对手名），故不吃 --panel-alpha、不吃皮肤底图；
    底 --hm-mask-bg + 1px --hm-line-strong + --hm-text（无木纹 / 无金边 / 无发光）——
@@ -1766,14 +1364,12 @@ body.solo-panel .resize-grip {
 }
 
 /* §7.6：皮肤底图 / 色罩只作用于 .panel 本体，**不作用于** 主播遮罩与弧形舞台
-   （遮罩必须实心、舞台必须全透）。用 id 选择器压过 tokens.css 的
+   （遮罩必须实心）。用 id 选择器压过 tokens.css 的
    `.has-bg-image .panel::before / ::after`（0,2,1）。 */
 #streamer-mask::before,
 #streamer-mask::after,
 #streamer-mask-bg::before,
-#streamer-mask-bg::after,
-#hand-marks::before,
-#hand-marks::after {
+#streamer-mask-bg::after {
   content: none;
 }
 
@@ -2205,9 +1801,9 @@ body.solo-panel .resize-grip {
   color: var(--hm-text-2);
 }
 
-/* 对手手牌久持（≥4 回合）：回合数字降为 --hm-text-3（§6.5 通道 ④），不再挂发光角标 */
-.hand-chip.age-old,
-.hand-chip-arc.age-old {
+/* 手牌行的久持档：只压暗右端那枚「入手回合」胶囊，卡名与卡图照常
+   ——久持是补充信息，不是「这张牌不可用」，不能整行按 .depleted 压掉。 */
+.row.age-old .cnt {
   color: var(--hm-text-3);
 }
 
@@ -2246,6 +1842,21 @@ body.solo-panel .resize-grip {
   background: var(--hm-surface-hover);
 }
 
+/* 切换卡组弹层里「当前这一套」：accent 字 + 左缘 2px，与卡牌行通道 ① 同一套说法。
+   不用勾图标——弹层行右侧那一格给的是「下一套」的箭头，两种图标并列会互相抢。 */
+.trow.clickable.on {
+  color: var(--hm-accent-text);
+  box-shadow: inset 2px 0 0 var(--hm-accent);
+}
+
+/* 卡组名可能很长（「快攻猎（标准 · 2026-09）」），弹层宽度有限：单行截断 */
+.tools-pop .trow > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 战棋模拟的「+N 条不确定」chip：形状由 .bg-chip 给，这里只补 warn 副通道
    （图标 i-warn-f 是主通道，§4.1 颜色不单独承载语义） */
 .bg-chip.bg-sim-warn {
@@ -2259,7 +1870,7 @@ body.solo-panel .resize-grip {
    职业色带，而是像 .arena-draft-stage 一样直接贴在游戏画面上。所以落位一律 vh（跟着分辨率缩放，
    §6 悬浮层口径），只有「躲开面板默认落位」的横向下限被迫带一个 px（见 --board-inset）。
 
-   压层：不写 z-index —— 与 .panel 同属第 1 档按 DOM 序互叠；节点排在 #hand-marks 之后，
+   压层：不写 z-index —— 与 .panel 同属第 1 档按 DOM 序互叠；节点排在面板之后，
    因而落在面板之上、主播遮罩（--z-streamer-mask）与 #card-pop 之下，与文件头的三档表一致。
    pointer-events: none 是硬要求：overlayFrame.updateIgnoreAt 用 elementFromPoint 决定穿透，
    它一旦可命中，游戏中间那片区域的点击就会被悬浮层吞掉。 */
@@ -2328,6 +1939,17 @@ body.solo-panel .resize-grip {
 .secret-cands .row {
   --row-h: 2.3em;
   --gem-w: 2em;
+  /* 容器保持 pointer-events: none（整块吃鼠标会吞掉战场中央的游戏点击），
+     只有候选行本身可点：左键排除 / 恢复、右键出大图。
+     配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL——
+     少了那一项，指针压在行上时穿透不会解除，事件根本到不了这里。 */
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* 身份已确认的行不参与排除（只给右键大图）：指针形状要说实话 */
+.secret-cands .row.secret-known {
+  cursor: default;
 }
 
 /* 已排除的候选**留在原地不移除**（位置是用户的记忆锚点，抽走会让整列上移、让人对错行）；

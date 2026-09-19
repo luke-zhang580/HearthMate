@@ -228,13 +228,20 @@ export function buildCardRow(
     row.dataset.premium = String(p);
     setTip(name, style.premiumNameTitle(opts.name, t(`quality.${p}`)));
   }
-  // 空 pct 槽平时保留 34px 占位（不抖动）（§3.5 / §6.3）
-  const pct = document.createElement('div');
-  pct.className =
-    'pct' + (opts.pctClass ? ` ${opts.pctClass}` : '') + (opts.pctUnreliable ? ' unreliable' : '');
-  pct.textContent = opts.pct ?? '';
-  if (opts.pctTitle) setTip(pct, opts.pctTitle);
-  row.append(pct);
+  // pct 槽只在调用方要这一列时才造（`pct` 给了字符串，哪怕是空串）。
+  // 区别很重要：同一区块里各行要么都有这 34px 占位、要么都没有——有值的行给值、
+  // 没值的行给空串，列宽不抖；整段不需要这一列的（已使用 / 衍生 / 墓地…）
+  // 干脆不传，34px 直接还给卡名（docs/12 §4.2 点名的「空槽占 280px 行的 12%」）。
+  if (opts.pct !== undefined) {
+    const pct = document.createElement('div');
+    pct.className =
+      'pct' +
+      (opts.pctClass ? ` ${opts.pctClass}` : '') +
+      (opts.pctUnreliable ? ' unreliable' : '');
+    pct.textContent = opts.pct;
+    if (opts.pctTitle) setTip(pct, opts.pctTitle);
+    row.append(pct);
+  }
   return row;
 }
 

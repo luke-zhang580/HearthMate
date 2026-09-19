@@ -617,20 +617,17 @@ export function updateTurnElapsed(): void {
   const el = document.getElementById('turn-elapsed');
   const bar = document.getElementById('turn-progress');
   const track = bar?.parentElement ?? null;
-  const ribbon = document.getElementById('turn-line');
   if (!el && !bar) return;
   const g = liveState()?.game;
   const setBar = (pct: number): void => {
     if (!bar) return;
-    const scale = turnProgressScale(pct);
-    // 内联 transform 与 --p 同写：tokens.css 用 var(--p)，overlay.css 用内联值（两份样式并存期）
-    bar.style.setProperty('--p', scale.toFixed(4));
-    bar.style.transform = `scaleX(${scale.toFixed(4)})`;
+    // 只写 --p：进度条的 transform 由 CSS 读这个自定义属性（双份样式并存期曾内联 transform
+    // 与 --p 同写，收口后内联值会压住 CSS，留一份即可）
+    bar.style.setProperty('--p', turnProgressScale(pct).toFixed(4));
   };
   if (!g?.inGame) {
     if (el) el.replaceChildren();
     setBar(0);
-    ribbon?.classList.remove('tone-warn', 'tone-rope');
     track?.classList.remove('warn', 'rope');
     el?.classList.remove('warn', 'rope');
     return;
@@ -676,10 +673,6 @@ export function updateTurnElapsed(): void {
   }
   track?.classList.toggle('warn', tone === 'warn');
   track?.classList.toggle('rope', tone === 'rope');
-  if (ribbon) {
-    ribbon.classList.toggle('tone-warn', tone === 'warn');
-    ribbon.classList.toggle('tone-rope', tone === 'rope');
-  }
 }
 
 /**

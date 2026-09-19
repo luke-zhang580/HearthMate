@@ -127,6 +127,11 @@ for (const [relativePath, description] of [
   ['dist/renderer/js/app.js', '主窗口脚本'],
   ['dist/renderer/js/overlay.js', 'overlay 脚本'],
   ['dist/renderer/styles/tokens.css', '设计令牌（两个宿主都先引它，缺了整套界面退回无样式）'],
+  ['dist/renderer/styles/components-main.css', '主窗组件层（index.html 在 main.css 之前引）'],
+  [
+    'dist/renderer/styles/components-overlay.css',
+    '悬浮层组件层（overlay.html 在 overlay.css 之前引）',
+  ],
   ['dist/renderer/styles/main.css', '主窗口样式'],
   ['dist/renderer/styles/overlay.css', 'overlay 样式'],
   ['dist/shared/package.json', '共享目录 ESM 标记'],

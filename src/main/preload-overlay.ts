@@ -3,10 +3,11 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 /**
  * 悬浮层 / 独立面板窗口专用最小权限 preload。
  *
- * 仅暴露 overlay.ts 实际调用的 8 个成员（getState / rendererReady / onState / setSetting /
- * overlaySetIgnore / getCardDetails / toggleSecret / simulateBgBattle），对应 7 条 IPC 通道
- * （onState 是推送订阅，不走 invoke）。
- * 文件对话框、CSV 导出、数据备份、卡组库 CRUD、剪贴板订阅等特权 API
+ * 仅暴露 overlay.ts 实际调用的成员（getState / rendererReady / onState / setSetting /
+ * overlaySetIgnore / getCardDetails / toggleSecret / simulateBgBattle / focusMain /
+ * overlayHintShown / notifyMain，外加 2026-09-19「悬浮层内切换卡组」的
+ * deckLibList / importDeck），onState 是推送订阅、不走 invoke。
+ * 文件对话框、CSV 导出、数据备份、卡组库**写**操作、剪贴板订阅等特权 API
  * 一概不下发到悬浮层窗口。
  */
 
@@ -149,6 +150,9 @@ contextBridge.exposeInMainWorld('api', {
   getCardDetails: (cardId: string, premium?: number) =>
     ipcRenderer.invoke('get-card-details', cardId, premium),
   toggleSecret: (cardId: string) => ipcRenderer.invoke('toggle-secret', cardId),
+  /** 跨包（WP-G）：悬浮层内切换卡组——列出卡组库、换上指定一套 */
+  deckLibList: () => ipcRenderer.invoke('deck-lib-list'),
+  importDeck: (text: string) => ipcRenderer.invoke('import-deck', text),
   simulateBgBattle: (payload: {
     mine: unknown[];
     opp: unknown[];

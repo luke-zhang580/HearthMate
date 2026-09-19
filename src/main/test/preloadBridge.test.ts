@@ -191,12 +191,16 @@ test('preload-overlay：全部键都被过滤掉时不发 IPC，直接 resolve u
   assert.deepEqual(b.invokes, [], '空补丁不得触发一次 set-setting');
 });
 
-test('preload-overlay：暴露面就是 overlay.ts 用到的 12 个成员，特权 API 不下发悬浮层', () => {
+test('preload-overlay：暴露面就是 overlay.ts 用到的 14 个成员，特权 API 不下发悬浮层', () => {
   const b = loadPreload('../preload-overlay');
+  // 2026-09-19 增 deckLibList / importDeck（悬浮层内切换卡组，docs/12 §4.3）：
+  // 前者只读、后者入参仍过主进程 parseDeckText，卡组库的写操作（save/update/delete）依旧不下发
   assert.deepEqual(Object.keys(b.api).sort(), [
+    'deckLibList',
     'focusMain',
     'getCardDetails',
     'getState',
+    'importDeck',
     'notifyMain',
     'onOverlayHotkey',
     'onState',
@@ -224,12 +228,18 @@ test('preload / preload-overlay：两侧暴露面按角色分家，特权 API �
     assert.ok(main.has(shared), `主窗口 preload 缺少 ${shared}`);
     assert.ok(overlay.has(shared), `悬浮层 preload 缺少 ${shared}`);
   }
-  // 主窗口独有的特权面（文件对话框 / 导出 / 备份 / 清除战绩 / 卡组库 CRUD / token）不下发悬浮层
+  // 两侧都有的卡组面（悬浮层内切换卡组要用；importDeck 的入参仍由主进程校验）
+  for (const deckShared of ['deckLibList', 'importDeck']) {
+    assert.ok(main.has(deckShared), `主窗口 preload 缺少 ${deckShared}`);
+    assert.ok(overlay.has(deckShared), `悬浮层 preload 缺少 ${deckShared}`);
+  }
+  // 主窗口独有的特权面（文件对话框 / 导出 / 备份 / 清除战绩 / 卡组库**写** / token）不下发悬浮层
   for (const privileged of [
     'exportMatchesCsv',
     'backupData',
     'clearMatches',
     'deckLibSave',
+    'deckLibDelete',
     'rotateHttpOverlayToken',
     'openLogsDir',
   ]) {

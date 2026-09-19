@@ -363,12 +363,15 @@ interface OverlayApi {
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
   /**
-   * 全局热键事件（O5，WP-A 推送）：`toggle-lock` / `next-deck` 的权威动作已在主进程完成，
-   * 悬浮层只需就地反馈；`toggle-panel` 是纯渲染层的显隐。返回 unsubscribe。
+   * 全局热键推送（主进程 `overlay-hotkey`，WP-A 提供）。
+   * 声明成**可选**：本包与 WP-A 各自独立可构建，悬浮层侧一律 `api.onOverlayHotkey?.(…)`
+   * 守卫；载荷交给 shared/overlay.parseOverlayHotkey 校验后再用，故形参是 unknown。
    */
-  onOverlayHotkey(
-    cb: (payload: { action: 'toggle-lock' | 'toggle-panel' | 'next-deck'; panel?: string }) => void,
-  ): () => void;
+  onOverlayHotkey?(cb: (event: unknown) => void): (() => void) | void;
+  /** 悬浮层内切换卡组：列出卡组库（只读） */
+  deckLibList(): Promise<SavedDeck[]>;
+  /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
+  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
   /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */
   simulateBgBattle(payload: {
     mine: SimPayloadMinion[];

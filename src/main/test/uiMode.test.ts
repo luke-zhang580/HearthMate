@@ -110,23 +110,26 @@ test('关键牌（gameChangers）已彻底移除 —— 留半截比没有更糟
     assert.ok(!sprite.includes(`id="${ic}`), `icons.svg 仍有 ${ic}`);
 });
 
-test('抽牌概率已彻底移除 —— 三处出口一个都不留', () => {
+test('抽牌概率只回来「每行下一抽 %」这一处，整块记牌器区块 / 费用段 / 迷你曲线不回来', () => {
+  // 2026-09-19：docs/12 §4.2 把「每行下一抽概率」按 README 的承诺恢复了（shared/overlay/prob.ts
+  // + overlayProb.test.ts + overlayDeckDom.test.ts 锁行为）。不恢复的是当年一起删掉的另外三样：
+  // 面板里那块独立的「记牌器统计」区块、按费用分段的 COST_BUCKETS、以及迷你法力曲线——
+  // 它们在 280px 面板里占掉半屏，且与主窗卡组页的曲线图重复。
   const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
   assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
-  // A 记牌器区块 / B 每行百分比 / C 对手「下次抽到 · 至少一张在手」，外加它们的计算源
-  const banned =
-    /drawStats|drawOdds|drawBucket|drawCumHint|holdChance|oppDeckDrawPct|atLeastOneDrawProb|COST_BUCKETS/;
+  const banned = /drawStats|drawBucket|COST_BUCKETS|manaCurveMini/;
   const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
-  assert.deepEqual(hits, [], `仍引用抽牌概率：${hits.join(', ')}`);
+  assert.deepEqual(hits, [], `仍引用已删的记牌器区块 / 费用段：${hits.join(', ')}`);
   for (const rel of [
     'locales/zh-CN.json',
     'locales/en-US.json',
     'src/renderer/styles/overlay.css',
+    'src/renderer/styles/components-overlay.css',
     'src/renderer/styles/tokens.css',
   ])
-    assert.doesNotMatch(read(rel), /drawStats|drawOdds|draw-stats|mana-curve|oppHoldChance/);
+    assert.doesNotMatch(read(rel), /drawStats|draw-stats|mana-curve|oppHoldChance/);
 });
 
 /* ───────────────── 战场宿主节点 ───────────────── */
@@ -313,24 +316,34 @@ test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同
 
 /* ───────────────── 对手手牌推测已移除 / 回合单位 ───────────────── */
 
-test('对手手牌推测已移除 —— 面板 chip、屏幕弧形条、两个设置键都不留', () => {
+test('对手手牌的屏幕弧形条与它的两个设置键不再回来（面板内逐张 chip 另有行为测试）', () => {
+  // 2026-09-19：对手手牌逐张按 docs/12 §4.2 在**面板里**恢复了（overlayOppDom.test.ts 锁行为），
+  // 但贴在游戏画面上的那条弧形标记条不恢复：它按屏幕宽绝对定位、30px 圆球只装得下一个数字，
+  // 且要多养一个可拖宿主与两个设置键。这条用例只锁「弧形条与它的设置键不许回来」。
   const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
   assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
-  const banned =
-    /handChip|handMarks|oppHandSection|oppCreatedHandCount|showOppHand|overlayPosHandMarks/;
+  const banned = /handMarks|showOppHand|overlayPosHandMarks/;
   const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
-  assert.deepEqual(hits, [], `仍引用对手手牌推测：${hits.join(', ')}`);
+  assert.deepEqual(hits, [], `仍引用手牌弧形条：${hits.join(', ')}`);
   // 宿主节点与两个设置行也要一起走
   const overlayHtml = read('src/renderer/overlay.html');
   assert.doesNotMatch(overlayHtml, /id="hand-marks"/, 'overlay.html 仍有弧形条宿主');
   const indexHtml = read('src/renderer/index.html');
   assert.doesNotMatch(indexHtml, /showOppHand/, 'index.html 仍有对手手牌设置行');
+  // 弧形条的样式也随之清零（留着就是 260 行没人用的 CSS）
+  for (const rel of [
+    'src/renderer/styles/overlay.css',
+    'src/renderer/styles/components-overlay.css',
+    'src/renderer/styles/tokens.css',
+  ])
+    assert.doesNotMatch(read(rel), /hand-marks|hand-chip-arc|--arc-scale/, `${rel} 仍有弧形条样式`);
 });
 
 test('回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRound', () => {
-  const shared = read('src/shared/overlay.ts');
+  // gameRound 随 shared/overlay 拆分落到 overlay/panel.ts（overlay.ts 现在只是再导出桶）
+  const shared = read('src/shared/overlay/panel.ts');
   assert.match(shared, /export function gameRound\(turn: number\): number/, '缺 gameRound');
   // 真机报过「回合 5 / 在手 10 回合」：同屏两套单位，就是漏了这一步换算
   const deck = read('src/renderer/src/overlayConstructed/deck.ts');

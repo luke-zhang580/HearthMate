@@ -105,9 +105,9 @@ function ruleWith(
 }
 
 test('卡组库的行展开（分析 / 编辑）时由内容撑高 —— 写死 height 会溢出 200+px', () => {
-  const tokens = read('src/renderer/styles/tokens.css');
+  const tokens = read('src/renderer/styles/components-main.css');
   const at = tokens.indexOf('.decklib-item {');
-  assert.ok(at > 0, 'tokens.css 缺 .decklib-item');
+  assert.ok(at > 0, 'components-main.css 缺 .decklib-item');
   const block = tokens.slice(at, tokens.indexOf('}', at));
   // 分析面板与编辑表单都是追加进 .decklib-body 的，行盒必须是下限而非定值
   assert.doesNotMatch(block, /(^|[^-])height:\s*\d+px/m, '.decklib-item 不得写死 height');
@@ -119,6 +119,7 @@ test('卡组库的行展开（分析 / 编辑）时由内容撑高 —— 写死
 });
 
 test('浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏', () => {
+  // 卡牌行基组两窗共用（主窗 .hm-cardrow / .deck-row / .pop-rel-row 也吃它），留在 tokens.css
   const tokens = read('src/renderer/styles/tokens.css');
   // 卡牌行基组：全表唯一同时写这两条的块
   const base = ruleWith(tokens, [
@@ -138,10 +139,10 @@ test('浅色皮肤：卡图行上的白字都要有底片，一个类名都不�
 });
 
 test('设置行的高度由内容决定 —— 别被悬浮层那条定高的 .row 钉住', () => {
-  const tokens = read('src/renderer/styles/tokens.css');
+  const tokens = read('src/renderer/styles/components-main.css');
   // 行高下限单源：main.css 要用同一个变量把 .row 的定高顶回去
   const rowAt = tokens.indexOf('.setting-row {');
-  assert.ok(rowAt > 0, 'tokens.css 缺 .setting-row');
+  assert.ok(rowAt > 0, 'components-main.css 缺 .setting-row');
   const rowBlock = tokens.slice(rowAt, tokens.indexOf('}', rowAt));
   assert.match(rowBlock, /--setting-row-h:\s*\d+px/, '.setting-row 缺 --setting-row-h 单源');
   assert.match(rowBlock, /min-height:\s*var\(--setting-row-h\)/, '.setting-row 未用该变量');
@@ -160,16 +161,16 @@ test('设置行的高度由内容决定 —— 别被悬浮层那条定高的 .r
 });
 
 test('粘顶三件套只有 .is-sticky 一个出处 —— 复制一份就等于绕开了取消规则', () => {
-  const tokens = read('src/renderer/styles/tokens.css');
+  const tokens = read('src/renderer/styles/components-main.css');
   const at = tokens.indexOf('.is-sticky {');
-  assert.ok(at > 0, 'tokens.css 缺 .is-sticky');
+  assert.ok(at > 0, 'components-main.css 缺 .is-sticky');
   const block = tokens.slice(at, tokens.indexOf('}', at));
   for (const decl of ['position: sticky', 'top: 72px', 'align-self: start'])
     assert.ok(block.includes(decl), `.is-sticky 缺 ${decl}`);
 
   // .settings-nav 曾经把这三条抄了一份（却没挂类名），窄屏取消规则因此扫不到它
   const navAt = tokens.indexOf('.settings-nav {');
-  assert.ok(navAt > 0, 'tokens.css 缺 .settings-nav');
+  assert.ok(navAt > 0, 'components-main.css 缺 .settings-nav');
   const navBlock = tokens.slice(navAt, tokens.indexOf('}', navAt));
   assert.doesNotMatch(
     navBlock,
@@ -224,6 +225,8 @@ test('卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌�
   // （.98@34% → .6@70% → .06），淡出位置与 art 左缘对不上，看上去就是「图到这儿断了」。
   // 所以本条把两件事一起锁住：铺法是 auto 100%，且 .shade 的站点以 --art-w 为基准
   // ——只锁前者、丢了后者，就会退回那次报障的观感。
+  // 这一条刻意留作源码锁：它锁的是「CSS 里那两条声明长什么样」，而 happy-dom 不跑层叠 /
+  // 不算背景铺法，DOM 断言拿不到 background-size 的最终值，换成行为测试只会变成假绿。
   const tokens = read('src/renderer/styles/tokens.css');
   // 锚点挑「同时写了 background-position 的那一组」——`.hm-cardrow,` 在本文件出现两次，
   // 前一处只定义 --row-h / --gem-w 之类的自定义属性，不是卡图铺法所在的基组
