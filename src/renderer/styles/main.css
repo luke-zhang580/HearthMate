@@ -144,8 +144,12 @@ nav {
   }
 }
 
-/* 820 宽：内容区 padding 16 20，页头不再 sticky（§5.1 / §2.3） */
-@media (max-width: 820px) {
+/* 窄内容区：padding 收到 16 20，页头不再 sticky（§5.1 / §2.3）。
+   原先写的是 `@media (max-width: 820px)`，量的是视口宽而不是 #content：主窗
+   minWidth 是 820（外框），视口再减去 197 的侧栏，`#content` 在最小窗口下也就
+   600 出头——媒体查询只在「视口恰好 ≤820」这十几像素的夹缝里成立，等于没写。
+   改挂到与上面同一个容器上，阈值按最小窗口时的 #content 宽度取 640。 */
+@container (max-width: 640px) {
   .tab {
     padding: 16px 20px;
   }
@@ -435,6 +439,29 @@ textarea {
 
 #builder-meta {
   margin: 8px 0;
+}
+
+/* 载入卡组码行：输入框吃掉剩余宽度，按钮与它底对齐（标签在输入框上方一行） */
+.builder-load-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.builder-load-label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font: 500 11px/14px var(--hm-font);
+  color: var(--text-faint);
+}
+
+.builder-load-label .input-wrap,
+.builder-load-label input {
+  width: 100%;
 }
 
 /* 四宫格：≥1100 四列，否则两列（§5.5） */
@@ -1708,17 +1735,6 @@ tr.match-detail-row td {
   overflow-y: auto;
 }
 
-.arena-ref-pr {
-  position: relative;
-  flex: none;
-  width: 36px;
-  padding-right: 6px;
-  font: 400 10px/1 var(--hm-font);
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 .arena-picks-title {
   font: 600 11px/14px var(--hm-font);
   letter-spacing: 0.02em;
@@ -1890,6 +1906,283 @@ tr.match-detail-row td {
   font-variant-numeric: tabular-nums;
 }
 /* pos / neg 是同一元素上的修饰类，不是子节点 */
+/* ══════ 外观组的预设缩略图与主窗预览 ══════
+   这些几何原先是 appSettings.ts 里一长串 element.style.cssText。放回样式表之后，
+   TS 只剩「随皮肤变的颜色」几个自定义属性（--p-line / --p-overlay / --p-klass）。 */
+
+/* 预设卡：用 <button> 拿键盘可达性，UA 外观在这里清掉（排版在 tokens.css） */
+.skin-card {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.skin-card .name,
+.skin-card .desc {
+  display: block;
+}
+
+.skin-card .thumb {
+  display: block;
+}
+
+/* 缩略图里的五个色块（父级 .thumb 已是 position:relative） */
+.skin-thumb-sidebar,
+.skin-thumb-card,
+.skin-thumb-panel,
+.skin-thumb-klass,
+.skin-thumb-dot {
+  position: absolute;
+}
+
+.skin-thumb-sidebar {
+  left: 0;
+  top: 0;
+  width: 34%;
+  height: 100%;
+  background: var(--hm-base-sidebar);
+}
+
+.skin-thumb-card {
+  left: 40%;
+  top: 12%;
+  width: 24%;
+  height: 28%;
+  border-radius: 4px;
+  background: var(--hm-base-elevated);
+  border: 1px solid var(--p-line);
+}
+
+.skin-thumb-panel {
+  right: 6%;
+  top: 12%;
+  width: 26%;
+  height: 72%;
+  border-radius: 6px;
+  background: var(--p-overlay);
+  border: 1px solid var(--p-line);
+}
+
+.skin-thumb-klass {
+  left: 40%;
+  top: 50%;
+  width: 24%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--p-klass);
+}
+
+.skin-thumb-dot {
+  left: 40%;
+  top: 62%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--hm-accent);
+}
+
+/* #skin-preview：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板 */
+.skin-prev-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--hm-base);
+}
+
+.skin-prev-card {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 120px;
+  height: 124px;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: var(--hm-radius-lg);
+  background: var(--hm-base-elevated);
+  border: 1px solid var(--hm-line);
+}
+
+.skin-prev-title {
+  display: block;
+  width: 58px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--hm-text-2);
+}
+
+.skin-prev-chip {
+  display: block;
+  margin-top: 8px;
+  width: 44px;
+  height: 14px;
+  border-radius: var(--hm-radius-sm);
+  background: var(--hm-accent-soft);
+  border: 1px solid var(--hm-accent-line);
+}
+
+.skin-prev-line {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hm-line-strong);
+}
+
+.skin-prev-line-1 {
+  margin-top: 10px;
+  width: 100%;
+}
+
+.skin-prev-line-2 {
+  margin-top: 6px;
+  width: 80%;
+}
+
+.skin-prev-line-3 {
+  margin-top: 6px;
+  width: 64%;
+  background: var(--hm-line);
+}
+
+.skin-prev-panel {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 96px;
+  height: 124px;
+  box-sizing: border-box;
+  padding: 6px;
+  border-radius: var(--hm-radius-panel);
+  border: 1px solid var(--hm-line-strong);
+  background: rgb(var(--hm-surface-rgb) / var(--panel-alpha, 0.94));
+}
+
+.skin-prev-panel-title {
+  display: block;
+  width: 52px;
+  height: 7px;
+  border-radius: 3px;
+  background: var(--hm-accent);
+}
+
+.skin-prev-row {
+  display: block;
+  margin-top: 4px;
+  width: 100%;
+  height: 12px;
+  border-radius: 3px;
+  background: rgb(var(--hm-row-rgb) / 0.9);
+}
+
+.skin-prev-row:first-of-type + .skin-prev-row {
+  margin-top: 7px;
+}
+
+.skin-prev-ok {
+  display: block;
+  margin-top: 8px;
+  width: 40%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hm-ok);
+}
+
+/* 底图缩略图：只有「哪张图」是动态的，其余尺寸与描边固定 */
+.skin-bg-thumb {
+  display: none;
+}
+
+.skin-bg-thumb.has-image {
+  display: inline-block;
+  width: 48px;
+  height: 30px;
+  border-radius: 4px;
+  border: 1px solid var(--hm-line);
+  background: center / cover no-repeat;
+}
+
+/* ---- 竞技场两行行：宝石保持整行高，名字与徽章进上行，mini stat 进下行（§5.6）。
+   这些声明原先逐条写在 appArena.ts 的 element.style 里，样式散在 TS 里改不动也查不到。 ---- */
+.arena-offer-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.arena-offer-line1 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.arena-offer-line2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 6px;
+}
+
+/* ---- 竞技场职业榜一行：名次 / 职业 / 胜率 / 条 ---- */
+.arena-ladder-row {
+  align-items: center;
+}
+
+.arena-ladder-rank {
+  flex: none;
+  width: 16px;
+  font-size: 11px;
+  color: var(--hm-text-3);
+}
+
+.arena-ladder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arena-ladder-wr {
+  flex: none;
+  font-size: 12px;
+}
+
+.arena-ladder-track {
+  flex: none;
+  width: 100px;
+}
+
+.arena-ladder-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+}
+
+/* 样本量尾注：跟在数值后的小一号灰字，不另占一格（U9） */
+.arena-stat-n {
+  margin-left: 3px;
+  font-style: normal;
+  font-size: 9px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 协同 chip：跟在卡名后，窄到只占一两个词 */
+.arena-offer-synergy {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .arena-offer-stat.pos {
   color: var(--hm-ok-text);
 }

@@ -4,7 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop, onAsync } from './shared/dom.js';
+import { restoreScrollTop, onAsync, svgIcon } from './shared/dom.js';
 import { tEnum, wrTone } from './shared/format.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
@@ -16,7 +16,7 @@ import {
   runDeckLibReload,
   type DeckLibReloadOpts,
 } from '../../shared/deckLibReload.js';
-import { renderBarStats } from './appMatches.js';
+import { renderBarSummary } from './appMatches.js';
 
 export interface AppDeckLibHost {
   $(sel: string): HTMLElement;
@@ -37,18 +37,8 @@ export function initAppDeckLib(h: AppDeckLibHost): void {
  * 跨页共享的 toast / modal / tip 在 src/renderer/src/ui/，此处不重复造。
  * 所有构件都只 createElement，不读 DOM，缺节点的降级由调用方负责（铁律 5）。 */
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/** `<svg class="ic"><use href="#i-x"></use></svg>`；name 必须是 icons.svg 里真实存在的 id */
-export function mkIcon(name: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
-}
+/** 图标节点；单源：shared/dom.svgIcon */
+export const mkIcon: (name: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /** `.chip` 20px 小片（§8）；extra 传六态类（ok / warn / err / info / sample / unknown）或 `active` */
 export function mkChip(text: string, extra = ''): HTMLElement {
@@ -107,27 +97,6 @@ export function mkMetric(label: string, value: string | HTMLElement, sub?: strin
     box.append(s);
   }
   return box;
-}
-
-/**
- * 拿现成的模板键当短标签用（**不新增文案键**）：去掉 `{n}` 之类的占位符，
- * 两侧都是 CJK 时不留空格，否则留一个；顺带削掉收尾的冒号 / 间隔号。
- * 例：「本季 {n} 场」→「本季场」、"Season {n} runs" → "Season runs"。
- */
-export function labelFromTemplate(key: string): string {
-  const cjk = /[㐀-鿿豈-﫿]/;
-  return t(key)
-    .replace(/\s*\{[a-zA-Z]+\}\s*/g, (_m, off: number, full: string) => {
-      const before = full.slice(0, off).trimEnd().slice(-1);
-      const after = full
-        .slice(off + _m.length)
-        .trimStart()
-        .slice(0, 1);
-      return before && after && cjk.test(before) && cjk.test(after) ? '' : ' ';
-    })
-    .replace(/\s+/g, ' ')
-    .replace(/[:：·]\s*$/, '')
-    .trim();
 }
 
 /** `.note` 单行提示（§4.1 六态）：16px 状态图标 + 12px 文字，可挂一个动作按钮 */
@@ -210,7 +179,16 @@ type DeckStatsVM = {
   total: number;
   rate: number;
   byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
+  /** 有多少局是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
+  byNameCount: number;
 };
+/**
+ * 统计缓存的键：`卡组码\u0000卡组名`。
+ * 统计口径是「同名 ∪ 同牌表」，名字不同即另一套统计，光用卡组码当键会串味（U8）。
+ */
+function deckStatsKey(code: string, name: string): string {
+  return `${code}\u0000${name}`;
+}
 const deckStatsByCode = new Map<string, DeckStatsVM>();
 let deckStatsStoreRev = -1;
 const deckStatsInflight = new Map<string, Promise<void>>();
@@ -235,12 +213,17 @@ function deckStoreRev(): number {
   return liveState()?.matchesRevision ?? 0;
 }
 
-function rememberDeckStatsFailure(code: string, rev: number): void {
-  deckStatsFailed.set(code, rev);
+function rememberDeckStatsFailure(key: string, rev: number): void {
+  deckStatsFailed.set(key, rev);
   touchDeckStats();
 }
 
-function ensureDeckStats(code: string): DeckStatsVM | undefined {
+/**
+ * 取一套卡组的战绩统计（缺失时按需发一次 IPC）。
+ * @param name 卡组库里那套牌的名字：主进程据此按「同名 ∪ 同牌表」聚合，
+ *   换一张牌统计不再归零（U8）。名字为空时退回纯牌表匹配。
+ */
+function ensureDeckStats(code: string, name = ''): DeckStatsVM | undefined {
   if (!code) return undefined;
   const rev = deckStoreRev();
   if (deckStatsStoreRev !== rev) {
@@ -249,26 +232,27 @@ function ensureDeckStats(code: string): DeckStatsVM | undefined {
     deckStatsStoreRev = rev;
     touchDeckStats();
   }
-  const hit = deckStatsByCode.get(code);
+  const key = deckStatsKey(code, name);
+  const hit = deckStatsByCode.get(key);
   if (hit) return hit;
-  if (deckStatsFailed.has(code)) return undefined;
-  if (!deckStatsInflight.has(code)) {
+  if (deckStatsFailed.has(key)) return undefined;
+  if (!deckStatsInflight.has(key)) {
     const req = ui.api
-      .getDeckStats(code)
+      .getDeckStats(code, name)
       .then((res) => {
         if (res.ok && 'stats' in res && res.stats) {
-          deckStatsByCode.set(code, res.stats);
-          deckStatsFailed.delete(code);
+          deckStatsByCode.set(key, res.stats);
+          deckStatsFailed.delete(key);
           touchDeckStats();
-        } else rememberDeckStatsFailure(code, rev);
+        } else rememberDeckStatsFailure(key, rev);
       })
-      .catch(() => rememberDeckStatsFailure(code, rev))
+      .catch(() => rememberDeckStatsFailure(key, rev))
       .finally(() => {
-        deckStatsInflight.delete(code);
+        deckStatsInflight.delete(key);
         lastDeckLibFp = '';
         ui.scheduleRender();
       });
-    deckStatsInflight.set(code, req);
+    deckStatsInflight.set(key, req);
   }
   return undefined;
 }
@@ -300,21 +284,24 @@ export function renderDeckMatchup(deck: DeckVM): void {
   if (!host) return;
   host.innerHTML = '';
   if (!deck.code) return;
-  const stats = ensureDeckStats(deck.code);
-  if (!stats || deckStatsFailed.has(deck.code) || !Object.keys(stats.byOpp).length) return;
-  const byOpp = new Map<string, { result: string }[]>();
-  /** 条目标签 → 职业枚举，回填 `.bar-label` 的 data-klass（renderBarStats 在 appMatches，不动它） */
+  // 带上卡组名：统计口径是「同名 ∪ 同牌表」，换一张牌不至于把历史清零（U8）
+  const stats = ensureDeckStats(deck.code, deck.name);
+  if (
+    !stats ||
+    deckStatsFailed.has(deckStatsKey(deck.code, deck.name)) ||
+    !Object.keys(stats.byOpp).length
+  ) {
+    return;
+  }
+  /** 条目标签 → 职业枚举，回填 `.bar-label` 的 data-klass */
   const klassOfLabel = new Map<string, string>();
-  for (const [klass, bucket] of Object.entries(stats.byOpp)) {
-    const recs: { result: string }[] = [
-      ...Array.from({ length: bucket.w }, () => ({ result: 'WON' })),
-      ...Array.from({ length: bucket.l }, () => ({ result: 'LOST' })),
-      ...Array.from({ length: bucket.tied }, () => ({ result: 'TIED' })),
-    ];
-    byOpp.set(klass, recs);
+  for (const klass of Object.keys(stats.byOpp)) {
     klassOfLabel.set(klass === '_' ? t('misc.unknown') : tEnum('class', klass), klass);
   }
-  renderBarStats(host, byOpp, (key) => (key === '_' ? t('misc.unknown') : tEnum('class', key)));
+  // 主进程给的就是 { w, l, tied, total } 桶：直接画，不再摊成 total 条假记录让 wlOf 数回来
+  renderBarSummary(host, stats.byOpp, (key) =>
+    key === '_' ? t('misc.unknown') : tEnum('class', key),
+  );
   // `.bar-label` 前置 16px 职业 tile（§5.3 / §3.1）：按标签文本回查职业，查不到按中立
   for (const lab of host.querySelectorAll<HTMLElement>('.bar-row .bar-label')) {
     const text = lab.textContent ?? '';
@@ -323,8 +310,12 @@ export function renderDeckMatchup(deck: DeckVM): void {
     lab.dataset.klass = klass.toUpperCase();
     lab.prepend(mkKlassTile(klass, 'sm'));
   }
-  if (sampleSlot) sampleSlot.textContent = fmt('deck.matchupSample', { n: stats.total });
-  else {
+  if (sampleSlot) {
+    // 跨牌表聚合时把口径说清楚，否则样本数比「这一版牌表」多出来的部分没有出处
+    sampleSlot.textContent = stats.byNameCount
+      ? fmt('deck.matchupSampleByName', { n: stats.total, k: stats.byNameCount })
+      : fmt('deck.matchupSample', { n: stats.total });
+  } else {
     // 旧壳没有 h2 槽位：保留原来的行内标题，别让这块失去标题
     const title = document.createElement('div');
     title.className = 'deck-analysis-label';
@@ -334,9 +325,9 @@ export function renderDeckMatchup(deck: DeckVM): void {
   host.append(mkNote('info', fmt('stats.activeScope', { n: stats.activeLimit })));
 }
 
-/** 战绩统计重试：清掉该卡组码的失败记忆，下一次渲染重新发 IPC（§5.4 战绩三态之一） */
-function retryDeckStats(code: string): void {
-  deckStatsFailed.delete(code);
+/** 战绩统计重试：清掉该统计键的失败记忆，下一次渲染重新发 IPC（§5.4 战绩三态之一） */
+function retryDeckStats(key: string): void {
+  deckStatsFailed.delete(key);
   touchDeckStats();
   lastDeckLibFp = '';
   renderDeckLib();
@@ -346,11 +337,12 @@ function retryDeckStats(code: string): void {
  * 卡组库战绩三态（§5.4）：加载中 `.skel` / 失败 `i-warn-f` +「统计失败」+ 重试 / 有数 W-L 胶囊 + 胜率。
  * 文案口径仍单源 deckRecordText（同一套 decklib.* 键），这里只负责形态。
  */
-function fillDeckRecord(host: HTMLElement, code: string): void {
+function fillDeckRecord(host: HTMLElement, code: string, name: string): void {
   host.replaceChildren();
-  const text = deckRecordText(code);
+  const key = deckStatsKey(code, name);
+  const text = deckRecordText(code, name);
   setTip(host, text);
-  if (deckStatsFailed.has(code)) {
+  if (deckStatsFailed.has(key)) {
     host.append(mkIcon('i-warn-f', 'ic sm'));
     const span = document.createElement('span');
     span.textContent = t('state.statsFailed');
@@ -358,12 +350,12 @@ function fillDeckRecord(host: HTMLElement, code: string): void {
     const retry = mkIconButton('i-refresh', t('act.retry'), 'sm');
     retry.addEventListener('click', (e) => {
       e.stopPropagation();
-      retryDeckStats(code);
+      retryDeckStats(key);
     });
     host.append(retry);
     return;
   }
-  const stats = ensureDeckStats(code);
+  const stats = ensureDeckStats(code, name);
   if (!stats) {
     const skel = document.createElement('span');
     skel.className = 'skel';
@@ -401,9 +393,9 @@ function fillDeckRecord(host: HTMLElement, code: string): void {
   }
 }
 
-export function deckRecordText(code: string): string {
-  const stats = ensureDeckStats(code);
-  if (deckStatsFailed.has(code)) return t('decklib.recordFailed');
+export function deckRecordText(code: string, name = ''): string {
+  const stats = ensureDeckStats(code, name);
+  if (deckStatsFailed.has(deckStatsKey(code, name))) return t('decklib.recordFailed');
   if (!stats) return t('decklib.recordLoading');
   if (!stats.total) return t('decklib.noRecord');
   return fmt('decklib.record', { w: stats.w, l: stats.l, rate: stats.rate });
@@ -600,7 +592,7 @@ export function renderDeckLib(): void {
     klassEl.textContent = tEnum('class', d.klass);
     const recEl = document.createElement('div');
     recEl.className = 'decklib-record';
-    fillDeckRecord(recEl, d.code);
+    fillDeckRecord(recEl, d.code, d.name);
     head.append(nameEl, klassEl, recEl);
 
     body.append(head);

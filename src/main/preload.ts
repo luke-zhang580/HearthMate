@@ -117,8 +117,9 @@ contextBridge.exposeInMainWorld('api', {
   ): Promise<'ok' | 'unchanged' | 'notfound'> =>
     ipcRenderer.invoke('set-arena-mode', { runId, mode }),
   setMatchNote: (key: string, note: string) => ipcRenderer.invoke('set-match-note', { key, note }),
-  exportMatchesCsv: (opts?: { includeArchived?: boolean }) =>
-    ipcRenderer.invoke('export-matches-csv', opts ?? {}),
+  /** opts.filter 省略 = 全量导出，传入即按战绩页当前筛选（与分享图同口径）；includeArchived 勾选后导出件含已归档历史（D4） */
+  exportMatchesCsv: (opts?: { filter?: MatchFilter; includeArchived?: boolean }) =>
+    ipcRenderer.invoke('export-matches-csv', opts),
   backupData: () => ipcRenderer.invoke('backup-data'),
   /** 状态页「导出诊断包」：主进程弹目录选择，落 日志 + 脱敏设置 + 环境说明（M1） */
   exportDiagnostics: () => ipcRenderer.invoke('export-diagnostics'),
@@ -132,6 +133,8 @@ contextBridge.exposeInMainWorld('api', {
     cards: [number, number][];
     sideboards?: { card: number; owner: number; count: number }[];
   }) => ipcRenderer.invoke('encode-deck', payload),
+  /** 组卡器载入已有卡组码（可含整段分享文本） */
+  decodeDeck: (text: string) => ipcRenderer.invoke('decode-deck', text),
   importOppFromMatch: (key: string) => ipcRenderer.invoke('import-opp-from-match', key),
   exportMatchReplay: (key: string) => ipcRenderer.invoke('export-match-replay', key),
   searchCards: (
@@ -147,7 +150,9 @@ contextBridge.exposeInMainWorld('api', {
         },
   ) => ipcRenderer.invoke('search-cards', query),
   heroDbfForClass: (cardClass: string) => ipcRenderer.invoke('hero-dbf-for-class', cardClass),
-  getDeckStats: (deckCode: string) => ipcRenderer.invoke('get-deck-stats', { deckCode }),
+  /** deckName 给了就按「同名 ∪ 同牌表」聚合，改一张牌统计不再归零 */
+  getDeckStats: (deckCode: string, deckName?: string) =>
+    ipcRenderer.invoke('get-deck-stats', { deckCode, deckName }),
   saveShareImage: (dataURL: string) => {
     const raw = String(dataURL ?? '');
     if (!raw.startsWith('data:image/png;base64,') || raw.length > 12 * 1024 * 1024) {
@@ -165,6 +170,8 @@ contextBridge.exposeInMainWorld('api', {
   deckLibSaveCurrent: () => ipcRenderer.invoke('deck-lib-save-current'),
   overlaySetIgnore: (ignore: boolean) => ipcRenderer.invoke('overlay-set-ignore', ignore),
   openLogsDir: () => ipcRenderer.invoke('open-logs-dir'),
+  /** 重跑 log.config 自检（引导第 2 步「我已重启」）；主进程据此重算 logConfigChanged */
+  recheckLogConfig: () => ipcRenderer.invoke('recheck-log-config'),
   /** OBS 浏览器源完整地址（含 token）；未启用/失败时 null。仅主窗口可取（悬浮层 preload 不暴露） */
   getHttpOverlayUrl: (): Promise<string | null> => ipcRenderer.invoke('get-http-overlay-url'),
   rotateHttpOverlayToken: () => ipcRenderer.invoke('rotate-http-overlay-token'),

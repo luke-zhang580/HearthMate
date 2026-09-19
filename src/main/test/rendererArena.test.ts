@@ -1,0 +1,193 @@
+/**
+ * 竞技场行内统计（docs/12 §3 U9）。
+ *
+ * 旧形态：候选行只有 ▲●▼ 与几个百分比，样本量与协同全压在 tooltip 的键值表里；
+ * 参考榜更极端，页面上只有一个胜率数字——鼠标不悬停就判断不了这个胜率可不可信。
+ * 这里锁住「上行内」的结果：样本跟着胜率走、协同以 chip 出现在卡名后、
+ * 参考榜按两行行给出带标签的 mini stat；tooltip 里仍保留全量键值表作为详情。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { HTMLElement } from 'happy-dom';
+import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
+
+type Doc = DomContext['document'];
+
+interface ArenaModule {
+  initAppArena(host: Record<string, unknown>): void;
+  renderArena(): void;
+  maybeRefetchArena(force?: boolean): Promise<void>;
+}
+
+interface ContextModule {
+  initSharedState(getter: () => unknown): void;
+}
+
+interface CardRowModule {
+  buildCardRow(
+    style: { rowClass: string; premiumNameTitle: (n: string, q: string) => string },
+    opts: Record<string, unknown>,
+  ): HTMLElement;
+}
+
+/** 与 app.ts 的 DECK_ROW_STYLE 同形（主窗卡牌行） */
+const ROW_STYLE = { rowClass: 'deck-row', premiumNameTitle: (n: string) => n };
+
+/** 一份进行中的轮次；refCards / offer 由各用例填 */
+function run(patch: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: 'r1',
+    done: false,
+    wins: 3,
+    losses: 1,
+    picks: [],
+    deck: [],
+    heroClass: 'MAGE',
+    startedAt: Date.UTC(2026, 0, 1),
+    ...patch,
+  };
+}
+
+const I18N = new Proxy({} as Record<string, string>, {
+  get: (_t, key: string) =>
+    key === 'cloud.wr' ? '{n}%' : key === 'meta.sampleN' ? '样本 {n}' : key,
+});
+
+const OFFER_CARD = {
+  cardId: 'EX1_001',
+  name: '寒冰箭',
+  cost: 2,
+  wr: 56.4,
+  wrKind: 'deck' as const,
+  n: 12345,
+  pickRate: 62,
+  pickRateHighWins: 71,
+  deckImpact: 1.25,
+  synergies: ['beast', 'spell'],
+};
+
+const REF_CARD = {
+  cardId: 'EX1_002',
+  name: '火球术',
+  cost: 4,
+  klass: 'MAGE',
+  wr: 54,
+  wrKind: 'deck' as const,
+  n: 2400,
+  offeredN: 9800,
+  pickRate: 48,
+  wrLowerBound: 52,
+};
+
+async function setupArena(
+  doc: Doc,
+  state: Record<string, unknown>,
+  runs: Record<string, unknown>[],
+): Promise<ArenaModule> {
+  const ctx = await importRenderer<ContextModule>('shared/context.js');
+  ctx.initSharedState(() => state);
+  const cardRow = await importRenderer<CardRowModule>('shared/cardRow.js');
+  const arena = await importRenderer<ArenaModule>('appArena.js');
+  arena.initAppArena({
+    $: (sel: string) => doc.querySelector(sel),
+    api: { getArenaRuns: () => Promise.resolve(runs) },
+    mkDeckRow: (opts: Record<string, unknown>) => cardRow.buildCardRow(ROW_STYLE, opts),
+    reconcileMainCardPop: () => {},
+  });
+  return arena;
+}
+
+function baseState(patch: Record<string, unknown>): Record<string, unknown> {
+  return {
+    lang: 'zh-CN',
+    i18n: I18N,
+    settings: { memoryReaderEnabled: true, cloudStatsEnabled: true },
+    game: { inGame: false },
+    hs: {},
+    cloud: {},
+    ...patch,
+  };
+}
+
+const statTexts = (root: HTMLElement): string[] =>
+  [...root.querySelectorAll('.arena-offer-stat')].map((el) =>
+    (el as HTMLElement).textContent!.replace(/\s+/g, ' ').trim(),
+  );
+
+test('候选行：样本量作为胜率的尾注上行内，协同以 chip 跟在卡名后（U9）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(
+      doc,
+      baseState({ hs: { arenaOffer: { cards: [OFFER_CARD], runId: 'r1' } } }),
+      [run({})],
+    );
+    await arena.maybeRefetchArena(true);
+
+    const row = doc.querySelector('.arena-offer-list .hm-cardrow') as HTMLElement | null;
+    assert.ok(row, '候选行没画出来');
+    const stats = statTexts(row);
+    // 四格 mini stat 仍在，且胜率那格多了样本尾注（12345 → 12.3k）
+    assert.ok(
+      stats.some((s) => s.includes('arena.refDeckWr') && s.includes('12.3k')),
+      `样本量没上行内：${stats.join(' | ')}`,
+    );
+    assert.ok(
+      stats.some((s) => s.includes('arena.offerPickRateLabel')),
+      '选取率缺席',
+    );
+    assert.ok(
+      stats.some((s) => s.includes('arena.offerPickRateHighLabel')),
+      '6+ 胜选取率缺席',
+    );
+    // 协同 chip 在卡名那一行，不在 tooltip 里
+    const synergy = row.querySelector('.arena-offer-synergy') as HTMLElement | null;
+    assert.ok(synergy, '协同没上行内');
+    assert.match(synergy.textContent ?? '', /\+1$/, '多个协同折成 +N');
+    // 详情仍留在 tooltip（行内只给摘要）
+    assert.ok(row.getAttribute('data-tip-kv'), 'tooltip 键值表不该被删掉');
+  });
+});
+
+test('候选行：没有样本量时不凭空画尾注', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(
+      doc,
+      baseState({
+        hs: {
+          arenaOffer: { cards: [{ ...OFFER_CARD, n: undefined, synergies: [] }], runId: 'r1' },
+        },
+      }),
+      [run({})],
+    );
+    await arena.maybeRefetchArena(true);
+    const row = doc.querySelector('.arena-offer-list .hm-cardrow') as HTMLElement;
+    assert.equal(row.querySelectorAll('.arena-stat-n').length, 0);
+    assert.equal(row.querySelectorAll('.arena-offer-synergy').length, 0);
+  });
+});
+
+test('参考榜：样本 / 选取率 / 提供样本改为带标签的行内 mini stat（U9）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, baseState({}), [run({ refCards: [REF_CARD] })]);
+    await arena.maybeRefetchArena(true);
+
+    const row = doc.querySelector('.arena-ref-list .hm-cardrow') as HTMLElement | null;
+    assert.ok(row, '参考榜没画出来');
+    assert.ok(row.classList.contains('two-line'), '参考榜行改为两行形态');
+    const stats = statTexts(row);
+    assert.ok(
+      stats.some((s) => s.startsWith('arena.sampleLabel') && s.includes('2.4k')),
+      `样本没上行内：${stats.join(' | ')}`,
+    );
+    assert.ok(
+      stats.some((s) => s.startsWith('arena.refPickRate') && s.includes('48%')),
+      `选取率没上行内：${stats.join(' | ')}`,
+    );
+    assert.ok(
+      stats.some((s) => s.startsWith('arena.offeredLabel') && s.includes('9.8k')),
+      `提供样本没上行内：${stats.join(' | ')}`,
+    );
+    // 胜率仍在第一行的 .pct 槽
+    assert.match(row.querySelector('.pct')!.textContent ?? '', /54%/);
+  });
+});

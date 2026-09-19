@@ -1399,8 +1399,11 @@ export interface AppSettings {
   /* ───── 外观 / 皮肤（FINAL-SPEC v1.1 §7.5，全部扁平键：assertDataSettingsKnown 只认扁平） ───── */
   /** 当前主题预设 id；`custom:<slug>` 表示用户槽，故是 str 而非 enum */
   skinPreset: string;
-  /** 基底明暗；light 时 html[data-base="light"] 生效，悬浮层 alpha 由 JS 钳 ≥.55 */
-  skinBase: 'dark' | 'light';
+  /**
+   * 基底明暗；light 时 html[data-base="light"] 生效，悬浮层 alpha 由 JS 钳 ≥.55。
+   * `auto` = 跟随系统深浅色，由渲染层在注入 token 前解析成 dark / light。
+   */
+  skinBase: 'dark' | 'light' | 'auto';
   /** 背景：纯色或图片，二选一 */
   skinBgMode: 'color' | 'image';
   /** 纯色背景色（#rgb / #rrggbb / #rrggbbaa） */

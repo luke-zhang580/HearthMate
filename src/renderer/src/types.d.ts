@@ -218,8 +218,20 @@ interface MainApi {
     mode: 'normal' | 'underground',
   ): Promise<'ok' | 'unchanged' | 'notfound'>;
   setMatchNote(key: string, note: string): Promise<boolean>;
+  /** opts.filter 省略 = 全量导出，传入即按战绩页当前筛选（与分享图同口径）；includeArchived 勾选后导出件含已归档历史（D4） */
   exportMatchesCsv(opts?: {
-    /** D4：勾选后导出件含已归档历史 */
+    filter?: {
+      gameType?: string;
+      myClass?: string;
+      result?: string;
+      oppName?: string;
+      formatType?: string;
+      month?: string;
+      oppClass?: string;
+      note?: string;
+      coinPlay?: string;
+      duration?: string;
+    };
     includeArchived?: boolean;
   }): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
@@ -240,6 +252,28 @@ interface MainApi {
     cards: [number, number][];
     sideboards?: { card: number; owner: number; count: number }[];
   }): Promise<{ ok: boolean; code?: string; error?: string | null }>;
+  /**
+   * 组卡器载入已有卡组码（可含整段分享文本）；失败时 error 为原因。
+   * cards 带卡牌明细：渲染层没有按 dbfId 反查卡库的通道，卡库未就绪时
+   * cardId / name 为空串、cost 为 0，由调用方按 dbfId 降级显示。
+   */
+  decodeDeck(text: string): Promise<{
+    ok: boolean;
+    format?: number;
+    heroes?: number[];
+    heroClass?: string;
+    cards?: {
+      dbfId: number;
+      count: number;
+      cardId: string;
+      name: string;
+      cost: number;
+      rarity?: string;
+      cardClass?: string;
+    }[];
+    sideboards?: { card: number; owner: number; count: number }[];
+    error?: string | null;
+  }>;
   importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
   exportMatchReplay(key: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   searchCards(
@@ -265,7 +299,11 @@ interface MainApi {
     }[]
   >;
   heroDbfForClass(cardClass: string): Promise<{ ok: boolean; dbfId?: number; error?: string }>;
-  getDeckStats(deckCode: string): Promise<
+  /** deckName 给了就按「同名 ∪ 同牌表」聚合（U8）；省略时退回纯牌表匹配 */
+  getDeckStats(
+    deckCode: string,
+    deckName?: string,
+  ): Promise<
     | {
         ok: true;
         error: null;
@@ -279,6 +317,8 @@ interface MainApi {
           total: number;
           rate: number;
           byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
+          /** 有多少局是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
+          byNameCount: number;
         };
       }
     | { ok: false; error: string }
@@ -314,6 +354,8 @@ interface MainApi {
     restored?: string[];
     error?: string;
   }>;
+  /** 重跑 log.config 自检；`changed` 为真表示文件刚被改过，仍需重启炉石才生效 */
+  recheckLogConfig(): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

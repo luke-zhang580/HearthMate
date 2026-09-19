@@ -4,10 +4,9 @@
  * 这里只放 appMatches/ 自己用的东西；跨页共享的 toast / modal / tip 在 src/renderer/src/ui/。
  * 所有查询都返回可空值：独立面板窗与旧 HTML 可能缺节点，调用方一律跳过而不是抛。
  */
+import { svgIcon } from '../shared/dom.js';
 import { fmt } from '../shared/i18n.js';
 import { wrTone } from '../shared/format.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** 样本量阈值（§3.6）：<200 叠 ○ +「样本 n」，数值本身不变灰（§4.2） */
 export const SAMPLE_MIN = 200;
@@ -15,16 +14,8 @@ export const SAMPLE_MIN = 200;
 /** 语义形状（§3.8）：good ▲ / bad ▼ / neutral ● / unknown ? / sample ○ */
 export type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
 
-/** `<svg class="ic"><use href="#i-x"></use></svg>`；只用 icons.svg 里存在的 id */
-export function icon(name: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
-}
+/** 图标节点；单源：shared/dom.svgIcon */
+export const icon: (name: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /**
  * 按 §2.4 按钮结构建按钮：`<svg class="ic">` + `<span>` 文案槽。

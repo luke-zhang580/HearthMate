@@ -1,7 +1,9 @@
 import { initSharedState } from './shared/context.js';
-import { btnLabel, onAsync } from './shared/dom.js';
-import { t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
+import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
+import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
+import { sidebarStatusHsSlice } from './shared/statusFp.js';
+import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -50,7 +52,15 @@ import {
   renderBuilderStandardStaleHint,
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
-import { applySkinFromSettings, onSkinImageFailed, primeSkinFromCache } from './skin.js';
+import {
+  applySkinFromSettings,
+  onSkinImageFailed,
+  onSystemSchemeChange,
+  prefersLightScheme,
+  primeSkinFromCache,
+} from './skin.js';
+import { deepLink, initDeepLink } from './ui/deepLink.js';
+import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
 import {
@@ -58,7 +68,6 @@ import {
   renderSettings,
   bindSettingsEvents,
   bindPrivacyEvents,
-  revealSettingAnchor,
   clearRevealedSettingFolds,
 } from './appSettings.js';
 
@@ -76,18 +85,6 @@ let httpOverlayUrl: string | null = null;
 let httpOverlayUrlKey = '';
 /** 拉取序号：丢弃乱序返回的旧结果 */
 let httpOverlayUrlSeq = 0;
-
-/** 与 httpOverlay.maskedHttpOverlayUrl 同口径（renderer 不能 import main） */
-function maskedHttpOverlayUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    const token = parsed.searchParams.get('token') ?? '';
-    if (token) parsed.searchParams.set('token', `••••••${token.slice(-6)}`);
-    return parsed.toString();
-  } catch {
-    return '••••••';
-  }
-}
 
 /** 开关/端口/就绪态变化时经 IPC 重新拉取浏览器源地址（失败显示空） */
 function maybeRefetchHttpOverlayUrl(): void {
@@ -117,8 +114,11 @@ function maybeRefetchHttpOverlayUrl(): void {
 }
 
 /* ---------- 增量渲染基础设施（对齐悬浮层 scheduleRender 思路） ---------- */
-/** 状态页上次 DOM 重建的内容指纹；相同则跳过重建（其余标签页的指纹在各自模块内持有） */
-const lastFp = { status: '' };
+/**
+ * 状态页上次 DOM 重建的内容指纹（其余标签页的指纹在各自模块内持有）。
+ * `statusSidebar` 是它的子集口径：状态页不在前台时按这一份判重建（U6）。
+ */
+const lastFp = { status: '', statusSidebar: '' };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -132,14 +132,7 @@ function sceneLabel(raw?: string): string {
 function applyI18n(): void {
   document.documentElement.lang = state?.lang ?? 'zh-CN';
   document.title = t('app.title');
-  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
-    el.textContent = t(el.dataset.i18n!);
-  });
-  document
-    .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]')
-    .forEach((el) => {
-      el.placeholder = t(el.dataset.i18nPlaceholder!);
-    });
+  applyI18nAttrs(document);
   refreshCounterModesLabels();
   fillBuilderHeroSelect();
 }
@@ -309,8 +302,6 @@ function syncCounterModesUi(s: AppSettings): void {
 
 /* ---------- 六态 / 图标 / 深链（FINAL-SPEC §4.1–4.3） ---------- */
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
 /** 六态（§4.1）：状态类名单源，行类 / 胶囊 / 结论条共用 */
 type StateKind = 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown';
 const STATE_KINDS: readonly StateKind[] = ['ok', 'warn', 'err', 'info', 'sample', 'unknown'];
@@ -331,16 +322,8 @@ function stateKind(cls?: string): StateKind {
   return (STATE_KINDS as readonly string[]).includes(cls ?? '') ? (cls as StateKind) : 'info';
 }
 
-/** `<svg class="ic"><use href="#i-x"/></svg>`；只用 createElementNS，不拼 innerHTML（§2.4 / 铁律 4） */
-function mkIcon(iconId: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${iconId}`);
-  svg.append(use);
-  return svg;
-}
+/** 图标节点；单源：shared/dom.svgIcon */
+const mkIcon: (iconId: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /** 换掉既有 `<svg class="ic">` 里的 `<use href>`；节点缺失时静默跳过（旧 HTML / 独立面板窗） */
 function setIcon(svg: Element | null | undefined, iconId: string): void {
@@ -487,35 +470,6 @@ function activateTab(want: string): void {
   renderActivePanels();
 }
 
-/** 深链高亮（§4.3）：切页 → 展开折叠 → 滚到锚点 → 1.2s `.deeplink-hit` 渐隐 */
-const deeplinkTimers = new WeakMap<Element, number>();
-function deepLink(tab: string, anchor?: string): void {
-  activateTab(tab);
-  if (!anchor) return;
-  requestAnimationFrame(() => {
-    // 折在 <details> 里的设置行先展开；普通模式下还要摘掉整组的 .hidden，
-    // 否则 scrollIntoView 落在一个 display:none 的壳上、页面看着毫无反应（D3）
-    if (!revealSettingAnchor(anchor)) return;
-    const el = document.getElementById(anchor);
-    if (!el) return;
-    const hit = el.closest('.setting-row, .kv, .fold, .card') ?? el;
-    el.scrollIntoView({ block: 'center' });
-    const prev = deeplinkTimers.get(hit);
-    if (prev != null) window.clearTimeout(prev);
-    hit.classList.remove('deeplink-hit');
-    // 读一次布局强制回流：连点同一个深链时动画能重放
-    hit.getBoundingClientRect();
-    hit.classList.add('deeplink-hit');
-    deeplinkTimers.set(
-      hit,
-      window.setTimeout(() => {
-        deeplinkTimers.delete(hit);
-        hit.classList.remove('deeplink-hit');
-      }, 1200),
-    );
-  });
-}
-
 /** 悬浮层 notify 的 kind 收窄（IPC 来的是裸 string） */
 function toToastKind(kind: string): ToastKind {
   return (STATE_KINDS as readonly string[]).includes(kind) ? (kind as ToastKind) : 'info';
@@ -547,7 +501,9 @@ let lastSkinFp = '';
 function applySkinIfChanged(): void {
   if (!state) return;
   const s = state.settings;
-  const fp = SKIN_FP_KEYS.map((k) => String(s[k])).join('|');
+  // 系统深浅色进指纹：skinBase === 'auto' 时它就是实际生效的基底，设置键一个都没变
+  // 也必须重算 token（媒体查询只管 CSS，本仓库的颜色全是 JS 注入的）。
+  const fp = [...SKIN_FP_KEYS.map((k) => String(s[k])), prefersLightScheme()].join('|');
   if (fp === lastSkinFp) return;
   lastSkinFp = fp;
   applySkinFromSettings({ ...s, overlayOpacity: s.overlayOpacity });
@@ -579,10 +535,17 @@ async function writeSetting(patch: Partial<AppSettings>): Promise<boolean> {
 }
 
 /**
- * 「我已重启」：主进程的 logConfigChanged 只在启动时算一次，渲染层能做的是重新拉一次 state
- * 并强制重建状态页；仍未消失就按 warn 再说一遍「重启炉石后生效」。
+ * 「我已重启」：先让主进程重跑一次 log.config 自检，再拉 state 并强制重建状态页。
+ * 只拉 state 是不够的——logConfigChanged 原来只在主进程启动时算一次，玩家真重启了炉石
+ * 提示也不会变，得一路挂到下次重启 HearthMate。重算还顺带覆盖另一种情况：
+ * 炉石退出时把 log.config 写回旧内容，此时提示应当继续停在 warn。
  */
 async function recheckStatus(): Promise<void> {
+  try {
+    await api.recheckLogConfig();
+  } catch {
+    // 重算失败不挡住后面的刷新：下面的 getState 至少能把其它状态刷新一遍
+  }
   try {
     const next = await api.getState();
     if (!state || next.seq >= state.seq) state = next;
@@ -590,7 +553,9 @@ async function recheckStatus(): Promise<void> {
     toast('err', SAVE_FAILED());
     return;
   }
+  // 强制重建：两份指纹都要清，否则不在状态页时按子集判重会把这次刷新吃掉
   lastFp.status = '';
+  lastFp.statusSidebar = '';
   render();
   if (state?.hs.logConfigChanged) toast('warn', t('logConfig.changed'));
   else toast('ok', t('logConfig.ok'));
@@ -755,14 +720,14 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
   });
 }
 
+/** 引导档位分段的取值口径：`data-level`（其余分段用 `data-value`） */
+const uiModeLevel = (item: HTMLElement): string => item.dataset.level ?? '';
+
 /** 第 5 步 `.seg` 的选中态（CSS 认 aria-checked） */
 function syncUiModeSeg(): void {
   const seg = document.getElementById('onboard-ui-mode');
   if (!seg || !state) return;
-  const mode = state.settings.uiMode;
-  seg.querySelectorAll<HTMLElement>('.seg-item').forEach((item) => {
-    item.setAttribute('aria-checked', item.dataset.level === mode ? 'true' : 'false');
-  });
+  syncSeg(seg, state.settings.uiMode, uiModeLevel);
 }
 
 interface OnboardStep {
@@ -972,7 +937,7 @@ function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number
 
 function renderStatus(): void {
   if (!state) return;
-  const fp = contentFp({
+  const fpInput = {
     lang: state.lang,
     hs: state.hs,
     cardsDb: state.cardsDb,
@@ -1002,9 +967,20 @@ function renderStatus(): void {
     onboardingStep: state.settings.onboardingStep,
     uiMode: state.settings.uiMode,
     lastSeenVersion: state.settings.lastSeenVersion,
+  };
+  const fp = contentFp(fpInput);
+  // 状态页不在前台时，只有「侧栏摘要相关字段」变了才值得重建这 25 行
+  // （renderStatus 每帧都跑：侧栏胶囊 / 就绪进度 / 更新横幅都由它汇总，而胶囊的计数
+  //   是从状态页各行的 .kv 类名统计出来的，所以那些行必须先画对）。
+  const sidebarFp = contentFp({
+    ...fpInput,
+    hs: sidebarStatusHsSlice(state.hs),
+    session: null,
   });
-  if (fp === lastFp.status) return;
+  const onStatusTab = activeTab() === 'status';
+  if (onStatusTab ? fp === lastFp.status : sidebarFp === lastFp.statusSidebar) return;
   lastFp.status = fp;
+  lastFp.statusSidebar = sidebarFp;
   const hs = state.hs;
   if (hs.appVersion) $('#version').textContent = appVersionLabel(hs.appVersion);
 
@@ -1713,10 +1689,13 @@ function bindStatusEvents(): void {
 
 /** 就绪旅程：档位三选一 + 「不再显示」（§5.2） */
 function bindOnboardEvents(): void {
-  document.querySelectorAll<HTMLButtonElement>('#onboard-ui-mode .seg-item').forEach((item) => {
-    onAsync(item, 'click', async () => {
-      await applyUiMode(item.dataset.level ?? '', item);
-    });
+  const uiModeSeg = document.getElementById('onboard-ui-mode');
+  labelSeg(uiModeSeg, '.title');
+  bindSeg(uiModeSeg, {
+    value: uiModeLevel,
+    select: (level, item) => {
+      void applyUiMode(level, item as HTMLButtonElement);
+    },
   });
   document.getElementById('btn-onboard-dismiss')?.addEventListener('click', () => {
     document.getElementById('onboard-card')?.classList.add('hidden');
@@ -1742,8 +1721,14 @@ async function main(): Promise<void> {
   // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
   primeSkinFromCache();
   installTips();
+  // 深链的切页动作：activateTab 还要管滚动复位、懒加载重拉与按指纹补渲染
+  initDeepLink(activateTab);
   onSkinImageFailed(() => {
     toast('warn', t('skin.imageFailed'));
+  });
+  // 「基底 = 跟随系统」时，系统换深浅色不会带来任何 state 变化，只能自己听
+  onSystemSchemeChange(() => {
+    scheduleRender();
   });
   state = await api.getState();
   bindEvents();

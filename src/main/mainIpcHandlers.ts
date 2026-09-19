@@ -31,6 +31,7 @@ import {
   playedToDeckCards,
   preferredDeckstring,
 } from './deckstring';
+import { ensureHsLogConfig } from './mainBoot/bootEnv';
 import { normalizeLang } from './i18n';
 import { redactSettings } from './settingsSchema';
 import {
@@ -88,6 +89,7 @@ import {
   parseMatchKey,
   parseMatchNotePayload,
   parseIncludeArchived,
+  parseCsvExportOpts,
   parseMatchPageQuery,
   parseOverlayIgnore,
   parsePremium,
@@ -179,7 +181,7 @@ import {
   relatedCardsJsonPaths,
   writeFileAtomic,
 } from './fsSafe';
-import { matchRecordKey, matchesToCsv } from './stats';
+import { matchRecordKey, matchesFilter, matchesToCsv } from './stats';
 import { matchPageFilterOf, matchPagePayload } from './matchRecord';
 import { visibleMatchRecords } from './streamerMode';
 import { hsLogsDirKnown, resolveHsLogsDir } from './hsPath';
@@ -582,6 +584,41 @@ function registerDeckIpc(host: MainIpcHost): void {
     }
   });
 
+  handleIpc('decode-deck', (_e, raw: unknown) => {
+    // 允许粘贴整段分享文本：extractDeckstring 先把卡组码抠出来，再解码
+    const code = extractDeckstring(parseDeckText(raw));
+    if (!code) return ipcBadData();
+    let def;
+    try {
+      def = decodeDeckstring(code);
+    } catch (err) {
+      return ipcErr(ipcCaughtError(err));
+    }
+    // 卡牌明细在这里解析：渲染层只有 dbfId，没有按 dbfId 反查卡库的通道，
+    // 让它为一份 30 张的卡组再发 30 次 IPC 不合算。卡库没就绪时 card 为空，
+    // 渲染层照常按 dbfId 建草稿行（只是显示不出名字与费用）。
+    const cards = def.cards.map(([dbfId, count]) => {
+      const card = host.ctx.cardsDb.getByDbf(dbfId);
+      return {
+        dbfId,
+        count,
+        cardId: card?.id ?? '',
+        name: card?.name ?? '',
+        cost: card?.cost ?? 0,
+        ...(card?.rarity ? { rarity: card.rarity } : {}),
+        ...(card?.cardClass ? { cardClass: card.cardClass } : {}),
+      };
+    });
+    return {
+      ...ipcOk(),
+      format: def.format,
+      heroes: def.heroes,
+      heroClass: deckHeroClassFromDbf(def.heroes[0], (id) => host.ctx.cardsDb.getByDbf(id)),
+      cards,
+      sideboards: def.sideboards ?? [],
+    };
+  });
+
   handleIpc('import-opp-from-match', (_e, raw: unknown) => {
     const key = parseMatchKey(raw);
     const rec = host.ctx.matches.list().find((m) => matchRecordKey(m) === key);
@@ -634,7 +671,7 @@ function registerMatchIpc(host: MainIpcHost): void {
   handleIpc('get-deck-stats', (_e, raw: unknown) => {
     const q = parseDeckStatsQuery(raw);
     if (!q.deckCode) return ipcBadData();
-    return { ...ipcOk(), stats: host.ctx.matches.deckStats(q.deckCode) };
+    return { ...ipcOk(), stats: host.ctx.matches.deckStats(q.deckCode, q.deckName) };
   });
 
   handleIpc('set-match-note', (_e, payload: unknown) => {
@@ -774,6 +811,18 @@ function registerCardIpc(host: MainIpcHost): void {
 function registerShellIpc(host: MainIpcHost): void {
   handleIpc('overlay-set-ignore', (_e, ignore: boolean) => {
     applyOverlayIgnore(parseOverlayIgnore(ignore));
+  });
+
+  handleIpc('recheck-log-config', () => {
+    // 与启动期同一条路径：ensureHsLogConfig 会重读 log.config，被炉石写回旧内容时再改一次
+    // 并把 logConfigChanged 重新置位，此时提示仍应停留在 warn。
+    ensureHsLogConfig(host.ctx, host.smoke);
+    host.broadcast();
+    return {
+      ...ipcOk(),
+      changed: host.ctx.logConfigChanged,
+      error: host.ctx.logConfigError,
+    };
   });
 
   handleIpc('open-logs-dir', async () => {
@@ -1008,13 +1057,16 @@ function registerExportIpc(host: MainIpcHost): void {
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
   // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（host.buildState/get-matches 已脱敏）不同。
   handleIpc('export-matches-csv', async (_e, raw?: unknown) => {
+    const { filter, includeArchived } = parseCsvExportOpts(raw);
     try {
-      const includeArchived = parseIncludeArchived(raw);
       const opts = matchesCsvSaveDialogOpts();
       const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.allRecords({ includeArchived })));
+      const rows = host.ctx.matches
+        .allRecords({ includeArchived })
+        .filter((record) => matchesFilter(record, filter));
+      writeFileAtomic(filePath, matchesToCsv(rows));
       return ipcSavedPath(filePath);
     } catch (err) {
       console.warn('[export] csv', err);

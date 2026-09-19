@@ -12,6 +12,7 @@ import {
   ipcSenderIsMain,
   MAX_IPC_DECK_TEXT,
   MAX_IPC_FILTER_STR,
+  MAX_IPC_NAME,
   MAX_IPC_NOTE,
   MAX_IPC_PAGE_LIMIT,
   MAX_SHARE_IMAGE_CHARS,
@@ -324,7 +325,7 @@ function channelsWithRole(role: string): string[] {
     .sort();
 }
 
-test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（46 handle + 1 on）', () => {
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（48 handle + 1 on）', () => {
   const entries = Object.entries(POLICY);
   for (const [channel, policy] of entries) {
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
@@ -347,8 +348,8 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
   }
   // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
   // UI 升级（FINAL-SPEC v1.1）新增 7 条：皮肤文件面 4 + 悬浮层桥 3
-  // D4 归档可查新增 1 条：get-archive-summary；docs/12 整改新增 2 条：M1 export-diagnostics、M8 restore-data
-  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 46);
+  // D4 归档可查 +1（get-archive-summary）；M1/M8 +2（export-diagnostics、restore-data）；U4/U7 +2（recheck-log-config、decode-deck）
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 48);
   assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
 });
 
@@ -548,11 +549,29 @@ test('parseHeroClass / parseDeckStatsQuery：组卡职业与卡组统计入参',
   assert.equal(parseHeroClass('NEUTRAL'), '');
   assert.equal(parseHeroClass(''), '');
   assert.equal(parseHeroClass({ klass: 'PRIEST' }), 'PRIEST');
-  assert.deepEqual(parseDeckStatsQuery({ deckCode: '  AAEB  ' }), { deckCode: 'AAEB' });
-  assert.deepEqual(parseDeckStatsQuery('AAEB'), { deckCode: 'AAEB' });
-  assert.deepEqual(parseDeckStatsQuery(null), { deckCode: '' });
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: '  AAEB  ' }), {
+    deckCode: 'AAEB',
+    deckName: '',
+  });
+  // U8：卡组名进入入参，与 deckCode 同样 trim + 截断；字符串写法仍只给卡组码
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: 'AAEB', deckName: '  快攻猎  ' }), {
+    deckCode: 'AAEB',
+    deckName: '快攻猎',
+  });
+  assert.equal(
+    parseDeckStatsQuery({ deckCode: 'AAEB', deckName: 'x'.repeat(MAX_IPC_NAME + 50) }).deckName
+      .length,
+    MAX_IPC_NAME,
+  );
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: 'AAEB', deckName: { evil: 1 } }), {
+    deckCode: 'AAEB',
+    deckName: '',
+  });
+  assert.deepEqual(parseDeckStatsQuery('AAEB'), { deckCode: 'AAEB', deckName: '' });
+  assert.deepEqual(parseDeckStatsQuery(null), { deckCode: '', deckName: '' });
   assert.equal(applyIpcChannelArgs('hero-dbf-for-class', ['mage'])[0], 'MAGE');
   assert.deepEqual(applyIpcChannelArgs('get-deck-stats', [{ deckCode: ' X ' }])[0], {
     deckCode: 'X',
+    deckName: '',
   });
 });

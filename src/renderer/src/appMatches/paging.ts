@@ -29,7 +29,8 @@ export function bindMatchesMoreButton(): void {
     if (filteredMatches().length > st.matchesDisplayLimit) {
       st.matchesDisplayLimit += MATCH_DISPLAY_STEP;
       st.matchesRev++;
-      hooks.renderMatches();
+      // 只是多显示几条本地已有的记录：追加即可，不必把上万个节点重建一遍（U5）
+      hooks.growMatches();
       return;
     }
     if (!matchesCanLoadOlder(st.matchesCache.length, st.matchesTotal)) return;
@@ -61,7 +62,8 @@ export function bindMatchesMoreButton(): void {
       st.matchesTotal = matchesTotalFromPage(page.total, st.matchesCache.length);
       st.matchesDisplayLimit += MATCH_DISPLAY_STEP;
       st.matchesRev++;
-      hooks.renderMatches();
+      // 服务端翻页拿到的都是更早的对局，reverse 之后落在列表末尾：同样只追加（U5）
+      hooks.growMatches();
     } catch {
       // IPC 拒绝：toast + 行内双写，按钮保持可再点（R-07）
       toastErr(t('toast.loadMoreFailed'));

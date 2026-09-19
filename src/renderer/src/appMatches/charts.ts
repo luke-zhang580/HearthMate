@@ -61,7 +61,8 @@ function appendNoStats(container: HTMLElement): void {
   container.append(hint);
 }
 
-export function renderBarStats(
+/** 记录数组直出的横条榜（战绩页四宫格内部用） */
+function renderBarStats(
   container: HTMLElement,
   groups: Map<string, { result: string }[]>,
   labelOf: (k: string) => string,
@@ -79,7 +80,11 @@ export function renderBarStats(
   }
 }
 
-function renderBarSummary(
+/**
+ * 桶直出的横条榜（卡组库对阵分布也用它）：调用方手里已经是 { w, l, tied, total }，
+ * 不必先摊成 n 条假记录再数一遍——一套 2000 局的卡组会摊出 2000 个一次性对象。
+ */
+export function renderBarSummary(
   container: HTMLElement,
   groups: Record<string, MatchSummaryBucket>,
   labelOf: (key: string) => string,

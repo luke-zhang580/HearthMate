@@ -25,7 +25,16 @@ import {
   migrateV1toV2,
   readSettingsVersion,
 } from '../settingsMigrate';
+import { maskedHttpOverlayUrl } from '../httpOverlay';
 import {
+  SECRET_PLACEHOLDER as META_SECRET_PLACEHOLDER,
+  SETTING_ROWS,
+  hsPathShapeValid,
+  maskedHttpOverlayUrl as metaMaskedHttpOverlayUrl,
+} from '../../shared/settingsMeta';
+import { SKIN_SETTING_DEFAULTS } from '../../shared/skin';
+import {
+  SETTING_ENUM_VALUES,
   clampSettingNum,
   MAX_SETTING_NUM,
   MAX_SETTING_STR_LEN,
@@ -735,10 +744,12 @@ test('A-18：obsAllowRemote 设置项（默认 false）接通 ObsClient 的远�
   assert.equal(obsClientConfigFromSettings({ ...base, obsAllowRemote: true }).allowRemote, true);
 });
 
-test('A-18：设置页有 obsAllowRemote 开关（data-setting 声明式绑定）与双语文案', () => {
-  const html = fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/index.html'), 'utf8');
-  assert.match(html, /data-setting="obsAllowRemote"/);
-  assert.match(html, /data-i18n="settings\.obsAllowRemoteHint"/);
+test('A-18：设置页有 obsAllowRemote 开关（登记在 SETTING_ROWS 里）与双语文案', () => {
+  // 设置行不再手写在 index.html 里，改由 shared/settingsMeta.SETTING_ROWS 生成
+  const row = SETTING_ROWS.find((r) => r.key === 'obsAllowRemote');
+  assert.ok(row, 'SETTING_ROWS 里缺 obsAllowRemote 行');
+  assert.equal(row.control.kind, 'switch');
+  assert.equal(row.hintKey, 'settings.obsAllowRemoteHint');
   for (const locale of ['zh-CN', 'en-US']) {
     const dict = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, `../../../locales/${locale}.json`), 'utf8'),
@@ -872,4 +883,129 @@ test('P2-18：显式 set() 落盘失败仍然抛错并回滚（用户动作必�
   const store = new SettingsStore(file, defaultSettings('zh-CN'));
   assert.throws(() => store.set({ lang: 'en-US' }));
   assert.equal(store.all.lang, 'zh-CN', '写盘失败必须回滚内存');
+});
+
+/* ───────────── 渲染层与主进程的口径单源（docs/12 §1.3 第 6 条「双份并存与双写」） ───────────── */
+
+test('单源：SECRET_PLACEHOLDER / maskedHttpOverlayUrl / hsPath 形状都来自 shared/settingsMeta', () => {
+  // 同一个函数对象，不是「两份写法碰巧一致」——后者会在任一侧改动时静默漂移
+  assert.equal(SECRET_PLACEHOLDER, META_SECRET_PLACEHOLDER);
+  assert.equal(maskedHttpOverlayUrl, metaMaskedHttpOverlayUrl);
+});
+
+test('maskedHttpOverlayUrl：token 只留末 6 位；非法地址整段占位；无 token 原样', () => {
+  assert.equal(maskedHttpOverlayUrl('not-a-url'), SECRET_PLACEHOLDER);
+  assert.equal(maskedHttpOverlayUrl(''), SECRET_PLACEHOLDER);
+  const masked = maskedHttpOverlayUrl('http://127.0.0.1:9666/?token=abcdefghij');
+  assert.equal(masked, `http://127.0.0.1:9666/?token=${SECRET_PLACEHOLDER}efghij`);
+  assert.ok(!masked.includes('abcdefghij'));
+  // 占位符按原字符显示，不得被百分号编码成 %E2%80%A2（旧的 new URL 实现会）
+  assert.ok(!masked.includes('%E2%80%A2'));
+  assert.equal(
+    maskedHttpOverlayUrl('http://127.0.0.1:9666/deck'),
+    'http://127.0.0.1:9666/deck',
+    '没有 token 的地址原样返回',
+  );
+  // 其它 query 不受影响，token 在中间也认
+  assert.equal(
+    maskedHttpOverlayUrl('http://h/x?a=1&token=0123456789&b=2'),
+    `http://h/x?a=1&token=${SECRET_PLACEHOLDER}456789&b=2`,
+  );
+});
+
+test('hsPathShapeValid 与 sanitizeHsPath 同口径：空串合法，UNC / 相对路径不合法', () => {
+  for (const ok of ['', '  ', 'C:\\Games\\Hearthstone', 'd:/games/hs']) {
+    assert.equal(hsPathShapeValid(ok), true, ok);
+  }
+  for (const bad of ['\\\\server\\share', '//server/share', 'C:foo', 'Hearthstone', '/usr/local']) {
+    assert.equal(hsPathShapeValid(bad), false, bad);
+    assert.equal(sanitizeHsPath(bad), undefined, `sanitizeHsPath 必须一起拒 ${bad}`);
+  }
+  // 形状通过的也确实能过主进程那一层
+  assert.equal(sanitizeHsPath('C:\\Games\\Hearthstone'), 'C:\\Games\\Hearthstone');
+});
+
+test('单源：defaultSettings 的 12 个 skin* 键就是 shared/skin.SKIN_SETTING_DEFAULTS', () => {
+  const d = defaultSettings('zh-CN');
+  const keys = Object.keys(SKIN_SETTING_DEFAULTS) as (keyof typeof SKIN_SETTING_DEFAULTS)[];
+  assert.equal(keys.length, 12, '皮肤设置键数变了，两侧默认值表要一起改');
+  for (const key of keys) {
+    assert.equal(
+      (d as unknown as Record<string, unknown>)[key],
+      SKIN_SETTING_DEFAULTS[key],
+      `defaultSettings.${key} 与 SKIN_SETTING_DEFAULTS 不一致`,
+    );
+  }
+});
+
+/* ───────────── SETTING_ROWS ↔ SETTING_SCHEMA 一致性（schema→UI 生成的地基） ───────────── */
+
+test('SETTING_ROWS：每个键都在 SETTING_SCHEMA 里，控件形态与 kind 相称', () => {
+  const schema = SETTING_SCHEMA as unknown as Record<string, string>;
+  /** kind → 允许的控件形态 */
+  const ALLOWED: Record<string, readonly string[]> = {
+    bool: ['switch'],
+    num: ['range', 'number'],
+    str: ['text', 'secret', 'hotkey', 'select'],
+    enum: ['select', 'seg'],
+    color: ['color'],
+    path: ['image'],
+    json: ['text'],
+  };
+  let checked = 0;
+  for (const row of SETTING_ROWS) {
+    if (!row.key) continue; // 语言 / 底图按钮行不直接写某个键
+    checked += 1;
+    const kind = schema[row.key];
+    assert.ok(kind, `SETTING_ROWS 里的 ${row.key} 不是 AppSettings 的键`);
+    const allowed = ALLOWED[kind];
+    assert.ok(allowed, `${row.key} 的 kind=${kind} 还没登记允许的控件形态`);
+    assert.ok(
+      allowed.includes(row.control.kind),
+      `${row.key}（kind=${kind}）配了 ${row.control.kind} 控件`,
+    );
+  }
+  assert.ok(checked > 40, `只校验了 ${checked} 行，扫描不作数`);
+});
+
+test('SETTING_ROWS：数值行的 min/max 不超出 SETTING_NUM_RANGES（否则拖到头会被主进程钳回去）', () => {
+  let checked = 0;
+  for (const row of SETTING_ROWS) {
+    if (row.control.kind !== 'range' && row.control.kind !== 'number') continue;
+    const range = SETTING_NUM_RANGES[row.key as keyof typeof SETTING_NUM_RANGES];
+    assert.ok(range, `${row.key} 是数值控件但没有 SETTING_NUM_RANGES 条目`);
+    checked += 1;
+    assert.equal(row.control.min, range.min, `${row.key} 的 min 与主进程语义范围不一致`);
+    assert.equal(row.control.max, range.max, `${row.key} 的 max 与主进程语义范围不一致`);
+  }
+  assert.equal(checked, Object.keys(SETTING_NUM_RANGES).length - 2, '数值行数量变了');
+});
+
+test('SETTING_ROWS：枚举行的选项就是 SETTING_ENUM_VALUES（少一个 = 用户选不到那一档）', () => {
+  let checked = 0;
+  for (const row of SETTING_ROWS) {
+    if (row.control.kind !== 'select' && row.control.kind !== 'seg') continue;
+    const values = SETTING_ENUM_VALUES[row.key as keyof typeof SETTING_ENUM_VALUES];
+    if (!values) continue; // constructedRank 之类是 str kind，取值由 cloudSlices 校验
+    checked += 1;
+    assert.deepEqual(
+      row.control.options.map((o) => o.value),
+      [...values],
+      `${row.key} 的选项与 SETTING_ENUM_VALUES 不一致`,
+    );
+  }
+  assert.ok(checked >= 5, `只校验了 ${checked} 个枚举行，扫描不作数`);
+});
+
+test('SETTING_ROWS：同组的行必须连续（数组顺序就是页面顺序，生成器按组切片）', () => {
+  const seen = new Set<string>();
+  let prev = '';
+  for (const row of SETTING_ROWS) {
+    if (row.group !== prev) {
+      assert.equal(seen.has(row.group), false, `${row.group} 组的行被别的组隔开了`);
+      seen.add(row.group);
+      prev = row.group;
+    }
+  }
+  assert.ok(seen.size >= 5, `只扫到 ${seen.size} 个组，扫描不作数`);
 });

@@ -266,3 +266,28 @@ test('preload：setSetting 不做键过滤（主窗口是全量设置面，过�
     { channel: 'set-setting', args: [{ obsPassword: 'secret', overlayPosX: 1 }] },
   ]);
 });
+
+test('preload：recheckLogConfig 走 recheck-log-config 通道（U4）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'recheckLogConfig');
+  assert.deepEqual(b.invokes, [{ channel: 'recheck-log-config', args: [] }]);
+});
+
+test('preload：exportMatchesCsv 原样转发筛选；无参调用不得凭空造一个空筛选（U3）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'exportMatchesCsv', {
+    filter: { gameType: 'GT_RANKED', result: 'WON' },
+  });
+  await call<Promise<unknown>>(b, 'exportMatchesCsv');
+  assert.deepEqual(b.invokes, [
+    { channel: 'export-matches-csv', args: [{ filter: { gameType: 'GT_RANKED', result: 'WON' } }] },
+    // 无参调用要真的不带参：主进程据此走「全量导出」而不是「空筛选对象」
+    { channel: 'export-matches-csv', args: [undefined] },
+  ]);
+});
+
+test('preload：decodeDeck 走 decode-deck 通道并原样送文本（U7）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'decodeDeck', 'AAECAQ==');
+  assert.deepEqual(b.invokes, [{ channel: 'decode-deck', args: ['AAECAQ=='] }]);
+});

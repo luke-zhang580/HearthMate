@@ -10,32 +10,27 @@ import {
   beginMatchSummaryReq,
   facetOptions,
   matchDurationBucket,
+  matchMonthKey,
+  matchUiRecordKey,
+  matchWlOf,
   matchOppNameHits,
   settleMatchSummaryReq,
 } from '../../../shared/matches.js';
 import { host, st, hooks } from './state.js';
 
 /** 与 matchRecord.matchWlOf 同口径 */
-export function wlOf(recs: { result: string }[]): {
+/** 口径单源：src/shared/matches.matchWlOf（主进程 stats 与本页共用一份） */
+export const wlOf: (recs: readonly { result: string }[]) => {
   w: number;
   l: number;
   tied: number;
   decided: number;
   total: number;
   rate: number;
-} {
-  const w = recs.filter((m) => m.result === 'WON').length;
-  const l = recs.filter((m) => m.result === 'LOST').length;
-  const tied = recs.filter((m) => m.result === 'TIED').length;
-  const total = recs.length;
-  const decided = w + l;
-  return { w, l, tied, decided, total, rate: decided ? Math.round((w / decided) * 100) : 0 };
-}
+} = matchWlOf;
 
-/** 与 matchRecord.matchUiRecordKey 同口径（不是 stats.matchRecordKey） */
-export function matchRecordKey(record: MatchRecord): string {
-  return record.recordKey ?? (record.sourceKey ? `source:${record.sourceKey}` : `ts:${record.ts}`);
-}
+/** 口径单源：src/shared/matches.matchUiRecordKey（不是 stats.matchRecordKey） */
+export const matchRecordKey: (record: MatchRecord) => string = matchUiRecordKey;
 
 export function matchOppNameQuery(): string {
   return (host.$('#match-filter-opp') as HTMLInputElement | null)?.value.trim() ?? '';
@@ -270,8 +265,5 @@ export function refreshMatchFilters(): void {
   }
 }
 
-/** ts → YYYY-MM（本地时区；与 matchRecord.matchMonthKey 同口径） */
-export function monthKey(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
+/** 口径单源：src/shared/matches.matchMonthKey */
+export const monthKey: (ts: number) => string = matchMonthKey;

@@ -14,6 +14,7 @@
  * 回退开关：`legacyTooltips`（localStorage `hm.tip.legacy` = 'true'）时完全不接管，
  * 界面退回原生 title（§9.5）。
  */
+import { svgIcon } from '../shared/dom.js';
 
 const SHOW_DELAY_MS = 350;
 const EDGE = 8;
@@ -40,15 +41,8 @@ function ensureEl(): HTMLElement | null {
   return tipEl;
 }
 
-function icon(name: string): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'ic sm');
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
-}
+/** tooltip 里的小图标；实现单源：shared/dom.svgIcon */
+const icon = (name: string): SVGSVGElement => svgIcon(name, 'ic sm');
 
 /** 安全解析 data-tip-kv / data-tip-legend：坏 JSON 当没写，不抛 */
 function pairs(raw: string | null): [string, string][] {

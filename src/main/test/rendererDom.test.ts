@@ -15,6 +15,7 @@ import type {
   HTMLButtonElement,
   HTMLElement,
   HTMLImageElement,
+  HTMLInputElement,
   HTMLSelectElement,
 } from 'happy-dom';
 import { importRenderer, withDom } from './fixtures/dom';
@@ -58,6 +59,75 @@ interface ToastModule {
 
 const loadDom = (): Promise<DomModule> => importRenderer<DomModule>('shared/dom.js');
 const loadToast = (): Promise<ToastModule> => importRenderer<ToastModule>('ui/toast.js');
+
+/** `.test-dist/renderer/js/shared/i18n.js` 的消费面 */
+interface I18nModule {
+  applyI18nAttrs(root?: unknown): void;
+}
+
+/** `.test-dist/renderer/js/shared/context.js` 的消费面 */
+interface ContextModule {
+  initSharedState(getter: () => unknown): void;
+}
+
+/* ───────────────────────── shared/i18n.ts ───────────────────────── */
+
+test('applyI18nAttrs：四种标记各写各的属性，切语言后重跑会覆盖旧值', async () => {
+  await withDom(
+    '<button id="b" data-i18n-aria="a11y.langSwitch" data-i18n-tip="a11y.langSwitch"></button>' +
+      '<span id="s" data-i18n="nav.status"></span>' +
+      '<input id="i" data-i18n-placeholder="settings.searchPh" />',
+    async ({ byId }) => {
+      // 不能用 fresh：fresh 出来的 i18n 仍会 import 缓存里的 context，注入就落不到同一个模块上
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      const { applyI18nAttrs } = await importRenderer<I18nModule>('shared/i18n.js');
+      let dict: Record<string, string> = {
+        'a11y.langSwitch': '切换语言',
+        'nav.status': '状态',
+        'settings.searchPh': '过滤设置项',
+      };
+      ctx.initSharedState(() => ({ i18n: dict }));
+
+      applyI18nAttrs();
+      const btn = byId('b');
+      assert.equal(btn.getAttribute('aria-label'), '切换语言');
+      assert.equal(btn.getAttribute('data-tip'), '切换语言');
+      assert.equal(byId('s').textContent, '状态');
+      assert.equal(byId<HTMLInputElement>('i').placeholder, '过滤设置项');
+
+      dict = {
+        'a11y.langSwitch': 'Switch language',
+        'nav.status': 'Status',
+        'settings.searchPh': 'Filter settings',
+      };
+      applyI18nAttrs();
+      assert.equal(
+        btn.getAttribute('aria-label'),
+        'Switch language',
+        '切语言后 aria-label 必须跟着变',
+      );
+      assert.equal(btn.getAttribute('data-tip'), 'Switch language');
+      assert.equal(byId('s').textContent, 'Status');
+      assert.equal(byId<HTMLInputElement>('i').placeholder, 'Filter settings');
+    },
+  );
+});
+
+test('applyI18nAttrs：可只作用于子树，树外节点不动', async () => {
+  await withDom(
+    '<div id="in"><span id="a" data-i18n="nav.status"></span></div>' +
+      '<span id="b" data-i18n="nav.status">原样</span>',
+    async ({ byId }) => {
+      // 不能用 fresh：fresh 出来的 i18n 仍会 import 缓存里的 context，注入就落不到同一个模块上
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      const { applyI18nAttrs } = await importRenderer<I18nModule>('shared/i18n.js');
+      ctx.initSharedState(() => ({ i18n: { 'nav.status': '状态' } }));
+      applyI18nAttrs(byId('in'));
+      assert.equal(byId('a').textContent, '状态');
+      assert.equal(byId('b').textContent, '原样');
+    },
+  );
+});
 
 /* ───────────────────────── shared/dom.ts ───────────────────────── */
 
@@ -291,4 +361,153 @@ test('setButtonLoading：切 loading 态时禁用按钮并锁宽，恢复时清�
     assert.equal(btn.disabled, false);
     assert.equal(btn.style.minWidth, '');
   });
+});
+
+/* ───────────────────────── appMatches/charts.ts ───────────────────────── */
+
+/** `.test-dist/renderer/js/appMatches/charts.js` 的消费面 */
+interface ChartsModule {
+  renderBarSummary(
+    container: HTMLElement,
+    groups: Record<string, { w: number; l: number; tied: number; total: number }>,
+    labelOf: (key: string) => string,
+  ): void;
+}
+
+test('renderBarSummary：桶直出横条榜，按样本量降序，胜率按 w/(w+l)（U6）', async () => {
+  await withDom('<div id="bars"></div>', async ({ byId }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({ i18n: {} }));
+    const { renderBarSummary } = await importRenderer<ChartsModule>('appMatches/charts.js');
+    const host = byId('bars');
+
+    renderBarSummary(
+      host,
+      {
+        MAGE: { w: 3, l: 1, tied: 0, total: 4 },
+        DRUID: { w: 5, l: 5, tied: 2, total: 12 },
+        _: { w: 0, l: 0, tied: 1, total: 1 },
+      },
+      (k) => k,
+    );
+    const rows = [...host.querySelectorAll('.bar-row')];
+    assert.deepEqual(
+      rows.map((r) => r.querySelector('.bar-label')?.textContent),
+      ['DRUID', 'MAGE', '_'],
+      '按 total 降序',
+    );
+    // 平局不进分母：DRUID 12 局里 2 平，胜率仍是 5/10 = 50%
+    assert.equal(
+      (rows[0]!.querySelector('.bar-fill') as unknown as HTMLElement).style.width,
+      '50%',
+    );
+    assert.equal(
+      (rows[1]!.querySelector('.bar-fill') as unknown as HTMLElement).style.width,
+      '75%',
+    );
+    // 全平：分母为 0 时按 0% 而不是 NaN
+    assert.equal((rows[2]!.querySelector('.bar-fill') as unknown as HTMLElement).style.width, '0%');
+  });
+});
+
+test('renderBarSummary：空分组给出「无统计」占位而不是空容器', async () => {
+  await withDom('<div id="bars"><span>旧内容</span></div>', async ({ byId }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({ i18n: {} }));
+    const { renderBarSummary } = await importRenderer<ChartsModule>('appMatches/charts.js');
+    const host = byId('bars');
+    renderBarSummary(host, {}, (k) => k);
+    assert.equal(host.querySelectorAll('.bar-row').length, 0);
+    assert.ok(host.textContent?.trim(), '空态也要有文案');
+  });
+});
+
+/* ───────────────────────── shared/statusFp.ts ───────────────────────── */
+
+/** `.test-dist/renderer/js/shared/statusFp.js` 的消费面 */
+interface StatusFpModule {
+  sidebarStatusHsSlice(hs: Record<string, unknown>): Record<string, unknown>;
+}
+
+test('sidebarStatusHsSlice：抖动字段被切掉，结论字段一个不少（U6）', async () => {
+  const { sidebarStatusHsSlice } = await importRenderer<StatusFpModule>('shared/statusFp.js');
+  const hs = {
+    hsPath: 'C:/HS',
+    logsDir: 'C:/HS/Logs',
+    processRunning: true,
+    logConfigChanged: false,
+    obsConnected: true,
+    storeIssues: [],
+    updateAvailable: '0.9.2',
+    scene: 'HUB',
+    memReader: {
+      attached: true,
+      error: undefined,
+      offsetsSuspect: false,
+      scene: 12,
+      rank: '传说 300',
+      bgRating: 8123,
+      arenaDeckFrameStats: { 'run/nonEmpty/scene10': { frames: 120 } },
+    },
+  };
+  const slice = sidebarStatusHsSlice(hs) as Record<string, unknown>;
+
+  // 结论字段原样保留
+  for (const key of [
+    'hsPath',
+    'logsDir',
+    'processRunning',
+    'logConfigChanged',
+    'obsConnected',
+    'storeIssues',
+    'updateAvailable',
+  ]) {
+    assert.deepEqual(slice[key], (hs as Record<string, unknown>)[key], `${key} 不该被切掉`);
+  }
+  assert.equal('scene' in slice, false, '场景只写正文，不进侧栏口径');
+  assert.deepEqual(slice.memReader, { attached: true, error: undefined, offsetsSuspect: false });
+
+  // 只有抖动字段变化时，切片必须一模一样（这是 U6 想省掉的那一类重建）
+  const jittered = {
+    ...hs,
+    scene: 'GAMEPLAY',
+    memReader: {
+      ...hs.memReader,
+      scene: 13,
+      bgRating: 8140,
+      arenaDeckFrameStats: { 'run/nonEmpty/scene10': { frames: 180 } },
+    },
+  };
+  assert.equal(JSON.stringify(sidebarStatusHsSlice(jittered)), JSON.stringify(slice));
+
+  // 结论变了就必须体现出来
+  const suspect = { ...hs, memReader: { ...hs.memReader, offsetsSuspect: true } };
+  assert.notEqual(JSON.stringify(sidebarStatusHsSlice(suspect)), JSON.stringify(slice));
+  const detached = { ...hs, hsPath: undefined };
+  assert.notEqual(JSON.stringify(sidebarStatusHsSlice(detached)), JSON.stringify(slice));
+  assert.deepEqual(sidebarStatusHsSlice({ ...hs, memReader: undefined }).memReader, null);
+});
+
+/* ───────────────────────── appMatches/filters.ts ───────────────────────── */
+
+/** `.test-dist/renderer/js/appMatches/filters.js` 的消费面 */
+interface FiltersModule {
+  wlOf: unknown;
+  matchRecordKey: unknown;
+  monthKey: unknown;
+}
+
+test('战绩口径不再双写：wlOf / matchRecordKey / monthKey 就是 shared/matches 的那三个函数', async () => {
+  const filters = await importRenderer<FiltersModule>('appMatches/filters.js');
+  const shared = (await importRenderer<Record<string, unknown>>(
+    '../../shared/matches.js',
+  )) as unknown as {
+    matchWlOf: unknown;
+    matchUiRecordKey: unknown;
+    matchMonthKey: unknown;
+  };
+  // 断言同一个函数对象：值相等只说明「两份写法碰巧一致」，改一侧就会静默漂移
+  assert.equal(filters.wlOf, shared.matchWlOf);
+  assert.equal(filters.matchRecordKey, shared.matchUiRecordKey);
+  assert.equal(filters.monthKey, shared.matchMonthKey);
 });

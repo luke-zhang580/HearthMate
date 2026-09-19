@@ -2,7 +2,7 @@
  * 主窗设置页。
  */
 import { currentState as liveState } from './shared/context.js';
-import { btnLabel, onAsync } from './shared/dom.js';
+import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
 import { t, tOr, fmt, fmtOr } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
@@ -19,20 +19,25 @@ import {
 import { confirmByKey, confirmModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { setTip } from './ui/tip.js';
-import { applySkinFromSettings, clearSkin, onSkinImageFailed } from './skin.js';
+import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
+import { applySkinFromSettings, clearSkin, onSkinImageFailed, prefersLightScheme } from './skin.js';
 import type { SkinApplyInput } from './skin.js';
 import {
   classColor,
   deriveSimple,
   presetSkin,
   resolveColor,
+  resolveSkinBase,
   validateSkin,
   DEFAULT_SKIN,
   PRESET_IDS,
+  SKIN_SETTING_DEFAULTS,
   SKIN_PRESETS,
 } from '../../shared/skin.js';
 import type { PresetId, SkinJson } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
+import { hsPathShapeValid } from '../../shared/settingsMeta.js';
+import { fillAllSettingRows } from './settingsRows.js';
 import {
   UI_MODE_SHOW_KEYS,
   uiModeCounterModes,
@@ -333,6 +338,8 @@ async function runClearMatches(): Promise<void> {
 }
 
 export function bindSettingsEvents(): void {
+  // 绑定发生在第一次 renderSettings 之前，行必须先生成出来，否则这里全是 null
+  fillAllSettingRows();
   // 启动期断言：每个 data-setting 必须命中设置 schema 已知键（拼错即抛，防静默失效）
   if (liveState()) assertDataSettingsKnown(liveState()!.settings);
 
@@ -471,6 +478,8 @@ export function writeSetting(key: string, value: unknown): void {
 }
 
 function ensureSettingsChrome(): void {
+  // 行先落地：普通模式搬行、依赖灰显、深链、搜索过滤全按 id / 选择器找节点（fill 自身幂等）
+  fillAllSettingRows();
   if (settingsChromeReady) return;
   const card = document.querySelector('.card.settings');
   if (!card) return;
@@ -837,6 +846,8 @@ export function bindSecretInput(input: HTMLInputElement, key: string): void {
 
 /** 隐私域：主播模式开关。开启必须本地 fail-close——先清 DOM/缓存，再等主进程持久化与脱敏快照 */
 export function bindPrivacyEvents(): void {
+  // 与 bindSettingsEvents 同理：行由 SETTING_ROWS 生成，不先落地这里就是 null（fill 幂等）
+  fillAllSettingRows();
   const input = ui.$('#set-streamer-mode') as HTMLInputElement;
   input.addEventListener('change', () => {
     const checked = input.checked;
@@ -904,18 +915,8 @@ export function bindPrivacyEvents(): void {
 
 /* ═══════════════════ 通用小件（图标 / 保存点 / 行内错误） ═══════════════════ */
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/** 图标节点：一律 `<svg><use href="#i-x">`，不拼 innerHTML、不用字符当图标（§2.4 / §4.4） */
-function icon(name: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
-}
+/** 图标节点；单源：shared/dom.svgIcon */
+const icon: (name: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /** 行内定位小件：新 DOM 缺失时一律返回 null，调用方直接跳过（旧 HTML / 独立面板窗） */
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
@@ -973,17 +974,6 @@ function setRowError(anchor: HTMLElement | null, text: string): void {
     row.append(msg);
   }
   msg.replaceChildren(icon('i-err-f'), document.createTextNode(text));
-}
-
-/** `.seg` 单选同步：aria-checked + `.on` + roving tabindex */
-function syncSeg(seg: HTMLElement | null, value: string): void {
-  if (!seg) return;
-  seg.querySelectorAll<HTMLElement>('[data-value]').forEach((item) => {
-    const on = item.dataset.value === value;
-    item.setAttribute('aria-checked', String(on));
-    item.classList.toggle('on', on);
-    item.tabIndex = on ? 0 : -1;
-  });
 }
 
 /* ═══════════════════ 批量写回（预设 / 信息量档位 / 全部重置） ═══════════════════ */
@@ -1093,26 +1083,15 @@ const SKIN_KEYS = [
   'skinAdvancedJson',
 ] as const;
 
-/** 12 个 skin* 键的出厂值（与主进程 defaultSettings 同值；渲染层不 import main） */
-const SKIN_DEFAULTS: Pick<AppSettings, (typeof SKIN_KEYS)[number]> = {
-  skinPreset: 'slate',
-  skinBase: 'dark',
-  skinBgMode: 'color',
-  skinBgColor: '#151517',
-  skinBgImage: '',
-  skinBgMask: 0.55,
-  skinBgBlur: 6,
-  skinBgFit: 'cover',
-  skinAccent: '#3b8de0',
-  skinClassScheme: 'wow',
-  skinSemanticScheme: 'default',
-  skinAdvancedJson: '{}',
-};
+/** 12 个 skin* 键的出厂值。单源：shared/skin.SKIN_SETTING_DEFAULTS（主进程 defaultSettings 吃同一份） */
+const SKIN_DEFAULTS: Pick<AppSettings, (typeof SKIN_KEYS)[number]> = SKIN_SETTING_DEFAULTS;
 
 function skinInput(s: AppSettings): SkinApplyInput {
   return {
     skinPreset: s.skinPreset,
-    skinBase: s.skinBase,
+    // `auto` 在入口就落档：预设缩略图与 `.skin-preview` 直接吃 deriveSimple，
+    // 不经渲染层注入点，不在这里解析就会一律按深色画。resolveSkinBase 幂等，重复解析无害。
+    skinBase: resolveSkinBase(s.skinBase, prefersLightScheme()),
     skinBgMode: s.skinBgMode,
     skinBgColor: s.skinBgColor,
     skinBgImage: s.skinBgImage,
@@ -1190,9 +1169,15 @@ function presetLabel(id: string): { name: string; desc: string } {
   };
 }
 
-function box(css: string): HTMLElement {
+/**
+ * 预览 / 缩略图里的一个色块。
+ * 几何与配色都在 main.css 的 `.skin-prev-*` / `.skin-thumb-*`；真正随皮肤变的颜色
+ * （边框、职业色）经 CSS 变量传进来，不再把整条 cssText 写在 TS 里。
+ */
+function box(className: string, vars?: Record<string, string>): HTMLElement {
   const el = document.createElement('span');
-  el.style.cssText = css;
+  el.className = className;
+  for (const [k, v] of Object.entries(vars ?? {})) el.style.setProperty(k, v);
   return el;
 }
 
@@ -1204,49 +1189,36 @@ function paintThumb(thumb: HTMLElement, skin: SkinJson): void {
   const elevated = resolveColor(skin.surface.elevatedColor, base, bg);
   const line = resolveColor(skin.surface.line, base, 'rgba(255,255,255,.08)');
   const accent = resolveColor(skin.accent.color, base, SKIN_DEFAULTS.skinAccent);
-  thumb.style.display = 'block';
   thumb.style.setProperty('--p-base', bg);
   thumb.style.setProperty('--hm-base', bg);
   thumb.style.setProperty('--hm-base-sidebar', side);
   thumb.style.setProperty('--hm-base-elevated', elevated);
   thumb.style.setProperty('--hm-accent', accent);
+  // 随皮肤变的两个量经变量传给 CSS：描边色、职业色条
+  thumb.style.setProperty('--p-line', line);
+  thumb.style.setProperty('--p-overlay', `rgb(${skin.overlay.surfaceRgb} / .92)`);
+  thumb.style.setProperty('--p-klass', classColor('MAGE', skin.semantic.classScheme, base));
   thumb.replaceChildren(
-    box('position:absolute;left:0;top:0;width:34%;height:100%;background:var(--hm-base-sidebar)'),
-    box(
-      `position:absolute;left:40%;top:12%;width:24%;height:28%;border-radius:4px;background:var(--hm-base-elevated);border:1px solid ${line}`,
-    ),
-    box(
-      `position:absolute;right:6%;top:12%;width:26%;height:72%;border-radius:6px;background:rgb(${skin.overlay.surfaceRgb} / .92);border:1px solid ${line}`,
-    ),
-    box(
-      `position:absolute;left:40%;top:50%;width:24%;height:3px;border-radius:2px;background:${classColor(
-        'MAGE',
-        skin.semantic.classScheme,
-        base,
-      )}`,
-    ),
-    box(
-      'position:absolute;left:40%;top:62%;width:10px;height:10px;border-radius:50%;background:var(--hm-accent)',
-    ),
+    box('skin-thumb-sidebar'),
+    box('skin-thumb-card'),
+    box('skin-thumb-panel'),
+    box('skin-thumb-klass'),
+    box('skin-thumb-dot'),
   );
 }
 
 function cardShell(name: string, desc: string): { card: HTMLButtonElement; thumb: HTMLElement } {
   const card = document.createElement('button');
   card.type = 'button';
+  // 用 <button> 拿键盘可达性；UA 按钮外观由 main.css 的 .skin-card 清掉
   card.className = 'skin-card';
-  // 用 <button> 拿键盘可达性；UA 按钮外观在这里清掉（CSS 只给 .skin-card 排版）
-  card.style.cssText =
-    'background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left';
   const thumb = document.createElement('span');
   thumb.className = 'thumb';
   const nameEl = document.createElement('span');
   nameEl.className = 'name';
-  nameEl.style.display = 'block';
   nameEl.textContent = name;
   const descEl = document.createElement('span');
   descEl.className = 'desc';
-  descEl.style.display = 'block';
   descEl.textContent = desc;
   card.append(thumb, nameEl, descEl);
   return { card, thumb };
@@ -1338,46 +1310,22 @@ function renderPresetGallery(s: AppSettings): void {
 function renderSkinPreview(): void {
   const host = byId('skin-preview');
   if (!host) return;
-  const wrap = box('position:relative;width:100%;height:100%;background:var(--hm-base)');
-  const card = box(
-    'position:absolute;left:8px;top:8px;width:120px;height:124px;box-sizing:border-box;padding:8px;' +
-      'border-radius:var(--hm-radius-lg);background:var(--hm-base-elevated);border:1px solid var(--hm-line)',
-  );
+  const wrap = box('skin-prev-wrap');
+  const card = box('skin-prev-card');
   card.append(
-    box('display:block;width:58px;height:8px;border-radius:3px;background:var(--hm-text-2)'),
-    box(
-      'display:block;margin-top:8px;width:44px;height:14px;border-radius:var(--hm-radius-sm);' +
-        'background:var(--hm-accent-soft);border:1px solid var(--hm-accent-line)',
-    ),
-    box(
-      'display:block;margin-top:10px;width:100%;height:6px;border-radius:3px;background:var(--hm-line-strong)',
-    ),
-    box(
-      'display:block;margin-top:6px;width:80%;height:6px;border-radius:3px;background:var(--hm-line-strong)',
-    ),
-    box(
-      'display:block;margin-top:6px;width:64%;height:6px;border-radius:3px;background:var(--hm-line)',
-    ),
+    box('skin-prev-title'),
+    box('skin-prev-chip'),
+    box('skin-prev-line skin-prev-line-1'),
+    box('skin-prev-line skin-prev-line-2'),
+    box('skin-prev-line skin-prev-line-3'),
   );
-  const panel = box(
-    'position:absolute;right:8px;top:8px;width:96px;height:124px;box-sizing:border-box;padding:6px;' +
-      'border-radius:var(--hm-radius-panel);border:1px solid var(--hm-line-strong);' +
-      'background:rgb(var(--hm-surface-rgb) / var(--panel-alpha, .94))',
-  );
+  const panel = box('skin-prev-panel');
   panel.append(
-    box('display:block;width:52px;height:7px;border-radius:3px;background:var(--hm-accent)'),
-    box(
-      'display:block;margin-top:7px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
-    ),
-    box(
-      'display:block;margin-top:4px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
-    ),
-    box(
-      'display:block;margin-top:4px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
-    ),
-    box(
-      'display:block;margin-top:8px;width:40%;height:6px;border-radius:3px;background:var(--hm-ok)',
-    ),
+    box('skin-prev-panel-title'),
+    box('skin-prev-row'),
+    box('skin-prev-row'),
+    box('skin-prev-row'),
+    box('skin-prev-ok'),
   );
   wrap.append(card, panel);
   host.replaceChildren(wrap);
@@ -1395,9 +1343,9 @@ function syncAppearanceUi(s: AppSettings): void {
   const thumb = byId('skin-bg-thumb');
   if (thumb) {
     const src = s.skinBgImage.replace(/["\\\n\r]/g, '');
-    thumb.style.cssText = src
-      ? `display:inline-block;width:48px;height:30px;border-radius:4px;border:1px solid var(--hm-line);background:center/cover no-repeat url("${src}")`
-      : 'display:none';
+    // 尺寸与描边在 main.css 的 .skin-bg-thumb；这里只喂「哪张图」这一个动态量
+    thumb.classList.toggle('has-image', !!src);
+    thumb.style.backgroundImage = src ? `url("${src}")` : '';
   }
   const remove = byId<HTMLButtonElement>('btn-skin-bg-remove');
   if (remove && s.skinBgMode === 'image') remove.disabled = !s.skinBgImage;
@@ -1621,17 +1569,14 @@ function bindAppearanceEvents(): void {
 /** 外观组的两个 `.seg`：写枚举键 + 同步 aria-checked + 即时换肤 */
 function bindSkinSeg(id: string, key: 'skinBase' | 'skinBgMode'): void {
   const seg = byId(id);
-  if (!seg || seg.dataset.bound) return;
-  seg.dataset.bound = '1';
-  seg.addEventListener('click', (e) => {
-    const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
-    if (!item || !seg.contains(item)) return;
-    const value = item.dataset.value ?? '';
-    if (!value) return;
-    syncSeg(seg, value);
-    writeSetting(key, value);
-    const s = liveState()?.settings;
-    if (s) applyLiveSkin({ ...s, [key]: value } as AppSettings);
+  labelSeg(seg);
+  bindSeg(seg, {
+    select: (value) => {
+      syncSeg(seg, value);
+      writeSetting(key, value);
+      const s = liveState()?.settings;
+      if (s) applyLiveSkin({ ...s, [key]: value } as AppSettings);
+    },
   });
 }
 
@@ -1786,8 +1731,8 @@ function bindHotkeyCapture(): void {
       const el = byId<HTMLInputElement>(btn.dataset.hotkeyClear ?? '');
       const key = el?.dataset.setting;
       if (!el || !key) return;
-      el.value = '';
-      writeSetting(key as keyof AppSettings, '');
+      // 与捕获框里的 Backspace 同一条确认路径：清掉唯一的键盘通道前先问一句
+      void confirmHotkeyClear(el, key as keyof AppSettings);
     });
   });
 }
@@ -1820,9 +1765,8 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
         return;
       }
       if (e.key === 'Backspace' || e.key === 'Delete') {
-        input.value = '';
-        writeSetting(settingKey, '');
         stop();
+        void confirmHotkeyClear(input, settingKey);
         return;
       }
       const accel = accelFromEvent(e);
@@ -1833,6 +1777,23 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
       input.blur();
     });
   }
+}
+
+/**
+ * 清空热键前先确认。
+ * 捕获框里 Backspace / Delete 原本当场落盘，而这个框是聚焦即进入捕获态的——
+ * 想改键的人按退格是常见动作，一按就把唯一的键盘通道删了，且没有撤销入口。
+ */
+async function confirmHotkeyClear(
+  input: HTMLInputElement | null,
+  settingKey: keyof AppSettings = 'hotkeyToggleOverlay',
+): Promise<void> {
+  if (!(await confirmByKey('hotkeyClear'))) {
+    input?.focus();
+    return;
+  }
+  if (input) input.value = '';
+  writeSetting(settingKey, '');
 }
 
 /** 注册失败（被别的程序占用）：行内 `.setting-error-msg` + `i-err-f` */
@@ -1889,16 +1850,8 @@ function syncSecretUi(s: AppSettings): void {
 
 /* ═══════════════════ 炉石安装目录校验（§5.7） ═══════════════════ */
 
-/** 与主进程 sanitizeHsPath 同口径：拒 UNC，只收本地盘符绝对路径；空串合法 */
-function hsPathValid(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  if (/^[\\/]{2}/.test(trimmed)) return false;
-  return /^[A-Za-z]:[\\/]/.test(trimmed);
-}
-
 function showHsPathState(input: HTMLInputElement, value: string): void {
-  const ok = hsPathValid(value);
+  const ok = hsPathShapeValid(value);
   input.classList.toggle('is-invalid', !ok);
   setRowError(input, ok ? '' : tOr('settings.hsPathInvalid', 'Invalid install path'));
 }
@@ -2083,19 +2036,20 @@ function ensureDetailRow(): HTMLElement | null {
   dot.className = 'save-dot';
   row.append(lbl, hnt, ctl, dot);
   bindDetailSeg(seg);
+  labelSeg(seg);
   detailRow = row;
   return row;
 }
 
 /** 点一格 = 一次 IPC 写 13 个 show* 键（口径同 bindSkinSeg：先本地高亮再落盘） */
 function bindDetailSeg(seg: HTMLElement): void {
-  seg.addEventListener('click', (e) => {
-    const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
-    if (!item || !seg.contains(item)) return;
-    const level = DETAIL_LEVELS.find((lv) => lv === item.dataset.value);
-    if (!level) return;
-    syncSeg(seg, level);
-    void writeSettings(detailPatch(level));
+  bindSeg(seg, {
+    select: (value) => {
+      const level = DETAIL_LEVELS.find((lv) => lv === value);
+      if (!level) return;
+      syncSeg(seg, level);
+      void writeSettings(detailPatch(level));
+    },
   });
 }
 

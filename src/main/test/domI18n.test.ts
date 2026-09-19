@@ -20,11 +20,13 @@ const read = (rel: string): string =>
   fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const HOSTS = ['src/renderer/index.html', 'src/renderer/overlay.html'] as const;
 
+import { SETTING_ROWS } from '../../shared/settingsMeta';
+
 const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
 /** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1331;
+export const EXPECTED_I18N_KEYS = 1368;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -191,6 +193,9 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     'toast.imported',
     'modal.confirm',
     'modal.cancel',
+    'modal.hotkeyClear.title',
+    'modal.hotkeyClear.body',
+    'skin.baseAuto',
     'waiting.title',
     'matches.filterMore',
     'matches.clearFilters',
@@ -221,6 +226,35 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     assert.ok(zh[`skin.preset.${id}.name`], `zh-CN 缺 skin.preset.${id}.name`);
     assert.ok(zh[`skin.preset.${id}.desc`], `zh-CN 缺 skin.preset.${id}.desc`);
   }
+});
+
+test('data-i18n* 引用的键在两份 locale 里都存在（含 -aria / -tip）', () => {
+  const zh = locale('zh-CN');
+  const en = locale('en-US');
+  let seen = 0;
+  for (const rel of HOSTS) {
+    const html = read(rel);
+    for (const m of html.matchAll(/\bdata-i18n(?:-placeholder|-aria|-tip)?="([^"]+)"/g)) {
+      const key = m[1]!;
+      seen += 1;
+      assert.ok(zh[key], `${rel} 引用了 zh-CN 里没有的键 ${key}`);
+      assert.ok(en[key], `${rel} 引用了 en-US 里没有的键 ${key}`);
+    }
+  }
+  assert.ok(seen > 200, `只扫到 ${seen} 处 data-i18n* 引用，扫描不作数`);
+});
+
+test('index.html 不得再写字面 aria-label / data-tip（切语言不跟着变）', () => {
+  const html = read('src/renderer/index.html');
+  // 曾经的写法是把「中文 / English」双语串直接塞进属性，切语言时纹丝不动，
+  // 读屏用户两种语言各听一半。新增图标按钮请改挂 data-i18n-aria / data-i18n-tip。
+  const bad = [...html.matchAll(/\s(aria-label|data-tip)="([^"]*)"/g)].map(
+    (m) => `${m[1]}="${m[2]}"`,
+  );
+  assert.deepEqual(bad, [], `改挂 data-i18n-aria / data-i18n-tip：${bad.join(', ')}`);
+  // 零匹配守卫：HTML 里剩下的 aria 标记（设置行那些已随行搬进 settingsMeta，由生成器写 aria-label）
+  const ariaKeys = [...html.matchAll(/\bdata-i18n-aria="([^"]+)"/g)].length;
+  assert.ok(ariaKeys >= 4, `只扫到 ${ariaKeys} 个 data-i18n-aria，扫描不作数`);
 });
 
 test('页头与侧栏同名（§10 末段：nav 与 *.title 值统一）', () => {
@@ -426,12 +460,8 @@ test('第 2 档新增的宿主节点都在（TS 侧全部按「缺节点就跳�
     'settings-search',
     'skin-presets',
     'skin-preview',
-    'set-skin-base',
-    'set-skin-bg-mode',
-    'set-skin-bg-color',
-    'set-skin-accent',
-    'set-skin-class-scheme',
-    'set-skin-semantic-scheme',
+    // 外观组的设置行现在由 shared/settingsMeta.SETTING_ROWS 生成（见下一条用例），
+    // 留在 HTML 里的只有非行节点：高级层 JSON、引导按钮。
     'set-skin-json',
     'btn-onboard-reshow',
     'btn-restore-prev',
@@ -464,11 +494,26 @@ test('第 2 档新增的宿主节点都在（TS 侧全部按「缺节点就跳�
     'klass-dot',
   ])
     assert.ok(overlay.includes(cls), `overlay.html 缺 .${cls}`);
-  // 三滑杆只能有一份 data-setting（重复会让 flashSettingFailed 只命中第一个，§0.1 #22）
+});
+
+test('设置行的键与 id 全局唯一（生成的 + index.html 手写的合起来算）', () => {
+  const index = read('src/renderer/index.html');
+  const handwrittenKeys = [...index.matchAll(/\bdata-setting="(\w+)"/g)].map((m) => m[1]!);
+  const generatedKeys = SETTING_ROWS.map((r) => r.key).filter((k): k is string => !!k);
+  const keys = [...handwrittenKeys, ...generatedKeys];
+  // 一个键出现两次，flashSettingFailed / setSaveDot 只会命中第一个（§0.1 #22）
+  const dupKeys = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))];
+  assert.deepEqual(dupKeys, [], `data-setting 重复：${dupKeys.join(', ')}`);
+  assert.ok(keys.length > 40, `只扫到 ${keys.length} 个 data-setting，扫描不作数`);
   for (const key of ['overlayOpacity', 'overlayScale', 'overlayFontScale']) {
-    const hits = index.match(new RegExp(`data-setting="${key}"`, 'g')) ?? [];
-    assert.equal(hits.length, 1, `data-setting="${key}" 出现 ${hits.length} 次，必须唯一`);
+    assert.ok(keys.includes(key), `设置面丢了 ${key}`);
   }
+
+  // id 同样不能撞：生成器按 id 定位控件，撞了就是另一行被改掉
+  const handwrittenIds = [...index.matchAll(/\bid="([\w-]+)"/g)].map((m) => m[1]!);
+  const ids = [...handwrittenIds, ...SETTING_ROWS.map((r) => r.id)];
+  const dupIds = [...new Set(ids.filter((i, n) => ids.indexOf(i) !== n))];
+  assert.deepEqual(dupIds, [], `id 重复：${dupIds.join(', ')}`);
 });
 
 test('两份 HTML 的 CSP 都放行了 file:（皮肤底图走 file://，§7.5）', () => {

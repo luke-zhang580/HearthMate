@@ -29,7 +29,11 @@ import {
   refreshMatchFilters,
 } from './appMatches/filters.js';
 import { renderMatchCharts, isBattlegroundsMatch } from './appMatches/charts.js';
-import { matchesBaseFpInput, matchesContentFp } from './appMatches/fingerprint.js';
+import {
+  matchesBaseFpInput,
+  matchesContentFp,
+  syncMatchesRenderedFp,
+} from './appMatches/fingerprint.js';
 import {
   stopMatchReplayPlay,
   applyMatchReplayDom,
@@ -56,7 +60,7 @@ import { bindMatchesMoreButton } from './appMatches/paging.js';
 
 export type { AppMatchesHost } from './appMatches/state.js';
 export { filteredMatches, wlOf } from './appMatches/filters.js';
-export { renderBarStats } from './appMatches/charts.js';
+export { renderBarSummary } from './appMatches/charts.js';
 
 export function initAppMatches(h: AppMatchesHost): void {
   setHost(h);
@@ -209,13 +213,14 @@ function fillResultCell(td: HTMLTableCellElement, m: MatchRecord, isBg: boolean)
   td.textContent = tEnum('result', m.result);
 }
 
-function renderMatchesContent(): void {
-  if (!liveState()) return;
+/**
+ * 表外部件：筛选栏、空态、指标四宫格、图表、「显示 n / 共 m」与「加载更早」。
+ * 与表体分开是为了让展开 / 折叠、加载更早这类局部操作能只刷这一半（U5）。
+ * @returns 本轮要显示的记录（已按新→旧排序并截到显示上限）；骨架态返回 null
+ */
+function renderMatchesChrome(): MatchRecord[] | null {
   refreshMatchFilters();
   syncFilterMoreLabel();
-  const body = q('#matches-body');
-  if (!body) return;
-  body.innerHTML = '';
   const table = q('#matches-table');
   const clickHint = q('#matches-click-hint');
   const cap = q('#matches-cap');
@@ -245,12 +250,11 @@ function renderMatchesContent(): void {
   renderMatchCharts(filtered, summary ?? undefined);
 
   if (loading) {
-    fillSkeletonRows(body, matchTableColCount());
     if (cap) {
       cap.classList.add('hidden');
       cap.textContent = '';
     }
-    return;
+    return null;
   }
 
   if (cap) {
@@ -269,87 +273,171 @@ function renderMatchesContent(): void {
       cap.textContent = '';
     }
   }
+  return shown;
+}
 
-  for (const m of shown) {
-    const recordKey = matchRecordKey(m);
-    const tr = document.createElement('tr');
-    tr.className = 'match-row';
-    tr.dataset.matchKey = recordKey;
-    tr.tabIndex = 0;
-    tr.setAttribute('role', 'button');
-    const expanded = st.expandedMatchKeys.has(recordKey);
-    tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    const hasNote = !!(m.note && m.note.trim()); // matchRowHasNote
-    if (hasNote) tr.classList.add('has-note');
-    if (expanded) tr.classList.add('expanded');
+/** 已渲染的对局行（不含明细行）；局部追加时用来定位「从第几条接着画」 */
+function renderedMatchRows(body: HTMLElement): HTMLTableRowElement[] {
+  return [...body.querySelectorAll<HTMLTableRowElement>('tr.match-row')];
+}
 
-    const isBg = isBattlegroundsMatch(m);
-    const oppText = isBg
-      ? t('matches.bgLobby')
-      : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
+/** 一行对局的展开明细行：紧跟在它后面、同 data-match-key 的 `tr.match-detail-row` */
+function detailRowOf(body: HTMLElement, recordKey: string): HTMLElement | null {
+  return body.querySelector<HTMLElement>(
+    `tr.match-detail-row[data-match-key="${CSS.escape(recordKey)}"]`,
+  );
+}
 
-    const cells: string[] = [
-      fmtTime(m.ts),
-      tEnum('gt', m.gameType),
-      tEnum('class', m.myClass),
-      oppText,
-      '', // 结果列单独填（形状 / 颜色 / 星）
-      String(m.turns),
-      m.durationSec ? fmtDuration(m.durationSec) : '—',
-    ];
-    cells.forEach((text, i) => {
-      const td = document.createElement('td');
-      if (i === 0) {
-        const span = document.createElement('span');
-        span.textContent = text;
-        td.append(span);
-        const mark = document.createElement('span');
-        mark.className = 'match-note-mark';
-        setTip(mark, t('matches.hasNote'));
-        mark.append(icon('i-note', 'ic sm'));
-        mark.style.display = hasNote ? '' : 'none';
-        td.append(mark);
-      } else if (i === 4) {
-        fillResultCell(td, m, isBg);
-      } else {
-        td.textContent = text;
-      }
-      if (i === 3) setTip(td, text);
-      tr.append(td);
-    });
-
-    const toggleExpand = () => {
-      if (st.expandedMatchKeys.has(recordKey)) {
-        st.expandedMatchKeys.delete(recordKey);
-        if (st.matchReplayPlayKey === recordKey) stopMatchReplayPlay();
-        // 折叠即删游标：不再累积进指纹序列化，方向键也不会驱动已折叠行（R-10）
-        dropReplayCursor(st.matchReplayStep, recordKey);
-        if (st.matchReplayFocus === recordKey) st.matchReplayFocus = '';
-      } else {
-        st.expandedMatchKeys.add(recordKey);
-      }
-      renderMatches();
-    };
-    tr.addEventListener('click', toggleExpand);
-    tr.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const tgt = e.target;
-      if (
-        tgt instanceof HTMLElement &&
-        tgt !== tr &&
-        tgt.closest('button, a, input, textarea, select')
-      ) {
-        return;
-      }
-      e.preventDefault();
-      toggleExpand();
-    });
-    body.append(tr);
-
-    if (st.expandedMatchKeys.has(recordKey)) {
-      body.append(renderMatchDetailRow(m));
-    }
+/**
+ * 展开 / 折叠一行：只插拔它自己的明细行。
+ *
+ * 旧写法是改完展开集就 renderMatches() 整表重建——累计加载到 2000 级之后，点一下要
+ * 重建上万个节点，滚动位置、焦点、笔记草稿全靠额外的保护逻辑兜。这里改为就地插拔，
+ * 并把指纹补齐到「已渲染」的状态，免得下一次 renderMatches 把整表再画一遍。
+ */
+function toggleMatchExpand(m: MatchRecord, tr: HTMLTableRowElement): void {
+  const body = q('#matches-body');
+  if (!body) return;
+  const recordKey = tr.dataset.matchKey ?? matchRecordKey(m);
+  if (st.expandedMatchKeys.has(recordKey)) {
+    st.expandedMatchKeys.delete(recordKey);
+    if (st.matchReplayPlayKey === recordKey) stopMatchReplayPlay();
+    // 折叠即删游标：不再累积进指纹序列化，方向键也不会驱动已折叠行（R-10）
+    dropReplayCursor(st.matchReplayStep, recordKey);
+    if (st.matchReplayFocus === recordKey) st.matchReplayFocus = '';
+    detailRowOf(body, recordKey)?.remove();
+    tr.classList.remove('expanded');
+    tr.setAttribute('aria-expanded', 'false');
+  } else {
+    st.expandedMatchKeys.add(recordKey);
+    tr.classList.add('expanded');
+    tr.setAttribute('aria-expanded', 'true');
+    tr.after(renderMatchDetailRow(m));
   }
+  syncMatchesRenderedFp();
+  host.reconcileMainCardPop();
+}
+
+/** 一行对局（不含明细行）。展开态由调用方保证与 st.expandedMatchKeys 一致 */
+function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
+  const recordKey = matchRecordKey(m);
+  const tr = document.createElement('tr');
+  tr.className = 'match-row';
+  tr.dataset.matchKey = recordKey;
+  tr.tabIndex = 0;
+  tr.setAttribute('role', 'button');
+  const expanded = st.expandedMatchKeys.has(recordKey);
+  tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  const hasNote = !!(m.note && m.note.trim()); // matchRowHasNote
+  if (hasNote) tr.classList.add('has-note');
+  if (expanded) tr.classList.add('expanded');
+
+  const isBg = isBattlegroundsMatch(m);
+  const oppText = isBg
+    ? t('matches.bgLobby')
+    : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
+
+  const cells: string[] = [
+    fmtTime(m.ts),
+    tEnum('gt', m.gameType),
+    tEnum('class', m.myClass),
+    oppText,
+    '', // 结果列单独填（形状 / 颜色 / 星）
+    String(m.turns),
+    m.durationSec ? fmtDuration(m.durationSec) : '—',
+  ];
+  cells.forEach((text, i) => {
+    const td = document.createElement('td');
+    if (i === 0) {
+      const span = document.createElement('span');
+      span.textContent = text;
+      td.append(span);
+      const mark = document.createElement('span');
+      mark.className = 'match-note-mark';
+      setTip(mark, t('matches.hasNote'));
+      mark.append(icon('i-note', 'ic sm'));
+      mark.style.display = hasNote ? '' : 'none';
+      td.append(mark);
+    } else if (i === 4) {
+      fillResultCell(td, m, isBg);
+    } else {
+      td.textContent = text;
+    }
+    if (i === 3) setTip(td, text);
+    tr.append(td);
+  });
+
+  tr.addEventListener('click', () => toggleMatchExpand(m, tr));
+  tr.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const tgt = e.target;
+    if (
+      tgt instanceof HTMLElement &&
+      tgt !== tr &&
+      tgt.closest('button, a, input, textarea, select')
+    ) {
+      return;
+    }
+    e.preventDefault();
+    toggleMatchExpand(m, tr);
+  });
+  return tr;
+}
+
+/** 把 recs[from..] 追加到表体（连同展开中的明细行） */
+function appendMatchRows(body: HTMLElement, recs: MatchRecord[], from: number): void {
+  for (const m of recs.slice(from)) {
+    const tr = buildMatchRow(m);
+    body.append(tr);
+    if (st.expandedMatchKeys.has(tr.dataset.matchKey!)) body.append(renderMatchDetailRow(m));
+  }
+}
+
+function renderMatchesContent(): void {
+  if (!liveState()) return;
+  const body = q('#matches-body');
+  if (!body) return;
+  const shown = renderMatchesChrome();
+  body.innerHTML = '';
+  if (!shown) {
+    fillSkeletonRows(body, matchTableColCount());
+    return;
+  }
+  appendMatchRows(body, shown, 0);
+}
+
+/**
+ * 「加载更早」之后的增量渲染（U5）：新记录只会出现在列表末尾
+ * （本地放宽上限是往后多显示几条；服务端翻页拿到的是更早的对局，reverse 之后同样在末尾），
+ * 所以已经画好的行原样留着，只追加多出来的那一段。
+ *
+ * 表体为空（此前是空态 / 骨架）时退回整表重建：没有「已画好的部分」可续。
+ */
+function growMatchesRows(): void {
+  if (!liveState()) return;
+  const body = q('#matches-body');
+  if (!body) return;
+  const rendered = renderedMatchRows(body);
+  if (!rendered.length) {
+    renderMatches();
+    return;
+  }
+  const shown = renderMatchesChrome();
+  if (!shown) {
+    renderMatches();
+    return;
+  }
+  // 已画好的那一段必须与新列表的前缀逐键一致，否则不是「只追加」，老实重建
+  const prefixIntact =
+    shown.length >= rendered.length &&
+    rendered.every((tr, i) => tr.dataset.matchKey === matchRecordKey(shown[i]!));
+  if (!prefixIntact) {
+    renderMatches();
+    return;
+  }
+  appendMatchRows(body, shown, rendered.length);
+  syncMatchesRenderedFp();
+  host.reconcileMainCardPop();
 }
 
 function scheduleMatchesRetry(): void {
@@ -556,3 +644,4 @@ export function bindMatchesEvents(): void {
 }
 
 hooks.renderMatches = renderMatches;
+hooks.growMatches = growMatchesRows;

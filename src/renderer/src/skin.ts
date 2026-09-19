@@ -19,6 +19,38 @@ import {
   type SkinSettings,
 } from '../../shared/skin.js';
 
+/**
+ * 系统深浅色偏好。Electron 会把宿主 OS 的主题透给 Chromium，所以 matchMedia 够用，
+ * 不必为此再开一条 nativeTheme IPC。取不到（旧宿主 / 测试环境无 matchMedia）时按深色算。
+ */
+export function prefersLightScheme(): boolean {
+  try {
+    return window.matchMedia?.('(prefers-color-scheme: light)').matches === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 已注册的系统主题监听：同一窗口只挂一次 */
+let schemeListenerBound = false;
+
+/**
+ * 系统深浅色切换时回调。`skinBase === 'auto'` 的窗口靠它跟随——
+ * 媒体查询本身只能改 CSS，而本仓库的颜色全走 JS 注入的 token，必须重算一遍。
+ */
+export function onSystemSchemeChange(cb: () => void): void {
+  if (schemeListenerBound) return;
+  let mql: MediaQueryList | undefined;
+  try {
+    mql = window.matchMedia?.('(prefers-color-scheme: light)');
+  } catch {
+    return;
+  }
+  if (!mql?.addEventListener) return;
+  schemeListenerBound = true;
+  mql.addEventListener('change', () => cb());
+}
+
 const CACHE_KEY = 'hm.skin.vars';
 const CACHE_META_KEY = 'hm.skin.meta';
 const ENABLED_KEY = 'hm.skin.enabled';
@@ -73,7 +105,7 @@ export interface SkinApplyResult {
  * 顺序即 §7.8 的三层回退：预设打底 → 简单层 → 高级层（`validateSkin.ok` 才采纳）。
  */
 export function resolveSkin(s: SkinApplyInput): SkinApplyResult {
-  const simple = deriveSimple(s);
+  const simple = deriveSimple(s, prefersLightScheme());
   const advanced = validateSkin(s.skinAdvancedJson || '{}', simple);
   const skin = advanced.ok ? advanced.skin : simple;
   const warnings = [...advanced.warnings];

@@ -6,7 +6,6 @@ import { picksToCurve } from '../../shared/curve.js';
 import { t, fmt, tOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import {
-  labelFromTemplate,
   mkBadge,
   mkChip,
   mkCurveChart,
@@ -16,7 +15,7 @@ import {
   mkNote,
   wrShapeClass,
 } from './appDeckLib.js';
-import { revealSettingAnchor } from './appSettings.js';
+import { deepLinkSetting } from './ui/deepLink.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
@@ -65,42 +64,39 @@ let arenaRefCollapsed = false;
 let arenaRev = 0;
 
 /**
- * 深链（§4.3）：切到设置页 → 滚到目标行 → 1.2s `.deeplink-hit` 渐隐。
- * app.ts 的 deepLink 没有导出，这里按同一口径本地实现；缺节点一律跳过（铁律 5）。
- * 「展开 / 露出目标」那一步与 app.ts 共用 revealSettingAnchor —— 普通模式下
- * 整组折叠组是 display:none，只 `details.open = true` 摘不掉（D3）。
- */
-function deepLinkSetting(anchor: string): void {
-  document.querySelector<HTMLButtonElement>('.nav-btn[data-tab="settings"]')?.click();
-  requestAnimationFrame(() => {
-    if (!revealSettingAnchor(anchor)) return;
-    const el = document.getElementById(anchor);
-    if (!el) return;
-    const hit = el.closest('.setting-row, .kv, .fold, .card') ?? el;
-    el.scrollIntoView({ block: 'center' });
-    hit.classList.remove('deeplink-hit');
-    hit.getBoundingClientRect();
-    hit.classList.add('deeplink-hit');
-    window.setTimeout(() => hit.classList.remove('deeplink-hit'), 1200);
-  });
-}
-
-/**
  * 三选一候选行下行的 mini stat（§5.6）：11px tabular「标签 值」，
  * 正值 `.pos` / 负值 `.neg` + 形状。主窗没有这几个类的着色规则（只有悬浮层有），
  * 所以颜色就地写 token，形状仍是主通道（§3.8）。
  */
+/** 大样本压缩成 1.2k / 3.4M：行内格子只有一两个字的余量（U9） */
+function compactCount(n: number): string {
+  if (!Number.isFinite(n)) return '';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(n));
+}
+
 function mkOfferStat(
   label: string,
   value: string,
   tone: '' | 'pos' | 'neg' = '',
   shape: '' | 'good' | 'bad' | 'neutral' = '',
+  /** 样本量尾注：跟在数值后面的小一号灰字，不另占一格（U9） */
+  sample?: number,
 ): HTMLElement {
   const el = document.createElement('span');
   el.className = ['arena-offer-stat', tone, shape ? `shape ${shape}` : '']
     .filter(Boolean)
     .join(' ');
   el.textContent = `${label} ${value}`;
+  if (sample != null && Number.isFinite(sample) && sample > 0) {
+    const n = document.createElement('i');
+    n.className = 'arena-stat-n';
+    n.textContent = compactCount(sample);
+    setTip(n, fmt('meta.sampleN', { n: sample }));
+    el.append(n);
+  }
   // 字号 / 数字对齐 / pos-neg 配色都在 main.css 的 .arena-offer-stat，不再就地写 style
   el.style.whiteSpace = 'nowrap';
   return el;
@@ -108,37 +104,18 @@ function mkOfferStat(
 
 /**
  * 把一行 `.hm-cardrow` 改成 44px 两行（§5.6）：宝石保持整行高，
- * 名字 / 计数 / 徽章进上行，四个 mini stat 进下行。CSS 只给了 `--row-h: 44px`，
- * 行内布局在这里就地写 style，不动样式表。
+ * 名字 / 计数 / 徽章进上行，mini stat 进下行。
+ * 布局在 main.css 的 `.arena-offer-body` / `.arena-offer-line1` / `.arena-offer-line2`——
+ * 这里原先逐条写 element.style，样式散在 TS 里既改不动也查不到。
  */
 function makeTwoLineRow(row: HTMLElement, line1Extra: HTMLElement[], stats: HTMLElement[]): void {
   row.classList.add('hm-cardrow', 'two-line');
   const body = document.createElement('div');
   body.className = 'arena-offer-body';
-  Object.assign(body.style, {
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'center',
-    flex: '1',
-    minWidth: '0',
-    gap: '1px',
-  });
   const line1 = document.createElement('div');
-  Object.assign(line1.style, {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
-    minWidth: '0',
-  });
+  line1.className = 'arena-offer-line1';
   const line2 = document.createElement('div');
-  Object.assign(line2.style, {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    minWidth: '0',
-    overflow: 'hidden',
-    paddingLeft: '6px',
-  });
+  line2.className = 'arena-offer-line2';
   for (const cls of ['.name', '.cnt', '.pct']) {
     const el = row.querySelector<HTMLElement>(cls);
     if (el) line1.append(el);
@@ -303,6 +280,20 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
     }
     // 低样本（§4.2）：○ +「样本少」，**数值不变灰**
     if (p.lowData) line1.push(mkBadge(t('state.lowSample'), 'sample'));
+    // 协同原先也只在 tooltip 里，而选牌时它恰恰要跟卡名一起看；取首个，其余折成 +N（U9）
+    if (p.synergies?.length) {
+      const first = tOr(arenaSynergyI18nKey(p.synergies[0]!), p.synergies[0]!);
+      const extra = p.synergies.length - 1;
+      const chip = mkChip(extra > 0 ? `${first} +${extra}` : first);
+      chip.classList.add('arena-offer-synergy');
+      setTip(
+        chip,
+        `${t('arena.synergyLabel')}: ${p.synergies
+          .map((x) => tOr(arenaSynergyI18nKey(x), x))
+          .join(', ')}`,
+      );
+      line1.push(chip);
+    }
     if (p.isPackageCard) {
       const mark = document.createElement('span');
       mark.className = 'arena-offer-package-mark';
@@ -319,6 +310,8 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
           fmt('cloud.wr', { n: p.wr.toFixed(1) }),
           '',
           wrShapeClass(p.wr),
+          // 样本量原先只在 tooltip 里；它是胜率可信度的前提，跟着胜率一起上行内（U9）
+          p.n ?? undefined,
         ),
       );
     }
@@ -356,7 +349,7 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
         fmt('cloud.wr', { n: p.wr.toFixed(1) }),
       ]);
     }
-    if (p.n != null) kv.push([labelFromTemplate('meta.sampleN'), String(p.n)]);
+    if (p.n != null) kv.push([t('arena.sampleLabel'), String(p.n)]);
     if (p.playedWr != null) {
       kv.push([
         t('arena.refPlayedWr'),
@@ -372,21 +365,21 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       kv.push([t('arena.refPickRateHigh'), fmt('cloud.wr', { n: Math.round(p.pickRateHighWins) })]);
     }
     if (p.pickRateImpact != null) {
-      kv.push([labelFromTemplate('arena.offerPickRateImpact'), p.pickRateImpact.toFixed(1)]);
+      kv.push([t('arena.pickRateImpactLabel'), p.pickRateImpact.toFixed(1)]);
     }
     if (p.deckImpact != null) {
       kv.push([t('arena.offerDeckImpactLabel'), p.deckImpact.toFixed(1)]);
     }
     if (p.projectedDeckScore != null) {
-      kv.push([labelFromTemplate('arena.offerProjected'), p.projectedDeckScore.toFixed(1)]);
+      kv.push([t('arena.projectedLabel'), p.projectedDeckScore.toFixed(1)]);
     }
     if (p.rankScore != null) {
-      kv.push([labelFromTemplate('arena.offerScore'), p.rankScore.toFixed(1)]);
+      kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
     }
-    if (p.deckAdj) kv.push([labelFromTemplate('arena.offerDeckAdj'), String(p.deckAdj)]);
+    if (p.deckAdj) kv.push([t('arena.deckAdjLabel'), String(p.deckAdj)]);
     if (p.synergies?.length) {
       kv.push([
-        labelFromTemplate('arena.offerSynergy'),
+        t('arena.synergyLabel'),
         p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
       ]);
     }
@@ -448,6 +441,7 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
     list.className = 'deck-list arena-picks arena-ref-list';
     // ≤30 行（§5.6）：参考列表只是旁证，不做无限长表
     for (const p of cards.slice(0, 30)) {
+      const wrLabel = p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr');
       const row = ui.mkDeckRow({
         cost: p.cost,
         name: p.name || p.cardId,
@@ -456,26 +450,26 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
         pctClass: `${wrTone(p.wr)} shape ${wrShapeClass(p.wr)}`,
         cardId: p.cardId,
       });
-      row.classList.add('hm-cardrow');
-      const kv: [string, string][] = [
-        [
-          p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
-          fmt('cloud.wr', { n: Math.round(p.wr) }),
-        ],
-      ];
-      if (p.n > 0 && Number.isFinite(p.n))
-        kv.push([labelFromTemplate('meta.sampleN'), String(p.n)]);
-      if (p.offeredN > 0 && Number.isFinite(p.offeredN)) {
-        kv.push([labelFromTemplate('arena.offeredN'), String(p.offeredN)]);
+      const kv: [string, string][] = [[wrLabel, fmt('cloud.wr', { n: Math.round(p.wr) })]];
+      // 参考榜原先页面上只有一个胜率百分比，样本与选取率全压在 tooltip 里：
+      // 鼠标不悬停就判断不了这个胜率可不可信。改成与候选行一致的两行形态，
+      // 下行给带标签的 mini stat（U9）。
+      const stats: HTMLElement[] = [];
+      if (p.n > 0 && Number.isFinite(p.n)) {
+        kv.push([t('arena.sampleLabel'), String(p.n)]);
+        stats.push(mkOfferStat(t('arena.sampleLabel'), compactCount(p.n)));
       }
       if (p.pickRate != null && Number.isFinite(p.pickRate)) {
         kv.push([t('arena.refPickRate'), fmt('cloud.wr', { n: Math.round(p.pickRate) })]);
-        const pr = document.createElement('span');
-        pr.className = 'arena-ref-pr';
-        pr.textContent = fmt('cloud.wr', { n: Math.round(p.pickRate) });
-        setTip(pr, t('arena.refPickRate'));
-        row.append(pr);
+        stats.push(
+          mkOfferStat(t('arena.refPickRate'), fmt('cloud.wr', { n: Math.round(p.pickRate) })),
+        );
       }
+      if (p.offeredN > 0 && Number.isFinite(p.offeredN)) {
+        kv.push([t('arena.offeredLabel'), String(p.offeredN)]);
+        stats.push(mkOfferStat(t('arena.offeredLabel'), compactCount(p.offeredN)));
+      }
+      makeTwoLineRow(row, [], stats);
       setTipKv(row, kv, p.name || p.cardId);
       list.append(row);
     }
@@ -529,20 +523,20 @@ function sideHost(id: string, fallback: HTMLElement): HTMLElement {
 function mkArenaSeasonMetrics(season: NonNullable<AppState['hs']['arenaSeason']>): HTMLElement {
   const bar = document.createElement('div');
   bar.className = 'arena-season metric-row';
-  const games = mkMetric(labelFromTemplate('arena.seasonGames'), String(season.games));
+  const games = mkMetric(t('arena.seasonGamesLabel'), String(season.games));
   setTip(games, fmt('arena.seasonGames', { n: season.games }));
   const record = mkMetric(
     t('nav.matches'),
     fmt('arena.record', { w: season.wins, l: season.losses }),
   );
   const avg = mkMetric(
-    labelFromTemplate('arena.seasonAvgWins'),
+    t('arena.seasonAvgWinsLabel'),
     season.avgWins != null ? String(season.avgWins) : '',
     season.avgScore != null ? fmt('arena.seasonAvgScore', { n: season.avgScore }) : undefined,
   );
   if (season.avgWins != null) setTip(avg, fmt('arena.seasonAvgWins', { n: season.avgWins }));
   const high = mkMetric(
-    labelFromTemplate('arena.seasonHighWins'),
+    t('arena.seasonHighWinsLabel'),
     season.highWins ? String(season.highWins) : '',
   );
   if (season.highWins) setTip(high, fmt('arena.seasonHighWins', { n: season.highWins }));
@@ -558,41 +552,22 @@ function mkLadderRow(
   const klassKey = row.playerClass.toUpperCase();
   const klass = tEnum('class', klassKey);
   const line = document.createElement('div');
-  line.className = 'row';
+  line.className = 'row arena-ladder-row';
   const rank = document.createElement('span');
-  rank.className = 't-3';
+  rank.className = 't-3 arena-ladder-rank';
   rank.textContent = String(i + 1);
-  rank.style.flex = 'none';
-  rank.style.width = '16px';
-  rank.style.fontSize = '11px';
-  rank.style.color = 'var(--hm-text-3)';
   const name = document.createElement('span');
+  name.className = 'arena-ladder-name';
   name.textContent = klass;
-  name.style.flex = '1';
-  name.style.minWidth = '0';
-  name.style.overflow = 'hidden';
-  name.style.textOverflow = 'ellipsis';
   const wr = document.createElement('span');
-  wr.className = `shape ${wrShapeClass(row.wr)} ${wrTone(row.wr)}`;
+  wr.className = `shape ${wrShapeClass(row.wr)} ${wrTone(row.wr)} arena-ladder-wr`;
   wr.textContent = fmt('cloud.wr', { n: row.wr.toFixed(1) });
-  wr.style.flex = 'none';
-  wr.style.fontSize = '12px';
   const track = document.createElement('span');
-  track.className = 'bar-track';
-  track.style.width = '100px';
-  track.style.flex = 'none';
+  track.className = 'bar-track arena-ladder-track';
   const fill = document.createElement('span');
-  fill.className = `bar-fill ${wrTone(row.wr)}`;
-  fill.style.display = 'block';
-  fill.style.height = '100%';
+  // 配色跟着 wrTone 类走（main.css 的 .bar-fill.wr-*），这里只剩「多长」这一个动态量
+  fill.className = `bar-fill ${wrTone(row.wr)} arena-ladder-fill`;
   fill.style.width = `${Math.max(0, Math.min(100, row.wr))}%`;
-  fill.style.borderRadius = '4px';
-  fill.style.background =
-    wrTone(row.wr) === 'wr-high'
-      ? 'var(--hm-wr-high)'
-      : wrTone(row.wr) === 'wr-low'
-        ? 'var(--hm-wr-low)'
-        : 'var(--hm-wr-mid)';
   track.append(fill);
   line.append(rank, mkKlassTile(klassKey, 'md'), name, wr, track);
   setTipKv(
@@ -785,14 +760,14 @@ function renderArenaContent(state: AppState): void {
             fmt('cloud.wr', { n: Math.round(p.wr) }),
           ],
         ];
-        if (p.wrN) kv.push([labelFromTemplate('meta.sampleN'), String(Math.round(p.wrN))]);
+        if (p.wrN) kv.push([t('arena.sampleLabel'), String(Math.round(p.wrN))]);
         if (p.rankScore != null) {
-          kv.push([labelFromTemplate('arena.offerScore'), p.rankScore.toFixed(1)]);
+          kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
         }
-        if (p.deckAdj) kv.push([labelFromTemplate('arena.offerDeckAdj'), String(p.deckAdj)]);
+        if (p.deckAdj) kv.push([t('arena.deckAdjLabel'), String(p.deckAdj)]);
         if (p.synergies?.length) {
           kv.push([
-            labelFromTemplate('arena.offerSynergy'),
+            t('arena.tribeLabel'),
             p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
           ]);
         }

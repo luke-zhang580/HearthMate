@@ -49,6 +49,22 @@ export function parseIncludeArchived(raw: unknown): boolean {
   return (raw as Record<string, unknown>).includeArchived === true;
 }
 
+/**
+ * CSV 导出入参：`{ filter?, includeArchived? }`。filter 省略 = 全量导出（老行为），
+ * 传入即与战绩页 / 分享图共用同一处 matchesFilter；includeArchived 为真时导出件含已归档历史。
+ */
+export function parseCsvExportOpts(raw: unknown): {
+  filter?: ParsedMatchFilter;
+  includeArchived: boolean;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { includeArchived: false };
+  const r = raw as Record<string, unknown>;
+  return {
+    filter: r.filter === undefined ? undefined : parseMatchFilter(r.filter),
+    includeArchived: r.includeArchived === true,
+  };
+}
+
 export const MAX_IPC_PAGE_LIMIT = 1000;
 
 function clampPageInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -164,11 +180,16 @@ export function parseHeroClass(raw: unknown): string {
   return klass;
 }
 
-export function parseDeckStatsQuery(raw: unknown): { deckCode: string } {
-  if (typeof raw === 'string') return { deckCode: boundedString(raw, MAX_IPC_DECK_TEXT).trim() };
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { deckCode: '' };
+export function parseDeckStatsQuery(raw: unknown): { deckCode: string; deckName: string } {
+  if (typeof raw === 'string') {
+    return { deckCode: boundedString(raw, MAX_IPC_DECK_TEXT).trim(), deckName: '' };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { deckCode: '', deckName: '' };
+  const q = raw as { deckCode?: unknown; deckName?: unknown };
   return {
-    deckCode: boundedString((raw as { deckCode?: unknown }).deckCode, MAX_IPC_DECK_TEXT).trim(),
+    deckCode: boundedString(q.deckCode, MAX_IPC_DECK_TEXT).trim(),
+    // 卡组名与 deck-lib-save 同上限
+    deckName: boundedString(q.deckName, MAX_IPC_NAME).trim(),
   };
 }
 
@@ -708,6 +729,11 @@ export const IPC_CHANNEL_POLICY = {
   'deck-lib-save-current': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'overlay-set-ignore': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseOverlayIgnore] },
   'open-logs-dir': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /**
+   * 引导第 2 步「我已重启」：重跑一次 log.config 自检。炉石退出时会重写这个文件，
+   * 所以「改过 → 提示重启」的结论在玩家真重启后必须重算，不能只靠启动那一次。
+   */
+  'recheck-log-config': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'get-card-details': {
     kind: 'handle',
     roles: ALL_WINDOWS,
@@ -721,7 +747,8 @@ export const IPC_CHANNEL_POLICY = {
     roles: OVERLAY_WINDOWS,
     validators: [parseSimBattlePayload],
   },
-  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: [parseIncludeArchived] },
+  /** 导出 CSV。入参 { filter?, includeArchived? }：filter 省略 = 全量（与分享图口径一致），includeArchived 勾选后含已归档历史（D4） */
+  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCsvExportOpts] },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 诊断包导出（M1）：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹 */
   'export-diagnostics': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
@@ -731,6 +758,8 @@ export const IPC_CHANNEL_POLICY = {
   'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },
   'encode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseEncodeDeck] },
+  /** 组卡器载入已有卡组码：解码成 { format, heroes, cards } 交给草稿 */
+  'decode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },

@@ -50,3 +50,16 @@ export function syncMatchesReplayFp(): void {
   if (contentFp(matchesBaseFpInput()) !== st.lastMatchesBaseFp) return;
   st.lastMatchesFp = matchesContentFp();
 }
+
+/**
+ * 局部渲染（展开 / 折叠插拔明细行、加载更早只追加）之后把指纹补齐到「已渲染」的状态。
+ *
+ * 与 syncMatchesReplayFp 的区别：那条只在基线未变时回写，用来保证回放步进不吞掉待渲染的
+ * 变更；这条是**基线本身刚被自己改掉**（展开集 / matchesRev）且 DOM 已同步跟上，两份指纹
+ * 都要落到当前值，否则下一次 renderMatches 会把刚刚局部更新过的表再整体重画一遍。
+ */
+export function syncMatchesRenderedFp(): void {
+  if (!liveState()) return;
+  st.lastMatchesBaseFp = contentFp(matchesBaseFpInput());
+  st.lastMatchesFp = matchesContentFp();
+}

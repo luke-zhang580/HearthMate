@@ -80,6 +80,52 @@ export const MATCH_PAGE_SIZE = 200;
 /** 渲染层「加载更早」每次放宽的本地显示上限 */
 export const MATCH_DISPLAY_STEP = 200;
 
+/** ts → YYYY-MM（本地时区）。主进程 matchRecord 与渲染层战绩筛选单源 */
+export function matchMonthKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 已汇总 W/L 的胜率（与 matchWlOf.rate 同公式） */
+export function matchRateFromWl(w: number, l: number): number {
+  const decided = w + l;
+  return decided ? Math.round((w / decided) * 100) : 0;
+}
+
+/** 一组记录的战绩汇总。平局不进胜率分母 */
+export function matchWlOf(recs: readonly { result: string }[]): {
+  w: number;
+  l: number;
+  tied: number;
+  decided: number;
+  total: number;
+  rate: number;
+} {
+  let w = 0;
+  let l = 0;
+  let tied = 0;
+  for (const m of recs) {
+    if (m.result === 'WON') w++;
+    else if (m.result === 'LOST') l++;
+    else if (m.result === 'TIED') tied++;
+  }
+  const total = recs.length;
+  const decided = w + l;
+  return { w, l, tied, decided, total, rate: matchRateFromWl(w, l) };
+}
+
+/**
+ * 主窗战绩行键（recordKey / `source:` / `ts:`）。
+ * 不是 stats.matchRecordKey（`source:` / sha256 `legacy:`），两者不要合并。
+ */
+export function matchUiRecordKey(record: {
+  recordKey?: string;
+  sourceKey?: string;
+  ts: number;
+}): string {
+  return record.recordKey ?? (record.sourceKey ? `source:${record.sourceKey}` : `ts:${record.ts}`);
+}
+
 /** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟（主进程 matchRecord/stats 与渲染层 filters/charts 单源） */
 export function matchDurationBucket(sec: number): 'short' | 'mid' | 'long' {
   if (sec < 300) return 'short';
