@@ -518,6 +518,49 @@ test('N02：deckStats 不受 summary 筛选影响，一胜一负恒 50%', () => 
   assert.equal(stats.total, 2);
 });
 
+test('U8：deckStats 按「同名 ∪ 同牌表」聚合，换一张牌统计不归零', () => {
+  const dir = tmpDir('deck-stats-byname');
+  const store = new MatchStore(path.join(dir, 'matches.json'));
+  const v1 = 'AAEBAZICApcD7AIOHLACkAOkA+0E7QXtBYgH2QqWqgKDrwKRsAL2vwKQ0QLY0QIA';
+  // 同一套牌改了一张：牌表指纹不同，玩家心里仍是同一套
+  const v2 = 'AAEBAZICApcD7AIOHLACkAOkA+0E7QXtBYgH2QqWqgKDrwKRsAL2vwKQ0QLZ0QIA';
+  const rec = (ts: number, result: string, deckCode: string, deckName?: string) => ({
+    ts,
+    result,
+    turns: 1,
+    durationSec: 1,
+    deckCode,
+    oppClass: 'WARRIOR',
+    ...(deckName ? { deckName } : {}),
+  });
+  store.append(rec(1, 'WON', v1, '快攻猎'));
+  store.append(rec(2, 'LOST', v1, '快攻猎'));
+  store.append(rec(3, 'WON', v2, '快攻猎'));
+  // 同名但另一套牌不该混进来——这里用不同名字验证隔离
+  store.append(rec(4, 'WON', v2, '奇迹贼'));
+
+  // 不给名字 = 老行为：只认牌表指纹
+  const onlyList = store.deckStats(v1);
+  assert.equal(onlyList.total, 2);
+  assert.equal(onlyList.byNameCount, 0);
+
+  // 给了名字：v2 那局按名字聚进来
+  const byName = store.deckStats(v1, '快攻猎');
+  assert.equal(byName.total, 3);
+  assert.equal(byName.w, 2);
+  assert.equal(byName.l, 1);
+  assert.equal(byName.byNameCount, 1, '多出来的那一局要能说明出处');
+  assert.equal(byName.byOpp.WARRIOR?.total, 3);
+
+  // 别的卡组名不受影响
+  assert.equal(store.deckStats(v2, '奇迹贼').total, 2, 'v2 牌表 2 局 + 同名 0 局');
+
+  // 空名字与未命名记录：不得把所有未命名对局聚成一坨
+  store.append(rec(5, 'WON', v2));
+  assert.equal(store.deckStats(v1, '').total, 2, '空名字退回纯牌表匹配');
+  assert.equal(store.deckStats(v1, '   ').total, 2, '全空白同样退回纯牌表匹配');
+});
+
 test('N07：clearAll 成功后保留 pending-matches.pre-clear 并列入 lastClearBackups', () => {
   const dir = tmpDir('clear-pending-bak');
   const file = path.join(dir, 'matches.json');

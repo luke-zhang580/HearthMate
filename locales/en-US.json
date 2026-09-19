@@ -1269,5 +1269,6 @@
   "builder.loadFail": "Deck code could not be parsed",
   "builder.loaded": "Loaded {n} cards",
   "builder.loadedWithSideboard": "Loaded {n} cards; {side} sideboard cards were not loaded (the builder has no sideboard yet)",
-  "matches.export.okFiltered": "Exported to {path} using the current filters"
+  "matches.export.okFiltered": "Exported to {path} using the current filters",
+  "deck.matchupSampleByName": "Sample {n} games ({k} from earlier list versions)"
 }

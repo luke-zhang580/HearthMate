@@ -290,7 +290,11 @@ interface MainApi {
     }[]
   >;
   heroDbfForClass(cardClass: string): Promise<{ ok: boolean; dbfId?: number; error?: string }>;
-  getDeckStats(deckCode: string): Promise<
+  /** deckName 给了就按「同名 ∪ 同牌表」聚合（U8）；省略时退回纯牌表匹配 */
+  getDeckStats(
+    deckCode: string,
+    deckName?: string,
+  ): Promise<
     | {
         ok: true;
         error: null;
@@ -304,6 +308,8 @@ interface MainApi {
           total: number;
           rate: number;
           byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
+          /** 有多少局是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
+          byNameCount: number;
         };
       }
     | { ok: false; error: string }

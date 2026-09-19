@@ -99,7 +99,9 @@ contextBridge.exposeInMainWorld('api', {
         },
   ) => ipcRenderer.invoke('search-cards', query),
   heroDbfForClass: (cardClass: string) => ipcRenderer.invoke('hero-dbf-for-class', cardClass),
-  getDeckStats: (deckCode: string) => ipcRenderer.invoke('get-deck-stats', { deckCode }),
+  /** deckName 给了就按「同名 ∪ 同牌表」聚合，改一张牌统计不再归零 */
+  getDeckStats: (deckCode: string, deckName?: string) =>
+    ipcRenderer.invoke('get-deck-stats', { deckCode, deckName }),
   saveShareImage: (dataURL: string) => {
     const raw = String(dataURL ?? '');
     if (!raw.startsWith('data:image/png;base64,') || raw.length > 12 * 1024 * 1024) {

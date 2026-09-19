@@ -1269,5 +1269,6 @@
   "builder.loadFail": "卡组码无法解析",
   "builder.loaded": "已载入 {n} 张",
   "builder.loadedWithSideboard": "已载入 {n} 张；{side} 张备选卡未载入（组卡器暂不支持备选区）",
-  "matches.export.okFiltered": "已按当前筛选导出到 {path}"
+  "matches.export.okFiltered": "已按当前筛选导出到 {path}",
+  "deck.matchupSampleByName": "样本 {n} 场（含同名不同牌表 {k} 场）"
 }

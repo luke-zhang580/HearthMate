@@ -579,7 +579,7 @@ function registerMatchIpc(host: MainIpcHost): void {
   handleIpc('get-deck-stats', (_e, raw: unknown) => {
     const q = parseDeckStatsQuery(raw);
     if (!q.deckCode) return ipcBadData();
-    return { ...ipcOk(), stats: host.ctx.matches.deckStats(q.deckCode) };
+    return { ...ipcOk(), stats: host.ctx.matches.deckStats(q.deckCode, q.deckName) };
   });
 
   handleIpc('set-match-note', (_e, payload: unknown) => {

@@ -88,6 +88,8 @@ export interface DeckStats {
   total: number;
   rate: number;
   byOpp: Record<string, MatchSummaryBucket>;
+  /** 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
+  byNameCount: number;
 }
 const FINGERPRINT_CACHE_MAX = 4096;
 
@@ -933,19 +935,32 @@ export class MatchStore {
    * 卡组库 / 对阵图专用：按牌表指纹聚合活动集，不接受战绩页筛选。
    * 缓存键包含范围，禁止拿局部列表冒充完整统计（N02）。
    */
-  deckStats(deckCode: string): DeckStats {
+  /**
+   * 一套卡组的战绩。
+   *
+   * @param deckName 卡组库里那套牌的名字。给了就按「同名 ∪ 同牌表」聚合：只按牌表指纹匹配
+   *   意味着换一张牌统计就归零，而玩家心里那套牌是跨小改动连续的。名字为空（竞技场、
+   *   未命名卡组）时退回纯牌表匹配，与本参数出现之前的行为一致。
+   */
+  deckStats(deckCode: string, deckName?: string): DeckStats {
     const code = String(deckCode ?? '').trim();
     const listKey = (code ? deckListFingerprintMemo(code) : undefined) ?? code;
-    const cacheKey = `${listKey}|active|${MAX_RECORDS}`;
+    const name = String(deckName ?? '').trim();
+    const cacheKey = `${listKey}|${name}|active|${MAX_RECORDS}`;
     const cached = this.deckStatsCache.get(cacheKey);
     if (cached) return cached;
     const byOpp = summaryDictionary<MatchSummaryBucket>();
     const bucket = summaryBucket();
-    if (listKey) {
+    let byNameCount = 0;
+    if (listKey || name) {
       for (const record of this.records) {
-        if (!record.deckCode) continue;
-        const recKey = deckListFingerprintMemo(record.deckCode) ?? record.deckCode;
-        if (recKey !== listKey) continue;
+        const recKey = record.deckCode
+          ? (deckListFingerprintMemo(record.deckCode) ?? record.deckCode)
+          : '';
+        const sameList = !!listKey && recKey === listKey;
+        const sameName = !!name && (record.deckName ?? '').trim() === name;
+        if (!sameList && !sameName) continue;
+        if (!sameList) byNameCount++;
         addSummaryResult(bucket, record.result);
         const opp = record.oppClass || '_';
         addSummaryResult((byOpp[opp] ??= summaryBucket()), record.result);
@@ -961,6 +976,7 @@ export class MatchStore {
       total: bucket.total,
       rate: matchRateFromWl(bucket.w, bucket.l),
       byOpp,
+      byNameCount,
     };
     if (this.deckStatsCache.size >= DECK_STATS_CACHE_MAX) {
       this.deckStatsCache.delete(this.deckStatsCache.keys().next().value!);

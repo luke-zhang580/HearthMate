@@ -158,11 +158,16 @@ export function parseHeroClass(raw: unknown): string {
   return klass;
 }
 
-export function parseDeckStatsQuery(raw: unknown): { deckCode: string } {
-  if (typeof raw === 'string') return { deckCode: boundedString(raw, MAX_IPC_DECK_TEXT).trim() };
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { deckCode: '' };
+export function parseDeckStatsQuery(raw: unknown): { deckCode: string; deckName: string } {
+  if (typeof raw === 'string') {
+    return { deckCode: boundedString(raw, MAX_IPC_DECK_TEXT).trim(), deckName: '' };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { deckCode: '', deckName: '' };
+  const q = raw as { deckCode?: unknown; deckName?: unknown };
   return {
-    deckCode: boundedString((raw as { deckCode?: unknown }).deckCode, MAX_IPC_DECK_TEXT).trim(),
+    deckCode: boundedString(q.deckCode, MAX_IPC_DECK_TEXT).trim(),
+    // 卡组名与 deck-lib-save 同上限
+    deckName: boundedString(q.deckName, MAX_IPC_NAME).trim(),
   };
 }
 

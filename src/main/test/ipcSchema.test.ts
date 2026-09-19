@@ -12,6 +12,7 @@ import {
   ipcSenderIsMain,
   MAX_IPC_DECK_TEXT,
   MAX_IPC_FILTER_STR,
+  MAX_IPC_NAME,
   MAX_IPC_NOTE,
   MAX_IPC_PAGE_LIMIT,
   MAX_SHARE_IMAGE_CHARS,
@@ -547,11 +548,29 @@ test('parseHeroClass / parseDeckStatsQuery：组卡职业与卡组统计入参',
   assert.equal(parseHeroClass('NEUTRAL'), '');
   assert.equal(parseHeroClass(''), '');
   assert.equal(parseHeroClass({ klass: 'PRIEST' }), 'PRIEST');
-  assert.deepEqual(parseDeckStatsQuery({ deckCode: '  AAEB  ' }), { deckCode: 'AAEB' });
-  assert.deepEqual(parseDeckStatsQuery('AAEB'), { deckCode: 'AAEB' });
-  assert.deepEqual(parseDeckStatsQuery(null), { deckCode: '' });
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: '  AAEB  ' }), {
+    deckCode: 'AAEB',
+    deckName: '',
+  });
+  // U8：卡组名进入入参，与 deckCode 同样 trim + 截断；字符串写法仍只给卡组码
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: 'AAEB', deckName: '  快攻猎  ' }), {
+    deckCode: 'AAEB',
+    deckName: '快攻猎',
+  });
+  assert.equal(
+    parseDeckStatsQuery({ deckCode: 'AAEB', deckName: 'x'.repeat(MAX_IPC_NAME + 50) }).deckName
+      .length,
+    MAX_IPC_NAME,
+  );
+  assert.deepEqual(parseDeckStatsQuery({ deckCode: 'AAEB', deckName: { evil: 1 } }), {
+    deckCode: 'AAEB',
+    deckName: '',
+  });
+  assert.deepEqual(parseDeckStatsQuery('AAEB'), { deckCode: 'AAEB', deckName: '' });
+  assert.deepEqual(parseDeckStatsQuery(null), { deckCode: '', deckName: '' });
   assert.equal(applyIpcChannelArgs('hero-dbf-for-class', ['mage'])[0], 'MAGE');
   assert.deepEqual(applyIpcChannelArgs('get-deck-stats', [{ deckCode: ' X ' }])[0], {
     deckCode: 'X',
+    deckName: '',
   });
 });
