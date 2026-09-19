@@ -262,11 +262,15 @@ export interface BgSession {
   bgSeenRaces: Set<string>;
   bgAvailableRaces: Set<string>;
   /**
-   * 随从池计数（T-23）：本局见过的基础随从 id → 张数（金卡算 3），与已计数过的实体 id。
-   * 只有战棋局写，故挂 BgSession；构筑会话不再背这两个集合。
+   * 随从池占用（T-23 / B1）：基础随从 id → **我方当前占着**的份数（金卡算 3）。
+   * 口径见 BgOps.noteBgPoolHolding：只记我方 PLAY/HAND 的持有，离场即回补。
+   * 只有战棋局写，故挂 BgSession；构筑会话不再背这几个集合。
    */
   bgPoolSeen: Map<string, number>;
+  /** 当前被记为占用的实体 id（= bgPoolHeld 的键集，供快速判活） */
   bgPoolCounted: Set<number>;
+  /** 实体 id → 它占用的池份（base + 份数）；释放时按这里回补，不再反查卡库 */
+  bgPoolHeld: Map<number, { base: string; copies: number }>;
   bgGold: Map<number, number>;
   bgGoldNext: Map<number, number>;
   bgBloodGemAtk: Map<number, number>;
@@ -490,6 +494,7 @@ export function emptyBgSession(): BgSession {
     bgAvailableRaces: new Set(),
     bgPoolSeen: new Map(),
     bgPoolCounted: new Set(),
+    bgPoolHeld: new Map(),
     bgGold: new Map(),
     bgGoldNext: new Map(),
     bgBloodGemAtk: new Map(),

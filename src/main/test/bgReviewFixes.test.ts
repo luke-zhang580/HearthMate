@@ -335,15 +335,16 @@ test('B-12：随从池 VM 按 bgPoolSeen 修订号记忆化', () => {
   tracker.feedPower(bgHead(), false);
   const a = tracker.bgPoolVM();
   assert.equal(tracker.bgPoolVM(), a, '无新随从时复用');
+  // B1：池计数只记我方占用（对手盘面不计），故用我方随从驱动这条记忆化用例
   tracker.feedPower(
     [
-      ...fullEntity(60, 'BG_OPP_A', 'PLAY', 2, 'MINION'),
+      ...fullEntity(60, 'BG_MY_B', 'PLAY', 1, 'MINION'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
     ],
     false,
   );
   // T-23：池计数挂 BgSession（构筑热路径不再背这两个集合）
-  assert.deepEqual([...tracker.bg.bgPoolSeen.entries()], [['BG_OPP_A', 1]], '前置：池计数确实变了');
+  assert.deepEqual([...tracker.bg.bgPoolSeen.entries()], [['BG_MY_B', 1]], '前置：池计数确实变了');
   const b = tracker.bgPoolVM();
   assert.notEqual(b, a, '池计数变化后重建');
   assert.equal(tracker.bgPoolVM(), b);

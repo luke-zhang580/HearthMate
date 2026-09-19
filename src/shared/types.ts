@@ -805,8 +805,21 @@ export interface BgVM {
 export interface BgPoolVM {
   tiers: {
     tier: number;
-    minions: { cardId: string; name: string; races: string[]; seen?: number; remaining?: number }[];
+    minions: {
+      cardId: string;
+      name: string;
+      races: string[];
+      /** B1：**我方当前占用**的份数（金卡算 3），不是「本局见过的份数」 */
+      seen?: number;
+      /** 份数表未知（表外等级）或口径不可信（见 remainingDoubt）时缺省 */
+      remaining?: number;
+    }[];
   }[];
+  /**
+   * B1：「余 n」口径不可信的原因。'duo' = 每等级份数表是单人口径，Duos 另有一套，
+   * 用单人表去减会给出看着精确、实际系统性偏小的数字 → 隐藏数字并说明。
+   */
+  remainingDoubt?: 'duo';
 }
 
 export interface GameVM {

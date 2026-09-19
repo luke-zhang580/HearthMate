@@ -4,6 +4,7 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { svgIcon } from '../shared/cardRow.js';
+import { setTip } from '../ui/tip.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import {
   bgPoolFilterMinions,
@@ -91,6 +92,8 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
   const headLabel = document.createElement('span');
   headLabel.className = 'sep-label';
   headLabel.textContent = t('overlay.bgPool');
+  // B1：「余 n」是我方占用口径的上界，不说清楚就会被当成真实余量
+  setTip(headLabel, t('overlay.bgPoolBasis'));
   head.append(headLabel);
   host.makeKeyboardClickable(head);
   head.addEventListener('click', (e) => {
@@ -101,6 +104,14 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
   wrap.append(head);
 
   if (!bgPoolCollapsed) {
+    // B1：Duo 份数表与单人不同 → 数字已隐藏，必须说明原因，而不是让右列默默变空
+    if (pool.remainingDoubt) {
+      const doubt = document.createElement('div');
+      // 复用既有的「不支持说明」样式（tokens.css 归 WP-G 拆分，本包不新增 CSS）
+      doubt.className = 'bg-unsupported-why';
+      doubt.textContent = t(`bg.poolRemainingDoubt.${pool.remainingDoubt}`);
+      wrap.append(doubt);
+    }
     const chips = document.createElement('div');
     chips.className = 'bg-pool-chips';
     const allChip = document.createElement('button');

@@ -28,6 +28,7 @@ import type { CardsDb } from './cards';
 import { bgPoolBaseId, bgPoolRemaining, bgPoolCopiesForTier } from './hs/specialCounters';
 import type { PowerEvent } from './hs/powerLog';
 import { racesToValidTribes } from '../shared/bgTribes.js';
+import { bgMinionInAvailableRaces, bgPoolRemainingDoubt } from '../shared/bgView.js';
 import { snapshotBgHp } from './bgHpCurve';
 import type { BgSession, ConstructedSession } from './gameSession';
 import type { AppSettings, BgBoardCardVM, BgHeroVM, BgPoolVM, BgVM } from './types';
@@ -133,33 +134,15 @@ export class BgOps {
   private bgPoolCache: {
     byTier: ReturnType<CardsDb['bgMinionsByTier']>;
     seenRev: number;
+    /** B1：部落过滤与 Duo 口径都会改变整份 VM，命中缓存前必须一起比对 */
+    racesKey: string;
+    duo: boolean;
     /** T-23：随从池计数已迁到 BgSession，缓存的会话身份跟着换成 bg 而非 cs */
     session: BgSession;
     vm: BgPoolVM;
   } | null = null;
-  /** bgPoolSeen 修订号（B-12）：只在 noteBgPoolSeen 写入时递增，替代每次广播排序拼签名 */
+  /** bgPoolSeen 修订号（B-12）：只在占用变化时递增，替代每次广播排序拼签名 */
   private bgPoolSeenRev = 0;
-
-  /**
-   * P2-38：三连金卡的池份抵扣账本。key = `${controller}\0${base}`，
-   * 值 = 该玩家已按普通卡计过池份、尚未被金卡抵扣的实体数。
-   *
-   * 去重键是 entityId，而三连生成的金卡是**新实体**：组成它的 3 张普通卡此前各自进过 PLAY
-   * 已各计 1 份（共 3），金卡再按 `golden ? 3 : 1` 计 3 → 同一 base 累计 6，
-   * 而真实池消耗只有 3，剩余份数系统性低估。这里在金卡入场时抵扣已记账的那部分。
-   *
-   * 对手 / 队友的金卡（战斗中才见到，其 3 张普通卡从未进过我方视野的 PLAY）credit 为 0，
-   * 仍照旧计 3 份——账本按 controller 分桶正是为此。
-   * 随从池计数挂 BgSession，账本与 bgPoolCache 同一手法按会话身份判活，不跨局残留。
-   */
-  private bgPoolGoldenCredit: { session: BgSession; byKey: Map<string, number> } | null = null;
-
-  private bgPoolGoldenCreditMap(): Map<string, number> {
-    if (this.bgPoolGoldenCredit?.session !== this.bg) {
-      this.bgPoolGoldenCredit = { session: this.bg, byKey: new Map() };
-    }
-    return this.bgPoolGoldenCredit.byKey;
-  }
 
   /**
    * 附魔反向索引（B-14）：宿主 entityId → 附魔 entityId。
@@ -1166,34 +1149,56 @@ export class BgOps {
     return out;
   }
 
-  noteBgPoolSeen(ev: Extract<PowerEvent, { type: 'zone' }>): void {
-    if (!ev.cardId || this.bg.bgPoolCounted.has(ev.entityId)) return;
+  /**
+   * B1：随从池占用记账。口径 =「我方当前实际占着的份数」，不是「本局见过的份数」。
+   *
+   * 旧口径按「任何非 Bob 控制、进 PLAY 的随从都计一次，仅按 entityId 去重」，
+   * 有两处按设计就会失真：对手每场战斗的盘面都是新建实体，同一只随从每交手一次
+   * 多扣一份；我方卖出从不回补。结果「余 n」只会单调变小，并且越打越离谱。
+   *
+   * 新口径只记我方占用（进我方 PLAY 或我方 HAND 即占用，离开即释放），因此：
+   * - Bob 商店与对手战斗盘面天然不计（控制者不是我）；
+   * - 卖出 / 回手自动回补，无需识别「卖出」这个日志里并不存在的显式事件；
+   * - 三连自然守恒：3 张普通离场 −3，金卡入场 +3（BG_GOLDEN_POOL_COPIES），净 0，
+   *   旧版为此专门维护的 bgPoolGoldenCredit 抵扣账本可以整个删掉。
+   *
+   * 代价（已在 UI 标注）：其他 7 位玩家的消耗日志不可见，「余 n」只是上界。
+   * 战斗窗口内不释放：战斗中随从进墓地是过程态，战后会回到场上，
+   * 若照常释放会让「余 n」在每场战斗里来回跳。
+   */
+  noteBgPoolHolding(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    if (!this.bg.bgMode) return;
+    const mine = this.cs.myPlayerId > 0 && ev.controller === this.cs.myPlayerId;
+    const held = this.bg.bgPoolHeld.get(ev.entityId);
+    const toHeldZone = ev.to === 'PLAY' || ev.to === 'HAND';
+    if (held && !toHeldZone) {
+      // 战斗窗口内的离场是过程态（阵亡 / 收尾），不释放份额
+      if (this.bg.bgBoardCollecting || this.bg.bgBoardFrozen) return;
+      this.bg.bgPoolHeld.delete(ev.entityId);
+      this.bg.bgPoolCounted.delete(ev.entityId);
+      const left = (this.bg.bgPoolSeen.get(held.base) ?? 0) - held.copies;
+      if (left > 0) this.bg.bgPoolSeen.set(held.base, left);
+      else this.bg.bgPoolSeen.delete(held.base);
+      this.bgPoolSeenRev++;
+      return;
+    }
+    if (held || !mine || !toHeldZone || !ev.cardId) return;
     if (this.isBgBobController(ev.controller)) return;
     const explicitType = ev.cardType && ev.cardType !== 'INVALID' ? ev.cardType : undefined;
     const card = this.cardsDb.get(ev.cardId);
+    // 手牌里混着酒馆法术 / 饰品：日志 CARDTYPE 优先，缺失时才用卡库，都不能确认就不计
     const isMinion = explicitType
       ? explicitType === 'MINION'
-      : !card?.type || card.type === 'MINION';
+      : ev.to === 'HAND'
+        ? card?.type === 'MINION'
+        : !card?.type || card.type === 'MINION';
     if (!isMinion) return;
-    this.bg.bgPoolCounted.add(ev.entityId);
     const base = bgPoolBaseId(ev.cardId);
     const golden = this.bg.bgPremiumEntities.has(ev.entityId) || /_G$/i.test(ev.cardId);
-    const credit = this.bgPoolGoldenCreditMap();
-    const creditKey = `${ev.controller}\0${base}`;
-    let n: number;
-    if (golden) {
-      // P2-38：本玩家已计过池份的同名普通实体先抵扣，抵扣多少扣多少（见 bgPoolGoldenCredit 注释）
-      const offset = Math.min(BG_GOLDEN_POOL_COPIES, credit.get(creditKey) ?? 0);
-      n = BG_GOLDEN_POOL_COPIES - offset;
-      const left = (credit.get(creditKey) ?? 0) - offset;
-      if (left > 0) credit.set(creditKey, left);
-      else credit.delete(creditKey);
-    } else {
-      n = 1;
-      credit.set(creditKey, (credit.get(creditKey) ?? 0) + 1);
-    }
-    if (n <= 0) return;
-    this.bg.bgPoolSeen.set(base, (this.bg.bgPoolSeen.get(base) ?? 0) + n);
+    const copies = golden ? BG_GOLDEN_POOL_COPIES : 1;
+    this.bg.bgPoolHeld.set(ev.entityId, { base, copies });
+    this.bg.bgPoolCounted.add(ev.entityId);
+    this.bg.bgPoolSeen.set(base, (this.bg.bgPoolSeen.get(base) ?? 0) + copies);
     this.bgPoolSeenRev++;
   }
 
@@ -1295,7 +1300,7 @@ export class BgOps {
     if (ev.to === 'GRAVEYARD' || ev.to === 'REMOVEDFROMGAME') {
       this.bg.bgMinionCombat.delete(ev.entityId);
     }
-    if (ev.to === 'PLAY' && ev.cardId && !isHero) this.noteBgPoolSeen(ev);
+    if (!isHero) this.noteBgPoolHolding(ev);
     if (ev.to === 'PLAY' && ev.cardId && isHero) {
       this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
       return;
@@ -1799,33 +1804,45 @@ export class BgOps {
     const byTier = this.cardsDb.bgMinionsByTier();
     const cached = this.bgPoolCache;
     // B-12：按 bgPoolSeen 修订号 + 会话身份记忆化，不再每次广播排序拼签名
+    const racesKey = [...this.bg.bgAvailableRaces].sort(compareKey).join(',');
+    const duo = this.bgIsDuo();
     if (
       cached &&
       cached.byTier === byTier &&
       cached.session === this.bg &&
-      cached.seenRev === this.bgPoolSeenRev
+      cached.seenRev === this.bgPoolSeenRev &&
+      cached.racesKey === racesKey &&
+      cached.duo === duo
     ) {
       return cached.vm;
     }
+    // B1：本局轮出的部落不该继续占着列表——它们已经不会再出现在酒馆里。
+    // 部落未知（BACON_SUBSET_* 未到）时不过滤，见 bgMinionInAvailableRaces。
+    const available = this.bg.bgAvailableRaces;
+    // B1：份数表是单人口径，Duo 另有一套 → 不可信时隐藏数字并给出原因，而不是照样显示
+    const doubt = bgPoolRemainingDoubt(this.bgIsDuo());
     const tiers = [...byTier.entries()]
       .sort(([a], [b]) => a - b)
       .map(([tier, cards]) => ({
         tier,
-        minions: cards.map((c) => {
-          const seen = this.bg.bgPoolSeen.get(bgPoolBaseId(c.id)) ?? 0;
-          const copies = bgPoolCopiesForTier(tier);
-          return {
-            cardId: c.id,
-            name: c.name,
-            races: c.races ?? [],
-            ...(seen > 0
-              ? { seen, remaining: bgPoolRemaining(seen, copies) }
-              : { remaining: copies }),
-          };
-        }),
-      }));
-    const vm: BgPoolVM = { tiers };
-    this.bgPoolCache = { byTier, seenRev: this.bgPoolSeenRev, session: this.bg, vm };
+        minions: cards
+          .filter((c) => bgMinionInAvailableRaces(c.races, available))
+          .map((c) => {
+            const mine = this.bg.bgPoolSeen.get(bgPoolBaseId(c.id)) ?? 0;
+            const copies = doubt ? undefined : bgPoolCopiesForTier(tier);
+            return {
+              cardId: c.id,
+              name: c.name,
+              races: c.races ?? [],
+              ...(mine > 0
+                ? { seen: mine, remaining: bgPoolRemaining(mine, copies) }
+                : { remaining: copies }),
+            };
+          }),
+      }))
+      .filter((group) => group.minions.length > 0);
+    const vm: BgPoolVM = { tiers, ...(doubt ? { remainingDoubt: doubt } : {}) };
+    this.bgPoolCache = { byTier, seenRev: this.bgPoolSeenRev, session: this.bg, racesKey, duo, vm };
     return vm;
   }
 
