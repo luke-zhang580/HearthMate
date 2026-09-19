@@ -4,6 +4,7 @@
  * 参考 HearthSim 社区（HDT / Firestone）对该日志格式的公开研究。
  */
 import { isBattlegroundsType } from '../../shared/matches.js';
+import { RE_LOG_LINE } from './logTime';
 
 export type PowerEvent =
   | { type: 'gameStart'; synthesized?: boolean; reconnect?: boolean; logTime?: string }
@@ -236,8 +237,8 @@ const TERMINAL_ZONES = new Set(['GRAVEYARD', 'REMOVEDFROMGAME']);
 /** 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 BLOCK_END */
 const MAX_PLAY_STACK = 64;
 
-/** 行前缀：级别 + 时间；一次捕获时间段，避免热路径再跑第二遍正则 */
-const RE_LINE = /^[DWEI] ([\d:.]+)\s+(.*)$/;
+/** 行前缀：级别 + 时间；一次捕获时间段，避免热路径再跑第二遍正则（口径见 hs/logTime） */
+const RE_LINE = RE_LOG_LINE;
 const RE_POWER = /^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$/;
 const RE_GAME_INFO = /^GameState\.DebugPrintGame\(\)\s+-\s+(.*)$/;
 const RE_CHOICES_HEAD =

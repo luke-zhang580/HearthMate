@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { StringDecoder } from 'node:string_decoder';
+import { logTimeTicks } from './logTime';
 
 /**
  * 监控炉石日志目录：
@@ -100,7 +101,6 @@ export function splitCatchupLogLines(text: string, maxChars = MAX_CATCHUP_LINE_C
 }
 const RE_LOADING_TRANSITION =
   /LoadingScreen\.OnSceneLoaded\(\)\s+-\s+prevMode=(\w+)\s+currMode=(\w+)/;
-const RE_LOG_TIME = /^[DWEI] (\d{2}):(\d{2}):(\d{2})\.(\d+)/;
 const DAY_TICKS = 24 * 60 * 60 * 10_000_000;
 
 type TimedLogKind = 'power-lines' | 'loading-lines';
@@ -113,13 +113,6 @@ type TimedLine<K extends TimedLogKind = TimedLogKind> = {
   timeSource: 'raw' | 'previous' | 'next' | 'none';
   absoluteMs: number | null;
 };
-
-function logTimeTicks(line: string): number | null {
-  const m = RE_LOG_TIME.exec(line);
-  if (!m) return null;
-  const fraction = Number(m[4].slice(0, 7).padEnd(7, '0'));
-  return (Number(m[1]) * 60 * 60 + Number(m[2]) * 60 + Number(m[3])) * 10_000_000 + fraction;
-}
 
 function anchoredLogTime(line: string, anchorMs: number): number | null {
   const ticks = logTimeTicks(line);

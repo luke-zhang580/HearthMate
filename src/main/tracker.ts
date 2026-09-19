@@ -28,6 +28,7 @@ import type { ArchetypeDb } from './archetypes';
 import { CardsDb, type CardPoolFormat } from './cards';
 import { DecksLogParser } from './hs/decksLog';
 import { LoadingScreenParser } from './hs/loadingScreen';
+import { LogDayCursor } from './hs/logTime';
 import { PowerLogParser, PowerEvent } from './hs/powerLog';
 import { compareCardName } from './collate';
 import { titanAbilitiesUsed } from './hs/specialCounters';
@@ -170,6 +171,8 @@ export class Tracker
    * 而是每批 catchup 行到达时刷新：拖到跨日后才成功的追赶也拿到当天的 mtime（L-29）。
    */
   logSessionAnchorTs = 0;
+  /** 追赶期跨日推进的日期游标（L7）：与 Arena.log 同口径，随日志会话重置 */
+  readonly logDayCursor = new LogDayCursor();
   private gameStartLogTs?: number;
   /** 本局由合成 gameStart（崩溃重连）开始：乱斗守卫不得再解绑刚放行的卡组（L-28） */
   private synthesizedBind = false;
@@ -377,6 +380,7 @@ export class Tracker
     this.logSessionKey = logSessionKey;
     // 会话切换会作废在途追赶（LogWatcher 侧取消生成器）：标志不得留在 true
     this.catchupActive = false;
+    this.logDayCursor.reset(0);
     // 日期锚延迟到首批 catchup 行到达时再 stat（T-22 / L-29）
     this.logSessionAnchorTs = 0;
     this.decks.reset();
