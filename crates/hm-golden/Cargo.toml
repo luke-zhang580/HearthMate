@@ -17,3 +17,16 @@ indexmap.workspace = true
 [[test]]
 name = "golden"
 path = "tests/golden.rs"
+
+# W1-cards-cloud 的三组对拍
+[[test]]
+name = "cloud_parse"
+path = "tests/cloud_parse.rs"
+
+[[test]]
+name = "cards_snapshot"
+path = "tests/cards_snapshot.rs"
+
+[[test]]
+name = "archetypes"
+path = "tests/archetypes.rs"
