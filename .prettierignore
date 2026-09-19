@@ -20,3 +20,9 @@ package-lock.json
 # 这两个目录之外的 docs 一律纳入 format:check（不再有单文件豁免）。
 docs/ui-design/
 docs/09-附件/
+# Rust 契约导出物（ts-rs 生成，未入版本库）与工作区构建产物
+src/shared/generated/
+crates/*/target/
+# 契约往返夹具：由 scripts/gen-rust-contract-fixture.mjs 写出（JSON.stringify 的排版），
+# 让 prettier 去改它只会让「重新生成 → format:check 红」循环往复
+crates/hm-core/tests/fixtures/

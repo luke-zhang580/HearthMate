@@ -1,0 +1,602 @@
+//! `src/main/hs/powerLog.ts` 的 `PowerEvent` 联合类型的机械翻译。
+//!
+//! TS 侧是**判别联合**（discriminated union），判别键是 `type`：
+//!
+//! ```ts
+//! export type PowerEvent =
+//!   | { type: 'gameStart'; synthesized?: boolean; … }
+//!   | { type: 'zone'; entityId: number; … }
+//!   | …;
+//! ```
+//!
+//! Rust 侧用 `#[serde(tag = "type")]` 的内部标签枚举表达，变体名是 `type` 字面量的
+//! 大驼峰形式（逐个 `rename` 回原字面量），变体字段与 TS 逐一对应。
+//!
+//! 数字口径同 [`crate::types`]：实体 id / 玩家 id / 回合 / 计数一律 `i64`。
+//!
+//! 事件流本身由 W1-parser 产出；本模块只定义形状，好让并行的 tracker 包先写状态机。
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+
+/// Power.log 解析出的一条事件。
+///
+/// 变体顺序与 `powerLog.ts` 的联合顺序一致，便于逐条对照审阅。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PowerEvent {
+    /// CREATE_GAME。
+    GameStart {
+        /// 由重连/追赶合成，而非日志里真有一行 CREATE_GAME
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        synthesized: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reconnect: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        log_time: Option<String>,
+    },
+
+    /// GameEntity 的对局元信息。
+    GameMeta {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build_number: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        game_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scenario_id: Option<i64>,
+    },
+
+    /// 本地玩家解析结果。
+    LocalPlayer {
+        player_id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+
+    /// 回合切换。
+    Turn { turn: i64, current_player_id: i64 },
+
+    /// 调度窗口开/关（STEP=BEGIN_MULLIGAN）。
+    Mulligan { active: bool },
+
+    /// 实体跨区移动。
+    Zone {
+        entity_id: i64,
+        card_id: String,
+        controller: i64,
+        from: String,
+        to: String,
+        during_mulligan: bool,
+        being_played: bool,
+        setup_phase: bool,
+        /// 品质：0 普通 / 1 金色 / 2 钻石 / 3 异画
+        premium: i64,
+        /// 创建者卡牌 id（由 CREATOR 实体标签解析；拿不到则缺省）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_card_id: Option<String>,
+        /// 创建者卡牌 dbfId（CREATOR_DBID 标签，如裂魂者的敌方复制会携带）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_dbf_id: Option<i64>,
+        /// 移动前的控制者（换控+换区同块发生时与 controller 不同，如「洗进对手牌库」）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_controller: Option<i64>,
+        /// 本次离开 SECRET 区发生在该奥秘自己的 TRIGGER 块内（=触发揭示，非被摧毁）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secret_triggered: Option<bool>,
+        /// 实体带 DORMANT 标签（休眠入场不触发打出类奥秘）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dormant: Option<bool>,
+        /// 实体带 DEATHRATTLE 标签（含动态赋予的亡语；救赎/轮回条件用）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deathrattle: Option<bool>,
+        /// 实体带 REBORN 标签（复生占回腾出的格，与亡语同样阻断救赎/轮回排除）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reborn: Option<bool>,
+        /// 日志 CARDTYPE（未揭示时可能为 INVALID / 缺省）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_type: Option<String>,
+        /// CHANGE_ENTITY/TRANSFORMING_ENTITY 与本次区移动发生在同一定义块。
+        /// TS 声明为字面量 `true`，Rust 用 `Option<bool>`（只写 `Some(true)`）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identity_changed: Option<bool>,
+        /// 该 CREATED→zone 来自 synthesized game 的初始实体快照，而非实时生成。
+        /// TS 声明为字面量 `true`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        synthesized_snapshot: Option<bool>,
+    },
+
+    /// 控制权变更（精神控制/偷手牌/换手牌等），zone 不变。
+    ControlChange {
+        entity_id: i64,
+        card_id: String,
+        from_controller: i64,
+        to_controller: i64,
+        zone: String,
+    },
+
+    /// 创建者信息后补（实体入区后才收到 CREATOR/CREATOR_DBID 标签）。
+    CreatorUpdate {
+        entity_id: i64,
+        controller: i64,
+        zone: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_card_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_dbf_id: Option<i64>,
+    },
+
+    /// 实体身份揭示。
+    Reveal {
+        entity_id: i64,
+        card_id: String,
+        controller: i64,
+        zone: String,
+        premium: i64,
+        /// CHANGE_ENTITY / TRANSFORMING_ENTITY 改写身份，而非普通 SHOW 揭示。
+        /// TS 声明为字面量 `true`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identity_changed: Option<bool>,
+        /// 创建者卡牌 dbfId（CREATOR_DBID 标签）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_dbf_id: Option<i64>,
+        /// 创建者卡牌 id（由 CREATOR 实体标签解析）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_card_id: Option<String>,
+    },
+
+    /// 斗蛐蛐（META_DATA Meta=JOUST）：双方各从牌库亮一张，随后放回。
+    ///
+    /// 身份因此已知、位置未知——对手牌库知识模型（L3）的一条来源。
+    Joust {
+        entity_id: i64,
+        card_id: String,
+        controller: i64,
+        zone: String,
+    },
+
+    /// 手牌 / 牌库计数。
+    ///
+    /// TS 是 `Record<number, number>`（玩家 id → 张数），JSON 里键必然是字符串
+    /// （`{"1":3}`）。这里**有意**用 `IndexMap<String, i64>` 而不是 `IndexMap<i64, i64>`：
+    /// `#[serde(tag = "type")]` 的内部标签枚举要先把整条记录缓冲成 `serde::__private::Content`
+    /// 才能读出判别键，而缓冲后的 map 键是 `Content::String`，无法再按 `i64` 解读
+    /// （报 `invalid type: string "1", expected i64`）。键的整数语义由调用方
+    /// `key.parse::<i64>()` 恢复，见 [`PowerEvent::count_of`]。
+    Counts {
+        hand: IndexMap<String, i64>,
+        deck: IndexMap<String, i64>,
+    },
+
+    /// 英雄实体。
+    Hero {
+        player_id: i64,
+        hero_card_id: String,
+    },
+
+    /// 攻击。
+    Attack {
+        attacker_controller: i64,
+        attacker_is_hero: bool,
+        target_controller: i64,
+        target_is_hero: bool,
+        /// 目标当前带圣盾（自动防御矩阵不触发）；目标信息不足时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_has_divine_shield: Option<bool>,
+    },
+
+    /// 实体受到伤害：TAG_CHANGE DAMAGE 累计标签的正增量。
+    ///
+    /// 仅构筑发出；定义块（FULL_ENTITY/SHOW 等，含重连/合成快照）内的 DAMAGE 走静默
+    /// 通道不发，防止快照差值伪造成伤害。护甲吸收不产生 DAMAGE 增量，故 `amount` 只会低估。
+    Damage {
+        entity_id: i64,
+        controller: i64,
+        card_id: String,
+        is_hero: bool,
+        /// 本次伤害量（DAMAGE 标签单次增量，恒 >0）
+        amount: i64,
+        /// 攻击归因：伤害发生在 ATTACK 块自身层级、受击者是该块当前目标、
+        /// 且 LAST_AFFECTED_BY 不矛盾时才给出。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacker_entity_id: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacker_controller: Option<i64>,
+        /// 攻击者 CARDTYPE 已确认为 MINION 才为 true；CARDTYPE 未知时缺省（不下结论）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacker_is_minion: Option<bool>,
+    },
+
+    /// 疲劳。
+    Fatigue { player_id: i64, value: i64 },
+
+    /// 发现/三选：EntityChoices 候选（ChoiceType=GENERAL）。
+    Discover {
+        choice_id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player_id: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_card_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_entity_id: Option<i64>,
+        cards: Vec<DiscoverChoice>,
+    },
+
+    /// 发现结束。
+    DiscoverEnd {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice_id: Option<i64>,
+    },
+
+    /// 玩家实体计数器标签（尸体/挖掘/最大法力/过载/英雄技能/克苏恩/青玉/祈求/碎片）。
+    PlayerTag {
+        player_id: i64,
+        tag: String,
+        value: i64,
+    },
+
+    /// 实体标签变更。
+    EntityTag {
+        entity_id: i64,
+        controller: i64,
+        card_id: String,
+        tag: String,
+        value: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_type: Option<String>,
+        /// 实体当前 ZONE；构筑英雄血甲只认 PLAY
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zone: Option<String>,
+    },
+
+    /// 战棋 Duo：玩家实体的 TEAM_ID（同队同值），tracker 用于队友识别。
+    PlayerTeam { player_id: i64, team_id: i64 },
+
+    /// DebugPrintGame 玩家战网名（UNKNOWN HUMAN PLAYER 不下发）。
+    PlayerName { player_id: i64, name: String },
+
+    /// 对局结束。
+    GameOver {
+        result: String,
+        turns: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        my_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opp_name: Option<String>,
+        /// localPlayer 是否可信（战绩是否可记）。以下情形为 false：
+        /// localPlayerId 未解析（=0）、仅靠 turn≤1 揭示的弱启发解析、
+        /// 观战局（==== Begin Spectating 标记）、重连合成局（无 CREATE_GAME）。
+        local_resolved: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        log_time: Option<String>,
+        /// 观战模式内结束的对局
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spectated: Option<bool>,
+    },
+}
+
+/// `PowerEvent::Discover` 的一个候选（TS 的内联对象 `{ entityId, cardId }`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverChoice {
+    pub entity_id: i64,
+    pub card_id: String,
+}
+
+impl PowerEvent {
+    /// 从 [`PowerEvent::Counts`] 的一侧取某玩家的计数（把字符串键读回整数）。
+    #[must_use]
+    pub fn count_of(map: &IndexMap<String, i64>, player_id: i64) -> Option<i64> {
+        map.get(&player_id.to_string()).copied()
+    }
+
+    /// 判别值（= TS 里的 `type` 字面量）。对拍与日志里按类型分桶时用。
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            PowerEvent::GameStart { .. } => "gameStart",
+            PowerEvent::GameMeta { .. } => "gameMeta",
+            PowerEvent::LocalPlayer { .. } => "localPlayer",
+            PowerEvent::Turn { .. } => "turn",
+            PowerEvent::Mulligan { .. } => "mulligan",
+            PowerEvent::Zone { .. } => "zone",
+            PowerEvent::ControlChange { .. } => "controlChange",
+            PowerEvent::CreatorUpdate { .. } => "creatorUpdate",
+            PowerEvent::Reveal { .. } => "reveal",
+            PowerEvent::Joust { .. } => "joust",
+            PowerEvent::Counts { .. } => "counts",
+            PowerEvent::Hero { .. } => "hero",
+            PowerEvent::Attack { .. } => "attack",
+            PowerEvent::Damage { .. } => "damage",
+            PowerEvent::Fatigue { .. } => "fatigue",
+            PowerEvent::Discover { .. } => "discover",
+            PowerEvent::DiscoverEnd { .. } => "discoverEnd",
+            PowerEvent::PlayerTag { .. } => "playerTag",
+            PowerEvent::EntityTag { .. } => "entityTag",
+            PowerEvent::PlayerTeam { .. } => "playerTeam",
+            PowerEvent::PlayerName { .. } => "playerName",
+            PowerEvent::GameOver { .. } => "gameOver",
+        }
+    }
+}
+
+/// TS 联合里全部 22 个 `type` 字面量，按声明序。
+///
+/// 解析器新增事件时这里必须同步——`powerLog.ts` 改了而这里没改，
+/// 下面的用例会红。
+pub const POWER_EVENT_KINDS: [&str; 22] = [
+    "gameStart",
+    "gameMeta",
+    "localPlayer",
+    "turn",
+    "mulligan",
+    "zone",
+    "controlChange",
+    "creatorUpdate",
+    "reveal",
+    "joust",
+    "counts",
+    "hero",
+    "attack",
+    "damage",
+    "fatigue",
+    "discover",
+    "discoverEnd",
+    "playerTag",
+    "entityTag",
+    "playerTeam",
+    "playerName",
+    "gameOver",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::{DiscoverChoice, PowerEvent, POWER_EVENT_KINDS};
+    use indexmap::IndexMap;
+
+    fn roundtrip(json: &str) -> serde_json::Value {
+        let ev: PowerEvent = serde_json::from_str(json).expect("反序列化失败");
+        serde_json::to_value(&ev).expect("序列化失败")
+    }
+
+    /// 内部标签枚举必须写出 `"type"` 判别键，且缺省字段不出现在输出里。
+    #[test]
+    fn tagged_union_roundtrips() {
+        let v = roundtrip(r#"{"type":"turn","turn":3,"currentPlayerId":1}"#);
+        assert_eq!(
+            v,
+            serde_json::json!({"type":"turn","turn":3,"currentPlayerId":1})
+        );
+
+        // 可选字段缺省 → 输出里也不能出现（金标比对按「缺省 = 不存在」）
+        let v = roundtrip(r#"{"type":"gameStart"}"#);
+        assert_eq!(v, serde_json::json!({"type":"gameStart"}));
+
+        let v = roundtrip(r#"{"type":"gameStart","synthesized":true,"logTime":"12:00:00.000"}"#);
+        assert_eq!(
+            v,
+            serde_json::json!({"type":"gameStart","synthesized":true,"logTime":"12:00:00.000"})
+        );
+    }
+
+    /// zone 是字段最多的一支，逐字段验一遍 camelCase 名。
+    #[test]
+    fn zone_event_field_names_match_ts() {
+        let json = r#"{
+            "type":"zone","entityId":42,"cardId":"CS2_029","controller":1,
+            "from":"FRIENDLY HAND","to":"FRIENDLY PLAY","duringMulligan":false,
+            "beingPlayed":true,"setupPhase":false,"premium":1,
+            "creatorCardId":"CS2_032","creatorDbfId":1004,"fromController":2,
+            "secretTriggered":true,"dormant":false,"deathrattle":true,"reborn":false,
+            "cardType":"MINION","identityChanged":true,"synthesizedSnapshot":true
+        }"#;
+        let ev: PowerEvent = serde_json::from_str(json).expect("反序列化失败");
+        let back = serde_json::to_value(&ev).expect("序列化失败");
+        let orig: serde_json::Value = serde_json::from_str(json).expect("原文");
+        assert_eq!(back, orig, "zone 事件必须逐字段往返一致");
+    }
+
+    /// `Record<number, number>` 的整数键在 JSON 里是字符串，两边都要吃得下。
+    #[test]
+    fn counts_uses_numeric_keys() {
+        let ev: PowerEvent =
+            serde_json::from_str(r#"{"type":"counts","hand":{"1":3,"2":4},"deck":{"1":26}}"#)
+                .expect("反序列化失败");
+        match &ev {
+            PowerEvent::Counts { hand, deck } => {
+                assert_eq!(PowerEvent::count_of(hand, 1), Some(3));
+                assert_eq!(PowerEvent::count_of(hand, 2), Some(4));
+                assert_eq!(PowerEvent::count_of(deck, 1), Some(26));
+                assert_eq!(PowerEvent::count_of(deck, 9), None);
+            }
+            _ => panic!("判别错"),
+        }
+        let back = serde_json::to_string(&ev).expect("序列化失败");
+        assert_eq!(
+            back,
+            r#"{"type":"counts","hand":{"1":3,"2":4},"deck":{"1":26}}"#
+        );
+    }
+
+    #[test]
+    fn discover_choices_roundtrip() {
+        let ev = PowerEvent::Discover {
+            choice_id: 7,
+            player_id: Some(1),
+            source_card_id: Some("EX1_050".into()),
+            source_entity_id: None,
+            cards: vec![DiscoverChoice {
+                entity_id: 90,
+                card_id: "CS2_029".into(),
+            }],
+        };
+        let s = serde_json::to_string(&ev).expect("序列化失败");
+        assert_eq!(
+            s,
+            r#"{"type":"discover","choiceId":7,"playerId":1,"sourceCardId":"EX1_050","cards":[{"entityId":90,"cardId":"CS2_029"}]}"#
+        );
+        assert_eq!(serde_json::from_str::<PowerEvent>(&s).expect("回读"), ev);
+    }
+
+    /// `kind()` 与 `POWER_EVENT_KINDS` 必须覆盖全部变体且同序。
+    #[test]
+    fn kinds_table_matches_variants() {
+        let samples: Vec<PowerEvent> = vec![
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::GameMeta {
+                build_number: None,
+                game_type: None,
+                format_type: None,
+                scenario_id: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: None,
+            },
+            PowerEvent::Turn {
+                turn: 1,
+                current_player_id: 1,
+            },
+            PowerEvent::Mulligan { active: true },
+            PowerEvent::Zone {
+                entity_id: 1,
+                card_id: String::new(),
+                controller: 1,
+                from: String::new(),
+                to: String::new(),
+                during_mulligan: false,
+                being_played: false,
+                setup_phase: false,
+                premium: 0,
+                creator_card_id: None,
+                creator_dbf_id: None,
+                from_controller: None,
+                secret_triggered: None,
+                dormant: None,
+                deathrattle: None,
+                reborn: None,
+                card_type: None,
+                identity_changed: None,
+                synthesized_snapshot: None,
+            },
+            PowerEvent::ControlChange {
+                entity_id: 1,
+                card_id: String::new(),
+                from_controller: 1,
+                to_controller: 2,
+                zone: String::new(),
+            },
+            PowerEvent::CreatorUpdate {
+                entity_id: 1,
+                controller: 1,
+                zone: String::new(),
+                creator_card_id: None,
+                creator_dbf_id: None,
+            },
+            PowerEvent::Reveal {
+                entity_id: 1,
+                card_id: String::new(),
+                controller: 1,
+                zone: String::new(),
+                premium: 0,
+                identity_changed: None,
+                creator_dbf_id: None,
+                creator_card_id: None,
+            },
+            PowerEvent::Joust {
+                entity_id: 1,
+                card_id: String::new(),
+                controller: 1,
+                zone: String::new(),
+            },
+            PowerEvent::Counts {
+                hand: IndexMap::new(),
+                deck: IndexMap::new(),
+            },
+            PowerEvent::Hero {
+                player_id: 1,
+                hero_card_id: String::new(),
+            },
+            PowerEvent::Attack {
+                attacker_controller: 1,
+                attacker_is_hero: false,
+                target_controller: 2,
+                target_is_hero: true,
+                target_has_divine_shield: None,
+            },
+            PowerEvent::Damage {
+                entity_id: 1,
+                controller: 1,
+                card_id: String::new(),
+                is_hero: true,
+                amount: 3,
+                attacker_entity_id: None,
+                attacker_controller: None,
+                attacker_is_minion: None,
+            },
+            PowerEvent::Fatigue {
+                player_id: 1,
+                value: 1,
+            },
+            PowerEvent::Discover {
+                choice_id: 1,
+                player_id: None,
+                source_card_id: None,
+                source_entity_id: None,
+                cards: Vec::new(),
+            },
+            PowerEvent::DiscoverEnd { choice_id: None },
+            PowerEvent::PlayerTag {
+                player_id: 1,
+                tag: String::new(),
+                value: 0,
+            },
+            PowerEvent::EntityTag {
+                entity_id: 1,
+                controller: 1,
+                card_id: String::new(),
+                tag: String::new(),
+                value: 0,
+                card_type: None,
+                zone: None,
+            },
+            PowerEvent::PlayerTeam {
+                player_id: 1,
+                team_id: 1,
+            },
+            PowerEvent::PlayerName {
+                player_id: 1,
+                name: String::new(),
+            },
+            PowerEvent::GameOver {
+                result: String::new(),
+                turns: 0,
+                my_name: None,
+                opp_name: None,
+                local_resolved: true,
+                log_time: None,
+                spectated: None,
+            },
+        ];
+        assert_eq!(
+            samples.len(),
+            POWER_EVENT_KINDS.len(),
+            "变体数与字面量表不一致"
+        );
+        for (ev, kind) in samples.iter().zip(POWER_EVENT_KINDS) {
+            assert_eq!(ev.kind(), kind);
+            // 序列化出来的 type 必须就是那个字面量
+            let v = serde_json::to_value(ev).expect("序列化失败");
+            assert_eq!(v["type"], serde_json::Value::String(kind.to_string()));
+        }
+    }
+}

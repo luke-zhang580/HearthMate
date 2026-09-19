@@ -16,3 +16,9 @@ hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
 serde.workspace = true
 serde_json.workspace = true
+
+# 契约守卫（tests/ts_contract.rs）：只在跑测试时把 hm-core 的 ts-export feature 打开，
+# 平时编译不把 ts-rs（syn/quote 一整套过程宏）拉进依赖图。
+[dev-dependencies]
+hm-core = { path = "../hm-core", features = ["ts-export"] }
+ts-rs.workspace = true

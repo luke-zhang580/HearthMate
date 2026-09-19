@@ -22,19 +22,13 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
-// 下一提交（契约类型）与波次 1 才填的模块占位。
-// 保留模块路径，使并行分支落地时不必再改 `lib.rs`。
-pub mod types {
-    //! `src/shared/types.ts` 的机械翻译（AppState 及全部 VM）。下一提交填充。
-}
+// 波次 1 才填的模块占位。保留模块路径，使并行分支落地时不必再改 `lib.rs`。
+pub mod cards_db;
+pub mod events;
+pub mod types;
 
-pub mod events {
-    //! `src/main/hs/powerLog.ts` 的 `PowerEvent` 联合。下一提交填充。
-}
+pub use cards_db::CardsDb;
 
-pub mod cards_db {
-    //! 规格 §1 的 `CardsDb` trait（hm-core 对卡库的唯一需求面）。下一提交填充。
-}
 pub mod log {
     //! 日志解析（`hs/powerLog` / `logTime` / `decksLog` / `arenaLog` / `loadingScreen` / tail 算法）。
     //! W1-parser 填充。

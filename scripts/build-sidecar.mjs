@@ -102,7 +102,14 @@ function sourceHash() {
 function targetDir() {
   const res = spawnSync(
     'cargo',
-    ['metadata', '--format-version', '1', '--no-deps', '--manifest-path', path.join(crateDir, 'Cargo.toml')],
+    [
+      'metadata',
+      '--format-version',
+      '1',
+      '--no-deps',
+      '--manifest-path',
+      path.join(crateDir, 'Cargo.toml'),
+    ],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
   if (res.error || res.status !== 0) return null;
