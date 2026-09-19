@@ -51,6 +51,35 @@ pub fn parse_smoke_result_file(argv: &[String]) -> Option<PathBuf> {
     Some(p.to_path_buf())
 }
 
+/// `--replay <Power.log>` 开发参数的前缀形式与分离形式都接受。
+///
+/// 只作开发 / 自检用：启动后把这份日志整份重放进引擎，dump 一次 `AppState` 到 stdout
+/// （`REPLAY_STATE <json>` 一行），主窗随后显示这一局。与 `--smoke` 不同，
+/// 它**不**退出进程，也不禁用常驻服务。
+#[must_use]
+pub fn parse_replay_log(argv: &[String]) -> Option<PathBuf> {
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        let raw = if let Some(v) = a.strip_prefix(REPLAY_PREFIX) {
+            v
+        } else if a == "--replay" {
+            it.next()?.as_str()
+        } else {
+            continue;
+        };
+        if raw.is_empty() || raw.len() > MAX_ARG {
+            return None;
+        }
+        return Some(PathBuf::from(raw));
+    }
+    None
+}
+
+const REPLAY_PREFIX: &str = "--replay=";
+
+/// 重放后 dump 到 stdout 的那一行前缀（`tests/replay_e2e.rs` 与人工核对都认它）。
+pub const REPLAY_STATE_PREFIX: &str = "REPLAY_STATE ";
+
 /// `HEARTHMATE_SMOKE_USER_DATA` 只允许作为父目录；空则用系统临时目录。
 #[must_use]
 pub fn smoke_user_data_parent(env_dir: Option<&str>, tmpdir: &Path) -> PathBuf {
@@ -126,6 +155,24 @@ pub fn finish(result_file: Option<&Path>, ok: bool, detail: Option<&str>) -> i32
 
 #[cfg(test)]
 mod tests {
+    use super::parse_replay_log;
+
+    #[test]
+    fn replay_arg_accepts_both_forms() {
+        let argv = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_replay_log(&argv(&["hearthmate", "--replay=/tmp/Power.log"])),
+            Some(std::path::PathBuf::from("/tmp/Power.log"))
+        );
+        assert_eq!(
+            parse_replay_log(&argv(&["hearthmate", "--replay", "/tmp/Power.log"])),
+            Some(std::path::PathBuf::from("/tmp/Power.log"))
+        );
+        assert!(parse_replay_log(&argv(&["hearthmate"])).is_none());
+        assert!(parse_replay_log(&argv(&["hearthmate", "--replay="])).is_none());
+        assert!(parse_replay_log(&argv(&["hearthmate", "--replay"])).is_none());
+    }
+
     use super::{
         finish, is_smoke, parse_smoke_result_file, process_exit_code, runtime_should_start,
         single_instance_exit_code, smoke_coverage_line, smoke_exit_log_line, smoke_result_body,

@@ -135,6 +135,11 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     ));
     app.manage(crate::ipc::cards::CardArtLimiter::default());
 
+    // 4.5 卡库与对局引擎（W2-engine）
+    tracing::debug!("[boot] 卡库与对局引擎");
+    install_engine(app);
+    maybe_replay(app);
+
     // 5. 窗口 / 托盘 / 热键 / 自启
     tracing::debug!("[boot] 主窗接线");
     crate::windows::attach_main_window(app);
@@ -188,6 +193,10 @@ pub fn boot_runtime(app: &AppHandle) {
     // 7. 常驻服务
     tracing::debug!("[boot] 常驻服务");
     ctx.with(|c| crate::log_config::ensure_hs_log_config(c, smoke));
+    // W2-engine：日志轮询 / 内存读取 / 引擎定时器
+    crate::watcher::spawn_log_watcher(app);
+    crate::engine::spawn_engine_timers(app);
+    crate::memory::spawn_memory_reader(app);
     crate::memory::spawn_window_tracker(app);
     crate::overlay::spawn_click_through_loop(app);
     crate::clipboard::sync_clipboard_watch(app);
@@ -195,6 +204,100 @@ pub fn boot_runtime(app: &AppHandle) {
     crate::update::schedule_update_check(app);
     tracing::info!("[boot] 就绪");
     broadcast(app);
+}
+
+/// 随包卡库快照目录（`data/`）。打包后是 resource 目录下的同名子目录，开发档回落仓库根。
+fn resolve_bundled_data_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .resolve("data", tauri::path::BaseDirectory::Resource)
+        .ok()
+        .filter(|p| p.is_dir())
+        .or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data")
+                .canonicalize()
+                .ok()
+                .filter(|p| p.is_dir())
+        })
+}
+
+/// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文（TS `bootStores` + `bootTracker`）。
+///
+/// 卡库口径与 hm-data 一致：**本地缓存 → 随包快照 → 后台下载**。本包只走前两步
+/// （同步、绝不出网：传 [`hm_data::net::http_client::OfflineHttpClient`]，下载分支必然失败
+/// 并按「本地有数据即 Ready」降级）；**后台下载归 W2-data**——它打开 hm-data 的
+/// `reqwest-client` feature，拉完后 `AppContext::set_cards` + [`crate::engine::Engine::set_cards`]。
+///
+/// 全程在锁外做文件 IO，只有最后换 `Ctx::tracker` 那一下进锁。
+fn install_engine(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let lang = ctx.with(|c| c.settings.text("lang").to_string());
+    let locale = hm_data::cards::CardsDb::locale_of(&lang);
+    let mut db = hm_data::cards::CardsDb::new(
+        ctx.paths().user_data.clone(),
+        hm_data::cards::db::CardsDbOptions {
+            bundled_dir: resolve_bundled_data_dir(app),
+            ..hm_data::cards::db::CardsDbOptions::default()
+        },
+    );
+    db.load(&hm_data::net::http_client::OfflineHttpClient, locale, false);
+    let count = db.count();
+    // 卡库这一份 `Arc` 就挂在引擎上（[`crate::engine::Engine::cards`] 借给命令层）。
+    // W2-data: cards —— 它的 `Stores::cards()` 合入后改由那边持有，装配时
+    // `Engine::new(stores.cards_snapshot(), locale)`，刷新后调 `Engine::set_cards`。
+    let mut engine = crate::engine::Engine::new(std::sync::Arc::new(db), locale);
+    engine.apply_settings(ctx.with(|c| c.settings.typed()));
+    ctx.with(|c| c.tracker = Box::new(engine));
+    tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
+}
+
+/// `--replay <Power.log>`：整份重放一次并把 `AppState` dump 到 stdout。
+///
+/// 开发 / CI 自检用（`tests/replay_e2e.rs` 跑的是同一条 `watcher::replay_log_file` 路径，
+/// 只是不起窗）。真机上配合 `--replay` 起壳，主窗状态页 / 卡组页应显示这一局。
+fn maybe_replay(app: &AppHandle) {
+    let argv: Vec<String> = std::env::args().collect();
+    let Some(path) = crate::smoke::parse_replay_log(&argv) else {
+        return;
+    };
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    // 重放要读几十 MB 日志：**锁内不做 IO**（见 `context` 的锁约定）。
+    // 把引擎整个借出来，在锁外跑完再放回去——此刻还没有任何常驻线程在跑。
+    let mut taken = ctx.with(|c| {
+        std::mem::replace(
+            &mut c.tracker,
+            Box::new(crate::context::StubTracker) as Box<dyn crate::context::TrackerLike>,
+        )
+    });
+    let ok = match taken.as_engine_mut() {
+        Some(engine) => match crate::watcher::replay_log_file(engine, &path) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::error!("[replay] {e}");
+                false
+            }
+        },
+        None => {
+            tracing::error!("[replay] 引擎未装配，重放跳过");
+            false
+        }
+    };
+    let seq = ctx.next_seq();
+    let state = ctx.with(|c| {
+        c.tracker = taken;
+        build_state_map(c, seq)
+    });
+    if ok {
+        println!(
+            "{}{}",
+            crate::smoke::REPLAY_STATE_PREFIX,
+            serde_json::to_string(&state).unwrap_or_default()
+        );
+    }
 }
 
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
@@ -260,7 +363,9 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
 /// 由 [`crate::state::split_state_shards`] 拆走。
 #[must_use]
 pub fn build_state_map(c: &mut Ctx, seq: i64) -> Map<String, Value> {
-    // W2: 换 hm_core::tracker::Tracker 装配出的真实状态
+    // W2-engine：真实 `hm_core::tracker` 快照（game / deck / opp / secrets / grave /
+    // board / counters / effects / discover / session / bg / bgPool / cardsDb）。
+    // W2-data: 负责的 arenaRevision / matchesRevision / metaStats* / cloud 仍是缺省值。
     let mut state = match serde_json::to_value(c.tracker.state_snapshot()) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
@@ -293,7 +398,9 @@ fn build_hs_vm(c: &Ctx) -> Value {
     );
     hs.insert(
         "updateSourceConfigured".to_string(),
-        Value::from(false), // 由调用方（build_state_map 的上层）不需要；见下方 patch
+        // `Ctx` 上没有 update_repo（它在 `AppContext` 上，本函数只拿得到锁内状态）。
+        // W1-shell 的既有缺口，本包不动：状态页现在恒显示「更新源未配置」。
+        Value::from(false),
     );
     put(
         &mut hs,
@@ -326,7 +433,13 @@ fn build_hs_vm(c: &Ctx) -> Value {
     put(
         &mut hs,
         "logIngestError",
-        c.log_ingest_error.clone().map(Value::from),
+        // W2-engine：`hm_core::log::tail::log_ingest_error_text(watcher 降级, 本局解析异常)`；
+        // 引擎未装配时退回 `Ctx` 上那份（波次 1 的占位写入点）
+        c.tracker
+            .as_engine()
+            .and_then(crate::engine::Engine::log_ingest_error)
+            .or_else(|| c.log_ingest_error.clone())
+            .map(Value::from),
     );
     put(
         &mut hs,
@@ -355,6 +468,31 @@ fn build_hs_vm(c: &Ctx) -> Value {
             .as_ref()
             .and_then(|w| serde_json::to_value(w).ok()),
     );
+    // ── W2-engine：引擎侧的四项 ──
+    let engine = c.tracker.as_engine();
+    put(
+        &mut hs,
+        "catchup",
+        engine
+            .and_then(crate::engine::Engine::catchup)
+            .and_then(|p| serde_json::to_value(p).ok()),
+    );
+    put(
+        &mut hs,
+        "memReader",
+        engine
+            .and_then(crate::engine::Engine::mem_reader)
+            .and_then(|m| serde_json::to_value(m).ok()),
+    );
+    put(
+        &mut hs,
+        "arenaDraftMode",
+        engine
+            .and_then(crate::engine::Engine::arena_draft_mode)
+            .map(Value::from),
+    );
+    // W2-data: pendingMatchWrites / arenaSeason / arenaRunsTotal / arenaOffer /
+    // cloudStats* / cardSetsDegraded / obs* / twitch* / httpOverlay* 仍缺省
     // 存档问题（本波次只有 settings 一项；W2 补 matches / arena / decklib / quality）
     let issues: Vec<Value> = c
         .settings
@@ -455,8 +593,10 @@ pub fn maybe_flash_turn(app: &AppHandle) {
         return;
     };
     ctx.with(|c| {
-        // W2: 真实的 game.myTurn 来自 hm_core::tracker
-        let my_turn = false;
+        let my_turn = c
+            .tracker
+            .as_engine()
+            .is_some_and(crate::engine::Engine::my_turn);
         let _should = crate::policy::should_flash_turn(
             c.settings.flag("notifyTurnFlash"),
             my_turn,
