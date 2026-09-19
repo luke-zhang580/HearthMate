@@ -15,6 +15,14 @@
 //! | `obs.ts:obsEffectiveInGame` / `obsShouldClearAwaitingFresh` | [`obs::obs_effective_in_game`] / [`obs::obs_should_clear_awaiting_fresh`] | |
 //! | `obs.ts:obsRecordTransition` + `obsRecordShould*` | [`obs::obs_record_transition`] + [`obs::ObsRecordAction`] | |
 //! | `obs.ts:ObsClient` | [`obs::ObsIntegration`] | 状态位按审阅建议砍半，见 §2 |
+//! | `twitchBot.ts:parseIrcLine` | [`twitch::parse_irc_line`] | |
+//! | `twitchBot.ts:takeIrcLines` | [`twitch::take_irc_lines`] | 64 KiB 无换行上限 |
+//! | `twitchBot.ts:normalizeIrcName` / `normalizeOauthToken` | [`twitch::normalize_irc_name`] / [`twitch::normalize_oauth_token`] | 入站白名单 `^[a-z0-9_]{1,25}$` |
+//! | `twitchBot.ts:sanitizeOutboundMessage` | [`twitch::sanitize_outbound_message`] | 出站剥 CR/LF，截断 400 |
+//! | `twitchBot.ts:twitchReplyFormat` | [`twitch::twitch_reply_format`] | `{w}` / `{l}` 占位 |
+//! | `twitchBot.ts:twitchNextReconnectDelay` | [`twitch::twitch_next_reconnect_delay`] | 10 s → 5 min + 抖动 |
+//! | `twitchBot.ts:twitchDeckShare` | [`twitch::twitch_deck_share`] | 只透出卡组名 + 卡组码 |
+//! | `twitchBot.ts:TwitchBot` | [`twitch::TwitchIntegration`] | 手写最小 IRC，见 §3 |
 //! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
 //! | `streamerMode.ts` + `shared/streamer.ts` | [`streamer`] 整模块 | 纯函数 |
 //!
@@ -50,6 +58,37 @@
 //! `HandshakeError::ConnectionClosed` 带的 4007/4008/4009）、非回环拒连、
 //! 10→60 s 退避 + 抖动、他人录像提示位 `foreign_recording`。
 //!
+//! ## 3. Twitch 令牌过期口径
+//!
+//! Twitch 的 OAuth 聊天令牌会过期（用户撤权、密码更改、或 implicit 授权到期）。过期后
+//! 服务端在 `PASS`/`NICK` 之后回 `:tmi.twitch.tv NOTICE * :Login authentication failed`
+//! 而**不是**关闭 TCP 连接，因此：
+//!
+//! - 收到 [`twitch::IrcLine::AuthFail`] 即认定令牌不可用：**停止重连**（`auth_failed` 置位），
+//!   原文截断 200 字符后经 [`twitch::TwitchStatus::auth_error`] 透到状态页
+//!   （`AppState.hs.twitchAuthError`，i18n `status.twitchAuthFailed`）。继续重连只会再次
+//!   失败并可能触发 Twitch 侧限流。
+//! - **唯一的复活路径是用户改设置**：`start()` 收到与当前不同的 `channel`/`oauth`/`nick`
+//!   即清空 `auth_failed` 与 `auth_error` 并重新连接（TS `sync()` 同语义）。
+//! - 本应用**不做令牌刷新**：TS 版没有 refresh token，也没有 client secret；
+//!   `twitch-irc` crate 的 `refreshing-token-*` 特性要求应用注册 client id/secret，
+//!   属于产品决策而非移植，不在本包范围。
+//! - 令牌只在内存与密钥库（[`secrets`]）里是明文，出站只出现在 `PASS` 行；日志与
+//!   状态广播一律不带令牌（`AppSettings.twitchOauth` 的脱敏由设置页 `redactedSettings` 负责）。
+//!
+//! ## 4. 为什么 Twitch 不用 `twitch-irc` crate
+//!
+//! `twitch-irc` 6.1.2 的默认传输是 `transport-tcp-native-tls`（openssl），换 rustls 要
+//! 打开 `transport-tcp-rustls-webpki-roots`，此时它额外拉进 `chrono` / `itertools` /
+//! `async-trait` 等一串本包用不到的依赖；更要紧的是它自带的 `TwitchIRCClient` 把
+//! **重连、限流与登录失败处理**都包在内部，而本移植必须复现 TS 的三条语义：
+//! 登录失败即停止重连（crate 会一直重连）、入站昵称/频道走白名单而非修补、
+//! 每命令 10 s 冷却。把这些语义套在 crate 的内部循环外面，代码量与直接手写
+//! 一个只做 `PASS/NICK/JOIN/PING/PONG/PRIVMSG` 的行解析器相当，却多一层不可控。
+//!
+//! 因此 [`twitch`] 直接用 `tokio-rustls` + `webpki-roots` 建 TLS，行解析是本模块自己的
+//! [`twitch::parse_irc_line`]（与 TS 逐分支对应，单测覆盖）。
+//!
 //! ## 5. 生命周期
 //!
 //! 三个集成都是 `start(settings, host) / stop() / status()` 三件套，由 W1-shell 的
@@ -62,6 +101,7 @@ use hm_core::types::DeckVM;
 
 pub mod obs;
 pub mod streamer;
+pub mod twitch;
 
 /// 今日战绩（`src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`）。
 ///
