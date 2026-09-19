@@ -97,12 +97,15 @@ import { ArenaStore } from '../arenaStore';
 import type { MatchRecord } from '../types';
 import { canonicalJsonFile } from './canonicalJson';
 import { GOLDEN_NOW_MS, goldenNow } from './goldenClock';
-import { feedArenaLog, normalizeArenaRunIds } from './goldenPower';
+import { feedArenaLog, loadBundledSnapshot, normalizeArenaRunIds } from './goldenPower';
 import type { GoldenWriter } from './goldenWriter';
 
 export interface DomainStat {
   cases: number;
 }
+
+/** 卡库快照抽样张数（夹具 `cards/snapshot-zhCN-sample.json` 的口径，勿改） */
+const CARDS_SAMPLE_SIZE = 50;
 
 /* ================================================================ 工具 */
 
@@ -1161,11 +1164,47 @@ function dumpCounters(writer: GoldenWriter): DomainStat {
 
 /* ================================================================ 入口 */
 
+/**
+ * 卡库快照抽样（`crates/hm-golden/tests/cards_snapshot.rs` 的夹具）。
+ *
+ * 这份夹具原先由 W1-cards-cloud 用一条 `node -e` 现场产生并直接提交。`GoldenWriter.commit()`
+ * 会先整棵删除 `fixtures/golden/` 再落盘（为的是「再生一次逐字节相同、不留僵尸文件」），
+ * 于是任何**不由导出器产出**的夹具在下一次 `npm run dump-golden` 时被静默删掉——
+ * 而 cards_snapshot.rs 在文件缺失时 `println!("skip")` 直接返回，门禁不会红（§9.1 的零匹配静默绿）。
+ * 把它收进导出器，两边就只有一个来源。
+ *
+ * 抽样口径与原命令一致、且确定性：按 `sha256(id)` 十六进制升序取前 50 张。
+ */
+function dumpCardsSnapshotSample(repoRoot: string, writer: GoldenWriter): DomainStat {
+  const { cards, info } = loadBundledSnapshot(repoRoot);
+  const sample = [...cards]
+    .sort((a, b) => {
+      const ha = createHash('sha256').update(a.id).digest('hex');
+      const hb = createHash('sha256').update(b.id).digest('hex');
+      return ha < hb ? -1 : ha > hb ? 1 : 0;
+    })
+    .slice(0, CARDS_SAMPLE_SIZE);
+  writer.writeText(
+    'cards/snapshot-zhCN-sample.json',
+    canonicalJsonFile({
+      _comment:
+        '由 node -e 从 data/cards-snapshot-zhCN.json.gz 现场产生（W1-cards-cloud 自建夹具）；抽样口径：按 sha256(id) 升序取前 50。',
+      locale: info.locale,
+      build: info.build,
+      generatedAt: info.generatedAt,
+      cardCount: info.cardCount,
+      cards: sample,
+    }),
+  );
+  return { cases: sample.length };
+}
+
 export function dumpOtherDomains(
   repoRoot: string,
   writer: GoldenWriter,
 ): Record<string, DomainStat> {
   return {
+    cards: dumpCardsSnapshotSample(repoRoot, writer),
     deckstring: dumpDeckstring(writer),
     'rules/secrets': dumpSecretRules(repoRoot, writer),
     'rules/pools': dumpPoolRules(writer),

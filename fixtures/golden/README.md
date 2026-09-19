@@ -17,7 +17,10 @@ fixtures/golden/
   power/<case>/events.jsonl     PowerLogParser 逐事件输出（每行一条 canonical JSON）
   power/<case>/vm.json          喂完全部行后的 VM 快照（11 个键，见下）
   power/<case>/cards.json       该 case 注入的假卡库种子（cardsDb=fake 时才有）
-  power/<case>/meta.json        来源测试 / 卡库口径 / 批次切分 / 输入 sha256
+  power/<case>/meta.json        来源测试 / 卡库口径 / 批次切分 / 输入 sha256 / 额外输入清单
+  power/<case>/{decks.log,arena.log}
+                                该 case 还喂了这两份日志时才有（见 meta.inputs）
+  cards/snapshot-zhCN-sample.json  随包卡库快照的 50 张确定性抽样（按 sha256(id) 升序）
   deckstring/{vectors,random-valid,invalid}.json
   rules/secrets.json            每条 DSL 条件 × ctx 矩阵的判定表 + 触发表派生查询
   rules/pools.json              poolRules / drawPool / genPool / specialCounters 判定
@@ -88,6 +91,7 @@ fixtures/golden/
 
 - power：421 个 case（真实日志 1 个），事件 24208 条，
   合并重复输入 45 条，超长跳过 1 条，无 vm 的 0 个。
+- cards：50 个 case。
 - deckstring：226 个 case。
 - rules/secrets：1362 个 case。
 - rules/pools：580 个 case。
