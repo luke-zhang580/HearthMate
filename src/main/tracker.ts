@@ -647,6 +647,16 @@ export class Tracker
   }
 
   private onGameStart(ev: Extract<PowerEvent, { type: 'gameStart' }>): void {
+    // 客户端内断线重连（L2）：同一局重打 CREATE_GAME + 全量实体快照。这不是新对局，
+    // 模型必须原样保留——解析器已把 synthesizedSnapshotActive 打开，随后整副牌库 /
+    // 整手牌的 CREATED→DECK/HAND 会按「快照对齐」处理，而不是对局中「获得」。
+    // sourceKey 保留首次 CREATE_GAME 的取值，重连不得让同一局换一个战绩身份。
+    if (ev.reconnect && this.cs.game.inGame) {
+      this.cs.game.duringMulligan = false;
+      this.synthesizedBind = false;
+      this.matchRecorded = false;
+      return;
+    }
     // 崩溃重连合成局：会话已重建（queuedStale），但对局仍是上次排队的卡组 →
     // 一次性放行 stale lastQueued，让 resetAfterGame → applyActiveDeck 能回绑
     this.synthesizedBind = !!ev.synthesized;

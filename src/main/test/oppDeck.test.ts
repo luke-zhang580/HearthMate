@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { decodeDeckstring } from '../deckstring';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { fullEntity, G, gameHeader, P, rankedGameInfo } from './fixtures/powerLog';
+import {
+  fullEntity,
+  G,
+  gameHeader,
+  minimalGameHeader,
+  P,
+  rankedGameInfo,
+} from './fixtures/powerLog';
 import { makeTracker } from './fixtures/tracker';
 import { cardsDb } from './fixtures/cards';
 
@@ -213,7 +220,7 @@ test('opp deck: play + mill deduct remaining; import-after-play; clear + gameSta
   // 再导入后 gameStart 应清空
   assert.equal(tracker2.importOpponentDeck(OPP_DECK_CODE), null);
   assert.equal(tracker2.oppVM().deckImported, true);
-  tracker2.feedPower([P('CREATE_GAME')], false);
+  tracker2.feedPower(minimalGameHeader(), false);
   assert.equal(tracker2.oppVM().deckImported, false);
   assert.deepEqual(tracker2.oppVM().deck, []);
 });

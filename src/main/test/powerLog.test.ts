@@ -2072,8 +2072,10 @@ test('P3 parser: 下游派发异常第 1 次就经 parseErrorReport 透出，新
   assert.ok(report);
   assert.ok(report.count >= PARSE_ERROR_ALERT_THRESHOLD);
   assert.match(report.last, /downstream boom/);
-  // 新局清零（CREATE_GAME 自身的 gameStart 回调也抛，只算 1 次，但已达「第 1 次即透出」）
+  // 新局清零（CREATE_GAME 自身的 gameStart 回调也抛，只算 1 次，但已达「第 1 次即透出」）。
+  // 新局 / 重连的判定要看 CREATE_GAME 之后的 GameEntity 头部，因此必须把块喂完（L2）。
   parser.handleLine(P('CREATE_GAME'));
+  parser.handleLine(P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'));
   const afterReset = parser.parseErrorReport();
   assert.ok(afterReset);
   assert.equal(afterReset.count, 1, '计数必须随新局清零后重新起算');

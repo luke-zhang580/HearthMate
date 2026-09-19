@@ -6,7 +6,7 @@
 import { isBattlegroundsType } from '../../shared/matches.js';
 
 export type PowerEvent =
-  | { type: 'gameStart'; synthesized?: boolean; logTime?: string }
+  | { type: 'gameStart'; synthesized?: boolean; reconnect?: boolean; logTime?: string }
   | {
       type: 'gameMeta';
       buildNumber?: number;
@@ -231,6 +231,27 @@ const RE_CHOICES_ENTITY = /^GameState\.DebugPrintEntityChoices\(\)\s+-\s+Entitie
 const RE_CHOSEN_HEAD = /^GameState\.DebugPrintEntitiesChosen\(\)\s+-\s+id=(\d+)/;
 const RE_REF_CARDID = /\bcardId=(\S*?)(?:\s|\])/;
 const RE_GAME_ENTITY = /^GameEntity EntityID=(\d+)/;
+/** 快照头部 GameEntity 块里的 STEP 值；没有则空串 */
+export function stepOfSnapshotHead(lines: readonly string[]): string {
+  let inGameEntity = false;
+  for (const line of lines) {
+    if (line.startsWith('GameEntity')) {
+      inGameEntity = true;
+      continue;
+    }
+    if (!inGameEntity) continue;
+    const m = /^tag=STEP value=(\S+)/.exec(line);
+    if (m) return m[1];
+  }
+  return '';
+}
+/**
+ * STEP 是否表示「这局已经在打了」。重连快照重发 CREATE_GAME 时 GameEntity 带的是
+ * 当前步骤（MAIN_* / FINAL_*）；真正的新对局这里是 INVALID / BEGIN_FIRST / 缺省。
+ */
+export function isInGameStep(step: string): boolean {
+  return step.startsWith('MAIN_') || step.startsWith('FINAL_');
+}
 const RE_PLAYER_ENTITY = /^Player EntityID=(\d+) PlayerID=(\d+)/;
 const RE_TAG = /^tag=(\S+) value=(.+?)\s*$/;
 const RE_FULL_CREATE = /^FULL_ENTITY - Creating ID=(\d+) CardID=(\S*)\s*$/;
@@ -350,6 +371,12 @@ export class PowerLogParser {
   private synthesizedStart = false;
   /** synthesized 初始 FULL_ENTITY 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。 */
   private synthesizedSnapshotActive = false;
+  /**
+   * 对局中重打的 CREATE_GAME（客户端内断线重连，L2）：CREATE_GAME 行本身还看不出是
+   * 新对局还是重连快照——判据是紧随其后的 GameEntity 头部 STEP。先把 GameEntity 定义块
+   * 缓存起来，读到该块之外的第一行时定夺，再按结论补发 gameStart 并重放缓存行。
+   */
+  private pendingCreateGame: { logTime?: string; lines: string[] } | null = null;
   /** 战棋：本地玩家实体最近一次 NEXT_OPPONENT_PLAYER_ID（gameOver.oppName 只认它） */
   private bgNextOppPid = 0;
   /** 进入终态区的实体 → 当时的回合数；顶层 BLOCK_END 时按软上限回收 */
@@ -442,6 +469,8 @@ export class PowerLogParser {
       if (pm) this.handlePower(pm[1], logTime);
       return;
     }
+    // 待定的 CREATE_GAME 块只由 Power 行续写；换到别的通道即说明该块已结束（L2）
+    if (this.pendingCreateGame) this.settlePendingCreateGame();
     if (rest.startsWith('GameState.DebugPrintGame()')) {
       const gm = RE_GAME_INFO.exec(rest);
       if (gm) this.handleGameInfo(gm[1].trim());
@@ -534,6 +563,29 @@ export class PowerLogParser {
     this.pendingDiscover = null;
   }
 
+  /**
+   * 定夺缓存的 CREATE_GAME（L2）。快照头部 GameEntity 的 STEP 已进入 MAIN_* / FINAL_*
+   * 说明这局早就开打了——同一局的重连快照，而不是新对局：标 reconnect 让 Tracker 走
+   * 快照恢复而不是 resetAfterGame，并打开 synthesizedSnapshotActive，使随后整副牌库 /
+   * 整手牌的 CREATED→DECK/HAND 按「快照对齐」而不是对局中「获得」处理。
+   */
+  private settlePendingCreateGame(): void {
+    const pending = this.pendingCreateGame;
+    if (!pending) return;
+    this.pendingCreateGame = null;
+    const step = stepOfSnapshotHead(pending.lines);
+    const reconnect = isInGameStep(step);
+    this.resetGame();
+    this.running = true;
+    this.synthesizedSnapshotActive = reconnect;
+    this.dispatch({
+      type: 'gameStart',
+      ...(reconnect ? { reconnect: true } : {}),
+      ...(pending.logTime ? { logTime: pending.logTime } : {}),
+    });
+    for (const line of pending.lines) this.handlePower(line, pending.logTime);
+  }
+
   private resolvePlayerRef(ref: string): number {
     const byName = [...this.players.values()].find((p) => p.name && ref.includes(p.name));
     if (byName) return byName.playerId;
@@ -552,10 +604,25 @@ export class PowerLogParser {
     if (!t) return;
 
     if (t === 'CREATE_GAME') {
+      // 对局中重打 CREATE_GAME = 客户端内断线重连（同一局重发全量实体快照）。
+      // 是不是重连要看 GameEntity 头部的 STEP，先缓存该块再定夺（L2）。
+      if (this.running) {
+        this.pendingCreateGame = { ...(logTime ? { logTime } : {}), lines: [] };
+        return;
+      }
       this.resetGame();
       this.running = true;
       this.dispatch({ type: 'gameStart', ...(logTime ? { logTime } : {}) });
       return;
+    }
+    if (this.pendingCreateGame) {
+      // GameEntity 定义行与它的 tag= 续行属于待定块；其余行标志该块结束
+      if (t.startsWith('GameEntity') || t.startsWith('tag=')) {
+        this.pendingCreateGame.lines.push(t);
+        return;
+      }
+      this.settlePendingCreateGame();
+      // 不 return：本行继续按常规解析
     }
     if (!this.running) {
       // 崩溃重连：新会话目录的 Power.log 没有 CREATE_GAME，直接以完整实体快照续写。
@@ -1853,6 +1920,7 @@ export class PowerLogParser {
     this.localConflictPid = 0;
     this.synthesizedStart = false;
     this.synthesizedSnapshotActive = false;
+    this.pendingCreateGame = null;
     this.pendingDiscover = null;
     this.bgNextOppPid = 0;
     this.terminalSince.clear();
