@@ -22,3 +22,6 @@ path = "tests/golden.rs"
 name = "time_vectors"
 path = "tests/time_vectors.rs"
 
+[[test]]
+name = "power_events"
+path = "tests/power_events.rs"
