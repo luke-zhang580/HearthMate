@@ -1,0 +1,578 @@
+/**
+ * Tauri v2 前端桥（Electron `preload.ts` / `preload-overlay.ts` 的同形替代）。
+ *
+ * 职责边界：本文件只做「把 Tauri 的 invoke / event 包成与 preload 逐字段相同的
+ * `MainApi` / `OverlayApi`」，不含任何业务逻辑。渲染层（`app.ts` / `overlay.ts` 及其
+ * 下游全部模块）看到的仍是同一份暴露面，契约不变——差异全部收敛在这里与
+ * `shared/bridge.ts` 两个文件里（差异表见 `docs/rust/01-前端桥.md`）。
+ *
+ * 与 preload 的三处结构性差异（行为等价，机制不同）：
+ *
+ * 1. **通道名 → 命令名**：Tauri 的 `#[tauri::command]` 命令名恒等于函数名，不能重命名
+ *    （`rename_all` 改的是参数名），所以 49 条 kebab-case 通道名在这里统一做 `-`→`_`
+ *    （见 `crates/hm-app/src/ipc/mod.rs` 头注释）。通道名字符集只有 `[a-z-]`，该映射是单射。
+ * 2. **位置参数 → 具名参数**：`ipcRenderer.invoke(channel, a, b)` 是位置参数，
+ *    Tauri 的 `invoke(cmd, args)` 是具名对象。`IPC_ARG_NAMES` 是这层映射的**唯一登记面**，
+ *    Rust 侧命令的形参名必须与之逐条一致（Tauri 默认 `rename_all = "camelCase"`）。
+ *    `undefined` 的位置参数整键省略，Rust 侧 `Option<T>` 收到 `None`——
+ *    对应 preload 里 `exportMatchesCsv()` 无参调用「不得凭空造一个空筛选」的口径。
+ * 3. **事件订阅是异步的**：`event.listen()` 要走一次 IPC 才真正挂上。因此本桥在**构造时**
+ *    立刻发起三条状态流的订阅，并把 `rendererReady()` 排在订阅完成之后——主进程按
+ *    `renderer-ready` 回推首帧，订阅窗口期内不会漏帧。preload 是同步注册，无此问题。
+ *
+ * 状态合并语义（`seq` 单调去旧 / `state-shard` 六片合回 / `i18n` 字典并回）逐行复刻
+ * `src/main/preload.ts:14-55`，由 `src/main/test/tauriBridge.test.ts` 与既有
+ * `preloadBridge.test.ts` / `stateShards.test.ts` 共同锁定。
+ */
+
+/* ═══════════════════════ Tauri 全局面（withGlobalTauri: true） ═══════════════════════ */
+
+/** `event.listen` 回调收到的信封；业务载荷在 `payload` 上。 */
+interface TauriEvent<T> {
+  event: string;
+  id: number;
+  payload: T;
+}
+
+type UnlistenFn = () => void;
+
+/**
+ * `window.__TAURI__` 里本桥用到的最小子集。
+ * `tauri.conf.json` 的 `app.withGlobalTauri: true` 负责注入（阶段 0 已开），
+ * 因此前端不依赖 `@tauri-apps/api` 这个 npm 包。
+ */
+export interface TauriGlobal {
+  core: {
+    invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
+    /**
+     * 文件路径 / 自定义协议路径 → 可被 webview 取用的 URL。
+     * Windows / Android：`http://<scheme>.localhost/<path>`；其余：`<scheme>://localhost/<path>`
+     * （tauri 2.11.5 `scripts/core.js:13-20`）。
+     */
+    convertFileSrc(filePath: string, protocol?: string): string;
+  };
+  event: {
+    listen<T>(event: string, handler: (e: TauriEvent<T>) => void): Promise<UnlistenFn>;
+  };
+}
+
+/** 取 `window.__TAURI__`；非 Tauri 宿主返回 undefined（调用方据此选 Electron 桥）。 */
+export function tauriGlobal(): TauriGlobal | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
+}
+
+/* ═══════════════════════ 通道名与参数名映射 ═══════════════════════ */
+
+/** 通道名（kebab-case）→ 命令名（snake_case）。字符集只有 `[a-z0-9-]`，映射为单射。 */
+export function ipcCommandName(channel: string): string {
+  return channel.replace(/-/g, '_');
+}
+
+/**
+ * 49 条通道的**位置参数 → 具名参数**登记面，键集必须等于 `src/main/ipcSchema.ts` 的
+ * `IPC_CHANNEL_POLICY`（tauriBridge.test 逐条比对）。数组下标 i 即第 i 个位置参数的名字。
+ *
+ * 取名口径：Electron 侧传对象的通道一律叫 `payload`（`set-setting` 例外，沿用
+ * `sanitizeSettingsPatch` 的语义叫 `patch`），传标量的按 `MainApi` / `OverlayApi`
+ * 的形参名。Rust 侧 `#[tauri::command] fn set_arena_mode(payload: ArenaModePayload)` 照此写。
+ */
+export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
+  'get-state': [],
+  'renderer-ready': [],
+  'set-lang': ['lang'],
+  'set-setting': ['patch'],
+  'import-deck': ['text'],
+  'clear-deck': [],
+  'import-opp-deck': ['text'],
+  'clear-opp-deck': [],
+  'refresh-cards': [],
+  'get-match-page': ['query'],
+  'get-match-summary': ['query'],
+  'get-archive-summary': [],
+  'get-arena-runs': [],
+  'set-arena-mode': ['payload'],
+  'set-match-note': ['payload'],
+  'deck-lib-list': [],
+  'analyze-deck': ['code'],
+  'deck-lib-save': ['payload'],
+  'deck-lib-update': ['payload'],
+  'deck-lib-delete': ['id'],
+  'deck-lib-save-current': [],
+  'overlay-set-ignore': ['payload'],
+  'open-logs-dir': [],
+  'recheck-log-config': [],
+  'get-card-details': ['cardId', 'premium'],
+  'toggle-secret': ['cardId'],
+  'get-http-overlay-url': [],
+  'rotate-http-overlay-token': [],
+  'simulate-bg-battle': ['payload'],
+  'export-matches-csv': ['opts'],
+  'backup-data': [],
+  'export-diagnostics': [],
+  'restore-data': [],
+  'clear-matches': [],
+  'save-share-image': ['dataUrl'],
+  'encode-deck': ['payload'],
+  'decode-deck': ['text'],
+  'import-opp-from-match': ['key'],
+  'export-match-replay': ['key'],
+  'search-cards': ['query'],
+  'hero-dbf-for-class': ['cardClass'],
+  'get-deck-stats': ['payload'],
+  'skin-pick-image': [],
+  'skin-remove-image': [],
+  'skin-export': ['payload'],
+  'skin-import': [],
+  'focus-main': ['target'],
+  'overlay-hint-shown': [],
+  'overlay-notify': ['notice'],
+};
+
+/**
+ * 位置参数打包成具名对象。未登记的通道直接抛——fail-close：
+ * 拼错通道名时立刻炸在调用点，而不是让 Rust 侧收到一条永远无人实现的命令。
+ */
+export function ipcArgs(channel: string, args: readonly unknown[]): Record<string, unknown> {
+  const names = IPC_ARG_NAMES[channel];
+  if (!names) throw new Error(`未登记的 IPC 通道：${channel}`);
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i < names.length; i += 1) {
+    const value = args[i];
+    // undefined 整键省略：Rust 侧 Option<T> 得到 None，与 TS 端 JSON 省略 undefined 同口径
+    if (value !== undefined) out[names[i]!] = value;
+  }
+  return out;
+}
+
+/* ═══════════════════════ 状态流合并（preload.ts:14-55 的逐行复刻） ═══════════════════════ */
+
+/**
+ * 低频分片键表，与 `src/main/stateShards.ts` 的 `STATE_SHARD_KEYS` 一一对应
+ * （tauriBridge.test 锁定两边一致，口径同 preload 的同名常量）。
+ */
+const SHARD_KEYS = [
+  'settings',
+  'metaStats',
+  'metaStatsSources',
+  'metaStatsSample',
+  'cloud',
+  'bgPool',
+] as const;
+
+/** 状态通道名（与 `src/main/stateShards.ts` 的 `STATE_SHARD_CHANNEL` 同值）。 */
+const STATE_CHANNEL = 'state';
+const STATE_SHARD_CHANNEL = 'state-shard';
+const I18N_CHANNEL = 'i18n';
+
+interface StateBridge {
+  getState(): Promise<AppState>;
+  rendererReady(): void;
+  onState(cb: (s: AppState) => void): () => void;
+}
+
+function createStateBridge(g: TauriGlobal): StateBridge {
+  /** 已知最新的主进程快照（按 state.seq 单调合并），晚订阅时立刻回放 */
+  let lastPushed: unknown;
+  /** i18n 字典不随每帧 state 下发（M-04）：缓存最近一份，合回每个交付给渲染层的 state */
+  let lastI18n: Record<string, string> | undefined;
+  const shards: Record<string, unknown> = {};
+  const subscribers = new Set<(s: unknown) => void>();
+
+  const adoptShards = (s: unknown): void => {
+    if (!s || typeof s !== 'object') return;
+    const src = s as Record<string, unknown>;
+    for (const k of SHARD_KEYS) {
+      if (k in src) shards[k] = src[k];
+    }
+  };
+  const seqOf = (s: unknown): number => (s as { seq?: number } | undefined)?.seq ?? 0;
+  const keepNewest = (s: unknown): void => {
+    const dict = (s as { i18n?: unknown } | undefined)?.i18n;
+    if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
+    // get-state 的完整快照自带分片：并入缓存，免得随后的热帧把它们补成旧值
+    adoptShards(s);
+    if (seqOf(s) >= seqOf(lastPushed)) lastPushed = s;
+  };
+  const withI18n = (s: unknown): unknown => {
+    if (!s || typeof s !== 'object') return s;
+    const src = s as Record<string, unknown>;
+    let out: Record<string, unknown> | undefined;
+    if (!('i18n' in src)) out = { ...src, i18n: lastI18n ?? {} };
+    for (const k of SHARD_KEYS) {
+      if (k in src) continue;
+      if (!(k in shards)) continue;
+      out ??= { ...src };
+      out[k] = shards[k];
+    }
+    return out ?? s;
+  };
+
+  // 三条状态流在构造时即订阅；Promise 用于把 rendererReady 排在订阅之后（见文件头注释 3）
+  const ready = Promise.all([
+    g.event.listen<unknown>(I18N_CHANNEL, (e) => {
+      if (e.payload && typeof e.payload === 'object') {
+        lastI18n = e.payload as Record<string, string>;
+      }
+    }),
+    g.event.listen<unknown>(STATE_SHARD_CHANNEL, (e) => {
+      adoptShards(e.payload);
+    }),
+    g.event.listen<unknown>(STATE_CHANNEL, (e) => {
+      keepNewest(e.payload);
+      // 快照在 Set 上迭代期间可能被 unsubscribe 改写，先拷一份
+      for (const fn of [...subscribers]) fn(lastPushed);
+    }),
+  ]);
+
+  return {
+    getState: async (): Promise<AppState> => {
+      const s = await (g.core.invoke(
+        ipcCommandName('get-state'),
+        ipcArgs('get-state', []),
+      ) as Promise<unknown>);
+      // 并入回放缓存：防止订阅时把比 getState 更旧的推送快照回放出去（旧盖新）
+      keepNewest(s);
+      return withI18n(lastPushed) as AppState;
+    },
+    rendererReady: (): void => {
+      void ready.then(() =>
+        g.core.invoke(ipcCommandName('renderer-ready'), ipcArgs('renderer-ready', [])),
+      );
+    },
+    onState: (cb: (s: AppState) => void): (() => void) => {
+      let deliveredSeq = -1;
+      const deliver = (s: unknown): void => {
+        const seq = seqOf(s);
+        if (seq <= deliveredSeq) return;
+        deliveredSeq = seq;
+        cb(withI18n(s) as AppState);
+      };
+      subscribers.add(deliver);
+      if (lastPushed !== undefined) deliver(lastPushed);
+      return () => {
+        subscribers.delete(deliver);
+      };
+    },
+  };
+}
+
+/* ═══════════════════════ 单播事件订阅（clipboard-deck / focus-main / …） ═══════════════════════ */
+
+/**
+ * 把一条 Tauri 事件包成 preload 那样「同步返回 unsubscribe」的订阅函数。
+ *
+ * `event.listen` 返回 Promise，而渲染层拿到的必须是同步的退订句柄；因此这里维护一份
+ * 本地订阅集，真正的 listen 只挂一次。退订即从集合里摘掉，与
+ * `ipcRenderer.removeListener` 行为一致（防重复订阅泄漏）。
+ */
+function createEventFanout<T>(
+  g: TauriGlobal,
+  channel: string,
+  accept: (raw: unknown) => T | undefined,
+): (cb: (value: T) => void) => () => void {
+  const subscribers = new Set<(value: T) => void>();
+  let bound = false;
+  return (cb) => {
+    if (!bound) {
+      bound = true;
+      void g.event.listen<unknown>(channel, (e) => {
+        const value = accept(e.payload);
+        if (value === undefined) return;
+        for (const fn of [...subscribers]) fn(value);
+      });
+    }
+    subscribers.add(cb);
+    return () => {
+      subscribers.delete(cb);
+    };
+  };
+}
+
+/* ═══════════════════════ 穿透上报：可交互矩形列表 ═══════════════════════ */
+
+/**
+ * 可交互矩形（视口 CSS 像素，左上原点）。Rust 侧用它做命中测试：
+ * `hm-app` 以 60 fps 轮询 `GetCursorPos`，指针落在任一矩形内就
+ * `set_ignore_cursor_events(false)`，否则 true（docs/rust/00 §2.4）。
+ */
+export interface OverlayRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 上报载荷：`ignore` 是 webview 自己的命中结论，`rects` 是权威依据。 */
+export interface OverlayIgnorePayload {
+  ignore: boolean;
+  rects: OverlayRect[];
+}
+
+/**
+ * 白名单选择器，与 `src/shared/overlay/geometry.ts` 的 `OVERLAY_IGNORE_CLOSEST_SEL` 同源。
+ * 这里不 import 该常量：本模块要能在**没有 DOM 依赖**的前提下被 Rust 侧文档引用，
+ * 且 tauriBridge.test 会断言两者逐字相同（改一处必红）。
+ */
+export const OVERLAY_RECT_SEL =
+  '.panel, .arena-draft-handle, .mulligan-handle, .secret-cands .row, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+
+/** 两次上报之间的最小间隔（~60 fps）。 */
+export const OVERLAY_RECT_MIN_INTERVAL_MS = 16;
+
+function collectOverlayRects(): OverlayRect[] {
+  if (typeof document === 'undefined') return [];
+  const out: OverlayRect[] = [];
+  for (const el of document.querySelectorAll(OVERLAY_RECT_SEL)) {
+    const r = el.getBoundingClientRect();
+    // 零尺寸 = 隐藏（`.hidden` 是 display:none）：不占命中面积，也不进上报
+    if (r.width <= 0 || r.height <= 0) continue;
+    out.push({
+      x: Math.round(r.left),
+      y: Math.round(r.top),
+      w: Math.round(r.width),
+      h: Math.round(r.height),
+    });
+  }
+  return out;
+}
+
+/** 去重键：ignore + 全部矩形的整数坐标。 */
+function ignoreKey(ignore: boolean, rects: readonly OverlayRect[]): string {
+  return `${ignore ? 1 : 0}|${rects.map((r) => `${r.x},${r.y},${r.w},${r.h}`).join(';')}`;
+}
+
+interface IgnoreReporter {
+  report(ignore: boolean): void;
+}
+
+/**
+ * 穿透上报器。
+ *
+ * Electron 版只发一个布尔（主进程 `setIgnoreMouseEvents(ignore, { forward: true })`），
+ * 命中测试由 Chromium 在 webview 内做。Tauri 版把命中测试挪到 Rust（`overlayFrame` 的
+ * `elementFromPoint` 在窗口整体穿透后收不到事件，无法自愈），因此前端负责把可交互区域
+ * 的矩形列表报上去。
+ *
+ * 触发面比 `overlaySetIgnore` 调用点更宽：面板拖拽 / 拉伸 / 显隐 / 重渲染都会改变矩形，
+ * 而 `overlayFrame.setIgnore` 经 `nextIgnoreSend` 去重后**不会**因为面板移动而再发一次。
+ * 所以这里额外挂 MutationObserver（属性 + 子树）与 window.resize，用 rAF 合并到每帧一次，
+ * 再按去重键判断是否真发 IPC——静止时零流量，拖拽时 60 fps 跟手。
+ */
+function createIgnoreReporter(g: TauriGlobal): IgnoreReporter {
+  let lastIgnore = true;
+  let lastKey = '';
+  let lastSentAt = 0;
+  let scheduled = false;
+  let observing = false;
+
+  const now = (): number => Date.now();
+
+  const send = (): void => {
+    scheduled = false;
+    const rects = collectOverlayRects();
+    const key = ignoreKey(lastIgnore, rects);
+    if (key === lastKey) return;
+    lastKey = key;
+    lastSentAt = now();
+    const payload: OverlayIgnorePayload = { ignore: lastIgnore, rects };
+    void g.core.invoke(
+      ipcCommandName('overlay-set-ignore'),
+      ipcArgs('overlay-set-ignore', [payload]),
+    );
+  };
+
+  const schedule = (): void => {
+    if (scheduled) return;
+    scheduled = true;
+    const wait = OVERLAY_RECT_MIN_INTERVAL_MS - (now() - lastSentAt);
+    if (wait > 0) {
+      setTimeout(send, wait);
+      return;
+    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => send());
+    else setTimeout(send, 0);
+  };
+
+  const observe = (): void => {
+    if (observing) return;
+    observing = true;
+    try {
+      if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+        new MutationObserver(schedule).observe(document.documentElement, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ['class', 'style', 'hidden'],
+        });
+      }
+      if (typeof window !== 'undefined') window.addEventListener('resize', schedule);
+    } catch {
+      // 无 DOM 的宿主（测试 / 预渲染）：退化为「只在 report() 时采样」
+    }
+  };
+
+  return {
+    report(ignore: boolean): void {
+      lastIgnore = ignore;
+      observe();
+      schedule();
+    },
+  };
+}
+
+/* ═══════════════════════ 暴露面工厂 ═══════════════════════ */
+
+/** 缺少 `window.__TAURI__` 时抛——桥的选择在 `shared/bridge.ts`，走到这里就是逻辑错。 */
+function requireTauri(g?: TauriGlobal): TauriGlobal {
+  const found = g ?? tauriGlobal();
+  if (!found) throw new Error('window.__TAURI__ 不存在：本窗口不是 Tauri 宿主');
+  return found;
+}
+
+/**
+ * 主窗口暴露面（48 个成员，与 `src/main/preload.ts` 的
+ * `contextBridge.exposeInMainWorld('api', …)` 键集逐字相同）。
+ */
+export function createTauriMainApi(g?: TauriGlobal): MainApi {
+  const tauri = requireTauri(g);
+  const state = createStateBridge(tauri);
+  const ignore = createIgnoreReporter(tauri);
+  const call = <T>(channel: string, ...args: unknown[]): Promise<T> =>
+    tauri.core.invoke(ipcCommandName(channel), ipcArgs(channel, args)) as Promise<T>;
+
+  return {
+    getState: state.getState,
+    rendererReady: state.rendererReady,
+    onState: state.onState,
+    setLang: (lang) => call('set-lang', lang),
+    setSetting: (patch) => call('set-setting', patch),
+    importDeck: (text) => call('import-deck', text),
+    clearDeck: () => call('clear-deck'),
+    importOppDeck: (text) => call('import-opp-deck', text),
+    clearOppDeck: () => call('clear-opp-deck'),
+    refreshCards: () => call('refresh-cards'),
+    getMatchPage: (query) => call('get-match-page', query),
+    getMatchSummary: (query) => call('get-match-summary', query),
+    getArchiveSummary: () => call('get-archive-summary'),
+    getArenaRuns: () => call('get-arena-runs'),
+    setArenaMode: (runId, mode) => call('set-arena-mode', { runId, mode }),
+    setMatchNote: (key, note) => call('set-match-note', { key, note }),
+    exportMatchesCsv: (opts) => call('export-matches-csv', opts),
+    backupData: () => call('backup-data'),
+    exportDiagnostics: () => call('export-diagnostics'),
+    restoreData: () => call('restore-data'),
+    clearMatches: () => call('clear-matches'),
+    encodeDeck: (payload) => call('encode-deck', payload),
+    decodeDeck: (text) => call('decode-deck', text),
+    importOppFromMatch: (key) => call('import-opp-from-match', key),
+    exportMatchReplay: (key) => call('export-match-replay', key),
+    searchCards: (query) => call('search-cards', query),
+    heroDbfForClass: (cardClass) => call('hero-dbf-for-class', cardClass),
+    getDeckStats: (deckCode, deckName) => call('get-deck-stats', { deckCode, deckName }),
+    // 体积 / 前缀守卫与 preload.ts:156-162 同口径：坏数据不占一次 IPC
+    saveShareImage: (dataURL) => {
+      const raw = String(dataURL ?? '');
+      if (!raw.startsWith('data:image/png;base64,') || raw.length > 12 * 1024 * 1024) {
+        return Promise.resolve({ ok: false, error: 'baddata' });
+      }
+      return call('save-share-image', raw);
+    },
+    deckLibList: () => call('deck-lib-list'),
+    analyzeDeck: (code) => call('analyze-deck', code),
+    deckLibSave: (payload) => call('deck-lib-save', payload),
+    deckLibUpdate: (payload) => call('deck-lib-update', payload),
+    deckLibDelete: (id) => call('deck-lib-delete', id),
+    deckLibSaveCurrent: () => call('deck-lib-save-current'),
+    // 语义适配：Electron 发布尔，Tauri 发 { ignore, rects }（见 createIgnoreReporter）
+    overlaySetIgnore: (value) => {
+      ignore.report(value);
+      return Promise.resolve();
+    },
+    openLogsDir: () => call('open-logs-dir'),
+    recheckLogConfig: () => call('recheck-log-config'),
+    getHttpOverlayUrl: () => call('get-http-overlay-url'),
+    rotateHttpOverlayToken: () => call('rotate-http-overlay-token'),
+    getCardDetails: (cardId, premium) => call('get-card-details', cardId, premium),
+    onClipboardDeck: createEventFanout<string>(tauri, 'clipboard-deck', (raw) =>
+      typeof raw === 'string' ? raw : undefined,
+    ),
+    skinPickImage: () => call('skin-pick-image'),
+    skinRemoveImage: () => call('skin-remove-image'),
+    skinExport: (payload) => call('skin-export', payload),
+    skinImport: () => call('skin-import'),
+    onFocusMain: createEventFanout<{ tab: string; anchor?: string }>(tauri, 'focus-main', (raw) => {
+      const o = raw as { tab?: unknown; anchor?: unknown } | null;
+      if (!o || typeof o.tab !== 'string') return undefined;
+      return typeof o.anchor === 'string' ? { tab: o.tab, anchor: o.anchor } : { tab: o.tab };
+    }),
+    onOverlayNotify: createEventFanout<{ kind: string; key: string }>(
+      tauri,
+      'overlay-notify',
+      (raw) => {
+        const o = raw as { kind?: unknown; key?: unknown } | null;
+        if (!o || typeof o.kind !== 'string' || typeof o.key !== 'string') return undefined;
+        return { kind: o.kind, key: o.key };
+      },
+    ),
+  };
+}
+
+/**
+ * 悬浮层 / 独立面板窗口的最小暴露面（14 个成员，与 `src/main/preload-overlay.ts` 键集逐字相同）。
+ * 特权 API（文件对话框 / 导出 / 备份 / 卡组库写 / 剪贴板订阅）一概不在此面上——
+ * Rust 侧还会按窗口 label 再拒一次（`ipc/mod.rs` 的 `role_of` / `OVERLAY_WINDOWS`），构成纵深。
+ */
+export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
+  const tauri = requireTauri(g);
+  const state = createStateBridge(tauri);
+  const ignore = createIgnoreReporter(tauri);
+  const call = <T>(channel: string, ...args: unknown[]): Promise<T> =>
+    tauri.core.invoke(ipcCommandName(channel), ipcArgs(channel, args)) as Promise<T>;
+
+  return {
+    getState: state.getState,
+    rendererReady: state.rendererReady,
+    onState: state.onState,
+    // 键白名单与 preload-overlay.ts:109-118 逐字相同：悬浮层被注入也改不了集成配置
+    setSetting: (patch) => {
+      const inPanel = ['overlayOpacity', 'overlayFontScale', 'clickThroughLocked'];
+      const filtered: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(patch ?? {})) {
+        if (k.startsWith('overlayPos') || k.startsWith('overlaySize') || inPanel.includes(k))
+          filtered[k] = v;
+      }
+      if (Object.keys(filtered).length === 0) return Promise.resolve(undefined);
+      return call('set-setting', filtered);
+    },
+    focusMain: (tab, anchor) => call('focus-main', { tab, anchor }),
+    overlayHintShown: () => call('overlay-hint-shown'),
+    notifyMain: (kind, key) => call('overlay-notify', { kind, key }),
+    // 载荷校验与 preload-overlay.ts:130-143 同口径（非法帧直接丢弃）
+    onOverlayHotkey: createEventFanout<{ action: string; panel?: string }>(
+      tauri,
+      'overlay-hotkey',
+      (raw) => {
+        const PANELS = ['deck', 'opp', 'bg', 'arena'];
+        const o = raw as { action?: unknown; panel?: unknown } | null;
+        const action = o?.action;
+        if (action !== 'toggle-lock' && action !== 'toggle-panel' && action !== 'next-deck') {
+          return undefined;
+        }
+        if (action !== 'toggle-panel') return { action };
+        const panel = o?.panel;
+        if (typeof panel !== 'string' || !PANELS.includes(panel)) return undefined;
+        return { action, panel };
+      },
+    ),
+    overlaySetIgnore: (value) => {
+      ignore.report(value);
+      return Promise.resolve();
+    },
+    getCardDetails: (cardId, premium) => call('get-card-details', cardId, premium),
+    toggleSecret: (cardId) => call('toggle-secret', cardId),
+    deckLibList: () => call('deck-lib-list'),
+    importDeck: (text) => call('import-deck', text),
+    simulateBgBattle: (payload) => call('simulate-bg-battle', payload),
+  };
+}

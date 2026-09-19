@@ -4,8 +4,12 @@
   "version": "0.9.0",
   "identifier": "com.hearthmate.app",
   "build": {
-    "frontendDist": "../../dist/renderer",
-    "beforeBuildCommand": "npm run build"
+    "frontendDist": "../../dist/tauri",
+    "beforeDevCommand": {
+      "script": "npm run build && npm run stage:tauri",
+      "wait": true
+    },
+    "beforeBuildCommand": "npm run build && npm run stage:tauri"
   },
   "app": {
     "withGlobalTauri": true,
@@ -13,7 +17,7 @@
       {
         "label": "main",
         "title": "HearthMate",
-        "url": "index.html",
+        "url": "renderer/index.html",
         "width": 1180,
         "height": 760,
         "minWidth": 820,

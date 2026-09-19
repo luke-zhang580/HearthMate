@@ -1,3 +1,4 @@
+import { initOverlayBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
 import { t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
 import { applySkinFromSettings } from './skin.js';
@@ -84,8 +85,12 @@ let state: AppState | null = null;
 // 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
 initSharedState(() => state);
 
-/** 本窗口由 preload-overlay.ts 注入，暴露面为 OverlayApi 最小面（一次性收窄，见 types.d.ts Window.api） */
-const api = window.api as OverlayApi;
+/**
+ * 本窗口的宿主桥（一次性收窄为 OverlayApi 最小面，见 types.d.ts Window.api）：
+ * Electron 下是 preload-overlay.ts 注入的 window.api，Tauri 下是 tauri/api.ts 的 shim。
+ * 选择逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
+ */
+const api = initOverlayBridge();
 /** 悬浮层分区折叠（默认展开） */
 const overlayFold = {
   secrets: false,

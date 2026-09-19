@@ -39,6 +39,7 @@
     "rust:lint": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings",
     "rust:cross-win": "node scripts/cross-build-windows.mjs",
     "rust:fixture": "node scripts/gen-rust-contract-fixture.mjs",
+    "stage:tauri": "node scripts/stage-tauri-frontend.mjs",
     "tauri:dev": "cargo tauri dev --config crates/hm-app/tauri.conf.json",
     "tauri:build": "cargo tauri build --config crates/hm-app/tauri.conf.json",
     "dist": "npm run build && npm run build:sidecar && electron-builder --win"

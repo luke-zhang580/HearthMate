@@ -1,3 +1,4 @@
+import { initMainBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
 import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
@@ -75,8 +76,12 @@ let state: AppState | null = null;
 // 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
 initSharedState(() => state);
 
-/** 本窗口由 preload.ts 注入，暴露面为 MainApi（一次性收窄，见 types.d.ts Window.api） */
-const api = window.api as MainApi;
+/**
+ * 本窗口的宿主桥（一次性收窄为 MainApi，见 types.d.ts Window.api）：
+ * Electron 下是 preload.ts 注入的 window.api，Tauri 下是 src/renderer/src/tauri/api.ts 的 shim。
+ * 选择逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
+ */
+const api = initMainBridge();
 
 /* ---------- OBS 浏览器源地址（拉取式） ---------- */
 /** getHttpOverlayUrl 拉取结果缓存；服务未就绪/失败时为 null */
