@@ -1,0 +1,1285 @@
+/* =====================================================================
+   HearthMate · components-overlay.css
+   来源：FINAL-SPEC v1.1 §6 —— 原 tokens.css 的 G 段（悬浮层组件）整段移出。
+   加载：只有 overlay.html 引它（tokens.css → 本文件 → overlay.css）。
+   为什么拆：见 components-main.css 头注释（同一次拆分）。
+   规则：只放悬浮层组件；本文件里的声明可被随后加载的 overlay.css 覆盖。
+   ===================================================================== */
+
+/* ---------------------------------------------------------------------
+   G 段 · 悬浮层组件（§6）
+   --------------------------------------------------------------------- */
+/* ---- 面板骨架 ---- */
+.panel {
+  --bz: var(--body-zoom, 1);
+  position: relative;
+  width: 280px;
+  min-width: 220px;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--hm-radius-panel);
+  background:
+    linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass); /* 56px 职业渐变色带 + 玻璃 */
+  backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
+  border: 1px solid var(--hm-line);
+  box-shadow:
+    inset 0 2px 0 var(--klass-line),
+    var(--hm-inset-top),
+    var(--hm-shadow-2); /* 顶部 2px 职业线 + 内高光 + 投影 */
+  contain: paint;
+  overflow: hidden;
+  font-family: var(--hm-font);
+  font-size: calc(13px * var(--overlay-font-scale, 1));
+  line-height: 1.2;
+  color: var(--hm-text);
+  transform: scale(var(--overlay-scale, 1));
+  transform-origin: top left;
+  font-variant-numeric: tabular-nums;
+}
+.panel.fullh {
+  height: calc(82vh / var(--overlay-scale, 1));
+}
+.panel > * {
+  position: relative;
+  z-index: 1;
+}
+/* 皮肤底图层（§7.6）：只在 .has-bg-image 时启用 */
+.has-bg-image .panel::before,
+.panel.has-bg-image::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--hm-panel-image) var(--hm-panel-position) / var(--hm-panel-size) no-repeat;
+  filter: blur(var(--hm-panel-blur));
+  opacity: var(--panel-alpha, 0.86);
+  transform: translateZ(0);
+}
+.has-bg-image .panel::after,
+.panel.has-bg-image::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: rgba(var(--hm-surface-rgb) / var(--hm-panel-mask));
+}
+.panel.just-shown {
+  animation: hm-fade-in var(--hm-motion-enter) ease-out;
+}
+.panel .empty-slot:empty,
+.panel :is(#turn-line, .alert-line):empty {
+  display: none;
+}
+/* 计数器区常驻一个 .counter-more 溢出按钮，永远不再 :empty —— 改按「有没有徽章」判空，
+   否则空计数器区的 padding 与上边框会常驻（§6.1 槽⑥「空槽 :empty 折 0」） */
+.panel .panel-counters:not(:has(.counter-badge)) {
+  display: none;
+}
+/* 通用隐藏：悬浮层此前只有 .panel.hidden / #card-pop.hidden 等逐个规则，
+   第 2 档新增的 .tools-pop / .tip-once / .alert-line / .waiting-card /
+   .counter-more / .bg-combat-block 都靠 .hidden 初始收起，需要一条通用规则兜底。 */
+.hidden {
+  display: none !important;
+}
+
+/* ---- ① header 44（标题行 24 + 副标题行 18），拖拽把手 ---- */
+.panel-header {
+  height: calc(44px * var(--bz));
+  padding: 0 calc(8px * var(--bz));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  cursor: grab;
+}
+.panel-header:active {
+  cursor: grabbing;
+}
+.panel-title-row {
+  height: calc(24px * var(--bz));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* [LOCK] `.panel-title { min-width: 0 }` */
+.panel-title {
+  min-width: 0;
+}
+.panel-title,
+#deck-title,
+#opp-title {
+  flex: 1;
+  font-weight: 600;
+  font-size: 1em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel-sub-row {
+  height: calc(18px * var(--bz));
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  padding-right: calc(92px * var(--bz));
+} /* 为工具条常驻预留 4×20 + 3×2 + 6；#deck-sub 从右截断 */
+.hud-pills,
+#deck-hp,
+#opp-hp {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-chip-bg);
+  border: 1px solid var(--hm-line);
+  font-weight: 600;
+  font-size: 0.81em;
+  font-variant-numeric: tabular-nums;
+}
+.hud-pill .ic {
+  width: 12px;
+  height: 12px;
+}
+.hud-pill .armor {
+  color: var(--hm-text-2);
+}
+.hud-pill.hp .ic {
+  color: var(--hm-err);
+}
+.hud-pill.spell .ic {
+  color: var(--hm-tone-resource);
+} /* 法伤不是「样本不足」，用资源色 */
+.hud-pill.mana .ic {
+  color: var(--hm-accent);
+}
+.hud-pill.hp[data-hp-low],
+.hud-pill.hp.low {
+  background: var(--hm-err-soft);
+  color: var(--hm-err-text);
+  border-color: var(--hm-err-line);
+} /* hp <15 ▼ */
+.sub-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: var(--hm-radius-xs);
+  background: rgba(var(--hm-surface-rgb) / 0.5);
+  font-weight: 500;
+  --fs: 0.81em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
+  white-space: nowrap;
+}
+.sub-chip.sample {
+  background: var(--hm-sample-soft);
+  color: var(--hm-sample-text);
+}
+#deck-sub,
+#opp-sub {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#deck-runes {
+  display: flex;
+  gap: 2px;
+}
+
+/* ---- ② 工具条 22，绝对定位锚在 header 行 2（副标题行）右端，不压行 1 的 #deck-hp；4 枚 20px ghost，默认 .35 ---- */
+.panel-tools {
+  position: absolute;
+  top: calc(22px * var(--bz));
+  right: calc(6px * var(--bz));
+  height: calc(22px * var(--bz));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.35;
+  transition: opacity var(--hm-motion-fast) ease;
+  z-index: 2;
+}
+.panel:hover .panel-tools,
+.panel-tools.show {
+  opacity: 1;
+}
+.panel-tools .btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--hm-text-2);
+}
+.panel-tools .btn .ic {
+  width: 14px;
+  height: 14px;
+}
+.panel-tools .btn:hover {
+  background: var(--hm-surface-hover);
+  color: var(--hm-text);
+}
+html[data-locked='true'] .panel-tools,
+.panel.locked .panel-tools {
+  display: none;
+}
+body.solo-panel .panel-tools {
+  opacity: 1;
+  -webkit-app-region: no-drag;
+}
+.tools-pop {
+  position: absolute;
+  top: calc(44px * var(--bz));
+  right: 8px;
+  width: 200px;
+  max-height: min(240px, 60%);
+  overflow: auto;
+  padding: 8px;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-pop-bg);
+  border: 1px solid var(--hm-line-strong);
+  box-shadow: var(--hm-shadow-2);
+  z-index: 3;
+}
+.tools-pop .trow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 26px;
+  font-size: 0.846em;
+}
+.tools-pop .steps {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 4px;
+  background: var(--hm-surface-3);
+}
+.tools-pop .steps > span {
+  padding: 0 6px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 3px;
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+  cursor: pointer;
+}
+.tools-pop .steps > span.on {
+  background: var(--hm-base-elevated);
+  color: var(--hm-text);
+}
+.tools-pop .more {
+  margin-top: 4px;
+  border-top: 1px solid var(--hm-line);
+  padding-top: 4px;
+}
+.tools-pop .tip-once {
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+/* ---- ③ 回合行 #turn-line / .panel-turn 24 ---- */
+#turn-line,
+.panel-turn {
+  position: relative;
+  height: calc(24px * var(--bz));
+  padding: 0 calc(8px * var(--bz));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  --fs: 0.885em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+}
+#turn-line.mine,
+.panel-turn.mine {
+  background: color-mix(in srgb, var(--hm-accent) 4%, transparent);
+} /* 纯色（原则 5）；「当前」= accent */
+.turn-no {
+  --fs: 0.885em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+}
+.turn-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-pill);
+  background: rgba(var(--hm-surface-rgb) / 0.5);
+  color: var(--hm-text-2);
+  font-size: 0.81em;
+  font-weight: 600;
+}
+.turn-who::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.turn-who.mine {
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
+} /* 我方回合 = 当前（accent），不用 ok */
+.turn-who.mine::before {
+  background: currentColor;
+  box-shadow: none;
+}
+.turn-elapsed,
+#turn-elapsed {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.turn-elapsed .ic {
+  width: 12px;
+  height: 12px;
+  color: var(--hm-text-2);
+}
+.turn-elapsed.rope {
+  color: var(--hm-err-text);
+  font-weight: 700;
+}
+.turn-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.turn-progress > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--hm-accent);
+  transform-origin: left;
+  transform: scaleX(var(--p, 0));
+  transition: transform 900ms linear;
+}
+.turn-progress.warn > i {
+  background: var(--hm-warn);
+}
+.turn-progress.rope > i {
+  background: var(--hm-err);
+  animation: hm-rope 500ms ease-in-out 6 alternate;
+}
+.turn-result {
+  font-weight: 700;
+}
+.turn-result.win {
+  color: var(--hm-ok);
+}
+.turn-result.loss {
+  color: var(--hm-err);
+}
+
+/* ---- ④ 告警行 22 ---- */
+.alert-line {
+  height: calc(22px * var(--bz));
+  padding: 0 calc(8px * var(--bz));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.846em;
+  color: var(--st-text, var(--hm-text-2));
+  white-space: nowrap;
+  overflow: hidden;
+}
+.alert-line > .ic {
+  width: 14px;
+  height: 14px;
+  color: var(--st);
+}
+.alert-line .txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.alert-line .more {
+  margin-left: auto;
+  color: var(--hm-text-3);
+}
+
+/* ---- ⑤ body ---- */
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 calc(8px * var(--bz)) calc(6px * var(--bz));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  border-top: 1px solid var(--hm-line);
+  padding-top: 2px;
+} /* C 级 */
+.block.stage {
+  border-top: 0;
+  margin-top: 0;
+  padding: 2px;
+  border-radius: var(--hm-radius-md);
+  background: color-mix(in srgb, var(--hm-accent) 2%, transparent);
+} /* B 级 */
+.block.stage .sep {
+  color: var(--hm-accent-text);
+}
+.block.collapsed > :not(.sep) {
+  display: none;
+}
+/* ---- ⑥ 计数器 ---- */
+.panel-counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: calc(6px * var(--bz)) calc(8px * var(--bz));
+  border-top: 1px solid var(--hm-line);
+}
+.panel-counters:hover {
+  opacity: 1;
+}
+.counter-badge {
+  --tone: var(--hm-text);
+  --tone-text: var(--hm-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  background: var(--hm-chip-bg);
+  border: 1px solid var(--hm-line);
+}
+.counter-label {
+  font-weight: 500;
+  --fs: 0.77em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
+}
+.counter-val {
+  font-weight: 700;
+  --fs: 0.885em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--tone-text);
+  font-variant-numeric: tabular-nums;
+}
+.counter-badge.good {
+  --tone-text: var(--hm-ok-text);
+} /* 仅值有语义时上色 + 形状 */
+.counter-badge.bad {
+  --tone-text: var(--hm-err-text);
+}
+.counter-badge.zero .counter-label {
+  color: var(--hm-text-3);
+}
+.counter-more {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  font-size: 0.77em;
+  color: var(--hm-text-2);
+  background: var(--hm-chip-bg);
+  border: 1px dashed var(--hm-line-strong);
+}
+
+/* ---- ⑦ 底栏 26 ---- */
+.panel-footer {
+  height: calc(26px * var(--bz));
+  padding: 0 calc(8px * var(--bz));
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid var(--hm-line);
+}
+.foot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-chip-bg);
+  border: 1px solid var(--hm-line);
+  font-weight: 600;
+  --fs: 0.81em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.foot-pill b {
+  color: var(--hm-text);
+}
+.foot-pill.deck {
+  color: var(--hm-accent-text);
+}
+.foot-pill .ic {
+  width: 12px;
+  height: 12px;
+}
+.foot-pill.right {
+  margin-left: auto;
+}
+
+/* ---- ⑧ resize grip ---- */
+.resize-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--hm-text-3);
+  opacity: 0.35;
+  cursor: nwse-resize;
+  transition: opacity var(--hm-motion-fast) ease;
+  z-index: 2;
+}
+.panel:hover .resize-grip {
+  opacity: 1;
+}
+.resize-grip:hover {
+  color: var(--hm-accent);
+}
+body.solo-panel .resize-grip {
+  display: none;
+}
+
+/* ---- 手牌 chip（面板）与弧形 chip ---- */
+.hand-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.hand-chip {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--hm-radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--hm-surface-rgb) / 0.9);
+  border: 1px solid var(--hm-line);
+  font-weight: 700;
+  font-size: 0.885em;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center 30%;
+}
+.hand-chip .badge-ic {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  background: rgba(var(--hm-surface-rgb) / 0.9);
+  border-radius: 2px 0 0 0;
+}
+.hand-chip .badge-ic .ic {
+  width: 8px;
+  height: 8px;
+}
+/* [LOCK] .hand-chip.derived / .forged / .buffed / .gift / .known 选择器保留且无 box-shadow */
+.hand-chip.known {
+  border-left: 2px solid var(--hm-accent);
+}
+.hand-chip.derived {
+}
+.hand-chip.derived .badge-ic {
+  color: var(--hm-mark);
+} /* 生成 ≠ good：marks 单色 */
+.hand-chip.created {
+}
+.hand-chip.created .badge-ic {
+  color: var(--hm-mark);
+}
+.hand-chip.buffed {
+}
+.hand-chip.buffed .badge-ic {
+  color: var(--hm-mark);
+}
+.hand-chip.gift {
+}
+.hand-chip.forged {
+}
+.hand-chip.stolen .badge-ic {
+  color: var(--hm-mark);
+}
+.hand-chip.age-old {
+  color: var(--hm-text-3);
+}
+.hand-chip.pool::after {
+  content: '?';
+  font-size: 0.77em;
+  color: var(--hm-unknown);
+}
+.hand-chip:hover {
+  outline: 1px solid var(--hm-accent-line);
+  outline-offset: 0;
+}
+.chip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+#hand-marks {
+  position: relative;
+}
+.hand-marks-arc {
+  position: relative;
+}
+/* [LOCK] transform: translateX(-50%) scale(var(--arc-scale, 1)) 字面保留；hover 不覆写 transform */
+.hand-marks-arc .hand-chip-arc {
+  transform: translateX(-50%) scale(var(--arc-scale, 1));
+}
+.hand-chip-arc {
+  position: absolute;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--hm-surface-rgb) / 0.9);
+  border: 1px solid var(--hm-line);
+  box-shadow: var(--hm-shadow-chip);
+  font: 700 0.9em/1 var(--hm-font);
+  color: var(--hm-text);
+  overflow: hidden;
+  background-size: cover;
+  background-position: center 30%;
+}
+.hand-chip-arc:hover {
+  box-shadow:
+    0 0 0 1px var(--hm-accent-line),
+    var(--hm-shadow-chip);
+  z-index: 20;
+}
+.hand-chip-arc.age-old {
+  color: var(--hm-text-3);
+}
+.hand-chip-arc .badge-ic {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 12px;
+  height: 12px;
+  color: var(--hm-mark);
+}
+#hand-marks-handle {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--hm-surface-rgb) / 0.8);
+  color: var(--hm-text-2);
+  opacity: 0;
+  transition: opacity var(--hm-motion-fast) ease;
+  cursor: grab;
+}
+#hand-marks:hover #hand-marks-handle,
+.hand-marks-arc:hover #hand-marks-handle {
+  opacity: 1;
+}
+.coach {
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* ---- 等待态 / 结算态 ---- */
+body[data-phase='waiting'] .panel-body > :not(.waiting-card),
+body[data-phase='waiting'] #turn-line,
+body[data-phase='waiting'] .panel-counters {
+  display: none;
+}
+body[data-phase='nodeck'] .panel-body > :not(.waiting-card),
+body[data-phase='nodeck'] .panel-counters {
+  display: none;
+} /* 局内无卡组：#turn-line 仍显示 */
+.waiting-card {
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.waiting-card .head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 0.92em;
+}
+.waiting-card .head .ic {
+  width: 20px;
+  height: 20px;
+  color: var(--hm-text-3);
+}
+.waiting-card .state {
+  font-size: 0.846em;
+  color: var(--hm-text-2);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.waiting-card .state.warn {
+  color: var(--hm-warn-text);
+}
+.waiting-card .btn {
+  align-self: flex-start;
+  height: 26px;
+  font-size: 0.846em;
+}
+
+/* ---- 奥秘助手块 ---- */
+.secret-block .sep .sep-count {
+  margin-left: 2px;
+}
+
+/* ---- 战棋 .bg-* ---- */
+.bg-env {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 2px 0;
+}
+.bg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  background: var(--hm-chip-bg);
+  border: 1px solid var(--hm-line);
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.bg-chip b {
+  color: var(--hm-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bg-chip .ic {
+  width: 12px;
+  height: 12px;
+}
+.bg-chip .avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background-size: cover;
+}
+.bg-chip.want {
+  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
+}
+.bg-chip.active {
+  background: var(--hm-accent-soft);
+  border-color: var(--hm-accent-line);
+  color: var(--hm-accent-text);
+}
+.bg-hp-curve {
+  height: 28px;
+}
+.bg-hp-curve .me {
+  stroke: var(--hm-ok);
+  stroke-width: 3;
+  fill: none;
+}
+.bg-hp-curve .opp {
+  stroke: var(--hm-err);
+  stroke-width: 3;
+  fill: none;
+}
+.bg-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(30px * var(--bz));
+  padding: 0 4px;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-row-bg);
+}
+.bg-hero-row.me {
+  box-shadow: inset 2px 0 0 var(--hm-accent);
+}
+.bg-hero-row .avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-size: cover;
+  flex: none;
+}
+.bg-place {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--hm-radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--hm-chip-bg);
+  font-weight: 700;
+  font-size: 0.81em;
+  font-variant-numeric: tabular-nums;
+}
+.bg-place.top1 {
+  background: var(--hm-ok);
+  color: #fff;
+}
+.bg-place.top4 {
+  background: var(--hm-ok-soft);
+  color: var(--hm-ok-text);
+}
+.bg-place.bottom {
+  background: var(--hm-err-soft);
+  color: var(--hm-err-text);
+}
+.bg-hero-row .name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  --fs: 0.92em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bg-hero-row .me-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hm-accent);
+}
+.bg-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 0.885em;
+  font-variant-numeric: tabular-nums;
+}
+.bg-meta .hp {
+  font-weight: 600;
+}
+.bg-meta .hp.low {
+  color: var(--hm-err-text);
+}
+.bg-tier {
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-chip-bg);
+  border: 1px solid var(--hm-line);
+  font-weight: 700;
+  font-size: 0.77em;
+  color: var(--hm-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+} /* 酒馆等级不是警告 */
+.bg-tier .up {
+  font-weight: 500;
+  color: var(--hm-text-3);
+} /* 「↑7」最近升本回合；全部历史进 data-tip */
+.bg-cloud-avg {
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+}
+.bg-hero-row .next-ic {
+  width: 12px;
+  height: 12px;
+  color: var(--hm-accent);
+}
+.bg-combat-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+  border-top: 1px solid var(--hm-line);
+}
+.bg-combat-block .head {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 0.81em;
+}
+.bg-combat-block .head .src {
+  font-weight: 400;
+  color: var(--hm-text-3);
+}
+.bg-ratio {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  gap: 1px;
+  background: var(--hm-line);
+}
+.bg-ratio > i {
+  display: block;
+  height: 100%;
+}
+.bg-ratio .win {
+  background: var(--hm-ok);
+}
+.bg-ratio .tie {
+  background: var(--hm-tie);
+}
+.bg-ratio .loss {
+  background: var(--hm-err);
+}
+.bg-ratio.unsupported {
+  background: repeating-linear-gradient(90deg, var(--hm-unknown) 0 4px, transparent 4px 8px);
+}
+.bg-ratio.computing {
+  background: rgba(255, 255, 255, 0.1);
+}
+.bg-bignums {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.bg-bignum {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.bg-bignum b {
+  font-weight: 700;
+  font-size: 1.55em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.bg-bignum.win b {
+  color: var(--hm-ok-text);
+}
+.bg-bignum.tie b {
+  color: var(--hm-text-2);
+}
+.bg-bignum.loss b {
+  color: var(--hm-err-text);
+}
+.bg-bignum small {
+  --fs: 0.77em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-weight: 500;
+  color: var(--hm-text-2);
+}
+.bg-lethal {
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+  margin-left: auto;
+  align-self: flex-end;
+}
+.bg-unsupported-why {
+  font-size: 0.81em;
+  color: var(--hm-unknown);
+}
+.bg-sim-detail {
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bg-sim-detail.ok {
+  color: var(--hm-ok-text);
+}
+.bg-sim-detail.err {
+  color: var(--hm-err-text);
+}
+.bg-combat-tools {
+  display: flex;
+  gap: 4px;
+}
+.bg-combat-tools .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 0.81em;
+}
+.bg-combat-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 6px;
+}
+.bg-combat-cols .row {
+  --row-h: 26px;
+}
+.bg-board-io {
+  display: none;
+} /* 仅 solo 渲染（focusable:false 合规） */
+body.solo-panel .bg-board-io {
+  display: block;
+}
+.bg-pool-block .tier-head {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+}
+.bg-pool-block .row {
+  --row-h: 26px;
+  --gem-w: 22px;
+}
+.bg-pool-block .row .gem {
+  background: var(--hm-gem-common);
+}
+.bg-pool-block .row .rem {
+  font-size: 0.81em;
+  color: var(--hm-text-2);
+  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 竞技场舞台 ---- */
+/* [LOCK] .arena-draft-stage 无 max-width、无 transform、含 pointer-events: none；.arena-draft-handle pointer-events: auto */
+.arena-draft-stage {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: var(--z-arena-stage);
+  font-family: var(--hm-font);
+  color: var(--hm-text);
+  font-size: calc(13px * var(--arena-draft-font-scale, 1));
+}
+.arena-draft-handle {
+  pointer-events: auto;
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--hm-surface-rgb) / 0.8);
+  color: var(--hm-text-2);
+  opacity: 0.5;
+  cursor: grab;
+  transition: opacity var(--hm-motion-fast) ease;
+}
+.arena-draft-handle:hover {
+  opacity: 1;
+}
+.arena-draft-cards {
+  display: flex;
+  gap: 2vw;
+  justify-content: center;
+  align-items: flex-start;
+}
+.arena-draft-card-widget {
+  position: relative;
+  width: 14vw;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5vh;
+}
+.arena-draft-card-widget .head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.arena-draft-card-widget .head .nm {
+  font-weight: 600;
+  font-size: 1.1vh;
+  text-shadow: var(--hm-text-shadow);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.arena-draft-card-widget .head .n {
+  font-size: 1vh;
+  color: rgba(220, 228, 240, 0.78);
+  flex: none;
+}
+.arena-draft-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4vh;
+}
+.arena-draft-stat {
+  border-radius: var(--hm-radius-sm);
+  background: var(--hm-stage-bg);
+  border: 1px solid var(--hm-line);
+  padding: 0.5vh 0.7vw;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2vh;
+}
+.arena-draft-stat .l {
+  font-weight: 500;
+  font-size: 1.05vh;
+  color: rgba(220, 228, 240, 0.78);
+}
+.arena-draft-stat .v {
+  font-weight: 700;
+  font-size: 1.55vh;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+.arena-draft-stat .v.pos {
+  color: var(--hm-ok-text);
+}
+.arena-draft-stat .v.neg {
+  color: var(--hm-err-text);
+}
+.arena-draft-card-widget.best .arena-draft-stats {
+  box-shadow: 0 0 0 1px var(--hm-ok-line);
+  border-radius: var(--hm-radius-sm);
+}
+.arena-draft-card-badge {
+  position: absolute;
+  top: -0.8vh;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 18px;
+  padding: 0 8px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-ok);
+  color: #fff;
+  font-weight: 600;
+  font-size: 1.05vh;
+  display: inline-flex;
+  align-items: center;
+  z-index: 2;
+}
+.arena-offer-low-data .head::after {
+  content: '○ 样本少';
+  font-size: 1vh;
+  color: var(--hm-sample-text);
+  flex: none;
+}
+.arena-draft-note {
+  font-size: 0.9vh;
+  color: var(--hm-text-3);
+  text-align: center;
+  margin-top: 0.6vh;
+}
+.arena-run-badge {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  font: 600 11px/18px var(--hm-font);
+  background: var(--hm-info-soft);
+  color: var(--hm-info-text);
+}
+.arena-run-badge.redraft {
+  background: var(--hm-warn-soft);
+  color: var(--hm-warn-text);
+}
+.arena-picked {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+.arena-picked > i {
+  flex: 1;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.arena-picked > i.on {
+  background: var(--hm-accent);
+}
+
+/* ---- 主播遮罩 ---- */
+#streamer-mask,
+#streamer-mask-bg {
+  position: fixed;
+  z-index: var(--z-streamer-mask);
+  background: var(--hm-mask-bg);
+  border: 1px solid var(--hm-line-strong);
+  color: var(--hm-text);
+  font-family: var(--hm-font);
+  font-weight: 600;
+  font-size: 0.846em;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---- 独立窗口 ---- */
+body.solo-panel {
+  background: var(--hm-base);
+  margin: 0;
+}
+/* [LOCK] `body.solo-panel .panel {` 三条 + `.panel-header { -webkit-app-region: drag }` */
+body.solo-panel .panel {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+body.solo-panel .panel-header {
+  -webkit-app-region: drag;
+}
+body.solo-panel .panel {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transform: none;
+  --panel-alpha: 1;
+}
+body.solo-panel #hand-marks,
+body.solo-panel #streamer-mask {
+  display: none;
+}
