@@ -1478,12 +1478,12 @@ impl Tracker {
         )
     }
 
-    /// TS `bgVM`（本波恒为 `None`，见 [`bg_api::NoBg`]）。
+    /// TS `bgVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`，见 [`bg_api::NoBg`]）。
     pub fn bg_vm(&mut self) -> Option<BgVM> {
         self.with_bg_ctx(|ops, ctx| ops.bg_vm(ctx))
     }
 
-    /// TS `bgPoolVM`（本波恒为 `None`）。
+    /// TS `bgPoolVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`）。
     pub fn bg_pool_vm(&mut self) -> Option<BgPoolVM> {
         self.with_bg_ctx(|ops, ctx| ops.bg_pool_vm(ctx))
     }

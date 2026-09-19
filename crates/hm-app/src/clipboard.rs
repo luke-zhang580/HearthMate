@@ -8,94 +8,21 @@
 //! | --- | --- |
 //! | `mainShell.pollClipboard` | [`poll_clipboard`] |
 //! | `mainShell.syncClipboardWatch` / `clipboardPollMs` | [`sync_clipboard_watch`] |
-//! | `deckstring.clipboardDeckIfChanged` | [`clipboard_deck_if_changed`]（W2 换 `hm_core::deckstring` 的真解码） |
+//! | `deckstring.clipboardDeckIfChanged` | [`hm_core::deckstring::clipboard_deck_if_changed`]（直接用 hm-core 那份） |
+//!
+//! # 载荷是**一个字符串**
+//!
+//! TS：`mainWin.webContents.send('clipboard-deck', result.notify)`，`notify` 就是卡组码。
+//! 前端 shim 也按字符串收（`createEventFanout<string>`，非字符串一律丢弃），
+//! 所以这里发对象会被静默丢掉——曾经就是这样，整条剪贴板导入提示都到不了渲染层。
+//!
+//! 判定同样不自己写：形状判定挡不住「`AAE` 开头但解不开的 base64」，而 TS 用的是
+//! `extractDeckstring`（逐行找出**能真正解码**的那一行），hm-core 的同名函数是它的逐行翻译。
 
-use serde::Serialize;
 use tauri::{AppHandle, Emitter as _, Manager as _};
 use tauri_plugin_clipboard_manager::ClipboardExt as _;
 
 use crate::context::AppContext;
-
-/// `clipboard-deck` 事件的载荷（与 TS `clipboardDeckIfChanged().notify` 同形）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClipboardDeck {
-    /// 卡组码
-    pub code: String,
-    /// 卡组名（能从注释行读到时）
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-/// 一次剪贴板判定的结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClipboardCheck {
-    /// 本次读到的文本（存回上下文，作为「上一次」）
-    pub last_text: String,
-    /// 需要通知渲染层的卡组；`None` = 没变化 / 不是卡组码 / 就是当前这套
-    pub notify: Option<ClipboardDeck>,
-}
-
-/// 卡组码的粗形状：Base64 且以 `AAE` 开头（炉石卡组码的固定前缀，版本 1 + 各种格式）。
-///
-/// 这里**只做形状判定**，真正的解码在 hm-core（W1-rules）。
-/// 形状不对就不通知，省掉「每次复制一段普通文字都弹一次」。
-#[must_use]
-pub fn looks_like_deck_code(s: &str) -> bool {
-    let t = s.trim();
-    if t.len() < 16 || t.len() > 4096 || !t.starts_with("AAE") {
-        return false;
-    }
-    t.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
-}
-
-/// 从多行剪贴板文本里挑出卡组码与（可选的）卡组名。
-///
-/// 炉石客户端复制出来的是「`### 卡组名` + 注释若干行 + 卡组码」。
-#[must_use]
-pub fn extract_deck(text: &str) -> Option<ClipboardDeck> {
-    let mut name = None;
-    for line in text.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("###") {
-            let n = rest.trim();
-            if !n.is_empty() {
-                name = Some(n.to_string());
-            }
-            continue;
-        }
-        if looks_like_deck_code(t) {
-            return Some(ClipboardDeck {
-                code: t.to_string(),
-                name,
-            });
-        }
-    }
-    None
-}
-
-/// 剪贴板变化判定（TS `clipboardDeckIfChanged`）。
-///
-/// 三道闸：文本没变不通知、不是卡组码不通知、就是当前这套也不通知。
-#[must_use]
-pub fn clipboard_deck_if_changed(
-    text: &str,
-    last_text: &str,
-    current_deck_code: Option<&str>,
-) -> ClipboardCheck {
-    if text == last_text {
-        return ClipboardCheck {
-            last_text: text.to_string(),
-            notify: None,
-        };
-    }
-    let notify = extract_deck(text).filter(|d| Some(d.code.as_str()) != current_deck_code);
-    ClipboardCheck {
-        last_text: text.to_string(),
-        notify,
-    }
-}
 
 /// 扫一次剪贴板（TS `pollClipboard`）。读失败静默忽略。
 pub fn poll_clipboard(app: &AppHandle) {
@@ -108,15 +35,19 @@ pub fn poll_clipboard(app: &AppHandle) {
     };
     let notify = ctx.with(|c| {
         let current = c.tracker.deck_code();
-        let result = clipboard_deck_if_changed(&text, &c.last_clipboard_text, current.as_deref());
+        let result = hm_core::deckstring::clipboard_deck_if_changed(
+            &text,
+            &c.last_clipboard_text,
+            current.as_deref(),
+        );
         c.last_clipboard_text = result.last_text;
         result.notify
     });
-    let Some(deck) = notify else { return };
+    let Some(code) = notify else { return };
     let Some(main) = crate::windows::main_window(app) else {
         return;
     };
-    if let Err(e) = main.emit("clipboard-deck", &deck) {
+    if let Err(e) = main.emit("clipboard-deck", &code) {
         tracing::warn!("[clipboard] 推送失败：{e}");
     }
 }
@@ -177,84 +108,37 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_deck_if_changed, extract_deck, looks_like_deck_code, ClipboardDeck};
+    use hm_core::deckstring::clipboard_deck_if_changed;
 
-    const CODE: &str = "AAECAaIHBPCsBJGuBLKuBMCuBA0AAA==";
+    /// 金标 `fixtures/golden/deckstring/vectors.json` 里的一条真码（能真正解开）。
+    const CODE: &str = "AAEBAd7wBBWe+Qan/Aaq/Abl/galhQe0jwfBjweFlQfSlweLmAf8rwePsQfQsgfTsgftsgeEvQem4Aeo4Aer4Afg9gfm9gcDw/wGp+AH++AHAangBwMA";
 
-    #[test]
-    fn deck_code_shape() {
-        assert!(looks_like_deck_code(CODE));
-        assert!(looks_like_deck_code(&format!("  {CODE}  ")));
-        assert!(!looks_like_deck_code("hello world"));
-        assert!(!looks_like_deck_code("AAE"), "太短");
-        assert!(
-            !looks_like_deck_code("BBECAaIHBPCsBJGuBLKuBMCuBA0AAA=="),
-            "前缀不对"
-        );
-        assert!(!looks_like_deck_code(&"A".repeat(5000)), "太长");
-        assert!(
-            !looks_like_deck_code("AAEC AaIHBPCsBJGuBLKuBMCuBA=="),
-            "含空格"
-        );
-    }
-
-    #[test]
-    fn extracts_name_and_code_from_client_paste() {
-        let text = format!("### 龙牧\n# 职业：牧师\n#\n{CODE}\n#\n# 复制到剪贴板…");
-        let deck = extract_deck(&text).expect("能读出卡组");
-        assert_eq!(deck.code, CODE);
-        assert_eq!(deck.name.as_deref(), Some("龙牧"));
-        // 只有码没有名字
-        let bare = extract_deck(CODE).expect("能读出卡组");
-        assert_eq!(bare.name, None);
-        assert!(extract_deck("just some text").is_none());
-        assert!(extract_deck("").is_none());
-    }
-
+    /// 三道闸门与 TS `clipboardDeckIfChanged` 一致；载荷是**码本身**，不是对象。
     #[test]
     fn three_gates_before_notifying() {
         // 1. 文本没变
         let same = clipboard_deck_if_changed(CODE, CODE, None);
         assert!(same.notify.is_none());
-        assert_eq!(same.last_text, CODE);
-        // 2. 不是卡组码
+        // 2. 不是卡组码：文本仍要记账，否则会反复解码
         let junk = clipboard_deck_if_changed("random text", "", None);
         assert!(junk.notify.is_none());
-        assert_eq!(
-            junk.last_text, "random text",
-            "文本仍要记账，否则会反复判定"
-        );
+        assert_eq!(junk.last_text, "random text");
         // 3. 就是当前这套
-        let current = clipboard_deck_if_changed(CODE, "", Some(CODE));
-        assert!(current.notify.is_none());
-        // 真的该通知
-        let hit = clipboard_deck_if_changed(CODE, "", Some("OTHER"));
+        assert!(clipboard_deck_if_changed(CODE, "", Some(CODE))
+            .notify
+            .is_none());
+        // 真的该通知：客户端粘贴的整段文本里也能抠出来
+        let pasted = format!("### 龙牧\n# 职业：牧师\n#\n{CODE}\n#\n# 复制到剪贴板…");
         assert_eq!(
-            hit.notify,
-            Some(ClipboardDeck {
-                code: CODE.to_string(),
-                name: None
-            })
+            clipboard_deck_if_changed(&pasted, "", Some("OTHER")).notify,
+            Some(CODE.to_string())
         );
     }
 
+    /// 形状对但解不开的串不通知——这正是本包原先自写的形状判定挡不住的那一类。
     #[test]
-    fn payload_serializes_without_absent_name() {
-        let d = ClipboardDeck {
-            code: "x".to_string(),
-            name: None,
-        };
-        assert_eq!(
-            serde_json::to_string(&d).expect("序列化"),
-            r#"{"code":"x"}"#
-        );
-        let named = ClipboardDeck {
-            code: "x".to_string(),
-            name: Some("n".to_string()),
-        };
-        assert_eq!(
-            serde_json::to_string(&named).expect("序列化"),
-            r#"{"code":"x","name":"n"}"#
-        );
+    fn shape_alone_is_not_enough() {
+        let fake = "AAE".to_string() + &"A".repeat(40);
+        assert!(clipboard_deck_if_changed(&fake, "", None).notify.is_none());
     }
 }

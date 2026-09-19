@@ -51,7 +51,7 @@
 //! | [`ipc::deck`] 的卡组库五条 | `hm_data::decklib::DeckLibrary` |
 //! | [`ipc::cards`] 的六条 | `hm_data::cards::CardsDb`（刷新 / 详情 / 搜索 / 英雄 dbf / 卡组统计） |
 //! | [`ipc::cards::toggle_secret`] | `hm_core::tracker::Tracker::toggle_secret` |
-//! | [`ipc::data`] 的十三条 | 战绩分页 / 汇总 / 备注、竞技场轮次、CSV / 备份 / 恢复 / 清除 / 分享图 / 回放 |
+//! | [`ipc::data`] 的十四条 | 战绩分页 / 汇总 / 备注、竞技场轮次、CSV / 备份 / 恢复 / 清除 / 分享图 / 回放 |
 //! | [`ipc::shell`] 的皮肤两条 | 底图复制到 `userData/skins/current` 并回 `file://` |
 //! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | [`integrations::host`] |
 //! | [`ipc::core::SideEffect`] 的六条 | [`integrations::host::sync`] / [`stores`] |
@@ -68,7 +68,7 @@
 //! | `bg` 的云端英雄场均 / 前四、英雄选择候选、对手 MMR | `hm_data::cloud` 的战棋切片（`engine.rs` 的 `// W2-data: cloud`） | 后续 |
 //! | `deck.record`（卡组战绩）/ `opp.history`（重逢战绩）/ `discover` 的 meta 胜率 | 同上 | 后续 |
 //! | [`ipc::shell`] 的 `validateSkin` 语义校验（颜色白名单 / 对比度兜底） | `shared/skin` | 后续 |
-//! | [`ipc::shell::open_path`] 的 `tauri-plugin-opener` | 随集成包一起切 | 后续 |
+//! | [`ipc::shell::open_logs_dir`] 的 `tauri-plugin-opener`（现用已弃用的 `tauri-plugin-shell`） | 随集成包一起切 | 后续 |
 //!
 //! # 平台与「待真机复验」清单
 //!
