@@ -28,11 +28,13 @@ import {
 import { maskedHttpOverlayUrl } from '../httpOverlay';
 import {
   SECRET_PLACEHOLDER as META_SECRET_PLACEHOLDER,
+  SETTING_ROWS,
   hsPathShapeValid,
   maskedHttpOverlayUrl as metaMaskedHttpOverlayUrl,
 } from '../../shared/settingsMeta';
 import { SKIN_SETTING_DEFAULTS } from '../../shared/skin';
 import {
+  SETTING_ENUM_VALUES,
   clampSettingNum,
   MAX_SETTING_NUM,
   MAX_SETTING_STR_LEN,
@@ -742,10 +744,12 @@ test('A-18：obsAllowRemote 设置项（默认 false）接通 ObsClient 的远�
   assert.equal(obsClientConfigFromSettings({ ...base, obsAllowRemote: true }).allowRemote, true);
 });
 
-test('A-18：设置页有 obsAllowRemote 开关（data-setting 声明式绑定）与双语文案', () => {
-  const html = fs.readFileSync(path.resolve(__dirname, '../../../src/renderer/index.html'), 'utf8');
-  assert.match(html, /data-setting="obsAllowRemote"/);
-  assert.match(html, /data-i18n="settings\.obsAllowRemoteHint"/);
+test('A-18：设置页有 obsAllowRemote 开关（登记在 SETTING_ROWS 里）与双语文案', () => {
+  // 设置行不再手写在 index.html 里，改由 shared/settingsMeta.SETTING_ROWS 生成
+  const row = SETTING_ROWS.find((r) => r.key === 'obsAllowRemote');
+  assert.ok(row, 'SETTING_ROWS 里缺 obsAllowRemote 行');
+  assert.equal(row.control.kind, 'switch');
+  assert.equal(row.hintKey, 'settings.obsAllowRemoteHint');
   for (const locale of ['zh-CN', 'en-US']) {
     const dict = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, `../../../locales/${locale}.json`), 'utf8'),
@@ -932,4 +936,76 @@ test('单源：defaultSettings 的 12 个 skin* 键就是 shared/skin.SKIN_SETTI
       `defaultSettings.${key} 与 SKIN_SETTING_DEFAULTS 不一致`,
     );
   }
+});
+
+/* ───────────── SETTING_ROWS ↔ SETTING_SCHEMA 一致性（schema→UI 生成的地基） ───────────── */
+
+test('SETTING_ROWS：每个键都在 SETTING_SCHEMA 里，控件形态与 kind 相称', () => {
+  const schema = SETTING_SCHEMA as unknown as Record<string, string>;
+  /** kind → 允许的控件形态 */
+  const ALLOWED: Record<string, readonly string[]> = {
+    bool: ['switch'],
+    num: ['range', 'number'],
+    str: ['text', 'secret', 'hotkey', 'select'],
+    enum: ['select', 'seg'],
+    color: ['color'],
+    path: ['image'],
+    json: ['text'],
+  };
+  let checked = 0;
+  for (const row of SETTING_ROWS) {
+    if (!row.key) continue; // 语言 / 底图按钮行不直接写某个键
+    checked += 1;
+    const kind = schema[row.key];
+    assert.ok(kind, `SETTING_ROWS 里的 ${row.key} 不是 AppSettings 的键`);
+    const allowed = ALLOWED[kind];
+    assert.ok(allowed, `${row.key} 的 kind=${kind} 还没登记允许的控件形态`);
+    assert.ok(
+      allowed.includes(row.control.kind),
+      `${row.key}（kind=${kind}）配了 ${row.control.kind} 控件`,
+    );
+  }
+  assert.ok(checked > 40, `只校验了 ${checked} 行，扫描不作数`);
+});
+
+test('SETTING_ROWS：数值行的 min/max 不超出 SETTING_NUM_RANGES（否则拖到头会被主进程钳回去）', () => {
+  let checked = 0;
+  for (const row of SETTING_ROWS) {
+    if (row.control.kind !== 'range' && row.control.kind !== 'number') continue;
+    const range = SETTING_NUM_RANGES[row.key as keyof typeof SETTING_NUM_RANGES];
+    assert.ok(range, `${row.key} 是数值控件但没有 SETTING_NUM_RANGES 条目`);
+    checked += 1;
+    assert.equal(row.control.min, range.min, `${row.key} 的 min 与主进程语义范围不一致`);
+    assert.equal(row.control.max, range.max, `${row.key} 的 max 与主进程语义范围不一致`);
+  }
+  assert.equal(checked, Object.keys(SETTING_NUM_RANGES).length - 2, '数值行数量变了');
+});
+
+test('SETTING_ROWS：枚举行的选项就是 SETTING_ENUM_VALUES（少一个 = 用户选不到那一档）', () => {
+  let checked = 0;
+  for (const row of SETTING_ROWS) {
+    if (row.control.kind !== 'select' && row.control.kind !== 'seg') continue;
+    const values = SETTING_ENUM_VALUES[row.key as keyof typeof SETTING_ENUM_VALUES];
+    if (!values) continue; // constructedRank 之类是 str kind，取值由 cloudSlices 校验
+    checked += 1;
+    assert.deepEqual(
+      row.control.options.map((o) => o.value),
+      [...values],
+      `${row.key} 的选项与 SETTING_ENUM_VALUES 不一致`,
+    );
+  }
+  assert.ok(checked >= 5, `只校验了 ${checked} 个枚举行，扫描不作数`);
+});
+
+test('SETTING_ROWS：同组的行必须连续（数组顺序就是页面顺序，生成器按组切片）', () => {
+  const seen = new Set<string>();
+  let prev = '';
+  for (const row of SETTING_ROWS) {
+    if (row.group !== prev) {
+      assert.equal(seen.has(row.group), false, `${row.group} 组的行被别的组隔开了`);
+      seen.add(row.group);
+      prev = row.group;
+    }
+  }
+  assert.ok(seen.size >= 5, `只扫到 ${seen.size} 个组，扫描不作数`);
 });

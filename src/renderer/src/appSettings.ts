@@ -37,6 +37,7 @@ import {
 import type { PresetId, SkinJson } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
 import { hsPathShapeValid } from '../../shared/settingsMeta.js';
+import { fillAllSettingRows } from './settingsRows.js';
 import {
   UI_MODE_SHOW_KEYS,
   uiModeCounterModes,
@@ -337,6 +338,8 @@ async function runClearMatches(): Promise<void> {
 }
 
 export function bindSettingsEvents(): void {
+  // 绑定发生在第一次 renderSettings 之前，行必须先生成出来，否则这里全是 null
+  fillAllSettingRows();
   // 启动期断言：每个 data-setting 必须命中设置 schema 已知键（拼错即抛，防静默失效）
   if (liveState()) assertDataSettingsKnown(liveState()!.settings);
 
@@ -475,6 +478,8 @@ export function writeSetting(key: string, value: unknown): void {
 }
 
 function ensureSettingsChrome(): void {
+  // 行先落地：普通模式搬行、依赖灰显、深链、搜索过滤全按 id / 选择器找节点（fill 自身幂等）
+  fillAllSettingRows();
   if (settingsChromeReady) return;
   const card = document.querySelector('.card.settings');
   if (!card) return;
