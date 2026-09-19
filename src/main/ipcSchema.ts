@@ -621,6 +621,11 @@ export const IPC_CHANNEL_POLICY = {
   'deck-lib-save-current': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'overlay-set-ignore': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseOverlayIgnore] },
   'open-logs-dir': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /**
+   * 引导第 2 步「我已重启」：重跑一次 log.config 自检。炉石退出时会重写这个文件，
+   * 所以「改过 → 提示重启」的结论在玩家真重启后必须重算，不能只靠启动那一次。
+   */
+  'recheck-log-config': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'get-card-details': {
     kind: 'handle',
     roles: ALL_WINDOWS,

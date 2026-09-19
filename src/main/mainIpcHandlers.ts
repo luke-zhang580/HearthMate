@@ -22,6 +22,7 @@ import {
   playedToDeckCards,
   preferredDeckstring,
 } from './deckstring';
+import { ensureHsLogConfig } from './mainBoot/bootEnv';
 import { normalizeLang } from './i18n';
 import { retryPendingArenaDecks } from './arenaDeckSync';
 import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
@@ -685,6 +686,18 @@ function registerCardIpc(host: MainIpcHost): void {
 function registerShellIpc(host: MainIpcHost): void {
   handleIpc('overlay-set-ignore', (_e, ignore: boolean) => {
     applyOverlayIgnore(parseOverlayIgnore(ignore));
+  });
+
+  handleIpc('recheck-log-config', () => {
+    // 与启动期同一条路径：ensureHsLogConfig 会重读 log.config，被炉石写回旧内容时再改一次
+    // 并把 logConfigChanged 重新置位，此时提示仍应停留在 warn。
+    ensureHsLogConfig(host.ctx, host.smoke);
+    host.broadcast();
+    return {
+      ...ipcOk(),
+      changed: host.ctx.logConfigChanged,
+      error: host.ctx.logConfigError,
+    };
   });
 
   handleIpc('open-logs-dir', async () => {

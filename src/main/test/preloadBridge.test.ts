@@ -255,3 +255,9 @@ test('preload：setSetting 不做键过滤（主窗口是全量设置面，过�
     { channel: 'set-setting', args: [{ obsPassword: 'secret', overlayPosX: 1 }] },
   ]);
 });
+
+test('preload：recheckLogConfig 走 recheck-log-config 通道（U4）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'recheckLogConfig');
+  assert.deepEqual(b.invokes, [{ channel: 'recheck-log-config', args: [] }]);
+});

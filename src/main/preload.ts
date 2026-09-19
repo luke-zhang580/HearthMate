@@ -114,6 +114,8 @@ contextBridge.exposeInMainWorld('api', {
   deckLibSaveCurrent: () => ipcRenderer.invoke('deck-lib-save-current'),
   overlaySetIgnore: (ignore: boolean) => ipcRenderer.invoke('overlay-set-ignore', ignore),
   openLogsDir: () => ipcRenderer.invoke('open-logs-dir'),
+  /** 重跑 log.config 自检（引导第 2 步「我已重启」）；主进程据此重算 logConfigChanged */
+  recheckLogConfig: () => ipcRenderer.invoke('recheck-log-config'),
   /** OBS 浏览器源完整地址（含 token）；未启用/失败时 null。仅主窗口可取（悬浮层 preload 不暴露） */
   getHttpOverlayUrl: (): Promise<string | null> => ipcRenderer.invoke('get-http-overlay-url'),
   rotateHttpOverlayToken: () => ipcRenderer.invoke('rotate-http-overlay-token'),

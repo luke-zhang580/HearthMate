@@ -292,6 +292,8 @@ interface MainApi {
   deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   openLogsDir(): Promise<{ ok: boolean; error?: string }>;
+  /** 重跑 log.config 自检；`changed` 为真表示文件刚被改过，仍需重启炉石才生效 */
+  recheckLogConfig(): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

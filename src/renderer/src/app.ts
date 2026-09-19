@@ -581,10 +581,17 @@ async function writeSetting(patch: Partial<AppSettings>): Promise<boolean> {
 }
 
 /**
- * 「我已重启」：主进程的 logConfigChanged 只在启动时算一次，渲染层能做的是重新拉一次 state
- * 并强制重建状态页；仍未消失就按 warn 再说一遍「重启炉石后生效」。
+ * 「我已重启」：先让主进程重跑一次 log.config 自检，再拉 state 并强制重建状态页。
+ * 只拉 state 是不够的——logConfigChanged 原来只在主进程启动时算一次，玩家真重启了炉石
+ * 提示也不会变，得一路挂到下次重启 HearthMate。重算还顺带覆盖另一种情况：
+ * 炉石退出时把 log.config 写回旧内容，此时提示应当继续停在 warn。
  */
 async function recheckStatus(): Promise<void> {
+  try {
+    await api.recheckLogConfig();
+  } catch {
+    // 重算失败不挡住后面的刷新：下面的 getState 至少能把其它状态刷新一遍
+  }
   try {
     const next = await api.getState();
     if (!state || next.seq >= state.seq) state = next;
