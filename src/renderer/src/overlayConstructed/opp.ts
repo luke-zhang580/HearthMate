@@ -23,6 +23,7 @@ import {
 import { MARKER_I18N } from '../../../shared/cardMarkers.js';
 import type { RowMark } from '../shared/cardRow.js';
 import { ui, lastFp } from './state.js';
+import { appendSectionHost, renderSectionHost } from './sections.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import {
   addMarks,
@@ -43,7 +44,7 @@ const oppTiles = makeTileLazyLoader();
  * 对手面板指纹切片：切片本体是 shared 纯函数（表驱动测试锁字段）。
  * 手牌 chip 的 linked 高亮读我方剩余牌库联动键，键列表必须进指纹（O-06）。
  */
-function oppContentSlice(): unknown {
+function oppStructureSlice(): unknown {
   const s = liveState()!;
   const st = s.settings;
   const normal = s.settings.uiMode !== 'expert';
@@ -57,15 +58,27 @@ function oppContentSlice(): unknown {
     ...oppPanelFpSlice({
       lang: s.lang,
       solo: ui.soloPanel,
-      opp,
+      // 结构指纹只回答「有哪几行、什么顺序」：逐行的计数、底栏的手牌 / 牌库数
+      // 全部投影掉，交给 oppValueSlice + patchOppPanelValues 原位更新。
+      // 此前它们都在这一份指纹里，于是对手每抽一张牌整个面板就重建一次（docs/12 §4.4）。
+      opp: {
+        ...opp,
+        handSize: 0,
+        deckCount: 0,
+        played: opp.played.map((c) => [c.cardId, c.cost, c.name, c.premium ?? 0]),
+        // 导入卡组的列表按「还有剩余 / 已抽光」分两段排：跨过 0 才是结构变化，
+        // 计数本身不是。所以这里只收布尔，不收 remaining。
+        deck: opp.deck.map((c) => [c.cardId, c.cost, c.name, c.rarity ?? '', c.remaining > 0]),
+      },
       inGame: s.game.inGame,
       gameType: s.game.gameType,
       secrets: s.secrets ?? null,
       secretsKnown: s.secrets?.known ?? null,
       preview: st.overlayPreview,
-      effects: s.effects?.opp ?? null,
+      // 持续物与墓地走常驻宿主与各自的指纹（sections.ts），内容不进本指纹
+      effects: null,
       board: s.board?.opp ?? null,
-      grave: s.grave?.opp ?? null,
+      grave: null,
       // 奥秘助手与手牌推测普通模式不出：指纹按「开关关闭」计，口径与渲染处早退一致
       // （settings 本身不改，只是喂给纯函数的那份副本——纯函数签名有测试锁，不动）
       settings: {
@@ -73,7 +86,7 @@ function oppContentSlice(): unknown {
         showGrave: gravePanelVisible(s.settings.uiMode, st.showGrave),
         ...(normal ? { showSecrets: false } : {}),
       },
-      graveCollapsed: ui.graveOppCollapsed,
+      graveCollapsed: false,
       overlayFold: ui.overlayFold,
       archStat: archStat ?? null,
       cloudConstructed: s.cloud?.constructed ?? null,
@@ -83,7 +96,25 @@ function oppContentSlice(): unknown {
   };
 }
 
-/** 遮罩贴片定位：位置为屏幕比例（0–1），-1 用默认；夹紧到视口内 */
+/**
+ * 对手面板数值切片：行集合与顺序由结构指纹锁定，这里只收「同一批行里会变的数」。
+ * 与我方面板 deck.ts 的 deckValueSlice 同一套做法。
+ */
+function oppValueSlice(): unknown {
+  const s = liveState()!;
+  const opp = s.opp;
+  return {
+    handSize: opp.handSize,
+    deckCount: opp.deckCount,
+    played: opp.played.map((c) => c.count),
+    imported: opp.deckImported ? opp.deck.map((c) => c.remaining) : null,
+    reliable: opp.deckModelReliable,
+    odds: !!s.settings.overlayDrawOdds,
+  };
+}
+
+/** 对手面板上次数值指纹 */
+let lastOppValueFp = '';
 
 export function renderOppPanel(): boolean {
   if (!liveState()) return false;
@@ -99,8 +130,20 @@ export function renderOppPanel(): boolean {
     if (!s.showOpponentPanel) return false;
   }
 
-  const fp = contentFp(oppContentSlice());
-  if (fp === lastFp.opp) return false;
+  // 墓地 / 持续物走常驻宿主与自己的指纹，必须在结构早退之前跑
+  renderSectionHost('grave', 'opp');
+  renderSectionHost('effects', 'opp');
+
+  const fp = contentFp(oppStructureSlice());
+  const valueFp = contentFp(oppValueSlice());
+  if (fp === lastFp.opp) {
+    if (valueFp === lastOppValueFp) return false;
+    // 结构未变、只是计数变（对手抽一张牌 / 打出一张牌）：原位 patch，不整面板重建
+    if (patchOppPanelValues(opp)) {
+      lastOppValueFp = valueFp;
+      return false;
+    }
+  }
 
   ui.$('#opp-title').textContent = t('overlay.opponent');
   const klass = opp.klass ? ui.tEnum('class', opp.klass) : '';
@@ -168,7 +211,84 @@ export function renderOppPanel(): boolean {
   withTileLoader(oppTiles, () => buildOppBody(body, s, opp));
   restoreScrollTop(body, prevScroll);
   lastFp.opp = fp;
+  lastOppValueFp = valueFp;
   return true;
+}
+
+/**
+ * 数值指纹变化时的原位 patch：行集合与顺序由结构指纹保证不变，
+ * 只回写「已使用」的 ×N、导入卡组的 ×N / 概率 / 压暗，以及底栏两枚计数胶囊。
+ * DOM 与 VM 对不上（防御性兜底）时返回 false，调用方落回整面板重建。
+ */
+function patchOppPanelValues(opp: OppVM): boolean {
+  const body = ui.$('#opp-body');
+  const playedRows = body.querySelectorAll<HTMLElement>('.row[data-opp-played]');
+  if (playedRows.length !== opp.played.length) return false;
+  for (let i = 0; i < opp.played.length; i++) {
+    const c = opp.played[i]!;
+    const row = playedRows[i]!;
+    if (row.dataset.cardId !== c.cardId) return false;
+    const cnt = row.querySelector<HTMLElement>('.cnt');
+    if (!cnt) return false;
+    cnt.textContent = timesCountLabel(c.count);
+  }
+
+  const deckRows = body.querySelectorAll<HTMLElement>('.row[data-opp-deck]');
+  if (opp.deckImported) {
+    // 整建路径的排法：还有剩余的在前、抽光的沉底。结构指纹收了 `remaining > 0`，
+    // 所以到这里顺序必然没变，重算一次用于按下标核对。
+    const ordered = [
+      ...opp.deck.filter((c) => c.remaining > 0),
+      ...opp.deck.filter((c) => c.remaining === 0),
+    ];
+    if (deckRows.length !== ordered.length) return false;
+    const oddsOn = !!liveState()!.settings.overlayDrawOdds && opp.deckModelReliable;
+    for (let i = 0; i < ordered.length; i++) {
+      const c = ordered[i]!;
+      const row = deckRows[i]!;
+      if (row.dataset.cardId !== c.cardId) return false;
+      const cnt = row.querySelector<HTMLElement>('.cnt');
+      if (!cnt) return false;
+      cnt.textContent = opp.deckModelReliable
+        ? timesCountLabel(c.remaining)
+        : c.remaining > 0
+          ? `≤${c.remaining}`
+          : '';
+      const pctEl = row.querySelector<HTMLElement>('.pct');
+      // 概率列的有无是结构性的；两边对不上说明跨过了一次结构变化，交回整建
+      if (oddsOn !== (pctEl !== null)) return false;
+      if (pctEl) {
+        const odds = drawOddsFor(c.remaining, opp.deckCount);
+        pctEl.textContent = odds ? formatDrawPct(odds.next) : '';
+        setTip(
+          pctEl,
+          odds
+            ? [
+                `${t('overlay.drawNext')} ${formatDrawPct(odds.next)}`,
+                ...odds.within.map(
+                  (w) => `${fmt('overlay.drawWithin', { n: w.draws })} ${formatDrawPct(w.chance)}`,
+                ),
+              ].join('\n')
+            : '',
+        );
+      }
+      row.classList.toggle('depleted', opp.deckModelReliable && c.remaining === 0);
+    }
+  } else if (deckRows.length) {
+    return false;
+  }
+
+  renderOppFooter(opp);
+  return true;
+}
+
+/** 对手面板底栏（整建与原位 patch 共用，保证两条路径一致） */
+function renderOppFooter(opp: OppVM): void {
+  const foot = ui.$('#opp-footer');
+  foot.replaceChildren();
+  // §6.7 底栏顺序保留（手牌左、牌库右）
+  foot.append(footPill('i-hand', `${t('overlay.hand')} ${opp.handSize}`, 'hand'));
+  foot.append(footPill('i-deck', `${t('overlay.deck')} ${opp.deckCount}`, 'deck'));
 }
 
 /**
@@ -291,13 +411,8 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
   // 藏进专家档等于对普通档用户删掉半个对手面板。
   buildOppHandSection(body, opp);
 
-  if (s.showEffects) {
-    const fxOpp = ui.effectsSection('opp');
-    if (fxOpp) {
-      setOrder(fxOpp, OPP_ORDER.board);
-      body.append(fxOpp);
-    }
-  }
+  // 持续物与墓地走常驻宿主（sections.ts）：内容按自己的指纹更新，不连累整面板
+  appendSectionHost(body, 'effects', 'opp', OPP_ORDER.board);
   if (s.showPlayOrder) {
     const po = ui.playOrderSection('opp');
     if (po) {
@@ -375,6 +490,8 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
         if (!opp.deckModelReliable && c.remaining > 0) {
           row.querySelector('.cnt')?.classList.add('upper');
         }
+        // 导入卡组行标记：数值 patch 按它定位（区别于已使用 / 推算 / 手牌行）
+        row.dataset.oppDeck = '1';
         guessBlock.push(row);
         body.append(row);
       }
@@ -403,6 +520,8 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
         cardId: c.cardId,
         premium: c.premium,
       });
+      // 已使用行标记：数值 patch 按它定位
+      row.dataset.oppPlayed = '1';
       setOrder(row, OPP_ORDER.played);
       body.append(row);
     }
@@ -441,19 +560,9 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
     }
     orderAll(summonedBlock, OPP_ORDER.summoned);
   }
-  if (gravePanelVisible(s.uiMode, s.showGrave)) {
-    const gOpp = ui.graveSection('opp');
-    if (gOpp) {
-      setOrder(gOpp, OPP_ORDER.grave);
-      body.append(gOpp);
-    }
-  }
+  appendSectionHost(body, 'grave', 'opp', OPP_ORDER.grave);
   if (!renderAlertLine(document.getElementById('opp-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, OPP_ORDER.placeholder);
   }
-  const foot = ui.$('#opp-footer');
-  foot.replaceChildren();
-  // §6.7 底栏顺序保留（手牌左、牌库右）
-  foot.append(footPill('i-hand', `${t('overlay.hand')} ${opp.handSize}`, 'hand'));
-  foot.append(footPill('i-deck', `${t('overlay.deck')} ${opp.deckCount}`, 'deck'));
+  renderOppFooter(opp);
 }

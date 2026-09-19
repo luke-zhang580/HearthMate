@@ -209,5 +209,44 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
       ),
     );
     assert.deepEqual(handRows(document as unknown as Doc), [['变形术', '回合 1']]);
+    /* ⑦ 重建粒度（docs/12 §4.4）：对手抽一张牌只动底栏与计数，行节点不重建 */
+    render(
+      makeState({
+        handSize: 2,
+        deckCount: 20,
+        hand: [card({ cardId: 'F', name: '火球术', cost: 4 })],
+        played: [
+          { cardId: 'P', name: '奥术飞弹', cost: 1, count: 1 },
+        ] as unknown as OppVM['played'],
+      }),
+    );
+    const handRowBefore = document.querySelector(
+      '#opp-body .row[data-opp-hand]',
+    ) as unknown as HTMLElement;
+    const playedRowBefore = document.querySelector(
+      '#opp-body .row[data-opp-played]',
+    ) as unknown as HTMLElement;
+    const drew = makeState({
+      handSize: 3,
+      deckCount: 19,
+      hand: [card({ cardId: 'F', name: '火球术', cost: 4 })],
+      played: [{ cardId: 'P', name: '奥术飞弹', cost: 1, count: 2 }] as unknown as OppVM['played'],
+    });
+    state = drew;
+    // 不作废指纹：这正是要验的——结构没变，只有数在变
+    assert.equal(renderOppPanel(), false, '对手抽牌 / 计数变化不该触发整面板重建');
+    assert.equal(
+      document.querySelector('#opp-body .row[data-opp-hand]') as unknown as HTMLElement,
+      handRowBefore,
+      '手牌行被重建了',
+    );
+    assert.equal(
+      document.querySelector('#opp-body .row[data-opp-played]') as unknown as HTMLElement,
+      playedRowBefore,
+      '已使用行被重建了',
+    );
+    assert.equal(playedRowBefore.querySelector('.cnt')?.textContent, '×2', '已使用计数没原位更新');
+    const foot = document.querySelector('#opp-footer')?.textContent ?? '';
+    assert.ok(foot.includes('19'), `底栏牌库数没原位更新：${foot}`);
   });
 });

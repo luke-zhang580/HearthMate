@@ -120,7 +120,17 @@ test('卡组面板：已抽走的牌灰显留位 / 隐藏两档，以及下一�
       tEnum: (prefix: string, raw?: string) => ZH[`${prefix}.${raw}`] ?? raw ?? '',
       discoverSection: none,
       secretSection: none,
-      graveSection: none,
+      // 墓地分节的真实实现在 overlayHud（另有用例）；这里只需要一个「内容随 state 变」的
+      // 替身，验的是 sections.ts 的常驻宿主 + 独立指纹有没有把它更新上去
+      graveSection: (side: 'mine' | 'opp') => {
+        const cards = (state?.grave as { mine?: { name: string }[] } | null)?.[side as 'mine'] as
+          { name: string }[] | undefined;
+        if (!cards?.length) return null;
+        const el = document.createElement('div');
+        el.className = 'grave-block';
+        el.textContent = cards.map((c) => c.name).join(' ');
+        return el;
+      },
       effectsSection: none,
       playOrderSection: none,
       sessionFootPill: none,
@@ -190,6 +200,48 @@ test('卡组面板：已抽走的牌灰显留位 / 隐藏两档，以及下一�
         .length,
       0,
       '关掉概率后不该再留 .pct 空槽',
+    );
+    /* ⑥ 重建粒度（docs/12 §4.4）：回合切换只动 #turn-line，主列表节点原样留着 */
+    render(makeState(cards));
+    const rowBefore = document.querySelector(
+      '#deck-body .row[data-deck-main]',
+    ) as unknown as HTMLElement;
+    const turned = makeState(cards);
+    (turned.game as unknown as { turn: number; myTurn: boolean }).turn = 5;
+    (turned.game as unknown as { turn: number; myTurn: boolean }).myTurn = false;
+    state = turned;
+    // 不作废指纹：这正是要验的——结构指纹没变，面板不该重建
+    assert.equal(renderDeckPanel(), false, '仅回合变化不该触发整面板重建');
+    const rowAfter = document.querySelector(
+      '#deck-body .row[data-deck-main]',
+    ) as unknown as HTMLElement;
+    assert.equal(rowAfter, rowBefore, '主列表行被重建了（回合切换不该动它）');
+    assert.ok(
+      (document.querySelector('#turn-line')?.textContent ?? '').includes('回合 3'),
+      '回合行没跟着更新',
+    );
+
+    /* ⑦ 墓地新增一张牌：只动墓地宿主，主列表节点不变 */
+    const withGrave = makeState(cards);
+    (withGrave as unknown as { grave: unknown }).grave = {
+      mine: [{ cardId: 'G1', name: '冰枪术', cost: 3, count: 1 }],
+      opp: [],
+      pools: null,
+    };
+    state = withGrave;
+    assert.equal(renderDeckPanel(), false, '墓地变化不该触发整面板重建');
+    assert.equal(
+      document.querySelector('#deck-body .row[data-deck-main]') as unknown as HTMLElement,
+      rowBefore,
+      '墓地变化把主列表也重建了',
+    );
+    const graveHost = document.querySelector(
+      '[data-sec-host="grave:mine"]',
+    ) as unknown as HTMLElement;
+    assert.ok(graveHost, '缺墓地常驻宿主');
+    assert.ok(
+      (graveHost.textContent ?? '').includes('冰枪术'),
+      `墓地宿主没更新：${graveHost.textContent}`,
     );
   });
 });

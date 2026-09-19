@@ -30,6 +30,7 @@ import {
   metaSampleSuffix,
 } from '../overlayMath.js';
 import { ui, lastFp } from './state.js';
+import { appendSectionHost, renderSectionHost } from './sections.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import {
   fallbackAlertPlaceholders,
@@ -51,7 +52,8 @@ const deckTiles = makeTileLazyLoader();
  * IPC 连续 'state' 合并成一帧一次 render，始终以最新 state 为准（共享 rAF 合并基建）。
  *
  * DeckStructureMustCover：renderDeckPanel 及其 section 实际读取、且必须触发整建的字段清单。
- * coverDeckStructure 锁死漏项（切片可多字段）；思考时间 / 英雄血量 / 计数器走 overlay.ts 原位 patch，不进本清单。
+ * coverDeckStructure 锁死漏项（切片可多字段）；思考时间 / 英雄血量 / 计数器走 overlay.ts 原位 patch，
+ * 回合行走 renderTurnLine 自己的指纹，都不进本清单。
  */
 type DeckStructureMustCover = {
   lang: string;
@@ -68,14 +70,11 @@ type DeckStructureMustCover = {
   } | null;
   game: {
     inGame: boolean;
-    turn: number;
-    myTurn: boolean;
     gameType: GameVM['gameType'];
     formatType: GameVM['formatType'];
     coinPlay: GameVM['coinPlay'];
     myClass: GameVM['myClass'];
     result: GameVM['result'];
-    turnStartedAt: GameVM['turnStartedAt'];
     matchStartedAt: GameVM['matchStartedAt'];
     unsupportedMode: GameVM['unsupportedMode'];
     pendingOverflow: boolean;
@@ -86,10 +85,8 @@ type DeckStructureMustCover = {
   /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
   secretsKnown: NonNullable<SecretVM['known']> | null;
   preview: boolean;
-  effects: EffectVM[] | null;
   session: SessionRecapVM | null;
   board: BoardMinionVM[] | null;
-  grave: { mine: GraveCardVM[] | null; pools: GravePoolsVM | null } | null;
   discover: DiscoverVM | null;
   showDiscover: boolean;
   showTimer: boolean;
@@ -102,7 +99,6 @@ type DeckStructureMustCover = {
   metaSample: boolean;
   metaSources: unknown;
   cloudConstructed: NonNullable<AppState['cloud']>['constructed'] | null;
-  graveCollapsed: boolean;
   meta: unknown;
 };
 
@@ -116,6 +112,9 @@ function deckStructureSlice(): unknown {
   // 普通模式少渲染好几段：显隐是结构性的，必须进指纹，否则切模式后面板不重建
   const normal = s.settings.uiMode !== 'expert';
   const deck = s.deck;
+  // meta（云端胜率）只被卡组行的 pct 提示消费（deckRowPct），所以查表 id 只收卡组自己的牌。
+  // 此前把墓地 / 持续物 / 奥秘候选的 id 也收进来，于是「墓地多一张牌」会经 metaForIds
+  // 改变结构指纹、整面板重建——独立宿主就白做了。
   const ids: string[] = [];
   if (deck) {
     for (const c of deck.cards) ids.push(c.cardId);
@@ -123,13 +122,7 @@ function deckStructureSlice(): unknown {
     for (const g of deck.sideboards) for (const c of g.cards) ids.push(c.cardId);
   }
   const showGrave = gravePanelVisible(s.settings.uiMode, st.showGrave);
-  if (showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
-  if (st.showEffects && s.effects?.mine) for (const e of s.effects.mine) ids.push(e.cardId);
   const secretsOnDeck = st.showSecrets && !normal && !st.showOpponentPanel;
-  if (secretsOnDeck && s.secrets) {
-    for (const c of s.secrets.candidates) ids.push(c.cardId);
-    for (const c of s.secrets.known ?? []) ids.push(c.cardId);
-  }
 
   return coverDeckStructure({
     lang: s.lang,
@@ -162,14 +155,14 @@ function deckStructureSlice(): unknown {
       : null,
     game: {
       inGame: s.game.inGame,
-      turn: s.game.turn,
-      myTurn: s.game.myTurn,
+      // turn / myTurn / turnStartedAt **不在**结构指纹里：它们只影响 #turn-line 一行，
+      // 放进来等于每次回合切换把 30 个卡条连同卡图背景整建一遍（docs/12 §4.4）。
+      // 那一行由 renderTurnLine 按自己的指纹重建。
       gameType: s.game.gameType,
       formatType: s.game.formatType,
       coinPlay: s.game.coinPlay,
       myClass: s.game.myClass,
       result: s.game.result,
-      turnStartedAt: s.game.turnStartedAt,
       matchStartedAt: s.game.matchStartedAt,
       unsupportedMode: s.game.unsupportedMode,
       pendingOverflow: !!s.game.pendingOverflow,
@@ -178,10 +171,11 @@ function deckStructureSlice(): unknown {
     secrets: secretsOnDeck ? s.secrets : null,
     secretsKnown: secretsOnDeck ? (s.secrets?.known ?? null) : null,
     preview: st.overlayPreview,
-    effects: st.showEffects ? (s.effects?.mine ?? null) : null,
+    // effects / grave 的内容不进结构指纹：它们各有常驻宿主与自己的指纹（sections.ts）。
+    // 开关仍要进——关掉时宿主虽在、内容为空，但空宿主折 0 高不影响布局，
+    // 留着开关是为了让「关掉时其它区块的 order 计算」这类未来改动不至于悄悄失效。
     session: st.showSession ? (s.session ?? null) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
-    grave: showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
     // 发现区块：整段显隐 + 卡序 / 展示字段（sourceName、wr、inArenaPool）；不回退 metaStats
     discover: st.showDiscover ? (s.discover ?? null) : null,
     showDiscover: st.showDiscover,
@@ -198,7 +192,6 @@ function deckStructureSlice(): unknown {
     metaSample: s.metaStatsSample,
     metaSources: ui.metaSourcesForIds(ids),
     cloudConstructed: s.cloud?.constructed ?? null,
-    graveCollapsed: ui.graveMineCollapsed,
     meta: ui.metaForIds(ids),
   });
 }
@@ -220,6 +213,8 @@ function deckValueSlice(): unknown {
 
 /** 卡组面板上次数值指纹 */
 let lastDeckValueFp = '';
+/** 回合行上次指纹（独立于面板结构指纹） */
+let lastTurnLineFp = '';
 
 /** 卡组面板顶栏 DK 符文色块：血=红 / 霜=蓝 / 邪=绿，各带数量（总计≤3）；非 DK 卡组清空（可见性单源：shared/overlay.deckRunesVisible） */
 function renderDeckRunes(deck: DeckVM | null): void {
@@ -246,6 +241,75 @@ function renderDeckRunes(deck: DeckVM | null): void {
   }
 }
 
+/**
+ * 回合行（§6.2 行 3）单独一条指纹，**不进卡组面板结构指纹**。
+ *
+ * 此前 turn / myTurn / turnStartedAt 都在结构指纹里：每次回合切换整个面板
+ * `innerHTML = ''` 重建一次（docs/12 §4.4）——30 行卡组就是每回合重建 30 个卡条、
+ * 重设 30 张卡图背景，而真正变的只有这一行 24px 的文字。
+ * 现在它按自己的指纹独立重建，回合切换只动这一个节点。
+ *
+ * turnStartedAt / matchStartedAt 只取「有没有」而不取值：秒表每秒推进一次，
+ * 取值会让这条指纹每秒都脏；它们在这里只决定秒表节点造不造。
+ */
+function renderTurnLine(game: GameVM): void {
+  const showTimer = !!liveState()!.settings.showTimer;
+  const fp = contentFp({
+    lang: liveState()!.lang,
+    result: game.result,
+    inGame: game.inGame,
+    turn: game.turn,
+    myTurn: game.myTurn,
+    showTimer,
+    hasTurnStart: game.turnStartedAt != null,
+    hasMatchStart: game.matchStartedAt != null,
+  });
+  if (fp === lastTurnLineFp) return;
+  lastTurnLineFp = fp;
+
+  const turnLine = ui.$('#turn-line');
+  turnLine.innerHTML = '';
+  const lineMode = turnLineMode({ result: game.result, inGame: game.inGame, turn: game.turn });
+  if (lineMode === 'result') {
+    // §6.13 结算态：胜 ok / 负 err / 平中性，永远带字（不靠颜色单通道）
+    const res = document.createElement('span');
+    const tone = game.result === 'WON' ? 'win' : game.result === 'LOST' ? 'loss' : 'draw';
+    res.className = `turn-result ${tone}`;
+    res.textContent = ui.tEnum('result', game.result);
+    turnLine.append(res);
+    turnLine.className = 'panel-turn' + (game.result === 'WON' ? ' mine' : '');
+  } else if (lineMode === 'turn') {
+    const no = document.createElement('span');
+    no.className = 'turn-no';
+    no.textContent = fmt('overlay.turn', { n: gameRound(game.turn) });
+    const who = document.createElement('span');
+    // 我方回合 = 「当前」用 accent；对手回合空心圆
+    who.className = game.myTurn ? 'turn-who mine' : 'turn-who';
+    who.textContent = game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn');
+    turnLine.append(no, who);
+    turnLine.className = 'panel-turn' + (game.myTurn ? ' mine' : '');
+  } else {
+    turnLine.className = 'panel-turn';
+  }
+  if (turnElapsedShouldShow(showTimer, game.inGame, game.turnStartedAt, game.matchStartedAt)) {
+    // 进度条按 75s 回合预算（shared/overlay.TURN_BUDGET_SEC）
+    const elapsed = document.createElement('span');
+    elapsed.id = 'turn-elapsed';
+    elapsed.className = 'turn-elapsed';
+    // 三条孤儿键（turnBudgetTip / turnRope / matchClock）的键值表由 updateTurnElapsed 写
+    setTipKv(elapsed, [[t('overlay.turnRope'), t('overlay.turnBudgetTip')]]);
+    turnLine.append(elapsed);
+    const prog = document.createElement('div');
+    prog.className = 'turn-progress';
+    const fill = document.createElement('i');
+    fill.id = 'turn-progress';
+    prog.append(fill);
+    turnLine.append(prog);
+    ui.updateTurnElapsed();
+    ui.ensureTurnElapsedTimer();
+  }
+}
+
 export function renderDeckPanel(): boolean {
   if (!liveState()) return false;
   if (ui.soloPanel && ui.soloPanel !== 'deck') return false;
@@ -255,6 +319,12 @@ export function renderDeckPanel(): boolean {
     return false;
   }
   if (!ui.soloPanel) ui.deckPanel.classList.remove('hidden');
+
+  // 回合行与墓地 / 持续物都走自己的指纹，且必须在结构早退**之前**跑：
+  // 面板不重建时，正是靠这几行让它们照常更新（docs/12 §4.4）
+  renderTurnLine(liveState()!.game);
+  renderSectionHost('grave', 'mine');
+  renderSectionHost('effects', 'mine');
 
   const fp = contentFp(deckStructureSlice());
   const valueFp = contentFp(deckValueSlice());
@@ -295,54 +365,6 @@ export function renderDeckPanel(): boolean {
   }
   renderDeckRunes(deck);
 
-  const turnLine = ui.$('#turn-line');
-  turnLine.innerHTML = '';
-  const lineMode = turnLineMode({ result: game.result, inGame: game.inGame, turn: game.turn });
-  if (lineMode === 'result') {
-    // §6.13 结算态：胜 ok / 负 err / 平中性，永远带字（不靠颜色单通道）
-    const res = document.createElement('span');
-    const tone = game.result === 'WON' ? 'win' : game.result === 'LOST' ? 'loss' : 'draw';
-    res.className = `turn-result ${tone}`;
-    res.textContent = ui.tEnum('result', game.result);
-    turnLine.append(res);
-    turnLine.className = 'panel-turn' + (game.result === 'WON' ? ' mine' : '');
-  } else if (lineMode === 'turn') {
-    const no = document.createElement('span');
-    no.className = 'turn-no';
-    no.textContent = fmt('overlay.turn', { n: gameRound(game.turn) });
-    const who = document.createElement('span');
-    // 我方回合 = 「当前」用 accent；对手回合空心圆
-    who.className = game.myTurn ? 'turn-who mine' : 'turn-who';
-    who.textContent = game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn');
-    turnLine.append(no, who);
-    turnLine.className = 'panel-turn' + (game.myTurn ? ' mine' : '');
-  } else {
-    turnLine.className = 'panel-turn';
-  }
-  if (
-    turnElapsedShouldShow(
-      !!liveState()!.settings.showTimer,
-      game.inGame,
-      game.turnStartedAt,
-      game.matchStartedAt,
-    )
-  ) {
-    // 进度条按 75s 回合预算（shared/overlay.TURN_BUDGET_SEC）
-    const elapsed = document.createElement('span');
-    elapsed.id = 'turn-elapsed';
-    elapsed.className = 'turn-elapsed';
-    // 三条孤儿键（turnBudgetTip / turnRope / matchClock）的键值表由 updateTurnElapsed 写
-    setTipKv(elapsed, [[t('overlay.turnRope'), t('overlay.turnBudgetTip')]]);
-    turnLine.append(elapsed);
-    const prog = document.createElement('div');
-    prog.className = 'turn-progress';
-    const fill = document.createElement('i');
-    fill.id = 'turn-progress';
-    prog.append(fill);
-    turnLine.append(prog);
-    ui.updateTurnElapsed();
-    ui.ensureTurnElapsedTimer();
-  }
   const body = ui.$('#deck-body');
   // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const prevScroll = body.scrollTop;
@@ -416,14 +438,9 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     }
   }
 
-  // §6.4 C 级折叠区块：场上 → 入场序；备牌在主列表后，默认可收起
-  if (liveState()!.settings.showEffects) {
-    const fxMine = ui.effectsSection('mine');
-    if (fxMine) {
-      setOrder(fxMine, DECK_ORDER.board);
-      body.append(fxMine);
-    }
-  }
+  // §6.4 C 级折叠区块：场上 → 入场序；备牌在主列表后，默认可收起。
+  // 墓地与持续物走常驻宿主（sections.ts），内容按自己的指纹更新，不连累整面板重建。
+  appendSectionHost(body, 'effects', 'mine', DECK_ORDER.board);
   if (liveState()!.settings.showPlayOrder) {
     const po = ui.playOrderSection('mine');
     if (po) {
@@ -438,13 +455,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     ph.textContent = t('overlay.noDeck');
     setOrder(ph, DECK_ORDER.placeholder);
     body.append(ph);
-    if (gravePanelVisible(liveState()!.settings.uiMode, liveState()!.settings.showGrave)) {
-      const gEmpty = ui.graveSection('mine');
-      if (gEmpty) {
-        setOrder(gEmpty, DECK_ORDER.grave);
-        body.append(gEmpty);
-      }
-    }
+    appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
     const footEmpty = ui.$('#deck-footer');
     footEmpty.replaceChildren();
     if (liveState()!.settings.showTimer) ui.fillFooterThink(footEmpty);
@@ -543,13 +554,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     }
     orderAll(gained, DECK_ORDER.gained);
   }
-  if (gravePanelVisible(liveState()!.settings.uiMode, liveState()!.settings.showGrave)) {
-    const g = ui.graveSection('mine');
-    if (g) {
-      setOrder(g, DECK_ORDER.grave);
-      body.append(g);
-    }
-  }
+  appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
   renderDeckFooter(deck);
 }
 
