@@ -503,6 +503,41 @@ function registerDeckIpc(host: MainIpcHost): void {
     }
   });
 
+  handleIpc('decode-deck', (_e, raw: unknown) => {
+    // 允许粘贴整段分享文本：extractDeckstring 先把卡组码抠出来，再解码
+    const code = extractDeckstring(parseDeckText(raw));
+    if (!code) return ipcBadData();
+    let def;
+    try {
+      def = decodeDeckstring(code);
+    } catch (err) {
+      return ipcErr(ipcCaughtError(err));
+    }
+    // 卡牌明细在这里解析：渲染层只有 dbfId，没有按 dbfId 反查卡库的通道，
+    // 让它为一份 30 张的卡组再发 30 次 IPC 不合算。卡库没就绪时 card 为空，
+    // 渲染层照常按 dbfId 建草稿行（只是显示不出名字与费用）。
+    const cards = def.cards.map(([dbfId, count]) => {
+      const card = host.ctx.cardsDb.getByDbf(dbfId);
+      return {
+        dbfId,
+        count,
+        cardId: card?.id ?? '',
+        name: card?.name ?? '',
+        cost: card?.cost ?? 0,
+        ...(card?.rarity ? { rarity: card.rarity } : {}),
+        ...(card?.cardClass ? { cardClass: card.cardClass } : {}),
+      };
+    });
+    return {
+      ...ipcOk(),
+      format: def.format,
+      heroes: def.heroes,
+      heroClass: deckHeroClassFromDbf(def.heroes[0], (id) => host.ctx.cardsDb.getByDbf(id)),
+      cards,
+      sideboards: def.sideboards ?? [],
+    };
+  });
+
   handleIpc('import-opp-from-match', (_e, raw: unknown) => {
     const key = parseMatchKey(raw);
     const rec = host.ctx.matches.list().find((m) => matchRecordKey(m) === key);

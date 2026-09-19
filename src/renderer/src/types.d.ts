@@ -243,6 +243,28 @@ interface MainApi {
     cards: [number, number][];
     sideboards?: { card: number; owner: number; count: number }[];
   }): Promise<{ ok: boolean; code?: string; error?: string | null }>;
+  /**
+   * 组卡器载入已有卡组码（可含整段分享文本）；失败时 error 为原因。
+   * cards 带卡牌明细：渲染层没有按 dbfId 反查卡库的通道，卡库未就绪时
+   * cardId / name 为空串、cost 为 0，由调用方按 dbfId 降级显示。
+   */
+  decodeDeck(text: string): Promise<{
+    ok: boolean;
+    format?: number;
+    heroes?: number[];
+    heroClass?: string;
+    cards?: {
+      dbfId: number;
+      count: number;
+      cardId: string;
+      name: string;
+      cost: number;
+      rarity?: string;
+      cardClass?: string;
+    }[];
+    sideboards?: { card: number; owner: number; count: number }[];
+    error?: string | null;
+  }>;
   importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
   exportMatchReplay(key: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   searchCards(

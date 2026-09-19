@@ -441,6 +441,29 @@ textarea {
   margin: 8px 0;
 }
 
+/* 载入卡组码行：输入框吃掉剩余宽度，按钮与它底对齐（标签在输入框上方一行） */
+.builder-load-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.builder-load-label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font: 500 11px/14px var(--hm-font);
+  color: var(--text-faint);
+}
+
+.builder-load-label .input-wrap,
+.builder-load-label input {
+  width: 100%;
+}
+
 /* 四宫格：≥1100 四列，否则两列（§5.5） */
 .stats-grid {
   display: grid;

@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld('api', {
     cards: [number, number][];
     sideboards?: { card: number; owner: number; count: number }[];
   }) => ipcRenderer.invoke('encode-deck', payload),
+  /** 组卡器载入已有卡组码（可含整段分享文本） */
+  decodeDeck: (text: string) => ipcRenderer.invoke('decode-deck', text),
   importOppFromMatch: (key: string) => ipcRenderer.invoke('import-opp-from-match', key),
   exportMatchReplay: (key: string) => ipcRenderer.invoke('export-match-replay', key),
   searchCards: (

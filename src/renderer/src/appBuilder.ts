@@ -166,6 +166,7 @@ const BUILDER_CLASSES = [
   'DEMONHUNTER',
   'DEATHKNIGHT',
 ] as const;
+type BuilderClass = (typeof BUILDER_CLASSES)[number];
 
 function invalidateBuilderCode(): void {
   builderDraftRev++;
@@ -305,6 +306,70 @@ async function runBuilderSearch(): Promise<void> {
   }
 }
 
+/**
+ * 载入已有卡组码到草稿（U7）。
+ *
+ * 解码与卡牌明细都在主进程做（`decode-deck`）：渲染层只有 dbfId，没有按 dbfId 反查卡库的
+ * 通道，为一份 30 张的卡组发 30 次 IPC 不合算。卡库未就绪时明细为空，草稿仍按 dbfId 建行，
+ * 只是显示不出名字与费用——比整个拒绝载入好。
+ */
+async function loadBuilderCode(): Promise<void> {
+  const input = document.getElementById('builder-load-code') as HTMLInputElement | null;
+  const text = input?.value.trim() ?? '';
+  if (!text) {
+    setBuilderMsg(t('builder.loadEmpty'), 'err');
+    return;
+  }
+  let res: Awaited<ReturnType<MainApi['decodeDeck']>>;
+  try {
+    res = await ui.api.decodeDeck(text);
+  } catch {
+    setBuilderMsg(t('builder.loadFail'), 'err');
+    return;
+  }
+  if (!res.ok || !res.cards) {
+    setBuilderMsg(t('builder.loadFail'), 'err');
+    return;
+  }
+
+  const hero = document.getElementById('builder-hero') as HTMLSelectElement | null;
+  if (hero && res.heroClass && BUILDER_CLASSES.includes(res.heroClass as BuilderClass)) {
+    hero.value = res.heroClass;
+    syncBuilderHeroTile();
+  }
+  const format = document.getElementById('builder-format') as HTMLSelectElement | null;
+  if (format && res.format) format.value = String(res.format);
+
+  builderCards.splice(0, builderCards.length);
+  for (const c of res.cards) {
+    builderCards.push({
+      cardId: c.cardId || String(c.dbfId),
+      name: c.name || String(c.dbfId),
+      cost: c.cost,
+      dbfId: c.dbfId,
+      count: c.count,
+      ...(c.cardClass ? { cardClass: c.cardClass } : {}),
+      ...(c.rarity ? { rarity: c.rarity } : {}),
+    });
+  }
+  // 按费用再按名字排，和主进程给的顺序无关——草稿栏要稳定可读
+  builderCards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  invalidateBuilderCode();
+  renderBuilderList();
+  renderBuilderStandardStaleHint();
+  if (input) input.value = '';
+  // 职业变了，搜索结果面也要跟着换；先等它跑完再写提示——runBuilderSearch 自己会写
+  // `#builder-msg`（空结果时的 searchEmpty），顺序反了会把载入结果的提示盖掉。
+  await runBuilderSearch();
+  const sideboards = res.sideboards?.length ?? 0;
+  setBuilderMsg(
+    sideboards
+      ? fmt('builder.loadedWithSideboard', { n: builderTotal(), side: sideboards })
+      : fmt('builder.loaded', { n: builderTotal() }),
+    sideboards ? 'warn' : 'ok',
+  );
+}
+
 export function bindBuilderEvents(): void {
   fillBuilderHeroSelect();
   const search = document.getElementById('builder-search') as HTMLInputElement | null;
@@ -331,6 +396,11 @@ export function bindBuilderEvents(): void {
       void runBuilderSearch();
     });
   }
+  onAsync(document.getElementById('btn-builder-load'), 'click', loadBuilderCode);
+  document.getElementById('builder-load-code')?.addEventListener('keydown', (e) => {
+    // 回车即载入：这个输入框不在 <form> 里，不会有默认提交行为
+    if ((e as KeyboardEvent).key === 'Enter') void loadBuilderCode();
+  });
   document.getElementById('btn-builder-clear')?.addEventListener('click', () => {
     builderCards.splice(0, builderCards.length);
     invalidateBuilderCode();

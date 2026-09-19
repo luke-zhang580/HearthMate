@@ -646,6 +646,8 @@ export const IPC_CHANNEL_POLICY = {
   'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },
   'encode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseEncodeDeck] },
+  /** 组卡器载入已有卡组码：解码成 { format, heroes, cards } 交给草稿 */
+  'decode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },

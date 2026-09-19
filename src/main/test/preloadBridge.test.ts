@@ -268,6 +268,13 @@ test('preload：exportMatchesCsv 原样转发筛选；无参调用不得凭空�
   await call<Promise<unknown>>(b, 'exportMatchesCsv');
   assert.deepEqual(b.invokes, [
     { channel: 'export-matches-csv', args: [{ gameType: 'GT_RANKED', result: 'WON' }] },
+    // 无参调用要真的不带参：主进程据此走「全量导出」而不是「空筛选对象」
     { channel: 'export-matches-csv', args: [undefined] },
   ]);
+});
+
+test('preload：decodeDeck 走 decode-deck 通道并原样送文本（U7）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'decodeDeck', 'AAECAQ==');
+  assert.deepEqual(b.invokes, [{ channel: 'decode-deck', args: ['AAECAQ=='] }]);
 });

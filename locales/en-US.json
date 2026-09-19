@@ -1262,5 +1262,12 @@
   "skin.baseAuto": "Follow system",
   "modal.hotkeyClear.title": "Clear shortcut",
   "modal.hotkeyClear.body": "Clearing it removes the keyboard route to show / hide the overlay; you will need to record a new one.",
+  "builder.loadCode": "Load deck code",
+  "builder.loadCodePlaceholder": "Paste a deck code or a full share text",
+  "builder.load": "Load",
+  "builder.loadEmpty": "Paste a deck code first",
+  "builder.loadFail": "Deck code could not be parsed",
+  "builder.loaded": "Loaded {n} cards",
+  "builder.loadedWithSideboard": "Loaded {n} cards; {side} sideboard cards were not loaded (the builder has no sideboard yet)",
   "matches.export.okFiltered": "Exported to {path} using the current filters"
 }

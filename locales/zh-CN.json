@@ -1262,5 +1262,12 @@
   "skin.baseAuto": "跟随系统",
   "modal.hotkeyClear.title": "清除快捷键",
   "modal.hotkeyClear.body": "清除后将无法用快捷键显示 / 隐藏悬浮层，需要重新录制。",
+  "builder.loadCode": "载入卡组码",
+  "builder.loadCodePlaceholder": "粘贴卡组码或整段分享文本",
+  "builder.load": "载入",
+  "builder.loadEmpty": "请先粘贴卡组码",
+  "builder.loadFail": "卡组码无法解析",
+  "builder.loaded": "已载入 {n} 张",
+  "builder.loadedWithSideboard": "已载入 {n} 张；{side} 张备选卡未载入（组卡器暂不支持备选区）",
   "matches.export.okFiltered": "已按当前筛选导出到 {path}"
 }
