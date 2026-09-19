@@ -111,6 +111,8 @@ contextBridge.exposeInMainWorld('api', {
   backupData: () => ipcRenderer.invoke('backup-data'),
   /** 状态页「导出诊断包」：主进程弹目录选择，落 日志 + 脱敏设置 + 环境说明（M1） */
   exportDiagnostics: () => ipcRenderer.invoke('export-diagnostics'),
+  /** 状态页「从备份恢复」：选备份目录 → 回填 userData → 提示重启（M8） */
+  restoreData: () => ipcRenderer.invoke('restore-data'),
   /** 手动清除全部战绩：主进程弹二次确认、先备份再清空（M-01） */
   clearMatches: () => ipcRenderer.invoke('clear-matches'),
   encodeDeck: (payload: {

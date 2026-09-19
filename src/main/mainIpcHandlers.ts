@@ -97,6 +97,9 @@ import {
   matchesCsvSaveDialogOpts,
   saveDialogFilePath,
   openDialogDir,
+  CARD_DETAILS_FETCH_MAX,
+  CARD_DETAILS_FETCH_WINDOW_MS,
+  RateLimiter,
   ipcCaughtError,
   ipcOk,
   ipcOkApplied,
@@ -162,6 +165,13 @@ import {
   backupJoin,
   backupManifestJson,
   backupOpenDialogOpts,
+  restoreCanceled,
+  restoreConfirmDialogOpts,
+  restoreConfirmed,
+  restoreFailed,
+  restoreNotFound,
+  restoreOk,
+  restoreUserDataFiles,
   backupStagingDir,
   relatedCardsJsonPaths,
   writeFileAtomic,
@@ -230,6 +240,12 @@ export interface MainIpcHost {
  * 「有主窗就当父窗、没有就不传」——此前在 8 个 handler 里各写了一遍同样的三元。
  * 模态父窗只关系到对话框是否随主窗置中/置顶，收成一处即可（审阅 §1.3 重复项）。
  */
+/** get-card-details 的外联限流器（进程级，跨窗口共用一个预算） */
+const cardDetailsFetchLimiter = new RateLimiter(
+  CARD_DETAILS_FETCH_WINDOW_MS,
+  CARD_DETAILS_FETCH_MAX,
+);
+
 function dialogParent(): BrowserWindow | undefined {
   return nativeDialogParent(mainWin);
 }
@@ -681,7 +697,12 @@ function registerCardIpc(host: MainIpcHost): void {
     // 品质卡：拉官网插画（金色有稳定 imageGold；钻石/异画字段若上游提供则一并解析）
     let goldImage: string | undefined;
     let premiumImage: string | undefined;
-    if (quality != null && officialPremiumImageShouldFetch(card, quality)) {
+    // M10：只对外联那一段限流，本地卡牌数据照常返回（超额时 UI 退化成无品质插画）
+    if (
+      quality != null &&
+      officialPremiumImageShouldFetch(card, quality) &&
+      cardDetailsFetchLimiter.allow(Date.now())
+    ) {
       const imgs = await officialImages(card.dbfId, card.name, host.ctx.settings.all.lang);
       goldImage = imgs?.imageGold;
       premiumImage = resolveOfficialPremiumImage(imgs, quality);
@@ -1147,6 +1168,41 @@ function registerExportIpc(host: MainIpcHost): void {
         }
       }
       return diagnosticsFailed();
+    }
+  });
+
+  /**
+   * 从备份目录恢复用户数据（M8）。
+   *
+   * `restoreUserDataFiles` 早就有了，却一直没有任何 IPC / 界面入口——设置或战绩被判损坏、
+   * 自动改名成 `.corrupt-<ts>` 之后，用户没有任何办法把数据捞回来。
+   * 恢复是整份覆盖：先让用户确认，成功后要求重启（内存里的 store 仍是旧的）。
+   */
+  handleIpc('restore-data', async () => {
+    try {
+      const res = await showOpenDialogOnMain(backupOpenDialogOpts());
+      const dir = openDialogDir(res);
+      if (!ipcNonEmpty(dir)) return restoreCanceled();
+
+      const confirm = await showMessageBoxOnMain(
+        restoreConfirmDialogOpts((key, fallback) => host.ctx.i18n.t(key, fallback)),
+      );
+      if (!restoreConfirmed(confirm.response)) return restoreCanceled();
+
+      const userData = app.getPath('userData');
+      const restored = restoreUserDataFiles(BACKUP_USER_DATA_FILES, dir, userData, {
+        exists: (p) => fs.existsSync(p),
+        copy: (src, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.copyFileSync(src, dest);
+        },
+      });
+      if (!restored.length) return restoreNotFound();
+      console.warn(`[restore] restored ${restored.length} files from backup`);
+      return restoreOk(restored);
+    } catch (err) {
+      console.warn('[restore]', err);
+      return restoreFailed();
     }
   });
 

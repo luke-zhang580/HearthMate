@@ -177,12 +177,24 @@ interface ObsHelloAuth {
   salt?: string;
 }
 
+/**
+ * Identify 的事件订阅掩码（M11）。
+ *
+ * 不设这个字段时 obs-websocket v5 按默认订阅推送 General/Config/Scenes/Inputs/
+ * Transitions/Filters/Outputs/SceneItems/MediaInputs/Vendors/Ui 全部事件，而本应用
+ * 一条都不处理——每次场景切换、每个输入音量变化都要过一次 JSON.parse 再丢掉。
+ * 本应用只靠请求-响应对账录制状态，不消费任何事件，所以订阅 0。
+ */
+export const OBS_EVENT_SUBSCRIPTIONS = 0;
+
 interface ObsMessage {
   op?: number;
   d?: {
     /** Hello 里为 {challenge,salt}；Identify 里为认证字符串 */
     authentication?: ObsHelloAuth | string;
     rpcVersion?: number;
+    /** Identify：事件订阅掩码（0 = 一条事件都不要，M11） */
+    eventSubscriptions?: number;
     requestType?: string;
     requestId?: string;
     requestData?: Record<string, unknown>;
@@ -562,7 +574,7 @@ export class ObsClient {
       const authInfo = msg.d?.authentication;
       const identify: ObsMessage = {
         op: 1,
-        d: { rpcVersion: msg.d?.rpcVersion ?? 1 },
+        d: { rpcVersion: msg.d?.rpcVersion ?? 1, eventSubscriptions: OBS_EVENT_SUBSCRIPTIONS },
       };
       if (authInfo && typeof authInfo === 'object' && authInfo.salt && authInfo.challenge) {
         if (this.password) {

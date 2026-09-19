@@ -1691,6 +1691,23 @@ function bindStatusEvents(): void {
       if (error) statusFail(diagBtn, error);
     });
   });
+  // 从备份恢复（M8）：成功后必须提示重启，内存里的 store 仍是旧的
+  const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
+  onAsync(restoreBtn, 'click', async () => {
+    await withButtonLoading(restoreBtn, async () => {
+      let error = '';
+      try {
+        const res = await api.restoreData();
+        if (res.ok) toast('ok', fmt('status.restoreDone', { n: res.restored?.length ?? 0 }));
+        else if (res.error === 'empty')
+          error = tOr('status.restoreEmpty', 'No data in that folder');
+        else if (res.error !== 'cancel') error = tOr('status.restoreFailed', 'Restore failed');
+      } catch (err) {
+        error = errorText(err);
+      }
+      if (error) statusFail(restoreBtn, error);
+    });
+  });
   bindOnboardEvents();
 }
 

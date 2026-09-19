@@ -1,4 +1,12 @@
-import { app, BrowserWindow, dialog, globalShortcut, screen, type WebContents } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  crashReporter,
+  dialog,
+  globalShortcut,
+  screen,
+  type WebContents,
+} from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -208,6 +216,20 @@ if (smokeShouldNoteRenderer(SMOKE)) {
       /* 退出清理失败不覆盖 smoke 结果 */
     }
   });
+}
+
+/**
+ * 崩溃转储落盘（M8）。
+ *
+ * 原生崩溃（GPU / 渲染进程 OOM / Chromium 内部）在 JS 层完全看不到，日志文件里
+ * 只会是「上一行之后什么都没有」。crashReporter 把 minidump 写到 userData/Crashpad，
+ * 与诊断包里的日志合在一起才够定位。**绝不上传**：没有服务端，也不该有。
+ * 必须在 app ready 之前 start。
+ */
+try {
+  crashReporter.start({ uploadToServer: false, compress: true });
+} catch (err) {
+  console.warn('[boot] crashReporter unavailable', err instanceof Error ? err.message : err);
 }
 
 /**
@@ -1150,6 +1172,25 @@ function bootstrap(): void {
     app.exit(smokeSingleInstanceExitCode(SMOKE));
     return;
   }
+
+  /**
+   * 子进程消亡（M8）：GPU / 工具进程崩了不会走 render-process-gone，
+   * 此前完全静默——用户只看到「悬浮层花屏」。至少要留一行可取证的记录。
+   */
+  app.on('child-process-gone', (_e, details) => {
+    console.error(
+      `[process] child-process-gone type=${details.type} reason=${details.reason}` +
+        (details.exitCode !== undefined ? ` exit=${details.exitCode}` : ''),
+    );
+    appCtx.logger?.flushSync();
+  });
+
+  app.on('render-process-gone', (_e, _contents, details) => {
+    console.error(
+      `[process] render-process-gone reason=${details.reason} exit=${details.exitCode}`,
+    );
+    appCtx.logger?.flushSync();
+  });
 
   app.on('second-instance', () => {
     if (windowIsOpen(mainWin)) {

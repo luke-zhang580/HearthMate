@@ -471,6 +471,24 @@ export function autoLaunchLoginSettings(
   };
 }
 
+/**
+ * 登录项是否需要改写（M8）：原实现每次启动无条件 setLoginItemSettings，
+ * 等于每次启动都动一次注册表 Run 项（杀软会盯这个动作）。值没变就别写。
+ * 便携版带 path：路径变了（换目录运行）也要重写。
+ */
+export function autoLaunchNeedsWrite(
+  current: { openAtLogin?: boolean; path?: string } | null | undefined,
+  desired: { openAtLogin: boolean; path?: string },
+): boolean {
+  if (!current) return true;
+  if (!!current.openAtLogin !== desired.openAtLogin) return true;
+  // 只在我们显式指定 path（便携版）时才比对路径；系统回读的 path 可能带引号/大小写差异
+  if (desired.path === undefined) return false;
+  const a = (current.path ?? '').trim().replace(/^"|"$/g, '').toLowerCase();
+  const b = desired.path.trim().replace(/^"|"$/g, '').toLowerCase();
+  return a !== b;
+}
+
 export const SETTINGS_OBS_SYNC_KEYS = [
   'obsEnabled',
   'obsUrl',

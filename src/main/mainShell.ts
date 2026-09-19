@@ -12,7 +12,7 @@ import {
 } from './version';
 import { fetchJsonLimited } from './fetchSafe';
 import { clipboardDeckIfChanged, clipboardDeckShouldNotify } from './deckstring';
-import { autoLaunchLoginSettings } from './settingsSchema';
+import { autoLaunchLoginSettings, autoLaunchNeedsWrite } from './settingsSchema';
 import { mainWin } from './mainWindows';
 import {
   clipboardPollIntervalMs,
@@ -133,14 +133,24 @@ export function syncTray(): void {
   }
 }
 
+/**
+ * 开机自启（M8）：只在值真的变化时写登录项。
+ * 原实现每次启动都无条件 setLoginItemSettings，等于每次启动都动一次注册表 Run 项。
+ */
 export function applyAutoLaunch(): void {
   try {
-    app.setLoginItemSettings(
-      autoLaunchLoginSettings(
-        settingEnabled(host.ctx.settings.all.autoLaunch),
-        process.env.PORTABLE_EXECUTABLE_FILE,
-      ),
+    const desired = autoLaunchLoginSettings(
+      settingEnabled(host.ctx.settings.all.autoLaunch),
+      process.env.PORTABLE_EXECUTABLE_FILE,
     );
+    let current: { openAtLogin?: boolean; path?: string } | null = null;
+    try {
+      current = app.getLoginItemSettings(desired.path ? { path: desired.path } : undefined);
+    } catch {
+      // 读不到就当需要写（Linux 上 getLoginItemSettings 可能不可用）
+      current = null;
+    }
+    if (autoLaunchNeedsWrite(current, desired)) app.setLoginItemSettings(desired);
     setAutoLaunchError(undefined);
   } catch (err) {
     console.warn('[autoLaunch]', err);

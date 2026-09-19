@@ -182,7 +182,11 @@ export function rendererClipboardWriteAllowed(url: string, permission: string): 
   return url.startsWith('file://') && permission === 'clipboard-sanitized-write';
 }
 
-/** 主窗口 / overlay / 独立面板共用：沙箱 + 隔离 + 禁 node；打包后关 DevTools */
+/**
+ * 主窗口 / overlay / 独立面板共用：沙箱 + 隔离 + 禁 node；打包后关 DevTools。
+ * spellcheck 必须显式关（M9）：Windows 上 Chromium 默认会去 Google CDN 下词典，
+ * CSP 不约束这一层；本应用没有长文本输入，拼写检查毫无收益却多一条出网。
+ */
 export function rendererWebPreferences(
   preload: string,
   packaged: boolean,
@@ -192,6 +196,7 @@ export function rendererWebPreferences(
   nodeIntegration: false;
   sandbox: true;
   devTools: boolean;
+  spellcheck: false;
 } {
   return {
     preload,
@@ -199,6 +204,7 @@ export function rendererWebPreferences(
     nodeIntegration: false,
     sandbox: true,
     devTools: !packaged,
+    spellcheck: false,
   };
 }
 

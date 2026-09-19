@@ -299,6 +299,12 @@ interface MainApi {
     files?: string[];
     error?: string;
   }>;
+  /** 从备份恢复（M8）：ok 时 restored 为回填的文件名，需重启应用 */
+  restoreData(): Promise<{
+    ok: boolean;
+    restored?: string[];
+    error?: string;
+  }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

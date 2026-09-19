@@ -354,6 +354,45 @@ export function backupIpcFailed(): { ok: false; copied: string[]; error: 'write'
   return { ok: false, copied: [], error: 'write' };
 }
 
+/** 备份目录名前缀（backupDestDir 的产物） */
+export const BACKUP_DIR_PREFIX = 'hearthmate-backup-';
+
+/** 目录名是否是本应用产出的备份包 */
+export function isBackupDirName(name: string): boolean {
+  return name.startsWith(BACKUP_DIR_PREFIX);
+}
+
+/**
+ * 恢复入口的候选（M8）：userData 里的 `.corrupt-<ts>` 残留（设置/战绩损坏时自动留下的
+ * 原件）按「目标文件 → 备份文件名（新→旧）」归类。此前这些文件只在磁盘上躺着，
+ * 界面上没有任何入口，用户无从知道「我的战绩其实还在」。
+ */
+export function listCorruptBackups(
+  userData: string,
+  readdir: (p: string) => string[] = (p) => fs.readdirSync(p),
+): { target: string; backups: string[] }[] {
+  let names: string[];
+  try {
+    names = readdir(userData);
+  } catch {
+    return [];
+  }
+  const byTarget = new Map<string, { name: string; ts: number }[]>();
+  for (const name of names) {
+    const m = /^(.+)\.corrupt-(\d+)$/.exec(name);
+    if (!m) continue;
+    const list = byTarget.get(m[1]) ?? [];
+    list.push({ name, ts: Number(m[2]) });
+    byTarget.set(m[1], list);
+  }
+  return [...byTarget.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([target, list]) => ({
+      target,
+      backups: list.sort((a, b) => b.ts - a.ts).map((e) => e.name),
+    }));
+}
+
 /**
  * 从备份目录恢复到空/目标 userData：只拷白名单文件（旧版备份包里多出的文件，如已废弃的
  * history-wiped-v1 标记，一律不搬）。IO 可注入，测试不启 Electron。
@@ -640,4 +679,56 @@ export function pruneCorruptBackups(file: string, keep = CORRUPT_BACKUP_KEEP): s
     }
   }
   return removed;
+}
+
+/* ───────────────────── 数据恢复入口（M8） ───────────────────── */
+
+export interface RestoreConfirmDialogOpts {
+  type: 'warning';
+  buttons: string[];
+  defaultId: number;
+  cancelId: number;
+  title: string;
+  message: string;
+  detail: string;
+  noLink: true;
+}
+
+/** 恢复是整份覆盖，默认落在「取消」上 */
+export function restoreConfirmDialogOpts(
+  t: (key: string, fallback: string) => string,
+): RestoreConfirmDialogOpts {
+  return {
+    type: 'warning',
+    buttons: [t('dialog.restore.confirm', '覆盖并恢复'), t('dialog.restore.cancel', '取消')],
+    defaultId: 1,
+    cancelId: 1,
+    title: t('dialog.restore.title', '从备份恢复'),
+    message: t('dialog.restore.message', '确定要用该备份覆盖当前数据吗？'),
+    detail: t(
+      'dialog.restore.detail',
+      '战绩、卡组库、设置等将被备份里的版本整份替换，当前数据不再保留。恢复后需要重启 HearthMate 才会生效。',
+    ),
+    noLink: true,
+  };
+}
+
+export function restoreConfirmed(response: number): boolean {
+  return response === 0;
+}
+
+export function restoreOk(restored: string[]): { ok: true; restored: string[] } {
+  return { ok: true, restored };
+}
+
+export function restoreCanceled(): { ok: false; error: 'cancel' } {
+  return { ok: false, error: 'cancel' };
+}
+
+export function restoreNotFound(): { ok: false; error: 'empty' } {
+  return { ok: false, error: 'empty' };
+}
+
+export function restoreFailed(): { ok: false; error: 'write' } {
+  return { ok: false, error: 'write' };
 }

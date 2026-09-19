@@ -430,8 +430,47 @@ export function openDialogDir(res: {
   return res.filePaths[0];
 }
 
+/**
+ * errno → 面向渲染层的稳定错误码（M10）。
+ * 原实现把 `Error.message` 原样回渲染层——里面常含 userData 绝对路径、临时文件名，
+ * 主播模式下这些会直接出现在直播画面的 toast 里。真实 message 仍会进日志文件取证。
+ */
+const IPC_ERRNO_CODES: Record<string, string> = {
+  ENOENT: 'notfound',
+  EACCES: 'denied',
+  EPERM: 'denied',
+  EROFS: 'denied',
+  ENOSPC: 'nospace',
+  EDQUOT: 'nospace',
+  EBUSY: 'busy',
+  EMFILE: 'busy',
+  ENFILE: 'busy',
+  EISDIR: 'write',
+  ENOTDIR: 'write',
+  EEXIST: 'write',
+};
+
+/**
+ * 主进程自定义的语义标识（如 deck-library-load-failed）本身就是码，不含路径，原样回传；
+ * 判据是「kebab-case 单词」——真实的 I/O message 带空格 / 冒号 / 路径分隔符，一律不匹配。
+ */
+const IPC_ERROR_CODE_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export function ipcErrorCode(err: unknown, fallback = 'error'): string {
+  if (!(err instanceof Error)) return fallback;
+  const errno = (err as NodeJS.ErrnoException).code;
+  if (typeof errno === 'string' && IPC_ERRNO_CODES[errno]) return IPC_ERRNO_CODES[errno];
+  const message = err.message.trim();
+  if (message.length <= 64 && IPC_ERROR_CODE_RE.test(message)) return message;
+  return fallback;
+}
+
+/**
+ * 捕获到的异常 → 回渲染层的错误码。**绝不回传原始 message**（M10）：
+ * 取证靠日志文件（console.warn 已接到滚动 appender 上）。
+ */
 export function ipcCaughtError(err: unknown, fallback = 'error'): string {
-  return err instanceof Error ? err.message : fallback;
+  return ipcErrorCode(err, fallback);
 }
 
 export function ipcOk(): { ok: true; error: null } {
@@ -551,6 +590,40 @@ export function parseSkinExportPayload(raw: unknown): SkinExportPayload | null {
   return { name, json };
 }
 
+/* ---- get-card-details 的外联限流（M10） ---- */
+
+/**
+ * 卡面详情对所有窗口角色开放，且品质卡会触发官网插画外联。悬浮层 hover 一路划过去
+ * 就能打出几十次请求，被注入的渲染层更可以拿它当代理刷上游。
+ * 这里只限**外联**那一段：本地卡牌数据照常返回，超额时不发网络请求（UI 退化成无插画）。
+ */
+export const CARD_DETAILS_FETCH_WINDOW_MS = 10_000;
+export const CARD_DETAILS_FETCH_MAX = 20;
+
+export class RateLimiter {
+  private hits: number[] = [];
+
+  constructor(
+    private readonly windowMs: number,
+    private readonly max: number,
+  ) {}
+
+  /** 允许则记一次并返回 true；超额返回 false（不记，避免把窗口一直顶满） */
+  allow(now: number): boolean {
+    const from = now - this.windowMs;
+    if (this.hits.length && this.hits[0] < from) {
+      this.hits = this.hits.filter((t) => t >= from);
+    }
+    if (this.hits.length >= this.max) return false;
+    this.hits.push(now);
+    return true;
+  }
+
+  get pending(): number {
+    return this.hits.length;
+  }
+}
+
 /* ------------------------------------------------------------------------------------------------
  * IPC 通道注册表：sender 角色 ACL × 入参校验器（P1-7 / P1-11，一张表解决）
  * ---------------------------------------------------------------------------------------------- */
@@ -638,6 +711,8 @@ export const IPC_CHANNEL_POLICY = {
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 诊断包导出（M1）：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹 */
   'export-diagnostics': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 数据恢复入口（M8）：从备份目录回填 userData，随后要求重启 */
+  'restore-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 手动清除全部战绩：主进程二次确认 + 先备份后清空（M-01 / Q1a） */
   'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },
