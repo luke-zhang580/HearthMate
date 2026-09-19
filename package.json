@@ -34,6 +34,12 @@
     "extract-firestone": "npm run build && node dist/main/tools/extractFirestone.js",
     "build:sidecar": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dist",
     "build:sidecar:dev": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dev",
+    "rust:test": "cargo test --workspace --all-features",
+    "rust:lint": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings",
+    "rust:cross-win": "node scripts/cross-build-windows.mjs",
+    "rust:fixture": "node scripts/gen-rust-contract-fixture.mjs",
+    "tauri:dev": "cargo tauri dev --config crates/hm-app/tauri.conf.json",
+    "tauri:build": "cargo tauri build --config crates/hm-app/tauri.conf.json",
     "dist": "npm run build && npm run build:sidecar && electron-builder --win"
   },
   "build": {

@@ -12,8 +12,16 @@ import path from 'node:path';
 export const BUILD_TREES = Object.freeze([
   // tsconfig.main.prod.json：src/main 去掉 test/；无 type=module 标记，产物是 CJS
   { src: 'src/main', out: 'dist/main', esm: false, exclude: (rel) => rel.startsWith('test/') },
-  // tsconfig.shared.json：src/shared/package.json 带 "type": "module"，产物按 ESM 加载
-  { src: 'src/shared', out: 'dist/shared', esm: true },
+  // tsconfig.shared.json：src/shared/package.json 带 "type": "module"，产物按 ESM 加载。
+  // generated/ 是 `cargo test -p hm-app --test ts_contract` 写出的 Rust↔TS 契约对照件
+  //（未入版本库、前端不 import），tsconfig.shared.json 的 exclude 同样跳过它——
+  // 两处必须同口径，否则「跑过一次 cargo test」就会让 npm run build 报「缺产物」。
+  {
+    src: 'src/shared',
+    out: 'dist/shared',
+    esm: true,
+    exclude: (rel) => rel.startsWith('generated/'),
+  },
   // tsconfig.renderer.json：module=ES2022，由 <script type="module"> 加载
   { src: 'src/renderer/src', out: 'dist/renderer/js', esm: true },
 ]);

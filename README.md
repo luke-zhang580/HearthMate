@@ -74,6 +74,17 @@ npm run test:e2e # 可选：N01/N02/N05 逻辑检查；本机有 electron 且已
 npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 ```
 
+Rust 重构（`feat/rust-rewrite` 分支，设计见 [`docs/rust/00-架构与阶段.md`](docs/rust/00-架构与阶段.md)）另有一组脚本，与上面的 Electron 口径互不影响：
+
+```powershell
+npm run rust:test      # cargo test --workspace --all-features
+npm run rust:lint      # cargo fmt --check + cargo clippy -D warnings
+npm run rust:fixture   # 重新生成契约往返夹具（先 npm run build:test）
+npm run tauri:dev      # Tauri 壳开发模式（需先 npm run build 出 dist/renderer）
+npm run tauri:build    # Tauri 壳打包（Windows 上出 msi / nsis）
+npm run rust:cross-win # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
+```
+
 ### 质量门禁与 CI
 
 - `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言源码树 ↔ 产物树一一对应、相对 import 可解析，并用 electron-builder 自带的文件匹配器复现 `build.files`，保证 `dist/main/test`、`dist/main/tools`、`data/archetypes.draft.json`、`*.map` 不进安装包）。
@@ -155,7 +166,7 @@ src/main/            Electron 主进程（无 UI 的核心逻辑均可独立测�
   tools/replay.ts    离线日志回放验证工具
 src/renderer/        主窗口 + 悬浮层界面（原生 TS，无框架；设置页的行由 shared/settingsMeta.SETTING_ROWS 生成）
 src/shared/          两侧共用的纯函数与类型（口径单源；overlay/ 下按 geometry / counters / bg / pop / fp 分片）
-crates/             Rust 工作区（hm-core / hm-data / hm-memory / hm-app / hm-golden）
+crates/             Rust 工作区（hm-core / hm-data / hm-memory / hm-app / hm-golden；见 docs/rust/00-架构与阶段.md）
 crates/hm-memory/   Rust 只读内存侧车（协议 v2，偏移表外置；bin 名 HmReader）
 data/rules/          外置规则表（奥秘条件 DSL、生成池等）
 locales/             zh-CN / en-US 界面文案
