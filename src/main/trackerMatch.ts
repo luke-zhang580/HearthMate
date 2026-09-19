@@ -11,6 +11,13 @@ import type { MatchRecord } from './types';
 import { snapshotBgBoardExport } from './bgBoardIo';
 import type { BgOps } from './trackerBg';
 import {
+  anchoredLogTimeMs,
+  dayStartMs,
+  LogDayCursor,
+  logTimeOfDayMs,
+  sessionDayStartMs,
+} from './hs/logTime';
+import {
   classifyMatchWriteFailure,
   pendingMatchKey,
   type FailedMatchReason,
@@ -40,6 +47,8 @@ export interface MatchHost {
   matchRetryAttempt: number;
   matchSpill: PendingMatchSpill | null;
   matchSpillError: string | undefined;
+  /** 追赶期的跨日日期游标（L7）：由 Tracker 持有，随日志会话重置 */
+  readonly logDayCursor: LogDayCursor;
   onMatch(m: MatchRecord, context: { catchup: boolean }): void;
   classOfPlayer(pid: number): string | undefined;
   resolveOppPid(candidates?: number[]): number;
@@ -281,35 +290,36 @@ export class MatchOps {
     return list.map(({ cardId, name, count }) => ({ cardId, name, count }));
   }
 
+  /**
+   * 行内时间 → 绝对毫秒（L7，口径见 hs/logTime）。
+   * 实时行锚当前墙钟（会话可持续跨日，启动时的 mtime 会逐渐过期）；
+   * 追赶行以会话起始日（目录名日期）为基准跨多日前向推进——原来只回卷一天，
+   * 跨多日会话追赶的对局日期会全挤到 Power.log mtime 当天。目录名无日期时回落
+   * mtime 单次午夜回卷（与旧行为一致）。
+   */
   logTimestamp(logTime?: string): number | undefined {
-    const time = /^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?$/.exec(logTime ?? '');
-    if (!time) return undefined;
-    // 实时会话可持续跨日，初始化时的 Power.log mtime 会逐渐过期；实时行必须锚到当前墙钟。
-    // catchup 才使用读取时的文件 mtime，以保证重启后同一日志仍得到稳定日期。
-    let anchor = this.catchup ? this.logSessionAnchorTs : Date.now();
-    if (!anchor && this.logSessionKey) {
-      const date = /(20\d{2})[_-](\d{2})[_-](\d{2})/.exec(
-        path.basename(path.normalize(this.logSessionKey)),
-      );
-      if (date) {
-        anchor = new Date(Number(date[1]), Number(date[2]) - 1, Number(date[3]), 12).getTime();
+    const tod = logTimeOfDayMs(logTime);
+    if (tod == null) return undefined;
+    if (this.catchup) {
+      const cursor = this.host.logDayCursor;
+      if (!cursor.active) cursor.reset(this.catchupStartDayMs());
+      if (cursor.active) {
+        const limit = this.logSessionAnchorTs || Date.now();
+        return cursor.resolve(tod, limit);
       }
     }
+    const anchor = this.catchup ? this.logSessionAnchorTs : Date.now();
     if (!anchor) return undefined;
-    const base = new Date(anchor);
-    const millis = Number(`0.${time[4] ?? '0'}`) * 1000;
-    let candidate = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate(),
-      Number(time[1]),
-      Number(time[2]),
-      Number(time[3]),
-      Math.floor(millis),
-    ).getTime();
-    // 文件最后写入刚过午夜时，前一晚 23:xx 的 CREATE_GAME 应归到前一天。
-    if (candidate > anchor + 6 * 60 * 60 * 1000) candidate -= 24 * 60 * 60 * 1000;
-    return candidate;
+    return anchoredLogTimeMs(tod, anchor) ?? undefined;
+  }
+
+  /** 追赶基准日：会话目录名里的日期优先，其次 Power.log mtime 当天；都没有返回 0 */
+  private catchupStartDayMs(): number {
+    const fromDir = this.logSessionKey
+      ? sessionDayStartMs(path.basename(path.normalize(this.logSessionKey)))
+      : 0;
+    if (fromDir) return fromDir;
+    return this.logSessionAnchorTs ? dayStartMs(this.logSessionAnchorTs) : 0;
   }
 
   buildMatchRecord(

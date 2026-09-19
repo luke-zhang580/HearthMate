@@ -35,6 +35,75 @@ export interface DiscoverSession {
   cards: { entityId: number; cardId: string }[];
 }
 
+/** 牌库内已知牌的来源（L3/L4）；顺序即可信度从高到低无关，仅用于 UI 标注 */
+export type DeckKnownSource = 'reveal' | 'joust' | 'copied' | 'shuffledByMe' | 'dredge';
+
+/**
+ * 牌库里身份已知的一张牌（L3/L4）。position 为日志 ZONE_POSITION（1 = 牌库顶）；
+ * 只有效果本身宣告了位置（挖掘置底 / 置于牌库顶）时才落 'top' / 'bottom'。
+ */
+export interface DeckKnownEntry {
+  cardId: string;
+  position?: 'top' | 'bottom' | number;
+  source: DeckKnownSource;
+}
+
+/** 场上随从的布尔战斗关键词 */
+export type BoardFlag =
+  | 'taunt'
+  | 'divineShield'
+  | 'poisonous'
+  | 'reborn'
+  | 'windfury'
+  | 'stealth'
+  | 'frozen'
+  | 'dormant'
+  | 'lifesteal'
+  | 'silenced'
+  | 'immune'
+  | 'cantAttack';
+
+/** 单个场上随从的战斗状态；字段缺省表示日志尚未给出该维度 */
+export interface BoardEntityState {
+  /** ATK 标签的控制者（怒风等按边计数要它） */
+  controller?: number;
+  atk?: number;
+  health?: number;
+  damage?: number;
+  flags: Set<BoardFlag>;
+}
+
+/** 日志标签 → 布尔关键词（同义标签映到同一关键词） */
+export const BOARD_TAG_FLAGS: Readonly<Record<string, BoardFlag>> = {
+  TAUNT: 'taunt',
+  DIVINE_SHIELD: 'divineShield',
+  POISONOUS: 'poisonous',
+  VENOMOUS: 'poisonous',
+  REBORN: 'reborn',
+  WINDFURY: 'windfury',
+  MEGA_WINDFURY: 'windfury',
+  STEALTH: 'stealth',
+  FROZEN: 'frozen',
+  DORMANT: 'dormant',
+  LIFESTEAL: 'lifesteal',
+  SILENCED: 'silenced',
+  IMMUNE: 'immune',
+  CANT_ATTACK: 'cantAttack',
+};
+
+/** 取（必要时新建）某实体的场面状态 */
+export function boardEntityState(
+  board: Map<number, BoardEntityState>,
+  entityId: number,
+): BoardEntityState {
+  let state = board.get(entityId);
+  if (!state) {
+    state = { flags: new Set() };
+    board.set(entityId, state);
+  }
+  return state;
+}
+
 export interface ConstructedSession {
   myPlayerId: number;
   pending: PowerEvent[];
@@ -43,6 +112,11 @@ export interface ConstructedSession {
   myPlayed: Map<string, number>;
   oppPlayed: Map<string, number>;
   playTimeline: MatchTimelinePlay[];
+  /**
+   * playTimeline 已丢过最早的记录（L9）。环形缓冲保住最近 MAX_PLAY_TIMELINE 条，
+   * 但 firstPlayed 一类"最早打出"的生成池条件从此不可全信，必须能被看见。
+   */
+  playTimelineTruncated: boolean;
   oppPremium: Map<string, number>;
   oppSummoned: Map<string, { count: number; creatorCardId?: string }>;
   entityPos: Map<number, number>;
@@ -80,6 +154,13 @@ export interface ConstructedSession {
   oppDeckDebited: Set<number>;
   myDeckGenerated: Set<number>;
   oppDeckGenerated: Set<number>;
+  /**
+   * 牌库中身份已知的牌（L3/L4），按实体 id 索引。对手侧来自揭示 / 斗蛐蛐 / 复制 /
+   * 我方洗入；我方侧用于牌库顶 / 底已知牌（挖掘、「置于牌库顶」效果）。
+   * 实体离库即删除——模型只描述"现在还在库里"的牌。
+   */
+  myDeckKnown: Map<number, DeckKnownEntry>;
+  oppDeckKnown: Map<number, DeckKnownEntry>;
   heroes: Map<number, string>;
   counts: { myHand: number; myDeck: number; oppHand: number; oppDeck: number };
   game: GameVM;
@@ -182,20 +263,12 @@ export interface ConstructedSession {
   currentPlayerAtTurn: number;
   minionsInPlay: Map<number, { controller: number; cardId: string; seq: number }>;
   unknownTypeInPlay: Map<number, number>;
-  playAtk: Map<number, { controller: number; atk: number }>;
-  playHp: Map<number, { health: number; damage: number }>;
-  playTaunt: Set<number>;
-  playDivineShield: Set<number>;
-  playPoisonous: Set<number>;
-  playReborn: Set<number>;
-  playWindfury: Set<number>;
-  playStealth: Set<number>;
-  playFrozen: Set<number>;
-  playDormant: Set<number>;
-  playLifesteal: Set<number>;
-  playSilenced: Set<number>;
-  playImmune: Set<number>;
-  playCantAttack: Set<number>;
+  /**
+   * 场上随从的战斗状态，按实体聚合（审阅 §1.3-3）。
+   * 此前是 14 个并列 Set/Map（playAtk / playHp / playTaunt / …），
+   * 离场清理要手写 14 个 delete、标签落账要 13 层三目链。
+   */
+  board: Map<number, BoardEntityState>;
   mana: Map<number, number>;
   manaUsed: Map<number, number>;
   heroAtk: Map<number, number>;
@@ -322,6 +395,7 @@ export function emptyConstructedSession(): ConstructedSession {
     myPlayed: new Map(),
     oppPlayed: new Map(),
     playTimeline: [],
+    playTimelineTruncated: false,
     oppPremium: new Map(),
     oppSummoned: new Map(),
     entityPos: new Map(),
@@ -350,6 +424,8 @@ export function emptyConstructedSession(): ConstructedSession {
     oppDeckDebited: new Set(),
     myDeckGenerated: new Set(),
     oppDeckGenerated: new Set(),
+    myDeckKnown: new Map(),
+    oppDeckKnown: new Map(),
     heroes: new Map(),
     counts: { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 },
     game: { inGame: false, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 },
@@ -439,20 +515,7 @@ export function emptyConstructedSession(): ConstructedSession {
     currentPlayerAtTurn: 0,
     minionsInPlay: new Map(),
     unknownTypeInPlay: new Map(),
-    playAtk: new Map(),
-    playHp: new Map(),
-    playTaunt: new Set(),
-    playDivineShield: new Set(),
-    playPoisonous: new Set(),
-    playReborn: new Set(),
-    playWindfury: new Set(),
-    playStealth: new Set(),
-    playFrozen: new Set(),
-    playDormant: new Set(),
-    playLifesteal: new Set(),
-    playSilenced: new Set(),
-    playImmune: new Set(),
-    playCantAttack: new Set(),
+    board: new Map(),
     mana: new Map(),
     manaUsed: new Map(),
     heroAtk: new Map(),

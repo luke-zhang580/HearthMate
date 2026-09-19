@@ -5,7 +5,14 @@ import { CardsDb } from '../cards';
 import { poolKindOf, POOL_RULES } from '../hs/poolRules';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { fullEntity, G, gameHeader, mulliganToTurn1, P } from './fixtures/powerLog';
+import {
+  fullEntity,
+  G,
+  gameHeader,
+  minimalGameHeader,
+  mulliganToTurn1,
+  P,
+} from './fixtures/powerLog';
 
 function fixtureHeader(): string[] {
   return [
@@ -290,6 +297,6 @@ test('tracker: graveyard died / discarded / milled + sort + reset', () => {
   assert.equal(grave!.opp[0].name, 'Discard Spell');
 
   // gameStart 清空
-  tracker.feedPower([P('CREATE_GAME')], false);
+  tracker.feedPower(minimalGameHeader(), false);
   assert.equal(tracker.graveVM(), null);
 });

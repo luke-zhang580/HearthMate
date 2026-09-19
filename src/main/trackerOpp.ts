@@ -22,7 +22,7 @@ import {
   possiblePoolWorthShowing,
 } from './cardMarkers';
 import { handBuffVMs } from './hs/handPools';
-import { replayDeckHistory } from './trackerModel';
+import { deckKnownVMs, replayDeckHistory } from './trackerModel';
 
 export interface OppHost {
   cs: ConstructedSession;
@@ -257,6 +257,8 @@ export class OppOps {
       deck,
       deckImported: this.cs.oppDeckImported,
       deckModelReliable,
+      // 对手牌库里身份已知的牌（L3）：与导入模型无关，未导入卡组码时也可能有
+      deckKnown: deckKnownVMs(this.cs.oppDeckKnown, (id) => this.cardsDb.getByAlias(id)),
       ...(archetype ? { archetype } : {}),
       ...(guess?.length ? { guess } : {}),
     };

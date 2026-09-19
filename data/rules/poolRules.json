@@ -1,0 +1,964 @@
+{
+  "schema": "hearthmate.rules.poolRules/1",
+  "gameBuild": "244584",
+  "generatedAt": "2026-09-19",
+  "pool": {
+    "src": "HSJSON enUS cards.json",
+    "verified": "2026-09-09",
+    "rules": {
+      "BRM_017": "resurrect",
+      "DAL_724": "resurrect",
+      "ICC_213": "resurrect",
+      "KAR_204": "resurrect",
+      "LOOT_507": "resurrect",
+      "BOT_912": "mech",
+      "ICC_835": "taunt",
+      "SCH_514": "resurrect",
+      "ULD_268": "resurrect",
+      "LOOT_507t": "resurrect",
+      "LOOT_507t2": "resurrect",
+      "OG_133": "deathrattle",
+      "DAL_377": "deathrattle",
+      "LOE_026": "murloc"
+    }
+  },
+  "drawPool": {
+    "src": "HSJSON enUS cards.json",
+    "verified": "2026-09-09",
+    "rules": {
+      "LOOT_211": {
+        "type": "MINION"
+      },
+      "UNG_020": {
+        "mechanic": "SECRET"
+      },
+      "GIL_581": {
+        "type": "MINION",
+        "race": "ELEMENTAL"
+      },
+      "ICC_801": {
+        "type": "MINION",
+        "mechanic": "DIVINE_SHIELD"
+      },
+      "UNG_913": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "BOT_909": {
+        "type": "MINION",
+        "attack": 1
+      },
+      "DINO_411": {
+        "type": "MINION",
+        "attack": 0
+      },
+      "EX1_317": {
+        "type": "MINION",
+        "race": "DEMON"
+      },
+      "CFM_905": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "ICC_089": {
+        "type": "MINION",
+        "race": "MURLOC"
+      },
+      "NEW1_016": {
+        "type": "MINION",
+        "race": "PIRATE"
+      },
+      "ULD_726": {
+        "mechanic": "SECRET"
+      },
+      "TRL_244": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "DAL_604": {
+        "type": "MINION",
+        "race": "MECHANICAL"
+      },
+      "ICC_415": {
+        "type": "MINION"
+      },
+      "BOT_291": {
+        "type": "SPELL",
+        "minCost": 5
+      },
+      "BOT_509": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      },
+      "DRG_031": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      },
+      "DRG_010": {
+        "type": "MINION",
+        "mechanic": "RUSH"
+      },
+      "GIL_580": {
+        "type": "MINION",
+        "mechanic": "RUSH"
+      },
+      "TRL_329": {
+        "type": "MINION",
+        "mechanic": "RUSH"
+      },
+      "DRG_025": {
+        "type": "MINION",
+        "race": "PIRATE"
+      },
+      "TRL_124": {
+        "type": "MINION",
+        "race": "PIRATE"
+      },
+      "DAL_752": {
+        "type": "MINION"
+      },
+      "GIL_807": {
+        "type": "MINION"
+      },
+      "ICC_281": {
+        "type": "WEAPON"
+      },
+      "LOOT_033": {
+        "type": "WEAPON"
+      },
+      "SCH_422": {
+        "mechanic": "OUTCAST"
+      },
+      "GIL_557": {
+        "mechanic": "COMBO"
+      },
+      "BOT_573": {
+        "mechanic": "SECRET"
+      },
+      "DAL_372": {
+        "type": "SPELL"
+      },
+      "DRG_324": {
+        "type": "SPELL"
+      },
+      "TRL_260": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "TRL_520": {
+        "type": "MINION",
+        "race": "MURLOC"
+      },
+      "ULD_438": {
+        "type": "MINION",
+        "health": 1
+      },
+      "BOT_242": {},
+      "AV_147": {
+        "mechanic": "SECRET"
+      },
+      "JAM_001": {
+        "mechanic": "SECRET"
+      },
+      "AV_213": {
+        "type": "MINION"
+      },
+      "BAR_876": {
+        "type": "MINION"
+      },
+      "CATA_820": {
+        "type": "MINION"
+      },
+      "DMF_069": {
+        "type": "MINION"
+      },
+      "ONY_017": {
+        "type": "MINION"
+      },
+      "RLK_553": {
+        "type": "MINION"
+      },
+      "SW_315": {
+        "type": "MINION"
+      },
+      "TIME_003": {
+        "type": "MINION"
+      },
+      "TIME_037": {
+        "type": "MINION"
+      },
+      "TIME_750": {
+        "type": "MINION"
+      },
+      "TLC_231": {
+        "type": "MINION"
+      },
+      "TOY_352": {
+        "type": "MINION"
+      },
+      "TOY_510": {
+        "type": "MINION"
+      },
+      "TOY_703": {
+        "type": "MINION"
+      },
+      "WC_016": {
+        "type": "MINION"
+      },
+      "WORK_050": {
+        "type": "MINION"
+      },
+      "WW_811": {
+        "type": "MINION"
+      },
+      "JAIL_866": {
+        "type": "MINION"
+      },
+      "GDB_137": {
+        "type": "MINION"
+      },
+      "AV_281": {
+        "type": "SPELL"
+      },
+      "AV_284": {
+        "type": "SPELL"
+      },
+      "BT_014": {
+        "type": "SPELL"
+      },
+      "CS3_034": {
+        "type": "SPELL"
+      },
+      "LEG_CS3_034": {
+        "type": "SPELL"
+      },
+      "DED_505": {
+        "type": "SPELL"
+      },
+      "DED_516": {
+        "type": "SPELL"
+      },
+      "GDB_310": {
+        "type": "SPELL"
+      },
+      "RLK_224": {
+        "type": "SPELL"
+      },
+      "LEG_RLK_224": {
+        "type": "SPELL"
+      },
+      "SW_111": {
+        "type": "SPELL"
+      },
+      "SW_450": {
+        "type": "SPELL"
+      },
+      "WC_005": {
+        "type": "SPELL"
+      },
+      "WC_805": {
+        "type": "SPELL"
+      },
+      "WW_327": {
+        "type": "SPELL"
+      },
+      "VAC_437": {
+        "type": "SPELL"
+      },
+      "AV_565": {
+        "type": "WEAPON"
+      },
+      "BT_124": {
+        "type": "WEAPON"
+      },
+      "DMF_704": {
+        "type": "WEAPON"
+      },
+      "ETC_418": {
+        "type": "WEAPON"
+      },
+      "MAW_029": {
+        "type": "WEAPON"
+      },
+      "SW_028": {
+        "type": "WEAPON"
+      },
+      "BAR_043": {
+        "type": "MINION",
+        "race": "MURLOC"
+      },
+      "TSC_034": {
+        "type": "MINION",
+        "race": "MURLOC"
+      },
+      "DMF_194": {
+        "type": "MINION",
+        "race": "DRAGON"
+      },
+      "WW_816": {
+        "type": "MINION",
+        "race": "DRAGON"
+      },
+      "BT_213": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "SW_457": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "WW_807": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "GDB_463": {
+        "type": "MINION",
+        "race": "DRAENEI"
+      },
+      "SW_029": {
+        "type": "MINION",
+        "race": "PIRATE"
+      },
+      "TSC_085": {
+        "type": "MINION",
+        "race": "PIRATE"
+      },
+      "TOY_524": {
+        "type": "MINION",
+        "race": "DEMON"
+      },
+      "TSC_826": {
+        "type": "MINION",
+        "race": "NAGA"
+      },
+      "BAR_328": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      },
+      "BAR_330": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      },
+      "REV_310": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      },
+      "CFM_752": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      },
+      "WON_110": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      },
+      "RLK_601": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      },
+      "TOY_605": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      },
+      "DMF_526": {
+        "type": "MINION",
+        "mechanic": "RUSH"
+      },
+      "TOY_517": {
+        "type": "MINION",
+        "mechanic": "RUSH"
+      },
+      "WW_408": {
+        "mechanic": "OUTCAST"
+      },
+      "EDR_485": {
+        "type": "MINION",
+        "minCost": 7
+      },
+      "EDR_571": {
+        "type": "SPELL",
+        "minCost": 5
+      },
+      "TLC_432": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE",
+        "maxCost": 3
+      },
+      "SW_405": {
+        "mechanic": "DEATHRATTLE",
+        "maxCost": 4
+      },
+      "VAC_528": {
+        "type": "MINION",
+        "hasRace": true
+      },
+      "TLC_222": {
+        "type": "MINION",
+        "hasRace": true
+      },
+      "GIL_578": {
+        "any": [
+          {
+            "mechanic": "RUSH"
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          },
+          {
+            "mechanic": "DEATHRATTLE"
+          }
+        ]
+      },
+      "KAR_061": {
+        "any": [
+          {
+            "type": "MINION",
+            "race": "BEAST"
+          },
+          {
+            "type": "MINION",
+            "race": "DRAGON"
+          },
+          {
+            "type": "MINION",
+            "race": "MURLOC"
+          }
+        ]
+      },
+      "DMF_525": {
+        "any": [
+          {
+            "type": "MINION",
+            "race": "MECHANICAL"
+          },
+          {
+            "type": "MINION",
+            "race": "DRAGON"
+          },
+          {
+            "type": "MINION",
+            "race": "PIRATE"
+          }
+        ]
+      },
+      "SW_081": {
+        "any": [
+          {
+            "type": "MINION",
+            "mechanic": "RUSH"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "TAUNT"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "DIVINE_SHIELD"
+          }
+        ]
+      },
+      "ETC_026": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "type": "MINION"
+          },
+          {
+            "type": "WEAPON"
+          }
+        ]
+      },
+      "WON_092h": {
+        "any": [
+          {
+            "type": "MINION",
+            "mechanic": "CHARGE"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "TAUNT"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "WINDFURY"
+          }
+        ]
+      },
+      "EDR_843": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "type": "MINION"
+          }
+        ]
+      },
+      "AV_328": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          },
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          }
+        ]
+      },
+      "TSC_072": {
+        "any": [
+          {
+            "type": "MINION",
+            "race": "NAGA"
+          },
+          {
+            "type": "SPELL"
+          }
+        ]
+      },
+      "BAR_551": {
+        "any": [
+          {
+            "type": "SPELL",
+            "cost": 1
+          },
+          {
+            "type": "SPELL",
+            "cost": 2
+          },
+          {
+            "type": "SPELL",
+            "cost": 3
+          }
+        ]
+      },
+      "TOY_882": {
+        "any": [
+          {
+            "type": "MINION",
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "AURA"
+          }
+        ]
+      },
+      "NX2_023": {
+        "type": "MINION",
+        "hasRace": true
+      },
+      "AT_079": {
+        "mechanic": "SECRET"
+      },
+      "WON_334": {
+        "mechanic": "SECRET"
+      },
+      "ICC_086": {
+        "mechanic": "SECRET"
+      },
+      "FP1_004": {
+        "mechanic": "SECRET"
+      },
+      "GIL_634": {
+        "mechanic": "SECRET"
+      },
+      "AV_224": {
+        "mechanic": "SECRET"
+      },
+      "BAR_875": {
+        "mechanic": "SECRET"
+      },
+      "REV_826": {
+        "mechanic": "SECRET"
+      },
+      "DMF_079": {
+        "mechanic": "SECRET"
+      },
+      "DRG_252": {
+        "mechanic": "SECRET"
+      },
+      "TRL_530": {
+        "mechanic": "SECRET"
+      },
+      "BOT_429": {
+        "type": "MINION"
+      },
+      "BOT_433": {
+        "type": "MINION"
+      },
+      "DED_508": {
+        "type": "MINION"
+      },
+      "SW_021": {
+        "type": "MINION"
+      },
+      "OG_042": {
+        "type": "MINION"
+      },
+      "SCH_533": {
+        "type": "MINION"
+      },
+      "VAC_533": {
+        "type": "MINION"
+      },
+      "VAC_926": {
+        "type": "MINION"
+      },
+      "DMF_089": {
+        "type": "MINION"
+      },
+      "DRG_051": {
+        "type": "MINION"
+      },
+      "WORK_043": {
+        "type": "MINION"
+      },
+      "YOD_028": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "BAR_912": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "ETC_318": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "VAC_960": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "JAIL_327": {
+        "type": "MINION",
+        "maxCost": 2
+      },
+      "JAIL_516": {
+        "type": "MINION",
+        "maxCost": 2
+      },
+      "LOOT_309": {
+        "type": "MINION",
+        "maxCost": 4
+      },
+      "OG_290": {
+        "type": "MINION",
+        "cost": 10
+      },
+      "AV_290": {
+        "type": "SPELL"
+      },
+      "LOOT_414": {
+        "type": "SPELL"
+      },
+      "SCH_141": {
+        "type": "SPELL"
+      },
+      "LOOT_172": {
+        "type": "SPELL"
+      },
+      "LOOT_539": {
+        "type": "SPELL"
+      },
+      "TLC_438": {
+        "type": "SPELL",
+        "maxCost": 2
+      },
+      "GIL_537": {
+        "type": "WEAPON"
+      },
+      "WC_029": {
+        "type": "WEAPON"
+      },
+      "VAC_924": {
+        "type": "WEAPON"
+      },
+      "BT_486": {
+        "type": "MINION",
+        "race": "DEMON"
+      },
+      "ETC_082": {
+        "type": "MINION",
+        "race": "DEMON"
+      },
+      "CFM_344": {
+        "type": "MINION",
+        "race": "MURLOC"
+      },
+      "ULD_716": {
+        "type": "MINION",
+        "race": "MURLOC"
+      },
+      "TRL_126": {
+        "type": "MINION",
+        "race": "PIRATE"
+      },
+      "AV_336": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "ONY_009": {
+        "type": "MINION",
+        "race": "BEAST",
+        "maxCost": 5
+      },
+      "SCH_610": {
+        "type": "MINION",
+        "race": "BEAST",
+        "maxCost": 5
+      },
+      "BAR_329": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE",
+        "maxCost": 5
+      },
+      "TLC_810": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      },
+      "WON_345": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      },
+      "TOY_812": {
+        "any": [
+          {
+            "type": "MINION",
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "RUSH"
+          },
+          {
+            "type": "MINION",
+            "mechanic": "TAUNT"
+          }
+        ]
+      },
+      "WW_440": {
+        "any": [
+          {
+            "type": "MINION",
+            "race": "ELEMENTAL"
+          },
+          {
+            "type": "MINION",
+            "race": "BEAST"
+          }
+        ]
+      },
+      "SCH_305": {},
+      "VAC_444": {},
+      "SW_069": {},
+      "BOT_404": {
+        "any": [
+          {
+            "type": "MINION",
+            "cost": 7
+          },
+          {
+            "type": "MINION",
+            "cost": 8
+          },
+          {
+            "type": "MINION",
+            "cost": 9
+          },
+          {
+            "type": "MINION",
+            "cost": 10
+          }
+        ]
+      },
+      "TLC_236": {
+        "any": [
+          {
+            "type": "MINION",
+            "cost": 1
+          },
+          {
+            "type": "MINION",
+            "cost": 2
+          },
+          {
+            "type": "MINION",
+            "cost": 3
+          },
+          {
+            "type": "MINION",
+            "cost": 4
+          }
+        ]
+      },
+      "DAL_059": {
+        "type": "MINION"
+      },
+      "TTN_430": {
+        "type": "MINION"
+      },
+      "WW_392": {
+        "type": "MINION"
+      },
+      "TOY_884": {
+        "type": "MINION",
+        "race": "DEMON"
+      },
+      "WON_028": {
+        "type": "MINION",
+        "race": "BEAST",
+        "maxCost": 3
+      },
+      "CS3_015": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "LEG_CS3_015": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "UNG_029": {
+        "type": "SPELL"
+      },
+      "JAIL_882": {
+        "type": "SPELL"
+      },
+      "DMF_516": {},
+      "DAL_173": {
+        "type": "MINION"
+      },
+      "TIME_870": {
+        "type": "MINION"
+      },
+      "DINO_131": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "JAIL_906": {
+        "type": "MINION",
+        "race": "DEMON"
+      },
+      "NX2_026": {
+        "type": "MINION",
+        "race": "DEMON"
+      },
+      "AV_101": {
+        "type": "SPELL",
+        "spellSchool": "FROST"
+      },
+      "RLK_511": {
+        "type": "SPELL",
+        "spellSchool": "FROST"
+      },
+      "BAR_873": {
+        "type": "SPELL",
+        "spellSchool": "HOLY"
+      },
+      "WW_344": {
+        "type": "SPELL",
+        "spellSchool": "HOLY"
+      },
+      "FIR_929": {
+        "type": "SPELL",
+        "spellSchool": "FIRE"
+      },
+      "TLC_223": {
+        "type": "SPELL",
+        "spellSchool": "FIRE"
+      },
+      "TID_704": {
+        "type": "SPELL",
+        "spellSchool": "FEL"
+      },
+      "SW_444": {
+        "type": "SPELL",
+        "spellSchool": "SHADOW"
+      },
+      "GVG_015": {
+        "type": "SPELL",
+        "spellSchool": "SHADOW"
+      },
+      "WON_095": {
+        "type": "SPELL",
+        "spellSchool": "SHADOW"
+      },
+      "REV_318": {
+        "type": "SPELL",
+        "spellSchool": "NATURE"
+      },
+      "END_003": {
+        "type": "MINION",
+        "race": "UNDEAD"
+      },
+      "EDR_226": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "NX2_014": {
+        "type": "SPELL",
+        "cost": 1
+      },
+      "TOY_391": {
+        "type": "MINION",
+        "minCost": 5
+      },
+      "TOY_504": {
+        "type": "SPELL",
+        "minCost": 5
+      },
+      "DED_003": {
+        "type": "SPELL",
+        "mechanic": "CHOOSE_ONE"
+      },
+      "TSC_702": {
+        "type": "MINION"
+      },
+      "ETC_364": {
+        "type": "MINION"
+      },
+      "DMF_515": {
+        "type": "SPELL"
+      },
+      "REV_938": {
+        "type": "SPELL"
+      },
+      "SW_095": {
+        "mechanic": "OVERLOAD"
+      },
+      "TOY_388": {
+        "type": "MINION"
+      },
+      "TTN_951": {
+        "mechanic": "CHOOSE_ONE"
+      },
+      "VAC_431": {
+        "type": "SPELL"
+      },
+      "WW_425": {
+        "type": "SPELL",
+        "spellSchool": "ARCANE"
+      },
+      "WW_429": {
+        "type": "MINION",
+        "race": "ELEMENTAL"
+      },
+      "WON_090": {
+        "mechanic": "OVERLOAD"
+      },
+      "ETC_840": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "GDB_728": {
+        "namePrefix": "Libram of"
+      }
+    }
+  }
+}

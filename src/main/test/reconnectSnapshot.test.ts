@@ -178,12 +178,12 @@ test('T-03：离开对局场景（GAMEPLAY→HUB）后快照作废，随后的�
   assert.equal(cs(tracker).myMinionsDied, 1);
   tracker.feedLoading([LS('HUB', 'GAMEPLAY')]);
   tracker.resetSession('/tmp/hs/Logs/Hearthstone_2026_09_09_11_00_00');
-  const internals = tracker as unknown as { reconnectHistoryState: unknown };
-  assert.ok(internals.reconnectHistoryState, 'inGame 换会话留下快照');
+  const internals = tracker as unknown as { reconnectSnapshot: unknown };
+  assert.ok(internals.reconnectSnapshot, 'inGame 换会话留下快照');
 
   // 新会话的 LoadingScreen 先显示这局已经结束（回到主界面）
   tracker.feedLoading([LS('HUB', 'GAMEPLAY'), LS('GAMEPLAY', 'HUB')]);
-  assert.equal(internals.reconnectHistoryState, null, '对局已结束 → 快照作废');
+  assert.equal(internals.reconnectSnapshot, null, '对局已结束 → 快照作废');
   synthGameStart(tracker);
   assert.equal(cs(tracker).myMinionsDied, 0, '作废的快照不得被后续合成局吞入');
 });
@@ -230,8 +230,8 @@ test('T-03：快照超过 TTL 作废；有效期内正常消费', () => {
     Date.now = () => base + 10_000;
     synthGameStart(late);
     assert.equal(cs(late).myMinionsDied, 0, '过期快照不消费');
-    const internals = late as unknown as { reconnectHistoryState: unknown };
-    assert.equal(internals.reconnectHistoryState, null, '过期即作废，不留给下一局');
+    const internals = late as unknown as { reconnectSnapshot: unknown };
+    assert.equal(internals.reconnectSnapshot, null, '过期即作废，不留给下一局');
   } finally {
     Date.now = originalNow;
   }
@@ -244,8 +244,8 @@ test('T-03：结算后的清场（postGameClear）也作废快照', () => {
   const tracker = makeTracker();
   tracker.feedPower(header(), false);
   tracker.resetSession();
-  const internals = tracker as unknown as { reconnectHistoryState: unknown };
-  assert.ok(internals.reconnectHistoryState);
+  const internals = tracker as unknown as { reconnectSnapshot: unknown };
+  assert.ok(internals.reconnectSnapshot);
   // 新会话里跑了一整局真实对局并结束 → finishPowerCatchup 清场
   tracker.feedPower(
     [
@@ -256,7 +256,7 @@ test('T-03：结算后的清场（postGameClear）也作废快照', () => {
     ],
     true,
   );
-  assert.equal(internals.reconnectHistoryState, null);
+  assert.equal(internals.reconnectSnapshot, null);
 });
 
 test('T-13：oppSummoned / mulliganCount / openingCoinPlay / oppPremium / myHandCreator / stolenHand / oppHandBuffs / secretManualExcluded 随重连恢复', () => {
@@ -357,4 +357,135 @@ test('T-09：重连恢复对手 oppEntries 后 dbf 缓存已清（旧负缓存�
   synthGameStart(tracker);
   assert.equal(cs(tracker).oppDbfByCardId.size, 0, '恢复 oppEntries 必须清缓存');
   assert.equal(tracker.oppDbfOf('B2'), 102);
+});
+
+/** 我方牌库牌（身份可见）与对手牌库牌（CardID 为空）的实体编号 */
+const MY_DECK_ENTITIES = [
+  { id: 20, cardId: 'A1' },
+  { id: 21, cardId: 'B2' },
+];
+const OPP_DECK_ENTITIES = [60, 61];
+
+/**
+ * 客户端内断线重连：同一份 Power.log 重打一次 CREATE_GAME + 完整实体表。
+ * 按 HSLog / HDT 记载的格式构造——快照头部的 GameEntity 带当前 STEP（对局中即
+ * MAIN_ACTION / FINAL_*），DECK 区 FULL_ENTITY 对我方牌带 CardID、对手牌为空。
+ * 本机无炉石，真实重连日志待真机复验。
+ */
+function inGameReconnectSnapshot(
+  deck: { id: number; cardId: string }[] = MY_DECK_ENTITIES,
+  step = 'MAIN_ACTION',
+): string[] {
+  return [
+    P('CREATE_GAME'),
+    P('    GameEntity EntityID=1'),
+    P('        tag=TURN value=5'),
+    P(`        tag=STEP value=${step}`),
+    P('        tag=STATE value=RUNNING'),
+    P('        tag=CARDTYPE value=GAME'),
+    P('        tag=ZONE value=PLAY'),
+    P('    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]'),
+    P('        tag=CONTROLLER value=1'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=HERO_ENTITY value=10'),
+    P('    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]'),
+    P('        tag=CONTROLLER value=2'),
+    P('        tag=CARDTYPE value=PLAYER'),
+    P('        tag=HERO_ENTITY value=11'),
+    ...rankedGameInfo(),
+    ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
+    ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
+    ...deck.flatMap((c) => fullEntity(c.id, c.cardId, 'DECK', 1, 'MINION')),
+    ...OPP_DECK_ENTITIES.flatMap((id) => fullEntity(id, '', 'DECK', 2, 'MINION')),
+    ...fullEntity(22, 'GIFT', 'HAND', 1, 'SPELL'),
+  ];
+}
+
+/** 开局：卡组码 + 双方牌库实体在发牌阶段建立，随后进入 MAIN_READY */
+function openingWithDecks(): string[] {
+  return [
+    ...gameHeader(),
+    ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO'),
+    ...fullEntity(11, 'HERO_01', 'PLAY', 2, 'HERO'),
+    ...rankedGameInfo(),
+    ...MY_DECK_ENTITIES.flatMap((c) => fullEntity(c.id, c.cardId, 'DECK', 1, 'MINION')),
+    ...OPP_DECK_ENTITIES.flatMap((id) => fullEntity(id, '', 'DECK', 2, 'MINION')),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    P('TAG_CHANGE Entity=GameEntity tag=TURN value=5'),
+    P('TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1'),
+  ];
+}
+
+test('L2：对局中的 CREATE_GAME 全量快照按重连处理，不重置且不污染获得 / 生成模型', () => {
+  const tracker = makeTracker();
+  assert.equal(tracker.importDeck(makeCode({ heroes: [7], x1: [101, 102] })), null);
+  tracker.feedPower(openingWithDecks(), false);
+  // 断线前：抽一张打出去，再死一只随从（历史结算必须活过重连）
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=20 zone=DECK zonePos=1 cardId=A1 player=1] tag=ZONE value=HAND ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=PLAY ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=20 zone=PLAY zonePos=1 cardId=A1 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+    ],
+    false,
+  );
+  assert.equal(cs(tracker).myMinionsDied, 1, '前置：断线前已有一只随从阵亡');
+  assert.equal(tracker.entries.get(101)?.remaining, 0, '前置：A1 已抽走');
+  const sourceKeyBefore = cs(tracker).matchSourceKey;
+
+  // 断线前打掉的 A1（实体 20）已在墓地，快照里牌库只剩 B2
+  tracker.feedPower(inGameReconnectSnapshot([{ id: 21, cardId: 'B2' }]), false);
+
+  assert.equal(cs(tracker).game.inGame, true, '重连后仍在同一局内');
+  assert.equal(cs(tracker).myMinionsDied, 1, '重连不得清掉本局历史结算（不走 resetAfterGame）');
+  assert.equal(tracker.entries.get(101)?.remaining, 0, '已抽走的牌不得因快照回库');
+  assert.equal(tracker.entries.get(102)?.remaining, 1, '仍在库里的牌保持原剩余');
+  assert.equal(cs(tracker).matchSourceKey, sourceKeyBefore, '同一局的 sourceKey 不得被重连改写');
+  assert.equal(cs(tracker).myShuffled, 0, '快照重放的整副牌库不是「洗入牌库」');
+  assert.equal(cs(tracker).oppShuffled, 0, '对手侧同理');
+  assert.equal(cs(tracker).myDeckGenerated.size, 0, '我方牌库牌不得被记成本局生成');
+  assert.equal(
+    cs(tracker).oppDeckGenerated.size,
+    0,
+    '对手牌库牌全进 oppDeckGenerated 会让导入模型不再扣减',
+  );
+  assert.equal(cs(tracker).created.size, 0, '面板不得出现整副牌库的「获得的牌」');
+  assert.equal(cs(tracker).myHandGained.has(22), false, '快照重放的手牌不得整手标 gained');
+});
+
+test('L2：对局外的 CREATE_GAME（上一局已结束）仍按新对局重置', () => {
+  const tracker = makeTracker();
+  assert.equal(tracker.importDeck(makeCode({ heroes: [7], x1: [101, 102] })), null);
+  tracker.feedPower(openingWithDecks(), false);
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=20 zone=DECK zonePos=1 cardId=A1 player=1] tag=ZONE value=HAND ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=20 zone=HAND zonePos=1 cardId=A1 player=1] tag=ZONE value=PLAY ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=甲卡 id=20 zone=PLAY zonePos=1 cardId=A1 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      P('TAG_CHANGE Entity=3 tag=PLAYSTATE value=LOST'),
+      P('TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON'),
+      P('TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE'),
+    ],
+    false,
+  );
+  // 结算后的自动清场定时器（60s）不得把测试进程挂住
+  tracker.dispose();
+  assert.equal(cs(tracker).game.inGame, false, '前置：上一局已结束');
+  const died = cs(tracker).myMinionsDied;
+  assert.equal(died, 1);
+  // 下一局的 CREATE_GAME：头部 STEP 不是 MAIN_*/FINAL_*
+  tracker.feedPower(openingWithDecks(), false);
+  assert.equal(cs(tracker).myMinionsDied, 0, '新对局必须清掉上一局历史');
 });

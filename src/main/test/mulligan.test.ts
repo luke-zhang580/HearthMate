@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { fullEntity, G, gameHeader, P } from './fixtures/powerLog';
+import { fullEntity, G, gameHeader, minimalGameHeader, P } from './fixtures/powerLog';
 import { makeCode as makeDeckCode } from './fixtures/deckstring';
 import { cardsDb } from './fixtures/cards';
 
@@ -477,7 +477,7 @@ test('调度助手：对局结束 / resetAfterGame 后 mulliganHand 消失', () 
   assert.equal(tracker.deckVM()?.mulliganHand, undefined);
 
   // CREATE_GAME → resetAfterGame：手牌登记清空
-  tracker.feedPower([P('CREATE_GAME')], false);
+  tracker.feedPower(minimalGameHeader(), false);
   assert.equal(tracker.deckVM()?.mulliganHand, undefined);
   tracker.resetSession();
 });

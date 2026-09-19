@@ -1,0 +1,59 @@
+{
+  "schema": "hearthmate.rules.deckAffect/1",
+  "gameBuild": "244584",
+  "generatedAt": "2026-09-19",
+  "src": "HSJSON enUS cards.json",
+  "verified": "2026-09-09",
+  "rules": {
+    "EX1_145": {
+      "affect": "costReduce",
+      "source": "hand",
+      "type": "SPELL"
+    },
+    "EX1_612": {
+      "affect": "costReduce",
+      "source": "hand",
+      "mechanic": "SECRET"
+    },
+    "BRM_028": {
+      "affect": "costReduce",
+      "source": "hand"
+    },
+    "AV_109": {
+      "affect": "costReduce",
+      "source": "hand",
+      "type": "MINION"
+    },
+    "SW_315": {
+      "affect": "buff",
+      "source": "hand",
+      "type": "MINION"
+    },
+    "ONY_017": {
+      "affect": "costReduce",
+      "source": "deck",
+      "type": "MINION",
+      "race": "DRAGON"
+    },
+    "ULD_726": {
+      "affect": "costReduce",
+      "source": "deck",
+      "mechanic": "SECRET"
+    },
+    "BT_002": {
+      "affect": "costReduce",
+      "source": "deck",
+      "type": "SPELL"
+    },
+    "DAL_752": {
+      "affect": "costReduce",
+      "source": "deck",
+      "type": "MINION"
+    },
+    "DMF_069": {
+      "affect": "buff",
+      "source": "deck",
+      "type": "MINION"
+    }
+  }
+}

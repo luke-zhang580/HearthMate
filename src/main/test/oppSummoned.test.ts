@@ -232,6 +232,6 @@ test('对手衍生：复活（GRAVEYARD→PLAY）计入，新对局清空', () =
   );
   assert.equal(tracker.oppVM().summoned.find((s) => s.cardId === 'TOK1')?.count, 1);
 
-  tracker.feedPower([P('CREATE_GAME')], false);
+  tracker.feedPower(minimalGameHeader(), false);
   assert.equal(tracker.oppVM().summoned.length, 0);
 });

@@ -6,7 +6,7 @@
  *   node scripts/build-genpool.mjs                      # 联网拉 cards.collectible.json
  *   node scripts/build-genpool.mjs --cards <file>       # 离线夹具（C-10）
  *   node scripts/build-genpool.mjs --dry-run            # 只出报表不写表
- *   --out <file>     输出 TS（缺省 src/main/hs/genPoolGenerated.ts，按脚本位置解析，不看 cwd）
+ *   --out <file>     输出 JSON（缺省 data/rules/genPool.json，按脚本位置解析，不看 cwd）
  *   --report <file>  报表 JSON（缺省 build/genpool-report.json）：skip / conflict / 与旧表的 diff
  *   --date <YYYY-MM-DD>  写入表的核对日期（缺省今天）
  *
@@ -27,7 +27,7 @@ function arg(name) {
 }
 const dryRun = process.argv.includes('--dry-run');
 const cardsPath = arg('--cards');
-const outPath = arg('--out') ?? path.join(root, 'src', 'main', 'hs', 'genPoolGenerated.ts');
+const outPath = arg('--out') ?? path.join(root, 'data', 'rules', 'genPool.json');
 const reportPath = arg('--report') ?? path.join(root, 'build', 'genpool-report.json');
 const verified = arg('--date') ?? new Date().toISOString().slice(0, 10);
 if (!/^\d{4}-\d{2}-\d{2}$/.test(verified)) throw new Error('--date 须为 YYYY-MM-DD');
@@ -490,61 +490,21 @@ for (const c of cards) {
 const byReason = {};
 for (const s of skipped) byReason[s.reason] = (byReason[s.reason] || 0) + 1;
 
-function emitFilter(filter) {
-  const parts = [];
-  for (const [k, v] of Object.entries(filter)) {
-    if (k === 'any' && Array.isArray(v)) {
-      parts.push(`any: [${v.map((sub) => emitFilter(sub)).join(', ')}]`);
-    } else if (k === 'branches' && Array.isArray(v)) {
-      parts.push(
-        `branches: [${v
-          .map((b) => `{ label: ${JSON.stringify(b.label)}, filter: ${emitFilter(b.filter)} }`)
-          .join(', ')}]`,
-      );
-    } else {
-      parts.push(`${k}: ${JSON.stringify(v)}`);
-    }
-  }
-  return `{ ${parts.join(', ')} }`;
-}
-
 /**
- * 读旧表供 diff 报表：整块对象求值（写盘要过 prettier，长条目会折成多行，
- * 按行匹配会把 19 条折行的旧规则误报成「新增」）。解析失败按空表处理。
+ * 读旧表供 diff 报表。规则表已外置为 JSON（data/rules/genPool.json），直接解析即可；
+ * 读不到 / 坏文件按空表处理，照常全量写盘。
  */
 function readPrevious(file) {
   const prev = new Map();
   if (!fs.existsSync(file)) return prev;
-  const src = fs.readFileSync(file, 'utf8');
-  const start = src.indexOf('= {', src.indexOf('GENERATED_GENPOOL: Record'));
-  const end = src.lastIndexOf('};');
-  if (start < 0 || end < start) return prev;
-  let filters;
+  let rules;
   try {
-    // 行尾 // 注释（卡名）在求值前剥掉；表里没有字符串会含 //
-    const body = src
-      .slice(start + 2, end + 1)
-      .replace(/\/\/[^\n]*/g, '')
-      .trim();
-    filters = new Function(`return ${body};`)();
+    rules = JSON.parse(fs.readFileSync(file, 'utf8'))?.generated?.rules;
   } catch {
-    return prev; // 手改坏了就不做 diff，照常全量写盘
+    return prev;
   }
-  // 卡名注释挂在条目的收尾行（单行条目就是那一行）
-  const names = new Map();
-  let current = null;
-  for (const line of src.slice(start, end).split('\n')) {
-    const open = /^ {2}([A-Za-z0-9_]+): \{/.exec(line);
-    if (open) current = open[1];
-    const named = /\}, \/\/ (.*)$/.exec(line);
-    if (named && current) {
-      names.set(current, named[1]);
-      current = null;
-    }
-  }
-  for (const [id, filter] of Object.entries(filters)) {
-    prev.set(id, { filter, name: names.get(id) ?? id });
-  }
+  if (!rules || typeof rules !== 'object') return prev;
+  for (const [id, filter] of Object.entries(rules)) prev.set(id, { filter, name: id });
   return prev;
 }
 
@@ -597,28 +557,26 @@ console.log(
 if (dryRun) {
   console.log('dry-run：未写表');
 } else {
-  const lines = [
-    '/**',
-    ' * 由 scripts/build-genpool.mjs 根据 HearthstoneJSON cards.collectible.json 生成。',
-    ' * 只收录能用声明式过滤器表示的 Discover / 随机生成池。不要手改。',
-    ` * 来源：${report.source}；核对日期：${verified}（--date 可指定）。`,
-    ' */',
-    "import type { GenPoolFilter } from './outFinder';",
-    '',
-    `export const GENERATED_GENPOOL_VERIFIED = '${verified}';`,
-    '',
-    'export const GENERATED_GENPOOL: Record<string, GenPoolFilter> = {',
-  ];
-  for (const id of [...matched.keys()].sort()) {
-    const row = matched.get(id);
-    const comment = String(row.name).replace(/\*\//g, '');
-    lines.push(`  ${id}: ${emitFilter(row.filter)}, // ${comment}`);
+  // 规则表已外置：只重写 generated 段，手写段（manual）与文件头元数据原样保留
+  let existing;
+  try {
+    existing = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+  } catch {
+    existing = {};
   }
-  lines.push('};', '');
+  const rules = {};
+  for (const id of [...matched.keys()].sort()) rules[id] = matched.get(id).filter;
+  const next = {
+    schema: 'hearthmate.rules.genPool/1',
+    gameBuild: arg('--build') ?? existing.gameBuild ?? '',
+    generatedAt: verified,
+    generated: { src: report.source, verified, rules },
+    manual: existing.manual ?? { src: 'HSJSON enUS cards.json', verified, rules: {} },
+  };
   // 仓库门禁跑 prettier --check，生成物必须自带仓库格式（否则每次重生成都要手动补跑）
   const prettier = await import('prettier');
   const cfg = (await prettier.resolveConfig(outPath)) ?? {};
-  const text = await prettier.format(lines.join('\n'), { ...cfg, filepath: outPath });
+  const text = await prettier.format(JSON.stringify(next), { ...cfg, filepath: outPath });
   fs.writeFileSync(outPath, text);
   console.log('wrote', matched.size, 'rules to', path.relative(root, outPath));
 }

@@ -1,0 +1,335 @@
+{
+  "schema": "hearthmate.rules.specialCounters/1",
+  "gameBuild": "244584",
+  "generatedAt": "2026-09-19",
+  "src": "HSJSON enUS cards.json + Firestone counters/impl",
+  "verified": "2026-09-09",
+  "tables": {
+    "ABYSSAL_COUNTER_CARDS": [
+      "TSC_955"
+    ],
+    "ABYSSAL_CURSE_TOKENS": [
+      "TSC_955t"
+    ],
+    "CEASELESS_COUNTER_CARDS": [
+      "GDB_142"
+    ],
+    "CHAOTIC_TENDRIL_COUNTER_CARDS": [
+      "YOG_514",
+      "YOG_515",
+      "YOG_517",
+      "YOG_523",
+      "YOG_526"
+    ],
+    "CHAOTIC_TENDRIL_IDS": [
+      "YOG_514"
+    ],
+    "COMBO_COUNTER_CARDS": [
+      "ETC_073"
+    ],
+    "CORPSE_COUNTER_CARDS": [
+      "END_005"
+    ],
+    "CTHUN_COUNTER_CARDS": [
+      "OG_131",
+      "OG_162",
+      "OG_188",
+      "OG_255",
+      "OG_279",
+      "OG_280",
+      "OG_281",
+      "OG_282",
+      "OG_283",
+      "OG_284",
+      "OG_286",
+      "OG_293",
+      "OG_302",
+      "OG_303",
+      "OG_321",
+      "OG_334",
+      "OG_339",
+      "WON_135"
+    ],
+    "CTHUN_SHATTERED_COUNTER_CARDS": [
+      "DMF_254"
+    ],
+    "DAMAGE_ON_TURN_COUNTER_CARDS": [
+      "VAC_418",
+      "VAC_945"
+    ],
+    "DISCOVER_COUNTER_CARDS": [
+      "GDB_237"
+    ],
+    "DRAGONS_IN_HAND_COUNTER_CARDS": [
+      "TOY_714"
+    ],
+    "DRAGONS_SUMMONED_COUNTER_CARDS": [
+      "WW_825"
+    ],
+    "DRAGON_COUNTER_CARDS": [
+      "ONY_005",
+      "TOY_385"
+    ],
+    "EARTHEN_GOLEM_COUNTER_CARDS": [
+      "TTN_856",
+      "TTN_900",
+      "TTN_900t"
+    ],
+    "EARTHEN_GOLEM_IDS": [
+      "TTN_900t"
+    ],
+    "ELEMENTAL_STREAK_COUNTER_CARDS": [
+      "VAC_442",
+      "WW_025",
+      "WW_026",
+      "WW_424"
+    ],
+    "ELWYNN_BOAR_IDS": [
+      "SW_075"
+    ],
+    "EXCAVATE_COUNTER_CARDS": [
+      "DEEP_007",
+      "DEEP_009",
+      "DEEP_018",
+      "DEEP_033",
+      "WW_001",
+      "WW_002",
+      "WW_009",
+      "WW_322",
+      "WW_324",
+      "WW_334",
+      "WW_349",
+      "WW_352",
+      "WW_356",
+      "WW_375",
+      "WW_378",
+      "WW_380",
+      "WW_412",
+      "WW_413",
+      "WW_417",
+      "WW_426",
+      "WW_432",
+      "WW_437",
+      "WW_442"
+    ],
+    "GALAKROND_COUNTER_CARDS": [
+      "DRG_019",
+      "DRG_027",
+      "DRG_030",
+      "DRG_050",
+      "DRG_099",
+      "DRG_216",
+      "DRG_217",
+      "DRG_242",
+      "DRG_246",
+      "DRG_247",
+      "DRG_249",
+      "DRG_300",
+      "DRG_303",
+      "DRG_308",
+      "DRG_600",
+      "DRG_600t2",
+      "DRG_600t3",
+      "DRG_610",
+      "DRG_610t2",
+      "DRG_610t3",
+      "DRG_620",
+      "DRG_620t2",
+      "DRG_620t3",
+      "DRG_650",
+      "DRG_650t2",
+      "DRG_650t3",
+      "DRG_660",
+      "DRG_660t2",
+      "DRG_660t3"
+    ],
+    "HERO_ATTACK_COUNTER_CARDS": [
+      "AV_204",
+      "RLK_825"
+    ],
+    "JADE_COUNTER_CARDS": [
+      "CFM_312",
+      "CFM_343",
+      "CFM_602",
+      "CFM_690",
+      "CFM_691",
+      "CFM_707",
+      "CFM_713",
+      "CFM_715",
+      "CFM_717",
+      "CFM_902",
+      "WON_136"
+    ],
+    "LIBRAM_CARDS": [
+      "BT_011",
+      "BT_024",
+      "BT_025",
+      "GDB_137",
+      "GDB_138",
+      "GDB_139",
+      "YOP_011",
+      "YOP_011t"
+    ],
+    "LIBRAM_COUNTER_CARDS": [
+      "BT_011",
+      "BT_024",
+      "BT_025",
+      "BT_334",
+      "GDB_137",
+      "GDB_138",
+      "GDB_139",
+      "YOP_011",
+      "YOP_011t"
+    ],
+    "LIBRAM_REDUCTION_COUNTER_CARDS": [
+      "BT_011",
+      "BT_020",
+      "BT_024",
+      "BT_025",
+      "BT_026",
+      "GDB_137",
+      "GDB_138",
+      "GDB_139",
+      "GDB_721",
+      "GDB_726",
+      "YOP_011",
+      "YOP_011t"
+    ],
+    "LOCATIONS_USED_COUNTER_CARDS": [
+      "VAC_439"
+    ],
+    "NOT_IN_DECK_COUNTER_CARDS": [
+      "DINO_409",
+      "DRG_109"
+    ],
+    "OTHER_CLASS_COUNTER_CARDS": [
+      "AV_405",
+      "VAC_700"
+    ],
+    "OVERLOAD_GAME_COUNTER_CARDS": [
+      "END_030"
+    ],
+    "PIRATES_SUMMONED_COUNTER_CARDS": [
+      "TSC_934"
+    ],
+    "POGO_COUNTER_CARDS": [
+      "BOT_283"
+    ],
+    "RELIC_CARDS": [
+      "REV_508",
+      "REV_834",
+      "REV_943"
+    ],
+    "RELIC_COUNTER_CARDS": [
+      "REV_508",
+      "REV_787",
+      "REV_834",
+      "REV_937",
+      "REV_937t",
+      "REV_943"
+    ],
+    "SCHOOL_COUNTER_CARDS": [
+      "AV_200",
+      "DED_524",
+      "TSC_648",
+      "TTN_071",
+      "TTN_085",
+      "TTN_476",
+      "TTN_478",
+      "TTN_480",
+      "VAC_301",
+      "VAC_308",
+      "VAC_449"
+    ],
+    "SHUFFLED_COUNTER_CARDS": [
+      "TLC_513",
+      "TLC_517",
+      "TLC_520"
+    ],
+    "SPELLS_PLAYED_COUNTER_CARDS": [
+      "DMF_004",
+      "DMF_060",
+      "KAR_711",
+      "OG_134",
+      "TRL_408",
+      "YOG_411",
+      "YOG_518",
+      "YOG_521",
+      "YOG_528"
+    ],
+    "SPELL_MANA_COUNTER_CARDS": [
+      "TSC_829"
+    ],
+    "TREANT_COUNTER_CARDS": [
+      "TTN_954"
+    ],
+    "TREANT_DEAD_COUNTER_CARDS": [
+      "BOT_523",
+      "END_009"
+    ],
+    "TREANT_TOKEN_IDS": [
+      "CATA_134t3",
+      "DAL_256t2",
+      "DMF_061t2",
+      "DRG_311t",
+      "END_009t",
+      "ETC_373t",
+      "EX1_158t",
+      "EX1_573t",
+      "EX1_tk9",
+      "FB_Champs_EX1_tk9",
+      "FP1_019t",
+      "GIL_663t",
+      "LETLT_030_01",
+      "LETL_828H2",
+      "LETL_858H3",
+      "LT25_098_T1_01m",
+      "MEND_046t",
+      "MIS_301t",
+      "REV_336t2",
+      "SW_422t",
+      "TLC_230t",
+      "TTN_950t2",
+      "ULD_137t"
+    ],
+    "VOLATILE_SKELETON_COUNTER_CARDS": [
+      "REV_514",
+      "REV_786",
+      "REV_845"
+    ],
+    "VOLATILE_SKELETON_IDS": [
+      "REV_845"
+    ],
+    "WATCH_POST_CARDS": [
+      "BAR_074",
+      "BAR_075",
+      "BAR_076"
+    ],
+    "WATCH_POST_COUNTER_CARDS": [
+      "BAR_074",
+      "BAR_075",
+      "BAR_076",
+      "BAR_077"
+    ]
+  },
+  "playerCounterTags": {
+    "CORPSES": "corpses",
+    "CORPSES_SPENT_THIS_GAME": "corpsesSpent",
+    "CURRENT_EXCAVATE_TIER": "excavate",
+    "MAXRESOURCES": "maxResources",
+    "OVERLOAD_OWED": "overloadOwed",
+    "OVERLOAD_LOCKED": "overloadLocked",
+    "OVERLOAD_THIS_GAME": "overloadGame",
+    "NUM_TIMES_HERO_POWER_USED_THIS_GAME": "heroPower",
+    "JADE_GOLEM": "jade",
+    "INVOKE_COUNTER": "invoke",
+    "CTHUN_ATTACK_BUFF": "cthunAtk",
+    "CTHUN_HEALTH_BUFF": "cthunHp",
+    "PLAYED_CTHUN_EYE": "cthunEye",
+    "PLAYED_CTHUN_BODY": "cthunBody",
+    "PLAYED_CTHUN_MAW": "cthunMaw",
+    "PLAYED_CTHUN_HEART": "cthunHeart",
+    "IMBUES_THIS_GAME": "imbue",
+    "STARSHIP_LAUNCH_COST_DISCOUNT": "starship"
+  }
+}
