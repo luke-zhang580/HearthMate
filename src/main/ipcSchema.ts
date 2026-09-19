@@ -639,7 +639,8 @@ export const IPC_CHANNEL_POLICY = {
     roles: OVERLAY_WINDOWS,
     validators: [parseSimBattlePayload],
   },
-  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 导出 CSV。入参是战绩页当前筛选（省略 = 全量），与分享图口径一致 */
+  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchFilter] },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 手动清除全部战绩：主进程二次确认 + 先备份后清空（M-01 / Q1a） */
   'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },

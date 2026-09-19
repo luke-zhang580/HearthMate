@@ -6,7 +6,7 @@ import { t, fmt } from '../shared/i18n.js';
 import { onAsync } from '../shared/dom.js';
 import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
 import { host, st } from './state.js';
-import { filteredMatches, matchFilterKey } from './filters.js';
+import { filteredMatches, matchFilterKey, matchFilterQuery } from './filters.js';
 import { buildShareImageDataUrl } from './share.js';
 import { icon, q } from './ui.js';
 
@@ -34,9 +34,16 @@ export function bindMatchesIoButtons(): void {
   onAsync(q('#btn-export-csv'), 'click', async () => {
     const btn = q<HTMLButtonElement>('#btn-export-csv');
     try {
-      const res = await withButtonLoading(btn, () => host.api.exportMatchesCsv());
+      // 与分享图同口径：导出的就是页面上看到的那一份，而不是无视筛选的全量
+      const filter = matchFilterQuery();
+      const filtered = Object.values(filter).some(Boolean);
+      const res = await withButtonLoading(btn, () => host.api.exportMatchesCsv(filter));
       if (res.ok && res.path) {
-        setIoMsg('ok', fmt('matches.export.ok', { path: res.path }));
+        // 带筛选时换一条文案：否则「导出了 12 行」看着像丢数据
+        setIoMsg(
+          'ok',
+          fmt(filtered ? 'matches.export.okFiltered' : 'matches.export.ok', { path: res.path }),
+        );
         toastOk(t('toast.exported'));
       } else if (res.error === 'cancel') {
         setIoMsg('info', t('matches.export.cancel'));

@@ -146,7 +146,7 @@ import {
   relatedCardsJsonPaths,
   writeFileAtomic,
 } from './fsSafe';
-import { matchRecordKey, matchesToCsv } from './stats';
+import { matchRecordKey, matchesFilter, matchesToCsv } from './stats';
 import { matchPageFilterOf, matchPagePayload } from './matchRecord';
 import { visibleMatchRecords } from './streamerMode';
 import { hsLogsDirKnown, resolveHsLogsDir } from './hsPath';
@@ -940,7 +940,9 @@ function registerOverlayBridgeIpc(host: MainIpcHost): void {
 function registerExportIpc(host: MainIpcHost): void {
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
   // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（host.buildState/get-matches 已脱敏）不同。
-  handleIpc('export-matches-csv', async () => {
+  handleIpc('export-matches-csv', async (_e, raw?: unknown) => {
+    // 无参调用 = 全量导出（老行为）；带筛选时与分享图、汇总走同一个 matchesFilter
+    const filter = raw === undefined ? undefined : parseMatchFilter(raw);
     try {
       const opts = matchesCsvSaveDialogOpts();
       const dialogParent = nativeDialogParent(mainWin);
@@ -949,7 +951,8 @@ function registerExportIpc(host: MainIpcHost): void {
         : await dialog.showSaveDialog(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.list()));
+      const rows = host.ctx.matches.list().filter((record) => matchesFilter(record, filter));
+      writeFileAtomic(filePath, matchesToCsv(rows));
       return ipcSavedPath(filePath);
     } catch (err) {
       console.warn('[export] csv', err);

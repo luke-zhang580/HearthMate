@@ -9,6 +9,7 @@ import {
   MAX_RECORDS,
   matchArchivePath,
   matchRecordKey,
+  matchesFilter,
   matchesToCsv,
   readMatchArchive,
   shouldEnqueueSidecarEnrichment,
@@ -1068,4 +1069,46 @@ test('P2-20：补录队列出队与入队用同一个 10 分钟窗口，超时�
     shouldEnqueueSidecarEnrichment({ endedAt: now - 2 * 60 * 60_000, now, kind: 'bg' }),
     false,
   );
+});
+
+test('matchesFilter：CSV 导出与 page / summary 共用一处筛选口径（U3）', () => {
+  const rec = (patch: Partial<MatchRecord>): MatchRecord => ({
+    ts: Date.UTC(2026, 0, 15, 12, 0, 0),
+    gameType: 'GT_RANKED',
+    formatType: 'FT_STANDARD',
+    myClass: 'MAGE',
+    oppClass: 'WARRIOR',
+    oppName: '对手甲',
+    result: 'WON',
+    turns: 10,
+    durationSec: 300,
+    ...patch,
+  });
+  const won = rec({});
+  const lost = rec({ result: 'LOST', myClass: 'DRUID' });
+
+  // 空筛选 / 缺省筛选放行一切：导出 IPC 的无参调用靠这条维持老行为
+  assert.equal(matchesFilter(won), true);
+  assert.equal(matchesFilter(won, {}), true);
+  assert.equal(matchesFilter(won, { result: '', myClass: '' }), true);
+
+  assert.equal(matchesFilter(won, { result: 'WON' }), true);
+  assert.equal(matchesFilter(lost, { result: 'WON' }), false);
+  assert.equal(matchesFilter(lost, { myClass: 'DRUID', result: 'LOST' }), true);
+  assert.equal(matchesFilter(lost, { myClass: 'DRUID', result: 'WON' }), false);
+  assert.equal(matchesFilter(won, { oppName: '对手' }), true, '对手名是子串匹配');
+  assert.equal(matchesFilter(won, { month: '2026-01' }), true);
+  assert.equal(matchesFilter(won, { month: '2025-12' }), false);
+
+  // 与 store.summary 同口径：同一份筛选下，CSV 行数 = summary.total
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-csv-filter-'));
+  const store = new MatchStore(path.join(dir, 'matches.json'));
+  store.append({ ...won, sourceKey: 'a' });
+  store.append({ ...lost, sourceKey: 'b' });
+  store.append({ ...rec({ result: 'TIED', sourceKey: 'c' }) });
+  const filter = { result: 'WON' as const };
+  const rows = store.list().filter((r) => matchesFilter(r, filter));
+  assert.equal(rows.length, store.summary(filter).total);
+  assert.equal(matchesToCsv(rows).trim().split('\n').length, rows.length + 1);
+  assert.ok(rows.length < store.list().length, '筛选必须真的少于全量，否则这条断言不作数');
 });

@@ -574,7 +574,8 @@ export interface MatchFilter {
   duration?: string;
 }
 
-function matchesFilter(record: MatchRecord, filter?: MatchFilter): boolean {
+/** 单条记录是否命中筛选；页 / 汇总 / CSV 导出共用一处口径 */
+export function matchesFilter(record: MatchRecord, filter?: MatchFilter): boolean {
   if (filter?.gameType && record.gameType !== filter.gameType) return false;
   if (filter?.myClass && record.myClass !== filter.myClass) return false;
   if (filter?.result && record.result !== filter.result) return false;

@@ -982,7 +982,7 @@
   "settings.search": "Search settings",
   "settings.searchPh": "Filter settings",
   "settings.saving": "Saving…",
-  "matches.exportScope": "CSV and replay export the full personal archive (original opponent names, not streamer-masked). Share images use the current filters. CSV covers the latest 2000 active records.",
+  "matches.exportScope": "CSV and share images follow the current match filters. CSV and replay exports keep original opponent names and are not streamer-masked. CSV covers the latest 2000 active records.",
   "settings.clearMatches.steps": "Steps done: {steps}. Backups: {paths}",
   "onboard.title": "Five steps to start",
   "onboard.step.hsPath": "Hearthstone folder",
@@ -1261,5 +1261,6 @@
   "a11y.toggleToken": "Show / hide token",
   "skin.baseAuto": "Follow system",
   "modal.hotkeyClear.title": "Clear shortcut",
-  "modal.hotkeyClear.body": "Clearing it removes the keyboard route to show / hide the overlay; you will need to record a new one."
+  "modal.hotkeyClear.body": "Clearing it removes the keyboard route to show / hide the overlay; you will need to record a new one.",
+  "matches.export.okFiltered": "Exported to {path} using the current filters"
 }

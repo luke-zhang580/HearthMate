@@ -261,3 +261,13 @@ test('preload：recheckLogConfig 走 recheck-log-config 通道（U4）', async (
   await call<Promise<unknown>>(b, 'recheckLogConfig');
   assert.deepEqual(b.invokes, [{ channel: 'recheck-log-config', args: [] }]);
 });
+
+test('preload：exportMatchesCsv 原样转发筛选；无参调用不得凭空造一个空筛选（U3）', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'exportMatchesCsv', { gameType: 'GT_RANKED', result: 'WON' });
+  await call<Promise<unknown>>(b, 'exportMatchesCsv');
+  assert.deepEqual(b.invokes, [
+    { channel: 'export-matches-csv', args: [{ gameType: 'GT_RANKED', result: 'WON' }] },
+    { channel: 'export-matches-csv', args: [undefined] },
+  ]);
+});

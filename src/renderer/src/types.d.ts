@@ -212,7 +212,19 @@ interface MainApi {
     mode: 'normal' | 'underground',
   ): Promise<'ok' | 'unchanged' | 'notfound'>;
   setMatchNote(key: string, note: string): Promise<boolean>;
-  exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
+  /** filter 省略 = 全量导出；传入即按战绩页当前筛选导出（与分享图同口径） */
+  exportMatchesCsv(filter?: {
+    gameType?: string;
+    myClass?: string;
+    result?: string;
+    oppName?: string;
+    formatType?: string;
+    month?: string;
+    oppClass?: string;
+    note?: string;
+    coinPlay?: string;
+    duration?: string;
+  }): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
   /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
   clearMatches(): Promise<{

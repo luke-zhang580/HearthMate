@@ -982,7 +982,7 @@
   "settings.search": "搜索设置",
   "settings.searchPh": "过滤设置项",
   "settings.saving": "正在保存…",
-  "matches.exportScope": "CSV 与回放导出完整个人存档（含对手原名，不做主播模式脱敏）；分享图使用当前筛选。CSV 导出最近 2000 条活动记录。",
+  "matches.exportScope": "CSV 与分享图按战绩页当前筛选导出；CSV 与回放含对手原名，不做主播模式脱敏。CSV 取最近 2000 条活动记录。",
   "settings.clearMatches.steps": "已执行步骤：{steps}。备份：{paths}",
   "onboard.title": "五步开始",
   "onboard.step.hsPath": "炉石安装目录",
@@ -1261,5 +1261,6 @@
   "a11y.toggleToken": "显示 / 隐藏令牌",
   "skin.baseAuto": "跟随系统",
   "modal.hotkeyClear.title": "清除快捷键",
-  "modal.hotkeyClear.body": "清除后将无法用快捷键显示 / 隐藏悬浮层，需要重新录制。"
+  "modal.hotkeyClear.body": "清除后将无法用快捷键显示 / 隐藏悬浮层，需要重新录制。",
+  "matches.export.okFiltered": "已按当前筛选导出到 {path}"
 }

@@ -71,7 +71,8 @@ contextBridge.exposeInMainWorld('api', {
   ): Promise<'ok' | 'unchanged' | 'notfound'> =>
     ipcRenderer.invoke('set-arena-mode', { runId, mode }),
   setMatchNote: (key: string, note: string) => ipcRenderer.invoke('set-match-note', { key, note }),
-  exportMatchesCsv: () => ipcRenderer.invoke('export-matches-csv'),
+  /** filter 省略 = 全量导出；传入即按战绩页当前筛选导出（与分享图同口径） */
+  exportMatchesCsv: (filter?: MatchFilter) => ipcRenderer.invoke('export-matches-csv', filter),
   backupData: () => ipcRenderer.invoke('backup-data'),
   /** 手动清除全部战绩：主进程弹二次确认、先备份再清空（M-01） */
   clearMatches: () => ipcRenderer.invoke('clear-matches'),
