@@ -1728,6 +1728,7 @@ dependencies = [
 name = "hm-golden"
 version = "0.9.0"
 dependencies = [
+ "flate2",
  "hm-core",
  "hm-data",
  "indexmap 2.14.2",

@@ -13,7 +13,12 @@ hm-data = { path = "../hm-data" }
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
+flate2 = "1"
 
 [[test]]
 name = "golden"
 path = "tests/golden.rs"
+
+[[test]]
+name = "tracker_vm"
+path = "tests/tracker_vm.rs"

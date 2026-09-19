@@ -9,7 +9,15 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
+pub mod cards_fixture;
+
 use std::path::{Path, PathBuf};
+
+/// 仓库根（`CARGO_MANIFEST_DIR` 向上两级）。
+#[must_use]
+pub fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
 
 /// 金标根目录：仓库根的 `fixtures/golden`。
 ///
