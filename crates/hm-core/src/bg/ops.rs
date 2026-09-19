@@ -161,6 +161,39 @@ impl BgOps {
         &self.session
     }
 
+    /// **借入**调用方持有的会话跑一次调用（W2-core 的所有权收口）。
+    ///
+    /// `bg_api` 定的所有权是「[`crate::tracker::Tracker`] 持 [`BgSession`]，每次调用借
+    /// 出」：`trackerCs` 自己也直接写 `bg.bg_board_buf` / `bg.bg_my_play_minions` 等，
+    /// 实现方不能独占它。本结构自己那份 `session` 因此降级为**出借期间的空槽**——
+    /// 调用期间它装着调用方的会话，返回前原样换回，两次 `swap` 之间没有任何拷贝。
+    ///
+    /// `Drop` 守卫保证换回：即便 `f` 恐慌，调用方的会话也不会被留在本结构里。
+    ///
+    /// 不经本方法直接调 `BgOps::*` 时（如 `crates/hm-golden/tests/bg_vm.rs` 的独立
+    /// 重放），本结构仍是自己那份会话的主人，语义不变。
+    pub fn with_session<'a, R>(
+        &'a mut self,
+        session: &'a mut BgSession,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        struct Loan<'g> {
+            ops: &'g mut BgOps,
+            outer: &'g mut BgSession,
+        }
+        impl Drop for Loan<'_> {
+            fn drop(&mut self) {
+                std::mem::swap(&mut self.ops.session, self.outer);
+            }
+        }
+        std::mem::swap(&mut self.session, session);
+        let loan = Loan {
+            ops: self,
+            outer: session,
+        };
+        f(loan.ops)
+    }
+
     /// 可写访问会话。改动 `bg_pool_seen` 之后必须调用 [`Self::bump_pool_seen_rev`]，
     /// 否则随从池 VM 会命中旧缓存。
     pub fn session_mut(&mut self) -> &mut BgSession {
@@ -1860,43 +1893,20 @@ impl BgOps {
     }
 
     /// pid 是否与我同队（TS `isBgTeammate`）。
+    ///
+    /// 本体是自由函数 [`is_bg_teammate_of`]：W2-core 的 `tracker_bridge` 在 `&self`
+    /// 路径（`Tracker::resolve_opp_pid`）上拿不到出借中的会话，必须按 `&BgSession` 调。
     #[must_use]
     pub fn is_bg_teammate(&self, pid: i64, ctx: &BgContext<'_>) -> bool {
-        if pid == 0 || pid == ctx.my_player_id {
-            return false;
-        }
-        let Some(mine) = self.session.bg_team_by_pid.get(&ctx.my_player_id) else {
-            return false;
-        };
-        self.session.bg_team_by_pid.get(&pid) == Some(mine)
+        is_bg_teammate_of(&self.session, pid, ctx)
     }
 
     /// 对手最近阵容（TS `latestOppBoardCards`）。
+    ///
+    /// 本体是自由函数 [`latest_opp_board_cards_of`]（理由同 [`BgOps::is_bg_teammate`]）。
     #[must_use]
     pub fn latest_opp_board_cards(&self) -> Option<Vec<BgBoardCardVM>> {
-        let locked_pid = if self.session.bg_board_owner_pid != 0 {
-            self.session.bg_board_owner_pid
-        } else {
-            self.session.bg_last_combat_opp_pid
-        };
-        if locked_pid != 0 {
-            let locked = self.session.hero_entry_for_player(locked_pid);
-            if let Some(last) = locked.and_then(|h| h.last_board.clone()) {
-                return Some(last);
-            }
-            return latest_board_cards(locked.and_then(|h| h.boards.as_deref()));
-        }
-        let next = self.session.heroes_bg.values().find(|h| h.is_next_opponent);
-        if let Some(last) = next.and_then(|h| h.last_board.clone()) {
-            return Some(last);
-        }
-        if let Some(cards) = latest_board_cards(next.and_then(|h| h.boards.as_deref())) {
-            return Some(cards);
-        }
-        if self.session.bg_last_board_global_known {
-            return Some(self.session.bg_last_board_global.clone());
-        }
-        None
+        latest_opp_board_cards_of(&self.session)
     }
 
     /* ═════════════════════ VM ═════════════════════ */
@@ -2169,6 +2179,46 @@ impl BgOps {
 }
 
 /* ═════════════════════ 自由函数 ═════════════════════ */
+
+/// `pid` 是否与我同队（TS `isBgTeammate`），按显式会话。
+#[must_use]
+pub fn is_bg_teammate_of(session: &BgSession, pid: i64, ctx: &BgContext<'_>) -> bool {
+    if pid == 0 || pid == ctx.my_player_id {
+        return false;
+    }
+    let Some(mine) = session.bg_team_by_pid.get(&ctx.my_player_id) else {
+        return false;
+    };
+    session.bg_team_by_pid.get(&pid) == Some(mine)
+}
+
+/// 对手最近阵容（TS `latestOppBoardCards`），按显式会话。
+#[must_use]
+pub fn latest_opp_board_cards_of(session: &BgSession) -> Option<Vec<BgBoardCardVM>> {
+    let locked_pid = if session.bg_board_owner_pid != 0 {
+        session.bg_board_owner_pid
+    } else {
+        session.bg_last_combat_opp_pid
+    };
+    if locked_pid != 0 {
+        let locked = session.hero_entry_for_player(locked_pid);
+        if let Some(last) = locked.and_then(|h| h.last_board.clone()) {
+            return Some(last);
+        }
+        return latest_board_cards(locked.and_then(|h| h.boards.as_deref()));
+    }
+    let next = session.heroes_bg.values().find(|h| h.is_next_opponent);
+    if let Some(last) = next.and_then(|h| h.last_board.clone()) {
+        return Some(last);
+    }
+    if let Some(cards) = latest_board_cards(next.and_then(|h| h.boards.as_deref())) {
+        return Some(cards);
+    }
+    if session.bg_last_board_global_known {
+        return Some(session.bg_last_board_global.clone());
+    }
+    None
+}
 
 /// 日志 `CARDTYPE`：`INVALID` 与缺省同义（TS 的 `ev.cardType && ev.cardType !== 'INVALID'`）。
 fn explicit_card_type(card_type: Option<&str>) -> Option<&str> {

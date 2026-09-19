@@ -151,9 +151,16 @@ pub trait BgOps: Send + Sync {
 
     /* ── 卡面构造 / 英雄登记 ── */
 
+    /// 盘面卡组装（TS `makeBgBoardCard`）。
+    ///
+    /// **W2-core 契约变更**：由 `&self` + [`BgReadCtx`] 改为 `&mut self` +
+    /// [`BgCtx`]。实现方要读 `bg.bg_minion_combat` 里的战斗属性，并维护附魔反向索引
+    /// （`ATTACHED` 表单局单调膨胀，每张卡全表扫是 O(n·m)）——前者要会话、后者要写缓存，
+    /// `&self` 两样都给不了。三处调用点（`trackerCs` 的换控 / 揭示 / Duo 补盘）
+    /// 随之改走 [`super::Tracker::with_bg_ctx`]。
     fn make_bg_board_card(
-        &self,
-        ctx: &BgReadCtx<'_>,
+        &mut self,
+        ctx: &mut BgCtx<'_>,
         entity_id: i64,
         card_id: &str,
         name: &str,
@@ -218,8 +225,8 @@ impl BgOps for NoBg {
         None
     }
     fn make_bg_board_card(
-        &self,
-        _ctx: &BgReadCtx<'_>,
+        &mut self,
+        _ctx: &mut BgCtx<'_>,
         _entity_id: i64,
         card_id: &str,
         name: &str,

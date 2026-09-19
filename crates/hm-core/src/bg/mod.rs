@@ -61,6 +61,7 @@ pub mod leaderboard;
 pub mod ops;
 pub mod pool;
 pub mod session;
+pub mod tracker_bridge;
 pub mod tribes;
 pub mod view;
 

@@ -561,14 +561,9 @@ impl Tracker {
             }
             if moved.is_none() && from_me {
                 if let Some(mine) = self.bg.bg_my_play_minions.get(&entity_id).cloned() {
-                    let ctx = self.bg_read_ctx();
-                    moved = Some(self.bg_ops.make_bg_board_card(
-                        &ctx,
-                        entity_id,
-                        &mine.card_id,
-                        &mine.name,
-                        mine.cost,
-                    ));
+                    moved = Some(self.with_bg_ctx(|ops, ctx| {
+                        ops.make_bg_board_card(ctx, entity_id, &mine.card_id, &mine.name, mine.cost)
+                    }));
                 }
             }
             if let (Some(moved), true) = (moved, to_controller > 0) {
@@ -610,11 +605,9 @@ impl Tracker {
                 if self.bg.bg_board_owner_pid == 0 {
                     self.bg.bg_board_owner_pid = to_controller;
                 }
-                let card = {
-                    let ctx = self.bg_read_ctx();
-                    self.bg_ops
-                        .make_bg_board_card(&ctx, entity_id, &m.card_id, &m.name, m.cost)
-                };
+                let card = self.with_bg_ctx(|ops, ctx| {
+                    ops.make_bg_board_card(ctx, entity_id, &m.card_id, &m.name, m.cost)
+                });
                 self.bg.bg_board_buf.insert(entity_id, card);
                 self.with_bg_ctx(|ops, ctx| ops.attach_bg_board_live(ctx));
             }
@@ -672,19 +665,15 @@ impl Tracker {
                 if ev.value > 0 {
                     self.bg.bg_available_races.insert(race.to_string());
                 } else {
-                    self.bg.bg_available_races.shift_remove(race);
+                    self.bg.bg_available_races.remove(race);
                 }
             }
             return;
         }
         if ev.tag == "EXHAUSTED" {
-            // D5：镜像英雄技能「本回合已用」
-            for hp in self.bg.bg_hero_power_by_pid.values_mut() {
-                if hp.entity_id == ev.entity_id {
-                    hp.exhausted = Some(ev.value > 0);
-                    break;
-                }
-            }
+            // D5 的「本回合已用」镜像（`bgHeroPowerByPid[].exhausted`）只喂战斗模拟，
+            // 随模拟一起不移植（规格 §0.1 / `crate::bg` 模块文档的「被砍掉的模拟相关成员」）。
+            // 这一支仍要 `return`：EXHAUSTED 不进后面的标签流水线（与 TS 同）。
             return;
         }
         if ev.tag == "ZONE_POSITION" {
@@ -1324,7 +1313,6 @@ impl Tracker {
                 super::session::BgHeroPower {
                     card_id: card_id.to_string(),
                     entity_id,
-                    exhausted: None,
                 },
             );
         }
@@ -1354,11 +1342,9 @@ impl Tracker {
             mine.cost = cost;
         }
         if self.bg.bg_board_buf.contains_key(&entity_id) {
-            let card = {
-                let ctx = self.bg_read_ctx();
-                self.bg_ops
-                    .make_bg_board_card(&ctx, entity_id, card_id, &name, cost)
-            };
+            let card = self.with_bg_ctx(|ops, ctx| {
+                ops.make_bg_board_card(ctx, entity_id, card_id, &name, cost)
+            });
             self.bg.bg_board_buf.insert(entity_id, card);
             if self.bg.bg_board_collecting && !self.bg.bg_board_frozen {
                 self.with_bg_ctx(|ops, ctx| ops.attach_bg_board_live(ctx));
@@ -1373,11 +1359,9 @@ impl Tracker {
                 .map(|(p, _)| *p)
                 .collect();
             for pid in pids {
-                let card = {
-                    let ctx = self.bg_read_ctx();
-                    self.bg_ops
-                        .make_bg_board_card(&ctx, entity_id, card_id, &name, cost)
-                };
+                let card = self.with_bg_ctx(|ops, ctx| {
+                    ops.make_bg_board_card(ctx, entity_id, card_id, &name, cost)
+                });
                 if let Some(board) = self.bg.bg_duo_board_buf.get_mut(&pid) {
                     board.insert(entity_id, card);
                 }
