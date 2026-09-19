@@ -65,9 +65,12 @@ pub mod settings {
     //! 设置读写、迁移与密钥封装（`settings` / `settingsMigrate` / `settingsSchema`）。W1-shell 填充。
 }
 
-pub mod integrations {
-    //! OBS / Twitch / HTTP 覆盖页（`obs` / `twitchBot` / `httpOverlay`）。W1-integrations 填充。
-}
+/// OBS / Twitch / HTTP 覆盖页 / 主播模式脱敏 / 密钥存储（`obs` / `twitchBot` /
+/// `httpOverlay` / `streamerMode` / `mainIntegrations` 的密钥段）。
+///
+/// 本体在 `src/integrations/`（W1-integrations 交付）；这里只保留模块声明，
+/// 占位注释随实现一起迁进 `integrations/mod.rs` 的模块头。
+pub mod integrations;
 
 /// `state` 事件的推送周期。
 ///
