@@ -74,6 +74,7 @@ export const SETTING_SCHEMA = {
   overlayPosMulligan: 'posPx',
   overlaySizeDeck: 'size',
   overlaySizeOpp: 'size',
+  overlayHideWhenUnfocused: 'bool',
   notifyTurnFlash: 'bool',
   hotkeyToggleOverlay: 'str',
   minimizeToTray: 'bool',

@@ -21,10 +21,8 @@ import {
   bgPlaceBarHeightPx,
   genPoolSearchEnabled,
   isSoloPanelName,
-  overlayDisplayProbeTtlMs,
 } from '../../shared/overlay.js';
 import { EXTRA_PANELS } from '../overlayPolicy';
-import { HS_DISPLAY_SYNC_TTL_MS, overlayDisplaySyncDue } from '../hsPath';
 import { MemoryReaderService, SIDECAR_KILL_TIMEOUT_MS } from '../memoryReader';
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -420,64 +418,7 @@ test('留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringM
 
 /* ───────────────────────── P2-32：费用段 top-deck 概率口径 ───────────────────── */
 
-/* ───────────────────────── P2-34：跟屏探测节流与退避 ───────────────────────── */
-
-test('P2-34：探测水位记「尝试」而非「成功」，失败后不再每 8s 起一个 powershell', () => {
-  const base = HS_DISPLAY_SYNC_TTL_MS;
-  const wanted = { hsRunning: true, overlayWanted: true, force: false };
-
-  // 修复前：失败路径不落水位 → lastSyncAt 恒为 0 → overlayDisplaySyncDue 无条件放行
-  assert.equal(overlayDisplaySyncDue({ ...wanted, lastSyncAt: 0, now: 8_000 }), true);
-  assert.equal(overlayDisplaySyncDue({ ...wanted, lastSyncAt: 0, now: 16_000 }), true);
-
-  // 修复后：尝试即落水位，8s 后的下一次调用被 TTL 挡住
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, lastSyncAt: 1_000, now: 9_000, ttlMs: base }),
-    false,
-  );
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, lastSyncAt: 1_000, now: 1_000 + base, ttlMs: base }),
-    true,
-  );
-  // force（进程刚起 / 显示器变化）仍立即放行
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, force: true, lastSyncAt: 1_000, now: 1_100, ttlMs: base }),
-    true,
-  );
-  // 悬浮层不需要显示时一律不探（原有 gating 不受影响）
-  assert.equal(
-    overlayDisplaySyncDue({ ...wanted, overlayWanted: false, lastSyncAt: 0, now: 1e9 }),
-    false,
-  );
-});
-
-test('P2-34：连续失败按 2 的幂退避并封顶，成功即复位', () => {
-  const base = HS_DISPLAY_SYNC_TTL_MS;
-  assert.equal(overlayDisplayProbeTtlMs(0, base), base);
-  assert.equal(overlayDisplayProbeTtlMs(1, base), base * 2);
-  assert.equal(overlayDisplayProbeTtlMs(2, base), base * 4);
-  // 封顶
-  // 封顶 5 min（shared/overlay 内部常量 OVERLAY_DISPLAY_PROBE_MAX_TTL_MS）
-  assert.equal(overlayDisplayProbeTtlMs(20, base), 300_000);
-  assert.equal(overlayDisplayProbeTtlMs(1e9, base), 300_000);
-  assert.equal(overlayDisplayProbeTtlMs(9, base, 90_000), 90_000, '上限可注入');
-  assert.ok(Number.isFinite(overlayDisplayProbeTtlMs(1e9, base)));
-  // 负数/小数当 0 处理
-  assert.equal(overlayDisplayProbeTtlMs(-3, base), base);
-  assert.equal(overlayDisplayProbeTtlMs(0.9, base), base);
-
-  const src = readSrc('src/main/mainWindows.ts');
-  assert.match(src, /export let hsDisplayProbedAt = 0;/);
-  assert.match(src, /export let hsDisplayFailStreak = 0;/);
-  assert.match(src, /lastSyncAt: hsDisplayProbedAt,/);
-  assert.match(
-    src,
-    /ttlMs: overlayDisplayProbeTtlMs\(hsDisplayFailStreak, HS_DISPLAY_SYNC_TTL_MS\)/,
-  );
-  assert.match(src, /hsBoundsCheckInFlight = true;\s*\n\s*hsDisplayProbedAt = now;/);
-  assert.match(src, /hsDisplayFailStreak \+= 1;/);
-  assert.match(src, /hsDisplayFailStreak = 0;\s*\n\s*hsWindowCenter = center;/);
-});
+/* ───────────── P2-34 的 PowerShell 跟屏探测已随 M2 删除；退避纯函数保留在 shared/overlay ───────── */
 
 /* ───────────────────────── P2-35：主窗崩溃 / 加载失败的恢复与透出 ─────────────── */
 

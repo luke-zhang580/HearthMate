@@ -29,18 +29,17 @@ import { arenaRunsView } from './arenaRuns';
 import { pickArenaStatBundle, arenaStatsAsMeta, mergeArenaMetaInto } from './arenaPickScore';
 import { lookupOppMmr } from './bgLeaderboard';
 import {
-  applyOverlayDisplayForPoint,
+  applyOverlayGeometry,
   createMainWindow,
   createOverlayWindow,
   destroyExtraWindows,
   extraDeckWindowReady,
-  hsWindowCenter,
+  hsWindowVM,
   initMainWindows,
   liveAppWindows,
   mainWin,
   refitExtraWindowsToDisplays,
   syncExtraWindows,
-  syncOverlayToHearthstoneDisplay,
   updateOverlayVisibility,
 } from './mainWindows';
 import { registerIpcSenderRole } from './mainIpc';
@@ -154,7 +153,6 @@ import {
   singleInstanceLockAcquired,
 } from './smokeArgs';
 import { readPackageVersion, resolveUpdateRepo, updateSourceConfigured } from './version';
-import { hsWindowCenterKnown } from './windowBounds';
 import type { AppSettings, AppState, DeckVM, GameVM, OppVM, StoreIssue } from './types';
 import { createAppContext, type AppContext, type AppStateWire } from './mainContext';
 import { MemoCell, dayKeyOf, memoKey } from './mainState';
@@ -515,6 +513,8 @@ function buildState(): AppStateWire {
           appCtx.arenaDeckFrameStatsPublished,
         ),
       ),
+      // 跟窗快照（DIP）：状态页据 mode==='fullscreen' 提示改无边框窗口（O4）
+      hsWindow: hsWindowVM(),
       arenaOffer: buildArenaOffer(),
       arenaDraftMode: appCtx.arenaStore?.draftMode(),
       // 按 arenaRevision 等记忆化（arenaRuns.ts）：竞技场页打开前就有值（A-30 / M-08）
@@ -744,8 +744,6 @@ function checkHsProcess(): void {
             syncClipboardWatch();
             broadcast();
           }
-          // 跟屏（M-03）：进程刚起时强制探一次；其余只在 TTL 到期且悬浮层需要显示时探
-          syncOverlayToHearthstoneDisplay({ force: running && !wasRunning });
         } catch (err) {
           console.warn('[hs] checkHsProcess', err);
         }
@@ -802,6 +800,9 @@ function onAppReady(): void {
     memoryChoices: () => appCtx.memoryReader?.current.arenaChoices,
     arenaDraftMode: () => appCtx.arenaStore?.draftMode(),
     hsProcessRunning: () => appCtx.hsProcessRunning,
+    // 侧车关闭 / 设置关掉时返回 undefined：跟窗与失焦隐藏自动回落到按显示器逻辑
+    hsWindow: () =>
+      appCtx.settings.all.memoryReaderEnabled ? appCtx.memoryReader?.current.hsWindow : undefined,
     isQuitting: () => appCtx.isQuitting,
     registerIpcSenderRole,
     attachRendererSync,
@@ -859,10 +860,10 @@ function onAppReady(): void {
   // 完成后抬 arenaRevision 广播，窗口与 ctx 保持一致
   runDeferredStoreBoot(appCtx, storeDeps, broadcast);
   const refitOverlayDisplay = () => {
-    if (hsWindowCenterKnown(hsWindowCenter)) applyOverlayDisplayForPoint(hsWindowCenter);
-    // 独立面板也要重新夹进可用工作区（M-05）；显示器变化是强制跟屏事件（M-03）
+    // 显示器增删 / 分辨率变化：悬浮层重贴跟窗目标（侧车不可用时即主显示器工作区），
+    // 独立面板重新夹进可用工作区（M-05）
+    applyOverlayGeometry();
     refitExtraWindowsToDisplays();
-    syncOverlayToHearthstoneDisplay({ force: true });
   };
   screen.on('display-added', refitOverlayDisplay);
   screen.on('display-removed', refitOverlayDisplay);

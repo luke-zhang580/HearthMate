@@ -73,6 +73,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     overlayPosMulligan: { x: -1, y: -1 },
     overlaySizeDeck: { w: 280, h: -1 },
     overlaySizeOpp: { w: 280, h: -1 },
+    /** O1：炉石切后台即隐藏悬浮层；主播模式 / 预览例外 */
+    overlayHideWhenUnfocused: true,
     notifyTurnFlash: true,
     hotkeyToggleOverlay: 'Alt+H',
     minimizeToTray: false,

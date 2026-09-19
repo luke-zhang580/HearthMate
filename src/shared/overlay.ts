@@ -304,35 +304,6 @@ export function isSoloPanelName(panel: string | null | undefined): panel is Solo
   return !!panel && (SOLO_PANEL_NAMES as readonly string[]).includes(panel);
 }
 
-/* ---- 跟屏探测（主进程 mainWindows.syncOverlayToHearthstoneDisplay）的退避口径 ---- */
-
-/** 跟屏探测连续失败时的退避上限（5 min）：失败常态化时不再每分钟起一次 PowerShell */
-const OVERLAY_DISPLAY_PROBE_MAX_TTL_MS = 300_000;
-
-/**
- * 下一次允许跟屏探测的最小间隔（P2-34）。
- *
- * 探测体是 `powershell -Command "... Add-Type -TypeDefinition $sig ..."`：每次都要
- * CodeDom → csc.exe 现场编译一段 C#。原实现只在**成功**解析出窗口中心后才落节流水位，
- * 两条失败路径（execFile error / 中心解析不出来）直接 return，于是 lastSyncAt 永远是 0、
- * overlayDisplaySyncDue 无条件放行，调用点每 8 s 一次就等于每 8 s 起一个 powershell.exe。
- *
- * 修好的口径是：水位记「尝试时刻」，并对连续失败做指数退避（baseTtl → 2× → 4× …，
- * 封顶 OVERLAY_DISPLAY_PROBE_MAX_TTL_MS），成功即复位到 baseTtl。
- */
-export function overlayDisplayProbeTtlMs(
-  failStreak: number,
-  baseTtlMs: number,
-  maxTtlMs = OVERLAY_DISPLAY_PROBE_MAX_TTL_MS,
-): number {
-  const base = Math.max(0, baseTtlMs);
-  const n = Math.max(0, Math.floor(failStreak));
-  if (n === 0) return base;
-  // 指数增长前先夹一次幂次，避免 2**大数 变成 Infinity
-  const factor = 2 ** Math.min(n, 20);
-  return Math.min(Math.max(base, maxTtlMs === 0 ? 0 : base * factor), Math.max(base, maxTtlMs));
-}
-
 /** overlay 面板坐标：负值走默认，夹进视口并留 60px 边 */
 export function clampOverlayPanelPos(
   pos: { x: number; y: number },

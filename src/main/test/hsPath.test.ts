@@ -5,7 +5,6 @@ import {
   hsInstallDirsFromProductDb,
   detectHsInstallDirs,
   HS_INSTALL_CANDIDATES,
-  HS_POWERSHELL_TIMEOUT_MS,
   HS_PROCESS_CHECK_MS,
   HS_TASKLIST_TIMEOUT_MS,
   hsLogsDirKnown,
@@ -18,10 +17,6 @@ import {
   hsProcessListedInTasklist,
   hsProcessStateShouldBroadcast,
   isHsInstallDir,
-  overlayDisplaySyncAllowed,
-  overlayHsCenterCallbackOk,
-  overlayDisplaySyncDue,
-  HS_DISPLAY_SYNC_TTL_MS,
   pickHsInstallDir,
   powershellExePath,
   productDbPath,
@@ -198,7 +193,6 @@ test('powershellExePath / windowsSystem32Path：侧车编译与窗口探测共�
     windowsSystem32Path(undefined, 'taskkill.exe'),
     'C:\\Windows\\System32\\taskkill.exe',
   );
-  assert.equal(HS_POWERSHELL_TIMEOUT_MS, 4000);
 });
 
 test('hsProcessAllowsAction：仅 Windows 要求炉石在跑', () => {
@@ -210,13 +204,6 @@ test('hsProcessAllowsAction：仅 Windows 要求炉石在跑', () => {
   assert.equal(hsProcessCheckAllowed('win32', true, false), false);
   assert.equal(hsProcessCheckAllowed('win32', false, true), false);
   assert.equal(hsProcessCheckAllowed('linux', false, false), false);
-  assert.equal(overlayDisplaySyncAllowed('win32', false, false), true);
-  assert.equal(overlayDisplaySyncAllowed('win32', true, false), false);
-  assert.equal(overlayDisplaySyncAllowed('win32', false, true), false);
-  assert.equal(overlayDisplaySyncAllowed('linux', false, false), false);
-  assert.equal(overlayHsCenterCallbackOk(null, false), true);
-  assert.equal(overlayHsCenterCallbackOk(new Error('x'), false), false);
-  assert.equal(overlayHsCenterCallbackOk(null, true), false);
   assert.equal(hsProcessErrorShouldAnnounce(false), true);
   assert.equal(hsProcessErrorShouldAnnounce(true), false);
   assert.equal(hsProcessExecFailed(new Error('x')), true);
@@ -228,32 +215,4 @@ test('hsProcessAllowsAction：仅 Windows 要求炉石在跑', () => {
   assert.equal(hsProcessJustExited(true, false), true);
   assert.equal(hsProcessJustExited(true, true), false);
   assert.equal(hsProcessJustExited(false, false), false);
-});
-
-test('overlayDisplaySyncDue：炉石没跑 / 悬浮层不需要时不探；force 或 TTL 到期才探（M-03）', () => {
-  const base = { hsRunning: true, overlayWanted: true, force: false, lastSyncAt: 1000, now: 2000 };
-  assert.equal(HS_DISPLAY_SYNC_TTL_MS, 60_000);
-  assert.equal(
-    overlayDisplaySyncDue({ ...base, hsRunning: false, force: true }),
-    false,
-    '没跑不探',
-  );
-  assert.equal(
-    overlayDisplaySyncDue({ ...base, overlayWanted: false, force: true }),
-    false,
-    '不显示不探',
-  );
-  assert.equal(
-    overlayDisplaySyncDue({ ...base, force: true }),
-    true,
-    '进程刚起 / display 事件强制',
-  );
-  assert.equal(overlayDisplaySyncDue({ ...base, lastSyncAt: 0 }), true, '从未探过');
-  assert.equal(overlayDisplaySyncDue(base), false, 'TTL 内不重复 spawn PowerShell');
-  assert.equal(
-    overlayDisplaySyncDue({ ...base, now: 1000 + HS_DISPLAY_SYNC_TTL_MS }),
-    true,
-    'TTL 到期',
-  );
-  assert.equal(overlayDisplaySyncDue({ ...base, ttlMs: 500 }), true, '自定义 TTL');
 });

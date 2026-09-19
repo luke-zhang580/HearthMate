@@ -153,7 +153,6 @@ export function hsPathIfKnown(dir: string | undefined | null): string | undefine
 
 export const HS_PROCESS_CHECK_MS = 8000;
 export const HS_TASKLIST_TIMEOUT_MS = 5000;
-export const HS_POWERSHELL_TIMEOUT_MS = 4000;
 
 export function windowsSystem32Path(systemRoot: string | undefined, ...parts: string[]): string {
   return winPath.join(systemRoot || 'C:\\Windows', 'System32', ...parts);
@@ -178,44 +177,6 @@ export function hsProcessCheckAllowed(
   inFlight: boolean,
 ): boolean {
   return platform === 'win32' && !isQuitting && !inFlight;
-}
-
-export function overlayDisplaySyncAllowed(
-  platform: string,
-  inFlight: boolean,
-  isQuitting: boolean,
-): boolean {
-  return platform === 'win32' && !inFlight && !isQuitting;
-}
-
-/**
- * 跟屏探测（PowerShell + Add-Type）的节流 TTL（M-03）：只在炉石进程状态变化 / display 事件时
- * 强制跟屏，其余时刻至少隔这么久才允许再探一次，且悬浮层根本不显示时不探。
- */
-export const HS_DISPLAY_SYNC_TTL_MS = 60_000;
-
-/**
- * 本次是否该 spawn PowerShell 找炉石窗口：
- * - 炉石没在跑 / 悬浮层不需要显示 → 不探（跟屏只服务可见的悬浮层）；
- * - force（进程刚起 / 显示器变化）→ 探；否则距上次成功探测超过 TTL 才探。
- */
-export function overlayDisplaySyncDue(opts: {
-  hsRunning: boolean;
-  overlayWanted: boolean;
-  force: boolean;
-  lastSyncAt: number;
-  now: number;
-  ttlMs?: number;
-}): boolean {
-  if (!opts.hsRunning || !opts.overlayWanted) return false;
-  if (opts.force) return true;
-  return (
-    opts.lastSyncAt <= 0 || opts.now - opts.lastSyncAt >= (opts.ttlMs ?? HS_DISPLAY_SYNC_TTL_MS)
-  );
-}
-
-export function overlayHsCenterCallbackOk(error: unknown, isQuitting: boolean): boolean {
-  return !error && !isQuitting;
 }
 
 export function hsProcessErrorShouldAnnounce(alreadyErrored: boolean): boolean {

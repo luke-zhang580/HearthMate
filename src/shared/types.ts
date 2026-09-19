@@ -902,6 +902,33 @@ export interface StoreIssue {
   detail?: string;
 }
 
+/** DIP（Electron 逻辑像素）矩形；与 BrowserWindow.setBounds 同形 */
+export interface DipRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 炉石窗口显示模式（侧车尽力判定，判不出为 unknown） */
+export type HsWindowMode = 'windowed' | 'borderless' | 'fullscreen' | 'unknown';
+
+/** 侧车跟窗快照（DIP）。`updatedAt` 只在内容真正变化时刷新，避免每帧抖动触发广播。 */
+export interface HsWindowVM {
+  /** 炉石客户区（悬浮层贴合此矩形） */
+  client: DipRect;
+  /** 所在显示器工作区；侧车未给 monitor 时缺省 */
+  monitorWork?: DipRect;
+  /** 炉石是否在前台；侧车未给时缺省（未知不隐藏，fail-open） */
+  foreground?: boolean;
+  minimized?: boolean;
+  mode?: HsWindowMode;
+  /** GetDpiForWindow，96 = 100% */
+  dpi?: number;
+  /** 主进程收到该快照的时刻（epoch ms） */
+  updatedAt: number;
+}
+
 export interface HsVM {
   appVersion?: string;
   hsPath?: string;
@@ -987,6 +1014,11 @@ export interface HsVM {
      */
     arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
   };
+  /**
+   * 侧车上报的炉石窗口（协议 v2 §4）：矩形已由主进程经 screen.screenToDipRect 转成 DIP。
+   * 侧车未启用 / 未声明 hsWindow 能力 / 炉石窗口未找到时缺省——此时悬浮层回落到按显示器铺满。
+   */
+  hsWindow?: HsWindowVM;
   /**
    * 本地竞技场**全量**轮次数（不限赛季窗口）。
    * 普通模式的侧栏靠它判断「这个人玩不玩竞技场」——只看 arenaSeason（近 30 天）的话，
@@ -1106,6 +1138,11 @@ export interface AppSettings {
   /** 对手手牌标记条位置 */
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
+  /**
+   * 炉石不在前台时隐藏悬浮层（O1）。默认 true：Alt+Tab 出去后面板不该继续盖在别的窗口上。
+   * 主播模式（遮罩必须常驻）与悬浮层预览为例外；侧车读不到前台状态时不隐藏（fail-open）。
+   */
+  overlayHideWhenUnfocused: boolean;
   /** 我方回合开始时任务栏闪烁提醒 */
   notifyTurnFlash: boolean;
   /** 切换悬浮层的全局热键；空字符串=禁用 */

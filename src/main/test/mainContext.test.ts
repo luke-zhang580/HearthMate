@@ -59,9 +59,9 @@ test('main.ts：启动兜底 / 跟屏节流 / 每帧只取一次 gameVM / 字典
   assert.match(src, /app\s*\.whenReady\(\)\s*\.then\(onAppReady\)\s*\.catch\(/);
   assert.match(src, /showErrorBox\([\s\S]*?app\.exit\(1\)/);
   assert.doesNotMatch(src, /void app\.whenReady\(\)\.then\(onAppReady\)/);
-  // M-03：checkHsProcess 不再无条件跟屏；只在进程刚起时 force
-  assert.match(src, /syncOverlayToHearthstoneDisplay\(\{ force: running && !wasRunning \}\)/);
-  assert.match(src, /syncOverlayToHearthstoneDisplay\(\{ force: true \}\)/);
+  // M2：PowerShell 跟屏探测已删除，改由侧车 hsWindow 驱动（见 overlayPolicy.test 的行为用例）
+  assert.doesNotMatch(src, /syncOverlayToHearthstoneDisplay/);
+  assert.match(src, /applyOverlayGeometry\(\)/);
   // M-05：display 事件重排独立面板
   assert.match(src, /refitExtraWindowsToDisplays\(\)/);
   // M-11：buildState 内只取一次 gameVM（其余用局部 game）
@@ -140,9 +140,6 @@ test('mainWindows.ts：display 事件重排面板、bounds 批量落盘、纵深
   // M-24：owned close 按窗口实例查表，不依赖 destroy 同步派发 closed
   assert.match(src, /const ownedClosing = new WeakSet<BrowserWindow>\(\)/);
   assert.doesNotMatch(src, /overlayOwnedClose|extraOwnedClosing/);
-  // M-03：跟屏受 TTL / 悬浮层是否需要 gating
-  assert.match(src, /overlayDisplaySyncDue\(\{/);
-  assert.match(src, /hsDisplaySyncedAt = Date\.now\(\)/);
 });
 
 test("preload：i18n 字典经 'i18n' 通道缓存并合回每个交付的 state（渲染层契约不变）", () => {

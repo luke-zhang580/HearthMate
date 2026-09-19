@@ -45,6 +45,11 @@ export interface MemReaderState {
   bgShop?: string[];
   /** 内存读到的本局可用部落（已映射种族名） */
   bgRaces?: string[];
+  /**
+   * 协议 v2 §3 的炉石窗口快照（物理像素、屏幕坐标）。
+   * 侧车只在几何/前台/最小化/模式变化时上报，因此帧间按上一帧沿用（见 mergeSidecarFrame）。
+   */
+  hsWindow?: SidecarHsWindow;
   rankDetail?: RankDetail;
   /** 侧车不可用 / 编译失败 / 放弃重启时供状态页展示 */
   error?: string;
@@ -121,6 +126,8 @@ export interface SidecarLine {
   hoverCard?: unknown;
   bgShop?: unknown;
   bgRaces?: unknown;
+  /** 协议 v2 §3 新增：炉石窗口矩形 / 前台 / 最小化 / 显示模式 */
+  hsWindow?: unknown;
 }
 
 /** 解析侧车 stdout 的一行 JSON（纯函数，便于单测） */
@@ -195,6 +202,201 @@ export function memStateHasCriticalData(st: MemReaderState): boolean {
     st.arenaPackagePopup !== undefined ||
     st.arenaDecks !== undefined
   );
+}
+
+/* ────────────────── 协议 v2 §3-4：炉石窗口跟踪（hsWindow） ────────────────── */
+
+/** 侧车上报的矩形：物理像素、屏幕坐标 */
+export interface SidecarRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** MonitorFromWindow 的 rcMonitor + rcWork */
+export interface SidecarMonitorRect extends SidecarRect {
+  workX: number;
+  workY: number;
+  workW: number;
+  workH: number;
+}
+
+export const HS_WINDOW_MODES = ['windowed', 'borderless', 'fullscreen', 'unknown'] as const;
+export type HsWindowMode = (typeof HS_WINDOW_MODES)[number];
+
+export interface SidecarHsWindow {
+  present: boolean;
+  pid?: number;
+  hwnd?: string;
+  frame?: SidecarRect;
+  client?: SidecarRect;
+  monitor?: SidecarMonitorRect;
+  dpi?: number;
+  foreground?: boolean;
+  minimized?: boolean;
+  mode?: HsWindowMode;
+  ts?: number;
+}
+
+/** 协议 v2 §4 的范围校验：坐标 ±32768、尺寸 ≤16384、dpi 48–480 */
+export const HS_WINDOW_MAX_COORD = 32768;
+export const HS_WINDOW_MAX_SIZE = 16384;
+export const HS_WINDOW_MIN_DPI = 48;
+export const HS_WINDOW_MAX_DPI = 480;
+
+function hsCoordOk(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= HS_WINDOW_MAX_COORD;
+}
+
+function hsSizeOk(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= HS_WINDOW_MAX_SIZE;
+}
+
+/** 单个矩形：四个字段必须齐备且在范围内，否则 undefined（调用方按「整字段丢弃」处理） */
+export function parseSidecarRect(raw: unknown): SidecarRect | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (!hsCoordOk(r.x) || !hsCoordOk(r.y) || !hsSizeOk(r.w) || !hsSizeOk(r.h)) return undefined;
+  return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
+}
+
+export function parseSidecarMonitorRect(raw: unknown): SidecarMonitorRect | undefined {
+  const base = parseSidecarRect(raw);
+  if (!base) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (!hsCoordOk(r.workX) || !hsCoordOk(r.workY) || !hsSizeOk(r.workW) || !hsSizeOk(r.workH)) {
+    return undefined;
+  }
+  return {
+    ...base,
+    workX: Math.round(r.workX),
+    workY: Math.round(r.workY),
+    workW: Math.round(r.workW),
+    workH: Math.round(r.workH),
+  };
+}
+
+/**
+ * 解析协议 v2 §3 的 `hsWindow`。口径（§4）：**给了但非法 → 整个字段丢弃**（返回 undefined，
+ * 调用方计 diag）；没给的可选子字段按「未知」缺省，不影响其余字段。
+ * present=true 时 `client` 是跟窗的最小充分集，缺它等于跟不了窗，同样整字段丢弃。
+ */
+export function parseSidecarHsWindow(raw: unknown): SidecarHsWindow | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  if (typeof src.present !== 'boolean') return undefined;
+  if (!src.present) return { present: false };
+
+  const client = parseSidecarRect(src.client);
+  if (!client) return undefined;
+  const out: SidecarHsWindow = { present: true, client };
+
+  if (src.frame !== undefined) {
+    const frame = parseSidecarRect(src.frame);
+    if (!frame) return undefined;
+    out.frame = frame;
+  }
+  if (src.monitor !== undefined) {
+    const monitor = parseSidecarMonitorRect(src.monitor);
+    if (!monitor) return undefined;
+    out.monitor = monitor;
+  }
+  if (src.dpi !== undefined) {
+    const dpi = src.dpi;
+    if (
+      typeof dpi !== 'number' ||
+      !Number.isFinite(dpi) ||
+      dpi < HS_WINDOW_MIN_DPI ||
+      dpi > HS_WINDOW_MAX_DPI
+    ) {
+      return undefined;
+    }
+    out.dpi = Math.round(dpi);
+  }
+  if (src.foreground !== undefined) {
+    if (typeof src.foreground !== 'boolean') return undefined;
+    out.foreground = src.foreground;
+  }
+  if (src.minimized !== undefined) {
+    if (typeof src.minimized !== 'boolean') return undefined;
+    out.minimized = src.minimized;
+  }
+  if (src.mode !== undefined) {
+    if (
+      typeof src.mode !== 'string' ||
+      !(HS_WINDOW_MODES as readonly string[]).includes(src.mode)
+    ) {
+      return undefined;
+    }
+    out.mode = src.mode as HsWindowMode;
+  }
+  if (src.pid !== undefined) {
+    if (typeof src.pid !== 'number' || !Number.isFinite(src.pid) || src.pid < 0) return undefined;
+    out.pid = Math.floor(src.pid);
+  }
+  if (src.hwnd !== undefined) {
+    if (typeof src.hwnd !== 'string' || src.hwnd.length > 32) return undefined;
+    out.hwnd = src.hwnd;
+  }
+  if (src.ts !== undefined) {
+    if (typeof src.ts !== 'number' || !Number.isFinite(src.ts) || src.ts < 0) return undefined;
+    out.ts = Math.floor(src.ts);
+  }
+  return out;
+}
+
+/** 握手 capabilities 是否声明跟窗能力（协议 v2 §2）；老侧车缺省 → false */
+export function sidecarSupportsHsWindow(capabilities: readonly string[] | undefined): boolean {
+  return !!capabilities?.includes('hsWindow');
+}
+
+/** v1 载荷键：帧里出现任一即为完整快照帧，否则是只带窗口的增量帧（协议 v2 §3 节奏） */
+const SIDECAR_PAYLOAD_KEYS = [
+  'scene',
+  'rank',
+  'bgRating',
+  'arenaChoices',
+  'arenaDraft',
+  'hoverCard',
+  'bgShop',
+  'bgRaces',
+] as const;
+
+export function sidecarFrameIsWindowOnly(line: SidecarLine): boolean {
+  if (line.hsWindow === undefined) return false;
+  const src = line as unknown as Record<string, unknown>;
+  return !SIDECAR_PAYLOAD_KEYS.some((k) => src[k] !== undefined);
+}
+
+/** 上一帧里属于「进程级元信息」而非快照内容的字段：合并增量帧时不能被带过来当快照 */
+function stripSidecarMeta(st: MemReaderState): MemReaderState {
+  const out: MemReaderState = { ...st };
+  delete out.sidecarVersion;
+  delete out.offsetsSchema;
+  delete out.capabilities;
+  delete out.offsetsSuspect;
+  delete out.arenaDeckFrameStats;
+  delete out.error;
+  return out;
+}
+
+/**
+ * 帧 → 新快照。协议 v2 起窗口只在变化时上报，于是出现两类帧：
+ * - 只带 hsWindow（+attached）的增量帧：不能当「其余字段全空」的完整快照把上一帧抹掉；
+ * - 不带 hsWindow 的 v1 心跳帧：窗口信息沿用上一帧，否则 2 s 心跳会把跟窗信息清掉。
+ */
+export function mergeSidecarFrame(prev: MemReaderState, line: SidecarLine): MemReaderState {
+  const next = lineToMemState(line);
+  if (line.ok === false) return next;
+  if (sidecarFrameIsWindowOnly(line)) {
+    const merged = stripSidecarMeta(prev);
+    merged.attached = typeof line.attached === 'boolean' ? line.attached : prev.attached;
+    if (next.hsWindow) merged.hsWindow = next.hsWindow;
+    return merged;
+  }
+  if (!next.hsWindow && prev.hsWindow) next.hsWindow = prev.hsWindow;
+  return next;
 }
 
 /** 解析 Firestone 风格 slots：[{cardId,count}]；对象缺失返回 undefined（未读到）。 */
@@ -495,6 +697,8 @@ export function lineToMemState(line: SidecarLine): MemReaderState {
   }
   const races = parseMemRaceInts(line.bgRaces);
   if (races.length) st.bgRaces = races;
+  const hsWindow = parseSidecarHsWindow(line.hsWindow);
+  if (hsWindow) st.hsWindow = hsWindow;
   return st;
 }
 
@@ -748,6 +952,9 @@ export class MemoryReaderService {
   /** 侧车报告 offsets-suspect 后置位；任一关键字段恢复或子进程更替后清除 */
   private offsetsSuspect = false;
   private warnedOffsetsSuspect = false;
+  /** 协议 v2 §4：hsWindow 给了但范围校验不过而被整字段丢弃的次数（跨子进程累计，诊断用） */
+  private hsWindowRejects = 0;
+  private warnedHsWindowReject = false;
   private restartCount = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionalStop = false;
@@ -799,6 +1006,11 @@ export class MemoryReaderService {
   /** 因超过单行上限而被丢弃的 stdout 行数（诊断/测试用） */
   get overlongLineDrops(): number {
     return this.overlongDrops;
+  }
+
+  /** hsWindow 因非法被整字段丢弃的次数（协议 v2 §4 的 diag 口径） */
+  get hsWindowRejectCount(): number {
+    return this.hsWindowRejects;
   }
 
   /** 按设置启用/禁用 */
@@ -1059,7 +1271,10 @@ export class MemoryReaderService {
       this.state = this.withMeta(this.state);
       return;
     }
-    const next = lineToMemState(parsed);
+    if (parsed.hsWindow !== undefined && !parseSidecarHsWindow(parsed.hsWindow)) {
+      this.noteHsWindowReject();
+    }
+    const next = mergeSidecarFrame(this.state, parsed);
     if (parsed.diag === DIAG_OFFSETS_SUSPECT) {
       this.offsetsSuspect = true;
       if (!this.warnedOffsetsSuspect) {
@@ -1087,6 +1302,16 @@ export class MemoryReaderService {
     }
     if (this.offsetsSuspect) out.offsetsSuspect = true;
     return out;
+  }
+
+  /** 非法 hsWindow：整字段丢弃后只记数 + 首次告警，绝不影响其余字段与跟窗降级路径 */
+  private noteHsWindowReject(): void {
+    this.hsWindowRejects += 1;
+    if (this.warnedHsWindowReject) return;
+    this.warnedHsWindowReject = true;
+    console.warn(
+      `[memoryReader] 侧车 hsWindow 范围校验未通过，已整字段丢弃（累计 ${this.hsWindowRejects} 次）`,
+    );
   }
 
   private noteOverlongLine(): void {

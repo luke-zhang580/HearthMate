@@ -1,4 +1,6 @@
 /** overlay / 剪贴板轮询策略，无 electron 依赖。 */
+import type { SidecarHsWindow } from './memoryReader';
+import type { DipRect, HsWindowVM } from './types';
 
 export function clipboardPollIntervalMs(hiddenToTray: boolean, hsRunning: boolean): number {
   if (hiddenToTray && !hsRunning) return 8000;
@@ -51,11 +53,128 @@ export function overlayShouldShow(opts: {
   sceneGameplay: boolean;
   /** LoadingScreen DRAFT 或内存侧车读到三张候选 */
   arenaDrafting?: boolean;
+  /**
+   * 炉石是否在前台（侧车协议 v2 §3）。**undefined = 未知**（老侧车 / 侧车关闭 / 窗口没找到），
+   * 未知时一律不因失焦隐藏——宁可多显示也不要因为读不到状态把悬浮层整层吞掉（O1 fail-open）。
+   */
+  hsForeground?: boolean;
+  /** 炉石是否最小化；未知同上 */
+  hsMinimized?: boolean;
+  /** 设置项 overlayHideWhenUnfocused */
+  hideWhenUnfocused?: boolean;
+  /** 主播模式：遮罩必须常驻，不随失焦消失 */
+  streamerMode?: boolean;
 }): boolean {
   if (!opts.overlayEnabled) return false;
   if (opts.overlayPreview) return true;
   if (opts.hideWhenHsExited) return false;
-  return opts.inGame || opts.sceneGameplay || !!opts.arenaDrafting;
+  if (!(opts.inGame || opts.sceneGameplay || !!opts.arenaDrafting)) return false;
+  // 最小化：游戏画面根本不在屏幕上，盖着的只会是别的窗口，与设置项无关
+  if (opts.hsMinimized === true) return false;
+  if (opts.streamerMode) return true;
+  if (opts.hideWhenUnfocused && opts.hsForeground === false) return false;
+  return true;
+}
+
+/* ────────────────── 侧车跟窗（协议 v2 §4 / M2 / O1-O4） ────────────────── */
+
+/** 悬浮层跟窗的最小客户区（DIP）：比这更小多半是登录/加载期的过渡窗口，宁可回落按显示器 */
+export const HS_WINDOW_MIN_FOLLOW_SIDE = 200;
+
+/**
+ * 跟窗快照的新鲜度（ms）。侧车每 150 ms 采样、变化才发，再加进程卡顿余量取 15 s：
+ * 超期即当作「读不到窗口」回落按显示器逻辑，而不是一直贴在一个早就不存在的矩形上。
+ */
+export const HS_WINDOW_STALE_MS = 15_000;
+
+export function hsWindowFresh(
+  vm: { updatedAt: number } | undefined,
+  now: number,
+  ttlMs = HS_WINDOW_STALE_MS,
+): boolean {
+  return !!vm && now - vm.updatedAt < ttlMs;
+}
+
+/**
+ * 内容指纹：侧车帧带自增 `ts`，直接比对对象会让 updatedAt 每帧变化 → state 指纹每帧变 → 广播风暴。
+ * 只把真正影响显隐与几何的字段入纹。
+ */
+export function hsWindowFingerprint(raw: SidecarHsWindow | undefined): string {
+  if (!raw) return '';
+  if (!raw.present) return 'absent';
+  const c = raw.client;
+  const m = raw.monitor;
+  return [
+    c ? `${c.x},${c.y},${c.w},${c.h}` : '',
+    m ? `${m.workX},${m.workY},${m.workW},${m.workH}` : '',
+    raw.foreground === undefined ? '?' : raw.foreground ? 'fg' : 'bg',
+    raw.minimized === undefined ? '?' : raw.minimized ? 'min' : 'norm',
+    raw.mode ?? '?',
+    raw.dpi ?? '?',
+  ].join('|');
+}
+
+/**
+ * 侧车快照（物理像素）→ AppState.hs.hsWindow（DIP）。
+ * `toDip` 由调用方注入（生产是 Electron `screen.screenToDipRect`，非 Windows 与测试用恒等），
+ * 本函数因此不依赖 electron，可直接单测。
+ */
+export function hsWindowToVM(
+  raw: SidecarHsWindow | undefined,
+  toDip: (rect: DipRect) => DipRect,
+  now: number,
+): HsWindowVM | undefined {
+  if (!raw?.present || !raw.client) return undefined;
+  if (raw.client.w <= 0 || raw.client.h <= 0) return undefined;
+  const client = toDip({
+    x: raw.client.x,
+    y: raw.client.y,
+    width: raw.client.w,
+    height: raw.client.h,
+  });
+  const vm: HsWindowVM = { client, updatedAt: now };
+  if (raw.monitor) {
+    vm.monitorWork = toDip({
+      x: raw.monitor.workX,
+      y: raw.monitor.workY,
+      width: raw.monitor.workW,
+      height: raw.monitor.workH,
+    });
+  }
+  if (raw.foreground !== undefined) vm.foreground = raw.foreground;
+  if (raw.minimized !== undefined) vm.minimized = raw.minimized;
+  if (raw.mode !== undefined) vm.mode = raw.mode;
+  if (raw.dpi !== undefined) vm.dpi = raw.dpi;
+  return vm;
+}
+
+/**
+ * 全屏透明窗的目标矩形：能跟窗就贴炉石客户区（O2/O3——舞台按客户区算，任务栏不再啃掉 40px），
+ * 否则回落到显示器工作区（侧车关闭 / present=false / 快照过期 / 客户区过小）。
+ */
+export function overlayTargetBounds(opts: {
+  hsWindow?: HsWindowVM;
+  fallbackWorkArea: DipRect;
+  now: number;
+  staleMs?: number;
+  minSide?: number;
+}): DipRect {
+  const vm = opts.hsWindow;
+  const minSide = opts.minSide ?? HS_WINDOW_MIN_FOLLOW_SIDE;
+  if (
+    hsWindowFresh(vm, opts.now, opts.staleMs) &&
+    vm &&
+    vm.client.width >= minSide &&
+    vm.client.height >= minSide
+  ) {
+    return vm.client;
+  }
+  return opts.fallbackWorkArea;
+}
+
+/** 独占全屏：Electron 置顶窗画不上去，状态页据此提示改无边框窗口（O4） */
+export function hsWindowExclusiveFullscreen(vm: HsWindowVM | undefined): boolean {
+  return vm?.mode === 'fullscreen';
 }
 
 /** 仅本地 file:// 页面允许写入已净化剪贴板；其它权限一律拒绝 */
