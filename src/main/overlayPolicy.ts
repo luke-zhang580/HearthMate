@@ -315,6 +315,65 @@ export function overlayHotkeyAccel(raw: string | undefined | null): string {
   return raw?.trim() ?? '';
 }
 
+/* ────────────────── 热键组（O5）：主进程 → 悬浮层推送 ────────────────── */
+
+export const OVERLAY_HOTKEY_CHANNEL = 'overlay-hotkey';
+
+export type OverlayHotkeyAction = 'toggle-lock' | 'toggle-panel' | 'next-deck';
+
+export interface OverlayHotkeyPayload {
+  action: OverlayHotkeyAction;
+  panel?: ExtraPanel;
+}
+
+/**
+ * 热键设置键 → 动作。
+ * toggle-lock 与 next-deck 的**权威动作在主进程**（改设置 / 换卡组），推送只是让悬浮层
+ * 能就地给一句反馈；toggle-panel 纯粹是渲染层的显隐，主进程只转发。
+ */
+export const OVERLAY_HOTKEY_BINDINGS: readonly {
+  setting:
+    | 'hotkeyToggleLock'
+    | 'hotkeyPanelDeck'
+    | 'hotkeyPanelOpp'
+    | 'hotkeyPanelBg'
+    | 'hotkeyPanelArena'
+    | 'hotkeyNextDeck';
+  payload: OverlayHotkeyPayload;
+}[] = [
+  { setting: 'hotkeyToggleLock', payload: { action: 'toggle-lock' } },
+  { setting: 'hotkeyPanelDeck', payload: { action: 'toggle-panel', panel: 'deck' } },
+  { setting: 'hotkeyPanelOpp', payload: { action: 'toggle-panel', panel: 'opp' } },
+  { setting: 'hotkeyPanelBg', payload: { action: 'toggle-panel', panel: 'bg' } },
+  { setting: 'hotkeyPanelArena', payload: { action: 'toggle-panel', panel: 'arena' } },
+  { setting: 'hotkeyNextDeck', payload: { action: 'next-deck' } },
+];
+
+/**
+ * 渲染层侧的入参校验（preload-overlay 内联同一口径）：推送通道虽然只来自主进程，
+ * 但 overlay.ts 拿到的 payload 仍要过一道形状检查，免得一个笔误把 panel 名当选择器用。
+ */
+export function parseOverlayHotkeyPayload(raw: unknown): OverlayHotkeyPayload | null {
+  const o = raw as { action?: unknown; panel?: unknown } | null;
+  const action = o?.action;
+  if (action !== 'toggle-lock' && action !== 'toggle-panel' && action !== 'next-deck') return null;
+  if (action !== 'toggle-panel') return { action };
+  const panel = o?.panel;
+  if (typeof panel !== 'string' || !(EXTRA_PANELS as readonly string[]).includes(panel))
+    return null;
+  return { action, panel: panel as ExtraPanel };
+}
+
+/** 卡组库里的下一套：当前不在库里（或库为空）时回到第一套 */
+export function nextDeckCode(
+  decks: readonly { code: string }[],
+  currentCode: string | undefined,
+): string | undefined {
+  if (!decks.length) return undefined;
+  const idx = decks.findIndex((d) => d.code === currentCode);
+  return decks[(idx + 1) % decks.length]?.code;
+}
+
 export function hasActiveTimer<T>(timer: T | null | undefined): timer is T {
   return timer != null;
 }

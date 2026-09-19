@@ -3491,11 +3491,129 @@
                     type="text"
                     id="set-hotkey"
                     data-setting="hotkeyToggleOverlay"
+                    data-hotkey-capture
                     spellcheck="false"
                     readonly
                     placeholder="Alt+H"
                   />
-                  <button type="button" id="btn-hotkey-clear" class="btn ghost">
+                  <button
+                    type="button"
+                    id="btn-hotkey-clear"
+                    data-hotkey-clear="set-hotkey"
+                    class="btn ghost"
+                  >
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyLock"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-lock"
+                    data-setting="hotkeyToggleLock"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-lock">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelDeck"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-deck"
+                    data-setting="hotkeyPanelDeck"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-panel-deck">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelOpp"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-opp"
+                    data-setting="hotkeyPanelOpp"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-panel-opp">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelBg"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-bg"
+                    data-setting="hotkeyPanelBg"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-panel-bg">
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyPanelArena"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-panel-arena"
+                    data-setting="hotkeyPanelArena"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button
+                    type="button"
+                    class="btn ghost"
+                    data-hotkey-clear="set-hotkey-panel-arena"
+                  >
+                    <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
+                    ><span data-i18n="settings.hotkeyClear"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col dep dep-overlay">
+                <span class="lbl" data-i18n="settings.hotkeyNextDeck"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-hotkey-next-deck"
+                    data-setting="hotkeyNextDeck"
+                    data-hotkey-capture
+                    spellcheck="false"
+                    readonly
+                  />
+                  <button type="button" class="btn ghost" data-hotkey-clear="set-hotkey-next-deck">
                     <svg class="ic" aria-hidden="true"><use href="#i-close"></use></svg
                     ><span data-i18n="settings.hotkeyClear"></span>
                   </button>
@@ -3769,6 +3887,19 @@
                     ><input type="checkbox" id="set-tray" data-setting="minimizeToTray" /><span
                       class="switch-knob"
                     ></span
+                  ></span>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row dep dep-tray">
+                <span class="lbl" data-i18n="settings.startMinimized"></span>
+                <span class="hnt" data-i18n="settings.startMinimizedHint"></span>
+                <span class="ctl">
+                  <span class="switch"
+                    ><input
+                      type="checkbox"
+                      id="set-start-minimized"
+                      data-setting="startMinimized" /><span class="switch-knob"></span
                   ></span>
                 </span>
                 <span class="save-dot"></span>

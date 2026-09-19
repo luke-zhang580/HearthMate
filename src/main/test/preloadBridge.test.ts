@@ -191,13 +191,14 @@ test('preload-overlay：全部键都被过滤掉时不发 IPC，直接 resolve u
   assert.deepEqual(b.invokes, [], '空补丁不得触发一次 set-setting');
 });
 
-test('preload-overlay：暴露面就是 overlay.ts 用到的 11 个成员，特权 API 不下发悬浮层', () => {
+test('preload-overlay：暴露面就是 overlay.ts 用到的 12 个成员，特权 API 不下发悬浮层', () => {
   const b = loadPreload('../preload-overlay');
   assert.deepEqual(Object.keys(b.api).sort(), [
     'focusMain',
     'getCardDetails',
     'getState',
     'notifyMain',
+    'onOverlayHotkey',
     'onState',
     'overlayHintShown',
     'overlaySetIgnore',

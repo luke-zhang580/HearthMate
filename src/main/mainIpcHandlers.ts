@@ -74,7 +74,9 @@ import {
   SETTINGS_TWITCH_SYNC_KEYS,
   SETTINGS_HTTP_OVERLAY_SYNC_KEYS,
   SETTINGS_CLOUD_SYNC_KEYS,
+  SETTINGS_HOTKEY_KEYS,
   SETTINGS_PROXY_SYNC_KEYS,
+  SETTINGS_TRAY_MENU_KEYS,
 } from './settingsSchema';
 import {
   parseArenaModePayload,
@@ -207,6 +209,8 @@ export interface MainIpcHost {
   createTray(): void;
   registerOverlayHotkey(): void;
   syncTray(): void;
+  /** 托盘菜单勾选态（悬浮层 / 锁定穿透）随设置刷新 */
+  syncTrayMenu(): void;
   applyAutoLaunch(): void;
   syncClipboardWatch(): void;
   scheduleUpdateCheck(): void;
@@ -343,8 +347,14 @@ function registerCoreIpc(host: MainIpcHost): void {
         },
       ]);
     }
-    if (settingsPatchHotkeyChanged(patch, prevHotkey)) {
+    if (
+      settingsPatchHotkeyChanged(patch, prevHotkey) ||
+      settingsPatchHasAny(patch, SETTINGS_HOTKEY_KEYS)
+    ) {
       steps.push(['registerOverlayHotkey', () => host.registerOverlayHotkey()]);
+    }
+    if (settingsPatchHasAny(patch, SETTINGS_TRAY_MENU_KEYS)) {
+      steps.push(['syncTrayMenu', () => host.syncTrayMenu()]);
     }
     if (settingsPatchHasKey(patch, 'minimizeToTray'))
       steps.push(['syncTray', () => host.syncTray()]);

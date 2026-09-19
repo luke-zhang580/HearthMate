@@ -36,6 +36,9 @@ import {
   overlayIgnoreMouseOpts,
   overlaySceneFlags,
   overlayShouldShow as overlayShouldShowPolicy,
+  windowContentsSendable,
+  OVERLAY_HOTKEY_CHANNEL,
+  type OverlayHotkeyPayload,
   hsWindowFingerprint,
   hsWindowToVM,
   overlayTargetBounds,
@@ -62,6 +65,8 @@ export interface MainWindowsHooks {
   hsProcessRunning(): boolean;
   /** 侧车最近一帧的炉石窗口快照（物理像素）；未启用 / 读不到时 undefined */
   hsWindow(): SidecarHsWindow | undefined;
+  /** 启动时是否直接最小化到托盘（startMinimized 且有托盘） */
+  startHidden(): boolean;
   isQuitting(): boolean;
   registerIpcSenderRole(win: BrowserWindow, role: IpcRole): void;
   attachRendererSync(win: BrowserWindow): void;
@@ -410,7 +415,8 @@ export function createMainWindow(): void {
   );
   h().attachRendererSync(mainWin);
   mainWin.once('ready-to-show', () => {
-    if (!smoke) mainWin?.show();
+    // 「启动时最小化到托盘」：没有托盘就必须照常显示，否则应用等于没启动
+    if (!smoke && !h().startHidden()) mainWin?.show();
   });
   mainWin.on('show', () => {
     if (h().settings().clipboardWatch) h().pollClipboard();
@@ -704,6 +710,21 @@ export function syncExtraWindows(): void {
     }
   }
   updateOverlayVisibility();
+}
+
+/**
+ * 把热键事件推给悬浮层与独立面板（O5）。
+ * 主窗不在收件人里：它自己有完整界面，用不着热键事件。
+ */
+export function sendOverlayHotkey(payload: OverlayHotkeyPayload): void {
+  for (const win of [overlayWin, ...extraWindowsList()]) {
+    if (!windowContentsSendable(win)) continue;
+    try {
+      win.webContents.send(OVERLAY_HOTKEY_CHANNEL, payload);
+    } catch (err) {
+      console.warn('[hotkey] push failed', err instanceof Error ? err.message : err);
+    }
+  }
 }
 
 export function extraDeckWindowReady(): boolean {

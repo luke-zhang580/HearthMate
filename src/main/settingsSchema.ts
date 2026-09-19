@@ -78,6 +78,13 @@ export const SETTING_SCHEMA = {
   overlayHideWhenUnfocused: 'bool',
   notifyTurnFlash: 'bool',
   hotkeyToggleOverlay: 'str',
+  hotkeyToggleLock: 'str',
+  hotkeyPanelDeck: 'str',
+  hotkeyPanelOpp: 'str',
+  hotkeyPanelBg: 'str',
+  hotkeyPanelArena: 'str',
+  hotkeyNextDeck: 'str',
+  startMinimized: 'bool',
   minimizeToTray: 'bool',
   autoLaunch: 'bool',
   clipboardWatch: 'bool',
@@ -516,6 +523,20 @@ export function settingsPatchIsGeometryOnly(patch: Partial<AppSettings>): boolea
       k.startsWith('overlayPos') || k.startsWith('overlaySize') || /^extraWin.*Bounds$/.test(k),
   );
 }
+
+/** 托盘菜单里有勾选态的键（Electron Menu 不可变，改一项要整表重建） */
+export const SETTINGS_TRAY_MENU_KEYS = ['overlayEnabled', 'clickThroughLocked', 'lang'] as const;
+
+/** 任一热键改动都要整组重注册（globalShortcut.unregisterAll 后重来） */
+export const SETTINGS_HOTKEY_KEYS = [
+  'hotkeyToggleOverlay',
+  'hotkeyToggleLock',
+  'hotkeyPanelDeck',
+  'hotkeyPanelOpp',
+  'hotkeyPanelBg',
+  'hotkeyPanelArena',
+  'hotkeyNextDeck',
+] as const;
 
 /** 代理设置改动后必须重配 session（否则要重启才生效） */
 export const SETTINGS_PROXY_SYNC_KEYS = ['proxyMode', 'proxyUrl'] as const;

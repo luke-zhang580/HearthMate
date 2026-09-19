@@ -82,7 +82,16 @@ export function defaultSettings(osLocale: string): AppSettings {
     overlayHideWhenUnfocused: true,
     notifyTurnFlash: true,
     hotkeyToggleOverlay: 'Alt+H',
+    /* 热键组（O5）：除整层开关外默认全空——全局热键会抢占系统按键，必须用户自己挑 */
+    hotkeyToggleLock: '',
+    hotkeyPanelDeck: '',
+    hotkeyPanelOpp: '',
+    hotkeyPanelBg: '',
+    hotkeyPanelArena: '',
+    hotkeyNextDeck: '',
     minimizeToTray: false,
+    /** 启动时直接最小化到托盘（仅在 minimizeToTray 开启时有意义） */
+    startMinimized: false,
     autoLaunch: false,
     clipboardWatch: false,
     checkUpdates: false,

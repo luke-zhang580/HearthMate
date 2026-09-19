@@ -89,6 +89,7 @@ mainWindows.initMainWindows({
   arenaDraftMode: () => undefined,
   hsProcessRunning: () => true,
   hsWindow: () => hsWindowRaw,
+  startHidden: () => false,
   isQuitting: () => false,
   registerIpcSenderRole: () => undefined,
   attachRendererSync: () => undefined,

@@ -1154,8 +1154,19 @@ export interface AppSettings {
   notifyTurnFlash: boolean;
   /** 切换悬浮层的全局热键；空字符串=禁用 */
   hotkeyToggleOverlay: string;
+  /** 锁定 / 解锁鼠标穿透（O5）；空字符串=禁用 */
+  hotkeyToggleLock: string;
+  /** 逐面板显隐（O5）：我方卡组 / 对手 / 战棋 / 竞技场；空字符串=禁用 */
+  hotkeyPanelDeck: string;
+  hotkeyPanelOpp: string;
+  hotkeyPanelBg: string;
+  hotkeyPanelArena: string;
+  /** 切换到卡组库里的下一套卡组；空字符串=禁用 */
+  hotkeyNextDeck: string;
   /** 关闭主窗口时最小化到托盘而非退出 */
   minimizeToTray: boolean;
+  /** 启动时直接最小化到托盘（需同时开启 minimizeToTray） */
+  startMinimized: boolean;
   /** 开机自启 */
   autoLaunch: boolean;
   /** 监听剪贴板中的卡组码 */

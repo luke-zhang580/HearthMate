@@ -92,6 +92,7 @@ import {
   createTray,
   destroyTray,
   syncTray,
+  syncTrayMenu,
   applyAutoLaunch,
   pollClipboard,
   syncClipboardWatch,
@@ -904,6 +905,7 @@ function registerIpc(): void {
     createTray,
     registerOverlayHotkey,
     syncTray,
+    syncTrayMenu,
     applyAutoLaunch,
     syncClipboardWatch,
     scheduleUpdateCheck,
@@ -939,6 +941,8 @@ function onAppReady(): void {
     // 侧车关闭 / 设置关掉时返回 undefined：跟窗与失焦隐藏自动回落到按显示器逻辑
     hsWindow: () =>
       appCtx.settings.all.memoryReaderEnabled ? appCtx.memoryReader?.current.hsWindow : undefined,
+    // 没有托盘时绝不隐藏启动：那等于应用打开了却什么都看不见
+    startHidden: () => appCtx.settings.all.startMinimized && appCtx.settings.all.minimizeToTray,
     isQuitting: () => appCtx.isQuitting,
     registerIpcSenderRole,
     attachRendererSync,

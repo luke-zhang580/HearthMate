@@ -13,13 +13,17 @@ import {
 import { fetchJsonLimited } from './fetchSafe';
 import { clipboardDeckIfChanged, clipboardDeckShouldNotify } from './deckstring';
 import { autoLaunchLoginSettings, autoLaunchNeedsWrite } from './settingsSchema';
-import { mainWin } from './mainWindows';
+import { applyOverlayIgnore, mainWin, seedOverlayIgnoring, sendOverlayHotkey } from './mainWindows';
+import { trayIconDataUrl } from './trayIcon';
 import {
   clipboardPollIntervalMs,
   clipboardHiddenToTray,
   instancePresent,
   trayDisabledShouldRevealMain,
   overlayHotkeyAccel,
+  overlayIgnoringForceRefreshSeed,
+  nextDeckCode,
+  OVERLAY_HOTKEY_BINDINGS,
   hasActiveTimer,
   windowIsOpen,
   settingEnabled,
@@ -27,9 +31,8 @@ import {
   updateCheckShouldSchedule,
 } from './overlayPolicy';
 
-/** 16×16 金色方块托盘图标（内联 dataURL，避免依赖额外资源文件） */
-const TRAY_ICON_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR42mO4sj7rPyWYYdSAUQNGDRguBgAAnxHsH5bn4tsAAAAASUVORK5CYII=';
+/** 托盘图标尺寸：Windows 托盘按 DPI 取 16/20/24/32，给 32 让系统自己缩 */
+const TRAY_ICON_SIZE = 32;
 
 export interface MainShellHost {
   ctx: AppContext;
@@ -46,37 +49,77 @@ export function initMainShell(h: MainShellHost): void {
   host = h;
 }
 
+/**
+ * 注册全部全局热键（O5）：整层开关 + 锁定穿透 + 逐面板显隐 + 切换下一套卡组。
+ *
+ * 失败（被别的程序占用）只记第一个失败的加速键给状态页，其余照常注册——
+ * 一个键被占用不该把整组热键都废掉。
+ */
 export function registerOverlayHotkey(): void {
   try {
     globalShortcut.unregisterAll();
   } catch {
     /* ignore */
   }
-  const accel = overlayHotkeyAccel(host.ctx.settings.all.hotkeyToggleOverlay);
-  if (!accel) {
-    setHotkeyRegisterError(undefined);
+  let firstFailed: string | undefined;
+  const register = (raw: string | undefined, run: () => void): void => {
+    const accel = overlayHotkeyAccel(raw);
+    if (!accel) return;
+    try {
+      const ok = globalShortcut.register(accel, () => {
+        try {
+          run();
+        } catch (err) {
+          // settings 读失败拒写会抛；未捕获会打穿主进程
+          console.warn('[hotkey] action failed', accel, err);
+        }
+      });
+      if (ok) return;
+      console.warn('[hotkey] register failed:', accel);
+    } catch (err) {
+      console.warn('[hotkey] register error:', accel, err);
+    }
+    firstFailed ??= accel;
+  };
+
+  const s = host.ctx.settings.all;
+  register(s.hotkeyToggleOverlay, () => {
+    host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
+    syncTrayMenu();
+    host.broadcast();
+  });
+  for (const binding of OVERLAY_HOTKEY_BINDINGS) {
+    register(s[binding.setting], () => {
+      if (binding.payload.action === 'toggle-lock') toggleClickThroughLock();
+      else if (binding.payload.action === 'next-deck') switchToNextDeck();
+      sendOverlayHotkey(binding.payload);
+    });
+  }
+  setHotkeyRegisterError(firstFailed);
+}
+
+/** 锁定 / 解锁鼠标穿透（O5）：权威动作在主进程，改设置后立即应用到悬浮层 */
+export function toggleClickThroughLock(): void {
+  const locked = !host.ctx.settings.all.clickThroughLocked;
+  host.ctx.settings.set({ clickThroughLocked: locked });
+  // 与 set-setting 同口径：先把 ignoring 置成与目标相反，applyOverlayIgnore 才会真的下发
+  seedOverlayIgnoring(overlayIgnoringForceRefreshSeed(locked));
+  applyOverlayIgnore(true);
+  syncTrayMenu();
+  host.broadcast();
+}
+
+/** 切换到卡组库里的下一套（O5）；库为空时什么也不做 */
+export function switchToNextDeck(): void {
+  const decks = host.ctx.deckLib?.list() ?? [];
+  const code = nextDeckCode(decks, host.ctx.tracker?.deckVM()?.code);
+  if (!code) return;
+  const err = host.ctx.tracker.importDeck(code);
+  if (err) {
+    console.warn('[hotkey] next deck import failed:', err);
     return;
   }
-  try {
-    const ok = globalShortcut.register(accel, () => {
-      try {
-        host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
-        host.broadcast();
-      } catch (err) {
-        // settings 读失败拒写会抛；未捕获会打穿主进程
-        console.warn('[hotkey] toggle overlay', err);
-      }
-    });
-    if (!ok) {
-      console.warn('[hotkey] register failed:', accel);
-      setHotkeyRegisterError(accel);
-    } else {
-      setHotkeyRegisterError(undefined);
-    }
-  } catch (err) {
-    console.warn('[hotkey] register error:', accel, err);
-    setHotkeyRegisterError(accel);
-  }
+  host.broadcast();
 }
 
 /** 状态页透出（D4）：仅在值变化时广播，避免设置保存路径上的重复推送 */
@@ -95,15 +138,53 @@ export function showMainWindow(): void {
 
 export function createTray(): void {
   if (instancePresent(host.ctx.tray)) return;
-  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  const icon = nativeImage.createFromDataURL(trayIconDataUrl(TRAY_ICON_SIZE));
   host.ctx.tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
   host.ctx.tray.setToolTip('HearthMate');
-  host.ctx.tray.setContextMenu(
+  syncTrayMenu();
+  host.ctx.tray.on('double-click', () => showMainWindow());
+}
+
+/**
+ * 托盘菜单：显示主窗口 / 悬浮层开关 / 锁定穿透 / 退出。
+ * 两个勾选项要跟设置走，所以每次相关设置变化都要重建一次菜单
+ *（Electron 的 Menu 是不可变模板，改不了单项状态）。
+ */
+export function syncTrayMenu(): void {
+  const tray = host.ctx.tray;
+  if (!instancePresent(tray)) return;
+  const s = host.ctx.settings.all;
+  tray.setContextMenu(
     Menu.buildFromTemplate([
+      { label: host.ctx.i18n.t('tray.show'), click: () => showMainWindow() },
+      { type: 'separator' },
       {
-        label: host.ctx.i18n.t('tray.show'),
-        click: () => showMainWindow(),
+        label: host.ctx.i18n.t('tray.overlay'),
+        type: 'checkbox',
+        checked: !!s.overlayEnabled,
+        click: () => {
+          try {
+            host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
+            syncTrayMenu();
+            host.broadcast();
+          } catch (err) {
+            console.warn('[tray] toggle overlay', err);
+          }
+        },
       },
+      {
+        label: host.ctx.i18n.t('tray.lockClickThrough'),
+        type: 'checkbox',
+        checked: !!s.clickThroughLocked,
+        click: () => {
+          try {
+            toggleClickThroughLock();
+          } catch (err) {
+            console.warn('[tray] toggle lock', err);
+          }
+        },
+      },
+      { type: 'separator' },
       {
         label: host.ctx.i18n.t('tray.quit'),
         click: () => {
@@ -113,7 +194,6 @@ export function createTray(): void {
       },
     ]),
   );
-  host.ctx.tray.on('double-click', () => showMainWindow());
 }
 
 export function destroyTray(): void {
@@ -125,6 +205,8 @@ export function destroyTray(): void {
 export function syncTray(): void {
   if (host.ctx.settings.all.minimizeToTray) {
     createTray();
+    // 已存在托盘时 createTray 直接返回，勾选态仍要刷新
+    syncTrayMenu();
   } else {
     destroyTray();
     if (trayDisabledShouldRevealMain(windowIsOpen(mainWin), !!mainWin?.isVisible(), host.smoke)) {

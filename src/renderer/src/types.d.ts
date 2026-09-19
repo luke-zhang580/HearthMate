@@ -353,6 +353,13 @@ interface OverlayApi {
   notifyMain(kind: string, key: string): Promise<{ ok: boolean; error?: string | null }>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
+  /**
+   * 全局热键事件（O5，WP-A 推送）：`toggle-lock` / `next-deck` 的权威动作已在主进程完成，
+   * 悬浮层只需就地反馈；`toggle-panel` 是纯渲染层的显隐。返回 unsubscribe。
+   */
+  onOverlayHotkey(
+    cb: (payload: { action: 'toggle-lock' | 'toggle-panel' | 'next-deck'; panel?: string }) => void,
+  ): () => void;
   /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */
   simulateBgBattle(payload: {
     mine: SimPayloadMinion[];
