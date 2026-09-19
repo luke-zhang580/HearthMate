@@ -8,7 +8,9 @@
 //! | --- | --- | --- |
 //! | [`time`] | `hs/logTime.ts` | `RE_LOG_LINE`、日内毫秒 / ticks、锚定折叠、[`time::LogDayCursor`] |
 //! | [`power`] | `hs/powerLog.ts` | [`power::PowerLogParser`]：实体 Map + 标签状态机 → [`crate::events::PowerEvent`] |
-//! | `decks` / `arena` / `loading` | 同名 TS 模块 | 待填（本波次） |
+//! | [`decks`] | `hs/decksLog.ts` | [`decks::DecksLogParser`]：排队 / 编辑 / 收藏列表三类卡组块 |
+//! | [`arena`] | `hs/arenaLog.ts` | [`arena::ArenaLogParser`]：轮抽事件 + 多日前向推进的时间锚 |
+//! | [`loading`] | `hs/loadingScreen.ts` | [`loading::LoadingScreenParser`]：`currMode` 场景跟踪 |
 //! | `tail` / `config` | `hs/logWatcher.ts` / `hs/logConfig.ts` 的纯算法 | 待填（本波次） |
 //!
 //! # 取舍
@@ -38,5 +40,8 @@
 //! 3. 除以上两条外，**无**其它已知差异：事件形状、发出时机与顺序逐行对照 TS 翻译，
 //!    由 `crates/hm-golden/tests/power_events.rs` 的 421 例逐事件对拍锁住。
 
+pub mod arena;
+pub mod decks;
+pub mod loading;
 pub mod power;
 pub mod time;
