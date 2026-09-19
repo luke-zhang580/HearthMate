@@ -218,7 +218,6 @@ pub fn deck_lib_delete(window: Window, ctx: State<'_, AppContext>, id: Option<Va
         Ok(removed) => reply::ok_flag(removed),
         Err(e) => reply::err(&decklib_error_code(&e)),
     }
-
 }
 
 /// 通道 `deck-lib-save-current`：把当前追踪到的卡组存进库。
@@ -263,7 +262,6 @@ pub fn deck_lib_save_current(window: Window, ctx: State<'_, AppContext>) -> Valu
         Ok(_) => reply::ok(),
         Err(e) => reply::err(&decklib_error_code(&e)),
     }
-
 }
 
 /// 通道 `encode-deck`：组卡器把草稿编成卡组码。

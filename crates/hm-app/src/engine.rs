@@ -232,11 +232,11 @@ pub struct Engine {
     catchup: Option<CatchupVM>,
     /// 内存读取快照（`hs.memReader`）。
     mem: Option<MemReaderVM>,
-    /// 内存读到的竞技场牌集，等 W2-data 取走。
-    mem_arena_deck: Option<serde_json::Value>,
-    /// Arena.log 事件，等 W2-data 取走。
-    arena_events: Vec<ArenaEvent>,
-    /// Decks.log 解析出的卡组块，等 W2-data 取走（竞技场开局码绑定）。
+    /// 内存读到的竞技场牌集，等 [`crate::app::drain_engine`] 取走。
+    mem_arena_deck: Option<hm_memory::protocol::ArenaDraft>,
+    /// Arena.log 事件与它的 `catchup` 旗标，等 [`crate::app::drain_engine`] 取走。
+    arena_events: Vec<(ArenaEvent, bool)>,
+    /// Decks.log 解析出的卡组块，等 [`crate::app::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
     /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
     arena_draft_mode: Option<String>,
@@ -247,6 +247,20 @@ pub struct Engine {
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
+}
+
+/// 引擎一拍的产出（[`Engine::drain`]）。投进数据层的那一步是
+/// [`crate::app::deliver_drain`]，在 `Ctx` 锁**之外**做。
+#[derive(Debug, Default)]
+pub struct EngineDrain {
+    /// 待落库的战绩与各自的 `catchup` 旗标。
+    pub matches: Vec<(MatchRecord, bool)>,
+    /// `Arena.log` 事件与各自的 `catchup` 旗标。
+    pub arena_events: Vec<(ArenaEvent, bool)>,
+    /// `Decks.log` 的卡组块（竞技场开局码绑定只认 `queue_kind == Arena`）。
+    pub deck_blocks: Vec<DeckBlock>,
+    /// 内存侧车读到的竞技场牌集。
+    pub memory_deck: Option<hm_memory::protocol::ArenaDraft>,
 }
 
 /// [`Engine::set_session_rows`] 的入参（`SessionMatchRow` 的 owned 版）。
@@ -348,6 +362,14 @@ impl Engine {
         self.tracker.settings = settings;
     }
 
+    /// 品质档案（TS `bootTracker` 里的 `new QualityStore(...)`）。
+    ///
+    /// 换掉 `hm_core` 的 `MemoryQualityStore` 占位，接
+    /// [`crate::stores::Stores::with_quality`] 那份落盘存储。
+    pub fn set_quality(&mut self, quality: Box<dyn hm_core::tracker::QualityStore>) {
+        self.tracker.quality = quality;
+    }
+
     /// 共享卡库句柄（命令层用）。
     #[must_use]
     pub fn cards(&self) -> Arc<hm_data::cards::CardsDb> {
@@ -426,7 +448,7 @@ impl Engine {
                 }
             }
         }
-        // W2-data: arena —— `Stores::bind_arena_queue_deck(deck_id, code)` 的入料
+        // `Stores::bind_arena_queue_deck(deck_id, code)` 的入料
         for b in blocks {
             if self.deck_blocks.len() >= ARENA_QUEUE_MAX {
                 self.deck_blocks.remove(0);
@@ -452,7 +474,8 @@ impl Engine {
         }
     }
 
-    /// Arena.log：解析出的事件攒着，W2-data 每拍 [`Engine::take_arena_events`] 取走。
+    /// Arena.log：解析出的事件攒着，[`crate::app::drain_engine`] 每拍
+    /// [`Engine::take_arena_events`] 取走投给 `Stores::on_arena_event`。
     pub fn feed_arena(&mut self, lines: &[String], catchup: bool, now_ms: i64) {
         for line in lines {
             for ev in self.arena.handle_line(line, catchup, now_ms) {
@@ -462,8 +485,7 @@ impl Engine {
                 if self.arena_events.len() >= ARENA_QUEUE_MAX {
                     self.arena_events.remove(0);
                 }
-                // W2-data: arena —— 投给 `hm_data::arena::ArenaStore::on_event`
-                self.arena_events.push(ev);
+                self.arena_events.push((ev, catchup));
             }
         }
     }
@@ -547,7 +569,7 @@ impl Engine {
         self.signals.changed.swap(false, Ordering::AcqRel)
     }
 
-    /// 取走待落库的战绩（W2-data: matches）。
+    /// 取走待落库的战绩（→ `Stores::on_match`）。
     pub fn take_matches(&mut self) -> Vec<(MatchRecord, bool)> {
         self.signals
             .matches
@@ -556,22 +578,33 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// 取走待消费的竞技场事件（W2-data: arena）。
-    pub fn take_arena_events(&mut self) -> Vec<ArenaEvent> {
+    /// 取走待消费的竞技场事件与各自的 `catchup` 旗标（→ `Stores::on_arena_event`）。
+    pub fn take_arena_events(&mut self) -> Vec<(ArenaEvent, bool)> {
         std::mem::take(&mut self.arena_events)
     }
 
-    /// 取走 Decks.log 解析出的卡组块（W2-data: arena —— 竞技场开局码绑定）。
+    /// 取走 Decks.log 解析出的卡组块（→ `Stores::bind_arena_queue_deck`）。
     pub fn take_deck_blocks(&mut self) -> Vec<DeckBlock> {
         std::mem::take(&mut self.deck_blocks)
     }
 
-    /// 取走内存读到的竞技场牌集快照（W2-data: arena-deck → `applyMemoryArenaDeck`）。
-    pub fn take_memory_arena_deck(&mut self) -> Option<serde_json::Value> {
+    /// 取走内存读到的竞技场牌集快照（→ `crate::memory::apply_memory_arena_deck`）。
+    pub fn take_memory_arena_deck(&mut self) -> Option<hm_memory::protocol::ArenaDraft> {
         self.mem_arena_deck.take()
     }
 
-    /// 当日战绩行（W2-data: session）。
+    /// 一拍的全部产出，一次取齐（[`crate::app::drain_engine`] 在 `Ctx` 锁内只做这一下）。
+    #[must_use]
+    pub fn drain(&mut self) -> EngineDrain {
+        EngineDrain {
+            matches: self.take_matches(),
+            arena_events: self.take_arena_events(),
+            deck_blocks: self.take_deck_blocks(),
+            memory_deck: self.take_memory_arena_deck(),
+        }
+    }
+
+    /// 当日战绩行（← `Stores::with_matches` 的今日切片）。
     pub fn set_session_rows(&mut self, rows: Vec<SessionRow>) {
         self.session_rows = rows;
         self.signals.changed.store(true, Ordering::Release);
@@ -613,7 +646,7 @@ impl Engine {
     pub fn set_mem_reader(
         &mut self,
         vm: Option<MemReaderVM>,
-        arena_deck: Option<serde_json::Value>,
+        arena_deck: Option<hm_memory::protocol::ArenaDraft>,
     ) {
         if arena_deck.is_some() {
             self.mem_arena_deck = arena_deck;
@@ -876,7 +909,8 @@ fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
 /// 扫描节拍：`postGameTimer`（10 s）与 `detachTimer`（3 s）都不需要毫秒级精度。
 pub const ENGINE_TIMER_TICK_MS: u64 = 250;
 
-/// 驱动 `fire_post_game_clear` / `detach_session` / 战绩重投的 tokio 任务。
+/// 驱动 `fire_post_game_clear` / `detach_session` 与落库链（[`crate::app::drain_engine`]）的
+/// tokio 任务。
 pub fn spawn_engine_timers(app: &tauri::AppHandle) {
     use tauri::Manager as _;
     let handle = app.clone();
@@ -892,20 +926,16 @@ pub fn spawn_engine_timers(app: &tauri::AppHandle) {
                 return;
             }
             let now = hm_data::clock::system_now_ms();
-            let (fired, matches) = ctx.with(|c| {
+            let fired = ctx.with(|c| {
                 let Some(engine) = c.tracker.as_engine_mut() else {
-                    return (false, Vec::new());
+                    return false;
                 };
                 let fired = engine.tick_timers(now);
-                (fired || engine.take_changed(), engine.take_matches())
+                fired || engine.take_changed()
             });
-            if !matches.is_empty() {
-                // W2-data: matches —— 换成
-                // `for (rec, catchup) in matches { stores.on_match(&serde_json::to_value(&rec)?, catchup); }`
-                // （`Stores` 在 `Ctx` 锁之外，正好符合「锁内不做 IO」）
-                tracing::debug!("[engine] {} 条战绩待落库（W2-data）", matches.len());
-            }
-            if fired {
+            // 落库链在**锁外**（存储调用会读写磁盘）
+            let drained = crate::app::drain_engine(&handle);
+            if fired || drained {
                 crate::app::broadcast(&handle);
             }
         }

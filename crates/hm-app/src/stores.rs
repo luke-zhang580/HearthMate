@@ -337,6 +337,41 @@ pub struct MatchLanded {
     pub failed: bool,
 }
 
+/* ───────────────────────── 品质档案桥 ───────────────────────── */
+
+/// `hm_core::tracker::QualityStore`（Tracker 要的那一面）→ [`Stores::with_quality`]。
+///
+/// TS 里 `bootTracker` 直接把 `QualityStore` 实例塞给 tracker；Rust 侧 tracker 住在
+/// `Ctx` 锁内、存储住在锁外，所以中间隔一层 `Arc<Stores>`。
+///
+/// **不做 IO**：`hm_data` 的 `QualityStore::set` 只置脏标，真正落盘由
+/// [`spawn_flush_loop`] 的 `flush_dirty` 驱动——否则每学一张牌就写一次盘，
+/// 而且会在 `Ctx` 锁内做 IO。
+#[derive(Debug)]
+pub struct QualityBridge(Arc<Stores>);
+
+impl QualityBridge {
+    #[must_use]
+    pub fn new(stores: &Arc<Stores>) -> Self {
+        Self(Arc::clone(stores))
+    }
+}
+
+impl hm_core::tracker::QualityStore for QualityBridge {
+    /// hm-data 的键是字符串 dbfId（存档里就是那样），hm-core 要的是数字。
+    fn get(&self, key: &str) -> Option<IndexMap<i64, i64>> {
+        let raw = self.0.with_quality(|q| q.get(key))?;
+        let out: IndexMap<i64, i64> = raw
+            .into_iter()
+            .filter_map(|(k, v)| k.parse::<i64>().ok().map(|k| (k, v)))
+            .collect();
+        (!out.is_empty()).then_some(out)
+    }
+    fn set(&mut self, key: &str, dbf_id: i64, premium: i64) {
+        self.0.with_quality(|q| q.set(key, dbf_id, premium));
+    }
+}
+
 /* ───────────────────────── 卡库稀有度桥 ───────────────────────── */
 
 /// `ArenaStore` 的稀有度查询（TS `opts.rarityOf`）。
@@ -533,10 +568,9 @@ impl Stores {
         archetypes.load_from_values(&archetype_values);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
-        let (applied, base) =
-            hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(&firestone_pack(
-                &paths,
-            )));
+        let (applied, base) = hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(
+            &firestone_pack(&paths),
+        ));
         if !applied.is_empty() {
             tracing::warn!("[cloud] Firestone 解包端点生效 {} 条", applied.len());
         }

@@ -45,12 +45,18 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;
     };
+    // `Arena.log` 的 `SetDraftMode` 住在 `ArenaStore`（锁外），先取好再进 `Ctx` 锁
+    let draft_mode = ctx
+        .stores()
+        .with_arena(|a| a.draft_mode().map(str::to_owned));
     ctx.with(|c| {
         let (scene_gameplay, arena_drafting) = policy::overlay_scene_flags(
             c.tracker.scene().as_deref(),
-            // W2: hm_data 的竞技场三选一候选（arenaHasDraftChoices）
-            false,
-            None,
+            // 内存侧车读到的三选一候选（TS `arenaHasDraftChoices`）
+            c.tracker
+                .as_engine()
+                .is_some_and(crate::engine::Engine::arena_has_draft_choices),
+            draft_mode.as_deref(),
         );
         policy::overlay_should_show(&policy::OverlayShowInput {
             overlay_enabled: c.settings.flag("overlayEnabled"),

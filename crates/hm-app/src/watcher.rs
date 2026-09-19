@@ -492,8 +492,10 @@ impl LogWatcher {
             .unwrap_or(0);
         let arena_anchor = arena_session_anchor(dir);
         let key = dir.to_string_lossy().into_owned();
-        // W2-data: arena —— 换会话要先把竞技场 contains 静默窗收掉
-        // （`Stores::cancel_arena_contains()`，在 `Ctx` 锁之外调）
+        // 换会话要先把竞技场 contains 静默窗收掉（在 `Ctx` 锁之外调）
+        if let Some(ctx) = app.try_state::<AppContext>() {
+            ctx.stores().cancel_arena_contains();
+        }
         with_engine(app, |e| {
             e.disarm_detach();
             e.reset_session(&key, power_anchor, arena_anchor);
@@ -590,7 +592,9 @@ impl LogWatcher {
             e.take_changed()
         })
         .unwrap_or(false);
-        if changed || !arena_lines.is_empty() {
+        // 落库链在锁外（战绩 / 竞技场事件 / 开局码都在这一步真正进存储）
+        let drained = crate::app::drain_engine(app);
+        if changed || drained {
             crate::app::broadcast(app);
         }
     }
@@ -640,6 +644,7 @@ impl LogWatcher {
                 Ok(lines) => {
                     if !lines.is_empty() {
                         with_engine(app, |e| e.feed_arena(&lines, true, now));
+                        crate::app::drain_engine(app);
                     }
                     self.slots[ARENA].pending = false;
                 }
@@ -920,6 +925,8 @@ impl LogWatcher {
             e.set_watcher_error(error);
             e.finish_power_catchup();
         });
+        // 追赶期攒下的战绩 / 竞技场事件一次投完（`catchup = true`，去重靠 sourceKey）
+        crate::app::drain_engine(app);
         self.progress_at = 0;
         crate::app::broadcast(app);
     }
@@ -988,7 +995,8 @@ pub fn arena_session_anchor(session_dir: &Path) -> hm_core::log::arena::SessionA
 /// `merge_lines_by_time` → `interleave_decks_into_batches` → `Engine::feed_batches`。
 ///
 /// 给两处用：`--replay <Power.log>` 开发参数，以及 `tests/replay_e2e.rs`
-/// （所以它不碰 `AppHandle`，纯同步）。
+/// （所以它不碰 `AppHandle`，纯同步）。**落库不在这里**：重放完由调用方走
+/// [`crate::app::drain_engine`]，测试里则直接 `take_*` 断言。
 ///
 /// **按实时行喂**（`catchup = false`）而不是追赶：追赶末尾的 `finish_power_catchup`
 /// 会把刚重放出的已结束对局清掉，状态页就看不到那一局了。

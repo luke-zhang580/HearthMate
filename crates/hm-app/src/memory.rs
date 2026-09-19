@@ -226,10 +226,7 @@ fn memory_reader_loop(app: &AppHandle) {
         // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
         let frame = reader.capture(now);
         let vm = crate::engine::frame_to_mem_reader(&frame, &schema, &source);
-        let arena_deck = frame
-            .arena_draft
-            .as_ref()
-            .and_then(|d| serde_json::to_value(d).ok());
+        let arena_deck = frame.arena_draft.clone();
         let attached = frame.attached;
         let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
         let hot = frame.scene == Some(SCENE_DRAFT)
@@ -243,7 +240,7 @@ fn memory_reader_loop(app: &AppHandle) {
         let changed = ctx
             .with(|c| {
                 c.tracker.as_engine_mut().map(|e| {
-                    // W2-data: arena-deck —— `Engine::take_memory_arena_deck` 投给 ArenaStore
+                    // 牌集由 `crate::app::drain_engine` 在锁外取走投给 `ArenaStore`
                     e.set_mem_reader(Some(vm), arena_deck);
                     e.take_changed()
                 })
@@ -259,6 +256,164 @@ fn memory_reader_loop(app: &AppHandle) {
     }
 }
 
+/* ─────────────────── 内存侧车的竞技场权威牌集 ─────────────────── */
+
+/// TS `pickArenaMemoryDeck`：按 Firestone `ReadArenaDeck` 规则挑当前权威 slots。
+///
+/// 模式已知时**禁止跨普通 / 地下回退**（宁可不写，也不能用错模式的牌集覆盖 `ArenaStore`，
+/// A-06）；只有模式未知时才保留启发式回退。`redraft` 只在地下模式有意义。
+#[must_use]
+pub fn pick_arena_memory_deck(
+    decks: &hm_memory::protocol::ArenaDecks,
+    underground_active: Option<bool>,
+    redrafting: bool,
+    mode: Option<hm_core::types::ArenaMode>,
+) -> Option<&hm_memory::protocol::DeckSlots> {
+    use hm_core::types::ArenaMode;
+    let known_normal = mode == Some(ArenaMode::Normal);
+    let known_underground = mode == Some(ArenaMode::Underground)
+        || (mode.is_none() && underground_active == Some(true));
+
+    if known_normal {
+        return decks.draft.as_ref();
+    }
+    if known_underground {
+        if redrafting {
+            if let Some(d) = decks.underground_redraft.as_ref() {
+                return Some(d);
+            }
+        }
+        return decks
+            .underground_draft
+            .as_ref()
+            .or(decks.underground_redraft.as_ref());
+    }
+    if redrafting {
+        if let Some(d) = decks.underground_redraft.as_ref() {
+            return Some(d);
+        }
+    }
+    // 模式未知且只有地下牌集：按地下走
+    if mode.is_none() && decks.underground_draft.is_some() && decks.draft.is_none() {
+        return decks
+            .underground_draft
+            .as_ref()
+            .or(decks.underground_redraft.as_ref());
+    }
+    decks
+        .draft
+        .as_ref()
+        .or(decks.underground_draft.as_ref())
+        .or(decks.underground_redraft.as_ref())
+}
+
+/// TS `arenaDeckFingerprint`：`cardIdxcount|…`。
+#[must_use]
+fn arena_deck_fingerprint(slots: &[hm_memory::protocol::DeckSlot]) -> String {
+    slots
+        .iter()
+        .map(|s| format!("{}x{}", s.card_id, s.count))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// `DeckSlots` → `apply_authoritative_card_ids` 要的逐张 id 列表。
+#[must_use]
+fn expand_slots(slots: &[hm_memory::protocol::DeckSlot]) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in slots {
+        for _ in 0..s.count.max(0) {
+            out.push(s.card_id.clone());
+        }
+    }
+    out
+}
+
+/// TS `applyMemoryArenaDeck` 的去重状态（TS 的 `ctx.arenaMemoryDeckApply`）。
+#[derive(Debug, Default)]
+pub struct ArenaMemoryDeckApply {
+    last_run_id: String,
+    last_fp: String,
+}
+
+impl ArenaMemoryDeckApply {
+    /// 投一帧。返回是否有变化（调用方据此抬版本号 / 广播）。
+    ///
+    /// 门禁与 TS 一致：无进行中轮次 / 空快照**只读不写、绝不建轮**（A-01）；
+    /// 侧车的 `m_undergroundActive` 只补写模式未知的进行中轮次，不覆盖手选与对局 gameType。
+    pub fn apply(
+        &mut self,
+        stores: &crate::stores::Stores,
+        draft: &hm_memory::protocol::ArenaDraft,
+    ) -> bool {
+        use hm_core::types::ArenaMode;
+        let (run_id, run_mode, redrafting) = stores.with_arena(|a| {
+            a.current().map_or((None, None, false), |r| {
+                (Some(r.id.clone()), r.mode, r.redrafting == Some(true))
+            })
+        });
+        let mut changed = false;
+        // 模式回写（run.mode 未知时才写）
+        if run_id.is_some() && run_mode.is_none() {
+            if let Some(ug) = draft.underground_active {
+                let next = if ug {
+                    ArenaMode::Underground
+                } else {
+                    ArenaMode::Normal
+                };
+                if stores.with_arena(|a| a.set_current_mode(next, None)) {
+                    stores.bump_arena_revision();
+                    changed = true;
+                }
+            }
+        }
+        let Some(decks) = draft.decks.as_ref() else {
+            return changed;
+        };
+        let Some(slots) =
+            pick_arena_memory_deck(decks, draft.underground_active, redrafting, run_mode)
+                .filter(|d| !d.slots.is_empty())
+        else {
+            return changed;
+        };
+        // 无进行中轮次：只读不写（建幽灵轮会截胡后续 add_pick）
+        let Some(run_id) = run_id else { return changed };
+        // 指纹按 run 复位：换轮后相同 slots 仍要写一次
+        if self.last_run_id != run_id {
+            self.last_run_id.clone_from(&run_id);
+            self.last_fp.clear();
+        }
+        let fp = arena_deck_fingerprint(&slots.slots);
+        if fp == self.last_fp {
+            return changed;
+        }
+        if stores.apply_memory_arena_deck(&expand_slots(&slots.slots), Some(&run_id)) {
+            self.last_fp = fp;
+            changed = true;
+        } else {
+            // 未写入（门禁挡下 / 内容相同）也记下指纹，免得每帧重算
+            self.last_fp = fp;
+        }
+        changed
+    }
+}
+
+/// 进程内那一份去重状态（TS 里挂在 `AppContext` 上）。
+static ARENA_MEM_DECK: std::sync::Mutex<Option<ArenaMemoryDeckApply>> = std::sync::Mutex::new(None);
+
+/// [`crate::app::drain_engine`] 的入口：把内存侧车读到的牌集投给 `ArenaStore`。
+pub fn apply_memory_arena_deck(
+    stores: &crate::stores::Stores,
+    draft: &hm_memory::protocol::ArenaDraft,
+) -> bool {
+    let mut guard = ARENA_MEM_DECK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .get_or_insert_with(ArenaMemoryDeckApply::default)
+        .apply(stores, draft)
+}
+
 /// `memoryReaderEnabled` 改动时的钩子（TS `syncMemoryReader`）。
 ///
 /// 采样线程自己每拍读设置，所以这里只需要在**关掉**时立刻刷新一次悬浮层，
@@ -269,8 +424,149 @@ pub fn sync_memory_reader(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use super::{arena_deck_fingerprint, expand_slots, pick_arena_memory_deck};
     use crate::policy::{hs_window_fingerprint, hs_window_to_vm};
-    use hm_memory::protocol::{HsWindow, Rect};
+    use hm_core::types::ArenaMode;
+    use hm_memory::protocol::{ArenaDecks, DeckSlot, DeckSlots, HsWindow, Rect};
+
+    fn slots(tag: &str) -> DeckSlots {
+        DeckSlots {
+            slots: vec![DeckSlot {
+                card_id: tag.to_string(),
+                count: 2,
+            }],
+        }
+    }
+
+    fn first(d: Option<&DeckSlots>) -> Option<&str> {
+        d.map(|d| d.slots[0].card_id.as_str())
+    }
+
+    /// A-06：模式已知时禁止跨普通 / 地下回退——宁可不写，也不能写错模式的牌集。
+    #[test]
+    fn known_mode_never_falls_back_across_modes() {
+        let only_ug = ArenaDecks {
+            underground_draft: Some(slots("ug")),
+            ..ArenaDecks::default()
+        };
+        // 已知普通场：只认 draft，没有就不写
+        assert_eq!(
+            first(pick_arena_memory_deck(
+                &only_ug,
+                Some(true),
+                false,
+                Some(ArenaMode::Normal)
+            )),
+            None,
+            "普通 run 不得吃 undergroundDraft"
+        );
+        let only_normal = ArenaDecks {
+            draft: Some(slots("n")),
+            ..ArenaDecks::default()
+        };
+        assert_eq!(
+            first(pick_arena_memory_deck(
+                &only_normal,
+                None,
+                false,
+                Some(ArenaMode::Underground)
+            )),
+            None,
+            "地下 run 不得吃 draft"
+        );
+    }
+
+    /// 重抽只在地下模式有意义，且优先于 undergroundDraft。
+    #[test]
+    fn redraft_wins_in_underground_only() {
+        let decks = ArenaDecks {
+            draft: Some(slots("n")),
+            underground_draft: Some(slots("ug")),
+            underground_redraft: Some(slots("re")),
+        };
+        assert_eq!(
+            first(pick_arena_memory_deck(
+                &decks,
+                None,
+                true,
+                Some(ArenaMode::Underground)
+            )),
+            Some("re")
+        );
+        assert_eq!(
+            first(pick_arena_memory_deck(
+                &decks,
+                None,
+                false,
+                Some(ArenaMode::Underground)
+            )),
+            Some("ug")
+        );
+        // 普通场即便 redrafting 也只认 draft
+        assert_eq!(
+            first(pick_arena_memory_deck(
+                &decks,
+                None,
+                true,
+                Some(ArenaMode::Normal)
+            )),
+            Some("n")
+        );
+    }
+
+    /// 模式未知：侧车旗标参与判断，否则按「只有地下牌集就走地下」的启发式。
+    #[test]
+    fn unknown_mode_keeps_the_heuristics() {
+        let both = ArenaDecks {
+            draft: Some(slots("n")),
+            underground_draft: Some(slots("ug")),
+            underground_redraft: None,
+        };
+        assert_eq!(
+            first(pick_arena_memory_deck(&both, Some(true), false, None)),
+            Some("ug"),
+            "旗标说地下就按地下"
+        );
+        assert_eq!(
+            first(pick_arena_memory_deck(&both, None, false, None)),
+            Some("n"),
+            "两份都在且无旗标：按普通"
+        );
+        let only_ug = ArenaDecks {
+            underground_draft: Some(slots("ug")),
+            ..ArenaDecks::default()
+        };
+        assert_eq!(
+            first(pick_arena_memory_deck(&only_ug, None, false, None)),
+            Some("ug"),
+            "只有地下牌集：按地下"
+        );
+        assert!(pick_arena_memory_deck(&ArenaDecks::default(), None, false, None).is_none());
+    }
+
+    /// 指纹按 `cardIdxcount` 拼；展开按份数逐张。
+    #[test]
+    fn fingerprint_and_expansion_match_ts() {
+        let s = vec![
+            DeckSlot {
+                card_id: "A".into(),
+                count: 2,
+            },
+            DeckSlot {
+                card_id: "B".into(),
+                count: 1,
+            },
+        ];
+        assert_eq!(arena_deck_fingerprint(&s), "Ax2|Bx1");
+        assert_eq!(expand_slots(&s), vec!["A", "A", "B"]);
+        assert_eq!(arena_deck_fingerprint(&[]), "");
+        // 负数份数不展开成无限循环
+        assert!(expand_slots(&[DeckSlot {
+            card_id: "A".into(),
+            count: -3
+        }])
+        .is_empty());
+    }
 
     /// 跟窗线程的去重口径：指纹相同就不重算 VM（`updatedAt` 不推进）。
     #[test]

@@ -29,7 +29,7 @@
 //!
 //! 为什么要分两段见 [`boot_runtime`] 的文档。`--smoke` 时第二阶段整段不跑。
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter as _, Manager as _};
@@ -233,6 +233,11 @@ pub fn boot_runtime(app: &AppHandle) {
     crate::clipboard::sync_clipboard_watch(app);
     spawn_hs_process_check(app);
     crate::update::schedule_update_check(app);
+    // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）
+    let replayed = ctx.stores().replay_pending_matches();
+    if replayed > 0 {
+        tracing::info!("[boot] 重投上次未落库的战绩 {replayed} 条");
+    }
     crate::stores::spawn_store_tasks(app);
     if let Err(e) = crate::integrations::host::sync(app) {
         tracing::warn!("[boot] 集成同步：{e}");
@@ -262,6 +267,8 @@ fn install_engine(app: &AppHandle) {
     let count = cards.count();
     let mut engine = crate::engine::Engine::new(cards, locale);
     engine.apply_settings(ctx.with(|c| c.settings.typed()));
+    // 品质档案换成落盘的那份（hm-core 的默认实现只在进程内）
+    engine.set_quality(Box::new(crate::stores::QualityBridge::new(&ctx.stores())));
     ctx.with(|c| c.tracker = Box::new(engine));
     tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
 }
@@ -299,8 +306,10 @@ fn maybe_replay(app: &AppHandle) {
             false
         }
     };
-    let seq = ctx.next_seq();
     ctx.with(|c| c.tracker = taken);
+    // 重放出的战绩 / 竞技场事件照常走落库链（`--replay` 要能在 matches.json 里留下痕迹）
+    drain_engine(app);
+    let seq = ctx.next_seq();
     // 数据面必须在锁外采（存储调用会读写磁盘）
     let data = DataPlane::collect(&ctx);
     let state = ctx.with(|c| build_state_map(c, seq, &data));
@@ -311,6 +320,107 @@ fn maybe_replay(app: &AppHandle) {
             serde_json::to_string(&state).unwrap_or_default()
         );
     }
+}
+
+/* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
+
+/// 上一次喂给 [`crate::engine::Engine::set_session_rows`] 的战绩版本号。
+///
+/// 今日战绩切片只在战绩真变过时重算（`MatchStore::list` 会克隆整份列表）。
+/// 初值 `-1`：启动后第一拍必定喂一次（存量战绩也要进 `session` VM）。
+static SESSION_ROWS_REVISION: AtomicI64 = AtomicI64::new(-1);
+
+/// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
+/// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
+///
+/// **必须在 [`AppContext::with`] 的闭包之外调**：`Stores` 的每个调用都可能读写磁盘，
+/// 而 `Ctx` 锁内禁止 IO。锁内只做一件事——把四个队列搬走（纯内存）。
+///
+/// 顺序是有意的，与 TS 一致：
+///
+/// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
+/// 2. 竞技场事件（含 contains 静默窗）；
+/// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
+/// 4. 内存侧的权威牌集；
+/// 5. 今日战绩切片回喂引擎（`session` VM 的输入）。
+///
+/// 返回是否该广播。
+pub fn drain_engine(app: &AppHandle) -> bool {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return false;
+    };
+    let taken = ctx.with(|c| c.tracker.as_engine_mut().map(crate::engine::Engine::drain));
+    let Some(drain) = taken else { return false };
+    let stores = ctx.stores();
+    let mut changed = deliver_drain(&stores, &drain);
+    // 5. 今日战绩切片 → session VM
+    changed |= sync_session_rows(&ctx, &stores);
+    changed
+}
+
+/// [`drain_engine`] 的前四步（无 `Ctx`、无 `AppHandle`，便于端到端测试直接调）。
+///
+/// 返回是否有数据变化。
+#[must_use]
+pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::EngineDrain) -> bool {
+    let mut changed = false;
+
+    // 1. 战绩落库
+    for (rec, catchup) in &drain.matches {
+        match serde_json::to_value(rec) {
+            Ok(v) => {
+                let landed = stores.on_match(&v, *catchup);
+                changed |= landed.appended || landed.queued || landed.failed;
+            }
+            // 结构上不可能（MatchRecord 全是可序列化字段），但不值得为它 panic
+            Err(e) => tracing::error!("[matches] 战绩序列化失败，本条丢弃：{e}"),
+        }
+    }
+
+    // 2. 竞技场事件
+    for (ev, catchup) in &drain.arena_events {
+        changed |= stores.on_arena_event(ev, *catchup);
+    }
+
+    // 3. 竞技场开局码（`Decks.log` 的 queue 块里只有 arena 那一种算数）
+    for b in &drain.deck_blocks {
+        if b.queue_kind == Some(hm_core::log::decks::QueueKind::Arena) {
+            changed |= stores.bind_arena_queue_deck(&b.deck_id, &b.code);
+        }
+    }
+
+    // 4. 内存侧车的权威牌集 / 模式回写
+    if let Some(draft) = drain.memory_deck.as_ref() {
+        changed |= crate::memory::apply_memory_arena_deck(stores, draft);
+    }
+    changed
+}
+
+/// 今日战绩切片回喂引擎（TS `sessionRecapFrom(appCtx.matches.list(), now)` 的入参那一半）。
+///
+/// 战绩版本号没动就什么也不做——`MatchStore::list` 会克隆整份列表，
+/// 每 250 ms 一次的定时器上不能这么干。
+fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
+    let revision = stores.matches_revision();
+    if SESSION_ROWS_REVISION.swap(revision, Ordering::Relaxed) == revision {
+        return false;
+    }
+    let rows: Vec<crate::engine::SessionRow> = stores
+        .with_matches(|m| m.list())
+        .into_iter()
+        .map(|m| crate::engine::SessionRow {
+            ts: m.ts,
+            result: m.result,
+            bg_place: m.bg_place,
+            bg_rating: m.bg_rating,
+        })
+        .collect();
+    ctx.with(|c| {
+        if let Some(e) = c.tracker.as_engine_mut() {
+            e.set_session_rows(rows);
+        }
+    });
+    true
 }
 
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。

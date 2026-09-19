@@ -11,6 +11,8 @@
 //!   → Engine::state_snapshot
 //! ```
 //!
+//! 另有一条验落库链：引擎产出 → `Stores`（`matches.json` / `arena.json`）。
+//!
 //! **不起窗**：Tauri 壳、窗口、托盘全不碰，只验引擎与 watcher 的纯路径
 //! （`--replay <Power.log>` 起壳后走的是同一个函数，人工核对状态页 / 卡组页）。
 //!
@@ -177,6 +179,100 @@ fn replayed_state_serializes_for_the_renderer() {
     assert_eq!(json["cardsDb"]["locale"], serde_json::json!("zhCN"));
     assert!(json["cardsDb"]["count"].as_i64().unwrap_or(0) > 0);
     assert_eq!(json["cardsDb"]["status"], serde_json::json!("ready"));
+}
+
+/// 落库链：引擎产出 → `Stores`（战绩进 `matches.json`、竞技场事件进 `arena.json`）。
+///
+/// 走的是 `--replay` / 实时轮询同一条投递函数 [`hm_app::app::deliver_drain`]，
+/// 只是省掉 `AppHandle`（起壳的那一路由 `xvfb-run --smoke --replay` 人工核对）。
+#[test]
+fn replayed_game_lands_in_the_stores() {
+    let tmp = tempfile::tempdir().expect("临时目录");
+    let session = stage_session(tmp.path());
+    let user_data = tmp.path().join("userData");
+    std::fs::create_dir_all(&user_data).expect("建 userData");
+    let stores = hm_app::stores::Stores::open(
+        hm_app::stores::StorePaths::new(&user_data, &repo_root().join("data")),
+        &hm_app::stores::SettingsSnapshot::default(),
+    );
+
+    let mut engine = Engine::new(stores.cards_snapshot(), "zhCN");
+    // 卡库快照从随包 gz 装一次（开局码绑定要按 dbfId 反查 cardId）
+    let cards = snapshot_cards(&tmp.path().join("cache"));
+    engine.set_cards(cards, "zhCN");
+
+    replay_log_file(&mut engine, &session.join("Power.log")).expect("重放");
+
+    assert_eq!(stores.matches_revision(), 0, "投递之前一条都没有");
+    let drain = engine.drain();
+    assert!(!drain.matches.is_empty(), "该有战绩待投");
+    assert!(!drain.arena_events.is_empty(), "该有竞技场事件待投");
+    assert!(
+        hm_app::app::deliver_drain(&stores, &drain),
+        "投递该报「有变化」"
+    );
+
+    // ── 战绩 ──
+    assert!(stores.matches_revision() >= 1, "matchesRevision 该被抬起来");
+    let rows = stores.with_matches(|m| m.list());
+    let last = rows.last().expect("落了一局");
+    assert_eq!(last.result, "WON");
+    assert_eq!(last.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
+    // 真的落了盘：`append_unique` 先写 WAL（`matches.json` 的快照按 WAL v2
+    // 的口径在压缩 / 下次开档时才成形，与 TS 同）
+    let wal = std::fs::read_to_string(user_data.join("matches.json.wal")).expect("读 WAL");
+    assert!(wal.contains("GT_UNDERGROUND_ARENA"), "战绩该进 WAL");
+
+    // ── 竞技场 ──
+    assert!(stores.arena_revision() >= 1, "arenaRevision 该被抬起来");
+    assert!(
+        stores.with_arena(|a| !a.list().is_empty()),
+        "Arena.log 该建出轮次"
+    );
+
+    // ── 幂等：同一批再投一次不重复落库（sourceKey 去重）──
+    let before = rows.len();
+    let _ = hm_app::app::deliver_drain(&stores, &drain);
+    assert_eq!(
+        stores.with_matches(|m| m.list()).len(),
+        before,
+        "同一局不得重复落库"
+    );
+
+    // ── 重开一次：WAL 重放，一条不丢（快照 `matches.json` 按 TS 的口径
+    //    满 100 条 WAL 才压缩成形，这里只验重放）──
+    stores.shutdown();
+    let again = hm_app::stores::Stores::open(
+        hm_app::stores::StorePaths::new(&user_data, &repo_root().join("data")),
+        &hm_app::stores::SettingsSnapshot::default(),
+    );
+    let reloaded = again.with_matches(|m| m.list());
+    assert_eq!(reloaded.len(), before, "重开后战绩条数不变");
+    assert_eq!(
+        reloaded.last().map(|m| m.result.clone()).as_deref(),
+        Some("WON"),
+        "WAL 重放出的还是那一局"
+    );
+    // 竞技场轮次是整份快照，退出即落盘
+    assert!(
+        again.with_arena(|a| !a.list().is_empty()),
+        "arena.json 该落盘并读得回来"
+    );
+
+    // ── 今日战绩切片回喂引擎后，session VM 拿得到这一局 ──
+    engine.set_session_rows(
+        stores
+            .with_matches(|m| m.list())
+            .into_iter()
+            .map(|m| hm_app::engine::SessionRow {
+                ts: m.ts,
+                result: m.result,
+                bg_place: m.bg_place,
+                bg_rating: m.bg_rating,
+            })
+            .collect(),
+    );
+    let _ = engine.state_snapshot();
 }
 
 /// 没有 `Decks.log` 时也不能崩，只是绑不上卡组（= 金标那一桶的口径）。
