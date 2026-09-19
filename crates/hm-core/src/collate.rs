@@ -101,4 +101,32 @@ mod tests {
         assert_eq!(compare_key("MURLOC", "MURLOC"), Ordering::Equal);
         assert_eq!(compare_key("NAGA", "MECH"), Ordering::Greater);
     }
+
+    /// 取自 W1-tracker 金标里「码点序会排反」的抽样，与 Node
+    /// `Intl.Collator(['zh-Hans-CN','zh'])` 的实测结果逐对一致。
+    #[test]
+    fn card_names_follow_pinyin_not_code_points() {
+        for (a, b) in [
+            ("法术反制", "寒冰护体"),
+            ("黑暗的龙骑士", "火炮长"),
+            ("钩手拖曳", "抛石鱼人"),
+            ("牛头人战士", "亡灵随从"),
+            ("亡灵随从", "Stonehill Defender"),
+            ("背刺", "UNK_1"),
+            ("魔网枢纽", "私藏魔杖"),
+        ] {
+            assert_eq!(compare_card_name(a, b), Ordering::Less, "{a} 应排在 {b} 前");
+            assert_eq!(compare_card_name(b, a), Ordering::Greater);
+        }
+        assert_eq!(compare_card_name("同名", "同名"), Ordering::Equal);
+        // 拉丁字母走字母序而非码点序：'b' < 'C'
+        assert_eq!(compare_card_name("banana", "Cherry"), Ordering::Less);
+    }
+
+    #[test]
+    fn keys_follow_code_points_for_ascii_keys() {
+        assert_eq!(compare_key("ARCANE", "FIRE"), Ordering::Less);
+        assert_eq!(compare_key("b", "C"), Ordering::Greater);
+        assert_eq!(compare_key("x", "x"), Ordering::Equal);
+    }
 }

@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use hm_core::bg::BgOps;
 use hm_core::events::PowerEvent;
-use hm_golden::cards::{GoldenCardsDb, GoldenCardsSeed};
+use hm_golden::cards_fixture::FixtureCardsDb;
 use hm_golden::power::ConstructedStub;
 use hm_golden::{golden_available, golden_root, json_eq_canonical};
 use serde_json::Value;
@@ -60,20 +60,18 @@ fn strip_sim_fields(value: &Value) -> Value {
 }
 
 /// 随包快照 36022 张卡，41 个 case 共用一份（对应 TS 自检的 `snapshotDb` 复用）。
-fn snapshot_db(repo_root: &Path) -> Result<Arc<GoldenCardsDb>, String> {
-    static DB: OnceLock<Result<Arc<GoldenCardsDb>, String>> = OnceLock::new();
-    DB.get_or_init(|| GoldenCardsDb::from_snapshot(repo_root, "zhCN").map(Arc::new))
-        .clone()
+fn snapshot_db(repo_root: &Path) -> Result<Arc<FixtureCardsDb>, String> {
+    static DB: OnceLock<Result<Arc<FixtureCardsDb>, String>> = OnceLock::new();
+    DB.get_or_init(|| {
+        let file = repo_root.join("data").join("cards-snapshot-zhCN.json.gz");
+        FixtureCardsDb::from_snapshot(&file).map(Arc::new)
+    })
+    .clone()
 }
 
-fn load_db(dir: &Path, meta: &CaseMeta, repo_root: &Path) -> Result<Arc<GoldenCardsDb>, String> {
+fn load_db(dir: &Path, meta: &CaseMeta, repo_root: &Path) -> Result<Arc<FixtureCardsDb>, String> {
     match meta.cards_db.as_str() {
-        "fake" => {
-            let text = read_text(&dir.join("cards.json"))?;
-            let seeds: Vec<GoldenCardsSeed> =
-                serde_json::from_str(&text).map_err(|e| format!("cards.json 解析失败：{e}"))?;
-            GoldenCardsDb::from_seeds(&seeds).map(Arc::new)
-        }
+        "fake" => FixtureCardsDb::from_seed_file(&dir.join("cards.json")).map(Arc::new),
         "snapshot" => snapshot_db(repo_root),
         other => Err(format!("未知 cardsDb 口径 {other}")),
     }

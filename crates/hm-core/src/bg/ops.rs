@@ -2231,14 +2231,16 @@ fn push_hero_trinket(session: &mut BgSession, hero_eid: i64, entity_id: i64, car
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cards_db::BgMinionPool;
-    use crate::types::CardLiteVM;
+    use crate::cards_db::{BgMinionPool, CardData, CardPoolFormat, RelatedGroups};
     use std::sync::Arc;
 
     /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
+    ///
+    /// 合并 W1-tracker 后 [`CardsDb`] 的查表面统一成 `Option<&CardData>`，
+    /// `bg_card` / `bg_card_by_alias` 由 trait 默认实现从它投影，这里只存 `CardData`。
     #[derive(Debug, Default)]
     struct FakeDb {
-        cards: IndexMap<String, BgCard>,
+        cards: IndexMap<String, CardData>,
         dark_gifts: Vec<String>,
     }
 
@@ -2246,15 +2248,13 @@ mod tests {
         fn with(mut self, id: &str, card_type: &str, cost: i64, tier: Option<i64>) -> Self {
             self.cards.insert(
                 id.to_string(),
-                BgCard {
+                CardData {
                     id: id.to_string(),
                     name: format!("卡{id}"),
                     cost,
                     card_type: Some(card_type.to_string()),
-                    races: Vec::new(),
                     tech_level: tier,
-                    attack: None,
-                    health: None,
+                    ..CardData::default()
                 },
             );
             self
@@ -2263,15 +2263,13 @@ mod tests {
         fn with_races(mut self, id: &str, tier: i64, races: &[&str]) -> Self {
             self.cards.insert(
                 id.to_string(),
-                BgCard {
+                CardData {
                     id: id.to_string(),
                     name: format!("卡{id}"),
-                    cost: 0,
                     card_type: Some("MINION".into()),
-                    races: races.iter().map(|r| (*r).to_string()).collect(),
+                    races: Some(races.iter().map(|r| (*r).to_string()).collect()),
                     tech_level: Some(tier),
-                    attack: None,
-                    health: None,
+                    ..CardData::default()
                 },
             );
             self
@@ -2279,16 +2277,20 @@ mod tests {
     }
 
     impl CardsDb for FakeDb {
-        fn get_by_alias(&self, _card_id: &str) -> Option<CardLiteVM> {
+        fn get(&self, card_id: &str) -> Option<&CardData> {
+            self.cards.get(card_id)
+        }
+        /// 假库不建别名索引：与合并前 `bg_card_by_alias == bg_card` 的口径一致。
+        fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+            self.cards.get(card_id)
+        }
+        fn get_by_dbf(&self, _dbf_id: i64) -> Option<&CardData> {
             None
         }
-        fn get_by_dbf(&self, _dbf_id: i64) -> Option<CardLiteVM> {
-            None
+        fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
+            RelatedGroups::default()
         }
-        fn related_groups_of(&self, _card_id: &str) -> Vec<Vec<String>> {
-            Vec::new()
-        }
-        fn secrets_of_class(&self, _class: &str) -> Vec<String> {
+        fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
             Vec::new()
         }
         fn collectible_pool(&self, _format: Option<i64>) -> Vec<String> {
@@ -2300,20 +2302,14 @@ mod tests {
         fn is_dark_gift(&self, card_id: &str) -> bool {
             self.dark_gifts.iter().any(|id| id == card_id)
         }
-        fn special_pool_key(&self, _card_id: &str) -> Option<String> {
+        fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
+            false
+        }
+        fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
             None
         }
         fn is_standard_set(&self, _set: &str) -> bool {
             false
-        }
-        fn name_of(&self, card_id: &str) -> Option<String> {
-            self.cards.get(card_id).map(|c| c.name.clone())
-        }
-        fn bg_card(&self, card_id: &str) -> Option<BgCard> {
-            self.cards.get(card_id).cloned()
-        }
-        fn bg_card_by_alias(&self, card_id: &str) -> Option<BgCard> {
-            self.bg_card(card_id)
         }
         fn bg_minions_by_tier(&self) -> BgMinionPool {
             let mut buckets: IndexMap<i64, Vec<BgCard>> = IndexMap::new();
@@ -2321,7 +2317,7 @@ mod tests {
                 let Some(tier) = card.tech_level else {
                     continue;
                 };
-                buckets.entry(tier).or_default().push(card.clone());
+                buckets.entry(tier).or_default().push(card.to_bg_card());
             }
             Arc::new(buckets)
         }

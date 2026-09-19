@@ -88,6 +88,8 @@ mod tests {
         assert_eq!(strip_set_prefix("EX1_609"), "EX1_609");
         assert_eq!(strip_set_prefix("CORE"), "CORE");
         assert_eq!(strip_set_prefix(""), "");
+        // 只剥一次（TS 的 `replace` 非全局）
+        assert_eq!(strip_set_prefix("CORE_VAN_X"), "VAN_X");
     }
 
     #[test]
@@ -100,6 +102,7 @@ mod tests {
         assert!(!is_the_coin("GAME_005e"));
         assert!(!is_the_coin(""));
         assert!(!is_the_coin("COIN"));
+        assert!(!is_the_coin("_COIN"));
     }
 
     #[test]

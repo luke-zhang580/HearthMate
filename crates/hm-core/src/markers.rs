@@ -11,14 +11,18 @@
 //! | `mechanicMarkersFromPool` | [`mechanic_markers_from_pool`] |
 //! | `clipPossibleCards` | [`clip_possible_cards`] |
 //! | `possiblePoolWorthShowing` | [`possible_pool_worth_showing`] |
+//! | `handBuffVMs`（`hs/handPools.ts:124`） | [`hand_buff_vms`]（合并 W1-tracker 时搬入） |
 //!
 //! `clipPossibleCards` / `handBuffVMs` 在 TS 里用 `compareCardName`（ICU `zh-Hans-CN`
-//! 拼音定序）排序。`hm-core` 不引入 ICU，改由调用方传入卡名比较器
-//!（[`clip_possible_cards`] 的 `name_cmp`），hm-data / hm-app 侧接真正的定序器。
+//! 拼音定序）排序。本模块一律**由调用方传入卡名比较器**（`name_cmp`），
+//! 卡名序在 hm-core 内部由 [`crate::collate::compare_card_name`] 提供，hm-app 侧同。
+//! cardId 的次级定序一律码点序（TS `compareKey`），直接写在函数里。
 
 use std::cmp::Ordering;
 
 pub use crate::types::{TrackedMechanic, TRACKED_MECHANICS};
+
+use crate::types::CardBuffVM;
 
 use crate::card_id::strip_set_prefix;
 
@@ -229,12 +233,40 @@ pub fn possible_pool_worth_showing(pool: &[PossibleCardLite], known_card_id: Opt
     true
 }
 
+/// 一张牌上最多展示的增益来源数（TS `handBuffVMs` 的 `slice(0, 8)`）。
+pub const HAND_BUFF_MAX: usize = 8;
+
+/// 手牌增益来源行（TS `hs/handPools.ts:124 handBuffVMs`）。
+///
+/// 入参是「附魔实体 id → 来源 cardId」的保序表（`cs.oppHandBuffs` 的一项）；
+/// 空表 / 全空 id 时返回空表。排序口径：卡名（`name_cmp`）→ cardId（码点序），截 8 条。
+pub fn hand_buff_vms(
+    buffs: Option<&indexmap::IndexMap<i64, String>>,
+    name_of: &dyn Fn(&str) -> String,
+    name_cmp: impl Fn(&str, &str) -> Ordering,
+) -> Vec<CardBuffVM> {
+    let Some(buffs) = buffs.filter(|b| !b.is_empty()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<CardBuffVM> = buffs
+        .values()
+        .filter(|c| !c.is_empty())
+        .map(|card_id| CardBuffVM {
+            card_id: card_id.clone(),
+            name: name_of(card_id),
+        })
+        .collect();
+    out.sort_by(|a, b| name_cmp(&a.name, &b.name).then_with(|| a.card_id.cmp(&b.card_id)));
+    out.truncate(HAND_BUFF_MAX);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_possible_cards, is_tracked_mechanic, mechanic_markers, mechanic_markers_from_pool,
-        possible_pool_worth_showing, show_possible_count, PossibleCardInput, PossibleCardLite,
-        TrackedMechanic, MECHANIC_MARKER_MAX,
+        clip_possible_cards, hand_buff_vms, is_tracked_mechanic, mechanic_markers,
+        mechanic_markers_from_pool, possible_pool_worth_showing, show_possible_count,
+        PossibleCardInput, PossibleCardLite, TrackedMechanic, MECHANIC_MARKER_MAX,
     };
 
     #[test]
@@ -319,5 +351,26 @@ mod tests {
         assert!(!possible_pool_worth_showing(&[], None));
         assert!(show_possible_count(None, 2));
         assert!(!show_possible_count(Some("EX1_001"), 2));
+    }
+
+    #[test]
+    fn hand_buffs_sort_by_name_and_cap_at_eight() {
+        let mut buffs = indexmap::IndexMap::new();
+        buffs.insert(2_i64, "B".to_owned());
+        buffs.insert(1_i64, "A".to_owned());
+        buffs.insert(3_i64, String::new());
+        let got = hand_buff_vms(Some(&buffs), &|id| format!("名{id}"), str::cmp);
+        assert_eq!(
+            got.iter().map(|b| b.card_id.as_str()).collect::<Vec<_>>(),
+            vec!["A", "B"],
+            "按卡名排序且跳过空 id"
+        );
+        assert!(hand_buff_vms(None, &|id| id.to_owned(), str::cmp).is_empty());
+        assert!(hand_buff_vms(
+            Some(&indexmap::IndexMap::new()),
+            &|id| id.to_owned(),
+            str::cmp
+        )
+        .is_empty());
     }
 }

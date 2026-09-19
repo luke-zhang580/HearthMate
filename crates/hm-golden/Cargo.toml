@@ -43,3 +43,7 @@ path = "tests/power_events.rs"
 [[test]]
 name = "bg_vm"
 path = "tests/bg_vm.rs"
+
+[[test]]
+name = "tracker_vm"
+path = "tests/tracker_vm.rs"

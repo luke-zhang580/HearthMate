@@ -8,11 +8,12 @@
 //!
 //! | 模块 | TS 对应 | 阶段 |
 //! | --- | --- | --- |
-//! | [`types`]  | `src/shared/types.ts` | P0-A（本包） |
-//! | [`collate`] | `src/main/collate.ts` | W1-bg（卡名 / 键定序，VM 序即契约） |
-//! | [`events`] | `src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A（本包） |
-//! | `log`      | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | W1-parser |
-//! | `tracker`  | `gameSession` / `tracker*` | W1-tracker |
+//! | [`types`]  | `src/shared/types.ts` | P0-A |
+//! | [`events`] | `src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A |
+//! | [`cards_db`] | `src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A + W1-tracker/W1-bg 扩面 |
+//! | [`collate`] | `src/main/collate.ts`（ICU zh 定序，卡名序即契约） | W1-bg |
+//! | [`log`]    | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | W1-parser |
+//! | [`tracker`] | `gameSession` / `tracker*` | W1-tracker |
 //! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | W1-rules |
 //! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | W1-bg |
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | W1-rules |
@@ -23,32 +24,40 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
-// 波次 1 才填的模块占位。保留模块路径，使并行分支落地时不必再改 `lib.rs`。
+/// 卡牌机制标记与「可能牌池」裁剪（`src/shared/cardMarkers.ts` + `src/main/cardMarkers.ts`）。
+pub mod markers;
+
+/// cardId 归一化（`src/shared/cardId.ts`）。
+pub mod card_id;
+
+/// 酒馆战棋追踪（**不含**战斗模拟，用户已定案不移植）。
 pub mod bg;
+
+/// 卡库查询接口：`hm-core` 对卡库的唯一需求面。
 pub mod cards_db;
+
+/// 定序器（`src/main/collate.ts`）：卡名按 ICU `zh-Hans-CN` 拼音，键按码点。
 pub mod collate;
+
+/// 共享计数器定义与三态可见性（`src/shared/counters.ts`）。
+pub mod counters;
+
+/// 卡组码编解码（`src/main/deckstring.ts`）。
+pub mod deckstring;
+
+/// `PowerEvent` 等解析器出口事件（`src/main/hs/powerLog.ts`）。
 pub mod events;
+
+/// 日志解析（`hs/powerLog` / `logTime` / `decksLog` / `arenaLog` / `loadingScreen` / tail 算法）。
+pub mod log;
+
+/// 规则表与 DSL（`hs/ruleData` / `secrets` / `poolRules` / `oracles` …）。
+pub mod rules;
+
+/// 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。
+pub mod tracker;
+
+/// 与 `src/shared/types.ts` 逐字段对应的视图模型。
 pub mod types;
 
 pub use cards_db::CardsDb;
-
-pub mod log;
-
-pub mod tracker {
-    //! 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。W1-tracker 填充。
-}
-
-/// 规则表与 DSL（`hs/ruleData` / `secrets` / `poolRules` / `oracles` …）。W1-rules。
-pub mod rules;
-
-/// 卡组码编解码（`src/main/deckstring.ts`）。W1-rules。
-pub mod deckstring;
-
-/// 卡牌机制标记（`src/shared/cardMarkers.ts` + `src/main/cardMarkers.ts`）。W1-rules。
-pub mod markers;
-
-/// 共享计数器定义与三态可见性（`src/shared/counters.ts`）。W1-rules。
-pub mod counters;
-
-/// cardId 归一化（`src/shared/cardId.ts`）。W1-rules。
-pub mod card_id;
