@@ -7,7 +7,7 @@
  *
  * 职责边界：
  *   · 本模块只产出 `--hm-*` 的**字符串值**，不碰 DOM、不 import electron；
- *   · 旧名（`--bg / --surface / --accent / --hm-label …`）由 tokens.css C 段 `var()` 自动跟随，
+ *   · 仍在用的旧名（`--surface / --accent / --radius-sm …`）由 tokens.css C 段 `var()` 自动跟随，
  *     注入器**不写旧名**（§7.5）；
  *   · 语义层（稀有度 / 品质 / 费用 / 符文 / 职业色）默认不随皮肤变，v1 只接受
  *     `classScheme` 与 `semanticScheme` 两个枚举，不接受任何 hex（§3.9 / §7.2）。

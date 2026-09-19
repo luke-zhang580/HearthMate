@@ -8,12 +8,13 @@
      A 段  :root  --hm-* 原语（深色默认值）
      A'段  悬浮层宿主覆盖（html[data-host="overlay"] / body.solo-panel）
      B 段  html[data-base="light"] 浅色覆盖
-     C 段  旧名派生（--bg / --surface / --accent / --hm-label / --hm-green …）
+     C 段  旧名派生（只剩仍被 var() 引用的那些；零引用的别名 2026-09-19 已清除）
      D 段  基础样式、字体阶 utility、状态六色派生、语义形状
      E 段  职业色表（[data-klass] × [data-class-scheme]）、稀有度宝石、品质、费用
-     F 段  主窗组件
-     G 段  悬浮层组件
+     S 段  两窗共用组件（按钮 / chip / note / banner / tooltip / 卡牌行 / 卡牌弹层）
      H 段  动效与 reduced-motion
+   两窗共用本文件；组件层已按宿主拆出去，不要再往这里加组件规则：
+     主窗组件 → components-main.css（原 F 段）  悬浮层组件 → components-overlay.css（原 G 段）
    规则：
      · 面积色一律 rgba(var(--hm-surface-rgb) / α) 或 rgba(var(--hm-row-rgb) / …)；
        薄叠加层（hover / active / 骨架）用白或黑 alpha（§2.1 两条铁律）
@@ -37,7 +38,6 @@
   --hm-surface-hover: rgba(255, 255, 255, 0.08); /* hover 底 */
   --hm-surface-active: rgba(255, 255, 255, 0.12); /* active / 选中导航 */
   --hm-surface-3: rgba(0, 0, 0, 0.28); /* 输入框凹底、分段控件轨道 */
-  --hm-glass-top: rgba(255, 255, 255, 0.05); /* 面板顶部 1px 高光 */
   --hm-glass-blur: 14px;
   --hm-glass-saturate: 1.25;
   --hm-stage-bg: rgba(12, 12, 16, 0.82); /* 三选一舞台统计格底（不随皮肤 / 浅色变） */
@@ -64,6 +64,7 @@
   --hm-text-on-tile: #ffffff;
   --hm-text-shadow:
     0 1px 1px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6); /* C 双层，替换 17 处字面 */
+  --hm-on-tile-halo: rgba(0, 0, 0, 0.85); /* 压在卡图上的单色图标描边（marks / trig） */
   --hm-gem-text-shadow: var(--hm-text-shadow);
   --hm-font:
     -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
@@ -135,16 +136,11 @@
   --z-card-pop: 50;
   --z-tip: 60;
   --z-fatal: 1100;
-  /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arc-scale / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale */
+  /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale */
 
-  /* ---- 2.3 间距（4pt 基准） ---- */
-  --hm-sp-1: 4px;
-  --hm-sp-2: 8px;
-  --hm-sp-3: 12px;
-  --hm-sp-4: 16px;
-  --hm-sp-5: 24px;
-  --hm-sp-6: 32px;
-  --hm-sp-7: 48px;
+  /* 2.3 间距（4pt 基准 4/8/12/16/24/32/48）**不设令牌**：产品 CSS 一处都没引用过，
+     一律写字面值。原来的七个间距令牌已于 2026-09-19 按用户裁决删除，
+     C01 画板的间距阶示意条同步改成字面宽度（规范 §2.1「文件与加载」）。 */
 
   /* ---- 职业色派生（§2.1.4 尾 / §3.1） ---- */
   --klass: #7f8fa6; /* NEUTRAL / 缺省 */
@@ -154,7 +150,6 @@
 
   /* ---- §3.2 稀有度宝石（上 → 下） ---- */
   --hm-gem-common: linear-gradient(180deg, #8a9099, #5d636c);
-  --hm-gem-free: var(--hm-gem-common); /* 免费与普通同色 */
   --hm-gem-rare: linear-gradient(180deg, #4a8ee8, #2b64c4);
   --hm-gem-epic: linear-gradient(180deg, #9a5bc9, #6b3a94);
   --hm-gem-legendary: linear-gradient(180deg, #e0a13a, #a86e14);
@@ -186,15 +181,16 @@ body.solo-panel,
 #hm-tip,
 #arena-draft-stage,
 .arena-draft-stage,
-#hand-marks,
-.hand-marks-arc,
+#mulligan-stage,
+.mulligan-stage,
 .overlay-host {
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4)); /* 下限字面 .4 */
   --hm-row-bg: rgba(
     var(--hm-row-rgb) / calc(0.55 + 0.45 * var(--panel-alpha, 0.86))
   ); /* D 联动公式 */
   --hm-row-bg-hover: rgba(var(--hm-row-rgb) / calc(0.7 + 0.3 * var(--panel-alpha, 0.86)));
-  --hm-chip-bg: rgba(var(--hm-surface-rgb) / 0.8); /* 手牌 chip、计数徽章、cnt 胶囊、hud 胶囊 */
+  --hm-chip-bg: rgba(var(--hm-surface-rgb) / 0.8); /* 手牌 chip、计数徽章、hud 胶囊 */
+  --hm-chip-bg-strong: rgba(var(--hm-surface-rgb) / 0.92); /* 压在全亮卡图上的胶囊（卡牌行 .cnt） */
   --hm-pop-bg: rgba(
     var(--hm-surface-rgb) / 0.96
   ); /* #card-pop、#hm-tip、.tools-pop（不吃 --panel-alpha） */
@@ -224,7 +220,6 @@ html[data-base='light'] {
   --hm-surface-hover: rgba(0, 0, 0, 0.06);
   --hm-surface-active: rgba(0, 0, 0, 0.09);
   --hm-surface-3: rgba(0, 0, 0, 0.05);
-  --hm-glass-top: rgba(255, 255, 255, 0.6);
   --hm-glass-saturate: 1;
   --hm-tile-text-bg: rgba(0, 0, 0, 0.55);
   --hm-line: rgba(0, 0, 0, 0.09);
@@ -233,6 +228,7 @@ html[data-base='light'] {
   --hm-text-2: rgba(28, 28, 30, 0.64); /* 实效 #5f5f66 5.7:1 */
   --hm-text-3: rgba(28, 28, 30, 0.62); /* 实效 #6d6d70 4.6:1（.45 实测仅 2.8:1） */
   --hm-text-shadow: none;
+  --hm-on-tile-halo: rgba(255, 255, 255, 0.92); /* 浅色皮肤下 --hm-mark 是深色，描白才拱得出来 */
   --hm-gem-text-shadow:
     0 1px 0 #3a3a3c, 0 -1px 0 #3a3a3c, 1px 0 0 #3a3a3c, -1px 0 0 #3a3a3c; /* B 四向描边，gem 仍白字 */
   --hm-accent: #2468c4; /* 4.9:1 */
@@ -266,49 +262,28 @@ html[data-base='light'] body {
 }
 
 /* ---------------------------------------------------------------------
-   C 段 · 旧名派生（旧名是一等公民，永久保留，不排期删除 —— §0.1 #2）
+   C 段 · 旧名派生（**只剩仍被 var() 引用的那些**）
+
+   §0.1 #2 原本写「旧名是一等公民，永久保留，不排期删除」。2026-09-19 用户裁决
+   改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。下面留着的
+   13 个仍有引用（renderShellFixes.test.ts 还锁着 --surface / --surface-hover /
+   --accent / --radius-sm 的字面声明），它们跟着引用一起走：最后一处引用改完就删。
+   被删名单见 docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
    --------------------------------------------------------------------- */
 :root {
-  /* main.css 旧名 */
-  --bg: var(--hm-base);
-  --bg-sidebar: var(--hm-base-sidebar);
-  --surface-solid: var(--hm-base-elevated); /* 原 #2c2c2e */
   --bg-2: var(--hm-base-elevated);
   --surface: var(--hm-surface-1); /* 原 .05 */
   --surface-hover: var(--hm-surface-hover);
-  --bg-input: var(--hm-surface-3);
   --border: var(--hm-line);
   --text: var(--hm-text);
   --text-dim: var(--hm-text-2);
   --text-faint: var(--hm-text-3);
   --muted: var(--hm-text-3);
-  --font: var(--hm-font);
   --accent: var(--hm-accent);
-  --accent-hover: var(--hm-accent-hover);
   --green: var(--hm-ok);
-  --orange: var(--hm-warn);
   --red: var(--hm-err);
-  --danger: var(--hm-err);
   --radius: var(--hm-radius-lg); /* 12，保持不变 */
   --radius-sm: var(--hm-radius-md); /* 8，保持不变（否决 A 的 →6 错位） */
-  --shadow: var(--hm-shadow-2);
-  --ease: var(--hm-motion-base) ease;
-  /* overlay.css 旧名 */
-  --hm-label: var(--hm-text);
-  --hm-secondary: var(--hm-text-2);
-  --hm-tertiary: var(--hm-text-3);
-  --hm-hairline: var(--hm-line); /* 原 .1 */
-  --hm-divider: var(--hm-line);
-  --hm-green: var(--hm-ok);
-  --hm-orange: var(--hm-warn);
-  --hm-yellow: var(--hm-warn); /* 原 #ffd60a 废 */
-  --hm-red: var(--hm-err);
-  --hm-purple: var(--hm-sample); /* 原 #bf5af2 */
-  --hm-teal: var(--hm-tone-resource);
-  --hm-radius: var(--hm-radius-md); /* 8 */
-  --hm-shadow: var(--hm-shadow-2);
-  --hm-inset: var(--hm-inset-top);
-  --hm-ease: var(--hm-motion-enter) ease;
 }
 
 /* ---------------------------------------------------------------------
@@ -852,6 +827,1082 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 }
 
 /* ---------------------------------------------------------------------
+   S 段 · 两窗共用组件
+   为什么在这里：规范原把组件整块分成 F（主窗）/ G（悬浮层），但下面这几块两个宿主
+   都真的在用——悬浮层工具条造 `.btn ghost xs` 与 `.btn-row`，致命横幅两窗共用
+   shared/fatal.ts 造的 `.banner err fatal`，`.chip / .badge / .note` 两窗都造；
+   反过来主窗的卡组页 / 组卡器 / 卡牌弹层用的是 G 段那套卡牌行基组（`.hm-cardrow`、
+   `.deck-row`、`.pop-rel-row` 与它们的 `.shade`）与 `#card-pop` 的子元素样式。
+   按宿主拆文件时把它们留在两窗都加载的 tokens.css 里，否则拆完就是一边少半套样式。
+   顺序沿用拆分前的 F→G，保持既有覆盖关系不变。
+   --------------------------------------------------------------------- */
+
+/* ---- 按钮 .btn ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--hm-radius-sm);
+  border: 1px solid transparent;
+  font: 500 13px/1 var(--hm-font);
+  cursor: pointer;
+  background: var(--hm-surface-1);
+  color: var(--hm-text);
+  border-color: var(--hm-line);
+  white-space: nowrap;
+  transition:
+    background var(--hm-motion-fast) ease,
+    border-color var(--hm-motion-fast) ease,
+    color var(--hm-motion-fast) ease;
+}
+.btn .ic {
+  width: 16px;
+  height: 16px;
+}
+.btn:hover {
+  background: var(--hm-surface-hover);
+}
+.btn:active {
+  background: var(--hm-surface-active);
+}
+.btn.primary {
+  background: var(--hm-accent);
+  color: var(--hm-text-on-accent);
+  border-color: transparent;
+}
+.btn.primary:hover {
+  background: var(--hm-accent-hover);
+}
+.btn.primary:active {
+  background: var(--hm-accent-active);
+}
+.btn.secondary {
+  background: var(--hm-surface-1);
+  border-color: var(--hm-line);
+}
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hm-text-2);
+}
+.btn.ghost:hover {
+  background: var(--hm-surface-hover);
+  color: var(--hm-text);
+}
+.btn.danger {
+  background: transparent;
+  color: var(--hm-err-text);
+  border-color: var(--hm-err-line);
+}
+.btn.danger:hover {
+  background: var(--hm-err-soft);
+}
+.btn[aria-pressed='true'],
+.btn.toggle.on {
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
+  border-color: var(--hm-accent-line);
+}
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.btn.is-loading {
+  pointer-events: none;
+  opacity: 0.8;
+}
+.btn.is-loading::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  animation: hm-spin 900ms linear infinite;
+}
+.btn.icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+} /* icon-only 28 */
+.btn.icon.sm {
+  width: 24px;
+  height: 24px;
+} /* 24 */
+.btn.icon.xs {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+} /* 悬浮层 20 */
+.btn-row,
+.btn-group {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* ---- chip / badge / tag / pill ---- */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  background: var(--hm-base-elevated);
+  border: 1px solid var(--hm-line);
+  font: 500 11px/1 var(--hm-font);
+  color: var(--hm-text-2);
+  white-space: nowrap;
+}
+.chip .ic {
+  width: 12px;
+  height: 12px;
+}
+.chip.active {
+  background: var(--hm-accent-soft);
+  border-color: var(--hm-accent-line);
+  color: var(--hm-accent-text);
+}
+.chip.sample,
+.chip.ok,
+.chip.warn,
+.chip.err,
+.chip.info,
+.chip.unknown {
+  background: var(--st-soft);
+  border-color: var(--st-line);
+  color: var(--st-text);
+}
+.chip.unknown {
+  border-style: dashed;
+}
+.chip:disabled,
+.chip.disabled {
+  opacity: 0.45;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  font: 600 11px/1 var(--hm-font);
+  background: var(--st-soft, var(--hm-surface-1));
+  color: var(--st-text, var(--hm-text-2));
+  white-space: nowrap;
+}
+.badge.unknown {
+  box-shadow: inset 0 0 0 1px var(--hm-unknown-line);
+  border-style: dashed;
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-xs);
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  font: 500 11px/1 var(--hm-font);
+  color: var(--hm-text-2);
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  font: 600 11px/1 var(--hm-font);
+  font-variant-numeric: tabular-nums;
+}
+.pill.ok,
+.pill.err,
+.pill.warn,
+.pill.info,
+.pill.sample {
+  background: var(--st-soft);
+  border-color: var(--st-line);
+  color: var(--st-text);
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st, var(--hm-text-3));
+  flex: none;
+}
+.dot.sample {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--hm-sample);
+}
+.dot.unknown {
+  background: transparent;
+  border: 1px dashed var(--hm-unknown);
+}
+
+/* ---- note / hint / form-msg ---- */
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  font: 400 12px/16px var(--hm-font);
+  color: var(--hm-text-2);
+}
+.note > .ic {
+  width: 16px;
+  height: 16px;
+  color: var(--st, var(--hm-text-3));
+}
+.note.err,
+.note.warn,
+.note.unknown {
+  color: var(--st-text);
+}
+.note.unknown > .ic {
+  outline: 1px dashed var(--hm-unknown);
+  outline-offset: 1px;
+  border-radius: 50%;
+}
+.hint {
+  font: 400 12px/16px var(--hm-font);
+  color: var(--hm-text-3);
+}
+.form-msg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font: 400 12px/16px var(--hm-font);
+  color: var(--st-text, var(--hm-text-2));
+}
+.form-msg > .ic {
+  width: 16px;
+  height: 16px;
+  color: var(--st);
+}
+.setting-error-msg {
+  display: flex;
+  gap: 6px;
+  font: 400 12px/16px var(--hm-font);
+  color: var(--hm-err-text);
+}
+
+/* ---- banner ---- */
+#banner-stack {
+  display: flex;
+  flex-direction: column;
+}
+.banner {
+  height: 44px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 400 13px/1 var(--hm-font);
+  background: var(--st-soft, var(--hm-surface-1));
+  border-bottom: 1px solid var(--st-line, var(--hm-line));
+  color: var(--hm-text);
+}
+.banner > .ic {
+  width: 20px;
+  height: 20px;
+  color: var(--st, var(--hm-text-2));
+}
+.banner .txt {
+  flex: 1;
+  min-width: 0;
+}
+.banner .btn {
+  height: 28px;
+}
+#overlay-fatal.banner,
+.banner.fatal {
+  z-index: var(--z-fatal);
+  position: relative;
+}
+
+/* ---- tooltip #hm-tip / .tip ---- */
+#hm-tip,
+.tip {
+  position: fixed;
+  z-index: var(--z-tip);
+  pointer-events: none;
+  max-width: 260px;
+  padding: 8px 10px;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-pop-bg);
+  border: 1px solid var(--hm-line-strong);
+  box-shadow: var(--hm-shadow-pop);
+  font: 400 12px/16px var(--hm-font);
+  color: var(--hm-text);
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity var(--hm-motion-base) ease-out,
+    transform var(--hm-motion-base) ease-out;
+}
+#hm-tip.show,
+.tip.show,
+.tip.static {
+  opacity: 1;
+  transform: none;
+}
+.tip.static {
+  position: static;
+  pointer-events: auto;
+}
+.tip .tip-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.tip .kv-tbl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+}
+.tip .kv-tbl .key {
+  font: 400 11px/16px var(--hm-font);
+  color: var(--hm-text-3);
+}
+.tip .kv-tbl .val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.tip .legend-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+}
+.tip .legend-row .ic {
+  width: 14px;
+  height: 14px;
+}
+/* 悬浮层内的文字模式：#card-pop .pop-text（同规格，宽 220） */
+
+/* ---- 卡牌行 .row 30 / .hm-cardrow 34 / .pop-rel-row 26 ---- */
+.row,
+.hm-cardrow,
+.pop-rel-row,
+.secret-row,
+.mull-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: calc(var(--row-h) * var(--body-zoom, 1));
+  min-height: 0;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-row-bg);
+  overflow: hidden;
+  color: var(--hm-text-on-tile);
+  /* 卡图按行高等比缩放、贴右对齐（§6.3 认牌口径）。tile 原图 256×59：
+     `auto 100%` 落在行右端的就是原画本身，不拉伸也不纵切，露出的宽度 = 行高 × 256/59。
+     曾用的 `cover` 是按行宽铺满：256×59 先放大到约 64px 高再纵切掉 58%，整条只剩一截
+     色带——「看不清是哪张牌」正出在这里。左侧留白交给 .gem/.name 的名牌区，art 左缘的
+     硬缝由 .shade 化开。 */
+  background-position: right center;
+  background-size: auto 100%;
+  background-repeat: no-repeat; /* JS 写 background-image 卡图 tile */
+  /* 行尾留 5px 净空：空 pct 格收掉以后，末位元素（.cnt / marks / 奥秘触发 chip /
+     留换胶囊…）会直接贴到行右缘。净空写成 padding 而不是给每个末位元素挂 margin——
+     末位是谁由各区块的 append 顺序决定，挨个挂必漏。
+     background-origin 改 border-box，让卡图照旧铺到行右缘、不被这 5px 推回去。 */
+  padding-right: 5px;
+  background-origin: border-box;
+  cursor: default;
+}
+.row,
+.secret-row,
+.mull-row {
+  --row-h: 30px;
+  --gem-w: 26px;
+} /* 悬浮层 30px；.hm-cardrow 34 见 F 段，.pop-rel-row 26 见下 */
+.pop-rel-row {
+  --row-h: 26px;
+  --gem-w: 22px;
+}
+.row .shade,
+.hm-cardrow .shade,
+.deck-row .shade,
+.pop-rel-row .shade {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  /* 卡图贴右后的实际宽度：渐变站点全部以它为基准，面板宽在 220–420 之间任意拖动时
+     淡出位置始终咬住 art 左缘（用百分比站点会脱靶，宽面板压掉画面、窄面板露出硬缝）。 */
+  --art-w: calc(var(--row-h) * var(--body-zoom, 1) * 256 / 59);
+  /* 由右向左：art 右 42% 全亮（认牌就靠这一段），随后 24% 化开，到 art 左缘已压到 .86 以上，
+     不留硬缝；名牌区恒 .96（与旧口径 .98 同档，不改面板通透度）。 */
+  background: linear-gradient(
+    to left,
+    rgba(var(--hm-shade-rgb) / 0) 0,
+    rgba(var(--hm-shade-rgb) / 0.06) calc(var(--art-w) * 0.42),
+    rgba(var(--hm-shade-rgb) / 0.46) calc(var(--art-w) * 0.66),
+    rgba(var(--hm-shade-rgb) / 0.86) calc(var(--art-w) * 0.88),
+    rgba(var(--hm-shade-rgb) / 0.96) var(--art-w),
+    rgba(var(--hm-shade-rgb) / 0.96) 100%
+  );
+}
+.row > *:not(.shade),
+.hm-cardrow > *:not(.shade),
+.deck-row > *:not(.shade),
+.pop-rel-row > *:not(.shade) {
+  position: relative;
+  z-index: 1;
+}
+.row .name,
+.hm-cardrow .name {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  /* 卡名压在卡图上，500 / .92em 在亮底原画上糊成一团：提到 600 / 1em（面板基准 13px，
+     与主窗 .deck-row 同号），配 --hm-text-shadow 才在任意一张原画上都读得出来。 */
+  font-weight: 600;
+  --fs: 1em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-on-tile);
+  text-shadow: var(--hm-text-shadow);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 浅色皮肤下卡图 tile 上的白字必须加底片，否则浅底卡图上整列卡名直接看不见。
+   这张名单要与上面 `color: var(--hm-text-on-tile)` 的那组一一对应：此前只写了 `.row`
+   （悬浮层的行），于是主窗的 .deck-row / .hm-cardrow（卡组页、竞技场高胜率参考）、
+   .pop-rel-row（卡牌弹层关联卡）、.secret-row、.mull-row 全是白字无底片。
+   深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。 */
+html[data-base='light'] .row .name > span,
+html[data-base='light'] .hm-cardrow .name > span,
+html[data-base='light'] .deck-row .name > span,
+html[data-base='light'] .pop-rel-row .name > span,
+html[data-base='light'] .secret-row .name > span,
+html[data-base='light'] .mull-row .name > span,
+.row .name.on-tile > span {
+  background: var(--hm-tile-text-bg);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+.deck-row .marks,
+.row .marks,
+.hm-cardrow .marks,
+.secret-row .trig {
+  /* marks 槽正落在贴右的全亮卡图上，单色 14px 图标原样放上去会被原画吃掉。
+     §6.3 不许给它们加底板（那是 .cnt / .hand-mark 的做法），所以补一圈 halo；
+     halo 随皮肤翻面（深色底描黑、浅色底描白），两边都拱得出轮廓。 */
+  filter: drop-shadow(0 0 1.5px var(--hm-on-tile-halo));
+}
+.deck-row .marks,
+.row .marks,
+.hm-cardrow .marks {
+  display: flex;
+  gap: 2px;
+  flex: none;
+  max-width: 32px;
+  color: var(--hm-mark);
+}
+.deck-row .marks .ic,
+.row .marks .ic,
+.hm-cardrow .marks .ic {
+  width: 14px;
+  height: 14px;
+}
+.row .marks .more {
+  font-size: 0.77em;
+  color: var(--hm-text-3);
+}
+.row .cnt,
+.hm-cardrow .cnt {
+  flex: none;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--hm-radius-pill);
+  /* 剩余张数现在压在全亮的原画上：.8 的 --hm-chip-bg + text-2 在亮底卡图上读不出来，
+     换 --hm-chip-bg-strong + 正文色（两档都只由 --hm-surface-rgb 派生，浅色皮肤同样成立）。 */
+  background: var(--hm-chip-bg-strong);
+  border: 1px solid var(--hm-line);
+  font-weight: 700;
+  --fs: 0.885em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text);
+  font-variant-numeric: tabular-nums;
+}
+.row .cnt.upper {
+  color: var(--hm-text-2);
+} /* 「≤2」不确定上界：text-2，不用 warn */
+/* pct 是压在卡图最亮那一段上的小号粗体数字，还要再分 wr-high/mid/low 三档色。
+   原先只靠 `color: #fff` + text-shadow：深色皮肤下压在亮底原画上本就勉强，浅色皮肤把
+   --hm-text-shadow 置成 none、wr-mid 又取 --hm-text-2 这种深字，整列直接读不出来。
+   两个皮肤统一垫一层不透光底片（同 .cnt 的一档），三档色就都落在自己该配的底上了。 */
+.row .pct,
+.hm-cardrow .pct {
+  flex: none;
+  width: 34px;
+  margin: 0 4px 0 2px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--hm-text);
+  --fs: 0.885em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-variant-numeric: tabular-nums;
+}
+.row .pct:not(:empty),
+.hm-cardrow .pct:not(:empty) {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--hm-chip-bg-strong);
+}
+.row .pct.unreliable {
+  color: var(--hm-unknown);
+  font-weight: 600;
+}
+.row .pct.unreliable::before {
+  content: '≤';
+}
+/* 抽牌概率整体移除后，卡组主列表的 pct 格恒空：再留 34px 占位等于把行宽的 1/8 从卡图
+   上切走（280px 面板上 art 只有 130px）。默认收掉，只有真会混排有值/无值的轮抽三选一
+   保留占位——那里 3 行并排，塌一格会让整列错位。 */
+.row .pct:empty {
+  display: none;
+}
+#arena-draft-body .row .pct:empty {
+  display: block;
+  visibility: hidden;
+}
+/* 行态 */
+.row:hover:not(.locked),
+.hm-cardrow:hover {
+  background-color: var(--hm-row-bg-hover);
+  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
+}
+.row.linked,
+.row.known,
+.hm-cardrow.linked {
+  box-shadow: inset 2px 0 0 var(--hm-accent);
+} /* 通道 ① 左缘 2px */
+.row.linked .name,
+.row.known .name {
+  color: var(--hm-accent-text);
+}
+.row.secret-known {
+  box-shadow: inset 2px 0 0 var(--hm-ok);
+} /* 唯一例外，恒带 i-ok-f */
+.row.arena-offer-best,
+.hm-cardrow.arena-offer-best {
+  box-shadow: inset 0 0 0 1px var(--hm-ok-line);
+} /* 通道 ⑤ */
+.row.arena-offer-best .cnt,
+.hm-cardrow.arena-offer-best .cnt,
+.row .cnt.best {
+  /* --hm-ok-soft 只有 14% 不透明，单独铺在全亮卡图上等于没有底；垫一层 --hm-chip-bg-strong
+     把它托住（色由 token 出，这里只负责让它不透光）。 */
+  background: linear-gradient(var(--hm-ok-soft), var(--hm-ok-soft)), var(--hm-chip-bg-strong);
+  border-color: var(--hm-ok-line);
+  color: var(--hm-ok-text);
+}
+.row.next-opp,
+.bg-hero-row.next-opp {
+  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
+}
+.row.current,
+.match-timeline-play.current {
+  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
+}
+.row.depleted,
+.hm-cardrow.depleted {
+  opacity: 0.5;
+} /* 通道 ④ */
+.row.depleted .name,
+.hm-cardrow.depleted .name {
+  color: var(--hm-text-3);
+  text-decoration: line-through;
+}
+.row.excluded {
+  opacity: 0.32;
+  filter: grayscale(1);
+}
+.row.excluded .name {
+  text-decoration: line-through;
+}
+.row.guessSeen {
+  opacity: 0.5;
+}
+.row.unknown .name {
+  font-style: italic;
+  color: var(--hm-text-2);
+}
+.row.gift,
+.row.forged,
+.row.stolen,
+.row.buffed,
+.row.derived {
+  border: 0;
+} /* [LOCK] .row.gift 选择器存在；内容改为 marks 规则，无边框 */
+/* 留 / 换 / 中（§3.5）：胶囊占 pct 槽 */
+/* 调度行右端有「留牌率 + 留/换胶囊」约 90px 的字，正压在贴右的全亮卡图上。
+   本行不靠原画认牌（卡名就在左边、又只有起手 3–4 张），所以整条 art 压到 .28 的可见度：
+   留个色调够认，字仍读得出。其余行型不受影响。 */
+.mull-row .shade {
+  background: linear-gradient(
+    to left,
+    rgba(var(--hm-shade-rgb) / 0.72) 0,
+    rgba(var(--hm-shade-rgb) / 0.72) calc(var(--art-w) * 0.5),
+    rgba(var(--hm-shade-rgb) / 0.9) calc(var(--art-w) * 0.9),
+    rgba(var(--hm-shade-rgb) / 0.96) var(--art-w),
+    rgba(var(--hm-shade-rgb) / 0.96) 100%
+  );
+}
+.mull-row .keep-rate {
+  width: 34px;
+  text-align: right;
+  font-size: 0.885em;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-text);
+  text-shadow: var(--hm-text-shadow);
+}
+.mull-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-pill);
+  font-weight: 600;
+  font-size: 0.81em;
+  background: var(--hm-chip-bg-strong); /* 压在卡图上：同 .row .cnt 的一档 */
+  border: 1px solid var(--hm-line);
+  margin: 0 4px;
+}
+.mull-pill.keep {
+  color: var(--hm-ok-text);
+}
+.mull-pill.swap {
+  color: var(--hm-err-text);
+}
+.mull-pill.mid {
+  color: var(--hm-text-2);
+}
+.mull-pill.none {
+  color: var(--hm-unknown);
+  border-style: dashed;
+}
+/* 奥秘行触发 chip */
+.secret-row .trig {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: 0.77em;
+  color: var(--hm-mark);
+}
+.secret-row .trig.cond {
+  color: var(--hm-text-3);
+}
+.secret-row .manual {
+  color: var(--hm-warn);
+}
+
+/* ---- 卡牌弹层 #card-pop ---- */
+#card-pop {
+  position: fixed;
+  z-index: var(--z-card-pop);
+  pointer-events: none;
+  width: 280px;
+  padding: 8px;
+  border-radius: var(--hm-radius-md);
+  background: var(--hm-pop-bg);
+  border: 1px solid var(--hm-line-strong);
+  box-shadow: var(--hm-shadow-pop);
+  font-family: var(--hm-font);
+  font-size: calc(13px * var(--overlay-font-scale, 1));
+  color: var(--hm-text);
+}
+#card-pop.two-col {
+  width: 400px;
+}
+#card-pop.has-related {
+  width: auto;
+}
+.pop-main,
+.pop-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#card-pop.is-pinned {
+  box-shadow:
+    0 0 0 1px var(--hm-accent),
+    var(--hm-shadow-pop);
+}
+.pop-art {
+  width: 256px;
+  max-width: 100%;
+  border-radius: var(--hm-radius-sm);
+  display: block;
+  margin: 0 auto;
+}
+.pop-art.pq-1 {
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-gold) 45%, transparent));
+}
+.pop-art.pq-2 {
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-diamond) 45%, transparent));
+}
+.pop-art.pq-3 {
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-signature) 45%, transparent));
+}
+.pop-title {
+  font-weight: 600;
+  font-size: 0.885em;
+  margin: 6px 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pop-pin-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
+  font-size: 0.77em;
+  font-weight: 600;
+  pointer-events: auto;
+  margin-left: auto;
+}
+.pop-pin-hint .ic {
+  width: 10px;
+  height: 10px;
+}
+.pop-rel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pop-rel-grid.gallery {
+  display: grid;
+  gap: 4px 6px;
+  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
+  width: calc(var(--pop-rel-cols, 4) * 92px + (var(--pop-rel-cols, 4) - 1) * 6px);
+  max-width: 100%;
+}
+.pop-rel-card {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  display: block;
+  width: 100%;
+  line-height: 0;
+  pointer-events: auto;
+  border-radius: var(--hm-radius-sm);
+}
+.pop-rel-card:hover {
+  filter: brightness(1.08);
+}
+.pop-rel-card:focus-visible {
+  outline: 2px solid var(--hm-accent);
+  outline-offset: 1px;
+}
+.pop-rel-card img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.pop-rel-card .pop-fallback {
+  min-height: 0;
+  padding: 8px 4px;
+  font-size: 0.75em;
+}
+.pop-cost-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.pop-cost-chip {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--hm-radius-pill);
+  font-size: 0.81em;
+  font-weight: 600;
+  background: var(--hm-chip-bg);
+  border: 1px solid var(--hm-line);
+  color: var(--hm-text-2);
+}
+.pop-cost-chip.active {
+  background: var(--hm-accent-soft);
+  border-color: var(--hm-accent-line);
+  color: var(--hm-accent-text);
+}
+.pop-gen-search {
+  height: 28px;
+  width: 100%;
+}
+.pop-meta {
+  font-size: 0.81em;
+  color: var(--hm-text-3);
+  margin-top: 4px;
+}
+.pop-tip {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hm-line);
+  font-size: 0.846em;
+  color: var(--hm-text-2);
+}
+.pop-tip .kv-tbl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+}
+.pop-tip .kv-tbl .key {
+  color: var(--hm-text-3);
+  font-size: 0.9em;
+}
+.pop-tip .kv-tbl .val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-text);
+}
+/* 文字模式（非卡牌锚点）：宽 220 */
+#card-pop.text-mode,
+.pop-text {
+  width: 220px;
+}
+.pop-text .t {
+  font-weight: 600;
+  font-size: 0.885em;
+  margin-bottom: 4px;
+}
+.pop-text .b {
+  font-size: 0.846em;
+  color: var(--hm-text-2);
+  line-height: 1.45;
+}
+.pop-text .legend-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  font-size: 0.846em;
+}
+.pop-text .legend-row .ic {
+  width: 14px;
+  height: 14px;
+}
+.pop-text .legend-row .sw {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: none;
+}
+
+/* 皮肤底图的 body 层（§7.6）：主窗铺在 body 上，悬浮层铺在 .panel 上（后者在
+   components-overlay.css）。skin.ts 对两个宿主都往 body 挂 .has-bg-image，所以这两条共用。 */
+.has-bg-image body::before,
+body.has-bg-image::before {
+  /* 主窗 body 底图 */
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--hm-panel-image) var(--hm-panel-position) / var(--hm-panel-size) no-repeat;
+  filter: blur(var(--hm-panel-blur));
+  transform: translateZ(0);
+}
+.has-bg-image body::after,
+body.has-bg-image::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgba(var(--hm-surface-rgb) / var(--hm-panel-mask));
+}
+
+/* 分区标题 .sep：悬浮层各面板的分节标题，主窗卡组页的 `.deck-sep .sep` 也吃它 */
+.sep {
+  height: calc(20px * var(--bz));
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  --fs: 0.81em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
+  white-space: nowrap;
+}
+.sep.primary {
+  font-size: 0.885em;
+  letter-spacing: 0;
+  color: var(--hm-text);
+}
+.sep .chev {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--hm-motion-fast) ease;
+}
+.block:not(.collapsed) .sep .chev {
+  transform: rotate(90deg);
+}
+.sep .sep-count {
+  font-weight: 500;
+  color: var(--hm-text-3);
+}
+.sep .sep-count.pill {
+  height: 14px;
+  padding: 0 5px;
+  font-size: 0.9em;
+}
+.sep .sep-count.sample {
+  background: var(--hm-sample-soft);
+  border-color: var(--hm-sample-line);
+  color: var(--hm-sample-text);
+}
+.sep .q {
+  margin-left: auto;
+  width: 12px;
+  height: 12px;
+  color: var(--hm-text-3);
+}
+.sep .sample-tag {
+  font-size: 0.81em;
+  color: var(--hm-text-3);
+  font-weight: 400;
+}
+
+/* ---------------------------------------------------------------------
+   H 段 · 动效（§2.5）：三类；transform / opacity only；reduced-motion 全 0
+   --------------------------------------------------------------------- */
+@keyframes hm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes hm-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes hm-rope {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes hm-deeplink {
+  from {
+    background: var(--hm-accent-soft);
+  }
+  to {
+    background: transparent;
+  }
+}
+@keyframes hm-flash-accent {
+  from {
+    background: var(--hm-accent-soft);
+  }
+  to {
+    background: var(--surface);
+  }
+}
+/*
+ * 高度动画版折叠（div 折叠用，配 .open）。
+ * 必须排除 <details class="fold">：设置页计数器五小节用的是原生 details，
+ * 套上 grid-template-rows: 0fr 会连 <summary> 一起压成 0 高，整组消失。
+ */
+.fold:not(details) {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--hm-motion-base) ease-out;
+}
+.fold:not(details).open {
+  grid-template-rows: 1fr;
+}
+.fold:not(details) > * {
+  overflow: hidden;
+  min-height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+/* 旧 :root 值整体回退开关（§9.5 useLegacyTiles）：html[data-legacy] 由构建期常量 / localStorage 写入；此处只留钩子 */
+html[data-legacy] {
+  /* 旧值由 main.css / overlay.css 历史块提供 */
+}
+
+/* FIX-shape-pre：pre 变体只用 ::before，确保 ::after 在任何语义类之后都被清空 */
+.shape.pre.ok::after,
+.shape.pre.warn::after,
+.shape.pre.err::after,
+.shape.pre.info::after,
+.shape.pre.sample::after,
+.shape.pre.unknown::after,
+.shape.pre.good::after,
+.shape.pre.bad::after,
+.shape.pre.neutral::after,
+.shape.pre::after {
+  content: none !important;
+}
+
+/* =====================================================================
+   HearthMate · components-main.css
+   来源：FINAL-SPEC v1.1 §5 / §8 —— 原 tokens.css 的 F 段（主窗组件）整段移出。
+   加载：只有 index.html 引它（tokens.css → 本文件 → main.css）。
+   为什么拆：两个宿主原先都加载 4446 行的 tokens.css，悬浮层白读 1600 行主窗组件、
+   主窗白读 1800 行悬浮层组件；选择器同名时还会互相盖（.row / .panel 都两边有）。
+   规则：只放「主窗才用得到」的组件；令牌、职业色、动效仍在 tokens.css，
+   本文件里的声明可被随后加载的 main.css 覆盖（既有覆盖关系不变）。
+   ===================================================================== */
+
+/* 下列选择器原在此重复定义、且被 main.css 里同名规则逐条盖掉，随组件层拆分一并删除：
+   .matches-filters input[type='search'] / .rank-spark（含 polyline、.area）/
+   .bg-place-wall（含 .col）/ #builder-results .card-row（含 :hover、:focus-visible）。
+   它们的最终生效版本在 main.css，[LOCK] 断言读的也是 main.css。 */
+
+/* ---------------------------------------------------------------------
    F 段 · 主窗组件（§5 / §8）
    --------------------------------------------------------------------- */
 /* ---- 外壳 ---- */
@@ -1033,115 +2084,6 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   align-self: start;
 }
 
-/* ---- 按钮 .btn ---- */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--hm-radius-sm);
-  border: 1px solid transparent;
-  font: 500 13px/1 var(--hm-font);
-  cursor: pointer;
-  background: var(--hm-surface-1);
-  color: var(--hm-text);
-  border-color: var(--hm-line);
-  white-space: nowrap;
-  transition:
-    background var(--hm-motion-fast) ease,
-    border-color var(--hm-motion-fast) ease,
-    color var(--hm-motion-fast) ease;
-}
-.btn .ic {
-  width: 16px;
-  height: 16px;
-}
-.btn:hover {
-  background: var(--hm-surface-hover);
-}
-.btn:active {
-  background: var(--hm-surface-active);
-}
-.btn.primary {
-  background: var(--hm-accent);
-  color: var(--hm-text-on-accent);
-  border-color: transparent;
-}
-.btn.primary:hover {
-  background: var(--hm-accent-hover);
-}
-.btn.primary:active {
-  background: var(--hm-accent-active);
-}
-.btn.secondary {
-  background: var(--hm-surface-1);
-  border-color: var(--hm-line);
-}
-.btn.ghost {
-  background: transparent;
-  border-color: transparent;
-  color: var(--hm-text-2);
-}
-.btn.ghost:hover {
-  background: var(--hm-surface-hover);
-  color: var(--hm-text);
-}
-.btn.danger {
-  background: transparent;
-  color: var(--hm-err-text);
-  border-color: var(--hm-err-line);
-}
-.btn.danger:hover {
-  background: var(--hm-err-soft);
-}
-.btn[aria-pressed='true'],
-.btn.toggle.on {
-  background: var(--hm-accent-soft);
-  color: var(--hm-accent-text);
-  border-color: var(--hm-accent-line);
-}
-.btn:disabled,
-.btn[aria-disabled='true'] {
-  opacity: 0.45;
-  pointer-events: none;
-}
-.btn.is-loading {
-  pointer-events: none;
-  opacity: 0.8;
-}
-.btn.is-loading::before {
-  content: '';
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  animation: hm-spin 900ms linear infinite;
-}
-.btn.icon {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-} /* icon-only 28 */
-.btn.icon.sm {
-  width: 24px;
-  height: 24px;
-} /* 24 */
-.btn.icon.xs {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-} /* 悬浮层 20 */
-.btn-row,
-.btn-group {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
 /* ---- 输入 / textarea / select ---- */
 input[type='text'],
 input[type='search'],
@@ -1247,12 +2189,6 @@ select.seg-like.never {
 .input-wrap > .btn.icon.suffix {
   position: absolute;
   right: 2px;
-}
-/* [LOCK] `.matches-filters input[type='search'] {` 三条字面保留 */
-.matches-filters input[type='search'] {
-  width: auto;
-  height: auto;
-  margin-bottom: 0;
 }
 .filter-bar {
   display: flex;
@@ -1584,159 +2520,6 @@ select.seg-like.never {
   color: var(--hm-text-2);
 }
 
-/* ---- chip / badge / tag / pill ---- */
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-base-elevated);
-  border: 1px solid var(--hm-line);
-  font: 500 11px/1 var(--hm-font);
-  color: var(--hm-text-2);
-  white-space: nowrap;
-}
-.chip .ic {
-  width: 12px;
-  height: 12px;
-}
-.chip.active {
-  background: var(--hm-accent-soft);
-  border-color: var(--hm-accent-line);
-  color: var(--hm-accent-text);
-}
-.chip.sample,
-.chip.ok,
-.chip.warn,
-.chip.err,
-.chip.info,
-.chip.unknown {
-  background: var(--st-soft);
-  border-color: var(--st-line);
-  color: var(--st-text);
-}
-.chip.unknown {
-  border-style: dashed;
-}
-.chip:disabled,
-.chip.disabled {
-  opacity: 0.45;
-}
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-xs);
-  font: 600 11px/1 var(--hm-font);
-  background: var(--st-soft, var(--hm-surface-1));
-  color: var(--st-text, var(--hm-text-2));
-  white-space: nowrap;
-}
-.badge.unknown {
-  box-shadow: inset 0 0 0 1px var(--hm-unknown-line);
-  border-style: dashed;
-}
-.tag {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-surface-1);
-  border: 1px solid var(--hm-line);
-  font: 500 11px/1 var(--hm-font);
-  color: var(--hm-text-2);
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-pill);
-  background: var(--hm-surface-1);
-  border: 1px solid var(--hm-line);
-  font: 600 11px/1 var(--hm-font);
-  font-variant-numeric: tabular-nums;
-}
-.pill.ok,
-.pill.err,
-.pill.warn,
-.pill.info,
-.pill.sample {
-  background: var(--st-soft);
-  border-color: var(--st-line);
-  color: var(--st-text);
-}
-.dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--st, var(--hm-text-3));
-  flex: none;
-}
-.dot.sample {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--hm-sample);
-}
-.dot.unknown {
-  background: transparent;
-  border: 1px dashed var(--hm-unknown);
-}
-
-/* ---- note / hint / form-msg ---- */
-.note {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 8px;
-  font: 400 12px/16px var(--hm-font);
-  color: var(--hm-text-2);
-}
-.note > .ic {
-  width: 16px;
-  height: 16px;
-  color: var(--st, var(--hm-text-3));
-}
-.note.err,
-.note.warn,
-.note.unknown {
-  color: var(--st-text);
-}
-.note.unknown > .ic {
-  outline: 1px dashed var(--hm-unknown);
-  outline-offset: 1px;
-  border-radius: 50%;
-}
-.hint {
-  font: 400 12px/16px var(--hm-font);
-  color: var(--hm-text-3);
-}
-.form-msg {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  font: 400 12px/16px var(--hm-font);
-  color: var(--st-text, var(--hm-text-2));
-}
-.form-msg > .ic {
-  width: 16px;
-  height: 16px;
-  color: var(--st);
-}
-.setting-error-msg {
-  display: flex;
-  gap: 6px;
-  font: 400 12px/16px var(--hm-font);
-  color: var(--hm-err-text);
-}
-
 /* ---- toast ---- */
 #toast-host {
   position: fixed;
@@ -1785,40 +2568,6 @@ select.seg-like.never {
   margin-left: 4px;
 }
 
-/* ---- banner ---- */
-#banner-stack {
-  display: flex;
-  flex-direction: column;
-}
-.banner {
-  height: 44px;
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font: 400 13px/1 var(--hm-font);
-  background: var(--st-soft, var(--hm-surface-1));
-  border-bottom: 1px solid var(--st-line, var(--hm-line));
-  color: var(--hm-text);
-}
-.banner > .ic {
-  width: 20px;
-  height: 20px;
-  color: var(--st, var(--hm-text-2));
-}
-.banner .txt {
-  flex: 1;
-  min-width: 0;
-}
-.banner .btn {
-  height: 28px;
-}
-#overlay-fatal.banner,
-.banner.fatal {
-  z-index: var(--z-fatal);
-  position: relative;
-}
-
 /* ---- modal / dialog ---- */
 dialog.hm-modal,
 .dialog {
@@ -1851,65 +2600,6 @@ dialog.hm-modal .actions {
   justify-content: flex-end;
   gap: 8px;
 }
-
-/* ---- tooltip #hm-tip / .tip ---- */
-#hm-tip,
-.tip {
-  position: fixed;
-  z-index: var(--z-tip);
-  pointer-events: none;
-  max-width: 260px;
-  padding: 8px 10px;
-  border-radius: var(--hm-radius-md);
-  background: var(--hm-pop-bg);
-  border: 1px solid var(--hm-line-strong);
-  box-shadow: var(--hm-shadow-pop);
-  font: 400 12px/16px var(--hm-font);
-  color: var(--hm-text);
-  opacity: 0;
-  transform: translateY(4px);
-  transition:
-    opacity var(--hm-motion-base) ease-out,
-    transform var(--hm-motion-base) ease-out;
-}
-#hm-tip.show,
-.tip.show,
-.tip.static {
-  opacity: 1;
-  transform: none;
-}
-.tip.static {
-  position: static;
-  pointer-events: auto;
-}
-.tip .tip-title {
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-.tip .kv-tbl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 10px;
-}
-.tip .kv-tbl .key {
-  font: 400 11px/16px var(--hm-font);
-  color: var(--hm-text-3);
-}
-.tip .kv-tbl .val {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.tip .legend-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 20px;
-}
-.tip .legend-row .ic {
-  width: 14px;
-  height: 14px;
-}
-/* 悬浮层内的文字模式：#card-pop .pop-text（同规格，宽 220） */
 
 /* ---- 表格 .table ---- */
 .table-wrap {
@@ -2118,18 +2808,6 @@ dialog.hm-modal .actions {
   margin-right: 4px;
   vertical-align: 0;
 }
-.rank-spark {
-  height: 56px;
-  width: 100%;
-}
-.rank-spark polyline {
-  fill: none;
-  stroke: var(--hm-accent);
-  stroke-width: 2;
-}
-.rank-spark .area {
-  fill: color-mix(in srgb, var(--hm-accent) 12%, transparent);
-}
 .curve-chart {
   display: flex;
   align-items: flex-end;
@@ -2140,19 +2818,6 @@ dialog.hm-modal .actions {
 .curve-chart .bar {
   width: auto;
   flex: 1;
-}
-.bg-place-wall {
-  height: 60px;
-  display: flex;
-  gap: 4px;
-  align-items: flex-end;
-} /* [LOCK] height: 60px */
-.bg-place-wall .col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
 }
 .bg-place-wall .col i {
   flex-shrink: 0;
@@ -2246,11 +2911,11 @@ dialog.hm-modal .actions {
 }
 
 /* ---- 设置行 ---- */
+/* 粘顶三件套（position/top/align-self）一律由 .is-sticky 提供，这里不再复制一份——
+   复制出来的那份没挂类名，main.css 里「窄屏取消 sticky」的 .tab > .is-sticky 扫不到它，
+   单列布局下左栏就会钉在 72px 不动、让正文整段从它底下滑过去。 */
 .settings-nav {
   width: 168px;
-  position: sticky;
-  top: 72px;
-  align-self: start;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2259,10 +2924,13 @@ dialog.hm-modal .actions {
   height: 30px;
 }
 .setting-row {
+  /* 行高下限单源；main.css 的 .settings .row 要用同一个值把 tokens.css 里
+     `.row` 的定高（悬浮层卡牌行 27px）顶回去，见那里的注释 */
+  --setting-row-h: 44px;
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
+  min-height: var(--setting-row-h);
   padding: 6px 0;
   border-bottom: 1px solid var(--hm-line);
 }
@@ -2382,7 +3050,6 @@ dialog.hm-modal .actions {
 .deck-row {
   --row-h: 34px;
   --gem-w: 28px;
-  --name-size: 13px;
 }
 .hm-cardrow .gem,
 .deck-row .gem {
@@ -2404,24 +3071,6 @@ dialog.hm-modal .actions {
 .hm-cardrow.two-line {
   --row-h: 44px;
 } /* 竞技场三选一 44px 双行 */
-/* [LOCK] `#builder-results .card-row, #builder-list .card-row {` 六条字面 + :hover + :focus-visible */
-#builder-results .card-row,
-#builder-list .card-row {
-  appearance: none;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font: inherit;
-}
-#builder-results .card-row:hover,
-#builder-list .card-row:hover {
-  background: var(--surface-hover);
-}
-#builder-results .card-row:focus-visible,
-#builder-list .card-row:focus-visible {
-  outline: 2px solid var(--accent);
-}
 #builder-results {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2439,14 +3088,24 @@ dialog.hm-modal .actions {
   background: var(--hm-surface-1);
   border-radius: var(--hm-radius-md);
 }
+/* 收起态是一行 56px；但「分析」面板与编辑表单都是**追加进 .decklib-body 里**的，
+   写死 height 会让展开的内容整段溢出、糊在上方的分组导航与右侧「新增卡组」卡片上。
+   所以这里是下限不是定值。 */
 .decklib-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 56px;
+  min-height: 56px;
   padding: 0 12px;
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-md);
+}
+
+/* 展开态：行长高之后，左侧职业方块不该吊在几百像素高的行正中 */
+.decklib-item.is-expanded {
+  align-items: flex-start;
+  padding-top: 14px;
+  padding-bottom: 14px;
 }
 .decklib-name {
   font: 600 14px/18px var(--hm-font);
@@ -2460,6 +3119,14 @@ dialog.hm-modal .actions {
   border-top: 1px solid var(--hm-line);
   margin-top: 6px;
 }
+
+/* =====================================================================
+   HearthMate · components-overlay.css
+   来源：FINAL-SPEC v1.1 §6 —— 原 tokens.css 的 G 段（悬浮层组件）整段移出。
+   加载：只有 overlay.html 引它（tokens.css → 本文件 → overlay.css）。
+   为什么拆：见 components-main.css 头注释（同一次拆分）。
+   规则：只放悬浮层组件；本文件里的声明可被随后加载的 overlay.css 覆盖。
+   ===================================================================== */
 
 /* ---------------------------------------------------------------------
    G 段 · 悬浮层组件（§6）
@@ -2520,25 +3187,6 @@ dialog.hm-modal .actions {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: rgba(var(--hm-surface-rgb) / var(--hm-panel-mask));
-}
-.has-bg-image body::before,
-body.has-bg-image::before {
-  /* 主窗 body 底图 */
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background: var(--hm-panel-image) var(--hm-panel-position) / var(--hm-panel-size) no-repeat;
-  filter: blur(var(--hm-panel-blur));
-  transform: translateZ(0);
-}
-.has-bg-image body::after,
-body.has-bg-image::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
   background: rgba(var(--hm-surface-rgb) / var(--hm-panel-mask));
 }
 .panel.just-shown {
@@ -2793,6 +3441,8 @@ body.solo-panel .panel-tools {
 .turn-no {
   --fs: 0.885em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-weight: 600;
+  color: var(--hm-text);
 }
 .turn-who {
   display: inline-flex;
@@ -2835,6 +3485,9 @@ body.solo-panel .panel-tools {
   height: 12px;
   color: var(--hm-text-2);
 }
+.turn-elapsed.warn {
+  color: var(--hm-warn-text);
+}
 .turn-elapsed.rope {
   color: var(--hm-err-text);
   font-weight: 700;
@@ -2846,15 +3499,18 @@ body.solo-panel .panel-tools {
   bottom: 0;
   height: 2px;
   background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
 }
 .turn-progress > i {
   display: block;
   height: 100%;
   width: 100%;
   background: var(--hm-accent);
-  transform-origin: left;
+  transform-origin: left center;
   transform: scaleX(var(--p, 0));
-  transition: transform 900ms linear;
+  /* 不给 transform 挂 transition：秒表每秒改一次 --p，900ms 过渡会让透明置顶窗
+     持续重绘（O-08 当初就是为此把 width 过渡拆掉的）。 */
+  will-change: transform;
 }
 .turn-progress.warn > i {
   background: var(--hm-warn);
@@ -2935,334 +3591,6 @@ body.solo-panel .panel-tools {
 .block.collapsed > :not(.sep) {
   display: none;
 }
-/* 分区标题 .sep 20 */
-.sep {
-  height: calc(20px * var(--bz));
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  color: var(--hm-text-2);
-  white-space: nowrap;
-}
-.sep.primary {
-  font-size: 0.885em;
-  letter-spacing: 0;
-  color: var(--hm-text);
-}
-.sep .chev {
-  width: 12px;
-  height: 12px;
-  transition: transform var(--hm-motion-fast) ease;
-}
-.block:not(.collapsed) .sep .chev {
-  transform: rotate(90deg);
-}
-.sep .sep-count {
-  font-weight: 500;
-  color: var(--hm-text-3);
-}
-.sep .sep-count.pill {
-  height: 14px;
-  padding: 0 5px;
-  font-size: 0.9em;
-}
-.sep .sep-count.sample {
-  background: var(--hm-sample-soft);
-  border-color: var(--hm-sample-line);
-  color: var(--hm-sample-text);
-}
-.sep .q {
-  margin-left: auto;
-  width: 12px;
-  height: 12px;
-  color: var(--hm-text-3);
-}
-.sep .sample-tag {
-  font-size: 0.81em;
-  color: var(--hm-text-3);
-  font-weight: 400;
-}
-.draw-badges {
-  display: flex;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-.draw-badge {
-  height: 20px;
-  padding: 0 5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  font-size: 0.77em;
-  color: var(--hm-text-2);
-}
-.draw-badge b {
-  color: var(--hm-text);
-  font-weight: 700;
-}
-.draw-curve {
-  height: 36px;
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-}
-
-/* ---- 卡牌行 .row 27 / .hm-cardrow 34 / .pop-rel-row 26 ---- */
-.row,
-.hm-cardrow,
-.pop-rel-row,
-.secret-row,
-.mull-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: calc(var(--row-h) * var(--body-zoom, 1));
-  min-height: 0;
-  border-radius: var(--hm-radius-md);
-  background: var(--hm-row-bg);
-  overflow: hidden;
-  color: var(--hm-text-on-tile);
-  background-position: right 0 top 32%;
-  background-size: auto 100%;
-  background-repeat: no-repeat; /* JS 写 background-image 卡图 tile */
-  cursor: default;
-}
-.row,
-.secret-row,
-.mull-row {
-  --row-h: 27px;
-  --gem-w: 24px;
-} /* 悬浮层 27px；.hm-cardrow 34 见 F 段，.pop-rel-row 26 见下 */
-.pop-rel-row {
-  --row-h: 26px;
-  --gem-w: 22px;
-}
-.row .shade,
-.hm-cardrow .shade,
-.deck-row .shade,
-.pop-rel-row .shade {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    to right,
-    rgba(var(--hm-shade-rgb) / 0.98) 34%,
-    rgba(var(--hm-shade-rgb) / 0.6) 70%,
-    rgba(var(--hm-shade-rgb) / 0.06)
-  );
-}
-.row > *:not(.shade),
-.hm-cardrow > *:not(.shade),
-.deck-row > *:not(.shade),
-.pop-rel-row > *:not(.shade) {
-  position: relative;
-  z-index: 1;
-}
-.row .name,
-.hm-cardrow .name {
-  flex: 1;
-  min-width: 0;
-  padding: 0 6px;
-  font-weight: 500;
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  color: var(--hm-text-on-tile);
-  text-shadow: var(--hm-text-shadow);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-html[data-base='light'] .row .name > span,
-.row .name.on-tile > span {
-  background: var(--hm-tile-text-bg);
-  padding: 0 4px;
-  border-radius: 3px;
-}
-.row .marks,
-.hm-cardrow .marks {
-  display: flex;
-  gap: 2px;
-  flex: none;
-  max-width: 32px;
-  opacity: 0.85;
-  color: var(--hm-mark);
-}
-.row .marks .ic,
-.hm-cardrow .marks .ic {
-  width: 14px;
-  height: 14px;
-}
-.row .marks .more {
-  font-size: 0.77em;
-  color: var(--hm-text-3);
-}
-.row .cnt,
-.hm-cardrow .cnt {
-  flex: none;
-  min-width: 22px;
-  height: 18px;
-  padding: 0 5px;
-  margin-left: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--hm-radius-pill);
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  font-weight: 600;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  color: var(--hm-text-2);
-  font-variant-numeric: tabular-nums;
-}
-.row .cnt.upper {
-  color: var(--hm-text-2);
-} /* 「≤2」不确定上界：text-2，不用 warn */
-.row .pct,
-.hm-cardrow .pct {
-  flex: none;
-  width: 34px;
-  margin: 0 4px 0 2px;
-  text-align: right;
-  font-weight: 700;
-  color: #fff;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-variant-numeric: tabular-nums;
-  text-shadow: var(--hm-text-shadow);
-}
-.row .pct.unreliable {
-  color: var(--hm-unknown);
-  font-weight: 600;
-}
-.row .pct.unreliable::before {
-  content: '≤';
-}
-.row .pct:empty {
-  visibility: hidden;
-} /* 占位保留 34px，不抖动 */
-/* 行态 */
-.row:hover:not(.locked),
-.hm-cardrow:hover {
-  background-color: var(--hm-row-bg-hover);
-  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
-}
-.row.linked,
-.hm-cardrow.linked {
-  box-shadow: inset 2px 0 0 var(--hm-accent);
-} /* 通道 ① 左缘 2px */
-.row.linked .name {
-  color: var(--hm-accent-text);
-}
-.row.secret-known {
-  box-shadow: inset 2px 0 0 var(--hm-ok);
-} /* 唯一例外，恒带 i-ok-f */
-.row.arena-offer-best,
-.hm-cardrow.arena-offer-best {
-  box-shadow: inset 0 0 0 1px var(--hm-ok-line);
-} /* 通道 ⑤ */
-.row.arena-offer-best .cnt,
-.hm-cardrow.arena-offer-best .cnt,
-.row .cnt.best {
-  background: var(--hm-ok-soft);
-  border-color: var(--hm-ok-line);
-  color: var(--hm-ok-text);
-}
-.row.next-opp,
-.bg-hero-row.next-opp {
-  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
-}
-.row.current,
-.match-timeline-play.current {
-  box-shadow: inset 0 0 0 1px var(--hm-accent-line);
-}
-.row.depleted,
-.hm-cardrow.depleted {
-  opacity: 0.5;
-} /* 通道 ④ */
-.row.depleted .name,
-.hm-cardrow.depleted .name {
-  color: var(--hm-text-3);
-  text-decoration: line-through;
-}
-.row.excluded {
-  opacity: 0.32;
-  filter: grayscale(1);
-}
-.row.excluded .name {
-  text-decoration: line-through;
-}
-.row.guessSeen {
-  opacity: 0.5;
-}
-.row.unknown .name {
-  font-style: italic;
-  color: var(--hm-text-2);
-}
-.row.gift,
-.row.forged,
-.row.stolen,
-.row.buffed,
-.row.derived {
-  border: 0;
-} /* [LOCK] .row.gift 选择器存在；内容改为 marks 规则，无边框 */
-/* 留 / 换 / 中（§3.5）：胶囊占 pct 槽 */
-.mull-row .keep-rate {
-  width: 34px;
-  text-align: right;
-  font-size: 0.885em;
-  font-variant-numeric: tabular-nums;
-  color: var(--hm-text-2);
-}
-.mull-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 16px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-pill);
-  font-weight: 600;
-  font-size: 0.81em;
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  margin: 0 4px;
-}
-.mull-pill.keep {
-  color: var(--hm-ok-text);
-}
-.mull-pill.swap {
-  color: var(--hm-err-text);
-}
-.mull-pill.mid {
-  color: var(--hm-text-2);
-}
-.mull-pill.none {
-  color: var(--hm-unknown);
-  border-style: dashed;
-}
-/* 奥秘行触发 chip */
-.secret-row .trig {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  font-size: 0.77em;
-  color: var(--hm-mark);
-}
-.secret-row .trig.cond {
-  color: var(--hm-text-3);
-}
-.secret-row .manual {
-  color: var(--hm-warn);
-}
-
 /* ---- ⑥ 计数器 ---- */
 .panel-counters {
   display: flex;
@@ -3275,7 +3603,6 @@ html[data-base='light'] .row .name > span,
   opacity: 1;
 }
 .counter-badge {
-  --tone: var(--hm-text);
   --tone-text: var(--hm-text);
   display: inline-flex;
   align-items: center;
@@ -3383,308 +3710,12 @@ body.solo-panel .resize-grip {
 }
 
 /* ---- 手牌 chip（面板）与弧形 chip ---- */
-.hand-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.hand-chip {
-  position: relative;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--hm-radius-xs);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--hm-surface-rgb) / 0.9);
-  border: 1px solid var(--hm-line);
-  font-weight: 700;
-  font-size: 0.885em;
-  overflow: hidden;
-  background-size: cover;
-  background-position: center 30%;
-}
-.hand-chip .badge-ic {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 10px;
-  height: 10px;
-  background: rgba(var(--hm-surface-rgb) / 0.9);
-  border-radius: 2px 0 0 0;
-}
-.hand-chip .badge-ic .ic {
-  width: 8px;
-  height: 8px;
-}
-/* [LOCK] .hand-chip.derived / .forged / .buffed / .gift / .known 选择器保留且无 box-shadow */
-.hand-chip.known {
-  border-left: 2px solid var(--hm-accent);
-}
-.hand-chip.derived {
-}
-.hand-chip.derived .badge-ic {
-  color: var(--hm-mark);
-} /* 生成 ≠ good：marks 单色 */
-.hand-chip.created {
-}
-.hand-chip.created .badge-ic {
-  color: var(--hm-mark);
-}
-.hand-chip.buffed {
-}
-.hand-chip.buffed .badge-ic {
-  color: var(--hm-mark);
-}
-.hand-chip.gift {
-}
-.hand-chip.forged {
-}
-.hand-chip.stolen .badge-ic {
-  color: var(--hm-mark);
-}
-.hand-chip.age-old {
-  color: var(--hm-text-3);
-}
-.hand-chip.pool::after {
-  content: '?';
-  font-size: 0.77em;
-  color: var(--hm-unknown);
-}
-.hand-chip:hover {
-  outline: 1px solid var(--hm-accent-line);
-  outline-offset: 0;
-}
-.chip-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-}
-#hand-marks {
-  position: relative;
-}
-.hand-marks-arc {
-  position: relative;
-}
-/* [LOCK] transform: translateX(-50%) scale(var(--arc-scale, 1)) 字面保留；hover 不覆写 transform */
-.hand-marks-arc .hand-chip-arc {
-  transform: translateX(-50%) scale(var(--arc-scale, 1));
-}
-.hand-chip-arc {
-  position: absolute;
-  width: 25px;
-  height: 25px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--hm-surface-rgb) / 0.9);
-  border: 1px solid var(--hm-line);
-  box-shadow: var(--hm-shadow-chip);
-  font: 700 0.9em/1 var(--hm-font);
-  color: var(--hm-text);
-  overflow: hidden;
-  background-size: cover;
-  background-position: center 30%;
-}
-.hand-chip-arc:hover {
-  box-shadow:
-    0 0 0 1px var(--hm-accent-line),
-    var(--hm-shadow-chip);
-  z-index: 20;
-}
-.hand-chip-arc.age-old {
-  color: var(--hm-text-3);
-}
-.hand-chip-arc .badge-ic {
-  position: absolute;
-  right: 1px;
-  bottom: 1px;
-  width: 12px;
-  height: 12px;
-  color: var(--hm-mark);
-}
-#hand-marks-handle {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 22px;
-  height: 22px;
-  margin-top: -11px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--hm-surface-rgb) / 0.8);
-  color: var(--hm-text-2);
-  opacity: 0;
-  transition: opacity var(--hm-motion-fast) ease;
-  cursor: grab;
-}
-#hand-marks:hover #hand-marks-handle,
-.hand-marks-arc:hover #hand-marks-handle {
-  opacity: 1;
-}
 .coach {
   font-size: 0.81em;
   color: var(--hm-text-2);
   display: flex;
   flex-direction: column;
   gap: 3px;
-}
-
-/* ---- 卡牌弹层 #card-pop ---- */
-#card-pop {
-  position: fixed;
-  z-index: var(--z-card-pop);
-  pointer-events: none;
-  width: 280px;
-  padding: 8px;
-  border-radius: var(--hm-radius-md);
-  background: var(--hm-pop-bg);
-  border: 1px solid var(--hm-line-strong);
-  box-shadow: var(--hm-shadow-pop);
-  font-family: var(--hm-font);
-  font-size: calc(13px * var(--overlay-font-scale, 1));
-  color: var(--hm-text);
-}
-#card-pop.two-col {
-  width: 400px;
-}
-#card-pop.is-pinned {
-  box-shadow:
-    0 0 0 1px var(--hm-accent),
-    var(--hm-shadow-pop);
-}
-.pop-art {
-  width: 256px;
-  max-width: 100%;
-  border-radius: var(--hm-radius-sm);
-  display: block;
-  margin: 0 auto;
-}
-.pop-art.pq-1 {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-gold) 45%, transparent));
-}
-.pop-art.pq-2 {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-diamond) 45%, transparent));
-}
-.pop-art.pq-3 {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-signature) 45%, transparent));
-}
-.pop-title {
-  font-weight: 600;
-  font-size: 0.885em;
-  margin: 6px 0 4px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.pop-pin-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 16px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-pill);
-  background: var(--hm-accent-soft);
-  color: var(--hm-accent-text);
-  font-size: 0.77em;
-  font-weight: 600;
-  pointer-events: auto;
-  margin-left: auto;
-}
-.pop-pin-hint .ic {
-  width: 10px;
-  height: 10px;
-}
-.pop-rel {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.pop-cost-chips {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin: 4px 0;
-}
-.pop-cost-chip {
-  height: 20px;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-pill);
-  font-size: 0.81em;
-  font-weight: 600;
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  color: var(--hm-text-2);
-}
-.pop-cost-chip.active {
-  background: var(--hm-accent-soft);
-  border-color: var(--hm-accent-line);
-  color: var(--hm-accent-text);
-}
-.pop-gen-search {
-  height: 28px;
-  width: 100%;
-}
-.pop-meta {
-  font-size: 0.81em;
-  color: var(--hm-text-3);
-  margin-top: 4px;
-}
-.pop-tip {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--hm-line);
-  font-size: 0.846em;
-  color: var(--hm-text-2);
-}
-.pop-tip .kv-tbl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 10px;
-}
-.pop-tip .kv-tbl .key {
-  color: var(--hm-text-3);
-  font-size: 0.9em;
-}
-.pop-tip .kv-tbl .val {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--hm-text);
-}
-/* 文字模式（非卡牌锚点）：宽 220 */
-#card-pop.text-mode,
-.pop-text {
-  width: 220px;
-}
-.pop-text .t {
-  font-weight: 600;
-  font-size: 0.885em;
-  margin-bottom: 4px;
-}
-.pop-text .b {
-  font-size: 0.846em;
-  color: var(--hm-text-2);
-  line-height: 1.45;
-}
-.pop-text .legend-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 20px;
-  font-size: 0.846em;
-}
-.pop-text .legend-row .ic {
-  width: 14px;
-  height: 14px;
-}
-.pop-text .legend-row .sw {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  flex: none;
 }
 
 /* ---- 等待态 / 结算态 ---- */
@@ -4235,99 +4266,8 @@ body.solo-panel .panel {
   transform: none;
   --panel-alpha: 1;
 }
-body.solo-panel #hand-marks,
 body.solo-panel #streamer-mask {
   display: none;
-}
-
-/* ---------------------------------------------------------------------
-   H 段 · 动效（§2.5）：三类；transform / opacity only；reduced-motion 全 0
-   --------------------------------------------------------------------- */
-@keyframes hm-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes hm-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@keyframes hm-toast-in {
-  from {
-    opacity: 0;
-    transform: translateX(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes hm-rope {
-  from {
-    opacity: 0.7;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@keyframes hm-deeplink {
-  from {
-    background: var(--hm-accent-soft);
-  }
-  to {
-    background: transparent;
-  }
-}
-@keyframes hm-flash-accent {
-  from {
-    background: var(--hm-accent-soft);
-  }
-  to {
-    background: var(--surface);
-  }
-}
-.fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--hm-motion-base) ease-out;
-}
-.fold.open {
-  grid-template-rows: 1fr;
-}
-.fold > * {
-  overflow: hidden;
-  min-height: 0;
-}
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0ms !important;
-    animation-duration: 0ms !important;
-    animation-iteration-count: 1 !important;
-  }
-}
-/* 旧 :root 值整体回退开关（§9.5 useLegacyTiles）：html[data-legacy] 由构建期常量 / localStorage 写入；此处只留钩子 */
-html[data-legacy] {
-  /* 旧值由 main.css / overlay.css 历史块提供 */
-}
-
-/* FIX-shape-pre：pre 变体只用 ::before，确保 ::after 在任何语义类之后都被清空 */
-.shape.pre.ok::after,
-.shape.pre.warn::after,
-.shape.pre.err::after,
-.shape.pre.info::after,
-.shape.pre.sample::after,
-.shape.pre.unknown::after,
-.shape.pre.good::after,
-.shape.pre.bad::after,
-.shape.pre.neutral::after,
-.shape.pre::after {
-  content: none !important;
 }
 
 
@@ -13310,10 +13250,12 @@ body {
   #scr-components .sp-row { display: flex; flex-direction: column; gap: 6px; }
   #scr-components .sp-i { display: flex; align-items: center; gap: 10px; font: 500 11px/14px var(--hm-font); color: var(--hm-text-3); font-variant-numeric: tabular-nums; }
   #scr-components .sp-i i { display: block; height: 10px; border-radius: 2px; background: var(--hm-accent-line); flex: none; }
-  #scr-components .sp-i .s1 { width: var(--hm-sp-1); } #scr-components .sp-i .s2 { width: var(--hm-sp-2); }
-  #scr-components .sp-i .s3 { width: var(--hm-sp-3); } #scr-components .sp-i .s4 { width: var(--hm-sp-4); }
-  #scr-components .sp-i .s5 { width: var(--hm-sp-5); } #scr-components .sp-i .s6 { width: var(--hm-sp-6); }
-  #scr-components .sp-i .s7 { width: var(--hm-sp-7); }
+  /* 间距阶用**字面值**：原来的七个间距令牌从未被产品 CSS 引用，2026-09-19 按用户裁决删除。
+     示意条按 4pt 基准原样抄，改阶梯时同步改下面 .sp-i 的文案。 */
+  #scr-components .sp-i .s1 { width: 4px; } #scr-components .sp-i .s2 { width: 8px; }
+  #scr-components .sp-i .s3 { width: 12px; } #scr-components .sp-i .s4 { width: 16px; }
+  #scr-components .sp-i .s5 { width: 24px; } #scr-components .sp-i .s6 { width: 32px; }
+  #scr-components .sp-i .s7 { width: 48px; }
   #scr-components .mono-note { font: 400 11px/16px var(--hm-font); color: var(--hm-text-3); word-break: break-all; }
   #scr-components .rune-row { display: flex; align-items: center; gap: 14px; }
   #scr-components .rune-i { display: flex; align-items: center; gap: 6px; font: 400 11px/14px var(--hm-font); color: var(--hm-text-3); font-variant-numeric: tabular-nums; }
@@ -13898,15 +13840,15 @@ body {
           <div class="r-i"><div class="sh-b sp"></div><div class="cap">shadow-pop</div><div class="cap">card-pop / hm-tip / modal</div></div>
         </div>
 
-        <div class="section-title">间距阶　4pt 基准</div>
+        <div class="section-title">间距阶　4pt 基准（写字面值，无令牌）</div>
         <div class="sp-row">
-          <div class="sp-i"><i class="s1"></i>--hm-sp-1　4　按钮组内图标 / chip gap</div>
-          <div class="sp-i"><i class="s2"></i>--hm-sp-2　8　按钮组 gap / 卡片内区块标题下</div>
-          <div class="sp-i"><i class="s3"></i>--hm-sp-3　12　卡内区块间 / 指标卡 gap</div>
-          <div class="sp-i"><i class="s4"></i>--hm-sp-4　16　卡片间距 / 卡片上下 padding</div>
-          <div class="sp-i"><i class="s5"></i>--hm-sp-5　24　内容区上下 padding / 分组标题上</div>
-          <div class="sp-i"><i class="s6"></i>--hm-sp-6　32　大分区</div>
-          <div class="sp-i"><i class="s7"></i>--hm-sp-7　48　页级留白</div>
+          <div class="sp-i"><i class="s1"></i>4px　按钮组内图标 / chip gap</div>
+          <div class="sp-i"><i class="s2"></i>8px　按钮组 gap / 卡片内区块标题下</div>
+          <div class="sp-i"><i class="s3"></i>12px　卡内区块间 / 指标卡 gap</div>
+          <div class="sp-i"><i class="s4"></i>16px　卡片间距 / 卡片上下 padding</div>
+          <div class="sp-i"><i class="s5"></i>24px　内容区上下 padding / 分组标题上</div>
+          <div class="sp-i"><i class="s6"></i>32px　大分区</div>
+          <div class="sp-i"><i class="s7"></i>48px　页级留白</div>
         </div>
 
         <div class="section-title">动效　只做三类，其余为零</div>

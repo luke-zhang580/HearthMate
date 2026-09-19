@@ -6,7 +6,7 @@
      A 段  :root  --hm-* 原语（深色默认值）
      A'段  悬浮层宿主覆盖（html[data-host="overlay"] / body.solo-panel）
      B 段  html[data-base="light"] 浅色覆盖
-     C 段  旧名派生（--bg / --surface / --accent / --hm-label / --hm-green …）
+     C 段  旧名派生（--surface / --accent / --radius-sm …；零引用的别名已清除）
      D 段  基础样式、字体阶 utility、状态六色派生、语义形状
      E 段  职业色表（[data-klass] × [data-class-scheme]）、稀有度宝石、品质、费用
      F 段  主窗组件
@@ -124,10 +124,6 @@
   --z-fatal:            1100;
   /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arc-scale / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale */
 
-  /* ---- 2.3 间距（4pt 基准） ---- */
-  --hm-sp-1: 4px;  --hm-sp-2: 8px;  --hm-sp-3: 12px;  --hm-sp-4: 16px;
-  --hm-sp-5: 24px; --hm-sp-6: 32px; --hm-sp-7: 48px;
-
   /* ---- 职业色派生（§2.1.4 尾 / §3.1） ---- */
   --klass:              #7f8fa6;                 /* NEUTRAL / 缺省 */
   --klass-soft-pct:     22%;                     /* PRIEST 36% / ROGUE 32% 补救见 E 段 */
@@ -224,49 +220,27 @@ html[data-base="light"] body.solo-panel {
 html[data-base="light"], html[data-base="light"] body { color-scheme: light; }
 
 /* ---------------------------------------------------------------------
-   C 段 · 旧名派生（旧名是一等公民，永久保留，不排期删除 —— §0.1 #2）
+   C 段 · 旧名派生（**只剩仍被 var() 引用的那些**）
+
+   2026-09-19 用户裁决：零 var() 引用的旧名别名一律清除（§0.1 #2 的「永久保留」
+   口径作废），新代码只用 A–C 段令牌名。下面 13 个仍有引用，随引用一起走。
+   4pt 间距阶（原 sp-1..7 七个令牌）同批删除：产品 CSS 从未引用，间距一律写字面值。
+   被删名单见 UI-DESIGN-SPEC.md §2.1「文件与加载」。
    --------------------------------------------------------------------- */
 :root {
-  /* main.css 旧名 */
-  --bg:             var(--hm-base);
-  --bg-sidebar:     var(--hm-base-sidebar);
-  --surface-solid:  var(--hm-base-elevated);   /* 原 #2c2c2e */
   --bg-2:           var(--hm-base-elevated);
   --surface:        var(--hm-surface-1);       /* 原 .05 */
   --surface-hover:  var(--hm-surface-hover);
-  --bg-input:       var(--hm-surface-3);
   --border:         var(--hm-line);
   --text:           var(--hm-text);
   --text-dim:       var(--hm-text-2);
   --text-faint:     var(--hm-text-3);
   --muted:          var(--hm-text-3);
-  --font:           var(--hm-font);
   --accent:         var(--hm-accent);
-  --accent-hover:   var(--hm-accent-hover);
   --green:          var(--hm-ok);
-  --orange:         var(--hm-warn);
   --red:            var(--hm-err);
-  --danger:         var(--hm-err);
   --radius:         var(--hm-radius-lg);       /* 12，保持不变 */
   --radius-sm:      var(--hm-radius-md);       /* 8，保持不变（否决 A 的 →6 错位） */
-  --shadow:         var(--hm-shadow-2);
-  --ease:           var(--hm-motion-base) ease;
-  /* overlay.css 旧名 */
-  --hm-label:       var(--hm-text);
-  --hm-secondary:   var(--hm-text-2);
-  --hm-tertiary:    var(--hm-text-3);
-  --hm-hairline:    var(--hm-line);            /* 原 .1 */
-  --hm-divider:     var(--hm-line);
-  --hm-green:       var(--hm-ok);
-  --hm-orange:      var(--hm-warn);
-  --hm-yellow:      var(--hm-warn);            /* 原 #ffd60a 废 */
-  --hm-red:         var(--hm-err);
-  --hm-purple:      var(--hm-sample);          /* 原 #bf5af2 */
-  --hm-teal:        var(--hm-tone-resource);
-  --hm-radius:      var(--hm-radius-md);       /* 8 */
-  --hm-shadow:      var(--hm-shadow-2);
-  --hm-inset:       var(--hm-inset-top);
-  --hm-ease:        var(--hm-motion-enter) ease;
 }
 
 /* ---------------------------------------------------------------------
@@ -1010,7 +984,7 @@ html[data-base="light"] .row .name > span, .row .name.on-tile > span { backgroun
 /* ---- ⑥ 计数器 ---- */
 .panel-counters { display: flex; flex-wrap: wrap; gap: 4px; padding: calc(6px * var(--bz)) calc(8px * var(--bz)); border-top: 1px solid var(--hm-line); }
 .panel-counters:hover { opacity: 1; }
-.counter-badge { --tone: var(--hm-text); --tone-text: var(--hm-text);
+.counter-badge { --tone-text: var(--hm-text);
   display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: var(--hm-radius-xs);
   background: var(--hm-chip-bg); border: 1px solid var(--hm-line); }
 .counter-label { font-weight: 500; --fs: .77em; font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1))); color: var(--hm-text-2); }

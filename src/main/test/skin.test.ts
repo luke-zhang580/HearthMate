@@ -282,14 +282,17 @@ test('hue 守卫：accent 与 ok / err / sample 过近时吸附到预校验色�
 test('skinToCssVars：只写 --hm-*，绝不写旧名（旧名由 tokens.css C 段派生）', () => {
   const vars = skinToCssVars(DEFAULT_SKIN, 'main');
   for (const key of Object.keys(vars)) assert.match(key, /^--hm-/, key);
+  // 只列仍在声明的旧名：零引用的别名（--bg / --hm-label / --hm-green …）已于
+  // 2026-09-19 按用户裁决删除，由 tokens.test.ts 的「被删名字零残留」那条兜底
   for (const legacy of [
-    '--bg',
     '--surface',
+    '--surface-hover',
     '--accent',
     '--green',
     '--radius',
-    '--hm-label',
-    '--hm-green',
+    '--radius-sm',
+    '--border',
+    '--text',
   ])
     assert.equal(vars[legacy], undefined, legacy);
 });

@@ -220,10 +220,12 @@
   #scr-components .sp-row { display: flex; flex-direction: column; gap: 6px; }
   #scr-components .sp-i { display: flex; align-items: center; gap: 10px; font: 500 11px/14px var(--hm-font); color: var(--hm-text-3); font-variant-numeric: tabular-nums; }
   #scr-components .sp-i i { display: block; height: 10px; border-radius: 2px; background: var(--hm-accent-line); flex: none; }
-  #scr-components .sp-i .s1 { width: var(--hm-sp-1); } #scr-components .sp-i .s2 { width: var(--hm-sp-2); }
-  #scr-components .sp-i .s3 { width: var(--hm-sp-3); } #scr-components .sp-i .s4 { width: var(--hm-sp-4); }
-  #scr-components .sp-i .s5 { width: var(--hm-sp-5); } #scr-components .sp-i .s6 { width: var(--hm-sp-6); }
-  #scr-components .sp-i .s7 { width: var(--hm-sp-7); }
+  /* 间距阶用**字面值**：原来的七个间距令牌从未被产品 CSS 引用，2026-09-19 按用户裁决删除。
+     示意条按 4pt 基准原样抄，改阶梯时同步改下面 .sp-i 的文案。 */
+  #scr-components .sp-i .s1 { width: 4px; } #scr-components .sp-i .s2 { width: 8px; }
+  #scr-components .sp-i .s3 { width: 12px; } #scr-components .sp-i .s4 { width: 16px; }
+  #scr-components .sp-i .s5 { width: 24px; } #scr-components .sp-i .s6 { width: 32px; }
+  #scr-components .sp-i .s7 { width: 48px; }
   #scr-components .mono-note { font: 400 11px/16px var(--hm-font); color: var(--hm-text-3); word-break: break-all; }
   #scr-components .rune-row { display: flex; align-items: center; gap: 14px; }
   #scr-components .rune-i { display: flex; align-items: center; gap: 6px; font: 400 11px/14px var(--hm-font); color: var(--hm-text-3); font-variant-numeric: tabular-nums; }
@@ -808,15 +810,15 @@
           <div class="r-i"><div class="sh-b sp"></div><div class="cap">shadow-pop</div><div class="cap">card-pop / hm-tip / modal</div></div>
         </div>
 
-        <div class="section-title">间距阶　4pt 基准</div>
+        <div class="section-title">间距阶　4pt 基准（写字面值，无令牌）</div>
         <div class="sp-row">
-          <div class="sp-i"><i class="s1"></i>--hm-sp-1　4　按钮组内图标 / chip gap</div>
-          <div class="sp-i"><i class="s2"></i>--hm-sp-2　8　按钮组 gap / 卡片内区块标题下</div>
-          <div class="sp-i"><i class="s3"></i>--hm-sp-3　12　卡内区块间 / 指标卡 gap</div>
-          <div class="sp-i"><i class="s4"></i>--hm-sp-4　16　卡片间距 / 卡片上下 padding</div>
-          <div class="sp-i"><i class="s5"></i>--hm-sp-5　24　内容区上下 padding / 分组标题上</div>
-          <div class="sp-i"><i class="s6"></i>--hm-sp-6　32　大分区</div>
-          <div class="sp-i"><i class="s7"></i>--hm-sp-7　48　页级留白</div>
+          <div class="sp-i"><i class="s1"></i>4px　按钮组内图标 / chip gap</div>
+          <div class="sp-i"><i class="s2"></i>8px　按钮组 gap / 卡片内区块标题下</div>
+          <div class="sp-i"><i class="s3"></i>12px　卡内区块间 / 指标卡 gap</div>
+          <div class="sp-i"><i class="s4"></i>16px　卡片间距 / 卡片上下 padding</div>
+          <div class="sp-i"><i class="s5"></i>24px　内容区上下 padding / 分组标题上</div>
+          <div class="sp-i"><i class="s6"></i>32px　大分区</div>
+          <div class="sp-i"><i class="s7"></i>48px　页级留白</div>
         </div>
 
         <div class="section-title">动效　只做三类，其余为零</div>

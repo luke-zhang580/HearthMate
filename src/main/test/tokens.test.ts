@@ -80,30 +80,9 @@ test('tokens.css：令牌段齐全（组件层已拆出），--hm-* 原语与旧
     '--hm-motion-enter:',
   ])
     assert.ok(css.includes(token), `tokens.css 缺原语 ${token}`);
-  // 旧名是一等公民，永久保留（§0.1 #2）
-  for (const legacy of [
-    '--bg:',
-    '--bg-sidebar:',
-    '--surface:',
-    '--surface-hover:',
-    '--border:',
-    '--text:',
-    '--text-dim:',
-    '--text-faint:',
-    '--accent:',
-    '--green:',
-    '--red:',
-    '--orange:',
-    '--radius:',
-    '--radius-sm:',
-    '--shadow:',
-    '--ease:',
-    '--font:',
-    '--hm-label:',
-    '--hm-secondary:',
-    '--hm-green:',
-  ])
-    assert.ok(css.includes(legacy), `tokens.css 缺旧名派生 ${legacy}`);
+  // C 段只留仍被 var() 引用的旧名（§2.1「文件与加载」；零引用的别名 2026-09-19 已删）
+  for (const legacy of LIVE_LEGACY)
+    assert.ok(css.includes(`${legacy}:`), `tokens.css 缺旧名派生 ${legacy}`);
 });
 
 test('tokens.css：--radius-sm 保持 8（否决 A 的 →6 错位），.btn 用 --hm-radius-sm（6）', () => {
@@ -232,7 +211,17 @@ test('主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（�
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.startsWith('--'));
-    assert.ok(decls.length > 5, `${rel} 的 :root 只有 ${decls.length} 条声明，扫描不作数`);
+    // 零匹配守卫：悬浮层的旧名兼容面 2026-09-19 整体删除，:root 只剩 --hm-glass 一条；
+    // 主窗仍留着在用的旧名派生。两边各按自己的下限校验，不用同一个数字糊过去。
+    if (rel === OVERLAY) {
+      assert.deepEqual(
+        decls.map((d) => d.split(':')[0]?.trim()),
+        ['--hm-glass'],
+        'overlay.css 的 :root 只该剩 --hm-glass，别再往回加旧名别名',
+      );
+    } else {
+      assert.ok(decls.length > 5, `${rel} 的 :root 只有 ${decls.length} 条声明，扫描不作数`);
+    }
     for (const decl of decls) {
       const ok =
         decl.includes('var(--hm-') ||
@@ -241,6 +230,128 @@ test('主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（�
       assert.ok(ok, `${rel} 的 :root 仍有字面值：${decl}`);
     }
   }
+});
+
+/* ─────────────────── 旧名别名清除（2026-09-19 用户裁决） ─────────────────── */
+
+/** C 段留下的旧名：仍被 var() 引用，随引用一起走 */
+const LIVE_LEGACY = [
+  '--bg-2',
+  '--surface',
+  '--surface-hover',
+  '--border',
+  '--text',
+  '--text-dim',
+  '--text-faint',
+  '--muted',
+  '--accent',
+  '--green',
+  '--red',
+  '--radius',
+  '--radius-sm',
+] as const;
+
+/**
+ * 被删的 30 个死变量（零 `var()` 引用）。名单与 UI-DESIGN-SPEC §2.1「文件与加载」同源。
+ * 「旧名是一等公民、永久保留」的口径到此为止：任何一个名字重新出现（声明或引用）
+ * 都要在这里被挡下，否则运行期又会多出一堆没人读的孤儿变量。
+ */
+const DELETED_VARS = [
+  // 主窗旧名
+  '--bg',
+  '--bg-sidebar',
+  '--bg-input',
+  '--surface-solid',
+  '--surface-active',
+  '--font',
+  '--accent-hover',
+  '--orange',
+  '--danger',
+  '--shadow',
+  '--ease',
+  // 悬浮层旧名
+  '--hm-label',
+  '--hm-secondary',
+  '--hm-tertiary',
+  '--hm-hairline',
+  '--hm-divider',
+  '--hm-fill',
+  '--hm-fill-hover',
+  '--hm-green',
+  '--hm-orange',
+  '--hm-yellow',
+  '--hm-red',
+  '--hm-purple',
+  '--hm-teal',
+  '--hm-pink',
+  '--hm-radius',
+  '--hm-shadow',
+  '--hm-inset',
+  '--hm-ease',
+  // 组件局部（非旧名）：色点已废，值色走 --tone-text
+  '--tone',
+  // 间距阶 --hm-sp-1..7：产品 CSS 从未引用，间距一律写字面值
+  '--hm-sp-1',
+  '--hm-sp-2',
+  '--hm-sp-3',
+  '--hm-sp-4',
+  '--hm-sp-5',
+  '--hm-sp-6',
+  '--hm-sp-7',
+] as const;
+
+/** 注释里点名「删了哪些」是合法的文档行为，扫描只看真声明 / 真引用 */
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/<!--[\s\S]*?-->/g, ' ');
+}
+
+function walkTs(dir: string, out: string[]): string[] {
+  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+    const rel = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) walkTs(rel, out);
+    else if (entry.name.endsWith('.ts')) out.push(rel);
+  }
+  return out;
+}
+
+test('被删的 37 个变量名不再出现在任何 CSS / HTML / TS 里（注释除外）', () => {
+  // 30 个是 src/renderer/styles 实测的零 var() 引用声明，7 个是只活在设计系统副本里的间距阶
+  assert.equal(DELETED_VARS.length, 37, '被删名单被改动过，请同步规范 §2.1');
+  const files = [
+    TOKENS,
+    MAIN,
+    OVERLAY,
+    COMP_OVERLAY,
+    'src/renderer/styles/components-main.css',
+    'src/renderer/index.html',
+    'src/renderer/overlay.html',
+    'docs/ui-design/tokens.css',
+    ...fs
+      .readdirSync(path.join(ROOT, 'docs/ui-design/prototype/boards'))
+      .filter((f) => f.endsWith('.html'))
+      .map((f) => `docs/ui-design/prototype/boards/${f}`),
+    ...walkTs('src/renderer/src', []),
+    ...walkTs('src/shared', []),
+  ];
+  // 零匹配守卫：扫描面必须像样，且扫描器要能在同一批文件里真的命中「仍在用」的名字
+  assert.ok(files.length > 60, `扫描面只有 ${files.length} 个文件，扫描不作数`);
+  const texts = files.map(
+    (rel) => [rel, stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'))] as const,
+  );
+  for (const live of ['--surface', '--radius-sm', '--hm-glass'])
+    assert.ok(
+      texts.some(([, t]) => new RegExp(`${live}(?![\\w-])`).test(t)),
+      `扫描器连在用的 ${live} 都找不到，说明扫描逻辑坏了`,
+    );
+  const hits: string[] = [];
+  for (const name of DELETED_VARS) {
+    const re = new RegExp(`${name}(?![\\w-])`);
+    for (const [rel, text] of texts) {
+      const line = text.split('\n').findIndex((l) => re.test(l));
+      if (line >= 0) hits.push(`${rel}:${line + 1} ${name}`);
+    }
+  }
+  assert.deepEqual(hits, [], `被删的变量名又出现了：\n${hits.join('\n')}`);
 });
 
 /* ───────────────────────── 窗口底色 ───────────────────────── */

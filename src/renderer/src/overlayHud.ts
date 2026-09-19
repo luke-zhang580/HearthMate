@@ -1238,7 +1238,7 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
 
 /** 计数徽章：色调点 + 标签 + 数值；悬停出解释文案（counterTip.*） */
 /**
- * §6.6 / §0.1 #6：计数徽章默认中性（`--tone` 不上色、无形状）；
+ * §6.6 / §0.1 #6：计数徽章默认中性（`--tone-text` 不上色、无形状）；
  * 只有「值本身带语义」的两种情况才上色并补形状——疲劳即将致命（err ▼）、进度达成（ok ▲）。
  */
 function counterSemantics(id: string, value: string): { cls?: 'good' | 'bad'; tone?: ShapeTone } {

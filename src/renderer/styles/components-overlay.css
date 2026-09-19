@@ -481,7 +481,6 @@ body.solo-panel .panel-tools {
   opacity: 1;
 }
 .counter-badge {
-  --tone: var(--hm-text);
   --tone-text: var(--hm-text);
   display: inline-flex;
   align-items: center;

@@ -15,7 +15,7 @@
 | # | 决策 | 来源 | 一句理由 |
 |---|---|---|---|
 | 1 | 骨架用 A：一套 `--hm-*` token、两个宿主共用 `tokens.css`；面积色一律 `rgba(var(--hm-surface-rgb)/α)` | A + 美学 + 落地 | 「不透明度」与「换肤」变成同一机制，主窗与悬浮层天然同家族 |
-| 2 | **不改旧名、只改值、补新 token**：`--bg / --surface / --accent / --radius-sm …` 与 `--hm-label / --hm-green …` 永久保留为一等公民，值由 `--hm-*` 派生 | B / C / D + 落地 | `renderShellFixes.test.ts` 锁定 `var(--surface)`、`var(--radius-sm)`、`var(--accent)`、`var(--surface-hover)` 字面声明；A 的全量改名会撞锁并引入 `--radius-sm→--hm-radius-md` 错位 |
+| 2 | **不改旧名、只改值、补新 token**：`--surface / --accent / --radius-sm …` 保留并由 `--hm-*` 派生 ——「永久保留」口径已于 2026-09-19 按用户裁决收窄为「**只保留仍被 `var()` 引用的**」，零引用的别名一律清除（被删名单见 §2.1「文件与加载」） | B / C / D + 落地 | `renderShellFixes.test.ts` 锁定 `var(--surface)`、`var(--radius-sm)`、`var(--accent)`、`var(--surface-hover)` 字面声明；A 的全量改名会撞锁并引入 `--radius-sm→--hm-radius-md` 错位 |
 | 3 | `--hm-glass: rgba(var(--hm-surface-rgb)/max(var(--panel-alpha,.86),.4))`，下限保持**字面 .4** | C + 落地 | §5.2 硬约束由 CSS 自证，不交给可注入变量 |
 | 4 | 行底 `rgba(var(--hm-row-rgb)/calc(.55 + .45*var(--panel-alpha,.86)))` | D + 局内 | 行透明度随面板联动，终结「拉到 0.4 只有缝隙透出」 |
 | 5 | 状态色用 B 的降饱和值：ok `#6fb07a` / warn `#d9a441` / err `#d05a4e` / sample `#9a8fb0`；强调色单一蓝 `#3b8de0`（比 `#0a84ff` 降饱和、比 A `#2f8cff` 略沉） | B + 美学 | 去 Apple 系统色的「通用 Electron 工具感」；蓝与 warn 色相差 171°，不撞 |
@@ -46,7 +46,7 @@
 
 | # | 被否决项 | 来源 | 否决理由 | 合规替代（见对应章节） |
 |---|---|---|---|---|
-| 1 | `--*` → `--hm-*` 全量改名 + 别名过渡 | A | 撞 `.card-row` 字面锁；`--radius-sm→--hm-radius-md` 错位 | §2.1：旧名永久保留，值由 `--hm-*` 派生 |
+| 1 | `--*` → `--hm-*` 全量改名 + 别名过渡 | A | 撞 `.card-row` 字面锁；`--radius-sm→--hm-radius-md` 错位 | §2.1：在用的旧名保留、值由 `--hm-*` 派生；零引用的别名清除（2026-09-19 裁决） |
 | 2 | `--hm-glass-min` / `--hm-alpha-floor` 变量化下限 | A / B | §5.2 下限失去 CSS 自证 | §2.1：字面 .4；浅色 .55 由 JS 钳 `--panel-alpha` |
 | 3 | 悬浮层白名单 12 键（含 show*） / 前缀式 5 键 | A / D | 安全面过大 | §6.1：3 键显式枚举 + IPC 退化 |
 | 4 | 计数器 tone 五色顶线 | A | 状态色被当品类色 | §6.6：默认 neutral |
@@ -94,7 +94,22 @@
 
 ### 2.1 token 全表
 
-**文件与加载**：新建 `src/renderer/styles/tokens.css`，`index.html` 与 `overlay.html` 都在各自 css 之前引入。文件分三段：A 段 `--hm-*` 原语（深色默认值）；B 段 `html[data-base="light"]` 浅色覆盖（只覆盖本表标「浅」列有值的 token）；C 段旧名派生（`--bg: var(--hm-base)` 等）——**旧名是一等公民，永久保留，不排期删除**（落地评审）。`main.css:1-24` 与 `overlay.css:6-45` 的 `:root` 块删除本地值，改为引用 tokens.css（同名声明保留以便测试 grep，值改为 `var(--hm-*)`）。
+**文件与加载**：新建 `src/renderer/styles/tokens.css`，`index.html` 与 `overlay.html` 都在各自 css 之前引入。文件分三段：A 段 `--hm-*` 原语（深色默认值）；B 段 `html[data-base="light"]` 浅色覆盖（只覆盖本表标「浅」列有值的 token）；C 段旧名派生（`--surface: var(--hm-surface-1)` 等）。`main.css` 与 `overlay.css` 的 `:root` 块删除本地值，改为引用 tokens.css（仍在用的同名声明保留以便测试 grep，值改为 `var(--hm-*)`）。
+
+**旧名别名清除（2026-09-19 用户裁决，取代落地评审的「旧名是一等公民，永久保留，不排期删除」）**：全仓逐名 grep `var(--名)` 之后，零引用的自定义属性一律删声明；新代码只用 A–C 段令牌名，不得再往回加别名。C 段留下的 13 个（`--bg-2 / --surface / --surface-hover / --border / --text / --text-dim / --text-faint / --muted / --accent / --green / --red / --radius / --radius-sm`）都仍有引用，随引用一起走——最后一处引用改完就删。
+
+被删 30 个（实测口径，`src/renderer/styles/*.css` 五份全扫）：
+
+| 组 | 名单 |
+|---|---|
+| 主窗旧名（tokens.css C 段 + main.css `:root`） | `--bg`、`--bg-sidebar`、`--bg-input`、`--surface-solid`、`--surface-active`、`--font`、`--accent-hover`、`--orange`、`--danger`、`--shadow`、`--ease` |
+| 悬浮层旧名（tokens.css C 段 + overlay.css `:root`） | `--hm-label`、`--hm-secondary`、`--hm-tertiary`、`--hm-hairline`、`--hm-divider`、`--hm-fill`、`--hm-fill-hover`、`--hm-green`、`--hm-orange`、`--hm-yellow`、`--hm-red`、`--hm-purple`、`--hm-teal`、`--hm-pink`、`--hm-radius`、`--hm-shadow`、`--hm-inset`、`--hm-ease` |
+| 组件局部（非旧名） | `--tone`（色点已废，值色走 `--tone-text`） |
+| 间距阶 | `--hm-sp-1` … `--hm-sp-7`（产品 CSS 从未 `var()` 引用，唯一引用方是 C01 画板的间距阶示意条；本轮把示意条改成字面宽度，`src/renderer/styles/tokens.css` 与本目录的参考副本一并删除） |
+
+`--surface-active`、`--hm-fill`、`--hm-fill-hover`、`--hm-pink` 只在宿主 `:root` 的镜像里有声明，tokens.css C 段本来就没有；`--tone` 不是旧名，是 `.counter-badge` 的局部默认值。清除后 `src/renderer/styles/` 的 149 个自定义属性**零个**没有 `var()` 引用。
+
+下面 §2.1.1–2.1.4 各表的「旧名映射」列自此只作历史出处，列出的名字不再等于「现在声明着」——以本节名单为准。
 
 **面积色两条铁律**：① 凡「必须随 `--panel-alpha` 变透明」或「必须带皮肤基底色相」的面（面板底、行底、chip、弹层、舞台、solo 底、遮罩以外）一律写 `rgba(var(--hm-surface-rgb) / α)` 或 `rgba(var(--hm-row-rgb) / …)`；② 薄叠加层（hover / active / 卡片浮起 / 骨架）用白或黑 alpha（`rgba(255,255,255,.045)` 等），它们不承载基底色相——这解决了 A 内部「`--hm-surface-1` 与 surface-rgb 原则矛盾」（落地评审弱项）。
 
@@ -250,7 +265,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 - **圆角**：五档 4 / 6 / 8 / 12 / 14 + 胶囊 999（§2.1.4）。悬浮层散落的 12 / 10 / 4 / 3 / 2px / 0.7vh 全部归档：战棋 chip 4、弹层 8、舞台 stat 格 6、`.tools-pop` 8、手牌 chip 4、弧形 chip 圆。
 - **边框**：一律 1px；颜色只用 `--hm-line / --hm-line-strong / --hm-accent-line / 状态 -line`；2px 只给：职业顶线、宝石品质内环、左缘关系线、focus outline；禁止 2px 装饰框。行选中 / 关联 / hover 用 `box-shadow: inset 0 0 0 1px …` 而不是 border（不改布局）。focus-visible：`outline: 2px solid var(--hm-accent); outline-offset: 2px`。
-- **间距**：4pt 基准 `--hm-sp-1 4 / -2 8 / -3 12 / -4 16 / -5 24 / -6 32 / -7 48`。主窗：内容区 padding 24 28（820 宽 16 20）；`.tab` max-width 1240 居中，12 列 grid 列距 16；≥1100 两列 7/5 或 8/4，<1100 单列（`@container` 于 `#content`）；卡片 padding 16 18、卡片间距 16、卡内区块间 12；分组标题上 24 下 8；表格单元 8 10；表单 label 与控件 6；按钮组 gap 8；指标卡 min-width 160 gap 12。悬浮层（全部 `calc(N × var(--body-zoom,1))`）：面板内边距 8；header 44（标题行 24 + 副标题行 18）；工具条 22 绝对定位于副标题行右端不占高（副标题行右侧预留 92）；`#turn-line` 24；告警行 22；`.sep` 20；`.row` 27 gap 2；区块间 6；计数器条 padding 6 8、徽章 18 gap 4；底栏 26。
+- **间距**：4pt 基准 4 / 8 / 12 / 16 / 24 / 32 / 48，**一律写字面值**，不设令牌（原 `--hm-sp-1..7` 零引用，2026-09-19 按用户裁决删除；C01 画板的间距阶示意条也改成字面宽度）。主窗：内容区 padding 24 28（820 宽 16 20）；`.tab` max-width 1240 居中，12 列 grid 列距 16；≥1100 两列 7/5 或 8/4，<1100 单列（`@container` 于 `#content`）；卡片 padding 16 18、卡片间距 16、卡内区块间 12；分组标题上 24 下 8；表格单元 8 10；表单 label 与控件 6；按钮组 gap 8；指标卡 min-width 160 gap 12。悬浮层（全部 `calc(N × var(--body-zoom,1))`）：面板内边距 8；header 44（标题行 24 + 副标题行 18）；工具条 22 绝对定位于副标题行右端不占高（副标题行右侧预留 92）；`#turn-line` 24；告警行 22；`.sep` 20；`.row` 27 gap 2；区块间 6；计数器条 padding 6 8、徽章 18 gap 4；底栏 26。
 - **阴影**：卡片默认无阴影（只有 1px 线）；只有悬浮元素（`.tools-pop`、toast、`#card-pop`、`#hm-tip`、modal、菜单、悬浮面板）有阴影（A + 美学）。层次靠线和面，不靠投影。
 
 ### 2.4 图标规范与清单
@@ -596,7 +611,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 ### 6.6 计数器
 
-`.panel-counters` flex-wrap gap 4；`.counter-badge` 18 高 radius 4 padding 0 6 底 `--hm-chip-bg` 1px `--hm-line`；`.counter-label` .77em/500 `--hm-text-2` ≤4 字、`.counter-val` .885em/700 tabular。**`--tone` 默认 neutral（值色 `--hm-text`，无顶线）；仅值有语义时上色 + 形状**：疲劳即将超牌库 → err ▼；任务完成 → ok ▲；值为 0 且 always → label `--hm-text-3`（C）。`--tone / --tone-text` 两个局部变量保留为组件级覆写范本。默认显示 ≤6 枚（always 模式永远进前列，其余按 spec 优先级 turn > game > resource > tribe > card），其余合并 `.counter-more`「+4」（hover 在 counters 区内 wrap 展开——D）；锁定态显示全部（wrap 两行）。hover（非锁定）→ `#card-pop` 文字模式：标题 + `counterTip`（54 条）+ 相关牌。示例：「法术 7」「元素 2」「已抽 9」「本回合 2」「法术学派 3」。对手侧不可得 / 单例规则不变；计数器条不吃 `--panel-alpha` 以外的透明度；hover 时整条 opacity 1。
+`.panel-counters` flex-wrap gap 4；`.counter-badge` 18 高 radius 4 padding 0 6 底 `--hm-chip-bg` 1px `--hm-line`；`.counter-label` .77em/500 `--hm-text-2` ≤4 字、`.counter-val` .885em/700 tabular。**默认 neutral（值色 `--hm-text`，无顶线）；仅值有语义时上色 + 形状**：疲劳即将超牌库 → err ▼；任务完成 → ok ▲；值为 0 且 always → label `--hm-text-3`（C）。局部变量只留 `--tone-text` 一个（原来配色点底色的那个通道随色点一起废掉，2026-09-19 按用户裁决删除声明）。默认显示 ≤6 枚（always 模式永远进前列，其余按 spec 优先级 turn > game > resource > tribe > card），其余合并 `.counter-more`「+4」（hover 在 counters 区内 wrap 展开——D）；锁定态显示全部（wrap 两行）。hover（非锁定）→ `#card-pop` 文字模式：标题 + `counterTip`（54 条）+ 相关牌。示例：「法术 7」「元素 2」「已抽 9」「本回合 2」「法术学派 3」。对手侧不可得 / 单例规则不变；计数器条不吃 `--panel-alpha` 以外的透明度；hover 时整条 opacity 1。
 
 ### 6.7 对手面板与手牌 chip
 
@@ -732,7 +747,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 ### 7.5 token 映射与注入点
 
-- **共享** `src/renderer/src/shared/skin.ts`：`DEFAULT_SKIN`、`validateSkin(json)`、`deriveSimple(settings) → SkinJson`、`skinToCssVars(skin, host: 'main'|'overlay'|'solo') → Record<'--hm-*', string>`（含 light/dark 成对解析、`-soft/-line/-text` 派生、职业色表、色盲表、对比度兜底、hue 守卫）。映射：`surface.baseColor → --hm-base`、`sidebarColor → --hm-base-sidebar`、`elevatedColor → --hm-base-elevated`、`surfaceRgb → --hm-surface-rgb`、`line → --hm-line`、`text.* → --hm-text / -2 / -3`、`accent.* → --hm-accent / -hover / -soft / -line / -text`、`status.* → --hm-ok / -warn / -err / -info / -sample / -unknown（+ 派生）`、`overlay.* → --hm-surface-rgb（overlay 宿主）/ --hm-row-rgb / --hm-shade-rgb / --hm-glass-blur / --hm-glass-saturate / --hm-chip-bg / --hm-pop-bg / --hm-stage-bg / --hm-mask-bg / --hm-panel-image…`、`shape.* → --hm-radius-*`、`motion.* → --hm-motion-*`、`semantic.classScheme → .panel[data-klass] 的 --klass 表与主窗 .klass-tile`、`semanticScheme → --hm-ok / -err / -sample 三色 + warn 例外`。旧名（`--bg / --surface / --accent / --green / --hm-label / --hm-green …`）由 tokens.css C 段 `var()` 自动跟随，注入器不写旧名。
+- **共享** `src/renderer/src/shared/skin.ts`：`DEFAULT_SKIN`、`validateSkin(json)`、`deriveSimple(settings) → SkinJson`、`skinToCssVars(skin, host: 'main'|'overlay'|'solo') → Record<'--hm-*', string>`（含 light/dark 成对解析、`-soft/-line/-text` 派生、职业色表、色盲表、对比度兜底、hue 守卫）。映射：`surface.baseColor → --hm-base`、`sidebarColor → --hm-base-sidebar`、`elevatedColor → --hm-base-elevated`、`surfaceRgb → --hm-surface-rgb`、`line → --hm-line`、`text.* → --hm-text / -2 / -3`、`accent.* → --hm-accent / -hover / -soft / -line / -text`、`status.* → --hm-ok / -warn / -err / -info / -sample / -unknown（+ 派生）`、`overlay.* → --hm-surface-rgb（overlay 宿主）/ --hm-row-rgb / --hm-shade-rgb / --hm-glass-blur / --hm-glass-saturate / --hm-chip-bg / --hm-pop-bg / --hm-stage-bg / --hm-mask-bg / --hm-panel-image…`、`shape.* → --hm-radius-*`、`motion.* → --hm-motion-*`、`semantic.classScheme → .panel[data-klass] 的 --klass 表与主窗 .klass-tile`、`semanticScheme → --hm-ok / -err / -sample 三色 + warn 例外`。在用的旧名（`--surface / --accent / --green / --radius-sm …`）由 tokens.css C 段 `var()` 自动跟随，注入器不写旧名；零引用的别名（`--bg / --hm-label / --hm-green …`）已删，见 §2.1「文件与加载」。
 - **主窗** `src/renderer/src/skin.ts`：`applySkin(vars)` 逐键 `document.documentElement.style.setProperty`；在 `app.ts` render 循环加 settings 指纹守卫后调用（新增注入点，主窗此前没有）；首屏前从 `localStorage` 读上次 vars 先写（C）；`html[data-base=light]` 由 base 决定，**`html, body { color-scheme: dark }` 字面保留为默认声明，light 时 JS **同时**写 `document.documentElement.style.colorScheme = 'light'` 与 `document.body.style.colorScheme = 'light'`（测试锁的声明对 body 也有效，只写 html 覆盖不到 body）**（B，测试不改）。
 - **悬浮层** `overlay.ts:251` 现有 `--panel-alpha` setProperty 旁并排 `applySkin(skinToCssVars(state.settings, solo ? 'solo' : 'overlay'))` + `--overlay-scale`；solo 同路径。
 - **设置键**（扁平，`AppSettings / SETTING_SCHEMA / defaultSettings / SETTING_NUM_RANGES` 四处登记；新 `SettingKind`：`'color'`（正则 `^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$`）/ `'enum'`（值表）/ `'path'`（仿 `sanitizeHsPath`，限制 `userData/skins/**` 的 `file://` 或 `asset:<file>` 白名单）/ `'json'`（解析 + 白名单 + 大小）——B）：
@@ -798,7 +813,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 职业 tile `.klass-tile` | 24 / 20 / 16 正方 radius 6 底 klass-soft 1px klass-line + 12px 职业图标（无图标则纯色） | | `--klass*` |
 | 宝石 `.gem` | 主窗 28 / 悬浮层 24 / 弹层 22；稀有度渐变 + 数字 700 白 + gem-text-shadow；品质 2px 内圈；传说 6px 星；费用变化数字换色 + 6px 角标；unknown ? + dashed | | `--hm-gem-* / --hm-q-* / --hm-cost-*` |
 | 卡牌行 `.row / .hm-cardrow / .pop-rel-row` | §6.3 | hover / linked / best / excluded / depleted / mull / secret-known | |
-| 计数器徽章 `.counter-badge` | 18 高 radius 4 底 chip-bg 1px line；label .77em/500、val .885em/700 | neutral / 有语义 ▲▼ / `+N` 溢出 / hover 文字模式 | `--tone / --tone-text` |
+| 计数器徽章 `.counter-badge` | 18 高 radius 4 底 chip-bg 1px line；label .77em/500、val .885em/700 | neutral / 有语义 ▲▼ / `+N` 溢出 / hover 文字模式 | `--tone-text` |
 | 手牌 chip `.hand-chip / .hand-chip-arc` | 22×22 方 radius 4 / 25 圆；底 `rgba(surface/.9)` 1px line；数字 .885em/700；角标 10–12 | known / derived / created / buffed / gift / forged / stolen / age-old / hover 1px accent 外环 | |
 | Tooltip `#hm-tip`（主窗）/ `#card-pop .pop-text`（悬浮层） | §6.10；三模板（文本 / 键值表 key 11 text-3 左 value 12 tabular 右 / 图例列表 14px 图标 + 文字）；350ms 延迟、160ms 淡入、pointer-events none | | `--hm-pop-bg / --hm-shadow-pop` |
 | Modal `<dialog class="hm-modal">` | 420 宽 radius 12 底 base-elevated 1px line-strong shadow-pop、`::backdrop rgba(0,0,0,.5)`；标题 15/600、正文 13 text-2、按钮右对齐；取消默认聚焦 | danger 主按钮红 / Esc / 点遮罩 / 焦点返回 | |

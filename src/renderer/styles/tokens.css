@@ -6,7 +6,7 @@
      A 段  :root  --hm-* 原语（深色默认值）
      A'段  悬浮层宿主覆盖（html[data-host="overlay"] / body.solo-panel）
      B 段  html[data-base="light"] 浅色覆盖
-     C 段  旧名派生（--bg / --surface / --accent / --hm-label / --hm-green …）
+     C 段  旧名派生（只剩仍被 var() 引用的那些；零引用的别名 2026-09-19 已清除）
      D 段  基础样式、字体阶 utility、状态六色派生、语义形状
      E 段  职业色表（[data-klass] × [data-class-scheme]）、稀有度宝石、品质、费用
      S 段  两窗共用组件（按钮 / chip / note / banner / tooltip / 卡牌行 / 卡牌弹层）
@@ -136,18 +136,9 @@
   --z-fatal: 1100;
   /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale */
 
-  /* ---- 2.3 间距（4pt 基准） ----
-     产品 CSS 一处都没 var() 它们（间距全是字面 4/8/12/16px），但
-     docs/ui-design/prototype/boards/C01-components.html 的间距阶示意条是按
-     var(--hm-sp-N) 画的，而那份原型由 scripts/build-prototype.mjs 直接拼本文件——
-     删掉这七行，设计系统画板上的间距阶会当场塌成 0 宽。要清理请连同那块画板一起改。 */
-  --hm-sp-1: 4px;
-  --hm-sp-2: 8px;
-  --hm-sp-3: 12px;
-  --hm-sp-4: 16px;
-  --hm-sp-5: 24px;
-  --hm-sp-6: 32px;
-  --hm-sp-7: 48px;
+  /* 2.3 间距（4pt 基准 4/8/12/16/24/32/48）**不设令牌**：产品 CSS 一处都没引用过，
+     一律写字面值。原来的七个间距令牌已于 2026-09-19 按用户裁决删除，
+     C01 画板的间距阶示意条同步改成字面宽度（规范 §2.1「文件与加载」）。 */
 
   /* ---- 职业色派生（§2.1.4 尾 / §3.1） ---- */
   --klass: #7f8fa6; /* NEUTRAL / 缺省 */
@@ -269,49 +260,28 @@ html[data-base='light'] body {
 }
 
 /* ---------------------------------------------------------------------
-   C 段 · 旧名派生（旧名是一等公民，永久保留，不排期删除 —— §0.1 #2）
+   C 段 · 旧名派生（**只剩仍被 var() 引用的那些**）
+
+   §0.1 #2 原本写「旧名是一等公民，永久保留，不排期删除」。2026-09-19 用户裁决
+   改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。下面留着的
+   13 个仍有引用（renderShellFixes.test.ts 还锁着 --surface / --surface-hover /
+   --accent / --radius-sm 的字面声明），它们跟着引用一起走：最后一处引用改完就删。
+   被删名单见 docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
    --------------------------------------------------------------------- */
 :root {
-  /* main.css 旧名 */
-  --bg: var(--hm-base);
-  --bg-sidebar: var(--hm-base-sidebar);
-  --surface-solid: var(--hm-base-elevated); /* 原 #2c2c2e */
   --bg-2: var(--hm-base-elevated);
   --surface: var(--hm-surface-1); /* 原 .05 */
   --surface-hover: var(--hm-surface-hover);
-  --bg-input: var(--hm-surface-3);
   --border: var(--hm-line);
   --text: var(--hm-text);
   --text-dim: var(--hm-text-2);
   --text-faint: var(--hm-text-3);
   --muted: var(--hm-text-3);
-  --font: var(--hm-font);
   --accent: var(--hm-accent);
-  --accent-hover: var(--hm-accent-hover);
   --green: var(--hm-ok);
-  --orange: var(--hm-warn);
   --red: var(--hm-err);
-  --danger: var(--hm-err);
   --radius: var(--hm-radius-lg); /* 12，保持不变 */
   --radius-sm: var(--hm-radius-md); /* 8，保持不变（否决 A 的 →6 错位） */
-  --shadow: var(--hm-shadow-2);
-  --ease: var(--hm-motion-base) ease;
-  /* overlay.css 旧名 */
-  --hm-label: var(--hm-text);
-  --hm-secondary: var(--hm-text-2);
-  --hm-tertiary: var(--hm-text-3);
-  --hm-hairline: var(--hm-line); /* 原 .1 */
-  --hm-divider: var(--hm-line);
-  --hm-green: var(--hm-ok);
-  --hm-orange: var(--hm-warn);
-  --hm-yellow: var(--hm-warn); /* 原 #ffd60a 废 */
-  --hm-red: var(--hm-err);
-  --hm-purple: var(--hm-sample); /* 原 #bf5af2 */
-  --hm-teal: var(--hm-tone-resource);
-  --hm-radius: var(--hm-radius-md); /* 8 */
-  --hm-shadow: var(--hm-shadow-2);
-  --hm-inset: var(--hm-inset-top);
-  --hm-ease: var(--hm-motion-enter) ease;
 }
 
 /* ---------------------------------------------------------------------

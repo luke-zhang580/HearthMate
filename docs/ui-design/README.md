@@ -7,7 +7,7 @@
   - Components 页：卡牌行规范图 / 语义编码五通道图例 / token 色板与字体阶
   - Alternates 页：方向 B「克制的酒馆」与方向 C「战术 HUD」低保真对照（已否决项标注 §0.2 编号）
 - `UI-DESIGN-SPEC.md`：最终设计规范 v1.1（决策摘要、原则、token 全表、炉石语义层、状态与反馈系统、主窗逐页、悬浮层 16 节、皮肤两层架构与 JSON schema、组件清单、落地路径与测试锁处理、文案、风险）
-- `tokens.css`：可直接使用的 token 与组件样式（旧名 `--bg / --surface / --accent …` 保留并由 `--hm-*` 派生，测试锁字面声明原样）
+- `tokens.css`：可直接使用的 token 与组件样式（仍在用的旧名 `--surface / --accent / --radius-sm …` 保留并由 `--hm-*` 派生，测试锁字面声明原样；零 `var()` 引用的别名与 `--hm-sp-1..7` 已于 2026-09-19 按用户裁决清除，名单见 `UI-DESIGN-SPEC.md` §2.1「文件与加载」）
 - `icons.svg`：85 枚内联 SVG 线性图标（20px 网格、1.5px 描边、`<use href="#i-…">`）
 - `SCREENS.md`：画板计划与画布坐标；`REVIEW-CRITIC.md`：独立批评清单及处置
 - `preview/`：10 张关键画板渲染图

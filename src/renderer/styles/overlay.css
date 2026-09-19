@@ -16,28 +16,10 @@
   /* [LOCK] skin.test.ts / tokens.test.ts：overlay.css 的 --hm-glass 下限必须保持**字面 .4**，
      让 §5.2「任何层不得把面板拉到全透」由 CSS 自证（§3.9）。值与 tokens.css 同源公式。 */
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4));
-
-  /* 悬浮层旧名兼容面（§0.1 #2「旧名是一等公民，永久保留」）：
-     **只做指向、不带任何字面值**，改配色永远只改 tokens.css 的 --hm-* 原语。
-     本文件的选择器已全部改用新名，这一段留给 JS 写的行内样式与外部引用兜底。 */
-  --hm-label: var(--hm-text);
-  --hm-secondary: var(--hm-text-2);
-  --hm-tertiary: var(--hm-text-3);
-  --hm-hairline: var(--hm-line);
-  --hm-divider: var(--hm-line);
-  --hm-fill: var(--hm-surface-1);
-  --hm-fill-hover: var(--hm-surface-hover);
-  --hm-green: var(--hm-ok);
-  --hm-red: var(--hm-err);
-  --hm-yellow: var(--hm-warn);
-  --hm-orange: var(--hm-warn);
-  --hm-purple: var(--hm-sample);
-  --hm-teal: var(--hm-tone-resource);
-  --hm-pink: var(--hm-q-signature);
-  --hm-shadow: var(--hm-shadow-2);
-  --hm-inset: var(--hm-inset-top);
-  --hm-ease: var(--hm-motion-enter) ease;
-  --hm-radius: var(--hm-radius-md);
+  /* 悬浮层的旧名兼容面已于 2026-09-19 按用户裁决整体删除：本文件与 JS 行内样式
+     都已改用 A–C 段令牌名，那批别名零 var() 引用。被删名单见
+     docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
+     tokens.test.ts 锁定本块只剩 --hm-glass 一条，别再往回加别名。 */
 }
 
 /* ===== 全局重置 ===== */
@@ -839,10 +821,11 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* §6.6：--tone 默认 neutral（值色 --hm-text，无色点、无发光）；
-   分类只做为组件级覆写范本保留，不再给每类一个彩色圆点（语义靠值与形状，不靠底色）。 */
+/* §6.6：计数徽章默认 neutral（值色 --hm-text，无色点、无发光）；
+   分类只做为组件级覆写范本保留，不再给每类一个彩色圆点（语义靠值与形状，不靠底色）。
+   只留 --tone-text 一个通道：色点底色那个通道随色点一起废掉了，
+   2026-09-19 按用户裁决删除声明（名单见规范 §2.1「文件与加载」）。 */
 .counter-badge {
-  --tone: var(--hm-text);
   --tone-text: var(--hm-text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

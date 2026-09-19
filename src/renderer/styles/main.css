@@ -1,7 +1,8 @@
 /* 设计令牌统一收口到 ./tokens.css（FINAL-SPEC v1.1 §2.1）。
-   这里的旧名**永久保留为一等公民**（§0.1 #2：renderShellFixes.test.ts 锁定了
-   var(--surface) / var(--radius-sm) / var(--accent) / var(--surface-hover) 等字面），
-   只把「值」改为由 --hm-* 派生；不改名、不删。
+   这里只留**仍被 var() 引用**的旧名（renderShellFixes.test.ts 锁着
+   var(--surface) / var(--radius-sm) / var(--accent) / var(--surface-hover) 的字面），
+   值一律由 --hm-* 派生。零引用的旧名别名已于 2026-09-19 按用户裁决清除，
+   被删名单见 docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
 
    本文件的职责（第 1 档收口后）：**页面级布局** —— 外壳栅格、sticky、容器查询、
    以及 tokens.css 未覆盖的主窗专属 class。组件本身（.btn / input / select / .card /
@@ -9,14 +10,9 @@
    .banner / .seg / .switch / .range-wrap / 卡牌行 / 设置行 / 皮肤卡…）一律以
    tokens.css 为唯一定义处，本文件不再重复声明。 */
 :root {
-  --bg: var(--hm-base);
-  --bg-sidebar: var(--hm-base-sidebar);
   --bg-2: var(--hm-base-elevated);
-  --bg-input: var(--hm-surface-3);
   --surface: var(--hm-surface-1);
   --surface-hover: var(--hm-surface-hover);
-  --surface-active: var(--hm-surface-active);
-  --surface-solid: var(--hm-base-elevated);
   --border: var(--hm-line);
   --border-strong: var(--hm-line-strong);
   --text: var(--hm-text);
@@ -24,16 +20,10 @@
   --text-faint: var(--hm-text-3);
   --muted: var(--hm-text-3);
   --accent: var(--hm-accent);
-  --accent-hover: var(--hm-accent-hover);
   --green: var(--hm-ok);
   --red: var(--hm-err);
-  --danger: var(--hm-err);
-  --orange: var(--hm-warn);
   --radius: var(--hm-radius-lg);
   --radius-sm: var(--hm-radius-md);
-  --shadow: var(--hm-shadow-2);
-  --ease: var(--hm-motion-base) ease;
-  --font: var(--hm-font);
 }
 
 /* 全局外边距/内边距清零：#builder-results 的 <button> 行依赖它（P2-26 注释），
