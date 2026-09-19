@@ -13,8 +13,22 @@
 //!   （M2：`updatedAt` 只在内容真变时推进，否则 `state` 指纹每帧变 → 广播风暴）；
 //! - 随后刷新悬浮层几何与显隐。
 //!
-//! 内存读取那一半（卡牌 / 竞技场候选 / 段位）是 W2：`hm_memory::Reader` 已经就绪，
-//! 但它要往 `hm_core::tracker` 里灌数据，而 tracker 本波次还是占位。
+//! 内存读取那一半（场景 / 段位 / 战棋分 / 竞技场候选 / 悬停卡 / 商店 / 部落）由
+//! [`spawn_memory_reader`] 在**独立 OS 线程**里跑：`hm_memory` 的读是同步阻塞调用
+//! （`ReadProcessMemory`），放进 tokio 会把工作线程钉住。它复用侧车自己的状态机
+//! [`hm_memory::runner::App`]（附着 / 类表缓存 / 退避全在里面），只是把 `Frame`
+//! 直接换算成 `hs.memReader` 而不是写 stdout —— 少一个进程、少一次 JSON 往返。
+//!
+//! # 两条采样线为什么分开
+//!
+//! | 线 | 节拍 | 产出 |
+//! | --- | --- | --- |
+//! | [`spawn_window_tracker`] | 150 ms（[`crate::policy::HS_WINDOW_POLL_MS`]） | `hs.hsWindow`（DIP）+ 悬浮层几何 |
+//! | [`spawn_memory_reader`] | v1 节奏：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 心跳 2 s | `hs.memReader`（**不含 hsWindow**） |
+//!
+//! TS 侧 `memStateForWire` 也是把 `hsWindow` 从 `memReader` 里删掉再上线的
+//! （免得同一帧窗口出现两份、且一份是物理像素）。跟窗只需要 pid，不需要附着 mono，
+//! 因此保持独立：炉石刚启动、mono 还没加载时悬浮层就已经能贴上去了。
 //!
 //! # 待真机复验（Windows）
 //!
@@ -140,6 +154,109 @@ fn hearthstone_pid() -> Option<u32> {
 #[cfg(not(windows))]
 fn hearthstone_pid() -> Option<u32> {
     None
+}
+
+/* ─────────────────────── 内存读取线程（W2-engine） ─────────────────────── */
+
+/// 竞技场选秀场景（`hm_memory::hs::SCENE_DRAFT`）。
+const SCENE_DRAFT: i32 = 10;
+/// 关掉时的空转节拍：线程常驻，用户在设置页来回扳开关不会反复起线程。
+const DISABLED_IDLE_MS: u64 = 500;
+
+/// 起内存读取线程（TS `MemoryReaderService.start()` 的进程内对位物）。
+///
+/// 线程内先 `App::new(embedded_table())`，之后每拍 `capture()` 一帧。节奏按 v1：
+/// 疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
+/// （[`hm_memory::sched::full_interval_ms`]，与侧车逐值一致）。
+///
+/// **Linux**：`hm_memory::proc::find_hearthstone()` 恒 `NotRunning`，`capture()` 每帧
+/// 返回 `{ok:true, attached:false}`，本线程因此只会往 `hs.memReader` 写一次
+/// `{attached:false}` 然后静默（帧相同不触发广播）。
+pub fn spawn_memory_reader(app: &AppHandle) {
+    let handle = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("hm-memory".to_string())
+        .spawn(move || memory_reader_loop(&handle));
+    if let Err(e) = spawned {
+        tracing::warn!("[memory] 内存读取线程起不来：{e}");
+    }
+}
+
+fn memory_reader_loop(app: &AppHandle) {
+    let table = hm_memory::offsets::embedded_table();
+    let schema = table.schema.clone();
+    let source = match &table.source {
+        hm_memory::offsets::OffsetsSource::Embedded => "embedded".to_string(),
+        hm_memory::offsets::OffsetsSource::File(p) => format!("file:{p}"),
+    };
+    let mut reader = hm_memory::runner::App::new(table);
+    let start = std::time::Instant::now();
+    let mut was_enabled = true;
+    loop {
+        let Some(ctx) = app.try_state::<AppContext>() else {
+            std::thread::sleep(std::time::Duration::from_millis(DISABLED_IDLE_MS));
+            continue;
+        };
+        let (quitting, enabled) =
+            ctx.with(|c| (c.is_quitting, c.settings.flag("memoryReaderEnabled")));
+        if quitting {
+            return;
+        }
+        if !enabled {
+            // 关掉时把上一帧整体丢弃（TS `setEnabled(false)` 里 `state = {attached:false}`）
+            if was_enabled {
+                was_enabled = false;
+                let changed = ctx
+                    .with(|c| {
+                        c.tracker
+                            .as_engine_mut()
+                            .map(|e| e.set_mem_reader(None, None))
+                    })
+                    .is_some();
+                if changed {
+                    crate::app::broadcast(app);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(DISABLED_IDLE_MS));
+            continue;
+        }
+        was_enabled = true;
+
+        let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
+        let frame = reader.capture(now);
+        let vm = crate::engine::frame_to_mem_reader(&frame, &schema, &source);
+        let arena_deck = frame
+            .arena_draft
+            .as_ref()
+            .and_then(|d| serde_json::to_value(d).ok());
+        let attached = frame.attached;
+        let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
+        let hot = frame.scene == Some(SCENE_DRAFT)
+            || frame.arena_draft.is_some()
+            || frame.hover_card.is_some();
+        let has_critical = frame.scene.is_some()
+            || frame.rank.is_some()
+            || frame.bg_rating.is_some()
+            || frame.arena_draft.is_some();
+
+        let changed = ctx
+            .with(|c| {
+                c.tracker.as_engine_mut().map(|e| {
+                    // W2-data: arena-deck —— `Engine::take_memory_arena_deck` 投给 ArenaStore
+                    e.set_mem_reader(Some(vm), arena_deck);
+                    e.take_changed()
+                })
+            })
+            .unwrap_or(false);
+        if changed {
+            crate::app::broadcast(app);
+        }
+
+        let wait = hm_memory::sched::full_interval_ms(attached, has_critical, hot, suspect);
+        // 上限 500 ms：退出与设置开关要能及时响应（侧车靠 stdin，进程内靠这一拍）
+        std::thread::sleep(std::time::Duration::from_millis(wait.min(DISABLED_IDLE_MS)));
+    }
 }
 
 /// `memoryReaderEnabled` 改动时的钩子（TS `syncMemoryReader`）。
