@@ -811,6 +811,13 @@ export class BgOps {
   }
 
   refreshBgSim(): void {
+    // B7：冷启动追赶重放的是历史日志，每条 zone 事件都跑一轮 basic+pro 毫无意义，
+    // 还会把几百个作废任务塞进 worker 队列。追赶期改为只排一次防抖刷新：
+    // 定时器回调落在 feedPower 之外（届时 host.catchup 已复位），用最终盘面算一次。
+    if (this.host.catchup) {
+      this.scheduleBgSimRefresh();
+      return;
+    }
     const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
     this.bg.bgDuoDataReady = false;
     this.bg.bgSimUnsupportedReason = undefined;
