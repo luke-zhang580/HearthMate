@@ -17,26 +17,26 @@
 
 export const SKIN_SCHEMA_VERSION = 1;
 
-export type SkinBase = 'dark' | 'light';
+type SkinBase = 'dark' | 'light';
 /**
  * 设置页「基底」档位。`auto` 不是一种底色，而是「跟系统深浅色走」——
  * 系统偏好只有宿主环境知道（主进程与纯函数测试都取不到），所以它在 deriveSimple
  * 入口就被解析成 dark / light，SkinJson.base 永远是确定的两档之一。
  */
-export type SkinBaseSetting = SkinBase | 'auto';
+type SkinBaseSetting = SkinBase | 'auto';
 
 /** `auto` → 按系统偏好落档；其余原样返回（幂等，可重复调用） */
 export function resolveSkinBase(value: SkinBaseSetting, prefersLight: boolean): SkinBase {
   return value === 'auto' ? (prefersLight ? 'light' : 'dark') : value;
 }
-export type SkinFit = 'cover' | 'contain' | 'tile';
-export type ClassScheme = 'wow' | 'frame';
-export type SemanticScheme = 'default' | 'deuteranopia' | 'tritanopia' | 'high-contrast';
+type SkinFit = 'cover' | 'contain' | 'tile';
+type ClassScheme = 'wow' | 'frame';
+type SemanticScheme = 'default' | 'deuteranopia' | 'tritanopia' | 'high-contrast';
 
 /** 颜色值：字符串，或 `{ dark, light }` 成对对象（按 `base` 取值） */
-export type SkinColor = string | { dark?: string; light?: string };
+type SkinColor = string | { dark?: string; light?: string };
 
-export interface SkinImage {
+interface SkinImage {
   src: string;
   mask: number;
   blur: number;
@@ -104,7 +104,7 @@ export interface SkinJson {
   semantic: { classScheme: ClassScheme; semanticScheme: SemanticScheme };
 }
 
-export interface SkinValidation {
+interface SkinValidation {
   ok: boolean;
   skin: SkinJson;
   /** 直接可注入的 `--hm-*` 表（host = 'main'） */
@@ -120,7 +120,7 @@ export type SkinHost = 'main' | 'overlay' | 'solo';
 
 /* ═══════════════════════ 颜色工具 ═══════════════════════ */
 
-export interface Rgb {
+interface Rgb {
   r: number;
   g: number;
   b: number;
@@ -167,7 +167,7 @@ export function isColor(value: unknown): boolean {
   return parseColor(value) !== undefined;
 }
 
-export function rgbToHex({ r, g, b }: Rgb): string {
+function rgbToHex({ r, g, b }: Rgb): string {
   const h = (n: number): string =>
     Math.max(0, Math.min(255, Math.round(n)))
       .toString(16)
@@ -189,7 +189,7 @@ const srgb = (c: number): number => {
   return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 };
 
-export function luminance(c: Rgb): number {
+function luminance(c: Rgb): number {
   return 0.2126 * srgb(c.r) + 0.7152 * srgb(c.g) + 0.0722 * srgb(c.b);
 }
 
@@ -212,13 +212,13 @@ export function over(fg: Rgb, bg: Rgb): Rgb {
   };
 }
 
-export interface Hsl {
+interface Hsl {
   h: number;
   s: number;
   l: number;
 }
 
-export function toHsl({ r, g, b }: Rgb): Hsl {
+function toHsl({ r, g, b }: Rgb): Hsl {
   const rr = r / 255;
   const gg = g / 255;
   const bb = b / 255;
@@ -235,7 +235,7 @@ export function toHsl({ r, g, b }: Rgb): Hsl {
   return { h, s, l };
 }
 
-export function fromHsl({ h, s, l }: Hsl): Rgb {
+function fromHsl({ h, s, l }: Hsl): Rgb {
   const hue = ((h % 360) + 360) % 360;
   const c = (1 - Math.abs(2 * l - 1)) * s;
   const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
@@ -254,7 +254,7 @@ export function fromHsl({ h, s, l }: Hsl): Rgb {
 }
 
 /** 最小角距（0–180） */
-export function hueDistance(a: number, b: number): number {
+function hueDistance(a: number, b: number): number {
   const d = Math.abs(a - b) % 360;
   return d > 180 ? 360 - d : d;
 }
@@ -273,7 +273,7 @@ export function hueTooClose(a: Rgb, b: Rgb): boolean {
 }
 
 /** 同色相 L±20 的兜底（§7.2 对比度兜底）：朝远离底色的方向调明度 */
-export function adjustLightness(c: Rgb, towardsLight: boolean, step = 0.2): Rgb {
+function adjustLightness(c: Rgb, towardsLight: boolean, step = 0.2): Rgb {
   const hsl = toHsl(c);
   return fromHsl({
     ...hsl,
@@ -316,7 +316,7 @@ export const CLASS_COLORS: Record<ClassScheme, Record<string, string>> = {
 };
 
 /** §3.1 浅色基底下 wow 表的自动深化（只列有值的） */
-export const CLASS_COLORS_LIGHT: Record<string, string> = {
+const CLASS_COLORS_LIGHT: Record<string, string> = {
   MAGE: '#2f8fc4',
   HUNTER: '#5e9a2f',
   PALADIN: '#d66b9d',
@@ -347,7 +347,7 @@ export const ACCENT_POINTS = [
 
 /** §2.1.3：accent 落进金 / 琥珀区时，warn 自动改橙 */
 export const WARN_AMBER_FALLBACK = '#e08a3c';
-export const WARN_AMBER_FALLBACK_TEXT = '#f0a866';
+const WARN_AMBER_FALLBACK_TEXT = '#f0a866';
 
 /* ═══════════════════════ 默认皮肤 ═══════════════════════ */
 
@@ -510,10 +510,7 @@ export const SKIN_PRESETS: Record<PresetId, DeepPartial<SkinJson>> = {
 };
 
 /** 预设强制钳制的悬浮层透明度（§7.3：主播干净 1；高对比 ≥.7；象牙 ≥.55） */
-export function presetAlphaFloor(
-  preset: string,
-  base: SkinBase,
-): { floor: number; fixed?: number } {
+function presetAlphaFloor(preset: string, base: SkinBase): { floor: number; fixed?: number } {
   if (preset === 'streamer') return { floor: 1, fixed: 1 };
   if (preset === 'high-contrast') return { floor: 0.7 };
   return { floor: base === 'light' ? 0.55 : 0.4 };
@@ -876,7 +873,7 @@ export function validateSkin(
 
 /* ═══════════════════════ SkinJson → --hm-* ═══════════════════════ */
 
-export interface SkinVarsOptions {
+interface SkinVarsOptions {
   /** 收集回退 / 守卫产生的提示（§7.8 回退原因行） */
   warnings?: string[];
 }
@@ -1136,7 +1133,7 @@ function cssUrl(src: string): string {
 }
 
 /** 吸附到最近的预校验强调色点，且该点不得与任何状态色过近 */
-export function nearestAccentPoint(accent: Rgb, avoid: string[]): string {
+function nearestAccentPoint(accent: Rgb, avoid: string[]): string {
   const avoidRgb = avoid.map(parseColor).filter((c): c is Rgb => !!c);
   const hue = toHsl(accent).h;
   const ranked = [...ACCENT_POINTS]

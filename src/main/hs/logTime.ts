@@ -14,13 +14,13 @@ export const RE_LOG_LINE = /^[DIWE] ([\d:.]+)\s+(.*)$/;
 /** 行内时间：只有时分秒（小数秒位数不定，炉石为 7 位 100ns） */
 export const RE_LOG_TIME_PART = /^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?$/;
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** 时刻回退超过此阈值才判跨日（乱序几分钟不算） */
 export const DAY_ROLLBACK_MS = 60 * 60 * 1000;
 /** 推进结果允许比"现在"超前的容差（时区 / 时钟漂移） */
 export const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
 /** 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天 */
-export const MIDNIGHT_ROLLBACK_WINDOW_MS = 6 * 60 * 60 * 1000;
+const MIDNIGHT_ROLLBACK_WINDOW_MS = 6 * 60 * 60 * 1000;
 
 /** 行内时间 → 日内毫秒；无法解析返回 null */
 export function logTimeOfDayMs(timePart: string | undefined): number | null {

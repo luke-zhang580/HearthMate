@@ -11,12 +11,12 @@
  */
 
 /** 卡图种类：列表行背景小图 / 整卡渲染图 */
-export type CardArtKind = 'tile' | 'render';
+type CardArtKind = 'tile' | 'render';
 
 /** 品质：0 普通、1 金色、2 钻石、3 异画（与 overlay.firestonePremiumSuffix 同口径） */
-export type CardArtPremium = 0 | 1 | 2 | 3;
+type CardArtPremium = 0 | 1 | 2 | 3;
 
-export interface CardArtRequest {
+interface CardArtRequest {
   cardId: string;
   kind: CardArtKind;
   /** render 专用；tile 忽略 */
@@ -31,34 +31,32 @@ export interface CardArtRequest {
 export const CARD_ART_SCHEME = 'card-art';
 
 /** 允许的 render 尺寸；其余一律夹到 256，避免缓存键被任意数字撑爆 */
-export const CARD_ART_SIZES = [256, 512] as const;
+const CARD_ART_SIZES = [256, 512] as const;
 
 /** 允许的语言码（与 CardsDb.localeOf 同口径） */
-export const CARD_ART_LOCALES = ['zhCN', 'enUS'] as const;
+const CARD_ART_LOCALES = ['zhCN', 'enUS'] as const;
 
 /** cardId 白名单：HearthstoneJSON id 只含大小写字母、数字与下划线 */
 const CARD_ID_RE = /^[A-Za-z0-9_]{1,64}$/;
 
-export function isValidCardArtId(cardId: string): boolean {
+function isValidCardArtId(cardId: string): boolean {
   return CARD_ID_RE.test(cardId);
 }
 
-export function cardArtPremiumOf(premium: number | undefined): CardArtPremium {
+function cardArtPremiumOf(premium: number | undefined): CardArtPremium {
   return premium === 1 || premium === 2 || premium === 3 ? premium : 0;
 }
 
-export function cardArtLocaleOf(locale: string | undefined): (typeof CARD_ART_LOCALES)[number] {
+function cardArtLocaleOf(locale: string | undefined): (typeof CARD_ART_LOCALES)[number] {
   return locale === 'enUS' ? 'enUS' : 'zhCN';
 }
 
-export function cardArtSizeOf(size: number | undefined): (typeof CARD_ART_SIZES)[number] {
+function cardArtSizeOf(size: number | undefined): (typeof CARD_ART_SIZES)[number] {
   return size === 512 ? 512 : 256;
 }
 
 /** 品质后缀（Firestone CDN 文件名约定）；普通无后缀 */
-export function cardArtPremiumSuffix(
-  premium: CardArtPremium,
-): '' | '_golden' | '_diamond' | '_signature' {
+function cardArtPremiumSuffix(premium: CardArtPremium): '' | '_golden' | '_diamond' | '_signature' {
   if (premium === 1) return '_golden';
   if (premium === 2) return '_diamond';
   if (premium === 3) return '_signature';

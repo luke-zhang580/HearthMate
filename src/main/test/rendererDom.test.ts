@@ -511,3 +511,28 @@ test('战绩口径不再双写：wlOf / matchRecordKey / monthKey 就是 shared/
   assert.equal(filters.matchRecordKey, shared.matchUiRecordKey);
   assert.equal(filters.monthKey, shared.matchMonthKey);
 });
+
+test('图标 helper 只剩一份：两窗共用的 cardRow 从 shared/dom 取 svgIcon', async () => {
+  await withDom('<div id="host"></div>', async ({ byId }) => {
+    const dom = await importRenderer<{ svgIcon(name: string, cls?: string): HTMLElement }>(
+      'shared/dom.js',
+    );
+    const cardRow = await importRenderer<Record<string, unknown>>('shared/cardRow.js');
+    // 收编后 cardRow 不再自带一份实现：悬浮层侧的三个模块都改从 shared/dom 取
+    assert.equal(cardRow.svgIcon, undefined, 'cardRow 里又出现了一份 svgIcon 副本');
+
+    // 收编后行为不变：真 <svg class><use href> 结构，不是 innerHTML 拼串
+    const rows = await importRenderer<{
+      buildCardRow(style: unknown, opts: Record<string, unknown>): HTMLElement;
+    }>('shared/cardRow.js');
+    const row = rows.buildCardRow(
+      { rowClass: 'row', premiumNameTitle: (n: string) => n },
+      { cardId: 'CS2_029', name: '火球术', cost: 4, marks: [{ id: 'i-note', label: '备注' }] },
+    );
+    byId('host').append(row);
+    const icon = row.querySelector('.marks svg use');
+    assert.ok(icon, '卡行的 marks 槽没画出图标');
+    assert.equal(icon.getAttribute('href'), '#i-note');
+    assert.equal(dom.svgIcon('i-note').tagName.toLowerCase(), 'svg');
+  });
+});

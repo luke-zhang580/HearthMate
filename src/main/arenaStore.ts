@@ -8,9 +8,9 @@ import type { StoreIssue } from './types';
  * 竞技场存档问题（P2-16）：形状与 StoreIssue 完全一致，只是 store 判别值多一个 'arena'。
  * shared/types.ts 的 StoreIssue.store 联合类型补上 'arena' 后即可直接并入 storeIssuesOf。
  */
-export type ArenaStoreIssue = Omit<StoreIssue, 'store'> & { store: 'arena' };
+type ArenaStoreIssue = Omit<StoreIssue, 'store'> & { store: 'arena' };
 
-export interface ArenaPick {
+interface ArenaPick {
   cardId: string;
   name: string;
 }
@@ -290,7 +290,7 @@ export function arenaPickMaxCopies(rarity: string | undefined): number {
   return (rarity ?? '').toUpperCase() === 'LEGENDARY' ? 1 : 2;
 }
 
-export function arenaCardIsLegendary(rarity: string | undefined): boolean {
+function arenaCardIsLegendary(rarity: string | undefined): boolean {
   return (rarity ?? '').toUpperCase() === 'LEGENDARY';
 }
 
@@ -360,7 +360,7 @@ export function clampArenaPicksByCopyLimits<T extends { cardId: string }>(
 }
 
 /** 先折叠传说团队预览，再按张数上限裁剪 */
-export function normalizeArenaPicks<T extends { cardId: string }>(
+function normalizeArenaPicks<T extends { cardId: string }>(
   picks: readonly T[],
   rarityOf: (cardId: string) => string | undefined,
   opts?: { packageOwnerOf?: (cardId: string) => string | undefined; assumeBrowse?: boolean },
@@ -403,7 +403,7 @@ export function arenaRunRefCards<M, T>(
   return make(cloudMap, runClass);
 }
 
-export type ArenaRunRecord = {
+type ArenaRunRecord = {
   wins: number;
   losses: number;
   observedMode?: ArenaMode;

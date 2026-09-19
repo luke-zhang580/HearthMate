@@ -51,7 +51,7 @@ import {
 import type { SidecarHsWindow } from './memoryReader';
 import type { AppSettings, DipRect, HsWindowVM } from './types';
 
-export interface MainWindowsHooks {
+interface MainWindowsHooks {
   mainDir: string;
   packaged: boolean;
   smoke: boolean;
@@ -80,9 +80,9 @@ let hooks: MainWindowsHooks | undefined;
 export let mainWin: BrowserWindow | null = null;
 export let overlayWin: BrowserWindow | null = null;
 export let extraDeckWin: BrowserWindow | null = null;
-export let extraOppWin: BrowserWindow | null = null;
-export let extraBgWin: BrowserWindow | null = null;
-export let extraArenaWin: BrowserWindow | null = null;
+let extraOppWin: BrowserWindow | null = null;
+let extraBgWin: BrowserWindow | null = null;
+let extraArenaWin: BrowserWindow | null = null;
 
 function extraWinOf(panel: ExtraPanel): BrowserWindow | null {
   if (panel === 'deck') return extraDeckWin;
@@ -103,7 +103,7 @@ function extraWindowsList(): BrowserWindow[] {
     windowIsOpen(w),
   );
 }
-export let overlayIgnoring = true;
+let overlayIgnoring = true;
 
 /**
  * 跟窗快照缓存（M2）。VM 的 `updatedAt` 只能在内容真变化时推进：侧车帧自带递增 `ts`，
@@ -186,7 +186,7 @@ export function overlayShouldShow(): boolean {
   });
 }
 
-export function applyWindowVisibility(win: BrowserWindow, shouldShow: boolean): void {
+function applyWindowVisibility(win: BrowserWindow, shouldShow: boolean): void {
   const action = windowVisibilityAction(shouldShow, win.isVisible());
   if (action === 'show') win.showInactive();
   else if (action === 'hide') win.hide();
@@ -491,7 +491,7 @@ export function createOverlayWindow(): void {
 }
 
 /** 跟窗目标矩形：侧车给了新鲜且够大的客户区就贴它，否则主显示器工作区（O2 回落） */
-export function overlayBoundsTarget(): DipRect {
+function overlayBoundsTarget(): DipRect {
   return overlayTargetBounds({
     hsWindow: hsWindowVM(),
     fallbackWorkArea: screen.getPrimaryDisplay().workArea,
@@ -538,7 +538,7 @@ export function refitExtraWindowsToDisplays(): void {
   }
 }
 
-export function resolveExtraBounds(
+function resolveExtraBounds(
   saved: { x: number; y: number; w: number; h: number },
   offsetX: number,
 ): { x: number; y: number; width: number; height: number } {

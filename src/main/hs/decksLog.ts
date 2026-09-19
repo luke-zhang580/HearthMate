@@ -7,7 +7,7 @@
 
 import { RE_LOG_LINE } from './logTime';
 
-export interface DeckBlock {
+interface DeckBlock {
   name: string;
   deckId: string;
   code: string;

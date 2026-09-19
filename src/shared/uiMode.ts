@@ -34,7 +34,7 @@ export const UI_MODE_SHOW_KEYS = [
   'showSession',
 ] as const;
 
-export type UiModeShowKey = (typeof UI_MODE_SHOW_KEYS)[number];
+type UiModeShowKey = (typeof UI_MODE_SHOW_KEYS)[number];
 
 /**
  * 普通模式关掉的模块：持续物 / 入场顺序 / 发现助手 / 机制计数器。

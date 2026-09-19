@@ -34,7 +34,7 @@ const SECRET_HOST_ID = 'secret-cands';
  * 浮窗需要的外部能力。本模块不碰 window.api，也不自己造键盘可达性，
  * 由 overlay.ts 在启动时注入一次（与 initOverlayHud / initOverlayConstructed 同规矩）。
  */
-export interface OverlayBoardHost {
+interface OverlayBoardHost {
   /** 左键排除 / 恢复候选（IPC；失败时调用方回滚本地乐观切换） */
   toggleSecret(cardId: string): Promise<void>;
   /** 右键出大图（#card-pop） */

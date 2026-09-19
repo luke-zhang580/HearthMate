@@ -9,7 +9,7 @@ import { SETTING_SCHEMA } from './settingsSchema';
 export const CURRENT_SETTINGS_VERSION = 3;
 export const LEGACY_SETTINGS_VERSION = 1;
 
-export type SettingsMigration = (raw: Record<string, unknown>) => Record<string, unknown>;
+type SettingsMigration = (raw: Record<string, unknown>) => Record<string, unknown>;
 
 /**
  * fromVersion → 产出 fromVersion+1 的迁移函数。
@@ -66,7 +66,7 @@ export function collectUnknownSettings(raw: Record<string, unknown>): Record<str
   return leftover;
 }
 
-export interface SettingsMigrateResult {
+interface SettingsMigrateResult {
   data: Record<string, unknown>;
   version: number;
   /** 发生了迁移，调用方应回写磁盘 */

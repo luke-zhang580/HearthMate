@@ -79,7 +79,7 @@ export function overlayShouldShow(opts: {
 /* ────────────────── 侧车跟窗（协议 v2 §4 / M2 / O1-O4） ────────────────── */
 
 /** 悬浮层跟窗的最小客户区（DIP）：比这更小多半是登录/加载期的过渡窗口，宁可回落按显示器 */
-export const HS_WINDOW_MIN_FOLLOW_SIDE = 200;
+const HS_WINDOW_MIN_FOLLOW_SIDE = 200;
 
 /**
  * 跟窗快照的新鲜度（ms）。侧车每 150 ms 采样、变化才发，再加进程卡顿余量取 15 s：
@@ -324,7 +324,7 @@ export function overlayHotkeyAccel(raw: string | undefined | null): string {
 
 export const OVERLAY_HOTKEY_CHANNEL = 'overlay-hotkey';
 
-export type OverlayHotkeyAction = 'toggle-lock' | 'toggle-panel' | 'next-deck';
+type OverlayHotkeyAction = 'toggle-lock' | 'toggle-panel' | 'next-deck';
 
 export interface OverlayHotkeyPayload {
   action: OverlayHotkeyAction;
@@ -539,7 +539,7 @@ export function lostWindowRebuildBudgetOk(
 }
 
 /** 可注入的窗口外形：测试用 EventEmitter 风格 fake，生产用 BrowserWindow */
-export interface RecoverableWindowLike {
+interface RecoverableWindowLike {
   on(event: string, listener: (...args: unknown[]) => void): void;
   webContents: {
     on(event: string, listener: (...args: unknown[]) => void): void;
@@ -554,7 +554,7 @@ export function attachLostWindowWatchers(
   win.webContents.on('render-process-gone', handlers.onRenderGone);
 }
 
-export interface LostWindowRebuildScheduler {
+interface LostWindowRebuildScheduler {
   now(): number;
   schedule(fn: () => void, ms: number): unknown;
   cancel(id: unknown): void;

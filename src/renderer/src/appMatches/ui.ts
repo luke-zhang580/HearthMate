@@ -12,7 +12,7 @@ import { wrTone } from '../shared/format.js';
 export const SAMPLE_MIN = 200;
 
 /** 语义形状（§3.8）：good ▲ / bad ▼ / neutral ● / unknown ? / sample ○ */
-export type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
+type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
 
 /** 图标节点；单源：shared/dom.svgIcon */
 export const icon: (name: string, cls?: string) => SVGSVGElement = svgIcon;
@@ -78,7 +78,7 @@ export function sampleMark(n: number): HTMLElement {
 }
 
 /** 常显第一行筛选（§5.5） */
-export const BASE_FILTER_IDS = [
+const BASE_FILTER_IDS = [
   '#match-filter-mode',
   '#match-filter-class',
   '#match-filter-oppclass',
@@ -86,7 +86,7 @@ export const BASE_FILTER_IDS = [
 ] as const;
 
 /** 展开后的第二行筛选（§5.5，「更多筛选 · n」的 n 只数这一行） */
-export const MORE_FILTER_IDS = [
+const MORE_FILTER_IDS = [
   '#match-filter-format',
   '#match-filter-month',
   '#match-filter-coinplay',
@@ -96,7 +96,7 @@ export const MORE_FILTER_IDS = [
 ] as const;
 
 /** 十个筛选控件（清除筛选的作用域） */
-export const ALL_FILTER_IDS = [...BASE_FILTER_IDS, ...MORE_FILTER_IDS];
+const ALL_FILTER_IDS = [...BASE_FILTER_IDS, ...MORE_FILTER_IDS];
 
 function filterValue(sel: string): string {
   const el = q<HTMLInputElement | HTMLSelectElement>(sel);

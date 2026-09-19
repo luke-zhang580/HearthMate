@@ -14,16 +14,16 @@ export type LogLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
 
 /** userData 下的日志子目录 */
 export const LOG_DIR_NAME = 'logs';
-export const LOG_FILE_NAME = 'hearthmate.log';
+const LOG_FILE_NAME = 'hearthmate.log';
 /** 单文件上限：2 MB × 5 份 = 10 MB 封顶，够覆盖数天的正常运行 */
-export const LOG_MAX_BYTES = 2 * 1024 * 1024;
-export const LOG_KEEP_FILES = 5;
+const LOG_MAX_BYTES = 2 * 1024 * 1024;
+const LOG_KEEP_FILES = 5;
 /** 批量落盘间隔：console 调用先进内存队列，到点一次 append（见 flush 的注释） */
-export const LOG_FLUSH_MS = 300;
+const LOG_FLUSH_MS = 300;
 /** 队列超过这个体积立刻落盘，不等定时器（追赶期日志会很密） */
-export const LOG_FLUSH_BYTES = 64 * 1024;
+const LOG_FLUSH_BYTES = 64 * 1024;
 /** 单条日志上限：超长的直接截断，防止一次 JSON.stringify 把整个卡库写进日志 */
-export const LOG_MAX_ENTRY = 8192;
+const LOG_MAX_ENTRY = 8192;
 /** 连续写失败达到此数即停写（磁盘满 / 无权限），不再每条日志都试一次 */
 export const LOG_MAX_WRITE_ERRORS = 5;
 
@@ -88,7 +88,7 @@ export function formatLogLine(level: LogLevel, tsIso: string, body: string): str
   return `${tsIso} [${level.toUpperCase()}] ${body}\n`;
 }
 
-export interface RollingFileLoggerOptions {
+interface RollingFileLoggerOptions {
   fileName?: string;
   maxBytes?: number;
   keep?: number;
@@ -272,13 +272,13 @@ export function installConsoleFileLogger(
 
 /* ─────────────────────────── 诊断包（M1 第二半） ─────────────────────────── */
 
-export const DIAG_DIR_PREFIX = 'hearthmate-diagnostics-';
+const DIAG_DIR_PREFIX = 'hearthmate-diagnostics-';
 
 export function diagnosticsDirName(iso: string): string {
   return `${DIAG_DIR_PREFIX}${iso.replace(/[:.]/g, '-')}`;
 }
 
-export interface DiagnosticsEnvironment {
+interface DiagnosticsEnvironment {
   appVersion: string;
   platform: string;
   arch: string;
@@ -318,7 +318,7 @@ export function diagnosticsEnvironmentText(env: DiagnosticsEnvironment): string 
 }
 
 /** 诊断包结果：调用方据此给状态页回执 */
-export interface DiagnosticsResult {
+interface DiagnosticsResult {
   ok: boolean;
   path?: string;
   files?: string[];

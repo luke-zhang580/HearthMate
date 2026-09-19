@@ -509,6 +509,9 @@ function buildCloudState(): AppState['cloud'] {
   // 主版本不同即视为过期（小版本只动数值平衡，不算）。信息不全时不下结论。
   if (appCtx.tracker?.archetypes?.isStale(appCtx.upstreamPatchNumber)) {
     (cloud ??= {}).archetypesStale = true;
+    // 状态页文案要说清「标注补丁 {p}」，否则用户无从判断本地库落后多少
+    const patch = appCtx.tracker.archetypes.patchTag();
+    if (patch) cloud.archetypesPatch = patch;
   }
   return cloud;
 }
@@ -790,7 +793,8 @@ function flushState(state: AppStateWire): void {
   // 挂在每次状态下发上（含内容未变的去抖帧），触发节奏与旧行为一致。
   try {
     scheduleConstructedDeckRefresh(state.deck);
-    if (instancePresent(state.bg)) void refreshBgLeaderboard();
+    // 模式判定收在 refreshBgLeaderboard 里（bgLeaderboardWanted）：这里再挡一道就有两个真相
+    void refreshBgLeaderboard();
     // 竞技场职业云表：缓存缺失时才真正发请求（内部按 ctx/slice 去重在途）
     void ensureArenaClassStats(currentArenaHeroClass());
   } catch (err) {

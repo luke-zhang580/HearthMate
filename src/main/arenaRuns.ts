@@ -36,7 +36,7 @@ import {
   type ArenaRun,
 } from './arenaStore';
 
-export type ArenaRunListRow = ArenaRun & {
+type ArenaRunListRow = ArenaRun & {
   heroName?: string;
   picks: ArenaOfferCard[];
   wins: number;
@@ -46,7 +46,7 @@ export type ArenaRunListRow = ArenaRun & {
   refCards?: ReturnType<typeof topArenaCardsForClass>;
 };
 
-export type ArenaRunScoreCacheEntry = { fp: string; picks: ArenaOfferCard[]; score?: number };
+type ArenaRunScoreCacheEntry = { fp: string; picks: ArenaOfferCard[]; score?: number };
 export type ArenaRunScoreCache = Map<string, ArenaRunScoreCacheEntry>;
 
 export type ArenaRunsMemo = {
@@ -125,7 +125,7 @@ function deckListFingerprintMemo(code: string): string | undefined {
 }
 
 /** 全量构建行（不走顶层记忆化；每轮评分仍按指纹缓存） */
-export function buildArenaRunRows(ctx: ArenaRunsCtx): ArenaRunListRow[] {
+function buildArenaRunRows(ctx: ArenaRunsCtx): ArenaRunListRow[] {
   const runs = sortArenaRunsChronologically(ctx.arenaStore.list());
   // D3：开局码指纹优先把对局钉到轮次，时间窗只当兜底——应用没开着时开的新一轮，
   // 以前会把整批对局记进上一轮。

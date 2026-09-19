@@ -30,7 +30,7 @@ export function segItems(seg: HTMLElement): HTMLElement[] {
 /** 默认取值口径：`data-value` */
 const byDataValue = (item: HTMLElement): string => item.dataset.value ?? '';
 
-export interface SegBinding {
+interface SegBinding {
   /** 取一项的值；缺省读 `data-value` */
   readonly value?: (item: HTMLElement) => string;
   /** 用户选定一项（点击或方向键）后的动作，通常是本地高亮 + 落盘 */

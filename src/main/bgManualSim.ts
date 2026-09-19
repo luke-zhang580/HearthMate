@@ -34,9 +34,9 @@ import {
 } from './bgSimSanitize';
 
 /** 站位搜索的 basic 迭代数（低迭代快筛，胜负由 pro 复评定） */
-export const BG_MANUAL_SEARCH_ITERS = 80;
+const BG_MANUAL_SEARCH_ITERS = 80;
 /** pro 复评的候选数（B-09） */
-export const BG_MANUAL_RECHECK_TOP_K = 3;
+const BG_MANUAL_RECHECK_TOP_K = 3;
 
 export interface BgManualSimDeps {
   /** 当前对局的 fail-close 原因（tracker.bgOps.bgLiveSimBlockReason） */
@@ -57,7 +57,7 @@ export interface BgManualSimDeps {
   basic?: typeof simulateBattle;
 }
 
-export type BgManualSimReply =
+type BgManualSimReply =
   | (SimSummary & { bestMine?: number[]; bestMineHeuristic?: boolean })
   | { ok: false; error: string }
   | null;

@@ -32,6 +32,7 @@ import {
   mergeBgLeaderboardRows,
 } from './bgLeaderboard';
 import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
+import { isBattlegroundsType } from '../shared/matches.js';
 import {
   instancePresent,
   hasActiveTimer,
@@ -40,7 +41,7 @@ import {
   generationStillCurrent,
 } from './overlayPolicy';
 
-export interface MainCloudHost {
+interface MainCloudHost {
   ctx: AppContext;
   broadcast(): void;
   bundledDataFiles(fileName: string): string[];
@@ -68,8 +69,8 @@ function resetCloudStatsRetryBackoff(): void {
   cloudStatsRetryFailCount = 0;
 }
 
-/** 任一地区成功解析后的刷新间隔 */
-export const BG_LEADERBOARD_REFRESH_MS = 30 * 60 * 1000;
+/** 任一地区成功解析后的刷新间隔。榜单本身按小时级变动，30 分钟只是白白多打一轮请求 */
+export const BG_LEADERBOARD_REFRESH_MS = 60 * 60 * 1000;
 /** 全失败后的短退避，避免把失败锁死成 30 分钟 */
 export const BG_LEADERBOARD_RETRY_MS = 2 * 60 * 1000;
 /** 最近一次全失败时刻；成功后清零。独立于 ctx.bgLeaderboardFetchedAt（成功时间戳）。 */
@@ -88,7 +89,21 @@ export function bgLeaderboardRefreshBlocked(
   return failedAt > 0 && now - failedAt < BG_LEADERBOARD_RETRY_MS;
 }
 
+/**
+ * 战棋榜此刻值不值得刷（WP-D 未完成项 2）。
+ *
+ * 榜单只有一个用途：把对手昵称对到一个 MMR 上。非战棋对局里这份数据一行也用不上，
+ * 而它每轮要向暴雪官网打十几次请求。判据取「并」：bgVM 非空是常态信号，
+ * 对局元数据里的 gameType 则覆盖 bgVM 尚未成形（刚进本局、英雄选择之前）的窗口。
+ */
+export function bgLeaderboardWanted(bgPresent: boolean, gameType: string | undefined): boolean {
+  return bgPresent || isBattlegroundsType(gameType);
+}
+
 export async function refreshBgLeaderboard(now = Date.now()): Promise<void> {
+  const tracker = hostOf().ctx.tracker;
+  // 模式判定放在退避判定之前：非战棋时连时间戳都不该被这条路径碰
+  if (!bgLeaderboardWanted(!!tracker?.bgVM(), tracker?.gameTypeNow())) return;
   if (
     bgLeaderboardRefreshBlocked(now, hostOf().ctx.bgLeaderboardFetchedAt, bgLeaderboardFailedAt)
   ) {
@@ -171,7 +186,7 @@ export function stopCloudStats(): void {
   hostOf().ctx.cloudStatsStaleAt = undefined;
 }
 
-export function scheduleCloudStatsRetry(): void {
+function scheduleCloudStatsRetry(): void {
   if (
     hasActiveTimer(hostOf().ctx.cloudStartupTimer) ||
     !hostOf().ctx.settings.all.cloudStatsEnabled
@@ -188,7 +203,7 @@ export function scheduleCloudStatsRetry(): void {
   if (timerShouldUnref(startupTimer)) startupTimer.unref();
 }
 
-export function constructedMulliganSlice(): ConstructedMulliganSlice {
+function constructedMulliganSlice(): ConstructedMulliganSlice {
   if (!instancePresent(hostOf().ctx.tracker)) return {};
   return constructedMulliganSliceFrom(
     hostOf().ctx.tracker.gameVM().coinPlay,

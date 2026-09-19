@@ -29,7 +29,7 @@ import {
 } from './appDeckLib.js';
 import { getMatchesRev, getMatchesSummaryKey } from './appMatches.js';
 
-export interface AppDeckHost {
+interface AppDeckHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   mkDeckRow(opts: CardRowOpts): HTMLElement;
@@ -46,7 +46,7 @@ export function initAppDeck(h: AppDeckHost): void {
 }
 
 /** 「未知牌 ×N」行（裂魂者敌方复制、隐藏洗入等；无具体 cardId 故不带悬停） */
-export function unknownDeckRow(count: number): HTMLElement {
+function unknownDeckRow(count: number): HTMLElement {
   const row = buildUnknownRow('deck-row', count);
   row.classList.add('hm-cardrow');
   return row;
@@ -110,7 +110,7 @@ export function renderDeck(): void {
 }
 
 /** 卡组元信息行文本（整建与原位 patch 共用）；分析结果只读缓存，不发 IPC */
-export function deckMetaRestText(deck: DeckVM): string {
+function deckMetaRestText(deck: DeckVM): string {
   // DeckVM.source 是三态：'none' 表示既没有手动导入、也没自动识别到卡组码
   //（对局中只靠手牌立起来的临时卡组也会走到这里）。此前被收窄成两态，
   // 'none' 一律显示「自动检测」，把「什么都没检测到」说成「已自动检测」（P3）。
@@ -221,7 +221,7 @@ function fillDeckMetaRest(rest: HTMLElement, deck: DeckVM): void {
  * 数值指纹变化时的原位 patch（P2-15b）：行集合与顺序由结构指纹保证不变，
  * 只回写每行 ×remaining / pct / depleted 与元信息行。对不上时返回 false 落回整建。
  */
-export function patchDeckContentValues(deck: DeckVM): boolean {
+function patchDeckContentValues(deck: DeckVM): boolean {
   const list = ui.$('#deck-cards');
   const rows = list.querySelectorAll<HTMLElement>('.deck-row[data-deck-main]');
   if (rows.length !== deck.cards.length) return false;
@@ -241,7 +241,7 @@ export function patchDeckContentValues(deck: DeckVM): boolean {
   return true;
 }
 
-export function renderDeckContent(): void {
+function renderDeckContent(): void {
   if (!liveState()) return;
   // 本列表 build 期间 mkDeckRow 全部走懒加载（P2-15c）；作用域槽位 try/finally 保证出口恢复（R-08）
   deckTiles.reset();

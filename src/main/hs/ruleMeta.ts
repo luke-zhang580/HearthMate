@@ -9,7 +9,7 @@ import { ruleGameBuild } from './ruleData';
  */
 
 /** 表语义约束：全部可选，缺省只检查 id 存在。 */
-export interface RuleExpect {
+interface RuleExpect {
   /** 允许的卡牌类型（MINION / SPELL / WEAPON / HERO / LOCATION …） */
   types?: readonly string[];
   /** 必须带的机制标签 */

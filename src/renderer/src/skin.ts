@@ -75,12 +75,12 @@ function writeLocal(key: string, value: string): void {
 }
 
 /** §9.5 回退开关 */
-export function skinEnabled(): boolean {
+function skinEnabled(): boolean {
   return readLocal(ENABLED_KEY) !== 'false';
 }
 
 /** 逐键写 `--hm-*`，并清掉上一批里这次不再出现的键 */
-export function applySkin(vars: Record<string, string>): void {
+function applySkin(vars: Record<string, string>): void {
   const root = document.documentElement;
   for (const key of lastKeys) if (!(key in vars)) root.style.removeProperty(key);
   for (const [key, value] of Object.entries(vars)) root.style.setProperty(key, value);
@@ -92,7 +92,7 @@ export interface SkinApplyInput extends SkinSettings {
   overlayOpacity: number;
 }
 
-export interface SkinApplyResult {
+interface SkinApplyResult {
   skin: SkinJson;
   vars: Record<string, string>;
   /** 高级层校验 / hue 守卫 / 对比度兜底产生的回退原因行（§7.8） */
@@ -104,7 +104,7 @@ export interface SkinApplyResult {
  * 简单层 + 高级层 → 生效皮肤。
  * 顺序即 §7.8 的三层回退：预设打底 → 简单层 → 高级层（`validateSkin.ok` 才采纳）。
  */
-export function resolveSkin(s: SkinApplyInput): SkinApplyResult {
+function resolveSkin(s: SkinApplyInput): SkinApplyResult {
   const simple = deriveSimple(s, prefersLightScheme());
   const advanced = validateSkin(s.skinAdvancedJson || '{}', simple);
   const skin = advanced.ok ? advanced.skin : simple;
@@ -114,7 +114,7 @@ export function resolveSkin(s: SkinApplyInput): SkinApplyResult {
 }
 
 /** 本文档是哪个宿主：`overlay.html` 写了 `data-host="overlay"`，独立面板窗另加 `body.solo-panel` */
-export function currentHost(): SkinHost {
+function currentHost(): SkinHost {
   if (document.documentElement.dataset.host !== 'overlay') return 'main';
   return document.body.classList.contains('solo-panel') ? 'solo' : 'overlay';
 }

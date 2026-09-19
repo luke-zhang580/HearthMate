@@ -69,7 +69,7 @@ function isValidEndpointPath(v: unknown, placeholders: readonly string[]): v is 
   return placeholders.every((p) => v.includes(p));
 }
 
-export interface CloudEndpointsLoadResult {
+interface CloudEndpointsLoadResult {
   config: CloudEndpointsConfig;
   /** 用户文件里被采纳的字段 */
   overridden: (keyof CloudEndpointsConfig)[];

@@ -12,7 +12,13 @@ import {
 } from '../../../shared/matches.js';
 import { toastErr, withButtonLoading } from '../ui/toast.js';
 import { host, st, hooks } from './state.js';
-import { matchRecordKey, filteredMatches, matchFilterQuery, matchFilterKey } from './filters.js';
+import {
+  matchRecordKey,
+  filteredMatches,
+  matchFilterQuery,
+  matchFilterKey,
+  includeArchivedSelected,
+} from './filters.js';
 import { setIoMsg } from './io.js';
 import { q } from './ui.js';
 
@@ -46,6 +52,8 @@ export function bindMatchesMoreButton(): void {
           limit: MATCH_PAGE_SIZE,
           ...(oldest ? { before: matchRecordKey(oldest) } : {}),
           ...matchFilterQuery(),
+          // 勾了「含归档」才把归档拼进同一条时间线，于是能一路翻进归档（D4）
+          includeArchived: includeArchivedSelected(),
         }),
       );
       if (
@@ -60,6 +68,7 @@ export function bindMatchesMoreButton(): void {
       st.matchesCache = [...older, ...st.matchesCache];
       // total:0 / 缺失时不得低于本地已知条数，否则「加载更早」永久隐藏（R-26）
       st.matchesTotal = matchesTotalFromPage(page.total, st.matchesCache.length);
+      if (page.archived !== undefined) st.matchesArchived = page.archived;
       st.matchesDisplayLimit += MATCH_DISPLAY_STEP;
       st.matchesRev++;
       // 服务端翻页拿到的都是更早的对局，reverse 之后落在列表末尾：同样只追加（U5）

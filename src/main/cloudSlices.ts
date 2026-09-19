@@ -6,21 +6,21 @@
  * 竞技场时间窗与构筑/战棋不同，见下方 ARENA_TIME_SLICES 的实测说明。
  */
 
-export const CONSTRUCTED_RANKS = ['legend-diamond', 'legend'] as const;
-export type ConstructedRank = (typeof CONSTRUCTED_RANKS)[number];
-export const CONSTRUCTED_RANK: ConstructedRank = 'legend-diamond';
+const CONSTRUCTED_RANKS = ['legend-diamond', 'legend'] as const;
+type ConstructedRank = (typeof CONSTRUCTED_RANKS)[number];
+const CONSTRUCTED_RANK: ConstructedRank = 'legend-diamond';
 
-export const CONSTRUCTED_TIMES = ['last-patch', 'past-seven', 'past-three'] as const;
-export type ConstructedTime = (typeof CONSTRUCTED_TIMES)[number];
-export const CONSTRUCTED_TIME: ConstructedTime = 'last-patch';
+const CONSTRUCTED_TIMES = ['last-patch', 'past-seven', 'past-three'] as const;
+type ConstructedTime = (typeof CONSTRUCTED_TIMES)[number];
+const CONSTRUCTED_TIME: ConstructedTime = 'last-patch';
 
-export const BG_MMR_SLICES = ['mmr-100'] as const;
-export type BgMmrSlice = (typeof BG_MMR_SLICES)[number];
-export const BG_MMR_SLICE: BgMmrSlice = 'mmr-100';
+const BG_MMR_SLICES = ['mmr-100'] as const;
+type BgMmrSlice = (typeof BG_MMR_SLICES)[number];
+const BG_MMR_SLICE: BgMmrSlice = 'mmr-100';
 
-export const BG_TIME_SLICES = ['last-patch', 'past-seven', 'past-three'] as const;
-export type BgTimeSlice = (typeof BG_TIME_SLICES)[number];
-export const BG_TIME_SLICE: BgTimeSlice = 'last-patch';
+const BG_TIME_SLICES = ['last-patch', 'past-seven', 'past-three'] as const;
+type BgTimeSlice = (typeof BG_TIME_SLICES)[number];
+const BG_TIME_SLICE: BgTimeSlice = 'last-patch';
 
 /**
  * 竞技场时间窗白名单（对照本机 Firestone 18.13.9 + 2026-08-18 实测）：
@@ -35,13 +35,13 @@ export const ARENA_TIME_SLICES = [
   'past-7',
   'past-20',
 ] as const;
-export type ArenaTimeSlice = (typeof ARENA_TIME_SLICES)[number];
+type ArenaTimeSlice = (typeof ARENA_TIME_SLICES)[number];
 export const ARENA_TIME_SLICE: ArenaTimeSlice = 'last-patch';
 
 /** Firestone PatchesConfigService 同源。 */
 export const PATCHES_CONFIG_URL = 'https://static.zerotoheroes.com/hearthstone/data/patches.json';
 /** Firestone overlay：currentArenaMetaPatch.date 距今不足 3 天则改拉 past-3。 */
-export const ARENA_PATCH_TOO_RECENT_MS = 3 * 24 * 60 * 60 * 1000;
+const ARENA_PATCH_TOO_RECENT_MS = 3 * 24 * 60 * 60 * 1000;
 
 export function parseArenaMetaPatch(json: unknown): { number: number; date: string } | undefined {
   if (!json || typeof json !== 'object') return undefined;

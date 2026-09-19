@@ -8,7 +8,7 @@ import { stripSetPrefix } from '../shared/cardId.js';
  * - v2 旧格式：纯字符串卡 id，权重取默认 1；
  * - v3 新格式：{ id, weight? }，weight 省略同样取 1。
  */
-export type ArchetypeCardEntry = string | { id: string; weight?: number };
+type ArchetypeCardEntry = string | { id: string; weight?: number };
 
 /** 对手原型定义（本地静态数据） */
 export interface Archetype {
@@ -32,7 +32,7 @@ export interface Archetype {
  * - confidence：0–1 归一置信度，UI 若要显示置信度读这个字段；
  * - ambiguous：true 表示榜首与次名分差过小、判定存疑，UI 可据此展示"疑似/并列"。
  */
-export interface ArchetypeMatch {
+interface ArchetypeMatch {
   name: string;
   matchedCount: number;
   score: number;
@@ -99,7 +99,7 @@ const SAMPLE_FULL_PLAYED = 4;
  */
 export const ARCHETYPE_CONFIDENCE_GATE = 0.3;
 /** 歧义判定：榜首与次名带权分差小于该值（不足一张默认权重卡）时置 ambiguous */
-export const AMBIGUOUS_SCORE_MARGIN = 1;
+const AMBIGUOUS_SCORE_MARGIN = 1;
 
 /** 读核心卡条目的卡 id（兼容 v2 字符串与 v3 对象两种形态） */
 export function archetypeCardId(entry: ArchetypeCardEntry): string {

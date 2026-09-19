@@ -16,13 +16,13 @@ import { t } from '../shared/i18n.js';
 
 export type ToastKind = 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown';
 
-export interface ToastAction {
+interface ToastAction {
   /** 动作文案（已翻译好的成品串） */
   label: string;
   onClick: () => void;
 }
 
-export interface ToastOptions {
+interface ToastOptions {
   action?: ToastAction;
   /** 强制常驻（err 默认常驻，无需显式传） */
   sticky?: boolean;

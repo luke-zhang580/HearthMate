@@ -937,6 +937,18 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     tag: 'label',
     control: { kind: 'switch' },
   },
+  {
+    // D5：内置示例 meta 是合成占位数，默认不上屏；这一行是唯一能把它放出来的开关，
+    // 留在数据组而不是普通模式（NORMAL_ROWS）里——只有截图 / 演示才需要。
+    key: 'metaDemoMode',
+    id: 'set-meta-demo-mode',
+    group: 'data',
+    labelKey: 'settings.metaDemoMode',
+    hintKey: 'settings.metaDemoMode.tip',
+    hintClass: 'hint',
+    tag: 'label',
+    control: { kind: 'switch' },
+  },
 ];
 
 /** 按组取行（数组顺序即页面顺序） */

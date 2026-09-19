@@ -19,7 +19,7 @@ import { ARENA_CLASS_CONTEXTS, type ArenaStatContext } from '../shared/arena.js'
 import { cardIdLookupKeys, stripSetPrefix } from '../shared/cardId.js';
 import { relatedSynergyHit } from './firestonePack';
 
-export type ArenaStatsMode = 'normal' | 'underground';
+type ArenaStatsMode = 'normal' | 'underground';
 
 /**
  * 普通/地下统计表不可交叉回退。mode 未知时仅 live 选秀可选用「当前有数据的那张表」。
@@ -469,7 +469,7 @@ export function mergeArenaMetaInto<T extends { wr?: number; wrN?: number; wrReli
 }
 
 /** 竞技场列表/选秀：deckWr 优先于 drawnWr，样本不足不下伪分 */
-export function arenaCloudWr(
+function arenaCloudWr(
   st: ArenaCardCloudStat | undefined,
 ): { wr: number; wrN: number; wrKind: 'deck' | 'drawn' } | undefined {
   const row = wrRow(st);
@@ -499,7 +499,7 @@ function costOf(info: ArenaOfferLookupCard | undefined): number {
 }
 
 /** 0–1 / 2 / 3 / 4 / 5 / 6 / 7+ ；权重合计 1，贴近经典竞技场曲线。 */
-export const ARENA_CURVE_WEIGHTS = [0.1, 0.16, 0.18, 0.16, 0.14, 0.12, 0.14] as const;
+const ARENA_CURVE_WEIGHTS = [0.1, 0.16, 0.18, 0.16, 0.14, 0.12, 0.14] as const;
 
 export function arenaCurveBin(cost: number): number {
   const c = Number.isFinite(cost) ? Math.max(0, Math.floor(cost)) : 0;
@@ -616,7 +616,7 @@ function includedDeckWr(st: ArenaCardCloudStat | undefined): number | undefined 
 /** Firestone overlay 有分母就展示；推荐另走样本门槛。 */
 const OVERLAY_WR_MIN_N = 1;
 
-export function arenaOfferRecommendable(card: Pick<ArenaOfferCard, 'wr' | 'n'>): boolean {
+function arenaOfferRecommendable(card: Pick<ArenaOfferCard, 'wr' | 'n'>): boolean {
   return card.wr != null && Number.isFinite(card.wr) && (card.n ?? 0) >= ARENA_MIN_WR_SAMPLE;
 }
 
@@ -752,7 +752,7 @@ export function scoreArenaOffer(opts: {
 }
 
 /** 单张已选牌相对「它被选时的已有牌」打分；不标推荐（历史每抓，不是本手三选一）。 */
-export function scoreArenaPickAgainstDeck(opts: {
+function scoreArenaPickAgainstDeck(opts: {
   cardId: string;
   name?: string;
   pickedCardIds: string[];

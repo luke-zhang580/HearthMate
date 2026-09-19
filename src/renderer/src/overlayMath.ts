@@ -47,7 +47,7 @@ export function metaSourceOf(
   return undefined;
 }
 
-export function constructedSliceSuffix(
+function constructedSliceSuffix(
   source: NonNullable<NonNullable<AppState['cloud']>['constructed']>,
 ): string {
   const bits: string[] = [];

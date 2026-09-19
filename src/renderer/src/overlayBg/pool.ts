@@ -3,7 +3,7 @@
  */
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
-import { svgIcon } from '../shared/cardRow.js';
+import { svgIcon } from '../shared/dom.js';
 import { setTip } from '../ui/tip.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import {

@@ -15,16 +15,16 @@ import * as path from 'node:path';
 /** §7.1-3：图片后缀白名单 */
 export const SKIN_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp'] as const;
 /** §7.4：单张底图上限 8MB */
-export const SKIN_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const SKIN_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 /** §7.2：皮肤 JSON 上限 64KB */
 export const SKIN_JSON_MAX_BYTES = 64 * 1024;
 /** 随包只读图片目录（相对仓库 / 安装目录的 resources） */
-export const SKIN_ASSET_DIR = 'assets/skins';
+const SKIN_ASSET_DIR = 'assets/skins';
 
-export type SkinImageExt = (typeof SKIN_IMAGE_EXTS)[number];
+type SkinImageExt = (typeof SKIN_IMAGE_EXTS)[number];
 
 /** 后缀是否在白名单里（大小写不敏感） */
-export function skinImageExt(fileName: string): SkinImageExt | undefined {
+function skinImageExt(fileName: string): SkinImageExt | undefined {
   const ext = path.extname(fileName).toLowerCase();
   return (SKIN_IMAGE_EXTS as readonly string[]).includes(ext) ? (ext as SkinImageExt) : undefined;
 }
@@ -93,7 +93,7 @@ export function resolveSkinAsset(resourcesDir: string, ref: string): string | un
   return abs.startsWith(root + path.sep) ? abs : undefined;
 }
 
-export interface SkinImageCheck {
+interface SkinImageCheck {
   ok: boolean;
   /** 失败原因的 i18n 键后缀（`skin.imageTooBig` / `skin.imageBadExt`） */
   reason?: 'tooBig' | 'badExt' | 'empty';

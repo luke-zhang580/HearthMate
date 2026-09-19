@@ -8,7 +8,7 @@ import { ruleTable, type RuleTable } from './ruleMeta';
 import { loadRuleFile, objectRecord } from './ruleData';
 
 export type DeckAffectKind = 'costReduce' | 'buff';
-export type DeckAffectSource = 'deck' | 'hand';
+type DeckAffectSource = 'deck' | 'hand';
 
 export interface DeckAffectRule extends DrawPoolFilter {
   affect: DeckAffectKind;

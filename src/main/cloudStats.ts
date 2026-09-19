@@ -126,7 +126,7 @@ export {
 
 /* ---------- 每端点结构化状态（P2-20c） ---------- */
 
-export type CloudEndpointKind =
+type CloudEndpointKind =
   | 'bgHero'
   | 'arenaCards'
   | 'arenaDraft'
@@ -137,7 +137,7 @@ export type CloudEndpointKind =
   /** 未登记的缓存键：分类不得再悄悄冒充 arenaCards */
   | 'unknown';
 
-export type CloudEndpointFailReason = 'network' | 'http' | 'invalid-payload';
+type CloudEndpointFailReason = 'network' | 'http' | 'invalid-payload';
 
 /**
  * 单端点健康状态。UI/协调层据此区分"云已关 / 端点改路径 / 上游返回垃圾 / 正常"：
@@ -145,7 +145,7 @@ export type CloudEndpointFailReason = 'network' | 'http' | 'invalid-payload';
  * - lastError：最近一次失败原因；端点恢复（拿到 TTL 内有效数据）后清空
  * - degraded：最近一次加载未能获得 TTL 内有效数据（stale 回落或彻底失败）
  */
-export interface CloudEndpointStatus {
+interface CloudEndpointStatus {
   kind: CloudEndpointKind;
   lastSuccessTs?: number;
   lastError?: { ts: number; reason: CloudEndpointFailReason; detail?: string };

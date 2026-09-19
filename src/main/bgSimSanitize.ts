@@ -162,6 +162,16 @@ export function sanitizeSimEnchantCardIds(v: unknown): string[] | undefined {
   return out.length ? out : undefined;
 }
 
+/**
+ * 附魔数值列表：与已净化的 cardId 列表**逐下标对齐**才收，长度不符整份丢弃。
+ * 不收的后果只是引擎按默认值算；错配的后果是把甲的 +N 装到乙头上，宁可不传。
+ */
+export function sanitizeSimEnchantNums(v: unknown, count: number): number[] | undefined {
+  if (!Array.isArray(v) || v.length !== count) return undefined;
+  const out = v.map((n) => clampSimNum(n, 0, MAX_SIM_STAT, 0));
+  return out.some((n) => n > 0) ? out : undefined;
+}
+
 /** 阵容净化：截断到 7 只、字段重建（有限数值 + 布尔），拒绝 NaN/Infinity/超长 cardId */
 export function sanitizeSimBoard(
   input: unknown,
@@ -183,7 +193,14 @@ export function sanitizeSimBoard(
     if (src.cost !== undefined) m.cost = clampSimNum(src.cost, 0, 100, 1);
     if (src.techLevel !== undefined) m.techLevel = clampSimNum(src.techLevel, 1, 7, 1);
     const enchants = sanitizeSimEnchantCardIds(src.enchantCardIds);
-    if (enchants) m.enchantCardIds = enchants;
+    if (enchants) {
+      m.enchantCardIds = enchants;
+      // B5：数值此前在这里被整份丢掉，手动重摆的模拟因此与自动模拟不是同一个盘面
+      const n1 = sanitizeSimEnchantNums(src.enchantScriptNums, enchants.length);
+      if (n1) m.enchantScriptNums = n1;
+      const n2 = sanitizeSimEnchantNums(src.enchantScriptNums2, enchants.length);
+      if (n2) m.enchantScriptNums2 = n2;
+    }
     out.push(m);
   }
   return out;

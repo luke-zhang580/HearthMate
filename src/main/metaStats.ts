@@ -18,8 +18,8 @@ export interface MetaCardStats {
   mullWrSliced?: boolean;
 }
 
-export type MetaMetricSource = 'sample' | 'local' | 'cloud';
-export interface MetaCardSources {
+type MetaMetricSource = 'sample' | 'local' | 'cloud';
+interface MetaCardSources {
   wr?: MetaMetricSource;
   mullKeep?: MetaMetricSource;
   mullWr?: MetaMetricSource;

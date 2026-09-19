@@ -423,7 +423,7 @@ function registerCoreIpc(host: MainIpcHost): void {
 }
 
 /** set-setting 的单个副作用步骤：[诊断名, 执行体] */
-export type SettingsSideEffect = readonly [name: string, run: () => void];
+type SettingsSideEffect = readonly [name: string, run: () => void];
 
 /**
  * P2-33：设置副作用的隔离执行器。

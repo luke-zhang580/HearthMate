@@ -6,7 +6,7 @@
  * 槽位支持嵌套：内层传 null 可在懒加载列表里插入同步写背景的小列表，出口自动还原外层值。
  */
 
-export interface ScopedSlot<T> {
+interface ScopedSlot<T> {
   /** 当前作用域内的值；不在任何 withValue 内为 null */
   get(): T | null;
   /** 在 value 作用域内运行 body；无论正常返回还是抛出，出口恢复上一层的值 */

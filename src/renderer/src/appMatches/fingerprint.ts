@@ -4,7 +4,7 @@
 import { currentState as liveState } from '../shared/context.js';
 import { contentFpVolatile as contentFp } from '../shared/schedule.js';
 import { host, st } from './state.js';
-import { matchOppNameQuery } from './filters.js';
+import { includeArchivedSelected, matchOppNameQuery } from './filters.js';
 import { matchesLoading } from './ui.js';
 
 /** 非回放的基线指纹输入：lang / rev / 筛选 / 展开集 / 表格加载态。回放游标单独拼接 */
@@ -24,6 +24,9 @@ export function matchesBaseFpInput(): unknown {
       (host.$('#match-filter-coinplay') as HTMLSelectElement | null)?.value ?? '',
       (host.$('#match-filter-duration') as HTMLSelectElement | null)?.value ?? '',
     ],
+    // 统计范围与归档局数（D4）：范围切换会换掉整份数据，归档局数写在筛选栏上
+    scope: includeArchivedSelected(),
+    archived: st.matchesArchived,
     expanded: [...st.expandedMatchKeys],
     // 加载态进指纹：筛选拉取在途 ↔ 回来之间 rev 可能不变（失败路径），
     // 不进指纹的话骨架会一直挂着（§5.5 `.is-loading`）。

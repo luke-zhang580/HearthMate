@@ -8,22 +8,22 @@ import { normalizeLang } from './i18n';
 import { sanitizeSettingsPatch } from './settingsSchema';
 
 export const MAX_IPC_FILTER_STR = 100;
-export const MAX_IPC_ID = 128;
+const MAX_IPC_ID = 128;
 export const MAX_IPC_KEY = 256;
 export const MAX_IPC_NAME = 500;
 export const MAX_IPC_NOTE = 100_000;
-export const MAX_IPC_CARD_ID = 128;
+const MAX_IPC_CARD_ID = 128;
 /** 对局键 matchRecordKey：`${ts}:${gameType}:${myClass}:${oppClass}:${result}`，实测最长 101（M-21） */
 export const MAX_IPC_MATCH_KEY = 128;
 export const MAX_IPC_DECK_TEXT = 256 * 1024;
-export const MAX_IPC_TAGS = 100;
-export const MAX_IPC_TAG_LEN = 100;
+const MAX_IPC_TAGS = 100;
+const MAX_IPC_TAG_LEN = 100;
 export const MAX_SHARE_IMAGE_CHARS = 12 * 1024 * 1024;
 export const SHARE_PNG_PREFIX = 'data:image/png;base64,';
 
-export type MatchResultFilter = 'WON' | 'LOST' | 'TIED' | '';
+type MatchResultFilter = 'WON' | 'LOST' | 'TIED' | '';
 
-export interface ParsedMatchFilter {
+interface ParsedMatchFilter {
   gameType: string;
   myClass: string;
   result: MatchResultFilter;
@@ -36,7 +36,7 @@ export interface ParsedMatchFilter {
   duration: string;
 }
 
-export interface ParsedMatchPageQuery extends ParsedMatchFilter {
+interface ParsedMatchPageQuery extends ParsedMatchFilter {
   offset: number;
   limit: number;
   /** 游标：客户端已持有的最旧记录键（R-28）；空串 = 只按 offset */
@@ -73,7 +73,7 @@ function clampPageInt(raw: unknown, fallback: number, min: number, max: number):
   return Math.min(max, Math.max(min, Math.floor(n)));
 }
 
-export function boundedString(raw: unknown, max: number): string {
+function boundedString(raw: unknown, max: number): string {
   return typeof raw === 'string' ? raw.slice(0, max) : '';
 }
 
@@ -160,7 +160,7 @@ const CARD_SEARCH_RARITIES = new Set(['COMMON', 'RARE', 'EPIC', 'LEGENDARY']);
 const CARD_SEARCH_TYPES = new Set(['MINION', 'SPELL', 'WEAPON', 'LOCATION']);
 const CARD_SEARCH_COST = /^(?:[0-6]|7\+)$/;
 
-export interface ParsedCardSearch {
+interface ParsedCardSearch {
   query: string;
   cardClass: string;
   rarity: string;
@@ -350,8 +350,8 @@ export function parseShareImageDataUrl(raw: unknown): string | null {
   return dataURL;
 }
 
-export const MAX_SHARE_IMAGE_SIDE = 8192;
-export const MAX_SHARE_IMAGE_PIXELS = 32_000_000;
+const MAX_SHARE_IMAGE_SIDE = 8192;
+const MAX_SHARE_IMAGE_PIXELS = 32_000_000;
 
 export function shareImageSizeOk(width: number, height: number): boolean {
   if (!Number.isFinite(width) || !Number.isFinite(height)) return false;
@@ -558,10 +558,10 @@ export function ipcOpenDirResult(
 /* ---- 皮肤 / 引导 / 悬浮层深链的入参（FINAL-SPEC v1.1 §6.1 / §7.4） ---- */
 
 /** 主窗可跳转的页签（与 index.html 的 section#tab-* 同集合） */
-export const MAIN_TABS = ['status', 'deck', 'decklib', 'matches', 'arena', 'settings'] as const;
-export type MainTab = (typeof MAIN_TABS)[number];
+const MAIN_TABS = ['status', 'deck', 'decklib', 'matches', 'arena', 'settings'] as const;
+type MainTab = (typeof MAIN_TABS)[number];
 
-export interface FocusMainTarget {
+interface FocusMainTarget {
   tab: MainTab;
   /** 可选的高亮锚点 id（`#set-opacity` 这类）；只接受 id 字符集，不接受选择器 */
   anchor?: string;
@@ -578,10 +578,10 @@ export function parseFocusMainTarget(raw: unknown): FocusMainTarget | null {
 }
 
 /** 悬浮层给主窗的次要提示（§6.1 工具 3 的锁定穿透 toast）：只传状态与 i18n 键，不传自由文本 */
-export const OVERLAY_NOTICE_KINDS = ['ok', 'warn', 'err', 'info'] as const;
-export type OverlayNoticeKind = (typeof OVERLAY_NOTICE_KINDS)[number];
+const OVERLAY_NOTICE_KINDS = ['ok', 'warn', 'err', 'info'] as const;
+type OverlayNoticeKind = (typeof OVERLAY_NOTICE_KINDS)[number];
 
-export interface OverlayNotice {
+interface OverlayNotice {
   kind: OverlayNoticeKind;
   key: string;
 }
@@ -598,7 +598,7 @@ export function parseOverlayNotice(raw: unknown): OverlayNotice | null {
 }
 
 /** 皮肤导出：名字 + 已校验过的 JSON 文本（体积上限与 shared/skin.ts 同值 64KB） */
-export interface SkinExportPayload {
+interface SkinExportPayload {
   name: string;
   json: string;
 }
@@ -659,7 +659,7 @@ export class RateLimiter {
 export type IpcRole = 'main' | 'overlay' | 'extra';
 
 /** 入参校验器登记：按位置对应 handler 各入参，登记的必须是 handler 内实际调用的同一函数；无入参通道显式 'none' */
-export type IpcValidators = 'none' | readonly ((raw: unknown) => unknown)[];
+type IpcValidators = 'none' | readonly ((raw: unknown) => unknown)[];
 
 /**
  * 按策略表顺序把 validators 应用到 handler 入参（event 之后的位置参数）。
@@ -675,7 +675,7 @@ export function applyIpcValidators(validators: IpcValidators, args: readonly unk
   return out;
 }
 
-export interface IpcChannelPolicy {
+interface IpcChannelPolicy {
   kind: 'handle' | 'on';
   /** 允许调用的窗口角色白名单；sender 未登记角色（未知 webContents）一律拒绝 */
   roles: readonly IpcRole[];
@@ -780,7 +780,7 @@ export const IPC_CHANNEL_POLICY = {
   'overlay-notify': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseOverlayNotice] },
 } as const satisfies Record<string, IpcChannelPolicy>;
 
-export type IpcChannelName = keyof typeof IPC_CHANNEL_POLICY;
+type IpcChannelName = keyof typeof IPC_CHANNEL_POLICY;
 /** ipcMain.handle 类通道（编译期约束 handleIpc 只能包 handle 通道，onIpc 同理） */
 export type IpcHandleChannel = {
   [K in IpcChannelName]: (typeof IPC_CHANNEL_POLICY)[K]['kind'] extends 'handle' ? K : never;

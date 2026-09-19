@@ -1792,6 +1792,17 @@ tr.match-detail-row td {
   width: 120px;
   min-width: 0;
 }
+/* 范围开关（含归档）：勾选框与归档局数横排，整格高度与相邻下拉对齐 */
+.fb-check > .fb-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.fb-check .fb-check-row > input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+}
 
 /* 图例：一枚色块 + 一段文字；色块尺寸由 .chart .legend i 给，这里只管排布与配色 */
 .legend-item {

@@ -74,7 +74,7 @@ import {
 import { isBattlegroundsType } from '../../shared/matches.js';
 import type { OverlayRatioPos } from '../../shared/types.js';
 
-export interface OverlayHudHost {
+interface OverlayHudHost {
   soloPanel: string | null;
   $(sel: string): HTMLElement;
   mkRow(opts: CardRowOpts): HTMLElement;
@@ -149,7 +149,7 @@ type MetaCardVM = NonNullable<AppState['metaStats']>[string];
 /** 奥秘助手区块（左键排除/恢复） */
 /** 预览模式的奥秘演示数据（不在对局中且开了预览时展示，便于确认样式与位置） */
 /** 演示奥秘 ID 单源：shared/overlay.DEMO_SECRET_IDS（不新造） */
-export function demoSecrets(): SecretVM {
+function demoSecrets(): SecretVM {
   const [mirror, barrier, runes] = DEMO_SECRET_IDS;
   return {
     count: 1,
@@ -1394,7 +1394,7 @@ function patchCounterValues(host: HTMLElement, items: readonly CounterBadgeItem[
   return true;
 }
 
-export function thinkLineText(): string | null {
+function thinkLineText(): string | null {
   const game = liveState()?.game;
   const show = thinkLineShouldShow({
     showTimer: !!liveState()?.settings.showTimer,
@@ -1564,7 +1564,7 @@ export function patchCounters(): { deck: boolean; opp: boolean } {
 const ratioPosWarned = new WeakSet<HTMLElement>();
 
 /** 遮罩贴片定位：位置为屏幕比例（0–1，OverlayRatioPos），-1 用默认；夹紧到视口内 */
-export function positionMaskTile(
+function positionMaskTile(
   el: HTMLElement,
   pos: OverlayRatioPos | undefined,
   def: OverlayRatioPos,

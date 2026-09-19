@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import {
   bgCombatFpSlice,
   bgCombatOppColumn,
-  bgMainFpSlice,
   cardLinkedToOppSet,
   contentFingerprint,
   counterBadgeTitle,
@@ -112,34 +111,7 @@ test('bgCombatFpSlice：每个本地状态字段（含 bgResimStatus）都进指
   ]);
 });
 
-/* ---------- O-20：战棋主区切片含 bgMmrSlice / bgTimeSlice ---------- */
-
-type MainInput = Parameters<typeof bgMainFpSlice<{ heroes: string[] }, CombatState>>[0];
-const mainBase = (): MainInput => ({
-  lang: 'zh-CN',
-  bg: { heroes: ['H1'] },
-  showBgPanel: true,
-  showBgSim: true,
-  bgMmrSlice: 'mmr-100',
-  bgTimeSlice: 'last-patch',
-  combat: combatBase(),
-});
-
-test('bgMainFpSlice：lang / bg / 开关 / MMR 与时间切片 / 战斗本地状态都进指纹', () => {
-  assertEveryFieldChangesFp('bgMainFpSlice', mainBase, bgMainFpSlice, {
-    lang: (s) => (s.lang = 'en-US'),
-    bg: (s) => (s.bg = { heroes: ['H1', 'H2'] }),
-    showBgPanel: (s) => (s.showBgPanel = false),
-    showBgSim: (s) => (s.showBgSim = false),
-    // O-20 本体：两者渲染进英雄场均 tooltip
-    bgMmrSlice: (s) => (s.bgMmrSlice = 'mmr-50'),
-    bgTimeSlice: (s) => (s.bgTimeSlice = 'past-seven'),
-    'combat.bgResimStatus': (s) => (s.combat.bgResimStatus = 'error'),
-    'combat.bgCombatCollapsed': (s) => (s.combat.bgCombatCollapsed = true),
-  });
-});
-
-/* ---------- docs/12 §4.4：战棋主区结构 / 数值双指纹 ---------- */
+/* ---------- docs/12 §4.4：战棋主区结构 / 数值双指纹（含 O-20 的两个切片） ---------- */
 
 type StructInput = Parameters<
   typeof bgMainStructureSlice<
@@ -168,9 +140,11 @@ test('bgMainStructureSlice：结构字段进指纹，纯数值变化不进', () 
     bg: (s) => (s.bg = { ...s.bg, heroes: ['H1', 'H2'] }),
     showBgPanel: (s) => (s.showBgPanel = false),
     showBgSim: (s) => (s.showBgSim = false),
+    // O-20：两者渲染进英雄场均 tooltip
     bgMmrSlice: (s) => (s.bgMmrSlice = 'mmr-50'),
     bgTimeSlice: (s) => (s.bgTimeSlice = 'past-seven'),
     'combat.bgResimStatus': (s) => (s.combat.bgResimStatus = 'error'),
+    'combat.bgCombatCollapsed': (s) => (s.combat.bgCombatCollapsed = true),
     // 数值行的「有无」属于结构：首次出现 / 消失必须整建
     hasGold: (s) => (s.bg = { ...s.bg, gold: undefined, goldNext: undefined }),
     hasCurve: (s) => (s.bg = { ...s.bg, hpCurve: [] }),

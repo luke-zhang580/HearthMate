@@ -262,7 +262,7 @@ export const EFFECT_KIND_ORDER: Record<EffectEntry['kind'], number> = {
   quest: 1,
   location: 2,
 };
-export const QUEST_MECHANICS = new Set(['QUEST', 'QUESTLINE', 'SIDEQUEST']);
+const QUEST_MECHANICS = new Set(['QUEST', 'QUESTLINE', 'SIDEQUEST']);
 
 type HsSecretFace = { type?: string; rarity?: string; mechanics?: string[] };
 

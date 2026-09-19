@@ -6,7 +6,7 @@ import { cardIdLookupKeys } from '../firestonePack';
 import { compareCardName, compareKey } from '../collate';
 import { stripSetPrefix } from '../../shared/cardId.js';
 
-export const SPECIAL_HAND_POOLS = [
+const SPECIAL_HAND_POOLS = [
   'CONCOCTIONS',
   'DARK_GIFTS',
   'ANIMAL_COMPANION_TOKENS',
@@ -24,7 +24,7 @@ export const SPECIAL_HAND_POOLS = [
 
 export type SpecialHandPool = (typeof SPECIAL_HAND_POOLS)[number];
 
-export function groupIdSet(ids: readonly string[] | undefined): Set<string> {
+function groupIdSet(ids: readonly string[] | undefined): Set<string> {
   const out = new Set<string>();
   for (const id of ids ?? []) {
     for (const key of cardIdLookupKeys(id)) out.add(key);
@@ -55,7 +55,7 @@ export function specialPoolKeyOf(
   return undefined;
 }
 
-export interface HandEnchantState {
+interface HandEnchantState {
   enchParent: Map<number, number>;
   enchCards: Map<number, string>;
   buffs: Map<number, Map<number, string>>;

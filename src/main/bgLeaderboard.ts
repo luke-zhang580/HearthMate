@@ -11,15 +11,19 @@
  * 只有完整 BattleTag（含 `#`）逐字符相同且榜内无重名时才算 exact。
  */
 export const BG_LEADERBOARD_REGIONS = ['US', 'EU', 'AP', 'CN'] as const;
-export type BgLeaderboardRegion = (typeof BG_LEADERBOARD_REGIONS)[number];
+type BgLeaderboardRegion = (typeof BG_LEADERBOARD_REGIONS)[number];
 
 /** 每页固定 25 行（实测）；少于 25 行即视为最后一页 */
 export const BG_LEADERBOARD_PAGE_SIZE = 25;
 /**
  * 每区最多抓取的页数（B-23）：以前只抓第 1 页 25 行（US 区实测 32 页），命中率极低。
- * 8 页 = 200 行 / 区，4 区共 32 次请求 / 30 分钟，与 bgLeaderboardUrl 的钳制上限一致。
+ *
+ * 2026-09 收窄到 4 页（= 100 行 / 区，4 区共 16 次请求）。这是对暴雪官网的请求预算问题：
+ * 榜单只用于把对手昵称对到一个 MMR 上，前 100 名之外的命中率本就极低，再叠上
+ * 「只在战棋模式下刷新」与 60 分钟间隔，单次开局的请求量降到原先的约 1/4。
+ * 与 bgLeaderboardUrl 的钳制上限一致。
  */
-export const BG_LEADERBOARD_MAX_PAGES = 8;
+export const BG_LEADERBOARD_MAX_PAGES = 4;
 
 export interface BgLeaderboardRow {
   name: string;
@@ -99,9 +103,9 @@ export function leaderboardIndex(
  *   `#discriminator`，因此现实中**几乎全是 approx**；跨区重名时更只能是某一条。
  * 展示端必须把 approx 标成「疑似」，不能把一个可能张冠李戴的分数当事实。
  */
-export type BgLeaderboardMatchKind = 'exact' | 'approx';
+type BgLeaderboardMatchKind = 'exact' | 'approx';
 
-export interface BgLeaderboardMatch {
+interface BgLeaderboardMatch {
   row: BgLeaderboardRow;
   kind: BgLeaderboardMatchKind;
   /** 同一归一昵称在榜单里的行数；>1 说明跨区重名 */

@@ -22,11 +22,11 @@ import {
 /** 单张卡图体积上限：实测 512px 整卡渲染约 300–600 KB，2 MB 足够且挡得住异常响应 */
 export const CARD_ART_MAX_BYTES = 2 * 1024 * 1024;
 /** 缓存文件数上限；超出按 mtime 最旧淘汰。1200 张约 300–500 MB 上限内的常见规模 */
-export const CARD_ART_MAX_FILES = 1200;
+const CARD_ART_MAX_FILES = 1200;
 /** 每次落盘后按 1/32 概率做一次淘汰扫描，避免每张图都 readdir */
-export const CARD_ART_SWEEP_EVERY = 32;
+const CARD_ART_SWEEP_EVERY = 32;
 /** 只接受 PNG/JPEG/WebP：上游全是 PNG，收窄类型免得把 HTML 错误页当图存下来 */
-export const CARD_ART_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+const CARD_ART_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 export function cardArtDir(userData: string): string {
   return path.join(userData, 'cards', 'art');
@@ -69,14 +69,14 @@ export function cardArtEvictions(
     .map((e) => e.name);
 }
 
-export interface CardArtCacheOpts {
+interface CardArtCacheOpts {
   fetchTimeoutMs?: number;
   maxFiles?: number;
   /** 测试注入：默认走全局 fetch */
   fetchFn?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
-export interface CardArtHit {
+interface CardArtHit {
   file: string;
   bytes: Buffer;
 }

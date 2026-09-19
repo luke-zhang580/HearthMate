@@ -8,8 +8,14 @@
  */
 
 import { t, fmt, artLocale } from './i18n.js';
-import { hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
-import { premiumTier, svgIcon } from './cardRow.js';
+import {
+  cardArtRenderUrls,
+  firestoneCardRenderUrl,
+  hsArtRenderUrl,
+  bindImgSrcFallback,
+  svgIcon,
+} from './dom.js';
+import { premiumTier } from './cardRow.js';
 import { setTip } from '../ui/tip.js';
 import {
   GEN_PAGE,
@@ -31,7 +37,7 @@ import {
 
 export { GEN_PAGE, POP_REL_MAX };
 
-export function fallbackText(name: string, cost: number | string): HTMLElement {
+function fallbackText(name: string, cost: number | string): HTMLElement {
   const fb = document.createElement('div');
   fb.className = 'pop-fallback';
   fb.textContent = `${cost} ${name}`;
@@ -83,14 +89,14 @@ function popRelCard(c: CardLiteVM): HTMLElement {
   const img = document.createElement('img');
   img.alt = c.name;
   img.decoding = 'async';
-  bindImgSrcFallback(img, [hsArtRenderUrl(artLocale(), c.cardId)], () => {
+  bindImgSrcFallback(img, cardArtRenderUrls(artLocale(), c.cardId), () => {
     cell.replaceChildren(fallbackText(c.name, c.cost));
   });
   cell.append(img);
   return cell;
 }
 
-export function popRelGroup(title: string, cards: CardLiteVM[]): HTMLElement[] {
+function popRelGroup(title: string, cards: CardLiteVM[]): HTMLElement[] {
   if (cards.length === 0) return [];
   const head = document.createElement('div');
   head.className = 'pop-title';
@@ -313,7 +319,7 @@ export function appendGenPoolSection(
 }
 
 /** 对局动态关联区块：备牌区 / 受影响的牌 / 已知抽牌池 */
-export function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLElement | null {
+function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLElement | null {
   const dyn = det.dynamic;
   if (!dyn) return null;
   const emptyOk = dynamicEmptyOk(dyn.kind, dyn.unknownCount);
@@ -373,7 +379,7 @@ export function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLE
 }
 
 /** 衍生/相关卡区块：来源（母卡）与衍生物分组，收藏式完整卡面网格 */
-export function relatedSection(det: CardDetailVM): HTMLElement | null {
+function relatedSection(det: CardDetailVM): HTMLElement | null {
   const parents = det.parents;
   const tokens = det.related;
   const total = parents.length + tokens.length;
@@ -509,7 +515,7 @@ export function hideTextPop(): void {
 
 /* ---------- 悬停弹层控制器 ---------- */
 
-export interface CardPopConfig {
+interface CardPopConfig {
   /** 弹层根元素（#main-card-pop / #card-pop） */
   pop: HTMLElement;
   /** 弹层选择器：mouseout 落点在弹层内时保持显示 */
@@ -549,7 +555,7 @@ export interface CardPopConfig {
   clickToPin?: boolean;
 }
 
-export interface CardPopController {
+interface CardPopController {
   show(cardId: string, anchor: HTMLElement): Promise<void>;
   hide(): void;
   /**
@@ -565,6 +571,194 @@ export interface CardPopController {
   bindHoverContainer(container: HTMLElement): void;
 }
 
+/* ---------- 弹层 DOM 构件（无会话状态；createCardPop 的闭包只留 hover / pin / seq） ---------- */
+
+/** 锚点行上能读到的卡面信息：行内 `.name`/`.gem` 优先，其次 dataset，最后 cardId（R-23） */
+function anchorCardMeta(
+  anchor: HTMLElement,
+  cardId: string,
+  retainAnchor: boolean,
+): { rowName: string; rowCost: string; premium: number } {
+  const src = retainAnchor ? null : anchor;
+  return {
+    rowName: src?.querySelector('.name')?.textContent || src?.dataset.cardName || cardId,
+    rowCost: src?.querySelector('.gem')?.textContent || src?.dataset.cardCost || '?',
+    // dataset 回读过 premium 白名单：越界值不进 pq-/qm- className（纵深防御）
+    premium: retainAnchor ? 0 : premiumTier(parseInt(anchor.dataset.premium ?? '0', 10) || 0),
+  };
+}
+
+/**
+ * 卡图区（`.pop-art` + `<img>`）与它的回退链。
+ *
+ * 普通卡：card-art:// 磁盘缓存 → HSJSON 普图 → 文字兜底。
+ * 品质卡刻意仍直连 CDN：`upgradePremiumArt` 要靠 `img.currentSrc` 判断 Firestone 有没有落空，
+ * 而缓存协议把 Firestone → HSJSON 这条链藏在主进程里，渲染层分辨不出落在了哪一档。
+ */
+function buildPopArt(opts: {
+  cardId: string;
+  rowName: string;
+  rowCost: string;
+  premium: number;
+  asyncArt: boolean;
+  onLoad: () => void;
+}): { art: HTMLElement; img: HTMLImageElement; hsJsonUrl: string } {
+  const { cardId, rowName, rowCost, premium } = opts;
+  const art = document.createElement('div');
+  art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
+  const img = document.createElement('img');
+  if (opts.asyncArt) {
+    img.decoding = 'async';
+    // 卡图异步加载：加载完尺寸才确定，需重新按视口裁剪 + 定位
+    img.onload = opts.onLoad;
+  }
+  const locale = artLocale();
+  const hsJsonUrl = hsArtRenderUrl(locale, cardId);
+  const artUrls =
+    premium > 0
+      ? [
+          firestoneCardRenderUrl(locale, cardId, { size: 512, premium }),
+          firestoneCardRenderUrl(locale, cardId, { size: 256, premium }),
+          hsJsonUrl,
+        ]
+      : cardArtRenderUrls(locale, cardId, 0);
+  img.alt = rowName;
+  bindImgSrcFallback(img, artUrls, () => {
+    art.innerHTML = '';
+    art.append(fallbackText(rowName, rowCost));
+  });
+  art.append(img);
+  return { art, img, hsJsonUrl };
+}
+
+/** Firestone 未命中且仍停在 HSJSON 普图时，改挂官网品质图（如金色 imageGold） */
+function upgradePremiumArt(opts: {
+  art: HTMLElement;
+  img: HTMLImageElement;
+  hsJsonUrl: string;
+  premium: number;
+  det: CardDetailVM;
+  name: string;
+  cost: number | string;
+}): void {
+  const { art, img, premium, det } = opts;
+  const officialPremium = det.premiumImage || (premium === 1 ? det.goldImage : undefined);
+  if (
+    premium <= 0 ||
+    !officialPremium ||
+    !img.isConnected ||
+    img.naturalWidth <= 0 ||
+    !img.currentSrc.includes('hearthstonejson.com')
+  ) {
+    return;
+  }
+  bindImgSrcFallback(img, [officialPremium, opts.hsJsonUrl], () => {
+    art.innerHTML = '';
+    art.append(fallbackText(opts.name, opts.cost));
+  });
+}
+
+/** 侧栏区块：「可能的牌」池（悬浮层未知生成）或相关卡，加上动态生成池 */
+function buildPopSideBlocks(
+  det: CardDetailVM,
+  anchor: HTMLElement,
+  opts: { usePossible: boolean; genPoolSearch: boolean },
+): HTMLElement[] {
+  const blocks: HTMLElement[] = [];
+  if (opts.usePossible) {
+    // 未知生成 / 衍生物：dataset.possibleJson 优先，否则用创建者 related
+    let poolCards = det.related;
+    const raw = anchor.dataset.possibleJson;
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          poolCards = parsed as CardDetailVM['related'];
+        }
+      } catch {
+        /* 损坏的 dataset 回退 related */
+      }
+    }
+    if (poolCards.length > 0) {
+      const wrap = document.createElement('div');
+      wrap.className = 'pop-related-wrap pop-possible';
+      const shown = poolCards.slice(0, POP_REL_MAX);
+      wrap.append(...popRelGroup(t('pop.possiblePool'), shown));
+      const hidden = poolCards.length - shown.length;
+      if (hidden > 0) {
+        const more = document.createElement('div');
+        more.className = 'pop-rel-more';
+        more.textContent = fmt('pop.more', { n: hidden });
+        wrap.append(more);
+      }
+      blocks.push(wrap);
+    }
+  } else {
+    const rel = relatedSection(det);
+    if (rel) blocks.push(rel);
+  }
+  const dyn = dynamicSection(det, opts.genPoolSearch);
+  if (dyn) blocks.push(dyn);
+  return blocks;
+}
+
+function clearPopRelated(pop: HTMLElement): void {
+  pop.querySelector('.pop-side')?.remove();
+  pop.querySelectorAll('.pop-related-wrap').forEach((el) => el.remove());
+  pop.classList.remove('has-related');
+}
+
+function mountPopRelated(pop: HTMLElement, blocks: HTMLElement[]): void {
+  if (blocks.length === 0) return;
+  const side = document.createElement('div');
+  side.className = 'pop-side';
+  side.append(...blocks);
+  const main = pop.querySelector('.pop-main');
+  if (main) pop.insertBefore(side, main);
+  else pop.append(side);
+  pop.classList.add('has-related');
+}
+
+/**
+ * 固定态的胶囊与说明句（§6.10）。
+ * 胶囊只留 ≤4 字（`i-pin` + 「已固定」），说明句「Ctrl 或点击取消」移进 `.pop-meta`。
+ * 文案键不新增：`pop.pinnedHint` 本身就是「已固定 · Ctrl 或点击取消」，按分隔符拆两段。
+ */
+function applyPinChrome(pop: HTMLElement, pinned: boolean, onUnpin: () => void): void {
+  pop.classList.toggle('is-pinned', pinned);
+  pop.querySelector('.pop-pin-hint')?.remove();
+  pop.querySelector('.pop-pin-note')?.remove();
+  if (!pinned) return;
+  const [badge, ...rest] = t('pop.pinnedHint').split(' · ');
+  const hint = document.createElement('button');
+  hint.type = 'button';
+  hint.className = 'pop-pin-hint';
+  hint.append(svgIcon('i-pin'));
+  const label = document.createElement('span');
+  label.textContent = badge ?? '';
+  hint.append(label);
+  setTip(hint, t('pop.pinnedHint'));
+  hint.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onUnpin();
+  });
+  const host = pop.querySelector('.pop-main') ?? pop;
+  host.append(hint);
+  if (rest.length > 0) {
+    const note = document.createElement('div');
+    note.className = 'pop-meta pop-pin-note';
+    note.textContent = rest.join(' · ');
+    host.append(note);
+  }
+}
+
+/** 指针几何上仍在弹层矩形内（穿透悬浮层：非白名单区 pointer-events:none 会触发假 mouseleave） */
+function pointerInsidePop(pop: HTMLElement, e: MouseEvent): boolean {
+  const r = pop.getBoundingClientRect();
+  return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
@@ -572,6 +766,14 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
+/**
+ * 悬停弹层控制器。
+ *
+ * 闭包里只留**会话状态**——悬停中的 cardId / 锚点、固定态、Ctrl 边沿、show() 序号、
+ * hover 去抖定时器——以及依赖这些状态的事件接线。纯粹「照着数据造 DOM」的部分
+ * （卡面信息读取、卡图区与回退链、官网品质图升级、侧栏区块、固定胶囊、命中测试）
+ * 都在上面的模块级函数里：它们不碰状态，可以单独读、单独测。
+ */
 export function createCardPop(cfg: CardPopConfig): CardPopController {
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
   let hoverCardId: string | null = null;
@@ -589,34 +791,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   textPopCtx = { pop, position: cfg.position, hide: () => hide() };
 
   function syncPinChrome(): void {
-    pop.classList.toggle('is-pinned', pinned);
-    pop.querySelector('.pop-pin-hint')?.remove();
-    pop.querySelector('.pop-pin-note')?.remove();
-    if (!pinned) return;
-    // §6.10：胶囊只留 ≤4 字（`i-pin` + 「已固定」），说明句「Ctrl 或点击取消」移进 .pop-meta。
-    // 文案键不新增：pop.pinnedHint 本身就是「已固定 · Ctrl 或点击取消」，按分隔符拆两段。
-    const [badge, ...rest] = t('pop.pinnedHint').split(' · ');
-    const hint = document.createElement('button');
-    hint.type = 'button';
-    hint.className = 'pop-pin-hint';
-    hint.append(svgIcon('i-pin'));
-    const label = document.createElement('span');
-    label.textContent = badge ?? '';
-    hint.append(label);
-    setTip(hint, t('pop.pinnedHint'));
-    hint.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      hide();
-    });
-    const host = pop.querySelector('.pop-main') ?? pop;
-    host.append(hint);
-    if (rest.length > 0) {
-      const note = document.createElement('div');
-      note.className = 'pop-meta pop-pin-note';
-      note.textContent = rest.join(' · ');
-      host.append(note);
-    }
+    applyPinChrome(pop, pinned, hide);
   }
 
   function setPinned(next: boolean): void {
@@ -663,23 +838,6 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     }
   }
 
-  function clearRelated(): void {
-    pop.querySelector('.pop-side')?.remove();
-    pop.querySelectorAll('.pop-related-wrap').forEach((el) => el.remove());
-    pop.classList.remove('has-related');
-  }
-
-  function mountRelated(blocks: HTMLElement[]): void {
-    if (blocks.length === 0) return;
-    const side = document.createElement('div');
-    side.className = 'pop-side';
-    side.append(...blocks);
-    const main = pop.querySelector('.pop-main');
-    if (main) pop.insertBefore(side, main);
-    else pop.append(side);
-    pop.classList.add('has-related');
-  }
-
   async function show(
     cardId: string,
     anchor: HTMLElement,
@@ -694,48 +852,22 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       hoverAnchor = anchor;
       anchorCardId = anchor.dataset.cardId || cardId;
     }
-    const nameSource = opts?.retainAnchor ? null : anchor;
-    // 行内 .name/.gem 优先；无子节点的行（组卡器等）回退 dataset.cardName / cardCost，再退 cardId（R-23）
-    const rowName =
-      nameSource?.querySelector('.name')?.textContent || nameSource?.dataset.cardName || cardId;
-    const rowCost =
-      nameSource?.querySelector('.gem')?.textContent || nameSource?.dataset.cardCost || '?';
-    // dataset 回读过 premium 白名单：越界值不进 pq-/qm- className（纵深防御）
-    const premium = opts?.retainAnchor
-      ? 0
-      : premiumTier(parseInt(anchor.dataset.premium ?? '0', 10) || 0);
+    const { rowName, rowCost, premium } = anchorCardMeta(anchor, cardId, !!opts?.retainAnchor);
 
     pop.innerHTML = '';
     // 卡牌模式与文字模式共用 #card-pop：进卡牌模式先摘掉文字模式的宽度类（§6.10）
     pop.classList.remove('text-mode', 'has-related');
-    const art = document.createElement('div');
-    art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
-    const img = document.createElement('img');
-    if (cfg.asyncArt) {
-      img.decoding = 'async';
-      // 卡图异步加载：加载完尺寸才确定，需重新按视口裁剪+定位
-      img.onload = () => {
+    const { art, img, hsJsonUrl } = buildPopArt({
+      cardId,
+      rowName,
+      rowCost,
+      premium,
+      asyncArt: !!cfg.asyncArt,
+      onLoad: () => {
         if (hoverCardId === cardId && hoverAnchor && document.contains(hoverAnchor))
           cfg.position(hoverAnchor);
-      };
-    }
-    const locale = artLocale();
-    const hsJsonUrl = hsArtRenderUrl(locale, cardId);
-    // 品质卡：Firestone CDN（_golden / _diamond / _signature）→ HSJSON 普图 → 文字兜底
-    const artUrls =
-      premium > 0
-        ? [
-            firestoneCardRenderUrl(locale, cardId, { size: 512, premium }),
-            firestoneCardRenderUrl(locale, cardId, { size: 256, premium }),
-            hsJsonUrl,
-          ]
-        : [hsJsonUrl];
-    img.alt = rowName;
-    bindImgSrcFallback(img, artUrls, () => {
-      art.innerHTML = '';
-      art.append(fallbackText(rowName, rowCost));
+      },
     });
-    art.append(img);
     const main = document.createElement('div');
     main.className = 'pop-main';
     main.append(art);
@@ -749,7 +881,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       det = await cfg.getCardDetails(cardId, premium);
     } catch {
       // 详情失败：弹层保持「仅卡图」态（卡图已在），不留半成品区块；同步序号避免误判（O-09）
-      if (seq === showSeq && hoverCardId === cardId) clearRelated();
+      if (seq === showSeq && hoverCardId === cardId) clearPopRelated(pop);
       return;
     }
     // 迟到的旧请求（同卡 A#1 在 A#2 之后返回）也要丢弃，否则两份区块互相矛盾（R-04）
@@ -759,60 +891,17 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     const name = det.card?.name ?? rowName;
     const cost = det.card?.cost ?? rowCost;
     img.alt = name;
-    // Firestone 未命中且仍是 HSJSON 普图时，尝试官网品质图（如金色 imageGold）
-    const officialPremium = det.premiumImage || (premium === 1 ? det.goldImage : undefined);
-    if (
-      premium > 0 &&
-      officialPremium &&
-      img.isConnected &&
-      img.naturalWidth > 0 &&
-      img.currentSrc.includes('hearthstonejson.com')
-    ) {
-      bindImgSrcFallback(img, [officialPremium, hsJsonUrl], () => {
-        art.innerHTML = '';
-        art.append(fallbackText(name, cost));
-      });
-    }
+    upgradePremiumArt({ art, img, hsJsonUrl, premium, det, name, cost });
 
-    clearRelated();
-    const blocks: HTMLElement[] = [];
-    const usePossible =
-      !opts?.retainAnchor && cfg.possiblePool && anchor.dataset.possiblePool === '1';
-    if (usePossible) {
-      // 未知生成 / 衍生物：dataset.possibleJson 优先，否则用创建者 related
-      let poolCards = det.related;
-      const raw = anchor.dataset.possibleJson;
-      if (raw) {
-        try {
-          const parsed: unknown = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            poolCards = parsed as CardDetailVM['related'];
-          }
-        } catch {
-          /* 损坏的 dataset 回退 related */
-        }
-      }
-      if (poolCards.length > 0) {
-        const wrap = document.createElement('div');
-        wrap.className = 'pop-related-wrap pop-possible';
-        const shown = poolCards.slice(0, POP_REL_MAX);
-        wrap.append(...popRelGroup(t('pop.possiblePool'), shown));
-        const hidden = poolCards.length - shown.length;
-        if (hidden > 0) {
-          const more = document.createElement('div');
-          more.className = 'pop-rel-more';
-          more.textContent = fmt('pop.more', { n: hidden });
-          wrap.append(more);
-        }
-        blocks.push(wrap);
-      }
-    } else {
-      const rel = relatedSection(det);
-      if (rel) blocks.push(rel);
-    }
-    const dyn = dynamicSection(det, cfg.genPoolSearch !== false);
-    if (dyn) blocks.push(dyn);
-    mountRelated(blocks);
+    clearPopRelated(pop);
+    mountPopRelated(
+      pop,
+      buildPopSideBlocks(det, anchor, {
+        usePossible:
+          !opts?.retainAnchor && !!cfg.possiblePool && anchor.dataset.possiblePool === '1',
+        genPoolSearch: cfg.genPoolSearch !== false,
+      }),
+    );
     if (cfg.buildMetaLine) {
       // 本地 meta 表现（有数据才显示）
       const host = pop.querySelector('.pop-main') ?? pop;
@@ -842,14 +931,6 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     if (to?.closest?.('[data-card-id]')) return true;
     if (to?.closest?.(cfg.popSelector)) return true;
     return false;
-  }
-
-  /** 指针几何上仍在弹层矩形内（穿透悬浮层：非白名单区 pointer-events:none 会触发假 mouseleave） */
-  function pointerInsidePop(e: MouseEvent): boolean {
-    const r = pop.getBoundingClientRect();
-    return (
-      e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
-    );
   }
 
   pop.addEventListener('click', (e) => {
@@ -882,7 +963,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     const to = e.relatedTarget as HTMLElement | null;
     if (cfg.guardPopLeave && to?.closest?.(cfg.popSelector)) return;
     // 悬浮层：从搜索框/费用 chip 移到弹层内非白名单区时落点穿透到弹层外，但指针并未离开弹层（O-10）
-    if (cfg.guardPopLeave && pointerInsidePop(e)) return;
+    if (cfg.guardPopLeave && pointerInsidePop(pop, e)) return;
     if (shouldKeepOnLeave(to, e)) return;
     hide();
   });

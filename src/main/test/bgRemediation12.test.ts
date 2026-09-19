@@ -18,6 +18,7 @@ import {
   BG_SIM_ITERS,
   MAX_BG_BOARD_JSON_CHARS,
   bgBoardJsonBoards,
+  bgBoardMinionFromJson,
   bgBoardMinionToJson,
 } from '../../shared/bgView.js';
 import { bgGameHeader, fullEntity, G, P } from './fixtures/powerLog';
@@ -561,4 +562,82 @@ test('收敛：Duo 判定只有一处（bgIsDuo 驱动全部分支）', () => {
   solo.feedPower(bgHead(), false);
   assert.equal(solo.bgOps.bgIsDuo(), false);
   assert.equal(solo.bgPoolVM()?.remainingDoubt, undefined);
+});
+
+test('WP-D 未完成项 3：TAG_SCRIPT_DATA_NUM_2 一路对齐到引擎 tagScriptDataNum2', () => {
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHead(),
+      ...fullEntity(20, 'BG_MY_A', 'PLAY', 1, 'MINION', { ATK: 5, HEALTH: 4 }),
+      ...fullEntity(80, 'E80', 'PLAY', 1, 'ENCHANTMENT'),
+      P(
+        'TAG_CHANGE Entity=[entityName=附魔80 id=80 zone=PLAY zonePos=0 cardId=E80 player=1] tag=ATTACHED value=20',
+      ),
+      // 血宝石口径：num1 记攻、num2 记血；只喂 num1 引擎会按 +3/+0 结算
+      P(
+        'TAG_CHANGE Entity=[entityName=附魔80 id=80 zone=PLAY zonePos=0 cardId=E80 player=1] tag=TAG_SCRIPT_DATA_NUM_1 value=3',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=附魔80 id=80 zone=PLAY zonePos=0 cardId=E80 player=1] tag=TAG_SCRIPT_DATA_NUM_2 value=5',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  const card = tracker.bgOps.makeBgBoardCard(20, 'BG_MY_A', '我方随从A', 1);
+  assert.deepEqual(card.enchantScriptNums, [3]);
+  assert.deepEqual(card.enchantScriptNums2, [5], '第二个数值没跟着附魔进盘面卡');
+  const sim = tracker.bgOps.cardToSim(card);
+  assert.deepEqual(sim.enchantScriptNums2, [5]);
+  assert.deepEqual(simMinionToBoardEntity(sim, 1, true).enchantments, [
+    { cardId: 'E80', timing: 1, tagScriptDataNum1: 3, tagScriptDataNum2: 5 },
+  ]);
+});
+
+test('WP-D 未完成项 3：只有生命加成（num1 缺省）时 num2 照样进引擎', () => {
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHead(),
+      ...fullEntity(20, 'BG_MY_A', 'PLAY', 1, 'MINION', { ATK: 5, HEALTH: 4 }),
+      ...fullEntity(80, 'E80', 'PLAY', 1, 'ENCHANTMENT'),
+      P(
+        'TAG_CHANGE Entity=[entityName=附魔80 id=80 zone=PLAY zonePos=0 cardId=E80 player=1] tag=ATTACHED value=20',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=附魔80 id=80 zone=PLAY zonePos=0 cardId=E80 player=1] tag=TAG_SCRIPT_DATA_NUM_2 value=4',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  const card = tracker.bgOps.makeBgBoardCard(20, 'BG_MY_A', '我方随从A', 1);
+  assert.equal(card.enchantScriptNums, undefined, '全 0 的 num1 不传，让引擎走默认');
+  assert.deepEqual(card.enchantScriptNums2, [4]);
+  const entity = simMinionToBoardEntity(tracker.bgOps.cardToSim(card), 1, true);
+  assert.deepEqual(entity.enchantments, [{ cardId: 'E80', timing: 1, tagScriptDataNum2: 4 }]);
+});
+
+test('WP-D 未完成项 3：盘面 JSON 往返带上两个 scriptDataNum', () => {
+  const json = bgBoardMinionToJson({
+    cardId: 'BG_MY_A',
+    atk: 5,
+    health: 4,
+    enchantCardIds: ['E80', 'E81'],
+    enchantScriptNums: [3, 0],
+    enchantScriptNums2: [5, 1],
+  });
+  assert.deepEqual(json.enchantScriptNums2, [5, 1]);
+  const back = bgBoardMinionFromJson(JSON.parse(JSON.stringify(json)));
+  assert.deepEqual(back?.enchantScriptNums2, [5, 1]);
+  // 长度对不上整份丢弃：宁可不传也不把甲的加成装到乙头上
+  const skewed = bgBoardMinionFromJson({
+    cardId: 'BG_MY_A',
+    atk: 1,
+    health: 1,
+    enchantCardIds: ['E80', 'E81'],
+    enchantScriptNums2: [5],
+  });
+  assert.equal(skewed?.enchantScriptNums2, undefined);
 });

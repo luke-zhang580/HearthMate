@@ -162,9 +162,9 @@ export function parseSidecarLine(line: string): SidecarLine | null {
 }
 
 /** 侧车诊断值：连续多次轮询 attached 但关键读取全空（疑似偏移不匹配） */
-export const DIAG_OFFSETS_SUSPECT = 'offsets-suspect';
+const DIAG_OFFSETS_SUSPECT = 'offsets-suspect';
 
-export interface SidecarHandshake {
+interface SidecarHandshake {
   sidecarVersion?: string;
   offsetsSchema?: string;
   capabilities?: string[];
@@ -239,7 +239,7 @@ export function memStateHasCriticalData(st: MemReaderState): boolean {
 /* ────────────────── 协议 v2 §3-4：炉石窗口跟踪（hsWindow） ────────────────── */
 
 /** 侧车上报的矩形：物理像素、屏幕坐标 */
-export interface SidecarRect {
+interface SidecarRect {
   x: number;
   y: number;
   w: number;
@@ -247,15 +247,15 @@ export interface SidecarRect {
 }
 
 /** MonitorFromWindow 的 rcMonitor + rcWork */
-export interface SidecarMonitorRect extends SidecarRect {
+interface SidecarMonitorRect extends SidecarRect {
   workX: number;
   workY: number;
   workW: number;
   workH: number;
 }
 
-export const HS_WINDOW_MODES = ['windowed', 'borderless', 'fullscreen', 'unknown'] as const;
-export type HsWindowMode = (typeof HS_WINDOW_MODES)[number];
+const HS_WINDOW_MODES = ['windowed', 'borderless', 'fullscreen', 'unknown'] as const;
+type HsWindowMode = (typeof HS_WINDOW_MODES)[number];
 
 export interface SidecarHsWindow {
   present: boolean;
@@ -272,10 +272,10 @@ export interface SidecarHsWindow {
 }
 
 /** 协议 v2 §4 的范围校验：坐标 ±32768、尺寸 ≤16384、dpi 48–480 */
-export const HS_WINDOW_MAX_COORD = 32768;
-export const HS_WINDOW_MAX_SIZE = 16384;
-export const HS_WINDOW_MIN_DPI = 48;
-export const HS_WINDOW_MAX_DPI = 480;
+const HS_WINDOW_MAX_COORD = 32768;
+const HS_WINDOW_MAX_SIZE = 16384;
+const HS_WINDOW_MIN_DPI = 48;
+const HS_WINDOW_MAX_DPI = 480;
 
 function hsCoordOk(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= HS_WINDOW_MAX_COORD;
@@ -519,11 +519,11 @@ export function arenaDeckFingerprint(
 
 /* ---------- A-01：侧车权威牌集写入门禁 + 影响度量 ---------- */
 
-export type ArenaDeckFrameStat = { frames: number; firstTs: number; lastTs: number };
+type ArenaDeckFrameStat = { frames: number; firstTs: number; lastTs: number };
 /** 键：`<run|noRun>/<none|empty|nonEmpty>/scene<n|?>`（有无进行中轮次 × 快照 × 侧车场景） */
 export type ArenaDeckFrameStats = Record<string, ArenaDeckFrameStat>;
 
-export function arenaDeckFrameStatKey(opts: {
+function arenaDeckFrameStatKey(opts: {
   hasRun: boolean;
   slots: 'none' | 'empty' | 'nonEmpty';
   scene: number | undefined;
@@ -531,7 +531,7 @@ export function arenaDeckFrameStatKey(opts: {
   return `${opts.hasRun ? 'run' : 'noRun'}/${opts.slots}/scene${opts.scene ?? '?'}`;
 }
 
-export function noteArenaDeckFrame(
+function noteArenaDeckFrame(
   stats: ArenaDeckFrameStats,
   key: string,
   now: number,
@@ -571,7 +571,7 @@ export function arenaDeckFrameStatsShouldLog(opts: {
 }
 
 /** applyMemoryArenaDeck 所需的 ArenaStore 子集（结构类型，便于测试与解耦）。 */
-export interface ArenaMemoryDeckStore {
+interface ArenaMemoryDeckStore {
   current():
     | {
         id: string;
@@ -821,7 +821,7 @@ function sidecarSourceDir(): string | null {
 /** 不参与源码指纹的目录：cargo 产物与版本控制元数据 */
 const SIDECAR_SOURCE_SKIP_DIRS = new Set(['target', '.git', 'node_modules']);
 /** 指纹的文件数上限：crate 正常在百来个文件，超限说明扫到了产物目录，直接放弃判定 */
-export const SIDECAR_SOURCE_MAX_FILES = 2000;
+const SIDECAR_SOURCE_MAX_FILES = 2000;
 
 /**
  * crate 全部输入的有序指纹，与 scripts/build-sidecar.mjs 写进 current.json 的 `sourceHash`
@@ -929,13 +929,13 @@ function findBuildScript(): string | null {
 }
 
 /** 开发态现场编译上限；超时杀掉 powershell 并按失败处理 */
-export const SIDECAR_BUILD_TIMEOUT_MS = 60_000;
+const SIDECAR_BUILD_TIMEOUT_MS = 60_000;
 
 /**
  * 尝试编译侧车（异步，A-20：不再 spawnSync 冻结主进程）；失败 resolve false（静默降级）。
  * 只执行受信目录里的随包脚本，杜绝「cwd 放同名脚本诱导 Bypass 执行」的劫持。
  */
-export function tryBuildSidecar(): Promise<boolean> {
+function tryBuildSidecar(): Promise<boolean> {
   const script = findBuildScript();
   if (!script) return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {
@@ -972,7 +972,7 @@ export function tryBuildSidecar(): Promise<boolean> {
   });
 }
 
-export type MemReaderListener = () => void;
+type MemReaderListener = () => void;
 
 /**
  * stdout 单行长度上限（同时是无换行缓冲上限）：超限整行丢弃并计数警告，
@@ -989,14 +989,14 @@ export const SIDECAR_INVALID_LINE_LIMIT = 50;
 export const SIDECAR_KILL_TIMEOUT_MS = 3000;
 
 /** 可注入的进程退出动作：测试用适配器验证超时升级，不依赖 POSIX SIGTERM 语义 */
-export type SidecarChildHandle = {
+type SidecarChildHandle = {
   pid?: number;
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
   kill(signal?: NodeJS.Signals): boolean;
 };
 
-export type SidecarKillAdapter = {
+type SidecarKillAdapter = {
   terminate(child: SidecarChildHandle): void;
   forceKill(child: SidecarChildHandle): void;
   killTree?(pid: number): void;
@@ -1027,7 +1027,7 @@ export function defaultSidecarKillAdapter(): SidecarKillAdapter {
   };
 }
 /** 保留的 stderr 尾部字节数（摘要写入 state.error） */
-export const SIDECAR_STDERR_TAIL = 2048;
+const SIDECAR_STDERR_TAIL = 2048;
 const DEFAULT_STABLE_MS = 60_000;
 
 /**

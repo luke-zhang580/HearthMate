@@ -18,7 +18,7 @@ import {
 } from '../../shared/deckLibReload.js';
 import { renderBarSummary } from './appMatches.js';
 
-export interface AppDeckLibHost {
+interface AppDeckLibHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   scheduleRender(): void;
@@ -143,7 +143,7 @@ function mkIconButton(iconName: string, tip: string, extra = ''): HTMLButtonElem
   return btn;
 }
 
-export type DeckLibLoadState = 'idle' | 'loading' | 'ready' | 'error';
+type DeckLibLoadState = 'idle' | 'loading' | 'ready' | 'error';
 
 export function isDeckLibLoaded(): boolean {
   return deckLibState === 'ready' || (deckLibState === 'error' && deckLibCache.length > 0);
@@ -393,7 +393,7 @@ function fillDeckRecord(host: HTMLElement, code: string, name: string): void {
   }
 }
 
-export function deckRecordText(code: string, name = ''): string {
+function deckRecordText(code: string, name = ''): string {
   const stats = ensureDeckStats(code, name);
   if (deckStatsFailed.has(deckStatsKey(code, name))) return t('decklib.recordFailed');
   if (!stats) return t('decklib.recordLoading');

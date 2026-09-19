@@ -45,7 +45,7 @@ import {
   type UiMode,
 } from '../../shared/uiMode.js';
 
-export interface AppSettingsHost {
+interface AppSettingsHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   scheduleRender(): void;
@@ -441,7 +441,7 @@ export function bindSettingsEvents(): void {
 }
 
 /** data-setting 写回：键已过启动断言，值类型由主进程 settingsSchema 校验兜底 */
-export function writeSetting(key: string, value: unknown): void {
+function writeSetting(key: string, value: unknown): void {
   const seq = beginSettingWrite(settingWrites, key, value);
   setSaveDot(key, 'saving');
   lastSettingsFp = '';
@@ -804,7 +804,7 @@ export function bindDataSettings(): void {
 }
 
 /** 滑条：input 只做本地预览（百分比标签，查找口径与 rangeLabelFor 单源，R-21），change/去抖后才持久化 */
-export function bindRangeInput(el: HTMLInputElement, key: string): void {
+function bindRangeInput(el: HTMLInputElement, key: string): void {
   const label = rangeLabelFor(el);
   let timer: number | null = null;
   const commit = () => {
@@ -823,7 +823,7 @@ export function bindRangeInput(el: HTMLInputElement, key: string): void {
 }
 
 /** 密钥输入（OBS 密码 / Twitch OAuth）：成功后回显掩码，失败保留原值并提示 */
-export function bindSecretInput(input: HTMLInputElement, key: string): void {
+function bindSecretInput(input: HTMLInputElement, key: string): void {
   // 失败提示不再挂死在控件上：再次输入即清除（R-26）
   input.addEventListener('input', () => input.setCustomValidity(''));
   onAsync(input, 'change', async () => {
@@ -989,7 +989,7 @@ function noteApplyErrors(res: { applyErrors?: string[] } | undefined): void {
 }
 
 /** 一次 IPC 写多键：每键各自记账与保存点，语义与 writeSetting 一致 */
-export function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
+function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
   const keys = Object.keys(patch);
   if (!keys.length) return Promise.resolve(true);
   const seqs = new Map<string, number>();

@@ -40,11 +40,11 @@ export function parseHsjsonBuild(input: string): number | undefined {
   return Number.isSafeInteger(build) && build > 0 ? build : undefined;
 }
 
-export function isStringArray(v: unknown): v is string[] {
+function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((item) => typeof item === 'string');
 }
 
-export function isValidRuneCost(v: unknown): v is NonNullable<CardData['runeCost']> {
+function isValidRuneCost(v: unknown): v is NonNullable<CardData['runeCost']> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const o = v as Record<string, unknown>;
   for (const key of ['blood', 'frost', 'unholy']) {
@@ -55,7 +55,7 @@ export function isValidRuneCost(v: unknown): v is NonNullable<CardData['runeCost
 }
 
 /** 磁盘缓存 schema 深校验，防止异型数组/嵌套字段进入后续业务逻辑。 */
-export function isValidCardData(v: unknown): v is CardData {
+function isValidCardData(v: unknown): v is CardData {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const o = v as Record<string, unknown>;
   if (
@@ -107,7 +107,7 @@ export function isValidCardsArray(v: unknown): v is CardData[] {
 }
 
 /** 单张原始卡的校验 + 裁剪；结构异常抛错（确定性失败，调用方不得重试）。 */
-export function mapHsjsonCard(c: Record<string, unknown>): CardData {
+function mapHsjsonCard(c: Record<string, unknown>): CardData {
   if (!c || typeof c !== 'object' || Array.isArray(c)) {
     throw new Error('unexpected cards.json payload (invalid card)');
   }

@@ -23,12 +23,12 @@ import {
 import { arenaRunPickRows, arenaStatsModeField } from './arenaStore';
 import { arenaClassWinrate, type ArenaCardCloudStat, type ArenaClassCloudStat } from './cloudStats';
 
-export type ArenaLiveMaps = {
+type ArenaLiveMaps = {
   normal: ArenaStatBundle<ArenaCardCloudStat>;
   underground: ArenaStatBundle<ArenaCardCloudStat>;
 };
 
-export type ArenaClassOverviewMaps = {
+type ArenaClassOverviewMaps = {
   normal: Map<string, ArenaClassCloudStat> | null;
   underground: Map<string, ArenaClassCloudStat> | null;
 };

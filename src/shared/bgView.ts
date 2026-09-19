@@ -3,7 +3,6 @@
  * 只放无副作用、主进程与渲染层都可能用到的计算；有状态的部分留在 trackerBg / overlayBg。
  * 刻意不并进 src/shared/overlay.ts——那个文件正在被 WP-G 拆分。
  */
-import { bgMainFpSlice } from './overlay.js';
 
 /**
  * 本局可用部落下，该随从是否还会出现在酒馆。
@@ -32,7 +31,7 @@ export function bgMinionInAvailableRaces(
  * Duos 另有一套份数，用单人表去减会给出一个看着精确、实际系统性偏小的数字。
  * 不可信时应当隐藏数字并说明原因，而不是照样显示。
  */
-export type BgPoolRemainingDoubt = 'duo';
+type BgPoolRemainingDoubt = 'duo';
 
 export function bgPoolRemainingDoubt(isDuo: boolean): BgPoolRemainingDoubt | undefined {
   return isDuo ? 'duo' : undefined;
@@ -63,13 +62,13 @@ export const BG_BOARD_EXPORT_VERSION = 2;
 export const MAX_BG_BOARD_JSON_CHARS = 32_000;
 
 /** 单侧盘面最多 7 只随从（游戏内上限） */
-export const MAX_BG_BOARD_MINIONS = 7;
+const MAX_BG_BOARD_MINIONS = 7;
 
 /** 附魔 cardId 上限：与 trackerBg.MAX_BG_ENCHANT_IDS / 引擎侧 8 条对齐 */
 const MAX_EXPORT_ENCHANTS = 8;
 
 /** 导出行（= MatchBgCombatMinion 的结构，这里不 import 以免 shared 内互相牵扯） */
-export interface BgBoardJsonMinion {
+interface BgBoardJsonMinion {
   cardId: string;
   atk: number;
   health: number;
@@ -86,6 +85,7 @@ export interface BgBoardJsonMinion {
   megaWindfury?: boolean;
   enchantCardIds?: string[];
   enchantScriptNums?: number[];
+  enchantScriptNums2?: number[];
 }
 
 function finiteInt(raw: unknown, fallback = 0): number {
@@ -119,6 +119,9 @@ export function bgBoardMinionToJson(
     if (c.enchantScriptNums?.length === c.enchantCardIds.length) {
       out.enchantScriptNums = c.enchantScriptNums.slice(0, MAX_EXPORT_ENCHANTS);
     }
+    if (c.enchantScriptNums2?.length === c.enchantCardIds.length) {
+      out.enchantScriptNums2 = c.enchantScriptNums2.slice(0, MAX_EXPORT_ENCHANTS);
+    }
   }
   return out;
 }
@@ -140,6 +143,10 @@ export function bgBoardMinionFromJson(raw: unknown): BgBoardJsonMinion | null {
     enchantCardIds && Array.isArray(row.enchantScriptNums)
       ? row.enchantScriptNums.map((n) => Math.max(0, finiteInt(n)))
       : undefined;
+  const scriptNums2 =
+    enchantCardIds && Array.isArray(row.enchantScriptNums2)
+      ? row.enchantScriptNums2.map((n) => Math.max(0, finiteInt(n)))
+      : undefined;
   const out: BgBoardJsonMinion = {
     cardId: row.cardId.slice(0, 80),
     atk: Math.max(0, finiteInt(row.atk)),
@@ -160,12 +167,13 @@ export function bgBoardMinionFromJson(raw: unknown): BgBoardJsonMinion | null {
   if (enchantCardIds?.length) {
     out.enchantCardIds = enchantCardIds;
     if (scriptNums?.length === enchantCardIds.length) out.enchantScriptNums = scriptNums;
+    if (scriptNums2?.length === enchantCardIds.length) out.enchantScriptNums2 = scriptNums2;
   }
   return out;
 }
 
 /** 导入一侧盘面；非法行跳过，最多 7 只 */
-export function bgBoardFromJson(raw: unknown): BgBoardJsonMinion[] {
+function bgBoardFromJson(raw: unknown): BgBoardJsonMinion[] {
   if (!Array.isArray(raw)) return [];
   const out: BgBoardJsonMinion[] = [];
   for (const item of raw) {
@@ -212,7 +220,7 @@ export function bgBoardJsonBoards(
 /* ───────────────── 主区指纹：结构 / 数值双切片（docs/12 §4.4） ───────────────── */
 
 /** 主区里「只影响数字、不影响 DOM 结构」的字段 */
-export interface BgMainValueFields {
+interface BgMainValueFields {
   gold?: number;
   goldNext?: number;
   bloodGemAtk?: number;
@@ -220,7 +228,7 @@ export interface BgMainValueFields {
   hpCurve?: readonly { turn: number; mine: number; opp?: number }[];
 }
 
-export interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
+interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
   lang: string;
   bg: Bg;
   showBgPanel: boolean | undefined;
@@ -233,18 +241,25 @@ export interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
 /**
  * 结构指纹：除金币 / 下回合金币 / 血宝石 / 血线数值外的一切。
  *
- * 旧的 bgMainFpSlice 把整个 bg 塞进一个指纹，金币变一下就 `innerHTML=''` 整建英雄列表
- * （8 行 hero-row + 每行的交手阵容），而金币在招募阶段几乎每次操作都在变。
+ * 此前整个 bg 只有一个指纹，金币变一下就 `innerHTML=''` 整建英雄列表（8 行 hero-row +
+ * 每行的交手阵容），而金币在招募阶段几乎每次操作都在变。
  * 数值行的**有无**仍属结构（首次出现 / 消失要整建），只有「有且变了」才走原位 patch。
+ *
+ * O-20：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip，同样必须进指纹。
  */
 export function bgMainStructureSlice<Bg extends BgMainValueFields, Combat extends object>(
   input: BgMainSliceInput<Bg, Combat>,
 ): Record<string, unknown> {
   const { gold, goldNext, bloodGemAtk, bloodGemHealth, hpCurve, ...rest } = input.bg;
   return {
-    // 公共字段仍由 bgMainFpSlice 定义（表驱动测试锁在那里），这里只剥掉纯数值段、
-    // 再补两个「数值行有无」的结构标记
-    ...bgMainFpSlice({ ...input, bg: rest }),
+    lang: input.lang,
+    bg: rest,
+    showBgPanel: input.showBgPanel,
+    showBgSim: input.showBgSim,
+    bgMmrSlice: input.bgMmrSlice,
+    bgTimeSlice: input.bgTimeSlice,
+    ...input.combat,
+    // 数值行的「有无」是结构信号：从没有到有（或反过来）必须整建
     hasGold: gold != null || goldNext != null || bloodGemAtk != null || bloodGemHealth != null,
     hasCurve: (hpCurve?.length ?? 0) > 0,
   };

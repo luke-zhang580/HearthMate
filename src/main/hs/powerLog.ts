@@ -249,7 +249,7 @@ const RE_CHOSEN_HEAD = /^GameState\.DebugPrintEntitiesChosen\(\)\s+-\s+id=(\d+)/
 const RE_REF_CARDID = /\bcardId=(\S*?)(?:\s|\])/;
 const RE_GAME_ENTITY = /^GameEntity EntityID=(\d+)/;
 /** 快照头部 GameEntity 块里的 STEP 值；没有则空串 */
-export function stepOfSnapshotHead(lines: readonly string[]): string {
+function stepOfSnapshotHead(lines: readonly string[]): string {
   let inGameEntity = false;
   for (const line of lines) {
     if (line.startsWith('GameEntity')) {
@@ -266,7 +266,7 @@ export function stepOfSnapshotHead(lines: readonly string[]): string {
  * STEP 是否表示「这局已经在打了」。重连快照重发 CREATE_GAME 时 GameEntity 带的是
  * 当前步骤（MAIN_* / FINAL_*）；真正的新对局这里是 INVALID / BEGIN_FIRST / 缺省。
  */
-export function isInGameStep(step: string): boolean {
+function isInGameStep(step: string): boolean {
   return step.startsWith('MAIN_') || step.startsWith('FINAL_');
 }
 const RE_META_DATA = /^META_DATA - Meta=(\w+) Data=\S+ Info(?:Count)?=(\d+)/;
@@ -1393,7 +1393,9 @@ export class PowerLogParser {
         }
         break;
       }
-      // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份
+      // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份。
+      // TAG_SCRIPT_DATA_NUM_1 / 2 是附魔的一对数值（血宝石：攻记 NUM_1、血记 NUM_2），
+      // 两个都收下引擎才结算得对。
       case 'ZONE_POSITION':
       case 'COPIED_FROM_ENTITY_ID':
       case 'LINKED_ENTITY':
@@ -1403,6 +1405,7 @@ export class PowerLogParser {
       case 'NUM_TURNS_IN_HAND':
       case 'ATTACHED':
       case 'TAG_SCRIPT_DATA_NUM_1':
+      case 'TAG_SCRIPT_DATA_NUM_2':
       case 'TITAN_ABILITY_USED_1':
       case 'TITAN_ABILITY_USED_2':
       case 'TITAN_ABILITY_USED_3': {

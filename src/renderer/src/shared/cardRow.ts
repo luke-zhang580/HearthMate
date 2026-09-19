@@ -16,29 +16,12 @@
  */
 
 import { t } from './i18n.js';
-import { hsArtTileCss, type TileLazyLoader } from './dom.js';
+import { cardArtTileCss, svgIcon, type TileLazyLoader } from './dom.js';
 import { setTip } from '../ui/tip.js';
 import { qualityGlyph } from '../../../shared/overlay.js';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/**
- * `<svg class="ic"><use href="#i-x"></use></svg>`（§0.1 #4：图标一律造 SVG 元素，
- * 不拼 innerHTML、不用 emoji / Unicode 字符）。`cls` 可带尺寸档（'ic sm' / 'ic xs'）。
- * 放在本模块是因为卡牌行 / 卡牌弹层 / 战棋面板三处共用同一份，且都归本组维护。
- */
-export function svgIcon(id: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${id}`);
-  svg.append(use);
-  return svg;
-}
-
 /** 数据语义形状（§3.8）：▲▼●?○ 由 CSS `.shape::after` 生成，TS 只加类 */
-export type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
+type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
 export function shapeMark(tone: ShapeTone, cls = ''): HTMLElement {
   const el = document.createElement('span');
   el.className = `shape ${tone}${cls ? ` ${cls}` : ''}`;
@@ -57,7 +40,7 @@ export const QUALITY_GLYPH: Readonly<Record<number, string>> = {
  * 品质 → marks 槽图标（§3.3）。金卡 `i-star-f` / 钻石 `i-diamond-f` / 异画 `i-brush-f`；
  * 异画与「生成」`i-sparkle` 彻底分离。字符版 QUALITY_GLYPH 只留给非 DOM 场合。
  */
-export const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
+const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
   1: 'i-star-f',
   2: 'i-diamond-f',
   3: 'i-brush-f',
@@ -70,7 +53,7 @@ export const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
 const RARITY_CLASS: ReadonlySet<string> = new Set(['FREE', 'COMMON', 'RARE', 'EPIC', 'LEGENDARY']);
 
 /** rarity → ' r-XXX' class 片段；不在白名单返回空串 */
-export function rarityClass(rarity?: string): string {
+function rarityClass(rarity?: string): string {
   return rarity && RARITY_CLASS.has(rarity) ? ` r-${rarity}` : '';
 }
 
@@ -80,7 +63,7 @@ export function premiumTier(premium?: number): 0 | 1 | 2 | 3 {
 }
 
 /** 留 / 换 / 中三态（§3.5）；`none` = 无数据 */
-export type MullTone = 'keep' | 'swap' | 'mid' | 'none';
+type MullTone = 'keep' | 'swap' | 'mid' | 'none';
 
 /**
  * 调度阈值单源（§3.5）：≥.55 留 / ≤.45 换 / 其余 中。主窗与悬浮层同一份。
@@ -190,7 +173,7 @@ export function buildCardRow(
   if (opts.cardId) {
     row.dataset.cardId = opts.cardId;
     if (lazyTiles) lazyTiles.prepare(row, opts.cardId);
-    else row.style.backgroundImage = hsArtTileCss(opts.cardId);
+    else row.style.backgroundImage = cardArtTileCss(opts.cardId);
   }
   const shade = document.createElement('div');
   shade.className = 'shade';

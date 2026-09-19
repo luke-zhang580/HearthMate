@@ -12,7 +12,7 @@
  */
 
 /** 切掉的高频字段：改不动任何一行的 ok / warn / err 判定 */
-export interface StatusHsLike {
+interface StatusHsLike {
   /** 当前场景（只写进 `#st-scene` 的正文，无状态色） */
   scene?: string;
   memReader?: {

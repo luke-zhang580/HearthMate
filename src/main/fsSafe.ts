@@ -53,7 +53,7 @@ function fsyncBestEffort(fd: number): void {
  * 无所谓、但每次拖动面板都要写一遍」的存储用它；战绩 / 竞技场这类不可再生的记录
  * 保持默认 fsync。
  */
-export interface AtomicWriteOptions {
+interface AtomicWriteOptions {
   fsync?: boolean;
 }
 
@@ -301,7 +301,7 @@ export function backupCopyUserDataFiles(
 export const BACKUP_MANIFEST_NOTE =
   'Integration secrets use machine-bound safeStorage and may require re-entry.';
 
-export interface BackupManifestEntry {
+interface BackupManifestEntry {
   name: string;
   bytes: number;
   sha256: string;
@@ -355,7 +355,7 @@ export function backupIpcFailed(): { ok: false; copied: string[]; error: 'write'
 }
 
 /** 备份目录名前缀（backupDestDir 的产物） */
-export const BACKUP_DIR_PREFIX = 'hearthmate-backup-';
+const BACKUP_DIR_PREFIX = 'hearthmate-backup-';
 
 /** 目录名是否是本应用产出的备份包 */
 export function isBackupDirName(name: string): boolean {
@@ -418,7 +418,7 @@ export function userDataFile(userData: string, fileName: string): string {
 }
 
 /** 用户目录下的相对路径（备份皮肤树用）；拒绝 `.` / `..` 与绝对路径。 */
-export function userDataRel(userData: string, rel: string): string {
+function userDataRel(userData: string, rel: string): string {
   const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean);
   if (!parts.length || parts.some((p) => p === '.' || p === '..')) {
     throw new Error('userData rel must be a safe relative path');
@@ -562,7 +562,7 @@ function readJsonSafe<T>(
 
 const isPlainObject = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
 
-export interface ReadJsonArrayOptions<T> extends ReadJsonOptions {
+interface ReadJsonArrayOptions<T> extends ReadJsonOptions {
   /**
    * 元素级清洗：返回 null 的元素视为损坏元素（D-02）。有任何元素被丢弃时：
    * 先把原文件复制为 .corrupt-<ts>，再按 rewrite 决定是否用清洗后的数组原子重写原文件，
@@ -683,7 +683,7 @@ export function pruneCorruptBackups(file: string, keep = CORRUPT_BACKUP_KEEP): s
 
 /* ───────────────────── 数据恢复入口（M8） ───────────────────── */
 
-export interface RestoreConfirmDialogOpts {
+interface RestoreConfirmDialogOpts {
   type: 'warning';
   buttons: string[];
   defaultId: number;

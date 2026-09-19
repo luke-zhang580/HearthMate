@@ -7,7 +7,7 @@
  */
 import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 
-export interface OfficialImages {
+interface OfficialImages {
   image?: string;
   imageGold?: string;
   imageDiamond?: string;
@@ -24,10 +24,7 @@ export const OFFICIAL_IMAGES_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
  */
 export const OFFICIAL_IMAGES_NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
 /** 必须与 renderer HTML 的 img-src CSP 保持同步。 */
-export const OFFICIAL_IMAGE_HOSTS = [
-  'd15f34w2p8l1cc.cloudfront.net',
-  'art.hearthstonejson.com',
-] as const;
+const OFFICIAL_IMAGE_HOSTS = ['d15f34w2p8l1cc.cloudfront.net', 'art.hearthstonejson.com'] as const;
 
 interface CacheEntry {
   images: OfficialImages | null;
@@ -50,7 +47,7 @@ const inflight = new Map<string, Promise<OfficialImages | null>>();
  * - 任何一次成功立刻复位计数与熔断。
  */
 export const OFFICIAL_IMAGES_MAX_ATTEMPTS = 2;
-export const OFFICIAL_IMAGES_RETRY_BASE_MS = 400;
+const OFFICIAL_IMAGES_RETRY_BASE_MS = 400;
 /** 连续失败多少次熔断（同卡重试只算一次） */
 export const OFFICIAL_IMAGES_BREAKER_THRESHOLD = 5;
 /** 熔断冷却；到期后放一次请求试探，成功即复位 */

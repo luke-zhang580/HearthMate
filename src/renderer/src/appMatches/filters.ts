@@ -36,6 +36,15 @@ export function matchOppNameQuery(): string {
   return (host.$('#match-filter-opp') as HTMLInputElement | null)?.value.trim() ?? '';
 }
 
+/**
+ * 统计范围（D4）：勾上「含归档」后分页 / 摘要 / CSV 三条路径一并把已归档历史拼进来。
+ * 它不是第十一个筛选——不进 matchFilterQuery、不被「清除筛选」置空，但必须进 matchFilterKey，
+ * 否则两种范围的分页与摘要会共用同一个去重键而互相串味。
+ */
+export function includeArchivedSelected(): boolean {
+  return (host.$('#match-filter-archived') as HTMLInputElement | null)?.checked === true;
+}
+
 export function filteredMatches(): MatchRecord[] {
   const mode = (host.$('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '';
   const klass = (host.$('#match-filter-class') as HTMLSelectElement | null)?.value ?? '';
@@ -90,10 +99,10 @@ export function matchFilterQuery(): {
   };
 }
 
-/** 与 matchRecord.matchFilterKeyOf 同口径 */
+/** 与 matchRecord.matchFilterKeyOf 同口径；末段是统计范围（D4），不属于筛选本身 */
 export function matchFilterKey(): string {
   const query = matchFilterQuery();
-  return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName}\0${query.formatType}\0${query.month}\0${query.oppClass}\0${query.note}\0${query.coinPlay}\0${query.duration}`;
+  return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName}\0${query.formatType}\0${query.month}\0${query.oppClass}\0${query.note}\0${query.coinPlay}\0${query.duration}\0${includeArchivedSelected() ? 'all' : 'active'}`;
 }
 
 export function cancelMatchSummaryRetry(): void {
@@ -119,7 +128,10 @@ export async function refreshMatchSummary(): Promise<void> {
   const seq = beginMatchSummaryReq(st, key);
   if (seq == null) return;
   try {
-    const summary = await host.api.getMatchSummary(matchFilterQuery());
+    const summary = await host.api.getMatchSummary({
+      ...matchFilterQuery(),
+      includeArchived: includeArchivedSelected(),
+    });
     if (!acceptMatchSummaryReq(st, seq, key, matchFilterKey())) return;
     st.matchesSummary = summary;
     st.matchesSummaryKey = key;

@@ -32,7 +32,7 @@ export interface SimResult {
   cardsStale?: boolean;
 }
 
-export interface SimHealthContext {
+interface SimHealthContext {
   myHealth?: number;
   oppHealth?: number;
   /** 伤害上限口径是否可靠；false 时即使生命已知也不计算致死率。 */
@@ -120,7 +120,7 @@ export function simSummaryUsable(s: Pick<SimSummary, 'noData'> | null | undefine
 }
 
 /** summarizeSimResult 的可选标注；见 SimSummary 同名字段 */
-export interface SimSummaryFlags {
+interface SimSummaryFlags {
   damageCapKnown?: boolean;
   proFallback?: boolean;
 }

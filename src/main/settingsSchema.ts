@@ -25,7 +25,7 @@ import { SECRET_PLACEHOLDER, hsPathShapeValid } from '../shared/settingsMeta.js'
  * 位置类拆成两种语义（O-12）：posPx = 像素坐标（任意有限数）；posRatio = 屏幕比例，
  * 只接受 0≤x,y≤1 或哨兵 (-1,-1)，越界拒收而非透传。
  */
-export type SettingKind =
+type SettingKind =
   | 'lang'
   | 'bool'
   | 'num'
@@ -164,11 +164,11 @@ function finiteNum(v: unknown): number | undefined {
 }
 
 /** SETTING_SCHEMA 里登记为 'num' 的键集合（下方 Record 强制每个 num 键都声明语义范围） */
-export type NumSettingKey = {
+type NumSettingKey = {
   [K in keyof AppSettings]: (typeof SETTING_SCHEMA)[K] extends 'num' ? K : never;
 }[keyof AppSettings];
 
-export interface SettingNumRange {
+interface SettingNumRange {
   min: number;
   max: number;
   /** 端口等整数键：clamp 后再取整 */
@@ -221,7 +221,7 @@ export function sanitizeHsPath(value: unknown): string | undefined {
 /* ───────────────────── 皮肤 / 引导四种新 kind 的校验（§7.5） ───────────────────── */
 
 /** enum 键的合法值表：Record 保证增删 enum 键时编译期报错 */
-export type EnumSettingKey = {
+type EnumSettingKey = {
   [K in keyof AppSettings]: (typeof SETTING_SCHEMA)[K] extends 'enum' ? K : never;
 }[keyof AppSettings];
 
@@ -236,27 +236,27 @@ export const SETTING_ENUM_VALUES: Record<EnumSettingKey, readonly string[]> = {
 };
 
 /** 颜色白名单：只接受 #rgb / #rrggbb / #rrggbbaa —— 拒绝 url() / var() / calc() / 分号（防 JSON 注入 CSS） */
-export const SETTING_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const SETTING_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
-export function sanitizeSettingColor(value: unknown): string | undefined {
+function sanitizeSettingColor(value: unknown): string | undefined {
   return typeof value === 'string' && SETTING_COLOR_RE.test(value.trim())
     ? value.trim().toLowerCase()
     : undefined;
 }
 
-export function sanitizeSettingEnum(key: EnumSettingKey, value: unknown): string | undefined {
+function sanitizeSettingEnum(key: EnumSettingKey, value: unknown): string | undefined {
   return typeof value === 'string' && SETTING_ENUM_VALUES[key].includes(value) ? value : undefined;
 }
 
 /** 随包只读图片：assets/skins/ 下的文件名白名单（不含路径分隔符与 ..） */
-export const SETTING_ASSET_RE = /^asset:[A-Za-z0-9._-]{1,64}\.(?:png|jpg|jpeg|webp)$/;
+const SETTING_ASSET_RE = /^asset:[A-Za-z0-9._-]{1,64}\.(?:png|jpg|jpeg|webp)$/;
 
 /**
  * 图片路径（§7.2「只接受三种形式」的设置键版）：
  * ① `asset:<file>` 随包只读；② 主进程复制到 userData/skins/** 后返回的 file:// 路径；③ 空串。
  * `data:` 只在高级层 JSON 里接受（≤48KB），设置键不收。
  */
-export function sanitizeSkinImagePath(value: unknown): string | undefined {
+function sanitizeSkinImagePath(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > MAX_SETTING_STR_LEN || value.includes('\0')) {
     return undefined;
   }
@@ -276,7 +276,7 @@ export function sanitizeSkinImagePath(value: unknown): string | undefined {
 }
 
 /** JSON 文本键的体积上限（§7.2 高级层 64KB；§5.2 设置快照 16KB） */
-export const SETTING_JSON_MAX_BYTES: Record<'skinAdvancedJson' | 'prevSettingsSnapshot', number> = {
+const SETTING_JSON_MAX_BYTES: Record<'skinAdvancedJson' | 'prevSettingsSnapshot', number> = {
   skinAdvancedJson: 64 * 1024,
   prevSettingsSnapshot: 16 * 1024,
 };
@@ -286,7 +286,7 @@ export const SETTING_JSON_MAX_BYTES: Record<'skinAdvancedJson' | 'prevSettingsSn
  * 语义校验（皮肤 schema / 颜色白名单 / 对比度兜底）在 shared/skin.ts 的 validateSkin 里做，
  * 这里只做「能安全落盘」这一层。
  */
-export function sanitizeSettingJson(
+function sanitizeSettingJson(
   key: 'skinAdvancedJson' | 'prevSettingsSnapshot',
   value: unknown,
 ): string | undefined {
@@ -436,18 +436,14 @@ export function redactSettings(s: AppSettings): AppSettings {
  * 角色再按本白名单过滤一次，敏感键（密钥 / 集成开关 / memoryReaderEnabled 等）
  * 即使悬浮层渲染进程被攻破也写不进来。
  */
-export const OVERLAY_SETTING_KEY_PREFIXES = ['overlayPos', 'overlaySize'] as const;
+const OVERLAY_SETTING_KEY_PREFIXES = ['overlayPos', 'overlaySize'] as const;
 
 /**
  * 悬浮层就地工具条可写的**显式枚举**键（§6.1 / §0.1 #17）。
  * 前缀式放行安全面过大（会连带放行未来任何 `overlay*` 新键），故这里逐键列举。
  * `overlayScale` 影响窗口几何，默认**不放行**（§11 开放项 INPANEL_SCALE，M5 安全评审后再定）。
  */
-export const OVERLAY_INPANEL_KEYS = [
-  'overlayOpacity',
-  'overlayFontScale',
-  'clickThroughLocked',
-] as const;
+const OVERLAY_INPANEL_KEYS = ['overlayOpacity', 'overlayFontScale', 'clickThroughLocked'] as const;
 
 export function overlaySettingKeyWritable(key: string): boolean {
   return (

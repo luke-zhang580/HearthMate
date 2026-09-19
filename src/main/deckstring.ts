@@ -4,7 +4,7 @@
  * 参考 HearthSim 社区对格式的公开描述。
  */
 
-export interface SideboardCard {
+interface SideboardCard {
   card: number;
   owner: number;
   count: number;
