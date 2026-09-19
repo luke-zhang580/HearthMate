@@ -974,7 +974,7 @@ pub fn arena_session_anchor(session_dir: &Path) -> hm_core::log::arena::SessionA
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let session_start_ms = hm_core::log::arena::parse_hearthstone_session_dir_start_ms(&name);
-    let arena = session_dir.join("Arena.log");
+    let arena = sibling_log(session_dir, "Arena.log", "arena.log");
     let session_anchor_ms = std::fs::metadata(&arena).map(|m| mtime_ms(&m)).unwrap_or(0);
     // 全文预扫（跨日回绕）；超 8 MiB 的 Arena.log 不存在，直接整读
     let scan = std::fs::read_to_string(&arena).ok().and_then(|text| {
@@ -1023,9 +1023,9 @@ pub fn replay_log_file(engine: &mut crate::engine::Engine, power_log: &Path) -> 
         (lines, tail.anchor_ms())
     };
     let (power_lines, pa) = drain(power_log.to_path_buf());
-    let (loading_lines, la) = drain(dir.join("LoadingScreen.log"));
-    let (decks_lines, da) = drain(dir.join("Decks.log"));
-    let (arena_lines, _) = drain(dir.join("Arena.log"));
+    let (loading_lines, la) = drain(sibling_log(dir, "LoadingScreen.log", "loading.log"));
+    let (decks_lines, da) = drain(sibling_log(dir, "Decks.log", "decks.log"));
+    let (arena_lines, _) = drain(sibling_log(dir, "Arena.log", "arena.log"));
 
     let key = dir.to_string_lossy().into_owned();
     engine.reset_session(&key, pa, arena_session_anchor(dir));
@@ -1048,6 +1048,23 @@ pub fn replay_log_file(engine: &mut crate::engine::Engine, power_log: &Path) -> 
         arena_lines.len()
     );
     Ok(())
+}
+
+/// 同目录的伴随日志：先按炉石的文件名找，找不到再按**金标夹具**的小写名找。
+///
+/// `fixtures/golden/power/<case>/` 里是 `input.log` / `decks.log` / `arena.log`
+/// （dump 工具起的名），Linux 文件名区分大小写，不兜一下 `--replay <夹具>/input.log`
+/// 就绑不上卡组。
+fn sibling_log(dir: &Path, canonical: &str, fixture: &str) -> PathBuf {
+    let p = dir.join(canonical);
+    if p.is_file() {
+        return p;
+    }
+    let alt = dir.join(fixture);
+    if alt.is_file() {
+        return alt;
+    }
+    p
 }
 
 /// 起日志轮询任务（TS `watcher.start()`）。

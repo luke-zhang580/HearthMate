@@ -1578,6 +1578,15 @@ impl Stores {
     /// `arenaPackagePopup`），由调用方从 [`crate::engine::Engine::mem_reader`] 取来。
     pub fn build_arena_offer(&self, input: &ArenaOfferInput, cloud_enabled: bool) -> Option<Value> {
         use hm_data::arena_pick_score as score_mod;
+        let has_memory_draft = input.choices.as_ref().is_some_and(|c| !c.is_empty())
+            || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
+        let (live, draft_mode) =
+            self.with_arena(|a| (a.live_offer().cloned(), a.draft_mode().map(str::to_owned)));
+        // 既没有本帧候选、也没有可回放的上一帧：`resolve_arena_live_offer` 必回 `None`，
+        // 不值得为它把职业分表 clone 一遍再打一轮分（这条路每帧都走）。
+        if !has_memory_draft && live.is_none() {
+            return None;
+        }
         let run = self.with_arena(|a| a.current().cloned());
         let active = hm_data::arena::live::arena_active_draft_run(run.as_ref());
         let cards = read_or_recover(&self.cards);
@@ -1735,10 +1744,6 @@ impl Stores {
         drop(state);
         drop(cards);
 
-        let has_memory_draft = input.choices.as_ref().is_some_and(|c| !c.is_empty())
-            || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
-        let (live, draft_mode) =
-            self.with_arena(|a| (a.live_offer().cloned(), a.draft_mode().map(str::to_owned)));
         let offer = score_mod::resolve_arena_live_offer(
             computed.as_ref(),
             live.as_ref(),

@@ -856,49 +856,32 @@ fn constructed_cloud_input(
     stores: &crate::stores::Stores,
 ) -> crate::stores::ConstructedInput {
     use hm_data::cloud::parse as cloud_parse;
-    let (cards, coin_play, opp_class, in_game, game_type, format_type, my_class, hero_dbf) = ctx
-        .with(|c| {
-            let Some(e) = c.tracker.as_engine_mut() else {
-                return (Vec::new(), None, None, false, None, None, None, None::<i64>);
-            };
-            let state = e.state_snapshot();
-            let cards: Vec<(String, i64)> = state.deck.as_ref().map_or_else(Vec::new, |d| {
-                d.cards
-                    .iter()
-                    .map(|c| (c.card_id.clone(), c.initial))
-                    .collect()
-            });
-            (
-                cards,
-                state.game.coin_play,
-                state.opp.klass.clone(),
-                state.game.in_game,
-                state.game.game_type.clone(),
-                state.game.format_type.clone(),
-                state.game.my_class.clone(),
-                state.deck.as_ref().and_then(|d| d.hero_dbf),
-            )
-        });
-    let hero_class = my_class.filter(|k| !k.is_empty()).unwrap_or_else(|| {
-        hero_dbf
-            .and_then(|dbf| {
-                stores.with_cards(|db| db.get_by_dbf(dbf).and_then(|c| c.card_class.clone()))
-            })
+    let keys = ctx.with(|c| {
+        c.tracker
+            .as_engine()
+            .map(crate::engine::Engine::constructed_cloud_keys)
             .unwrap_or_default()
     });
+    let hero_class = keys
+        .my_class
+        .clone()
+        .filter(|k| !k.is_empty())
+        .or_else(|| {
+            keys.deck_hero_dbf.and_then(|dbf| {
+                stores.with_cards(|db| db.get_by_dbf(dbf).and_then(|c| c.card_class.clone()))
+            })
+        })
+        .unwrap_or_default();
     crate::stores::ConstructedInput {
-        preferred_card_ids: cloud_parse::constructed_deck_card_ids(&cards),
+        preferred_card_ids: cloud_parse::constructed_deck_card_ids(&keys.deck_cards),
         mulligan: cloud_parse::constructed_mulligan_slice_from(
-            coin_play.map(|c| match c {
-                hm_core::types::CoinPlay::Coin => "coin",
-                hm_core::types::CoinPlay::Play => "play",
-            }),
-            opp_class.as_deref(),
+            keys.coin_play,
+            keys.opp_class.as_deref(),
         ),
         format: cloud_parse::constructed_cloud_format(
-            in_game,
-            game_type.as_deref(),
-            format_type.as_deref(),
+            keys.in_game,
+            keys.game_type.as_deref(),
+            keys.format_type.as_deref(),
         ),
         hero_class,
     }
@@ -1264,6 +1247,29 @@ mod tests {
         assert_eq!(hs["cardSetsDegraded"], serde_json::json!(true));
         // 存档问题：存储那几条在前，settings 的在后
         assert_eq!(hs["storeIssues"][0]["store"], serde_json::json!("matches"));
+    }
+
+    /// `hs.updateSourceConfigured` 不是恒 false：`update_repo` 在 `AppContext` 上，
+    /// 经 [`DataPlane`] 带进锁内（原 W1-shell 缺口）。
+    #[test]
+    fn update_source_configured_comes_from_the_data_plane() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let off = build_hs_vm(&c, &DataPlane::default());
+        assert_eq!(off["updateSourceConfigured"], serde_json::json!(false));
+        let on = build_hs_vm(
+            &c,
+            &DataPlane {
+                update_source_configured: true,
+                ..DataPlane::default()
+            },
+        );
+        assert_eq!(on["updateSourceConfigured"], serde_json::json!(true));
+        // 判据就是 `update::update_source_configured`（`owner/repo` 形状）
+        assert!(crate::update::update_source_configured(
+            "hearthmate/hearthmate"
+        ));
+        assert!(!crate::update::update_source_configured(""));
     }
 
     #[test]

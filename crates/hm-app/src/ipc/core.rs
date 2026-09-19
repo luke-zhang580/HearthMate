@@ -288,7 +288,25 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             // 托盘文案要重建（菜单是不可变模板）
             crate::tray::sync_tray_menu(app);
             crate::app::broadcast(app);
-            // W2: hm-data 的卡库按语言重载 + retryPendingArenaDecks
+            // 卡库按新语言重载（TS `applyLanguageToCards`）：出网的那一半放后台，
+            // 拉完推一份新快照给 Tracker（卡名随语言变）并再试一轮待绑定的竞技场开局码。
+            let locale = hm_data::cards::CardsDb::locale_of(lang).to_string();
+            let stores = ctx.stores();
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let stores_bg = std::sync::Arc::clone(&stores);
+                let loc = locale.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    let http = stores_bg.http();
+                    stores_bg.with_cards_mut(|db| db.load(http.as_ref(), &loc, false));
+                })
+                .await;
+                crate::stores::push_cards_snapshot(&handle, &locale);
+                if stores.flush_arena_queue_codes() {
+                    stores.bump_arena_revision();
+                }
+                crate::app::broadcast(&handle);
+            });
             Ok(())
         }
         SideEffect::ClickThroughLocked(locked) => {

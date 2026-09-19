@@ -43,25 +43,38 @@
 //!
 //! | 标记 | 谁 | 换成什么 |
 //! | --- | --- | --- |
-//! | `// W2-core: rules` | W2-core | `.with_rules(Box::new(<真实 RulesProvider>))` |
-//! | `// W2-core: bg` | W2-core | `.with_bg(Box::new(<真实 BgOps>))` |
-//! | `// W2-core: power-reset` | W2-core | `clear_after_game` 里补 `power.reset()` 后，[`Engine::feed_power`] 不再自己代劳 |
-//! | `// W2-core: collectible-pool` | W2-core | `collectible_pool` 改签名后本模块无需改动（走 `hm_data::cards::CardsDb`） |
+//! | `// W2-core: rules` | W2-core | `.with_rules(Box::new(RuleSet::load(<data/rules>)))` |
+//! | `// W2-core: bg` | W2-core | `.with_bg(Box::new(hm_core::bg::BgOps::new()))` |
+//! | `// W2-core: power-reset` | W2-core | 改成 `.with_power_reset(<回调：宿主 PowerLogParser::reset>)`，[`Engine::feed_power`] 里的代劳那几行删掉（W2-core 选了回调方案，四个 `clear_after_game` 触发点都会调） |
+//! | `// W2-core: collectible-pool` | W2-core | 签名改 `collectible_pool(&GenPoolFilter, format, klass) -> Vec<CardData>`，[`SharedCards`] 的转发随之改 |
 //!
-//! ## 给 W2-data 的生产者接口（它的消费端 API 名按协调方给的 `stores.rs` 写死）
+//! 另有两条不经 `Tracker`：卡库就绪后先调 `CardsDb::secrets_of_class_ruled` 预热奥秘池
+//! （与 trait 的 `secrets_of_class` 共用缓存，先调哪条哪条的结果被缓存）；定时器仍归宿主
+//! （[`spawn_engine_timers`]）。
 //!
-//! | 本包产出 | W2-data 消费 |
+//! # 与数据层（`crate::stores`）的接线
+//!
+//! 出口全部经 [`Engine::drain`]，由 [`crate::app::drain_engine`] 在 **`Ctx` 锁之外**投递
+//! （存储调用会读写磁盘）。锁内只做一次纯内存的队列搬运。
+//!
+//! | 本模块产出 | 消费点 |
 //! | --- | --- |
-//! | [`Engine::take_matches`] → `Vec<(MatchRecord, bool)>` | `Stores::on_match(&serde_json::to_value(rec)?, catchup)`（重试队列 / spill 在那边） |
-//! | [`Engine::take_arena_events`] → `Vec<ArenaEvent>` | `Stores::on_arena_event(&ev, catchup)`（直接吃 hm-core 解析器事件） |
-//! | [`Engine::take_deck_blocks`] → `Vec<DeckBlock>` | `Stores::bind_arena_queue_deck(deck_id, code)` + `flush_arena_queue_codes()` |
-//! | [`Engine::take_memory_arena_deck`] → 内存牌集 | `Stores::apply_memory_arena_deck(card_ids, run_id)` |
+//! | [`Engine::take_matches`] → `Vec<(MatchRecord, bool)>` | `Stores::on_match(&to_value(rec), catchup)`（重试队列 / spill 在那边） |
+//! | [`Engine::take_arena_events`] → `Vec<(ArenaEvent, bool)>` | `Stores::on_arena_event(&ev, catchup)` |
+//! | [`Engine::take_deck_blocks`] → `Vec<DeckBlock>` | `Stores::bind_arena_queue_deck` + `flush_arena_queue_codes`（只认 `queue_kind == Arena`） |
+//! | [`Engine::take_memory_arena_deck`] → `ArenaDraft` | `crate::memory::apply_memory_arena_deck` → `Stores::apply_memory_arena_deck` |
+//! | [`Engine::arena_has_draft_choices`] | `crate::overlay::overlay_should_show` 的 `arena_drafting` |
+//! | [`Engine::mem_reader`] 的三选一候选 | `Stores::build_arena_offer`（`hs.arenaOffer` / `get-arena-runs` 的 `offer`） |
 //! | [`crate::watcher`] 换会话目录时 | `Stores::cancel_arena_contains()` |
 //! | [`Engine::set_session_rows`] ← 当日战绩行 | `Stores::with_matches(..)` 的今日切片（`sessionRecapFrom` 的输入） |
-//! | [`Engine::cards`] | 装配改走 `Stores::cards()`（`Arc<RwLock<CardsDb>>` → 取一份不可变快照 `Arc`） |
-//! | `Tracker::quality` / `Tracker::archetypes`（本包未注入） | `Stores::with_quality(..)` / `hm_data::archetypes::ArchetypeDb` |
-//! | `cardsDb` 分片的 `error`/`source`/`build`/`firestone` | [`Engine::state_snapshot`] 里 `// W2-data: cards-vm` 那处 |
-//! | `bg` 的云端英雄场均、`discover` 的 meta 胜率、`deck.record`、`opp.history` | 同上 `// W2-data: cloud` 各处 |
+//! | [`Engine::new`] 的卡库 ← | `Stores::cards_snapshot()`；刷新后 `Stores::push_cards_snapshot` → [`Engine::set_cards`] |
+//! | [`Engine::set_quality`] ← | `crate::stores::QualityBridge`（`Stores::with_quality`） |
+//! | 当前卡组 / 先后手 / 环境 / 职业 | `Stores::schedule_constructed_refresh`（500 ms 合并的构筑云刷新） |
+//!
+//! 仍缺的两处（`// W2-data:` 标注）：`cardsDb` 分片的 `error`/`source`/`build`/`firestone`
+//! （热帧里已由 [`crate::app::DataPlane`] 整片覆盖，这里那一份只在 `--replay` dump 时露脸），
+//! 以及 `bg` 的云端英雄场均 / `discover` 的 meta 胜率 / `deck.record` / `opp.history`——
+//! 它们要读 `Stores`，而 `state_snapshot` 在 `Ctx` 锁内跑，得留到 `build_state_map` 那层叠。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -263,6 +276,22 @@ pub struct EngineDrain {
     pub memory_deck: Option<hm_memory::protocol::ArenaDraft>,
 }
 
+/// [`Engine::constructed_cloud_keys`] 的产出。
+#[derive(Debug, Clone, Default)]
+pub struct ConstructedCloudKeys {
+    /// 当前卡组的 `(cardId, initial)`。
+    pub deck_cards: Vec<(String, i64)>,
+    /// 当前卡组的英雄 dbfId（对局外反查职业用）。
+    pub deck_hero_dbf: Option<i64>,
+    /// `coin` / `play`。
+    pub coin_play: Option<&'static str>,
+    pub opp_class: Option<String>,
+    pub in_game: bool,
+    pub game_type: Option<String>,
+    pub format_type: Option<String>,
+    pub my_class: Option<String>,
+}
+
 /// [`Engine::set_session_rows`] 的入参（`SessionMatchRow` 的 owned 版）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
@@ -416,9 +445,9 @@ impl Engine {
         }
         let was_in_game = self.tracker.cs.game.in_game;
         self.tracker.feed_power_events(&events, catchup, false);
-        // W2-core: power-reset —— `clear_after_game` 目前少一行 `power.reset()`（hm-core 头注释 §7）。
-        // 在 hm-core 补上之前由这里代劳：对局刚结束且已离开对局态时清解析器实体表，
-        // 否则下一局会接着上一局的实体 Map 跑。
+        // W2-core: power-reset —— hm-core 现在的 `clear_after_game` 不回调宿主重置解析器。
+        // W2-core 合入后改用 `.with_power_reset(回调)`，这几行删掉。在那之前由这里代劳：
+        // 对局刚结束且已离开对局态时清解析器实体表，否则下一局会接着上一局的实体 Map 跑。
         if was_in_game && !self.tracker.cs.game.in_game && self.tracker.cs.game.result.is_some() {
             self.power.reset();
         }
@@ -591,6 +620,36 @@ impl Engine {
     /// 取走内存读到的竞技场牌集快照（→ `crate::memory::apply_memory_arena_deck`）。
     pub fn take_memory_arena_deck(&mut self) -> Option<hm_memory::protocol::ArenaDraft> {
         self.mem_arena_deck.take()
+    }
+
+    /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
+    /// `currentConstructedCloudFormat` / `currentConstructedHeroClass` 各取所需的那一份）。
+    ///
+    /// 走 `game_vm` / `deck_vm` / `opp_vm` 三件而不是整份 [`Engine::state_snapshot`]：
+    /// 这条路每帧下发都要走一次，不必把战棋 VM 与发现池也装一遍。
+    /// `hero_class` 在对局外要按卡组英雄 dbfId 反查职业，那一步的卡库查询留给调用方。
+    #[must_use]
+    pub fn constructed_cloud_keys(&self) -> ConstructedCloudKeys {
+        let game = self.tracker.game_vm();
+        let deck = self.tracker.deck_vm();
+        ConstructedCloudKeys {
+            deck_cards: deck.as_ref().map_or_else(Vec::new, |d| {
+                d.cards
+                    .iter()
+                    .map(|c| (c.card_id.clone(), c.initial))
+                    .collect()
+            }),
+            deck_hero_dbf: deck.and_then(|d| d.hero_dbf),
+            coin_play: game.coin_play.map(|c| match c {
+                hm_core::types::CoinPlay::Coin => "coin",
+                hm_core::types::CoinPlay::Play => "play",
+            }),
+            opp_class: self.tracker.opp_vm().klass,
+            in_game: game.in_game,
+            game_type: game.game_type,
+            format_type: game.format_type,
+            my_class: game.my_class,
+        }
     }
 
     /// 一拍的全部产出，一次取齐（[`crate::app::drain_engine`] 在 `Ctx` 锁内只做这一下）。

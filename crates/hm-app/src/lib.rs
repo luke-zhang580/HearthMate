@@ -34,8 +34,8 @@
 //!
 //! W2-data 与 W2-engine 都已合入：数据层住在 [`stores::Stores`]（挂在 `AppContext` 的
 //! 锁外），对局追踪器是 [`engine::Engine`]（经 [`context::TrackerLike`] 挂在 `Ctx` 锁内），
-//! 两者的接线全在 [`app::drain_engine`]。余下占位逐处带 `// W2-core:` 注释
-//! （`rg "// W2-core:" crates/hm-app` 一次列全）。
+//! 两者的接线全在 [`app::drain_engine`]。余下占位逐处带 `// W2-core:` / `// W2-data:`
+//! 注释（`rg "// W2-(core|data):" crates/hm-app` 一次列全）。
 //!
 //! ## 已落地
 //!
@@ -65,8 +65,11 @@
 //! | 位置 | 换成什么 | 谁 |
 //! | --- | --- | --- |
 //! | `Tracker::rules` / `Tracker::bg_ops`（`engine.rs` 的 `// W2-core:` 两处） | 真实 `RulesProvider` / `BgOps` | W2-core |
-//! | [`engine::Engine::feed_power`] 里的 `power.reset()` 代劳 | hm-core 的 `clear_after_game` 补上后删 | W2-core |
-//! | `bg` 的云端英雄场均 / 前四、英雄选择候选、对手 MMR（`engine.rs` 的 `// W2-cloud:`） | `hm_data::cloud` 的战棋切片 | 后续 |
+//! | [`engine::Engine::feed_power`] 里的 `power.reset()` 代劳 | W2-core 改用 `with_power_reset` 回调后删 | W2-core |
+//! | `bg` 的云端英雄场均 / 前四、英雄选择候选、对手 MMR | `hm_data::cloud` 的战棋切片（`engine.rs` 的 `// W2-data: cloud`） | 后续 |
+//! | `deck.record`（卡组战绩）/ `opp.history`（重逢战绩）/ `discover` 的 meta 胜率 | 同上 | 后续 |
+//! | [`ipc::shell`] 的 `validateSkin` 语义校验（颜色白名单 / 对比度兜底） | `shared/skin` | 后续 |
+//! | [`ipc::shell::open_path`] 的 `tauri-plugin-opener` | 随集成包一起切 | 后续 |
 //!
 //! # 平台与「待真机复验」清单
 //!
