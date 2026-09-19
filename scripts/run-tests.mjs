@@ -16,7 +16,15 @@
  * 人类可读输出仍是 spec reporter；计数走并行的 tap reporter 落到临时文件后解析。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -39,12 +47,16 @@ export const MIN_TESTS = 1300;
  */
 export const TEST_TIMEOUT_MS = 30_000;
 
+/** `npm test -- --coverage` 的默认落点（相对仓库根）；CI 把它当 artifact 传上去 */
+export const COVERAGE_LCOV = 'coverage/lcov.info';
+
 /**
- * 组装 node --test 的参数（纯函数，便于用例直接锁住 --test-timeout 确实传下去了）。
+ * 组装 node --test 的参数（纯函数，便于用例直接锁住 --test-timeout / 覆盖率确实传下去了）。
  * @param {string[]} files 测试文件
- * @param {{ tapPath: string; timeoutMs?: number }} opts tap 汇总落盘路径 / 超时上限
+ * @param {{ tapPath: string; timeoutMs?: number; lcovPath?: string }} opts
+ *   tapPath 为 tap 汇总落盘路径；lcovPath 非空则同时打开实验性覆盖率并写出 lcov。
  */
-export function nodeTestArgs(files, { tapPath, timeoutMs = TEST_TIMEOUT_MS }) {
+export function nodeTestArgs(files, { tapPath, timeoutMs = TEST_TIMEOUT_MS, lcovPath }) {
   return [
     '--test',
     `--test-timeout=${timeoutMs}`,
@@ -52,6 +64,15 @@ export function nodeTestArgs(files, { tapPath, timeoutMs = TEST_TIMEOUT_MS }) {
     '--test-reporter-destination=stdout',
     '--test-reporter=tap',
     `--test-reporter-destination=${tapPath}`,
+    // 覆盖率不设阈值（不作为门禁），只产出 lcov 供人看趋势——阈值在渲染层零测的现状下
+    // 只会逼出为达标而写的测试（docs/12 §5 Q3）。
+    ...(lcovPath
+      ? [
+          '--experimental-test-coverage',
+          '--test-reporter=lcov',
+          `--test-reporter-destination=${lcovPath}`,
+        ]
+      : []),
     ...files,
   ];
 }
@@ -116,6 +137,14 @@ function main() {
   const projectRoot = fileURLToPath(new URL('..', import.meta.url));
   const root = path.join(projectRoot, TEST_ROOT);
   const files = collectTestFiles(root);
+  // `npm test -- --coverage[=<路径>]`：npm 把多余参数追加到脚本末尾，正好落到本脚本上
+  const coverageArg = process.argv
+    .slice(2)
+    .find((a) => a === '--coverage' || a.startsWith('--coverage='));
+  const lcovPath = coverageArg
+    ? path.resolve(projectRoot, coverageArg.split('=')[1] || COVERAGE_LCOV)
+    : undefined;
+  if (lcovPath) mkdirSync(path.dirname(lcovPath), { recursive: true });
 
   const preflight = guardViolations({ fileCount: files.length });
   if (preflight.length) {
@@ -126,7 +155,7 @@ function main() {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hm-test-'));
   const tapPath = path.join(tmpDir, 'run.tap');
   try {
-    const result = spawnSync(process.execPath, nodeTestArgs(files, { tapPath }), {
+    const result = spawnSync(process.execPath, nodeTestArgs(files, { tapPath, lcovPath }), {
       cwd: projectRoot,
       stdio: 'inherit',
     });
@@ -140,6 +169,7 @@ function main() {
     }
     if (result.status !== 0) process.exit(result.status ?? 1);
     console.log(`用例数下限守卫通过：${files.length} 个测试文件 / ${counts.tests} 个用例`);
+    if (lcovPath) console.log(`覆盖率已写入 ${path.relative(projectRoot, lcovPath)}`);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

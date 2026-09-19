@@ -200,6 +200,40 @@ test('Q1：pre-push 与 CI 的门禁口径逐条一致（format:check 不得只�
   }
 });
 
+test('Q1：CI 在所有分支的 push 上触发，且 push 与 PR 归并到同一 concurrency 组', () => {
+  const ci = readText('.github/workflows/ci.yml');
+  // 只在 master push / PR 上跑意味着 feature 分支推送零 CI（docs/12 §5 Q1）
+  assert.match(ci, /on:\s*\n\s*push:\s*\n\s*branches:\s*\['\*\*'\]/);
+  assert.match(ci, /\n\s*pull_request:/);
+  // PR 运行的 github.ref 是 refs/pull/N/merge，不用 head_ref 兜底就会与分支 push 各跑一次
+  assert.match(
+    ci,
+    /group:\s*ci-\$\{\{ github\.workflow \}\}-\$\{\{ github\.head_ref \|\| github\.ref \}\}/,
+  );
+  assert.match(ci, /cancel-in-progress:\s*true/);
+});
+
+test('Q2：CI 有一个用 Electron 内置 Node 跑单测的作业（不起 Chromium，不需要 xvfb）', () => {
+  const ci = readText('.github/workflows/ci.yml');
+  const job = ci.slice(ci.indexOf('electron-node:'));
+  assert.ok(job.length > 0, 'ci.yml 缺少 electron-node 作业');
+  // 工具链 Node 26.8.1 ≠ 运行时 Node 24.18.1（Electron 43）：这个作业就是那段覆盖
+  assert.match(
+    job,
+    /ELECTRON_RUN_AS_NODE=1 node_modules\/electron\/dist\/electron scripts\/run-tests\.mjs/,
+  );
+  // 这个作业必须装 electron 二进制，不能沿用 check 作业的 --ignore-scripts
+  //（只看 `- run:` 行，注释里提到 --ignore-scripts 是说明而不是步骤）
+  const runs = [...job.matchAll(/^\s*- run: (.+)$/gm)].map((m) => m[1]!.trim());
+  assert.ok(runs.includes('npm ci'), `electron-node 作业的 run 步骤：${runs.join(' | ')}`);
+  assert.equal(runs.includes('npm ci --ignore-scripts'), false);
+  assert.ok(runs.includes('npm run build:test'));
+  // check 作业仍然不下载二进制（省额度）
+  assert.match(ci.slice(0, ci.indexOf('electron-node:')), /run: npm ci --ignore-scripts/);
+  // 依据必须留在注释里，否则下一个人会以为漏了 xvfb / --no-sandbox
+  assert.match(job, /chrome-sandbox/);
+});
+
 test('R-01：typecheck:dts 门禁接入 build / CI / pre-push', () => {
   const pkg = readJson<PkgJson>('package.json');
   assert.match(pkg.scripts['typecheck:dts'], /tsconfig\.dts\.json/);

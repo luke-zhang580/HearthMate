@@ -43,7 +43,11 @@ interface RunTestsLib {
   MIN_TEST_FILES: number;
   MIN_TESTS: number;
   TEST_TIMEOUT_MS: number;
-  nodeTestArgs(files: string[], opts: { tapPath: string; timeoutMs?: number }): string[];
+  COVERAGE_LCOV: string;
+  nodeTestArgs(
+    files: string[],
+    opts: { tapPath: string; timeoutMs?: number; lcovPath?: string },
+  ): string[];
   collectTestFiles(root: string): string[];
   parseTapCounts(tap: string): { tests: number | null; pass: number | null; fail: number | null };
   guardViolations(input: {
@@ -474,6 +478,32 @@ test('Q4：run-tests.mjs 给 node --test 传 --test-timeout，挂死的用例会
     'ETIMEDOUT',
     '不带 --test-timeout 时 node --test 的默认超时是 Infinity，应当一直挂着直到被外部杀掉',
   );
+});
+
+test('Q3：npm test -- --coverage 产出 lcov，CI 按同一路径收 artifact（不设阈值）', async () => {
+  const guard = await loadRunTests();
+  const plain = guard.nodeTestArgs(['a.test.js'], { tapPath: '/tmp/run.tap' });
+  // 默认不开：本地跑测试不该平白吃覆盖率的开销
+  assert.equal(plain.includes('--experimental-test-coverage'), false);
+  const withCov = guard.nodeTestArgs(['a.test.js'], {
+    tapPath: '/tmp/run.tap',
+    lcovPath: '/tmp/lcov.info',
+  });
+  assert.ok(withCov.includes('--experimental-test-coverage'));
+  assert.ok(withCov.includes('--test-reporter=lcov'));
+  assert.ok(withCov.includes('--test-reporter-destination=/tmp/lcov.info'));
+  // spec / tap 两个既有 reporter 不能被覆盖率挤掉（人读的输出与用例数守卫都靠它们）
+  assert.ok(withCov.includes('--test-reporter=spec') && withCov.includes('--test-reporter=tap'));
+  const ci = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(ci, /npm test -- --coverage/);
+  assert.ok(
+    ci.includes(`path: ${guard.COVERAGE_LCOV}`),
+    `ci.yml 收的 artifact 路径与 run-tests.mjs 的 ${guard.COVERAGE_LCOV} 不一致`,
+  );
+  // 不设阈值：CI 里不得出现覆盖率判绿的开关
+  assert.doesNotMatch(ci, /--test-coverage-(lines|branches|functions)/);
+  // 产物目录必须被 git 忽略，否则每次跑带覆盖率的测试都会脏工作区
+  assert.match(fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8'), /^coverage\/$/m);
 });
 
 test('E-12：npm start 的侧车步骤可选；typecheck:dts 独立存在', () => {

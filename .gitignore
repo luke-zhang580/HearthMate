@@ -5,6 +5,8 @@ build/
 release/
 release-audit-*/
 .cache/
+# node --test --experimental-test-coverage 的 lcov 产物（npm test -- --coverage / CI artifact）
+coverage/
 *.log
 !src/main/test/fixtures/**/*.log
 .DS_Store
