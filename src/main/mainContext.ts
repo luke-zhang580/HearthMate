@@ -88,6 +88,7 @@ export class AppContext {
   arenaClassFetchKey: string | null = null;
   cloudArchetypes: Map<string, ConstructedArchetypeCloudStat> | null = null;
   cloudConstructedLoaded = false;
+  cloudConstructedFormat: 'standard' | 'wild' = 'standard';
   cloudConstructedSelection: CloudStatsService['constructedSelection'];
   cloudStatsUpdatedAt: number | undefined;
   cloudStatsFetchedAt: number | undefined;

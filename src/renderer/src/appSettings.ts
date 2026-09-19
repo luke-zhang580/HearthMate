@@ -403,6 +403,7 @@ export function bindSettingsEvents(): void {
         overlayPosOpp: { x: -1, y: -1 },
         overlayPosBg: { x: -1, y: -1 },
         overlayPosArena: { x: -1, y: -1 },
+        overlayPosMulligan: { x: -1, y: -1 },
         overlayPosStreamerMask: { x: -1, y: -1 },
         overlayPosStreamerMaskBg: { x: -1, y: -1 },
         overlaySizeDeck: { w: 280, h: -1 },

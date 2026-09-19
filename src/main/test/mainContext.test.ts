@@ -94,6 +94,15 @@ test('main.ts：启动兜底 / 跟屏节流 / 每帧只取一次 gameVM / 字典
   const flush = src.slice(src.indexOf('function flushState('), src.indexOf('function broadcast('));
   assert.match(flush, /ensureArenaClassStats\(currentArenaHeroClass\(\)\)/);
   const cloud = fs.readFileSync(path.resolve(__dirname, '../../../src/main/mainCloud.ts'), 'utf8');
+  const deckRefresh = cloud.slice(
+    cloud.indexOf('export function scheduleConstructedDeckRefresh('),
+    cloud.indexOf('export async function refreshCloudStats('),
+  );
+  assert.doesNotMatch(
+    deckRefresh,
+    /reloadLocalMetaStats\(/,
+    '换牌切片刷新不得立刻清掉已有构筑留牌率',
+  );
   const offer = cloud.slice(cloud.indexOf('export function buildArenaOffer('));
   assert.doesNotMatch(
     offer.slice(0, offer.indexOf('resolveArenaLiveOffer')),

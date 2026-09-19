@@ -429,6 +429,8 @@
   "overlay.mullAdvSwap": "建议换",
   "overlay.mullAdvMid": "均可",
   "overlay.mullNoData": "无统计",
+  "overlay.mullKeepLabel": "留牌率",
+  "overlay.mullWrLabel": "留牌胜率",
   "overlay.deck": "牌库",
   "overlay.turn": "回合 {n}",
   "overlay.myTurn": "我的回合",

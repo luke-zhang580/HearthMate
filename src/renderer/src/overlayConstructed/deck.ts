@@ -12,7 +12,6 @@ import {
   deckTrackerVisibleCards,
   deckRunesVisible,
   gameRound,
-  mullKeepTone as mullKeepToneOf,
   oppCreatedLinkKeySet,
   pendingOverflowShouldShow,
   secretsFallbackToDeck,
@@ -37,6 +36,7 @@ import {
   setOrder,
   orderAll,
   DECK_ORDER,
+  chevronize,
   type AlertItem,
   type SubChip,
 } from './ui.js';
@@ -60,9 +60,6 @@ type DeckStructureMustCover = {
     sideboards: DeckVM['sideboards'];
     /** 普通模式整段不渲染「获得」分节，此时置 null（见 deckStructureSlice） */
     createdCards: DeckVM['createdCards'] | null;
-    mulliganHand: NonNullable<DeckVM['mulliganHand']> | null;
-    hand: NonNullable<DeckVM['hand']> | null;
-    secrets: NonNullable<DeckVM['secrets']> | null;
     cards: unknown;
     record: NonNullable<DeckVM['record']> | null;
   } | null;
@@ -121,9 +118,6 @@ function deckStructureSlice(): unknown {
     for (const c of deck.cards) ids.push(c.cardId);
     for (const c of deck.createdCards) ids.push(c.cardId);
     for (const g of deck.sideboards) for (const c of g.cards) ids.push(c.cardId);
-    if (deck.mulliganHand) for (const c of deck.mulliganHand) ids.push(c.cardId);
-    if (deck.hand) for (const c of deck.hand) ids.push(c.cardId);
-    if (deck.secrets) for (const c of deck.secrets) ids.push(c.cardId);
   }
   if (st.showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
   if (st.showEffects && s.effects?.mine) for (const e of s.effects.mine) ids.push(e.cardId);
@@ -147,10 +141,6 @@ function deckStructureSlice(): unknown {
           sideboards: deck.sideboards,
           // 「获得」分节普通模式整段不出：留在指纹里会让每张衍生牌变化白重建整个面板
           createdCards: normal ? null : deck.createdCards,
-          // 调度助手普通模式不出：手牌变化不该白重建整个面板
-          mulliganHand: normal ? null : (deck.mulliganHand ?? null),
-          hand: deck.hand ?? null,
-          secrets: deck.secrets ?? null,
           // 主列表只渲染 remaining>0：抽光（在手/离库）进出列表是结构性的；
           // 仍可见行的张数变化走数值指纹。
           cards: deckTrackerVisibleCards(deck.cards).map((c) => [
@@ -377,22 +367,8 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   // 衍生牌这几段一律不进面板——助手信息要么搬去贴屏竖条，要么只对专家有意义。
   // 早退放在渲染处，shared/overlay 的可见性纯函数（有测试锁）一个都不动。
   const normal = liveState()!.settings.uiMode !== 'expert';
-  // §6.4 阶段区块（B 级，同一时刻最多 1 个）：调度 / 当前手牌 / 发现
-  const mull = normal ? null : ui.mulliganSection();
-  if (mull) {
-    setOrder(mull, DECK_ORDER.stage);
-    body.append(mull);
-  }
-  const handNow = ui.currentHandSection();
-  if (handNow) {
-    setOrder(handNow, DECK_ORDER.stage);
-    body.append(handNow);
-  }
-  const mineSecrets = ui.mySecretsSection();
-  if (mineSecrets) {
-    setOrder(mineSecrets, DECK_ORDER.stage);
-    body.append(mineSecrets);
-  }
+  // §6.4 阶段区块（B 级）：发现。调度助手已搬到换牌展示牌上方的贴牌舞台。
+  // 我方手牌、我方奥秘都不展示（游戏里能看见）；传说任务不得再冒充奥秘上屏。
   const disc = ui.discoverSection();
   if (disc) {
     setOrder(disc, DECK_ORDER.stage);
@@ -433,7 +409,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     }
   }
 
-  // §6.4 C 级折叠区块：场上 → 入场序（备牌 / 获得见下）
+  // §6.4 C 级折叠区块：场上 → 入场序；备牌在主列表后，默认可收起
   if (liveState()!.settings.showEffects) {
     const fxMine = ui.effectsSection('mine');
     if (fxMine) {
@@ -468,34 +444,9 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     return;
   }
 
-  // 调度阶段：对局中且回合 ≤1（换牌/起手揭示期）
-  const mullPhase = !!(liveState()!.game.inGame && liveState()!.game.turn <= 1);
   const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
   for (const c of deckTrackerVisibleCards(deck.cards)) {
     const { pct, pctTitle } = deckRowPct(c);
-    const meta = metaOf(c.cardId);
-    const keepSource = metaSourceOf(c.cardId, 'mullKeep');
-    let mullKeepBadge: string | undefined;
-    let mullKeepTitle: string | undefined;
-    let mullKeepTone: 'high' | 'mid' | 'low' | undefined;
-    if (mullPhase && meta?.mullKeep != null) {
-      const k = meta.mullKeep;
-      mullKeepBadge = `${metaNum(k)}%`;
-      mullKeepTitle =
-        fmt('meta.keep', {
-          mullKeep: metaNum(k),
-          mullWr: meta.mullWr != null ? metaNum(meta.mullWr) : '—',
-        }) +
-        metaSampleSuffix(keepSource) +
-        (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
-      // 可信时走 shared/overlay.mullKeepTone（≥55/≤45）；演示或聚合压成 mid
-      mullKeepTone =
-        liveState()!.metaStatsSample ||
-        (keepSource === 'cloud' &&
-          (liveState()!.cloud?.constructed?.aggregate || meta.mullKeepReliable !== true))
-          ? 'mid'
-          : mullKeepToneOf(k);
-    }
     const rowEl = ui.mkRow({
       cost: c.cost,
       name: c.name,
@@ -506,9 +457,6 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
       rarity: c.rarity,
       depleted: c.remaining === 0,
       premium: c.premium,
-      mullKeepBadge,
-      mullKeepTitle,
-      mullKeepTone,
     });
     // 主列表行标记：数值指纹变化时按此定位做原位 patch（区别于备牌/衍生/墓地行）
     rowEl.dataset.deckMain = '1';
@@ -520,26 +468,41 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     setOrder(rowEl, DECK_ORDER.main);
     body.append(rowEl);
   }
-  // 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）
+  // 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）：C 级可折叠，默认展开
+  const spareCollapsed = !!ui.overlayFold.spare;
   for (const g of deck.sideboards) {
+    const wrap = document.createElement('div');
+    wrap.className = 'sideboard-block';
     const sep = document.createElement('div');
-    sep.className = 'sep';
-    sep.textContent = `${g.ownerName} · ${t('deck.sideboard')}`;
-    const spare: HTMLElement[] = [sep];
-    body.append(sep);
-    for (const c of g.cards) {
-      const row = ui.mkRow({
-        cost: c.cost,
-        name: c.name,
-        right: timesCountLabel(c.remaining),
-        cardId: c.cardId,
-        rarity: c.rarity,
-      });
-      spare.push(row);
-      body.append(row);
+    sep.className = 'sep sideboard-head';
+    const remain = g.cards.reduce((s, c) => s + c.remaining, 0);
+    const label = document.createElement('span');
+    label.className = 'sep-label';
+    label.textContent = `${g.ownerName} · ${t('deck.sideboard')}`;
+    sep.append(label);
+    const cnt = document.createElement('span');
+    cnt.className = 'sep-count';
+    cnt.textContent = timesCountLabel(remain);
+    sep.append(cnt);
+    chevronize(sep, spareCollapsed);
+    ui.bindOverlayFold(sep, 'spare');
+    wrap.append(sep);
+    if (!spareCollapsed) {
+      for (const c of g.cards) {
+        wrap.append(
+          ui.mkRow({
+            cost: c.cost,
+            name: c.name,
+            right: timesCountLabel(c.remaining),
+            cardId: c.cardId,
+            rarity: c.rarity,
+            depleted: c.remaining === 0,
+          }),
+        );
+      }
     }
-    // 「.sep + 其下裸行」是同一区段：整段同 order，才不会被主列表行插花
-    orderAll(spare, DECK_ORDER.spare);
+    setOrder(wrap, DECK_ORDER.spare);
+    body.append(wrap);
   }
   if (normal) {
     // 「获得」分节整段不出；但未知身份的牌仍在牌库里，是「还剩什么」的一部分，

@@ -320,6 +320,10 @@ body.solo-panel .resize-grip {
   order: 1;
 }
 
+.panel-body > .sideboard-block {
+  order: 2;
+}
+
 /* 底栏 26 高 / padding / 底与线在 tokens.css；这里只留换行与两端对齐。 */
 .panel-footer {
   flex-shrink: 0;
@@ -405,7 +409,6 @@ body.solo-panel .resize-grip {
    B 阶段区块标题：accent-text
    C 辅助区块标题：text-2（= .sep 默认），只在 hover 时提亮 */
 .sep.mull-head,
-.sep.own-hand-head,
 .sep.hand-head,
 .sep.discover-head,
 .sep.secret-head {
@@ -416,6 +419,7 @@ body.solo-panel .resize-grip {
 .sep.effects-head,
 .sep.grave-head,
 .sep.play-order-head,
+.sep.sideboard-head,
 .sep.bg-pool-head,
 .sep.bg-pool-tier,
 .sep.bg-combat-head,
@@ -749,11 +753,13 @@ body.solo-panel .resize-grip {
   flex-shrink: 0;
 }
 
-.grave-head {
+.grave-head,
+.sideboard-head {
   transition: color var(--hm-motion-fast) ease;
 }
 
-.grave-head:hover {
+.grave-head:hover,
+.sideboard-head:hover {
   color: var(--hm-text);
 }
 
@@ -2006,6 +2012,174 @@ body.solo-panel .resize-grip {
   color: rgba(220, 228, 240, 0.55);
 }
 
+/* 留牌助手：与竞技场同舞台几何，评分叠在换牌展示牌上方（top:18vh）。
+   [LOCK] 本规则体不得含 max-width / transform:，且必须含 pointer-events: none。 */
+.mulligan-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 140vh;
+  height: 100vh;
+  pointer-events: none;
+  z-index: var(--z-arena-stage);
+  animation: none;
+}
+
+.mulligan-stage .mulligan-handle {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--hm-text-2);
+  --fs: 0.846em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  opacity: 0.5;
+  background: rgba(var(--hm-surface-rgb) / 0.8);
+  border: 1px solid var(--hm-line);
+  transition:
+    color var(--hm-motion-fast) ease,
+    opacity var(--hm-motion-fast) ease,
+    background var(--hm-motion-fast) ease;
+}
+
+.mulligan-stage .mulligan-handle:hover {
+  color: var(--hm-text);
+  opacity: 1;
+}
+
+.mulligan-stage .mulligan-handle:active {
+  cursor: grabbing;
+}
+
+.mulligan-options {
+  position: absolute;
+  left: 20vh;
+  top: 16vh;
+  width: 100vh;
+  height: 16vh;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  pointer-events: none;
+}
+
+.mulligan-options[data-count='4'] {
+  left: 6vh;
+  width: 128vh;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.mulligan-card-widget {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  padding: 0 0.4vh;
+  box-sizing: border-box;
+}
+
+.mulligan-card-widget.mull-offer-best .mulligan-card-stats {
+  box-shadow: inset 0 0 0 1px var(--hm-ok-line);
+}
+
+.mulligan-card-widget.mull-offer-low-data {
+  opacity: 0.78;
+}
+
+.mulligan-card-badge {
+  margin-bottom: 0.4vh;
+  padding: 0.15vh 0.7vh;
+  border-radius: 999px;
+  font-size: calc(1.05vh * var(--mulligan-font-scale, 1));
+  font-weight: 700;
+  color: var(--hm-text-on-tile);
+  background: var(--hm-stage-bg);
+  box-shadow: inset 0 0 0 1px var(--hm-line);
+  line-height: 1.3;
+}
+
+.mulligan-card-badge.mull-adv-keep {
+  color: var(--hm-ok-text);
+  box-shadow: inset 0 0 0 1px var(--hm-ok-line);
+}
+
+.mulligan-card-badge.mull-adv-swap {
+  color: var(--hm-err-text);
+  box-shadow: inset 0 0 0 1px var(--hm-err-line);
+}
+
+.mulligan-card-badge.mull-adv-mid {
+  color: var(--hm-text-2);
+}
+
+.mulligan-card-badge.mull-adv-none {
+  color: var(--hm-unknown);
+}
+
+.mulligan-card-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55vh 0.7vh;
+  width: 100%;
+  max-width: 22vh;
+  padding: 0.7vh 0.85vh;
+  border-radius: var(--hm-radius-sm);
+  background: var(--hm-stage-bg);
+  border: 1px solid var(--hm-line);
+  box-shadow: var(--hm-shadow-2);
+  box-sizing: border-box;
+}
+
+.mulligan-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+  gap: 0.15vh;
+}
+
+.mulligan-stat .label {
+  font-size: calc(1.05vh * var(--mulligan-font-scale, 1));
+  color: rgba(220, 228, 240, 0.78);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.mulligan-stat .value {
+  font-size: calc(1.55vh * var(--mulligan-font-scale, 1));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-text-on-tile);
+  line-height: 1.15;
+}
+
+.mulligan-stat .value.impact-pos {
+  color: var(--hm-ok-text);
+}
+
+.mulligan-stat .value.impact-neg {
+  color: var(--hm-err-text);
+}
+
+.mulligan-stat .value.is-empty {
+  color: rgba(220, 228, 240, 0.55);
+}
+
 /* ===== 2026-09 重设计：英雄 HUD 胶囊 / 页脚胶囊 / 手牌来源标记 =====
    §6.2 hud 胶囊与 §6.1 底栏胶囊的尺寸 / 圆角 / 底 / 线 / 字号兜底公式在 tokens.css；
    这里只留工程实际用到的语义类（hp / mana / atk / sp / deck / hand）与图标色。 */
@@ -2045,52 +2219,6 @@ body.solo-panel .resize-grip {
 
 .foot-pill.hand {
   color: var(--hm-text-2);
-}
-
-/* 我方手牌来源（§6.5）：获得 / 生成 = 通道 ① 左缘 2px accent 线（不用 ok——生成 ≠ good）；
-   费用变化 = 通道 ③ 宝石数字换色 + 角标，宝石底不换色（规则在 tokens.css .gem.cost-*）。 */
-.row.own-hand-row.gained::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--hm-accent);
-  z-index: 2;
-  pointer-events: none;
-}
-
-.row.own-hand-row.cost-down .gem {
-  color: var(--hm-cost-down);
-}
-
-.row.own-hand-row.cost-up .gem {
-  color: var(--hm-cost-up);
-}
-
-/* 我方手牌行内的标记组（原类名 .hand-marks 与顶部 #hand-marks 弧形容器同名异义，O-18） */
-.own-hand-marks {
-  position: relative;
-  display: inline-flex;
-  gap: 2px;
-  flex-shrink: 0;
-  margin-right: calc(4px * var(--body-zoom, 1));
-}
-
-/* marks 槽（§6.3）：最多 2 枚单色标记，不再一种来源一种彩底 */
-.hand-mark {
-  padding: 0 calc(4px * var(--body-zoom, 1));
-  border-radius: var(--hm-radius-xs);
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 600;
-  line-height: 1.5;
-  white-space: nowrap;
-  color: var(--hm-mark);
-  background: var(--hm-chip-bg-strong); /* 压在贴右的全亮卡图上：同 .row .cnt 的一档 */
-  border: 1px solid var(--hm-line);
-  text-shadow: none;
 }
 
 /* 对手手牌久持（≥4 回合）：回合数字降为 --hm-text-3（§6.5 通道 ④），不再挂发光角标 */

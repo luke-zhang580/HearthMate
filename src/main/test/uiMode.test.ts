@@ -320,8 +320,7 @@ test('回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRou
     /fmt\('overlay\.turn', \{ n: gameRound\(game\.turn\) \}\)/,
     '回合行未过 gameRound',
   );
-  const hud = read('src/renderer/src/overlayHud.ts');
-  assert.match(hud, /gameRound\(c\.turnsInHand \?\? 0\)/, '在手回合未过 gameRound');
+  // 我方手牌区已去掉，NUM_TURNS_IN_HAND 不再上屏；回合行仍必须走 gameRound。
   // 除 2 上取整只许有这一处实现
   for (const rel of [
     'src/renderer/src/overlayConstructed/deck.ts',

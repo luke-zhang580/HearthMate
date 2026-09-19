@@ -83,6 +83,7 @@ test('overlayMath 剥前缀/缩放/回合数改为从 src/shared 单源 import�
   );
   assert.match(math, /from '\.\.\/\.\.\/shared\/overlay\.js'/);
   assert.match(math, /from '\.\.\/\.\.\/shared\/cardId\.js'/);
+  assert.match(math, /cardIdLookupKeys/);
 });
 
 test('组卡器搜索 200ms 去抖（源码锁）', () => {

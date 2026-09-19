@@ -13,6 +13,7 @@ import {
   cloudStartupDelayMs,
   constructedDeckCardIds,
   constructedMulliganSliceFrom,
+  constructedCloudFormat,
   buildConstructedRefreshKey,
   cloudFetchHasAny,
   cloudFetchIncomplete,
@@ -148,6 +149,7 @@ export function stopCloudStats(): void {
   host.ctx.arenaClassFetchKey = null;
   host.ctx.cloudArchetypes = null;
   host.ctx.cloudConstructedLoaded = false;
+  host.ctx.cloudConstructedFormat = 'standard';
   host.ctx.cloudConstructedSelection = undefined;
   host.ctx.cloudConstructedDeckKey = '';
   host.ctx.cloudStatsUpdatedAt = undefined;
@@ -175,21 +177,34 @@ export function constructedMulliganSlice(): ConstructedMulliganSlice {
   );
 }
 
+function currentConstructedCloudFormat(): ReturnType<typeof constructedCloudFormat> {
+  if (!instancePresent(host.ctx.tracker)) return constructedCloudFormat();
+  const game = host.ctx.tracker.gameVM();
+  return constructedCloudFormat(game.inGame, game.gameType, game.formatType);
+}
+
+function currentConstructedHeroClass(): string {
+  if (!instancePresent(host.ctx.tracker)) return '';
+  const fromGame = host.ctx.tracker.gameVM().myClass;
+  if (fromGame) return fromGame;
+  const heroDbf = host.ctx.tracker.deckVM()?.heroDbf;
+  if (heroDbf == null) return '';
+  return host.ctx.cardsDb.getByDbf(heroDbf)?.cardClass ?? '';
+}
+
 export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   if (!host.ctx.settings.all.cloudStatsEnabled || !host.ctx.cloudStats) return;
   const key = buildConstructedRefreshKey(
     constructedDeckCardIds(deck?.cards),
     constructedMulliganSlice(),
+    currentConstructedCloudFormat(),
+    currentConstructedHeroClass(),
   );
   if (host.ctx.cloudConstructedDeckKey === key) return;
-  // 卡组变化立刻使旧异步请求和旧建议失效；500ms 仅合并新请求，不继续展示 A 卡组切片。
+  // 卡组 / 环境变化立刻作废旧异步请求；500ms 仅合并新请求。
+  // 不得在这里重读本地 meta：换牌一开始先后手切片一变，已有留牌率会被打成「无统计」。
   host.ctx.cloudRefreshGeneration++;
   host.ctx.cloudConstructedDeckKey = key;
-  host.ctx.cloudConstructedLoaded = false;
-  host.ctx.cloudConstructedSelection = undefined;
-  host.ctx.cloudStatsUpdatedAt = undefined;
-  host.ctx.cloudStatsFetchedAt = undefined;
-  reloadLocalMetaStats();
   if (hasActiveTimer(host.ctx.cloudDeckRefreshTimer)) clearTimeout(host.ctx.cloudDeckRefreshTimer);
   host.ctx.cloudDeckRefreshTimer = setTimeout(() => {
     host.ctx.cloudDeckRefreshTimer = null;
@@ -211,13 +226,21 @@ export async function refreshCloudStats(): Promise<void> {
     const currentDeck = instancePresent(host.ctx.tracker) ? host.ctx.tracker.deckVM() : null;
     const preferredCardIds = constructedDeckCardIds(currentDeck?.cards);
     const mulliganSlice = constructedMulliganSlice();
-    host.ctx.cloudConstructedDeckKey = buildConstructedRefreshKey(preferredCardIds, mulliganSlice);
+    const constructedFormat = currentConstructedCloudFormat();
+    const constructedHeroClass = currentConstructedHeroClass();
+    host.ctx.cloudConstructedFormat = constructedFormat;
+    host.ctx.cloudConstructedDeckKey = buildConstructedRefreshKey(
+      preferredCardIds,
+      mulliganSlice,
+      constructedFormat,
+      constructedHeroClass,
+    );
     let constructedSelection: CloudStatsService['constructedSelection'];
     let constructedSourceUpdatedAt: number | undefined;
     let constructedFetchedAt: number | undefined;
     const svc = host.ctx.cloudStats;
-    svc.configureSlice(
-      await resolveArenaCloudSlice(host.ctx.settings.all, async () => {
+    svc.configureSlice({
+      ...(await resolveArenaCloudSlice(host.ctx.settings.all, async () => {
         const p = await svc.loadArenaMetaPatch();
         const ms = arenaPatchDateMs(p?.date, Date.now());
         if (ms != null && ms !== host.ctx.arenaPatchStartMs) {
@@ -225,8 +248,9 @@ export async function refreshCloudStats(): Promise<void> {
           host.ctx.arenaRevision++;
         }
         return p;
-      }),
-    );
+      })),
+      constructedFormat,
+    });
     const [bg, arena, arenaUg, archetypes, arenaClass, arenaClassUg, arenaDiscover] =
       await Promise.all([
         svc.bgHeroStats(),
@@ -247,6 +271,7 @@ export async function refreshCloudStats(): Promise<void> {
         constructedFetchedAt = timestamps?.fetchedAt;
       },
       mulliganSlice,
+      constructedHeroClass,
     );
     if (!refreshStillCurrent()) return;
     const hasConstructed = !!constructed && Object.keys(constructed).length > 0;

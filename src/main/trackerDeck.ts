@@ -9,7 +9,8 @@ import { compareCardName } from './collate';
 import type { QualityStore } from './quality';
 import type { ConstructedSession } from './gameSession';
 import type { AppSettings, CardVM, CreatedCardVM, DeckVM, OwnHandCardVM } from './types';
-import { replayDeckHistory, type DeckIndex } from './trackerModel';
+import { cardIdLookupKeys } from '../shared/cardId.js';
+import { replayDeckHistory, sideboardRemaining, type DeckIndex } from './trackerModel';
 
 export interface DeckHost {
   cs: ConstructedSession;
@@ -298,14 +299,19 @@ export class DeckOps {
       const owner = this.cardsDb.getByDbf(ownerDbf);
       const sbCards: CardVM[] = [...cardMap.entries()].map(([dbf, count]) => {
         const card = this.cardsDb.getByDbf(dbf);
+        const cardId = card?.id ?? '';
         return {
-          cardId: card?.id ?? '',
+          cardId,
           dbfId: dbf,
           name: card?.name ?? `#${dbf}`,
           cost: card?.cost ?? 0,
           rarity: card?.rarity,
           initial: count,
-          remaining: count,
+          remaining: sideboardRemaining(
+            count,
+            this.sideboardPlayed(dbf, cardId),
+            this.sideboardMainUsed(dbf, cardId),
+          ),
         };
       });
       sbCards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
@@ -345,11 +351,17 @@ export class DeckOps {
     // 仅调度期物化：对局中且 turn≤1（含换牌过程与 TURN=1 起手揭示）
     let mulliganHand: DeckVM['mulliganHand'];
     if (this.cs.game.inGame && this.cs.game.turn <= 1 && this.cs.myHand.size > 0) {
-      const list: { cardId: string; name: string; cost: number }[] = [];
-      for (const cardId of this.cs.myHand.values()) {
+      const list: { cardId: string; name: string; cost: number; pos?: number }[] = [];
+      for (const [eid, cardId] of this.cs.myHand) {
         if (!cardId) continue;
         const card = this.cardsDb.get(cardId);
-        list.push({ cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0 });
+        const pos = this.cs.entityPos.get(eid);
+        list.push({
+          cardId,
+          name: card?.name ?? cardId,
+          cost: card?.cost ?? 0,
+          ...(pos != null ? { pos } : {}),
+        });
       }
       list.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
       if (list.length) mulliganHand = list;
@@ -425,6 +437,25 @@ export class DeckOps {
       ...(runes ? { runes } : {}),
       // 乱斗异形计数（P3-26）：本局抽牌概率模型失真，渲染层应隐藏概率列
     };
+  }
+
+  /** 本局打出且能对上该备牌的张数（dbf 或 CORE_/VAN_ 别名）。每条 myPlayed 只计一次。 */
+  private sideboardPlayed(dbf: number, cardId: string): number {
+    const aliases = cardId ? new Set(cardIdLookupKeys(cardId)) : null;
+    let n = 0;
+    for (const [id, count] of this.cs.myPlayed) {
+      if (!id || count <= 0) continue;
+      if (this.cardsDb.getByAlias(id)?.dbfId === dbf || aliases?.has(id)) n += count;
+    }
+    return n;
+  }
+
+  /** 主卡组同名已用张数：备牌扣减时要从打出数里剔掉，避免主卡组抽打误扣备牌。 */
+  private sideboardMainUsed(dbf: number, cardId: string): number {
+    const main =
+      this.deck.get(dbf) ??
+      (cardId ? this.deck.entryOf(cardId, (id) => this.dbfOf(id)) : undefined);
+    return main ? Math.max(0, main.initial - main.remaining) : 0;
   }
 
   /**

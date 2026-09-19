@@ -2,7 +2,7 @@
  * 悬浮层/主窗口共用的纯函数与常量（无 DOM、无 node/electron）。
  * 原 src/main/overlayCounters.ts：此前渲染层手工镜像这里的实现，现在两边都从本模块 import。
  */
-import { stripSetPrefix } from './cardId.js';
+import { isTheCoin, stripSetPrefix } from './cardId.js';
 
 /** 结算/非对局不显示「本回合出牌」 */
 export function playedThisTurnVisible(inGame: boolean, played: number): boolean {
@@ -762,13 +762,42 @@ export function measureContentSpan(
   return lastTop + lastH - firstTop + pad;
 }
 
-/** 调度助手：对局中且 turn≤1 */
-function mulliganPhase(inGame: boolean, turn: number): boolean {
-  return inGame && turn <= 1;
+/**
+ * 留牌贴牌舞台。
+ * - duringMulligan===true：BEGIN_MULLIGAN，必贴
+ * - duringMulligan===false：已离开换牌（MAIN_*），必收
+ * - 尚未收到 STEP 事件：仍按 turn≤1 的调度手牌窗口贴，避免画面上有牌、层上空白
+ */
+export function mulliganSectionVisible(
+  inGame: boolean,
+  duringMulligan: boolean | undefined,
+  offerLen: number,
+  turn = 0,
+): boolean {
+  if (!inGame || offerLen <= 0) return false;
+  if (duringMulligan === true) return true;
+  if (duringMulligan === false) return false;
+  return turn <= 1;
 }
 
-export function mulliganSectionVisible(inGame: boolean, turn: number, handLen: number): boolean {
-  return mulliganPhase(inGame, turn) && handLen > 0;
+/**
+ * 贴在游戏展示牌上的调度候选：去掉幸运币（后手币不在换牌区），
+ * 按 ZONE_POSITION 对齐画面。3 张或 4 张即可出，多的截到 4。
+ */
+export function mulliganOfferCards<
+  T extends { cardId: string; pos?: number; cost?: number; name?: string },
+>(hand: readonly T[] | undefined, _coinPlay?: 'coin' | 'play'): T[] {
+  const cards = (hand ?? []).filter((c) => !isTheCoin(c.cardId));
+  cards.sort((a, b) => {
+    const pos = (a.pos ?? 99) - (b.pos ?? 99);
+    if (pos) return pos;
+    const cost = (a.cost ?? 0) - (b.cost ?? 0);
+    if (cost) return cost;
+    return (a.name ?? '').localeCompare(b.name ?? '');
+  });
+  if (cards.length >= 4) return cards.slice(0, 4);
+  if (cards.length >= 3) return cards;
+  return [];
 }
 
 /**
@@ -957,9 +986,7 @@ export function timesCountLabel(count: number): string {
  * 我方记牌器主列表：只展示仍在牌库里的牌。
  * remaining=0（已抽到手或已离开牌库）整行隐藏；同名还有剩余时继续显示。
  */
-export function deckTrackerVisibleCards<T extends { remaining: number }>(
-  cards: readonly T[],
-): T[] {
+export function deckTrackerVisibleCards<T extends { remaining: number }>(cards: readonly T[]): T[] {
   return cards.filter((c) => c.remaining > 0);
 }
 
@@ -1321,7 +1348,7 @@ export function genPoolSearchEnabled(soloPanel: string | null | undefined): bool
 
 /** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10） */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .arena-draft-handle, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
+  '.panel, .arena-draft-handle, .mulligan-handle, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
 
 /* ---- 2026-09 扩充计数器的 Auto 口径（renderer overlayHud COUNTER_SPECS 同口径）---- */
 
@@ -1391,12 +1418,6 @@ export function secretPossibleCount(list: readonly { possible: boolean }[]): {
   total: number;
 } {
   return { possible: list.filter((c) => c.possible).length, total: list.length };
-}
-
-/** 手牌费用变化：负=减费，正=加费，0/缺省=无变化 */
-export function handCostDelta(cost: number, baseCost: number | undefined): number {
-  if (baseCost == null) return 0;
-  return cost - baseCost;
 }
 
 /* ======================================================================

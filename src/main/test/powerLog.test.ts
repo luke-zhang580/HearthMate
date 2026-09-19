@@ -116,6 +116,12 @@ test('parser: local player, zones, plays, result', () => {
   assert.equal(over.result, 'WON');
   assert.equal(over.myName, 'Me#123');
   assert.equal(over.oppName, 'Rival#456');
+
+  const mullEvents = events.filter((e) => e.type === 'mulligan');
+  assert.deepEqual(
+    mullEvents.map((e) => e.type === 'mulligan' && e.active),
+    [true, false],
+  );
 });
 
 test('tracker: aggregates opponent plays and match record', () => {
@@ -1384,6 +1390,36 @@ test('parser: 构筑 PLAY 区随从 ATK/HEALTH/关键词发出，手牌战斗标
       (e) => e.type === 'entityTag' && e.entityId === 91 && e.tag === 'STEALTH' && e.value === 1,
     ),
     '构筑场上随从 STEALTH 发出',
+  );
+});
+
+test('parser: 构筑手牌英雄牌不发 HEALTH/ARMOR/DAMAGE', () => {
+  const { parser, events } = newParserHarness();
+  for (const l of [
+    ...gameHeader(),
+    ...rankedGameInfo(),
+    ...fullEntity(10, 'HERO_08', 'PLAY', 1, 'HERO', { HEALTH: 30, ARMOR: 4, DAMAGE: 9 }),
+    ...fullEntity(80, 'ICC_830', 'HAND', 1, 'HERO', { HEALTH: 11, ARMOR: 5, DAMAGE: 0 }),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+  ]) {
+    parser.handleLine(l);
+  }
+  const tags = events.filter((e) => e.type === 'entityTag') as Extract<
+    PowerEvent,
+    { type: 'entityTag' }
+  >[];
+  assert.ok(
+    tags.some((e) => e.entityId === 10 && e.tag === 'HEALTH' && e.value === 30),
+    '场上英雄 HEALTH 发出',
+  );
+  assert.ok(
+    tags.some((e) => e.entityId === 10 && e.tag === 'ARMOR' && e.value === 4),
+    '场上英雄 ARMOR 发出',
+  );
+  assert.deepEqual(
+    tags.filter((e) => e.entityId === 80),
+    [],
+    '手牌英雄牌血甲不发，避免盖掉场上英雄',
   );
 });
 

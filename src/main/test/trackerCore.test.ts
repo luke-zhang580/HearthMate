@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
-import { replayDeckHistory } from '../trackerModel';
+import { replayDeckHistory, sideboardRemaining } from '../trackerModel';
 import type { GraveEntry } from '../trackerModel';
 import type { MatchRecord } from '../types';
 import { fullEntity, minimalGameHeader, P, rankedGameInfo } from './fixtures/powerLog';
@@ -59,6 +59,15 @@ function header(): string[] {
 function myDeckCode(): string {
   return makeCode({ heroes: [7], x1: [101, 102, 103] });
 }
+
+test('sideboardRemaining：只扣超出主卡组已用的打出', () => {
+  assert.equal(sideboardRemaining(1, 0, 0), 1);
+  assert.equal(sideboardRemaining(1, 1, 0), 0, '不在主卡组：打出即扣备牌');
+  assert.equal(sideboardRemaining(1, 1, 1), 1, '主卡组已用 1：同名打出不扣备牌');
+  assert.equal(sideboardRemaining(1, 2, 1), 0, '多打出的那张才是备牌');
+  assert.equal(sideboardRemaining(2, 5, 0), 0, '下限 0');
+  assert.equal(sideboardRemaining(1, 1, -1), 0, 'mainUsed 负值按 0');
+});
 
 /* ------------------------------------------------------------------ T-05 */
 

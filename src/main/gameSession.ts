@@ -170,6 +170,8 @@ export interface ConstructedSession {
   titanUsed2: Map<number, number>;
   titanUsed3: Map<number, number>;
   heroVitals: Map<number, { health?: number; damage: number; armor: number }>;
+  /** 当前写入 heroVitals 的英雄实体；换英雄时整份重置，避免新旧血甲拼在一起 */
+  heroEntityId: Map<number, number>;
   extraTurnCandidate: boolean;
   currentPlayerAtTurn: number;
   minionsInPlay: Map<number, { controller: number; cardId: string; seq: number }>;
@@ -399,6 +401,7 @@ export function emptyConstructedSession(): ConstructedSession {
     titanUsed2: new Map(),
     titanUsed3: new Map(),
     heroVitals: new Map(),
+    heroEntityId: new Map(),
     extraTurnCandidate: false,
     currentPlayerAtTurn: 0,
     minionsInPlay: new Map(),

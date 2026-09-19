@@ -429,6 +429,8 @@
   "overlay.mullAdvSwap": "Replace",
   "overlay.mullAdvMid": "Either",
   "overlay.mullNoData": "No data",
+  "overlay.mullKeepLabel": "Keep rate",
+  "overlay.mullWrLabel": "Keep WR",
   "overlay.deck": "Deck",
   "overlay.turn": "Turn {n}",
   "overlay.myTurn": "Your turn",

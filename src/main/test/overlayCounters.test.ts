@@ -51,7 +51,6 @@ import {
   turnProgressPct,
   sortSecretCandidates,
   secretPossibleCount,
-  handCostDelta,
   DEMO_SECRET_IDS,
   i18nEnumValue,
   FMT_TIME_OPTS,
@@ -89,6 +88,7 @@ import {
   curveBarHeightPct,
   curveBarLabel,
   measureContentSpan,
+  mulliganOfferCards,
   mulliganSectionVisible,
   mullKeepTone,
   mullKeepAdviceTrusted,
@@ -342,7 +342,46 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(curveBarHeightPct(3, 6), 50);
   assert.equal(curveBarLabel(7), '7+');
   assert.equal(measureContentSpan(10, 80, 20, 8), 98);
-  assert.equal(mulliganSectionVisible(true, 1, 0), false);
+  assert.equal(mulliganSectionVisible(true, true, 0), false);
+  assert.equal(mulliganSectionVisible(true, true, 3), true);
+  assert.equal(mulliganSectionVisible(true, false, 3), false);
+  assert.equal(mulliganSectionVisible(true, undefined, 3, 0), true);
+  assert.equal(mulliganSectionVisible(true, undefined, 3, 2), false);
+  assert.deepEqual(
+    mulliganOfferCards(
+      [
+        { cardId: 'GAME_005', name: '幸运币', cost: 0 },
+        { cardId: 'A1', name: '甲', cost: 1, pos: 2 },
+        { cardId: 'B2', name: '乙', cost: 2, pos: 1 },
+        { cardId: 'C3', name: '丙', cost: 3, pos: 3 },
+      ],
+      'play',
+    ).map((c) => c.cardId),
+    ['B2', 'A1', 'C3'],
+  );
+  assert.deepEqual(
+    mulliganOfferCards(
+      [
+        { cardId: 'A1', name: '甲', cost: 1 },
+        { cardId: 'B2', name: '乙', cost: 2 },
+        { cardId: 'C3', name: '丙', cost: 3 },
+      ],
+      'coin',
+    ).map((c) => c.cardId),
+    ['A1', 'B2', 'C3'],
+  );
+  assert.equal(
+    mulliganOfferCards(
+      [
+        { cardId: 'A1', name: '甲', cost: 1 },
+        { cardId: 'B2', name: '乙', cost: 2 },
+        { cardId: 'C3', name: '丙', cost: 3 },
+        { cardId: 'D4', name: '丁', cost: 4 },
+      ],
+      'coin',
+    ).length,
+    4,
+  );
   assert.equal(mullKeepTone(55), 'high');
   assert.equal(mullKeepTone(45), 'low');
   assert.equal(mullKeepTone(50), 'mid');
@@ -609,7 +648,4 @@ test('奥秘候选排序 / 计数、手牌费用差、对手手牌久持阈值',
     '可能在前且保持原序，已排除沉底',
   );
   assert.deepEqual(secretPossibleCount(list), { possible: 2, total: 4 });
-  assert.equal(handCostDelta(2, 4), -2);
-  assert.equal(handCostDelta(5, 4), 1);
-  assert.equal(handCostDelta(4, undefined), 0);
 });

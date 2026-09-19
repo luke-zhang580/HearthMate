@@ -602,6 +602,9 @@ export class Tracker
       case 'turn':
         this.onTurn(ev);
         break;
+      case 'mulligan':
+        this.cs.game.duringMulligan = ev.active;
+        break;
       case 'gameOver':
         this.onGameOver(ev);
         break;

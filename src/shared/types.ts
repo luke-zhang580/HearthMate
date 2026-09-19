@@ -65,9 +65,9 @@ export interface DeckVM {
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
   mulliganHand?: CardLiteVM[];
-  /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION） */
+  /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION）；悬浮层不再展示 */
   hand?: OwnHandCardVM[];
-  /** 我方已盖下的奥秘（有 cardId）；对手隐藏奥秘走 secrets 助手 */
+  /** 我方已盖下的奥秘（有 cardId）；悬浮层不再展示。对手隐藏奥秘走 secrets 助手 */
   secrets?: CardLiteVM[];
   /**
    * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
@@ -282,6 +282,8 @@ export interface CardLiteVM {
   attack?: number;
   health?: number;
   mechanics?: string[];
+  /** 调度展示牌 ZONE_POSITION；贴牌舞台按此对齐，缺省则按费用排 */
+  pos?: number;
 }
 
 export interface DynamicRelatedVM {
@@ -817,6 +819,8 @@ export interface GameVM {
   oppThinkSec: number;
   /** 开局先后手：coin=后手，play=先手；调度窗口未看全手牌时缺省，不猜 */
   coinPlay?: 'coin' | 'play';
+  /** STEP=BEGIN_MULLIGAN 期间为 true；进入 MAIN_* 回合后清除 */
+  duringMulligan?: boolean;
   /**
    * 本局 pending 事件缓冲曾溢出丢最旧（P3-25，超长 catchup + 极晚 localPlayer）：
    * 回放后的对局视图可能不完整，渲染层应显示警示。
@@ -1047,7 +1051,7 @@ export interface OverlayRatioPos extends OverlayPos {
 }
 /** 以像素记忆位置的悬浮层设置键 */
 export type OverlayPixelPosKey =
-  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena';
+  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosMulligan';
 /** 以 0–1 屏幕比例记忆位置的悬浮层设置键（主播遮罩贴片） */
 export type OverlayRatioPosKey = 'overlayPosStreamerMask' | 'overlayPosStreamerMaskBg';
 
@@ -1098,6 +1102,8 @@ export interface AppSettings {
   overlayPosBg: OverlayPixelPos;
   /** 竞技场逐 pick 评分面板位置 */
   overlayPosArena: OverlayPixelPos;
+  /** 留牌助手贴牌舞台位置；{-1,-1} 表示用默认居中 */
+  overlayPosMulligan: OverlayPixelPos;
   /** 对手手牌标记条位置 */
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;

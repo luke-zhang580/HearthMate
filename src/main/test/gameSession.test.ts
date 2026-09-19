@@ -29,6 +29,7 @@ test('emptyConstructedSession：每次换新 Map，且含 pendingOverflowed', ()
   assert.equal('bgPoolSeen' in a, false);
   assert.equal('bgPoolCounted' in a, false);
   assert.ok(a.heroVitals instanceof Map);
+  assert.ok(a.heroEntityId instanceof Map);
   assert.ok(a.playHp instanceof Map);
   assert.ok(a.playTaunt instanceof Set);
   assert.ok(a.playStealth instanceof Set);

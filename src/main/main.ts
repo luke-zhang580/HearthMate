@@ -8,7 +8,6 @@ import { matchesShareDeckList } from './deckstring';
 import { LogWatcher, logIngestErrorText } from './hs/logWatcher';
 import { metaStatsOrNull, metaStatsSampleFlag } from './metaStats';
 import {
-  CONSTRUCTED_FORMAT,
   mergeBgHeroCloudStats,
   withMergedBgHeroCloud,
   cloudArchetypesRecord,
@@ -425,7 +424,7 @@ function buildState(): AppStateWire {
     }
     if (cloudConstructedSliceShouldAttach(appCtx.cloudConstructedLoaded)) {
       cloud.constructed = cloudConstructedView({
-        format: CONSTRUCTED_FORMAT,
+        format: appCtx.cloudConstructedFormat,
         rank: appCtx.settings.all.constructedRank,
         time: appCtx.settings.all.constructedTime,
         updatedAt: appCtx.cloudStatsUpdatedAt,

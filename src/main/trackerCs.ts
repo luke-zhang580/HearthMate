@@ -20,7 +20,8 @@ import { adoptHandBuffs, applyHandAttach, clearHandBuffs, detachEnchant } from '
 import { applyBaconSubsetTag } from '../shared/bgTribes.js';
 import {
   NON_BOARD_OCCUPANCY_TYPES,
-  QUEST_MECHANICS,
+  isHsSecretCard,
+  isHsSecretZoneQuest,
   type DeckEntry,
   type DeckIndex,
   type GraveKind,
@@ -158,6 +159,7 @@ export class CsOps {
       case 'gameMeta':
       case 'localPlayer':
       case 'turn':
+      case 'mulligan':
       case 'playerTeam':
       case 'playerName':
       case 'gameOver':
@@ -166,6 +168,9 @@ export class CsOps {
   }
 
   onZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    // 只抬升、不回落：localPlayer 迟到时会回放开局 zone，那些事件 duringMulligan=false，
+    // 若写回会把已由 STEP 事件打开的换牌窗盖掉。离开换牌只认 mulligan 事件。
+    if (ev.duringMulligan) this.cs.game.duringMulligan = true;
     const mine = ev.controller === this.cs.myPlayerId;
     // 移动前的控制者：换控+换区同块发生时与 controller 不同（如"洗进对手牌库"）
     const fromCtrl = ev.fromController ?? ev.controller;
@@ -768,19 +773,10 @@ export class CsOps {
         if (effect) effect.cardId = ev.cardId;
       }
     } else if (ev.zone === 'SECRET' && ev.cardId) {
-      const card = this.cardsDb.get(ev.cardId);
       const existing = this.cs.effects.get(ev.entityId);
       if (existing) existing.cardId = ev.cardId;
-      else if (card?.mechanics?.some((m) => QUEST_MECHANICS.has(m))) {
-        const cached = this.cs.questTagCache.get(ev.entityId);
-        this.cs.effects.set(ev.entityId, {
-          entityId: ev.entityId,
-          cardId: ev.cardId,
-          controller: ev.controller,
-          kind: 'quest',
-          progress: cached?.progress,
-          total: cached?.total,
-        });
+      if (existing?.kind === 'quest' || this.isQuestCard(ev.cardId)) {
+        this.rememberQuest(ev.entityId, ev.cardId, ev.controller);
       }
     }
     if (this.bg.bgMode && ev.zone === 'PLAY' && ev.cardId) {
@@ -1292,25 +1288,42 @@ export class CsOps {
   }
 
   /**
-   * 真·奥秘的**正向**判定：SPELL 且 mechanics 含 SECRET。
-   * 与 cards.ts 的奥秘池、hs/secrets.ts 的关联卡判定同一口径（那两处早就是这么认的）。
-   *
-   * 为什么必须正向判定：SECRET 分区里住的**不只有奥秘**——任务、任务线及其各个后续阶段
-   * （SW_450 / SW_450t / SW_450t2 …）、支线任务都在这儿。先前那版写的是「排除任务机制」，
-   * 依赖那些牌被标了 QUEST / QUESTLINE / SIDEQUEST；只要有一张没标（任务线的后续阶段
-   * 尤其常见），就会漏网变成「我方奥秘」——真机上「我方奥秘 · 寻求指引」就是这么来的。
-   *
-   * 分两档，避免「卡牌库缺一张就静默丢奥秘」：
-   *   · 查得到 → 必须是 SPELL + SECRET（任务线及其阶段在这一档被挡住）；
-   *   · 查不到（新系列 / 下载失败 / 未收录）→ 无从判断，按旧口径收下。
-   * 第二档不会让任务漏回来：真机上出问题的那张任务线是**查得到**的
-   * （面板上名字和费用都正常显示），所以它走的是第一档。
+   * 真·奥秘：SPELL + SECRET，且不是任务。查不到不当奥秘——
+   * 风暴城任务线阶段在 HSJSON 经常无 QUEST/SECRET，旧「缺卡就收下」会把「发现虚空碎片」收成我方奥秘。
    */
   private isSecretCard(cardId: string | undefined): boolean {
     if (!cardId) return false;
-    const card = this.cardsDb.get(cardId);
-    if (!card) return true;
-    return card.type === 'SPELL' && !!card.mechanics?.includes('SECRET');
+    return isHsSecretCard(this.cardsDb.getByAlias(cardId));
+  }
+
+  private isQuestCard(cardId: string | undefined): boolean {
+    if (!cardId) return false;
+    return isHsSecretZoneQuest(this.cardsDb.getByAlias(cardId));
+  }
+
+  /** 登记 SECRET 区任务，并清掉误收成奥秘的幽灵条目。 */
+  private rememberQuest(entityId: number, cardId: string | undefined, controller: number): void {
+    const cached = this.cs.questTagCache.get(entityId);
+    const existing = this.cs.effects.get(entityId);
+    if (existing?.kind === 'quest') {
+      if (cardId) existing.cardId = cardId;
+      if (controller > 0) existing.controller = controller;
+      if (cached?.progress != null) existing.progress = cached.progress;
+      if (cached?.total != null) existing.total = cached.total;
+    } else if (!existing && controller > 0) {
+      this.cs.effects.set(entityId, {
+        entityId,
+        cardId: cardId ?? '',
+        controller,
+        kind: 'quest',
+        progress: cached?.progress,
+        total: cached?.total,
+      });
+    }
+    this.cs.mySecretCards.delete(entityId);
+    this.cs.activeSecrets.delete(entityId);
+    this.cs.secretCreators.delete(entityId);
+    this.cs.oppKnownSecrets.delete(entityId);
   }
 
   /** 奥秘区跟踪：对手盖下隐藏奥秘 / 奥秘离区 */
@@ -1533,17 +1546,9 @@ export class CsOps {
       }
     }
 
-    // 入场：任务进入 SECRET（mechanics 含 QUEST / QUESTLINE / SIDEQUEST）
-    if (ev.to === 'SECRET' && card?.mechanics?.some((m) => QUEST_MECHANICS.has(m))) {
-      const cached = this.cs.questTagCache.get(ev.entityId);
-      this.cs.effects.set(ev.entityId, {
-        entityId: ev.entityId,
-        cardId: ev.cardId,
-        controller: ev.controller,
-        kind: 'quest',
-        progress: cached?.progress,
-        total: cached?.total,
-      });
+    // 入场：任务进入 SECRET（含 HSJSON 未标 QUESTLINE 的风暴城任务线阶段）
+    if (ev.to === 'SECRET' && this.isQuestCard(ev.cardId)) {
+      this.rememberQuest(ev.entityId, ev.cardId, ev.controller);
     }
   }
 
@@ -1554,12 +1559,7 @@ export class CsOps {
       if (ev.tag === 'QUEST_PROGRESS') cached.progress = ev.value;
       else cached.total = ev.value;
       this.cs.questTagCache.set(ev.entityId, cached);
-      const entry = this.cs.effects.get(ev.entityId);
-      if (entry?.kind === 'quest') {
-        if (cached.progress != null) entry.progress = cached.progress;
-        if (cached.total != null) entry.total = cached.total;
-        if (ev.cardId) entry.cardId = ev.cardId;
-      }
+      this.rememberQuest(ev.entityId, ev.cardId || undefined, ev.controller);
       return;
     }
     const entry = this.cs.effects.get(ev.entityId);
@@ -1582,6 +1582,15 @@ export class CsOps {
     if (!field) return;
     const pid = ev.controller;
     if (!pid) return;
+    // 手牌/牌库/墓地英雄牌不得盖掉场上英雄；缺 zone 时信解析器已按 HERO_ENTITY 过滤。
+    if (ev.zone && ev.zone !== 'PLAY') return;
+    const bound = this.cs.heroEntityId.get(pid);
+    if (bound != null && bound !== ev.entityId) {
+      this.cs.heroEntityId.set(pid, ev.entityId);
+      this.cs.heroVitals.set(pid, { damage: 0, armor: 0 });
+    } else if (bound == null) {
+      this.cs.heroEntityId.set(pid, ev.entityId);
+    }
     let v = this.cs.heroVitals.get(pid);
     if (!v) {
       v = { damage: 0, armor: 0 };

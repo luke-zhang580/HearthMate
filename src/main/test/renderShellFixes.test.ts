@@ -382,6 +382,31 @@ test('P2-30：舞台有拖动手柄、被穿透白名单放行，CSS 不再写 m
   assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.panel'));
 });
 
+test('留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringMulligan 收起', () => {
+  const css = readSrc('src/renderer/styles/overlay.css');
+  const start = css.indexOf('.mulligan-stage {');
+  const rule = css.slice(start, css.indexOf('}', start));
+  assert.ok(start >= 0, '缺少 .mulligan-stage');
+  assert.ok(!rule.includes('max-width'), '.mulligan-stage 仍有 max-width');
+  assert.ok(!rule.includes('transform:'), '.mulligan-stage 仍靠 transform 居中');
+  assert.ok(rule.includes('pointer-events: none;'), '舞台必须继续穿透游戏点击');
+  assert.match(css, /\.mulligan-stage \.mulligan-handle \{[^}]*pointer-events: auto;/);
+  assert.match(css, /\.mulligan-options \{[^}]*top: 16vh;/);
+
+  const html = readSrc('src/renderer/overlay.html');
+  assert.match(html, /id="mulligan-handle"/);
+  assert.match(html, /id="mulligan-options"/);
+  const overlay = readSrc('src/renderer/src/overlay.ts');
+  assert.match(overlay, /bindDrag\(mulliganStage, 'overlayPosMulligan', mullHandle\)/);
+  const mull = readSrc('src/renderer/src/overlayConstructed/mulligan.ts');
+  assert.match(mull, /arenaDraftStageRect\(innerWidth, innerHeight\)/);
+  assert.match(mull, /arenaDraftStagePos\(saved, rect, innerWidth, innerHeight\)/);
+  assert.match(mull, /mulliganSectionVisible\(/);
+  assert.match(mull, /duringMulligan/);
+
+  assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.mulligan-handle'));
+});
+
 /* ───────────────────────── P2-32：费用段 top-deck 概率口径 ───────────────────── */
 
 /* ───────────────────────── P2-34：跟屏探测节流与退避 ───────────────────────── */

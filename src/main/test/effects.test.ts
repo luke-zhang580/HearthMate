@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as os from 'node:os';
+import * as path from 'node:path';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
+import { isHsSecretCard, isHsSecretZoneQuest } from '../trackerModel';
 import { Tracker } from '../tracker';
 import { fullEntity, gameHeader, mulliganToTurn1, P, rankedGameInfo } from './fixtures/powerLog';
 
@@ -47,6 +50,24 @@ function makeTracker(): Tracker {
     },
     // 任务线的后续阶段：**没有任何机制标记** —— 正是它让「排除任务机制」那版漏网
     { id: 'SW_450t2', dbfId: 3005, name: '寻求指引（第二阶段）', cost: 1, type: 'SPELL' },
+    // 真机 HSJSON：风暴城牧师任务线不标 QUESTLINE；第二阶段只有 DISCOVER
+    {
+      id: 'SW_433',
+      dbfId: 64349,
+      name: '寻求指引',
+      cost: 1,
+      type: 'SPELL',
+      rarity: 'LEGENDARY',
+    },
+    {
+      id: 'SW_433t',
+      dbfId: 64350,
+      name: '发现虚空碎片',
+      cost: 1,
+      type: 'SPELL',
+      rarity: 'LEGENDARY',
+      mechanics: ['DISCOVER'],
+    },
     // 真·奥秘：SPELL + SECRET
     {
       id: 'EX1_287',
@@ -242,11 +263,63 @@ test('SECRET 区住着任务与奥秘两类牌：只有真·奥秘能进「我�
   assert.ok(!ids.includes('SW_450t2'), '无机制标记的任务线阶段被登记成了我方奥秘');
 });
 
-test('卡牌库查不到的牌仍按旧口径收进「我方奥秘」—— 不能因为缺一张就静默丢', () => {
-  // 新系列刚上线 / 卡牌库下载失败时，cardsDb 里可能没有这张牌。
-  // 那种情况下无从判断它是不是奥秘，宁可多显示一条，也不要让用户的奥秘凭空消失。
+test('卡牌库查不到的 SECRET 区牌不得再按奥秘收下', () => {
+  // 旧口径「缺一张就收下」会把未收录的任务线阶段收成「我方奥秘」；真机发现虚空碎片就是这样冒出来的。
   const tracker = makeTracker();
-  tracker.feedPower([...fixtureHeader(), ...playToSecret(60, '未收录的奥秘', 'NEW_999')], false);
+  tracker.feedPower([...fixtureHeader(), ...playToSecret(60, '未收录的牌', 'NEW_999')], false);
   const ids = (tracker.deckVM()?.secrets ?? []).map((s) => s.cardId);
-  assert.ok(ids.includes('NEW_999'), '卡牌库查不到的牌被丢掉了');
+  assert.ok(!ids.includes('NEW_999'), '查不到的牌不该再进我方奥秘');
+});
+
+test('HSJSON 不标 QUESTLINE 的风暴城任务线：不当奥秘，进 effects 任务', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(61, 'SW_433t', 'HAND', 1, 'SPELL'),
+      ...playToSecret(61, '发现虚空碎片', 'SW_433t'),
+      P(
+        'TAG_CHANGE Entity=[entityName=发现虚空碎片 id=61 zone=SECRET zonePos=0 cardId=SW_433t player=1] tag=QUEST_PROGRESS_TOTAL value=2 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=发现虚空碎片 id=61 zone=SECRET zonePos=0 cardId=SW_433t player=1] tag=QUEST_PROGRESS value=1 ',
+      ),
+    ],
+    false,
+  );
+  const secretIds = (tracker.deckVM()?.secrets ?? []).map((s) => s.cardId);
+  assert.ok(!secretIds.includes('SW_433t'), '发现虚空碎片被登记成了我方奥秘');
+  const quest = tracker.effectsVM()?.mine.find((e) => e.kind === 'quest' && e.cardId === 'SW_433t');
+  assert.ok(quest, '发现虚空碎片应记为任务');
+  assert.equal(quest!.progress, 1);
+  assert.equal(quest!.total, 2);
+});
+
+test('isHsSecretCard / isHsSecretZoneQuest：查不到不当奥秘，风暴城任务线当任务', () => {
+  assert.equal(isHsSecretCard(undefined), false);
+  assert.equal(isHsSecretCard({ type: 'SPELL', mechanics: ['SECRET'] }), true);
+  assert.equal(isHsSecretCard({ type: 'SPELL', mechanics: ['QUESTLINE', 'SECRET'] }), false);
+  assert.equal(isHsSecretZoneQuest({ type: 'SPELL', mechanics: ['QUEST'] }), true);
+  assert.equal(
+    isHsSecretZoneQuest({ type: 'SPELL', rarity: 'LEGENDARY', mechanics: ['DISCOVER'] }),
+    true,
+  );
+  assert.equal(
+    isHsSecretZoneQuest({ type: 'SPELL', rarity: 'LEGENDARY', mechanics: ['SECRET'] }),
+    false,
+  );
+  assert.equal(isHsSecretZoneQuest({ type: 'SPELL', mechanics: ['DISCOVER'] }), false);
+});
+
+test('悬浮层不得再渲染我方奥秘区块', () => {
+  const root = path.resolve(__dirname, '../../..');
+  const deck = fs.readFileSync(
+    path.join(root, 'src/renderer/src/overlayConstructed/deck.ts'),
+    'utf8',
+  );
+  const hud = fs.readFileSync(path.join(root, 'src/renderer/src/overlayHud.ts'), 'utf8');
+  const overlay = fs.readFileSync(path.join(root, 'src/renderer/src/overlay.ts'), 'utf8');
+  assert.doesNotMatch(deck, /mySecretsSection/, '卡组面板又挂上了我方奥秘');
+  assert.doesNotMatch(hud, /function mySecretsSection/, 'HUD 又实现了我方奥秘区块');
+  assert.doesNotMatch(overlay, /mySecretsSection/, 'overlay 宿主又暴露了我方奥秘');
 });

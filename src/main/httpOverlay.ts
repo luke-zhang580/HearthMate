@@ -36,7 +36,7 @@ export function deckToOverlayJson(
     cards: readonly { name: string; cost: number; remaining: number }[];
     sideboards: readonly {
       ownerName: string;
-      cards: readonly { name: string; initial: number }[];
+      cards: readonly { name: string; remaining?: number; initial?: number }[];
     }[];
   } | null,
 ): OverlayDeckJson | null {
@@ -47,7 +47,7 @@ export function deckToOverlayJson(
     cards: deck.cards.map((c) => ({ name: c.name, cost: c.cost, remaining: c.remaining })),
     sideboards: deck.sideboards.map((sb) => ({
       owner: sb.ownerName,
-      cards: sb.cards.map((c) => ({ name: c.name, count: c.initial })),
+      cards: sb.cards.map((c) => ({ name: c.name, count: c.remaining ?? c.initial ?? 0 })),
     })),
   };
 }

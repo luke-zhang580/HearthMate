@@ -1,18 +1,11 @@
 /**
- * 悬浮层 HUD：奥秘/墓地/手牌/计数器/主播遮罩。
+ * 悬浮层 HUD：奥秘/墓地/计数器/主播遮罩。
  */
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
 import type { CardRowOpts } from './shared/cardRow.js';
-import {
-  metaOf,
-  metaNum,
-  metaSampleSuffix,
-  metaSourceOf,
-  turnTimerTone,
-  turnProgressPct,
-} from './overlayMath.js';
+import { metaOf, turnTimerTone, turnProgressPct } from './overlayMath.js';
 import { formatMmSs } from '../../shared/format.js';
 import {
   BOARD_MARK_I18N,
@@ -34,15 +27,11 @@ import {
   fatigueNextDamage,
   gravePoolBadgeVisible,
   graveTotalCount,
-  handCostDelta,
   heroPowerAutoVisible,
   manaCrystalLine,
   maskTilePixel,
   maskTileRatio,
   menagerieAutoVisible,
-  mullKeepAdviceTrusted,
-  mullKeepTone as mullKeepToneOf,
-  mulliganSectionVisible,
   nagaGiantCost,
   nextJadeSize,
   overloadLabel,
@@ -63,7 +52,6 @@ import {
   TURN_BUDGET_SEC,
   type CounterBadgeItem,
   type TurnTimerTone,
-  gameRound,
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
 import { setTip, setTipKv } from './ui/tip.js';
@@ -511,196 +499,6 @@ export function patchHeroHp(): void {
     mana: g?.oppMana,
     manaMax: g?.oppManaMax ?? liveState()?.counters?.oppMaxResources,
   });
-}
-
-export function mySecretsSection(): HTMLElement | null {
-  const list = liveState()?.deck?.secrets;
-  if (!list?.length) return null;
-  const wrap = document.createElement('div');
-  wrap.className = 'hand-block';
-  const head = document.createElement('div');
-  head.className = 'sep mull-head';
-  head.textContent = t('overlay.mySecrets');
-  wrap.append(head);
-  for (const c of list) {
-    wrap.append(ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId }));
-  }
-  return wrap;
-}
-
-export function currentHandSection(): HTMLElement | null {
-  if (!liveState()?.game.inGame || liveState()!.game.turn <= 1) return null;
-  const hand = liveState()!.deck?.hand;
-  if (!hand?.length) return null;
-  const wrap = document.createElement('div');
-  wrap.className = 'hand-block own-hand-block';
-  const head = document.createElement('div');
-  head.className = 'sep mull-head own-hand-head';
-  const label = document.createElement('span');
-  label.className = 'sep-label';
-  label.textContent = `${t('overlay.hand')} ×${hand.length}`;
-  head.append(label);
-  const gainedN = hand.filter((c) => c.gained || c.creatorCardId).length;
-  if (gainedN > 0) {
-    const cnt = document.createElement('span');
-    cnt.className = 'sep-count gained';
-    cnt.append(icon('i-sparkle'));
-    const n = document.createElement('span');
-    n.textContent = String(gainedN);
-    cnt.append(n);
-    head.append(cnt);
-  }
-  setTip(head, t('overlay.handLegend'));
-  wrap.append(head);
-  for (const c of hand) {
-    const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
-    row.classList.add('own-hand-row');
-    const tips: string[] = [];
-    // 负=减费 / 正=加费（单源：shared/overlay.handCostDelta）
-    const base = c.baseCost ?? c.cost;
-    const delta = handCostDelta(c.cost, base);
-    if (delta < 0) {
-      row.classList.add('cost-down');
-      tips.push(
-        fmt('overlay.handCostDown', { n: -delta }),
-        fmt('overlay.handBaseCost', { n: base }),
-      );
-    } else if (delta > 0) {
-      row.classList.add('cost-up');
-      tips.push(fmt('overlay.handCostUp', { n: delta }), fmt('overlay.handBaseCost', { n: base }));
-    }
-    const marks = document.createElement('span');
-    // 与顶部 #hand-marks 弧形容器同名异义：改为 own-hand-marks（O-18）
-    marks.className = 'own-hand-marks';
-    /** 标记一律「图标 [+ 数字]」，不用 ✦ / ⏳ 等字符（§0.1 #4） */
-    const mark = (cls: string, iconId: string, tip: string, num?: number) => {
-      const m = document.createElement('span');
-      m.className = `hand-mark ${cls}`;
-      m.append(icon(iconId));
-      if (num != null) {
-        const n = document.createElement('span');
-        n.textContent = String(num);
-        m.append(n);
-      }
-      setTip(m, tip);
-      marks.append(m);
-    };
-    if (c.gained || c.creatorCardId) {
-      row.classList.add('gained');
-      const tip = c.creatorName
-        ? fmt('overlay.createdBy', { name: c.creatorName })
-        : t('overlay.handGained');
-      mark('gained', 'i-sparkle', tip);
-      tips.push(tip);
-    }
-    // NUM_TURNS_IN_HAND 与 TURN tag 同单位（双方各计一步），而界面上的「回合 N」是
-    // 双方各走一次算一轮 —— 不换算就会出现「回合 5 / 在手 10 回合」这种同屏两套单位。
-    // 阈值同步折半：原来的 held >= 3 恰好等价于 heldRounds >= 2。
-    const heldRounds = gameRound(c.turnsInHand ?? 0);
-    if (heldRounds >= 2) {
-      const tip = fmt('overlay.turnsInHand', { n: heldRounds });
-      mark('held', 'i-hourglass', tip, heldRounds);
-      tips.push(tip);
-    }
-    if (c.forged) {
-      mark('forged', 'i-forge', t('overlay.forged'));
-      tips.push(t('overlay.forged'));
-    }
-    if (marks.childElementCount) {
-      const cnt = row.querySelector('.cnt');
-      if (cnt) row.insertBefore(marks, cnt);
-      else row.append(marks);
-    }
-    if (tips.length) setTip(row, tips.join(' · '));
-    wrap.append(row);
-  }
-  return wrap;
-}
-
-/** 调度助手：对局中 turn≤1 且有我方手牌时，列在卡组面板顶部 */
-export function mulliganSection(): HTMLElement | null {
-  if (!liveState()) return null;
-  const hand = liveState()!.deck?.mulliganHand;
-  if (
-    !mulliganSectionVisible(liveState()!.game.inGame, liveState()!.game.turn, hand?.length ?? 0)
-  ) {
-    return null;
-  }
-  if (!hand?.length) return null;
-
-  const wrap = document.createElement('div');
-  wrap.className = 'mull-block';
-  const head = document.createElement('div');
-  head.className = 'sep mull-head';
-  head.textContent = t('overlay.mullTitle');
-  wrap.append(head);
-
-  for (const c of hand) {
-    const meta = metaOf(c.cardId);
-    const keepSource = metaSourceOf(c.cardId, 'mullKeep');
-    let mullKeepBadge: string | undefined;
-    let mullKeepTitle: string | undefined;
-    let mullKeepTone: 'high' | 'mid' | 'low' | undefined;
-    let advKey = 'overlay.mullNoData';
-    let advCls = 'mull-adv-none';
-    if (meta?.mullKeep != null) {
-      const k = meta.mullKeep;
-      mullKeepBadge = `${metaNum(k)}%`;
-      mullKeepTitle =
-        fmt('meta.keep', {
-          mullKeep: metaNum(k),
-          mullWr: meta.mullWr != null ? metaNum(meta.mullWr) : '—',
-        }) +
-        metaSampleSuffix(keepSource) +
-        (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
-      const trusted = mullKeepAdviceTrusted({
-        sample: !!liveState()!.metaStatsSample,
-        cloudAggregate: keepSource === 'cloud' && !!liveState()!.cloud?.constructed?.aggregate,
-        reliable: meta.mullKeepReliable,
-        n: meta.mullKeepN,
-      });
-      if (!trusted) {
-        // 演示、跨原型聚合、无样本口径或低样本数据：只展示数值，不伪装成可信建议。
-        mullKeepTone = 'mid';
-        advKey = liveState()!.metaStatsSample
-          ? 'overlay.mullSample'
-          : meta.mullKeepReliable !== true || !meta.mullKeepN
-            ? 'overlay.mullLowSample'
-            : 'overlay.mullAggregate';
-        advCls = 'mull-adv-none';
-      } else {
-        mullKeepTone = mullKeepToneOf(k); // 不是 arenaOfferWrTone
-        if (mullKeepTone === 'high') {
-          advKey = 'overlay.mullAdvKeep';
-          advCls = 'mull-adv-keep';
-        } else if (mullKeepTone === 'low') {
-          advKey = 'overlay.mullAdvSwap';
-          advCls = 'mull-adv-swap';
-        } else {
-          advKey = 'overlay.mullAdvMid';
-          advCls = 'mull-adv-mid';
-        }
-      }
-    }
-    const row = ui.mkRow({
-      cost: c.cost,
-      name: c.name,
-      right: '',
-      cardId: c.cardId,
-      mullKeepBadge,
-      mullKeepTitle,
-      mullKeepTone,
-    });
-    row.classList.add('mull-row');
-    // 悬停整行给出留牌率/留牌胜率；无数据时不设 title，避免空提示
-    if (mullKeepTitle) setTip(row, mullKeepTitle);
-    const adv = document.createElement('div');
-    adv.className = `mull-adv ${advCls}`;
-    adv.textContent = t(advKey);
-    row.append(adv);
-    wrap.append(row);
-  }
-  return wrap;
 }
 
 /** 墓地机制池徽章 / 子列表规格：键表来自 shared GRAVE_POOL_KEYS（单源，O-18） */

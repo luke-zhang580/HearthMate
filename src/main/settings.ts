@@ -70,6 +70,7 @@ export function defaultSettings(osLocale: string): AppSettings {
     overlayPosOpp: { x: -1, y: -1 },
     overlayPosBg: { x: -1, y: -1 },
     overlayPosArena: { x: -1, y: -1 },
+    overlayPosMulligan: { x: -1, y: -1 },
     overlaySizeDeck: { w: 280, h: -1 },
     overlaySizeOpp: { w: 280, h: -1 },
     notifyTurnFlash: true,

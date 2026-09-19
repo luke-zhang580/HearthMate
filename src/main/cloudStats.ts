@@ -28,6 +28,9 @@ import {
   parseConstructedArchetypes,
   parseConstructedCardStats,
   pickConstructedSliceRows,
+  mergeConstructedSliceFallback,
+  selectConstructedArchetypesToLoad,
+  constructedCacheSliceKey,
   payloadSourceUpdatedAt,
   earliestSourceUpdatedAt,
   isValidBgHeroPayload,
@@ -85,7 +88,10 @@ export {
   mergeBgHeroCloudStats,
   withMergedBgHeroCloud,
   constructedDeckCardIds,
+  constructedCloudFormat,
+  constructedCacheSliceKey,
   buildConstructedRefreshKey,
+  mergeConstructedSliceFallback,
   cloudArchetypesRecord,
   cloudStateShouldAttach,
   cloudConstructedSliceShouldAttach,
@@ -94,6 +100,7 @@ export {
   resolveArenaCloudSlice,
   cloudConstructedView,
   pickConstructedSliceRows,
+  selectConstructedArchetypesToLoad,
   parseConstructedCardStats,
   payloadSourceUpdatedAt,
   earliestSourceUpdatedAt,
@@ -296,6 +303,8 @@ export class CloudStatsService {
     this.slice = {
       constructedRank: next.constructedRank ?? this.slice.constructedRank,
       constructedTime: next.constructedTime ?? this.slice.constructedTime,
+      constructedFormat:
+        next.constructedFormat ?? this.slice.constructedFormat ?? CONSTRUCTED_FORMAT,
       bgMmrSlice: next.bgMmrSlice ?? this.slice.bgMmrSlice,
       bgTimeSlice: next.bgTimeSlice ?? this.slice.bgTimeSlice,
       arenaTimeSlice: next.arenaTimeSlice ?? this.slice.arenaTimeSlice ?? ARENA_TIME_SLICE,
@@ -398,7 +407,8 @@ export class CloudStatsService {
    */
   private currentSliceCacheKeys(): string[] {
     const time = this.slice.arenaTimeSlice ?? ARENA_TIME_SLICE;
-    const { bgMmrSlice, bgTimeSlice, constructedRank, constructedTime } = this.slice;
+    const { bgMmrSlice, bgTimeSlice } = this.slice;
+    const constructedSlice = this.constructedCacheSlice();
     return [
       'arena-meta-patch',
       `bg-hero-stats-${bgMmrSlice}-${bgTimeSlice}`,
@@ -409,9 +419,21 @@ export class CloudStatsService {
       `arena-classes-arena-${time}`,
       `arena-classes-arena-underground-${time}`,
       'arena-discover-latest',
-      `constructed-archetypes-${constructedRank}-${constructedTime}`,
-      `constructed-cards-agg-${constructedRank}-${constructedTime}`,
+      `constructed-archetypes-${constructedSlice}`,
+      `constructed-cards-agg-${constructedSlice}`,
     ];
+  }
+
+  private constructedFormat(): string {
+    return this.slice.constructedFormat === 'wild' ? 'wild' : CONSTRUCTED_FORMAT;
+  }
+
+  private constructedCacheSlice(): string {
+    return constructedCacheSliceKey(
+      this.constructedFormat(),
+      this.slice.constructedRank,
+      this.slice.constructedTime,
+    );
   }
 
   /**
@@ -821,18 +843,18 @@ export class CloudStatsService {
   }
 
   /**
-   * 标准构筑原型胜率（CONSTRUCTED_FORMAT/RANK/TIME，与 getConstructedCardStats 同切片）。
-   * URL: /api/constructed/stats/archetypes/standard/legend-diamond/last-patch/overview-from-hourly.gz.json
+   * 构筑原型胜率（当前 format/RANK/TIME，与 getConstructedCardStats 同切片）。
+   * URL: /api/constructed/stats/archetypes/{format}/legend-diamond/last-patch/overview-from-hourly.gz.json
    */
   async constructedArchetypes(): Promise<Map<string, ConstructedArchetypeCloudStat> | null> {
     if (!this.enabled) return null;
     const url = this.endpointUrl('constructedOverviewPath', {
-      format: CONSTRUCTED_FORMAT,
+      format: this.constructedFormat(),
       rank: this.slice.constructedRank,
       time: this.slice.constructedTime,
     });
     const json = await this.loadRaw(
-      `constructed-archetypes-${this.slice.constructedRank}-${this.slice.constructedTime}`,
+      `constructed-archetypes-${this.constructedCacheSlice()}`,
       url,
       isValidConstructedOverviewPayload,
       'constructedOverview',
@@ -844,7 +866,7 @@ export class CloudStatsService {
 
   /**
    * 构筑卡牌 meta（可选增强）：拉取原型概览 + 场次最多的若干原型明细，加权合并 cardsData。
-   * 概览与明细均取 CONSTRUCTED_FORMAT/RANK/TIME 同一切片（与 constructedArchetypes 一致，
+   * 概览与明细均取当前 format/RANK/TIME 同一切片（与 constructedArchetypes 一致，
    * 概览还复用同一缓存键避免重复拉取）。结构不可用时返回 null。
    */
   /** 并发抓取前 N 个原型的卡牌明细；抓不到或形状不对的原型丢弃（覆盖率由调用方判定）。 */
@@ -854,13 +876,13 @@ export class CloudStatsService {
     const loadedDetails = await Promise.all(
       top.map(async (a) => {
         const url = this.endpointUrl('constructedArchetypePath', {
-          format: CONSTRUCTED_FORMAT,
+          format: this.constructedFormat(),
           rank: this.slice.constructedRank,
           time: this.slice.constructedTime,
           id: String(a.id),
         });
         const loaded = await this.loadRawResult(
-          `constructed-archetype-${this.slice.constructedRank}-${this.slice.constructedTime}-${a.id}`,
+          `constructed-archetype-${this.constructedCacheSlice()}-${a.id}`,
           url,
           isValidConstructedDetailPayload,
           'constructedDetail',
@@ -901,14 +923,17 @@ export class CloudStatsService {
       timestamps?: { sourceUpdatedAt?: number; fetchedAt?: number },
     ) => void,
     slice?: ConstructedMulliganSlice,
+    heroClass?: string,
   ): Promise<Record<string, ConstructedCardCloudStat> | null> {
     if (!this.enabled) return null;
     const key = [
+      this.constructedFormat(),
       this.slice.constructedRank,
       this.slice.constructedTime,
       [...preferredCardIds].sort().join(','),
       slice?.coinPlay ?? '',
       slice?.opponentClass ?? '',
+      heroClass ?? '',
     ].join('\0');
     // P2-7：去重判断必须**先于**抬代际与清实例字段。反过来的话，被去重的第二个调用
     // 会把代际抬到 N+1，让正在跑的那一轮 current() 恒 false——commit()/select() 于是
@@ -949,6 +974,7 @@ export class CloudStatsService {
       preferredCardIds,
       notify,
       slice,
+      heroClass,
     );
     entry.promise = pending;
     this.constructedInflight.set(key, entry);
@@ -969,6 +995,7 @@ export class CloudStatsService {
         ) => void)
       | undefined,
     slice: ConstructedMulliganSlice | undefined,
+    heroClass?: string,
   ): Promise<Record<string, ConstructedCardCloudStat> | null> {
     const current = (): boolean => generation === this.constructedGeneration;
     // 过期代际只返回结果、不写实例字段
@@ -994,7 +1021,7 @@ export class CloudStatsService {
     const preferred = new Set(
       preferredCardIds.map((id) => stripSetPrefix(String(id))).filter(Boolean),
     );
-    const aggKey = `constructed-cards-agg-${this.slice.constructedRank}-${this.slice.constructedTime}`;
+    const aggKey = `constructed-cards-agg-${this.constructedCacheSlice()}`;
     const aggregateEnvelope = await this.readEnvelope<unknown>(aggKey);
     const { stats: staleAggregate, sourceUpdatedAt: aggregateSourceUpdatedAt } =
       decodeConstructedAggregate(aggregateEnvelope?.data);
@@ -1030,12 +1057,12 @@ export class CloudStatsService {
     }
 
     const overviewUrl = this.endpointUrl('constructedOverviewPath', {
-      format: CONSTRUCTED_FORMAT,
+      format: this.constructedFormat(),
       rank: this.slice.constructedRank,
       time: this.slice.constructedTime,
     });
     const overviewResult = await this.loadRawResult(
-      `constructed-archetypes-${this.slice.constructedRank}-${this.slice.constructedTime}`,
+      `constructed-archetypes-${this.constructedCacheSlice()}`,
       overviewUrl,
       isValidConstructedOverviewPayload,
       'constructedOverview',
@@ -1045,20 +1072,17 @@ export class CloudStatsService {
     const list = (overview as { archetypeStats?: unknown }).archetypeStats;
     if (!Array.isArray(list) || list.length === 0) return fallbackToAggregate();
 
-    const top = [...list]
-      .filter(
-        (a): a is { id: number; name?: string; totalGames?: number } =>
-          !!a && typeof (a as { id?: unknown }).id === 'number',
-      )
-      .sort((a, b) => (b.totalGames ?? 0) - (a.totalGames ?? 0))
-      .slice(0, 12);
+    const loadPlan = selectConstructedArchetypesToLoad(list, heroClass);
+    const top = loadPlan.hot;
     if (top.length === 0) return fallbackToAggregate();
+    const hotIds = new Set(top.map((a) => a.id));
 
-    const details = await this.loadConstructedArchetypeDetails(top);
-    const coverage = details.length / top.length;
+    const details = await this.loadConstructedArchetypeDetails(loadPlan.all);
+    const hotDetails = details.filter((item) => hotIds.has(item.id));
+    const coverage = hotDetails.length / top.length;
     // 早退判断先做：覆盖率不足时下面两个时间戳的归并是白算的（D-34）
     if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) return fallbackToAggregate();
-    const freshCoverage = details.filter((item) => item.fresh).length / top.length;
+    const freshCoverage = hotDetails.filter((item) => item.fresh).length / top.length;
     const fetchedAt = Math.min(overviewResult.fetchedAt, ...details.map((item) => item.fetchedAt));
     const sourceUpdatedAt = earliestSourceUpdatedAt(
       overviewResult.sourceUpdatedAt,
@@ -1084,6 +1108,14 @@ export class CloudStatsService {
         ) {
           selectedMap = parseConstructedCardStats([selected.detail.rows]);
           applied = {};
+        } else if (
+          isValidConstructedCardMap(selectedMap) &&
+          (applied.coinPlay || applied.opponentClass)
+        ) {
+          const unslicedMap = parseConstructedCardStats([selected.detail.rows]);
+          if (isValidConstructedCardMap(unslicedMap)) {
+            selectedMap = mergeConstructedSliceFallback(selectedMap, unslicedMap);
+          }
         }
         if (selected.detail.fresh && isValidConstructedCardMap(selectedMap)) {
           localUpdatedAt = selected.detail.fetchedAt;
@@ -1106,8 +1138,20 @@ export class CloudStatsService {
           return selectedMap;
         }
       }
+      // 未命中单一原型：用热门+本职业明细合并供留牌查询，不得写入跨职业聚合缓存。
+      const combined = parseConstructedCardStats(details.map((item) => item.rows));
+      if (isValidConstructedCardMap(combined)) {
+        localUpdatedAt = fetchedAt;
+        localSourceUpdatedAt = sourceUpdatedAt;
+        commit({
+          constructedUpdatedAt: fetchedAt,
+          constructedSourceUpdatedAt: sourceUpdatedAt,
+        });
+        select({ aggregate: true });
+        return combined;
+      }
     }
-    const map = parseConstructedCardStats(details.map((item) => item.rows));
+    const map = parseConstructedCardStats(hotDetails.map((item) => item.rows));
     if (!isValidConstructedCardMap(map)) return fallbackToAggregate();
     // stale 明细可用于只读回落，但不得把旧数据重新盖章成“刚更新”的聚合缓存。
     if (!overviewResult?.fresh || freshCoverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) {

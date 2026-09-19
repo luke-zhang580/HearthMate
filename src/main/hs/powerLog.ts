@@ -16,6 +16,7 @@ export type PowerEvent =
     }
   | { type: 'localPlayer'; playerId: number; name?: string }
   | { type: 'turn'; turn: number; currentPlayerId: number }
+  | { type: 'mulligan'; active: boolean }
   | {
       type: 'zone';
       entityId: number;
@@ -142,6 +143,8 @@ export type PowerEvent =
       tag: string;
       value: number;
       cardType?: string;
+      /** 实体当前 ZONE；构筑英雄血甲只认 PLAY */
+      zone?: string;
     }
   | {
       /** 战棋 Duo：玩家实体的 TEAM_ID（同队同值），tracker 用于队友识别 */
@@ -311,6 +314,8 @@ export class PowerLogParser {
   /** 定义块内 CARDTYPE 改变了 HAND/DECK 计数槽；收尾统一发布一次。 */
   private pendingCountDirty = false;
   private heroWanted = new Map<number, number>(); // heroEntityId -> playerId
+  /** 当前 HERO_ENTITY：playerId → heroEntityId。旧英雄仍留在 heroWanted 以免被回收。 */
+  private currentHeroByPid = new Map<number, number>();
   private heroEmitted = new Set<number>(); // playerId
   private localPlayerId = 0;
   private mulliganPhase = false;
@@ -1087,11 +1092,15 @@ export class PowerLogParser {
         break;
       }
       case 'STEP':
-        if (value === 'BEGIN_MULLIGAN') {
-          this.setupPhase = false;
-          this.mulliganPhase = true;
-        } else if (this.mulliganPhase && value !== 'BEGIN_MULLIGAN') {
-          this.mulliganPhase = false;
+        if (value === 'BEGIN_MULLIGAN') this.setupPhase = false;
+        if (e.id === this.gameEntityId) {
+          if (value === 'BEGIN_MULLIGAN' && !this.mulliganPhase) {
+            this.mulliganPhase = true;
+            this.dispatch({ type: 'mulligan', active: true });
+          } else if (this.mulliganPhase && value !== 'BEGIN_MULLIGAN') {
+            this.mulliganPhase = false;
+            this.dispatch({ type: 'mulligan', active: false });
+          }
         }
         if (this.setupPhase && (value === 'MAIN_READY' || value === 'MAIN_ACTION')) {
           this.setupPhase = false;
@@ -1114,7 +1123,12 @@ export class PowerLogParser {
         const pid = this.playerIdOfEntity(e.id);
         if (pid) {
           const heroEid = parseInt(value, 10);
-          this.heroWanted.set(heroEid, pid);
+          if (heroEid) {
+            this.heroWanted.set(heroEid, pid);
+            this.currentHeroByPid.set(pid, heroEid);
+          } else {
+            this.currentHeroByPid.delete(pid);
+          }
           const hero = this.entities.get(heroEid);
           if (hero?.cardId) this.emitHero(pid, hero.cardId);
         }
@@ -1313,6 +1327,7 @@ export class PowerLogParser {
   }
 
   private emitEntityTag(e: HsEntity, tag: string, value: string): void {
+    const zone = e.tags.get('ZONE');
     this.dispatch({
       type: 'entityTag',
       entityId: e.id,
@@ -1321,7 +1336,19 @@ export class PowerLogParser {
       tag,
       value: parseInt(value, 10) || 0,
       cardType: e.tags.get('CARDTYPE') || undefined,
+      ...(zone ? { zone } : {}),
     });
+  }
+
+  /**
+   * 构筑当前英雄：有 HERO_ENTITY 时只认该实体；尚未绑定时只认 PLAY 区，
+   * 避免手牌/牌库/SETASIDE 英雄牌的印刷 HEALTH/ARMOR 盖掉场上英雄。
+   */
+  private isConstructedCurrentHero(e: HsEntity): boolean {
+    const pid = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
+    const current = pid ? this.currentHeroByPid.get(pid) : undefined;
+    if (current != null) return current === e.id;
+    return (e.tags.get('ZONE') ?? '') === 'PLAY';
   }
 
   /** 按实体最终身份/区域过滤并发出战斗标签。 */
@@ -1331,14 +1358,15 @@ export class PowerLogParser {
     const isMinion = cardType === 'MINION';
     const bg = isBattlegroundsType(this.meta.gameType);
 
-    // HEALTH/ARMOR/DAMAGE：英雄始终发出；战棋下随从也发出（战斗快照需要）；
-    // 构筑武器 DAMAGE 用于耐久展示；构筑 PLAY 随从 HEALTH/DAMAGE 用于场面攻血。
+    // HEALTH/ARMOR/DAMAGE：战棋英雄始终发出；构筑只发当前在场英雄（HERO_ENTITY / PLAY）。
+    // 战棋随从也发出（战斗快照需要）；构筑武器 DAMAGE 用于耐久；构筑 PLAY 随从用于场面攻血。
     const zone = e.tags.get('ZONE') ?? '';
     const constructedPlayMinion = !bg && isMinion && zone === 'PLAY';
     if (tag === 'HEALTH' || tag === 'ARMOR' || tag === 'DAMAGE') {
       const isWeapon = cardType === 'WEAPON';
-      if (
-        !isHero &&
+      if (isHero) {
+        if (!bg && !this.isConstructedCurrentHero(e)) return;
+      } else if (
         !(bg && isMinion && tag !== 'ARMOR') &&
         !(tag === 'DAMAGE' && isWeapon) &&
         !(constructedPlayMinion && tag !== 'ARMOR')
@@ -1810,6 +1838,7 @@ export class PowerLogParser {
     this.pendingCombatTags.clear();
     this.pendingCountDirty = false;
     this.heroWanted.clear();
+    this.currentHeroByPid.clear();
     this.heroEmitted.clear();
     this.localPlayerId = 0;
     this.mulliganPhase = false;

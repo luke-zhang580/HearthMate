@@ -163,6 +163,15 @@ export function replayDeckHistory(
   return 'fallback';
 }
 
+/**
+ * 备牌区剩余：按本局已打出张数扣减。
+ * 同名卡若也在主卡组，只把「超出主卡组已用」的打出算作备牌消耗，避免主卡组抽打误扣备牌。
+ */
+export function sideboardRemaining(initial: number, played: number, mainUsed = 0): number {
+  const extra = Math.max(0, played - Math.max(0, mainUsed));
+  return Math.max(0, initial - extra);
+}
+
 /** 日志不可完整跟踪的模式：只提示，不造假面板 */
 export function unsupportedGameMode(gt?: string): 'mercenaries' | undefined {
   return gt?.startsWith('GT_MERCENARIES') ? 'mercenaries' : undefined;
@@ -253,6 +262,27 @@ export const EFFECT_KIND_ORDER: Record<EffectEntry['kind'], number> = {
   location: 2,
 };
 export const QUEST_MECHANICS = new Set(['QUEST', 'QUESTLINE', 'SIDEQUEST']);
+
+type HsSecretFace = { type?: string; rarity?: string; mechanics?: string[] };
+
+/** HSJSON 卡面：真·奥秘必须是 SPELL + SECRET，且不能带任务机制。查不到不当奥秘。 */
+export function isHsSecretCard(card: HsSecretFace | undefined): boolean {
+  if (!card) return false;
+  if (card.mechanics?.some((m) => QUEST_MECHANICS.has(m))) return false;
+  return card.type === 'SPELL' && !!card.mechanics?.includes('SECRET');
+}
+
+/**
+ * SECRET 区里的任务 / 任务线。风暴城任务线本体和阶段在 HSJSON 经常不标 QUESTLINE
+ * （寻求指引 / 发现虚空碎片只有 DISCOVER 或什么都没有），但它们是传说法术且不是奥秘。
+ */
+export function isHsSecretZoneQuest(card: HsSecretFace | undefined): boolean {
+  if (!card) return false;
+  if (card.mechanics?.some((m) => QUEST_MECHANICS.has(m))) return true;
+  return (
+    card.type === 'SPELL' && card.rarity === 'LEGENDARY' && !card.mechanics?.includes('SECRET')
+  );
+}
 
 export function isBgAnomalyCard(card: { type?: string } | undefined, cardId: string): boolean {
   if (!cardId) return false;

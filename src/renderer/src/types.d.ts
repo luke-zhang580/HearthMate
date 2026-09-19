@@ -8,8 +8,6 @@ type CreatedCardVM = import('../../shared/types.js').CreatedCardVM;
 
 type SideboardGroupVM = import('../../shared/types.js').SideboardGroupVM;
 
-type OwnHandCardVM = import('../../shared/types.js').OwnHandCardVM;
-
 type DeckVM = import('../../shared/types.js').DeckVM;
 
 type OppCardVM = import('../../shared/types.js').OppCardVM;

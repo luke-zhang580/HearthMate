@@ -106,6 +106,8 @@ export function parseArenaTimeSlice(value: unknown): ArenaTimeSlice | undefined 
 export interface CloudSlice {
   constructedRank: ConstructedRank;
   constructedTime: ConstructedTime;
+  /** 构筑环境。设置页没有这项：由对局 formatType 注入，缺省 standard。 */
+  constructedFormat?: 'standard' | 'wild';
   bgMmrSlice: BgMmrSlice;
   bgTimeSlice: BgTimeSlice;
   /**

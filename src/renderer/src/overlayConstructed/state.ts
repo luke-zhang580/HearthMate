@@ -12,6 +12,7 @@ export interface OverlayConstructedHost {
   bgPanel: HTMLElement | null;
   arenaDraftPanel: HTMLElement | null;
   arenaDraftStage: HTMLElement | null;
+  mulliganStage: HTMLElement | null;
   $(sel: string): HTMLElement;
   mkRow(opts: CardRowOpts): HTMLElement;
   tEnum(prefix: string, raw?: string): string;
@@ -25,9 +26,6 @@ export interface OverlayConstructedHost {
   effectsSection(side: 'mine' | 'opp'): HTMLElement | null;
   playOrderSection(side: 'mine' | 'opp'): HTMLElement | null;
   discoverSection(): HTMLElement | null;
-  mySecretsSection(): HTMLElement | null;
-  currentHandSection(): HTMLElement | null;
-  mulliganSection(): HTMLElement | null;
   fillFooterThink(foot: HTMLElement): void;
   /** §6.1 槽⑦「今日」胶囊（战棋四项进 tooltip 键值表）；关闭会话摘要时为 null */
   sessionFootPill(): HTMLElement | null;
@@ -49,7 +47,7 @@ export interface OverlayConstructedHost {
 
 export let ui: OverlayConstructedHost;
 /** 各面板上次 DOM 重建的内容指纹；相同则跳过重建与 fitBodyZoom */
-export const lastFp = { deck: '', opp: '', hand: '', arena: '' };
+export const lastFp = { deck: '', opp: '', hand: '', arena: '', mulligan: '' };
 export type OverlayFpKey = keyof typeof lastFp;
 
 /**

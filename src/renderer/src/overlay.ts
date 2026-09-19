@@ -37,6 +37,7 @@ import {
   initOverlayConstructed,
   invalidateOverlayFps,
   renderArenaDraftPanel,
+  renderMulliganStage,
   renderDeckPanel,
   renderOppPanel,
 } from './overlayConstructed.js';
@@ -58,9 +59,6 @@ import {
   effectsSection,
   playOrderSection,
   discoverSection,
-  mySecretsSection,
-  currentHandSection,
-  mulliganSection,
   fillFooterThink,
   sessionFootPill,
   patchFooterThink,
@@ -93,6 +91,8 @@ const overlayFold = {
   fxOpp: false,
   poMine: false,
   poOpp: false,
+  /** 备牌区：默认展开，允许手动收起；跨局重置为展开 */
+  spare: false,
 };
 type OverlayFoldKey = keyof typeof overlayFold;
 
@@ -129,6 +129,7 @@ const oppPanel = $('#opp-panel');
 const bgPanel = $('#bg-panel');
 const arenaDraftPanel = document.getElementById('arena-draft-panel');
 const arenaDraftStage = document.getElementById('arena-draft-stage');
+const mulliganStage = document.getElementById('mulligan-stage');
 const cardPop = $('#card-pop');
 const streamerMask = document.getElementById('streamer-mask');
 const streamerMaskBg = document.getElementById('streamer-mask-bg');
@@ -200,6 +201,7 @@ initOverlayConstructed({
   bgPanel,
   arenaDraftPanel,
   arenaDraftStage,
+  mulliganStage,
   $,
   mkRow,
   tEnum,
@@ -213,9 +215,6 @@ initOverlayConstructed({
   effectsSection,
   playOrderSection,
   discoverSection,
-  mySecretsSection,
-  currentHandSection,
-  mulliganSection,
   fillFooterThink,
   sessionFootPill,
   unknownRow,
@@ -289,7 +288,7 @@ function renderOverlayFrame(): void {
   // 双屏主播模式：extraWindows + streamerMode 时主进程保持全屏悬浮层可见，
   // 但它只承载主播遮罩贴片——deck/opp/bg/手牌标记全部隐藏（遮罩拖拽仍可用）。
   // 独立面板窗（soloPanel）不受影响。deck/opp/bg 只加 hidden 不清 DOM，指纹保留；
-  // 竞技场评分层与手牌弧形条被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
+  // 竞技场/留牌评分层与手牌弧形条被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
   if (!soloPanel && s.extraWindows && s.streamerMode) {
     deckPanel.classList.add('hidden');
     oppPanel.classList.add('hidden');
@@ -301,8 +300,14 @@ function renderOverlayFrame(): void {
       const opts = document.getElementById('arena-draft-options');
       if (opts?.childElementCount) opts.innerHTML = '';
     }
+    if (mulliganStage) {
+      mulliganStage.classList.add('hidden');
+      mulliganStage.setAttribute('aria-hidden', 'true');
+      const opts = document.getElementById('mulligan-options');
+      if (opts?.childElementCount) opts.innerHTML = '';
+    }
     // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
-    invalidateOverlayFps(['arena']);
+    invalidateOverlayFps(['arena', 'mulligan']);
     // 主播模式全屏层只承载遮罩：贴屏浮窗跟 deck/opp 一样收起
     renderOverlayBoard(false);
     if (cardPopCtl.activeCardId()) hideCardPop();
@@ -361,6 +366,7 @@ function renderOverlayFrame(): void {
   }
 
   const { drafting, dirty: arenaDirty } = renderArenaDraftPanel();
+  const { dirty: mullDirty } = renderMulliganStage();
   const deckDirty = drafting ? false : renderDeckPanel();
   const oppDirty = drafting ? false : renderOppPanel();
   const bgDirty = drafting ? false : renderBgPanel();
@@ -390,7 +396,7 @@ function renderOverlayFrame(): void {
 
   markJustShown();
 
-  const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty;
+  const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty;
   if (anyDirty) reconcileCardPop();
   // 内存读卡悬停高亮：只在 DOM 重建或悬停卡变化时重涂（O-13）
   void applyMemHover(anyDirty);
@@ -420,8 +426,10 @@ function applyDefaultBlockSets(s: AppSettings): void {
   if (matchKey !== lastMatchKey) {
     lastMatchKey = matchKey;
     lastScenePhase = '';
-    // 跨局重置：等待场景全折，进对局后按下面的场景集逐步展开
+    // 跨局重置：等待场景全折，进对局后按下面的场景集逐步展开。
+    // 备牌默认展开（允许手动收起），不跟 C 级助手区块一起折起来。
     setAllFolds(true);
+    overlayFold.spare = false;
   }
   const phase: ScenePhase = !g?.inGame ? 'wait' : g.turn <= 1 ? 'mull' : g.myTurn ? 'mine' : 'opp';
   const locked = !!s.clickThroughLocked;
@@ -624,6 +632,7 @@ function blockToggles(name: ToolPanelName): BlockToggle[] {
   });
   if (name === 'deck') {
     return [
+      foldRow(t('deck.sideboard'), 'spare'),
       foldRow(t('overlay.effects'), 'fxMine'),
       foldRow(t('overlay.playOrderMine'), 'poMine'),
       {
@@ -1269,6 +1278,10 @@ async function main(): Promise<void> {
   if (arenaDraftStage) {
     const arenaHandle = document.getElementById('arena-draft-handle');
     if (arenaHandle) bindDrag(arenaDraftStage, 'overlayPosArena', arenaHandle);
+  }
+  if (mulliganStage) {
+    const mullHandle = document.getElementById('mulligan-handle');
+    if (mullHandle) bindDrag(mulliganStage, 'overlayPosMulligan', mullHandle);
   }
   if (streamerMask) bindDrag(streamerMask, 'overlayPosStreamerMask');
   if (streamerMaskBg) bindDrag(streamerMaskBg, 'overlayPosStreamerMaskBg');

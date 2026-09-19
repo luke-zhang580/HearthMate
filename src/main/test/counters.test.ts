@@ -243,6 +243,43 @@ test('gameVM：构筑英雄 HEALTH/DAMAGE/ARMOR', () => {
   assert.equal(g.oppHeroArmor, 0);
 });
 
+test('gameVM：手牌英雄牌印刷血甲不得盖掉场上英雄', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=10 tag=HEALTH value=30 '),
+      P('TAG_CHANGE Entity=10 tag=DAMAGE value=9 '),
+      P('TAG_CHANGE Entity=10 tag=ARMOR value=4 '),
+      ...fullEntity(80, 'ICC_830', 'HAND', 1, 'HERO', { HEALTH: 11, ARMOR: 5, DAMAGE: 0 }),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  const g = tracker.gameVM();
+  assert.equal(g.myHeroHp, 21, '仍是场上英雄 30−9');
+  assert.equal(g.myHeroArmor, 4);
+});
+
+test('gameVM：换英雄后血甲跟新实体，不与旧 DAMAGE 拼接', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      P('TAG_CHANGE Entity=10 tag=HEALTH value=30 '),
+      P('TAG_CHANGE Entity=10 tag=DAMAGE value=9 '),
+      P('TAG_CHANGE Entity=10 tag=ARMOR value=4 '),
+      P('TAG_CHANGE Entity=2 tag=HERO_ENTITY value=80 '),
+      ...fullEntity(80, 'ICC_830', 'PLAY', 1, 'HERO', { HEALTH: 30, ARMOR: 5, DAMAGE: 0 }),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION'),
+    ],
+    false,
+  );
+  const g = tracker.gameVM();
+  assert.equal(g.myHeroHp, 30);
+  assert.equal(g.myHeroArmor, 5);
+});
+
 test('boardVM：构筑场上随从 ATK/HP/嘲讽', () => {
   const tracker = makeTracker();
   tracker.feedPower(

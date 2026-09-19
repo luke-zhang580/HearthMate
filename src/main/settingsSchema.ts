@@ -71,6 +71,7 @@ export const SETTING_SCHEMA = {
   overlayPosOpp: 'posPx',
   overlayPosBg: 'posPx',
   overlayPosArena: 'posPx',
+  overlayPosMulligan: 'posPx',
   overlaySizeDeck: 'size',
   overlaySizeOpp: 'size',
   notifyTurnFlash: 'bool',

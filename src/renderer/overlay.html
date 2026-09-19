@@ -2299,6 +2299,21 @@
       <div id="arena-draft-options" class="arena-draft-options"></div>
     </div>
 
+    <!-- 留牌助手：与竞技场舞台同几何（1.4H × H），评分叠在游戏换牌展示牌上方。
+       落位默认居中，可用左上角手柄整体拖动，位置持久化到 overlayPosMulligan。
+       STEP 离开 BEGIN_MULLIGAN（正式进入回合）后收起。 -->
+    <div id="mulligan-stage" class="mulligan-stage hidden" aria-hidden="true">
+      <div
+        class="mulligan-handle"
+        id="mulligan-handle"
+        role="button"
+        aria-label="Drag mulligan scores"
+      >
+        <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
+      </div>
+      <div id="mulligan-options" class="mulligan-options"></div>
+    </div>
+
     <div id="bg-panel" class="panel hidden">
       <div class="panel-header">
         <div class="panel-title-row">

@@ -3,7 +3,7 @@
  */
 import { currentState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
-import { stripSetPrefix } from '../../shared/cardId.js';
+import { cardIdLookupKeys } from '../../shared/cardId.js';
 
 export {
   bgRound,
@@ -28,11 +28,9 @@ type MetaMetric = 'wr' | 'mullKeep' | 'mullWr';
 export function metaOf(cardId: string): MetaCardVM | undefined {
   const map = currentState()?.metaStats;
   if (!map) return undefined;
-  if (map[cardId]) return map[cardId];
-  const norm = stripSetPrefix(cardId);
-  if (map[norm]) return map[norm];
-  const withCore = `CORE_${norm}`;
-  if (map[withCore]) return map[withCore];
+  for (const key of cardIdLookupKeys(cardId)) {
+    if (Object.hasOwn(map, key)) return map[key];
+  }
   return undefined;
 }
 
@@ -42,9 +40,11 @@ export function metaSourceOf(
 ): 'sample' | 'local' | 'cloud' | undefined {
   const map = currentState()?.metaStatsSources;
   if (!map) return undefined;
-  const norm = stripSetPrefix(cardId);
-  const sources = map[cardId] ?? map[norm] ?? map[`CORE_${norm}`];
-  return sources?.[metric];
+  for (const key of cardIdLookupKeys(cardId)) {
+    const sources = Object.hasOwn(map, key) ? map[key] : undefined;
+    if (sources) return sources[metric];
+  }
+  return undefined;
 }
 
 export function constructedSliceSuffix(

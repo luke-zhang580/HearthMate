@@ -331,7 +331,13 @@ test('sanitizeSettingsPatch: streamer 四键注册且 0-1 小数 pos 原样保�
 });
 
 test('SETTING_SCHEMA / sanitizeRatioPos: 像素位置与比例位置两种 kind；比例越界拒收而非透传（O-12）', () => {
-  for (const k of ['overlayPosDeck', 'overlayPosOpp', 'overlayPosBg', 'overlayPosArena']) {
+  for (const k of [
+    'overlayPosDeck',
+    'overlayPosOpp',
+    'overlayPosBg',
+    'overlayPosArena',
+    'overlayPosMulligan',
+  ]) {
     assert.equal(SETTING_SCHEMA[k as keyof typeof SETTING_SCHEMA], 'posPx', k);
   }
   assert.equal(SETTING_SCHEMA.overlayPosStreamerMask, 'posRatio');
@@ -847,7 +853,10 @@ test('R02 SettingsStore：解析/根形状错误覆盖备份成功与失败四�
     fs.writeFileSync(shapeFail, shapeBody);
     const shapeBlocked = new SettingsStore(shapeFail, defaultSettings('zh-CN'));
     assert.equal(shapeBlocked.readFailed, true);
-    assert.throws(() => shapeBlocked.set({ overlayOpacity: 0.5 }), new RegExp(SETTINGS_LOAD_FAILED));
+    assert.throws(
+      () => shapeBlocked.set({ overlayOpacity: 0.5 }),
+      new RegExp(SETTINGS_LOAD_FAILED),
+    );
     assert.equal(fs.readFileSync(shapeFail, 'utf8'), shapeBody);
   } finally {
     mutableRename.renameSync = originalRename;

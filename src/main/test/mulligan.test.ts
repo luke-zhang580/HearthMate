@@ -333,6 +333,7 @@ test('调度助手：起手 4 张 + 幸运币按费用升序列入 mulliganHand'
   assert.equal(hand[1]!.cost, 1);
   assert.equal(tracker.gameVM().inGame, true);
   assert.ok(tracker.gameVM().turn <= 1);
+  assert.equal(tracker.gameVM().duringMulligan, true);
 
   // TURN=1 仍属调度期，列表保留
   tracker.feedPower(
@@ -344,6 +345,7 @@ test('调度助手：起手 4 张 + 幸运币按费用升序列入 mulliganHand'
   );
   assert.deepEqual(mullIds(tracker), ['GAME_005', 'A1', 'B2', 'C3', 'D4']);
   assert.equal(tracker.gameVM().coinPlay, 'coin');
+  assert.equal(tracker.gameVM().duringMulligan, false);
 });
 
 test('资料片皮肤硬币 REV_COIN2 也判定后手（先 3 张再出现硬币）', () => {
