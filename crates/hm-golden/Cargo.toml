@@ -17,3 +17,15 @@ indexmap.workspace = true
 [[test]]
 name = "golden"
 path = "tests/golden.rs"
+
+[[test]]
+name = "deckstring"
+path = "tests/deckstring.rs"
+
+[[test]]
+name = "counters"
+path = "tests/counters.rs"
+
+[[test]]
+name = "rules"
+path = "tests/rules.rs"

@@ -52,6 +52,89 @@ pub fn json_eq_canonical(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
+/// 仓库根目录（`CARGO_MANIFEST_DIR` 指向 `crates/hm-golden`，向上两级）。
+#[must_use]
+pub fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+/// 外置规则表目录：仓库根的 `data/rules`（`RuleSet::load` 的入参）。
+#[must_use]
+pub fn rules_dir() -> PathBuf {
+    repo_root().join("data").join("rules")
+}
+
+/// 读一份金标 JSON；读不到 / 解析失败直接 panic（测试期望文件在仓库里）。
+///
+/// # Panics
+/// 文件不存在或不是合法 JSON 时 panic —— 金标缺失属于夹具问题，不该静默跳过。
+#[must_use]
+pub fn read_golden(rel: &str) -> serde_json::Value {
+    let path = golden_root().join(rel);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("读金标 {} 失败：{err}", path.display()));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|err| panic!("金标 {} 不是合法 JSON：{err}", path.display()))
+}
+
+/// 断言两份 canonical JSON 相等；不等时打印首个差异路径与两侧取值。
+///
+/// # Panics
+/// 不相等时 panic（测试语义）。
+pub fn assert_json_eq(label: &str, got: &serde_json::Value, want: &serde_json::Value) {
+    if json_eq_canonical(got, want) {
+        return;
+    }
+    let mut path = String::new();
+    let (a, b) = first_diff(got, want, &mut path);
+    panic!("{label} 与金标不符\n  差异路径: {path}\n  Rust : {a}\n  金标 : {b}");
+}
+
+/// 逐层下钻找到第一处不等的子树，`path` 累积 JSON 指针式路径。
+fn first_diff(a: &serde_json::Value, b: &serde_json::Value, path: &mut String) -> (String, String) {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            for (i, (xa, yb)) in x.iter().zip(y).enumerate() {
+                if !json_eq_canonical(xa, yb) {
+                    path.push_str(&format!("[{i}]"));
+                    return first_diff(xa, yb, path);
+                }
+            }
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            for (k, v) in x {
+                match y.get(k) {
+                    Some(w) if json_eq_canonical(v, w) => {}
+                    Some(w) => {
+                        path.push_str(&format!(".{k}"));
+                        return first_diff(v, w, path);
+                    }
+                    None => {
+                        path.push_str(&format!(".{k}"));
+                        return (v.to_string(), "<缺失>".to_owned());
+                    }
+                }
+            }
+            for k in y.keys() {
+                if !x.contains_key(k) {
+                    path.push_str(&format!(".{k}"));
+                    return ("<缺失>".to_owned(), y[k].to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+    (truncate(&a.to_string()), truncate(&b.to_string()))
+}
+
+fn truncate(s: &str) -> String {
+    if s.chars().count() <= 400 {
+        return s.to_owned();
+    }
+    s.chars().take(400).collect::<String>() + "…"
+}
+
 #[cfg(test)]
 mod tests {
     use super::json_eq_canonical;

@@ -12,9 +12,9 @@
 //! | [`events`] | `src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A（本包） |
 //! | `log`      | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | W1-parser |
 //! | `tracker`  | `gameSession` / `tracker*` | W1-tracker |
-//! | `rules`    | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | W1-rules |
+//! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | W1-rules |
 //! | `bg`       | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | W1-bg |
-//! | `deckstring` / `markers` / `counters` / `card_id` | 同名 TS 模块 | W1-rules |
+//! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | W1-rules |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
 //! 字面量枚举 rename、`IndexMap` 保序）。
@@ -38,22 +38,21 @@ pub mod tracker {
     //! 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。W1-tracker 填充。
 }
 
-pub mod rules {
-    //! 规则表与 DSL（`hs/ruleData` / `secrets` / `poolRules` / `oracles` …）。W1-rules 填充。
-}
+/// 规则表与 DSL（`hs/ruleData` / `secrets` / `poolRules` / `oracles` …）。W1-rules。
+pub mod rules;
 
 pub mod bg {
     //! 酒馆战棋追踪（**不含**战斗模拟，用户已定案不移植）。W1-bg 填充。
 }
 
-pub mod deckstring {
-    //! 卡组码编解码（`src/main/deckstring.ts`）。W1-rules 填充。
-}
+/// 卡组码编解码（`src/main/deckstring.ts`）。W1-rules。
+pub mod deckstring;
 
-pub mod markers {
-    //! 卡牌机制标记（`src/shared/cardMarkers.ts`）。W1-rules 填充。
-}
+/// 卡牌机制标记（`src/shared/cardMarkers.ts` + `src/main/cardMarkers.ts`）。W1-rules。
+pub mod markers;
 
-pub mod card_id {
-    //! cardId 归一化（`src/shared/cardId.ts`）。W1-rules 填充。
-}
+/// 共享计数器定义与三态可见性（`src/shared/counters.ts`）。W1-rules。
+pub mod counters;
+
+/// cardId 归一化（`src/shared/cardId.ts`）。W1-rules。
+pub mod card_id;
