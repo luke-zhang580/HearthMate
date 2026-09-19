@@ -1,0 +1,351 @@
+//! 规则表的外置载入（TS: `src/main/hs/ruleData.ts`）。
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `loadRuleFile` | [`RuleLoader::load_rule_file`] |
+//! | `ruleDataIssues` | [`RuleLoader::issues`] / [`super::RuleSet::rule_data_issues`] |
+//! | `ruleGameBuild` | [`RuleLoader::rule_game_build`] / [`super::RuleSet::rule_game_build`] |
+//! | `stringRecord` | [`string_record`] |
+//! | `stringListRecord` | [`string_list_record`] |
+//! | `objectRecord` | [`object_record`] |
+//! | `stringSet` | [`string_set`] |
+//!
+//! 失败策略照抄 TS：读不到 / 解析失败 / schema 不符一律**降级为空表并留痕**，
+//! 绝不用半份表继续跑——奥秘助手宁可什么都不排除，也不能按残表误排除。
+//!
+//! # 与 TS 的差异（已登记）
+//!
+//! 1. TS 的 `candidateDirs()` 从 `__dirname` 上溯三级再以 `cwd` 兜底；Rust 侧由调用方
+//!    显式给目录（[`super::RuleSet::load`] 单目录，[`super::RuleSet::load_from_dirs`] 多目录），
+//!    hm-core 不猜进程布局。
+//! 2. `bad JSON (…)` 括号里的文本来自 `serde_json`，与 V8 的措辞不同（同样是定位信息，
+//!    不参与任何判定）。
+//! 3. 条目值**结构**不合法时（如 `cost` 写成字符串），TS 会把脏条目留在表里、让匹配函数
+//!    自然判否；Rust 侧类型化反序列化失败即丢弃该条目并留痕。两者都是「少匹配」方向，
+//!    与文件头的 fail-close 口径一致。
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use indexmap::{IndexMap, IndexSet};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+/// 载入过程中出现的问题（文件缺失 / JSON 坏 / schema 不符 / 条目结构非法）；正常为空。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleDataIssue {
+    /// 规则文件名，如 `secrets.json`。
+    pub file: String,
+    /// 失败原因（TS 侧 `issues.push(`${fileName}: ${lastError}`)` 的后半段）。
+    pub reason: String,
+}
+
+impl fmt::Display for RuleDataIssue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.file, self.reason)
+    }
+}
+
+/// 规则文件的公共头（`schema` / `gameBuild` / `generatedAt`）。
+#[derive(Debug, Clone, Default)]
+struct RuleFileMeta {
+    schema: Option<String>,
+    game_build: Option<String>,
+}
+
+fn meta_of(value: &Value) -> RuleFileMeta {
+    RuleFileMeta {
+        schema: value
+            .get("schema")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        game_build: value
+            .get("gameBuild")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    }
+}
+
+/// 逐份读规则文件的载入器：累积 `issues` 与首个非空 `gameBuild`。
+#[derive(Debug, Clone, Default)]
+pub struct RuleLoader {
+    dirs: Vec<PathBuf>,
+    /// 不碰磁盘时的文本来源（文件名 → 内容）；非空则优先于 `dirs`。
+    texts: IndexMap<String, String>,
+    issues: Vec<RuleDataIssue>,
+    game_build: String,
+}
+
+impl RuleLoader {
+    /// 按给定候选目录顺序查找规则文件（TS 的 `candidateDirs()`）。
+    #[must_use]
+    pub fn new(dirs: Vec<PathBuf>) -> Self {
+        Self {
+            dirs,
+            texts: IndexMap::new(),
+            issues: Vec::new(),
+            game_build: String::new(),
+        }
+    }
+
+    /// 不碰磁盘：直接给出每份文件的文本（键是文件名）。缺的文件按 `ENOENT` 降级。
+    #[must_use]
+    pub fn from_texts(texts: IndexMap<String, String>) -> Self {
+        Self {
+            dirs: Vec::new(),
+            texts,
+            issues: Vec::new(),
+            game_build: String::new(),
+        }
+    }
+
+    /// 规则表对应的游戏 build（`ruleMeta` 用它填 `RuleTable.gameBuild`）；未载入时空串。
+    ///
+    /// 取**第一份**带非空 `gameBuild` 的文件，与 TS 的 `cachedGameBuild` 同语义；
+    /// 载入顺序见 [`super::RuleSet::load_from_dirs`]。
+    #[must_use]
+    pub fn rule_game_build(&self) -> &str {
+        &self.game_build
+    }
+
+    /// 载入过程中出现的问题；正常为空。
+    #[must_use]
+    pub fn issues(&self) -> &[RuleDataIssue] {
+        &self.issues
+    }
+
+    /// 追加一条留痕（供上层在条目级校验失败时使用）。
+    pub fn note(&mut self, file: &str, reason: impl Into<String>) {
+        self.issues.push(RuleDataIssue {
+            file: file.to_owned(),
+            reason: reason.into(),
+        });
+    }
+
+    /// 读一份规则文件；失败返回 `None` 并记入 [`RuleLoader::issues`]。
+    ///
+    /// 与 TS 逐分支对应：读失败 → 换下一个目录；JSON 坏 / 非对象 / schema 不符 → 直接放弃。
+    pub fn load_rule_file(&mut self, file_name: &str, schema: &str) -> Option<Value> {
+        let mut last_error = String::from("not found");
+        if !self.texts.is_empty() {
+            let text = match self.texts.get(file_name) {
+                Some(text) => text.clone(),
+                None => {
+                    self.note(file_name, "ENOENT");
+                    return None;
+                }
+            };
+            return self.accept(file_name, &text, schema);
+        }
+        for dir in &self.dirs {
+            let file = dir.join(file_name);
+            let text = match std::fs::read_to_string(&file) {
+                Ok(text) => text,
+                Err(err) => {
+                    last_error = io_code(&err);
+                    continue;
+                }
+            };
+            let parsed: Value = match serde_json::from_str(&text) {
+                Ok(v) => v,
+                Err(err) => {
+                    last_error = format!("bad JSON ({err})");
+                    break;
+                }
+            };
+            if !parsed.is_object() {
+                last_error = String::from("not an object");
+                break;
+            }
+            let meta = meta_of(&parsed);
+            if meta.schema.as_deref() != Some(schema) {
+                last_error = format!(
+                    "schema {} ≠ {schema}",
+                    meta.schema.as_deref().unwrap_or("undefined")
+                );
+                break;
+            }
+            if self.game_build.is_empty() {
+                if let Some(build) = meta.game_build.filter(|b| !b.is_empty()) {
+                    self.game_build = build;
+                }
+            }
+            return Some(parsed);
+        }
+        self.note(file_name, last_error);
+        None
+    }
+
+    /// 解析一份已读到的文本并做 schema 校验；失败留痕并返回 `None`。
+    fn accept(&mut self, file_name: &str, text: &str, schema: &str) -> Option<Value> {
+        let parsed: Value = match serde_json::from_str(text) {
+            Ok(v) => v,
+            Err(err) => {
+                self.note(file_name, format!("bad JSON ({err})"));
+                return None;
+            }
+        };
+        if !parsed.is_object() {
+            self.note(file_name, "not an object");
+            return None;
+        }
+        let meta = meta_of(&parsed);
+        if meta.schema.as_deref() != Some(schema) {
+            let got = meta.schema.as_deref().unwrap_or("undefined").to_owned();
+            self.note(file_name, format!("schema {got} ≠ {schema}"));
+            return None;
+        }
+        if self.game_build.is_empty() {
+            if let Some(build) = meta.game_build.filter(|b| !b.is_empty()) {
+                self.game_build = build;
+            }
+        }
+        Some(parsed)
+    }
+
+    /// `object_record` + 逐条类型化；反序列化失败的条目丢弃并留痕。
+    pub fn typed_record<T: DeserializeOwned>(
+        &mut self,
+        file_name: &str,
+        raw: Option<&Value>,
+    ) -> IndexMap<String, T> {
+        let mut out = IndexMap::new();
+        for (key, value) in object_record(raw) {
+            match serde_json::from_value::<T>(Value::Object(value)) {
+                Ok(parsed) => {
+                    out.insert(key, parsed);
+                }
+                Err(err) => self.note(file_name, format!("条目 {key} 结构非法（{err}），已丢弃")),
+            }
+        }
+        out
+    }
+}
+
+/// Node 的 `err.code` 口径（TS 里 `issues` 记的就是它）。
+fn io_code(err: &std::io::Error) -> String {
+    match err.raw_os_error() {
+        Some(2) => "ENOENT".to_owned(),
+        Some(13) => "EACCES".to_owned(),
+        Some(21) => "EISDIR".to_owned(),
+        _ => err.to_string(),
+    }
+}
+
+/// 只留字符串键 → 非空字符串值的条目（载入的 JSON 是外部数据，不可信）。
+#[must_use]
+pub fn string_record(raw: Option<&Value>) -> IndexMap<String, String> {
+    let mut out = IndexMap::new();
+    let Some(Value::Object(map)) = raw else {
+        return out;
+    };
+    for (k, v) in map {
+        if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
+            out.insert(k.clone(), s.to_owned());
+        }
+    }
+    out
+}
+
+/// 只留字符串数组条目（数组内的非字符串项逐个丢弃）。
+#[must_use]
+pub fn string_list_record(raw: Option<&Value>) -> IndexMap<String, Vec<String>> {
+    let mut out = IndexMap::new();
+    let Some(Value::Object(map)) = raw else {
+        return out;
+    };
+    for (k, v) in map {
+        if let Some(list) = v.as_array() {
+            out.insert(
+                k.clone(),
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+            );
+        }
+    }
+    out
+}
+
+/// 只留对象值条目（过滤器类表：结构由各消费方自行收窄）。
+#[must_use]
+pub fn object_record(raw: Option<&Value>) -> IndexMap<String, Map<String, Value>> {
+    let mut out = IndexMap::new();
+    let Some(Value::Object(map)) = raw else {
+        return out;
+    };
+    for (k, v) in map {
+        if let Value::Object(obj) = v {
+            out.insert(k.clone(), obj.clone());
+        }
+    }
+    out
+}
+
+/// 字符串数组 → 只读集合（保序）。
+#[must_use]
+pub fn string_set(raw: Option<&Value>) -> IndexSet<String> {
+    let Some(Value::Array(list)) = raw else {
+        return IndexSet::new();
+    };
+    list.iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 从一份规则文件里取 `src` / `verified` 两个登记字段（缺省由调用方兜底）。
+#[must_use]
+pub fn src_and_verified(section: Option<&Value>) -> (Option<String>, Option<String>) {
+    let src = section
+        .and_then(|v| v.get("src"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let verified = section
+        .and_then(|v| v.get("verified"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    (src, verified)
+}
+
+/// 规则表目录的默认候选：`<base>/data/rules`。
+#[must_use]
+pub fn default_rules_dir(base: &Path) -> PathBuf {
+    base.join("data").join("rules")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{object_record, string_list_record, string_record, string_set, RuleLoader};
+    use serde_json::json;
+
+    #[test]
+    fn sanitizers_drop_wrong_shapes() {
+        let raw = json!({ "a": "x", "b": 1, "c": "", "d": null });
+        assert_eq!(string_record(Some(&raw)).keys().collect::<Vec<_>>(), ["a"]);
+
+        let raw = json!({ "a": ["x", 1, "y"], "b": "nope" });
+        let got = string_list_record(Some(&raw));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got["a"], vec!["x", "y"]);
+
+        let raw = json!({ "a": { "k": 1 }, "b": [1], "c": "s" });
+        assert_eq!(object_record(Some(&raw)).keys().collect::<Vec<_>>(), ["a"]);
+
+        assert_eq!(string_set(Some(&json!(["a", 1, "b"]))).len(), 2);
+        assert!(string_set(Some(&json!({}))).is_empty());
+        assert!(string_record(None).is_empty());
+    }
+
+    #[test]
+    fn missing_file_degrades_to_empty_and_records_issue() {
+        let mut loader = RuleLoader::new(vec![std::path::PathBuf::from("/nonexistent-hm-rules")]);
+        assert!(loader.load_rule_file("secrets.json", "x/1").is_none());
+        assert_eq!(loader.issues().len(), 1);
+        assert_eq!(loader.issues()[0].file, "secrets.json");
+        assert_eq!(loader.issues()[0].reason, "ENOENT");
+        assert_eq!(loader.rule_game_build(), "");
+        assert_eq!(loader.issues()[0].to_string(), "secrets.json: ENOENT");
+    }
+}
