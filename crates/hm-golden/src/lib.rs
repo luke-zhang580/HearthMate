@@ -11,6 +11,9 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod cards;
+pub mod power;
+
 /// 金标根目录：仓库根的 `fixtures/golden`。
 ///
 /// `CARGO_MANIFEST_DIR` 指向 `crates/hm-golden`，向上两级即仓库根。

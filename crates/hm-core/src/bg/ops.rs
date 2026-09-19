@@ -391,6 +391,9 @@ impl BgOps {
         if self.session.bg_board_buf.contains_key(entity_id) {
             let refreshed = self.make_bg_board_card(*entity_id, card_id, &name, cost, ctx);
             self.session.bg_board_buf.insert(*entity_id, refreshed);
+            if self.session.bg_board_collecting && !self.session.bg_board_frozen {
+                self.attach_bg_board_live(ctx);
+            }
         }
         if self.session.bg_board_collecting && !self.session.bg_board_frozen {
             let duo_pids: Vec<i64> = self
@@ -1507,19 +1510,19 @@ impl BgOps {
         let snap = self.bg_board_buf_cards();
         self.session.bg_board_buf.clear();
         self.session.bg_duo_board_buf.clear();
-        self.apply_bg_board_snap(snap);
+        self.apply_bg_board_snap(snap, ctx);
     }
 
     /// 战斗中实时刷新对手阵容（TS `attachBgBoardLive`）。
-    pub fn attach_bg_board_live(&mut self, _ctx: &BgContext<'_>) {
+    pub fn attach_bg_board_live(&mut self, ctx: &BgContext<'_>) {
         let snap = self.bg_board_buf_cards();
-        self.apply_bg_board_snap(snap);
+        self.apply_bg_board_snap(snap, ctx);
     }
 
     /// 归属成功：更新 `lastBoard` + `boards` 历史（TS `applyBgBoardSnap`）。
     ///
     /// TS 的 `simNow` 参数只控制模拟的即时 / 防抖，模拟不移植后整个参数消失。
-    fn apply_bg_board_snap(&mut self, snap: Vec<BgBoardCardVM>) {
+    fn apply_bg_board_snap(&mut self, snap: Vec<BgBoardCardVM>, ctx: &BgContext<'_>) {
         let mut target = (self.session.bg_board_owner_pid != 0)
             .then(|| {
                 self.session
@@ -1537,7 +1540,10 @@ impl BgOps {
                 .find(|h| h.is_next_opponent)
                 .map(|h| h.entity_id);
         }
-        let turn = self.board_snap_turn();
+        // TS：`const turn = this.bg.bgBoardSnapTurn || this.cs.game.turn`
+        // ——开战发生在 turn 0 时 `bgBoardSnapTurn` 是 0（JS 里假值），收战时落的是**当前**回合，
+        // 于是同一场战斗会在历史里留下开战与收战两条。这个「怪」行为有金标锁着，照抄。
+        let turn = self.commit_turn(ctx);
         match target {
             Some(eid) => {
                 let player_id = self
@@ -1562,10 +1568,6 @@ impl BgOps {
                 self.session.bg_boards_global = boards;
             }
         }
-    }
-
-    fn board_snap_turn(&self) -> i64 {
-        self.session.bg_board_snap_turn
     }
 
     /// 我方场上随从快照（TS `snapshotMyCombatBoard`）。
@@ -2209,4 +2211,435 @@ fn push_hero_trinket(session: &mut BgSession, hero_eid: i64, entity_id: i64, car
         entity_id,
         card_id: card_id.to_string(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cards_db::BgMinionPool;
+    use crate::types::CardLiteVM;
+    use std::sync::Arc;
+
+    /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
+    #[derive(Debug, Default)]
+    struct FakeDb {
+        cards: IndexMap<String, BgCard>,
+        dark_gifts: Vec<String>,
+    }
+
+    impl FakeDb {
+        fn with(mut self, id: &str, card_type: &str, cost: i64, tier: Option<i64>) -> Self {
+            self.cards.insert(
+                id.to_string(),
+                BgCard {
+                    id: id.to_string(),
+                    name: format!("卡{id}"),
+                    cost,
+                    card_type: Some(card_type.to_string()),
+                    races: Vec::new(),
+                    tech_level: tier,
+                    attack: None,
+                    health: None,
+                },
+            );
+            self
+        }
+
+        fn with_races(mut self, id: &str, tier: i64, races: &[&str]) -> Self {
+            self.cards.insert(
+                id.to_string(),
+                BgCard {
+                    id: id.to_string(),
+                    name: format!("卡{id}"),
+                    cost: 0,
+                    card_type: Some("MINION".into()),
+                    races: races.iter().map(|r| (*r).to_string()).collect(),
+                    tech_level: Some(tier),
+                    attack: None,
+                    health: None,
+                },
+            );
+            self
+        }
+    }
+
+    impl CardsDb for FakeDb {
+        fn get_by_alias(&self, _card_id: &str) -> Option<CardLiteVM> {
+            None
+        }
+        fn get_by_dbf(&self, _dbf_id: i64) -> Option<CardLiteVM> {
+            None
+        }
+        fn related_groups_of(&self, _card_id: &str) -> Vec<Vec<String>> {
+            Vec::new()
+        }
+        fn secrets_of_class(&self, _class: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn collectible_pool(&self, _format: Option<i64>) -> Vec<String> {
+            Vec::new()
+        }
+        fn class_of(&self, _card_id: &str) -> Option<String> {
+            None
+        }
+        fn is_dark_gift(&self, card_id: &str) -> bool {
+            self.dark_gifts.iter().any(|id| id == card_id)
+        }
+        fn special_pool_key(&self, _card_id: &str) -> Option<String> {
+            None
+        }
+        fn is_standard_set(&self, _set: &str) -> bool {
+            false
+        }
+        fn name_of(&self, card_id: &str) -> Option<String> {
+            self.cards.get(card_id).map(|c| c.name.clone())
+        }
+        fn bg_card(&self, card_id: &str) -> Option<BgCard> {
+            self.cards.get(card_id).cloned()
+        }
+        fn bg_card_by_alias(&self, card_id: &str) -> Option<BgCard> {
+            self.bg_card(card_id)
+        }
+        fn bg_minions_by_tier(&self) -> BgMinionPool {
+            let mut buckets: IndexMap<i64, Vec<BgCard>> = IndexMap::new();
+            for card in self.cards.values() {
+                let Some(tier) = card.tech_level else {
+                    continue;
+                };
+                buckets.entry(tier).or_default().push(card.clone());
+            }
+            Arc::new(buckets)
+        }
+    }
+
+    /// 上下文字段单独一层：`ops` 与 `cs` 是两个字段，借用互不相干
+    /// （`h.ops.bg_pool_vm(&h.cs.ctx(db))` 才借得动）。
+    #[derive(Debug, Default)]
+    struct Cs {
+        my_hand: IndexMap<i64, String>,
+        player_names: IndexMap<i64, String>,
+        empty_i64: IndexMap<i64, i64>,
+        empty_str: IndexMap<i64, String>,
+        game_type: String,
+        turn: i64,
+    }
+
+    impl Cs {
+        fn ctx<'a>(&'a self, cards: &'a dyn CardsDb) -> BgContext<'a> {
+            BgContext {
+                cards,
+                my_player_id: 1,
+                game_type: Some(&self.game_type),
+                turn: self.turn,
+                in_game: true,
+                my_hand: &self.my_hand,
+                player_names: &self.player_names,
+                ench_parent: &self.empty_i64,
+                ench_cards: &self.empty_str,
+                script_data_num1: &self.empty_i64,
+                script_data_num2: &self.empty_i64,
+                catchup: false,
+            }
+        }
+    }
+
+    struct Harness {
+        ops: BgOps,
+        cs: Cs,
+    }
+
+    impl Harness {
+        fn new(game_type: &str) -> Self {
+            let mut ops = BgOps::new();
+            ops.session_mut().bg_mode = true;
+            Self {
+                ops,
+                cs: Cs {
+                    game_type: game_type.to_string(),
+                    ..Cs::default()
+                },
+            }
+        }
+
+        fn feed(&mut self, db: &dyn CardsDb, ev: &PowerEvent) {
+            self.ops.handle_game_event(ev, &self.cs.ctx(db));
+        }
+    }
+
+    fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
+        PowerEvent::Zone {
+            entity_id,
+            card_id: card_id.to_string(),
+            controller,
+            from: from.to_string(),
+            to: to.to_string(),
+            during_mulligan: false,
+            being_played: false,
+            setup_phase: false,
+            premium: 0,
+            creator_card_id: None,
+            creator_dbf_id: None,
+            from_controller: None,
+            secret_triggered: None,
+            dormant: None,
+            deathrattle: None,
+            reborn: None,
+            card_type: Some("MINION".to_string()),
+            identity_changed: None,
+            synthesized_snapshot: None,
+        }
+    }
+
+    fn tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
+        PowerEvent::EntityTag {
+            entity_id,
+            controller,
+            card_id: card_id.to_string(),
+            tag: tag.to_string(),
+            value,
+            card_type: None,
+            zone: Some("PLAY".to_string()),
+        }
+    }
+
+    /// B1：只记我方占用（对手每场战斗都是新建实体，计进去只会越打越离谱）。
+    #[test]
+    fn pool_holding_counts_my_side_only() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
+        // 对手的同名随从不计（它同时会开一轮盘面收集，这是 TS 的既有行为）
+        h.feed(&db, &zone(51, "BG_A", 2, "CREATED", "PLAY"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
+        assert!(
+            h.ops.session().bg_board_collecting,
+            "对手随从进场即开始收集"
+        );
+    }
+
+    /// B1：卖出 / 回手自动回补——日志里并没有「卖出」这个事件，靠的就是离场释放。
+    #[test]
+    fn pool_holding_refunds_on_leave() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
+        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "SETASIDE"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), None);
+    }
+
+    /// 三连守恒：金卡占 3 份。
+    #[test]
+    fn golden_minion_holds_three_copies() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(60, "BG_A_G", 1, "HAND", "PLAY"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            Some(&BG_GOLDEN_POOL_COPIES),
+            "金卡按基础 id 记 3 份"
+        );
+    }
+
+    /// 战斗窗口内的离场是过程态，不释放份额（否则「余 n」会在每场战斗里来回跳）。
+    #[test]
+    fn combat_window_does_not_refund_pool_holding() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        h.ops.session_mut().bg_board_collecting = true;
+        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            Some(&1),
+            "战斗中阵亡不回补"
+        );
+        h.ops.session_mut().bg_board_collecting = false;
+        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), None);
+    }
+
+    /// 按可用部落过滤 + Duo 的「余 n」不可信标记。
+    #[test]
+    fn pool_vm_filters_races_and_flags_duo_doubt() {
+        let db = FakeDb::default()
+            .with_races("BG_M", 1, &["MURLOC"])
+            .with_races("BG_K", 1, &["MECH"])
+            .with_races("BG_N", 1, &[]);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        // 部落未知 → 不过滤
+        let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("战棋局必有池");
+        assert_eq!(vm.tiers[0].minions.len(), 3);
+        assert_eq!(vm.remaining_doubt, None);
+        assert_eq!(vm.tiers[0].minions[0].remaining, Some(15), "T1 共 15 份");
+
+        h.ops
+            .session_mut()
+            .bg_available_races
+            .insert("MECH".to_string());
+        h.ops.bump_pool_seen_rev();
+        let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
+        let ids: Vec<&str> = vm.tiers[0]
+            .minions
+            .iter()
+            .map(|m| m.card_id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["BG_K", "BG_N"],
+            "轮出的鱼人不再占列表，中立恒保留"
+        );
+
+        let mut duo = Harness::new("GT_BATTLEGROUNDS_DUO");
+        let vm = duo.ops.bg_pool_vm(&duo.cs.ctx(&db)).expect("池");
+        assert_eq!(
+            vm.remaining_doubt,
+            Some(crate::types::BgPoolRemainingDoubt::Duo)
+        );
+        assert_eq!(
+            vm.tiers[0].minions[0].remaining, None,
+            "Duo 下份数表不可信，隐藏数字"
+        );
+    }
+
+    /// 契约：本构建不提供战斗模拟。
+    #[test]
+    fn bg_vm_always_reports_simulation_unsupported() {
+        let db = FakeDb::default();
+        let h = Harness::new("GT_BATTLEGROUNDS");
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("战棋局必有 VM");
+        assert_eq!(
+            vm.sim_unsupported_reason,
+            Some(BgSimUnsupportedReason::Unsupported)
+        );
+        assert!(vm.sim_result.is_none());
+        assert!(vm.sim_tiers.is_none());
+        assert!(vm.sim_context.is_none());
+        assert!(vm.sim_unknown_inputs.is_none());
+        assert!(vm.sim_unsupported_trinkets.is_none());
+
+        let mut off = BgOps::new();
+        assert!(off.bg_vm(&h.cs.ctx(&db)).is_none(), "非战棋局 VM 为 null");
+        assert!(off.bg_pool_vm(&h.cs.ctx(&db)).is_none());
+    }
+
+    /// 英雄选择候选只在对局早期收；选定后离手即清。
+    #[test]
+    fn hero_picks_only_before_turn_cutoff() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        let mut hero_zone = zone(70, "TB_BaconShop_HERO_11", 1, "CREATED", "HAND");
+        if let PowerEvent::Zone { card_type, .. } = &mut hero_zone {
+            *card_type = Some("HERO".to_string());
+        }
+        h.feed(&db, &hero_zone);
+        assert_eq!(h.ops.session().bg_hero_picks.len(), 1);
+
+        // 选定：离开 HAND 即从候选里摘掉
+        let mut chosen = zone(70, "TB_BaconShop_HERO_11", 1, "HAND", "PLAY");
+        if let PowerEvent::Zone { card_type, .. } = &mut chosen {
+            *card_type = Some("HERO".to_string());
+        }
+        h.feed(&db, &chosen);
+        assert!(h.ops.session().bg_hero_picks.is_empty());
+
+        // 局中换皮肤不算候选
+        h.cs.turn = HERO_PICK_MAX_TURN + 1;
+        h.feed(&db, &hero_zone);
+        assert!(h.ops.session().bg_hero_picks.is_empty());
+    }
+
+    /// Dark Gift：卡库名单优先，名单缺失时退回 BG36 礼品附魔 id 形态。
+    #[test]
+    fn dark_gift_falls_back_to_id_shape() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        let ctx_db: &dyn CardsDb = &db;
+        h.ops.note_bg_dark_gift("BG36_110", &h.cs.ctx(ctx_db));
+        assert!(!h.ops.session().bg_dark_gift_seen);
+        h.ops
+            .note_bg_dark_gift("BG36_MidGameEffect_007e", &h.cs.ctx(ctx_db));
+        assert!(h.ops.session().bg_dark_gift_seen);
+
+        let listed = FakeDb {
+            dark_gifts: vec!["WHATEVER".into()],
+            ..FakeDb::default()
+        };
+        let mut h2 = Harness::new("GT_BATTLEGROUNDS");
+        let listed_db: &dyn CardsDb = &listed;
+        h2.ops.note_bg_dark_gift("WHATEVER", &h2.cs.ctx(listed_db));
+        assert!(h2.ops.session().bg_dark_gift_seen);
+    }
+
+    /// 血线与英雄行都走 `bg_hero_hp` 这**唯一**一份有效生命算法。
+    #[test]
+    fn hp_curve_and_hero_row_share_one_effective_health() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "HEALTH", 40));
+        h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "DAMAGE", 12));
+        h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "ARMOR", 5));
+        h.cs.turn = 3;
+        let ctx_db: &dyn CardsDb = &db;
+        h.ops.note_bg_hp_curve(&h.cs.ctx(ctx_db));
+        let vm = h.ops.bg_vm(&h.cs.ctx(ctx_db)).expect("VM");
+        assert_eq!(vm.heroes[0].health, 28, "展示用剩余生命不含护甲");
+        assert_eq!(vm.heroes[0].armor, 5);
+        assert_eq!(vm.heroes[0].effective_health, Some(33));
+        assert_eq!(
+            vm.hp_curve.as_deref(),
+            Some(
+                &[BgHpCurvePointVM {
+                    turn: 3,
+                    mine: 33,
+                    opp: None
+                }][..]
+            ),
+            "血线记的是有效生命，与英雄行同一算法"
+        );
+    }
+
+    /// `NEXT_OPPONENT_PLAYER_ID` 改的是全体英雄的「下个对手」标记。
+    #[test]
+    fn next_opponent_flag_is_refreshed_for_all_heroes() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "HEALTH", 40));
+        h.feed(&db, &tag(11, 2, "TB_BaconShop_HERO_02", "HEALTH", 40));
+        h.feed(&db, &tag(12, 3, "TB_BaconShop_HERO_03", "HEALTH", 40));
+        h.feed(&db, &tag(2, 1, "", "NEXT_OPPONENT_PLAYER_ID", 3));
+        let flagged: Vec<i64> = h
+            .ops
+            .session()
+            .heroes_bg
+            .values()
+            .filter(|hero| hero.is_next_opponent)
+            .map(|hero| hero.player_id)
+            .collect();
+        assert_eq!(flagged, vec![3]);
+        h.feed(&db, &tag(2, 1, "", "NEXT_OPPONENT_PLAYER_ID", 2));
+        let flagged: Vec<i64> = h
+            .ops
+            .session()
+            .heroes_bg
+            .values()
+            .filter(|hero| hero.is_next_opponent)
+            .map(|hero| hero.player_id)
+            .collect();
+        assert_eq!(flagged, vec![2], "旧标记必须清掉");
+    }
+
+    /// 一局结束整份换新。
+    #[test]
+    fn reset_after_game_clears_everything() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        assert!(!h.ops.session().bg_pool_seen.is_empty());
+        h.ops.reset_after_game();
+        assert!(h.ops.session().bg_pool_seen.is_empty());
+        assert!(!h.ops.bg_mode());
+        assert!(h.ops.session().heroes_bg.is_empty());
+    }
 }
