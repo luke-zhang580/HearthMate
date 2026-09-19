@@ -467,6 +467,14 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       }
       wrap.append(detail);
     }
+    // B3：最优站位是启发式排序，不是穷举最优——不说清楚用户会当成定论
+    if (odds.bestMineHeuristic) {
+      const note = document.createElement('div');
+      note.className = 'bg-unsupported-why';
+      note.textContent = t('bg.bestPosHeuristic');
+      setTip(note, t('bg.bestPosHeuristic'));
+      wrap.append(note);
+    }
     // B4：被引擎默认值顶替的输入（对手酒馆等级→1 / 英雄生命→40 / 英雄→占位）
     // 会实打实改变结果，必须明示，不能让用户把默认值当已知。
     if (bg.simUnknownInputs?.length) {

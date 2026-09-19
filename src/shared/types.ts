@@ -704,6 +704,12 @@ export interface BgSimResultVM {
   trinketsUnknown?: boolean;
   /** 最优站位：原输入 mine 的下标排列；缺省表示未搜索 */
   bestMine?: number[];
+  /**
+   * B3：bestMine 是**启发式**结果——候选由简化引擎低迭代打分筛出（它不建模亡语召唤 /
+   * 光环 / 开战，而站位价值主要来自这些机制），官方引擎只复评前几名。
+   * UI 必须据此说明排序仅供参考，不得让用户以为是穷举最优。
+   */
+  bestMineHeuristic?: boolean;
   /** B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注 */
   proFallback?: boolean;
   /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */

@@ -517,6 +517,7 @@
   "bg.simUnknown.oppHero": "opponent hero",
   "bg.simUnknown.oppGlobalInfo": "opponent play counters",
   "bg.oppMmrApprox": "likely",
+  "bg.bestPosHeuristic": "Positions are shortlisted by the simplified engine at low iterations and only the top 3 are re-scored by the official engine; the simplified engine ignores deathrattle summons, auras and start-of-combat, so treat the ranking as a hint",
   "bg.simProFallback": "Firestone engine unavailable; simplified full estimate shown",
   "bg.simDamageCapUnknown": "Damage cap unknown (not all hero health known); damage not capped",
   "bg.simCardsStale": "Card data is outdated; results still work but may not match the current patch",

@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  BG_SIM_CANCEL_CHECK_ITERS,
   BG_SIM_PRO_SUPPORTED_ANOMALIES,
   BG_SIM_PRO_TIMEOUT_MS,
   DEFAULT_JOB_TIMEOUT_MS,
@@ -14,6 +15,7 @@ import {
   isBgSimProSupportedAnomaly,
   setBgSimProCacheDir,
   setBgSimProEnabled,
+  prewarmBgSimPro,
   setBgSimProJobTimeoutMs,
   shutdownBgSimPro,
   simMinionToBoardEntity,
@@ -21,6 +23,7 @@ import {
   simulateBattleProRaced,
 } from '../bgSimPro';
 import { simulateBattle, type SimMinion } from '../bgSim';
+import { bgEngineCardsKnown, bgEngineKnowsCard, setBgEngineCardIds } from '../bgEngineCards';
 
 function m(partial: Partial<SimMinion> & Pick<SimMinion, 'atk' | 'health' | 'cardId'>): SimMinion {
   return { ...partial };
@@ -524,4 +527,36 @@ test('bgSimPro: simulateBattleProRaced 交互超时 → null，只放弃等待�
   assert.equal(next.engine, 'pro');
   assert.equal(next.win + next.tie + next.loss, iterations);
   assert.equal(debugBgSimProState().generation, before.generation, '全程未重建 worker');
+});
+
+test('B6：预热即起 worker 并回传引擎卡表，不需要先跑一场战斗', async (t) => {
+  configureOfflineCards(t);
+  setBgEngineCardIds(null);
+  t.after(() => setBgEngineCardIds(null));
+  setBgSimProEnabled(true);
+  assert.equal(bgEngineCardsKnown(), false, '前置：卡表未知');
+  prewarmBgSimPro();
+  assert.equal(debugBgSimProState().hasWorker, true, '预热立即起线程');
+  const deadline = Date.now() + 10_000;
+  while (!bgEngineCardsKnown() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(bgEngineCardsKnown(), true, '预热必须把引擎卡表键集带回主进程（B2 依赖它）');
+  assert.equal(
+    bgEngineKnowsCard('BG30_MagicItem_303'),
+    true,
+    '键集来自引擎 cardMappings（该饰品引擎确有实现）',
+  );
+  assert.equal(bgEngineKnowsCard('HM_NOT_A_REAL_CARD'), false);
+  assert.equal(debugBgSimProState().inflight, 0, '预热不占作业槽');
+});
+
+test('B6：作业带取消检查点（intermediateResults 非 0），否则作废任务也要跑满', () => {
+  const info = buildBattleInfo([m({ cardId: 'A', atk: 1, health: 1 })], [], {}, 2000);
+  assert.equal(info.options.intermediateResults, BG_SIM_CANCEL_CHECK_ITERS);
+  assert.ok(
+    (info.options.intermediateResults ?? 0) > 0,
+    '引擎只在中间结果处 yield；为 0 就没有任何取消机会',
+  );
+  assert.ok(2000 / (info.options.intermediateResults ?? 1) >= 4, '检查点太稀疏等于不能取消');
 });

@@ -50,6 +50,8 @@ import { writeFileAtomic } from './fsSafe';
 export const BG_SIM_PRO_TIMEOUT_MS = 2500;
 
 const DEFAULT_ITERS = 2000;
+/** B6：引擎生成器的 yield 间隔 = worker 侧的取消检查粒度（2000 次约 8 个检查点） */
+export const BG_SIM_CANCEL_CHECK_ITERS = 250;
 /** 缺省英雄（无英雄快照时占位；英雄技能/任务未建模） */
 const DEFAULT_HERO = 'TB_BaconShop_HERO_08';
 const DEFAULT_HP = 40;
@@ -460,7 +462,9 @@ export function buildBattleInfo(
       numberOfSimulations: Math.max(1, iterations | 0),
       skipInfoLogs: true,
       includeOutcomeSamples: false,
-      intermediateResults: 0,
+      // B6：引擎只在这些中间点 yield；为 0 就没有任何取消检查点，作废的任务也要跑满。
+      // 取值是「取消粒度」与「每次 yield 的 updateSimulationResult 开销」的折中。
+      intermediateResults: BG_SIM_CANCEL_CHECK_ITERS,
       // 静音引擎自带的超时长警告。引擎把 hide 标志与 60s 早停绑在同一条件上，
       // 因此这里的 maxAcceptableDuration 不会真正截断；实际上限是下方 90s worker 超时。
       hideMaxSimulationDurationWarning: true,
@@ -627,7 +631,22 @@ function expireJob(jobId: number): void {
   const resolve = inflight.get(jobId);
   inflight.delete(jobId);
   jobStream.delete(jobId);
+  // 交互超时：用户已不等结果，让 worker 别把剩下的迭代跑完（B6）
+  cancelWorkerJob(jobId);
   resolve?.(null);
+}
+
+/**
+ * B6：通知 worker 放弃某个作业。只有**正在跑**的那个值得通知（排队中的由主进程出队），
+ * 通知本身是尽力而为：worker 不在 / postMessage 抛错都只是白跑一轮，不影响正确性。
+ */
+function cancelWorkerJob(jobId: number): void {
+  if (runningJobId !== jobId || !worker) return;
+  try {
+    worker.postMessage({ type: 'cancel', jobId });
+  } catch {
+    /* worker 正在回收：作业结果本就会被丢弃 */
+  }
 }
 
 function armJobTimeout(jobId: number): void {
@@ -695,6 +714,9 @@ function submitBattle(
           jobStream.delete(prev.jobId);
           prev.resolve(null);
         }
+        // 同流的新任务意味着在跑的那个已无人要结果（B6）：让 worker 提前收工
+        const running = runningJobId;
+        if (running && jobStream.get(running) === stream) cancelWorkerJob(running);
         queued.set(stream, { jobId, battleInfo, resolve });
         return;
       }
@@ -764,7 +786,9 @@ export function simulateBattleProRaced(
  * 因此预热与紧随其后的第一场战斗不会互相阻塞。pro 未启用时是空操作。
  */
 export function prewarmBgSimPro(): void {
-  if (!proEnabled || shuttingDown) return;
+  // 不看 shuttingDown：那只表示上一次关停已发生，ensureWorker 会把它复位；
+  // 重新进入战棋对局就该重新起线程。
+  if (!proEnabled) return;
   try {
     ensureWorker().postMessage({ type: 'warm', cachePath: getBgSimProCardsCachePath() });
   } catch (e) {
