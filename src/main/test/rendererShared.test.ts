@@ -239,6 +239,8 @@ function baseDeck(): DeckVM {
     createdCards: [],
     unknownCount: 0,
     sideboards: [],
+    topKnown: [],
+    bottomKnown: [],
   };
 }
 

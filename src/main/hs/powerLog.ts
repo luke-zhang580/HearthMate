@@ -82,6 +82,17 @@ export type PowerEvent =
       /** 创建者卡牌 id（由 CREATOR 实体标签解析） */
       creatorCardId?: string;
     }
+  | {
+      /**
+       * 斗蛐蛐（META_DATA Meta=JOUST）：双方各从牌库亮一张，随后放回。
+       * 身份因此已知、位置未知——对手牌库知识模型（L3）的一条来源。
+       */
+      type: 'joust';
+      entityId: number;
+      cardId: string;
+      controller: number;
+      zone: string;
+    }
   | { type: 'counts'; hand: Record<number, number>; deck: Record<number, number> }
   | { type: 'hero'; playerId: number; heroCardId: string }
   | {
@@ -252,6 +263,8 @@ export function stepOfSnapshotHead(lines: readonly string[]): string {
 export function isInGameStep(step: string): boolean {
   return step.startsWith('MAIN_') || step.startsWith('FINAL_');
 }
+const RE_META_DATA = /^META_DATA - Meta=(\w+) Data=\S+ Info(?:Count)?=(\d+)/;
+const RE_META_INFO = /^Info\[\d+\] = (.+)$/;
 const RE_PLAYER_ENTITY = /^Player EntityID=(\d+) PlayerID=(\d+)/;
 const RE_TAG = /^tag=(\S+) value=(.+?)\s*$/;
 const RE_FULL_CREATE = /^FULL_ENTITY - Creating ID=(\d+) CardID=(\S*)\s*$/;
@@ -377,6 +390,8 @@ export class PowerLogParser {
    * 缓存起来，读到该块之外的第一行时定夺，再按结论补发 gameStart 并重放缓存行。
    */
   private pendingCreateGame: { logTime?: string; lines: string[] } | null = null;
+  /** 待接收的 META_DATA Meta=JOUST 的 Info 条数（有界，防畸形日志无限吸收） */
+  private pendingJoustInfos = 0;
   /** 战棋：本地玩家实体最近一次 NEXT_OPPONENT_PLAYER_ID（gameOver.oppName 只认它） */
   private bgNextOppPid = 0;
   /** 进入终态区的实体 → 当时的回合数；顶层 BLOCK_END 时按软上限回收 */
@@ -783,7 +798,35 @@ export class PowerLogParser {
       return;
     }
 
-    // 其他行（META_DATA / SUB_SPELL / 畸形前缀）：关闭当前实体定义块
+    // META_DATA Meta=JOUST：双方各亮一张牌库牌（L3 的一条身份来源）。
+    // 头行给出 InfoCount，随后的 Info[i] 才带实体引用，用一个有界计数器接住。
+    const meta = RE_META_DATA.exec(t);
+    if (meta) {
+      this.closePending();
+      this.pendingJoustInfos = meta[1] === 'JOUST' ? Math.min(parseInt(meta[2], 10) || 0, 16) : 0;
+      return;
+    }
+    if (this.pendingJoustInfos > 0) {
+      const info = RE_META_INFO.exec(t);
+      if (info) {
+        this.pendingJoustInfos--;
+        const e = this.resolveRef(info[1]);
+        const cardId = RE_REF_CARDID.exec(info[1])?.[1] || e?.cardId || '';
+        if (e && cardId) {
+          this.dispatch({
+            type: 'joust',
+            entityId: e.id,
+            cardId,
+            controller: parseInt(e.tags.get('CONTROLLER') ?? '0', 10),
+            zone: e.tags.get('ZONE') ?? '',
+          });
+        }
+        return;
+      }
+      this.pendingJoustInfos = 0;
+    }
+
+    // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
     this.closePending();
   }
 
@@ -1302,7 +1345,10 @@ export class PowerLogParser {
         }
         break;
       }
+      // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份
       case 'ZONE_POSITION':
+      case 'COPIED_FROM_ENTITY_ID':
+      case 'LINKED_ENTITY':
       case 'DURABILITY':
       case 'LOCATION_ACTION_COOLDOWN':
       case 'FORGED':
@@ -1320,6 +1366,8 @@ export class PowerLogParser {
           tag,
           value: parseInt(value, 10) || 0,
           cardType: e.tags.get('CARDTYPE') || undefined,
+          // 牌库知识模型要按区分流（L3/L4）：库内位置与手牌站位语义完全不同
+          zone: e.tags.get('ZONE') || undefined,
         });
         break;
       }
@@ -1921,6 +1969,7 @@ export class PowerLogParser {
     this.synthesizedStart = false;
     this.synthesizedSnapshotActive = false;
     this.pendingCreateGame = null;
+    this.pendingJoustInfos = 0;
     this.pendingDiscover = null;
     this.bgNextOppPid = 0;
     this.terminalSince.clear();

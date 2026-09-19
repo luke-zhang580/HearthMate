@@ -10,7 +10,13 @@ import type { QualityStore } from './quality';
 import type { ConstructedSession } from './gameSession';
 import type { AppSettings, CardVM, CreatedCardVM, DeckVM } from './types';
 import { cardIdLookupKeys } from '../shared/cardId.js';
-import { replayDeckHistory, sideboardRemaining, type DeckIndex } from './trackerModel';
+import {
+  deckKnownVMs,
+  knownAtDeckEdge,
+  replayDeckHistory,
+  sideboardRemaining,
+  type DeckIndex,
+} from './trackerModel';
 
 export interface DeckHost {
   cs: ConstructedSession;
@@ -364,6 +370,7 @@ export class DeckOps {
     }
 
     const heroDbf = this.activeHeroDbf;
+    const deckKnown = deckKnownVMs(this.cs.myDeckKnown, (id) => this.cardsDb.getByAlias(id));
 
     return {
       name: this.activeName,
@@ -377,6 +384,9 @@ export class DeckOps {
       createdCards,
       unknownCount: this.unknownInDeckCount(),
       sideboards,
+      // 我方牌库顶 / 底已知牌（L4）：挖掘、「置于牌库顶」等效果指定过位置的牌
+      topKnown: knownAtDeckEdge(deckKnown, 'top'),
+      bottomKnown: knownAtDeckEdge(deckKnown, 'bottom'),
       ...(mulliganHand ? { mulliganHand } : {}),
       ...(runes ? { runes } : {}),
       // 乱斗异形计数（P3-26）：本局抽牌概率模型失真，渲染层应隐藏概率列

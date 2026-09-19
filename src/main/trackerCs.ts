@@ -14,7 +14,7 @@ import {
 import { stripSetPrefix } from '../shared/cardId.js';
 import { SecretTrigger, SecretTriggerCtx, secretsEliminatedBy } from './hs/secrets';
 import type { QualityStore } from './quality';
-import type { BgSession, ConstructedSession } from './gameSession';
+import type { BgSession, ConstructedSession, DeckKnownEntry, DeckKnownSource } from './gameSession';
 import type { AppSettings, BgBoardCardVM } from './types';
 import { adoptHandBuffs, applyHandAttach, clearHandBuffs, detachEnchant } from './hs/handPools';
 import { applyBaconSubsetTag } from '../shared/bgTribes.js';
@@ -152,6 +152,9 @@ export class CsOps {
         break;
       case 'reveal':
         this.onReveal(ev);
+        break;
+      case 'joust':
+        this.onJoust(ev);
         break;
       // 以下事件由 tracker 主体（会话 / 对局元数据 / 战绩）消费，不进构筑会话块；
       // 显式列出而非 default，让新增事件类型时由 switch-exhaustiveness-check 逼着表态（E-06）
@@ -484,10 +487,22 @@ export class CsOps {
           this.bgOps.attachBgBoardLive();
         }
       }
+      // 牌库内的位置变化（挖掘置底 / 「置于牌库顶」）：位置即情报（L4）
+      if (ev.zone === 'DECK') {
+        this.noteDeckPosition(ev.entityId, ev.controller, ev.value, ev.cardId);
+      }
       // 场上随从的站位不入表（会每回合重排）；手牌或尚未落区的实体先记下，
       // 若随后 zone 不是 HAND 会在 zone 分支删掉。
       if (!this.cs.minionsInPlay.has(ev.entityId)) {
         this.cs.entityPos.set(ev.entityId, ev.value);
+      }
+      return;
+    }
+    if (ev.tag === 'COPIED_FROM_ENTITY_ID' || ev.tag === 'LINKED_ENTITY') {
+      // 牌库里的复制牌（复制对手牌洗入等）：按源实体的已知身份反查（L3）
+      if (ev.zone === 'DECK' && ev.value > 0) {
+        const cardId = ev.cardId || this.knownCardIdOfEntity(ev.value);
+        if (cardId) this.noteDeckKnown(ev.entityId, ev.controller, cardId, 'copied');
       }
       return;
     }
@@ -875,6 +890,10 @@ export class CsOps {
         }
       }
     }
+    // 牌库内揭示（探底 / 「看一眼」/ 对手侧的展示效果）：身份就此已知（L3）
+    if (ev.zone === 'DECK' && ev.cardId) {
+      this.noteDeckKnown(ev.entityId, ev.controller, ev.cardId, 'reveal');
+    }
     // 隐藏离库的挂账实体现在揭示了身份：补记扣减
     const px = this.cs.pendingDeckExit.get(ev.entityId);
     if (px && ev.cardId) {
@@ -904,6 +923,81 @@ export class CsOps {
     if (ev.controller === this.cs.myPlayerId && ev.zone === 'HAND') this.noteOpeningCoinPlayIfDue();
   }
 
+  /**
+   * 斗蛐蛐（L3）：双方各亮一张牌库牌后放回。身份就此已知、位置未知。
+   * 只认仍在 DECK 区的实体——亮完即被抽走的那张会由 zone 事件自行销号。
+   */
+  onJoust(ev: Extract<PowerEvent, { type: 'joust' }>): void {
+    if (ev.zone && ev.zone !== 'DECK') return;
+    this.noteDeckKnown(ev.entityId, ev.controller, ev.cardId, 'joust');
+  }
+
+  /** 已知的实体身份：牌库知识模型 → 牌库来源表 → 手牌表（L3 的复制来源反查） */
+  private knownCardIdOfEntity(entityId: number): string {
+    return (
+      this.cs.myDeckKnown.get(entityId)?.cardId ||
+      this.cs.oppDeckKnown.get(entityId)?.cardId ||
+      this.cs.myDeckOrigin.get(entityId) ||
+      this.cs.oppDeckOrigin.get(entityId) ||
+      this.cs.myHand.get(entityId) ||
+      this.cs.oppHand.get(entityId)?.cardId ||
+      ''
+    );
+  }
+
+  /** 牌库已知牌的按边选表（L3/L4）；myPlayerId 未解析时按对手侧保守处理 */
+  private deckKnownOf(controller: number): Map<number, DeckKnownEntry> {
+    return controller === this.cs.myPlayerId ? this.cs.myDeckKnown : this.cs.oppDeckKnown;
+  }
+
+  /**
+   * 记一张牌库内已知牌。同一实体可被多次证实（揭示后又被复制标记等）：
+   * 保留首次来源，只补身份与位置——来源是给用户看的证据，后写的不比先写的更可信。
+   */
+  noteDeckKnown(
+    entityId: number,
+    controller: number,
+    cardId: string,
+    source: DeckKnownSource,
+    position?: 'top' | 'bottom' | number,
+  ): void {
+    if (!entityId || !cardId || this.bg.bgMode) return;
+    const known = this.deckKnownOf(controller);
+    const prev = known.get(entityId);
+    if (prev) {
+      prev.cardId = cardId;
+      if (position !== undefined) prev.position = position;
+      return;
+    }
+    known.set(entityId, { cardId, source, ...(position !== undefined ? { position } : {}) });
+  }
+
+  /** 实体离开牌库（抽走 / 磨掉 / 被拉出）：知识模型只描述现在还在库里的牌 */
+  private dropDeckKnown(entityId: number): void {
+    this.cs.myDeckKnown.delete(entityId);
+    this.cs.oppDeckKnown.delete(entityId);
+  }
+
+  /**
+   * 牌库内实体的 ZONE_POSITION 变化（L4）。挖掘置底 / 「置于牌库顶」效果都表现为
+   * 库内实体位置被重写；位置本身即已知信息，身份未知时也值得记（见 VM 的 '?' 槽）。
+   */
+  noteDeckPosition(entityId: number, controller: number, position: number, cardId = ''): void {
+    if (this.bg.bgMode || position <= 0) return;
+    const known = this.deckKnownOf(controller);
+    // 我方牌库牌在自己的日志里本来就带 CardID：位置被效果指定的那一刻就是已知牌
+    if (!known.has(entityId) && cardId) known.set(entityId, { cardId, source: 'dredge' });
+    const prev = known.get(entityId);
+    if (!prev) return;
+    const count =
+      controller === this.cs.myPlayerId ? this.cs.counts.myDeck : this.cs.counts.oppDeck;
+    // 牌库顶 / 底才是情报；中间位置原样留着数字，由 UI 自行决定要不要展示
+    prev.position = position === 1 ? 'top' : count > 0 && position === count ? 'bottom' : position;
+    // 挖掘的身份来自同一次揭示、位置由效果指定：升级成 dredge 让 UI 能区分
+    // 「我知道它在顶上」与「我只是知道它在库里」。洗入 / 复制的来源证据更强，保留原值。
+    if (prev.source === 'reveal' && prev.position !== position) prev.source = 'dredge';
+  }
+
   /* ---------------- zone 事件的行为保持拆分（对手双扣/洗回时序修复见各方法） ---------------- */
 
   /** 牌库侧结算：离库扣减 / 隐藏离库挂账 / 回库销账（按移动前控制者分边） */
@@ -913,6 +1007,8 @@ export class CsOps {
     azCopy: boolean,
   ): void {
     if (ev.from === 'DECK' && ev.to !== 'DECK') {
+      // 牌库知识模型只描述"现在还在库里"的牌（L3/L4）
+      this.dropDeckKnown(ev.entityId);
       const origins = fromMine ? this.cs.myDeckOrigin : this.cs.oppDeckOrigin;
       const debited = fromMine ? this.cs.myDeckDebited : this.cs.oppDeckDebited;
       const generated = fromMine ? this.cs.myDeckGenerated : this.cs.oppDeckGenerated;
@@ -933,6 +1029,19 @@ export class CsOps {
       }
     }
     if (ev.to === 'DECK') {
+      // 我方把牌洗进对手牌库（炸弹 / 卷轴类）：身份对我们完全已知（L3）。
+      // 判据是"移动前在我这边、落到对手牌库"，而不是"谁施放的"。
+      if (
+        ev.cardId &&
+        !ev.setupPhase &&
+        !ev.synthesizedSnapshot &&
+        this.cs.myPlayerId > 0 &&
+        ev.controller !== this.cs.myPlayerId
+      ) {
+        // 从我这边过去的必定是我洗的；其余是"带着可见身份进他牌库"，按揭示记。
+        const mine = (ev.fromController ?? ev.controller) === this.cs.myPlayerId;
+        this.noteDeckKnown(ev.entityId, ev.controller, ev.cardId, mine ? 'shuffledByMe' : 'reveal');
+      }
       // 隐藏挂账的实体又回到牌库：销账（净变化为零）。
       const pendingReturn = this.cs.pendingDeckExit.get(ev.entityId);
       this.cs.pendingDeckExit.delete(ev.entityId);

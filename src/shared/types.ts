@@ -79,6 +79,10 @@ export interface DeckVM {
    */
   /** 本机同牌表战绩（含卡组码不同的版本）；无对局缺省 */
   record?: { w: number; l: number; rate: number };
+  /** 我方牌库顶已知牌（挖掘 / 「置于牌库顶」效果），越靠前越先抽到（L4） */
+  topKnown: DeckKnownCardVM[];
+  /** 我方牌库底已知牌（挖掘置底等，L4） */
+  bottomKnown: DeckKnownCardVM[];
 }
 
 /** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */
@@ -155,6 +159,15 @@ export interface OppSummonedVM {
   markers?: TrackedMechanic[];
 }
 
+/**
+ * 牌库中身份已知的一张牌（L3/L4）。source 是知道它的原因；position 只在效果
+ * 显式指定了牌库顶 / 底时给出 'top' / 'bottom'，其余为日志里的原始序号。
+ */
+export interface DeckKnownCardVM extends CardLiteVM {
+  source: 'reveal' | 'joust' | 'copied' | 'shuffledByMe' | 'dredge';
+  position?: 'top' | 'bottom' | number;
+}
+
 export interface OppVM {
   klass?: string;
   name?: string;
@@ -182,6 +195,11 @@ export interface OppVM {
   guess?: (CardLiteVM & { seen: boolean })[];
   /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
   history?: { wins: number; losses: number };
+  /**
+   * 对手牌库中身份已知的牌（L3）：揭示 / 斗蛐蛐 / 复制 / 我方洗入。
+   * 与 deck（导入卡组剩余推算）独立——即便没导入卡组码也可能有已知牌。
+   */
+  deckKnown: DeckKnownCardVM[];
 }
 
 export interface SecretCardVM {

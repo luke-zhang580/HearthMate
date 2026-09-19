@@ -29,6 +29,19 @@ export interface DiscoverSession {
   cards: { entityId: number; cardId: string }[];
 }
 
+/** 牌库内已知牌的来源（L3/L4）；顺序即可信度从高到低无关，仅用于 UI 标注 */
+export type DeckKnownSource = 'reveal' | 'joust' | 'copied' | 'shuffledByMe' | 'dredge';
+
+/**
+ * 牌库里身份已知的一张牌（L3/L4）。position 为日志 ZONE_POSITION（1 = 牌库顶）；
+ * 只有效果本身宣告了位置（挖掘置底 / 置于牌库顶）时才落 'top' / 'bottom'。
+ */
+export interface DeckKnownEntry {
+  cardId: string;
+  position?: 'top' | 'bottom' | number;
+  source: DeckKnownSource;
+}
+
 export interface ConstructedSession {
   myPlayerId: number;
   pending: PowerEvent[];
@@ -74,6 +87,13 @@ export interface ConstructedSession {
   oppDeckDebited: Set<number>;
   myDeckGenerated: Set<number>;
   oppDeckGenerated: Set<number>;
+  /**
+   * 牌库中身份已知的牌（L3/L4），按实体 id 索引。对手侧来自揭示 / 斗蛐蛐 / 复制 /
+   * 我方洗入；我方侧用于牌库顶 / 底已知牌（挖掘、「置于牌库顶」效果）。
+   * 实体离库即删除——模型只描述"现在还在库里"的牌。
+   */
+  myDeckKnown: Map<number, DeckKnownEntry>;
+  oppDeckKnown: Map<number, DeckKnownEntry>;
   heroes: Map<number, string>;
   counts: { myHand: number; myDeck: number; oppHand: number; oppDeck: number };
   game: GameVM;
@@ -317,6 +337,8 @@ export function emptyConstructedSession(): ConstructedSession {
     oppDeckDebited: new Set(),
     myDeckGenerated: new Set(),
     oppDeckGenerated: new Set(),
+    myDeckKnown: new Map(),
+    oppDeckKnown: new Map(),
     heroes: new Map(),
     counts: { myHand: 0, myDeck: 0, oppHand: 0, oppDeck: 0 },
     game: { inGame: false, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 },

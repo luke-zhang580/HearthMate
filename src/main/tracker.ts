@@ -631,6 +631,7 @@ export class Tracker
       case 'creatorUpdate':
       case 'counts':
       case 'reveal':
+      case 'joust':
       case 'hero':
       case 'attack':
       case 'damage':

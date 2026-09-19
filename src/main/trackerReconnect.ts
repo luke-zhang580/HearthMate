@@ -77,6 +77,9 @@ export const RECONNECT_HISTORY_DEEP_KEYS = [
   'oppHandBuffs',
   // T-01：合成快照重放整手牌时按此恢复「获得」标记，而不是一律标 gained
   'myHandGained',
+  // L3/L4：牌库已知牌与卡组码无关，重连必须带走，否则对手牌库知识清零
+  'myDeckKnown',
+  'oppDeckKnown',
 ] as const satisfies readonly (keyof ConstructedSession)[];
 
 type ScalarKey = (typeof RECONNECT_HISTORY_SCALAR_KEYS)[number];
@@ -175,6 +178,8 @@ function cloneDeep(cs: ReconnectHistoryState): Pick<ConstructedSession, DeepKey>
     oppSummoned: cloneObjectMap(cs.oppSummoned),
     oppHandBuffs: cloneNestedMap(cs.oppHandBuffs),
     myHandGained: cloneObjectMap(cs.myHandGained),
+    myDeckKnown: cloneObjectMap(cs.myDeckKnown),
+    oppDeckKnown: cloneObjectMap(cs.oppDeckKnown),
   };
 }
 
@@ -206,4 +211,7 @@ export function restoreReconnectHistory(cs: ConstructedSession, h: ReconnectHist
   cs.oppHandBuffs = deep.oppHandBuffs;
   cs.reconnectOppHandReplay = deep.oppHand;
   cs.reconnectMyHandGainedReplay = deep.myHandGained;
+  // 牌库已知牌整表还原：断线期间离库的牌会在快照重放里按 from:'DECK' 自行删除
+  cs.myDeckKnown = deep.myDeckKnown;
+  cs.oppDeckKnown = deep.oppDeckKnown;
 }
