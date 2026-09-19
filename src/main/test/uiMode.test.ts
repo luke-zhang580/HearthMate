@@ -330,7 +330,8 @@ test('对手手牌推测已移除 —— 面板 chip、屏幕弧形条、两个�
 });
 
 test('回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRound', () => {
-  const shared = read('src/shared/overlay.ts');
+  // gameRound 随 shared/overlay 拆分落到 overlay/panel.ts（overlay.ts 现在只是再导出桶）
+  const shared = read('src/shared/overlay/panel.ts');
   assert.match(shared, /export function gameRound\(turn: number\): number/, '缺 gameRound');
   // 真机报过「回合 5 / 在手 10 回合」：同屏两套单位，就是漏了这一步换算
   const deck = read('src/renderer/src/overlayConstructed/deck.ts');

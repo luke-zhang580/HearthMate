@@ -1,0 +1,181 @@
+/**
+ * 指纹切片：把 AppState 里「变了就得重建这块 DOM」的字段挑出来。
+ * 切片漏字段 = 内容被冻住，多字段 = 白重建，所以每个切片都有表驱动测试锁字段。
+ */
+
+/** 增量渲染指纹：可序列化则 JSON；失败由调用方给哨兵（overlay 用 fp:err，主窗可用 Date.now） */
+export function contentFingerprint(slice: unknown): string | undefined {
+  try {
+    return JSON.stringify(slice);
+  } catch {
+    return undefined;
+  }
+}
+
+/* ======================================================================
+ * 悬浮层指纹切片与原位 patch 的纯逻辑（2026-09 审阅 O-01/O-04/O-06/O-07/O-20 等）。
+ * 渲染层无测试框架：切片在这里定义成不依赖 window 的纯函数，
+ * src/main/test/overlayFp.test.ts 做「改字段 → 指纹必变」表驱动锁定，
+ * 渲染层只负责把 state 喂进来，不再各自手抄切片。
+ * ====================================================================== */
+
+/** 早退分支清空 DOM 后同步清指纹：返回被清的键（便于断言）。默认全清。 */
+export function invalidateFps<T extends Record<string, string>>(
+  store: T,
+  keys: readonly (keyof T)[] = Object.keys(store) as (keyof T)[],
+): (keyof T)[] {
+  const cleared: (keyof T)[] = [];
+  for (const k of keys) {
+    if (!(k in store)) continue;
+    (store as Record<keyof T, string>)[k] = '';
+    cleared.push(k);
+  }
+  return cleared;
+}
+
+/** 战棋「上次战斗」区块本地状态（折叠 / 重摆 / 盘面 IO）——全部进主区指纹 */
+interface BgCombatLocalState<Card, Odds> {
+  bgCombatCollapsed: boolean;
+  bgResimMode: boolean;
+  bgResimMine: readonly Card[] | null;
+  bgResimOpp: readonly Card[] | null;
+  bgResimOdds: Odds | null;
+  /** O-04：错误 / loading 态不进指纹时 resimError 永不显示、odds 已为 null 时 loading 也不显示 */
+  bgResimStatus: 'idle' | 'loading' | 'error';
+  bgBoardIoOpen: boolean;
+  bgBoardIoText: string;
+  bgBoardIoMsg: string;
+}
+
+/** O-04：战棋「上次战斗」本地状态 → 指纹切片（键序固定；每个字段都被 render 读到） */
+export function bgCombatFpSlice<Card, Odds>(
+  st: BgCombatLocalState<Card, Odds>,
+): BgCombatLocalState<Card, Odds> {
+  return {
+    bgCombatCollapsed: st.bgCombatCollapsed,
+    bgResimMode: st.bgResimMode,
+    bgResimMine: st.bgResimMine,
+    bgResimOpp: st.bgResimOpp,
+    bgResimOdds: st.bgResimOdds,
+    bgResimStatus: st.bgResimStatus,
+    bgBoardIoOpen: st.bgBoardIoOpen,
+    bgBoardIoText: st.bgBoardIoText,
+    bgBoardIoMsg: st.bgBoardIoMsg,
+  };
+}
+
+/** 战棋主区指纹输入（O-20：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip，必须进指纹） */
+interface BgMainFpInput<Bg, Combat> {
+  lang: string;
+  bg: Bg;
+  showBgPanel: boolean | undefined;
+  showBgSim: boolean | undefined;
+  bgMmrSlice: string | undefined;
+  bgTimeSlice: string | undefined;
+  combat: Combat;
+}
+
+export function bgMainFpSlice<Bg, Combat extends object>(
+  input: BgMainFpInput<Bg, Combat>,
+): Record<string, unknown> {
+  return {
+    lang: input.lang,
+    bg: input.bg,
+    showBgPanel: input.showBgPanel,
+    showBgSim: input.showBgSim,
+    bgMmrSlice: input.bgMmrSlice,
+    bgTimeSlice: input.bgTimeSlice,
+    ...input.combat,
+  };
+}
+
+/** 对手面板指纹输入：settings 显隐开关 + 对手 VM + 面板读到的其它 state 片段 */
+interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
+  lang: string;
+  solo: string | null;
+  opp: Opp;
+  /** O-06：手牌 chip 的 linked 高亮依赖我方剩余牌库联动键，抽走联动牌时必须重建 */
+  inGame: boolean;
+  gameType: string | undefined;
+  secrets: Secrets | null;
+  secretsKnown: unknown;
+  preview: boolean;
+  effects: unknown;
+  board: unknown;
+  grave: unknown;
+  settings: {
+    showOpponentPanel: boolean;
+    showSecrets: boolean;
+    showEffects: boolean;
+    showPlayOrder: boolean;
+    showOppDeckGuess: boolean;
+    showGrave: boolean;
+    showCounters: boolean;
+  };
+  graveCollapsed: boolean;
+  overlayFold: Record<string, boolean>;
+  archStat: unknown;
+  cloudConstructed: Cloud | null;
+}
+
+interface OppFpVmLike {
+  klass?: string;
+  name?: string;
+  handSize: number;
+  deckCount: number;
+  played: unknown;
+  summoned: unknown;
+  hand?: unknown;
+  mulliganCount: number;
+  deck: unknown;
+  deckImported?: boolean;
+  deckModelReliable?: boolean;
+  archetype?: unknown;
+  guess?: unknown;
+  history?: unknown;
+}
+
+export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
+  input: OppPanelFpInput<Opp, Secrets, Cloud>,
+): Record<string, unknown> {
+  const st = input.settings;
+  const opp = input.opp;
+  return {
+    lang: input.lang,
+    solo: input.solo,
+    opp: {
+      klass: opp.klass,
+      name: opp.name,
+      handSize: opp.handSize,
+      deckCount: opp.deckCount,
+      played: opp.played,
+      summoned: opp.summoned,
+      mulliganCount: opp.mulliganCount,
+      deck: st.showOppDeckGuess ? opp.deck : null,
+      deckImported: opp.deckImported,
+      deckModelReliable: opp.deckModelReliable,
+      archetype: opp.archetype,
+      guess: st.showOppDeckGuess ? opp.guess : null,
+      history: opp.history,
+    },
+    inGame: input.inGame,
+    gameType: input.gameType,
+    secrets: st.showSecrets ? input.secrets : null,
+    secretsKnown: st.showSecrets ? input.secretsKnown : null,
+    preview: input.preview,
+    effects: st.showEffects ? input.effects : null,
+    board: st.showPlayOrder ? input.board : null,
+    grave: st.showGrave ? input.grave : null,
+    showOpponentPanel: st.showOpponentPanel,
+    showSecrets: st.showSecrets,
+    showEffects: st.showEffects,
+    showPlayOrder: st.showPlayOrder,
+    showOppDeckGuess: st.showOppDeckGuess,
+    showGrave: st.showGrave,
+    showCounters: st.showCounters,
+    graveCollapsed: input.graveCollapsed,
+    overlayFold: { ...input.overlayFold },
+    archStat: input.archStat ?? null,
+    cloudConstructed: input.cloudConstructed ?? null,
+  };
+}
