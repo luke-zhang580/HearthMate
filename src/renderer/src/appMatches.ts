@@ -25,6 +25,7 @@ import {
   matchFilterQuery,
   matchFilterKey,
   cancelMatchSummaryRetry,
+  includeArchivedSelected,
   refreshMatchSummary,
   refreshMatchFilters,
 } from './appMatches/filters.js';
@@ -138,6 +139,17 @@ function renderMatchesEmpty(hide: boolean): void {
   noneVariant.classList.toggle('hidden', byFilter);
 }
 
+/**
+ * 「含归档」旁的归档局数（D4）。主进程只在**未勾选**时顺带回报 archived；勾上之后归档已并入
+ * total、不再单独回报，这里沿用上一次问到的数字，免得切换范围时数字一闪一灭。
+ */
+export function syncArchivedScopeLabel(): void {
+  const label = q('#matches-archived-count');
+  if (!label) return;
+  const n = st.matchesArchived;
+  label.textContent = n ? fmt('matches.archivedCount', { n }) : '';
+}
+
 /** 「更多筛选 · n」：n = 第二行已激活的筛选数（§5.5） */
 export function syncFilterMoreLabel(): void {
   const btn = q<HTMLButtonElement>('#btn-filter-more');
@@ -221,6 +233,7 @@ function fillResultCell(td: HTMLTableCellElement, m: MatchRecord, isBg: boolean)
 function renderMatchesChrome(): MatchRecord[] | null {
   refreshMatchFilters();
   syncFilterMoreLabel();
+  syncArchivedScopeLabel();
   const table = q('#matches-table');
   const clickHint = q('#matches-click-hint');
   const cap = q('#matches-cap');
@@ -489,6 +502,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
       offset: 0,
       limit: MATCH_PAGE_SIZE,
       ...matchFilterQuery(),
+      includeArchived: includeArchivedSelected(),
     });
     if (
       seq !== st.matchesFetchSeq ||
@@ -499,6 +513,8 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     }
     st.matchesCache = page.records;
     st.matchesTotal = matchesTotalFromPage(page.total, page.records.length);
+    // 勾了「含归档」时主进程不再回报 archived（范围内已含），保留上一次问到的局数
+    if (page.archived !== undefined) st.matchesArchived = page.archived;
     st.matchesDisplayLimit = MATCH_PAGE_SIZE;
     st.matchesLoaded = true;
     st.matchesCacheStreamerMode = streamerMode;
@@ -565,6 +581,8 @@ export function bindMatchesEvents(): void {
       applyMatchReplayDom(key);
     });
   });
+  // 统计范围切换与筛选变更同路：清缓存、重拉分页与摘要（D4）
+  q('#match-filter-archived')?.addEventListener('change', bumpMatchFilters);
   for (const id of [
     '#match-filter-mode',
     '#match-filter-class',

@@ -1576,6 +1576,8 @@ export interface AppState {
      * 对手原型识别可能整体失准，UI 应提示「原型库待更新」。信息不全时不下结论、不置位。
      */
     archetypesStale?: boolean;
+    /** 本地原型库标注的补丁号（如 `36.2`）；只在 archetypesStale 为真时随之下发，供状态页文案填空 */
+    archetypesPatch?: string;
     archetypes?: Record<string, { wr: number; n: number }>;
     constructed?: {
       source: 'Firestone';

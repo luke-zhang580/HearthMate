@@ -217,7 +217,10 @@ test('未知控件不会让整组停摆：宿主里已有内容时直接返回�
     fillAllSettingRows();
     const host = doc.getElementById('nowhere') as unknown as HTMLElement;
     assert.equal(fillSettingRows('data', host), true);
-    assert.equal(host.querySelectorAll('.setting-row').length, 1);
+    assert.equal(
+      host.querySelectorAll('.setting-row').length,
+      SETTING_ROWS.filter((r) => r.group === 'data').length,
+    );
     assert.equal(fillSettingRows('data', host), false, '已有内容即视为已生成');
   });
 });
@@ -492,5 +495,26 @@ test('bindPrivacyEvents 单独调用也能自己把行生成出来（主播模�
     // 故意不先调 bindSettingsEvents：隐私开关是 fail-close 的手工段，不能因为顺序就拿到 null
     mod.bindPrivacyEvents();
     assert.ok(doc.getElementById('set-streamer-mode'), '主播模式开关没被生成出来');
+  });
+});
+
+test('演示模式开关（D5）：落在数据组、挂 metaDemoMode、文案与说明齐备', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const { fillAllSettingRows } = await loadRows();
+    fillAllSettingRows();
+
+    const box = doc.getElementById('set-meta-demo-mode') as unknown as HTMLInputElement;
+    assert.ok(box, '设置页缺「演示模式」开关——内置示例 meta 将没有任何入口可开');
+    assert.equal(box.type, 'checkbox');
+    assert.equal(box.dataset.setting, 'metaDemoMode');
+    assert.equal(
+      (box.closest('[data-setting-rows]') as unknown as HTMLElement).dataset.settingRows,
+      'data',
+      '演示模式说的是数据口径，应当留在数据组',
+    );
+    // 文案与说明都要有（示例 meta 是合成占位数，必须写清楚才不会被当成真数据）
+    const row = rowOf(doc, 'set-meta-demo-mode');
+    assert.ok(row.textContent.includes('settings.metaDemoMode'));
+    assert.ok(row.textContent.includes('settings.metaDemoMode.tip'));
   });
 });

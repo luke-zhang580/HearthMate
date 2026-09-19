@@ -2395,6 +2395,15 @@
                 ><span class="skel" style="width: 60px"></span></span
               ><span class="kv-act"></span>
             </div>
+            <!-- 原型库过期提醒（D12）：只在 cloud.archetypesStale 为真时露出 -->
+            <div class="kv hidden" id="st-archetypes-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-warn-f"></use></svg
+              ><span class="k" data-i18n="status.archetypes"
+                ><span class="skel" style="width: 48px"></span></span
+              ><span class="v warn" id="st-archetypes"
+                ><span class="skel" style="width: 60px"></span></span
+              ><span class="kv-act"></span>
+            </div>
           </section>
 
           <section class="st-group col-12" data-group="integrations">
@@ -2923,6 +2932,15 @@
                     spellcheck="false"
                     data-i18n-placeholder="matches.filter.notePh"
                   />
+                </label>
+                <!-- 统计范围（D4）：不是第十一个筛选，勾上后分页 / 摘要 / CSV 一并把已归档
+                     历史拼进同一条时间线；「清除筛选」不动它。 -->
+                <label class="fb-field fb-check">
+                  <span class="t-meta t-3" data-i18n="matches.filter.includeArchived"></span>
+                  <span class="fb-check-row">
+                    <input id="match-filter-archived" type="checkbox" />
+                    <span class="hint" id="matches-archived-count"></span>
+                  </span>
                 </label>
               </div>
             </div>

@@ -1366,5 +1366,8 @@
   "arena.tribeLabel": "同族",
   "arena.seasonGamesLabel": "本季场次",
   "arena.seasonAvgWinsLabel": "场均胜场",
-  "arena.seasonHighWinsLabel": "10+ 胜套数"
+  "arena.seasonHighWinsLabel": "10+ 胜套数",
+  "matches.filter.includeArchived": "含归档",
+  "matches.archivedCount": "已归档 {n} 局",
+  "status.archetypes": "原型库"
 }

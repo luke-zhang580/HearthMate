@@ -34,6 +34,8 @@ export const st = {
   lastMatchesBaseFp: '',
   matchesCache: [] as MatchRecord[],
   matchesTotal: 0,
+  /** 已归档局数（D4）：未勾「含归档」时由 get-match-page 顺带回报，null = 尚未问到 */
+  matchesArchived: null as number | null,
   matchesDisplayLimit: MATCH_PAGE_SIZE,
   matchesSummary: null as MatchSummary | null,
   matchesSummaryKey: '',

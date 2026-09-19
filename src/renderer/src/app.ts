@@ -17,7 +17,6 @@ import { uiModeCounterModes, uiModeShowPatch } from '../../shared/uiMode.js';
 import {
   appVersionLabel,
   cardPopPosition,
-  cloudStatusClock,
   cloudStatusDegraded,
   sceneI18nKey,
   statusProcessKind,
@@ -61,6 +60,7 @@ import {
 } from './skin.js';
 import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
+import { renderArchetypesRow, renderCloudStatsRow } from './ui/statusRows.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
 import {
@@ -954,6 +954,7 @@ function renderStatus(): void {
     session: state.session,
     obsForeign: state.hs.obsForeignRecording ?? false,
     cloudDegraded: state.cloud?.degraded ?? false,
+    archetypesStale: state.cloud?.archetypesStale ?? false,
     memSuspect: state.hs.memReader?.offsetsSuspect ?? false,
     hsWindow: state.hs.hsWindow ?? null,
     memArenaFrames: state.hs.memReader?.arenaDeckFrameStats ?? null,
@@ -1254,24 +1255,25 @@ function renderStatus(): void {
 
   const cloudRow = $('#st-cloud-row');
   cloudRow.classList.toggle('hidden', !state.settings.cloudStatsEnabled);
+  const statusI18n = {
+    t,
+    fmt,
+    localTime: (ms: number) => new Date(ms).toLocaleString(state!.lang),
+  };
   if (state.settings.cloudStatsEnabled) {
-    if (cloudStatusDegraded(state.settings.cloudStatsEnabled, state.cloud?.degraded)) {
-      setV('#st-cloud', t('status.cloudStats.degraded'), 'err');
-    } else {
-      const cloudClock = cloudStatusClock(hs.cloudStatsUpdatedAt, hs.cloudStatsFetchedAt);
-      if (cloudClock) {
-        setV(
-          '#st-cloud',
-          fmt('status.cloudStats.on', {
-            t: new Date(cloudClock).toLocaleString(state.lang),
-          }),
-          'ok',
-        );
-      } else {
-        setV('#st-cloud', t('status.cloudStats.pending'), 'warn');
-      }
-    }
+    renderCloudStatsRow(setV, statusI18n, {
+      degraded: cloudStatusDegraded(state.settings.cloudStatsEnabled, state.cloud?.degraded),
+      updatedAt: hs.cloudStatsUpdatedAt,
+      fetchedAt: hs.cloudStatsFetchedAt,
+      staleAt: hs.cloudStatsStaleAt,
+    });
   }
+
+  // 原型库过期（D12）：标注补丁落后于上游主版本，对手原型识别可能整体失准
+  renderArchetypesRow(setV, statusI18n, {
+    stale: !!state.cloud?.archetypesStale,
+    patch: state.cloud?.archetypesPatch,
+  });
 
   const memRow = $('#st-mem-row');
   if (state.settings.memoryReaderEnabled) {
