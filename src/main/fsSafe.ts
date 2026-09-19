@@ -45,7 +45,24 @@ function fsyncBestEffort(fd: number): void {
   }
 }
 
-export function writeFileAtomic(file: string, data: string | Buffer): void {
+/**
+ * 原子写的耐久性档位（M6）。
+ *
+ * `fsync: false` 只省掉三次 fsync（tmp / 目标 / 目录），**rename 仍然是原子的**——
+ * 崩溃时最坏是回到上一份完整内容，绝不会出现半截 JSON。设置这类「丢最后一次改动
+ * 无所谓、但每次拖动面板都要写一遍」的存储用它；战绩 / 竞技场这类不可再生的记录
+ * 保持默认 fsync。
+ */
+export interface AtomicWriteOptions {
+  fsync?: boolean;
+}
+
+export function writeFileAtomic(
+  file: string,
+  data: string | Buffer,
+  opts: AtomicWriteOptions = {},
+): void {
+  const durable = opts.fsync !== false;
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(
@@ -54,11 +71,13 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
   );
   try {
     fs.writeFileSync(tmp, data);
-    const tmpFd = fs.openSync(tmp, 'r+');
-    try {
-      fsyncBestEffort(tmpFd);
-    } finally {
-      fs.closeSync(tmpFd);
+    if (durable) {
+      const tmpFd = fs.openSync(tmp, 'r+');
+      try {
+        fsyncBestEffort(tmpFd);
+      } finally {
+        fs.closeSync(tmpFd);
+      }
     }
     for (let attempt = 1; ; attempt++) {
       try {
@@ -71,26 +90,28 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
         }
       }
     }
-    try {
-      // rename 已是提交点；之后的耐久性增强一律 best-effort，不能把已成功提交误报失败。
-      const finalFd = fs.openSync(file, 'r+');
+    if (durable) {
       try {
-        fsyncBestEffort(finalFd);
-      } finally {
-        fs.closeSync(finalFd);
+        // rename 已是提交点；之后的耐久性增强一律 best-effort，不能把已成功提交误报失败。
+        const finalFd = fs.openSync(file, 'r+');
+        try {
+          fsyncBestEffort(finalFd);
+        } finally {
+          fs.closeSync(finalFd);
+        }
+      } catch {
+        /* 新目标已原子提交；调用方不得据此回滚内存到旧值 */
       }
-    } catch {
-      /* 新目标已原子提交；调用方不得据此回滚内存到旧值 */
-    }
-    try {
-      const dirFd = fs.openSync(dir, 'r');
       try {
-        fsyncBestEffort(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
+        const dirFd = fs.openSync(dir, 'r');
+        try {
+          fsyncBestEffort(dirFd);
+        } finally {
+          fs.closeSync(dirFd);
+        }
+      } catch {
+        /* Windows 可能不允许打开目录句柄；文件本身已 fsync */
       }
-    } catch {
-      /* Windows 可能不允许打开目录句柄；文件本身已 fsync */
     }
   } catch (e) {
     try {
@@ -103,15 +124,35 @@ export function writeFileAtomic(file: string, data: string | Buffer): void {
 }
 
 /** 原子写 JSON。indent 传入 JSON.stringify 的第三参（默认紧凑）。 */
-export function writeJsonAtomic(file: string, value: unknown, indent?: number | string): void {
-  writeFileAtomic(file, JSON.stringify(value, null, indent));
+export function writeJsonAtomic(
+  file: string,
+  value: unknown,
+  indent?: number | string,
+  opts?: AtomicWriteOptions,
+): void {
+  writeFileAtomic(file, JSON.stringify(value, null, indent), opts);
+}
+
+/** 异步原子写 JSON（M6：设置合并落盘走这条） */
+export async function writeJsonAtomicAsync(
+  file: string,
+  value: unknown,
+  indent?: number | string,
+  opts?: AtomicWriteOptions,
+): Promise<void> {
+  await writeFileAtomicAsync(file, JSON.stringify(value, null, indent), opts);
 }
 
 /**
  * 异步原子写（D-16）：大文件（云缓存可达 16 MB）不再在主线程同步写；
  * rename 退避用真正的定时器而非阻塞等待。语义与 writeFileAtomic 相同：失败保留旧目标。
  */
-export async function writeFileAtomicAsync(file: string, data: string | Buffer): Promise<void> {
+export async function writeFileAtomicAsync(
+  file: string,
+  data: string | Buffer,
+  opts: AtomicWriteOptions = {},
+): Promise<void> {
+  const durable = opts.fsync !== false;
   const fsp = fs.promises;
   const dir = path.dirname(file);
   await fsp.mkdir(dir, { recursive: true });
@@ -123,11 +164,13 @@ export async function writeFileAtomicAsync(file: string, data: string | Buffer):
     const handle = await fsp.open(tmp, 'w');
     try {
       await handle.writeFile(data);
-      try {
-        await handle.sync();
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBADF') throw e;
+      if (durable) {
+        try {
+          await handle.sync();
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code;
+          if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBADF') throw e;
+        }
       }
     } finally {
       await handle.close();

@@ -1,7 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { defaultCounterModes } from './hs/specialCounters';
-import { readJsonObjectSafe, writeJsonAtomic, type JsonCorruptInfo } from './fsSafe';
+import {
+  readJsonObjectSafe,
+  writeJsonAtomic,
+  writeJsonAtomicAsync,
+  type JsonCorruptInfo,
+} from './fsSafe';
 import { CURRENT_SETTINGS_VERSION, migrateStoredSettings } from './settingsMigrate';
 import { sanitizeStoredSettings } from './settingsSchema';
 import type { AppSettings, StoreIssue } from './types';
@@ -145,8 +150,17 @@ export function defaultSettings(osLocale: string): AppSettings {
 /** settings.json 存在但 I/O 读失败时拒绝一切落盘的错误标识（防默认值覆盖用户设置） */
 export const SETTINGS_LOAD_FAILED = 'settings load failed; refusing to overwrite settings.json';
 
+/**
+ * 高频几何写入的合并窗口（M6）：面板拖动 / 缩放期间只在停手后写一次。
+ * 比悬浮层自身 250ms 的位置上报节拍长一档，一次拖动合成一次写盘。
+ */
+export const SETTINGS_WRITE_DEBOUNCE_MS = 400;
+
 export class SettingsStore {
   private data: AppSettings;
+  /** 待写的合并结果（M6）：setDeferred 置位，flush / set / 定时器落盘后清 */
+  private deferredPending = false;
+  private deferredTimer: ReturnType<typeof setTimeout> | null = null;
   /** 最近一次成功/原始磁盘形态；codec 暂不可用时必须原样保留。 */
   private persistedSecrets: Partial<Record<(typeof SECRET_KEYS)[number], string>> = {};
   private dirtySecrets = new Set<(typeof SECRET_KEYS)[number]>();
@@ -281,7 +295,66 @@ export class SettingsStore {
     return out;
   }
 
+  /**
+   * 高频几何写入的合并入口（M6）。
+   *
+   * 悬浮层每次拖动 / 缩放面板都会打一次 set-setting，旧实现每次都同步写盘 + 3 次 fsync。
+   * 这里只改内存并排一次防抖的**异步**原子写：丢掉最后一次面板位置无所谓，卡住主线程
+   * 才是真问题。落盘失败不抛（调用方是定时器/拖动事件，抛了也没人接），记进 persistError
+   * 供状态页提示。显式 set() 与 flush() 会先把待写的合并进去，顺序不会乱。
+   */
+  setDeferred(patch: Partial<AppSettings>): AppSettings {
+    if (this.loadFailed) return this.data;
+    this.data = { ...this.data, ...patch, settingsVersion: this.data.settingsVersion };
+    this.deferredPending = true;
+    if (this.deferredTimer) return this.data;
+    this.deferredTimer = setTimeout(() => {
+      this.deferredTimer = null;
+      void this.flushDeferredAsync();
+    }, SETTINGS_WRITE_DEBOUNCE_MS);
+    this.deferredTimer.unref?.();
+    return this.data;
+  }
+
+  /** 把待写的合并结果异步落盘；失败只记账 */
+  private async flushDeferredAsync(): Promise<void> {
+    if (!this.deferredPending || this.loadFailed) return;
+    this.deferredPending = false;
+    try {
+      const { body, nextSecrets } = this.persistPayload();
+      await writeJsonAtomicAsync(this.file, body, 2, { fsync: false });
+      this.commitSecrets(nextSecrets);
+      this.initialSaveError = undefined;
+      this.initialSaveErrorAt = undefined;
+    } catch (error) {
+      this.initialSaveError = error instanceof Error ? error.message : String(error);
+      this.initialSaveErrorAt = Date.now();
+      console.warn('[settings] deferred save failed', this.initialSaveError);
+    }
+  }
+
+  /** 退出 / 备份前把待写的合并结果同步落盘；无待写时是空操作 */
+  flush(): void {
+    if (this.deferredTimer) {
+      clearTimeout(this.deferredTimer);
+      this.deferredTimer = null;
+    }
+    if (!this.deferredPending) return;
+    this.deferredPending = false;
+    try {
+      this.save();
+    } catch (error) {
+      console.warn('[settings] flush failed', error instanceof Error ? error.message : error);
+    }
+  }
+
   set(patch: Partial<AppSettings>): AppSettings {
+    // 先把待写的合并进本次落盘：否则「拖完面板立刻改语言」会让语言那次写覆盖掉面板位置
+    if (this.deferredTimer) {
+      clearTimeout(this.deferredTimer);
+      this.deferredTimer = null;
+    }
+    this.deferredPending = false;
     const previousData = this.data;
     const previousDirty = new Set(this.dirtySecrets);
     for (const key of SECRET_KEYS) {
@@ -304,6 +377,18 @@ export class SettingsStore {
     // 读失败会话内一律拒写：set() 会回滚内存态并把错误抛给调用方
     //（IPC 层经 settings.saveFailed 提示用户），原文件保持原样等待下次启动恢复。
     if (this.loadFailed) throw new Error(SETTINGS_LOAD_FAILED);
+    const { body, nextSecrets } = this.persistPayload();
+    // M6：设置不再 fsync（rename 仍是原子的，崩溃最坏回到上一份完整设置）；
+    // 战绩 / 竞技场这类不可再生的记录仍走默认的 fsync 路径。
+    writeJsonAtomic(this.file, body, 2, { fsync: false });
+    this.commitSecrets(nextSecrets);
+  }
+
+  /** 组装落盘内容（密钥加密后的副本），同步/异步两条路径共用 */
+  private persistPayload(): {
+    body: Record<string, unknown>;
+    nextSecrets: Partial<Record<(typeof SECRET_KEYS)[number], string>>;
+  } {
     const persisted: AppSettings = { ...this.data };
     const nextSecrets: Partial<Record<(typeof SECRET_KEYS)[number], string>> = {};
     if (this.secretCodec) {
@@ -322,7 +407,10 @@ export class SettingsStore {
         nextSecrets[key] = persisted[key];
       }
     }
-    writeJsonAtomic(this.file, { ...this.futureUnknown, ...persisted }, 2);
+    return { body: { ...this.futureUnknown, ...persisted }, nextSecrets };
+  }
+
+  private commitSecrets(nextSecrets: Partial<Record<(typeof SECRET_KEYS)[number], string>>): void {
     for (const key of SECRET_KEYS) {
       if (nextSecrets[key] !== undefined) this.persistedSecrets[key] = nextSecrets[key];
       this.dirtySecrets.delete(key);

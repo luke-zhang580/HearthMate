@@ -98,6 +98,8 @@ import {
 import { userThenBundledJson } from './fsSafe';
 import { formatMaskOpponentN, maskOpponentNames, streamerShouldMaskState } from './streamerMode';
 import {
+  detectHsInstallDirsAsync,
+  hsDirCacheFresh,
   pickHsInstallDir,
   hsInstallCandidates,
   hsPathIfKnown,
@@ -112,6 +114,7 @@ import {
   HS_PROCESS_CHECK_MS,
   HS_TASKLIST_TIMEOUT_MS,
   tasklistExePath,
+  type HsDirCacheEntry,
 } from './hsPath';
 import { powerCatchupFinal } from './tracker';
 import { twitchBotConnected } from './twitchBot';
@@ -263,19 +266,51 @@ function noteSmokeRendererReady(contents: WebContents): void {
   }
 }
 
+/**
+ * 炉石安装目录解析（M5）。
+ *
+ * 此前：命中与未命中都只缓存 5 s，于是没装炉石（或装在非常规路径）的机器上，
+ * 每 5 s 就在主线程同步扫 125 条候选路径、再同步整读数 MB 的 Battle.net product.db。
+ * 现在：命中给 10 min 长缓存；未命中按 2 的幂退避到 5 min 封顶；product.db 改成
+ * **异步**探测，结果缓存下来供下一次 pick 使用，主线程里再不做那次大文件读。
+ */
 function resolveHsDir(): string {
   const settingsPath = appCtx.settings.all.hsPath;
   const now = Date.now();
-  if (
-    hsDirCache &&
-    hsDirCache.settingsPath === settingsPath &&
-    now - hsDirCache.at < HS_DIR_CACHE_MS
-  ) {
-    return hsDirCache.dir;
-  }
-  const dir = pickHsInstallDir(hsInstallCandidates(settingsPath), (p) => fs.existsSync(p));
-  hsDirCache = { settingsPath, dir, at: now };
+  const prev = hsDirCache;
+  if (prev && hsDirCacheFresh(prev, settingsPath, now)) return prev.dir;
+  const dir = pickHsInstallDir(
+    hsInstallCandidates(settingsPath),
+    (p) => fs.existsSync(p),
+    // 只用上一次异步探测的结果；绝不在这里同步读 product.db
+    () => productDbDirs,
+  );
+  const missStreak = dir ? 0 : (prev?.settingsPath === settingsPath ? prev.missStreak : 0) + 1;
+  hsDirCache = { settingsPath, dir, at: now, missStreak };
+  if (!dir) scheduleProductDbProbe();
   return dir;
+}
+
+/**
+ * 异步探一次 product.db（M5）：同一时刻只跑一个，拿到新结果才作废缓存并广播，
+ * 让下一次 resolveHsDir 把它并进候选。探不到就什么也不做，等退避到期再说。
+ */
+function scheduleProductDbProbe(): void {
+  if (productDbProbeInFlight) return;
+  productDbProbeInFlight = true;
+  void detectHsInstallDirsAsync()
+    .then((dirs) => {
+      productDbProbeInFlight = false;
+      if (dirs.length === productDbDirs.length && dirs.every((d, i) => d === productDbDirs[i])) {
+        return;
+      }
+      productDbDirs = dirs;
+      hsDirCache = null;
+      broadcast();
+    })
+    .catch(() => {
+      productDbProbeInFlight = false;
+    });
 }
 
 function rematchHistory(oppName: string): { wins: number; losses: number } | undefined {
@@ -324,9 +359,11 @@ function streamerMaskLabels(): {
   };
 }
 
-const HS_DIR_CACHE_MS = 5000;
 let cachedAppVersion: string | undefined;
-let hsDirCache: { settingsPath: string; dir: string; at: number } | null = null;
+let hsDirCache: HsDirCacheEntry | null = null;
+/** product.db 异步探测的最近结果（M5）；空数组表示还没探到 */
+let productDbDirs: string[] = [];
+let productDbProbeInFlight = false;
 let deckRecordMemo: {
   key: string;
   record: { w: number; l: number; rate: number } | undefined;
@@ -1066,6 +1103,12 @@ function shutdown(): void {
   // 不清理会让退出等待挂起回调 / worker 存活
   try {
     if (instancePresent(appCtx.tracker)) appCtx.tracker.dispose();
+  } catch {
+    /* ignore */
+  }
+  // 设置的合并写（M6）同样有防抖：退出前冲刷，否则最后一次面板位置丢失
+  try {
+    appCtx.settings?.flush();
   } catch {
     /* ignore */
   }

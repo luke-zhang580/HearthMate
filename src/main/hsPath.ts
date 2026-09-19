@@ -90,6 +90,65 @@ export function detectHsInstallDirs(
 }
 
 /**
+ * product.db 的异步版（M5）：Agent 数据库可达数 MB，在主线程同步整读会卡住
+ * 整个事件循环（IPC / 广播 / 悬浮层重绘），而这条路径每 5 s 就走一次。
+ * 任何失败都退化成「探测不到」，不得抛到调用方。
+ */
+export async function detectHsInstallDirsAsync(
+  readDb: (p: string) => Promise<Buffer> = (p) => fs.promises.readFile(p),
+  programData: string | undefined = process.env.PROGRAMDATA,
+): Promise<string[]> {
+  try {
+    return hsInstallDirsFromProductDb(await readDb(productDbPath(programData)));
+  } catch {
+    return [];
+  }
+}
+
+/* ---- 安装目录解析的缓存节奏（M5） ---- */
+
+/** 命中后的缓存时长：安装目录一旦找到就几乎不会变，没必要每 5 s 重扫 125 条候选 */
+export const HS_DIR_HIT_TTL_MS = 10 * 60_000;
+/** 未命中的首次重试间隔 */
+export const HS_DIR_MISS_BASE_TTL_MS = 5_000;
+/** 未命中的退避上限：没装炉石的机器不该被每 5 s 扫一次盘 */
+export const HS_DIR_MISS_MAX_TTL_MS = 300_000;
+
+/**
+ * 下次允许重新解析安装目录的间隔：命中给长缓存，未命中按 2 的幂退避并封顶。
+ * 设置里的 hsPath 改变时由调用方直接作废缓存，不受本 TTL 约束。
+ */
+export function hsDirCacheTtlMs(
+  hit: boolean,
+  missStreak: number,
+  opts: { hitTtlMs?: number; baseTtlMs?: number; maxTtlMs?: number } = {},
+): number {
+  if (hit) return opts.hitTtlMs ?? HS_DIR_HIT_TTL_MS;
+  const base = opts.baseTtlMs ?? HS_DIR_MISS_BASE_TTL_MS;
+  const max = opts.maxTtlMs ?? HS_DIR_MISS_MAX_TTL_MS;
+  const n = Math.max(0, Math.floor(missStreak) - 1);
+  // 先夹幂次再乘，避免 2**大数 变成 Infinity
+  return Math.min(max, base * 2 ** Math.min(n, 20));
+}
+
+export interface HsDirCacheEntry {
+  settingsPath: string;
+  dir: string;
+  at: number;
+  missStreak: number;
+}
+
+export function hsDirCacheFresh(
+  cache: HsDirCacheEntry | null | undefined,
+  settingsPath: string,
+  now: number,
+  opts?: { hitTtlMs?: number; baseTtlMs?: number; maxTtlMs?: number },
+): boolean {
+  if (!cache || cache.settingsPath !== settingsPath) return false;
+  return now - cache.at < hsDirCacheTtlMs(!!cache.dir, cache.missStreak, opts);
+}
+
+/**
  * 自定义路径优先；命中即返回，都不中则读 Battle.net product.db 兜底（自定义盘符安装），
  * 仍不中返回空串。
  */

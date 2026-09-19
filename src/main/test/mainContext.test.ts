@@ -44,9 +44,11 @@ test('main.ts buildState 缓存：appVersion / hsPath TTL / withDeckRecord memo'
   const src = fs.readFileSync(MAIN_SRC, 'utf8');
   assert.match(src, /let cachedAppVersion/);
   assert.match(src, /if \(cachedAppVersion !== undefined\) return cachedAppVersion/);
-  assert.match(src, /HS_DIR_CACHE_MS = 5000/);
-  assert.match(src, /hsDirCache &&/);
-  assert.match(src, /hsDirCache\.settingsPath === settingsPath/);
+  // M5：TTL 改由 hsPath.hsDirCacheTtlMs 决定（命中长缓存 / 未命中退避），
+  // 行为用例见 hsDirAndSettingsWrite.test.ts；这里只锁「解析路径上不得同步读 product.db」
+  assert.match(src, /hsDirCacheFresh\(prev, settingsPath, now\)/);
+  assert.match(src, /scheduleProductDbProbe\(\)/);
+  assert.doesNotMatch(src, /detectHsInstallDirs\(\)/);
   assert.match(src, /deck\.code\}\\0\$\{appCtx\.matchesRevision\}/);
   assert.match(src, /deckRecordMemo\?\.key === key/);
   assert.match(src, /on\('session-detached'/);

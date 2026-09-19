@@ -485,6 +485,20 @@ export const SETTINGS_TWITCH_SYNC_KEYS = [
   'twitchOauth',
 ] as const;
 export const SETTINGS_HTTP_OVERLAY_SYNC_KEYS = ['httpOverlayEnabled', 'httpOverlayPort'] as const;
+/**
+ * 纯几何补丁（M6）：悬浮层面板位置 / 尺寸与独立面板 bounds。
+ * 这类键在拖动期间每秒会打好几次，且丢掉最后一次无伤大雅——走合并写。
+ * 只要补丁里出现任何**非**几何键，就必须走同步 set()（用户动作要立刻可见地成功或失败）。
+ */
+export function settingsPatchIsGeometryOnly(patch: Partial<AppSettings>): boolean {
+  const keys = Object.keys(patch);
+  if (!keys.length) return false;
+  return keys.every(
+    (k) =>
+      k.startsWith('overlayPos') || k.startsWith('overlaySize') || /^extraWin.*Bounds$/.test(k),
+  );
+}
+
 /** 代理设置改动后必须重配 session（否则要重启才生效） */
 export const SETTINGS_PROXY_SYNC_KEYS = ['proxyMode', 'proxyUrl'] as const;
 

@@ -67,6 +67,7 @@ import {
   settingsPatchHasAny,
   settingsPatchHasKey,
   settingsPatchHotkeyChanged,
+  settingsPatchIsGeometryOnly,
   settingsPatchShouldScheduleUpdates,
   settingsPatchStreamerFlush,
   SETTINGS_OBS_SYNC_KEYS,
@@ -302,7 +303,9 @@ function registerCoreIpc(host: MainIpcHost): void {
     try {
       // A02：含 lang 的补丁也只落盘一次。语言副作用（字典/托盘/卡库）进隔离执行器，
       // 不得先 set({lang}) 再 set(rest)，否则第二次失败会留下半份设置却回 ipcWrite。
-      host.ctx.settings.set(patch);
+      // M6：纯几何补丁（面板拖动 / 缩放）走合并写，不在拖动路径上同步写盘 + fsync
+      if (settingsPatchIsGeometryOnly(patch)) host.ctx.settings.setDeferred(patch);
+      else host.ctx.settings.set(patch);
     } catch (error) {
       console.warn('[settings] save failed', error);
       return ipcWrite();
@@ -996,6 +999,8 @@ function registerExportIpc(host: MainIpcHost): void {
         clearTimeout(host.ctx.arenaContainsTimer);
         host.ctx.arenaContainsTimer = null;
       }
+      // M6：设置有合并写防抖，不冲刷的话备份包里会少最后一次面板位置
+      host.ctx.settings.flush();
       if (!host.ctx.arenaStore.flush()) throw new Error('arena flush failed');
       const persist = host.ctx.tracker.flushPersistence();
       if (!persist.ok) {
