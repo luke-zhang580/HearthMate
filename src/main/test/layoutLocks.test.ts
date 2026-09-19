@@ -214,12 +214,14 @@ test('挂了 .is-sticky 的节点必须是 .tab 的直接子元素 —— 否则
 });
 
 test('卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌口径）', () => {
-  // 口径沿革（两次真机反馈方向相反，本条锁的是后一次的裁决）：
+  // 口径沿革（真机反馈三次，悬浮层与主窗最终分开锁）：
   //   2026-09-15  报障「卡牌只有一半插画」→ 改 cover（9673a0e），并在本文件锁住 cover。
   //   2026-09-17  报障「展示不清晰、很难看清牌」，附 Firestone 记牌器图示 → 用户拍板 auto 100%。
+  //   2026-09-19  主窗卡组页报障「插图应该占据一整行」→ 主窗 .deck-row 改回 cover；悬浮层不动。
   // cover 是按行宽铺满：tile 原图 256×59 先按 280px 行宽放大到约 64px 高，再纵切掉 58%，
   // 整行铺是铺满了，剩下的却只是一截认不出卡的色带。auto 100% 按行高等比贴右，露出的
   // 就是原画本身（行高 30 → 130px 宽），左侧留给名牌区 —— 与图示的 Firestone 同构。
+  // 主窗卡组行远宽于 280，auto 100% 会在中间留下大块空档，所以主窗单独走 cover。
   //
   // 「左边一半没有画面」那次报障之所以成立，是因为当时的 .shade 站点是百分比写死的
   // （.98@34% → .6@70% → .06），淡出位置与 art 左缘对不上，看上去就是「图到这儿断了」。
@@ -258,7 +260,23 @@ test('卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌�
   assert.ok(dr > 0, 'main.css 缺 .deck-row');
   const drBlock = main.slice(dr, main.indexOf('\n}', dr));
   assert.ok(drBlock.includes('background-size'), '.deck-row 规则体扫空了，断言不作数');
-  // 主窗与悬浮层同口径：旧值 auto 210% 是「放大 2.1 倍再纵切一半」，同样认不出牌
-  assert.match(drBlock, /background-size:\s*auto 100%/, '主窗卡行必须与悬浮层同口径');
-  assert.doesNotMatch(drBlock, /background-size:\s*auto 210%/, '主窗卡行不得回到 auto 210%');
+  // 2026-09-19 主窗卡组页报障「插图应该占据一整行」：宽行上 auto 100% 只剩右侧一小条。
+  // 悬浮层继续锁 auto 100%；主窗 .deck-row 改为 cover，且 .shade 的 --art-w 跟行宽走。
+  assert.match(drBlock, /background-size:\s*cover/, '主窗卡组行必须 cover 铺满整行');
+  assert.doesNotMatch(drBlock, /background-size:\s*auto 100%/, '主窗卡组行不得退回 auto 100%');
+  assert.doesNotMatch(drBlock, /background-size:\s*auto 210%/, '主窗卡组行不得回到 auto 210%');
+  const drShade = main.indexOf('.deck-row > .shade');
+  assert.ok(drShade > 0, 'main.css 缺 .deck-row > .shade（铺满后淡出必须跟行宽）');
+  const drShadeBlock = main.slice(drShade, main.indexOf('\n}', drShade));
+  assert.match(drShadeBlock, /--art-w:\s*100%/, '主窗卡组行 .shade 必须按整行宽淡出');
+});
+
+test('状态页结论条文案保持横向，不被按钮挤成竖排', () => {
+  const css = read('src/renderer/styles/components-main.css');
+  const at = css.indexOf('.status-hero .lead {');
+  assert.ok(at > 0, 'components-main.css 缺 .status-hero .lead');
+  const block = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(block.length > 20, '.status-hero .lead 规则体扫空了，断言不作数');
+  assert.match(block, /white-space:\s*nowrap/, '结论文案必须 nowrap，否则中文会按单字竖折');
+  assert.match(block, /flex:\s*1 0 auto/, '结论文案不得 flex:1（basis 0% 会被按钮挤没）');
 });

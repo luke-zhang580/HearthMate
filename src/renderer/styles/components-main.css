@@ -569,6 +569,7 @@ select.seg-like.never {
 }
 .status-hero {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 16px 18px;
@@ -576,10 +577,15 @@ select.seg-like.never {
 .status-hero > .ic {
   width: 28px;
   height: 28px;
+  flex: none;
   color: var(--st, var(--hm-ok));
 }
 .status-hero .lead {
-  flex: 1;
+  /* flex:1 的 basis 是 0%；中文 min-content 又是单字宽，结论会被挤成竖排。
+     不收缩 + nowrap，按钮去 .btn-row 里折行，文案保持横向。 */
+  flex: 1 0 auto;
+  min-width: min-content;
+  white-space: nowrap;
   font: 600 15px/20px var(--hm-font);
 }
 
