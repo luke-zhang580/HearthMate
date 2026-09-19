@@ -1,0 +1,72 @@
+//! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `src/main/fsSafe.ts`）。
+//!
+//! 三个子模块各管一段：
+//!
+//! | 子模块 | 管什么 | TS 对应 |
+//! | --- | --- | --- |
+//! | [`atomic`] | 原子写、fsync 档位、rename 退避、临时文件清理、带重试的读 | `writeFileAtomic*` / `cleanupStaleTempFiles` / `readTextFileWithRetry` |
+//! | [`safe_json`] | 安全读 JSON、损坏三态、`.corrupt-<ts>` 备份与轮转 | `readJson*Safe` / `backupCorrupt` / `copyCorrupt` / `pruneCorruptBackups` |
+//! | [`backup`] | 备份包白名单、清单、目录名、恢复入口 | `BACKUP_USER_DATA_FILES` / `backup*` / `restoreUserDataFiles` / `listCorruptBackups` |
+
+pub mod atomic;
+pub mod backup;
+pub mod safe_json;
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub use atomic::{
+    cleanup_stale_temp_files, is_not_found_error, read_text_file_with_retry, to_json_bytes,
+    write_file_atomic, write_file_atomic_async, write_json_atomic, write_json_atomic_async,
+    AtomicWriteOptions, StaleTempOptions, STALE_TEMP_MAX_AGE_MS,
+};
+pub use safe_json::{
+    backup_corrupt, copy_corrupt, copy_exclusive, prune_corrupt_backups, read_json_array_safe,
+    read_json_object_safe, ArrayReadOptions, JsonCorruptInfo, JsonCorruptKind, SafeRead,
+    CORRUPT_BACKUP_KEEP,
+};
+
+/// 文件层错误。运行期路径一律返回它，不 `unwrap`。
+#[derive(Debug, thiserror::Error)]
+pub enum FsError {
+    /// 底层 I/O 失败；`op` 是动作名（mkdir / create / write / fsync / rename / copy…）。
+    #[error("{op} {path} 失败：{source}")]
+    Io {
+        /// 失败的动作。
+        op: &'static str,
+        /// 涉及的路径。
+        path: PathBuf,
+        /// 原始 I/O 错误。
+        #[source]
+        source: io::Error,
+    },
+    /// JSON 序列化失败（写路径）。
+    #[error("JSON 序列化失败：{0}")]
+    Json(#[source] serde_json::Error),
+    /// 路径不含文件名（`/` 之类），无法派生临时文件名。
+    #[error("路径缺少文件名：{path}")]
+    InvalidPath {
+        /// 出问题的路径。
+        path: PathBuf,
+    },
+    /// 用户目录下的相对路径越界（`..` / 绝对路径 / 逃出根）。
+    #[error("路径越出 userData：{rel}")]
+    EscapesUserData {
+        /// 被拒绝的相对路径。
+        rel: String,
+    },
+}
+
+impl FsError {
+    pub(crate) fn io(op: &'static str, path: &Path, source: io::Error) -> Self {
+        Self::Io {
+            op,
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+
+    pub(crate) fn json(source: serde_json::Error) -> Self {
+        Self::Json(source)
+    }
+}

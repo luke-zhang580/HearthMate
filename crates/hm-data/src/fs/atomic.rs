@@ -1,0 +1,551 @@
+//! 原子写（TS：`src/main/fsSafe.ts` 的 `writeFileAtomic` / `writeFileAtomicAsync` /
+//! `writeJsonAtomic` / `writeJsonAtomicAsync` / `cleanupStaleTempFiles`）。
+//!
+//! # 磁盘上发生了什么
+//!
+//! ```text
+//! 目标   <dir>/matches.json
+//! 临时   <dir>/.matches.json.<pid>.<8 位小写十六进制>.tmp
+//! ```
+//!
+//! 1. `mkdir -p <dir>`；
+//! 2. 全量写入临时文件；
+//! 3. `fsync(tmp)`（仅 `fsync` 档，见 [`AtomicWriteOptions`]）；
+//! 4. `rename(tmp, 目标)`——同一文件系统上是原子操作，进程在任何一点崩溃，
+//!    目标要么是旧的完整内容，要么是新的完整内容，**绝不会是半截 JSON**；
+//! 5. `fsync(目标)` 与 `fsync(目录)`，两者都是 best-effort：rename 已经是提交点，
+//!    之后失败不得把「已提交」误报成失败。
+//!
+//! Windows 边缘：目标被杀毒 / 句柄短暂占用时 rename 会抛
+//! `ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION / ERROR_ALREADY_EXISTS`，
+//! 同步版连续重试 4 次（与 TS 一致：同步路径不 sleep），异步版按 5ms、10ms、20ms 退避。
+//!
+//! # TS → Rust 对应表
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `writeFileAtomic(file, data, {fsync})` | [`write_file_atomic`] |
+//! | `writeJsonAtomic(file, value, indent, opts)` | [`write_json_atomic`] |
+//! | `writeFileAtomicAsync` | [`write_file_atomic_async`] |
+//! | `writeJsonAtomicAsync` | [`write_json_atomic_async`] |
+//! | `cleanupStaleTempFiles(dir, {baseName, nowMs, pid})` | [`cleanup_stale_temp_files`] |
+//! | `STALE_TEMP_MAX_AGE_MS` | [`STALE_TEMP_MAX_AGE_MS`] |
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+use super::FsError;
+
+/// rename 最多尝试次数（TS `RENAME_MAX_ATTEMPTS`）。
+const RENAME_MAX_ATTEMPTS: u32 = 4;
+/// 异步版 rename 退避基数（TS `RENAME_RETRY_BASE_DELAY_MS`）；同步版不 sleep。
+const RENAME_RETRY_BASE_DELAY_MS: u64 = 5;
+/// 读重试次数（TS `READ_MAX_ATTEMPTS`）。
+const READ_MAX_ATTEMPTS: u32 = 3;
+
+/// 启动期清理：不属于本进程、且超过此年龄的 `.tmp` 残留才删
+/// （避免误删并行进程正在写的文件）。TS `STALE_TEMP_MAX_AGE_MS`。
+pub const STALE_TEMP_MAX_AGE_MS: i64 = 60 * 60 * 1000;
+
+/// 原子写的耐久性档位（TS `AtomicWriteOptions`，规格 M6）。
+///
+/// `fsync: false` 只省掉三次 fsync（tmp / 目标 / 目录），**rename 仍然是原子的**——
+/// 崩溃时最坏是回到上一份完整内容。设置这类「丢最后一次改动无所谓、但每次拖动面板
+/// 都要写一遍」的存储用它；战绩 / 竞技场这类不可再生的记录保持默认 fsync。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtomicWriteOptions {
+    /// 是否 fsync（缺省 true）。
+    pub fsync: bool,
+}
+
+impl Default for AtomicWriteOptions {
+    fn default() -> Self {
+        Self { fsync: true }
+    }
+}
+
+impl AtomicWriteOptions {
+    /// 默认档：tmp / 目标 / 目录三次 fsync。
+    #[must_use]
+    pub const fn durable() -> Self {
+        Self { fsync: true }
+    }
+
+    /// 省 fsync 档：rename 仍原子。
+    #[must_use]
+    pub const fn fast() -> Self {
+        Self { fsync: false }
+    }
+}
+
+/// 临时文件名里的 8 位十六进制后缀。
+///
+/// TS 用 `randomBytes(4)`；这里用「进程内单调计数 + 纳秒时钟」混合，
+/// 同进程同毫秒并发写同一文件不会互相覆盖（这正是 TS 注释里那条不变量），
+/// 不为此引入 rand 依赖。
+fn temp_suffix() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as u64);
+    // 拆成两半各 4 位十六进制：低位来自计数（同毫秒必不同），高位来自纳秒。
+    format!("{:04x}{:04x}", nanos & 0xffff, seq & 0xffff)
+}
+
+fn temp_path(file: &Path) -> Result<PathBuf, FsError> {
+    let dir = parent_dir(file);
+    let base = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| FsError::InvalidPath {
+            path: file.to_path_buf(),
+        })?;
+    Ok(dir.join(format!(
+        ".{base}.{}.{}.tmp",
+        std::process::id(),
+        temp_suffix()
+    )))
+}
+
+/// `path` 的父目录；没有父目录（纯文件名）时用 `.`，与 Node `path.dirname` 一致。
+pub(crate) fn parent_dir(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// rename 是否值得重试（TS `RETRYABLE_RENAME_CODES` = EPERM / EACCES / EEXIST / EBUSY）。
+fn retryable_rename_error(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    const CODES: &[i32] = &[
+        1,  /* EPERM */
+        13, /* EACCES */
+        16, /* EBUSY */
+        17, /* EEXIST */
+    ];
+    #[cfg(windows)]
+    const CODES: &[i32] = &[
+        5,   // ERROR_ACCESS_DENIED
+        32,  // ERROR_SHARING_VIOLATION
+        33,  // ERROR_LOCK_VIOLATION
+        80,  // ERROR_FILE_EXISTS
+        183, // ERROR_ALREADY_EXISTS
+    ];
+    #[cfg(not(any(unix, windows)))]
+    const CODES: &[i32] = &[];
+    error
+        .raw_os_error()
+        .is_some_and(|code| CODES.contains(&code))
+        || error.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// 读是否值得重试（TS `RETRYABLE_READ_CODES` = EIO / EPERM / EACCES / EBUSY）。
+fn retryable_read_error(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    const CODES: &[i32] = &[
+        1,  /* EPERM */
+        5,  /* EIO */
+        13, /* EACCES */
+        16, /* EBUSY */
+    ];
+    #[cfg(windows)]
+    const CODES: &[i32] = &[
+        5,  /* ACCESS_DENIED */
+        32, /* SHARING_VIOLATION */
+        33,
+    ];
+    #[cfg(not(any(unix, windows)))]
+    const CODES: &[i32] = &[];
+    error
+        .raw_os_error()
+        .is_some_and(|code| CODES.contains(&code))
+        || error.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// fsync 的 best-effort 包装（TS `fsyncBestEffort`）。
+///
+/// Windows 对只读句柄 / 临时目录 fsync 可能 EPERM；内容已落盘，不把整次原子写打成失败。
+fn fsync_best_effort(file: &fs::File) -> Result<(), io::Error> {
+    match file.sync_all() {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let tolerated = matches!(e.kind(), io::ErrorKind::PermissionDenied)
+                || e.raw_os_error()
+                    .is_some_and(|c| c == 1 || c == 9 || c == 13 || c == 5);
+            if tolerated {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// 原子写文件（TS `writeFileAtomic`）。失败时保留旧目标，绝不 copy 覆盖出半文件。
+///
+/// # Errors
+/// 建目录 / 写临时文件 / fsync(tmp) / rename 任一失败；临时文件会被尽力清掉。
+pub fn write_file_atomic(
+    file: &Path,
+    data: &[u8],
+    opts: AtomicWriteOptions,
+) -> Result<(), FsError> {
+    let dir = parent_dir(file);
+    fs::create_dir_all(&dir).map_err(|source| FsError::io("mkdir", &dir, source))?;
+    let tmp = temp_path(file)?;
+    let result = write_file_atomic_inner(file, &tmp, data, opts);
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn write_file_atomic_inner(
+    file: &Path,
+    tmp: &Path,
+    data: &[u8],
+    opts: AtomicWriteOptions,
+) -> Result<(), FsError> {
+    {
+        let mut handle = fs::File::create(tmp).map_err(|e| FsError::io("create", tmp, e))?;
+        handle
+            .write_all(data)
+            .map_err(|e| FsError::io("write", tmp, e))?;
+        if opts.fsync {
+            fsync_best_effort(&handle).map_err(|e| FsError::io("fsync", tmp, e))?;
+        }
+    }
+    let mut attempt = 1;
+    loop {
+        match fs::rename(tmp, file) {
+            Ok(()) => break,
+            Err(e) => {
+                if attempt >= RENAME_MAX_ATTEMPTS || !retryable_rename_error(&e) {
+                    return Err(FsError::io("rename", file, e));
+                }
+                attempt += 1;
+            }
+        }
+    }
+    if opts.fsync {
+        // rename 已是提交点；之后的耐久性增强一律 best-effort，
+        // 不能把已成功提交误报失败（调用方不得据此回滚内存到旧值）。
+        if let Ok(handle) = fs::File::open(file) {
+            let _ = fsync_best_effort(&handle);
+        }
+        // Windows 可能不允许打开目录句柄；文件本身已 fsync。
+        if let Ok(handle) = fs::File::open(parent_dir(file)) {
+            let _ = fsync_best_effort(&handle);
+        }
+    }
+    Ok(())
+}
+
+/// JSON.stringify 的 `indent` 第三参（TS `writeJsonAtomic(file, value, indent)`）。
+///
+/// `None` = 紧凑；`Some(n)` = n 个空格缩进，与 `JSON.stringify(v, null, n)` 逐字节一致
+/// （键后 `": "`、元素间 `,\n`、空数组 `[]`、空对象 `{}`）。
+///
+/// # Errors
+/// 序列化失败。
+pub fn to_json_bytes<T: Serialize>(value: &T, indent: Option<usize>) -> Result<Vec<u8>, FsError> {
+    match indent {
+        None => serde_json::to_vec(value).map_err(FsError::json),
+        Some(n) => {
+            let pad = " ".repeat(n);
+            let mut out = Vec::new();
+            let formatter = serde_json::ser::PrettyFormatter::with_indent(pad.as_bytes());
+            let mut ser = serde_json::Serializer::with_formatter(&mut out, formatter);
+            value.serialize(&mut ser).map_err(FsError::json)?;
+            Ok(out)
+        }
+    }
+}
+
+/// 原子写 JSON（TS `writeJsonAtomic`）。
+///
+/// # Errors
+/// 序列化失败或底层原子写失败。
+pub fn write_json_atomic<T: Serialize>(
+    file: &Path,
+    value: &T,
+    indent: Option<usize>,
+    opts: AtomicWriteOptions,
+) -> Result<(), FsError> {
+    let bytes = to_json_bytes(value, indent)?;
+    write_file_atomic(file, &bytes, opts)
+}
+
+/// 异步原子写（TS `writeFileAtomicAsync`）：大文件不在主线程同步写；
+/// rename 退避用真正的定时器而非阻塞等待。语义与 [`write_file_atomic`] 相同。
+///
+/// # Errors
+/// 同 [`write_file_atomic`]。
+pub async fn write_file_atomic_async(
+    file: &Path,
+    data: &[u8],
+    opts: AtomicWriteOptions,
+) -> Result<(), FsError> {
+    let dir = parent_dir(file);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| FsError::io("mkdir", &dir, e))?;
+    let tmp = temp_path(file)?;
+    let result = write_file_atomic_async_inner(file, &tmp, data, opts).await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    result
+}
+
+async fn write_file_atomic_async_inner(
+    file: &Path,
+    tmp: &Path,
+    data: &[u8],
+    opts: AtomicWriteOptions,
+) -> Result<(), FsError> {
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut handle = tokio::fs::File::create(tmp)
+            .await
+            .map_err(|e| FsError::io("create", tmp, e))?;
+        handle
+            .write_all(data)
+            .await
+            .map_err(|e| FsError::io("write", tmp, e))?;
+        if opts.fsync {
+            if let Err(e) = handle.sync_all().await {
+                let tolerated = matches!(e.kind(), io::ErrorKind::PermissionDenied)
+                    || e.raw_os_error()
+                        .is_some_and(|c| c == 1 || c == 9 || c == 13 || c == 5);
+                if !tolerated {
+                    return Err(FsError::io("fsync", tmp, e));
+                }
+            }
+        }
+    }
+    let mut attempt = 1;
+    loop {
+        match tokio::fs::rename(tmp, file).await {
+            Ok(()) => break,
+            Err(e) => {
+                if attempt >= RENAME_MAX_ATTEMPTS || !retryable_rename_error(&e) {
+                    return Err(FsError::io("rename", file, e));
+                }
+                let delay = RENAME_RETRY_BASE_DELAY_MS * (1u64 << (attempt - 1));
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                attempt += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 异步原子写 JSON（TS `writeJsonAtomicAsync`）。
+///
+/// # Errors
+/// 同 [`write_json_atomic`]。
+pub async fn write_json_atomic_async<T: Serialize>(
+    file: &Path,
+    value: &T,
+    indent: Option<usize>,
+    opts: AtomicWriteOptions,
+) -> Result<(), FsError> {
+    let bytes = to_json_bytes(value, indent)?;
+    write_file_atomic_async(file, &bytes, opts).await
+}
+
+/// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试（TS `readTextFileWithRetry`）。
+///
+/// 持续失败由调用方决定降级，**绝不判成 JSON 损坏**。
+///
+/// # Errors
+/// 重试耗尽后返回最后一次 I/O 错误。
+pub fn read_text_file_with_retry(file: &Path) -> Result<String, io::Error> {
+    let mut attempt = 1;
+    loop {
+        match fs::read_to_string(file) {
+            Ok(text) => return Ok(text),
+            Err(e) => {
+                if attempt >= READ_MAX_ATTEMPTS || !retryable_read_error(&e) {
+                    return Err(e);
+                }
+                attempt += 1;
+            }
+        }
+    }
+}
+
+/// 文件不存在（首次使用）；其它 I/O（EACCES / EIO / EISDIR）必须当读失败，
+/// 不能当成空库（TS `isNotFoundError`）。
+#[must_use]
+pub fn is_not_found_error(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+}
+
+/// 临时文件名解析：`.<baseName>.<pid>.<8 位十六进制>.tmp`（TS `TEMP_FILE_RE`）。
+fn parse_temp_name(name: &str) -> Option<(&str, u32)> {
+    let rest = name.strip_prefix('.')?;
+    let rest = rest.strip_suffix(".tmp")?;
+    // 从右往左切两段：hex、pid，剩下的是 baseName（baseName 本身可以含点）。
+    let (rest, hex) = rest.rsplit_once('.')?;
+    if hex.len() != 8
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return None;
+    }
+    let (base, pid) = rest.rsplit_once('.')?;
+    if base.is_empty() || pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((base, pid.parse().ok()?))
+}
+
+/// [`cleanup_stale_temp_files`] 的筛选口径（TS 的同名 opts）。
+#[derive(Debug, Clone, Default)]
+pub struct StaleTempOptions<'a> {
+    /// 只清同名目标的残留（各存储各扫自己的文件）；`None` = 该目录下全部。
+    pub base_name: Option<&'a str>,
+    /// 当前时刻（epoch ms）；`None` = 系统时钟。
+    pub now_ms: Option<i64>,
+    /// 本进程 pid；`None` = 真实 pid。本进程写的临时文件永不删。
+    pub pid: Option<u32>,
+}
+
+/// 启动期清理原子写残留的 `.<name>.<pid>.<hex>.tmp`（TS `cleanupStaleTempFiles`）。
+///
+/// 只删「不是本进程写的、且年龄超过 [`STALE_TEMP_MAX_AGE_MS`]」的文件。返回删除的文件名。
+#[must_use]
+pub fn cleanup_stale_temp_files(dir: &Path, opts: &StaleTempOptions<'_>) -> Vec<String> {
+    let mut removed = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return removed;
+    };
+    let now = opts.now_ms.unwrap_or_else(crate::clock::system_now_ms);
+    let self_pid = opts.pid.unwrap_or_else(std::process::id);
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((base, pid)) = parse_temp_name(name) else {
+            continue;
+        };
+        if opts.base_name.is_some_and(|want| want != base) {
+            continue;
+        }
+        if pid == self_pid {
+            continue;
+        }
+        let full = dir.join(name);
+        let Ok(meta) = fs::metadata(&full) else {
+            continue;
+        };
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as i64);
+        if now - mtime_ms < STALE_TEMP_MAX_AGE_MS {
+            continue;
+        }
+        if fs::remove_file(&full).is_ok() {
+            removed.push(name.to_string());
+        }
+    }
+    removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn indent_one_matches_json_stringify() {
+        // JSON.stringify([{a:1}], null, 1) === "[\n {\n  \"a\": 1\n }\n]"
+        let bytes = to_json_bytes(&json!([{ "a": 1 }]), Some(1)).expect("序列化");
+        assert_eq!(String::from_utf8_lossy(&bytes), "[\n {\n  \"a\": 1\n }\n]");
+        // 空数组与空对象不换行，同 JSON.stringify
+        let bytes = to_json_bytes(&json!({ "a": [], "b": {} }), Some(1)).expect("序列化");
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "{\n \"a\": [],\n \"b\": {}\n}"
+        );
+    }
+
+    #[test]
+    fn temp_name_round_trip() {
+        let path = temp_path(Path::new("/tmp/x/matches.json")).expect("临时名");
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("临时文件名");
+        let (base, pid) = parse_temp_name(name).expect("可解析");
+        assert_eq!(base, "matches.json");
+        assert_eq!(pid, std::process::id());
+    }
+
+    #[test]
+    fn temp_name_rejects_foreign_files() {
+        assert!(parse_temp_name("matches.json").is_none());
+        assert!(parse_temp_name(".matches.json.123.XYZ.tmp").is_none());
+        assert!(parse_temp_name(".matches.json.abc.0011aabb.tmp").is_none());
+    }
+
+    #[test]
+    fn atomic_write_replaces_target() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("a.json");
+        write_file_atomic(&file, b"old", AtomicWriteOptions::durable()).expect("首写");
+        write_file_atomic(&file, b"new", AtomicWriteOptions::fast()).expect("覆盖");
+        assert_eq!(std::fs::read_to_string(&file).expect("读回"), "new");
+        // 不留临时文件
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("列目录")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "残留临时文件：{leftovers:?}");
+    }
+
+    #[test]
+    fn cleanup_skips_own_pid_and_fresh_files() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let own = dir
+            .path()
+            .join(format!(".a.json.{}.00112233.tmp", std::process::id()));
+        let other = dir.path().join(".a.json.999999.00112233.tmp");
+        std::fs::write(&own, b"x").expect("写");
+        std::fs::write(&other, b"x").expect("写");
+        // 现在时刻 = 文件 mtime：两者都不够旧
+        let fresh = cleanup_stale_temp_files(
+            dir.path(),
+            &StaleTempOptions {
+                base_name: Some("a.json"),
+                now_ms: Some(0),
+                pid: None,
+            },
+        );
+        assert!(fresh.is_empty());
+        // 把「现在」推到很久以后：只有别的进程那份该删
+        let stale = cleanup_stale_temp_files(
+            dir.path(),
+            &StaleTempOptions {
+                base_name: Some("a.json"),
+                now_ms: Some(crate::clock::system_now_ms() + STALE_TEMP_MAX_AGE_MS * 10),
+                pid: None,
+            },
+        );
+        assert_eq!(stale.len(), 1);
+        assert!(own.exists());
+        assert!(!other.exists());
+    }
+}

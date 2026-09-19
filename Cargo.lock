@@ -1714,11 +1714,14 @@ dependencies = [
 name = "hm-data"
 version = "0.9.0"
 dependencies = [
+ "chrono",
  "hm-core",
  "indexmap 2.14.2",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.20",
+ "tokio",
  "tracing",
 ]
 

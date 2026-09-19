@@ -14,3 +14,12 @@ serde_json.workspace = true
 indexmap.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# 本地时区偏移（matchMonthKey / CSV formatLocalIso / 今日战绩都按本地日历算）。
+# std 没有时区；chrono 只用来查「某时刻的本地 UTC 偏移」，日历换算走本包自己的
+# civil-from-days，避免把格式化口径也交给第三方。
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# 异步原子写（writeFileAtomicAsync：云缓存可达 16 MB，不在主线程同步写）。
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
