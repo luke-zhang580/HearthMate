@@ -14,7 +14,7 @@
 //! | `log`      | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | W1-parser |
 //! | `tracker`  | `gameSession` / `tracker*` | W1-tracker |
 //! | `rules`    | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | W1-rules |
-//! | `bg`       | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | W1-bg |
+//! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | W1-bg（本包） |
 //! | `deckstring` / `markers` / `counters` / `card_id` | 同名 TS 模块 | W1-rules |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、

@@ -32,6 +32,11 @@
 //! | `shared/bgTribes.ts` | [`tribes`] |
 //! | `shared/bgView.ts` 的 `bgMinionInAvailableRaces` / `bgPoolRemainingDoubt` | [`view`] |
 //!
+//! # 输入：`BgContext`
+//!
+//! 战棋状态机除 [`crate::events::PowerEvent`] 外还需要少量构筑会话上下文（TS 里的
+//! `this.cs.*`）。字段清单与各自的用处见 [`ops::BgContext`] 的文档表。
+//!
 //! # 被砍掉的模拟相关成员
 //!
 //! 会话字段：`bgSimResult`、`bgSimUnsupportedReason`、`bgSimUnknownInputs`、`bgSimTiers`、
