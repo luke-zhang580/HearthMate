@@ -407,6 +407,54 @@ impl hm_core::tracker::QualityStore for QualityBridge {
     }
 }
 
+/* ───────────────────────── 原型库桥 ───────────────────────── */
+
+/// `hm_core::tracker::ArchetypeDb`（Tracker 要的那一面）→ [`Stores::with_archetypes`]。
+///
+/// 与 [`QualityBridge`] 同理隔一层 `Arc<Stores>`：原型库住在 `Ctx` 锁外，
+/// 而 `trackerOpp` 每次算 `oppVM` 都要查一次。查询是纯内存匹配（`ArchetypeDb::match`
+/// 在开档时就把核心卡编译好了），**不做 IO**。
+#[derive(Debug)]
+pub struct ArchetypeBridge(Arc<Stores>);
+
+impl ArchetypeBridge {
+    #[must_use]
+    pub fn new(stores: &Arc<Stores>) -> Self {
+        Self(Arc::clone(stores))
+    }
+}
+
+impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
+    /// hm-data 的 `confidence` 是必给的 `f64`，hm-core 侧是 `Option<f64>`
+    /// （TS `oppVM` 里 `confidence` 缺省即不上屏）；`core` 同理由 `Option<Vec<_>>`
+    /// 摊平成 `Vec<_>`。除此之外逐字段直通。
+    fn match_archetype(
+        &self,
+        klass: Option<&str>,
+        played: &[String],
+        lang: &str,
+    ) -> Option<hm_core::tracker::ArchetypeHit> {
+        let hit = self
+            .0
+            .with_archetypes(|db| db.match_archetype(klass, played, lang))?;
+        Some(hm_core::tracker::ArchetypeHit {
+            name: hit.name,
+            matched_count: hit.matched_count,
+            confidence: Some(hit.confidence),
+            ambiguous: hit.ambiguous,
+            core: hit
+                .core
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| hm_core::tracker::ArchetypeCoreCard {
+                    card_id: c.card_id,
+                    seen: c.seen,
+                })
+                .collect(),
+        })
+    }
+}
+
 /* ───────────────────────── 卡库稀有度桥 ───────────────────────── */
 
 /// `ArenaStore` 的稀有度查询（TS `opts.rarityOf`）。

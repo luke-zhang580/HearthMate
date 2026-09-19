@@ -22,6 +22,17 @@ use crate::log::decks::{DeckBlock, DeckTrigger, DecksLogParser};
 
 use super::{DeckCandidate, DecksSource};
 
+/// 这一块要不要触发 `syncDeck`（TS：`decks.onQueued` / `onEdited` 接 `syncDeck`，
+/// `onLibrary` 不接）。
+///
+/// [`DecksSource::handle_line`] 只返回布尔，宿主若还要留下 [`DeckBlock`] 本身
+/// （hm-app 的竞技场开局码绑定就要），就没法直通 trait 实现；把这一句判定单列出来，
+/// 两条路共用同一份口径。
+#[must_use]
+pub fn block_triggers_sync(block: &DeckBlock) -> bool {
+    matches!(block.trigger, DeckTrigger::Queue | DeckTrigger::Edit)
+}
+
 fn candidate_of(block: &DeckBlock) -> DeckCandidate {
     DeckCandidate {
         code: block.code.clone(),
@@ -50,8 +61,7 @@ impl DecksSource for DecksLogParser {
 
     fn handle_line(&mut self, raw: &str) -> bool {
         // TS：`decks.onQueued = syncDeck; decks.onEdited = syncDeck;`——onLibrary 不接。
-        DecksLogParser::handle_line(self, raw)
-            .is_some_and(|b| matches!(b.trigger, DeckTrigger::Queue | DeckTrigger::Edit))
+        DecksLogParser::handle_line(self, raw).is_some_and(|b| block_triggers_sync(&b))
     }
 }
 

@@ -37,20 +37,24 @@
 //! 它们只写 `Signals`（私有）的原子量与队列，由驱动方出锁后 `take_changed()` / `take_matches()`
 //! 取走再广播 / 落库。
 //!
-//! # W2-core / W2-data 接口清单
+//! # 注入件装配（`Tracker` 的七个接缝）
 //!
-//! 本包按 `Tracker::new(cards)` + `NoRules` / `NoBg` 装配，合并后各换一行：
+//! `hm_core::tracker` 的注入点表见该模块头；本包逐项接的是：
 //!
-//! | 标记 | 谁 | 换成什么 |
-//! | --- | --- | --- |
-//! | `// W2-core: rules` | W2-core | `.with_rules(Box::new(RuleSet::load(<data/rules>)))` |
-//! | `// W2-core: bg` | W2-core | `.with_bg(Box::new(hm_core::bg::BgOps::new()))` |
-//! | `// W2-core: power-reset` | W2-core | 改成 `.with_power_reset(<回调：宿主 PowerLogParser::reset>)`，[`Engine::feed_power`] 里的代劳那几行删掉（W2-core 选了回调方案，四个 `clear_after_game` 触发点都会调） |
-//! | `// W2-core: collectible-pool` | W2-core | 签名改 `collectible_pool(&GenPoolFilter, format, klass) -> Vec<CardData>`，[`SharedCards`] 的转发随之改 |
+//! | 注入点 | 本包接的东西 |
+//! | --- | --- |
+//! | `with_rules` | `hm_core::rules::RuleSet::load(<随包 data/rules>)`（[`Engine::new`] 的 `rules_dir`） |
+//! | `with_bg` | [`hm_core::bg::BgOps::new`] |
+//! | `with_decks` | [`DecksBridge`]（与 [`Engine`] 共享同一个 `DecksLogParser`） |
+//! | `with_deckstring` | [`hm_core::tracker::deckstring_impl::HmDeckstring`] |
+//! | `with_power_reset` | 本包 `PowerLogParser::reset`（解析器因此是 `Arc<Mutex<_>>`） |
+//! | `with_now` / `local_day_start` / `log_anchor` | `hm_data::clock` / 系统时区 / 锁外读好的 mtime |
+//! | `with_archetypes` / `quality` | [`Engine::set_archetypes`] / [`Engine::set_quality`]（都由 `crate::stores` 提供） |
 //!
-//! 另有两条不经 `Tracker`：卡库就绪后先调 `CardsDb::secrets_of_class_ruled` 预热奥秘池
-//! （与 trait 的 `secrets_of_class` 共用缓存，先调哪条哪条的结果被缓存）；定时器仍归宿主
-//! （[`spawn_engine_timers`]）。
+//! 另有两条不经 `Tracker`：卡库就绪 / 换快照后先调一次
+//! `CardsDb::secrets_of_class_ruled` 预热奥秘池（[`Engine::preheat_secret_pools`]，
+//! 与 trait 的 `secrets_of_class` 共用缓存，先调哪条哪条的结果被缓存）；
+//! 定时器仍归宿主（[`spawn_engine_timers`]）。
 //!
 //! # 与数据层（`crate::stores`）的接线
 //!
@@ -76,18 +80,23 @@
 //! 以及 `bg` 的云端英雄场均 / `discover` 的 meta 胜率 / `deck.record` / `opp.history`——
 //! 它们要读 `Stores`，而 `state_snapshot` 在 `Ctx` 锁内跑，得留到 `build_state_map` 那层叠。
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use hm_core::bg::BgOps;
 use hm_core::cards_db::{BgCard, BgMinionPool, CardData, CardPoolFormat, RelatedGroups};
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::decks::{DeckBlock, DecksLogParser};
 use hm_core::log::loading::LoadingScreenParser;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::tail::{self, LineBatch, LogKind};
-use hm_core::tracker::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
+use hm_core::rules::gen_pool::GenPoolFilter;
+use hm_core::rules::RuleSet;
+use hm_core::tracker::decks_impl::block_triggers_sync;
+use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::match_::SessionMatchRow;
-use hm_core::tracker::{DeckCandidate, DecksSource, Tracker};
+use hm_core::tracker::{ArchetypeDb, DeckCandidate, DecksSource, Tracker};
 use hm_core::types::{
     AppSettings, AppState, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
     MemReaderVM, RankDetail, RankMedal,
@@ -97,6 +106,24 @@ use hm_core::types::{
 const MATCH_QUEUE_MAX: usize = 256;
 /// 竞技场事件队列上限（同上；W2-data 每拍取走）。
 const ARENA_QUEUE_MAX: usize = 4096;
+
+/// 奥秘候选池预热的职业表（[`Engine::preheat_secret_pools`]）。
+///
+/// 十一个可选职业各一遍；中立没有奥秘，不进表。多出来的职业（真有奥秘的只有四五个）
+/// 只是几次空扫描，漏掉一个却会让那个职业落回「先到先得」的错版本，宁可全填。
+const SECRET_POOL_CLASSES: [&str; 11] = [
+    "MAGE",
+    "HUNTER",
+    "PALADIN",
+    "ROGUE",
+    "WARRIOR",
+    "SHAMAN",
+    "DRUID",
+    "WARLOCK",
+    "PRIEST",
+    "DEMONHUNTER",
+    "DEATHKNIGHT",
+];
 
 /* ═════════════════════════ 注入件 ═════════════════════════ */
 
@@ -122,9 +149,13 @@ impl hm_core::CardsDb for SharedCards {
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
         hm_core::CardsDb::secrets_of_class(&*self.0, class, format)
     }
-    // W2-core: `collectible_pool` 改签名后本实现随 hm-data 一起走，调用点不变
-    fn collectible_pool(&self, format: Option<i64>) -> Vec<String> {
-        hm_core::CardsDb::collectible_pool(&*self.0, format)
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        hm_core::CardsDb::collectible_pool(&*self.0, filter, format, klass)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         hm_core::CardsDb::class_of(&*self.0, card_id)
@@ -155,65 +186,57 @@ impl hm_core::CardsDb for SharedCards {
     }
 }
 
-/// `hm_core::deckstring` 的接缝实现（`Tracker::deckstring` 注入点）。
-#[derive(Debug, Default, Clone, Copy)]
-pub struct CoreDeckstring;
-
-impl DeckstringCodec for CoreDeckstring {
-    fn extract(&self, text: &str) -> Option<String> {
-        hm_core::deckstring::extract_deckstring(text)
-    }
-    fn decode(&self, code: &str) -> Result<DecodedDeck, String> {
-        let def = hm_core::deckstring::decode_deckstring(code).map_err(|e| e.to_string())?;
-        Ok(DecodedDeck {
-            heroes: def.heroes,
-            cards: def.cards,
-            sideboards: def
-                .sideboards
-                .iter()
-                .map(|s| SideboardCard {
-                    card: s.card,
-                    owner: s.owner,
-                    count: s.count,
-                })
-                .collect(),
-            format: def.format,
-        })
-    }
-}
-
-/// `Decks.log` 解析器与 `Tracker::decks` 的桥：解析器由 [`Engine`] 喂行，
-/// `Tracker` 只读它的两个候选（TS 里两者是同一个对象）。
+/// `Decks.log` 解析器与 `Tracker::decks` 的桥。
+///
+/// 解析器归 [`Engine`]（`reset_parsers` / 换会话要清它），`Tracker` 又要读它的两个候选
+/// ——TS 里两者本就是同一个对象，Rust 侧靠 `Arc<Mutex<_>>` 共享。
+///
+/// 五个方法**全部直通 W2-core 的 `impl DecksSource for DecksLogParser`**，本桥只加两件事：
+/// 一把锁，以及把 `handle_line` 顺带产出的 [`DeckBlock`] 攒进 `sink`——竞技场开局码绑定
+/// （`Stores::bind_arena_queue_deck`）要块本身，而 [`DecksSource::handle_line`] 只返回
+/// 「要不要 `syncDeck`」这一个布尔。那个布尔的口径共用
+/// [`block_triggers_sync`]，不在本包重写。
 #[derive(Debug, Clone)]
-struct DecksBridge(Arc<Mutex<DecksLogParser>>);
-
-fn deck_candidate(b: &DeckBlock) -> DeckCandidate {
-    DeckCandidate {
-        code: b.code.clone(),
-        name: b.name.clone(),
-        seq: b.seq,
-        deck_id: Some(b.deck_id.clone()).filter(|s| !s.is_empty()),
-    }
+struct DecksBridge {
+    parser: Arc<Mutex<DecksLogParser>>,
+    sink: Arc<Mutex<Vec<DeckBlock>>>,
 }
 
 impl DecksSource for DecksBridge {
     fn bindable_queued(&self) -> Option<DeckCandidate> {
-        let p = self.0.lock().ok()?;
-        p.bindable_queued().map(deck_candidate)
+        let p = self.parser.lock().ok()?;
+        DecksSource::bindable_queued(&*p)
     }
     fn last_edited(&self) -> Option<DeckCandidate> {
-        let p = self.0.lock().ok()?;
-        p.last_edited.as_ref().map(deck_candidate)
+        let p = self.parser.lock().ok()?;
+        DecksSource::last_edited(&*p)
     }
     fn allow_stale_bind(&mut self) {
-        if let Ok(mut p) = self.0.lock() {
-            p.allow_stale_bind();
+        if let Ok(mut p) = self.parser.lock() {
+            DecksSource::allow_stale_bind(&mut *p);
         }
     }
     fn reset(&mut self) {
-        if let Ok(mut p) = self.0.lock() {
-            p.reset();
+        if let Ok(mut p) = self.parser.lock() {
+            DecksSource::reset(&mut *p);
         }
+    }
+    fn handle_line(&mut self, raw: &str) -> bool {
+        let Ok(mut p) = self.parser.lock() else {
+            return false;
+        };
+        let Some(block) = DecksLogParser::handle_line(&mut p, raw) else {
+            return false;
+        };
+        drop(p);
+        let fires = block_triggers_sync(&block);
+        if let Ok(mut sink) = self.sink.lock() {
+            if sink.len() >= ARENA_QUEUE_MAX {
+                sink.remove(0);
+            }
+            sink.push(block);
+        }
+        fires
     }
 }
 
@@ -230,9 +253,18 @@ struct Signals {
 /// 对局引擎：解析器 + 状态机 + 一层供 hm-app 取用的缓存。
 pub struct Engine {
     tracker: Tracker,
-    power: PowerLogParser,
+    /// Power.log 解析器。**共享**：`Tracker::on_power_reset`（TS `clearAfterGame` 里的
+    /// `this.power.reset()`）要在一局收尾时清它的实体表，而那个回调住在 `tracker` 里，
+    /// 拿不到 `&mut Engine`——所以解析器归两边共持。
+    power: Arc<Mutex<PowerLogParser>>,
     /// 与 `Tracker::decks` 同一份（[`DecksBridge`]）。
     decks: Arc<Mutex<DecksLogParser>>,
+    /// [`DecksBridge`] 攒下的卡组块，[`Engine::feed_decks`] 每次取走。
+    deck_block_sink: Arc<Mutex<Vec<DeckBlock>>>,
+    /// 规则表。`Tracker::rules` 拿的是 `Box<dyn RulesProvider>`，取不回 `&RuleSet`，
+    /// 而 [`Engine::preheat_secret_pools`] 偏偏要它，故本体留一份 `Arc`
+    /// （`data/rules` 六份 JSON 共 124 KiB，解析后的只读表多一份可接受）。
+    rules: Arc<RuleSet>,
     arena: ArenaLogParser,
     loading: LoadingScreenParser,
     cards: Arc<hm_data::cards::CardsDb>,
@@ -317,22 +349,45 @@ impl std::fmt::Debug for Engine {
 impl Engine {
     /// 装配（TS `bootTracker` 那一段）。
     ///
-    /// `cards` 是与命令层共享的同一份卡库（[`crate::context::AppContext::cards`]）。
+    /// - `cards`：与命令层共享的同一份卡库（[`crate::context::AppContext::cards`]）；
+    /// - `rules_dir`：随包 `data/rules`（打包后随资源走，开发档回落仓库根，口径见
+    ///   `crate::app::bundled_data_dir`）。读不到就按 [`RuleSet`] 的降级口径跑空表，
+    ///   逐份留痕进日志——**不 panic，也不用半份表**。
     #[must_use]
-    pub fn new(cards: Arc<hm_data::cards::CardsDb>, locale: &str) -> Self {
+    pub fn new(cards: Arc<hm_data::cards::CardsDb>, locale: &str, rules_dir: &Path) -> Self {
         let signals = Arc::new(Signals::default());
         let decks = Arc::new(Mutex::new(DecksLogParser::new()));
+        let deck_block_sink = Arc::new(Mutex::new(Vec::new()));
+        let power = Arc::new(Mutex::new(PowerLogParser::new()));
         let anchor = Arc::new(Mutex::new(0i64));
+
+        let rules = Arc::new(RuleSet::load(rules_dir));
+        // `hs.storeIssues` 的 `store` 是五档定枚举（matches/decks/quality/arena/settings），
+        // 塞不进规则表这一类，故降级留痕只进日志。
+        for issue in rules.rule_data_issues() {
+            tracing::warn!("[boot] 规则表降级：{issue}（目录 {}）", rules_dir.display());
+        }
 
         let change_sig = Arc::clone(&signals);
         let match_sig = Arc::clone(&signals);
         let anchor_read = Arc::clone(&anchor);
+        let power_reset = Arc::clone(&power);
 
         let tracker = Tracker::new(Box::new(SharedCards(Arc::clone(&cards))))
-            // W2-core: rules —— `.with_rules(Box::new(<真实 RulesProvider>))`
-            // W2-core: bg    —— `.with_bg(Box::new(<真实 BgOps>))`
-            .with_decks(Box::new(DecksBridge(Arc::clone(&decks))))
-            .with_deckstring(Box::new(CoreDeckstring))
+            .with_rules(Box::new((*rules).clone()))
+            .with_bg(Box::new(BgOps::new()))
+            .with_decks(Box::new(DecksBridge {
+                parser: Arc::clone(&decks),
+                sink: Arc::clone(&deck_block_sink),
+            }))
+            .with_deckstring(Box::new(HmDeckstring))
+            // TS `clearAfterGame` 的 `this.power.reset()`：跨局实体 id 会复用，不清的话
+            // 上一局的卡面会被带进新局。四个 `clear_after_game` 触发点都会调到这里。
+            .with_power_reset(Box::new(move || {
+                if let Ok(mut p) = power_reset.lock() {
+                    p.reset();
+                }
+            }))
             .with_now(Box::new(hm_data::clock::system_now_ms));
         let mut tracker = tracker;
         // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）
@@ -352,10 +407,12 @@ impl Engine {
             }
         });
 
-        Engine {
+        let engine = Engine {
             tracker,
-            power: PowerLogParser::new(),
+            power,
             decks,
+            deck_block_sink,
+            rules,
             arena: ArenaLogParser::new(),
             loading: LoadingScreenParser::new(),
             cards,
@@ -372,6 +429,32 @@ impl Engine {
             session_rows: Vec::new(),
             post_game_due: None,
             detach_due: None,
+        };
+        engine.preheat_secret_pools();
+        engine
+    }
+
+    /// 奥秘候选池预热：用**带规则表**的那条路把缓存填上。
+    ///
+    /// `hm_data::cards::CardsDb` 的 `secrets_of_class`（trait）与
+    /// `secrets_of_class_ruled` 共用同一份 `secret_pool` 缓存、缓存键也相同
+    /// （`职业|格式`），区别只在同名多版本的取舍：trait 那条拿不到规则表，只能
+    /// 「先到先得」；带规则表的那条优先留**触发表覆盖到**的那一版。
+    /// 于是谁先跑谁的结果就被钉死到换卡库为止——一旦 `Tracker::secrets_vm` 先命中，
+    /// 奥秘助手整局都在按错版本排除。因此卡库一就绪（以及每次换快照）就先跑本方法。
+    fn preheat_secret_pools(&self) {
+        if self.cards.count() == 0 {
+            return; // 空卡库预热出来的是空池，还会把空结果钉进缓存
+        }
+        for klass in SECRET_POOL_CLASSES {
+            for format in [
+                hm_data::cards::db::CardPoolFormat::Standard,
+                hm_data::cards::db::CardPoolFormat::Wild,
+            ] {
+                let _ = self
+                    .cards
+                    .secrets_of_class_ruled(klass, format, &self.rules);
+            }
         }
     }
 
@@ -383,6 +466,8 @@ impl Engine {
         self.cards_locale = locale.to_string();
         self.tracker.cards = Box::new(SharedCards(cards));
         self.tracker.refresh_names();
+        // 新卡库 = 新的一份池缓存，得重新抢在 trait 那条路前面（见方法头）
+        self.preheat_secret_pools();
         self.signals.changed.store(true, Ordering::Release);
     }
 
@@ -397,6 +482,14 @@ impl Engine {
     /// [`crate::stores::Stores::with_quality`] 那份落盘存储。
     pub fn set_quality(&mut self, quality: Box<dyn hm_core::tracker::QualityStore>) {
         self.tracker.quality = quality;
+    }
+
+    /// 本地原型库（TS `bootStats` 里建、`trackerOpp` 用的那份 `ArchetypeDb`）。
+    ///
+    /// 接 [`crate::stores::ArchetypeBridge`]；不接的话 `opp.archetype` 与「对手可能还有」
+    /// 的核心卡清单整块缺失。
+    pub fn set_archetypes(&mut self, archetypes: Box<dyn ArchetypeDb>) {
+        self.tracker.archetypes = Some(archetypes);
     }
 
     /// 共享卡库句柄（命令层用）。
@@ -440,17 +533,14 @@ impl Engine {
             return;
         }
         let mut events = Vec::new();
-        for line in lines {
-            self.power.handle_line_into(line, &mut events);
+        // 解析器的锁**必须在喂事件之前放掉**：`clear_after_game` 会经
+        // `Tracker::on_power_reset` 回调回来再锁一次同一把锁。
+        if let Ok(mut p) = self.power.lock() {
+            for line in lines {
+                p.handle_line_into(line, &mut events);
+            }
         }
-        let was_in_game = self.tracker.cs.game.in_game;
         self.tracker.feed_power_events(&events, catchup, false);
-        // W2-core: power-reset —— hm-core 现在的 `clear_after_game` 不回调宿主重置解析器。
-        // W2-core 合入后改用 `.with_power_reset(回调)`，这几行删掉。在那之前由这里代劳：
-        // 对局刚结束且已离开对局态时清解析器实体表，否则下一局会接着上一局的实体 Map 跑。
-        if was_in_game && !self.tracker.cs.game.in_game && self.tracker.cs.game.result.is_some() {
-            self.power.reset();
-        }
         self.arm_timers();
     }
 
@@ -462,30 +552,27 @@ impl Engine {
 
     /// TS `spectate-guard` → `power.setSpectating(begin)`（L-08：Begin/End 必须配对）。
     pub fn set_spectate_guard(&mut self, begin: bool) {
-        self.power.set_spectating(begin);
+        if let Ok(mut p) = self.power.lock() {
+            p.set_spectating(begin);
+        }
     }
 
     /// TS `decks.handleLine` → `syncDeck`（外加 `bootArena.wireArenaQueuedDeck` 的那一路）。
     pub fn feed_decks(&mut self, lines: &[String]) {
-        let mut hit = false;
-        let mut blocks: Vec<DeckBlock> = Vec::new();
-        if let Ok(mut p) = self.decks.lock() {
-            for line in lines {
-                if let Some(block) = p.handle_line(line) {
-                    hit = true;
-                    blocks.push(block);
-                }
-            }
-        }
-        // `Stores::bind_arena_queue_deck(deck_id, code)` 的入料
+        // 行直接进 `Tracker`：它逐行调 [`DecksBridge::handle_line`]，产出 `queue` / `edit`
+        // 块时自己触发 `syncDeck`（`library` 块不触发，口径在 hm-core 那一侧）。
+        self.tracker.feed_decks(lines.iter().map(String::as_str));
+        // 桥顺带攒下的块搬到出口队列（`Stores::bind_arena_queue_deck` 的入料）
+        let blocks = self
+            .deck_block_sink
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
         for b in blocks {
             if self.deck_blocks.len() >= ARENA_QUEUE_MAX {
                 self.deck_blocks.remove(0);
             }
             self.deck_blocks.push(b);
-        }
-        if hit {
-            self.tracker.on_decks_event();
         }
     }
 
@@ -524,8 +611,10 @@ impl Engine {
     /// 换会话目录（TS `resetSession(logSessionKey)`）。`anchor_ms` 是 `Power.log` 的 mtime。
     pub fn reset_session(&mut self, key: &str, anchor_ms: i64, arena_anchor: SessionAnchor) {
         self.set_log_anchor(anchor_ms);
-        self.power.reset();
-        self.power.reset_spectating();
+        if let Ok(mut p) = self.power.lock() {
+            p.reset();
+            p.reset_spectating();
+        }
         self.loading.reset();
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
@@ -534,7 +623,9 @@ impl Engine {
 
     /// 文件被截断（炉石重开了同名文件）：解析器状态必须一起丢。
     pub fn reset_parsers(&mut self) {
-        self.power.reset();
+        if let Ok(mut p) = self.power.lock() {
+            p.reset();
+        }
         if let Ok(mut p) = self.decks.lock() {
             p.reset();
         }
@@ -579,8 +670,8 @@ impl Engine {
         let mut fired = false;
         if self.post_game_due.is_some_and(|due| now_ms >= due) {
             self.post_game_due = None;
+            // `fire_post_game_clear` 内部就会经 `on_power_reset` 回调把解析器清掉
             self.tracker.fire_post_game_clear();
-            self.power.reset();
             fired = true;
         }
         if self.detach_due.is_some_and(|due| now_ms >= due) {
@@ -674,10 +765,8 @@ impl Engine {
     /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要）。
     #[must_use]
     pub fn log_ingest_error(&self) -> Option<String> {
-        tail::log_ingest_error_text(
-            self.watcher_error.as_deref(),
-            self.power.parse_error_report().as_ref(),
-        )
+        let report = self.power.lock().ok().and_then(|p| p.parse_error_report());
+        tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref())
     }
 
     /// watcher 侧的降级文案。
@@ -1007,10 +1096,15 @@ mod tests {
     use hm_memory::protocol::{Rank, RankMedal};
     use std::sync::Arc;
 
+    /// 仓库根的 `data/rules`（开发档的规则表落点）。
+    fn rules_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules")
+    }
+
     fn engine() -> Engine {
         let dir = std::env::temp_dir().join("hm-engine-test-cards");
         let db = hm_data::cards::CardsDb::new(dir, hm_data::cards::db::CardsDbOptions::default());
-        Engine::new(Arc::new(db), "zhCN")
+        Engine::new(Arc::new(db), "zhCN", &rules_dir())
     }
 
     #[test]
@@ -1058,6 +1152,18 @@ mod tests {
         let empty = Rank::default();
         assert!(format_rank(&empty).is_none());
         assert!(rank_detail(&empty).is_none());
+    }
+
+    /// 规则表接上了：六份表全读到，没有降级留痕。
+    #[test]
+    fn rules_load_from_the_bundled_dir() {
+        let rules = hm_core::rules::RuleSet::load(&rules_dir());
+        assert!(
+            rules.rule_data_issues().is_empty(),
+            "随包规则表不该有降级：{:?}",
+            rules.rule_data_issues()
+        );
+        assert!(!rules.rule_game_build().is_empty(), "规则表该带 gameBuild");
     }
 
     #[test]

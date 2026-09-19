@@ -265,10 +265,14 @@ fn install_engine(app: &AppHandle) {
     let locale = hm_data::cards::CardsDb::locale_of(&lang);
     let cards = ctx.stores().load_cards_offline(locale);
     let count = cards.count();
-    let mut engine = crate::engine::Engine::new(cards, locale);
+    // 规则表与卡库同源：随包 `data/` 下的 `rules/`（打包后走资源目录，开发档回落仓库根）
+    let rules_dir = ctx.stores().paths().bundled_data.join("rules");
+    let mut engine = crate::engine::Engine::new(cards, locale, &rules_dir);
     engine.apply_settings(ctx.with(|c| c.settings.typed()));
     // 品质档案换成落盘的那份（hm-core 的默认实现只在进程内）
     engine.set_quality(Box::new(crate::stores::QualityBridge::new(&ctx.stores())));
+    // 本地原型库（`opp.archetype` / 对手可能还有的核心卡）
+    engine.set_archetypes(Box::new(crate::stores::ArchetypeBridge::new(&ctx.stores())));
     ctx.with(|c| c.tracker = Box::new(engine));
     tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
 }

@@ -44,6 +44,11 @@ fn fixture_dir() -> PathBuf {
     repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10")
 }
 
+/// 随包规则表（开发档 = 仓库根的 `data/rules`）。
+fn rules_dir() -> PathBuf {
+    repo_root().join("data/rules")
+}
+
 /// 把夹具复制成一个真实的会话目录（文件名按炉石的来），并**钉死 mtime**。
 ///
 /// mtime 是跨文件归并的日期锚（`anchored_ticks`）：日志行只有日内时刻，
@@ -95,7 +100,7 @@ fn real_arena_game_replays_into_app_state() {
     let tmp = tempfile::tempdir().expect("临时目录");
     let session = stage_session(tmp.path());
     let cards = snapshot_cards(&tmp.path().join("cache"));
-    let mut engine = Engine::new(cards, "zhCN");
+    let mut engine = Engine::new(cards, "zhCN", &rules_dir());
 
     replay_log_file(&mut engine, &session.join("Power.log")).expect("重放");
 
@@ -159,13 +164,94 @@ fn real_arena_game_replays_into_app_state() {
     assert_eq!(last.0.result, "WON");
 }
 
+/// W2-core 接线验收：**规则表驱动**的字段不再是空的。
+///
+/// 波次 1 按 `NoRules` 装配时，下面两组的取数路径各自断在规则表上：
+///
+/// | 字段 | 断在哪 | `NoRules` 下的值 |
+/// | --- | --- | --- |
+/// | `counters.myCorpses` / `oppCorpses` / `myMaxResources` | `specialCounters.json` 的 `playerCounterTags`（`RulesProvider::player_counter_tag`）把 `TAG_CHANGE` 的玩家标签映到字段上 | 标签全被丢掉，恒 0 |
+/// | `grave.pools` | `poolRules.json` 的 `poolKindOf`（`RulesProvider::pool_kind_of`）判一张死牌进不进复活 / 亡语 / 鱼人池 | 三个池全空，`count` 恒 0 |
+///
+/// 数值逐项取自 `fixtures/golden/power/real-arena-underground-2026-09-10/vm.json`。
+#[test]
+fn rules_backed_counters_and_pools_fill_in() {
+    let tmp = tempfile::tempdir().expect("临时目录");
+    let session = stage_session(tmp.path());
+    let cards = snapshot_cards(&tmp.path().join("cache"));
+    let mut engine = Engine::new(cards, "zhCN", &rules_dir());
+    replay_log_file(&mut engine, &session.join("Power.log")).expect("重放");
+    let state = engine.state_snapshot();
+
+    // ── 玩家标签表：尸体 / 法力上限 ──
+    let counters = state.counters.as_ref().expect("计数器 VM");
+    assert_eq!(counters.my_corpses, 7, "vm.json 的 counters.myCorpses");
+    assert_eq!(counters.opp_corpses, 2, "vm.json 的 counters.oppCorpses");
+    assert_eq!(
+        counters.my_max_resources, 10,
+        "vm.json 的 counters.myMaxResources"
+    );
+
+    // ── 机制池表：复活池 ──
+    let pools = state
+        .grave
+        .as_ref()
+        .expect("墓地 VM")
+        .pools
+        .as_ref()
+        .expect("grave.pools 该有（NoRules 时整块是 0）");
+    assert_eq!(pools.resurrect.count, 7, "vm.json 的 grave.pools.resurrect");
+    assert_eq!(
+        pools.resurrect.names,
+        vec!["火炮手", "火炮长", "晦鳞巢母"],
+        "复活池按 vm.json 的顺序"
+    );
+    // 另两个池在这一局确实是空的（同样取自 vm.json），一并钉住，免得「非空」断言
+    // 被将来某个把所有死牌都算进池的回归蒙混过去
+    assert_eq!(pools.deathrattle.count, 0);
+    assert_eq!(pools.murloc.count, 0);
+}
+
+/// W2-core 接线验收：战棋夹具经 `--replay` 跑通，`bg` 面板不再恒空。
+///
+/// 波次 1 按 `NoBg` 装配时 `Tracker::bg_vm` 恒 `None`——战棋局整块面板是空的。
+/// 这里挑金标里那个 Duo 合成局（`battlegrounds-d309b204a999`：首攻前
+/// `CHANGE_ENTITY` 同步刷新交手双方与两名队友四盘），直接拿夹具的 `input.log`
+/// 当 `Power.log` 喂（`replay_log_file` 认夹具的小写文件名）。
+#[test]
+fn battlegrounds_fixture_replays_into_bg_vm() {
+    let fx = repo_root().join("fixtures/golden/power/battlegrounds-d309b204a999");
+    let tmp = tempfile::tempdir().expect("临时目录");
+    let cards = snapshot_cards(&tmp.path().join("cache"));
+    let mut engine = Engine::new(cards, "zhCN", &rules_dir());
+
+    replay_log_file(&mut engine, &fx.join("input.log")).expect("重放战棋夹具");
+
+    let state = engine.state_snapshot();
+    let bg = state.bg.as_ref().expect("bg 面板该有（NoBg 时恒 None）");
+    assert_eq!(bg.heroes.len(), 4, "vm.json 的 bg.heroes：四名英雄");
+    let mine = bg
+        .heroes
+        .iter()
+        .find(|h| h.is_mine == Some(true))
+        .expect("四人里有我");
+    assert_eq!(mine.hero_card_id, "TB_BaconShop_HERO_01");
+    assert_eq!(mine.effective_health, Some(40));
+    // Duo：两名队友的冻结盘面也该在（`complete_frozen_duo_team_boards`）
+    let duo = bg.duo_boards.as_ref().expect("vm.json 的 bg.duoBoards");
+    assert!(duo.my_teammate.is_some(), "我方队友盘面");
+    assert!(duo.opp_teammate.is_some(), "对方队友盘面");
+    // 战斗模拟不移植：这一条是契约差异，恒缺省
+    assert!(bg.sim_result.is_none(), "本项目不移植战斗模拟");
+}
+
 /// 序列化出的 `state` 帧就是渲染层拿到的那一份：键名必须是 camelCase 且字段都在。
 #[test]
 fn replayed_state_serializes_for_the_renderer() {
     let tmp = tempfile::tempdir().expect("临时目录");
     let session = stage_session(tmp.path());
     let cards = snapshot_cards(&tmp.path().join("cache"));
-    let mut engine = Engine::new(cards, "zhCN");
+    let mut engine = Engine::new(cards, "zhCN", &rules_dir());
     replay_log_file(&mut engine, &session.join("Power.log")).expect("重放");
 
     let json = serde_json::to_value(engine.state_snapshot()).expect("序列化");
@@ -196,7 +282,7 @@ fn replayed_game_lands_in_the_stores() {
         &hm_app::stores::SettingsSnapshot::default(),
     );
 
-    let mut engine = Engine::new(stores.cards_snapshot(), "zhCN");
+    let mut engine = Engine::new(stores.cards_snapshot(), "zhCN", &rules_dir());
     // 卡库快照从随包 gz 装一次（开局码绑定要按 dbfId 反查 cardId）
     let cards = snapshot_cards(&tmp.path().join("cache"));
     engine.set_cards(cards, "zhCN");
@@ -282,7 +368,7 @@ fn replay_without_decks_log_still_replays_the_game() {
     let session = stage_session(tmp.path());
     std::fs::remove_file(session.join("Decks.log")).expect("删 Decks.log");
     let cards = snapshot_cards(&tmp.path().join("cache"));
-    let mut engine = Engine::new(cards, "zhCN");
+    let mut engine = Engine::new(cards, "zhCN", &rules_dir());
     replay_log_file(&mut engine, &session.join("Power.log")).expect("重放");
 
     let state = engine.state_snapshot();
@@ -296,7 +382,7 @@ fn replay_without_decks_log_still_replays_the_game() {
 fn replay_reports_missing_power_log() {
     let tmp = tempfile::tempdir().expect("临时目录");
     let cards = snapshot_cards(&tmp.path().join("cache"));
-    let mut engine = Engine::new(cards, "zhCN");
+    let mut engine = Engine::new(cards, "zhCN", &rules_dir());
     let err = replay_log_file(&mut engine, &tmp.path().join("nope/Power.log")).expect_err("该报错");
     assert!(err.contains("Power.log"), "{err}");
 }
