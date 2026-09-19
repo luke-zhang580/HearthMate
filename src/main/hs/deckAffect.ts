@@ -5,6 +5,7 @@
 import { stripSetPrefix } from '../../shared/cardId.js';
 import { cardMatchesDrawPool, type DrawPoolCard, type DrawPoolFilter } from './poolRules';
 import { ruleTable, type RuleTable } from './ruleMeta';
+import { loadRuleFile, objectRecord } from './ruleData';
 
 export type DeckAffectKind = 'costReduce' | 'buff';
 export type DeckAffectSource = 'deck' | 'hand';
@@ -14,31 +15,32 @@ export interface DeckAffectRule extends DrawPoolFilter {
   source: DeckAffectSource;
 }
 
+const AFFECT_FILE = loadRuleFile<{
+  src?: string;
+  verified?: string;
+  rules?: Record<string, DeckAffectRule>;
+}>('deckAffect.json', 'hearthmate.rules.deckAffect/1');
+
+const AFFECT_KINDS: ReadonlySet<string> = new Set<DeckAffectKind>(['costReduce', 'buff']);
+const AFFECT_SOURCES: ReadonlySet<string> = new Set<DeckAffectSource>(['deck', 'hand']);
+
 /**
- * 已核实：过滤器表示「它会改/抽的那类牌」。
+ * 外置表（data/rules/deckAffect.json）：过滤器表示「它会改 / 抽的那类牌」。
  * 与 DRAW_POOL 重叠时，tracker 在抽牌池结果上挂 affect，不另造一份假列表。
+ * affect / source 非法的条目直接丢弃——错的联动列表比没有更坏。
  */
-export const DECK_AFFECT_RULES: Record<string, DeckAffectRule> = {
-  // —— 手牌减费 / 加成（点手牌看当前仍受影响的牌）——
-  EX1_145: { affect: 'costReduce', source: 'hand', type: 'SPELL' }, // Preparation：下一张法术
-  EX1_612: { affect: 'costReduce', source: 'hand', mechanic: 'SECRET' }, // Kirin Tor Mage：下一张奥秘
-  BRM_028: { affect: 'costReduce', source: 'hand' }, // Emperor Thaurissan：手牌费用 -1
-  AV_109: { affect: 'costReduce', source: 'hand', type: 'MINION' }, // To the Front!：本回合手牌随从 -2
-  SW_315: { affect: 'buff', source: 'hand', type: 'MINION' }, // Alliance Bannerman：手牌随从 +1/+1
-  // —— 牌库抽到后改费 / 加成（与 DRAW_POOL 重叠时挂 affectKind，不另造假列表）——
-  ONY_017: { affect: 'costReduce', source: 'deck', type: 'MINION', race: 'DRAGON' }, // Horn of Wrathion
-  ULD_726: { affect: 'costReduce', source: 'deck', mechanic: 'SECRET' }, // Ancient Mysteries：奥秘费用变为 1
-  BT_002: { affect: 'costReduce', source: 'deck', type: 'SPELL' }, // Incanter's Flow：牌库法术 -1
-  DAL_752: { affect: 'costReduce', source: 'deck', type: 'MINION' }, // Jepetto Joybuzz：抽到的随从费用变为 1
-  DMF_069: { affect: 'buff', source: 'deck', type: 'MINION' }, // Claw Machine：抽到的随从 +3/+3
-};
+export const DECK_AFFECT_RULES: Record<string, DeckAffectRule> = Object.fromEntries(
+  Object.entries(objectRecord<DeckAffectRule>(AFFECT_FILE?.rules)).filter(
+    ([, rule]) => AFFECT_KINDS.has(rule.affect) && AFFECT_SOURCES.has(rule.source),
+  ),
+);
 
 /** 规则表登记（C-12） */
 export const DECK_AFFECT_RULE_TABLES: readonly RuleTable[] = [
   ruleTable(
     'DECK_AFFECT_RULES',
-    'HSJSON enUS cards.json',
-    '2026-09-09',
+    AFFECT_FILE?.src ?? 'HSJSON enUS cards.json',
+    AFFECT_FILE?.verified ?? '2026-09-09',
     Object.keys(DECK_AFFECT_RULES),
     { types: ['MINION', 'SPELL', 'WEAPON'] },
   ),

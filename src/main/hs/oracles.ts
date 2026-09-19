@@ -12,27 +12,48 @@
  */
 import { stripSetPrefix } from '../../shared/cardId.js';
 import { ruleTable, type RuleTable } from './ruleMeta';
+import { loadRuleFile, stringRecord } from './ruleData';
 
 export type OracleKind = 'tess' | 'mixtape' | 'held3' | 'fizzle' | 'macaw';
 
-export const ORACLE_RULES: Record<string, OracleKind> = {
-  GIL_598: 'tess', // Tess Greymane
-  AV_405: 'tess', // Contraband Stash：重放 5 张本局打出的其他职业牌（同一已观测集）
-  ETC_074: 'mixtape', // Mixtape
-  TSC_087: 'held3', // Commander Sivara：重放持有期间最多 3 张法术
-  VAC_304: 'held3', // Tidepool Pupil
-  TSC_658: 'held3', // Hedra the Heretic：按持有期间每张法术的费用召唤
-  DEEP_004: 'held3', // Mantle Shaper：持有期间每张法术减 1 费
-  ETC_113: 'fizzle', // Photographer Fizzle
-  ETC_113t: 'fizzle', // Fizzle's Snapshot
-  DED_509: 'macaw', // Brilliant Macaw
-};
+const ORACLE_FILE = loadRuleFile<{
+  src?: string;
+  verified?: string;
+  rules?: Record<string, string>;
+  heldCap?: Record<string, number>;
+}>('oracles.json', 'hearthmate.rules.oracles/1');
+
+const ORACLE_KINDS: ReadonlySet<string> = new Set<OracleKind>([
+  'tess',
+  'mixtape',
+  'held3',
+  'fizzle',
+  'macaw',
+]);
+
+/** 外置表（data/rules/oracles.json）；未知 kind 一律丢弃，不让脏数据进查询路径 */
+export const ORACLE_RULES: Record<string, OracleKind> = Object.fromEntries(
+  Object.entries(stringRecord(ORACLE_FILE?.rules)).filter(([, kind]) => ORACLE_KINDS.has(kind)),
+) as Record<string, OracleKind>;
+
+/** 重放上限：Sivara / Pupil 为 3，其余按实际持有期全记 */
+const ORACLE_HELD_CAP: Record<string, number> = Object.fromEntries(
+  Object.entries(
+    (ORACLE_FILE?.heldCap && typeof ORACLE_FILE.heldCap === 'object'
+      ? ORACLE_FILE.heldCap
+      : {}) as Record<string, unknown>,
+  ).filter((entry): entry is [string, number] => typeof entry[1] === 'number' && entry[1] > 0),
+);
 
 /** 规则表登记（C-12） */
 export const ORACLE_RULE_TABLES: readonly RuleTable[] = [
-  ruleTable('ORACLE_RULES', 'HSJSON enUS cards.json', '2026-09-09', Object.keys(ORACLE_RULES), {
-    types: ['MINION', 'SPELL'],
-  }),
+  ruleTable(
+    'ORACLE_RULES',
+    ORACLE_FILE?.src ?? 'HSJSON enUS cards.json',
+    ORACLE_FILE?.verified ?? '2026-09-09',
+    Object.keys(ORACLE_RULES),
+    { types: ['MINION', 'SPELL'] },
+  ),
 ];
 
 export function oracleBaseId(cardId: string): string {
@@ -45,7 +66,5 @@ export function oracleOf(cardId: string): OracleKind | undefined {
 
 /** Sivara / Pupil 重放上限 3；其余 held3 查询卡按实际持有期全记 */
 export function heldOracleCap(cardId: string): number {
-  const id = oracleBaseId(cardId);
-  if (id === 'TSC_087' || id === 'VAC_304') return 3;
-  return Number.POSITIVE_INFINITY;
+  return ORACLE_HELD_CAP[oracleBaseId(cardId)] ?? Number.POSITIVE_INFINITY;
 }

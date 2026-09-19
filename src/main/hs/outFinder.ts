@@ -10,8 +10,8 @@
  * 复刻 ID（WON_/Core_ 等）单独入表，不把未核实的同名卡猜进来。
  */
 import { stripSetPrefix } from '../../shared/cardId.js';
-import { GENERATED_GENPOOL, GENERATED_GENPOOL_VERIFIED } from './genPoolGenerated';
 import { ruleTable, type RuleTable } from './ruleMeta';
+import { loadRuleFile, objectRecord } from './ruleData';
 
 export interface GenPoolFilter {
   type?: 'MINION' | 'SPELL';
@@ -90,273 +90,21 @@ export interface GenPoolFilter {
   ids?: readonly string[];
 }
 
+const GENPOOL_FILE = loadRuleFile<{
+  generated?: { src?: string; verified?: string; rules?: Record<string, GenPoolFilter> };
+  manual?: { src?: string; verified?: string; rules?: Record<string, GenPoolFilter> };
+}>('genPool.json', 'hearthmate.rules.genPool/1');
+
+/** 由 scripts/build-genpool.mjs 从 HSJSON 扫出的声明式生成 / 发现池（外置表） */
+export const GENERATED_GENPOOL: Record<string, GenPoolFilter> = objectRecord<GenPoolFilter>(
+  GENPOOL_FILE?.generated?.rules,
+);
+export const GENERATED_GENPOOL_VERIFIED = GENPOOL_FILE?.generated?.verified ?? '';
+
 /** 手写补充规则（对局内集合 / token 固定集），与生成表合并成 GENPOOL_RULES。 */
-export const MANUAL_GENPOOL: Record<string, GenPoolFilter> = {
-  // 已亡集合：非 Discover 的复活/召唤查询（HSJSON 2026-08 核实）。
-  AV_207: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Xyrella, the Devout
-  BAR_334: { source: 'died', anyClass: true, mechanic: 'FRENZY', type: 'MINION' }, // Overlord Saurfang
-  DED_008: {
-    source: 'died',
-    anyClass: true,
-    lastDied: true,
-    mechanic: 'DEATHRATTLE',
-    type: 'MINION',
-  }, // Monstrous Parrot
-  DMF_002: { source: 'died', anyClass: true, hasRace: true, type: 'MINION' }, // N'Zoth, God of the Deep
-  DAL_721: { source: 'died', anyClass: true, race: 'UNDEAD', type: 'MINION' }, // Catrina Muerte
-  DED_512: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Amulet of Undying
-  DMF_084: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Jewel of N'Zoth
-  EDR_238: { source: 'died', anyClass: true, minCost: 8, type: 'MINION' }, // Merithra
-  EDR_491: {
-    source: 'died',
-    anyClass: true,
-    diedThisTurn: true,
-    mechanic: 'DEATHRATTLE',
-    type: 'MINION',
-  }, // Archdruid of Thorns
-  EDR_891: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', maxCost: 4, type: 'MINION' }, // Ravenous Felhunter
-  EDR_892: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', minCost: 5, type: 'MINION' }, // Ferocious Felbat
-  ETC_208: { source: 'died', anyClass: true, race: 'BEAST', minCost: 5, type: 'MINION' }, // Stranglethorn Heart
-  ETC_428: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Boneshredder
-  EX1_190: { source: 'died', anyClass: true, diedThisTurn: true, type: 'MINION' }, // High Inquisitor Whitemane
-  FP1_013: { source: 'died', anyClass: true, diedThisTurn: true, type: 'MINION' }, // Kel'Thuzad
-  GDB_468: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Wakener of Souls
-  CATA_002: { source: 'died', anyClass: true, highestCost: true, type: 'MINION' }, // Calia Menethil
-  ICC_831: { source: 'died', anyClass: true, race: 'DEMON', type: 'MINION' }, // Bloodreaver Gul'dan
-  JAIL_940: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Undeath Sentence
-  LOOT_187: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Twilight's Call
-  MAW_012: { source: 'died', anyClass: true, race: 'DEMON', type: 'MINION' }, // All Fel Breaks Loose
-  MAW_012t: { source: 'died', anyClass: true, race: 'DEMON', type: 'MINION' }, // All Fel Breaks Loose Infused
-  BT_309t: { source: 'died', anyClass: true, race: 'DEMON', type: 'MINION' }, // Kanrethad Prime
-  MEND_805: { source: 'died', anyClass: true, diedThisTurn: true, type: 'MINION' }, // Charity
-  RLK_531: { source: 'died', anyClass: true, race: 'UNDEAD', type: 'MINION' }, // Infantry Reanimator
-  RLK_652: { source: 'died', anyClass: true, maxCost: 2, type: 'MINION' }, // Unending Swarm
-  RLK_812: { source: 'died', anyClass: true, maxCost: 3, type: 'MINION' }, // Animate Dead
-  RLK_813: { source: 'died', anyClass: true, race: 'UNDEAD', type: 'MINION' }, // Bonecaller
-  RLK_832: {
-    source: 'died',
-    anyClass: true,
-    diedAfterMyLastTurn: true,
-    race: 'UNDEAD',
-    type: 'MINION',
-  }, // High Cultist Basaleph
-  SCH_162: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Vectus
-  TLC_106: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Endbringer Umbra
-  TIME_616: { source: 'died', anyClass: true, highestCost: true, race: 'UNDEAD', type: 'MINION' }, // Memoriam Manifest
-  TLC_818: {
-    source: 'died',
-    anyClass: true,
-    any: [
-      { cost: 1, type: 'MINION' },
-      { cost: 2, type: 'MINION' },
-      { cost: 3, type: 'MINION' },
-    ],
-  }, // Resuscitate
-  TOY_383: { source: 'died', anyClass: true, type: 'MINION' }, // Raza the Resealed
-  TOY_607: { source: 'died', anyClass: true, race: 'MECHANICAL', minCost: 5, type: 'MINION' }, // Inventor Boom
-  TOY_886: { source: 'died', anyClass: true, lastDied: true, race: 'DEMON', type: 'MINION' }, // Endgame
-  TRL_537: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Da Undatakah
-  TRL_566: { source: 'died', anyClass: true, diedThisTurn: true, race: 'BEAST', type: 'MINION' }, // Revenge of the Wild
-  VAC_457: {
-    branches: [
-      {
-        label: 'mine',
-        filter: { source: 'died', anyClass: true, highestCost: true, type: 'MINION' },
-      },
-      {
-        label: 'opp',
-        filter: { source: 'oppDied', anyClass: true, highestCost: true, type: 'MINION' },
-      },
-    ],
-  }, // Rest in Peace
-  VAC_948: {
-    source: 'died',
-    anyClass: true,
-    highestDistinct: 3,
-    mechanic: 'TAUNT',
-    type: 'MINION',
-  }, // Hydration Station
-  YOP_009: {
-    source: 'died',
-    anyClass: true,
-    any: [
-      { cost: 1, type: 'MINION' },
-      { cost: 2, type: 'MINION' },
-      { cost: 3, type: 'MINION' },
-    ],
-  }, // Rally!
-  // Beaststalker Tavish：Discover and cast 2 Improved Secrets。仅 AV_113t*（HSJSON 无 t4–t6）。
-  AV_113: {
-    anyClass: true,
-    ids: ['AV_113t1', 'AV_113t2', 'AV_113t3', 'AV_113t7', 'AV_113t8', 'AV_113t9'],
-  },
-  MAW_002: { source: 'died', anyClass: true, type: 'MINION' }, // Habeas Corpses
-  SW_310: { source: 'died', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Counterfeit Blade
-  TTN_855t: { source: 'died', classOnly: true, type: 'MINION' }, // Tyr's Tears
-  CATA_560: { source: 'played', anyClass: true, cost: 1 }, // Confront the Tol'vir
-  ETC_532: { source: 'played', anyClass: true, type: 'SPELL' }, // Rewind
-  MIS_102: { source: 'played', anyClass: true, mechanic: 'DEATHRATTLE' }, // Return Policy
-  SW_044: { source: 'played', anyClass: true, type: 'SPELL', spellSchool: 'FEL' }, // Jace Darkweaver
-  TIME_103: { source: 'played', anyClass: true, excludeSelf: false }, // Chromie
-  TOY_960: {
-    source: 'played',
-    anyClass: true,
-    type: 'MINION',
-    any: [{ attack: 1 }, { health: 1 }],
-  }, // Joymancer Jepetto
-  TRL_065: { source: 'played', anyClass: true, type: 'SPELL' }, // Zul'jin
-  VAC_961: { source: 'played', anyClass: true, lastPlayed: true, cost: 1 }, // Pet Parrot
-  DED_515: {
-    source: 'played',
-    anyClass: true,
-    lastPlayed: true,
-    type: 'SPELL',
-    minCost: 6,
-  }, // Grey Sage Parrot
-  GDB_461: {
-    source: 'played',
-    anyClass: true,
-    lastPlayed: true,
-    type: 'MINION',
-    race: 'DRAENEI',
-  }, // Astral Vigilant
-  BOT_434: { source: 'played', anyClass: true, lastPlayed: true, type: 'MINION' }, // Flobbidinous Floop
-  CS3_005: { source: 'oppPlayed', anyClass: true, lastPlayed: true }, // Vanessa VanCleef
-  TTN_859: { source: 'oppPlayed', anyClass: true, lastPlayed: true }, // Fate Splitter
-  RLK_608: { source: 'oppPlayed', anyClass: true, lastPlayed: true, type: 'SPELL' }, // Asvedon
-  DINO_407: { source: 'oppPlayed', anyClass: true, lastPlayed: true, type: 'MINION' }, // Mirrex
-  TTN_857: {
-    branches: [
-      { label: 'atk2', filter: { source: 'died', classOnly: true, type: 'MINION', attack: 2 } },
-      { label: 'atk3', filter: { source: 'died', classOnly: true, type: 'MINION', attack: 3 } },
-      { label: 'atk4', filter: { source: 'died', classOnly: true, type: 'MINION', attack: 4 } },
-    ],
-  }, // Tyr
-  TRL_247: { source: 'discarded', anyClass: true }, // Soulwarden
-  UNG_830: { source: 'discarded', anyClass: true, type: 'MINION' }, // Cruel Dinomancer
-  GIL_820: { source: 'played', anyClass: true, mechanic: 'BATTLECRY', type: 'MINION' }, // Shudderwock
-  GDB_131: { source: 'played', anyClass: true, race: 'DRAENEI' }, // Velen, Leader of the Exiled
-  TOY_378: { source: 'played', anyClass: true, type: 'SPELL' }, // The Galactic Projection Orb
-  AV_200: { source: 'played', anyClass: true, type: 'SPELL' }, // Magister Dawngrasp
-  DAL_558: { source: 'played', anyClass: true, playedThisTurn: true, type: 'SPELL' }, // Archmage Vargoth
-  TLC_430: {
-    source: 'played',
-    anyClass: true,
-    playedThisTurn: true,
-    type: 'SPELL',
-    spellSchool: 'HOLY',
-  }, // Creature of the Sacred Cave
-  JAIL_500: { source: 'played', anyClass: true, playedThisTurn: true }, // Slice and Dice
-  SW_115: {
-    source: 'played',
-    anyClass: true,
-    firstPlayed: true,
-    playedThisTurn: true,
-    mechanic: 'BATTLECRY',
-    type: 'MINION',
-  }, // Bolner Hammerbeak
-  VAC_415: { source: 'played', anyClass: true, playedLastTurn: true, excludeSelf: false }, // Sasquawk
-  WW_053: { source: 'oppPlayed', anyClass: true, playedLastTurn: true, excludeSelf: false }, // Tram Heist
-  REV_311: {
-    branches: [
-      { label: 'minion', filter: { source: 'deck', type: 'MINION' } },
-      { label: 'spell', filter: { source: 'deck', type: 'SPELL' } },
-    ],
-  }, // Nightshade Bud
-  REV_948: { source: 'deck', classOnly: true }, // Service Bell
-  SW_045: { source: 'deck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Auctioneer Jaxon
-  GDB_451: { source: 'deck', type: 'SPELL' }, // Triangulate
-  TLC_451: { source: 'deck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Cursed Catacombs
-  NX2_026: { source: 'deck', type: 'MINION', race: 'DEMON' }, // Felscale Evoker
-  CFM_605: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Drakonid Operative
-  EX1_339: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Thoughtsteal
-  ICC_207: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Devour Mind
-  OG_335: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Shifting Shade
-  UNG_032: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Crystalline Oracle
-  RLK_845: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Mind Eater
-  GDB_129: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Doommaiden
-  TRL_527: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Drakkari Trickster
-  EX1_345: { source: 'oppDeck', type: 'MINION', excludeSelf: false }, // Mindgames
-  DAL_058: { source: 'oppDeck', type: 'MINION', excludeSelf: false }, // Hecklebot
-  FP1_009: { source: 'oppDeck', type: 'MINION', excludeSelf: false }, // Deathlord
-  LOOT_353: { source: 'oppDeck', type: 'SPELL', excludeSelf: false }, // Psionic Probe
-  BAR_312: { source: 'oppDeck', type: 'SPELL', excludeSelf: false }, // Soothsayer's Caravan
-  BRM_030: { source: 'oppClass', classOnly: true, type: 'SPELL' }, // Nefarian
-  TIME_432: {
-    branches: [
-      {
-        label: 'mine',
-        filter: { source: 'deck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false },
-      },
-      {
-        label: 'opp',
-        filter: { source: 'oppDeck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false },
-      },
-    ],
-  }, // Intertwined Fate
-  REV_901: { source: 'deck', types: ['MINION', 'SPELL', 'WEAPON'], excludeSelf: false }, // Dispossessed Soul
-  BAR_325: {
-    source: 'hand',
-    anyClass: true,
-    mechanic: 'DEATHRATTLE',
-    type: 'MINION',
-    maxCost: 3,
-  }, // Razorboar
-  BAR_326: {
-    source: 'hand',
-    anyClass: true,
-    mechanic: 'DEATHRATTLE',
-    type: 'MINION',
-    maxCost: 4,
-  }, // Razorfen Beastmaster
-  BOT_069: { source: 'hand', anyClass: true, type: 'MINION' }, // The Boomship
-  BOT_099: { source: 'hand', anyClass: true, type: 'MINION' }, // Eureka!
-  BT_214: { source: 'hand', anyClass: true, race: 'BEAST', type: 'MINION' }, // Beastmaster Leoroxx
-  CFM_750: { source: 'hand', anyClass: true, race: 'DEMON', type: 'MINION' }, // Krul the Unshackled
-  WON_324: { source: 'hand', anyClass: true, race: 'DEMON', type: 'MINION' }, // Krul reprint
-  DAL_376: { source: 'hand', anyClass: true, race: 'MECHANICAL', type: 'MINION' }, // Oblivitron
-  GIL_805: { source: 'hand', anyClass: true, mechanic: 'DEATHRATTLE', type: 'MINION' }, // Coffin Crasher
-  LOOT_412: { source: 'hand', anyClass: true, type: 'MINION' }, // Kobold Illusionist
-  LOOT_420: { source: 'hand', anyClass: true, race: 'DEMON', type: 'MINION' }, // Skull of the Man'ari
-  TRL_542: { source: 'hand', anyClass: true, race: 'BEAST', type: 'MINION' }, // Oondasta
-  UNG_086: { source: 'hand', anyClass: true, type: 'MINION', minAttack: 5 }, // Giant Anaconda
-  SW_109: { source: 'hand', anyClass: true, type: 'SPELL', highestCost: true }, // Clumsy Courier
-  AV_286: {
-    source: 'hand',
-    anyClass: true,
-    type: 'SPELL',
-    spellSchool: 'FEL',
-    highestCost: true,
-  }, // Felwalker
-  EDR_259: { source: 'hand', anyClass: true, type: 'SPELL', highestCost: true }, // Ursol
-  ETC_838: { source: 'hand', anyClass: true, race: 'BEAST', type: 'MINION', highestCost: true }, // Big Dreams
-  TOY_602: { source: 'hand', anyClass: true, type: 'MINION', highestCost: true }, // Chemical Spill
-  SCH_181: {
-    any: [
-      { source: 'hand', anyClass: true, race: 'DEMON', type: 'MINION' },
-      { source: 'deck', type: 'MINION', race: 'DEMON' },
-    ],
-  }, // Archwitch Willow
-  FP1_022: { source: 'hand', anyClass: true, race: 'DEMON', type: 'MINION' }, // Voidcaller
-  OG_317: { source: 'hand', anyClass: true, race: 'DRAGON', type: 'MINION' }, // Deathwing, Dragonlord
-  ETC_329: { source: 'hand', anyClass: true, type: 'MINION' }, // Kangor, Dancing King
-  REV_370: { source: 'hand', anyClass: true, type: 'MINION' }, // Party Crasher
-  TIME_850: {
-    source: 'hand',
-    anyClass: true,
-    ids: ['TIME_850', 'TIME_850t', 'TIME_850t1'],
-  }, // Lo'Gosh, Blood Fighter
-  TIME_850t: {
-    source: 'hand',
-    anyClass: true,
-    ids: ['TIME_850', 'TIME_850t', 'TIME_850t1'],
-  }, // Broll, Blood Fighter
-  TIME_850t1: {
-    source: 'hand',
-    anyClass: true,
-    ids: ['TIME_850', 'TIME_850t', 'TIME_850t1'],
-  }, // Valeera, Blood Fighter
-};
+export const MANUAL_GENPOOL: Record<string, GenPoolFilter> = objectRecord<GenPoolFilter>(
+  GENPOOL_FILE?.manual?.rules,
+);
 
 export const GENPOOL_RULES: Record<string, GenPoolFilter> = {
   ...GENERATED_GENPOOL,
@@ -367,11 +115,17 @@ export const GENPOOL_RULES: Record<string, GenPoolFilter> = {
 export const GENPOOL_RULE_TABLES: readonly RuleTable[] = [
   ruleTable(
     'GENERATED_GENPOOL',
-    'HSJSON enUS cards.collectible.json via scripts/build-genpool.mjs',
-    GENERATED_GENPOOL_VERIFIED,
+    GENPOOL_FILE?.generated?.src ??
+      'HSJSON enUS cards.collectible.json via scripts/build-genpool.mjs',
+    GENERATED_GENPOOL_VERIFIED || '2026-09-09',
     Object.keys(GENERATED_GENPOOL),
   ),
-  ruleTable('MANUAL_GENPOOL', 'HSJSON enUS cards.json', '2026-09-09', Object.keys(MANUAL_GENPOOL)),
+  ruleTable(
+    'MANUAL_GENPOOL',
+    GENPOOL_FILE?.manual?.src ?? 'HSJSON enUS cards.json',
+    GENPOOL_FILE?.manual?.verified ?? '2026-09-09',
+    Object.keys(MANUAL_GENPOOL),
+  ),
 ];
 
 export function genPoolBaseId(cardId: string): string {
