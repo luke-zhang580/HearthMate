@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 /** 编译产物在 .test-dist/main/test 下，回溯三层到仓库根 */
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
@@ -41,6 +42,8 @@ interface RunTestsLib {
   TEST_ROOT: string;
   MIN_TEST_FILES: number;
   MIN_TESTS: number;
+  TEST_TIMEOUT_MS: number;
+  nodeTestArgs(files: string[], opts: { tapPath: string; timeoutMs?: number }): string[];
   collectTestFiles(root: string): string[];
   parseTapCounts(tap: string): { tests: number | null; pass: number | null; fail: number | null };
   guardViolations(input: {
@@ -424,6 +427,52 @@ test('E-13：npm test 走用例数下限守卫，零匹配 / 零用例必须失�
   // 守卫在真实仓库里确实能收集到这批测试（路径 / 后缀口径没写错）
   assert.ok(
     guard.collectTestFiles(path.join(REPO_ROOT, guard.TEST_ROOT)).length >= guard.MIN_TEST_FILES,
+  );
+});
+
+test('Q4：run-tests.mjs 给 node --test 传 --test-timeout，挂死的用例会超时变红', async (t) => {
+  const guard = await loadRunTests();
+  const args = guard.nodeTestArgs(['a.test.js'], { tapPath: '/tmp/run.tap' });
+  assert.equal(guard.TEST_TIMEOUT_MS, 30_000);
+  assert.ok(
+    args.includes(`--test-timeout=${guard.TEST_TIMEOUT_MS}`),
+    `node --test 参数里没有 --test-timeout：${args.join(' ')}`,
+  );
+  // 参数顺序无所谓，但文件必须在 flag 之后，否则 node 会把它们当 flag 的值
+  assert.equal(args.at(-1), 'a.test.js');
+
+  // 参数级断言证明不了「传了就会红」，所以真的跑一个永不 resolve 的用例：
+  // 带 --test-timeout=300 必须自己失败退出；不带时只能靠外部 kill（证明这个 flag 是承重的）。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-timeout-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const hung = path.join(dir, 'hung.test.js');
+  fs.writeFileSync(
+    hung,
+    "const test = require('node:test');\ntest('永不 resolve', () => new Promise(() => {}));\n",
+    'utf8',
+  );
+  // node --test 会给测试文件子进程注入 NODE_TEST_CONTEXT=child-v8；它一路继承下去会让嵌套的
+  // node --test 以为自己是被托管的子进程，立刻退出 0 而不跑任何用例（本用例第一版就这样假绿）。
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const withTimeout = spawnSync(
+    process.execPath,
+    guard.nodeTestArgs([hung], { tapPath: path.join(dir, 'run.tap'), timeoutMs: 300 }),
+    { encoding: 'utf8', timeout: 60_000, env },
+  );
+  assert.equal(withTimeout.error, undefined, '带 --test-timeout 时不该靠外部 kill 才结束');
+  assert.notEqual(withTimeout.status, 0, '挂死的用例必须让 node --test 退出码非 0');
+  assert.match(String(withTimeout.stdout), /test timed out after 300ms/);
+
+  const withoutTimeout = spawnSync(process.execPath, ['--test', hung], {
+    encoding: 'utf8',
+    timeout: 1_500,
+    env,
+  });
+  assert.equal(
+    (withoutTimeout.error as NodeJS.ErrnoException | undefined)?.code,
+    'ETIMEDOUT',
+    '不带 --test-timeout 时 node --test 的默认超时是 Infinity，应当一直挂着直到被外部杀掉',
   );
 });
 

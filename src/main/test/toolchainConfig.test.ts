@@ -162,6 +162,23 @@ test('E-09：prod / test 变体靠 extends 继承根配置，不得自行关掉�
   }
 });
 
+test('Q1：pre-push 与 CI 的门禁口径逐条一致（format:check 不得只在 CI 跑）', () => {
+  const ci = readText('.github/workflows/ci.yml');
+  const prePush = readText('scripts/pre-push.sh');
+  // CI 里跑到的每个 npm 脚本，本地钩子必须也跑——否则「推上去才发现红」（docs/12 Q1：
+  // 作者连续三次提交前未跑 format:check）。build 与 build:test 是 CI 专属的兜底/前置步骤。
+  const ciOnly = new Set(['build', 'build:test']);
+  const scripts = new Set<string>();
+  for (const m of ci.matchAll(/npm run ([\w:-]+)/g)) scripts.add(m[1]!);
+  if (/^\s*-\s*(run:\s*)?npm test\b/m.test(ci)) scripts.add('test');
+  assert.ok(scripts.has('format:check'), 'ci.yml 自己都不跑 format:check 了？');
+  for (const name of scripts) {
+    if (ciOnly.has(name)) continue;
+    const cmd = name === 'test' ? 'npm test' : `npm run ${name}`;
+    assert.ok(prePush.includes(cmd), `pre-push.sh 缺少 CI 有的门禁步骤：${cmd}`);
+  }
+});
+
 test('R-01：typecheck:dts 门禁接入 build / CI / pre-push', () => {
   const pkg = readJson<PkgJson>('package.json');
   assert.match(pkg.scripts['typecheck:dts'], /tsconfig\.dts\.json/);

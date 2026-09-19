@@ -32,6 +32,31 @@ export const MIN_TEST_FILES = 100;
 export const MIN_TESTS = 1300;
 
 /**
+ * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的
+ * Promise、等不到的 watcher、忘了 close 的 server）都会把整条流水线拖到 CI 的 15 分钟硬上限
+ * 才被杀，日志里还看不出是哪一条。30 s 的取法：本仓库最慢用例约 1.8 s（docs/12 Q6），
+ * 留一个数量级余量，既不会误杀慢机器上的正常用例，又能让挂死在半分钟内红出来并指名道姓。
+ */
+export const TEST_TIMEOUT_MS = 30_000;
+
+/**
+ * 组装 node --test 的参数（纯函数，便于用例直接锁住 --test-timeout 确实传下去了）。
+ * @param {string[]} files 测试文件
+ * @param {{ tapPath: string; timeoutMs?: number }} opts tap 汇总落盘路径 / 超时上限
+ */
+export function nodeTestArgs(files, { tapPath, timeoutMs = TEST_TIMEOUT_MS }) {
+  return [
+    '--test',
+    `--test-timeout=${timeoutMs}`,
+    '--test-reporter=spec',
+    '--test-reporter-destination=stdout',
+    '--test-reporter=tap',
+    `--test-reporter-destination=${tapPath}`,
+    ...files,
+  ];
+}
+
+/**
  * 递归收集 *.test.js。
  * 原先不用 fs.glob 是因为 Node 22.12 上它仍是 experimental、会往门禁日志里打警告；fs.glob 已在
  * Node 24.0.0 / 22.17.0 标为 stable，仓库固定 Node 升到 26.8.1 后试跑也无 ExperimentalWarning。这里仍保留手写递归：
@@ -101,18 +126,10 @@ function main() {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hm-test-'));
   const tapPath = path.join(tmpDir, 'run.tap');
   try {
-    const result = spawnSync(
-      process.execPath,
-      [
-        '--test',
-        '--test-reporter=spec',
-        '--test-reporter-destination=stdout',
-        '--test-reporter=tap',
-        `--test-reporter-destination=${tapPath}`,
-        ...files,
-      ],
-      { cwd: projectRoot, stdio: 'inherit' },
-    );
+    const result = spawnSync(process.execPath, nodeTestArgs(files, { tapPath }), {
+      cwd: projectRoot,
+      stdio: 'inherit',
+    });
     if (result.error) throw result.error;
 
     const counts = parseTapCounts(existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : '');
