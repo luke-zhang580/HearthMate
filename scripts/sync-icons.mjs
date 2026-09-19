@@ -1,12 +1,34 @@
 /**
  * 图标 sprite 注入（FINAL-SPEC v1.1 §2.4）。
  *
- * `src/renderer/icons.svg` 是唯一图标源；`<use href="#i-*">` 只能引用**同文档**内的
- * `<symbol>`（Chromium 不支持 `<use>` 跨文档取外部 SVG），所以 sprite 必须内联进两份
- * HTML 的 body 顶部。本脚本把 icons.svg 全文写进 `icons:start` / `icons:end` 标记之间。
+ * `src/renderer/icons.svg` 是唯一图标源，本脚本把它全文写进两份 HTML 的
+ * `icons:start` / `icons:end` 标记之间。
  *
  * 用法：`node scripts/sync-icons.mjs`（改过 icons.svg 后跑）；
  *       `node scripts/sync-icons.mjs --check` 只校验、不写（CI / 测试用），不一致时退出码 1。
+ *
+ * ── 关于「为什么内联而不是外链 icons.svg#i-*」（docs/12 整改期实测复核，2026-09-19）──
+ * 这里原先写的理由是「Chromium 不支持 `<use>` 跨文档取外部 SVG」，**这条不成立**：
+ * Chromium 自 Chrome 22 起支持外链 `<use>`（MDN browser-compat-data
+ * `svg/elements/use.json` 的 `external_uri`），限制是**同源**，而不是不支持
+ * （Blink 的 SVGUseElement 以 RequestMode::kSameOrigin 取资源，`<use>` 也没有
+ * crossorigin 属性可放宽）。常被引用的 crbug/109212 说的是 external SVG **filter**，
+ * crbug/470601 说的是**跨域** use，都不是这件事。
+ *
+ * 真正的理由是风险，不是能力：
+ * 1. file:// 之间算不算同源，取决于 Electron 的 `grantFileProtocolExtraPrivileges`
+ *    fuse（默认开）。Electron 官方文档反过来建议「不从 file:// 提供页面就关掉它」；
+ *    把它关掉后外链当场变成 `Unsafe attempt to load URL … 'file:' URLs are treated as
+ *    unique security origins.`，图标全部消失。
+ * 2. **外链失败是静默的**：目标文件不存在时控制台一条日志都没有，图标直接不画。
+ *    要改就必须同时钉死那个 fuse 并补一条 e2e 断言（检查若干 `<use>` 的 getBBox().width>0），
+ *    否则回归极难发现。
+ * 3. 构建链目前不拷 icons.svg 到 dist/renderer（copy-assets.mjs 只拷两份 HTML 与 styles/），
+ *    改之前要先补。
+ *
+ * 换算下来两份 HTML 合计可省约 70 KB。真要做，正路是迁到自定义 `app://` 协议
+ * （standard + secure scheme 下所有资源共享真实 origin，外链天然合法、不依赖任何 fuse），
+ * 那是一次独立的架构改动，不该和图标改动混在一起。
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
