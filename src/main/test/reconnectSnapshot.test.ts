@@ -178,12 +178,12 @@ test('T-03：离开对局场景（GAMEPLAY→HUB）后快照作废，随后的�
   assert.equal(cs(tracker).myMinionsDied, 1);
   tracker.feedLoading([LS('HUB', 'GAMEPLAY')]);
   tracker.resetSession('/tmp/hs/Logs/Hearthstone_2026_09_09_11_00_00');
-  const internals = tracker as unknown as { reconnectHistoryState: unknown };
-  assert.ok(internals.reconnectHistoryState, 'inGame 换会话留下快照');
+  const internals = tracker as unknown as { reconnectSnapshot: unknown };
+  assert.ok(internals.reconnectSnapshot, 'inGame 换会话留下快照');
 
   // 新会话的 LoadingScreen 先显示这局已经结束（回到主界面）
   tracker.feedLoading([LS('HUB', 'GAMEPLAY'), LS('GAMEPLAY', 'HUB')]);
-  assert.equal(internals.reconnectHistoryState, null, '对局已结束 → 快照作废');
+  assert.equal(internals.reconnectSnapshot, null, '对局已结束 → 快照作废');
   synthGameStart(tracker);
   assert.equal(cs(tracker).myMinionsDied, 0, '作废的快照不得被后续合成局吞入');
 });
@@ -230,8 +230,8 @@ test('T-03：快照超过 TTL 作废；有效期内正常消费', () => {
     Date.now = () => base + 10_000;
     synthGameStart(late);
     assert.equal(cs(late).myMinionsDied, 0, '过期快照不消费');
-    const internals = late as unknown as { reconnectHistoryState: unknown };
-    assert.equal(internals.reconnectHistoryState, null, '过期即作废，不留给下一局');
+    const internals = late as unknown as { reconnectSnapshot: unknown };
+    assert.equal(internals.reconnectSnapshot, null, '过期即作废，不留给下一局');
   } finally {
     Date.now = originalNow;
   }
@@ -244,8 +244,8 @@ test('T-03：结算后的清场（postGameClear）也作废快照', () => {
   const tracker = makeTracker();
   tracker.feedPower(header(), false);
   tracker.resetSession();
-  const internals = tracker as unknown as { reconnectHistoryState: unknown };
-  assert.ok(internals.reconnectHistoryState);
+  const internals = tracker as unknown as { reconnectSnapshot: unknown };
+  assert.ok(internals.reconnectSnapshot);
   // 新会话里跑了一整局真实对局并结束 → finishPowerCatchup 清场
   tracker.feedPower(
     [
@@ -256,7 +256,7 @@ test('T-03：结算后的清场（postGameClear）也作废快照', () => {
     ],
     true,
   );
-  assert.equal(internals.reconnectHistoryState, null);
+  assert.equal(internals.reconnectSnapshot, null);
 });
 
 test('T-13：oppSummoned / mulliganCount / openingCoinPlay / oppPremium / myHandCreator / stolenHand / oppHandBuffs / secretManualExcluded 随重连恢复', () => {

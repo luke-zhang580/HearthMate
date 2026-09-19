@@ -14,7 +14,14 @@ import {
 import { stripSetPrefix } from '../shared/cardId.js';
 import { SecretTrigger, SecretTriggerCtx, secretsEliminatedBy } from './hs/secrets';
 import type { QualityStore } from './quality';
-import type { BgSession, ConstructedSession, DeckKnownEntry, DeckKnownSource } from './gameSession';
+import {
+  BOARD_TAG_FLAGS,
+  boardEntityState,
+  type BgSession,
+  type ConstructedSession,
+  type DeckKnownEntry,
+  type DeckKnownSource,
+} from './gameSession';
 import type { AppSettings, BgBoardCardVM } from './types';
 import { adoptHandBuffs, applyHandAttach, clearHandBuffs, detachEnchant } from './hs/handPools';
 import { applyBaconSubsetTag } from '../shared/bgTribes.js';
@@ -363,8 +370,8 @@ export class CsOps {
       if (this.cs.unknownTypeInPlay.has(ev.entityId)) {
         this.cs.unknownTypeInPlay.set(ev.entityId, ev.toController);
       }
-      const atk = this.cs.playAtk.get(ev.entityId);
-      if (atk) atk.controller = ev.toController;
+      const board = this.cs.board.get(ev.entityId);
+      if (board) board.controller = ev.toController;
       if (this.bg.bgMode) {
         const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
         const mineBeforeMove = this.bg.bgMyPlayMinions.get(ev.entityId);
@@ -519,7 +526,9 @@ export class CsOps {
       } else if (ev.cardType === 'WEAPON' || this.cs.effects.get(ev.entityId)?.kind === 'weapon') {
         this.cs.weaponAtk.set(ev.entityId, ev.value);
       } else if (ev.cardType === 'MINION' || this.cs.minionsInPlay.has(ev.entityId)) {
-        this.cs.playAtk.set(ev.entityId, { controller: ev.controller, atk: ev.value });
+        const state = boardEntityState(this.cs.board, ev.entityId);
+        state.controller = ev.controller;
+        state.atk = ev.value;
       }
     }
     if (ev.tag === 'COST') {
@@ -1718,21 +1727,9 @@ export class CsOps {
     else v.armor = ev.value;
   }
 
+  /** 随从离场：整条场面状态随实体一起销号（此前是 14 个并列集合逐个 delete） */
   clearConstructedBoardCombat(entityId: number): void {
-    this.cs.playAtk.delete(entityId);
-    this.cs.playHp.delete(entityId);
-    this.cs.playTaunt.delete(entityId);
-    this.cs.playDivineShield.delete(entityId);
-    this.cs.playPoisonous.delete(entityId);
-    this.cs.playReborn.delete(entityId);
-    this.cs.playWindfury.delete(entityId);
-    this.cs.playStealth.delete(entityId);
-    this.cs.playFrozen.delete(entityId);
-    this.cs.playDormant.delete(entityId);
-    this.cs.playLifesteal.delete(entityId);
-    this.cs.playSilenced.delete(entityId);
-    this.cs.playImmune.delete(entityId);
-    this.cs.playCantAttack.delete(entityId);
+    this.cs.board.delete(entityId);
     this.cs.titanUsed1.delete(entityId);
     this.cs.titanUsed2.delete(entityId);
     this.cs.titanUsed3.delete(entityId);
@@ -1742,41 +1739,18 @@ export class CsOps {
     const isMinion = ev.cardType === 'MINION' || this.cs.minionsInPlay.has(ev.entityId);
     if (!isMinion) return;
     if (ev.tag === 'HEALTH' || ev.tag === 'DAMAGE') {
-      const cur = this.cs.playHp.get(ev.entityId) ?? { health: 0, damage: 0 };
-      if (ev.tag === 'HEALTH') cur.health = ev.value;
-      else cur.damage = ev.value;
-      this.cs.playHp.set(ev.entityId, cur);
+      const state = boardEntityState(this.cs.board, ev.entityId);
+      if (ev.tag === 'HEALTH') state.health = ev.value;
+      else state.damage = ev.value;
+      // 只给了伤害没给生命时也要有个底（原 playHp 的 {health:0,damage:0} 口径）
+      state.health ??= 0;
+      state.damage ??= 0;
       return;
     }
-    const flag =
-      ev.tag === 'TAUNT'
-        ? this.cs.playTaunt
-        : ev.tag === 'DIVINE_SHIELD'
-          ? this.cs.playDivineShield
-          : ev.tag === 'POISONOUS' || ev.tag === 'VENOMOUS'
-            ? this.cs.playPoisonous
-            : ev.tag === 'REBORN'
-              ? this.cs.playReborn
-              : ev.tag === 'WINDFURY' || ev.tag === 'MEGA_WINDFURY'
-                ? this.cs.playWindfury
-                : ev.tag === 'STEALTH'
-                  ? this.cs.playStealth
-                  : ev.tag === 'FROZEN'
-                    ? this.cs.playFrozen
-                    : ev.tag === 'DORMANT'
-                      ? this.cs.playDormant
-                      : ev.tag === 'LIFESTEAL'
-                        ? this.cs.playLifesteal
-                        : ev.tag === 'SILENCED'
-                          ? this.cs.playSilenced
-                          : ev.tag === 'IMMUNE'
-                            ? this.cs.playImmune
-                            : ev.tag === 'CANT_ATTACK'
-                              ? this.cs.playCantAttack
-                              : null;
+    const flag = BOARD_TAG_FLAGS[ev.tag];
     if (!flag) return;
-    if (ev.value > 0) flag.add(ev.entityId);
-    else flag.delete(ev.entityId);
+    if (ev.value > 0) boardEntityState(this.cs.board, ev.entityId).flags.add(flag);
+    else this.cs.board.get(ev.entityId)?.flags.delete(flag);
   }
 
   noteDragonPlayed(cardId: string, mine: boolean): void {

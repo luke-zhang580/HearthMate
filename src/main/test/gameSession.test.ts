@@ -24,15 +24,16 @@ test('emptyConstructedSession：每次换新 Map，且含 pendingOverflowed', ()
   assert.ok(a.scriptDataNum1 instanceof Map);
   assert.ok(a.imbue instanceof Map);
   assert.ok(a.starshipDiscount instanceof Map);
-  assert.ok(a.playSilenced instanceof Set);
   // T-23：随从池计数已迁到 BgSession，构筑会话不再背它
   assert.equal('bgPoolSeen' in a, false);
   assert.equal('bgPoolCounted' in a, false);
   assert.ok(a.heroVitals instanceof Map);
   assert.ok(a.heroEntityId instanceof Map);
-  assert.ok(a.playHp instanceof Map);
-  assert.ok(a.playTaunt instanceof Set);
-  assert.ok(a.playStealth instanceof Set);
+  // 场面战斗状态已按实体聚合（审阅 §1.3-3）：不再是 14 个并列集合
+  assert.ok(a.board instanceof Map);
+  assert.equal('playHp' in a, false);
+  assert.equal('playTaunt' in a, false);
+  assert.equal('playStealth' in a, false);
   assert.ok(a.mana instanceof Map);
   assert.ok(a.manaUsed instanceof Map);
   assert.ok(a.heroAtk instanceof Map);

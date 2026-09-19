@@ -210,8 +210,8 @@ test('L11：断线期离开战斗场景（inGame 仍为真）保留重连快照'
 
   tracker.feedLoading([LS('HUB', 'GAMEPLAY')]);
   tracker.feedLoading([LS('GAMEPLAY', 'LOGIN')]);
-  const internals = tracker as unknown as { reconnectHistoryState: unknown };
-  assert.ok(internals.reconnectHistoryState, '断线切场景必须留下重连快照');
+  const internals = tracker as unknown as { reconnectSnapshot: unknown };
+  assert.ok(internals.reconnectSnapshot, '断线切场景必须留下重连快照');
   assert.equal(tracker.debugSessions().cs.myMinionsDied, 0, '当前会话照常清场');
 });
 
@@ -234,8 +234,8 @@ test('L11：对局已结束再离场仍按旧口径作废快照', () => {
   assert.equal(tracker.debugSessions().cs.game.inGame, false);
   tracker.feedLoading([LS('HUB', 'GAMEPLAY')]);
   tracker.feedLoading([LS('GAMEPLAY', 'HUB')]);
-  const internals = tracker as unknown as { reconnectHistoryState: unknown };
-  assert.equal(internals.reconnectHistoryState, null, '打完了就不是断线，快照照常作废');
+  const internals = tracker as unknown as { reconnectSnapshot: unknown };
+  assert.equal(internals.reconnectSnapshot, null, '打完了就不是断线，快照照常作废');
 });
 
 /* ---------------- L5 ---------------- */

@@ -280,7 +280,7 @@ export class CountersOps {
     let myBoardAtk = 0;
     let oppBoardAtk = 0;
     for (const [eid, m] of cs.minionsInPlay) {
-      const atk = cs.playAtk.get(eid)?.atk ?? 0;
+      const atk = cs.board.get(eid)?.atk ?? 0;
       if (m.controller === me) myBoardAtk += atk;
       else if (this.isOppController(m.controller, oppPid)) oppBoardAtk += atk;
     }

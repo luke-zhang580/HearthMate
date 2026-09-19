@@ -215,3 +215,147 @@ export function restoreReconnectHistory(cs: ConstructedSession, h: ReconnectHist
   cs.myDeckKnown = deep.myDeckKnown;
   cs.oppDeckKnown = deep.oppDeckKnown;
 }
+
+/* ==================== 合一的重连快照（审阅 §1.3-3） ==================== */
+
+/**
+ * Oracle 组：只依赖对局本身，与我方卡组码无关，合成局无条件恢复。
+ * （Tess / Mixtape / held3 / Fizzle / Macaw 的已观测集合与打出序列。）
+ */
+export const RECONNECT_ORACLE_KEYS = [
+  'myPlayed',
+  'oppPlayed',
+  'playTimeline',
+  'heldSpellCasts',
+  'fizzleSnapshot',
+  'lastBattlecryCardId',
+] as const satisfies readonly (keyof ConstructedSession)[];
+
+/**
+ * 卡组组：只有合成局的 activeCode 与断线前相同才回填——换了卡组的那局，
+ * 逐卡剩余与「获得的牌」都不再对得上。
+ */
+export const RECONNECT_DECK_KEYS = [
+  'created',
+  'myDeckOrigin',
+  'myDeckDebited',
+  'myDeckGenerated',
+  'pendingDeckExit',
+] as const satisfies readonly (keyof ConstructedSession)[];
+
+export type ReconnectOracleKey = (typeof RECONNECT_ORACLE_KEYS)[number];
+export type ReconnectDeckKey = (typeof RECONNECT_DECK_KEYS)[number];
+
+/**
+ * 一份重连快照 = 一次深拷贝 + 三张白名单（history / oracle / deck），
+ * 取代原先并列的 reconnectHistoryState / reconnectOracleState / reconnectDeckState。
+ * 分组只决定**恢复策略**，捕获时一次拷完。
+ */
+export interface ReconnectSnapshot {
+  stamp: ReconnectStamp;
+  /** 断线前对手牌库模型已被变形污染：合成局必须继承，否则扣减会凭空恢复可信 */
+  oppDeckModelTainted: boolean;
+  history: ReconnectHistoryState;
+  oracle: Pick<ConstructedSession, ReconnectOracleKey>;
+  /** 断线时仍在手的 held oracle 实体：合成重放逐张命中时才恢复持有期 */
+  heldInHand: Set<number>;
+  /** 我方卡组快照；无 activeCode 时为 null（竞技场 / 乱斗等） */
+  deck: {
+    code: string;
+    /** dbfId → 剩余张数 */
+    entries: Map<number, number>;
+    myDeckCount: number;
+    state: Pick<ConstructedSession, ReconnectDeckKey>;
+  } | null;
+}
+
+function cloneOracle(cs: ConstructedSession): Pick<ConstructedSession, ReconnectOracleKey> {
+  return {
+    myPlayed: new Map(cs.myPlayed),
+    oppPlayed: new Map(cs.oppPlayed),
+    playTimeline: cs.playTimeline.map((play) => ({ ...play })),
+    heldSpellCasts: new Map(
+      [...cs.heldSpellCasts].map(([entityId, value]) => [
+        entityId,
+        { cardId: value.cardId, spells: [...value.spells] },
+      ]),
+    ),
+    fizzleSnapshot: cs.fizzleSnapshot ? [...cs.fizzleSnapshot] : null,
+    lastBattlecryCardId: cs.lastBattlecryCardId,
+  };
+}
+
+function cloneDeckState(cs: ConstructedSession): Pick<ConstructedSession, ReconnectDeckKey> {
+  return {
+    created: new Map(cs.created),
+    myDeckOrigin: new Map(cs.myDeckOrigin),
+    myDeckDebited: new Set(cs.myDeckDebited),
+    myDeckGenerated: new Set(cs.myDeckGenerated),
+    pendingDeckExit: cloneObjectMap(cs.pendingDeckExit),
+  };
+}
+
+/** 从当前会话拍一份完整重连快照（全部深拷贝，不与现会话共引用）。 */
+export function captureReconnectSnapshot(
+  cs: ConstructedSession,
+  ctx: {
+    logSessionKey: string;
+    wall: number;
+    activeCode: string | null;
+    /** dbfId → 剩余张数（DeckIndex 的只读快照） */
+    deckRemaining: ReadonlyMap<number, number>;
+  },
+): ReconnectSnapshot {
+  return {
+    stamp: { logSessionKey: ctx.logSessionKey, wall: ctx.wall },
+    oppDeckModelTainted: cs.oppDeckModelTainted,
+    history: captureReconnectHistory(cs),
+    oracle: cloneOracle(cs),
+    heldInHand: new Set(
+      [...cs.heldSpellCasts.keys()].filter((entityId) => cs.myHand.has(entityId)),
+    ),
+    deck: ctx.activeCode
+      ? {
+          code: ctx.activeCode,
+          entries: new Map(ctx.deckRemaining),
+          myDeckCount: cs.counts.myDeck,
+          state: cloneDeckState(cs),
+        }
+      : null,
+  };
+}
+
+/**
+ * 把快照恢复进新会话（合成 gameStart 专用）。
+ * - oracle / history 无条件恢复；
+ * - deck 仅当 activeCode 与快照一致时恢复，逐卡剩余经 applyDeckRemaining 回填；
+ * - oppHand / myHandGained 仍不整表还原（见 restoreReconnectHistory 的说明）。
+ */
+export function restoreReconnectSnapshot(
+  cs: ConstructedSession,
+  snapshot: ReconnectSnapshot,
+  ctx: {
+    activeCode: string | null;
+    applyDeckRemaining(entries: ReadonlyMap<number, number>, myDeckCount: number): void;
+  },
+): void {
+  cs.oppDeckModelTainted = snapshot.oppDeckModelTainted;
+  if (snapshot.deck && ctx.activeCode === snapshot.deck.code) {
+    ctx.applyDeckRemaining(snapshot.deck.entries, snapshot.deck.myDeckCount);
+    const deck = cloneDeckState(snapshot.deck.state as ConstructedSession);
+    cs.created = deck.created;
+    cs.myDeckOrigin = deck.myDeckOrigin;
+    cs.myDeckDebited = deck.myDeckDebited;
+    cs.myDeckGenerated = deck.myDeckGenerated;
+    cs.pendingDeckExit = deck.pendingDeckExit;
+  }
+  const oracle = cloneOracle(snapshot.oracle as ConstructedSession);
+  cs.myPlayed = oracle.myPlayed;
+  cs.oppPlayed = oracle.oppPlayed;
+  cs.playTimeline = oracle.playTimeline;
+  cs.heldSpellCasts = oracle.heldSpellCasts;
+  cs.fizzleSnapshot = oracle.fizzleSnapshot;
+  cs.lastBattlecryCardId = oracle.lastBattlecryCardId;
+  cs.reconnectHeldReplay = new Set(snapshot.heldInHand);
+  restoreReconnectHistory(cs, snapshot.history);
+}

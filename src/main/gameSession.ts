@@ -42,6 +42,62 @@ export interface DeckKnownEntry {
   source: DeckKnownSource;
 }
 
+/** 场上随从的布尔战斗关键词 */
+export type BoardFlag =
+  | 'taunt'
+  | 'divineShield'
+  | 'poisonous'
+  | 'reborn'
+  | 'windfury'
+  | 'stealth'
+  | 'frozen'
+  | 'dormant'
+  | 'lifesteal'
+  | 'silenced'
+  | 'immune'
+  | 'cantAttack';
+
+/** 单个场上随从的战斗状态；字段缺省表示日志尚未给出该维度 */
+export interface BoardEntityState {
+  /** ATK 标签的控制者（怒风等按边计数要它） */
+  controller?: number;
+  atk?: number;
+  health?: number;
+  damage?: number;
+  flags: Set<BoardFlag>;
+}
+
+/** 日志标签 → 布尔关键词（同义标签映到同一关键词） */
+export const BOARD_TAG_FLAGS: Readonly<Record<string, BoardFlag>> = {
+  TAUNT: 'taunt',
+  DIVINE_SHIELD: 'divineShield',
+  POISONOUS: 'poisonous',
+  VENOMOUS: 'poisonous',
+  REBORN: 'reborn',
+  WINDFURY: 'windfury',
+  MEGA_WINDFURY: 'windfury',
+  STEALTH: 'stealth',
+  FROZEN: 'frozen',
+  DORMANT: 'dormant',
+  LIFESTEAL: 'lifesteal',
+  SILENCED: 'silenced',
+  IMMUNE: 'immune',
+  CANT_ATTACK: 'cantAttack',
+};
+
+/** 取（必要时新建）某实体的场面状态 */
+export function boardEntityState(
+  board: Map<number, BoardEntityState>,
+  entityId: number,
+): BoardEntityState {
+  let state = board.get(entityId);
+  if (!state) {
+    state = { flags: new Set() };
+    board.set(entityId, state);
+  }
+  return state;
+}
+
 export interface ConstructedSession {
   myPlayerId: number;
   pending: PowerEvent[];
@@ -201,20 +257,12 @@ export interface ConstructedSession {
   currentPlayerAtTurn: number;
   minionsInPlay: Map<number, { controller: number; cardId: string; seq: number }>;
   unknownTypeInPlay: Map<number, number>;
-  playAtk: Map<number, { controller: number; atk: number }>;
-  playHp: Map<number, { health: number; damage: number }>;
-  playTaunt: Set<number>;
-  playDivineShield: Set<number>;
-  playPoisonous: Set<number>;
-  playReborn: Set<number>;
-  playWindfury: Set<number>;
-  playStealth: Set<number>;
-  playFrozen: Set<number>;
-  playDormant: Set<number>;
-  playLifesteal: Set<number>;
-  playSilenced: Set<number>;
-  playImmune: Set<number>;
-  playCantAttack: Set<number>;
+  /**
+   * 场上随从的战斗状态，按实体聚合（审阅 §1.3-3）。
+   * 此前是 14 个并列 Set/Map（playAtk / playHp / playTaunt / …），
+   * 离场清理要手写 14 个 delete、标签落账要 13 层三目链。
+   */
+  board: Map<number, BoardEntityState>;
   mana: Map<number, number>;
   manaUsed: Map<number, number>;
   heroAtk: Map<number, number>;
@@ -434,20 +482,7 @@ export function emptyConstructedSession(): ConstructedSession {
     currentPlayerAtTurn: 0,
     minionsInPlay: new Map(),
     unknownTypeInPlay: new Map(),
-    playAtk: new Map(),
-    playHp: new Map(),
-    playTaunt: new Set(),
-    playDivineShield: new Set(),
-    playPoisonous: new Set(),
-    playReborn: new Set(),
-    playWindfury: new Set(),
-    playStealth: new Set(),
-    playFrozen: new Set(),
-    playDormant: new Set(),
-    playLifesteal: new Set(),
-    playSilenced: new Set(),
-    playImmune: new Set(),
-    playCantAttack: new Set(),
+    board: new Map(),
     mana: new Map(),
     manaUsed: new Map(),
     heroAtk: new Map(),
