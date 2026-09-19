@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::mem::{Mem, PTR_SIZE};
 use crate::mono::{self, Classes};
@@ -83,17 +84,38 @@ pub struct Reader<'a, M: Mem> {
     mem: &'a M,
     classes: &'a Classes,
     off: MonoOffsets,
-    probe_budget: Cell<i32>,
+    /// 探针预算按「一次采样」共享：选秀重扫会换一份类表、从而换一个 Reader，
+    /// 预算必须跟着走，否则偏移错配时一帧能打出数倍于上限的 RPM。
+    probe_budget: Rc<Cell<i32>>,
 }
 
 impl<'a, M: Mem> Reader<'a, M> {
     pub fn new(mem: &'a M, classes: &'a Classes, off: MonoOffsets) -> Self {
+        Self::with_budget(
+            mem,
+            classes,
+            off,
+            Rc::new(Cell::new(PROBE_BUDGET_PER_CAPTURE)),
+        )
+    }
+
+    /// 复用同一次采样的剩余预算。
+    pub fn with_budget(
+        mem: &'a M,
+        classes: &'a Classes,
+        off: MonoOffsets,
+        probe_budget: Rc<Cell<i32>>,
+    ) -> Self {
         Reader {
             mem,
             classes,
             off,
-            probe_budget: Cell::new(PROBE_BUDGET_PER_CAPTURE),
+            probe_budget,
         }
+    }
+
+    pub fn budget(&self) -> Rc<Cell<i32>> {
+        self.probe_budget.clone()
     }
 
     #[cfg(test)]
@@ -1089,6 +1111,29 @@ mod tests {
             Some(&["BGS_123".to_string(), "BG20_100".into()][..])
         );
         assert_eq!(r.read_available_races(), Some(vec![20, 14, 15]));
+    }
+
+    #[test]
+    fn probe_budget_is_shared_across_readers_of_one_capture() {
+        // 选秀重扫会换一份类表、从而换一个 Reader；预算必须跟着走，
+        // 否则一次采样能打出数倍于 6000 的 RPM（A-11 要挡的正是这个）。
+        let mut g = Game::new();
+        let (_, vt) = g.plain_class(
+            "Chain",
+            vec![FieldSpec { name: "m_next", offset: 0x10, is_static: false }],
+        );
+        let a = g.heap.object(vt, 0x40);
+        let b = g.heap.object(vt, 0x40);
+        g.heap.mem.put_u64(a + 0x10, b);
+        let classes = g.classes();
+        let first = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(first.card_id_from_object(a, 0, &mut HashSet::new()), None);
+        let spent = PROBE_BUDGET_PER_CAPTURE - first.probe_budget.get();
+        assert!(spent > 0, "第一遍应消耗预算");
+        let second = Reader::with_budget(&g.heap.mem, &classes, OFF, first.budget());
+        assert_eq!(second.probe_budget.get(), PROBE_BUDGET_PER_CAPTURE - spent);
+        assert_eq!(second.card_id_from_object(a, 0, &mut HashSet::new()), None);
+        assert!(first.probe_budget.get() < PROBE_BUDGET_PER_CAPTURE - spent, "两个 Reader 共用同一份预算");
     }
 
     #[test]

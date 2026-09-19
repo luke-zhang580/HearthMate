@@ -60,13 +60,20 @@ pub trait Mem {
     }
 
     /// 定长探针式读 ASCII：整块读满后截到第一个 NUL。空串也算成功（与 v1 一致）。
+    /// 非 ASCII 字节一律映射成 '?'，与 v1 的 `Encoding.ASCII.GetString` 同语义——
+    /// 字段名 / 类型名探针据此判「像不像标识符」，放行高位字节会让垃圾指针被当成合法类。
     fn read_ascii_max(&self, addr: u64, max: usize) -> Option<String> {
         if addr == 0 || max == 0 {
             return None;
         }
         let buf = self.read_bytes(addr, max)?;
         let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        Some(buf[..end].iter().map(|&b| b as char).collect())
+        Some(
+            buf[..end]
+                .iter()
+                .map(|&b| if b < 0x80 { b as char } else { '?' })
+                .collect(),
+        )
     }
 
     fn read_ascii(&self, addr: u64) -> Option<String> {
@@ -157,6 +164,13 @@ mod tests {
         // 只剩 3 字节时整读失败，不返回半截数据
         assert_eq!(mem.read_i32(0x1001), None);
         assert_eq!(mem.read_i32(0), None);
+    }
+
+    #[test]
+    fn read_ascii_maps_high_bytes_like_encoding_ascii() {
+        let mut mem = FakeMem::new();
+        mem.put(0x5000, &[b'a', 0xe9, b'b', 0, 0, 0, 0, 0]);
+        assert_eq!(mem.read_ascii_max(0x5000, 8).as_deref(), Some("a?b"));
     }
 
     #[test]

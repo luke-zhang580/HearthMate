@@ -474,7 +474,8 @@ pub fn read_mono_string<M: Mem>(mem: &M, obj: u64) -> Option<String> {
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
-    let s = String::from_utf16(&units).ok()?;
+    // 与 v1 的 Encoding.Unicode.GetString 同口径：畸形代理对替换成 U+FFFD，而不是整串判失败
+    let s = String::from_utf16_lossy(&units);
     if s.is_empty() {
         None
     } else {

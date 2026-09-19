@@ -278,7 +278,7 @@ impl App {
         };
 
         // 第一遍：场景 / 段位 / 战棋分 + 竞技场候选与牌集
-        let (mut choices, mut decks, in_draft) = {
+        let (mut choices, mut decks, in_draft, budget) = {
             let Some(s) = self.session.as_ref() else { return false };
             let Some(classes) = s.classes() else { return false };
             frame.class_count = Some(classes.len());
@@ -288,7 +288,12 @@ impl App {
             frame.rank = rank;
             frame.bg_rating = bg_rating;
             let in_draft = frame.scene == Some(hs::SCENE_DRAFT);
-            (reader.read_arena_choices(), reader.read_draft_decks(), in_draft)
+            (
+                reader.read_arena_choices(),
+                reader.read_draft_decks(),
+                in_draft,
+                reader.budget(),
+            )
         };
         let mut has_critical =
             frame.scene.is_some() || frame.rank.is_some() || frame.bg_rating.is_some();
@@ -308,7 +313,7 @@ impl App {
             }
             let Some(s) = self.session.as_ref() else { return has_critical };
             let Some(classes) = s.classes() else { return has_critical };
-            let reader = hs::Reader::new(&s.attached.mem, classes, off);
+            let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget.clone());
             if !choices.is_hit() {
                 choices = reader.read_arena_choices();
             }
@@ -320,7 +325,7 @@ impl App {
         // 第二遍：竞技场落帧 + 悬停 / 商店 / 部落（复用同一份类表）
         let Some(s) = self.session.as_ref() else { return has_critical };
         let Some(classes) = s.classes() else { return has_critical };
-        let reader = hs::Reader::new(&s.attached.mem, classes, off);
+        let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget);
         finish_game_data(frame, &reader, &choices, &decks, in_draft, &mut has_critical);
         has_critical
     }
