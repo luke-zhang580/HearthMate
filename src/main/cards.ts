@@ -1485,71 +1485,83 @@ export class CardsDb {
    *   3. entourage 字段（HearthstoneJSON，历史数据）
    *   4. 炉石 token 命名约定（衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）
    */
-  relatedGroupsOf(cardId: string): { parents: CardData[]; tokens: CardData[] } {
-    const out = new Map<string, CardData>();
-    const base = this.getByAlias(cardId);
+  /** 母卡上限：浮窗最多列 8 张「哪些卡会产生这张牌」，再多也看不完 */
+  private static readonly RELATED_PARENTS_MAX = 8;
 
-    // 1) 母卡：官方 parentId + childIds 反向索引（"哪些卡会产生这张牌"），按名称去重
+  /**
+   * 母卡集合：官方 parentId / childIds 反向索引 + Firestone 反向 related。
+   * 按卡名去重（同名多版本只留先到的一张），满 8 张即停。
+   */
+  private relatedParentsOf(cardId: string, base: CardData | undefined): Map<string, CardData> {
     const parentsByName = new Map<string, CardData>();
+    const max = CardsDb.RELATED_PARENTS_MAX;
+    const take = (c: CardData | undefined): boolean => {
+      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
+        parentsByName.set(c.name, c);
+      }
+      return parentsByName.size >= max;
+    };
     if (base?.dbfId) {
       const parentDbfs: number[] = [];
       const direct = this.related.parents[String(base.dbfId)];
       if (direct) parentDbfs.push(direct);
       parentDbfs.push(...(this.relatedReverse.get(base.dbfId) ?? []));
       for (const dbf of parentDbfs) {
-        const c = this.byDbf.get(dbf);
-        if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
-          parentsByName.set(c.name, c);
-        }
-        if (parentsByName.size >= 8) break;
-      }
-      // 2) 官方 childIds（衍生物）
-      for (const dbf of this.related.children[String(base.dbfId)] ?? []) {
-        const c = this.byDbf.get(dbf);
-        if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
+        if (take(this.byDbf.get(dbf))) break;
       }
     }
     // Firestone 反向：这张牌被哪些母卡标成 related（含 CORE_/VAN_ 互查）
-    const firestoneParentIds: string[] = [];
+    const seen = new Set<string>();
     for (const key of cardIdLookupKeys(cardId)) {
-      for (const parentId of this.firestoneParents.get(key) ?? []) {
-        if (!firestoneParentIds.includes(parentId)) firestoneParentIds.push(parentId);
-      }
+      for (const parentId of this.firestoneParents.get(key) ?? []) seen.add(parentId);
     }
-    for (const parentId of firestoneParentIds) {
-      const c = this.getByAlias(parentId);
-      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
-        parentsByName.set(c.name, c);
-      }
-      if (parentsByName.size >= 8) break;
+    for (const parentId of seen) {
+      if (take(this.getByAlias(parentId))) break;
     }
-    // 2b) Firestone RELATED_CARDS_DATA（礼品 / 发现池 / 具名 token 组）
-    for (const id of this.firestoneRelatedIds(cardId)) {
-      const c = this.getByAlias(id);
-      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
-    }
-    // 3) entourage（历史数据）
-    for (const eid of base?.entourage ?? []) {
-      const c = this.getByAlias(eid);
-      if (c) out.set(c.id, c);
-    }
-    // 4) token 命名约定兜底：查构建期反向索引（tokenByBase），不再全表扫描
-    const stripped = stripSetPrefix(cardId);
-    const bases = stripped === cardId ? [cardId] : [cardId, stripped];
-    for (const base of bases) {
-      for (const c of this.tokenByBase.get(base) ?? []) {
-        if (c.id === cardId) continue;
-        out.set(c.id, c);
-      }
-    }
+    return parentsByName;
+  }
 
-    const parents = [...parentsByName.values()].sort(
-      (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
-    );
+  /**
+   * 衍生物集合：官方 childIds + Firestone RELATED_CARDS_DATA + entourage +
+   * token 命名约定兜底（查构建期反向索引 tokenByBase，不全表扫描）。
+   */
+  private relatedTokensOf(cardId: string, base: CardData | undefined): Map<string, CardData> {
+    const out = new Map<string, CardData>();
+    const add = (
+      c: CardData | undefined,
+      opts?: { keepSelf?: boolean; keepEnchantment?: boolean },
+    ): void => {
+      if (!c) return;
+      if (!opts?.keepSelf && c.id === cardId) return;
+      if (!opts?.keepEnchantment && c.type === 'ENCHANTMENT') return;
+      out.set(c.id, c);
+    };
+    if (base?.dbfId) {
+      for (const dbf of this.related.children[String(base.dbfId)] ?? []) add(this.byDbf.get(dbf));
+    }
+    // Firestone RELATED_CARDS_DATA（礼品 / 发现池 / 具名 token 组）
+    for (const id of this.firestoneRelatedIds(cardId)) add(this.getByAlias(id));
+    // entourage（历史数据）：既不过滤魔法效果也不排除自身，保持既有口径
+    for (const eid of base?.entourage ?? []) {
+      add(this.getByAlias(eid), { keepSelf: true, keepEnchantment: true });
+    }
+    // token 命名约定兜底：索引在构建期已排除魔法效果，这里只需跳过自身
+    const stripped = stripSetPrefix(cardId);
+    for (const key of stripped === cardId ? [cardId] : [cardId, stripped]) {
+      for (const c of this.tokenByBase.get(key) ?? []) add(c, { keepEnchantment: true });
+    }
+    return out;
+  }
+
+  relatedGroupsOf(cardId: string): { parents: CardData[]; tokens: CardData[] } {
+    const base = this.getByAlias(cardId);
+    const parentsByName = this.relatedParentsOf(cardId, base);
+    const out = this.relatedTokensOf(cardId, base);
+    const byCostThenName = (a: CardData, b: CardData): number =>
+      a.cost - b.cost || compareCardName(a.name, b.name);
+    const parents = [...parentsByName.values()].sort(byCostThenName);
     const parentIds = new Set(parents.map((c) => c.id));
-    const tokens = [...out.values()]
-      .filter((c) => !parentIds.has(c.id))
-      .sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
+    const tokens = [...out.values()].filter((c) => !parentIds.has(c.id)).sort(byCostThenName);
     return { parents, tokens };
   }
 }

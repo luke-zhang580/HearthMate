@@ -643,64 +643,72 @@ export class ArenaStore {
     this.persistDebounceMs = opts?.persistDebounceMs ?? DEFAULT_PERSIST_DEBOUNCE_MS;
     this.rarityOf = opts?.rarityOf;
     this.now = opts?.now ?? Date.now;
-    if (fs.existsSync(file)) {
-      let text: string | undefined;
-      try {
-        text = readTextFileWithRetry(file);
-      } catch (error) {
-        // 瞬时/持续 I/O 故障不等于 JSON 损坏；不得改名合法存档。
-        this.loadFailed = true;
-        this.noteIssue({ kind: 'read-error', detail: errorText(error) });
-      }
-      if (text !== undefined) {
-        try {
-          const raw = JSON.parse(text);
-          if (Array.isArray(raw?.runs) || Array.isArray(raw)) {
-            // 兼容旧版"裸数组"与新版 {runs} 两种格式
-            const candidates: unknown[] = Array.isArray(raw?.runs) ? raw.runs : raw;
-            const sane = candidates
-              .map(sanitizeArenaRun)
-              .filter((run): run is ArenaRun => run !== null);
-            // 通不过清洗的条目算元素级损坏；超上限的滚动裁剪只是容量策略，不是损坏。
-            const dropped = candidates.length - sane.length;
-            this.runs = sane.length > MAX_ARENA_RUNS ? sane.slice(-MAX_ARENA_RUNS) : sane;
-            if (this.runs.length !== candidates.length) {
-              // 备份先行（M-01 / D-01 口径）：复制成功才允许用净化结果重写原文件；
-              // 复制失败时磁盘上没有第二份副本，本次启动一律拒写（P2-15）——
-              // 否则构造函数末尾的 clampAllPicks 或第一次 addPick 就会把丢条后的
-              // runs 原子写回，被丢掉的轮次再也找不回来。
-              const backup = this.copyCorrupt();
-              if (backup) {
-                try {
-                  writeJsonAtomic(this.file, { runs: this.runs }, 1);
-                } catch {
-                  /* 原文件仍在（原子写失败不破坏目标）；内存继续使用通过校验的项目 */
-                }
-              } else {
-                this.snapshotUnprotected = true;
-              }
-              if (dropped > 0) {
-                this.noteIssue({
-                  kind: 'corrupt',
-                  ...(backup ? { backup: path.basename(backup) } : {}),
-                  dropped,
-                  total: candidates.length,
-                });
-              }
-            }
-          } else {
-            this.onRootCorrupt();
-          }
-        } catch {
-          this.runs = [];
-          this.onRootCorrupt();
-        }
-      }
-    }
+    this.loadFromDisk(file);
     // 进程退出前同步落盘（main 无法改时的兜底）；exit 回调必须同步
     process.on('exit', this.onProcessExit);
     // 旧存档可能叠了多份传说：有稀有度表时立即裁剪
     if (this.rarityOf) this.clampAllPicks();
+  }
+
+  /** 读入 arena.json：I/O 故障、根级损坏、元素级损坏三条路径各自的处置见下面两个方法。 */
+  private loadFromDisk(file: string): void {
+    if (!fs.existsSync(file)) return;
+    let text: string;
+    try {
+      text = readTextFileWithRetry(file);
+    } catch (error) {
+      // 瞬时/持续 I/O 故障不等于 JSON 损坏；不得改名合法存档。
+      this.loadFailed = true;
+      this.noteIssue({ kind: 'read-error', detail: errorText(error) });
+      return;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text) as unknown;
+    } catch {
+      this.runs = [];
+      this.onRootCorrupt();
+      return;
+    }
+    const rootRuns = (raw as { runs?: unknown } | null)?.runs;
+    // 兼容旧版"裸数组"与新版 {runs} 两种格式
+    if (!Array.isArray(rootRuns) && !Array.isArray(raw)) {
+      this.onRootCorrupt();
+      return;
+    }
+    this.adoptSanitizedRuns(Array.isArray(rootRuns) ? rootRuns : (raw as unknown[]));
+  }
+
+  /**
+   * 清洗后采纳；通不过清洗的条目算元素级损坏（超上限的滚动裁剪只是容量策略，不是损坏）。
+   *
+   * 备份先行（M-01 / D-01 口径）：复制成功才允许用净化结果重写原文件；
+   * 复制失败时磁盘上没有第二份副本，本次启动一律拒写（P2-15）——否则构造函数末尾的
+   * clampAllPicks 或第一次 addPick 就会把丢条后的 runs 原子写回，被丢掉的轮次再也找不回来。
+   */
+  private adoptSanitizedRuns(candidates: readonly unknown[]): void {
+    const sane = candidates.map(sanitizeArenaRun).filter((run): run is ArenaRun => run !== null);
+    const dropped = candidates.length - sane.length;
+    this.runs = sane.length > MAX_ARENA_RUNS ? sane.slice(-MAX_ARENA_RUNS) : sane;
+    if (this.runs.length === candidates.length) return;
+    const backup = this.copyCorrupt();
+    if (backup) {
+      try {
+        writeJsonAtomic(this.file, { runs: this.runs }, 1);
+      } catch {
+        /* 原文件仍在（原子写失败不破坏目标）；内存继续使用通过校验的项目 */
+      }
+    } else {
+      this.snapshotUnprotected = true;
+    }
+    if (dropped > 0) {
+      this.noteIssue({
+        kind: 'corrupt',
+        ...(backup ? { backup: path.basename(backup) } : {}),
+        dropped,
+        total: candidates.length,
+      });
+    }
   }
 
   /** 卡库就绪后注入/更新稀有度查询，并裁剪已有选牌 */
