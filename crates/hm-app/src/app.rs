@@ -69,6 +69,24 @@ fn resolve_paths(app: &AppHandle) -> AppPaths {
     AppPaths::from_user_data(user_data, locales)
 }
 
+/// 随包数据目录（`<appPath>/data`：卡库快照 / 衍生关系 / Firestone 包 / meta / 原型）。
+///
+/// 与 [`resolve_paths`] 里的 `locales` 同口径：先 Tauri resource 目录，开发档回落仓库根。
+fn bundled_data_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path()
+        .resolve("data", tauri::path::BaseDirectory::Resource)
+        .ok()
+        .filter(|p| p.is_dir())
+        .or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data")
+                .canonicalize()
+                .ok()
+                .filter(|p| p.is_dir())
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("data"))
+}
+
 /// 系统 locale（TS 的 `app.getLocale()`）。读环境变量，读不到按 `en-US`。
 fn os_locale() -> String {
     for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
@@ -115,7 +133,15 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     let mut i18n = I18n::default();
     i18n.load(&paths.locales, &lang);
 
-    // 4. 上下文
+    // 4. 数据层存储（bootStores 顺序；坏档走 .corrupt-* 并记进 hs.storeIssues）
+    let user_data_for_integrations = paths.user_data.clone();
+    let snapshot = crate::stores::SettingsSnapshot::of(&settings);
+    let stores = crate::stores::Stores::open(
+        crate::stores::StorePaths::new(&paths.user_data, &bundled_data_dir(app)),
+        &snapshot,
+    );
+
+    // 5. 上下文
     let update_repo = crate::update::resolve_update_repo(
         |k| std::env::var(k).ok(),
         || {
@@ -132,10 +158,15 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         smoke,
         logger,
         update_repo,
+        stores,
     ));
     app.manage(crate::ipc::cards::CardArtLimiter::default());
+    app.manage(crate::integrations::host::IntegrationsState::new(
+        app,
+        &user_data_for_integrations,
+    ));
 
-    // 5. 窗口 / 托盘 / 热键 / 自启
+    // 6. 窗口 / 托盘 / 热键 / 自启
     tracing::debug!("[boot] 主窗接线");
     crate::windows::attach_main_window(app);
     tracing::debug!("[boot] 托盘");
@@ -193,6 +224,10 @@ pub fn boot_runtime(app: &AppHandle) {
     crate::clipboard::sync_clipboard_watch(app);
     spawn_hs_process_check(app);
     crate::update::schedule_update_check(app);
+    crate::stores::spawn_store_tasks(app);
+    if let Err(e) = crate::integrations::host::sync(app) {
+        tracing::warn!("[boot] 集成同步：{e}");
+    }
     tracing::info!("[boot] 就绪");
     broadcast(app);
 }
@@ -255,12 +290,16 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
 
 /// 装配一帧 `AppState`（TS `buildState`）。
 ///
-/// 本波次：`settings` 与 `hs` 两块是真的；对局态来自 [`crate::context::TrackerLike`]
-/// 的占位实现（W2 换 hm-core）。分片键（`settings` / `metaStats` / … ）照常在，
-/// 由 [`crate::state::split_state_shards`] 拆走。
+/// 对局态仍来自 [`crate::context::TrackerLike`] 的占位实现（W2-engine 换 hm-core）；
+/// 数据面（`cardsDb` / `cloud` / `metaStats` 三片 / 两个 revision / `hs` 里的竞技场与
+/// 落库队列字段）由 [`crate::stores::Stores`] 提供，全部**按版本号记忆化**——
+/// 分片广播按内容判变（[`crate::state::state_shard_delta`]），键没变就是同一份 `Value`，
+/// 与 TS 的「按引用判变」等效。
+///
+/// `data` 是锁外先算好的数据面快照：`Ctx` 锁内禁止 IO，而存储调用会读写磁盘。
 #[must_use]
-pub fn build_state_map(c: &mut Ctx, seq: i64) -> Map<String, Value> {
-    // W2: 换 hm_core::tracker::Tracker 装配出的真实状态
+pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, Value> {
+    // W2-engine: 换 hm_core::tracker::Tracker 装配出的真实状态
     let mut state = match serde_json::to_value(c.tracker.state_snapshot()) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
@@ -271,12 +310,98 @@ pub fn build_state_map(c: &mut Ctx, seq: i64) -> Map<String, Value> {
     state.remove("i18n");
     // 下发的设置永远是脱敏副本
     state.insert("settings".to_string(), c.settings.redacted());
-    state.insert("hs".to_string(), build_hs_vm(c));
+    state.insert("hs".to_string(), build_hs_vm(c, data));
+    // 数据面
+    state.insert("cardsDb".to_string(), data.cards_db.clone());
+    state.insert("cloud".to_string(), data.cloud.clone());
+    state.insert("metaStats".to_string(), data.meta.clone());
+    state.insert("metaStatsSources".to_string(), data.meta_sources.clone());
+    state.insert("metaStatsSample".to_string(), Value::from(data.meta_sample));
+    state.insert(
+        "matchesRevision".to_string(),
+        Value::from(data.matches_revision),
+    );
+    state.insert(
+        "arenaRevision".to_string(),
+        Value::from(data.arena_revision),
+    );
     state
 }
 
+/// 一帧里的数据面快照（在 `Ctx` 锁**之外**算好再传进 [`build_state_map`]）。
+#[derive(Debug, Clone, Default)]
+pub struct DataPlane {
+    /// `AppState.cardsDb`（含 source / build / status）
+    pub cards_db: Value,
+    /// `AppState.cloud`（`buildCloudState` 的记忆化口径）
+    pub cloud: Value,
+    /// `AppState.metaStats`
+    pub meta: Value,
+    /// `AppState.metaStatsSources`
+    pub meta_sources: Value,
+    /// `AppState.metaStatsSample`
+    pub meta_sample: bool,
+    pub matches_revision: i64,
+    pub arena_revision: i64,
+    /// `hs.arenaSeason`
+    pub arena_season: Value,
+    /// `hs.arenaRunsTotal`（全量轮次数，不限赛季窗口）
+    pub arena_runs_total: i64,
+    /// `hs.pendingMatchWrites`
+    pub pending_match_writes: Option<Value>,
+    /// `hs.arenaDraftMode`
+    pub arena_draft_mode: Option<String>,
+    /// `hs.cloudStatsUpdatedAt` / `FetchedAt` / `StaleAt`
+    pub cloud_stats_updated_at: Option<i64>,
+    pub cloud_stats_fetched_at: Option<i64>,
+    pub cloud_stats_stale_at: Option<i64>,
+    /// `hs.cardSetsDegraded`
+    pub card_sets_degraded: bool,
+    /// 四个存储的存档问题（设置那一份由 [`build_hs_vm`] 自己加）
+    pub store_issues: Vec<Value>,
+}
+
+impl DataPlane {
+    /// 在 `Ctx` 锁外采一帧（TS `buildState` 里对 store 的那一批读）。
+    #[must_use]
+    pub fn collect(ctx: &AppContext) -> Self {
+        let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
+        let stores = ctx.stores();
+        let (arena_season, arena_runs_total) = stores.arena_season(cloud_enabled);
+        let (updated_at, fetched_at, stale_at) = stores.with_cloud_state(|s| {
+            (
+                s.stats_updated_at.map(|v| v as i64),
+                s.stats_fetched_at.map(|v| v as i64),
+                s.stats_stale_at.map(|v| v as i64),
+            )
+        });
+        Self {
+            cards_db: stores.cards_db_vm(),
+            cloud: stores.cloud_shard(cloud_enabled),
+            meta: stores.meta_shard(),
+            meta_sources: stores.meta_sources_shard(),
+            meta_sample: stores.meta_sample(),
+            matches_revision: stores.matches_revision(),
+            arena_revision: stores.arena_revision(),
+            arena_season,
+            arena_runs_total,
+            pending_match_writes: stores.pending_match_writes_vm(),
+            arena_draft_mode: stores.with_arena(|a| a.draft_mode().map(str::to_owned)),
+            cloud_stats_updated_at: updated_at,
+            cloud_stats_fetched_at: fetched_at,
+            cloud_stats_stale_at: stale_at,
+            card_sets_degraded: stores.with_cards(|db| db.arena_sets_status().degraded),
+            store_issues: stores
+                .store_issues()
+                .iter()
+                .filter_map(|i| serde_json::to_value(i).ok())
+                .collect(),
+        }
+    }
+}
+
 /// `AppState.hs`（状态页的数据源）。
-fn build_hs_vm(c: &Ctx) -> Value {
+fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
     let mut hs = Map::new();
     let put = |m: &mut Map<String, Value>, k: &str, v: Option<Value>| {
         if let Some(v) = v {
@@ -355,8 +480,47 @@ fn build_hs_vm(c: &Ctx) -> Value {
             .as_ref()
             .and_then(|w| serde_json::to_value(w).ok()),
     );
-    // 存档问题（本波次只有 settings 一项；W2 补 matches / arena / decklib / quality）
-    let issues: Vec<Value> = c
+    // 数据面（竞技场 / 落库队列 / 云统计时间戳 / 卡牌库哨兵）
+    put(&mut hs, "arenaSeason", non_null(data.arena_season.clone()));
+    if data.arena_runs_total > 0 {
+        hs.insert(
+            "arenaRunsTotal".to_string(),
+            Value::from(data.arena_runs_total),
+        );
+    }
+    put(
+        &mut hs,
+        "arenaDraftMode",
+        data.arena_draft_mode.clone().map(Value::from),
+    );
+    put(
+        &mut hs,
+        "pendingMatchWrites",
+        data.pending_match_writes.clone(),
+    );
+    put(
+        &mut hs,
+        "cloudStatsUpdatedAt",
+        data.cloud_stats_updated_at.map(Value::from),
+    );
+    put(
+        &mut hs,
+        "cloudStatsFetchedAt",
+        data.cloud_stats_fetched_at.map(Value::from),
+    );
+    put(
+        &mut hs,
+        "cloudStatsStaleAt",
+        data.cloud_stats_stale_at.map(Value::from),
+    );
+    put(
+        &mut hs,
+        "cardSetsDegraded",
+        data.card_sets_degraded.then(|| Value::from(true)),
+    );
+    // 存档问题：四个存储 + settings
+    let mut issues: Vec<Value> = data.store_issues.clone();
+    let settings_issues: Vec<Value> = c
         .settings
         .issues()
         .into_iter()
@@ -374,10 +538,16 @@ fn build_hs_vm(c: &Ctx) -> Value {
             Value::Object(m)
         })
         .collect();
+    issues.extend(settings_issues);
     if !issues.is_empty() {
         hs.insert("storeIssues".to_string(), Value::Array(issues));
     }
     Value::Object(hs)
+}
+
+/// `Value::Null` 当缺省处理（`put` 只看 `Option`，不看 null）。
+fn non_null(v: Value) -> Option<Value> {
+    (!v.is_null()).then_some(v)
 }
 
 /* ─────────────────────────────── 广播 ─────────────────────────────── */
@@ -401,8 +571,10 @@ pub fn flush_now(app: &AppHandle) {
     };
     let labels = crate::windows::live_labels(app);
     let seq = ctx.next_seq();
+    // 数据面必须在锁外采（存储调用会读写磁盘，`Ctx` 锁内禁止 IO）
+    let data = DataPlane::collect(&ctx);
     let emits = ctx.with(|c| {
-        let state = build_state_map(c, seq);
+        let state = build_state_map(c, seq, &data);
         let i18n = c.i18n.all();
         c.broadcaster.flush(&labels, &state, &i18n, &[])
     });
@@ -550,12 +722,16 @@ pub fn shutdown(app: &AppHandle) {
             // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）
             c.settings.flush();
         });
+        // 存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
+        ctx.stores().shutdown();
         if let Some(h) = ctx.logger() {
             if let Ok(mut lg) = h.lock() {
                 lg.close();
             }
         }
     }
+    // 集成停机（OBS 的「我们开的才停」收尾在这一步里）
+    crate::integrations::host::stop_all(app);
     // 面板几何先收齐再一次原子写（M-16）
     crate::windows::destroy_extra_windows(app);
     use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
@@ -566,8 +742,8 @@ pub fn shutdown(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_hs_vm, build_state_map, os_locale};
-    use crate::context::{Ctx, I18n, StubDeckLib, StubMatchStore, StubTracker};
+    use super::{build_hs_vm, build_state_map, os_locale, DataPlane};
+    use crate::context::{Ctx, I18n, StubTracker};
     use crate::settings::{FileSecretStore, SettingsStore};
     use crate::state::Broadcaster;
 
@@ -580,13 +756,12 @@ mod tests {
             ),
             i18n: I18n::default(),
             tracker: Box::new(StubTracker),
-            deck_lib: Box::new(StubDeckLib),
-            matches: Box::new(StubMatchStore),
             hs_process_running: false,
             hs_process_detection_error: false,
             log_config_changed: false,
             log_config_error: None,
             log_ingest_error: None,
+            obs_awaiting_fresh_game_state: false,
             watcher_logs_dir: None,
             hs_install_dir: String::new(),
             hs_window: None,
@@ -613,7 +788,7 @@ mod tests {
     fn state_carries_seq_lang_settings_and_hs() {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
-        let s = build_state_map(&mut c, 7);
+        let s = build_state_map(&mut c, 7, &DataPlane::default());
         assert_eq!(s["seq"], serde_json::json!(7));
         assert_eq!(s["lang"], serde_json::json!(""));
         assert!(s.contains_key("settings"));
@@ -629,7 +804,7 @@ mod tests {
         let mut patch = serde_json::Map::new();
         patch.insert("twitchOauth".to_string(), serde_json::json!("oauth:secret"));
         c.settings.set(&patch).expect("写盘");
-        let s = build_state_map(&mut c, 1);
+        let s = build_state_map(&mut c, 1, &DataPlane::default());
         let text = serde_json::to_string(&s["settings"]).expect("序列化");
         assert!(!text.contains("oauth:secret"));
         assert!(text.contains(crate::settings::SECRET_PLACEHOLDER));
@@ -639,7 +814,7 @@ mod tests {
     fn hs_vm_omits_absent_fields() {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
-        let hs = build_hs_vm(&c);
+        let hs = build_hs_vm(&c, &DataPlane::default());
         assert_eq!(hs["processRunning"], serde_json::json!(false));
         assert!(hs.get("hsPath").is_none(), "没探测到就不下发这个键");
         assert!(hs.get("logConfigError").is_none());
@@ -654,7 +829,7 @@ mod tests {
         c.log_config_error = Some("denied".to_string());
         c.hotkey_register_error = Some("Alt+H".to_string());
         c.update_available = Some("v1.0.0".to_string());
-        let hs = build_hs_vm(&c);
+        let hs = build_hs_vm(&c, &DataPlane::default());
         assert_eq!(hs["hsPath"], serde_json::json!(r"C:\HS"));
         assert_eq!(hs["logConfigError"], serde_json::json!("denied"));
         assert_eq!(hs["hotkeyRegisterError"], serde_json::json!("Alt+H"));
@@ -666,10 +841,105 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         std::fs::write(dir.path().join("settings.json"), "{ broken").expect("写夹具");
         let c = ctx(dir.path());
-        let hs = build_hs_vm(&c);
+        let hs = build_hs_vm(&c, &DataPlane::default());
         let issues = hs["storeIssues"].as_array().expect("有存档问题");
         assert_eq!(issues[0]["store"], serde_json::json!("settings"));
         assert_eq!(issues[0]["kind"], serde_json::json!("corrupt"));
+    }
+
+    /// 数据面字段与 TS `buildState` 的顶层形状对照。
+    ///
+    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是从
+    /// `src/shared/types.ts` 机械翻译来的那一份（另有 ts-rs 测试锁死两边字段集），
+    /// 所以这条断言等价于「build_state_map 不多不少地填满 TS 的 AppState」。
+    #[test]
+    fn state_map_keys_match_the_app_state_contract() {
+        use std::collections::BTreeSet;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane {
+            cards_db: serde_json::json!({ "status": "idle", "locale": "zhCN", "count": 0 }),
+            cloud: serde_json::json!({ "degraded": true }),
+            meta: serde_json::json!({ "CS2_029": { "wr": 55.0 } }),
+            meta_sources: serde_json::Value::Null,
+            meta_sample: true,
+            matches_revision: 7,
+            arena_revision: 9,
+            ..DataPlane::default()
+        };
+        let s = build_state_map(&mut c, 3, &data);
+
+        let contract = serde_json::to_value(hm_core::types::AppState::default()).expect("契约");
+        let mut want: BTreeSet<String> = contract
+            .as_object()
+            .expect("对象")
+            .keys()
+            .cloned()
+            .collect();
+        // 字典另走 `i18n` 事件（M-04），热帧里刻意不带
+        want.remove("i18n");
+        let got: BTreeSet<String> = s.keys().cloned().collect();
+        assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
+
+        // 数据面逐字段落位
+        assert_eq!(s["cardsDb"]["count"], serde_json::json!(0));
+        assert_eq!(s["cloud"]["degraded"], serde_json::json!(true));
+        assert_eq!(s["metaStats"]["CS2_029"]["wr"], serde_json::json!(55.0));
+        assert_eq!(s["metaStatsSources"], serde_json::Value::Null);
+        assert_eq!(s["metaStatsSample"], serde_json::json!(true));
+        assert_eq!(s["matchesRevision"], serde_json::json!(7));
+        assert_eq!(s["arenaRevision"], serde_json::json!(9));
+    }
+
+    /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。
+    #[test]
+    fn every_state_shard_key_is_present() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let s = build_state_map(&mut c, 1, &DataPlane::default());
+        for key in crate::state::STATE_SHARD_KEYS {
+            assert!(s.contains_key(key), "缺分片键 {key}");
+        }
+    }
+
+    /// `hs` 里的数据面字段：有值才下发，缺省不占位。
+    #[test]
+    fn hs_vm_carries_data_plane_fields() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let bare = build_hs_vm(&c, &DataPlane::default());
+        assert!(bare.get("arenaSeason").is_none());
+        assert!(bare.get("arenaRunsTotal").is_none());
+        assert!(bare.get("pendingMatchWrites").is_none());
+        assert!(bare.get("cloudStatsFetchedAt").is_none());
+        assert!(bare.get("cardSetsDegraded").is_none());
+
+        let data = DataPlane {
+            arena_season: serde_json::json!({ "games": 3, "wins": 12, "losses": 5,
+                "highWins": 1, "startTs": 1_700_000_000_000_i64 }),
+            arena_runs_total: 4,
+            arena_draft_mode: Some("DRAFTING".to_string()),
+            pending_match_writes: Some(serde_json::json!({ "retrying": 2, "failed": 0 })),
+            cloud_stats_fetched_at: Some(1_700_000_000_000),
+            cloud_stats_stale_at: Some(1_600_000_000_000),
+            card_sets_degraded: true,
+            store_issues: vec![
+                serde_json::json!({ "store": "matches", "kind": "corrupt", "ts": 1 }),
+            ],
+            ..DataPlane::default()
+        };
+        let hs = build_hs_vm(&c, &data);
+        assert_eq!(hs["arenaSeason"]["wins"], serde_json::json!(12));
+        assert_eq!(hs["arenaRunsTotal"], serde_json::json!(4));
+        assert_eq!(hs["arenaDraftMode"], serde_json::json!("DRAFTING"));
+        assert_eq!(hs["pendingMatchWrites"]["retrying"], serde_json::json!(2));
+        assert_eq!(
+            hs["cloudStatsFetchedAt"],
+            serde_json::json!(1_700_000_000_000_i64)
+        );
+        assert_eq!(hs["cardSetsDegraded"], serde_json::json!(true));
+        // 存档问题：存储那几条在前，settings 的在后
+        assert_eq!(hs["storeIssues"][0]["store"], serde_json::json!("matches"));
     }
 
     #[test]

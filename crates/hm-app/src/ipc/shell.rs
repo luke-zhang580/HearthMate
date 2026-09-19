@@ -107,20 +107,24 @@ pub fn recheck_log_config(app: AppHandle, window: Window, ctx: State<'_, AppCont
 /// 通道 `get-http-overlay-url`：OBS 浏览器源完整地址（含随机 token）。
 ///
 /// 有意**不进 state 广播**（token 会流向悬浮层窗口与状态截图），只在主窗按需获取。
-/// 未启用 / 启动失败 / 尚未监听时返回 `null`。
+/// 未启用 / 启动失败 / 尚未监听时返回 `null`。**返回裸 `string | null`，不是信封对象。**
 #[tauri::command]
-pub fn get_http_overlay_url(window: Window, _ctx: State<'_, AppContext>) -> Value {
+pub fn get_http_overlay_url(app: AppHandle, window: Window) -> Value {
     guard!(window, "get-http-overlay-url");
-    // W1-integrations: crate::integrations::http::url_if_ready(...)
-    Value::Null
+    crate::integrations::host::overlay_url(&app).map_or(Value::Null, Value::from)
 }
 
-/// 通道 `rotate-http-overlay-token`。
+/// 通道 `rotate-http-overlay-token`：`{ ok:true, url, error:null }` / `unavailable` / `write`。
 #[tauri::command]
-pub fn rotate_http_overlay_token(window: Window, _ctx: State<'_, AppContext>) -> Value {
+pub fn rotate_http_overlay_token(app: AppHandle, window: Window) -> Value {
     guard!(window, "rotate-http-overlay-token");
-    // W1-integrations: crate::integrations::http::rotate_token(...)
-    reply::unavailable()
+    match crate::integrations::host::rotate_overlay_token(&app) {
+        Ok(url) => {
+            crate::app::broadcast(&app);
+            json!({ "ok": true, "url": url, "error": null })
+        }
+        Err(code) => reply::err(code),
+    }
 }
 
 /// 通道 `simulate-bg-battle`：**固定不支持**。
@@ -140,7 +144,11 @@ pub fn simulate_bg_battle(window: Window, _payload: Option<Value>) -> Value {
 ///
 /// 底图**一律复制**到 `userData/skins/current/` 再回 `file://`：设置里永远不存用户原路径。
 #[tauri::command]
-pub async fn skin_pick_image(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn skin_pick_image(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "skin-pick-image") {
         return Ok(denied);
     }
@@ -154,17 +162,104 @@ pub async fn skin_pick_image(app: AppHandle, window: Window) -> Result<Value, ()
     let Some(picked) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
         return Ok(reply::canceled());
     };
-    // W2: 复制到 userData/skins/current/<uuid>.<ext> → 提交 skinBgImage → 回收旧文件（A03）
-    let _ = picked;
-    Ok(reply::unavailable())
+    let Some(ext) = skin_image_ext(&picked) else {
+        return Ok(reply::err("badExt"));
+    };
+    let size = std::fs::metadata(&picked).map(|m| m.len()).unwrap_or(0);
+    if size == 0 {
+        return Ok(reply::err("empty"));
+    }
+    if size > SKIN_IMAGE_MAX_BYTES {
+        return Ok(reply::err("tooBig"));
+    }
+    let current_dir = ctx.paths().user_data.join("skins").join("current");
+    if std::fs::create_dir_all(&current_dir).is_err() {
+        return Ok(reply::write());
+    }
+    // 底图**一律复制**进 userData：设置里永远不存用户原路径
+    let dest = current_dir.join(format!("bg-{:x}.{ext}", crate::logging::now_ms()));
+    let Ok(bytes) = std::fs::read(&picked) else {
+        return Ok(reply::write());
+    };
+    if crate::settings::write_atomic(&dest, &bytes).is_err() {
+        return Ok(reply::write());
+    }
+    let url = file_url(&dest);
+    let mut patch = serde_json::Map::new();
+    patch.insert("skinBgImage".to_string(), Value::from(url.clone()));
+    patch.insert("skinBgMode".to_string(), Value::from("image"));
+    if ctx.with(|c| c.settings.set(&patch)).is_err() {
+        // 设置没写成就把新文件收回去，免得目录里留一张没人引用的图
+        let _ = std::fs::remove_file(&dest);
+        return Ok(reply::write());
+    }
+    cleanup_skins_except(&current_dir, Some(&dest));
+    crate::app::broadcast(&app);
+    // 成功返回 { ok:true, url }（**没有 error 字段**，与 TS 同）
+    Ok(json!({ "ok": true, "url": url }))
 }
 
-/// 通道 `skin-remove-image`：移除底图并回收文件。
+/// 允许的底图扩展名（TS `SKIN_IMAGE_EXTS`）。
+const SKIN_IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）。
+const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+fn skin_image_ext(path: &std::path::Path) -> Option<String> {
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    SKIN_IMAGE_EXTS.contains(&ext.as_str()).then_some(ext)
+}
+
+/// 本地路径 → `file://` URL（逐段百分号编码；盘符冒号还原）。
+fn file_url(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("file://");
+    for (i, seg) in text.split('/').enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        for ch in seg.chars() {
+            if ch.is_ascii_alphanumeric() || "-_.~!*'()".contains(ch) {
+                out.push(ch);
+            } else if ch == ':' && i == 0 {
+                out.push(':');
+            } else {
+                let mut buf = [0u8; 4];
+                for b in ch.encode_utf8(&mut buf).as_bytes() {
+                    out.push_str(&format!("%{b:02X}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 回收 `skins/current` 下除 `keep` 外的全部文件（A03）。
+fn cleanup_skins_except(dir: &std::path::Path, keep: Option<&std::path::Path>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if keep.is_some_and(|k| k == path) {
+            continue;
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// 通道 `skin-remove-image`：移除底图并回收文件。成功返回 `{ ok:true, error:null }`。
 #[tauri::command]
-pub fn skin_remove_image(window: Window, _ctx: State<'_, AppContext>) -> Value {
+pub fn skin_remove_image(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "skin-remove-image");
-    // W2: 清空 skinBgImage + 删 userData/skins/current 下的文件
-    reply::unavailable()
+    let mut patch = serde_json::Map::new();
+    patch.insert("skinBgImage".to_string(), Value::from(""));
+    patch.insert("skinBgMode".to_string(), Value::from("color"));
+    if ctx.with(|c| c.settings.set(&patch)).is_err() {
+        return reply::write();
+    }
+    cleanup_skins_except(&ctx.paths().user_data.join("skins").join("current"), None);
+    crate::app::broadcast(&app);
+    reply::ok_flag(true)
 }
 
 /// 通道 `skin-export`：把皮肤 JSON 存成文件。

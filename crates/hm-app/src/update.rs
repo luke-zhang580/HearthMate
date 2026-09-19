@@ -219,15 +219,47 @@ pub trait JsonFetcher {
     fn fetch_json(&self, url: &str) -> Result<Value, (u16, String)>;
 }
 
-/// 本波次的占位实现：**不发网**，直接报「不可用」。
+/// 受限 fetch 的注入：走 `hm_data::net` 的 [`hm_data::net::HttpClient`]。
 ///
-/// 这样「默认关 + 未配置仓库」的口径在 Linux 上也能端到端验证，而不必先接一个 HTTP 栈。
+/// 体积上限 [`UPDATE_CHECK_MAX_BYTES`]、超时 [`UPDATE_CHECK_TIMEOUT_MS`]、
+/// 重定向白名单与 5 跳上限由 `hm_data::net::policy` 统一执行。
+#[derive(Debug)]
+pub struct NetFetcher {
+    client: std::sync::Arc<dyn hm_data::net::HttpClient>,
+}
+
+impl NetFetcher {
+    /// 用给定客户端建一个取数器。
+    #[must_use]
+    pub fn new(client: std::sync::Arc<dyn hm_data::net::HttpClient>) -> Self {
+        Self { client }
+    }
+}
+
+impl JsonFetcher for NetFetcher {
+    fn fetch_json(&self, url: &str) -> Result<Value, (u16, String)> {
+        let mut req = hm_data::net::HttpRequest::new(
+            url,
+            UPDATE_CHECK_MAX_BYTES as u64,
+            std::time::Duration::from_millis(UPDATE_CHECK_TIMEOUT_MS),
+        );
+        for (name, value) in GITHUB_HEADERS {
+            req = req.with_header(name, value);
+        }
+        self.client.fetch_json_limited(&req).map_err(|e| match e {
+            hm_data::net::HttpError::Status(code) => (code, format!("HTTP {code}")),
+            other => (0, other.to_string()),
+        })
+    }
+}
+
+/// 未接网时的占位（`reqwest-net` 关掉、或上下文取不到存储）：直接报「不可用」。
 #[derive(Debug, Default)]
 pub struct UnavailableFetcher;
 
 impl JsonFetcher for UnavailableFetcher {
     fn fetch_json(&self, _url: &str) -> Result<Value, (u16, String)> {
-        Err((0, "update fetch not wired (W2)".to_string()))
+        Err((0, "update fetch not wired".to_string()))
     }
 }
 
@@ -275,10 +307,19 @@ pub fn schedule_update_check(app: &AppHandle) {
     }
     let handle = app.clone();
     let local = ctx.app_version().to_string();
+    let client = ctx.stores().http();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(UPDATE_CHECK_DELAY_MS)).await;
-        // W2: 换成 hm_data::net 的受限 fetch
-        let result = run_update_check(&url, &local, &UnavailableFetcher);
+        // 阻塞取数放进 spawn_blocking，不占 tokio 工作线程
+        let (u, l) = (url.clone(), local.clone());
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            run_update_check(&u, &l, &NetFetcher::new(client))
+        })
+        .await
+        .unwrap_or_else(|_| UpdateCheckResult {
+            available: None,
+            error: Some(update_check_error_message("join")),
+        });
         let Some(ctx) = handle.try_state::<AppContext>() else {
             return;
         };

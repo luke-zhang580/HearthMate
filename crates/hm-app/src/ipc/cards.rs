@@ -1,6 +1,8 @@
 //! 卡库相关命令（TS `mainIpcHandlers.registerCardIpc`）。
 //!
-//! 卡库本体在 hm-data（W1-cards-cloud）；本波次落 ACL、校验、限流与返回形状。
+//! 卡库本体是 [`crate::stores::Stores::cards`]（`hm_data::cards::CardsDb`）。
+//! 走网的两条（`refresh-cards` 的下载、`get-card-details` 的官网品质图）都在
+//! `spawn_blocking` 里跑——`HttpClient` 是阻塞接口，占着 tokio 工作线程会把 IPC 卡住。
 
 // Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
@@ -9,7 +11,7 @@
 #![allow(clippy::result_unit_err)]
 use std::sync::Mutex;
 
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use tauri::{AppHandle, State, Window};
 
 use crate::context::AppContext;
@@ -24,21 +26,74 @@ use crate::ipc::{reply, validate};
 #[derive(Debug, Default)]
 pub struct CardArtLimiter(pub Mutex<validate::RateLimiter>);
 
-/// 通道 `refresh-cards`：重新拉取 / 重建卡库。
+/// 通道 `refresh-cards`：重新拉取 / 重建卡库。**无返回值**（TS handler 也不返回）。
+///
+/// 副作用顺序与 TS 一致：
+/// 1. `refresh_related` 是 fire-and-forget（官网卡牌库 API，慢且可失败，完成后自己广播）；
+/// 2. 只 `await` `CardsDb::load(locale, force = true)`；
+/// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
+/// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
 #[tauri::command]
-pub async fn refresh_cards(window: Window, _ctx: State<'_, AppContext>) -> Result<Value, ()> {
+pub async fn refresh_cards(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "refresh-cards") {
         return Ok(denied);
     }
-    // W2: hm_data::cards::CardsDb::refresh（含 build 探测与 meta 版本抬升）
-    Ok(reply::unavailable())
+    let stores = ctx.stores();
+    let (lang, demo_mode) = ctx.with(|c| {
+        (
+            c.settings.text("lang").to_string(),
+            c.settings.flag("metaDemoMode"),
+        )
+    });
+    let locale = hm_data::cards::CardsDb::locale_of(&lang).to_string();
+
+    // 1. 衍生卡关系：不阻塞本条命令
+    let related_stores = std::sync::Arc::clone(&stores);
+    let related_app = app.clone();
+    let related_file = stores.paths().user_data.join("related-cards.json");
+    tauri::async_runtime::spawn_blocking(move || {
+        let http = related_stores.http();
+        let changed =
+            related_stores.with_cards_mut(|db| db.refresh_related(http.as_ref(), &related_file));
+        if changed {
+            crate::app::broadcast(&related_app);
+        }
+    });
+
+    // 2. 强制重拉卡库
+    let load_stores = std::sync::Arc::clone(&stores);
+    let loc = locale.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let http = load_stores.http();
+        load_stores.with_cards_mut(|db| db.load(http.as_ref(), &loc, true));
+    })
+    .await;
+
+    // 3. 竞技场待绑定开局码
+    if stores.flush_arena_queue_codes() {
+        stores.bump_arena_revision();
+    }
+
+    // 4. 本地 meta 重载 + 版本号
+    stores.reload_local_meta(demo_mode);
+    crate::app::broadcast(&app);
+    Ok(Value::Null)
 }
 
 /// 通道 `get-card-details`：卡面详情（本地数据 + 可选外联插画）。
+///
+/// 返回形状与 TS `cardDetailsPayload` 逐字段对齐：
+/// `{ card, parents, related, goldImage?, premiumImage?, dynamic }`；
+/// `card` 查不到时为 `null`，缺省字段一律不占位。
 #[tauri::command]
 pub async fn get_card_details(
     app: AppHandle,
     window: Window,
+    ctx: State<'_, AppContext>,
     card_id: Option<Value>,
     premium: Option<Value>,
 ) -> Result<Value, ()> {
@@ -50,10 +105,85 @@ pub async fn get_card_details(
     if id.is_empty() {
         return Ok(Value::Null);
     }
+    let stores = ctx.stores();
+    let lang = ctx.with(|c| c.settings.text("lang").to_string());
+    let (card, dbf_id, name, parents, related) = stores.with_cards(|db| {
+        let card = db.get(&id).map(|c| serde_json::to_value(c.to_lite()));
+        let groups = db.related_groups(&id);
+        (
+            card.and_then(Result::ok),
+            db.get(&id).map(|c| c.dbf_id),
+            db.get(&id).map(|c| c.name.clone()),
+            lite_list(&groups.parents),
+            lite_list(&groups.tokens),
+        )
+    });
+
     // 品质卡才会外联；普通卡不占额度（与 TS 同）
-    let _fetch_allowed = premium.is_none() || allow_art_fetch(&app);
-    // W2: hm_data::cards::CardsDb::details(id, premium, fetch_allowed)
-    Ok(Value::Null)
+    let eligible = hm_data::cards::official::official_premium_image_eligible(premium, dbf_id);
+    let mut gold_image: Option<String> = None;
+    let mut premium_image: Option<String> = None;
+    if eligible && allow_art_fetch(&app) {
+        let (Some(dbf_id), Some(name), Some(quality)) = (dbf_id, name, premium) else {
+            return Ok(details_payload(card, parents, related, None, None));
+        };
+        let fetch_stores = std::sync::Arc::clone(&stores);
+        let images = tauri::async_runtime::spawn_blocking(move || {
+            let http = fetch_stores.http();
+            fetch_stores.with_official(|cache| {
+                cache.images(
+                    http.as_ref(),
+                    dbf_id,
+                    &name,
+                    &lang,
+                    crate::logging::now_ms(),
+                )
+            })
+        })
+        .await
+        .ok()
+        .flatten();
+        gold_image = images.as_ref().and_then(|i| i.image_gold.clone());
+        premium_image =
+            hm_data::cards::official::resolve_official_premium_image(images.as_ref(), quality);
+    }
+    Ok(details_payload(
+        card,
+        parents,
+        related,
+        gold_image,
+        premium_image,
+    ))
+}
+
+fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<Value> {
+    cards
+        .iter()
+        .filter_map(|c| serde_json::to_value(c.to_lite()).ok())
+        .collect()
+}
+
+/// TS `cardDetailsPayload`。`dynamic` 属对局态（W2-engine 的 Tracker），本波次恒 `null`。
+fn details_payload(
+    card: Option<Value>,
+    parents: Vec<Value>,
+    related: Vec<Value>,
+    gold_image: Option<String>,
+    premium_image: Option<String>,
+) -> Value {
+    let mut out = Map::new();
+    out.insert("card".to_string(), card.unwrap_or(Value::Null));
+    out.insert("parents".to_string(), Value::Array(parents));
+    out.insert("related".to_string(), Value::Array(related));
+    if let Some(v) = gold_image {
+        out.insert("goldImage".to_string(), Value::from(v));
+    }
+    if let Some(v) = premium_image {
+        out.insert("premiumImage".to_string(), Value::from(v));
+    }
+    // W2-engine: hm_core::tracker::dynamic_related
+    out.insert("dynamic".to_string(), Value::Null);
+    Value::Object(out)
 }
 
 /// 取一次外联额度。限流器装在 `AppHandle` 的托管状态里（每进程一份）。
@@ -84,42 +214,231 @@ pub fn toggle_secret(
     if id.is_empty() {
         return Value::Null;
     }
-    // W2: hm_core::tracker::secrets::toggle
+    // W2-engine: hm_core::tracker::secrets::toggle
     ctx.with(|c| c.tracker.toggle_secret(&id));
     crate::app::broadcast(&app);
     Value::Null
 }
 
 /// 通道 `search-cards`：组卡器搜索。
+///
+/// 上限固定 80 条；`format === 2`（标准）在这一层再过一次系列闸门（与 TS 同）。
 #[tauri::command]
-pub fn search_cards(window: Window, _ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
+pub fn search_cards(window: Window, ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
     guard!(window, "search-cards");
-    let _q = validate::parse_card_search(query.as_ref());
-    // W2: hm_data::cards::CardsDb::search
-    Value::Array(Vec::new())
+    search_payload(&ctx.stores(), &validate::parse_card_search(query.as_ref()))
+}
+
+/// `search-cards` 的业务体（与命令分开，便于用真卡库做行为测试）。
+pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value {
+    let text = q["query"].as_str().unwrap_or("");
+    let card_class = q["cardClass"].as_str().unwrap_or("");
+    // 两个字符以下且没选职业时不搜（否则整库扫描）
+    if text.chars().count() < 2 && card_class.is_empty() {
+        return Value::Array(Vec::new());
+    }
+    let filter = hm_data::cards::db::SearchFilter {
+        card_class: non_empty(card_class),
+        rarity: non_empty(q["rarity"].as_str().unwrap_or("")),
+        card_type: non_empty(q["type"].as_str().unwrap_or("")),
+        cost: non_empty(q["cost"].as_str().unwrap_or("")),
+    };
+    let standard_only = q["format"].as_i64() == Some(2);
+    let rows = stores.with_cards(|db| {
+        db.search_collectible(text, 80, &filter)
+            .into_iter()
+            .filter(|c| !standard_only || db.is_standard_set_opt(c.set.as_deref()))
+            .map(|c| {
+                let mut row = Map::new();
+                row.insert("cardId".to_string(), Value::from(c.id.clone()));
+                row.insert("name".to_string(), Value::from(c.name.clone()));
+                row.insert("cost".to_string(), json!(c.cost));
+                row.insert("dbfId".to_string(), json!(c.dbf_id));
+                if let Some(v) = c.rarity.clone() {
+                    row.insert("rarity".to_string(), Value::from(v));
+                }
+                if let Some(v) = c.card_class.clone() {
+                    row.insert("cardClass".to_string(), Value::from(v));
+                }
+                if let Some(v) = c.card_type.clone() {
+                    row.insert("type".to_string(), Value::from(v));
+                }
+                Value::Object(row)
+            })
+            .collect::<Vec<Value>>()
+    });
+    Value::Array(rows)
+}
+
+fn non_empty(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_string())
 }
 
 /// 通道 `hero-dbf-for-class`：职业 → 默认英雄 dbfId。
+///
+/// 三个错误码是自定义的（不走 errno 映射）：`no-class` / `cards-unavailable` / `hero-missing`。
 #[tauri::command]
 pub fn hero_dbf_for_class(
     window: Window,
-    _ctx: State<'_, AppContext>,
+    ctx: State<'_, AppContext>,
     card_class: Option<Value>,
 ) -> Value {
     guard!(window, "hero-dbf-for-class");
-    let klass = validate::parse_hero_class(card_class.as_ref());
-    if klass.is_empty() {
-        return Value::Null;
-    }
-    // W2: hm_data::cards::CardsDb::hero_dbf_for_class
-    Value::Null
+    hero_dbf_payload(
+        &ctx.stores(),
+        &validate::parse_hero_class(card_class.as_ref()),
+    )
 }
 
-/// 通道 `get-deck-stats`：某套卡组的本地 / 云端表现。
+/// `hero-dbf-for-class` 的业务体。
+pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> Value {
+    if klass.is_empty() {
+        return reply::err("no-class");
+    }
+    let unavailable = stores
+        .with_cards(|db| db.status != hm_data::cards::db::CardsDbStatus::Ready && db.count() == 0);
+    if unavailable {
+        return reply::err("cards-unavailable");
+    }
+    let dbf = stores.with_cards(|db| {
+        hm_core::deckstring::hero_dbf_for_class(Some(klass), |id| db.get(id).map(|c| c.dbf_id))
+    });
+    match dbf {
+        Some(dbf_id) => json!({ "ok": true, "error": null, "dbfId": dbf_id }),
+        None => reply::err("hero-missing"),
+    }
+}
+
+/// 通道 `get-deck-stats`：某套卡组的本地表现（只按活动集，不受战绩页筛选影响）。
 #[tauri::command]
-pub fn get_deck_stats(window: Window, _ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
+pub fn get_deck_stats(window: Window, ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
     guard!(window, "get-deck-stats");
-    let _q = validate::parse_deck_stats_query(query.as_ref());
-    // W2: hm_data::meta + hm_data::matches
-    Value::Null
+    let q = validate::parse_deck_stats_query(query.as_ref());
+    let code = q["deckCode"].as_str().unwrap_or("").to_string();
+    if code.is_empty() {
+        return reply::bad_data();
+    }
+    let name = q["deckName"].as_str().unwrap_or("").to_string();
+    let stats = ctx
+        .stores()
+        .with_matches(|m| m.deck_stats(&code, (!name.is_empty()).then_some(name.as_str())));
+    json!({
+        "ok": true,
+        "error": null,
+        "stats": serde_json::to_value(stats).unwrap_or(Value::Null),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{details_payload, hero_dbf_payload, search_payload};
+    use crate::ipc::validate;
+    use crate::stores::{test_load_cards, test_stores};
+    use serde_json::json;
+
+    /// 一小撮卡：火球术（法师）、中立随从、基础法师英雄。
+    fn fixture() -> serde_json::Value {
+        json!([
+            { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "type": "SPELL",
+              "rarity": "FREE", "cardClass": "MAGE", "set": "CORE", "collectible": true },
+            { "id": "CS2_213", "dbfId": 1007, "name": "狂奔科多兽", "cost": 5, "type": "MINION",
+              "rarity": "COMMON", "cardClass": "NEUTRAL", "set": "LEGACY", "collectible": true,
+              "attack": 3, "health": 5 },
+            { "id": "HERO_08", "dbfId": 637, "name": "吉安娜·普罗德摩尔", "cost": 0,
+              "type": "HERO", "cardClass": "MAGE", "set": "CORE", "collectible": true }
+        ])
+    }
+
+    #[test]
+    fn search_requires_two_chars_or_a_class() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(&s, &fixture());
+        let one_char = search_payload(&s, &validate::parse_card_search(Some(&json!("火"))));
+        assert_eq!(one_char, json!([]), "少于两字且没选职业不搜");
+        let hit = search_payload(&s, &validate::parse_card_search(Some(&json!("火球"))));
+        let rows = hit.as_array().expect("数组");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["cardId"], json!("CS2_029"));
+        assert_eq!(rows[0]["dbfId"], json!(315));
+        assert_eq!(rows[0]["cardClass"], json!("MAGE"));
+        assert!(rows[0].get("health").is_none(), "搜索结果不带攻血");
+    }
+
+    #[test]
+    fn search_filters_by_class() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(&s, &fixture());
+        let q = validate::parse_card_search(Some(&json!({ "cardClass": "mage" })));
+        let rows = search_payload(&s, &q);
+        let ids: Vec<&str> = rows
+            .as_array()
+            .expect("数组")
+            .iter()
+            .filter_map(|r| r["cardId"].as_str())
+            .collect();
+        // 法师 + 中立都算法师可用；英雄牌不进搜索结果
+        assert!(ids.contains(&"CS2_029"));
+        assert!(ids.contains(&"CS2_213"));
+        assert!(!ids.contains(&"HERO_08"));
+    }
+
+    #[test]
+    fn hero_dbf_error_codes_are_the_custom_three() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        // 空职业
+        assert_eq!(
+            hero_dbf_payload(&s, ""),
+            json!({"ok": false, "error": "no-class"})
+        );
+        // 卡库未就绪
+        assert_eq!(
+            hero_dbf_payload(&s, "MAGE"),
+            json!({"ok": false, "error": "cards-unavailable"})
+        );
+        test_load_cards(&s, &fixture());
+        let ok = hero_dbf_payload(&s, "MAGE");
+        assert_eq!(ok["ok"], json!(true));
+        assert_eq!(ok["dbfId"], json!(637));
+        assert_eq!(ok["error"], json!(null));
+        // 有卡库但没有这个职业的基础英雄
+        assert_eq!(
+            hero_dbf_payload(&s, "PRIEST"),
+            json!({"ok": false, "error": "hero-missing"})
+        );
+    }
+
+    /// 缺省字段不占位：没有品质图时 `goldImage` / `premiumImage` 两个键都不出现。
+    #[test]
+    fn details_payload_omits_absent_images() {
+        let plain = details_payload(
+            Some(json!({"cardId": "CS2_029"})),
+            vec![],
+            vec![],
+            None,
+            None,
+        );
+        assert!(plain.get("goldImage").is_none());
+        assert!(plain.get("premiumImage").is_none());
+        assert_eq!(plain["dynamic"], json!(null));
+        assert_eq!(plain["parents"], json!([]));
+        let gold = details_payload(None, vec![], vec![], Some("g.png".into()), None);
+        assert_eq!(gold["card"], json!(null));
+        assert_eq!(gold["goldImage"], json!("g.png"));
+        assert!(gold.get("premiumImage").is_none());
+    }
+
+    /// 卡组战绩只按活动集；没有卡组码时回 `baddata`。
+    #[test]
+    fn deck_stats_scope_is_active_only() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let stats = s.with_matches(|m| m.deck_stats("AAECAQcGkAI=", None));
+        assert_eq!(stats.scope, "active");
+        assert_eq!(stats.total, 0);
+        let q = validate::parse_deck_stats_query(Some(&json!("")));
+        assert_eq!(q["deckCode"], json!(""), "空码 → 命令回 baddata");
+    }
 }

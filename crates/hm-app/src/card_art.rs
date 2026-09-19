@@ -19,7 +19,7 @@
 //! `hm_data::art::parse_card_art_key` 对带 / 不带前导斜杠都兼容。
 
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{Runtime, UriSchemeContext};
+use tauri::{Manager as _, Runtime, UriSchemeContext};
 
 /// 协议名（与渲染层的 `card-art://` 一致）。
 pub const SCHEME: &str = "card-art";
@@ -79,19 +79,34 @@ pub fn content_type_for(key: &str) -> &'static str {
 
 /// 协议处理器。
 ///
-/// W2：`lookup` 换成 `hm_data::art::CardArtCache::read(key)`（命中即字节，未命中则触发
-/// 后台下载并本次回 404，与 TS 的 `cardArtCache` 同口径）。
+/// **磁盘命中即返回字节；未命中只排一个后台回源，本次回 404**（与 TS `cardArtCache` 同口径）。
+/// 协议处理器跑在 webview 线程上，而 `hm_data::net::HttpClient` 是阻塞接口——
+/// 在这里直接回源会把整个界面卡住十几秒。下一次渲染层重试同一张图时缓存已在。
 pub fn handle<R: Runtime>(
-    _ctx: UriSchemeContext<'_, R>,
+    ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
     let key = cache_key_from_path(request.uri().path());
     if key.is_empty() {
         return error_response(StatusCode::BAD_REQUEST);
     }
-    // W2: hm_data::art::CardArtCache::read(&key)
-    let bytes: Option<Vec<u8>> = None;
+    let Some(stores) = ctx
+        .app_handle()
+        .try_state::<crate::context::AppContext>()
+        .map(|c| c.stores())
+    else {
+        return error_response(StatusCode::NOT_FOUND);
+    };
+    let Some(art) = hm_data::art::url::parse_card_art_key(&key) else {
+        return error_response(StatusCode::BAD_REQUEST);
+    };
+    let file = stores.with_art(|cache| hm_data::art::cache::card_art_file_path(cache.dir(), &art));
+    let bytes = file
+        .as_ref()
+        .and_then(|f| std::fs::read(f).ok())
+        .filter(|b| !b.is_empty());
     let Some(bytes) = bytes else {
+        spawn_card_art_fetch(&stores, art);
         return error_response(StatusCode::NOT_FOUND);
     };
     Response::builder()
@@ -101,6 +116,27 @@ pub fn handle<R: Runtime>(
         .header("Cache-Control", "public, max-age=31536000, immutable")
         .body(bytes)
         .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
+/// 后台回源一张卡图（阻塞取数放进专用线程；失败只记一次 debug，不写占位文件）。
+fn spawn_card_art_fetch(
+    stores: &std::sync::Arc<crate::stores::Stores>,
+    art: hm_data::art::url::NormalizedCardArt,
+) {
+    let stores = std::sync::Arc::clone(stores);
+    std::thread::Builder::new()
+        .name("card-art-fetch".to_string())
+        .spawn(move || {
+            let http = stores.http();
+            if stores
+                .with_art(|cache| cache.get(http.as_ref(), &art))
+                .is_none()
+            {
+                tracing::debug!("[card-art] 回源未命中：{}", art.card_id);
+            }
+        })
+        .map(|_| ())
+        .unwrap_or_else(|e| tracing::warn!("[card-art] 起后台线程失败：{e}"));
 }
 
 fn error_response(status: StatusCode) -> Response<Vec<u8>> {

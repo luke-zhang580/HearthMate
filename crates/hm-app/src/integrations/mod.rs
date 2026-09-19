@@ -105,6 +105,7 @@
 
 use hm_core::types::DeckVM;
 
+pub mod host;
 pub mod http_overlay;
 pub mod obs;
 pub mod secrets;

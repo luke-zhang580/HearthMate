@@ -1,6 +1,20 @@
 //! 战绩 / 竞技场 / 备份导出（TS `registerMatchIpc` + `registerArenaIpc` + `registerExportIpc`）。
 //!
-//! 存储层在 hm-data（W1-stores）；本波次落 ACL、校验、文件对话框与返回形状。
+//! 存储层是 [`crate::stores::Stores`]（W2-data 装配）。命令体一律在 `Ctx` 锁**之外**
+//! 调存储（`Ctx` 锁内禁止 IO，见 [`crate::context`] 的锁约定）。
+//!
+//! # 返回形状：不是所有命令都有 `{ok,error}` 信封
+//!
+//! 逐条对照 `mainIpcHandlers.ts`，下面四条**返回裸数据**，加信封会让既有 UI 分支全走错：
+//!
+//! | 通道 | 返回 |
+//! | --- | --- |
+//! | `get-match-summary` | `MatchSummary` 本体 |
+//! | `get-archive-summary` | `{ total, months }` |
+//! | `get-arena-runs` | 轮次数组（倒序） |
+//! | `set-match-note` | 裸 `bool` |
+//! | `set-arena-mode` | 裸三态串 `"ok" \| "unchanged" \| "notfound"` |
+//!
 //! 带文件对话框的几条统一走 `pick_save_file` / `pick_folder`（本模块私有），
 //! 取消一律 [`reply::canceled`]。
 
@@ -9,26 +23,121 @@
 // 从不返回 `Err`——失败一律走 `reply::*` 的 `{ok:false,error}` 形状，与同步命令一致。
 // 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
 #![allow(clippy::result_unit_err)]
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
+
+use hm_data::matches::filter::MatchFilter;
 
 use crate::context::AppContext;
 use crate::guard;
 use crate::ipc::{reply, validate};
 
+/// `parse_match_filter` 的产物 → [`MatchFilter`]（空串 = 不筛）。
+fn filter_of(query: &Value) -> MatchFilter {
+    let pick = |k: &str| {
+        query
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    MatchFilter {
+        game_type: pick("gameType"),
+        my_class: pick("myClass"),
+        result: pick("result"),
+        opp_name: pick("oppName"),
+        format_type: pick("formatType"),
+        month: pick("month"),
+        opp_class: pick("oppClass"),
+        note: pick("note"),
+        coin_play: pick("coinPlay"),
+        duration: pick("duration"),
+    }
+}
+
+/// 主播模式的对手名替换文案（TS `streamerMaskLabels().opponent`）。
+fn mask_label(ctx: &AppContext) -> Option<String> {
+    ctx.with(|c| {
+        crate::integrations::streamer::streamer_should_mask_state(c.settings.flag("streamerMode"))
+            .then(|| c.i18n.t("streamer.opponent", "对手").to_string())
+    })
+}
+
 /* ───────────────────────────── 战绩 ───────────────────────────── */
 
 /// 通道 `get-match-page`：分页 + 游标（R-28）。
+///
+/// `recordKey` 取自**未脱敏**的原始记录（下标对齐）——主播模式只改 `oppName`，
+/// 键必须还是能定位到那条记录的那个，否则「写备注」会落空。
 #[tauri::command]
 pub fn get_match_page(window: Window, ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
     guard!(window, "get-match-page");
     let q = validate::parse_match_page_query(query.as_ref());
-    // W2: hm_data::matches::MatchStore::page（+ 主播模式出口脱敏 visibleMatchRecords）
-    ctx.with(|c| c.matches.page(&q))
+    let include_archived = validate::parse_include_archived(query.as_ref());
+    match_page_payload(
+        &ctx.stores(),
+        &q,
+        include_archived,
+        mask_label(&ctx).as_deref(),
+    )
 }
 
-/// 通道 `get-match-summary`。
+/// `get-match-page` 的业务体（与命令分开，便于用真存储做行为测试）。
+pub(crate) fn match_page_payload(
+    stores: &crate::stores::Stores,
+    q: &Value,
+    include_archived: bool,
+    mask: Option<&str>,
+) -> Value {
+    let filter = filter_of(q);
+    let offset = q["offset"].as_i64().unwrap_or(0);
+    let limit = q["limit"].as_i64().unwrap_or(500);
+    let before = q["before"].as_str().unwrap_or("").to_string();
+    let page = stores.with_matches(|m| {
+        m.page(
+            offset,
+            limit,
+            Some(&filter),
+            (!before.is_empty()).then_some(before.as_str()),
+            include_archived,
+        )
+    });
+    let keys: Vec<String> = page
+        .records
+        .iter()
+        .map(hm_data::matches::record::match_record_key)
+        .collect();
+    let mut visible = page.records.clone();
+    if let Some(label) = mask {
+        crate::integrations::streamer::visible_match_records(&mut visible, true, label);
+    }
+    let rows: Vec<Value> = visible
+        .iter()
+        .zip(keys.iter())
+        .map(|(record, key)| {
+            let mut row = serde_json::to_value(record)
+                .ok()
+                .and_then(|v| match v {
+                    Value::Object(m) => Some(m),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            row.insert("recordKey".to_string(), Value::from(key.clone()));
+            Value::Object(row)
+        })
+        .collect();
+    let mut out = Map::new();
+    out.insert("total".to_string(), json!(page.total));
+    out.insert("records".to_string(), Value::Array(rows));
+    // 不含归档时才下发归档局数：「加载更早」据此判断后面还有没有东西可翻
+    if let Some(n) = page.archived {
+        out.insert("archived".to_string(), json!(n));
+    }
+    Value::Object(out)
+}
+
+/// 通道 `get-match-summary`（**裸 `MatchSummary`**，无信封）。
 #[tauri::command]
 pub fn get_match_summary(
     window: Window,
@@ -36,73 +145,144 @@ pub fn get_match_summary(
     filter: Option<Value>,
 ) -> Value {
     guard!(window, "get-match-summary");
-    let f = validate::parse_match_filter(filter.as_ref());
-    // W2: hm_data::matches::MatchStore::summary
-    ctx.with(|c| c.matches.summary(&f))
+    let f = filter_of(&validate::parse_match_filter(filter.as_ref()));
+    let include_archived = validate::parse_include_archived(filter.as_ref());
+    let summary = ctx
+        .stores()
+        .with_matches(|m| m.summary(Some(&f), include_archived));
+    serde_json::to_value(summary).unwrap_or(Value::Null)
 }
 
-/// 通道 `get-archive-summary`。
+/// 通道 `get-archive-summary`（**裸 `{ total, months }`**）。
 #[tauri::command]
 pub fn get_archive_summary(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-archive-summary");
-    // W2: hm_data::matches::MatchStore::archive_summary
-    ctx.with(|c| c.matches.archive_summary())
+    archive_summary_payload(&ctx.stores())
 }
 
-/// 通道 `set-match-note`。
+/// `get-archive-summary` 的业务体。
+pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> Value {
+    let (total, months) = stores.with_matches(|m| (m.archived_count(), m.archive_months()));
+    json!({
+        "total": total,
+        "months": serde_json::to_value(months).unwrap_or(Value::Null),
+    })
+}
+
+/// 通道 `set-match-note`（**裸 `bool`**）。
 #[tauri::command]
-pub fn set_match_note(
-    window: Window,
-    _ctx: State<'_, AppContext>,
-    payload: Option<Value>,
-) -> Value {
+pub fn set_match_note(window: Window, ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
     guard!(window, "set-match-note");
-    let Some(_p) = validate::parse_match_note_payload(payload.as_ref()) else {
-        return reply::invalid();
+    let Some(p) = validate::parse_match_note_payload(payload.as_ref()) else {
+        return Value::Bool(false);
     };
-    // W2: hm_data::matches::MatchStore::set_note → reply::ok_or_not_found
-    reply::unavailable()
+    let key = p["key"].as_str().unwrap_or("").to_string();
+    let note = p["note"].as_str().unwrap_or("").to_string();
+    let ok = ctx
+        .stores()
+        .with_matches(|m| m.set_note(&key, &note).unwrap_or(false));
+    Value::Bool(ok)
 }
 
 /// 通道 `import-opp-from-match`：把某条战绩里的对手卡组载入追踪器。
 #[tauri::command]
 pub fn import_opp_from_match(
+    app: AppHandle,
     window: Window,
-    _ctx: State<'_, AppContext>,
+    ctx: State<'_, AppContext>,
     key: Option<Value>,
 ) -> Value {
     guard!(window, "import-opp-from-match");
     let key = validate::parse_match_key(key.as_ref());
     if key.is_empty() {
-        return reply::invalid();
+        return reply::not_found();
     }
-    // W2: hm_data::matches 取记录 → hm_core::tracker::import_opponent_deck
-    reply::unavailable()
+    let stores = ctx.stores();
+    let Some(record) = stores.with_matches(|m| {
+        m.list()
+            .into_iter()
+            .find(|r| hm_data::matches::record::match_record_key(r) == key)
+    }) else {
+        return reply::not_found();
+    };
+    let played = record.opp_played.clone().unwrap_or_default();
+    if played.is_empty() {
+        return reply::not_found();
+    }
+    let hero = stores.with_cards(|db| {
+        hm_core::deckstring::hero_dbf_for_class(record.opp_class.as_deref(), |id| {
+            db.get(id).map(|c| c.dbf_id)
+        })
+    });
+    let Some(hero) = hero else {
+        return reply::bad_code();
+    };
+    let cards = stores.with_cards(|db| {
+        hm_core::deckstring::played_to_deck_cards(
+            played.iter().map(|p| (p.card_id.as_str(), p.count)),
+            |id| db.get(id).map(|c| c.dbf_id),
+        )
+    });
+    if cards.is_empty() {
+        return reply::no_deck();
+    }
+    let deck = hm_core::deckstring::DeckDefinition {
+        format: 2,
+        heroes: vec![hero],
+        cards,
+        sideboards: Vec::new(),
+    };
+    let Ok(code) = hm_core::deckstring::encode_deckstring(&deck) else {
+        return reply::bad_code();
+    };
+    // W2-engine: 真 Tracker 的 import_opponent_deck
+    let err = ctx.with(|c| c.tracker.import_opponent_deck(&code));
+    if err.is_none() {
+        crate::app::broadcast(&app);
+    }
+    reply::import_result(err.as_deref())
 }
 
 /* ───────────────────────────── 竞技场 ───────────────────────────── */
 
-/// 通道 `get-arena-runs`。
+/// 通道 `get-arena-runs`（**裸数组**，倒序）。
 #[tauri::command]
-pub fn get_arena_runs(window: Window, _ctx: State<'_, AppContext>) -> Value {
+pub fn get_arena_runs(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-arena-runs");
-    // W2: hm_data::arena::ArenaStore::runs（按 arenaRevision + matchesRevision 记忆化）
-    Value::Array(Vec::new())
+    let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
+    ctx.stores().arena_runs_payload(cloud_enabled)
 }
 
-/// 通道 `set-arena-mode`：手工纠正某轮的普通 / 地下模式。
+/// 通道 `set-arena-mode`（**裸三态串**）：手工纠正某轮的普通 / 地下模式。
 #[tauri::command]
 pub fn set_arena_mode(
+    app: AppHandle,
     window: Window,
-    _ctx: State<'_, AppContext>,
+    ctx: State<'_, AppContext>,
     payload: Option<Value>,
 ) -> Value {
     guard!(window, "set-arena-mode");
-    let Some(_p) = validate::parse_arena_mode_payload(payload.as_ref()) else {
-        return reply::invalid();
+    let Some(p) = validate::parse_arena_mode_payload(payload.as_ref()) else {
+        return Value::from("notfound");
     };
-    // W2: hm_data::arena::ArenaStore::set_run_mode
-    reply::unavailable()
+    let run_id = p["runId"].as_str().unwrap_or("").to_string();
+    let mode = match p["mode"].as_str() {
+        Some("underground") => hm_core::types::ArenaMode::Underground,
+        _ => hm_core::types::ArenaMode::Normal,
+    };
+    let stores = ctx.stores();
+    let result = stores.with_arena(|a| a.set_run_mode(&run_id, mode));
+    let text = match result {
+        hm_data::arena::store::SetRunModeResult::Ok => "ok",
+        hm_data::arena::store::SetRunModeResult::Unchanged => "unchanged",
+        hm_data::arena::store::SetRunModeResult::NotFound => "notfound",
+    };
+    // 只有真的改了才抬版本号并广播（`unchanged` 不抬）
+    if result == hm_data::arena::store::SetRunModeResult::Ok {
+        stores.bump_arena_revision();
+        crate::app::broadcast(&app);
+    }
+    Value::from(text)
 }
 
 /* ─────────────────────────── 文件对话框 ─────────────────────────── */
@@ -145,20 +325,39 @@ pub(crate) async fn pick_folder(app: &AppHandle) -> Option<std::path::PathBuf> {
 pub async fn export_matches_csv(
     app: AppHandle,
     window: Window,
+    ctx: State<'_, AppContext>,
     opts: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "export-matches-csv") {
         return Ok(denied);
     }
-    let _opts = validate::parse_csv_export_opts(opts.as_ref());
+    let parsed = validate::parse_csv_export_opts(opts.as_ref());
+    let include_archived = parsed["includeArchived"] == Value::Bool(true);
+    // filter 省略 = 全量导出（老行为）
+    let filter = parsed.get("filter").map(filter_of);
     let Some(path) =
         pick_save_file(&app, validate::MATCHES_CSV_DEFAULT_NAME, "CSV", &["csv"]).await
     else {
         return Ok(reply::canceled());
     };
-    // W2: hm_data::matches → CSV 文本 → 原子写
-    let _ = path;
-    Ok(reply::unavailable())
+    let stores = ctx.stores();
+    let csv = stores.with_matches(|m| {
+        let rows: Vec<hm_core::types::MatchRecord> = m
+            .all_records(include_archived)
+            .into_iter()
+            .filter(|r| {
+                hm_data::matches::filter::matches_filter(r, filter.as_ref(), Default::default())
+            })
+            .collect();
+        hm_data::matches::csv::matches_to_csv(&rows, Default::default())
+    });
+    match crate::settings::write_atomic(&path, csv.as_bytes()) {
+        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
+        Err(e) => {
+            tracing::warn!("[export] csv 写盘失败：{e}");
+            Ok(reply::write())
+        }
+    }
 }
 
 /// 通道 `export-match-replay`：导出单局回放件。
@@ -166,6 +365,7 @@ pub async fn export_matches_csv(
 pub async fn export_match_replay(
     app: AppHandle,
     window: Window,
+    ctx: State<'_, AppContext>,
     key: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "export-match-replay") {
@@ -173,17 +373,61 @@ pub async fn export_match_replay(
     }
     let key = validate::parse_match_key(key.as_ref());
     if key.is_empty() {
-        return Ok(reply::invalid());
+        return Ok(reply::not_found());
     }
-    let Some(path) = pick_save_file(&app, "hearthmate-replay.json", "JSON", &["json"]).await else {
+    let Some(record) = ctx.stores().with_matches(|m| {
+        m.list()
+            .into_iter()
+            .find(|r| hm_data::matches::record::match_record_key(r) == key)
+    }) else {
+        return Ok(reply::not_found());
+    };
+    let safe: String = key
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(24)
+        .collect();
+    let name = format!(
+        "hearthmate-replay-{}.json",
+        if safe.is_empty() { "match" } else { &safe }
+    );
+    let Some(path) = pick_save_file(&app, &name, "JSON", &["json"]).await else {
         return Ok(reply::canceled());
     };
-    // W2: hm_data::matches 取 WAL 片段 → 回放件
-    let _ = path;
-    Ok(reply::unavailable())
+    let body = json!({
+        "version": 1,
+        "exportedAt": crate::logging::now_ms(),
+        "record": record,
+    });
+    let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".to_string());
+    match crate::settings::write_atomic(&path, text.as_bytes()) {
+        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
+        Err(e) => {
+            tracing::warn!("[export] replay 写盘失败：{e}");
+            Ok(reply::write())
+        }
+    }
+}
+
+/// PNG 的 `IHDR` 宽高（前 8 字节是签名，之后 4 字节长度 + `IHDR` + 8 字节宽高）。
+///
+/// 不引图像解码库：分享图是渲染层用 `canvas.toDataURL('image/png')` 生成的，
+/// 只需要尺寸闸门（`share_image_size_ok`），不需要真解码像素。
+fn png_size(bytes: &[u8]) -> Option<(f64, f64)> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if bytes.len() < 33 || bytes[..8] != SIGNATURE || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    Some((f64::from(w), f64::from(h)))
 }
 
 /// 通道 `save-share-image`：把渲染层画好的分享图落盘。
+///
+/// **已知差异（待真机复验）**：TS 在保存成功后还会把图写进剪贴板
+/// （`clipboard.writeImage`）。Tauri 的剪贴板插件没有写图片的 API，这一步没有移植；
+/// 落盘与错误码口径不变。
 #[tauri::command]
 pub async fn save_share_image(
     app: AppHandle,
@@ -193,59 +437,281 @@ pub async fn save_share_image(
     if let Some(denied) = crate::ipc::deny(window.label(), "save-share-image") {
         return Ok(denied);
     }
-    let Some(_png) = validate::parse_share_image_data_url(data_url.as_ref()) else {
+    let Some(b64) = validate::parse_share_image_data_url(data_url.as_ref()) else {
         return Ok(reply::bad_data());
     };
+    let Some(png) = decode_base64(&b64) else {
+        return Ok(reply::bad_data());
+    };
+    let Some((w, h)) = png_size(&png) else {
+        return Ok(reply::bad_data());
+    };
+    if !validate::share_image_size_ok(w, h) {
+        return Ok(reply::bad_data());
+    }
     let name = validate::share_png_default_name(&crate::logging::iso_ms(crate::logging::now_ms()));
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(reply::canceled());
     };
-    // W2: base64 解码 + 尺寸校验（share_image_size_ok）+ 原子写
-    let _ = path;
-    Ok(reply::unavailable())
+    match crate::settings::write_atomic(&path, &png) {
+        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
+        Err(e) => {
+            tracing::warn!("[share] 保存失败：{e}");
+            // TS 这一条的兜底码是 'error' 而不是 'write'
+            Ok(reply::err("error"))
+        }
+    }
+}
+
+/// 标准 base64 解码（分享图 dataURL 的正文；非法字符一律判失败）。
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut lookup = [255u8; 256];
+    for (i, b) in TABLE.iter().enumerate() {
+        lookup[*b as usize] = u8::try_from(i).ok()?;
+    }
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    for b in text.bytes() {
+        if b == b'=' {
+            break;
+        }
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        let v = lookup[b as usize];
+        if v == 255 {
+            return None;
+        }
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(u8::try_from((acc >> bits) & 0xff).ok()?);
+        }
+    }
+    Some(out)
 }
 
 /// 通道 `backup-data`：把 userData 打成一份备份。
+///
+/// 顺序是硬要求：先冲刷（设置合并写 / 竞技场防抖 / 品质 / 重试队列），再复制；
+/// 复制走暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，全部就绪后 `rename` 原子发布。
 #[tauri::command]
-pub async fn backup_data(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn backup_data(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "backup-data") {
         return Ok(denied);
     }
-    let Some(dir) = pick_folder(&app).await else {
-        return Ok(reply::canceled());
+    let Some(parent) = pick_folder(&app).await else {
+        return Ok(json!({ "ok": false, "copied": [], "error": "cancel" }));
     };
-    // W2: settings.flush() + hm_data 各 store 的检查点 → 复制到 dir
-    let _ = dir;
-    Ok(reply::unavailable())
+    let stores = ctx.stores();
+    ctx.with(|c| c.settings.flush());
+    stores.cancel_arena_contains();
+    stores.flush_dirty();
+    let user_data = ctx.paths().user_data.clone();
+    let version = ctx.app_version().to_string();
+    let out =
+        tauri::async_runtime::spawn_blocking(move || run_backup(&parent, &user_data, &version))
+            .await
+            .unwrap_or_else(|_| json!({ "ok": false, "copied": [], "error": "write" }));
+    Ok(out)
+}
+
+fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &str) -> Value {
+    use hm_data::fs::backup as bk;
+    let now = crate::logging::now_ms();
+    let iso = crate::logging::iso_ms(now);
+    let staging = bk::backup_staging_dir(parent, std::process::id(), now);
+    let final_dir = bk::backup_dest_dir(parent, &bk::backup_dir_stamp(&iso));
+    let cleanup = |dir: &std::path::Path| {
+        let _ = std::fs::remove_dir_all(dir);
+    };
+    if std::fs::create_dir(&staging).is_err() {
+        return json!({ "ok": false, "copied": [], "error": "write" });
+    }
+    let mut copied: Vec<String> = Vec::new();
+    match bk::backup_copy_user_data_files(&bk::BACKUP_USER_DATA_FILES, user_data, &staging) {
+        Ok(names) => copied.extend(names),
+        Err(e) => {
+            tracing::warn!("[backup] 复制失败：{e}");
+            cleanup(&staging);
+            return json!({ "ok": false, "copied": [], "error": "write" });
+        }
+    }
+    for tree in bk::BACKUP_USER_DATA_TREES {
+        match bk::backup_copy_user_data_tree(tree, user_data, &staging) {
+            Ok(names) => copied.extend(names),
+            Err(e) => {
+                tracing::warn!("[backup] 复制目录树失败：{e}");
+                cleanup(&staging);
+                return json!({ "ok": false, "copied": [], "error": "write" });
+            }
+        }
+    }
+    let entries: Vec<bk::BackupManifestEntry> = copied
+        .iter()
+        .filter_map(|name| {
+            let bytes = std::fs::read(staging.join(name)).ok()?;
+            Some(bk::BackupManifestEntry {
+                name: name.clone(),
+                bytes: bytes.len() as u64,
+                sha256: sha256_hex(&bytes),
+            })
+        })
+        .collect();
+    let Ok(manifest) = bk::backup_manifest_json(version, &iso, &copied, Some(&entries)) else {
+        cleanup(&staging);
+        return json!({ "ok": false, "copied": [], "error": "write" });
+    };
+    if crate::settings::write_atomic(&staging.join("manifest.json"), manifest.as_bytes()).is_err()
+        || std::fs::rename(&staging, &final_dir).is_err()
+    {
+        cleanup(&staging);
+        return json!({ "ok": false, "copied": [], "error": "write" });
+    }
+    json!({ "ok": true, "copied": copied, "path": final_dir.to_string_lossy() })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
 }
 
 /// 通道 `restore-data`：从备份目录回填 userData，随后要求重启（M8）。
+///
+/// 回填**不改内存 store**：盘上的文件换了，内存里那份还是旧的，必须重启。
 #[tauri::command]
-pub async fn restore_data(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn restore_data(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "restore-data") {
         return Ok(denied);
     }
     let Some(dir) = pick_folder(&app).await else {
         return Ok(reply::canceled());
     };
-    // W2: 校验备份目录 → 回填 → 提示重启
-    let _ = dir;
-    Ok(reply::unavailable())
+    let (title, message, confirm, cancel) = ctx.with(|c| {
+        (
+            c.i18n.t("dialog.restore.title", "恢复备份").to_string(),
+            c.i18n
+                .t(
+                    "dialog.restore.message",
+                    "这会用备份覆盖当前数据，且需要重启应用。",
+                )
+                .to_string(),
+            c.i18n.t("dialog.restore.confirm", "覆盖并恢复").to_string(),
+            c.i18n.t("dialog.restore.cancel", "取消").to_string(),
+        )
+    });
+    if !confirm_dialog(&app, &title, &message, &confirm, &cancel).await {
+        return Ok(reply::canceled());
+    }
+    let user_data = ctx.paths().user_data.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        match hm_data::fs::backup::restore_user_data_files(
+            &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
+            &dir,
+            &user_data,
+        ) {
+            Ok(names) if names.is_empty() => json!({ "ok": false, "error": "empty" }),
+            Ok(names) => {
+                tracing::warn!("[restore] 已从备份恢复 {} 个文件", names.len());
+                json!({ "ok": true, "restored": names })
+            }
+            Err(e) => {
+                tracing::warn!("[restore] 失败：{e}");
+                json!({ "ok": false, "error": "write" })
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false, "error": "write" }));
+    Ok(out)
+}
+
+/// 主进程二次确认框；点第一个按钮（index 0）才算确认。
+async fn confirm_dialog(
+    app: &AppHandle,
+    title: &str,
+    message: &str,
+    confirm: &str,
+    cancel: &str,
+) -> bool {
+    use tauri_plugin_dialog::MessageDialogButtons;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .message(message)
+        .title(title)
+        .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            confirm.to_string(),
+            cancel.to_string(),
+        ))
+        .show(move |ok| {
+            let _ = tx.send(ok);
+        });
+    rx.await.unwrap_or(false)
 }
 
 /// 通道 `clear-matches`：清除全部战绩（先备份后清空，M-01 / Q1a）。
 #[tauri::command]
-pub async fn clear_matches(window: Window, _ctx: State<'_, AppContext>) -> Result<Value, ()> {
+pub async fn clear_matches(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "clear-matches") {
         return Ok(denied);
     }
-    // W2: 主进程二次确认对话框 → hm_data::matches::MatchStore::clear_all（先备份）
-    Ok(reply::unavailable())
+    let (title, message, confirm, cancel) = ctx.with(|c| {
+        (
+            c.i18n
+                .t("dialog.clearMatches.title", "清除战绩")
+                .to_string(),
+            c.i18n
+                .t(
+                    "dialog.clearMatches.message",
+                    "这会清空全部对局记录（清除前会自动备份一份）。",
+                )
+                .to_string(),
+            c.i18n
+                .t("dialog.clearMatches.confirm", "清除全部战绩")
+                .to_string(),
+            c.i18n.t("dialog.clearMatches.cancel", "取消").to_string(),
+        )
+    });
+    if !confirm_dialog(&app, &title, &message, &confirm, &cancel).await {
+        return Ok(
+            serde_json::to_value(hm_data::matches::clear::ClearMatchesResult::canceled())
+                .unwrap_or(Value::Null),
+        );
+    }
+    let stores = ctx.stores();
+    let handle = app.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || stores.clear_matches())
+        .await
+        .unwrap_or_else(|_| {
+            let mut fail = hm_data::matches::clear::ClearMatchesResult::canceled();
+            fail.error = Some(hm_data::matches::clear::ClearMatchesError::Write);
+            fail
+        });
+    if out.ok {
+        crate::app::broadcast(&handle);
+    }
+    Ok(serde_json::to_value(out).unwrap_or(Value::Null))
 }
 
 /// 通道 `export-diagnostics`：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹（M1）。
-///
-/// 这一条**不是** W2 占位：素材全在 hm-app 自己手里。
 #[tauri::command]
 pub async fn export_diagnostics(app: AppHandle, window: Window) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "export-diagnostics") {
@@ -255,4 +721,267 @@ pub async fn export_diagnostics(app: AppHandle, window: Window) -> Result<Value,
         return Ok(reply::canceled());
     };
     Ok(crate::diagnostics::export(&app, &dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        archive_summary_payload, decode_base64, filter_of, match_page_payload, png_size, run_backup,
+    };
+    use crate::ipc::validate;
+    use crate::stores::{test_stores, Stores};
+    use serde_json::json;
+
+    fn record(ts: i64, result: &str, opp: &str) -> serde_json::Value {
+        json!({
+            "ts": ts,
+            "result": result,
+            "gameType": "GT_RANKED",
+            "myClass": "MAGE",
+            "oppClass": "DRUID",
+            "oppName": opp,
+            "formatType": "FT_STANDARD",
+            "sourceKey": format!("test:{ts}"),
+        })
+    }
+
+    fn seeded(dir: &std::path::Path) -> std::sync::Arc<Stores> {
+        let s = test_stores(dir);
+        assert!(
+            s.on_match(&record(1_700_000_000_000, "WON", "Alice#1"), false)
+                .appended
+        );
+        assert!(
+            s.on_match(&record(1_700_000_060_000, "LOST", "Bob#2"), false)
+                .appended
+        );
+        s
+    }
+
+    /// 分页形状：`{ total, records[recordKey], archived }`；`archived` 只在不含归档时出现。
+    #[test]
+    fn match_page_shape_matches_ts() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let q = validate::parse_match_page_query(None);
+        let page = match_page_payload(&s, &q, false, None);
+        assert_eq!(page["total"], json!(2));
+        let rows = page["records"].as_array().expect("records");
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0]["recordKey"].as_str().is_some_and(|k| !k.is_empty()));
+        assert!(page.get("archived").is_some(), "不含归档时必须给归档局数");
+
+        let all = match_page_payload(
+            &s,
+            &validate::parse_match_page_query(Some(&json!({ "includeArchived": true }))),
+            true,
+            None,
+        );
+        assert!(all.get("archived").is_none(), "含归档时不下发 archived");
+    }
+
+    /// 主播模式只改 `oppName`，`recordKey` 仍取自未脱敏记录。
+    #[test]
+    fn match_page_masking_keeps_record_key() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let q = validate::parse_match_page_query(None);
+        let plain = match_page_payload(&s, &q, false, None);
+        let masked = match_page_payload(&s, &q, false, Some("对手"));
+        let plain_rows = plain["records"].as_array().expect("records");
+        let masked_rows = masked["records"].as_array().expect("records");
+        assert_eq!(masked_rows[0]["oppName"], json!("对手"));
+        assert_ne!(plain_rows[0]["oppName"], json!("对手"));
+        assert_eq!(masked_rows[0]["recordKey"], plain_rows[0]["recordKey"]);
+    }
+
+    /// 筛选逐字段接进 `MatchFilter`；空串 = 不筛。
+    #[test]
+    fn filter_maps_every_field() {
+        let q = validate::parse_match_filter(Some(&json!({
+            "gameType": "GT_RANKED",
+            "result": "WON",
+            "oppName": " Alice ",
+            "coinPlay": "coin",
+            "duration": "short",
+            "month": "2026-09",
+        })));
+        let f = filter_of(&q);
+        assert_eq!(f.game_type.as_deref(), Some("GT_RANKED"));
+        assert_eq!(f.result.as_deref(), Some("WON"));
+        assert_eq!(f.opp_name.as_deref(), Some("Alice"));
+        assert_eq!(f.coin_play.as_deref(), Some("coin"));
+        assert_eq!(f.duration.as_deref(), Some("short"));
+        assert_eq!(f.month.as_deref(), Some("2026-09"));
+        assert!(filter_of(&validate::parse_match_filter(None)).is_empty());
+    }
+
+    /// 筛选真的作用到分页上。
+    #[test]
+    fn match_page_applies_filter() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let q = validate::parse_match_page_query(Some(&json!({ "result": "WON" })));
+        let page = match_page_payload(&s, &q, false, None);
+        assert_eq!(page["total"], json!(1));
+    }
+
+    #[test]
+    fn archive_summary_is_bare_total_and_months() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let out = archive_summary_payload(&s);
+        assert_eq!(out["total"], json!(0));
+        assert!(out["months"].is_object());
+        assert!(out.get("ok").is_none(), "这一条没有 ok 信封");
+    }
+
+    /// 备注写入与查不到的区别（裸 bool）。
+    #[test]
+    fn set_note_returns_bare_bool_semantics() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let key = s.with_matches(|m| hm_data::matches::record::match_record_key(&m.list()[0]));
+        assert!(s.with_matches(|m| m.set_note(&key, "笔记").unwrap_or(false)));
+        assert!(!s.with_matches(|m| m.set_note("no-such-key", "x").unwrap_or(false)));
+        let q = validate::parse_match_page_query(None);
+        let page = match_page_payload(&s, &q, false, None);
+        assert_eq!(page["records"][0]["note"], json!("笔记"));
+    }
+
+    /// CSV 导出走全量（不脱敏），且带 BOM。
+    #[test]
+    fn csv_export_includes_every_record() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let csv = s.with_matches(|m| {
+            let rows = m.all_records(false);
+            hm_data::matches::csv::matches_to_csv(&rows, Default::default())
+        });
+        assert!(csv.starts_with('\u{feff}'), "TS 侧写 BOM");
+        assert!(csv.contains("Alice#1"), "导出不做主播模式脱敏");
+        assert_eq!(csv.lines().count(), 3, "表头 + 两条");
+    }
+
+    /// 清除战绩：先备份、后清空，journal 不残留，版本号抬起。
+    #[test]
+    fn clear_matches_backs_up_then_clears() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let before = s.matches_revision();
+        let out = s.clear_matches();
+        assert!(out.ok, "应当成功：{out:?}");
+        assert_eq!(out.cleared, 2);
+        assert!(out.backup_path.is_some(), "清除前必须留一份备份");
+        assert_eq!(s.with_matches(|m| m.len()), 0);
+        assert!(s.matches_revision() > before);
+        assert!(
+            !dir.path().join("matches.clear-journal.json").exists(),
+            "事务日志成功后必须删掉，否则下次启动会回滚"
+        );
+    }
+
+    #[test]
+    fn png_size_reads_ihdr_and_rejects_garbage() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&800u32.to_be_bytes());
+        png.extend_from_slice(&600u32.to_be_bytes());
+        png.extend_from_slice(&[0u8; 9]);
+        assert_eq!(png_size(&png), Some((800.0, 600.0)));
+        assert_eq!(png_size(b"not a png at all, really not one here"), None);
+    }
+
+    #[test]
+    fn base64_roundtrip_and_reject() {
+        assert_eq!(decode_base64("aGVsbG8=").as_deref(), Some(&b"hello"[..]));
+        assert!(decode_base64("!!!!").is_none());
+    }
+
+    /// 备份：白名单文件进包 + manifest 带逐文件摘要，且是原子发布（暂存目录不留）。
+    #[test]
+    fn backup_writes_manifest_and_publishes_atomically() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        s.shutdown();
+        let out_dir = tempfile::tempdir().expect("目标目录");
+        let out = run_backup(out_dir.path(), dir.path(), "9.9.9");
+        assert_eq!(out["ok"], json!(true), "备份应当成功：{out}");
+        let copied: Vec<&str> = out["copied"]
+            .as_array()
+            .expect("copied")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        // 两条战绩还没触发快照压缩，盘上只有 WAL——备份必须把它带上，
+        // 否则「备份后恢复」会丢掉尚未进快照的那几局。
+        assert!(
+            copied.contains(&"matches.json.wal") || copied.contains(&"matches.json"),
+            "战绩文件必须进备份包：{copied:?}"
+        );
+        // 只搬白名单：目录里别的文件（如 cards/ 缓存）一律不进包
+        for name in &copied {
+            assert!(
+                hm_data::fs::backup::BACKUP_USER_DATA_FILES.contains(name)
+                    || name.starts_with("skins/"),
+                "{name} 不在备份白名单里"
+            );
+        }
+        let dest = std::path::PathBuf::from(out["path"].as_str().expect("path"));
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dest.join("manifest.json")).expect("manifest"),
+        )
+        .expect("manifest json");
+        assert_eq!(manifest["format"], json!(2));
+        assert_eq!(manifest["version"], json!("9.9.9"));
+        assert!(manifest["entries"]
+            .as_array()
+            .is_some_and(|e| !e.is_empty()));
+        // 暂存目录不得残留
+        let leftovers: Vec<String> = std::fs::read_dir(out_dir.path())
+            .expect("readdir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(".hearthmate-backup-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "暂存目录应当已 rename 走：{leftovers:?}"
+        );
+    }
+
+    /// 恢复：只搬白名单，空目录回 `empty`。
+    #[test]
+    fn restore_copies_whitelisted_files_only() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        s.shutdown();
+        let backup = tempfile::tempdir().expect("备份目录");
+        let out = run_backup(backup.path(), dir.path(), "9.9.9");
+        let src = std::path::PathBuf::from(out["path"].as_str().expect("path"));
+        std::fs::write(src.join("not-in-whitelist.json"), "{}").expect("写干扰文件");
+        let target = tempfile::tempdir().expect("恢复目标");
+        let restored = hm_data::fs::backup::restore_user_data_files(
+            &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
+            &src,
+            target.path(),
+        )
+        .expect("恢复");
+        assert!(
+            restored
+                .iter()
+                .any(|n| n == "matches.json.wal" || n == "matches.json"),
+            "战绩文件必须被搬回：{restored:?}"
+        );
+        assert!(!target.path().join("not-in-whitelist.json").exists());
+        let empty = tempfile::tempdir().expect("空备份");
+        let none = hm_data::fs::backup::restore_user_data_files(
+            &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
+            empty.path(),
+            target.path(),
+        )
+        .expect("空目录");
+        assert!(none.is_empty(), "空备份目录 → error:'empty'");
+    }
 }
