@@ -26,33 +26,36 @@
 //! | `trayIcon.ts` | [`tray`] | 自绘图标（RGBA，不必编码 PNG） |
 //! | `smokeArgs.ts` | [`smoke`] | `--smoke` 自检 |
 //! | `cardArtCache.ts`（协议侧） | [`card_art`] | `card-art:` 自定义协议接线 |
+//! | `mainBoot/{bootStores,bootStats,bootArena}.ts` + `mainCloud.ts` | [`stores`] | **W2-data** 数据层装配与编排 |
 //! | `obs.ts` / `twitchBot.ts` / `httpOverlay.ts` | [`integrations`] | **W1-integrations 填充** |
 //!
 //! # W2 占位点清单
 //!
-//! hm-core / hm-data 在本波次并行开发。所有接缝用 [`context::TrackerLike`] /
-//! [`context::DeckLibLike`] / [`context::MatchStoreLike`] 画出来，其余逐处带 `// W2:` 注释
-//! （`rg "// W2:" crates/hm-app` 可一次列全）。波次 2 换真实现时，**命令体一行不用改**。
+//! hm-core 的对局追踪器（**W2-engine**）仍在并行开发，接缝是 [`context::TrackerLike`]；
+//! 其余逐处带 `// W2-engine:` 注释（`rg "// W2-engine:" crates/hm-app` 可一次列全）。
 //!
-//! | 位置 | 换成什么 |
+//! **W2-data 已接通**：数据层住在 [`stores::Stores`]（挂在 `AppContext` 的锁外），
+//! `DeckLibLike` / `MatchStoreLike` 两个占位 trait 已删除。
+//!
+//! | 位置 | 状态 |
 //! | --- | --- |
-//! | [`context::StubTracker`] | `hm_core::tracker::Tracker`（对局态、场景、导入卡组、奥秘开关） |
-//! | [`context::StubDeckLib`] | `hm_data::decklib::DeckLibrary` |
-//! | [`context::StubMatchStore`] | `hm_data::matches::MatchStore` + `hm_data::arena::ArenaStore` |
-//! | [`ipc::deck`] 的七条 | 卡组码编解码（`hm_core::deckstring`）、卡组分析、卡组库 CRUD |
-//! | [`ipc::cards`] 的六条 | `hm_data::cards::CardsDb`（刷新 / 详情 / 搜索 / 英雄 dbf / 卡组统计） |
-//! | [`ipc::data`] 的十条 | 战绩分页 / 汇总 / 备注、竞技场轮次、CSV / 备份 / 恢复 / 清除 / 分享图 / 回放 |
-//! | [`ipc::shell`] 的皮肤四条 | 底图复制到 `userData/skins/current`、`validateSkin` 语义校验 |
-//! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | **W1-integrations** 的 `axum` 服务 |
-//! | [`ipc::core::SideEffect`] 的 `SyncObs` / `SyncTwitch` / `SyncHttpOverlay` | **W1-integrations** |
-//! | [`ipc::core::SideEffect`] 的 `ApplyProxy` / `SyncCloudStats` / `SyncMetaDemoMode` | `hm_data::net` / `hm_data::cloud` / `hm_data::meta` |
-//! | [`card_art::handle`] | `hm_data::art::CardArtCache::read` |
-//! | [`update::UnavailableFetcher`] | `hm_data::net::fetch_json_limited`（受限 fetch） |
-//! | [`watcher::TailState::read_new`] | `hm_core::log::tail::read_chunk`（**W1-parser**） |
-//! | [`app::build_state_map`] 的对局态 | `hm_core::tracker` 装配出的真实 `AppState` |
-//! | [`app::maybe_flash_turn`] 的 `my_turn` | 同上 |
-//! | [`overlay::overlay_should_show`] 的 `arena_drafting` | `hm_data` 的竞技场三选一候选 |
-//! | [`memory`] 的内存读取那一半 | `hm_memory::Reader` → `hm_core::tracker` |
+//! | [`context::StubTracker`] | **W2-engine**：换 `hm_core::tracker::Tracker` |
+//! | [`ipc::deck`] 的七条（卡组库五条除外） | **W2-engine**：卡组码编解码 / 卡组分析 |
+//! | [`ipc::deck`] 的卡组库五条 | ✅ `hm_data::decklib::DeckLibrary` |
+//! | [`ipc::cards`] 的六条 | ✅ `hm_data::cards::CardsDb`（刷新 / 详情 / 搜索 / 英雄 dbf / 卡组统计） |
+//! | [`ipc::data`] 的十三条 | ✅ 战绩分页 / 汇总 / 备注、竞技场轮次、CSV / 备份 / 恢复 / 清除 / 分享图 / 回放 |
+//! | [`ipc::shell`] 的皮肤两条 | ✅ 底图复制到 `userData/skins/current` 并回 `file://` |
+//! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | ✅ [`integrations::host`] |
+//! | [`ipc::core::SideEffect`] 的 `SyncObs` / `SyncTwitch` / `SyncHttpOverlay` | ✅ [`integrations::host::sync`] |
+//! | [`ipc::core::SideEffect`] 的 `ApplyProxy` / `SyncCloudStats` / `SyncMetaDemoMode` | ✅ [`stores`] |
+//! | [`card_art::handle`] | ✅ 磁盘命中即字节，未命中排后台回源并回 404 |
+//! | [`update::UnavailableFetcher`] | ✅ [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
+//! | [`watcher::TailState::read_new`] | **W2-engine**：`hm_core::log::tail::read_chunk` |
+//! | [`app::build_state_map`] 的对局态 | **W2-engine**：`hm_core::tracker` 装配出的真实 `AppState` |
+//! | [`app::build_state_map`] 的数据面 | ✅ [`app::DataPlane`]（cardsDb / cloud / metaStats 三片 / 两个 revision / hs 的竞技场与落库队列字段） |
+//! | [`app::maybe_flash_turn`] 的 `my_turn` | **W2-engine** |
+//! | [`overlay::overlay_should_show`] 的 `arena_drafting` | **W2-engine**（候选来自 [`stores::Stores::with_arena`]） |
+//! | [`memory`] 的内存读取那一半 | **W2-engine**：`hm_memory::Reader` → `hm_core::tracker` |
 //!
 //! # 平台与「待真机复验」清单
 //!
@@ -99,6 +102,9 @@ pub mod policy;
 pub mod settings;
 pub mod smoke;
 pub mod state;
+/// 数据层装配与编排（**W2-data**）：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
+/// 以及给 W2-engine 的落库链与竞技场事件入口。本体在 `src/stores.rs`。
+pub mod stores;
 pub mod tray;
 pub mod update;
 pub mod watcher;
