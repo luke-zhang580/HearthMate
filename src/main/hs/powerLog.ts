@@ -226,6 +226,11 @@ export const PARSE_ERROR_ALERT_THRESHOLD = 10;
 const ENTITY_SOFT_CAP = 3000;
 /** 终态实体至少跨过这么多个回合才回收（亡语 / CREATOR 引用多在死亡当回合内完成） */
 const ENTITY_RECYCLE_TURN_GRACE = 2;
+/**
+ * 回收前固化的创建者 cardId（L8）。不是炉石真实标签：实体表回收时写进快照，
+ * 之后 CREATOR 指向的实体已不在表里也能答出「由 X 生成」。
+ */
+const CREATOR_CARDID_TAG = 'HM_CREATOR_CARDID';
 /** 终态区：进入后实体不再回到对局（SETASIDE 不算，战棋阵容缓存会取回） */
 const TERMINAL_ZONES = new Set(['GRAVEYARD', 'REMOVEDFROMGAME']);
 /** 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 BLOCK_END */
@@ -334,13 +339,14 @@ export class PowerLogParser {
   /**
    * PLAY 块内打出者 HAND→PLAY：等 BLOCK_END 再发，避免 ZONE 行先于 DORMANT
    * 的独立 TAG_CHANGE 把起始休眠当成普通打出。
+   * 栈而非单槽（L10）：嵌套 PLAY 块时另一实体的挂起不得把前一条静默冲掉。
    */
-  private pendingPlayZone: {
+  private pendingPlayZones: {
     entityId: number;
     from: string;
     to: string;
     fromController?: number;
-  } | null = null;
+  }[] = [];
   /** 定义块内推迟发出的控制权变化（若同块还有 zone 变化则并入 zone 事件） */
   private pendingCtrl: { from: number; to: number } | null = null;
   /** 定义块内出现过的战斗标签；收尾时按最终身份/区域仅发一次 */
@@ -601,9 +607,22 @@ export class PowerLogParser {
     for (const line of pending.lines) this.handlePower(line, pending.logTime);
   }
 
+  /**
+   * 玩家引用 → playerId。名字匹配必须精确（L6）：子串匹配会把 `Bob#1` 的发现事件
+   * 归给 `Bob#12`。先按完整 BattleTag 全等，引用不带 `#` 时再按去掉 `#id` 的全名全等。
+   */
   private resolvePlayerRef(ref: string): number {
-    const byName = [...this.players.values()].find((p) => p.name && ref.includes(p.name));
-    if (byName) return byName.playerId;
+    const name = ref.trim();
+    if (name) {
+      for (const p of this.players.values()) {
+        if (p.name === name) return p.playerId;
+      }
+      if (!name.includes('#')) {
+        for (const p of this.players.values()) {
+          if (p.name && p.name.slice(0, p.name.lastIndexOf('#')) === name) return p.playerId;
+        }
+      }
+    }
     const idM = /\bplayer=(\d+)/i.exec(ref) || /\bid=(\d+)/.exec(ref);
     if (idM) {
       const eid = parseInt(idM[1], 10);
@@ -1031,8 +1050,9 @@ export class PowerLogParser {
       if (b.targetEntityId) referenced.add(b.targetEntityId);
     }
     if (this.pendingDefId != null) referenced.add(this.pendingDefId);
-    if (this.pendingPlayZone) referenced.add(this.pendingPlayZone.entityId);
+    for (const pending of this.pendingPlayZones) referenced.add(pending.entityId);
     for (const p of this.players.values()) referenced.add(p.entityId);
+    const doomed: number[] = [];
     for (const [id, since] of this.terminalSince) {
       if (this.lastTurn - since < ENTITY_RECYCLE_TURN_GRACE) continue;
       if (referenced.has(id) || this.heroWanted.has(id) || id === this.gameEntityId) continue;
@@ -1041,9 +1061,37 @@ export class PowerLogParser {
         this.terminalSince.delete(id);
         continue;
       }
+      doomed.push(id);
+    }
+    if (!doomed.length) return;
+    this.freezeCreatorCardIds(new Set(doomed));
+    for (const id of doomed) {
       this.entities.delete(id);
       this.terminalSince.delete(id);
     }
+  }
+
+  /**
+   * 回收前把 CREATOR→cardId 固化进引用方的实体快照（L8）。CREATOR 存的是创建者实体 id，
+   * 创建者被回收后按 id 查 cardId 只能得 undefined，衍生牌就此丢掉「由 X 生成」。
+   */
+  private freezeCreatorCardIds(doomed: ReadonlySet<number>): void {
+    for (const e of this.entities.values()) {
+      if (e.tags.has(CREATOR_CARDID_TAG)) continue;
+      const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
+      if (!creatorEid || !doomed.has(creatorEid)) continue;
+      const cardId = this.entities.get(creatorEid)?.cardId;
+      if (cardId) e.tags.set(CREATOR_CARDID_TAG, cardId);
+    }
+  }
+
+  /** 创建者的 cardId：优先回收前固化下来的快照，其次按实体 id 现查（L8） */
+  private creatorCardIdOf(e: HsEntity): string | undefined {
+    const frozen = e.tags.get(CREATOR_CARDID_TAG);
+    if (frozen) return frozen;
+    const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
+    if (!creatorEid) return undefined;
+    return this.entities.get(creatorEid)?.cardId || undefined;
   }
 
   private bumpCount(zone: string, controller: number, delta: number): void {
@@ -1109,17 +1157,19 @@ export class PowerLogParser {
               this.pendingZone.to = value;
             }
           } else {
-            if (this.pendingPlayZone?.entityId === e.id) this.flushPendingPlayZone();
+            this.flushPendingPlayZoneFor(e.id);
             const playActor = this.playStack.some(
               (b) => b.blockType === 'PLAY' && b.entityId === e.id,
             );
             if (playActor && value === 'PLAY' && fromZone !== 'PLAY') {
-              this.pendingPlayZone = {
+              // 深度上限与 playStack 同源：损坏日志漏 BLOCK_END 时丢最老的挂起
+              if (this.pendingPlayZones.length >= MAX_PLAY_STACK) this.pendingPlayZones.shift();
+              this.pendingPlayZones.push({
                 entityId: e.id,
                 from: fromZone,
                 to: value,
                 fromController: parseInt(e.tags.get('CONTROLLER') ?? '0', 10) || undefined,
-              };
+              });
             } else {
               this.emitZoneChange(e, fromZone, value);
               if (value === 'PLAY') this.emitCachedConstructedPlayCombat(e);
@@ -1133,10 +1183,7 @@ export class PowerLogParser {
         // 创建者标签在实体入区之后才补到（如对手手牌的衍生牌）：
         // 定义块内的由 zone/reveal 事件自带，这里只处理块外的独立 TAG_CHANGE
         if (silentZone || this.pendingDefId === e.id || old === value) break;
-        const creatorCardId =
-          tag === 'CREATOR'
-            ? this.entities.get(parseInt(value, 10))?.cardId || undefined
-            : undefined;
+        const creatorCardId = tag === 'CREATOR' ? this.creatorCardIdOf(e) : undefined;
         const creatorDbfId = tag === 'CREATOR_DBID' ? parseInt(value, 10) || undefined : undefined;
         if (creatorCardId || creatorDbfId) {
           this.dispatch({
@@ -1604,10 +1651,22 @@ export class PowerLogParser {
     return this.playerIdOfEntity(e.id) > 0;
   }
 
+  /** BLOCK_END：发出最近一条挂起的打出区移动（LIFO，与嵌套 PLAY 块的结束顺序一致） */
   private flushPendingPlayZone(): void {
-    const pending = this.pendingPlayZone;
+    this.emitPendingPlayZone(this.pendingPlayZones.pop());
+  }
+
+  /** 同一实体再次移区前先把它自己的挂起发掉，不动栈里别人的（L10） */
+  private flushPendingPlayZoneFor(entityId: number): void {
+    const at = this.pendingPlayZones.findIndex((item) => item.entityId === entityId);
+    if (at < 0) return;
+    this.emitPendingPlayZone(this.pendingPlayZones.splice(at, 1)[0]);
+  }
+
+  private emitPendingPlayZone(
+    pending: { entityId: number; from: string; to: string; fromController?: number } | undefined,
+  ): void {
     if (!pending) return;
-    this.pendingPlayZone = null;
     const e = this.entities.get(pending.entityId);
     if (!e) return;
     this.emitZoneChange(e, pending.from, pending.to, pending.fromController);
@@ -1693,7 +1752,6 @@ export class PowerLogParser {
       // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有"我"的手牌会被揭示。
       // 观战时被揭示的是"被观战者"，故弱启发解析的 local 不可用于战绩（localViaNames=false）
       this.noteSetupReveal(controller, zone);
-      const creatorEid = parseInt(e.tags.get('CREATOR') ?? '0', 10);
       this.dispatch({
         type: 'reveal',
         entityId: e.id,
@@ -1703,7 +1761,7 @@ export class PowerLogParser {
         premium: parseInt(e.tags.get('PREMIUM') ?? '0', 10) || 0,
         ...(identityChanged ? { identityChanged: true as const } : {}),
         creatorDbfId: parseInt(e.tags.get('CREATOR_DBID') ?? '0', 10) || undefined,
-        creatorCardId: creatorEid ? this.entities.get(creatorEid)?.cardId || undefined : undefined,
+        creatorCardId: this.creatorCardIdOf(e),
       });
     }
     // 英雄实体揭示
@@ -1735,15 +1793,7 @@ export class PowerLogParser {
     const controller = parseInt(e.tags.get('CONTROLLER') ?? '0', 10);
     const beingPlayed = this.playStack.some((b) => b.blockType === 'PLAY' && b.entityId === e.id);
     // CREATOR 标签值为创建者实体 id；解析其 cardId。CREATOR_DBID 直接透传 dbfId
-    let creatorCardId: string | undefined;
-    const creatorRaw = e.tags.get('CREATOR');
-    if (creatorRaw) {
-      const creatorEid = parseInt(creatorRaw, 10);
-      if (creatorEid) {
-        const creator = this.entities.get(creatorEid);
-        if (creator?.cardId) creatorCardId = creator.cardId;
-      }
-    }
+    const creatorCardId = this.creatorCardIdOf(e);
     const creatorDbfId = parseInt(e.tags.get('CREATOR_DBID') ?? '0', 10) || undefined;
     // 触发揭示 vs 被摧毁：离开 SECRET 区且处于该奥秘自己的 TRIGGER 块内才算触发
     // （照明弹/秘法吞噬者的摧毁走 POWER 块，不应作废其他奥秘的排除）
@@ -1948,7 +1998,7 @@ export class PowerLogParser {
     this.pendingRevealed = false;
     this.pendingIdentityChanged = false;
     this.pendingZone = null;
-    this.pendingPlayZone = null;
+    this.pendingPlayZones = [];
     this.pendingCtrl = null;
     this.pendingCombatTags.clear();
     this.pendingCountDirty = false;

@@ -248,8 +248,17 @@ export class Tracker
     this.loading.onChange = (s) => {
       const prev = this.scene;
       this.scene = s;
-      // 对局结束离开战斗场景：清空上一局的残留状态
-      if (prev === 'GAMEPLAY' && s !== 'GAMEPLAY') this.clearAfterGame('gameEnded');
+      // 对局结束离开战斗场景：清空上一局的残留状态。
+      // 但对局尚未结束就离场 = 断线 / 重连界面（L11）：先把模型存成重连快照，
+      // 清场时也不得把快照丢掉，否则随后的合成局从零开始。
+      if (prev === 'GAMEPLAY' && s !== 'GAMEPLAY') {
+        if (this.cs.game.inGame) {
+          this.captureReconnectState();
+          this.clearAfterGame('session');
+        } else {
+          this.clearAfterGame('gameEnded');
+        }
+      }
       this.onChange();
     };
     // 排队 / 在收藏界面保存卡组时，立即同步当前卡组（对局中不切换）
@@ -310,44 +319,53 @@ export class Tracker
     for (const l of lines) this.loading.handleLine(l);
   }
 
+  /**
+   * 把当前对局状态存成重连快照（崩溃换日志 / 断线切场景共用，T-03 / L11）。
+   * 对局已结束时什么都不做——快照只描述"被打断的那一局"。
+   */
+  private captureReconnectState(): void {
+    if (!this.cs.game.inGame) return;
+    this.reconnectOppDeckModelTainted = this.cs.oppDeckModelTainted;
+    this.reconnectOracleState = {
+      myPlayed: new Map(this.cs.myPlayed),
+      oppPlayed: new Map(this.cs.oppPlayed),
+      playTimeline: this.cs.playTimeline.map((play) => ({ ...play })),
+      heldSpellCasts: new Map(
+        [...this.cs.heldSpellCasts].map(([entityId, value]) => [
+          entityId,
+          { cardId: value.cardId, spells: [...value.spells] },
+        ]),
+      ),
+      heldInHand: new Set(
+        [...this.cs.heldSpellCasts.keys()].filter((entityId) => this.cs.myHand.has(entityId)),
+      ),
+      fizzleSnapshot: this.cs.fizzleSnapshot ? [...this.cs.fizzleSnapshot] : null,
+      lastBattlecryCardId: this.cs.lastBattlecryCardId,
+    };
+    this.reconnectDeckState = this.activeCode
+      ? {
+          code: this.activeCode,
+          entries: new Map([...this.deck.entries].map(([dbf, e]) => [dbf, e.remaining])),
+          myDeckCount: this.cs.counts.myDeck,
+          created: new Map(this.cs.created),
+          myDeckOrigin: new Map(this.cs.myDeckOrigin),
+          myDeckDebited: new Set(this.cs.myDeckDebited),
+          myDeckGenerated: new Set(this.cs.myDeckGenerated),
+          pendingDeckExit: new Map(
+            [...this.cs.pendingDeckExit].map(([entityId, value]) => [entityId, { ...value }]),
+          ),
+        }
+      : null;
+    // 历史结算与卡组码无关：inGame 崩溃重连必须带走，否则合成局永久归零。
+    this.reconnectHistoryState = captureReconnectHistory(this.cs);
+    // 印记（T-03）：记下被打断的会话与时刻，合成局只在有效期内消费
+    this.reconnectStamp = { logSessionKey: this.logSessionKey, wall: Date.now() };
+  }
+
   resetSession(logSessionKey = ''): void {
     this.cancelDetach();
     if (this.cs.game.inGame) {
-      this.reconnectOppDeckModelTainted = this.cs.oppDeckModelTainted;
-      this.reconnectOracleState = {
-        myPlayed: new Map(this.cs.myPlayed),
-        oppPlayed: new Map(this.cs.oppPlayed),
-        playTimeline: this.cs.playTimeline.map((play) => ({ ...play })),
-        heldSpellCasts: new Map(
-          [...this.cs.heldSpellCasts].map(([entityId, value]) => [
-            entityId,
-            { cardId: value.cardId, spells: [...value.spells] },
-          ]),
-        ),
-        heldInHand: new Set(
-          [...this.cs.heldSpellCasts.keys()].filter((entityId) => this.cs.myHand.has(entityId)),
-        ),
-        fizzleSnapshot: this.cs.fizzleSnapshot ? [...this.cs.fizzleSnapshot] : null,
-        lastBattlecryCardId: this.cs.lastBattlecryCardId,
-      };
-      this.reconnectDeckState = this.activeCode
-        ? {
-            code: this.activeCode,
-            entries: new Map([...this.deck.entries].map(([dbf, e]) => [dbf, e.remaining])),
-            myDeckCount: this.cs.counts.myDeck,
-            created: new Map(this.cs.created),
-            myDeckOrigin: new Map(this.cs.myDeckOrigin),
-            myDeckDebited: new Set(this.cs.myDeckDebited),
-            myDeckGenerated: new Set(this.cs.myDeckGenerated),
-            pendingDeckExit: new Map(
-              [...this.cs.pendingDeckExit].map(([entityId, value]) => [entityId, { ...value }]),
-            ),
-          }
-        : null;
-      // 历史结算与卡组码无关：inGame 崩溃重连必须带走，否则合成局永久归零。
-      this.reconnectHistoryState = captureReconnectHistory(this.cs);
-      // 印记（T-03）：记下被打断的会话与时刻，合成局只在有效期内消费
-      this.reconnectStamp = { logSessionKey: this.logSessionKey, wall: Date.now() };
+      this.captureReconnectState();
     } else if (
       !this.reconnectOracleState &&
       !this.reconnectDeckState &&
@@ -1198,6 +1216,8 @@ export class Tracker
       // pending 溢出（P3-25）：本局回放不完整，渲染层应显示警示
       ...(this.cs.pendingOverflowed ? { pendingOverflow: true } : {}),
       ...(localUnresolved ? { localUnresolved: true } : {}),
+      // 打出序列超长被截断（L9）：依赖「最早打出」的生成池条件不再可全信
+      ...(this.cs.playTimelineTruncated ? { playTimelineTruncated: true as const } : {}),
       ...(this.cs.game.unsupportedMode ? { unsupportedMode: this.cs.game.unsupportedMode } : {}),
       ...(this.cs.game.inGame
         ? (() => {

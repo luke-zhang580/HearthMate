@@ -869,6 +869,11 @@ export interface GameVM {
   oppSpellPower?: number;
   /** 本局开始墙钟（epoch ms）；catchup / 非对局时缺省 */
   matchStartedAt?: number;
+  /**
+   * 本局打出序列已超长被截断（L9）：依赖「最早打出」的生成池条件不再可全信，
+   * UI 据此标注不确定。正常对局缺省。
+   */
+  playTimelineTruncated?: true;
 }
 
 /** 发现/选择助手：当前 EntityChoices 候选 */

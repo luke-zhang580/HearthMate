@@ -50,6 +50,11 @@ export interface ConstructedSession {
   myPlayed: Map<string, number>;
   oppPlayed: Map<string, number>;
   playTimeline: MatchTimelinePlay[];
+  /**
+   * playTimeline 已丢过最早的记录（L9）。环形缓冲保住最近 MAX_PLAY_TIMELINE 条，
+   * 但 firstPlayed 一类"最早打出"的生成池条件从此不可全信，必须能被看见。
+   */
+  playTimelineTruncated: boolean;
   oppPremium: Map<string, number>;
   oppSummoned: Map<string, { count: number; creatorCardId?: string }>;
   entityPos: Map<number, number>;
@@ -309,6 +314,7 @@ export function emptyConstructedSession(): ConstructedSession {
     myPlayed: new Map(),
     oppPlayed: new Map(),
     playTimeline: [],
+    playTimelineTruncated: false,
     oppPremium: new Map(),
     oppSummoned: new Map(),
     entityPos: new Map(),

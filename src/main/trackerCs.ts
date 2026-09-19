@@ -50,6 +50,8 @@ export const ZONE_PIPELINE = [
 ] as const;
 /** 最近保留的发现会话数（T-14：迟到的 EntitiesChosen 按 choiceId 归因） */
 const RECENT_DISCOVERS_MAX = 4;
+/** 本局打出序列的保留条数（L9）：超限走环形缓冲，丢最早的一条并置 truncated */
+export const MAX_PLAY_TIMELINE = 400;
 
 /** 构筑英雄生命标签白名单：其它 tag 不得写入护甲。 */
 export function constructedHeroVitalField(tag: string): 'health' | 'damage' | 'armor' | undefined {
@@ -1855,7 +1857,12 @@ export class CsOps {
 
   noteMatchPlay(side: 'me' | 'opp', cardId: string): void {
     if (this.bg.bgMode) return;
-    if (this.cs.playTimeline.length >= 400) return;
+    // 环形缓冲（L9）：超长局丢最早的一条而不是从此静默停记——生成池的
+    // lastPlayed / playedThisTurn 读的是最近的牌，旧口径会让它们永远停在第 400 张。
+    while (this.cs.playTimeline.length >= MAX_PLAY_TIMELINE) {
+      this.cs.playTimeline.shift();
+      this.cs.playTimelineTruncated = true;
+    }
     this.cs.playTimeline.push({
       turn: Math.max(1, this.cs.game.turn || 1),
       side,

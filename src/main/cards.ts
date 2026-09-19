@@ -982,7 +982,7 @@ export class CardsDb {
         continue;
       if (c.set === 'VANILLA') continue; // 经典模式专用系列
       // 标准模式只收白名单系列；set 缺失（HSJSON 可收藏卡必有 set，缺失即异常）也排除
-      if (format === 'standard' && !(c.set && STANDARD_SETS.has(c.set))) continue;
+      if (format === 'standard' && !this.isStandardSet(c.set)) continue;
       if (format === 'arena' && !(c.set && ARENA_SETS_36_0.has(c.set))) continue;
       const prev = byName.get(c.name);
       if (!prev) {
@@ -1002,6 +1002,22 @@ export class CardsDb {
   }
 
   /**
+   * 标准可用系列判定的唯一入口（L5）。奥秘助手与生成 / 发现池此前各自 `STANDARD_SETS.has()`，
+   * 轮换未更新时会系统性错池；集中到这里，换实现只需改这一处。
+   *
+   * 跨包占位：当前实现读内置 STANDARD_SETS 常量，WP-E 会换成从 HSJSON 集合 /
+   * Blizzard metadata 派生，调用方无需再改。
+   */
+  isStandardSet(set: string | undefined): boolean {
+    return !!set && this.standardSets().has(set);
+  }
+
+  /** 当前标准可用系列集合（只读；同上为 WP-E 的派生实现预留） */
+  standardSets(): ReadonlySet<string> {
+    return STANDARD_SETS;
+  }
+
+  /**
    * 生成/发现池：可收藏、非 VANILLA、格式合法、符合声明式过滤；按卡名去重。
    * 标准模式同名优先保留 CORE 系列。
    */
@@ -1014,7 +1030,7 @@ export class CardsDb {
     for (const c of this.byId.values()) {
       if (!c.collectible) continue;
       if (c.set === 'VANILLA') continue;
-      if (format === 'standard' && !(c.set && STANDARD_SETS.has(c.set))) continue;
+      if (format === 'standard' && !this.isStandardSet(c.set)) continue;
       if (format === 'arena' && !(c.set && ARENA_SETS_36_0.has(c.set))) continue;
       if (!cardMatchesGenPool(c, filter, klass)) continue;
       const prev = byName.get(c.name);
