@@ -42,6 +42,8 @@ interface CaseMeta {
   hasVm: boolean;
   nowMs: number;
   testNames: string[];
+  /** 该 case 的 vm.json 是在先喂过 decks.log 的 Tracker 上取的（真实对局 case） */
+  feedsDecksLog?: boolean;
 }
 
 function readMaybeGz(file: string): string {
@@ -57,6 +59,20 @@ function caseDirs(): string[] {
     `${POWER} 不存在——金标产物随仓库提交，缺了就跑 npm run dump-golden`,
   );
   return fs.readdirSync(POWER).sort();
+}
+
+/**
+ * 该 case 的 Decks.log 行（`meta.feedsDecksLog` 为真时才有）。
+ *
+ * 真实对局 case 的 vm.json 由 `dumpRealGame` 在**先喂 Decks.log** 的 Tracker 上取；
+ * 只重放 Power.log 得到的是另一份 VM（`deck` 为 null、`myNotInDeck` 偏大）。
+ * 重放侧必须照着 meta 的标志把同一份 Decks.log 也喂进去，否则这条自检恒红
+ * ——而且因为抽样是随机的，只在抽中这个 case 的那些跑里红。
+ */
+function decksOf(dir: string, meta: CaseMeta): string[] | undefined {
+  if (!meta.feedsDecksLog) return undefined;
+  const text = readMaybeGz(path.join(POWER, dir, 'decks.log'));
+  return text.split('\r\n').filter((l) => l.length > 0);
 }
 
 /** input.log（CRLF）+ meta.chunks → 原始的 feedPower 批次 */
@@ -131,7 +147,7 @@ test('金标自检：随机抽 20 个 power case 重放，events / vm 与落盘�
     const meta = metaOf(dir);
     const chunks = chunksOf(dir, meta);
     assert.equal(meta.nowMs, GOLDEN_NOW_MS, `${dir}: meta.nowMs 与固定时钟不符`);
-    const replayed = replayPower(chunks, dbOf(meta, dir));
+    const replayed = replayPower(chunks, dbOf(meta, dir), decksOf(dir, meta));
     assert.equal(
       canonicalJsonLines(replayed.events),
       readMaybeGz(path.join(POWER, dir, 'events.jsonl')),
@@ -153,6 +169,25 @@ test('金标自检：随机抽 20 个 power case 重放，events / vm 与落盘�
   }
 });
 
+/**
+ * 上一条是随机抽样，真实对局 case 只有 1/421 的分母——它曾经恒红却平均 20 次跑才露一次。
+ * 这些 case 数量少、口径特殊（先喂 Decks.log），逐个必查，不交给运气。
+ */
+test('金标自检：先喂 Decks.log 的 case 逐个重放，vm 与落盘逐字节相同', () => {
+  const dirs = caseDirs().filter((dir) => metaOf(dir).feedsDecksLog);
+  assert.ok(dirs.length > 0, '没有任何 feedsDecksLog 的 case——扫描面为空不算通过');
+  for (const dir of dirs) {
+    const meta = metaOf(dir);
+    assert.equal(meta.hasVm, true, `${dir}: feedsDecksLog 的 case 必须有 vm.json`);
+    const replayed = replayPower(chunksOf(dir, meta), dbOf(meta, dir), decksOf(dir, meta));
+    assert.equal(
+      canonicalJsonFile(replayed.vm),
+      fs.readFileSync(path.join(POWER, dir, 'vm.json'), 'utf8'),
+      `${dir}: vm.json 与重放结果不符`,
+    );
+  }
+});
+
 test('金标自检：同一 case 连续重放两次字节相同（无墙钟 / Map 序 / 随机数残留）', () => {
   const dirs = caseDirs();
   const picked = new Set<string>();
@@ -163,8 +198,9 @@ test('金标自检：同一 case 连续重放两次字节相同（无墙钟 / Ma
     const meta = metaOf(dir);
     const chunks = chunksOf(dir, meta);
     const db = dbOf(meta, dir);
-    const first = replayPower(chunks, db);
-    const second = replayPower(chunks, db);
+    const decks = decksOf(dir, meta);
+    const first = replayPower(chunks, db, decks);
+    const second = replayPower(chunks, db, decks);
     assert.equal(
       canonicalJsonLines(first.events),
       canonicalJsonLines(second.events),

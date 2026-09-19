@@ -136,10 +136,21 @@ export interface ReplayResult {
   vm: Record<string, unknown> | null;
 }
 
-/** 干净 Tracker + 固定时钟重放一段行序列 */
-export function replayPower(chunks: readonly GoldenChunk[], db: CardsDb): ReplayResult {
+/**
+ * 干净 Tracker + 固定时钟重放一段行序列。
+ *
+ * `decksLines` 是可选的 Decks.log 行（真实对局 case 才有，见 `dumpRealGame`）：
+ * 它在 Power.log 之前喂进去，卡组才会绑上，`vm.deck` 与依赖「牌在不在卡组码里」的
+ * 计数器（myNotInDeck 等）才与导出时一致。缺了它重放出来的是另一份 VM。
+ */
+export function replayPower(
+  chunks: readonly GoldenChunk[],
+  db: CardsDb,
+  decksLines?: readonly string[],
+): ReplayResult {
   const tracker = new Tracker(db, () => defaultSettings(GOLDEN_LOCALE));
   tracker.now = goldenNow;
+  if (decksLines?.length) tracker.feedDecks([...decksLines]);
   const events: PowerEvent[] = [];
   const inner = tracker.power.onEvent;
   tracker.power.onEvent = (ev) => {
