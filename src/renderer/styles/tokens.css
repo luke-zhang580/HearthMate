@@ -36,7 +36,6 @@
   --hm-surface-hover: rgba(255, 255, 255, 0.08); /* hover 底 */
   --hm-surface-active: rgba(255, 255, 255, 0.12); /* active / 选中导航 */
   --hm-surface-3: rgba(0, 0, 0, 0.28); /* 输入框凹底、分段控件轨道 */
-  --hm-glass-top: rgba(255, 255, 255, 0.05); /* 面板顶部 1px 高光 */
   --hm-glass-blur: 14px;
   --hm-glass-saturate: 1.25;
   --hm-stage-bg: rgba(12, 12, 16, 0.82); /* 三选一舞台统计格底（不随皮肤 / 浅色变） */
@@ -135,9 +134,13 @@
   --z-card-pop: 50;
   --z-tip: 60;
   --z-fatal: 1100;
-  /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arc-scale / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale */
+  /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale */
 
-  /* ---- 2.3 间距（4pt 基准） ---- */
+  /* ---- 2.3 间距（4pt 基准） ----
+     产品 CSS 一处都没 var() 它们（间距全是字面 4/8/12/16px），但
+     docs/ui-design/prototype/boards/C01-components.html 的间距阶示意条是按
+     var(--hm-sp-N) 画的，而那份原型由 scripts/build-prototype.mjs 直接拼本文件——
+     删掉这七行，设计系统画板上的间距阶会当场塌成 0 宽。要清理请连同那块画板一起改。 */
   --hm-sp-1: 4px;
   --hm-sp-2: 8px;
   --hm-sp-3: 12px;
@@ -154,7 +157,6 @@
 
   /* ---- §3.2 稀有度宝石（上 → 下） ---- */
   --hm-gem-common: linear-gradient(180deg, #8a9099, #5d636c);
-  --hm-gem-free: var(--hm-gem-common); /* 免费与普通同色 */
   --hm-gem-rare: linear-gradient(180deg, #4a8ee8, #2b64c4);
   --hm-gem-epic: linear-gradient(180deg, #9a5bc9, #6b3a94);
   --hm-gem-legendary: linear-gradient(180deg, #e0a13a, #a86e14);
@@ -188,8 +190,6 @@ body.solo-panel,
 .arena-draft-stage,
 #mulligan-stage,
 .mulligan-stage,
-#hand-marks,
-.hand-marks-arc,
 .overlay-host {
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4)); /* 下限字面 .4 */
   --hm-row-bg: rgba(
@@ -227,7 +227,6 @@ html[data-base='light'] {
   --hm-surface-hover: rgba(0, 0, 0, 0.06);
   --hm-surface-active: rgba(0, 0, 0, 0.09);
   --hm-surface-3: rgba(0, 0, 0, 0.05);
-  --hm-glass-top: rgba(255, 255, 255, 0.6);
   --hm-glass-saturate: 1;
   --hm-tile-text-bg: rgba(0, 0, 0, 0.55);
   --hm-line: rgba(0, 0, 0, 0.09);

@@ -319,6 +319,8 @@ body.solo-panel .panel-tools {
 .turn-no {
   --fs: 0.885em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-weight: 600;
+  color: var(--hm-text);
 }
 .turn-who {
   display: inline-flex;
@@ -361,6 +363,9 @@ body.solo-panel .panel-tools {
   height: 12px;
   color: var(--hm-text-2);
 }
+.turn-elapsed.warn {
+  color: var(--hm-warn-text);
+}
 .turn-elapsed.rope {
   color: var(--hm-err-text);
   font-weight: 700;
@@ -372,15 +377,18 @@ body.solo-panel .panel-tools {
   bottom: 0;
   height: 2px;
   background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
 }
 .turn-progress > i {
   display: block;
   height: 100%;
   width: 100%;
   background: var(--hm-accent);
-  transform-origin: left;
+  transform-origin: left center;
   transform: scaleX(var(--p, 0));
-  transition: transform 900ms linear;
+  /* 不给 transform 挂 transition：秒表每秒改一次 --p，900ms 过渡会让透明置顶窗
+     持续重绘（O-08 当初就是为此把 width 过渡拆掉的）。 */
+  will-change: transform;
 }
 .turn-progress.warn > i {
   background: var(--hm-warn);
@@ -657,71 +665,6 @@ body.solo-panel .resize-grip {
   display: inline-flex;
   align-items: center;
   gap: 1px;
-}
-#hand-marks {
-  position: relative;
-}
-.hand-marks-arc {
-  position: relative;
-}
-/* [LOCK] transform: translateX(-50%) scale(var(--arc-scale, 1)) 字面保留；hover 不覆写 transform */
-.hand-marks-arc .hand-chip-arc {
-  transform: translateX(-50%) scale(var(--arc-scale, 1));
-}
-.hand-chip-arc {
-  position: absolute;
-  width: 25px;
-  height: 25px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--hm-surface-rgb) / 0.9);
-  border: 1px solid var(--hm-line);
-  box-shadow: var(--hm-shadow-chip);
-  font: 700 0.9em/1 var(--hm-font);
-  color: var(--hm-text);
-  overflow: hidden;
-  background-size: cover;
-  background-position: center 30%;
-}
-.hand-chip-arc:hover {
-  box-shadow:
-    0 0 0 1px var(--hm-accent-line),
-    var(--hm-shadow-chip);
-  z-index: 20;
-}
-.hand-chip-arc.age-old {
-  color: var(--hm-text-3);
-}
-.hand-chip-arc .badge-ic {
-  position: absolute;
-  right: 1px;
-  bottom: 1px;
-  width: 12px;
-  height: 12px;
-  color: var(--hm-mark);
-}
-#hand-marks-handle {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 22px;
-  height: 22px;
-  margin-top: -11px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--hm-surface-rgb) / 0.8);
-  color: var(--hm-text-2);
-  opacity: 0;
-  transition: opacity var(--hm-motion-fast) ease;
-  cursor: grab;
-}
-#hand-marks:hover #hand-marks-handle,
-.hand-marks-arc:hover #hand-marks-handle {
-  opacity: 1;
 }
 .coach {
   font-size: 0.81em;
@@ -1279,7 +1222,6 @@ body.solo-panel .panel {
   transform: none;
   --panel-alpha: 1;
 }
-body.solo-panel #hand-marks,
 body.solo-panel #streamer-mask {
   display: none;
 }

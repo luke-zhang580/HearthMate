@@ -288,7 +288,6 @@ export function renderDeckPanel(): boolean {
 
   const turnLine = ui.$('#turn-line');
   turnLine.innerHTML = '';
-  turnLine.classList.remove('tone-warn', 'tone-rope');
   const lineMode = turnLineMode({ result: game.result, inGame: game.inGame, turn: game.turn });
   if (lineMode === 'result') {
     // §6.13 结算态：胜 ok / 负 err / 平中性，永远带字（不靠颜色单通道）
@@ -297,18 +296,17 @@ export function renderDeckPanel(): boolean {
     res.className = `turn-result ${tone}`;
     res.textContent = ui.tEnum('result', game.result);
     turnLine.append(res);
-    // my-turn 是 overlay.css 的既有类名，mine 是 tokens.css 第 2 档类名：两份样式并存期同写
-    turnLine.className = 'panel-turn' + (game.result === 'WON' ? ' my-turn mine' : '');
+    turnLine.className = 'panel-turn' + (game.result === 'WON' ? ' mine' : '');
   } else if (lineMode === 'turn') {
     const no = document.createElement('span');
     no.className = 'turn-no';
     no.textContent = fmt('overlay.turn', { n: gameRound(game.turn) });
     const who = document.createElement('span');
-    // 我方回合 = 「当前」用 accent（.my 旧类 / .mine 新类同写），对手回合空心圆
-    who.className = game.myTurn ? 'turn-who my mine' : 'turn-who';
+    // 我方回合 = 「当前」用 accent；对手回合空心圆
+    who.className = game.myTurn ? 'turn-who mine' : 'turn-who';
     who.textContent = game.myTurn ? t('overlay.myTurn') : t('overlay.oppTurn');
     turnLine.append(no, who);
-    turnLine.className = 'panel-turn' + (game.myTurn ? ' my-turn mine' : '');
+    turnLine.className = 'panel-turn' + (game.myTurn ? ' mine' : '');
   } else {
     turnLine.className = 'panel-turn';
   }
@@ -323,8 +321,7 @@ export function renderDeckPanel(): boolean {
     // 进度条按 75s 回合预算（shared/overlay.TURN_BUDGET_SEC）
     const elapsed = document.createElement('span');
     elapsed.id = 'turn-elapsed';
-    // turn-clock 是 overlay.css 既有类名，turn-elapsed 是 tokens.css 第 2 档类名
-    elapsed.className = 'turn-clock turn-elapsed';
+    elapsed.className = 'turn-elapsed';
     // 三条孤儿键（turnBudgetTip / turnRope / matchClock）的键值表由 updateTurnElapsed 写
     setTipKv(elapsed, [[t('overlay.turnRope'), t('overlay.turnBudgetTip')]]);
     turnLine.append(elapsed);

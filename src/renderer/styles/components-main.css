@@ -8,6 +8,11 @@
    本文件里的声明可被随后加载的 main.css 覆盖（既有覆盖关系不变）。
    ===================================================================== */
 
+/* 下列选择器原在此重复定义、且被 main.css 里同名规则逐条盖掉，随组件层拆分一并删除：
+   .matches-filters input[type='search'] / .rank-spark（含 polyline、.area）/
+   .bg-place-wall（含 .col）/ #builder-results .card-row（含 :hover、:focus-visible）。
+   它们的最终生效版本在 main.css，[LOCK] 断言读的也是 main.css。 */
+
 /* ---------------------------------------------------------------------
    F 段 · 主窗组件（§5 / §8）
    --------------------------------------------------------------------- */
@@ -295,12 +300,6 @@ select.seg-like.never {
 .input-wrap > .btn.icon.suffix {
   position: absolute;
   right: 2px;
-}
-/* [LOCK] `.matches-filters input[type='search'] {` 三条字面保留 */
-.matches-filters input[type='search'] {
-  width: auto;
-  height: auto;
-  margin-bottom: 0;
 }
 .filter-bar {
   display: flex;
@@ -920,18 +919,6 @@ dialog.hm-modal .actions {
   margin-right: 4px;
   vertical-align: 0;
 }
-.rank-spark {
-  height: 56px;
-  width: 100%;
-}
-.rank-spark polyline {
-  fill: none;
-  stroke: var(--hm-accent);
-  stroke-width: 2;
-}
-.rank-spark .area {
-  fill: color-mix(in srgb, var(--hm-accent) 12%, transparent);
-}
 .curve-chart {
   display: flex;
   align-items: flex-end;
@@ -942,19 +929,6 @@ dialog.hm-modal .actions {
 .curve-chart .bar {
   width: auto;
   flex: 1;
-}
-.bg-place-wall {
-  height: 60px;
-  display: flex;
-  gap: 4px;
-  align-items: flex-end;
-} /* [LOCK] height: 60px */
-.bg-place-wall .col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
 }
 .bg-place-wall .col i {
   flex-shrink: 0;
@@ -1187,7 +1161,6 @@ dialog.hm-modal .actions {
 .deck-row {
   --row-h: 34px;
   --gem-w: 28px;
-  --name-size: 13px;
 }
 .hm-cardrow .gem,
 .deck-row .gem {
@@ -1209,24 +1182,6 @@ dialog.hm-modal .actions {
 .hm-cardrow.two-line {
   --row-h: 44px;
 } /* 竞技场三选一 44px 双行 */
-/* [LOCK] `#builder-results .card-row, #builder-list .card-row {` 六条字面 + :hover + :focus-visible */
-#builder-results .card-row,
-#builder-list .card-row {
-  appearance: none;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font: inherit;
-}
-#builder-results .card-row:hover,
-#builder-list .card-row:hover {
-  background: var(--surface-hover);
-}
-#builder-results .card-row:focus-visible,
-#builder-list .card-row:focus-visible {
-  outline: 2px solid var(--accent);
-}
 #builder-results {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
