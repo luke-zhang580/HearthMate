@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { cardIdLookupKeys } from '../../shared/cardId.js';
 import assert from 'node:assert/strict';
 import {
   arenaDeckAdj,
@@ -471,9 +472,18 @@ test('arenaHeroCardClass / arenaClassContext：卡库优先，HERO_08 兜底', (
   assert.equal(arenaClassContext('NEUTRAL'), undefined);
 });
 
-test('arenaStatIdKeys：CORE_/VAN_ 互查', () => {
+test('arenaStatIdKeys：与 cardIdLookupKeys 同口径，另补上游混写的 Core_ 变体（D9）', () => {
   assert.ok(arenaStatIdKeys('CORE_CS2_029').includes('CS2_029'));
   assert.ok(arenaStatIdKeys('CS2_029').includes('CORE_CS2_029'));
+  // 通用多键口径全部覆盖：不得因为改走单源实现而漏掉任何一个键
+  for (const key of cardIdLookupKeys('CS2_029')) {
+    assert.ok(arenaStatIdKeys('CS2_029').includes(key), key);
+  }
+  assert.ok(arenaStatIdKeys('CS2_029').includes('Core_CS2_029'), '竞技场专属的 Core_ 变体');
+  // 通用口径不该被这个竞技场特例污染
+  assert.equal(cardIdLookupKeys('CS2_029').includes('Core_CS2_029'), false);
+  assert.deepEqual(arenaStatIdKeys('   '), [], '空白 id 直接返回空');
+  assert.ok(arenaStatIdKeys(' CS2_029 ').includes('CS2_029'), '两端空白先 trim');
 });
 
 test('pickArenaStatBundle：职业分表优先，缺表回退 global', () => {

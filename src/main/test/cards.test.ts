@@ -1205,14 +1205,22 @@ test('CardsDb.load: 下载成功但写盘失败仍进内存并 ready，只记 pe
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-persist-fail-'));
   const orig = globalThis.fetch;
   globalThis.fetch = jsonFetch(RAW_ONE_CARD);
+  // 卡表落盘走异步原子写（D6），因此注入的是 fs.promises.rename；
+  // 同步版一并拦住，避免将来路径改回同步时这条回归悄悄失效。
   const fsDefault = (await import('node:fs')).default as unknown as {
     renameSync: typeof fs.renameSync;
+    promises: { rename: typeof fs.promises.rename };
   };
   const originalRename = fsDefault.renameSync;
+  const originalRenameAsync = fsDefault.promises.rename;
   fsDefault.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
     if (String(to).includes('cards-zhCN-v6.json')) throw new Error('write denied');
     return originalRename(from, to);
   }) as typeof fs.renameSync;
+  fsDefault.promises.rename = (async (from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to).includes('cards-zhCN-v6.json')) throw new Error('write denied');
+    return originalRenameAsync(from, to);
+  }) as typeof fs.promises.rename;
   try {
     const db = new CardsDb(dir);
     await db.load('zhCN', true);
@@ -1223,6 +1231,7 @@ test('CardsDb.load: 下载成功但写盘失败仍进内存并 ready，只记 pe
     assert.equal(fs.existsSync(path.join(dir, 'cards-zhCN-v6.json')), false);
   } finally {
     fsDefault.renameSync = originalRename;
+    fsDefault.promises.rename = originalRenameAsync;
     globalThis.fetch = orig;
   }
 });

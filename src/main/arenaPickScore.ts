@@ -16,7 +16,7 @@ import type { ArenaOfferCard, ArenaOfferVM } from './types';
 
 export type { ArenaOfferCard, ArenaOfferVM };
 import { ARENA_CLASS_CONTEXTS, type ArenaStatContext } from '../shared/arena.js';
-import { stripSetPrefix } from '../shared/cardId.js';
+import { cardIdLookupKeys, stripSetPrefix } from '../shared/cardId.js';
 import { relatedSynergyHit } from './firestonePack';
 
 export type ArenaStatsMode = 'normal' | 'underground';
@@ -381,17 +381,16 @@ export function arenaCloudStatsOrEmpty<T>(map: Map<string, T> | null | undefined
   return map ?? new Map();
 }
 
-/** 同一张卡在侧车 / 云表里可能带 CORE_、VAN_、Core_ 前缀。 */
+/**
+ * 竞技场云表查表键（D9）：多键构造走 shared/cardId.ts 的唯一实现（CORE_/VAN_ 口径），
+ * 这里只补一个竞技场上游混写出来的 `Core_` 变体——它不属于通用口径，不该反向污染其它调用方。
+ */
 export function arenaStatIdKeys(cardId: string): string[] {
-  const id = cardId.trim();
+  const id = String(cardId ?? '').trim();
   if (!id) return [];
-  const stripped = stripSetPrefix(id);
-  const keys = [id];
-  if (stripped !== id) keys.push(stripped);
-  for (const prefix of ['CORE_', 'Core_', 'VAN_'] as const) {
-    const alt = `${prefix}${stripped}`;
-    if (!keys.includes(alt)) keys.push(alt);
-  }
+  const keys = cardIdLookupKeys(id);
+  const mixedCase = `Core_${stripSetPrefix(id)}`;
+  if (!keys.includes(mixedCase)) keys.push(mixedCase);
   return keys;
 }
 

@@ -154,6 +154,15 @@ export async function writeFileAtomicAsync(file: string, data: string | Buffer):
   }
 }
 
+/** 异步原子写 JSON（D6）：大文件（卡库缓存约 20 MB）不再在主线程同步序列化 + 写盘。 */
+export async function writeJsonAtomicAsync(
+  file: string,
+  value: unknown,
+  indent?: number | string,
+): Promise<void> {
+  await writeFileAtomicAsync(file, JSON.stringify(value, null, indent));
+}
+
 const TEMP_FILE_RE = /^\.(.+)\.(\d+)\.[0-9a-f]{8}\.tmp$/;
 
 /**

@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { writeJsonAtomic } from './fsSafe';
+import { writeJsonAtomic, writeJsonAtomicAsync } from './fsSafe';
 import { fetchBytesLimited, fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 import { cardMatchesGenPool, type GenPoolFilter } from './hs/outFinder';
 import { normalizeSecretId, SECRET_TRIGGERS } from './hs/secrets';
@@ -563,7 +563,7 @@ export class CardsDb {
         if (generation !== this.loadGeneration) return;
         // 随包快照正好等于线上 build：把它落成用户缓存，之后启动不必再解压一遍。
         if (local.source === 'bundled' && local.cards) {
-          this.persistCards(cache, locale, local.cards, local.build);
+          await this.persistCards(cache, locale, local.cards, local.build);
         }
         return;
       }
@@ -583,7 +583,7 @@ export class CardsDb {
       const build = this.latestBuild ?? (await this.fetchLatestBuild(signal));
       if (generation !== this.loadGeneration) return;
       this.markLoaded('network', build);
-      this.persistCards(cache, locale, raw, build);
+      await this.persistCards(cache, locale, raw, build);
     } catch (e) {
       if (generation !== this.loadGeneration) return;
       this.error = e instanceof Error ? e.message : String(e);
@@ -701,16 +701,20 @@ export class CardsDb {
     }
   }
 
-  /** 落盘卡表 + build 元数据；失败只记 persistError（内存已可用，不能丢整份数据）。 */
-  private persistCards(
+  /**
+   * 落盘卡表 + build 元数据；失败只记 persistError（内存已可用，不能丢整份数据）。
+   * 约 20 MB 的卡表走异步原子写（D6）：内存索引此刻已经建好，界面不必等这次写盘，
+   * 主线程也不该被 20 MB 的同步 stringify + write 卡住。
+   */
+  private async persistCards(
     cache: string,
     locale: string,
     raw: CardData[],
     build: number | undefined,
-  ): void {
+  ): Promise<void> {
     try {
-      writeJsonAtomic(cache, raw);
-      writeJsonAtomic(this.metaPath(locale), {
+      await writeJsonAtomicAsync(cache, raw);
+      await writeJsonAtomicAsync(this.metaPath(locale), {
         v: CARDS_META_VERSION,
         ...(build !== undefined ? { build } : {}),
         fetchedAt: Date.now(),

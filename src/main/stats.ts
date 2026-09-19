@@ -164,7 +164,16 @@ type MatchWalOp =
   | { op: 'sidecar'; key: string; bgRating?: number; rank?: NonNullable<MatchRecord['rank']> }
   /** 已归档并移出活动集的记录键；重放时按键移除，不再重复归档 */
   | { op: 'trim'; keys: string[] }
-  | { op: 'checkpoint'; snapshotHash: string };
+  /** v1 检查点：全量 sha256（旧 WAL 兼容读，不再产生） */
+  | { op: 'checkpoint'; snapshotHash: string }
+  /**
+   * v2 检查点（D6）：用「记录条数 + 快照字节数」代替全量 stableStringify + sha256。
+   * 快照正文就是 compact 里那一次 JSON.stringify 的产物，字节数顺手就有；
+   * 启动时只需一次 statSync 即可判定「磁盘快照就是这个检查点写下的那份」。
+   * 任何改动（含 setNote 这种只改一个字段的）都会改变字节数，误判方向也只会是
+   * 「多重放一遍 WAL」——重放本身幂等，不会丢数据。
+   */
+  | { op: 'checkpoint'; v: 2; count: number; bytes: number };
 
 /** 启动 catchup 时侧车尚未就绪；只补最近结束、且缺分数的对局 */
 export const SIDECAR_ENRICH_MAX_AGE_MS = 10 * 60 * 1000;
@@ -816,8 +825,13 @@ export class MatchStore {
     // 归档缓存按文件字节数自失效，这里不必清；清空战绩走 clearAll 显式重置
   }
 
-  list(): MatchRecord[] {
-    return this.records;
+  /**
+   * 活动集只读视图（D11）。此前返回内部数组本身：任一调用方 sort/splice 都会当场破坏
+   * page() 依赖的「按 ts 升序」不变量，而 10 处调用里没有一处需要可变数组。
+   * 返回类型也收成 ReadonlyArray，让「想改」在编译期就被挡住。
+   */
+  list(): readonly MatchRecord[] {
+    return [...this.records];
   }
 
   /* ------------------------------------------------------------------
@@ -1490,6 +1504,20 @@ export class MatchStore {
         parsed.push({ line, op: { op: 'trim', keys: candidate.keys as string[] } });
       } else if (
         candidate.op === 'checkpoint' &&
+        candidate.v === 2 &&
+        typeof candidate.count === 'number' &&
+        Number.isSafeInteger(candidate.count) &&
+        candidate.count >= 0 &&
+        typeof candidate.bytes === 'number' &&
+        Number.isSafeInteger(candidate.bytes) &&
+        candidate.bytes >= 0
+      ) {
+        parsed.push({
+          line,
+          op: { op: 'checkpoint', v: 2, count: candidate.count, bytes: candidate.bytes },
+        });
+      } else if (
+        candidate.op === 'checkpoint' &&
         typeof candidate.snapshotHash === 'string' &&
         /^[a-f0-9]{64}$/.test(candidate.snapshotHash)
       ) {
@@ -1501,11 +1529,20 @@ export class MatchStore {
         invalidTail = true;
       }
     }
-    const loadedHash = recordsSnapshotHash(this.records);
+    // D6：v2 检查点只比「条数 + 磁盘快照字节数」；只有 WAL 里还留着旧版 v1 检查点时，
+    // 才付一次全量 stableStringify + sha256 的代价（新写入的检查点一律是 v2）。
+    const snapshotBytes = this.snapshotFileBytes();
+    let legacyHash: string | undefined;
     let checkpointIndex = -1;
     for (let i = 0; i < parsed.length; i++) {
       const op = parsed[i].op;
-      if (op.op === 'checkpoint' && op.snapshotHash === loadedHash) checkpointIndex = i;
+      if (op.op !== 'checkpoint') continue;
+      if ('v' in op) {
+        if (op.count === this.records.length && op.bytes === snapshotBytes) checkpointIndex = i;
+        continue;
+      }
+      legacyHash ??= recordsSnapshotHash(this.records);
+      if (op.snapshotHash === legacyHash) checkpointIndex = i;
     }
     const active = parsed.slice(checkpointIndex + 1);
     for (const entry of active) {
@@ -1556,13 +1593,29 @@ export class MatchStore {
     // 超出上限的部分由构造函数 trimToCap 归档后再移除，这里不截断。
   }
 
+  /** 磁盘快照的字节数；读不到（首次启动 / 刚被改名让位）返回 -1，必定不匹配任何检查点 */
+  private snapshotFileBytes(): number {
+    try {
+      return fs.statSync(this.file).size;
+    } catch {
+      return -1;
+    }
+  }
+
   private compact(): void {
     // 快照或 WAL 未能完整读入时只追加 WAL；绝不能用不完整内存覆盖磁盘历史或清空未重放的增量。
     // 下次启动读取恢复后会重放本次 WAL 并按正常阈值压缩。
     if (this.snapshotLoadFailed) return;
-    const snapshotHash = recordsSnapshotHash(this.records);
-    this.appendWal({ op: 'checkpoint', snapshotHash });
-    writeJsonAtomic(this.file, this.records, 1);
+    // D6：只序列化一次，检查点直接记这份正文的条数与字节数，不再另做一遍
+    // stableStringify + sha256（2000 条要多跑一遍 10–30 MB 的递归序列化与哈希）。
+    const payload = JSON.stringify(this.records, null, 1);
+    this.appendWal({
+      op: 'checkpoint',
+      v: 2,
+      count: this.records.length,
+      bytes: Buffer.byteLength(payload, 'utf8'),
+    });
+    writeFileAtomic(this.file, payload);
     fs.mkdirSync(path.dirname(this.walFile), { recursive: true });
     writeFileAtomic(this.walFile, '');
     this.walOps = 0;
