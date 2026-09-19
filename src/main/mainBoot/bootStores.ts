@@ -206,6 +206,10 @@ export function loadCardsOnReady(ctx: AppContext, smoke: boolean, broadcast: () 
           ctx.arenaRevision++;
         }
         broadcast();
+        // L5：标准系列从官网卡牌库派生（一次轮换只拉一遍，build 未变即跳过）；失败保留内置常量。
+        void ctx.cardsDb.refreshStandardSets().catch((err: unknown) => {
+          console.warn('[cards] standard sets refresh failed', err);
+        });
       })
       .catch((err: unknown) => {
         console.warn('[cards] load on ready failed', err);

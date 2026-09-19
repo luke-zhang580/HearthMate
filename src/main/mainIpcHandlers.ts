@@ -11,7 +11,7 @@ import type { AppState } from './types';
 import type { ArenaOfferVM, ArenaStatBundle } from './arenaPickScore';
 import type { ArenaCardCloudStat } from './cloudStats';
 import { handleIpc, ipcSenderRole, onIpc } from './mainIpc';
-import { CardsDb, STANDARD_SETS, cardDetailsDynamic, cardDetailsPayload } from './cards';
+import { CardsDb, cardDetailsDynamic, cardDetailsPayload } from './cards';
 import { analyzeDeck } from './deckAnalysis';
 import { deckHeroClassFromDbf, deckLibDisplayName } from './deckLibrary';
 import {
@@ -657,7 +657,7 @@ function registerCardIpc(host: MainIpcHost): void {
     if (q.query.length < 2 && !q.cardClass) return [];
     return host.ctx.cardsDb
       .searchCollectible(q.query, 80, q)
-      .filter((c) => q.format !== 2 || !c.set || STANDARD_SETS.has(c.set))
+      .filter((c) => q.format !== 2 || !c.set || host.ctx.cardsDb.isStandardSet(c.set))
       .map((c) => ({
         cardId: c.id,
         name: c.name,

@@ -18,6 +18,18 @@ import { darkGiftPoolHit, emptyFirestonePack, type FirestonePack } from './fires
 import { specialPoolKeyOf, type SpecialHandPool } from './hs/handPools';
 import { cardIdLookupKeys, stripSetPrefix } from '../shared/cardId.js';
 import {
+  ARENA_SETS_MIN_MATCHED,
+  CARD_SETS_CACHE_VERSION,
+  type CardSetsSource,
+  type CardSetsStatus,
+  decodeCardSetsCache,
+  deriveSetsFrom,
+  OFFICIAL_STANDARD_MAX_BYTES,
+  officialStandardPageUrl,
+  parseOfficialCardsPage,
+  STANDARD_SETS_MIN_MATCHED,
+} from './cardSets';
+import {
   cardsSnapshotFileName,
   type CardsSnapshot,
   decodeCardsSnapshot,
@@ -176,6 +188,12 @@ interface LocalCardsLoad {
   upgradable: boolean;
   /** 随包快照命中时保留卡表，便于 build 相等时直接落成用户缓存 */
   cards?: CardData[];
+}
+
+function sameStringSet(a: ReadonlySet<string> | undefined, b: ReadonlySet<string>): boolean {
+  if (!a || a.size !== b.size) return false;
+  for (const v of b) if (!a.has(v)) return false;
+  return true;
 }
 
 function isMissingFileError(err: unknown): boolean {
@@ -469,6 +487,7 @@ export class CardsDb {
         : Math.max(0, requestedTtl);
     this.downloadMaxAttempts = opts?.downloadMaxAttempts ?? 3;
     this.downloadRetryBaseDelayMs = opts?.downloadRetryBaseDelayMs ?? 500;
+    this.loadCardSetsCache();
   }
 
   static localeOf(lang: string): string {
@@ -819,6 +838,215 @@ export class CardsDb {
   /** 最近一次 index() 的赛季哨兵结论；未加载时为非降级空结果 */
   private arenaSentinel: ArenaSetsSentinelResult = { degraded: false, suspectSets: {} };
 
+  /* ------------------------------------------------------------------
+   * 标准 / 竞技场卡池：派生优先，失败回落 cards.ts 常量（L5）
+   * ---------------------------------------------------------------- */
+
+  private derivedStandard: ReadonlySet<string> | undefined;
+  private derivedArena: ReadonlySet<string> | undefined;
+  private standardSetsState = { source: 'builtin' as CardSetsSource, failures: 0 } as {
+    source: CardSetsSource;
+    matched?: number;
+    lastError?: string;
+    failures: number;
+  };
+  private arenaSetsState = { source: 'builtin' as CardSetsSource, failures: 0 } as {
+    source: CardSetsSource;
+    matched?: number;
+    lastError?: string;
+    failures: number;
+  };
+  /** card-sets 缓存里记的 build；与当前 build 相等时不必重新派生 */
+  private cardSetsBuild: number | undefined;
+
+  /**
+   * 当前标准合法系列。**接口名固定**（日志管线 WP-C 直接调用），派生失败时返回内置常量，
+   * 调用方无需区分来源——想知道来源看 cardSetsStatus()。
+   */
+  standardSets(): ReadonlySet<string> {
+    return this.derivedStandard ?? STANDARD_SETS;
+  }
+
+  isStandardSet(set: string | undefined): boolean {
+    return !!set && this.standardSets().has(set);
+  }
+
+  /** 当前竞技场赛季系列（由已抓取的发现池反推；失败回落 ARENA_SETS_36_0） */
+  arenaSets(): ReadonlySet<string> {
+    return this.derivedArena ?? ARENA_SETS_36_0;
+  }
+
+  isArenaSet(set: string | undefined): boolean {
+    return !!set && this.arenaSets().has(set);
+  }
+
+  /** 两套卡池的来源与派生诊断（状态页 / 测试） */
+  cardSetsStatus(): CardSetsStatus {
+    return {
+      standard: {
+        source: this.standardSetsState.source,
+        sets: [...this.standardSets()].sort(),
+        ...(this.standardSetsState.matched !== undefined
+          ? { matched: this.standardSetsState.matched }
+          : {}),
+        ...(this.standardSetsState.lastError
+          ? { lastError: this.standardSetsState.lastError }
+          : {}),
+        failures: this.standardSetsState.failures,
+      },
+      arena: {
+        source: this.arenaSetsState.source,
+        sets: [...this.arenaSets()].sort(),
+        ...(this.arenaSetsState.matched !== undefined
+          ? { matched: this.arenaSetsState.matched }
+          : {}),
+        ...(this.arenaSetsState.lastError ? { lastError: this.arenaSetsState.lastError } : {}),
+        failures: this.arenaSetsState.failures,
+      },
+    };
+  }
+
+  private cardSetsPath(): string {
+    return path.join(this.cacheDir, 'card-sets-v1.json');
+  }
+
+  /** 离线启动：直接吃上次派生的结果，不必等网络（缺失 / 损坏就继续用常量）。 */
+  private loadCardSetsCache(): void {
+    let text: string;
+    try {
+      text = fs.readFileSync(this.cardSetsPath(), 'utf8');
+    } catch {
+      return;
+    }
+    const cache = decodeCardSetsCache(text);
+    if (!cache) return;
+    this.cardSetsBuild = cache.build;
+    if (cache.standard) {
+      this.derivedStandard = new Set(cache.standard);
+      this.standardSetsState.source = 'cache';
+    }
+    if (cache.arena) {
+      this.derivedArena = new Set(cache.arena);
+      this.arenaSetsState.source = 'cache';
+    }
+  }
+
+  private saveCardSetsCache(): void {
+    try {
+      writeJsonAtomic(this.cardSetsPath(), {
+        v: CARD_SETS_CACHE_VERSION,
+        ...(this.build !== undefined ? { build: this.build } : {}),
+        ...(this.derivedStandard ? { standard: [...this.derivedStandard].sort() } : {}),
+        ...(this.derivedArena ? { arena: [...this.derivedArena].sort() } : {}),
+      });
+      this.cardSetsBuild = this.build;
+    } catch (err) {
+      // 派生结果已在内存生效；写盘失败只影响下次离线启动，不该让整次刷新失败
+      console.warn(
+        '[cards] card sets cache persist failed',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  /**
+   * 用已抓取的 Firestone 竞技场发现池反推本赛季系列（不额外走网络）。
+   * 命中太少或系列数离谱一律不采信，保留常量并计 diag。返回是否改变了生效集合。
+   */
+  applyArenaDiscoverPool(cardIds: readonly string[]): boolean {
+    const result = deriveSetsFrom(
+      cardIds,
+      (id) => this.getByAlias(id)?.set || undefined,
+      ARENA_SETS_MIN_MATCHED,
+    );
+    if (!result.ok) {
+      this.arenaSetsState.failures++;
+      this.arenaSetsState.lastError = result.reason;
+      this.arenaSetsState.matched = result.matched;
+      return false;
+    }
+    const next = new Set(result.sets);
+    const changed = !sameStringSet(this.derivedArena, next);
+    this.derivedArena = next;
+    this.arenaSetsState.source = 'derived';
+    this.arenaSetsState.matched = result.matched;
+    this.arenaSetsState.lastError = undefined;
+    if (changed) {
+      this.genPoolCache.clear();
+      this.secretPool.clear();
+    }
+    this.saveCardSetsCache();
+    return changed;
+  }
+
+  /**
+   * 从官网卡牌库 `?set=standard` 派生当前标准系列（轮换当天即生效，不必等仓库改常量）。
+   * build 未变且已有派生结果时直接跳过——一次轮换只值得拉一遍。
+   */
+  async refreshStandardSets(opts?: { signal?: AbortSignal; force?: boolean }): Promise<boolean> {
+    if (this.count === 0) return false;
+    if (
+      !opts?.force &&
+      this.derivedStandard &&
+      this.build !== undefined &&
+      this.cardSetsBuild === this.build
+    ) {
+      return false;
+    }
+    let dbfIds: number[];
+    try {
+      dbfIds = await this.fetchOfficialStandardDbfIds(opts?.signal);
+    } catch (err) {
+      this.standardSetsState.failures++;
+      this.standardSetsState.lastError = err instanceof Error ? err.message : String(err);
+      return false;
+    }
+    const result = deriveSetsFrom(
+      dbfIds,
+      (id) => this.getByDbf(id)?.set || undefined,
+      STANDARD_SETS_MIN_MATCHED,
+    );
+    if (!result.ok) {
+      this.standardSetsState.failures++;
+      this.standardSetsState.lastError = result.reason;
+      this.standardSetsState.matched = result.matched;
+      return false;
+    }
+    const next = new Set(result.sets);
+    const changed = !sameStringSet(this.derivedStandard, next);
+    this.derivedStandard = next;
+    this.standardSetsState.source = 'derived';
+    this.standardSetsState.matched = result.matched;
+    this.standardSetsState.lastError = undefined;
+    if (changed) {
+      this.genPoolCache.clear();
+      this.secretPool.clear();
+    }
+    this.saveCardSetsCache();
+    if (changed) this.onChange?.();
+    return changed;
+  }
+
+  private async fetchOfficialStandardDbfIds(signal?: AbortSignal): Promise<number[]> {
+    const ids: number[] = [];
+    let pageCount = 1;
+    for (let page = 1; page <= pageCount; page++) {
+      const json = await fetchJsonLimited(officialStandardPageUrl(page), {
+        maxBytes: OFFICIAL_STANDARD_MAX_BYTES,
+        timeoutMs: this.fetchTimeoutMs,
+        userAgent: HEARTHMATE_USER_AGENT,
+        maxAttempts: 2,
+        retryBaseDelayMs: this.downloadRetryBaseDelayMs,
+        ...(signal ? { signal } : {}),
+      });
+      const parsed = parseOfficialCardsPage(json);
+      if (!parsed) throw new Error('unexpected official cards payload');
+      ids.push(...parsed.dbfIds);
+      pageCount = parsed.pageCount;
+    }
+    return ids;
+  }
+
   /** 卡牌库加载后的 ARENA_SETS 过期哨兵结论（供协调层挂状态/徽标） */
   arenaSetsStatus(): ArenaSetsSentinelResult {
     return {
@@ -997,8 +1225,8 @@ export class CardsDb {
         continue;
       if (c.set === 'VANILLA') continue; // 经典模式专用系列
       // 标准模式只收白名单系列；set 缺失（HSJSON 可收藏卡必有 set，缺失即异常）也排除
-      if (format === 'standard' && !(c.set && STANDARD_SETS.has(c.set))) continue;
-      if (format === 'arena' && !(c.set && ARENA_SETS_36_0.has(c.set))) continue;
+      if (format === 'standard' && !this.isStandardSet(c.set)) continue;
+      if (format === 'arena' && !this.isArenaSet(c.set)) continue;
       const prev = byName.get(c.name);
       if (!prev) {
         byName.set(c.name, c);
@@ -1029,8 +1257,8 @@ export class CardsDb {
     for (const c of this.byId.values()) {
       if (!c.collectible) continue;
       if (c.set === 'VANILLA') continue;
-      if (format === 'standard' && !(c.set && STANDARD_SETS.has(c.set))) continue;
-      if (format === 'arena' && !(c.set && ARENA_SETS_36_0.has(c.set))) continue;
+      if (format === 'standard' && !this.isStandardSet(c.set)) continue;
+      if (format === 'arena' && !this.isArenaSet(c.set)) continue;
       if (!cardMatchesGenPool(c, filter, klass)) continue;
       const prev = byName.get(c.name);
       if (!prev) {

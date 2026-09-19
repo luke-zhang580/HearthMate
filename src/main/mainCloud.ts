@@ -303,7 +303,12 @@ export async function refreshCloudStats(): Promise<void> {
     host.ctx.cloudArenaUgCards = cloudMapIfNonEmpty(arenaUg) ?? host.ctx.cloudArenaUgCards;
     if (arenaClass?.size) host.ctx.cloudArenaClassOverviewNormal = arenaClass;
     if (arenaClassUg?.size) host.ctx.cloudArenaClassOverviewUg = arenaClassUg;
-    if (arenaDiscover?.length) host.ctx.tracker?.setArenaDiscoverIds(arenaDiscover);
+    if (arenaDiscover?.length) {
+      host.ctx.tracker?.setArenaDiscoverIds(arenaDiscover);
+      // 竞技场赛季系列由这份发现池反推（L5）：轮换当天即生效，不必等仓库改 ARENA_SETS_36_0。
+      // 命中太少 / 系列数离谱时 applyArenaDiscoverPool 自己回落常量并计 diag，这里只管刷新版本号。
+      if (host.ctx.cardsDb.applyArenaDiscoverPool(arenaDiscover)) host.ctx.arenaRevision++;
+    }
     host.ctx.cloudArenaClassNormal = new Map();
     host.ctx.cloudArenaClassUg = new Map();
     host.ctx.arenaClassFetchKey = null;
