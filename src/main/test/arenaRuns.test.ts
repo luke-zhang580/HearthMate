@@ -127,7 +127,10 @@ test('arenaRunsView：同修订返回同一引用；修订变化只重算输入�
 });
 
 test('get-arena-runs：下发列表走 arenaRunsInSeason，与赛季摘要同一窗口', () => {
-  const ipc = fs.readFileSync(path.resolve(__dirname, '../../../src/main/mainIpcHandlers.ts'), 'utf8');
+  const ipc = fs.readFileSync(
+    path.resolve(__dirname, '../../../src/main/mainIpcHandlers.ts'),
+    'utf8',
+  );
   assert.match(ipc, /arenaRunsInSeason\(/);
   assert.match(ipc, /const \{ rows, season \} = arenaRunsView\(host\.ctx\)/);
   assert.match(ipc, /arenaRunsInSeason\(rows, season\.startTs\)/);
