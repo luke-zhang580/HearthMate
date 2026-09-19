@@ -1,0 +1,2272 @@
+//! 存储装配（`src/main/mainBoot/{bootStores,bootStats,bootArena}.ts` 的 Rust 对位）。
+//!
+//! # 1. TS → Rust 对应表
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `bootStores.initAppStores` | [`Stores::open`] |
+//! | `bootStores.loadCardsOnReady` | [`load_cards_on_ready`] |
+//! | `bootStores.runDeferredStoreBoot`（Arena.log 一次性修复） | [`run_deferred_store_boot`] |
+//! | `bootStats.initStatsServices` | [`Stores::open`] 的 meta / 原型 / 云统计三段 |
+//! | `bootArena.initArenaParser` 的事件体 | [`Stores::on_arena_event`] |
+//! | `bootArena.flushArenaQueueDeckCodes` | [`Stores::flush_arena_queue_codes`] |
+//! | `bootTracker` 的 `onMatch` 体 | [`Stores::on_match`] |
+//! | `mainCloud.syncCloudStats` / `refreshCloudStats` | [`sync_cloud_stats`] / [`refresh_cloud_stats_blocking`] |
+//! | `mainCloud.refreshBgLeaderboard` | [`spawn_leaderboard_loop`] |
+//! | `mainIntegrations.applyProxySettings` | [`Stores::apply_proxy`] |
+//! | `main.ts:storeIssuesOf` | [`Stores::store_issues`] |
+//! | `main.ts:buildCloudState` | [`Stores::cloud_shard`] |
+//!
+//! # 2. 打开顺序（与 `bootStores.ts` 逐行对应，顺序不能乱）
+//!
+//! 1. `CardsDb`（缓存目录 `<userData>/cards`，随包快照目录 `<appPath>/data`）
+//!    → 衍生卡关系（用户目录优先）→ Firestone 包；
+//! 2. `MatchStore`（`matches.json` + `pending-matches.json`）；
+//! 3. `DeckLibrary`（`decks.json`）；
+//! 4. `ArenaStore`（`arena.json`，稀有度查询接卡库）；
+//! 5. `QualityStore`（`quality.json`，TS 里在 `bootTracker` 里建，Rust 侧统一收到这里）；
+//! 6. `CardArtCache`（`<userData>/cards/art`）；
+//! 7. `MetaStatsDb`（用户目录 → 内置模板，`metaDemoMode` 决定内置样本上不上屏）；
+//! 8. `ArchetypeDb`（同上优先级）；
+//! 9. `CloudStatsService`（`<userData>/cloud-cache`，端点 = 内置 + Firestone 解包 + 用户覆盖文件）。
+//!
+//! 一次性修复（`arena-repaired-v2`）与卡库下载都**不在**这条同步链路上：
+//! 前者走 [`run_deferred_store_boot`]，后者走 [`load_cards_on_ready`]，都在开窗之后。
+//!
+//! # 3. 锁模型
+//!
+//! [`Stores`] **不在** [`crate::context::Ctx`] 的互斥锁里——那把锁的约定是「锁内不做 IO」，
+//! 而这里每个存储调用都可能读写磁盘。命令体的写法是：
+//!
+//! ```text
+//! let stores = ctx.stores();                 // Arc 克隆，无锁
+//! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
+//! ```
+//!
+//! 每个存储各一把锁，**锁序**固定为下表自上而下，跨存储操作必须按序取、且尽量不嵌套：
+//!
+//! `cards` → `matches` → `pending` → `arena` → `deck_lib` → `quality` → `meta` →
+//! `archetypes` → `cloud` → `cloud_state` → `art` → `official` → `memo`
+//!
+//! 锁被毒化时一律 `into_inner()` 继续用（与 [`crate::context::AppContext::with`] 同口径）：
+//! 存储本身在 panic 之后仍是一致的，丢掉整个存储反而更糟。
+//!
+//! **阻塞网络**：`hm_data::net::HttpClient` 是阻塞接口，所有走网的调用
+//! （卡库下载 / 云统计 / 卡图回源 / 官网品质图）必须在 `spawn_blocking` 或专用线程里跑，
+//! 不能占着 tokio 的工作线程。
+//!
+//! # 4. 给 W2-engine（`engine.rs` / `ipc/deck.rs` / `memory.rs`）的接口清单
+//!
+//! | 入口 | 用途 |
+//! | --- | --- |
+//! | [`Stores::cards`] | `Arc<RwLock<CardsDb>>`：Tracker 建索引 / 查名字，读走 `read()` |
+//! | [`Stores::on_match`] | Tracker 的 `onMatch` 投递（落库 → 重试队列 → revision → 竞技场归属） |
+//! | [`Stores::replay_pending_matches`] | 上次退出时 spill 的战绩重投（接线完成后调一次） |
+//! | [`Stores::on_arena_event`] | `Arena.log` 解析器的事件入口（含 contains 静默窗口） |
+//! | [`Stores::flush_arena_contains`] | 静默窗到期时提交牌集快照（由 [`spawn_flush_loop`] 驱动） |
+//! | [`Stores::apply_memory_arena_deck`] | 内存侧车的权威牌集 / 礼包子卡候选 |
+//! | [`Stores::bind_arena_queue_deck`] | 竞技场开局码 → 轮次绑定（`decks.onQueued`） |
+//! | [`Stores::with_quality`] | Tracker 的品质档案 |
+//! | [`Stores::with_arena`] / [`Stores::with_matches`] | 其余直接借用 |
+//! | [`Stores::bump_arena_revision`] | 改了竞技场数据后抬版本号（`arenaRevision` 进状态帧） |
+//!
+//! 竞技场事件与内存候选**只经这两个入口**进 `ArenaStore`，W2-engine 不直接持有存储。
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+use indexmap::IndexMap;
+use serde_json::{json, Map, Value};
+use tauri::{AppHandle, Manager as _};
+
+use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
+use hm_core::types::StoreIssue;
+use hm_data::archetypes::db::ArchetypeDb;
+use hm_data::arena::events::ArenaEvent as DataArenaEvent;
+use hm_data::arena::repair::{apply_arena_event, ARENA_REPAIR_FLAG};
+use hm_data::arena::runs::arena_mode_from_game_type;
+use hm_data::arena::store::{ArenaStore, ArenaStoreOptions, RarityLookup};
+use hm_data::art::cache::CardArtCache;
+use hm_data::cards::db::{CardsDb, CardsDbOptions};
+use hm_data::cards::official::OfficialImagesCache;
+use hm_data::clock::{Clock, LocalTz};
+use hm_data::cloud::orchestrate::{
+    startup_delay_ms, CloudRefreshOutcome, CloudRetryState, CloudRoundAction,
+};
+use hm_data::cloud::parse::{
+    ArenaCardCloudStat, ArenaClassCloudStat, BgHeroCloudStat, CloudFetchSizes,
+    ConstructedArchetypeCloudStat, ConstructedSelection, CLOUD_CACHE_TTL_MS,
+};
+use hm_data::cloud::service::{CloudStatsOptions, CloudStatsService};
+use hm_data::cloud::slices::CloudSlice;
+use hm_data::decklib::DeckLibrary;
+use hm_data::matches::pending::{
+    classify_match_write_failure, pending_match_key, FailedMatchReason, FailedMatchWrite,
+    MatchDeliverOutcome, PendingContext, PendingMatchSpill, PendingMatchWrite,
+    MAX_MATCH_WRITE_ATTEMPTS, MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE,
+};
+use hm_data::matches::record::sanitize_match_record;
+use hm_data::matches::store::{MatchStore, MatchStoreOptions};
+use hm_data::meta::{MetaStatsDb, MetaStatsSource};
+use hm_data::net::http_client::HttpClient;
+use hm_data::net::policy::resolve_proxy_config;
+use hm_data::quality::QualityStore;
+
+use crate::context::AppContext;
+
+/* ───────────────────────────── 常量 ───────────────────────────── */
+
+/// 写盘防抖 / 竞技场静默窗的驱动节拍。
+pub const STORE_FLUSH_TICK_MS: u64 = 250;
+/// 云统计固定周期（TS `CLOUD_CACHE_TTL_MS`，12 h）。
+pub const CLOUD_REFRESH_INTERVAL_MS: i64 = CLOUD_CACHE_TTL_MS;
+/// 战棋榜刷新的轮询节拍；真正该不该刷由 `bg_leaderboard_refresh_blocked` 判。
+pub const LEADERBOARD_TICK_MS: u64 = 60_000;
+
+/* ───────────────────────────── 路径 ───────────────────────────── */
+
+/// 存储文件路径（TS `fsSafe.userDataFile` 的那一组）。
+#[derive(Debug, Clone)]
+pub struct StorePaths {
+    /// `%APPDATA%\HearthMate`
+    pub user_data: PathBuf,
+    /// 随包数据目录（`<appPath>/data`）：卡库快照 / 关系 / Firestone 包 / meta / 原型。
+    pub bundled_data: PathBuf,
+    /// `<userData>/cards`（卡库缓存 + `art/` 子目录）
+    pub cards_cache: PathBuf,
+    /// `<userData>/cloud-cache`
+    pub cloud_cache: PathBuf,
+    /// `<userData>/matches.json`
+    pub matches: PathBuf,
+    /// `<userData>/pending-matches.json`
+    pub pending_matches: PathBuf,
+    /// `<userData>/decks.json`
+    pub decks: PathBuf,
+    /// `<userData>/arena.json`
+    pub arena: PathBuf,
+    /// `<userData>/quality.json`
+    pub quality: PathBuf,
+    /// `<userData>/skins`（`skin-pick-image` 的落地目录）
+    pub skins: PathBuf,
+    /// `<userData>/arena-repaired-v2`（一次性修复标记）
+    pub arena_repair_flag: PathBuf,
+}
+
+impl StorePaths {
+    /// 从 userData 根与随包数据目录推出其余路径。
+    #[must_use]
+    pub fn new(user_data: &Path, bundled_data: &Path) -> Self {
+        Self {
+            bundled_data: bundled_data.to_path_buf(),
+            cards_cache: user_data.join("cards"),
+            cloud_cache: user_data.join("cloud-cache"),
+            matches: user_data.join("matches.json"),
+            pending_matches: user_data.join(PENDING_MATCHES_FILE),
+            decks: user_data.join("decks.json"),
+            arena: user_data.join("arena.json"),
+            quality: user_data.join("quality.json"),
+            skins: user_data.join("skins"),
+            arena_repair_flag: user_data.join(ARENA_REPAIR_FLAG),
+            user_data: user_data.to_path_buf(),
+        }
+    }
+}
+
+/* ───────────────────────────── 设置快照 ───────────────────────────── */
+
+/// 装配与后台任务要用的设置切片（一次取齐，避免反复进 `Ctx` 锁）。
+#[derive(Debug, Clone, Default)]
+pub struct SettingsSnapshot {
+    pub lang: String,
+    pub cloud_stats_enabled: bool,
+    pub meta_demo_mode: bool,
+    pub proxy_mode: String,
+    pub proxy_url: String,
+    pub constructed_rank: String,
+    pub constructed_time: String,
+    pub bg_mmr_slice: String,
+    pub bg_time_slice: String,
+    pub arena_time_slice: String,
+}
+
+impl SettingsSnapshot {
+    /// 从设置库取一份（在 `Ctx` 锁内调用，出锁后再用）。
+    #[must_use]
+    pub fn of(settings: &crate::settings::SettingsStore) -> Self {
+        Self {
+            lang: settings.text("lang").to_string(),
+            cloud_stats_enabled: settings.flag("cloudStatsEnabled"),
+            meta_demo_mode: settings.flag("metaDemoMode"),
+            proxy_mode: settings.text("proxyMode").to_string(),
+            proxy_url: settings.text("proxyUrl").to_string(),
+            constructed_rank: settings.text("constructedRank").to_string(),
+            constructed_time: settings.text("constructedTime").to_string(),
+            bg_mmr_slice: settings.text("bgMmrSlice").to_string(),
+            bg_time_slice: settings.text("bgTimeSlice").to_string(),
+            arena_time_slice: settings.text("arenaTimeSlice").to_string(),
+        }
+    }
+
+    /// 设置页那几项 → [`CloudSlice`]（TS `cloudSliceFromSettings`）。
+    #[must_use]
+    pub fn cloud_slice(&self) -> CloudSlice {
+        use hm_data::cloud::slices as s;
+        let base = s::default_cloud_slice();
+        CloudSlice {
+            constructed_rank: s::parse_constructed_rank(Some(&self.constructed_rank))
+                .unwrap_or(base.constructed_rank),
+            constructed_time: s::parse_constructed_time(Some(&self.constructed_time))
+                .unwrap_or(base.constructed_time),
+            constructed_format: None,
+            bg_mmr_slice: s::parse_bg_mmr_slice(Some(&self.bg_mmr_slice))
+                .unwrap_or(base.bg_mmr_slice),
+            bg_time_slice: s::parse_bg_time_slice(Some(&self.bg_time_slice))
+                .unwrap_or(base.bg_time_slice),
+            arena_time_slice: Some(
+                s::parse_arena_time_slice(Some(&self.arena_time_slice))
+                    .or(base.arena_time_slice)
+                    .unwrap_or_else(|| s::ARENA_TIME_SLICE.to_string()),
+            ),
+        }
+    }
+}
+
+/* ───────────────────────────── 云内存态 ───────────────────────────── */
+
+/// `mainCloud.ts` 里散在 `AppContext` 上的云内存态。
+#[derive(Debug, Default)]
+pub struct CloudState {
+    pub bg_heroes: Option<IndexMap<String, BgHeroCloudStat>>,
+    pub arena_cards: Option<IndexMap<String, ArenaCardCloudStat>>,
+    pub arena_ug_cards: Option<IndexMap<String, ArenaCardCloudStat>>,
+    pub arena_class_normal: Option<IndexMap<String, ArenaClassCloudStat>>,
+    pub arena_class_ug: Option<IndexMap<String, ArenaClassCloudStat>>,
+    pub archetypes: Option<IndexMap<String, ConstructedArchetypeCloudStat>>,
+    pub constructed_loaded: bool,
+    pub constructed_format: String,
+    pub constructed_selection: Option<ConstructedSelection>,
+    pub stats_updated_at: Option<f64>,
+    pub stats_fetched_at: Option<f64>,
+    pub stats_stale_at: Option<f64>,
+    pub degraded: bool,
+    pub upstream_constructed_patch: Option<String>,
+    pub arena_patch_start_ms: Option<i64>,
+    pub leaderboard_rows: Vec<hm_data::cloud::leaderboard::BgLeaderboardRow>,
+    pub leaderboard_fetched_at: i64,
+    pub leaderboard_failed_at: i64,
+    /// 连续全失败次数的退避状态（TS `cloudStatsRetryFailCount`）。
+    pub retry: CloudRetryState,
+}
+
+impl CloudState {
+    /// TS `stopCloudStats()` 的清空段。
+    fn reset(&mut self) {
+        let leaderboard = std::mem::take(&mut self.leaderboard_rows);
+        let fetched = self.leaderboard_fetched_at;
+        *self = Self::default();
+        // 榜单与云统计开关无关（战棋对局才拉），不随之清空
+        self.leaderboard_rows = leaderboard;
+        self.leaderboard_fetched_at = fetched;
+    }
+}
+
+/* ───────────────────────────── 记忆化 ───────────────────────────── */
+
+/// 按版本号记忆化的重字段（TS `main.ts` 的 `MemoCell` 一族）。
+///
+/// 分片广播按**内容**判变（[`crate::state::state_shard_delta`]），这里的记忆化只为省
+/// 重建开销；但两者叠在一起的效果与 TS 的「按引用判变」一致：键没变 → 同一份 `Value`。
+#[derive(Debug, Default)]
+struct Memo {
+    key: String,
+    value: Value,
+    primed: bool,
+}
+
+impl Memo {
+    fn get(&mut self, key: &str, build: impl FnOnce() -> Value) -> Value {
+        if self.primed && self.key == key {
+            return self.value.clone();
+        }
+        let value = build();
+        self.key = key.to_string();
+        self.value = value.clone();
+        self.primed = true;
+        value
+    }
+}
+
+#[derive(Debug, Default)]
+struct StateMemo {
+    meta: Memo,
+    meta_sources: Memo,
+    cloud: Memo,
+    cards_db: Memo,
+    arena_runs: Memo,
+}
+
+/* ───────────────────────────── 版本号 ───────────────────────────── */
+
+#[derive(Debug, Default)]
+struct Revisions {
+    matches: AtomicI64,
+    arena: AtomicI64,
+    meta: AtomicI64,
+    cloud_generation: AtomicI64,
+}
+
+/* ───────────────────────── 重试队列 ───────────────────────── */
+
+/// 落库失败的受控重试队列（TS `tracker` 里的 `pendingMatchWrites` / `failedMatchWrites`）。
+#[derive(Debug, Default)]
+struct PendingQueue {
+    pending: Vec<PendingMatchWrite>,
+    failed: Vec<FailedMatchWrite>,
+    spill_error: Option<String>,
+}
+
+/// [`Stores::on_match`] 的结果（调用方据此决定要不要广播）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MatchLanded {
+    /// 是不是一条新记录（`append_unique` 的返回值）。
+    pub appended: bool,
+    /// 本条进了重试队列。
+    pub queued: bool,
+    /// 本条被判永久失败。
+    pub failed: bool,
+}
+
+/* ───────────────────────── 卡库稀有度桥 ───────────────────────── */
+
+/// `ArenaStore` 的稀有度查询（TS `opts.rarityOf`）。
+#[derive(Debug)]
+struct CardsRarity(Arc<RwLock<CardsDb>>);
+
+impl RarityLookup for CardsRarity {
+    fn rarity_of(&self, card_id: &str) -> Option<String> {
+        let db = read_or_recover(&self.0);
+        db.get(card_id).and_then(|c| c.rarity.clone())
+    }
+}
+
+/* ───────────────────────────── Stores ───────────────────────────── */
+
+/// 全部 hm-data 存储的持有者。进程内一份，放在 `AppContext` 的**锁外**。
+#[derive(Debug)]
+pub struct Stores {
+    paths: StorePaths,
+    cards: Arc<RwLock<CardsDb>>,
+    matches: Mutex<MatchStore>,
+    spill: Mutex<PendingMatchSpill>,
+    queue: Mutex<PendingQueue>,
+    arena: Mutex<ArenaStore>,
+    deck_lib: Mutex<DeckLibrary>,
+    quality: Mutex<QualityStore>,
+    meta: RwLock<MetaStatsDb>,
+    archetypes: RwLock<ArchetypeDb>,
+    cloud: Mutex<CloudStatsService>,
+    cloud_state: RwLock<CloudState>,
+    art: Mutex<CardArtCache>,
+    official: Mutex<OfficialImagesCache>,
+    http: RwLock<Arc<dyn HttpClient>>,
+    memo: Mutex<StateMemo>,
+    revisions: Revisions,
+    /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
+    arena_contains_due: AtomicI64,
+    /// 卡库下载 / 云刷新是否已经在跑（避免叠任务）。
+    cards_loading: AtomicBool,
+    cloud_refreshing: AtomicBool,
+}
+
+/// 读锁；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
+fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|p| {
+        tracing::error!("[stores] 读锁曾被 panic 毒化，继续使用既有数据");
+        p.into_inner()
+    })
+}
+
+fn write_or_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|p| {
+        tracing::error!("[stores] 写锁曾被 panic 毒化，继续使用既有数据");
+        p.into_inner()
+    })
+}
+
+fn lock_or_recover<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|p| {
+        tracing::error!("[stores] 互斥锁曾被 panic 毒化，继续使用既有数据");
+        p.into_inner()
+    })
+}
+
+/// 用户目录优先、随包快照兜底地读一个 JSON（TS `userThenBundledJson`）。
+fn user_then_bundled(paths: &StorePaths, file_name: &str) -> Vec<(String, Value)> {
+    [
+        paths.user_data.join(file_name),
+        paths.bundled_data.join(file_name),
+    ]
+    .into_iter()
+    .filter_map(|p| {
+        let text = std::fs::read_to_string(&p).ok()?;
+        let json = serde_json::from_str::<Value>(&text).ok()?;
+        Some((p.to_string_lossy().to_string(), json))
+    })
+    .collect()
+}
+
+/// 文件集签名（TS 的「路径 + mtime + size」）。
+fn sources_signature(paths: &StorePaths, file_name: &str) -> String {
+    let mut out = String::new();
+    for p in [
+        paths.user_data.join(file_name),
+        paths.bundled_data.join(file_name),
+    ] {
+        let meta = std::fs::metadata(&p).ok();
+        let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
+        let mtime = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis());
+        out.push_str(&format!("{}|{size}|{mtime};", p.to_string_lossy()));
+    }
+    out
+}
+
+impl Stores {
+    /// 按 `bootStores.ts` 的顺序打开全部存储。构造过程永不失败：坏档走 `.corrupt-*`
+    /// 备份并记进 [`Stores::store_issues`]。
+    #[must_use]
+    pub fn open(paths: StorePaths, settings: &SettingsSnapshot) -> Arc<Self> {
+        let clock = Clock::System;
+        let http: Arc<dyn HttpClient> = build_http_client(settings);
+
+        // 1. 卡库（构造即读一次 card-sets 缓存；卡名本体在 load_cards_on_ready 里补）
+        let mut cards = CardsDb::new(
+            paths.cards_cache.clone(),
+            CardsDbOptions {
+                bundled_dir: Some(paths.bundled_data.clone()),
+                ..CardsDbOptions::default()
+            },
+        );
+        for (_, json) in user_then_bundled(&paths, "related-cards.json") {
+            if hm_data::cards::related::is_valid_related_data(&json) {
+                if let Ok(data) = serde_json::from_value(json) {
+                    cards.set_related(data);
+                    break;
+                }
+            }
+        }
+        let firestone_candidates: Vec<Value> = user_then_bundled(&paths, "firestone-pack.json")
+            .into_iter()
+            .map(|(_, json)| json)
+            .collect();
+        let firestone = hm_data::cards::firestone::pick_best_firestone_pack(&firestone_candidates);
+        cards.load_firestone_pack(Some(&firestone));
+        let cards = Arc::new(RwLock::new(cards));
+
+        // 2. 战绩 + spill
+        let matches = MatchStore::open(
+            &paths.matches,
+            MatchStoreOptions {
+                pending_file: Some(paths.pending_matches.clone()),
+                clock,
+                tz: LocalTz::System,
+                fingerprint: None,
+            },
+        );
+        let spill = PendingMatchSpill::new(&paths.pending_matches, clock);
+
+        // 3. 卡组库
+        let deck_lib = DeckLibrary::open(&paths.decks, clock);
+
+        // 4. 竞技场（稀有度查询接卡库）
+        let arena = ArenaStore::open(
+            &paths.arena,
+            ArenaStoreOptions {
+                persist_debounce_ms: hm_data::arena::store::DEFAULT_PERSIST_DEBOUNCE_MS,
+                clock,
+                rarity_of: Some(Arc::new(CardsRarity(Arc::clone(&cards)))),
+            },
+        );
+
+        // 5. 品质档案
+        let quality = QualityStore::open(Some(&paths.quality), clock);
+
+        // 6. 卡图缓存
+        let art = CardArtCache::new(&paths.user_data);
+
+        // 7. 本地 meta（内置样本按 metaDemoMode 决定上不上屏）
+        let mut meta = MetaStatsDb::new();
+        let meta_sources: Vec<MetaStatsSource> = user_then_bundled(&paths, "meta-stats.json")
+            .into_iter()
+            .map(|(label, json)| MetaStatsSource { label, json })
+            .collect();
+        meta.load_from_sources(
+            &meta_sources,
+            &sources_signature(&paths, "meta-stats.json"),
+            Some(settings.meta_demo_mode),
+        );
+
+        // 8. 对手原型库
+        let mut archetypes = ArchetypeDb::new();
+        let archetype_values: Vec<Value> = user_then_bundled(&paths, "archetypes.json")
+            .into_iter()
+            .map(|(_, json)| json)
+            .collect();
+        archetypes.load_from_values(&archetype_values);
+
+        // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
+        let (applied, base) =
+            hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(&firestone));
+        if !applied.is_empty() {
+            tracing::warn!("[cloud] Firestone 解包端点生效 {} 条", applied.len());
+        }
+        let merged = hm_data::cloud::endpoints::merge_cloud_endpoints(
+            &hm_data::cloud::endpoints::default_cloud_endpoints(),
+            &applied,
+            base.as_deref(),
+        );
+        let override_file = paths
+            .user_data
+            .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
+        let override_json = std::fs::read_to_string(&override_file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let load =
+            hm_data::cloud::endpoints::load_cloud_endpoints_config(override_json.as_ref(), &merged);
+        if !load.overridden.is_empty() || !load.rejected.is_empty() {
+            tracing::warn!(
+                "[cloud] 端点覆盖：生效 {:?}，拒收 {:?}",
+                load.overridden,
+                load.rejected
+            );
+        }
+        let mut cloud = CloudStatsService::new(
+            paths.cloud_cache.clone(),
+            CloudStatsOptions {
+                enabled: settings.cloud_stats_enabled,
+                endpoints: load.config,
+                ..CloudStatsOptions::default()
+            },
+        );
+        cloud.configure_slice(&settings.cloud_slice());
+
+        Arc::new(Self {
+            paths,
+            cards,
+            matches: Mutex::new(matches),
+            spill: Mutex::new(spill),
+            queue: Mutex::new(PendingQueue::default()),
+            arena: Mutex::new(arena),
+            deck_lib: Mutex::new(deck_lib),
+            quality: Mutex::new(quality),
+            meta: RwLock::new(meta),
+            archetypes: RwLock::new(archetypes),
+            cloud: Mutex::new(cloud),
+            cloud_state: RwLock::new(CloudState::default()),
+            art: Mutex::new(art),
+            official: Mutex::new(OfficialImagesCache::new()),
+            http: RwLock::new(http),
+            memo: Mutex::new(StateMemo::default()),
+            revisions: Revisions::default(),
+            arena_contains_due: AtomicI64::new(0),
+            cards_loading: AtomicBool::new(false),
+            cloud_refreshing: AtomicBool::new(false),
+        })
+    }
+
+    /* ─────────────────── 借用 ─────────────────── */
+
+    #[must_use]
+    pub fn paths(&self) -> &StorePaths {
+        &self.paths
+    }
+
+    /// 卡库（W2-engine 的 Tracker 共用这一份）。
+    #[must_use]
+    pub fn cards(&self) -> &Arc<RwLock<CardsDb>> {
+        &self.cards
+    }
+
+    /// 只读借卡库。
+    pub fn with_cards<R>(&self, f: impl FnOnce(&CardsDb) -> R) -> R {
+        f(&read_or_recover(&self.cards))
+    }
+
+    /// 可写借卡库（只有下载 / 刷新才需要）。
+    pub fn with_cards_mut<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
+        f(&mut write_or_recover(&self.cards))
+    }
+
+    pub fn with_matches<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
+        f(&mut lock_or_recover(&self.matches))
+    }
+
+    pub fn with_arena<R>(&self, f: impl FnOnce(&mut ArenaStore) -> R) -> R {
+        f(&mut lock_or_recover(&self.arena))
+    }
+
+    pub fn with_deck_lib<R>(&self, f: impl FnOnce(&mut DeckLibrary) -> R) -> R {
+        f(&mut lock_or_recover(&self.deck_lib))
+    }
+
+    pub fn with_quality<R>(&self, f: impl FnOnce(&mut QualityStore) -> R) -> R {
+        f(&mut lock_or_recover(&self.quality))
+    }
+
+    pub fn with_meta<R>(&self, f: impl FnOnce(&MetaStatsDb) -> R) -> R {
+        f(&read_or_recover(&self.meta))
+    }
+
+    pub fn with_archetypes<R>(&self, f: impl FnOnce(&ArchetypeDb) -> R) -> R {
+        f(&read_or_recover(&self.archetypes))
+    }
+
+    pub fn with_cloud<R>(&self, f: impl FnOnce(&mut CloudStatsService) -> R) -> R {
+        f(&mut lock_or_recover(&self.cloud))
+    }
+
+    pub fn with_cloud_state<R>(&self, f: impl FnOnce(&CloudState) -> R) -> R {
+        f(&read_or_recover(&self.cloud_state))
+    }
+
+    pub fn with_art<R>(&self, f: impl FnOnce(&mut CardArtCache) -> R) -> R {
+        f(&mut lock_or_recover(&self.art))
+    }
+
+    pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
+        f(&mut lock_or_recover(&self.official))
+    }
+
+    /// 当前取数客户端（跟随 `proxyMode` / `proxyUrl` 变化）。
+    #[must_use]
+    pub fn http(&self) -> Arc<dyn HttpClient> {
+        Arc::clone(&read_or_recover(&self.http))
+    }
+
+    /// 设置里的代理变了：重建取数客户端（TS `applyProxySettings`）。
+    pub fn apply_proxy(&self, settings: &SettingsSnapshot) {
+        let next = build_http_client(settings);
+        *write_or_recover(&self.http) = next;
+        let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
+        tracing::info!(
+            "[net] 代理口径：{}",
+            hm_data::net::policy::proxy_config_summary(&config)
+        );
+    }
+
+    /* ─────────────────── 版本号 ─────────────────── */
+
+    #[must_use]
+    pub fn matches_revision(&self) -> i64 {
+        self.revisions.matches.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn arena_revision(&self) -> i64 {
+        self.revisions.arena.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn meta_revision(&self) -> i64 {
+        self.revisions.meta.load(Ordering::Relaxed)
+    }
+
+    pub fn bump_matches_revision(&self) -> i64 {
+        self.revisions.matches.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn bump_arena_revision(&self) -> i64 {
+        self.revisions.arena.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn bump_meta_revision(&self) -> i64 {
+        self.revisions.meta.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /* ─────────────────── 存档问题 ─────────────────── */
+
+    /// 四个存储的存档问题（TS `storeIssuesOf`；设置那一份由 `app.rs` 自己加）。
+    #[must_use]
+    pub fn store_issues(&self) -> Vec<StoreIssue> {
+        let mut out = self.with_matches(|m| m.issues());
+        out.extend(self.with_deck_lib(|d| d.issues()));
+        out.extend(self.with_quality(|q| q.issues()));
+        out.extend(self.with_arena(|a| a.issues()));
+        out
+    }
+
+    /* ─────────────────── 落库链（W2-engine 调用） ─────────────────── */
+
+    /// Tracker 的 `onMatch` 投递（TS `bootTracker.ts` 的副作用顺序）。
+    ///
+    /// 顺序是硬要求：**落库先于一切副作用**（T-25）——`append_unique` 失败进重试队列时
+    /// 不能已经把竞技场模式改了、版本号抬了、侧车补录排了队。
+    pub fn on_match(&self, record: &Value, catchup: bool) -> MatchLanded {
+        let Some(clean) = sanitize_match_record(record) else {
+            tracing::warn!("[matches] 记录非法，直接判永久失败");
+            return MatchLanded {
+                failed: true,
+                ..MatchLanded::default()
+            };
+        };
+        self.deliver_match(&clean, catchup, 0)
+    }
+
+    /// 上次退出时 spill 的战绩重投（TS `replayPendingMatchSpill`，T-02）。
+    ///
+    /// 必须在 [`Stores::on_match`] 的接线完成之后调用一次。
+    pub fn replay_pending_matches(&self) -> usize {
+        let read = lock_or_recover(&self.spill).read();
+        {
+            let mut queue = lock_or_recover(&self.queue);
+            queue.failed = read.failed.clone();
+            queue.spill_error = read.error.clone();
+        }
+        let mut delivered = 0;
+        for item in read.pending {
+            let landed = self.deliver_match(&item.record, item.context.catchup, item.attempts);
+            if landed.appended {
+                delivered += 1;
+            }
+        }
+        self.persist_queue();
+        delivered
+    }
+
+    /// 重试队列里的记录再投一轮（写盘恢复后由 [`spawn_flush_loop`] 驱动）。
+    pub fn retry_pending_matches(&self) -> usize {
+        let batch: Vec<PendingMatchWrite> = {
+            let mut queue = lock_or_recover(&self.queue);
+            std::mem::take(&mut queue.pending)
+        };
+        let mut ok = 0;
+        for item in batch {
+            let landed = self.deliver_match(&item.record, item.context.catchup, item.attempts);
+            if landed.appended {
+                ok += 1;
+            }
+        }
+        if ok > 0 {
+            self.persist_queue();
+        }
+        ok
+    }
+
+    fn deliver_match(
+        &self,
+        record: &hm_core::types::MatchRecord,
+        catchup: bool,
+        attempts: u32,
+    ) -> MatchLanded {
+        let value = match serde_json::to_value(record) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("[matches] 记录序列化失败：{e}");
+                return MatchLanded {
+                    failed: true,
+                    ..MatchLanded::default()
+                };
+            }
+        };
+        // 1. 落库先于一切副作用
+        let appended = match self.with_matches(|m| m.append_unique(&value)) {
+            Ok(is_new) => is_new,
+            Err(err) => {
+                let (outcome, reason) =
+                    classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS);
+                tracing::warn!("[matches] 落库失败（{outcome:?}）：{err}");
+                self.enqueue_failure(record, catchup, attempts, outcome, reason);
+                self.persist_queue();
+                return MatchLanded {
+                    appended: false,
+                    queued: outcome == MatchDeliverOutcome::Retry,
+                    failed: outcome == MatchDeliverOutcome::Permanent,
+                };
+            }
+        };
+        // 2. 竞技场模式回写（冷启动 catchup 同样回写；setCurrentMode 按对局时间定位轮次）
+        let game_type = record.game_type.as_deref();
+        if let Some(mode) = arena_mode_from_game_type(game_type) {
+            if self.with_arena(|a| a.set_current_mode(mode, Some(record.ts))) {
+                self.bump_arena_revision();
+            }
+        }
+        // 3. 版本号：竞技场 W/L 来自全历史战绩，同模式的后续比赛也要让页面重新取数
+        self.bump_matches_revision();
+        self.bump_arena_revision();
+        MatchLanded {
+            appended,
+            queued: false,
+            failed: false,
+        }
+    }
+
+    fn enqueue_failure(
+        &self,
+        record: &hm_core::types::MatchRecord,
+        catchup: bool,
+        attempts: u32,
+        outcome: MatchDeliverOutcome,
+        reason: Option<FailedMatchReason>,
+    ) {
+        let mut queue = lock_or_recover(&self.queue);
+        let now = Clock::System.now_ms();
+        if outcome == MatchDeliverOutcome::Permanent {
+            queue.failed.push(FailedMatchWrite {
+                record: record.clone(),
+                reason: reason.unwrap_or(FailedMatchReason::Invalid),
+                at: now,
+            });
+            return;
+        }
+        let key = pending_match_key(record);
+        if let Some(existing) = queue
+            .pending
+            .iter_mut()
+            .find(|p| pending_match_key(&p.record) == key)
+        {
+            existing.attempts = attempts + 1;
+            return;
+        }
+        queue.pending.push(PendingMatchWrite {
+            record: record.clone(),
+            context: PendingContext { catchup },
+            attempts: attempts + 1,
+        });
+        // 队列超长：最旧的一条转入 failed（overflow）
+        while queue.pending.len() > MAX_PENDING_MATCH_WRITES {
+            let dropped = queue.pending.remove(0);
+            queue.failed.push(FailedMatchWrite {
+                record: dropped.record,
+                reason: FailedMatchReason::Overflow,
+                at: now,
+            });
+        }
+    }
+
+    fn persist_queue(&self) {
+        let (pending, failed) = {
+            let queue = lock_or_recover(&self.queue);
+            (queue.pending.clone(), queue.failed.clone())
+        };
+        let error = lock_or_recover(&self.spill).write(&pending, &failed);
+        lock_or_recover(&self.queue).spill_error = error;
+    }
+
+    /// `HsVM.pendingMatchWrites`（TS `pendingMatchWritesVM`）；队列全空时缺省。
+    #[must_use]
+    pub fn pending_match_writes_vm(&self) -> Option<Value> {
+        let queue = lock_or_recover(&self.queue);
+        if queue.pending.is_empty() && queue.failed.is_empty() && queue.spill_error.is_none() {
+            return None;
+        }
+        let mut out = Map::new();
+        out.insert("retrying".to_string(), json!(queue.pending.len()));
+        out.insert("failed".to_string(), json!(queue.failed.len()));
+        if let Some(e) = &queue.spill_error {
+            out.insert("spillError".to_string(), json!(e));
+        }
+        Some(Value::Object(out))
+    }
+
+    /* ─────────────────── 竞技场入口（W2-engine 调用） ─────────────────── */
+
+    /// `Arena.log` 事件入口（TS `bootArena.initArenaParser` 的 `onEvent` 体）。
+    ///
+    /// 入参是 **`hm_core::log::arena::ArenaEvent`**（解析器的产物，W2-engine 手里那个），
+    /// 由 [`data_arena_event`] 折成 hm-data 的输入事件；两边的字段一一对应。
+    ///
+    /// 返回 `true` = 数据变了、该广播。牌集快照（`contains*`）走静默窗：逐行不广播，
+    /// 由 [`Stores::flush_arena_contains`] 在 `ARENA_CONTAINS_SETTLE_MS` 后一次性提交。
+    pub fn on_arena_event(&self, event: &CoreArenaEvent, catchup: bool) -> bool {
+        let timer_active = self.arena_contains_due.load(Ordering::Relaxed) > 0;
+        let mut broadcast_now = true;
+        if hm_core::log::arena::arena_should_flush_contains_on_event(event, timer_active) {
+            self.arena_contains_due.store(0, Ordering::Relaxed);
+            self.with_arena(|a| a.finish_contains());
+        }
+        let data_event = data_arena_event(event);
+        self.with_arena(|a| apply_arena_event(a, &data_event, catchup));
+        match event {
+            CoreArenaEvent::ContainsBegin { .. } | CoreArenaEvent::Contains { .. } => {
+                self.arena_contains_due.store(
+                    Clock::System.now_ms() + hm_core::log::arena::ARENA_CONTAINS_SETTLE_MS,
+                    Ordering::Relaxed,
+                );
+                broadcast_now = false;
+            }
+            CoreArenaEvent::Mode { mode, .. }
+                if hm_core::log::arena::arena_draft_mode_ends_run(mode) =>
+            {
+                self.arena_contains_due.store(0, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        if self.flush_arena_queue_codes() {
+            broadcast_now = true;
+        }
+        if broadcast_now {
+            self.bump_arena_revision();
+        }
+        broadcast_now
+    }
+
+    /// 静默窗到期：提交牌集快照（[`spawn_flush_loop`] 每拍检查一次）。
+    ///
+    /// 返回 `true` = 真的提交了，调用方广播。
+    pub fn flush_arena_contains(&self) -> bool {
+        let due = self.arena_contains_due.load(Ordering::Relaxed);
+        if due == 0 || Clock::System.now_ms() < due {
+            return false;
+        }
+        self.arena_contains_due.store(0, Ordering::Relaxed);
+        self.with_arena(|a| a.finish_contains());
+        self.bump_arena_revision();
+        true
+    }
+
+    /// 取消在跑的静默窗（watcher 会话切换时用）。
+    pub fn cancel_arena_contains(&self) {
+        self.arena_contains_due.store(0, Ordering::Relaxed);
+    }
+
+    /// 竞技场开局码 → 轮次绑定（TS `bindArenaQueueDeck`，`decks.onQueued`）。
+    pub fn bind_arena_queue_deck(&self, deck_id: &str, code: &str) -> bool {
+        let changed = self.with_arena(|a| a.note_queued_arena_deck_code(deck_id, code));
+        let flushed = self.flush_arena_queue_codes();
+        if changed || flushed {
+            self.bump_arena_revision();
+        }
+        changed || flushed
+    }
+
+    /// 待绑定的开局码再试一轮（卡库就绪后 dbfId → cardId 才查得到）。
+    pub fn flush_arena_queue_codes(&self) -> bool {
+        self.with_arena(|a| a.flush_pending_queued_decks())
+    }
+
+    /// 内存侧车给出的权威牌集（TS `applyMemoryArenaDeckFromReader`）。
+    ///
+    /// `card_ids` 是 m_slots 里读出的卡 id 列表；返回 `true` = 数据变了、该广播。
+    pub fn apply_memory_arena_deck(&self, card_ids: &[String], run_id: Option<&str>) -> bool {
+        if card_ids.is_empty() {
+            return false;
+        }
+        // replace = true 是默认：整表替换，错一帧下一帧即纠正（X-01）；
+        // create_run = false：侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 add_pick（A-01）。
+        let changed = self.with_arena(|a| {
+            a.apply_authoritative_card_ids(card_ids, run_id, None, true, false, true)
+        });
+        if changed {
+            self.bump_arena_revision();
+        }
+        changed
+    }
+
+    /// 三选一礼包的面卡 → 子卡映射（内存侧车 `arenaChoices` / `arenaPackages`）。
+    pub fn set_arena_package_members(
+        &self,
+        lookup: Option<Arc<dyn hm_data::arena::store::PackageMembers>>,
+    ) {
+        self.with_arena(|a| a.set_package_members_of(lookup));
+    }
+
+    /* ─────────────────── meta ─────────────────── */
+
+    /// 重载本地 meta（用户目录优先、内置模板兜底）并抬版本号。
+    ///
+    /// TS `reloadLocalMetaStats`：云统计关闭、`refresh-cards`、`metaDemoMode` 改动三处调用。
+    pub fn reload_local_meta(&self, demo_mode: bool) {
+        let sources: Vec<MetaStatsSource> = user_then_bundled(&self.paths, "meta-stats.json")
+            .into_iter()
+            .map(|(label, json)| MetaStatsSource { label, json })
+            .collect();
+        let signature = sources_signature(&self.paths, "meta-stats.json");
+        write_or_recover(&self.meta).load_from_sources(&sources, &signature, Some(demo_mode));
+        self.bump_meta_revision();
+    }
+
+    /// `metaDemoMode` 切换（`SideEffect::SyncMetaDemoMode`）；真变化才抬版本号。
+    pub fn set_meta_demo_mode(&self, on: bool) -> bool {
+        let changed = write_or_recover(&self.meta).set_demo_mode(on);
+        if changed {
+            self.bump_meta_revision();
+        }
+        changed
+    }
+
+    /* ─────────────────── 状态分片 ─────────────────── */
+
+    /// `AppState.cardsDb`。
+    #[must_use]
+    pub fn cards_db_vm(&self) -> Value {
+        let (status, locale, count, error, source, build, related, firestone) =
+            self.with_cards(|db| {
+                (
+                    db.status,
+                    db.locale.clone(),
+                    db.count(),
+                    db.error.clone(),
+                    db.source,
+                    db.build,
+                    db.last_related_error.clone(),
+                    db.firestone_version
+                        .clone()
+                        .map(|v| (v, db.firestone_related_count)),
+                )
+            });
+        let key = format!("{status:?}|{locale}|{count}|{error:?}|{source:?}|{build:?}");
+        lock_or_recover(&self.memo).cards_db.get(&key, || {
+            let mut out = Map::new();
+            out.insert(
+                "status".to_string(),
+                serde_json::to_value(status).unwrap_or(Value::Null),
+            );
+            out.insert("locale".to_string(), json!(locale));
+            out.insert("count".to_string(), json!(count));
+            if let Some(e) = &error {
+                out.insert("error".to_string(), json!(e));
+            }
+            if let Some(r) = &related {
+                let mut m = Map::new();
+                m.insert("message".to_string(), json!(r.message));
+                if let Some(p) = r.page {
+                    m.insert("page".to_string(), json!(p));
+                }
+                if let Some(a) = r.attempts {
+                    m.insert("attempts".to_string(), json!(a));
+                }
+                out.insert("relatedError".to_string(), Value::Object(m));
+            }
+            if let Some((version, related_count)) = &firestone {
+                out.insert(
+                    "firestone".to_string(),
+                    json!({ "version": version, "related": related_count }),
+                );
+            }
+            if let Some(s) = source {
+                out.insert(
+                    "source".to_string(),
+                    serde_json::to_value(s).unwrap_or(Value::Null),
+                );
+            }
+            if let Some(b) = build {
+                out.insert("build".to_string(), json!(b));
+            }
+            Value::Object(out)
+        })
+    }
+
+    /// `AppState.metaStats`（按 `metaStatsRevision` 记忆化）。
+    #[must_use]
+    pub fn meta_shard(&self) -> Value {
+        let key = format!("{}", self.meta_revision());
+        let meta = read_or_recover(&self.meta);
+        let empty = meta.is_empty();
+        let map = (!empty).then(|| meta.to_vm_map());
+        drop(meta);
+        lock_or_recover(&self.memo).meta.get(&key, || match map {
+            Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
+            None => Value::Null,
+        })
+    }
+
+    /// `AppState.metaStatsSources`。
+    #[must_use]
+    pub fn meta_sources_shard(&self) -> Value {
+        let key = format!("{}", self.meta_revision());
+        let meta = read_or_recover(&self.meta);
+        let empty = meta.is_empty();
+        let map = (!empty).then(|| meta.to_source_map());
+        drop(meta);
+        lock_or_recover(&self.memo)
+            .meta_sources
+            .get(&key, || match map {
+                Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
+                None => Value::Null,
+            })
+    }
+
+    /// `AppState.metaStatsSample`。
+    #[must_use]
+    pub fn meta_sample(&self) -> bool {
+        let meta = read_or_recover(&self.meta);
+        hm_data::meta::meta_stats_sample_flag(meta.is_empty(), meta.is_sample())
+    }
+
+    /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
+    #[must_use]
+    pub fn cloud_shard(&self, cloud_enabled: bool) -> Value {
+        let state = read_or_recover(&self.cloud_state);
+        let archetypes_len = state.archetypes.as_ref().map_or(0, IndexMap::len);
+        let key = format!(
+            "{cloud_enabled}|{}|{}|{archetypes_len}|{:?}|{:?}|{}|{}|{:?}|{}|{}",
+            state.degraded,
+            self.revisions.cloud_generation.load(Ordering::Relaxed),
+            state.stats_fetched_at,
+            state.stats_updated_at,
+            state.constructed_loaded,
+            state.constructed_format,
+            state.upstream_constructed_patch,
+            state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
+            state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
+        );
+        let built = build_cloud_value(&state, cloud_enabled, &read_or_recover(&self.archetypes));
+        drop(state);
+        lock_or_recover(&self.memo).cloud.get(&key, || built)
+    }
+
+    /* ─────────────────── 竞技场轮次视图 ─────────────────── */
+
+    /// `get-arena-runs` 的完整载荷（TS `arenaRunsView` + IPC 层的赛季窗口与倒序）。
+    ///
+    /// 每行：`ArenaRun` 的全部字段 + `heroName` / `picks`（**每抓评分**）/ `wins` / `losses` /
+    /// `score` / `statsMode` / `statsContext` / `refCards`（**参考榜**，只给进行中的轮次）。
+    /// 与 `hs.arenaSeason` 共用同一次计算（[`Stores::arena_season`]）。
+    #[must_use]
+    pub fn arena_runs_payload(&self, cloud_enabled: bool) -> Value {
+        let (rows, season) = self.arena_runs_view(cloud_enabled);
+        let visible =
+            hm_data::arena::season::arena_runs_in_season(&rows, season.start_ts, &|r: &Value| {
+                r["startTs"].as_i64().unwrap_or(0)
+            });
+        let newest_first = hm_data::arena::runs::arena_runs_newest_first(&visible);
+        Value::Array(newest_first)
+    }
+
+    /// `hs.arenaSeason` / `hs.arenaRunsTotal`（与 [`Stores::arena_runs_payload`] 同一份记忆化）。
+    #[must_use]
+    pub fn arena_season(&self, cloud_enabled: bool) -> (Value, i64) {
+        let (rows, season) = self.arena_runs_view(cloud_enabled);
+        (
+            serde_json::to_value(&season).unwrap_or(Value::Null),
+            rows.len() as i64,
+        )
+    }
+
+    /// 轮次行 + 赛季摘要。按 `arenaRevision | matchesRevision | 卡库指纹 | 云表指纹` 记忆化。
+    fn arena_runs_view(
+        &self,
+        cloud_enabled: bool,
+    ) -> (Vec<Value>, hm_data::arena::season::ArenaSeasonRecap) {
+        use hm_data::arena::season as season_mod;
+        let now = Clock::System.now_ms();
+        let cards_token =
+            self.with_cards(|db| format!("{}:{}:{:?}", db.locale, db.count(), db.status));
+        let (cloud_token, patch_start) = {
+            let state = read_or_recover(&self.cloud_state);
+            (
+                format!(
+                    "{cloud_enabled}|{}|{}|{}|{}",
+                    state.arena_cards.as_ref().map_or(0, IndexMap::len),
+                    state.arena_ug_cards.as_ref().map_or(0, IndexMap::len),
+                    state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
+                    state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
+                ),
+                state.arena_patch_start_ms,
+            )
+        };
+        let season_start =
+            season_mod::arena_season_start_ts(season_mod::arena_season_clock(now), patch_start);
+        let key = format!(
+            "{}|{}|{cards_token}|{cloud_token}|{season_start}",
+            self.arena_revision(),
+            self.matches_revision(),
+        );
+        let built = lock_or_recover(&self.memo).arena_runs.get(&key, || {
+            let rows = self.build_arena_run_rows(cloud_enabled);
+            let season_rows: Vec<season_mod::ArenaSeasonRow> = rows
+                .iter()
+                .map(|r| season_mod::ArenaSeasonRow {
+                    start_ts: r["startTs"].as_i64().unwrap_or(0),
+                    wins: r["wins"].as_i64().unwrap_or(0),
+                    losses: r["losses"].as_i64().unwrap_or(0),
+                    done: r["done"].as_bool().unwrap_or(false),
+                    score: r.get("score").and_then(Value::as_f64),
+                })
+                .collect();
+            let season = season_mod::arena_season_recap(&season_rows, season_start);
+            json!({
+                "rows": rows,
+                "season": serde_json::to_value(&season).unwrap_or(Value::Null),
+            })
+        });
+        let rows = built["rows"].as_array().cloned().unwrap_or_default();
+        let season = serde_json::from_value(built["season"].clone()).unwrap_or(
+            season_mod::ArenaSeasonRecap {
+                games: 0,
+                wins: 0,
+                losses: 0,
+                avg_wins: None,
+                avg_score: None,
+                high_wins: 0,
+                start_ts: season_start,
+            },
+        );
+        (rows, season)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn build_arena_run_rows(&self, cloud_enabled: bool) -> Vec<Value> {
+        use hm_data::arena::runs as runs_mod;
+        use hm_data::arena_pick_score as score_mod;
+        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
+        if runs.is_empty() {
+            return Vec::new();
+        }
+        let records = self.with_matches(|m| m.list());
+        let refs: Vec<runs_mod::ArenaMatchRef<'_>> = records
+            .iter()
+            .filter(|r| runs_mod::is_arena_match_game_type(r.game_type.as_deref()))
+            .map(|r| runs_mod::ArenaMatchRef {
+                ts: r.ts,
+                game_type: r.game_type.as_deref(),
+                result: r.result.as_str(),
+                deck_code: r.deck_code.as_deref(),
+            })
+            .collect();
+        let grouped = runs_mod::group_arena_matches_by_run(&runs, &refs, None);
+        let state = read_or_recover(&self.cloud_state);
+        let empty: IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat> = IndexMap::new();
+        let normal_bundle = score_mod::ArenaStatBundle {
+            global: cloud_enabled.then(|| state.arena_cards.as_ref()).flatten(),
+            by_class: IndexMap::new(),
+        };
+        let ug_bundle = score_mod::ArenaStatBundle {
+            global: cloud_enabled
+                .then(|| state.arena_ug_cards.as_ref())
+                .flatten(),
+            by_class: IndexMap::new(),
+        };
+        let cards = read_or_recover(&self.cards);
+        let mut out = Vec::with_capacity(runs.len());
+        for (run, window) in runs.iter().zip(grouped.iter()) {
+            let record = runs_mod::arena_run_record_from_matches(run.mode, window);
+            let hero_class =
+                score_mod::arena_hero_card_class(run.hero_card_id.as_deref(), |id: &str| {
+                    cards.get(id).and_then(|c| c.card_class.clone())
+                });
+            let stats_mode = record.observed_mode.map(|m| match m {
+                hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
+                hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
+            });
+            let picked = score_mod::pick_arena_stat_bundle(
+                stats_mode,
+                hero_class.as_deref(),
+                &normal_bundle,
+                &ug_bundle,
+                true,
+            );
+            let stats = picked.map.unwrap_or(&empty);
+            let class_wr = cloud_enabled
+                .then(|| {
+                    let overview = match picked.stats_mode {
+                        Some(score_mod::ArenaStatsMode::Underground) => {
+                            state.arena_class_ug.as_ref()
+                        }
+                        _ => state.arena_class_normal.as_ref(),
+                    };
+                    hm_data::cloud::parse::arena_class_winrate(overview, hero_class.as_deref())
+                })
+                .flatten();
+            // 展示 / 打分行：有权威牌集时以它为准，否则退回 Client chooses 流水
+            let rows = runs_mod::arena_run_pick_rows(&run.picks, run.deck.as_deref());
+            let named: Vec<(String, Option<String>)> = rows
+                .iter()
+                .map(|p| {
+                    (
+                        p.card_id.clone(),
+                        Some(runs_mod::arena_pick_display_name(
+                            &p.name,
+                            cards.get(&p.card_id).map(|c| c.name.as_str()),
+                            &p.card_id,
+                        )),
+                    )
+                })
+                .collect();
+            // 每抓评分：第 i 张只看见前 i-1 张，与当时三选一的卡组修正同口径
+            let picks = score_mod::score_arena_picks_sequential(
+                &named,
+                stats,
+                None,
+                class_wr,
+                &|id: &str| arena_lookup_card(&cards, id),
+                Some(&|id: &str| Some(cards.get_root_card_id(id))),
+                Some(&|id: &str| cards.firestone_related_ids(id).to_vec()),
+            );
+            let score = hm_data::arena::season::arena_run_score_avg(
+                &picks
+                    .iter()
+                    .map(|c| (c.projected_deck_score, c.rank_score))
+                    .collect::<Vec<_>>(),
+            );
+            let mut row = serde_json::to_value(run)
+                .ok()
+                .and_then(|v| match v {
+                    Value::Object(m) => Some(m),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            if let Some(name) = run
+                .hero_card_id
+                .as_deref()
+                .and_then(|id| cards.get(id))
+                .map(|c| c.name.clone())
+            {
+                row.insert("heroName".to_string(), Value::from(name));
+            }
+            row.insert(
+                "picks".to_string(),
+                serde_json::to_value(&picks).unwrap_or(Value::Null),
+            );
+            row.insert("wins".to_string(), json!(record.wins));
+            row.insert("losses".to_string(), json!(record.losses));
+            if let Some(s) = score {
+                row.insert("score".to_string(), json!(s));
+            }
+            if picked.map.is_some() {
+                if let Some(mode) = picked.stats_mode {
+                    let text = match mode {
+                        score_mod::ArenaStatsMode::Underground => "underground",
+                        score_mod::ArenaStatsMode::Normal => "normal",
+                    };
+                    row.insert("statsMode".to_string(), Value::from(text));
+                }
+                if let Some(ctx) = picked.stats_context.clone() {
+                    row.insert("statsContext".to_string(), Value::from(ctx));
+                }
+            }
+            // 参考榜只给进行中的轮次（已结束的看它没有意义，还要多算一遍）
+            if !run.done.unwrap_or(false) && picked.map.is_some() {
+                if let Some(klass) = hero_class.as_deref() {
+                    let ref_cards = hm_data::cloud::parse::top_arena_cards_for_class(
+                        stats,
+                        |id: &str| arena_lookup_info(&cards, id),
+                        Some(klass),
+                        30,
+                    );
+                    row.insert(
+                        "refCards".to_string(),
+                        serde_json::to_value(&ref_cards).unwrap_or(Value::Null),
+                    );
+                }
+            }
+            out.push(Value::Object(row));
+        }
+        out
+    }
+
+    /* ─────────────────── 清除战绩 ─────────────────── */
+
+    /// `clear-matches` 的事务体（TS `runClearMatchesAfterFlush` + `runClearMatches`）。
+    ///
+    /// 顺序：冲刷重试队列 → 备份 `matches.json` / WAL → `clear_all`（含 journal 回滚）
+    /// → 丢弃内存挂起队列 → 抬 `matchesRevision` / `arenaRevision`。
+    #[must_use]
+    pub fn clear_matches(&self) -> hm_data::matches::clear::ClearMatchesResult {
+        use hm_data::matches::clear as clear_mod;
+        let now = Clock::System.now_ms();
+        let file = self.paths.matches.clone();
+        let result = clear_mod::run_clear_matches_after_flush(
+            || {
+                self.persist_queue();
+                let spill_error = lock_or_recover(&self.queue).spill_error.clone();
+                let quality_ok = self.with_quality(|q| q.flush());
+                Ok(clear_mod::PersistFlushView {
+                    ok: spill_error.is_none(),
+                    spill_error,
+                    quality_ok,
+                })
+            },
+            || {
+                clear_mod::run_clear_matches(
+                    &file,
+                    now,
+                    || {
+                        self.with_matches(|m| m.clear_all())
+                            .map_err(|e| e.to_string())
+                    },
+                    || {
+                        {
+                            let mut queue = lock_or_recover(&self.queue);
+                            queue.pending.clear();
+                            queue.failed.clear();
+                        }
+                        self.persist_queue();
+                        self.bump_matches_revision();
+                        // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
+                        self.bump_arena_revision();
+                    },
+                )
+            },
+        );
+        // 诊断只在成功或 write 失败时附（cancel / backup / flush 原样返回）
+        let attach = result.ok || result.error == Some(clear_mod::ClearMatchesError::Write);
+        if !attach {
+            return result;
+        }
+        let (steps, backups, detail) = self.with_matches(|m| {
+            (
+                m.last_clear_steps.clone(),
+                m.last_clear_backups.clone(),
+                m.last_clear_error.clone(),
+            )
+        });
+        result.with_diagnostics(&steps, &backups, detail.as_deref())
+    }
+
+    /* ─────────────────── 收尾 ─────────────────── */
+
+    /// 写盘防抖的一拍：脏了就落盘（TS 里是各 store 自己的 `persistDebounceMs` 定时器）。
+    pub fn flush_dirty(&self) {
+        if self.with_arena(|a| a.is_dirty()) {
+            self.with_arena(|a| {
+                a.flush();
+            });
+        }
+        if self.with_quality(|q| q.is_dirty()) {
+            self.with_quality(|q| {
+                q.flush();
+            });
+        }
+    }
+
+    /// 退出前的检查点：全部落盘。
+    pub fn shutdown(&self) {
+        self.with_arena(|a| {
+            a.flush();
+            a.dispose();
+        });
+        self.with_quality(|q| {
+            q.flush();
+        });
+        self.persist_queue();
+    }
+}
+
+/* ───────────────────────── 卡面查询辅助 ───────────────────────── */
+
+/// 竞技场打分要的卡面（`arena_pick_score::ArenaOfferLookupCard`）。
+fn arena_lookup_card(
+    cards: &CardsDb,
+    id: &str,
+) -> Option<hm_data::arena_pick_score::ArenaOfferLookupCard> {
+    let c = cards.get(id)?;
+    Some(hm_data::arena_pick_score::ArenaOfferLookupCard {
+        name: Some(c.name.clone()),
+        #[allow(clippy::cast_precision_loss)]
+        cost: Some(c.cost as f64),
+        card_class: c.card_class.clone(),
+        classes: c.classes.clone().unwrap_or_default(),
+        card_type: c.card_type.clone(),
+        races: c.races.clone().unwrap_or_default(),
+    })
+}
+
+/// 参考榜要的卡面（`cloud::parse::ArenaCardLookupInfo`）。
+fn arena_lookup_info(
+    cards: &CardsDb,
+    id: &str,
+) -> Option<hm_data::cloud::parse::ArenaCardLookupInfo> {
+    let c = cards.get(id)?;
+    Some(hm_data::cloud::parse::ArenaCardLookupInfo {
+        name: Some(c.name.clone()),
+        #[allow(clippy::cast_precision_loss)]
+        cost: Some(c.cost as f64),
+        card_class: c.card_class.clone(),
+        classes: c.classes.clone().unwrap_or_default(),
+        card_type: c.card_type.clone(),
+    })
+}
+
+/* ───────────────────────── 事件折叠 ───────────────────────── */
+
+/// `hm_core::log::arena::ArenaEvent` → `hm_data::arena::events::ArenaEvent`。
+///
+/// 两边字段一一对应，差别只有 `Hero.snapshot`：hm-core 是 `Option<bool>`（缺省不写），
+/// hm-data 是 `bool`（缺省 false）。W2-engine 只认解析器那一个类型，折叠在这里做。
+#[must_use]
+pub fn data_arena_event(event: &CoreArenaEvent) -> DataArenaEvent {
+    match event {
+        CoreArenaEvent::Begin { run_key, ts } => DataArenaEvent::Begin {
+            run_key: run_key.clone(),
+            ts: *ts,
+        },
+        CoreArenaEvent::RedraftBegin { ts } => DataArenaEvent::RedraftBegin { ts: *ts },
+        CoreArenaEvent::Hero {
+            hero_card_id,
+            snapshot,
+            ts,
+        } => DataArenaEvent::Hero {
+            hero_card_id: hero_card_id.clone(),
+            snapshot: snapshot.unwrap_or(false),
+            ts: *ts,
+        },
+        CoreArenaEvent::Pick { card_id, name, ts } => DataArenaEvent::Pick {
+            card_id: card_id.clone(),
+            name: name.clone(),
+            ts: *ts,
+        },
+        CoreArenaEvent::ContainsBegin {
+            run_key,
+            related_run_key,
+            ts,
+        } => DataArenaEvent::ContainsBegin {
+            run_key: run_key.clone(),
+            related_run_key: related_run_key.clone(),
+            ts: *ts,
+        },
+        CoreArenaEvent::Contains { card_id, ts } => DataArenaEvent::Contains {
+            card_id: card_id.clone(),
+            ts: *ts,
+        },
+        CoreArenaEvent::Mode { mode, ts } => DataArenaEvent::Mode {
+            mode: mode.clone(),
+            ts: *ts,
+        },
+    }
+}
+
+/* ───────────────────────── cloud shard 构造 ───────────────────────── */
+
+fn build_cloud_value(state: &CloudState, enabled: bool, archetypes: &ArchetypeDb) -> Value {
+    let mut cloud = Map::new();
+    let mut attached = false;
+    if hm_data::cloud::parse::cloud_state_should_attach(
+        enabled,
+        state.archetypes.as_ref().map_or(0, IndexMap::len),
+        state.constructed_loaded,
+    ) {
+        attached = true;
+        if let Some(map) = state.archetypes.as_ref().filter(|m| !m.is_empty()) {
+            let rows: IndexMap<String, Value> = map
+                .iter()
+                .map(|(k, v)| (k.clone(), json!({ "wr": v.wr, "n": v.n })))
+                .collect();
+            cloud.insert(
+                "archetypes".to_string(),
+                serde_json::to_value(rows).unwrap_or(Value::Null),
+            );
+        }
+        if state.constructed_loaded {
+            cloud.insert("constructed".to_string(), constructed_view(state));
+        }
+    }
+    if enabled {
+        let ug = hm_data::cloud::parse::arena_class_ladder_of(state.arena_class_ug.as_ref());
+        let normal =
+            hm_data::cloud::parse::arena_class_ladder_of(state.arena_class_normal.as_ref());
+        if !ug.is_empty() || !normal.is_empty() {
+            let mut classes = Map::new();
+            if !ug.is_empty() {
+                classes.insert(
+                    "underground".to_string(),
+                    serde_json::to_value(&ug).unwrap_or(Value::Null),
+                );
+            }
+            if !normal.is_empty() {
+                classes.insert(
+                    "normal".to_string(),
+                    serde_json::to_value(&normal).unwrap_or(Value::Null),
+                );
+            }
+            cloud.insert("arenaClasses".to_string(), Value::Object(classes));
+            attached = true;
+        }
+    }
+    if enabled && state.degraded {
+        cloud.insert("degraded".to_string(), json!(true));
+        attached = true;
+    }
+    // D12：本地原型库补丁落后上游主版本即提示过期
+    if archetypes.is_stale(state.upstream_constructed_patch.as_deref()) {
+        cloud.insert("archetypesStale".to_string(), json!(true));
+        if let Some(patch) = archetypes.patch_tag() {
+            cloud.insert("archetypesPatch".to_string(), json!(patch));
+        }
+        attached = true;
+    }
+    if attached {
+        Value::Object(cloud)
+    } else {
+        Value::Null
+    }
+}
+
+fn constructed_view(state: &CloudState) -> Value {
+    let mut out = Map::new();
+    out.insert("source".to_string(), json!("Firestone"));
+    out.insert("format".to_string(), json!(state.constructed_format));
+    out.insert("rank".to_string(), json!(""));
+    out.insert("time".to_string(), json!(""));
+    if let Some(v) = state.stats_updated_at {
+        out.insert("updatedAt".to_string(), json!(v as i64));
+    }
+    if let Some(v) = state.stats_fetched_at {
+        out.insert("fetchedAt".to_string(), json!(v as i64));
+    }
+    match &state.constructed_selection {
+        Some(ConstructedSelection::Archetype {
+            archetype_id,
+            archetype_name,
+            matched_cards,
+            coin_play,
+            opponent_class,
+        }) => {
+            out.insert("aggregate".to_string(), json!(false));
+            out.insert("archetypeId".to_string(), json!(archetype_id));
+            out.insert("archetypeName".to_string(), json!(archetype_name));
+            out.insert("matchedCards".to_string(), json!(matched_cards));
+            if let Some(cp) = coin_play {
+                out.insert(
+                    "coinPlay".to_string(),
+                    serde_json::to_value(cp).unwrap_or(Value::Null),
+                );
+            }
+            if let Some(c) = opponent_class {
+                out.insert("opponentClass".to_string(), json!(c));
+            }
+        }
+        _ => {
+            out.insert("aggregate".to_string(), json!(true));
+        }
+    }
+    Value::Object(out)
+}
+
+/* ───────────────────────── 取数客户端 ───────────────────────── */
+
+/// 按设置里的代理口径建一个 [`HttpClient`]。
+///
+/// `proxyMode = manual` 且地址合法 → 走该代理；`direct` → 不走代理；
+/// 其余（含 `manual` 但地址非法）→ 跟随系统环境变量（reqwest 默认）。
+#[must_use]
+pub fn build_http_client(settings: &SettingsSnapshot) -> Arc<dyn HttpClient> {
+    let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
+    build_http_client_from(&config)
+}
+
+#[cfg(feature = "reqwest-net")]
+fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn HttpClient> {
+    use hm_data::net::http_client::ReqwestHttpClient;
+    let mut builder =
+        reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if config.mode == Some("direct") {
+        builder = builder.no_proxy();
+    } else if let Some(rules) = &config.proxy_rules {
+        match reqwest::Proxy::all(rules) {
+            Ok(proxy) => {
+                let bypass = config.proxy_bypass_rules.clone().unwrap_or_default();
+                builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&bypass)));
+            }
+            Err(e) => tracing::warn!("[net] 手动代理地址不可用，回落系统代理：{e}"),
+        }
+    }
+    match builder.build() {
+        Ok(client) => Arc::new(ReqwestHttpClient::with_client(client)),
+        Err(e) => {
+            tracing::error!("[net] 取数客户端构建失败，本次会话离线：{e}");
+            Arc::new(hm_data::net::http_client::OfflineHttpClient)
+        }
+    }
+}
+
+#[cfg(not(feature = "reqwest-net"))]
+fn build_http_client_from(_config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn HttpClient> {
+    Arc::new(hm_data::net::http_client::OfflineHttpClient)
+}
+
+/* ═════════════════════════ 后台任务（Tauri 侧） ═════════════════════════ */
+
+/// 取当前设置快照（短暂进一次 `Ctx` 锁）。
+fn settings_snapshot(app: &AppHandle) -> SettingsSnapshot {
+    app.try_state::<AppContext>()
+        .map(|ctx| ctx.with(|c| SettingsSnapshot::of(&c.settings)))
+        .unwrap_or_default()
+}
+
+fn stores_of(app: &AppHandle) -> Option<Arc<Stores>> {
+    app.try_state::<AppContext>().map(|ctx| ctx.stores())
+}
+
+/// 起全部常驻后台任务（`app::boot_runtime` 调用）。
+pub fn spawn_store_tasks(app: &AppHandle) {
+    spawn_flush_loop(app);
+    load_cards_on_ready(app);
+    run_deferred_store_boot(app);
+    sync_cloud_stats(app);
+    spawn_leaderboard_loop(app);
+}
+
+/// 写盘防抖 + 竞技场静默窗 + 重试队列的统一节拍。
+pub fn spawn_flush_loop(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticker =
+            tokio::time::interval(std::time::Duration::from_millis(STORE_FLUSH_TICK_MS));
+        let mut since_retry = 0u32;
+        loop {
+            ticker.tick().await;
+            let Some(ctx) = handle.try_state::<AppContext>() else {
+                continue;
+            };
+            if ctx.with(|c| c.is_quitting) {
+                return;
+            }
+            let stores = ctx.stores();
+            let flushed = stores.flush_arena_contains();
+            let stores_bg = Arc::clone(&stores);
+            let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
+            since_retry += 1;
+            // 每 ~30 s 试一次重投（磁盘恢复后队列要能自己走完）
+            if since_retry >= 120 {
+                since_retry = 0;
+                let stores_bg = Arc::clone(&stores);
+                let _ =
+                    tauri::async_runtime::spawn_blocking(move || stores_bg.retry_pending_matches())
+                        .await;
+            }
+            if flushed {
+                crate::app::broadcast(&handle);
+            }
+        }
+    });
+}
+
+/// 启动后异步加载卡库（TS `loadCardsOnReady`）。
+pub fn load_cards_on_ready(app: &AppHandle) {
+    let Some(stores) = stores_of(app) else { return };
+    let smoke = app.try_state::<AppContext>().is_some_and(|c| c.smoke());
+    let settings = settings_snapshot(app);
+    let locale = CardsDb::locale_of(&settings.lang).to_string();
+    let has_cache = stores.with_cards(|db| db.has_cache(&locale));
+    if !hm_data::cards::db::cards_load_on_ready(smoke, has_cache) {
+        // 有新鲜缓存：只从缓存里读一次，不打网
+        let stores_bg = Arc::clone(&stores);
+        let loc = locale.clone();
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            stores_bg.with_cards_mut(|db| db.load_cache_only(&loc));
+        });
+        let _ = handle;
+        return;
+    }
+    if stores.cards_loading.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let stores_bg = Arc::clone(&stores);
+        let loc = locale.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let http = stores_bg.http();
+            stores_bg.with_cards_mut(|db| db.load(http.as_ref(), &loc, false));
+            // L5：标准系列从官网卡牌库派生；失败保留内置常量
+            stores_bg.with_cards_mut(|db| db.refresh_standard_sets(http.as_ref(), false));
+        })
+        .await;
+        stores.cards_loading.store(false, Ordering::Release);
+        if stores.flush_arena_queue_codes() {
+            stores.bump_arena_revision();
+        }
+        crate::app::broadcast(&handle);
+    });
+}
+
+/// 开窗后的一次性后台任务：`arena-repaired-v2`（TS `runDeferredStoreBoot`）。
+pub fn run_deferred_store_boot(app: &AppHandle) {
+    let Some(stores) = stores_of(app) else { return };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let logs_root = handle
+            .try_state::<AppContext>()
+            .map(|ctx| {
+                ctx.with(|c| {
+                    crate::hs_path::resolve_hs_logs_dir(
+                        c.watcher_logs_dir.as_deref(),
+                        &c.hs_install_dir,
+                        |p| std::path::Path::new(p).exists(),
+                    )
+                })
+            })
+            .unwrap_or_default();
+        let stores_bg = Arc::clone(&stores);
+        let repaired =
+            tauri::async_runtime::spawn_blocking(move || repair_arena_once(&stores_bg, &logs_root))
+                .await
+                .unwrap_or(false);
+        if repaired {
+            stores.bump_arena_revision();
+            crate::app::broadcast(&handle);
+        }
+    });
+}
+
+/// 一次性历史修复（`arena-repaired-v2` 标记幂等）。
+fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
+    let flag = stores.paths.arena_repair_flag.clone();
+    let root = (!logs_root.is_empty()).then(|| PathBuf::from(logs_root));
+    if !hm_data::arena::repair::should_repair_arena_from_logs(flag.exists(), root.as_deref()) {
+        return false;
+    }
+    let Some(root) = root else { return false };
+    let (dirs, _truncated) = hm_data::arena::repair::list_arena_session_dirs(
+        &root,
+        hm_data::arena::repair::DEFAULT_SESSION_LIMIT,
+    );
+    let mut files = 0usize;
+    for dir in dirs {
+        let arena_log = dir.join("Arena.log");
+        let Ok(text) = std::fs::read_to_string(&arena_log) else {
+            continue;
+        };
+        let mut parser = hm_core::log::arena::ArenaLogParser::new();
+        let anchor_ms = std::fs::metadata(&arena_log)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+        let session_start_ms = hm_core::log::arena::parse_hearthstone_session_dir_start_ms(
+            &dir.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        );
+        parser.reset_with_anchor(Some(hm_core::log::arena::SessionAnchor {
+            session_start_ms,
+            session_anchor_ms: anchor_ms,
+            scan: None,
+        }));
+        let now = Clock::System.now_ms();
+        let events: Vec<DataArenaEvent> = text
+            .lines()
+            .flat_map(|line| parser.handle_line(line, true, now))
+            .map(|ev| data_arena_event(&ev))
+            .collect();
+        stores.with_arena(|store| {
+            hm_data::arena::repair::replay_arena_events(store, &events, true);
+            store.end_replay_session();
+        });
+        files += 1;
+    }
+    stores.with_arena(|a| {
+        a.clamp_all_picks();
+        a.flush();
+    });
+    let _ = std::fs::write(
+        &flag,
+        format!("{}\nfiles={files}\n", Clock::System.now_ms()),
+    );
+    files > 0
+}
+
+/* ───────────────────────── 云统计编排 ───────────────────────── */
+
+/// 设置开关驱动（TS `syncCloudStats`）：按磁盘缓存年龄决定首刷延迟，之后固定 12 h。
+pub fn sync_cloud_stats(app: &AppHandle) {
+    let Some(stores) = stores_of(app) else { return };
+    let settings = settings_snapshot(app);
+    stores
+        .revisions
+        .cloud_generation
+        .fetch_add(1, Ordering::Relaxed);
+    {
+        let mut state = write_or_recover(&stores.cloud_state);
+        state.reset();
+    }
+    let slice = settings.cloud_slice();
+    stores.with_cloud(|c| {
+        c.enabled = settings.cloud_stats_enabled;
+        c.configure_slice(&slice);
+    });
+    if !settings.cloud_stats_enabled {
+        crate::app::broadcast(app);
+        return;
+    }
+    let generation = stores.revisions.cloud_generation.load(Ordering::Relaxed);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(stores) = stores_of(&handle) else {
+            return;
+        };
+        let stores_bg = Arc::clone(&stores);
+        let age = tauri::async_runtime::spawn_blocking(move || {
+            stores_bg.with_cloud(|c| {
+                c.prune_cache(
+                    hm_data::cloud::service::CLOUD_CACHE_PRUNE_AGE_MS,
+                    Clock::System.now_ms() as f64,
+                );
+                c.oldest_cache_age_ms()
+            })
+        })
+        .await
+        .ok()
+        .flatten();
+        let delay = startup_delay_ms(age).max(0) as u64;
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        loop {
+            if stores.revisions.cloud_generation.load(Ordering::Relaxed) != generation {
+                return;
+            }
+            refresh_cloud_stats(&handle).await;
+            let wait = {
+                let state = read_or_recover(&stores.cloud_state);
+                if state.retry.fail_count() > 0 {
+                    // 退避由 refresh 里推进；这里只取当前该等多久
+                    hm_data::cloud::parse::cloud_retry_backoff_ms(
+                        state.retry.fail_count() - 1,
+                        hm_data::cloud::parse::CLOUD_STATS_RETRY_MS,
+                        hm_data::cloud::parse::CLOUD_RETRY_MAX_MS,
+                    )
+                } else {
+                    CLOUD_REFRESH_INTERVAL_MS
+                }
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(wait.max(1000) as u64)).await;
+        }
+    });
+}
+
+/// 拉一轮云统计（TS `refreshCloudStats`）。
+pub async fn refresh_cloud_stats(app: &AppHandle) {
+    let Some(stores) = stores_of(app) else { return };
+    if stores.cloud_refreshing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let stores_bg = Arc::clone(&stores);
+    let settings = settings_snapshot(app);
+    let done = tauri::async_runtime::spawn_blocking(move || {
+        refresh_cloud_stats_blocking(&stores_bg, &settings)
+    })
+    .await
+    .unwrap_or(false);
+    stores.cloud_refreshing.store(false, Ordering::Release);
+    if done {
+        crate::app::broadcast(app);
+    }
+}
+
+/// 一轮云统计的同步体（阻塞；测试可直接调）。返回是否该广播。
+pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot) -> bool {
+    if !settings.cloud_stats_enabled {
+        return false;
+    }
+    let http = stores.http();
+    let now = Clock::System.now_ms();
+    // 补丁信息：竞技场时间窗与原型库过期判定都靠它
+    let (arena_patch, constructed_patch) = stores.with_cloud(|c| {
+        (
+            c.load_arena_meta_patch(http.as_ref()),
+            c.load_constructed_meta_patch(http.as_ref()),
+        )
+    });
+    let patch_date_ms = hm_data::arena::season::arena_patch_date_ms(
+        arena_patch.as_ref().map(|p| p.date.as_str()),
+        now,
+    );
+    let resolved = hm_data::cloud::orchestrate::resolve_arena_cloud_slice(
+        &settings.cloud_slice(),
+        patch_date_ms,
+        now,
+    );
+    stores.with_cloud(|c| {
+        c.configure_slice(&resolved);
+    });
+    let bg = stores.with_cloud(|c| c.bg_hero_stats(http.as_ref()));
+    let arena = stores.with_cloud(|c| c.arena_card_stats(http.as_ref(), "arena", "global"));
+    let arena_ug =
+        stores.with_cloud(|c| c.arena_card_stats(http.as_ref(), "underground", "global"));
+    let archetypes = stores.with_cloud(|c| c.constructed_archetypes(http.as_ref()));
+    let arena_class = stores.with_cloud(|c| c.arena_class_stats(http.as_ref(), "arena"));
+    let arena_class_ug = stores.with_cloud(|c| c.arena_class_stats(http.as_ref(), "underground"));
+    let arena_discover = stores.with_cloud(|c| c.arena_discover_pool(http.as_ref()));
+    let constructed =
+        stores.with_cloud(|c| c.get_constructed_card_stats(http.as_ref(), &[], None, None));
+    let has_constructed = constructed.stats.as_ref().is_some_and(|m| !m.is_empty());
+    let sizes = CloudFetchSizes {
+        bg: bg.as_ref().map_or(0, IndexMap::len),
+        arena: arena.as_ref().map_or(0, IndexMap::len),
+        arena_ug: arena_ug.as_ref().map_or(0, IndexMap::len),
+        archetypes: archetypes.as_ref().map_or(0, IndexMap::len),
+        constructed: has_constructed,
+    };
+    let (service_updated, service_stale, degraded) =
+        stores.with_cloud(|c| (c.updated_at, c.stale_updated_at, c.cloud_degraded()));
+    let outcome = CloudRefreshOutcome::from_round(
+        sizes,
+        constructed.constructed_source_updated_at,
+        constructed.constructed_updated_at,
+        service_updated,
+        service_stale,
+    );
+    if let Some(ids) = arena_discover.as_ref().filter(|v| !v.is_empty()) {
+        if stores.with_cards_mut(|db| db.apply_arena_discover_pool(ids)) {
+            stores.bump_arena_revision();
+        }
+    }
+    let mut state = write_or_recover(&stores.cloud_state);
+    state.degraded = degraded;
+    if let Some(p) = constructed_patch.as_ref().and_then(|p| p.version.clone()) {
+        state.upstream_constructed_patch = Some(p);
+    }
+    if let Some(ms) = patch_date_ms {
+        if state.arena_patch_start_ms != Some(ms) {
+            state.arena_patch_start_ms = Some(ms);
+            stores.bump_arena_revision();
+        }
+    }
+    if outcome.action == CloudRoundAction::RetryAll {
+        state.retry.next_delay_ms();
+        tracing::warn!("[cloud] 本轮全失败，进入退避重试");
+        return true;
+    }
+    if bg.is_some() {
+        state.bg_heroes = bg;
+    }
+    if arena.is_some() {
+        state.arena_cards = arena;
+    }
+    if arena_ug.is_some() {
+        state.arena_ug_cards = arena_ug;
+    }
+    if arena_class.as_ref().is_some_and(|m| !m.is_empty()) {
+        state.arena_class_normal = arena_class;
+    }
+    if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
+        state.arena_class_ug = arena_class_ug;
+    }
+    if archetypes.is_some() {
+        state.archetypes = archetypes;
+    }
+    if has_constructed {
+        state.constructed_loaded = true;
+        state.constructed_selection = constructed.selection.clone();
+        if let Some(map) = constructed.stats.as_ref() {
+            drop(state);
+            write_or_recover(&stores.meta).merge_external(map);
+            stores.bump_meta_revision();
+            state = write_or_recover(&stores.cloud_state);
+        }
+    }
+    state.stats_updated_at = outcome.updated_at;
+    state.stats_fetched_at = outcome.fetched_at;
+    state.stats_stale_at = outcome.stale_at;
+    match outcome.action {
+        CloudRoundAction::Done => state.retry.reset(),
+        CloudRoundAction::RetryPartial => {
+            state.retry.next_delay_ms();
+        }
+        CloudRoundAction::RetryAll => {}
+    }
+    drop(state);
+    stores
+        .revisions
+        .cloud_generation
+        .fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+/// 战棋榜：只在战棋对局里刷，每区最多 4 页，成功后 60 min 内不再刷。
+pub fn spawn_leaderboard_loop(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticker =
+            tokio::time::interval(std::time::Duration::from_millis(LEADERBOARD_TICK_MS));
+        loop {
+            ticker.tick().await;
+            let Some(ctx) = handle.try_state::<AppContext>() else {
+                continue;
+            };
+            if ctx.with(|c| c.is_quitting) {
+                return;
+            }
+            // 模式判定在退避判定之前：非战棋时连时间戳都不该被碰
+            let (bg_present, game_type) = ctx.with(|c| {
+                let snapshot = c.tracker.state_snapshot();
+                (snapshot.bg.is_some(), snapshot.game.game_type.clone())
+            });
+            if !hm_data::cloud::orchestrate::bg_leaderboard_wanted(bg_present, game_type.as_deref())
+            {
+                continue;
+            }
+            let stores = ctx.stores();
+            let now = Clock::System.now_ms();
+            let blocked = stores.with_cloud_state(|s| {
+                hm_data::cloud::orchestrate::bg_leaderboard_refresh_blocked(
+                    now,
+                    s.leaderboard_fetched_at,
+                    s.leaderboard_failed_at,
+                )
+            });
+            if blocked {
+                continue;
+            }
+            let stores_bg = Arc::clone(&stores);
+            let ok = tauri::async_runtime::spawn_blocking(move || {
+                refresh_leaderboard_blocking(&stores_bg, now)
+            })
+            .await
+            .unwrap_or(false);
+            if ok {
+                crate::app::broadcast(&handle);
+            }
+        }
+    });
+}
+
+/// 四个大区并行拉取（阻塞体）。
+fn refresh_leaderboard_blocking(stores: &Stores, now: i64) -> bool {
+    use hm_data::cloud::leaderboard as lb;
+    let http = stores.http();
+    let mut pages = Vec::new();
+    for region in lb::BG_LEADERBOARD_REGIONS {
+        if let Some(rows) =
+            lb::fetch_bg_leaderboard_region(http.as_ref(), region, lb::BG_LEADERBOARD_MAX_PAGES)
+        {
+            pages.push(rows);
+        }
+    }
+    let merged = lb::merge_bg_leaderboard_rows(&pages);
+    let mut state = write_or_recover(&stores.cloud_state);
+    if merged.is_empty() {
+        state.leaderboard_failed_at = now;
+        tracing::warn!("[cloud] 战棋榜四区全失败");
+        return false;
+    }
+    state.leaderboard_rows = merged;
+    state.leaderboard_fetched_at = now;
+    state.leaderboard_failed_at = 0;
+    true
+}
+
+/// 单测用：在临时 userData 目录上开一整套真存储（随包数据目录指向仓库的 `data/`）。
+#[cfg(test)]
+#[must_use]
+pub fn test_stores(user_data: &Path) -> Arc<Stores> {
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    Stores::open(
+        StorePaths::new(user_data, &bundled),
+        &SettingsSnapshot::default(),
+    )
+}
+
+/// 单测用：直接把一小撮卡塞进卡库（绕开下载）。
+#[cfg(test)]
+pub fn test_load_cards(stores: &Stores, wire: &Value) {
+    let rows: Vec<hm_data::cards::CardDataWire> =
+        serde_json::from_value(wire.clone()).expect("卡库夹具");
+    stores.with_cards_mut(|db| db.load_from_array(rows));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{test_stores, Stores};
+    use crate::stores::SettingsSnapshot;
+    use serde_json::json;
+
+    fn open(dir: &std::path::Path) -> std::sync::Arc<Stores> {
+        test_stores(dir)
+    }
+
+    fn record(ts: i64) -> serde_json::Value {
+        json!({
+            "ts": ts,
+            "result": "WON",
+            "gameType": "GT_RANKED",
+            "myClass": "MAGE",
+            "oppClass": "DRUID",
+            "formatType": "FT_STANDARD",
+            "sourceKey": format!("test:{ts}"),
+        })
+    }
+
+    #[test]
+    fn opens_every_store_and_reports_no_issue_on_fresh_dir() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s.store_issues().is_empty(), "全新目录不该有存档问题");
+        assert_eq!(s.matches_revision(), 0);
+        assert_eq!(s.with_matches(|m| m.len()), 0);
+        assert!(s.pending_match_writes_vm().is_none());
+    }
+
+    #[test]
+    fn on_match_appends_and_bumps_revisions() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let landed = s.on_match(&record(1_700_000_000_000), false);
+        assert!(landed.appended);
+        assert_eq!(s.matches_revision(), 1);
+        assert_eq!(s.arena_revision(), 1);
+        assert_eq!(s.with_matches(|m| m.len()), 1);
+    }
+
+    /// catchup 整文件重放：同一条 `sourceKey` 只进一次活动集。
+    #[test]
+    fn on_match_is_idempotent_for_catchup_replay() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let rec = record(1_700_000_001_000);
+        assert!(s.on_match(&rec, true).appended);
+        let again = s.on_match(&rec, true);
+        assert!(!again.appended, "同一 sourceKey 重放不得再追加");
+        assert_eq!(s.with_matches(|m| m.len()), 1);
+    }
+
+    #[test]
+    fn invalid_record_is_permanently_failed_not_queued() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let landed = s.on_match(&json!({ "nope": true }), false);
+        assert!(landed.failed);
+        assert!(!landed.queued);
+        assert_eq!(s.matches_revision(), 0, "非法记录不抬版本号");
+    }
+
+    #[test]
+    fn meta_and_cloud_shards_are_stable_across_frames() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert_eq!(s.meta_shard(), s.meta_shard());
+        assert_eq!(s.cloud_shard(false), s.cloud_shard(false));
+        // 云关闭且没有原型过期信息时整块缺省
+        assert!(s.cloud_shard(false).is_null() || s.cloud_shard(false).is_object());
+    }
+
+    #[test]
+    fn cards_db_vm_has_contract_fields() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let vm = s.cards_db_vm();
+        assert!(vm.get("status").is_some());
+        assert!(vm.get("locale").is_some());
+        assert_eq!(vm["count"], json!(0));
+    }
+
+    #[test]
+    fn settings_snapshot_maps_to_cloud_slice() {
+        let snap = SettingsSnapshot {
+            constructed_rank: "legend".to_string(),
+            constructed_time: "past-seven".to_string(),
+            bg_mmr_slice: "mmr-100".to_string(),
+            bg_time_slice: "past-three".to_string(),
+            // 竞技场的拼写与构筑不同：`past-7` 而不是 `past-seven`（后者 403）
+            arena_time_slice: "past-7".to_string(),
+            ..SettingsSnapshot::default()
+        };
+        let slice = snap.cloud_slice();
+        assert_eq!(slice.constructed_rank, "legend");
+        assert_eq!(slice.constructed_time, "past-seven");
+        assert_eq!(slice.bg_time_slice, "past-three");
+        assert_eq!(slice.arena_time_slice.as_deref(), Some("past-7"));
+        // 非法值回落默认
+        let bad = SettingsSnapshot {
+            constructed_rank: "nope".to_string(),
+            ..SettingsSnapshot::default()
+        };
+        assert_eq!(bad.cloud_slice().constructed_rank, "legend-diamond");
+    }
+}

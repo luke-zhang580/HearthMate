@@ -106,11 +106,14 @@ fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
+    // 卡组码取自卡组库（锁外：DeckLibrary 的读会碰磁盘缓存），导入仍进 Ctx 锁
+    let codes: Vec<String> = ctx
+        .stores()
+        .with_deck_lib(|lib| lib.list().into_iter().map(|d| d.code).collect());
     let err = ctx.with(|c| {
-        // W2: hm_data::decklib::DeckLibrary::codes + hm_core::tracker::import_deck
-        let codes = c.deck_lib.codes();
         let current = c.tracker.deck_code();
         let code = policy::next_deck_code(&codes, current.as_deref())?;
+        // W2-engine: hm_core::tracker::Tracker::import_deck
         c.tracker.import_deck(&code)
     });
     if let Some(e) = err {

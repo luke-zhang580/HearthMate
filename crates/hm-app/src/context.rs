@@ -11,10 +11,12 @@
 //!
 //! # W2 占位
 //!
-//! hm-core / hm-data 在本波次并行开发，这里用 trait 占位把接缝画出来：
-//! [`TrackerLike`] / [`DeckLibLike`] / [`MatchStoreLike`]。默认装配是
-//! [`StubTracker`] 等空实现——命令照常跑通 ACL、校验与返回形状，只是业务结果为空。
-//! 波次 2 把它们换成 hm-core / hm-data 的真实现即可，命令体一行不用改。
+//! hm-core 的对局追踪器在本波次（W2-engine）并行开发，这里仍用 [`TrackerLike`] 占位。
+//!
+//! 数据层已在 W2-data 落地：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / meta / 云统计一律住在
+//! [`crate::stores::Stores`] 里，挂在 [`AppContext`] 的**锁外**（`Ctx` 锁内不得做 IO）。
+//! 原先的 `DeckLibLike` / `MatchStoreLike` 两个占位 trait 已随之删除，
+//! 命令体改成先 [`AppContext::stores`] 再调用存储。
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -50,25 +52,7 @@ pub trait TrackerLike: std::fmt::Debug + Send {
     fn toggle_secret(&mut self, card_id: &str);
 }
 
-/// 卡组库（W2 换 `hm_data::decklib::DeckLibrary`）。
-pub trait DeckLibLike: std::fmt::Debug + Send {
-    /// 列表（原样下发给渲染层）。
-    fn list(&self) -> Vec<Value>;
-    /// 列表里的卡组码，顺序与 [`Self::list`] 一致（热键「下一套」用）。
-    fn codes(&self) -> Vec<String>;
-}
-
-/// 战绩 / 竞技场存储（W2 换 `hm_data::matches` / `hm_data::arena`）。
-pub trait MatchStoreLike: std::fmt::Debug + Send {
-    /// 分页查询结果（形状见 TS `get-match-page`）。
-    fn page(&self, query: &Value) -> Value;
-    /// 汇总（TS `get-match-summary`）。
-    fn summary(&self, filter: &Value) -> Value;
-    /// 归档汇总（TS `get-archive-summary`）。
-    fn archive_summary(&self) -> Value;
-}
-
-/// 空实现：命令链路可跑通，业务结果为空。
+/// 空实现：命令链路可跑通，业务结果为空（W2-engine 换 `hm_core::tracker::Tracker`）。
 #[derive(Debug, Default)]
 pub struct StubTracker;
 
@@ -94,35 +78,6 @@ impl TrackerLike for StubTracker {
     fn clear_manual_deck(&mut self) {}
     fn clear_opponent_deck(&mut self) {}
     fn toggle_secret(&mut self, _card_id: &str) {}
-}
-
-/// 空卡组库。
-#[derive(Debug, Default)]
-pub struct StubDeckLib;
-
-impl DeckLibLike for StubDeckLib {
-    fn list(&self) -> Vec<Value> {
-        Vec::new()
-    }
-    fn codes(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
-
-/// 空战绩库。
-#[derive(Debug, Default)]
-pub struct StubMatchStore;
-
-impl MatchStoreLike for StubMatchStore {
-    fn page(&self, _query: &Value) -> Value {
-        serde_json::json!({ "rows": [], "total": 0, "hasMore": false })
-    }
-    fn summary(&self, _filter: &Value) -> Value {
-        serde_json::json!({ "total": 0, "wins": 0, "losses": 0, "ties": 0 })
-    }
-    fn archive_summary(&self) -> Value {
-        serde_json::json!({ "months": [], "total": 0 })
-    }
 }
 
 /* ─────────────────────────────── 路径 ─────────────────────────────── */
@@ -208,8 +163,6 @@ pub struct Ctx {
     pub settings: SettingsStore,
     pub i18n: I18n,
     pub tracker: Box<dyn TrackerLike>,
-    pub deck_lib: Box<dyn DeckLibLike>,
-    pub matches: Box<dyn MatchStoreLike>,
 
     // --- 炉石进程 / 日志（写：watcher.rs / hs_path.rs / log_config.rs） ---
     pub hs_process_running: bool,
@@ -219,6 +172,8 @@ pub struct Ctx {
     pub log_config_error: Option<String>,
     /// 日志摄入故障（TS `hs.logIngestError`）
     pub log_ingest_error: Option<String>,
+    /// OBS：炉石刚退出后等一帧全新的对局状态，避免残留状态误开录（TS `obsAwaitingFreshGameState`）
+    pub obs_awaiting_fresh_game_state: bool,
     /// watcher 已定位的日志目录
     pub watcher_logs_dir: Option<String>,
     /// 解析出的炉石安装目录（`hs_path::HsDirCache` 的最近结果）
@@ -277,6 +232,8 @@ pub struct AppContext {
     update_repo: String,
     /// 应用版本（`CARGO_PKG_VERSION`）
     app_version: String,
+    /// 数据层存储（**锁外**：每个存储调用都可能读写磁盘，见 [`crate::stores`] 的锁模型）
+    stores: std::sync::Arc<crate::stores::Stores>,
 }
 
 impl AppContext {
@@ -289,22 +246,20 @@ impl AppContext {
         smoke: bool,
         logger: Option<LogHandle>,
         update_repo: String,
+        stores: std::sync::Arc<crate::stores::Stores>,
     ) -> Self {
         AppContext {
             inner: Mutex::new(Ctx {
                 settings,
                 i18n,
-                // W2: 换 hm_core::tracker::Tracker
+                // W2-engine: 换 hm_core::tracker::Tracker
                 tracker: Box::new(StubTracker),
-                // W2: 换 hm_data::decklib::DeckLibrary
-                deck_lib: Box::new(StubDeckLib),
-                // W2: 换 hm_data::matches::MatchStore
-                matches: Box::new(StubMatchStore),
                 hs_process_running: false,
                 hs_process_detection_error: false,
                 log_config_changed: false,
                 log_config_error: None,
                 log_ingest_error: None,
+                obs_awaiting_fresh_game_state: false,
                 watcher_logs_dir: None,
                 hs_install_dir: String::new(),
                 hs_window: None,
@@ -332,6 +287,7 @@ impl AppContext {
             logger,
             update_repo,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
+            stores,
         }
     }
 
@@ -386,13 +342,18 @@ impl AppContext {
     pub fn app_version(&self) -> &str {
         &self.app_version
     }
+
+    /// 数据层存储。**在 [`AppContext::with`] 的闭包之外**调用：存储操作会读写磁盘，
+    /// 而 `Ctx` 锁内禁止 IO。
+    #[must_use]
+    pub fn stores(&self) -> std::sync::Arc<crate::stores::Stores> {
+        std::sync::Arc::clone(&self.stores)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AppContext, AppPaths, I18n, StubDeckLib, StubMatchStore, StubTracker, TrackerLike,
-    };
+    use super::{AppContext, AppPaths, I18n, StubTracker, TrackerLike};
     use crate::settings::{FileSecretStore, SettingsStore};
 
     fn ctx(dir: &std::path::Path) -> AppContext {
@@ -402,7 +363,15 @@ mod tests {
             Box::new(FileSecretStore::new(dir)),
             0,
         );
-        AppContext::new(paths, settings, I18n::default(), false, None, String::new())
+        AppContext::new(
+            paths,
+            settings,
+            I18n::default(),
+            false,
+            None,
+            String::new(),
+            crate::stores::test_stores(dir),
+        )
     }
 
     #[test]
@@ -443,16 +412,21 @@ mod tests {
     }
 
     #[test]
-    fn stubs_answer_without_panicking() {
+    fn tracker_stub_answers_without_panicking() {
         let mut t = StubTracker;
         assert!(t.import_deck("AAEC").is_some(), "占位期一律 unavailable");
         assert!(!t.in_game());
         t.clear_manual_deck();
         t.toggle_secret("EX1_001");
-        assert!(super::DeckLibLike::list(&StubDeckLib).is_empty());
-        assert_eq!(
-            super::MatchStoreLike::summary(&StubMatchStore, &serde_json::json!({}))["total"],
-            serde_json::json!(0)
-        );
+    }
+
+    /// 存储挂在锁外：命令拿得到、且与 `Ctx` 锁无关。
+    #[test]
+    fn stores_are_reachable_outside_the_lock() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let stores = c.stores();
+        assert_eq!(stores.matches_revision(), 0);
+        assert!(stores.store_issues().is_empty());
     }
 }
