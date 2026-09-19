@@ -19,6 +19,10 @@ use crate::ipc::{reply, validate};
 /// 通道 `overlay-set-ignore`：上报可交互矩形并请求穿透状态。
 ///
 /// **入参已变**（见 [`crate::ipc`] 头注释）：`{ ignore: bool, rects?: [{x,y,w,h}] }`。
+/// 整个对象是**一个**位置参数，因此形参名按前端登记面叫 `payload`
+/// （`src/renderer/src/tauri/api.ts` 的 `IPC_ARG_NAMES['overlay-set-ignore'] = ['payload']`
+/// ——那份表是唯一登记面，名字对不上 Tauri 就静默喂 `None`）。
+///
 /// `rects` 存进上下文，由 `overlay.rs` 的 60 fps 轮询做命中测试；`ignore` 仍是
 /// 「前端请求的穿透状态」，与锁定态一起过 [`crate::policy::overlay_click_through_ignore`]。
 #[tauri::command]
@@ -26,14 +30,15 @@ pub fn overlay_set_ignore(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
-    ignore: Option<Value>,
-    rects: Option<Value>,
+    payload: Option<Value>,
 ) -> Value {
     guard!(window, "overlay-set-ignore");
-    let want_ignore = validate::parse_overlay_ignore(ignore.as_ref());
-    let parsed = validate::parse_overlay_rects(rects.as_ref());
-    // rects 缺省（老 shim / 只想改 ignore）时不清空已上报的矩形，避免一次调用把整层变成死穿透
-    let has_rects = rects.as_ref().is_some_and(Value::is_array);
+    let ignore = payload.as_ref().and_then(|p| p.get("ignore"));
+    let rects = payload.as_ref().and_then(|p| p.get("rects"));
+    let want_ignore = validate::parse_overlay_ignore(ignore);
+    let parsed = validate::parse_overlay_rects(rects);
+    // rects 缺省（只想改 ignore）时不清空已上报的矩形，避免一次调用把整层变成死穿透
+    let has_rects = rects.is_some_and(Value::is_array);
     ctx.with(|c| {
         if has_rects {
             c.overlay_rects = parsed;

@@ -224,7 +224,7 @@ pub fn deck_lib_delete(window: Window, ctx: State<'_, AppContext>, id: Option<Va
 #[tauri::command]
 pub fn deck_lib_save_current(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "deck-lib-save-current");
-    // 当前没有卡组时 TS 回 ipcNoDeck（W2-engine 接真 Tracker 前恒走这一支）
+    // 当前没有卡组时 TS 回 ipcNoDeck
     let (raw_code, deck_name, my_class) = ctx.with(|c| {
         let snapshot = c.tracker.state_snapshot();
         (
@@ -266,9 +266,9 @@ pub fn deck_lib_save_current(window: Window, ctx: State<'_, AppContext>) -> Valu
 
 /// 通道 `encode-deck`：组卡器把草稿编成卡组码。
 #[tauri::command]
-pub fn encode_deck(window: Window, _ctx: State<'_, AppContext>, deck: Option<Value>) -> Value {
+pub fn encode_deck(window: Window, _ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
     guard!(window, "encode-deck");
-    let Some(parsed) = validate::parse_encode_deck(deck.as_ref()) else {
+    let Some(parsed) = validate::parse_encode_deck(payload.as_ref()) else {
         return reply::bad_data();
     };
     let Some(def) = encode_input(&parsed) else {
@@ -334,9 +334,9 @@ fn encode_input(parsed: &Value) -> Option<hm_core::deckstring::DeckDefinition> {
 /// 让它为一份 30 张的卡组再发 30 次 IPC 不合算。卡库没就绪时 `card` 字段为空，
 /// 渲染层照常按 dbfId 建草稿行（只是显示不出名字与费用）。
 #[tauri::command]
-pub fn decode_deck(window: Window, ctx: State<'_, AppContext>, code: Option<Value>) -> Value {
+pub fn decode_deck(window: Window, ctx: State<'_, AppContext>, text: Option<Value>) -> Value {
     guard!(window, "decode-deck");
-    let text = validate::parse_deck_text(code.as_ref());
+    let text = validate::parse_deck_text(text.as_ref());
     // 允许粘贴整段分享文本：extract_deckstring 先把卡组码抠出来，再解码
     let Some(extracted) = hm_core::deckstring::extract_deckstring(&text) else {
         return reply::bad_data();

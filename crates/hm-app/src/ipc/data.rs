@@ -142,11 +142,11 @@ pub(crate) fn match_page_payload(
 pub fn get_match_summary(
     window: Window,
     ctx: State<'_, AppContext>,
-    filter: Option<Value>,
+    query: Option<Value>,
 ) -> Value {
     guard!(window, "get-match-summary");
-    let f = filter_of(&validate::parse_match_filter(filter.as_ref()));
-    let include_archived = validate::parse_include_archived(filter.as_ref());
+    let f = filter_of(&validate::parse_match_filter(query.as_ref()));
+    let include_archived = validate::parse_include_archived(query.as_ref());
     let summary = ctx
         .stores()
         .with_matches(|m| m.summary(Some(&f), include_archived));

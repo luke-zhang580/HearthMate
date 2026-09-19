@@ -22,7 +22,14 @@
 //!
 //! Electron 的 `ipcRenderer.invoke(channel, a, b)` 是**位置**参数；Tauri 的 `invoke` 是
 //! **具名**参数（对象）。前端 shim 负责这一层转换，参数名见下表「入参」列，
-//! 一律 camelCase（Tauri 命令参数的默认 `rename_all`）。
+//! 一律 camelCase（Tauri 命令参数的默认 `rename_all`；注意它只作用于**参数名**，
+//! 命令名恒等于函数名）。
+//!
+//! **唯一登记面是 `src/renderer/src/tauri/api.ts` 的 `IPC_ARG_NAMES`**
+//! （见 `docs/rust/01-前端桥.md` §2）：`#[tauri::command]` 的形参名、[`ChannelPolicy::args`]
+//! 都必须与它逐条一致。名字对不上 Tauri **不报错**——形参是 `Option<Value>`，直接收到
+//! `None`，于是命令静默按「没传参」跑（`overlay-set-ignore` 会变成整层死穿透、
+//! `get-match-summary` 会变成永不筛选）。`arg_names_match_frontend_shim` 用例读那份表对拍。
 //! 所有参数都是 `Option<Value>`：缺参等于 TS 里的 `undefined`，由校验器归一化，
 //! **不**让 Tauri 的反序列化先报错——那样渲染层拿到的是 Tauri 的英文异常而不是我们的错误码。
 //!
@@ -198,7 +205,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "get-match-summary",
         roles: MAIN_ONLY,
-        args: &["filter"],
+        args: &["query"],
         validators: &["parse_match_filter"],
     },
     ChannelPolicy {
@@ -262,11 +269,11 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &[],
         validators: &[],
     },
-    // 入参形状已变（见模块头注释）：{ ignore, rects? }
+    // 入参形状已变（见模块头注释）：一个对象 { ignore, rects? }，按登记面叫 payload
     ChannelPolicy {
         channel: "overlay-set-ignore",
         roles: ALL_WINDOWS,
-        args: &["ignore", "rects"],
+        args: &["payload"],
         validators: &["parse_overlay_ignore", "parse_overlay_rects"],
     },
     ChannelPolicy {
@@ -352,13 +359,13 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "encode-deck",
         roles: MAIN_ONLY,
-        args: &["deck"],
+        args: &["payload"],
         validators: &["parse_encode_deck"],
     },
     ChannelPolicy {
         channel: "decode-deck",
         roles: MAIN_ONLY,
-        args: &["code"],
+        args: &["text"],
         validators: &["parse_deck_text"],
     },
     ChannelPolicy {
@@ -388,7 +395,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "get-deck-stats",
         roles: MAIN_ONLY,
-        args: &["query"],
+        args: &["payload"],
         validators: &["parse_deck_stats_query"],
     },
     ChannelPolicy {
@@ -764,13 +771,76 @@ mod tests {
                     p.channel
                 );
             }
-            // 有校验器就必须有对应位置的参数（无参通道不该登记校验器）
+            // 有校验器就必须有参数（无参通道不该登记校验器）。
+            // **不**要求「校验器数 ≤ 参数数」：`overlay-set-ignore` 只有一个 `payload`
+            // 对象，里面的 `ignore` / `rects` 两个字段各过一个校验器。
             assert!(
-                p.validators.len() <= p.args.len(),
-                "{}: 校验器比参数还多",
+                p.validators.is_empty() || !p.args.is_empty(),
+                "{}: 登记了校验器却没有入参",
                 p.channel
             );
         }
+    }
+
+    /// 入参名与前端 shim 的唯一登记面逐条对拍。
+    ///
+    /// 这条用例是补出来的：本波次收口时发现五条通道的形参名与
+    /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
+    /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
+    /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）
+    /// 一条都红不了。口径与 `ts_contract.rs` 一样：Rust 侧直接读那份 TS 源做对拍。
+    #[test]
+    fn arg_names_match_frontend_shim() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src/renderer/src/tauri/api.ts");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
+        let body = text
+            .split_once("export const IPC_ARG_NAMES")
+            .and_then(|(_, rest)| rest.split_once('{'))
+            .map(|(_, rest)| rest.split_once("\n};").map_or(rest, |(b, _)| b))
+            .expect("api.ts 里找不到 IPC_ARG_NAMES");
+        // 每行形如 `  'get-card-details': ['cardId', 'premium'],`
+        let mut from_ts: Vec<(String, Vec<String>)> = Vec::new();
+        for line in body.lines() {
+            let line = line.trim();
+            let Some((key, rest)) = line.split_once(':') else {
+                continue;
+            };
+            let key = key.trim().trim_matches('\'');
+            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+                continue;
+            }
+            let args: Vec<String> = rest
+                .trim()
+                .trim_start_matches('[')
+                .split(']')
+                .next()
+                .unwrap_or("")
+                .split(',')
+                .map(|a| a.trim().trim_matches('\'').to_string())
+                .filter(|a| !a.is_empty())
+                .collect();
+            from_ts.push((key.to_string(), args));
+        }
+        assert_eq!(from_ts.len(), 49, "从 api.ts 解出的通道数不对");
+        let want: std::collections::BTreeMap<&str, Vec<&str>> = IPC_CHANNEL_POLICY
+            .iter()
+            .map(|p| (p.channel, p.args.to_vec()))
+            .collect();
+        for (channel, args) in &from_ts {
+            let mine = want
+                .get(channel.as_str())
+                .unwrap_or_else(|| panic!("api.ts 有 {channel}，Rust 登记面没有"));
+            assert_eq!(
+                mine.as_slice(),
+                args.iter().map(String::as_str).collect::<Vec<_>>(),
+                "{channel}: 入参名与 api.ts 的 IPC_ARG_NAMES 不一致"
+            );
+        }
+        let listed: BTreeSet<&str> = from_ts.iter().map(|(c, _)| c.as_str()).collect();
+        let policy: BTreeSet<&str> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
+        assert_eq!(listed, policy, "两边的通道集合必须相同");
     }
 
     /// 三份 capability 与登记面逐条对齐：漏一条（命令调不通）、多一条（越权）都红。

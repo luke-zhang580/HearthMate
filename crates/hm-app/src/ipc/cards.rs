@@ -324,9 +324,9 @@ pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> V
 
 /// 通道 `get-deck-stats`：某套卡组的本地表现（只按活动集，不受战绩页筛选影响）。
 #[tauri::command]
-pub fn get_deck_stats(window: Window, ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
+pub fn get_deck_stats(window: Window, ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
     guard!(window, "get-deck-stats");
-    let q = validate::parse_deck_stats_query(query.as_ref());
+    let q = validate::parse_deck_stats_query(payload.as_ref());
     let code = q["deckCode"].as_str().unwrap_or("").to_string();
     if code.is_empty() {
         return reply::bad_data();
