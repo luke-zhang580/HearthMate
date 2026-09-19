@@ -26,6 +26,7 @@ use hm_core::cards_db::{
     BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups, RuneCost,
 };
 use hm_core::collate::compare_card_name;
+use hm_core::rules::RuleSet;
 use indexmap::IndexMap;
 
 /// `src/main/cards.ts:215 STANDARD_SETS`（赛季轮换必改；与 TS 同步）。
@@ -75,9 +76,32 @@ pub struct FixtureCardsDb {
     /// `bg_minions_by_tier` 的缓存：TS 同名方法带缓存，`BgOps::bg_pool_vm` 按
     /// `Map` 身份判缓存命中，Rust 侧对应 `Arc::ptr_eq`，因此必须每次返回同一个 `Arc`。
     bg_pool: OnceLock<BgMinionPool>,
+    /// 规则表（可选）。只有一个用处：`secrets_of_class` 同名多版本时，
+    /// 优先保留**触发表覆盖到**的那一版（TS `SECRET_TRIGGERS[normalizeSecretId(id)]`，
+    /// 正式实现是 `hm_data::cards::db::CardsDb::secrets_of_class_ruled`）。
+    /// 不设时退化成「保留先到的一张」，等同于空规则表。
+    rules: Option<Arc<RuleSet>>,
 }
 
 impl FixtureCardsDb {
+    /// 注入规则表（见 [`FixtureCardsDb::rules`] 的注释：只影响 `secrets_of_class`
+    /// 的同名去重取舍，对应 `hm_data` 的 `secrets_of_class_ruled`）。
+    #[must_use]
+    pub fn with_rules(mut self, rules: Arc<RuleSet>) -> Self {
+        self.rules = Some(rules);
+        self
+    }
+
+    /// TS `SECRET_TRIGGERS[normalizeSecretId(id)] !== undefined`。
+    fn known_secret(&self, card_id: &str) -> bool {
+        self.rules.as_ref().is_some_and(|r| {
+            let secrets = r.secrets();
+            secrets
+                .triggers()
+                .contains_key(&secrets.normalize_secret_id(card_id))
+        })
+    }
+
     /// 从 `cards.json` 的种子操作序列重放（`meta.cardsDb == "fake"`）。
     pub fn from_seed_file(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -522,9 +546,18 @@ impl CardsDb for FixtureCardsDb {
             {
                 continue;
             }
-            // 同名多版本：TS 用 SECRET_TRIGGERS 决定保留哪版；规则表为空实现时
-            // prevKnown / curKnown 都是 false，等价于「保留先到的一张」。
-            by_name.entry(c.name.clone()).or_insert_with(|| c.clone());
+            // 同名多版本：TS 用 SECRET_TRIGGERS 决定保留哪版（`curKnown && !prevKnown`
+            // 才换）。未注入规则表时两边都 false，退化成「保留先到的一张」。
+            match by_name.get(&c.name) {
+                None => {
+                    by_name.insert(c.name.clone(), c.clone());
+                }
+                Some(prev) => {
+                    if self.known_secret(&c.id) && !self.known_secret(&prev.id) {
+                        by_name.insert(c.name.clone(), c.clone());
+                    }
+                }
+            }
         }
         let mut out: Vec<CardData> = by_name.into_values().collect();
         out.sort_by(|a, b| {
