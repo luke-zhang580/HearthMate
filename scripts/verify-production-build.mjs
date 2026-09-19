@@ -70,6 +70,21 @@ assert.equal(
   `electron-builder 打包布局不符合预期:\n  ${layoutViolations.join('\n  ')}`,
 );
 
+/* ---------- 内置卡库快照（D1）：文件在位且没有悄悄撑大安装包 ---------- */
+const CARDS_SNAPSHOT_MAX_BYTES = 3 * 1024 * 1024;
+for (const locale of ['zhCN', 'enUS']) {
+  const snapshot = path.join(projectRoot, 'data', `cards-snapshot-${locale}.json.gz`);
+  assert.ok(
+    existsSync(snapshot),
+    `缺内置卡库快照 data/cards-snapshot-${locale}.json.gz（npm run build:cards-snapshot 生成）`,
+  );
+  const bytes = statSync(snapshot).size;
+  assert.ok(
+    bytes > 0 && bytes <= CARDS_SNAPSHOT_MAX_BYTES,
+    `内置卡库快照 ${locale} 体积 ${bytes} 字节超出 ${CARDS_SNAPSHOT_MAX_BYTES}`,
+  );
+}
+
 /* ---------- 结构：源码树 ↔ 产物树（E-03） ---------- */
 for (const tree of BUILD_TREES) {
   const srcRoot = path.join(projectRoot, tree.src);

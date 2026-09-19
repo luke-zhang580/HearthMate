@@ -62,7 +62,10 @@ export function initAppStores(ctx: AppContext, deps: StoreBootDeps): void {
   // I18n.load 内部白名单归一化并兜底默认语言，永不抛异常
   ctx.i18n.load(ctx.settings.all.lang);
 
-  ctx.cardsDb = new CardsDb(userDataFile(userData, 'cards'));
+  // D1：内置裁剪卡库快照随包放在 <appPath>/data，首装离线时先解压它顶上，后台再拉最新。
+  ctx.cardsDb = new CardsDb(userDataFile(userData, 'cards'), {
+    bundledDir: path.join(appPath, 'data'),
+  });
   setBgSimProCacheDir(userDataFile(userData, 'cards'));
   setBgSimProEnabled(true);
   // 衍生卡关系数据：优先用户目录的最新数据，其次应用内置快照（来源：官网卡牌库 API）

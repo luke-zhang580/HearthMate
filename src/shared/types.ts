@@ -1024,6 +1024,13 @@ export interface CardsDbVM {
   relatedError?: { message: string; page?: number; attempts?: number };
   /** 本机 Firestone 解包 related 快照；未加载时缺省 */
   firestone?: { version: string; related: number };
+  /**
+   * 当前卡名数据的来源（D1）：'bundled' = 还在用随包快照、后台仍在拉最新卡库。
+   * 状态页据此区分「离线也能看卡名」与「已联网刷新」，不让快照冒充最新数据。
+   */
+  source?: 'bundled' | 'cache' | 'network';
+  /** 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）；未知时缺省 */
+  build?: number;
 }
 
 export interface OverlayPos {

@@ -223,8 +223,22 @@ test('secretsOfClass: 无 set 字段的卡在标准模式被排除（白名单�
 
 /* ---------- 缓存自愈 / 状态语义 ---------- */
 
+/**
+ * D2 的 build 探测走 GET /v1/latest/。下面这些用例考察的是缓存自愈 / TTL / 重试口径，
+ * 因此一律给探测一个解析不出 build 的空响应——过期判定回落 mtime TTL，与改造前语义一致；
+ * build 号本身的过期判定由 cardsSnapshot.test.ts 覆盖。
+ */
+function isBuildProbe(input: unknown): boolean {
+  return String(input).endsWith('/v1/latest/');
+}
+
+function buildProbeResponse(): Response {
+  return new Response('', { status: 200 });
+}
+
 function jsonFetch(payload: unknown, onCall?: () => void): typeof fetch {
-  return (async () => {
+  return (async (input: unknown) => {
+    if (isBuildProbe(input)) return buildProbeResponse();
     onCall?.();
     return new Response(JSON.stringify(payload), {
       status: 200,
@@ -451,10 +465,12 @@ test('CardsDb.load: 并发切换语言时旧 generation 响应不能覆盖新语
   const orig = globalThis.fetch;
   const pending = new Map<string, (response: Response) => void>();
   globalThis.fetch = ((input: string | URL | Request) =>
-    new Promise<Response>((resolve) => {
-      const locale = String(input).includes('/zhCN/') ? 'zhCN' : 'enUS';
-      pending.set(locale, resolve);
-    })) as typeof fetch;
+    isBuildProbe(input)
+      ? Promise.resolve(buildProbeResponse())
+      : new Promise<Response>((resolve) => {
+          const locale = String(input).includes('/zhCN/') ? 'zhCN' : 'enUS';
+          pending.set(locale, resolve);
+        })) as typeof fetch;
   try {
     const db = new CardsDb(dir);
     const oldLoad = db.load('zhCN', true);
@@ -527,7 +543,8 @@ test('CardsDb.load: 过期缓存先可用，刷新失败继续保留旧数据', 
   fs.utimesSync(cache, old, old);
   const orig = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: unknown) => {
+    if (isBuildProbe(input)) return buildProbeResponse();
     calls++;
     throw new Error('offline');
   }) as typeof fetch;
@@ -722,7 +739,8 @@ test('CardsDb.download: 带 User-Agent，瞬时失败按指数退避重试后成
   const orig = globalThis.fetch;
   let calls = 0;
   const seenUa: (string | undefined)[] = [];
-  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    if (isBuildProbe(input)) return buildProbeResponse();
     calls++;
     seenUa.push((init?.headers as Record<string, string> | undefined)?.['User-Agent']);
     if (calls < 3) throw new Error('ECONNRESET');
@@ -1031,6 +1049,7 @@ test('CardsDb.load: 同 locale 在途去重，切语言中止旧下载（D-08）
   const aborted: string[] = [];
   const pending = new Map<string, (response: Response) => void>();
   globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    if (isBuildProbe(input)) return Promise.resolve(buildProbeResponse());
     calls++;
     const locale = String(input).includes('/zhCN/') ? 'zhCN' : 'enUS';
     return new Promise<Response>((resolve, reject) => {

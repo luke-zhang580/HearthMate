@@ -531,6 +531,8 @@ function buildState(): AppStateWire {
       count: appCtx.cardsDb.count,
       error: appCtx.cardsDb.error,
       relatedError: appCtx.cardsDb.lastRelatedError,
+      ...(appCtx.cardsDb.source ? { source: appCtx.cardsDb.source } : {}),
+      ...(appCtx.cardsDb.build !== undefined ? { build: appCtx.cardsDb.build } : {}),
       ...(appCtx.cardsDb.firestoneVersion
         ? {
             firestone: {
