@@ -1244,5 +1244,9 @@
   "decklib.nav.add": "新增卡组",
   "session.metric.bgAvg": "场均名次",
   "session.metric.bgTop4": "前四率",
-  "session.metric.bgTop1": "第一率"
+  "session.metric.bgTop1": "第一率",
+  "settings.metaDemoMode": "演示模式（显示内置示例统计）",
+  "settings.metaDemoMode.tip": "内置示例统计为合成占位数，默认不参与显示。仅在截图或演示时开启。",
+  "status.cloudStats.stale": "已启用（离线缓存，缓存于 {t}）",
+  "status.archetypes.stale": "原型库待更新（标注补丁 {p}，环境已推进到新版本）"
 }

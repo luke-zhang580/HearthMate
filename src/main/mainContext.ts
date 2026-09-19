@@ -79,6 +79,8 @@ export class AppContext {
   bgLeaderboardFetchedAt = 0;
   /** Firestone patches 配置里的当前补丁日（ms）；赛季摘要窗口起点 */
   arenaPatchStartMs: number | undefined;
+  /** 上游自报的当前补丁号（patches.json currentArenaMetaPatch）；D12 据此判原型库是否过期 */
+  upstreamPatchNumber: number | undefined;
   cloudArenaCards: Map<string, ArenaCardCloudStat> | null = null;
   cloudArenaUgCards: Map<string, ArenaCardCloudStat> | null = null;
   cloudArenaClassNormal = new Map<string, Map<string, ArenaCardCloudStat>>();
@@ -92,6 +94,10 @@ export class AppContext {
   cloudConstructedSelection: CloudStatsService['constructedSelection'];
   cloudStatsUpdatedAt: number | undefined;
   cloudStatsFetchedAt: number | undefined;
+  /** 全部端点 stale 回落时所用缓存的落盘时间；与 fetchedAt 严格分离，不得互相冒充 */
+  cloudStatsStaleAt: number | undefined;
+  /** 卡图磁盘缓存（card-art:// 协议的数据层）；app ready 后建立 */
+  cardArt: import('./cardArtCache').CardArtCache | undefined;
   cloudRefreshTimer: ReturnType<typeof setInterval> | null = null;
   cloudDeckRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   cloudConstructedDeckKey = '';

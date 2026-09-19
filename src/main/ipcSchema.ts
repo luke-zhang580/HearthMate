@@ -43,6 +43,12 @@ export interface ParsedMatchPageQuery extends ParsedMatchFilter {
   before: string;
 }
 
+/** 「含归档」开关（D4）：仅严格 true 才放开，`Boolean('false')===true` 不能算数 */
+export function parseIncludeArchived(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  return (raw as Record<string, unknown>).includeArchived === true;
+}
+
 export const MAX_IPC_PAGE_LIMIT = 1000;
 
 function clampPageInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -610,6 +616,7 @@ export const IPC_CHANNEL_POLICY = {
   'refresh-cards': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'get-match-page': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchPageQuery] },
   'get-match-summary': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchFilter] },
+  'get-archive-summary': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'get-arena-runs': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'set-arena-mode': { kind: 'handle', roles: MAIN_ONLY, validators: [parseArenaModePayload] },
   'set-match-note': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchNotePayload] },
@@ -634,7 +641,7 @@ export const IPC_CHANNEL_POLICY = {
     roles: OVERLAY_WINDOWS,
     validators: [parseSimBattlePayload],
   },
-  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: [parseIncludeArchived] },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 手动清除全部战绩：主进程二次确认 + 先备份后清空（M-01 / Q1a） */
   'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },

@@ -56,29 +56,23 @@ import {
   normalizeArenaStatContext,
   arenaEndpointSupportsContext,
 } from './cloudParse';
+/**
+ * 兼容再导出桶（收敛后）：**只保留生产代码实际跨模块用到的符号**。
+ * 此前连同只有测试用的 25 个解析/端点内部函数一起再导出，桶越滚越大，
+ * 谁在用什么完全看不出来。测试请直接 import 源模块（cloudParse / cloudEndpoints / cloudSlices），
+ * 新增符号也不要图省事往这里加——生产代码跨模块要用了再加。
+ */
 export {
   CLOUD_CACHE_TTL_MS,
-  CLOUD_STATS_RETRY_MS,
-  CLOUD_RETRY_MAX_MS,
   CLOUD_DECK_REFRESH_MS,
   cloudRetryBackoffMs,
   cloudStartupDelayMs,
   ARENA_MIN_WR_SAMPLE,
   ARENA_OVERLAY_LOW_DATA,
-  CONSTRUCTED_MIN_CARD_SAMPLE,
-  CONSTRUCTED_FORMAT,
-  isCacheFresh,
-  wrapCache,
-  parseBgHeroStats,
-  normalizeArenaStatContext,
-  arenaEndpointSupportsContext,
-  parseArenaCardStats,
-  parseArenaClassStats,
   arenaClassLadderOf,
   arenaClassWinrate,
   wilsonLowerBound,
   topArenaCardsForClass,
-  parseConstructedArchetypes,
   constructedMulliganSliceFrom,
   cloudFetchHasAny,
   cloudFetchIncomplete,
@@ -89,23 +83,14 @@ export {
   withMergedBgHeroCloud,
   constructedDeckCardIds,
   constructedCloudFormat,
-  constructedCacheSliceKey,
   buildConstructedRefreshKey,
   constructedRefreshIdentityKey,
-  mergeConstructedSliceFallback,
   cloudArchetypesRecord,
   cloudStateShouldAttach,
   cloudConstructedSliceShouldAttach,
-  winrateScaleOf,
   cloudSliceFromSettings,
   resolveArenaCloudSlice,
   cloudConstructedView,
-  pickConstructedSliceRows,
-  selectConstructedArchetypesToLoad,
-  parseConstructedCardStats,
-  payloadSourceUpdatedAt,
-  earliestSourceUpdatedAt,
-  parseArenaDiscoverPool,
   type BgHeroCloudStat,
   type ArenaCardCloudStat,
   type ArenaClassCloudStat,
@@ -134,9 +119,6 @@ const ENVELOPE_HEAD_RE = /^\s*\{\s*"fetchedAt"\s*:\s*(-?\d+(?:\.\d+)?)/;
 export {
   CLOUD_ENDPOINTS_FILE,
   DEFAULT_CLOUD_ENDPOINTS,
-  fillEndpointTemplate,
-  appendQueryIfBare,
-  firestoneUrlToCloudPath,
   cloudEndpointsFromFirestonePack,
   mergeCloudEndpoints,
   loadCloudEndpointsConfig,
@@ -145,7 +127,15 @@ export {
 /* ---------- 每端点结构化状态（P2-20c） ---------- */
 
 export type CloudEndpointKind =
-  'bgHero' | 'arenaCards' | 'arenaDraft' | 'constructedOverview' | 'constructedDetail';
+  | 'bgHero'
+  | 'arenaCards'
+  | 'arenaDraft'
+  /** patches.json 配置端点：既不是卡表也不是榜单，单列一类，出问题时一眼看出是配置面 */
+  | 'arenaMetaPatch'
+  | 'constructedOverview'
+  | 'constructedDetail'
+  /** 未登记的缓存键：分类不得再悄悄冒充 arenaCards */
+  | 'unknown';
 
 export type CloudEndpointFailReason = 'network' | 'http' | 'invalid-payload';
 
@@ -606,14 +596,30 @@ export class CloudStatsService {
     }
   }
 
+  /**
+   * 由缓存键反推端点类别（只在「还没有显式类别就先写盘失败」的路径上用到）。
+   *
+   * 修正三处错分：
+   * - `arena-meta-patch` 是 patches.json 配置端点，此前落进兜底的 arenaCards；
+   * - `constructed-cards-agg-<slice>` 是合并后的聚合件（overview 级），此前被
+   *   `constructed-cards-` 前缀吃成 constructedDetail；
+   * - `constructed-archetypes-<slice>` 此前只是靠「archetypes- 第 11 个字符不是 -」
+   *   这种巧合躲开明细分支，改为显式判定；
+   * - 兜底不再一律 arenaCards：认不出的键返回 unknown，免得状态页把陌生端点的故障
+   *   记到竞技场卡表头上。
+   */
   private inferEndpointKind(name: string): CloudEndpointKind {
     if (name.startsWith('bg-hero')) return 'bgHero';
+    if (name === 'arena-meta-patch') return 'arenaMetaPatch';
     if (name.startsWith('arena-draft')) return 'arenaDraft';
+    if (name.startsWith('arena-')) return 'arenaCards';
+    if (name.startsWith('constructed-archetypes-')) return 'constructedOverview';
+    if (name.startsWith('constructed-cards-agg-')) return 'constructedOverview';
     if (name.startsWith('constructed-archetype-') || name.startsWith('constructed-cards-')) {
       return 'constructedDetail';
     }
     if (name.startsWith('constructed-')) return 'constructedOverview';
-    return 'arenaCards';
+    return 'unknown';
   }
 
   /** 写缓存（带 fetchedAt，异步原子写）。成功 true；失败 warn（每会话每端点一次）并记 persistFailed。 */

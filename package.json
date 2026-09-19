@@ -27,6 +27,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build:genpool": "node scripts/build-genpool.mjs",
+    "build:cards-snapshot": "node scripts/build-cards-snapshot.mjs",
     "replay": "node dist/main/tools/replay.js",
     "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
     "refresh-archetypes": "npm run build && node dist/main/tools/refreshArchetypes.js",

@@ -1,5 +1,7 @@
 export {
   countPlaysByCard,
+  // D9：时长桶此前在本文件另抄了一份同样阈值的实现；唯一实现在 shared/matches.ts
+  matchDurationBucket,
   matchOppNameHits,
   matchRankScore,
   playsThroughStep,
@@ -159,13 +161,6 @@ export function matchRateFromWl(w: number, l: number): number {
 /** 筛选键：模式/职业/结果/对手名/格式/月份/对手职业/笔记/先后手/时长 */
 export function matchFilterKeyOf(query: MatchQueryFields): string {
   return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName ?? ''}\0${query.formatType ?? ''}\0${query.month ?? ''}\0${query.oppClass ?? ''}\0${query.note ?? ''}\0${query.coinPlay ?? ''}\0${query.duration ?? ''}`;
-}
-
-/** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟 */
-export function matchDurationBucket(sec: number): 'short' | 'mid' | 'long' {
-  if (sec < 300) return 'short';
-  if (sec <= 900) return 'mid';
-  return 'long';
 }
 
 export function matchNoteHits(note: string | undefined, query: string): boolean {

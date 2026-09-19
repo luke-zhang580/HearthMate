@@ -1244,5 +1244,9 @@
   "decklib.nav.add": "Add deck",
   "session.metric.bgAvg": "Avg place",
   "session.metric.bgTop4": "Top 4",
-  "session.metric.bgTop1": "First"
+  "session.metric.bgTop1": "First",
+  "settings.metaDemoMode": "Demo mode (show bundled sample stats)",
+  "settings.metaDemoMode.tip": "Bundled sample stats are synthetic placeholders and are hidden by default. Enable only for screenshots or demos.",
+  "status.cloudStats.stale": "Enabled (offline cache, cached {t})",
+  "status.archetypes.stale": "Archetype library outdated (tagged patch {p}; the meta has moved on)"
 }

@@ -50,7 +50,7 @@ test('decodeArenaDeckstring：0% / 部分 / 100% 完整度', () => {
   ]);
 });
 
-test('bindArenaQueueDeck：部分映射保持 pending 且不写入', (t) => {
+test('bindArenaQueueDeck：部分映射保持 pending 且不写入牌集（开局码仍记录，D3）', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arena-qdeck-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new ArenaStore(path.join(dir, 'arena.json'), { persistDebounceMs: 0 });
@@ -66,10 +66,12 @@ test('bindArenaQueueDeck：部分映射保持 pending 且不写入', (t) => {
       cardIdOf: (dbf) => (dbf === 101 ? 'AAA' : undefined),
       pendingCodes: pending,
     }),
-    false,
+    true,
+    'D3：开局码本身不依赖卡库，部分解码时也要落到轮次上（返回 true 让调用方抬版本号）',
   );
   assert.equal(pending.get('9'), code);
-  assert.equal(store.current()?.deck?.length ?? 0, 0, '部分解码不得提交');
+  assert.equal(store.current()?.deck?.length ?? 0, 0, '部分解码不得提交牌集');
+  assert.deepEqual(store.current()?.deckCodes, [code], '开局码已记录，供对局按指纹钉轮次');
 
   assert.equal(
     flushPendingArenaQueueCodes({ store, cardIdOf: () => undefined, pendingCodes: pending }),

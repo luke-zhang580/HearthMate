@@ -117,6 +117,9 @@ export const PACKAGE_FILE_EXPECTATIONS = Object.freeze({
     'data/related-cards.json',
     'data/meta-stats.json',
     'data/firestone-pack.json',
+    // D1 内置卡库快照：漏包即首装离线整屏原始 cardId
+    'data/cards-snapshot-zhCN.json.gz',
+    'data/cards-snapshot-enUS.json.gz',
   ],
   appExcluded: [
     'data/archetypes.draft.json',

@@ -5,55 +5,58 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import {
+  arenaEndpointSupportsContext,
+  CLOUD_RETRY_MAX_MS,
+  CLOUD_STATS_RETRY_MS,
+  CONSTRUCTED_MIN_CARD_SAMPLE,
+  constructedCacheSliceKey,
+  earliestSourceUpdatedAt,
+  isCacheFresh,
   isValidArenaMatchPayload,
   isValidBgHeroPayload,
   isValidConstructedOverviewPayload,
-} from '../cloudParse';
-import {
-  ARENA_MIN_WR_SAMPLE,
-  CLOUD_CACHE_TTL_MS,
-  CLOUD_STATS_RETRY_MS,
-  CLOUD_RETRY_MAX_MS,
-  CLOUD_DECK_REFRESH_MS,
-  cloudRetryBackoffMs,
-  cloudStartupDelayMs,
-  CONSTRUCTED_MIN_CARD_SAMPLE,
-  CloudStatsService,
-  DEFAULT_CLOUD_ENDPOINTS,
-  fillEndpointTemplate,
-  isCacheFresh,
-  loadCloudEndpointsConfig,
-  firestoneUrlToCloudPath,
-  cloudEndpointsFromFirestonePack,
-  mergeCloudEndpoints,
-  appendQueryIfBare,
+  mergeConstructedSliceFallback,
+  normalizeArenaStatContext,
   parseArenaCardStats,
   parseArenaClassStats,
   parseArenaDiscoverPool,
-  arenaClassWinrate,
-  arenaClassLadderOf,
-  normalizeArenaStatContext,
-  arenaEndpointSupportsContext,
   parseBgHeroStats,
   parseConstructedArchetypes,
   parseConstructedCardStats,
   payloadSourceUpdatedAt,
-  earliestSourceUpdatedAt,
   pickConstructedSliceRows,
+  selectConstructedArchetypesToLoad,
+  winrateScaleOf,
+  wrapCache,
+} from '../cloudParse';
+import {
+  appendQueryIfBare,
+  fillEndpointTemplate,
+  firestoneUrlToCloudPath,
+} from '../cloudEndpoints';
+import {
+  ARENA_MIN_WR_SAMPLE,
+  CLOUD_CACHE_TTL_MS,
+  CLOUD_DECK_REFRESH_MS,
+  cloudRetryBackoffMs,
+  cloudStartupDelayMs,
+  CloudStatsService,
+  DEFAULT_CLOUD_ENDPOINTS,
+  loadCloudEndpointsConfig,
+  cloudEndpointsFromFirestonePack,
+  mergeCloudEndpoints,
+  arenaClassWinrate,
+  arenaClassLadderOf,
   constructedDeckCardIds,
   constructedMulliganSliceFrom,
   constructedCloudFormat,
-  constructedCacheSliceKey,
   buildConstructedRefreshKey,
   constructedRefreshIdentityKey,
-  mergeConstructedSliceFallback,
-  selectConstructedArchetypesToLoad,
   cloudFetchHasAny,
   cloudFetchIncomplete,
   cloudMapIfNonEmpty,
   cloudMapSize,
   cloudStatsShouldEnable,
-  winrateScaleOf,
   CLOUD_CACHE_PRUNE_AGE_MS,
   mergeBgHeroCloudStats,
   withMergedBgHeroCloud,
@@ -64,7 +67,6 @@ import {
   cloudSliceFromSettings,
   resolveArenaCloudSlice,
   topArenaCardsForClass,
-  wrapCache,
   type ArenaCardCloudStat,
 } from '../cloudStats';
 
@@ -2090,4 +2092,35 @@ test('parseConstructedCardStats: 跨原型聚合按剥前缀后的 id 累加（D
   assert.deepEqual(Object.keys(cards), ['CS2_029'], '别名不再各算一份，样本量不再被切碎');
   assert.equal(cards.CS2_029.wrN, 400);
   assert.equal(cards.CS2_029.wr, 50);
+});
+
+/* ---------- D7 邻项：端点分类修正 ---------- */
+
+test('inferEndpointKind：配置端点与聚合件不再错分，认不出的键返回 unknown', () => {
+  const svc = new CloudStatsService(fs.mkdtempSync(path.join(os.tmpdir(), 'hm-kind-')), {
+    enabled: true,
+  });
+  const kindOf = (name: string): string =>
+    (svc as unknown as { inferEndpointKind(n: string): string }).inferEndpointKind(name);
+
+  assert.equal(kindOf('arena-meta-patch'), 'arenaMetaPatch', 'patches.json 是配置端点，不是卡表');
+  assert.equal(
+    kindOf('constructed-cards-agg-standard-legend-diamond-last-patch'),
+    'constructedOverview',
+    '合并聚合件属 overview 级，不是单原型明细',
+  );
+  assert.equal(
+    kindOf('constructed-archetypes-standard-legend-diamond-last-patch'),
+    'constructedOverview',
+  );
+  assert.equal(
+    kindOf('constructed-archetype-standard-legend-diamond-last-patch-42'),
+    'constructedDetail',
+  );
+  assert.equal(kindOf('bg-hero-stats-mmr-100-last-patch'), 'bgHero');
+  assert.equal(kindOf('arena-draft-arena-last-patch-ctx'), 'arenaDraft');
+  assert.equal(kindOf('arena-cards-arena-last-patch-ctx'), 'arenaCards');
+  assert.equal(kindOf('arena-classes-arena-last-patch'), 'arenaCards');
+  assert.equal(kindOf('arena-discover-latest'), 'arenaCards');
+  assert.equal(kindOf('something-new'), 'unknown', '兜底不得再一律算成竞技场卡表');
 });

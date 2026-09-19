@@ -962,6 +962,11 @@ export interface HsVM {
   cloudStatsUpdatedAt?: number;
   /** 本地最近一次成功抓取时间；状态页用它判断拉取完成，与 sourced 时间分开 */
   cloudStatsFetchedAt?: number;
+  /**
+   * 全部端点 stale 回落时，所用那份过期缓存的落盘时间。与 fetchedAt 严格分离：
+   * 它不是抓取时间，状态页应按「离线缓存（缓存于 …）」措辞展示，不得当作「更新于 …」。
+   */
+  cloudStatsStaleAt?: number;
   /** 实验性只读内存侧车状态；未启用时缺省 */
   memReader?: {
     attached: boolean;
@@ -1024,6 +1029,13 @@ export interface CardsDbVM {
   relatedError?: { message: string; page?: number; attempts?: number };
   /** 本机 Firestone 解包 related 快照；未加载时缺省 */
   firestone?: { version: string; related: number };
+  /**
+   * 当前卡名数据的来源（D1）：'bundled' = 还在用随包快照、后台仍在拉最新卡库。
+   * 状态页据此区分「离线也能看卡名」与「已联网刷新」，不让快照冒充最新数据。
+   */
+  source?: 'bundled' | 'cache' | 'network';
+  /** 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）；未知时缺省 */
+  build?: number;
 }
 
 export interface OverlayPos {
@@ -1165,6 +1177,12 @@ export interface AppSettings {
   httpOverlayPort: number;
   /** 联网拉取 Firestone 公开环境统计（默认开启） */
   cloudStatsEnabled: boolean;
+  /**
+   * 演示模式（D5）：内置 data/meta-stats.json 是 `_sample: true` 的合成占位数。
+   * 默认关闭——云统计关掉时宁可空着留换建议与胜率，也不拿伪造数字上屏；
+   * 只有用户显式打开本开关（截图 / 演示）才让样本数据参与显示。
+   */
+  metaDemoMode: boolean;
   /** 构筑云统计段位切片（白名单） */
   constructedRank: 'legend-diamond' | 'legend';
   /** 构筑云统计时间窗（白名单） */
@@ -1363,6 +1381,11 @@ export interface AppState {
     /** 任一云端点降级（网络/结构校验失败）：UI 挂"数据源异常"徽标（P2-20c）。
      *  即使全部端点无数据，云开启且降级时本对象也会以 { degraded: true } 形态存在 */
     degraded?: boolean;
+    /**
+     * 本地原型库（data/archetypes.json）标注的补丁与上游当前补丁主版本不一致（D12）：
+     * 对手原型识别可能整体失准，UI 应提示「原型库待更新」。信息不全时不下结论、不置位。
+     */
+    archetypesStale?: boolean;
     archetypes?: Record<string, { wr: number; n: number }>;
     constructed?: {
       source: 'Firestone';
@@ -1438,6 +1461,8 @@ export interface MatchSummary extends MatchSummaryBucket {
       { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
     >;
   };
+  /** 统计范围（D4）：'active' = 仅活动集，'all' = 含已归档历史；缺省按 'active' 解读 */
+  scope?: 'active' | 'all';
 }
 
 export interface SavedDeck {

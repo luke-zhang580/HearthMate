@@ -61,7 +61,12 @@ test('CORE_/VAN_ 剥前缀：main 走 stripSetPrefix 单源（源码锁）', () 
     'arenaPickScore',
   ]) {
     const src = fs.readFileSync(path.join(SRC, `main/${f}.ts`), 'utf8');
-    assert.match(src, /import \{ stripSetPrefix \} from '\.\.?\/(\.\.\/)?shared\/cardId\.js'/, f);
+    // 只要求从单源 import stripSetPrefix；同一条 import 里带上 cardIdLookupKeys 等同源函数是合规的
+    assert.match(
+      src,
+      /import \{[^}]*\bstripSetPrefix\b[^}]*\} from '\.\.?\/(\.\.\/)?shared\/cardId\.js'/,
+      f,
+    );
     assert.doesNotMatch(src, /\{[^}]*\bstripSetPrefix\b[^}]*\} from '\.[^']*poolRules'/, f);
   }
   assert.match(secrets, /stripSetPrefix\(cardId\)/);

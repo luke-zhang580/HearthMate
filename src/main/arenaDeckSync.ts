@@ -104,13 +104,15 @@ export function bindArenaQueueDeck(opts: {
   const deckId = String(opts.deckId ?? '').trim();
   const code = String(opts.code ?? '').trim();
   if (!deckId || !code) return false;
+  // D3：开局码本身先记到轮次上（不依赖卡库），对局靠牌表指纹钉轮次，时间窗只当兜底。
+  const noted = opts.store.noteQueuedArenaDeckCode(deckId, code);
   const decoded = decodeArenaDeckstring(code, opts.cardIdOf);
   if (!decoded.complete) {
     rememberPendingArenaCode(opts.pendingCodes, deckId, code);
-    return false;
+    return noted;
   }
   opts.pendingCodes.delete(deckId);
-  return opts.store.applyQueuedArenaDeck(deckId, decoded.slots);
+  return opts.store.applyQueuedArenaDeck(deckId, decoded.slots) || noted;
 }
 
 export function flushPendingArenaQueueCodes(opts: {

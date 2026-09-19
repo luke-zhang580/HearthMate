@@ -155,6 +155,7 @@ export function stopCloudStats(): void {
   host.ctx.cloudConstructedDeckKey = '';
   host.ctx.cloudStatsUpdatedAt = undefined;
   host.ctx.cloudStatsFetchedAt = undefined;
+  host.ctx.cloudStatsStaleAt = undefined;
 }
 
 export function scheduleCloudStatsRetry(): void {
@@ -211,6 +212,7 @@ export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
     host.ctx.cloudConstructedSelection = undefined;
     host.ctx.cloudStatsUpdatedAt = undefined;
     host.ctx.cloudStatsFetchedAt = undefined;
+    host.ctx.cloudStatsStaleAt = undefined;
     reloadLocalMetaStats();
   }
   host.ctx.cloudRefreshGeneration++;
@@ -252,6 +254,10 @@ export async function refreshCloudStats(): Promise<void> {
     svc.configureSlice({
       ...(await resolveArenaCloudSlice(host.ctx.settings.all, async () => {
         const p = await svc.loadArenaMetaPatch();
+        // D12：上游补丁号此前拿到就扔，只留日期；留下来才能和 archetypes.json 的 patch 比对
+        if (p?.number != null && p.number !== host.ctx.upstreamPatchNumber) {
+          host.ctx.upstreamPatchNumber = p.number;
+        }
         const ms = arenaPatchDateMs(p?.date, Date.now());
         if (ms != null && ms !== host.ctx.arenaPatchStartMs) {
           host.ctx.arenaPatchStartMs = ms;
@@ -303,7 +309,12 @@ export async function refreshCloudStats(): Promise<void> {
     host.ctx.cloudArenaUgCards = cloudMapIfNonEmpty(arenaUg) ?? host.ctx.cloudArenaUgCards;
     if (arenaClass?.size) host.ctx.cloudArenaClassOverviewNormal = arenaClass;
     if (arenaClassUg?.size) host.ctx.cloudArenaClassOverviewUg = arenaClassUg;
-    if (arenaDiscover?.length) host.ctx.tracker?.setArenaDiscoverIds(arenaDiscover);
+    if (arenaDiscover?.length) {
+      host.ctx.tracker?.setArenaDiscoverIds(arenaDiscover);
+      // 竞技场赛季系列由这份发现池反推（L5）：轮换当天即生效，不必等仓库改 ARENA_SETS_36_0。
+      // 命中太少 / 系列数离谱时 applyArenaDiscoverPool 自己回落常量并计 diag，这里只管刷新版本号。
+      if (host.ctx.cardsDb.applyArenaDiscoverPool(arenaDiscover)) host.ctx.arenaRevision++;
+    }
     host.ctx.cloudArenaClassNormal = new Map();
     host.ctx.cloudArenaClassUg = new Map();
     host.ctx.arenaClassFetchKey = null;
@@ -319,10 +330,15 @@ export async function refreshCloudStats(): Promise<void> {
       host.ctx.cloudConstructedLoaded = true;
       host.ctx.cloudConstructedSelection = constructedSelection;
     }
-    // 源自报与本地抓取时刻分开：前者可缺；后者在任一切片成功时必须有，否则状态页会永远「拉取中」。
+    // 源自报与本地抓取时刻分开：前者可缺，后者只记**真正抓到新鲜数据**的时刻。
     host.ctx.cloudStatsUpdatedAt = constructedSourceUpdatedAt;
-    // updatedAt 只在新鲜路径累进；全部 stale 回落时退到 staleUpdatedAt（D-04）
-    host.ctx.cloudStatsFetchedAt = constructedFetchedAt ?? svc.updatedAt ?? svc.staleUpdatedAt;
+    // D-04：updatedAt 只在新鲜路径累进。此前这里 `?? svc.staleUpdatedAt` 把「过期缓存的落盘
+    // 时间」当成抓取时间填进来，状态页会拿一份几天前的缓存显示「更新于 …」——正是
+    // shared/types.ts 上 cloudStatsFetchedAt 注释明令禁止的「用 stale 时间冒充抓取时间」。
+    // 全部 stale 回落时 fetchedAt 保持缺省，改由 cloudStatsStaleAt 如实交代缓存时间；
+    // 该路径 cloudDegraded() 同时为真，UI 已有「数据源异常」口径可依。
+    host.ctx.cloudStatsFetchedAt = constructedFetchedAt ?? svc.updatedAt;
+    host.ctx.cloudStatsStaleAt = svc.staleUpdatedAt;
     if (cloudFetchIncomplete(sizes)) {
       // 部分切片仍缺：继续累计失败次数走指数退避。此处不得归零，
       // 否则单个端点持续 404 时每轮都被重置回 60s，退避形同虚设。
@@ -399,7 +415,9 @@ export function arenaStatMaps(): {
  */
 function reloadLocalMetaStats(): void {
   if (!host.ctx.metaStatsHasCloud) return;
-  host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+  host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'), {
+    demoMode: host.ctx.settings.all.metaDemoMode,
+  });
   host.ctx.metaStatsHasCloud = false;
   host.ctx.metaStatsRevision++;
 }

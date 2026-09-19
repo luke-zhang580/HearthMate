@@ -11,7 +11,7 @@ import type { AppState } from './types';
 import type { ArenaOfferVM, ArenaStatBundle } from './arenaPickScore';
 import type { ArenaCardCloudStat } from './cloudStats';
 import { handleIpc, ipcSenderRole, onIpc } from './mainIpc';
-import { CardsDb, STANDARD_SETS, cardDetailsDynamic, cardDetailsPayload } from './cards';
+import { CardsDb, cardDetailsDynamic, cardDetailsPayload } from './cards';
 import { analyzeDeck } from './deckAnalysis';
 import { deckHeroClassFromDbf, deckLibDisplayName } from './deckLibrary';
 import {
@@ -64,6 +64,7 @@ import {
   parseMatchFilter,
   parseMatchKey,
   parseMatchNotePayload,
+  parseIncludeArchived,
   parseMatchPageQuery,
   parseOverlayIgnore,
   parsePremium,
@@ -308,6 +309,17 @@ function registerCoreIpc(host: MainIpcHost): void {
     if (settingsPatchHasAny(patch, SETTINGS_CLOUD_SYNC_KEYS)) {
       steps.push(['syncCloudStats', () => host.syncCloudStats()]);
     }
+    if (settingsPatchHasKey(patch, 'metaDemoMode')) {
+      // D5：演示模式即时生效，不必重启；样本已解析在内存里，只是可见视图重建
+      steps.push([
+        'syncMetaDemoMode',
+        () => {
+          if (host.ctx.metaStats.setDemoMode(host.ctx.settings.all.metaDemoMode)) {
+            host.ctx.metaStatsRevision++;
+          }
+        },
+      ]);
+    }
     if (settingsPatchHasKey(patch, 'memoryReaderEnabled')) {
       steps.push(['syncMemoryReader', () => host.syncMemoryReader()]);
     }
@@ -529,17 +541,28 @@ function registerMatchIpc(host: MainIpcHost): void {
       query.limit,
       matchPageFilterOf(query),
       query.before || undefined,
+      { includeArchived: parseIncludeArchived(raw) },
     );
     const visibleRecords = visibleMatchRecords(
       page.records,
       host.ctx.settings.all.streamerMode,
       host.streamerMaskLabels().opponent,
     );
-    return matchPagePayload(page, visibleRecords, matchRecordKey);
+    return {
+      ...matchPagePayload(page, visibleRecords, matchRecordKey),
+      ...(page.archived !== undefined ? { archived: page.archived } : {}),
+    };
   });
   handleIpc('get-match-summary', (_e, raw?: unknown) =>
-    host.ctx.matches.summary(parseMatchFilter(raw)),
+    host.ctx.matches.summary(parseMatchFilter(raw), {
+      includeArchived: parseIncludeArchived(raw),
+    }),
   );
+  // 归档概览（D4）：只读按月聚合索引，不解析整份 JSONL，战绩页据此决定是否露出「含归档」
+  handleIpc('get-archive-summary', () => ({
+    total: host.ctx.matches.archivedCount(),
+    months: host.ctx.matches.archiveMonths(),
+  }));
   handleIpc('get-deck-stats', (_e, raw: unknown) => {
     const q = parseDeckStatsQuery(raw);
     if (!q.deckCode) return ipcBadData();
@@ -616,7 +639,9 @@ function registerCardIpc(host: MainIpcHost): void {
       host.ctx.arenaRevision++;
     }
     // 重新加载本地 meta 表现（用户目录优先）；内容版本 +1 让 buildState 的 memo 失效
-    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'), {
+      demoMode: host.ctx.settings.all.metaDemoMode,
+    });
     host.ctx.metaStatsHasCloud = false;
     host.ctx.metaStatsRevision++;
     host.broadcast();
@@ -657,7 +682,7 @@ function registerCardIpc(host: MainIpcHost): void {
     if (q.query.length < 2 && !q.cardClass) return [];
     return host.ctx.cardsDb
       .searchCollectible(q.query, 80, q)
-      .filter((c) => q.format !== 2 || !c.set || STANDARD_SETS.has(c.set))
+      .filter((c) => q.format !== 2 || !c.set || host.ctx.cardsDb.isStandardSet(c.set))
       .map((c) => ({
         cardId: c.id,
         name: c.name,
@@ -927,8 +952,9 @@ function registerOverlayBridgeIpc(host: MainIpcHost): void {
 function registerExportIpc(host: MainIpcHost): void {
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
   // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（host.buildState/get-matches 已脱敏）不同。
-  handleIpc('export-matches-csv', async () => {
+  handleIpc('export-matches-csv', async (_e, raw?: unknown) => {
     try {
+      const includeArchived = parseIncludeArchived(raw);
       const opts = matchesCsvSaveDialogOpts();
       const dialogParent = nativeDialogParent(mainWin);
       const res = dialogParent
@@ -936,7 +962,7 @@ function registerExportIpc(host: MainIpcHost): void {
         : await dialog.showSaveDialog(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.list()));
+      writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.allRecords({ includeArchived })));
       return ipcSavedPath(filePath);
     } catch (err) {
       console.warn('[export] csv', err);

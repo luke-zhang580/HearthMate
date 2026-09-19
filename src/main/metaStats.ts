@@ -279,12 +279,32 @@ export class MetaStatsDb {
   private metricSources = new Map<string, MetaCardSources>();
   /** 最近一次成功解析（M-26：卡组 / 切片每次变化都会重读 meta-stats.json，一局两三次） */
   private lastLoaded: LoadedMeta | null = null;
+  /**
+   * 演示模式（D5）。关闭（默认）时内置 `_sample` 合成数不进可见视图：
+   * 云统计关掉宁可空着留换建议与胜率，也不拿伪造数字冒充真实统计——
+   * 靠一行「示例数据」小字挡不住用户当真。样本仍完整解析在 lastLoaded 里，随开关即时切换。
+   */
+  private demoMode = false;
+
+  /** 切换演示模式；实际变化时重建可见视图并返回 true（调用方据此抬 metaStatsRevision）。 */
+  setDemoMode(on: boolean): boolean {
+    const next = !!on;
+    if (this.demoMode === next) return false;
+    this.demoMode = next;
+    if (this.lastLoaded) this.restore(this.lastLoaded);
+    return true;
+  }
+
+  demoModeEnabled(): boolean {
+    return this.demoMode;
+  }
 
   /**
    * 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试。
    * 文件集（路径 + mtime + size）与上次成功加载一致时直接从记忆恢复，不再读盘解析。
    */
-  loadFromFiles(paths: string[]): void {
+  loadFromFiles(paths: string[], opts?: { demoMode?: boolean }): void {
+    if (opts?.demoMode !== undefined) this.demoMode = !!opts.demoMode;
     const signature = metaFilesSignature(paths);
     if (this.lastLoaded && this.lastLoaded.signature === signature) {
       this.restore(this.lastLoaded);
@@ -351,11 +371,20 @@ export class MetaStatsDb {
   }
 
   private restore(loaded: LoadedMeta): void {
-    this.cards = { ...loaded.cards };
-    this.byNorm = new Map(Object.entries(loaded.cards));
-    this.provenance = new Map(loaded.provenance);
+    // D5：演示模式关闭时，`_sample` 条目一律不进可见视图（仍保留在 lastLoaded 里，随开关即时恢复）
+    const hidden = (id: string): boolean =>
+      !this.demoMode && loaded.provenance.get(id) === 'sample';
+    const cards: Record<string, MetaCardStats> = {};
+    for (const [id, stats] of Object.entries(loaded.cards)) {
+      if (!hidden(id)) cards[id] = stats;
+    }
+    this.cards = cards;
+    this.byNorm = new Map(Object.entries(cards));
+    this.provenance = new Map([...loaded.provenance].filter(([id]) => !hidden(id)));
     this.metricSources = new Map(
-      [...loaded.metricSources].map(([id, sources]) => [id, { ...sources }]),
+      [...loaded.metricSources]
+        .filter(([id]) => !hidden(id))
+        .map(([id, sources]) => [id, { ...sources }]),
     );
   }
 

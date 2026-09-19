@@ -12,6 +12,8 @@ import {
   archetypeCardWeight,
   normalizeCardId,
   lookupArchetypeStat,
+  archetypePatchNumber,
+  archetypesStale,
 } from '../archetypes';
 
 /** 匹配逻辑用的合成样例（v2 旧格式：纯字符串 coreCards；卡 id 取自 2026 现行系列，含义不重要，只测逻辑） */
@@ -628,4 +630,81 @@ test('lookupArchetypeStat: 用 Object.hasOwn，0 / 空串不穿透且原型链�
   assert.equal(lookupArchetypeStat('constructor', { a: 1 }), undefined);
   assert.equal(lookupArchetypeStat('toString', { a: 1 }), undefined);
   assert.equal(lookupArchetypeStat('a', null), undefined);
+});
+
+/* ---------- D12：原型库按补丁比对给过期提醒 ---------- */
+
+test('D12 archetypePatchNumber / archetypesStale：只比主版本，信息不全不下结论', () => {
+  assert.equal(archetypePatchNumber('36.2'), 3602);
+  assert.equal(archetypePatchNumber('37'), 3700);
+  assert.equal(archetypePatchNumber(''), undefined);
+  assert.equal(archetypePatchNumber('补丁 36.2'), undefined);
+  assert.equal(archetypePatchNumber(undefined), undefined);
+
+  // 小版本推进不算过期：只动数值平衡，不至于让整套原型失效
+  assert.equal(archetypesStale('36.2', 3605), false);
+  assert.equal(archetypesStale('36.2', 3602), false);
+  // 主版本翻篇才算过期
+  assert.equal(archetypesStale('36.2', 3700), true);
+  // 上游补丁号更旧（本地超前）不算过期
+  assert.equal(archetypesStale('37.0', 3602), false);
+  // 任一侧缺信息一律不下结论，不拿猜测吓唬用户
+  assert.equal(archetypesStale(undefined, 3700), false);
+  assert.equal(archetypesStale('36.2', undefined), false);
+});
+
+test('D12 ArchetypeDb：读出文件里的 patch 并据此判过期；旧文件无 patch 不误报', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-arch-patch-'));
+  const tagged = path.join(dir, 'tagged.json');
+  fs.writeFileSync(
+    tagged,
+    JSON.stringify({
+      version: 3,
+      patch: '36.2',
+      archetypes: [
+        {
+          id: 'a',
+          klass: 'MAGE',
+          name: { zh: '甲', en: 'A' },
+          coreCards: ['CS2_029'],
+          minMatches: 1,
+        },
+      ],
+    }),
+  );
+  const db = new ArchetypeDb();
+  db.loadFromFiles([tagged]);
+  assert.equal(db.patchTag(), '36.2');
+  assert.equal(db.isStale(3700), true);
+  assert.equal(db.isStale(3605), false);
+  assert.equal(db.isStale(undefined), false);
+
+  const untagged = path.join(dir, 'untagged.json');
+  fs.writeFileSync(
+    untagged,
+    JSON.stringify({
+      version: 3,
+      archetypes: [
+        {
+          id: 'b',
+          klass: 'MAGE',
+          name: { zh: '乙', en: 'B' },
+          coreCards: ['CS2_029'],
+          minMatches: 1,
+        },
+      ],
+    }),
+  );
+  const legacy = new ArchetypeDb();
+  legacy.loadFromFiles([untagged]);
+  assert.equal(legacy.patchTag(), undefined);
+  assert.equal(legacy.isStale(3700), false, '未标注补丁的旧文件不得被判成过期');
+});
+
+test('D12 内置 data/archetypes.json 带机读补丁号，与散文注释一致', () => {
+  const file = path.join(__dirname, '..', '..', '..', 'data', 'archetypes.json');
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { patch?: string; _comment?: string };
+  assert.equal(typeof raw.patch, 'string');
+  assert.ok(archetypePatchNumber(raw.patch) !== undefined, 'patch 必须能解析成数字');
+  assert.ok(raw._comment?.includes(String(raw.patch)), '机读补丁号须与 _comment 里的说法一致');
 });

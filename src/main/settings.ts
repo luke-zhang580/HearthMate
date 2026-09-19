@@ -100,6 +100,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     httpOverlayPort: 9666,
     /** 联网拉取 Firestone 公开环境统计（默认开启） */
     cloudStatsEnabled: true,
+    /** 演示模式（D5）：默认关，内置样本 meta 不上屏 */
+    metaDemoMode: false,
     constructedRank: 'legend-diamond',
     constructedTime: 'last-patch',
     bgMmrSlice: 'mmr-100',

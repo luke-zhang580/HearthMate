@@ -60,9 +60,19 @@ contextBridge.exposeInMainWorld('api', {
   importOppDeck: (text: string) => ipcRenderer.invoke('import-opp-deck', text),
   clearOppDeck: () => ipcRenderer.invoke('clear-opp-deck'),
   refreshCards: () => ipcRenderer.invoke('refresh-cards'),
-  getMatchPage: (query: MatchFilter & { offset?: number; limit?: number; before?: string }) =>
-    ipcRenderer.invoke('get-match-page', query),
-  getMatchSummary: (query: MatchFilter) => ipcRenderer.invoke('get-match-summary', query),
+  getMatchPage: (
+    query: MatchFilter & {
+      offset?: number;
+      limit?: number;
+      before?: string;
+      /** D4：翻到活动集之外时置 true，主进程才把归档拼进来 */
+      includeArchived?: boolean;
+    },
+  ) => ipcRenderer.invoke('get-match-page', query),
+  getMatchSummary: (query: MatchFilter & { includeArchived?: boolean }) =>
+    ipcRenderer.invoke('get-match-summary', query),
+  /** 归档概览（局数 + 按月胜负）：只读索引，不解析整份归档 */
+  getArchiveSummary: () => ipcRenderer.invoke('get-archive-summary'),
   getArenaRuns: () => ipcRenderer.invoke('get-arena-runs'),
   // R-21：主进程返回 'ok' | 'unchanged' | 'notfound'（不是布尔），渲染层据此决定是否回滚下拉
   setArenaMode: (
@@ -71,7 +81,8 @@ contextBridge.exposeInMainWorld('api', {
   ): Promise<'ok' | 'unchanged' | 'notfound'> =>
     ipcRenderer.invoke('set-arena-mode', { runId, mode }),
   setMatchNote: (key: string, note: string) => ipcRenderer.invoke('set-match-note', { key, note }),
-  exportMatchesCsv: () => ipcRenderer.invoke('export-matches-csv'),
+  exportMatchesCsv: (opts?: { includeArchived?: boolean }) =>
+    ipcRenderer.invoke('export-matches-csv', opts ?? {}),
   backupData: () => ipcRenderer.invoke('backup-data'),
   /** 手动清除全部战绩：主进程弹二次确认、先备份再清空（M-01） */
   clearMatches: () => ipcRenderer.invoke('clear-matches'),

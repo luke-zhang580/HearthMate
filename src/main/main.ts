@@ -1,4 +1,14 @@
-import { app, BrowserWindow, dialog, globalShortcut, screen, type WebContents } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  protocol,
+  screen,
+  type WebContents,
+} from 'electron';
+import { CardArtCache } from './cardArtCache';
+import { CARD_ART_SCHEME } from '../shared/cardArt.js';
 import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -446,6 +456,11 @@ function buildState(): AppStateWire {
   if (cloudIsDegraded) {
     (cloud ??= {}).degraded = true;
   }
+  // D12：原型库按补丁比对给过期提醒——archetypes.json 的 patch 与上游 currentArenaMetaPatch
+  // 主版本不同即视为过期（小版本只动数值平衡，不算）。信息不全时不下结论。
+  if (appCtx.tracker?.archetypes?.isStale(appCtx.upstreamPatchNumber)) {
+    (cloud ??= {}).archetypesStale = true;
+  }
   const state: AppStateWire = {
     seq: ++appCtx.stateSeq,
     arenaRevision: appCtx.arenaRevision,
@@ -508,6 +523,7 @@ function buildState(): AppStateWire {
       ),
       cloudStatsUpdatedAt: appCtx.cloudStatsUpdatedAt,
       cloudStatsFetchedAt: appCtx.cloudStatsFetchedAt,
+      cloudStatsStaleAt: appCtx.cloudStatsStaleAt,
       memReader: whenEnabled(
         appCtx.settings.all.memoryReaderEnabled,
         withArenaDeckFrameStats(
@@ -531,6 +547,8 @@ function buildState(): AppStateWire {
       count: appCtx.cardsDb.count,
       error: appCtx.cardsDb.error,
       relatedError: appCtx.cardsDb.lastRelatedError,
+      ...(appCtx.cardsDb.source ? { source: appCtx.cardsDb.source } : {}),
+      ...(appCtx.cardsDb.build !== undefined ? { build: appCtx.cardsDb.build } : {}),
       ...(appCtx.cardsDb.firestoneVersion
         ? {
             firestone: {
@@ -812,6 +830,24 @@ function onAppReady(): void {
   hardenRendererSession(app.isPackaged);
 
   const userData = app.getPath('userData');
+  // 卡图磁盘缓存：命中即本地读（离线也有图），未命中才由主进程回源并落盘。
+  // 渲染层只需把 img.src 指向 cardArtUrl() 给出的 card-art:// 地址（接线属 WP-F/WP-G）。
+  appCtx.cardArt = new CardArtCache(userData);
+  protocol.handle(CARD_ART_SCHEME, async (request) => {
+    try {
+      const url = new URL(request.url);
+      // standard scheme 下 `card-art://tile/XXX.png` 的 tile 落在 host 上，其余在 pathname
+      const hit = await appCtx.cardArt?.resolvePath(`${url.hostname}${url.pathname}`);
+      if (!hit) return new Response(null, { status: 404 });
+      return new Response(new Uint8Array(hit.bytes), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400' },
+      });
+    } catch (err) {
+      console.warn('[card-art]', err instanceof Error ? err.message : err);
+      return new Response(null, { status: 500 });
+    }
+  });
   const appPath = app.getAppPath();
   const storeDeps = { userData, appPath, locale: app.getLocale(), resolveHsDir };
   initAppStores(appCtx, storeDeps);
@@ -1014,6 +1050,14 @@ function shutdown(): void {
  * whenReady 初始化（onAppReady）只会在持锁的主实例上执行。
  */
 function bootstrap(): void {
+  // 自定义协议必须在 app ready 之前登记（Electron 硬性要求）。
+  // standard + secure：让 card-art:// 走标准 URL 解析（有 host/path）且不被当成不安全源。
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: CARD_ART_SCHEME,
+      privileges: { standard: true, secure: true, supportFetchAPI: true },
+    },
+  ]);
   if (!singleInstanceLockAcquired(app.requestSingleInstanceLock())) {
     // M-14：smoke 在 bootstrap 前已切到唯一临时 userData，锁按 userData 建立，
     // 所以本分支在 smoke 下实际不可达（smoke 不覆盖单实例互斥）；保留 exit(1) 只是兜底。

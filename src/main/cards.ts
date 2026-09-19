@@ -1,7 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { writeJsonAtomic } from './fsSafe';
-import { fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
+import * as zlib from 'node:zlib';
+import { promisify } from 'node:util';
+import { writeJsonAtomic, writeJsonAtomicAsync } from './fsSafe';
+import { fetchBytesLimited, fetchJsonLimited, HEARTHMATE_USER_AGENT } from './fetchSafe';
 import { cardMatchesGenPool, type GenPoolFilter } from './hs/outFinder';
 import { normalizeSecretId, SECRET_TRIGGERS } from './hs/secrets';
 import { compareCardName } from './collate';
@@ -15,6 +17,28 @@ import {
 import { darkGiftPoolHit, emptyFirestonePack, type FirestonePack } from './firestonePack';
 import { specialPoolKeyOf, type SpecialHandPool } from './hs/handPools';
 import { cardIdLookupKeys, stripSetPrefix } from '../shared/cardId.js';
+import {
+  ARENA_SETS_MIN_MATCHED,
+  CARD_SETS_CACHE_VERSION,
+  type CardSetsSource,
+  type CardSetsStatus,
+  decodeCardSetsCache,
+  deriveSetsFrom,
+  OFFICIAL_STANDARD_MAX_BYTES,
+  officialStandardPageUrl,
+  parseOfficialCardsPage,
+  STANDARD_SETS_MIN_MATCHED,
+} from './cardSets';
+import {
+  cardsSnapshotFileName,
+  type CardsSnapshot,
+  decodeCardsSnapshot,
+  hsjsonCardsUrl,
+  HSJSON_LATEST_INDEX_URL,
+  isValidCardsArray,
+  mapHsjsonCards,
+  parseHsjsonBuild,
+} from './cardsSnapshot';
 
 export interface CardData {
   id: string;
@@ -150,6 +174,31 @@ export function cardDetailsPayload(opts: {
 }
 
 export type CardsDbStatus = 'idle' | 'downloading' | 'ready' | 'error';
+/** 当前卡名数据的来源：随包快照 / 本地缓存 / 本次联网下载 */
+export type CardsDbSource = 'bundled' | 'cache' | 'network';
+
+/** 缓存元数据（cards-<locale>-v6.meta.json）格式版本 */
+const CARDS_META_VERSION = 1;
+
+/** 本地数据加载结果：来源、build 号、是否属于「必须升级」的旧格式 */
+interface LocalCardsLoad {
+  source: CardsDbSource;
+  build: number | undefined;
+  /** v5 旧缓存缺 attack：无论 build 如何都要升级到 v6 */
+  upgradable: boolean;
+  /** 随包快照命中时保留卡表，便于 build 相等时直接落成用户缓存 */
+  cards?: CardData[];
+}
+
+function sameStringSet(a: ReadonlySet<string> | undefined, b: ReadonlySet<string>): boolean {
+  if (!a || a.size !== b.size) return false;
+  for (const v of b) if (!a.has(v)) return false;
+  return true;
+}
+
+function isMissingFileError(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+}
 
 /**
  * 当前标准模式合法系列（白名单，2026 圣甲虫年 / Year of the Scarab）。
@@ -292,6 +341,9 @@ export function arenaSetsSentinel(
 export type CardPoolFormat = 'standard' | 'wild' | 'arena' | 'none';
 
 const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** `/v1/latest/` 目录索引实测 8 KB；256 KB 足够容纳上游改版后的更长列表 */
+const LATEST_INDEX_MAX_BYTES = 256 * 1024;
+const gunzipAsync = promisify(zlib.gunzip);
 /** HearthstoneJSON cards.json 实测 zhCN ≈ 40 MB；64 MB 留余量（D-08：此前 128 MB） */
 const CARDS_JSON_MAX_BYTES = 64 * 1024 * 1024;
 /** secretsOfClass / collectiblePool 缓存条数上限（C-24）：按插入序淘汰最旧 */
@@ -373,72 +425,6 @@ export function firestonePackEntryCount(
   return Object.keys(pack.related).length + Object.keys(pack.groups).length;
 }
 
-function isStringArray(v: unknown): v is string[] {
-  return Array.isArray(v) && v.every((item) => typeof item === 'string');
-}
-
-function isValidRuneCost(v: unknown): v is NonNullable<CardData['runeCost']> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const o = v as Record<string, unknown>;
-  for (const key of ['blood', 'frost', 'unholy']) {
-    const n = o[key];
-    if (n !== undefined && (typeof n !== 'number' || !Number.isFinite(n))) return false;
-  }
-  return true;
-}
-
-/** 磁盘缓存 schema 深校验，防止异型数组/嵌套字段进入后续业务逻辑。 */
-function isValidCardData(v: unknown): v is CardData {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const o = v as Record<string, unknown>;
-  if (
-    typeof o.id !== 'string' ||
-    o.id.length === 0 ||
-    typeof o.dbfId !== 'number' ||
-    !Number.isSafeInteger(o.dbfId) ||
-    o.dbfId <= 0 ||
-    typeof o.name !== 'string' ||
-    o.name.length === 0 ||
-    typeof o.cost !== 'number' ||
-    !Number.isFinite(o.cost)
-  ) {
-    return false;
-  }
-  for (const key of ['type', 'rarity', 'cardClass', 'set', 'spellSchool']) {
-    if (o[key] !== undefined && typeof o[key] !== 'string') return false;
-  }
-  for (const key of ['mechanics', 'entourage', 'races', 'classes']) {
-    if (o[key] !== undefined && !isStringArray(o[key])) return false;
-  }
-  if (o.collectible !== undefined && typeof o.collectible !== 'boolean') return false;
-  if (o.bgPool !== undefined && typeof o.bgPool !== 'boolean') return false;
-  if (
-    o.techLevel !== undefined &&
-    (typeof o.techLevel !== 'number' || !Number.isFinite(o.techLevel))
-  ) {
-    return false;
-  }
-  if (o.runeCost !== undefined && !isValidRuneCost(o.runeCost)) return false;
-  if (o.attack !== undefined && (typeof o.attack !== 'number' || !Number.isFinite(o.attack))) {
-    return false;
-  }
-  if (o.health !== undefined && (typeof o.health !== 'number' || !Number.isFinite(o.health))) {
-    return false;
-  }
-  for (const key of ['counterpartDbfId', 'deckDuplicateDbfId'] as const) {
-    const n = o[key];
-    if (n !== undefined && (typeof n !== 'number' || !Number.isSafeInteger(n) || n <= 0)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isValidCardsArray(v: unknown): v is CardData[] {
-  if (!Array.isArray(v) || v.length === 0) return false;
-  return v.every(isValidCardData);
-}
-
 /** 卡牌数据库：来自 HearthstoneJSON（https://hearthstonejson.com），按语言缓存到本地 */
 export class CardsDb {
   private byId = new Map<string, CardData>();
@@ -470,6 +456,16 @@ export class CardsDb {
   firestoneRelatedCount = 0;
   /** 当前内存索引对应的 locale；null 表示尚无数据。用于区分"旧语言数据还在"与"目标语言已就绪" */
   private loadedLocale: string | null = null;
+  private bundledDir: string | undefined;
+  /**
+   * 当前内存数据的来源（D1）：'bundled' 表示还在用随包快照、后台仍在拉最新卡库，
+   * 状态页据此区分「离线可用」与「已联网刷新」，不让快照冒充最新数据。
+   */
+  source?: CardsDbSource;
+  /** 当前内存数据对应的 HearthstoneJSON build 号；未知时缺省 */
+  build?: number;
+  /** 最近一次 build 探测到的线上 build；探测失败（离线）时缺省 */
+  latestBuild?: number;
 
   constructor(
     private cacheDir: string,
@@ -478,8 +474,11 @@ export class CardsDb {
       cacheTtlMs?: number;
       downloadMaxAttempts?: number;
       downloadRetryBaseDelayMs?: number;
+      /** 随包卡库快照所在目录（打包后为 <appPath>/data）；缺省表示没有内置快照可用 */
+      bundledDir?: string;
     },
   ) {
+    this.bundledDir = opts?.bundledDir;
     this.fetchTimeoutMs = opts?.fetchTimeoutMs ?? 15_000;
     const requestedTtl = opts?.cacheTtlMs;
     this.cacheTtlMs =
@@ -488,6 +487,7 @@ export class CardsDb {
         : Math.max(0, requestedTtl);
     this.downloadMaxAttempts = opts?.downloadMaxAttempts ?? 3;
     this.downloadRetryBaseDelayMs = opts?.downloadRetryBaseDelayMs ?? 500;
+    this.loadCardSetsCache();
   }
 
   static localeOf(lang: string): string {
@@ -554,56 +554,46 @@ export class CardsDb {
     const generation = ++this.loadGeneration;
     this.locale = locale;
     const cache = this.cachePath(locale);
-    const legacy = this.legacyCachePath(locale);
-    let staleCacheLoaded = false;
 
-    if (!forceDownload) {
-      const fromV6 = fs.existsSync(cache) && this.tryLoadCache(cache, locale);
-      const fromV5 = !fromV6 && fs.existsSync(legacy) && this.tryLoadCache(legacy, locale);
-      if (fromV6 || fromV5) {
-        this.status = 'ready';
-        this.error = undefined;
-        this.onChange?.();
-        // v5 缺 attack：当 stale，在线时升到 v6；离线保留可用索引。
-        if (fromV6 && this.isCacheFresh(cache)) return;
-        staleCacheLoaded = true;
+    const local = forceDownload ? undefined : await this.loadLocalData(locale, generation);
+    if (generation !== this.loadGeneration) return;
+    if (local) {
+      this.markLoaded(local.source, local.build);
+      if (await this.localDataIsCurrent(cache, local, signal)) {
+        if (generation !== this.loadGeneration) return;
+        // 随包快照正好等于线上 build：把它落成用户缓存，之后启动不必再解压一遍。
+        if (local.source === 'bundled' && local.cards) {
+          await this.persistCards(cache, locale, local.cards, local.build);
+        }
+        return;
       }
-    }
-
-    if (!staleCacheLoaded) {
+      if (generation !== this.loadGeneration) return;
+    } else {
       this.status = 'downloading';
       this.onChange?.();
     }
+
     try {
       const raw = await this.download(locale, signal);
       if (generation !== this.loadGeneration) return;
       // D-03：先入内存再 best-effort 落盘。此前写盘失败即丢弃整份下载，首启退化为 id 显示。
       this.index(raw);
       this.loadedLocale = locale;
-      this.status = 'ready';
-      this.error = undefined;
-      try {
-        writeJsonAtomic(cache, raw);
-        this.persistError = undefined;
-        // v6 写盘成功后立即清掉同语言 v5 遗留（P2-21b）：否则将来 v6 损坏被自愈删除时，
-        // hasCache/load 会落回缺 attack 字段的 v5 旧缓存，"缺字段问题复活"。
-        try {
-          fs.rmSync(legacy, { force: true });
-        } catch {
-          /* 删除失败不影响本次加载；下次升级成功时再试 */
-        }
-      } catch (writeErr) {
-        this.persistError = writeErr instanceof Error ? writeErr.message : String(writeErr);
-        console.warn('[cards] cache persist failed', this.persistError);
-      }
+      // 下载成功即证明网络可用：探测失败时补一次，否则缓存元数据缺 build 会让下次启动白下一遍。
+      const build = this.latestBuild ?? (await this.fetchLatestBuild(signal));
+      if (generation !== this.loadGeneration) return;
+      this.markLoaded('network', build);
+      await this.persistCards(cache, locale, raw, build);
     } catch (e) {
       if (generation !== this.loadGeneration) return;
       this.error = e instanceof Error ? e.message : String(e);
       if (this.loadedLocale === locale && this.count > 0) {
-        // 同语言旧数据仍在内存：刷新失败不降级
+        // 同语言旧数据仍在内存（含内置快照）：刷新失败不降级
         this.status = 'ready';
       } else if (fs.existsSync(cache) && this.tryLoadCache(cache, locale)) {
         // 下载失败但目标语言仍有可用旧缓存（如 forceDownload 场景）
+        this.source = 'cache';
+        this.build = this.readCacheMeta(locale)?.build;
         this.status = 'ready';
       } else {
         this.status = 'error';
@@ -612,6 +602,138 @@ export class CardsDb {
     this.onChange?.();
   }
 
+  /**
+   * 本地可上屏数据：先用户缓存（v6 → v5），再随包快照（D1）。
+   * 返回 undefined 表示这台机器上这个语言一张卡名都没有，必须走网络。
+   */
+  private async loadLocalData(
+    locale: string,
+    generation: number,
+  ): Promise<LocalCardsLoad | undefined> {
+    const cache = this.cachePath(locale);
+    const legacy = this.legacyCachePath(locale);
+    if (fs.existsSync(cache) && this.tryLoadCache(cache, locale)) {
+      return { source: 'cache', build: this.readCacheMeta(locale)?.build, upgradable: false };
+    }
+    // v5 缺 attack：一律当过期，在线时升到 v6；离线仍保留这份可用索引。
+    if (fs.existsSync(legacy) && this.tryLoadCache(legacy, locale)) {
+      return { source: 'cache', build: undefined, upgradable: true };
+    }
+    const snapshot = await this.loadBundledSnapshot(locale);
+    if (generation !== this.loadGeneration || !snapshot) return undefined;
+    this.index(snapshot.cards);
+    this.loadedLocale = locale;
+    return { source: 'bundled', build: snapshot.build, upgradable: false, cards: snapshot.cards };
+  }
+
+  private markLoaded(source: CardsDbSource, build: number | undefined): void {
+    this.source = source;
+    this.build = build;
+    this.status = 'ready';
+    this.error = undefined;
+    this.onChange?.();
+  }
+
+  /**
+   * 首装离线兜底（D1）：解压随包裁剪快照，卡名立即可用，不再整屏原始 cardId。
+   * gunzip 走异步线程池，不在主线程上解 20 MB。缺失 / 版本不符 / 结构非法一律返回 undefined。
+   */
+  private async loadBundledSnapshot(locale: string): Promise<CardsSnapshot | undefined> {
+    if (!this.bundledDir) return undefined;
+    const file = path.join(this.bundledDir, cardsSnapshotFileName(locale));
+    let text: string;
+    try {
+      const gz = await fs.promises.readFile(file);
+      const plain = await gunzipAsync(gz, { maxOutputLength: CARDS_JSON_MAX_BYTES });
+      text = plain.toString('utf8');
+    } catch (err) {
+      if (!isMissingFileError(err)) {
+        console.warn(
+          '[cards] bundled snapshot unreadable',
+          err instanceof Error ? err.message : err,
+        );
+      }
+      return undefined;
+    }
+    const snapshot = decodeCardsSnapshot(text);
+    if (!snapshot || snapshot.locale !== locale) {
+      console.warn(`[cards] bundled snapshot rejected (locale ${locale})`);
+      return undefined;
+    }
+    return snapshot;
+  }
+
+  /**
+   * 过期判定（D2）：以 HearthstoneJSON 的 build 号为准——补丁日新卡当天就能刷到，
+   * 而不是最长等 7 天 mtime TTL。探测不到 build（离线 / 上游改版）时才回落 mtime TTL；
+   * 随包快照没有可信 mtime，探测失败时一律当过期继续尝试下载。
+   */
+  private async localDataIsCurrent(
+    cacheFile: string,
+    local: LocalCardsLoad,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (local.upgradable) return false;
+    const latest = await this.fetchLatestBuild(signal);
+    this.latestBuild = latest;
+    if (latest === undefined) {
+      return local.source === 'bundled' ? false : this.isCacheFresh(cacheFile);
+    }
+    return local.build !== undefined && local.build === latest;
+  }
+
+  /**
+   * 线上当前 build 号：8 KB 的目录索引，一次尝试 + 短超时——离线时不该为一个过期判定
+   * 把启动拖满三轮退避。失败返回 undefined，由调用方回落 mtime TTL。
+   */
+  private async fetchLatestBuild(signal?: AbortSignal): Promise<number | undefined> {
+    try {
+      const body = await fetchBytesLimited(HSJSON_LATEST_INDEX_URL, {
+        maxBytes: LATEST_INDEX_MAX_BYTES,
+        timeoutMs: Math.min(this.fetchTimeoutMs, 8_000),
+        userAgent: HEARTHMATE_USER_AGENT,
+        maxAttempts: 1,
+        ...(signal ? { signal } : {}),
+      });
+      return parseHsjsonBuild(body.toString('utf8'));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * 落盘卡表 + build 元数据；失败只记 persistError（内存已可用，不能丢整份数据）。
+   * 约 20 MB 的卡表走异步原子写（D6）：内存索引此刻已经建好，界面不必等这次写盘，
+   * 主线程也不该被 20 MB 的同步 stringify + write 卡住。
+   */
+  private async persistCards(
+    cache: string,
+    locale: string,
+    raw: CardData[],
+    build: number | undefined,
+  ): Promise<void> {
+    try {
+      await writeJsonAtomicAsync(cache, raw);
+      await writeJsonAtomicAsync(this.metaPath(locale), {
+        v: CARDS_META_VERSION,
+        ...(build !== undefined ? { build } : {}),
+        fetchedAt: Date.now(),
+      });
+      this.persistError = undefined;
+      // v6 写盘成功后立即清掉同语言 v5 遗留（P2-21b）：否则将来 v6 损坏被自愈删除时，
+      // hasCache/load 会落回缺 attack 字段的 v5 旧缓存，"缺字段问题复活"。
+      try {
+        fs.rmSync(this.legacyCachePath(locale), { force: true });
+      } catch {
+        /* 删除失败不影响本次加载；下次升级成功时再试 */
+      }
+    } catch (writeErr) {
+      this.persistError = writeErr instanceof Error ? writeErr.message : String(writeErr);
+      console.warn('[cards] cache persist failed', this.persistError);
+    }
+  }
+
+  /** mtime TTL：只在探测不到 build 号（离线 / 上游改版）时兜底，不再是主判据。 */
   private isCacheFresh(cache: string): boolean {
     try {
       return isCardCacheFresh(fs.statSync(cache).mtimeMs, Date.now(), this.cacheTtlMs);
@@ -620,124 +742,40 @@ export class CardsDb {
     }
   }
 
+  private metaPath(locale: string): string {
+    return path.join(this.cacheDir, `cards-${locale}-v6.meta.json`);
+  }
+
+  /** 缓存元数据（build 号）；缺失 / 损坏返回 undefined，调用方按「无 build」处理。 */
+  private readCacheMeta(locale: string): { build?: number } | undefined {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(this.metaPath(locale), 'utf8')) as unknown;
+    } catch {
+      return undefined;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const o = parsed as Record<string, unknown>;
+    if (o.v !== CARDS_META_VERSION) return undefined;
+    const build = o.build;
+    if (typeof build !== 'number' || !Number.isSafeInteger(build) || build <= 0) return {};
+    return { build };
+  }
+
   /** 从 HearthstoneJSON 下载并裁剪为 CardData 列表；失败/超时/结构异常抛错 */
   private async download(locale: string, signal?: AbortSignal): Promise<CardData[]> {
-    const url = `https://api.hearthstonejson.com/v1/latest/${locale}/cards.json`;
     // 统一网络口径（P2-21c）：UA 标识 + 默认 3 次指数退避，对齐 relatedData 先例。
-    // 重试只覆盖传输层（网络错误/非 2xx/截断解析失败）；下方映射 schema 校验是确定性失败，不重试。
-    const json = (await fetchJsonLimited(url, {
+    // 重试只覆盖传输层（网络错误/非 2xx/截断解析失败）；映射 schema 校验是确定性失败，不重试。
+    const json = await fetchJsonLimited(hsjsonCardsUrl(locale), {
       maxBytes: CARDS_JSON_MAX_BYTES,
       timeoutMs: this.fetchTimeoutMs,
       userAgent: HEARTHMATE_USER_AGENT,
       maxAttempts: this.downloadMaxAttempts,
       retryBaseDelayMs: this.downloadRetryBaseDelayMs,
       ...(signal ? { signal } : {}),
-    })) as Record<string, unknown>[];
-    if (!Array.isArray(json)) throw new Error('unexpected cards.json payload (not an array)');
-    if (json.length > 100_000) throw new Error('unexpected cards.json payload (too many cards)');
-    const raw = json.map((c) => {
-      if (!c || typeof c !== 'object' || Array.isArray(c)) {
-        throw new Error('unexpected cards.json payload (invalid card)');
-      }
-      if (
-        typeof c.id !== 'string' ||
-        c.id.length === 0 ||
-        typeof c.dbfId !== 'number' ||
-        !Number.isSafeInteger(c.dbfId) ||
-        c.dbfId <= 0 ||
-        (c.name !== undefined && typeof c.name !== 'string') ||
-        (c.cost !== undefined && (typeof c.cost !== 'number' || !Number.isFinite(c.cost)))
-      ) {
-        throw new Error('unexpected cards.json payload (invalid card identity)');
-      }
-      for (const key of ['type', 'rarity', 'cardClass', 'set', 'spellSchool', 'race']) {
-        if (c[key] !== undefined && typeof c[key] !== 'string') {
-          throw new Error(`unexpected cards.json payload (invalid ${key})`);
-        }
-      }
-      for (const key of ['mechanics', 'entourage', 'races', 'classes']) {
-        if (c[key] !== undefined && !isStringArray(c[key])) {
-          throw new Error(`unexpected cards.json payload (invalid ${key})`);
-        }
-      }
-      if (c.collectible !== undefined && typeof c.collectible !== 'boolean') {
-        throw new Error('unexpected cards.json payload (invalid collectible)');
-      }
-      if (
-        c.techLevel !== undefined &&
-        (typeof c.techLevel !== 'number' || !Number.isFinite(c.techLevel))
-      ) {
-        throw new Error('unexpected cards.json payload (invalid techLevel)');
-      }
-      if (
-        c.isBattlegroundsPoolMinion !== undefined &&
-        typeof c.isBattlegroundsPoolMinion !== 'boolean'
-      ) {
-        throw new Error('unexpected cards.json payload (invalid battlegrounds pool flag)');
-      }
-      if (c.runeCost !== undefined && !isValidRuneCost(c.runeCost)) {
-        throw new Error('unexpected cards.json payload (invalid runeCost)');
-      }
-      if (c.attack !== undefined && (typeof c.attack !== 'number' || !Number.isFinite(c.attack))) {
-        throw new Error('unexpected cards.json payload (invalid attack)');
-      }
-      if (c.health !== undefined && (typeof c.health !== 'number' || !Number.isFinite(c.health))) {
-        throw new Error('unexpected cards.json payload (invalid health)');
-      }
-
-      const racesRaw = c.races as string[] | undefined;
-      const raceSingle = c.race as string | undefined;
-      const races =
-        racesRaw && racesRaw.length > 0 ? racesRaw : raceSingle ? [raceSingle] : undefined;
-      const mapped: CardData = {
-        id: c.id,
-        dbfId: c.dbfId,
-        name: (c.name as string | undefined) ?? c.id,
-        cost: (c.cost as number | undefined) ?? 0,
-        type: c.type as string | undefined,
-        rarity: c.rarity as string | undefined,
-        cardClass: c.cardClass as string | undefined,
-        classes: c.classes as string[] | undefined,
-        set: c.set as string | undefined,
-        collectible: Boolean(c.collectible),
-        mechanics: c.mechanics as string[] | undefined,
-        entourage: c.entourage as string[] | undefined,
-        spellSchool: c.spellSchool as string | undefined,
-      };
-      if (c.runeCost != null && typeof c.runeCost === 'object') {
-        const rc = c.runeCost as { blood?: number; frost?: number; unholy?: number };
-        mapped.runeCost = {
-          blood: Number(rc.blood ?? 0),
-          frost: Number(rc.frost ?? 0),
-          unholy: Number(rc.unholy ?? 0),
-        };
-      }
-      if (c.techLevel != null) mapped.techLevel = Number(c.techLevel);
-      if (races) mapped.races = races;
-      if (c.isBattlegroundsPoolMinion != null) mapped.bgPool = Boolean(c.isBattlegroundsPoolMinion);
-      if (c.attack != null) mapped.attack = Number(c.attack);
-      if (c.health != null) mapped.health = Number(c.health);
-      const counterparts = c.counterpartCards;
-      if (Array.isArray(counterparts)) {
-        const first = counterparts[0];
-        if (typeof first === 'number' && Number.isSafeInteger(first) && first > 0) {
-          mapped.counterpartDbfId = first;
-        }
-      }
-      if (
-        typeof c.deckDuplicateDbfId === 'number' &&
-        Number.isSafeInteger(c.deckDuplicateDbfId) &&
-        c.deckDuplicateDbfId > 0
-      ) {
-        mapped.deckDuplicateDbfId = c.deckDuplicateDbfId;
-      }
-      return mapped;
     });
-    json.length = 0; // 映射后丢掉完整 JSON，便于 GC（缓存只保留裁剪后的 CardData）
-    if (!isValidCardsArray(raw)) {
-      throw new Error('unexpected cards.json payload (invalid mapped cards)');
-    }
-    return raw;
+    // 裁剪规则与随包快照脚本共用同一实现（cardsSnapshot.ts），避免两侧字段口径漂移。
+    return mapHsjsonCards(json);
   }
 
   /**
@@ -803,6 +841,215 @@ export class CardsDb {
   private tokenByBase = new Map<string, CardData[]>();
   /** 最近一次 index() 的赛季哨兵结论；未加载时为非降级空结果 */
   private arenaSentinel: ArenaSetsSentinelResult = { degraded: false, suspectSets: {} };
+
+  /* ------------------------------------------------------------------
+   * 标准 / 竞技场卡池：派生优先，失败回落 cards.ts 常量（L5）
+   * ---------------------------------------------------------------- */
+
+  private derivedStandard: ReadonlySet<string> | undefined;
+  private derivedArena: ReadonlySet<string> | undefined;
+  private standardSetsState = { source: 'builtin' as CardSetsSource, failures: 0 } as {
+    source: CardSetsSource;
+    matched?: number;
+    lastError?: string;
+    failures: number;
+  };
+  private arenaSetsState = { source: 'builtin' as CardSetsSource, failures: 0 } as {
+    source: CardSetsSource;
+    matched?: number;
+    lastError?: string;
+    failures: number;
+  };
+  /** card-sets 缓存里记的 build；与当前 build 相等时不必重新派生 */
+  private cardSetsBuild: number | undefined;
+
+  /**
+   * 当前标准合法系列。**接口名固定**（日志管线 WP-C 直接调用），派生失败时返回内置常量，
+   * 调用方无需区分来源——想知道来源看 cardSetsStatus()。
+   */
+  standardSets(): ReadonlySet<string> {
+    return this.derivedStandard ?? STANDARD_SETS;
+  }
+
+  isStandardSet(set: string | undefined): boolean {
+    return !!set && this.standardSets().has(set);
+  }
+
+  /** 当前竞技场赛季系列（由已抓取的发现池反推；失败回落 ARENA_SETS_36_0） */
+  arenaSets(): ReadonlySet<string> {
+    return this.derivedArena ?? ARENA_SETS_36_0;
+  }
+
+  isArenaSet(set: string | undefined): boolean {
+    return !!set && this.arenaSets().has(set);
+  }
+
+  /** 两套卡池的来源与派生诊断（状态页 / 测试） */
+  cardSetsStatus(): CardSetsStatus {
+    return {
+      standard: {
+        source: this.standardSetsState.source,
+        sets: [...this.standardSets()].sort(),
+        ...(this.standardSetsState.matched !== undefined
+          ? { matched: this.standardSetsState.matched }
+          : {}),
+        ...(this.standardSetsState.lastError
+          ? { lastError: this.standardSetsState.lastError }
+          : {}),
+        failures: this.standardSetsState.failures,
+      },
+      arena: {
+        source: this.arenaSetsState.source,
+        sets: [...this.arenaSets()].sort(),
+        ...(this.arenaSetsState.matched !== undefined
+          ? { matched: this.arenaSetsState.matched }
+          : {}),
+        ...(this.arenaSetsState.lastError ? { lastError: this.arenaSetsState.lastError } : {}),
+        failures: this.arenaSetsState.failures,
+      },
+    };
+  }
+
+  private cardSetsPath(): string {
+    return path.join(this.cacheDir, 'card-sets-v1.json');
+  }
+
+  /** 离线启动：直接吃上次派生的结果，不必等网络（缺失 / 损坏就继续用常量）。 */
+  private loadCardSetsCache(): void {
+    let text: string;
+    try {
+      text = fs.readFileSync(this.cardSetsPath(), 'utf8');
+    } catch {
+      return;
+    }
+    const cache = decodeCardSetsCache(text);
+    if (!cache) return;
+    this.cardSetsBuild = cache.build;
+    if (cache.standard) {
+      this.derivedStandard = new Set(cache.standard);
+      this.standardSetsState.source = 'cache';
+    }
+    if (cache.arena) {
+      this.derivedArena = new Set(cache.arena);
+      this.arenaSetsState.source = 'cache';
+    }
+  }
+
+  private saveCardSetsCache(): void {
+    try {
+      writeJsonAtomic(this.cardSetsPath(), {
+        v: CARD_SETS_CACHE_VERSION,
+        ...(this.build !== undefined ? { build: this.build } : {}),
+        ...(this.derivedStandard ? { standard: [...this.derivedStandard].sort() } : {}),
+        ...(this.derivedArena ? { arena: [...this.derivedArena].sort() } : {}),
+      });
+      this.cardSetsBuild = this.build;
+    } catch (err) {
+      // 派生结果已在内存生效；写盘失败只影响下次离线启动，不该让整次刷新失败
+      console.warn(
+        '[cards] card sets cache persist failed',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  /**
+   * 用已抓取的 Firestone 竞技场发现池反推本赛季系列（不额外走网络）。
+   * 命中太少或系列数离谱一律不采信，保留常量并计 diag。返回是否改变了生效集合。
+   */
+  applyArenaDiscoverPool(cardIds: readonly string[]): boolean {
+    const result = deriveSetsFrom(
+      cardIds,
+      (id) => this.getByAlias(id)?.set || undefined,
+      ARENA_SETS_MIN_MATCHED,
+    );
+    if (!result.ok) {
+      this.arenaSetsState.failures++;
+      this.arenaSetsState.lastError = result.reason;
+      this.arenaSetsState.matched = result.matched;
+      return false;
+    }
+    const next = new Set(result.sets);
+    const changed = !sameStringSet(this.derivedArena, next);
+    this.derivedArena = next;
+    this.arenaSetsState.source = 'derived';
+    this.arenaSetsState.matched = result.matched;
+    this.arenaSetsState.lastError = undefined;
+    if (changed) {
+      this.genPoolCache.clear();
+      this.secretPool.clear();
+    }
+    this.saveCardSetsCache();
+    return changed;
+  }
+
+  /**
+   * 从官网卡牌库 `?set=standard` 派生当前标准系列（轮换当天即生效，不必等仓库改常量）。
+   * build 未变且已有派生结果时直接跳过——一次轮换只值得拉一遍。
+   */
+  async refreshStandardSets(opts?: { signal?: AbortSignal; force?: boolean }): Promise<boolean> {
+    if (this.count === 0) return false;
+    if (
+      !opts?.force &&
+      this.derivedStandard &&
+      this.build !== undefined &&
+      this.cardSetsBuild === this.build
+    ) {
+      return false;
+    }
+    let dbfIds: number[];
+    try {
+      dbfIds = await this.fetchOfficialStandardDbfIds(opts?.signal);
+    } catch (err) {
+      this.standardSetsState.failures++;
+      this.standardSetsState.lastError = err instanceof Error ? err.message : String(err);
+      return false;
+    }
+    const result = deriveSetsFrom(
+      dbfIds,
+      (id) => this.getByDbf(id)?.set || undefined,
+      STANDARD_SETS_MIN_MATCHED,
+    );
+    if (!result.ok) {
+      this.standardSetsState.failures++;
+      this.standardSetsState.lastError = result.reason;
+      this.standardSetsState.matched = result.matched;
+      return false;
+    }
+    const next = new Set(result.sets);
+    const changed = !sameStringSet(this.derivedStandard, next);
+    this.derivedStandard = next;
+    this.standardSetsState.source = 'derived';
+    this.standardSetsState.matched = result.matched;
+    this.standardSetsState.lastError = undefined;
+    if (changed) {
+      this.genPoolCache.clear();
+      this.secretPool.clear();
+    }
+    this.saveCardSetsCache();
+    if (changed) this.onChange?.();
+    return changed;
+  }
+
+  private async fetchOfficialStandardDbfIds(signal?: AbortSignal): Promise<number[]> {
+    const ids: number[] = [];
+    let pageCount = 1;
+    for (let page = 1; page <= pageCount; page++) {
+      const json = await fetchJsonLimited(officialStandardPageUrl(page), {
+        maxBytes: OFFICIAL_STANDARD_MAX_BYTES,
+        timeoutMs: this.fetchTimeoutMs,
+        userAgent: HEARTHMATE_USER_AGENT,
+        maxAttempts: 2,
+        retryBaseDelayMs: this.downloadRetryBaseDelayMs,
+        ...(signal ? { signal } : {}),
+      });
+      const parsed = parseOfficialCardsPage(json);
+      if (!parsed) throw new Error('unexpected official cards payload');
+      ids.push(...parsed.dbfIds);
+      pageCount = parsed.pageCount;
+    }
+    return ids;
+  }
 
   /** 卡牌库加载后的 ARENA_SETS 过期哨兵结论（供协调层挂状态/徽标） */
   arenaSetsStatus(): ArenaSetsSentinelResult {
@@ -982,8 +1229,8 @@ export class CardsDb {
         continue;
       if (c.set === 'VANILLA') continue; // 经典模式专用系列
       // 标准模式只收白名单系列；set 缺失（HSJSON 可收藏卡必有 set，缺失即异常）也排除
-      if (format === 'standard' && !(c.set && STANDARD_SETS.has(c.set))) continue;
-      if (format === 'arena' && !(c.set && ARENA_SETS_36_0.has(c.set))) continue;
+      if (format === 'standard' && !this.isStandardSet(c.set)) continue;
+      if (format === 'arena' && !this.isArenaSet(c.set)) continue;
       const prev = byName.get(c.name);
       if (!prev) {
         byName.set(c.name, c);
@@ -1014,8 +1261,8 @@ export class CardsDb {
     for (const c of this.byId.values()) {
       if (!c.collectible) continue;
       if (c.set === 'VANILLA') continue;
-      if (format === 'standard' && !(c.set && STANDARD_SETS.has(c.set))) continue;
-      if (format === 'arena' && !(c.set && ARENA_SETS_36_0.has(c.set))) continue;
+      if (format === 'standard' && !this.isStandardSet(c.set)) continue;
+      if (format === 'arena' && !this.isArenaSet(c.set)) continue;
       if (!cardMatchesGenPool(c, filter, klass)) continue;
       const prev = byName.get(c.name);
       if (!prev) {
@@ -1238,71 +1485,83 @@ export class CardsDb {
    *   3. entourage 字段（HearthstoneJSON，历史数据）
    *   4. 炉石 token 命名约定（衍生物 id 以 `<母卡id>t` 开头，如 EDR_100 → EDR_100t8）
    */
-  relatedGroupsOf(cardId: string): { parents: CardData[]; tokens: CardData[] } {
-    const out = new Map<string, CardData>();
-    const base = this.getByAlias(cardId);
+  /** 母卡上限：浮窗最多列 8 张「哪些卡会产生这张牌」，再多也看不完 */
+  private static readonly RELATED_PARENTS_MAX = 8;
 
-    // 1) 母卡：官方 parentId + childIds 反向索引（"哪些卡会产生这张牌"），按名称去重
+  /**
+   * 母卡集合：官方 parentId / childIds 反向索引 + Firestone 反向 related。
+   * 按卡名去重（同名多版本只留先到的一张），满 8 张即停。
+   */
+  private relatedParentsOf(cardId: string, base: CardData | undefined): Map<string, CardData> {
     const parentsByName = new Map<string, CardData>();
+    const max = CardsDb.RELATED_PARENTS_MAX;
+    const take = (c: CardData | undefined): boolean => {
+      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
+        parentsByName.set(c.name, c);
+      }
+      return parentsByName.size >= max;
+    };
     if (base?.dbfId) {
       const parentDbfs: number[] = [];
       const direct = this.related.parents[String(base.dbfId)];
       if (direct) parentDbfs.push(direct);
       parentDbfs.push(...(this.relatedReverse.get(base.dbfId) ?? []));
       for (const dbf of parentDbfs) {
-        const c = this.byDbf.get(dbf);
-        if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
-          parentsByName.set(c.name, c);
-        }
-        if (parentsByName.size >= 8) break;
-      }
-      // 2) 官方 childIds（衍生物）
-      for (const dbf of this.related.children[String(base.dbfId)] ?? []) {
-        const c = this.byDbf.get(dbf);
-        if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
+        if (take(this.byDbf.get(dbf))) break;
       }
     }
     // Firestone 反向：这张牌被哪些母卡标成 related（含 CORE_/VAN_ 互查）
-    const firestoneParentIds: string[] = [];
+    const seen = new Set<string>();
     for (const key of cardIdLookupKeys(cardId)) {
-      for (const parentId of this.firestoneParents.get(key) ?? []) {
-        if (!firestoneParentIds.includes(parentId)) firestoneParentIds.push(parentId);
-      }
+      for (const parentId of this.firestoneParents.get(key) ?? []) seen.add(parentId);
     }
-    for (const parentId of firestoneParentIds) {
-      const c = this.getByAlias(parentId);
-      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT' && !parentsByName.has(c.name)) {
-        parentsByName.set(c.name, c);
-      }
-      if (parentsByName.size >= 8) break;
+    for (const parentId of seen) {
+      if (take(this.getByAlias(parentId))) break;
     }
-    // 2b) Firestone RELATED_CARDS_DATA（礼品 / 发现池 / 具名 token 组）
-    for (const id of this.firestoneRelatedIds(cardId)) {
-      const c = this.getByAlias(id);
-      if (c && c.id !== cardId && c.type !== 'ENCHANTMENT') out.set(c.id, c);
-    }
-    // 3) entourage（历史数据）
-    for (const eid of base?.entourage ?? []) {
-      const c = this.getByAlias(eid);
-      if (c) out.set(c.id, c);
-    }
-    // 4) token 命名约定兜底：查构建期反向索引（tokenByBase），不再全表扫描
-    const stripped = stripSetPrefix(cardId);
-    const bases = stripped === cardId ? [cardId] : [cardId, stripped];
-    for (const base of bases) {
-      for (const c of this.tokenByBase.get(base) ?? []) {
-        if (c.id === cardId) continue;
-        out.set(c.id, c);
-      }
-    }
+    return parentsByName;
+  }
 
-    const parents = [...parentsByName.values()].sort(
-      (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
-    );
+  /**
+   * 衍生物集合：官方 childIds + Firestone RELATED_CARDS_DATA + entourage +
+   * token 命名约定兜底（查构建期反向索引 tokenByBase，不全表扫描）。
+   */
+  private relatedTokensOf(cardId: string, base: CardData | undefined): Map<string, CardData> {
+    const out = new Map<string, CardData>();
+    const add = (
+      c: CardData | undefined,
+      opts?: { keepSelf?: boolean; keepEnchantment?: boolean },
+    ): void => {
+      if (!c) return;
+      if (!opts?.keepSelf && c.id === cardId) return;
+      if (!opts?.keepEnchantment && c.type === 'ENCHANTMENT') return;
+      out.set(c.id, c);
+    };
+    if (base?.dbfId) {
+      for (const dbf of this.related.children[String(base.dbfId)] ?? []) add(this.byDbf.get(dbf));
+    }
+    // Firestone RELATED_CARDS_DATA（礼品 / 发现池 / 具名 token 组）
+    for (const id of this.firestoneRelatedIds(cardId)) add(this.getByAlias(id));
+    // entourage（历史数据）：既不过滤魔法效果也不排除自身，保持既有口径
+    for (const eid of base?.entourage ?? []) {
+      add(this.getByAlias(eid), { keepSelf: true, keepEnchantment: true });
+    }
+    // token 命名约定兜底：索引在构建期已排除魔法效果，这里只需跳过自身
+    const stripped = stripSetPrefix(cardId);
+    for (const key of stripped === cardId ? [cardId] : [cardId, stripped]) {
+      for (const c of this.tokenByBase.get(key) ?? []) add(c, { keepEnchantment: true });
+    }
+    return out;
+  }
+
+  relatedGroupsOf(cardId: string): { parents: CardData[]; tokens: CardData[] } {
+    const base = this.getByAlias(cardId);
+    const parentsByName = this.relatedParentsOf(cardId, base);
+    const out = this.relatedTokensOf(cardId, base);
+    const byCostThenName = (a: CardData, b: CardData): number =>
+      a.cost - b.cost || compareCardName(a.name, b.name);
+    const parents = [...parentsByName.values()].sort(byCostThenName);
     const parentIds = new Set(parents.map((c) => c.id));
-    const tokens = [...out.values()]
-      .filter((c) => !parentIds.has(c.id))
-      .sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
+    const tokens = [...out.values()].filter((c) => !parentIds.has(c.id)).sort(byCostThenName);
     return { parents, tokens };
   }
 }
