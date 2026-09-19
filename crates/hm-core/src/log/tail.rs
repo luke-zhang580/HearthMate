@@ -1,0 +1,990 @@
+//! `src/main/hs/logWatcher.ts` 的**纯算法**部分：跨文件按日志时间归并、反向 / 正向标记扫描、
+//! 分块追赶计划、BOM / CRLF / 超长行处理。
+//!
+//! fs 轮询、目录扫描、fd 生命周期、自适应 tick 留给 `hm-app::watcher`（规格 §3「IO 与算法分离」）。
+//! 本模块全部以 `&str` / `&[u8]` / `impl Read + Seek` 为入参，不 `use std::fs`。
+
+use std::io::{self, Read, Seek, SeekFrom};
+
+use super::time::{day_start_ms, log_time_ticks};
+
+/// 分块读取大小（Power.log 反向扫描 / 行首回溯 / 追赶重放共用）。
+pub const CATCHUP_CHUNK: u64 = 64 * 1024;
+/// 反向定位的最大窗口；更老上下文按「不可信 catchup」保守处理。
+pub const MAX_REVERSE_SCAN_BYTES: u64 = 64 * 1024 * 1024;
+/// 一次追赶最多补记的对局数（L1）。窗口内 CREATE_GAME 更多时丢弃最早的若干局：
+/// 重放窗口必须有界，而最近的对局对用户最有价值。
+pub const MAX_CATCHUP_CREATE_GAMES: usize = 200;
+/// 防止损坏 / 稀疏文件中无换行的超长「行」让流式缓存无界增长（UTF-16 码元数，与 TS 同口径）。
+pub const MAX_CATCHUP_LINE_CHARS: usize = 1024 * 1024;
+/// Decks/LoadingScreen/Arena 整读上限；超限只追赶尾部（与 Power.log 64 MB 反扫同哲学）。
+pub const MAX_WHOLE_CATCHUP_BYTES: u64 = 8 * 1024 * 1024;
+/// 单个日志文件的追赶失败预算。
+pub const CATCHUP_MAX_FAILURES: u32 = 5;
+pub const CATCHUP_FAIL_BUDGET_MS: i64 = 8000;
+
+/// 对局开始标记。
+pub const CREATE_GAME_MARK: &str = "GameState.DebugPrintPower() - CREATE_GAME";
+/// 重连恢复锚点：`GameEntity` 定义行只出现在每局实体快照头部（无 CREATE_GAME 的续写日志）。
+pub const GAME_ENTITY_MARK: &str = "GameEntity EntityID=";
+/// 观战标记（独立行，无 GameState 前缀；见 [`super::power`] 的观战识别）。
+pub const SPECTATE_BEGIN_MARK: &str = "==== Begin Spectat";
+pub const SPECTATE_END_MARK: &str = "==== End Spectator";
+
+const DAY_TICKS: i64 = 24 * 60 * 60 * 10_000_000;
+
+/// 分块读取失败。
+#[derive(Debug, thiserror::Error)]
+pub enum TailError {
+    #[error("读日志分块失败：{0}")]
+    Io(#[from] io::Error),
+}
+
+/* ------------------------------------------------------------ 文本层 */
+
+/// 解码出口统一剥 BOM：Power.log 首行否则会被行首锚定的正则丢掉（L-13）。
+#[must_use]
+pub fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// 超限整读从尾部窗口开始（行首对齐由调用方 [`find_line_start`]）。
+#[must_use]
+pub fn whole_catchup_start(size: u64, max_bytes: u64) -> u64 {
+    if size == 0 || size <= max_bytes {
+        return 0;
+    }
+    size - max_bytes
+}
+
+/// JS `string.length`（UTF-16 码元数）。阈值是按码元数定的，中文与字节数差 3 倍。
+fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// 与增量 Tail 同口径：丢空行、NUL、超长行。
+#[must_use]
+pub fn split_catchup_log_lines(text: &str, max_chars: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in strip_bom(text).split('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.is_empty() || line.contains('\0') || utf16_len(line) > max_chars {
+            continue;
+        }
+        out.push(line.to_owned());
+    }
+    out
+}
+
+/// 行是否超过字节上限。阈值是字节常量而 `string.length` 是 UTF-16 码元数（中文差 3 倍，L-25）：
+/// 码元数 ×3 仍不到上限时免算，否则按真实 UTF-8 字节数判。
+#[must_use]
+pub fn line_exceeds_bytes(line: &str, max_bytes: usize) -> bool {
+    let units = utf16_len(line);
+    if units * 3 <= max_bytes {
+        return false;
+    }
+    if units > max_bytes {
+        return true;
+    }
+    line.len() > max_bytes
+}
+
+/// `AppState.hs.logIngestError` 的合成：LogWatcher 追赶降级文案 + powerLog 本局解析异常摘要。
+#[must_use]
+pub fn log_ingest_error_text(
+    watcher_error: Option<&str>,
+    parse_errors: Option<&super::power::ParseErrorReport>,
+) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(w) = watcher_error {
+        parts.push(w.to_owned());
+    }
+    if let Some(p) = parse_errors {
+        let last: String = p.last.chars().take(120).collect();
+        parts.push(format!(
+            "Power.log: {} parse errors this game ({last})",
+            p.count
+        ));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("; "))
+    }
+}
+
+/* ------------------------------------------------------------ 时间归并 */
+
+/// 日内 ticks + 锚点 → 绝对毫秒（可含小数：ticks 是 100ns）。
+#[must_use]
+pub fn anchored_ticks(ticks: Option<i64>, anchor_ms: i64) -> Option<f64> {
+    let ticks = ticks?;
+    if anchor_ms <= 0 {
+        return None;
+    }
+    let mut value = day_start_ms(anchor_ms) as f64 + ticks as f64 / 10_000.0;
+    if value > (anchor_ms + 6 * 60 * 60 * 1000) as f64 {
+        value -= 24.0 * 60.0 * 60.0 * 1000.0;
+    }
+    Some(value)
+}
+
+/// 完整日志按文件内顺序展开日期；无时间行继承邻行，跨多日时不全部挤到 mtime 当天。
+#[must_use]
+pub fn unfolded_anchored_log_times(lines: &[String], anchor_ms: i64) -> Vec<Option<f64>> {
+    let mut ticks: Vec<Option<i64>> = lines.iter().map(|l| log_time_ticks(l)).collect();
+    let mut previous: Option<i64> = None;
+    for t in &mut ticks {
+        if t.is_none() && previous.is_some() {
+            *t = previous;
+        } else if t.is_some() {
+            previous = *t;
+        }
+    }
+    let mut next: Option<i64> = None;
+    for t in ticks.iter_mut().rev() {
+        if t.is_none() && next.is_some() {
+            *t = next;
+        } else if t.is_some() {
+            next = *t;
+        }
+    }
+    let mut out: Vec<Option<f64>> = vec![None; ticks.len()];
+    let mut next_absolute: Option<f64> = None;
+    for i in (0..ticks.len()).rev() {
+        let Some(tick) = ticks[i] else { continue };
+        let Some(na) = next_absolute else {
+            next_absolute = anchored_ticks(Some(tick), anchor_ms);
+            out[i] = next_absolute;
+            continue;
+        };
+        let mut value = day_start_ms(na.floor() as i64) as f64 + tick as f64 / 10_000.0;
+        while value > na {
+            value -= 24.0 * 60.0 * 60.0 * 1000.0;
+        }
+        out[i] = Some(value);
+        next_absolute = Some(value);
+    }
+    out
+}
+
+/// 归并出的一批同源行（TS 的 `{ kind, lines }`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineBatch {
+    pub kind: LogKind,
+    pub lines: Vec<String>,
+}
+
+/// 行的来源通道（TS 的 `'power-lines' | 'loading-lines' | 'decks-lines'`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogKind {
+    Power,
+    Loading,
+    Decks,
+}
+
+fn same_time_priority(kind: LogKind, line: &str) -> i32 {
+    if kind == LogKind::Loading {
+        if let Some(caps) = RE_LOADING_TRANSITION.captures(line) {
+            let prev = caps.get(1).map_or("", |m| m.as_str());
+            let curr = caps.get(2).map_or("", |m| m.as_str());
+            if prev == "GAMEPLAY" && curr != "GAMEPLAY" {
+                return 20;
+            }
+            if curr == "GAMEPLAY" && prev != "GAMEPLAY" {
+                return 30;
+            }
+        }
+        return 25;
+    }
+    if line.contains("tag=STATE value=COMPLETE") {
+        return 10;
+    }
+    if line.contains("CREATE_GAME") {
+        return 40;
+    }
+    15
+}
+
+static RE_LOADING_TRANSITION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+            r"LoadingScreen\.OnSceneLoaded\(\)\s+-\s+prevMode=([0-9A-Za-z_]+)\s+currMode=([0-9A-Za-z_]+)",
+        )
+        .expect("RE_LOADING_TRANSITION")
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TimeSource {
+    Raw,
+    Previous,
+    Next,
+    None,
+}
+
+#[derive(Debug, Clone)]
+struct TimedLine {
+    kind: LogKind,
+    line: String,
+    /// 行自身的时间；`None` 表示 ticks 仅由同文件邻行回填。
+    raw_ticks: Option<i64>,
+    ticks: Option<i64>,
+    time_source: TimeSource,
+    absolute_ms: Option<f64>,
+}
+
+/// 无时间戳的续行继承同文件邻近时间，并保留继承方向供跨文件排序。
+fn timed_lines(kind: LogKind, lines: &[String], anchor_ms: i64) -> Vec<TimedLine> {
+    let mut out: Vec<TimedLine> = lines
+        .iter()
+        .map(|line| {
+            let raw_ticks = log_time_ticks(line);
+            TimedLine {
+                kind,
+                line: line.clone(),
+                raw_ticks,
+                ticks: raw_ticks,
+                time_source: if raw_ticks.is_none() {
+                    TimeSource::None
+                } else {
+                    TimeSource::Raw
+                },
+                absolute_ms: None,
+            }
+        })
+        .collect();
+    let mut previous: Option<i64> = None;
+    for item in &mut out {
+        if item.ticks.is_none() && previous.is_some() {
+            item.ticks = previous;
+            item.time_source = TimeSource::Previous;
+        } else {
+            previous = item.ticks;
+        }
+    }
+    let mut next: Option<i64> = None;
+    for item in out.iter_mut().rev() {
+        if item.ticks.is_none() && next.is_some() {
+            item.ticks = next;
+            item.time_source = TimeSource::Next;
+        } else {
+            next = item.ticks;
+        }
+    }
+    for item in &mut out {
+        item.absolute_ms = anchored_ticks(item.ticks, anchor_ms);
+    }
+    out
+}
+
+/// Power/Loading 来自独立文件；同一 poll 必须按日志时间稳定交错，避免旧离场清掉新局。
+///
+/// TS：`mergePowerLoadingLines`。
+#[must_use]
+pub fn merge_lines_by_time(
+    power_lines: &[String],
+    loading_lines: &[String],
+    power_anchor_ms: i64,
+    loading_anchor_ms: i64,
+) -> Vec<LineBatch> {
+    if power_lines.is_empty() {
+        return if loading_lines.is_empty() {
+            Vec::new()
+        } else {
+            vec![LineBatch {
+                kind: LogKind::Loading,
+                lines: loading_lines.to_vec(),
+            }]
+        };
+    }
+    if loading_lines.is_empty() {
+        return vec![LineBatch {
+            kind: LogKind::Power,
+            lines: power_lines.to_vec(),
+        }];
+    }
+    let use_absolute = power_anchor_ms > 0 && loading_anchor_ms > 0;
+    let power = timed_lines(
+        LogKind::Power,
+        power_lines,
+        if use_absolute { power_anchor_ms } else { 0 },
+    );
+    let loading = timed_lines(
+        LogKind::Loading,
+        loading_lines,
+        if use_absolute { loading_anchor_ms } else { 0 },
+    );
+    let mut stream_wrap = false;
+    for group in [&power, &loading] {
+        let mut previous_raw: Option<i64> = None;
+        for item in group {
+            let Some(raw) = item.raw_ticks else { continue };
+            if let Some(prev) = previous_raw {
+                if prev > DAY_TICKS * 3 / 4 && raw < DAY_TICKS / 4 {
+                    stream_wrap = true;
+                }
+            }
+            previous_raw = Some(raw);
+        }
+    }
+    // 没有文件日期锚点时只信同一文件内实际观察到的深夜→凌晨回绕；
+    // 事件类型优先级只能打破同刻平局，不能用于猜日期。
+    let crosses_midnight = !use_absolute && stream_wrap;
+    let ordered_ticks = |ticks: Option<i64>| -> f64 {
+        match ticks {
+            None => f64::INFINITY,
+            Some(t) => {
+                if crosses_midnight && t < DAY_TICKS / 2 {
+                    (t + DAY_TICKS) as f64
+                } else {
+                    t as f64
+                }
+            }
+        }
+    };
+    let mut items: Vec<&TimedLine> = Vec::with_capacity(power.len() + loading.len());
+    let (mut pi, mut li) = (0usize, 0usize);
+    while pi < power.len() || li < loading.len() {
+        let p = power.get(pi);
+        let l = loading.get(li);
+        let (Some(p), Some(l)) = (p, l) else {
+            if let Some(p) = p {
+                items.push(p);
+                pi += 1;
+            } else if let Some(l) = l {
+                items.push(l);
+                li += 1;
+            }
+            continue;
+        };
+        let raw_p_order = if use_absolute {
+            p.absolute_ms
+        } else {
+            Some(ordered_ticks(p.ticks))
+        };
+        let raw_l_order = if use_absolute {
+            l.absolute_ms
+        } else {
+            Some(ordered_ticks(l.ticks))
+        };
+        // 仅「前缀无时间、向后继承」或整批无锚点的行借用对侧当前时间；
+        // 已从前行继承的续行必须保留同文件顺序。
+        let p_order = if matches!(p.time_source, TimeSource::Next | TimeSource::None) {
+            raw_l_order
+        } else {
+            raw_p_order
+        };
+        let l_order = if matches!(l.time_source, TimeSource::Next | TimeSource::None) {
+            raw_p_order
+        } else {
+            raw_l_order
+        };
+        let p_value = p_order.unwrap_or(f64::INFINITY);
+        let l_value = l_order.unwrap_or(f64::INFINITY);
+        let diff = p_value - l_value;
+        // JS：`pValue - lValue || 优先级差`。`0` 与 `NaN`（两侧同为 ±Infinity）都落到优先级。
+        let cmp = if diff == 0.0 || diff.is_nan() {
+            f64::from(same_time_priority(p.kind, &p.line) - same_time_priority(l.kind, &l.line))
+        } else {
+            diff
+        };
+        if cmp <= 0.0 {
+            items.push(p);
+            pi += 1;
+        } else {
+            items.push(l);
+            li += 1;
+        }
+    }
+    let mut batches: Vec<LineBatch> = Vec::new();
+    for item in items {
+        match batches.last_mut() {
+            Some(last) if last.kind == item.kind => last.lines.push(item.line.clone()),
+            _ => batches.push(LineBatch {
+                kind: item.kind,
+                lines: vec![item.line.clone()],
+            }),
+        }
+    }
+    batches
+}
+
+/// Decks 行是否应在该事件时刻之前发出。
+/// 与 catchup 交错同口径：无时间的事件不提前带时间的 Decks；同时刻 Decks 在前。
+#[must_use]
+pub fn deck_line_due_at(deck_at: Option<f64>, event_at: Option<f64>) -> bool {
+    match event_at {
+        None => deck_at.is_none(),
+        Some(at) => deck_at.is_none_or(|d| d <= at),
+    }
+}
+
+/// 把 Decks 行按日志时间插入 Power/Loading 批次（实时 tick 与 catchup 共用）。
+/// 无 Decks 时原样返回；无 Power/Loading 时整批 Decks 一次发出。
+#[must_use]
+pub fn interleave_decks_into_batches(
+    batches: &[LineBatch],
+    decks_lines: &[String],
+    decks_anchor_ms: i64,
+    power_anchor_ms: i64,
+    loading_anchor_ms: i64,
+) -> Vec<LineBatch> {
+    if decks_lines.is_empty() {
+        return batches.to_vec();
+    }
+    if batches.is_empty() {
+        return vec![LineBatch {
+            kind: LogKind::Decks,
+            lines: decks_lines.to_vec(),
+        }];
+    }
+    let deck_times = unfolded_anchored_log_times(decks_lines, decks_anchor_ms);
+    let mut deck_index = 0usize;
+    let mut out: Vec<LineBatch> = Vec::new();
+
+    fn push(out: &mut Vec<LineBatch>, kind: LogKind, lines: &[String]) {
+        if lines.is_empty() {
+            return;
+        }
+        match out.last_mut() {
+            Some(last) if last.kind == kind => last.lines.extend_from_slice(lines),
+            _ => out.push(LineBatch {
+                kind,
+                lines: lines.to_vec(),
+            }),
+        }
+    }
+
+    for batch in batches {
+        let anchor = if batch.kind == LogKind::Loading {
+            loading_anchor_ms
+        } else {
+            power_anchor_ms
+        };
+        let mut pending: Vec<String> = Vec::new();
+        for line in &batch.lines {
+            // Decks 已发完就不再逐行算时间（正则 + 两个 Date 是 catchup 主线程的大头，L-06）
+            if deck_index < decks_lines.len() {
+                let at = anchored_ticks(log_time_ticks(line), anchor);
+                if deck_line_due_at(deck_times[deck_index], at) {
+                    push(&mut out, batch.kind, &pending);
+                    pending.clear();
+                    let mut due: Vec<String> = Vec::new();
+                    while deck_index < decks_lines.len()
+                        && deck_line_due_at(deck_times[deck_index], at)
+                    {
+                        due.push(decks_lines[deck_index].clone());
+                        deck_index += 1;
+                    }
+                    push(&mut out, LogKind::Decks, &due);
+                }
+            }
+            pending.push(line.clone());
+        }
+        push(&mut out, batch.kind, &pending);
+    }
+    if deck_index < decks_lines.len() {
+        let rest: Vec<String> = decks_lines[deck_index..].to_vec();
+        push(&mut out, LogKind::Decks, &rest);
+    }
+    out
+}
+
+/* ------------------------------------------------------------ 字节扫描 */
+
+/// 读取 `[start, end)` 字节区间（`end` 之后的新写入不会被读到）。返回可能短于请求长度。
+fn read_range<R: Read + Seek>(reader: &mut R, start: u64, end: u64) -> Result<Vec<u8>, TailError> {
+    let len = end.saturating_sub(start);
+    let len = usize::try_from(len).unwrap_or(usize::MAX);
+    let mut buf = vec![0u8; len];
+    reader.seek(SeekFrom::Start(start))?;
+    let mut off = 0usize;
+    while off < len {
+        let n = reader.read(&mut buf[off..])?;
+        if n == 0 {
+            break;
+        }
+        off += n;
+    }
+    buf.truncate(off);
+    Ok(buf)
+}
+
+fn last_index_of(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    (0..=haystack.len() - needle.len())
+        .rev()
+        .find(|&i| &haystack[i..i + needle.len()] == needle)
+}
+
+fn index_of(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from >= haystack.len() || needle.len() > haystack.len() - from {
+        return None;
+    }
+    (from..=haystack.len() - needle.len()).find(|&i| &haystack[i..i + needle.len()] == needle)
+}
+
+/// 从文件末尾向前分块扫描 marker（ASCII），返回其最后一次出现的字节偏移；不存在返回 `None`。
+///
+/// 相邻窗口重叠 `marker.len()-1` 字节，覆盖跨块边界的匹配，同时保证单次读取不超过分块上限。
+/// `min_pos` 限定扫描下界（含），用于给回溯扫描设上限，避免超大文件全量反扫。
+pub fn scan_last_marker<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+    marker: &str,
+    min_pos: u64,
+) -> Result<Option<u64>, TailError> {
+    let mark = marker.as_bytes();
+    if size.saturating_sub(min_pos) < mark.len() as u64 {
+        return Ok(None);
+    }
+    let overlap = (mark.len() - 1) as u64;
+    let mut end = size;
+    while end > min_pos {
+        let start = min_pos.max(end.saturating_sub(CATCHUP_CHUNK));
+        let buf = read_range(reader, start, end)?;
+        if let Some(idx) = last_index_of(&buf, mark) {
+            return Ok(Some(start + idx as u64));
+        }
+        if start == min_pos {
+            break;
+        }
+        end = start + overlap;
+    }
+    Ok(None)
+}
+
+/// 正向分块扫描窗口内**全部** marker 偏移（L1）：应用启动前同会话已打完的对局
+/// 也要补记，因此追赶起点取窗口内最早的一局而不是最后一局。
+/// 超过 `max_games` 时丢弃最早的若干局，保证重放窗口有界。
+pub fn scan_marker_offsets<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+    marker: &str,
+    min_pos: u64,
+    max_games: usize,
+) -> Result<Vec<u64>, TailError> {
+    let mark = marker.as_bytes();
+    let mut out: Vec<u64> = Vec::new();
+    if size.saturating_sub(min_pos) < mark.len() as u64 {
+        return Ok(out);
+    }
+    let overlap = (mark.len() - 1) as u64;
+    let mut pos = min_pos;
+    while pos < size {
+        let end = size.min(pos + CATCHUP_CHUNK);
+        let buf = read_range(reader, pos, end)?;
+        let mut at = index_of(&buf, mark, 0);
+        while let Some(i) = at {
+            let absolute = pos + i as u64;
+            // 重叠窗口会把跨界匹配报两次；偏移单调递增，重复直接跳过
+            if out.last().is_none_or(|last| absolute > *last) {
+                out.push(absolute);
+            }
+            at = index_of(&buf, mark, i + 1);
+        }
+        while out.len() > max_games {
+            out.remove(0);
+        }
+        if end >= size {
+            break;
+        }
+        pos = end - overlap;
+    }
+    Ok(out)
+}
+
+/// [`scan_marker_offsets`] 的固定口径封装：正向收集窗口内**全部** `CREATE_GAME` 偏移，
+/// 上限 [`MAX_CATCHUP_CREATE_GAMES`]（200 局）。追赶起点取结果里最早的一个。
+pub fn scan_create_game_offsets<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+    min_pos: u64,
+) -> Result<Vec<u64>, TailError> {
+    scan_marker_offsets(
+        reader,
+        size,
+        CREATE_GAME_MARK,
+        min_pos,
+        MAX_CATCHUP_CREATE_GAMES,
+    )
+}
+
+/// 一次反扫同时找最近的任一 marker，避免观战 Begin/End 各扫描一遍。
+pub fn scan_last_any_marker<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+    markers: &[&str],
+    min_pos: u64,
+) -> Result<Option<(String, u64)>, TailError> {
+    let longest = markers.iter().map(|m| m.len()).max().unwrap_or(0);
+    if longest == 0 {
+        return Ok(None);
+    }
+    let overlap = (longest - 1) as u64;
+    let mut end = size;
+    while end > min_pos {
+        let start = min_pos.max(end.saturating_sub(CATCHUP_CHUNK));
+        let buf = read_range(reader, start, end)?;
+        let mut best: Option<(String, u64)> = None;
+        for marker in markers {
+            if let Some(idx) = last_index_of(&buf, marker.as_bytes()) {
+                let pos = start + idx as u64;
+                if best.as_ref().is_none_or(|(_, bp)| pos > *bp) {
+                    best = Some(((*marker).to_owned(), pos));
+                }
+            }
+        }
+        if best.is_some() {
+            return Ok(best);
+        }
+        if start == min_pos {
+            break;
+        }
+        end = start + overlap;
+    }
+    Ok(None)
+}
+
+/// `pos` 所在行的行首字节偏移；有界扫描下界可额外回看一个分块以补全跨界行首。
+pub fn find_line_start<R: Read + Seek>(
+    reader: &mut R,
+    pos: u64,
+    min_pos: u64,
+) -> Result<Option<u64>, TailError> {
+    let line_min = if min_pos > 0 {
+        min_pos.saturating_sub(CATCHUP_CHUNK)
+    } else {
+        0
+    };
+    let mut end = pos;
+    while end > line_min {
+        let start = line_min.max(end.saturating_sub(CATCHUP_CHUNK));
+        let buf = read_range(reader, start, end)?;
+        if let Some(nl) = last_index_of(&buf, b"\n") {
+            return Ok(Some(start + nl as u64 + 1));
+        }
+        end = start;
+    }
+    Ok(if line_min == 0 { Some(0) } else { None })
+}
+
+/* ------------------------------------------------------------ 分块计划 */
+
+/// 一个 64 KiB 追赶窗口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkPlan {
+    pub start: u64,
+    pub end: u64,
+}
+
+impl ChunkPlan {
+    #[must_use]
+    pub fn len(&self) -> u64 {
+        self.end.saturating_sub(self.start)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.end <= self.start
+    }
+}
+
+/// `[start, end)` 的正向 64 KiB 分块计划（追赶泵逐块让出的单位）。
+#[must_use]
+pub fn plan_chunks(start: u64, end: u64) -> Vec<ChunkPlan> {
+    let mut out = Vec::new();
+    if end <= start {
+        return out;
+    }
+    let mut pos = start;
+    while pos < end {
+        let stop = end.min(pos + CATCHUP_CHUNK);
+        out.push(ChunkPlan {
+            start: pos,
+            end: stop,
+        });
+        pos = stop;
+    }
+    out
+}
+
+/// 流式「字节块 → 日志行」：跨块的不完整 UTF-8 序列、CRLF、BOM、NUL 与超长行
+/// 全部在这里收口（TS 的 `StringDecoder` + `pumpCatchupRange` 内层循环）。
+#[derive(Debug, Clone)]
+pub struct CatchupLineSplitter {
+    carry: Vec<u8>,
+    pending: String,
+    pending_units: usize,
+    dropping_oversized: bool,
+    first_chunk: bool,
+    from_file_head: bool,
+    max_chars: usize,
+    line_boundary: u64,
+}
+
+impl CatchupLineSplitter {
+    /// `start` 是本次追赶的起始字节偏移（为 0 时首块要剥 BOM）。
+    #[must_use]
+    pub fn new(start: u64, max_chars: usize) -> Self {
+        Self {
+            carry: Vec::new(),
+            pending: String::new(),
+            pending_units: 0,
+            dropping_oversized: false,
+            first_chunk: true,
+            from_file_head: start == 0,
+            max_chars,
+            line_boundary: start,
+        }
+    }
+
+    /// 已完整消费到的行边界（下次追赶的安全续读点）。
+    #[must_use]
+    pub fn line_boundary(&self) -> u64 {
+        self.line_boundary
+    }
+
+    /// 喂一块字节（`pos` 是该块在文件中的起始偏移），返回其中完整的日志行。
+    pub fn push(&mut self, pos: u64, chunk: &[u8]) -> Vec<String> {
+        if let Some(nl) = last_index_of(chunk, b"\n") {
+            self.line_boundary = pos + nl as u64 + 1;
+        }
+        let mut text = decode_incremental(&mut self.carry, chunk);
+        if self.first_chunk && self.from_file_head {
+            text = strip_bom(&text).to_owned();
+        }
+        self.first_chunk = false;
+
+        let mut lines = Vec::new();
+        let mut cursor = 0usize;
+        while cursor < text.len() {
+            let nl = text[cursor..].find('\n').map(|i| cursor + i);
+            let terminated = nl.is_some();
+            let segment = &text[cursor..nl.unwrap_or(text.len())];
+
+            if self.dropping_oversized {
+                if terminated {
+                    self.dropping_oversized = false;
+                }
+            } else if segment.contains('\0')
+                || self.pending_units + utf16_len(segment) > self.max_chars
+            {
+                // 正常 Power.log 不含 NUL，单行也远小于 1 MiB；损坏行整行丢弃而不拆成伪行。
+                self.pending.clear();
+                self.pending_units = 0;
+                self.dropping_oversized = !terminated;
+            } else {
+                self.pending.push_str(segment);
+                self.pending_units += utf16_len(segment);
+                if terminated {
+                    let line = self.pending.strip_suffix('\r').unwrap_or(&self.pending);
+                    if !line.is_empty() {
+                        lines.push(line.to_owned());
+                    }
+                    self.pending.clear();
+                    self.pending_units = 0;
+                }
+            }
+
+            match nl {
+                Some(i) => cursor = i + 1,
+                None => break,
+            }
+        }
+        lines
+    }
+}
+
+/// 增量 UTF-8 解码：块尾的不完整序列留到下一块（对应 `node:string_decoder`）。
+/// 非法字节按 U+FFFD 替换（与 `StringDecoder` 同口径），不 panic。
+fn decode_incremental(carry: &mut Vec<u8>, chunk: &[u8]) -> String {
+    let mut buf: Vec<u8> = std::mem::take(carry);
+    buf.extend_from_slice(chunk);
+    let mut out = String::with_capacity(buf.len());
+    let mut rest: &[u8] = &buf;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(s) => {
+                out.push_str(s);
+                break;
+            }
+            Err(e) => {
+                let valid = e.valid_up_to();
+                out.push_str(std::str::from_utf8(&rest[..valid]).unwrap_or(""));
+                match e.error_len() {
+                    Some(len) => {
+                        out.push('\u{fffd}');
+                        rest = &rest[valid + len..];
+                    }
+                    None => {
+                        // 块尾被截断的多字节序列：留到下一块
+                        carry.extend_from_slice(&rest[valid..]);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn merge_interleaves_by_log_time() {
+        let power = lines(&[
+            "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 10:00:05.0000000 GameState.DebugPrintPower() - TAG_CHANGE",
+        ]);
+        let loading = lines(&[
+            "D 10:00:02.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY",
+        ]);
+        let merged = merge_lines_by_time(&power, &loading, 0, 0);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].kind, LogKind::Power);
+        assert_eq!(merged[1].kind, LogKind::Loading);
+        assert_eq!(merged[2].kind, LogKind::Power);
+    }
+
+    #[test]
+    fn merge_handles_single_source() {
+        assert!(merge_lines_by_time(&[], &[], 0, 0).is_empty());
+        let only_power = merge_lines_by_time(&lines(&["D 10:00:00.0 x"]), &[], 0, 0);
+        assert_eq!(only_power.len(), 1);
+        assert_eq!(only_power[0].kind, LogKind::Power);
+    }
+
+    #[test]
+    fn scans_all_create_game_offsets_across_chunk_edges() {
+        let mut data = Vec::new();
+        let mut expected = Vec::new();
+        for _ in 0..3 {
+            data.extend(std::iter::repeat_n(b'x', 40_000));
+            expected.push(data.len() as u64);
+            data.extend_from_slice(CREATE_GAME_MARK.as_bytes());
+            data.push(b'\n');
+        }
+        let size = data.len() as u64;
+        let mut cur = Cursor::new(data);
+        let got = scan_marker_offsets(&mut cur, size, CREATE_GAME_MARK, 0, 200).expect("扫描失败");
+        assert_eq!(got, expected);
+        let last = scan_last_marker(&mut cur, size, CREATE_GAME_MARK, 0).expect("反扫失败");
+        assert_eq!(last, expected.last().copied());
+    }
+
+    #[test]
+    fn scan_marker_offsets_caps_window() {
+        let mut data = Vec::new();
+        for _ in 0..5 {
+            data.extend_from_slice(CREATE_GAME_MARK.as_bytes());
+            data.push(b'\n');
+        }
+        let size = data.len() as u64;
+        let mut cur = Cursor::new(data);
+        let got = scan_marker_offsets(&mut cur, size, CREATE_GAME_MARK, 0, 2).expect("扫描失败");
+        assert_eq!(got.len(), 2);
+    }
+
+    #[test]
+    fn scan_create_game_offsets_uses_fixed_cap() {
+        let mut data = Vec::new();
+        for _ in 0..MAX_CATCHUP_CREATE_GAMES + 3 {
+            data.extend_from_slice(CREATE_GAME_MARK.as_bytes());
+            data.push(b'\n');
+        }
+        let size = data.len() as u64;
+        let mut cur = Cursor::new(data);
+        let got = scan_create_game_offsets(&mut cur, size, 0).expect("扫描失败");
+        assert_eq!(got.len(), MAX_CATCHUP_CREATE_GAMES, "窗口必须有界");
+    }
+
+    #[test]
+    fn scan_last_any_marker_picks_latest() {
+        let text =
+            format!("a\n{SPECTATE_BEGIN_MARK}ing ====\nb\n{SPECTATE_END_MARK} Mode ====\nc\n");
+        let size = text.len() as u64;
+        let mut cur = Cursor::new(text.into_bytes());
+        let got =
+            scan_last_any_marker(&mut cur, size, &[SPECTATE_BEGIN_MARK, SPECTATE_END_MARK], 0)
+                .expect("反扫失败");
+        assert_eq!(got.map(|(m, _)| m), Some(SPECTATE_END_MARK.to_owned()));
+    }
+
+    #[test]
+    fn splitter_handles_bom_crlf_and_split_utf8() {
+        let text = "\u{feff}D 10:00:00.0 中文行\r\nD 10:00:01.0 second\r\n";
+        let bytes = text.as_bytes();
+        let cut = 20; // 刻意切在多字节字符中间
+        let mut sp = CatchupLineSplitter::new(0, MAX_CATCHUP_LINE_CHARS);
+        let mut all = sp.push(0, &bytes[..cut]);
+        all.extend(sp.push(cut as u64, &bytes[cut..]));
+        assert_eq!(all, vec!["D 10:00:00.0 中文行", "D 10:00:01.0 second"]);
+        assert_eq!(sp.line_boundary(), bytes.len() as u64);
+    }
+
+    #[test]
+    fn splitter_drops_oversized_and_nul_lines() {
+        let mut sp = CatchupLineSplitter::new(0, 8);
+        let out = sp.push(0, b"short\nthis-line-is-way-too-long\nok\n");
+        assert_eq!(out, vec!["short", "ok"]);
+        let mut sp = CatchupLineSplitter::new(0, 1024);
+        let out = sp.push(0, b"a\0b\nkeep\n");
+        assert_eq!(out, vec!["keep"]);
+    }
+
+    #[test]
+    fn plan_chunks_covers_range() {
+        let plan = plan_chunks(0, CATCHUP_CHUNK + 10);
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan[0].len(), CATCHUP_CHUNK);
+        assert_eq!(plan[1].len(), 10);
+        assert!(plan_chunks(5, 5).is_empty());
+    }
+
+    #[test]
+    fn whole_catchup_start_and_line_limits() {
+        assert_eq!(whole_catchup_start(100, 1000), 0);
+        assert_eq!(whole_catchup_start(3000, 1000), 2000);
+        assert!(!line_exceeds_bytes("abc", 10));
+        assert!(line_exceeds_bytes(&"中".repeat(10), 10));
+    }
+
+    #[test]
+    fn find_line_start_walks_back_to_newline() {
+        let data = b"first\nsecond\nthird".to_vec();
+        let mut cur = Cursor::new(data);
+        assert_eq!(
+            find_line_start(&mut cur, 14, 0).expect("定位失败"),
+            Some(13)
+        );
+        assert_eq!(find_line_start(&mut cur, 3, 0).expect("定位失败"), Some(0));
+    }
+
+    #[test]
+    fn decks_interleave_respects_time() {
+        let batches = vec![LineBatch {
+            kind: LogKind::Power,
+            lines: lines(&["D 10:00:05.0000000 p"]),
+        }];
+        let decks = lines(&["D 10:00:01.0000000 d"]);
+        let out = interleave_decks_into_batches(
+            &batches,
+            &decks,
+            1_789_819_200_000,
+            1_789_819_200_000,
+            0,
+        );
+        assert_eq!(out[0].kind, LogKind::Decks);
+        assert_eq!(out[1].kind, LogKind::Power);
+    }
+}
