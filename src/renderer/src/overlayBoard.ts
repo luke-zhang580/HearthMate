@@ -9,9 +9,13 @@
  *   · 图标走 `<use href="#i-x">`；
  *   · 落位与尺寸全在 CSS（vh + em），本模块只写内容。
  *
- * 宿主不在 `.panel` 里且 CSS 写死 `pointer-events: none`
- * （overlayFrame.updateIgnoreAt 靠 elementFromPoint 判穿透，可命中就会吞掉游戏点击），
- * 所以这里不挂任何点击 / tooltip —— 信息必须在卡面上直接看得见。
+ * 穿透与交互（docs/12 §4.2「奥秘助手左键排除 / 恢复仅专家模式」）：
+ * 宿主 `.secret-cands` 仍然 `pointer-events: none`——它是一块贴在战场中央的透明区域，
+ * 整块吃鼠标会把游戏点击全吞了。只有候选行本身 `pointer-events: auto`，并进
+ * `OVERLAY_IGNORE_CLOSEST_SEL` 白名单，于是指针压在行上时才解除穿透。
+ * 行上挂两件事：左键排除 / 恢复（与专家模式面板内那份同一个 toggleSecret），
+ * 右键出大图。除此之外不挂 tooltip——锁定穿透时 tooltip 根本触发不了，
+ * 信息必须在卡面上直接看得见。
  */
 
 import { currentState as liveState } from './shared/context.js';
@@ -22,6 +26,50 @@ import { addMarks } from './overlayConstructed/ui.js';
 import type { SecretVM } from '../../shared/types.js';
 
 const SECRET_HOST_ID = 'secret-cands';
+
+/**
+ * 浮窗需要的外部能力。本模块不碰 window.api，也不自己造键盘可达性，
+ * 由 overlay.ts 在启动时注入一次（与 initOverlayHud / initOverlayConstructed 同规矩）。
+ */
+export interface OverlayBoardHost {
+  /** 左键排除 / 恢复候选（IPC；失败时调用方回滚本地乐观切换） */
+  toggleSecret(cardId: string): Promise<void>;
+  /** 右键出大图（#card-pop） */
+  showCardPop(cardId: string, anchor: HTMLElement): void;
+  makeKeyboardClickable(el: HTMLElement): void;
+}
+
+let host: OverlayBoardHost | null = null;
+
+/** overlay.ts 启动时注入；未注入时浮窗只渲染不交互（独立面板窗不渲染本浮窗） */
+export function initOverlayBoard(h: OverlayBoardHost): void {
+  host = h;
+}
+
+/**
+ * 给候选行挂交互。`excludable=false`（身份已确认的行）只给右键大图：
+ * 「已经知道是什么」和「猜哪个」不是一回事，让人能把事实点掉只会制造误操作。
+ */
+function bindSecretRow(row: HTMLElement, cardId: string, excludable: boolean): void {
+  const h = host;
+  if (!h) return;
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    h.showCardPop(cardId, row);
+  });
+  if (!excludable) return;
+  h.makeKeyboardClickable(row);
+  row.addEventListener('click', (e) => {
+    e.stopPropagation();
+    // 乐观更新：点击即本地切换排除态，state 回推后以主进程结果为准重建
+    row.classList.toggle('excluded');
+    h.toggleSecret(cardId).catch(() => {
+      // IPC 失败不会有 state 回推：回滚，避免显示与主进程排除态背离
+      row.classList.toggle('excluded');
+    });
+  });
+}
 
 /** 与 overlay.ts 的 ROW_STYLE 同口径（那份未导出）；奥秘候选无品质字段，title 实际不触发 */
 const ROW_STYLE: CardRowStyle = {
@@ -49,6 +97,7 @@ function buildSecretRow(c: SecretVM['candidates'][number]): HTMLElement {
   row.classList.add('secret-row');
   // 手动排除与自动排除表现不同（CSS 给 .manual 的名字后缀一个 ↺）：谁排的必须能看出来
   if (c.manual) row.classList.add('manual');
+  bindSecretRow(row, c.cardId, true);
   return row;
 }
 
@@ -90,6 +139,7 @@ export function renderSecretCandidates(sec: SecretVM | null, on: boolean): void 
     });
     row.classList.add('secret-row', 'secret-known');
     addMarks(row, ['i-ok-f']);
+    bindSecretRow(row, k.cardId, false);
     rows.push(row);
   }
   // 候选保持 VM 给的顺序（不把已排除的沉底）—— 见函数头：位置是锚点

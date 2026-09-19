@@ -2037,6 +2037,17 @@ body.solo-panel .resize-grip {
 .secret-cands .row {
   --row-h: 2.3em;
   --gem-w: 2em;
+  /* 容器保持 pointer-events: none（整块吃鼠标会吞掉战场中央的游戏点击），
+     只有候选行本身可点：左键排除 / 恢复、右键出大图。
+     配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL——
+     少了那一项，指针压在行上时穿透不会解除，事件根本到不了这里。 */
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* 身份已确认的行不参与排除（只给右键大图）：指针形状要说实话 */
+.secret-cands .row.secret-known {
+  cursor: default;
 }
 
 /* 已排除的候选**留在原地不移除**（位置是用户的记忆锚点，抽走会让整列上移、让人对错行）；

@@ -229,9 +229,13 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
   return now > 0 && Math.abs(now - avail) > slop;
 }
 
-/** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10） */
+/**
+ * 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10）。
+ * `.secret-cands .row` 是贴屏奥秘浮窗里的候选行——宿主整块仍 pointer-events:none
+ * （不能吞掉战场中央的游戏点击），只有行本身要能被点到（左键排除 / 右键大图）。
+ */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+  '.panel, .arena-draft-handle, .mulligan-handle, .secret-cands .row, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
 
 /** O-08：进度条改 transform: scaleX，填充比例 0–1（pct 0–100） */
 export function turnProgressScale(pct: number): number {

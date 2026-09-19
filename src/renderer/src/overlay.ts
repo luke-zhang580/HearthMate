@@ -4,7 +4,7 @@ import { applySkinFromSettings } from './skin.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
-import { renderSecretCandidates } from './overlayBoard.js';
+import { initOverlayBoard, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import {
   buildCardRow,
@@ -230,6 +230,13 @@ initOverlayConstructed({
   updateTurnElapsed,
   ensureTurnElapsedTimer,
   positionPanel,
+});
+initOverlayBoard({
+  toggleSecret: (cardId) => api.toggleSecret(cardId),
+  showCardPop: (cardId, anchor) => {
+    void cardPopCtl.show(cardId, anchor).catch(() => hideCardPop());
+  },
+  makeKeyboardClickable,
 });
 initOverlayBg({
   soloPanel,
