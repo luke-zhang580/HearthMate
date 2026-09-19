@@ -1,0 +1,18 @@
+[package]
+name = "hm-app"
+description = "HearthMate Tauri v2 壳：窗口 / 悬浮层 / 托盘 / 热键 / IPC 命令 / 状态广播"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "hm_app"
+path = "src/lib.rs"
+
+[dependencies]
+hm-core = { path = "../hm-core" }
+hm-data = { path = "../hm-data" }
+serde.workspace = true
+serde_json.workspace = true
