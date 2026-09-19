@@ -28,7 +28,6 @@ export default tseslint.config(
       '.cache/**',
       'data/**',
       'locales/**',
-      'sidecar/**',
       // 对抗审阅附件：一次性 CommonJS 复现脚本，不进生产门禁口径
       'docs/09-附件/**',
     ],

@@ -234,6 +234,38 @@ test('Q2：CI 有一个用 Electron 内置 Node 跑单测的作业（不起 Chro
   assert.match(job, /chrome-sandbox/);
 });
 
+test('docs/12 §6-E：.prettierignore 只按目录划线，不再逐文件点名', () => {
+  const lines = readText('.prettierignore')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  for (const line of lines) {
+    // 允许两种形态：目录规则（以 / 结尾）与仓库根上的单文件（如 package-lock.json）。
+    // 点名某个子目录里的具体文件 = 隐形特权名单，加一份文档就得改一次名单。
+    const isDir = line.endsWith('/');
+    const isRootFile = !line.includes('/');
+    assert.ok(isDir || isRootFile, `.prettierignore 逐文件点名了子目录内容：${line}`);
+  }
+  // 目录级豁免必须真的存在，避免留下指向已删目录的死规则
+  for (const line of lines.filter((l) => l.endsWith('/') && !l.includes('*'))) {
+    // 构建产物 / 本地缓存：干净检出上可以不存在
+    const artifacts = [
+      'node_modules/',
+      'dist/',
+      '.test-dist/',
+      'release/',
+      'build/',
+      'coverage/',
+      '.cache/',
+    ];
+    if (artifacts.includes(line)) continue;
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, line)),
+      `.prettierignore 指向不存在的目录：${line}`,
+    );
+  }
+});
+
 test('R-01：typecheck:dts 门禁接入 build / CI / pre-push', () => {
   const pkg = readJson<PkgJson>('package.json');
   assert.match(pkg.scripts['typecheck:dts'], /tsconfig\.dts\.json/);
