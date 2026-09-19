@@ -801,6 +801,21 @@ impl BgOps {
         );
     }
 
+    /// cardId 是否像战棋英雄（TS `BgOps.looksLikeBgHero`，被 `trackerCs` 直接调用）。
+    ///
+    /// 判定本身无状态，实现在 [`crate::bg::session::looks_like_bg_hero`]；这里保留实例方法，
+    /// 好让波次 2 的 `impl BgOps for …` 与 TS 的公开面逐条对上。
+    #[must_use]
+    pub fn looks_like_bg_hero(&self, card_id: &str) -> bool {
+        looks_like_bg_hero(card_id)
+    }
+
+    /// 本局是否双人战棋（TS `BgOps.bgIsDuo`）。
+    #[must_use]
+    pub fn bg_is_duo(&self, ctx: &BgContext<'_>) -> bool {
+        bg_is_duo(ctx.game_type)
+    }
+
     /// 该 pid 的英雄是不是酒馆老板 Bob。
     #[must_use]
     pub fn is_bg_bob_controller(&self, pid: i64) -> bool {
