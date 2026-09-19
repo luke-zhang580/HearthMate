@@ -90,17 +90,35 @@ function deepLinkSetting(anchor: string): void {
  * 正值 `.pos` / 负值 `.neg` + 形状。主窗没有这几个类的着色规则（只有悬浮层有），
  * 所以颜色就地写 token，形状仍是主通道（§3.8）。
  */
+/** 大样本压缩成 1.2k / 3.4M：行内格子只有一两个字的余量（U9） */
+function compactCount(n: number): string {
+  if (!Number.isFinite(n)) return '';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(n));
+}
+
 function mkOfferStat(
   label: string,
   value: string,
   tone: '' | 'pos' | 'neg' = '',
   shape: '' | 'good' | 'bad' | 'neutral' = '',
+  /** 样本量尾注：跟在数值后面的小一号灰字，不另占一格（U9） */
+  sample?: number,
 ): HTMLElement {
   const el = document.createElement('span');
   el.className = ['arena-offer-stat', tone, shape ? `shape ${shape}` : '']
     .filter(Boolean)
     .join(' ');
   el.textContent = `${label} ${value}`;
+  if (sample != null && Number.isFinite(sample) && sample > 0) {
+    const n = document.createElement('i');
+    n.className = 'arena-stat-n';
+    n.textContent = compactCount(sample);
+    setTip(n, fmt('meta.sampleN', { n: sample }));
+    el.append(n);
+  }
   // 字号 / 数字对齐 / pos-neg 配色都在 main.css 的 .arena-offer-stat，不再就地写 style
   el.style.whiteSpace = 'nowrap';
   return el;
@@ -303,6 +321,20 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
     }
     // 低样本（§4.2）：○ +「样本少」，**数值不变灰**
     if (p.lowData) line1.push(mkBadge(t('state.lowSample'), 'sample'));
+    // 协同原先也只在 tooltip 里，而选牌时它恰恰要跟卡名一起看；取首个，其余折成 +N（U9）
+    if (p.synergies?.length) {
+      const first = tOr(arenaSynergyI18nKey(p.synergies[0]!), p.synergies[0]!);
+      const extra = p.synergies.length - 1;
+      const chip = mkChip(extra > 0 ? `${first} +${extra}` : first);
+      chip.classList.add('arena-offer-synergy');
+      setTip(
+        chip,
+        `${t('arena.synergyLabel')}: ${p.synergies
+          .map((x) => tOr(arenaSynergyI18nKey(x), x))
+          .join(', ')}`,
+      );
+      line1.push(chip);
+    }
     if (p.isPackageCard) {
       const mark = document.createElement('span');
       mark.className = 'arena-offer-package-mark';
@@ -319,6 +351,8 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
           fmt('cloud.wr', { n: p.wr.toFixed(1) }),
           '',
           wrShapeClass(p.wr),
+          // 样本量原先只在 tooltip 里；它是胜率可信度的前提，跟着胜率一起上行内（U9）
+          p.n ?? undefined,
         ),
       );
     }
@@ -356,7 +390,7 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
         fmt('cloud.wr', { n: p.wr.toFixed(1) }),
       ]);
     }
-    if (p.n != null) kv.push([labelFromTemplate('meta.sampleN'), String(p.n)]);
+    if (p.n != null) kv.push([t('arena.sampleLabel'), String(p.n)]);
     if (p.playedWr != null) {
       kv.push([
         t('arena.refPlayedWr'),
@@ -386,7 +420,7 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
     if (p.deckAdj) kv.push([labelFromTemplate('arena.offerDeckAdj'), String(p.deckAdj)]);
     if (p.synergies?.length) {
       kv.push([
-        labelFromTemplate('arena.offerSynergy'),
+        t('arena.synergyLabel'),
         p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
       ]);
     }
@@ -448,6 +482,7 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
     list.className = 'deck-list arena-picks arena-ref-list';
     // ≤30 行（§5.6）：参考列表只是旁证，不做无限长表
     for (const p of cards.slice(0, 30)) {
+      const wrLabel = p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr');
       const row = ui.mkDeckRow({
         cost: p.cost,
         name: p.name || p.cardId,
@@ -456,26 +491,26 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
         pctClass: `${wrTone(p.wr)} shape ${wrShapeClass(p.wr)}`,
         cardId: p.cardId,
       });
-      row.classList.add('hm-cardrow');
-      const kv: [string, string][] = [
-        [
-          p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
-          fmt('cloud.wr', { n: Math.round(p.wr) }),
-        ],
-      ];
-      if (p.n > 0 && Number.isFinite(p.n))
-        kv.push([labelFromTemplate('meta.sampleN'), String(p.n)]);
-      if (p.offeredN > 0 && Number.isFinite(p.offeredN)) {
-        kv.push([labelFromTemplate('arena.offeredN'), String(p.offeredN)]);
+      const kv: [string, string][] = [[wrLabel, fmt('cloud.wr', { n: Math.round(p.wr) })]];
+      // 参考榜原先页面上只有一个胜率百分比，样本与选取率全压在 tooltip 里：
+      // 鼠标不悬停就判断不了这个胜率可不可信。改成与候选行一致的两行形态，
+      // 下行给带标签的 mini stat（U9）。
+      const stats: HTMLElement[] = [];
+      if (p.n > 0 && Number.isFinite(p.n)) {
+        kv.push([t('arena.sampleLabel'), String(p.n)]);
+        stats.push(mkOfferStat(t('arena.sampleLabel'), compactCount(p.n)));
       }
       if (p.pickRate != null && Number.isFinite(p.pickRate)) {
         kv.push([t('arena.refPickRate'), fmt('cloud.wr', { n: Math.round(p.pickRate) })]);
-        const pr = document.createElement('span');
-        pr.className = 'arena-ref-pr';
-        pr.textContent = fmt('cloud.wr', { n: Math.round(p.pickRate) });
-        setTip(pr, t('arena.refPickRate'));
-        row.append(pr);
+        stats.push(
+          mkOfferStat(t('arena.refPickRate'), fmt('cloud.wr', { n: Math.round(p.pickRate) })),
+        );
       }
+      if (p.offeredN > 0 && Number.isFinite(p.offeredN)) {
+        kv.push([t('arena.offeredLabel'), String(p.offeredN)]);
+        stats.push(mkOfferStat(t('arena.offeredLabel'), compactCount(p.offeredN)));
+      }
+      makeTwoLineRow(row, [], stats);
       setTipKv(row, kv, p.name || p.cardId);
       list.append(row);
     }

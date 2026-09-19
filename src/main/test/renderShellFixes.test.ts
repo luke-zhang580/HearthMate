@@ -123,21 +123,19 @@ test('P2-22：arenaSynergyI18nKey 把种族 slug 指向现成的 race.* 字典�
   }
 });
 
-test('P2-22：三处渲染点都改走 tOr(arenaSynergyI18nKey(...))，不再有 arena.synergy.${s} 手拼', () => {
+test('P2-22：协同标签不得手拼 arena.synergy.${s}，一律走 arenaSynergyI18nKey', () => {
+  // 原先这条还锁死了「恰好 3 处调用」与实参必须叫 s。U9 给候选行加了行内协同 chip 之后
+  // 调用点变成 5 处，计数当场失效——而它本来也拦不住任何真问题（改名实参即可绕过）。
+  // 留下真正有意义的那一半：不得再有手拼 key；调用面本身由
+  // rendererArena.test.ts「候选行：…协同以 chip 跟在卡名后」用真 DOM 覆盖。
   for (const rel of [
     'src/renderer/src/overlayConstructed/arena.ts',
     'src/renderer/src/appArena.ts',
   ]) {
     const src = readSrc(rel);
     assert.doesNotMatch(src, /arena\.synergy\.\$\{/, rel);
-    assert.match(src, /tOr\(arenaSynergyI18nKey\(s\), s\)/, rel);
+    assert.match(src, /arenaSynergyI18nKey\(/, `${rel} 一处都没调，扫描不作数`);
   }
-  // appArena 两处 + arena.ts 一处
-  const n =
-    (readSrc('src/renderer/src/appArena.ts').match(/arenaSynergyI18nKey\(/g) ?? []).length +
-    (readSrc('src/renderer/src/overlayConstructed/arena.ts').match(/arenaSynergyI18nKey\(/g) ?? [])
-      .length;
-  assert.equal(n, 3);
 });
 
 /* ───────────────────────── P2-24：全屏悬浮层不渲染拿不到焦点的搜索框 ───────────── */

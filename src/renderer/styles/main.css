@@ -1735,17 +1735,6 @@ tr.match-detail-row td {
   overflow-y: auto;
 }
 
-.arena-ref-pr {
-  position: relative;
-  flex: none;
-  width: 36px;
-  padding-right: 6px;
-  font: 400 10px/1 var(--hm-font);
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 .arena-picks-title {
   font: 600 11px/14px var(--hm-font);
   letter-spacing: 0.02em;
@@ -1917,6 +1906,24 @@ tr.match-detail-row td {
   font-variant-numeric: tabular-nums;
 }
 /* pos / neg 是同一元素上的修饰类，不是子节点 */
+/* 样本量尾注：跟在数值后的小一号灰字，不另占一格（U9） */
+.arena-stat-n {
+  margin-left: 3px;
+  font-style: normal;
+  font-size: 9px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 协同 chip：跟在卡名后，窄到只占一两个词 */
+.arena-offer-synergy {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .arena-offer-stat.pos {
   color: var(--hm-ok-text);
 }
