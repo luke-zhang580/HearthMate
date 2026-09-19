@@ -763,8 +763,14 @@ export interface BgHeroPickVM {
 export interface BgHeroVM {
   heroCardId: string;
   name: string;
+  /** 展示用剩余生命（HEALTH − DAMAGE，不含护甲） */
   health: number;
   armor: number;
+  /**
+   * 有效生命（生命 − 伤害 + 护甲）。由主进程用与自动模拟、存活判定同一套算法算出，
+   * 手动模拟的生命输入应优先用它；生命未知或已出局时缺省。
+   */
+  effectiveHealth?: number;
   techLevel?: number;
   place?: number;
   /** 当前本地玩家；用于重摆时选择正确英雄/等级/生命 */

@@ -616,11 +616,26 @@ export class BgOps {
     return h?.techLevel && h.techLevel > 0 ? h.techLevel : 1;
   }
 
+  /**
+   * 英雄有效生命的**唯一**算法（生命 − 伤害 + 护甲；生命未知或已出局 → undefined）。
+   * 原先有三套写法并存：bgTagEffectiveHealth（模拟输入）、`health - damage + armor`
+   * （存活判定）、`Math.max(0, health - damage) + armor`（血线曲线）。第三套在
+   * 伤害超过生命时会把护甲当成「还剩这么多血」，与前两套对不上。
+   */
+  bgHeroHp(hero: BgHeroEntry | undefined): number | undefined {
+    if (!hero) return undefined;
+    return bgTagEffectiveHealth(hero.health, hero.damage, hero.armor, hero.healthKnown);
+  }
+
+  /** 英雄是否已出局；生命未知时返回 undefined（不猜「还活着」也不猜「死了」） */
+  bgHeroEliminated(hero: BgHeroEntry | undefined): boolean | undefined {
+    if (!hero?.healthKnown) return undefined;
+    return (this.bgHeroHp(hero) ?? 0) <= 0;
+  }
+
   bgEffectiveHealthForPlayer(playerId: number): number | undefined {
     const eid = this.bg.bgPlayerHero.get(playerId);
-    const h = eid ? this.bg.heroesBg.get(eid) : undefined;
-    if (!h) return undefined;
-    return bgTagEffectiveHealth(h.health, h.damage, h.armor, h.healthKnown);
+    return this.bgHeroHp(eid ? this.bg.heroesBg.get(eid) : undefined);
   }
 
   /**
@@ -649,9 +664,7 @@ export class BgOps {
     }
     const heroes = [...byPlayer.values()];
     const known = heroes.filter((hero) => hero.healthKnown);
-    const numberOfPlayersAlive = known.filter(
-      (h) => h.health > 0 && h.health - h.damage + h.armor > 0,
-    ).length;
+    const numberOfPlayersAlive = known.filter((h) => this.bgHeroEliminated(h) === false).length;
     if (numberOfPlayersAlive <= 0) return undefined;
     const complete = heroes.length === 8 && known.length === 8;
     if (!complete && numberOfPlayersAlive < 5) return undefined;
@@ -722,7 +735,8 @@ export class BgOps {
     if (snap) return snap.cards;
     const entityId = this.bg.bgPlayerHero.get(playerId);
     const hero = entityId ? this.bg.heroesBg.get(entityId) : undefined;
-    if (hero?.healthKnown && hero.health - hero.damage + hero.armor <= 0) return [];
+    // 已出局的玩家按真空盘参战（没有随从），而不是「盘面未知」
+    if (this.bgHeroEliminated(hero) === true) return [];
     return null;
   }
 
@@ -755,7 +769,7 @@ export class BgOps {
       if (!playerId || this.bg.bgDuoCombatBoards.has(playerId)) continue;
       const heroEntityId = this.bg.bgPlayerHero.get(playerId);
       const hero = heroEntityId ? this.bg.heroesBg.get(heroEntityId) : undefined;
-      if (hero?.healthKnown && hero.health - hero.damage + hero.armor <= 0) continue;
+      if (this.bgHeroEliminated(hero) === true) continue;
       this.bg.bgDuoCombatBoards.set(playerId, {
         turn: this.bg.bgBoardSnapTurn || this.cs.game.turn,
         cards: this.bgDuoBoardCards(playerId),
@@ -1408,9 +1422,10 @@ export class BgOps {
     // B-07：find(h => h.playerId === me) 会命中匿名真英雄阶段残留的 Player 占位（health=0）
     const mineH = this.bgHeroEntryForPlayer(this.cs.myPlayerId);
     if (!mineH) return;
-    const mine = Math.max(0, mineH.health - mineH.damage) + mineH.armor;
+    // 与模拟输入 / 存活判定同一算法；已出局或未知在曲线上记 0（曲线要有点，不能缺项）
+    const mine = this.bgHeroHp(mineH) ?? 0;
     const oppH = this.bgHeroEntryForPlayer(this.bg.bgLastCombatOppPid || this.bg.bgNextOppPid);
-    const opp = oppH != null ? Math.max(0, oppH.health - oppH.damage) + oppH.armor : undefined;
+    const opp = oppH ? (this.bgHeroHp(oppH) ?? 0) : undefined;
     this.bg.bgHpCurve = snapshotBgHp(this.bg.bgHpCurve, {
       turn: this.cs.game.turn,
       mine,
@@ -1810,12 +1825,16 @@ export class BgOps {
       // 过滤酒馆老板 Bob（常见 id）；仍保留其它 TB_BaconShop 英雄
       if (h.heroCardId === 'TB_BaconShop_HERO_PH' || h.heroCardId === 'TB_BaconShopBob') continue;
       const card = this.cardsDb.get(h.heroCardId);
+      // 展示用剩余生命（不含护甲，护甲单独一栏）；与「有效生命」不是同一个量
       const hp = Math.max(0, h.health - h.damage);
+      const effective = this.bgHeroHp(h);
       const vm: BgHeroVM = {
         heroCardId: h.heroCardId,
         name: card?.name ?? h.heroCardId,
         health: hp,
         armor: h.armor,
+        // 手动模拟的生命输入走这里，与自动模拟同一算法（渲染层自算会在伤害>生命时偏高）
+        ...(effective != null ? { effectiveHealth: effective } : {}),
       };
       const playerName = this.cs.playerNames.get(h.playerId);
       if (playerName) vm.playerName = playerName;

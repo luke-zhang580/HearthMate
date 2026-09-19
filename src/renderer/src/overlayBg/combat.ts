@@ -77,6 +77,15 @@ import {
 } from '../../../shared/bgView.js';
 import { host } from './state.js';
 
+/**
+ * 英雄有效生命：优先用主进程算好的 effectiveHealth（与自动模拟、存活判定同一算法），
+ * 缺省时才退回 shared 的 `health + armor`——后者在伤害超过生命时会把护甲当成剩余血量。
+ */
+function heroHealthForSim(hero: BgHeroVM | undefined): number | undefined {
+  if (hero?.effectiveHealth != null) return hero.effectiveHealth;
+  return bgHeroEffectiveHealth(hero);
+}
+
 /* 下面四个是对 src/shared/overlay.ts 泛型实现的 BgVM 适配（只传英雄数组 / 拆 opts），无独立逻辑。 */
 const bgHeroMine = (bg: BgVM): BgHeroVM | undefined => sharedBgHeroMine(bg.heroes);
 const bgHeroOpp = (bg: BgVM): BgHeroVM | undefined => sharedBgHeroOpp(bg.heroes);
@@ -186,8 +195,8 @@ async function rerunBgResim(bg: BgVM, oppCards: BgBoardCardVM[]): Promise<void> 
       // 英雄上下文：pro 引擎可用英雄技能/特性提高重摆精度
       myHero: mine?.heroCardId,
       oppHero: opponent?.heroCardId,
-      myHealth: bgHeroEffectiveHealth(mine),
-      oppHealth: bgHeroEffectiveHealth(opponent),
+      myHealth: heroHealthForSim(mine),
+      oppHealth: heroHealthForSim(opponent),
       currentTurn: bg.simContext?.currentTurn,
       numberOfPlayersAlive: bg.simContext?.numberOfPlayersAlive,
       ...bgManualSimCtx(bg),
@@ -547,8 +556,8 @@ function buildCombatTools(
           oppTier: bgTierFromHeroes(bg, false),
           myHero: bgHeroMine(bg)?.heroCardId,
           oppHero: bgHeroOpp(bg)?.heroCardId,
-          myHealth: bgHeroEffectiveHealth(bgHeroMine(bg)),
-          oppHealth: bgHeroEffectiveHealth(bgHeroOpp(bg)),
+          myHealth: heroHealthForSim(bgHeroMine(bg)),
+          oppHealth: heroHealthForSim(bgHeroOpp(bg)),
           currentTurn: bg.simContext?.currentTurn,
           numberOfPlayersAlive: bg.simContext?.numberOfPlayersAlive,
           searchBest: true,
@@ -581,8 +590,8 @@ function buildCombatTools(
       e.stopPropagation();
       // B8：导出一律 v2——附魔、有效生命、异常、可用部落都带上，与主进程
       // bgBoardIo 同一份格式定义（shared/bgView）。旧版这里自拼 v1 且丢掉附魔。
-      const myHealth = bgHeroEffectiveHealth(bgHeroMine(bg));
-      const oppHealth = bgHeroEffectiveHealth(bgHeroOpp(bg));
+      const myHealth = heroHealthForSim(bgHeroMine(bg));
+      const oppHealth = heroHealthForSim(bgHeroOpp(bg));
       const named = {
         v: BG_BOARD_EXPORT_VERSION,
         mine: (bgResimMine ?? mine.cards).map((c) => bgBoardMinionToJson(c)),

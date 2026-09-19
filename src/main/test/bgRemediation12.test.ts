@@ -499,3 +499,66 @@ test('样本回放：outcomeSamples 压成步骤表，按占比最高的结局�
     '没开 includeOutcomeSamples 时不编样本',
   );
 });
+
+test('收敛：有效生命只剩一套算法（伤害超过生命时护甲不再冒充剩余血量）', () => {
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHead(),
+      // 我方：生命 40 / 伤害 45 / 护甲 3 —— 早已出局，旧的血线算法会记成 3
+      P(
+        'TAG_CHANGE Entity=[entityName=我方英雄 id=10 zone=PLAY zonePos=0 cardId=TB_BaconShop_HERO_01 player=1] tag=DAMAGE value=45 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=我方英雄 id=10 zone=PLAY zonePos=0 cardId=TB_BaconShop_HERO_01 player=1] tag=ARMOR value=3 ',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(
+    tracker.bgOps.bgEffectiveHealthForPlayer(1),
+    undefined,
+    '有效生命 ≤ 0 即视为出局，不返回护甲',
+  );
+  assert.equal(tracker.bgOps.bgHeroEliminated(tracker.bgOps.bgHeroEntryForPlayer(1)), true);
+  tracker.bgOps.noteBgHpCurve();
+  assert.equal(tracker.bg.bgHpCurve.at(-1)?.mine, 0, '血线与模拟输入同一算法，不再记成 3');
+
+  const mineVm = tracker.bgVM()!.heroes.find((h) => h.isMine);
+  assert.equal(mineVm?.health, 0, '展示用剩余生命不含护甲');
+  assert.equal(mineVm?.effectiveHealth, undefined, '已出局不给手动模拟一个正数生命');
+
+  // 对照：还活着时三处一致
+  const alive = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  alive.feedPower(
+    [
+      ...bgHead(),
+      P(
+        'TAG_CHANGE Entity=[entityName=我方英雄 id=10 zone=PLAY zonePos=0 cardId=TB_BaconShop_HERO_01 player=1] tag=DAMAGE value=10 ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=我方英雄 id=10 zone=PLAY zonePos=0 cardId=TB_BaconShop_HERO_01 player=1] tag=ARMOR value=3 ',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(alive.bgOps.bgEffectiveHealthForPlayer(1), 33);
+  alive.bgOps.noteBgHpCurve();
+  assert.equal(alive.bg.bgHpCurve.at(-1)?.mine, 33);
+  assert.equal(alive.bgVM()!.heroes.find((h) => h.isMine)?.effectiveHealth, 33);
+});
+
+test('收敛：Duo 判定只有一处（bgIsDuo 驱动全部分支）', () => {
+  const duo = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  duo.feedPower(bgHead('GT_BATTLEGROUNDS_DUO'), false);
+  assert.equal(duo.bgOps.bgIsDuo(), true);
+  assert.equal(duo.bgOps.bgLiveSimBlockReason(), 'duo');
+  assert.equal(duo.bgPoolVM()?.remainingDoubt, 'duo', '随从池口径同一枚判定');
+
+  const solo = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  solo.feedPower(bgHead(), false);
+  assert.equal(solo.bgOps.bgIsDuo(), false);
+  assert.equal(solo.bgPoolVM()?.remainingDoubt, undefined);
+});
