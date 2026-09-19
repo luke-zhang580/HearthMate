@@ -18,6 +18,17 @@
 export const SKIN_SCHEMA_VERSION = 1;
 
 export type SkinBase = 'dark' | 'light';
+/**
+ * 设置页「基底」档位。`auto` 不是一种底色，而是「跟系统深浅色走」——
+ * 系统偏好只有宿主环境知道（主进程与纯函数测试都取不到），所以它在 deriveSimple
+ * 入口就被解析成 dark / light，SkinJson.base 永远是确定的两档之一。
+ */
+export type SkinBaseSetting = SkinBase | 'auto';
+
+/** `auto` → 按系统偏好落档；其余原样返回（幂等，可重复调用） */
+export function resolveSkinBase(value: SkinBaseSetting, prefersLight: boolean): SkinBase {
+  return value === 'auto' ? (prefersLight ? 'light' : 'dark') : value;
+}
 export type SkinFit = 'cover' | 'contain' | 'tile';
 export type ClassScheme = 'wow' | 'frame';
 export type SemanticScheme = 'default' | 'deuteranopia' | 'tritanopia' | 'high-contrast';
@@ -537,7 +548,7 @@ export function presetSkin(id: string): SkinJson {
 /** `deriveSimple` 需要的设置切片（避免把整个 AppSettings 拖进 shared） */
 export interface SkinSettings {
   skinPreset: string;
-  skinBase: SkinBase;
+  skinBase: SkinBaseSetting;
   skinBgMode: 'color' | 'image';
   skinBgColor: string;
   skinBgImage: string;
@@ -553,10 +564,13 @@ export interface SkinSettings {
 /**
  * 简单层（设置 → 外观）→ SkinJson。
  * 顺序：内置预设打底 → 简单层控件覆盖 → 高级层 JSON 覆盖（§7.1 / §7.8 三层回退的前两层）。
+ *
+ * @param prefersLight 系统是否偏好浅色，只在 `skinBase === 'auto'` 时用得上。
+ *   缺省 false：主进程与纯函数测试没有系统偏好可读，按深色算。
  */
-export function deriveSimple(s: SkinSettings): SkinJson {
+export function deriveSimple(s: SkinSettings, prefersLight = false): SkinJson {
   const skin = presetSkin(s.skinPreset.startsWith('custom:') ? 'slate' : s.skinPreset);
-  skin.base = s.skinBase;
+  skin.base = resolveSkinBase(s.skinBase, prefersLight);
   skin.semantic.classScheme = s.skinClassScheme;
   skin.semantic.semanticScheme = s.skinSemanticScheme;
   if (isColor(s.skinAccent)) skin.accent.color = s.skinAccent;

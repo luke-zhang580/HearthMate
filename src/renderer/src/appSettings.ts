@@ -20,13 +20,14 @@ import { confirmByKey, confirmModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { setTip } from './ui/tip.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
-import { applySkinFromSettings, clearSkin, onSkinImageFailed } from './skin.js';
+import { applySkinFromSettings, clearSkin, onSkinImageFailed, prefersLightScheme } from './skin.js';
 import type { SkinApplyInput } from './skin.js';
 import {
   classColor,
   deriveSimple,
   presetSkin,
   resolveColor,
+  resolveSkinBase,
   validateSkin,
   DEFAULT_SKIN,
   PRESET_IDS,
@@ -1102,7 +1103,9 @@ const SKIN_DEFAULTS: Pick<AppSettings, (typeof SKIN_KEYS)[number]> = {
 function skinInput(s: AppSettings): SkinApplyInput {
   return {
     skinPreset: s.skinPreset,
-    skinBase: s.skinBase,
+    // `auto` 在入口就落档：预设缩略图与 `.skin-preview` 直接吃 deriveSimple，
+    // 不经渲染层注入点，不在这里解析就会一律按深色画。resolveSkinBase 幂等，重复解析无害。
+    skinBase: resolveSkinBase(s.skinBase, prefersLightScheme()),
     skinBgMode: s.skinBgMode,
     skinBgColor: s.skinBgColor,
     skinBgImage: s.skinBgImage,
@@ -1783,9 +1786,8 @@ function bindHotkeyCapture(): void {
         return;
       }
       if (e.key === 'Backspace' || e.key === 'Delete') {
-        input.value = '';
-        writeSetting('hotkeyToggleOverlay', '');
         stop();
+        void confirmHotkeyClear(input);
         return;
       }
       const accel = accelFromEvent(e);
@@ -1800,11 +1802,23 @@ function bindHotkeyCapture(): void {
   if (clear && !clear.dataset.bound) {
     clear.dataset.bound = '1';
     clear.addEventListener('click', () => {
-      const el = byId<HTMLInputElement>('set-hotkey');
-      if (el) el.value = '';
-      writeSetting('hotkeyToggleOverlay', '');
+      void confirmHotkeyClear(byId<HTMLInputElement>('set-hotkey'));
     });
   }
+}
+
+/**
+ * 清空热键前先确认。
+ * 捕获框里 Backspace / Delete 原本当场落盘，而这个框是聚焦即进入捕获态的——
+ * 想改键的人按退格是常见动作，一按就把唯一的键盘通道删了，且没有撤销入口。
+ */
+async function confirmHotkeyClear(input: HTMLInputElement | null): Promise<void> {
+  if (!(await confirmByKey('hotkeyClear'))) {
+    input?.focus();
+    return;
+  }
+  if (input) input.value = '';
+  writeSetting('hotkeyToggleOverlay', '');
 }
 
 /** 注册失败（被别的程序占用）：行内 `.setting-error-msg` + `i-err-f` */

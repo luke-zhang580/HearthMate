@@ -26,6 +26,7 @@ import {
   parseRgbTriple,
   presetSkin,
   resolveColor,
+  resolveSkinBase,
   skinToCssVars,
   utf8Bytes,
   validateSkin,
@@ -343,6 +344,25 @@ test('skinToCssVars：motion.reduce 把动效时长清零', () => {
 });
 
 /* ───────────────────────── 简单层 / 预设 / 浅色 ───────────────────────── */
+
+test('resolveSkinBase：auto 按系统偏好落档，其余原样且幂等（U10）', () => {
+  assert.equal(resolveSkinBase('auto', true), 'light');
+  assert.equal(resolveSkinBase('auto', false), 'dark');
+  assert.equal(resolveSkinBase('dark', true), 'dark', '显式档位不受系统偏好影响');
+  assert.equal(resolveSkinBase('light', false), 'light');
+  // 幂等：渲染层会在 skinInput 与注入点各解析一次
+  assert.equal(resolveSkinBase(resolveSkinBase('auto', true), false), 'light');
+});
+
+test('deriveSimple：skinBase=auto 时基底由 prefersLight 决定，缺省按深色', () => {
+  assert.equal(deriveSimple(simple({ skinBase: 'auto' }), true).base, 'light');
+  assert.equal(deriveSimple(simple({ skinBase: 'auto' }), false).base, 'dark');
+  // 主进程与纯函数测试读不到系统偏好，缺省必须是确定值
+  assert.equal(deriveSimple(simple({ skinBase: 'auto' })).base, 'dark');
+  // 显式档位不吃 prefersLight
+  assert.equal(deriveSimple(simple({ skinBase: 'light' }), false).base, 'light');
+  assert.equal(deriveSimple(simple({ skinBase: 'dark' }), true).base, 'dark');
+});
 
 test('deriveSimple：纯色模式清空底图，图片模式两个宿主同图', () => {
   assert.equal(deriveSimple(simple()).surface.image.src, '');

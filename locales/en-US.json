@@ -1258,5 +1258,8 @@
   "a11y.accentIndigo": "Indigo",
   "a11y.resetAccent": "Reset accent color",
   "a11y.toggleSecret": "Show / hide secret",
-  "a11y.toggleToken": "Show / hide token"
+  "a11y.toggleToken": "Show / hide token",
+  "skin.baseAuto": "Follow system",
+  "modal.hotkeyClear.title": "Clear shortcut",
+  "modal.hotkeyClear.body": "Clearing it removes the keyboard route to show / hide the overlay; you will need to record a new one."
 }

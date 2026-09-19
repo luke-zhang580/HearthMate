@@ -1258,5 +1258,8 @@
   "a11y.accentIndigo": "蓝紫",
   "a11y.resetAccent": "恢复默认强调色",
   "a11y.toggleSecret": "显示 / 隐藏密钥",
-  "a11y.toggleToken": "显示 / 隐藏令牌"
+  "a11y.toggleToken": "显示 / 隐藏令牌",
+  "skin.baseAuto": "跟随系统",
+  "modal.hotkeyClear.title": "清除快捷键",
+  "modal.hotkeyClear.body": "清除后将无法用快捷键显示 / 隐藏悬浮层，需要重新录制。"
 }

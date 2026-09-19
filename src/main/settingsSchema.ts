@@ -215,7 +215,7 @@ export type EnumSettingKey = {
 }[keyof AppSettings];
 
 export const SETTING_ENUM_VALUES: Record<EnumSettingKey, readonly string[]> = {
-  skinBase: ['dark', 'light'],
+  skinBase: ['dark', 'light', 'auto'],
   skinBgMode: ['color', 'image'],
   skinBgFit: ['cover', 'contain', 'tile'],
   skinClassScheme: ['wow', 'frame'],

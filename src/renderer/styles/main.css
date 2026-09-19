@@ -144,8 +144,12 @@ nav {
   }
 }
 
-/* 820 宽：内容区 padding 16 20，页头不再 sticky（§5.1 / §2.3） */
-@media (max-width: 820px) {
+/* 窄内容区：padding 收到 16 20，页头不再 sticky（§5.1 / §2.3）。
+   原先写的是 `@media (max-width: 820px)`，量的是视口宽而不是 #content：主窗
+   minWidth 是 820（外框），视口再减去 197 的侧栏，`#content` 在最小窗口下也就
+   600 出头——媒体查询只在「视口恰好 ≤820」这十几像素的夹缝里成立，等于没写。
+   改挂到与上面同一个容器上，阈值按最小窗口时的 #content 宽度取 640。 */
+@container (max-width: 640px) {
   .tab {
     padding: 16px 20px;
   }

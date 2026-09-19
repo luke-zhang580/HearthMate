@@ -50,7 +50,13 @@ import {
   renderBuilderStandardStaleHint,
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
-import { applySkinFromSettings, onSkinImageFailed, primeSkinFromCache } from './skin.js';
+import {
+  applySkinFromSettings,
+  onSkinImageFailed,
+  onSystemSchemeChange,
+  prefersLightScheme,
+  primeSkinFromCache,
+} from './skin.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
@@ -541,7 +547,9 @@ let lastSkinFp = '';
 function applySkinIfChanged(): void {
   if (!state) return;
   const s = state.settings;
-  const fp = SKIN_FP_KEYS.map((k) => String(s[k])).join('|');
+  // 系统深浅色进指纹：skinBase === 'auto' 时它就是实际生效的基底，设置键一个都没变
+  // 也必须重算 token（媒体查询只管 CSS，本仓库的颜色全是 JS 注入的）。
+  const fp = [...SKIN_FP_KEYS.map((k) => String(s[k])), prefersLightScheme()].join('|');
   if (fp === lastSkinFp) return;
   lastSkinFp = fp;
   applySkinFromSettings({ ...s, overlayOpacity: s.overlayOpacity });
@@ -1680,6 +1688,10 @@ async function main(): Promise<void> {
   installTips();
   onSkinImageFailed(() => {
     toast('warn', t('skin.imageFailed'));
+  });
+  // 「基底 = 跟随系统」时，系统换深浅色不会带来任何 state 变化，只能自己听
+  onSystemSchemeChange(() => {
+    scheduleRender();
   });
   state = await api.getState();
   bindEvents();
