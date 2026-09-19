@@ -18,19 +18,25 @@ use std::cmp::Ordering;
 use std::sync::OnceLock;
 
 /// 进程级单例。构造 `Collator` 要解析 CLDR 数据，逐次新建会把排序变成热点。
-fn collator() -> &'static CollatorBorrowed<'static> {
-    static CELL: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
+///
+/// 数据随 `compiled_data` 静态编入，构造不该失败；真失败了也不 panic
+/// （规格 §5：运行期路径不 unwrap），回落码点序 —— UI 顺序会不对，但不崩。
+fn collator() -> Option<&'static CollatorBorrowed<'static>> {
+    static CELL: OnceLock<Option<CollatorBorrowed<'static>>> = OnceLock::new();
     CELL.get_or_init(|| {
         let prefs = icu_locale_core::locale!("zh-Hans-CN").into();
-        Collator::try_new(prefs, CollatorOptions::default())
-            .expect("icu_collator 的 zh-Hans-CN 数据随 compiled_data 静态编入，不可能缺失")
+        Collator::try_new(prefs, CollatorOptions::default()).ok()
     })
+    .as_ref()
 }
 
 /// 卡名统一定序器（Han 按拼音，拉丁字母按字母序）。
 #[must_use]
 pub fn compare_card_name(a: &str, b: &str) -> Ordering {
-    collator().compare(a, b)
+    match collator() {
+        Some(c) => c.compare(a, b),
+        None => a.cmp(b),
+    }
 }
 
 /// 键序定序器：cardId / race / school 等 ASCII 键按码点序，不受系统 locale 影响。

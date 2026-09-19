@@ -20,9 +20,9 @@ impl Tracker {
         self.fire_change();
     }
 
-    /// TS `secretVM`。
+    /// TS `secretVM`（VM 键名是 `secrets`，故方法名取复数）。
     #[must_use]
-    pub fn secret_vm(&self) -> Option<SecretVM> {
+    pub fn secrets_vm(&self) -> Option<SecretVM> {
         if self.cs.active_secrets.is_empty() {
             return None;
         }

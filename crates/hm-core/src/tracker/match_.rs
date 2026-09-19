@@ -16,7 +16,7 @@
 //! 改为注入（[`super::Tracker::local_day_start`]），默认 UTC 午夜。
 
 use crate::collate::compare_card_name;
-use crate::types::{MatchPlayedCard, MatchRecord};
+use crate::types::{MatchPlayedCard, MatchRecord, SessionRecapVM, StreakResult, StreakVM};
 
 use super::model::is_battlegrounds_type;
 use super::Tracker;
@@ -571,5 +571,212 @@ mod tests {
         assert_eq!(a.len(), 64);
         // 与 TS 的 `createHash('sha256').update(`${key}\0${logTime}`)` 等价
         assert_eq!(a, super::sha256_hex(b"sess\x0012:00:00.0"));
+    }
+}
+
+/* ═══════════ 今日会话摘要（src/main/sessionRecap.ts） ═══════════ */
+
+/// [`session_recap_from`] 需要的战绩行（TS 的
+/// `{ ts, result, bgPlace?, bgRating? }` 结构化子集）。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SessionMatchRow<'a> {
+    pub ts: i64,
+    pub result: &'a str,
+    pub bg_place: Option<i64>,
+    pub bg_rating: Option<i64>,
+}
+
+/// TS `matchStreakFrom`：从最新记录往回数同结果次数；平局打断。
+fn match_streak_from(rows: &[SessionMatchRow<'_>]) -> Option<StreakVM> {
+    let mut newest: Vec<&SessionMatchRow<'_>> = rows.iter().collect();
+    // TS 用 `sort((a,b)=>b.ts-a.ts)`：Array.prototype.sort 是稳定排序，`sort_by_key` 同样稳定
+    newest.sort_by_key(|m| std::cmp::Reverse(m.ts));
+    let first = newest.first()?.result;
+    let result = match first {
+        "WON" => StreakResult::Won,
+        "LOST" => StreakResult::Lost,
+        _ => return None,
+    };
+    let mut count = 0;
+    for m in newest {
+        if m.result != first {
+            break;
+        }
+        count += 1;
+    }
+    (count > 0).then_some(StreakVM { result, count })
+}
+
+/// TS `sessionRecapFrom`：今日会话摘要（本地日历日）。
+///
+/// `local_day_start` 与 [`Tracker::local_day_start`] 同一注入口径
+/// （TS 是 `new Date(now).setHours(0,0,0,0)`）。
+#[must_use]
+pub fn session_recap_from(
+    matches: &[SessionMatchRow<'_>],
+    now: i64,
+    local_day_start: &dyn Fn(i64) -> i64,
+) -> SessionRecapVM {
+    let start_ts = local_day_start(now);
+    let today: Vec<SessionMatchRow<'_>> = matches
+        .iter()
+        .copied()
+        .filter(|m| m.ts >= start_ts)
+        .collect();
+    let mut wins = 0;
+    let mut losses = 0;
+    let mut tied = 0;
+    let mut bg_sum = 0;
+    let mut bg_games = 0;
+    let mut bg_top1 = 0;
+    let mut bg_top4 = 0;
+    let mut bg_places = vec![0i64; 8];
+    let mut rated: Vec<(i64, i64)> = Vec::new();
+    for m in &today {
+        match m.result {
+            "WON" => wins += 1,
+            "LOST" => losses += 1,
+            "TIED" => tied += 1,
+            _ => {}
+        }
+        if let Some(place) = m.bg_place.filter(|p| *p > 0) {
+            bg_sum += place;
+            bg_games += 1;
+            let idx = (place.clamp(1, 8) - 1) as usize;
+            bg_places[idx] += 1;
+            if place == 1 {
+                bg_top1 += 1;
+            }
+            if place <= 4 {
+                bg_top4 += 1;
+            }
+        }
+        if let Some(rating) = m.bg_rating.filter(|r| *r > 0) {
+            rated.push((m.ts, rating));
+        }
+    }
+    let streak = match_streak_from(&today);
+    let bg_rating_delta = if rated.len() >= 2 {
+        rated.sort_by_key(|(ts, _)| *ts);
+        Some(rated[rated.len() - 1].1 - rated[0].1)
+    } else {
+        None
+    };
+    SessionRecapVM {
+        wins,
+        losses,
+        tied,
+        streak,
+        bg_games,
+        bg_avg_place: (bg_games > 0)
+            .then(|| (bg_sum as f64 / bg_games as f64 * 10.0).round() / 10.0),
+        bg_places: (bg_games > 0).then_some(bg_places),
+        bg_top1: (bg_games > 0).then_some(bg_top1),
+        bg_top4: (bg_games > 0).then_some(bg_top4),
+        bg_rating_delta,
+    }
+}
+
+impl Tracker {
+    /// 今日会话摘要（TS `sessionRecapFrom(matches.list(), now)`）。
+    ///
+    /// 战绩来自 `hm-data::matches`（W1-stores），故由调用方把行喂进来；
+    /// 时钟与本地时区走 [`Tracker`] 上的两个注入点。
+    #[must_use]
+    pub fn session_vm(&self, matches: &[SessionMatchRow<'_>]) -> SessionRecapVM {
+        session_recap_from(matches, self.now_ms(), &*self.local_day_start)
+    }
+
+    /// 组装一条战绩（TS `buildMatchRecord(result, turns)` 的常用形）。
+    #[must_use]
+    pub fn match_record(&self, result: &str, turns: i64) -> MatchRecord {
+        self.build_match_record(result, turns, None, None)
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::{session_recap_from, utc_day_start_ms, SessionMatchRow};
+    use crate::types::StreakResult;
+
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+
+    #[test]
+    fn recap_counts_only_today_and_derives_streak() {
+        let now = 1_789_819_200_000; // 2026-09-19T12:00:00Z
+        let today = utc_day_start_ms(now);
+        let rows = [
+            SessionMatchRow {
+                ts: today - DAY,
+                result: "WON",
+                ..SessionMatchRow::default()
+            },
+            SessionMatchRow {
+                ts: today + 1,
+                result: "LOST",
+                ..SessionMatchRow::default()
+            },
+            SessionMatchRow {
+                ts: today + 2,
+                result: "WON",
+                ..SessionMatchRow::default()
+            },
+            SessionMatchRow {
+                ts: today + 3,
+                result: "WON",
+                ..SessionMatchRow::default()
+            },
+            SessionMatchRow {
+                ts: today + 4,
+                result: "TIED",
+                ..SessionMatchRow::default()
+            },
+        ];
+        let vm = session_recap_from(&rows, now, &utc_day_start_ms);
+        assert_eq!((vm.wins, vm.losses, vm.tied), (2, 1, 1), "昨天那局不计");
+        // 最新一条是 TIED → 连胜链被打断
+        assert!(vm.streak.is_none());
+        assert_eq!(vm.bg_games, 0);
+        assert!(vm.bg_places.is_none());
+    }
+
+    #[test]
+    fn recap_aggregates_bg_places_and_rating_delta() {
+        let now = 1_789_819_200_000;
+        let today = utc_day_start_ms(now);
+        let rows = [
+            SessionMatchRow {
+                ts: today + 1,
+                result: "WON",
+                bg_place: Some(1),
+                bg_rating: Some(8000),
+            },
+            SessionMatchRow {
+                ts: today + 2,
+                result: "WON",
+                bg_place: Some(4),
+                bg_rating: None,
+            },
+            SessionMatchRow {
+                ts: today + 3,
+                result: "LOST",
+                bg_place: Some(7),
+                bg_rating: Some(8120),
+            },
+        ];
+        let vm = session_recap_from(&rows, now, &utc_day_start_ms);
+        assert_eq!(vm.bg_games, 3);
+        assert_eq!(vm.bg_top1, Some(1));
+        assert_eq!(vm.bg_top4, Some(2));
+        assert_eq!(vm.bg_rating_delta, Some(120));
+        let avg = vm.bg_avg_place.expect("有战棋局就有场均");
+        assert!((avg - 4.0).abs() < 1e-9, "(1+4+7)/3 = 4.0，四舍五入到一位");
+        assert_eq!(
+            vm.bg_places,
+            Some(vec![1, 0, 0, 1, 0, 0, 1, 0]),
+            "名次墙下标 0 = 第 1 名"
+        );
+        let s = vm.streak.expect("最新是 LOST");
+        assert_eq!((s.result, s.count), (StreakResult::Lost, 1));
     }
 }

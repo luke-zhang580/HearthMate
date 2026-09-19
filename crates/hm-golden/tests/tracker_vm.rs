@@ -207,7 +207,7 @@ fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
         "game": tracker.game_vm(),
         "deck": tracker.deck_vm(),
         "opp": tracker.opp_vm(),
-        "secrets": tracker.secret_vm(),
+        "secrets": tracker.secrets_vm(),
         "grave": tracker.grave_vm(),
         "board": tracker.board_vm(),
         "counters": tracker.counters_vm(),

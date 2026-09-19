@@ -1,0 +1,369 @@
+//! `hm-core::tracker` 的公开面冒烟：金标覆盖的是「整串事件 → VM」，
+//! 这里补几条**单点语义**的断言，出问题时能直接指到分支。
+
+use hm_core::cards_db::{CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::events::PowerEvent;
+use hm_core::tracker::Tracker;
+use hm_core::types::{CoinPlay, GraveKind};
+use indexmap::IndexMap;
+
+/// 最小卡库：按 id 建表，别名只做 `CORE_`/`VAN_` 回退。
+#[derive(Debug, Default)]
+struct TinyDb {
+    by_id: IndexMap<String, CardData>,
+}
+
+impl TinyDb {
+    fn with(cards: Vec<CardData>) -> Self {
+        Self {
+            by_id: cards.into_iter().map(|c| (c.id.clone(), c)).collect(),
+        }
+    }
+}
+
+impl CardsDb for TinyDb {
+    fn get(&self, card_id: &str) -> Option<&CardData> {
+        self.by_id.get(card_id)
+    }
+    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+        hm_core::card_id::card_id_lookup_keys(card_id)
+            .into_iter()
+            .find_map(|k| self.by_id.get(&k))
+    }
+    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+        self.by_id.values().find(|c| c.dbf_id == dbf_id)
+    }
+    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
+        RelatedGroups::default()
+    }
+    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
+        Vec::new()
+    }
+    fn collectible_pool(&self, _format: Option<i64>) -> Vec<String> {
+        Vec::new()
+    }
+    fn class_of(&self, card_id: &str) -> Option<String> {
+        self.get_by_alias(card_id)
+            .and_then(|c| c.card_class.clone())
+    }
+    fn is_dark_gift(&self, _card_id: &str) -> bool {
+        false
+    }
+    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
+        false
+    }
+    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
+        None
+    }
+    fn is_standard_set(&self, _set: &str) -> bool {
+        true
+    }
+}
+
+fn minion(id: &str, name: &str, cost: i64) -> CardData {
+    CardData {
+        id: id.into(),
+        dbf_id: id.len() as i64,
+        name: name.into(),
+        cost,
+        card_type: Some("MINION".into()),
+        ..CardData::default()
+    }
+}
+
+const NOW: i64 = 1_789_819_200_000;
+
+fn tracker(cards: Vec<CardData>) -> Tracker {
+    Tracker::new(Box::new(TinyDb::with(cards))).with_now(Box::new(|| NOW))
+}
+
+fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
+    PowerEvent::Zone {
+        entity_id,
+        card_id: card_id.into(),
+        controller,
+        from: from.into(),
+        to: to.into(),
+        during_mulligan: false,
+        being_played: false,
+        setup_phase: false,
+        premium: 0,
+        creator_card_id: None,
+        creator_dbf_id: None,
+        from_controller: None,
+        secret_triggered: None,
+        dormant: None,
+        deathrattle: None,
+        reborn: None,
+        card_type: None,
+        identity_changed: None,
+        synthesized_snapshot: None,
+    }
+}
+
+fn start() -> Vec<PowerEvent> {
+    vec![
+        PowerEvent::GameStart {
+            synthesized: None,
+            reconnect: None,
+            log_time: None,
+        },
+        PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        },
+    ]
+}
+
+#[test]
+fn game_vm_reports_turn_and_match_start() {
+    let mut t = tracker(vec![]);
+    let mut evs = start();
+    evs.push(PowerEvent::Turn {
+        turn: 1,
+        current_player_id: 1,
+    });
+    t.feed_power_events(&evs, false, true);
+    let vm = t.game_vm();
+    assert!(vm.in_game);
+    assert_eq!(vm.turn, 1);
+    assert!(vm.my_turn);
+    assert_eq!(vm.turn_started_at, Some(NOW), "实时行才记回合起点");
+    assert_eq!(vm.match_started_at, Some(NOW));
+    assert_eq!(vm.my_think_sec, 0.0, "注入的固定时钟下思考时长恒 0");
+}
+
+#[test]
+fn catchup_batch_does_not_start_the_think_clock() {
+    let mut t = tracker(vec![]);
+    let mut evs = start();
+    evs.push(PowerEvent::Turn {
+        turn: 1,
+        current_player_id: 1,
+    });
+    t.feed_power_events(&evs, true, false);
+    let vm = t.game_vm();
+    assert!(vm.in_game);
+    assert_eq!(vm.turn_started_at, None, "追赶行不起思考计时");
+}
+
+#[test]
+fn events_before_local_player_are_buffered_and_replayed() {
+    let mut t = tracker(vec![minion("A", "甲", 1)]);
+    // localPlayer 未到：抽牌事件先进缓冲
+    let pre = vec![
+        PowerEvent::GameStart {
+            synthesized: None,
+            reconnect: None,
+            log_time: None,
+        },
+        PowerEvent::Turn {
+            turn: 2,
+            current_player_id: 1,
+        },
+        zone(10, "A", 1, "DECK", "HAND"),
+    ];
+    t.feed_power_events(&pre, false, true);
+    assert_eq!(t.cs.my_player_id, 0);
+    assert_eq!(t.cs.my_cards_drawn, 0, "未解析前不落账");
+    assert!(t.game_vm().local_unresolved == Some(true));
+
+    t.feed_power_events(
+        &[PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: None,
+        }],
+        false,
+        true,
+    );
+    assert_eq!(t.cs.my_player_id, 1);
+    assert_eq!(t.cs.my_cards_drawn, 1, "缓冲按原序重放，抽牌补记");
+    assert_eq!(t.cs.game.turn, 2, "turn 也在缓冲里，重放时同样生效");
+    assert_eq!(t.game_vm().local_unresolved, None);
+}
+
+#[test]
+fn coin_in_opening_hand_means_going_second() {
+    let mut t = tracker(vec![minion("A", "甲", 1)]);
+    let mut evs = start();
+    evs.push(PowerEvent::Turn {
+        turn: 1,
+        current_player_id: 2,
+    });
+    evs.push(zone(10, "GAME_005", 1, "CREATED", "HAND"));
+    t.feed_power_events(&evs, false, true);
+    assert_eq!(t.game_vm().coin_play, Some(CoinPlay::Coin));
+}
+
+#[test]
+fn three_known_cards_without_coin_means_going_first() {
+    let mut t = tracker(vec![minion("A", "甲", 1)]);
+    let mut evs = start();
+    evs.push(PowerEvent::Turn {
+        turn: 1,
+        current_player_id: 1,
+    });
+    for eid in 10..13 {
+        evs.push(zone(eid, "A", 1, "DECK", "HAND"));
+    }
+    t.feed_power_events(&evs, false, true);
+    assert_eq!(t.game_vm().coin_play, Some(CoinPlay::Play));
+}
+
+#[test]
+fn board_and_grave_track_both_sides() {
+    let mut t = tracker(vec![minion("A", "甲", 3), minion("B", "乙", 2)]);
+    let mut evs = start();
+    evs.push(PowerEvent::Turn {
+        turn: 1,
+        current_player_id: 1,
+    });
+    evs.push(zone(10, "A", 1, "HAND", "PLAY"));
+    evs.push(zone(20, "B", 2, "HAND", "PLAY"));
+    t.feed_power_events(&evs, false, true);
+    let board = t.board_vm().expect("双方都有随从");
+    assert_eq!(board.mine.len(), 1);
+    assert_eq!(board.opp.len(), 1);
+    assert_eq!(board.mine[0].card_id, "A");
+    assert_eq!(board.mine[0].play_index, 1, "入场序从 1 起");
+    assert_eq!(board.opp[0].play_index, 2);
+
+    // 我方随从阵亡 → 墓地 + 计数
+    t.feed_power_events(&[zone(10, "A", 1, "PLAY", "GRAVEYARD")], false, true);
+    let grave = t.grave_vm().expect("有墓地条目");
+    assert_eq!(grave.mine.len(), 1);
+    assert_eq!(grave.mine[0].kind, GraveKind::Died);
+    assert_eq!(grave.mine[0].count, 1);
+    assert!(grave.opp.is_empty());
+    let pools = grave.pools.expect("我方阵亡随从进复活池");
+    assert_eq!(pools.resurrect.count, 1);
+    assert_eq!(pools.deathrattle.count, 0);
+    let board = t.board_vm().expect("对手随从还在");
+    assert!(board.mine.is_empty());
+}
+
+#[test]
+fn opp_hand_is_tracked_card_by_card() {
+    let mut t = tracker(vec![minion("A", "甲", 3)]);
+    let mut evs = start();
+    evs.push(PowerEvent::Turn {
+        turn: 3,
+        current_player_id: 1,
+    });
+    // 对手从牌库抽一张（身份未知）
+    evs.push(zone(20, "", 2, "DECK", "HAND"));
+    t.feed_power_events(&evs, false, true);
+    let vm = t.opp_vm();
+    assert_eq!(vm.hand.len(), 1);
+    assert_eq!(vm.hand[0].origin, hm_core::types::OppHandOrigin::Drawn);
+    assert_eq!(vm.hand[0].card_id, None, "抽到的牌身份未知");
+    assert_eq!(t.cs.opp_cards_drawn, 1);
+
+    // 随后揭示身份
+    t.feed_power_events(
+        &[PowerEvent::Reveal {
+            entity_id: 20,
+            card_id: "A".into(),
+            controller: 2,
+            zone: "HAND".into(),
+            premium: 0,
+            identity_changed: None,
+            creator_dbf_id: None,
+            creator_card_id: None,
+        }],
+        false,
+        true,
+    );
+    let vm = t.opp_vm();
+    assert_eq!(vm.hand[0].card_id.as_deref(), Some("A"));
+    assert_eq!(vm.hand[0].name.as_deref(), Some("甲"));
+}
+
+#[test]
+fn reset_session_clears_the_game_but_keeps_used_queue_seq() {
+    let mut t = tracker(vec![minion("A", "甲", 1)]);
+    let mut evs = start();
+    evs.push(PowerEvent::Turn {
+        turn: 1,
+        current_player_id: 1,
+    });
+    evs.push(zone(10, "A", 1, "HAND", "PLAY"));
+    t.feed_power_events(&evs, false, true);
+    t.used_queue_seq = 7;
+    assert!(t.board_vm().is_some());
+
+    t.reset_session("Hearthstone_2026_09_19_12_00_00");
+    assert!(t.board_vm().is_none());
+    assert!(!t.cs.game.in_game);
+    assert_eq!(t.cs.my_player_id, 0);
+    assert_eq!(t.used_queue_seq, 7, "乱斗守卫的 seq 有意不随会话清零");
+    assert_eq!(t.log_session_key, "Hearthstone_2026_09_19_12_00_00");
+}
+
+#[test]
+fn game_over_delivers_a_match_record_once() {
+    let mut t = tracker(vec![minion("A", "甲", 1)]);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = seen.clone();
+    t.on_match = Box::new(move |rec, catchup| {
+        sink.lock()
+            .map(|mut v| v.push(format!("{}:{}:{catchup}", rec.result, rec.turns)))
+            .ok();
+    });
+    let mut evs = start();
+    evs.push(PowerEvent::GameMeta {
+        build_number: None,
+        game_type: Some("GT_RANKED".into()),
+        format_type: Some("FT_STANDARD".into()),
+        scenario_id: None,
+    });
+    evs.push(PowerEvent::Turn {
+        turn: 1,
+        current_player_id: 1,
+    });
+    let over = PowerEvent::GameOver {
+        result: "WON".into(),
+        turns: 12,
+        my_name: None,
+        opp_name: Some("Opp#2".into()),
+        local_resolved: true,
+        log_time: None,
+        spectated: None,
+    };
+    evs.push(over.clone());
+    // 重复 gameOver 不得重复投递
+    evs.push(over);
+    t.feed_power_events(&evs, false, true);
+    let got = seen.lock().map(|v| v.clone()).unwrap_or_default();
+    assert_eq!(got, vec!["WON:12:false".to_string()]);
+    assert_eq!(t.game_vm().result.as_deref(), Some("WON"));
+    assert!(!t.game_vm().in_game);
+}
+
+#[test]
+fn ai_games_are_not_recorded() {
+    let mut t = tracker(vec![]);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    let sink = seen.clone();
+    t.on_match = Box::new(move |_, _| {
+        sink.lock().map(|mut n| *n += 1).ok();
+    });
+    let mut evs = start();
+    evs.push(PowerEvent::GameMeta {
+        build_number: None,
+        game_type: Some("GT_VS_AI".into()),
+        format_type: None,
+        scenario_id: None,
+    });
+    evs.push(PowerEvent::GameOver {
+        result: "WON".into(),
+        turns: 3,
+        my_name: None,
+        opp_name: None,
+        local_resolved: true,
+        log_time: None,
+        spectated: None,
+    });
+    t.feed_power_events(&evs, false, true);
+    assert_eq!(seen.lock().map(|n| *n).unwrap_or(99), 0);
+}

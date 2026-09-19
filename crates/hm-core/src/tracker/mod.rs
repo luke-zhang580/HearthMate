@@ -26,7 +26,41 @@
 //! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait，W1-rules 实现 |
 //! | `trackerBg.ts` | [`bg_api`] | trait，W1-bg 实现 |
 //!
-//! 两个 trait 的**逐方法对照表**在 [`rules_api`] / [`bg_api`] 的模块文档里。
+//! ## [`rules_api::RulesProvider`] 方法表（15 项；逐 TS 调用点的完整对照见该模块文档）
+//!
+//! | 方法 | TS 导出 |
+//! | --- | --- |
+//! | `oracle_base_id` / `oracle_of` / `held_oracle_cap` | `hs/oracles.ts` 的同名三件 |
+//! | `secrets_eliminated_by` | `hs/secrets.ts:315 secretsEliminatedBy` |
+//! | `normalize_secret_id` | `hs/secrets.ts:293 normalizeSecretId` |
+//! | `secret_ids_from_related_cards` | `hs/secrets.ts:329 secretIdsFromRelatedCards` |
+//! | `secret_source_eliminations` | `hs/secrets.ts:352 secretSourceEliminations` |
+//! | `secret_trigger_info` | `hs/secrets.ts:278 secretTriggerInfo` |
+//! | `player_counter_tag` | `hs/specialCounters.ts:328 PLAYER_COUNTER_TAGS` |
+//! | `counter_table_contains` | 43 张 `counterTable(...)`（枚举见 `rules_api::CounterTable`） |
+//! | `libram_reduction_on_play` / `_on_death` | `LIBRAM_REDUCTION_ON_PLAY` / `_ON_DEATH` |
+//! | `pool_kind_of` | `hs/poolRules.ts:58 poolKindOf` |
+//! | 默认实现 `ids_touch_counter` / `count_played_against` / `count_died_against` / `libram_reduction_total` | `hs/specialCounters.ts` 的同名四件 |
+//!
+//! **未进 trait**（波次 2 接）：`drawPoolOf` / `cardMatchesDrawPool` / `genPoolOf` /
+//! `genPoolNeedsKlass` / `cardMatchesGenPool(Shape)` / `deckAffectOf` /
+//! `cardMatchesDeckAffect` —— 入参 `GenPoolFilter`（34 字段、含递归 `any`/`branches`）/
+//! `DrawPoolFilter` / `DeckAffectRule` 的形状属规则层，本包不代为定死。
+//!
+//! ## [`bg_api::BgOps`] 方法表（20 项；逐 TS 调用点见该模块文档）
+//!
+//! | 分组 | 方法 |
+//! | --- | --- |
+//! | 事件入口 | `track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` / `note_bg_dark_gift` |
+//! | 阵容快照 | `begin_bg_board_snap` / `commit_bg_board_snap` / `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` / `latest_opp_board_cards` |
+//! | 卡面 / 英雄 | `make_bg_board_card` / `looks_like_bg_hero` / `ensure_bg_hero` |
+//! | 派生状态 | `refresh_bg_triples_near` / `note_bg_hp_curve` / `refresh_bg_sim` / `is_bg_teammate` |
+//! | 视图 | `bg_vm` / `bg_pool_vm` / `bg_live_sim_block_reason` |
+//! | 生命周期 | `reset`（TS 靠 `cache.session === this.bg` 的对象同一性作废缓存，Rust 改显式通知） |
+//!
+//! 战棋会话 [`session::BgSession`] **留在 [`Tracker`] 上**：`trackerCs.ts` 自己也直接写
+//! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardFrozen`，与 `bgOps.*` 调用交织，
+//! 实现方不能独占它。每次调用经 [`bg_api::BgCtx`]（可写）/ [`bg_api::BgReadCtx`]（只读）借出。
 //!
 //! ## 已知语义差异（本波）
 //!
@@ -45,10 +79,30 @@
 //!    理由见 [`rules_api`] 模块文档（它们的入参形状属 W1-rules）。
 //! 6. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
 //!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
+//! 7. **`clearAfterGame` 少一行 `this.power.reset()`**：解析器实体表属 W1-parser，
+//!    波次 2 在 [`Tracker::clear_after_game`] 里补回。
+//! 8. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
+//!    读的是战绩存档（`hm-data::matches`，W1-stores），不是对局状态；Rust 侧
+//!    [`Tracker::session_vm`] 收一组 [`match_::SessionMatchRow`]，时钟与时区仍走注入点。
+//! 9. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
 //!
-//! ## 金标掩码
+//! ## 金标掩码（`crates/hm-golden/tests/tracker_vm.rs`）
 //!
-//! 见 `crates/hm-golden/tests/tracker_vm.rs` 文件头的 `MASKED` 清单。
+//! 规则表与战棋本波是空实现，依赖它们的 VM 字段从严格比对中剔除并单独统计：
+//!
+//! | 掩码 | 依赖 |
+//! | --- | --- |
+//! | `bg` / `bgPool` 整键 | [`bg_api::NoBg`] |
+//! | `secrets.candidates` | `secretsEliminatedBy` / `secretTriggerInfo` |
+//! | `counters` 的 86 个 `*Synergy` | 43 张 `counterTable` |
+//! | `counters` 的 24 个规则表计数 | `countPlayedAgainst` / `countDiedAgainst` / `libramReductionTotal` / `ABYSSAL_CURSE_TOKENS` |
+//! | `counters` 的 30 个玩家标签计数 | `PLAYER_COUNTER_TAGS` |
+//! | 战棋局的 `opp` 整键与 `counters.opp*` | `resolveOppPid` 在 `bgMode` 下走 `BgOps` |
+//!
+//! 另有两个「输入无法复现」的桶不计入严格集：分块归属未知（7 个，缺解析器切不出批次）
+//! 与输入未完整导出（1 个，金标没导 Decks.log）。
+//!
+//! 本波结果：**掩码外 413/413（100%）**，掩码内 25/421。
 
 pub mod bg_api;
 pub mod constructed;
@@ -659,10 +713,9 @@ impl Tracker {
         if tally.len() != 1 {
             return false;
         }
-        let (pid, count) = tally
-            .first()
-            .map(|(p, c)| (*p, *c))
-            .expect("len()==1 保证首项存在");
+        let Some((pid, count)) = tally.first().map(|(p, c)| (*p, *c)) else {
+            return false;
+        };
         if count < LOCAL_GUESS_MIN_HAND {
             return false;
         }
