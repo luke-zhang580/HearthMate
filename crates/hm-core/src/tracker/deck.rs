@@ -1,0 +1,443 @@
+//! `src/main/trackerDeck.ts` 的机械翻译：卡组绑定 / 备牌区 / 品质 / `deckVM`。
+
+use indexmap::IndexMap;
+
+use crate::card_id::card_id_lookup_keys;
+use crate::collate::compare_card_name;
+use crate::types::{
+    CardLiteVM, CardVM, CreatedCardVM, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
+    SideboardGroupVM,
+};
+
+use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
+use super::{DeckCandidate, Tracker};
+
+/// 卡组码解码结果（TS `deckstring.decodeDeckstring` 的返回）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DecodedDeck {
+    pub heroes: Vec<i64>,
+    /// `(dbfId, count)`，保序。
+    pub cards: Vec<(i64, i64)>,
+    pub sideboards: Vec<SideboardCard>,
+    pub format: i64,
+}
+
+/// 备牌区一条（TS `{ card, owner, count }`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SideboardCard {
+    pub card: i64,
+    pub owner: i64,
+    pub count: i64,
+}
+
+/// 卡组码编解码（`src/main/deckstring.ts` 被 tracker 用到的那一面）。
+///
+/// 实现属 W1-rules 的 `hm-core::deckstring`；这里只声明接缝。
+pub trait DeckstringCodec: Send + Sync {
+    /// TS `extractDeckstring(text)`：从粘贴文本里抠出卡组码。
+    fn extract(&self, text: &str) -> Option<String>;
+    /// TS `decodeDeckstring(code)`；非法码返回 `Err`（TS 抛异常）。
+    fn decode(&self, code: &str) -> Result<DecodedDeck, String>;
+}
+
+/// 无卡组码支持：任何文本都抠不出码，任何码都解不开。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoDeckstring;
+
+impl DeckstringCodec for NoDeckstring {
+    fn extract(&self, _text: &str) -> Option<String> {
+        None
+    }
+    fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
+        Err("deckstring codec not installed".into())
+    }
+}
+
+impl Tracker {
+    /// 自动检测候选（TS `autoCandidate`）。
+    pub(crate) fn auto_candidate(&self) -> Option<DeckCandidate> {
+        if !self.settings.auto_detect_deck {
+            return None;
+        }
+        let q = self.decks.bindable_queued();
+        let e = self.decks.last_edited();
+        match (q, e) {
+            (Some(q), Some(e)) => Some(if e.seq > q.seq { e } else { q }),
+            (q, e) => q.or(e),
+        }
+    }
+
+    /// 手动导入卡组码（TS `importDeck`）；成功返回 `Ok(())`。
+    pub fn set_active_deck(&mut self, text: &str) -> Result<(), &'static str> {
+        let Some(code) = self.deckstring.extract(text) else {
+            return Err("invalid");
+        };
+        self.manual_code = Some(code);
+        self.manual_baseline_seq = self.auto_candidate().map_or(0, |c| c.seq);
+        self.apply_active_deck();
+        self.fire_change();
+        Ok(())
+    }
+
+    /// TS `clearManualDeck`。
+    pub fn clear_manual_deck(&mut self) {
+        self.manual_code = None;
+        self.apply_active_deck();
+        self.fire_change();
+    }
+
+    /// TS `applyActiveDeck`。
+    pub(crate) fn apply_active_deck(&mut self) {
+        let auto = self.auto_candidate();
+        let mut code: Option<String> = None;
+        let mut name = String::new();
+        let mut source = DeckSource::None;
+        if let Some(manual) = self.manual_code.clone() {
+            if auto
+                .as_ref()
+                .is_none_or(|a| a.seq <= self.manual_baseline_seq)
+            {
+                code = Some(manual);
+                source = DeckSource::Manual;
+            }
+        }
+        if code.is_none() {
+            if let Some(a) = &auto {
+                code = Some(a.code.clone());
+                name = a.name.clone();
+                source = DeckSource::Auto;
+            }
+        }
+        self.active_code = code.clone();
+        self.active_name = name.clone();
+        self.active_source = source;
+        self.active_hero_dbf = None;
+        self.deck.clear();
+        self.sideboards.clear();
+        let Some(code) = code else {
+            self.active_quality_key = String::new();
+            return;
+        };
+        self.active_quality_key = match (source, auto.as_ref().and_then(|a| a.deck_id.clone())) {
+            (DeckSource::Auto, Some(deck_id)) => format!("id:{deck_id}"),
+            _ => format!("code:{code}"),
+        };
+        let decoded = self.deckstring.decode(&code);
+        let Ok(def) = decoded else {
+            // 解码失败不再静默（T-18）：坏码直接解绑
+            self.active_code = None;
+            self.active_source = DeckSource::None;
+            self.active_quality_key = String::new();
+            self.active_hero_dbf = None;
+            self.deck.clear();
+            self.sideboards.clear();
+            return;
+        };
+        // 英雄 dbf 只在这里解码一次（T-07）
+        self.active_hero_dbf = def.heroes.first().copied();
+        for (dbf, count) in &def.cards {
+            self.deck.add(*dbf, *count);
+        }
+        // 备牌区按 owner 分组
+        for sb in &def.sideboards {
+            let m = self.sideboards.entry(sb.owner).or_default();
+            let cur = m.get(&sb.card).copied().unwrap_or(0);
+            m.insert(sb.card, cur + sb.count);
+        }
+        // 套用已学习到的品质档案
+        if let Some(stored) = self.quality.get(&self.active_quality_key) {
+            for (dbf, premium) in stored {
+                if let Some(e) = self.deck.get_mut(dbf) {
+                    e.premium = Some(premium);
+                }
+            }
+        }
+        // 对局中导入（用户主动纠错）：按本局已发生的历史重算
+        let next_game_deck = !self.cs.game.in_game
+            && self.cs.game.result.is_some()
+            && source == DeckSource::Auto
+            && auto.as_ref().map_or(0, |a| a.seq) > self.used_queue_seq;
+        if (self.cs.game.in_game || self.cs.game.result.is_some()) && !next_game_deck {
+            self.recompute_remaining_from_history();
+        }
+    }
+
+    /// 乱斗的卡组绑定守卫（TS `dropStaleBrawlDeck`）。
+    pub(crate) fn drop_stale_brawl_deck(&mut self) {
+        if self.active_source != DeckSource::Auto {
+            return;
+        }
+        let Some(auto) = self.auto_candidate() else {
+            return;
+        };
+        if auto.seq > self.used_queue_seq {
+            return;
+        }
+        self.active_code = None;
+        self.active_name = String::new();
+        self.active_source = DeckSource::None;
+        self.active_quality_key = String::new();
+        self.active_hero_dbf = None;
+        self.deck.clear();
+        self.sideboards.clear();
+    }
+
+    /// TS `recomputeRemainingFromHistory`（T-05）。
+    fn recompute_remaining_from_history(&mut self) {
+        // 「抽牌时无卡组可比对」被误标 foreign、现在能命中新卡组条目的，重新归属为卡组牌
+        let mut hand_from_deck: Vec<String> = Vec::new();
+        let hand: Vec<(i64, String)> = self
+            .cs
+            .my_hand
+            .iter()
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
+        for (eid, card_id) in hand {
+            if card_id.is_empty() {
+                continue;
+            }
+            if let Some(gained) = self.cs.my_hand_gained.get(&eid).cloned() {
+                if !gained.foreign || self.dbf_of(&card_id).is_none() {
+                    continue;
+                }
+                self.cs.my_hand_gained.shift_remove(&eid);
+            }
+            hand_from_deck.push(card_id);
+        }
+        // 先把要扣的账算出来，再统一写回（`replay_deck_history` 的闭包要借 `self.deck`）
+        let mut debits: Vec<(String, i64)> = Vec::new();
+        replay_deck_history(
+            &self.cs.my_deck_debited,
+            &self.cs.my_deck_generated,
+            &self.cs.my_deck_origin,
+            &self.cs.my_played,
+            &self.cs.my_grave,
+            &hand_from_deck,
+            |card_id, n| debits.push((card_id.to_string(), n)),
+        );
+        for (card_id, n) in debits {
+            if let Some(e) = self.deck.entry_of_mut(&*self.cards, &card_id) {
+                e.remaining = (e.remaining - n).max(0);
+            }
+        }
+    }
+
+    /// TS `deckVM`。
+    #[must_use]
+    pub fn deck_vm(&self) -> Option<DeckVM> {
+        let has_live_hand = self.cs.game.in_game
+            && (!self.cs.my_hand.is_empty() || !self.cs.my_secret_cards.is_empty());
+        if self.active_source == DeckSource::None && self.deck.is_empty() && !has_live_hand {
+            return None;
+        }
+        let mut cards: Vec<CardVM> = self
+            .deck
+            .values()
+            .map(|e| {
+                let card = self.cards.get_by_dbf(e.dbf_id);
+                CardVM {
+                    card_id: card.map(|c| c.id.clone()).unwrap_or_default(),
+                    dbf_id: Some(e.dbf_id),
+                    name: card.map_or_else(|| format!("#{}", e.dbf_id), |c| c.name.clone()),
+                    cost: card.map_or(0, |c| c.cost),
+                    rarity: card.and_then(|c| c.rarity.clone()),
+                    initial: e.initial,
+                    remaining: e.remaining,
+                    premium: e.premium,
+                }
+            })
+            .collect();
+        cards.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+
+        let mut created_cards: Vec<CreatedCardVM> = self
+            .cs
+            .created
+            .iter()
+            // '?'（隐藏洗入）并入 unknownCount 统一展示
+            .filter(|(card_id, count)| **count > 0 && card_id.as_str() != "?")
+            .map(|(card_id, count)| {
+                let card = self.cards.get(card_id);
+                CreatedCardVM {
+                    card_id: card_id.clone(),
+                    name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                    cost: card.map_or(0, |c| c.cost),
+                    count: *count,
+                }
+            })
+            .collect();
+        created_cards.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+
+        let sideboards: Vec<SideboardGroupVM> = self
+            .sideboards
+            .iter()
+            .map(|(owner_dbf, card_map)| {
+                let owner = self.cards.get_by_dbf(*owner_dbf);
+                let mut sb_cards: Vec<CardVM> = card_map
+                    .iter()
+                    .map(|(dbf, count)| {
+                        let card = self.cards.get_by_dbf(*dbf);
+                        let card_id = card.map(|c| c.id.clone()).unwrap_or_default();
+                        CardVM {
+                            card_id: card_id.clone(),
+                            dbf_id: Some(*dbf),
+                            name: card.map_or_else(|| format!("#{dbf}"), |c| c.name.clone()),
+                            cost: card.map_or(0, |c| c.cost),
+                            rarity: card.and_then(|c| c.rarity.clone()),
+                            initial: *count,
+                            remaining: sideboard_remaining(
+                                *count,
+                                self.sideboard_played(*dbf, &card_id),
+                            ),
+                            premium: None,
+                        }
+                    })
+                    .collect();
+                sb_cards.sort_by(|a, b| {
+                    a.cost
+                        .cmp(&b.cost)
+                        .then_with(|| compare_card_name(&a.name, &b.name))
+                });
+                SideboardGroupVM {
+                    owner_dbf_id: *owner_dbf,
+                    owner_card_id: owner.map(|c| c.id.clone()).unwrap_or_default(),
+                    owner_name: owner.map_or_else(|| format!("#{owner_dbf}"), |c| c.name.clone()),
+                    cards: sb_cards,
+                }
+            })
+            .collect();
+
+        let sum_remaining: i64 = cards.iter().map(|c| c.remaining).sum::<i64>()
+            + created_cards.iter().map(|c| c.count).sum::<i64>();
+
+        // 死亡骑士符文槽：各卡 runeCost 分量最大值（备牌区一并计入）
+        let runes = {
+            let (mut blood, mut frost, mut unholy) = (0, 0, 0);
+            let mut acc = |rc: Option<crate::cards_db::RuneCost>| {
+                if let Some(rc) = rc {
+                    blood = blood.max(rc.blood);
+                    frost = frost.max(rc.frost);
+                    unholy = unholy.max(rc.unholy);
+                }
+            };
+            for e in self.deck.values() {
+                acc(self.cards.get_by_dbf(e.dbf_id).and_then(|c| c.rune_cost));
+            }
+            for card_map in self.sideboards.values() {
+                for dbf in card_map.keys() {
+                    acc(self.cards.get_by_dbf(*dbf).and_then(|c| c.rune_cost));
+                }
+            }
+            (blood != 0 || frost != 0 || unholy != 0).then_some(DeckRunes {
+                blood,
+                frost,
+                unholy,
+            })
+        };
+
+        // 仅调度期物化：对局中且 turn≤1
+        let mulligan_hand =
+            if self.cs.game.in_game && self.cs.game.turn <= 1 && !self.cs.my_hand.is_empty() {
+                let mut list: Vec<CardLiteVM> = self
+                    .cs
+                    .my_hand
+                    .iter()
+                    .filter(|(_, card_id)| !card_id.is_empty())
+                    .map(|(eid, card_id)| {
+                        let card = self.cards.get(card_id);
+                        CardLiteVM {
+                            card_id: card_id.clone(),
+                            name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                            cost: card.map_or(0, |c| c.cost),
+                            pos: self.cs.entity_pos.get(eid).copied(),
+                            ..CardLiteVM::default()
+                        }
+                    })
+                    .collect();
+                list.sort_by(|a, b| {
+                    a.cost
+                        .cmp(&b.cost)
+                        .then_with(|| compare_card_name(&a.name, &b.name))
+                });
+                (!list.is_empty()).then_some(list)
+            } else {
+                None
+            };
+
+        let deck_known = deck_known_vms(&self.cs.my_deck_known, &*self.cards);
+
+        Some(DeckVM {
+            name: self.active_name.clone(),
+            source: self.active_source,
+            code: self.active_code.clone(),
+            hero_dbf: self.active_hero_dbf.filter(|d| *d != 0),
+            total_remaining: if self.cs.game.in_game || self.cs.game.result.is_some() {
+                self.cs.counts.my_deck
+            } else {
+                sum_remaining
+            },
+            hand_size: self.cs.counts.my_hand,
+            cards,
+            created_cards,
+            unknown_count: self.unknown_in_deck_count(),
+            sideboards,
+            // 我方牌库顶 / 底已知牌（L4）
+            top_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Top),
+            bottom_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Bottom),
+            mulligan_hand,
+            runes,
+            record: None,
+        })
+    }
+
+    /// TS `sideboardPlayed`。
+    fn sideboard_played(&self, dbf: i64, card_id: &str) -> i64 {
+        let aliases: Vec<String> = if card_id.is_empty() {
+            Vec::new()
+        } else {
+            card_id_lookup_keys(card_id)
+        };
+        let mut n = 0;
+        for (id, count) in &self.cs.my_played {
+            if id.is_empty() || *count <= 0 {
+                continue;
+            }
+            let by_dbf = self.cards.get_by_alias(id).map(|c| c.dbf_id) == Some(dbf);
+            if by_dbf || aliases.iter().any(|a| a == id) {
+                n += count;
+            }
+        }
+        n
+    }
+
+    /// 牌库中身份未知的牌数（TS `unknownInDeckCount`）。
+    #[must_use]
+    pub fn unknown_in_deck_count(&self) -> i64 {
+        if !self.cs.game.in_game && self.cs.game.result.is_none() {
+            return 0;
+        }
+        let mut known = 0;
+        for e in self.deck.values() {
+            known += e.remaining;
+        }
+        for (id, n) in &self.cs.created {
+            if id != "?" {
+                known += n;
+            }
+        }
+        (self.cs.counts.my_deck - known).max(0)
+    }
+
+    /// 只读遍历视图（TS `get entries()`）。
+    #[must_use]
+    pub fn entries(&self) -> &IndexMap<i64, super::model::DeckEntry> {
+        self.deck.entries()
+    }
+}

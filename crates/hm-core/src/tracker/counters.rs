@@ -1,0 +1,752 @@
+//! `src/main/trackerCounters.ts` 的机械翻译：`CountersVM` + 协同判定与记忆化。
+//!
+//! 规则表相关的部分经 [`super::rules_api::RulesProvider`]；吃卡库闭包的计数
+//! （`countPlayedWithMechanic` / `countPlayedSpellSchool` / `countPlayedWithType` /
+//! `countPlayedOtherClass` / `countHandWithRace` / `uniqueMinionRaces`）逻辑里没有规则表，
+//! 直接实现在这里。
+
+use indexmap::IndexMap;
+
+use crate::cards_db::{CardData, CardsDb};
+use crate::types::CountersVM;
+
+use super::model::schools_to_list;
+use super::rules_api::CounterTable as T;
+use super::session::ConstructedSession;
+use super::{Side, Tracker};
+
+/// 回合切换时「本回合 → 上一回合」归档（TS `rollTurnCounters`，C-03）。
+pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
+    match side {
+        Side::Me => {
+            // 元素连击：刚结束的回合打过元素则连续回合 +1，否则归零
+            cs.my_elemental_streak = if cs.my_elementals_this_turn > 0 {
+                cs.my_elemental_streak + 1
+            } else {
+                0
+            };
+            cs.my_spells_last_turn = cs.my_spells_this_turn;
+            cs.my_elementals_last_turn = cs.my_elementals_this_turn;
+            cs.my_spells_this_turn = 0;
+            cs.my_elementals_this_turn = 0;
+            cs.my_cards_played_this_turn = 0;
+            cs.my_cards_drawn_this_turn = 0;
+            cs.my_minions_died_this_turn = 0;
+        }
+        Side::Opp => {
+            cs.opp_elemental_streak = if cs.opp_elementals_this_turn > 0 {
+                cs.opp_elemental_streak + 1
+            } else {
+                0
+            };
+            cs.opp_spells_last_turn = cs.opp_spells_this_turn;
+            cs.opp_elementals_last_turn = cs.opp_elementals_this_turn;
+            cs.opp_spells_this_turn = 0;
+            cs.opp_elementals_this_turn = 0;
+            cs.opp_cards_played_this_turn = 0;
+            cs.opp_cards_drawn_this_turn = 0;
+            cs.opp_minions_died_this_turn = 0;
+        }
+    }
+}
+
+/// TS `cthunPiecesCount`。
+#[must_use]
+pub fn cthun_pieces_count(eye: i64, body: i64, maw: i64, heart: i64) -> i64 {
+    i64::from(eye > 0) + i64::from(body > 0) + i64::from(maw > 0) + i64::from(heart > 0)
+}
+
+/// TS `elementalStreakDisplay`。
+#[must_use]
+pub fn elemental_streak_display(completed: i64, this_turn: i64) -> i64 {
+    completed.max(0) + i64::from(this_turn > 0)
+}
+
+/// TS `ceaselessEvents`。
+#[must_use]
+pub fn ceaseless_events(
+    my_played: i64,
+    opp_played: i64,
+    my_drawn: i64,
+    opp_drawn: i64,
+    my_died: i64,
+    opp_died: i64,
+) -> i64 {
+    my_played + opp_played + my_drawn + opp_drawn + my_died + opp_died
+}
+
+/// TS `sumCounts`。
+#[must_use]
+pub fn sum_counts(map: &IndexMap<String, i64>) -> i64 {
+    map.values().sum()
+}
+
+/// TS `countPlayedWithMechanic`（调用点一律传 `Map<string, number>`）。
+fn count_played_with_mechanic(
+    played: &IndexMap<String, i64>,
+    mechanic: &str,
+    cards: &dyn CardsDb,
+) -> i64 {
+    played
+        .iter()
+        .filter(|(id, _)| {
+            cards.get_by_alias(id).is_some_and(|c| {
+                c.mechanics
+                    .as_ref()
+                    .is_some_and(|m| m.iter().any(|x| x.eq_ignore_ascii_case(mechanic)))
+            })
+        })
+        .map(|(_, n)| *n)
+        .sum()
+}
+
+/// TS `countPlayedSpellSchool`。
+fn count_played_spell_school(
+    played: &IndexMap<String, i64>,
+    school: &str,
+    cards: &dyn CardsDb,
+) -> i64 {
+    played
+        .iter()
+        .filter(|(id, _)| {
+            cards.get_by_alias(id).is_some_and(|c| {
+                c.card_type
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("SPELL"))
+                    && c.spell_school
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(school))
+            })
+        })
+        .map(|(_, n)| *n)
+        .sum()
+}
+
+/// TS `countPlayedWithType`。
+fn count_played_with_type(
+    played: &IndexMap<String, i64>,
+    card_type: &str,
+    cards: &dyn CardsDb,
+) -> i64 {
+    played
+        .iter()
+        .filter(|(id, _)| {
+            cards
+                .get_by_alias(id)
+                .and_then(|c| c.card_type.as_deref())
+                .unwrap_or("")
+                .eq_ignore_ascii_case(card_type)
+        })
+        .map(|(_, n)| *n)
+        .sum()
+}
+
+/// TS `countPlayedOtherClass`。
+fn count_played_other_class(
+    played: &IndexMap<String, i64>,
+    klass: Option<&str>,
+    cards: &dyn CardsDb,
+) -> i64 {
+    let Some(klass) = klass else { return 0 };
+    let mine = klass.to_uppercase();
+    played
+        .iter()
+        .filter(|(id, _)| {
+            let Some(card) = cards.get_by_alias(id) else {
+                return false;
+            };
+            let mut classes: Vec<String> = Vec::new();
+            if let Some(c) = &card.card_class {
+                classes.push(c.to_uppercase());
+            }
+            if let Some(cs) = &card.classes {
+                classes.extend(cs.iter().map(|c| c.to_uppercase()));
+            }
+            classes.retain(|c| !c.is_empty() && c != "NEUTRAL");
+            !classes.is_empty() && !classes.contains(&mine)
+        })
+        .map(|(_, n)| *n)
+        .sum()
+}
+
+/// TS `countHandWithRace`。
+fn count_hand_with_race(hand: &IndexMap<i64, String>, race: &str, cards: &dyn CardsDb) -> i64 {
+    hand.values()
+        .filter(|id| !id.is_empty())
+        .filter(|id| {
+            cards.get_by_alias(id).is_some_and(|c| {
+                c.races
+                    .as_ref()
+                    .is_some_and(|r| r.iter().any(|x| x.eq_ignore_ascii_case(race)))
+            })
+        })
+        .count() as i64
+}
+
+/// TS `uniqueMinionRaces`（`ALL` 不计入；按码点序）。
+fn unique_minion_races(ids: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Vec<String> {
+    let mut set: Vec<String> = Vec::new();
+    for id in ids.keys() {
+        let Some(card) = cards.get_by_alias(id) else {
+            continue;
+        };
+        if card
+            .card_type
+            .as_deref()
+            .is_some_and(|t| !t.eq_ignore_ascii_case("MINION"))
+        {
+            continue;
+        }
+        for race in card.races.as_deref().unwrap_or(&[]) {
+            let key = race.to_uppercase();
+            if key.is_empty() || key == "ALL" || set.contains(&key) {
+                continue;
+            }
+            set.push(key);
+        }
+    }
+    // TS 的 `[...set].sort()` 是默认的 UTF-16 码元序
+    set.sort();
+    set
+}
+
+/// 协同判定要看的卡面子集（TS `SynergyCard`）。
+#[derive(Debug, Clone, Default)]
+struct SynergyCard {
+    id: String,
+    mechanics: Vec<String>,
+    races: Vec<String>,
+    card_type: Option<String>,
+    spell_school: Option<String>,
+}
+
+impl From<&CardData> for SynergyCard {
+    fn from(c: &CardData) -> Self {
+        Self {
+            id: c.id.clone(),
+            mechanics: c.mechanics.clone().unwrap_or_default(),
+            races: c.races.clone().unwrap_or_default(),
+            card_type: c.card_type.clone(),
+            spell_school: c.spell_school.clone(),
+        }
+    }
+}
+
+impl SynergyCard {
+    fn has_mechanic(&self, m: &str) -> bool {
+        self.mechanics.iter().any(|x| x.eq_ignore_ascii_case(m))
+    }
+    fn has_race(&self, r: &str) -> bool {
+        self.races.iter().any(|x| x.eq_ignore_ascii_case(r))
+    }
+    fn is_spell_of_school(&self, school: &str) -> bool {
+        self.card_type
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("SPELL"))
+            && self
+                .spell_school
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case(school))
+    }
+}
+
+impl Tracker {
+    /// TS `CountersOps.countersVM`。
+    #[must_use]
+    pub fn counters_vm(&self) -> Option<CountersVM> {
+        let opp_pid = self.resolve_opp_pid(None);
+        let mut vm = self.counter_values(opp_pid);
+        if !self.cs.game.in_game && counters_all_zero(&vm) {
+            return None;
+        }
+        let (my_ceaseless, opp_ceaseless) = self.apply_synergies(&mut vm);
+        vm.ceaseless_synergy = (my_ceaseless || opp_ceaseless).then_some(true);
+        Some(vm)
+    }
+
+    /// 「谁是对手」单一判定（TS `isOppController`，C-11）。
+    fn is_opp_controller(&self, controller: i64, opp_pid: i64) -> bool {
+        if controller == self.cs.my_player_id {
+            return false;
+        }
+        opp_pid <= 0 || controller == opp_pid
+    }
+
+    /// 数值 / 列表类计数（TS `counterValues`）。
+    fn counter_values(&self, opp_pid: i64) -> CountersVM {
+        let cs = &self.cs;
+        let me = cs.my_player_id;
+        let my_of = |m: &IndexMap<i64, i64>| m.get(&me).copied().unwrap_or(0);
+        let opp_of = |m: &IndexMap<i64, i64>| m.get(&opp_pid).copied().unwrap_or(0);
+        let mut my_board_atk = 0;
+        let mut opp_board_atk = 0;
+        for (eid, m) in &cs.minions_in_play {
+            let atk = cs.board.get(eid).and_then(|b| b.atk).unwrap_or(0);
+            if m.controller == me {
+                my_board_atk += atk;
+            } else if self.is_opp_controller(m.controller, opp_pid) {
+                opp_board_atk += atk;
+            }
+        }
+        let cards = &*self.cards;
+        let r = &*self.rules;
+        CountersVM {
+            my_fatigue: my_of(&cs.fatigue),
+            opp_fatigue: opp_of(&cs.fatigue),
+            my_minions_died: cs.my_minions_died,
+            opp_minions_died: cs.opp_minions_died,
+            my_minions_died_this_turn: cs.my_minions_died_this_turn,
+            opp_minions_died_this_turn: cs.opp_minions_died_this_turn,
+            my_spell_schools: schools_to_list(&cs.my_spell_schools),
+            opp_spell_schools: schools_to_list(&cs.opp_spell_schools),
+            my_cards_drawn: cs.my_cards_drawn,
+            opp_cards_drawn: cs.opp_cards_drawn,
+            my_cards_drawn_this_turn: cs.my_cards_drawn_this_turn,
+            opp_cards_drawn_this_turn: cs.opp_cards_drawn_this_turn,
+            my_board_atk,
+            opp_board_atk,
+            my_cards_played_this_turn: cs.my_cards_played_this_turn,
+            opp_cards_played_this_turn: cs.opp_cards_played_this_turn,
+            my_corpses: my_of(&cs.corpses),
+            opp_corpses: opp_of(&cs.corpses),
+            my_corpses_spent: my_of(&cs.corpses_spent),
+            opp_corpses_spent: opp_of(&cs.corpses_spent),
+            my_excavate: my_of(&cs.excavate_tier),
+            opp_excavate: opp_of(&cs.excavate_tier),
+            my_dragons_played: cs.my_dragons_played,
+            opp_dragons_played: cs.opp_dragons_played,
+            my_class_played: cs.my_class_played,
+            opp_class_played: cs.opp_class_played,
+            my_max_resources: my_of(&cs.max_resources),
+            opp_max_resources: opp_of(&cs.max_resources),
+            my_overload_owed: my_of(&cs.overload_owed),
+            opp_overload_owed: opp_of(&cs.overload_owed),
+            my_overload_locked: my_of(&cs.overload_locked),
+            opp_overload_locked: opp_of(&cs.overload_locked),
+            my_spells_this_turn: cs.my_spells_this_turn,
+            opp_spells_this_turn: cs.opp_spells_this_turn,
+            my_spells_last_turn: cs.my_spells_last_turn,
+            opp_spells_last_turn: cs.opp_spells_last_turn,
+            my_elementals_this_turn: cs.my_elementals_this_turn,
+            opp_elementals_this_turn: cs.opp_elementals_this_turn,
+            my_elementals_last_turn: cs.my_elementals_last_turn,
+            opp_elementals_last_turn: cs.opp_elementals_last_turn,
+            my_hero_power: my_of(&cs.hero_power_used),
+            opp_hero_power: opp_of(&cs.hero_power_used),
+            my_tribes: unique_minion_races(&cs.my_played, cards),
+            opp_tribes: unique_minion_races(&cs.opp_played, cards),
+            my_cthun_atk: my_of(&cs.cthun_atk_buff),
+            my_cthun_hp: my_of(&cs.cthun_hp_buff),
+            opp_cthun_atk: opp_of(&cs.cthun_atk_buff),
+            opp_cthun_hp: opp_of(&cs.cthun_hp_buff),
+            my_jade: my_of(&cs.jade_golem),
+            opp_jade: opp_of(&cs.jade_golem),
+            my_galakrond: my_of(&cs.invoke_count),
+            opp_galakrond: opp_of(&cs.invoke_count),
+            my_cthun_pieces: cthun_pieces_count(
+                my_of(&cs.cthun_eye),
+                my_of(&cs.cthun_body),
+                my_of(&cs.cthun_maw),
+                my_of(&cs.cthun_heart),
+            ),
+            opp_cthun_pieces: cthun_pieces_count(
+                opp_of(&cs.cthun_eye),
+                opp_of(&cs.cthun_body),
+                opp_of(&cs.cthun_maw),
+                opp_of(&cs.cthun_heart),
+            ),
+            my_pogo: r.count_played_against(&cs.my_played, T::PogoCounterCards),
+            opp_pogo: r.count_played_against(&cs.opp_played, T::PogoCounterCards),
+            my_watch_post: r.count_played_against(&cs.my_played, T::WatchPostCards),
+            opp_watch_post: r.count_played_against(&cs.opp_played, T::WatchPostCards),
+            my_libram: r.count_played_against(&cs.my_played, T::LibramCards),
+            opp_libram: r.count_played_against(&cs.opp_played, T::LibramCards),
+            my_relic: r.count_played_against(&cs.my_played, T::RelicCards),
+            opp_relic: r.count_played_against(&cs.opp_played, T::RelicCards),
+            my_abyssal_curse: self.abyssal_curse_in_hand(true),
+            opp_abyssal_curse: self.abyssal_curse_in_hand(false),
+            my_imbue: my_of(&cs.imbue),
+            opp_imbue: opp_of(&cs.imbue),
+            my_starship: my_of(&cs.starship_discount),
+            opp_starship: opp_of(&cs.starship_discount),
+            my_secrets: count_played_with_mechanic(&cs.my_played, "SECRET", cards),
+            opp_secrets: count_played_with_mechanic(&cs.opp_played, "SECRET", cards),
+            my_holy: count_played_spell_school(&cs.my_played, "HOLY", cards),
+            opp_holy: count_played_spell_school(&cs.opp_played, "HOLY", cards),
+            my_starship_pieces: self.starship_pieces(&|c| c == me),
+            opp_starship_pieces: self.starship_pieces(&|c| self.is_opp_controller(c, opp_pid)),
+            my_spells_played: count_played_with_type(&cs.my_played, "SPELL", cards),
+            opp_spells_played: count_played_with_type(&cs.opp_played, "SPELL", cards),
+            my_combo: count_played_with_mechanic(&cs.my_played, "COMBO", cards),
+            opp_combo: count_played_with_mechanic(&cs.opp_played, "COMBO", cards),
+            my_other_class: count_played_other_class(
+                &cs.my_played,
+                self.class_of_player(me).as_deref(),
+                cards,
+            ),
+            opp_other_class: count_played_other_class(
+                &cs.opp_played,
+                self.class_of_player(opp_pid).as_deref(),
+                cards,
+            ),
+            my_shuffled: cs.my_shuffled,
+            opp_shuffled: cs.opp_shuffled,
+            my_hero_attacks: cs.my_hero_attacks,
+            opp_hero_attacks: cs.opp_hero_attacks,
+            my_elemental_streak: elemental_streak_display(
+                cs.my_elemental_streak,
+                cs.my_elementals_this_turn,
+            ),
+            opp_elemental_streak: elemental_streak_display(
+                cs.opp_elemental_streak,
+                cs.opp_elementals_this_turn,
+            ),
+            my_locations_used: cs.my_locations_used,
+            opp_locations_used: cs.opp_locations_used,
+            my_damage_on_turn: cs.my_damage_on_turn,
+            opp_damage_on_turn: cs.opp_damage_on_turn,
+            my_dragons_summoned: cs.my_dragons_summoned,
+            opp_dragons_summoned: cs.opp_dragons_summoned,
+            my_pirates_summoned: cs.my_pirates_summoned,
+            opp_pirates_summoned: cs.opp_pirates_summoned,
+            my_treants: cs.my_treants,
+            opp_treants: cs.opp_treants,
+            my_treants_dead: r.count_died_against(&cs.my_grave, T::TreantTokenIds),
+            opp_treants_dead: r.count_died_against(&cs.opp_grave, T::TreantTokenIds),
+            my_earthen_golems: cs.my_earthen_golems,
+            opp_earthen_golems: cs.opp_earthen_golems,
+            my_volatile_skeletons: r.count_died_against(&cs.my_grave, T::VolatileSkeletonIds),
+            opp_volatile_skeletons: r.count_died_against(&cs.opp_grave, T::VolatileSkeletonIds),
+            my_elwynn_boars: r.count_died_against(&cs.my_grave, T::ElwynnBoarIds),
+            opp_elwynn_boars: r.count_died_against(&cs.opp_grave, T::ElwynnBoarIds),
+            my_chaotic_tendrils: r.count_played_against(&cs.my_played, T::ChaoticTendrilIds),
+            opp_chaotic_tendrils: r.count_played_against(&cs.opp_played, T::ChaoticTendrilIds),
+            my_not_in_deck: cs.my_not_in_deck_played,
+            opp_not_in_deck: cs.opp_not_in_deck_played,
+            my_overload_game: my_of(&cs.overload_this_game),
+            opp_overload_game: opp_of(&cs.overload_this_game),
+            my_spell_mana: cs.my_spell_mana,
+            opp_spell_mana: cs.opp_spell_mana,
+            my_libram_reduction: r.libram_reduction_total(&cs.my_played, &cs.my_grave),
+            opp_libram_reduction: r.libram_reduction_total(&cs.opp_played, &cs.opp_grave),
+            my_discovers: cs.my_discovers,
+            my_dragons_in_hand: count_hand_with_race(&cs.my_hand, "DRAGON", cards),
+            ceaseless: ceaseless_events(
+                sum_counts(&cs.my_played),
+                sum_counts(&cs.opp_played),
+                cs.my_cards_drawn,
+                cs.opp_cards_drawn,
+                cs.my_minions_died,
+                cs.opp_minions_died,
+            ),
+            ..CountersVM::default()
+        }
+    }
+
+    /// TS `starshipPieces`。
+    fn starship_pieces(&self, is_side: &dyn Fn(i64) -> bool) -> i64 {
+        self.cs
+            .minions_in_play
+            .values()
+            .filter(|m| is_side(m.controller))
+            .filter(|m| {
+                super::constructed::card_has_mechanic(
+                    self.cards.get_by_alias(&m.card_id),
+                    "STARSHIP",
+                )
+            })
+            .count() as i64
+    }
+
+    /// TS `abyssalCurseInHand`。
+    fn abyssal_curse_in_hand(&self, mine: bool) -> Option<i64> {
+        let mut total = 0;
+        let mut any = false;
+        let mut missing = false;
+        let mut add = |eid: i64, card_id: Option<&str>| {
+            let Some(card_id) = card_id.filter(|c| !c.is_empty()) else {
+                return;
+            };
+            if !self
+                .rules
+                .ids_touch_counter(&[card_id], T::AbyssalCurseTokens)
+            {
+                return;
+            }
+            any = true;
+            match self.cs.script_data_num1.get(&eid) {
+                Some(n) => total += n,
+                None => missing = true,
+            }
+        };
+        if mine {
+            for (eid, card_id) in &self.cs.my_hand {
+                add(*eid, Some(card_id));
+            }
+        } else {
+            for (eid, h) in &self.cs.opp_hand {
+                add(*eid, h.card_id.as_deref());
+            }
+        }
+        if !any {
+            return Some(0);
+        }
+        if missing {
+            return None;
+        }
+        Some(total)
+    }
+
+    /// 我方卡组卡对象列表（TS `myDeckCards`）。
+    fn my_deck_cards(&self) -> Vec<SynergyCard> {
+        let mut out: Vec<SynergyCard> = Vec::new();
+        for e in self.deck.values() {
+            if let Some(c) = self.cards.get_by_dbf(e.dbf_id) {
+                out.push(SynergyCard::from(c));
+            }
+        }
+        for card_map in self.sideboards.values() {
+            for dbf in card_map.keys() {
+                if let Some(c) = self.cards.get_by_dbf(*dbf) {
+                    out.push(SynergyCard::from(c));
+                }
+            }
+        }
+        out
+    }
+
+    /// 对手已知卡（TS `oppKnownCards`）：已打出（卡库缺卡时仍保留 id）+ 导入牌表。
+    fn opp_known_cards(&self) -> Vec<SynergyCard> {
+        let mut out: Vec<SynergyCard> = Vec::new();
+        for id in self.cs.opp_played.keys() {
+            match self.cards.get_by_alias(id) {
+                Some(c) => out.push(SynergyCard::from(c)),
+                None => out.push(SynergyCard {
+                    id: id.clone(),
+                    ..SynergyCard::default()
+                }),
+            }
+        }
+        if self.cs.opp_deck_imported {
+            for e in self.cs.opp_entries.values() {
+                if let Some(c) = self.cards.get_by_dbf(e.dbf_id) {
+                    out.push(SynergyCard::from(c));
+                }
+            }
+        }
+        out
+    }
+
+    /// 把两侧协同标志写进 VM，返回 `(我方 ceaseless, 对手 ceaseless)`。
+    ///
+    /// TS 里 `mySynergyMemo` / `oppSynergyMemo` 按「卡组版本签名 + 首卡对象引用」
+    /// 记忆化（C-05）。Rust 侧 `counters_vm` 取 `&self`，且 86 个布尔的计算是
+    /// O(卡组大小)×43 张表的**查表**而非扫描（[`super::rules_api::RulesProvider`]
+    /// 内部自带索引），不再需要这层缓存；语义完全一致。
+    fn apply_synergies(&self, vm: &mut CountersVM) -> (bool, bool) {
+        let r = &*self.rules;
+        let my_cards = self.my_deck_cards();
+        let opp_cards = self.opp_known_cards();
+        let ids =
+            |cards: &[SynergyCard]| -> Vec<String> { cards.iter().map(|c| c.id.clone()).collect() };
+        let my_ids = ids(&my_cards);
+        let opp_ids = ids(&opp_cards);
+        let touches = |ids: &[String], table: T| -> Option<bool> {
+            let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+            r.ids_touch_counter(&refs, table).then_some(true)
+        };
+        let mech = |cards: &[SynergyCard], m: &str| -> Option<bool> {
+            cards.iter().any(|c| c.has_mechanic(m)).then_some(true)
+        };
+        let race = |cards: &[SynergyCard], x: &str| -> Option<bool> {
+            cards.iter().any(|c| c.has_race(x)).then_some(true)
+        };
+        let school = |cards: &[SynergyCard], s: &str| -> Option<bool> {
+            cards
+                .iter()
+                .any(|c| c.is_spell_of_school(s))
+                .then_some(true)
+        };
+        let or = |a: Option<bool>, b: Option<bool>| -> Option<bool> {
+            (a == Some(true) || b == Some(true)).then_some(true)
+        };
+
+        vm.my_overload_synergy = mech(&my_cards, "OVERLOAD");
+        vm.my_elementals_synergy = race(&my_cards, "ELEMENTAL");
+        vm.my_dragons_synergy = touches(&my_ids, T::DragonCounterCards);
+        vm.my_excavate_synergy = touches(&my_ids, T::ExcavateCounterCards);
+        vm.my_corpses_synergy = touches(&my_ids, T::CorpseCounterCards);
+        vm.my_schools_synergy = touches(&my_ids, T::SchoolCounterCards);
+        vm.my_cthun_synergy = touches(&my_ids, T::CthunCounterCards);
+        vm.my_jade_synergy = or(
+            touches(&my_ids, T::JadeCounterCards),
+            mech(&my_cards, "JADE_GOLEM"),
+        );
+        vm.my_galakrond_synergy = or(
+            touches(&my_ids, T::GalakrondCounterCards),
+            mech(&my_cards, "INVOKE"),
+        );
+        vm.my_cthun_shattered_synergy = touches(&my_ids, T::CthunShatteredCounterCards);
+        vm.my_pogo_synergy = touches(&my_ids, T::PogoCounterCards);
+        vm.my_watch_post_synergy = touches(&my_ids, T::WatchPostCounterCards);
+        vm.my_libram_synergy = or(
+            touches(&my_ids, T::LibramCounterCards),
+            mech(&my_cards, "LIBRAM"),
+        );
+        vm.my_relic_synergy = touches(&my_ids, T::RelicCounterCards);
+        vm.my_abyssal_synergy = touches(&my_ids, T::AbyssalCounterCards);
+        vm.my_imbue_synergy = mech(&my_cards, "IMBUE");
+        vm.my_starship_synergy = mech(&my_cards, "STARSHIP");
+        vm.my_secrets_synergy = mech(&my_cards, "SECRET");
+        vm.my_holy_synergy = school(&my_cards, "HOLY");
+        vm.my_spells_played_synergy = touches(&my_ids, T::SpellsPlayedCounterCards);
+        vm.my_combo_synergy = touches(&my_ids, T::ComboCounterCards);
+        vm.my_other_class_synergy = touches(&my_ids, T::OtherClassCounterCards);
+        vm.my_shuffled_synergy = touches(&my_ids, T::ShuffledCounterCards);
+        vm.my_hero_attacks_synergy = touches(&my_ids, T::HeroAttackCounterCards);
+        vm.my_elemental_streak_synergy = touches(&my_ids, T::ElementalStreakCounterCards);
+        vm.my_locations_used_synergy = touches(&my_ids, T::LocationsUsedCounterCards);
+        vm.my_damage_on_turn_synergy = touches(&my_ids, T::DamageOnTurnCounterCards);
+        vm.my_dragons_summoned_synergy = touches(&my_ids, T::DragonsSummonedCounterCards);
+        vm.my_pirates_summoned_synergy = touches(&my_ids, T::PiratesSummonedCounterCards);
+        vm.my_treants_synergy = touches(&my_ids, T::TreantCounterCards);
+        vm.my_treants_dead_synergy = touches(&my_ids, T::TreantDeadCounterCards);
+        vm.my_earthen_golems_synergy = touches(&my_ids, T::EarthenGolemCounterCards);
+        vm.my_volatile_skeletons_synergy = touches(&my_ids, T::VolatileSkeletonCounterCards);
+        vm.my_elwynn_boars_synergy = touches(&my_ids, T::ElwynnBoarIds);
+        vm.my_chaotic_tendrils_synergy = touches(&my_ids, T::ChaoticTendrilCounterCards);
+        vm.my_not_in_deck_synergy = touches(&my_ids, T::NotInDeckCounterCards);
+        vm.my_overload_game_synergy = touches(&my_ids, T::OverloadGameCounterCards);
+        vm.my_spell_mana_synergy = touches(&my_ids, T::SpellManaCounterCards);
+        vm.my_libram_reduction_synergy = touches(&my_ids, T::LibramReductionCounterCards);
+        vm.my_discovers_synergy = touches(&my_ids, T::DiscoverCounterCards);
+        vm.my_dragons_in_hand_synergy = touches(&my_ids, T::DragonsInHandCounterCards);
+        let my_ceaseless = touches(&my_ids, T::CeaselessCounterCards) == Some(true);
+
+        vm.opp_overload_synergy = mech(&opp_cards, "OVERLOAD");
+        vm.opp_elementals_synergy = race(&opp_cards, "ELEMENTAL");
+        vm.opp_dragons_synergy = touches(&opp_ids, T::DragonCounterCards);
+        vm.opp_excavate_synergy = touches(&opp_ids, T::ExcavateCounterCards);
+        vm.opp_corpses_synergy = touches(&opp_ids, T::CorpseCounterCards);
+        vm.opp_schools_synergy = touches(&opp_ids, T::SchoolCounterCards);
+        vm.opp_cthun_synergy = touches(&opp_ids, T::CthunCounterCards);
+        vm.opp_jade_synergy = or(
+            touches(&opp_ids, T::JadeCounterCards),
+            mech(&opp_cards, "JADE_GOLEM"),
+        );
+        vm.opp_galakrond_synergy = or(
+            touches(&opp_ids, T::GalakrondCounterCards),
+            mech(&opp_cards, "INVOKE"),
+        );
+        vm.opp_cthun_shattered_synergy = touches(&opp_ids, T::CthunShatteredCounterCards);
+        vm.opp_pogo_synergy = touches(&opp_ids, T::PogoCounterCards);
+        vm.opp_watch_post_synergy = touches(&opp_ids, T::WatchPostCounterCards);
+        vm.opp_libram_synergy = or(
+            touches(&opp_ids, T::LibramCounterCards),
+            mech(&opp_cards, "LIBRAM"),
+        );
+        vm.opp_relic_synergy = touches(&opp_ids, T::RelicCounterCards);
+        vm.opp_abyssal_synergy = touches(&opp_ids, T::AbyssalCounterCards);
+        vm.opp_imbue_synergy = mech(&opp_cards, "IMBUE");
+        vm.opp_starship_synergy = mech(&opp_cards, "STARSHIP");
+        vm.opp_secrets_synergy = mech(&opp_cards, "SECRET");
+        vm.opp_holy_synergy = school(&opp_cards, "HOLY");
+        vm.opp_spells_played_synergy = touches(&opp_ids, T::SpellsPlayedCounterCards);
+        vm.opp_combo_synergy = touches(&opp_ids, T::ComboCounterCards);
+        vm.opp_other_class_synergy = touches(&opp_ids, T::OtherClassCounterCards);
+        vm.opp_shuffled_synergy = touches(&opp_ids, T::ShuffledCounterCards);
+        vm.opp_hero_attacks_synergy = touches(&opp_ids, T::HeroAttackCounterCards);
+        vm.opp_elemental_streak_synergy = touches(&opp_ids, T::ElementalStreakCounterCards);
+        vm.opp_locations_used_synergy = touches(&opp_ids, T::LocationsUsedCounterCards);
+        vm.opp_damage_on_turn_synergy = touches(&opp_ids, T::DamageOnTurnCounterCards);
+        vm.opp_dragons_summoned_synergy = touches(&opp_ids, T::DragonsSummonedCounterCards);
+        vm.opp_pirates_summoned_synergy = touches(&opp_ids, T::PiratesSummonedCounterCards);
+        vm.opp_treants_synergy = touches(&opp_ids, T::TreantCounterCards);
+        vm.opp_treants_dead_synergy = touches(&opp_ids, T::TreantDeadCounterCards);
+        vm.opp_earthen_golems_synergy = touches(&opp_ids, T::EarthenGolemCounterCards);
+        vm.opp_volatile_skeletons_synergy = touches(&opp_ids, T::VolatileSkeletonCounterCards);
+        vm.opp_elwynn_boars_synergy = touches(&opp_ids, T::ElwynnBoarIds);
+        vm.opp_chaotic_tendrils_synergy = touches(&opp_ids, T::ChaoticTendrilCounterCards);
+        vm.opp_not_in_deck_synergy = touches(&opp_ids, T::NotInDeckCounterCards);
+        vm.opp_overload_game_synergy = touches(&opp_ids, T::OverloadGameCounterCards);
+        vm.opp_spell_mana_synergy = touches(&opp_ids, T::SpellManaCounterCards);
+        vm.opp_libram_reduction_synergy = touches(&opp_ids, T::LibramReductionCounterCards);
+        let opp_ceaseless = touches(&opp_ids, T::CeaselessCounterCards) == Some(true);
+
+        (my_ceaseless, opp_ceaseless)
+    }
+}
+
+/// 局外且全部计数为空（TS `allZero`）。
+///
+/// TS 遍历的是 `counterValues()` 的返回对象（**不含**协同布尔）；这里同样只看数值 /
+/// 列表字段：`counter_values` 产出的 `CountersVM` 里协同位全是 `None`，
+/// 而 `None` 在 TS 里对应 `undefined`，`allZero` 本就 `continue` 跳过。
+fn counters_all_zero(vm: &CountersVM) -> bool {
+    let json = serde_json::to_value(vm).unwrap_or(serde_json::Value::Null);
+    let serde_json::Value::Object(map) = json else {
+        return false;
+    };
+    for (_, v) in map {
+        match v {
+            serde_json::Value::Null => {}
+            serde_json::Value::Array(a) => {
+                if !a.is_empty() {
+                    return false;
+                }
+            }
+            serde_json::Value::Number(n) => {
+                if n.as_f64().is_some_and(|x| x != 0.0) {
+                    return false;
+                }
+            }
+            serde_json::Value::Bool(_) => return false,
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ceaseless_events, cthun_pieces_count, elemental_streak_display, roll_turn_counters,
+        sum_counts,
+    };
+    use crate::tracker::session::ConstructedSession;
+    use crate::tracker::Side;
+    use indexmap::IndexMap;
+
+    #[test]
+    fn pure_counter_helpers() {
+        assert_eq!(cthun_pieces_count(0, 1, 0, 3), 2);
+        assert_eq!(elemental_streak_display(2, 0), 2);
+        assert_eq!(elemental_streak_display(2, 1), 3);
+        assert_eq!(elemental_streak_display(-5, 0), 0);
+        assert_eq!(ceaseless_events(1, 2, 3, 4, 5, 6), 21);
+        let mut m = IndexMap::new();
+        m.insert("a".to_string(), 2);
+        m.insert("b".to_string(), 3);
+        assert_eq!(sum_counts(&m), 5);
+    }
+
+    #[test]
+    fn roll_archives_this_turn_into_last_turn() {
+        let mut cs = ConstructedSession {
+            my_spells_this_turn: 3,
+            my_elementals_this_turn: 1,
+            my_elemental_streak: 2,
+            my_cards_played_this_turn: 4,
+            ..ConstructedSession::default()
+        };
+        roll_turn_counters(&mut cs, Side::Me);
+        assert_eq!(cs.my_spells_last_turn, 3);
+        assert_eq!(cs.my_elementals_last_turn, 1);
+        assert_eq!(cs.my_elemental_streak, 3, "本回合打过元素 → 连击 +1");
+        assert_eq!(cs.my_spells_this_turn, 0);
+        assert_eq!(cs.my_cards_played_this_turn, 0);
+        // 没打元素的回合归零
+        roll_turn_counters(&mut cs, Side::Me);
+        assert_eq!(cs.my_elemental_streak, 0);
+    }
+}

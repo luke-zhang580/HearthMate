@@ -1,0 +1,593 @@
+//! Tracker ↔ 规则表（W1-rules）的唯一接缝。
+//!
+//! # 方法表：每一项都对应 `src/main/hs/*` 的一个导出，逐处列出 TS 调用点
+//!
+//! | `RulesProvider` 方法 | TS 导出（文件:行） | tracker 侧调用点 |
+//! | --- | --- | --- |
+//! | [`RulesProvider::oracle_base_id`] | `hs/oracles.ts:59 oracleBaseId` | `trackerCs.ts:1997`、`trackerPools.ts:515,519`、`trackerRelated.ts:319` |
+//! | [`RulesProvider::oracle_of`] | `hs/oracles.ts:63 oracleOf` | `trackerCs.ts:1968,2000`、`trackerPools.ts:223` |
+//! | [`RulesProvider::held_oracle_cap`] | `hs/oracles.ts:68 heldOracleCap` | `trackerCs.ts:1992` |
+//! | [`RulesProvider::secrets_eliminated_by`] | `hs/secrets.ts:315 secretsEliminatedBy` | `trackerCs.ts:1584` |
+//! | [`RulesProvider::normalize_secret_id`] | `hs/secrets.ts:293 normalizeSecretId` | `trackerSecrets.ts:47,78` |
+//! | [`RulesProvider::secret_ids_from_related_cards`] | `hs/secrets.ts:329 secretIdsFromRelatedCards` | `trackerSecrets.ts:66` |
+//! | [`RulesProvider::secret_source_eliminations`] | `hs/secrets.ts:352 secretSourceEliminations` | `trackerSecrets.ts:67` |
+//! | [`RulesProvider::secret_trigger_info`] | `hs/secrets.ts:278 secretTriggerInfo` | `trackerSecrets.ts:81` |
+//! | [`RulesProvider::player_counter_tag`] | `hs/specialCounters.ts:328 PLAYER_COUNTER_TAGS` | `trackerCs.ts:578` |
+//! | [`RulesProvider::counter_table_contains`] | 43 张 `counterTable(...)` 表 | 见下方 [`CounterTable`]；`trackerCs.ts:1780,1784` 直接 `.has()`，`trackerCounters.ts` 经下面三个默认方法 |
+//! | [`RulesProvider::ids_touch_counter`]（默认实现） | `hs/specialCounters.ts:200 idsTouchCounter` | `trackerCounters.ts:462,533,593` |
+//! | [`RulesProvider::count_played_against`]（默认实现） | `hs/specialCounters.ts:208 countPlayedAgainst` | `trackerCounters.ts:355,356,359–364,409,410` |
+//! | [`RulesProvider::count_died_against`]（默认实现） | `hs/specialCounters.ts:561 countDiedAgainst` | `trackerCounters.ts:401,402,405–408` |
+//! | [`RulesProvider::libram_reduction_on_play`] / [`RulesProvider::libram_reduction_on_death`] | `hs/specialCounters.ts` 的 `LIBRAM_REDUCTION_ON_PLAY/_ON_DEATH` | 经默认方法 [`RulesProvider::libram_reduction_total`]（`hs/specialCounters.ts:589`）→ `trackerCounters.ts:417,418` |
+//! | [`RulesProvider::pool_kind_of`] | `hs/poolRules.ts:58 poolKindOf` | `trackerPools.ts:205` |
+//!
+//! ## 本波**未**进 trait 的规则层接口（波次 2 接）
+//!
+//! `hs/poolRules.drawPoolOf` / `cardMatchesDrawPool`、`hs/outFinder.genPoolOf` /
+//! `genPoolNeedsKlass` / `cardMatchesGenPool` / `cardMatchesGenPoolShape`、
+//! `hs/deckAffect.deckAffectOf` / `cardMatchesDeckAffect`、以及
+//! `CardsDb.collectiblePool(filter, …)`。
+//!
+//! 理由：它们的参数是 `GenPoolFilter`（34 个字段，含递归 `any` / `branches`）、
+//! `DrawPoolFilter`、`DeckAffectRule` —— 这三个形状属规则层，在这里替 W1-rules
+//! 定死等于替它做设计。它们**只**被 `dynamicRelated` 的 drawpool / genpool / affected
+//! 三支消费，而 `dynamicRelated` 不在 `vm.json` 的比对面里（金标只比
+//! `game/deck/opp/secrets/grave/board/counters/effects/discover/bg/bgPool`），
+//! 本波因此在 [`super::pools`] 里把这三支留空并登记为已知差异。
+//!
+//! ## 不属于 `RulesProvider` 的三类
+//!
+//! - **纯函数，不读规则 JSON**：`cthunPiecesCount` / `titanAbilitiesUsed` /
+//!   `elementalStreakDisplay` / `ceaselessEvents` / `sumCounts` / `cardHasMechanic` /
+//!   `cardIsElemental` —— 直接在 [`super::counters`] 里实现。
+//! - **吃 `CardsDb` 闭包的计数**：`countPlayedWithMechanic` / `countPlayedSpellSchool` /
+//!   `countPlayedWithType` / `countPlayedOtherClass` / `countHandWithRace` /
+//!   `uniqueMinionRaces` —— 逻辑里没有规则表，只有卡库查询，实现在 [`super::counters`]。
+//! - **改调用方状态的手牌附魔四件**：`applyHandAttach` / `adoptHandBuffs` /
+//!   `detachEnchant` / `clearHandBuffs`（`hs/handPools.ts`）—— 它们是
+//!   `ConstructedSession` 上的状态迁移，实现在 [`super::constructed`]。
+//!   `handBuffVMs` 同理（只要一个 `nameOf`），实现在 [`super::opp`]。
+
+use indexmap::IndexMap;
+
+use crate::cards_db::CardData;
+use crate::types::OracleKind;
+
+use super::model::GraveEntry;
+
+/// 我方动作类型（TS `hs/secrets.ts:16 SecretTrigger`）。变体顺序同 TS 联合。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SecretTrigger {
+    /// 我方打出随从
+    MinionPlayed,
+    /// 我方使用法术
+    SpellPlayed,
+    /// 我方攻击对方英雄（任意单位）
+    AttackHero,
+    /// 我方随从攻击对方英雄
+    AttackHeroByMinion,
+    /// 我方攻击对方随从
+    AttackMinion,
+    /// 我方随从发起攻击（任意目标）
+    AttackByMinion,
+    /// 我方发起任意攻击
+    AttackAny,
+    /// 对方随从死亡
+    OppMinionDied,
+    /// 我方回合结束
+    EndMyTurn,
+    /// 我方从牌库抽牌
+    CardDrawn,
+    /// 我方打出任意牌
+    CardPlayed,
+    /// 我方随从单次造成伤害
+    MinionDealtDamage,
+}
+
+impl SecretTrigger {
+    /// TS 侧的字面量（规则 JSON 里的键）。
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MinionPlayed => "MINION_PLAYED",
+            Self::SpellPlayed => "SPELL_PLAYED",
+            Self::AttackHero => "ATTACK_HERO",
+            Self::AttackHeroByMinion => "ATTACK_HERO_BY_MINION",
+            Self::AttackMinion => "ATTACK_MINION",
+            Self::AttackByMinion => "ATTACK_BY_MINION",
+            Self::AttackAny => "ATTACK_ANY",
+            Self::OppMinionDied => "OPP_MINION_DIED",
+            Self::EndMyTurn => "END_MY_TURN",
+            Self::CardDrawn => "CARD_DRAWN",
+            Self::CardPlayed => "CARD_PLAYED",
+            Self::MinionDealtDamage => "MINION_DEALT_DAMAGE",
+        }
+    }
+}
+
+/// 奥秘条件上下文（TS `hs/secrets.ts:89 SecretTriggerCtx`）。
+///
+/// **全字段 `Option` 是语义而非风格**：缺字段 = 「无法确认」⇒ 不排除。
+/// `CsOps.secretCtx()` 只填其中 8 个，另外 5 个由事件路径按需覆盖（TS 的
+/// `Partial<SecretTriggerCtx>` 叠加）。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SecretTriggerCtx {
+    /// 奥秘所有者（对手）场上随从数
+    pub owner_minions_in_play: Option<i64>,
+    /// 奥秘所有者场上占格数（随从 + 地标 + 未知类型实体）
+    pub owner_board_occupancy: Option<i64>,
+    /// 触发动作方（我方）场上随从数
+    pub actor_minions_in_play: Option<i64>,
+    /// 奥秘所有者手牌数
+    pub owner_hand_size: Option<i64>,
+    /// 动作方本回合已打出的牌数
+    pub actor_cards_played_this_turn: Option<i64>,
+    /// 动作方本回合已从牌库抽牌数（含本张）
+    pub actor_cards_drawn_this_turn: Option<i64>,
+    /// 刚打出的牌是否本回合才入手
+    pub played_entered_hand_this_turn: Option<bool>,
+    /// 攻击事件：目标当前带圣盾
+    pub target_has_divine_shield: Option<bool>,
+    /// 攻击事件：攻击者是英雄
+    pub attacker_is_hero: Option<bool>,
+    /// `OPP_MINION_DIED`：死亡随从带亡语
+    pub died_has_deathrattle: Option<bool>,
+    /// 当前是动作方回合
+    pub is_actor_turn: Option<bool>,
+    /// 奥秘所有者场上有卡库未确认类型的实体
+    pub owner_has_unknown_in_play: Option<bool>,
+    /// `MINION_DEALT_DAMAGE`：我方随从本次单笔造成的伤害量
+    pub minion_damage_dealt: Option<i64>,
+}
+
+impl SecretTriggerCtx {
+    /// TS 的 `{ ...secretCtx(), ...extra }`：`extra` 里**存在**的字段覆盖基底。
+    ///
+    /// TS 侧 `extra` 的构造点一律用 `...(x !== undefined ? { x } : {})`，
+    /// 所以「`extra` 里是 `undefined`」与「`extra` 里没这个键」同义 —— Rust 用
+    /// `Option::or` 表达即可（`extra` 为 `Some` 则覆盖）。
+    #[must_use]
+    pub fn overlay(self, extra: &SecretTriggerCtx) -> Self {
+        Self {
+            owner_minions_in_play: extra.owner_minions_in_play.or(self.owner_minions_in_play),
+            owner_board_occupancy: extra.owner_board_occupancy.or(self.owner_board_occupancy),
+            actor_minions_in_play: extra.actor_minions_in_play.or(self.actor_minions_in_play),
+            owner_hand_size: extra.owner_hand_size.or(self.owner_hand_size),
+            actor_cards_played_this_turn: extra
+                .actor_cards_played_this_turn
+                .or(self.actor_cards_played_this_turn),
+            actor_cards_drawn_this_turn: extra
+                .actor_cards_drawn_this_turn
+                .or(self.actor_cards_drawn_this_turn),
+            played_entered_hand_this_turn: extra
+                .played_entered_hand_this_turn
+                .or(self.played_entered_hand_this_turn),
+            target_has_divine_shield: extra
+                .target_has_divine_shield
+                .or(self.target_has_divine_shield),
+            attacker_is_hero: extra.attacker_is_hero.or(self.attacker_is_hero),
+            died_has_deathrattle: extra.died_has_deathrattle.or(self.died_has_deathrattle),
+            is_actor_turn: extra.is_actor_turn.or(self.is_actor_turn),
+            owner_has_unknown_in_play: extra
+                .owner_has_unknown_in_play
+                .or(self.owner_has_unknown_in_play),
+            minion_damage_dealt: extra.minion_damage_dealt.or(self.minion_damage_dealt),
+        }
+    }
+}
+
+/// 奥秘候选的触发信息（TS `hs/secrets.ts:268 SecretTriggerInfo`）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SecretTriggerInfo {
+    /// 会被哪些我方动作检验（空 = 不在表内）
+    pub triggers: Vec<SecretTrigger>,
+    /// 不在触发表 / 明确永不自动排除：只能手动排除
+    pub manual_only: bool,
+    /// 动作发生也未必触发，排除更保守
+    pub conditional: bool,
+}
+
+/// 墓地机制池种类（TS `hs/poolRules.ts:19 PoolKind`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolKind {
+    Resurrect,
+    Deathrattle,
+    Murloc,
+    Mech,
+    Taunt,
+}
+
+/// 玩家实体上的计数器标签种类（TS `hs/specialCounters.ts:286 PlayerCounterTagKind`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerCounterTagKind {
+    Corpses,
+    CorpsesSpent,
+    Excavate,
+    MaxResources,
+    OverloadOwed,
+    OverloadLocked,
+    OverloadGame,
+    HeroPower,
+    Jade,
+    Invoke,
+    CthunAtk,
+    CthunHp,
+    CthunEye,
+    CthunBody,
+    CthunMaw,
+    CthunHeart,
+    Imbue,
+    Starship,
+}
+
+/// `hs/specialCounters.ts` 里 43 张 `counterTable(...)` 表 + 两张 token 表的名字。
+///
+/// 变体名即 TS 的常量名（`counterTable('X')` 的 `X`），规则层按同名键查
+/// `data/rules/specialCounters.json`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CounterTable {
+    DragonCounterCards,
+    ExcavateCounterCards,
+    CorpseCounterCards,
+    SchoolCounterCards,
+    CthunCounterCards,
+    CthunShatteredCounterCards,
+    JadeCounterCards,
+    GalakrondCounterCards,
+    PogoCounterCards,
+    WatchPostCards,
+    WatchPostCounterCards,
+    LibramCards,
+    LibramCounterCards,
+    RelicCards,
+    RelicCounterCards,
+    AbyssalCounterCards,
+    AbyssalCurseTokens,
+    SpellsPlayedCounterCards,
+    ComboCounterCards,
+    OtherClassCounterCards,
+    ShuffledCounterCards,
+    DiscoverCounterCards,
+    HeroAttackCounterCards,
+    ElementalStreakCounterCards,
+    LocationsUsedCounterCards,
+    DamageOnTurnCounterCards,
+    DragonsSummonedCounterCards,
+    PiratesSummonedCounterCards,
+    TreantTokenIds,
+    TreantCounterCards,
+    TreantDeadCounterCards,
+    EarthenGolemIds,
+    EarthenGolemCounterCards,
+    VolatileSkeletonIds,
+    VolatileSkeletonCounterCards,
+    ElwynnBoarIds,
+    ChaoticTendrilIds,
+    ChaoticTendrilCounterCards,
+    CeaselessCounterCards,
+    DragonsInHandCounterCards,
+    NotInDeckCounterCards,
+    OverloadGameCounterCards,
+    SpellManaCounterCards,
+    LibramReductionCounterCards,
+}
+
+/// 规则表查询面。由 W1-rules 实现；本包只声明形状并提供 [`NoRules`] 空实现。
+pub trait RulesProvider: Send + Sync {
+    /* ───────────── hs/oracles ───────────── */
+
+    /// TS `oracleBaseId`：剥集合前缀后的 oracle 基础 id。
+    fn oracle_base_id(&self, card_id: &str) -> String;
+
+    /// TS `oracleOf`：该卡属于哪种 oracle。
+    fn oracle_of(&self, card_id: &str) -> Option<OracleKind>;
+
+    /// TS `heldOracleCap`：持有期法术记录上限。
+    ///
+    /// TS 返回 `Number.POSITIVE_INFINITY` 表示不封顶 —— Rust 用 `None` 表达，
+    /// 调用点（`trackerCs.ts:1992` 的 `spells.length >= cap`）据此改写成
+    /// 「`cap` 存在且已满才跳过」。
+    fn held_oracle_cap(&self, card_id: &str) -> Option<usize>;
+
+    /* ───────────── hs/secrets ───────────── */
+
+    /// TS `secretsEliminatedBy`：该动作在此上下文下可排除的奥秘 id（已归一）。
+    fn secrets_eliminated_by(&self, trigger: SecretTrigger, ctx: &SecretTriggerCtx) -> Vec<String>;
+
+    /// TS `normalizeSecretId`：剥前缀 + 别名归一。
+    fn normalize_secret_id(&self, card_id: &str) -> String;
+
+    /// TS `secretIdsFromRelatedCards`：创建者衍生组能生成的奥秘白名单。
+    ///
+    /// 三态：`None` = 衍生组混杂/为空、不下结论；`Some(vec)` = 明确白名单。
+    fn secret_ids_from_related_cards(&self, related: &[CardData]) -> Option<Vec<String>>;
+
+    /// TS `secretSourceEliminations`：白名单之外的候选一律排除（全排除时 fail-close 返回空）。
+    fn secret_source_eliminations(
+        &self,
+        pool_ids: &[String],
+        allowed: Option<&[String]>,
+    ) -> Vec<String>;
+
+    /// TS `secretTriggerInfo`。
+    fn secret_trigger_info(&self, normalized_card_id: &str) -> SecretTriggerInfo;
+
+    /* ───────────── hs/specialCounters ───────────── */
+
+    /// TS `PLAYER_COUNTER_TAGS[tag]`。
+    fn player_counter_tag(&self, tag: &str) -> Option<PlayerCounterTagKind>;
+
+    /// 某张表是否含该 id。**调用方传的是原始 cardId**，归一（`stripSetPrefix`）
+    /// 由实现方负责 —— TS 的 `table.has(stripSetPrefix(id))` 就在各 helper 里。
+    fn counter_table_contains(&self, table: CounterTable, card_id: &str) -> bool;
+
+    /// TS `LIBRAM_REDUCTION_ON_PLAY[stripSetPrefix(id)]`。
+    fn libram_reduction_on_play(&self, card_id: &str) -> Option<i64>;
+
+    /// TS `LIBRAM_REDUCTION_ON_DEATH[stripSetPrefix(id)]`。
+    fn libram_reduction_on_death(&self, card_id: &str) -> Option<i64>;
+
+    /* ───────────── hs/poolRules ───────────── */
+
+    /// TS `poolKindOf(cardId, name?, type?)`。
+    fn pool_kind_of(
+        &self,
+        card_id: &str,
+        name: Option<&str>,
+        card_type: Option<&str>,
+    ) -> Option<PoolKind>;
+
+    /* ───────────── 由上面几项推出的默认实现（与 TS 逐行等价） ───────────── */
+
+    /// TS `idsTouchCounter(ids, table)`。
+    fn ids_touch_counter(&self, ids: &[&str], table: CounterTable) -> bool {
+        ids.iter().any(|id| self.counter_table_contains(table, id))
+    }
+
+    /// TS `countPlayedAgainst(playedMap, table)`（调用点一律传 `Map<string, number>`）。
+    fn count_played_against(&self, played: &IndexMap<String, i64>, table: CounterTable) -> i64 {
+        played
+            .iter()
+            .filter(|(id, _)| self.counter_table_contains(table, id))
+            .map(|(_, n)| *n)
+            .sum()
+    }
+
+    /// TS `countDiedAgainst(grave, table)`。
+    fn count_died_against(&self, grave: &IndexMap<String, GraveEntry>, table: CounterTable) -> i64 {
+        grave
+            .values()
+            .filter(|g| g.kind == crate::types::GraveKind::Died)
+            .filter(|g| self.counter_table_contains(table, &g.card_id))
+            .map(|g| g.count)
+            .sum()
+    }
+
+    /// TS `libramReductionTotal(played, grave)`。
+    fn libram_reduction_total(
+        &self,
+        played: &IndexMap<String, i64>,
+        grave: &IndexMap<String, GraveEntry>,
+    ) -> i64 {
+        let mut total = 0;
+        for (id, count) in played {
+            if let Some(per) = self.libram_reduction_on_play(id) {
+                total += per * count;
+            }
+        }
+        for g in grave.values() {
+            if g.kind != crate::types::GraveKind::Died {
+                continue;
+            }
+            if let Some(per) = self.libram_reduction_on_death(&g.card_id) {
+                total += per * g.count;
+            }
+        }
+        total
+    }
+}
+
+/// 空规则表：一切都「不知道」。
+///
+/// 语义与 TS 侧「规则 JSON 缺失 → 空表降级」一致（`hs/ruleData.ts:7-8`
+/// 的「半张表比没有表更糟」口径）：不排除任何奥秘、不点亮任何协同、不识别任何 oracle。
+/// 金标对拍据此把受影响字段放进掩码，见 `crates/hm-golden/tests/tracker_vm.rs` 文件头。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoRules;
+
+impl RulesProvider for NoRules {
+    fn oracle_base_id(&self, card_id: &str) -> String {
+        // TS 的 oracleBaseId 在无规则表时仍会剥集合前缀；保持这一层，
+        // 让 `fizzleSnapshot` 的 'ETC_113' 判定在空表下也只是「判不中」而非乱判。
+        crate::card_id::strip_set_prefix(card_id).to_string()
+    }
+    fn oracle_of(&self, _card_id: &str) -> Option<OracleKind> {
+        None
+    }
+    fn held_oracle_cap(&self, _card_id: &str) -> Option<usize> {
+        None
+    }
+    fn secrets_eliminated_by(
+        &self,
+        _trigger: SecretTrigger,
+        _ctx: &SecretTriggerCtx,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+    fn normalize_secret_id(&self, card_id: &str) -> String {
+        crate::card_id::strip_set_prefix(card_id).to_string()
+    }
+    fn secret_ids_from_related_cards(&self, _related: &[CardData]) -> Option<Vec<String>> {
+        None
+    }
+    fn secret_source_eliminations(
+        &self,
+        _pool_ids: &[String],
+        _allowed: Option<&[String]>,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+    fn secret_trigger_info(&self, _normalized_card_id: &str) -> SecretTriggerInfo {
+        SecretTriggerInfo::default()
+    }
+    fn player_counter_tag(&self, _tag: &str) -> Option<PlayerCounterTagKind> {
+        None
+    }
+    fn counter_table_contains(&self, _table: CounterTable, _card_id: &str) -> bool {
+        false
+    }
+    fn libram_reduction_on_play(&self, _card_id: &str) -> Option<i64> {
+        None
+    }
+    fn libram_reduction_on_death(&self, _card_id: &str) -> Option<i64> {
+        None
+    }
+    fn pool_kind_of(
+        &self,
+        _card_id: &str,
+        _name: Option<&str>,
+        _card_type: Option<&str>,
+    ) -> Option<PoolKind> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CounterTable, NoRules, RulesProvider, SecretTrigger, SecretTriggerCtx};
+    use crate::types::GraveKind;
+    use indexmap::IndexMap;
+
+    #[test]
+    fn no_rules_knows_nothing() {
+        let r = NoRules;
+        assert_eq!(r.oracle_of("ETC_113"), None);
+        assert_eq!(r.held_oracle_cap("X"), None);
+        assert!(r
+            .secrets_eliminated_by(SecretTrigger::EndMyTurn, &SecretTriggerCtx::default())
+            .is_empty());
+        assert!(!r.counter_table_contains(CounterTable::LibramCards, "GDB_726"));
+        assert_eq!(r.oracle_base_id("CORE_ETC_113"), "ETC_113");
+    }
+
+    #[test]
+    fn default_table_helpers_fold_over_the_primitive() {
+        /// 只认一张牌的桩：验证默认方法确实走 `counter_table_contains`。
+        #[derive(Debug)]
+        struct OneCard;
+        impl RulesProvider for OneCard {
+            fn counter_table_contains(&self, _t: CounterTable, card_id: &str) -> bool {
+                crate::card_id::strip_set_prefix(card_id) == "HIT"
+            }
+            fn oracle_base_id(&self, c: &str) -> String {
+                c.into()
+            }
+            fn oracle_of(&self, _c: &str) -> Option<crate::types::OracleKind> {
+                None
+            }
+            fn held_oracle_cap(&self, _c: &str) -> Option<usize> {
+                None
+            }
+            fn secrets_eliminated_by(
+                &self,
+                _t: SecretTrigger,
+                _c: &SecretTriggerCtx,
+            ) -> Vec<String> {
+                Vec::new()
+            }
+            fn normalize_secret_id(&self, c: &str) -> String {
+                c.into()
+            }
+            fn secret_ids_from_related_cards(
+                &self,
+                _r: &[crate::cards_db::CardData],
+            ) -> Option<Vec<String>> {
+                None
+            }
+            fn secret_source_eliminations(
+                &self,
+                _p: &[String],
+                _a: Option<&[String]>,
+            ) -> Vec<String> {
+                Vec::new()
+            }
+            fn secret_trigger_info(&self, _c: &str) -> super::SecretTriggerInfo {
+                super::SecretTriggerInfo::default()
+            }
+            fn player_counter_tag(&self, _t: &str) -> Option<super::PlayerCounterTagKind> {
+                None
+            }
+            fn libram_reduction_on_play(&self, c: &str) -> Option<i64> {
+                (c == "HIT").then_some(2)
+            }
+            fn libram_reduction_on_death(&self, _c: &str) -> Option<i64> {
+                None
+            }
+            fn pool_kind_of(
+                &self,
+                _c: &str,
+                _n: Option<&str>,
+                _t: Option<&str>,
+            ) -> Option<super::PoolKind> {
+                None
+            }
+        }
+
+        let r = OneCard;
+        let mut played = IndexMap::new();
+        played.insert("HIT".to_string(), 3);
+        played.insert("MISS".to_string(), 5);
+        assert_eq!(
+            r.count_played_against(&played, CounterTable::LibramCards),
+            3
+        );
+        assert!(r.ids_touch_counter(&["MISS", "CORE_HIT"], CounterTable::LibramCards));
+        assert!(!r.ids_touch_counter(&["MISS"], CounterTable::LibramCards));
+
+        let mut grave = IndexMap::new();
+        grave.insert(
+            "HIT\0died".to_string(),
+            super::GraveEntry {
+                card_id: "HIT".into(),
+                count: 2,
+                kind: GraveKind::Died,
+                ..super::GraveEntry::default()
+            },
+        );
+        grave.insert(
+            "HIT\0milled".to_string(),
+            super::GraveEntry {
+                card_id: "HIT".into(),
+                count: 9,
+                kind: GraveKind::Milled,
+                ..super::GraveEntry::default()
+            },
+        );
+        assert_eq!(
+            r.count_died_against(&grave, CounterTable::TreantTokenIds),
+            2,
+            "只数 kind=died"
+        );
+        assert_eq!(r.libram_reduction_total(&played, &grave), 6);
+    }
+
+    #[test]
+    fn ctx_overlay_keeps_base_when_extra_absent() {
+        let base = SecretTriggerCtx {
+            owner_minions_in_play: Some(2),
+            is_actor_turn: Some(true),
+            ..SecretTriggerCtx::default()
+        };
+        let merged = base.overlay(&SecretTriggerCtx {
+            attacker_is_hero: Some(true),
+            ..SecretTriggerCtx::default()
+        });
+        assert_eq!(merged.owner_minions_in_play, Some(2));
+        assert_eq!(merged.is_actor_turn, Some(true));
+        assert_eq!(merged.attacker_is_hero, Some(true));
+        let overridden = base.overlay(&SecretTriggerCtx {
+            owner_minions_in_play: Some(9),
+            ..SecretTriggerCtx::default()
+        });
+        assert_eq!(overridden.owner_minions_in_play, Some(9));
+    }
+}

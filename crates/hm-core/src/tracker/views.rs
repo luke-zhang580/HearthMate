@@ -1,0 +1,313 @@
+//! `src/main/trackerViews.ts` 的机械翻译：墓地 / 场面 / 机制池徽章的纯拼装。
+//!
+//! 另含 `src/shared/overlay/{panel,counters}.ts` 里被 `gameVM` 用到的两个纯函数
+//! （`constructedHeroVitals` / `remainingMana`）—— 它们属渲染层共享工具，
+//! 在 TS 里由 `tracker.ts` 直接 import，这里就近放在视图模块。
+
+use indexmap::IndexMap;
+
+use crate::cards_db::{CardData, CardsDb};
+use crate::collate::compare_card_name;
+use crate::types::{
+    BoardMinionVM, BoardVM, GraveCardVM, GraveKind, GravePoolBadgeVM, GravePoolCardVM,
+    GravePoolsVM, GraveVM,
+};
+
+use super::model::{grave_kind_order, GraveEntry};
+use super::session::{ConstructedSession, MinionInPlay};
+
+/// TS `constructedHeroVitals` 的返回（`{ hp, armor }`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeroVitalsVM {
+    pub hp: i64,
+    pub armor: i64,
+}
+
+/// TS `src/shared/overlay/panel.ts:192 constructedHeroVitals`。
+#[must_use]
+pub fn constructed_hero_vitals(v: Option<&super::session::HeroVitals>) -> Option<HeroVitalsVM> {
+    let v = v?;
+    let health = v.health?;
+    Some(HeroVitalsVM {
+        hp: (health - v.damage).max(0),
+        armor: v.armor.max(0),
+    })
+}
+
+/// TS `src/shared/overlay/counters.ts:77 remainingMana`。
+#[must_use]
+pub fn remaining_mana(resources: Option<i64>, used: Option<i64>) -> Option<i64> {
+    let resources = resources?;
+    Some((resources - used.unwrap_or(0).max(0)).max(0))
+}
+
+/// TS `sideGraveVM`。
+#[must_use]
+pub fn side_grave_vm(map: &IndexMap<String, GraveEntry>, cards: &dyn CardsDb) -> Vec<GraveCardVM> {
+    let mut list: Vec<GraveCardVM> = map
+        .values()
+        .map(|e| {
+            let card = cards.get(&e.card_id);
+            GraveCardVM {
+                card_id: e.card_id.clone(),
+                name: card.map_or_else(|| e.card_id.clone(), |c| c.name.clone()),
+                cost: card.map_or(0, |c| c.cost),
+                count: e.count,
+                kind: e.kind,
+            }
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        grave_kind_order(a.kind)
+            .cmp(&grave_kind_order(b.kind))
+            .then(a.cost.cmp(&b.cost))
+            .then_with(|| compare_card_name(&a.name, &b.name))
+    });
+    list
+}
+
+/// TS `mechanicPoolCards`：仅 `kind='died'` 的随从，按 filter 筛选、同 id 只取首次。
+#[must_use]
+pub fn mechanic_pool_cards(
+    grave: &IndexMap<String, GraveEntry>,
+    cards: &dyn CardsDb,
+    filter: &dyn Fn(&CardData) -> bool,
+) -> Vec<CardData> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out: Vec<CardData> = Vec::new();
+    for e in grave.values() {
+        if e.kind != GraveKind::Died {
+            continue;
+        }
+        if seen.contains(&e.card_id) {
+            continue;
+        }
+        let Some(card) = cards.get(&e.card_id) else {
+            continue;
+        };
+        if card.card_type.as_deref() != Some("MINION") {
+            continue;
+        }
+        if !filter(card) {
+            continue;
+        }
+        seen.push(e.card_id.clone());
+        out.push(card.clone());
+    }
+    out.sort_by(|a, b| {
+        a.cost
+            .cmp(&b.cost)
+            .then_with(|| compare_card_name(&a.name, &b.name))
+    });
+    out
+}
+
+/// TS `poolBadgeOf`（`titleLimit = 5`）。
+fn pool_badge_of(cards: &[CardData], grave: &IndexMap<String, GraveEntry>) -> GravePoolBadgeVM {
+    const TITLE_LIMIT: usize = 5;
+    let mut count = 0;
+    let mut listed: Vec<GravePoolCardVM> = Vec::new();
+    for c in cards {
+        let n = grave.get(&format!("{}\0died", c.id)).map_or(1, |e| e.count);
+        count += n;
+        listed.push(GravePoolCardVM {
+            card_id: c.id.clone(),
+            name: c.name.clone(),
+            cost: c.cost,
+            count: n,
+        });
+    }
+    GravePoolBadgeVM {
+        count,
+        names: cards
+            .iter()
+            .take(TITLE_LIMIT)
+            .map(|c| c.name.clone())
+            .collect(),
+        cards: Some(listed),
+    }
+}
+
+/// TS `myPoolsVMFrom`。
+fn my_pools_vm_from(
+    grave: &IndexMap<String, GraveEntry>,
+    cards: &dyn CardsDb,
+) -> Option<GravePoolsVM> {
+    let resurrect = pool_badge_of(&mechanic_pool_cards(grave, cards, &|_| true), grave);
+    let deathrattle = pool_badge_of(
+        &mechanic_pool_cards(grave, cards, &|c| c.has_mechanic("DEATHRATTLE")),
+        grave,
+    );
+    let murloc = pool_badge_of(
+        &mechanic_pool_cards(grave, cards, &|c| c.has_race("MURLOC")),
+        grave,
+    );
+    if resurrect.count == 0 && deathrattle.count == 0 && murloc.count == 0 {
+        return None;
+    }
+    Some(GravePoolsVM {
+        resurrect,
+        deathrattle,
+        murloc,
+    })
+}
+
+/// TS `graveVMFrom`。
+#[must_use]
+pub fn grave_vm_from(
+    my_grave: &IndexMap<String, GraveEntry>,
+    opp_grave: &IndexMap<String, GraveEntry>,
+    cards: &dyn CardsDb,
+) -> Option<GraveVM> {
+    if my_grave.is_empty() && opp_grave.is_empty() {
+        return None;
+    }
+    Some(GraveVM {
+        mine: side_grave_vm(my_grave, cards),
+        opp: side_grave_vm(opp_grave, cards),
+        pools: my_pools_vm_from(my_grave, cards),
+    })
+}
+
+/// TS `boardVMFrom` 的 `combatOf` 返回（`BoardCombatSnap`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BoardCombatSnap {
+    pub atk: Option<i64>,
+    pub health: Option<i64>,
+    pub damage: Option<i64>,
+    pub flags: super::session::BoardFlags,
+    pub titan_used: Option<i64>,
+}
+
+/// 从会话里取某实体的战斗快照（TS `tracker.ts:906-920` 的内联 `combatOf`）。
+#[must_use]
+pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> Option<BoardCombatSnap> {
+    let state = cs.board.get(&entity_id);
+    let titan_used = titan_abilities_used(
+        cs.titan_used1.get(&entity_id).copied().unwrap_or(0),
+        cs.titan_used2.get(&entity_id).copied().unwrap_or(0),
+        cs.titan_used3.get(&entity_id).copied().unwrap_or(0),
+    );
+    // health / damage 同来源同时刻，一律同进同出（缺一说明日志还没给这只随从的血量）
+    let (health, damage) = match state.and_then(|s| s.health) {
+        Some(h) => (Some(h), Some(state.and_then(|s| s.damage).unwrap_or(0))),
+        None => (None, None),
+    };
+    Some(BoardCombatSnap {
+        atk: state.and_then(|s| s.atk),
+        health,
+        damage,
+        flags: state.map(|s| s.flags).unwrap_or_default(),
+        titan_used: (titan_used != 0).then_some(titan_used),
+    })
+}
+
+/// TS `hs/specialCounters.ts:196 titanAbilitiesUsed`。
+#[must_use]
+pub fn titan_abilities_used(u1: i64, u2: i64, u3: i64) -> i64 {
+    i64::from(u1 > 0) + i64::from(u2 > 0) + i64::from(u3 > 0)
+}
+
+/// TS `boardVMFrom`。
+#[must_use]
+pub fn board_vm_from(
+    bg_mode: bool,
+    minions_in_play: &IndexMap<i64, MinionInPlay>,
+    my_player_id: i64,
+    cards: &dyn CardsDb,
+    combat_of: impl Fn(i64) -> Option<BoardCombatSnap>,
+) -> Option<BoardVM> {
+    if bg_mode || minions_in_play.is_empty() {
+        return None;
+    }
+    let mut mine: Vec<BoardMinionVM> = Vec::new();
+    let mut opp: Vec<BoardMinionVM> = Vec::new();
+    for (entity_id, m) in minions_in_play {
+        let card = cards.get(&m.card_id);
+        let combat = combat_of(*entity_id);
+        let hp = combat
+            .and_then(|c| c.health)
+            .map(|h| (h - combat.and_then(|c| c.damage).unwrap_or(0)).max(0));
+        let flags = combat.map(|c| c.flags).unwrap_or_default();
+        let vm = BoardMinionVM {
+            entity_id: *entity_id,
+            card_id: m.card_id.clone(),
+            name: card.map_or_else(|| m.card_id.clone(), |c| c.name.clone()),
+            cost: card.map_or(0, |c| c.cost),
+            play_index: m.seq,
+            atk: combat.and_then(|c| c.atk),
+            health: hp,
+            taunt: flags.taunt.then_some(true),
+            divine_shield: flags.divine_shield.then_some(true),
+            poisonous: flags.poisonous.then_some(true),
+            reborn: flags.reborn.then_some(true),
+            windfury: flags.windfury.then_some(true),
+            stealth: flags.stealth.then_some(true),
+            frozen: flags.frozen.then_some(true),
+            dormant: flags.dormant.then_some(true),
+            lifesteal: flags.lifesteal.then_some(true),
+            silenced: flags.silenced.then_some(true),
+            immune: flags.immune.then_some(true),
+            cant_attack: flags.cant_attack.then_some(true),
+            titan_used: combat.and_then(|c| c.titan_used),
+        };
+        if m.controller == my_player_id {
+            mine.push(vm);
+        } else {
+            opp.push(vm);
+        }
+    }
+    mine.sort_by_key(|v| v.play_index);
+    opp.sort_by_key(|v| v.play_index);
+    Some(BoardVM { mine, opp })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{constructed_hero_vitals, remaining_mana, titan_abilities_used};
+    use crate::tracker::session::HeroVitals;
+
+    #[test]
+    fn hero_vitals_need_health() {
+        assert_eq!(constructed_hero_vitals(None), None);
+        assert_eq!(
+            constructed_hero_vitals(Some(&HeroVitals {
+                health: None,
+                damage: 3,
+                armor: 1
+            })),
+            None
+        );
+        let v = constructed_hero_vitals(Some(&HeroVitals {
+            health: Some(30),
+            damage: 7,
+            armor: 2,
+        }))
+        .expect("有 health 就有结果");
+        assert_eq!((v.hp, v.armor), (23, 2));
+        // 伤害超过生命不得出负
+        let v = constructed_hero_vitals(Some(&HeroVitals {
+            health: Some(5),
+            damage: 40,
+            armor: -3,
+        }))
+        .expect("有 health 就有结果");
+        assert_eq!((v.hp, v.armor), (0, 0));
+    }
+
+    #[test]
+    fn remaining_mana_clamps() {
+        assert_eq!(remaining_mana(None, Some(1)), None);
+        assert_eq!(remaining_mana(Some(10), None), Some(10));
+        assert_eq!(remaining_mana(Some(10), Some(3)), Some(7));
+        assert_eq!(remaining_mana(Some(2), Some(9)), Some(0));
+        assert_eq!(remaining_mana(Some(2), Some(-5)), Some(2));
+    }
+
+    #[test]
+    fn titan_counts_used_slots() {
+        assert_eq!(titan_abilities_used(0, 0, 0), 0);
+        assert_eq!(titan_abilities_used(1, 0, 2), 2);
+        assert_eq!(titan_abilities_used(1, 1, 1), 3);
+    }
+}
