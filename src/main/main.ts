@@ -19,8 +19,10 @@ import {
   arenaClassLadderOf,
 } from './cloudStats';
 import { redactSettings } from './settingsSchema';
+import { LOG_DIR_NAME, RollingFileLogger, installConsoleFileLogger } from './logFile';
 import { httpOverlayListenReady } from './httpOverlay';
 import {
+  memStateForWire,
   memoryReaderStateOrDetached,
   resolveSidecarManifest,
   withArenaDeckFrameStats,
@@ -194,6 +196,17 @@ if (smokeShouldNoteRenderer(SMOKE)) {
       /* 退出清理失败不覆盖 smoke 结果 */
     }
   });
+}
+
+/**
+ * 日志落盘（M1）必须在这里装：smoke 已经把 userData 换到临时目录，而下面的
+ * UPDATE_REPO 解析、bootstrap、whenReady 链都会 console，装晚一行就取不到证。
+ */
+try {
+  appCtx.logger = new RollingFileLogger(path.join(app.getPath('userData'), LOG_DIR_NAME));
+  installConsoleFileLogger(appCtx.logger);
+} catch {
+  /* 日志目录不可写（只读介质 / 权限）：降级为纯 console，绝不因此起不来 */
 }
 
 /** 更新检查源（GitHub releases/latest）；空串则跳过更新检查（设置页开关呈禁用态）。
@@ -509,7 +522,7 @@ function buildState(): AppStateWire {
       memReader: whenEnabled(
         appCtx.settings.all.memoryReaderEnabled,
         withArenaDeckFrameStats(
-          memoryReaderStateOrDetached(appCtx.memoryReader?.current),
+          memStateForWire(memoryReaderStateOrDetached(appCtx.memoryReader?.current)),
           appCtx.arenaDeckFrameStatsPublished,
         ),
       ),
@@ -1007,6 +1020,12 @@ function shutdown(): void {
   });
   destroyExtraWindows();
   destroyTray();
+  // 日志最后关：上面每一步的失败都要能落盘
+  try {
+    appCtx.logger?.close();
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
@@ -1114,6 +1133,8 @@ process.on('unhandledRejection', (reason) => {
     return;
   }
   console.warn('[process] unhandledRejection:', reason);
+  // 续命之后可能马上又崩：立刻冲刷，别把最要紧的几行留在队列里
+  appCtx.logger?.flushSync();
 });
 process.on('uncaughtException', (err) => {
   if (SMOKE) {
@@ -1123,6 +1144,7 @@ process.on('uncaughtException', (err) => {
     return;
   }
   console.error('[process] uncaughtException:', err);
+  appCtx.logger?.flushSync();
 });
 
 bootstrap();

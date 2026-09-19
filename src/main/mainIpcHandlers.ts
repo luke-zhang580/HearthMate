@@ -5,7 +5,16 @@ import { app, clipboard, dialog, nativeImage, shell } from 'electron';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { WebContents } from 'electron';
+import type {
+  BrowserWindow,
+  MessageBoxOptions,
+  MessageBoxReturnValue,
+  OpenDialogOptions,
+  OpenDialogReturnValue,
+  SaveDialogOptions,
+  SaveDialogReturnValue,
+  WebContents,
+} from 'electron';
 import type { AppContext, AppStateWire } from './mainContext';
 import type { AppState } from './types';
 import type { ArenaOfferVM, ArenaStatBundle } from './arenaPickScore';
@@ -23,6 +32,16 @@ import {
   preferredDeckstring,
 } from './deckstring';
 import { normalizeLang } from './i18n';
+import { redactSettings } from './settingsSchema';
+import {
+  LOG_DIR_NAME,
+  diagnosticsCanceled,
+  diagnosticsDirName,
+  diagnosticsEnvironmentText,
+  diagnosticsFailed,
+  diagnosticsOk,
+  redactLogText,
+} from './logFile';
 import { retryPendingArenaDecks } from './arenaDeckSync';
 import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
 import { arenaCurrentOffer } from './arenaPickScore';
@@ -203,6 +222,29 @@ export interface MainIpcHost {
  * 通道登记入口（M-17）：按所有权拆成若干注册函数，每个函数只碰自己那组 ctx 字段。
  * 竞技场（registerArenaIpc）与战棋模拟（registerBgIpc）的 handler 分别由竞技场 / 战棋模块维护。
  */
+/**
+ * 「有主窗就当父窗、没有就不传」——此前在 8 个 handler 里各写了一遍同样的三元。
+ * 模态父窗只关系到对话框是否随主窗置中/置顶，收成一处即可（审阅 §1.3 重复项）。
+ */
+function dialogParent(): BrowserWindow | undefined {
+  return nativeDialogParent(mainWin);
+}
+
+function showOpenDialogOnMain(opts: OpenDialogOptions): Promise<OpenDialogReturnValue> {
+  const parent = dialogParent();
+  return parent ? dialog.showOpenDialog(parent, opts) : dialog.showOpenDialog(opts);
+}
+
+function showSaveDialogOnMain(opts: SaveDialogOptions): Promise<SaveDialogReturnValue> {
+  const parent = dialogParent();
+  return parent ? dialog.showSaveDialog(parent, opts) : dialog.showSaveDialog(opts);
+}
+
+function showMessageBoxOnMain(opts: MessageBoxOptions): Promise<MessageBoxReturnValue> {
+  const parent = dialogParent();
+  return parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts);
+}
+
 export function registerAppIpc(host: MainIpcHost): void {
   registerCoreIpc(host);
   registerDeckIpc(host);
@@ -778,10 +820,7 @@ function registerSkinIpc(host: MainIpcHost): void {
         properties: ['openFile' as const],
         filters: [{ name: 'Image', extensions: SKIN_IMAGE_EXTS.map((e) => e.slice(1)) }],
       };
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showOpenDialog(dialogParent, opts)
-        : await dialog.showOpenDialog(opts);
+      const res = await showOpenDialogOnMain(opts);
       const src = openDialogDir(res);
       if (!ipcNonEmpty(src)) return ipcCanceled();
       const check = checkSkinImage(src, fs.statSync(src).size);
@@ -846,10 +885,7 @@ function registerSkinIpc(host: MainIpcHost): void {
         defaultPath: skinExportFileName(parsed.name),
         filters: [{ name: 'HearthMate skin', extensions: ['json'] }],
       };
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
+      const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
       writeFileAtomic(filePath, parsed.json);
@@ -866,10 +902,7 @@ function registerSkinIpc(host: MainIpcHost): void {
         properties: ['openFile' as const],
         filters: [{ name: 'HearthMate skin', extensions: ['json'] }],
       };
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showOpenDialog(dialogParent, opts)
-        : await dialog.showOpenDialog(opts);
+      const res = await showOpenDialogOnMain(opts);
       const src = openDialogDir(res);
       if (!ipcNonEmpty(src)) return ipcCanceled();
       if (!isSkinImportName(src)) return ipcBadData();
@@ -930,10 +963,7 @@ function registerExportIpc(host: MainIpcHost): void {
   handleIpc('export-matches-csv', async () => {
     try {
       const opts = matchesCsvSaveDialogOpts();
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
+      const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
       writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.list()));
@@ -950,10 +980,7 @@ function registerExportIpc(host: MainIpcHost): void {
     const copied: string[] = [];
     try {
       const opts = backupOpenDialogOpts();
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showOpenDialog(dialogParent, opts)
-        : await dialog.showOpenDialog(opts);
+      const res = await showOpenDialogOnMain(opts);
       const parent = openDialogDir(res);
       if (!ipcNonEmpty(parent)) {
         return backupIpcCanceled(copied);
@@ -1017,6 +1044,100 @@ function registerExportIpc(host: MainIpcHost): void {
   });
 
   /**
+   * 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明落到用户选的目录。
+   *
+   * 不打 zip：仓库无压缩依赖，为一个排障按钮引一个是不划算的；目录一样能拖进聊天窗口，
+   * 而且用户在发出去之前能逐个文件看一眼——诊断包里有路径与设置，看得见比压起来更重要。
+   */
+  handleIpc('export-diagnostics', async () => {
+    let tempDir = '';
+    try {
+      const opts = backupOpenDialogOpts();
+      const res = await showOpenDialogOnMain(opts);
+      const parent = openDialogDir(res);
+      if (!ipcNonEmpty(parent)) return diagnosticsCanceled();
+
+      const userData = app.getPath('userData');
+      const stamp = new Date().toISOString();
+      const finalDir = path.join(parent, diagnosticsDirName(stamp));
+      tempDir = path.join(parent, `.${diagnosticsDirName(stamp)}.tmp`);
+      fs.mkdirSync(tempDir, { recursive: false });
+      const files: string[] = [];
+
+      // ① 滚动日志全份（含已轮转的）
+      host.ctx.logger?.flushSync();
+      for (const name of host.ctx.logger?.files() ?? []) {
+        try {
+          fs.copyFileSync(path.join(userData, LOG_DIR_NAME, name), path.join(tempDir, name));
+          files.push(name);
+        } catch {
+          /* 单份日志拷不动不影响整包 */
+        }
+      }
+      // ② 脱敏设置（密钥已是占位符，再过一遍日志脱敏兜底 token/密文）
+      try {
+        fs.writeFileSync(
+          path.join(tempDir, 'settings.redacted.json'),
+          redactLogText(JSON.stringify(redactSettings(host.ctx.settings.all), null, 2)),
+          'utf8',
+        );
+        files.push('settings.redacted.json');
+      } catch {
+        /* ignore */
+      }
+      // ③ 环境说明
+      try {
+        const state = host.buildState();
+        const mem = state.hs.memReader;
+        fs.writeFileSync(
+          path.join(tempDir, 'environment.txt'),
+          diagnosticsEnvironmentText({
+            createdAt: stamp,
+            appVersion: app.getVersion(),
+            platform: process.platform,
+            arch: process.arch,
+            locale: app.getLocale(),
+            versions: {
+              electron: process.versions.electron ?? '-',
+              chrome: process.versions.chrome ?? '-',
+              node: process.versions.node,
+            },
+            userData,
+            hsPath: state.hs.hsPath,
+            logsDir: state.hs.logsDir,
+            sidecar: mem
+              ? {
+                  version: mem.sidecarVersion,
+                  offsetsSchema: mem.offsetsSchema,
+                  capabilities: mem.capabilities,
+                }
+              : undefined,
+            hsWindowMode: state.hs.hsWindow?.mode,
+          }),
+          'utf8',
+        );
+        files.push('environment.txt');
+      } catch {
+        /* ignore */
+      }
+
+      fs.renameSync(tempDir, finalDir);
+      tempDir = '';
+      return diagnosticsOk(finalDir, files);
+    } catch (err) {
+      console.warn('[diagnostics]', err);
+      if (tempDir) {
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+      return diagnosticsFailed();
+    }
+  });
+
+  /**
    * 手动清除全部战绩（M-01 / Q1a，替代已删除的首启一次性清洗）：
    * 主进程二次确认 → 冲刷待落盘战绩 → 备份 matches.json + WAL 为 matches.pre-clear-<ts>.json
    * → 备份失败即放弃 → clearAll（同时备份并清空 pending-matches.json）
@@ -1026,10 +1147,7 @@ function registerExportIpc(host: MainIpcHost): void {
    */
   handleIpc('clear-matches', async () => {
     const opts = clearMatchesDialogOpts((key, fallback) => host.ctx.i18n.t(key, fallback));
-    const dialogParent = nativeDialogParent(mainWin);
-    const res = dialogParent
-      ? await dialog.showMessageBox(dialogParent, opts)
-      : await dialog.showMessageBox(opts);
+    const res = await showMessageBoxOnMain(opts);
     if (!clearMatchesConfirmed(res.response, opts)) return clearMatchesCanceled();
     const result = runClearMatchesAfterFlush({
       flush: () => host.ctx.tracker.flushPersistence(),
@@ -1077,10 +1195,7 @@ function registerExportIpc(host: MainIpcHost): void {
         return ipcBadData();
       }
       const opts = sharePngSaveDialogOpts(new Date().toISOString());
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
+      const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
       const buf = img.toPNG();
@@ -1108,10 +1223,7 @@ function registerExportIpc(host: MainIpcHost): void {
         defaultPath: `hearthmate-replay-${key.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'match'}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }],
       };
-      const dialogParent = nativeDialogParent(mainWin);
-      const res = dialogParent
-        ? await dialog.showSaveDialog(dialogParent, opts)
-        : await dialog.showSaveDialog(opts);
+      const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
       writeFileAtomic(

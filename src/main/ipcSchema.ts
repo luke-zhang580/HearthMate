@@ -636,6 +636,8 @@ export const IPC_CHANNEL_POLICY = {
   },
   'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 诊断包导出（M1）：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹 */
+  'export-diagnostics': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 手动清除全部战绩：主进程二次确认 + 先备份后清空（M-01 / Q1a） */
   'clear-matches': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'save-share-image': { kind: 'handle', roles: MAIN_ONLY, validators: [parseShareImageDataUrl] },

@@ -1008,6 +1008,10 @@ export interface HsVM {
     rankDetail?: RankDetail;
     /** 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名 */
     bgRaces?: string[];
+    /** 握手上报的侧车版本 / 偏移方案 / 能力清单（诊断包与状态页用；老侧车缺省） */
+    sidecarVersion?: string;
+    offsetsSchema?: string;
+    capabilities?: string[];
     /**
      * A-01 影响度量：侧车 m_draftDeck 帧按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数；
      * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）

@@ -78,6 +78,17 @@ export function withArenaDeckFrameStats(
   return { ...st, arenaDeckFrameStats: stats };
 }
 
+/**
+ * 下发到渲染层的侧车快照：窗口信息另走 `hs.hsWindow`（已转 DIP），
+ * 这里不再重复带一份物理像素副本——否则同一矩形在 state 里存两遍，指纹也多一处抖动源。
+ */
+export function memStateForWire(st: MemReaderState): MemReaderState {
+  if (!st.hsWindow) return st;
+  const out: MemReaderState = { ...st };
+  delete out.hsWindow;
+  return out;
+}
+
 export function memoryReaderStateOrDetached(
   current: MemReaderState | null | undefined,
 ): MemReaderState {

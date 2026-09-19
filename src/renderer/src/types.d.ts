@@ -292,6 +292,13 @@ interface MainApi {
   deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   openLogsDir(): Promise<{ ok: boolean; error?: string }>;
+  /** 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明；ok 时 path 为落地目录 */
+  exportDiagnostics(): Promise<{
+    ok: boolean;
+    path?: string;
+    files?: string[];
+    error?: string;
+  }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

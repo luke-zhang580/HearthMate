@@ -1675,6 +1675,22 @@ function bindStatusEvents(): void {
       if (error) statusFail(logsBtn, error);
     });
   });
+  // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
+  const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;
+  onAsync(diagBtn, 'click', async () => {
+    await withButtonLoading(diagBtn, async () => {
+      let error = '';
+      try {
+        const res = await api.exportDiagnostics();
+        if (res.ok && res.path) toast('ok', fmt('status.diagnosticsSaved', { path: res.path }));
+        else if (res.error !== 'cancel')
+          error = tOr('status.diagnosticsFailed', 'Could not export diagnostics');
+      } catch (err) {
+        error = errorText(err);
+      }
+      if (error) statusFail(diagBtn, error);
+    });
+  });
   bindOnboardEvents();
 }
 

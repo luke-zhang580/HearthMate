@@ -23,6 +23,7 @@ import type { ArenaLogParser } from './hs/arenaLog';
 import type { LogWatcher } from './hs/logWatcher';
 import type { HttpOverlayServer } from './httpOverlay';
 import type { I18n } from './i18n';
+import type { RollingFileLogger } from './logFile';
 import {
   createArenaMemoryDeckApplyState,
   type ArenaDeckFrameStats,
@@ -49,6 +50,8 @@ export class AppContext {
   smokeFinished = false;
   /** 退出清理只跑一次（before-quit / will-quit 都可能进） */
   didShutdown = false;
+  /** 滚动文件日志（M1）：bootstrap 期装好，console.* 全走它 */
+  logger: RollingFileLogger | null = null;
 
   // --- 核心 store（写：mainBoot/bootStores / bootStats / bootTracker / bootArena，onAppReady 赋值一次） ---
   settings!: SettingsStore;
