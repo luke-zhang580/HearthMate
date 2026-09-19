@@ -7,12 +7,48 @@
 //!
 //! | TS 符号（文件:导出） | Rust 对应 | 备注 |
 //! | --- | --- | --- |
+//! | `obs.ts:obsAuthString` | [`obs::obs_auth_string`] | 官方向量见 `obs` 的单测；生产路径由 `obws` 内部做同一计算 |
+//! | `obs.ts:obsCloseIsFatalAuth` / `OBS_CLOSE_*` | [`obs::obs_close_is_fatal_auth`] | 4007 / 4008 / 4009 熔断 |
+//! | `obs.ts:applyReconnectJitter` | [`obs::apply_reconnect_jitter`] | ±15% |
+//! | `obs.ts:isLoopbackObsUrl` | [`obs::is_loopback_obs_url`] | ws/wss + 127.0.0.0/8 / localhost / ::1 |
+//! | `obs.ts:obsClientConfigFromSettings` | [`obs::ObsConfig::from_settings`] | |
+//! | `obs.ts:obsEffectiveInGame` / `obsShouldClearAwaitingFresh` | [`obs::obs_effective_in_game`] / [`obs::obs_should_clear_awaiting_fresh`] | |
+//! | `obs.ts:obsRecordTransition` + `obsRecordShould*` | [`obs::obs_record_transition`] + [`obs::ObsRecordAction`] | |
+//! | `obs.ts:ObsClient` | [`obs::ObsIntegration`] | 状态位按审阅建议砍半，见 §2 |
 //! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
 //! | `streamerMode.ts` + `shared/streamer.ts` | [`streamer`] 整模块 | 纯函数 |
 //!
 //! 未搬（属于别的包）：`mainIntegrations.ts` 里的 `MemoryReaderService` 编排（→ `hm-memory` /
 //! W1-shell）、`applyNetworkFetch` / `applyProxySettings`（→ `hm-data::net`）、
 //! `applyPendingSidecarEnrichment` / `applyMemoryArenaDeckFromReader`（→ W1-shell）。
+//!
+//! ## 2. 砍掉的 OBS 状态位清单
+//!
+//! 审阅结论：`src/main/obs.ts` 的 `ObsClient` 为了「端点迁移期间不丢录像所有权」堆了
+//! 一套跨连接的多版本状态机，实际只服务三条用户可见语义。本移植**只保留**：
+//!
+//! 1. **开局开录**（`inGame` 上沿 → `StartRecord`）；
+//! 2. **终局停录**（`inGame` 下沿 → `StopRecord`；有结果时延后 [`obs::OBS_STOP_DELAY_MS`]）；
+//! 3. **我们开的才停**（`owned` 为真才发 `StopRecord`；他人录像只置提示位不打断）。
+//!
+//! 逐条砍掉的 TS 字段 / 机制（`src/main/obs.ts` 行号为 d4448bb 时的位置）：
+//!
+//! | TS 字段 / 机制 | 行 | 砍掉的理由 |
+//! | --- | --- | --- |
+//! | `recordingIntentGeneration` | 193 | 只用来让端点迁移不覆盖更新的意图；迁移已砍，意图退化为单一 `desired` 布尔 |
+//! | `recordingIntentBlocked` | 195 | 退出收尾期拒新 `StartRecord`；改为 `stop()` 直接结束任务，任务结束后没有消费者 |
+//! | `recordingStarting` | 199 | `StartRecord` 响应可能随断线丢失时的「半所有权」；`obws` 的请求在断线时直接 `Err`，改为断线即放弃所有权并在重连后按实况收敛 |
+//! | `recordingStartingStopAttempts` | 201 | 上条的有界收敛计数，随之消失 |
+//! | `recordingEndpoint` | 202 | 所有权绑端点；连接换端点时任务整个重启，所有权天然随之失效 |
+//! | `endpointMigration` + `deferConfiguration` + `deferredConfigureTimer` | 204 / 340 / 211 | 「把本应用的录像从旧端点迁到新端点」；改设置即重启任务，不做迁移 |
+//! | `configureChain` + `configureGeneration` | 209 / 210 | 串行化 configure 的链式 Promise；Rust 侧 configure 是发一条命令给单个任务，天然串行 |
+//! | `reconcilePromise` / `reconcileRequested` / `scheduleRecordingReconcile` | 206 / 207 / 208 | 重入保护与失败重试；对账改为任务主循环里固定节拍（[`obs::OBS_RECONCILE_TICK`]）的一次 `GetRecordStatus`，无重入可能 |
+//! | `settleAndDisconnect` / `orderedStop` | 454 / 467 | 退出前抢在 `StartRecord` 之后插入有序 `StopRecord`；改为 `stop()` 里一次 best-effort `StopRecord` + 超时 |
+//! | `obsShouldHoldQuit` / `obsHoldQuitShouldBlock` | 165 / 160 | 退出流程的 `preventDefault`，属于窗口/生命周期，归 W1-shell |
+//!
+//! 保留但换实现：握手超时（`obws` 的 `connect_timeout`）、认证熔断（`obws` 的
+//! `HandshakeError::ConnectionClosed` 带的 4007/4008/4009）、非回环拒连、
+//! 10→60 s 退避 + 抖动、他人录像提示位 `foreign_recording`。
 //!
 //! ## 5. 生命周期
 //!
@@ -24,6 +60,7 @@
 
 use hm_core::types::DeckVM;
 
+pub mod obs;
 pub mod streamer;
 
 /// 今日战绩（`src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`）。
