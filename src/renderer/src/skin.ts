@@ -18,6 +18,7 @@ import {
   type SkinJson,
   type SkinSettings,
 } from '../../shared/skin.js';
+import { hostBgImageCss } from './shared/bridge.js';
 
 /**
  * 系统深浅色偏好。Electron 会把宿主 OS 的主题透给 Chromium，所以 matchMedia 够用，
@@ -110,6 +111,10 @@ function resolveSkin(s: SkinApplyInput): SkinApplyResult {
   const skin = advanced.ok ? advanced.skin : simple;
   const warnings = [...advanced.warnings];
   const vars = skinToCssVars(skin, currentHost(), { warnings });
+  // 宿主注入点之二（其一是 shared/cardArt 的协议前缀）：底图 URL 在 Tauri 下要走
+  // convertFileSrc，Electron 下原样返回。见 shared/bridge.hostBgImageCss。
+  const image = vars['--hm-panel-image'];
+  if (image) vars['--hm-panel-image'] = hostBgImageCss(image);
   return { skin, vars, warnings, errors: advanced.errors };
 }
 
