@@ -271,6 +271,114 @@ pub enum CounterTable {
     LibramReductionCounterCards,
 }
 
+impl CounterTable {
+    /// 规则 JSON（`data/rules/specialCounters.json` 的 `tables` 键）里的表名。
+    ///
+    /// 与 `crate::rules::special_counters::COUNTER_TABLE_NAMES` 同集同序；
+    /// 两边的一致性由 `crate::rules::provider` 的用例锁住。
+    #[must_use]
+    pub fn as_key(self) -> &'static str {
+        use CounterTable as T;
+        match self {
+            T::DragonCounterCards => "DRAGON_COUNTER_CARDS",
+            T::ExcavateCounterCards => "EXCAVATE_COUNTER_CARDS",
+            T::CorpseCounterCards => "CORPSE_COUNTER_CARDS",
+            T::SchoolCounterCards => "SCHOOL_COUNTER_CARDS",
+            T::CthunCounterCards => "CTHUN_COUNTER_CARDS",
+            T::CthunShatteredCounterCards => "CTHUN_SHATTERED_COUNTER_CARDS",
+            T::JadeCounterCards => "JADE_COUNTER_CARDS",
+            T::GalakrondCounterCards => "GALAKROND_COUNTER_CARDS",
+            T::PogoCounterCards => "POGO_COUNTER_CARDS",
+            T::WatchPostCards => "WATCH_POST_CARDS",
+            T::WatchPostCounterCards => "WATCH_POST_COUNTER_CARDS",
+            T::LibramCards => "LIBRAM_CARDS",
+            T::LibramCounterCards => "LIBRAM_COUNTER_CARDS",
+            T::RelicCards => "RELIC_CARDS",
+            T::RelicCounterCards => "RELIC_COUNTER_CARDS",
+            T::AbyssalCounterCards => "ABYSSAL_COUNTER_CARDS",
+            T::AbyssalCurseTokens => "ABYSSAL_CURSE_TOKENS",
+            T::SpellsPlayedCounterCards => "SPELLS_PLAYED_COUNTER_CARDS",
+            T::ComboCounterCards => "COMBO_COUNTER_CARDS",
+            T::OtherClassCounterCards => "OTHER_CLASS_COUNTER_CARDS",
+            T::ShuffledCounterCards => "SHUFFLED_COUNTER_CARDS",
+            T::DiscoverCounterCards => "DISCOVER_COUNTER_CARDS",
+            T::HeroAttackCounterCards => "HERO_ATTACK_COUNTER_CARDS",
+            T::ElementalStreakCounterCards => "ELEMENTAL_STREAK_COUNTER_CARDS",
+            T::LocationsUsedCounterCards => "LOCATIONS_USED_COUNTER_CARDS",
+            T::DamageOnTurnCounterCards => "DAMAGE_ON_TURN_COUNTER_CARDS",
+            T::DragonsSummonedCounterCards => "DRAGONS_SUMMONED_COUNTER_CARDS",
+            T::PiratesSummonedCounterCards => "PIRATES_SUMMONED_COUNTER_CARDS",
+            T::TreantTokenIds => "TREANT_TOKEN_IDS",
+            T::TreantCounterCards => "TREANT_COUNTER_CARDS",
+            T::TreantDeadCounterCards => "TREANT_DEAD_COUNTER_CARDS",
+            T::EarthenGolemIds => "EARTHEN_GOLEM_IDS",
+            T::EarthenGolemCounterCards => "EARTHEN_GOLEM_COUNTER_CARDS",
+            T::VolatileSkeletonIds => "VOLATILE_SKELETON_IDS",
+            T::VolatileSkeletonCounterCards => "VOLATILE_SKELETON_COUNTER_CARDS",
+            T::ElwynnBoarIds => "ELWYNN_BOAR_IDS",
+            T::ChaoticTendrilIds => "CHAOTIC_TENDRIL_IDS",
+            T::ChaoticTendrilCounterCards => "CHAOTIC_TENDRIL_COUNTER_CARDS",
+            T::CeaselessCounterCards => "CEASELESS_COUNTER_CARDS",
+            T::DragonsInHandCounterCards => "DRAGONS_IN_HAND_COUNTER_CARDS",
+            T::NotInDeckCounterCards => "NOT_IN_DECK_COUNTER_CARDS",
+            T::OverloadGameCounterCards => "OVERLOAD_GAME_COUNTER_CARDS",
+            T::SpellManaCounterCards => "SPELL_MANA_COUNTER_CARDS",
+            T::LibramReductionCounterCards => "LIBRAM_REDUCTION_COUNTER_CARDS",
+        }
+    }
+}
+
+/// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
+pub const COUNTER_TABLES_ALL: [CounterTable; 44] = {
+    use CounterTable as T;
+    [
+        T::DragonCounterCards,
+        T::ExcavateCounterCards,
+        T::CorpseCounterCards,
+        T::SchoolCounterCards,
+        T::CthunCounterCards,
+        T::CthunShatteredCounterCards,
+        T::JadeCounterCards,
+        T::GalakrondCounterCards,
+        T::PogoCounterCards,
+        T::WatchPostCards,
+        T::WatchPostCounterCards,
+        T::LibramCards,
+        T::LibramCounterCards,
+        T::RelicCards,
+        T::RelicCounterCards,
+        T::AbyssalCounterCards,
+        T::AbyssalCurseTokens,
+        T::SpellsPlayedCounterCards,
+        T::ComboCounterCards,
+        T::OtherClassCounterCards,
+        T::ShuffledCounterCards,
+        T::DiscoverCounterCards,
+        T::HeroAttackCounterCards,
+        T::ElementalStreakCounterCards,
+        T::LocationsUsedCounterCards,
+        T::DamageOnTurnCounterCards,
+        T::DragonsSummonedCounterCards,
+        T::PiratesSummonedCounterCards,
+        T::TreantTokenIds,
+        T::TreantCounterCards,
+        T::TreantDeadCounterCards,
+        T::EarthenGolemIds,
+        T::EarthenGolemCounterCards,
+        T::VolatileSkeletonIds,
+        T::VolatileSkeletonCounterCards,
+        T::ElwynnBoarIds,
+        T::ChaoticTendrilIds,
+        T::ChaoticTendrilCounterCards,
+        T::CeaselessCounterCards,
+        T::DragonsInHandCounterCards,
+        T::NotInDeckCounterCards,
+        T::OverloadGameCounterCards,
+        T::SpellManaCounterCards,
+        T::LibramReductionCounterCards,
+    ]
+};
+
 /// 规则表查询面。由 W1-rules 实现；本包只声明形状并提供 [`NoRules`] 空实现。
 pub trait RulesProvider: Send + Sync {
     /* ───────────── hs/oracles ───────────── */
