@@ -1,37 +1,76 @@
 //! 炉石日志目录轮询与四文件 tail 的 **IO 那一半**（`hs/logWatcher.ts`）。
 //!
-//! 纯算法（跨文件归并、反扫、分块、截断检测的判定）归 W1-parser 的
-//! `hm_core::log::tail`；本模块只负责：
+//! 纯算法（跨文件归并、反扫、分块、行切分）全在 `hm_core::log::tail`（W1-parser）；
+//! 本模块只负责：
 //!
 //! - **目录轮询**：找 `Logs/Hearthstone_<时间戳>` 里最新的会话目录（400 ms / 1800 ms 两档）；
 //! - **四文件 tail**：`Power.log` / `LoadingScreen.log` / `Decks.log` / `Arena.log`；
 //! - **截断检测**：文件变短 = 炉石重开了同名文件，从头再读；
+//! - **冷启动追赶**：反扫 `CREATE_GAME` → 64 KiB 分块回放，每块后 `yield_now`；
 //! - **fd 生命周期**：换会话目录时关掉旧句柄。
 //!
-//! # 与 W1-parser 的接口
+//! # 与 TS 的语义对齐（逐条）
 //!
-//! 本波次 `hm_core::log::tail` 还没落地，这里**先自含实现**并把接口面收在
-//! [`TailState`] 上：`hm_core::log::tail` 交付后，把 [`TailState::read_new`] 换成
-//! 调用它的分块读取即可，调用方（[`LogWatcher::poll`]）一行不用改。
-//! 接口名按约定占位：`hm_core::log::tail::{TailCursor, read_chunk}`。
+//! | TS | 这里 |
+//! | --- | --- |
+//! | `desiredPollMs()` | [`LogWatcher::poll_interval_ms`]：8 s 内有增长 → 400；进程不在 → 1800；任一 tail 正在读失败 → 400 |
+//! | `latestSessionDir()` | [`find_newest_session_dir`]：`Hearthstone_*` 前缀 + **字典序**最大（名字里就是时间戳，mtime 会被杀软改掉） |
+//! | `initSession(dir)` | `LogWatcher::init_session`：新建四个 tail、作废在途追赶、`resetSession(dir)`、四个 slot 置 pending |
+//! | `runInitialCatchup()` | `LogWatcher::run_catchup`：**顺序**decks（只读不发）→ loading → arena → power |
+//! | `catchupPowerLog()` | `LogWatcher::catchup_power`：scan `CREATE_GAME`（取窗口内**最早**一局）→ 回退 `GameEntity` → 都没有就跳到文件尾 |
+//! | `streamCatchupPower()` | `LogWatcher::replay_power`：`plan_chunks` 64 KiB，每块 `yield_now`，Decks 行按日志时间交错插入 |
+//! | `replaySpectateMarker()` | `LogWatcher::replay_spectate_marker`：回放前一次反扫 Begin/End，`finally` 无条件配对（L-08） |
+//! | `noteCatchupFailure()` | `Slot::note_failure`：5 次或 8 s 用完 → 跳到文件尾、`degraded=true`、只做增量 |
+//! | `catchupProgress` | `LogWatcher::publish_progress`：`scan` / `replay` 两相，200 ms 节流 |
+//! | `ingestError` | [`LogWatcher::ingest_error`] → `Engine::set_watcher_error` |
+//!
+//! **`catchupFinal` 恒 `false`**（与 TS 一致：watcher 的三处 catchup emit 都显式传 false）。
+//! 追赶收口走独立信号 [`crate::engine::Engine::finish_power_catchup`]。
+//!
+//! # 开发钩子
+//!
+//! `HEARTHMATE_LOGS_DIR` 指定 `Logs` 根目录时直接用它（Linux 开发宿主 / `--replay` 没有
+//! 炉石安装目录可探测）。生产路径仍走 [`crate::hs_path::resolve_hs_logs_dir`]。
 
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+
+use hm_core::log::tail::{
+    self, CatchupLineSplitter, LineBatch, LogKind, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
+    GAME_ENTITY_MARK, MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_WHOLE_CATCHUP_BYTES,
+    SPECTATE_BEGIN_MARK, SPECTATE_END_MARK,
+};
+use hm_core::types::{CatchupPhase, CatchupVM};
+use tauri::{AppHandle, Manager as _};
+
+use crate::context::AppContext;
 
 /// 炉石在跑时的轮询节拍。
 pub const POLL_ACTIVE_MS: u64 = 400;
 /// 炉石没在跑时的轮询节拍。
 pub const POLL_IDLE_MS: u64 = 1800;
-/// 单次读取的分块上限：追赶期日志能有几十 MB，一次全读会把内存顶爆。
-pub const TAIL_CHUNK_BYTES: u64 = 1024 * 1024;
+/// 静默多久后降到 [`POLL_IDLE_MS`]（TS `IDLE_AFTER_MS`）。
+pub const IDLE_AFTER_MS: i64 = 8_000;
+/// 单次增量读上限（TS `MAX_TAIL_READ_BYTES`）：追赶期日志能有几十 MB，一次全读会把内存顶爆。
+pub const MAX_TAIL_READ_BYTES: u64 = 4 * 1024 * 1024;
+/// 连续几次增量读失败才进 `logIngestError`（TS `INCREMENTAL_READ_ALERT_FAILURES`）。
+pub const INCREMENTAL_READ_ALERT_FAILURES: u32 = 3;
+/// 追赶进度上报节流（TS `CATCHUP_PROGRESS_MS`）：逐块上报会把广播变成新的抖动源。
+pub const CATCHUP_PROGRESS_MS: i64 = 200;
 
-/// 我们关心的四个日志文件（顺序即喂给解析器的优先级）。
+/// 我们关心的四个日志文件。
 pub const WATCHED_FILES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
 
 /// 会话目录名的前缀（`Logs/Hearthstone_2026_09_19_10_11_12`）。
 const SESSION_PREFIX: &str = "Hearthstone_";
+
+/// 四个文件在 `LogWatcher::tails` 里的下标（顺序 = TS `initSession` 的建表顺序）。
+const POWER: usize = 0;
+const LOADING: usize = 1;
+const DECKS: usize = 2;
+const ARENA: usize = 3;
+const TAIL_NAMES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
 
 /// 从 `Logs` 目录里挑最新的会话目录（纯函数，便于单测）。
 ///
@@ -58,184 +97,10 @@ pub fn find_newest_session_dir(logs_dir: &Path) -> Option<PathBuf> {
     newest_session_dir(&names).map(|n| logs_dir.join(n))
 }
 
-/// 单个文件的 tail 游标。
-///
-/// W2/W1-parser 接口占位：`hm_core::log::tail::TailCursor` 交付后，`offset` 与
-/// 截断判定搬过去，本结构只留 `File` 句柄。
-#[derive(Debug)]
-pub struct TailState {
-    path: PathBuf,
-    file: Option<File>,
-    /// 已读到的字节偏移
-    offset: u64,
-    /// 半行缓冲：一次 read 很可能切在行中间
-    partial: String,
-}
-
-/// 一次 tail 的产出。
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct TailChunk {
-    /// 完整的行（不含行尾）
-    pub lines: Vec<String>,
-    /// 文件变短了 = 炉石重开了同名文件，调用方要重置解析器状态
-    pub truncated: bool,
-}
-
 /// 文件是否被截断（TS `logWatcher` 的同名判定）：当前长度 < 已读偏移。
 #[must_use]
 pub fn is_truncated(size: u64, offset: u64) -> bool {
     size < offset
-}
-
-impl TailState {
-    #[must_use]
-    pub fn new(path: PathBuf) -> Self {
-        TailState {
-            path,
-            file: None,
-            offset: 0,
-            partial: String::new(),
-        }
-    }
-
-    /// 从**文件末尾**开始跟（首次打开时用：不回放历史日志）。
-    pub fn seek_to_end(&mut self) {
-        self.offset = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-    }
-
-    /// 当前偏移（诊断 / 测试用）。
-    #[must_use]
-    pub fn offset(&self) -> u64 {
-        self.offset
-    }
-
-    /// 读出新增的完整行。
-    ///
-    /// 文件不存在 / 读不动时返回空块（炉石还没生成这个文件是常态）。
-    /// 单次最多读 [`TAIL_CHUNK_BYTES`]，剩下的下一拍继续——追赶期不把主线程钉住。
-    ///
-    /// W1-parser 交付后：这里换成 `hm_core::log::tail::read_chunk(&mut cursor, &mut file)`。
-    pub fn read_new(&mut self) -> TailChunk {
-        let Ok(meta) = std::fs::metadata(&self.path) else {
-            // 文件还没出现：把句柄丢掉，下次重开
-            self.file = None;
-            return TailChunk::default();
-        };
-        let size = meta.len();
-        let mut out = TailChunk::default();
-        if is_truncated(size, self.offset) {
-            // 炉石重开了同名文件：从头再读，并让调用方重置解析器
-            self.offset = 0;
-            self.partial.clear();
-            self.file = None;
-            out.truncated = true;
-        }
-        if size == self.offset {
-            return out;
-        }
-        if self.file.is_none() {
-            self.file = File::open(&self.path).ok();
-        }
-        let Some(file) = self.file.as_mut() else {
-            return out;
-        };
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            self.file = None;
-            return out;
-        }
-        let want = usize::try_from((size - self.offset).min(TAIL_CHUNK_BYTES)).unwrap_or(0);
-        let mut buf = vec![0u8; want];
-        let read = match file.read(&mut buf) {
-            Ok(n) => n,
-            Err(e) => {
-                tracing::warn!("[watcher] 读 {} 失败：{e}", self.path.display());
-                self.file = None;
-                return out;
-            }
-        };
-        self.offset += read as u64;
-        buf.truncate(read);
-        // 炉石日志是 ASCII/UTF-8；非法字节换成 U+FFFD 而不是整块丢掉
-        self.partial.push_str(&String::from_utf8_lossy(&buf));
-        out.lines = take_complete_lines(&mut self.partial);
-        out
-    }
-
-    /// 换会话目录：关句柄、清状态。
-    pub fn reset(&mut self) {
-        self.file = None;
-        self.offset = 0;
-        self.partial.clear();
-    }
-}
-
-/// 把缓冲里完整的行切出来，半行留在缓冲里（CRLF 与 LF 都吃）。
-#[must_use]
-pub fn take_complete_lines(buf: &mut String) -> Vec<String> {
-    let Some(last_nl) = buf.rfind('\n') else {
-        return Vec::new();
-    };
-    let complete: String = buf.drain(..=last_nl).collect();
-    complete
-        .split('\n')
-        .filter(|l| !l.is_empty() || false)
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .filter(|l| !l.is_empty())
-        .collect()
-}
-
-/// 四文件的 tail 集合 + 会话目录跟踪（TS `LogWatcher`）。
-#[derive(Debug)]
-pub struct LogWatcher {
-    logs_dir: PathBuf,
-    session_dir: Option<PathBuf>,
-    tails: BTreeMap<&'static str, TailState>,
-}
-
-impl LogWatcher {
-    /// 盯住某个 `Logs` 目录。
-    #[must_use]
-    pub fn new(logs_dir: PathBuf) -> Self {
-        LogWatcher {
-            logs_dir,
-            session_dir: None,
-            tails: BTreeMap::new(),
-        }
-    }
-
-    /// 当前会话目录（状态页的 `hs.logsDir` 来源）。
-    #[must_use]
-    pub fn session_dir(&self) -> Option<&Path> {
-        self.session_dir.as_deref()
-    }
-
-    /// 轮询一次：必要时切换会话目录，然后把四个文件的新行读出来。
-    ///
-    /// 返回值按 [`WATCHED_FILES`] 的名字分组；`truncated` 由调用方用来重置解析器。
-    pub fn poll(&mut self) -> BTreeMap<&'static str, TailChunk> {
-        let newest = find_newest_session_dir(&self.logs_dir);
-        if newest.is_some() && newest != self.session_dir {
-            // 换会话：旧句柄全关掉，新目录从**文件末尾**开始跟
-            tracing::info!("[watcher] 切换会话目录：{newest:?}");
-            self.session_dir.clone_from(&newest);
-            self.tails.clear();
-            if let Some(dir) = newest.as_ref() {
-                for name in WATCHED_FILES {
-                    let mut tail = TailState::new(dir.join(name));
-                    tail.seek_to_end();
-                    self.tails.insert(name, tail);
-                }
-            }
-        }
-        let mut out = BTreeMap::new();
-        for (name, tail) in &mut self.tails {
-            let chunk = tail.read_new();
-            if !chunk.lines.is_empty() || chunk.truncated {
-                out.insert(*name, chunk);
-            }
-        }
-        out
-    }
 }
 
 /// 轮询节拍：炉石在跑时 400 ms，否则 1800 ms。
@@ -248,11 +113,964 @@ pub fn poll_interval_ms(hs_running: bool) -> u64 {
     }
 }
 
+/// 文件 mtime（epoch 毫秒）；取不到按 0（= TS 里 stat 失败的分支）。
+#[must_use]
+pub fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/* ─────────────────────────────── Tail ─────────────────────────────── */
+
+/// 单个文件的 tail 游标。行切分（BOM / CRLF / NUL / 超长行 / 跨块 UTF-8）全托给
+/// `hm_core::log::tail::CatchupLineSplitter`。
+#[derive(Debug)]
+pub struct TailState {
+    path: PathBuf,
+    offset: u64,
+    splitter: CatchupLineSplitter,
+    /// 本次 stat 到的 mtime（跨文件归并的日期锚）。
+    anchor_ms: i64,
+    /// 本轮有没有新增内容。
+    grew: bool,
+    /// 连续读失败次数（ENOENT 不计）。
+    failures: u32,
+    last_error: Option<String>,
+}
+
+impl TailState {
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        TailState {
+            path,
+            offset: 0,
+            splitter: CatchupLineSplitter::new(0, MAX_CATCHUP_LINE_CHARS),
+            anchor_ms: 0,
+            grew: false,
+            failures: 0,
+            last_error: None,
+        }
+    }
+
+    /// 当前偏移（诊断 / 测试用）。
+    #[must_use]
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// 本次 stat 到的 mtime（归并锚点）。
+    #[must_use]
+    pub fn anchor_ms(&self) -> i64 {
+        self.anchor_ms
+    }
+
+    /// 本轮有没有新增内容。
+    #[must_use]
+    pub fn grew(&self) -> bool {
+        self.grew
+    }
+
+    #[must_use]
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    /// 把增量起点钉到已解析的行边界（TS `Tail.seekTo`）。
+    pub fn seek_to(&mut self, offset: u64) {
+        self.offset = offset;
+        self.splitter = CatchupLineSplitter::new(offset, MAX_CATCHUP_LINE_CHARS);
+    }
+
+    /// 跳到文件末尾（追赶降级 / 跳过时用）。
+    pub fn seek_to_end(&mut self) {
+        let size = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        self.seek_to(size);
+    }
+
+    fn note_failure(&mut self, e: &std::io::Error) {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            // 炉石还没生成这个文件是常态，不算故障
+            self.failures = 0;
+            self.last_error = None;
+            return;
+        }
+        self.failures = self.failures.saturating_add(1);
+        self.last_error = Some(error_label(e));
+    }
+
+    /// 读出新增的完整行。单次最多读 [`MAX_TAIL_READ_BYTES`]，剩下的下一拍继续。
+    pub fn read_new(&mut self) -> Vec<String> {
+        self.grew = false;
+        let meta = match std::fs::metadata(&self.path) {
+            Ok(m) => m,
+            Err(e) => {
+                self.note_failure(&e);
+                return Vec::new();
+            }
+        };
+        self.anchor_ms = mtime_ms(&meta);
+        let size = meta.len();
+        if is_truncated(size, self.offset) {
+            // 炉石重开了同名文件：从头再读，解析器状态由调用方重置
+            tracing::info!("[watcher] {} 被截断，从头重读", self.path.display());
+            self.seek_to(0);
+            self.grew = true;
+        }
+        if size == self.offset {
+            self.failures = 0;
+            self.last_error = None;
+            return Vec::new();
+        }
+        let want = usize::try_from((size - self.offset).min(MAX_TAIL_READ_BYTES)).unwrap_or(0);
+        let mut file = match File::open(&self.path) {
+            Ok(f) => f,
+            Err(e) => {
+                self.note_failure(&e);
+                return Vec::new();
+            }
+        };
+        if let Err(e) = file.seek(SeekFrom::Start(self.offset)) {
+            self.note_failure(&e);
+            return Vec::new();
+        }
+        let mut buf = vec![0u8; want];
+        let read = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => {
+                self.note_failure(&e);
+                return Vec::new();
+            }
+        };
+        self.failures = 0;
+        self.last_error = None;
+        buf.truncate(read);
+        let pos = self.offset;
+        self.offset += read as u64;
+        self.grew = read > 0;
+        self.splitter.push(pos, &buf)
+    }
+}
+
+/// 错误标签（TS `errorLabel`：优先 errno，否则 message）。
+fn error_label(e: &std::io::Error) -> String {
+    e.raw_os_error()
+        .map_or_else(|| e.to_string(), |c| format!("os error {c}"))
+}
+
+/* ─────────────────────────── 追赶槽 ─────────────────────────── */
+
+/// 一个文件的冷启动追赶状态（TS `CatchupSlot`）。
+#[derive(Debug, Clone)]
+struct Slot {
+    name: &'static str,
+    pending: bool,
+    failures: u32,
+    first_failure_at: i64,
+    last_error: Option<String>,
+    degraded: bool,
+}
+
+impl Slot {
+    fn new(name: &'static str) -> Self {
+        Slot {
+            name,
+            pending: false,
+            failures: 0,
+            first_failure_at: 0,
+            last_error: None,
+            degraded: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.pending = true;
+        self.failures = 0;
+        self.first_failure_at = 0;
+        self.last_error = None;
+        self.degraded = false;
+    }
+
+    /// 记一次失败；用完预算（5 次或 8 s）返回 `true`，调用方跳到文件尾只做增量。
+    fn note_failure(&mut self, error: String, now: i64) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.last_error = Some(error);
+        if self.first_failure_at == 0 {
+            self.first_failure_at = now;
+        }
+        let over = self.failures >= CATCHUP_MAX_FAILURES
+            || now - self.first_failure_at >= CATCHUP_FAIL_BUDGET_MS;
+        if over {
+            self.pending = false;
+            self.degraded = true;
+        }
+        over
+    }
+}
+
+/* ─────────────────────────── LogWatcher ─────────────────────────── */
+
+/// 四文件的 tail 集合 + 会话目录跟踪（TS `LogWatcher`）。
+#[derive(Debug)]
+pub struct LogWatcher {
+    logs_dir: Option<PathBuf>,
+    session_dir: Option<PathBuf>,
+    tails: Vec<TailState>,
+    slots: Vec<Slot>,
+    /// 追赶期先读进来、等和 Power 行交错发出的 Decks 行。
+    pending_decks: Vec<String>,
+    pending_decks_anchor: i64,
+    last_growth_at: i64,
+    progress: Option<CatchupVM>,
+    progress_at: i64,
+    /// 本次追赶因无法有界确认观战状态而置了守卫，收口时必须配对撤销（L-08）。
+    spectate_guard: bool,
+}
+
+impl Default for LogWatcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LogWatcher {
+    #[must_use]
+    pub fn new() -> Self {
+        LogWatcher {
+            logs_dir: None,
+            session_dir: None,
+            tails: Vec::new(),
+            slots: TAIL_NAMES.iter().map(|n| Slot::new(n)).collect(),
+            pending_decks: Vec::new(),
+            pending_decks_anchor: 0,
+            last_growth_at: 0,
+            progress: None,
+            progress_at: 0,
+            spectate_guard: false,
+        }
+    }
+
+    /// 当前会话目录（状态页的 `hs.logsDir` 来源）。
+    #[must_use]
+    pub fn session_dir(&self) -> Option<&Path> {
+        self.session_dir.as_deref()
+    }
+
+    /// 下一拍的间隔（TS `desiredPollMs`）。
+    #[must_use]
+    pub fn poll_interval_ms(&self, hs_running: bool, now: i64) -> u64 {
+        // 刚有增长：即使进程探测滞后，也保持高频以免漏行
+        if self.last_growth_at > 0 && now - self.last_growth_at < IDLE_AFTER_MS {
+            return POLL_ACTIVE_MS;
+        }
+        if !hs_running {
+            return POLL_IDLE_MS;
+        }
+        // P2-14：增量读正在失败时 grew 恒 false，按原逻辑会降到 IDLE 轮询——
+        // 表现得像「炉石没在跑」。读失败期间保持高频，恢复后第一时间跟上。
+        if self.tails.iter().any(|t| t.failures > 0) {
+            return POLL_ACTIVE_MS;
+        }
+        if self.last_growth_at > 0 && now - self.last_growth_at >= IDLE_AFTER_MS {
+            return POLL_IDLE_MS;
+        }
+        POLL_ACTIVE_MS
+    }
+
+    /// 追赶是否还有槽没收口。
+    #[must_use]
+    pub fn catchup_pending(&self) -> bool {
+        self.slots.iter().any(|s| s.pending)
+    }
+
+    /// `hs.logIngestError` 的 watcher 那一半（TS `get ingestError()`）。
+    #[must_use]
+    pub fn ingest_error(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        for s in &self.slots {
+            if s.degraded {
+                let e = s.last_error.as_deref().unwrap_or("read failed");
+                parts.push(format!("{}: {e} ×{}, catchup skipped", s.name, s.failures));
+            }
+        }
+        for (i, t) in self.tails.iter().enumerate() {
+            if t.failures >= INCREMENTAL_READ_ALERT_FAILURES {
+                let e = t.last_error.as_deref().unwrap_or("read failed");
+                parts.push(format!(
+                    "{}: {e} ×{}, incremental read failing",
+                    TAIL_NAMES.get(i).copied().unwrap_or("?"),
+                    t.failures
+                ));
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
+    /// 追赶进度（`hs.catchup`）。
+    #[must_use]
+    pub fn progress(&self) -> Option<&CatchupVM> {
+        self.progress.as_ref()
+    }
+
+    fn begin_phase(&mut self, phase: CatchupPhase, total: u64) {
+        self.progress = Some(CatchupVM {
+            phase,
+            bytes_done: 0,
+            bytes_total: i64::try_from(total).unwrap_or(i64::MAX),
+        });
+        self.progress_at = 0;
+    }
+
+    fn note_chunk(&mut self, bytes: u64) {
+        if let Some(p) = self.progress.as_mut() {
+            let add = i64::try_from(bytes).unwrap_or(0);
+            p.bytes_done = (p.bytes_done + add).min(p.bytes_total);
+        }
+    }
+
+    /// 200 ms 节流地把进度写进引擎；`force` 用于首帧与清空。
+    fn publish_progress(&mut self, app: &AppHandle, force: bool) {
+        let now = crate::logging::now_ms();
+        if !force && now - self.progress_at < CATCHUP_PROGRESS_MS {
+            return;
+        }
+        self.progress_at = now;
+        let p = self.progress.clone();
+        with_engine(app, |e| e.set_catchup(p));
+        crate::app::broadcast(app);
+    }
+
+    fn tail(&mut self, idx: usize) -> &mut TailState {
+        &mut self.tails[idx]
+    }
+
+    /* ────────────────────── 会话 ────────────────────── */
+
+    /// 日志根不可读：解绑（TS `detachSession`）。
+    fn detach(&mut self, app: &AppHandle) {
+        self.logs_dir = None;
+        self.pending_decks.clear();
+        self.pending_decks_anchor = 0;
+        self.progress = None;
+        if self.session_dir.take().is_none() {
+            return;
+        }
+        self.tails.clear();
+        for s in &mut self.slots {
+            s.pending = false;
+        }
+        with_engine(app, |e| {
+            e.set_catchup(None);
+            // hm-core 的 `detach_session` 是「宽限到点」的那一下；这里只排计时
+            e.arm_detach(crate::logging::now_ms());
+        });
+        ctx_set_logs_dir(app, None);
+        crate::app::broadcast(app);
+    }
+
+    /// 切到新的会话目录（TS `initSession`）。
+    fn init_session(&mut self, app: &AppHandle, dir: &Path) {
+        tracing::info!("[watcher] 切换会话目录：{}", dir.display());
+        self.session_dir = Some(dir.to_path_buf());
+        self.tails = WATCHED_FILES
+            .iter()
+            .map(|n| TailState::new(dir.join(n)))
+            .collect();
+        // 上一会话的追赶必须先作废，否则旧 fd 的分块还会往新会话里喷行
+        self.cancel_catchup(app);
+        for s in &mut self.slots {
+            s.reset();
+        }
+        self.pending_decks.clear();
+        self.pending_decks_anchor = 0;
+        self.last_growth_at = crate::logging::now_ms();
+
+        let power_anchor = std::fs::metadata(dir.join("Power.log"))
+            .map(|m| mtime_ms(&m))
+            .unwrap_or(0);
+        let arena_anchor = arena_session_anchor(dir);
+        let key = dir.to_string_lossy().into_owned();
+        // W2-data: arena —— 换会话要先把竞技场 contains 静默窗收掉
+        // （`Stores::cancel_arena_contains()`，在 `Ctx` 锁之外调）
+        with_engine(app, |e| {
+            e.disarm_detach();
+            e.reset_session(&key, power_anchor, arena_anchor);
+        });
+        ctx_set_logs_dir(app, Some(key));
+        crate::app::broadcast(app);
+    }
+
+    /// 作废在途追赶并配对观战守卫（TS `cancelCatchup` + `catchupPowerLog` 的 finally）。
+    fn cancel_catchup(&mut self, app: &AppHandle) {
+        if self.spectate_guard {
+            self.spectate_guard = false;
+            with_engine(app, |e| e.set_spectate_guard(false));
+        }
+        self.progress = None;
+    }
+
+    /* ────────────────────── 一拍 ────────────────────── */
+
+    /// 轮询一拍。返回是否需要广播。
+    pub async fn tick(&mut self, app: &AppHandle) {
+        let Some(logs) = resolve_logs_dir(app) else {
+            self.detach(app);
+            return;
+        };
+        self.logs_dir = Some(logs.clone());
+        let Some(latest) = find_newest_session_dir(&logs) else {
+            self.detach(app);
+            return;
+        };
+        if self.session_dir.as_deref() != Some(latest.as_path()) {
+            self.init_session(app, &latest);
+            return; // 本拍不做增量读
+        }
+        // 追赶未全部收口前不做增量读：每个文件都有失败预算，等待有界
+        if self.catchup_pending() {
+            self.run_catchup(app).await;
+            return;
+        }
+        self.incremental(app);
+    }
+
+    /// 增量读（TS `tickInner` 的后半段）。
+    fn incremental(&mut self, app: &AppHandle) {
+        if self.tails.len() < 4 {
+            return;
+        }
+        let decks_lines = self.tail(DECKS).read_new();
+        let loading_lines = self.tail(LOADING).read_new();
+        let arena_lines = self.tail(ARENA).read_new();
+        let power_lines = self.tail(POWER).read_new();
+        let truncated = self.tails.iter().any(|t| t.grew && t.offset == 0);
+        let (pa, la, da) = (
+            self.tails[POWER].anchor_ms,
+            self.tails[LOADING].anchor_ms,
+            self.tails[DECKS].anchor_ms,
+        );
+        if self.tails.iter().any(TailState::grew) {
+            self.last_growth_at = crate::logging::now_ms();
+        }
+        let watcher_error = self.ingest_error();
+
+        let batches = tail::interleave_decks_into_batches(
+            &tail::merge_lines_by_time(&power_lines, &loading_lines, pa, la),
+            &decks_lines,
+            da,
+            pa,
+            la,
+        );
+        if batches.is_empty() && arena_lines.is_empty() && !truncated {
+            // 无新行：仅在故障文案变化时才广播
+            let changed = with_engine(app, |e| {
+                let before = e.log_ingest_error();
+                e.set_watcher_error(watcher_error.clone());
+                before != e.log_ingest_error()
+            })
+            .unwrap_or(false);
+            if changed {
+                crate::app::broadcast(app);
+            }
+            return;
+        }
+        let now = crate::logging::now_ms();
+        let changed = with_engine(app, |e| {
+            if truncated {
+                e.reset_parsers();
+            }
+            e.set_watcher_error(watcher_error);
+            e.set_log_anchor(pa);
+            if !arena_lines.is_empty() {
+                e.feed_arena(&arena_lines, false, now);
+            }
+            e.feed_batches(&batches, false);
+            e.take_changed()
+        })
+        .unwrap_or(false);
+        if changed || !arena_lines.is_empty() {
+            crate::app::broadcast(app);
+        }
+    }
+
+    /* ────────────────────── 冷启动追赶 ────────────────────── */
+
+    /// TS `runInitialCatchup`：顺序 decks（只读不发）→ loading → arena → power。
+    async fn run_catchup(&mut self, app: &AppHandle) {
+        let now = crate::logging::now_ms();
+        // 1. Decks：整读但**不发**，留着和 Power 行交错
+        if self.slots[DECKS].pending {
+            match self.read_whole(DECKS) {
+                Ok(lines) => {
+                    self.pending_decks = lines;
+                    self.pending_decks_anchor = self.tails[DECKS].anchor_ms;
+                    self.slots[DECKS].pending = false;
+                }
+                Err(e) => {
+                    if self.slots[DECKS].note_failure(e, now) {
+                        self.tail(DECKS).seek_to_end();
+                        self.pending_decks.clear();
+                    }
+                    return;
+                }
+            }
+        }
+        // 2. LoadingScreen：整读并整批发（离场事件须先于对局回放）
+        if self.slots[LOADING].pending {
+            match self.read_whole(LOADING) {
+                Ok(lines) => {
+                    if !lines.is_empty() {
+                        with_engine(app, |e| e.feed_loading(&lines));
+                    }
+                    self.slots[LOADING].pending = false;
+                }
+                Err(e) => {
+                    if self.slots[LOADING].note_failure(e, now) {
+                        self.tail(LOADING).seek_to_end();
+                    }
+                    return;
+                }
+            }
+        }
+        // 3. Arena：与 power/decks/loading 无顺序依赖
+        if self.slots[ARENA].pending {
+            match self.read_whole(ARENA) {
+                Ok(lines) => {
+                    if !lines.is_empty() {
+                        with_engine(app, |e| e.feed_arena(&lines, true, now));
+                    }
+                    self.slots[ARENA].pending = false;
+                }
+                Err(e) => {
+                    if self.slots[ARENA].note_failure(e, now) {
+                        self.tail(ARENA).seek_to_end();
+                    }
+                }
+            }
+        }
+        // 4. Power：前两个收口后才开始（离场事件顺序约束）
+        if self.slots[POWER].pending && !self.slots[DECKS].pending && !self.slots[LOADING].pending {
+            if let Err(e) = self.catchup_power(app).await {
+                if self.slots[POWER].note_failure(e, now) {
+                    self.tail(POWER).seek_to_end();
+                    self.finish_catchup(app);
+                }
+            }
+        }
+    }
+
+    /// 整读一个小文件（TS `readCatchupWholeFile`）：超 8 MiB 只取尾部。
+    fn read_whole(&mut self, idx: usize) -> Result<Vec<String>, String> {
+        let path = self.tails[idx].path.clone();
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.tail(idx).seek_to(0);
+                return Ok(Vec::new());
+            }
+            Err(e) => return Err(error_label(&e)),
+        };
+        self.tails[idx].anchor_ms = mtime_ms(&meta);
+        let size = meta.len();
+        let mut file = File::open(&path).map_err(|e| error_label(&e))?;
+        let hinted = tail::whole_catchup_start(size, MAX_WHOLE_CATCHUP_BYTES);
+        let start = if hinted == 0 {
+            0
+        } else {
+            tail::find_line_start(&mut file, hinted, hinted.saturating_sub(64 * 1024))
+                .map_err(|e| e.to_string())?
+                .unwrap_or(hinted)
+        };
+        file.seek(SeekFrom::Start(start))
+            .map_err(|e| error_label(&e))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf).map_err(|e| error_label(&e))?;
+        let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
+        let lines = splitter.push(start, &buf);
+        self.tail(idx).seek_to(splitter.line_boundary().max(start));
+        Ok(lines)
+    }
+
+    /// TS `catchupPowerLog`：定位回放起点，再分块回放。
+    async fn catchup_power(&mut self, app: &AppHandle) -> Result<(), String> {
+        let path = self.tails[POWER].path.clone();
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.tail(POWER).seek_to(0);
+                self.finish_catchup(app);
+                return Ok(());
+            }
+            Err(e) => return Err(error_label(&e)),
+        };
+        let size = meta.len();
+        let power_anchor = mtime_ms(&meta);
+        self.tails[POWER].anchor_ms = power_anchor;
+        let mut file = File::open(&path).map_err(|e| error_label(&e))?;
+        let scan_min = size.saturating_sub(MAX_REVERSE_SCAN_BYTES);
+
+        self.begin_phase(CatchupPhase::Scan, size - scan_min);
+        self.publish_progress(app, true);
+
+        // 正扫窗口内**全部** CREATE_GAME，取最早一局（启动前已打完的局也要补记，L1）
+        let create_games =
+            tail::scan_create_game_offsets(&mut file, size, scan_min).map_err(|e| e.to_string())?;
+        let mark_pos = create_games.first().copied();
+        self.note_chunk(size - scan_min);
+        self.publish_progress(app, false);
+        tokio::task::yield_now().await;
+
+        let mark_pos = match mark_pos {
+            Some(p) => Some(p),
+            None => {
+                // 回退：最后一个 `GameEntity EntityID=`（powerLog 会合成伪对局，不记战绩）
+                tail::scan_last_marker(&mut file, size, GAME_ENTITY_MARK, scan_min)
+                    .map_err(|e| e.to_string())?
+            }
+        };
+        let Some(mark_pos) = mark_pos else {
+            return self.skip_power(app, size);
+        };
+        let Some(line_start) =
+            tail::find_line_start(&mut file, mark_pos, scan_min).map_err(|e| e.to_string())?
+        else {
+            return self.skip_power(app, size);
+        };
+
+        // 观战守卫：回放前一次反扫 Begin/End（L-08：finally 无条件配对）
+        self.replay_spectate_marker(app, &mut file, line_start, scan_min)
+            .await?;
+
+        tracing::info!(
+            "[watcher] 冷启动追赶：{} 从 {line_start} 起回放 {} 字节（窗口内 {} 局）",
+            path.display(),
+            size - line_start,
+            create_games.len()
+        );
+        self.begin_phase(CatchupPhase::Replay, size - line_start);
+        self.publish_progress(app, true);
+        let boundary = self
+            .replay_power(app, &mut file, line_start, size, power_anchor)
+            .await?;
+        self.tail(POWER).seek_to(boundary.max(line_start));
+        self.finish_catchup(app);
+        Ok(())
+    }
+
+    /// 窗口内没有任何对局标记：跳到文件尾，只发存量 Decks（TS `finishSkip`）。
+    fn skip_power(&mut self, app: &AppHandle, size: u64) -> Result<(), String> {
+        self.tail(POWER).seek_to(size);
+        self.finish_catchup(app);
+        Ok(())
+    }
+
+    /// TS `streamCatchupPower`：64 KiB 分块回放，Decks 行按日志时间插进去。
+    async fn replay_power(
+        &mut self,
+        app: &AppHandle,
+        file: &mut File,
+        start: u64,
+        end: u64,
+        power_anchor: i64,
+    ) -> Result<u64, String> {
+        let decks: Vec<String> = std::mem::take(&mut self.pending_decks);
+        let decks_at = tail::unfolded_anchored_log_times(&decks, self.pending_decks_anchor);
+        let mut deck_index = 0usize;
+        let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
+
+        for plan in tail::plan_chunks(start, end) {
+            let len = usize::try_from(plan.len()).unwrap_or(0);
+            file.seek(SeekFrom::Start(plan.start))
+                .map_err(|e| error_label(&e))?;
+            let mut buf = vec![0u8; len];
+            let read = file.read(&mut buf).map_err(|e| error_label(&e))?;
+            buf.truncate(read);
+            let lines = splitter.push(plan.start, &buf);
+            if !lines.is_empty() {
+                // 逐行判 Decks 是否该先发（`deckLineDueAt`）；Decks 发完后不再算时间（L-06）
+                let mut pending_power: Vec<String> = Vec::new();
+                let mut out: Vec<LineBatch> = Vec::new();
+                for line in lines {
+                    if deck_index < decks.len() {
+                        let event_at = tail::anchored_ticks(
+                            hm_core::log::time::log_time_ticks(&line),
+                            power_anchor,
+                        );
+                        let mut due: Vec<String> = Vec::new();
+                        while deck_index < decks.len()
+                            && tail::deck_line_due_at(decks_at[deck_index], event_at)
+                        {
+                            due.push(decks[deck_index].clone());
+                            deck_index += 1;
+                        }
+                        if !due.is_empty() {
+                            if !pending_power.is_empty() {
+                                out.push(LineBatch {
+                                    kind: LogKind::Power,
+                                    lines: std::mem::take(&mut pending_power),
+                                });
+                            }
+                            out.push(LineBatch {
+                                kind: LogKind::Decks,
+                                lines: due,
+                            });
+                        }
+                    }
+                    pending_power.push(line);
+                }
+                if !pending_power.is_empty() {
+                    out.push(LineBatch {
+                        kind: LogKind::Power,
+                        lines: pending_power,
+                    });
+                }
+                with_engine(app, |e| {
+                    e.set_log_anchor(power_anchor);
+                    e.feed_batches(&out, true);
+                });
+            }
+            self.note_chunk(read as u64);
+            self.publish_progress(app, false);
+            // 每块让出一次：追赶期间单次占用 = 一个 64 KiB 块的解析（L1）
+            tokio::task::yield_now().await;
+            if read < len {
+                break;
+            }
+        }
+        // 剩余 Decks 末尾一次补发
+        if deck_index < decks.len() {
+            let rest = decks[deck_index..].to_vec();
+            with_engine(app, |e| e.feed_decks(&rest));
+        }
+        Ok(splitter.line_boundary())
+    }
+
+    /// TS `replaySpectateMarker`：回放起点之前最近的 Begin/End 观战标记。
+    async fn replay_spectate_marker(
+        &mut self,
+        app: &AppHandle,
+        file: &mut File,
+        before: u64,
+        scan_min: u64,
+    ) -> Result<(), String> {
+        let latest = tail::scan_last_any_marker(
+            file,
+            before,
+            &[SPECTATE_BEGIN_MARK, SPECTATE_END_MARK],
+            scan_min,
+        )
+        .map_err(|e| e.to_string())?;
+        tokio::task::yield_now().await;
+        let Some((marker, pos)) = latest else {
+            if scan_min > 0 {
+                // 更老的观战状态无法在有界窗口内确认：只禁用本次 catchup 记战绩
+                self.spectate_guard = true;
+                with_engine(app, |e| e.set_spectate_guard(true));
+            }
+            return Ok(());
+        };
+        if marker == SPECTATE_END_MARK {
+            return Ok(());
+        }
+        let Some(line_start) =
+            tail::find_line_start(file, pos, scan_min).map_err(|e| e.to_string())?
+        else {
+            self.spectate_guard = true;
+            with_engine(app, |e| e.set_spectate_guard(true));
+            return Ok(());
+        };
+        // 真实观战 Begin 行：作为追赶的**开头**重放一行
+        file.seek(SeekFrom::Start(line_start))
+            .map_err(|e| error_label(&e))?;
+        let mut buf = vec![0u8; usize::try_from(pos - line_start + 256).unwrap_or(256)];
+        let read = file.read(&mut buf).map_err(|e| error_label(&e))?;
+        buf.truncate(read);
+        let text = String::from_utf8_lossy(&buf);
+        if let Some(line) = text.lines().next().filter(|l| !l.is_empty()) {
+            let one = vec![line.trim_end_matches('\r').to_string()];
+            with_engine(app, |e| e.feed_power(&one, true));
+        }
+        Ok(())
+    }
+
+    /// 追赶收口（TS `power-catchup-end` + 守卫配对 + 进度清空）。
+    ///
+    /// 记一行 INFO：L1 的「追赶花了多久 / 停在哪个偏移」在真机排查时是第一手证据。
+    fn finish_catchup(&mut self, app: &AppHandle) {
+        tracing::info!(
+            "[watcher] 追赶收口，Power.log 续读偏移 {}",
+            self.tails.get(POWER).map_or(0, TailState::offset)
+        );
+        self.slots[POWER].pending = false;
+        let guard = std::mem::replace(&mut self.spectate_guard, false);
+        let rest: Vec<String> = std::mem::take(&mut self.pending_decks);
+        self.pending_decks_anchor = 0;
+        self.progress = None;
+        let error = self.ingest_error();
+        with_engine(app, |e| {
+            if !rest.is_empty() {
+                e.feed_decks(&rest);
+            }
+            if guard {
+                e.set_spectate_guard(false);
+            }
+            e.set_catchup(None);
+            e.set_watcher_error(error);
+            e.finish_power_catchup();
+        });
+        self.progress_at = 0;
+        crate::app::broadcast(app);
+    }
+}
+
+/* ─────────────────────────── 驱动 ─────────────────────────── */
+
+/// 借出 [`crate::engine::Engine`] 做一件事。引擎未装配（占位期 / 测试）时返回 `None`。
+///
+/// **闭包里只做纯内存运算**：它在 `Ctx` 锁内跑（模块 `context` 的锁约定）。
+fn with_engine<R>(app: &AppHandle, f: impl FnOnce(&mut crate::engine::Engine) -> R) -> Option<R> {
+    let ctx = app.try_state::<AppContext>()?;
+    ctx.with(|c| c.tracker.as_engine_mut().map(f))
+}
+
+fn ctx_set_logs_dir(app: &AppHandle, dir: Option<String>) {
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        ctx.with(|c| c.watcher_logs_dir = dir);
+    }
+}
+
+/// `Logs` 根目录。`HEARTHMATE_LOGS_DIR` 优先（开发 / 回放用），否则走安装目录探测。
+#[must_use]
+pub fn resolve_logs_dir(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dev) = std::env::var("HEARTHMATE_LOGS_DIR") {
+        let p = PathBuf::from(dev);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    let ctx = app.try_state::<AppContext>()?;
+    let install = ctx.with(|c| c.hs_install_dir.clone());
+    if install.trim().is_empty() {
+        return None;
+    }
+    let p = Path::new(install.trim()).join("Logs");
+    p.is_dir().then_some(p)
+}
+
+/// `Arena.log` 的会话锚（TS `arenaParser.reset(sessionDir)` 里建立的那一束）。
+#[must_use]
+pub fn arena_session_anchor(session_dir: &Path) -> hm_core::log::arena::SessionAnchor {
+    let name = session_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let session_start_ms = hm_core::log::arena::parse_hearthstone_session_dir_start_ms(&name);
+    let arena = session_dir.join("Arena.log");
+    let session_anchor_ms = std::fs::metadata(&arena).map(|m| mtime_ms(&m)).unwrap_or(0);
+    // 全文预扫（跨日回绕）；超 8 MiB 的 Arena.log 不存在，直接整读
+    let scan = std::fs::read_to_string(&arena).ok().and_then(|text| {
+        let tod = session_start_ms.rem_euclid(24 * 60 * 60 * 1000);
+        hm_core::log::arena::scan_catchup_day_rollbacks(&text, tod)
+    });
+    hm_core::log::arena::SessionAnchor {
+        session_start_ms,
+        session_anchor_ms,
+        scan,
+    }
+}
+
+/* ─────────────────────── --replay（开发自检） ─────────────────────── */
+
+/// 把一份 `Power.log`（及同目录的 `Decks.log` / `LoadingScreen.log` / `Arena.log`）
+/// 整份喂进引擎，走**与实时轮询完全相同的那条路**：`TailState` 读行 →
+/// `merge_lines_by_time` → `interleave_decks_into_batches` → `Engine::feed_batches`。
+///
+/// 给两处用：`--replay <Power.log>` 开发参数，以及 `tests/replay_e2e.rs`
+/// （所以它不碰 `AppHandle`，纯同步）。
+///
+/// **按实时行喂**（`catchup = false`）而不是追赶：追赶末尾的 `finish_power_catchup`
+/// 会把刚重放出的已结束对局清掉，状态页就看不到那一局了。
+///
+/// # Errors
+///
+/// 读不到 `Power.log` 时返回错误串；其余三个文件缺失按空处理（炉石不一定生成）。
+pub fn replay_log_file(engine: &mut crate::engine::Engine, power_log: &Path) -> Result<(), String> {
+    if !power_log.is_file() {
+        return Err(format!("读不到 {}", power_log.display()));
+    }
+    let dir = power_log.parent().unwrap_or(Path::new("."));
+    let drain = |path: PathBuf| -> (Vec<String>, i64) {
+        let mut tail = TailState::new(path);
+        let mut lines = Vec::new();
+        // 单次读有 4 MiB 上限，真实 Power.log 可能更大：读到不再增长为止
+        loop {
+            let chunk = tail.read_new();
+            if chunk.is_empty() {
+                break;
+            }
+            lines.extend(chunk);
+        }
+        (lines, tail.anchor_ms())
+    };
+    let (power_lines, pa) = drain(power_log.to_path_buf());
+    let (loading_lines, la) = drain(dir.join("LoadingScreen.log"));
+    let (decks_lines, da) = drain(dir.join("Decks.log"));
+    let (arena_lines, _) = drain(dir.join("Arena.log"));
+
+    let key = dir.to_string_lossy().into_owned();
+    engine.reset_session(&key, pa, arena_session_anchor(dir));
+    engine.set_log_anchor(pa);
+    if !arena_lines.is_empty() {
+        engine.feed_arena(&arena_lines, true, crate::logging::now_ms());
+    }
+    let batches = tail::interleave_decks_into_batches(
+        &tail::merge_lines_by_time(&power_lines, &loading_lines, pa, la),
+        &decks_lines,
+        da,
+        pa,
+        la,
+    );
+    engine.feed_batches(&batches, false);
+    tracing::info!(
+        "[replay] {} 行 Power / {} 行 Decks / {} 行 Arena 已重放",
+        power_lines.len(),
+        decks_lines.len(),
+        arena_lines.len()
+    );
+    Ok(())
+}
+
+/// 起日志轮询任务（TS `watcher.start()`）。
+pub fn spawn_log_watcher(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut w = LogWatcher::new();
+        loop {
+            let Some(ctx) = handle.try_state::<AppContext>() else {
+                tokio::time::sleep(std::time::Duration::from_millis(POLL_IDLE_MS)).await;
+                continue;
+            };
+            let (quitting, running) = ctx.with(|c| (c.is_quitting, c.hs_process_running));
+            if quitting {
+                return;
+            }
+            let wait = w.poll_interval_ms(running, crate::logging::now_ms());
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            if ctx.with(|c| c.is_quitting) {
+                return;
+            }
+            w.tick(&handle).await;
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        find_newest_session_dir, is_truncated, newest_session_dir, poll_interval_ms,
-        take_complete_lines, LogWatcher, TailState, WATCHED_FILES,
+        error_label, find_newest_session_dir, is_truncated, newest_session_dir, poll_interval_ms,
+        LogWatcher, TailState, WATCHED_FILES,
     };
     use std::io::Write as _;
 
@@ -273,20 +1091,6 @@ mod tests {
     }
 
     #[test]
-    fn take_lines_keeps_partial_and_strips_cr() {
-        let mut buf = "a\r\nb\nhalf".to_string();
-        assert_eq!(take_complete_lines(&mut buf), vec!["a", "b"]);
-        assert_eq!(buf, "half", "半行留在缓冲里");
-        // 一行都没读全
-        let mut none = "nothing yet".to_string();
-        assert!(take_complete_lines(&mut none).is_empty());
-        assert_eq!(none, "nothing yet");
-        // 空行被丢掉（炉石日志里没有语义空行）
-        let mut blanks = "a\n\n\nb\n".to_string();
-        assert_eq!(take_complete_lines(&mut blanks), vec!["a", "b"]);
-    }
-
-    #[test]
     fn truncation_detection() {
         assert!(is_truncated(10, 20));
         assert!(!is_truncated(20, 20));
@@ -300,7 +1104,7 @@ mod tests {
         std::fs::write(&path, "old line\n").expect("写夹具");
         let mut tail = TailState::new(path.clone());
         tail.seek_to_end();
-        assert!(tail.read_new().lines.is_empty(), "从末尾开始跟，不回放历史");
+        assert!(tail.read_new().is_empty(), "从末尾开始跟，不回放历史");
 
         let mut f = std::fs::OpenOptions::new()
             .append(true)
@@ -309,11 +1113,24 @@ mod tests {
         writeln!(f, "new one").expect("追加");
         writeln!(f, "new two").expect("追加");
         drop(f);
-        let chunk = tail.read_new();
-        assert_eq!(chunk.lines, vec!["new one", "new two"]);
-        assert!(!chunk.truncated);
-        // 没有新内容时是空块
-        assert!(tail.read_new().lines.is_empty());
+        assert_eq!(tail.read_new(), vec!["new one", "new two"]);
+        assert!(tail.read_new().is_empty(), "没有新内容时是空块");
+    }
+
+    #[test]
+    fn tail_keeps_partial_lines_and_strips_cr() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("Power.log");
+        std::fs::write(&path, "a\r\nb\nhalf").expect("写夹具");
+        let mut tail = TailState::new(path.clone());
+        assert_eq!(tail.read_new(), vec!["a", "b"]);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("打开")
+            .write_all(b"-rest\n")
+            .expect("追加");
+        assert_eq!(tail.read_new(), vec!["half-rest"], "半行留在缓冲里");
     }
 
     #[test]
@@ -322,66 +1139,109 @@ mod tests {
         let path = dir.path().join("Power.log");
         std::fs::write(&path, "one\ntwo\nthree\n").expect("写夹具");
         let mut tail = TailState::new(path.clone());
-        let first = tail.read_new();
-        assert_eq!(first.lines.len(), 3);
-        assert!(!first.truncated);
+        assert_eq!(tail.read_new().len(), 3);
         // 炉石重开了同名文件（内容变短）
         std::fs::write(&path, "fresh\n").expect("重写");
-        let after = tail.read_new();
-        assert!(after.truncated, "必须报截断，否则解析器会接着旧状态跑");
-        assert_eq!(after.lines, vec!["fresh"]);
+        assert_eq!(tail.read_new(), vec!["fresh"]);
+        assert_eq!(tail.offset(), 6);
     }
 
     #[test]
-    fn missing_file_is_not_an_error() {
+    fn missing_file_is_not_a_failure() {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut tail = TailState::new(dir.path().join("Arena.log"));
-        assert_eq!(tail.read_new().lines.len(), 0);
+        assert!(tail.read_new().is_empty());
         assert_eq!(tail.offset(), 0);
-    }
-
-    #[test]
-    fn watcher_switches_session_and_tails_four_files() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let logs = dir.path();
-        let s1 = logs.join("Hearthstone_2026_09_19_08_00_00");
-        std::fs::create_dir_all(&s1).expect("建会话目录");
-        for name in WATCHED_FILES {
-            std::fs::write(s1.join(name), "header\n").expect("写夹具");
-        }
-        let mut w = LogWatcher::new(logs.to_path_buf());
-        assert!(w.poll().is_empty(), "首次切目录从末尾开始跟");
-        assert_eq!(w.session_dir(), Some(s1.as_path()));
-
-        let mut f = std::fs::OpenOptions::new()
-            .append(true)
-            .open(s1.join("Power.log"))
-            .expect("打开");
-        writeln!(f, "D 1: line").expect("追加");
-        drop(f);
-        let out = w.poll();
-        assert_eq!(out.len(), 1);
-        assert_eq!(out["Power.log"].lines, vec!["D 1: line"]);
-
-        // 新会话目录出现：切过去
-        let s2 = logs.join("Hearthstone_2026_09_19_09_00_00");
-        std::fs::create_dir_all(&s2).expect("建会话目录");
-        std::fs::write(s2.join("Power.log"), "").expect("写夹具");
-        assert!(w.poll().is_empty());
-        assert_eq!(w.session_dir(), Some(s2.as_path()));
+        assert_eq!(tail.failures(), 0, "ENOENT 不计失败");
     }
 
     #[test]
     fn missing_logs_dir_yields_no_session() {
         assert!(find_newest_session_dir(std::path::Path::new("/definitely/missing")).is_none());
-        let mut w = LogWatcher::new("/definitely/missing".into());
-        assert!(w.poll().is_empty());
-        assert!(w.session_dir().is_none());
     }
 
     #[test]
-    fn poll_cadence_follows_hs_process() {
+    fn poll_cadence_follows_hs_process_and_growth() {
         assert_eq!(poll_interval_ms(true), 400);
         assert_eq!(poll_interval_ms(false), 1800);
+        let mut w = LogWatcher::new();
+        // 从未增长过 → 高频
+        assert_eq!(w.poll_interval_ms(true, 10_000), 400);
+        // 炉石不在 → 低频
+        assert_eq!(w.poll_interval_ms(false, 10_000), 1800);
+        // 刚有增长 → 即使进程探测说没在跑也保持高频
+        w.last_growth_at = 10_000;
+        assert_eq!(w.poll_interval_ms(false, 12_000), 400);
+        // 静默 8 s 后降频
+        assert_eq!(
+            w.poll_interval_ms(true, 10_000 + super::IDLE_AFTER_MS),
+            1800
+        );
+    }
+
+    #[test]
+    fn ingest_error_reports_degraded_and_failing_tails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut w = LogWatcher::new();
+        assert!(w.ingest_error().is_none());
+        w.slots[super::POWER].degraded = true;
+        w.slots[super::POWER].failures = 5;
+        w.slots[super::POWER].last_error = Some("os error 13".to_string());
+        let text = w.ingest_error().expect("有文案");
+        assert!(text.contains("Power.log"), "{text}");
+        assert!(text.contains("catchup skipped"), "{text}");
+        // 增量读连续失败也要出现
+        let mut t = TailState::new(dir.path().join("Power.log"));
+        t.failures = 3;
+        t.last_error = Some("os error 5".to_string());
+        w.tails = vec![t];
+        let text = w.ingest_error().expect("有文案");
+        assert!(text.contains("incremental read failing"), "{text}");
+        assert!(text.contains("; "), "两段用分号连接：{text}");
+    }
+
+    #[test]
+    fn catchup_slot_budget_degrades_after_five_failures() {
+        let mut s = super::Slot::new("Power.log");
+        s.reset();
+        for i in 1..5 {
+            assert!(
+                !s.note_failure("boom".to_string(), 1000 + i),
+                "第 {i} 次不该降级"
+            );
+        }
+        assert!(s.note_failure("boom".to_string(), 1005), "第 5 次用完预算");
+        assert!(s.degraded && !s.pending);
+        // 时间预算：一次失败但超过 8 s 也降级
+        let mut s2 = super::Slot::new("Decks.log");
+        s2.reset();
+        assert!(!s2.note_failure("boom".to_string(), 1_000));
+        assert!(s2.note_failure("boom".to_string(), 1_000 + super::CATCHUP_FAIL_BUDGET_MS));
+    }
+
+    #[test]
+    fn whole_file_read_takes_the_tail_window() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s1 = dir.path().join("Hearthstone_2026_09_19_08_00_00");
+        std::fs::create_dir_all(&s1).expect("建会话目录");
+        for name in WATCHED_FILES {
+            std::fs::write(s1.join(name), "D 10:00:00.0 header\n").expect("写夹具");
+        }
+        let mut w = LogWatcher::new();
+        w.tails = WATCHED_FILES
+            .iter()
+            .map(|n| TailState::new(s1.join(n)))
+            .collect();
+        let lines = w.read_whole(super::DECKS).expect("整读");
+        assert_eq!(lines, vec!["D 10:00:00.0 header"]);
+        assert_eq!(w.tails[super::DECKS].offset(), 20);
+    }
+
+    #[test]
+    fn error_label_prefers_errno() {
+        let e = std::io::Error::from_raw_os_error(13);
+        assert_eq!(error_label(&e), "os error 13");
+        let e2 = std::io::Error::other("boom");
+        assert_eq!(error_label(&e2), "boom");
     }
 }
