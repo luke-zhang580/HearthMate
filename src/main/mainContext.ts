@@ -96,6 +96,8 @@ export class AppContext {
   cloudStatsFetchedAt: number | undefined;
   /** 全部端点 stale 回落时所用缓存的落盘时间；与 fetchedAt 严格分离，不得互相冒充 */
   cloudStatsStaleAt: number | undefined;
+  /** 卡图磁盘缓存（card-art:// 协议的数据层）；app ready 后建立 */
+  cardArt: import('./cardArtCache').CardArtCache | undefined;
   cloudRefreshTimer: ReturnType<typeof setInterval> | null = null;
   cloudDeckRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   cloudConstructedDeckKey = '';
