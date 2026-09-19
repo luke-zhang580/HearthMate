@@ -24,7 +24,7 @@ import { withTileLoader } from './shared/tileLoader.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 import { arenaPanelSlice } from '../../shared/fpSlices.js';
-import { arenaSeasonHighWinRuns } from '../../shared/arena.js';
+import { arenaRunsInSeason, arenaSeasonHighWinRuns } from '../../shared/arena.js';
 import { arenaSynergyI18nKey } from '../../shared/overlay.js';
 
 interface AppArenaHost {
@@ -589,7 +589,10 @@ function renderArenaContent(state: AppState): void {
   const emptyErr = document.getElementById('arena-empty-err');
   const legend = document.getElementById('arena-legend');
   list.innerHTML = '';
-  const has = arenaCache.length > 0;
+  // 与赛季摘要 / 高胜列表同一窗口：上个补丁的轮次不占主列表（R-27 主列表补齐）
+  const season = state.hs.arenaSeason;
+  const visible = arenaRunsInSeason(arenaCache, season?.startTs ?? 0);
+  const has = visible.length > 0;
   // 两份空态壳按加载结果切换（§5.6）：有缓存时失败只在列表顶上挂一行 `.note.err`，不吞列表
   empty?.classList.toggle('hidden', has || arenaLoadError);
   emptyErr?.classList.toggle('hidden', !arenaLoadError || has);
@@ -604,7 +607,6 @@ function renderArenaContent(state: AppState): void {
   }
 
   // 赛季摘要单源：主进程随 get-arena-runs 计算并经 state.hs.arenaSeason 下发（R-12）
-  const season = state.hs.arenaSeason;
   const seasonHost = sideHost('arena-season-host', list);
   if (season && season.games > 0) seasonHost.append(mkArenaSeasonMetrics(season));
 
@@ -629,7 +631,7 @@ function renderArenaContent(state: AppState): void {
   }
 
   // 「高胜场次」与 season.highWins 同口径：只算本赛季窗口内（R-27）；无赛季信息时退回全部
-  const high = arenaSeasonHighWinRuns(arenaCache, season?.startTs ?? 0).sort(
+  const high = arenaSeasonHighWinRuns(visible, season?.startTs ?? 0).sort(
     (a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0),
   );
   const highHost = sideHost('arena-high-wins-host', list);
@@ -672,9 +674,9 @@ function renderArenaContent(state: AppState): void {
 
   // 列表很长时默认只渲染前 N 条，减轻 DOM 压力
   const runs =
-    arenaShowAll || arenaCache.length <= ARENA_LIST_LIMIT
-      ? arenaCache
-      : arenaCache.slice(0, ARENA_LIST_LIMIT);
+    arenaShowAll || visible.length <= ARENA_LIST_LIMIT
+      ? visible
+      : visible.slice(0, ARENA_LIST_LIMIT);
 
   for (const run of runs) {
     const card = document.createElement('div');
@@ -779,14 +781,14 @@ function renderArenaContent(state: AppState): void {
     list.append(card);
   }
 
-  syncArenaMoreButton();
+  syncArenaMoreButton(visible.length);
 }
 
 /** 「加载更早轮次」（§5.6，与战绩页 `#btn-matches-more` 同构）：>50 轮才出场，点击进 loading 态 */
-function syncArenaMoreButton(): void {
+function syncArenaMoreButton(visibleLen: number): void {
   const more = document.getElementById('btn-arena-more') as HTMLButtonElement | null;
   if (!more) return;
-  const show = !arenaShowAll && arenaCache.length > ARENA_LIST_LIMIT;
+  const show = !arenaShowAll && visibleLen > ARENA_LIST_LIMIT;
   more.classList.toggle('hidden', !show);
   if (more.dataset.bound) return;
   more.dataset.bound = '1';

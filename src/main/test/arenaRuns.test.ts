@@ -126,6 +126,18 @@ test('arenaRunsView：同修订返回同一引用；修订变化只重算输入�
   store.dispose();
 });
 
+test('get-arena-runs：下发列表走 arenaRunsInSeason，与赛季摘要同一窗口', () => {
+  const ipc = fs.readFileSync(path.resolve(__dirname, '../../../src/main/mainIpcHandlers.ts'), 'utf8');
+  assert.match(ipc, /arenaRunsInSeason\(/);
+  assert.match(ipc, /const \{ rows, season \} = arenaRunsView\(host\.ctx\)/);
+  assert.match(ipc, /arenaRunsInSeason\(rows, season\.startTs\)/);
+  const renderer = fs.readFileSync(
+    path.resolve(__dirname, '../../../src/renderer/src/appArena.ts'),
+    'utf8',
+  );
+  assert.match(renderer, /arenaRunsInSeason\(arenaCache,/);
+});
+
 test('arenaRunsView：无补丁日时 30 天窗口按小时对齐，同一小时内摘要引用稳定', () => {
   const { store } = seedStore();
   const ctx = makeCtx(store, [], null);

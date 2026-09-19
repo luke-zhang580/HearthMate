@@ -52,7 +52,7 @@ import {
 } from '../../shared/fpSlices.js';
 import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../../shared/overlay.js';
 import { makeScopedSlot } from '../../shared/scopedSlot.js';
-import { arenaSeasonHighWinRuns } from '../../shared/arena.js';
+import { arenaRunsInSeason, arenaSeasonHighWinRuns } from '../../shared/arena.js';
 import { arenaSeasonRecap } from '../arenaSeason';
 import type { DeckVM } from '../../shared/types.js';
 
@@ -412,7 +412,27 @@ test('makeScopedSlot：嵌套按层恢复，body 抛出也不泄漏槽位', () =
   );
 });
 
-/* ---------- R-27：高胜场次列表与赛季摘要 highWins 同口径 ---------- */
+/* ---------- R-27：主列表 / 高胜场次与赛季摘要同一窗口 ---------- */
+
+test('arenaRunsInSeason：只取赛季窗口内的轮次，条数与 arenaSeasonRecap.games 一致', () => {
+  const runs = [
+    { id: 'old', startTs: 100, wins: 12, losses: 1 },
+    { id: 'in', startTs: 1000, wins: 4, losses: 2 },
+    { id: 'in2', startTs: 2000, wins: 0, losses: 0 },
+  ];
+  const seasonStart = 1000;
+  const visible = arenaRunsInSeason(runs, seasonStart);
+  assert.deepEqual(
+    visible.map((r) => r.id),
+    ['in', 'in2'],
+  );
+  assert.equal(visible.length, arenaSeasonRecap(runs, seasonStart).games);
+  assert.deepEqual(
+    arenaRunsInSeason(runs, 0).map((r) => r.id),
+    ['old', 'in', 'in2'],
+    '无赛季信息退化为全部',
+  );
+});
 
 test('arenaSeasonHighWinRuns：只取赛季窗口内的 ≥10 胜，数量与 arenaSeasonRecap.highWins 一致', () => {
   const runs = [
