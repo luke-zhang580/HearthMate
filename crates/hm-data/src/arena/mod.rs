@@ -1,1 +1,53 @@
-//! 占位。
+//! 竞技场轮次存储与相关纯逻辑（TS：`src/main/arena{Store,Runs,Repair,Season,Live,DeckSync}.ts`
+//! + `src/shared/arena.ts`）。
+//!
+//! | 子模块 | 管什么 |
+//! | --- | --- |
+//! | [`events`] | 输入事件契约（`Arena.log` / `Decks.log` 解析结果的形状） |
+//! | [`store`] | [`ArenaStore`]：轮次状态机、快照合并、拒写闸门、`arena.json` 读写 |
+//! | [`deck_sync`] | 开局码 / 侧车 slots → 权威牌集；选牌的张数与传说团队预览规范化 |
+//! | [`runs`] | 轮次排序、对局归属（指纹优先 / 时间窗兜底）、W/L 按模式分账 |
+//! | [`season`] | 赛季窗口与摘要（补丁日或回退 30 天） |
+//! | [`live`] | 直播选秀态（进行中轮次、已入组牌、三选一取用优先级） |
+//! | [`repair`] | 一次性历史修复的门禁、会话目录枚举、事件重放接线 |
+//!
+//! # 一条贯穿全模块的口径：时间用日志钟，不用墙钟
+//!
+//! 轮次的 `startTs` 优先取日志事件时间（规格 P1-5）。W/L 窗口按对局的日志时间过滤，
+//! 两者必须同钟——否则冷启动 catchup 快放历史日志时，轮次窗口会整体错位、
+//! W/L 绑到错的轮次上。只有拿不到可靠日志时间时才回退墙钟。
+
+pub mod deck_sync;
+pub mod events;
+pub mod live;
+pub mod repair;
+pub mod runs;
+pub mod season;
+pub mod store;
+
+pub use deck_sync::{
+    arena_pick_max_copies, clamp_arena_picks_by_copy_limits,
+    collapse_arena_legendary_browse_prefix, deckstring_covers_deck, decode_arena_deckstring,
+    normalize_arena_picks, ArenaDeckDecode, DbfToCardId, DeckstringDecoder,
+    ARENA_DECK_SOURCE_RULES,
+};
+pub use events::{
+    arena_draft_mode_ends_run, arena_offer_ui_drafting, arena_should_flush_contains_on_event,
+    ArenaEvent, DeckBlock, DeckQueueKind, DeckTrigger, ARENA_CONTAINS_SETTLE_MS,
+};
+pub use repair::{
+    list_arena_session_dirs, replay_arena_events, replay_deck_blocks,
+    should_repair_arena_from_logs, ArenaRepairCounts, ARENA_REPAIR_FLAG,
+};
+pub use runs::{
+    arena_mode_from_game_type, arena_run_record_from_matches, group_arena_matches_by_run,
+    is_arena_match_game_type, sort_arena_runs_chronologically, ArenaMatchRef, ArenaRunRecord,
+};
+pub use season::{
+    arena_patch_date_ms, arena_season_clock, arena_season_recap, arena_season_start_ts,
+    ArenaSeasonRecap, ArenaSeasonRow, ARENA_CLASS_CONTEXTS,
+};
+pub use store::{
+    arena_pre_clear_backup_file, merge_arena_snapshot_counts, ArenaStore, ArenaStoreOptions,
+    PackageMembers, RarityLookup, SetRunModeResult, DEFAULT_PERSIST_DEBOUNCE_MS,
+};

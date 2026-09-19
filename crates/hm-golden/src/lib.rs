@@ -9,6 +9,8 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
+pub mod arena_log;
+
 use std::path::{Path, PathBuf};
 
 /// 金标根目录：仓库根的 `fixtures/golden`。

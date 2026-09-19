@@ -24,3 +24,7 @@ path = "tests/golden.rs"
 [[test]]
 name = "matches"
 path = "tests/matches.rs"
+
+[[test]]
+name = "arena"
+path = "tests/arena.rs"
