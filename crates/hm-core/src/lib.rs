@@ -24,6 +24,7 @@
 #![deny(missing_debug_implementations)]
 
 // 波次 1 才填的模块占位。保留模块路径，使并行分支落地时不必再改 `lib.rs`。
+pub mod bg;
 pub mod cards_db;
 pub mod collate;
 pub mod events;
