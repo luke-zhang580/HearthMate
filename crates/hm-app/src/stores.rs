@@ -770,6 +770,12 @@ impl Stores {
         f(&read_or_recover(&self.cloud_state))
     }
 
+    /// 单测用：直接摆一份云状态（生产路径一律经 [`refresh_cloud_stats_blocking`]）。
+    #[cfg(test)]
+    pub fn with_cloud_state_mut_for_test<R>(&self, f: impl FnOnce(&mut CloudState) -> R) -> R {
+        f(&mut write_or_recover(&self.cloud_state))
+    }
+
     pub fn with_art<R>(&self, f: impl FnOnce(&mut CardArtCache) -> R) -> R {
         f(&mut lock_or_recover(&self.art))
     }
@@ -1121,7 +1127,12 @@ impl Stores {
     /// 作废判据是 [`hm_data::cloud::orchestrate::deck_refresh_invalidates_cloud`]：
     /// **牌表 / 环境 / 职业**变了才丢旧云数据；切片段（先后手 / 对阵）变化只重拉，
     /// 不作废——否则一换牌就把留牌率打成「无统计」。
-    pub fn schedule_constructed_refresh(&self, input: ConstructedInput, now_ms: i64) -> bool {
+    pub fn schedule_constructed_refresh(
+        &self,
+        input: ConstructedInput,
+        demo_mode: bool,
+        now_ms: i64,
+    ) -> bool {
         let key = hm_data::cloud::parse::build_constructed_refresh_key(
             &input.preferred_card_ids,
             &input.mulligan,
@@ -1149,8 +1160,9 @@ impl Stores {
             invalidated
         };
         if invalidated {
-            // 云端合并过的 meta 要退回纯本地，否则上一套卡组的原型会一直挂着
-            self.reload_local_meta(false);
+            // 云端合并过的 meta 要退回纯本地，否则上一套卡组的原型会一直挂着。
+            // `demo_mode` 必须照传设置里那一份：写死 false 会顺手把演示模式关掉。
+            self.reload_local_meta(demo_mode);
         }
         self.constructed_due.store(
             now_ms + hm_data::cloud::parse::CLOUD_DECK_REFRESH_MS,
@@ -2543,13 +2555,6 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         service_updated,
         service_stale,
     );
-    {
-        // TS `refreshCloudStats`：整轮刷新后职业分表一并作废，随后按当前英雄职业重拉
-        let mut state = write_or_recover(&stores.cloud_state);
-        state.arena_by_class_normal.clear();
-        state.arena_by_class_ug.clear();
-        state.arena_class_fetch_key.clear();
-    }
     if let Some(ids) = arena_discover.as_ref().filter(|v| !v.is_empty()) {
         if stores.with_cards_mut(|db| db.apply_arena_discover_pool(ids)) {
             // 派生竞技场系列变了 → 池子缓存要作废：只读快照整份换新
@@ -2577,6 +2582,7 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
     if bg.is_some() {
         state.bg_heroes = bg;
     }
+    let fresh_arena_tables = arena.is_some() || arena_ug.is_some();
     if arena.is_some() {
         state.arena_cards = arena;
     }
@@ -2588,6 +2594,14 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
     }
     if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
         state.arena_class_ug = arena_class_ug;
+    }
+    // TS `refreshCloudStats`：新一轮全职业表到手时职业分表一并作废，
+    // 随后由 `ensure_arena_class_stats` 按当前英雄职业重拉。整轮都没拿到新数据
+    // 就别清——清了只是把上一轮的好数据丢掉，下一轮照样拉不到。
+    if fresh_arena_tables {
+        state.arena_by_class_normal.clear();
+        state.arena_by_class_ug.clear();
+        state.arena_class_fetch_key.clear();
     }
     if archetypes.is_some() {
         state.archetypes = archetypes;
@@ -2725,7 +2739,7 @@ pub fn test_load_cards(stores: &Stores, wire: &Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::{test_stores, Stores};
+    use super::{test_stores, ConstructedInput, Stores};
     use crate::stores::SettingsSnapshot;
     use serde_json::json;
 
@@ -2830,5 +2844,74 @@ mod tests {
             ..SettingsSnapshot::default()
         };
         assert_eq!(bad.cloud_slice().constructed_rank, "legend-diamond");
+    }
+
+    /// 构筑刷新键：切片段变化只重拉，牌表 / 环境 / 职业变化才作废旧云数据。
+    #[test]
+    fn constructed_refresh_debounces_and_invalidates_by_identity() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let input = |cards: &[&str], coin: Option<&str>, format: &str| ConstructedInput {
+            preferred_card_ids: cards.iter().map(|c| (*c).to_string()).collect(),
+            mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(coin, None),
+            format: format.to_string(),
+            hero_class: "MAGE".to_string(),
+        };
+        // 装一份「已经刷过」的云状态，好看出作废
+        s.with_cloud_state_mut_for_test(|st| {
+            st.constructed_loaded = true;
+            st.stats_fetched_at = Some(1.0);
+        });
+
+        assert!(
+            s.schedule_constructed_refresh(input(&["A"], None, "standard"), false, 1_000),
+            "首次必排"
+        );
+        assert!(
+            !s.schedule_constructed_refresh(input(&["A"], None, "standard"), false, 1_000),
+            "键没变不重排"
+        );
+        // 合并窗：500 ms 之前不到期
+        assert!(!s.constructed_refresh_due(1_400));
+        assert!(s.constructed_refresh_due(1_500));
+        assert!(!s.constructed_refresh_due(9_999), "到期只消费一次");
+
+        // 切片段变化：重拉但**不**作废旧云数据
+        s.with_cloud_state_mut_for_test(|st| st.constructed_loaded = true);
+        assert!(s.schedule_constructed_refresh(
+            input(&["A"], Some("coin"), "standard"),
+            false,
+            2_000
+        ));
+        assert!(
+            s.with_cloud_state(|st| st.constructed_loaded),
+            "先后手变化不该丢旧云数据"
+        );
+
+        // 牌表变化：作废
+        assert!(s.schedule_constructed_refresh(
+            input(&["B"], Some("coin"), "standard"),
+            false,
+            3_000
+        ));
+        assert!(
+            s.with_cloud_state(|st| !st.constructed_loaded && st.stats_fetched_at.is_none()),
+            "牌表变化要作废旧云数据"
+        );
+    }
+
+    /// 没有本帧候选、也没有可回放的上一帧：三选一直接缺省，不打分。
+    #[test]
+    fn arena_offer_is_absent_without_memory_candidates() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s
+            .build_arena_offer(&super::ArenaOfferInput::default(), true)
+            .is_none());
+        let only_scene = super::ArenaOfferInput {
+            scene: Some("DRAFT".to_string()),
+            ..super::ArenaOfferInput::default()
+        };
+        assert!(s.build_arena_offer(&only_scene, true).is_none());
     }
 }

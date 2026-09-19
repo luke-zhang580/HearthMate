@@ -839,9 +839,15 @@ pub fn arena_offer_input(ctx: &AppContext) -> crate::stores::ArenaOfferInput {
 /// 3. 战棋榜——模式判定收在 `spawn_leaderboard_loop` 里，这里不重复挡。
 fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
     let stores = ctx.stores();
-    if ctx.with(|c| c.settings.flag("cloudStatsEnabled")) {
+    let (cloud_enabled, demo_mode) = ctx.with(|c| {
+        (
+            c.settings.flag("cloudStatsEnabled"),
+            c.settings.flag("metaDemoMode"),
+        )
+    });
+    if cloud_enabled {
         let input = constructed_cloud_input(ctx, &stores);
-        stores.schedule_constructed_refresh(input, crate::logging::now_ms());
+        stores.schedule_constructed_refresh(input, demo_mode, crate::logging::now_ms());
     }
     crate::stores::ensure_arena_class_stats(app);
 }
