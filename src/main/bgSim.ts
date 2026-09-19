@@ -1,3 +1,4 @@
+import { BG_SIM_ITERS } from '../shared/bgView.js';
 import type { SimMinion } from './types';
 
 export type { SimMinion };
@@ -238,7 +239,7 @@ interface Fighter {
   tier: number;
 }
 
-export const FULL_BASIC_ITERS = 2000;
+export const FULL_BASIC_ITERS = BG_SIM_ITERS;
 /** 引擎入口自身限流；不能只依赖 IPC 调用方校验。 */
 export const MAX_SIM_ITERATIONS = 5000;
 /**

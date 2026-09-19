@@ -36,6 +36,7 @@ import type { BgsBoardInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-bo
 import type { BgsPlayerEntity } from '@firestone-hs/simulate-bgs-battle/dist/bgs-player-entity';
 import { setBgSimPlaceholderMode, type SimMinion, type SimResult } from './bgSim';
 import { setBgEngineCardIds } from './bgEngineCards';
+import { BG_SIM_ITERS } from '../shared/bgView.js';
 import { writeFileAtomic } from './fsSafe';
 
 /**
@@ -49,7 +50,8 @@ import { writeFileAtomic } from './fsSafe';
  */
 export const BG_SIM_PRO_TIMEOUT_MS = 2500;
 
-const DEFAULT_ITERS = 2000;
+/** B8：迭代数单源在 shared/bgView（渲染层标题的「· N 次」用同一个值） */
+const DEFAULT_ITERS = BG_SIM_ITERS;
 /** B6：引擎生成器的 yield 间隔 = worker 侧的取消检查粒度（2000 次约 8 个检查点） */
 export const BG_SIM_CANCEL_CHECK_ITERS = 250;
 /** 缺省英雄（无英雄快照时占位；英雄技能/任务未建模） */

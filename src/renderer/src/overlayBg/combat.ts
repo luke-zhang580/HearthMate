@@ -27,6 +27,12 @@ import {
   pickOppCombatBoard as sharedPickOppCombatBoard,
 } from '../../../shared/overlay.js';
 import { applyBestMineOrder, boardToSimPayload } from '../../../shared/bgSimPayload.js';
+import {
+  BG_BOARD_EXPORT_VERSION,
+  BG_SIM_ITERS,
+  bgBoardJsonBoards,
+  bgBoardMinionToJson,
+} from '../../../shared/bgView.js';
 import { host } from './state.js';
 
 /* 下面四个是对 src/shared/overlay.ts 泛型实现的 BgVM 适配（只传英雄数组 / 拆 opts），无独立逻辑。 */
@@ -48,13 +54,6 @@ const bgCombatSignature = (
     unsupported: bg.simUnsupportedReason,
     simContext: bg.simContext,
   });
-
-/**
- * 标题右侧 `.src`「Firestone 引擎 · N 次」里的 N（§6.11 ③）。
- * 主进程 bgSimPro.DEFAULT_ITERS / bgSim.FULL_BASIC_ITERS 都是 2000，但 BgSimResultVM
- * 不回传迭代数，渲染进程也不能 import 主进程常量；两边改动时需同步（见返回值遗留点）。
- */
-const BG_SIM_ITERS = 2000;
 
 /** 战棋「上次战斗」区块折叠状态（默认折叠） */
 let bgCombatCollapsed = true;
@@ -85,53 +84,19 @@ function splitSimReply(r: unknown): { odds: BgSimResultVM | null; blockReason: s
   return { odds: (r as BgSimResultVM | null) ?? null, blockReason: '' };
 }
 
-/** overlay 侧盘面 JSON（主进程 simulate-bg-battle 仍会再 sanitize） */
+/**
+ * overlay 侧盘面 JSON（主进程 simulate-bg-battle 仍会再 sanitize）。
+ * B8：结构解析与字段映射走 shared/bgView 的 v2 单源——悬浮层以前自带一份有损的 v1
+ * 解析，把附魔整个丢掉，导入后仍标 engine:'pro'。
+ */
 function parseOverlayBoardJson(
   text: string,
 ): { mine: BgBoardCardVM[]; opp: BgBoardCardVM[] } | null {
-  const t = text.trim();
-  if (!t || t[0] !== '{') return null;
-  let src: unknown;
-  try {
-    src = JSON.parse(t) as unknown;
-  } catch {
-    return null;
-  }
-  if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
-  const obj = src as Record<string, unknown>;
-  const mapBoard = (raw: unknown): BgBoardCardVM[] => {
-    if (!Array.isArray(raw)) return [];
-    const out: BgBoardCardVM[] = [];
-    for (const item of raw) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const row = item as Record<string, unknown>;
-      if (typeof row.cardId !== 'string' || !row.cardId) continue;
-      const atk = Number(row.atk);
-      const health = Number(row.health);
-      out.push({
-        cardId: row.cardId.slice(0, 80),
-        name: typeof row.name === 'string' && row.name ? row.name.slice(0, 200) : row.cardId,
-        cost: Number.isFinite(Number(row.cost)) ? Number(row.cost) : 0,
-        atk: Number.isFinite(atk) ? atk : 0,
-        health: Number.isFinite(health) ? health : 0,
-        taunt: row.taunt === true,
-        divineShield: row.divineShield === true,
-        poisonous: row.poisonous === true,
-        venomous: row.venomous === true,
-        windfury: row.windfury === true,
-        reborn: row.reborn === true,
-        techLevel: Number.isFinite(Number(row.techLevel)) ? Number(row.techLevel) : undefined,
-        cleave: row.cleave === true,
-        megaWindfury: row.megaWindfury === true,
-      });
-      if (out.length >= 7) break;
-    }
-    return out;
-  };
-  const mine = mapBoard(obj.mine);
-  const opp = mapBoard(obj.opp);
-  if (!mine.length && !opp.length) return null;
-  return { mine, opp };
+  const parsed = bgBoardJsonBoards(text);
+  if (!parsed.ok) return null;
+  const toCards = (rows: readonly ReturnType<typeof bgBoardMinionToJson>[]): BgBoardCardVM[] =>
+    rows.map((row) => ({ ...row, name: row.name || row.cardId, cost: row.cost ?? 0 }));
+  return { mine: toCards(parsed.mine), opp: toCards(parsed.opp) };
 }
 
 /**
@@ -582,17 +547,22 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
     exp.textContent = t('bg.exportBoard');
     exp.addEventListener('click', (e) => {
       e.stopPropagation();
+      // B8：导出一律 v2——附魔、有效生命、异常、可用部落都带上，与主进程
+      // bgBoardIo 同一份格式定义（shared/bgView）。旧版这里自拼 v1 且丢掉附魔。
+      const myHealth = bgHeroEffectiveHealth(bgHeroMine(bg));
+      const oppHealth = bgHeroEffectiveHealth(bgHeroOpp(bg));
       const named = {
-        v: 1,
-        mine: (bgResimMine ?? mine.cards).map((c) => ({
-          ...boardToSimPayload([c])[0],
-          name: c.name,
-        })),
-        opp: (bgResimOpp ?? opp.cards).map((c) => ({ ...boardToSimPayload([c])[0], name: c.name })),
+        v: BG_BOARD_EXPORT_VERSION,
+        mine: (bgResimMine ?? mine.cards).map((c) => bgBoardMinionToJson(c)),
+        opp: (bgResimOpp ?? opp.cards).map((c) => bgBoardMinionToJson(c)),
         myHero: bgHeroMine(bg)?.heroCardId,
         oppHero: bgHeroOpp(bg)?.heroCardId,
         myTier: bgTierFromHeroes(bg, true),
         oppTier: bgTierFromHeroes(bg, false),
+        ...(myHealth != null ? { myHealth } : {}),
+        ...(oppHealth != null ? { oppHealth } : {}),
+        ...(bg.anomaly?.cardId ? { anomaly: bg.anomaly.cardId } : {}),
+        ...(bg.availableRaces?.length ? { availableRaces: bg.availableRaces.slice() } : {}),
       };
       bgBoardIoText = JSON.stringify(named);
       bgBoardIoOpen = true;

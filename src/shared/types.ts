@@ -1632,4 +1632,9 @@ export interface BgMinionTraits {
   cleave?: boolean;
   /** 超级风怒：一轮攻击 4 次 */
   megaWindfury?: boolean;
+  /**
+   * B5：与 enchantCardIds 逐下标对齐的 TAG_SCRIPT_DATA_NUM_1（引擎
+   * BoardEnchantment.tagScriptDataNum1）。长度不符即整体丢弃，不错配到别的附魔上。
+   */
+  enchantScriptNums?: number[];
 }

@@ -10,6 +10,15 @@ import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 import { setBgEngineCardIds } from '../bgEngineCards';
 import { simMinionToBoardEntity } from '../bgSimPro';
+import { FULL_BASIC_ITERS } from '../bgSim';
+import { parseBgBoardExportDetailed } from '../bgBoardIo';
+import {
+  BG_BOARD_EXPORT_VERSION,
+  BG_SIM_ITERS,
+  MAX_BG_BOARD_JSON_CHARS,
+  bgBoardJsonBoards,
+  bgBoardMinionToJson,
+} from '../../shared/bgView.js';
 import { bgGameHeader, fullEntity, G, P } from './fixtures/powerLog';
 import { cardsDb } from './fixtures/cards';
 
@@ -335,4 +344,54 @@ test('B5：附魔的 TAG_SCRIPT_DATA_NUM_1 与 cardId 逐下标对齐后进引�
   assert.deepEqual(sim.enchantScriptNums, [7]);
   const entity = simMinionToBoardEntity(sim, 1, true);
   assert.deepEqual(entity.enchantments, [{ cardId: 'E80', timing: 1, tagScriptDataNum1: 7 }]);
+});
+
+test('B8：悬浮层与主进程共用 v2 盘面格式，附魔与 scriptDataNum 往返不丢', () => {
+  const card = {
+    cardId: 'BG_MY_A',
+    name: '我方随从A',
+    cost: 1,
+    atk: 5,
+    health: 4,
+    taunt: true,
+    enchantCardIds: ['E80', 'E81'],
+    enchantScriptNums: [7, 0],
+  };
+  const text = JSON.stringify({
+    v: BG_BOARD_EXPORT_VERSION,
+    mine: [bgBoardMinionToJson(card)],
+    opp: [bgBoardMinionToJson({ cardId: 'BG_OPP_A', atk: 3, health: 3 })],
+    myHero: 'TB_BaconShop_HERO_01',
+    myHealth: 30,
+    anomaly: 'BG27_Anomaly_802',
+    availableRaces: ['MECH'],
+  });
+
+  // 悬浮层侧：结构解析拿回附魔（旧的 v1 解析在这里整块丢掉）
+  const shape = bgBoardJsonBoards(text);
+  assert.equal(shape.ok, true);
+  assert.ok(shape.ok);
+  assert.deepEqual(shape.mine[0]?.enchantCardIds, ['E80', 'E81']);
+  assert.deepEqual(shape.mine[0]?.enchantScriptNums, [7, 0]);
+
+  // 主进程侧：同一段文本走 bgBoardIo，附魔与 v2 顶层字段一并读出
+  const parsed = parseBgBoardExportDetailed(text);
+  assert.equal(parsed.ok, true);
+  assert.ok(parsed.ok);
+  assert.equal(parsed.value.v, BG_BOARD_EXPORT_VERSION);
+  assert.deepEqual(parsed.value.mine[0]?.enchantCardIds, ['E80', 'E81']);
+  assert.equal(parsed.value.myHealth, 30);
+  assert.equal(parsed.value.anomaly, 'BG27_Anomaly_802');
+  assert.deepEqual(parsed.value.availableRaces, ['MECH']);
+
+  // 超长文本按「太长」拒绝，不伪装成「不是 JSON」
+  const tooLong = `{"mine":[],"opp":[],"pad":"${'x'.repeat(MAX_BG_BOARD_JSON_CHARS)}"}`;
+  const rejected = bgBoardJsonBoards(tooLong);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.ok === false && rejected.reason, 'too-long');
+});
+
+test('B8：迭代数是单一常量，主进程两个引擎与渲染层标题同源', () => {
+  assert.equal(FULL_BASIC_ITERS, BG_SIM_ITERS);
+  assert.ok(BG_SIM_ITERS > 0);
 });
