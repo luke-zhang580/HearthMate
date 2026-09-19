@@ -4,6 +4,7 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt, tOr } from '../shared/i18n.js';
 import { setTip, setTipKv } from '../ui/tip.js';
+import { cardArtTileCss } from '../shared/dom.js';
 import { svgIcon } from '../shared/cardRow.js';
 import { bgRound } from '../overlayMath.js';
 import {
@@ -12,7 +13,6 @@ import {
   bgRecentBoards,
   bgShopCompletesTriple,
   bgTrinketNames,
-  hsArtTileCss,
   latestHeroBoard,
 } from '../../../shared/overlay.js';
 import { tribesForDisplay } from '../../../shared/bgTribes.js';
@@ -60,7 +60,7 @@ export function renderBgMain(bg: BgVM): void {
     row.className = 'bg-hero-row' + (h.isNextOpponent ? ' next-opp' : '') + (h.isMine ? ' me' : '');
     if (h.heroCardId) {
       row.dataset.cardId = h.heroCardId;
-      row.style.backgroundImage = hsArtTileCss(h.heroCardId);
+      row.style.backgroundImage = cardArtTileCss(h.heroCardId);
     }
     const shade = document.createElement('div');
     shade.className = 'shade';
@@ -82,7 +82,7 @@ export function renderBgMain(bg: BgVM): void {
 
     const avatar = document.createElement('div');
     avatar.className = 'avatar';
-    if (h.heroCardId) avatar.style.backgroundImage = hsArtTileCss(h.heroCardId);
+    if (h.heroCardId) avatar.style.backgroundImage = cardArtTileCss(h.heroCardId);
 
     const name = document.createElement('div');
     name.className = 'name';

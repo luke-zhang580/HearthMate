@@ -16,7 +16,7 @@
  */
 
 import { t } from './i18n.js';
-import { hsArtTileCss, type TileLazyLoader } from './dom.js';
+import { cardArtTileCss, type TileLazyLoader } from './dom.js';
 import { setTip } from '../ui/tip.js';
 import { qualityGlyph } from '../../../shared/overlay.js';
 
@@ -190,7 +190,7 @@ export function buildCardRow(
   if (opts.cardId) {
     row.dataset.cardId = opts.cardId;
     if (lazyTiles) lazyTiles.prepare(row, opts.cardId);
-    else row.style.backgroundImage = hsArtTileCss(opts.cardId);
+    else row.style.backgroundImage = cardArtTileCss(opts.cardId);
   }
   const shade = document.createElement('div');
   shade.className = 'shade';

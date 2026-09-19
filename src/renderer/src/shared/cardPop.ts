@@ -8,7 +8,12 @@
  */
 
 import { t, fmt, artLocale } from './i18n.js';
-import { hsArtRenderUrl, firestoneCardRenderUrl, bindImgSrcFallback } from './dom.js';
+import {
+  cardArtRenderUrls,
+  firestoneCardRenderUrl,
+  hsArtRenderUrl,
+  bindImgSrcFallback,
+} from './dom.js';
 import { premiumTier, svgIcon } from './cardRow.js';
 import { setTip } from '../ui/tip.js';
 import {
@@ -83,7 +88,7 @@ function popRelCard(c: CardLiteVM): HTMLElement {
   const img = document.createElement('img');
   img.alt = c.name;
   img.decoding = 'async';
-  bindImgSrcFallback(img, [hsArtRenderUrl(artLocale(), c.cardId)], () => {
+  bindImgSrcFallback(img, cardArtRenderUrls(artLocale(), c.cardId), () => {
     cell.replaceChildren(fallbackText(c.name, c.cost));
   });
   cell.append(img);
@@ -721,7 +726,9 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     }
     const locale = artLocale();
     const hsJsonUrl = hsArtRenderUrl(locale, cardId);
-    // 品质卡：Firestone CDN（_golden / _diamond / _signature）→ HSJSON 普图 → 文字兜底
+    // 普通卡：card-art:// 磁盘缓存 → HSJSON 普图 → 文字兜底。
+    // 品质卡刻意仍直连 CDN：下面那一步「官网品质图」靠 img.currentSrc 判断 Firestone 有没有
+    // 落空，而缓存协议把 Firestone → HSJSON 这条链藏在主进程里，渲染层分辨不出落在了哪一档。
     const artUrls =
       premium > 0
         ? [
@@ -729,7 +736,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
             firestoneCardRenderUrl(locale, cardId, { size: 256, premium }),
             hsJsonUrl,
           ]
-        : [hsJsonUrl];
+        : cardArtRenderUrls(locale, cardId, 0);
     img.alt = rowName;
     bindImgSrcFallback(img, artUrls, () => {
       art.innerHTML = '';

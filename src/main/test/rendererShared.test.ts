@@ -572,15 +572,6 @@ test('R05：悬浮层按 applyBestMineOrder 重排，不再按 cardId 拼实例'
   assert.doesNotMatch(src, /unused\.findIndex\(\(c\) => c\.cardId === m\.cardId\)/);
 });
 
-test('R-24：overlayBg/main.ts 的英雄行背景走 hsArtTileCss，不再手拼 url(...)', () => {
-  const src = fs.readFileSync(
-    path.resolve(__dirname, '../../../src/renderer/src/overlayBg/main.ts'),
-    'utf8',
-  );
-  assert.doesNotMatch(src, /art\.hearthstonejson\.com/);
-  assert.match(src, /backgroundImage = hsArtTileCss\(/);
-});
-
 test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告警（源码锁 + i18n 键存在）', () => {
   const SRC = path.resolve(__dirname, '../../../src');
   const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
