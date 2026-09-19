@@ -209,14 +209,19 @@ export function rendererWebPreferences(
 }
 
 /**
- * 独立面板与全屏 overlay 互斥；主播遮罩只能画在全屏层，因此 streamerMode 时仍显示全屏。
+ * 全屏 overlay 是否显示。
+ *
+ * 原实现里独立面板与全屏层**互斥**：一开独立面板就把整个全屏层关掉，于是留牌舞台、
+ * 竞技场评分舞台、对手手牌标记条、主播遮罩这些只存在于全屏层的东西一起没了——
+ * 双屏用户想要的只是「把卡组面板挪到副屏」，不是「放弃游戏画面上的一切」。
+ * 改为可并存：全屏层只按 overlayShouldShow 走，独立面板是额外的窗口而不是替代品。
+ * （面板本身在两处重复显示的问题由渲染层按 solo-panel 决定，不在这一层。）
  */
 export function fullscreenOverlayShouldShow(opts: {
   extraWindows: boolean;
   streamerMode: boolean;
   overlayShouldShow: boolean;
 }): boolean {
-  if (opts.extraWindows && !opts.streamerMode) return false;
   return opts.overlayShouldShow;
 }
 

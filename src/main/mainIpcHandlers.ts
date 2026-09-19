@@ -42,7 +42,7 @@ import {
   diagnosticsOk,
   redactLogText,
 } from './logFile';
-import { retryPendingArenaDecks } from './arenaDeckSync';
+import { retryPendingArenaDecksFor } from './arenaDeckSync';
 import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
 import { arenaCurrentOffer } from './arenaPickScore';
 import { arenaRunsView } from './arenaRuns';
@@ -450,16 +450,7 @@ function applyLanguage(host: MainIpcHost, safe: ReturnType<typeof normalizeLang>
   host.ctx.cardsDb
     .load(CardsDb.localeOf(safe))
     .then(() => {
-      if (
-        retryPendingArenaDecks({
-          store: host.ctx.arenaStore,
-          cardIdOf: (dbf) => host.ctx.cardsDb.getByDbf(dbf)?.id,
-          pendingCodes: host.ctx.arenaQueueDeckCodes,
-          rarityOf: (id) => host.ctx.cardsDb.get(id)?.rarity,
-        })
-      ) {
-        host.ctx.arenaRevision++;
-      }
+      if (retryPendingArenaDecksFor(host.ctx)) host.ctx.arenaRevision++;
       host.broadcast();
     })
     .catch((err: unknown) => {
@@ -682,16 +673,7 @@ function registerCardIpc(host: MainIpcHost): void {
         console.warn('[cards] refreshRelated failed', err);
       });
     await host.ctx.cardsDb.load(CardsDb.localeOf(host.ctx.settings.all.lang), true);
-    if (
-      retryPendingArenaDecks({
-        store: host.ctx.arenaStore,
-        cardIdOf: (dbf) => host.ctx.cardsDb.getByDbf(dbf)?.id,
-        pendingCodes: host.ctx.arenaQueueDeckCodes,
-        rarityOf: (id) => host.ctx.cardsDb.get(id)?.rarity,
-      })
-    ) {
-      host.ctx.arenaRevision++;
-    }
+    if (retryPendingArenaDecksFor(host.ctx)) host.ctx.arenaRevision++;
     // 重新加载本地 meta 表现（用户目录优先）；内容版本 +1 让 buildState 的 memo 失效
     host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
     host.ctx.metaStatsHasCloud = false;

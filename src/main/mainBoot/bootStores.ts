@@ -13,7 +13,7 @@ import {
   repairArenaFromLogsAsync,
   shouldRepairArenaFromLogs,
 } from '../arenaRepair';
-import { retryPendingArenaDecks } from '../arenaDeckSync';
+import { retryPendingArenaDecksFor } from '../arenaDeckSync';
 import { ArenaStore } from '../arenaStore';
 import { setBgSimProCacheDir, setBgSimProEnabled } from '../bgSimPro';
 import { CardsDb, cardsLoadOnReady, firestonePackEntryCount, snapshotRegression } from '../cards';
@@ -192,16 +192,7 @@ export function loadCardsOnReady(ctx: AppContext, smoke: boolean, broadcast: () 
       .load(locale)
       .then(() => {
         // 权威牌集改走内存 m_slots；实时路径不再整份 Arena.log 重放。
-        if (
-          retryPendingArenaDecks({
-            store: ctx.arenaStore,
-            cardIdOf: (dbf) => ctx.cardsDb.getByDbf(dbf)?.id,
-            pendingCodes: ctx.arenaQueueDeckCodes,
-            rarityOf: (id) => ctx.cardsDb.get(id)?.rarity,
-          })
-        ) {
-          ctx.arenaRevision++;
-        }
+        if (retryPendingArenaDecksFor(ctx)) ctx.arenaRevision++;
         broadcast();
       })
       .catch((err: unknown) => {

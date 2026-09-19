@@ -43,10 +43,20 @@ export interface MainShellHost {
   updateCheckMaxBytes: number;
 }
 
-let host: MainShellHost;
+let hostRef: MainShellHost | null = null;
+
+/**
+ * 初始化守卫：initMainShell 之前碰到 host 会是 undefined，属性读取抛的是
+ * 「Cannot read properties of undefined」——离真正的原因（boot 顺序反了）十万八千里。
+ * 这里换成一句点名的错误，boot 顺序写错时第一时间就能看出是谁没初始化。
+ */
+function hostOf(): MainShellHost {
+  if (!hostRef) throw new Error('mainShell: initMainShell not called');
+  return hostRef;
+}
 
 export function initMainShell(h: MainShellHost): void {
-  host = h;
+  hostRef = h;
 }
 
 /**
@@ -82,11 +92,11 @@ export function registerOverlayHotkey(): void {
     firstFailed ??= accel;
   };
 
-  const s = host.ctx.settings.all;
+  const s = hostOf().ctx.settings.all;
   register(s.hotkeyToggleOverlay, () => {
-    host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
+    hostOf().ctx.settings.set({ overlayEnabled: !hostOf().ctx.settings.all.overlayEnabled });
     syncTrayMenu();
-    host.broadcast();
+    hostOf().broadcast();
   });
   for (const binding of OVERLAY_HOTKEY_BINDINGS) {
     register(s[binding.setting], () => {
@@ -100,33 +110,33 @@ export function registerOverlayHotkey(): void {
 
 /** 锁定 / 解锁鼠标穿透（O5）：权威动作在主进程，改设置后立即应用到悬浮层 */
 export function toggleClickThroughLock(): void {
-  const locked = !host.ctx.settings.all.clickThroughLocked;
-  host.ctx.settings.set({ clickThroughLocked: locked });
+  const locked = !hostOf().ctx.settings.all.clickThroughLocked;
+  hostOf().ctx.settings.set({ clickThroughLocked: locked });
   // 与 set-setting 同口径：先把 ignoring 置成与目标相反，applyOverlayIgnore 才会真的下发
   seedOverlayIgnoring(overlayIgnoringForceRefreshSeed(locked));
   applyOverlayIgnore(true);
   syncTrayMenu();
-  host.broadcast();
+  hostOf().broadcast();
 }
 
 /** 切换到卡组库里的下一套（O5）；库为空时什么也不做 */
 export function switchToNextDeck(): void {
-  const decks = host.ctx.deckLib?.list() ?? [];
-  const code = nextDeckCode(decks, host.ctx.tracker?.deckVM()?.code);
+  const decks = hostOf().ctx.deckLib?.list() ?? [];
+  const code = nextDeckCode(decks, hostOf().ctx.tracker?.deckVM()?.code);
   if (!code) return;
-  const err = host.ctx.tracker.importDeck(code);
+  const err = hostOf().ctx.tracker.importDeck(code);
   if (err) {
     console.warn('[hotkey] next deck import failed:', err);
     return;
   }
-  host.broadcast();
+  hostOf().broadcast();
 }
 
 /** 状态页透出（D4）：仅在值变化时广播，避免设置保存路径上的重复推送 */
 function setHotkeyRegisterError(accel: string | undefined): void {
-  if (host.ctx.hotkeyRegisterError === accel) return;
-  host.ctx.hotkeyRegisterError = accel;
-  host.broadcast();
+  if (hostOf().ctx.hotkeyRegisterError === accel) return;
+  hostOf().ctx.hotkeyRegisterError = accel;
+  hostOf().broadcast();
 }
 
 export function showMainWindow(): void {
@@ -137,12 +147,14 @@ export function showMainWindow(): void {
 }
 
 export function createTray(): void {
-  if (instancePresent(host.ctx.tray)) return;
+  const ctx = hostOf().ctx;
+  if (instancePresent(ctx.tray)) return;
   const icon = nativeImage.createFromDataURL(trayIconDataUrl(TRAY_ICON_SIZE));
-  host.ctx.tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
-  host.ctx.tray.setToolTip('HearthMate');
+  const tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
+  ctx.tray = tray;
+  tray.setToolTip('HearthMate');
   syncTrayMenu();
-  host.ctx.tray.on('double-click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
 }
 
 /**
@@ -151,29 +163,31 @@ export function createTray(): void {
  *（Electron 的 Menu 是不可变模板，改不了单项状态）。
  */
 export function syncTrayMenu(): void {
-  const tray = host.ctx.tray;
+  const tray = hostOf().ctx.tray;
   if (!instancePresent(tray)) return;
-  const s = host.ctx.settings.all;
+  const s = hostOf().ctx.settings.all;
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: host.ctx.i18n.t('tray.show'), click: () => showMainWindow() },
+      { label: hostOf().ctx.i18n.t('tray.show'), click: () => showMainWindow() },
       { type: 'separator' },
       {
-        label: host.ctx.i18n.t('tray.overlay'),
+        label: hostOf().ctx.i18n.t('tray.overlay'),
         type: 'checkbox',
         checked: !!s.overlayEnabled,
         click: () => {
           try {
-            host.ctx.settings.set({ overlayEnabled: !host.ctx.settings.all.overlayEnabled });
+            hostOf().ctx.settings.set({
+              overlayEnabled: !hostOf().ctx.settings.all.overlayEnabled,
+            });
             syncTrayMenu();
-            host.broadcast();
+            hostOf().broadcast();
           } catch (err) {
             console.warn('[tray] toggle overlay', err);
           }
         },
       },
       {
-        label: host.ctx.i18n.t('tray.lockClickThrough'),
+        label: hostOf().ctx.i18n.t('tray.lockClickThrough'),
         type: 'checkbox',
         checked: !!s.clickThroughLocked,
         click: () => {
@@ -186,9 +200,9 @@ export function syncTrayMenu(): void {
       },
       { type: 'separator' },
       {
-        label: host.ctx.i18n.t('tray.quit'),
+        label: hostOf().ctx.i18n.t('tray.quit'),
         click: () => {
-          host.ctx.isQuitting = true;
+          hostOf().ctx.isQuitting = true;
           app.quit();
         },
       },
@@ -197,19 +211,22 @@ export function syncTrayMenu(): void {
 }
 
 export function destroyTray(): void {
-  if (!instancePresent(host.ctx.tray)) return;
-  host.ctx.tray.destroy();
-  host.ctx.tray = null;
+  const ctx = hostOf().ctx;
+  if (!instancePresent(ctx.tray)) return;
+  ctx.tray.destroy();
+  ctx.tray = null;
 }
 
 export function syncTray(): void {
-  if (host.ctx.settings.all.minimizeToTray) {
+  if (hostOf().ctx.settings.all.minimizeToTray) {
     createTray();
     // 已存在托盘时 createTray 直接返回，勾选态仍要刷新
     syncTrayMenu();
   } else {
     destroyTray();
-    if (trayDisabledShouldRevealMain(windowIsOpen(mainWin), !!mainWin?.isVisible(), host.smoke)) {
+    if (
+      trayDisabledShouldRevealMain(windowIsOpen(mainWin), !!mainWin?.isVisible(), hostOf().smoke)
+    ) {
       mainWin?.show();
     }
   }
@@ -222,7 +239,7 @@ export function syncTray(): void {
 export function applyAutoLaunch(): void {
   try {
     const desired = autoLaunchLoginSettings(
-      settingEnabled(host.ctx.settings.all.autoLaunch),
+      settingEnabled(hostOf().ctx.settings.all.autoLaunch),
       process.env.PORTABLE_EXECUTABLE_FILE,
     );
     let current: { openAtLogin?: boolean; path?: string } | null = null;
@@ -242,9 +259,9 @@ export function applyAutoLaunch(): void {
 
 /** 状态页透出（D4）：仅在值变化时广播 */
 function setAutoLaunchError(msg: string | undefined): void {
-  if (host.ctx.autoLaunchError === msg) return;
-  host.ctx.autoLaunchError = msg;
-  host.broadcast();
+  if (hostOf().ctx.autoLaunchError === msg) return;
+  hostOf().ctx.autoLaunchError = msg;
+  hostOf().broadcast();
 }
 
 export function pollClipboard(): void {
@@ -252,10 +269,10 @@ export function pollClipboard(): void {
     const text = clipboard.readText();
     const result = clipboardDeckIfChanged(
       text,
-      host.ctx.lastClipboardText,
-      host.ctx.tracker?.deckVM()?.code,
+      hostOf().ctx.lastClipboardText,
+      hostOf().ctx.tracker?.deckVM()?.code,
     );
-    host.ctx.lastClipboardText = result.lastText;
+    hostOf().ctx.lastClipboardText = result.lastText;
     if (!clipboardDeckShouldNotify(result.notify)) return;
     if (windowIsOpen(mainWin)) {
       mainWin.webContents.send('clipboard-deck', result.notify);
@@ -268,71 +285,72 @@ export function pollClipboard(): void {
 /** 托盘隐藏且炉石未运行时降频；窗口重新显示时立即扫一次，避免漏掉卡组码 */
 export function clipboardPollMs(): number {
   const hiddenToTray = clipboardHiddenToTray(
-    settingEnabled(host.ctx.settings?.all.minimizeToTray),
+    settingEnabled(hostOf().ctx.settings?.all.minimizeToTray),
     windowIsOpen(mainWin),
     !!mainWin?.isVisible(),
   );
-  return clipboardPollIntervalMs(hiddenToTray, host.ctx.hsProcessRunning);
+  return clipboardPollIntervalMs(hiddenToTray, hostOf().ctx.hsProcessRunning);
 }
 
 export function syncClipboardWatch(): void {
-  if (!host.ctx.settings?.all.clipboardWatch) {
-    if (hasActiveTimer(host.ctx.clipboardTimer)) {
-      clearInterval(host.ctx.clipboardTimer);
-      host.ctx.clipboardTimer = null;
+  const ctx = hostOf().ctx;
+  if (!ctx.settings?.all.clipboardWatch) {
+    if (hasActiveTimer(ctx.clipboardTimer)) {
+      clearInterval(ctx.clipboardTimer);
+      ctx.clipboardTimer = null;
     }
-    host.ctx.clipboardPollInterval = 0;
+    ctx.clipboardPollInterval = 0;
     return;
   }
   const ms = clipboardPollMs();
   if (
     clipboardPollIntervalUnchanged(
-      hasActiveTimer(host.ctx.clipboardTimer),
-      host.ctx.clipboardPollInterval,
+      hasActiveTimer(ctx.clipboardTimer),
+      ctx.clipboardPollInterval,
       ms,
     )
   )
     return;
-  if (hasActiveTimer(host.ctx.clipboardTimer)) clearInterval(host.ctx.clipboardTimer);
-  host.ctx.clipboardPollInterval = ms;
-  host.ctx.clipboardTimer = setInterval(pollClipboard, ms);
+  if (hasActiveTimer(ctx.clipboardTimer)) clearInterval(ctx.clipboardTimer);
+  ctx.clipboardPollInterval = ms;
+  ctx.clipboardTimer = setInterval(pollClipboard, ms);
 }
 
 export async function checkForUpdates(): Promise<void> {
-  const url = githubReleasesLatestUrl(host.updateRepo);
-  if (!updateCheckAllowed(url, host.ctx.settings.all.checkUpdates)) return;
+  const url = githubReleasesLatestUrl(hostOf().updateRepo);
+  if (!updateCheckAllowed(url, hostOf().ctx.settings.all.checkUpdates)) return;
   const result = await runGithubUpdateCheck({
     url,
-    localVersion: host.readAppVersion(),
-    maxBytes: host.updateCheckMaxBytes,
+    localVersion: hostOf().readAppVersion(),
+    maxBytes: hostOf().updateCheckMaxBytes,
     fetchJson: fetchJsonLimited,
   });
   if (result.error) {
     console.warn('[update] check failed', result.error);
-    host.ctx.updateCheckError = result.error;
-    host.broadcast();
+    hostOf().ctx.updateCheckError = result.error;
+    hostOf().broadcast();
     return;
   }
-  host.ctx.updateCheckError = undefined;
+  hostOf().ctx.updateCheckError = undefined;
   if (!githubReleaseShouldNotify(result.available)) {
-    host.broadcast();
+    hostOf().broadcast();
     return;
   }
   console.log(
-    `[update] new version available: ${result.available} (current ${host.readAppVersion()})`,
+    `[update] new version available: ${result.available} (current ${hostOf().readAppVersion()})`,
   );
-  host.ctx.updateAvailable = result.available;
-  host.broadcast();
+  hostOf().ctx.updateAvailable = result.available;
+  hostOf().broadcast();
 }
 
 export function scheduleUpdateCheck(): void {
-  if (!updateCheckShouldSchedule(host.ctx.settings.all.checkUpdates, host.ctx.updateCheckScheduled))
-    return;
-  host.ctx.updateCheckScheduled = true;
-  if (hasActiveTimer(host.ctx.updateCheckTimer)) clearTimeout(host.ctx.updateCheckTimer);
-  host.ctx.updateCheckTimer = setTimeout(() => {
-    host.ctx.updateCheckTimer = null;
-    host.ctx.updateCheckScheduled = false;
+  const ctx = hostOf().ctx;
+  if (!updateCheckShouldSchedule(ctx.settings.all.checkUpdates, ctx.updateCheckScheduled)) return;
+  ctx.updateCheckScheduled = true;
+  if (hasActiveTimer(ctx.updateCheckTimer)) clearTimeout(ctx.updateCheckTimer);
+  ctx.updateCheckTimer = setTimeout(() => {
+    ctx.updateCheckTimer = null;
+    ctx.updateCheckScheduled = false;
     void checkForUpdates();
   }, UPDATE_CHECK_DELAY_MS);
 }
