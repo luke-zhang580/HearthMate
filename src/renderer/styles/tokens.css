@@ -1421,10 +1421,12 @@ html[data-base='light'] .mull-row .name > span,
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 .row.linked,
+.row.known,
 .hm-cardrow.linked {
   box-shadow: inset 2px 0 0 var(--hm-accent);
 } /* 通道 ① 左缘 2px */
-.row.linked .name {
+.row.linked .name,
+.row.known .name {
   color: var(--hm-accent-text);
 }
 .row.secret-known {

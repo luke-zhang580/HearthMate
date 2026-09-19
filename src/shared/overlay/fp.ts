@@ -150,6 +150,9 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
       deckCount: opp.deckCount,
       played: opp.played,
       summoned: opp.summoned,
+      // 手牌逐张 chip 回来了（docs/12 §4.2）：漏掉这一项，对手抽牌 / 久持回合数
+      // 全都不会重建，面板会一直停在开局那一屏
+      hand: opp.hand,
       mulliganCount: opp.mulliganCount,
       deck: st.showOppDeckGuess ? opp.deck : null,
       deckImported: opp.deckImported,

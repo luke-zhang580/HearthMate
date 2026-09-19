@@ -518,3 +518,58 @@ export function cardLinkedToOppSet(cardId: string, linkKeys: ReadonlySet<string>
   const key = stripSetPrefix(cardId);
   return !!key && linkKeys.has(key);
 }
+
+/* ---- 对手手牌逐张（docs/12 §4.2「有数据无出口」）---- */
+
+/**
+ * 久持阈值：在手满 4 个回合还没打出来的牌。
+ * 对记牌的人来说这是最有用的一条推断——多半是打不出的高费牌、或在等某个条件，
+ * 阈值太小（2）会把正常的留牌全标上，太大（6）基本等不到。
+ */
+export const OPP_HAND_AGED_TURNS = 4;
+
+/** 对手手牌的来源四分类；`stolen` 优先于 origin，因为「从我这儿偷走的」是更强的信息 */
+export type OppHandSource = 'start' | 'drawn' | 'created' | 'stolen';
+
+export function oppHandSource(card: {
+  origin: 'start' | 'drawn' | 'created';
+  stolen?: boolean;
+}): OppHandSource {
+  if (card.stolen) return 'stolen';
+  return card.origin;
+}
+
+/** 来源 → 文案键（i18n 侧四个键齐全，缺一个会显示成裸键名） */
+export const OPP_HAND_SOURCE_I18N: Readonly<Record<OppHandSource, string>> = {
+  start: 'overlay.oppHandStart',
+  drawn: 'overlay.oppHandDrawn',
+  created: 'legend.mark.created',
+  stolen: 'legend.mark.stolen',
+};
+
+/** 久持角标是否上屏；turnsInHand 缺省（刚入手 / 无 tag）按 0 计 */
+export function oppHandAged(turnsInHand?: number): boolean {
+  return (turnsInHand ?? 0) >= OPP_HAND_AGED_TURNS;
+}
+
+/**
+ * 身份是否已知：cardId 与 name 都有才算。
+ * 只有 cardId 没 name 说明卡库里查不到这张（新版本 / 裁剪快照），
+ * 当成未知牌渲染比显示一个空卡名诚实。
+ */
+export function oppHandKnown(card: { cardId?: string; name?: string }): boolean {
+  return !!card.cardId && !!card.name;
+}
+
+/**
+ * 「入手回合」显示成什么：起手牌不写回合（它们不是某个回合抽到的），
+ * 其余给出游戏回合数（TURN tag 是半回合，必须过 gameRound —— 真机报过「回合 5 / 在手 10 回合」）。
+ */
+export function oppHandTurnLabel(card: {
+  origin: 'start' | 'drawn' | 'created';
+  stolen?: boolean;
+  turn: number;
+}): { kind: 'start' } | { kind: 'turn'; round: number } {
+  if (oppHandSource(card) === 'start') return { kind: 'start' };
+  return { kind: 'turn', round: gameRound(card.turn) };
+}

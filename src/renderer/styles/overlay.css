@@ -425,8 +425,12 @@ body.solo-panel .resize-grip {
 .hand-chip.buffed {
   color: var(--hm-text);
 }
-/* 通道 ①：关联 / 已知 = 左缘 2px accent 竖线（不改布局，用伪元素贴边） */
+/* 通道 ①：关联 / 已知 = 左缘 2px accent 竖线（不改布局，用伪元素贴边）。
+   `.row.known` 是对手手牌里「身份已确认」的那档：与 .linked 同一通道、同一表现，
+   分成两个类名是因为语义不同（linked = 与我方卡组联动，known = 这张牌是什么已经知道了），
+   marks 槽也因此不挂 i-link。 */
 .row.linked::before,
+.row.known::before,
 .hand-chip.linked::before {
   content: '';
   position: absolute;
@@ -1907,6 +1911,12 @@ body.solo-panel .resize-grip {
 
 /* 对手手牌久持（≥4 回合）：回合数字降为 --hm-text-3（§6.5 通道 ④），不再挂发光角标 */
 .hand-chip.age-old {
+  color: var(--hm-text-3);
+}
+
+/* 手牌行的久持档：只压暗右端那枚「入手回合」胶囊，卡名与卡图照常
+   ——久持是补充信息，不是「这张牌不可用」，不能整行按 .depleted 压掉。 */
+.row.age-old .cnt {
   color: var(--hm-text-3);
 }
 

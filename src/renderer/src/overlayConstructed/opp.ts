@@ -10,10 +10,16 @@ import { lookupArchetypeStat } from '../overlayMath.js';
 import {
   gravePanelVisible,
   oppDeckGuessVisible,
+  oppHandAged,
+  oppHandKnown,
+  oppHandSource,
+  oppHandTurnLabel,
+  OPP_HAND_SOURCE_I18N,
   timesCountLabel,
   oppPanelFpSlice,
 } from '../../../shared/overlay.js';
 import { MARKER_I18N } from '../../../shared/cardMarkers.js';
+import type { RowMark } from '../shared/cardRow.js';
 import { ui, lastFp } from './state.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import {
@@ -163,6 +169,108 @@ export function renderOppPanel(): boolean {
   return true;
 }
 
+/**
+ * 对手手牌逐张（docs/12 §4.2：`OppHandCardVM` 一直建得好好的，只是 34e2bb7 把出口删了）。
+ *
+ * 为什么是行式而不是复原那条弧形条：弧形条贴在游戏画面上、按屏幕宽定位，30px 圆球里
+ * 只放得下一个回合数字；对手手牌真正有用的四件事（入手回合 / 来源 / 已知身份 / 久持）
+ * 在 280px 的面板行里一次就能读完，且卡图、悬停弹层、marks 槽全是现成的。
+ *
+ * 一行读法：宝石 = 费用（身份未知时是 `?`），卡名 = 真名或「身份未知」，
+ * marks = 来源 / 锻造 / 礼物 / 增益 / 久持沙漏，右端胶囊 = 入手回合（起手牌写「起手」）。
+ */
+function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
+  const hand = opp.hand ?? [];
+  if (!hand.length) return;
+  const block: HTMLElement[] = [];
+  const sep = document.createElement('div');
+  sep.className = 'sep';
+  const label = document.createElement('span');
+  label.className = 'sep-label';
+  label.textContent = t('overlay.oppHand');
+  sep.append(label);
+  const count = document.createElement('span');
+  count.className = 'sep-count';
+  count.textContent = timesCountLabel(hand.length);
+  sep.append(count);
+  // 调度换了几张：只在真换过牌时出，0 张不占位
+  if (opp.mulliganCount > 0) {
+    const mull = document.createElement('span');
+    mull.className = 'sample-tag';
+    mull.textContent = fmt('overlay.oppHandMulligan', { n: opp.mulliganCount });
+    sep.append(mull);
+  }
+  setTipKv(sep, [[t('overlay.oppHand'), t('overlay.oppHandTip')]]);
+  block.push(sep);
+  body.append(sep);
+
+  for (const c of hand) {
+    const source = oppHandSource(c);
+    const known = oppHandKnown(c);
+    const aged = oppHandAged(c.turnsInHand);
+    const marks: RowMark[] = [];
+    // 来源只给「非常规」两种上图标：起手 / 抽到是默认路径，右端胶囊已经说清楚了
+    if (source === 'created') marks.push({ id: 'i-sparkle', label: t('legend.mark.created') });
+    if (source === 'stolen') marks.push({ id: 'i-steal', label: t('legend.mark.stolen') });
+    if (c.forged) marks.push({ id: 'i-forge', label: t('legend.mark.forged') });
+    if (c.gift) marks.push({ id: 'i-gift', label: t('legend.mark.gift') });
+    if (c.buffs?.length) {
+      marks.push({ id: 'i-buff', label: fmt('overlay.handBuffs', { n: c.buffs.length }) });
+    }
+    if (aged)
+      marks.push({
+        id: 'i-hourglass',
+        label: fmt('overlay.oppHandAged', { n: c.turnsInHand ?? 0 }),
+      });
+    const turn = oppHandTurnLabel(c);
+    const row = ui.mkRow({
+      cost: known ? (c.cost ?? 0) : 0,
+      name: known ? c.name! : t('overlay.oppHandUnknown'),
+      right:
+        turn.kind === 'start' ? t('overlay.oppHandStart') : fmt('overlay.turn', { n: turn.round }),
+      cardId: known ? c.cardId : undefined,
+      marks,
+    });
+    if (known) {
+      // 通道 ①：身份已知 = 左缘 2px accent（`.row.known`），一眼把「确定的牌」挑出来
+      row.classList.add('known');
+    } else {
+      // 未知身份：宝石改成 `?` 的 unknown 档（与 ui.unknownRow 同口径），不硬写一个 0 费
+      row.classList.add('unknown');
+      const gem = row.querySelector<HTMLElement>('.gem');
+      if (gem) {
+        gem.className = 'gem r-unknown';
+        gem.textContent = '?';
+      }
+    }
+    if (aged) row.classList.add('age-old');
+    // 手牌行标记：测试与将来的原位 patch 都按它定位（区别于已使用 / 推算 / 墓地行）
+    row.dataset.oppHand = '1';
+    // 生成牌的候选池：与衍生 / 召唤行同口径，交给 #card-pop 展开
+    if (c.possibleCards?.length) {
+      row.dataset.possiblePool = '1';
+      row.dataset.possibleIds = c.possibleCards.map((pc) => pc.cardId).join(',');
+      row.dataset.possibleJson = JSON.stringify(c.possibleCards);
+    }
+    const rows: [string, string][] = [
+      [t('overlay.oppHandSource'), t(OPP_HAND_SOURCE_I18N[source])],
+    ];
+    if (turn.kind === 'turn') {
+      rows.push([t('overlay.oppHandEntered'), fmt('overlay.turn', { n: turn.round })]);
+    }
+    if (aged) rows.push([t('overlay.oppHandAged').replace('{n}', String(c.turnsInHand ?? 0)), '']);
+    if (c.creatorName) {
+      rows.push([t('legend.mark.created'), fmt('overlay.createdBy', { name: c.creatorName })]);
+    }
+    const marker = (c.markers ?? []).map((m) => t(MARKER_I18N[m])).join(' ');
+    if (marker) rows.push([t('overlay.oppHand'), marker]);
+    setTipKv(row, rows);
+    block.push(row);
+    body.append(row);
+  }
+  orderAll(block, OPP_ORDER.hand);
+}
+
 function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
   // 普通模式只回答「对手打出过什么」：奥秘候选 / 对手手牌推测 / 关键牌都不进面板
   // （前两者搬去贴屏浮窗与手牌弧形条）。早退放在渲染处，shared 的可见性纯函数不动。
@@ -176,6 +284,10 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
       body.append(sec);
     }
   }
+
+  // 对手手牌逐张：两档都出。对手侧除了「打过什么」就只剩这一处逐张信息，
+  // 藏进专家档等于对普通档用户删掉半个对手面板。
+  buildOppHandSection(body, opp);
 
   if (s.showEffects) {
     const fxOpp = ui.effectsSection('opp');

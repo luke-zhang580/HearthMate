@@ -313,20 +313,29 @@ test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同
 
 /* ───────────────── 对手手牌推测已移除 / 回合单位 ───────────────── */
 
-test('对手手牌推测已移除 —— 面板 chip、屏幕弧形条、两个设置键都不留', () => {
+test('对手手牌的屏幕弧形条与它的两个设置键不再回来（面板内逐张 chip 另有行为测试）', () => {
+  // 2026-09-19：对手手牌逐张按 docs/12 §4.2 在**面板里**恢复了（overlayOppDom.test.ts 锁行为），
+  // 但贴在游戏画面上的那条弧形标记条不恢复：它按屏幕宽绝对定位、30px 圆球只装得下一个数字，
+  // 且要多养一个可拖宿主与两个设置键。这条用例只锁「弧形条与它的设置键不许回来」。
   const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
   assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
-  const banned =
-    /handChip|handMarks|oppHandSection|oppCreatedHandCount|showOppHand|overlayPosHandMarks/;
+  const banned = /handMarks|showOppHand|overlayPosHandMarks/;
   const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
-  assert.deepEqual(hits, [], `仍引用对手手牌推测：${hits.join(', ')}`);
+  assert.deepEqual(hits, [], `仍引用手牌弧形条：${hits.join(', ')}`);
   // 宿主节点与两个设置行也要一起走
   const overlayHtml = read('src/renderer/overlay.html');
   assert.doesNotMatch(overlayHtml, /id="hand-marks"/, 'overlay.html 仍有弧形条宿主');
   const indexHtml = read('src/renderer/index.html');
   assert.doesNotMatch(indexHtml, /showOppHand/, 'index.html 仍有对手手牌设置行');
+  // 弧形条的样式也随之清零（留着就是 260 行没人用的 CSS）
+  for (const rel of [
+    'src/renderer/styles/overlay.css',
+    'src/renderer/styles/components-overlay.css',
+    'src/renderer/styles/tokens.css',
+  ])
+    assert.doesNotMatch(read(rel), /hand-marks|hand-chip-arc|--arc-scale/, `${rel} 仍有弧形条样式`);
 });
 
 test('回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRound', () => {
