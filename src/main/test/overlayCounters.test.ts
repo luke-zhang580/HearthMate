@@ -147,6 +147,8 @@ import {
   oppHandTurnLabel,
   OPP_HAND_AGED_TURNS,
   nextDeckIndex,
+  parseOverlayHotkey,
+  OVERLAY_HOTKEY_ACTIONS,
 } from '../../shared/overlay.js';
 
 test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
@@ -734,4 +736,29 @@ test('nextDeckIndex：按卡组码认身份、到底回绕、不在库里从第�
   assert.equal(nextDeckIndex([]), -1);
   // 名字重复、码不同：认码不认名（同名两套各自独立）
   assert.equal(nextDeckIndex([{ code: 'X' }, { code: 'Y' }], 'Y'), 0);
+});
+
+/* ───────────────────────── 热键推送载荷（docs/12 §4.1 O5） ───────────────────────── */
+
+test('parseOverlayHotkey：三种动作认得出，认不出的一律 null（不让一次推送带崩整帧）', () => {
+  assert.deepEqual(parseOverlayHotkey({ action: 'toggle-lock' }), { action: 'toggle-lock' });
+  assert.deepEqual(parseOverlayHotkey({ action: 'next-deck' }), { action: 'next-deck' });
+  assert.deepEqual(parseOverlayHotkey({ action: 'toggle-panel', panel: 'opp' }), {
+    action: 'toggle-panel',
+    panel: 'opp',
+  });
+  // 非 toggle-panel 的 panel 字段忽略：动作本身不需要它
+  assert.deepEqual(parseOverlayHotkey({ action: 'next-deck', panel: 'deck' }), {
+    action: 'next-deck',
+  });
+  // 「切换某个面板」缺了「某个」没有合理默认值，猜一个只会切错东西
+  assert.equal(parseOverlayHotkey({ action: 'toggle-panel' }), null);
+  assert.equal(parseOverlayHotkey({ action: 'toggle-panel', panel: 'mulligan' }), null);
+  // 版本对不齐时的各种脏输入
+  assert.equal(parseOverlayHotkey({ action: 'reload' }), null);
+  assert.equal(parseOverlayHotkey({ action: 42 }), null);
+  assert.equal(parseOverlayHotkey({}), null);
+  assert.equal(parseOverlayHotkey(null), null);
+  assert.equal(parseOverlayHotkey('toggle-lock'), null);
+  assert.deepEqual([...OVERLAY_HOTKEY_ACTIONS], ['toggle-lock', 'toggle-panel', 'next-deck']);
 });

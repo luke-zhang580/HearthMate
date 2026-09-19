@@ -340,6 +340,12 @@ interface OverlayApi {
   notifyMain(kind: string, key: string): Promise<{ ok: boolean; error?: string | null }>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
+  /**
+   * 全局热键推送（主进程 `overlay-hotkey`，WP-A 提供）。
+   * 声明成**可选**：本包与 WP-A 各自独立可构建，悬浮层侧一律 `api.onOverlayHotkey?.(…)`
+   * 守卫；载荷交给 shared/overlay.parseOverlayHotkey 校验后再用，故形参是 unknown。
+   */
+  onOverlayHotkey?(cb: (event: unknown) => void): (() => void) | void;
   /** 悬浮层内切换卡组：列出卡组库（只读） */
   deckLibList(): Promise<SavedDeck[]>;
   /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */

@@ -3,6 +3,7 @@
  * 与 geometry 的分界：这里不算像素，只回答显隐与文案。
  */
 import { isTheCoin, stripSetPrefix } from '../cardId.js';
+import { isSoloPanelName, type SoloPanelName } from './geometry.js';
 
 /** 结算/非对局不显示「本回合出牌」 */
 export function playedThisTurnVisible(inGame: boolean, played: number): boolean {
@@ -596,4 +597,39 @@ export function nextDeckIndex(
   if (!decks.length) return -1;
   const at = currentCode ? decks.findIndex((d) => d.code === currentCode) : -1;
   return at < 0 ? 0 : (at + 1) % decks.length;
+}
+
+/* ---- 主进程 → 悬浮层的热键推送（WP-A 的 `overlay-hotkey` 通道，docs/12 §4.1 O5） ---- */
+
+/**
+ * 热键动作三种：切锁定穿透 / 逐面板显隐 / 切到下一套卡组。
+ * 面板名复用 SOLO_PANEL_NAMES —— 逐面板热键能点的就是那四块。
+ */
+export const OVERLAY_HOTKEY_ACTIONS = ['toggle-lock', 'toggle-panel', 'next-deck'] as const;
+export type OverlayHotkeyAction = (typeof OVERLAY_HOTKEY_ACTIONS)[number];
+
+export interface OverlayHotkeyEvent {
+  action: OverlayHotkeyAction;
+  /** 仅 toggle-panel 有意义 */
+  panel?: SoloPanelName;
+}
+
+const HOTKEY_ACTION_SET: ReadonlySet<string> = new Set(OVERLAY_HOTKEY_ACTIONS);
+
+/**
+ * 校验主进程推来的热键载荷。
+ *
+ * 渲染层不信任推送体：通道是主进程的，但版本可能对不齐（用户装了新主进程 / 旧渲染包，
+ * 或反过来），一个不认识的 action 不该让 handler 抛错把整帧渲染带崩。
+ * `toggle-panel` 缺面板名或面板名不认识时返回 null——「切换某个面板」缺了「某个」
+ * 没有合理的默认值，猜一个只会切错东西。
+ */
+export function parseOverlayHotkey(raw: unknown): OverlayHotkeyEvent | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw as { action?: unknown; panel?: unknown };
+  if (typeof src.action !== 'string' || !HOTKEY_ACTION_SET.has(src.action)) return null;
+  const action = src.action as OverlayHotkeyAction;
+  if (action !== 'toggle-panel') return { action };
+  if (!isSoloPanelName(typeof src.panel === 'string' ? src.panel : undefined)) return null;
+  return { action, panel: src.panel as SoloPanelName };
 }

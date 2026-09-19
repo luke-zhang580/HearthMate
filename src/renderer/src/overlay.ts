@@ -23,6 +23,7 @@ import {
   graveTotalCount,
   isSoloPanelName,
   nextDeckIndex,
+  parseOverlayHotkey,
   SOLO_PANEL_NAMES,
   type SoloPanelName,
   overlayFontPx,
@@ -402,6 +403,7 @@ function renderOverlayFrame(): void {
   }
   if (zoomJobs.length) fitBodiesZoom(zoomJobs);
 
+  applyHotkeyPanelHides();
   markJustShown();
 
   const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty;
@@ -1373,6 +1375,68 @@ function unknownRow(count: number): HTMLElement {
   return buildUnknownRow('row', count);
 }
 
+/* ---------- 全局热键（WP-A 推送 `overlay-hotkey`；docs/12 §4.1 O5） ---------- */
+
+/**
+ * 被热键临时收起的面板。
+ *
+ * 为什么不写 `show*` 设置：那几个键不在悬浮层的写白名单里（preload 只放行
+ * overlayPos* / overlaySize* 与就地工具条三键），写了也会被丢掉。逐面板热键要的是
+ * 「这一局先把它收起来」，本来也不该落盘——退出重开回到设置里的那份配置才合理。
+ */
+const hotkeyHiddenPanels = new Set<SoloPanelName>();
+
+/** 把热键收起的面板压在各面板自己的显隐之后（renderOverlayFrame 末尾调用） */
+function applyHotkeyPanelHides(): void {
+  for (const name of SOLO_PANEL_NAMES) {
+    if (!hotkeyHiddenPanels.has(name)) continue;
+    panelByName[name]?.classList.add('hidden');
+  }
+}
+
+let toolsFlashTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 解锁穿透后把工具条亮出来几秒（O5：锁定后工具条整体隐藏，解锁只能回主窗）。
+ * 工具条平时靠 `.panel:hover` 才现形，而用户此刻手在键盘上、指针可能根本不在面板上，
+ * 不主动亮一下等于解锁了也找不到入口。
+ */
+function flashPanelTools(ms = 2600): void {
+  const bars = [...document.querySelectorAll<HTMLElement>('.panel-tools')];
+  for (const bar of bars) bar.classList.add('show');
+  if (toolsFlashTimer) clearTimeout(toolsFlashTimer);
+  toolsFlashTimer = setTimeout(() => {
+    toolsFlashTimer = null;
+    for (const bar of bars) bar.classList.remove('show');
+  }, ms);
+}
+
+/** 处理一条热键推送；载荷先过 shared 的校验，认不出来就什么都不做 */
+function handleOverlayHotkey(raw: unknown): void {
+  const ev = parseOverlayHotkey(raw);
+  if (!ev || !state) return;
+  if (ev.action === 'toggle-lock') {
+    const next = !state.settings.clickThroughLocked;
+    void api.setSetting({ clickThroughLocked: next });
+    // 解锁：把工具条亮出来；锁定：顺手收起弹层与图例，免得它们留在屏幕上还点不到
+    if (next) {
+      closeToolPops();
+      hideLegend();
+    } else {
+      flashPanelTools();
+    }
+    return;
+  }
+  if (ev.action === 'toggle-panel') {
+    if (!ev.panel) return;
+    if (hotkeyHiddenPanels.has(ev.panel)) hotkeyHiddenPanels.delete(ev.panel);
+    else hotkeyHiddenPanels.add(ev.panel);
+    render();
+    return;
+  }
+  void switchToNextDeck();
+}
+
 async function main(): Promise<void> {
   // 单面板独立窗口（deck/opp/bg/arena 四种，与 main/overlayPolicy.EXTRA_PANELS 同口径）：
   // 隐藏其余面板；标题栏靠 body.solo-panel 的 -webkit-app-region:drag 拖动整窗，
@@ -1439,6 +1503,9 @@ async function main(): Promise<void> {
     // 秒表按对局起停（局外不空跑，O-16）：每次状态推送确保该活着时活着
     ensureTurnElapsedTimer();
   });
+  // 全局热键（WP-A 的 `overlay-hotkey` 推送）。可选链守卫：主进程还没带这条通道时
+  // 悬浮层照常工作，不会因为少一个成员整窗挂掉。
+  api.onOverlayHotkey?.((e) => handleOverlayHotkey(e));
   api.rendererReady();
 }
 
