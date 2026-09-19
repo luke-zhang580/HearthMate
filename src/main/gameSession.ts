@@ -291,6 +291,12 @@ export interface BgSession {
   /** 任务奖励实体（BATTLEGROUND_QUEST_REWARD 进 PLAY）；按 eid 键便于离场清理（D5） */
   bgQuestRewardEids: Map<number, { pid: number; cardId: string }>;
   /**
+   * 英雄选择阶段的候选英雄（entityId → cardId）。
+   * 选人时候选以 CARDTYPE=HERO 进我方 HAND；选定后候选离开 HAND（选中的进 PLAY，
+   * 其余移出对局），届时清空。只在对局早期收集，避免把局中换皮肤之类当候选。
+   */
+  bgHeroPicks: Map<number, string>;
+  /**
    * B5：我方出牌流水推导的引擎全局计数（BgsPlayerGlobalInfo 子集）。
    * 只记我方——对手的招募阶段日志不可见，对手侧一律留 0 并在 VM 里标注为未知。
    * turn 字段是「本回合」类计数的归属回合，回合推进时惰性清零。
@@ -527,6 +533,7 @@ export function emptyBgSession(): BgSession {
     bgShop: new Map(),
     bgHeroPowerByPid: new Map(),
     bgQuestRewardEids: new Map(),
+    bgHeroPicks: new Map(),
     bgGlobalCounts: {
       goldenPlayed: 0,
       piratesPlayed: 0,

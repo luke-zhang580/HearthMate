@@ -133,6 +133,12 @@ export interface SimProContext {
   myExtras?: SimSideExtras;
   /** D5：对手增强输入（手牌日志不可见，通常无 hand） */
   oppExtras?: SimSideExtras;
+  /**
+   * 要一条样本回放（引擎 includeOutcomeSamples）。
+   * 代价是引擎在主循环结束后额外重跑若干场（每种已出现的结局各录一条即停，
+   * 上限 500，实测通常个位数），因此只在真要展示样本的路径上打开。
+   */
+  includeSamples?: boolean;
 }
 
 /**
@@ -463,7 +469,7 @@ export function buildBattleInfo(
     options: {
       numberOfSimulations: Math.max(1, iterations | 0),
       skipInfoLogs: true,
-      includeOutcomeSamples: false,
+      includeOutcomeSamples: ctx.includeSamples === true,
       // B6：引擎只在这些中间点 yield；为 0 就没有任何取消检查点，作废的任务也要跑满。
       // 取值是「取消粒度」与「每次 yield 的 updateSimulationResult 开销」的折中。
       intermediateResults: BG_SIM_CANCEL_CHECK_ITERS,

@@ -714,6 +714,28 @@ export interface BgSimResultVM {
   proFallback?: boolean;
   /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */
   damageCapUnknown?: boolean;
+  /**
+   * 官方引擎的一局样本回放摘要（includeOutcomeSamples）：按占比最高的结局取一局，
+   * 压成「谁打谁 / 掉多少血 / 谁死了」的扁平步骤表。UI 折叠展示。
+   */
+  sample?: BgSimSampleVM;
+}
+
+/** 样本回放的单步 */
+export interface BgSimSampleStepVM {
+  type: string;
+  source?: string;
+  target?: string;
+  damage?: number;
+  deaths?: string[];
+}
+
+/** 一局样本回放摘要 */
+export interface BgSimSampleVM {
+  outcome: 'won' | 'lost' | 'tied';
+  steps: BgSimSampleStepVM[];
+  /** 步骤被截断（原始动作数超过上限） */
+  truncated?: boolean;
 }
 
 /**
@@ -722,6 +744,20 @@ export interface BgSimResultVM {
  */
 export type BgSimUnknownInput =
   'myTier' | 'myHealth' | 'myHero' | 'oppTier' | 'oppHealth' | 'oppHero' | 'oppGlobalInfo';
+
+/** 英雄选择阶段的候选行：身份 + 云端场均（字段与 BgHeroVM 的云端段同名，便于共用合并函数） */
+export interface BgHeroPickVM {
+  heroCardId: string;
+  name: string;
+  /** Firestone 公开统计：场均名次（可选） */
+  avgPlace?: number;
+  /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  top4Pct?: number;
+  /** Firestone 公开统计：冠军率百分比 0–100（可选） */
+  top1Pct?: number;
+  /** Firestone 公开统计样本量 */
+  cloudN?: number;
+}
 
 /** 酒馆战棋：单个英雄行 */
 export interface BgHeroVM {
@@ -827,6 +863,11 @@ export interface BgVM {
    * UI 必须标「疑似」，不得把可能张冠李戴的分数当事实。
    */
   oppMmr?: { name: string; rating: number; rank?: number; approx?: boolean }[];
+  /**
+   * 英雄选择阶段的候选英雄（叠云端 avgPlace/top4/top1）。
+   * 只在选人阶段有值；选定后清空。云端字段由 main 的 mergeBgHeroCloudStats 注入。
+   */
+  heroPicks?: BgHeroPickVM[];
 }
 
 /** 战棋随从池浏览器；非战棋对局为 null */

@@ -1,4 +1,46 @@
 /**
+ * 一局样本回放：折叠按钮 + 展开后的步骤表。
+ * 步骤已在 worker 内压成「谁打谁 / 掉多少血 / 谁死了」，这里只做文案拼装。
+ */
+function buildCombatSample(sample: NonNullable<BgSimResultVM['sample']>): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'btn bg-resim-btn';
+  toggle.textContent = bgSampleOpen ? t('bg.sampleHide') : t('bg.sampleShow');
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    bgSampleOpen = !bgSampleOpen;
+    host.render();
+  });
+  out.push(toggle);
+  if (!bgSampleOpen) return out;
+  const box = document.createElement('div');
+  box.className = 'bg-sim-detail';
+  const head = document.createElement('div');
+  head.textContent = t(`bg.sampleOutcome.${sample.outcome}`);
+  box.append(head);
+  for (const step of sample.steps) {
+    const row = document.createElement('div');
+    const bits: string[] = [];
+    if (step.source || step.target) {
+      bits.push(fmt('bg.sampleStep', { source: step.source ?? '—', target: step.target ?? '—' }));
+    }
+    if (step.damage != null) bits.push(fmt('bg.sampleDamage', { n: step.damage }));
+    if (step.deaths?.length) bits.push(fmt('bg.sampleDeaths', { list: step.deaths.join('、') }));
+    row.textContent = bits.length ? bits.join(' · ') : step.type;
+    box.append(row);
+  }
+  if (sample.truncated) {
+    const more = document.createElement('div');
+    more.textContent = t('bg.sampleTruncated');
+    box.append(more);
+  }
+  out.push(box);
+  return out;
+}
+
+/**
  * 「上次战斗」区块：双方快照、胜率估算、手动重摆 / 最佳站位 / 盘面导入导出；本模块持有重摆与 IO 状态。
  */
 import { currentState as liveState } from '../shared/context.js';
@@ -57,6 +99,9 @@ const bgCombatSignature = (
 
 /** 战棋「上次战斗」区块折叠状态（默认折叠） */
 let bgCombatCollapsed = true;
+
+/** 「查看一局样本」展开状态（默认收起：样本是排障视角，不该挤占常显区） */
+let bgSampleOpen = false;
 
 /** 战棋「重摆」模式：本地调整我方顺序并重跑模拟 */
 let bgResimMode = false;
@@ -432,6 +477,8 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       }
       wrap.append(detail);
     }
+    // 「查看一局样本」：官方引擎 includeOutcomeSamples 录下的一局，按占比最高的结局取
+    if (odds.sample) wrap.append(...buildCombatSample(odds.sample));
     // B3：最优站位是启发式排序，不是穷举最优——不说清楚用户会当成定论
     if (odds.bestMineHeuristic) {
       const note = document.createElement('div');
@@ -747,15 +794,19 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
  * 否则错误路径与 loading 态切片和 idle 一致，resimError / resimLoading 永不显示（O-04）。
  */
 export function combatSliceState() {
-  return bgCombatFpSlice({
-    bgCombatCollapsed,
-    bgResimMode,
-    bgResimMine,
-    bgResimOpp,
-    bgResimOdds,
-    bgResimStatus,
-    bgBoardIoOpen,
-    bgBoardIoText,
-    bgBoardIoMsg,
-  });
+  return {
+    ...bgCombatFpSlice({
+      bgCombatCollapsed,
+      bgResimMode,
+      bgResimMine,
+      bgResimOpp,
+      bgResimOdds,
+      bgResimStatus,
+      bgBoardIoOpen,
+      bgBoardIoText,
+      bgBoardIoMsg,
+    }),
+    // 样本折叠态不进 shared 切片：src/shared/overlay.ts 正由 WP-G 拆分，本包不改它
+    bgSampleOpen,
+  };
 }

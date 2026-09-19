@@ -14,6 +14,7 @@ import { cardMappings } from '@firestone-hs/simulate-bgs-battle/dist/cards/impl/
 import type { BgsBattleInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-battle-info';
 import type { SimulationResult } from '@firestone-hs/simulate-bgs-battle/dist/simulation-result';
 import { BG_SIM_CARDS_TTL_MS, bgSimCardsNeedRefresh } from './bgSimCards';
+import { summarizeOutcomeSamples, type BgSimSample } from './bgSimSample';
 import type { SimResult } from './bgSim';
 import { writeFileAtomic } from './fsSafe';
 
@@ -155,6 +156,12 @@ function toSimResult(r: SimulationResult | null | undefined, iterations: number)
     engine: 'pro',
     ...(cardsFetchedAt ? { cardsFetchedAt } : {}),
     ...(cardsStale ? { cardsStale: true } : {}),
+    // 样本压成扁平步骤表：GameSample 的每个动作都挂着双方完整盘面快照，整份出 worker
+    // 就是几百 KB，而且每帧广播都要 stringify
+    ...((): { sample?: BgSimSample } => {
+      const sample = summarizeOutcomeSamples(r.outcomeSamples, { won, lost, tied });
+      return sample ? { sample } : {};
+    })(),
   };
 }
 

@@ -12,6 +12,7 @@ import { setBgEngineCardIds } from '../bgEngineCards';
 import { simMinionToBoardEntity } from '../bgSimPro';
 import { FULL_BASIC_ITERS } from '../bgSim';
 import { parseBgBoardExportDetailed } from '../bgBoardIo';
+import { summarizeOutcomeSamples } from '../bgSimSample';
 import {
   BG_BOARD_EXPORT_VERSION,
   BG_SIM_ITERS,
@@ -394,4 +395,107 @@ test('B8：悬浮层与主进程共用 v2 盘面格式，附魔与 scriptDataNum
 test('B8：迭代数是单一常量，主进程两个引擎与渲染层标题同源', () => {
   assert.equal(FULL_BASIC_ITERS, BG_SIM_ITERS);
   assert.ok(BG_SIM_ITERS > 0);
+});
+
+test('英雄选择：HAND 区的 HERO 候选进 BgVM.heroPicks，选定后清空', () => {
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgGameHeader(),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      ...fullEntity(90, 'TB_BaconShop_HERO_01', 'HAND', 1, 'HERO'),
+      ...fullEntity(91, 'TB_BaconShop_HERO_02', 'HAND', 1, 'HERO'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.deepEqual(
+    tracker
+      .bgVM()
+      ?.heroPicks?.map((p) => p.heroCardId)
+      .sort(),
+    ['TB_BaconShop_HERO_01', 'TB_BaconShop_HERO_02'],
+    '选人阶段就要有候选，决策发生在选之前',
+  );
+  assert.deepEqual(
+    tracker.bgVM()?.heroPicks?.map((p) => p.name),
+    ['对手英雄', '我方英雄'],
+    '候选按名称排序，名字取自卡库',
+  );
+
+  // 选定：中选的进 PLAY，其余移出对局 → 候选表清空
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=我方英雄 id=90 zone=HAND zonePos=1 cardId=TB_BaconShop_HERO_01 player=1] tag=ZONE value=PLAY ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=对手英雄 id=91 zone=HAND zonePos=2 cardId=TB_BaconShop_HERO_02 player=1] tag=ZONE value=REMOVEDFROMGAME ',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(tracker.bgVM()?.heroPicks, undefined, '选定后不该继续挂着候选表');
+});
+
+test('英雄选择：对手的 HERO 与局中后期的 HERO 都不算候选', () => {
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgGameHeader(),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=RivalA#1'),
+      ...fullEntity(92, 'TB_BaconShop_HERO_02', 'HAND', 2, 'HERO'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(tracker.bgVM()?.heroPicks, undefined, '对手手牌里的英雄不是我的候选');
+
+  tracker.feedPower(
+    [
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=9'),
+      ...fullEntity(93, 'TB_BaconShop_HERO_01', 'HAND', 1, 'HERO'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(tracker.bgVM()?.heroPicks, undefined, '局中过手的 HERO（换皮肤 / 替身）不是候选');
+});
+
+test('样本回放：outcomeSamples 压成步骤表，按占比最高的结局取一局', () => {
+  const sample = summarizeOutcomeSamples(
+    {
+      won: [
+        {
+          actions: [
+            { type: 'start-of-combat', playerBoard: [], opponentBoard: [] },
+            {
+              type: 'attack',
+              playerBoard: [{ entityId: 1, cardId: 'BG_MY_A' }],
+              opponentBoard: [{ entityId: 2, cardId: 'BG_OPP_A' }],
+              sourceEntityId: 1,
+              targetEntityId: 2,
+              damages: [{ targetEntityId: 2, damage: 5 }],
+              deaths: [{ entityId: 2, cardId: 'BG_OPP_A' }],
+            },
+          ],
+        },
+      ],
+      lost: [{ actions: [] }],
+    },
+    { won: 80, lost: 20, tied: 0 },
+  );
+  assert.equal(sample?.outcome, 'won', '取占比最高的结局');
+  assert.deepEqual(sample?.steps, [
+    { type: 'attack', source: 'BG_MY_A', target: 'BG_OPP_A', damage: 5, deaths: ['BG_OPP_A'] },
+  ]);
+  assert.equal(
+    summarizeOutcomeSamples(undefined, { won: 1, lost: 0, tied: 0 }),
+    undefined,
+    '没开 includeOutcomeSamples 时不编样本',
+  );
 });

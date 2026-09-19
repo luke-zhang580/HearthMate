@@ -35,6 +35,7 @@ import type { BgSession, ConstructedSession } from './gameSession';
 import type {
   AppSettings,
   BgBoardCardVM,
+  BgHeroPickVM,
   BgHeroVM,
   BgPoolVM,
   BgSimUnknownInput,
@@ -1074,6 +1075,8 @@ export class BgOps {
       currentTurn: capContext?.currentTurn,
       numberOfPlayersAlive: capContext?.numberOfPlayersAlive,
       damageCapKnown,
+      // 「查看一局样本」链路：只在自动模拟这条流上要样本（交互重摆的 2.5 s 预算更紧）
+      includeSamples: true,
       // 白名单内异常入引擎（P0-2）；名单外已在上方 fail-close，不会走到这里
       ...(anomalyActive ? { anomalies: [this.bg.bgAnomalyCardId!] } : {}),
       ...(validTribes ? { validTribes } : {}),
@@ -1339,6 +1342,42 @@ export class BgOps {
     return out;
   }
 
+  /**
+   * 英雄选择阶段：识别我方 HAND 区的 HERO 候选。
+   *
+   * 选人时 3~4 个候选英雄以 CARDTYPE=HERO 进我方手牌，选定后中选的进 PLAY、其余移出对局。
+   * 以前全仓没有任何 hero-choice 处理，云端 avgPlace/top4 只叠到「已入场的 8 个英雄」——
+   * 也就是只有在选完之后才看得到数据，而决策就发生在选之前。
+   *
+   * 只在对局早期收集：局中换皮肤 / 替身之类同样会让 HERO 实体过手，不能当候选。
+   * 【待真机复验】候选是否一定走 HAND 区、是否带 CARDTYPE=HERO，需真实战棋日志确认；
+   * 识别不到时只是没有候选表，不会产生错误结论。
+   */
+  private static readonly HERO_PICK_MAX_TURN = 2;
+
+  trackBgHeroPick(ev: Extract<PowerEvent, { type: 'zone' }>, isHero: boolean): void {
+    if (!this.bg.bgMode || this.cs.myPlayerId <= 0) return;
+    if (ev.from === 'HAND' && ev.to !== 'HAND') this.bg.bgHeroPicks.delete(ev.entityId);
+    if (!isHero || ev.to !== 'HAND') return;
+    if (ev.controller !== this.cs.myPlayerId) return;
+    if (this.cs.game.turn > BgOps.HERO_PICK_MAX_TURN) return;
+    if (!ev.cardId || this.isBgBobController(ev.controller)) return;
+    this.bg.bgHeroPicks.set(ev.entityId, ev.cardId);
+  }
+
+  /** 候选英雄 VM（云端场均由 main 的 mergeBgHeroCloudStats 叠上去） */
+  bgHeroPicksVm(): BgHeroPickVM[] {
+    if (this.bg.bgHeroPicks.size === 0) return [];
+    const seen = new Set<string>();
+    const out: BgHeroPickVM[] = [];
+    for (const cardId of this.bg.bgHeroPicks.values()) {
+      if (seen.has(cardId)) continue;
+      seen.add(cardId);
+      out.push({ heroCardId: cardId, name: this.cardsDb.get(cardId)?.name ?? cardId });
+    }
+    return out.sort((a, b) => compareCardName(a.name, b.name));
+  }
+
   isBgBobController(pid: number): boolean {
     const heroEid = this.bg.bgPlayerHero.get(pid);
     const h = heroEid ? this.bg.heroesBg.get(heroEid) : undefined;
@@ -1441,6 +1480,7 @@ export class BgOps {
       this.noteBgPoolHolding(ev);
       this.noteBgGlobalCounts(ev);
     }
+    this.trackBgHeroPick(ev, isHero);
     if (ev.to === 'PLAY' && ev.cardId && isHero) {
       this.ensureBgHero(ev.entityId, ev.cardId, ev.controller);
       return;
@@ -1905,6 +1945,8 @@ export class BgOps {
         name: this.cardsDb.get(id)?.name ?? id,
       }));
     }
+    const heroPicks = this.bgHeroPicksVm();
+    if (heroPicks.length) out.heroPicks = heroPicks;
     if (this.bg.bgSeenRaces.size > 0) {
       out.seenRaces = [...this.bg.bgSeenRaces].sort(compareKey);
     }

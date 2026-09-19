@@ -34,6 +34,8 @@ export function renderBgMain(bg: BgVM): void {
 
   // 头部下方：异常 / 饰品 / 本局种族（无数据不渲染）
   renderBgEnvRow(body, bg);
+  // 选人阶段：候选英雄 + 云端场均。决策发生在选之前，数据必须在这时候就在屏上
+  renderBgHeroPicks(body, bg);
 
   // 空态占位：刚进战棋、英雄列表还没解析出来时不留一块空面板
   if (bg.heroes.length === 0) {
@@ -245,6 +247,52 @@ export function renderBgMain(bg: BgVM): void {
 
   // 可折叠「上次战斗」双方快照
   renderBgLastCombatSection(body);
+}
+
+/**
+ * 英雄选择阶段的候选表：每行「英雄名 · 场均 · 前四 · 冠军 · 样本量」。
+ * 云端缺数据时显式写「无云端数据」，不留空行让人以为是 0。
+ */
+function renderBgHeroPicks(body: HTMLElement, bg: BgVM): void {
+  const picks = bg.heroPicks;
+  if (!picks?.length) return;
+  const block = document.createElement('div');
+  block.className = 'bg-env';
+  const head = document.createElement('div');
+  head.className = 'sep';
+  head.textContent = t('bg.heroPicks');
+  setTip(head, t('bg.heroPicksHint'));
+  block.append(head);
+  for (const pick of picks) {
+    const row = document.createElement('div');
+    row.className = 'bg-env-races';
+    row.dataset.cardId = pick.heroCardId;
+    const name = document.createElement('span');
+    name.className = 'bg-env-label';
+    name.textContent = pick.name;
+    row.append(name);
+    const stat = document.createElement('span');
+    const avg =
+      typeof pick.avgPlace === 'number' && Number.isFinite(pick.avgPlace)
+        ? pick.avgPlace
+        : undefined;
+    if (avg == null) {
+      stat.textContent = t('bg.heroPickNoData');
+    } else {
+      const bits = [fmt('cloud.avgPlace', { n: avg.toFixed(2) })];
+      if (typeof pick.top4Pct === 'number' && Number.isFinite(pick.top4Pct)) {
+        bits.push(fmt('cloud.top4', { n: pick.top4Pct.toFixed(1) }));
+      }
+      if (typeof pick.top1Pct === 'number' && Number.isFinite(pick.top1Pct)) {
+        bits.push(fmt('cloud.top1', { n: pick.top1Pct.toFixed(1) }));
+      }
+      if (pick.cloudN != null) bits.push(fmt('meta.sampleN', { n: pick.cloudN }));
+      stat.textContent = bits.join(' · ');
+    }
+    row.append(stat);
+    block.append(row);
+  }
+  body.append(block);
 }
 
 /** 战棋环境信息：异常名（悬停大图）+ 饰品小行 + 种族 chips；无数据不渲染 */
