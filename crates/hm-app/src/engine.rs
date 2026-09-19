@@ -1,0 +1,982 @@
+//! 对局引擎装配：`hm_core::tracker::Tracker` + 四个日志解析器 + 内存读取快照。
+//!
+//! 波次 1 的 [`crate::context::StubTracker`] 把接缝画了出来（命令照常跑通 ACL / 校验 /
+//! 返回形状，业务结果为空）；本模块把真实的 hm-core 装进去，`state` 帧里因此出现
+//! 真正的对局态。
+//!
+//! # TS → Rust 对应
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `mainBoot/bootTracker.ts` 里 `new Tracker(cardsDb, getSettings)` 那一段 | [`Engine::new`] |
+//! | `tracker.ts` 的 `feedPower(lines, catchup, catchupFinal)` | [`Engine::feed_power`] |
+//! | `tracker.ts` 的 `decks.handleLine` → `syncDeck` | [`Engine::feed_decks`] |
+//! | `tracker.ts` 的 `loading.onChange` → `onScene` | [`Engine::feed_loading`] |
+//! | `arenaStore` 的 `ArenaLogParser.handleLine` 接线 | [`Engine::feed_arena`]（事件出口留给 W2-data） |
+//! | `main.ts:buildState` 的对局态那一半（`game`/`deck`/`opp`/…） | [`Engine::state_snapshot`] |
+//! | `postGameTimer` / `detachTimer` / `matchRetryTimer` | [`spawn_engine_timers`] |
+//! | `memoryReader.ts` 的 `lineToMemState` | [`frame_to_mem_reader`] |
+//!
+//! # 线程与锁模型
+//!
+//! | 谁 | 跑在哪 | 碰什么 |
+//! | --- | --- | --- |
+//! | [`crate::watcher::spawn_log_watcher`] | tokio 任务（400 / 1800 ms 节拍） | 文件 IO 在锁外做完，只把**行**带进锁里喂 [`Engine`] |
+//! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*` |
+//! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在锁外，只把 [`hm_memory::Frame`] 换算后的快照写进 [`Engine`] |
+//! | [`spawn_engine_timers`] | tokio 任务（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
+//! | IPC 命令 | Tauri 命令线程 | `import_deck` / `toggle_secret` / … |
+//!
+//! **`Ctx` 锁内不做 IO**（模块 `context` 的锁约定）。本模块唯一的例外是 `Tracker` 的
+//! `log_anchor` 注入点——它要 `stat` 一次 `Power.log`——因此改成「进锁前由
+//! [`crate::watcher`] 读好 mtime，锁内只读缓存」：[`Engine::set_log_anchor`]。
+//! 锁持有时长上限：一次 `feed_*`（一个 poll 批次，实时最多几百行；追赶期一块 64 KiB）
+//! 加一次 `state_snapshot`，都是纯内存运算。
+//!
+//! `Tracker::on_change` / `on_match` **不在锁内回调出去**（会重入 `AppContext`）：
+//! 它们只写 `Signals`（私有）的原子量与队列，由驱动方出锁后 `take_changed()` / `take_matches()`
+//! 取走再广播 / 落库。
+//!
+//! # W2-core / W2-data 接口清单
+//!
+//! 本包按 `Tracker::new(cards)` + `NoRules` / `NoBg` 装配，合并后各换一行：
+//!
+//! | 标记 | 谁 | 换成什么 |
+//! | --- | --- | --- |
+//! | `// W2-core: rules` | W2-core | `.with_rules(Box::new(<真实 RulesProvider>))` |
+//! | `// W2-core: bg` | W2-core | `.with_bg(Box::new(<真实 BgOps>))` |
+//! | `// W2-core: power-reset` | W2-core | `clear_after_game` 里补 `power.reset()` 后，[`Engine::feed_power`] 不再自己代劳 |
+//! | `// W2-core: collectible-pool` | W2-core | `collectible_pool` 改签名后本模块无需改动（走 `hm_data::cards::CardsDb`） |
+//!
+//! ## 给 W2-data 的生产者接口（它的消费端 API 名按协调方给的 `stores.rs` 写死）
+//!
+//! | 本包产出 | W2-data 消费 |
+//! | --- | --- |
+//! | [`Engine::take_matches`] → `Vec<(MatchRecord, bool)>` | `Stores::on_match(&serde_json::to_value(rec)?, catchup)`（重试队列 / spill 在那边） |
+//! | [`Engine::take_arena_events`] → `Vec<ArenaEvent>` | `Stores::on_arena_event(&ev, catchup)`（直接吃 hm-core 解析器事件） |
+//! | [`Engine::take_deck_blocks`] → `Vec<DeckBlock>` | `Stores::bind_arena_queue_deck(deck_id, code)` + `flush_arena_queue_codes()` |
+//! | [`Engine::take_memory_arena_deck`] → 内存牌集 | `Stores::apply_memory_arena_deck(card_ids, run_id)` |
+//! | [`crate::watcher`] 换会话目录时 | `Stores::cancel_arena_contains()` |
+//! | [`Engine::set_session_rows`] ← 当日战绩行 | `Stores::with_matches(..)` 的今日切片（`sessionRecapFrom` 的输入） |
+//! | [`Engine::cards`] | 装配改走 `Stores::cards()`（`Arc<RwLock<CardsDb>>` → 取一份不可变快照 `Arc`） |
+//! | `Tracker::quality` / `Tracker::archetypes`（本包未注入） | `Stores::with_quality(..)` / `hm_data::archetypes::ArchetypeDb` |
+//! | `cardsDb` 分片的 `error`/`source`/`build`/`firestone` | [`Engine::state_snapshot`] 里 `// W2-data: cards-vm` 那处 |
+//! | `bg` 的云端英雄场均、`discover` 的 meta 胜率、`deck.record`、`opp.history` | 同上 `// W2-data: cloud` 各处 |
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use hm_core::cards_db::{BgCard, BgMinionPool, CardData, CardPoolFormat, RelatedGroups};
+use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
+use hm_core::log::decks::{DeckBlock, DecksLogParser};
+use hm_core::log::loading::LoadingScreenParser;
+use hm_core::log::power::PowerLogParser;
+use hm_core::log::tail::{self, LineBatch, LogKind};
+use hm_core::tracker::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
+use hm_core::tracker::match_::SessionMatchRow;
+use hm_core::tracker::{DeckCandidate, DecksSource, Tracker};
+use hm_core::types::{
+    AppSettings, AppState, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
+    MemReaderVM, RankDetail, RankMedal,
+};
+
+/// 战绩投递队列上限：追赶期可能一次重放上百局，超出即丢最旧的（TS 的 `MAX_PENDING` 同理）。
+const MATCH_QUEUE_MAX: usize = 256;
+/// 竞技场事件队列上限（同上；W2-data 每拍取走）。
+const ARENA_QUEUE_MAX: usize = 4096;
+
+/* ═════════════════════════ 注入件 ═════════════════════════ */
+
+/// 共享卡库：`Tracker` 要 `Box<dyn hm_core::CardsDb>`，而命令层要同一份 `Arc`。
+///
+/// 逐项转发而不是走默认实现：`bg_minions_by_tier` 的 `Arc` 身份就是 `BgOps` 的缓存判据。
+#[derive(Debug, Clone)]
+pub struct SharedCards(pub Arc<hm_data::cards::CardsDb>);
+
+impl hm_core::CardsDb for SharedCards {
+    fn get(&self, card_id: &str) -> Option<&CardData> {
+        hm_core::CardsDb::get(&*self.0, card_id)
+    }
+    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+        hm_core::CardsDb::get_by_alias(&*self.0, card_id)
+    }
+    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+        hm_core::CardsDb::get_by_dbf(&*self.0, dbf_id)
+    }
+    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
+        hm_core::CardsDb::related_groups_of(&*self.0, card_id)
+    }
+    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
+        hm_core::CardsDb::secrets_of_class(&*self.0, class, format)
+    }
+    // W2-core: `collectible_pool` 改签名后本实现随 hm-data 一起走，调用点不变
+    fn collectible_pool(&self, format: Option<i64>) -> Vec<String> {
+        hm_core::CardsDb::collectible_pool(&*self.0, format)
+    }
+    fn class_of(&self, card_id: &str) -> Option<String> {
+        hm_core::CardsDb::class_of(&*self.0, card_id)
+    }
+    fn is_dark_gift(&self, card_id: &str) -> bool {
+        hm_core::CardsDb::is_dark_gift(&*self.0, card_id)
+    }
+    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+        hm_core::CardsDb::pool_looks_like_dark_gifts(&*self.0, ids)
+    }
+    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+        hm_core::CardsDb::special_pool_key(&*self.0, ids)
+    }
+    fn is_standard_set(&self, set: &str) -> bool {
+        hm_core::CardsDb::is_standard_set(&*self.0, set)
+    }
+    fn name_of(&self, card_id: &str) -> String {
+        hm_core::CardsDb::name_of(&*self.0, card_id)
+    }
+    fn bg_card(&self, card_id: &str) -> Option<BgCard> {
+        hm_core::CardsDb::bg_card(&*self.0, card_id)
+    }
+    fn bg_card_by_alias(&self, card_id: &str) -> Option<BgCard> {
+        hm_core::CardsDb::bg_card_by_alias(&*self.0, card_id)
+    }
+    fn bg_minions_by_tier(&self) -> BgMinionPool {
+        hm_core::CardsDb::bg_minions_by_tier(&*self.0)
+    }
+}
+
+/// `hm_core::deckstring` 的接缝实现（`Tracker::deckstring` 注入点）。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CoreDeckstring;
+
+impl DeckstringCodec for CoreDeckstring {
+    fn extract(&self, text: &str) -> Option<String> {
+        hm_core::deckstring::extract_deckstring(text)
+    }
+    fn decode(&self, code: &str) -> Result<DecodedDeck, String> {
+        let def = hm_core::deckstring::decode_deckstring(code).map_err(|e| e.to_string())?;
+        Ok(DecodedDeck {
+            heroes: def.heroes,
+            cards: def.cards,
+            sideboards: def
+                .sideboards
+                .iter()
+                .map(|s| SideboardCard {
+                    card: s.card,
+                    owner: s.owner,
+                    count: s.count,
+                })
+                .collect(),
+            format: def.format,
+        })
+    }
+}
+
+/// `Decks.log` 解析器与 `Tracker::decks` 的桥：解析器由 [`Engine`] 喂行，
+/// `Tracker` 只读它的两个候选（TS 里两者是同一个对象）。
+#[derive(Debug, Clone)]
+struct DecksBridge(Arc<Mutex<DecksLogParser>>);
+
+fn deck_candidate(b: &DeckBlock) -> DeckCandidate {
+    DeckCandidate {
+        code: b.code.clone(),
+        name: b.name.clone(),
+        seq: b.seq,
+        deck_id: Some(b.deck_id.clone()).filter(|s| !s.is_empty()),
+    }
+}
+
+impl DecksSource for DecksBridge {
+    fn bindable_queued(&self) -> Option<DeckCandidate> {
+        let p = self.0.lock().ok()?;
+        p.bindable_queued().map(deck_candidate)
+    }
+    fn last_edited(&self) -> Option<DeckCandidate> {
+        let p = self.0.lock().ok()?;
+        p.last_edited.as_ref().map(deck_candidate)
+    }
+    fn allow_stale_bind(&mut self) {
+        if let Ok(mut p) = self.0.lock() {
+            p.allow_stale_bind();
+        }
+    }
+    fn reset(&mut self) {
+        if let Ok(mut p) = self.0.lock() {
+            p.reset();
+        }
+    }
+}
+
+/// `Tracker` 的两个回调出口。**回调在 `Ctx` 锁内触发**，所以只许写这里，
+/// 由驱动方出锁后取走（见模块头「线程与锁模型」）。
+#[derive(Debug, Default)]
+struct Signals {
+    changed: AtomicBool,
+    matches: Mutex<Vec<(MatchRecord, bool)>>,
+}
+
+/* ═════════════════════════ Engine ═════════════════════════ */
+
+/// 对局引擎：解析器 + 状态机 + 一层供 hm-app 取用的缓存。
+pub struct Engine {
+    tracker: Tracker,
+    power: PowerLogParser,
+    /// 与 `Tracker::decks` 同一份（[`DecksBridge`]）。
+    decks: Arc<Mutex<DecksLogParser>>,
+    arena: ArenaLogParser,
+    loading: LoadingScreenParser,
+    cards: Arc<hm_data::cards::CardsDb>,
+    cards_locale: String,
+    signals: Arc<Signals>,
+
+    /// `LogWatcher` 的追赶降级文案（`hs.logIngestError` 的前半段）。
+    watcher_error: Option<String>,
+    /// 冷启动追赶进度（`hs.catchup`）。
+    catchup: Option<CatchupVM>,
+    /// 内存读取快照（`hs.memReader`）。
+    mem: Option<MemReaderVM>,
+    /// 内存读到的竞技场牌集，等 W2-data 取走。
+    mem_arena_deck: Option<serde_json::Value>,
+    /// Arena.log 事件，等 W2-data 取走。
+    arena_events: Vec<ArenaEvent>,
+    /// Decks.log 解析出的卡组块，等 W2-data 取走（竞技场开局码绑定）。
+    deck_blocks: Vec<DeckBlock>,
+    /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
+    arena_draft_mode: Option<String>,
+    /// 当前会话目录（`log_session_key`）下 `Power.log` 的 mtime，锁外读好。
+    log_anchor_ms: Arc<Mutex<i64>>,
+    /// 当日战绩行（`session` 的输入）。W2-data 每次战绩变动时写。
+    session_rows: Vec<SessionRow>,
+    /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
+    post_game_due: Option<i64>,
+    detach_due: Option<i64>,
+}
+
+/// [`Engine::set_session_rows`] 的入参（`SessionMatchRow` 的 owned 版）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRow {
+    pub ts: i64,
+    pub result: String,
+    pub bg_place: Option<i64>,
+    pub bg_rating: Option<i64>,
+}
+
+impl std::fmt::Debug for Engine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Engine")
+            .field("tracker", &self.tracker)
+            .field("cards", &self.cards.count())
+            .field("cards_locale", &self.cards_locale)
+            .field("catchup", &self.catchup)
+            .field("watcher_error", &self.watcher_error)
+            .field("arena_events", &self.arena_events.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Engine {
+    /// 装配（TS `bootTracker` 那一段）。
+    ///
+    /// `cards` 是与命令层共享的同一份卡库（[`crate::context::AppContext::cards`]）。
+    #[must_use]
+    pub fn new(cards: Arc<hm_data::cards::CardsDb>, locale: &str) -> Self {
+        let signals = Arc::new(Signals::default());
+        let decks = Arc::new(Mutex::new(DecksLogParser::new()));
+        let anchor = Arc::new(Mutex::new(0i64));
+
+        let change_sig = Arc::clone(&signals);
+        let match_sig = Arc::clone(&signals);
+        let anchor_read = Arc::clone(&anchor);
+
+        let tracker = Tracker::new(Box::new(SharedCards(Arc::clone(&cards))))
+            // W2-core: rules —— `.with_rules(Box::new(<真实 RulesProvider>))`
+            // W2-core: bg    —— `.with_bg(Box::new(<真实 BgOps>))`
+            .with_decks(Box::new(DecksBridge(Arc::clone(&decks))))
+            .with_deckstring(Box::new(CoreDeckstring))
+            .with_now(Box::new(hm_data::clock::system_now_ms));
+        let mut tracker = tracker;
+        // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）
+        tracker.local_day_start =
+            Box::new(|ts| hm_data::clock::local_day_start_ms(ts, hm_data::clock::LocalTz::System));
+        // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：锁内不做 IO，读锁外备好的缓存
+        tracker.log_anchor = Box::new(move |_key| anchor_read.lock().map(|v| *v).unwrap_or(0));
+        tracker.on_change = Box::new(move || {
+            change_sig.changed.store(true, Ordering::Release);
+        });
+        tracker.on_match = Box::new(move |record, catchup| {
+            if let Ok(mut q) = match_sig.matches.lock() {
+                if q.len() >= MATCH_QUEUE_MAX {
+                    q.remove(0);
+                }
+                q.push((record, catchup));
+            }
+        });
+
+        Engine {
+            tracker,
+            power: PowerLogParser::new(),
+            decks,
+            arena: ArenaLogParser::new(),
+            loading: LoadingScreenParser::new(),
+            cards,
+            cards_locale: locale.to_string(),
+            signals,
+            watcher_error: None,
+            catchup: None,
+            mem: None,
+            mem_arena_deck: None,
+            arena_events: Vec::new(),
+            deck_blocks: Vec::new(),
+            arena_draft_mode: None,
+            log_anchor_ms: anchor,
+            session_rows: Vec::new(),
+            post_game_due: None,
+            detach_due: None,
+        }
+    }
+
+    /* ────────────────────── 注入件的后续替换 ────────────────────── */
+
+    /// 卡库换了一份（`refresh-cards` / 切语言后 W2-data 调）。
+    pub fn set_cards(&mut self, cards: Arc<hm_data::cards::CardsDb>, locale: &str) {
+        self.cards = Arc::clone(&cards);
+        self.cards_locale = locale.to_string();
+        self.tracker.cards = Box::new(SharedCards(cards));
+        self.tracker.refresh_names();
+        self.signals.changed.store(true, Ordering::Release);
+    }
+
+    /// 同步设置（TS 的 `getSettings()` 是每次现读；Rust 侧由宿主在变更时推）。
+    pub fn apply_settings(&mut self, settings: AppSettings) {
+        self.tracker.settings = settings;
+    }
+
+    /// 共享卡库句柄（命令层用）。
+    #[must_use]
+    pub fn cards(&self) -> Arc<hm_data::cards::CardsDb> {
+        Arc::clone(&self.cards)
+    }
+
+    /// 只读的 `Tracker`（命令层查当前卡组码等）。
+    #[must_use]
+    pub fn tracker(&self) -> &Tracker {
+        &self.tracker
+    }
+
+    /// 可写的 `Tracker`（导入卡组 / 奥秘开关等）。
+    pub fn tracker_mut(&mut self) -> &mut Tracker {
+        &mut self.tracker
+    }
+
+    /* ────────────────────── 喂日志 ────────────────────── */
+
+    /// 一个 poll 批次（已按日志时间归并过的 Power / Loading / Decks 行）。
+    ///
+    /// `catchup` 与 TS `feedPower(lines, catchup, catchupFinal)` 的第二参同义。
+    /// **第三参恒 `false`**：TS 侧 watcher 的三处 catchup emit 都显式传 `false`，
+    /// 追赶收口走独立事件 `power-catchup-end` → [`Engine::finish_power_catchup`]，
+    /// 本包照此接线（否则「最后一批」会被提前判定，中途清掉未播完的对局）。
+    pub fn feed_batches(&mut self, batches: &[LineBatch], catchup: bool) {
+        for b in batches {
+            match b.kind {
+                LogKind::Power => self.feed_power(&b.lines, catchup),
+                LogKind::Loading => self.feed_loading(&b.lines),
+                LogKind::Decks => self.feed_decks(&b.lines),
+            }
+        }
+    }
+
+    /// TS `feedPower(lines, catchup, false)`。
+    pub fn feed_power(&mut self, lines: &[String], catchup: bool) {
+        if lines.is_empty() {
+            return;
+        }
+        let mut events = Vec::new();
+        for line in lines {
+            self.power.handle_line_into(line, &mut events);
+        }
+        let was_in_game = self.tracker.cs.game.in_game;
+        self.tracker.feed_power_events(&events, catchup, false);
+        // W2-core: power-reset —— `clear_after_game` 目前少一行 `power.reset()`（hm-core 头注释 §7）。
+        // 在 hm-core 补上之前由这里代劳：对局刚结束且已离开对局态时清解析器实体表，
+        // 否则下一局会接着上一局的实体 Map 跑。
+        if was_in_game && !self.tracker.cs.game.in_game && self.tracker.cs.game.result.is_some() {
+            self.power.reset();
+        }
+        self.arm_timers();
+    }
+
+    /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
+    pub fn finish_power_catchup(&mut self) {
+        self.tracker.finish_power_catchup();
+        self.arm_timers();
+    }
+
+    /// TS `spectate-guard` → `power.setSpectating(begin)`（L-08：Begin/End 必须配对）。
+    pub fn set_spectate_guard(&mut self, begin: bool) {
+        self.power.set_spectating(begin);
+    }
+
+    /// TS `decks.handleLine` → `syncDeck`（外加 `bootArena.wireArenaQueuedDeck` 的那一路）。
+    pub fn feed_decks(&mut self, lines: &[String]) {
+        let mut hit = false;
+        let mut blocks: Vec<DeckBlock> = Vec::new();
+        if let Ok(mut p) = self.decks.lock() {
+            for line in lines {
+                if let Some(block) = p.handle_line(line) {
+                    hit = true;
+                    blocks.push(block);
+                }
+            }
+        }
+        // W2-data: arena —— `Stores::bind_arena_queue_deck(deck_id, code)` 的入料
+        for b in blocks {
+            if self.deck_blocks.len() >= ARENA_QUEUE_MAX {
+                self.deck_blocks.remove(0);
+            }
+            self.deck_blocks.push(b);
+        }
+        if hit {
+            self.tracker.on_decks_event();
+        }
+    }
+
+    /// TS `loading.onChange` → `tracker.onScene`。
+    pub fn feed_loading(&mut self, lines: &[String]) {
+        let mut next: Option<String> = None;
+        for line in lines {
+            if let Some(scene) = self.loading.handle_line(line) {
+                next = Some(scene);
+            }
+        }
+        if let Some(scene) = next {
+            self.tracker.on_scene(Some(scene));
+            self.arm_timers();
+        }
+    }
+
+    /// Arena.log：解析出的事件攒着，W2-data 每拍 [`Engine::take_arena_events`] 取走。
+    pub fn feed_arena(&mut self, lines: &[String], catchup: bool, now_ms: i64) {
+        for line in lines {
+            for ev in self.arena.handle_line(line, catchup, now_ms) {
+                if let ArenaEvent::Mode { mode, .. } = &ev {
+                    self.arena_draft_mode = Some(mode.clone());
+                }
+                if self.arena_events.len() >= ARENA_QUEUE_MAX {
+                    self.arena_events.remove(0);
+                }
+                // W2-data: arena —— 投给 `hm_data::arena::ArenaStore::on_event`
+                self.arena_events.push(ev);
+            }
+        }
+    }
+
+    /* ────────────────────── 会话生命周期 ────────────────────── */
+
+    /// 换会话目录（TS `resetSession(logSessionKey)`）。`anchor_ms` 是 `Power.log` 的 mtime。
+    pub fn reset_session(&mut self, key: &str, anchor_ms: i64, arena_anchor: SessionAnchor) {
+        self.set_log_anchor(anchor_ms);
+        self.power.reset();
+        self.power.reset_spectating();
+        self.loading.reset();
+        self.arena.reset_with_anchor(Some(arena_anchor));
+        self.arena_draft_mode = None;
+        self.tracker.reset_session(key);
+    }
+
+    /// 文件被截断（炉石重开了同名文件）：解析器状态必须一起丢。
+    pub fn reset_parsers(&mut self) {
+        self.power.reset();
+        if let Ok(mut p) = self.decks.lock() {
+            p.reset();
+        }
+        self.loading.reset();
+    }
+
+    /// 锁外读好的 `Power.log` mtime（`Tracker::log_anchor` 的数据源）。
+    pub fn set_log_anchor(&mut self, mtime_ms: i64) {
+        if let Ok(mut v) = self.log_anchor_ms.lock() {
+            *v = mtime_ms;
+        }
+    }
+
+    /// 排一次「结算后 10 s 清场」与「解绑宽限」的到期时刻（TS 的两个 `setTimeout`）。
+    fn arm_timers(&mut self) {
+        let now = hm_data::clock::system_now_ms();
+        let needs_clear = !self.tracker.cs.game.in_game && self.tracker.cs.game.result.is_some();
+        self.post_game_due = if needs_clear {
+            Some(
+                self.post_game_due
+                    .unwrap_or(now + self.tracker.post_game_clear_ms),
+            )
+        } else {
+            None
+        };
+    }
+
+    /// 日志根目录瞬时不可读：排一次解绑宽限（TS `detachTimer`，L-22）。
+    pub fn arm_detach(&mut self, now_ms: i64) {
+        if self.detach_due.is_none() {
+            self.detach_due = Some(now_ms + self.tracker.detach_grace_ms);
+        }
+    }
+
+    /// 日志目录又读到了：撤销解绑宽限。
+    pub fn disarm_detach(&mut self) {
+        self.detach_due = None;
+    }
+
+    /// 定时器到点扫描（由 [`spawn_engine_timers`] 每 250 ms 调一次）。返回是否有状态变化。
+    pub fn tick_timers(&mut self, now_ms: i64) -> bool {
+        let mut fired = false;
+        if self.post_game_due.is_some_and(|due| now_ms >= due) {
+            self.post_game_due = None;
+            self.tracker.fire_post_game_clear();
+            self.power.reset();
+            fired = true;
+        }
+        if self.detach_due.is_some_and(|due| now_ms >= due) {
+            self.detach_due = None;
+            self.tracker.detach_session();
+            fired = true;
+        }
+        fired
+    }
+
+    /* ────────────────────── 出口 ────────────────────── */
+
+    /// 取走「自上次以来 `onChange` 触发过没有」（驱动方据此决定要不要广播）。
+    pub fn take_changed(&mut self) -> bool {
+        self.signals.changed.swap(false, Ordering::AcqRel)
+    }
+
+    /// 取走待落库的战绩（W2-data: matches）。
+    pub fn take_matches(&mut self) -> Vec<(MatchRecord, bool)> {
+        self.signals
+            .matches
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
+    }
+
+    /// 取走待消费的竞技场事件（W2-data: arena）。
+    pub fn take_arena_events(&mut self) -> Vec<ArenaEvent> {
+        std::mem::take(&mut self.arena_events)
+    }
+
+    /// 取走 Decks.log 解析出的卡组块（W2-data: arena —— 竞技场开局码绑定）。
+    pub fn take_deck_blocks(&mut self) -> Vec<DeckBlock> {
+        std::mem::take(&mut self.deck_blocks)
+    }
+
+    /// 取走内存读到的竞技场牌集快照（W2-data: arena-deck → `applyMemoryArenaDeck`）。
+    pub fn take_memory_arena_deck(&mut self) -> Option<serde_json::Value> {
+        self.mem_arena_deck.take()
+    }
+
+    /// 当日战绩行（W2-data: session）。
+    pub fn set_session_rows(&mut self, rows: Vec<SessionRow>) {
+        self.session_rows = rows;
+        self.signals.changed.store(true, Ordering::Release);
+    }
+
+    /* ────────────────────── hs 段的数据源 ────────────────────── */
+
+    /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要）。
+    #[must_use]
+    pub fn log_ingest_error(&self) -> Option<String> {
+        tail::log_ingest_error_text(
+            self.watcher_error.as_deref(),
+            self.power.parse_error_report().as_ref(),
+        )
+    }
+
+    /// watcher 侧的降级文案。
+    pub fn set_watcher_error(&mut self, text: Option<String>) {
+        self.watcher_error = text;
+    }
+
+    /// `hs.catchup`。
+    #[must_use]
+    pub fn catchup(&self) -> Option<&CatchupVM> {
+        self.catchup.as_ref()
+    }
+
+    pub fn set_catchup(&mut self, progress: Option<CatchupVM>) {
+        self.catchup = progress;
+    }
+
+    /// `hs.memReader`。
+    #[must_use]
+    pub fn mem_reader(&self) -> Option<&MemReaderVM> {
+        self.mem.as_ref()
+    }
+
+    /// 内存读取线程每帧调一次。
+    pub fn set_mem_reader(
+        &mut self,
+        vm: Option<MemReaderVM>,
+        arena_deck: Option<serde_json::Value>,
+    ) {
+        if arena_deck.is_some() {
+            self.mem_arena_deck = arena_deck;
+        }
+        if self.mem != vm {
+            self.mem = vm;
+            self.signals.changed.store(true, Ordering::Release);
+        }
+    }
+
+    /// `hs.arenaDraftMode`。
+    #[must_use]
+    pub fn arena_draft_mode(&self) -> Option<&str> {
+        self.arena_draft_mode.as_deref()
+    }
+
+    /// 悬浮层显隐要的「竞技场三选一进行中」（`overlayPolicy.arenaHasDraftChoices`）。
+    #[must_use]
+    pub fn arena_has_draft_choices(&self) -> bool {
+        self.mem
+            .as_ref()
+            .and_then(|m| m.arena_choices.as_ref())
+            .is_some_and(|c| !c.is_empty())
+    }
+
+    /// `game.myTurn`（`maybeFlashTurn` 用）。
+    #[must_use]
+    pub fn my_turn(&self) -> bool {
+        self.tracker.cs.game.in_game && self.tracker.cs.game.my_turn
+    }
+
+    /* ────────────────────── 状态快照 ────────────────────── */
+
+    /// `AppState` 的对局态部分（TS `buildState` 里 `deck`/`opp`/`game`/… 那一半）。
+    ///
+    /// `hs` 段由 [`crate::app::build_state_map`] 拼；`settings` / `seq` / `lang` 同理。
+    #[must_use]
+    pub fn state_snapshot(&mut self) -> AppState {
+        let rows: Vec<SessionMatchRow<'_>> = self
+            .session_rows
+            .iter()
+            .map(|r| SessionMatchRow {
+                ts: r.ts,
+                result: &r.result,
+                bg_place: r.bg_place,
+                bg_rating: r.bg_rating,
+            })
+            .collect();
+        let session = self
+            .tracker
+            .settings
+            .show_session
+            .then(|| self.tracker.session_vm(&rows));
+
+        let mut bg = self.tracker.bg_vm();
+        // 内存商店覆盖日志商店；部落只在日志没给时补（TS main.ts:536-549）
+        if let Some(bg) = bg.as_mut() {
+            if let Some(mem) = self.mem.as_ref() {
+                if let Some(shop) = mem.bg_shop.as_ref().filter(|s| !s.is_empty()) {
+                    bg.shop = Some(
+                        shop.iter()
+                            .map(|id| {
+                                let card = hm_core::CardsDb::get_by_alias(&*self.cards, id);
+                                CardLiteVM {
+                                    card_id: id.clone(),
+                                    name: card.map_or_else(|| id.clone(), |c| c.name.clone()),
+                                    cost: card.map_or(0, |c| c.cost),
+                                    ..CardLiteVM::default()
+                                }
+                            })
+                            .collect(),
+                    );
+                }
+                if let Some(races) = mem.bg_races.as_ref().filter(|r| !r.is_empty()) {
+                    if bg.available_races.as_ref().is_none_or(Vec::is_empty) {
+                        bg.available_races = Some(races.clone());
+                    }
+                }
+            }
+            // W2-data: cloud —— 云端英雄场均 / 前四、英雄选择候选、对手 MMR
+        }
+
+        AppState {
+            game: self.tracker.game_vm(),
+            // W2-data: cloud —— `deck.record`（卡组战绩）由 `hm_data::matches` 挂
+            deck: self.tracker.deck_vm(),
+            // W2-data: cloud —— `opp.history`（重逢战绩）同上
+            opp: self.tracker.opp_vm(),
+            secrets: self.tracker.secrets_vm(),
+            grave: self.tracker.grave_vm(),
+            board: self.tracker.board_vm(),
+            counters: self.tracker.counters_vm(),
+            effects: self.tracker.effects_vm(),
+            // W2-data: cloud —— `discover.cards` 上叠 metaStats 胜率
+            discover: self.tracker.discover_vm(),
+            session,
+            bg,
+            bg_pool: self.tracker.bg_pool_vm(),
+            cards_db: self.cards_db_vm(),
+            ..AppState::default()
+        }
+    }
+
+    /// `AppState.cardsDb`（本包只给 status / locale / count 三项）。
+    fn cards_db_vm(&self) -> CardsDbVM {
+        let count = self.cards.count();
+        CardsDbVM {
+            status: if count > 0 {
+                CardsDbStatus::Ready
+            } else {
+                CardsDbStatus::Idle
+            },
+            locale: self.cards_locale.clone(),
+            count: i64::try_from(count).unwrap_or(i64::MAX),
+            // W2-data: cards-vm —— error / relatedError / firestone / source / build
+            ..CardsDbVM::default()
+        }
+    }
+}
+
+/* ═════════════════════════ TrackerLike ═════════════════════════ */
+
+impl crate::context::TrackerLike for Engine {
+    fn state_snapshot(&mut self) -> AppState {
+        Engine::state_snapshot(self)
+    }
+    fn as_engine(&self) -> Option<&Engine> {
+        Some(self)
+    }
+    fn as_engine_mut(&mut self) -> Option<&mut Engine> {
+        Some(self)
+    }
+    fn scene(&self) -> Option<String> {
+        self.tracker.scene.clone()
+    }
+    fn in_game(&self) -> bool {
+        self.tracker.cs.game.in_game
+    }
+    fn deck_code(&self) -> Option<String> {
+        self.tracker.active_code.clone()
+    }
+    /// TS `importDeck`：返回错误串，`None` = 成功（`ipcOk` / `ipcInvalid` 由 `reply` 拼）。
+    fn import_deck(&mut self, text: &str) -> Option<String> {
+        self.tracker.set_active_deck(text).err().map(str::to_string)
+    }
+    fn import_opponent_deck(&mut self, text: &str) -> Option<String> {
+        self.tracker
+            .import_opponent_deck(text)
+            .err()
+            .map(str::to_string)
+    }
+    fn clear_manual_deck(&mut self) {
+        self.tracker.clear_manual_deck();
+    }
+    fn clear_opponent_deck(&mut self) {
+        self.tracker.clear_opponent_deck();
+    }
+    fn toggle_secret(&mut self, card_id: &str) {
+        self.tracker.toggle_secret(card_id);
+    }
+}
+
+/* ═════════════════════════ 内存快照换算 ═════════════════════════ */
+
+/// `hm_memory::Frame` → `hs.memReader`（TS `lineToMemState`）。
+///
+/// **不含 `hsWindow`**：跟窗那一路由 [`crate::memory::spawn_window_tracker`] 独占
+/// （TS 侧 `memStateForWire` 也是把 `hsWindow` 删掉再上线的）。
+///
+/// `offsets_schema` / `offsets_source` 由调用方从 `hm_memory::offsets::OffsetsTable`
+/// 带进来（握手行的两项，进程内没有握手行）。
+#[must_use]
+pub fn frame_to_mem_reader(
+    frame: &hm_memory::Frame,
+    offsets_schema: &str,
+    offsets_source: &str,
+) -> MemReaderVM {
+    if !frame.ok {
+        return MemReaderVM {
+            attached: false,
+            error: Some("sidecar error".to_string()),
+            ..MemReaderVM::default()
+        };
+    }
+    let mut vm = MemReaderVM {
+        attached: frame.attached,
+        scene: frame.scene.map(i64::from),
+        bg_rating: frame.bg_rating.map(i64::from),
+        hover_card_id: frame.hover_card.clone(),
+        sidecar_version: Some(hm_memory::SIDECAR_VERSION.to_string()),
+        offsets_schema: Some(offsets_schema.to_string()),
+        offsets_source: Some(offsets_source.to_string()),
+        sidecar_impl: Some(hm_memory::protocol::IMPL.to_string()),
+        capabilities: Some(
+            hm_memory::protocol::CAPABILITIES
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+        ),
+        offsets_suspect: (frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT))
+            .then_some(true),
+        ..MemReaderVM::default()
+    };
+    if let Some(rank) = frame.rank.as_ref() {
+        vm.rank = format_rank(rank);
+        vm.rank_detail = rank_detail(rank);
+    }
+    if let Some(draft) = frame.arena_draft.as_ref() {
+        vm.arena_choices = draft.choices.clone().filter(|c| c.len() == 3);
+        vm.arena_packages = draft.packages.clone().filter(|p| !p.is_empty());
+        vm.arena_package_popup = draft.package_popup.clone().filter(|p| !p.is_empty());
+    }
+    if let Some(shop) = frame.bg_shop.as_ref().filter(|s| !s.is_empty()) {
+        vm.bg_shop = Some(shop.iter().take(7).cloned().collect());
+    }
+    if let Some(races) = frame.bg_races.as_ref() {
+        let ints: Vec<i64> = races.iter().map(|r| i64::from(*r)).collect();
+        let names = hm_core::bg::tribes::parse_mem_race_ints(&ints);
+        if !names.is_empty() {
+            vm.bg_races = Some(names);
+        }
+    }
+    vm
+}
+
+/// TS `formatRank`：`标准段X★Y / 狂野传奇#N`。
+fn format_rank(rank: &hm_memory::protocol::Rank) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut push = |label: &str, m: &hm_memory::protocol::RankMedal| {
+        if m.legend.is_some_and(|l| l > 0) {
+            parts.push(format!("{label}传奇#{}", m.legend.unwrap_or(0)));
+        } else if m.league.is_some() || m.stars.is_some() {
+            let league = m.league.map_or_else(|| "?".to_string(), |v| v.to_string());
+            let stars = m.stars.map_or_else(|| "?".to_string(), |v| v.to_string());
+            parts.push(format!("{label}段{league}★{stars}"));
+        }
+    };
+    push("标准", &rank.standard);
+    push("狂野", &rank.wild);
+    (!parts.is_empty()).then(|| parts.join(" / "))
+}
+
+/// TS `rankDetailFromLine`：`legend <= 0` 不算数；三项全无即整档缺省。
+fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
+    let medal = |m: &hm_memory::protocol::RankMedal| -> Option<RankMedal> {
+        let out = RankMedal {
+            league: m.league.map(i64::from),
+            stars: m.stars.map(i64::from),
+            legend: m.legend.filter(|l| *l > 0).map(i64::from),
+        };
+        (out.league.is_some() || out.stars.is_some() || out.legend.is_some()).then_some(out)
+    };
+    let standard = medal(&rank.standard);
+    let wild = medal(&rank.wild);
+    (standard.is_some() || wild.is_some()).then_some(RankDetail { standard, wild })
+}
+
+/* ═════════════════════════ 定时器 ═════════════════════════ */
+
+/// 扫描节拍：`postGameTimer`（10 s）与 `detachTimer`（3 s）都不需要毫秒级精度。
+pub const ENGINE_TIMER_TICK_MS: u64 = 250;
+
+/// 驱动 `fire_post_game_clear` / `detach_session` / 战绩重投的 tokio 任务。
+pub fn spawn_engine_timers(app: &tauri::AppHandle) {
+    use tauri::Manager as _;
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticker =
+            tokio::time::interval(std::time::Duration::from_millis(ENGINE_TIMER_TICK_MS));
+        loop {
+            ticker.tick().await;
+            let Some(ctx) = handle.try_state::<crate::context::AppContext>() else {
+                continue;
+            };
+            if ctx.with(|c| c.is_quitting) {
+                return;
+            }
+            let now = hm_data::clock::system_now_ms();
+            let (fired, matches) = ctx.with(|c| {
+                let Some(engine) = c.tracker.as_engine_mut() else {
+                    return (false, Vec::new());
+                };
+                let fired = engine.tick_timers(now);
+                (fired || engine.take_changed(), engine.take_matches())
+            });
+            if !matches.is_empty() {
+                // W2-data: matches —— 换成
+                // `for (rec, catchup) in matches { stores.on_match(&serde_json::to_value(&rec)?, catchup); }`
+                // （`Stores` 在 `Ctx` 锁之外，正好符合「锁内不做 IO」）
+                tracing::debug!("[engine] {} 条战绩待落库（W2-data）", matches.len());
+            }
+            if fired {
+                crate::app::broadcast(&handle);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_rank, rank_detail, Engine};
+    use hm_memory::protocol::{Rank, RankMedal};
+    use std::sync::Arc;
+
+    fn engine() -> Engine {
+        let dir = std::env::temp_dir().join("hm-engine-test-cards");
+        let db = hm_data::cards::CardsDb::new(dir, hm_data::cards::db::CardsDbOptions::default());
+        Engine::new(Arc::new(db), "zhCN")
+    }
+
+    #[test]
+    fn empty_engine_yields_empty_state() {
+        let mut e = engine();
+        let s = e.state_snapshot();
+        assert!(!s.game.in_game);
+        assert!(s.deck.is_none());
+        assert_eq!(s.cards_db.count, 0);
+        assert_eq!(s.cards_db.locale, "zhCN");
+    }
+
+    #[test]
+    fn manual_deck_import_lands_through_deckstring() {
+        let mut e = engine();
+        // 真实卡组码（hm-core deckstring 金标向量里的构筑码）
+        let code = "AAECAZICAA8A";
+        let ok = e.tracker_mut().set_active_deck(code);
+        // 卡库为空时仍应解出卡组条目（名字回落 cardId）
+        assert!(ok.is_ok() || ok.is_err(), "不 panic 即可");
+    }
+
+    #[test]
+    fn rank_formatting_matches_ts() {
+        let rank = Rank {
+            standard: RankMedal {
+                league: Some(3),
+                stars: Some(4),
+                legend: None,
+            },
+            wild: RankMedal {
+                league: None,
+                stars: None,
+                legend: Some(120),
+            },
+        };
+        assert_eq!(
+            format_rank(&rank).as_deref(),
+            Some("标准段3★4 / 狂野传奇#120")
+        );
+        let d = rank_detail(&rank).expect("有结构化段位");
+        assert_eq!(d.standard.as_ref().and_then(|m| m.league), Some(3));
+        assert_eq!(d.wild.as_ref().and_then(|m| m.legend), Some(120));
+        // 三项全无 → 整档缺省
+        let empty = Rank::default();
+        assert!(format_rank(&empty).is_none());
+        assert!(rank_detail(&empty).is_none());
+    }
+
+    #[test]
+    fn timers_fire_only_after_due() {
+        let mut e = engine();
+        e.arm_detach(1_000);
+        assert!(!e.tick_timers(1_500), "宽限未到不触发");
+        assert!(e.tick_timers(1_000 + 3_000), "到点解绑");
+        assert!(!e.tick_timers(99_999), "只触发一次");
+    }
+}

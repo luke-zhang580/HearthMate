@@ -55,11 +55,13 @@ pub async fn refresh_cards(
     let related_stores = std::sync::Arc::clone(&stores);
     let related_app = app.clone();
     let related_file = stores.paths().user_data.join("related-cards.json");
+    let related_locale = locale.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let http = related_stores.http();
         let changed =
             related_stores.with_cards_mut(|db| db.refresh_related(http.as_ref(), &related_file));
         if changed {
+            crate::stores::push_cards_snapshot(&related_app, &related_locale);
             crate::app::broadcast(&related_app);
         }
     });
@@ -72,6 +74,8 @@ pub async fn refresh_cards(
         load_stores.with_cards_mut(|db| db.load(http.as_ref(), &loc, true));
     })
     .await;
+    // 卡库整份换新 → 只读快照换新 → 推给 Tracker
+    crate::stores::push_cards_snapshot(&app, &locale);
 
     // 3. 竞技场待绑定开局码
     if stores.flush_arena_queue_codes() {
@@ -214,7 +218,7 @@ pub fn toggle_secret(
     if id.is_empty() {
         return Value::Null;
     }
-    // W2-engine: hm_core::tracker::secrets::toggle
+    // W2-engine：`hm_core::tracker::Tracker::toggle_secret`（经 `TrackerLike`）
     ctx.with(|c| c.tracker.toggle_secret(&id));
     crate::app::broadcast(&app);
     Value::Null

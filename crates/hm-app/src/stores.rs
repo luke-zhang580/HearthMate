@@ -357,6 +357,8 @@ impl RarityLookup for CardsRarity {
 pub struct Stores {
     paths: StorePaths,
     cards: Arc<RwLock<CardsDb>>,
+    /// 不可变卡库快照（[`Stores::cards_snapshot`]）：整份换新，永不就地改。
+    cards_ro: RwLock<Arc<CardsDb>>,
     matches: Mutex<MatchStore>,
     spill: Mutex<PendingMatchSpill>,
     queue: Mutex<PendingQueue>,
@@ -416,6 +418,36 @@ fn user_then_bundled(paths: &StorePaths, file_name: &str) -> Vec<(String, Value)
     .collect()
 }
 
+/// 建一个带衍生关系与 Firestone 包的空卡库（工作库与只读快照共用这段初始化）。
+fn new_cards_db(paths: &StorePaths) -> CardsDb {
+    let mut cards = CardsDb::new(
+        paths.cards_cache.clone(),
+        CardsDbOptions {
+            bundled_dir: Some(paths.bundled_data.clone()),
+            ..CardsDbOptions::default()
+        },
+    );
+    for (_, json) in user_then_bundled(paths, "related-cards.json") {
+        if hm_data::cards::related::is_valid_related_data(&json) {
+            if let Ok(data) = serde_json::from_value(json) {
+                cards.set_related(data);
+                break;
+            }
+        }
+    }
+    cards.load_firestone_pack(Some(&firestone_pack(paths)));
+    cards
+}
+
+/// 用户目录优先的 Firestone 包（卡库与云端点两处共用）。
+fn firestone_pack(paths: &StorePaths) -> hm_data::cards::firestone::FirestonePack {
+    let candidates: Vec<Value> = user_then_bundled(paths, "firestone-pack.json")
+        .into_iter()
+        .map(|(_, json)| json)
+        .collect();
+    hm_data::cards::firestone::pick_best_firestone_pack(&candidates)
+}
+
 /// 文件集签名（TS 的「路径 + mtime + size」）。
 fn sources_signature(paths: &StorePaths, file_name: &str) -> String {
     let mut out = String::new();
@@ -444,28 +476,10 @@ impl Stores {
         let http: Arc<dyn HttpClient> = build_http_client(settings);
 
         // 1. 卡库（构造即读一次 card-sets 缓存；卡名本体在 load_cards_on_ready 里补）
-        let mut cards = CardsDb::new(
-            paths.cards_cache.clone(),
-            CardsDbOptions {
-                bundled_dir: Some(paths.bundled_data.clone()),
-                ..CardsDbOptions::default()
-            },
-        );
-        for (_, json) in user_then_bundled(&paths, "related-cards.json") {
-            if hm_data::cards::related::is_valid_related_data(&json) {
-                if let Ok(data) = serde_json::from_value(json) {
-                    cards.set_related(data);
-                    break;
-                }
-            }
-        }
-        let firestone_candidates: Vec<Value> = user_then_bundled(&paths, "firestone-pack.json")
-            .into_iter()
-            .map(|(_, json)| json)
-            .collect();
-        let firestone = hm_data::cards::firestone::pick_best_firestone_pack(&firestone_candidates);
-        cards.load_firestone_pack(Some(&firestone));
-        let cards = Arc::new(RwLock::new(cards));
+        let cards = Arc::new(RwLock::new(new_cards_db(&paths)));
+        // 只读快照先挂一份空的：真正的那一份由 `crate::app::install_engine` 在冷启动时
+        // 用 [`Stores::load_cards_offline`] 装上（缓存 → 随包快照，绝不出网）。
+        let cards_ro = RwLock::new(Arc::new(new_cards_db(&paths)));
 
         // 2. 战绩 + spill
         let matches = MatchStore::open(
@@ -520,7 +534,9 @@ impl Stores {
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
         let (applied, base) =
-            hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(&firestone));
+            hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(&firestone_pack(
+                &paths,
+            )));
         if !applied.is_empty() {
             tracing::warn!("[cloud] Firestone 解包端点生效 {} 条", applied.len());
         }
@@ -557,6 +573,7 @@ impl Stores {
         Arc::new(Self {
             paths,
             cards,
+            cards_ro,
             matches: Mutex::new(matches),
             spill: Mutex::new(spill),
             queue: Mutex::new(PendingQueue::default()),
@@ -597,8 +614,56 @@ impl Stores {
     }
 
     /// 可写借卡库（只有下载 / 刷新才需要）。
+    ///
+    /// **改完卡库要调 [`Stores::refresh_cards_snapshot`]**，否则 `Tracker` 手上那份
+    /// 只读快照还是旧的。走 [`push_cards_snapshot`] 可以一步把新快照推给引擎。
     pub fn with_cards_mut<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
         f(&mut write_or_recover(&self.cards))
+    }
+
+    /// 不可变卡库快照。
+    ///
+    /// # 为什么要单独一份
+    ///
+    /// [`Stores::cards`] 是 `Arc<RwLock<CardsDb>>`（下载 / 刷新要 `&mut`），而
+    /// `hm_core::CardsDb` 的 `get` 系列返回 `&CardData`——借用活不过读守卫，
+    /// 所以 `Tracker`（以及按 dbfId 反查卡牌的那几条命令）只能吃 `Arc<CardsDb>`。
+    /// 这一份**整份换新、永不就地改**：`Arc` 身份变了即所有派生缓存作废，
+    /// 正是 `BgOps` 判 `bg_minions_by_tier` 命中的那个判据。
+    #[must_use]
+    pub fn cards_snapshot(&self) -> Arc<CardsDb> {
+        Arc::clone(&read_or_recover(&self.cards_ro))
+    }
+
+    /// 冷启动装卡库：**工作库**离线载入（用户缓存 → v5 缓存 → 随包快照，绝不出网），
+    /// 随后整份换一份只读快照。返回新快照。
+    ///
+    /// 后台下载归 [`load_cards_on_ready`]；它拉完后走 [`push_cards_snapshot`]。
+    pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
+        self.with_cards_mut(|db| {
+            db.load(&hm_data::net::http_client::OfflineHttpClient, locale, false);
+        });
+        self.refresh_cards_snapshot(locale)
+    }
+
+    /// 从磁盘重建只读快照并挂上（工作库改过之后调）。
+    ///
+    /// 走**缓存**而不是复制工作库：`CardsDb` 不是 `Clone`（内部有池缓存的互斥锁），
+    /// 而每条改动路径（`load` / `refresh_related` / `refresh_standard_sets` /
+    /// `apply_arena_discover_pool`）都已经把结果落到了 `<userData>/cards` 下的缓存文件。
+    pub fn refresh_cards_snapshot(&self, locale: &str) -> Arc<CardsDb> {
+        let mut db = new_cards_db(&self.paths);
+        if !db.load_cache_only(locale) {
+            // 还没有用户缓存（首启动、且下载也没成）：兜到随包快照
+            db.load(&hm_data::net::http_client::OfflineHttpClient, locale, false);
+        }
+        self.publish_cards_snapshot(Arc::new(db))
+    }
+
+    /// 直接挂一份现成的只读快照（测试夹具与 [`Stores::refresh_cards_snapshot`] 共用）。
+    pub fn publish_cards_snapshot(&self, db: Arc<CardsDb>) -> Arc<CardsDb> {
+        *write_or_recover(&self.cards_ro) = Arc::clone(&db);
+        db
     }
 
     pub fn with_matches<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
@@ -1693,6 +1758,34 @@ fn stores_of(app: &AppHandle) -> Option<Arc<Stores>> {
     app.try_state::<AppContext>().map(|ctx| ctx.stores())
 }
 
+/// 把 `Stores` 当前的只读卡库快照挂进对局引擎。
+///
+/// `Arc` 身份没变就什么也不做——`Tracker` 的 `refresh_names` 与 `BgOps` 的池缓存
+/// 都按这个身份判失效，白推一次等于白丢一次缓存。
+pub fn sync_engine_cards(app: &AppHandle, locale: &str) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let snapshot = ctx.stores().cards_snapshot();
+    let loc = locale.to_string();
+    ctx.with(|c| {
+        if let Some(e) = c.tracker.as_engine_mut() {
+            if !Arc::ptr_eq(&e.cards(), &snapshot) {
+                e.set_cards(snapshot, &loc);
+            }
+        }
+    });
+}
+
+/// 卡库改过之后：重建只读快照（读磁盘，**在 `Ctx` 锁之外**）再推给对局引擎。
+pub fn push_cards_snapshot(app: &AppHandle, locale: &str) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.stores().refresh_cards_snapshot(locale);
+    sync_engine_cards(app, locale);
+}
+
 /// 起全部常驻后台任务（`app::boot_runtime` 调用）。
 pub fn spawn_store_tasks(app: &AppHandle) {
     spawn_flush_loop(app);
@@ -1752,6 +1845,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         tauri::async_runtime::spawn_blocking(move || {
             stores_bg.with_cards_mut(|db| db.load_cache_only(&loc));
         });
+        // 冷启动那一份快照已经由 `app::install_engine` 装上，这里不必再推
         let _ = handle;
         return;
     }
@@ -1770,6 +1864,8 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         })
         .await;
         stores.cards_loading.store(false, Ordering::Release);
+        // 卡库整份换新 → 只读快照换新 → 推给 Tracker（卡名 / 池子随之刷新）
+        push_cards_snapshot(&handle, &locale);
         if stores.flush_arena_queue_codes() {
             stores.bump_arena_revision();
         }
@@ -1945,6 +2041,8 @@ pub async fn refresh_cloud_stats(app: &AppHandle) {
     .unwrap_or(false);
     stores.cloud_refreshing.store(false, Ordering::Release);
     if done {
+        // 竞技场派生系列可能换过快照（`apply_arena_discover_pool`）
+        sync_engine_cards(app, CardsDb::locale_of(&settings_snapshot(app).lang));
         crate::app::broadcast(app);
     }
 }
@@ -2004,6 +2102,9 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
     );
     if let Some(ids) = arena_discover.as_ref().filter(|v| !v.is_empty()) {
         if stores.with_cards_mut(|db| db.apply_arena_discover_pool(ids)) {
+            // 派生竞技场系列变了 → 池子缓存要作废：只读快照整份换新
+            // （挂进引擎那一步由 `refresh_cloud_stats` 出了阻塞线程后做）
+            stores.refresh_cards_snapshot(CardsDb::locale_of(&settings.lang));
             stores.bump_arena_revision();
         }
     }
@@ -2158,7 +2259,11 @@ pub fn test_stores(user_data: &Path) -> Arc<Stores> {
 pub fn test_load_cards(stores: &Stores, wire: &Value) {
     let rows: Vec<hm_data::cards::CardDataWire> =
         serde_json::from_value(wire.clone()).expect("卡库夹具");
-    stores.with_cards_mut(|db| db.load_from_array(rows));
+    stores.with_cards_mut(|db| db.load_from_array(rows.clone()));
+    // 只读快照同步换新（`cards_snapshot` 的消费方也要看得见这批卡）
+    let mut ro = new_cards_db(stores.paths());
+    ro.load_from_array(rows);
+    stores.publish_cards_snapshot(Arc::new(ro));
 }
 
 #[cfg(test)]

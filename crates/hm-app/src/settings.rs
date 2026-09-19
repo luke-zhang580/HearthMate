@@ -293,6 +293,25 @@ pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
     Some(if integer { clamped.round() } else { clamped })
 }
 
+/// 净化后的数值落进设置表时的 JSON 形态。
+///
+/// **整值必须写成整数**：TS 的 `JSON.stringify(4)` 出 `4`，而 `Value::from(4.0_f64)` 出 `4.0`。
+/// 两处后果都真实发生过（W2-engine 装配时照出来的）：
+///
+/// 1. `AppSettings` 里 `httpOverlayPort` / `onboardingStep` / `overlayHintsSeen` 是 `i64`，
+///    `4.0` 反序列化直接报 `invalid type: floating point`，[`SettingsStore::typed`] 整份
+///    回落出厂值——追踪器会拿着一份假设置跑；
+/// 2. settings.json 与 TS 版不再逐字节兼容（规格 §0.1 第 3 条）。
+#[must_use]
+fn setting_num_value(n: f64) -> Value {
+    #[allow(clippy::float_cmp)]
+    if n.is_finite() && n.fract() == 0.0 && n.abs() <= MAX_SETTING_NUM {
+        #[allow(clippy::cast_possible_truncation)]
+        return Value::from(n as i64);
+    }
+    Value::from(n)
+}
+
 /// 比例位置（TS `sanitizeRatioPos`）：0≤x,y≤1，或整体哨兵 (-1,-1)；其余拒收。
 #[must_use]
 pub fn sanitize_ratio_pos(value: &Value) -> Option<Value> {
@@ -521,7 +540,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                 .filter(|s| SUPPORTED_LANGS.contains(s))
                 .map(Value::from),
             SettingKind::Bool => value.as_bool().map(Value::from),
-            SettingKind::Num => clamp_setting_num(key, value).map(Value::from),
+            SettingKind::Num => clamp_setting_num(key, value).map(setting_num_value),
             SettingKind::Str => {
                 if key == "hsPath" {
                     sanitize_hs_path(value)
@@ -1402,6 +1421,46 @@ pub fn default_lang_for_locale(os_locale: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use super::setting_num_value;
+
+    /// 整值写成整数：否则 `AppSettings` 的三个 `i64` 字段反序列化会整份失败。
+    #[test]
+    fn integral_nums_persist_as_integers() {
+        assert_eq!(setting_num_value(4.0), serde_json::json!(4));
+        assert_eq!(setting_num_value(9666.0), serde_json::json!(9666));
+        assert_eq!(setting_num_value(0.0), serde_json::json!(0));
+        assert_eq!(setting_num_value(-1.0), serde_json::json!(-1));
+        // 小数原样保留
+        assert_eq!(setting_num_value(0.94), serde_json::json!(0.94));
+        assert!(setting_num_value(4.0).is_i64());
+        assert!(setting_num_value(0.94).is_f64());
+    }
+
+    /// 经 IPC 写进去的整数设置必须能被 `typed()` 读回来（W2-engine 的追踪器靠它）。
+    #[test]
+    fn patched_integer_settings_survive_typed() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = super::SettingsStore::load(
+            dir.path().join("settings.json"),
+            Box::new(super::FileSecretStore::new(dir.path())),
+            0,
+        );
+        let patch = super::sanitize_settings_patch(&serde_json::json!({
+            "onboardingStep": 4,
+            "httpOverlayPort": 9700,
+            "overlayOpacity": 0.8,
+        }));
+        assert_eq!(patch["onboardingStep"], serde_json::json!(4));
+        store.set(&patch).expect("写盘");
+        let typed = store.typed();
+        assert_eq!(typed.onboarding_step, 4);
+        assert_eq!(typed.http_overlay_port, 9700);
+        assert!((typed.overlay_opacity - 0.8).abs() < 1e-9);
+        // 落盘字节也不能出现 `4.0`
+        let text = std::fs::read_to_string(dir.path().join("settings.json")).expect("读回");
+        assert!(text.contains("\"onboardingStep\": 4"), "{text}");
+    }
+
     use super::{
         auto_launch_login_settings, auto_launch_needs_write, clamp_setting_num,
         collect_unknown_settings, default_settings_map, hs_path_shape_valid,
@@ -1449,9 +1508,10 @@ mod tests {
 
     #[test]
     fn numbers_are_clamped_not_rejected() {
+        // 整值落成整数（TS `JSON.stringify(1)` 出 `1`）；见 `setting_num_value`
         assert_eq!(
             patch(json!({"overlayOpacity": 9}))["overlayOpacity"],
-            json!(1.0)
+            json!(1)
         );
         assert_eq!(
             patch(json!({"overlayOpacity": 0}))["overlayOpacity"],
@@ -1460,11 +1520,11 @@ mod tests {
         // 整数键先 clamp 再取整
         assert_eq!(
             patch(json!({"httpOverlayPort": 80.6}))["httpOverlayPort"],
-            json!(1024.0)
+            json!(1024)
         );
         assert_eq!(
             patch(json!({"onboardingStep": 3.4}))["onboardingStep"],
-            json!(3.0)
+            json!(3)
         );
         // 非有限数整体丢弃
         assert!(clamp_setting_num("overlayScale", &json!("x")).is_none());

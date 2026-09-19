@@ -22,7 +22,8 @@
 //! | `hsPath.ts` | [`hs_path`] | 安装目录探测与进程判定 |
 //! | `hs/logConfig.ts` | [`log_config`] | `log.config` 自检 |
 //! | `hs/logWatcher.ts`（IO 部分） | [`watcher`] | 目录轮询与四文件 tail |
-//! | `memoryReader.ts` | [`memory`] | 侧车进程 → 进程内跟窗线程 |
+//! | `memoryReader.ts` | [`memory`] | 侧车进程 → 进程内跟窗线程 + 内存读取线程 |
+//! | `mainBoot/bootTracker.ts` + `tracker.ts` 的宿主侧 | [`engine`] | **W2-engine**：`hm_core::tracker::Tracker` + 四个解析器的装配 |
 //! | `trayIcon.ts` | [`tray`] | 自绘图标（RGBA，不必编码 PNG） |
 //! | `smokeArgs.ts` | [`smoke`] | `--smoke` 自检 |
 //! | `cardArtCache.ts`（协议侧） | [`card_art`] | `card-art:` 自定义协议接线 |
@@ -31,31 +32,41 @@
 //!
 //! # W2 占位点清单
 //!
-//! hm-core 的对局追踪器（**W2-engine**）仍在并行开发，接缝是 [`context::TrackerLike`]；
-//! 其余逐处带 `// W2-engine:` 注释（`rg "// W2-engine:" crates/hm-app` 可一次列全）。
+//! W2-data 与 W2-engine 都已合入：数据层住在 [`stores::Stores`]（挂在 `AppContext` 的
+//! 锁外），对局追踪器是 [`engine::Engine`]（经 [`context::TrackerLike`] 挂在 `Ctx` 锁内），
+//! 两者的接线全在 [`app::drain_engine`]。余下占位逐处带 `// W2-core:` 注释
+//! （`rg "// W2-core:" crates/hm-app` 一次列全）。
 //!
-//! **W2-data 已接通**：数据层住在 [`stores::Stores`]（挂在 `AppContext` 的锁外），
-//! `DeckLibLike` / `MatchStoreLike` 两个占位 trait 已删除。
+//! ## 已落地
 //!
-//! | 位置 | 状态 |
+//! | 位置 | 实现 |
 //! | --- | --- |
-//! | [`context::StubTracker`] | **W2-engine**：换 `hm_core::tracker::Tracker` |
-//! | [`ipc::deck`] 的七条（卡组库五条除外） | **W2-engine**：卡组码编解码 / 卡组分析 |
-//! | [`ipc::deck`] 的卡组库五条 | ✅ `hm_data::decklib::DeckLibrary` |
-//! | [`ipc::cards`] 的六条 | ✅ `hm_data::cards::CardsDb`（刷新 / 详情 / 搜索 / 英雄 dbf / 卡组统计） |
-//! | [`ipc::data`] 的十三条 | ✅ 战绩分页 / 汇总 / 备注、竞技场轮次、CSV / 备份 / 恢复 / 清除 / 分享图 / 回放 |
-//! | [`ipc::shell`] 的皮肤两条 | ✅ 底图复制到 `userData/skins/current` 并回 `file://` |
-//! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | ✅ [`integrations::host`] |
-//! | [`ipc::core::SideEffect`] 的 `SyncObs` / `SyncTwitch` / `SyncHttpOverlay` | ✅ [`integrations::host::sync`] |
-//! | [`ipc::core::SideEffect`] 的 `ApplyProxy` / `SyncCloudStats` / `SyncMetaDemoMode` | ✅ [`stores`] |
-//! | [`card_art::handle`] | ✅ 磁盘命中即字节，未命中排后台回源并回 404 |
-//! | [`update::UnavailableFetcher`] | ✅ [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
-//! | [`watcher::TailState::read_new`] | **W2-engine**：`hm_core::log::tail::read_chunk` |
-//! | [`app::build_state_map`] 的对局态 | **W2-engine**：`hm_core::tracker` 装配出的真实 `AppState` |
-//! | [`app::build_state_map`] 的数据面 | ✅ [`app::DataPlane`]（cardsDb / cloud / metaStats 三片 / 两个 revision / hs 的竞技场与落库队列字段） |
-//! | [`app::maybe_flash_turn`] 的 `my_turn` | **W2-engine** |
-//! | [`overlay::overlay_should_show`] 的 `arena_drafting` | **W2-engine**（候选来自 [`stores::Stores::with_arena`]） |
-//! | [`memory`] 的内存读取那一半 | **W2-engine**：`hm_memory::Reader` → `hm_core::tracker` |
+//! | [`context::StubTracker`] → [`engine::Engine`] | `hm_core::tracker::Tracker` + `PowerLogParser` / `DecksLogParser` / `ArenaLogParser` / `LoadingScreenParser` |
+//! | [`watcher::TailState::read_new`] | `hm_core::log::tail::CatchupLineSplitter`；归并走 `merge_lines_by_time` / `interleave_decks_into_batches`，冷启动走 `scan_create_game_offsets` + `plan_chunks` |
+//! | [`app::build_state_map`] 的对局态 | [`engine::Engine::state_snapshot`]（`game`/`deck`/`opp`/`secrets`/`grave`/`board`/`counters`/`effects`/`discover`/`session`/`bg`/`bgPool`） |
+//! | [`app::build_state_map`] 的数据面 | [`app::DataPlane`]（cardsDb / cloud / metaStats 三片 / 两个 revision / hs 的竞技场与落库队列字段） |
+//! | [`app::maybe_flash_turn`] 的 `my_turn` | [`engine::Engine::my_turn`] |
+//! | [`memory`] 的内存读取那一半 | [`memory::spawn_memory_reader`]：`hm_memory::runner::App` 进程内线程 → [`engine::frame_to_mem_reader`] |
+//! | [`ipc::deck`] 的七条 | `hm_core::deckstring` + `hm_data::cards::analysis` |
+//! | [`ipc::deck`] 的卡组库五条 | `hm_data::decklib::DeckLibrary` |
+//! | [`ipc::cards`] 的六条 | `hm_data::cards::CardsDb`（刷新 / 详情 / 搜索 / 英雄 dbf / 卡组统计） |
+//! | [`ipc::cards::toggle_secret`] | `hm_core::tracker::Tracker::toggle_secret` |
+//! | [`ipc::data`] 的十三条 | 战绩分页 / 汇总 / 备注、竞技场轮次、CSV / 备份 / 恢复 / 清除 / 分享图 / 回放 |
+//! | [`ipc::shell`] 的皮肤两条 | 底图复制到 `userData/skins/current` 并回 `file://` |
+//! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | [`integrations::host`] |
+//! | [`ipc::core::SideEffect`] 的六条 | [`integrations::host::sync`] / [`stores`] |
+//! | [`card_art::handle`] | 磁盘命中即字节，未命中排后台回源并回 404 |
+//! | [`update::UnavailableFetcher`] | [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
+//! | [`overlay::overlay_should_show`] 的 `arena_drafting` | [`engine::Engine::arena_has_draft_choices`] |
+//! | 引擎 → 存储的落库链 | [`app::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
+//!
+//! ## 仍是占位
+//!
+//! | 位置 | 换成什么 | 谁 |
+//! | --- | --- | --- |
+//! | `Tracker::rules` / `Tracker::bg_ops`（`engine.rs` 的 `// W2-core:` 两处） | 真实 `RulesProvider` / `BgOps` | W2-core |
+//! | [`engine::Engine::feed_power`] 里的 `power.reset()` 代劳 | hm-core 的 `clear_after_game` 补上后删 | W2-core |
+//! | `bg` 的云端英雄场均 / 前四、英雄选择候选、对手 MMR（`engine.rs` 的 `// W2-cloud:`） | `hm_data::cloud` 的战棋切片 | 后续 |
 //!
 //! # 平台与「待真机复验」清单
 //!
@@ -90,6 +101,7 @@ pub mod card_art;
 pub mod clipboard;
 pub mod context;
 pub mod diagnostics;
+pub mod engine;
 pub mod hotkeys;
 pub mod hs_path;
 pub mod ipc;
