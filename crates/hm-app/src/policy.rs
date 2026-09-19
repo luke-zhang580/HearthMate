@@ -1,0 +1,1148 @@
+//! 悬浮层 / 剪贴板 / 窗口恢复的**纯策略**（`src/main/overlayPolicy.ts` 的 Rust 对位）。
+//!
+//! 这里不碰 Tauri、不碰文件系统：与 TS 侧一样，所有判定都是可直接单测的纯函数，
+//! `overlay.rs` / `windows.rs` / `clipboard.rs` 只负责把事实喂进来、把结论作用到窗口上。
+//! 用例与 `src/main/test/overlayPolicy.test.ts` 逐条对照。
+//!
+//! # TS → Rust 对应
+//!
+//! | TS (`overlayPolicy.ts`) | Rust |
+//! | --- | --- |
+//! | `overlayShouldShow` | [`overlay_should_show`] |
+//! | `overlaySceneFlags` | [`overlay_scene_flags`] |
+//! | `hideOverlayWhenHsExited` | [`hide_overlay_when_hs_exited`] |
+//! | `hsWindowFingerprint` | [`hs_window_fingerprint`] |
+//! | `hsWindowToVM` | [`hs_window_to_vm`] |
+//! | `hsWindowFresh` / `HS_WINDOW_STALE_MS` | [`hs_window_fresh`] / [`HS_WINDOW_STALE_MS`] |
+//! | `overlayTargetBounds` | [`overlay_target_bounds`] |
+//! | `hsWindowExclusiveFullscreen` | [`hs_window_exclusive_fullscreen`] |
+//! | `overlayClickThroughIgnore` | [`overlay_click_through_ignore`] |
+//! | `overlayIgnoringForceRefreshSeed` | [`overlay_ignoring_force_refresh_seed`] |
+//! | `windowVisibilityAction` | [`WindowVisibilityAction`] / [`window_visibility_action`] |
+//! | `mainWindowCloseShouldHide` | [`main_window_close_should_hide`] |
+//! | `shouldFlashTurn` | [`should_flash_turn`] |
+//! | `clipboardPollIntervalMs` / `clipboardHiddenToTray` | [`clipboard_poll_interval_ms`] / [`clipboard_hidden_to_tray`] |
+//! | `trayDisabledShouldRevealMain` | [`tray_disabled_should_reveal_main`] |
+//! | `shouldStayAliveForTray` | [`should_stay_alive_for_tray`] |
+//! | `nextDeckCode` | [`next_deck_code`] |
+//! | `EXTRA_PANELS` / `extraPanel*` | [`ExtraPanel`] 及其方法 |
+//! | `OVERLAY_HOTKEY_BINDINGS` / `parseOverlayHotkeyPayload` | [`OVERLAY_HOTKEY_BINDINGS`] / [`parse_overlay_hotkey_payload`] |
+//! | `LostWindowRebuildGate` | [`LostWindowRebuildGate`] |
+//! | `updateCheckShouldSchedule` | [`update_check_should_schedule`] |
+//! | `stateContentKey` | [`crate::state::state_content_key`] |
+//! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
+//! | `fullscreenOverlayShouldShow` | [`fullscreen_overlay_should_show`]（TS 已退化为恒等，保留以锁语义） |
+
+use hm_core::types::{DipRect, HsWindowMode, HsWindowVM};
+use hm_memory::protocol::{HsWindow, WindowMode};
+use serde::{Deserialize, Serialize};
+
+/// 多窗口 `state` 推送合并窗口（TS `BROADCAST_DEBOUNCE_MS`）。
+pub const BROADCAST_DEBOUNCE_MS: u64 = 80;
+
+/// 跟窗采样节拍：进程内 [`hm_memory::window::WindowTracker`] 每 150 ms 采一次（规格 §2.4）。
+pub const HS_WINDOW_POLL_MS: u64 = 150;
+
+/// 穿透命中测试节拍：60 fps。
+pub const CLICK_THROUGH_POLL_MS: u64 = 16;
+
+/// 悬浮层跟窗的最小客户区（DIP）：比这更小多半是登录 / 加载期的过渡窗口，宁可回落按显示器。
+pub const HS_WINDOW_MIN_FOLLOW_SIDE: f64 = 200.0;
+
+/// 跟窗快照的新鲜度（ms）。超期即当作「读不到窗口」回落按显示器，而不是一直贴在一个
+/// 早就不存在的矩形上。
+pub const HS_WINDOW_STALE_MS: i64 = 15_000;
+
+/// 悬浮层置顶层级（TS `OVERLAY_ALWAYS_ON_TOP_LEVEL = 'screen-saver'`）。
+///
+/// Tauri v2 没有分级置顶 API，只有 `set_always_on_top(bool)`；Windows 上它走
+/// `SetWindowPos(HWND_TOPMOST)`，与 Electron 的 `screen-saver` 档同一层。
+/// 留常量在这里是为了让「层级是刻意选的」这件事不丢。
+pub const OVERLAY_ALWAYS_ON_TOP: bool = true;
+
+/* ───────────────────────────── 显隐 ───────────────────────────── */
+
+/// [`overlay_should_show`] 的入参（TS 同名函数的对象参数）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OverlayShowInput {
+    pub overlay_enabled: bool,
+    pub overlay_preview: bool,
+    pub hide_when_hs_exited: bool,
+    pub in_game: bool,
+    pub scene_gameplay: bool,
+    /// LoadingScreen DRAFT 或内存读到三张候选
+    pub arena_drafting: bool,
+    /// 炉石是否在前台。**`None` = 未知**（跟窗关闭 / 窗口没找到），
+    /// 未知时一律不因失焦隐藏——宁可多显示也不要因为读不到状态把悬浮层整层吞掉（O1 fail-open）。
+    pub hs_foreground: Option<bool>,
+    /// 炉石是否最小化；未知同上
+    pub hs_minimized: Option<bool>,
+    /// 设置项 `overlayHideWhenUnfocused`
+    pub hide_when_unfocused: bool,
+    /// 主播模式：遮罩必须常驻，不随失焦消失
+    pub streamer_mode: bool,
+}
+
+/// 全屏悬浮层是否该显示（TS `overlayShouldShow`，判定顺序逐条一致）。
+#[must_use]
+pub fn overlay_should_show(o: &OverlayShowInput) -> bool {
+    if !o.overlay_enabled {
+        return false;
+    }
+    if o.overlay_preview {
+        return true;
+    }
+    if o.hide_when_hs_exited {
+        return false;
+    }
+    if !(o.in_game || o.scene_gameplay || o.arena_drafting) {
+        return false;
+    }
+    // 最小化：游戏画面根本不在屏幕上，盖着的只会是别的窗口，与设置项无关
+    if o.hs_minimized == Some(true) {
+        return false;
+    }
+    if o.streamer_mode {
+        return true;
+    }
+    if o.hide_when_unfocused && o.hs_foreground == Some(false) {
+        return false;
+    }
+    true
+}
+
+/// 场景标志（TS `overlaySceneFlags`）。
+///
+/// Arena.log 已离开 DRAFTING（做好准备等）时，勿因内存里残留的三选一或 DRAFT 场景吊着悬浮层。
+#[must_use]
+pub fn overlay_scene_flags(
+    scene: Option<&str>,
+    has_arena_choices: bool,
+    draft_mode: Option<&str>,
+) -> (bool, bool) {
+    let gameplay = scene == Some("GAMEPLAY");
+    match draft_mode {
+        Some(m) if !m.is_empty() && m != "DRAFTING" => (gameplay, false),
+        _ => (gameplay, scene == Some("DRAFT") || has_arena_choices),
+    }
+}
+
+/// Windows 上炉石已退出则隐藏 overlay；其它平台不跟进程走（TS `hideOverlayWhenHsExited`）。
+#[must_use]
+pub fn hide_overlay_when_hs_exited(platform: &str, hs_process_running: bool) -> bool {
+    platform == "win32" && !hs_process_running
+}
+
+/// TS `fullscreenOverlayShouldShow`：独立面板与全屏层**可并存**，全屏层只按 `overlayShouldShow` 走。
+#[must_use]
+pub fn fullscreen_overlay_should_show(
+    _extra_windows: bool,
+    _streamer_mode: bool,
+    overlay_should_show: bool,
+) -> bool {
+    overlay_should_show
+}
+
+/// 窗口显隐动作（TS `windowVisibilityAction`）：避免无变化时反复调用 show/hide。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowVisibilityAction {
+    Show,
+    Hide,
+    None,
+}
+
+#[must_use]
+pub fn window_visibility_action(should_show: bool, is_visible: bool) -> WindowVisibilityAction {
+    match (should_show, is_visible) {
+        (true, false) => WindowVisibilityAction::Show,
+        (false, true) => WindowVisibilityAction::Hide,
+        _ => WindowVisibilityAction::None,
+    }
+}
+
+/* ───────────────────────────── 跟窗 ───────────────────────────── */
+
+/// 内容指纹（TS `hsWindowFingerprint`）。
+///
+/// 跟窗帧带自增 `ts`，直接比对对象会让 `updatedAt` 每帧变化 → `state` 指纹每帧变 → 广播风暴。
+/// 只把真正影响显隐与几何的字段入纹。
+#[must_use]
+pub fn hs_window_fingerprint(raw: Option<&HsWindow>) -> String {
+    let Some(raw) = raw else { return String::new() };
+    if !raw.present {
+        return "absent".to_string();
+    }
+    let client = raw
+        .client
+        .map_or_else(String::new, |c| format!("{},{},{},{}", c.x, c.y, c.w, c.h));
+    let monitor = raw.monitor.map_or_else(String::new, |m| {
+        format!("{},{},{},{}", m.work_x, m.work_y, m.work_w, m.work_h)
+    });
+    let fg = match raw.foreground {
+        None => "?",
+        Some(true) => "fg",
+        Some(false) => "bg",
+    };
+    let min = match raw.minimized {
+        None => "?",
+        Some(true) => "min",
+        Some(false) => "norm",
+    };
+    let mode = raw.mode.map_or("?", window_mode_str);
+    let dpi = raw.dpi.map_or_else(|| "?".to_string(), |d| d.to_string());
+    format!("{client}|{monitor}|{fg}|{min}|{mode}|{dpi}")
+}
+
+fn window_mode_str(m: WindowMode) -> &'static str {
+    match m {
+        WindowMode::Windowed => "windowed",
+        WindowMode::Borderless => "borderless",
+        WindowMode::Fullscreen => "fullscreen",
+        WindowMode::Unknown => "unknown",
+    }
+}
+
+fn window_mode_vm(m: WindowMode) -> HsWindowMode {
+    match m {
+        WindowMode::Windowed => HsWindowMode::Windowed,
+        WindowMode::Borderless => HsWindowMode::Borderless,
+        WindowMode::Fullscreen => HsWindowMode::Fullscreen,
+        WindowMode::Unknown => HsWindowMode::Unknown,
+    }
+}
+
+/// 跟窗快照（物理像素）→ `AppState.hs.hsWindow`（DIP）（TS `hsWindowToVM`）。
+///
+/// `to_dip` 由调用方注入（Windows 上是 `scale_factor` 换算，非 Windows 与测试用恒等），
+/// 本函数因此不依赖窗口系统，可直接单测。
+#[must_use]
+pub fn hs_window_to_vm(
+    raw: Option<&HsWindow>,
+    to_dip: impl Fn(DipRect) -> DipRect,
+    now: i64,
+) -> Option<HsWindowVM> {
+    let raw = raw?;
+    if !raw.present {
+        return None;
+    }
+    let c = raw.client?;
+    if c.w <= 0 || c.h <= 0 {
+        return None;
+    }
+    let mut vm = HsWindowVM {
+        client: to_dip(DipRect {
+            x: f64::from(c.x),
+            y: f64::from(c.y),
+            width: f64::from(c.w),
+            height: f64::from(c.h),
+        }),
+        updated_at: now,
+        ..HsWindowVM::default()
+    };
+    if let Some(m) = raw.monitor {
+        vm.monitor_work = Some(to_dip(DipRect {
+            x: f64::from(m.work_x),
+            y: f64::from(m.work_y),
+            width: f64::from(m.work_w),
+            height: f64::from(m.work_h),
+        }));
+    }
+    vm.foreground = raw.foreground;
+    vm.minimized = raw.minimized;
+    vm.mode = raw.mode.map(window_mode_vm);
+    vm.dpi = raw.dpi.map(i64::from);
+    Some(vm)
+}
+
+/// 跟窗快照是否还新鲜（TS `hsWindowFresh`）。
+#[must_use]
+pub fn hs_window_fresh(vm: Option<&HsWindowVM>, now: i64, ttl_ms: i64) -> bool {
+    vm.is_some_and(|v| now - v.updated_at < ttl_ms)
+}
+
+/// 全屏透明窗的目标矩形（TS `overlayTargetBounds`）。
+///
+/// 能跟窗就贴炉石**客户区**（O2/O3——舞台按客户区算，任务栏不再啃掉 40px），
+/// 否则回落到显示器工作区（跟窗关闭 / `present=false` / 快照过期 / 客户区过小）。
+#[must_use]
+pub fn overlay_target_bounds(
+    hs_window: Option<&HsWindowVM>,
+    fallback_work_area: &DipRect,
+    now: i64,
+) -> DipRect {
+    if hs_window_fresh(hs_window, now, HS_WINDOW_STALE_MS) {
+        if let Some(vm) = hs_window {
+            if vm.client.width >= HS_WINDOW_MIN_FOLLOW_SIDE
+                && vm.client.height >= HS_WINDOW_MIN_FOLLOW_SIDE
+            {
+                return vm.client.clone();
+            }
+        }
+    }
+    fallback_work_area.clone()
+}
+
+/// 独占全屏：置顶窗画不上去，状态页据此提示改无边框窗口（O4，TS `hsWindowExclusiveFullscreen`）。
+#[must_use]
+pub fn hs_window_exclusive_fullscreen(vm: Option<&HsWindowVM>) -> bool {
+    vm.and_then(|v| v.mode) == Some(HsWindowMode::Fullscreen)
+}
+
+/// 两个矩形是否已经相等（TS `overlayBoundsMatchWorkArea`）：相等就别再 `set_bounds`。
+#[must_use]
+pub fn overlay_bounds_match(current: &DipRect, target: &DipRect) -> bool {
+    // 几何量是 f64，但两边都来自同一次整数换算，位相等即可
+    current.x == target.x
+        && current.y == target.y
+        && current.width == target.width
+        && current.height == target.height
+}
+
+/* ───────────────────────────── 穿透 ───────────────────────────── */
+
+/// 锁定穿透时永远忽略鼠标；否则跟 hover 请求走（TS `overlayClickThroughIgnore`）。
+#[must_use]
+pub fn overlay_click_through_ignore(locked: bool, ignore: bool) -> bool {
+    locked || ignore
+}
+
+/// 强制刷新穿透：先写成与锁定态相反，后续 `apply` 才会真正下发（TS `overlayIgnoringForceRefreshSeed`）。
+#[must_use]
+pub fn overlay_ignoring_force_refresh_seed(locked: bool) -> bool {
+    !locked
+}
+
+/// 前端上报的可交互矩形（`overlay-set-ignore` 的新入参，见 [`crate::ipc`] 头注释）。
+///
+/// 逻辑像素、相对悬浮层左上角。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct InteractiveRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl InteractiveRect {
+    /// 点是否落在矩形内（左闭右开，与 CSS 命中一致）。
+    #[must_use]
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+}
+
+/// 60 fps 命中测试的结论：光标落在任一可交互矩形里就**不**忽略鼠标。
+///
+/// `rects` 为空（前端还没上报 / 面板全收起）时一律忽略——这正是「透明层不该吃掉点击」的缺省。
+#[must_use]
+pub fn click_through_should_ignore(
+    locked: bool,
+    rects: &[InteractiveRect],
+    cursor: Option<(f64, f64)>,
+) -> bool {
+    if locked {
+        // 锁定态直接忽略，连命中测试都不做
+        return true;
+    }
+    let Some((x, y)) = cursor else {
+        // 读不到光标：按「没盖住任何面板」处理，保持穿透（fail-open 到游戏可操作）
+        return true;
+    };
+    !rects.iter().any(|r| r.contains(x, y))
+}
+
+/* ───────────────────────── 主窗 / 托盘 / 剪贴板 ───────────────────────── */
+
+/// 托盘模式：非退出关闭改隐藏（TS `mainWindowCloseShouldHide`）。
+///
+/// `tray_present` 是硬前提——托盘建不出来时仍去隐藏，会得到一个「窗口没了、托盘也没有」的僵尸进程。
+#[must_use]
+pub fn main_window_close_should_hide(
+    is_quitting: bool,
+    minimize_to_tray: bool,
+    tray_present: bool,
+) -> bool {
+    !is_quitting && minimize_to_tray && tray_present
+}
+
+/// 托盘驻留：有托盘且非退出时，窗口全关也不退出（TS `shouldStayAliveForTray`）。
+#[must_use]
+pub fn should_stay_alive_for_tray(has_tray: bool, is_quitting: bool) -> bool {
+    has_tray && !is_quitting
+}
+
+/// 关掉「最小化到托盘」时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`）。
+#[must_use]
+pub fn tray_disabled_should_reveal_main(window_open: bool, visible: bool, smoke: bool) -> bool {
+    window_open && !visible && !smoke
+}
+
+/// `inGame` 且 `myTurn` 从 false→true 时任务栏闪烁（TS `shouldFlashTurn`）。
+#[must_use]
+pub fn should_flash_turn(notify_enabled: bool, my_turn: bool, last_my_turn: bool) -> bool {
+    notify_enabled && my_turn && !last_my_turn
+}
+
+/// 剪贴板轮询节拍（TS `clipboardPollIntervalMs`）：托盘隐藏且炉石未运行时降频。
+#[must_use]
+pub fn clipboard_poll_interval_ms(hidden_to_tray: bool, hs_running: bool) -> u64 {
+    if hidden_to_tray && !hs_running {
+        8000
+    } else {
+        2000
+    }
+}
+
+/// TS `clipboardHiddenToTray`。
+#[must_use]
+pub fn clipboard_hidden_to_tray(minimize_to_tray: bool, window_open: bool, visible: bool) -> bool {
+    minimize_to_tray && window_open && !visible
+}
+
+/// TS `updateCheckShouldSchedule`。
+#[must_use]
+pub fn update_check_should_schedule(check_updates: bool, already_scheduled: bool) -> bool {
+    check_updates && !already_scheduled
+}
+
+/// 卡组库里的下一套：当前不在库里（或库为空）时回到第一套（TS `nextDeckCode`）。
+#[must_use]
+pub fn next_deck_code(decks: &[String], current_code: Option<&str>) -> Option<String> {
+    if decks.is_empty() {
+        return None;
+    }
+    let idx = current_code
+        .and_then(|c| decks.iter().position(|d| d == c))
+        .map_or(0, |i| (i + 1) % decks.len());
+    // findIndex 找不到时 TS 得到 -1，(-1+1)%n = 0 → 第一套
+    decks.get(idx).cloned()
+}
+
+/* ───────────────────────────── 独立面板 ───────────────────────────── */
+
+/// 四个独立面板（TS `EXTRA_PANELS`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExtraPanel {
+    Deck,
+    Opp,
+    Bg,
+    Arena,
+}
+
+/// 顺序即 TS `EXTRA_PANELS` 的顺序（destroyExtraWindows 的落盘顺序依赖它）。
+pub const EXTRA_PANELS: [ExtraPanel; 4] = [
+    ExtraPanel::Deck,
+    ExtraPanel::Opp,
+    ExtraPanel::Bg,
+    ExtraPanel::Arena,
+];
+
+impl ExtraPanel {
+    /// 窗口 label：`panel-<name>`（capabilities 的 `panel-*` 与 `ipc::role_of` 都按它走）。
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            ExtraPanel::Deck => "panel-deck",
+            ExtraPanel::Opp => "panel-opp",
+            ExtraPanel::Bg => "panel-bg",
+            ExtraPanel::Arena => "panel-arena",
+        }
+    }
+
+    /// TS `extraPanelSearch`：URL query，只放行登记过的面板名。
+    #[must_use]
+    pub fn search(self) -> &'static str {
+        match self {
+            ExtraPanel::Deck => "panel=deck",
+            ExtraPanel::Opp => "panel=opp",
+            ExtraPanel::Bg => "panel=bg",
+            ExtraPanel::Arena => "panel=arena",
+        }
+    }
+
+    /// TS `extraPanelTitleKey`。
+    #[must_use]
+    pub fn title_key(self) -> &'static str {
+        match self {
+            ExtraPanel::Deck => "win.extraDeckTitle",
+            ExtraPanel::Opp => "win.extraOppTitle",
+            ExtraPanel::Bg => "win.extraBgTitle",
+            ExtraPanel::Arena => "win.extraArenaTitle",
+        }
+    }
+
+    /// TS `extraPanelTitleFallback`。
+    #[must_use]
+    pub fn title_fallback(self) -> &'static str {
+        match self {
+            ExtraPanel::Deck => "HearthMate — Deck",
+            ExtraPanel::Opp => "HearthMate — Opponent",
+            ExtraPanel::Bg => "HearthMate — Battlegrounds",
+            ExtraPanel::Arena => "HearthMate — Arena",
+        }
+    }
+
+    /// TS `extraPanelBoundsSettingKey`（settings.json 里的键名，camelCase）。
+    #[must_use]
+    pub fn bounds_setting_key(self) -> &'static str {
+        match self {
+            ExtraPanel::Deck => "extraWinDeckBounds",
+            ExtraPanel::Opp => "extraWinOppBounds",
+            ExtraPanel::Bg => "extraWinBgBounds",
+            ExtraPanel::Arena => "extraWinArenaBounds",
+        }
+    }
+
+    /// TS `extraPanelOffsetX`：双屏独立面板相对主屏中心的横向偏移。
+    #[must_use]
+    pub fn offset_x(self) -> f64 {
+        match self {
+            ExtraPanel::Deck => -170.0,
+            ExtraPanel::Opp => 170.0,
+            ExtraPanel::Bg => -340.0,
+            ExtraPanel::Arena => 340.0,
+        }
+    }
+
+    /// label → 面板（未登记 label 返回 `None`）。
+    #[must_use]
+    pub fn from_label(label: &str) -> Option<Self> {
+        EXTRA_PANELS.into_iter().find(|p| p.label() == label)
+    }
+}
+
+/* ───────────────────────────── 热键组（O5） ───────────────────────────── */
+
+/// 主进程 → 悬浮层的热键事件通道。
+pub const OVERLAY_HOTKEY_CHANNEL: &str = "overlay-hotkey";
+
+/// TS `OverlayHotkeyAction`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OverlayHotkeyAction {
+    ToggleLock,
+    TogglePanel,
+    NextDeck,
+}
+
+/// TS `OverlayHotkeyPayload`。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OverlayHotkeyPayload {
+    pub action: OverlayHotkeyAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<ExtraPanel>,
+}
+
+/// 热键设置键 → 动作（TS `OVERLAY_HOTKEY_BINDINGS`）。
+///
+/// `toggle-lock` 与 `next-deck` 的**权威动作在主进程**（改设置 / 换卡组），
+/// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
+pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkeyPayload); 6] = [
+    (
+        "hotkeyToggleLock",
+        OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::ToggleLock,
+            panel: None,
+        },
+    ),
+    (
+        "hotkeyPanelDeck",
+        OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::TogglePanel,
+            panel: Some(ExtraPanel::Deck),
+        },
+    ),
+    (
+        "hotkeyPanelOpp",
+        OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::TogglePanel,
+            panel: Some(ExtraPanel::Opp),
+        },
+    ),
+    (
+        "hotkeyPanelBg",
+        OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::TogglePanel,
+            panel: Some(ExtraPanel::Bg),
+        },
+    ),
+    (
+        "hotkeyPanelArena",
+        OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::TogglePanel,
+            panel: Some(ExtraPanel::Arena),
+        },
+    ),
+    (
+        "hotkeyNextDeck",
+        OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::NextDeck,
+            panel: None,
+        },
+    ),
+];
+
+/// 推送载荷的形状检查（TS `parseOverlayHotkeyPayload`）；`toggle-panel` 必须带合法 panel。
+#[must_use]
+pub fn parse_overlay_hotkey_payload(raw: &serde_json::Value) -> Option<OverlayHotkeyPayload> {
+    let action = match raw.get("action").and_then(serde_json::Value::as_str)? {
+        "toggle-lock" => OverlayHotkeyAction::ToggleLock,
+        "toggle-panel" => OverlayHotkeyAction::TogglePanel,
+        "next-deck" => OverlayHotkeyAction::NextDeck,
+        _ => return None,
+    };
+    if action != OverlayHotkeyAction::TogglePanel {
+        return Some(OverlayHotkeyPayload {
+            action,
+            panel: None,
+        });
+    }
+    let panel = raw.get("panel").and_then(serde_json::Value::as_str)?;
+    let panel = EXTRA_PANELS
+        .into_iter()
+        .find(|p| p.label().trim_start_matches("panel-") == panel)?;
+    Some(OverlayHotkeyPayload {
+        action,
+        panel: Some(panel),
+    })
+}
+
+/// 热键加速键：空白视为未配置（TS `overlayHotkeyAccel`）。
+#[must_use]
+pub fn overlay_hotkey_accel(raw: Option<&str>) -> &str {
+    raw.unwrap_or("").trim()
+}
+
+/* ─────────────────────── 窗口丢失后的再建闸门 ─────────────────────── */
+
+/// 异常丢失后防抖再建，避免崩溃风暴连打窗口创建。
+pub const LOST_WINDOW_REBUILD_DEBOUNCE_MS: u64 = 400;
+/// 同一时间窗内最多再建次数。
+pub const LOST_WINDOW_REBUILD_MAX: u32 = 5;
+/// 再建次数统计窗口。
+pub const LOST_WINDOW_REBUILD_WINDOW_MS: i64 = 60_000;
+
+/// 窗口丢失后是否允许再建（TS `lostWindowRebuildAllowed`）。
+///
+/// 应用退出 / 我方主动 destroy / 用户点关闭 → 绝不再建（避免退出死循环）。
+#[must_use]
+pub fn lost_window_rebuild_allowed(
+    is_quitting: bool,
+    owned_close: bool,
+    user_closed: bool,
+    should_be_visible: bool,
+) -> bool {
+    if is_quitting || owned_close || user_closed {
+        return false;
+    }
+    should_be_visible
+}
+
+/// 时间窗耗尽则重置计数；窗内超过上限则拒绝（TS `lostWindowRebuildBudgetOk`）。
+#[must_use]
+pub fn lost_window_rebuild_budget_ok(
+    attempts: u32,
+    window_start_ms: i64,
+    now_ms: i64,
+    max_attempts: u32,
+    window_ms: i64,
+) -> (bool, bool) {
+    if window_start_ms <= 0 || now_ms - window_start_ms >= window_ms {
+        return (true, true);
+    }
+    (attempts < max_attempts, false)
+}
+
+/// 防抖 + 次数上限的再建闸门（TS `LostWindowRebuildGate`）。
+///
+/// Rust 侧把「调度」交还给调用方：`request` 只回答「现在准不准再建、要不要等防抖」，
+/// 真正的定时器在 [`crate::windows`] 里用 `tauri::async_runtime` 起——
+/// 这样闸门本身仍是可单测的纯状态机。
+#[derive(Debug)]
+pub struct LostWindowRebuildGate {
+    attempts: u32,
+    window_start: i64,
+    pending: bool,
+    debounce_ms: u64,
+}
+
+/// [`LostWindowRebuildGate::request`] 的结论。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RebuildDecision {
+    /// 排一次防抖重建（调用方起定时器）
+    Schedule(u64),
+    /// 已经排过了，什么都不用做
+    AlreadyPending,
+    /// 预算用尽，拒绝（崩溃风暴）
+    Suppressed,
+}
+
+impl Default for LostWindowRebuildGate {
+    fn default() -> Self {
+        Self::new(LOST_WINDOW_REBUILD_DEBOUNCE_MS)
+    }
+}
+
+impl LostWindowRebuildGate {
+    #[must_use]
+    pub fn new(debounce_ms: u64) -> Self {
+        LostWindowRebuildGate {
+            attempts: 0,
+            window_start: 0,
+            pending: false,
+            debounce_ms,
+        }
+    }
+
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
+
+    /// 申请一次重建。
+    pub fn request(&mut self, now_ms: i64) -> RebuildDecision {
+        let (ok, reset) = lost_window_rebuild_budget_ok(
+            self.attempts,
+            self.window_start,
+            now_ms,
+            LOST_WINDOW_REBUILD_MAX,
+            LOST_WINDOW_REBUILD_WINDOW_MS,
+        );
+        if reset {
+            self.attempts = 0;
+            self.window_start = now_ms;
+        }
+        if !ok {
+            return RebuildDecision::Suppressed;
+        }
+        if self.pending {
+            return RebuildDecision::AlreadyPending;
+        }
+        self.pending = true;
+        RebuildDecision::Schedule(self.debounce_ms)
+    }
+
+    /// 防抖定时器到点：清 pending 并记一次尝试。
+    pub fn fire(&mut self) {
+        self.pending = false;
+        self.attempts += 1;
+    }
+
+    /// 取消待处理的重建（主窗关闭 / 退出）。
+    pub fn cancel_pending(&mut self) {
+        self.pending = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        click_through_should_ignore, clipboard_poll_interval_ms, hs_window_fingerprint,
+        hs_window_to_vm, lost_window_rebuild_allowed, main_window_close_should_hide,
+        next_deck_code, overlay_click_through_ignore, overlay_scene_flags, overlay_should_show,
+        overlay_target_bounds, parse_overlay_hotkey_payload, window_visibility_action, ExtraPanel,
+        InteractiveRect, LostWindowRebuildGate, OverlayHotkeyAction, OverlayShowInput,
+        RebuildDecision, WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
+    };
+    use hm_core::types::{DipRect, HsWindowVM};
+    use hm_memory::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
+
+    fn base() -> OverlayShowInput {
+        OverlayShowInput {
+            overlay_enabled: true,
+            in_game: true,
+            ..OverlayShowInput::default()
+        }
+    }
+
+    /// 与 `overlayPolicy.test.ts` 的 overlayShouldShow 用例逐条对照。
+    #[test]
+    fn overlay_visibility_matches_ts_cases() {
+        assert!(overlay_should_show(&base()));
+        // 总开关关掉：预览也救不回来
+        assert!(!overlay_should_show(&OverlayShowInput {
+            overlay_enabled: false,
+            overlay_preview: true,
+            ..base()
+        }));
+        // 预览压过一切（含炉石已退出）
+        assert!(overlay_should_show(&OverlayShowInput {
+            overlay_preview: true,
+            hide_when_hs_exited: true,
+            in_game: false,
+            ..base()
+        }));
+        // 炉石退出
+        assert!(!overlay_should_show(&OverlayShowInput {
+            hide_when_hs_exited: true,
+            ..base()
+        }));
+        // 既不在对局也不在 GAMEPLAY / DRAFT
+        assert!(!overlay_should_show(&OverlayShowInput {
+            in_game: false,
+            ..base()
+        }));
+        assert!(overlay_should_show(&OverlayShowInput {
+            in_game: false,
+            scene_gameplay: true,
+            ..base()
+        }));
+        assert!(overlay_should_show(&OverlayShowInput {
+            in_game: false,
+            arena_drafting: true,
+            ..base()
+        }));
+        // 最小化一律隐藏，与 hideWhenUnfocused 无关
+        assert!(!overlay_should_show(&OverlayShowInput {
+            hs_minimized: Some(true),
+            hide_when_unfocused: false,
+            ..base()
+        }));
+        // 主播模式压过失焦
+        assert!(overlay_should_show(&OverlayShowInput {
+            streamer_mode: true,
+            hide_when_unfocused: true,
+            hs_foreground: Some(false),
+            ..base()
+        }));
+        // 失焦隐藏
+        assert!(!overlay_should_show(&OverlayShowInput {
+            hide_when_unfocused: true,
+            hs_foreground: Some(false),
+            ..base()
+        }));
+        // O1 fail-open：前台状态未知时不隐藏
+        assert!(overlay_should_show(&OverlayShowInput {
+            hide_when_unfocused: true,
+            hs_foreground: None,
+            ..base()
+        }));
+    }
+
+    #[test]
+    fn scene_flags_respect_draft_mode() {
+        assert_eq!(
+            overlay_scene_flags(Some("GAMEPLAY"), false, None),
+            (true, false)
+        );
+        assert_eq!(
+            overlay_scene_flags(Some("DRAFT"), false, None),
+            (false, true)
+        );
+        assert_eq!(overlay_scene_flags(Some("HUB"), true, None), (false, true));
+        // Arena.log 已离开 DRAFTING：内存残留的三选一不再吊着悬浮层
+        assert_eq!(
+            overlay_scene_flags(Some("DRAFT"), true, Some("ACTIVE_DRAFT_DECK")),
+            (false, false)
+        );
+        // 空串按「未读到」处理
+        assert_eq!(
+            overlay_scene_flags(Some("DRAFT"), false, Some("")),
+            (false, true)
+        );
+        assert_eq!(
+            overlay_scene_flags(Some("GAMEPLAY"), true, Some("DRAFTING")),
+            (true, true)
+        );
+    }
+
+    fn sample_window() -> HsWindow {
+        HsWindow {
+            present: true,
+            client: Some(Rect {
+                x: 10,
+                y: 20,
+                w: 1600,
+                h: 900,
+            }),
+            monitor: Some(MonitorRect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+                work_x: 0,
+                work_y: 0,
+                work_w: 1920,
+                work_h: 1040,
+            }),
+            foreground: Some(true),
+            minimized: Some(false),
+            mode: Some(WindowMode::Borderless),
+            dpi: Some(96),
+            ts: 1,
+            ..HsWindow::default()
+        }
+    }
+
+    #[test]
+    fn fingerprint_ignores_ts_but_tracks_geometry() {
+        let mut a = sample_window();
+        let fp = hs_window_fingerprint(Some(&a));
+        a.ts = 999;
+        assert_eq!(hs_window_fingerprint(Some(&a)), fp, "ts 不入纹");
+        a.client = Some(Rect {
+            x: 11,
+            y: 20,
+            w: 1600,
+            h: 900,
+        });
+        assert_ne!(hs_window_fingerprint(Some(&a)), fp, "客户区入纹");
+        assert_eq!(hs_window_fingerprint(None), "");
+        assert_eq!(hs_window_fingerprint(Some(&HsWindow::absent(3))), "absent");
+        // 未知字段是 `?`，不是 false
+        let unknown = HsWindow {
+            present: true,
+            client: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+            }),
+            ts: 1,
+            ..HsWindow::default()
+        };
+        assert!(hs_window_fingerprint(Some(&unknown)).contains("|?|?|?|?"));
+    }
+
+    #[test]
+    fn to_vm_converts_and_drops_invalid() {
+        let vm = hs_window_to_vm(Some(&sample_window()), |r| r, 7).expect("有快照");
+        assert_eq!(vm.client.width, 1600.0);
+        assert_eq!(vm.monitor_work.expect("工作区").height, 1040.0);
+        assert_eq!(vm.updated_at, 7);
+        assert_eq!(vm.dpi, Some(96));
+        // present=false / 客户区为零都拿不到 VM
+        assert!(hs_window_to_vm(Some(&HsWindow::absent(1)), |r| r, 7).is_none());
+        let zero = HsWindow {
+            present: true,
+            client: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+            }),
+            ts: 1,
+            ..HsWindow::default()
+        };
+        assert!(hs_window_to_vm(Some(&zero), |r| r, 7).is_none());
+        assert!(hs_window_to_vm(None, |r| r, 7).is_none());
+        // to_dip 注入：按 scale 2 缩一半
+        let scaled = hs_window_to_vm(
+            Some(&sample_window()),
+            |r| DipRect {
+                x: r.x / 2.0,
+                y: r.y / 2.0,
+                width: r.width / 2.0,
+                height: r.height / 2.0,
+            },
+            7,
+        )
+        .expect("有快照");
+        assert_eq!(scaled.client.width, 800.0);
+    }
+
+    #[test]
+    fn target_bounds_falls_back_when_stale_or_tiny() {
+        let fallback = DipRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1040.0,
+        };
+        let fresh = HsWindowVM {
+            client: DipRect {
+                x: 10.0,
+                y: 20.0,
+                width: 1600.0,
+                height: 900.0,
+            },
+            updated_at: 1000,
+            ..HsWindowVM::default()
+        };
+        assert_eq!(
+            overlay_target_bounds(Some(&fresh), &fallback, 1100).width,
+            1600.0
+        );
+        // 过期
+        assert_eq!(
+            overlay_target_bounds(Some(&fresh), &fallback, 1000 + 15_000).width,
+            1920.0
+        );
+        // 太小
+        let tiny = HsWindowVM {
+            client: DipRect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            },
+            updated_at: 1000,
+            ..HsWindowVM::default()
+        };
+        assert_eq!(
+            overlay_target_bounds(Some(&tiny), &fallback, 1001).width,
+            1920.0
+        );
+        assert_eq!(overlay_target_bounds(None, &fallback, 1).height, 1040.0);
+    }
+
+    #[test]
+    fn click_through_hit_test() {
+        let rects = [
+            InteractiveRect {
+                x: 0.0,
+                y: 0.0,
+                w: 100.0,
+                h: 50.0,
+            },
+            InteractiveRect {
+                x: 200.0,
+                y: 200.0,
+                w: 10.0,
+                h: 10.0,
+            },
+        ];
+        assert!(!click_through_should_ignore(
+            false,
+            &rects,
+            Some((5.0, 5.0))
+        ));
+        assert!(!click_through_should_ignore(
+            false,
+            &rects,
+            Some((205.0, 205.0))
+        ));
+        assert!(click_through_should_ignore(
+            false,
+            &rects,
+            Some((150.0, 5.0))
+        ));
+        // 右/下边界是开区间
+        assert!(click_through_should_ignore(
+            false,
+            &rects,
+            Some((100.0, 5.0))
+        ));
+        // 锁定态：命中也忽略
+        assert!(click_through_should_ignore(true, &rects, Some((5.0, 5.0))));
+        // 没有矩形 / 读不到光标：保持穿透
+        assert!(click_through_should_ignore(false, &[], Some((5.0, 5.0))));
+        assert!(click_through_should_ignore(false, &rects, None));
+        // 与 TS 的 overlayClickThroughIgnore 同语义
+        assert!(overlay_click_through_ignore(true, false));
+        assert!(!overlay_click_through_ignore(false, false));
+    }
+
+    #[test]
+    fn visibility_action_only_on_change() {
+        assert_eq!(
+            window_visibility_action(true, false),
+            WindowVisibilityAction::Show
+        );
+        assert_eq!(
+            window_visibility_action(false, true),
+            WindowVisibilityAction::Hide
+        );
+        assert_eq!(
+            window_visibility_action(true, true),
+            WindowVisibilityAction::None
+        );
+        assert_eq!(
+            window_visibility_action(false, false),
+            WindowVisibilityAction::None
+        );
+    }
+
+    #[test]
+    fn close_to_tray_requires_tray() {
+        assert!(main_window_close_should_hide(false, true, true));
+        assert!(
+            !main_window_close_should_hide(false, true, false),
+            "托盘缺失必须真关"
+        );
+        assert!(!main_window_close_should_hide(true, true, true));
+    }
+
+    #[test]
+    fn clipboard_interval_drops_when_hidden_and_hs_gone() {
+        assert_eq!(clipboard_poll_interval_ms(true, false), 8000);
+        assert_eq!(clipboard_poll_interval_ms(true, true), 2000);
+        assert_eq!(clipboard_poll_interval_ms(false, false), 2000);
+    }
+
+    #[test]
+    fn next_deck_wraps_and_handles_unknown_current() {
+        let decks = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        assert_eq!(next_deck_code(&decks, Some("a")).as_deref(), Some("b"));
+        assert_eq!(next_deck_code(&decks, Some("c")).as_deref(), Some("a"));
+        assert_eq!(next_deck_code(&decks, Some("zz")).as_deref(), Some("a"));
+        assert_eq!(next_deck_code(&decks, None).as_deref(), Some("a"));
+        assert_eq!(next_deck_code(&[], Some("a")), None);
+    }
+
+    #[test]
+    fn panel_metadata_is_stable() {
+        assert_eq!(EXTRA_PANELS.len(), 4);
+        assert_eq!(ExtraPanel::Bg.label(), "panel-bg");
+        assert_eq!(ExtraPanel::Bg.search(), "panel=bg");
+        assert_eq!(ExtraPanel::Bg.bounds_setting_key(), "extraWinBgBounds");
+        assert_eq!(ExtraPanel::Arena.offset_x(), 340.0);
+        assert_eq!(ExtraPanel::from_label("panel-opp"), Some(ExtraPanel::Opp));
+        assert_eq!(ExtraPanel::from_label("panel"), None);
+    }
+
+    #[test]
+    fn hotkey_bindings_cover_six_settings() {
+        assert_eq!(OVERLAY_HOTKEY_BINDINGS.len(), 6);
+        let p = parse_overlay_hotkey_payload(
+            &serde_json::json!({"action":"toggle-panel","panel":"bg"}),
+        )
+        .expect("合法");
+        assert_eq!(p.action, OverlayHotkeyAction::TogglePanel);
+        assert_eq!(p.panel, Some(ExtraPanel::Bg));
+        assert!(
+            parse_overlay_hotkey_payload(&serde_json::json!({"action":"toggle-panel"})).is_none()
+        );
+        assert!(parse_overlay_hotkey_payload(
+            &serde_json::json!({"action":"toggle-panel","panel":"x"})
+        )
+        .is_none());
+        assert!(parse_overlay_hotkey_payload(&serde_json::json!({"action":"nope"})).is_none());
+        let lock = parse_overlay_hotkey_payload(&serde_json::json!({"action":"toggle-lock"}))
+            .expect("合法");
+        assert_eq!(lock.panel, None);
+        // 序列化形状与 TS 一致（kebab-case + 省略 panel）
+        assert_eq!(
+            serde_json::to_string(&lock).expect("序列化"),
+            r#"{"action":"toggle-lock"}"#
+        );
+    }
+
+    #[test]
+    fn rebuild_gate_debounces_then_suppresses() {
+        let mut gate = LostWindowRebuildGate::new(400);
+        assert_eq!(gate.request(1_000), RebuildDecision::Schedule(400));
+        assert_eq!(gate.request(1_010), RebuildDecision::AlreadyPending);
+        gate.fire();
+        for i in 1..5 {
+            assert_eq!(gate.request(1_100 + i), RebuildDecision::Schedule(400));
+            gate.fire();
+        }
+        // 第 6 次在同一时间窗内：拒绝
+        assert_eq!(gate.request(1_200), RebuildDecision::Suppressed);
+        // 跨过统计窗口后预算重置
+        assert_eq!(gate.request(1_000 + 60_001), RebuildDecision::Schedule(400));
+        gate.cancel_pending();
+        assert!(!gate.pending());
+    }
+
+    #[test]
+    fn rebuild_is_refused_for_intentional_closes() {
+        assert!(lost_window_rebuild_allowed(false, false, false, true));
+        assert!(!lost_window_rebuild_allowed(true, false, false, true));
+        assert!(!lost_window_rebuild_allowed(false, true, false, true));
+        assert!(!lost_window_rebuild_allowed(false, false, true, true));
+        assert!(!lost_window_rebuild_allowed(false, false, false, false));
+    }
+}

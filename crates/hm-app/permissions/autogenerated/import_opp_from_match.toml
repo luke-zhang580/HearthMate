@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-opp-from-match"
+description = "Enables the import_opp_from_match command without any pre-configured scope."
+commands.allow = ["import_opp_from_match"]
+
+[[permission]]
+identifier = "deny-import-opp-from-match"
+description = "Denies the import_opp_from_match command without any pre-configured scope."
+commands.deny = ["import_opp_from_match"]

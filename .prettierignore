@@ -27,3 +27,4 @@ fixtures/golden/
 # 契约往返夹具：由 scripts/gen-rust-contract-fixture.mjs 写出（JSON.stringify 的排版），
 # 让 prettier 去改它只会让「重新生成 → format:check 红」循环往复
 crates/hm-core/tests/fixtures/
+crates/hm-app/tests/fixtures/

@@ -1,7 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "overlay",
-  "description": "全屏悬浮层（对应 ipcSchema.ts 的 IpcRole='overlay'）。只给 core 默认面；插件面一律不下发。",
+  "description": "全屏悬浮层（对应 ipcSchema.ts 的 IpcRole='overlay'）。插件面一律不下发；应用命令只放行最小暴露面。",
   "windows": ["overlay"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-get-state",
+    "allow-renderer-ready",
+    "allow-set-setting",
+    "allow-import-deck",
+    "allow-deck-lib-list",
+    "allow-overlay-set-ignore",
+    "allow-get-card-details",
+    "allow-toggle-secret",
+    "allow-simulate-bg-battle",
+    "allow-focus-main",
+    "allow-overlay-hint-shown",
+    "allow-overlay-notify"
+  ]
 }

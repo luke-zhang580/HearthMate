@@ -1,0 +1,1915 @@
+//! 设置读写、净化、版本迁移与密钥封装。
+//!
+//! # TS → Rust 对应
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `settingsSchema.SETTING_SCHEMA`（89 键 kind） | [`SETTING_SCHEMA`] |
+//! | `settingsSchema.SETTING_NUM_RANGES` | [`SETTING_NUM_RANGES`] |
+//! | `settingsSchema.SETTING_ENUM_VALUES` | [`setting_enum_values`] |
+//! | `settingsSchema.sanitizeSettingsPatch` / `sanitizeStoredSettings` | [`sanitize_settings_patch`] / [`sanitize_stored_settings`] |
+//! | `settingsSchema.sanitizeHsPath` / `shared/settingsMeta.hsPathShapeValid` | [`sanitize_hs_path`] / [`hs_path_shape_valid`] |
+//! | `settingsSchema.redactSettings` / `SECRET_PLACEHOLDER` | [`redact_settings`] / [`SECRET_PLACEHOLDER`] |
+//! | `settingsSchema.restrictSettingsPatchToOverlayKeys` | [`restrict_settings_patch_to_overlay_keys`] |
+//! | `settingsSchema.settingsPatchIsGeometryOnly` 与各 `SETTINGS_*_KEYS` | [`settings_patch_is_geometry_only`] / 本模块同名常量 |
+//! | `settingsSchema.autoLaunchLoginSettings` / `autoLaunchNeedsWrite` | [`auto_launch_login_settings`] / [`auto_launch_needs_write`] |
+//! | `settingsMigrate.*` | [`migrate_stored_settings`] 及同名自由函数 |
+//! | `settings.SettingsStore` | [`SettingsStore`] |
+//! | `settings.ENCRYPTED_SECRET_PREFIX`（Electron safeStorage） | [`ENCRYPTED_SECRET_PREFIX`] + [`SecretStore`] |
+//! | `i18n.normalizeLang` | [`normalize_lang`] |
+//!
+//! # 逐字节兼容
+//!
+//! 落盘体是 `{...futureUnknown, ...persisted}`，`persisted` 由 `AppSettings` 序列化而来
+//! （camelCase、字段顺序 = `hm_core::types::AppSettings` 的声明顺序 = TS `defaultSettings()`
+//! 的书写顺序）。读盘走「迁移 → 净化 → `{...defaults, ...clean}`」，和 TS 完全一致：
+//!
+//! - 未知键不丢：版本高于当前时进 `futureUnknown`，落盘时合并回去且不降版本号；
+//! - 认识但值非法的键丢弃 → 回落默认值（不是回落到「上一次的值」，与 TS 同）；
+//! - 读失败（文件在但读不动）时本次会话**拒绝一切落盘**，防止默认值覆盖用户设置。
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use hm_core::types::AppSettings;
+use serde_json::{Map, Value};
+
+/* ─────────────────────────────── 常量 ─────────────────────────────── */
+
+/// 渲染进程看到的密钥占位符（TS `shared/settingsMeta.SECRET_PLACEHOLDER`，六个 U+2022）。
+pub const SECRET_PLACEHOLDER: &str = "••••••";
+
+/// Electron safeStorage 的落盘前缀。Rust 侧改用系统凭据管理器，但**必须认得这个前缀**：
+/// 老用户的 settings.json 里存的就是它（见 [`SecretStore`] 的迁移说明）。
+pub const ENCRYPTED_SECRET_PREFIX: &str = "safeStorage:v1:";
+
+/// 本 Rust 实现写入 settings.json 的密钥占位：真值在系统凭据管理器里。
+pub const KEYRING_SECRET_PREFIX: &str = "keyring:v1:";
+
+/// 两个密钥键（TS `SECRET_KEYS`）。
+pub const SECRET_KEYS: [&str; 2] = ["obsPassword", "twitchOauth"];
+
+/// 当前写入磁盘的版本。v1 = 历史无 `settingsVersion` 字段的文件。
+pub const CURRENT_SETTINGS_VERSION: i64 = 3;
+/// 历史 v1。
+pub const LEGACY_SETTINGS_VERSION: i64 = 1;
+
+/// 高频几何写入的合并窗口（M6）。
+pub const SETTINGS_WRITE_DEBOUNCE_MS: u64 = 400;
+
+/// settings.json 存在但 I/O 读失败时拒绝一切落盘的错误标识。
+pub const SETTINGS_LOAD_FAILED: &str = "settings load failed; refusing to overwrite settings.json";
+
+pub const MAX_SETTING_STR_LEN: usize = 4096;
+pub const MAX_SETTING_NUM: f64 = 1e9;
+
+/// 支持的语言白名单（TS `i18n.SUPPORTED_LANGS`）。lang 参与文件名拼接，必须严格枚举。
+pub const SUPPORTED_LANGS: [&str; 2] = ["zh-CN", "en-US"];
+/// TS `i18n.DEFAULT_LANG`。
+pub const DEFAULT_LANG: &str = "zh-CN";
+
+/// 归一化语言值（TS `normalizeLang`）：白名单内原样返回，其余（含穿越串）回退默认语言。
+#[must_use]
+pub fn normalize_lang(raw: Option<&Value>) -> &'static str {
+    let Some(s) = raw.and_then(Value::as_str) else {
+        return DEFAULT_LANG;
+    };
+    SUPPORTED_LANGS
+        .into_iter()
+        .find(|l| *l == s)
+        .unwrap_or(DEFAULT_LANG)
+}
+
+/* ─────────────────────────────── schema ─────────────────────────────── */
+
+/// 设置键的校验类别（TS `SettingKind`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingKind {
+    Lang,
+    Bool,
+    Num,
+    Str,
+    /// 像素坐标（任意有限数）
+    PosPx,
+    /// 屏幕比例：只接受 0≤x,y≤1 或哨兵 (-1,-1)
+    PosRatio,
+    Size,
+    Bounds,
+    CounterModes,
+    Version,
+    Color,
+    Enum,
+    Path,
+    Json,
+}
+
+/// `set-setting` 白名单：AppSettings 全键 → 校验类别（TS `SETTING_SCHEMA`，顺序照抄）。
+///
+/// 这张表是唯一登记面：不在表里的键在净化时被丢弃，磁盘上的同名键进 `futureUnknown`。
+pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
+    ("lang", SettingKind::Lang),
+    ("overlayEnabled", SettingKind::Bool),
+    ("overlayPreview", SettingKind::Bool),
+    ("overlayScale", SettingKind::Num),
+    ("overlayOpacity", SettingKind::Num),
+    ("overlayFontScale", SettingKind::Num),
+    ("clickThroughLocked", SettingKind::Bool),
+    ("showOpponentPanel", SettingKind::Bool),
+    ("showSecrets", SettingKind::Bool),
+    ("showCounters", SettingKind::Bool),
+    ("counterModes", SettingKind::CounterModes),
+    ("showGrave", SettingKind::Bool),
+    ("showTimer", SettingKind::Bool),
+    ("showOppDeckGuess", SettingKind::Bool),
+    ("overlayShowDrawn", SettingKind::Bool),
+    ("overlayDrawOdds", SettingKind::Bool),
+    ("showEffects", SettingKind::Bool),
+    ("showPlayOrder", SettingKind::Bool),
+    ("showBgPanel", SettingKind::Bool),
+    ("showBgSim", SettingKind::Bool),
+    ("showDiscover", SettingKind::Bool),
+    ("showSession", SettingKind::Bool),
+    ("autoDetectDeck", SettingKind::Bool),
+    ("hsPath", SettingKind::Str),
+    ("overlayPosDeck", SettingKind::PosPx),
+    ("overlayPosOpp", SettingKind::PosPx),
+    ("overlayPosBg", SettingKind::PosPx),
+    ("overlayPosArena", SettingKind::PosPx),
+    ("overlayPosMulligan", SettingKind::PosPx),
+    ("overlaySizeDeck", SettingKind::Size),
+    ("overlaySizeOpp", SettingKind::Size),
+    ("overlayHideWhenUnfocused", SettingKind::Bool),
+    ("notifyTurnFlash", SettingKind::Bool),
+    ("hotkeyToggleOverlay", SettingKind::Str),
+    ("hotkeyToggleLock", SettingKind::Str),
+    ("hotkeyPanelDeck", SettingKind::Str),
+    ("hotkeyPanelOpp", SettingKind::Str),
+    ("hotkeyPanelBg", SettingKind::Str),
+    ("hotkeyPanelArena", SettingKind::Str),
+    ("hotkeyNextDeck", SettingKind::Str),
+    ("startMinimized", SettingKind::Bool),
+    ("minimizeToTray", SettingKind::Bool),
+    ("autoLaunch", SettingKind::Bool),
+    ("clipboardWatch", SettingKind::Bool),
+    ("checkUpdates", SettingKind::Bool),
+    ("recordFriendlyMatches", SettingKind::Bool),
+    ("extraWindows", SettingKind::Bool),
+    ("extraWinDeckBounds", SettingKind::Bounds),
+    ("extraWinOppBounds", SettingKind::Bounds),
+    ("extraWinBgBounds", SettingKind::Bounds),
+    ("extraWinArenaBounds", SettingKind::Bounds),
+    ("obsEnabled", SettingKind::Bool),
+    ("obsUrl", SettingKind::Str),
+    ("obsPassword", SettingKind::Str),
+    ("obsAllowRemote", SettingKind::Bool),
+    ("turnSound", SettingKind::Bool),
+    ("turnSoundVolume", SettingKind::Num),
+    ("twitchEnabled", SettingKind::Bool),
+    ("twitchChannel", SettingKind::Str),
+    ("twitchNick", SettingKind::Str),
+    ("twitchOauth", SettingKind::Str),
+    ("httpOverlayEnabled", SettingKind::Bool),
+    ("httpOverlayPort", SettingKind::Num),
+    ("cloudStatsEnabled", SettingKind::Bool),
+    ("metaDemoMode", SettingKind::Bool),
+    ("proxyMode", SettingKind::Enum),
+    ("proxyUrl", SettingKind::Str),
+    ("constructedRank", SettingKind::Str),
+    ("constructedTime", SettingKind::Str),
+    ("bgMmrSlice", SettingKind::Str),
+    ("bgTimeSlice", SettingKind::Str),
+    ("arenaTimeSlice", SettingKind::Str),
+    ("memoryReaderEnabled", SettingKind::Bool),
+    ("streamerMode", SettingKind::Bool),
+    ("streamerMaskAlways", SettingKind::Bool),
+    ("overlayPosStreamerMask", SettingKind::PosRatio),
+    ("overlayPosStreamerMaskBg", SettingKind::PosRatio),
+    ("skinPreset", SettingKind::Str),
+    ("skinBase", SettingKind::Enum),
+    ("skinBgMode", SettingKind::Enum),
+    ("skinBgColor", SettingKind::Color),
+    ("skinBgImage", SettingKind::Path),
+    ("skinBgMask", SettingKind::Num),
+    ("skinBgBlur", SettingKind::Num),
+    ("skinBgFit", SettingKind::Enum),
+    ("skinAccent", SettingKind::Color),
+    ("skinClassScheme", SettingKind::Enum),
+    ("skinSemanticScheme", SettingKind::Enum),
+    ("skinAdvancedJson", SettingKind::Json),
+    ("onboardingDone", SettingKind::Bool),
+    ("onboardingStep", SettingKind::Num),
+    ("uiMode", SettingKind::Enum),
+    ("prevSettingsSnapshot", SettingKind::Json),
+    ("overlayHintsSeen", SettingKind::Num),
+    ("lastSeenVersion", SettingKind::Str),
+    ("settingsVersion", SettingKind::Version),
+];
+
+/// 键 → kind；未登记返回 `None`。
+#[must_use]
+pub fn setting_kind(key: &str) -> Option<SettingKind> {
+    SETTING_SCHEMA
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| *v)
+}
+
+/// 数值设置的语义范围（TS `SETTING_NUM_RANGES`）：`(min, max, integer)`。
+///
+/// 越界的**有限数** clamp 进范围而非拒绝：拒绝会静默回退默认值、丢掉用户 / 磁盘意图；
+/// NaN / Infinity / 非数值仍整体丢弃（类型错误没有可挽救的意图）。
+pub const SETTING_NUM_RANGES: &[(&str, f64, f64, bool)] = &[
+    ("overlayScale", 0.7, 1.6, false),
+    ("overlayOpacity", 0.4, 1.0, false),
+    ("overlayFontScale", 0.85, 1.3, false),
+    ("turnSoundVolume", 0.1, 1.0, false),
+    ("httpOverlayPort", 1024.0, 65535.0, true),
+    ("skinBgMask", 0.3, 0.9, false),
+    ("skinBgBlur", 0.0, 20.0, false),
+    ("onboardingStep", 0.0, 5.0, true),
+    ("overlayHintsSeen", 0.0, 9.0, true),
+];
+
+/// enum 键的合法值表（TS `SETTING_ENUM_VALUES`）。
+#[must_use]
+pub fn setting_enum_values(key: &str) -> Option<&'static [&'static str]> {
+    Some(match key {
+        "skinBase" => &["dark", "light", "auto"],
+        "skinBgMode" => &["color", "image"],
+        "skinBgFit" => &["cover", "contain", "tile"],
+        // TS `fetchSafe.PROXY_MODES`
+        "proxyMode" => &["system", "direct", "manual"],
+        "skinClassScheme" => &["wow", "frame"],
+        "skinSemanticScheme" => &["default", "deuteranopia", "tritanopia", "high-contrast"],
+        "uiMode" => &["normal", "expert"],
+        _ => return None,
+    })
+}
+
+/// `kind: 'str'` 里那几个走白名单的键（TS 由 `cloudSlices.parse*` 负责）。
+fn str_whitelist(key: &str) -> Option<&'static [&'static str]> {
+    Some(match key {
+        "constructedRank" => &["legend-diamond", "legend"],
+        "constructedTime" => &["last-patch", "past-seven", "past-three"],
+        "bgMmrSlice" => &["mmr-100"],
+        "bgTimeSlice" => &["last-patch", "past-seven", "past-three"],
+        // 竞技场时间窗与构筑拼写不同（past-3 而非 past-three），见 cloudSlices 的实测说明
+        "arenaTimeSlice" => &[
+            "last-patch",
+            "current-season",
+            "past-3",
+            "past-7",
+            "past-20",
+        ],
+        _ => return None,
+    })
+}
+
+/// JSON 文本键的体积上限（TS `SETTING_JSON_MAX_BYTES`）。
+fn setting_json_max_bytes(key: &str) -> usize {
+    match key {
+        "skinAdvancedJson" => 64 * 1024,
+        // prevSettingsSnapshot
+        _ => 16 * 1024,
+    }
+}
+
+/* ─────────────────────────────── 净化 ─────────────────────────────── */
+
+fn finite_num(v: Option<&Value>) -> Option<f64> {
+    let n = v?.as_f64()?;
+    (n.is_finite() && n.abs() <= MAX_SETTING_NUM).then_some(n)
+}
+
+/// 数值设置净化（TS `clampSettingNum`）。
+#[must_use]
+pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
+    let n = value.as_f64()?;
+    if !n.is_finite() {
+        return None;
+    }
+    let (_, min, max, integer) = *SETTING_NUM_RANGES.iter().find(|(k, ..)| *k == key)?;
+    let clamped = n.clamp(min, max);
+    Some(if integer { clamped.round() } else { clamped })
+}
+
+/// 比例位置（TS `sanitizeRatioPos`）：0≤x,y≤1，或整体哨兵 (-1,-1)；其余拒收。
+#[must_use]
+pub fn sanitize_ratio_pos(value: &Value) -> Option<Value> {
+    let x = finite_num(value.get("x"))?;
+    let y = finite_num(value.get("y"))?;
+    if x == -1.0 && y == -1.0 {
+        return Some(serde_json::json!({ "x": x, "y": y }));
+    }
+    if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        return None;
+    }
+    Some(serde_json::json!({ "x": x, "y": y }))
+}
+
+/// 炉石安装目录**形状**校验（TS `shared/settingsMeta.hsPathShapeValid`）：
+/// 只收本地盘符绝对路径，拒 UNC 与 device 路径；空串表示自动探测。
+#[must_use]
+pub fn hs_path_shape_valid(value: &str) -> bool {
+    let t = value.trim();
+    if t.is_empty() {
+        return true;
+    }
+    if t.contains('\0') {
+        return false;
+    }
+    let b = t.as_bytes();
+    // 显式拒绝 UNC（\\server\share）与 device 路径
+    if b.len() >= 2 && matches!(b[0], b'\\' | b'/') && matches!(b[1], b'\\' | b'/') {
+        return false;
+    }
+    // drive-relative（C:foo）也不收：必须是 `X:\` 或 `X:/`
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')
+}
+
+/// 安装目录净化（TS `sanitizeHsPath`）：形状校验 + `path.win32.normalize`。
+///
+/// `normalize` 自己实现（Rust 的 `Path` 在 Linux 上不认 `\`）：折叠重复分隔符、
+/// 解析 `.` 与 `..`、统一成 `\`，与 node 的 win32 语义一致。
+#[must_use]
+pub fn sanitize_hs_path(value: &Value) -> Option<Value> {
+    let s = value.as_str()?;
+    if s.len() > MAX_SETTING_STR_LEN || s.contains('\0') {
+        return None;
+    }
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Some(Value::from(""));
+    }
+    if !hs_path_shape_valid(trimmed) {
+        return None;
+    }
+    let normalized = win32_normalize(trimmed);
+    let b = normalized.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+        .then(|| Value::from(normalized))
+}
+
+/// `path.win32.normalize` 的等价实现（只处理本函数需要的「盘符 + 绝对路径」形态）。
+#[must_use]
+pub fn win32_normalize(input: &str) -> String {
+    let (prefix, rest) = input.split_at(2.min(input.len()));
+    let mut out: Vec<&str> = Vec::new();
+    for seg in rest.split(['\\', '/']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            s => out.push(s),
+        }
+    }
+    let mut s = String::from(prefix);
+    s.push('\\');
+    s.push_str(&out.join("\\"));
+    // node 的 normalize 保留尾随分隔符；这里的用途（安装目录比对）不需要，统一去掉
+    if s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    s
+}
+
+fn sanitize_setting_color(value: &Value) -> Option<Value> {
+    let s = value.as_str()?.trim();
+    let hex = s.strip_prefix('#')?;
+    if !matches!(hex.len(), 3 | 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(Value::from(s.to_ascii_lowercase()))
+}
+
+fn sanitize_setting_enum(key: &str, value: &Value) -> Option<Value> {
+    let s = value.as_str()?;
+    setting_enum_values(key)?
+        .iter()
+        .find(|v| **v == s)
+        .map(|v| Value::from(*v))
+}
+
+/// 随包只读图片：`asset:<file>`（TS `SETTING_ASSET_RE`）。
+fn is_skin_asset(s: &str) -> bool {
+    let Some(name) = s.strip_prefix("asset:") else {
+        return false;
+    };
+    if name.is_empty() || name.len() > 69 {
+        return false;
+    }
+    let Some(dot) = name.rfind('.') else {
+        return false;
+    };
+    let (stem, ext) = name.split_at(dot);
+    if stem.is_empty() || stem.len() > 64 {
+        return false;
+    }
+    if !stem
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return false;
+    }
+    matches!(
+        &ext.to_ascii_lowercase()[..],
+        ".png" | ".jpg" | ".jpeg" | ".webp"
+    )
+}
+
+/// 图片路径（TS `sanitizeSkinImagePath`）：`asset:` / userData 下 `skins` 的 `file://` / 空串。
+fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
+    let s = value.as_str()?;
+    if s.len() > MAX_SETTING_STR_LEN || s.contains('\0') {
+        return None;
+    }
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Some(Value::from(""));
+    }
+    if is_skin_asset(trimmed) {
+        return Some(Value::from(trimmed));
+    }
+    let rest = trimmed.strip_prefix("file://")?;
+    let decoded = percent_decode(trimmed)?;
+    // 路径穿越与 UNC（file://host/share）一律拒绝
+    if decoded.contains("..") || !rest.starts_with('/') {
+        return None;
+    }
+    decoded.contains("/skins/").then(|| Value::from(trimmed))
+}
+
+/// `decodeURIComponent` 的等价（非法 `%` 序列返回 `None`，与 TS 的 throw 对应）。
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// JSON 文本键（TS `sanitizeSettingJson`）：必须可解析且顶层是对象，受体积上限约束。
+fn sanitize_setting_json(key: &str, value: &Value) -> Option<Value> {
+    let s = value.as_str()?;
+    if s.len() > setting_json_max_bytes(key) {
+        return None;
+    }
+    let text = if s.trim().is_empty() { "{}" } else { s.trim() };
+    let parsed: Value = serde_json::from_str(text).ok()?;
+    parsed.is_object().then(|| Value::from(text))
+}
+
+/// 计数器模式（TS `hs/specialCounters.sanitizeCounterModes`）。
+///
+/// 缺省全 `auto`；逐 id 逐侧覆盖，未登记 id / 非法值忽略。id 集合与合法值来自
+/// `hm_core::types::default_counter_modes()`，不在本 crate 里再抄一份。
+#[must_use]
+pub fn sanitize_counter_modes(value: &Value) -> Option<Value> {
+    if !value.is_object() {
+        return None;
+    }
+    let defaults = serde_json::to_value(hm_core::types::default_counter_modes()).ok()?;
+    let Value::Object(mut out) = defaults else {
+        return None;
+    };
+    const VIS: [&str; 3] = ["auto", "always", "never"];
+    for (id, row) in out.iter_mut() {
+        let Some(src) = value.get(id.as_str()).filter(|v| v.is_object()) else {
+            continue;
+        };
+        for side in ["mine", "opp"] {
+            if let Some(v) = src.get(side).and_then(Value::as_str) {
+                if VIS.contains(&v) {
+                    row[side] = Value::from(v);
+                }
+            }
+        }
+    }
+    Some(Value::Object(out))
+}
+
+/// 设置补丁净化的核心（TS `sanitizeSettings`）。
+///
+/// `drop_secret_placeholders = true` 即 IPC 路径：额外丢弃等于 [`SECRET_PLACEHOLDER`] 的密钥值
+/// （设置页回显值防覆盖），并拒绝渲染进程改写 `settingsVersion`。
+fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(obj) = raw.as_object() else {
+        return out;
+    };
+    for (key, value) in obj {
+        let Some(kind) = setting_kind(key) else {
+            continue;
+        };
+        let v: Option<Value> = match kind {
+            SettingKind::Lang => value
+                .as_str()
+                .filter(|s| SUPPORTED_LANGS.contains(s))
+                .map(Value::from),
+            SettingKind::Bool => value.as_bool().map(Value::from),
+            SettingKind::Num => clamp_setting_num(key, value).map(Value::from),
+            SettingKind::Str => {
+                if key == "hsPath" {
+                    sanitize_hs_path(value)
+                } else if let Some(list) = str_whitelist(key) {
+                    value
+                        .as_str()
+                        .and_then(|s| list.iter().find(|v| **v == s))
+                        .map(|s| Value::from(*s))
+                } else {
+                    value
+                        .as_str()
+                        .filter(|s| s.len() <= MAX_SETTING_STR_LEN)
+                        .map(Value::from)
+                }
+            }
+            SettingKind::PosPx => match (finite_num(value.get("x")), finite_num(value.get("y"))) {
+                (Some(x), Some(y)) => Some(serde_json::json!({ "x": x, "y": y })),
+                _ => None,
+            },
+            SettingKind::PosRatio => sanitize_ratio_pos(value),
+            SettingKind::Size => match (finite_num(value.get("w")), finite_num(value.get("h"))) {
+                (Some(w), Some(h)) => Some(serde_json::json!({ "w": w, "h": h })),
+                _ => None,
+            },
+            SettingKind::Bounds => match (
+                finite_num(value.get("x")),
+                finite_num(value.get("y")),
+                finite_num(value.get("w")),
+                finite_num(value.get("h")),
+            ) {
+                (Some(x), Some(y), Some(w), Some(h)) => {
+                    Some(serde_json::json!({ "x": x, "y": y, "w": w, "h": h }))
+                }
+                _ => None,
+            },
+            SettingKind::CounterModes => sanitize_counter_modes(value),
+            SettingKind::Color => sanitize_setting_color(value),
+            SettingKind::Enum => sanitize_setting_enum(key, value),
+            SettingKind::Path => sanitize_skin_image_path(value),
+            SettingKind::Json => sanitize_setting_json(key, value),
+            SettingKind::Version => {
+                // 磁盘接受正整数版本；IPC 补丁一律丢弃，防止渲染进程改写迁移水位
+                if drop_secret_placeholders {
+                    None
+                } else {
+                    value
+                        .as_i64()
+                        .filter(|n| *n >= 1 && (*n as f64) <= MAX_SETTING_NUM)
+                        .map(Value::from)
+                }
+            }
+        };
+        let Some(v) = v else { continue };
+        if drop_secret_placeholders
+            && SECRET_KEYS.contains(&key.as_str())
+            && v.as_str() == Some(SECRET_PLACEHOLDER)
+        {
+            continue;
+        }
+        out.insert(key.clone(), v);
+    }
+    out
+}
+
+/// IPC 层设置补丁净化（TS `sanitizeSettingsPatch`）。
+#[must_use]
+pub fn sanitize_settings_patch(raw: &Value) -> Map<String, Value> {
+    sanitize_settings(raw, true)
+}
+
+/// 磁盘设置加载的净化（TS `sanitizeStoredSettings`）。
+#[must_use]
+pub fn sanitize_stored_settings(raw: &Value) -> Map<String, Value> {
+    sanitize_settings(raw, false)
+}
+
+/// 广播给渲染进程的设置：密钥换成占位符，空密钥保持空串（TS `redactSettings`）。
+#[must_use]
+pub fn redact_settings(mut s: Value) -> Value {
+    for key in SECRET_KEYS {
+        let filled = s
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.is_empty());
+        if let Some(slot) = s.get_mut(key) {
+            *slot = Value::from(if filled { SECRET_PLACEHOLDER } else { "" });
+        }
+    }
+    s
+}
+
+/* ────────────────────── 角色过滤 / 副作用键组 ────────────────────── */
+
+/// 悬浮层 / 独立面板允许写入的设置键前缀（TS `OVERLAY_SETTING_KEY_PREFIXES`）。
+const OVERLAY_SETTING_KEY_PREFIXES: [&str; 2] = ["overlayPos", "overlaySize"];
+/// 悬浮层就地工具条可写的**显式枚举**键（TS `OVERLAY_INPANEL_KEYS`）。
+const OVERLAY_INPANEL_KEYS: [&str; 3] =
+    ["overlayOpacity", "overlayFontScale", "clickThroughLocked"];
+
+/// TS `overlaySettingKeyWritable`。
+#[must_use]
+pub fn overlay_setting_key_writable(key: &str) -> bool {
+    OVERLAY_SETTING_KEY_PREFIXES
+        .iter()
+        .any(|p| key.starts_with(p))
+        || OVERLAY_INPANEL_KEYS.contains(&key)
+}
+
+/// 非主窗角色的 `set-setting` 补丁：只保留悬浮层可写键，其余静默丢弃
+/// （TS `restrictSettingsPatchToOverlayKeys`，与 preload 过滤构成纵深）。
+#[must_use]
+pub fn restrict_settings_patch_to_overlay_keys(raw: &Value) -> Value {
+    let mut out = Map::new();
+    if let Some(obj) = raw.as_object() {
+        for (k, v) in obj {
+            if overlay_setting_key_writable(k) {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+/// 纯几何补丁（M6）：走合并写；只要出现任何**非**几何键就必须同步 `set()`。
+#[must_use]
+pub fn settings_patch_is_geometry_only(patch: &Map<String, Value>) -> bool {
+    if patch.is_empty() {
+        return false;
+    }
+    patch.keys().all(|k| {
+        k.starts_with("overlayPos")
+            || k.starts_with("overlaySize")
+            || (k.starts_with("extraWin") && k.ends_with("Bounds"))
+    })
+}
+
+/// TS `settingsPatchHasAny`。
+#[must_use]
+pub fn settings_patch_has_any(patch: &Map<String, Value>, keys: &[&str]) -> bool {
+    keys.iter().any(|k| patch.contains_key(*k))
+}
+
+pub const SETTINGS_OBS_SYNC_KEYS: [&str; 4] =
+    ["obsEnabled", "obsUrl", "obsPassword", "obsAllowRemote"];
+pub const SETTINGS_TWITCH_SYNC_KEYS: [&str; 4] = [
+    "twitchEnabled",
+    "twitchChannel",
+    "twitchNick",
+    "twitchOauth",
+];
+pub const SETTINGS_HTTP_OVERLAY_SYNC_KEYS: [&str; 2] = ["httpOverlayEnabled", "httpOverlayPort"];
+/// 托盘菜单里有勾选态的键（改一项要整表重建）。
+pub const SETTINGS_TRAY_MENU_KEYS: [&str; 3] = ["overlayEnabled", "clickThroughLocked", "lang"];
+/// 任一热键改动都要整组重注册。
+pub const SETTINGS_HOTKEY_KEYS: [&str; 7] = [
+    "hotkeyToggleOverlay",
+    "hotkeyToggleLock",
+    "hotkeyPanelDeck",
+    "hotkeyPanelOpp",
+    "hotkeyPanelBg",
+    "hotkeyPanelArena",
+    "hotkeyNextDeck",
+];
+pub const SETTINGS_PROXY_SYNC_KEYS: [&str; 2] = ["proxyMode", "proxyUrl"];
+pub const SETTINGS_CLOUD_SYNC_KEYS: [&str; 6] = [
+    "cloudStatsEnabled",
+    "constructedRank",
+    "constructedTime",
+    "bgMmrSlice",
+    "bgTimeSlice",
+    "arenaTimeSlice",
+];
+
+/* ─────────────────────────────── 自启 ─────────────────────────────── */
+
+/// 登录项目标值（TS `autoLaunchLoginSettings`）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LoginItemSettings {
+    pub open_at_login: bool,
+    /// Portable 安装用 `PORTABLE_EXECUTABLE_FILE` 登记，避免指向临时解压目录
+    pub path: Option<String>,
+}
+
+#[must_use]
+pub fn auto_launch_login_settings(
+    auto_launch: bool,
+    portable_exe: Option<&str>,
+) -> LoginItemSettings {
+    let exe = portable_exe.map(str::trim).filter(|s| !s.is_empty());
+    LoginItemSettings {
+        open_at_login: auto_launch,
+        path: exe.map(str::to_string),
+    }
+}
+
+/// 登录项是否需要改写（TS `autoLaunchNeedsWrite`）：值没变就别写注册表 Run 项。
+#[must_use]
+pub fn auto_launch_needs_write(
+    current: Option<&LoginItemSettings>,
+    desired: &LoginItemSettings,
+) -> bool {
+    let Some(cur) = current else { return true };
+    if cur.open_at_login != desired.open_at_login {
+        return true;
+    }
+    // 只在我们显式指定 path（便携版）时才比对路径
+    let Some(want) = desired.path.as_deref() else {
+        return false;
+    };
+    let norm = |s: &str| s.trim().trim_matches('"').to_ascii_lowercase();
+    norm(cur.path.as_deref().unwrap_or("")) != norm(want)
+}
+
+/* ─────────────────────────────── 迁移 ─────────────────────────────── */
+
+/// v1→v2：一次性把云统计与内存侧车重置为新默认 true（TS `migrateV1toV2`）。
+pub fn migrate_v1_to_v2(raw: &mut Map<String, Value>) {
+    raw.insert("cloudStatsEnabled".to_string(), Value::Bool(true));
+    raw.insert("memoryReaderEnabled".to_string(), Value::Bool(true));
+}
+
+/// v2→v3：老用户升级不得被改现状——标记引导已完成并落 `expert`（TS `migrateV2toV3`）。
+pub fn migrate_v2_to_v3(raw: &mut Map<String, Value>) {
+    raw.insert("onboardingDone".to_string(), Value::Bool(true));
+    raw.insert("uiMode".to_string(), Value::from("expert"));
+}
+
+/// TS `readSettingsVersion`。
+#[must_use]
+pub fn read_settings_version(raw: &Map<String, Value>) -> i64 {
+    match raw.get("settingsVersion") {
+        Some(v) if v.is_i64() && v.as_i64().is_some_and(|n| n >= 1) => {
+            v.as_i64().unwrap_or(CURRENT_SETTINGS_VERSION)
+        }
+        // 全新安装（文件不存在 → 空对象）没有历史可迁（M-25）
+        None if raw.is_empty() => CURRENT_SETTINGS_VERSION,
+        // 键缺失 = 历史 v1 文件
+        None => LEGACY_SETTINGS_VERSION,
+        // 键存在但格式非法（字符串 / 小数 / 负数）：按当前版本处理，宁可少迁不误迁
+        Some(_) => CURRENT_SETTINGS_VERSION,
+    }
+}
+
+/// 版本高于当前时保留的未知键（TS `collectUnknownSettings`）。
+#[must_use]
+pub fn collect_unknown_settings(raw: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (k, v) in raw {
+        if k == "settingsVersion" || setting_kind(k).is_some() {
+            continue;
+        }
+        out.insert(k.clone(), v.clone());
+    }
+    out
+}
+
+/// TS `SettingsMigrateResult`。
+#[derive(Debug, Clone, Default)]
+pub struct SettingsMigrateResult {
+    pub data: Map<String, Value>,
+    pub version: i64,
+    /// 发生了迁移，调用方应回写磁盘
+    pub migrated: bool,
+    /// 磁盘版本高于当前：不跑迁移、不降版本、保留未知键
+    pub future: bool,
+    pub leftover: Map<String, Value>,
+    /// 迁移表缺步：停在能到达的最高版本，不 panic（M-25）
+    pub error: Option<String>,
+}
+
+/// 按版本依次跑迁移（TS `migrateStoredSettings`）。
+#[must_use]
+pub fn migrate_stored_settings(raw: &Map<String, Value>) -> SettingsMigrateResult {
+    let version = read_settings_version(raw);
+    if version > CURRENT_SETTINGS_VERSION {
+        return SettingsMigrateResult {
+            data: raw.clone(),
+            version,
+            future: true,
+            leftover: collect_unknown_settings(raw),
+            ..SettingsMigrateResult::default()
+        };
+    }
+    let mut data = raw.clone();
+    let mut current = version;
+    while current < CURRENT_SETTINGS_VERSION {
+        match current {
+            1 => migrate_v1_to_v2(&mut data),
+            2 => migrate_v2_to_v3(&mut data),
+            _ => {
+                // 缺步不是用户数据的错：不能让构造点因此炸掉成僵尸进程（M-02）
+                let error = format!("settings migration missing: v{current} → v{}", current + 1);
+                tracing::warn!("[settings] {error}");
+                data.insert("settingsVersion".to_string(), Value::from(current));
+                return SettingsMigrateResult {
+                    data,
+                    version: current,
+                    error: Some(error),
+                    ..SettingsMigrateResult::default()
+                };
+            }
+        }
+        current += 1;
+    }
+    data.insert(
+        "settingsVersion".to_string(),
+        Value::from(CURRENT_SETTINGS_VERSION),
+    );
+    SettingsMigrateResult {
+        data,
+        version: CURRENT_SETTINGS_VERSION,
+        migrated: version < CURRENT_SETTINGS_VERSION,
+        ..SettingsMigrateResult::default()
+    }
+}
+
+/* ─────────────────────────────── 密钥 ─────────────────────────────── */
+
+/// 密钥后端。
+///
+/// Electron 版用 `safeStorage`（Windows 上是 DPAPI），密文带 `safeStorage:v1:` 前缀写在
+/// settings.json 里。Rust 版改用**系统凭据管理器**（Windows Credential Manager，
+/// 经 `keyring` crate），settings.json 里只留 `keyring:v1:` 占位。
+///
+/// 老文件的 `safeStorage:v1:` 密文**解不开**（DPAPI 密文能解，但那是 Electron 的封装格式，
+/// 没有公开的解封装契约）。取舍：把它当作「密钥已丢失」，读成空串并在状态页提示用户重填；
+/// **不删掉原值**——`persistedSecrets` 会把原始磁盘形态留着，用户没改动时原样写回，
+/// 万一回退到 Electron 版还能用。见 [`SettingsStore::secret_migration_pending`]。
+///
+/// Linux 上没有凭据管理器依赖（不引 libsecret），走 [`FileSecretStore`] 文件回落，
+/// 并在诊断里标注 `secrets=file-fallback`。**Linux 只是开发宿主，此路径不作生产承诺。**
+pub trait SecretStore: std::fmt::Debug + Send + Sync {
+    /// 后端名，进诊断包。
+    fn backend(&self) -> &'static str;
+    /// 读一个密钥；不存在 / 后端不可用返回 `None`。
+    fn get(&self, key: &str) -> Option<String>;
+    /// 写一个密钥（空串等于删除）。失败返回 `Err`。
+    fn set(&self, key: &str, value: &str) -> Result<(), String>;
+}
+
+/// Windows 凭据管理器（`keyring`）。
+#[cfg(windows)]
+#[derive(Debug, Default)]
+pub struct KeyringSecretStore;
+
+#[cfg(windows)]
+impl SecretStore for KeyringSecretStore {
+    fn backend(&self) -> &'static str {
+        "windows-credential-manager"
+    }
+
+    fn get(&self, key: &str) -> Option<String> {
+        // SAFETY 注记：keyring 内部才有 FFI，本层没有 unsafe。
+        let entry = keyring::Entry::new(crate::paths::PRODUCT_NAME, key).ok()?;
+        match entry.get_password() {
+            Ok(v) => Some(v),
+            Err(keyring::Error::NoEntry) => None,
+            Err(e) => {
+                tracing::warn!("[settings] 读凭据失败 {key}: {e}");
+                None
+            }
+        }
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        let entry =
+            keyring::Entry::new(crate::paths::PRODUCT_NAME, key).map_err(|e| e.to_string())?;
+        if value.is_empty() {
+            return match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            };
+        }
+        entry.set_password(value).map_err(|e| e.to_string())
+    }
+}
+
+/// Linux 开发宿主的回落：`<userData>/secrets.json`，**明文**。
+///
+/// 只为让 Linux 上的端到端能跑通；生产目标平台是 Windows，那条路走凭据管理器。
+#[derive(Debug)]
+pub struct FileSecretStore {
+    file: PathBuf,
+}
+
+impl FileSecretStore {
+    #[must_use]
+    pub fn new(user_data_dir: &Path) -> Self {
+        FileSecretStore {
+            file: user_data_dir.join("secrets.json"),
+        }
+    }
+
+    fn read_all(&self) -> Map<String, Value> {
+        std::fs::read_to_string(&self.file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default()
+    }
+}
+
+impl SecretStore for FileSecretStore {
+    fn backend(&self) -> &'static str {
+        "file-fallback"
+    }
+
+    fn get(&self, key: &str) -> Option<String> {
+        self.read_all()
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        let mut all = self.read_all();
+        if value.is_empty() {
+            all.remove(key);
+        } else {
+            all.insert(key.to_string(), Value::from(value));
+        }
+        let body = serde_json::to_string_pretty(&Value::Object(all)).map_err(|e| e.to_string())?;
+        write_atomic(&self.file, body.as_bytes()).map_err(|e| e.to_string())
+    }
+}
+
+/// 默认后端：Windows 用凭据管理器，其余平台文件回落。
+#[must_use]
+pub fn default_secret_store(user_data_dir: &Path) -> Box<dyn SecretStore> {
+    #[cfg(windows)]
+    {
+        let _ = user_data_dir;
+        Box::new(KeyringSecretStore)
+    }
+    #[cfg(not(windows))]
+    {
+        Box::new(FileSecretStore::new(user_data_dir))
+    }
+}
+
+/* ─────────────────────────────── 原子写 ─────────────────────────────── */
+
+/// 原子写（TS `fsSafe.writeJsonAtomic`）：临时文件 + rename。
+///
+/// M6：设置**不** fsync（rename 仍是原子的，崩溃最坏回到上一份完整设置）；
+/// 战绩 / 竞技场这类不可再生的记录仍走 fsync 路径（那部分在 hm-data）。
+pub fn write_atomic(file: &Path, body: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(body)?;
+    }
+    match std::fs::rename(&tmp, file) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/* ─────────────────────────────── Store ─────────────────────────────── */
+
+/// 存档问题（TS `StoreIssue` 的子集；完整类型在 `hm_core::types`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsIssue {
+    pub kind: &'static str,
+    pub ts: i64,
+    pub detail: Option<String>,
+    pub backup: Option<String>,
+}
+
+/// [`SettingsStore::persist_payload`] 的产物：落盘体 + 本次写成功的密钥磁盘形态。
+type PersistPayload = (Map<String, Value>, BTreeMap<String, String>);
+
+/// `set` 失败的原因。
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// 读失败会话内一律拒写：原文件保持原样等待下次启动恢复
+    #[error("{SETTINGS_LOAD_FAILED}")]
+    LoadFailed,
+    #[error("设置落盘失败：{0}")]
+    Write(String),
+}
+
+/// 设置存储（TS `SettingsStore`）。
+///
+/// 内部状态是 `serde_json::Map`（保序，来自 workspace 的 `serde_json/preserve_order`），
+/// 对外用 [`SettingsStore::typed`] 转成 [`AppSettings`]。这样「磁盘形状」与「业务类型」
+/// 两件事各归各位：未知键、未来版本键都活在 Map 里，不会因为 Rust 结构体没有对应字段而丢。
+#[derive(Debug)]
+pub struct SettingsStore {
+    file: PathBuf,
+    data: Map<String, Value>,
+    secrets: Box<dyn SecretStore>,
+    /// 最近一次成功 / 原始磁盘形态；后端暂不可用时必须原样保留
+    persisted_secrets: BTreeMap<String, String>,
+    dirty_secrets: BTreeMap<String, ()>,
+    /// 未来版本文件里 sanitize 会丢掉的未知键；保存时原样写回
+    future_unknown: Map<String, Value>,
+    load_failed: bool,
+    load_failed_at: Option<i64>,
+    corrupt_backup: Option<String>,
+    corrupt_at: Option<i64>,
+    initial_save_error: Option<String>,
+    initial_save_error_at: Option<i64>,
+    /// 盘上还留着 Electron safeStorage 密文（本实现解不开）
+    secret_migration_pending: bool,
+    /// 待写的合并结果（M6）
+    deferred_pending: bool,
+}
+
+impl SettingsStore {
+    /// 加载（或创建）`settings.json`。**永不 panic**：读不动就按默认值跑并拒写。
+    ///
+    /// 与 TS 构造函数一一对应：坏档备份 → 迁移 → 净化 → 密钥解封 → `{...defaults, ...clean}`
+    /// →（首装 / 迁移 / 密钥迁移时）机会主义回写。
+    #[must_use]
+    pub fn load(file: PathBuf, secrets: Box<dyn SecretStore>, now_ms: i64) -> Self {
+        let fresh = !file.exists();
+        let mut store = SettingsStore {
+            file,
+            data: Map::new(),
+            secrets,
+            persisted_secrets: BTreeMap::new(),
+            dirty_secrets: BTreeMap::new(),
+            future_unknown: Map::new(),
+            load_failed: false,
+            load_failed_at: None,
+            corrupt_backup: None,
+            corrupt_at: None,
+            initial_save_error: None,
+            initial_save_error_at: None,
+            secret_migration_pending: false,
+            deferred_pending: false,
+        };
+        let loaded = store.read_json_object_safe(fresh, now_ms);
+        let migrated = migrate_stored_settings(&loaded);
+        let mut clean = sanitize_stored_settings(&Value::Object(migrated.data.clone()));
+
+        // 密钥：盘上的形态记进 persistedSecrets，内存里放明文
+        for key in SECRET_KEYS {
+            let Some(value) = clean
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let value = value.to_string();
+            store
+                .persisted_secrets
+                .insert(key.to_string(), value.clone());
+            if let Some(id) = value.strip_prefix(KEYRING_SECRET_PREFIX) {
+                let plain = store.secrets.get(id).unwrap_or_default();
+                clean.insert(key.to_string(), Value::from(plain));
+            } else if value.starts_with(ENCRYPTED_SECRET_PREFIX) {
+                // Electron safeStorage 密文：本实现解不开，按「已丢失」处理（不删原值）
+                store.secret_migration_pending = true;
+                clean.insert(key.to_string(), Value::from(""));
+            }
+            // 明文（safeStorage 不可用时的老形态）原样留在内存里，下次落盘自动搬进凭据管理器
+        }
+
+        let mut data = default_settings_map();
+        for (k, v) in clean {
+            data.insert(k, v);
+        }
+        data.insert("settingsVersion".to_string(), Value::from(migrated.version));
+        store.data = data;
+        if migrated.future {
+            store.future_unknown = migrated.leftover;
+        }
+
+        // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
+        let needs_write = fresh || migrated.migrated || store.has_plaintext_secret();
+        if needs_write && !store.load_failed {
+            if let Err(e) = store.save() {
+                store.initial_save_error = Some(e.to_string());
+                store.initial_save_error_at = Some(now_ms);
+                tracing::warn!("[settings] 首次回写失败，按内存运行：{e}");
+            }
+        }
+        if store.load_failed {
+            tracing::warn!("[settings] 读失败，按默认值运行且禁止落盘");
+        }
+        store
+    }
+
+    /// 坏档自动备份为 `.corrupt-<ts>` 并回退默认值（TS `readJsonObjectSafe` 语义）。
+    fn read_json_object_safe(&mut self, fresh: bool, now_ms: i64) -> Map<String, Value> {
+        if fresh {
+            return Map::new();
+        }
+        let text = match std::fs::read_to_string(&self.file) {
+            Ok(t) => t,
+            Err(e) => {
+                self.load_failed = true;
+                self.load_failed_at = Some(now_ms);
+                tracing::warn!("[settings] 读 settings.json 失败：{e}");
+                return Map::new();
+            }
+        };
+        match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(m)) => m,
+            _ => {
+                let backup = self.file.with_extension(format!("corrupt-{now_ms}"));
+                self.corrupt_at = Some(now_ms);
+                match std::fs::rename(&self.file, &backup) {
+                    Ok(()) => {
+                        self.corrupt_backup =
+                            backup.file_name().map(|n| n.to_string_lossy().into_owned());
+                    }
+                    Err(e) => {
+                        // 没有成功备份时内存是默认值、原文件仍在：后续 set() 必须拒写
+                        tracing::warn!("[settings] 坏档备份失败：{e}");
+                        self.load_failed = true;
+                        self.load_failed_at = Some(now_ms);
+                    }
+                }
+                Map::new()
+            }
+        }
+    }
+
+    fn has_plaintext_secret(&self) -> bool {
+        SECRET_KEYS.iter().any(|k| {
+            self.data
+                .get(*k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.is_empty())
+                && !self
+                    .persisted_secrets
+                    .get(*k)
+                    .is_some_and(|p| p.starts_with(KEYRING_SECRET_PREFIX))
+        })
+    }
+
+    /// 当前设置的磁盘形状（含明文密钥）。
+    #[must_use]
+    pub fn raw(&self) -> &Map<String, Value> {
+        &self.data
+    }
+
+    /// 转成业务类型。字段缺失 / 类型不符时回落 [`AppSettings::default`]（不应发生：
+    /// `data` 是「默认值 + 净化过的磁盘值」）。
+    #[must_use]
+    pub fn typed(&self) -> AppSettings {
+        serde_json::from_value(Value::Object(self.data.clone())).unwrap_or_else(|e| {
+            tracing::error!("[settings] 内存设置无法转成 AppSettings：{e}");
+            AppSettings::default()
+        })
+    }
+
+    /// 读一个键（给托盘 / 热键这类只要一两个值的调用方）。
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.data.get(key)
+    }
+
+    /// 读 bool 键；缺失 / 类型不符按 false。
+    #[must_use]
+    pub fn flag(&self, key: &str) -> bool {
+        self.data.get(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// 读字符串键。
+    #[must_use]
+    pub fn text(&self, key: &str) -> &str {
+        self.data.get(key).and_then(Value::as_str).unwrap_or("")
+    }
+
+    /// 文件存在但读失败：本次会话拒写。
+    #[must_use]
+    pub fn read_failed(&self) -> bool {
+        self.load_failed
+    }
+
+    /// 构造期回写失败的原因；成功 / 未发生回写时 `None`（P2-18）。
+    #[must_use]
+    pub fn persist_error(&self) -> Option<&str> {
+        self.initial_save_error.as_deref()
+    }
+
+    /// 盘上仍有 Electron safeStorage 密文（本实现解不开，需用户重填）。
+    #[must_use]
+    pub fn secret_migration_pending(&self) -> bool {
+        self.secret_migration_pending
+    }
+
+    /// 密钥后端名（进诊断包）。
+    #[must_use]
+    pub fn secret_backend(&self) -> &'static str {
+        self.secrets.backend()
+    }
+
+    /// 存档问题（TS `issues()`）。
+    #[must_use]
+    pub fn issues(&self) -> Vec<SettingsIssue> {
+        let mut out = Vec::new();
+        if self.corrupt_at.is_some() {
+            out.push(SettingsIssue {
+                kind: "corrupt",
+                ts: self.corrupt_at.unwrap_or(0),
+                detail: None,
+                backup: self.corrupt_backup.clone(),
+            });
+        }
+        if self.load_failed {
+            out.push(SettingsIssue {
+                kind: "read-error",
+                ts: self.load_failed_at.unwrap_or(0),
+                detail: Some(SETTINGS_LOAD_FAILED.to_string()),
+                backup: None,
+            });
+        }
+        if let Some(detail) = self.initial_save_error.clone() {
+            out.push(SettingsIssue {
+                kind: "persist-failed",
+                ts: self.initial_save_error_at.unwrap_or(0),
+                detail: Some(detail),
+                backup: None,
+            });
+        }
+        out
+    }
+
+    /// 同步写（TS `set`）：先把待写的几何补丁合并进去，失败回滚内存并返回 `Err`。
+    pub fn set(&mut self, patch: &Map<String, Value>) -> Result<(), SettingsError> {
+        self.deferred_pending = false;
+        let previous = self.data.clone();
+        let previous_dirty = self.dirty_secrets.clone();
+        for key in SECRET_KEYS {
+            if patch.contains_key(key) {
+                self.dirty_secrets.insert(key.to_string(), ());
+            }
+        }
+        let version = self.data.get("settingsVersion").cloned();
+        for (k, v) in patch {
+            self.data.insert(k.clone(), v.clone());
+        }
+        if let Some(v) = version {
+            self.data.insert("settingsVersion".to_string(), v);
+        }
+        if let Err(e) = self.save() {
+            self.data = previous;
+            self.dirty_secrets = previous_dirty;
+            return Err(e);
+        }
+        self.initial_save_error = None;
+        self.initial_save_error_at = None;
+        Ok(())
+    }
+
+    /// 高频几何写入的合并入口（M6，TS `setDeferred`）：只改内存并置位待写。
+    ///
+    /// 真正的 400 ms 防抖定时器由调用方（`ipc::core`）起——丢掉最后一次面板位置无所谓，
+    /// 卡住命令线程才是真问题。
+    pub fn set_deferred(&mut self, patch: &Map<String, Value>) {
+        if self.load_failed {
+            return;
+        }
+        let version = self.data.get("settingsVersion").cloned();
+        for (k, v) in patch {
+            self.data.insert(k.clone(), v.clone());
+        }
+        if let Some(v) = version {
+            self.data.insert("settingsVersion".to_string(), v);
+        }
+        self.deferred_pending = true;
+    }
+
+    /// 有没有待写的合并结果。
+    #[must_use]
+    pub fn deferred_pending(&self) -> bool {
+        self.deferred_pending
+    }
+
+    /// 退出 / 备份前把待写结果落盘；无待写时是空操作（TS `flush`）。失败只记账。
+    pub fn flush(&mut self) {
+        if !self.deferred_pending {
+            return;
+        }
+        self.deferred_pending = false;
+        if let Err(e) = self.save() {
+            self.initial_save_error = Some(e.to_string());
+            tracing::warn!("[settings] flush 失败：{e}");
+        }
+    }
+
+    fn save(&mut self) -> Result<(), SettingsError> {
+        if self.load_failed {
+            return Err(SettingsError::LoadFailed);
+        }
+        let (body, next_secrets) = self.persist_payload()?;
+        let text = serde_json::to_string_pretty(&Value::Object(body))
+            .map_err(|e| SettingsError::Write(e.to_string()))?;
+        write_atomic(&self.file, text.as_bytes())
+            .map_err(|e| SettingsError::Write(e.to_string()))?;
+        for (k, v) in next_secrets {
+            self.persisted_secrets.insert(k, v);
+        }
+        self.dirty_secrets.clear();
+        Ok(())
+    }
+
+    /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
+    fn persist_payload(&self) -> Result<PersistPayload, SettingsError> {
+        let mut persisted = self.data.clone();
+        let mut next_secrets = BTreeMap::new();
+        for key in SECRET_KEYS {
+            let plain = persisted
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let dirty = self.dirty_secrets.contains_key(key);
+            let disk_value = if plain.is_empty() {
+                // 读不出来产生的运行时空值 ≠ 用户主动清空
+                if dirty {
+                    self.secrets.set(key, "").map_err(SettingsError::Write)?;
+                    String::new()
+                } else {
+                    self.persisted_secrets.get(key).cloned().unwrap_or_default()
+                }
+            } else {
+                match self.secrets.set(key, &plain) {
+                    Ok(()) => format!("{KEYRING_SECRET_PREFIX}{key}"),
+                    Err(e) if dirty => return Err(SettingsError::Write(e)),
+                    Err(e) => {
+                        // 用户没改这个密钥、后端又坏了：保留磁盘原样，别把它擦掉
+                        tracing::warn!("[settings] 写凭据失败 {key}：{e}");
+                        self.persisted_secrets.get(key).cloned().unwrap_or_default()
+                    }
+                }
+            };
+            persisted.insert(key.to_string(), Value::from(disk_value.clone()));
+            next_secrets.insert(key.to_string(), disk_value);
+        }
+        let mut body = self.future_unknown.clone();
+        for (k, v) in persisted {
+            body.insert(k, v);
+        }
+        Ok((body, next_secrets))
+    }
+
+    /// 下发给渲染层的设置（密钥脱敏）。
+    #[must_use]
+    pub fn redacted(&self) -> Value {
+        redact_settings(Value::Object(self.data.clone()))
+    }
+}
+
+/// `AppSettings::default()`（= TS `defaultSettings('en-US')` 的逐字对应）的 JSON 形态。
+///
+/// `lang` 由调用方按系统 locale 覆盖（TS 侧 `osLocale.startsWith('zh')`）。
+#[must_use]
+pub fn default_settings_map() -> Map<String, Value> {
+    match serde_json::to_value(AppSettings::default()) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
+/// 系统 locale → 默认语言（TS `defaultSettings(osLocale)` 的第一行）。
+#[must_use]
+pub fn default_lang_for_locale(os_locale: &str) -> &'static str {
+    if os_locale.to_ascii_lowercase().starts_with("zh") {
+        "zh-CN"
+    } else {
+        "en-US"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        auto_launch_login_settings, auto_launch_needs_write, clamp_setting_num,
+        collect_unknown_settings, default_settings_map, hs_path_shape_valid,
+        migrate_stored_settings, normalize_lang, overlay_setting_key_writable,
+        read_settings_version, redact_settings, restrict_settings_patch_to_overlay_keys,
+        sanitize_counter_modes, sanitize_hs_path, sanitize_ratio_pos, sanitize_settings_patch,
+        sanitize_stored_settings, settings_patch_is_geometry_only, win32_normalize,
+        FileSecretStore, LoginItemSettings, SettingsStore, CURRENT_SETTINGS_VERSION,
+        SECRET_PLACEHOLDER, SETTING_SCHEMA,
+    };
+    use serde_json::{json, Map, Value};
+
+    fn patch(v: Value) -> Map<String, Value> {
+        sanitize_settings_patch(&v)
+    }
+
+    #[test]
+    fn schema_covers_every_appsettings_key() {
+        let defaults = default_settings_map();
+        for key in defaults.keys() {
+            assert!(
+                super::setting_kind(key).is_some(),
+                "AppSettings 的 {key} 没在 SETTING_SCHEMA 登记"
+            );
+        }
+        for (key, _) in SETTING_SCHEMA {
+            assert!(
+                defaults.contains_key(*key),
+                "SETTING_SCHEMA 的 {key} 在 AppSettings 里不存在"
+            );
+        }
+        assert_eq!(SETTING_SCHEMA.len(), defaults.len());
+    }
+
+    #[test]
+    fn unknown_and_mistyped_keys_are_dropped() {
+        let p = patch(json!({
+            "nope": 1,
+            "overlayEnabled": "yes",
+            "overlayOpacity": "0.5",
+            "lang": "fr-FR",
+        }));
+        assert!(p.is_empty(), "非法值一个都不该留下：{p:?}");
+    }
+
+    #[test]
+    fn numbers_are_clamped_not_rejected() {
+        assert_eq!(
+            patch(json!({"overlayOpacity": 9}))["overlayOpacity"],
+            json!(1.0)
+        );
+        assert_eq!(
+            patch(json!({"overlayOpacity": 0}))["overlayOpacity"],
+            json!(0.4)
+        );
+        // 整数键先 clamp 再取整
+        assert_eq!(
+            patch(json!({"httpOverlayPort": 80.6}))["httpOverlayPort"],
+            json!(1024.0)
+        );
+        assert_eq!(
+            patch(json!({"onboardingStep": 3.4}))["onboardingStep"],
+            json!(3.0)
+        );
+        // 非有限数整体丢弃
+        assert!(clamp_setting_num("overlayScale", &json!("x")).is_none());
+        assert!(patch(json!({"overlayScale": null})).is_empty());
+    }
+
+    #[test]
+    fn positions_and_bounds_keep_only_expected_fields() {
+        let p = patch(json!({"overlayPosDeck": {"x": 5, "y": 6, "evil": 7}}));
+        assert_eq!(p["overlayPosDeck"], json!({"x": 5.0, "y": 6.0}));
+        let b = patch(json!({"extraWinBgBounds": {"x":1,"y":2,"w":3,"h":4}}));
+        assert_eq!(
+            b["extraWinBgBounds"],
+            json!({"x":1.0,"y":2.0,"w":3.0,"h":4.0})
+        );
+        // 缺一个字段就整体丢弃
+        assert!(patch(json!({"extraWinBgBounds": {"x":1,"y":2,"w":3}})).is_empty());
+    }
+
+    #[test]
+    fn ratio_pos_rejects_pixel_coords() {
+        assert_eq!(
+            sanitize_ratio_pos(&json!({"x":0.5,"y":0.25})),
+            Some(json!({"x":0.5,"y":0.25}))
+        );
+        assert_eq!(
+            sanitize_ratio_pos(&json!({"x":-1,"y":-1})),
+            Some(json!({"x":-1.0,"y":-1.0}))
+        );
+        assert!(
+            sanitize_ratio_pos(&json!({"x":-1,"y":0.5})).is_none(),
+            "单边哨兵不收"
+        );
+        assert!(
+            sanitize_ratio_pos(&json!({"x":300,"y":200})).is_none(),
+            "像素坐标不收"
+        );
+    }
+
+    #[test]
+    fn hs_path_shape_and_normalize() {
+        assert!(hs_path_shape_valid(""));
+        assert!(hs_path_shape_valid("C:\\Games\\Hearthstone"));
+        assert!(hs_path_shape_valid("d:/Hearthstone"));
+        assert!(!hs_path_shape_valid("\\\\server\\share"), "UNC 拒绝");
+        assert!(!hs_path_shape_valid("C:foo"), "drive-relative 拒绝");
+        assert!(!hs_path_shape_valid("/usr/share"), "POSIX 绝对路径拒绝");
+
+        assert_eq!(win32_normalize("C:/Games//HS/./"), "C:\\Games\\HS");
+        assert_eq!(win32_normalize("C:\\a\\b\\..\\c"), "C:\\a\\c");
+        assert_eq!(
+            sanitize_hs_path(&json!("  D:/Program Files/Hearthstone  ")),
+            Some(json!("D:\\Program Files\\Hearthstone"))
+        );
+        assert_eq!(sanitize_hs_path(&json!("   ")), Some(json!("")));
+        assert!(sanitize_hs_path(&json!("\\\\srv\\hs")).is_none());
+        assert!(sanitize_hs_path(&json!(1)).is_none());
+    }
+
+    #[test]
+    fn color_enum_path_json_kinds() {
+        assert_eq!(
+            patch(json!({"skinAccent":" #3B8DE0 "}))["skinAccent"],
+            json!("#3b8de0")
+        );
+        assert!(patch(json!({"skinAccent":"url(x)"})).is_empty());
+        assert!(patch(json!({"skinAccent":"#12345"})).is_empty());
+        assert_eq!(patch(json!({"uiMode":"expert"}))["uiMode"], json!("expert"));
+        assert!(patch(json!({"uiMode":"all"})).is_empty());
+        assert_eq!(
+            patch(json!({"skinBgImage":"asset:wood.png"}))["skinBgImage"],
+            json!("asset:wood.png")
+        );
+        assert!(patch(json!({"skinBgImage":"asset:../evil.png"})).is_empty());
+        assert!(
+            patch(json!({"skinBgImage":"file:///home/me/pic.png"})).is_empty(),
+            "必须在 skins 目录下"
+        );
+        assert_eq!(
+            patch(json!({"skinBgImage":"file:///c:/u/skins/current/a.png"}))["skinBgImage"],
+            json!("file:///c:/u/skins/current/a.png")
+        );
+        assert!(patch(json!({"skinBgImage":"file:///c:/skins/../..%2fetc/x.png"})).is_empty());
+        assert_eq!(
+            patch(json!({"skinAdvancedJson":"  "}))["skinAdvancedJson"],
+            json!("{}")
+        );
+        assert!(
+            patch(json!({"skinAdvancedJson":"[1]"})).is_empty(),
+            "顶层必须是对象"
+        );
+        assert!(patch(json!({"skinAdvancedJson":"{"})).is_empty());
+    }
+
+    #[test]
+    fn counter_modes_defaults_then_overrides() {
+        let out = sanitize_counter_modes(&json!({})).expect("对象");
+        let obj = out.as_object().expect("对象");
+        assert!(!obj.is_empty());
+        let first = obj.keys().next().expect("至少一项").clone();
+        assert_eq!(obj[&first], json!({"mine":"auto","opp":"auto"}));
+        let over = sanitize_counter_modes(&json!({ &first: {"mine":"always","opp":"bogus"} }))
+            .expect("对象");
+        assert_eq!(over[&first], json!({"mine":"always","opp":"auto"}));
+        assert!(sanitize_counter_modes(&json!([])).is_none());
+    }
+
+    #[test]
+    fn secret_placeholder_is_dropped_on_ipc_but_kept_on_disk_read() {
+        assert!(patch(json!({ "obsPassword": SECRET_PLACEHOLDER })).is_empty());
+        assert_eq!(
+            patch(json!({"obsPassword":"real"}))["obsPassword"],
+            json!("real")
+        );
+        // 磁盘路径不套占位符语义，且接受 settingsVersion
+        let stored = sanitize_stored_settings(&json!({
+            "obsPassword": SECRET_PLACEHOLDER, "settingsVersion": 3
+        }));
+        assert_eq!(stored["obsPassword"], json!(SECRET_PLACEHOLDER));
+        assert_eq!(stored["settingsVersion"], json!(3));
+        // IPC 补丁不得改写迁移水位
+        assert!(patch(json!({"settingsVersion": 99})).is_empty());
+    }
+
+    #[test]
+    fn redaction_masks_only_filled_secrets() {
+        let out = redact_settings(json!({"obsPassword":"pw","twitchOauth":"","other":"x"}));
+        assert_eq!(out["obsPassword"], json!(SECRET_PLACEHOLDER));
+        assert_eq!(out["twitchOauth"], json!(""));
+        assert_eq!(out["other"], json!("x"));
+    }
+
+    #[test]
+    fn overlay_role_can_only_write_geometry_and_three_inpanel_keys() {
+        assert!(overlay_setting_key_writable("overlayPosDeck"));
+        assert!(overlay_setting_key_writable("overlaySizeOpp"));
+        assert!(overlay_setting_key_writable("overlayOpacity"));
+        assert!(overlay_setting_key_writable("clickThroughLocked"));
+        assert!(
+            !overlay_setting_key_writable("overlayScale"),
+            "§11 INPANEL_SCALE 未放行"
+        );
+        assert!(!overlay_setting_key_writable("memoryReaderEnabled"));
+        assert!(!overlay_setting_key_writable("twitchOauth"));
+        let restricted = restrict_settings_patch_to_overlay_keys(&json!({
+            "overlayPosDeck": {"x":1,"y":2}, "twitchOauth": "hack", "extraWindows": true
+        }));
+        assert_eq!(restricted.as_object().expect("对象").len(), 1);
+    }
+
+    #[test]
+    fn geometry_only_detection() {
+        assert!(settings_patch_is_geometry_only(&patch(
+            json!({"overlayPosDeck":{"x":1,"y":2}})
+        )));
+        assert!(settings_patch_is_geometry_only(&patch(json!({
+            "overlaySizeDeck":{"w":1,"h":2}, "extraWinArenaBounds":{"x":0,"y":0,"w":1,"h":1}
+        }))));
+        assert!(!settings_patch_is_geometry_only(&patch(json!({
+            "overlayPosDeck":{"x":1,"y":2}, "lang":"en-US"
+        }))));
+        assert!(
+            !settings_patch_is_geometry_only(&Map::new()),
+            "空补丁不算几何"
+        );
+    }
+
+    #[test]
+    fn migration_v1_to_v3_and_future_files() {
+        // 无版本字段的老文件 = v1，两步都跑
+        let Value::Object(old) = json!({"cloudStatsEnabled": false, "uiMode": "normal"}) else {
+            unreachable!()
+        };
+        let r = migrate_stored_settings(&old);
+        assert!(r.migrated);
+        assert_eq!(r.version, CURRENT_SETTINGS_VERSION);
+        assert_eq!(r.data["cloudStatsEnabled"], json!(true));
+        assert_eq!(r.data["memoryReaderEnabled"], json!(true));
+        assert_eq!(r.data["onboardingDone"], json!(true));
+        assert_eq!(r.data["uiMode"], json!("expert"), "老用户保持完整界面");
+
+        // v3 文件：不动
+        let Value::Object(cur) = json!({"settingsVersion": 3, "uiMode": "normal"}) else {
+            unreachable!()
+        };
+        let r = migrate_stored_settings(&cur);
+        assert!(!r.migrated);
+        assert_eq!(r.data["uiMode"], json!("normal"));
+
+        // 未来版本：不降级、未知键留着
+        let Value::Object(future) = json!({"settingsVersion": 9, "futureThing": 1}) else {
+            unreachable!()
+        };
+        let r = migrate_stored_settings(&future);
+        assert!(r.future);
+        assert_eq!(r.version, 9);
+        assert_eq!(r.leftover["futureThing"], json!(1));
+
+        // 全新安装（空对象）不跑带副作用的迁移（M-25）
+        assert_eq!(read_settings_version(&Map::new()), CURRENT_SETTINGS_VERSION);
+        // 非法版本值按当前版本处理
+        let Value::Object(bad) = json!({"settingsVersion": "3"}) else {
+            unreachable!()
+        };
+        assert_eq!(read_settings_version(&bad), CURRENT_SETTINGS_VERSION);
+        let Value::Object(neg) = json!({"settingsVersion": -1}) else {
+            unreachable!()
+        };
+        assert_eq!(read_settings_version(&neg), CURRENT_SETTINGS_VERSION);
+        // minimizeToTray 缺省翻转刻意没配迁移：老文件的 false 必须原样留着
+        let Value::Object(tray) = json!({"settingsVersion": 3, "minimizeToTray": false}) else {
+            unreachable!()
+        };
+        assert_eq!(
+            migrate_stored_settings(&tray).data["minimizeToTray"],
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn collect_unknown_skips_schema_keys() {
+        let Value::Object(m) = json!({"lang":"zh-CN","settingsVersion":9,"weird":1}) else {
+            unreachable!()
+        };
+        let left = collect_unknown_settings(&m);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left["weird"], json!(1));
+    }
+
+    #[test]
+    fn normalize_lang_falls_back() {
+        assert_eq!(normalize_lang(Some(&json!("en-US"))), "en-US");
+        assert_eq!(normalize_lang(Some(&json!("../../etc"))), "zh-CN");
+        assert_eq!(normalize_lang(None), "zh-CN");
+    }
+
+    #[test]
+    fn auto_launch_write_only_on_change() {
+        let want = auto_launch_login_settings(true, None);
+        assert!(auto_launch_needs_write(None, &want));
+        assert!(!auto_launch_needs_write(
+            Some(&LoginItemSettings {
+                open_at_login: true,
+                path: None
+            }),
+            &want
+        ));
+        assert!(auto_launch_needs_write(
+            Some(&LoginItemSettings {
+                open_at_login: false,
+                path: None
+            }),
+            &want
+        ));
+        // 便携版：只在我们显式指定 path 时比路径，且忽略引号 / 大小写
+        let portable = auto_launch_login_settings(true, Some("  C:\\HM\\hearthmate.exe "));
+        assert_eq!(portable.path.as_deref(), Some("C:\\HM\\hearthmate.exe"));
+        assert!(!auto_launch_needs_write(
+            Some(&LoginItemSettings {
+                open_at_login: true,
+                path: Some("\"c:\\hm\\hearthmate.exe\"".to_string())
+            }),
+            &portable
+        ));
+        assert!(auto_launch_needs_write(
+            Some(&LoginItemSettings {
+                open_at_login: true,
+                path: Some("D:\\other.exe".to_string())
+            }),
+            &portable
+        ));
+    }
+
+    /* ───────────── SettingsStore 的文件行为 ───────────── */
+
+    fn store_in(dir: &std::path::Path) -> SettingsStore {
+        SettingsStore::load(
+            dir.join("settings.json"),
+            Box::new(FileSecretStore::new(dir)),
+            1_700_000_000_000,
+        )
+    }
+
+    #[test]
+    fn fresh_install_writes_defaults_once() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = store_in(dir.path());
+        assert!(!s.read_failed());
+        assert!(s.persist_error().is_none());
+        let text = std::fs::read_to_string(dir.path().join("settings.json")).expect("已落盘");
+        let v: Value = serde_json::from_str(&text).expect("合法 JSON");
+        assert_eq!(v["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
+        assert_eq!(v["minimizeToTray"], json!(true), "2026-09-19 缺省翻到 true");
+        assert_eq!(v["uiMode"], json!("normal"), "全新安装是普通模式");
+    }
+
+    #[test]
+    fn old_settings_file_keeps_every_known_key_and_future_unknowns() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        // 老 v1 文件（无 settingsVersion），带一个我们不认识的键
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_string_pretty(&json!({
+                "lang": "en-US",
+                "minimizeToTray": false,
+                "overlayOpacity": 0.7,
+                "hotkeyToggleOverlay": "Alt+H",
+                "legacyOnlyKey": 42
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        let s = store_in(dir.path());
+        // 用户显式写过的值原样保留
+        assert_eq!(s.text("lang"), "en-US");
+        assert!(!s.flag("minimizeToTray"), "老用户的 false 不被新缺省覆盖");
+        assert_eq!(s.get("overlayOpacity"), Some(&json!(0.7)));
+        // v1→v3 的副作用生效
+        assert!(s.flag("onboardingDone"));
+        assert_eq!(s.text("uiMode"), "expert");
+        assert!(s.flag("cloudStatsEnabled"));
+        // 新键补上默认值，一个不少
+        assert_eq!(s.raw().len(), SETTING_SCHEMA.len());
+        // 当前版本的未知键按 TS 口径丢弃（只有 future 文件才保留）
+        assert!(!s.raw().contains_key("legacyOnlyKey"));
+        assert!(s.typed().overlay_hide_when_unfocused);
+    }
+
+    #[test]
+    fn future_version_file_is_not_downgraded() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_string(&json!({"settingsVersion": 99, "brandNewKey": {"a": 1}}))
+                .expect("序列化"),
+        )
+        .expect("写夹具");
+        let mut s = store_in(dir.path());
+        assert_eq!(s.get("settingsVersion"), Some(&json!(99)));
+        s.set(&patch(json!({"overlayEnabled": false})))
+            .expect("写盘");
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(v["settingsVersion"], json!(99), "不降版本");
+        assert_eq!(v["brandNewKey"], json!({"a": 1}), "未知键写回去");
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_and_reset() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(dir.path().join("settings.json"), "{ not json").expect("写夹具");
+        let s = store_in(dir.path());
+        assert!(!s.read_failed(), "备份成功后允许继续落盘");
+        let issue = s
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("有 corrupt");
+        assert!(issue.backup.is_some());
+        let backups: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("列目录")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(s.text("uiMode"), "normal", "回落默认值");
+    }
+
+    #[test]
+    fn secrets_go_to_the_store_not_the_json() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        s.set(&patch(json!({"twitchOauth": "oauth:abcdef"})))
+            .expect("写盘");
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(v["twitchOauth"], json!("keyring:v1:twitchOauth"));
+        assert!(
+            !v.to_string().contains("oauth:abcdef"),
+            "明文不得落到 settings.json"
+        );
+        // 重新加载：从密钥后端读回明文
+        let again = store_in(dir.path());
+        assert_eq!(again.text("twitchOauth"), "oauth:abcdef");
+        // 下发给渲染层的是占位符
+        assert_eq!(again.redacted()["twitchOauth"], json!(SECRET_PLACEHOLDER));
+    }
+
+    #[test]
+    fn electron_safe_storage_ciphertext_is_flagged_not_destroyed() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": 3,
+                "obsPassword": "safeStorage:v1:QUJD"
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        let mut s = store_in(dir.path());
+        assert!(s.secret_migration_pending());
+        assert_eq!(s.text("obsPassword"), "", "解不开就按丢失处理");
+        // 用户没碰这个密钥时，磁盘上的老密文原样留着（回退 Electron 版还能用）
+        s.set(&patch(json!({"overlayEnabled": false})))
+            .expect("写盘");
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(v["obsPassword"], json!("safeStorage:v1:QUJD"));
+    }
+
+    #[test]
+    fn deferred_writes_merge_until_flush() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        let before = std::fs::read_to_string(dir.path().join("settings.json")).expect("读");
+        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 3, "y": 4}})));
+        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 9, "y": 9}})));
+        assert!(s.deferred_pending());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+            before,
+            "合并期间不落盘"
+        );
+        s.flush();
+        assert!(!s.deferred_pending());
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(v["overlayPosDeck"], json!({"x": 9.0, "y": 9.0}));
+        // 显式 set 会先把待写的合并进去：拖完面板立刻改语言，两个都要在
+        s.set_deferred(&patch(json!({"overlayPosOpp": {"x": 1, "y": 1}})));
+        s.set(&patch(json!({"lang": "en-US"}))).expect("写盘");
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(v["lang"], json!("en-US"));
+        assert_eq!(v["overlayPosOpp"], json!({"x": 1.0, "y": 1.0}));
+    }
+}

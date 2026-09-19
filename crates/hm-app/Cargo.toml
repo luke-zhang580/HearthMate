@@ -24,7 +24,10 @@ tauri-build = { workspace = true, features = [] }
 hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
 hm-memory = { path = "../hm-memory" }
-tauri = { workspace = true, features = [] }
+# tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位）。
+# protocol-asset：`app.security.assetProtocol` 打开后 tauri-build 会校验这个 feature
+#   （自定义底图经 convertFileSrc 走 asset: 协议读 `$APPDATA/HearthMate/skins/**`）。
+tauri = { workspace = true, features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-clipboard-manager.workspace = true
 tauri-plugin-dialog.workspace = true
@@ -33,6 +36,8 @@ tauri-plugin-log.workspace = true
 tauri-plugin-shell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
+regex.workspace = true
 thiserror.workspace = true
 # integrations 要监听 127.0.0.1 与连 irc.chat.twitch.tv，工作区档位里没有 net
 tokio = { workspace = true, features = ["net"] }
@@ -65,13 +70,19 @@ url = "2"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance.workspace = true
 
-# 密钥：Windows 凭据管理器。非 Windows 走 integrations::secrets 的明文文件回落
-# （目标平台只有 Windows；Linux 的 secret-service 需要 DBus，无头开发机上必然失败，
+# Win32 直调：悬浮层穿透命中测试的 GetCursorPos（overlay.rs 唯一 unsafe 处）。
+# 密钥：Windows 凭据管理器（Electron safeStorage 的对位物）。非 Windows 走 integrations::secrets 的
+# 明文文件回落（目标平台只有 Windows；Linux 的 secret-service 需要 DBus，无头开发机上必然失败，
 # 还会拖进十余个只在 Linux 有意义的依赖）。
 [target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+] }
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [dev-dependencies]
 hm-core = { path = "../hm-core", features = ["ts-export"] }
 ts-rs.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
+tempfile = "3"

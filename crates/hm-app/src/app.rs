@@ -1,0 +1,679 @@
+//! 启动顺序、状态装配、广播与退出清理（`src/main/main.ts` 的 Rust 对位）。
+//!
+//! | TS (`main.ts`) | Rust |
+//! | --- | --- |
+//! | `bootstrap()`（日志 / 单实例 / smoke 参数） | [`crate::run`] 里的前半段 + [`boot`] |
+//! | `onAppReady()`（store → 窗口 → 托盘 → 热键 → 服务） | [`boot`] |
+//! | `buildState()` | [`build_state_map`] |
+//! | `broadcast()`（80 ms 去抖） | [`broadcast`] |
+//! | `flushState()` | [`flush_now`] + [`dispatch`] |
+//! | `maybeFlashTurn()` | [`maybe_flash_turn`] |
+//! | `checkHsProcess()` | [`spawn_hs_process_check`] |
+//! | `shutdown()` | [`shutdown`] |
+//! | `process.on('uncaughtException')` 续命 | [`crate::logging::install_panic_hook`] |
+//!
+//! # 启动顺序（与 TS 逐步对应，顺序不能乱）
+//!
+//! 第一阶段（[`boot`]，在 `setup()` 里）：
+//!
+//! 1. 日志（最先，后面每一步的失败都要能落盘）
+//! 2. 设置（`SettingsStore::load`，坏档备份 / 迁移 / 密钥）
+//! 3. i18n（按 `settings.lang` 读字典）
+//! 4. 上下文装配（`AppContext` 进 `manage`）
+//! 5. 主窗接线 → 托盘 → 热键 → 自启 → 按 `startMinimized` 决定显不显示
+//!
+//! 第二阶段（[`boot_runtime`]，在 `RunEvent::Ready` 上，事件循环已经在跑）：
+//!
+//! 6. 悬浮层（按 `overlayShouldShow` 建）与独立面板
+//! 7. 常驻服务：跟窗采样 / 穿透轮询 / 剪贴板 / 进程探测 / 更新检查
+//!
+//! 为什么要分两段见 [`boot_runtime`] 的文档。`--smoke` 时第二阶段整段不跑。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Emitter as _, Manager as _};
+
+use crate::context::{AppContext, AppPaths, Ctx, I18n};
+use crate::settings::SettingsStore;
+use crate::state::Emit;
+
+/// 80 ms 去抖：有一拍在排队时后续 `broadcast()` 直接返回（TS `broadcastTimer` 的语义）。
+static BROADCAST_PENDING: AtomicBool = AtomicBool::new(false);
+/// 400 ms 几何合并写：同上（TS `SettingsStore.deferredTimer`）。
+static SETTINGS_FLUSH_PENDING: AtomicBool = AtomicBool::new(false);
+
+/* ─────────────────────────────── 装配 ─────────────────────────────── */
+
+/// 解析路径。`locales` 优先取 Tauri 的 resource 目录，开发时回落仓库根。
+fn resolve_paths(app: &AppHandle) -> AppPaths {
+    let user_data = crate::paths::user_data_dir().unwrap_or_else(|| {
+        // 取不到平台基目录：退到临时目录，至少让应用起得来（状态页会显示存档问题）
+        tracing::error!("[boot] 取不到用户数据目录，本次会话用临时目录");
+        std::env::temp_dir().join(crate::paths::PRODUCT_NAME)
+    });
+    let locales = app
+        .path()
+        .resolve("locales", tauri::path::BaseDirectory::Resource)
+        .ok()
+        .filter(|p| p.is_dir())
+        .or_else(|| {
+            // 开发档：仓库根的 locales/
+            let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../locales")
+                .canonicalize()
+                .ok();
+            dev.filter(|p| p.is_dir())
+        })
+        .unwrap_or_else(|| user_data.join("locales"));
+    AppPaths::from_user_data(user_data, locales)
+}
+
+/// 系统 locale（TS 的 `app.getLocale()`）。读环境变量，读不到按 `en-US`。
+fn os_locale() -> String {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(v) = std::env::var(key) {
+            if !v.is_empty() {
+                return v;
+            }
+        }
+    }
+    "en-US".to_string()
+}
+
+/// 启动主链路（TS `onAppReady`）。任何一步失败都降级，不 panic。
+pub fn boot(app: &AppHandle, smoke: bool) {
+    let paths = resolve_paths(app);
+    // 1. 日志（最先）
+    let logger = crate::logging::init_tracing(Some(paths.logs.clone()));
+    crate::logging::install_panic_hook(logger.clone());
+    tracing::info!(
+        "[boot] HearthMate {} 启动（userData={}）",
+        env!("CARGO_PKG_VERSION"),
+        paths.user_data.display()
+    );
+
+    // 2. 设置
+    let secrets = crate::settings::default_secret_store(&paths.user_data);
+    let mut settings = SettingsStore::load(
+        paths.settings_file.clone(),
+        secrets,
+        crate::logging::now_ms(),
+    );
+    // 全新安装时 lang 按系统 locale 落一次（TS `defaultSettings(osLocale)`）
+    if settings.text("lang").is_empty() {
+        let mut patch = Map::new();
+        patch.insert(
+            "lang".to_string(),
+            Value::from(crate::settings::default_lang_for_locale(&os_locale())),
+        );
+        let _ = settings.set(&patch);
+    }
+    let lang = settings.text("lang").to_string();
+
+    // 3. i18n
+    let mut i18n = I18n::default();
+    i18n.load(&paths.locales, &lang);
+
+    // 4. 上下文
+    let update_repo = crate::update::resolve_update_repo(
+        |k| std::env::var(k).ok(),
+        || {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../package.json"),
+            )
+            .ok()
+        },
+    );
+    app.manage(AppContext::new(
+        paths,
+        settings,
+        i18n,
+        smoke,
+        logger,
+        update_repo,
+    ));
+    app.manage(crate::ipc::cards::CardArtLimiter::default());
+
+    // 5. 窗口 / 托盘 / 热键 / 自启
+    tracing::debug!("[boot] 主窗接线");
+    crate::windows::attach_main_window(app);
+    tracing::debug!("[boot] 托盘");
+    if let Err(e) = crate::tray::sync_tray(app) {
+        // 没有状态栏宿主：降级为「没有托盘」，关窗照常退出（M-02）
+        tracing::warn!("[boot] 托盘不可用：{e}");
+    }
+    tracing::debug!("[boot] 热键");
+    if let Err(e) = crate::hotkeys::register_overlay_hotkeys(app) {
+        tracing::warn!("[boot] 热键注册：{e}");
+    }
+    tracing::debug!("[boot] 自启");
+    if let Err(e) = apply_auto_launch(app) {
+        tracing::warn!("[boot] 自启：{e}");
+    }
+    apply_start_visibility(app);
+    tracing::info!("[boot] 第一阶段就绪（窗口 / 托盘 / 热键 / 自启）");
+}
+
+/// 第二阶段（`RunEvent::Ready`，即事件循环已经跑起来之后）：悬浮层、独立面板、常驻服务。
+///
+/// **为什么不放在 `setup()` 里**（两条，都吃过亏）：
+///
+/// 1. `setup()` 在事件循环启动**之前**跑。此时建窗只是把请求排进队列，而队列里的
+///    窗口操作（`set_ignore_cursor_events` 之类）会在循环启动的第一刻被处理——那时
+///    窗口还没 realize，Linux/GTK 上直接 abort（见 [`crate::overlay::apply_overlay_ignore`]）。
+/// 2. 建一个 webview 在无显卡的 Linux 宿主上要几秒；五个窗口串在 `setup()` 里，
+///    主窗要等二十多秒才出现。挪到 Ready 之后，主窗先亮，悬浮层随后补上。
+///
+/// `--smoke` 时整个第二阶段都不跑（[`crate::smoke::runtime_should_start`]）。
+pub fn boot_runtime(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        tracing::error!("[boot] 上下文未装配，第二阶段跳过");
+        return;
+    };
+    let smoke = ctx.smoke();
+    if !crate::smoke::runtime_should_start(smoke) {
+        tracing::info!("[boot] --smoke：不起常驻服务");
+        return;
+    }
+
+    // 6. 悬浮层与独立面板
+    tracing::debug!("[boot] 悬浮层");
+    crate::overlay::update_overlay_visibility(app);
+    tracing::debug!("[boot] 独立面板");
+    if let Err(e) = crate::windows::sync_extra_windows(app) {
+        tracing::warn!("[boot] 独立面板：{e}");
+    }
+
+    // 7. 常驻服务
+    tracing::debug!("[boot] 常驻服务");
+    ctx.with(|c| crate::log_config::ensure_hs_log_config(c, smoke));
+    crate::memory::spawn_window_tracker(app);
+    crate::overlay::spawn_click_through_loop(app);
+    crate::clipboard::sync_clipboard_watch(app);
+    spawn_hs_process_check(app);
+    crate::update::schedule_update_check(app);
+    tracing::info!("[boot] 就绪");
+    broadcast(app);
+}
+
+/// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
+fn apply_start_visibility(app: &AppHandle) {
+    let Some(win) = crate::windows::main_window(app) else {
+        return;
+    };
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let hide = ctx.with(|c| {
+        // 没有托盘就必须照常显示，否则应用等于没启动
+        c.settings.flag("startMinimized") && c.settings.flag("minimizeToTray") && c.tray_present
+    });
+    if hide || ctx.smoke() {
+        let _ = win.hide();
+    } else {
+        let _ = win.show();
+    }
+}
+
+/// 开机自启（M8）：只在值真的变化时写登录项。
+///
+/// # Errors
+///
+/// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
+pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return Err("上下文未装配".to_string());
+    };
+    let want = ctx.with(|c| c.settings.flag("autoLaunch"));
+    let manager = app.autolaunch();
+    // 读不到就当需要写（Linux 上可能不可用）
+    let current = manager.is_enabled().ok();
+    let result = if current == Some(want) {
+        Ok(())
+    } else if want {
+        manager.enable().map_err(|e| e.to_string())
+    } else {
+        manager.disable().map_err(|e| e.to_string())
+    };
+    let message = result.as_ref().err().cloned();
+    let changed = ctx.with(|c| {
+        if c.auto_launch_error == message {
+            return false;
+        }
+        c.auto_launch_error.clone_from(&message);
+        true
+    });
+    if changed {
+        broadcast(app);
+    }
+    result
+}
+
+/* ─────────────────────────────── 状态 ─────────────────────────────── */
+
+/// 装配一帧 `AppState`（TS `buildState`）。
+///
+/// 本波次：`settings` 与 `hs` 两块是真的；对局态来自 [`crate::context::TrackerLike`]
+/// 的占位实现（W2 换 hm-core）。分片键（`settings` / `metaStats` / … ）照常在，
+/// 由 [`crate::state::split_state_shards`] 拆走。
+#[must_use]
+pub fn build_state_map(c: &mut Ctx, seq: i64) -> Map<String, Value> {
+    // W2: 换 hm_core::tracker::Tracker 装配出的真实状态
+    let mut state = match serde_json::to_value(c.tracker.state_snapshot()) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    state.insert("seq".to_string(), Value::from(seq));
+    state.insert("lang".to_string(), Value::from(c.i18n.lang()));
+    // i18n 字典另走 `i18n` 事件（M-04），热帧里不带
+    state.remove("i18n");
+    // 下发的设置永远是脱敏副本
+    state.insert("settings".to_string(), c.settings.redacted());
+    state.insert("hs".to_string(), build_hs_vm(c));
+    state
+}
+
+/// `AppState.hs`（状态页的数据源）。
+fn build_hs_vm(c: &Ctx) -> Value {
+    let mut hs = Map::new();
+    let put = |m: &mut Map<String, Value>, k: &str, v: Option<Value>| {
+        if let Some(v) = v {
+            m.insert(k.to_string(), v);
+        }
+    };
+    hs.insert(
+        "appVersion".to_string(),
+        Value::from(env!("CARGO_PKG_VERSION")),
+    );
+    hs.insert(
+        "processRunning".to_string(),
+        Value::from(c.hs_process_running),
+    );
+    hs.insert(
+        "updateSourceConfigured".to_string(),
+        Value::from(false), // 由调用方（build_state_map 的上层）不需要；见下方 patch
+    );
+    put(
+        &mut hs,
+        "hsPath",
+        Some(c.hs_install_dir.clone())
+            .filter(|s| !s.is_empty())
+            .map(Value::from),
+    );
+    put(
+        &mut hs,
+        "logsDir",
+        c.watcher_logs_dir.clone().map(Value::from),
+    );
+    put(&mut hs, "scene", c.tracker.scene().map(Value::from));
+    put(
+        &mut hs,
+        "processDetectionError",
+        c.hs_process_detection_error.then(|| Value::from(true)),
+    );
+    put(
+        &mut hs,
+        "logConfigChanged",
+        c.log_config_changed.then(|| Value::from(true)),
+    );
+    put(
+        &mut hs,
+        "logConfigError",
+        c.log_config_error.clone().map(Value::from),
+    );
+    put(
+        &mut hs,
+        "logIngestError",
+        c.log_ingest_error.clone().map(Value::from),
+    );
+    put(
+        &mut hs,
+        "updateAvailable",
+        c.update_available.clone().map(Value::from),
+    );
+    put(
+        &mut hs,
+        "updateCheckError",
+        c.update_check_error.clone().map(Value::from),
+    );
+    put(
+        &mut hs,
+        "hotkeyRegisterError",
+        c.hotkey_register_error.clone().map(Value::from),
+    );
+    put(
+        &mut hs,
+        "autoLaunchError",
+        c.auto_launch_error.clone().map(Value::from),
+    );
+    put(
+        &mut hs,
+        "hsWindow",
+        c.hs_window_vm
+            .as_ref()
+            .and_then(|w| serde_json::to_value(w).ok()),
+    );
+    // 存档问题（本波次只有 settings 一项；W2 补 matches / arena / decklib / quality）
+    let issues: Vec<Value> = c
+        .settings
+        .issues()
+        .into_iter()
+        .map(|i| {
+            let mut m = Map::new();
+            m.insert("store".to_string(), Value::from("settings"));
+            m.insert("kind".to_string(), Value::from(i.kind));
+            m.insert("ts".to_string(), Value::from(i.ts));
+            if let Some(d) = i.detail {
+                m.insert("detail".to_string(), Value::from(d));
+            }
+            if let Some(b) = i.backup {
+                m.insert("backup".to_string(), Value::from(b));
+            }
+            Value::Object(m)
+        })
+        .collect();
+    if !issues.is_empty() {
+        hs.insert("storeIssues".to_string(), Value::Array(issues));
+    }
+    Value::Object(hs)
+}
+
+/* ─────────────────────────────── 广播 ─────────────────────────────── */
+
+/// 把算好的消息按顺序发出去（i18n → state-shard → state）。
+pub fn dispatch(app: &AppHandle, emits: &[Emit]) {
+    for e in emits {
+        let Some(win) = app.get_webview_window(&e.label) else {
+            continue;
+        };
+        if let Err(err) = win.emit(e.channel, &e.payload) {
+            tracing::warn!("[broadcast] 发送 {} 到 {} 失败：{err}", e.channel, e.label);
+        }
+    }
+}
+
+/// 立刻推一帧（TS `flushState`）。主播模式开关等隐私边界走这条，不排去抖。
+pub fn flush_now(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let labels = crate::windows::live_labels(app);
+    let seq = ctx.next_seq();
+    let emits = ctx.with(|c| {
+        let state = build_state_map(c, seq);
+        let i18n = c.i18n.all();
+        c.broadcaster.flush(&labels, &state, &i18n, &[])
+    });
+    dispatch(app, &emits);
+    maybe_flash_turn(app);
+}
+
+/// 80 ms 去抖广播（TS `broadcast`）。
+pub fn broadcast(app: &AppHandle) {
+    if BROADCAST_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            crate::policy::BROADCAST_DEBOUNCE_MS,
+        ))
+        .await;
+        BROADCAST_PENDING.store(false, Ordering::Release);
+        flush_now(&handle);
+        crate::overlay::update_overlay_visibility(&handle);
+    });
+}
+
+/// 排一次 400 ms 的几何合并写（TS `SettingsStore.setDeferred` 里的定时器）。
+pub fn schedule_settings_flush(app: &AppHandle) {
+    if SETTINGS_FLUSH_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            crate::settings::SETTINGS_WRITE_DEBOUNCE_MS,
+        ))
+        .await;
+        SETTINGS_FLUSH_PENDING.store(false, Ordering::Release);
+        if let Some(ctx) = handle.try_state::<AppContext>() {
+            ctx.with(|c| c.settings.flush());
+        }
+    });
+}
+
+/// `inGame` 且 `myTurn` 从 false→true 时提醒（TS `maybeFlashTurn`）。
+///
+/// **已知差异（待真机复验）**：Electron 有 `flashFrame`，Tauri v2 没有等价 API。
+/// 现在只更新 `last_my_turn` 记账并留下接线点；真机上要么走
+/// `FlashWindowEx`（Win32，本 crate 已允许 unsafe），要么改用托盘气泡。
+pub fn maybe_flash_turn(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.with(|c| {
+        // W2: 真实的 game.myTurn 来自 hm_core::tracker
+        let my_turn = false;
+        let _should = crate::policy::should_flash_turn(
+            c.settings.flag("notifyTurnFlash"),
+            my_turn,
+            c.last_my_turn,
+        );
+        c.last_my_turn = my_turn;
+    });
+}
+
+/// 炉石进程探测循环（TS `checkHsProcess`）。
+///
+/// Windows 上 8 s 一次；其它平台不跟进程走（[`crate::hs_path::hs_process_allows_action`]），
+/// 循环仍在但恒判「在跑」，免得 Linux 开发宿主上悬浮层被 `hideWhenHsExited` 吞掉。
+pub fn spawn_hs_process_check(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
+            crate::hs_path::HS_PROCESS_CHECK_MS,
+        ));
+        loop {
+            ticker.tick().await;
+            let Some(ctx) = handle.try_state::<AppContext>() else {
+                continue;
+            };
+            if ctx.with(|c| c.is_quitting) {
+                return;
+            }
+            let running = if cfg!(windows) {
+                ctx.with(|c| c.hs_window.as_ref().is_some_and(|w| w.present))
+            } else {
+                // 非 Windows：不跟进程走
+                true
+            };
+            let should_broadcast = ctx.with(|c| {
+                let changed = crate::hs_path::hs_process_state_should_broadcast(
+                    running,
+                    c.hs_process_running,
+                    c.hs_process_detection_error,
+                );
+                c.hs_process_running = running;
+                c.hs_process_detection_error = false;
+                changed
+            });
+            // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
+            refresh_hs_install_dir(&handle);
+            if should_broadcast {
+                crate::clipboard::sync_clipboard_watch(&handle);
+                broadcast(&handle);
+            }
+        }
+    });
+}
+
+/// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
+fn refresh_hs_install_dir(app: &AppHandle) {
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Mutex<crate::hs_path::HsDirCache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(crate::hs_path::HsDirCache::default()));
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let custom = ctx.with(|c| c.settings.text("hsPath").to_string());
+    let now = crate::logging::now_ms();
+    let Ok(mut cache) = cache.lock() else { return };
+    if cache.fresh(&custom, now) {
+        return;
+    }
+    let candidates = crate::hs_path::hs_install_candidates(Some(&custom));
+    let dir = crate::hs_path::pick_hs_install_dir(
+        &candidates,
+        &|p: &str| std::path::Path::new(p).exists(),
+        &|| crate::hs_path::detect_hs_install_dirs(std::env::var("PROGRAMDATA").ok().as_deref()),
+    );
+    cache.record(&custom, dir.clone(), now);
+    ctx.with(|c| c.hs_install_dir = dir);
+}
+
+/* ─────────────────────────────── 退出 ─────────────────────────────── */
+
+/// 退出清理（TS `shutdown`）。只跑一次；每一步都兜底，不让一个失败挡住后面的。
+pub fn shutdown(app: &AppHandle) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    tracing::info!("[shutdown] 开始清理");
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        ctx.with(|c| {
+            c.is_quitting = true;
+            // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）
+            c.settings.flush();
+        });
+        if let Some(h) = ctx.logger() {
+            if let Ok(mut lg) = h.lock() {
+                lg.close();
+            }
+        }
+    }
+    // 面板几何先收齐再一次原子写（M-16）
+    crate::windows::destroy_extra_windows(app);
+    use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
+    let _ = app.global_shortcut().unregister_all();
+    crate::tray::destroy_tray(app);
+    tracing::info!("[shutdown] 清理完成");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_hs_vm, build_state_map, os_locale};
+    use crate::context::{Ctx, I18n, StubDeckLib, StubMatchStore, StubTracker};
+    use crate::settings::{FileSecretStore, SettingsStore};
+    use crate::state::Broadcaster;
+
+    fn ctx(dir: &std::path::Path) -> Ctx {
+        Ctx {
+            settings: SettingsStore::load(
+                dir.join("settings.json"),
+                Box::new(FileSecretStore::new(dir)),
+                0,
+            ),
+            i18n: I18n::default(),
+            tracker: Box::new(StubTracker),
+            deck_lib: Box::new(StubDeckLib),
+            matches: Box::new(StubMatchStore),
+            hs_process_running: false,
+            hs_process_detection_error: false,
+            log_config_changed: false,
+            log_config_error: None,
+            log_ingest_error: None,
+            watcher_logs_dir: None,
+            hs_install_dir: String::new(),
+            hs_window: None,
+            hs_window_vm: None,
+            hs_window_key: String::new(),
+            is_quitting: false,
+            tray_present: false,
+            last_my_turn: false,
+            update_available: None,
+            update_check_error: None,
+            update_check_scheduled: false,
+            hotkey_register_error: None,
+            auto_launch_error: None,
+            last_clipboard_text: String::new(),
+            clipboard_poll_interval: 0,
+            overlay_ignoring: true,
+            overlay_ignoring_applied: None,
+            overlay_rects: Vec::new(),
+            broadcaster: Broadcaster::new(),
+        }
+    }
+
+    #[test]
+    fn state_carries_seq_lang_settings_and_hs() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let s = build_state_map(&mut c, 7);
+        assert_eq!(s["seq"], serde_json::json!(7));
+        assert_eq!(s["lang"], serde_json::json!(""));
+        assert!(s.contains_key("settings"));
+        assert!(s.contains_key("hs"));
+        assert!(!s.contains_key("i18n"), "字典另走 i18n 事件（M-04）");
+    }
+
+    /// 下发的设置必须是脱敏副本：密钥绝不能进 `state`（主播模式会把它照到直播画面上）。
+    #[test]
+    fn broadcast_settings_are_redacted() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let mut patch = serde_json::Map::new();
+        patch.insert("twitchOauth".to_string(), serde_json::json!("oauth:secret"));
+        c.settings.set(&patch).expect("写盘");
+        let s = build_state_map(&mut c, 1);
+        let text = serde_json::to_string(&s["settings"]).expect("序列化");
+        assert!(!text.contains("oauth:secret"));
+        assert!(text.contains(crate::settings::SECRET_PLACEHOLDER));
+    }
+
+    #[test]
+    fn hs_vm_omits_absent_fields() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let hs = build_hs_vm(&c);
+        assert_eq!(hs["processRunning"], serde_json::json!(false));
+        assert!(hs.get("hsPath").is_none(), "没探测到就不下发这个键");
+        assert!(hs.get("logConfigError").is_none());
+        assert!(hs.get("updateAvailable").is_none());
+    }
+
+    #[test]
+    fn hs_vm_surfaces_errors_when_present() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        c.hs_install_dir = r"C:\HS".to_string();
+        c.log_config_error = Some("denied".to_string());
+        c.hotkey_register_error = Some("Alt+H".to_string());
+        c.update_available = Some("v1.0.0".to_string());
+        let hs = build_hs_vm(&c);
+        assert_eq!(hs["hsPath"], serde_json::json!(r"C:\HS"));
+        assert_eq!(hs["logConfigError"], serde_json::json!("denied"));
+        assert_eq!(hs["hotkeyRegisterError"], serde_json::json!("Alt+H"));
+        assert_eq!(hs["updateAvailable"], serde_json::json!("v1.0.0"));
+    }
+
+    #[test]
+    fn corrupt_settings_surface_as_store_issue() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(dir.path().join("settings.json"), "{ broken").expect("写夹具");
+        let c = ctx(dir.path());
+        let hs = build_hs_vm(&c);
+        let issues = hs["storeIssues"].as_array().expect("有存档问题");
+        assert_eq!(issues[0]["store"], serde_json::json!("settings"));
+        assert_eq!(issues[0]["kind"], serde_json::json!("corrupt"));
+    }
+
+    #[test]
+    fn os_locale_is_never_empty() {
+        assert!(!os_locale().is_empty());
+    }
+}

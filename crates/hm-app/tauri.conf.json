@@ -18,17 +18,22 @@
         "label": "main",
         "title": "HearthMate",
         "url": "renderer/index.html",
-        "width": 1180,
-        "height": 760,
+        "width": 1000,
+        "height": 700,
         "minWidth": 820,
         "minHeight": 600,
         "resizable": true,
         "center": true,
-        "visible": true
+        "visible": false,
+        "backgroundColor": "#151517"
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/HearthMate/skins/**"]
+      }
     }
   },
   "bundle": {

@@ -1,0 +1,658 @@
+//! 主窗 / 全屏悬浮层 / 独立面板的创建与几何（`mainWindows.ts` + `windowBounds.ts`）。
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `mainWindows.createMainWindow` | 主窗由 `tauri.conf.json` 的 `app.windows[0]` 声明，本模块只接线（[`attach_main_window`]） |
+//! | `mainWindows.createOverlayWindow` | [`create_overlay_window`] |
+//! | `mainWindows.createExtraPanelWindow` | [`create_extra_panel_window`] |
+//! | `mainWindows.syncExtraWindows` / `destroyExtraWindows` | [`sync_extra_windows`] / [`destroy_extra_windows`] |
+//! | `mainWindows.refitExtraWindowsToDisplays` | [`refit_extra_windows_to_displays`] |
+//! | `mainShell.showMainWindow` | [`show_main_window`] |
+//! | `mainWindows.liveAppWindows` | [`live_labels`] |
+//! | `windowBounds.fitBoundsToWorkArea` / `resolveExtraPanelBounds` / … | 本模块同名 snake_case 纯函数 |
+//! | `hardenWindow`（拒新窗 / 拒导航 / 拒 webview） | **不需要**：Tauri 的 webview 没有 `window.open` 到新 `BrowserWindow` 的路径，导航由 CSP + `app.security` 管 |
+//!
+//! # 与 Electron 的两处差异（待真机复验）
+//!
+//! 1. **工作区**：Electron 的 `screen.getPrimaryDisplay().workArea` 会扣掉任务栏；
+//!    Tauri 的 [`tauri::window::Monitor::work_area`] 同样给工作区，但在 Linux/X11 上
+//!    某些 WM 会返回整屏。悬浮层跟窗成功时用的是炉石客户区，回落路径才吃这个值。
+//! 2. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量（见
+//!    [`crate::policy::OVERLAY_ALWAYS_ON_TOP`]）。独占全屏下两者都画不上去（O4）。
+
+use hm_core::types::DipRect;
+use serde_json::{json, Value};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, WebviewWindow};
+
+use crate::context::AppContext;
+use crate::policy::{ExtraPanel, EXTRA_PANELS};
+
+/// 主窗 label（与 `tauri.conf.json` 一致）。
+pub const MAIN_LABEL: &str = "main";
+/// 全屏悬浮层 label（与 `capabilities/overlay.json` 一致）。
+pub const OVERLAY_LABEL: &str = "overlay";
+
+/// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
+///
+/// W1-frontend 定的产物布局是 `dist/tauri/renderer/{index,overlay}.html`
+/// （主窗的 `app.windows[0].url` 同样是 `renderer/index.html`）。
+/// 这两个窗口是运行期建的，路径只能写在这里——改前端布局要跟着改这一行。
+pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
+
+/// 独立面板最小尺寸（TS `EXTRA_WIN_MIN_*`）。
+pub const EXTRA_WIN_MIN_WIDTH: f64 = 240.0;
+pub const EXTRA_WIN_MIN_HEIGHT: f64 = 300.0;
+/// 设置里未存宽高时的缺省尺寸。
+const EXTRA_PANEL_DEFAULT_WIDTH: f64 = 300.0;
+const EXTRA_PANEL_DEFAULT_HEIGHT: f64 = 600.0;
+/// 面板 move / resize 后的落盘防抖（TS `EXTRA_PANEL_BOUNDS_SAVE_MS`）。
+pub const EXTRA_PANEL_BOUNDS_SAVE_MS: u64 = 500;
+
+/* ─────────────────────────── 几何纯函数 ─────────────────────────── */
+
+/// 把请求宽高夹进工作区，并保证窗口左上角仍落在工作区内（TS `fitBoundsToWorkArea`）。
+#[must_use]
+pub fn fit_bounds_to_work_area(
+    x: f64,
+    y: f64,
+    requested_width: f64,
+    requested_height: f64,
+    wa: &DipRect,
+    min_width: f64,
+    min_height: f64,
+) -> DipRect {
+    let width = requested_width.max(min_width).min(wa.width.max(0.0));
+    let height = requested_height.max(min_height).min(wa.height.max(0.0));
+    DipRect {
+        x: x.min(wa.x + wa.width - width).max(wa.x),
+        y: y.min(wa.y + wa.height - height).max(wa.y),
+        width,
+        height,
+    }
+}
+
+/// 设置里存的面板 bounds（`{x,y,w,h}`）。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SavedBounds {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl SavedBounds {
+    /// 从设置值读；缺字段按哨兵 `-1` 处理。
+    #[must_use]
+    pub fn from_value(v: Option<&Value>) -> Self {
+        let n = |k: &str, d: f64| {
+            v.and_then(|o| o.get(k))
+                .and_then(Value::as_f64)
+                .unwrap_or(d)
+        };
+        SavedBounds {
+            x: n("x", -1.0),
+            y: n("y", -1.0),
+            w: n("w", -1.0),
+            h: n("h", -1.0),
+        }
+    }
+
+    /// 写回设置的形状（TS `extraPanelBoundsPatch`）。
+    #[must_use]
+    pub fn to_value(self) -> Value {
+        json!({ "x": self.x, "y": self.y, "w": self.w, "h": self.h })
+    }
+
+    /// `x=y=-1` 的「还没摆过」哨兵（TS `extraPanelSavedIsSentinel`）。
+    #[must_use]
+    pub fn is_sentinel(self) -> bool {
+        self.x == -1.0 && self.y == -1.0
+    }
+}
+
+/// TS `extraPanelRequestedSize`。
+#[must_use]
+pub fn extra_panel_requested_size(saved: SavedBounds) -> (f64, f64) {
+    (
+        if saved.w > 0.0 {
+            saved.w
+        } else {
+            EXTRA_PANEL_DEFAULT_WIDTH
+        }
+        .max(EXTRA_WIN_MIN_WIDTH),
+        if saved.h > 0.0 {
+            saved.h
+        } else {
+            EXTRA_PANEL_DEFAULT_HEIGHT
+        }
+        .max(EXTRA_WIN_MIN_HEIGHT),
+    )
+}
+
+/// 独立面板 bounds（TS `resolveExtraPanelBounds`）：
+/// 哨兵时在给定工作区居中并加横向偏移；否则夹进该工作区。
+#[must_use]
+pub fn resolve_extra_panel_bounds(
+    saved: SavedBounds,
+    offset_x: f64,
+    work_area: &DipRect,
+) -> DipRect {
+    let (rw, rh) = extra_panel_requested_size(saved);
+    if !saved.is_sentinel() {
+        return fit_bounds_to_work_area(
+            saved.x,
+            saved.y,
+            rw,
+            rh,
+            work_area,
+            EXTRA_WIN_MIN_WIDTH,
+            EXTRA_WIN_MIN_HEIGHT,
+        );
+    }
+    let fitted = fit_bounds_to_work_area(
+        work_area.x,
+        work_area.y,
+        rw,
+        rh,
+        work_area,
+        EXTRA_WIN_MIN_WIDTH,
+        EXTRA_WIN_MIN_HEIGHT,
+    );
+    let x = work_area.x + ((work_area.width - fitted.width) / 2.0).floor() + offset_x;
+    let y = work_area.y + ((work_area.height - fitted.height) / 2.0).floor();
+    fit_bounds_to_work_area(
+        x,
+        y,
+        fitted.width,
+        fitted.height,
+        work_area,
+        EXTRA_WIN_MIN_WIDTH,
+        EXTRA_WIN_MIN_HEIGHT,
+    )
+}
+
+/* ─────────────────────────── 窗口操作 ─────────────────────────── */
+
+/// 主显示器工作区（DIP）。取不到时给一个保守的 1280×720 —— 宁可窗口小一点，
+/// 也不要因为读不到显示器信息把悬浮层建成 0×0。
+#[must_use]
+pub fn primary_work_area(app: &AppHandle) -> DipRect {
+    let fallback = DipRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 720.0,
+    };
+    let Some(win) = app.get_webview_window(MAIN_LABEL) else {
+        return fallback;
+    };
+    match win.primary_monitor() {
+        Ok(Some(m)) => {
+            let scale = m.scale_factor();
+            let wa = m.work_area();
+            DipRect {
+                x: f64::from(wa.position.x) / scale,
+                y: f64::from(wa.position.y) / scale,
+                width: f64::from(wa.size.width) / scale,
+                height: f64::from(wa.size.height) / scale,
+            }
+        }
+        _ => fallback,
+    }
+}
+
+/// 当前存活的窗口 label（广播收件人）。
+#[must_use]
+pub fn live_labels(app: &AppHandle) -> Vec<String> {
+    app.webview_windows().keys().cloned().collect()
+}
+
+/// 主窗（TS `mainWin`）。
+#[must_use]
+pub fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window(MAIN_LABEL)
+}
+
+/// 全屏悬浮层。
+#[must_use]
+pub fn overlay_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window(OVERLAY_LABEL)
+}
+
+/// 把主窗拉到前台（TS `showMainWindow`）。
+pub fn show_main_window(app: &AppHandle) {
+    let Some(w) = main_window(app) else { return };
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
+/// 主窗接线（TS `createMainWindow` 里挂的那些事件）。
+///
+/// 窗口本体由 `tauri.conf.json` 声明（`app.windows[]` 归 W1-frontend，`url` 不动），
+/// 这里只补：关窗改隐藏、显隐时同步剪贴板轮询、聚焦时停闪。
+pub fn attach_main_window(app: &AppHandle) {
+    let Some(win) = main_window(app) else {
+        tracing::error!("[windows] 主窗不存在，tauri.conf.json 的 app.windows 被改坏了？");
+        return;
+    };
+    let handle = app.clone();
+    win.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            let Some(ctx) = handle.try_state::<AppContext>() else {
+                return;
+            };
+            let hide = ctx.with(|c| {
+                crate::policy::main_window_close_should_hide(
+                    c.is_quitting,
+                    c.settings.flag("minimizeToTray"),
+                    c.tray_present,
+                )
+            });
+            if hide {
+                api.prevent_close();
+                if let Some(w) = main_window(&handle) {
+                    let _ = w.hide();
+                }
+                crate::clipboard::sync_clipboard_watch(&handle);
+            }
+        }
+        tauri::WindowEvent::Focused(true) => {
+            // Electron 版这里 flashFrame(false) 停掉任务栏闪烁；Tauri 没有等价 API，
+            // 闪烁本身也没有（见 crate::app::maybe_flash_turn 的说明）
+        }
+        _ => {}
+    });
+}
+
+/// 建全屏透明置顶不可聚焦窗（TS `createOverlayWindow`）。
+///
+/// `transparent + decorations(false) + always_on_top + skip_taskbar + focusable(false)`（规格 §2.4）。
+/// 建窗即贴炉石客户区（跟窗已就绪时），读不到窗口才回落主显示器工作区。
+///
+/// # Errors
+///
+/// 窗口创建失败（WebView2 缺失 / 显示器刚被拔掉）时返回错误串，调用方降级不 panic。
+pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
+    if overlay_window(app).is_some() {
+        return Ok(());
+    }
+    let target = crate::overlay::overlay_bounds_target(app);
+    let win =
+        tauri::WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App(OVERLAY_PAGE.into()))
+            .title("HearthMate Overlay")
+            .transparent(true)
+            .decorations(false)
+            .resizable(false)
+            .skip_taskbar(true)
+            .focused(false)
+            .shadow(false)
+            .visible(false)
+            .inner_size(target.width, target.height)
+            .position(target.x, target.y)
+            .build()
+            .map_err(|e| e.to_string())?;
+    let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
+    // 建窗即「期望忽略鼠标」，但**不在这里下发**：窗口还没 show 过，GTK 上还没 realize，
+    // 此时调 set_ignore_cursor_events 会让 tao 在 extern "C" 回调里 panic 并 abort
+    // （见 overlay::apply_overlay_ignore 的注释）。真正的下发在 show 之后。
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        ctx.with(|c| {
+            c.overlay_ignoring = true;
+            c.overlay_ignoring_applied = None;
+        });
+    }
+    attach_lost_window_watcher(app, &win, None);
+    Ok(())
+}
+
+/// 建一个独立面板窗（TS `createExtraPanelWindow`）。
+///
+/// # Errors
+///
+/// 同 [`create_overlay_window`]。
+pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(), String> {
+    if app.get_webview_window(panel.label()).is_some() {
+        return Ok(());
+    }
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return Err("上下文未装配".to_string());
+    };
+    let (saved, title) = ctx.with(|c| {
+        (
+            SavedBounds::from_value(c.settings.get(panel.bounds_setting_key())),
+            c.i18n
+                .t(panel.title_key(), panel.title_fallback())
+                .to_string(),
+        )
+    });
+    let wa = primary_work_area(app);
+    let b = resolve_extra_panel_bounds(saved, panel.offset_x(), &wa);
+    let win = tauri::WebviewWindowBuilder::new(
+        app,
+        panel.label(),
+        WebviewUrl::App(format!("{OVERLAY_PAGE}?{}", panel.search()).into()),
+    )
+    .title(title)
+    .decorations(false)
+    .resizable(true)
+    .skip_taskbar(false)
+    .visible(false)
+    .inner_size(b.width, b.height)
+    .position(b.x, b.y)
+    .min_inner_size(EXTRA_WIN_MIN_WIDTH, EXTRA_WIN_MIN_HEIGHT)
+    .build()
+    .map_err(|e| e.to_string())?;
+    let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
+    attach_lost_window_watcher(app, &win, Some(panel));
+    Ok(())
+}
+
+/// 面板 move / resize 的落盘 + 窗口丢失后的再建（TS `attachLostWindowWatchers` + `scheduleSaveBounds`）。
+fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Option<ExtraPanel>) {
+    let handle = app.clone();
+    let label = win.label().to_string();
+    win.on_window_event(move |event| match event {
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+            if let Some(p) = panel {
+                schedule_save_bounds(&handle, p);
+            }
+        }
+        tauri::WindowEvent::Destroyed => {
+            if let Some(ctx) = handle.try_state::<AppContext>() {
+                // 广播记账跟着窗口一起走，免得一个已销毁 label 永远「欠分片」
+                ctx.with(|c| c.broadcaster.forget(&label));
+            }
+            // 再建由 overlay::update_overlay_visibility 的下一拍负责（它本来就每帧检查
+            // 「该显示却没有窗口」），闸门与预算在 policy::LostWindowRebuildGate
+        }
+        _ => {}
+    });
+}
+
+/// 面板几何落盘：500 ms 防抖后写设置（走合并写，不在拖动路径上同步写盘）。
+fn schedule_save_bounds(app: &AppHandle, panel: ExtraPanel) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(EXTRA_PANEL_BOUNDS_SAVE_MS)).await;
+        let Some(win) = handle.get_webview_window(panel.label()) else {
+            return;
+        };
+        let Some(b) = current_bounds(&win) else {
+            return;
+        };
+        let Some(ctx) = handle.try_state::<AppContext>() else {
+            return;
+        };
+        let mut patch = serde_json::Map::new();
+        patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
+        ctx.with(|c| c.settings.set_deferred(&patch));
+        crate::app::schedule_settings_flush(&handle);
+    });
+}
+
+/// 窗口当前几何（逻辑像素）。
+fn current_bounds(win: &WebviewWindow) -> Option<SavedBounds> {
+    let scale = win.scale_factor().ok()?;
+    let pos = win.outer_position().ok()?;
+    let size = win.inner_size().ok()?;
+    Some(SavedBounds {
+        x: f64::from(pos.x) / scale,
+        y: f64::from(pos.y) / scale,
+        w: f64::from(size.width) / scale,
+        h: f64::from(size.height) / scale,
+    })
+}
+
+/// 按 `extraWindows` 开关建 / 拆四个面板（TS `syncExtraWindows`）。
+///
+/// # Errors
+///
+/// 任一面板建不出来时返回第一个错误；其余面板照常处理（一个失败不该整组瘫痪）。
+pub fn sync_extra_windows(app: &AppHandle) -> Result<(), String> {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return Err("上下文未装配".to_string());
+    };
+    if !ctx.with(|c| c.settings.flag("extraWindows")) {
+        destroy_extra_windows(app);
+        crate::overlay::update_overlay_visibility(app);
+        return Ok(());
+    }
+    let mut first_err = None;
+    for panel in EXTRA_PANELS {
+        if let Err(e) = create_extra_panel_window(app, panel) {
+            tracing::warn!("[windows] 面板 {} 创建失败：{e}", panel.label());
+            first_err.get_or_insert(e);
+        }
+    }
+    crate::overlay::update_overlay_visibility(app);
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// 四个面板的边界**先收齐再一次原子写**（M-16），随后逐个销毁（TS `destroyExtraWindows`）。
+pub fn destroy_extra_windows(app: &AppHandle) {
+    let mut patch = serde_json::Map::new();
+    let mut open = Vec::new();
+    for panel in EXTRA_PANELS {
+        let Some(win) = app.get_webview_window(panel.label()) else {
+            continue;
+        };
+        if let Some(b) = current_bounds(&win) {
+            patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
+        }
+        open.push(win);
+    }
+    if !patch.is_empty() {
+        if let Some(ctx) = app.try_state::<AppContext>() {
+            if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
+                tracing::warn!("[windows] 面板几何落盘失败：{e}");
+            }
+        }
+    }
+    for win in open {
+        let _ = win.destroy();
+    }
+}
+
+/// 显示器增删 / 分辨率变化后：把每个面板按当前坐标重新夹进工作区（M-05）。
+pub fn refit_extra_windows_to_displays(app: &AppHandle) {
+    let wa = primary_work_area(app);
+    for panel in EXTRA_PANELS {
+        let Some(win) = app.get_webview_window(panel.label()) else {
+            continue;
+        };
+        let Some(b) = current_bounds(&win) else {
+            continue;
+        };
+        let next = resolve_extra_panel_bounds(
+            SavedBounds {
+                x: b.x,
+                y: b.y,
+                w: b.w,
+                h: b.h,
+            },
+            panel.offset_x(),
+            &wa,
+        );
+        if (next.x - b.x).abs() < f64::EPSILON
+            && (next.y - b.y).abs() < f64::EPSILON
+            && (next.width - b.w).abs() < f64::EPSILON
+            && (next.height - b.h).abs() < f64::EPSILON
+        {
+            continue;
+        }
+        let _ = win.set_position(LogicalPosition::new(next.x, next.y));
+        let _ = win.set_size(LogicalSize::new(next.width, next.height));
+    }
+}
+
+/// 按策略显隐一个窗口（避免无变化时反复调用）。
+pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
+    use crate::policy::WindowVisibilityAction as A;
+    let visible = win.is_visible().unwrap_or(false);
+    match crate::policy::window_visibility_action(should_show, visible) {
+        // 悬浮层不能抢焦点：Tauri 的 show() 不聚焦（focused(false) 已在建窗时设过）
+        A::Show => {
+            let _ = win.show();
+        }
+        A::Hide => {
+            let _ = win.hide();
+        }
+        A::None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        extra_panel_requested_size, fit_bounds_to_work_area, resolve_extra_panel_bounds,
+        SavedBounds, EXTRA_WIN_MIN_HEIGHT, EXTRA_WIN_MIN_WIDTH,
+    };
+    use crate::policy::ExtraPanel;
+    use hm_core::types::DipRect;
+    use serde_json::json;
+
+    fn wa() -> DipRect {
+        DipRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1040.0,
+        }
+    }
+
+    #[test]
+    fn fit_clamps_size_then_origin() {
+        let b = fit_bounds_to_work_area(
+            -500.0,
+            -500.0,
+            300.0,
+            600.0,
+            &wa(),
+            EXTRA_WIN_MIN_WIDTH,
+            EXTRA_WIN_MIN_HEIGHT,
+        );
+        assert_eq!((b.x, b.y), (0.0, 0.0));
+        assert_eq!((b.width, b.height), (300.0, 600.0));
+        // 超出右下：左上角回退到刚好放得下
+        let b2 = fit_bounds_to_work_area(
+            5000.0,
+            5000.0,
+            300.0,
+            600.0,
+            &wa(),
+            EXTRA_WIN_MIN_WIDTH,
+            EXTRA_WIN_MIN_HEIGHT,
+        );
+        assert_eq!((b2.x, b2.y), (1620.0, 440.0));
+        // 比工作区还大：夹到工作区尺寸
+        let b3 = fit_bounds_to_work_area(
+            0.0,
+            0.0,
+            9999.0,
+            9999.0,
+            &wa(),
+            EXTRA_WIN_MIN_WIDTH,
+            EXTRA_WIN_MIN_HEIGHT,
+        );
+        assert_eq!((b3.width, b3.height), (1920.0, 1040.0));
+        // 小于最小尺寸：抬到最小
+        let b4 = fit_bounds_to_work_area(
+            0.0,
+            0.0,
+            10.0,
+            10.0,
+            &wa(),
+            EXTRA_WIN_MIN_WIDTH,
+            EXTRA_WIN_MIN_HEIGHT,
+        );
+        assert_eq!((b4.width, b4.height), (240.0, 300.0));
+    }
+
+    #[test]
+    fn saved_bounds_round_trip() {
+        let v = json!({"x": 1, "y": 2, "w": 3, "h": 4});
+        let b = SavedBounds::from_value(Some(&v));
+        assert_eq!((b.x, b.y, b.w, b.h), (1.0, 2.0, 3.0, 4.0));
+        assert_eq!(
+            b.to_value(),
+            json!({"x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0})
+        );
+        // 缺字段按哨兵
+        assert!(SavedBounds::from_value(None).is_sentinel());
+        assert!(SavedBounds::from_value(Some(&json!({}))).is_sentinel());
+        assert!(!SavedBounds::from_value(Some(&json!({"x": 0, "y": 0}))).is_sentinel());
+    }
+
+    #[test]
+    fn requested_size_falls_back_to_defaults() {
+        assert_eq!(
+            extra_panel_requested_size(SavedBounds {
+                x: -1.0,
+                y: -1.0,
+                w: -1.0,
+                h: -1.0
+            }),
+            (300.0, 600.0)
+        );
+        assert_eq!(
+            extra_panel_requested_size(SavedBounds {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 10.0
+            }),
+            (240.0, 300.0),
+            "存过的尺寸也要抬到最小值"
+        );
+    }
+
+    #[test]
+    fn sentinel_centers_with_panel_offset() {
+        let deck = resolve_extra_panel_bounds(
+            SavedBounds {
+                x: -1.0,
+                y: -1.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            ExtraPanel::Deck.offset_x(),
+            &wa(),
+        );
+        // (1920-300)/2 = 810，再 -170
+        assert_eq!(deck.x, 640.0);
+        assert_eq!(deck.y, 220.0);
+        let arena = resolve_extra_panel_bounds(
+            SavedBounds {
+                x: -1.0,
+                y: -1.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            ExtraPanel::Arena.offset_x(),
+            &wa(),
+        );
+        assert_eq!(arena.x, 1150.0);
+        // 四个面板不会重叠在同一处
+        assert_ne!(deck.x, arena.x);
+    }
+
+    #[test]
+    fn saved_position_is_clamped_into_work_area() {
+        let b = resolve_extra_panel_bounds(
+            SavedBounds {
+                x: -3000.0,
+                y: 500.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            ExtraPanel::Opp.offset_x(),
+            &wa(),
+        );
+        assert_eq!(b.x, 0.0, "拔掉副屏后面板要回到主屏");
+        assert_eq!(b.y, 440.0, "500+600 超出 1040，回退到刚好放得下");
+    }
+}

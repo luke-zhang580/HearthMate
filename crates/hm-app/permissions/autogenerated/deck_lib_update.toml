@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-deck-lib-update"
+description = "Enables the deck_lib_update command without any pre-configured scope."
+commands.allow = ["deck_lib_update"]
+
+[[permission]]
+identifier = "deny-deck-lib-update"
+description = "Denies the deck_lib_update command without any pre-configured scope."
+commands.deny = ["deck_lib_update"]

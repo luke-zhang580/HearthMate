@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-match-note"
+description = "Enables the set_match_note command without any pre-configured scope."
+commands.allow = ["set_match_note"]
+
+[[permission]]
+identifier = "deny-set-match-note"
+description = "Denies the set_match_note command without any pre-configured scope."
+commands.deny = ["set_match_note"]
