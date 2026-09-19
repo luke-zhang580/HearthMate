@@ -19,6 +19,7 @@ import {
 import { confirmByKey, confirmModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { setTip } from './ui/tip.js';
+import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { applySkinFromSettings, clearSkin, onSkinImageFailed } from './skin.js';
 import type { SkinApplyInput } from './skin.js';
 import {
@@ -975,17 +976,6 @@ function setRowError(anchor: HTMLElement | null, text: string): void {
   msg.replaceChildren(icon('i-err-f'), document.createTextNode(text));
 }
 
-/** `.seg` 单选同步：aria-checked + `.on` + roving tabindex */
-function syncSeg(seg: HTMLElement | null, value: string): void {
-  if (!seg) return;
-  seg.querySelectorAll<HTMLElement>('[data-value]').forEach((item) => {
-    const on = item.dataset.value === value;
-    item.setAttribute('aria-checked', String(on));
-    item.classList.toggle('on', on);
-    item.tabIndex = on ? 0 : -1;
-  });
-}
-
 /* ═══════════════════ 批量写回（预设 / 信息量档位 / 全部重置） ═══════════════════ */
 
 function noteApplyErrors(res: { applyErrors?: string[] } | undefined): void {
@@ -1621,17 +1611,14 @@ function bindAppearanceEvents(): void {
 /** 外观组的两个 `.seg`：写枚举键 + 同步 aria-checked + 即时换肤 */
 function bindSkinSeg(id: string, key: 'skinBase' | 'skinBgMode'): void {
   const seg = byId(id);
-  if (!seg || seg.dataset.bound) return;
-  seg.dataset.bound = '1';
-  seg.addEventListener('click', (e) => {
-    const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
-    if (!item || !seg.contains(item)) return;
-    const value = item.dataset.value ?? '';
-    if (!value) return;
-    syncSeg(seg, value);
-    writeSetting(key, value);
-    const s = liveState()?.settings;
-    if (s) applyLiveSkin({ ...s, [key]: value } as AppSettings);
+  labelSeg(seg);
+  bindSeg(seg, {
+    select: (value) => {
+      syncSeg(seg, value);
+      writeSetting(key, value);
+      const s = liveState()?.settings;
+      if (s) applyLiveSkin({ ...s, [key]: value } as AppSettings);
+    },
   });
 }
 
@@ -2068,19 +2055,20 @@ function ensureDetailRow(): HTMLElement | null {
   dot.className = 'save-dot';
   row.append(lbl, hnt, ctl, dot);
   bindDetailSeg(seg);
+  labelSeg(seg);
   detailRow = row;
   return row;
 }
 
 /** 点一格 = 一次 IPC 写 13 个 show* 键（口径同 bindSkinSeg：先本地高亮再落盘） */
 function bindDetailSeg(seg: HTMLElement): void {
-  seg.addEventListener('click', (e) => {
-    const item = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-value]');
-    if (!item || !seg.contains(item)) return;
-    const level = DETAIL_LEVELS.find((lv) => lv === item.dataset.value);
-    if (!level) return;
-    syncSeg(seg, level);
-    void writeSettings(detailPatch(level));
+  bindSeg(seg, {
+    select: (value) => {
+      const level = DETAIL_LEVELS.find((lv) => lv === value);
+      if (!level) return;
+      syncSeg(seg, level);
+      void writeSettings(detailPatch(level));
+    },
   });
 }
 

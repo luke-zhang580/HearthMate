@@ -51,6 +51,7 @@ import {
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
 import { applySkinFromSettings, onSkinImageFailed, primeSkinFromCache } from './skin.js';
+import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
 import {
@@ -755,14 +756,14 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
   });
 }
 
+/** 引导档位分段的取值口径：`data-level`（其余分段用 `data-value`） */
+const uiModeLevel = (item: HTMLElement): string => item.dataset.level ?? '';
+
 /** 第 5 步 `.seg` 的选中态（CSS 认 aria-checked） */
 function syncUiModeSeg(): void {
   const seg = document.getElementById('onboard-ui-mode');
   if (!seg || !state) return;
-  const mode = state.settings.uiMode;
-  seg.querySelectorAll<HTMLElement>('.seg-item').forEach((item) => {
-    item.setAttribute('aria-checked', item.dataset.level === mode ? 'true' : 'false');
-  });
+  syncSeg(seg, state.settings.uiMode, uiModeLevel);
 }
 
 interface OnboardStep {
@@ -1652,10 +1653,13 @@ function bindStatusEvents(): void {
 
 /** 就绪旅程：档位三选一 + 「不再显示」（§5.2） */
 function bindOnboardEvents(): void {
-  document.querySelectorAll<HTMLButtonElement>('#onboard-ui-mode .seg-item').forEach((item) => {
-    onAsync(item, 'click', async () => {
-      await applyUiMode(item.dataset.level ?? '', item);
-    });
+  const uiModeSeg = document.getElementById('onboard-ui-mode');
+  labelSeg(uiModeSeg, '.title');
+  bindSeg(uiModeSeg, {
+    value: uiModeLevel,
+    select: (level, item) => {
+      void applyUiMode(level, item as HTMLButtonElement);
+    },
   });
   document.getElementById('btn-onboard-dismiss')?.addEventListener('click', () => {
     document.getElementById('onboard-card')?.classList.add('hidden');
