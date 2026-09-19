@@ -192,6 +192,11 @@ export class Tracker
   activeQualityKey = '';
 
   catchup = false;
+  /**
+   * 分块追赶在途（首批追赶行 → finishPowerCatchup）。`catchup` 只在喂行的同步窗口内为真，
+   * L1 之后追赶跨多个事件循环轮次，防抖 / 定时器类昂贵路径必须看这个标志才准。
+   */
+  catchupActive = false;
   readonly bgOps = new BgOps(this);
   private readonly csOps = new CsOps(this);
   // 职责子模块：对局状态全部仍在 Tracker 上（宿主接口见各文件），子模块只读写、不持有。
@@ -258,7 +263,10 @@ export class Tracker
   }
 
   feedPower(lines: string[], catchup: boolean, catchupFinal = true): void {
-    if (catchup) this.refreshLogAnchor();
+    if (catchup) {
+      this.refreshLogAnchor();
+      this.catchupActive = true;
+    }
     this.catchup = catchup;
     for (const l of lines) this.power.handleLine(l);
     this.catchup = false;
@@ -267,6 +275,9 @@ export class Tracker
       this.finishPowerCatchup();
       return;
     }
+    // 分块追赶的中间批不广播：一次冷启动追赶会被切成上百个 64 KiB 块，
+    // 每块一帧状态会把启动变成状态帧风暴（UI 抖动）。收口时统一广播一次。
+    if (catchup) return;
     this.onChange();
   }
 
@@ -281,6 +292,7 @@ export class Tracker
 
   /** LogWatcher 分块回放完整结束后才允许清理；中间块不得重置 parser/sourceKey。 */
   finishPowerCatchup(): void {
+    this.catchupActive = false;
     if (
       (this.scene && this.scene !== 'GAMEPLAY') ||
       (!this.cs.game.inGame && this.cs.game.result)
@@ -345,6 +357,8 @@ export class Tracker
       this.reconnectOppDeckModelTainted = false;
     }
     this.logSessionKey = logSessionKey;
+    // 会话切换会作废在途追赶（LogWatcher 侧取消生成器）：标志不得留在 true
+    this.catchupActive = false;
     // 日期锚延迟到首批 catchup 行到达时再 stat（T-22 / L-29）
     this.logSessionAnchorTs = 0;
     this.decks.reset();

@@ -30,8 +30,15 @@ const SPECTATE_BEGIN_MARK = '==== Begin Spectat';
 const SPECTATE_END_MARK = '==== End Spectator';
 /** 会话追赶阶段的分块读取大小（Power.log 反向扫描 / 行首回溯共用） */
 const CATCHUP_CHUNK = 64 * 1024;
-/** 主线程反向定位的最大窗口；更老上下文按“不可信 catchup”保守处理。 */
+/** 反向定位的最大窗口；更老上下文按“不可信 catchup”保守处理。 */
 const MAX_REVERSE_SCAN_BYTES = 64 * 1024 * 1024;
+/**
+ * 一次追赶最多补记的对局数（L1）。窗口内 CREATE_GAME 更多时丢弃最早的若干局：
+ * 重放窗口必须有界，而最近的对局对用户最有价值。
+ */
+export const MAX_CATCHUP_CREATE_GAMES = 200;
+/** 追赶进度 emit('status') 的最小间隔：逐块上报会把广播变成新的抖动源 */
+const CATCHUP_PROGRESS_MS = 200;
 /** 防止损坏/稀疏文件中无换行的超长“行”让流式缓存无界增长 */
 const MAX_CATCHUP_LINE_CHARS = 1024 * 1024;
 const MAX_TAIL_READ_BYTES = 4 * 1024 * 1024;
@@ -394,11 +401,29 @@ function readRange(fd: number, start: number, end: number): Buffer {
 }
 
 /**
+ * 分块任务：每处理完一个 64 KiB 窗口 `yield` 一次，返回值是最终结果。
+ * 调用方要么同步抽干（小文件 / 导出给测试的纯函数），要么由 LogWatcher 的
+ * 追赶泵按 setImmediate 逐块推进——后者是 L1 不阻塞主线程的唯一机制。
+ */
+type Chunked<T> = Generator<ChunkTick, T, void>;
+/** 让出点携带本块处理的字节数，供追赶进度累计（不参与控制流） */
+interface ChunkTick {
+  bytes: number;
+}
+
+/** 同步抽干一个分块任务（小文件路径与纯函数导出用；不得用于 Power.log 追赶） */
+function drainChunked<T>(gen: Chunked<T>): T {
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
+}
+
+/**
  * 从文件末尾向前分块扫描 marker（ASCII），返回其最后一次出现的字节偏移；不存在返回 -1。
  * 相邻窗口重叠 marker.length-1 字节，覆盖跨块边界的匹配，同时保证单次读取不超过分块上限。
  * minPos 限定扫描下界（含），用于给回溯扫描设上限，避免超大文件全量反扫。
  */
-function findLastMarker(fd: number, size: number, marker: string, minPos = 0): number {
+function* scanLastMarker(fd: number, size: number, marker: string, minPos = 0): Chunked<number> {
   const mark = Buffer.from(marker, 'utf8');
   if (size - minPos < mark.length) return -1;
   const overlap = mark.length - 1;
@@ -406,6 +431,7 @@ function findLastMarker(fd: number, size: number, marker: string, minPos = 0): n
   while (end > minPos) {
     const start = Math.max(minPos, end - CATCHUP_CHUNK);
     const buf = readRange(fd, start, end);
+    yield { bytes: buf.length };
     const idx = buf.lastIndexOf(mark);
     if (idx >= 0) return start + idx;
     if (start === minPos) break;
@@ -414,13 +440,48 @@ function findLastMarker(fd: number, size: number, marker: string, minPos = 0): n
   return -1;
 }
 
+/**
+ * 正向分块扫描窗口内**全部** CREATE_GAME 偏移（L1）：应用启动前同会话已打完的对局
+ * 也要补记，因此追赶起点取窗口内最早的一局而不是最后一局。
+ * 超过 maxGames 时丢弃最早的若干局，保证重放窗口有界。
+ */
+function* scanMarkerOffsets(
+  fd: number,
+  size: number,
+  marker: string,
+  minPos: number,
+  maxGames: number,
+): Chunked<number[]> {
+  const mark = Buffer.from(marker, 'utf8');
+  const out: number[] = [];
+  if (size - minPos < mark.length) return out;
+  const overlap = mark.length - 1;
+  let pos = minPos;
+  while (pos < size) {
+    const end = Math.min(size, pos + CATCHUP_CHUNK);
+    const buf = readRange(fd, pos, end);
+    yield { bytes: buf.length };
+    let at = buf.indexOf(mark);
+    while (at >= 0) {
+      const absolute = pos + at;
+      // 重叠窗口会把跨界匹配报两次；偏移单调递增，重复直接跳过
+      if (!out.length || absolute > out[out.length - 1]) out.push(absolute);
+      at = buf.indexOf(mark, at + 1);
+    }
+    while (out.length > maxGames) out.shift();
+    if (end >= size) break;
+    pos = end - overlap;
+  }
+  return out;
+}
+
 /** 一次反扫同时找最近的任一 marker，避免观战 Begin/End 各扫描一遍。 */
-function findLastAnyMarker(
+function* scanLastAnyMarker(
   fd: number,
   size: number,
   markers: readonly string[],
   minPos = 0,
-): { marker: string; pos: number } | null {
+): Chunked<{ marker: string; pos: number } | null> {
   const marks = markers.map((marker) => ({ marker, bytes: Buffer.from(marker, 'utf8') }));
   let longest = 0;
   for (const item of marks) longest = Math.max(longest, item.bytes.length);
@@ -429,6 +490,7 @@ function findLastAnyMarker(
   while (end > minPos) {
     const start = Math.max(minPos, end - CATCHUP_CHUNK);
     const buf = readRange(fd, start, end);
+    yield { bytes: buf.length };
     let best: { marker: string; pos: number } | null = null;
     for (const item of marks) {
       const idx = buf.lastIndexOf(item.bytes);
@@ -444,17 +506,23 @@ function findLastAnyMarker(
 }
 
 /** pos 所在行的行首字节偏移；有界扫描下界可额外回看一个分块以补全跨界行首。 */
-export function findLineStart(fd: number, pos: number, minPos = 0): number | null {
+function* scanLineStart(fd: number, pos: number, minPos = 0): Chunked<number | null> {
   const lineMin = minPos > 0 ? Math.max(0, minPos - CATCHUP_CHUNK) : 0;
   let end = pos;
   while (end > lineMin) {
     const start = Math.max(lineMin, end - CATCHUP_CHUNK);
     const buf = readRange(fd, start, end);
+    yield { bytes: buf.length };
     const nl = buf.lastIndexOf(0x0a);
     if (nl >= 0) return start + nl + 1;
     end = start;
   }
   return lineMin === 0 ? 0 : null;
+}
+
+/** 同步版行首定位：小文件整读路径与测试用；Power.log 追赶走 scanLineStart。 */
+export function findLineStart(fd: number, pos: number, minPos = 0): number | null {
+  return drainChunked(scanLineStart(fd, pos, minPos));
 }
 
 /**
@@ -625,6 +693,14 @@ function newCatchupSlot(name: string): CatchupSlot {
 /** 追赶尝试结果：未完成时带错误码 / 文案供失败计数与透出 */
 type CatchupAttempt = { completed: true } | { completed: false; error: string };
 
+/** 追赶阶段：scan=反向/正向定位对局锚点；replay=分块回放日志行 */
+export type CatchupPhase = 'scan' | 'replay';
+export interface CatchupProgress {
+  phase: CatchupPhase;
+  bytesDone: number;
+  bytesTotal: number;
+}
+
 function errorLabel(err: unknown): string {
   const e = err as NodeJS.ErrnoException;
   return e?.code || (err instanceof Error ? err.message : String(err));
@@ -653,6 +729,19 @@ export class LogWatcher extends EventEmitter {
   /** 已透出的增量读故障签名（P2-14）：变化才 warn + emit('status') */
   private tailReadHealthKey = '';
   logsDir?: string;
+
+  /**
+   * 追赶分块泵（L1）。追赶不再在 tick 里同步跑完：每 64 KiB 让出一次，
+   * 由 scheduleStep（默认 setImmediate）推进，主线程单次占用限于一个分块。
+   */
+  private catchupRun: Chunked<void> | null = null;
+  private catchupPumping = false;
+  private catchupIdleWaiters: (() => void)[] = [];
+  /** 会话代际：initSession / detachSession 递增，在途的旧追赶据此作废 */
+  private sessionGeneration = 0;
+  private catchupProgressState: CatchupProgress | null = null;
+  private lastProgressEmitAt = 0;
+  private scheduleStep: (step: () => void) => void;
 
   /**
    * 摄入健康状态：某文件追赶超预算被跳过时给出文案（主进程 buildState 合并进
@@ -723,9 +812,117 @@ export class LogWatcher extends EventEmitter {
     private getHsDir: () => string,
     private isHsRunning?: () => boolean,
     nowMs?: () => number,
+    scheduleStep?: (step: () => void) => void,
   ) {
     super();
     this.nowMs = nowMs ?? Date.now;
+    this.scheduleStep = scheduleStep ?? ((step) => void setImmediate(step));
+  }
+
+  /**
+   * 追赶进度（L1）：主进程合并进 AppState.hs.catchup，状态页/悬浮层据此显示
+   * “正在追赶历史日志”。空闲时 undefined。
+   */
+  get catchupProgress(): CatchupProgress | undefined {
+    return this.catchupProgressState ?? undefined;
+  }
+
+  /** 当前这轮分块追赶收口后 resolve（测试用；生产路径由 tick 自行推进）。 */
+  catchupIdle(): Promise<void> {
+    if (!this.catchupPumping) return Promise.resolve();
+    return new Promise<void>((resolve) => this.catchupIdleWaiters.push(resolve));
+  }
+
+  /** 启动或继续追赶泵；已在途时直接返回（tick 每 400ms 都会调一次） */
+  private pumpCatchup(): void {
+    if (this.catchupPumping) return;
+    const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
+    if (!powerTail || !decksTail || !loadingTail || !arenaTail) return;
+    this.catchupRun = this.runInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
+    this.catchupPumping = true;
+    this.stepCatchup(this.sessionGeneration);
+  }
+
+  /** 推进一个分块；未完成就把下一块交给 scheduleStep，让出事件循环 */
+  private stepCatchup(generation: number): void {
+    const run = this.catchupRun;
+    if (!run || generation !== this.sessionGeneration) {
+      this.finishCatchupPump();
+      return;
+    }
+    let done = true;
+    try {
+      const step = run.next();
+      done = !!step.done;
+      if (!done && step.value) this.noteCatchupChunk(step.value.bytes);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[logWatcher] catchup step failed:', msg);
+    }
+    if (done) {
+      this.finishCatchupPump();
+      return;
+    }
+    this.scheduleStep(() => this.stepCatchup(generation));
+  }
+
+  private finishCatchupPump(): void {
+    this.catchupRun = null;
+    this.catchupPumping = false;
+    this.setCatchupProgress(null, true);
+    const waiters = this.catchupIdleWaiters;
+    this.catchupIdleWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
+
+  /** 会话切换 / 解除：作废在途追赶（生成器 finally 负责关 fd 与配对观战守卫） */
+  private cancelCatchup(): void {
+    this.sessionGeneration++;
+    const run = this.catchupRun;
+    this.catchupRun = null;
+    if (run) {
+      try {
+        run.return(undefined);
+      } catch (err) {
+        console.warn('[logWatcher] catchup cancel failed:', err);
+      }
+    }
+    if (this.catchupPumping) this.finishCatchupPump();
+    else this.setCatchupProgress(null, true);
+  }
+
+  private setCatchupProgress(next: CatchupProgress | null, force = false): void {
+    const had = !!this.catchupProgressState;
+    this.catchupProgressState = next;
+    if (!next) {
+      if (had || force) {
+        this.lastProgressEmitAt = 0;
+        if (had) this.emit('status');
+      }
+      return;
+    }
+    const now = this.nowMs();
+    if (!force && !had) {
+      this.lastProgressEmitAt = now;
+      this.emit('status');
+      return;
+    }
+    if (now - this.lastProgressEmitAt < CATCHUP_PROGRESS_MS) return;
+    this.lastProgressEmitAt = now;
+    this.emit('status');
+  }
+
+  private beginCatchupPhase(phase: CatchupPhase, bytesTotal: number): void {
+    this.setCatchupProgress({ phase, bytesDone: 0, bytesTotal: Math.max(0, bytesTotal) });
+  }
+
+  private noteCatchupChunk(bytes: number): void {
+    const current = this.catchupProgressState;
+    if (!current) return;
+    this.setCatchupProgress({
+      ...current,
+      bytesDone: Math.min(current.bytesTotal, current.bytesDone + Math.max(0, bytes)),
+    });
   }
 
   start(): void {
@@ -769,6 +966,7 @@ export class LogWatcher extends EventEmitter {
   private detachSession(): void {
     const hadSession =
       this.currentDir !== null || this.tails.length > 0 || this.logsDir !== undefined;
+    this.cancelCatchup();
     this.currentDir = null;
     this.tails = [];
     this.logsDir = undefined;
@@ -910,7 +1108,7 @@ export class LogWatcher extends EventEmitter {
     if (!powerTail || !decksTail || !loadingTail || !arenaTail) return;
     // 追赶未全部收口（完成或超预算降级）前不做增量读：每个文件都有失败预算，等待有界
     if (this.anyCatchupPending) {
-      this.retryInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
+      this.pumpCatchup();
       return;
     }
 
@@ -957,7 +1155,9 @@ export class LogWatcher extends EventEmitter {
       new Tail(loadingFile),
       new Tail(arenaFile),
     ];
-    const [powerTail, decksTail, loadingTail, arenaTail] = this.tails;
+    // 上一会话的追赶必须先作废：生成器 finally 关 fd 并配对观战守卫，
+    // 否则旧 fd 的分块还会往新会话里喷行
+    this.cancelCatchup();
     this.emit('session', dir);
 
     this.resetCatchupSlots();
@@ -965,7 +1165,7 @@ export class LogWatcher extends EventEmitter {
     this.pendingDecksLines = [];
     this.pendingDecksAnchor = 0;
     this.tailReadHealthKey = '';
-    this.retryInitialCatchup(powerTail, decksTail, loadingTail, arenaTail);
+    this.pumpCatchup();
     this.emit('status');
   }
 
@@ -975,12 +1175,12 @@ export class LogWatcher extends EventEmitter {
    * 对局回放）收口后再追；Arena 与三者无关，独立进行。瞬时 EIO 在预算内照常重试，不降级成实时重放；
    * 超预算才 seekTo(size) 进增量并经 ingestError 透出。
    */
-  private retryInitialCatchup(
+  private *runInitialCatchup(
     powerTail: Tail,
     decksTail: Tail,
     loadingTail: Tail,
     arenaTail: Tail,
-  ): void {
+  ): Chunked<void> {
     const { power, decks, loading, arena } = this.catchup;
     if (decks.pending) {
       const result = this.readCatchupWholeFile(decksTail);
@@ -1004,7 +1204,7 @@ export class LogWatcher extends EventEmitter {
       else this.noteCatchupFailure(arena, result.error, arenaTail);
     }
     if (power.pending && !decks.pending && !loading.pending) {
-      const result = this.catchupPowerLog(
+      const result = yield* this.catchupPowerLog(
         powerTail,
         this.pendingDecksLines,
         this.pendingDecksAnchor,
@@ -1058,14 +1258,14 @@ export class LogWatcher extends EventEmitter {
    * 只发出以 LF 结束的完整行，返回最后一个完整行后的绝对字节偏移；
    * 尾部半行不缓存于此，Tail 会从该偏移重新读取并在后续写完时拼接。
    */
-  private streamCatchupPower(
+  private *streamCatchupPower(
     fd: number,
     start: number,
     end: number,
     decksLines: readonly string[] = [],
     decksAnchor = 0,
     powerAnchor = 0,
-  ): number {
+  ): Chunked<number> {
     if (end <= start) return start;
     const readBuf = Buffer.allocUnsafe(CATCHUP_CHUNK);
     const decoder = new StringDecoder('utf8');
@@ -1151,6 +1351,8 @@ export class LogWatcher extends EventEmitter {
         flushPower();
       }
       pos += n;
+      // 每块让出一次：追赶期间主线程单次占用 = 一个 64 KiB 块的解析（L1）
+      yield { bytes: n };
     }
     if (deckIndex < decks.length) {
       this.emit(
@@ -1206,12 +1408,16 @@ export class LogWatcher extends EventEmitter {
     return { completed: true };
   }
 
-  /** Power.log：反向定位当前局锚点，再从行首固定分块流式追赶 */
-  private catchupPowerLog(
+  /**
+   * Power.log：定位窗口内**最早**一局的 CREATE_GAME，再从行首固定分块流式追赶（L1）。
+   * 只重放最后一局会把应用启动前同会话已打完的对局永久丢掉；改为从最早一局开始重放，
+   * 靠 matchSourceKey（会话目录名 + CREATE_GAME 日志时刻）在落库侧幂等去重。
+   */
+  private *catchupPowerLog(
     tail: Tail,
     decksLines: readonly string[] = [],
     decksAnchor = 0,
-  ): CatchupAttempt {
+  ): Chunked<CatchupAttempt> {
     let fd: number | undefined;
     let untrustedCatchupGuard = false;
     let completed = false;
@@ -1222,52 +1428,66 @@ export class LogWatcher extends EventEmitter {
       completed = true;
       return { completed: true };
     };
-    const finishStream = (
-      openFd: number,
-      lineStart: number,
-      size: number,
-      powerAnchor: number,
-    ): CatchupAttempt => {
-      tail.seekTo(
-        this.streamCatchupPower(openFd, lineStart, size, decksLines, decksAnchor, powerAnchor),
-      );
-      completed = true;
-      return { completed: true };
-    };
     try {
       fd = fs.openSync(tail.file, 'r');
       const stat = fs.fstatSync(fd);
       const size = stat.size;
       const powerAnchor = stat.mtimeMs;
       const scanMin = Math.max(0, size - MAX_REVERSE_SCAN_BYTES);
-      const markPos = findLastMarker(fd, size, CREATE_GAME_MARK, scanMin);
+      this.beginCatchupPhase('scan', size - scanMin);
+      const createGames = yield* scanMarkerOffsets(
+        fd,
+        size,
+        CREATE_GAME_MARK,
+        scanMin,
+        MAX_CATCHUP_CREATE_GAMES,
+      );
+      const markPos = createGames.length ? createGames[0] : -1;
       if (markPos < 0) {
         // 无 CREATE_GAME。崩溃重连的新会话目录可能直接以对局中的实体快照续写
         // （GameEntity/FULL_ENTITY 段）：从最后一个 GameEntity 所在行流式追赶，
         // powerLog 会合成伪对局开始接管（该局按 catchup/合成语义不记战绩）。
-        const gameEntityPos = size > 0 ? findLastMarker(fd, size, GAME_ENTITY_MARK, scanMin) : -1;
+        const gameEntityPos =
+          size > 0 ? yield* scanLastMarker(fd, size, GAME_ENTITY_MARK, scanMin) : -1;
         if (gameEntityPos >= 0) {
-          untrustedCatchupGuard = this.replaySpectateMarker(fd, gameEntityPos);
-          const lineStart = findLineStart(fd, gameEntityPos, scanMin);
+          untrustedCatchupGuard = yield* this.replaySpectateMarker(fd, gameEntityPos);
+          const lineStart = yield* scanLineStart(fd, gameEntityPos, scanMin);
           if (lineStart == null) return finishSkip(size);
-          return finishStream(fd, lineStart, size, powerAnchor);
+          this.beginCatchupPhase('replay', size - lineStart);
+          tail.seekTo(
+            yield* this.streamCatchupPower(
+              fd,
+              lineStart,
+              size,
+              decksLines,
+              decksAnchor,
+              powerAnchor,
+            ),
+          );
+          completed = true;
+          return { completed: true };
         }
         // 纯噪声（本会话尚无对局）：跳过存量内容，但只跳到记录的大小，
         // 扫描期间新写入的字节仍会被增量轮询读到
         return finishSkip(size);
       }
-      untrustedCatchupGuard = this.replaySpectateMarker(fd, markPos);
-      const lineStart = findLineStart(fd, markPos, scanMin);
+      untrustedCatchupGuard = yield* this.replaySpectateMarker(fd, markPos);
+      const lineStart = yield* scanLineStart(fd, markPos, scanMin);
       if (lineStart == null) return finishSkip(size);
-      return finishStream(fd, lineStart, size, powerAnchor);
+      this.beginCatchupPhase('replay', size - lineStart);
+      tail.seekTo(
+        yield* this.streamCatchupPower(fd, lineStart, size, decksLines, decksAnchor, powerAnchor),
+      );
+      completed = true;
+      return { completed: true };
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
         return finishSkip(0);
       }
       return { completed: false, error: errorLabel(err) };
     } finally {
-      // Begin/End 是作用域：流式回放中途抛错也必须配对，否则 spectating 会话级悬挂，
-      // 之后所有对局静默不记战绩（L-08）。重试时会重新 Begin。
+      // Begin/End 是作用域：流式回放中途抛错 / 会话切换取消也必须配对，否则 spectating
+      // 会话级悬挂，之后所有对局静默不记战绩（L-08）。重试时会重新 Begin。
       if (untrustedCatchupGuard) this.emitSpectateControl(false);
       closeFdQuietly(fd);
       if (completed) this.emit('power-catchup-end');
@@ -1290,9 +1510,9 @@ export class LogWatcher extends EventEmitter {
    * 找最近一个 Begin/End 标记；若为未关闭的 Begin，则先单独回放该标记行，
    * 让 powerLog 的观战状态在追赶开始前就正确（观战局不记战绩）。
    */
-  private replaySpectateMarker(fd: number, beforePos: number): boolean {
+  private *replaySpectateMarker(fd: number, beforePos: number): Chunked<boolean> {
     const minPos = Math.max(0, beforePos - MAX_REVERSE_SCAN_BYTES);
-    const latest = findLastAnyMarker(
+    const latest = yield* scanLastAnyMarker(
       fd,
       beforePos,
       [SPECTATE_BEGIN_MARK, SPECTATE_END_MARK],
@@ -1307,7 +1527,7 @@ export class LogWatcher extends EventEmitter {
       return false;
     }
     if (latest.marker === SPECTATE_END_MARK) return false;
-    const lineStart = findLineStart(fd, latest.pos, minPos);
+    const lineStart = yield* scanLineStart(fd, latest.pos, minPos);
     if (lineStart == null) {
       this.emitSpectateControl(true);
       return true;

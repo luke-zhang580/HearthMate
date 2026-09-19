@@ -1013,6 +1013,11 @@ export interface HsVM {
    * ARENA_SETS_* 白名单可能已过期；未降级或卡牌库未加载时缺省。i18n: builder.standardSetsStale
    */
   cardSetsDegraded?: boolean;
+  /**
+   * 冷启动日志追赶进度（L1）。追赶按 64 KiB 分块让出主线程，跨多个事件循环轮次完成；
+   * 期间状态页据此显示进度。空闲时缺省。phase: scan=定位对局锚点 / replay=分块回放。
+   */
+  catchup?: { phase: 'scan' | 'replay'; bytesDone: number; bytesTotal: number };
 }
 
 export interface CardsDbVM {

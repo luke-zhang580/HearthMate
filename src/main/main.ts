@@ -465,6 +465,8 @@ function buildState(): AppStateWire {
         appCtx.watcher?.ingestError,
         appCtx.tracker?.power.parseErrorReport(),
       ),
+      // 冷启动追赶已分块让出主线程（L1）：进度随 status 帧透出，状态页可见「在追赶」
+      catchup: appCtx.watcher?.catchupProgress,
       updateAvailable: appCtx.updateAvailable,
       updateCheckError: appCtx.updateCheckError,
       hotkeyRegisterError: appCtx.hotkeyRegisterError,
