@@ -13,12 +13,12 @@
 //!
 //! 对拍内容：
 //! 1. `decodeCardsSnapshot` 的外层字段（`v` / `locale` / `build` / `generatedAt` / 卡数）；
-//! 2. 抽样 50 张卡的**裁剪口径**——Rust 的 `CardData` 序列化产物必须与 TS 写进快照的
+//! 2. 抽样 50 张卡的**裁剪口径**——Rust 的 `CardDataWire`（磁盘形态）序列化产物必须与 TS 写进快照的
 //!    那条记录逐字段相等（含「缺省即不写」）；
 //! 3. 用这份快照建 `CardsDb`，验证双索引、别名查找与 `hm_core::CardsDb` 实现可用。
 
 use hm_data::cards::db::{CardsDb, CardsDbOptions};
-use hm_data::cards::{snapshot, CardData};
+use hm_data::cards::{snapshot, CardDataWire};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -107,14 +107,14 @@ fn fifty_sampled_cards_match_ts_trimming() {
     };
     let want_cards = fixture["cards"].as_array().expect("cards");
     assert_eq!(want_cards.len(), 50, "夹具应抽 50 张卡");
-    let by_id: indexmap::IndexMap<&str, &CardData> =
+    let by_id: indexmap::IndexMap<&str, &CardDataWire> =
         snap.cards.iter().map(|c| (c.id.as_str(), c)).collect();
     for want in want_cards {
         let id = want["id"].as_str().expect("id");
         let card = by_id
             .get(id)
             .unwrap_or_else(|| panic!("随包快照里没有 {id}：夹具与快照不同版本"));
-        let got = serde_json::to_value(card).expect("序列化 CardData 失败");
+        let got = serde_json::to_value(card).expect("序列化 CardDataWire 失败");
         assert!(
             hm_golden::json_eq_canonical(&got, want),
             "{id} 裁剪口径不一致\n  got:  {got}\n  want: {want}"
@@ -160,15 +160,19 @@ fn cards_db_built_from_snapshot_serves_lookups() {
             "{id} 按 dbfId 查不到"
         );
         assert_eq!(db.name_of(id), name);
-        // trait 实现走的是同一份索引
-        let lite =
-            hm_core::CardsDb::get_by_alias(&db, id).unwrap_or_else(|| panic!("{id} 无 lite"));
-        assert_eq!(lite.card_id, id);
-        assert_eq!(lite.name, name);
+        // trait 实现走的是同一份索引，返回的是索引里那张卡的**引用**
+        let via_trait =
+            hm_core::CardsDb::get_by_alias(&db, id).unwrap_or_else(|| panic!("{id} 查不到"));
+        assert_eq!(via_trait.id, id);
+        assert_eq!(via_trait.name, name);
         assert_eq!(
-            lite.cost,
+            via_trait.cost,
             want["cost"].as_i64().expect("cost"),
             "{id} 的 cost 转换错"
+        );
+        assert!(
+            std::ptr::eq(via_trait, db.get(id).expect("固有查表")),
+            "{id}：trait 与固有方法必须返回同一条索引项"
         );
     }
     // 这份快照是 zhCN：随手验一条「按 CORE_ 前缀互查」仍走同一张卡

@@ -1,4 +1,4 @@
-//! HearthstoneJSON 原始 `cards.json` → [`CardData`] 的裁剪与校验，以及内置卡库快照的编解码。
+//! HearthstoneJSON 原始 `cards.json` → [`CardDataWire`] 的裁剪与校验，以及内置卡库快照的编解码。
 //!
 //! 对应 `src/main/cardsSnapshot.ts`。裁剪规则与随包快照脚本共用同一实现，避免
 //! 「内置快照」与「在线刷新后的缓存」字段口径漂移。
@@ -8,12 +8,12 @@
 //! | 文件 | 内容 |
 //! | --- | --- |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 后的 [`CardsSnapshot`]（`{v,locale,build,generatedAt,cards}`） |
-//! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardData[]`（**没有**外层信封） |
+//! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardDataWire[]`（**没有**外层信封） |
 //! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?: number, fetchedAt: number }` |
 //!
 //! 三者都必须与 TS 逐字节兼容：老用户升级后直接读现有文件，零迁移。
 
-use super::CardData;
+use super::CardDataWire;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -196,7 +196,7 @@ fn require_finite_field(
 ///
 /// # Errors
 /// 结构异常返回 [`CardsPayloadError`]；TS 侧抛错，口径一致（不重试）。
-pub fn map_hsjson_card(value: &Value) -> Result<CardData, CardsPayloadError> {
+pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError> {
     let Some(c) = value.as_object() else {
         return Err(CardsPayloadError::Payload("invalid card"));
     };
@@ -259,7 +259,7 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardData, CardsPayloadError> {
         _ => None,
     };
 
-    let mut mapped = CardData {
+    let mut mapped = CardDataWire {
         id: id.to_string(),
         dbf_id,
         name: c
@@ -288,11 +288,11 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardData, CardsPayloadError> {
             .get("spellSchool")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        ..CardData::default()
+        ..CardDataWire::default()
     };
     if let Some(rc) = c.get("runeCost").and_then(Value::as_object) {
         // TS：三个分量一律补 0（`Number(rc.blood ?? 0)`）
-        mapped.rune_cost = Some(super::RuneCost {
+        mapped.rune_cost = Some(super::RuneCostWire {
             blood: Some(rc.get("blood").and_then(Value::as_f64).unwrap_or(0.0)),
             frost: Some(rc.get("frost").and_then(Value::as_f64).unwrap_or(0.0)),
             unholy: Some(rc.get("unholy").and_then(Value::as_f64).unwrap_or(0.0)),
@@ -330,11 +330,11 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardData, CardsPayloadError> {
     Ok(mapped)
 }
 
-/// 整份 `cards.json` → `CardData[]`（TS 的 `mapHsjsonCards`）。
+/// 整份 `cards.json` → `CardDataWire[]`（TS 的 `mapHsjsonCards`）。
 ///
 /// # Errors
 /// 非数组 / 超过 10 万条 / 任一卡裁剪失败 / 裁剪产物二次校验不过。
-pub fn map_hsjson_cards(json: &Value) -> Result<Vec<CardData>, CardsPayloadError> {
+pub fn map_hsjson_cards(json: &Value) -> Result<Vec<CardDataWire>, CardsPayloadError> {
     let arr = json
         .as_array()
         .ok_or(CardsPayloadError::Payload("not an array"))?;
@@ -363,7 +363,7 @@ pub struct CardsSnapshot {
     /// 生成日期（`YYYY-MM-DD`），只用于人工排查。
     #[serde(rename = "generatedAt")]
     pub generated_at: String,
-    pub cards: Vec<CardData>,
+    pub cards: Vec<CardDataWire>,
 }
 
 /// 编码内置快照（`encodeCardsSnapshot`）。
@@ -395,7 +395,7 @@ pub fn decode_cards_snapshot(text: &str) -> Option<CardsSnapshot> {
     if !is_valid_cards_array(cards_value) {
         return None;
     }
-    let cards: Vec<CardData> = serde_json::from_value(cards_value.clone()).ok()?;
+    let cards: Vec<CardDataWire> = serde_json::from_value(cards_value.clone()).ok()?;
     Some(CardsSnapshot {
         v: CARDS_SNAPSHOT_VERSION,
         locale: locale.to_string(),
@@ -501,12 +501,12 @@ mod tests {
             locale: "zhCN".into(),
             build: 251_952,
             generated_at: "2026-09-19".into(),
-            cards: vec![CardData {
+            cards: vec![CardDataWire {
                 id: "A".into(),
                 dbf_id: 1,
                 name: "甲".into(),
                 cost: 1.0,
-                ..CardData::default()
+                ..CardDataWire::default()
             }],
         };
         let text = encode_cards_snapshot(&snapshot).expect("encode");

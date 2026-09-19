@@ -14,7 +14,7 @@
 //!
 //! 输出结构用 `hm_core::types::DeckAnalysis`（契约，`analyze-deck` IPC 直出）。
 
-use super::CardData;
+use super::{type_upper, CardData};
 use hm_core::types::{
     DeckAnalysis, DeckAnalysisRarity, DeckAnalysisSideboard, DeckAnalysisTypes, DeckRunes,
 };
@@ -104,12 +104,12 @@ where
             unknown_cards += n;
             return;
         };
-        let bucket = mana_curve_bucket(c.cost);
+        let bucket = mana_curve_bucket(c.cost as f64);
         curve[bucket] += n;
         if sideboard {
             sideboard_curve[bucket] += n;
         }
-        match c.type_upper().as_str() {
+        match type_upper(c).as_str() {
             "MINION" => types.minion += n,
             "SPELL" => types.spell += n,
             "WEAPON" => types.weapon += n,
@@ -130,9 +130,9 @@ where
             sideboard_dust += cost;
         }
         if let Some(rc) = &c.rune_cost {
-            runes.blood = runes.blood.max(rc.blood.unwrap_or(0.0) as i64);
-            runes.frost = runes.frost.max(rc.frost.unwrap_or(0.0) as i64);
-            runes.unholy = runes.unholy.max(rc.unholy.unwrap_or(0.0) as i64);
+            runes.blood = runes.blood.max(rc.blood);
+            runes.frost = runes.frost.max(rc.frost);
+            runes.unholy = runes.unholy.max(rc.unholy);
         }
     };
 
@@ -164,7 +164,7 @@ mod tests {
     use super::*;
     use crate::cards::RuneCost;
 
-    fn card(dbf: i64, cost: f64, ty: &str, rarity: &str, set: &str) -> CardData {
+    fn card(dbf: i64, cost: i64, ty: &str, rarity: &str, set: &str) -> CardData {
         CardData {
             id: format!("C{dbf}"),
             dbf_id: dbf,
@@ -194,9 +194,9 @@ mod tests {
     #[test]
     fn analysis_sums_main_deck_and_sideboard() {
         let cards = [
-            card(1, 2.0, "MINION", "COMMON", "TITANS"),
-            card(2, 9.0, "SPELL", "LEGENDARY", "TITANS"),
-            card(3, 1.0, "WEAPON", "RARE", "CORE"),
+            card(1, 2, "MINION", "COMMON", "TITANS"),
+            card(2, 9, "SPELL", "LEGENDARY", "TITANS"),
+            card(3, 1, "WEAPON", "RARE", "CORE"),
         ];
         let def = DeckDefinitionLike {
             cards: vec![(1, 2), (2, 1)],
@@ -232,17 +232,17 @@ mod tests {
 
     #[test]
     fn runes_take_component_max_including_sideboard() {
-        let mut dk = card(1, 3.0, "MINION", "EPIC", "TITANS");
+        let mut dk = card(1, 3, "MINION", "EPIC", "TITANS");
         dk.rune_cost = Some(RuneCost {
-            blood: Some(2.0),
-            frost: Some(0.0),
-            unholy: Some(0.0),
+            blood: 2,
+            frost: 0,
+            unholy: 0,
         });
-        let mut dk2 = card(2, 4.0, "SPELL", "RARE", "TITANS");
+        let mut dk2 = card(2, 4, "SPELL", "RARE", "TITANS");
         dk2.rune_cost = Some(RuneCost {
-            blood: Some(1.0),
-            frost: Some(1.0),
-            unholy: Some(0.0),
+            blood: 1,
+            frost: 1,
+            unholy: 0,
         });
         let cards = [dk, dk2];
         let def = DeckDefinitionLike {
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn zero_and_negative_counts_are_ignored() {
-        let cards = [card(1, 2.0, "MINION", "COMMON", "TITANS")];
+        let cards = [card(1, 2, "MINION", "COMMON", "TITANS")];
         let def = DeckDefinitionLike {
             cards: vec![(1, 0), (1, -5)],
             sideboards: vec![],

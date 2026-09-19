@@ -75,3 +75,8 @@ path = "tests/cards_snapshot.rs"
 [[test]]
 name = "archetypes"
 path = "tests/archetypes.rs"
+
+# 集成时补：生产卡库（hm-data）与夹具卡库的口径对拍
+[[test]]
+name = "cards_db_parity"
+path = "tests/cards_db_parity.rs"

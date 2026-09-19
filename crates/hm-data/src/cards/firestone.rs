@@ -230,7 +230,7 @@ pub fn firestone_group<'a>(pack: &'a FirestonePack, name: &str) -> &'a [String] 
 
 /// 牌池是否「看起来是黑暗馈赠」：命中数 ≥ min(3, 池大小)，1–2 张的小池要全中。
 #[must_use]
-pub fn dark_gift_pool_hit(ids: &[String], is_gift: impl Fn(&str) -> bool) -> bool {
+pub fn dark_gift_pool_hit(ids: &[&str], is_gift: impl Fn(&str) -> bool) -> bool {
     if ids.is_empty() {
         return false;
     }
@@ -300,7 +300,7 @@ fn group_id_set(ids: &[String]) -> IndexSet<String> {
 
 /// 池内每一张都在组里才算；缺一张就不标，避免大发现池误撞。
 #[must_use]
-pub fn pool_matches_group(ids: &[String], group: &IndexSet<String>) -> bool {
+pub fn pool_matches_group(ids: &[&str], group: &IndexSet<String>) -> bool {
     if ids.is_empty() || group.is_empty() {
         return false;
     }
@@ -313,10 +313,7 @@ pub fn pool_matches_group(ids: &[String], group: &IndexSet<String>) -> bool {
 
 /// 这组牌属于哪个具名池（TS 的 `specialPoolKeyOf`）；按白名单顺序取第一个全中的。
 #[must_use]
-pub fn special_pool_key_of(
-    ids: &[String],
-    groups: &IndexMap<String, Vec<String>>,
-) -> Option<String> {
+pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>) -> Option<String> {
     if ids.is_empty() || groups.is_empty() {
         return None;
     }
@@ -459,12 +456,9 @@ mod tests {
     #[test]
     fn dark_gift_hit_needs_min_three_or_all() {
         let is_gift = |id: &str| id.starts_with("DG_");
-        assert!(dark_gift_pool_hit(&["DG_1".into(), "DG_2".into()], is_gift));
-        assert!(!dark_gift_pool_hit(&["DG_1".into(), "X".into()], is_gift));
-        assert!(dark_gift_pool_hit(
-            &["DG_1".into(), "DG_2".into(), "DG_3".into(), "X".into()],
-            is_gift
-        ));
+        assert!(dark_gift_pool_hit(&["DG_1", "DG_2"], is_gift));
+        assert!(!dark_gift_pool_hit(&["DG_1", "X"], is_gift));
+        assert!(dark_gift_pool_hit(&["DG_1", "DG_2", "DG_3", "X"], is_gift));
         assert!(!dark_gift_pool_hit(&[], is_gift));
     }
 
@@ -481,10 +475,10 @@ mod tests {
         );
         // CONCOCTIONS 在白名单里更靠前，两组都全中时取它
         assert_eq!(
-            special_pool_key_of(&["DG_1".into(), "DG_2".into()], &groups).as_deref(),
+            special_pool_key_of(&["DG_1", "DG_2"], &groups).as_deref(),
             Some("CONCOCTIONS")
         );
-        assert!(special_pool_key_of(&["OTHER".into()], &groups).is_none());
+        assert!(special_pool_key_of(&["OTHER"], &groups).is_none());
         assert!(special_pool_key_of(&[], &groups).is_none());
     }
 
@@ -493,7 +487,7 @@ mod tests {
         let mut groups = IndexMap::new();
         groups.insert("TOTEMS".to_string(), vec!["CS2_050".to_string()]);
         assert_eq!(
-            special_pool_key_of(&["CORE_CS2_050".into()], &groups).as_deref(),
+            special_pool_key_of(&["CORE_CS2_050"], &groups).as_deref(),
             Some("TOTEMS")
         );
     }

@@ -270,6 +270,38 @@ impl FixtureCardsDb {
     }
 }
 
+/// 用 **hm-data 的生产卡库**读同一份随包快照（`meta.cardsDb == "snapshot"` 的另一条路）。
+///
+/// [`FixtureCardsDb`] 只照搬了 tracker / 战棋用得到的那一面；`hm_data::cards::CardsDb`
+/// 是完整实现（磁盘缓存、build 探测、系列派生、Firestone 解包…）。两者喂同一份
+/// `data/cards-snapshot-zhCN.json.gz` 之后，在 `hm_core::CardsDb` 这个面上必须逐条一致
+/// —— `tests/cards_db_parity.rs` 就是这条口径锁：夹具若被简化过头，那条测试先红。
+///
+/// `cache_dir` 给一个空目录即可：生产库构造时会去读 `card-sets-v1.json`，读不到就回落
+/// 内置 `STANDARD_SETS`，与夹具的同名常量一致。
+///
+/// # Errors
+/// 快照文件读不到、gunzip 失败、或 `decodeCardsSnapshot` 拒绝（版本不符 / 结构不合法）。
+pub fn production_snapshot_db(
+    snapshot_path: &Path,
+    cache_dir: &Path,
+) -> Result<hm_data::cards::CardsDb, String> {
+    let gz =
+        std::fs::read(snapshot_path).map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
+    let plain = hm_data::net::http_client::gunzip_limited(&gz, 64 * 1024 * 1024)
+        .map_err(|e| format!("{}: gunzip {e}", snapshot_path.display()))?;
+    let text = String::from_utf8(plain)
+        .map_err(|e| format!("{}: 不是合法 UTF-8：{e}", snapshot_path.display()))?;
+    let snap = hm_data::cards::snapshot::decode_cards_snapshot(&text)
+        .ok_or_else(|| format!("{}: decode_cards_snapshot 拒绝", snapshot_path.display()))?;
+    let mut db = hm_data::cards::db::CardsDb::new(
+        cache_dir.to_path_buf(),
+        hm_data::cards::db::CardsDbOptions::default(),
+    );
+    db.load_from_array(snap.cards);
+    Ok(db)
+}
+
 /// 共享只读卡库：`Tracker` 要 `Box<dyn CardsDb>`，而 zhCN 快照有 36022 张卡，
 /// 109 个 snapshot case 各建一份要几秒。建一次、按 `Arc` 分发。
 #[derive(Debug, Clone)]

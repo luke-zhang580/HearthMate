@@ -110,7 +110,9 @@ impl CardData {
             rarity: self.rarity.clone(),
             attack: self.attack,
             health: self.health,
-            mechanics: self.mechanics.clone(),
+            // TS `cardDetailsLite`：`c.mechanics && c.mechanics.length > 0` 才展开，
+            // 空表与缺省一样不占位（否则金标里会多出 `"mechanics":[]`）。
+            mechanics: self.mechanics.clone().filter(|m| !m.is_empty()),
             pos: None,
         }
     }

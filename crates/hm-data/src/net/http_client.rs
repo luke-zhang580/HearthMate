@@ -1,7 +1,10 @@
 //! 受限 fetch 的注入接口（`src/main/fetchSafe.ts` 的 Rust 侧收口）。
 //!
-//! > **跨包文件**：`hm_data::net` 模块归 W1-stores，本文件由 W1-cards-cloud 先落地。
-//! > 若 W1-stores 已先合入同名文件，波次 2 合并时以先合入者为准。
+//! > **分工（集成时定案）**：策略判据全在 [`crate::net::policy`]（纯函数，W1-stores），
+//! > 本文件只管注入面与传输。[`ReqwestHttpClient`] 每次请求先把 [`HttpRequest`]
+//! > 投影成 [`FetchPolicy`]（[`HttpRequest::fetch_policy`]），头部合并、重定向判定与
+//! > 目标校验、重试判据、退避时长、尝试次数上限逐项调 `policy` 的函数，
+//! > 传输层不保留第二份同名逻辑。
 //!
 //! # TS → Rust 对应
 //!
@@ -29,11 +32,15 @@
 
 use std::time::Duration;
 
-/// 出站请求统一 UA 标识（`fetchSafe.ts` 的 `HEARTHMATE_USER_AGENT`，逐字节一致）。
-pub const HEARTHMATE_USER_AGENT: &str = "Mozilla/5.0 HearthMate";
+use crate::net::policy::{FetchPolicy, NetError};
 
-/// 最大重定向跳数（`fetchSafe.ts` 的 `MAX_REDIRECTS`）。
-pub const MAX_REDIRECTS: u32 = 5;
+/// 出站请求统一 UA 标识（`fetchSafe.ts` 的 `HEARTHMATE_USER_AGENT`，逐字节一致）。
+///
+/// 转自 [`crate::net::policy`]：常量只有一份。
+pub use crate::net::policy::HEARTHMATE_USER_AGENT;
+
+/// 最大重定向跳数（`fetchSafe.ts` 的 `MAX_REDIRECTS`）。转自 [`crate::net::policy`]。
+pub use crate::net::policy::MAX_REDIRECTS;
 
 /// 重定向策略（`fetchSafe.ts`：`redirect: 'manual'` + 同主机 https 白名单 + 5 跳）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -121,6 +128,26 @@ impl HttpRequest {
         self.headers.push((name.into(), value.into()));
         self
     }
+
+    /// 投影成 [`FetchPolicy`]：**实现方判策略时唯一该看的东西**。
+    ///
+    /// [`HttpRequest`] 是注入面（调用方填什么），[`FetchPolicy`] 是判据面
+    /// （`merged_headers` / `attempts` / `backoff` / `redirect_target` / `retryable`
+    /// 全挂在它上面）。两者字段一一对应，这里只做形态转换，不带任何策略决定。
+    #[must_use]
+    pub fn fetch_policy(&self) -> FetchPolicy {
+        FetchPolicy {
+            timeout: self.timeout,
+            redirect_hosts: self.redirect.extra_hosts.clone(),
+            user_agent: self.user_agent.clone(),
+            headers: self.headers.clone(),
+            max_attempts: self.max_attempts,
+            // `Duration` → 毫秒：`policy` 的夹紧（≤30 s）在 `retry_base_delay()` 里做。
+            retry_base_delay_ms: u64::try_from(self.retry_base_delay.as_millis())
+                .unwrap_or(u64::MAX),
+            max_bytes: usize::try_from(self.max_bytes).unwrap_or(usize::MAX),
+        }
+    }
 }
 
 /// 取数失败。`Status` 的 `Display` 与 TS 的 `HttpStatusError` 逐字一致（`HTTP 404`），
@@ -142,6 +169,39 @@ pub enum HttpError {
     /// 传输层错误（DNS / 连接 / 断流…）。
     #[error("network error: {0}")]
     Network(String),
+}
+
+impl From<NetError> for HttpError {
+    /// [`crate::net::policy`] 的错误 → 注入面的错误。两边是同一组情形的两种命名。
+    fn from(err: NetError) -> Self {
+        match err {
+            NetError::HttpStatus(status) => Self::Status(status),
+            NetError::RedirectRejected(host) => Self::RedirectRejected(host),
+            NetError::TooLarge { got, max } => Self::TooLarge {
+                actual: got,
+                limit: max,
+            },
+            NetError::Timeout => Self::Timeout,
+            NetError::Aborted => Self::Network("aborted".to_string()),
+            NetError::Transport(msg) | NetError::Json(msg) => Self::Network(msg),
+        }
+    }
+}
+
+impl From<&HttpError> for NetError {
+    /// 反向投影，供 [`crate::net::policy::retryable`] 判是否值得重试。
+    fn from(err: &HttpError) -> Self {
+        match err {
+            HttpError::Status(status) => Self::HttpStatus(*status),
+            HttpError::RedirectRejected(host) => Self::RedirectRejected(host.clone()),
+            HttpError::TooLarge { actual, limit } => Self::TooLarge {
+                got: *actual,
+                max: *limit,
+            },
+            HttpError::Timeout => Self::Timeout,
+            HttpError::Network(msg) => Self::Transport(msg.clone()),
+        }
+    }
 }
 
 /// 受限取数。全部实现都必须遵守 `max_bytes` 与 `redirect` 口径。
@@ -286,12 +346,24 @@ pub use reqwest_client::ReqwestHttpClient;
 
 #[cfg(feature = "reqwest-client")]
 mod reqwest_client {
-    //! 生产实现：`reqwest`（rustls）。逐条复现 `fetchSafe.ts` 的策略。
+    //! 生产实现：`reqwest`（rustls）。**策略全部来自 [`crate::net::policy`]**，
+    //! 本模块只负责发请求、读体、计跳数。
+    //!
+    //! | 该做的判断 | 调用的纯函数 |
+    //! | --- | --- |
+    //! | 请求头合并（UA + 显式头） | [`FetchPolicy::merged_headers`] |
+    //! | 这是不是重定向 | [`policy::is_redirect_status`] |
+    //! | 能不能跟这一跳 | [`policy::redirect_target`]（https + 同主机/白名单） |
+    //! | 还要不要重试 | [`policy::retryable`] |
+    //! | 等多久再来 | [`FetchPolicy::backoff`] |
+    //! | 总共试几次 | [`FetchPolicy::attempts`] |
     //!
     //! 代理：reqwest 默认读系统环境变量（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`），
-    //! 对应 TS 侧 Electron `net.fetch` 走系统代理的口径；手动代理由 hm-app 构造时注入。
+    //! 对应 TS 侧 Electron `net.fetch` 走系统代理的口径；手动代理由 hm-app 按
+    //! [`policy::resolve_proxy_config`] 的结果构造 client 时注入。
 
     use super::{HttpClient, HttpError, HttpRequest, MAX_REDIRECTS};
+    use crate::net::policy::{self, FetchPolicy};
 
     /// `reqwest` 阻塞客户端。构造一次全进程复用（连接池）。
     #[derive(Debug)]
@@ -319,42 +391,32 @@ mod reqwest_client {
             Self { inner }
         }
 
-        fn attempt(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        fn attempt(&self, req: &HttpRequest, policy: &FetchPolicy) -> Result<Vec<u8>, HttpError> {
             use std::io::Read as _;
             let mut current = req.url.clone();
             for _ in 0..=req.redirect.hops().min(MAX_REDIRECTS) {
-                let origin = url_host(&current)?;
                 let mut builder = self.inner.get(&current);
                 if let Some(t) = req.timeout {
                     builder = builder.timeout(t);
                 }
-                if let Some(ua) = &req.user_agent {
-                    builder = builder.header(reqwest::header::USER_AGENT, ua);
-                }
-                for (name, value) in &req.headers {
+                for (name, value) in policy.merged_headers() {
                     builder = builder.header(name.as_str(), value.as_str());
                 }
                 let res = builder.send().map_err(map_reqwest_err)?;
-                let status = res.status();
-                if status.is_redirection() {
+                let status = res.status().as_u16();
+                if policy::is_redirect_status(status) {
                     let location = res
                         .headers()
                         .get(reqwest::header::LOCATION)
                         .and_then(|v| v.to_str().ok())
                         .map(str::to_owned)
-                        .ok_or(HttpError::Status(status.as_u16()))?;
-                    let target = resolve_redirect(&current, &location)?;
-                    let target_host = url_host(&target)?;
-                    if !target.starts_with("https://")
-                        || !req.redirect.allows_host(&origin, &target_host)
-                    {
-                        return Err(HttpError::RedirectRejected(target_host));
-                    }
-                    current = target;
+                        .ok_or(HttpError::Status(status))?;
+                    // https + 同主机/白名单 + 相对地址解析，一律交给 policy。
+                    current = policy::redirect_target(&current, &location, policy)?;
                     continue;
                 }
-                if !status.is_success() {
-                    return Err(HttpError::Status(status.as_u16()));
+                if !(200..300).contains(&status) {
+                    return Err(HttpError::Status(status));
                 }
                 // 声明长度先判（TS：`content-length > maxBytes` 直接拒）
                 if let Some(declared) = res.content_length() {
@@ -378,16 +440,8 @@ mod reqwest_client {
                 }
                 return Ok(out);
             }
+            // 跳数耗尽：TS 按最后一次的重定向状态码报错，这里统一用 310（Too many redirects）。
             Err(HttpError::Status(310))
-        }
-    }
-
-    /// 4xx（除 408/429）不重试，与 TS 的 `retryable` 同口径。
-    fn retryable(err: &HttpError) -> bool {
-        match err {
-            HttpError::Status(s) => *s < 400 || *s >= 500 || *s == 408 || *s == 429,
-            HttpError::TooLarge { .. } | HttpError::RedirectRejected(_) => false,
-            _ => true,
         }
     }
 
@@ -399,59 +453,21 @@ mod reqwest_client {
         }
     }
 
-    fn url_host(url: &str) -> Result<String, HttpError> {
-        let rest = url
-            .split_once("://")
-            .map(|(_, rest)| rest)
-            .ok_or_else(|| HttpError::Network(format!("invalid url: {url}")))?;
-        let host = rest
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or_default()
-            .split('@')
-            .next_back()
-            .unwrap_or_default();
-        Ok(host
-            .split(':')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase())
-    }
-
-    /// 只处理绝对与根相对两种 Location（上游实际只会给这两种）。
-    fn resolve_redirect(from: &str, location: &str) -> Result<String, HttpError> {
-        if location.contains("://") {
-            return Ok(location.to_string());
-        }
-        let (scheme, rest) = from
-            .split_once("://")
-            .ok_or_else(|| HttpError::Network(format!("invalid url: {from}")))?;
-        let host = rest.split('/').next().unwrap_or_default();
-        if let Some(path) = location.strip_prefix('/') {
-            Ok(format!("{scheme}://{host}/{path}"))
-        } else {
-            Err(HttpError::RedirectRejected(location.to_string()))
-        }
-    }
-
     impl HttpClient for ReqwestHttpClient {
         fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
-            let attempts = req.max_attempts.clamp(1, 10);
-            let base = req.retry_base_delay.min(std::time::Duration::from_secs(30));
+            let policy = req.fetch_policy();
+            let attempts = policy.attempts();
             let mut last = HttpError::Network("no attempt".into());
             for attempt in 1..=attempts {
-                match self.attempt(req) {
+                match self.attempt(req, &policy) {
                     Ok(bytes) => return Ok(bytes),
                     Err(e) => {
-                        let again = attempt < attempts && retryable(&e);
+                        let again = attempt < attempts && policy::retryable(&(&e).into());
                         last = e;
                         if !again {
                             break;
                         }
-                        let delay = base
-                            .saturating_mul(1u32 << (attempt - 1).min(16))
-                            .min(std::time::Duration::from_secs(30));
-                        std::thread::sleep(delay);
+                        std::thread::sleep(policy.backoff(attempt));
                     }
                 }
             }

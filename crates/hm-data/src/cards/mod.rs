@@ -4,7 +4,7 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `src/main/cards.ts` 的 `CardData` | [`CardData`] |
+//! | `src/main/cards.ts` 的 `CardData` | [`CardData`]（= [`hm_core::cards_db::CardData`]），磁盘形态见 [`CardDataWire`] |
 //! | `src/main/cards.ts` 的 `CardsDb` 类 | [`db::CardsDb`] |
 //! | `src/main/cards.ts` 的 `cardDetailsLite` / `cardDetailsPayload` | [`db::card_details_lite`] 等 |
 //! | `src/main/cardsSnapshot.ts` | [`snapshot`] |
@@ -13,8 +13,27 @@
 //! | `src/main/relatedData.ts` | [`related`] |
 //! | `src/main/firestonePack.ts` + `firestoneExtract.ts` | [`firestone`] |
 //! | `src/main/deckAnalysis.ts` | [`analysis`] |
-//! | `src/shared/cardId.ts` | [`strip_set_prefix`] / [`card_id_lookup_keys`] / [`is_the_coin`] |
-//! | `src/main/collate.ts` | [`compare_card_name`] / [`compare_key`] |
+//! | `src/shared/cardId.ts` | [`strip_set_prefix`] / [`card_id_lookup_keys`] / [`is_the_coin`]（转自 [`hm_core::card_id`]） |
+//! | `src/main/collate.ts` | [`compare_card_name`] / [`compare_key`]（转自 [`hm_core::collate`]，ICU4X zh 定序） |
+
+//! # 内存形态与磁盘形态是两个类型
+//!
+//! [`CardData`] **就是** [`hm_core::cards_db::CardData`]：`hm_core::CardsDb` 的
+//! `get / get_by_alias / get_by_dbf` 返回 `Option<&CardData>`（引用，不是拷贝），
+//! 所以索引里存的必须是 hm-core 那个类型本身，不能是本包的等价物。
+//!
+//! 但磁盘契约管不了 hm-core：`cards-<locale>-v6.json` 的可选字段「缺省即不写」、
+//! 整值 `f64` 要写成整数，这些 serde 细节不该爬进纯逻辑层。于是拆成两个类型：
+//!
+//! | 类型 | 职责 | serde |
+//! | --- | --- | --- |
+//! | [`CardData`]（hm-core） | 内存索引与全部查询的返回类型；`cost` 等为 `i64`，`collectible` / `bgPool` 为 `bool` | 无 |
+//! | [`CardDataWire`] | 磁盘 / 网络形态（v6 缓存、随包快照、HSJSON 裁剪产物） | 有，逐字节对齐 TS |
+//!
+//! 转换只发生在**建索引那一刻**（[`CardDataWire::to_core`]），落盘走的一直是
+//! [`CardDataWire`]，因此 `bgPool` 这类「HSJSON 没给就不写」的字段不会因为内存里
+//! 被摊平成 `false` 而多写进 JSON。两个结构体的 `From` 实现都是穷举字段的，
+//! 任何一侧加字段都会直接编译不过。
 
 pub mod analysis;
 pub mod db;
@@ -26,16 +45,22 @@ pub mod snapshot;
 
 pub use db::CardsDb;
 
+pub use hm_core::card_id::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
+pub use hm_core::cards_db::{CardData, RuneCost};
+pub use hm_core::collate::{compare_card_name, compare_key};
+
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
-/// 卡牌库条目（`src/main/cards.ts` 的 `CardData`）。
+/// 卡牌库条目的**磁盘 / 网络形态**（`src/main/cards.ts` 的 `CardData`）。
 ///
 /// **磁盘格式**：`cards-<locale>-v6.json` 就是这个结构的数组；字段名与 TS 完全一致
 /// （camelCase），可选字段缺省即不写。老缓存能被本结构直接读回来。
+///
+/// 内存索引用的是 [`CardData`]（hm-core 的那个），两者的分工见模块头。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardData {
+pub struct CardDataWire {
     pub id: String,
     pub dbf_id: i64,
     pub name: String,
@@ -62,7 +87,7 @@ pub struct CardData {
     pub spell_school: Option<String>,
     /// 死亡骑士符文消耗（HearthstoneJSON `runeCost`）。
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rune_cost: Option<RuneCost>,
+    pub rune_cost: Option<RuneCostWire>,
     /// 酒馆战棋：酒馆等级（HearthstoneJSON `techLevel`）。
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -92,38 +117,106 @@ pub struct CardData {
     pub deck_duplicate_dbf_id: Option<i64>,
 }
 
-impl CardData {
+impl CardDataWire {
     /// `collectible === true`（TS 侧可选字段，缺省当 false）。
     #[must_use]
     pub fn is_collectible(&self) -> bool {
         self.collectible.unwrap_or(false)
     }
 
-    /// 大写后的类型码；缺省为空串（与 TS 的 `(c.type ?? '').toUpperCase()` 一致）。
+    /// 磁盘形态 → 内存形态（hm-core 的 [`CardData`]）。
+    ///
+    /// 数值一律取整：HSJSON 的 `cost` / `attack` / `health` / `techLevel` / `runeCost.*`
+    /// 恒为整数（[`crate::cards::snapshot::is_valid_card_data`] 只放行有限值），
+    /// 这里做唯一一次 `f64 → i64`；可选布尔按 TS 的「缺省当 false」摊平。
     #[must_use]
-    pub fn type_upper(&self) -> String {
-        self.card_type.as_deref().unwrap_or("").to_ascii_uppercase()
-    }
-
-    /// `mechanics` 是否含某标记。
-    #[must_use]
-    pub fn has_mechanic(&self, mechanic: &str) -> bool {
-        self.mechanics
-            .as_ref()
-            .is_some_and(|m| m.iter().any(|x| x == mechanic))
-    }
-
-    /// 费用取整（VM 侧 `cost` 是 `i64`；HSJSON 的 cost 恒为整数，这里只做一次转换）。
-    #[must_use]
-    pub fn cost_i64(&self) -> i64 {
-        self.cost as i64
+    pub fn to_core(&self) -> CardData {
+        CardData {
+            id: self.id.clone(),
+            dbf_id: self.dbf_id,
+            name: self.name.clone(),
+            cost: self.cost as i64,
+            card_type: self.card_type.clone(),
+            rarity: self.rarity.clone(),
+            card_class: self.card_class.clone(),
+            classes: self.classes.clone(),
+            set: self.set.clone(),
+            collectible: self.collectible.unwrap_or(false),
+            mechanics: self.mechanics.clone(),
+            entourage: self.entourage.clone(),
+            spell_school: self.spell_school.clone(),
+            rune_cost: self.rune_cost.map(|rc| RuneCost {
+                blood: rc.blood.unwrap_or(0.0) as i64,
+                frost: rc.frost.unwrap_or(0.0) as i64,
+                unholy: rc.unholy.unwrap_or(0.0) as i64,
+            }),
+            tech_level: self.tech_level.map(|v| v as i64),
+            races: self.races.clone(),
+            attack: self.attack.map(|v| v as i64),
+            health: self.health.map(|v| v as i64),
+            bg_pool: self.bg_pool.unwrap_or(false),
+            counterpart_dbf_id: self.counterpart_dbf_id,
+            deck_duplicate_dbf_id: self.deck_duplicate_dbf_id,
+        }
     }
 }
 
-/// 死亡骑士符文消耗（`CardData.runeCost`）。
+impl From<&CardDataWire> for CardData {
+    fn from(wire: &CardDataWire) -> Self {
+        wire.to_core()
+    }
+}
+
+impl From<&CardData> for CardDataWire {
+    /// 内存形态 → 磁盘形态。
+    ///
+    /// **只用于测试与工具**：正常落盘路径写的一直是下载 / 快照解出来的原始
+    /// [`CardDataWire`]，不经过这一步。原因是 `bgPool` / `collectible` 在 TS 侧是
+    /// 「HSJSON 给了才写」的可选字段，而内存形态已经摊平成 `bool`，反向转换只能
+    /// 无条件写出来——那会让 `cards-*-v6.json` 比 TS 版多出字段。
+    fn from(core: &CardData) -> Self {
+        Self {
+            id: core.id.clone(),
+            dbf_id: core.dbf_id,
+            name: core.name.clone(),
+            cost: core.cost as f64,
+            card_type: core.card_type.clone(),
+            rarity: core.rarity.clone(),
+            card_class: core.card_class.clone(),
+            classes: core.classes.clone(),
+            set: core.set.clone(),
+            collectible: Some(core.collectible),
+            mechanics: core.mechanics.clone(),
+            entourage: core.entourage.clone(),
+            spell_school: core.spell_school.clone(),
+            rune_cost: core.rune_cost.map(|rc| RuneCostWire {
+                blood: Some(rc.blood as f64),
+                frost: Some(rc.frost as f64),
+                unholy: Some(rc.unholy as f64),
+            }),
+            tech_level: core.tech_level.map(|v| v as f64),
+            races: core.races.clone(),
+            attack: core.attack.map(|v| v as f64),
+            health: core.health.map(|v| v as f64),
+            bg_pool: Some(core.bg_pool),
+            counterpart_dbf_id: core.counterpart_dbf_id,
+            deck_duplicate_dbf_id: core.deck_duplicate_dbf_id,
+        }
+    }
+}
+
+/// 大写后的类型码；缺省为空串（与 TS 的 `(c.type ?? '').toUpperCase()` 一致）。
+///
+/// [`CardData`] 是 hm-core 的类型，本包加不了固有方法，写成自由函数。
+#[must_use]
+pub fn type_upper(card: &CardData) -> String {
+    card.card_type.as_deref().unwrap_or("").to_ascii_uppercase()
+}
+
+/// 死亡骑士符文消耗的磁盘形态（`CardDataWire.runeCost`）。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RuneCost {
+pub struct RuneCostWire {
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "serialize_opt_f64_compact"
@@ -217,146 +310,26 @@ pub(crate) fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> Result
     }
 }
 
-/* ───────────────────────── src/shared/cardId.ts ───────────────────────── */
+/* ───────────────────── src/shared/cardId.ts / src/main/collate.ts ─────────────────────
 
-/// 剥去 `CORE_` / `VAN_` 集合前缀（大小写不敏感）。
-///
-/// > 唯一实现在 TS 侧的 `src/shared/cardId.ts`；架构表把它归给 `hm-core::card_id`
-/// > （W1-rules）。那个模块尚未落地，本包先在这里实现；波次 2 合并时若 hm-core 已有，
-/// > 改成 re-export 即可（行为必须一致，本文件的单测就是口径锁）。
-#[must_use]
-pub fn strip_set_prefix(card_id: &str) -> &str {
-    for prefix in ["CORE_", "VAN_"] {
-        if card_id.len() >= prefix.len() && card_id[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            return &card_id[prefix.len()..];
-        }
-    }
-    card_id
-}
+   两组函数都已由 hm-core 落地（`hm_core::card_id` / `hm_core::collate`），本包在文件
+   顶部 re-export，不再自己实现：
 
-/// `CORE_` / `VAN_` 复刻与基础 id 的互查键：`[原 id, 剥前缀 id, CORE_+剥前缀, VAN_+剥前缀]`，
-/// 去重保序。查表两端都用它建键 / 取键。
-#[must_use]
-pub fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
-    if card_id.is_empty() {
-        return Vec::new();
-    }
-    let stripped = strip_set_prefix(card_id);
-    let mut keys = vec![card_id.to_string()];
-    if stripped != card_id {
-        keys.push(stripped.to_string());
-    }
-    for prefix in ["CORE_", "VAN_"] {
-        let alt = format!("{prefix}{stripped}");
-        if !keys.iter().any(|k| k == &alt) {
-            keys.push(alt);
-        }
-    }
-    keys
-}
-
-/// 开局幸运币（后手判定）。经典 id 是 `GAME_005`；各资料片有皮肤变体
-/// （`REV_COIN2` / `TLC_COIN1` / `JAIL_EVENT_COIN`…）。不认附魔 `GAME_005e`、剧情多枚币。
-#[must_use]
-pub fn is_the_coin(card_id: &str) -> bool {
-    if card_id.is_empty() {
-        return false;
-    }
-    let id = strip_set_prefix(card_id);
-    if id == "GAME_005" {
-        return true;
-    }
-    // TS：/^(?:[A-Z][A-Z0-9]*_)(?:EVENT_)?COIN\d*$/i
-    let Some((prefix, rest)) = id.split_once('_') else {
-        return false;
-    };
-    if prefix.is_empty() {
-        return false;
-    }
-    let mut chars = prefix.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_alphabetic() {
-        return false;
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric()) {
-        return false;
-    }
-    let tail = rest.strip_prefix("EVENT_").unwrap_or(rest);
-    let Some(digits) = strip_prefix_ci(tail, "COIN") else {
-        return false;
-    };
-    digits.chars().all(|c| c.is_ascii_digit())
-}
-
-fn strip_prefix_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
-    if value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&value[prefix.len()..])
-    } else {
-        None
-    }
-}
-
-/* ───────────────────────── src/main/collate.ts ───────────────────────── */
-
-/// 卡名定序（TS 的 `compareCardName`，`Intl.Collator(['zh-Hans-CN','zh'])`）。
-///
-/// # 已知偏差（`knownDivergence: cards/collate`）
-///
-/// TS 用 ICU 的 zh 定序：汉字按**拼音**排。Rust 标准库没有 ICU，本仓库也不打算为排序
-/// 引入 `icu_collator`（数据包 >10 MB，且九个 worktree 共用 target）。这里的口径是：
-///
-/// 1. ASCII 段按**大小写不敏感**比较（与 ICU 的拉丁一级权重一致，`Ace` < `ace` 只在
-///    末位平手键上体现），
-/// 2. 非 ASCII 退化为码点序。
-///
-/// 影响面：只有**中文卡名列表的显示顺序**（奥秘候选池、生成池、衍生卡浮窗）。
-/// 数值、命中判定、金标 JSON 的键序（canonical JSON 自己排序）都不受影响。
-/// 波次 2 若接入 ICU，替换本函数一处即可。
-#[must_use]
-pub fn compare_card_name(a: &str, b: &str) -> Ordering {
-    let mut ai = a.chars();
-    let mut bi = b.chars();
-    loop {
-        match (ai.next(), bi.next()) {
-            (None, None) => break,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) => {
-                let (lx, ly) = (lower_ascii(x), lower_ascii(y));
-                if lx != ly {
-                    return lx.cmp(&ly);
-                }
-            }
-        }
-    }
-    // 一级权重相同：按原串码点序定末位，保证全序且确定。
-    a.cmp(b)
-}
-
-fn lower_ascii(c: char) -> char {
-    if c.is_ascii_uppercase() {
-        c.to_ascii_lowercase()
-    } else {
-        c
-    }
-}
-
-/// 键序定序（TS 的 `compareKey`）：cardId / race / school 等 ASCII 键按码点序，
-/// 不受系统 locale 影响。
-#[must_use]
-pub fn compare_key(a: &str, b: &str) -> Ordering {
-    a.cmp(b)
-}
+   - `strip_set_prefix` / `card_id_lookup_keys` / `is_the_coin`：W1-rules 的
+     `hm_core::card_id`，与本包原实现逐条同口径（单测在 hm-core 那边）。
+   - `compare_card_name` / `compare_key`：`hm_core::collate`，走 ICU4X 的 zh 默认
+     （拼音）整理，与 Node `Intl.Collator(['zh-Hans-CN','zh'])` 逐字一致。
+     本包原先那版是**无 ICU 的退化实现**（ASCII 大小写不敏感 + 码点序），
+     曾以 `knownDivergence: cards/collate` 登记在本文件的文档注释里；
+     hm-core 的 ICU4X 版合入后该偏差不复存在，登记随实现一并撤销。
+*/
 
 /// 卡池排序键：先费用后卡名（TS 里反复出现的
 /// `(a, b) => a.cost - b.cost || compareCardName(a.name, b.name)`）。
 #[must_use]
 pub fn compare_by_cost_then_name(a: &CardData, b: &CardData) -> Ordering {
     a.cost
-        .partial_cmp(&b.cost)
-        .unwrap_or(Ordering::Equal)
+        .cmp(&b.cost)
         .then_with(|| compare_card_name(&a.name, &b.name))
 }
 
@@ -365,61 +338,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strip_set_prefix_is_case_insensitive() {
-        assert_eq!(strip_set_prefix("CORE_CS2_029"), "CS2_029");
-        assert_eq!(strip_set_prefix("Core_CS2_029"), "CS2_029");
-        assert_eq!(strip_set_prefix("VAN_EX1_001"), "EX1_001");
-        assert_eq!(strip_set_prefix("CS2_029"), "CS2_029");
-        assert_eq!(strip_set_prefix(""), "");
-    }
-
-    #[test]
-    fn lookup_keys_match_ts_order_and_dedupe() {
-        assert_eq!(
-            card_id_lookup_keys("CS2_029"),
-            vec!["CS2_029", "CORE_CS2_029", "VAN_CS2_029"]
-        );
-        assert_eq!(
-            card_id_lookup_keys("CORE_CS2_029"),
-            vec!["CORE_CS2_029", "CS2_029", "VAN_CS2_029"]
-        );
-        assert!(card_id_lookup_keys("").is_empty());
-    }
-
-    #[test]
-    fn the_coin_variants() {
-        assert!(is_the_coin("GAME_005"));
-        assert!(is_the_coin("CORE_GAME_005"));
-        assert!(is_the_coin("REV_COIN2"));
-        assert!(is_the_coin("TLC_COIN1"));
-        assert!(is_the_coin("JAIL_EVENT_COIN"));
-        assert!(!is_the_coin("GAME_005e"));
-        assert!(!is_the_coin(""));
-        assert!(!is_the_coin("COIN"));
-    }
-
-    #[test]
-    fn compare_card_name_is_case_insensitive_first() {
-        assert_eq!(compare_card_name("apple", "Banana"), Ordering::Less);
-        assert_eq!(compare_card_name("Apple", "apple"), Ordering::Less);
-        assert_eq!(compare_card_name("same", "same"), Ordering::Equal);
-    }
-
-    #[test]
-    fn compare_key_is_code_point_order() {
-        assert_eq!(compare_key("A", "a"), Ordering::Less);
-        assert_eq!(compare_key("b", "a"), Ordering::Greater);
-    }
-
-    #[test]
     fn card_data_round_trips_v6_cache_shape() {
         // 逐字节兼容锁：TS 写出来的 cards-*-v6.json 条目必须能原样读回、原样写回。
         let text = r#"{"id":"CS2_029","dbfId":315,"name":"火球术","cost":4,"type":"SPELL","rarity":"FREE","cardClass":"MAGE","set":"CORE","collectible":true,"mechanics":["SECRET"],"attack":0}"#;
-        let card: CardData = serde_json::from_str(text).expect("parse");
+        let card: CardDataWire = serde_json::from_str(text).expect("parse");
         assert_eq!(card.id, "CS2_029");
         assert_eq!(card.dbf_id, 315);
         assert!(card.is_collectible());
-        assert!(card.has_mechanic("SECRET"));
+        assert_eq!(card.to_core().cost, 4);
+        assert!(card.to_core().collectible);
+        assert!(card.to_core().has_mechanic("SECRET"));
         let back = serde_json::to_value(&card).expect("serialize");
         let orig: serde_json::Value = serde_json::from_str(text).expect("parse json");
         assert_eq!(back, orig);

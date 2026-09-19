@@ -22,7 +22,10 @@
 //! | `Map` 插入序 | `Vec<CardData>` + `IndexMap<_, usize>` | 保 JS `Map` 的插入序语义（按名去重「先到先得」依赖它） |
 //! | `onChange?()` 回调 | [`CardsDb::take_changed`] | 数据层不持有 UI 回调；调用方每次操作后查一次标志位 |
 
-use super::{card_id_lookup_keys, compare_by_cost_then_name, strip_set_prefix, CardData};
+use super::{
+    card_id_lookup_keys, compare_by_cost_then_name, strip_set_prefix, type_upper, CardData,
+    CardDataWire,
+};
 use crate::cards::firestone::{self, FirestonePack};
 use crate::cards::related::{self, related_data_entry_count, RelatedData, RelatedFetchError};
 use crate::cards::sets::{
@@ -33,7 +36,9 @@ use crate::cards::snapshot::{
     self, cards_snapshot_file_name, is_valid_cards_array, map_hsjson_cards, parse_hsjson_build,
 };
 use crate::net::http_client::{gunzip_limited, HttpClient, HttpRequest};
-use hm_core::types::CardLiteVM;
+use hm_core::cards_db::{BgCard, BgMinionPool, RelatedGroups};
+use hm_core::rules::gen_pool::{card_matches_gen_pool, GenPoolCard, GenPoolFilter};
+use hm_core::rules::RuleSet;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -217,7 +222,7 @@ pub fn arena_sets_sentinel<'a>(
 ) -> ArenaSetsSentinelResult {
     let mut counts: IndexMap<String, usize> = IndexMap::new();
     for c in cards {
-        if !c.is_collectible() {
+        if !c.collectible {
             continue;
         }
         let Some(set) = c.set.as_deref().filter(|s| !s.is_empty()) else {
@@ -268,6 +273,20 @@ impl CardPoolFormat {
         match format {
             Some(2) => Self::Standard,
             _ => Self::Wild,
+        }
+    }
+}
+
+impl From<hm_core::cards_db::CardPoolFormat> for CardPoolFormat {
+    /// hm-core 的三档 → 本包的四档。
+    ///
+    /// hm-core 侧没有 `Arena`：竞技场卡池是 hm-data 自己按官方赛季白名单派生的
+    /// （[`CardsDb::arena_sets`]），纯逻辑层用不到，也就没进 trait 的枚举。
+    fn from(value: hm_core::cards_db::CardPoolFormat) -> Self {
+        match value {
+            hm_core::cards_db::CardPoolFormat::Standard => Self::Standard,
+            hm_core::cards_db::CardPoolFormat::Wild => Self::Wild,
+            hm_core::cards_db::CardPoolFormat::None => Self::None,
         }
     }
 }
@@ -387,7 +406,12 @@ pub struct CardsDb {
     arena_sentinel: ArenaSetsSentinelResult,
     secret_pool: Mutex<IndexMap<String, Vec<String>>>,
     gen_pool_cache: Mutex<IndexMap<String, Vec<String>>>,
-    bg_minions_cache: Mutex<Option<IndexMap<i64, Vec<usize>>>>,
+    /// [`hm_core::CardsDb::bg_minions_by_tier`] 的缓存。
+    ///
+    /// 存的是**成品 `Arc`** 而不是下标：调用方（`BgOps::bg_pool_vm`）按 `Arc::ptr_eq`
+    /// 判缓存命中，每次返回新 `Arc` 等于缓存永不命中。只有 [`CardsDb::index`]
+    /// （卡库重载）才会把它清空换新。
+    bg_minions_cache: Mutex<Option<BgMinionPool>>,
 }
 
 /// [`CardsDb::new`] 的可选参数（TS 构造器的 `opts`）。
@@ -528,7 +552,7 @@ impl CardsDb {
     }
 
     /// 测试 / 离线场景：不经网络与缓存，直接注入卡牌数据。
-    pub fn load_from_array(&mut self, raw: Vec<CardData>) {
+    pub fn load_from_array(&mut self, raw: Vec<CardDataWire>) {
         self.index(raw);
         self.loaded_locale = Some(self.locale.clone());
         self.status = CardsDbStatus::Ready;
@@ -688,7 +712,7 @@ impl CardsDb {
     }
 
     /// 从 HearthstoneJSON 下载并裁剪为 `CardData` 列表。
-    fn download(&self, http: &dyn HttpClient, locale: &str) -> Result<Vec<CardData>, String> {
+    fn download(&self, http: &dyn HttpClient, locale: &str) -> Result<Vec<CardDataWire>, String> {
         let req = HttpRequest::new(
             snapshot::hsjson_cards_url(locale),
             CARDS_JSON_MAX_BYTES,
@@ -700,7 +724,13 @@ impl CardsDb {
     }
 
     /// 落盘卡表 + build 元数据；失败只记 `persist_error`（内存已可用，不能丢整份数据）。
-    fn persist_cards(&mut self, cache: &Path, locale: &str, raw: &[CardData], build: Option<i64>) {
+    fn persist_cards(
+        &mut self,
+        cache: &Path,
+        locale: &str,
+        raw: &[CardDataWire],
+        build: Option<i64>,
+    ) {
         let meta = CardsCacheMeta {
             v: CARDS_META_VERSION,
             build,
@@ -764,7 +794,7 @@ impl CardsDb {
             let _ = std::fs::remove_file(cache);
             return false;
         }
-        let Some(cards) = parsed.and_then(|v| serde_json::from_value::<Vec<CardData>>(v).ok())
+        let Some(cards) = parsed.and_then(|v| serde_json::from_value::<Vec<CardDataWire>>(v).ok())
         else {
             let _ = std::fs::remove_file(cache);
             return false;
@@ -784,12 +814,14 @@ impl CardsDb {
 
     /* ---------------- 索引 ---------------- */
 
-    fn index(&mut self, raw: Vec<CardData>) {
+    /// 整表重建索引：磁盘形态 [`CardDataWire`] 在这里、也只在这里转成内存形态
+    /// [`CardData`]（`hm_core::cards_db::CardData`）。
+    fn index(&mut self, raw: Vec<CardDataWire>) {
         self.cards.clear();
         self.by_id.clear();
         self.by_dbf.clear();
         self.clear_pool_caches();
-        for c in raw {
+        for c in raw.iter().map(CardDataWire::to_core) {
             // JS `Map.set` 语义：键已存在时保持位置、替换值
             match self.by_id.get(&c.id).copied() {
                 Some(idx) => {
@@ -879,14 +911,14 @@ impl CardsDb {
             .cards
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.is_collectible() && c.dbf_id != 0)
+            .filter(|(_, c)| c.collectible && c.dbf_id != 0)
             .map(|(idx, c)| {
                 let rarity_upper = c.rarity.as_deref().unwrap_or("").to_ascii_uppercase();
                 SearchEntry {
                     idx,
                     name_lower: c.name.to_lowercase(),
                     id_lower: c.id.to_lowercase(),
-                    type_upper: c.type_upper(),
+                    type_upper: type_upper(c),
                     class_upper: c.card_class.as_deref().unwrap_or("").to_ascii_uppercase(),
                     classes_upper: c
                         .classes
@@ -1007,13 +1039,14 @@ impl CardsDb {
                 continue;
             }
             if cost == "7+" {
-                if c.cost < 7.0 {
+                if c.cost < 7 {
                     continue;
                 }
             } else if !cost.is_empty() {
-                match cost.parse::<f64>() {
-                    // TS：`c.cost !== Number(cost)`；`Number('abc')` 是 NaN，比较恒 true → 全部跳过
-                    Ok(want) if (c.cost - want).abs() < f64::EPSILON => {}
+                // TS：`c.cost !== Number(cost)`；`Number('abc')` 是 NaN、`Number('3.5')`
+                // 是小数，都与整数费用比不相等 → 全部跳过，与「解析不出 i64 即跳过」等价。
+                match cost.parse::<i64>() {
+                    Ok(want) if c.cost == want => {}
                     _ => continue,
                 }
             }
@@ -1027,41 +1060,43 @@ impl CardsDb {
         out
     }
 
-    /// 当前战棋随从池：仅 `bgPool` 为真的随从，按 `techLevel` 分组，组内按 cost→name 排序。
+    /// 当前战棋随从池：仅 `bgPool` 为真**且** `techLevel` 有值的随从，按酒馆等级分组，
+    /// 组内 `cost → compare_card_name(name)`（TS `bgMinionsByTier`）。
+    ///
+    /// 返回的 [`BgMinionPool`] 是缓存里的那一个 `Arc`：TS 侧同名方法带缓存、调用方按
+    /// `Map` 身份判命中，Rust 侧对应 [`std::sync::Arc::ptr_eq`]。缓存只在
+    /// [`CardsDb::index`]（卡库重载）时失效，因此同一份卡表上连续调用恒返回同一指针。
     #[must_use]
-    pub fn bg_minions_by_tier(&self) -> IndexMap<i64, Vec<CardData>> {
+    pub fn bg_minions_by_tier(&self) -> BgMinionPool {
         if let Ok(cache) = self.bg_minions_cache.lock() {
             if let Some(hit) = cache.as_ref() {
-                return self.materialize_tiers(hit);
+                return BgMinionPool::clone(hit);
             }
         }
-        let mut buckets: IndexMap<i64, Vec<usize>> = IndexMap::new();
+        let mut idx_buckets: IndexMap<i64, Vec<usize>> = IndexMap::new();
         for (idx, c) in self.cards.iter().enumerate() {
-            if c.bg_pool != Some(true) {
+            if !c.bg_pool {
                 continue;
             }
-            let Some(tier) = c.tech_level.filter(|t| t.is_finite()) else {
+            let Some(tier) = c.tech_level else {
                 continue;
             };
-            buckets.entry(tier as i64).or_default().push(idx);
+            idx_buckets.entry(tier).or_default().push(idx);
         }
-        for arr in buckets.values_mut() {
-            arr.sort_by(|a, b| compare_by_cost_then_name(&self.cards[*a], &self.cards[*b]));
+        let mut buckets: IndexMap<i64, Vec<BgCard>> = IndexMap::new();
+        for (tier, mut idxs) in idx_buckets {
+            idxs.sort_by(|a, b| compare_by_cost_then_name(&self.cards[*a], &self.cards[*b]));
+            buckets.insert(
+                tier,
+                idxs.iter().map(|i| self.cards[*i].to_bg_card()).collect(),
+            );
         }
+        let pool: BgMinionPool = std::sync::Arc::new(buckets);
         if let Ok(mut cache) = self.bg_minions_cache.lock() {
-            *cache = Some(buckets.clone());
+            // 竞态下另一个线程可能已经填好；沿用已存的那份，保住 `Arc` 身份的唯一性。
+            return BgMinionPool::clone(cache.get_or_insert(pool));
         }
-        self.materialize_tiers(&buckets)
-    }
-
-    fn materialize_tiers(
-        &self,
-        buckets: &IndexMap<i64, Vec<usize>>,
-    ) -> IndexMap<i64, Vec<CardData>> {
-        buckets
-            .iter()
-            .map(|(tier, idxs)| (*tier, idxs.iter().map(|i| self.cards[*i].clone()).collect()))
-            .collect()
+        pool
     }
 
     /// 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列。
@@ -1083,7 +1118,7 @@ impl CardsDb {
         }
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         for (idx, c) in self.cards.iter().enumerate() {
-            if !c.is_collectible()
+            if !c.collectible
                 || c.card_type.as_deref() != Some("SPELL")
                 || c.card_class.as_deref() != Some(klass)
                 || !c.has_mechanic("SECRET")
@@ -1132,7 +1167,7 @@ impl CardsDb {
         }
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         for (idx, c) in self.cards.iter().enumerate() {
-            if !c.is_collectible() || c.set.as_deref() == Some("VANILLA") {
+            if !c.collectible || c.set.as_deref() == Some("VANILLA") {
                 continue;
             }
             if !self.format_allows(format, c.set.as_deref()) {
@@ -1155,6 +1190,51 @@ impl CardsDb {
             }
         }
         self.finish_pool(&self.gen_pool_cache, key, by_name)
+    }
+
+    /// [`CardsDb::secrets_of_class_with`] 接 `hm_core::rules`：同名多版本时优先保留
+    /// **触发规则表覆盖到**的那一版（TS：`SECRET_TRIGGERS[normalizeSecretId(id)]`）。
+    ///
+    /// trait 的 `secrets_of_class` 拿不到 [`RuleSet`]（规则表在 hm-app 侧加载），
+    /// 需要加权的调用方走这一条；两条路共用同一份 `secret_pool` 缓存，缓存键相同，
+    /// 因此**先调哪一条，哪一条的结果就被缓存**——hm-app 在卡库就绪后统一走本方法。
+    #[must_use]
+    pub fn secrets_of_class_ruled(
+        &self,
+        klass: &str,
+        format: CardPoolFormat,
+        rules: &RuleSet,
+    ) -> Vec<CardData> {
+        let secrets = rules.secrets();
+        self.secrets_of_class_with(klass, format, |id| {
+            secrets
+                .triggers()
+                .contains_key(&secrets.normalize_secret_id(id))
+        })
+    }
+
+    /// [`CardsDb::collectible_pool_with`] 接 `hm_core::rules`：按
+    /// [`GenPoolFilter`] 裁剪生成 / 发现池（TS `collectiblePool(filter, format, klass?)`）。
+    ///
+    /// 缓存键 = `JSON.stringify(filter) | klass | format`（TS 是
+    /// `${JSON.stringify(filter)}|${format}|${klass ?? ''}`；字段顺序不同但同样唯一，
+    /// 这个键不进磁盘也不进 IPC）。过滤器序列化失败时退化成 `#unkeyed`，
+    /// 只影响缓存命中率不影响结果。
+    #[must_use]
+    pub fn collectible_pool_filtered(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        let key = format!(
+            "{}|{}",
+            serde_json::to_string(filter).unwrap_or_else(|_| "#unkeyed".to_string()),
+            klass.unwrap_or("")
+        );
+        self.collectible_pool_with(&key, format, |c| {
+            card_matches_gen_pool(&gen_pool_card_of(c), filter, klass)
+        })
     }
 
     fn format_allows(&self, format: CardPoolFormat, set: Option<&str>) -> bool {
@@ -1498,13 +1578,13 @@ impl CardsDb {
 
     /// 这组牌属于哪个 Firestone 具名池。
     #[must_use]
-    pub fn special_pool_key_of(&self, ids: &[String]) -> Option<String> {
+    pub fn special_pool_key_of(&self, ids: &[&str]) -> Option<String> {
         firestone::special_pool_key_of(ids, &self.firestone_groups)
     }
 
     /// 牌池是否「看起来是黑暗馈赠」。
     #[must_use]
-    pub fn pool_looks_like_dark_gifts(&self, ids: &[String]) -> bool {
+    pub fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
         if self.dark_gifts.is_empty() {
             return false;
         }
@@ -1699,15 +1779,6 @@ impl CardsDb {
     }
 }
 
-/// [`CardsDb::related_groups`] 的结果。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct RelatedGroups {
-    /// 会产生这张牌的母卡。
-    pub parents: Vec<CardData>,
-    /// 这张牌产生的衍生物 / 相关卡。
-    pub tokens: Vec<CardData>,
-}
-
 /// 多个候选衍生关系文件按 mtime 择优（TS `loadRelated` 的纯逻辑部分）。
 ///
 /// 现有快照没有版本元数据，因此在全部合法候选中按 mtime 选最新者；同 mtime 保持传入
@@ -1736,40 +1807,43 @@ pub fn pick_newest_related(candidates: &[(Value, i64)], now_ms: i64) -> Option<R
 /* ═══════════════════════ hm_core::CardsDb 实现 ═══════════════════════ */
 
 impl hm_core::CardsDb for CardsDb {
-    fn get_by_alias(&self, card_id: &str) -> Option<CardLiteVM> {
-        self.get_by_alias(card_id).map(card_lite_of)
+    /* 下面的转发都调到**同名固有方法**上（固有方法优先于 trait 方法解析），
+    不会自递归；语义与 TS `src/main/cards.ts` 的同名方法逐条对应。 */
+
+    fn get(&self, card_id: &str) -> Option<&CardData> {
+        self.get(card_id)
     }
 
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<CardLiteVM> {
-        self.get_by_dbf(dbf_id).map(card_lite_of)
+    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+        self.get_by_alias(card_id)
     }
 
-    /// 衍生关系组。
+    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+        self.get_by_dbf(dbf_id)
+    }
+
+    /// 衍生关系组（TS `relatedGroupsOf`：`{ parents, tokens }`）。
+    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
+        self.related_groups(card_id)
+    }
+
+    /// 某职业的全部可收藏奥秘。
     ///
-    /// TS 的 `relatedGroupsOf` 把四个来源（官方 `childIds`、Firestone related、
-    /// `entourage`、token 命名）**合并成一组**再输出，所以这里返回 0 或 1 组：
-    /// 非空时是 `[tokens]`。母卡侧（`parents`）不进这个接口——它只喂「这张母卡会产生什么」；
-    /// 需要母卡的调用方用 [`CardsDb::related_groups`]。
-    fn related_groups_of(&self, card_id: &str) -> Vec<Vec<String>> {
-        let tokens = self.related_groups(card_id).tokens;
-        if tokens.is_empty() {
-            return Vec::new();
-        }
-        vec![tokens.into_iter().map(|c| c.id).collect()]
+    /// 同名多版本这里走「先到先得」：规则表（`SECRET_TRIGGERS`）不在 trait 的入参里，
+    /// 需要加权的调用方用 [`CardsDb::secrets_of_class_ruled`]，两者共用同一份缓存。
+    fn secrets_of_class(
+        &self,
+        class: &str,
+        format: hm_core::cards_db::CardPoolFormat,
+    ) -> Vec<CardData> {
+        self.secrets_of_class_with(class, format.into(), |_| false)
     }
 
-    /// 某职业的全部奥秘。
+    /// 可收藏卡池（阶段 0 骨架签名：只按格式裁剪，不带 `GenPoolFilter`）。
     ///
-    /// trait 不带 `format` 参数，按 TS 的默认值 `'wild'` 走（全卡池）；
-    /// 同名多版本用「先到先得」，规则表加权版见 [`CardsDb::secrets_of_class_with`]。
-    fn secrets_of_class(&self, class: &str) -> Vec<String> {
-        self.secrets_of_class_with(class, CardPoolFormat::Wild, |_| false)
-            .into_iter()
-            .map(|c| c.id)
-            .collect()
-    }
-
-    /// 可收藏卡池（按格式过滤；`format` 为 `None` 表示不限）。
+    /// 带过滤器的那版是 [`CardsDb::collectible_pool_filtered`]（已接
+    /// `hm_core::rules::gen_pool::card_matches_gen_pool`）；trait 侧的重整留给 W1-rules
+    /// 收口签名后再做，见 `hm_core::cards_db` 模块头。
     fn collectible_pool(&self, format: Option<i64>) -> Vec<String> {
         let fmt = CardPoolFormat::from_format_code(format);
         self.collectible_pool_with("#all", fmt, |_| true)
@@ -1786,33 +1860,45 @@ impl hm_core::CardsDb for CardsDb {
         self.is_dark_gift_id(card_id)
     }
 
-    /// 单张卡属于哪个 Firestone 具名池（把它当作大小为 1 的池判定）。
-    fn special_pool_key(&self, card_id: &str) -> Option<String> {
-        self.special_pool_key_of(std::slice::from_ref(&card_id.to_string()))
+    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+        self.pool_looks_like_dark_gifts(ids)
+    }
+
+    /// 这**一组**候选属于哪个 Firestone 具名池（TS `specialPoolKey(ids)`）。
+    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+        self.special_pool_key_of(ids)
     }
 
     fn is_standard_set(&self, set: &str) -> bool {
         self.is_standard_set_opt(Some(set))
     }
 
-    fn name_of(&self, card_id: &str) -> Option<String> {
-        self.get_by_alias(card_id).map(|c| c.name.clone())
+    /* `name_of` / `bg_card` / `bg_card_by_alias` 用 trait 的默认实现：
+    默认实现就是「查表 + 投影」，与本包的固有 `name_of` 逐字同义。 */
+
+    fn bg_minions_by_tier(&self) -> BgMinionPool {
+        self.bg_minions_by_tier()
     }
 }
 
-/// `CardData` → `CardLiteVM`（TS 的 `cardDetailsLite`；缺攻血 / 关键词不占位）。
+/// [`CardData`] → `hm_core::rules` 看的卡面投影（[`GenPoolCard`]）。
+///
+/// TS 侧 `cardMatchesGenPool` 直接吃 `CardData`；Rust 侧规则层不认识卡库类型，
+/// 用这个只读子集传参。字段一一对应，没有任何口径转换。
 #[must_use]
-pub fn card_lite_of(c: &CardData) -> CardLiteVM {
-    CardLiteVM {
-        card_id: c.id.clone(),
-        name: c.name.clone(),
-        cost: c.cost_i64(),
+pub fn gen_pool_card_of(c: &CardData) -> GenPoolCard {
+    GenPoolCard {
+        id: Some(c.id.clone()),
         card_type: c.card_type.clone(),
+        mechanics: c.mechanics.clone(),
+        races: c.races.clone(),
+        spell_school: c.spell_school.clone(),
         rarity: c.rarity.clone(),
-        attack: c.attack.map(|a| a as i64),
-        health: c.health.map(|h| h as i64),
-        mechanics: c.mechanics.clone().filter(|m| !m.is_empty()),
-        pos: None,
+        cost: c.cost,
+        attack: c.attack,
+        health: c.health,
+        card_class: c.card_class.clone(),
+        classes: c.classes.clone(),
     }
 }
 
@@ -1825,7 +1911,10 @@ struct LocalCardsLoad {
     /// v5 旧缓存缺 attack：无论 build 如何都要升级到 v6。
     upgradable: bool,
     /// 随包快照命中时保留卡表，便于 build 相等时直接落成用户缓存。
-    cards: Option<Vec<CardData>>,
+    ///
+    /// 保留的是**磁盘形态**：这份数据的去向就是 `cards-<locale>-v6.json`，
+    /// 不经内存形态往返，`bgPool` 之类「HSJSON 没给就不写」的字段才不会被摊平。
+    cards: Option<Vec<CardDataWire>>,
 }
 
 /// `cards-<locale>-v6.meta.json` 的正文。
@@ -1866,15 +1955,15 @@ mod tests {
     use crate::net::http_client::StubHttpClient;
     use serde_json::json;
 
-    fn card(id: &str, dbf: i64, cost: f64) -> CardData {
-        CardData {
+    fn card(id: &str, dbf: i64, cost: f64) -> CardDataWire {
+        CardDataWire {
             id: id.into(),
             dbf_id: dbf,
             name: format!("name-{id}"),
             cost,
             collectible: Some(true),
             set: Some("CORE".into()),
-            ..CardData::default()
+            ..CardDataWire::default()
         }
     }
 
@@ -1927,7 +2016,7 @@ mod tests {
     #[test]
     fn sentinel_flags_unknown_sets_over_threshold() {
         let known = sentinel_known_sets();
-        let mut cards: Vec<CardData> = Vec::new();
+        let mut cards: Vec<CardDataWire> = Vec::new();
         for i in 0..ARENA_SENTINEL_MIN_NEW_SET_CARDS {
             let mut c = card(&format!("N_{i}"), i as i64 + 1, 1.0);
             c.set = Some("BRAND_NEW".into());
@@ -1937,7 +2026,8 @@ mod tests {
         let mut lone = card("L_1", 999, 1.0);
         lone.set = Some("ANOTHER_NEW".into());
         cards.push(lone);
-        let out = arena_sets_sentinel(cards.iter(), &known, ARENA_SENTINEL_MIN_NEW_SET_CARDS);
+        let core: Vec<CardData> = cards.iter().map(CardDataWire::to_core).collect();
+        let out = arena_sets_sentinel(core.iter(), &known, ARENA_SENTINEL_MIN_NEW_SET_CARDS);
         assert!(out.degraded);
         assert_eq!(out.suspect_sets.len(), 1);
         assert_eq!(out.suspect_sets.get("BRAND_NEW"), Some(&20));
@@ -1951,7 +2041,7 @@ mod tests {
         let mut nc = card("X_2", 2, 1.0);
         nc.set = Some("BRAND_NEW".into());
         nc.collectible = Some(false);
-        let out = arena_sets_sentinel([&c, &nc], &known, 1);
+        let out = arena_sets_sentinel([&c.to_core(), &nc.to_core()], &known, 1);
         assert!(!out.degraded);
     }
 
@@ -2043,14 +2133,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["P_1"]
         );
-        // trait 只给 tokens 组
+        // trait 直出 { parents, tokens }（与固有方法同一份结果）
+        let via_trait = hm_core::CardsDb::related_groups_of(&db, "P_1");
+        assert!(via_trait.parents.is_empty());
         assert_eq!(
-            hm_core::CardsDb::related_groups_of(&db, "P_1"),
-            vec![vec![
-                "C_1".to_string(),
-                "E_1".to_string(),
-                "F_1".to_string()
-            ]]
+            via_trait
+                .tokens
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["C_1", "E_1", "F_1"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2059,7 +2151,7 @@ mod tests {
     fn secrets_pool_dedupes_by_name_and_filters_format() {
         let dir = tmp_dir("secrets");
         let mut db = db_in(&dir);
-        let mk = |id: &str, set: &str, name: &str| CardData {
+        let mk = |id: &str, set: &str, name: &str| CardDataWire {
             id: id.into(),
             dbf_id: id.len() as i64 * 7,
             name: name.into(),
@@ -2069,7 +2161,7 @@ mod tests {
             set: Some(set.into()),
             collectible: Some(true),
             mechanics: Some(vec!["SECRET".into()]),
-            ..CardData::default()
+            ..CardDataWire::default()
         };
         db.load_from_array(vec![
             mk("OLD_1", "EXPERT1", "同名奥秘"),
@@ -2103,14 +2195,14 @@ mod tests {
     fn collectible_pool_prefers_core_on_name_clash() {
         let dir = tmp_dir("pool");
         let mut db = db_in(&dir);
-        let mk = |id: &str, set: &str| CardData {
+        let mk = |id: &str, set: &str| CardDataWire {
             id: id.into(),
             dbf_id: id.len() as i64,
             name: "重名".into(),
             cost: 1.0,
             set: Some(set.into()),
             collectible: Some(true),
-            ..CardData::default()
+            ..CardDataWire::default()
         };
         db.load_from_array(vec![mk("OLD", "EXPERT1"), mk("CORE_NEW", "CORE")]);
         let pool = db.collectible_pool_with("#all", CardPoolFormat::Wild, |_| true);
@@ -2143,7 +2235,7 @@ mod tests {
     fn search_filters_and_limits() {
         let dir = tmp_dir("search");
         let mut db = db_in(&dir);
-        let mk = |id: &str, name: &str, cost: f64, ty: &str, rarity: &str| CardData {
+        let mk = |id: &str, name: &str, cost: f64, ty: &str, rarity: &str| CardDataWire {
             id: id.into(),
             dbf_id: id.len() as i64 * 11,
             name: name.into(),
@@ -2152,7 +2244,7 @@ mod tests {
             rarity: Some(rarity.into()),
             card_class: Some("MAGE".into()),
             collectible: Some(true),
-            ..CardData::default()
+            ..CardDataWire::default()
         };
         db.load_from_array(vec![
             mk("AAA_1", "fireball", 4.0, "SPELL", "FREE"),
@@ -2202,14 +2294,14 @@ mod tests {
     fn bg_minions_group_by_tier() {
         let dir = tmp_dir("bg");
         let mut db = db_in(&dir);
-        let mk = |id: &str, tier: f64, cost: f64| CardData {
+        let mk = |id: &str, tier: f64, cost: f64| CardDataWire {
             id: id.into(),
             dbf_id: id.len() as i64 * 3,
             name: format!("n-{id}"),
             cost,
             tech_level: Some(tier),
             bg_pool: Some(true),
-            ..CardData::default()
+            ..CardDataWire::default()
         };
         let mut not_pool = mk("NP", 1.0, 1.0);
         not_pool.bg_pool = Some(false);
@@ -2250,10 +2342,9 @@ mod tests {
         assert!(db.is_dark_gift_id("DG_1"));
         assert!(db.is_dark_gift_id("CORE_DG_1"), "CORE_ 互查");
         assert!(!db.is_dark_gift_id("OTHER"));
-        assert!(db.pool_looks_like_dark_gifts(&["DG_1".into(), "DG_2".into(), "DG_3".into()]));
+        assert!(db.pool_looks_like_dark_gifts(&["DG_1", "DG_2", "DG_3"]));
         assert_eq!(
-            db.special_pool_key_of(&["DG_1".into(), "DG_2".into()])
-                .as_deref(),
+            db.special_pool_key_of(&["DG_1", "DG_2"]).as_deref(),
             Some("DARK_GIFTS")
         );
         // 空包清空状态
@@ -2447,9 +2538,9 @@ mod tests {
 
     #[test]
     fn card_lite_skips_absent_fields() {
-        let mut c = card("X", 1, 3.0);
+        let mut c = card("X", 1, 3.0).to_core();
         c.mechanics = Some(Vec::new());
-        let lite = card_lite_of(&c);
+        let lite = c.to_lite();
         assert_eq!(lite.cost, 3);
         assert!(lite.mechanics.is_none(), "空 mechanics 不占位");
         assert!(lite.attack.is_none());
