@@ -30,10 +30,28 @@ use crate::state::Broadcaster;
 
 /* ─────────────────────────── W2 trait 占位 ─────────────────────────── */
 
-/// 对局追踪器（W2 换 `hm_core::tracker::Tracker`）。
+/// 对局追踪器（W2-engine 的真实现是 [`crate::engine::Engine`]）。
+///
+/// # 为什么还留着这个 trait
+///
+/// 命令层（`ipc::*`）只需要这十来个动作；测试里用 [`StubTracker`] 就能把 ACL / 校验 /
+/// 返回形状全部跑通，不必装一整套解析器与卡库。真实现另外通过
+/// [`TrackerLike::as_engine`] / [`TrackerLike::as_engine_mut`] 把 [`crate::engine::Engine`]
+/// 的全部接口借出去给 `watcher` / `memory` / `app` 用——把那几十个方法全抬进 trait
+/// 只会让占位实现跟着膨胀。
 pub trait TrackerLike: std::fmt::Debug + Send {
     /// 当前 VM 快照，直接进 `AppState` 的对局态部分。
-    fn state_snapshot(&self) -> AppState;
+    ///
+    /// `&mut`：战棋 VM 的组装带缓存（`BgOps` 按随从池 `Arc` 身份判命中）。
+    fn state_snapshot(&mut self) -> AppState;
+    /// 真实引擎（占位实现恒 `None`）。
+    fn as_engine(&self) -> Option<&crate::engine::Engine> {
+        None
+    }
+    /// 同上，可写。
+    fn as_engine_mut(&mut self) -> Option<&mut crate::engine::Engine> {
+        None
+    }
     /// 当前场景（`LoadingScreen` 的 `scene`）。
     fn scene(&self) -> Option<String>;
     /// 是否在对局中。
@@ -73,7 +91,7 @@ pub trait MatchStoreLike: std::fmt::Debug + Send {
 pub struct StubTracker;
 
 impl TrackerLike for StubTracker {
-    fn state_snapshot(&self) -> AppState {
+    fn state_snapshot(&mut self) -> AppState {
         AppState::default()
     }
     fn scene(&self) -> Option<String> {
