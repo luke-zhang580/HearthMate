@@ -1,0 +1,496 @@
+//! 官网卡牌库 API 的单卡卡图查询（`src/main/officialCards.ts`）。
+//!
+//! 没有公开的按 id 单查端点，用「按名称检索 + dbfId 精确匹配」实现，带内存 LRU 缓存、
+//! 负缓存 TTL、指数退避重试与熔断。
+//!
+//! # TS → Rust
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | 模块级 `cache` / `inflight` / `breaker` 三个单例 | [`OfficialImagesCache`] 的实例字段（可注入时钟，测试不再互相污染） |
+//! | `officialImages(dbfId, name, lang)` | [`OfficialImagesCache::images`] |
+//! | `resolveOfficialPremiumImage` | [`resolve_official_premium_image`] |
+//! | `officialImagesBreakerStatus` | [`OfficialImagesCache::breaker_status`] |
+//!
+//! 并发单飞（TS 的 `inflight`）在 Rust 侧退化为「整表互斥锁」：本接口是悬停触发的
+//! 低频路径，锁粒度换来的是没有 async 也不需要 `Arc<Mutex<Future>>`。
+
+use crate::net::http_client::{HttpClient, HttpRequest};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+
+/// 官网卡图字段。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfficialImages {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_gold: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_diamond: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_signature: Option<String>,
+}
+
+impl OfficialImages {
+    /// 四个字段全缺（TS 的展开式可能产出空对象 `{}`）。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.image.is_none()
+            && self.image_gold.is_none()
+            && self.image_diamond.is_none()
+            && self.image_signature.is_none()
+    }
+}
+
+/// 卡图 URL 缓存上限（按 `locale:dbfId`）。
+pub const OFFICIAL_IMAGES_CACHE_MAX: usize = 512;
+/// 单次响应体积上限。
+pub const OFFICIAL_IMAGES_MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
+/// 负缓存（检索成功但查无此卡）有效期。
+pub const OFFICIAL_IMAGES_NEGATIVE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+/// 必须与 renderer HTML 的 `img-src` CSP 保持同步。
+const OFFICIAL_IMAGE_HOSTS: [&str; 2] =
+    ["d15f34w2p8l1cc.cloudfront.net", "art.hearthstonejson.com"];
+/// 传输层重试次数。
+pub const OFFICIAL_IMAGES_MAX_ATTEMPTS: u32 = 2;
+const OFFICIAL_IMAGES_RETRY_BASE_MS: u64 = 400;
+/// 连续失败多少次熔断（同卡重试只算一次）。
+pub const OFFICIAL_IMAGES_BREAKER_THRESHOLD: u32 = 5;
+/// 熔断冷却；到期后放一次请求试探，成功即复位。
+pub const OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS: i64 = 5 * 60 * 1000;
+
+/// 熔断状态（状态页 / 测试）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BreakerStatus {
+    /// `true` 表示当前正降级，不发请求。
+    pub open: bool,
+    pub failures: u32,
+    pub open_until: i64,
+}
+
+/// 品质卡（金色 / 钻石 / 异画）且有正 dbfId 时才去拉官网卡图。
+#[must_use]
+pub fn official_premium_image_eligible(premium: Option<i64>, dbf_id: Option<i64>) -> bool {
+    matches!(premium, Some(1..=3)) && dbf_id.is_some_and(|d| d > 0)
+}
+
+/// 按品质挑选官网插画；缺字段时 `None`（调用方回退 HSJSON 普图）。
+#[must_use]
+pub fn resolve_official_premium_image(
+    images: Option<&OfficialImages>,
+    premium: i64,
+) -> Option<String> {
+    let images = images?;
+    match premium {
+        1 => images.image_gold.clone(),
+        2 => images.image_diamond.clone(),
+        3 => images.image_signature.clone(),
+        _ => None,
+    }
+}
+
+/// 检索 URL（逐字符与 TS 一致，`textFilter` 走 `encodeURIComponent`）。
+#[must_use]
+pub fn official_images_url(locale: &str, name: &str) -> String {
+    format!(
+        "https://hearthstone.blizzard.com/en-us/api/cards?locale={locale}&collectible=0,1&textFilter={}&pageSize=100",
+        encode_uri_component(name)
+    )
+}
+
+/// `encodeURIComponent` 的等价实现：非保留字符集是
+/// `A-Z a-z 0-9 - _ . ! ~ * ' ( )`，其余按 UTF-8 逐字节 `%XX`（大写十六进制）。
+fn encode_uri_component(value: &str) -> String {
+    const KEEP: &[u8] = b"-_.!~*'()";
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || KEEP.contains(byte) {
+            out.push(*byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CacheEntry {
+    images: Option<OfficialImages>,
+    /// 仅负缓存设置：到期后按未命中处理并允许重查。
+    expires_at: Option<i64>,
+}
+
+/// 官网卡图缓存（模块级单例在 Rust 侧变成可注入实例）。
+#[derive(Debug)]
+pub struct OfficialImagesCache {
+    cache: IndexMap<String, CacheEntry>,
+    breaker_failures: u32,
+    breaker_open_until: i64,
+    timeout: Duration,
+}
+
+impl Default for OfficialImagesCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OfficialImagesCache {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            cache: IndexMap::new(),
+            breaker_failures: 0,
+            breaker_open_until: 0,
+            timeout: Duration::from_millis(15_000),
+        }
+    }
+
+    /// 覆盖单次请求超时（测试用；TS 的 `opts.timeoutMs`）。
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// 当前缓存条数（测试用）。
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.cache.len()
+    }
+
+    /// 缓存是否为空。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.cache.is_empty()
+    }
+
+    /// 清空缓存与熔断计数（测试用）。
+    pub fn clear(&mut self) {
+        self.cache.clear();
+        self.breaker_failures = 0;
+        self.breaker_open_until = 0;
+    }
+
+    /// 熔断状态。
+    #[must_use]
+    pub fn breaker_status(&self, now_ms: i64) -> BreakerStatus {
+        BreakerStatus {
+            open: self.breaker_open_until > now_ms,
+            failures: self.breaker_failures,
+            open_until: self.breaker_open_until,
+        }
+    }
+
+    fn note_failure(&mut self, now_ms: i64) {
+        self.breaker_failures += 1;
+        if self.breaker_failures >= OFFICIAL_IMAGES_BREAKER_THRESHOLD {
+            self.breaker_open_until = now_ms + OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS;
+            self.breaker_failures = 0;
+        }
+    }
+
+    fn note_success(&mut self) {
+        self.breaker_failures = 0;
+        self.breaker_open_until = 0;
+    }
+
+    fn cache_set(&mut self, key: String, entry: CacheEntry) {
+        self.cache.shift_remove(&key);
+        self.cache.insert(key, entry);
+        while self.cache.len() > OFFICIAL_IMAGES_CACHE_MAX {
+            self.cache.shift_remove_index(0);
+        }
+    }
+
+    /// 查一张卡的官网卡图。命中缓存不打网；熔断打开直接降级返回 `None`。
+    pub fn images(
+        &mut self,
+        http: &dyn HttpClient,
+        dbf_id: i64,
+        name: &str,
+        lang: &str,
+        now_ms: i64,
+    ) -> Option<OfficialImages> {
+        let locale = if lang.to_ascii_lowercase().starts_with("zh") {
+            "zh_CN"
+        } else {
+            "en_US"
+        };
+        let key = format!("{locale}:{dbf_id}");
+        if let Some(hit) = self.cache.get(&key).cloned() {
+            if hit.expires_at.is_some_and(|exp| now_ms >= exp) {
+                self.cache.shift_remove(&key); // 负缓存 TTL 到期：允许重查
+            } else {
+                self.cache_set(key, hit.clone()); // 刷新 LRU
+                return hit.images;
+            }
+        }
+        if self.breaker_open_until > now_ms {
+            return None;
+        }
+        let req = HttpRequest::new(
+            official_images_url(locale, name),
+            OFFICIAL_IMAGES_MAX_RESPONSE_BYTES,
+            self.timeout,
+        )
+        .with_attempts(
+            OFFICIAL_IMAGES_MAX_ATTEMPTS,
+            Duration::from_millis(OFFICIAL_IMAGES_RETRY_BASE_MS),
+        );
+        let Ok(raw) = http.fetch_json_limited(&req) else {
+            // 传输错误不写负缓存，下次调用重试；但计入熔断。
+            self.note_failure(now_ms);
+            return None;
+        };
+        let Some(out) = parse_official_images(&raw, dbf_id) else {
+            // 结构非法与传输失败同档：不写负缓存。
+            self.note_failure(now_ms);
+            return None;
+        };
+        let entry = match &out {
+            Some(images) => CacheEntry {
+                images: Some(images.clone()),
+                expires_at: None,
+            },
+            None => CacheEntry {
+                images: None,
+                expires_at: Some(now_ms + OFFICIAL_IMAGES_NEGATIVE_TTL_MS),
+            },
+        };
+        self.cache_set(key, entry);
+        self.note_success();
+        out
+    }
+}
+
+/// 从检索结果里挑出 `dbfId` 那一条的卡图。
+///
+/// 返回值三态与 TS 一致：
+/// - `None`：载荷结构非法（TS 抛错 → 不写缓存）；
+/// - `Some(None)`：检索成功但查无此卡（TS 写负缓存）；
+/// - `Some(Some(images))`：命中。
+#[must_use]
+pub fn parse_official_images(raw: &Value, dbf_id: i64) -> Option<Option<OfficialImages>> {
+    let o = raw.as_object()?;
+    let cards = o.get("cards")?.as_array()?;
+    if cards.len() > 100 {
+        return None;
+    }
+    for item in cards {
+        let obj = item.as_object()?;
+        if !obj.get("id").is_some_and(Value::is_number) {
+            return None;
+        }
+    }
+    for item in cards {
+        let card = item.as_object()?;
+        if card.get("id").and_then(Value::as_i64) != Some(dbf_id) {
+            continue;
+        }
+        let image = pick_image(card.get("image"));
+        let image_gold = pick_image(card.get("imageGold"));
+        let mut image_diamond = pick_image(
+            card.get("imageDiamond")
+                .or_else(|| card.get("diamondImage")),
+        );
+        let mut image_signature = pick_image(
+            card.get("imageSignature")
+                .or_else(|| card.get("signatureImage"))
+                .or_else(|| card.get("imagePremium")),
+        );
+        // 上游若改用未见过的键名，尽力从属性名里捞钻石 / 异画 HTTPS 图
+        for (k, v) in card {
+            let lower = k.to_ascii_lowercase();
+            if image_diamond.is_none() && lower.contains("diamond") {
+                image_diamond = pick_image(Some(v));
+            }
+            if image_signature.is_none()
+                && (lower.contains("signature") || lower.contains("portraitart"))
+            {
+                image_signature = pick_image(Some(v));
+            }
+        }
+        let out = OfficialImages {
+            image,
+            image_gold,
+            image_diamond,
+            image_signature,
+        };
+        // TS 展开式产物可能是空对象 `{}`；语义上仍是「命中但无图」
+        return Some(Some(out));
+    }
+    Some(None)
+}
+
+fn safe_url(candidate: Option<&Value>) -> Option<String> {
+    let s = candidate?.as_str()?;
+    if s.is_empty() || s.len() > 4096 {
+        return None;
+    }
+    let rest = s.strip_prefix("https://")?;
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()?
+        .split('@')
+        .next_back()?
+        .split(':')
+        .next()?
+        .to_ascii_lowercase();
+    if OFFICIAL_IMAGE_HOSTS.contains(&host.as_str()) {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
+/// TS 的 `pick`：值本身是合法 URL 就用；是对象则扫前 20 个属性。
+fn pick_image(v: Option<&Value>) -> Option<String> {
+    if let Some(direct) = safe_url(v) {
+        return Some(direct);
+    }
+    let obj = v?.as_object()?;
+    obj.values().take(20).find_map(|x| safe_url(Some(x)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::http_client::StubHttpClient;
+    use serde_json::json;
+
+    const GOLD: &str = "https://d15f34w2p8l1cc.cloudfront.net/hearthstone/gold.png";
+    const PLAIN: &str = "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/X.png";
+
+    fn payload() -> Value {
+        json!({ "cards": [
+            { "id": 1, "image": PLAIN, "imageGold": GOLD, "customDiamondArt": "https://evil.example.com/x.png" },
+            { "id": 2, "image": PLAIN }
+        ] })
+    }
+
+    #[test]
+    fn premium_eligibility_matches_ts() {
+        assert!(official_premium_image_eligible(Some(1), Some(5)));
+        assert!(!official_premium_image_eligible(Some(0), Some(5)));
+        assert!(!official_premium_image_eligible(Some(2), None));
+        assert!(!official_premium_image_eligible(None, Some(5)));
+    }
+
+    #[test]
+    fn premium_image_picks_by_quality() {
+        let images = OfficialImages {
+            image_gold: Some(GOLD.into()),
+            ..OfficialImages::default()
+        };
+        assert_eq!(
+            resolve_official_premium_image(Some(&images), 1).as_deref(),
+            Some(GOLD)
+        );
+        assert!(resolve_official_premium_image(Some(&images), 2).is_none());
+        assert!(resolve_official_premium_image(None, 1).is_none());
+    }
+
+    #[test]
+    fn url_encoding_matches_encode_uri_component() {
+        assert_eq!(encode_uri_component("Fire Ball"), "Fire%20Ball");
+        assert_eq!(
+            encode_uri_component("火球术"),
+            "%E7%81%AB%E7%90%83%E6%9C%AF"
+        );
+        assert_eq!(encode_uri_component("a-_.!~*'()"), "a-_.!~*'()");
+    }
+
+    #[test]
+    fn parse_rejects_non_whitelisted_hosts() {
+        let out = parse_official_images(&payload(), 1)
+            .expect("valid payload")
+            .expect("hit");
+        assert_eq!(out.image_gold.as_deref(), Some(GOLD));
+        assert!(out.image_diamond.is_none(), "非白名单主机不得进来");
+    }
+
+    #[test]
+    fn parse_distinguishes_miss_from_invalid() {
+        assert!(parse_official_images(&payload(), 999)
+            .expect("valid")
+            .is_none());
+        assert!(parse_official_images(&json!({ "cards": [{ "id": "x" }] }), 1).is_none());
+        assert!(parse_official_images(&json!([]), 1).is_none());
+    }
+
+    #[test]
+    fn cache_hit_avoids_second_request() {
+        let stub = StubHttpClient::new();
+        let url = official_images_url("zh_CN", "火球术");
+        stub.route_json(&url, &payload());
+        let mut cache = OfficialImagesCache::new();
+        let first = cache.images(&stub, 1, "火球术", "zh-CN", 1_000);
+        assert_eq!(first.and_then(|i| i.image_gold).as_deref(), Some(GOLD));
+        let _ = cache.images(&stub, 1, "火球术", "zh-CN", 2_000);
+        assert_eq!(stub.call_count(&url), 1, "第二次必须命中缓存");
+    }
+
+    #[test]
+    fn negative_cache_expires_after_ttl() {
+        let stub = StubHttpClient::new();
+        stub.route_json(official_images_url("en_US", "Nope"), &payload());
+        let mut cache = OfficialImagesCache::new();
+        assert!(cache.images(&stub, 999, "Nope", "en", 0).is_none());
+        assert_eq!(cache.len(), 1);
+        // TTL 内仍走负缓存
+        assert!(cache.images(&stub, 999, "Nope", "en", 10).is_none());
+        assert_eq!(stub.call_count(&official_images_url("en_US", "Nope")), 1);
+        // TTL 到期后重查
+        assert!(cache
+            .images(&stub, 999, "Nope", "en", OFFICIAL_IMAGES_NEGATIVE_TTL_MS)
+            .is_none());
+        assert_eq!(stub.call_count(&official_images_url("en_US", "Nope")), 2);
+    }
+
+    #[test]
+    fn breaker_opens_after_threshold_and_stops_requests() {
+        let stub = StubHttpClient::new();
+        let url = official_images_url("en_US", "X");
+        stub.route_status(&url, 500);
+        let mut cache = OfficialImagesCache::new();
+        for _ in 0..OFFICIAL_IMAGES_BREAKER_THRESHOLD {
+            assert!(cache.images(&stub, 1, "X", "en", 0).is_none());
+        }
+        let status = cache.breaker_status(0);
+        assert!(status.open, "达到阈值应熔断");
+        assert_eq!(status.failures, 0, "熔断后计数归零");
+        let before = stub.call_count(&url);
+        assert!(cache.images(&stub, 1, "X", "en", 0).is_none());
+        assert_eq!(stub.call_count(&url), before, "熔断期内不再发请求");
+        // 冷却到期后放行一次
+        assert!(cache
+            .images(&stub, 1, "X", "en", OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS + 1)
+            .is_none());
+        assert_eq!(stub.call_count(&url), before + 1);
+    }
+
+    #[test]
+    fn success_resets_breaker() {
+        let stub = StubHttpClient::new();
+        stub.route_status(official_images_url("en_US", "bad"), 500);
+        stub.route_json(official_images_url("en_US", "good"), &payload());
+        let mut cache = OfficialImagesCache::new();
+        assert!(cache.images(&stub, 1, "bad", "en", 0).is_none());
+        assert_eq!(cache.breaker_status(0).failures, 1);
+        assert!(cache.images(&stub, 1, "good", "en", 0).is_some());
+        assert_eq!(cache.breaker_status(0).failures, 0);
+    }
+
+    #[test]
+    fn empty_images_entry_is_still_a_hit() {
+        let out = parse_official_images(&json!({ "cards": [{ "id": 3 }] }), 3)
+            .expect("valid")
+            .expect("hit");
+        assert!(out.is_empty());
+    }
+}
