@@ -260,11 +260,13 @@ function renderOverlayBoard(secOn: boolean): void {
   renderSecretCandidates(secOn ? (state?.secrets ?? null) : null, secOn);
 }
 
-function renderOverlayFrame(): void {
-  if (!state) return;
-  document.documentElement.lang = state.lang;
-  const s = state.settings;
-  const normal = state.settings.uiMode !== 'expert';
+/**
+ * 每帧都要重刷的「窗壳」：语言、皮肤 token、缩放分母、穿透锁定标记、阶段与默认展开集、
+ * 面板根字号。与面板内容无关，因而不看任何指纹，永远整段跑一遍——这几样加起来只是
+ * 十几次属性写入，比为它们各维护一份指纹便宜。
+ */
+function applyFrameChrome(s: AppSettings): void {
+  document.documentElement.lang = state!.lang;
   // §7.5 悬浮层注入点：皮肤 token + `--panel-alpha`（按 preset / base 钳制）统一交给
   // applySkinFromSettings，渲染层不再另写 --panel-alpha，避免两处打架。
   try {
@@ -293,40 +295,48 @@ function renderOverlayFrame(): void {
   if (arenaDraftPanel) arenaDraftPanel.style.fontSize = fontPx;
   // 穿透锁翻转时上次已发的穿透值失效（O-22）
   syncClickThroughLock(!!s.clickThroughLocked);
+}
 
-  // 双屏主播模式：extraWindows + streamerMode 时主进程保持全屏悬浮层可见，
-  // 但它只承载主播遮罩贴片——deck/opp/bg/手牌标记全部隐藏（遮罩拖拽仍可用）。
-  // 独立面板窗（soloPanel）不受影响。deck/opp/bg 只加 hidden 不清 DOM，指纹保留；
-  // 竞技场/留牌评分层与手牌弧形条被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
-  if (!soloPanel && s.extraWindows && s.streamerMode) {
-    deckPanel.classList.add('hidden');
-    oppPanel.classList.add('hidden');
-    if (bgPanel) bgPanel.classList.add('hidden');
-    if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
-    if (arenaDraftStage) {
-      arenaDraftStage.classList.add('hidden');
-      arenaDraftStage.setAttribute('aria-hidden', 'true');
-      const opts = document.getElementById('arena-draft-options');
-      if (opts?.childElementCount) opts.innerHTML = '';
-    }
-    if (mulliganStage) {
-      mulliganStage.classList.add('hidden');
-      mulliganStage.setAttribute('aria-hidden', 'true');
-      const opts = document.getElementById('mulligan-options');
-      if (opts?.childElementCount) opts.innerHTML = '';
-    }
-    // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
-    invalidateOverlayFps(['arena', 'mulligan']);
-    // 主播模式全屏层只承载遮罩：贴屏浮窗跟 deck/opp 一样收起
-    renderOverlayBoard(false);
-    if (cardPopCtl.activeCardId()) hideCardPop();
-    renderStreamerMasks();
-    return;
+/**
+ * 双屏主播模式的早退分支：extraWindows + streamerMode 时主进程保持全屏悬浮层可见，
+ * 但它只承载主播遮罩贴片——deck/opp/bg 与两个舞台全部隐藏（遮罩拖拽仍可用）。
+ * 独立面板窗（soloPanel）不受影响。deck/opp/bg 只加 hidden 不清 DOM，指纹保留；
+ * 竞技场 / 留牌舞台被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
+ *
+ * @returns 是否吃下了这一帧（true 时调用方直接返回）
+ */
+function renderStreamerOnlyFrame(s: AppSettings): boolean {
+  if (soloPanel || !s.extraWindows || !s.streamerMode) return false;
+  deckPanel.classList.add('hidden');
+  oppPanel.classList.add('hidden');
+  if (bgPanel) bgPanel.classList.add('hidden');
+  if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
+  if (arenaDraftStage) {
+    arenaDraftStage.classList.add('hidden');
+    arenaDraftStage.setAttribute('aria-hidden', 'true');
+    const opts = document.getElementById('arena-draft-options');
+    if (opts?.childElementCount) opts.innerHTML = '';
   }
+  if (mulliganStage) {
+    mulliganStage.classList.add('hidden');
+    mulliganStage.setAttribute('aria-hidden', 'true');
+    const opts = document.getElementById('mulligan-options');
+    if (opts?.childElementCount) opts.innerHTML = '';
+  }
+  // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
+  invalidateOverlayFps(['arena', 'mulligan']);
+  // 主播模式全屏层只承载遮罩：贴屏浮窗跟 deck/opp 一样收起
+  renderOverlayBoard(false);
+  if (cardPopCtl.activeCardId()) hideCardPop();
+  renderStreamerMasks();
+  return true;
+}
 
-  let deckExplicitH: boolean;
-  let oppExplicitH: boolean;
-
+/**
+ * 面板几何：独立面板窗铺满窗口，全屏层按设置落位 / 缩放 / 定高。
+ * @returns 两块主面板是不是被用户拖成了固定高度（决定后面要不要测内容缩放）
+ */
+function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: boolean } {
   if (isSoloPanelName(soloPanel)) {
     for (const name of SOLO_PANEL_NAMES) {
       const el = panelByName[name];
@@ -344,8 +354,7 @@ function renderOverlayFrame(): void {
         el.classList.add('hidden');
       }
     }
-    deckExplicitH = soloPanel === 'deck';
-    oppExplicitH = soloPanel === 'opp';
+    return { deckExplicitH: soloPanel === 'deck', oppExplicitH: soloPanel === 'opp' };
   } else {
     const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
     const deckPos = positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
@@ -370,9 +379,19 @@ function renderOverlayFrame(): void {
     applySize(oppPanel, s.overlaySizeOpp, oppPos?.y);
     deckPanel.style.transform = `scale(${s.overlayScale})`;
     oppPanel.style.transform = `scale(${s.overlayScale})`;
-    deckExplicitH = s.overlaySizeDeck.h > 0;
-    oppExplicitH = s.overlaySizeOpp.h > 0;
+    return { deckExplicitH: s.overlaySizeDeck.h > 0, oppExplicitH: s.overlaySizeOpp.h > 0 };
   }
+}
+
+function renderOverlayFrame(): void {
+  if (!state) return;
+  const s = state.settings;
+  const normal = state.settings.uiMode !== 'expert';
+  applyFrameChrome(s);
+
+  if (renderStreamerOnlyFrame(s)) return;
+
+  const { deckExplicitH, oppExplicitH } = layoutPanels(s);
 
   const { drafting, dirty: arenaDirty } = renderArenaDraftPanel();
   const { dirty: mullDirty } = renderMulliganStage();
@@ -848,10 +867,10 @@ async function applyDeck(deck: SavedDeck): Promise<void> {
 }
 
 /**
- * 切到卡组库的下一套（工具条按钮与 WP-A 的 next-deck 热键共用）。
+ * 切到卡组库的下一套（工具条按钮与 next-deck 热键共用）。
  * 空库直接返回 false，调用方据此给提示而不是假装成功。
  */
-export async function switchToNextDeck(): Promise<boolean> {
+async function switchToNextDeck(): Promise<boolean> {
   const decks = await loadDeckLib();
   const at = nextDeckIndex(decks, state?.deck?.code);
   if (at < 0) return false;

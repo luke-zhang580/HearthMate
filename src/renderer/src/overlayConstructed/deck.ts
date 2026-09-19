@@ -378,8 +378,11 @@ export function renderDeckPanel(): boolean {
   return true;
 }
 
-function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
-  // §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）
+/**
+ * §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）。
+ * header 下那一行不存在（旧 HTML / 独立面板窗）时退回 body 里的 .placeholder。
+ */
+function buildDeckAlerts(body: HTMLElement, game: GameVM): void {
   const alerts: AlertItem[] = [];
   if (game.unsupportedMode) {
     alerts.push({ state: 'unknown', text: t(`overlay.unsupported.${game.unsupportedMode}`) });
@@ -392,36 +395,45 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   if (!renderAlertLine(document.getElementById('deck-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
   }
+}
 
-  // 普通模式只回答「牌库里还剩什么」：奥秘候选 / 衍生牌不进面板。
-  // 墓地两边都渲染（gravePanelVisible），不跟专家档绑在一起。
-  const normal = liveState()!.settings.uiMode !== 'expert';
+/** 今日会话摘要（§6.4 B 级）：一行 `.sep`，战棋四项有值才拼上 */
+function buildSessionRecap(body: HTMLElement): void {
+  const session = liveState()?.session;
+  if (!liveState()?.settings.showSession || !session) return;
+  const recap = document.createElement('div');
+  recap.className = 'sep session-recap';
+  const bits = [
+    fmt('session.today', { w: session.wins, l: session.losses }),
+    session.bgAvgPlace != null ? fmt('session.bgAvg', { n: session.bgAvgPlace }) : '',
+    session.bgTop1 != null ? fmt('session.bgTop1', { n: session.bgTop1 }) : '',
+    session.bgTop4 != null ? fmt('session.bgTop4', { n: session.bgTop4 }) : '',
+    session.bgRatingDelta != null
+      ? fmt('session.bgRating', {
+          n: `${session.bgRatingDelta > 0 ? '+' : ''}${session.bgRatingDelta}`,
+        })
+      : '',
+  ].filter(Boolean);
+  recap.textContent = bits.join(' · ');
+  setOrder(recap, DECK_ORDER.session);
+  body.append(recap);
+}
+
+/**
+ * 主列表之前的区块：发现助手 → 今日会话 → 奥秘助手退路 → 持续物 / 入场顺序。
+ *
+ * 普通模式只回答「牌库里还剩什么」：奥秘候选 / 衍生牌不进面板。
+ * 墓地两边都渲染（gravePanelVisible），不跟专家档绑在一起。
+ * 我方手牌、我方奥秘都不展示（游戏里能看见）；传说任务不得再冒充奥秘上屏。
+ */
+function buildDeckStageSections(body: HTMLElement, normal: boolean): void {
   // §6.4 阶段区块（B 级）：发现。调度助手已搬到换牌展示牌上方的贴牌舞台。
-  // 我方手牌、我方奥秘都不展示（游戏里能看见）；传说任务不得再冒充奥秘上屏。
   const disc = ui.discoverSection();
   if (disc) {
     setOrder(disc, DECK_ORDER.stage);
     body.append(disc);
   }
-  const session = liveState()?.session;
-  if (liveState()?.settings.showSession && session) {
-    const recap = document.createElement('div');
-    recap.className = 'sep session-recap';
-    const bits = [
-      fmt('session.today', { w: session.wins, l: session.losses }),
-      session.bgAvgPlace != null ? fmt('session.bgAvg', { n: session.bgAvgPlace }) : '',
-      session.bgTop1 != null ? fmt('session.bgTop1', { n: session.bgTop1 }) : '',
-      session.bgTop4 != null ? fmt('session.bgTop4', { n: session.bgTop4 }) : '',
-      session.bgRatingDelta != null
-        ? fmt('session.bgRating', {
-            n: `${session.bgRatingDelta > 0 ? '+' : ''}${session.bgRatingDelta}`,
-          })
-        : '',
-    ].filter(Boolean);
-    recap.textContent = bits.join(' · ');
-    setOrder(recap, DECK_ORDER.session);
-    body.append(recap);
-  }
+  buildSessionRecap(body);
 
   // 对手面板被关闭时，奥秘助手退而显示在卡组面板顶部
   if (
@@ -448,6 +460,12 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
       body.append(po);
     }
   }
+}
+
+function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
+  buildDeckAlerts(body, game);
+  const normal = liveState()!.settings.uiMode !== 'expert';
+  buildDeckStageSections(body, normal);
 
   if (!deck || deck.cards.length === 0) {
     const ph = document.createElement('div');
@@ -487,14 +505,21 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     setOrder(rowEl, DECK_ORDER.main);
     body.append(rowEl);
   }
-  // 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）：C 级可折叠，默认展开
+  buildDeckSideboards(body, deck);
+  buildDeckGained(body, deck, normal);
+  appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
+  renderDeckFooter(deck);
+}
+
+/** 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）：C 级可折叠，默认展开 */
+function buildDeckSideboards(body: HTMLElement, deck: DeckVM): void {
   const spareCollapsed = !!ui.overlayFold.spare;
   for (const g of deck.sideboards) {
     const wrap = document.createElement('div');
     wrap.className = 'sideboard-block';
     const sep = document.createElement('div');
     sep.className = 'sep sideboard-head';
-    const remain = g.cards.reduce((s, c) => s + c.remaining, 0);
+    const remain = g.cards.reduce((sum, c) => sum + c.remaining, 0);
     const label = document.createElement('span');
     label.className = 'sep-label';
     label.textContent = `${g.ownerName} · ${t('deck.sideboard')}`;
@@ -523,6 +548,10 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     setOrder(wrap, DECK_ORDER.spare);
     body.append(wrap);
   }
+}
+
+/** 「获得 / 洗入」分节；普通模式整段不出，只留未知身份那一条裸行 */
+function buildDeckGained(body: HTMLElement, deck: DeckVM, normal: boolean): void {
   if (normal) {
     // 「获得」分节整段不出；但未知身份的牌仍在牌库里，是「还剩什么」的一部分，
     // 保留成一条裸行（沿用 gained 档位，位置不动），否则底栏牌库数会对不上列表。
@@ -531,31 +560,30 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
       setOrder(unknown, DECK_ORDER.gained);
       body.append(unknown);
     }
-  } else if (deck.createdCards.length || deck.unknownCount > 0) {
-    const sep = document.createElement('div');
-    sep.className = 'sep';
-    sep.textContent = t('overlay.created');
-    const gained: HTMLElement[] = [sep];
-    body.append(sep);
-    for (const c of deck.createdCards) {
-      const row = ui.mkRow({
-        cost: c.cost,
-        name: c.name,
-        right: timesCountLabel(c.count),
-        cardId: c.cardId,
-      });
-      gained.push(row);
-      body.append(row);
-    }
-    if (deck.unknownCount > 0) {
-      const unknown = ui.unknownRow(deck.unknownCount);
-      gained.push(unknown);
-      body.append(unknown);
-    }
-    orderAll(gained, DECK_ORDER.gained);
+    return;
   }
-  appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
-  renderDeckFooter(deck);
+  if (!deck.createdCards.length && deck.unknownCount === 0) return;
+  const sep = document.createElement('div');
+  sep.className = 'sep';
+  sep.textContent = t('overlay.created');
+  const gained: HTMLElement[] = [sep];
+  body.append(sep);
+  for (const c of deck.createdCards) {
+    const row = ui.mkRow({
+      cost: c.cost,
+      name: c.name,
+      right: timesCountLabel(c.count),
+      cardId: c.cardId,
+    });
+    gained.push(row);
+    body.append(row);
+  }
+  if (deck.unknownCount > 0) {
+    const unknown = ui.unknownRow(deck.unknownCount);
+    gained.push(unknown);
+    body.append(unknown);
+  }
+  orderAll(gained, DECK_ORDER.gained);
 }
 
 /**
