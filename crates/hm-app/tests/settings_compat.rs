@@ -1,0 +1,261 @@
+//! settings.json 的 **TS 兼容性对拍**。
+//!
+//! 夹具 `fixtures/ts-default-settings.json` 是**真的从 TS 侧跑出来的**，不是手抄：
+//!
+//! ```sh
+//! ./node_modules/.bin/tsc src/main/settings.ts --outDir /tmp/tsout \
+//!   --module commonjs --target es2022 --moduleResolution node \
+//!   --esModuleInterop --skipLibCheck --resolveJsonModule
+//! node -e "process.stdout.write(JSON.stringify(require('/tmp/tsout/main/settings.js').defaultSettings('en-US'), null, 2))" \
+//!   > crates/hm-app/tests/fixtures/ts-default-settings.json
+//! ```
+//!
+//! 它锁住三件事：
+//!
+//! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（96 键）；
+//! 2. **出厂值**：每一项与 `defaultSettings('en-US')` 逐值相同——`uiMode:'normal'`、
+//!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 54 项全 auto 这些口径
+//!    一旦漂移，全新安装的用户拿到的就不是产品定下的那套；
+//! 3. **读老文件不丢键**：v1 形态的 settings.json（没有 `settingsVersion`）读完之后，
+//!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 96。
+
+use std::collections::BTreeSet;
+
+use hm_app::settings::{
+    default_settings_map, sanitize_stored_settings, FileSecretStore, SettingsStore,
+    CURRENT_SETTINGS_VERSION,
+};
+use serde_json::{Map, Value};
+
+/// TS 侧 `defaultSettings('en-US')` 的产物。
+fn ts_defaults() -> Map<String, Value> {
+    let text = include_str!("fixtures/ts-default-settings.json");
+    match serde_json::from_str(text).expect("夹具不是合法 JSON") {
+        Value::Object(m) => m,
+        other => panic!("夹具顶层不是对象：{other}"),
+    }
+}
+
+/// 递归比较，数字按 f64 + 1e-12 容差（规格 §2.1：金标比对时 `1` 与 `1.0` 视为相等）。
+///
+/// 必须递归：`overlayPosDeck` 这类嵌套对象在 TS 侧是 `{"x":-1}`（整数字面量），
+/// Rust 侧是 `{"x":-1.0}`（`f64` 字段）——`serde_json::Value` 的 `==` 会把这两个判为不等。
+fn value_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(_), Value::Number(_)) => match (a.as_f64(), b.as_f64()) {
+            (Some(x), Some(y)) => (x - y).abs() < 1e-12,
+            _ => a == b,
+        },
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| value_eq(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| value_eq(v, w))
+        }
+        _ => a == b,
+    }
+}
+
+#[test]
+fn field_set_matches_ts_default_settings() {
+    let ts = ts_defaults();
+    let rs = default_settings_map();
+    let ts_keys: BTreeSet<&String> = ts.keys().collect();
+    let rs_keys: BTreeSet<&String> = rs.keys().collect();
+    let only_ts: Vec<_> = ts_keys.difference(&rs_keys).collect();
+    let only_rs: Vec<_> = rs_keys.difference(&ts_keys).collect();
+    assert!(
+        only_ts.is_empty(),
+        "Rust 的 AppSettings 缺这些键（老用户的值会丢）：{only_ts:?}"
+    );
+    assert!(
+        only_rs.is_empty(),
+        "Rust 的 AppSettings 多出这些键（TS 侧不认识）：{only_rs:?}"
+    );
+    assert_eq!(ts.len(), 96, "TS 出厂键数变了，夹具要重新生成");
+}
+
+#[test]
+fn factory_values_match_ts_default_settings() {
+    let ts = ts_defaults();
+    let rs = default_settings_map();
+    let mut diffs = Vec::new();
+    for (k, want) in &ts {
+        // lang 由 OS locale 决定（TS 传 'en-US'，Rust 的 Default 取 zh-CN），
+        // 真实值由 app::boot 按系统 locale 覆盖，不参与对拍
+        if k == "lang" {
+            continue;
+        }
+        let got = rs.get(k).unwrap_or(&Value::Null);
+        if !value_eq(want, got) {
+            diffs.push(format!("{k}: TS={want} Rust={got}"));
+        }
+    }
+    assert!(
+        diffs.is_empty(),
+        "出厂值与 TS 不一致：\n  {}",
+        diffs.join("\n  ")
+    );
+    // 几条产品口径单独点名，改动时用例会指着名字红
+    assert_eq!(
+        rs["uiMode"],
+        Value::from("normal"),
+        "全新安装必须是普通模式"
+    );
+    assert_eq!(
+        rs["minimizeToTray"],
+        Value::from(true),
+        "2026-09-19 裁决：关窗最小化到托盘缺省为 true"
+    );
+    assert_eq!(rs["showCounters"], Value::from(false));
+    assert_eq!(rs["showEffects"], Value::from(false));
+    assert_eq!(rs["showPlayOrder"], Value::from(false));
+    assert_eq!(rs["showDiscover"], Value::from(false));
+    assert_eq!(
+        rs["counterModes"].as_object().expect("对象").len(),
+        54,
+        "机制计数器 54 项"
+    );
+    assert!(
+        rs["counterModes"]
+            .as_object()
+            .expect("对象")
+            .values()
+            .all(|v| v["mine"] == "auto" && v["opp"] == "auto"),
+        "缺省全 auto"
+    );
+}
+
+/// 落盘顺序 = `AppSettings` 的声明顺序 = TS `defaultSettings()` 的书写顺序。
+///
+/// 键顺序在 JSON 上没有语义，但「逐字节兼容」是本波次的硬约束：顺序一致才能让
+/// 升级前后的 settings.json 做纯文本 diff（用户报问题时靠这个）。
+#[test]
+fn key_order_matches_ts() {
+    let ts: Vec<String> = ts_defaults().keys().cloned().collect();
+    let rs: Vec<String> = default_settings_map().keys().cloned().collect();
+    assert_eq!(ts, rs, "落盘键顺序与 TS 不一致");
+}
+
+/// 净化器不该把 TS 出厂值里的任何一项判为非法。
+#[test]
+fn sanitizer_accepts_every_ts_factory_value() {
+    let ts = ts_defaults();
+    let clean = sanitize_stored_settings(&Value::Object(ts.clone()));
+    let dropped: Vec<&String> = ts.keys().filter(|k| !clean.contains_key(*k)).collect();
+    assert!(
+        dropped.is_empty(),
+        "这些出厂值过不了自己的校验器：{dropped:?}"
+    );
+}
+
+/// 读**老格式**（v1，没有 `settingsVersion`）的真实 settings.json：一键不丢。
+#[test]
+fn reading_a_v1_settings_file_loses_nothing() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    // 从 TS 出厂值造一份 v1 文件：去掉 v3 才引入的键，再改几项模拟老用户
+    let mut old = ts_defaults();
+    for k in [
+        "settingsVersion",
+        "onboardingDone",
+        "onboardingStep",
+        "uiMode",
+        "prevSettingsSnapshot",
+        "overlayHintsSeen",
+    ] {
+        old.remove(k);
+    }
+    old.insert("lang".to_string(), Value::from("zh-CN"));
+    old.insert("minimizeToTray".to_string(), Value::from(false));
+    old.insert("overlayOpacity".to_string(), Value::from(0.7));
+    old.insert(
+        "hotkeyToggleOverlay".to_string(),
+        Value::from("Control+Shift+O"),
+    );
+    old.insert("cloudStatsEnabled".to_string(), Value::from(false));
+    old.insert("hsPath".to_string(), Value::from(r"D:\Games\Hearthstone"));
+    let file = dir.path().join("settings.json");
+    std::fs::write(
+        &file,
+        serde_json::to_string_pretty(&Value::Object(old)).expect("序列化"),
+    )
+    .expect("写夹具");
+
+    let store = SettingsStore::load(
+        file.clone(),
+        Box::new(FileSecretStore::new(dir.path())),
+        1_700_000_000_000,
+    );
+    assert!(!store.read_failed());
+
+    // 1. 用户写过的值原样保留
+    assert_eq!(store.text("lang"), "zh-CN");
+    assert!(
+        !store.flag("minimizeToTray"),
+        "老用户的 false 不被新缺省覆盖"
+    );
+    assert_eq!(store.get("overlayOpacity"), Some(&Value::from(0.7)));
+    assert_eq!(store.text("hotkeyToggleOverlay"), "Control+Shift+O");
+    assert_eq!(store.text("hsPath"), r"D:\Games\Hearthstone");
+
+    // 2. v1→v2→v3 的迁移副作用生效
+    assert!(store.flag("cloudStatsEnabled"), "v1→v2 把云统计重置为 true");
+    assert!(store.flag("memoryReaderEnabled"));
+    assert!(store.flag("onboardingDone"), "v2→v3 标记引导已完成");
+    assert_eq!(store.text("uiMode"), "expert", "老用户保持完整界面");
+    assert_eq!(
+        store.get("settingsVersion"),
+        Some(&Value::from(CURRENT_SETTINGS_VERSION))
+    );
+
+    // 3. 一键不丢：内存里仍是 96 键，落盘体同样
+    assert_eq!(store.raw().len(), 96);
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("合法 JSON");
+    let on_disk = on_disk.as_object().expect("对象");
+    assert_eq!(on_disk.len(), 96, "落盘体丢了键");
+    let ts = ts_defaults();
+    let missing: Vec<&String> = ts.keys().filter(|k| !on_disk.contains_key(*k)).collect();
+    assert!(missing.is_empty(), "落盘体缺这些键：{missing:?}");
+}
+
+/// 未来版本的文件：不降版本、未知键原样写回。
+#[test]
+fn a_future_settings_file_survives_a_downgrade() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut future = ts_defaults();
+    future.insert("settingsVersion".to_string(), Value::from(99));
+    future.insert(
+        "someV99Key".to_string(),
+        serde_json::json!({ "nested": [1, 2, 3] }),
+    );
+    let file = dir.path().join("settings.json");
+    std::fs::write(
+        &file,
+        serde_json::to_string(&Value::Object(future)).expect("序列化"),
+    )
+    .expect("写夹具");
+
+    let mut store = SettingsStore::load(
+        file.clone(),
+        Box::new(FileSecretStore::new(dir.path())),
+        1_700_000_000_000,
+    );
+    assert_eq!(store.get("settingsVersion"), Some(&Value::from(99)));
+    // 触发一次落盘
+    let mut patch = Map::new();
+    patch.insert("overlayEnabled".to_string(), Value::from(false));
+    store.set(&patch).expect("写盘");
+
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("合法 JSON");
+    assert_eq!(on_disk["settingsVersion"], Value::from(99), "不得降版本");
+    assert_eq!(
+        on_disk["someV99Key"],
+        serde_json::json!({ "nested": [1, 2, 3] }),
+        "未来版本的未知键必须原样写回"
+    );
+    assert_eq!(on_disk["overlayEnabled"], Value::from(false));
+}
