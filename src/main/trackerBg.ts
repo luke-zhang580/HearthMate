@@ -391,6 +391,7 @@ export class BgOps {
       card.enchantCardIds = enchants.cardIds;
       // 全 0 时不传：让引擎走自己的默认，而不是被一串显式 0 顶掉
       if (enchants.scriptNums.some((n) => n > 0)) card.enchantScriptNums = enchants.scriptNums;
+      if (enchants.scriptNums2.some((n) => n > 0)) card.enchantScriptNums2 = enchants.scriptNums2;
     }
     return card;
   }
@@ -401,16 +402,20 @@ export class BgOps {
   }
 
   /**
-   * 附魔 cardId 与其 TAG_SCRIPT_DATA_NUM_1（B5）。
-   * 数值是引擎 BoardEnchantment.tagScriptDataNum1（如「+N/+N」类附魔的 N）；
-   * powerLog 已把该 tag 落进 cs.scriptDataNum1，这里读取即可，读不到记 0。
+   * 附魔 cardId 与其两个 TAG_SCRIPT_DATA_NUM（B5）。
+   * 对应引擎 BoardEnchantment.tagScriptDataNum1 / tagScriptDataNum2：前者是「+N/+N」类
+   * 附魔的攻击加成，后者是生命加成——血宝石附魔就把攻与血分记在这两个 tag 上，只喂 num1
+   * 会让引擎按 +N/+0 结算。powerLog 已把两个 tag 落进 cs.scriptDataNum1 / 2，读不到记 0。
    */
-  enchantsFor(entityId: number): { cardIds: string[]; scriptNums: number[] } | undefined {
+  enchantsFor(
+    entityId: number,
+  ): { cardIds: string[]; scriptNums: number[]; scriptNums2: number[] } | undefined {
     const idx = this.ensureEnchIdx();
     const children = idx.byParent.get(entityId);
     if (!children?.length) return undefined;
     const cardIds: string[] = [];
     const scriptNums: number[] = [];
+    const scriptNums2: number[] = [];
     for (const enchId of children) {
       // 逐条复核：索引陈旧时只漏不错
       if (this.cs.enchParent.get(enchId) !== entityId) continue;
@@ -418,9 +423,10 @@ export class BgOps {
       if (!cardId) continue;
       cardIds.push(cardId);
       scriptNums.push(this.cs.scriptDataNum1.get(enchId) ?? 0);
+      scriptNums2.push(this.cs.scriptDataNum2.get(enchId) ?? 0);
       if (cardIds.length >= MAX_BG_ENCHANT_IDS) break;
     }
-    return cardIds.length ? { cardIds, scriptNums } : undefined;
+    return cardIds.length ? { cardIds, scriptNums, scriptNums2 } : undefined;
   }
 
   private ensureEnchIdx(): NonNullable<BgOps['enchIdx']> {
@@ -703,11 +709,12 @@ export class BgOps {
       ? c.enchantCardIds.slice(0, MAX_BG_ENCHANT_IDS)
       : undefined;
     // 与 cardId 同步裁剪，保持逐下标对齐（B5）
-    const nums = c.enchantScriptNums;
-    s.enchantScriptNums =
+    const clampNums = (nums: number[] | undefined): number[] | undefined =>
       s.enchantCardIds && nums && nums.length === c.enchantCardIds?.length
         ? nums.slice(0, MAX_BG_ENCHANT_IDS)
         : undefined;
+    s.enchantScriptNums = clampNums(c.enchantScriptNums);
+    s.enchantScriptNums2 = clampNums(c.enchantScriptNums2);
     return s;
   }
 

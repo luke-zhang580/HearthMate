@@ -548,6 +548,10 @@ export class CsOps {
       if (ev.value > 0) this.cs.scriptDataNum1.set(ev.entityId, ev.value);
       else this.cs.scriptDataNum1.delete(ev.entityId);
     }
+    if (ev.tag === 'TAG_SCRIPT_DATA_NUM_2') {
+      if (ev.value > 0) this.cs.scriptDataNum2.set(ev.entityId, ev.value);
+      else this.cs.scriptDataNum2.delete(ev.entityId);
+    }
     if (ev.tag === 'TITAN_ABILITY_USED_1') this.cs.titanUsed1.set(ev.entityId, ev.value);
     if (ev.tag === 'TITAN_ABILITY_USED_2') this.cs.titanUsed2.set(ev.entityId, ev.value);
     if (ev.tag === 'TITAN_ABILITY_USED_3') this.cs.titanUsed3.set(ev.entityId, ev.value);

@@ -65,6 +65,9 @@ export function exportMinionsToBoardCards(rows: readonly BgBoardExportMinion[]):
     ...(c.enchantScriptNums?.length === c.enchantCardIds?.length && c.enchantScriptNums?.length
       ? { enchantScriptNums: c.enchantScriptNums.slice() }
       : {}),
+    ...(c.enchantScriptNums2?.length === c.enchantCardIds?.length && c.enchantScriptNums2?.length
+      ? { enchantScriptNums2: c.enchantScriptNums2.slice() }
+      : {}),
   }));
 }
 

@@ -251,6 +251,8 @@ export interface ConstructedSession {
   cthunMaw: Map<number, number>;
   cthunHeart: Map<number, number>;
   scriptDataNum1: Map<number, number>;
+  /** 附魔的第二个 scriptData（血宝石生命加成等）；与 scriptDataNum1 成对喂给引擎 */
+  scriptDataNum2: Map<number, number>;
   imbue: Map<number, number>;
   starshipDiscount: Map<number, number>;
   titanUsed1: Map<number, number>;
@@ -504,6 +506,7 @@ export function emptyConstructedSession(): ConstructedSession {
     cthunMaw: new Map(),
     cthunHeart: new Map(),
     scriptDataNum1: new Map(),
+    scriptDataNum2: new Map(),
     imbue: new Map(),
     starshipDiscount: new Map(),
     titanUsed1: new Map(),

@@ -86,6 +86,7 @@ export interface BgBoardJsonMinion {
   megaWindfury?: boolean;
   enchantCardIds?: string[];
   enchantScriptNums?: number[];
+  enchantScriptNums2?: number[];
 }
 
 function finiteInt(raw: unknown, fallback = 0): number {
@@ -119,6 +120,9 @@ export function bgBoardMinionToJson(
     if (c.enchantScriptNums?.length === c.enchantCardIds.length) {
       out.enchantScriptNums = c.enchantScriptNums.slice(0, MAX_EXPORT_ENCHANTS);
     }
+    if (c.enchantScriptNums2?.length === c.enchantCardIds.length) {
+      out.enchantScriptNums2 = c.enchantScriptNums2.slice(0, MAX_EXPORT_ENCHANTS);
+    }
   }
   return out;
 }
@@ -140,6 +144,10 @@ export function bgBoardMinionFromJson(raw: unknown): BgBoardJsonMinion | null {
     enchantCardIds && Array.isArray(row.enchantScriptNums)
       ? row.enchantScriptNums.map((n) => Math.max(0, finiteInt(n)))
       : undefined;
+  const scriptNums2 =
+    enchantCardIds && Array.isArray(row.enchantScriptNums2)
+      ? row.enchantScriptNums2.map((n) => Math.max(0, finiteInt(n)))
+      : undefined;
   const out: BgBoardJsonMinion = {
     cardId: row.cardId.slice(0, 80),
     atk: Math.max(0, finiteInt(row.atk)),
@@ -160,6 +168,7 @@ export function bgBoardMinionFromJson(raw: unknown): BgBoardJsonMinion | null {
   if (enchantCardIds?.length) {
     out.enchantCardIds = enchantCardIds;
     if (scriptNums?.length === enchantCardIds.length) out.enchantScriptNums = scriptNums;
+    if (scriptNums2?.length === enchantCardIds.length) out.enchantScriptNums2 = scriptNums2;
   }
   return out;
 }

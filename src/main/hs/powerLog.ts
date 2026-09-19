@@ -1393,7 +1393,9 @@ export class PowerLogParser {
         }
         break;
       }
-      // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份
+      // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份。
+      // TAG_SCRIPT_DATA_NUM_1 / 2 是附魔的一对数值（血宝石：攻记 NUM_1、血记 NUM_2），
+      // 两个都收下引擎才结算得对。
       case 'ZONE_POSITION':
       case 'COPIED_FROM_ENTITY_ID':
       case 'LINKED_ENTITY':
@@ -1403,6 +1405,7 @@ export class PowerLogParser {
       case 'NUM_TURNS_IN_HAND':
       case 'ATTACHED':
       case 'TAG_SCRIPT_DATA_NUM_1':
+      case 'TAG_SCRIPT_DATA_NUM_2':
       case 'TITAN_ABILITY_USED_1':
       case 'TITAN_ABILITY_USED_2':
       case 'TITAN_ABILITY_USED_3': {

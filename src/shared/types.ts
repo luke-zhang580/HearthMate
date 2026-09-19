@@ -1808,4 +1808,10 @@ export interface BgMinionTraits {
    * BoardEnchantment.tagScriptDataNum1）。长度不符即整体丢弃，不错配到别的附魔上。
    */
   enchantScriptNums?: number[];
+  /**
+   * 同上，第二个数值（引擎 BoardEnchantment.tagScriptDataNum2）。
+   * 两个数一起才构成一对「攻击/生命」：血宝石附魔就是 num1 记攻、num2 记血，
+   * 只传 num1 会让引擎按 +N/+0 结算，时光扭曲野猪人一类复制血宝石总量的卡直接算错。
+   */
+  enchantScriptNums2?: number[];
 }

@@ -265,13 +265,16 @@ export function simMinionToBoardEntity(
     maxHealth: health,
     maxAttack: atk,
     // timing 仅用于亡语结算先后；缺日志时间戳时用列表序。未知 cardId 不抛错。
-    // B5：tagScriptDataNum1 逐下标对齐（长度不符时上游已丢弃整份数值数组）。
+    // B5：tagScriptDataNum1 / 2 逐下标对齐（长度不符时上游已丢弃整份数值数组）。
+    // 两个数各自独立判空：血宝石附魔可以只加血不加攻，把 num2 绑在 num1 有值上会漏掉那一档。
     enchantments: (m.enchantCardIds ?? []).slice(0, 8).map((cardId, i) => {
       const n1 = m.enchantScriptNums?.[i];
+      const n2 = m.enchantScriptNums2?.[i];
       return {
         cardId,
         timing: i + 1,
         ...(n1 != null && n1 > 0 ? { tagScriptDataNum1: n1 } : {}),
+        ...(n2 != null && n2 > 0 ? { tagScriptDataNum2: n2 } : {}),
       };
     }),
     friendly,

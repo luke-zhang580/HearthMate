@@ -921,6 +921,15 @@ export class Tracker
     return this.bgOps.bgVM();
   }
 
+  /**
+   * 当前对局模式；没有正在进行的对局时是上一局留下的值。
+   * 供「按模式取舍的调度」用（如战棋榜刷新），比建一份 gameVM() 便宜得多。
+   * meta 优先：它由 CREATE_GAME 的 GameEntity 直接写入，game.gameType 会在清场时被抹掉。
+   */
+  gameTypeNow(): string | undefined {
+    return this.cs.meta.gameType ?? this.cs.game.gameType;
+  }
+
   bgPoolVM(): BgPoolVM | null {
     return this.bgOps.bgPoolVM();
   }
