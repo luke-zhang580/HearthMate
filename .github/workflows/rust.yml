@@ -54,13 +54,16 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      # hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/renderer，
+      # hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/tauri，
       # `tauri::generate_context!` 在**编译期**就要求该目录存在——所以 Rust 作业
       # 也得先把前端产物生出来。`--ignore-scripts` 跳过 electron 二进制下载。
       - name: Install node deps (no electron binary)
         run: npm ci --ignore-scripts
+      # `npm run build` 只出 dist/{renderer,shared,main}；frontendDist 指的是
+      # `stage:tauri` 并出来的 dist/tauri（两棵树并一棵，见 scripts/stage-tauri-frontend.mjs）。
+      # 少了第二步 hm-app 直接编不过。
       - name: Build renderer (frontendDist)
-        run: npm run build
+        run: npm run build && npm run stage:tauri
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -98,11 +101,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+      # 同 linux 作业：`cargo test` 会编 hm-app，而 `generate_context!` 编译期就要
+      # frontendDist（dist/tauri）存在，所以先把前端产物装配出来
+      - name: Build renderer (frontendDist)
+        run: npm run build && npm run stage:tauri
       # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译
       - run: cargo test --workspace --all-features
       - name: Install tauri-cli
         run: cargo install tauri-cli --version "^2" --locked
-      # tauri.conf.json 的 beforeBuildCommand 会先跑 `npm run build` 生成 dist/renderer
+      # tauri.conf.json 的 beforeBuildCommand 会再跑一遍 `npm run build && npm run stage:tauri`
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json
       - name: Upload installers
