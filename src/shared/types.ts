@@ -833,8 +833,11 @@ export interface BgVM {
   /**
    * 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆。
    * 'anomaly' = 本局异常不在官方引擎白名单内（P0-2 fail-close）。
+   * 'unsupported' = 本构建根本不提供战斗模拟（Rust 版用户定案，
+   * docs/rust/00-架构与阶段.md §0.1）；此时 sim* 其余字段一律缺省。
    */
-  simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury';
+  simUnsupportedReason?:
+    'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury' | 'unsupported';
   /**
    * B2：导致 `simUnsupportedReason==='trinket'` 的具体饰品（官方引擎 cardMappings 无实现）。
    * 引擎卡表尚未就绪导致的保守 fail-close 不填——那属于「未知」，不该点名某张牌。

@@ -548,6 +548,7 @@
   "bg.simUnsupported.trinket": "This trinket is not implemented in the simulator",
   "bg.simUnsupported.dark-gift": "Dark Gift is not modeled",
   "bg.simUnsupported.mega-windfury": "Mega-Windfury with an anomaly: neither engine can model this combat",
+  "bg.simUnsupported.unsupported": "Battle simulation is not available in this build",
   "bg.simUnsupportedTrinketList": "Unimplemented trinkets: {list}",
   "bg.simUnknownInputs": "Simulated with engine defaults for unknown inputs: {list}",
   "bg.simUnknown.myTier": "your tavern tier",
