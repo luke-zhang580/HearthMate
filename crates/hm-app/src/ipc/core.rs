@@ -14,8 +14,10 @@ pub fn get_state(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-state");
     let seq = ctx.next_seq();
     let label = window.label().to_string();
+    // 数据面在锁外采（`Ctx` 锁内禁止 IO）
+    let data = crate::app::DataPlane::collect(&ctx);
     ctx.with(|c| {
-        let mut state = crate::app::build_state_map(c, seq);
+        let mut state = crate::app::build_state_map(c, seq, &data);
         // get-state 把字典一并给出，于是这个窗口就不欠 i18n 了（TS `noteI18nPushed`）
         state.insert("i18n".to_string(), c.i18n.all());
         let lang = c.i18n.lang().to_string();
@@ -34,8 +36,9 @@ pub fn renderer_ready(app: AppHandle, window: Window, ctx: State<'_, AppContext>
     guard!(window, "renderer-ready");
     let seq = ctx.next_seq();
     let label = window.label().to_string();
+    let data = crate::app::DataPlane::collect(&ctx);
     let emits = ctx.with(|c| {
-        let state = crate::app::build_state_map(c, seq);
+        let state = crate::app::build_state_map(c, seq, &data);
         let i18n = c.i18n.all();
         c.broadcaster.on_renderer_ready(&label, &state, &i18n, &[])
     });
@@ -304,9 +307,24 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
         }
         SideEffect::SyncExtraWindows => crate::windows::sync_extra_windows(app),
         // W1-integrations：接线点留在这里，实现进 crate::integrations
-        SideEffect::SyncObs | SideEffect::SyncTwitch | SideEffect::SyncHttpOverlay => Ok(()),
-        // W2: hm-data 的代理 / 云统计 / 演示模式；hm-memory 的开关
-        SideEffect::ApplyProxy | SideEffect::SyncCloudStats | SideEffect::SyncMetaDemoMode => {
+        SideEffect::SyncObs | SideEffect::SyncTwitch | SideEffect::SyncHttpOverlay => {
+            crate::integrations::host::sync(app)
+        }
+        // 代理 / 云统计 / 演示模式（W2-data）
+        SideEffect::ApplyProxy => {
+            let snapshot = ctx.with(|c| crate::stores::SettingsSnapshot::of(&c.settings));
+            ctx.stores().apply_proxy(&snapshot);
+            Ok(())
+        }
+        SideEffect::SyncCloudStats => {
+            crate::stores::sync_cloud_stats(app);
+            Ok(())
+        }
+        SideEffect::SyncMetaDemoMode => {
+            let on = ctx.with(|c| c.settings.flag("metaDemoMode"));
+            if ctx.stores().set_meta_demo_mode(on) {
+                crate::app::broadcast(app);
+            }
             Ok(())
         }
         SideEffect::SyncMemoryReader => {
