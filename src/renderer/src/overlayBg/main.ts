@@ -4,8 +4,7 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt, tOr } from '../shared/i18n.js';
 import { setTip, setTipKv } from '../ui/tip.js';
-import { cardArtTileCss } from '../shared/dom.js';
-import { svgIcon } from '../shared/cardRow.js';
+import { cardArtTileCss, svgIcon } from '../shared/dom.js';
 import { bgRound } from '../overlayMath.js';
 import {
   bgEnvRowShouldShow,

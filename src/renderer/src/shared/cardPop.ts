@@ -13,8 +13,9 @@ import {
   firestoneCardRenderUrl,
   hsArtRenderUrl,
   bindImgSrcFallback,
+  svgIcon,
 } from './dom.js';
-import { premiumTier, svgIcon } from './cardRow.js';
+import { premiumTier } from './cardRow.js';
 import { setTip } from '../ui/tip.js';
 import {
   GEN_PAGE,

@@ -67,7 +67,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * 不拼 innerHTML、不用 emoji 或 Unicode 字符当图标（§2.4 / 铁律 4）；
  * `name` 必须是 icons.svg 里真实存在的 symbol id（domI18n 测试会核）。
  *
- * 悬浮层的 shared/cardRow.svgIcon 是同一份实现的另一个副本，归 WP-G 维护，不在此处收编。
+ * 悬浮层侧原先在 shared/cardRow.ts 里还有第 8 份逐字相同的实现，已收编到这里：
+ * cardRow / cardPop / overlayBg 的三个模块一律从本文件取。
  */
 export function svgIcon(name: string, cls = 'ic'): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');

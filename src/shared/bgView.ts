@@ -3,7 +3,6 @@
  * 只放无副作用、主进程与渲染层都可能用到的计算；有状态的部分留在 trackerBg / overlayBg。
  * 刻意不并进 src/shared/overlay.ts——那个文件正在被 WP-G 拆分。
  */
-import { bgMainFpSlice } from './overlay.js';
 
 /**
  * 本局可用部落下，该随从是否还会出现在酒馆。
@@ -242,18 +241,25 @@ export interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
 /**
  * 结构指纹：除金币 / 下回合金币 / 血宝石 / 血线数值外的一切。
  *
- * 旧的 bgMainFpSlice 把整个 bg 塞进一个指纹，金币变一下就 `innerHTML=''` 整建英雄列表
- * （8 行 hero-row + 每行的交手阵容），而金币在招募阶段几乎每次操作都在变。
+ * 此前整个 bg 只有一个指纹，金币变一下就 `innerHTML=''` 整建英雄列表（8 行 hero-row +
+ * 每行的交手阵容），而金币在招募阶段几乎每次操作都在变。
  * 数值行的**有无**仍属结构（首次出现 / 消失要整建），只有「有且变了」才走原位 patch。
+ *
+ * O-20：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip，同样必须进指纹。
  */
 export function bgMainStructureSlice<Bg extends BgMainValueFields, Combat extends object>(
   input: BgMainSliceInput<Bg, Combat>,
 ): Record<string, unknown> {
   const { gold, goldNext, bloodGemAtk, bloodGemHealth, hpCurve, ...rest } = input.bg;
   return {
-    // 公共字段仍由 bgMainFpSlice 定义（表驱动测试锁在那里），这里只剥掉纯数值段、
-    // 再补两个「数值行有无」的结构标记
-    ...bgMainFpSlice({ ...input, bg: rest }),
+    lang: input.lang,
+    bg: rest,
+    showBgPanel: input.showBgPanel,
+    showBgSim: input.showBgSim,
+    bgMmrSlice: input.bgMmrSlice,
+    bgTimeSlice: input.bgTimeSlice,
+    ...input.combat,
+    // 数值行的「有无」是结构信号：从没有到有（或反过来）必须整建
     hasGold: gold != null || goldNext != null || bloodGemAtk != null || bloodGemHealth != null,
     hasCurve: (hpCurve?.length ?? 0) > 0,
   };

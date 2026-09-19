@@ -47,7 +47,8 @@ import { currentState as liveState } from '../shared/context.js';
 import { onAsync } from '../shared/dom.js';
 import { t, fmt } from '../shared/i18n.js';
 import { setTip, setTipKv } from '../ui/tip.js';
-import { svgIcon, shapeMark } from '../shared/cardRow.js';
+import { svgIcon } from '../shared/dom.js';
+import { shapeMark } from '../shared/cardRow.js';
 import { showKvPop, hideTextPop } from '../shared/cardPop.js';
 import { bgRound } from '../overlayMath.js';
 import {

@@ -16,26 +16,9 @@
  */
 
 import { t } from './i18n.js';
-import { cardArtTileCss, type TileLazyLoader } from './dom.js';
+import { cardArtTileCss, svgIcon, type TileLazyLoader } from './dom.js';
 import { setTip } from '../ui/tip.js';
 import { qualityGlyph } from '../../../shared/overlay.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/**
- * `<svg class="ic"><use href="#i-x"></use></svg>`（§0.1 #4：图标一律造 SVG 元素，
- * 不拼 innerHTML、不用 emoji / Unicode 字符）。`cls` 可带尺寸档（'ic sm' / 'ic xs'）。
- * 放在本模块是因为卡牌行 / 卡牌弹层 / 战棋面板三处共用同一份，且都归本组维护。
- */
-export function svgIcon(id: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${id}`);
-  svg.append(use);
-  return svg;
-}
 
 /** 数据语义形状（§3.8）：▲▼●?○ 由 CSS `.shape::after` 生成，TS 只加类 */
 export type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';

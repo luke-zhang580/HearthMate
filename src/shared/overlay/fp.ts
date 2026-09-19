@@ -64,31 +64,6 @@ export function bgCombatFpSlice<Card, Odds>(
   };
 }
 
-/** 战棋主区指纹输入（O-20：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip，必须进指纹） */
-interface BgMainFpInput<Bg, Combat> {
-  lang: string;
-  bg: Bg;
-  showBgPanel: boolean | undefined;
-  showBgSim: boolean | undefined;
-  bgMmrSlice: string | undefined;
-  bgTimeSlice: string | undefined;
-  combat: Combat;
-}
-
-export function bgMainFpSlice<Bg, Combat extends object>(
-  input: BgMainFpInput<Bg, Combat>,
-): Record<string, unknown> {
-  return {
-    lang: input.lang,
-    bg: input.bg,
-    showBgPanel: input.showBgPanel,
-    showBgSim: input.showBgSim,
-    bgMmrSlice: input.bgMmrSlice,
-    bgTimeSlice: input.bgTimeSlice,
-    ...input.combat,
-  };
-}
-
 /** 对手面板指纹输入：settings 显隐开关 + 对手 VM + 面板读到的其它 state 片段 */
 interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
   lang: string;
