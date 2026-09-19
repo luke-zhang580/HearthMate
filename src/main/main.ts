@@ -965,6 +965,8 @@ function onAppReady(): void {
       appCtx.settings.all.memoryReaderEnabled ? appCtx.memoryReader?.current.hsWindow : undefined,
     // 没有托盘时绝不隐藏启动：那等于应用打开了却什么都看不见
     startHidden: () => appCtx.settings.all.startMinimized && appCtx.settings.all.minimizeToTray,
+    // 关窗改隐藏之前先确认托盘真在：托盘建失败时照常退出，不留无窗口无托盘的僵尸进程
+    trayPresent: () => instancePresent(appCtx.tray),
     isQuitting: () => appCtx.isQuitting,
     registerIpcSenderRole,
     attachRendererSync,

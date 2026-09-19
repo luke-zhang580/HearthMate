@@ -90,6 +90,7 @@ mainWindows.initMainWindows({
   hsProcessRunning: () => true,
   hsWindow: () => hsWindowRaw,
   startHidden: () => false,
+  trayPresent: () => false,
   isQuitting: () => false,
   registerIpcSenderRole: () => undefined,
   attachRendererSync: () => undefined,

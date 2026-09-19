@@ -239,9 +239,18 @@ export function isDevToolsToggleKey(input: { key?: string; type?: string }): boo
   return input.key === 'F12' && input.type === 'keyDown';
 }
 
-/** 托盘模式：非退出关闭改隐藏 */
-export function mainWindowCloseShouldHide(isQuitting: boolean, minimizeToTray: boolean): boolean {
-  return !isQuitting && minimizeToTray;
+/**
+ * 托盘模式：非退出关闭改隐藏。
+ * `trayPresent` 是硬前提——托盘建不出来时仍去隐藏，会得到一个「窗口没了、托盘也没有」
+ * 的僵尸进程（close 被 preventDefault，window-all-closed 永不触发，M-02 那一类）。
+ * 2026-09-19 缺省翻到 true 之后这条路径成了默认路径，所以前提必须显式传进来。
+ */
+export function mainWindowCloseShouldHide(
+  isQuitting: boolean,
+  minimizeToTray: boolean,
+  trayPresent: boolean,
+): boolean {
+  return !isQuitting && minimizeToTray && trayPresent;
 }
 
 /** inGame 且 myTurn 从 false→true 时任务栏闪烁 */

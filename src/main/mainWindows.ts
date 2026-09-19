@@ -67,6 +67,8 @@ interface MainWindowsHooks {
   hsWindow(): SidecarHsWindow | undefined;
   /** 启动时是否直接最小化到托盘（startMinimized 且有托盘） */
   startHidden(): boolean;
+  /** 托盘实例是否真的建起来了：关窗改隐藏的硬前提（见 mainWindowCloseShouldHide） */
+  trayPresent(): boolean;
   isQuitting(): boolean;
   registerIpcSenderRole(win: BrowserWindow, role: IpcRole): void;
   attachRendererSync(win: BrowserWindow): void;
@@ -436,7 +438,9 @@ export function createMainWindow(): void {
     mainWin?.flashFrame(false);
   });
   mainWin.on('close', (e) => {
-    if (mainWindowCloseShouldHide(h().isQuitting(), h().settings().minimizeToTray)) {
+    if (
+      mainWindowCloseShouldHide(h().isQuitting(), h().settings().minimizeToTray, h().trayPresent())
+    ) {
       e.preventDefault();
       mainWin?.hide();
     }

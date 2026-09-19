@@ -14,6 +14,11 @@ type SettingsMigration = (raw: Record<string, unknown>) => Record<string, unknow
 /**
  * fromVersion → 产出 fromVersion+1 的迁移函数。
  * 升到 v4 时在此登记 3: migrateV3toV4（空位）。
+ *
+ * 缺省值变化**不配迁移**：settings.json 是全量落盘，盘上写着什么就是什么，
+ * 新缺省只对没有该键的文件（全新安装 / 新增键）生效。2026-09-19 把
+ * `minimizeToTray` 缺省翻到 true 时刻意没加 v3→v4——老用户盘上的 false
+ * 是他们当前的实际行为，升级不该替他们改掉。
  */
 export const SETTINGS_MIGRATIONS: Record<number, SettingsMigration> = {
   1: migrateV1toV2,

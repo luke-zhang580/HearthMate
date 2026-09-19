@@ -219,9 +219,16 @@ export function destroyTray(): void {
 
 export function syncTray(): void {
   if (hostOf().ctx.settings.all.minimizeToTray) {
-    createTray();
-    // 已存在托盘时 createTray 直接返回，勾选态仍要刷新
-    syncTrayMenu();
+    try {
+      createTray();
+      // 已存在托盘时 createTray 直接返回，勾选态仍要刷新
+      syncTrayMenu();
+    } catch (err) {
+      // 没有状态栏宿主的桌面环境会让 new Tray 抛错。缺省开启后这条路径在启动链上，
+      // 抛出去会把 onAppReady 拖垮（M-02）。降级为「没有托盘」：关窗照常退出。
+      console.warn('[tray] create failed:', err);
+      hostOf().ctx.tray = null;
+    }
   } else {
     destroyTray();
     if (

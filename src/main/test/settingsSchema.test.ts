@@ -429,6 +429,9 @@ test('defaultSettings：云统计与内存侧车默认开启，并带当前 sett
   const zh = defaultSettings('zh-CN');
   assert.equal(zh.cloudStatsEnabled, true);
   assert.equal(zh.memoryReaderEnabled, true);
+  // 2026-09-19 用户裁决：关窗最小化到托盘缺省开启；启动即最小化仍保持关闭
+  assert.equal(zh.minimizeToTray, true);
+  assert.equal(zh.startMinimized, false);
   assert.equal(zh.settingsVersion, CURRENT_SETTINGS_VERSION);
   assert.equal(CURRENT_SETTINGS_VERSION, MIGRATE_CURRENT);
   assert.equal(CURRENT_SETTINGS_VERSION, 3);
@@ -564,6 +567,22 @@ test('SettingsStore: 无版本旧文件升级到 v2，云/侧车重置为 true�
   assert.equal(disk.memoryReaderEnabled, true);
   assert.ok(String(disk.obsPassword).startsWith(ENCRYPTED_SECRET_PREFIX));
   assert.ok(String(disk.twitchOauth).startsWith(ENCRYPTED_SECRET_PREFIX));
+});
+
+test('SettingsStore: 缺省翻到 true 之后，盘上已有的 minimizeToTray: false 原样保留', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-settings-tray-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  // 老用户的盘面：全量落盘，minimizeToTray 显式写着 false
+  fs.writeFileSync(file, JSON.stringify({ settingsVersion: 3, minimizeToTray: false }));
+  const store = new SettingsStore(file, defaultSettings('zh-CN'));
+  assert.equal(store.all.minimizeToTray, false, '缺省变化不得改写老用户已保存的值');
+  // 迁移表里也不能出现翻转这个键的步骤（v3→v4 至今是空位）
+  assert.equal(SETTINGS_MIGRATIONS[3], undefined);
+  // 反面：盘上没有这个键时才吃新缺省
+  const fresh = path.join(dir, 'fresh.json');
+  fs.writeFileSync(fresh, JSON.stringify({ settingsVersion: 3 }));
+  assert.equal(new SettingsStore(fresh, defaultSettings('zh-CN')).all.minimizeToTray, true);
 });
 
 test('SettingsStore: 已是 v2 的 false 不再被迁移翻转（用户升级后的主动关闭），并补跑 v2→v3', (t) => {

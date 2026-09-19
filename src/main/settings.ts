@@ -93,7 +93,13 @@ export function defaultSettings(osLocale: string): AppSettings {
     hotkeyPanelBg: '',
     hotkeyPanelArena: '',
     hotkeyNextDeck: '',
-    minimizeToTray: false,
+    /**
+     * 关窗最小化到托盘（2026-09-19 用户裁决：缺省由 false 改 true）。
+     * 只改缺省：settings.json 是全量落盘，老用户盘上已有 `minimizeToTray: false`，
+     * 读盘后原样生效，不写迁移去翻转它（settingsMigrate 里也刻意不加这一步）。
+     * 关窗后能不能回来由托盘实例决定，不由本开关决定——见 mainWindowCloseShouldHide。
+     */
+    minimizeToTray: true,
     /** 启动时直接最小化到托盘（仅在 minimizeToTray 开启时有意义） */
     startMinimized: false,
     autoLaunch: false,

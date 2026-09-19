@@ -227,9 +227,11 @@ test('overlayClickThroughIgnore / F12 / 托盘关窗', () => {
   assert.equal(isDevToolsToggleKey({ key: 'F12', type: 'keyDown' }), true);
   assert.equal(isDevToolsToggleKey({ key: 'F12', type: 'keyUp' }), false);
   assert.equal(isDevToolsToggleKey({ key: 'F11', type: 'keyDown' }), false);
-  assert.equal(mainWindowCloseShouldHide(false, true), true);
-  assert.equal(mainWindowCloseShouldHide(true, true), false);
-  assert.equal(mainWindowCloseShouldHide(false, false), false);
+  assert.equal(mainWindowCloseShouldHide(false, true, true), true);
+  assert.equal(mainWindowCloseShouldHide(true, true, true), false);
+  assert.equal(mainWindowCloseShouldHide(false, false, true), false);
+  // 托盘没建起来就绝不隐藏：否则窗口没了、托盘也没有，进程再也叫不回来
+  assert.equal(mainWindowCloseShouldHide(false, true, false), false);
 });
 
 test('shouldFlashTurn：仅在回合从对手切到我方时闪', () => {
