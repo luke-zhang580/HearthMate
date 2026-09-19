@@ -157,7 +157,14 @@ import {
 import { readPackageVersion, resolveUpdateRepo, updateSourceConfigured } from './version';
 import type { AppSettings, AppState, DeckVM, GameVM, OppVM, StoreIssue } from './types';
 import { createAppContext, type AppContext, type AppStateWire } from './mainContext';
-import { MemoCell, dayKeyOf, memoKey } from './mainState';
+import { MemoCell, dayKeyOf, memoKey, refId } from './mainState';
+import {
+  STATE_SHARD_CHANNEL,
+  mergeSentShards,
+  splitStateShards,
+  stateShardDelta,
+  type StateShards,
+} from './stateShards';
 
 const SMOKE = process.argv.includes('--smoke');
 const smokeResultFile = parseSmokeResultFile(process.argv);
@@ -293,7 +300,11 @@ function buildOppState(): OppVM {
  * SECRET_PLACEHOLDER（'••••••'）占位（为空则空串），真实密钥仅主进程持有。
  */
 function redactedSettings(): AppSettings {
-  return redactSettings(appCtx.settings.all);
+  const src = appCtx.settings.all;
+  if (redactedSettingsMemo?.src === src) return redactedSettingsMemo.out;
+  const out = redactSettings(src);
+  redactedSettingsMemo = { src, out };
+  return out;
 }
 
 /** 主播模式脱敏文案（i18n 解析后交给纯函数；{n} 为序号占位） */
@@ -323,6 +334,10 @@ const metaStatsMemo = new MemoCell<AppStateWire['metaStats']>();
 const metaSourcesMemo = new MemoCell<AppStateWire['metaStatsSources']>();
 const cloudArchetypesMemo = new MemoCell<NonNullable<AppStateWire['cloud']>['archetypes']>();
 const sessionMemo = new MemoCell<AppStateWire['session']>();
+/** M3：整块 cloud 按输入键记忆化，分片广播靠引用不变判定「未变」 */
+const cloudMemo = new MemoCell<AppStateWire['cloud']>();
+/** 脱敏设置按源对象引用记忆化：SettingsStore.all 只在 set() 时换引用 */
+let redactedSettingsMemo: { src: AppSettings; out: AppSettings } | null = null;
 
 /** 本地 meta（可选叠加当前竞技场模式的云表）：metaStatsRevision / 模式 / 职业 / arenaRevision 变化才重算 */
 function buildMetaStats(game: GameVM): AppStateWire['metaStats'] {
@@ -378,40 +393,8 @@ function buildFullState(): AppState {
   return { ...buildState(), i18n: appCtx.i18n.all };
 }
 
-function buildState(): AppStateWire {
-  const now = Date.now();
-  // 每帧只取一次（M-11 / T-19 / T-06）：gameVM / effects / board 多处复用，不重算
-  const game = appCtx.tracker.gameVM();
-  const deck = withDeckRecord(appCtx.tracker.deckVM());
-  const effects = appCtx.tracker.effectsVM();
-  const board = appCtx.tracker.boardVM();
-  // 同理只取一次：hs.arenaSeason 与 hs.arenaRunsTotal 都从这一份里拿
-  const arenaRuns = appCtx.arenaStore ? arenaRunsView(appCtx) : undefined;
-  let bg = appCtx.tracker.bgVM();
-  // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
-  if (instancePresent(bg)) {
-    bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, appCtx.cloudBgHeroes));
-    const memShop = appCtx.memoryReader?.current?.bgShop;
-    if (memShop?.length) {
-      bg = {
-        ...bg,
-        shop: memShop.map((id) => {
-          const card = appCtx.cardsDb.getByAlias(id);
-          return { cardId: id, name: card?.name ?? id, cost: card?.cost ?? 0 };
-        }),
-      };
-    }
-    const memRaces = appCtx.memoryReader?.current?.bgRaces;
-    if (memRaces?.length && !bg.availableRaces?.length) {
-      bg = { ...bg, availableRaces: memRaces };
-    }
-    if (appCtx.bgLeaderboardRows.length) {
-      const names = bg.heroes.filter((h) => !h.isMine).map((h) => h.playerName);
-      const mmr = lookupOppMmr(appCtx.bgLeaderboardRows, names);
-      if (mmr.length) bg = { ...bg, oppMmr: mmr };
-    }
-  }
-  // 云端原型胜率 → AppState.cloud（供悬浮层 #opp-sub title）
+/** AppState.cloud 的构造（由 buildState 按输入键记忆化调用，M3） */
+function buildCloudState(): AppState['cloud'] {
   let cloud: AppState['cloud'] = null;
   // 数据源降级徽标（P2-20c）：云开启且任一端点降级时必须可见——
   // 即使全部端点无数据（cloud 本会是 null），也要挂出 degraded 供 UI 提示
@@ -457,6 +440,64 @@ function buildState(): AppStateWire {
   if (cloudIsDegraded) {
     (cloud ??= {}).degraded = true;
   }
+  return cloud;
+}
+
+function buildState(): AppStateWire {
+  const now = Date.now();
+  // 每帧只取一次（M-11 / T-19 / T-06）：gameVM / effects / board 多处复用，不重算
+  const game = appCtx.tracker.gameVM();
+  const deck = withDeckRecord(appCtx.tracker.deckVM());
+  const effects = appCtx.tracker.effectsVM();
+  const board = appCtx.tracker.boardVM();
+  // 同理只取一次：hs.arenaSeason 与 hs.arenaRunsTotal 都从这一份里拿
+  const arenaRuns = appCtx.arenaStore ? arenaRunsView(appCtx) : undefined;
+  let bg = appCtx.tracker.bgVM();
+  // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
+  if (instancePresent(bg)) {
+    bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, appCtx.cloudBgHeroes));
+    const memShop = appCtx.memoryReader?.current?.bgShop;
+    if (memShop?.length) {
+      bg = {
+        ...bg,
+        shop: memShop.map((id) => {
+          const card = appCtx.cardsDb.getByAlias(id);
+          return { cardId: id, name: card?.name ?? id, cost: card?.cost ?? 0 };
+        }),
+      };
+    }
+    const memRaces = appCtx.memoryReader?.current?.bgRaces;
+    if (memRaces?.length && !bg.availableRaces?.length) {
+      bg = { ...bg, availableRaces: memRaces };
+    }
+    if (appCtx.bgLeaderboardRows.length) {
+      const names = bg.heroes.filter((h) => !h.isMine).map((h) => h.playerName);
+      const mmr = lookupOppMmr(appCtx.bgLeaderboardRows, names);
+      if (mmr.length) bg = { ...bg, oppMmr: mmr };
+    }
+  }
+  // 云端原型胜率 → AppState.cloud（供悬浮层 #opp-sub title）
+  // M3：整块按「输入引用 + 标量」记忆化——输入没变就复用同一引用，分片广播据此判定未变，
+  // 不再每帧重建对象、也不再参与任何序列化。
+  const cloud = cloudMemo.get(
+    memoKey(
+      appCtx.settings.all.cloudStatsEnabled,
+      !!appCtx.cloudStats?.cloudDegraded(),
+      appCtx.cloudRefreshGeneration,
+      refId(appCtx.cloudArchetypes),
+      cloudMapSize(appCtx.cloudArchetypes),
+      appCtx.cloudStatsFetchedAt,
+      appCtx.cloudStatsUpdatedAt,
+      appCtx.cloudConstructedLoaded,
+      appCtx.cloudConstructedFormat,
+      appCtx.settings.all.constructedRank,
+      appCtx.settings.all.constructedTime,
+      refId(appCtx.cloudConstructedSelection),
+      refId(appCtx.cloudArenaClassOverviewUg),
+      refId(appCtx.cloudArenaClassOverviewNormal),
+    ),
+    () => buildCloudState(),
+  );
   const state: AppStateWire = {
     seq: ++appCtx.stateSeq,
     arenaRevision: appCtx.arenaRevision,
@@ -605,39 +646,55 @@ function noteI18nPushed(contents: WebContents, lang: string): void {
   appCtx.i18nPushedLang.set(contents, lang);
 }
 
-function sendStateToWindow(win: BrowserWindow, state: AppStateWire): void {
+/**
+ * 单窗口下发（M3）：先补字典、再补该窗口还没拿到的低频分片，最后才推热帧。
+ * 顺序不能反——preload 靠「分片先到」把它们合回 AppState，渲染层才看得到 state.settings。
+ */
+function sendStateToWindow(
+  win: BrowserWindow,
+  hot: Record<string, unknown>,
+  shards: StateShards,
+): void {
   if (!windowContentsSendable(win)) return;
   try {
-    ensureI18nPushed(win.webContents, state.lang);
-    win.webContents.send('state', state);
+    ensureI18nPushed(win.webContents, String(hot.lang ?? ''));
+    const sent = appCtx.shardsPushedTo.get(win.webContents);
+    const delta = stateShardDelta(sent, shards);
+    if (delta) {
+      win.webContents.send(STATE_SHARD_CHANNEL, delta);
+      appCtx.shardsPushedTo.set(win.webContents, mergeSentShards(sent, delta));
+    }
+    win.webContents.send('state', hot);
     appCtx.statePushedTo.add(win.webContents);
   } catch (err) {
     console.warn('[broadcast] send', err);
   }
 }
 
-/** 去重指纹：按版本号记忆化的重字段以版本号参与比对（脏标记），不再每帧全量序列化 */
-function stateFingerprint(state: AppStateWire): string {
-  return stateContentKey(state, {
-    metaStats: metaStatsMemo.currentKey ?? '',
-    metaStatsSources: metaSourcesMemo.currentKey ?? '',
-  });
+/**
+ * 去重指纹：只序列化热帧（对局态）。低频分片已从热帧里拆走，按引用比对，
+ * 于是每帧序列化的体量从「settings + metaStats 全表 + cloud + bgPool + 对局态」
+ * 降到只剩对局态那几十个字段。
+ */
+function stateFingerprint(hot: Record<string, unknown>): string {
+  return stateContentKey(hot as { seq: number; i18n?: unknown });
 }
 
 /** 新窗口 / 刷新后立即补发当前快照（不依赖后续 broadcast） */
 function pushStateToWindow(win: BrowserWindow | null): void {
   if (!windowIsOpen(win)) return;
   const state = appCtx.lastSentState ?? buildState();
+  const { hot, shards } = splitStateShards(state as unknown as Record<string, unknown>);
   if (!appCtx.lastSentState) {
     appCtx.lastSentState = state;
     try {
       // 与 flushState 同口径：剥离单调 seq 后比对（否则内容去重永远失效）
-      appCtx.lastSentJson = stateFingerprint(state);
+      appCtx.lastSentJson = stateFingerprint(hot);
     } catch {
       /* stringify 失败则下次 broadcast 全量推 */
     }
   }
-  sendStateToWindow(win, state);
+  sendStateToWindow(win, hot, shards);
 }
 
 function attachRendererSync(win: BrowserWindow): void {
@@ -659,11 +716,12 @@ function flushState(state: AppStateWire): void {
   } catch (err) {
     console.warn('[flushState] refresh scheduling', err);
   }
+  const { hot, shards } = splitStateShards(state as unknown as Record<string, unknown>);
   let json: string | undefined;
   try {
     // 比对内容时剥离单调 seq（seq 每次 build 必变，带上它去重就永远失效）；
-    // 实际发送仍用带真实 seq 的 state，供 preload 端做乱序丢弃
-    json = stateFingerprint(state);
+    // 实际发送仍用带真实 seq 的热帧，供 preload 端做乱序丢弃
+    json = stateFingerprint(hot);
   } catch {
     json = undefined;
   }
@@ -672,8 +730,11 @@ function flushState(state: AppStateWire): void {
   if (json !== undefined) appCtx.lastSentJson = json;
 
   for (const w of liveWindows()) {
-    if (unchanged && appCtx.statePushedTo.has(w.webContents)) continue;
-    sendStateToWindow(w, state);
+    // 热帧没变也要看分片：settings / metaStats 变了而对局态没变是常态（改个设置、云刷新）
+    const shardsPending =
+      stateShardDelta(appCtx.shardsPushedTo.get(w.webContents), shards) !== null;
+    if (unchanged && !shardsPending && appCtx.statePushedTo.has(w.webContents)) continue;
+    sendStateToWindow(w, hot, shards);
   }
 }
 

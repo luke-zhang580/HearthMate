@@ -17,18 +17,54 @@ let lastPushed: unknown;
  * get-state 的完整快照自带字典。这里把最近字典合回每个交付给渲染层的 state，渲染层契约不变。
  */
 let lastI18n: Record<string, string> | undefined;
+/**
+ * 低频分片（M3）：settings / metaStats / cloud / bgPool 不再随每帧 state 下发，
+ * 主进程只在内容变化时经 'state-shard' 推一次。这里把最近一份合回交付给渲染层的
+ * AppState——渲染层读 state.settings / state.metaStats 的 30 多处路径契约不变。
+ * 键表与 src/main/stateShards.ts 的 STATE_SHARD_KEYS 一一对应（stateShards.test 锁定两边一致）。
+ */
+const SHARD_KEYS = [
+  'settings',
+  'metaStats',
+  'metaStatsSources',
+  'metaStatsSample',
+  'cloud',
+  'bgPool',
+] as const;
+const shards: Record<string, unknown> = {};
+const adoptShards = (s: unknown): void => {
+  if (!s || typeof s !== 'object') return;
+  const src = s as Record<string, unknown>;
+  for (const k of SHARD_KEYS) {
+    if (k in src) shards[k] = src[k];
+  }
+};
 const seqOf = (s: unknown): number => (s as { seq?: number } | undefined)?.seq ?? 0;
 const keepNewest = (s: unknown): void => {
   const dict = (s as { i18n?: unknown } | undefined)?.i18n;
   if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
+  // get-state 的完整快照自带分片：并入缓存，免得随后的热帧把它们补成旧值
+  adoptShards(s);
   if (seqOf(s) >= seqOf(lastPushed)) lastPushed = s;
 };
 const withI18n = (s: unknown): unknown => {
-  if (!s || typeof s !== 'object' || 'i18n' in s) return s;
-  return { ...(s as object), i18n: lastI18n ?? {} };
+  if (!s || typeof s !== 'object') return s;
+  const src = s as Record<string, unknown>;
+  let out: Record<string, unknown> | undefined;
+  if (!('i18n' in src)) out = { ...src, i18n: lastI18n ?? {} };
+  for (const k of SHARD_KEYS) {
+    if (k in src) continue;
+    if (!(k in shards)) continue;
+    out ??= { ...src };
+    out[k] = shards[k];
+  }
+  return out ?? s;
 };
 ipcRenderer.on('i18n', (_e, dict: unknown) => {
   if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
+});
+ipcRenderer.on('state-shard', (_e, delta: unknown) => {
+  adoptShards(delta);
 });
 ipcRenderer.on('state', (_e, s) => {
   keepNewest(s);

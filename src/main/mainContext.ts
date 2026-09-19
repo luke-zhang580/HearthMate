@@ -33,6 +33,7 @@ import {
 import type { MetaStatsDb } from './metaStats';
 import type { ObsClient } from './obs';
 import type { SettingsStore } from './settings';
+import type { StateShards } from './stateShards';
 import type { MatchStore } from './stats';
 import type { Tracker } from './tracker';
 import type { TwitchBot } from './twitchBot';
@@ -183,6 +184,8 @@ export class AppContext {
   readonly statePushedTo = new WeakSet<WebContents>();
   /** 各 webContents 最近收到的 i18n 字典语言；与 state.lang 不一致时先补发字典（M-04） */
   readonly i18nPushedLang = new WeakMap<WebContents, string>();
+  /** 各 webContents 最近收到的低频分片（按引用比对，M3）；新窗口缺省即全量补发 */
+  readonly shardsPushedTo = new WeakMap<WebContents, StateShards>();
 }
 
 export function createAppContext(): AppContext {
