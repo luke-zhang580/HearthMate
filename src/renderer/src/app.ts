@@ -2,6 +2,7 @@ import { initSharedState } from './shared/context.js';
 import { btnLabel, onAsync } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
+import { sidebarStatusHsSlice } from './shared/statusFp.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -124,8 +125,11 @@ function maybeRefetchHttpOverlayUrl(): void {
 }
 
 /* ---------- 增量渲染基础设施（对齐悬浮层 scheduleRender 思路） ---------- */
-/** 状态页上次 DOM 重建的内容指纹；相同则跳过重建（其余标签页的指纹在各自模块内持有） */
-const lastFp = { status: '' };
+/**
+ * 状态页上次 DOM 重建的内容指纹（其余标签页的指纹在各自模块内持有）。
+ * `statusSidebar` 是它的子集口径：状态页不在前台时按这一份判重建（U6）。
+ */
+const lastFp = { status: '', statusSidebar: '' };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
 
@@ -599,7 +603,9 @@ async function recheckStatus(): Promise<void> {
     toast('err', SAVE_FAILED());
     return;
   }
+  // 强制重建：两份指纹都要清，否则不在状态页时按子集判重会把这次刷新吃掉
   lastFp.status = '';
+  lastFp.statusSidebar = '';
   render();
   if (state?.hs.logConfigChanged) toast('warn', t('logConfig.changed'));
   else toast('ok', t('logConfig.ok'));
@@ -981,7 +987,7 @@ function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number
 
 function renderStatus(): void {
   if (!state) return;
-  const fp = contentFp({
+  const fpInput = {
     lang: state.lang,
     hs: state.hs,
     cardsDb: state.cardsDb,
@@ -1010,9 +1016,20 @@ function renderStatus(): void {
     onboardingStep: state.settings.onboardingStep,
     uiMode: state.settings.uiMode,
     lastSeenVersion: state.settings.lastSeenVersion,
+  };
+  const fp = contentFp(fpInput);
+  // 状态页不在前台时，只有「侧栏摘要相关字段」变了才值得重建这 25 行
+  // （renderStatus 每帧都跑：侧栏胶囊 / 就绪进度 / 更新横幅都由它汇总，而胶囊的计数
+  //   是从状态页各行的 .kv 类名统计出来的，所以那些行必须先画对）。
+  const sidebarFp = contentFp({
+    ...fpInput,
+    hs: sidebarStatusHsSlice(state.hs),
+    session: null,
   });
-  if (fp === lastFp.status) return;
+  const onStatusTab = activeTab() === 'status';
+  if (onStatusTab ? fp === lastFp.status : sidebarFp === lastFp.statusSidebar) return;
   lastFp.status = fp;
+  lastFp.statusSidebar = sidebarFp;
   const hs = state.hs;
   if (hs.appVersion) $('#version').textContent = appVersionLabel(hs.appVersion);
 

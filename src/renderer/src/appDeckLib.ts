@@ -16,7 +16,7 @@ import {
   runDeckLibReload,
   type DeckLibReloadOpts,
 } from '../../shared/deckLibReload.js';
-import { renderBarStats } from './appMatches.js';
+import { renderBarSummary } from './appMatches.js';
 
 export interface AppDeckLibHost {
   $(sel: string): HTMLElement;
@@ -302,19 +302,15 @@ export function renderDeckMatchup(deck: DeckVM): void {
   if (!deck.code) return;
   const stats = ensureDeckStats(deck.code);
   if (!stats || deckStatsFailed.has(deck.code) || !Object.keys(stats.byOpp).length) return;
-  const byOpp = new Map<string, { result: string }[]>();
-  /** 条目标签 → 职业枚举，回填 `.bar-label` 的 data-klass（renderBarStats 在 appMatches，不动它） */
+  /** 条目标签 → 职业枚举，回填 `.bar-label` 的 data-klass */
   const klassOfLabel = new Map<string, string>();
-  for (const [klass, bucket] of Object.entries(stats.byOpp)) {
-    const recs: { result: string }[] = [
-      ...Array.from({ length: bucket.w }, () => ({ result: 'WON' })),
-      ...Array.from({ length: bucket.l }, () => ({ result: 'LOST' })),
-      ...Array.from({ length: bucket.tied }, () => ({ result: 'TIED' })),
-    ];
-    byOpp.set(klass, recs);
+  for (const klass of Object.keys(stats.byOpp)) {
     klassOfLabel.set(klass === '_' ? t('misc.unknown') : tEnum('class', klass), klass);
   }
-  renderBarStats(host, byOpp, (key) => (key === '_' ? t('misc.unknown') : tEnum('class', key)));
+  // 主进程给的就是 { w, l, tied, total } 桶：直接画，不再摊成 total 条假记录让 wlOf 数回来
+  renderBarSummary(host, stats.byOpp, (key) =>
+    key === '_' ? t('misc.unknown') : tEnum('class', key),
+  );
   // `.bar-label` 前置 16px 职业 tile（§5.3 / §3.1）：按标签文本回查职业，查不到按中立
   for (const lab of host.querySelectorAll<HTMLElement>('.bar-row .bar-label')) {
     const text = lab.textContent ?? '';

@@ -60,7 +60,7 @@ import { bindMatchesMoreButton } from './appMatches/paging.js';
 
 export type { AppMatchesHost } from './appMatches/state.js';
 export { filteredMatches, wlOf } from './appMatches/filters.js';
-export { renderBarStats } from './appMatches/charts.js';
+export { renderBarSummary } from './appMatches/charts.js';
 
 export function initAppMatches(h: AppMatchesHost): void {
   setHost(h);
