@@ -1,0 +1,15 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"beingPlayed":false,"cardId":"HERO_01","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":10,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"heroCardId":"HERO_01","playerId":1,"type":"hero"}
+{"buildNumber":248348,"type":"gameMeta"}
+{"buildNumber":248348,"gameType":"GT_UNDERGROUND_ARENA","type":"gameMeta"}
+{"buildNumber":248348,"formatType":"FT_STANDARD","gameType":"GT_UNDERGROUND_ARENA","type":"gameMeta"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"beingPlayed":false,"cardId":"HERO_08","cardType":"HERO","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":11,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"heroCardId":"HERO_08","playerId":2,"type":"hero"}
+{"currentPlayerId":0,"turn":1,"type":"turn"}
+{"currentPlayerId":1,"turn":1,"type":"turn"}
+{"beingPlayed":false,"cardId":"","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
+{"currentPlayerId":1,"turn":2,"type":"turn"}

@@ -20,3 +20,6 @@ package-lock.json
 # 这两个目录之外的 docs 一律纳入 format:check（不再有单文件豁免）。
 docs/ui-design/
 docs/09-附件/
+# 金标产物（npm run dump-golden 生成）：canonical JSON 的字节形态本身就是跨语言对拍的契约，
+# prettier 一排版就全线失配；README.md 与 input.log 同理随生成器走。
+fixtures/golden/

@@ -1,0 +1,1 @@
+[{"args":[[{"cost":2,"dbfId":200000,"id":"BG_SHOP_MINION","name":"BG_SHOP_MINION","techLevel":2,"type":"MINION"},{"cost":2,"dbfId":200001,"id":"BG_HAND","name":"BG_HAND","techLevel":2,"type":"MINION"}]],"method":"loadFromArray"}]

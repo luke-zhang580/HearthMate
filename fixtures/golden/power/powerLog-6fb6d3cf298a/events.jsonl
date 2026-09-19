@@ -1,0 +1,10 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"beingPlayed":false,"cardId":"TTN_092","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{"1":0},"hand":{"1":0},"type":"counts"}
+{"playerId":1,"tag":"IMBUES_THIS_GAME","type":"playerTag","value":3}
+{"playerId":1,"tag":"STARSHIP_LAUNCH_COST_DISCOUNT","type":"playerTag","value":2}
+{"cardId":"TTN_092","cardType":"MINION","controller":1,"entityId":40,"tag":"SILENCED","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"TTN_092","cardType":"MINION","controller":1,"entityId":40,"tag":"IMMUNE","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"TTN_092","cardType":"MINION","controller":1,"entityId":40,"tag":"CANT_ATTACK","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"TTN_092","cardType":"MINION","controller":1,"entityId":40,"tag":"TITAN_ABILITY_USED_1","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"TTN_092","cardType":"MINION","controller":1,"entityId":40,"tag":"TITAN_ABILITY_USED_2","type":"entityTag","value":1,"zone":"PLAY"}

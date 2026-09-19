@@ -1,0 +1,59 @@
+[
+ {
+  "ts": 1768478400000,
+  "sourceKey": "m-1768478400000",
+  "result": "WON",
+  "turns": 8,
+  "durationSec": 300,
+  "myClass": "MAGE",
+  "oppClass": "DRUID",
+  "gameType": "GT_RANKED",
+  "formatType": "FT_STANDARD"
+ },
+ {
+  "ts": 1768564800000,
+  "sourceKey": "m-1768564800000",
+  "result": "LOST",
+  "turns": 8,
+  "durationSec": 300,
+  "myClass": "ROGUE",
+  "oppClass": "ROGUE",
+  "gameType": "GT_ARENA",
+  "formatType": "FT_STANDARD"
+ },
+ {
+  "ts": 1768651200000,
+  "sourceKey": "m-1768651200000",
+  "result": "LOST",
+  "turns": 8,
+  "durationSec": 300,
+  "oppClass": "ROGUE",
+  "gameType": "GT_BATTLEGROUNDS",
+  "formatType": "FT_STANDARD",
+  "bgPlace": 2
+ },
+ {
+  "ts": 1768737600000,
+  "sourceKey": "m-1768737600000",
+  "result": "WON",
+  "turns": 8,
+  "durationSec": 300,
+  "myClass": "MAGE",
+  "oppClass": "ROGUE",
+  "gameType": "GT_CASUAL",
+  "formatType": "FT_WILD"
+ },
+ {
+  "ts": 1768824000000,
+  "sourceKey": "m-1768824000000",
+  "result": "LOST",
+  "turns": 8,
+  "durationSec": 300,
+  "myClass": "MAGE",
+  "oppClass": "ROGUE",
+  "gameType": "GT_RANKED",
+  "formatType": "FT_STANDARD",
+  "deckCode": "AAE",
+  "deckName": "测试卡组"
+ }
+]

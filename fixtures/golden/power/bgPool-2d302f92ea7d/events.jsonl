@@ -1,0 +1,8 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"cardId":"HERO_08","cardType":"HERO","controller":1,"entityId":10,"tag":"HEALTH","type":"entityTag","value":30,"zone":"PLAY"}
+{"beingPlayed":false,"cardId":"HERO_08","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":10,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"gameType":"GT_RANKED","type":"gameMeta"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"name":"Opp#1","playerId":2,"type":"playerName"}

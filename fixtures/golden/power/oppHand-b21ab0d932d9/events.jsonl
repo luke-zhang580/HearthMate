@@ -1,0 +1,10 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"active":true,"type":"mulligan"}
+{"active":false,"type":"mulligan"}
+{"currentPlayerId":0,"turn":1,"type":"turn"}
+{"currentPlayerId":1,"turn":1,"type":"turn"}
+{"beingPlayed":false,"cardId":"SRC1","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"beingPlayed":false,"cardId":"TOK1","cardType":"MINION","controller":2,"creatorCardId":"SRC1","deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}

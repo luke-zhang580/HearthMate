@@ -1,0 +1,11 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"beingPlayed":false,"cardId":"HERO_08","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":10,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"beingPlayed":false,"cardId":"OG_280","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"SETASIDE","type":"zone"}
+{"beingPlayed":false,"cardId":"CFM_712_t01","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"playerId":1,"tag":"JADE_GOLEM","type":"playerTag","value":3}
+{"playerId":1,"tag":"INVOKE_COUNTER","type":"playerTag","value":2}
+{"playerId":1,"tag":"PLAYED_CTHUN_EYE","type":"playerTag","value":1}
+{"playerId":1,"tag":"CTHUN_ATTACK_BUFF","type":"playerTag","value":4}
+{"playerId":1,"tag":"CTHUN_HEALTH_BUFF","type":"playerTag","value":2}
+{"cardId":"OG_280","cardType":"MINION","controller":1,"entityId":50,"tag":"TAG_SCRIPT_DATA_NUM_1","type":"entityTag","value":3,"zone":"SETASIDE"}

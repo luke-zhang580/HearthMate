@@ -1,0 +1,7 @@
+D 12:34:56.0000000 DraftManager.OnBegin()
+D 12:34:56.0000000 DraftManager.OnHeroChosen(): hero=whatever Hero Card = HERO_01
+D 12:34:56.0000000 Client chooses: 斩杀 (EX1_607)
+D 12:34:56.0000000 DraftManager.OnChoicesAndContents()
+D 12:34:56.0000000 Draft deck contains card EX1_607
+D 12:34:56.0000000 DraftManager.OnDraftModeChanged() - mode=DRAFTING
+D 12:34:56.0000000 DraftManager.OnDraftModeChanged() - mode=IN_REWARDS

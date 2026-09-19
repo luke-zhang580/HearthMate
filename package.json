@@ -29,6 +29,7 @@
     "build:genpool": "node scripts/build-genpool.mjs",
     "build:cards-snapshot": "node scripts/build-cards-snapshot.mjs",
     "replay": "node dist/main/tools/replay.js",
+    "dump-golden": "npm run build && npm run build:test && node dist/main/tools/dumpGolden.js",
     "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
     "refresh-archetypes": "npm run build && node dist/main/tools/refreshArchetypes.js",
     "extract-firestone": "npm run build && node dist/main/tools/extractFirestone.js",

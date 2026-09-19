@@ -1,0 +1,4 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"localResolved":true,"logTime":"10:00:00.0000000","myName":"Me#123","result":"WON","turns":0,"type":"gameOver"}

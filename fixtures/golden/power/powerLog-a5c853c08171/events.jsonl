@@ -1,0 +1,5 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"cardId":"FP1_007","cardType":"MINION","controller":2,"entityId":90,"tag":"DEATHRATTLE","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"FP1_007","cardType":"MINION","controller":2,"entityId":90,"tag":"REBORN","type":"entityTag","value":1,"zone":"PLAY"}
+{"beingPlayed":false,"cardId":"FP1_007","cardType":"MINION","controller":2,"deathrattle":true,"dormant":false,"duringMulligan":false,"entityId":90,"from":"CREATED","premium":0,"reborn":true,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{},"hand":{},"type":"counts"}
