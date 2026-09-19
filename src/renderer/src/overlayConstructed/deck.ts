@@ -8,6 +8,8 @@ import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import {
   cardLinkedToOppSet,
+  drawOddsFor,
+  formatDrawPct,
   deckPanelHiddenForBg,
   deckTrackerVisibleCards,
   deckRunesVisible,
@@ -190,6 +192,8 @@ function deckStructureSlice(): unknown {
     showPlayOrder: st.showPlayOrder,
     showGrave,
     overlayShowDrawn: !!st.overlayShowDrawn,
+    // 概率列的有无会改变行的子节点结构，必须走整建而不是原位 patch
+    overlayDrawOdds: !!st.overlayDrawOdds,
     overlayFold: { ...ui.overlayFold },
     metaSample: s.metaStatsSample,
     metaSources: ui.metaSourcesForIds(ids),
@@ -448,8 +452,9 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   }
 
   const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
+  const oddsOn = !!liveState()!.settings.overlayDrawOdds;
   for (const c of deckTrackerVisibleCards(deck.cards, liveState()!.settings.overlayShowDrawn)) {
-    const { pct, pctTitle } = deckRowPct(c);
+    const { pct, pctTitle } = deckRowPct(c, deck.totalRemaining, oddsOn);
     const rowEl = ui.mkRow({
       cost: c.cost,
       name: c.name,
@@ -550,21 +555,37 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
 
 /**
  * 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致）。
- * 抽牌概率已整体移除，pct 格现在只承载云端胜率提示（没有胜率时整格为空）。
+ *
+ * pct 列 = 下一抽抽到这张牌的概率（docs/12 §4.2：README 一直承诺，95c215e 删掉后
+ * 这一格空着白占 34px）。分母是牌库剩余张数 `totalRemaining`，与底栏「牌库 N」同一个数；
+ * 悬停再给 2 / 3 抽内的累计（超几何，纯函数在 shared/overlay/prob.ts）。
+ * 已抽光的牌返回空串而不是 0.0%——灰显档下它还在列表里，写个 0 会让人以为还有机会。
+ * 设置关掉时返回 `undefined`：buildCardRow 据此整列不造，34px 还给卡名。
  */
-function deckRowPct(c: CardVM): { pct: string; pctTitle?: string } {
-  const pct = '';
-  let pctTitle: string | undefined;
+function deckRowPct(
+  c: CardVM,
+  deckLeft: number,
+  oddsOn: boolean,
+): { pct: string | undefined; pctTitle?: string } {
+  const odds = oddsOn ? drawOddsFor(c.remaining, deckLeft) : null;
+  const pct = oddsOn ? (odds ? formatDrawPct(odds.next) : '') : undefined;
+  const lines: string[] = [];
+  if (odds) {
+    lines.push(`${t('overlay.drawNext')} ${formatDrawPct(odds.next)}`);
+    for (const w of odds.within) {
+      lines.push(`${fmt('overlay.drawWithin', { n: w.draws })} ${formatDrawPct(w.chance)}`);
+    }
+  }
   const meta = metaOf(c.cardId);
   const wrSource = metaSourceOf(c.cardId, 'wr');
   if (meta?.wr != null) {
-    const wrHint =
+    lines.push(
       fmt('meta.wr', { wr: metaNum(meta.wr) }) +
-      metaSampleSuffix(wrSource) +
-      (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : '');
-    pctTitle = pctTitle ? `${pctTitle}\n${wrHint}` : wrHint;
+        metaSampleSuffix(wrSource) +
+        (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : ''),
+    );
   }
-  return { pct, pctTitle };
+  return { pct, pctTitle: lines.length ? lines.join('\n') : undefined };
 }
 
 /** 卡组面板底栏（整建与原位 patch 共用） */
@@ -588,6 +609,7 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
   // 空卡组走占位分支（底栏为空），与主列表路径结构不同：交回整建处理
   if (deck.cards.length === 0) return false;
   const visible = deckTrackerVisibleCards(deck.cards, liveState()?.settings.overlayShowDrawn);
+  const oddsOn = !!liveState()?.settings.overlayDrawOdds;
   const body = ui.$('#deck-body');
   const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
   if (rows.length !== visible.length) return false;
@@ -599,12 +621,17 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
     const row = rows[i]!;
     if (row.dataset.cardId !== c.cardId) return false;
     const cnt = row.querySelector<HTMLElement>('.cnt');
-    const pctEl = row.querySelector<HTMLElement>('.pct');
-    if (!cnt || !pctEl) return false;
+    if (!cnt) return false;
     cnt.textContent = `×${c.remaining}`;
-    const { pct, pctTitle } = deckRowPct(c);
-    pctEl.textContent = pct;
-    setTip(pctEl, pctTitle ?? '');
+    const { pct, pctTitle } = deckRowPct(c, deck.totalRemaining, oddsOn);
+    const pctEl = row.querySelector<HTMLElement>('.pct');
+    // 概率列的有无是结构性的（结构指纹里有 overlayDrawOdds）：两边对不上说明
+    // 这次 patch 跨过了一次结构变化，交回整建而不是就地补一个槽出来
+    if ((pct === undefined) !== (pctEl === null)) return false;
+    if (pctEl && pct !== undefined) {
+      pctEl.textContent = pct;
+      setTip(pctEl, pctTitle ?? '');
+    }
     row.classList.toggle('depleted', c.remaining === 0);
     const linked = c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys);
     row.classList.toggle('linked', linked);

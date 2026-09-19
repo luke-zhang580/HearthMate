@@ -1083,6 +1083,8 @@ export interface AppSettings {
   showOppDeckGuess: boolean;
   /** 我方记牌器主列表：已抽走的牌灰显留在原位（true，默认）还是整行隐藏（false） */
   overlayShowDrawn: boolean;
+  /** 卡牌行右端显示「下一抽 %」（超几何；悬停给 2 / 3 抽内累计）。默认开 */
+  overlayDrawOdds: boolean;
   /** 悬浮层模块：场上持续物（武器/任务/地标） */
   showEffects: boolean;
   /** 悬浮层模块：场上随从入场序（亡语顺序参考；构筑） */

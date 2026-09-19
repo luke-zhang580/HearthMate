@@ -4,7 +4,7 @@
  * 锁的是 docs/12 §4.2 两条「README 承诺过但代码里没有」的表现：
  *   · 已抽走的牌灰显（设置 `overlayShowDrawn`，默认开）——此前 remaining=0 整行隐藏，
  *     玩家看不到「我已经抽过什么」，列表长度还随抽牌抖动，`depleted` 分支成了死代码；
- * （下一抽概率列的用例见本文件后续提交）
+ *   · 下一抽概率列（`.pct`）——此前 `deckRowPct` 恒返回空串，每行仍占着 34px 空槽。
  *
  * 同 overlayOppDom：只开一次窗口（deck.ts 顶层就建了 IntersectionObserver，绑死在首次
  * import 的窗口上），窗口内按场景多次渲染，每次前 invalidateOverlayFps 作废指纹。
@@ -50,6 +50,7 @@ function makeState(cards: CardVM[], settings: Record<string, unknown> = {}): App
     settings: {
       uiMode: 'normal',
       overlayShowDrawn: true,
+      overlayDrawOdds: true,
       showSecrets: false,
       showOpponentPanel: true,
       showEffects: false,
@@ -97,7 +98,7 @@ function mainRows(doc: Doc): [string, string, string, boolean][] {
   ]);
 }
 
-test('卡组面板：已抽走的牌灰显留位 / 隐藏两档', async () => {
+test('卡组面板：已抽走的牌灰显留位 / 隐藏两档，以及下一抽概率列', async () => {
   await withDom(hostBodyHtml('overlay'), async ({ document }) => {
     const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
     const { initOverlayConstructed, invalidateOverlayFps } = await importRenderer<StateModule>(
@@ -165,6 +166,30 @@ test('卡组面板：已抽走的牌灰显留位 / 隐藏两档', async () => {
     assert.deepEqual(
       mainRows(document as unknown as Doc).map((r) => r[0]),
       ['奥术飞弹', '炎爆术'],
+    );
+    /* ③ 下一抽概率：牌库 3 张、奥术飞弹剩 2 → 2/3 = 66.7%；抽光的牌留空而不是 0.0% */
+    render(makeState(cards));
+    const pct = new Map(mainRows(document as unknown as Doc).map((r) => [r[0], r[2]]));
+    assert.equal(pct.get('奥术飞弹'), '66.7%');
+    assert.equal(pct.get('炎爆术'), '33.3%');
+    assert.equal(pct.get('火球术'), '', '抽光的牌没有下一抽概率，写 0.0% 会让人以为还能抽到');
+
+    /* ④ 悬停给 2 / 3 抽内累计（tooltip 走 data-tip，锁的是内容不是呈现） */
+    const first = document.querySelector(
+      '#deck-body .row[data-deck-main] .pct',
+    ) as unknown as HTMLElement;
+    const tip = first.getAttribute('data-tip') ?? '';
+    assert.ok(tip.includes('下一抽 66.7%'), `缺下一抽：${tip}`);
+    assert.ok(tip.includes('2 抽内 100.0%'), `缺 2 抽内累计：${tip}`);
+    assert.ok(tip.includes('3 抽内 100.0%'), `缺 3 抽内累计：${tip}`);
+
+    /* ⑤ 概率列可关：关掉之后整列**不造节点**，34px 还给卡名（不是留个空槽） */
+    render(makeState(cards, { overlayDrawOdds: false }));
+    assert.equal(
+      (document.querySelectorAll('#deck-body .row[data-deck-main] .pct') as unknown as unknown[])
+        .length,
+      0,
+      '关掉概率后不该再留 .pct 空槽',
     );
   });
 });

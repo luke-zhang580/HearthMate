@@ -19,6 +19,7 @@ import * as bg from '../../shared/overlay/bg.js';
 import * as pop from '../../shared/overlay/pop.js';
 import * as fp from '../../shared/overlay/fp.js';
 import * as panel from '../../shared/overlay/panel.js';
+import * as prob from '../../shared/overlay/prob.js';
 
 const ROOT = path.resolve(__dirname, '../../..');
 
@@ -30,6 +31,7 @@ const MODULES: readonly (readonly [string, Record<string, unknown>])[] = [
   ['pop', pop],
   ['fp', fp],
   ['panel', panel],
+  ['prob', prob],
 ];
 
 /** 取一个模块命名空间的导出名 */

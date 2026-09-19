@@ -60,6 +60,7 @@ export const SETTING_SCHEMA = {
   showTimer: 'bool',
   showOppDeckGuess: 'bool',
   overlayShowDrawn: 'bool',
+  overlayDrawOdds: 'bool',
   showEffects: 'bool',
   showPlayOrder: 'bool',
   showBgPanel: 'bool',

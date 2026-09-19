@@ -8,6 +8,8 @@ import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import { lookupArchetypeStat } from '../overlayMath.js';
 import {
+  drawOddsFor,
+  formatDrawPct,
   gravePanelVisible,
   oppDeckGuessVisible,
   oppHandAged,
@@ -339,10 +341,22 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
       alerts.push({ state: 'unknown', text: t('overlay.oppDeckGuessUnreliable') });
     }
     if (opp.deckImported) {
-      // 抽牌 / 持有概率已整体移除：这里只回答「这副牌里还剩什么」，剩余为 0 的沉底压暗
+      // 剩余为 0 的沉底压暗。下一抽概率只在模型可信时给：deckModelReliable 的定义就是
+      // 「Σremaining 恰好等于对手牌库张数、且无未结算的离库牌」——那正是超几何要的分母，
+      // 不可信时分母本身是估的，标一个百分比等于拿不确定性冒充精度（docs/12 §4.2）。
       const alive = opp.deck.filter((c) => c.remaining > 0);
       const gone = opp.deck.filter((c) => c.remaining === 0);
+      const oddsOn = !!s.overlayDrawOdds && opp.deckModelReliable;
       for (const c of [...alive, ...gone]) {
+        const odds = oddsOn ? drawOddsFor(c.remaining, opp.deckCount) : null;
+        const oddsLines = odds
+          ? [
+              `${t('overlay.drawNext')} ${formatDrawPct(odds.next)}`,
+              ...odds.within.map(
+                (w) => `${fmt('overlay.drawWithin', { n: w.draws })} ${formatDrawPct(w.chance)}`,
+              ),
+            ]
+          : [];
         const row = ui.mkRow({
           cost: c.cost,
           name: c.name,
@@ -354,6 +368,8 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
           cardId: c.cardId,
           rarity: c.rarity,
           depleted: opp.deckModelReliable && c.remaining === 0,
+          ...(oddsOn ? { pct: odds ? formatDrawPct(odds.next) : '' } : {}),
+          ...(oddsLines.length ? { pctTitle: oddsLines.join('\n') } : {}),
         });
         // 「≤N」不确定上界：CSS .cnt.upper 用 text-2，不用 warn 字（§6.3）
         if (!opp.deckModelReliable && c.remaining > 0) {

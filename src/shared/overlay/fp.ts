@@ -111,6 +111,8 @@ interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
     showOppDeckGuess: boolean;
     showGrave: boolean;
     showCounters: boolean;
+    /** 概率列的有无会改变行的子节点结构（`.pct` 槽造不造），必须进指纹 */
+    overlayDrawOdds?: boolean;
   };
   graveCollapsed: boolean;
   overlayFold: Record<string, boolean>;
@@ -176,6 +178,7 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
     showOppDeckGuess: st.showOppDeckGuess,
     showGrave: st.showGrave,
     showCounters: st.showCounters,
+    overlayDrawOdds: !!st.overlayDrawOdds,
     graveCollapsed: input.graveCollapsed,
     overlayFold: { ...input.overlayFold },
     archStat: input.archStat ?? null,

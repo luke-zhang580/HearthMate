@@ -14,5 +14,6 @@ export * from './overlay/bg.js';
 export * from './overlay/pop.js';
 export * from './overlay/fp.js';
 export * from './overlay/panel.js';
+export * from './overlay/prob.js';
 /** 生成池「可能的牌」计数口径与卡面标记同源，从 cardMarkers 直接透出（历史调用方认这个出口） */
 export { showPossibleCount } from './cardMarkers.js';
