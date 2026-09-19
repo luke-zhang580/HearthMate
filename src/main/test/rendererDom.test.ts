@@ -487,3 +487,27 @@ test('sidebarStatusHsSlice：抖动字段被切掉，结论字段一个不少（
   assert.notEqual(JSON.stringify(sidebarStatusHsSlice(detached)), JSON.stringify(slice));
   assert.deepEqual(sidebarStatusHsSlice({ ...hs, memReader: undefined }).memReader, null);
 });
+
+/* ───────────────────────── appMatches/filters.ts ───────────────────────── */
+
+/** `.test-dist/renderer/js/appMatches/filters.js` 的消费面 */
+interface FiltersModule {
+  wlOf: unknown;
+  matchRecordKey: unknown;
+  monthKey: unknown;
+}
+
+test('战绩口径不再双写：wlOf / matchRecordKey / monthKey 就是 shared/matches 的那三个函数', async () => {
+  const filters = await importRenderer<FiltersModule>('appMatches/filters.js');
+  const shared = (await importRenderer<Record<string, unknown>>(
+    '../../shared/matches.js',
+  )) as unknown as {
+    matchWlOf: unknown;
+    matchUiRecordKey: unknown;
+    matchMonthKey: unknown;
+  };
+  // 断言同一个函数对象：值相等只说明「两份写法碰巧一致」，改一侧就会静默漂移
+  assert.equal(filters.wlOf, shared.matchWlOf);
+  assert.equal(filters.matchRecordKey, shared.matchUiRecordKey);
+  assert.equal(filters.monthKey, shared.matchMonthKey);
+});

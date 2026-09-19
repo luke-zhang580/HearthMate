@@ -1,7 +1,12 @@
 export {
   countPlaysByCard,
+  matchDurationBucket,
+  matchMonthKey,
   matchOppNameHits,
   matchRankScore,
+  matchRateFromWl,
+  matchUiRecordKey,
+  matchWlOf,
   playsThroughStep,
 } from '../shared/matches.js';
 
@@ -108,12 +113,6 @@ export function todayRecordFrom(
   return { w, l };
 }
 
-/** ts → YYYY-MM（本地时区） */
-export function matchMonthKey(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
 /** 从最新记录往回数同结果（WON/LOST）次数；平局打断 */
 export function matchStreakFrom(
   recs: readonly { ts: number; result: string }[],
@@ -129,61 +128,15 @@ export function matchStreakFrom(
   return count ? { result: first, count } : undefined;
 }
 
-export function matchWlOf(recs: readonly { result: string }[]): {
-  w: number;
-  l: number;
-  tied: number;
-  decided: number;
-  total: number;
-  rate: number;
-} {
-  let w = 0;
-  let l = 0;
-  let tied = 0;
-  for (const m of recs) {
-    if (m.result === 'WON') w++;
-    else if (m.result === 'LOST') l++;
-    else if (m.result === 'TIED') tied++;
-  }
-  const total = recs.length;
-  const decided = w + l;
-  return { w, l, tied, decided, total, rate: matchRateFromWl(w, l) };
-}
-
-/** 已汇总 W/L 的胜率（与 matchWlOf.rate 同公式） */
-export function matchRateFromWl(w: number, l: number): number {
-  const decided = w + l;
-  return decided ? Math.round((w / decided) * 100) : 0;
-}
-
 /** 筛选键：模式/职业/结果/对手名/格式/月份/对手职业/笔记/先后手/时长 */
 export function matchFilterKeyOf(query: MatchQueryFields): string {
   return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName ?? ''}\0${query.formatType ?? ''}\0${query.month ?? ''}\0${query.oppClass ?? ''}\0${query.note ?? ''}\0${query.coinPlay ?? ''}\0${query.duration ?? ''}`;
-}
-
-/** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟 */
-export function matchDurationBucket(sec: number): 'short' | 'mid' | 'long' {
-  if (sec < 300) return 'short';
-  if (sec <= 900) return 'mid';
-  return 'long';
 }
 
 export function matchNoteHits(note: string | undefined, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return (note ?? '').toLowerCase().includes(q);
-}
-
-/**
- * 主窗战绩行键（recordKey / source: / ts:）。
- * 不是 stats.matchRecordKey（source: / sha256 legacy:），不要合并。
- */
-export function matchUiRecordKey(record: {
-  recordKey?: string;
-  sourceKey?: string;
-  ts: number;
-}): string {
-  return record.recordKey ?? (record.sourceKey ? `source:${record.sourceKey}` : `ts:${record.ts}`);
 }
 
 /** 旧记录缺 format 或 FT_UNKNOWN 不占行 */

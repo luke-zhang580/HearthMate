@@ -562,6 +562,27 @@ export interface SkinSettings {
 }
 
 /**
+ * 12 个 `skin*` 设置键的出厂值。
+ *
+ * 主进程 `defaultSettings` 与渲染层「恢复默认外观」原先各写一份，改一个默认色就要
+ * 两边一起改；放这里由两侧共用，settingsSchema.test 锁定主进程确实用的是这一份。
+ */
+export const SKIN_SETTING_DEFAULTS: SkinSettings = {
+  skinPreset: 'slate',
+  skinBase: 'dark',
+  skinBgMode: 'color',
+  skinBgColor: '#151517',
+  skinBgImage: '',
+  skinBgMask: 0.55,
+  skinBgBlur: 6,
+  skinBgFit: 'cover',
+  skinAccent: '#3b8de0',
+  skinClassScheme: 'wow',
+  skinSemanticScheme: 'default',
+  skinAdvancedJson: '{}',
+};
+
+/**
  * 简单层（设置 → 外观）→ SkinJson。
  * 顺序：内置预设打底 → 简单层控件覆盖 → 高级层 JSON 覆盖（§7.1 / §7.8 三层回退的前两层）。
  *

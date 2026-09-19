@@ -3,6 +3,7 @@ import { btnLabel, onAsync } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
+import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -84,18 +85,6 @@ let httpOverlayUrl: string | null = null;
 let httpOverlayUrlKey = '';
 /** 拉取序号：丢弃乱序返回的旧结果 */
 let httpOverlayUrlSeq = 0;
-
-/** 与 httpOverlay.maskedHttpOverlayUrl 同口径（renderer 不能 import main） */
-function maskedHttpOverlayUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    const token = parsed.searchParams.get('token') ?? '';
-    if (token) parsed.searchParams.set('token', `••••••${token.slice(-6)}`);
-    return parsed.toString();
-  } catch {
-    return '••••••';
-  }
-}
 
 /** 开关/端口/就绪态变化时经 IPC 重新拉取浏览器源地址（失败显示空） */
 function maybeRefetchHttpOverlayUrl(): void {

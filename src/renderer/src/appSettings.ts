@@ -31,10 +31,12 @@ import {
   validateSkin,
   DEFAULT_SKIN,
   PRESET_IDS,
+  SKIN_SETTING_DEFAULTS,
   SKIN_PRESETS,
 } from '../../shared/skin.js';
 import type { PresetId, SkinJson } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
+import { hsPathShapeValid } from '../../shared/settingsMeta.js';
 import {
   UI_MODE_SHOW_KEYS,
   uiModeCounterModes,
@@ -1084,21 +1086,8 @@ const SKIN_KEYS = [
   'skinAdvancedJson',
 ] as const;
 
-/** 12 个 skin* 键的出厂值（与主进程 defaultSettings 同值；渲染层不 import main） */
-const SKIN_DEFAULTS: Pick<AppSettings, (typeof SKIN_KEYS)[number]> = {
-  skinPreset: 'slate',
-  skinBase: 'dark',
-  skinBgMode: 'color',
-  skinBgColor: '#151517',
-  skinBgImage: '',
-  skinBgMask: 0.55,
-  skinBgBlur: 6,
-  skinBgFit: 'cover',
-  skinAccent: '#3b8de0',
-  skinClassScheme: 'wow',
-  skinSemanticScheme: 'default',
-  skinAdvancedJson: '{}',
-};
+/** 12 个 skin* 键的出厂值。单源：shared/skin.SKIN_SETTING_DEFAULTS（主进程 defaultSettings 吃同一份） */
+const SKIN_DEFAULTS: Pick<AppSettings, (typeof SKIN_KEYS)[number]> = SKIN_SETTING_DEFAULTS;
 
 function skinInput(s: AppSettings): SkinApplyInput {
   return {
@@ -1875,16 +1864,8 @@ function syncSecretUi(s: AppSettings): void {
 
 /* ═══════════════════ 炉石安装目录校验（§5.7） ═══════════════════ */
 
-/** 与主进程 sanitizeHsPath 同口径：拒 UNC，只收本地盘符绝对路径；空串合法 */
-function hsPathValid(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  if (/^[\\/]{2}/.test(trimmed)) return false;
-  return /^[A-Za-z]:[\\/]/.test(trimmed);
-}
-
 function showHsPathState(input: HTMLInputElement, value: string): void {
-  const ok = hsPathValid(value);
+  const ok = hsPathShapeValid(value);
   input.classList.toggle('is-invalid', !ok);
   setRowError(input, ok ? '' : tOr('settings.hsPathInvalid', 'Invalid install path'));
 }

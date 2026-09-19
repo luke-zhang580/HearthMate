@@ -15,12 +15,9 @@ import * as path from 'node:path';
  * 独立成模块以便单测：**不得 import electron**（Node 纯逻辑，测试直接跑）。
  */
 
-/**
- * 渲染进程看到的密钥占位符；IPC 写入时同值会被丢弃，防止占位符回写覆盖真实密钥。
- * 取六个 U+2022（'••••••'）：正常用户几乎不可能把它当真实密码输入，避免与
- * 曾经的 '***' 这类常见掩码字符串碰撞（用户真输 '***' 会被误丢弃）。
- */
-export const SECRET_PLACEHOLDER = '••••••';
+/** 渲染层设置页也要用同一个占位符，口径单源在 shared/settingsMeta */
+export { SECRET_PLACEHOLDER } from '../shared/settingsMeta.js';
+import { SECRET_PLACEHOLDER, hsPathShapeValid } from '../shared/settingsMeta.js';
 
 /**
  * set-setting 白名单：AppSettings 全键 → 校验类别（Record 保证键增删时编译期报错）。
@@ -199,8 +196,8 @@ export function sanitizeHsPath(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   if (!trimmed) return '';
-  // 显式拒绝 UNC、扩展长度/device 路径及 drive-relative（C:foo）。
-  if (/^[\\/]{2}/.test(trimmed) || !/^[A-Za-z]:[\\/]/.test(trimmed)) return undefined;
+  // 形状（拒 UNC / device / drive-relative）与设置页即时反馈单源；normalize 依赖 node:path 留在这里
+  if (!hsPathShapeValid(trimmed)) return undefined;
   const normalized = path.win32.normalize(trimmed);
   return /^[A-Za-z]:\\/.test(normalized) && path.win32.isAbsolute(normalized)
     ? normalized

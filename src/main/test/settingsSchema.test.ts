@@ -25,6 +25,13 @@ import {
   migrateV1toV2,
   readSettingsVersion,
 } from '../settingsMigrate';
+import { maskedHttpOverlayUrl } from '../httpOverlay';
+import {
+  SECRET_PLACEHOLDER as META_SECRET_PLACEHOLDER,
+  hsPathShapeValid,
+  maskedHttpOverlayUrl as metaMaskedHttpOverlayUrl,
+} from '../../shared/settingsMeta';
+import { SKIN_SETTING_DEFAULTS } from '../../shared/skin';
 import {
   clampSettingNum,
   MAX_SETTING_NUM,
@@ -872,4 +879,57 @@ test('P2-18：显式 set() 落盘失败仍然抛错并回滚（用户动作必�
   const store = new SettingsStore(file, defaultSettings('zh-CN'));
   assert.throws(() => store.set({ lang: 'en-US' }));
   assert.equal(store.all.lang, 'zh-CN', '写盘失败必须回滚内存');
+});
+
+/* ───────────── 渲染层与主进程的口径单源（docs/12 §1.3 第 6 条「双份并存与双写」） ───────────── */
+
+test('单源：SECRET_PLACEHOLDER / maskedHttpOverlayUrl / hsPath 形状都来自 shared/settingsMeta', () => {
+  // 同一个函数对象，不是「两份写法碰巧一致」——后者会在任一侧改动时静默漂移
+  assert.equal(SECRET_PLACEHOLDER, META_SECRET_PLACEHOLDER);
+  assert.equal(maskedHttpOverlayUrl, metaMaskedHttpOverlayUrl);
+});
+
+test('maskedHttpOverlayUrl：token 只留末 6 位；非法地址整段占位；无 token 原样', () => {
+  assert.equal(maskedHttpOverlayUrl('not-a-url'), SECRET_PLACEHOLDER);
+  assert.equal(maskedHttpOverlayUrl(''), SECRET_PLACEHOLDER);
+  const masked = maskedHttpOverlayUrl('http://127.0.0.1:9666/?token=abcdefghij');
+  assert.equal(masked, `http://127.0.0.1:9666/?token=${SECRET_PLACEHOLDER}efghij`);
+  assert.ok(!masked.includes('abcdefghij'));
+  // 占位符按原字符显示，不得被百分号编码成 %E2%80%A2（旧的 new URL 实现会）
+  assert.ok(!masked.includes('%E2%80%A2'));
+  assert.equal(
+    maskedHttpOverlayUrl('http://127.0.0.1:9666/deck'),
+    'http://127.0.0.1:9666/deck',
+    '没有 token 的地址原样返回',
+  );
+  // 其它 query 不受影响，token 在中间也认
+  assert.equal(
+    maskedHttpOverlayUrl('http://h/x?a=1&token=0123456789&b=2'),
+    `http://h/x?a=1&token=${SECRET_PLACEHOLDER}456789&b=2`,
+  );
+});
+
+test('hsPathShapeValid 与 sanitizeHsPath 同口径：空串合法，UNC / 相对路径不合法', () => {
+  for (const ok of ['', '  ', 'C:\\Games\\Hearthstone', 'd:/games/hs']) {
+    assert.equal(hsPathShapeValid(ok), true, ok);
+  }
+  for (const bad of ['\\\\server\\share', '//server/share', 'C:foo', 'Hearthstone', '/usr/local']) {
+    assert.equal(hsPathShapeValid(bad), false, bad);
+    assert.equal(sanitizeHsPath(bad), undefined, `sanitizeHsPath 必须一起拒 ${bad}`);
+  }
+  // 形状通过的也确实能过主进程那一层
+  assert.equal(sanitizeHsPath('C:\\Games\\Hearthstone'), 'C:\\Games\\Hearthstone');
+});
+
+test('单源：defaultSettings 的 12 个 skin* 键就是 shared/skin.SKIN_SETTING_DEFAULTS', () => {
+  const d = defaultSettings('zh-CN');
+  const keys = Object.keys(SKIN_SETTING_DEFAULTS) as (keyof typeof SKIN_SETTING_DEFAULTS)[];
+  assert.equal(keys.length, 12, '皮肤设置键数变了，两侧默认值表要一起改');
+  for (const key of keys) {
+    assert.equal(
+      (d as unknown as Record<string, unknown>)[key],
+      SKIN_SETTING_DEFAULTS[key],
+      `defaultSettings.${key} 与 SKIN_SETTING_DEFAULTS 不一致`,
+    );
+  }
 });

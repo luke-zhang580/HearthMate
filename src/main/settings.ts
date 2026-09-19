@@ -4,6 +4,7 @@ import { defaultCounterModes } from './hs/specialCounters';
 import { readJsonObjectSafe, writeJsonAtomic, type JsonCorruptInfo } from './fsSafe';
 import { CURRENT_SETTINGS_VERSION, migrateStoredSettings } from './settingsMigrate';
 import { sanitizeStoredSettings } from './settingsSchema';
+import { SKIN_SETTING_DEFAULTS } from '../shared/skin.js';
 import type { AppSettings, StoreIssue } from './types';
 
 export { CURRENT_SETTINGS_VERSION } from './settingsMigrate';
@@ -113,19 +114,9 @@ export function defaultSettings(osLocale: string): AppSettings {
     streamerMaskAlways: false,
     overlayPosStreamerMask: { x: -1, y: -1 },
     overlayPosStreamerMaskBg: { x: -1, y: -1 },
-    /* 外观 / 皮肤（FINAL-SPEC v1.1 §7.5）：默认「石板」深色、单一蓝强调 */
-    skinPreset: 'slate',
-    skinBase: 'dark',
-    skinBgMode: 'color',
-    skinBgColor: '#151517',
-    skinBgImage: '',
-    skinBgMask: 0.55,
-    skinBgBlur: 6,
-    skinBgFit: 'cover',
-    skinAccent: '#3b8de0',
-    skinClassScheme: 'wow',
-    skinSemanticScheme: 'default',
-    skinAdvancedJson: '{}',
+    /* 外观 / 皮肤（FINAL-SPEC v1.1 §7.5）：默认「石板」深色、单一蓝强调。
+       出厂值单源在 shared/skin.SKIN_SETTING_DEFAULTS —— 设置页的「恢复默认外观」吃同一份 */
+    ...SKIN_SETTING_DEFAULTS,
     /* 引导：全新安装从第 1 步开始；老用户由 v2→v3 迁移置 true / 'all'（§5.2 / §11-10） */
     onboardingDone: false,
     onboardingStep: 0,
