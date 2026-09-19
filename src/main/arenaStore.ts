@@ -37,9 +37,22 @@ export interface ArenaRun {
    * 用于 flushPendingQueuedDecks 的重抽守卫：重抽前的陈旧开局码晚到不得覆盖重抽后的牌组。
    */
   redrafted?: true;
+  /**
+   * 本轮排队进对局用过的开局卡组码（Decks.log「Starting Arena Game With Deck」，D3）。
+   * 对局记录里的 deckCode 就来自同一处，两端用牌表指纹比对即可把对局钉到轮次上，
+   * 不再只靠时间窗——应用没开着时开的新一轮，以前会把对局整批记进上一轮。
+   * 地下竞技场重抽后开局码会变，因此是数组（按出现顺序，上限 ARENA_RUN_MAX_DECK_CODES）。
+   */
+  deckCodes?: string[];
   mode?: 'normal' | 'underground';
   done?: boolean;
 }
+
+/** 单轮保留的开局码上限：重抽最多几次，8 条足够，超出丢最旧 */
+export const ARENA_RUN_MAX_DECK_CODES = 8;
+
+/** 挂起中的开局码上限：轮次还没建起来时先攒着，超出丢最旧 */
+const MAX_PENDING_QUEUED_CODES = 16;
 
 function newId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -119,6 +132,15 @@ function sanitizeArenaRun(raw: unknown): ArenaRun | null {
     ...(typeof value.heroCardId === 'string' ? { heroCardId: value.heroCardId.slice(0, 128) } : {}),
     picks,
     ...(deck ? { deck } : {}),
+    ...(Array.isArray(value.deckCodes)
+      ? (() => {
+          const codes = value.deckCodes
+            .filter((code): code is string => typeof code === 'string' && !!code)
+            .map((code) => code.slice(0, 2048))
+            .slice(-ARENA_RUN_MAX_DECK_CODES);
+          return codes.length ? { deckCodes: codes } : {};
+        })()
+      : {}),
     ...(value.redrafting === true ? { redrafting: true } : {}),
     ...(value.redrafted === true ? { redrafted: true as const } : {}),
     ...(value.mode === 'normal' || value.mode === 'underground' ? { mode: value.mode } : {}),
@@ -453,23 +475,81 @@ export function arenaRunWindowRecord(
  * runs 必须已按 startTs 升序（sortArenaRunsChronologically）；每轮窗口 [startTs, 下一轮 startTs)。
  * 早于首轮的对局不归任何轮。
  */
-export function groupArenaMatchesByRun<M extends { ts: number }>(
-  runs: readonly { startTs: number }[],
+export function groupArenaMatchesByRun<M extends { ts: number; deckCode?: string }>(
+  runs: readonly { startTs: number; deckCodes?: string[] }[],
   matches: readonly M[],
+  opts?: { fingerprintOf?: (deckCode: string) => string | undefined },
 ): M[][] {
   const sorted = [...matches].sort((a, b) => a.ts - b.ts);
   const out: M[][] = runs.map(() => []);
+  const byWindow: (number | undefined)[] = sorted.map(() => undefined);
   let j = 0;
   for (let i = 0; i < runs.length; i++) {
     const start = runs[i]!.startTs;
     const end = arenaRunNextStartTs(runs[i + 1]);
     while (j < sorted.length && sorted[j]!.ts < start) j++;
     while (j < sorted.length && sorted[j]!.ts < end) {
-      out[i]!.push(sorted[j]!);
+      byWindow[j] = i;
       j++;
     }
   }
+  const byFp = arenaRunDeckFingerprints(runs, opts?.fingerprintOf);
+  for (let k = 0; k < sorted.length; k++) {
+    const match = sorted[k]!;
+    const target = resolveArenaRunIndex(match, byWindow[k], byFp, runs, opts?.fingerprintOf);
+    if (target !== undefined) out[target]!.push(match);
+  }
   return out;
+}
+
+/** 牌表指纹 → 用过该牌表的轮次下标（D3）。无指纹函数或无开局码时返回空表，行为退回纯时间窗。 */
+function arenaRunDeckFingerprints(
+  runs: readonly { deckCodes?: string[] }[],
+  fingerprintOf?: (deckCode: string) => string | undefined,
+): Map<string, number[]> {
+  const byFp = new Map<string, number[]>();
+  if (!fingerprintOf) return byFp;
+  for (let i = 0; i < runs.length; i++) {
+    for (const code of runs[i]!.deckCodes ?? []) {
+      const fp = fingerprintOf(code);
+      if (!fp) continue;
+      const arr = byFp.get(fp);
+      if (arr) {
+        if (!arr.includes(i)) arr.push(i);
+      } else {
+        byFp.set(fp, [i]);
+      }
+    }
+  }
+  return byFp;
+}
+
+/**
+ * 单局归属：开局码指纹优先，时间窗兜底（D3）。
+ * - 指纹唯一命中 → 直接钉到那一轮，哪怕时间窗把它算到了别处（应用没开着时开的新一轮）；
+ * - 指纹命中多轮（同一套牌打了好几轮）→ 时间窗结果在候选里就用它，否则取开始时间不晚于
+ *   本局、且最靠近的那一轮；
+ * - 无 deckCode / 指纹不认识 → 原时间窗口径不变。
+ */
+function resolveArenaRunIndex(
+  match: { ts: number; deckCode?: string },
+  windowIndex: number | undefined,
+  byFp: Map<string, number[]>,
+  runs: readonly { startTs: number }[],
+  fingerprintOf?: (deckCode: string) => string | undefined,
+): number | undefined {
+  if (!fingerprintOf || !match.deckCode) return windowIndex;
+  const fp = fingerprintOf(match.deckCode);
+  const candidates = fp ? byFp.get(fp) : undefined;
+  if (!candidates?.length) return windowIndex;
+  if (candidates.length === 1) return candidates[0];
+  if (windowIndex !== undefined && candidates.includes(windowIndex)) return windowIndex;
+  let best: number | undefined;
+  for (const index of candidates) {
+    if (runs[index]!.startTs > match.ts) continue;
+    if (best === undefined || runs[index]!.startTs > runs[best]!.startTs) best = index;
+  }
+  return best ?? candidates[0];
 }
 
 /** 竞技场轮抽记录（arena.json） */
@@ -505,6 +585,8 @@ export class ArenaStore {
   private stagingTs: number | undefined;
   /** Decks.log 开局码已解出、但对应 draft:id 轮次尚未出现 */
   private pendingQueuedSlots = new Map<string, { cardId: string; count: number }[]>();
+  /** 轮次尚未出现时挂起的开局码（D3）：deckId → 卡组码 */
+  private pendingQueuedCodes = new Map<string, string>();
   /** 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。 */
   private modeRunIds: string[] = [];
   /** 相邻 IN_REWARDS→NO_ACTIVE_DRAFT 属于同一结束边沿，不能消费两个 run。 */
@@ -1213,6 +1295,47 @@ export class ArenaStore {
    * 轮次尚未出现时先挂起，beginRun / 快照绑定后再冲刷。返回是否有写入
    * （被重抽守卫丢弃的陈旧开局码返回 false，且不再挂起）。
    */
+  /**
+   * 记下某个 Draft Deck ID 排队时用的开局卡组码（D3）。只存码，不解牌——
+   * 因此卡库未就绪、一次性修复重放时都能用。轮次尚未出现时挂起，beginRun 后冲刷。
+   * 返回是否真的写进了某一轮。
+   */
+  noteQueuedArenaDeckCode(deckId: string, code: string): boolean {
+    const id = String(deckId ?? '').trim();
+    const deckCode = String(code ?? '').trim();
+    if (!id || !deckCode) return false;
+    this.pendingQueuedCodes.set(id, deckCode);
+    if (this.pendingQueuedCodes.size > MAX_PENDING_QUEUED_CODES) {
+      this.pendingQueuedCodes.delete(this.pendingQueuedCodes.keys().next().value!);
+    }
+    return this.flushPendingQueuedCodes();
+  }
+
+  /** 把挂起的开局码落到对应轮次；同一码不重复追加，超过上限丢最旧。 */
+  private flushPendingQueuedCodes(): boolean {
+    if (this.pendingQueuedCodes.size === 0) return false;
+    let any = false;
+    for (const [deckId, code] of [...this.pendingQueuedCodes]) {
+      const key = `draft:${deckId}`;
+      let run: ArenaRun | undefined;
+      for (let i = this.runs.length - 1; i >= 0; i--) {
+        if (this.hasRunKey(this.runs[i]!, key)) {
+          run = this.runs[i];
+          break;
+        }
+      }
+      if (!run) continue;
+      this.pendingQueuedCodes.delete(deckId);
+      const codes = run.deckCodes ?? [];
+      if (codes.includes(code)) continue;
+      codes.push(code);
+      run.deckCodes = codes.slice(-ARENA_RUN_MAX_DECK_CODES);
+      any = true;
+    }
+    if (any) this.persist();
+    return any;
+  }
+
   applyQueuedArenaDeck(
     deckId: string,
     slots: readonly { cardId: string; count: number }[],
@@ -1233,7 +1356,9 @@ export class ArenaStore {
    *   卡库晚就绪后冲刷都会晚到），直接丢弃，不得把换掉的牌加回来。
    */
   flushPendingQueuedDecks(): boolean {
-    if (this.pendingQueuedSlots.size === 0) return false;
+    // 开局码与牌集来自同一条 Decks.log 记录，冲刷时机一致（beginRun / 绑定后）
+    const codesWritten = this.flushPendingQueuedCodes();
+    if (this.pendingQueuedSlots.size === 0) return codesWritten;
     let any = false;
     for (const [deckId, slots] of [...this.pendingQueuedSlots]) {
       const key = `draft:${deckId}`;
@@ -1251,7 +1376,7 @@ export class ArenaStore {
         any = true;
       }
     }
-    return any;
+    return any || codesWritten;
   }
 
   /** 最近一次 clearCompletedRuns 的备份失败原因；成功或从未清理时 undefined。 */

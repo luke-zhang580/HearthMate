@@ -16,6 +16,7 @@ import {
   type ArenaOfferCard,
 } from './arenaPickScore';
 import { scoreArenaRunPicks } from './arenaLive';
+import { deckListFingerprint } from './deckstring';
 import {
   arenaRunScoreAvg,
   arenaSeasonRecap,
@@ -109,10 +110,28 @@ function deckFp(deck: readonly { cardId: string; count: number }[] | undefined):
   return (deck ?? []).map((d) => `${d.cardId}x${d.count}`).join(',');
 }
 
+/** deckListFingerprint 记忆化（D3）：一次构建里同一套开局码只解一遍 */
+const DECK_FP_CACHE_MAX = 256;
+const deckFpCache = new Map<string, string | undefined>();
+
+function deckListFingerprintMemo(code: string): string | undefined {
+  if (deckFpCache.has(code)) return deckFpCache.get(code);
+  const fp = deckListFingerprint(code);
+  if (deckFpCache.size >= DECK_FP_CACHE_MAX) {
+    deckFpCache.delete(deckFpCache.keys().next().value!);
+  }
+  deckFpCache.set(code, fp);
+  return fp;
+}
+
 /** 全量构建行（不走顶层记忆化；每轮评分仍按指纹缓存） */
 export function buildArenaRunRows(ctx: ArenaRunsCtx): ArenaRunListRow[] {
   const runs = sortArenaRunsChronologically(ctx.arenaStore.list());
-  const grouped = groupArenaMatchesByRun(runs, arenaMatchesOf(ctx.matches.list()));
+  // D3：开局码指纹优先把对局钉到轮次，时间窗只当兜底——应用没开着时开的新一轮，
+  // 以前会把整批对局记进上一轮。
+  const grouped = groupArenaMatchesByRun(runs, arenaMatchesOf(ctx.matches.list()), {
+    fingerprintOf: deckListFingerprintMemo,
+  });
   const maps = {
     normal: { global: ctx.cloudArenaCards, byClass: ctx.cloudArenaClassNormal },
     underground: { global: ctx.cloudArenaUgCards, byClass: ctx.cloudArenaClassUg },
