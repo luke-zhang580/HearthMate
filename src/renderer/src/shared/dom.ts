@@ -17,6 +17,28 @@ export {
   hsArtTileUrl,
 };
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * `<svg class="ic"><use href="#i-x"></use></svg>`。
+ *
+ * 主窗此前有 7 份逐字相同的实现（app / appSettings / appDeckLib / appMatches.ui /
+ * ui.toast / ui.tip / settingsRows），只有默认 class 不同。一律 createElementNS，
+ * 不拼 innerHTML、不用 emoji 或 Unicode 字符当图标（§2.4 / 铁律 4）；
+ * `name` 必须是 icons.svg 里真实存在的 symbol id（domI18n 测试会核）。
+ *
+ * 悬浮层的 shared/cardRow.svgIcon 是同一份实现的另一个副本，归 WP-G 维护，不在此处收编。
+ */
+export function svgIcon(name: string, cls = 'ic'): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#${name}`);
+  svg.append(use);
+  return svg;
+}
+
 /** 按钮文案槽：图标是兄弟 <svg>，文案在内层 <span>（FINAL-SPEC §2.4），没有 span 时退回按钮本体 */
 export function btnLabel(el: HTMLElement): HTMLElement {
   return el.querySelector<HTMLElement>(':scope > span') ?? el;

@@ -12,6 +12,7 @@
  *    （别的工作包新增的）原样保留，顺序也不受影响。
  * 3. **可重入**：宿主已经有内容就直接返回，渲染循环里反复调用不会重建 DOM、不会丢焦点。
  */
+import { svgIcon } from './shared/dom.js';
 import { t } from './shared/i18n.js';
 import {
   settingRowsOf,
@@ -39,16 +40,6 @@ function i18nSpan(className: string, key: string): HTMLSpanElement {
   span.dataset.i18n = key;
   span.textContent = t(key);
   return span;
-}
-
-function svgIcon(name: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
 }
 
 /** 图标 + 文案的按钮（§2.4：文案进内层 span，图标是兄弟节点，否则会被 textContent 抹掉） */

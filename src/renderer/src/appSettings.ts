@@ -2,7 +2,7 @@
  * 主窗设置页。
  */
 import { currentState as liveState } from './shared/context.js';
-import { btnLabel, onAsync } from './shared/dom.js';
+import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
 import { t, tOr, fmt, fmtOr } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
@@ -913,18 +913,8 @@ export function bindPrivacyEvents(): void {
 
 /* ═══════════════════ 通用小件（图标 / 保存点 / 行内错误） ═══════════════════ */
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/** 图标节点：一律 `<svg><use href="#i-x">`，不拼 innerHTML、不用字符当图标（§2.4 / §4.4） */
-function icon(name: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
-}
+/** 图标节点；单源：shared/dom.svgIcon */
+const icon: (name: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /** 行内定位小件：新 DOM 缺失时一律返回 null，调用方直接跳过（旧 HTML / 独立面板窗） */
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
@@ -1177,9 +1167,15 @@ function presetLabel(id: string): { name: string; desc: string } {
   };
 }
 
-function box(css: string): HTMLElement {
+/**
+ * 预览 / 缩略图里的一个色块。
+ * 几何与配色都在 main.css 的 `.skin-prev-*` / `.skin-thumb-*`；真正随皮肤变的颜色
+ * （边框、职业色）经 CSS 变量传进来，不再把整条 cssText 写在 TS 里。
+ */
+function box(className: string, vars?: Record<string, string>): HTMLElement {
   const el = document.createElement('span');
-  el.style.cssText = css;
+  el.className = className;
+  for (const [k, v] of Object.entries(vars ?? {})) el.style.setProperty(k, v);
   return el;
 }
 
@@ -1191,49 +1187,36 @@ function paintThumb(thumb: HTMLElement, skin: SkinJson): void {
   const elevated = resolveColor(skin.surface.elevatedColor, base, bg);
   const line = resolveColor(skin.surface.line, base, 'rgba(255,255,255,.08)');
   const accent = resolveColor(skin.accent.color, base, SKIN_DEFAULTS.skinAccent);
-  thumb.style.display = 'block';
   thumb.style.setProperty('--p-base', bg);
   thumb.style.setProperty('--hm-base', bg);
   thumb.style.setProperty('--hm-base-sidebar', side);
   thumb.style.setProperty('--hm-base-elevated', elevated);
   thumb.style.setProperty('--hm-accent', accent);
+  // 随皮肤变的两个量经变量传给 CSS：描边色、职业色条
+  thumb.style.setProperty('--p-line', line);
+  thumb.style.setProperty('--p-overlay', `rgb(${skin.overlay.surfaceRgb} / .92)`);
+  thumb.style.setProperty('--p-klass', classColor('MAGE', skin.semantic.classScheme, base));
   thumb.replaceChildren(
-    box('position:absolute;left:0;top:0;width:34%;height:100%;background:var(--hm-base-sidebar)'),
-    box(
-      `position:absolute;left:40%;top:12%;width:24%;height:28%;border-radius:4px;background:var(--hm-base-elevated);border:1px solid ${line}`,
-    ),
-    box(
-      `position:absolute;right:6%;top:12%;width:26%;height:72%;border-radius:6px;background:rgb(${skin.overlay.surfaceRgb} / .92);border:1px solid ${line}`,
-    ),
-    box(
-      `position:absolute;left:40%;top:50%;width:24%;height:3px;border-radius:2px;background:${classColor(
-        'MAGE',
-        skin.semantic.classScheme,
-        base,
-      )}`,
-    ),
-    box(
-      'position:absolute;left:40%;top:62%;width:10px;height:10px;border-radius:50%;background:var(--hm-accent)',
-    ),
+    box('skin-thumb-sidebar'),
+    box('skin-thumb-card'),
+    box('skin-thumb-panel'),
+    box('skin-thumb-klass'),
+    box('skin-thumb-dot'),
   );
 }
 
 function cardShell(name: string, desc: string): { card: HTMLButtonElement; thumb: HTMLElement } {
   const card = document.createElement('button');
   card.type = 'button';
+  // 用 <button> 拿键盘可达性；UA 按钮外观由 main.css 的 .skin-card 清掉
   card.className = 'skin-card';
-  // 用 <button> 拿键盘可达性；UA 按钮外观在这里清掉（CSS 只给 .skin-card 排版）
-  card.style.cssText =
-    'background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left';
   const thumb = document.createElement('span');
   thumb.className = 'thumb';
   const nameEl = document.createElement('span');
   nameEl.className = 'name';
-  nameEl.style.display = 'block';
   nameEl.textContent = name;
   const descEl = document.createElement('span');
   descEl.className = 'desc';
-  descEl.style.display = 'block';
   descEl.textContent = desc;
   card.append(thumb, nameEl, descEl);
   return { card, thumb };
@@ -1325,46 +1308,22 @@ function renderPresetGallery(s: AppSettings): void {
 function renderSkinPreview(): void {
   const host = byId('skin-preview');
   if (!host) return;
-  const wrap = box('position:relative;width:100%;height:100%;background:var(--hm-base)');
-  const card = box(
-    'position:absolute;left:8px;top:8px;width:120px;height:124px;box-sizing:border-box;padding:8px;' +
-      'border-radius:var(--hm-radius-lg);background:var(--hm-base-elevated);border:1px solid var(--hm-line)',
-  );
+  const wrap = box('skin-prev-wrap');
+  const card = box('skin-prev-card');
   card.append(
-    box('display:block;width:58px;height:8px;border-radius:3px;background:var(--hm-text-2)'),
-    box(
-      'display:block;margin-top:8px;width:44px;height:14px;border-radius:var(--hm-radius-sm);' +
-        'background:var(--hm-accent-soft);border:1px solid var(--hm-accent-line)',
-    ),
-    box(
-      'display:block;margin-top:10px;width:100%;height:6px;border-radius:3px;background:var(--hm-line-strong)',
-    ),
-    box(
-      'display:block;margin-top:6px;width:80%;height:6px;border-radius:3px;background:var(--hm-line-strong)',
-    ),
-    box(
-      'display:block;margin-top:6px;width:64%;height:6px;border-radius:3px;background:var(--hm-line)',
-    ),
+    box('skin-prev-title'),
+    box('skin-prev-chip'),
+    box('skin-prev-line skin-prev-line-1'),
+    box('skin-prev-line skin-prev-line-2'),
+    box('skin-prev-line skin-prev-line-3'),
   );
-  const panel = box(
-    'position:absolute;right:8px;top:8px;width:96px;height:124px;box-sizing:border-box;padding:6px;' +
-      'border-radius:var(--hm-radius-panel);border:1px solid var(--hm-line-strong);' +
-      'background:rgb(var(--hm-surface-rgb) / var(--panel-alpha, .94))',
-  );
+  const panel = box('skin-prev-panel');
   panel.append(
-    box('display:block;width:52px;height:7px;border-radius:3px;background:var(--hm-accent)'),
-    box(
-      'display:block;margin-top:7px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
-    ),
-    box(
-      'display:block;margin-top:4px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
-    ),
-    box(
-      'display:block;margin-top:4px;width:100%;height:12px;border-radius:3px;background:rgb(var(--hm-row-rgb) / .9)',
-    ),
-    box(
-      'display:block;margin-top:8px;width:40%;height:6px;border-radius:3px;background:var(--hm-ok)',
-    ),
+    box('skin-prev-panel-title'),
+    box('skin-prev-row'),
+    box('skin-prev-row'),
+    box('skin-prev-row'),
+    box('skin-prev-ok'),
   );
   wrap.append(card, panel);
   host.replaceChildren(wrap);
@@ -1382,9 +1341,9 @@ function syncAppearanceUi(s: AppSettings): void {
   const thumb = byId('skin-bg-thumb');
   if (thumb) {
     const src = s.skinBgImage.replace(/["\\\n\r]/g, '');
-    thumb.style.cssText = src
-      ? `display:inline-block;width:48px;height:30px;border-radius:4px;border:1px solid var(--hm-line);background:center/cover no-repeat url("${src}")`
-      : 'display:none';
+    // 尺寸与描边在 main.css 的 .skin-bg-thumb；这里只喂「哪张图」这一个动态量
+    thumb.classList.toggle('has-image', !!src);
+    thumb.style.backgroundImage = src ? `url("${src}")` : '';
   }
   const remove = byId<HTMLButtonElement>('btn-skin-bg-remove');
   if (remove && s.skinBgMode === 'image') remove.disabled = !s.skinBgImage;

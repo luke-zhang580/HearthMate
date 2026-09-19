@@ -1,5 +1,5 @@
 import { initSharedState } from './shared/context.js';
-import { btnLabel, onAsync } from './shared/dom.js';
+import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
@@ -59,6 +59,7 @@ import {
   prefersLightScheme,
   primeSkinFromCache,
 } from './skin.js';
+import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
@@ -67,7 +68,6 @@ import {
   renderSettings,
   bindSettingsEvents,
   bindPrivacyEvents,
-  revealSettingAnchor,
   clearRevealedSettingFolds,
 } from './appSettings.js';
 
@@ -302,8 +302,6 @@ function syncCounterModesUi(s: AppSettings): void {
 
 /* ---------- 六态 / 图标 / 深链（FINAL-SPEC §4.1–4.3） ---------- */
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
 /** 六态（§4.1）：状态类名单源，行类 / 胶囊 / 结论条共用 */
 type StateKind = 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown';
 const STATE_KINDS: readonly StateKind[] = ['ok', 'warn', 'err', 'info', 'sample', 'unknown'];
@@ -324,16 +322,8 @@ function stateKind(cls?: string): StateKind {
   return (STATE_KINDS as readonly string[]).includes(cls ?? '') ? (cls as StateKind) : 'info';
 }
 
-/** `<svg class="ic"><use href="#i-x"/></svg>`；只用 createElementNS，不拼 innerHTML（§2.4 / 铁律 4） */
-function mkIcon(iconId: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${iconId}`);
-  svg.append(use);
-  return svg;
-}
+/** 图标节点；单源：shared/dom.svgIcon */
+const mkIcon: (iconId: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /** 换掉既有 `<svg class="ic">` 里的 `<use href>`；节点缺失时静默跳过（旧 HTML / 独立面板窗） */
 function setIcon(svg: Element | null | undefined, iconId: string): void {
@@ -478,35 +468,6 @@ function activateTab(want: string): void {
   if (tab === 'arena') void maybeRefetchArena(true);
   // 隐藏期间跳过的更新，切回该 tab 时按指纹补渲染
   renderActivePanels();
-}
-
-/** 深链高亮（§4.3）：切页 → 展开折叠 → 滚到锚点 → 1.2s `.deeplink-hit` 渐隐 */
-const deeplinkTimers = new WeakMap<Element, number>();
-function deepLink(tab: string, anchor?: string): void {
-  activateTab(tab);
-  if (!anchor) return;
-  requestAnimationFrame(() => {
-    // 折在 <details> 里的设置行先展开；普通模式下还要摘掉整组的 .hidden，
-    // 否则 scrollIntoView 落在一个 display:none 的壳上、页面看着毫无反应（D3）
-    if (!revealSettingAnchor(anchor)) return;
-    const el = document.getElementById(anchor);
-    if (!el) return;
-    const hit = el.closest('.setting-row, .kv, .fold, .card') ?? el;
-    el.scrollIntoView({ block: 'center' });
-    const prev = deeplinkTimers.get(hit);
-    if (prev != null) window.clearTimeout(prev);
-    hit.classList.remove('deeplink-hit');
-    // 读一次布局强制回流：连点同一个深链时动画能重放
-    hit.getBoundingClientRect();
-    hit.classList.add('deeplink-hit');
-    deeplinkTimers.set(
-      hit,
-      window.setTimeout(() => {
-        deeplinkTimers.delete(hit);
-        hit.classList.remove('deeplink-hit');
-      }, 1200),
-    );
-  });
 }
 
 /** 悬浮层 notify 的 kind 收窄（IPC 来的是裸 string） */
@@ -1699,6 +1660,8 @@ async function main(): Promise<void> {
   // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
   primeSkinFromCache();
   installTips();
+  // 深链的切页动作：activateTab 还要管滚动复位、懒加载重拉与按指纹补渲染
+  initDeepLink(activateTab);
   onSkinImageFailed(() => {
     toast('warn', t('skin.imageFailed'));
   });

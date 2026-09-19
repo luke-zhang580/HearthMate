@@ -275,13 +275,13 @@ test('深链先摘掉整组的 .hidden 再滚 —— 普通模式下折叠组是
   assert.match(fn, /setHidden\(p, false\)/, 'revealSettingAnchor 没真的摘掉 .hidden');
   assert.match(fn, /p\.open = true/, 'revealSettingAnchor 没展开 <details>');
 
-  // 两个深链实现都得过它；漏一个就是一条排障路径静默失效
-  for (const rel of ['src/renderer/src/app.ts', 'src/renderer/src/appArena.ts'])
-    assert.match(
-      read(rel),
-      /revealSettingAnchor\(anchor\)/,
-      `${rel} 的深链没过 revealSettingAnchor`,
-    );
+  // 深链原先有两份实现（app.ts / appArena.ts 各一份），这里曾逐份检查；
+  // 现在只此一份（ui/deepLink.ts），行为由 rendererDeepLink.test.ts 用真 DOM 覆盖。
+  assert.match(
+    read('src/renderer/src/ui/deepLink.ts'),
+    /revealSettingAnchor\(anchor\)/,
+    '深链没过 revealSettingAnchor',
+  );
 
   // 深链锚点里真正落在折叠组（而非普通模式那 12 行）里的那几个
   const app = read('src/renderer/src/app.ts');

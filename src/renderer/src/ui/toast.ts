@@ -11,6 +11,7 @@
  * 按钮文字不再变，只进 loading 态（§4.3）。没有 `#toast-host` 时（老 HTML / solo 窗）
  * 回退到调用方给的 fallback，不静默吞掉消息。
  */
+import { svgIcon } from '../shared/dom.js';
 import { t } from '../shared/i18n.js';
 
 export type ToastKind = 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown';
@@ -54,15 +55,8 @@ function host(): HTMLElement | null {
   return document.getElementById('toast-host');
 }
 
-function icon(name: string, cls = 'ic lg f'): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
-}
+/** toast 的图标默认大一号带填充；实现单源：shared/dom.svgIcon */
+const icon = (name: string, cls = 'ic lg f'): SVGSVGElement => svgIcon(name, cls);
 
 /** 显示一条 toast；返回一个 dismiss 函数，调用即提前收起 */
 export function toast(kind: ToastKind, text: string, opts: ToastOptions = {}): () => void {

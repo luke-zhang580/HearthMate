@@ -6,7 +6,6 @@ import { picksToCurve } from '../../shared/curve.js';
 import { t, fmt, tOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import {
-  labelFromTemplate,
   mkBadge,
   mkChip,
   mkCurveChart,
@@ -16,7 +15,7 @@ import {
   mkNote,
   wrShapeClass,
 } from './appDeckLib.js';
-import { revealSettingAnchor } from './appSettings.js';
+import { deepLinkSetting } from './ui/deepLink.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
@@ -65,27 +64,6 @@ let arenaRefCollapsed = false;
 let arenaRev = 0;
 
 /**
- * 深链（§4.3）：切到设置页 → 滚到目标行 → 1.2s `.deeplink-hit` 渐隐。
- * app.ts 的 deepLink 没有导出，这里按同一口径本地实现；缺节点一律跳过（铁律 5）。
- * 「展开 / 露出目标」那一步与 app.ts 共用 revealSettingAnchor —— 普通模式下
- * 整组折叠组是 display:none，只 `details.open = true` 摘不掉（D3）。
- */
-function deepLinkSetting(anchor: string): void {
-  document.querySelector<HTMLButtonElement>('.nav-btn[data-tab="settings"]')?.click();
-  requestAnimationFrame(() => {
-    if (!revealSettingAnchor(anchor)) return;
-    const el = document.getElementById(anchor);
-    if (!el) return;
-    const hit = el.closest('.setting-row, .kv, .fold, .card') ?? el;
-    el.scrollIntoView({ block: 'center' });
-    hit.classList.remove('deeplink-hit');
-    hit.getBoundingClientRect();
-    hit.classList.add('deeplink-hit');
-    window.setTimeout(() => hit.classList.remove('deeplink-hit'), 1200);
-  });
-}
-
-/**
  * 三选一候选行下行的 mini stat（§5.6）：11px tabular「标签 值」，
  * 正值 `.pos` / 负值 `.neg` + 形状。主窗没有这几个类的着色规则（只有悬浮层有），
  * 所以颜色就地写 token，形状仍是主通道（§3.8）。
@@ -126,37 +104,18 @@ function mkOfferStat(
 
 /**
  * 把一行 `.hm-cardrow` 改成 44px 两行（§5.6）：宝石保持整行高，
- * 名字 / 计数 / 徽章进上行，四个 mini stat 进下行。CSS 只给了 `--row-h: 44px`，
- * 行内布局在这里就地写 style，不动样式表。
+ * 名字 / 计数 / 徽章进上行，mini stat 进下行。
+ * 布局在 main.css 的 `.arena-offer-body` / `.arena-offer-line1` / `.arena-offer-line2`——
+ * 这里原先逐条写 element.style，样式散在 TS 里既改不动也查不到。
  */
 function makeTwoLineRow(row: HTMLElement, line1Extra: HTMLElement[], stats: HTMLElement[]): void {
   row.classList.add('hm-cardrow', 'two-line');
   const body = document.createElement('div');
   body.className = 'arena-offer-body';
-  Object.assign(body.style, {
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'center',
-    flex: '1',
-    minWidth: '0',
-    gap: '1px',
-  });
   const line1 = document.createElement('div');
-  Object.assign(line1.style, {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
-    minWidth: '0',
-  });
+  line1.className = 'arena-offer-line1';
   const line2 = document.createElement('div');
-  Object.assign(line2.style, {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    minWidth: '0',
-    overflow: 'hidden',
-    paddingLeft: '6px',
-  });
+  line2.className = 'arena-offer-line2';
   for (const cls of ['.name', '.cnt', '.pct']) {
     const el = row.querySelector<HTMLElement>(cls);
     if (el) line1.append(el);
@@ -406,18 +365,18 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       kv.push([t('arena.refPickRateHigh'), fmt('cloud.wr', { n: Math.round(p.pickRateHighWins) })]);
     }
     if (p.pickRateImpact != null) {
-      kv.push([labelFromTemplate('arena.offerPickRateImpact'), p.pickRateImpact.toFixed(1)]);
+      kv.push([t('arena.pickRateImpactLabel'), p.pickRateImpact.toFixed(1)]);
     }
     if (p.deckImpact != null) {
       kv.push([t('arena.offerDeckImpactLabel'), p.deckImpact.toFixed(1)]);
     }
     if (p.projectedDeckScore != null) {
-      kv.push([labelFromTemplate('arena.offerProjected'), p.projectedDeckScore.toFixed(1)]);
+      kv.push([t('arena.projectedLabel'), p.projectedDeckScore.toFixed(1)]);
     }
     if (p.rankScore != null) {
-      kv.push([labelFromTemplate('arena.offerScore'), p.rankScore.toFixed(1)]);
+      kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
     }
-    if (p.deckAdj) kv.push([labelFromTemplate('arena.offerDeckAdj'), String(p.deckAdj)]);
+    if (p.deckAdj) kv.push([t('arena.deckAdjLabel'), String(p.deckAdj)]);
     if (p.synergies?.length) {
       kv.push([
         t('arena.synergyLabel'),
@@ -564,20 +523,20 @@ function sideHost(id: string, fallback: HTMLElement): HTMLElement {
 function mkArenaSeasonMetrics(season: NonNullable<AppState['hs']['arenaSeason']>): HTMLElement {
   const bar = document.createElement('div');
   bar.className = 'arena-season metric-row';
-  const games = mkMetric(labelFromTemplate('arena.seasonGames'), String(season.games));
+  const games = mkMetric(t('arena.seasonGamesLabel'), String(season.games));
   setTip(games, fmt('arena.seasonGames', { n: season.games }));
   const record = mkMetric(
     t('nav.matches'),
     fmt('arena.record', { w: season.wins, l: season.losses }),
   );
   const avg = mkMetric(
-    labelFromTemplate('arena.seasonAvgWins'),
+    t('arena.seasonAvgWinsLabel'),
     season.avgWins != null ? String(season.avgWins) : '',
     season.avgScore != null ? fmt('arena.seasonAvgScore', { n: season.avgScore }) : undefined,
   );
   if (season.avgWins != null) setTip(avg, fmt('arena.seasonAvgWins', { n: season.avgWins }));
   const high = mkMetric(
-    labelFromTemplate('arena.seasonHighWins'),
+    t('arena.seasonHighWinsLabel'),
     season.highWins ? String(season.highWins) : '',
   );
   if (season.highWins) setTip(high, fmt('arena.seasonHighWins', { n: season.highWins }));
@@ -593,41 +552,22 @@ function mkLadderRow(
   const klassKey = row.playerClass.toUpperCase();
   const klass = tEnum('class', klassKey);
   const line = document.createElement('div');
-  line.className = 'row';
+  line.className = 'row arena-ladder-row';
   const rank = document.createElement('span');
-  rank.className = 't-3';
+  rank.className = 't-3 arena-ladder-rank';
   rank.textContent = String(i + 1);
-  rank.style.flex = 'none';
-  rank.style.width = '16px';
-  rank.style.fontSize = '11px';
-  rank.style.color = 'var(--hm-text-3)';
   const name = document.createElement('span');
+  name.className = 'arena-ladder-name';
   name.textContent = klass;
-  name.style.flex = '1';
-  name.style.minWidth = '0';
-  name.style.overflow = 'hidden';
-  name.style.textOverflow = 'ellipsis';
   const wr = document.createElement('span');
-  wr.className = `shape ${wrShapeClass(row.wr)} ${wrTone(row.wr)}`;
+  wr.className = `shape ${wrShapeClass(row.wr)} ${wrTone(row.wr)} arena-ladder-wr`;
   wr.textContent = fmt('cloud.wr', { n: row.wr.toFixed(1) });
-  wr.style.flex = 'none';
-  wr.style.fontSize = '12px';
   const track = document.createElement('span');
-  track.className = 'bar-track';
-  track.style.width = '100px';
-  track.style.flex = 'none';
+  track.className = 'bar-track arena-ladder-track';
   const fill = document.createElement('span');
-  fill.className = `bar-fill ${wrTone(row.wr)}`;
-  fill.style.display = 'block';
-  fill.style.height = '100%';
+  // 配色跟着 wrTone 类走（main.css 的 .bar-fill.wr-*），这里只剩「多长」这一个动态量
+  fill.className = `bar-fill ${wrTone(row.wr)} arena-ladder-fill`;
   fill.style.width = `${Math.max(0, Math.min(100, row.wr))}%`;
-  fill.style.borderRadius = '4px';
-  fill.style.background =
-    wrTone(row.wr) === 'wr-high'
-      ? 'var(--hm-wr-high)'
-      : wrTone(row.wr) === 'wr-low'
-        ? 'var(--hm-wr-low)'
-        : 'var(--hm-wr-mid)';
   track.append(fill);
   line.append(rank, mkKlassTile(klassKey, 'md'), name, wr, track);
   setTipKv(
@@ -820,14 +760,14 @@ function renderArenaContent(state: AppState): void {
             fmt('cloud.wr', { n: Math.round(p.wr) }),
           ],
         ];
-        if (p.wrN) kv.push([labelFromTemplate('meta.sampleN'), String(Math.round(p.wrN))]);
+        if (p.wrN) kv.push([t('arena.sampleLabel'), String(Math.round(p.wrN))]);
         if (p.rankScore != null) {
-          kv.push([labelFromTemplate('arena.offerScore'), p.rankScore.toFixed(1)]);
+          kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
         }
-        if (p.deckAdj) kv.push([labelFromTemplate('arena.offerDeckAdj'), String(p.deckAdj)]);
+        if (p.deckAdj) kv.push([t('arena.deckAdjLabel'), String(p.deckAdj)]);
         if (p.synergies?.length) {
           kv.push([
-            labelFromTemplate('arena.offerSynergy'),
+            t('arena.tribeLabel'),
             p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
           ]);
         }

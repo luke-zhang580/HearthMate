@@ -1273,5 +1273,13 @@
   "deck.matchupSampleByName": "样本 {n} 场（含同名不同牌表 {k} 场）",
   "arena.sampleLabel": "样本",
   "arena.offeredLabel": "提供样本",
-  "arena.synergyLabel": "协同"
+  "arena.synergyLabel": "协同",
+  "arena.pickRateImpactLabel": "高胜选率差",
+  "arena.projectedLabel": "选后卡组",
+  "arena.scoreLabel": "评分",
+  "arena.deckAdjLabel": "卡组修正",
+  "arena.tribeLabel": "同族",
+  "arena.seasonGamesLabel": "本季场次",
+  "arena.seasonAvgWinsLabel": "场均胜场",
+  "arena.seasonHighWinsLabel": "10+ 胜套数"
 }

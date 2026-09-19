@@ -4,7 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop, onAsync } from './shared/dom.js';
+import { restoreScrollTop, onAsync, svgIcon } from './shared/dom.js';
 import { tEnum, wrTone } from './shared/format.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
@@ -37,18 +37,8 @@ export function initAppDeckLib(h: AppDeckLibHost): void {
  * 跨页共享的 toast / modal / tip 在 src/renderer/src/ui/，此处不重复造。
  * 所有构件都只 createElement，不读 DOM，缺节点的降级由调用方负责（铁律 5）。 */
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/** `<svg class="ic"><use href="#i-x"></use></svg>`；name 必须是 icons.svg 里真实存在的 id */
-export function mkIcon(name: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${name}`);
-  svg.append(use);
-  return svg;
-}
+/** 图标节点；单源：shared/dom.svgIcon */
+export const mkIcon: (name: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /** `.chip` 20px 小片（§8）；extra 传六态类（ok / warn / err / info / sample / unknown）或 `active` */
 export function mkChip(text: string, extra = ''): HTMLElement {
@@ -107,27 +97,6 @@ export function mkMetric(label: string, value: string | HTMLElement, sub?: strin
     box.append(s);
   }
   return box;
-}
-
-/**
- * 拿现成的模板键当短标签用（**不新增文案键**）：去掉 `{n}` 之类的占位符，
- * 两侧都是 CJK 时不留空格，否则留一个；顺带削掉收尾的冒号 / 间隔号。
- * 例：「本季 {n} 场」→「本季场」、"Season {n} runs" → "Season runs"。
- */
-export function labelFromTemplate(key: string): string {
-  const cjk = /[㐀-鿿豈-﫿]/;
-  return t(key)
-    .replace(/\s*\{[a-zA-Z]+\}\s*/g, (_m, off: number, full: string) => {
-      const before = full.slice(0, off).trimEnd().slice(-1);
-      const after = full
-        .slice(off + _m.length)
-        .trimStart()
-        .slice(0, 1);
-      return before && after && cjk.test(before) && cjk.test(after) ? '' : ' ';
-    })
-    .replace(/\s+/g, ' ')
-    .replace(/[:：·]\s*$/, '')
-    .trim();
 }
 
 /** `.note` 单行提示（§4.1 六态）：16px 状态图标 + 12px 文字，可挂一个动作按钮 */
