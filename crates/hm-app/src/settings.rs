@@ -317,13 +317,20 @@ fn setting_num_value(n: f64) -> Value {
 pub fn sanitize_ratio_pos(value: &Value) -> Option<Value> {
     let x = finite_num(value.get("x"))?;
     let y = finite_num(value.get("y"))?;
+    // 整值（含哨兵 -1）落成整数，与 TS 的 `JSON.stringify(-1)` 一致
     if x == -1.0 && y == -1.0 {
-        return Some(serde_json::json!({ "x": x, "y": y }));
+        return Some(serde_json::json!({
+            "x": setting_num_value(x),
+            "y": setting_num_value(y),
+        }));
     }
     if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
         return None;
     }
-    Some(serde_json::json!({ "x": x, "y": y }))
+    Some(serde_json::json!({
+        "x": setting_num_value(x),
+        "y": setting_num_value(y),
+    }))
 }
 
 /// 炉石安装目录**形状**校验（TS `shared/settingsMeta.hsPathShapeValid`）：
@@ -556,13 +563,21 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         .map(Value::from)
                 }
             }
+            // 几何四项的分量同样要走 `setting_num_value`：窗口位置 / 尺寸几乎全是整值，
+            // 写成 `12.0` 就与 TS 的 settings.json 不再逐字节兼容（规格 §0.1 第 3 条）。
             SettingKind::PosPx => match (finite_num(value.get("x")), finite_num(value.get("y"))) {
-                (Some(x), Some(y)) => Some(serde_json::json!({ "x": x, "y": y })),
+                (Some(x), Some(y)) => Some(serde_json::json!({
+                    "x": setting_num_value(x),
+                    "y": setting_num_value(y),
+                })),
                 _ => None,
             },
             SettingKind::PosRatio => sanitize_ratio_pos(value),
             SettingKind::Size => match (finite_num(value.get("w")), finite_num(value.get("h"))) {
-                (Some(w), Some(h)) => Some(serde_json::json!({ "w": w, "h": h })),
+                (Some(w), Some(h)) => Some(serde_json::json!({
+                    "w": setting_num_value(w),
+                    "h": setting_num_value(h),
+                })),
                 _ => None,
             },
             SettingKind::Bounds => match (
@@ -571,9 +586,12 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                 finite_num(value.get("w")),
                 finite_num(value.get("h")),
             ) {
-                (Some(x), Some(y), Some(w), Some(h)) => {
-                    Some(serde_json::json!({ "x": x, "y": y, "w": w, "h": h }))
-                }
+                (Some(x), Some(y), Some(w), Some(h)) => Some(serde_json::json!({
+                    "x": setting_num_value(x),
+                    "y": setting_num_value(y),
+                    "w": setting_num_value(w),
+                    "h": setting_num_value(h),
+                })),
                 _ => None,
             },
             SettingKind::CounterModes => sanitize_counter_modes(value),
@@ -1436,6 +1454,41 @@ mod tests {
         assert!(setting_num_value(0.94).is_f64());
     }
 
+    /// 几何四项（PosPx / PosRatio / Size / Bounds）的分量同样不许落成 `12.0`。
+    ///
+    /// settings.json 要与 TS 版逐字节兼容（规格 §0.1 第 3 条）：TS 的
+    /// `JSON.stringify(12)` 出 `12`，而 `Value::from(12.0_f64)` 出 `12.0`。
+    #[test]
+    fn geometry_components_persist_as_integers() {
+        let patch = super::sanitize_settings_patch(&serde_json::json!({
+            "overlayPosDeck": { "x": 12.0, "y": 340.0 },
+            "overlaySizeDeck": { "w": 1280.0, "h": 800.0 },
+            "extraWinDeckBounds": { "x": 1.0, "y": 2.0, "w": 300.0, "h": 400.0 },
+            "overlayPosStreamerMask": { "x": -1.0, "y": -1.0 },
+        }));
+        let text =
+            serde_json::to_string(&serde_json::Value::Object(patch.clone())).expect("序列化");
+        assert!(!text.contains(".0"), "几何分量不许出现浮点尾巴：{text}");
+        assert!(patch["overlayPosDeck"]["x"].is_i64(), "{patch:?}");
+        assert!(patch["overlaySizeDeck"]["w"].is_i64(), "{patch:?}");
+        assert!(patch["extraWinDeckBounds"]["h"].is_i64(), "{patch:?}");
+        assert_eq!(
+            patch["overlayPosStreamerMask"]["x"],
+            serde_json::json!(-1),
+            "哨兵也是整数"
+        );
+        // 真·小数（比例位置）原样保留
+        let ratio = super::sanitize_ratio_pos(&serde_json::json!({ "x": 0.25, "y": 0.5 }))
+            .expect("合法比例");
+        assert_eq!(ratio["x"], serde_json::json!(0.25));
+        assert_eq!(ratio["y"], serde_json::json!(0.5));
+        // 0 / 1 两端落成整数
+        let edge =
+            super::sanitize_ratio_pos(&serde_json::json!({ "x": 0.0, "y": 1.0 })).expect("合法");
+        assert_eq!(edge["x"], serde_json::json!(0));
+        assert_eq!(edge["y"], serde_json::json!(1));
+    }
+
     /// 经 IPC 写进去的整数设置必须能被 `typed()` 读回来（W2-engine 的追踪器靠它）。
     #[test]
     fn patched_integer_settings_survive_typed() {
@@ -1534,12 +1587,9 @@ mod tests {
     #[test]
     fn positions_and_bounds_keep_only_expected_fields() {
         let p = patch(json!({"overlayPosDeck": {"x": 5, "y": 6, "evil": 7}}));
-        assert_eq!(p["overlayPosDeck"], json!({"x": 5.0, "y": 6.0}));
+        assert_eq!(p["overlayPosDeck"], json!({"x": 5, "y": 6}));
         let b = patch(json!({"extraWinBgBounds": {"x":1,"y":2,"w":3,"h":4}}));
-        assert_eq!(
-            b["extraWinBgBounds"],
-            json!({"x":1.0,"y":2.0,"w":3.0,"h":4.0})
-        );
+        assert_eq!(b["extraWinBgBounds"], json!({"x":1,"y":2,"w":3,"h":4}));
         // 缺一个字段就整体丢弃
         assert!(patch(json!({"extraWinBgBounds": {"x":1,"y":2,"w":3}})).is_empty());
     }
@@ -1552,7 +1602,7 @@ mod tests {
         );
         assert_eq!(
             sanitize_ratio_pos(&json!({"x":-1,"y":-1})),
-            Some(json!({"x":-1.0,"y":-1.0}))
+            Some(json!({"x":-1,"y":-1}))
         );
         assert!(
             sanitize_ratio_pos(&json!({"x":-1,"y":0.5})).is_none(),
@@ -1961,7 +2011,8 @@ mod tests {
             &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
         )
         .expect("合法 JSON");
-        assert_eq!(v["overlayPosDeck"], json!({"x": 9.0, "y": 9.0}));
+        // 整值落成整数（与 TS 的 settings.json 逐字节兼容）
+        assert_eq!(v["overlayPosDeck"], json!({"x": 9, "y": 9}));
         // 显式 set 会先把待写的合并进去：拖完面板立刻改语言，两个都要在
         s.set_deferred(&patch(json!({"overlayPosOpp": {"x": 1, "y": 1}})));
         s.set(&patch(json!({"lang": "en-US"}))).expect("写盘");
@@ -1970,6 +2021,6 @@ mod tests {
         )
         .expect("合法 JSON");
         assert_eq!(v["lang"], json!("en-US"));
-        assert_eq!(v["overlayPosOpp"], json!({"x": 1.0, "y": 1.0}));
+        assert_eq!(v["overlayPosOpp"], json!({"x": 1, "y": 1}));
     }
 }
