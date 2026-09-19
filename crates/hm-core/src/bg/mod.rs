@@ -23,10 +23,10 @@
 //! | `gameSession.ts` 的 `BgSession` / `emptyBgSession` | [`session::BgSession`] / `BgSession::default` |
 //! | `trackerModel.ts` 的 `BgHeroEntry` / `BgBoardSnap` / `BgMinionCombat` | [`session::BgHeroEntry`] / [`session::BgBoardSnap`] / [`session::BgMinionCombat`] |
 //! | `trackerModel.ts` 的 `bgTagEffectiveHealth` / `isBgAnomalyCard` / `isBgTrinketCard` | [`session::bg_tag_effective_health`] / [`session::is_bg_anomaly_card`] / [`session::is_bg_trinket_card`] |
-//! | `trackerBg.ts` 的 `BgOps` | `ops::BgOps`（下一提交） |
-//! | `trackerCs.ts` / `tracker.ts` 里所有写 `bg.*` 的分支 | `BgOps::handle_game_event`（下一提交） |
+//! | `trackerBg.ts` 的 `BgOps` | [`ops::BgOps`] |
+//! | `trackerCs.ts` / `tracker.ts` 里所有写 `bg.*` 的分支 | [`ops::BgOps::handle_game_event`] |
 //! | `hs/specialCounters.ts` 的 `bgPool*` | [`pool`] |
-//! | `trackerBg.ts` 的 `trackBgHeroPick` / `bgHeroPicksVm` | `BgOps::note_bg_hero_pick`（下一提交） / [`hero_picks::bg_hero_picks_vm`] |
+//! | `trackerBg.ts` 的 `trackBgHeroPick` / `bgHeroPicksVm` | [`ops::BgOps::note_bg_hero_pick`] / [`hero_picks::bg_hero_picks_vm`] |
 //! | `bgHpCurve.ts` 的 `snapshotBgHp` | [`hp_curve::snapshot_bg_hp`] |
 //! | `bgLeaderboard.ts`（去 fetch） | [`leaderboard`] |
 //! | `shared/bgTribes.ts` | [`tribes`] |
@@ -43,7 +43,7 @@
 //! `bgTrinketSeasonActive`、`bgTrinketsForPid`、`bgCombatPids`、`cardToSim`、
 //! `bgDamageCapContext`、`bgTechLevelForPlayer`、`bgEffectiveHealthForPlayer`、
 //! `bgDuoTeams`、`bgDuoBoardForPlayer`、`ensureBgProWarm`、`failCloseBgDarkGift`
-//! （`bgDarkGiftSeen` 本身保留）。
+//! （`bgDarkGiftSeen` 本身保留，见 [`ops::BgOps::note_bg_dark_gift`]）。
 //!
 //! 其它模块：`bgSim.ts`、`bgSimPro.ts`、`bgSimSanitize.ts`、`bgEngineCards.ts`、
 //! `bgBestPos.ts`、`bgManualSim.ts` 整份不移植。
@@ -53,9 +53,11 @@
 pub mod hero_picks;
 pub mod hp_curve;
 pub mod leaderboard;
+pub mod ops;
 pub mod pool;
 pub mod session;
 pub mod tribes;
 pub mod view;
 
+pub use ops::{BgContext, BgOps};
 pub use session::{BgHeroEntry, BgSession};
