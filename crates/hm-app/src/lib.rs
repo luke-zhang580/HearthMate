@@ -25,23 +25,65 @@
 //! | `memoryReader.ts` | [`memory`] | 侧车进程 → 进程内跟窗线程 |
 //! | `trayIcon.ts` | [`tray`] | 自绘图标（RGBA，不必编码 PNG） |
 //! | `smokeArgs.ts` | [`smoke`] | `--smoke` 自检 |
+//! | `cardArtCache.ts`（协议侧） | [`card_art`] | `card-art:` 自定义协议接线 |
 //! | `obs.ts` / `twitchBot.ts` / `httpOverlay.ts` | [`integrations`] | **W1-integrations 填充** |
 //!
-//! # W2 占位点
+//! # W2 占位点清单
 //!
 //! hm-core / hm-data 在本波次并行开发。所有接缝用 [`context::TrackerLike`] /
-//! [`context::DeckLibLike`] / [`context::MatchStoreLike`] 画出来，命令体里逐处带
-//! `// W2:` 注释。波次 2 把三个 trait 换成真实现，命令体一行不用改。
+//! [`context::DeckLibLike`] / [`context::MatchStoreLike`] 画出来，其余逐处带 `// W2:` 注释
+//! （`rg "// W2:" crates/hm-app` 可一次列全）。波次 2 换真实现时，**命令体一行不用改**。
 //!
-//! # 平台
+//! | 位置 | 换成什么 |
+//! | --- | --- |
+//! | [`context::StubTracker`] | `hm_core::tracker::Tracker`（对局态、场景、导入卡组、奥秘开关） |
+//! | [`context::StubDeckLib`] | `hm_data::decklib::DeckLibrary` |
+//! | [`context::StubMatchStore`] | `hm_data::matches::MatchStore` + `hm_data::arena::ArenaStore` |
+//! | [`ipc::deck`] 的七条 | 卡组码编解码（`hm_core::deckstring`）、卡组分析、卡组库 CRUD |
+//! | [`ipc::cards`] 的六条 | `hm_data::cards::CardsDb`（刷新 / 详情 / 搜索 / 英雄 dbf / 卡组统计） |
+//! | [`ipc::data`] 的十条 | 战绩分页 / 汇总 / 备注、竞技场轮次、CSV / 备份 / 恢复 / 清除 / 分享图 / 回放 |
+//! | [`ipc::shell`] 的皮肤四条 | 底图复制到 `userData/skins/current`、`validateSkin` 语义校验 |
+//! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | **W1-integrations** 的 `axum` 服务 |
+//! | [`ipc::core::SideEffect`] 的 `SyncObs` / `SyncTwitch` / `SyncHttpOverlay` | **W1-integrations** |
+//! | [`ipc::core::SideEffect`] 的 `ApplyProxy` / `SyncCloudStats` / `SyncMetaDemoMode` | `hm_data::net` / `hm_data::cloud` / `hm_data::meta` |
+//! | [`card_art::handle`] | `hm_data::art::CardArtCache::read` |
+//! | [`update::UnavailableFetcher`] | `hm_data::net::fetch_json_limited`（受限 fetch） |
+//! | [`watcher::TailState::read_new`] | `hm_core::log::tail::read_chunk`（**W1-parser**） |
+//! | [`app::build_state_map`] 的对局态 | `hm_core::tracker` 装配出的真实 `AppState` |
+//! | [`app::maybe_flash_turn`] 的 `my_turn` | 同上 |
+//! | [`overlay::overlay_should_show`] 的 `arena_drafting` | `hm_data` 的竞技场三选一候选 |
+//! | [`memory`] 的内存读取那一半 | `hm_memory::Reader` → `hm_core::tracker` |
+//!
+//! # 平台与「待真机复验」清单
 //!
 //! Win32 调用一律在 `#[cfg(windows)]` 后面并提供 Linux 占位（返回「不可用」而非 panic），
 //! `cargo test` 在 Linux 全绿。本 crate 的 `unsafe` 只有一处：[`overlay::cursor_position`]
-//! 的 `GetCursorPos`。
+//! 的 `GetCursorPos`（前置条件逐条写在调用点）。
+//!
+//! 本机无 Windows / 炉石 / 显示器，以下几项**只在 Linux + Xvfb 上验证过「不崩」**，
+//! 行为要在真机上复验：
+//!
+//! 1. **穿透**：`set_ignore_cursor_events` 对 `WS_EX_LAYERED` 透明窗的实际效果；
+//!    `GetCursorPos` 是物理像素，命中测试按窗口 `scale_factor` 换算，混合 DPI 多显示器待核。
+//! 2. **跟窗**：`hm_memory::WindowTracker` 的采样在真机上的开销与 DPI 换算；
+//!    独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页要提示改无边框（O4）。
+//! 3. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量
+//!    （[`policy::OVERLAY_ALWAYS_ON_TOP`]）；盖不盖得住炉石待核。
+//! 4. **任务栏闪烁**：Tauri 没有 `flashFrame` 等价 API，[`app::maybe_flash_turn`] 目前只记账；
+//!    真机上要么走 Win32 `FlashWindowEx`，要么改托盘气泡。
+//! 5. **托盘**：图标在 Windows 各 DPI 档（16/20/24/32）下的清晰度；双击展开主窗。
+//! 6. **热键**：七个加速键在被别的程序占用时的失败码与提示。
+//! 7. **密钥**：`keyring` 走 Windows 凭据管理器的读写；老 `safeStorage:v1:` 密文按
+//!    「已丢失」处理（不删原值），要在真机上确认提示文案与重填流程（见 [`settings::SecretStore`]）。
+//! 8. **自启**：`tauri-plugin-autostart` 写的注册表 Run 项与便携版
+//!    `PORTABLE_EXECUTABLE_FILE` 的关系（[`settings::auto_launch_login_settings`] 的口径还没接上插件）。
+//! 9. **安装目录探测**：`product.db` 扫描与 125 条候选在真机上的命中与耗时。
+//! 10. **`log.config`**：`%LOCALAPPDATA%` 下的读改写与炉石退出时回写的竞争。
 
 #![deny(missing_debug_implementations)]
 
 pub mod app;
+pub mod card_art;
 pub mod clipboard;
 pub mod context;
 pub mod diagnostics;
@@ -92,6 +134,7 @@ pub fn run() {
     }
 
     builder
+        .register_uri_scheme_protocol(card_art::SCHEME, card_art::handle)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -111,10 +154,11 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("Tauri 应用启动失败")
-        .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
-                app::shutdown(app);
-            }
+        .run(move |app, event| match event {
+            // 事件循环已经跑起来：这时才建悬浮层 / 独立面板并起常驻服务（见 app::boot_runtime）
+            tauri::RunEvent::Ready => app::boot_runtime(app),
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => app::shutdown(app),
+            _ => {}
         });
 }
 

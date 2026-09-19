@@ -14,15 +14,20 @@
 //!
 //! # 启动顺序（与 TS 逐步对应，顺序不能乱）
 //!
+//! 第一阶段（[`boot`]，在 `setup()` 里）：
+//!
 //! 1. 日志（最先，后面每一步的失败都要能落盘）
 //! 2. 设置（`SettingsStore::load`，坏档备份 / 迁移 / 密钥）
 //! 3. i18n（按 `settings.lang` 读字典）
 //! 4. 上下文装配（`AppContext` 进 `manage`）
-//! 5. 主窗接线 → 托盘 → 热键 → 自启
-//! 6. 悬浮层（按 `overlayShouldShow` 建）与独立面板
-//! 7. 常驻服务：跟窗采样 / 穿透轮询 / 剪贴板 / 日志轮询 / 进程探测 / 更新检查
+//! 5. 主窗接线 → 托盘 → 热键 → 自启 → 按 `startMinimized` 决定显不显示
 //!
-//! `--smoke` 时第 5 步之后就停（[`crate::smoke::runtime_should_start`]）。
+//! 第二阶段（[`boot_runtime`]，在 `RunEvent::Ready` 上，事件循环已经在跑）：
+//!
+//! 6. 悬浮层（按 `overlayShouldShow` 建）与独立面板
+//! 7. 常驻服务：跟窗采样 / 穿透轮询 / 剪贴板 / 进程探测 / 更新检查
+//!
+//! 为什么要分两段见 [`boot_runtime`] 的文档。`--smoke` 时第二阶段整段不跑。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -131,38 +136,64 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     app.manage(crate::ipc::cards::CardArtLimiter::default());
 
     // 5. 窗口 / 托盘 / 热键 / 自启
+    tracing::debug!("[boot] 主窗接线");
     crate::windows::attach_main_window(app);
+    tracing::debug!("[boot] 托盘");
     if let Err(e) = crate::tray::sync_tray(app) {
         // 没有状态栏宿主：降级为「没有托盘」，关窗照常退出（M-02）
         tracing::warn!("[boot] 托盘不可用：{e}");
     }
+    tracing::debug!("[boot] 热键");
     if let Err(e) = crate::hotkeys::register_overlay_hotkeys(app) {
         tracing::warn!("[boot] 热键注册：{e}");
     }
+    tracing::debug!("[boot] 自启");
     if let Err(e) = apply_auto_launch(app) {
         tracing::warn!("[boot] 自启：{e}");
     }
     apply_start_visibility(app);
+    tracing::info!("[boot] 第一阶段就绪（窗口 / 托盘 / 热键 / 自启）");
+}
 
+/// 第二阶段（`RunEvent::Ready`，即事件循环已经跑起来之后）：悬浮层、独立面板、常驻服务。
+///
+/// **为什么不放在 `setup()` 里**（两条，都吃过亏）：
+///
+/// 1. `setup()` 在事件循环启动**之前**跑。此时建窗只是把请求排进队列，而队列里的
+///    窗口操作（`set_ignore_cursor_events` 之类）会在循环启动的第一刻被处理——那时
+///    窗口还没 realize，Linux/GTK 上直接 abort（见 [`crate::overlay::apply_overlay_ignore`]）。
+/// 2. 建一个 webview 在无显卡的 Linux 宿主上要几秒；五个窗口串在 `setup()` 里，
+///    主窗要等二十多秒才出现。挪到 Ready 之后，主窗先亮，悬浮层随后补上。
+///
+/// `--smoke` 时整个第二阶段都不跑（[`crate::smoke::runtime_should_start`]）。
+pub fn boot_runtime(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        tracing::error!("[boot] 上下文未装配，第二阶段跳过");
+        return;
+    };
+    let smoke = ctx.smoke();
     if !crate::smoke::runtime_should_start(smoke) {
         tracing::info!("[boot] --smoke：不起常驻服务");
         return;
     }
 
     // 6. 悬浮层与独立面板
+    tracing::debug!("[boot] 悬浮层");
     crate::overlay::update_overlay_visibility(app);
+    tracing::debug!("[boot] 独立面板");
     if let Err(e) = crate::windows::sync_extra_windows(app) {
         tracing::warn!("[boot] 独立面板：{e}");
     }
 
     // 7. 常驻服务
-    let ctx = app.state::<AppContext>();
+    tracing::debug!("[boot] 常驻服务");
     ctx.with(|c| crate::log_config::ensure_hs_log_config(c, smoke));
     crate::memory::spawn_window_tracker(app);
     crate::overlay::spawn_click_through_loop(app);
     crate::clipboard::sync_clipboard_watch(app);
     spawn_hs_process_check(app);
     crate::update::schedule_update_check(app);
+    tracing::info!("[boot] 就绪");
     broadcast(app);
 }
 
@@ -572,6 +603,7 @@ mod tests {
             last_clipboard_text: String::new(),
             clipboard_poll_interval: 0,
             overlay_ignoring: true,
+            overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),
             broadcaster: Broadcaster::new(),
         }

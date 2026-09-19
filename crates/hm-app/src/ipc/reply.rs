@@ -8,7 +8,7 @@
 //! | `ipcOk()` | [`ok`] |
 //! | `ipcOkApplied(failed)` | [`ok_applied`] |
 //! | `ipcErr(code)` | [`err`] |
-//! | `ipcInvalid()` / `ipcNotFound()` / `ipcUnavailable()` / `ipcWrite()` / `ipcBadCode()` / `ipcNoDeck()` / `ipcBadData()` | [`invalid`] / [`not_found`] / [`unavailable`] / [`write`] / [`bad_code`] / [`no_deck`] / [`bad_data`] |
+//! | `ipcInvalid()` / `ipcNotFound()` / `ipcUnavailable()` / `ipcWrite()` / `ipcBadCode()` / `ipcNoDeck()` / `ipcBadData()` | [`invalid`] / [`not_found`] / [`unavailable`] / [`fn@write`] / [`bad_code`] / [`no_deck`] / [`bad_data`] |
 //! | `ipcForbidden()` | [`forbidden`] |
 //! | `ipcCanceled()` | [`canceled`] |
 //! | `ipcSavedPath(p)` | [`saved_path`] |

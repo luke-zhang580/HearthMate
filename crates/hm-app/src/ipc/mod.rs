@@ -16,7 +16,7 @@
 //!   window.__TAURI__.core.invoke(cmd(channel), args);
 //! ```
 //!
-//! 通道名里只有小写字母与 `-`，`-`→`_` 是**单射**（[`channel_to_command_is_injective`] 锁死）。
+//! 通道名里只有小写字母与 `-`，`-`→`_` 是**单射**（`tests::channel_to_command_is_injective` 锁死）。
 //!
 //! # 契约变更：位置参数 → 具名参数
 //!
@@ -42,7 +42,7 @@
 //!
 //! # 角色 ACL（两道，纵深）
 //!
-//! 1. **Tauri capability**：`build.rs` 用 [`tauri_build::AppManifest::commands`] 为 49 条命令
+//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 49 条命令
 //!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
@@ -52,7 +52,7 @@
 //!    `panel-*` 是通配匹配，将来多一个 label 不该自动获得权限。
 //!
 //! 两道的真相单源都是 [`IPC_CHANNEL_POLICY`]：`capabilities` 三份 JSON 的内容由
-//! [`tests::capabilities_match_policy`] 逐条比对，漏一条、多一条都红。
+//! `tests::capabilities_match_policy` 逐条比对，漏一条、多一条都红。
 
 pub mod bridge;
 pub mod cards;
@@ -128,7 +128,7 @@ impl ChannelPolicy {
 
 /// 通道策略表：**唯一登记面**。
 ///
-/// 新增通道必须先在此登记，否则 [`tests::every_registered_command_is_in_policy`] 会红。
+/// 新增通道必须先在此登记，否则 `tests::command_list_matches_policy` 会红。
 /// 顺序照抄 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`，便于逐行对照审阅。
 pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
@@ -439,7 +439,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
 /// 全部 49 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
 ///
 /// 写成常量而不是从 [`IPC_CHANNEL_POLICY`] 算：`AppManifest::commands` 要 `&'static [&'static str]`，
-/// 而 `String` 算不出 `'static`。[`tests::command_list_matches_policy`] 锁死两边一致。
+/// 而 `String` 算不出 `'static`。`tests::command_list_matches_policy` 锁死两边一致。
 pub const IPC_COMMANDS: [&str; 49] = [
     "get_state",
     "renderer_ready",
@@ -518,11 +518,11 @@ pub fn deny(label: &str, channel: &str) -> Option<serde_json::Value> {
 
 /// 命令开头的 ACL 早退。
 ///
-/// ```ignore
+/// ```text
 /// #[tauri::command]
 /// pub fn clear_deck(window: tauri::Window, ctx: State<'_, AppContext>) -> Value {
 ///     guard!(window, "clear-deck");
-///     …
+///     // …业务
 /// }
 /// ```
 #[macro_export]

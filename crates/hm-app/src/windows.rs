@@ -32,6 +32,13 @@ pub const MAIN_LABEL: &str = "main";
 /// 全屏悬浮层 label（与 `capabilities/overlay.json` 一致）。
 pub const OVERLAY_LABEL: &str = "overlay";
 
+/// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
+///
+/// W1-frontend 定的产物布局是 `dist/tauri/renderer/{index,overlay}.html`
+/// （主窗的 `app.windows[0].url` 同样是 `renderer/index.html`）。
+/// 这两个窗口是运行期建的，路径只能写在这里——改前端布局要跟着改这一行。
+pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
+
 /// 独立面板最小尺寸（TS `EXTRA_WIN_MIN_*`）。
 pub const EXTRA_WIN_MIN_WIDTH: f64 = 240.0;
 pub const EXTRA_WIN_MIN_HEIGHT: f64 = 300.0;
@@ -271,28 +278,29 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let target = crate::overlay::overlay_bounds_target(app);
-    let win = tauri::WebviewWindowBuilder::new(
-        app,
-        OVERLAY_LABEL,
-        WebviewUrl::App("overlay.html".into()),
-    )
-    .title("HearthMate Overlay")
-    .transparent(true)
-    .decorations(false)
-    .resizable(false)
-    .skip_taskbar(true)
-    .focused(false)
-    .shadow(false)
-    .visible(false)
-    .inner_size(target.width, target.height)
-    .position(target.x, target.y)
-    .build()
-    .map_err(|e| e.to_string())?;
+    let win =
+        tauri::WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App(OVERLAY_PAGE.into()))
+            .title("HearthMate Overlay")
+            .transparent(true)
+            .decorations(false)
+            .resizable(false)
+            .skip_taskbar(true)
+            .focused(false)
+            .shadow(false)
+            .visible(false)
+            .inner_size(target.width, target.height)
+            .position(target.x, target.y)
+            .build()
+            .map_err(|e| e.to_string())?;
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
-    // 建窗即忽略鼠标：命中测试轮询会在下一帧把它纠正过来
-    let _ = win.set_ignore_cursor_events(true);
+    // 建窗即「期望忽略鼠标」，但**不在这里下发**：窗口还没 show 过，GTK 上还没 realize，
+    // 此时调 set_ignore_cursor_events 会让 tao 在 extern "C" 回调里 panic 并 abort
+    // （见 overlay::apply_overlay_ignore 的注释）。真正的下发在 show 之后。
     if let Some(ctx) = app.try_state::<AppContext>() {
-        ctx.with(|c| c.overlay_ignoring = true);
+        ctx.with(|c| {
+            c.overlay_ignoring = true;
+            c.overlay_ignoring_applied = None;
+        });
     }
     attach_lost_window_watcher(app, &win, None);
     Ok(())
@@ -323,7 +331,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     let win = tauri::WebviewWindowBuilder::new(
         app,
         panel.label(),
-        WebviewUrl::App(format!("overlay.html?{}", panel.search()).into()),
+        WebviewUrl::App(format!("{OVERLAY_PAGE}?{}", panel.search()).into()),
     )
     .title(title)
     .decorations(false)

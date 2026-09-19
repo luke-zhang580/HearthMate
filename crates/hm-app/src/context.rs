@@ -246,8 +246,16 @@ pub struct Ctx {
     pub clipboard_poll_interval: u64,
 
     // --- 悬浮层（写：overlay.rs / ipc::shell） ---
-    /// 当前已下发给悬浮层的「忽略鼠标」状态
+    /// **期望的**「忽略鼠标」状态（前端请求 + 锁定态算出来的那个）
     pub overlay_ignoring: bool,
+    /// **窗口上已经生效的**那个；`None` = 还没下发过。
+    ///
+    /// 两者必须分开：Linux/GTK 上对一个尚未 realize（没 show 过）的窗口调
+    /// `set_ignore_cursor_events` 会在 tao 的 GTK 回调里 `unwrap()` 一个 `None`
+    /// （`tao/platform_impl/linux/event_loop.rs` 的 `CursorIgnoreEvents` 分支），
+    /// 而那是 `extern "C"` 回调——panic 不能跨越它，进程直接 abort。
+    /// 所以未显示时只更新期望值，show 之后再补一次真正的下发。
+    pub overlay_ignoring_applied: Option<bool>,
     /// 前端上报的可交互矩形（`overlay-set-ignore`）
     pub overlay_rects: Vec<InteractiveRect>,
 
@@ -314,6 +322,7 @@ impl AppContext {
                 clipboard_poll_interval: 0,
                 // 建窗时就是忽略鼠标的（createOverlayWindow 里 setIgnoreMouseEvents(true)）
                 overlay_ignoring: true,
+                overlay_ignoring_applied: None,
                 overlay_rects: Vec::new(),
                 broadcaster: Broadcaster::new(),
             }),

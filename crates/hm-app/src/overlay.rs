@@ -129,6 +129,10 @@ pub fn update_overlay_visibility(app: &AppHandle) {
         apply_overlay_geometry(app);
     }
     crate::windows::apply_window_visibility(&win, overlay_show);
+    // show 之后窗口才 realize，此刻才能安全地下发穿透态（见 apply_overlay_ignore 的注释）
+    if overlay_show {
+        sync_overlay_ignore_after_show(app);
+    }
 }
 
 fn is_quitting(app: &AppHandle) -> bool {
@@ -138,26 +142,46 @@ fn is_quitting(app: &AppHandle) -> bool {
 
 /// 下发穿透状态（TS `applyOverlayIgnore`）。
 ///
-/// `ignore` 是前端请求的值；锁定态压过它。与当前状态相同时不重复下发。
+/// `ignore` 是前端请求的值；锁定态压过它。与**窗口上已生效的**值相同时不重复下发。
+///
+/// # 未显示的窗口一律不下发
+///
+/// Linux/GTK 上对尚未 realize（没 `show()` 过）的窗口调 `set_ignore_cursor_events`，
+/// tao 会在 GTK 的 `extern "C"` 回调里 `unwrap()` 一个 `None` 并 abort 整个进程
+/// （实测：`tao-0.35.3/src/platform_impl/linux/event_loop.rs:457`）。
+/// 所以这里只更新期望值，真正的下发推迟到 [`sync_overlay_ignore_after_show`]。
 pub fn apply_overlay_ignore(app: &AppHandle, ignore: bool) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.with(|c| {
+        let locked = c.settings.flag("clickThroughLocked");
+        c.overlay_ignoring = policy::overlay_click_through_ignore(locked, ignore);
+    });
+    sync_overlay_ignore_after_show(app);
+}
+
+/// 把期望的穿透态真正下发到窗口上。窗口不存在 / 还没显示时是空操作。
+pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
     let Some(win) = crate::windows::overlay_window(app) else {
         return;
     };
+    if !win.is_visible().unwrap_or(false) {
+        return;
+    }
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
     let next = ctx.with(|c| {
-        let locked = c.settings.flag("clickThroughLocked");
-        let final_ignore = policy::overlay_click_through_ignore(locked, ignore);
-        if final_ignore == c.overlay_ignoring {
+        if c.overlay_ignoring_applied == Some(c.overlay_ignoring) {
             return None;
         }
-        c.overlay_ignoring = final_ignore;
-        Some(final_ignore)
+        Some(c.overlay_ignoring)
     });
     let Some(next) = next else { return };
-    if let Err(e) = win.set_ignore_cursor_events(next) {
-        tracing::warn!("[overlay] 穿透下发失败：{e}");
+    match win.set_ignore_cursor_events(next) {
+        Ok(()) => ctx.with(|c| c.overlay_ignoring_applied = Some(next)),
+        Err(e) => tracing::warn!("[overlay] 穿透下发失败：{e}"),
     }
 }
 

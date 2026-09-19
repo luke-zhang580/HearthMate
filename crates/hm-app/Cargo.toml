@@ -24,8 +24,10 @@ tauri-build = { workspace = true, features = [] }
 hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
 hm-memory = { path = "../hm-memory" }
-# tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位），必须显式开。
-tauri = { workspace = true, features = ["tray-icon"] }
+# tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位）。
+# protocol-asset：`app.security.assetProtocol` 打开后 tauri-build 会校验这个 feature
+#   （自定义底图经 convertFileSrc 走 asset: 协议读 `$APPDATA/HearthMate/skins/**`）。
+tauri = { workspace = true, features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-clipboard-manager.workspace = true
 tauri-plugin-dialog.workspace = true

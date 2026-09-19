@@ -1,7 +1,8 @@
 //! 战绩 / 竞技场 / 备份导出（TS `registerMatchIpc` + `registerArenaIpc` + `registerExportIpc`）。
 //!
 //! 存储层在 hm-data（W1-stores）；本波次落 ACL、校验、文件对话框与返回形状。
-//! 带文件对话框的几条统一走 [`pick_save_file`] / [`pick_folder`]，取消一律 [`reply::canceled`]。
+//! 带文件对话框的几条统一走 `pick_save_file` / `pick_folder`（本模块私有），
+//! 取消一律 [`reply::canceled`]。
 
 // Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
