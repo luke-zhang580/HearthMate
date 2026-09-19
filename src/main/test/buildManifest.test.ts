@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 /** 编译产物在 .test-dist/main/test 下，回溯三层到仓库根 */
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
@@ -55,6 +56,23 @@ interface RunTestsLib {
     counts?: { tests: number | null; fail: number | null };
   }): string[];
 }
+interface GlobFilterLib {
+  EXCLUDED_EXTS: string;
+  EXCLUDED_NAMES: string;
+  expandBraces(pattern: string): string[];
+  hasMagic(pattern: string): boolean;
+  FileMatcher: new (
+    from: string,
+    patterns?: string[],
+  ) => {
+    patterns: string[];
+    isEmpty(): boolean;
+    containsOnlyIgnore(): boolean;
+    addPattern(p: string): void;
+    prependPattern(p: string): void;
+    createFilter(): (file: string, stat: { isDirectory(): boolean }) => boolean;
+  };
+}
 interface TestDistLib {
   TEST_DIST_TREES: { out: string; src: string }[];
   productSourcePath(rel: string): string | null;
@@ -66,6 +84,7 @@ const loadPackageFiles = () =>
 const loadBuildTree = () => import(scriptUrl('lib/buildTree.mjs')) as Promise<BuildTreeLib>;
 const loadTestDist = () => import(scriptUrl('lib/testDist.mjs')) as Promise<TestDistLib>;
 const loadRunTests = () => import(scriptUrl('run-tests.mjs')) as Promise<RunTestsLib>;
+const loadGlobFilter = () => import(scriptUrl('lib/globFilter.mjs')) as Promise<GlobFilterLib>;
 
 const readPkg = () =>
   JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
@@ -182,6 +201,149 @@ test('E-14：打包布局断言不是空转——逐项改坏都必须被抓住'
   assert.notEqual(mutate((b) => (b.win.target = ['nsis'])).length, 0);
   assert.notEqual(mutate((b) => (b.nsis.oneClick = true)).length, 0);
   assert.notEqual(mutate((b) => (b.nsis.allowToChangeInstallationDirectory = false)).length, 0);
+});
+
+/* ---------------- Q8：打包过滤器不再依赖 electron-builder 内部路径 ---------------- */
+
+const FILE = { isDirectory: () => false };
+const DIR = { isDirectory: () => true };
+
+test('Q8：打包过滤器不再引用 electron-builder 的内部模块 / 未声明的依赖', () => {
+  // 只看代码，不看注释——两个文件的注释里都写着当初 require 的是哪条内部路径
+  const codeOf = (rel: string) =>
+    fs
+      .readFileSync(path.join(REPO_ROOT, rel), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+  for (const rel of ['scripts/lib/packageFiles.mjs', 'scripts/lib/globFilter.mjs']) {
+    const code = codeOf(rel);
+    assert.doesNotMatch(
+      code,
+      /app-builder-lib/,
+      `${rel}：app-builder-lib/out/* 是内部路径，升级即碎（docs/12 §5 Q8）`,
+    );
+    // minimatch 只是 electron-builder 的传递依赖，没写进 package.json，同样不能直接用
+    assert.doesNotMatch(code, /['"]minimatch['"]/, `${rel}：minimatch 不是本仓库的直接依赖`);
+  }
+});
+
+test('Q8：自实现 glob —— 花括号展开、通配判定、`**` 与目录 partial、否定取反', async () => {
+  const lib = await loadGlobFilter();
+  // `{,/**/*}` 的空分支：electron-builder 用它表达「目录本身 + 目录下全部」
+  assert.deepEqual(lib.expandBraces('build{,/**/*}'), ['build', 'build/**/*']);
+  assert.deepEqual(lib.expandBraces('a.{js,d.ts}'), ['a.js', 'a.d.ts']);
+  assert.deepEqual(lib.expandBraces('plain/path'), ['plain/path']);
+  // 无配对的 } 按字面量处理，不得悄悄吞掉模式
+  assert.deepEqual(lib.expandBraces('a{b'), ['a{b']);
+  assert.equal(lib.hasMagic('dist'), false);
+  assert.equal(lib.hasMagic('dist/**/*'), true);
+  assert.equal(lib.hasMagic('build{,/**/*}'), true);
+
+  const root = path.resolve(path.sep, 'hm-app');
+  const abs = (rel: string) => path.join(root, ...rel.split('/'));
+  const filter = new lib.FileMatcher(root, ['dist/**/*', '!dist/**/*.map']).createFilter();
+  // 目录必须 partial 命中，否则 walk 到 dist 就被剪掉、dist/** 永远走不到
+  assert.equal(filter(abs('dist'), DIR), true);
+  assert.equal(filter(abs('dist/main/main.js'), FILE), true);
+  assert.equal(filter(abs('dist/main/main.js.map'), FILE), false);
+  assert.equal(filter(abs('src/main.ts'), FILE), false);
+  // 点开头的文件同样算（dot: true）
+  assert.equal(filter(abs('dist/.hidden/x.js'), FILE), true);
+  // 根 node_modules 恒被剔除；子目录里的 node_modules 交给模式判断
+  const nm = new lib.FileMatcher(root, ['**/*']).createFilter();
+  assert.equal(nm(abs('node_modules'), DIR), false);
+  assert.equal(nm(abs('a/node_modules/b.js'), FILE), true);
+  // 无点号无通配的模式会自动补 `<pattern>/**/*`（electron-builder issue #545）
+  const bare = new lib.FileMatcher(root, ['locales']).createFilter();
+  assert.equal(bare(abs('locales'), DIR), true);
+  assert.equal(bare(abs('locales/zh-CN.json'), FILE), true);
+  // minimatch-all：`!` 排在它要否定的正向模式之前就会被静默忽略
+  const wrongOrder = new lib.FileMatcher(root, ['!dist/**/*.map', 'dist/**/*']).createFilter();
+  assert.equal(wrongOrder(abs('dist/main/main.js.map'), FILE), true);
+});
+
+test('Q8：与 app-builder-lib 的实现逐条比对（解析得到内部模块时才跑，用于升级漂移报警）', async (t) => {
+  const lib = await loadGlobFilter();
+  const req = createRequire(__filename);
+  let old: {
+    FileMatcher: new (
+      from: string,
+      to: string,
+      macroExpander: (s: string) => string,
+      patterns?: string[],
+    ) => { createFilter(): (file: string, stat: { isDirectory(): boolean }) => boolean };
+    excludedExts: string;
+    excludedNames: string;
+  };
+  try {
+    old = req('app-builder-lib/out/fileMatcher') as typeof old;
+  } catch {
+    // 正是这条 require 会随 electron-builder 升级消失——所以生产代码不再用它，这里只做差分
+    t.skip('app-builder-lib/out/fileMatcher 不可解析，跳过差分');
+    return;
+  }
+  assert.equal(lib.EXCLUDED_EXTS, old.excludedExts, 'electron-builder 的默认排除扩展名变了');
+  assert.equal(lib.EXCLUDED_NAMES, old.excludedNames, 'electron-builder 的默认排除文件名变了');
+
+  const root = path.resolve(path.sep, 'hm-app');
+  const patternSets: string[][] = [
+    readPkg().build.files,
+    [
+      '**/*',
+      '!**/node_modules/**',
+      `!**/*.{${lib.EXCLUDED_EXTS},pdb}`,
+      `!**/{${lib.EXCLUDED_NAMES}}`,
+    ],
+    ['dist', 'locales', 'data'],
+    ['!build{,/**/*}', '!release{,/**/*}', 'dist/**/*', 'package.json'],
+    ['HmReader.*.exe', 'current.json'],
+    ['*'],
+  ];
+  const corpus = [
+    'package.json',
+    'package-lock.json',
+    '.github/workflows/ci.yml',
+    'dist',
+    'dist/main',
+    'dist/main/main.js',
+    'dist/main/main.js.map',
+    'dist/main/test/tracker.test.js',
+    'dist/main/tools/replay.js',
+    'dist/shared/types.d.ts',
+    'dist/._hidden.js',
+    'dist/main/.hidden/secret.js',
+    'locales/zh-CN.json',
+    'data/archetypes.draft.json',
+    'build/sidecar-dist/HmReader.exe',
+    'release/win-unpacked/HearthMate.exe',
+    'src/main/main.ts',
+    'node_modules',
+    'node_modules/rxjs/dist/cjs/index.js',
+    'node_modules/rxjs/src/Observable.ts',
+    'node_modules/a/node_modules/b/index.js',
+    'a/b/c.pdb',
+    'HmReader.0123456789abcdef.exe',
+    '.HmReader.4242.0123456789abcdef0123456789abcdef.tmp.exe',
+    'current.json',
+    'notes.txt',
+  ];
+  let compared = 0;
+  for (const patterns of patternSets) {
+    const a = new old.FileMatcher(root, root, (x) => x, [...patterns]).createFilter();
+    const b = new lib.FileMatcher(root, [...patterns]).createFilter();
+    for (const rel of corpus) {
+      const abs = path.join(root, ...rel.split('/'));
+      for (const stat of [FILE, DIR]) {
+        compared += 1;
+        assert.equal(
+          b(abs, stat),
+          a(abs, stat),
+          `模式 [${patterns.join(' ')}] 对 ${rel}（${stat.isDirectory() ? '目录' : '文件'}）判定不一致`,
+        );
+      }
+    }
+  }
+  assert.ok(compared >= 300, `差分语料太小：${compared}`);
 });
 
 /* ---------------- E-03：源码树 ↔ 产物树 ---------------- */
