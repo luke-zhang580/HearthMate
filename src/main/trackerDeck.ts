@@ -8,7 +8,7 @@ import type { DecksLogParser } from './hs/decksLog';
 import { compareCardName } from './collate';
 import type { QualityStore } from './quality';
 import type { ConstructedSession } from './gameSession';
-import type { AppSettings, CardVM, CreatedCardVM, DeckVM, OwnHandCardVM } from './types';
+import type { AppSettings, CardVM, CreatedCardVM, DeckVM } from './types';
 import { cardIdLookupKeys } from '../shared/cardId.js';
 import { replayDeckHistory, sideboardRemaining, type DeckIndex } from './trackerModel';
 
@@ -307,11 +307,7 @@ export class DeckOps {
           cost: card?.cost ?? 0,
           rarity: card?.rarity,
           initial: count,
-          remaining: sideboardRemaining(
-            count,
-            this.sideboardPlayed(dbf, cardId),
-            this.sideboardMainUsed(dbf, cardId),
-          ),
+          remaining: sideboardRemaining(count, this.sideboardPlayed(dbf, cardId)),
         };
       });
       sbCards.sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
@@ -367,56 +363,6 @@ export class DeckOps {
       if (list.length) mulliganHand = list;
     }
 
-    let currentHand: DeckVM['hand'];
-    if (this.cs.game.inGame && this.cs.game.turn > 1 && this.cs.myHand.size > 0) {
-      const list: OwnHandCardVM[] = [];
-      for (const [eid, cardId] of this.cs.myHand) {
-        if (!cardId) continue;
-        const card = this.cardsDb.get(cardId);
-        const pos = this.cs.entityPos.get(eid);
-        const baseCost = card?.cost;
-        const cost = this.cs.entityCost.get(eid) ?? baseCost ?? 0;
-        const item: OwnHandCardVM = {
-          cardId,
-          name: card?.name ?? cardId,
-          cost,
-          ...(pos != null ? { pos } : {}),
-        };
-        // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、在手回合、锻造
-        if (baseCost != null && baseCost !== cost) item.baseCost = baseCost;
-        if (this.cs.myHandGained.has(eid)) item.gained = true;
-        const creator = this.cs.myHandCreator.get(eid);
-        if (creator) {
-          item.creatorCardId = creator;
-          const creatorName = this.cardsDb.getByAlias(creator)?.name;
-          if (creatorName) item.creatorName = creatorName;
-        }
-        const enter = this.cs.myHandEnterTurn.get(eid);
-        const inferredTurns =
-          enter && !enter.fromMulligan && this.cs.game.turn > 0 && enter.turn > 0
-            ? Math.max(0, this.cs.game.turn - enter.turn)
-            : 0;
-        const turns = this.cs.turnsInHand.get(eid) ?? inferredTurns;
-        if (turns > 0) item.turnsInHand = turns;
-        if (this.cs.forgedEntities.has(eid)) item.forged = true;
-        list.push(item);
-      }
-      list.sort(
-        (a, b) =>
-          (a.pos ?? 99) - (b.pos ?? 99) || a.cost - b.cost || compareCardName(a.name, b.name),
-      );
-      if (list.length) currentHand = list;
-    }
-
-    let mySecrets: DeckVM['secrets'];
-    if (this.cs.mySecretCards.size > 0) {
-      mySecrets = [];
-      for (const cardId of this.cs.mySecretCards.values()) {
-        const card = this.cardsDb.get(cardId);
-        mySecrets.push({ cardId, name: card?.name ?? cardId, cost: card?.cost ?? 0 });
-      }
-    }
-
     const heroDbf = this.activeHeroDbf;
 
     return {
@@ -432,8 +378,6 @@ export class DeckOps {
       unknownCount: this.unknownInDeckCount(),
       sideboards,
       ...(mulliganHand ? { mulliganHand } : {}),
-      ...(currentHand ? { hand: currentHand } : {}),
-      ...(mySecrets?.length ? { secrets: mySecrets } : {}),
       ...(runes ? { runes } : {}),
       // 乱斗异形计数（P3-26）：本局抽牌概率模型失真，渲染层应隐藏概率列
     };
@@ -448,14 +392,6 @@ export class DeckOps {
       if (this.cardsDb.getByAlias(id)?.dbfId === dbf || aliases?.has(id)) n += count;
     }
     return n;
-  }
-
-  /** 主卡组同名已用张数：备牌扣减时要从打出数里剔掉，避免主卡组抽打误扣备牌。 */
-  private sideboardMainUsed(dbf: number, cardId: string): number {
-    const main =
-      this.deck.get(dbf) ??
-      (cardId ? this.deck.entryOf(cardId, (id) => this.dbfOf(id)) : undefined);
-    return main ? Math.max(0, main.initial - main.remaining) : 0;
   }
 
   /**

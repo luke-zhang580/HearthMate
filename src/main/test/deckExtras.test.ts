@@ -175,18 +175,15 @@ function sideboardRemainingById(tracker: Tracker): Record<string, number> {
   return Object.fromEntries(sb.cards.map((c) => [c.cardId, c.remaining]));
 }
 
-test('sideboard: 打出备牌后 remaining 递减；主卡组同名抽打不误扣', () => {
+test('sideboard: 打出备牌后 remaining 递减；打出主卡组其它牌不误扣', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   const code = makeCode({
     heroes: [930],
     x1: [101, 102, 90749],
-    sideboard1: [
-      [201, 90749],
-      [101, 90749],
-    ],
+    sideboard1: [[201, 90749]],
   });
   assert.equal(tracker.importDeck(code), null);
-  assert.deepEqual(sideboardRemainingById(tracker), { A1: 1, M1: 1 });
+  assert.deepEqual(sideboardRemainingById(tracker), { M1: 1 });
 
   tracker.feedPower(
     [
@@ -201,11 +198,9 @@ test('sideboard: 打出备牌后 remaining 递减；主卡组同名抽打不误�
     false,
   );
 
-  // 打出 ETC 生成的备牌 M1：备牌 M1 扣到 0；主卡组同名 A1 仍满编
   tracker.feedPower([...playMine(40, 'M1', '乐队成员甲')], false);
-  assert.deepEqual(sideboardRemainingById(tracker), { A1: 1, M1: 0 });
+  assert.deepEqual(sideboardRemainingById(tracker), { M1: 0 });
 
-  // 主卡组 A1 从牌库上手再打出：主卡组扣减，备牌 A1 不得跟着少
   tracker.feedPower(
     [
       P(
@@ -219,7 +214,7 @@ test('sideboard: 打出备牌后 remaining 递减；主卡组同名抽打不误�
   const mainA1 = tracker.deckVM()!.cards.find((c) => c.cardId === 'A1');
   assert.ok(mainA1);
   assert.equal(mainA1.remaining, 0, '主卡组 A1 已打出');
-  assert.deepEqual(sideboardRemainingById(tracker), { A1: 1, M1: 0 });
+  assert.deepEqual(sideboardRemainingById(tracker), { M1: 0 }, '主卡组其它牌不得扣备牌');
 });
 
 test('unknown deck cards: 裂魂者式开局复制计入未知牌并随抽牌递减', () => {

@@ -7,7 +7,14 @@ import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { isHsSecretCard, isHsSecretZoneQuest } from '../trackerModel';
 import { Tracker } from '../tracker';
-import { fullEntity, gameHeader, mulliganToTurn1, P, rankedGameInfo } from './fixtures/powerLog';
+import {
+  fullEntity,
+  gameHeader,
+  mulliganToTurn1,
+  P,
+  rankedGameInfo,
+  secretEntity,
+} from './fixtures/powerLog';
 
 /** 开局到 MAIN_READY + TURN=1 + 我方当前玩家 */
 function fixtureHeader(): string[] {
@@ -247,7 +254,7 @@ test('SECRET 区住着任务与奥秘两类牌：只有真·奥秘能进「我�
     ],
     false,
   );
-  const ids = (tracker.deckVM()?.secrets ?? []).map((s) => s.cardId).sort();
+  const ids = [...tracker.debugSessions().cs.mySecretCards.values()].sort();
 
   // 真·奥秘必须还在 —— 这条防的是「把功能修没了」
   assert.deepEqual(
@@ -267,7 +274,7 @@ test('卡牌库查不到的 SECRET 区牌不得再按奥秘收下', () => {
   // 旧口径「缺一张就收下」会把未收录的任务线阶段收成「我方奥秘」；真机发现虚空碎片就是这样冒出来的。
   const tracker = makeTracker();
   tracker.feedPower([...fixtureHeader(), ...playToSecret(60, '未收录的牌', 'NEW_999')], false);
-  const ids = (tracker.deckVM()?.secrets ?? []).map((s) => s.cardId);
+  const ids = [...tracker.debugSessions().cs.mySecretCards.values()];
   assert.ok(!ids.includes('NEW_999'), '查不到的牌不该再进我方奥秘');
 });
 
@@ -287,7 +294,7 @@ test('HSJSON 不标 QUESTLINE 的风暴城任务线：不当奥秘，进 effects
     ],
     false,
   );
-  const secretIds = (tracker.deckVM()?.secrets ?? []).map((s) => s.cardId);
+  const secretIds = [...tracker.debugSessions().cs.mySecretCards.values()];
   assert.ok(!secretIds.includes('SW_433t'), '发现虚空碎片被登记成了我方奥秘');
   const quest = tracker.effectsVM()?.mine.find((e) => e.kind === 'quest' && e.cardId === 'SW_433t');
   assert.ok(quest, '发现虚空碎片应记为任务');
@@ -309,6 +316,34 @@ test('isHsSecretCard / isHsSecretZoneQuest：查不到不当奥秘，风暴城�
     false,
   );
   assert.equal(isHsSecretZoneQuest({ type: 'SPELL', mechanics: ['DISCOVER'] }), false);
+});
+
+test('QUEST_PROGRESS 不得无条件建任务或抹掉对手奥秘', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...secretEntity(90, 2),
+      // FULL_ENTITY 块要等下一条非缩进行才 closePending，否则 zone 事件发不出去
+      P('TAG_CHANGE Entity=GameEntity tag=TURN value=2'),
+    ],
+    false,
+  );
+  const secrets = tracker.debugSessions().cs.activeSecrets;
+  assert.ok(secrets.has(90), '对手隐藏奥秘应先登记');
+  tracker.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=90 zone=SECRET zonePos=0 cardId= player=2] tag=QUEST_PROGRESS value=1 ',
+      ),
+    ],
+    false,
+  );
+  assert.ok(secrets.has(90), '无关 QUEST_PROGRESS 不得抹掉对手奥秘');
+  const blank = tracker
+    .effectsVM()
+    ?.opp.find((e) => e.kind === 'quest' && (!e.cardId || e.name === ''));
+  assert.equal(blank, undefined, '空 cardId 不得建无名任务行');
 });
 
 test('悬浮层不得再渲染我方奥秘区块', () => {

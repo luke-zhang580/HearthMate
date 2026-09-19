@@ -168,9 +168,8 @@ export class CsOps {
   }
 
   onZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
-    // 只抬升、不回落：localPlayer 迟到时会回放开局 zone，那些事件 duringMulligan=false，
-    // 若写回会把已由 STEP 事件打开的换牌窗盖掉。离开换牌只认 mulligan 事件。
-    if (ev.duringMulligan) this.cs.game.duringMulligan = true;
+    // 换牌窗只认 mulligan/STEP。zone.duringMulligan 是解析时快照，进缓冲后原样回放；
+    // 若写回 game，localPlayer 迟到时会在 STEP 已关闭换牌窗之后把它重新抬成 true。
     const mine = ev.controller === this.cs.myPlayerId;
     // 移动前的控制者：换控+换区同块发生时与 controller 不同（如"洗进对手牌库"）
     const fromCtrl = ev.fromController ?? ev.controller;
@@ -1305,12 +1304,14 @@ export class CsOps {
   private rememberQuest(entityId: number, cardId: string | undefined, controller: number): void {
     const cached = this.cs.questTagCache.get(entityId);
     const existing = this.cs.effects.get(entityId);
+    let confirmed = false;
     if (existing?.kind === 'quest') {
       if (cardId) existing.cardId = cardId;
       if (controller > 0) existing.controller = controller;
       if (cached?.progress != null) existing.progress = cached.progress;
       if (cached?.total != null) existing.total = cached.total;
-    } else if (!existing && controller > 0) {
+      confirmed = true;
+    } else if (!existing && controller > 0 && this.isQuestCard(cardId)) {
       this.cs.effects.set(entityId, {
         entityId,
         cardId: cardId ?? '',
@@ -1319,7 +1320,9 @@ export class CsOps {
         progress: cached?.progress,
         total: cached?.total,
       });
+      confirmed = true;
     }
+    if (!confirmed) return;
     this.cs.mySecretCards.delete(entityId);
     this.cs.activeSecrets.delete(entityId);
     this.cs.secretCreators.delete(entityId);
@@ -1559,7 +1562,10 @@ export class CsOps {
       if (ev.tag === 'QUEST_PROGRESS') cached.progress = ev.value;
       else cached.total = ev.value;
       this.cs.questTagCache.set(ev.entityId, cached);
-      this.rememberQuest(ev.entityId, ev.cardId || undefined, ev.controller);
+      const existing = this.cs.effects.get(ev.entityId);
+      if (existing?.kind === 'quest' || this.isQuestCard(ev.cardId)) {
+        this.rememberQuest(ev.entityId, ev.cardId || undefined, ev.controller);
+      }
       return;
     }
     const entry = this.cs.effects.get(ev.entityId);

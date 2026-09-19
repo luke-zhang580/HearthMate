@@ -60,13 +60,12 @@ function myDeckCode(): string {
   return makeCode({ heroes: [7], x1: [101, 102, 103] });
 }
 
-test('sideboardRemaining：只扣超出主卡组已用的打出', () => {
-  assert.equal(sideboardRemaining(1, 0, 0), 1);
-  assert.equal(sideboardRemaining(1, 1, 0), 0, '不在主卡组：打出即扣备牌');
-  assert.equal(sideboardRemaining(1, 1, 1), 1, '主卡组已用 1：同名打出不扣备牌');
-  assert.equal(sideboardRemaining(1, 2, 1), 0, '多打出的那张才是备牌');
-  assert.equal(sideboardRemaining(2, 5, 0), 0, '下限 0');
-  assert.equal(sideboardRemaining(1, 1, -1), 0, 'mainUsed 负值按 0');
+test('sideboardRemaining：按打出数扣减，不混入主卡组离库数', () => {
+  assert.equal(sideboardRemaining(1, 0), 1);
+  assert.equal(sideboardRemaining(1, 1), 0, '打出即扣备牌');
+  assert.equal(sideboardRemaining(1, 2), 0, '下限 0');
+  assert.equal(sideboardRemaining(2, 1), 1);
+  assert.equal(sideboardRemaining(1, -1), 1, 'played 负值按 0');
 });
 
 /* ------------------------------------------------------------------ T-05 */
@@ -623,6 +622,36 @@ test('L-23：双方都有带身份手牌时不猜；解析器结论与弱启发�
   } finally {
     console.warn = orig;
   }
+  tracker.dispose();
+});
+
+test('duringMulligan：缓冲回放不得把已关闭的换牌窗重新打开', () => {
+  const tracker = makeTracker();
+  raw(tracker).onPower({ type: 'gameStart', logTime: '10:00:00.0000000' });
+  raw(tracker).onPower({ type: 'mulligan', active: true });
+  assert.equal(tracker.gameVM().duringMulligan, true);
+  raw(tracker).onPower({
+    type: 'zone',
+    entityId: 61,
+    cardId: 'A1',
+    controller: 1,
+    from: 'DECK',
+    to: 'HAND',
+    duringMulligan: true,
+    beingPlayed: false,
+    setupPhase: false,
+    premium: 0,
+  });
+  assert.equal(cs(tracker).myPlayerId, 0, 'zone 进缓冲');
+  raw(tracker).onPower({ type: 'mulligan', active: false });
+  assert.equal(tracker.gameVM().duringMulligan, false);
+  raw(tracker).onPower({ type: 'localPlayer', playerId: 1, name: 'Me#123' });
+  assert.equal(
+    tracker.gameVM().duringMulligan,
+    false,
+    '回放带 duringMulligan=true 的 zone 不得把换牌窗重新打开',
+  );
+  assert.equal(cs(tracker).myHand.size, 1);
   tracker.dispose();
 });
 

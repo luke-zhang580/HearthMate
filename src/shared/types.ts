@@ -29,7 +29,10 @@ export interface SideboardGroupVM {
   cards: CardVM[];
 }
 
-/** 我方当前手牌一张（对局中 turn>1）；来源提示字段缺省 = 本人牌库正常抽到 */
+/**
+ * 我方当前手牌一张（对局中 turn>1）。
+ * 悬浮层已不再展示我方手牌；此形状留给 HTTP 悬浮层 / 调试导出，不再逐帧上线。
+ */
 export interface OwnHandCardVM {
   cardId: string;
   name: string;
@@ -65,10 +68,6 @@ export interface DeckVM {
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
   mulliganHand?: CardLiteVM[];
-  /** 对局中 turn>1 的当前手牌（按 ZONE_POSITION）；悬浮层不再展示 */
-  hand?: OwnHandCardVM[];
-  /** 我方已盖下的奥秘（有 cardId）；悬浮层不再展示。对手隐藏奥秘走 secrets 助手 */
-  secrets?: CardLiteVM[];
   /**
    * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
    * 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。
@@ -1340,6 +1339,9 @@ export interface AppState {
       wrReliable?: boolean;
       mullKeepReliable?: boolean;
       mullWrReliable?: boolean;
+      wrSliced?: boolean;
+      mullKeepSliced?: boolean;
+      mullWrSliced?: boolean;
     }
   > | null;
   /** 逐卡逐指标来源；部分云字段合并时用于正确标注保留的本地字段。 */

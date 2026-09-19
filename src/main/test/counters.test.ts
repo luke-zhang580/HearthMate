@@ -378,7 +378,7 @@ test('gameVM：构筑英雄 ATK 与法术伤害', () => {
   assert.ok(g.matchStartedAt && g.matchStartedAt <= Date.now() + 5000);
 });
 
-test('deckVM：我方盖下奥秘列出名字', () => {
+test('tracker：我方盖下奥秘记入 mySecretCards', () => {
   const tracker = makeTracker();
   tracker.feedPower(
     [
@@ -394,10 +394,10 @@ test('deckVM：我方盖下奥秘列出名字', () => {
     ],
     false,
   );
-  assert.ok(tracker.deckVM()?.secrets?.some((c) => c.cardId === 'EX1_294'));
+  assert.ok([...tracker.debugSessions().cs.mySecretCards.values()].includes('EX1_294'));
 });
 
-test('deckVM：turn>1 输出当前手牌', () => {
+test('deckVM：turn>1 不再输出当前手牌（悬浮层已不展示）', () => {
   const tracker = makeTracker();
   tracker.feedPower(
     [
@@ -409,7 +409,8 @@ test('deckVM：turn>1 输出当前手牌', () => {
   );
   assert.equal(tracker.gameVM().turn, 2);
   assert.equal(tracker.deckVM()?.mulliganHand, undefined);
-  assert.ok(tracker.deckVM()?.hand?.some((c) => c.cardId === 'CS2_029'));
+  assert.equal('hand' in (tracker.deckVM() ?? {}), false);
+  assert.ok(tracker.debugSessions().cs.myHand.size > 0);
 });
 
 test('counters: spell schools on play (mine + opp)', () => {
@@ -1439,7 +1440,7 @@ test('counters(2026-09): 局外双 0 时 countersVM 仍为 null（空判定覆�
   assert.equal(tracker.countersVM(), null);
 });
 
-test('deckVM 手牌来源提示：生成者 / 获得 / 减费 / 在手回合 / 锻造', () => {
+test('我方手牌标签仍写入会话，不再上线 DeckVM.hand', () => {
   const tracker = makeTracker();
   tracker.feedPower(
     [
@@ -1465,18 +1466,19 @@ test('deckVM 手牌来源提示：生成者 / 获得 / 减费 / 在手回合 / �
     ],
     false,
   );
-  const hand = tracker.deckVM()!.hand!;
-  const fire = hand.find((c) => c.cardId === 'CS2_029')!;
-  const gen = hand.find((c) => c.cardId === 'CS2_023')!;
-  assert.equal(fire.cost, 2);
-  assert.equal(fire.baseCost, 4, '减费才给 baseCost');
-  assert.equal(fire.turnsInHand, 2);
-  assert.equal(fire.forged, true);
-  assert.equal(fire.gained, undefined, '起手牌不是获得牌');
-  assert.equal(gen.gained, true);
-  assert.equal(gen.creatorCardId, 'CS2_120');
-  assert.equal(gen.creatorName, '河爪豺狼人');
-  assert.equal(gen.baseCost, undefined, '费用未变不给 baseCost');
+  const deck = tracker.deckVM()!;
+  assert.equal('hand' in deck, false, 'B16：DeckVM 不再上线我方手牌');
+  assert.equal('secrets' in deck, false, 'B16：DeckVM 不再上线我方奥秘');
+  const cs = tracker.debugSessions().cs;
+  assert.equal(cs.myHand.get(20), 'CS2_029');
+  assert.equal(cs.entityCost.get(20), 2);
+  assert.equal(cs.turnsInHand.get(20), 2);
+  assert.equal(cs.forgedEntities.has(20), true);
+  assert.equal(cs.myHandGained.has(20), false, '起手牌不是获得牌');
+  assert.equal(cs.myHand.get(60), 'CS2_023');
+  assert.equal(cs.myHandGained.has(60), true);
+  assert.equal(cs.myHandCreator.get(60), 'CS2_120');
+  assert.equal(cs.entityCost.has(60), false, '费用未变不写 entityCost');
 });
 
 test('counters(C-03): 额外回合也归档元素连击 / 上一回合法术数，不虚高不少加', () => {

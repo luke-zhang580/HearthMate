@@ -164,12 +164,12 @@ export function replayDeckHistory(
 }
 
 /**
- * 备牌区剩余：按本局已打出张数扣减。
- * 同名卡若也在主卡组，只把「超出主卡组已用」的打出算作备牌消耗，避免主卡组抽打误扣备牌。
+ * 备牌区剩余：按本局已打出的同名张数扣减。
+ * 不扣「主卡组离库数」——那一档与打出数单位不同，会把「先抽主卡组同名、再打出备牌」算漏。
+ * ETC 乐队成员不能与主卡组重复；千变机甲模块与本体也不是同一张。发现/衍生的同名复制被打出也会扣。
  */
-export function sideboardRemaining(initial: number, played: number, mainUsed = 0): number {
-  const extra = Math.max(0, played - Math.max(0, mainUsed));
-  return Math.max(0, initial - extra);
+export function sideboardRemaining(initial: number, played: number): number {
+  return Math.max(0, initial - Math.max(0, played));
 }
 
 /** 日志不可完整跟踪的模式：只提示，不造假面板 */
