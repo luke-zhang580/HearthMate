@@ -6,10 +6,11 @@ import { currentState as liveState } from './shared/context.js';
 import { contentFp } from './shared/schedule.js';
 import { restoreScrollTop } from './shared/dom.js';
 import { host, setHost, lastBgFp, bgPoolTiles, type OverlayBgHost } from './overlayBg/state.js';
-import { renderBgMain } from './overlayBg/main.js';
+import { patchBgMainValues, renderBgMain } from './overlayBg/main.js';
 import { combatSliceState, syncBgCombatSignature } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
-import { bgMainFpSlice, bgPanelShouldShow } from '../../shared/overlay.js';
+import { bgPanelShouldShow } from '../../shared/overlay.js';
+import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
 
 export type { OverlayBgHost } from './overlayBg/state.js';
 
@@ -20,13 +21,16 @@ export function initOverlayBg(h: OverlayBgHost): void {
 /**
  * 战棋主区（英雄/战斗）指纹切片；随从池有独立指纹，不进这里。
  * 切片本体是 shared 纯函数（表驱动测试锁字段）：bgMmrSlice / bgTimeSlice 渲染进英雄场均 tooltip（O-20）。
+ *
+ * docs/12 §4.4：拆成结构 / 数值双指纹。金币在招募阶段几乎每次操作都在变，
+ * 旧的单指纹让它每变一次就整建英雄列表（8 行 hero-row + 每行交手阵容）。
  */
-function bgContentSlice(): unknown {
+function bgStructureSlice(): unknown {
   const s = liveState()!;
   const st = s.settings;
-  return bgMainFpSlice({
+  return bgMainStructureSlice({
     lang: s.lang,
-    bg: s.bg,
+    bg: s.bg!,
     showBgPanel: st.showBgPanel,
     showBgSim: st.showBgSim,
     bgMmrSlice: st.bgMmrSlice,
@@ -47,6 +51,7 @@ export function renderBgPanel(): boolean {
   host.bgPanel.classList.toggle('hidden', !show);
   if (!show || !bg) {
     lastBgFp.bg = '';
+    lastBgFp.bgValues = '';
     lastBgFp.bgPool = '';
     // 离开战棋：断开 tile 懒加载观察器并清空随从池 DOM，不留 detached 观察目标
     bgPoolTiles.reset();
@@ -61,11 +66,22 @@ export function renderBgPanel(): boolean {
   const prevScroll = bgBody.scrollTop;
   // 新一轮战斗先重置重摆状态，再取指纹：否则 lastBgFp.bg 存的是重置前指纹，下一帧再整建一次（O-19）
   syncBgCombatSignature(bg);
-  const fp = contentFp(bgContentSlice());
+  const fp = contentFp(bgStructureSlice());
+  const valueFp = contentFp(bgMainValuesSlice(bg));
   if (fp !== lastBgFp.bg) {
     dirty = true;
     renderBgMain(bg);
     lastBgFp.bg = fp;
+    lastBgFp.bgValues = valueFp;
+  } else if (valueFp !== lastBgFp.bgValues) {
+    // 只有数字变了：原位 patch 金币行与血线。patch 不成立（宿主不在）则退回整建
+    if (patchBgMainValues(bg)) {
+      lastBgFp.bgValues = valueFp;
+    } else {
+      dirty = true;
+      renderBgMain(bg);
+      lastBgFp.bgValues = valueFp;
+    }
   }
   if (renderBgPoolIfChanged()) dirty = true;
   if (dirty) restoreScrollTop(bgBody, prevScroll);

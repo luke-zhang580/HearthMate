@@ -3,6 +3,7 @@
  * 只放无副作用、主进程与渲染层都可能用到的计算；有状态的部分留在 trackerBg / overlayBg。
  * 刻意不并进 src/shared/overlay.ts——那个文件正在被 WP-G 拆分。
  */
+import { bgMainFpSlice } from './overlay.js';
 
 /**
  * 本局可用部落下，该随从是否还会出现在酒馆。
@@ -206,4 +207,56 @@ export function bgBoardJsonBoards(
   const opp = bgBoardFromJson(obj.opp);
   if (!mine.length && !opp.length) return { ok: false, reason: 'no-minions' };
   return { ok: true, obj, mine, opp };
+}
+
+/* ───────────────── 主区指纹：结构 / 数值双切片（docs/12 §4.4） ───────────────── */
+
+/** 主区里「只影响数字、不影响 DOM 结构」的字段 */
+export interface BgMainValueFields {
+  gold?: number;
+  goldNext?: number;
+  bloodGemAtk?: number;
+  bloodGemHealth?: number;
+  hpCurve?: readonly { turn: number; mine: number; opp?: number }[];
+}
+
+export interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
+  lang: string;
+  bg: Bg;
+  showBgPanel: boolean | undefined;
+  showBgSim: boolean | undefined;
+  bgMmrSlice: string | undefined;
+  bgTimeSlice: string | undefined;
+  combat: Combat;
+}
+
+/**
+ * 结构指纹：除金币 / 下回合金币 / 血宝石 / 血线数值外的一切。
+ *
+ * 旧的 bgMainFpSlice 把整个 bg 塞进一个指纹，金币变一下就 `innerHTML=''` 整建英雄列表
+ * （8 行 hero-row + 每行的交手阵容），而金币在招募阶段几乎每次操作都在变。
+ * 数值行的**有无**仍属结构（首次出现 / 消失要整建），只有「有且变了」才走原位 patch。
+ */
+export function bgMainStructureSlice<Bg extends BgMainValueFields, Combat extends object>(
+  input: BgMainSliceInput<Bg, Combat>,
+): Record<string, unknown> {
+  const { gold, goldNext, bloodGemAtk, bloodGemHealth, hpCurve, ...rest } = input.bg;
+  return {
+    // 公共字段仍由 bgMainFpSlice 定义（表驱动测试锁在那里），这里只剥掉纯数值段、
+    // 再补两个「数值行有无」的结构标记
+    ...bgMainFpSlice({ ...input, bg: rest }),
+    hasGold: gold != null || goldNext != null || bloodGemAtk != null || bloodGemHealth != null,
+    hasCurve: (hpCurve?.length ?? 0) > 0,
+  };
+}
+
+/** 数值指纹：结构不变时只有它变，走原位 patch 而不是整建 */
+export function bgMainValuesSlice(bg: BgMainValueFields): Record<string, unknown> {
+  return {
+    gold: bg.gold,
+    goldNext: bg.goldNext,
+    bloodGemAtk: bg.bloodGemAtk,
+    bloodGemHealth: bg.bloodGemHealth,
+    hpCurve: bg.hpCurve,
+  };
 }

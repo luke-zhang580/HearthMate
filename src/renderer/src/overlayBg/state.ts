@@ -16,7 +16,8 @@ export interface OverlayBgHost {
 }
 
 export let host: OverlayBgHost;
-export const lastBgFp = { bg: '', bgPool: '' };
+/** bg = 结构指纹（整建），bgValues = 数值指纹（原位 patch），bgPool = 随从池独立指纹 */
+export const lastBgFp = { bg: '', bgValues: '', bgPool: '' };
 export const bgPoolTiles = makeTileLazyLoader();
 
 export function setHost(h: OverlayBgHost): void {

@@ -249,6 +249,63 @@ export function renderBgMain(bg: BgVM): void {
   renderBgLastCombatSection(body);
 }
 
+/** 金币行文案（建与 patch 共用，避免两处拼法漂移） */
+function bgGoldRowText(bg: BgVM): string {
+  return [
+    bg.gold != null ? fmt('bg.gold', { n: bg.gold }) : '',
+    bg.goldNext != null ? fmt('bg.goldNext', { n: bg.goldNext }) : '',
+    bg.bloodGemAtk != null || bg.bloodGemHealth != null
+      ? fmt('bg.bloodGem', { atk: bg.bloodGemAtk ?? 0, hp: bg.bloodGemHealth ?? 0 })
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** 血线柱状条：整行子节点重建（最多十几根柱子，比整建面板便宜两个数量级） */
+function fillBgHpCurve(
+  row: HTMLElement,
+  curve: readonly { turn: number; mine: number; opp?: number }[],
+): void {
+  row.innerHTML = '';
+  const maxHp = Math.max(1, ...curve.map((p) => Math.max(p.mine, p.opp ?? 0)));
+  for (const p of curve) {
+    const col = document.createElement('span');
+    col.className = 'bg-hp-col';
+    const mineBar = document.createElement('i');
+    mineBar.className = 'mine';
+    mineBar.style.height = `${Math.round((p.mine / maxHp) * 100)}%`;
+    col.append(mineBar);
+    if (p.opp != null) {
+      const oppBar = document.createElement('i');
+      oppBar.className = 'opp';
+      oppBar.style.height = `${Math.round((p.opp / maxHp) * 100)}%`;
+      col.append(oppBar);
+    }
+    row.append(col);
+  }
+}
+
+/**
+ * 数值 patch（docs/12 §4.4）：结构指纹不变、只有金币 / 血宝石 / 血线数值变了时走这里，
+ * 不再 `innerHTML=''` 整建英雄列表。宿主节点不在（结构其实变了）→ 返回 false，
+ * 由调用方退回整建，宁可多建一次也不能让面板停在旧数字上。
+ */
+export function patchBgMainValues(bg: BgVM): boolean {
+  const body = host.bgPanel?.querySelector('#bg-main');
+  if (!body) return false;
+  const goldRow = body.querySelector('.bg-gold-row');
+  const hasGold =
+    bg.gold != null || bg.goldNext != null || bg.bloodGemAtk != null || bg.bloodGemHealth != null;
+  if (hasGold !== !!goldRow) return false;
+  if (goldRow) goldRow.textContent = bgGoldRowText(bg);
+  const curveRow = body.querySelector('.bg-hp-curve');
+  const hasCurve = !!bg.hpCurve?.length;
+  if (hasCurve !== !!curveRow) return false;
+  if (curveRow && bg.hpCurve) fillBgHpCurve(curveRow as HTMLElement, bg.hpCurve);
+  return true;
+}
+
 /**
  * 英雄选择阶段的候选表：每行「英雄名 · 场均 · 前四 · 冠军 · 样本量」。
  * 云端缺数据时显式写「无云端数据」，不留空行让人以为是 0。
@@ -396,37 +453,16 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   if (hasGold) {
     const row = document.createElement('div');
-    row.className = 'bg-env-races';
-    const bits = [
-      bg.gold != null ? fmt('bg.gold', { n: bg.gold }) : '',
-      bg.goldNext != null ? fmt('bg.goldNext', { n: bg.goldNext }) : '',
-      bg.bloodGemAtk != null || bg.bloodGemHealth != null
-        ? fmt('bg.bloodGem', { atk: bg.bloodGemAtk ?? 0, hp: bg.bloodGemHealth ?? 0 })
-        : '',
-    ].filter(Boolean);
-    row.textContent = bits.join(' · ');
+    // 数值行给稳定类名：结构不变时按类名原位 patch，不整建面板（见 patchBgMainValues）
+    row.className = 'bg-env-races bg-gold-row';
+    row.textContent = bgGoldRowText(bg);
     env.append(row);
   }
   if (hasCurve && bg.hpCurve) {
     const row = document.createElement('div');
     row.className = 'bg-hp-curve';
     setTip(row, t('bg.hpCurve'));
-    const maxHp = Math.max(1, ...bg.hpCurve.map((p) => Math.max(p.mine, p.opp ?? 0)));
-    for (const p of bg.hpCurve) {
-      const col = document.createElement('span');
-      col.className = 'bg-hp-col';
-      const mineBar = document.createElement('i');
-      mineBar.className = 'mine';
-      mineBar.style.height = `${Math.round((p.mine / maxHp) * 100)}%`;
-      col.append(mineBar);
-      if (p.opp != null) {
-        const oppBar = document.createElement('i');
-        oppBar.className = 'opp';
-        oppBar.style.height = `${Math.round((p.opp / maxHp) * 100)}%`;
-        col.append(oppBar);
-      }
-      row.append(col);
-    }
+    fillBgHpCurve(row, bg.hpCurve);
     env.append(row);
   }
   if (hasShop && bg.shop) {
