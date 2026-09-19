@@ -113,7 +113,6 @@ fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
     let err = ctx.with(|c| {
         let current = c.tracker.deck_code();
         let code = policy::next_deck_code(&codes, current.as_deref())?;
-        // W2-engine: hm_core::tracker::Tracker::import_deck
         c.tracker.import_deck(&code)
     });
     if let Some(e) = err {

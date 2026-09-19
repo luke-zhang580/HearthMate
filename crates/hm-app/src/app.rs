@@ -544,12 +544,19 @@ pub struct DataPlane {
     pub pending_match_writes: Option<Value>,
     /// `hs.arenaDraftMode`
     pub arena_draft_mode: Option<String>,
+    /// `hs.arenaOffer`（内存三选一候选 + `arena_pick_score` 评分）
+    pub arena_offer: Option<Value>,
     /// `hs.cloudStatsUpdatedAt` / `FetchedAt` / `StaleAt`
     pub cloud_stats_updated_at: Option<i64>,
     pub cloud_stats_fetched_at: Option<i64>,
     pub cloud_stats_stale_at: Option<i64>,
     /// `hs.cardSetsDegraded`
     pub card_sets_degraded: bool,
+    /// `hs.updateSourceConfigured`（`hearthmate.updateRepo` / 环境变量解析得出）。
+    ///
+    /// **不在 `Ctx` 里**：`update_repo` 挂在 `AppContext` 上，而 [`build_hs_vm`] 只拿得到
+    /// 锁内状态——W1-shell 遗留的缺口（状态页恒显示「更新源未配置」），随数据面补上。
+    pub update_source_configured: bool,
     /// 四个存储的存档问题（设置那一份由 [`build_hs_vm`] 自己加）
     pub store_issues: Vec<Value>,
 }
@@ -580,10 +587,12 @@ impl DataPlane {
             arena_runs_total,
             pending_match_writes: stores.pending_match_writes_vm(),
             arena_draft_mode: stores.with_arena(|a| a.draft_mode().map(str::to_owned)),
+            arena_offer: stores.build_arena_offer(&arena_offer_input(ctx), cloud_enabled),
             cloud_stats_updated_at: updated_at,
             cloud_stats_fetched_at: fetched_at,
             cloud_stats_stale_at: stale_at,
             card_sets_degraded: stores.with_cards(|db| db.arena_sets_status().degraded),
+            update_source_configured: crate::update::update_source_configured(ctx.update_repo()),
             store_issues: stores
                 .store_issues()
                 .iter()
@@ -611,9 +620,7 @@ fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
     );
     hs.insert(
         "updateSourceConfigured".to_string(),
-        // `Ctx` 上没有 update_repo（它在 `AppContext` 上，本函数只拿得到锁内状态）。
-        // W1-shell 的既有缺口，本包不动：状态页现在恒显示「更新源未配置」。
-        Value::from(false),
+        Value::from(data.update_source_configured),
     );
     put(
         &mut hs,
@@ -713,6 +720,7 @@ fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
         "arenaDraftMode",
         data.arena_draft_mode.clone().map(Value::from),
     );
+    put(&mut hs, "arenaOffer", data.arena_offer.clone());
     put(
         &mut hs,
         "pendingMatchWrites",
@@ -789,6 +797,8 @@ pub fn flush_now(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    // 云侧的刷新调度挂在每次状态下发上（TS `flushState`；`buildState` 里不许有网络副作用）
+    schedule_cloud_refreshes(app, &ctx);
     let labels = crate::windows::live_labels(app);
     let seq = ctx.next_seq();
     // 数据面必须在锁外采（存储调用会读写磁盘，`Ctx` 锁内禁止 IO）
@@ -800,6 +810,98 @@ pub fn flush_now(app: &AppHandle) {
     });
     dispatch(app, &emits);
     maybe_flash_turn(app);
+}
+
+/// 内存侧车那一帧的三选一候选 + 当前场景（[`crate::stores::Stores::build_arena_offer`] 的入参）。
+#[must_use]
+pub fn arena_offer_input(ctx: &AppContext) -> crate::stores::ArenaOfferInput {
+    ctx.with(|c| {
+        let scene = c.tracker.scene();
+        let mem = c
+            .tracker
+            .as_engine()
+            .and_then(crate::engine::Engine::mem_reader);
+        crate::stores::ArenaOfferInput {
+            choices: mem.and_then(|m| m.arena_choices.clone()),
+            packages: mem.and_then(|m| m.arena_packages.clone()),
+            package_popup: mem.and_then(|m| m.arena_package_popup.clone()),
+            scene,
+        }
+    })
+}
+
+/// 每帧下发时排一次云侧刷新（TS `flushState` 的那三行）。
+///
+/// 三件都自带去重 / 合并窗，所以可以无脑每帧调：
+///
+/// 1. 构筑卡组刷新——键没变直接返回，变了排 500 ms 合并窗；
+/// 2. 竞技场职业分表——缓存缺失才真的出网（内部按 `职业@切片` 去重在途请求）；
+/// 3. 战棋榜——模式判定收在 `spawn_leaderboard_loop` 里，这里不重复挡。
+fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
+    let stores = ctx.stores();
+    if ctx.with(|c| c.settings.flag("cloudStatsEnabled")) {
+        let input = constructed_cloud_input(ctx, &stores);
+        stores.schedule_constructed_refresh(input, crate::logging::now_ms());
+    }
+    crate::stores::ensure_arena_class_stats(app);
+}
+
+/// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
+/// `currentConstructedCloudFormat` / `currentConstructedHeroClass`）。
+///
+/// 前三项全在对局引擎里；`heroClass` 在对局外要回落到当前卡组的英雄 dbfId，
+/// 那一步要查卡库——所以卡组那一份由引擎自己的快照解，`Stores` 只兜底。
+fn constructed_cloud_input(
+    ctx: &AppContext,
+    stores: &crate::stores::Stores,
+) -> crate::stores::ConstructedInput {
+    use hm_data::cloud::parse as cloud_parse;
+    let (cards, coin_play, opp_class, in_game, game_type, format_type, my_class, hero_dbf) = ctx
+        .with(|c| {
+            let Some(e) = c.tracker.as_engine_mut() else {
+                return (Vec::new(), None, None, false, None, None, None, None::<i64>);
+            };
+            let state = e.state_snapshot();
+            let cards: Vec<(String, i64)> = state.deck.as_ref().map_or_else(Vec::new, |d| {
+                d.cards
+                    .iter()
+                    .map(|c| (c.card_id.clone(), c.initial))
+                    .collect()
+            });
+            (
+                cards,
+                state.game.coin_play,
+                state.opp.klass.clone(),
+                state.game.in_game,
+                state.game.game_type.clone(),
+                state.game.format_type.clone(),
+                state.game.my_class.clone(),
+                state.deck.as_ref().and_then(|d| d.hero_dbf),
+            )
+        });
+    let hero_class = my_class.filter(|k| !k.is_empty()).unwrap_or_else(|| {
+        hero_dbf
+            .and_then(|dbf| {
+                stores.with_cards(|db| db.get_by_dbf(dbf).and_then(|c| c.card_class.clone()))
+            })
+            .unwrap_or_default()
+    });
+    crate::stores::ConstructedInput {
+        preferred_card_ids: cloud_parse::constructed_deck_card_ids(&cards),
+        mulligan: cloud_parse::constructed_mulligan_slice_from(
+            coin_play.map(|c| match c {
+                hm_core::types::CoinPlay::Coin => "coin",
+                hm_core::types::CoinPlay::Play => "play",
+            }),
+            opp_class.as_deref(),
+        ),
+        format: cloud_parse::constructed_cloud_format(
+            in_game,
+            game_type.as_deref(),
+            format_type.as_deref(),
+        ),
+        hero_class,
+    }
 }
 
 /// 80 ms 去抖广播（TS `broadcast`）。

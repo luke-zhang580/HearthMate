@@ -235,7 +235,6 @@ pub fn import_opp_from_match(
     let Ok(code) = hm_core::deckstring::encode_deckstring(&deck) else {
         return reply::bad_code();
     };
-    // W2-engine: 真 Tracker 的 import_opponent_deck
     let err = ctx.with(|c| c.tracker.import_opponent_deck(&code));
     if err.is_none() {
         crate::app::broadcast(&app);
@@ -246,11 +245,44 @@ pub fn import_opp_from_match(
 /* ───────────────────────────── 竞技场 ───────────────────────────── */
 
 /// 通道 `get-arena-runs`（**裸数组**，倒序）。
+///
+/// 进行中的那一轮额外挂 `offer`（内存三选一候选 + `arena_pick_score` 评分）——
+/// 它随侧车每帧变，不进记忆化的轮次行，在这里按需附加（TS `arenaCurrentOffer`，M-08）。
 #[tauri::command]
 pub fn get_arena_runs(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-arena-runs");
     let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
-    ctx.stores().arena_runs_payload(cloud_enabled)
+    let stores = ctx.stores();
+    let rows = stores.arena_runs_payload(cloud_enabled);
+    let current_id = stores.with_arena(|a| a.current().map(|r| r.id.clone()));
+    let Some(current_id) = current_id else {
+        return rows;
+    };
+    let Value::Array(rows) = rows else {
+        return rows;
+    };
+    // 只算一次：命中的行最多一条（进行中的那轮）
+    let mut offer: Option<Option<Value>> = None;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|mut row| {
+            let done = row.get("done").and_then(Value::as_bool).unwrap_or(false);
+            let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
+            if done || id != current_id {
+                return row;
+            }
+            let built = offer
+                .get_or_insert_with(|| {
+                    stores.build_arena_offer(&crate::app::arena_offer_input(&ctx), cloud_enabled)
+                })
+                .clone();
+            if let (Some(o), Value::Object(m)) = (built, &mut row) {
+                m.insert("offer".to_string(), o);
+            }
+            row
+        })
+        .collect();
+    Value::Array(out)
 }
 
 /// 通道 `set-arena-mode`（**裸三态串**）：手工纠正某轮的普通 / 地下模式。

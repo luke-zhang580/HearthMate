@@ -77,7 +77,7 @@ impl AppHost {
 
 impl IntegrationHost for AppHost {
     fn deck_vm(&self) -> Option<DeckVM> {
-        // W2-engine: 真 Tracker 的 deckVM()
+        // 真 Tracker 的 deckVM()（`Engine::state_snapshot` 的 deck 段）
         self.ctx()?.with(|c| c.tracker.state_snapshot().deck)
     }
 

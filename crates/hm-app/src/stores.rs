@@ -242,10 +242,19 @@ pub struct CloudState {
     pub arena_ug_cards: Option<IndexMap<String, ArenaCardCloudStat>>,
     pub arena_class_normal: Option<IndexMap<String, ArenaClassCloudStat>>,
     pub arena_class_ug: Option<IndexMap<String, ArenaClassCloudStat>>,
+    /// 职业分表（TS `cloudArenaClassNormal`）：`职业键 → 卡表`，按当前英雄职业按需拉。
+    pub arena_by_class_normal: IndexMap<String, IndexMap<String, ArenaCardCloudStat>>,
+    pub arena_by_class_ug: IndexMap<String, IndexMap<String, ArenaCardCloudStat>>,
+    /// 在途的职业分表拉取键（`职业@时间切片`）；空 = 没有在跑的。
+    pub arena_class_fetch_key: String,
     pub archetypes: Option<IndexMap<String, ConstructedArchetypeCloudStat>>,
     pub constructed_loaded: bool,
     pub constructed_format: String,
     pub constructed_selection: Option<ConstructedSelection>,
+    /// TS `cloudConstructedDeckKey`：牌表 + 切片 + 环境 + 职业的合成键。
+    pub constructed_deck_key: String,
+    /// 下一轮构筑刷新要用的入参（由引擎侧的当前卡组 / 对局推出来）。
+    pub constructed_input: ConstructedInput,
     pub stats_updated_at: Option<f64>,
     pub stats_fetched_at: Option<f64>,
     pub stats_stale_at: Option<f64>,
@@ -257,6 +266,32 @@ pub struct CloudState {
     pub leaderboard_failed_at: i64,
     /// 连续全失败次数的退避状态（TS `cloudStatsRetryFailCount`）。
     pub retry: CloudRetryState,
+}
+
+/// [`Stores::build_arena_offer`] 的入参：内存侧车那一帧的三选一候选 + 当前场景。
+#[derive(Debug, Clone, Default)]
+pub struct ArenaOfferInput {
+    /// `m_choices`（恰好 3 张才算数）。
+    pub choices: Option<Vec<String>>,
+    /// 与 `choices` 对齐的礼包子卡。
+    pub packages: Option<Vec<Vec<String>>>,
+    /// 礼包弹层里展开的子卡。
+    pub package_popup: Option<Vec<String>>,
+    /// `LoadingScreen` 的当前场景（`DRAFT` 才允许回放上一帧）。
+    pub scene: Option<String>,
+}
+
+/// 构筑云统计的入参（TS `refreshCloudStats` 开头从 tracker 取的那四项）。
+#[derive(Debug, Clone, Default)]
+pub struct ConstructedInput {
+    /// 当前卡组里 `initial > 0` 的 cardId（已排序）。
+    pub preferred_card_ids: Vec<String>,
+    /// 先后手 / 对阵切片。
+    pub mulligan: hm_data::cloud::parse::ConstructedMulliganSlice,
+    /// `standard` / `wild`。
+    pub format: String,
+    /// 我方英雄职业（`MAGE` 等）。
+    pub hero_class: String,
 }
 
 impl CloudState {
@@ -414,6 +449,8 @@ pub struct Stores {
     /// 卡库下载 / 云刷新是否已经在跑（避免叠任务）。
     cards_loading: AtomicBool,
     cloud_refreshing: AtomicBool,
+    /// 构筑卡组刷新的合并到期时刻（epoch ms）；0 = 没有排队的。
+    constructed_due: AtomicI64,
 }
 
 /// 读锁；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
@@ -626,6 +663,7 @@ impl Stores {
             arena_contains_due: AtomicI64::new(0),
             cards_loading: AtomicBool::new(false),
             cloud_refreshing: AtomicBool::new(false),
+            constructed_due: AtomicI64::new(0),
         })
     }
 
@@ -1074,6 +1112,64 @@ impl Stores {
         self.with_arena(|a| a.set_package_members_of(lookup));
     }
 
+    /* ─────────────────── 构筑卡组刷新（500 ms 合并） ─────────────────── */
+
+    /// TS `scheduleConstructedDeckRefresh` 的**存储侧**：写入新入参、判作废、排合并窗。
+    ///
+    /// 返回 `true` = 排了一次新的刷新（500 ms 后由 [`spawn_flush_loop`] 触发）。
+    ///
+    /// 作废判据是 [`hm_data::cloud::orchestrate::deck_refresh_invalidates_cloud`]：
+    /// **牌表 / 环境 / 职业**变了才丢旧云数据；切片段（先后手 / 对阵）变化只重拉，
+    /// 不作废——否则一换牌就把留牌率打成「无统计」。
+    pub fn schedule_constructed_refresh(&self, input: ConstructedInput, now_ms: i64) -> bool {
+        let key = hm_data::cloud::parse::build_constructed_refresh_key(
+            &input.preferred_card_ids,
+            &input.mulligan,
+            &input.format,
+            &input.hero_class,
+        );
+        let invalidated = {
+            let mut state = write_or_recover(&self.cloud_state);
+            if state.constructed_deck_key == key {
+                return false;
+            }
+            let invalidated = hm_data::cloud::orchestrate::deck_refresh_invalidates_cloud(
+                &state.constructed_deck_key,
+                &key,
+            );
+            if invalidated {
+                state.constructed_loaded = false;
+                state.constructed_selection = None;
+                state.stats_updated_at = None;
+                state.stats_fetched_at = None;
+                state.stats_stale_at = None;
+            }
+            state.constructed_deck_key = key;
+            state.constructed_input = input;
+            invalidated
+        };
+        if invalidated {
+            // 云端合并过的 meta 要退回纯本地，否则上一套卡组的原型会一直挂着
+            self.reload_local_meta(false);
+        }
+        self.constructed_due.store(
+            now_ms + hm_data::cloud::parse::CLOUD_DECK_REFRESH_MS,
+            Ordering::Relaxed,
+        );
+        true
+    }
+
+    /// 合并窗到期了吗（[`spawn_flush_loop`] 每拍问一次）。到期即消费掉。
+    pub fn constructed_refresh_due(&self, now_ms: i64) -> bool {
+        let due = self.constructed_due.load(Ordering::Relaxed);
+        if due == 0 || now_ms < due {
+            return false;
+        }
+        self.constructed_due
+            .compare_exchange(due, 0, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    }
+
     /* ─────────────────── meta ─────────────────── */
 
     /// 重载本地 meta（用户目录优先、内置模板兜底）并抬版本号。
@@ -1265,6 +1361,10 @@ impl Stores {
                     state.arena_ug_cards.as_ref().map_or(0, IndexMap::len),
                     state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
                     state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
+                ) + &format!(
+                    "|{}|{}",
+                    state.arena_by_class_normal.len(),
+                    state.arena_by_class_ug.len()
                 ),
                 state.arena_patch_start_ms,
             )
@@ -1333,13 +1433,21 @@ impl Stores {
         let empty: IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat> = IndexMap::new();
         let normal_bundle = score_mod::ArenaStatBundle {
             global: cloud_enabled.then(|| state.arena_cards.as_ref()).flatten(),
-            by_class: IndexMap::new(),
+            by_class: if cloud_enabled {
+                state.arena_by_class_normal.clone()
+            } else {
+                IndexMap::new()
+            },
         };
         let ug_bundle = score_mod::ArenaStatBundle {
             global: cloud_enabled
                 .then(|| state.arena_ug_cards.as_ref())
                 .flatten(),
-            by_class: IndexMap::new(),
+            by_class: if cloud_enabled {
+                state.arena_by_class_ug.clone()
+            } else {
+                IndexMap::new()
+            },
         };
         let cards = read_or_recover(&self.cards);
         let mut out = Vec::with_capacity(runs.len());
@@ -1457,6 +1565,189 @@ impl Stores {
             out.push(Value::Object(row));
         }
         out
+    }
+
+    /* ─────────────────── 竞技场三选一（直播） ─────────────────── */
+
+    /// `hs.arenaOffer` 与 `get-arena-runs` 行上的 `offer`（TS `buildArenaOffer`）。
+    ///
+    /// **纯计算，不出网**（M-12）：职业云表缺失时的拉取归
+    /// [`ensure_arena_class_stats`]，`buildState` 的调用栈里不许有网络副作用。
+    ///
+    /// 候选来自内存侧车（`hs.memReader` 的 `arenaChoices` / `arenaPackages` /
+    /// `arenaPackagePopup`），由调用方从 [`crate::engine::Engine::mem_reader`] 取来。
+    pub fn build_arena_offer(&self, input: &ArenaOfferInput, cloud_enabled: bool) -> Option<Value> {
+        use hm_data::arena_pick_score as score_mod;
+        let run = self.with_arena(|a| a.current().cloned());
+        let active = hm_data::arena::live::arena_active_draft_run(run.as_ref());
+        let cards = read_or_recover(&self.cards);
+        let hero_class = score_mod::arena_hero_card_class(
+            active.and_then(|r| r.hero_card_id.as_deref()),
+            |id: &str| cards.get(id).and_then(|c| c.card_class.clone()),
+        );
+        let state = read_or_recover(&self.cloud_state);
+        let empty: IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat> = IndexMap::new();
+        let normal_bundle = score_mod::ArenaStatBundle {
+            global: cloud_enabled.then(|| state.arena_cards.as_ref()).flatten(),
+            by_class: if cloud_enabled {
+                state.arena_by_class_normal.clone()
+            } else {
+                IndexMap::new()
+            },
+        };
+        let ug_bundle = score_mod::ArenaStatBundle {
+            global: cloud_enabled
+                .then(|| state.arena_ug_cards.as_ref())
+                .flatten(),
+            by_class: if cloud_enabled {
+                state.arena_by_class_ug.clone()
+            } else {
+                IndexMap::new()
+            },
+        };
+        let stats_mode = run.as_ref().and_then(|r| r.mode).map(|m| match m {
+            hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
+            hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
+        });
+        let picked = score_mod::pick_arena_stat_bundle(
+            stats_mode,
+            hero_class.as_deref(),
+            &normal_bundle,
+            &ug_bundle,
+            true,
+        );
+        let stats = picked.map.unwrap_or(&empty);
+        // 职业分表命中时再带一份 global 做回落（TS `globalStats`）
+        let global_stats = match picked.stats_context.as_deref() {
+            Some(ctx) if ctx != "global" => match picked.stats_mode {
+                Some(score_mod::ArenaStatsMode::Underground) => ug_bundle.global,
+                _ => normal_bundle.global,
+            },
+            _ => None,
+        };
+        let class_wr = cloud_enabled
+            .then(|| {
+                let overview = match picked.stats_mode {
+                    Some(score_mod::ArenaStatsMode::Underground) => state.arena_class_ug.as_ref(),
+                    _ => state.arena_class_normal.as_ref(),
+                };
+                hm_data::cloud::parse::arena_class_winrate(overview, hero_class.as_deref())
+            })
+            .flatten();
+        let picked_ids = active.map_or_else(Vec::new, |r| {
+            hm_data::arena::live::arena_live_deck_card_ids(&r.picks, r.deck.as_deref())
+        });
+        let score = |ids: &[String]| {
+            score_mod::score_arena_offer(&score_mod::ScoreArenaOfferInput {
+                card_ids: ids,
+                picked_card_ids: &picked_ids,
+                stats,
+                global_stats,
+                class_winrate: class_wr,
+                lookup: &|id: &str| arena_lookup_card(&cards, id),
+                root_of: Some(&|id: &str| Some(cards.get_root_card_id(id))),
+                related_ids_of: Some(&|id: &str| cards.firestone_related_ids(id).to_vec()),
+            })
+        };
+        let offer_vm = |list: Vec<hm_core::types::ArenaOfferCard>| -> Option<Value> {
+            let mut m = Map::new();
+            m.insert("cards".to_string(), serde_json::to_value(&list).ok()?);
+            m.insert("source".to_string(), Value::from("memory"));
+            if let Some(mode) = picked.stats_mode {
+                m.insert(
+                    "statsMode".to_string(),
+                    Value::from(match mode {
+                        score_mod::ArenaStatsMode::Underground => "underground",
+                        score_mod::ArenaStatsMode::Normal => "normal",
+                    }),
+                );
+            }
+            if let Some(ctx) = picked.stats_context.clone() {
+                m.insert("statsContext".to_string(), Value::from(ctx));
+            }
+            if let Some(wr) = class_wr {
+                m.insert("classWr".to_string(), json!(wr));
+            }
+            Some(Value::Object(m))
+        };
+
+        let has_cards = cards.count() > 0;
+        let computed = match input.choices.as_ref().filter(|c| c.len() == 3) {
+            // 只有礼包弹层：整列都按「子卡」下发，不推荐任何一张
+            None => input
+                .package_popup
+                .as_ref()
+                .filter(|p| !p.is_empty() && has_cards)
+                .and_then(|popup| {
+                    let list = score(popup)
+                        .into_iter()
+                        .map(|mut c| {
+                            c.recommended = Some(false);
+                            c.is_package_card = Some(true);
+                            c
+                        })
+                        .collect();
+                    offer_vm(list)
+                }),
+            Some(choices) if has_cards => {
+                let parents = score(choices);
+                let mut list = score_mod::flatten_arena_offer_with_packages(
+                    parents,
+                    input.packages.as_deref(),
+                    &|child_id: &str| {
+                        score(std::slice::from_ref(&child_id.to_string()))
+                            .into_iter()
+                            .next()
+                            .unwrap_or_else(|| hm_core::types::ArenaOfferCard {
+                                card_id: child_id.to_string(),
+                                name: child_id.to_string(),
+                                cost: 0,
+                                ..hm_core::types::ArenaOfferCard::default()
+                            })
+                    },
+                );
+                // 弹层里多出来的子卡补在末尾（TS 的 popup 补齐段）
+                if let Some(popup) = input.package_popup.as_ref() {
+                    let mut seen: indexmap::IndexSet<String> =
+                        list.iter().map(|c| c.card_id.clone()).collect();
+                    for id in popup {
+                        if !seen.insert(id.clone()) {
+                            continue;
+                        }
+                        let mut row = score(std::slice::from_ref(id))
+                            .into_iter()
+                            .next()
+                            .unwrap_or_else(|| hm_core::types::ArenaOfferCard {
+                                card_id: id.clone(),
+                                name: id.clone(),
+                                cost: 0,
+                                ..hm_core::types::ArenaOfferCard::default()
+                            });
+                        row.recommended = Some(false);
+                        row.is_package_card = Some(true);
+                        list.push(row);
+                    }
+                }
+                offer_vm(list)
+            }
+            Some(_) => None,
+        };
+        drop(state);
+        drop(cards);
+
+        let has_memory_draft = input.choices.as_ref().is_some_and(|c| !c.is_empty())
+            || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
+        let (live, draft_mode) =
+            self.with_arena(|a| (a.live_offer().cloned(), a.draft_mode().map(str::to_owned)));
+        let offer = score_mod::resolve_arena_live_offer(
+            computed.as_ref(),
+            live.as_ref(),
+            has_memory_draft,
+            input.scene.as_deref(),
+            draft_mode.as_deref(),
+        );
+        self.with_arena(|a| a.set_live_offer(offer.clone()));
+        offer
     }
 
     /* ─────────────────── 清除战绩 ─────────────────── */
@@ -1845,6 +2136,12 @@ pub fn spawn_flush_loop(app: &AppHandle) {
                 return;
             }
             let stores = ctx.stores();
+            // 构筑卡组刷新的 500 ms 合并窗
+            if stores.constructed_refresh_due(Clock::System.now_ms())
+                && ctx.with(|c| c.settings.flag("cloudStatsEnabled"))
+            {
+                refresh_cloud_stats(&handle).await;
+            }
             let flushed = stores.flush_arena_contains();
             let stores_bg = Arc::clone(&stores);
             let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
@@ -2060,6 +2357,98 @@ pub fn sync_cloud_stats(app: &AppHandle) {
     });
 }
 
+/* ───────────────────── 竞技场职业分表（按需拉） ───────────────────── */
+
+/// 当前轮次的英雄职业（TS `currentArenaHeroClass`）。
+#[must_use]
+pub fn current_arena_hero_class(stores: &Stores) -> Option<String> {
+    let hero = stores.with_arena(|a| a.current().and_then(|r| r.hero_card_id.clone()))?;
+    stores.with_cards(|db| {
+        hm_data::arena_pick_score::arena_hero_card_class(Some(&hero), |id: &str| {
+            db.get(id).and_then(|c| c.card_class.clone())
+        })
+    })
+}
+
+/// 按当前英雄职业补拉竞技场职业分表（TS `ensureArenaClassStats`）。
+///
+/// TS 在 `flushState` 里 fire-and-forget 地调它；这里同样不阻塞广播——
+/// 缺表判定在锁内做完（廉价），真正要出网才起 `spawn_blocking`。
+///
+/// P2-9：普通 / 地下**各判各的**。上游常见「一个 200 一个 404」，用「有一份就不再拉」
+/// 会让另一份在整个 TTL 周期里永远补不上。
+pub fn ensure_arena_class_stats(app: &AppHandle) {
+    let Some(stores) = stores_of(app) else { return };
+    let settings = settings_snapshot(app);
+    if !settings.cloud_stats_enabled {
+        return;
+    }
+    let Some(class_ctx) = current_arena_hero_class(&stores)
+        .and_then(|k| hm_data::arena_pick_score::arena_class_context(Some(&k)))
+    else {
+        return;
+    };
+    let slice = settings.cloud_slice();
+    let time = slice
+        .arena_time_slice
+        .clone()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "last-patch".to_string());
+    let key = format!("{class_ctx}@{time}");
+    let (need_normal, need_ug) = {
+        let mut state = write_or_recover(&stores.cloud_state);
+        let need_normal = !state.arena_by_class_normal.contains_key(&class_ctx);
+        let need_ug = !state.arena_by_class_ug.contains_key(&class_ctx);
+        if (!need_normal && !need_ug) || state.arena_class_fetch_key == key {
+            return;
+        }
+        state.arena_class_fetch_key = key.clone();
+        (need_normal, need_ug)
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let stores_bg = Arc::clone(&stores);
+        let ctx_key = class_ctx.clone();
+        let fetched = tauri::async_runtime::spawn_blocking(move || {
+            let http = stores_bg.http();
+            let normal = need_normal
+                .then(|| {
+                    stores_bg.with_cloud(|c| c.arena_card_stats(http.as_ref(), "arena", &ctx_key))
+                })
+                .flatten();
+            let ug = need_ug
+                .then(|| {
+                    stores_bg
+                        .with_cloud(|c| c.arena_card_stats(http.as_ref(), "underground", &ctx_key))
+                })
+                .flatten();
+            (normal, ug)
+        })
+        .await
+        .unwrap_or((None, None));
+        let mut changed = false;
+        {
+            let mut state = write_or_recover(&stores.cloud_state);
+            if let Some(m) = fetched.0.filter(|m| !m.is_empty()) {
+                state.arena_by_class_normal.insert(class_ctx.clone(), m);
+                changed = true;
+            }
+            if let Some(m) = fetched.1.filter(|m| !m.is_empty()) {
+                state.arena_by_class_ug.insert(class_ctx.clone(), m);
+                changed = true;
+            }
+            // 职业表失败保持 global，不打断选秀（TS 的 catch 分支）
+            if state.arena_class_fetch_key == key {
+                state.arena_class_fetch_key.clear();
+            }
+        }
+        if changed {
+            stores.bump_arena_revision();
+            crate::app::broadcast(&handle);
+        }
+    });
+}
+
 /// 拉一轮云统计（TS `refreshCloudStats`）。
 pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
@@ -2099,11 +2488,20 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         arena_patch.as_ref().map(|p| p.date.as_str()),
         now,
     );
-    let resolved = hm_data::cloud::orchestrate::resolve_arena_cloud_slice(
+    // 构筑明细的四项入参来自对局引擎（当前卡组 / 先后手与对阵 / 环境与职业），
+    // 由 `crate::app::schedule_constructed_deck_refresh` 在每帧下发时写进来。
+    let input = read_or_recover(&stores.cloud_state)
+        .constructed_input
+        .clone();
+    let mut resolved = hm_data::cloud::orchestrate::resolve_arena_cloud_slice(
         &settings.cloud_slice(),
         patch_date_ms,
         now,
     );
+    // 构筑环境（standard / wild）设置页没有，由对局 formatType 注入
+    if !input.format.is_empty() {
+        resolved.constructed_format = Some(input.format.clone());
+    }
     stores.with_cloud(|c| {
         c.configure_slice(&resolved);
     });
@@ -2115,8 +2513,14 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
     let arena_class = stores.with_cloud(|c| c.arena_class_stats(http.as_ref(), "arena"));
     let arena_class_ug = stores.with_cloud(|c| c.arena_class_stats(http.as_ref(), "underground"));
     let arena_discover = stores.with_cloud(|c| c.arena_discover_pool(http.as_ref()));
-    let constructed =
-        stores.with_cloud(|c| c.get_constructed_card_stats(http.as_ref(), &[], None, None));
+    let constructed = stores.with_cloud(|c| {
+        c.get_constructed_card_stats(
+            http.as_ref(),
+            &input.preferred_card_ids,
+            (!input.mulligan.is_empty()).then_some(&input.mulligan),
+            Some(input.hero_class.as_str()).filter(|k| !k.is_empty()),
+        )
+    });
     let has_constructed = constructed.stats.as_ref().is_some_and(|m| !m.is_empty());
     let sizes = CloudFetchSizes {
         bg: bg.as_ref().map_or(0, IndexMap::len),
@@ -2134,6 +2538,13 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         service_updated,
         service_stale,
     );
+    {
+        // TS `refreshCloudStats`：整轮刷新后职业分表一并作废，随后按当前英雄职业重拉
+        let mut state = write_or_recover(&stores.cloud_state);
+        state.arena_by_class_normal.clear();
+        state.arena_by_class_ug.clear();
+        state.arena_class_fetch_key.clear();
+    }
     if let Some(ids) = arena_discover.as_ref().filter(|v| !v.is_empty()) {
         if stores.with_cards_mut(|db| db.apply_arena_discover_pool(ids)) {
             // 派生竞技场系列变了 → 池子缓存要作废：只读快照整份换新
@@ -2176,6 +2587,13 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
     if archetypes.is_some() {
         state.archetypes = archetypes;
     }
+    state.constructed_format.clone_from(&input.format);
+    state.constructed_deck_key = hm_data::cloud::parse::build_constructed_refresh_key(
+        &input.preferred_card_ids,
+        &input.mulligan,
+        &input.format,
+        &input.hero_class,
+    );
     if has_constructed {
         state.constructed_loaded = true;
         state.constructed_selection = constructed.selection.clone();

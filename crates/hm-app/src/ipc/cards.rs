@@ -111,6 +111,14 @@ pub async fn get_card_details(
     }
     let stores = ctx.stores();
     let lang = ctx.with(|c| c.settings.text("lang").to_string());
+    // 对局相关的动态关联（备牌区 / 减费 / 牌库池 / 预言 / 生成池）——纯内存运算
+    let dynamic = ctx.with(|c| {
+        c.tracker
+            .as_engine()
+            .and_then(|e| e.tracker().dynamic_related(&id))
+            .and_then(|d| serde_json::to_value(d).ok())
+            .unwrap_or(Value::Null)
+    });
     let (card, dbf_id, name, parents, related) = stores.with_cards(|db| {
         let card = db.get(&id).map(|c| serde_json::to_value(c.to_lite()));
         let groups = db.related_groups(&id);
@@ -129,7 +137,7 @@ pub async fn get_card_details(
     let mut premium_image: Option<String> = None;
     if eligible && allow_art_fetch(&app) {
         let (Some(dbf_id), Some(name), Some(quality)) = (dbf_id, name, premium) else {
-            return Ok(details_payload(card, parents, related, None, None));
+            return Ok(details_payload(card, parents, related, None, None, dynamic));
         };
         let fetch_stores = std::sync::Arc::clone(&stores);
         let images = tauri::async_runtime::spawn_blocking(move || {
@@ -157,6 +165,7 @@ pub async fn get_card_details(
         related,
         gold_image,
         premium_image,
+        dynamic,
     ))
 }
 
@@ -167,13 +176,14 @@ fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<Value> {
         .collect()
 }
 
-/// TS `cardDetailsPayload`。`dynamic` 属对局态（W2-engine 的 Tracker），本波次恒 `null`。
+/// TS `cardDetailsPayload`。`dynamic` 来自对局态（`Tracker::dynamic_related`）。
 fn details_payload(
     card: Option<Value>,
     parents: Vec<Value>,
     related: Vec<Value>,
     gold_image: Option<String>,
     premium_image: Option<String>,
+    dynamic: Value,
 ) -> Value {
     let mut out = Map::new();
     out.insert("card".to_string(), card.unwrap_or(Value::Null));
@@ -185,8 +195,7 @@ fn details_payload(
     if let Some(v) = premium_image {
         out.insert("premiumImage".to_string(), Value::from(v));
     }
-    // W2-engine: hm_core::tracker::dynamic_related
-    out.insert("dynamic".to_string(), Value::Null);
+    out.insert("dynamic".to_string(), dynamic);
     Value::Object(out)
 }
 
@@ -423,15 +432,25 @@ mod tests {
             vec![],
             None,
             None,
+            json!(null),
         );
         assert!(plain.get("goldImage").is_none());
         assert!(plain.get("premiumImage").is_none());
+        // 不在对局中时 `dynamic` 为 null，但键必须在（TS 同）
         assert_eq!(plain["dynamic"], json!(null));
         assert_eq!(plain["parents"], json!([]));
-        let gold = details_payload(None, vec![], vec![], Some("g.png".into()), None);
+        let gold = details_payload(
+            None,
+            vec![],
+            vec![],
+            Some("g.png".into()),
+            None,
+            json!({ "kind": "sideboard", "cards": [] }),
+        );
         assert_eq!(gold["card"], json!(null));
         assert_eq!(gold["goldImage"], json!("g.png"));
         assert!(gold.get("premiumImage").is_none());
+        assert_eq!(gold["dynamic"]["kind"], json!("sideboard"));
     }
 
     /// 卡组战绩只按活动集；没有卡组码时回 `baddata`。
