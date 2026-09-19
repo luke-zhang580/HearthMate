@@ -155,6 +155,21 @@ pub struct DrawPoolCard {
     pub name: Option<String>,
 }
 
+/// `CardsDb` 卡 → 抽牌池 / 联动判定用的投影（TS 里直接传 `CardData`）。
+#[must_use]
+pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
+    DrawPoolCard {
+        card_type: c.card_type.clone(),
+        mechanics: c.mechanics.clone(),
+        races: c.races.clone(),
+        cost: c.cost,
+        attack: c.attack,
+        health: c.health,
+        spell_school: c.spell_school.clone(),
+        name: Some(c.name.clone()),
+    }
+}
+
 /// 卡是否落在抽牌池过滤器里。
 #[must_use]
 pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> bool {

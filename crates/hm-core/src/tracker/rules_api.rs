@@ -20,19 +20,22 @@
 //! | [`RulesProvider::libram_reduction_on_play`] / [`RulesProvider::libram_reduction_on_death`] | `hs/specialCounters.ts` 的 `LIBRAM_REDUCTION_ON_PLAY/_ON_DEATH` | 经默认方法 [`RulesProvider::libram_reduction_total`]（`hs/specialCounters.ts:589`）→ `trackerCounters.ts:417,418` |
 //! | [`RulesProvider::pool_kind_of`] | `hs/poolRules.ts:58 poolKindOf` | `trackerPools.ts:205` |
 //!
-//! ## 本波**未**进 trait 的规则层接口（波次 2 接）
+//! ## 声明式过滤器三件（W2-core 补上）
 //!
-//! `hs/poolRules.drawPoolOf` / `cardMatchesDrawPool`、`hs/outFinder.genPoolOf` /
-//! `genPoolNeedsKlass` / `cardMatchesGenPool` / `cardMatchesGenPoolShape`、
-//! `hs/deckAffect.deckAffectOf` / `cardMatchesDeckAffect`、以及
-//! `CardsDb.collectiblePool(filter, …)`。
+//! `drawPoolOf` / `genPoolOf` / `deckAffectOf` 波次 1 没进 trait，理由是它们的返回值
+//! 形状（`GenPoolFilter` 34 个字段、含递归 `any` / `branches`；`DrawPoolFilter`；
+//! `DeckAffectRule`）属规则层，在这里替 W1-rules 定死等于替它做设计。W1-rules 落地后
+//! 形状已定，W2-core 直接用规则层自己的类型接进来，**不另造一份投影**：
+//! [`RulesProvider::draw_pool_of`] / [`RulesProvider::gen_pool_of`] /
+//! [`RulesProvider::deck_affect_of`]，三者都带「返回 `None`」的默认实现。
 //!
-//! 理由：它们的参数是 `GenPoolFilter`（34 个字段，含递归 `any` / `branches`）、
-//! `DrawPoolFilter`、`DeckAffectRule` —— 这三个形状属规则层，在这里替 W1-rules
-//! 定死等于替它做设计。它们**只**被 `dynamicRelated` 的 drawpool / genpool / affected
-//! 三支消费，而 `dynamicRelated` 不在 `vm.json` 的比对面里（金标只比
-//! `game/deck/opp/secrets/grave/board/counters/effects/discover/bg/bgPool`），
-//! 本波因此在 [`super::pools`] 里把这三支留空并登记为已知差异。
+//! 判定函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
+//! `cardMatchesDeckAffect` / `genPoolNeedsKlass`）是**纯函数**，不查表，
+//! 因此不进 trait：[`super::related`] 与 [`super::pools`] 直接调
+//! `crate::rules::{pools, gen_pool, deck_affect}` 的同名自由函数。
+//!
+//! `CardsDb::collectible_pool` 的签名也随之重整（`&GenPoolFilter` + 格式 + 职业），
+//! 见 [`crate::cards_db::CardsDb::collectible_pool`]。
 //!
 //! ## 不属于 `RulesProvider` 的三类
 //!
@@ -50,6 +53,9 @@
 use indexmap::IndexMap;
 
 use crate::cards_db::CardData;
+use crate::rules::deck_affect::DeckAffectRule;
+use crate::rules::gen_pool::GenPoolFilter;
+use crate::rules::pools::DrawPoolFilter;
 use crate::types::OracleKind;
 
 use super::model::GraveEntry;
@@ -443,6 +449,30 @@ pub trait RulesProvider: Send + Sync {
         name: Option<&str>,
         card_type: Option<&str>,
     ) -> Option<PoolKind>;
+
+    /* ─────── 声明式过滤器三件（W2-core 补，`dynamicRelated` 的三支用） ─────── */
+
+    /// TS `poolRules.drawPoolOf`。
+    ///
+    /// 波次 1 没进 trait，理由是 `DrawPoolFilter` 的形状属规则层；W2-core 接线时
+    /// 直接用规则层自己的类型（`hm_core::rules::pools::DrawPoolFilter`），
+    /// 不在这里另造一份。默认实现返回 `None` = 「没有这张表」。
+    fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        let _ = card_id;
+        None
+    }
+
+    /// TS `outFinder.genPoolOf`。
+    fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
+        let _ = card_id;
+        None
+    }
+
+    /// TS `deckAffect.deckAffectOf`。
+    fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
+        let _ = card_id;
+        None
+    }
 
     /* ───────────── 由上面几项推出的默认实现（与 TS 逐行等价） ───────────── */
 

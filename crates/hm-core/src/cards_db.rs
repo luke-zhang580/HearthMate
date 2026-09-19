@@ -23,9 +23,9 @@
 //!   新增 `pool_looks_like_dark_gifts`；
 //! - `name_of` 改返回 `String`（TS 查不到时回落 cardId 本身，不返回 `undefined`）。
 //!
-//! `collectible_pool` **有意保持原样**：TS 的签名是
-//! `collectiblePool(filter: GenPoolFilter, format, klass?)`，`GenPoolFilter` 属规则层
-//! （W1-rules），由该包重整。
+//! `collectible_pool` 的签名由 W2-core 重整成 TS 的
+//! `collectiblePool(filter: GenPoolFilter, format, klass?) -> CardData[]`：`GenPoolFilter`
+//! 属规则层（W1-rules），等它落地后才能定形。
 //!
 //! # 战棋三项（W1-bg）
 //!
@@ -40,6 +40,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
+use crate::rules::gen_pool::GenPoolFilter;
 use crate::types::CardLiteVM;
 
 /// 死亡骑士符文消耗（TS `CardData.runeCost`）。
@@ -209,10 +210,24 @@ pub trait CardsDb: Send + Sync {
     /// 某职业的全部可收藏奥秘（奥秘助手候选池）。
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData>;
 
-    /// 可收集卡池（按格式过滤；`format` 为 `None` 表示不限）。
+    /// 生成 / 发现池（TS `CardsDb.collectiblePool(filter, format, klass?)`）。
     ///
-    /// W1-rules 会按 TS 的 `collectiblePool(filter, format, klass?)` 重整签名。
-    fn collectible_pool(&self, format: Option<i64>) -> Vec<String>;
+    /// **W2-core 契约变更**：阶段 0 的骨架签名是
+    /// `collectible_pool(format: Option<i64>) -> Vec<String>`（只按格式裁剪、返回 id），
+    /// 唯一的消费者 `dynamicRelated` 的生成池支要的却是
+    /// 「按 [`GenPoolFilter`] 裁剪后的整张卡」。W1-cards-cloud 当时把真实现放在
+    /// `hm_data::cards::db::CardsDb::collectible_pool_filtered` 上等签名收口，
+    /// 现在连调用点一起改过来。
+    ///
+    /// 口径（实现方必须一致，`crates/hm-golden/tests/cards_db_parity.rs` 对拍）：
+    /// 可收藏、`set != "VANILLA"`、格式合法、`card_matches_gen_pool(card, filter, klass)`；
+    /// **按卡名去重**，同名多版本优先保留 `CORE` 系列；结果按（费用，卡名）排序。
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData>;
 
     /// 卡牌职业（中立为 `NEUTRAL`）。TS：`getByAlias(cardId)?.cardClass`。
     fn class_of(&self, card_id: &str) -> Option<String>;

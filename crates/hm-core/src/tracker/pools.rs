@@ -1,22 +1,41 @@
 //! `src/main/trackerPools.ts` 的机械翻译：`graveVM` 入口 + `dynamicRelated`。
 //!
-//! # 本波覆盖的 `dynamicRelated` 分支
+//! # `dynamicRelated` 的分派顺序（六支，W2-core 已补齐）
 //!
-//! TS 的分派顺序是：备牌区 → REV_246 → 机制池（`poolKindOf`）→ 牌库加成
-//! （`deckAffectOf`）→ 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
-//! 本波落地第 1、2、3、6 支；第 4、5 支的入参是 `DeckAffectRule` / `GenPoolFilter`，
-//! 形状属 W1-rules（理由见 [`super::rules_api`]），[`Tracker::dynamic_related`]
-//! 在那两处直接跳过。
+//! 备牌区 → `REV_246` → 机制池（`poolKindOf`）→ 牌库加成 / 抽牌池
+//! （`deckAffectOf` + `drawPoolOf`）→ 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
 //!
-//! **已知语义差异**：同时命中「牌库加成 / 生成池」与「Oracle」的卡，本波会落到
-//! Oracle 支而不是提前 `return`。`dynamicRelated` 不在 `vm.json` 的比对面里
-//! （金标只比 11 个 VM 键），不影响本波对拍；波次 2 接上规则层即消失。
+//! 波次 1 只落地了第 1、2、3、6 支——第 4、5 支的入参是 `DeckAffectRule` /
+//! `GenPoolFilter`，形状当时还属 W1-rules 未定。**顺序本身是语义**：命中前面任何一支
+//! 都要就地 `return`（哪怕结果是「隐藏」），继续往后走会让同时登记了生成池与 Oracle
+//! 的卡（Fizzle / Macaw 这类）显示错的池。波次 1 的留空因此不只是「少两支」，
+//! 还顺带把提前 `return` 一起去掉了；本波两处一起修好。
+//!
+//! # 「隐藏」与「不是这类卡」是两回事
+//!
+//! TS 里这两支的返回是三态（`undefined` / `null` / 对象），Rust 对应
+//! `Option<Option<DynamicRelatedVM>>`：`None` = 不是这类查询卡，继续往后派；
+//! `Some(None)` = 是，但当前展不开（没导入卡组 / 对手职业未知 / 子池全无法解析），
+//! 按 C-09 隐藏而不是显示空池。
 
 use crate::card_id::strip_set_prefix;
 use crate::collate::compare_card_name;
-use crate::types::{CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, GraveVM, OracleKind};
+use indexmap::IndexMap;
 
-use super::related::{fizzle_hand_preview, oracle_cards_from_ids, sort_gen_pool};
+use crate::cards_db::CardData;
+use crate::rules::gen_pool::{gen_pool_needs_klass, GenPoolFilter, GenPoolSource};
+use crate::rules::pools::DrawPoolFilter;
+use crate::types::{
+    CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM,
+    GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
+};
+
+use super::related::{
+    collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview,
+    gen_pool_cost_buckets, hand_affect_cards, last_played_turn_of, mixtape_oracle_cards,
+    oracle_cards_from_ids, refine_died_gen_pool, remaining_draw_pool_cards,
+    resolve_deck_affect_related, sort_gen_pool, tess_oracle_cards, zone_matches_gen_pool,
+};
 use super::rules_api::PoolKind;
 use super::views::{grave_vm_from, mechanic_pool_cards};
 use super::Tracker;
@@ -153,7 +172,23 @@ impl Tracker {
                 ..DynamicRelatedVM::default()
             });
         }
-        // 牌库加成（deckAffect）与生成池（genPool）：波次 2，见模块文档
+        // 手牌减费 / 牌库加成 / 抽牌池（命中即 return，哪怕是「隐藏」）
+        if let Some(hit) = self.deck_affect_related(card_id) {
+            return hit.map(|r| DynamicRelatedVM {
+                kind: r.kind,
+                affect_kind: r.affect_kind,
+                cards: r
+                    .cards
+                    .iter()
+                    .map(crate::cards_db::CardData::to_lite)
+                    .collect(),
+                ..DynamicRelatedVM::default()
+            });
+        }
+        // 生成 / 发现池（同上，命中即 return）
+        if self.rules.gen_pool_of(card_id).is_some() {
+            return self.gen_pool_related(card_id);
+        }
         match self.rules.oracle_of(card_id) {
             Some(OracleKind::Tess) => self.tess_oracle(),
             Some(OracleKind::Mixtape) => Some(self.mixtape_oracle()),
@@ -164,56 +199,319 @@ impl Tracker {
         }
     }
 
-    fn lookup_lite(&self) -> impl Fn(&str) -> Option<CardLiteVM> + '_ {
-        move |id: &str| self.cards.get(id).map(crate::cards_db::CardData::to_lite)
+    /// TS `applyActiveDeck` 之后的「有没有卡组可谈」判据
+    /// （`!(activeSource === 'none' && entries.size === 0)`）。
+    fn has_imported_deck(&self) -> bool {
+        !(self.active_source == DeckSource::None && self.deck.is_empty())
     }
 
-    /// TS `tessOracle`：重放本局我方打出的其他职业牌。
-    fn tess_oracle(&self) -> Option<DynamicRelatedVM> {
-        let my_klass = self.class_of_player(self.cs.my_player_id)?;
-        let mut cards: Vec<crate::cards_db::CardData> = Vec::new();
-        let mut unknown = 0;
-        for id in self.cs.my_played.keys() {
-            match self.cards.get(id) {
-                Some(c) => {
-                    let klass = c.card_class.as_deref().unwrap_or("");
-                    if klass.is_empty() {
-                        unknown += 1;
-                    } else if klass != "NEUTRAL" && klass != my_klass {
-                        cards.push(c.clone());
-                    }
-                }
-                None => unknown += 1,
+    /// TS `remainingDrawPool`。
+    fn remaining_draw_pool(&self, filter: &DrawPoolFilter) -> Vec<crate::cards_db::CardData> {
+        remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, filter)
+    }
+
+    /// TS 里 `dynamicRelated` 内联的 `resolveDeckAffectRelated(...)` 调用。
+    fn deck_affect_related(
+        &self,
+        card_id: &str,
+    ) -> Option<Option<super::related::DeckAffectRelated>> {
+        resolve_deck_affect_related(
+            self.rules.deck_affect_of(card_id),
+            self.rules.draw_pool_of(card_id),
+            self.has_imported_deck(),
+            &|f| self.remaining_draw_pool(f),
+            &|rule| {
+                hand_affect_cards(
+                    self.cs.my_hand.values().map(String::as_str),
+                    &*self.cards,
+                    rule,
+                )
+            },
+        )
+    }
+
+    /* ═══════════════ 生成 / 发现池（TS `genPoolRelated` 一族） ═══════════════ */
+
+    /// TS `genPoolRelated`：把过滤器展开成卡表 + 费用分桶（有分支时逐支各一份）。
+    fn gen_pool_related(&self, card_id: &str) -> Option<DynamicRelatedVM> {
+        let filter = self.rules.gen_pool_of(card_id)?.clone();
+        let klass = self.class_of_player(self.cs.my_player_id);
+        let klass = klass.as_deref();
+        if let Some(branches) = filter.branches.as_deref().filter(|b| !b.is_empty()) {
+            let mut out: Vec<DynamicRelatedBranchVM> = Vec::new();
+            for b in branches {
+                // 单支展不开就整支不出（不是整块隐藏）：另一支还能看
+                let Some(raw) = self.resolve_gen_pool_cards(card_id, &b.filter, klass) else {
+                    continue;
+                };
+                let cards = exclude_gen_pool_self(card_id, &b.filter, raw);
+                out.push(DynamicRelatedBranchVM {
+                    label: b.label.clone(),
+                    cost_buckets: gen_pool_cost_buckets(&cards),
+                    cards: cards.iter().map(CardData::to_lite).collect(),
+                });
             }
+            let first = out.first()?.clone();
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                cards: first.cards,
+                cost_buckets: Some(first.cost_buckets),
+                branches: Some(out),
+                ..DynamicRelatedVM::default()
+            });
         }
-        let cards = sort_gen_pool(cards);
+        // 收藏池必须知道玩家职业才能裁；对局内集合不用（牌已经在那一区里了）
+        if gen_pool_needs_klass(&filter)
+            && klass.is_none()
+            && filter.source.unwrap_or(GenPoolSource::Collectible) == GenPoolSource::Collectible
+        {
+            return None;
+        }
+        let raw = self.resolve_gen_pool_cards(card_id, &filter, klass)?;
+        let cards = exclude_gen_pool_self(card_id, &filter, raw);
         Some(DynamicRelatedVM {
-            kind: DynamicRelatedKind::Oracle,
-            oracle_kind: Some(OracleKind::Tess),
-            cards: cards.iter().map(|c| c.to_lite()).collect(),
-            unknown_count: (unknown > 0).then_some(unknown),
+            kind: DynamicRelatedKind::Genpool,
+            cost_buckets: Some(gen_pool_cost_buckets(&cards)),
+            cards: cards.iter().map(CardData::to_lite).collect(),
+            pool_source: filter.source.map(pool_source_of),
             ..DynamicRelatedVM::default()
         })
     }
 
-    /// TS `mixtapeOracle`：发现本局对手打出过的牌。
-    fn mixtape_oracle(&self) -> DynamicRelatedVM {
-        let mut cards: Vec<crate::cards_db::CardData> = Vec::new();
-        let mut unknown = 0;
-        for id in self.cs.opp_played.keys() {
-            match self.cards.get(id) {
-                Some(c) => cards.push(c.clone()),
-                None => unknown += 1,
+    /// TS `resolveGenPoolCards`：按 `source` 取材。`None` = 展不开（隐藏，C-09）。
+    fn resolve_gen_pool_cards(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+    ) -> Option<Vec<CardData>> {
+        // 分支过滤器只能由 `gen_pool_related` 展开，递归到这里说明规则表写错了
+        if filter.branches.as_deref().is_some_and(|b| !b.is_empty()) {
+            return None;
+        }
+        if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
+            let mut seen: IndexMap<String, CardData> = IndexMap::new();
+            let mut resolved = false;
+            for sub in any {
+                let merged = filter.merged_for_any_branch(sub);
+                let Some(part) = self.resolve_gen_pool_cards(card_id, &merged, klass) else {
+                    continue;
+                };
+                resolved = true;
+                for c in part {
+                    seen.insert(c.id.clone(), c);
+                }
+            }
+            // 子池全部展不开（无卡组 / 职业未知）→ 隐藏，不显示空池（C-09）
+            if !resolved {
+                return None;
+            }
+            return Some(sort_gen_pool(refine_died_gen_pool(
+                seen.into_values().collect(),
+                filter,
+            )));
+        }
+        let source = filter.source.unwrap_or(GenPoolSource::Collectible);
+        // 精确 id 集（含不可收藏 token）：走 `get`，不走卡池与格式裁剪
+        if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
+            if source == GenPoolSource::Collectible {
+                let cards = ids
+                    .iter()
+                    .filter_map(|id| self.cards.get(id).cloned())
+                    .collect();
+                return Some(sort_gen_pool(cards));
             }
         }
-        let cards = sort_gen_pool(cards);
-        DynamicRelatedVM {
-            kind: DynamicRelatedKind::Oracle,
-            oracle_kind: Some(OracleKind::Mixtape),
-            cards: cards.iter().map(|c| c.to_lite()).collect(),
-            unknown_count: (unknown > 0).then_some(unknown),
-            ..DynamicRelatedVM::default()
+        match source {
+            GenPoolSource::Deck => {
+                if !self.has_imported_deck() {
+                    return None;
+                }
+                let cards = self
+                    .deck
+                    .entries()
+                    .values()
+                    .filter(|e| e.remaining > 0)
+                    .filter_map(|e| self.cards.get_by_dbf(e.dbf_id))
+                    .filter(|c| zone_matches_gen_pool(c, filter, klass))
+                    .cloned()
+                    .collect();
+                Some(sort_gen_pool(refine_died_gen_pool(cards, filter)))
+            }
+            GenPoolSource::Hand => Some(self.zone_pool_by_id(
+                self.cs.my_hand.values().map(String::as_str),
+                filter,
+                klass,
+            )),
+            GenPoolSource::Played => {
+                if filter.needs_play_timeline() {
+                    return Some(self.timeline_cards(MatchSide::Me, card_id, filter, klass));
+                }
+                Some(self.zone_pool_by_id(played_ids(&self.cs.my_played), filter, klass))
+            }
+            GenPoolSource::OppPlayed => {
+                if filter.needs_play_timeline() {
+                    return Some(self.timeline_cards(MatchSide::Opp, card_id, filter, klass));
+                }
+                Some(self.zone_pool_by_id(played_ids(&self.cs.opp_played), filter, klass))
+            }
+            GenPoolSource::Died => {
+                Some(self.grave_gen_pool(&self.cs.my_grave, filter, klass, GraveKind::Died))
+            }
+            GenPoolSource::OppDied => {
+                Some(self.grave_gen_pool(&self.cs.opp_grave, filter, klass, GraveKind::Died))
+            }
+            GenPoolSource::Discarded => {
+                Some(self.grave_gen_pool(&self.cs.my_grave, filter, klass, GraveKind::Discarded))
+            }
+            GenPoolSource::OppDeck => {
+                let cards = self
+                    .cs
+                    .opp_entries
+                    .values()
+                    .filter(|e| e.remaining > 0)
+                    .filter_map(|e| self.cards.get_by_dbf(e.dbf_id))
+                    .filter(|c| zone_matches_gen_pool(c, filter, klass))
+                    .cloned()
+                    .collect();
+                Some(sort_gen_pool(refine_died_gen_pool(cards, filter)))
+            }
+            GenPoolSource::OppClass | GenPoolSource::Collectible => {
+                let opp_klass;
+                let pool_klass = if source == GenPoolSource::OppClass {
+                    opp_klass = self.class_of_player(self.resolve_opp_pid(None));
+                    // 对手职业未知：不猜 → 隐藏（C-09）
+                    opp_klass.as_deref()?
+                } else {
+                    if gen_pool_needs_klass(filter) && klass.is_none() {
+                        return None;
+                    }
+                    klass.unwrap_or_default()
+                };
+                let pool_klass = (!pool_klass.is_empty()).then_some(pool_klass);
+                Some(self.cards.collectible_pool(
+                    &filter.without_source(),
+                    self.constructed_format(),
+                    pool_klass,
+                ))
+            }
         }
+    }
+
+    /// 「一堆 cardId → 去重后的匹配集合」：手牌 / 已打出三支共用。
+    fn zone_pool_by_id<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        let mut seen: IndexMap<String, CardData> = IndexMap::new();
+        for id in ids {
+            let Some(c) = self.cards.get(id) else {
+                continue;
+            };
+            if zone_matches_gen_pool(c, filter, klass) {
+                seen.insert(c.id.clone(), c.clone());
+            }
+        }
+        sort_gen_pool(refine_died_gen_pool(seen.into_values().collect(), filter))
+    }
+
+    /// TS `collectDiedGenPool` / `collectGraveGenPool`。
+    fn grave_gen_pool(
+        &self,
+        grave: &IndexMap<String, super::model::GraveEntry>,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        kind: GraveKind,
+    ) -> Vec<CardData> {
+        collect_grave_gen_pool_cards(
+            grave,
+            filter,
+            klass,
+            kind,
+            &*self.cards,
+            self.cs.game.turn,
+            self.cs.game.my_turn,
+        )
+    }
+
+    /// TS `timelineCards`：按打出时间线取「最后 / 第一 / 本回合 / 上一回合」的匹配牌。
+    fn timeline_cards(
+        &self,
+        side: MatchSide,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        // 相对位置（last/first/thisTurn/lastTurn）在这里用完就清掉，
+        // 否则 `zone_matches_gen_pool` 会拿它们当形态条件再判一次
+        let rest = GenPoolFilter {
+            last_played: None,
+            first_played: None,
+            played_this_turn: None,
+            played_last_turn: None,
+            ..filter.clone()
+        };
+        let skip_self = filter.exclude_self != Some(false);
+        let self_base = skip_self.then(|| strip_set_prefix(card_id).to_string());
+        let turn = self.cs.game.turn;
+        let last_turn = (filter.played_last_turn == Some(true))
+            .then(|| last_played_turn_of(side == MatchSide::Me, turn, self.cs.game.my_turn))
+            .flatten();
+        let mut ordered: Vec<CardData> = Vec::new();
+        let mut seen: IndexMap<String, CardData> = IndexMap::new();
+        for play in &self.cs.play_timeline {
+            if play.side != side {
+                continue;
+            }
+            if filter.played_this_turn == Some(true) && play.turn != turn {
+                continue;
+            }
+            if filter.played_last_turn == Some(true) && last_turn != Some(play.turn) {
+                continue;
+            }
+            let Some(c) = self.cards.get(&play.card_id) else {
+                continue;
+            };
+            if !zone_matches_gen_pool(c, &rest, klass) {
+                continue;
+            }
+            if self_base
+                .as_deref()
+                .is_some_and(|b| !b.is_empty() && strip_set_prefix(&c.id) == b)
+            {
+                continue;
+            }
+            ordered.push(c.clone());
+            seen.insert(c.id.clone(), c.clone());
+        }
+        if filter.last_played == Some(true) {
+            return ordered.pop().into_iter().collect();
+        }
+        if filter.first_played == Some(true) {
+            return ordered.into_iter().take(1).collect();
+        }
+        sort_gen_pool(seen.into_values().collect())
+    }
+
+    fn lookup_lite(&self) -> impl Fn(&str) -> Option<CardLiteVM> + '_ {
+        move |id: &str| self.cards.get(id).map(crate::cards_db::CardData::to_lite)
+    }
+
+    /// TS `tessOracle`：重放本局我方打出的其他职业牌。职业未知则整块隐藏。
+    fn tess_oracle(&self) -> Option<DynamicRelatedVM> {
+        let my_klass = self.class_of_player(self.cs.my_player_id)?;
+        Some(tess_oracle_cards(
+            &self.cs.my_played,
+            &my_klass,
+            &*self.cards,
+        ))
+    }
+
+    /// TS `mixtapeOracle`：发现本局对手打出过的牌。
+    fn mixtape_oracle(&self) -> DynamicRelatedVM {
+        mixtape_oracle_cards(&self.cs.opp_played, &*self.cards)
     }
 
     /// TS `held3Oracle`：持有期间施放的法术。
@@ -256,4 +554,28 @@ impl Tracker {
         let ids: Vec<String> = self.cs.last_battlecry_card_id.clone().into_iter().collect();
         oracle_cards_from_ids(OracleKind::Macaw, &ids, &self.lookup_lite())
     }
+}
+
+/// `GenPoolSource`（规则层）→ `PoolSource`（VM 契约）：同名同集。
+fn pool_source_of(source: GenPoolSource) -> PoolSource {
+    match source {
+        GenPoolSource::Collectible => PoolSource::Collectible,
+        GenPoolSource::Deck => PoolSource::Deck,
+        GenPoolSource::Hand => PoolSource::Hand,
+        GenPoolSource::Died => PoolSource::Died,
+        GenPoolSource::OppDied => PoolSource::OppDied,
+        GenPoolSource::OppDeck => PoolSource::OppDeck,
+        GenPoolSource::OppClass => PoolSource::OppClass,
+        GenPoolSource::Played => PoolSource::Played,
+        GenPoolSource::OppPlayed => PoolSource::OppPlayed,
+        GenPoolSource::Discarded => PoolSource::Discarded,
+    }
+}
+
+/// `myPlayed` / `oppPlayed`（`cardId → 次数`）里张数为正的那些 id。
+fn played_ids(played: &IndexMap<String, i64>) -> impl Iterator<Item = &str> {
+    played
+        .iter()
+        .filter(|(_, n)| **n > 0)
+        .map(|(id, _)| id.as_str())
 }

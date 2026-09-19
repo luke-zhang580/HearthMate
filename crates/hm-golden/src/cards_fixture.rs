@@ -26,6 +26,7 @@ use hm_core::cards_db::{
     BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups, RuneCost,
 };
 use hm_core::collate::compare_card_name;
+use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
 use indexmap::IndexMap;
 
@@ -347,8 +348,13 @@ impl CardsDb for SharedCardsDb {
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
         self.0.secrets_of_class(class, format)
     }
-    fn collectible_pool(&self, format: Option<i64>) -> Vec<String> {
-        self.0.collectible_pool(format)
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        self.0.collectible_pool(filter, format, klass)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         self.0.class_of(card_id)
@@ -568,9 +574,52 @@ impl CardsDb for FixtureCardsDb {
         out
     }
 
-    fn collectible_pool(&self, _format: Option<i64>) -> Vec<String> {
-        // W1-rules 会按 TS 的 collectiblePool(filter, format, klass?) 重整签名。
-        Vec::new()
+    /// TS `collectiblePool(filter, format, klass?)`（W2-core 收口后的签名）。
+    ///
+    /// 口径与 `hm_data::cards::db::CardsDb::collectible_pool_filtered` 同：
+    /// 可收藏、非 `VANILLA`、格式合法、`card_matches_gen_pool` 命中；按卡名去重，
+    /// 同名多版本优先保留 `CORE`；按（费用，卡名）排序。**不带缓存**——
+    /// 夹具库每个 case 新建一份，缓存只会让「同一实例先后查不同过滤器」的用例更难读。
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        if format == CardPoolFormat::None {
+            return Vec::new();
+        }
+        let mut by_name: IndexMap<String, CardData> = IndexMap::new();
+        for c in self.by_id.values() {
+            if !c.collectible || c.set.as_deref() == Some("VANILLA") {
+                continue;
+            }
+            if format == CardPoolFormat::Standard
+                && !self.is_standard_set(c.set.as_deref().unwrap_or(""))
+            {
+                continue;
+            }
+            if !card_matches_gen_pool(&gen_pool_card_of(c), filter, klass) {
+                continue;
+            }
+            match by_name.get(&c.name) {
+                None => {
+                    by_name.insert(c.name.clone(), c.clone());
+                }
+                Some(prev) => {
+                    if c.set.as_deref() == Some("CORE") && prev.set.as_deref() != Some("CORE") {
+                        by_name.insert(c.name.clone(), c.clone());
+                    }
+                }
+            }
+        }
+        let mut out: Vec<CardData> = by_name.into_values().collect();
+        out.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+        out
     }
 
     fn class_of(&self, card_id: &str) -> Option<String> {

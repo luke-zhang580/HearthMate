@@ -2343,7 +2343,12 @@ mod tests {
         fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
             Vec::new()
         }
-        fn collectible_pool(&self, _format: Option<i64>) -> Vec<String> {
+        fn collectible_pool(
+            &self,
+            _filter: &crate::rules::gen_pool::GenPoolFilter,
+            _format: crate::cards_db::CardPoolFormat,
+            _klass: Option<&str>,
+        ) -> Vec<CardData> {
             Vec::new()
         }
         fn class_of(&self, _card_id: &str) -> Option<String> {

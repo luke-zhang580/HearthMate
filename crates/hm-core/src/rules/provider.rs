@@ -27,6 +27,7 @@
 //! | `counter_table_contains` | `special_counters().table(name).contains(strip_set_prefix(id))` |
 //! | `libram_reduction_on_play` / `_on_death` | [`LIBRAM_REDUCTION_ON_PLAY`] / [`LIBRAM_REDUCTION_ON_DEATH`] |
 //! | `pool_kind_of` | [`RuleSet::pool_kind_of`] |
+//! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of` | [`RuleSet::draw_pool_of`] / [`RuleSet::gen_pool_of`] / [`RuleSet::deck_affect_of`]（直接借出规则层的过滤器，不复制） |
 //!
 //! 四个默认方法（`ids_touch_counter` / `count_played_against` / `count_died_against` /
 //! `libram_reduction_total`）**不覆盖**：它们在 trait 里就是按
@@ -47,7 +48,9 @@ use crate::tracker::rules_api::{
 };
 use crate::types::OracleKind;
 
-use super::pools::PoolKind;
+use super::deck_affect::DeckAffectRule;
+use super::gen_pool::GenPoolFilter;
+use super::pools::{DrawPoolFilter, PoolKind};
 use super::secrets::{RelatedCardLite, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
 use super::special_counters::{
     PlayerCounterTagKind, LIBRAM_REDUCTION_ON_DEATH, LIBRAM_REDUCTION_ON_PLAY,
@@ -235,6 +238,18 @@ impl RulesProvider for RuleSet {
         card_type: Option<&str>,
     ) -> Option<ApiPoolKind> {
         RuleSet::pool_kind_of(self, card_id, name, card_type).map(pool_kind_out)
+    }
+
+    fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        RuleSet::draw_pool_of(self, card_id)
+    }
+
+    fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
+        RuleSet::gen_pool_of(self, card_id)
+    }
+
+    fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
+        RuleSet::deck_affect_of(self, card_id)
     }
 }
 
