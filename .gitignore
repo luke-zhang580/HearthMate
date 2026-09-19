@@ -19,3 +19,4 @@ data/archetypes.draft.json
 # 末尾这条不是上面 node_modules/ 的重复：带斜杠的规则只匹配真目录，
 # 而 git worktree 里 node_modules 常是指向主仓库的符号链接（此时只有无斜杠写法能忽略它）。
 node_modules
+.idea/
