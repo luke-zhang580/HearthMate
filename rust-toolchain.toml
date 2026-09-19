@@ -1,0 +1,4 @@
+# 全员钉同一个 stable（CI 与本机一致）；换版本时连同 CI 缓存键一起改。
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

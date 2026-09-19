@@ -1,0 +1,16 @@
+[package]
+name = "hm-data"
+description = "HearthMate 数据层：卡库、云统计、战绩/竞技场/卡组库存储、原子写、受限 fetch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hm-core = { path = "../hm-core" }
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

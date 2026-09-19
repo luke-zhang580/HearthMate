@@ -1,5 +1,5 @@
 /**
- * 构建内存侧车（Rust，sidecar-rs/）并发布不可变产物。
+ * 构建内存侧车（Rust，crates/hm-memory/）并发布不可变产物。
  *
  * 跨平台：Linux/macOS 交叉编译 x86_64-pc-windows-gnu（本仓库开发机已装 mingw-w64）；
  * Windows 优先 msvc 目标，工具链缺失时回落 gnu。产物落
@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
-const crateDir = path.join(projectRoot, 'sidecar-rs');
+const crateDir = path.join(projectRoot, 'crates', 'hm-memory');
 const ARTIFACT_RE = /^HmReader\.[a-f0-9]{16}\.exe$/;
 
 function fail(message) {
@@ -93,6 +93,34 @@ function sourceHash() {
   return hash.digest('hex');
 }
 
+/**
+ * 产物所在的目标目录。crate 自 2026-09-19 起是 Cargo 工作区成员，产物不再落
+ * `<crate>/target/`，而是工作区根的 `target/`——且 `CARGO_TARGET_DIR` 可以把它挪到
+ * 仓库外（本仓库的开发机就这么用，多个 worktree 共用依赖产物）。
+ * 与其在这里重猜规则，不如直接问 cargo。
+ */
+function targetDir() {
+  const res = spawnSync(
+    'cargo',
+    [
+      'metadata',
+      '--format-version',
+      '1',
+      '--no-deps',
+      '--manifest-path',
+      path.join(crateDir, 'Cargo.toml'),
+    ],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (res.error || res.status !== 0) return null;
+  try {
+    const meta = JSON.parse(String(res.stdout || '{}'));
+    return typeof meta.target_directory === 'string' ? meta.target_directory : null;
+  } catch {
+    return null;
+  }
+}
+
 function cargoVersion() {
   const res = spawnSync('cargo', ['--version'], { encoding: 'utf8' });
   if (res.error || res.status !== 0) return null;
@@ -103,6 +131,12 @@ function runCargo(target) {
   const args = [
     'build',
     '--release',
+    // 只构建侧车这一个成员：工作区里的 hm-app 需要 dist/renderer 才能编译，
+    // 而 `npm run build:sidecar` 不该被它牵连。
+    '-p',
+    'hm-memory',
+    '--bin',
+    'HmReader',
     '--target',
     target,
     '--manifest-path',
@@ -188,10 +222,14 @@ for (const target of targetCandidates(args.target)) {
 }
 if (!built) fail(`cargo 构建失败：${failures.join('；')}`);
 
-const exePath = path.join(crateDir, 'target', built, 'release', 'HmReader.exe');
+const target = targetDir();
+if (!target) fail('cargo metadata 读不出 target_directory，无法定位产物');
+const exePath = path.join(target, built, 'release', 'HmReader.exe');
 if (!fs.existsSync(exePath)) fail(`cargo 未产出预期文件：${exePath}`);
 
 // 构建配方指纹：源码 + 工具链 + 目标 + profile，任一变化都应重新发布
+// 配方指纹的前缀保持 `sidecar-rs-v1`：crate 只是换了目录，构建配方没变，
+// 改前缀会让所有已发布产物一次性判成过期而重编。
 const buildHash = sha256(Buffer.from(`sidecar-rs-v1|${src}|${cargo}|${built}|release`, 'utf8'));
 const { artifact, binaryHash } = publish(outDir, exePath, { sourceHash: src, buildHash });
 console.log(`[build-sidecar] ${built} → ${artifact}`);

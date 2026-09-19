@@ -1,0 +1,5 @@
+# 契约类型里有大量「一屏平铺的字段拷贝」，25 的默认阈值会把机械翻译代码全判红；
+# 放宽到 40，真正打结的控制流仍然会被拦下。
+cognitive-complexity-threshold = 40
+# 本仓库跟随 rust-toolchain.toml 的 stable
+msrv = "1.85"

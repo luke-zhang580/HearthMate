@@ -1,0 +1,19 @@
+[package]
+name = "hm-golden"
+description = "HearthMate 金标对拍（dev-only）：读 fixtures/golden/**，与 TS 产物逐字段比对"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+hm-core = { path = "../hm-core" }
+hm-data = { path = "../hm-data" }
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+
+[[test]]
+name = "golden"
+path = "tests/golden.rs"

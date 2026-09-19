@@ -289,11 +289,11 @@ test('WP-H：.nvmrc / engines / README 的 Node 与 npm 版本同源，.gitignor
   assert.ok(npmHits.length >= 2);
   for (const v of npmHits) assert.equal(v, npmVersion);
   assert.ok(readme.includes(`>=${nvmrc}`), 'README 未同步 engines 的下界写法');
-  // 构建 / 测试 / Rust 侧车三类产物都不得进版本库
+  // 构建 / 测试 / Rust 工作区三类产物都不得进版本库
   const rules = readText('.gitignore')
     .split('\n')
     .map((l) => l.trim());
-  for (const rule of ['dist/', 'build/', '.test-dist/', 'coverage/', 'sidecar-rs/target/']) {
+  for (const rule of ['dist/', 'build/', '.test-dist/', 'coverage/', '/target']) {
     assert.ok(rules.includes(rule), `.gitignore 缺 ${rule}`);
   }
 });

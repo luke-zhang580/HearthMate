@@ -1,0 +1,141 @@
+/**
+ * 在 Linux / macOS 上把 hm-app 交叉编译成 Windows exe（**只出 exe，不出安装包**）。
+ *
+ * 目标优先级与依据（Tauri v2 官方文档 Distribute → Windows Installer，
+ * https://v2.tauri.app/distribute/windows-installer/ ）：
+ *
+ * 1. `x86_64-pc-windows-msvc` + `cargo-xwin`（首选）。文档原文：
+ *    “Since Tauri officially only supports the MSVC Windows target, the setup is a bit
+ *    more involved.” —— Tauri 官方支持的 Windows 目标**只有 MSVC**，跨平台构建推荐
+ *    `--runner cargo-xwin --target x86_64-pc-windows-msvc`，由 cargo-xwin 自动下载
+ *    Windows SDK / CRT（首次会提示接受微软许可，用 `XWIN_ACCEPT_LICENSE=1` 免交互）。
+ *    Linux 侧另需 `lld` 与 `llvm`（`llvm-rc` 处理 Windows 资源文件）。
+ * 2. `x86_64-pc-windows-gnu`（回落）。**已知限制**，按同一份文档与 Tauri 的实际情况：
+ *    - 官方不支持该目标，CI 不覆盖，问题不受支持（“officially only supports the MSVC
+ *      Windows target”）；
+ *    - WebView2 的 loader（`webview2-com-sys`）走 MSVC 链接口径，gnu 目标的链接与
+ *      运行期行为未经 Tauri 验证；
+ *    - 资源 / 图标嵌入（`tauri-build` 的 winres 路径）与代码签名工具链同样只按 MSVC 验证。
+ *    所以 gnu 产物**只作为「本机能不能编出 Windows exe」的烟测**，不得用于分发。
+ *
+ * 安装包一律由 CI 的 windows-latest 作业出（`.github/workflows/rust.yml`）：
+ * 同一份文档也写明「只有 NSIS 能在非 Windows 上打包，`.msi` 不能」——
+ * 与其在 Linux 上维护一条半残的打包路径，不如让 Windows CI 出唯一的发布件。
+ *
+ * 用法：
+ *   node scripts/cross-build-windows.mjs            # 先试 msvc，失败回落 gnu
+ *   node scripts/cross-build-windows.mjs --target x86_64-pc-windows-gnu
+ *   node scripts/cross-build-windows.mjs --debug    # debug 档（快，供冒烟）
+ *
+ * 环境变量：
+ *   CARGO_TARGET_DIR      目标目录（本仓库开发机指到仓库外共用）
+ *   HEARTHMATE_CARGO_JOBS cargo 并行度（低配开发机用；默认不限）
+ *   XWIN_ACCEPT_LICENSE=1 免交互接受微软 SDK 许可（本脚本会自动补上）
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const projectRoot = fileURLToPath(new URL('..', import.meta.url));
+const MSVC = 'x86_64-pc-windows-msvc';
+const GNU = 'x86_64-pc-windows-gnu';
+
+function fail(message) {
+  console.error(`[cross-build] ${message}`);
+  process.exit(1);
+}
+
+function parseArgs(argv) {
+  const out = { target: '', debug: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--target') {
+      const value = argv[++i];
+      if (!value) fail('--target 需要一个 triple 参数');
+      out.target = value;
+    } else if (argv[i] === '--debug') {
+      out.debug = true;
+    } else {
+      fail(`未知参数：${argv[i]}`);
+    }
+  }
+  return out;
+}
+
+function has(cmd, args = ['--version']) {
+  const res = spawnSync(cmd, args, { encoding: 'utf8' });
+  return !res.error && res.status === 0;
+}
+
+/** cargo metadata 里的 target_directory（尊重 CARGO_TARGET_DIR）。 */
+function targetDir() {
+  const res = spawnSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (res.error || res.status !== 0) return null;
+  try {
+    return JSON.parse(String(res.stdout || '{}')).target_directory ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function run(target, debug) {
+  const xwin = target === MSVC;
+  const args = xwin ? ['xwin', 'build'] : ['build'];
+  args.push('-p', 'hm-app', '--target', target);
+  if (!debug) args.push('--release');
+  const jobs = process.env.HEARTHMATE_CARGO_JOBS;
+  if (jobs && /^\d+$/.test(jobs)) args.push('-j', jobs);
+  const env = { ...process.env, XWIN_ACCEPT_LICENSE: '1' };
+  delete env.ELECTRON_RUN_AS_NODE;
+  console.log(`[cross-build] cargo ${args.join(' ')}`);
+  const res = spawnSync('cargo', args, { cwd: projectRoot, stdio: 'inherit', env });
+  if (res.error) return { ok: false, reason: res.error.message };
+  if (res.status !== 0) return { ok: false, reason: `cargo exit ${res.status}` };
+  return { ok: true };
+}
+
+const args = parseArgs(process.argv.slice(2));
+
+// hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/renderer；
+// generate_context! 在编译期就要求这个目录存在，缺了报错很难懂，这里先给一句人话。
+if (!fs.existsSync(path.join(projectRoot, 'dist', 'renderer'))) {
+  fail('dist/renderer 不存在——先跑 `npm run build`（tauri.conf.json 的 frontendDist 指向它）');
+}
+if (!has('cargo')) fail('未找到 cargo（安装 rustup 后重试：https://rustup.rs）');
+
+const candidates = args.target ? [args.target] : [MSVC, GNU];
+if (candidates.includes(MSVC) && !has('cargo', ['xwin', '--version'])) {
+  if (args.target === MSVC) fail('未找到 cargo-xwin：cargo install --locked cargo-xwin');
+  console.warn('[cross-build] 未找到 cargo-xwin，跳过 msvc 目标');
+  candidates.splice(candidates.indexOf(MSVC), 1);
+}
+
+let built = null;
+const failures = [];
+for (const target of candidates) {
+  const res = run(target, args.debug);
+  if (res.ok) {
+    built = target;
+    break;
+  }
+  failures.push(`${target}: ${res.reason}`);
+  console.warn(`[cross-build] ${target} 失败（${res.reason}）`);
+}
+if (!built) fail(`全部目标都失败：${failures.join('；')}`);
+
+const dir = targetDir();
+if (!dir) fail('cargo metadata 读不出 target_directory');
+const exe = path.join(dir, built, args.debug ? 'debug' : 'release', 'hearthmate.exe');
+if (!fs.existsSync(exe)) fail(`未产出预期文件：${exe}`);
+const { size } = fs.statSync(exe);
+console.log(`[cross-build] ${built} → ${exe}（${(size / 1024 / 1024).toFixed(1)} MiB）`);
+if (built === GNU) {
+  console.warn(
+    '[cross-build] 注意：gnu 目标不被 Tauri 官方支持（WebView2 loader / 资源嵌入 / 签名都只按 MSVC 验证），' +
+      '产物只作烟测，不得分发；发布件由 .github/workflows/rust.yml 的 windows-latest 作业出。',
+  );
+}

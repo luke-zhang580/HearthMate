@@ -545,8 +545,15 @@ test('sidecarSourceFingerprint：按路径+内容的有序指纹；跳过 target
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('sidecarArtifactStale：判不出就不算过期（打包态 / 无 sidecar-rs 时不得强制重编）', () => {
-  // 本 worktree 尚无 sidecar-rs（WP-B 分支才有）：必须返回 false 而不是 true
+test('sidecarArtifactStale：判不出就不算过期（打包态 / 无侧车 crate 时不得强制重编）', () => {
   assert.equal(typeof sidecarArtifactStale(), 'boolean');
-  assert.equal(sidecarArtifactStale(), false);
+  // 「判不出 → false」只在**没有任何已发布产物**时才是确定结论。开发机上一旦
+  // `npm run build:sidecar[:dev]` 发布过一次、之后又改了 crates/hm-memory，
+  // 函数**应该**返回 true——那是它在正常干活，不是回归。此前这里无条件断言 false，
+  // 于是「本地编过侧车 + 改了侧车源码」就会让这条用例红（2026-09-19 实测到）。
+  const published = ['build/sidecar-dev', 'build/sidecar-dist'].some((rel) =>
+    fs.existsSync(path.join(process.cwd(), rel, 'current.json')),
+  );
+  if (published) return;
+  assert.equal(sidecarArtifactStale(), false, '没有已发布产物 → 判不出 → 不算过期');
 });

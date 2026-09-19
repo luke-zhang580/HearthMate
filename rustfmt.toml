@@ -1,0 +1,3 @@
+# 默认风格 + 100 列（与 prettier 的 TS 侧 100 列同口径）
+edition = "2021"
+max_width = 100

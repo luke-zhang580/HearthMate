@@ -1,0 +1,55 @@
+# HearthMate Rust 重构工作区（docs/rust/00-架构与阶段.md §1）。
+#
+# 成员：
+#   hm-core   纯逻辑，无 IO（日志解析 / 对局状态机 / 规则 / VM 组装）
+#   hm-data   数据层（卡库 / 云统计 / 存储 / 原子写 / 受限 fetch）
+#   hm-memory 只读内存侧车（由 sidecar-rs 迁入；lib + bin HmReader）
+#   hm-app    Tauri v2 壳
+#   hm-golden 金标对拍（dev-only，不发布）
+#
+# 依赖方向：hm-app → hm-data → hm-core；hm-app → hm-memory；hm-core 不依赖任何 IO crate。
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.9.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+# 版本在这里统一；成员 crate 一律写 `dep.workspace = true`，
+# 避免同一依赖在工作区内出现两个语义版本（编译两遍、类型不互通）。
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = { version = "2", features = ["serde"] }
+regex = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ts-rs = { version = "11", features = ["indexmap-impl", "no-serde-warnings"] }
+windows-sys = "0.60"
+tauri = { version = "2", features = [] }
+tauri-build = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-log = "2"
+
+# 发布档：面向 Windows 分发，体积优先（规格 P0-A）。
+#
+# 注意：工作区成员 manifest 里的 [profile.*] 会被 cargo 忽略，只有本表生效。
+# 原 sidecar-rs 的 `panic = "abort"` **刻意没有搬过来**：Tauri 命令里的 panic 若直接 abort
+# 会整个应用崩掉，而 Electron 版是抓住异常继续跑的；侧车 exe 因此略大几十 KB，可接受。
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

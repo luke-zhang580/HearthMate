@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "主窗口：全量 API 面（对应 ipcSchema.ts 的 IpcRole='main'）。文件对话框、CSV 导出、备份、清除战绩、卡组库写操作、httpOverlay token 等特权面只在这里放行。",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "shell:allow-open",
+    "clipboard-manager:default",
+    "global-shortcut:default",
+    "autostart:default",
+    "log:default"
+  ]
+}

@@ -140,7 +140,7 @@ test('parseSidecarLine: 合法 JSON / 非法行', () => {
 });
 
 test('parseSidecarHandshake: 握手行解析 / 快照行返回 null / 畸形字段单独忽略', () => {
-  // 与侧车握手行输出逐字对应（sidecar-rs/src/protocol.rs hello_line；v1 的 C# 版同形）
+  // 与侧车握手行输出逐字对应（crates/hm-memory/src/protocol.rs hello_line；v1 的 C# 版同形）
   const hello = parseSidecarLine(
     '{"ok":true,"hello":true,"sidecarVersion":"0.2.0","offsetsSchema":"unity2019-22/v1","capabilities":["scene","rank","bgRating","arenaDraft"]}',
   );

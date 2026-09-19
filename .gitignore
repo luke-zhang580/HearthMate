@@ -12,8 +12,13 @@ coverage/
 # 金标产物里的日志输入（npm run dump-golden 生成，随仓库提交）
 !fixtures/golden/**/*.log
 .DS_Store
-# Rust 侧车构建产物（发布产物由 scripts/build-sidecar.mjs 落到 build/sidecar-dist）
-sidecar-rs/target/
+# Rust 工作区构建产物。开发机把 CARGO_TARGET_DIR 指到仓库外共用，默认构建仍落仓库根 target/。
+/target
+crates/*/target/
+# ts-rs 契约导出物（`cargo test -p hm-app --test ts_contract` 生成的对照件，前端不 import）
+src/shared/generated/
+# tauri-build 生成的 capability JSON Schema（每次构建重算）
+crates/hm-app/gen/
 data/archetypes.draft.json
 
 # tsc -b 在仓库根留下的增量信息（正常流程不产生）

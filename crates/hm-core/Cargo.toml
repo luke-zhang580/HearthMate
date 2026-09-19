@@ -1,0 +1,22 @@
+[package]
+name = "hm-core"
+description = "HearthMate 纯逻辑层：日志解析、对局状态机、规则表、卡组码、VM 组装（无 IO）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# ts-rs 导出只在 `cargo test --features ts-export` 下开启：
+# 平时编译不必把 ts-rs 拉进依赖图（它会带 syn/quote 一整套过程宏）。
+ts-export = ["dep:ts-rs"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+ts-rs = { workspace = true, optional = true }

@@ -23,3 +23,7 @@ docs/09-附件/
 # 金标产物（npm run dump-golden 生成）：canonical JSON 的字节形态本身就是跨语言对拍的契约，
 # prettier 一排版就全线失配；README.md 与 input.log 同理随生成器走。
 fixtures/golden/
+# Rust 契约导出物 src/shared/generated/ 与构建产物 target/ 已在 .gitignore（prettier 3 同样尊重它），不再重复点名
+# 契约往返夹具：由 scripts/gen-rust-contract-fixture.mjs 写出（JSON.stringify 的排版），
+# 让 prettier 去改它只会让「重新生成 → format:check 红」循环往复
+crates/hm-core/tests/fixtures/

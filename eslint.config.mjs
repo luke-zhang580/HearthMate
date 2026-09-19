@@ -30,6 +30,8 @@ export default tseslint.config(
       'locales/**',
       // 对抗审阅附件：一次性 CommonJS 复现脚本，不进生产门禁口径
       'docs/09-附件/**',
+      // ts-rs 契约导出物（Rust 侧 cargo test 生成的对照件，未入版本库、前端不 import）
+      'src/shared/generated/**',
     ],
   },
   js.configs.recommended,
