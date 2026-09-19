@@ -3,7 +3,7 @@
 # 背景：完整的 Windows 双矩阵 + 打包 + smoke 曾存在于 `git show ca826d8:.github/workflows/ci.yml`，
 # 于 1486d9b 因 GitHub Actions 免费额度被整体砍掉，退成 ci.yml 里的单 ubuntu 作业。代价是
 # docs/REVIEW.md §8 的一整批事项失去自动化证据：asar 内 `require(esm)`、worker 加载、
-# C# 侧车 csc 编译与握手、`npm run dist` 打包、NSIS 静默装卸、便携版启动。
+# 侧车构建与握手、`npm run dist` 打包、NSIS 静默装卸、便携版启动。
 # 一个 Electron 桌面应用最核心的「能不能装上并启动」，此前没有任何自动化证明。
 #
 # 成本约束（仓库保持私有）：私有仓库的 Actions 分钟按套餐扣，且 **windows runner 按 2 倍计费**。
@@ -50,7 +50,12 @@ jobs:
       - run: npm audit --omit=dev
       - run: npm test
       - run: npm run build
-      # C# 侧车：csc 编译与 build-sidecar.ps1 的目录语义只有 Windows 能验（REVIEW §8）。
+      # Rust 侧车（sidecar-rs/）：msvc 目标与产物清单只有 Windows 能按发布口径验（REVIEW §8）。
+      # windows runner 自带 rustup，target add 幂等。
+      - name: Add Rust Windows target
+        run: rustup target add x86_64-pc-windows-msvc
+      - name: Sidecar unit tests
+        run: cargo test --manifest-path sidecar-rs/Cargo.toml
       - run: npm run build:sidecar
 
   package:
@@ -65,6 +70,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # npm run dist 里的 build:sidecar 走 cargo，打包作业同样需要 Rust 目标
+      - name: Add Rust Windows target
+        run: rustup target add x86_64-pc-windows-msvc
       - run: npm run dist
       - name: Smoke packaged app and verify sidecar
         shell: pwsh

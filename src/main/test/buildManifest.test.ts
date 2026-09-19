@@ -131,7 +131,7 @@ test('E-14：当前 package.json 的打包布局通过断言（asar / 输出目�
   const lib = await loadPackageFiles();
   const pkg = readPkg();
   assert.deepEqual(lib.verifyPackageLayout(pkg.build, pkg.scripts), []);
-  // 侧车目录名是三处共同的硬契约：build-sidecar.ps1 的输出、extraResources.to、
+  // 侧车目录名是三处共同的硬契约：build-sidecar.mjs 的输出、extraResources.to、
   // 以及 memoryReader 的 path.join(process.resourcesPath, 'sidecar')
   assert.equal(lib.SIDECAR_LAYOUT.resourcesDir, 'sidecar');
   assert.equal(lib.SIDECAR_LAYOUT.buildDir, 'build/sidecar-dist');
@@ -163,7 +163,7 @@ test('E-14：打包布局断言不是空转——逐项改坏都必须被抓住'
   assert.notEqual(mutate((b) => (b.extraResources[0].to = 'sidecar-bin')).length, 0);
   // 侧车从别的目录取 → npm run build:sidecar 的产物根本没进包
   assert.notEqual(mutate((b) => (b.extraResources[0].from = 'build/sidecar-dev')).length, 0);
-  // filter 放宽 → HmReader.cs / pdb 一起进安装包
+  // filter 放宽 → 源码 / pdb 一起进安装包
   assert.notEqual(mutate((b) => (b.extraResources[0].filter = ['*'])).length, 0);
   // manifest 漏掉 → resolveSidecarManifest 读不到 current.json，侧车整体降级
   assert.notEqual(mutate((b) => (b.extraResources[0].filter = ['HmReader.*.exe'])).length, 0);
