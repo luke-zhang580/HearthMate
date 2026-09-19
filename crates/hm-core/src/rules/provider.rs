@@ -1,7 +1,7 @@
 //! `impl RulesProvider for RuleSet`：把 [`super::RuleSet`] 接到
 //! [`crate::tracker::rules_api::RulesProvider`] 上（W2-core 的接线之一）。
 //!
-//! 波次 1 两个包并行：W1-tracker 只声明了 trait 形状（15 项）并给出 [`NoRules`]
+//! 波次 1 两个包并行：W1-tracker 只声明了 trait 形状（15 项）并给出 `NoRules`
 //! 空实现，W1-rules 只落地了表与查询函数。本模块是两边的唯一焊点，**不含任何新逻辑**
 //! —— 每一项都是「trait 方法 → `RuleSet` 同名函数」的直通，外加三类机械转换：
 //!
@@ -37,7 +37,7 @@
 //! # `SecretTriggerCtx` 的形状对齐
 //!
 //! 两边都是 13 个全 `Option` 字段，语义同为「缺字段 = 无法确认 ⇒ 不排除」，
-//! 字段名逐一相同。[`secret_ctx`] 是逐字段搬运，`ctx_shapes_match` 用例用
+//! 字段名逐一相同。`secret_ctx` 是逐字段搬运，`ctx_shapes_match` 用例用
 //! 「每个字段单独置位」的 13 次往返锁住它不漏字段。
 
 use crate::card_id::strip_set_prefix;

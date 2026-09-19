@@ -157,7 +157,7 @@ pub trait BgOps: Send + Sync {
     /// [`BgCtx`]。实现方要读 `bg.bg_minion_combat` 里的战斗属性，并维护附魔反向索引
     /// （`ATTACHED` 表单局单调膨胀，每张卡全表扫是 O(n·m)）——前者要会话、后者要写缓存，
     /// `&self` 两样都给不了。三处调用点（`trackerCs` 的换控 / 揭示 / Duo 补盘）
-    /// 随之改走 [`super::Tracker::with_bg_ctx`]。
+    /// 随之改走 `Tracker::with_bg_ctx`。
     fn make_bg_board_card(
         &mut self,
         ctx: &mut BgCtx<'_>,

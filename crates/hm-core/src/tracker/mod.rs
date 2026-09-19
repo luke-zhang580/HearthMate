@@ -23,10 +23,12 @@
 //! | `trackerSecrets.ts` | [`secrets`] | 手动排除 + `secretVM` |
 //! | `trackerPools.ts` | [`pools`] | `graveVM` 入口 + `dynamicRelated` |
 //! | `trackerRelated.ts` | [`related`] | `dynamicRelated` 的纯函数 |
-//! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait，W1-rules 实现 |
-//! | `trackerBg.ts` | [`bg_api`] | trait，W1-bg 实现 |
+//! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait；实现是 `crate::rules::provider`（`impl RulesProvider for RuleSet`） |
+//! | `trackerBg.ts` | [`bg_api`] | trait；实现是 `crate::bg::tracker_bridge`（`impl BgOps for bg::BgOps`） |
+//! | `hs/decksLog.ts` 被 tracker 用到的那一面 | [`decks_impl`] | `impl DecksSource for DecksLogParser` |
+//! | `deckstring.ts` 被 tracker 用到的那一面 | [`deckstring_impl`] | `impl DeckstringCodec for HmDeckstring` |
 //!
-//! ## [`rules_api::RulesProvider`] 方法表（15 项；逐 TS 调用点的完整对照见该模块文档）
+//! ## [`rules_api::RulesProvider`] 方法表（18 项；逐 TS 调用点的完整对照见该模块文档）
 //!
 //! | 方法 | TS 导出 |
 //! | --- | --- |
@@ -42,10 +44,12 @@
 //! | `pool_kind_of` | `hs/poolRules.ts:58 poolKindOf` |
 //! | 默认实现 `ids_touch_counter` / `count_played_against` / `count_died_against` / `libram_reduction_total` | `hs/specialCounters.ts` 的同名四件 |
 //!
-//! **未进 trait**（波次 2 接）：`drawPoolOf` / `cardMatchesDrawPool` / `genPoolOf` /
-//! `genPoolNeedsKlass` / `cardMatchesGenPool(Shape)` / `deckAffectOf` /
-//! `cardMatchesDeckAffect` —— 入参 `GenPoolFilter`（34 字段、含递归 `any`/`branches`）/
-//! `DrawPoolFilter` / `DeckAffectRule` 的形状属规则层，本包不代为定死。
+//! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of`（W2-core 补，都带默认实现） | `drawPoolOf` / `genPoolOf` / `deckAffectOf` |
+//!
+//! 判定用的纯函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
+//! `genPoolNeedsKlass` / `cardMatchesDeckAffect`）不查表，因此**不进 trait**：
+//! [`related`] 与 [`pools`] 直接调 `crate::rules::{pools, gen_pool, deck_affect}`
+//! 的同名自由函数。
 //!
 //! ## [`bg_api::BgOps`] 方法表（20 项；逐 TS 调用点见该模块文档）
 //!
@@ -61,6 +65,9 @@
 //! 战棋会话 [`session::BgSession`] **留在 [`Tracker`] 上**：`trackerCs.ts` 自己也直接写
 //! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardFrozen`，与 `bgOps.*` 调用交织，
 //! 实现方不能独占它。每次调用经 [`bg_api::BgCtx`]（可写）/ [`bg_api::BgReadCtx`]（只读）借出。
+//! W2-core 把 `tracker::session::BgSession` 与 [`model`] 里的四个战棋结构统一成了
+//! [`crate::bg::session`] 的那份（此前两包各翻译了一遍、类型互不兼容），本包只留再导出；
+//! 实现方经 `BgOps::with_session` 借入，自己不再持有会话。
 //!
 //! ## 已知语义差异（本波）
 //!
@@ -75,34 +82,52 @@
 //!    默认返回 0（= TS 里 stat 失败的分支）。
 //! 4. **`dayStartMs` 的本地时区改为注入**（[`Tracker::local_day_start`]），默认 UTC。
 //!    金标导出钉了 `TZ=UTC`，与默认一致；hm-app 须注入真实本地时区。
-//! 5. **`dynamicRelated` 的 drawpool / genpool / affected(deckAffect) 三支本波留空**，
-//!    理由见 [`rules_api`] 模块文档（它们的入参形状属 W1-rules）。
-//! 6. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
+//! 5. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
 //!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
-//! 7. **`clearAfterGame` 少一行 `this.power.reset()`**：解析器实体表属 W1-parser，
-//!    波次 2 在 [`Tracker::clear_after_game`] 里补回。
-//! 8. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
+//! 6. **`clearAfterGame` 的 `this.power.reset()` 走回调**（W2-core 接线）：解析器的实体表
+//!    归宿主（hm-app 的 watcher 线程）所有，[`Tracker`] 只在一局收尾时通知它清空。
+//!    用 [`Tracker::with_power_reset`] 注入，默认空操作。**宿主必须接**：不接的话跨局的
+//!    实体 id 复用会把上一局的卡面带进新局。顺序与 TS 一致：`resetAfterGame()` →
+//!    `power.reset()` → 按 reason 丢重连快照。
+//! 7. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
 //!    读的是战绩存档（`hm-data::matches`，W1-stores），不是对局状态；Rust 侧
 //!    [`Tracker::session_vm`] 收一组 [`match_::SessionMatchRow`]，时钟与时区仍走注入点。
-//! 9. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
+//! 8. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
 //!
-//! ## 金标掩码（`crates/hm-golden/tests/tracker_vm.rs`）
+//! ## 金标：全集 421/421（W2-core 去掩码）
 //!
-//! 规则表与战棋本波是空实现，依赖它们的 VM 字段从严格比对中剔除并单独统计：
+//! 波次 1 的规则表与战棋是空实现（`NoRules` / `NoBg`），依赖它们的 VM 字段当时从
+//! `crates/hm-golden/tests/tracker_vm.rs` 的严格比对中剔除，结果是「掩码外 413/413、
+//! 掩码内 25/421」。W2-core 把接缝接上之后**六处掩码与两个免检桶全部撤除**，
+//! 十一个 VM 键逐字段严格比对，**421/421（100%）**：
 //!
-//! | 掩码 | 依赖 |
+//! | 原掩码 / 免检桶 | 解掩方式 |
 //! | --- | --- |
-//! | `bg` / `bgPool` 整键 | [`bg_api::NoBg`] |
-//! | `secrets.candidates` | `secretsEliminatedBy` / `secretTriggerInfo` |
-//! | `counters` 的 86 个 `*Synergy` | 43 张 `counterTable` |
-//! | `counters` 的 24 个规则表计数 | `countPlayedAgainst` / `countDiedAgainst` / `libramReductionTotal` / `ABYSSAL_CURSE_TOKENS` |
-//! | `counters` 的 30 个玩家标签计数 | `PLAYER_COUNTER_TAGS` |
-//! | 战棋局的 `opp` 整键与 `counters.opp*` | `resolveOppPid` 在 `bgMode` 下走 `BgOps` |
+//! | `bg` / `bgPool` 整键、战棋局的 `opp` 与 `counters.opp*` | `crate::bg::tracker_bridge` |
+//! | `secrets.candidates` | `crate::rules::provider` |
+//! | `counters` 的 81 个 `*Synergy` 与 54 组规则表 / 玩家标签计数 | 同上（外加一处 `false` 不得写成缺省的修复） |
+//! | 分块归属未知（7 个 case） | 按 `meta.chunks[].lines` 切 `input.log`，逐批「行 → `PowerLogParser` → Tracker」 |
+//! | 输入未完整导出（1 个 case） | 导出器补 `meta.inputs`，重放器按它喂 Decks.log（Arena.log 不进 Tracker） |
 //!
-//! 另有两个「输入无法复现」的桶不计入严格集：分块归属未知（7 个，缺解析器切不出批次）
-//! 与输入未完整导出（1 个，金标没导 Decks.log）。
+//! 只剩 `BgVM` 的 `sim*` 一条**契约差异**（战斗模拟不移植，规格 §0.1），两侧一起剔除。
 //!
-//! 本波结果：**掩码外 413/413（100%）**，掩码内 25/421。
+//! ## 给宿主（hm-app）的接线清单
+//!
+//! [`Tracker::new`] 之后逐项 `with_*`，缺哪项就退化成哪项的空实现：
+//!
+//! | 注入点 | 应接 | 不接的后果 |
+//! | --- | --- | --- |
+//! | [`Tracker::with_rules`] | `crate::rules::RuleSet::load(data/rules)` | 奥秘不排除、协同不点亮、oracle 不识别 |
+//! | [`Tracker::with_bg`] | [`crate::bg::BgOps::new`] | 战棋面板恒空、战棋局解析不出对手 |
+//! | [`Tracker::with_decks`] | [`crate::log::decks::DecksLogParser`]（行经 [`Tracker::feed_decks`]） | 自动绑定卡组失效 |
+//! | [`Tracker::with_deckstring`] | [`deckstring_impl::HmDeckstring`] | **卡组一张都绑不上**（`applyActiveDeck` 解不开码） |
+//! | [`Tracker::with_power_reset`] | 宿主那份 `PowerLogParser::reset` | 跨局实体 id 复用把上一局卡面带进新局 |
+//! | [`Tracker::with_now`] / `local_day_start` / `log_anchor` | 真墙钟 / 本地时区 / `Power.log` mtime | 时间锚与思考计时失真 |
+//! | [`Tracker::with_archetypes`] / `quality` | hm-data 的原型库 / 品质档案 | 原型名与金卡标记缺失 |
+//!
+//! 另有两处不经 [`Tracker`]：卡库要用 `hm_data` 的 `secrets_of_class_ruled` 预热奥秘池
+//! （trait 上的 `secrets_of_class` 拿不到规则表，同名多版本会挑错版本；两条路共用同一份
+//! 缓存，先调哪条哪条的结果就被缓存），以及定时器（见上「已知语义差异」第 1 条）。
 
 pub mod bg_api;
 pub mod constructed;
