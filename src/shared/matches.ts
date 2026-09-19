@@ -35,9 +35,9 @@ export function countPlaysByCard(
 }
 
 /** 传奇名次的 sanitize 上限（与 stats.sanitizeMatchRank 的 clamp(legend, 1, 20_000) 同源）。 */
-export const MATCH_RANK_LEGEND_MAX = 20_000;
+const MATCH_RANK_LEGEND_MAX = 20_000;
 /** 非传奇分域上界：league 上限 10 × 10 − stars 0。 */
-export const MATCH_RANK_LEAGUE_SCORE_MAX = 100;
+const MATCH_RANK_LEAGUE_SCORE_MAX = 100;
 /**
  * 传奇分基数（P2-31）：任何传奇名次的分数都严格高于任何非传奇分数。
  * 旧实现用 10_000 − legend，与非传奇的 league×10 − stars 在 legend ≥ 9900 起撞区、
@@ -189,7 +189,7 @@ export function dropReplayCursor(steps: Map<string, number>, recordKey: string):
 }
 
 /** 战绩摘要请求所有权（R06）：失效旧请求时必须释放在途键，否则同键刷新会永久被跳过。 */
-export interface MatchSummaryReqCtl {
+interface MatchSummaryReqCtl {
   matchesSummarySeq: number;
   matchesSummaryInFlightKey: string | null;
 }

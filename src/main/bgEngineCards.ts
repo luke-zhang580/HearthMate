@@ -28,13 +28,13 @@ export function bgEngineKnowsCard(cardId: string): boolean {
   return !!cardId && !!engineCardIds?.has(cardId);
 }
 
-export interface BgTrinketRef {
+interface BgTrinketRef {
   cardId: string;
   /** 归属玩家；仅用于诊断展示，不参与引擎输入 */
   playerId?: number;
 }
 
-export interface BgTrinketSupport<T extends BgTrinketRef> {
+interface BgTrinketSupport<T extends BgTrinketRef> {
   /** 键集已就绪（false 时 unsupported 一律为空，由 known=false 驱动 fail-close） */
   known: boolean;
   supported: T[];

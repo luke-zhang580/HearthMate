@@ -106,7 +106,7 @@ export function addMarks(row: HTMLElement | null, iconIds: readonly string[]): v
 }
 
 /* ---------- §6.4 告警行（四个 .placeholder 合并成 1 行） ---------- */
-export type AlertState = 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown';
+type AlertState = 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown';
 
 export interface AlertItem {
   state: AlertState;

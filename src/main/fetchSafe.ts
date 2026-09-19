@@ -41,7 +41,7 @@ export interface FetchPolicy {
   fetchFn?: FetchImpl;
 }
 
-export type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
+type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
 
 /**
  * 默认 fetch 实现（M4）。
@@ -286,7 +286,7 @@ export async function fetchBytesLimited(
 }
 
 /** 读取 fetch 响应并在流式阶段执行硬上限；避免无 Content-Length 响应耗尽内存。 */
-export async function readResponseBytesLimited(
+async function readResponseBytesLimited(
   response: Response,
   maxBytes: number,
   signal?: AbortSignal,
@@ -326,7 +326,7 @@ export async function readResponseBytesLimited(
   return Buffer.concat(chunks, total);
 }
 
-export async function readJsonResponseLimited(
+async function readJsonResponseLimited(
   response: Response,
   maxBytes: number,
   signal?: AbortSignal,
@@ -375,7 +375,7 @@ export function sanitizeProxyUrl(raw: unknown): string {
   return `${scheme}://${url.host}`;
 }
 
-export interface ProxyConfig {
+interface ProxyConfig {
   mode?: 'direct' | 'system';
   proxyRules?: string;
   proxyBypassRules?: string;

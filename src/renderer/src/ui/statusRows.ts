@@ -8,16 +8,16 @@
 import { cloudStatusClock } from '../../../shared/overlay.js';
 
 /** 六态写行；与 app.ts 的 setV 同签名（act 参数这两行用不到） */
-export type StatusRowWriter = (sel: string, text: string, cls?: string) => void;
+type StatusRowWriter = (sel: string, text: string, cls?: string) => void;
 
-export interface StatusRowsI18n {
+interface StatusRowsI18n {
   t(key: string): string;
   fmt(key: string, vars: Record<string, string | number>): string;
   /** epoch ms → 本地时间串（app.ts 用 state.lang 作 locale） */
   localTime(ms: number): string;
 }
 
-export interface CloudStatsRowInput {
+interface CloudStatsRowInput {
   /** 任一端点降级（网络 / 结构校验失败） */
   degraded: boolean;
   /** 数据源自报更新时间 */

@@ -37,7 +37,7 @@ const MAX_REVERSE_SCAN_BYTES = 64 * 1024 * 1024;
  * 一次追赶最多补记的对局数（L1）。窗口内 CREATE_GAME 更多时丢弃最早的若干局：
  * 重放窗口必须有界，而最近的对局对用户最有价值。
  */
-export const MAX_CATCHUP_CREATE_GAMES = 200;
+const MAX_CATCHUP_CREATE_GAMES = 200;
 /** 追赶进度 emit('status') 的最小间隔：逐块上报会把广播变成新的抖动源 */
 const CATCHUP_PROGRESS_MS = 200;
 /** 防止损坏/稀疏文件中无换行的超长“行”让流式缓存无界增长 */
@@ -57,7 +57,7 @@ export const CATCHUP_FAIL_BUDGET_MS = 8000;
  * 增量阶段（追赶收口后）连续读失败达到该次数才透出到状态页（P2-14）。
  * 杀软/备份软件的瞬时独占常在一两个 tick 内自愈，低于阈值不打扰。
  */
-export const INCREMENTAL_READ_ALERT_FAILURES = 3;
+const INCREMENTAL_READ_ALERT_FAILURES = 3;
 
 /**
  * AppState.hs.logIngestError 的合成：LogWatcher 追赶降级文案 + powerLog 本局解析异常摘要，
@@ -78,7 +78,7 @@ export function logIngestErrorText(
 }
 
 /** 解码出口统一剥 BOM：Power.log 首行否则会被行首锚定的正则丢掉（L-13） */
-export function stripBom(text: string): string {
+function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
@@ -303,7 +303,7 @@ export function mergePowerLoadingLines(
   return batches;
 }
 
-export type MergedLogKind = 'power-lines' | 'loading-lines' | 'decks-lines';
+type MergedLogKind = 'power-lines' | 'loading-lines' | 'decks-lines';
 
 /**
  * Decks 行是否应在该事件时刻之前发出。
@@ -687,8 +687,8 @@ function newCatchupSlot(name: string): CatchupSlot {
 type CatchupAttempt = { completed: true } | { completed: false; error: string };
 
 /** 追赶阶段：scan=反向/正向定位对局锚点；replay=分块回放日志行 */
-export type CatchupPhase = 'scan' | 'replay';
-export interface CatchupProgress {
+type CatchupPhase = 'scan' | 'replay';
+interface CatchupProgress {
   phase: CatchupPhase;
   bytesDone: number;
   bytesTotal: number;

@@ -6,7 +6,7 @@
  * 共享函数一律经 currentState() 取值，保证与入口自身读到的是同一份引用。
  */
 
-export type SharedStateGetter = () => AppState | null;
+type SharedStateGetter = () => AppState | null;
 
 let getState: SharedStateGetter = () => null;
 

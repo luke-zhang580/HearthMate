@@ -90,7 +90,7 @@ const LOCAL_GUESS_EVERY = 64;
 const LOCAL_GUESS_MIN_HAND = 2;
 
 /** 备份 / 退出冲刷：spill 与 quality 必须各自报告是否落盘。 */
-export interface PersistenceFlushResult {
+interface PersistenceFlushResult {
   ok: boolean;
   spillError?: string;
   qualityOk: boolean;

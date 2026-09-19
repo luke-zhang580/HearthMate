@@ -53,7 +53,7 @@ import { isBgAnomalyCard, isBgTrinketCard } from './trackerModel';
 export const MAX_BG_ENCHANT_IDS = 8;
 
 /** 一张金卡 / 三连体在共享池里占的份数（与 bgPoolBaseId 的注释同一口径） */
-export const BG_GOLDEN_POOL_COPIES = 3;
+const BG_GOLDEN_POOL_COPIES = 3;
 
 /**
  * 从通用 ATTACHED 表收集挂在某随从上的附魔 cardId（全表线性扫描版，供单测与索引缺失时兜底）。

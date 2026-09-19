@@ -34,7 +34,7 @@ import {
 /** 托盘图标尺寸：Windows 托盘按 DPI 取 16/20/24/32，给 32 让系统自己缩 */
 const TRAY_ICON_SIZE = 32;
 
-export interface MainShellHost {
+interface MainShellHost {
   ctx: AppContext;
   smoke: boolean;
   broadcast(): void;
@@ -109,7 +109,7 @@ export function registerOverlayHotkey(): void {
 }
 
 /** 锁定 / 解锁鼠标穿透（O5）：权威动作在主进程，改设置后立即应用到悬浮层 */
-export function toggleClickThroughLock(): void {
+function toggleClickThroughLock(): void {
   const locked = !hostOf().ctx.settings.all.clickThroughLocked;
   hostOf().ctx.settings.set({ clickThroughLocked: locked });
   // 与 set-setting 同口径：先把 ignoring 置成与目标相反，applyOverlayIgnore 才会真的下发
@@ -120,7 +120,7 @@ export function toggleClickThroughLock(): void {
 }
 
 /** 切换到卡组库里的下一套（O5）；库为空时什么也不做 */
-export function switchToNextDeck(): void {
+function switchToNextDeck(): void {
   const decks = hostOf().ctx.deckLib?.list() ?? [];
   const code = nextDeckCode(decks, hostOf().ctx.tracker?.deckVM()?.code);
   if (!code) return;
@@ -283,7 +283,7 @@ export function pollClipboard(): void {
 }
 
 /** 托盘隐藏且炉石未运行时降频；窗口重新显示时立即扫一次，避免漏掉卡组码 */
-export function clipboardPollMs(): number {
+function clipboardPollMs(): number {
   const hiddenToTray = clipboardHiddenToTray(
     settingEnabled(hostOf().ctx.settings?.all.minimizeToTray),
     windowIsOpen(mainWin),
@@ -316,7 +316,7 @@ export function syncClipboardWatch(): void {
   ctx.clipboardTimer = setInterval(pollClipboard, ms);
 }
 
-export async function checkForUpdates(): Promise<void> {
+async function checkForUpdates(): Promise<void> {
   const url = githubReleasesLatestUrl(hostOf().updateRepo);
   if (!updateCheckAllowed(url, hostOf().ctx.settings.all.checkUpdates)) return;
   const result = await runGithubUpdateCheck({

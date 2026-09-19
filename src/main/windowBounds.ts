@@ -2,10 +2,10 @@
 export const EXTRA_WIN_MIN_WIDTH = 240;
 export const EXTRA_WIN_MIN_HEIGHT = 300;
 /** 设置里未存宽高时的缺省尺寸 */
-export const EXTRA_PANEL_DEFAULT_WIDTH = 300;
-export const EXTRA_PANEL_DEFAULT_HEIGHT = 600;
+const EXTRA_PANEL_DEFAULT_WIDTH = 300;
+const EXTRA_PANEL_DEFAULT_HEIGHT = 600;
 
-export interface WorkArea {
+interface WorkArea {
   x: number;
   y: number;
   width: number;
@@ -35,7 +35,7 @@ export function fitBoundsToWorkArea(
   };
 }
 
-export interface ExtraPanelSavedBounds {
+interface ExtraPanelSavedBounds {
   x: number;
   y: number;
   w: number;

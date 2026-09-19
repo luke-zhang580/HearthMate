@@ -44,21 +44,21 @@ export function matchArchiveIndexPath(archiveFile: string): string {
 }
 
 /** 归档索引格式版本；口径变化时 +1，旧索引直接重建 */
-export const MATCH_ARCHIVE_INDEX_VERSION = 1;
+const MATCH_ARCHIVE_INDEX_VERSION = 1;
 
 /**
  * 归档按月聚合索引（D4）。归档文件是 append-only 的，因此**字节数即指纹**：
  * size 不变就复用索引，不必为了一个「共几局」把整份 JSONL 重读一遍；
  * clearAll 会把归档截成 0 字节，size 同样变化，不存在「清空后还报旧数字」。
  */
-export interface MatchArchiveIndex {
+interface MatchArchiveIndex {
   v: number;
   size: number;
   total: number;
   months: Record<string, MatchSummaryBucket>;
 }
 
-export function emptyArchiveIndex(): MatchArchiveIndex {
+function emptyArchiveIndex(): MatchArchiveIndex {
   return { v: MATCH_ARCHIVE_INDEX_VERSION, size: 0, total: 0, months: {} };
 }
 
@@ -108,18 +108,18 @@ export function archiveIndexFrom(records: readonly MatchRecord[], size: number):
  * 归档的清除前备份（P2-19）：matches.archive.jsonl → matches.archive.pre-clear-<ts>.jsonl。
  * 与 matchesClear 的 matches.pre-clear-<ts>.json 同一命名口径，用户改名即可恢复。
  */
-export function matchArchivePreClearPath(archiveFile: string, nowMs: number): string {
+function matchArchivePreClearPath(archiveFile: string, nowMs: number): string {
   return `${archiveFile.replace(/\.jsonl$/i, '')}.pre-clear-${nowMs}.jsonl`;
 }
 
 /** pending-matches.json → pending-matches.pre-clear-<ts>.json */
-export function matchPendingPreClearPath(pendingFile: string, nowMs: number): string {
+function matchPendingPreClearPath(pendingFile: string, nowMs: number): string {
   const dir = path.dirname(pendingFile);
   const base = path.basename(pendingFile).replace(/\.json$/i, '');
   return path.join(dir, `${base}.pre-clear-${nowMs}.json`);
 }
 
-export function matchClearJournalPath(file: string): string {
+function matchClearJournalPath(file: string): string {
   return path.join(path.dirname(file), 'matches.clear-journal.json');
 }
 
@@ -143,7 +143,7 @@ export const MATCH_STORE_UNPROTECTED = 'match-store-unprotected';
 const SUMMARY_CACHE_MAX = 16;
 const DECK_STATS_CACHE_MAX = 64;
 
-export interface DeckStats {
+interface DeckStats {
   /** 始终基于活动集，不复用战绩页当前筛选 */
   scope: 'active';
   activeLimit: number;
@@ -181,7 +181,7 @@ type MatchWalOp =
 export const SIDECAR_ENRICH_MAX_AGE_MS = 10 * 60 * 1000;
 export const SIDECAR_ENRICH_PENDING_CAP = 20;
 
-export type SidecarEnrichKind = 'bg' | 'ladder';
+type SidecarEnrichKind = 'bg' | 'ladder';
 
 export type PendingSidecarEnrichment = {
   key: string;
@@ -564,7 +564,7 @@ export function readMatchArchive(file: string): MatchRecord[] {
 }
 
 /** 本地时区 ISO 8601（带偏移），与按月分组的本地日历口径一致（D-33） */
-export function formatLocalIso(ts: number): string {
+function formatLocalIso(ts: number): string {
   const d = new Date(ts);
   if (!Number.isFinite(d.getTime())) return '';
   const pad = (n: number, w = 2) => String(n).padStart(w, '0');

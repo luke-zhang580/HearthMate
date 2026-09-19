@@ -21,7 +21,7 @@ import { setTip } from '../ui/tip.js';
 import { qualityGlyph } from '../../../shared/overlay.js';
 
 /** 数据语义形状（§3.8）：▲▼●?○ 由 CSS `.shape::after` 生成，TS 只加类 */
-export type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
+type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
 export function shapeMark(tone: ShapeTone, cls = ''): HTMLElement {
   const el = document.createElement('span');
   el.className = `shape ${tone}${cls ? ` ${cls}` : ''}`;
@@ -40,7 +40,7 @@ export const QUALITY_GLYPH: Readonly<Record<number, string>> = {
  * 品质 → marks 槽图标（§3.3）。金卡 `i-star-f` / 钻石 `i-diamond-f` / 异画 `i-brush-f`；
  * 异画与「生成」`i-sparkle` 彻底分离。字符版 QUALITY_GLYPH 只留给非 DOM 场合。
  */
-export const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
+const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
   1: 'i-star-f',
   2: 'i-diamond-f',
   3: 'i-brush-f',
@@ -53,7 +53,7 @@ export const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
 const RARITY_CLASS: ReadonlySet<string> = new Set(['FREE', 'COMMON', 'RARE', 'EPIC', 'LEGENDARY']);
 
 /** rarity → ' r-XXX' class 片段；不在白名单返回空串 */
-export function rarityClass(rarity?: string): string {
+function rarityClass(rarity?: string): string {
   return rarity && RARITY_CLASS.has(rarity) ? ` r-${rarity}` : '';
 }
 
@@ -63,7 +63,7 @@ export function premiumTier(premium?: number): 0 | 1 | 2 | 3 {
 }
 
 /** 留 / 换 / 中三态（§3.5）；`none` = 无数据 */
-export type MullTone = 'keep' | 'swap' | 'mid' | 'none';
+type MullTone = 'keep' | 'swap' | 'mid' | 'none';
 
 /**
  * 调度阈值单源（§3.5）：≥.55 留 / ≤.45 换 / 其余 中。主窗与悬浮层同一份。

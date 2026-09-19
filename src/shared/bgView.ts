@@ -31,7 +31,7 @@ export function bgMinionInAvailableRaces(
  * Duos 另有一套份数，用单人表去减会给出一个看着精确、实际系统性偏小的数字。
  * 不可信时应当隐藏数字并说明原因，而不是照样显示。
  */
-export type BgPoolRemainingDoubt = 'duo';
+type BgPoolRemainingDoubt = 'duo';
 
 export function bgPoolRemainingDoubt(isDuo: boolean): BgPoolRemainingDoubt | undefined {
   return isDuo ? 'duo' : undefined;
@@ -62,13 +62,13 @@ export const BG_BOARD_EXPORT_VERSION = 2;
 export const MAX_BG_BOARD_JSON_CHARS = 32_000;
 
 /** 单侧盘面最多 7 只随从（游戏内上限） */
-export const MAX_BG_BOARD_MINIONS = 7;
+const MAX_BG_BOARD_MINIONS = 7;
 
 /** 附魔 cardId 上限：与 trackerBg.MAX_BG_ENCHANT_IDS / 引擎侧 8 条对齐 */
 const MAX_EXPORT_ENCHANTS = 8;
 
 /** 导出行（= MatchBgCombatMinion 的结构，这里不 import 以免 shared 内互相牵扯） */
-export interface BgBoardJsonMinion {
+interface BgBoardJsonMinion {
   cardId: string;
   atk: number;
   health: number;
@@ -173,7 +173,7 @@ export function bgBoardMinionFromJson(raw: unknown): BgBoardJsonMinion | null {
 }
 
 /** 导入一侧盘面；非法行跳过，最多 7 只 */
-export function bgBoardFromJson(raw: unknown): BgBoardJsonMinion[] {
+function bgBoardFromJson(raw: unknown): BgBoardJsonMinion[] {
   if (!Array.isArray(raw)) return [];
   const out: BgBoardJsonMinion[] = [];
   for (const item of raw) {
@@ -220,7 +220,7 @@ export function bgBoardJsonBoards(
 /* ───────────────── 主区指纹：结构 / 数值双切片（docs/12 §4.4） ───────────────── */
 
 /** 主区里「只影响数字、不影响 DOM 结构」的字段 */
-export interface BgMainValueFields {
+interface BgMainValueFields {
   gold?: number;
   goldNext?: number;
   bloodGemAtk?: number;
@@ -228,7 +228,7 @@ export interface BgMainValueFields {
   hpCurve?: readonly { turn: number; mine: number; opp?: number }[];
 }
 
-export interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
+interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
   lang: string;
   bg: Bg;
   showBgPanel: boolean | undefined;

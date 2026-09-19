@@ -11,7 +11,7 @@
  * 只有完整 BattleTag（含 `#`）逐字符相同且榜内无重名时才算 exact。
  */
 export const BG_LEADERBOARD_REGIONS = ['US', 'EU', 'AP', 'CN'] as const;
-export type BgLeaderboardRegion = (typeof BG_LEADERBOARD_REGIONS)[number];
+type BgLeaderboardRegion = (typeof BG_LEADERBOARD_REGIONS)[number];
 
 /** 每页固定 25 行（实测）；少于 25 行即视为最后一页 */
 export const BG_LEADERBOARD_PAGE_SIZE = 25;
@@ -103,9 +103,9 @@ export function leaderboardIndex(
  *   `#discriminator`，因此现实中**几乎全是 approx**；跨区重名时更只能是某一条。
  * 展示端必须把 approx 标成「疑似」，不能把一个可能张冠李戴的分数当事实。
  */
-export type BgLeaderboardMatchKind = 'exact' | 'approx';
+type BgLeaderboardMatchKind = 'exact' | 'approx';
 
-export interface BgLeaderboardMatch {
+interface BgLeaderboardMatch {
   row: BgLeaderboardRow;
   kind: BgLeaderboardMatchKind;
   /** 同一归一昵称在榜单里的行数；>1 说明跨区重名 */

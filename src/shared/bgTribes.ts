@@ -17,7 +17,7 @@ export const BG_TRIBE_RACES = [
   'UNDEAD',
 ] as const;
 
-export type BgTribeRace = (typeof BG_TRIBE_RACES)[number];
+type BgTribeRace = (typeof BG_TRIBE_RACES)[number];
 
 const TRIBE_SET = new Set<string>(BG_TRIBE_RACES);
 

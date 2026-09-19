@@ -105,7 +105,7 @@ export function cardDetailsLite(c: {
   };
 }
 
-export type CardDetailsLite = ReturnType<typeof cardDetailsLite>;
+type CardDetailsLite = ReturnType<typeof cardDetailsLite>;
 
 /** get-card-details 的动态池：lite 化后缺字段不占位；无池返回 null */
 export function cardDetailsDynamic(
@@ -173,9 +173,9 @@ export function cardDetailsPayload(opts: {
   };
 }
 
-export type CardsDbStatus = 'idle' | 'downloading' | 'ready' | 'error';
+type CardsDbStatus = 'idle' | 'downloading' | 'ready' | 'error';
 /** 当前卡名数据的来源：随包快照 / 本地缓存 / 本次联网下载 */
-export type CardsDbSource = 'bundled' | 'cache' | 'network';
+type CardsDbSource = 'bundled' | 'cache' | 'network';
 
 /** 缓存元数据（cards-<locale>-v6.meta.json）格式版本 */
 const CARDS_META_VERSION = 1;
@@ -301,7 +301,7 @@ export const KNOWN_COLLECTIBLE_SETS_2026_08: Set<string> = new Set([
 /** 未知新系列可收藏卡达到该数量才告警：新扩展 135–194 张、迷你系列约 38 张，取 20 避开测试夹具/异常单卡噪声 */
 export const ARENA_SENTINEL_MIN_NEW_SET_CARDS = 20;
 
-export interface ArenaSetsSentinelResult {
+interface ArenaSetsSentinelResult {
   /** true = 出现疑似新扩展系列，ARENA_SETS_* / STANDARD_SETS 可能已过期 */
   degraded: boolean;
   /** 达到阈值的未知系列 → 可收藏卡数 */

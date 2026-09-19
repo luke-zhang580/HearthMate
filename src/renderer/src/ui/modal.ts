@@ -13,7 +13,7 @@
  */
 import { t } from '../shared/i18n.js';
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
   title: string;
   body: string;
   /** 确认按钮文案；缺省 `modal.confirm` */

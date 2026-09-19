@@ -9,13 +9,13 @@
  */
 import type { SimMinion } from './bgSim';
 
-export interface BgPosScore {
+interface BgPosScore {
   win: number;
   tie: number;
   loss: number;
 }
 
-export interface BgPosSearchResult {
+interface BgPosSearchResult {
   mine: SimMinion[];
   win: number;
   tie: number;
@@ -25,7 +25,7 @@ export interface BgPosSearchResult {
   candidates: SimMinion[][];
 }
 
-export interface BgPosSearchOptions {
+interface BgPosSearchOptions {
   maxFullPermute?: number;
   hillPasses?: number;
   /** 保留的候选数（含最佳）；缺省 3 */
@@ -196,7 +196,7 @@ export function searchBestBgLineup(
 }
 
 /** 每处理这么多次模拟就让出一次事件循环（主进程 IPC 路径用，B-16） */
-export const BG_POS_SEARCH_YIELD_EVERY = 8;
+const BG_POS_SEARCH_YIELD_EVERY = 8;
 
 /** 异步驱动：与同步版结果一致，只是分片让出事件循环，不阻塞广播节流 */
 export async function searchBestBgLineupAsync(

@@ -8,9 +8,9 @@
 import * as path from 'node:path';
 
 export const MATCHES_FILE_NAME = 'matches.json';
-export const MATCHES_WAL_SUFFIX = '.wal';
+const MATCHES_WAL_SUFFIX = '.wal';
 
-export interface ClearMatchesDialogOpts {
+interface ClearMatchesDialogOpts {
   type: 'warning';
   buttons: string[];
   defaultId: number;
@@ -57,7 +57,7 @@ export function clearMatchesBackupPaths(
   return { json, wal: `${json}${MATCHES_WAL_SUFFIX}` };
 }
 
-export interface ClearMatchesIo {
+interface ClearMatchesIo {
   exists(p: string): boolean;
   copy(src: string, dest: string): void;
 }
@@ -85,7 +85,7 @@ export function backupMatchesBeforeClear(
   return { backupPath: copied[0], copied };
 }
 
-export type ClearMatchesResult =
+type ClearMatchesResult =
   | {
       ok: true;
       cleared: number;
@@ -130,11 +130,11 @@ export function clearMatchesCanceled(): ClearMatchesResult {
   return { ok: false, cleared: 0, error: 'cancel' };
 }
 
-export function clearMatchesBackupFailed(): ClearMatchesResult {
+function clearMatchesBackupFailed(): ClearMatchesResult {
   return { ok: false, cleared: 0, error: 'backup' };
 }
 
-export function clearMatchesWriteFailed(backupPath: string | undefined): ClearMatchesResult {
+function clearMatchesWriteFailed(backupPath: string | undefined): ClearMatchesResult {
   return backupPath
     ? { ok: false, cleared: 0, error: 'write', backupPath }
     : { ok: false, cleared: 0, error: 'write' };
@@ -147,7 +147,7 @@ function clearMatchesFlushFailed(detail?: string): ClearMatchesResult {
     : { ok: false, cleared: 0, error: 'flush' };
 }
 
-export interface PersistFlushView {
+interface PersistFlushView {
   ok: boolean;
   spillError?: string;
   qualityOk: boolean;
@@ -178,14 +178,11 @@ export function runClearMatchesAfterFlush(opts: {
   return opts.runClear();
 }
 
-export function clearMatchesOk(
-  cleared: number,
-  backupPath: string | undefined,
-): ClearMatchesResult {
+function clearMatchesOk(cleared: number, backupPath: string | undefined): ClearMatchesResult {
   return backupPath ? { ok: true, cleared, backupPath } : { ok: true, cleared };
 }
 
-export interface AfterMatchesClearedDeps {
+interface AfterMatchesClearedDeps {
   /** Tracker 内存里的重试 / 永久失败队列（X-04：文件已被 clearAll 清空，内存不丢会写回） */
   discardPendingMatchWrites(): void;
   /** matchesRevision / arenaRevision（竞技场 W/L、对手重逢、卡组战绩都派生自 matches） */

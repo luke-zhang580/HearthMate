@@ -53,7 +53,7 @@ export function githubReleaseShouldNotify(tag: string | undefined): tag is strin
   return !!tag;
 }
 
-export const GITHUB_RELEASES_USER_AGENT = 'HearthMate';
+const GITHUB_RELEASES_USER_AGENT = 'HearthMate';
 
 export function githubReleasesFetchHeaders(): { Accept: string; 'User-Agent': string } {
   return { Accept: 'application/vnd.github+json', 'User-Agent': GITHUB_RELEASES_USER_AGENT };
@@ -123,7 +123,7 @@ export function updateCheckErrorMessage(err: unknown): string {
   return text || 'update check failed';
 }
 
-export interface GithubUpdateCheckResult {
+interface GithubUpdateCheckResult {
   available?: string;
   error?: string;
 }

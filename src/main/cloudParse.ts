@@ -58,8 +58,8 @@ export const CONSTRUCTED_MIN_CARD_SAMPLE = 30;
 /** 构筑聚合至少覆盖 75% 的目标原型才允许替换旧聚合缓存 */
 export const CONSTRUCTED_MIN_DETAIL_COVERAGE = 0.75;
 
-export const CONSTRUCTED_FORMATS = ['standard', 'wild'] as const;
-export type ConstructedFormat = (typeof CONSTRUCTED_FORMATS)[number];
+/** 构筑云表只有标准 / 狂野两张；竞技场 / 战棋 / 酒馆不走这条路径 */
+type ConstructedFormat = 'standard' | 'wild';
 export const CONSTRUCTED_FORMAT: ConstructedFormat = 'standard';
 
 /** 构筑云表 format：只在标准/狂野对局跟对局走；竞技场/战棋/酒馆保持 standard，避免误切表。 */
@@ -450,7 +450,7 @@ export function arenaClassWinrate(
 }
 
 /** 竞技场选牌参考条目（wr 已是 0–100） */
-export interface ArenaRefCard {
+interface ArenaRefCard {
   cardId: string;
   name: string;
   cost: number;
@@ -468,7 +468,7 @@ export interface ArenaRefCard {
   wrLowerBound: number;
 }
 
-export type ArenaCardLookup = (cardId: string) =>
+type ArenaCardLookup = (cardId: string) =>
   | {
       name?: string;
       cost?: number;
@@ -623,7 +623,7 @@ export interface ConstructedCardDataRow {
 }
 
 /** Firestone 明细里 coin=后手（有幸运币），play=先手 */
-export type ConstructedCoinPlay = 'coin' | 'play';
+type ConstructedCoinPlay = 'coin' | 'play';
 
 /**
  * 调度切片：先后手 / 对手职业。来自已拉的原型明细 `coinPlayInfo` / `matchupInfo`，
@@ -645,7 +645,7 @@ export function constructedMulliganSliceFrom(
   return slice;
 }
 
-export type CloudFetchSizes = {
+type CloudFetchSizes = {
   bg: number;
   arena: number;
   arenaUg: number;
@@ -745,10 +745,10 @@ export function constructedRefreshIdentityKey(key: string): string {
 }
 
 /** 跨原型聚合只看热门 12；当前卡组职业再补若干原型，否则小众套的留牌率进不了表。 */
-export const CONSTRUCTED_HOT_ARCHETYPE_LIMIT = 12;
-export const CONSTRUCTED_CLASS_ARCHETYPE_LIMIT = 8;
+const CONSTRUCTED_HOT_ARCHETYPE_LIMIT = 12;
+const CONSTRUCTED_CLASS_ARCHETYPE_LIMIT = 8;
 
-export interface ConstructedArchetypePick {
+interface ConstructedArchetypePick {
   id: number;
   name?: string;
   totalGames?: number;
@@ -954,7 +954,7 @@ export function cloudConstructedView(opts: {
 }
 
 /** DEATHKNIGHT / death-knight / deathknight → deathknight，与 Firestone opponentClass 对齐 */
-export function normalizeConstructedClassKey(value: string): string {
+function normalizeConstructedClassKey(value: string): string {
   return value.replace(/[^a-z]/gi, '').toLowerCase();
 }
 

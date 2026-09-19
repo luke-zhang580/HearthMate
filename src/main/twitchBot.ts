@@ -1,6 +1,6 @@
 import * as tls from 'node:tls';
 
-export type IrcParseResult =
+type IrcParseResult =
   | { type: 'ping'; token: string }
   | { type: 'command'; cmd: 'deck' | 'wr'; nick: string; channel: string }
   | { type: 'welcome' }
@@ -163,7 +163,7 @@ export function twitchNextReconnectDelay(
 }
 
 /** 机器人回复文案：走 locales（A-29）；缺 i18n 时用英文兜底 */
-export type TwitchReplyText = (key: string, fallback: string) => string;
+type TwitchReplyText = (key: string, fallback: string) => string;
 
 export function twitchReplyFormat(text: string, vars: Record<string, string | number>): string {
   return text.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));

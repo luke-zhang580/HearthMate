@@ -27,7 +27,7 @@ import { arenaPanelSlice } from '../../shared/fpSlices.js';
 import { arenaSeasonHighWinRuns } from '../../shared/arena.js';
 import { arenaSynergyI18nKey } from '../../shared/overlay.js';
 
-export interface AppArenaHost {
+interface AppArenaHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   mkDeckRow(opts: CardRowOpts): HTMLElement;

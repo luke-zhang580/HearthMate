@@ -27,7 +27,7 @@ import { DecksLogParser } from './hs/decksLog';
 import { splitCatchupLogLines } from './hs/logWatcher';
 import type { ArenaStore } from './arenaStore';
 
-export type ArenaRepairCounts = {
+type ArenaRepairCounts = {
   /** 尝试过的会话目录数 */
   scanned: number;
   /** 缺文件 / 空日志（与「本来没有」同类，非异常） */

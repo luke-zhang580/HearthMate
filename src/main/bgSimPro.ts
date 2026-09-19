@@ -197,7 +197,7 @@ let nextJobId = 0;
  * 请求流（B-04）：'auto'=tracker 自动模拟，'interactive'=IPC 手动重摆 / 最佳站位。
  * 「新任务作废旧任务」与排队槽都按流分组，两条流互不作废。
  */
-export type SimStream = 'auto' | 'interactive';
+type SimStream = 'auto' | 'interactive';
 /** 各流当前生效任务 id；同流内更新时旧任务结果丢弃 */
 const activeJobByStream = new Map<SimStream, number>();
 /** jobId → 所属流（settle 时查同流 active） */
@@ -241,7 +241,7 @@ export function setBgSimProJobTimeoutMs(ms: number): void {
   jobTimeoutMs = Math.max(1, ms | 0);
 }
 
-export function getBgSimProCardsCachePath(): string {
+function getBgSimProCardsCachePath(): string {
   return path.join(cacheDir, CARDS_CACHE_NAME);
 }
 

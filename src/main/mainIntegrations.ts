@@ -67,7 +67,7 @@ import {
   serviceWorkStillWanted,
 } from './overlayPolicy';
 
-export interface MainIntegrationsHost {
+interface MainIntegrationsHost {
   ctx: AppContext;
   broadcast(): void;
 }
@@ -159,7 +159,7 @@ export function syncObsClient(): void {
 }
 
 /** 今日战绩：按本地日历日过滤 matches.list() */
-export function todayRecord(): { w: number; l: number } {
+function todayRecord(): { w: number; l: number } {
   return todayRecordFrom(hostOf().ctx.matches.list());
 }
 
@@ -183,7 +183,7 @@ export function syncTwitchBot(): void {
   }
 }
 
-export function overlayDeckJson() {
+function overlayDeckJson() {
   return deckToOverlayJson(overlayDeckFromTracker(hostOf().ctx.tracker));
 }
 
@@ -325,7 +325,7 @@ export function rememberPendingSidecarEnrichment(item: PendingSidecarEnrichment)
  * 超出补录窗口的条目直接丢弃（P2-20）：否则玩家离开战棋两小时后侧车才读到的 rating
  * 会被写进那局老对局，且 patchMissingSidecar「已有值不覆盖」让错值永久固化。
  */
-export function applyPendingSidecarEnrichment(): boolean {
+function applyPendingSidecarEnrichment(): boolean {
   const store = hostOf().ctx.matches;
   const mem = hostOf().ctx.memoryReader?.current;
   if (!store || !mem || !pendingSidecarEnrichment.length) return false;
@@ -361,7 +361,7 @@ export function applyPendingSidecarEnrichment(): boolean {
  * 门禁与计数在 applyMemoryArenaDeck（A-01 / A-04）：无进行中轮次 / 空快照只计数不写、不建轮。
  * 有变更时抬 arenaRevision。
  */
-export function applyMemoryArenaDeckFromReader(): boolean {
+function applyMemoryArenaDeckFromReader(): boolean {
   const store = hostOf().ctx.arenaStore;
   const mem = hostOf().ctx.memoryReader?.current;
   if (!store || !mem) return false;

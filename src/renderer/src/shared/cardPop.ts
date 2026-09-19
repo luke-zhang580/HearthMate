@@ -37,7 +37,7 @@ import {
 
 export { GEN_PAGE, POP_REL_MAX };
 
-export function fallbackText(name: string, cost: number | string): HTMLElement {
+function fallbackText(name: string, cost: number | string): HTMLElement {
   const fb = document.createElement('div');
   fb.className = 'pop-fallback';
   fb.textContent = `${cost} ${name}`;
@@ -96,7 +96,7 @@ function popRelCard(c: CardLiteVM): HTMLElement {
   return cell;
 }
 
-export function popRelGroup(title: string, cards: CardLiteVM[]): HTMLElement[] {
+function popRelGroup(title: string, cards: CardLiteVM[]): HTMLElement[] {
   if (cards.length === 0) return [];
   const head = document.createElement('div');
   head.className = 'pop-title';
@@ -319,7 +319,7 @@ export function appendGenPoolSection(
 }
 
 /** 对局动态关联区块：备牌区 / 受影响的牌 / 已知抽牌池 */
-export function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLElement | null {
+function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLElement | null {
   const dyn = det.dynamic;
   if (!dyn) return null;
   const emptyOk = dynamicEmptyOk(dyn.kind, dyn.unknownCount);
@@ -379,7 +379,7 @@ export function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLE
 }
 
 /** 衍生/相关卡区块：来源（母卡）与衍生物分组，收藏式完整卡面网格 */
-export function relatedSection(det: CardDetailVM): HTMLElement | null {
+function relatedSection(det: CardDetailVM): HTMLElement | null {
   const parents = det.parents;
   const tokens = det.related;
   const total = parents.length + tokens.length;
@@ -515,7 +515,7 @@ export function hideTextPop(): void {
 
 /* ---------- 悬停弹层控制器 ---------- */
 
-export interface CardPopConfig {
+interface CardPopConfig {
   /** 弹层根元素（#main-card-pop / #card-pop） */
   pop: HTMLElement;
   /** 弹层选择器：mouseout 落点在弹层内时保持显示 */
@@ -555,7 +555,7 @@ export interface CardPopConfig {
   clickToPin?: boolean;
 }
 
-export interface CardPopController {
+interface CardPopController {
   show(cardId: string, anchor: HTMLElement): Promise<void>;
   hide(): void;
   /**

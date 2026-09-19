@@ -99,7 +99,7 @@ const GENPOOL_FILE = loadRuleFile<{
 export const GENERATED_GENPOOL: Record<string, GenPoolFilter> = objectRecord<GenPoolFilter>(
   GENPOOL_FILE?.generated?.rules,
 );
-export const GENERATED_GENPOOL_VERIFIED = GENPOOL_FILE?.generated?.verified ?? '';
+const GENERATED_GENPOOL_VERIFIED = GENPOOL_FILE?.generated?.verified ?? '';
 
 /** 手写补充规则（对局内集合 / token 固定集），与生成表合并成 GENPOOL_RULES。 */
 export const MANUAL_GENPOOL: Record<string, GenPoolFilter> = objectRecord<GenPoolFilter>(
@@ -128,7 +128,7 @@ export const GENPOOL_RULE_TABLES: readonly RuleTable[] = [
   ),
 ];
 
-export function genPoolBaseId(cardId: string): string {
+function genPoolBaseId(cardId: string): string {
   return stripSetPrefix(cardId);
 }
 
@@ -150,7 +150,7 @@ export function genPoolNeedsKlass(filter: GenPoolFilter): boolean {
 }
 
 /** cardMatchesGenPool 看到的卡字段（CardsDb 卡的子集） */
-export type GenPoolCard = {
+type GenPoolCard = {
   id?: string;
   type?: string;
   mechanics?: string[];
@@ -199,7 +199,7 @@ export function cardMatchesGenPoolShape(card: GenPoolCard, filter: GenPoolFilter
  * 职业匹配：poolClasses > excludePlayerClass > anyClass > 玩家职业 + 中立（classOnly 不含中立）。
  * 多职业卡只属于 classes 明列职业；即使兼容字段写成 NEUTRAL 也不能泄漏给其它职业。
  */
-export function cardMatchesGenPoolClass(
+function cardMatchesGenPoolClass(
   card: Pick<GenPoolCard, 'cardClass' | 'classes'>,
   filter: GenPoolFilter,
   klass?: string,

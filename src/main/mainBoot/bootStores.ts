@@ -38,7 +38,7 @@ import { defaultSettings, SettingsStore } from '../settings';
 import { PENDING_MATCHES_FILE } from '../pendingMatches';
 import { MatchStore } from '../stats';
 
-export interface StoreBootDeps {
+interface StoreBootDeps {
   /** app.getPath('userData') */
   userData: string;
   /** app.getAppPath() */
@@ -130,10 +130,7 @@ export async function refreshFirestonePackFromInstall(
  * A-14 调用侧：走 repairArenaFromLogsAsync——最多 40 个 Arena.log 用 fs.promises 读且文件间
  * 让出事件循环，不再在启动路径上同步 readFileSync。
  */
-export async function repairArenaFromLogsOnce(
-  ctx: AppContext,
-  deps: StoreBootDeps,
-): Promise<boolean> {
+async function repairArenaFromLogsOnce(ctx: AppContext, deps: StoreBootDeps): Promise<boolean> {
   try {
     const repairFlag = userDataFile(deps.userData, ARENA_REPAIR_FLAG);
     const logsRoot = resolveHsLogsDir(undefined, deps.resolveHsDir(), (p) => fs.existsSync(p));

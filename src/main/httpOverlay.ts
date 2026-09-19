@@ -2,7 +2,7 @@ import * as http from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ENCRYPTED_SECRET_PREFIX } from './settings';
 
-export interface OverlayDeckCardJson {
+interface OverlayDeckCardJson {
   name: string;
   remaining: number;
   /** 法力费用（CardsDb 解析）；缺省时不渲染费用宝石 */
@@ -10,12 +10,12 @@ export interface OverlayDeckCardJson {
 }
 
 /** 备牌区分组（乐队经理 ETC / 千变机甲）：owner 为主人卡名 */
-export interface OverlaySideboardJson {
+interface OverlaySideboardJson {
   owner: string;
   cards: { name: string; count: number }[];
 }
 
-export interface OverlayDeckJson {
+interface OverlayDeckJson {
   name: string;
   totalRemaining: number;
   cards: OverlayDeckCardJson[];
@@ -63,7 +63,7 @@ export function isAllowedHostHeader(host: string | undefined): boolean {
   return name === '127.0.0.1' || name === 'localhost' || name === '[::1]';
 }
 
-export const DEFAULT_HTTP_OVERLAY_PORT = 9666;
+const DEFAULT_HTTP_OVERLAY_PORT = 9666;
 /** listen 是异步的：短暂轮询后再把失败/URL 刷到状态页 */
 export const HTTP_OVERLAY_READY_POLL_MS = 150;
 

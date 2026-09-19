@@ -20,7 +20,7 @@ export const STATE_SHARD_KEYS = [
   'bgPool',
 ] as const;
 
-export type StateShardKey = (typeof STATE_SHARD_KEYS)[number];
+type StateShardKey = (typeof STATE_SHARD_KEYS)[number];
 
 /** 主进程 → 渲染层的分片推送通道 */
 export const STATE_SHARD_CHANNEL = 'state-shard';

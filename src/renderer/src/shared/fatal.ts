@@ -9,7 +9,7 @@
 import { fmtOr, tOr } from './i18n.js';
 import { errorText } from '../../../shared/format.js';
 
-export type FatalKind = 'init' | 'unhandled';
+type FatalKind = 'init' | 'unhandled';
 
 function ensureBanner(): { banner: HTMLElement; text: HTMLElement } {
   let banner = document.getElementById('fatal-banner');

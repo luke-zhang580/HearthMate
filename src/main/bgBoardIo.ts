@@ -30,18 +30,18 @@ import type { BgBoardCardVM, BgVM, MatchBgCombat, MatchBgCombatMinion } from './
 // B8：格式版本与长度上限的单源在 shared/bgView（悬浮层导入导出共用同一套定义）
 export { BG_BOARD_EXPORT_VERSION, MAX_BG_BOARD_JSON_CHARS };
 
-export type BgBoardExportMinion = MatchBgCombatMinion;
-export type BgBoardExport = MatchBgCombat & { v: number };
+type BgBoardExportMinion = MatchBgCombatMinion;
+type BgBoardExport = MatchBgCombat & { v: number };
 
 /** 解析失败原因（B-24）：超长不再先截断再假装「解析失败」，各原因分开报告 */
-export type BgBoardParseFailure = BgBoardJsonFailure;
-export type BgBoardParseResult =
+type BgBoardParseFailure = BgBoardJsonFailure;
+type BgBoardParseResult =
   { ok: true; value: BgBoardExport } | { ok: false; reason: BgBoardParseFailure };
 
 /** 盘面卡 / 模拟器随从 → 导出行（B8：字段映射单源在 shared/bgView） */
 const compactMinion = bgBoardMinionToJson;
 
-export function boardCardsToExport(cards: readonly BgBoardCardVM[]): BgBoardExportMinion[] {
+function boardCardsToExport(cards: readonly BgBoardCardVM[]): BgBoardExportMinion[] {
   return cards.map((c) => compactMinion(c));
 }
 

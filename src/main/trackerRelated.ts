@@ -16,7 +16,7 @@ import { cardMatchesDrawPool, drawPoolOf, type DrawPoolFilter } from './hs/poolR
 import { stripSetPrefix } from '../shared/cardId.js';
 import type { DeckEntry, GraveEntry, GraveKind } from './trackerModel';
 
-export function sortRelatedCards(cards: CardData[]): CardData[] {
+function sortRelatedCards(cards: CardData[]): CardData[] {
   return [...cards].sort((a, b) => a.cost - b.cost || compareCardName(a.name, b.name));
 }
 
@@ -54,7 +54,7 @@ export function handAffectCards(
   return sortRelatedCards(cards);
 }
 
-export type DeckAffectRelated = {
+type DeckAffectRelated = {
   kind: 'affected' | 'drawpool';
   affectKind?: DeckAffectKind;
   cards: CardData[];

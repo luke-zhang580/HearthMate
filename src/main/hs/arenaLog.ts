@@ -87,12 +87,12 @@ const RE_SESSION_DIR_START = /Hearthstone_(20\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{
 const CATCHUP_DAY_ROLLBACK_MS = DAY_ROLLBACK_MS;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** catchup 前向推进不得把事件推到"现在"之后超过该容差（时钟偏差 / 秒级乱序留余量，L-10） */
-export const CATCHUP_FUTURE_TOLERANCE_MS = FUTURE_TOLERANCE_MS;
+const CATCHUP_FUTURE_TOLERANCE_MS = FUTURE_TOLERANCE_MS;
 /**
  * `Client chooses` 回显窗口：真实日志把同一选择连打两行（毫秒级间隔）；
  * 同名同 id 且相隔不超过该窗口才算回显，之后再选同一张牌是合法的新一轮选择（L-09）。
  */
-export const CLIENT_CHOOSE_ECHO_WINDOW_MS = 2000;
+const CLIENT_CHOOSE_ECHO_WINDOW_MS = 2000;
 
 /** 行内时间 → 日内毫秒（无日期）；不可解析返回 -1 */
 function timeOfDayMs(timePart: string | undefined): number {

@@ -22,7 +22,7 @@ import {
   builderTotal as builderTotalOf,
 } from '../../shared/deckBuilder.js';
 
-export interface AppBuilderHost {
+interface AppBuilderHost {
   $(sel: string): HTMLElement;
   api: MainApi;
   scheduleRender(): void;

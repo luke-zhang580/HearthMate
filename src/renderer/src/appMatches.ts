@@ -151,7 +151,7 @@ export function syncArchivedScopeLabel(): void {
 }
 
 /** 「更多筛选 · n」：n = 第二行已激活的筛选数（§5.5） */
-export function syncFilterMoreLabel(): void {
+function syncFilterMoreLabel(): void {
   const btn = q<HTMLButtonElement>('#btn-filter-more');
   if (!btn) return;
   btnLabel(btn).textContent = fmt('matches.filterMore', { n: moreFilterActiveCount() });

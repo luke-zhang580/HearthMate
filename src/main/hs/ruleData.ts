@@ -10,7 +10,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-export interface RuleFileMeta {
+interface RuleFileMeta {
   schema: string;
   /** 核对时所对照的游戏 / 客户端 build */
   gameBuild: string;

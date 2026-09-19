@@ -28,7 +28,7 @@ export interface OppHandRec {
   creatorCardId?: string;
 }
 
-export interface DiscoverSession {
+interface DiscoverSession {
   choiceId: number;
   playerId?: number;
   sourceCardId?: string;
@@ -49,7 +49,7 @@ export interface DeckKnownEntry {
 }
 
 /** 场上随从的布尔战斗关键词 */
-export type BoardFlag =
+type BoardFlag =
   | 'taunt'
   | 'divineShield'
   | 'poisonous'

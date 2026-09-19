@@ -22,16 +22,16 @@ export function obsAuthString(password: string, salt: string, challenge: string)
     .digest('base64');
 }
 
-export type ObsStatusListener = (connected: boolean) => void;
+type ObsStatusListener = (connected: boolean) => void;
 
-export type ObsAuthError = 'auth-required' | 'auth-failed';
+type ObsAuthError = 'auth-required' | 'auth-failed';
 
 /**
  * obs-websocket v5 WebSocketCloseCode（官方 protocol.md）：
  * 4007 NotIdentified、4008 AlreadyIdentified、4009 AuthenticationFailed。
  * 4008/4009 按认证类熔断（错密码 / 未配认证被踢）；4007 同属握手失败，一并停重连。
  */
-export const OBS_CLOSE_NOT_IDENTIFIED = 4007;
+const OBS_CLOSE_NOT_IDENTIFIED = 4007;
 export const OBS_CLOSE_ALREADY_IDENTIFIED = 4008;
 export const OBS_CLOSE_AUTHENTICATION_FAILED = 4009;
 
@@ -78,7 +78,7 @@ export function isLoopbackObsUrl(raw: string): boolean {
   return !!m && m.slice(1).every((part) => Number(part) <= 255);
 }
 
-export type ObsRecordAction = 'start' | 'stopNow' | 'stopDelayed' | 'none';
+type ObsRecordAction = 'start' | 'stopNow' | 'stopDelayed' | 'none';
 
 /** 对局结束有结果时再等一会儿停录，给结算画面留时间 */
 export const OBS_STOP_DELAY_MS = 3000;

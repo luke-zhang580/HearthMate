@@ -18,7 +18,7 @@ export {
  */
 
 /** 脱敏文案（由调用方从 i18n 解析后传入，保持本函数纯净） */
-export interface MaskLabels {
+interface MaskLabels {
   /** 构筑对手名替换文案（如「对手」） */
   opponent: string;
   /** 战棋玩家序号文案，如 (n) => `对手 ${n}`；缺省回退 opponent */

@@ -23,17 +23,17 @@ export const CARD_SETS_CACHE_VERSION = 1;
 export const STANDARD_SETS_MIN_MATCHED = 400;
 export const ARENA_SETS_MIN_MATCHED = 150;
 export const CARD_SETS_MIN_DISTINCT = 3;
-export const CARD_SETS_MAX_DISTINCT = 20;
+const CARD_SETS_MAX_DISTINCT = 20;
 
 export type CardSetsSource = 'derived' | 'cache' | 'builtin';
 
-export interface CardSetsDerivation {
+interface CardSetsDerivation {
   sets: string[];
   /** 回查到 set 码的卡数（诊断用：突然变小就是上游改版或卡表没跟上） */
   matched: number;
 }
 
-export type CardSetsDeriveResult =
+type CardSetsDeriveResult =
   ({ ok: true } & CardSetsDerivation) | { ok: false; reason: string; matched: number };
 
 /**
@@ -67,10 +67,10 @@ export function deriveSetsFrom<T>(
  * ------------------------------------------------------------------------- */
 
 /** 与 officialCards.ts 同一个公开端点；`set=standard` 由暴雪按轮换维护，不需要我们跟版本 */
-export const OFFICIAL_CARDS_API = 'https://hearthstone.blizzard.com/en-us/api/cards';
+const OFFICIAL_CARDS_API = 'https://hearthstone.blizzard.com/en-us/api/cards';
 /** 带 locale 时文本字段只返回一种语言，整页从 2.8 MB 降到约 380 KB */
-export const OFFICIAL_STANDARD_PAGE_SIZE = 500;
-export const OFFICIAL_STANDARD_MAX_PAGES = 8;
+const OFFICIAL_STANDARD_PAGE_SIZE = 500;
+const OFFICIAL_STANDARD_MAX_PAGES = 8;
 export const OFFICIAL_STANDARD_MAX_BYTES = 8 * 1024 * 1024;
 
 export function officialStandardPageUrl(page: number): string {
@@ -80,7 +80,7 @@ export function officialStandardPageUrl(page: number): string {
   );
 }
 
-export interface OfficialCardsPage {
+interface OfficialCardsPage {
   dbfIds: number[];
   pageCount: number;
 }
@@ -108,7 +108,7 @@ export function parseOfficialCardsPage(json: unknown): OfficialCardsPage | undef
  * 磁盘缓存
  * ------------------------------------------------------------------------- */
 
-export interface CardSetsCache {
+interface CardSetsCache {
   v: number;
   /** 派生时的 HearthstoneJSON build；build 未变就不必重新派生 */
   build?: number;
@@ -156,7 +156,7 @@ export function decodeCardSetsCache(text: string): CardSetsCache | undefined {
  * 诊断
  * ------------------------------------------------------------------------- */
 
-export interface CardSetsPoolStatus {
+interface CardSetsPoolStatus {
   source: CardSetsSource;
   /** 当前生效的系列码（已排序），供状态页与测试比对 */
   sets: string[];

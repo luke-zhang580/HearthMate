@@ -41,7 +41,7 @@ import {
   generationStillCurrent,
 } from './overlayPolicy';
 
-export interface MainCloudHost {
+interface MainCloudHost {
   ctx: AppContext;
   broadcast(): void;
   bundledDataFiles(fileName: string): string[];
@@ -186,7 +186,7 @@ export function stopCloudStats(): void {
   hostOf().ctx.cloudStatsStaleAt = undefined;
 }
 
-export function scheduleCloudStatsRetry(): void {
+function scheduleCloudStatsRetry(): void {
   if (
     hasActiveTimer(hostOf().ctx.cloudStartupTimer) ||
     !hostOf().ctx.settings.all.cloudStatsEnabled
@@ -203,7 +203,7 @@ export function scheduleCloudStatsRetry(): void {
   if (timerShouldUnref(startupTimer)) startupTimer.unref();
 }
 
-export function constructedMulliganSlice(): ConstructedMulliganSlice {
+function constructedMulliganSlice(): ConstructedMulliganSlice {
   if (!instancePresent(hostOf().ctx.tracker)) return {};
   return constructedMulliganSliceFrom(
     hostOf().ctx.tracker.gameVM().coinPlay,

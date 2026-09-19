@@ -9,7 +9,7 @@
  */
 
 /** 单步：一次攻击 / 一次伤害 / 一次阵亡 */
-export interface BgSimSampleStep {
+interface BgSimSampleStep {
   /** 引擎动作类型（attack / damage / minion-death / spawn / start-of-combat …） */
   type: string;
   /** 动作发起方 cardId；解析不到即缺省 */
@@ -30,7 +30,7 @@ export interface BgSimSample {
 }
 
 /** 单条样本最多保留的步骤数：够看懂一局走向，又不会把广播帧撑大 */
-export const BG_SIM_SAMPLE_STEPS_MAX = 40;
+const BG_SIM_SAMPLE_STEPS_MAX = 40;
 
 interface RawEntity {
   entityId?: number;

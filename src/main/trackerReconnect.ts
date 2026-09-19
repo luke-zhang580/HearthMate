@@ -87,7 +87,7 @@ type MapKey = (typeof RECONNECT_HISTORY_MAP_KEYS)[number];
 type SetKey = (typeof RECONNECT_HISTORY_SET_KEYS)[number];
 type DeepKey = (typeof RECONNECT_HISTORY_DEEP_KEYS)[number];
 
-export type ReconnectHistoryKey = ScalarKey | MapKey | SetKey | DeepKey;
+type ReconnectHistoryKey = ScalarKey | MapKey | SetKey | DeepKey;
 export const RECONNECT_HISTORY_KEYS: readonly ReconnectHistoryKey[] = [
   ...RECONNECT_HISTORY_SCALAR_KEYS,
   ...RECONNECT_HISTORY_MAP_KEYS,
@@ -95,7 +95,7 @@ export const RECONNECT_HISTORY_KEYS: readonly ReconnectHistoryKey[] = [
   ...RECONNECT_HISTORY_DEEP_KEYS,
 ];
 
-export type ReconnectHistoryState = Pick<ConstructedSession, ReconnectHistoryKey>;
+type ReconnectHistoryState = Pick<ConstructedSession, ReconnectHistoryKey>;
 
 /* 编译期形状对照：把字段放错分组（例如把 Map 写进 SCALAR）会在这里报错。 */
 type IsScalar<T> = [T] extends [number | boolean | string | undefined] ? true : false;
@@ -109,7 +109,7 @@ void _mapShape;
 void _setShape;
 
 /** 重连快照的会话 / 时间印记（T-03）：只在同一会话回绑或崩溃后短时间内可消费。 */
-export interface ReconnectStamp {
+interface ReconnectStamp {
   logSessionKey: string;
   wall: number;
 }
@@ -126,7 +126,7 @@ export function reconnectSnapshotUsable(
   return now - stamp.wall <= ttlMs;
 }
 
-export function cloneGraveMap(map: ReadonlyMap<string, GraveEntry>): Map<string, GraveEntry> {
+function cloneGraveMap(map: ReadonlyMap<string, GraveEntry>): Map<string, GraveEntry> {
   return new Map(
     [...map].map(([key, entry]) => [
       key,
@@ -141,11 +141,11 @@ export function cloneGraveMap(map: ReadonlyMap<string, GraveEntry>): Map<string,
   );
 }
 
-export function cloneOppEntries(map: ReadonlyMap<number, DeckEntry>): Map<number, DeckEntry> {
+function cloneOppEntries(map: ReadonlyMap<number, DeckEntry>): Map<number, DeckEntry> {
   return new Map([...map].map(([dbf, entry]) => [dbf, { ...entry }]));
 }
 
-export function cloneOppHand(map: ReadonlyMap<number, OppHandRec>): Map<number, OppHandRec> {
+function cloneOppHand(map: ReadonlyMap<number, OppHandRec>): Map<number, OppHandRec> {
   return new Map([...map].map(([entityId, rec]) => [entityId, { ...rec }]));
 }
 
@@ -243,8 +243,8 @@ export const RECONNECT_DECK_KEYS = [
   'pendingDeckExit',
 ] as const satisfies readonly (keyof ConstructedSession)[];
 
-export type ReconnectOracleKey = (typeof RECONNECT_ORACLE_KEYS)[number];
-export type ReconnectDeckKey = (typeof RECONNECT_DECK_KEYS)[number];
+type ReconnectOracleKey = (typeof RECONNECT_ORACLE_KEYS)[number];
+type ReconnectDeckKey = (typeof RECONNECT_DECK_KEYS)[number];
 
 /**
  * 一份重连快照 = 一次深拷贝 + 三张白名单（history / oracle / deck），

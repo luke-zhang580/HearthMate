@@ -17,12 +17,12 @@ export const MAX_PENDING_MATCH_WRITES = 200;
 /** 单条记录跨启动累计重试上限：超过即判永久失败。 */
 export const MAX_MATCH_WRITE_ATTEMPTS = 40;
 /** failed 列表只保留最近 N 条供状态页计数与人工排查。 */
-export const MAX_FAILED_MATCH_WRITES = 50;
+const MAX_FAILED_MATCH_WRITES = 50;
 /**
  * 读盘未得到「磁盘内容已被安全保留」的结论后，write() 拒写的可判别错误串
  *（与 SettingsStore.SETTINGS_LOAD_FAILED / DeckLibrary.DECK_LIBRARY_LOAD_FAILED 同口径）。
  */
-export const PENDING_SPILL_LOAD_FAILED =
+const PENDING_SPILL_LOAD_FAILED =
   'pending-spill-load-failed; refusing to overwrite pending-matches.json';
 
 export interface PendingMatchWrite {
@@ -40,7 +40,7 @@ export interface FailedMatchWrite {
   at: number;
 }
 
-export interface PendingMatchFile {
+interface PendingMatchFile {
   v: 1;
   pending: PendingMatchWrite[];
   failed: FailedMatchWrite[];

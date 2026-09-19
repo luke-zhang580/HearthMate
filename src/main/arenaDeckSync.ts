@@ -25,7 +25,7 @@ export const ARENA_DECK_SOURCE_RULES = [
   { source: 'partial-deckstring', authoritative: false, replace: false },
 ] as const;
 
-export type ArenaDeckDecode = {
+type ArenaDeckDecode = {
   slots: { cardId: string; count: number }[];
   totalCards: number;
   mappedCards: number;

@@ -10,7 +10,7 @@
  */
 import { deflateSync } from 'node:zlib';
 
-export interface Rgba {
+interface Rgba {
   r: number;
   g: number;
   b: number;
@@ -149,7 +149,7 @@ function downsample(src: Canvas, size: number, scale: number): Uint8Array {
   return out;
 }
 
-export const TRAY_SUPERSAMPLE = 4;
+const TRAY_SUPERSAMPLE = 4;
 
 /** 画一张 size×size 的托盘图标位图（RGBA） */
 export function drawTrayIconBitmap(size: number, scale = TRAY_SUPERSAMPLE): Uint8Array {
