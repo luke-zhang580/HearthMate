@@ -1,0 +1,551 @@
+//! 密钥存储（`src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
+//!
+//! 需要长期保存的三个密钥：
+//!
+//! | 键 | TS 出处 | 内容 |
+//! | --- | --- | --- |
+//! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（`safeStorage:v1:` 前缀） | Twitch 聊天令牌 |
+//! | [`KEY_OBS_PASSWORD`] | `settings.json` 的 `obsPassword`（同上） | obs-websocket 密码 |
+//! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token` | 覆盖页访问 token |
+//!
+//! # 后端选择
+//!
+//! | 平台 | 后端 | 说明 |
+//! | --- | --- | --- |
+//! | Windows | `keyring` → **凭据管理器**（Credential Manager） | 目标平台，与 Electron 的 DPAPI 同一信任边界 |
+//! | 其它（Linux 开发机） | [`FileStore`]：用户数据目录下 `secrets.json`，`0600` | **明文**，只为让开发机能跑通；见下 |
+//!
+//! Linux 上**刻意不接** `keyring` 的 secret-service：本项目的目标平台只有 Windows
+//! （规格 §0），而 secret-service 需要 DBus + 已解锁的钥匙环，无头开发机上必然失败并
+//! 拖进十余个只在 Linux 有意义的依赖（`zbus-secret-service` / `num-bigint` / `aes` …）。
+//! 因此非 Windows 一律走文件回落，并在打开时打一条 `warn!` 明示「明文落盘」。
+//! 需要在 Linux 上真正加密时，打开 `keyring` 的 `sync-secret-service` 特性并把
+//! [`open_default`] 的分支改掉即可——接口不用动。
+//!
+//! # 与 Electron 版的兼容性（重要）
+//!
+//! TS 版把密钥写在 `settings.json` 里，形如 `safeStorage:v1:<base64>`，密文由 Electron 的
+//! `safeStorage.encryptString` 产生（Windows 上是 DPAPI + Chromium 自己的封装头）。
+//! **Rust 侧解不开这些密文**：Electron 的封装格式不是公开契约，也没有对应的 Rust 实现。
+//!
+//! 因此迁移口径是：
+//!
+//! 1. 读设置时若值以 [`ENCRYPTED_SECRET_PREFIX`] 开头（[`is_encrypted_secret`]），
+//!    **视为缺失**——不报错、不把密文当明文用；
+//! 2. `twitchOauth` / `obsPassword` 缺失即对应集成不启动，设置页提示用户重新填一次；
+//! 3. `httpOverlayToken` 缺失时重新生成，并置 `hs.httpOverlayTokenReset`（M-28 既有口径，
+//!    状态页提示「旧的 OBS 浏览器源地址已失效，请重新复制」）——TS 版在跨机器恢复
+//!    safeStorage 密文时走的就是这条路径，用户对它的表现已经熟悉。
+//!
+//! 这条口径由 [`decode_settings_secret`] 单点实现，W1-shell 的设置加载直接调用。
+
+use std::{collections::BTreeMap, path::PathBuf};
+
+use super::IntegrationError;
+
+/// Twitch 聊天令牌。
+pub const KEY_TWITCH_OAUTH: &str = "twitchOauth";
+/// obs-websocket 密码。
+pub const KEY_OBS_PASSWORD: &str = "obsPassword";
+/// OBS 浏览器源访问 token。
+pub const KEY_HTTP_OVERLAY_TOKEN: &str = "httpOverlayToken";
+
+/// 所有登记在册的密钥键（用于诊断导出时的「有 / 无」列举，绝不导出值）。
+pub const ALL_SECRET_KEYS: &[&str] = &[KEY_TWITCH_OAUTH, KEY_OBS_PASSWORD, KEY_HTTP_OVERLAY_TOKEN];
+
+/// 凭据管理器里的服务名（Windows 凭据的 Target Name 前缀）。
+pub const KEYRING_SERVICE: &str = "HearthMate";
+
+/// Electron `safeStorage` 密文的前缀（`src/main/settings.ts:17`）。
+pub const ENCRYPTED_SECRET_PREFIX: &str = "safeStorage:v1:";
+
+/// 文件回落后端的文件名。
+pub const SECRETS_FILE_NAME: &str = "secrets.json";
+
+/// 值是否为 Electron safeStorage 密文（Rust 侧解不开）。
+#[must_use]
+pub fn is_encrypted_secret(value: &str) -> bool {
+    value.starts_with(ENCRYPTED_SECRET_PREFIX)
+}
+
+/// 剥掉 `safeStorage:v1:` 前缀（`settings.ts:23 unwrapEncryptedSecret`）。
+///
+/// 只用于诊断与迁移判断——载荷本身 Rust 解不开。
+#[must_use]
+pub fn unwrap_encrypted_secret(value: &str) -> Option<&str> {
+    value.strip_prefix(ENCRYPTED_SECRET_PREFIX)
+}
+
+/// 从 `settings.json` 里读出的密钥值 → 可用的明文。
+///
+/// Electron 密文（`safeStorage:v1:…`）一律返回 `None`（视为缺失，见模块头），
+/// 旧明文与 Rust 版自己写的明文原样返回；空串也算缺失。
+#[must_use]
+pub fn decode_settings_secret(raw: &str) -> Option<&str> {
+    if raw.is_empty() || is_encrypted_secret(raw) {
+        return None;
+    }
+    Some(raw)
+}
+
+/// 密钥后端。
+///
+/// 三个方法都不 panic：后端不可用时返回 [`IntegrationError::Secret`]，
+/// 调用方按「密钥缺失」降级（对应集成不启动）。
+pub trait SecretStore: std::fmt::Debug + Send + Sync {
+    /// 读一个密钥；不存在返回 `Ok(None)`。
+    ///
+    /// # Errors
+    ///
+    /// 后端读失败（钥匙环锁定、文件损坏等）。
+    fn get(&self, key: &str) -> Result<Option<String>, IntegrationError>;
+
+    /// 写一个密钥（覆盖）。
+    ///
+    /// # Errors
+    ///
+    /// 后端写失败。
+    fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError>;
+
+    /// 删一个密钥；不存在视为成功。
+    ///
+    /// # Errors
+    ///
+    /// 后端删除失败。
+    fn delete(&self, key: &str) -> Result<(), IntegrationError>;
+
+    /// 后端名字（诊断用）。
+    fn backend(&self) -> &'static str;
+}
+
+fn secret_err(op: &'static str, detail: impl std::fmt::Display) -> IntegrationError {
+    IntegrationError::Secret {
+        op,
+        detail: detail.to_string(),
+    }
+}
+
+/* ═════════════════════════════ Windows 凭据管理器 ═════════════════════════════ */
+
+#[cfg(windows)]
+mod keyring_store {
+    //! `keyring` 后端。Windows 上落在凭据管理器（Generic Credential，
+    //! Target Name = `HearthMate.<key>`）。
+
+    use super::{secret_err, IntegrationError, SecretStore, KEYRING_SERVICE};
+
+    /// Windows 凭据管理器后端。
+    #[derive(Debug, Default)]
+    pub struct KeyringStore;
+
+    impl KeyringStore {
+        fn entry(key: &str) -> Result<keyring::Entry, IntegrationError> {
+            keyring::Entry::new(KEYRING_SERVICE, key).map_err(|e| secret_err("open", e))
+        }
+    }
+
+    impl SecretStore for KeyringStore {
+        fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
+            match Self::entry(key)?.get_password() {
+                Ok(v) => Ok(Some(v)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(secret_err("get", e)),
+            }
+        }
+
+        fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
+            Self::entry(key)?
+                .set_password(value)
+                .map_err(|e| secret_err("set", e))
+        }
+
+        fn delete(&self, key: &str) -> Result<(), IntegrationError> {
+            match Self::entry(key)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(e) => Err(secret_err("delete", e)),
+            }
+        }
+
+        fn backend(&self) -> &'static str {
+            "windows-credential-manager"
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use keyring_store::KeyringStore;
+
+/* ═══════════════════════════════ 文件回落后端 ═══════════════════════════════ */
+
+/// 明文文件后端：用户数据目录下 [`SECRETS_FILE_NAME`]，Unix 上权限 `0600`。
+///
+/// **只用于非 Windows 的开发机**。每次读写都重新过一遍文件，没有内存缓存——
+/// 密钥的读写频率是「设置变更时一次」，不值得为它引入缓存一致性问题。
+#[derive(Debug, Clone)]
+pub struct FileStore {
+    path: PathBuf,
+}
+
+impl FileStore {
+    /// 指定文件路径。
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// 用户数据目录下的默认位置。
+    #[must_use]
+    pub fn in_dir(dir: &std::path::Path) -> Self {
+        Self::new(dir.join(SECRETS_FILE_NAME))
+    }
+
+    fn load(&self) -> Result<BTreeMap<String, String>, IntegrationError> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| secret_err("get", e)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(secret_err("get", e)),
+        }
+    }
+
+    /// 原子写 + `0600`（先写同目录临时文件，设好权限再 rename）。
+    fn store(&self, map: &BTreeMap<String, String>) -> Result<(), IntegrationError> {
+        let body = serde_json::to_string_pretty(map).map_err(|e| secret_err("set", e))?;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| secret_err("set", e))?;
+        }
+        let tmp = self.path.with_extension("tmp");
+        std::fs::write(&tmp, body).map_err(|e| secret_err("set", e))?;
+        restrict_permissions(&tmp)?;
+        std::fs::rename(&tmp, &self.path).map_err(|e| secret_err("set", e))
+    }
+}
+
+/// Unix 上把文件权限收到 `0600`；其它平台无操作（Windows 走凭据管理器，不会到这里）。
+#[cfg(unix)]
+fn restrict_permissions(path: &std::path::Path) -> Result<(), IntegrationError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| secret_err("set", e))
+}
+
+#[cfg(not(unix))]
+fn restrict_permissions(_path: &std::path::Path) -> Result<(), IntegrationError> {
+    Ok(())
+}
+
+impl SecretStore for FileStore {
+    fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
+        Ok(self.load()?.get(key).cloned())
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
+        let mut map = self.load()?;
+        map.insert(key.to_owned(), value.to_owned());
+        self.store(&map)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), IntegrationError> {
+        let mut map = self.load()?;
+        if map.remove(key).is_none() {
+            return Ok(());
+        }
+        self.store(&map)
+    }
+
+    fn backend(&self) -> &'static str {
+        "plaintext-file"
+    }
+}
+
+/// 内存后端：单测与「密钥库整体不可用」时的最后回落（进程退出即丢）。
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    map: std::sync::Mutex<BTreeMap<String, String>>,
+}
+
+impl SecretStore for MemoryStore {
+    fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
+        self.map
+            .lock()
+            .map(|m| m.get(key).cloned())
+            .map_err(|e| secret_err("get", e))
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
+        self.map
+            .lock()
+            .map(|mut m| {
+                m.insert(key.to_owned(), value.to_owned());
+            })
+            .map_err(|e| secret_err("set", e))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), IntegrationError> {
+        self.map
+            .lock()
+            .map(|mut m| {
+                m.remove(key);
+            })
+            .map_err(|e| secret_err("delete", e))
+    }
+
+    fn backend(&self) -> &'static str {
+        "memory"
+    }
+}
+
+/// 按平台选后端：Windows → 凭据管理器；其它 → 用户数据目录下的明文文件。
+///
+/// `dir` 是用户数据目录（[`crate::paths::user_data_dir`]）。
+#[must_use]
+pub fn open_default(dir: &std::path::Path) -> Box<dyn SecretStore> {
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        Box::new(KeyringStore)
+    }
+    #[cfg(not(windows))]
+    {
+        tracing::warn!(
+            path = %dir.join(SECRETS_FILE_NAME).display(),
+            "非 Windows 平台：密钥以明文存放（开发机口径，见 integrations::secrets 模块头）"
+        );
+        Box::new(FileStore::in_dir(dir))
+    }
+}
+
+/* ═════════════════════════════ 覆盖页 token 的装载 ═════════════════════════════ */
+
+/// 覆盖页 token 的装载结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedOverlayToken {
+    /// 可用的 token（32 hex 小写）
+    pub token: String,
+    /// 是否是「曾有过但读不回来、本次重新生成的」（→ `hs.httpOverlayTokenReset`）
+    pub reset: bool,
+    /// 本次是否写回了密钥库
+    pub persisted: bool,
+}
+
+/// 取出（必要时生成并落盘）覆盖页 token。
+///
+/// 对应 TS `mainIntegrations.ts:212 syncHttpOverlay` 的前半段：
+///
+/// | TS 分支 | 这里 |
+/// | --- | --- |
+/// | 读 `http-overlay.token` 文件 | [`SecretStore::get`] |
+/// | `safeStorage:v1:` 密文解不开 → 重新生成 + `httpOverlayTokenReset` | 同（Electron 密文一律解不开，见模块头） |
+/// | 形状不合法 → 重新生成 | [`super::http_overlay::normalize_or_new_token`] |
+/// | 内容变了才写盘 | [`super::http_overlay::http_overlay_token_needs_persist`] |
+///
+/// # Errors
+///
+/// 只有**写回**失败才返回错误（此时 token 仍可用，只是下次启动会换一个）；
+/// 读失败按「没有」处理并记一条 `warn!`。
+pub fn load_overlay_token(store: &dyn SecretStore) -> Result<LoadedOverlayToken, IntegrationError> {
+    use super::http_overlay::{
+        http_overlay_token_needs_persist, normalize_or_new_token, token_is_well_formed,
+    };
+
+    let stored = match store.get(KEY_HTTP_OVERLAY_TOKEN) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "读取覆盖页 token 失败，按缺失处理");
+            None
+        }
+    };
+    let had_something = stored.as_ref().is_some_and(|s| !s.trim().is_empty());
+    let usable = stored
+        .as_deref()
+        .map(str::trim)
+        .and_then(decode_settings_secret)
+        .filter(|t| token_is_well_formed(t))
+        .map(str::to_ascii_lowercase);
+
+    let reset = had_something && usable.is_none();
+    let token = normalize_or_new_token(usable.as_deref());
+    let persisted =
+        if http_overlay_token_needs_persist(true, stored.as_deref().unwrap_or_default(), &token) {
+            store.set(KEY_HTTP_OVERLAY_TOKEN, &token)?;
+            true
+        } else {
+            false
+        };
+    Ok(LoadedOverlayToken {
+        token,
+        reset,
+        persisted,
+    })
+}
+
+/// 轮换覆盖页 token 并落盘（`rotate-http-overlay-token` 命令的存储侧）。
+///
+/// # Errors
+///
+/// 写密钥库失败。
+pub fn rotate_overlay_token(store: &dyn SecretStore) -> Result<String, IntegrationError> {
+    let token = super::http_overlay::new_token();
+    store.set(KEY_HTTP_OVERLAY_TOKEN, &token)?;
+    Ok(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        decode_settings_secret, is_encrypted_secret, load_overlay_token, rotate_overlay_token,
+        unwrap_encrypted_secret, FileStore, MemoryStore, SecretStore, ALL_SECRET_KEYS,
+        ENCRYPTED_SECRET_PREFIX, KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
+    };
+    use crate::integrations::http_overlay::token_is_well_formed;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn electron_ciphertext_is_treated_as_missing() {
+        assert!(is_encrypted_secret("safeStorage:v1:AQID"));
+        assert!(!is_encrypted_secret("plain"));
+        assert_eq!(unwrap_encrypted_secret("safeStorage:v1:AQID"), Some("AQID"));
+        assert_eq!(unwrap_encrypted_secret("plain"), None);
+        // 解不开的密文一律视为缺失，不能把密文当明文用
+        assert_eq!(decode_settings_secret("safeStorage:v1:AQID"), None);
+        assert_eq!(decode_settings_secret(""), None);
+        assert_eq!(decode_settings_secret("oauth:abc"), Some("oauth:abc"));
+        assert_eq!(ENCRYPTED_SECRET_PREFIX, "safeStorage:v1:");
+    }
+
+    #[test]
+    fn memory_store_round_trip() {
+        let s = MemoryStore::default();
+        assert_eq!(s.backend(), "memory");
+        assert_eq!(s.get(KEY_TWITCH_OAUTH).expect("get"), None);
+        s.set(KEY_TWITCH_OAUTH, "oauth:abc").expect("set");
+        assert_eq!(
+            s.get(KEY_TWITCH_OAUTH).expect("get").as_deref(),
+            Some("oauth:abc")
+        );
+        s.set(KEY_TWITCH_OAUTH, "oauth:def").expect("覆盖");
+        assert_eq!(
+            s.get(KEY_TWITCH_OAUTH).expect("get").as_deref(),
+            Some("oauth:def")
+        );
+        s.delete(KEY_TWITCH_OAUTH).expect("delete");
+        assert_eq!(s.get(KEY_TWITCH_OAUTH).expect("get"), None);
+        // 删不存在的键视为成功
+        s.delete(KEY_OBS_PASSWORD).expect("删不存在");
+        assert_eq!(ALL_SECRET_KEYS.len(), 3);
+    }
+
+    #[test]
+    fn file_store_round_trip_and_permissions() {
+        let dir = std::env::temp_dir().join(format!("hm-secrets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建目录");
+        let store = FileStore::in_dir(&dir);
+        assert_eq!(store.backend(), "plaintext-file");
+        // 文件不存在时读出 None 而不是报错
+        assert_eq!(store.get(KEY_OBS_PASSWORD).expect("get"), None);
+        store.set(KEY_OBS_PASSWORD, "pw").expect("set");
+        store.set(KEY_TWITCH_OAUTH, "oauth:abc").expect("set");
+        assert_eq!(
+            store.get(KEY_OBS_PASSWORD).expect("get").as_deref(),
+            Some("pw")
+        );
+        // 换一个实例读同一个文件（跨进程语义）
+        let reopened = FileStore::in_dir(&dir);
+        assert_eq!(
+            reopened.get(KEY_TWITCH_OAUTH).expect("get").as_deref(),
+            Some("oauth:abc")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(dir.join(super::SECRETS_FILE_NAME))
+                .expect("stat")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "密钥文件必须是 0600");
+        }
+        store.delete(KEY_OBS_PASSWORD).expect("delete");
+        assert_eq!(store.get(KEY_OBS_PASSWORD).expect("get"), None);
+        assert_eq!(
+            store.get(KEY_TWITCH_OAUTH).expect("get").as_deref(),
+            Some("oauth:abc"),
+            "删一个不应影响另一个"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 首次启动：没有 token → 生成并落盘，不算 reset。
+    #[test]
+    fn overlay_token_first_run() {
+        let store = MemoryStore::default();
+        let loaded = load_overlay_token(&store).expect("装载");
+        assert!(token_is_well_formed(&loaded.token));
+        assert!(!loaded.reset, "第一次没有 token 不算重置");
+        assert!(loaded.persisted);
+        assert_eq!(
+            store.get(KEY_HTTP_OVERLAY_TOKEN).expect("get").as_deref(),
+            Some(loaded.token.as_str())
+        );
+    }
+
+    /// 二次启动：token 稳定，不重复打盘。
+    #[test]
+    fn overlay_token_is_stable() {
+        let store = MemoryStore::default();
+        store.set(KEY_HTTP_OVERLAY_TOKEN, TOKEN).expect("预置");
+        let loaded = load_overlay_token(&store).expect("装载");
+        assert_eq!(loaded.token, TOKEN);
+        assert!(!loaded.reset);
+        assert!(!loaded.persisted, "内容没变就不该写盘");
+    }
+
+    /// 跨机器恢复的 Electron 密文 → 重新生成并置 reset（M-28）。
+    #[test]
+    fn overlay_token_reset_on_unreadable_ciphertext() {
+        let store = MemoryStore::default();
+        store
+            .set(KEY_HTTP_OVERLAY_TOKEN, "safeStorage:v1:AQIDBAUGBwg=")
+            .expect("预置");
+        let loaded = load_overlay_token(&store).expect("装载");
+        assert!(token_is_well_formed(&loaded.token));
+        assert!(loaded.reset, "曾有 token 却读不回来必须提示地址失效");
+        assert!(loaded.persisted);
+        assert_ne!(loaded.token, "safeStorage:v1:AQIDBAUGBwg=");
+    }
+
+    /// 形状不合法的旧值同样重新生成并置 reset。
+    #[test]
+    fn overlay_token_reset_on_malformed() {
+        let store = MemoryStore::default();
+        store.set(KEY_HTTP_OVERLAY_TOKEN, "nope").expect("预置");
+        let loaded = load_overlay_token(&store).expect("装载");
+        assert!(token_is_well_formed(&loaded.token));
+        assert!(loaded.reset);
+    }
+
+    /// 大写形态的合法 token 转小写沿用，不算重置。
+    #[test]
+    fn overlay_token_uppercase_is_normalized() {
+        let store = MemoryStore::default();
+        store
+            .set(KEY_HTTP_OVERLAY_TOKEN, &TOKEN.to_uppercase())
+            .expect("预置");
+        let loaded = load_overlay_token(&store).expect("装载");
+        assert_eq!(loaded.token, TOKEN);
+        assert!(!loaded.reset);
+        assert!(loaded.persisted, "大小写归一后要写回");
+    }
+
+    #[test]
+    fn rotate_writes_new_token() {
+        let store = MemoryStore::default();
+        store.set(KEY_HTTP_OVERLAY_TOKEN, TOKEN).expect("预置");
+        let next = rotate_overlay_token(&store).expect("轮换");
+        assert!(token_is_well_formed(&next));
+        assert_ne!(next, TOKEN);
+        assert_eq!(
+            store.get(KEY_HTTP_OVERLAY_TOKEN).expect("get").as_deref(),
+            Some(next.as_str())
+        );
+    }
+}

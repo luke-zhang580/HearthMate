@@ -107,6 +107,7 @@ use hm_core::types::DeckVM;
 
 pub mod http_overlay;
 pub mod obs;
+pub mod secrets;
 pub mod streamer;
 pub mod twitch;
 
@@ -220,6 +221,85 @@ pub enum IntegrationError {
     NotStarted,
 }
 
+/// 三个集成的状态汇总，喂给 `AppState.hs` 的对应字段。
+///
+/// 字段名与 `src/shared/types.ts` 的 `HsVM` 逐条对应（见 `hm_core::types` 里
+/// `obs_connected` / `obs_foreign_recording` / `obs_auth_error` / `obs_remote_blocked` /
+/// `twitch_connected` / `twitch_auth_error` / `http_overlay_ready` / `http_overlay_token_reset`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IntegrationsStatus {
+    /// OBS 连接与录像状态
+    pub obs: obs::ObsStatus,
+    /// Twitch 连接与登录失败原文
+    pub twitch: twitch::TwitchStatus,
+    /// HTTP 覆盖页监听状态
+    pub http_overlay: http_overlay::HttpOverlayStatus,
+}
+
+/// 三个集成的持有者。W1-shell 的 `AppContext` 持一份。
+///
+/// 只是个便利聚合：三个集成各自独立，互不通信。
+#[derive(Debug, Default)]
+pub struct Integrations {
+    /// OBS 自动录制
+    pub obs: obs::ObsIntegration,
+    /// Twitch 聊天机器人
+    pub twitch: twitch::TwitchIntegration,
+    /// OBS 浏览器源 HTTP 覆盖页
+    pub http_overlay: http_overlay::HttpOverlayIntegration,
+}
+
+impl Integrations {
+    /// 按当前设置重新拉起三个集成（设置变更时调用；等价 TS 的
+    /// `syncObsClient()` + `syncTwitchBot()` + `syncHttpOverlay()`）。
+    ///
+    /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个，失败原因按序返回。
+    pub fn sync(
+        &mut self,
+        settings: &hm_core::types::AppSettings,
+        host: &std::sync::Arc<dyn IntegrationHost>,
+        token: &str,
+    ) -> Vec<IntegrationError> {
+        let mut errs = Vec::new();
+        if let Err(e) = self
+            .obs
+            .start(&obs::ObsConfig::from_settings(settings), host)
+        {
+            errs.push(e);
+        }
+        if let Err(e) = self
+            .twitch
+            .start(&twitch::TwitchConfig::from_settings(settings), host)
+        {
+            errs.push(e);
+        }
+        if let Err(e) = self.http_overlay.start(
+            &http_overlay::HttpOverlayConfig::from_settings(settings, token),
+            host,
+        ) {
+            errs.push(e);
+        }
+        errs
+    }
+
+    /// 三个集成的当前状态。
+    #[must_use]
+    pub fn status(&self) -> IntegrationsStatus {
+        IntegrationsStatus {
+            obs: self.obs.status(),
+            twitch: self.twitch.status(),
+            http_overlay: self.http_overlay.status(),
+        }
+    }
+
+    /// 全部停机（退出前调用）。
+    pub fn stop_all(&mut self) {
+        self.obs.stop();
+        self.twitch.stop();
+        self.http_overlay.stop();
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_host {
     //! 单测共用的 [`IntegrationHost`] 桩：固定卡组 / 固定战绩 / 可切换的 `in_game`。
@@ -321,6 +401,47 @@ mod tests {
         );
         assert_eq!(host.winrate_summary(), WinrateSummary { w: 0, l: 0 });
         assert!(host.deck_vm().is_none());
+    }
+
+    /// 全部关掉时 `sync()` 不报错、状态全是默认值、`stop_all()` 可重复调用。
+    #[tokio::test]
+    async fn sync_with_everything_disabled_is_a_no_op() {
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let settings = hm_core::types::AppSettings::default();
+        let mut integrations = super::Integrations::default();
+        let errs = integrations.sync(&settings, &host, "0123456789abcdef0123456789abcdef");
+        assert!(errs.is_empty(), "三个开关都是关的，不该有错：{errs:?}");
+        assert_eq!(integrations.status(), super::IntegrationsStatus::default());
+        integrations.stop_all();
+        integrations.stop_all();
+        assert_eq!(integrations.status(), super::IntegrationsStatus::default());
+    }
+
+    /// 打开覆盖页（端口 0）后 `status()` 能汇总出就绪状态，另外两个仍是默认值。
+    #[tokio::test]
+    async fn sync_reports_per_integration_status() {
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::with_deck());
+        let mut integrations = super::Integrations::default();
+        // `AppSettings.httpOverlayPort = 0` 会被 http_overlay_listen_port 回退成 9666，
+        // 与并行跑的其它测试抢固定端口；这里绕开 from_settings，直接让内核选端口。
+        integrations
+            .http_overlay
+            .start(
+                &super::http_overlay::HttpOverlayConfig {
+                    enabled: true,
+                    port: 0,
+                    lang: hm_core::types::Lang::ZhCn,
+                    token: "0123456789abcdef0123456789abcdef".to_owned(),
+                },
+                &host,
+            )
+            .expect("监听");
+        let st = integrations.status();
+        assert!(st.http_overlay.ready);
+        assert!(st.http_overlay.bound_port.is_some_and(|p| p != 0));
+        assert_eq!(st.obs, super::obs::ObsStatus::default());
+        assert_eq!(st.twitch, super::twitch::TwitchStatus::default());
+        integrations.stop_all();
     }
 
     #[test]
