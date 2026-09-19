@@ -7,10 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# 生产网络实现（`hm_data::net::http_client::reqwest_client`）。
+#
+# 默认**关闭**：日常 `cargo test -p hm-data` 只跑纯逻辑与文件缓存，不必把 reqwest +
+# rustls + hyper 这一整棵依赖树编进共享 target（九个 worktree 共用 CARGO_TARGET_DIR）。
+# hm-app 在波次 2 装配时打开它。
+reqwest-client = ["dep:reqwest"]
+
 [dependencies]
 hm-core = { path = "../hm-core" }
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
+regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+flate2.workspace = true
+reqwest = { workspace = true, optional = true }
