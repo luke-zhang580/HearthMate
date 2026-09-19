@@ -108,6 +108,8 @@ pub mod bg_api;
 pub mod constructed;
 pub mod counters;
 pub mod deck;
+pub mod decks_impl;
+pub mod deckstring_impl;
 pub mod match_;
 pub mod model;
 pub mod opp;
@@ -158,7 +160,8 @@ pub struct DeckCandidate {
 
 /// Decks.log 侧的卡组来源（TS `DecksLogParser` 被 tracker 用到的那一面）。
 ///
-/// 解析器本体属 W1-parser；这里只声明 tracker 需要的四项。
+/// 解析器本体属 W1-parser；这里只声明 tracker 需要的五项。
+/// hm-core 自带的实现见 [`decks_impl`]（`impl DecksSource for DecksLogParser`）。
 pub trait DecksSource: Send + Sync {
     /// TS `decks.bindableQueued`：可绑定的排队卡组。
     fn bindable_queued(&self) -> Option<DeckCandidate>;
@@ -168,6 +171,16 @@ pub trait DecksSource: Send + Sync {
     fn allow_stale_bind(&mut self);
     /// TS `decks.reset()`。
     fn reset(&mut self);
+
+    /// 喂一行 Decks.log（TS `Tracker.feedDecks` 的循环体）。
+    ///
+    /// 返回「这一行产出的块会不会触发 `syncDeck`」：TS 把 `onQueued` / `onEdited`
+    /// 都接到 `syncDeck`，`onLibrary`（登录时的收藏列表）**不接**。
+    /// 默认实现恒 `false`，[`NoDecks`] 与只做查询的宿主不必实现。
+    fn handle_line(&mut self, raw: &str) -> bool {
+        let _ = raw;
+        false
+    }
 }
 
 /// 无 Decks.log：没有任何自动候选。
@@ -274,6 +287,11 @@ pub struct Tracker {
     pub on_change: Box<dyn FnMut() + Send>,
     /// TS `onMatch(record, { catchup })`。
     pub on_match: Box<dyn FnMut(MatchRecord, bool) + Send>,
+    /// TS `clearAfterGame` 里的 `this.power.reset()`（解析器实体表清空）。
+    ///
+    /// 解析器不归 [`Tracker`] 所有（见本模块头「已知语义差异」第 7 条），
+    /// 清空动作因此走回调；默认空操作。宿主接法见 [`Tracker::with_power_reset`]。
+    pub on_power_reset: Box<dyn FnMut() + Send>,
 
     /* ── 编排状态（TS 里同名字段） ── */
     pub scene: Option<String>,
@@ -362,6 +380,7 @@ impl Tracker {
             log_anchor: Box::new(|_| 0),
             on_change: Box::new(|| {}),
             on_match: Box::new(|_, _| {}),
+            on_power_reset: Box::new(|| {}),
             scene: None,
             deck: DeckIndex::default(),
             sideboards: IndexMap::new(),
@@ -403,6 +422,17 @@ impl Tracker {
     #[must_use]
     pub fn with_bg(mut self, bg_ops: Box<dyn BgOps>) -> Self {
         self.bg_ops = bg_ops;
+        self
+    }
+
+    /// 注入 `PowerLogParser::reset` 的钩子（TS `clearAfterGame` 的 `this.power.reset()`）。
+    ///
+    /// 解析器的实体表 / 标签缓存归宿主（hm-app 的 watcher 线程）所有，[`Tracker`]
+    /// 只在「一局收尾」时通知它清空。**必须接**：不接的话跨局的实体 id 复用会把上一局的
+    /// 卡面带进新局。
+    #[must_use]
+    pub fn with_power_reset(mut self, reset: Box<dyn FnMut() + Send>) -> Self {
+        self.on_power_reset = reset;
         self
     }
 
@@ -501,6 +531,18 @@ impl Tracker {
         self.fire_change();
     }
 
+    /// 喂若干行 Decks.log（TS `feedDecks` + 构造函数里 `decks.onQueued/onEdited = syncDeck`）。
+    ///
+    /// TS 的 `feedDecks` 只是循环 `decks.handleLine(l)`，`syncDeck` 由解析器的回调触发；
+    /// Rust 侧 [`DecksSource::handle_line`] 把「要不要触发」作为返回值交回来。
+    pub fn feed_decks<'a>(&mut self, lines: impl IntoIterator<Item = &'a str>) {
+        for line in lines {
+            if self.decks.handle_line(line) {
+                self.on_decks_event();
+            }
+        }
+    }
+
     /// 排队 / 在收藏界面保存卡组（TS 构造函数里的 `syncDeck`）。
     pub fn on_decks_event(&mut self) {
         if self.cs.game.in_game {
@@ -572,11 +614,13 @@ impl Tracker {
 
     /// 对局结束后的完整回收（TS `clearAfterGame`）。
     ///
-    /// TS 里还会 `this.power.reset()`（解析器实体表）——解析器属 W1-parser，
-    /// 波次 2 在这里加回那一行。
+    /// 解析器不归本结构所有，`this.power.reset()` 因此走
+    /// [`Tracker::on_power_reset`] 回调（W2-core 接线，见本模块头第 7 条）。
+    /// 顺序与 TS 一致：先 `resetAfterGame()`，再 `power.reset()`，最后按 reason 丢快照。
     fn clear_after_game(&mut self, reason: ClearReason) {
         self.synthesized_bind = false;
         self.reset_after_game();
+        (self.on_power_reset)();
         if reason == ClearReason::GameEnded {
             self.reconnect_snapshot = None;
         }
