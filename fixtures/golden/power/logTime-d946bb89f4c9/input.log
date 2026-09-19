@@ -1,0 +1,48 @@
+D 20:10:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 20:10:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 20:10:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 20:10:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 20:10:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
+D 20:10:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 20:10:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 20:10:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=2
+D 20:10:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 20:10:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 20:10:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123
+D 20:10:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER
+D 20:10:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION
+D 20:10:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=PLAYSTATE value=LOST
+D 20:10:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON
+D 20:10:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE
+D 01:30:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 01:30:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 01:30:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 01:30:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 01:30:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
+D 01:30:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 01:30:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 01:30:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=2
+D 01:30:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 01:30:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 01:30:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123
+D 01:30:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER
+D 01:30:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION
+D 01:30:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=PLAYSTATE value=LOST
+D 01:30:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=PLAYSTATE value=WON
+D 01:30:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE
+D 09:15:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 09:15:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 09:15:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 09:15:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 09:15:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
+D 09:15:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 09:15:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 09:15:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=2
+D 09:15:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 09:15:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 09:15:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123
+D 09:15:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER
+D 09:15:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION
+D 09:15:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=PLAYSTATE value=LOST
+D 09:15:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON
+D 09:15:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE

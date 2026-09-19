@@ -1,0 +1,14 @@
+{"logTime":"03:14:15.1234567","type":"gameStart"}
+{"buildNumber":210000,"type":"gameMeta"}
+{"buildNumber":210000,"gameType":"GT_RANKED","type":"gameMeta"}
+{"buildNumber":210000,"formatType":"FT_STANDARD","gameType":"GT_RANKED","type":"gameMeta"}
+{"name":"我#12345","playerId":1,"type":"playerName"}
+{"name":"我#12345","playerId":1,"type":"localPlayer"}
+{"name":"Rival#456","playerId":2,"type":"playerName"}
+{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":23,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":1,"2":0},"type":"counts"}
+{"cardId":"CS2_029","controller":1,"entityId":23,"premium":0,"type":"reveal","zone":"HAND"}
+{"currentPlayerId":0,"turn":1,"type":"turn"}
+{"beingPlayed":true,"cardId":"CS2_029","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":23,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"localResolved":true,"logTime":"03:14:18.0000000","myName":"我#12345","oppName":"Rival#456","result":"WON","turns":1,"type":"gameOver"}

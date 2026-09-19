@@ -1,0 +1,1 @@
+[{"args":[[{"collectible":true,"cost":1,"dbfId":374,"id":"ORIG","name":"原始牌","type":"MINION"},{"collectible":true,"cost":2,"dbfId":999001,"id":"NEW","name":"变形牌","type":"MINION"}]],"method":"loadFromArray"}]

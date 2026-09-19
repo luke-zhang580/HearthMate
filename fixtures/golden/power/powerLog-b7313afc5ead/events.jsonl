@@ -1,0 +1,9 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"gameType":"GT_BATTLEGROUNDS","type":"gameMeta"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"name":"RivalA#1","playerId":2,"type":"playerName"}
+{"name":"RivalB#2","playerId":3,"type":"playerName"}
+{"name":"RivalC#3","playerId":4,"type":"playerName"}
+{"cardId":"","cardType":"PLAYER","controller":1,"entityId":2,"tag":"NEXT_OPPONENT_PLAYER_ID","type":"entityTag","value":3}
+{"localResolved":true,"logTime":"10:00:00.0000000","myName":"Me#123","oppName":"RivalB#2","result":"LOST","turns":0,"type":"gameOver"}

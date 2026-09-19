@@ -1,0 +1,1 @@
+[{"args":[[{"cost":2,"dbfId":2001,"id":"CS2_120","name":"河爪豺狼人","type":"MINION"},{"cost":1,"dbfId":2002,"id":"BG_MY_A","name":"我方随从","techLevel":1,"type":"MINION"},{"cost":0,"dbfId":2003,"id":"TB_BaconShop_HERO_01","name":"我方英雄","type":"HERO"},{"cost":0,"dbfId":2004,"id":"TB_BaconShop_HERO_02","name":"对手英雄","type":"HERO"}]],"method":"loadFromArray"}]

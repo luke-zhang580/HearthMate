@@ -1,0 +1,7 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"name":"Bob#1","playerId":1,"type":"playerName"}
+{"name":"Bob#1","playerId":1,"type":"localPlayer"}
+{"name":"Bob#12","playerId":2,"type":"playerName"}
+{"cards":[{"cardId":"A1","entityId":40}],"choiceId":7,"playerId":2,"type":"discover"}
+{"cards":[{"cardId":"A1","entityId":40}],"choiceId":7,"playerId":2,"type":"discover"}
+{"choiceId":7,"type":"discoverEnd"}

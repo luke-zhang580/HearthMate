@@ -1,0 +1,15 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"buildNumber":244584,"type":"gameMeta"}
+{"buildNumber":244584,"gameType":"GT_RANKED","type":"gameMeta"}
+{"buildNumber":244584,"formatType":"FT_STANDARD","gameType":"GT_RANKED","type":"gameMeta"}
+{"buildNumber":244584,"formatType":"FT_STANDARD","gameType":"GT_RANKED","scenarioId":2,"type":"gameMeta"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"cardId":"HERO_08","cardType":"HERO","controller":1,"entityId":10,"tag":"HEALTH","type":"entityTag","value":30,"zone":"PLAY"}
+{"cardId":"HERO_08","cardType":"HERO","controller":1,"entityId":10,"tag":"ARMOR","type":"entityTag","value":4,"zone":"PLAY"}
+{"cardId":"HERO_08","cardType":"HERO","controller":1,"entityId":10,"tag":"DAMAGE","type":"entityTag","value":9,"zone":"PLAY"}
+{"beingPlayed":false,"cardId":"HERO_08","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":10,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"heroCardId":"HERO_08","playerId":1,"type":"hero"}
+{"beingPlayed":false,"cardId":"ICC_830","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":1,"2":0},"type":"counts"}

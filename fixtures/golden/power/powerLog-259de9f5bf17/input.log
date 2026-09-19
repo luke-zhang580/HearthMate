@@ -1,0 +1,17 @@
+D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+not a log line at all
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP
+D 10:00:00.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[broken
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=notANumber CardID=
+D 10:00:00.0000000 GameState.DebugPrintPower() - TRANSFORMING_ENTITY - garbage
+D 10:00:00.0000000 GameState.DebugPrintPower() - HIDE_ENTITY - Entity=1 tag=ZONE
+D 10:00:00.0000000 GameState.DebugPrintPower() - tag=ZONE
+D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY
+D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123
+D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER

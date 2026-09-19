@@ -1,0 +1,1 @@
+[{"args":[[{"cost":1,"dbfId":1,"id":"DS1_184","name":"追踪术","type":"SPELL"},{"cost":4,"dbfId":2,"id":"CS2_029","name":"火球术","type":"SPELL"},{"cardClass":"MAGE","cost":0,"dbfId":7,"id":"HERO_08","name":"Jaina","type":"HERO"}]],"method":"loadFromArray"}]

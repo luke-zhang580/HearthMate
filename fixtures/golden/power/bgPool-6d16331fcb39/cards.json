@@ -1,0 +1,1 @@
+[{"args":[[{"bgPool":true,"cost":1,"dbfId":0,"id":"BG_MECH","name":"机械","races":["MECH"],"techLevel":1},{"bgPool":true,"cost":1,"dbfId":0,"id":"BG_NAGA","name":"娜迦","races":["NAGA"],"techLevel":1},{"bgPool":true,"cost":1,"dbfId":0,"id":"BG_NEUTRAL","name":"中立","techLevel":1},{"cost":0,"dbfId":0,"id":"TB_BaconShop_HERO_01","name":"英雄甲"}]],"method":"loadFromArray"}]

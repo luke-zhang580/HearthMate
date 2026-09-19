@@ -1,0 +1,84 @@
+D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=4 PlayerID=3 GameAccountId=[hi=1 lo=4]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=5 PlayerID=4 GameAccountId=[hi=1 lo=5]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=4
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=4
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=6 PlayerID=5 GameAccountId=[hi=1 lo=6]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=5
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=5
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=7 PlayerID=6 GameAccountId=[hi=1 lo=7]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=6
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=6
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=8 PlayerID=7 GameAccountId=[hi=1 lo=8]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=7
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=7
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=9 PlayerID=8 GameAccountId=[hi=1 lo=9]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=8
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=8
+D 10:00:00.0000000 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS
+D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=11 CardID=TB_BaconShop_HERO_01
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=DAMAGE value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=12 CardID=TB_BaconShop_HERO_02
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=DAMAGE value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=13 CardID=TB_BaconShop_HERO_03
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=DAMAGE value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=14 CardID=TB_BaconShop_HERO_04
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=4
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=DAMAGE value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=15 CardID=TB_BaconShop_HERO_05
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=5
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=16 CardID=TB_BaconShop_HERO_06
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=6
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=17 CardID=TB_BaconShop_HERO_07
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=7
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=18 CardID=TB_BaconShop_HERO_08
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=8
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=9
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY

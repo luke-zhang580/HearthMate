@@ -1,0 +1,13 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":20,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"DECK","type":"zone"}
+{"deck":{"1":1,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"beingPlayed":false,"cardId":"OPPX","cardType":"MINION","controller":1,"creatorDbfId":126055,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":21,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"DECK","type":"zone"}
+{"deck":{"1":2,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"active":true,"type":"mulligan"}
+{"active":false,"type":"mulligan"}
+{"currentPlayerId":0,"turn":1,"type":"turn"}
+{"currentPlayerId":1,"turn":1,"type":"turn"}
+{"beingPlayed":false,"cardId":"OPPX","cardType":"MINION","controller":1,"creatorDbfId":126055,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":21,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"deck":{"1":1,"2":0},"hand":{"1":1,"2":0},"type":"counts"}

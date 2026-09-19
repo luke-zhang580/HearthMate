@@ -1,0 +1,13 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"active":true,"type":"mulligan"}
+{"active":false,"type":"mulligan"}
+{"currentPlayerId":0,"turn":1,"type":"turn"}
+{"currentPlayerId":1,"turn":1,"type":"turn"}
+{"beingPlayed":false,"cardId":"A1","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":25,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":1,"2":0},"type":"counts"}
+{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":26,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
+{"deck":{"1":0,"2":1},"hand":{"1":1,"2":0},"type":"counts"}
+{"beingPlayed":false,"cardId":"A1","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":25,"from":"HAND","fromController":1,"premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
+{"deck":{"1":0,"2":2},"hand":{"1":0,"2":0},"type":"counts"}

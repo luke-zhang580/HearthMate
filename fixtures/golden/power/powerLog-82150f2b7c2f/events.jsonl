@@ -1,0 +1,8 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"gameType":"GT_BATTLEGROUNDS_DUO","type":"gameMeta"}
+{"cardId":"BGS_001","cardType":"MINION","controller":2,"entityId":93,"tag":"ATK","type":"entityTag","value":4,"zone":"PLAY"}
+{"cardId":"BGS_001","cardType":"MINION","controller":2,"entityId":93,"tag":"HEALTH","type":"entityTag","value":5,"zone":"PLAY"}
+{"cardId":"BGS_001","cardType":"MINION","controller":2,"entityId":93,"tag":"TAUNT","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"BGS_001","cardType":"MINION","controller":2,"entityId":93,"tag":"DIVINE_SHIELD","type":"entityTag","value":1,"zone":"PLAY"}
+{"beingPlayed":false,"cardId":"BGS_001","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":93,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{},"hand":{},"type":"counts"}
