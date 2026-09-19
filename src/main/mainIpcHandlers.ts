@@ -47,6 +47,7 @@ import { retryPendingArenaDecksFor } from './arenaDeckSync';
 import { arenaRunsNewestFirst, type SetRunModeResult } from './arenaStore';
 import { arenaCurrentOffer } from './arenaPickScore';
 import { arenaRunsView } from './arenaRuns';
+import { arenaRunsInSeason } from '../shared/arena.js';
 import {
   afterMatchesCleared,
   attachClearDiagnostics,
@@ -689,7 +690,9 @@ function registerArenaIpc(host: MainIpcHost): void {
    * offer 随内存侧车每帧变化，在这里按需附加。读接口不再暗写 ctx 上的赛季缓存（M-08）。
    */
   handleIpc('get-arena-runs', () => {
-    const { rows } = arenaRunsView(host.ctx);
+    const { rows, season } = arenaRunsView(host.ctx);
+    // 与赛季摘要同一窗口：上个补丁的轮次不再下发给竞技场页（磁盘仍保留，侧栏全量计数不变）
+    const visible = arenaRunsInSeason(rows, season.startTs);
     const currentId = host.ctx.arenaStore.current()?.id;
     let offer: ArenaOfferVM | undefined;
     let offerBuilt = false;
@@ -701,7 +704,7 @@ function registerArenaIpc(host: MainIpcHost): void {
       return offer;
     };
     return arenaRunsNewestFirst(
-      rows.map((row) => {
+      visible.map((row) => {
         const rowOffer = arenaCurrentOffer(row.done, row.id, currentId, buildOffer);
         return rowOffer ? { ...row, offer: rowOffer } : row;
       }),

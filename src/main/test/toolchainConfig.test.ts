@@ -227,6 +227,11 @@ test('Q2：CI 有一个用 Electron 内置 Node 跑单测的作业（不起 Chro
   const runs = [...job.matchAll(/^\s*- run: (.+)$/gm)].map((m) => m[1]!.trim());
   assert.ok(runs.includes('npm ci'), `electron-node 作业的 run 步骤：${runs.join(' | ')}`);
   assert.equal(runs.includes('npm ci --ignore-scripts'), false);
+  // Electron 43 去掉了 postinstall，npm ci 不会下载二进制；漏掉这一步就会 127
+  assert.ok(
+    runs.includes('node node_modules/electron/install.js'),
+    `electron-node 作业必须显式下载 Electron 二进制，当前 run 步骤：${runs.join(' | ')}`,
+  );
   assert.ok(runs.includes('npm run build:test'));
   // check 作业仍然不下载二进制（省额度）
   assert.match(ci.slice(0, ci.indexOf('electron-node:')), /run: npm ci --ignore-scripts/);

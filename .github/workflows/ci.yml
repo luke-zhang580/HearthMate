@@ -1,7 +1,7 @@
 # 最小 CI（2026-09-09 Q3 裁决 b：GitHub Actions 免费额度内只跑 lint + test + build）。
 # 成本控制：ubuntu 作业（1x 计费，windows 才是 2x）、同一分支的旧运行自动取消、15 分钟硬上限。
-# 不下载 electron 二进制（--ignore-scripts），不打包、不跑侧车、不 smoke —— 这些需要 Windows 真机（REVIEW §8）；
-# 例外是下面的 electron-node 作业：它只用 Electron 的内置 Node 跑单测，不起 Chromium。
+# check 作业用 --ignore-scripts，不下载 electron 二进制、不打包、不跑侧车、不 smoke —— 这些需要 Windows 真机（REVIEW §8）；
+# 例外是下面的 electron-node 作业：显式跑 install.js 拉二进制，再用 Electron 内置 Node 跑单测，不起 Chromium。
 # 历史上的完整 Windows 双矩阵 + 打包 + smoke 版本见 `git show ca826d8:.github/workflows/ci.yml`。
 #
 # 2026-09-19（docs/12 §5 Q1 / Q2）两处放宽：
@@ -70,8 +70,10 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      # 与 check 的 `npm ci --ignore-scripts` 不同：这里要跑 electron 的 postinstall 下载二进制
+      # Electron 43 起 npm 包不再带 postinstall（供应链安全：RFC #22），`npm ci` 只装 JS 包。
+      # 直接调 node_modules/electron/dist/electron 会 127；必须显式跑旧 postinstall 同款脚本。
       - run: npm ci
+      - run: node node_modules/electron/install.js
       - run: npm run build:test
       # ELECTRON_RUN_AS_NODE=1 让 electron 二进制以普通 Node 进程启动：不初始化 Chromium，
       # 因此既不需要 X 显示（无须 xvfb），也碰不到 chrome-sandbox 的 SUID 位问题——那个

@@ -975,8 +975,6 @@ function onAppReady(): void {
     broadcast,
   });
   hardenRendererSession(app.isPackaged);
-  // 出网切 Electron net.fetch 并应用代理设置（M4）：必须在任何云/卡库请求之前
-  applyNetworkFetch();
 
   const userData = app.getPath('userData');
   // 卡图磁盘缓存：命中即本地读（离线也有图），未命中才由主进程回源并落盘。
@@ -1000,6 +998,8 @@ function onAppReady(): void {
   const appPath = app.getAppPath();
   const storeDeps = { userData, appPath, locale: app.getLocale(), resolveHsDir };
   initAppStores(appCtx, storeDeps);
+  // 出网切 Electron net.fetch 并应用代理设置（M4）：必须在 settings 就绪之后、任何云/卡库请求之前
+  applyNetworkFetch();
   initArenaParser(appCtx, broadcast);
   const archetypes = initStatsServices(appCtx, { userData, appPath });
   initTracker(appCtx, { userData, archetypes, broadcast });

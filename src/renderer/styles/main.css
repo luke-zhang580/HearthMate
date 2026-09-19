@@ -231,10 +231,10 @@ h2 {
   height: calc(var(--row-h) * var(--body-zoom, 1));
   border-radius: var(--hm-radius-md);
   background: var(--hm-row-bg);
-  /* 与悬浮层同一口径（tokens.css G 段卡牌行）：按行高等比贴右，原画不拉伸也不纵切。
-     旧的 `auto 210%` 把 tile 放大 2.1 倍再纵切掉一半，铺满了整行却认不出是哪张牌。 */
+  /* 主窗卡组行比悬浮层宽得多：auto 100% 只在右侧留下约 147px 原画，中间一整段空着。
+     这里按行宽 cover 铺满；悬浮层仍走 tokens.css 的 auto 100%（窄面板认牌口径）。 */
   background-position: right center;
-  background-size: auto 100%;
+  background-size: cover;
   background-repeat: no-repeat;
   /* 行尾净空 + 卡图仍铺到行右缘（口径与 tokens.css 的卡牌行基组一致） */
   padding-right: 5px;
@@ -242,6 +242,11 @@ h2 {
   overflow: hidden;
   color: var(--hm-text-on-tile);
   cursor: default;
+}
+
+/* 铺满整行后，.shade 的 --art-w 也要按行宽算，否则淡出仍咬在右侧 147px，左边又被盖白。 */
+.deck-row > .shade {
+  --art-w: 100%;
 }
 
 .deck-row[data-card-id]:hover {
