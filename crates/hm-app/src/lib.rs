@@ -23,7 +23,11 @@ use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 pub mod ipc;
+pub mod logging;
 pub mod paths;
+pub mod policy;
+pub mod settings;
+pub mod state;
 
 pub mod windows {
     //! 主窗 / 悬浮层 / 独立面板的创建与几何（`mainWindows` / `windowBounds`）。W1-shell 填充。
@@ -31,8 +35,6 @@ pub mod windows {
 
 pub mod overlay {
     //! 悬浮层跟窗、穿透命中测试、显隐策略（`overlayPolicy`）。W1-shell 填充。
-    //!
-    //! 跟窗用 [`hm_memory::WindowTracker`]（不再需要侧车进程做这件事，规格 §2.4）。
 }
 
 pub mod tray {
@@ -43,26 +45,8 @@ pub mod hotkeys {
     //! 全局热键注册与派发（`mainShell` 的热键段）。W1-shell 填充。
 }
 
-pub mod state {
-    //! 状态装配与分片广播（`mainState` / `stateShards`）。W1-shell 填充。
-}
-
-pub mod policy {
-    //! 窗口角色 ACL 的策略表（`ipcSchema` 的 49 条登记面）。W1-shell 填充。
-    //!
-    //! 三档白名单本体已在 [`crate::ipc`]（`ALL_WINDOWS` / `MAIN_ONLY` / `OVERLAY_WINDOWS`）。
-}
-
-pub mod logging {
-    //! `tracing` + 滚动文件（沿用 `logs/` 目录与 2 MB × 5 口径）。W1-shell 填充。
-}
-
 pub mod diagnostics {
     //! 诊断包导出（`mainShell` 的 export-diagnostics）。W1-shell 填充。
-}
-
-pub mod settings {
-    //! 设置读写、迁移与密钥封装（`settings` / `settingsMigrate` / `settingsSchema`）。W1-shell 填充。
 }
 
 pub mod integrations {

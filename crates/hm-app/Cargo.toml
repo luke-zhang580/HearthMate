@@ -24,7 +24,8 @@ tauri-build = { workspace = true, features = [] }
 hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
 hm-memory = { path = "../hm-memory" }
-tauri = { workspace = true, features = [] }
+# tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位），必须显式开。
+tauri = { workspace = true, features = ["tray-icon"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-clipboard-manager.workspace = true
 tauri-plugin-dialog.workspace = true
@@ -33,6 +34,9 @@ tauri-plugin-log.workspace = true
 tauri-plugin-shell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -41,6 +45,17 @@ tracing-subscriber.workspace = true
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance.workspace = true
 
+# Win32 直调：悬浮层穿透命中测试的 GetCursorPos（overlay.rs 唯一 unsafe 处）。
+# 密钥存储用凭据管理器（Electron safeStorage 的对位物）；Linux 无 keyring 依赖，
+# 走 settings.rs 里的文件回落实现（见 SecretStore 的文档注释）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+] }
+keyring = { version = "3", features = ["windows-native"] }
+
 [dev-dependencies]
 hm-core = { path = "../hm-core", features = ["ts-export"] }
 ts-rs.workspace = true
+tempfile = "3"
