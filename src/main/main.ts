@@ -507,7 +507,7 @@ function buildCloudState(): AppState['cloud'] {
   }
   // D12：原型库按补丁比对给过期提醒——archetypes.json 的 patch 与上游 currentArenaMetaPatch
   // 主版本不同即视为过期（小版本只动数值平衡，不算）。信息不全时不下结论。
-  if (appCtx.tracker?.archetypes?.isStale(appCtx.upstreamPatchNumber)) {
+  if (appCtx.tracker?.archetypes?.isStale(appCtx.upstreamConstructedPatch)) {
     (cloud ??= {}).archetypesStale = true;
     // 状态页文案要说清「标注补丁 {p}」，否则用户无从判断本地库落后多少
     const patch = appCtx.tracker.archetypes.patchTag();
@@ -572,7 +572,7 @@ function buildState(): AppStateWire {
       refId(appCtx.cloudConstructedSelection),
       refId(appCtx.cloudArenaClassOverviewUg),
       refId(appCtx.cloudArenaClassOverviewNormal),
-      appCtx.upstreamPatchNumber,
+      appCtx.upstreamConstructedPatch,
     ),
     () => buildCloudState(),
   );

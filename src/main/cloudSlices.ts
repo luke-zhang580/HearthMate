@@ -43,23 +43,45 @@ export const PATCHES_CONFIG_URL = 'https://static.zerotoheroes.com/hearthstone/d
 /** Firestone overlay：currentArenaMetaPatch.date 距今不足 3 天则改拉 past-3。 */
 const ARENA_PATCH_TOO_RECENT_MS = 3 * 24 * 60 * 60 * 1000;
 
-export function parseArenaMetaPatch(json: unknown): { number: number; date: string } | undefined {
+/** patches.json 里一条补丁的机读信息；version 形如 `36.6` / `36.4.2`（老缓存可能缺省） */
+export interface MetaPatchInfo {
+  number: number;
+  date: string;
+  version?: string;
+}
+
+function parseMetaPatch(
+  json: unknown,
+  key: 'currentArenaMetaPatch' | 'currentConstructedMetaPatch',
+): MetaPatchInfo | undefined {
   if (!json || typeof json !== 'object') return undefined;
-  const o = json as { currentArenaMetaPatch?: unknown; patches?: unknown };
-  if (typeof o.currentArenaMetaPatch !== 'number' || !Number.isFinite(o.currentArenaMetaPatch)) {
-    return undefined;
-  }
+  const o = json as Record<string, unknown> & { patches?: unknown };
+  const current = o[key];
+  if (typeof current !== 'number' || !Number.isFinite(current)) return undefined;
   if (!Array.isArray(o.patches)) return undefined;
   const hit = o.patches.find(
-    (row) =>
-      row &&
-      typeof row === 'object' &&
-      (row as { number?: unknown }).number === o.currentArenaMetaPatch,
+    (row) => row && typeof row === 'object' && (row as { number?: unknown }).number === current,
   );
   if (!hit || typeof hit !== 'object') return undefined;
   const date = (hit as { date?: unknown }).date;
   if (typeof date !== 'string' || !date.trim()) return undefined;
-  return { number: o.currentArenaMetaPatch, date };
+  const version = (hit as { version?: unknown }).version;
+  return typeof version === 'string' && version.trim()
+    ? { number: current, date, version: version.trim() }
+    : { number: current, date };
+}
+
+/** 竞技场当前统计补丁（Firestone overlay 据其 date 决定是否改拉 past-3） */
+export function parseArenaMetaPatch(json: unknown): MetaPatchInfo | undefined {
+  return parseMetaPatch(json, 'currentArenaMetaPatch');
+}
+
+/**
+ * 构筑当前统计补丁。原型库过期判定（D12）比的是它的 **version**（`36.6`），
+ * 而不是 `number`——那是客户端构建号（如 251952），与 archetypes.json 的 `36.2` 不在一个数轴上。
+ */
+export function parseConstructedMetaPatch(json: unknown): MetaPatchInfo | undefined {
+  return parseMetaPatch(json, 'currentConstructedMetaPatch');
 }
 
 /**

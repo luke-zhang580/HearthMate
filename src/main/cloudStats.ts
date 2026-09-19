@@ -12,6 +12,8 @@ import {
   ARENA_TIME_SLICE,
   PATCHES_CONFIG_URL,
   parseArenaMetaPatch,
+  parseConstructedMetaPatch,
+  type MetaPatchInfo,
   type CloudSlice,
   defaultCloudSlice,
 } from './cloudSlices';
@@ -313,18 +315,30 @@ export class CloudStatsService {
    * Firestone patches.json 里的 currentArenaMetaPatch。
    * overlay 用它的 date 判断是否改拉 past-3。
    */
-  async loadArenaMetaPatch(): Promise<{ number: number; date: string } | null> {
+  async loadArenaMetaPatch(): Promise<MetaPatchInfo | null> {
+    return this.loadMetaPatch(parseArenaMetaPatch);
+  }
+
+  /** patches.json 里的 currentConstructedMetaPatch（含 version），供原型库过期判定（D12） */
+  async loadConstructedMetaPatch(): Promise<MetaPatchInfo | null> {
+    return this.loadMetaPatch(parseConstructedMetaPatch);
+  }
+
+  /** 两个补丁字段读同一份 patches.json，缓存键沿用历史名 `arena-meta-patch` */
+  private async loadMetaPatch(
+    parse: (json: unknown) => MetaPatchInfo | undefined,
+  ): Promise<MetaPatchInfo | null> {
     if (!this.enabled) return null;
     const cached = await this.readCache<unknown>('arena-meta-patch');
-    const cachedHit = parseArenaMetaPatch(cached);
+    const cachedHit = parse(cached);
     if (cachedHit) return cachedHit;
     const json = await this.fetchJsonGz(this.patchesUrl);
-    const parsed = parseArenaMetaPatch(json);
+    const parsed = parse(json);
     if (parsed && json != null) {
       await this.writeCache('arena-meta-patch', json);
       return parsed;
     }
-    return parseArenaMetaPatch(await this.readCacheStale<unknown>('arena-meta-patch')) ?? null;
+    return parse(await this.readCacheStale<unknown>('arena-meta-patch')) ?? null;
   }
 
   private endpointUrl(

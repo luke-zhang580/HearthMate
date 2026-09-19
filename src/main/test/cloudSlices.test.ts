@@ -5,6 +5,7 @@ import {
   arenaOverlayTimeSlice,
   defaultCloudSlice,
   parseArenaMetaPatch,
+  parseConstructedMetaPatch,
   parseArenaTimeSlice,
   parseBgMmrSlice,
   parseBgTimeSlice,
@@ -77,6 +78,31 @@ test('arenaOverlayTimeSlice：默认 last-patch 且补丁不足 3 天 → past-3
     '2026-08-16',
   );
   assert.equal(parseArenaMetaPatch({ currentArenaMetaPatch: 42, patches: [] }), undefined);
+});
+
+test('parseConstructedMetaPatch：读构筑补丁并带出 version；老缓存无 version 时不编造', () => {
+  const json = {
+    currentArenaMetaPatch: 251952,
+    currentConstructedMetaPatch: 251332,
+    patches: [
+      { number: 251332, version: '36.4.2', date: '2026-09-03T19:00:00+01:00' },
+      { number: 251952, version: '36.6', date: '2026-09-15T19:00:00+01:00' },
+    ],
+  };
+  assert.deepEqual(parseConstructedMetaPatch(json), {
+    number: 251332,
+    date: '2026-09-03T19:00:00+01:00',
+    version: '36.4.2',
+  });
+  assert.equal(parseArenaMetaPatch(json)?.version, '36.6');
+  assert.deepEqual(
+    parseConstructedMetaPatch({
+      currentConstructedMetaPatch: 1,
+      patches: [{ number: 1, date: '2026-01-01' }],
+    }),
+    { number: 1, date: '2026-01-01' },
+  );
+  assert.equal(parseConstructedMetaPatch({ currentArenaMetaPatch: 1, patches: [] }), undefined);
 });
 
 test('sanitizeSettingsPatch: 非法云切片丢弃，合法覆盖', () => {

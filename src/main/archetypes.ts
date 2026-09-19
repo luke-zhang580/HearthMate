@@ -54,23 +54,27 @@ interface ArchetypesFile {
 
 /** 补丁号解析：`36.2` → 3602，便于按数值比较大小；非法返回 undefined */
 export function archetypePatchNumber(patch: string | undefined): number | undefined {
-  const m = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(String(patch ?? '').trim());
+  // 接受 `36` / `36.2` / `36.4.2`（第三段是热修，不参与比较）；构建号（251952 之类）解析不出来，返回 undefined
+  const m = /^(\d{1,3})(?:\.(\d{1,2}))?(?:\.\d{1,3})?$/.exec(String(patch ?? '').trim());
   if (!m) return undefined;
   return Number(m[1]) * 100 + Number(m[2] ?? 0);
 }
 
 /**
- * 原型库是否已过期（D12）：上游当前补丁的主版本号大于原型库标注的主版本号即算过期。
- * 只比主版本（36.2 vs 36.5 不算过期，36.x vs 37.x 才算）——小版本通常只动数值平衡，
- * 不至于让整套原型失效；缺任一侧信息时不下结论（返回 false），不拿猜测吓唬用户。
+ * 原型库是否已过期（D12）：上游当前构筑补丁的主版本号大于原型库标注的主版本号即算过期。
+ * 两侧都是 `36.6` 这种版本串——**不是**客户端构建号（251952）；此前把构建号喂进来，
+ * 任何版本都会被判成过期，状态页常年误报「原型库待更新」。
+ * 只比主版本（36.2 vs 36.6 不算过期，36.x vs 37.x 才算）——小版本通常只动数值平衡，
+ * 不至于让整套原型失效；缺任一侧信息或解析不出时不下结论（返回 false），不拿猜测吓唬用户。
  */
 export function archetypesStale(
   libraryPatch: string | undefined,
-  upstreamPatchNumber: number | undefined,
+  upstreamPatch: string | undefined,
 ): boolean {
   const lib = archetypePatchNumber(libraryPatch);
-  if (lib === undefined || upstreamPatchNumber === undefined) return false;
-  return Math.floor(upstreamPatchNumber / 100) > Math.floor(lib / 100);
+  const up = archetypePatchNumber(upstreamPatch);
+  if (lib === undefined || up === undefined) return false;
+  return Math.floor(up / 100) > Math.floor(lib / 100);
 }
 
 const MAX_ARCHETYPES = 1000;
@@ -232,9 +236,9 @@ export class ArchetypeDb {
     return this.patch;
   }
 
-  /** 相对上游当前补丁是否已过期（D12）；信息不全时返回 false */
-  isStale(upstreamPatchNumber: number | undefined): boolean {
-    return archetypesStale(this.patch, upstreamPatchNumber);
+  /** 相对上游当前构筑补丁版本（如 `36.6`）是否已过期（D12）；信息不全时返回 false */
+  isStale(upstreamPatch: string | undefined): boolean {
+    return archetypesStale(this.patch, upstreamPatch);
   }
 
   /** 按优先级加载：先用户目录后内置；文件不存在/损坏则跳过继续尝试 */
