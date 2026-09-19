@@ -9,7 +9,13 @@ import {
   summarizeSimResult,
   type SimMinion,
 } from './bgSim';
-import { isBgSimProSupportedAnomaly, simulateBattlePro, type SimSideExtras } from './bgSimPro';
+import {
+  isBgSimProSupportedAnomaly,
+  prewarmBgSimPro,
+  simulateBattlePro,
+  type SimSideExtras,
+} from './bgSimPro';
+import { bgEngineKnowsCard, classifyBgTrinkets } from './bgEngineCards';
 import {
   boardCardToSimMinion,
   simBoardHasMegaWindfury,
@@ -567,7 +573,7 @@ export class BgOps {
   }
 
   commitBgDuoBoards(): void {
-    if (!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) return;
+    if (!this.bgIsDuo()) return;
     this.bg.bgDuoCombatBoards.clear();
     if (this.bg.myCombatBoard) {
       this.bg.bgDuoCombatBoards.set(this.cs.myPlayerId, {
@@ -679,6 +685,15 @@ export class BgOps {
     return s;
   }
 
+  /**
+   * 本局是否双人战棋（Duo）。原先 8 处各写一遍 `meta.gameType?.includes(...)`，
+   * 口径收敛到这里，日后模式标识变化只改一处。
+   */
+  bgIsDuo(): boolean {
+    const gameType = this.cs.meta.gameType;
+    return !!gameType && gameType.includes('BATTLEGROUNDS_DUO');
+  }
+
   /** 当前交手对手 pid：盘面归属 > 下一对手 > 上次交手（四处表达式合一，B-20） */
   bgSimOppPid(): number {
     return this.bg.bgBoardOwnerPid || this.bg.bgNextOppPid || this.bg.bgLastCombatOppPid || 0;
@@ -704,7 +719,7 @@ export class BgOps {
     myMate: BgBoardCardVM[];
     oppMate: BgBoardCardVM[];
   } | null {
-    if (!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) return null;
+    if (!this.bgIsDuo()) return null;
     const myMatePid = this.bgTeammateOf(this.cs.myPlayerId);
     const oppMatePid = this.bgTeammateOf(oppPid);
     if (!myMatePid || !oppMatePid) return null;
@@ -735,18 +750,115 @@ export class BgOps {
     }
   }
 
-  bgCombatHasKnownTrinket(oppPid: number, isDuo: boolean): boolean {
-    if (this.bg.bgMyTrinkets.size > 0) return true;
-    const players = [
+  /** 本场战斗涉及的玩家（Duo 含双方队友）；0 与重复项已去除 */
+  bgCombatPids(oppPid: number, isDuo: boolean): number[] {
+    const raw = [
       this.cs.myPlayerId,
       oppPid,
       ...(isDuo ? [this.bgTeammateOf(this.cs.myPlayerId), this.bgTeammateOf(oppPid)] : []),
     ];
-    return players.some((playerId) => {
-      if (playerId > 0 && (this.bg.bgPendingTrinkets.get(playerId)?.size ?? 0) > 0) return true;
-      const entityId = playerId > 0 ? this.bg.bgPlayerHero.get(playerId) : undefined;
-      return !!entityId && !!this.bg.heroesBg.get(entityId)?.trinkets?.length;
-    });
+    return [...new Set(raw.filter((pid) => pid > 0))];
+  }
+
+  /**
+   * 某玩家已知的饰品（英雄条目 + 尚未挂上英雄的 pending + 我方 bgMyTrinkets），按 entityId 去重。
+   * 三处来源合一：以前 fail-close 判定与 VM 展示各自只看其中一两处，口径会分叉。
+   */
+  bgTrinketsForPid(pid: number): { entityId: number; cardId: string }[] {
+    if (pid <= 0) return [];
+    const byEid = new Map<number, string>();
+    const heroEid = this.bg.bgPlayerHero.get(pid);
+    const hero = heroEid ? this.bg.heroesBg.get(heroEid) : undefined;
+    for (const t of hero?.trinkets ?? []) byEid.set(t.entityId, t.cardId);
+    for (const [entityId, cardId] of this.bg.bgPendingTrinkets.get(pid) ?? []) {
+      byEid.set(entityId, cardId);
+    }
+    if (pid === this.cs.myPlayerId) {
+      for (const [entityId, cardId] of this.bg.bgMyTrinkets) byEid.set(entityId, cardId);
+    }
+    return [...byEid.entries()].map(([entityId, cardId]) => ({ entityId, cardId }));
+  }
+
+  /** 本局是否出现过任何饰品（任一玩家）：用于判断当前是否饰品赛季（B10） */
+  bgTrinketSeasonActive(): boolean {
+    if (this.bg.bgMyTrinkets.size > 0) return true;
+    for (const pending of this.bg.bgPendingTrinkets.values()) {
+      if (pending.size > 0) return true;
+    }
+    for (const hero of this.bg.heroesBg.values()) {
+      if (hero.trinkets?.length) return true;
+    }
+    return false;
+  }
+
+  /**
+   * B2：本场战斗的饰品是否全部能进引擎。
+   * 引擎实现了的饰品照常模拟（`SimSideExtras.trinkets`）；只有 cardMappings 里查不到的
+   * 才整局 fail-close，并把是哪张报给 UI。引擎卡表尚未从 worker 回传时按未知 fail-close。
+   */
+  bgTrinketSupport(
+    oppPid: number,
+    isDuo: boolean,
+  ): { block: boolean; unsupported: { cardId: string; name: string }[] } {
+    const refs = this.bgCombatPids(oppPid, isDuo).flatMap((pid) =>
+      this.bgTrinketsForPid(pid).map((t) => ({ ...t, playerId: pid })),
+    );
+    const support = classifyBgTrinkets(refs);
+    if (!support.known) return { block: refs.length > 0, unsupported: [] };
+    const seen = new Set<string>();
+    const unsupported: { cardId: string; name: string }[] = [];
+    for (const t of support.unsupported) {
+      if (seen.has(t.cardId)) continue;
+      seen.add(t.cardId);
+      unsupported.push({ cardId: t.cardId, name: this.cardsDb.get(t.cardId)?.name ?? t.cardId });
+    }
+    return { block: unsupported.length > 0, unsupported };
+  }
+
+  /**
+   * B10：结果是否要标「对手饰品未知」。
+   * 日志能看到对手饰品时已经进了引擎输入，不必再标；本局根本没有饰品时更不该标。
+   * 只有「本局确实是饰品赛季、而对手侧一张都没看见」才是真实的乐观偏差来源。
+   * 局限：对手已亮出 1 张时无法证明没有第 2 张，此时不标（宁可少标，不做恒真警告）。
+   */
+  bgTrinketsUnknown(oppPid: number, isDuo: boolean): boolean {
+    if (!this.bgTrinketSeasonActive()) return false;
+    const theirPids = isDuo
+      ? [oppPid, this.bgTeammateOf(oppPid)].filter((pid) => pid > 0)
+      : oppPid > 0
+        ? [oppPid]
+        : [];
+    if (!theirPids.length) return true;
+    return theirPids.some((pid) => this.bgTrinketsForPid(pid).length === 0);
+  }
+
+  /**
+   * B-13 / B-22 / B2：本局让模拟 fail-close 的原因与证据，**唯一**计算入口。
+   * refreshBgSim（写会话）、bgLiveSimBlockReason（IPC 守卫）、bgVM（上屏）三处共用，
+   * 以前各抄一遍判定链，任何一处漏改就会出现「概率消失但没有原因」或反之。
+   * Duo 与 mega-windfury 不在这里：前者不是「不能算」而是「数据未就绪」，后者由
+   * refreshBgSim 在盘面上判定后写入 bgSimUnsupportedReason。
+   */
+  bgSimBlock(): {
+    reason?: 'trinket' | 'dark-gift' | 'anomaly';
+    trinkets?: { cardId: string; name: string }[];
+  } {
+    if (!this.bg.bgMode) return {};
+    // Dark Gift（B2）：按真实出现过的礼品实体/附魔判定，不再按 build 号锁死整个赛季
+    if (this.bg.bgDarkGiftSeen) return { reason: 'dark-gift' };
+    const isDuo = this.bgIsDuo();
+    const trinkets = this.bgTrinketSupport(this.bgSimOppPid(), isDuo);
+    if (trinkets.block) {
+      return {
+        reason: 'trinket',
+        ...(trinkets.unsupported.length ? { trinkets: trinkets.unsupported } : {}),
+      };
+    }
+    // 白名单外的异常（P0-2）：排在 trinket 之后——两者都隐藏概率，标签取更具体的饰品原因
+    if (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)) {
+      return { reason: 'anomaly' };
+    }
+    return {};
   }
 
   /**
@@ -807,7 +919,18 @@ export class BgOps {
     const gemAtk = this.bg.bgBloodGemAtk.get(pid) ?? 0;
     const gemHp = this.bg.bgBloodGemHealth.get(pid) ?? 0;
     if (gemAtk > 0 || gemHp > 0) out.bloodGem = { atk: gemAtk, health: gemHp };
-    return out.heroPower || out.questRewards || out.hand || out.bloodGem ? out : undefined;
+    // B2：只把引擎确有实现的饰品送进去。未建模的饰品在 bgSimBlock 已整局 fail-close，
+    // 这里再筛一次是防御：任何绕过守卫的路径也不得带着未建模饰品出「精确」胜率。
+    const trinkets = this.bgTrinketsForPid(pid)
+      .filter((t) => bgEngineKnowsCard(t.cardId))
+      .map((t) => {
+        const scriptDataNum1 = this.cs.scriptDataNum1.get(t.entityId);
+        return { cardId: t.cardId, ...(scriptDataNum1 ? { scriptDataNum1 } : {}) };
+      });
+    if (trinkets.length) out.trinkets = trinkets;
+    return out.heroPower || out.questRewards || out.hand || out.bloodGem || out.trinkets
+      ? out
+      : undefined;
   }
 
   refreshBgSim(): void {
@@ -818,7 +941,7 @@ export class BgOps {
       this.scheduleBgSimRefresh();
       return;
     }
-    const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
+    const isDuo = this.bgIsDuo();
     this.bg.bgDuoDataReady = false;
     this.bg.bgSimUnsupportedReason = undefined;
     if (!this.bg.bgMode || this.getSettings().showBgSim === false) {
@@ -831,27 +954,13 @@ export class BgOps {
     const oppPid = this.bgSimOppPid();
     const oppCards = isDuo ? this.bgDuoBoardForPlayer(oppPid) : this.latestOppBoardCards();
     const duoTeams = isDuo ? this.bgDuoTeams(oppPid) : null;
-    if (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason) {
+    // Dark Gift / 未建模饰品 / 白名单外异常：三条 fail-close 走同一判定（见 bgSimBlock）
+    const block = this.bgSimBlock();
+    if (block.reason) {
       this.bgSimProSeq++;
       this.bg.bgSimResult = null;
       this.bg.bgSimTiers = null;
-      this.bg.bgSimUnsupportedReason = 'dark-gift';
-      return;
-    }
-    if (this.bgCombatHasKnownTrinket(oppPid, isDuo)) {
-      this.bgSimProSeq++;
-      this.bg.bgSimResult = null;
-      this.bg.bgSimTiers = null;
-      this.bg.bgSimUnsupportedReason = 'trinket';
-      return;
-    }
-    // 异常局（P0-2）：白名单外的异常无法确认引擎支持度，按 Dark Gift 先例
-    // fail-close（隐藏概率 + 原因标签），绝不带着未建模的异常出伪精确结果。
-    if (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)) {
-      this.bgSimProSeq++;
-      this.bg.bgSimResult = null;
-      this.bg.bgSimTiers = null;
-      this.bg.bgSimUnsupportedReason = 'anomaly';
+      this.bg.bgSimUnsupportedReason = block.reason;
       return;
     }
     // 白名单内的异常：pro 引擎按 gameState.anomalies 正确建模；
@@ -877,6 +986,10 @@ export class BgOps {
     const damageCapKnown = simDamageCapKnown(damageCap);
     const knownHealth = simKnownHealth({ damageCapKnown, myHealth, oppHealth });
     const summaryFlags = { damageCapKnown };
+    // B10：只有「本局确实是饰品赛季、而对手侧一张饰品都没看见」时才标乐观偏差。
+    // 恒真的警告等于没有警告——对手饰品日志可见时已进引擎输入，无饰品局更不该标。
+    const trinketsUnknown = this.bgTrinketsUnknown(oppPid, isDuo);
+    const trinketFlag = trinketsUnknown ? { trinketsUnknown: true } : {};
     this.bg.bgSimTiers = { mine: myTier, opp: oppTier };
     const mine = mineCards.map((c) => this.cardToSim(c));
     const opp = oppCards.map((c) => this.cardToSim(c));
@@ -899,13 +1012,11 @@ export class BgOps {
           damageCap,
         },
       );
-      // trinketsUnknown：上方守卫保证进到这里时日志里没有任何已知饰品，
-      // 但日志无法证明对手「没有」饰品 → 所有出概率的结果都标注乐观偏差（P3-31）。
       // P2-37：零样本结果不出概率（与饰品/异常等 fail-close 分支同口径）。
       this.bg.bgSimResult = simResultHasSamples(basic)
         ? {
             ...summarizeSimResult(basic, knownHealth, summaryFlags),
-            trinketsUnknown: true,
+            ...trinketFlag,
           }
         : null;
     } else {
@@ -992,7 +1103,7 @@ export class BgOps {
         this.bg.bgSimResult = simResultHasSamples(fullBasic)
           ? {
               ...summarizeSimResult(fullBasic, knownHealth, { ...summaryFlags, proFallback: true }),
-              trinketsUnknown: true,
+              ...trinketFlag,
             }
           : null;
         this.onChange();
@@ -1000,7 +1111,7 @@ export class BgOps {
       }
       this.bg.bgSimResult = {
         ...summarizeSimResult(pro, knownHealth, summaryFlags),
-        trinketsUnknown: true,
+        ...trinketFlag,
       };
       this.onChange();
     };
@@ -1022,13 +1133,9 @@ export class BgOps {
    */
   bgLiveSimBlockReason(): SimBlockReason | undefined {
     if (!this.bg.bgMode) return undefined;
-    const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
-    if (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason) return 'dark-gift';
-    if (this.bgCombatHasKnownTrinket(this.bgSimOppPid(), isDuo)) return 'trinket';
-    if (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)) {
-      return 'anomaly';
-    }
-    if (isDuo) return 'duo';
+    const block = this.bgSimBlock();
+    if (block.reason) return block.reason;
+    if (this.bgIsDuo()) return 'duo';
     if (this.bg.bgSimUnsupportedReason === 'mega-windfury') return 'mega-windfury';
     return undefined;
   }
@@ -1152,7 +1259,20 @@ export class BgOps {
     }
   }
 
+  /**
+   * B6：一进战棋对局就预热 pro worker（起线程 + 后台拉卡库）并取回引擎卡表。
+   * 以前 worker 在第一场战斗才冷启动，1.0–1.2 s 的卡库加载正好压在用户最想看胜率的时刻；
+   * 引擎卡表也要靠它回传，早一点拿到就能早一点判定饰品是否可模拟（B2）。
+   */
+  private bgProWarmedFor: BgSession | null = null;
+  private ensureBgProWarm(): void {
+    if (!this.bg.bgMode || this.bgProWarmedFor === this.bg) return;
+    this.bgProWarmedFor = this.bg;
+    prewarmBgSimPro();
+  }
+
   trackBgZone(ev: Extract<PowerEvent, { type: 'zone' }>): void {
+    this.ensureBgProWarm();
     const explicitType = ev.cardType && ev.cardType !== 'INVALID' ? ev.cardType : undefined;
     const isHero = explicitType ? explicitType === 'HERO' : this.looksLikeBgHero(ev.cardId);
     // D5：英雄技能/任务奖励按日志符号 CARDTYPE 登记（读不到就不猜）；离场即清理
@@ -1195,7 +1315,7 @@ export class BgOps {
       const card = this.cardsDb.get(ev.cardId);
       // CARDTYPE 可用时只信日志；缺失时再用卡库，二者都缺才保守兼容合成测试 id。
       if (explicitType ? explicitType !== 'MINION' : card?.type && card.type !== 'MINION') return;
-      if (this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO')) {
+      if (this.bgIsDuo()) {
         if (this.bg.bgBoardFrozen) return;
         // B-27 守卫：队伍关系与交手对手都已知时，只收录本场四人组的随从；
         // 日志若泄露其它组的战斗，不能把无关盘面写进 bgDuoObservedPids / bgDuoBoardBuf。
@@ -1278,8 +1398,15 @@ export class BgOps {
     }
   }
 
+  /**
+   * 噩梦礼品（Dark Gift）出现即 fail-close：引擎不建模礼品带来的战斗效果。
+   * B2：判定只看「本局是否真出现过礼品实体/附魔」——卡库的 DARK_GIFTS 名单优先，
+   * 名单缺失时退回 BG36 礼品附魔 id 形态。以前按 build 号 248348–250000 开窗，
+   * 整个赛季不论有没有礼品都拿不到胜率；而窗口一过，真出现礼品也不再拦。
+   */
   noteBgDarkGift(cardId: string): void {
-    if (!/^BG36_MidGameEffect_.*e\d*$/i.test(cardId)) return;
+    if (!cardId || this.bg.bgDarkGiftSeen) return;
+    if (!this.cardsDb.isDarkGift(cardId) && !/^BG36_MidGameEffect_.*e\d*$/i.test(cardId)) return;
     this.bg.bgDarkGiftSeen = true;
     this.failCloseBgDarkGift();
   }
@@ -1568,19 +1695,17 @@ export class BgOps {
         (a, b) => a.cost - b.cost || compareCardName(a.name, b.name),
       );
     }
-    const isDuo = !!this.cs.meta.gameType?.includes('BATTLEGROUNDS_DUO');
+    const isDuo = this.bgIsDuo();
     const simOppPid = this.bgSimOppPid();
-    const unsupportedReason =
-      this.bg.bgSimUnsupportedReason ??
-      (this.bg.bgDarkGiftSeen || this.bg.bgDarkGiftSeason ? 'dark-gift' : undefined) ??
-      (this.bgCombatHasKnownTrinket(simOppPid, isDuo) ? 'trinket' : undefined) ??
-      // 白名单外的异常（P0-2）：与 refreshBgSim 同口径 fail-close；
-      // 排在 trinket 之后——两者都隐藏概率，标签取更具体的饰品原因
-      (this.bg.bgAnomalyCardId && !isBgSimProSupportedAnomaly(this.bg.bgAnomalyCardId)
-        ? 'anomaly'
-        : undefined);
+    // fail-close 原因与 refreshBgSim / IPC 守卫同一入口（bgSimBlock）
+    const block = this.bgSimBlock();
+    const unsupportedReason = this.bg.bgSimUnsupportedReason ?? block.reason;
     if (unsupportedReason) {
       out.simUnsupportedReason = unsupportedReason;
+      // B2：概率因未建模饰品消失时必须点名是哪张，否则用户只看到「不支持」
+      if (unsupportedReason === 'trinket' && block.trinkets?.length) {
+        out.simUnsupportedTrinkets = block.trinkets.map((t) => ({ ...t }));
+      }
     } else if (isDuo && !this.bg.bgDuoDataReady) {
       out.simUnsupportedReason = 'duo';
     }

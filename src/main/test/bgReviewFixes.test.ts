@@ -4,8 +4,6 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
@@ -129,11 +127,12 @@ test('B 跨模块 1：mega-windfury 进 BgSession 联合类型，megaWindfuryBlo
   await tick();
   assert.equal(tracker.bg.bgSimUnsupportedReason, undefined);
   assert.notEqual(tracker.bgOps.bgLiveSimBlockReason(), 'mega-windfury');
-  const SRC = path.resolve(__dirname, '../../../src');
-  const session = fs.readFileSync(path.join(SRC, 'main/gameSession.ts'), 'utf8');
-  const bgSrc = fs.readFileSync(path.join(SRC, 'main/trackerBg.ts'), 'utf8');
-  assert.match(session, /'trinket' \| 'dark-gift' \| 'anomaly' \| 'mega-windfury' \| undefined/);
-  assert.doesNotMatch(bgSrc, /megaWindfuryBlockSeq/);
+  // 「原因只走一个字段」改为行为断言（docs/12 测试口径）：读源码文本锁不住语义，
+  // 真正要保证的是同一枚 bgSimUnsupportedReason 能被别的原因覆盖并原样上屏。
+  tracker.bg.bgMyTrinkets.set(999, 'BG30_MagicItem_999');
+  tracker.bgOps.refreshBgSim();
+  assert.equal(tracker.bg.bgSimUnsupportedReason, 'trinket');
+  assert.equal(tracker.bgVM()!.simUnsupportedReason, 'trinket', 'VM 与会话同一枚字段');
 });
 
 test('B-13：bgLiveSimBlockReason 与 bgVM 同口径（duo / trinket / 非战棋）', () => {

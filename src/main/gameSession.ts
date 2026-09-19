@@ -253,8 +253,8 @@ export interface BgSession {
    * + 超级风怒，basic 引擎不懂异常、pro 引擎无该字段，两边都不能出结果。
    */
   bgSimUnsupportedReason: 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury' | undefined;
+  /** 本局真出现过噩梦礼品实体/附魔（B2：判定只看实体存在性，不再按 build 号开窗） */
   bgDarkGiftSeen: boolean;
-  bgDarkGiftSeason: boolean;
   bgSimTiers: { mine: number; opp: number } | null;
   bgAnomalyCardId: string | null;
   bgMyTrinkets: Map<number, string>;
@@ -482,7 +482,6 @@ export function emptyBgSession(): BgSession {
     bgDuoDataReady: false,
     bgSimUnsupportedReason: undefined,
     bgDarkGiftSeen: false,
-    bgDarkGiftSeason: false,
     bgSimTiers: null,
     bgAnomalyCardId: null,
     bgMyTrinkets: new Map(),

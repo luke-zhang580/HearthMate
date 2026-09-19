@@ -1,6 +1,8 @@
 /**
  * 战棋官方模拟 Worker：卡牌懒加载一次，按 job 跑 simulateBattle。
- * 消息协议：{ type:'run', jobId, battleInfo, cachePath } → { jobId, result }
+ * 消息协议：
+ * - { type:'run', jobId, battleInfo, cachePath } → { jobId, result }
+ * - { type:'warm', cachePath } → { type:'warm', cardIds } 并在后台预载卡库（B6）
  */
 
 import { parentPort } from 'node:worker_threads';
@@ -8,6 +10,7 @@ import * as fs from 'node:fs';
 import { AllCardsService } from '@firestone-hs/reference-data';
 import { simulateBattle } from '@firestone-hs/simulate-bgs-battle';
 import { CardsData } from '@firestone-hs/simulate-bgs-battle/dist/cards/cards-data';
+import { cardMappings } from '@firestone-hs/simulate-bgs-battle/dist/cards/impl/_card-mappings';
 import type { BgsBattleInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-battle-info';
 import type { SimulationResult } from '@firestone-hs/simulate-bgs-battle/dist/simulation-result';
 import { BG_SIM_CARDS_TTL_MS, bgSimCardsNeedRefresh } from './bgSimCards';
@@ -171,6 +174,21 @@ function runSim(battleInfo: BgsBattleInfo): SimResult | null {
 parentPort.on(
   'message',
   (msg: { type: string; jobId: number; battleInfo: BgsBattleInfo; cachePath: string }) => {
+    // B2 / B6 预热：卡表键集与线程/卡库都无关，立即回帧（不进作业链，不阻塞第一场战斗），
+    // 随后把卡库加载排到链尾，让真正的第一场战斗不必再等 1.0–1.2 s 冷启动。
+    if (msg.type === 'warm') {
+      parentPort!.postMessage({ type: 'warm', cardIds: Object.keys(cardMappings) });
+      chain = chain
+        .then(async () => {
+          if (!cardsNeedRefresh() && cards) return;
+          initPromise = loadCards(msg.cachePath);
+          await initPromise;
+        })
+        .catch((e) => {
+          console.warn('[bgSimPro.worker] warm failed', e);
+        });
+      return;
+    }
     const reply = (result: SimResult | null) => {
       parentPort!.postMessage({ jobId: msg.jobId, result });
     };

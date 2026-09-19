@@ -244,7 +244,10 @@ test('tracker: Season 14 Dark Gift 附魔出现后模拟 fail-close', () => {
   assert.equal(tracker.bgVM()?.simUnsupportedReason, 'dark-gift');
 });
 
-test('tracker: 36.2 Season 14 build 即使尚未看见附魔也全局 fail-close', () => {
+// 口径变更（docs/12 B2）：原用例锁「36.2 build 号落在 248348–250000 即整局 fail-close」。
+// 该窗口是硬编码赛季猜测：窗口内没出现礼品也拿不到胜率，窗口一过真出现礼品又不再拦，
+// 两头都错。改为只按礼品实体/附魔是否真的出现判定（附魔出现的用例见上一条）。
+test('tracker: build 号不再触发 Dark Gift fail-close（改按实体存在性）', () => {
   const tracker = new Tracker(makeDb(), () => defaultSettings('zh-CN'));
   tracker.feedPower(
     [
@@ -260,7 +263,8 @@ test('tracker: 36.2 Season 14 build 即使尚未看见附魔也全局 fail-close
     ],
     false,
   );
-  assert.equal(tracker.bgVM()?.simUnsupportedReason, 'dark-gift');
+  assert.equal(tracker.bgVM()?.simUnsupportedReason, undefined);
+  assert.equal(tracker.bg.bgDarkGiftSeen, false);
 });
 
 test('tracker: ranked game bgVM null (no env)', () => {

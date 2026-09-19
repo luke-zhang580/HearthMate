@@ -35,6 +35,7 @@ import type { BgsBattleInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-b
 import type { BgsBoardInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-board-info';
 import type { BgsPlayerEntity } from '@firestone-hs/simulate-bgs-battle/dist/bgs-player-entity';
 import { setBgSimPlaceholderMode, type SimMinion, type SimResult } from './bgSim';
+import { setBgEngineCardIds } from './bgEngineCards';
 import { writeFileAtomic } from './fsSafe';
 
 /**
@@ -143,7 +144,39 @@ export interface SimSideExtras {
   hand?: SimMinion[];
   /** 血宝石加成（BACON_BLOODGEMBUFF* 标签；引擎 globalInfo 口径为超出 1/1 的加值） */
   bloodGem?: { atk: number; health: number };
+  /**
+   * B2：该侧饰品。调用方必须只传引擎 cardMappings 里有实现的饰品（见 bgEngineCards），
+   * 未建模的饰品应整局 fail-close 而不是悄悄丢弃——丢弃会让胜率看着精确却系统性偏乐观。
+   * scriptDataNum1 取日志 TAG_SCRIPT_DATA_NUM_1（如储蓄型饰品的累计值），读不到即 0。
+   */
+  trinkets?: { cardId: string; scriptDataNum1?: number }[];
+  /**
+   * B5：引擎全局计数（`BgsPlayerGlobalInfo` 子集）。只填日志可得的项，其余留空由引擎按 0 处理。
+   * 血宝石加成仍走 bloodGem，避免两处口径。
+   */
+  globalInfo?: BgsPlayerGlobalInfoPatch;
 }
+
+/**
+ * 可从日志推导的引擎全局计数子集（B5）。刻意不铺满引擎的 50 余个字段：
+ * 只收「我方出牌流水可数、且引擎确有卡牌读取」的几项，猜不到的宁可留 0。
+ */
+export type BgsPlayerGlobalInfoPatch = Pick<
+  NonNullable<BgsPlayerEntity['globalInfo']>,
+  | 'BloodGemAttackBonus'
+  | 'BloodGemHealthBonus'
+  | 'TavernSpellsCastThisGame'
+  | 'TavernSpellsCastThisTurn'
+  | 'CardsPlayedThisTurn'
+  | 'ElementalsPlayedThisTurn'
+  | 'PiratesPlayedThisGame'
+  | 'BeastsSummonedThisGame'
+  | 'GoldenMinionsPlayedThisGame'
+  | 'MagnetizedThisGame'
+>;
+
+/** 单侧最多带入引擎的饰品数（游戏内上限 2，留冗余防日志异常撑大消息体） */
+const MAX_SIM_TRINKETS = 4;
 
 let cacheDir = path.join(process.cwd(), '.hm-bg-sim-cache');
 /** 默认关闭：避免单测里 tracker 无意义拉卡/起 worker；main 启动时开启 */
@@ -256,6 +289,17 @@ function buildPlayer(
   const quests = (extras?.questRewards ?? []).filter((id) => !!id).slice(0, 4);
   const hand = (extras?.hand ?? []).slice(0, 10);
   const gem = extras?.bloodGem;
+  const trinkets = (extras?.trinkets ?? []).filter((t) => !!t.cardId).slice(0, MAX_SIM_TRINKETS);
+  // 血宝石与其余全局计数合成一份：两处来源合并时以显式 bloodGem 为准（单一口径）
+  const globalInfo: BgsPlayerGlobalInfoPatch = {
+    ...extras?.globalInfo,
+    ...(gem
+      ? {
+          BloodGemAttackBonus: Math.max(0, gem.atk | 0),
+          BloodGemHealthBonus: Math.max(0, gem.health | 0),
+        }
+      : {}),
+  };
   return {
     cardId: heroCardId && heroCardId.length > 0 ? heroCardId : DEFAULT_HERO,
     hpLeft: Number.isFinite(health) ? Math.max(0, Number(health) | 0) : DEFAULT_HP,
@@ -283,12 +327,17 @@ function buildPlayer(
       ? { hand: hand.map((m) => simMinionToBoardEntity(m, allocId(), friendly)) }
       : {}),
     friendly,
-    globalInfo: gem
+    // B2：饰品实体 id 与随从同一发号器，避免与盘面实体撞号让引擎认错宿主
+    ...(trinkets.length
       ? {
-          BloodGemAttackBonus: Math.max(0, gem.atk | 0),
-          BloodGemHealthBonus: Math.max(0, gem.health | 0),
+          trinkets: trinkets.map((t) => ({
+            cardId: t.cardId,
+            entityId: allocId?.() ?? 0,
+            scriptDataNum1: Math.max(0, t.scriptDataNum1 ?? 0),
+          })),
         }
-      : {},
+      : {}),
+    globalInfo,
     // Tracker 冻结的是首攻前实战盘面，开战效果已经结算；禁止官方引擎再次触发。
     startOfCombatDone: true,
   };
@@ -462,7 +511,13 @@ function ensureWorker(): Worker {
   // 本线程的代次；见 workerGeneration 注释的不变量
   const gen = ++workerGeneration;
   worker = w;
-  w.on('message', (msg: { jobId: number; result: SimResult | null }) => {
+  w.on('message', (msg: { type?: string; jobId: number; result: SimResult | null }) => {
+    if (msg.type === 'warm') {
+      // B2：引擎卡表键集只在预热时回传一次；过期代次的回传同样可用（卡表与线程无关）
+      const ids = (msg as { cardIds?: unknown }).cardIds;
+      if (Array.isArray(ids) && ids.length) setBgEngineCardIds(ids as string[]);
+      return;
+    }
     if (gen !== workerGeneration) {
       // 过期代次（已超时终止/被替换）的迟到结果：丢弃，不得覆盖新任务
       settleJob(msg.jobId, null);
@@ -696,6 +751,20 @@ export function simulateBattleProRaced(
       resolve(r);
     });
   });
+}
+
+/**
+ * B6：进入战棋对局时预热 worker（起线程 + 后台加载 22 MB 卡库）并取回引擎卡表键集。
+ * 不占 workerBusy、不排队：worker 侧 'warm' 在作业链之外立即回帧，随后把卡库加载挂进链里，
+ * 因此预热与紧随其后的第一场战斗不会互相阻塞。pro 未启用时是空操作。
+ */
+export function prewarmBgSimPro(): void {
+  if (!proEnabled || shuttingDown) return;
+  try {
+    ensureWorker().postMessage({ type: 'warm', cachePath: getBgSimProCardsCachePath() });
+  } catch (e) {
+    console.warn('[bgSimPro] prewarm failed', e);
+  }
 }
 
 /**

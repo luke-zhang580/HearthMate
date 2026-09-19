@@ -757,6 +757,11 @@ export interface BgVM {
    */
   simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury';
   /**
+   * B2：导致 `simUnsupportedReason==='trinket'` 的具体饰品（官方引擎 cardMappings 无实现）。
+   * 引擎卡表尚未就绪导致的保守 fail-close 不填——那属于「未知」，不该点名某张牌。
+   */
+  simUnsupportedTrinkets?: { cardId: string; name: string }[];
+  /**
    * 伤害上限所需上下文；缺省时致死率必须隐藏。
    * partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）。
    */

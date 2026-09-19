@@ -256,7 +256,13 @@ function whyLine(iconId: string, text: string, cls: string): HTMLElement {
  */
 function buildCombatOdds(
   odds: BgSimResultVM | null | undefined,
-  opts: { computing: boolean; unsupportedReason: string; failed: boolean },
+  opts: {
+    computing: boolean;
+    unsupportedReason: string;
+    failed: boolean;
+    /** B2：点名是哪张饰品让概率消失；空表示原因不在具体某张牌上 */
+    unsupportedTrinkets?: { cardId: string; name: string }[];
+  },
 ): HTMLElement[] {
   const out: HTMLElement[] = [];
   if (opts.computing) {
@@ -283,6 +289,11 @@ function buildCombatOdds(
         ? whyLine('i-err-f', why, 'bg-sim-detail err')
         : whyLine('i-unknown', why, 'bg-unsupported-why'),
     );
+    // B2：只说「饰品未建模」用户无从判断影响面，直接列出是哪张
+    if (opts.unsupportedTrinkets?.length) {
+      const list = opts.unsupportedTrinkets.map((tr) => tr.name).join('、');
+      out.push(whyLine('i-info', fmt('bg.simUnsupportedTrinketList', { list }), 'bg-sim-detail'));
+    }
     return out;
   }
 
@@ -402,7 +413,18 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
   wrap.append(head);
 
   // ② 6px 三色比例条 + 三大数（常显）；不支持 / 计算中不显伪胜率
-  if (simUi) wrap.append(...buildCombatOdds(odds, { computing, unsupportedReason, failed }));
+  if (simUi) {
+    wrap.append(
+      ...buildCombatOdds(odds, {
+        computing,
+        unsupportedReason,
+        failed,
+        ...(bg.simUnsupportedTrinkets?.length
+          ? { unsupportedTrinkets: bg.simUnsupportedTrinkets }
+          : {}),
+      }),
+    );
+  }
 
   if (!bgCombatCollapsed && odds && simUi) {
     // 两行：伤害 / 致死。§4.1：成功与失败不能长得一样 → 补 ok / err 类

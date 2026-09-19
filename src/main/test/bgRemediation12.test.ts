@@ -1,11 +1,14 @@
 /**
- * docs/12 整改 WP-D（酒馆战棋）的行为回归。一律走 Tracker 的日志入口做行为断言，不读源码文本。
+ * docs/12 整改 WP-D（酒馆战棋）的行为回归：B1 随从池口径、B2 饰品入引擎、B4 未知量标注、
+ * B5 globalInfo / 附魔 scriptData、B7 追赶期跳过模拟、B9 MMR 精确度、B10 trinketsUnknown。
+ * 一律走 Tracker 的日志入口做行为断言，不读源码文本。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
+import { setBgEngineCardIds } from '../bgEngineCards';
 import { bgGameHeader, fullEntity, G, P } from './fixtures/powerLog';
 import { cardsDb } from './fixtures/cards';
 
@@ -122,4 +125,139 @@ test('B7：追赶期反复喂盘面不会累积在途任务（只留一个防抖
   }
   assert.equal(tracker.bg.bgSimResult, null);
   assert.ok(tracker.bgSimDebounce, '追赶期只保留一个待刷新槽');
+});
+
+test('B2：我方饰品进引擎输入，引擎已建模时不再整局 fail-close', () => {
+  setBgEngineCardIds(['BG30_MagicItem_301', 'BG_MY_A', 'BG_OPP_A']);
+  try {
+    const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+    tracker.feedPower(
+      [
+        ...bgHead(),
+        ...fullEntity(70, 'BG30_MagicItem_301', 'PLAY', 1, 'BATTLEGROUND_TRINKET'),
+        ...combatRound(5),
+      ],
+      false,
+    );
+    const vm = tracker.bgVM()!;
+    assert.equal(vm.simUnsupportedReason, undefined, '引擎已实现的饰品不得整局隐藏概率');
+    assert.ok(vm.simResult, '饰品赛季必须照常出胜率');
+    assert.equal(tracker.bgOps.bgLiveSimBlockReason(), undefined, 'IPC 手动模拟同口径放行');
+    const extras = tracker.bgOps.bgSimExtrasFor(1, true);
+    assert.deepEqual(
+      extras?.trinkets?.map((t) => t.cardId),
+      ['BG30_MagicItem_301'],
+      '我方饰品必须进 pro 引擎输入',
+    );
+  } finally {
+    setBgEngineCardIds(null);
+  }
+});
+
+test('B2：引擎未实现的饰品才 fail-close，并在 VM 里点名是哪张', () => {
+  setBgEngineCardIds(['BG30_MagicItem_301', 'BG_MY_A', 'BG_OPP_A']);
+  try {
+    const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+    tracker.feedPower(
+      [
+        ...bgHead(),
+        ...fullEntity(71, 'BG30_MagicItem_999', 'PLAY', 1, 'BATTLEGROUND_TRINKET'),
+        ...combatRound(5),
+      ],
+      false,
+    );
+    const vm = tracker.bgVM()!;
+    assert.equal(vm.simUnsupportedReason, 'trinket');
+    assert.deepEqual(
+      vm.simUnsupportedTrinkets?.map((t) => t.cardId),
+      ['BG30_MagicItem_999'],
+      '必须告诉用户是哪张饰品导致概率消失',
+    );
+    assert.equal(vm.simUnsupportedTrinkets?.[0]?.name, '未建模饰品');
+  } finally {
+    setBgEngineCardIds(null);
+  }
+});
+
+test('B2：引擎卡表未就绪时按未知处理（fail-close，不得放行）', () => {
+  setBgEngineCardIds(null);
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHead(),
+      ...fullEntity(70, 'BG30_MagicItem_301', 'PLAY', 1, 'BATTLEGROUND_TRINKET'),
+      ...combatRound(5),
+    ],
+    false,
+  );
+  const vm = tracker.bgVM()!;
+  assert.equal(vm.simUnsupportedReason, 'trinket', '卡表未到达前不得假定引擎支持');
+  assert.equal(vm.simUnsupportedTrinkets, undefined, '未知不等于「这张不支持」，不得点名');
+});
+
+test('B2：Dark Gift 按实体存在性判定，不再按 build 号锁死整个赛季', () => {
+  // 旧实现：buildNumber 落在 248348–250000 即整局 fail-close，哪怕一张噩梦礼品都没出现
+  const inWindow = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  inWindow.feedPower(
+    [P('CREATE_GAME'), P('    GameEntity EntityID=1'), P('        tag=CARDTYPE value=GAME')],
+    false,
+  );
+  inWindow.feedPower([...bgHead(), G('BuildNumber=248900'), ...combatRound(5)].slice(0), false);
+  assert.equal(
+    inWindow.bgVM()!.simUnsupportedReason,
+    undefined,
+    'build 号落在旧硬编码窗口内也不得凭空 fail-close',
+  );
+
+  const seen = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  seen.feedPower(
+    [
+      ...bgHead(),
+      ...fullEntity(90, 'BG36_MidGameEffect_007e', 'PLAY', 1, 'ENCHANTMENT'),
+      ...combatRound(5),
+    ],
+    false,
+  );
+  assert.equal(
+    seen.bgVM()!.simUnsupportedReason,
+    'dark-gift',
+    '真出现噩梦礼品附魔时仍必须 fail-close',
+  );
+});
+
+test('B10：trinketsUnknown 只在对手侧确实有看不见的饰品时才为真', () => {
+  setBgEngineCardIds(['BG30_MagicItem_301', 'BG_MY_A', 'BG_OPP_A']);
+  try {
+    // 本局没有任何饰品：不得再给每条结果都盖「可能有饰品」的戳
+    const clean = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+    clean.feedPower([...bgHead(), ...combatRound(5)], false);
+    assert.equal(clean.bgVM()!.simResult?.trinketsUnknown, undefined);
+
+    // 我方有饰品 → 说明本局是饰品赛季，对手手上看不见的饰品是真实偏差来源
+    const mine = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+    mine.feedPower(
+      [
+        ...bgHead(),
+        ...fullEntity(70, 'BG30_MagicItem_301', 'PLAY', 1, 'BATTLEGROUND_TRINKET'),
+        ...combatRound(5),
+      ],
+      false,
+    );
+    assert.equal(mine.bgVM()!.simResult?.trinketsUnknown, true);
+
+    // 对手饰品日志可见 → 已进引擎输入，不再标注偏差
+    const both = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+    both.feedPower(
+      [
+        ...bgHead(),
+        ...fullEntity(70, 'BG30_MagicItem_301', 'PLAY', 1, 'BATTLEGROUND_TRINKET'),
+        ...fullEntity(72, 'BG30_MagicItem_301', 'PLAY', 2, 'BATTLEGROUND_TRINKET'),
+        ...combatRound(5),
+      ],
+      false,
+    );
+    assert.equal(both.bgVM()!.simResult?.trinketsUnknown, undefined);
+  } finally {
+    setBgEngineCardIds(null);
+  }
 });

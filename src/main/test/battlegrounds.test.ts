@@ -1040,18 +1040,16 @@ test('tracker: 白名单内异常——basic 占位与回退一律隐藏，只�
 });
 
 /** 无异常对照组：同一夹具下 basic 占位正常出概率（防上面两例因夹具缺数据假绿） */
-test('tracker: 无异常对照——同夹具 basic 占位正常输出（含 trinketsUnknown 标注）', () => {
+test('tracker: 无异常对照——同夹具 basic 占位正常输出', () => {
   const tracker = new Tracker(new CardsDb(os.tmpdir()), () => defaultSettings('zh-CN'));
   tracker.feedPower(bgCombatLinesWithAnomaly(undefined), false);
   const bg = tracker.bgVM();
   assert.ok(bg);
   assert.ok(bg!.simResult, '对照组必须出 basic 占位概率，证明夹具本身数据齐备');
   assert.equal(bg!.simResult!.engine, 'basic');
-  assert.equal(
-    bg!.simResult!.trinketsUnknown,
-    true,
-    '对手饰品不可见即不可证明不存在：结果必须标注乐观偏差（P3-31）',
-  );
+  // 口径变更（docs/12 B10）：本夹具整局没有任何饰品，不再盖恒真的「可能有对手饰品」戳；
+  // 饰品赛季下对手侧未观测到饰品时才标注，见 bgRemediation12.test.ts。
+  assert.equal(bg!.simResult!.trinketsUnknown, undefined);
 });
 
 test('tracker: 战棋金币 / 下回合 / 血宝石 / 商店 / 生命曲线 / 战网名', () => {
