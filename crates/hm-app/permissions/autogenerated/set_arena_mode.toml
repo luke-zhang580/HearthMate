@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-arena-mode"
+description = "Enables the set_arena_mode command without any pre-configured scope."
+commands.allow = ["set_arena_mode"]
+
+[[permission]]
+identifier = "deny-set-arena-mode"
+description = "Denies the set_arena_mode command without any pre-configured scope."
+commands.deny = ["set_arena_mode"]

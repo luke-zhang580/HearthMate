@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-refresh-cards"
+description = "Enables the refresh_cards command without any pre-configured scope."
+commands.allow = ["refresh_cards"]
+
+[[permission]]
+identifier = "deny-refresh-cards"
+description = "Denies the refresh_cards command without any pre-configured scope."
+commands.deny = ["refresh_cards"]

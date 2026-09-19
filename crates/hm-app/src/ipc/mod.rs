@@ -1,44 +1,68 @@
-//! IPC 命令面。
+//! IPC 命令面：49 条通道的角色 ACL、入参校验与返回形状。
 //!
-//! # 通道名 ↔ 命令名的映射（本包选定的一种，其余包照此办理）
+//! # 通道名 ↔ 命令名的映射
 //!
 //! Electron 版的 49 条通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，
 //! 登记面见 `src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。Tauri v2 的
 //! `#[tauri::command]` **不支持重命名命令本身**——`rename_all` 只作用于**参数名**，
-//! 命令名恒等于函数名。因此两种可选做法里：
+//! 命令名恒等于函数名。因此：
 //!
-//! 1. ~~`#[tauri::command(rename_all = "kebab-case")]`~~ ——做不到，该属性改的是参数；
-//! 2. **本包采用**：函数名 = 通道名的 snake_case 形式，`generate_handler!` 登记，
-//!    前端 shim 在 `invoke()` 里把通道名的 `-` 换成 `_`：
+//! **函数名 = 通道名的 snake_case 形式**，前端 shim 在 `invoke()` 里把 `-` 换成 `_`：
 //!
-//!    ```ts
-//!    // src/renderer/src/tauri/api.ts（W1-frontend 交付）
-//!    const cmd = (channel: string) => channel.replace(/-/g, '_');
-//!    export const invokeIpc = (channel: string, args?: unknown) =>
-//!      window.__TAURI__.core.invoke(cmd(channel), args as Record<string, unknown>);
-//!    ```
+//! ```ts
+//! // src/renderer/src/tauri/api.ts（W1-frontend 交付）
+//! const cmd = (channel: string) => channel.replace(/-/g, '_');
+//! export const invokeIpc = (channel: string, args?: Record<string, unknown>) =>
+//!   window.__TAURI__.core.invoke(cmd(channel), args);
+//! ```
 //!
-//!    通道名里只有小写字母与 `-`，`-`→`_` 是**单射**，不会把两条通道映到同一个命令。
-//!    渲染层其余代码继续按 kebab-case 通道名书写，契约不变。
+//! 通道名里只有小写字母与 `-`，`-`→`_` 是**单射**（[`channel_to_command_is_injective`] 锁死）。
 //!
-//! **参数名**保持 Tauri 默认的 `rename_all = "camelCase"`：前端照旧传
-//! `{ cardId, premium }`，Rust 侧写 `card_id: String, premium: Option<i64>`。
+//! # 契约变更：位置参数 → 具名参数
 //!
-//! # 角色 ACL
+//! Electron 的 `ipcRenderer.invoke(channel, a, b)` 是**位置**参数；Tauri 的 `invoke` 是
+//! **具名**参数（对象）。前端 shim 负责这一层转换，参数名见下表「入参」列，
+//! 一律 camelCase（Tauri 命令参数的默认 `rename_all`）。
+//! 所有参数都是 `Option<Value>`：缺参等于 TS 里的 `undefined`，由校验器归一化，
+//! **不**让 Tauri 的反序列化先报错——那样渲染层拿到的是 Tauri 的英文异常而不是我们的错误码。
 //!
-//! Tauri v2 的 capabilities **只管插件命令**，应用自己用 `generate_handler!` 注册的命令
-//! 不受 capability 约束。因此 `ipcSchema.ts` 的 `MAIN_ONLY / OVERLAY_WINDOWS /
-//! ALL_WINDOWS` 三档必须在命令体内自己判：按 `Window::label()` 求角色（见 [`role_of`]），
-//! 不在白名单里就返回 `ipc_forbidden()`——与 TS 端 `ipcSenderAllowed` 同样 fail-close。
-//! 三份 capability 文件（`capabilities/{main,overlay,panel}.json`）负责的是**插件面**的
-//! 最小权限，两者是纵深，不是替代。
+//! # 契约变更：`overlay-set-ignore`
 //!
-//! 本提交只落 `get_state` 一条（对应通道 `get-state`）与 `state` 事件推送 demo，
-//! 其余 48 条在 W1-shell 补齐。
+//! TS 版入参是 `boolean`（悬浮层自己做 hover 命中测试，再告诉主进程要不要穿透）。
+//! Tauri 版改为 `{ ignore: boolean, rects?: [{x,y,w,h}] }`：
+//!
+//! - `ignore` 语义不变（`true` = 请求忽略鼠标），仍然是**严格 true** 才算；
+//! - `rects` 是**可交互矩形列表**（逻辑像素、相对悬浮层左上角）。Rust 侧 60 fps 轮询
+//!   `GetCursorPos` 做命中测试（规格 §2.4）——WebView2 的 hover 事件在一个
+//!   `set_ignore_cursor_events(true)` 的窗口上根本不会到达，只靠前端上报布尔值会死锁在
+//!   「穿透了 → 收不到 hover → 永远不解除穿透」。矩形上限 64 条。
+//!
+//! 与 W1-frontend 的约定：面板显隐 / 拖动 / 缩放后各上报一次全量矩形；
+//! 空列表 = 「没有可交互区域」= 整层穿透。
+//!
+//! # 角色 ACL（两道，纵深）
+//!
+//! 1. **Tauri capability**：`build.rs` 用 [`tauri_build::AppManifest::commands`] 为 49 条命令
+//!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
+//!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
+//!    不在列表里的命令在**进入命令体之前**就被拒。
+//! 2. **命令体内自查**：按 `Window::label()` 求角色（[`role_of`]），不在白名单里返回
+//!    [`reply::forbidden`]——与 TS 端 `ipcSenderAllowed` 同样 fail-close。
+//!    这一道不能省：capability 是构建期配置，写错了没有运行期兜底；而且
+//!    `panel-*` 是通配匹配，将来多一个 label 不该自动获得权限。
+//!
+//! 两道的真相单源都是 [`IPC_CHANNEL_POLICY`]：`capabilities` 三份 JSON 的内容由
+//! [`tests::capabilities_match_policy`] 逐条比对，漏一条、多一条都红。
 
-use std::sync::atomic::{AtomicI64, Ordering};
+pub mod bridge;
+pub mod cards;
+pub mod core;
+pub mod data;
+pub mod deck;
+pub mod reply;
+pub mod shell;
+pub mod validate;
 
-use hm_core::types::AppState;
 use serde::Serialize;
 
 /// 窗口角色，与 `src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
@@ -56,6 +80,9 @@ pub enum IpcRole {
 /// 窗口 label → 角色。未登记的 label 返回 `None`，调用方一律拒绝（fail-close）。
 ///
 /// label 约定与 capabilities 一致：`main` / `overlay` / `panel-<deck|opp|bg|arena>`。
+/// **注意**：`panel-` 前缀在这里只做粗匹配，真正的四个面板名由
+/// [`crate::policy::ExtraPanel::from_label`] 收口——`role_of` 宽一点没关系，
+/// 因为除了这四个，别的 `panel-*` 窗口我们根本不会创建。
 #[must_use]
 pub fn role_of(label: &str) -> Option<IpcRole> {
     match label {
@@ -75,52 +102,503 @@ pub fn role_allowed(role: Option<IpcRole>, allowed: &[IpcRole]) -> bool {
 /// 三档角色白名单（与 TS 端同名常量对应）。
 pub const ALL_WINDOWS: &[IpcRole] = &[IpcRole::Main, IpcRole::Overlay, IpcRole::Extra];
 pub const MAIN_ONLY: &[IpcRole] = &[IpcRole::Main];
+/// 悬浮层与独立面板共用同一最小暴露面。
 pub const OVERLAY_WINDOWS: &[IpcRole] = &[IpcRole::Overlay, IpcRole::Extra];
 
-/// 状态序号发生器。`AppState.seq` 单调递增，渲染层据此丢弃乱序到达的旧快照
-/// （`src/main/preload.ts:34-41` 的 `seqOf` / `keepNewest` 语义）。
-#[derive(Debug, Default)]
-pub struct StateSeq(AtomicI64);
+/// 一条通道的登记项（TS `IpcChannelPolicy` + 通道名）。
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelPolicy {
+    /// kebab-case 通道名（渲染层书写的那个）
+    pub channel: &'static str,
+    /// 允许调用的窗口角色白名单
+    pub roles: &'static [IpcRole],
+    /// 入参名（camelCase，供前端 shim 与文档使用）；空 = 无入参
+    pub args: &'static [&'static str],
+    /// 校验器名（对应 [`validate`] 里的函数，供文档与审阅对照）
+    pub validators: &'static [&'static str],
+}
 
-impl StateSeq {
+impl ChannelPolicy {
+    /// 通道名 → Tauri 命令名（`-` 换 `_`）。
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 取下一个序号（从 1 开始）。
-    pub fn next(&self) -> i64 {
-        self.0.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    /// 当前序号（不自增）。
-    pub fn current(&self) -> i64 {
-        self.0.load(Ordering::Relaxed)
+    pub fn command(&self) -> String {
+        self.channel.replace('-', "_")
     }
 }
 
-/// 生成一帧 `AppState`。
+/// 通道策略表：**唯一登记面**。
 ///
-/// 本提交返回默认值 + 递增 `seq`；W1-shell 换成 hm-core / hm-data 装配出的真实状态。
+/// 新增通道必须先在此登记，否则 [`tests::every_registered_command_is_in_policy`] 会红。
+/// 顺序照抄 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`，便于逐行对照审阅。
+pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
+    ChannelPolicy {
+        channel: "get-state",
+        roles: ALL_WINDOWS,
+        args: &[],
+        validators: &[],
+    },
+    // 渲染层就绪信号。TS 里是 `ipcMain.on`（无返回值）；Tauri 没有 on/handle 之分，
+    // 这里是一条返回 null 的命令，且**常规运行下也有副作用**：补发该窗口的完整快照
+    // （Electron 靠 did-finish-load 做这件事，Tauri 的 webview 没有等价事件）。
+    ChannelPolicy {
+        channel: "renderer-ready",
+        roles: ALL_WINDOWS,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "set-lang",
+        roles: MAIN_ONLY,
+        args: &["lang"],
+        validators: &["normalize_lang"],
+    },
+    ChannelPolicy {
+        channel: "set-setting",
+        roles: ALL_WINDOWS,
+        args: &["patch"],
+        validators: &["sanitize_settings_patch"],
+    },
+    // 跨包（WP-G 悬浮层内切换卡组）：对悬浮层开放。入参仍过 parse_deck_text
+    ChannelPolicy {
+        channel: "import-deck",
+        roles: ALL_WINDOWS,
+        args: &["text"],
+        validators: &["parse_deck_text"],
+    },
+    ChannelPolicy {
+        channel: "clear-deck",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "import-opp-deck",
+        roles: MAIN_ONLY,
+        args: &["text"],
+        validators: &["parse_deck_text"],
+    },
+    ChannelPolicy {
+        channel: "clear-opp-deck",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "refresh-cards",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "get-match-page",
+        roles: MAIN_ONLY,
+        args: &["query"],
+        validators: &["parse_match_page_query"],
+    },
+    ChannelPolicy {
+        channel: "get-match-summary",
+        roles: MAIN_ONLY,
+        args: &["filter"],
+        validators: &["parse_match_filter"],
+    },
+    ChannelPolicy {
+        channel: "get-archive-summary",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "get-arena-runs",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "set-arena-mode",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_arena_mode_payload"],
+    },
+    ChannelPolicy {
+        channel: "set-match-note",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_match_note_payload"],
+    },
+    // 跨包（WP-G）：悬浮层要列出卡组库才能「切到下一套」；只读，无副作用
+    ChannelPolicy {
+        channel: "deck-lib-list",
+        roles: ALL_WINDOWS,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "analyze-deck",
+        roles: MAIN_ONLY,
+        args: &["code"],
+        validators: &["parse_deck_text"],
+    },
+    ChannelPolicy {
+        channel: "deck-lib-save",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_deck_lib_save"],
+    },
+    ChannelPolicy {
+        channel: "deck-lib-update",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_deck_lib_update"],
+    },
+    ChannelPolicy {
+        channel: "deck-lib-delete",
+        roles: MAIN_ONLY,
+        args: &["id"],
+        validators: &["parse_card_id"],
+    },
+    ChannelPolicy {
+        channel: "deck-lib-save-current",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    // 入参形状已变（见模块头注释）：{ ignore, rects? }
+    ChannelPolicy {
+        channel: "overlay-set-ignore",
+        roles: ALL_WINDOWS,
+        args: &["ignore", "rects"],
+        validators: &["parse_overlay_ignore", "parse_overlay_rects"],
+    },
+    ChannelPolicy {
+        channel: "open-logs-dir",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    // 引导第 2 步「我已重启」：炉石退出时会重写 log.config，结论必须重算
+    ChannelPolicy {
+        channel: "recheck-log-config",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "get-card-details",
+        roles: ALL_WINDOWS,
+        args: &["cardId", "premium"],
+        validators: &["parse_card_id", "parse_premium"],
+    },
+    ChannelPolicy {
+        channel: "toggle-secret",
+        roles: OVERLAY_WINDOWS,
+        args: &["cardId"],
+        validators: &["parse_card_id"],
+    },
+    ChannelPolicy {
+        channel: "get-http-overlay-url",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "rotate-http-overlay-token",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    // 用户定案：战棋战斗模拟不移植，固定 { ok:false, error:'unsupported' }
+    ChannelPolicy {
+        channel: "simulate-bg-battle",
+        roles: OVERLAY_WINDOWS,
+        args: &["payload"],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "export-matches-csv",
+        roles: MAIN_ONLY,
+        args: &["opts"],
+        validators: &["parse_csv_export_opts"],
+    },
+    ChannelPolicy {
+        channel: "backup-data",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "export-diagnostics",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "restore-data",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "clear-matches",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "save-share-image",
+        roles: MAIN_ONLY,
+        args: &["dataUrl"],
+        validators: &["parse_share_image_data_url"],
+    },
+    ChannelPolicy {
+        channel: "encode-deck",
+        roles: MAIN_ONLY,
+        args: &["deck"],
+        validators: &["parse_encode_deck"],
+    },
+    ChannelPolicy {
+        channel: "decode-deck",
+        roles: MAIN_ONLY,
+        args: &["code"],
+        validators: &["parse_deck_text"],
+    },
+    ChannelPolicy {
+        channel: "import-opp-from-match",
+        roles: MAIN_ONLY,
+        args: &["key"],
+        validators: &["parse_match_key"],
+    },
+    ChannelPolicy {
+        channel: "export-match-replay",
+        roles: MAIN_ONLY,
+        args: &["key"],
+        validators: &["parse_match_key"],
+    },
+    ChannelPolicy {
+        channel: "search-cards",
+        roles: MAIN_ONLY,
+        args: &["query"],
+        validators: &["parse_card_search"],
+    },
+    ChannelPolicy {
+        channel: "hero-dbf-for-class",
+        roles: MAIN_ONLY,
+        args: &["cardClass"],
+        validators: &["parse_hero_class"],
+    },
+    ChannelPolicy {
+        channel: "get-deck-stats",
+        roles: MAIN_ONLY,
+        args: &["query"],
+        validators: &["parse_deck_stats_query"],
+    },
+    ChannelPolicy {
+        channel: "skin-pick-image",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "skin-remove-image",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "skin-export",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_skin_export_payload"],
+    },
+    ChannelPolicy {
+        channel: "skin-import",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "focus-main",
+        roles: OVERLAY_WINDOWS,
+        args: &["target"],
+        validators: &["parse_focus_main_target"],
+    },
+    // 悬浮层**不直写** overlayHintsSeen（不在写入白名单里），只发这条无参命令
+    ChannelPolicy {
+        channel: "overlay-hint-shown",
+        roles: OVERLAY_WINDOWS,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "overlay-notify",
+        roles: OVERLAY_WINDOWS,
+        args: &["notice"],
+        validators: &["parse_overlay_notice"],
+    },
+];
+
+/// 全部 49 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
+///
+/// 写成常量而不是从 [`IPC_CHANNEL_POLICY`] 算：`AppManifest::commands` 要 `&'static [&'static str]`，
+/// 而 `String` 算不出 `'static`。[`tests::command_list_matches_policy`] 锁死两边一致。
+pub const IPC_COMMANDS: [&str; 49] = [
+    "get_state",
+    "renderer_ready",
+    "set_lang",
+    "set_setting",
+    "import_deck",
+    "clear_deck",
+    "import_opp_deck",
+    "clear_opp_deck",
+    "refresh_cards",
+    "get_match_page",
+    "get_match_summary",
+    "get_archive_summary",
+    "get_arena_runs",
+    "set_arena_mode",
+    "set_match_note",
+    "deck_lib_list",
+    "analyze_deck",
+    "deck_lib_save",
+    "deck_lib_update",
+    "deck_lib_delete",
+    "deck_lib_save_current",
+    "overlay_set_ignore",
+    "open_logs_dir",
+    "recheck_log_config",
+    "get_card_details",
+    "toggle_secret",
+    "get_http_overlay_url",
+    "rotate_http_overlay_token",
+    "simulate_bg_battle",
+    "export_matches_csv",
+    "backup_data",
+    "export_diagnostics",
+    "restore_data",
+    "clear_matches",
+    "save_share_image",
+    "encode_deck",
+    "decode_deck",
+    "import_opp_from_match",
+    "export_match_replay",
+    "search_cards",
+    "hero_dbf_for_class",
+    "get_deck_stats",
+    "skin_pick_image",
+    "skin_remove_image",
+    "skin_export",
+    "skin_import",
+    "focus_main",
+    "overlay_hint_shown",
+    "overlay_notify",
+];
+
+/// 通道 → 登记项。
 #[must_use]
-pub fn snapshot(seq: &StateSeq) -> AppState {
-    AppState {
-        seq: seq.next(),
-        ..AppState::default()
-    }
+pub fn policy_of(channel: &str) -> Option<&'static ChannelPolicy> {
+    IPC_CHANNEL_POLICY.iter().find(|p| p.channel == channel)
 }
 
-/// 通道 `get-state`。前端 shim 把 `get-state` 映射成 `get_state`。
-#[tauri::command]
-pub fn get_state(seq: tauri::State<'_, StateSeq>) -> AppState {
-    snapshot(&seq)
+/// 某角色能不能调这条通道（纯函数，ACL 表驱动测试的入口）。
+#[must_use]
+pub fn channel_allows(channel: &str, role: Option<IpcRole>) -> bool {
+    policy_of(channel).is_some_and(|p| role_allowed(role, p.roles))
+}
+
+/// 命令体内的 ACL 自查：不放行时返回 [`reply::forbidden`]。
+///
+/// 未登记的通道名（代码写错）也返回 forbidden 而不是放行——fail-close。
+#[must_use]
+pub fn deny(label: &str, channel: &str) -> Option<serde_json::Value> {
+    if channel_allows(channel, role_of(label)) {
+        return None;
+    }
+    tracing::warn!("[ipc] 窗口 {label} 无权调用 {channel}");
+    Some(reply::forbidden())
+}
+
+/// 命令开头的 ACL 早退。
+///
+/// ```ignore
+/// #[tauri::command]
+/// pub fn clear_deck(window: tauri::Window, ctx: State<'_, AppContext>) -> Value {
+///     guard!(window, "clear-deck");
+///     …
+/// }
+/// ```
+#[macro_export]
+macro_rules! guard {
+    ($window:expr, $channel:literal) => {
+        if let Some(denied) = $crate::ipc::deny($window.label(), $channel) {
+            return denied;
+        }
+    };
+}
+
+/// 把 49 条命令交给 `tauri::Builder::invoke_handler`。
+///
+/// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
+/// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
+pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        core::get_state,
+        core::renderer_ready,
+        core::set_lang,
+        core::set_setting,
+        deck::import_deck,
+        deck::clear_deck,
+        deck::import_opp_deck,
+        deck::clear_opp_deck,
+        cards::refresh_cards,
+        data::get_match_page,
+        data::get_match_summary,
+        data::get_archive_summary,
+        data::get_arena_runs,
+        data::set_arena_mode,
+        data::set_match_note,
+        deck::deck_lib_list,
+        deck::analyze_deck,
+        deck::deck_lib_save,
+        deck::deck_lib_update,
+        deck::deck_lib_delete,
+        deck::deck_lib_save_current,
+        shell::overlay_set_ignore,
+        shell::open_logs_dir,
+        shell::recheck_log_config,
+        cards::get_card_details,
+        cards::toggle_secret,
+        shell::get_http_overlay_url,
+        shell::rotate_http_overlay_token,
+        shell::simulate_bg_battle,
+        data::export_matches_csv,
+        data::backup_data,
+        data::export_diagnostics,
+        data::restore_data,
+        data::clear_matches,
+        data::save_share_image,
+        deck::encode_deck,
+        deck::decode_deck,
+        data::import_opp_from_match,
+        data::export_match_replay,
+        cards::search_cards,
+        cards::hero_dbf_for_class,
+        cards::get_deck_stats,
+        shell::skin_pick_image,
+        shell::skin_remove_image,
+        shell::skin_export,
+        shell::skin_import,
+        bridge::focus_main,
+        bridge::overlay_hint_shown,
+        bridge::overlay_notify,
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        role_allowed, role_of, IpcRole, StateSeq, ALL_WINDOWS, MAIN_ONLY, OVERLAY_WINDOWS,
+        channel_allows, deny, policy_of, role_allowed, role_of, IpcRole, ALL_WINDOWS,
+        IPC_CHANNEL_POLICY, IPC_COMMANDS, MAIN_ONLY, OVERLAY_WINDOWS,
     };
+    use std::collections::BTreeSet;
 
     #[test]
     fn labels_map_to_roles() {
@@ -141,87 +619,197 @@ mod tests {
         assert!(!role_allowed(role_of("overlay"), MAIN_ONLY));
         assert!(role_allowed(role_of("panel-bg"), OVERLAY_WINDOWS));
         assert!(!role_allowed(role_of("main"), OVERLAY_WINDOWS));
+        // 未登记通道也 fail-close
+        assert!(!channel_allows("no-such-channel", Some(IpcRole::Main)));
+        assert!(deny("main", "no-such-channel").is_some());
+        assert!(deny("evil-window", "get-state").is_some());
+        assert!(deny("main", "get-state").is_none());
+    }
+
+    /// 49 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
+    /// 与 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
+    #[test]
+    fn acl_matrix_matches_ipc_schema_ts() {
+        /// (通道, main, overlay, extra)
+        const MATRIX: &[(&str, bool, bool, bool)] = &[
+            ("get-state", true, true, true),
+            ("renderer-ready", true, true, true),
+            ("set-lang", true, false, false),
+            ("set-setting", true, true, true),
+            ("import-deck", true, true, true),
+            ("clear-deck", true, false, false),
+            ("import-opp-deck", true, false, false),
+            ("clear-opp-deck", true, false, false),
+            ("refresh-cards", true, false, false),
+            ("get-match-page", true, false, false),
+            ("get-match-summary", true, false, false),
+            ("get-archive-summary", true, false, false),
+            ("get-arena-runs", true, false, false),
+            ("set-arena-mode", true, false, false),
+            ("set-match-note", true, false, false),
+            ("deck-lib-list", true, true, true),
+            ("analyze-deck", true, false, false),
+            ("deck-lib-save", true, false, false),
+            ("deck-lib-update", true, false, false),
+            ("deck-lib-delete", true, false, false),
+            ("deck-lib-save-current", true, false, false),
+            ("overlay-set-ignore", true, true, true),
+            ("open-logs-dir", true, false, false),
+            ("recheck-log-config", true, false, false),
+            ("get-card-details", true, true, true),
+            ("toggle-secret", false, true, true),
+            ("get-http-overlay-url", true, false, false),
+            ("rotate-http-overlay-token", true, false, false),
+            ("simulate-bg-battle", false, true, true),
+            ("export-matches-csv", true, false, false),
+            ("backup-data", true, false, false),
+            ("export-diagnostics", true, false, false),
+            ("restore-data", true, false, false),
+            ("clear-matches", true, false, false),
+            ("save-share-image", true, false, false),
+            ("encode-deck", true, false, false),
+            ("decode-deck", true, false, false),
+            ("import-opp-from-match", true, false, false),
+            ("export-match-replay", true, false, false),
+            ("search-cards", true, false, false),
+            ("hero-dbf-for-class", true, false, false),
+            ("get-deck-stats", true, false, false),
+            ("skin-pick-image", true, false, false),
+            ("skin-remove-image", true, false, false),
+            ("skin-export", true, false, false),
+            ("skin-import", true, false, false),
+            ("focus-main", false, true, true),
+            ("overlay-hint-shown", false, true, true),
+            ("overlay-notify", false, true, true),
+        ];
+        assert_eq!(MATRIX.len(), 49);
+        for (channel, main, overlay, extra) in MATRIX {
+            assert_eq!(
+                channel_allows(channel, role_of("main")),
+                *main,
+                "{channel} × main"
+            );
+            assert_eq!(
+                channel_allows(channel, role_of("overlay")),
+                *overlay,
+                "{channel} × overlay"
+            );
+            assert_eq!(
+                channel_allows(channel, role_of("panel-deck")),
+                *extra,
+                "{channel} × extra"
+            );
+            // 第四种「角色」：未登记窗口，一律拒
+            assert!(!channel_allows(channel, None), "{channel} × 未登记");
+        }
+        let listed: BTreeSet<_> = MATRIX.iter().map(|(c, ..)| *c).collect();
+        let policy: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
+        assert_eq!(listed, policy, "矩阵与登记面必须逐条一致");
     }
 
     #[test]
-    fn seq_is_monotonic_and_starts_at_one() {
-        let seq = StateSeq::new();
-        assert_eq!(seq.current(), 0);
-        assert_eq!(seq.next(), 1);
-        assert_eq!(seq.next(), 2);
-        assert_eq!(seq.current(), 2);
+    fn policy_has_exactly_49_unique_channels() {
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 49);
+        let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
+        assert_eq!(unique.len(), 49, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
     #[test]
     fn channel_to_command_is_injective() {
-        // ipcSchema.ts IPC_CHANNEL_POLICY 的全部键（49 条）
-        const CHANNELS: &[&str] = &[
-            "get-state",
-            "renderer-ready",
-            "set-lang",
-            "set-setting",
-            "import-deck",
-            "clear-deck",
-            "import-opp-deck",
-            "clear-opp-deck",
-            "refresh-cards",
-            "get-match-page",
-            "get-match-summary",
-            "get-archive-summary",
-            "get-arena-runs",
-            "set-arena-mode",
-            "set-match-note",
-            "deck-lib-list",
-            "analyze-deck",
-            "deck-lib-save",
-            "deck-lib-update",
-            "deck-lib-delete",
-            "deck-lib-save-current",
-            "overlay-set-ignore",
-            "open-logs-dir",
-            "recheck-log-config",
-            "get-card-details",
-            "toggle-secret",
-            "get-http-overlay-url",
-            "rotate-http-overlay-token",
-            "simulate-bg-battle",
-            "export-matches-csv",
-            "backup-data",
-            "export-diagnostics",
-            "restore-data",
-            "clear-matches",
-            "save-share-image",
-            "encode-deck",
-            "decode-deck",
-            "import-opp-from-match",
-            "export-match-replay",
-            "search-cards",
-            "hero-dbf-for-class",
-            "get-deck-stats",
-            "skin-pick-image",
-            "skin-remove-image",
-            "skin-export",
-            "skin-import",
-            "focus-main",
-            "overlay-hint-shown",
-            "overlay-notify",
-        ];
-        assert_eq!(
-            CHANNELS.len(),
-            49,
-            "ipcSchema.ts 登记的通道数变了，同步这里"
-        );
-        let mut commands: Vec<String> = CHANNELS.iter().map(|c| c.replace('-', "_")).collect();
-        commands.sort();
-        let before = commands.len();
-        commands.dedup();
-        assert_eq!(before, commands.len(), "`-`→`_` 之后出现重名命令");
-        for c in CHANNELS {
+        let commands: BTreeSet<_> = IPC_CHANNEL_POLICY
+            .iter()
+            .map(ChannelPolicyExt::cmd)
+            .collect();
+        assert_eq!(commands.len(), 49, "`-`→`_` 之后出现重名命令");
+        for p in IPC_CHANNEL_POLICY {
             assert!(
-                c.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
-                "通道名 {c} 超出 [a-z-]，映射前提不再成立"
+                p.channel
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'-'),
+                "通道名 {} 超出 [a-z-]，映射前提不再成立",
+                p.channel
             );
         }
+    }
+
+    trait ChannelPolicyExt {
+        fn cmd(&self) -> String;
+    }
+    impl ChannelPolicyExt for super::ChannelPolicy {
+        fn cmd(&self) -> String {
+            self.command()
+        }
+    }
+
+    #[test]
+    fn command_list_matches_policy() {
+        let from_policy: Vec<String> = IPC_CHANNEL_POLICY.iter().map(|p| p.command()).collect();
+        let listed: Vec<String> = IPC_COMMANDS.iter().map(|c| (*c).to_string()).collect();
+        assert_eq!(
+            from_policy, listed,
+            "IPC_COMMANDS 与登记面顺序 / 内容必须一致"
+        );
+    }
+
+    /// 参数名只能是 camelCase（Tauri 命令参数的默认 `rename_all`，前端 shim 照此传）。
+    #[test]
+    fn arg_names_are_camel_case() {
+        for p in IPC_CHANNEL_POLICY {
+            for a in p.args {
+                assert!(
+                    a.chars().next().is_some_and(char::is_lowercase)
+                        && a.chars().all(char::is_alphanumeric),
+                    "{}: 参数名 {a} 不是 camelCase",
+                    p.channel
+                );
+            }
+            // 有校验器就必须有对应位置的参数（无参通道不该登记校验器）
+            assert!(
+                p.validators.len() <= p.args.len(),
+                "{}: 校验器比参数还多",
+                p.channel
+            );
+        }
+    }
+
+    /// 三份 capability 与登记面逐条对齐：漏一条（命令调不通）、多一条（越权）都红。
+    #[test]
+    fn capabilities_match_policy() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        for (file, role) in [
+            ("main.json", IpcRole::Main),
+            ("overlay.json", IpcRole::Overlay),
+            ("panel.json", IpcRole::Extra),
+        ] {
+            let text = std::fs::read_to_string(dir.join(file))
+                .unwrap_or_else(|e| panic!("读 capabilities/{file} 失败：{e}"));
+            let json: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("{file} 不是合法 JSON：{e}"));
+            let perms: BTreeSet<String> = json["permissions"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{file} 缺 permissions"))
+                .iter()
+                .filter_map(|v| v.as_str())
+                .filter(|s| s.starts_with("allow-"))
+                .map(str::to_string)
+                .collect();
+            let want: BTreeSet<String> = IPC_CHANNEL_POLICY
+                .iter()
+                .filter(|p| role_allowed(Some(role), p.roles))
+                // tauri-build 的自动权限名：命令名里的 `_` 换成 `-`，即通道名本身
+                .map(|p| format!("allow-{}", p.channel))
+                .collect();
+            assert_eq!(perms, want, "{file} 的命令权限与登记面不一致");
+        }
+    }
+
+    #[test]
+    fn policy_lookup_reports_args_and_validators() {
+        let p = policy_of("get-card-details").expect("已登记");
+        assert_eq!(p.args, &["cardId", "premium"]);
+        assert_eq!(p.validators, &["parse_card_id", "parse_premium"]);
+        assert_eq!(p.command(), "get_card_details");
+        assert!(policy_of("nope").is_none());
     }
 }

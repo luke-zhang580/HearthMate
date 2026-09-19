@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-arena-runs"
+description = "Enables the get_arena_runs command without any pre-configured scope."
+commands.allow = ["get_arena_runs"]
+
+[[permission]]
+identifier = "deny-get-arena-runs"
+description = "Denies the get_arena_runs command without any pre-configured scope."
+commands.deny = ["get_arena_runs"]

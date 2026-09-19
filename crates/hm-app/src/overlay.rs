@@ -1,0 +1,252 @@
+//! 悬浮层跟窗、显隐与穿透（规格 §2.4）。
+//!
+//! 判定全部在 [`crate::policy`]（纯函数，可单测），本模块只做三件事：
+//!
+//! 1. **跟窗**：把 [`crate::context::Ctx::hs_window_vm`]（DIP）算出的目标矩形贴到窗口上；
+//! 2. **显隐**：按 [`crate::policy::overlay_should_show`] 决定全屏层与四个面板的显隐；
+//! 3. **穿透**：60 fps 轮询 `GetCursorPos`，对前端上报的可交互矩形做命中测试后
+//!    `set_ignore_cursor_events`。锁定态直接忽略，连命中测试都不做。
+//!
+//! # 为什么穿透要轮询光标而不是听 hover
+//!
+//! Electron 版让渲染层自己听 `mouseenter/leave` 再打 `overlay-set-ignore(false/true)`。
+//! 那条路在 Tauri/WebView2 上走不通：窗口一旦 `set_ignore_cursor_events(true)`，
+//! **鼠标消息根本不会到达 webview**，于是「穿透了 → 收不到 hover → 永远不解除穿透」。
+//! 所以命中测试必须在 Rust 侧做（通道 `overlay-set-ignore` 的入参因此改成矩形列表，
+//! 见 [`crate::ipc`] 头注释）。
+//!
+//! # 待真机复验（Windows）
+//!
+//! - `GetCursorPos` 返回**物理**像素，矩形是逻辑像素：按窗口 `scale_factor` 换算；
+//!   多显示器 + 混合 DPI 下 per-monitor DPI 的换算要在真机上核。
+//! - 独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页提示改无边框（O4）。
+//! - `set_ignore_cursor_events` 在 Windows 上对 `WS_EX_LAYERED` 透明窗的行为需真机确认。
+
+use hm_core::types::DipRect;
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _};
+
+use crate::context::AppContext;
+use crate::policy::{self, EXTRA_PANELS};
+
+/// 跟窗目标矩形：跟窗成功就贴炉石客户区，否则回落主显示器工作区（O2 回落）。
+#[must_use]
+pub fn overlay_bounds_target(app: &AppHandle) -> DipRect {
+    let fallback = crate::windows::primary_work_area(app);
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return fallback;
+    };
+    let now = crate::logging::now_ms();
+    ctx.with(|c| policy::overlay_target_bounds(c.hs_window_vm.as_ref(), &fallback, now))
+}
+
+/// 全屏层是否该显示（TS `mainWindows.overlayShouldShow`）。
+#[must_use]
+pub fn overlay_should_show(app: &AppHandle) -> bool {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return false;
+    };
+    ctx.with(|c| {
+        let (scene_gameplay, arena_drafting) = policy::overlay_scene_flags(
+            c.tracker.scene().as_deref(),
+            // W2: hm_data 的竞技场三选一候选（arenaHasDraftChoices）
+            false,
+            None,
+        );
+        policy::overlay_should_show(&policy::OverlayShowInput {
+            overlay_enabled: c.settings.flag("overlayEnabled"),
+            overlay_preview: c.settings.flag("overlayPreview"),
+            hide_when_hs_exited: policy::hide_overlay_when_hs_exited(
+                std::env::consts::OS,
+                c.hs_process_running,
+            ),
+            in_game: c.tracker.in_game(),
+            scene_gameplay,
+            arena_drafting,
+            hs_foreground: c.hs_window_vm.as_ref().and_then(|w| w.foreground),
+            hs_minimized: c.hs_window_vm.as_ref().and_then(|w| w.minimized),
+            hide_when_unfocused: c.settings.flag("overlayHideWhenUnfocused"),
+            streamer_mode: c.settings.flag("streamerMode"),
+        })
+    })
+}
+
+/// 把全屏透明窗贴到炉石客户区（TS `applyOverlayGeometry`）。
+///
+/// 此前 Electron 版贴的是显示器 workArea：窄边框全屏 + 可见任务栏时窗口比游戏矮约 40 px，
+/// 而留牌 / 竞技场舞台按窗口 `innerHeight` 算，卡位整体偏移。贴客户区之后舞台几何自然对齐。
+pub fn apply_overlay_geometry(app: &AppHandle) {
+    let Some(win) = crate::windows::overlay_window(app) else {
+        return;
+    };
+    let target = overlay_bounds_target(app);
+    let current = current_logical_bounds(&win);
+    if current.is_some_and(|c| policy::overlay_bounds_match(&c, &target)) {
+        return;
+    }
+    // 显示器刚被拔掉 / 窗口正在销毁：保留上次几何，不要把异常抛回广播链
+    if let Err(e) = win.set_position(LogicalPosition::new(target.x, target.y)) {
+        tracing::warn!("[overlay] 跟窗移动失败：{e}");
+        return;
+    }
+    if let Err(e) = win.set_size(LogicalSize::new(target.width, target.height)) {
+        tracing::warn!("[overlay] 跟窗缩放失败：{e}");
+    }
+}
+
+fn current_logical_bounds(win: &tauri::WebviewWindow) -> Option<DipRect> {
+    let scale = win.scale_factor().ok()?;
+    let pos = win.outer_position().ok()?;
+    let size = win.inner_size().ok()?;
+    Some(DipRect {
+        x: f64::from(pos.x) / scale,
+        y: f64::from(pos.y) / scale,
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+    })
+}
+
+/// 刷新全屏层与四个面板的显隐（TS `updateOverlayVisibility`）。
+///
+/// 全屏层该显示却不存在时会补建一次——窗口崩过之后不靠用户重启应用。
+pub fn update_overlay_visibility(app: &AppHandle) {
+    let show = overlay_should_show(app);
+    for panel in EXTRA_PANELS {
+        if let Some(w) = app.get_webview_window(panel.label()) {
+            crate::windows::apply_window_visibility(&w, show);
+        }
+    }
+    let overlay_show = policy::fullscreen_overlay_should_show(false, false, show);
+    let Some(win) = crate::windows::overlay_window(app) else {
+        if overlay_show && !is_quitting(app) {
+            if let Err(e) = crate::windows::create_overlay_window(app) {
+                tracing::warn!("[overlay] 补建失败：{e}");
+            }
+        }
+        return;
+    };
+    // 先贴窗再显隐：show 之前就位，避免用户看到一帧旧位置
+    if overlay_show {
+        apply_overlay_geometry(app);
+    }
+    crate::windows::apply_window_visibility(&win, overlay_show);
+}
+
+fn is_quitting(app: &AppHandle) -> bool {
+    app.try_state::<AppContext>()
+        .is_some_and(|ctx| ctx.with(|c| c.is_quitting))
+}
+
+/// 下发穿透状态（TS `applyOverlayIgnore`）。
+///
+/// `ignore` 是前端请求的值；锁定态压过它。与当前状态相同时不重复下发。
+pub fn apply_overlay_ignore(app: &AppHandle, ignore: bool) {
+    let Some(win) = crate::windows::overlay_window(app) else {
+        return;
+    };
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let next = ctx.with(|c| {
+        let locked = c.settings.flag("clickThroughLocked");
+        let final_ignore = policy::overlay_click_through_ignore(locked, ignore);
+        if final_ignore == c.overlay_ignoring {
+            return None;
+        }
+        c.overlay_ignoring = final_ignore;
+        Some(final_ignore)
+    });
+    let Some(next) = next else { return };
+    if let Err(e) = win.set_ignore_cursor_events(next) {
+        tracing::warn!("[overlay] 穿透下发失败：{e}");
+    }
+}
+
+/// 启动 60 fps 穿透命中测试轮询（规格 §2.4）。
+///
+/// 锁定态直接忽略（连 `GetCursorPos` 都不调）；读不到光标时保持穿透（fail-open 到游戏可操作）。
+pub fn spawn_click_through_loop(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
+            policy::CLICK_THROUGH_POLL_MS,
+        ));
+        loop {
+            ticker.tick().await;
+            let Some(ctx) = handle.try_state::<AppContext>() else {
+                continue;
+            };
+            if ctx.with(|c| c.is_quitting) {
+                return;
+            }
+            let Some(win) = crate::windows::overlay_window(&handle) else {
+                continue;
+            };
+            if !win.is_visible().unwrap_or(false) {
+                continue;
+            }
+            let Some(origin) = current_logical_bounds(&win) else {
+                continue;
+            };
+            let scale = win.scale_factor().unwrap_or(1.0);
+            // 光标是物理像素，矩形是逻辑像素且相对窗口左上角
+            let cursor =
+                cursor_position().map(|(px, py)| (px / scale - origin.x, py / scale - origin.y));
+            let ignore = ctx.with(|c| {
+                policy::click_through_should_ignore(
+                    c.settings.flag("clickThroughLocked"),
+                    &c.overlay_rects,
+                    cursor,
+                )
+            });
+            // apply 自带去重，只有状态真变了才下发
+            apply_overlay_ignore(&handle, ignore);
+        }
+    });
+}
+
+/// 屏幕坐标下的光标位置（**物理像素**）。读不到返回 `None`。
+#[cfg(windows)]
+#[must_use]
+pub fn cursor_position() -> Option<(f64, f64)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    let mut pt = POINT { x: 0, y: 0 };
+    // SAFETY 前置条件：
+    // - `pt` 是本函数栈上的有效 POINT，生命周期覆盖整个调用；
+    // - GetCursorPos 只写这 8 个字节，不保存指针；
+    // - 失败时返回 0 且不触碰 `pt`，我们据此回 None，不读未初始化值（POINT 已初始化为 0）。
+    let ok = unsafe { GetCursorPos(&raw mut pt) };
+    if ok == 0 {
+        return None;
+    }
+    Some((f64::from(pt.x), f64::from(pt.y)))
+}
+
+/// Linux 占位：返回「读不到」而非 panic（规格 §2.4 的平台约定）。
+///
+/// 后果是 Linux 上悬浮层恒穿透——开发宿主上正是想要的（不挡住别的窗口）。
+#[cfg(not(windows))]
+#[must_use]
+pub fn cursor_position() -> Option<(f64, f64)> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cursor_position;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_cursor_is_unavailable_not_panicking() {
+        assert!(cursor_position().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cursor_returns_finite_coords_or_none() {
+        if let Some((x, y)) = cursor_position() {
+            assert!(x.is_finite() && y.is_finite());
+        }
+    }
+}

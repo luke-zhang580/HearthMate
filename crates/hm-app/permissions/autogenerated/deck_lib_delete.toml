@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-deck-lib-delete"
+description = "Enables the deck_lib_delete command without any pre-configured scope."
+commands.allow = ["deck_lib_delete"]
+
+[[permission]]
+identifier = "deny-deck-lib-delete"
+description = "Denies the deck_lib_delete command without any pre-configured scope."
+commands.deny = ["deck_lib_delete"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-matches"
+description = "Enables the clear_matches command without any pre-configured scope."
+commands.allow = ["clear_matches"]
+
+[[permission]]
+identifier = "deny-clear-matches"
+description = "Denies the clear_matches command without any pre-configured scope."
+commands.deny = ["clear_matches"]

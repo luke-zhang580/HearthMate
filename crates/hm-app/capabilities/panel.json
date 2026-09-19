@@ -2,6 +2,22 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "panel",
   "description": "独立面板窗口（双屏，label 前缀 panel-；对应 ipcSchema.ts 的 IpcRole='extra'）。与悬浮层同一最小面。",
-  "windows": ["panel-*"],
-  "permissions": ["core:default"]
+  "windows": [
+    "panel-*"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-state",
+    "allow-renderer-ready",
+    "allow-set-setting",
+    "allow-import-deck",
+    "allow-deck-lib-list",
+    "allow-overlay-set-ignore",
+    "allow-get-card-details",
+    "allow-toggle-secret",
+    "allow-simulate-bg-battle",
+    "allow-focus-main",
+    "allow-overlay-hint-shown",
+    "allow-overlay-notify"
+  ]
 }

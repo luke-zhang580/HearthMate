@@ -1,0 +1,235 @@
+//! 悬浮层穿透 / 日志目录 / log.config / OBS 浏览器源 / 战棋模拟 / 皮肤文件面。
+//!
+//! 对应 TS 的 `registerShellIpc` + `registerBgIpc` + `registerSkinIpc`。
+
+// Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
+// `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
+// 从不返回 `Err`——失败一律走 `reply::*` 的 `{ok:false,error}` 形状，与同步命令一致。
+// 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
+#![allow(clippy::result_unit_err)]
+use serde_json::{json, Value};
+use tauri::{AppHandle, State, Window};
+use tauri_plugin_dialog::DialogExt as _;
+use tauri_plugin_shell::ShellExt as _;
+
+use crate::context::AppContext;
+use crate::guard;
+use crate::ipc::{reply, validate};
+
+/// 通道 `overlay-set-ignore`：上报可交互矩形并请求穿透状态。
+///
+/// **入参已变**（见 [`crate::ipc`] 头注释）：`{ ignore: bool, rects?: [{x,y,w,h}] }`。
+/// `rects` 存进上下文，由 `overlay.rs` 的 60 fps 轮询做命中测试；`ignore` 仍是
+/// 「前端请求的穿透状态」，与锁定态一起过 [`crate::policy::overlay_click_through_ignore`]。
+#[tauri::command]
+pub fn overlay_set_ignore(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+    ignore: Option<Value>,
+    rects: Option<Value>,
+) -> Value {
+    guard!(window, "overlay-set-ignore");
+    let want_ignore = validate::parse_overlay_ignore(ignore.as_ref());
+    let parsed = validate::parse_overlay_rects(rects.as_ref());
+    // rects 缺省（老 shim / 只想改 ignore）时不清空已上报的矩形，避免一次调用把整层变成死穿透
+    let has_rects = rects.as_ref().is_some_and(Value::is_array);
+    ctx.with(|c| {
+        if has_rects {
+            c.overlay_rects = parsed;
+        }
+    });
+    crate::overlay::apply_overlay_ignore(&app, want_ignore);
+    Value::Null
+}
+
+/// 通道 `open-logs-dir`：打开炉石日志目录。
+///
+/// 优先 watcher 已定位的目录；否则回退安装目录下的 `Logs` **子目录**（而非炉石根目录）。
+#[tauri::command]
+pub async fn open_logs_dir(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "open-logs-dir") {
+        return Ok(denied);
+    }
+    let dir = ctx.with(|c| {
+        crate::hs_path::resolve_hs_logs_dir(c.watcher_logs_dir.as_deref(), &c.hs_install_dir, |p| {
+            std::path::Path::new(p).exists()
+        })
+    });
+    if dir.is_empty() {
+        // 没找到时给一句提示（TS 在主窗上弹 message box），然后回 { ok:false }（无 error 字段）
+        let msg = ctx.with(|c| {
+            c.i18n
+                .t(
+                    "hs.logsDirMissing",
+                    "未找到炉石日志目录（Logs）。请先启动一次炉石传说。",
+                )
+                .to_string()
+        });
+        // 非阻塞：命令跑在异步运行时上，blocking_show 会把它钉住
+        app.dialog().message(msg).show(|_| {});
+        return Ok(reply::open_dir_result(false, None));
+    }
+    // tauri-plugin-shell 的 open 已标记 deprecated（官方推荐 tauri-plugin-opener）。
+    // 暂不换：多一个插件依赖就要多一份 capability 权限，而这里只用到「打开目录」这一件事。
+    // W2: 随集成包一起切到 tauri-plugin-opener。
+    #[allow(deprecated)]
+    let opened = app.shell().open(&dir, None);
+    match opened {
+        Ok(()) => Ok(reply::open_dir_result(true, None)),
+        Err(e) => {
+            tracing::warn!("[shell] 打开日志目录失败：{e}");
+            Ok(reply::open_dir_result(false, Some("unavailable")))
+        }
+    }
+}
+
+/// 通道 `recheck-log-config`：引导第 2 步「我已重启」。
+///
+/// 炉石退出时会重写 `log.config`，所以「改过 → 提示重启」的结论在玩家真重启后必须重算，
+/// 不能只靠启动那一次。返回形状是 `ipcOk()` **加两个字段**（TS 就是这么展开的）。
+#[tauri::command]
+pub fn recheck_log_config(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+    guard!(window, "recheck-log-config");
+    let smoke = ctx.smoke();
+    let (changed, error) = ctx.with(|c| {
+        crate::log_config::ensure_hs_log_config(c, smoke);
+        (c.log_config_changed, c.log_config_error.clone())
+    });
+    crate::app::broadcast(&app);
+    json!({ "ok": true, "error": error, "changed": changed })
+}
+
+/// 通道 `get-http-overlay-url`：OBS 浏览器源完整地址（含随机 token）。
+///
+/// 有意**不进 state 广播**（token 会流向悬浮层窗口与状态截图），只在主窗按需获取。
+/// 未启用 / 启动失败 / 尚未监听时返回 `null`。
+#[tauri::command]
+pub fn get_http_overlay_url(window: Window, _ctx: State<'_, AppContext>) -> Value {
+    guard!(window, "get-http-overlay-url");
+    // W1-integrations: crate::integrations::http::url_if_ready(...)
+    Value::Null
+}
+
+/// 通道 `rotate-http-overlay-token`。
+#[tauri::command]
+pub fn rotate_http_overlay_token(window: Window, _ctx: State<'_, AppContext>) -> Value {
+    guard!(window, "rotate-http-overlay-token");
+    // W1-integrations: crate::integrations::http::rotate_token(...)
+    reply::unavailable()
+}
+
+/// 通道 `simulate-bg-battle`：**固定不支持**。
+///
+/// 用户定案（规格 §0.1）：不移植 `bgSim*`，不引入任何 JS 运行时。
+/// 悬浮层沿用既有 fail-close 展示（`BgVM.simUnsupportedReason = 'unsupported'`）。
+/// 入参连解析都不做——无论传什么，答案都一样。
+#[tauri::command]
+pub fn simulate_bg_battle(window: Window, _payload: Option<Value>) -> Value {
+    guard!(window, "simulate-bg-battle");
+    json!({ "ok": false, "error": "unsupported" })
+}
+
+/* ───────────────────────── 皮肤文件面（§7.1-3 / §7.4） ───────────────────────── */
+
+/// 通道 `skin-pick-image`：选底图。
+///
+/// 底图**一律复制**到 `userData/skins/current/` 再回 `file://`：设置里永远不存用户原路径。
+#[tauri::command]
+pub async fn skin_pick_image(app: AppHandle, window: Window) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "skin-pick-image") {
+        return Ok(denied);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+        .pick_file(move |p| {
+            let _ = tx.send(p);
+        });
+    let Some(picked) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
+        return Ok(reply::canceled());
+    };
+    // W2: 复制到 userData/skins/current/<uuid>.<ext> → 提交 skinBgImage → 回收旧文件（A03）
+    let _ = picked;
+    Ok(reply::unavailable())
+}
+
+/// 通道 `skin-remove-image`：移除底图并回收文件。
+#[tauri::command]
+pub fn skin_remove_image(window: Window, _ctx: State<'_, AppContext>) -> Value {
+    guard!(window, "skin-remove-image");
+    // W2: 清空 skinBgImage + 删 userData/skins/current 下的文件
+    reply::unavailable()
+}
+
+/// 通道 `skin-export`：把皮肤 JSON 存成文件。
+#[tauri::command]
+pub async fn skin_export(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "skin-export") {
+        return Ok(denied);
+    }
+    let Some(parsed) = validate::parse_skin_export_payload(payload.as_ref()) else {
+        return Ok(reply::invalid());
+    };
+    let name = parsed["name"].as_str().unwrap_or("");
+    let default_name = if name.is_empty() {
+        "hearthmate-skin.json".to_string()
+    } else {
+        format!("{name}.json")
+    };
+    let Some(path) = super::data::pick_save_file(&app, &default_name, "JSON", &["json"]).await
+    else {
+        return Ok(reply::canceled());
+    };
+    let body = parsed["json"].as_str().unwrap_or("{}");
+    match crate::settings::write_atomic(&path, body.as_bytes()) {
+        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
+        Err(e) => {
+            tracing::warn!("[skin] 导出失败：{e}");
+            Ok(reply::err(&reply::caught_error(&e, "write")))
+        }
+    }
+}
+
+/// 通道 `skin-import`：读一个皮肤 JSON 文件。
+#[tauri::command]
+pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "skin-import") {
+        return Ok(denied);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("JSON", &["json"])
+        .pick_file(move |p| {
+            let _ = tx.send(p);
+        });
+    let Some(path) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
+        return Ok(reply::canceled());
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => return Ok(reply::err(&reply::caught_error(&e, "error"))),
+    };
+    // 体积与形状先过设置键的同一道闸（≤64 KB、顶层对象）
+    if text.len() > 64 * 1024 {
+        return Ok(reply::bad_data());
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+        return Ok(reply::bad_data());
+    };
+    if !parsed.is_object() {
+        return Ok(reply::bad_data());
+    }
+    // W2: shared/skin.validateSkin 的语义校验（颜色白名单 / 对比度兜底）后提交设置
+    Ok(json!({ "ok": true, "error": null, "json": text }))
+}

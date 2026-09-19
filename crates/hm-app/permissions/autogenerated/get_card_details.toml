@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-card-details"
+description = "Enables the get_card_details command without any pre-configured scope."
+commands.allow = ["get_card_details"]
+
+[[permission]]
+identifier = "deny-get-card-details"
+description = "Denies the get_card_details command without any pre-configured scope."
+commands.deny = ["get_card_details"]

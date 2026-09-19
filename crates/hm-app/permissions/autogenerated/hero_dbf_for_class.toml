@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hero-dbf-for-class"
+description = "Enables the hero_dbf_for_class command without any pre-configured scope."
+commands.allow = ["hero_dbf_for_class"]
+
+[[permission]]
+identifier = "deny-hero-dbf-for-class"
+description = "Denies the hero_dbf_for_class command without any pre-configured scope."
+commands.deny = ["hero_dbf_for_class"]

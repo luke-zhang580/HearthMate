@@ -6,65 +6,80 @@
 //! 本 crate 承担原 `src/main/**` 里与 Electron 绑定的那一半（规格 §3 末四行），
 //! 并且是唯一允许出现 Win32 `unsafe` 调用的地方（另一处是 hm-memory 的 FFI）。
 //!
-//! 本提交只落**最小可运行壳**：
+//! # 模块地图（TS → Rust）
 //!
-//! - 主窗 `main` 加载 `dist/renderer/index.html`（`tauri.conf.json` 的
-//!   `frontendDist: "../../dist/renderer"`，最小尺寸 820×600）；
-//! - 一条命令 `get_state`（对应通道 `get-state`）与每秒一次的 `state` 事件推送；
-//! - 六个插件只注册、不接业务；
-//! - 三份 capability（`main` / `overlay` / `panel-*`）。
+//! | TS | Rust | 说明 |
+//! | --- | --- | --- |
+//! | `main.ts` | [`app`] | 启动顺序 / 状态装配 / 广播 / 退出清理 |
+//! | `mainContext.ts` | [`context`] | `AppContext`、W2 trait 占位、i18n |
+//! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
+//! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
+//! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
+//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 49 命令、ACL、校验、返回形状 |
+//! | `stateShards.ts` | [`state`] | 分片与广播 |
+//! | `settings*.ts` + `shared/settingsMeta.ts` | [`settings`] | schema / 迁移 / 密钥 / 合并写 |
+//! | `logFile.ts` | [`logging`] + [`diagnostics`] | 滚动日志 + 诊断包 |
+//! | `hsPath.ts` | [`hs_path`] | 安装目录探测与进程判定 |
+//! | `hs/logConfig.ts` | [`log_config`] | `log.config` 自检 |
+//! | `hs/logWatcher.ts`（IO 部分） | [`watcher`] | 目录轮询与四文件 tail |
+//! | `memoryReader.ts` | [`memory`] | 侧车进程 → 进程内跟窗线程 |
+//! | `trayIcon.ts` | [`tray`] | 自绘图标（RGBA，不必编码 PNG） |
+//! | `smokeArgs.ts` | [`smoke`] | `--smoke` 自检 |
+//! | `obs.ts` / `twitchBot.ts` / `httpOverlay.ts` | [`integrations`] | **W1-integrations 填充** |
 //!
-//! 命令名与通道名的映射规则见 [`ipc`] 的模块头注释。
+//! # W2 占位点
+//!
+//! hm-core / hm-data 在本波次并行开发。所有接缝用 [`context::TrackerLike`] /
+//! [`context::DeckLibLike`] / [`context::MatchStoreLike`] 画出来，命令体里逐处带
+//! `// W2:` 注释。波次 2 把三个 trait 换成真实现，命令体一行不用改。
+//!
+//! # 平台
+//!
+//! Win32 调用一律在 `#[cfg(windows)]` 后面并提供 Linux 占位（返回「不可用」而非 panic），
+//! `cargo test` 在 Linux 全绿。本 crate 的 `unsafe` 只有一处：[`overlay::cursor_position`]
+//! 的 `GetCursorPos`。
 
 #![deny(missing_debug_implementations)]
 
-use std::time::Duration;
-
-use tauri::{Emitter, Manager};
-
+pub mod app;
+pub mod clipboard;
+pub mod context;
+pub mod diagnostics;
+pub mod hotkeys;
+pub mod hs_path;
 pub mod ipc;
+pub mod log_config;
 pub mod logging;
+pub mod memory;
+pub mod overlay;
 pub mod paths;
 pub mod policy;
 pub mod settings;
+pub mod smoke;
 pub mod state;
-
-pub mod windows {
-    //! 主窗 / 悬浮层 / 独立面板的创建与几何（`mainWindows` / `windowBounds`）。W1-shell 填充。
-}
-
-pub mod overlay {
-    //! 悬浮层跟窗、穿透命中测试、显隐策略（`overlayPolicy`）。W1-shell 填充。
-}
-
-pub mod tray {
-    //! 托盘与托盘图标（`trayIcon`）。W1-shell 填充。
-}
-
-pub mod hotkeys {
-    //! 全局热键注册与派发（`mainShell` 的热键段）。W1-shell 填充。
-}
-
-pub mod diagnostics {
-    //! 诊断包导出（`mainShell` 的 export-diagnostics）。W1-shell 填充。
-}
+pub mod tray;
+pub mod update;
+pub mod watcher;
+pub mod windows;
 
 pub mod integrations {
     //! OBS / Twitch / HTTP 覆盖页（`obs` / `twitchBot` / `httpOverlay`）。W1-integrations 填充。
+    //!
+    //! 接线点已在 [`crate::ipc::core::SideEffect`]（`SyncObs` / `SyncTwitch` / `SyncHttpOverlay`）
+    //! 与 [`crate::ipc::shell`]（`get-http-overlay-url` / `rotate-http-overlay-token`）留好。
 }
-
-/// `state` 事件的推送周期。
-///
-/// 真实实现里热帧跟随解析节拍（`mainState`），这里只是骨架的心跳 demo。
-pub const STATE_TICK: Duration = Duration::from_secs(1);
 
 /// 组装并运行 Tauri 应用。
 ///
 /// # Panics
 ///
-/// 启动失败（WebView2 缺失、窗口创建失败等）时 panic —— 此时应用无论如何起不来，
-/// 让它带栈退出比静默失败更容易排查。运行期的错误一律走 `Result`，不 unwrap。
+/// 只有 `tauri::Builder::run` 会 panic——WebView2 缺失、窗口创建失败等，此时应用
+/// 无论如何起不来，让它带栈退出比静默失败更容易排查。运行期的错误一律走 `Result`。
 pub fn run() {
+    let argv: Vec<String> = std::env::args().collect();
+    let smoke = smoke::is_smoke(&argv);
+    let smoke_result = smoke::parse_smoke_result_file(&argv);
+
     let mut builder = tauri::Builder::default();
 
     // 单实例必须最先注册（第二个实例启动时由它把参数转交给已有实例后立刻退出）
@@ -72,16 +87,11 @@ pub fn run() {
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            windows::show_main_window(app);
         }));
     }
 
     builder
-        .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -90,24 +100,42 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .manage(ipc::StateSeq::new())
-        .invoke_handler(tauri::generate_handler![ipc::get_state])
-        .setup(|app| {
-            let handle = app.handle().clone();
-            // 骨架心跳：每秒广播一帧 state。W1-shell 换成「按解析节拍 + 低频分片」的真实广播。
-            tauri::async_runtime::spawn(async move {
-                let mut ticker = tokio::time::interval(STATE_TICK);
-                loop {
-                    ticker.tick().await;
-                    let seq = handle.state::<ipc::StateSeq>();
-                    let snapshot = ipc::snapshot(&seq);
-                    if let Err(e) = handle.emit("state", &snapshot) {
-                        tracing::warn!("广播 state 失败：{e}");
-                    }
-                }
-            });
+        .invoke_handler(ipc::handler())
+        .on_menu_event(|app, event| tray::on_menu_event(app, event.id().as_ref()))
+        .setup(move |tauri_app| {
+            app::boot(&tauri_app.handle().clone(), smoke);
+            if smoke {
+                spawn_smoke_exit(tauri_app.handle().clone(), smoke_result.clone());
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Tauri 应用启动失败");
+        .build(tauri::generate_context!())
+        .expect("Tauri 应用启动失败")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
+                app::shutdown(app);
+            }
+        });
+}
+
+/// `--smoke`：等渲染层起来（或超时）后写结果文件并退出。
+fn spawn_smoke_exit(app: tauri::AppHandle, result_file: Option<std::path::PathBuf>) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            smoke::SMOKE_RENDERER_TIMEOUT_MS,
+        ))
+        .await;
+        // 主窗还在 = 页面没把进程带崩，算通过（渲染层真的画没画由截图测试管）
+        let ok = windows::main_window(&app).is_some();
+        tracing::info!(
+            "{}",
+            smoke::smoke_coverage_line(&[
+                ("window", if ok { "ok" } else { "fail" }),
+                ("runtime", "skipped"),
+            ])
+        );
+        let code = smoke::finish(result_file.as_deref(), ok, (!ok).then_some("no-window"));
+        app::shutdown(&app);
+        app.exit(code);
+    });
 }
