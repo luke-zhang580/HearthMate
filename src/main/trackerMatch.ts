@@ -38,6 +38,8 @@ export interface MatchHost {
   readonly activeCode: string | null;
   readonly activeName: string;
   readonly gameStartWall: number;
+  /** 墙钟注入点（P0-B 金标导出）：生产为 Date.now，金标导出替换为固定时刻 */
+  now(): number;
   readonly matchRetryMs: number;
   readonly maxPendingMatchWrites: number;
   readonly maxMatchWriteAttempts: number;
@@ -168,7 +170,7 @@ export class MatchOps {
   private noteFailedMatch(record: MatchRecord, reason: FailedMatchReason): void {
     const key = pendingMatchKey(record);
     if (this.failedMatchWrites.some((item) => pendingMatchKey(item.record) === key)) return;
-    this.failedMatchWrites.push({ record, reason, at: Date.now() });
+    this.failedMatchWrites.push({ record, reason, at: this.host.now() });
   }
 
   private scheduleMatchRetry(): void {
@@ -304,11 +306,11 @@ export class MatchOps {
       const cursor = this.host.logDayCursor;
       if (!cursor.active) cursor.reset(this.catchupStartDayMs());
       if (cursor.active) {
-        const limit = this.logSessionAnchorTs || Date.now();
+        const limit = this.logSessionAnchorTs || this.host.now();
         return cursor.resolve(tod, limit);
       }
     }
-    const anchor = this.catchup ? this.logSessionAnchorTs : Date.now();
+    const anchor = this.catchup ? this.logSessionAnchorTs : this.host.now();
     if (!anchor) return undefined;
     return anchoredLogTimeMs(tod, anchor) ?? undefined;
   }
@@ -328,7 +330,7 @@ export class MatchOps {
     recordedAt?: number,
     durationOverrideSec?: number,
   ): MatchRecord {
-    const now = Date.now();
+    const now = this.host.now();
     const rec: MatchRecord = {
       ts: recordedAt ?? now,
       ...(this.cs.matchSourceKey ? { sourceKey: this.cs.matchSourceKey } : {}),

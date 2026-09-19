@@ -9,6 +9,8 @@ release-audit-*/
 coverage/
 *.log
 !src/main/test/fixtures/**/*.log
+# 金标产物里的日志输入（npm run dump-golden 生成，随仓库提交）
+!fixtures/golden/**/*.log
 .DS_Store
 # Rust 侧车构建产物（发布产物由 scripts/build-sidecar.mjs 落到 build/sidecar-dist）
 sidecar-rs/target/

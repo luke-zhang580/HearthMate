@@ -168,6 +168,14 @@ export class Tracker
   /** 品质档案的键：优先卡组槽位 id（编辑后不变），其次卡组码 */
   activeQualityKey = '';
 
+  /**
+   * 墙钟注入点（P0-B 金标导出）。生产恒为 `Date.now`，任何判定口径都不因此改变；
+   * `npm run dump-golden` 与 goldenSelfCheck 把它换成固定时刻，让 turnStartedAt /
+   * matchStartedAt / 思考时长这些派生自墙钟的 VM 字段可逐字节复现。
+   * 唯一写入方是工具与测试；业务代码只准读。
+   */
+  now: () => number = () => Date.now();
+
   catchup = false;
   /**
    * 分块追赶在途（首批追赶行 → finishPowerCatchup）。`catchup` 只在喂行的同步窗口内为真，
@@ -305,7 +313,7 @@ export class Tracker
     // 印记（T-03）：记下被打断的会话与时刻，合成局只在有效期内消费
     this.reconnectSnapshot = captureReconnectSnapshot(this.cs, {
       logSessionKey: this.logSessionKey,
-      wall: Date.now(),
+      wall: this.now(),
       activeCode: this.activeCode,
       deckRemaining: new Map([...this.deck.entries].map(([dbf, e]) => [dbf, e.remaining])),
     });
@@ -626,7 +634,7 @@ export class Tracker
       ev.synthesized &&
       reconnectSnapshotUsable(
         this.reconnectSnapshot?.stamp ?? null,
-        Date.now(),
+        this.now(),
         this.reconnectSnapshotTtlMs,
       )
         ? this.reconnectSnapshot
@@ -662,7 +670,7 @@ export class Tracker
     this.dropReconnectSnapshots();
     this.cs.myName = undefined;
     this.matchRecorded = false;
-    this.gameStartWall = Date.now();
+    this.gameStartWall = this.now();
   }
 
   private onGameMeta(ev: Extract<PowerEvent, { type: 'gameMeta' }>): void {
@@ -751,11 +759,11 @@ export class Tracker
     // MAIN_START_TRIGGERS / 同值 TURN 再发时 turnStartWall 已非 0，不得重置。
     if (!this.catchup && ev.currentPlayerId > 0 && (flipped || this.cs.turnStartWall === 0)) {
       if (this.cs.turnStartWall > 0) {
-        const dt = Date.now() - this.cs.turnStartWall;
+        const dt = this.now() - this.cs.turnStartWall;
         if (wasMyTurn) this.cs.myThinkMs += dt;
         else this.cs.oppThinkMs += dt;
       }
-      this.cs.turnStartWall = Date.now();
+      this.cs.turnStartWall = this.now();
       // game.turnStartedAt 由 gameVM 从 turnStartWall 派生（T-20），这里不再写死值
     }
     this.cs.game.myTurn = nowMyTurn;
@@ -796,7 +804,7 @@ export class Tracker
 
   private onGameOver(ev: Extract<PowerEvent, { type: 'gameOver' }>): void {
     if (!this.catchup && this.cs.turnStartWall > 0) {
-      const dt = Date.now() - this.cs.turnStartWall;
+      const dt = this.now() - this.cs.turnStartWall;
       if (this.cs.game.myTurn) this.cs.myThinkMs += dt;
       else this.cs.oppThinkMs += dt;
       this.cs.turnStartWall = 0;
@@ -1138,7 +1146,7 @@ export class Tracker
             const logStart = this.gameStartLogTs;
             const wallStart = this.gameStartWall > 0 ? this.gameStartWall : undefined;
             // 日志时刻可用且不在未来：冷启动追赶用 CREATE_GAME 行时间，避免从解析墙钟起算。
-            const start = logStart != null && logStart <= Date.now() + 5000 ? logStart : wallStart;
+            const start = logStart != null && logStart <= this.now() + 5000 ? logStart : wallStart;
             return start != null ? { matchStartedAt: start } : {};
           })()
         : {}),
