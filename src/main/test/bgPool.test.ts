@@ -199,7 +199,14 @@ test('bgPoolCopiesForTier: 表锁 T1–T7 = 15/15/13/11/9/7/5，缺 tier 显式 
   assert.equal(bgPoolRemaining(9, 5), 0);
 });
 
-test('P2-38: 3 张普通 + 三连金卡只消耗 3 份池；对手的金卡仍计满 3 份', () => {
+/**
+ * 口径变更（docs/12 B1）：原用例锁的是「本局见过的份数」——任何非 Bob 控制、进 PLAY 的
+ * 随从都计一次，故对手战斗盘面上的金卡也要「计满 3 份」。那是按设计就会失真的口径：
+ * 对手每场战斗的盘面都是新建实体，同一只随从每交手一次多扣一份，我方卖出又从不回补，
+ * 「余 n」只会单调变小。新口径只记**我方当前占用**（进我方 PLAY/HAND 即占用，离场即回补），
+ * 因此对手盘面不计、三连自然守恒、卖出自动回补，原来为三连专设的抵扣账本一并删除。
+ */
+test('B1: 随从池只记我方占用——三连守恒、卖出回补、对手盘面不计', () => {
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
     card({ id: 'BG_M1', name: '淘气的地精', techLevel: 1, races: ['MECH'], bgPool: true, cost: 1 }),
@@ -209,6 +216,7 @@ test('P2-38: 3 张普通 + 三连金卡只消耗 3 份池；对手的金卡仍�
   const bg = new Tracker(db, () => defaultSettings('zh-CN'));
   // FULL_ENTITY 定义块要等下一条非缩进行才收口，每批末尾补一条中性行确保 zone 事件已派发
   const flush = P('TAG_CHANGE Entity=GameEntity tag=TURN value=2');
+  const row = () => bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
   bg.feedPower(
     [
       ...bgGameHeader({ zonePlay: false }),
@@ -225,34 +233,180 @@ test('P2-38: 3 张普通 + 三连金卡只消耗 3 份池；对手的金卡仍�
     ],
     false,
   );
-  const beforeTriple = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
-  assert.equal(beforeTriple?.seen, 3, '前置：3 张普通各计 1 份');
-  assert.equal(beforeTriple?.remaining, 12);
+  assert.equal(row()?.seen, 3, '我方场上 3 只各占 1 份');
+  assert.equal(row()?.remaining, 12);
 
-  // 三连生成的金卡是**新实体**，bgPoolCounted 拦不住；组成它的 3 份已经记过账
-  bg.feedPower([...fullEntity(50, 'BG_M1_G', 'PLAY', 1, 'MINION'), flush], false);
-  const afterTriple = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
-  assert.equal(afterTriple?.seen, 3, '三连金卡不得再另计 3 份（旧实现累计 6，虚减 3）');
-  assert.equal(afterTriple?.remaining, 12, 'T1 15 份，真实消耗 3 → 剩 12（旧实现显示 9）');
-
-  // 对手战斗中亮出的金卡：其 3 张普通从未进过我方视野的 PLAY，仍应计满 3 份
-  bg.feedPower([...fullEntity(60, 'BG_M1_G', 'PLAY', 2, 'MINION'), flush], false);
-  const afterOpp = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
-  assert.equal(afterOpp?.seen, 6, '对手金卡按 controller 分桶，credit 为 0 → 计 3 份');
-  assert.equal(afterOpp?.remaining, 9);
-
-  // 我方再凑一次三连：抵扣额度已被上一次金卡用掉，新的 3 张普通重新记账
+  // 三连：3 张普通离场（−3）+ 金卡入场（+3），净占用不变
   bg.feedPower(
     [
-      ...fullEntity(70, 'BG_M1', 'PLAY', 1, 'MINION'),
-      ...fullEntity(71, 'BG_M1', 'PLAY', 1, 'MINION'),
-      ...fullEntity(72, 'BG_M1', 'PLAY', 1, 'MINION'),
-      ...fullEntity(73, 'BG_M1_G', 'PLAY', 1, 'MINION'),
+      P(
+        'TAG_CHANGE Entity=[entityName=地精 id=40 zone=PLAY zonePos=1 cardId=BG_M1 player=1] tag=ZONE value=SETASIDE ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=地精 id=41 zone=PLAY zonePos=2 cardId=BG_M1 player=1] tag=ZONE value=SETASIDE ',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=地精 id=42 zone=PLAY zonePos=3 cardId=BG_M1 player=1] tag=ZONE value=SETASIDE ',
+      ),
+      ...fullEntity(50, 'BG_M1_G', 'PLAY', 1, 'MINION'),
       flush,
     ],
     false,
   );
-  const second = bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
-  assert.equal(second?.seen, 9, '第二次三连同样只消耗 3 份（6 + 3）');
-  assert.equal(second?.remaining, 6);
+  assert.equal(row()?.seen, 3, '三连金卡占 3 份，组成它的 3 张已释放：净占用仍是 3');
+  assert.equal(row()?.remaining, 12);
+
+  // 卖出金卡（招募阶段离场）：3 份全部回补
+  bg.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=地精 id=50 zone=PLAY zonePos=1 cardId=BG_M1_G player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      flush,
+    ],
+    false,
+  );
+  assert.equal(row()?.seen, undefined, '卖出后不再占用，不留 0 份残留');
+  assert.equal(row()?.remaining, 15);
+
+  // 对手战斗盘面上的金卡：不是我方占用，一份都不计（旧口径在这里计满 3 份）
+  bg.feedPower([...fullEntity(60, 'BG_M1_G', 'PLAY', 2, 'MINION'), flush], false);
+  assert.equal(row()?.seen, undefined, '对手盘面每场战斗都是新实体，计进来只会越打越离谱');
+  assert.equal(row()?.remaining, 15);
+});
+
+test('B1: 战斗窗口内的离场是过程态，不回补池份', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    card({ id: 'BG_M1', name: '淘气的地精', techLevel: 1, races: ['MECH'], bgPool: true, cost: 1 }),
+    card({ id: 'BG_OPP', name: '对手随从', techLevel: 1, races: ['MECH'], bgPool: true, cost: 1 }),
+    card({ id: 'TB_BaconShop_HERO_01', name: '英雄甲', cost: 0 }),
+    card({ id: 'TB_BaconShop_HERO_02', name: '英雄乙', cost: 0 }),
+  ]);
+  const bg = new Tracker(db, () => defaultSettings('zh-CN'));
+  const flush = P('TAG_CHANGE Entity=GameEntity tag=TURN value=2');
+  const row = () =>
+    bg
+      .bgPoolVM()
+      ?.tiers.find((x) => x.tier === 1)
+      ?.minions.find((m) => m.cardId === 'BG_M1');
+  bg.feedPower(
+    [
+      ...bgGameHeader({ zonePlay: false }),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      ...fullEntity(11, 'TB_BaconShop_HERO_02', 'PLAY', 2, 'HERO', { HEALTH: 40 }),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      G('PlayerID=2, PlayerName=Rival#1'),
+      ...fullEntity(40, 'BG_M1', 'PLAY', 1, 'MINION'),
+      flush,
+    ],
+    false,
+  );
+  assert.equal(row()?.seen, 1, '前置：我方场上 1 只占 1 份');
+  // 对手随从入场 → 开始收集战斗盘面（FULL_ENTITY 块要等下一批行才收口，故分批喂）
+  bg.feedPower(
+    [
+      ...fullEntity(60, 'BG_OPP', 'PLAY', 2, 'MINION'),
+      // FULL_ENTITY 块要等下一条非缩进行才收口；STEP 行不推进回合，不会提前提交盘面
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.equal(bg.bg.bgBoardCollecting, true, '前置：确实进入了战斗收集窗口');
+  // 此后我方随从阵亡属于过程态
+  bg.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=地精 id=40 zone=PLAY zonePos=1 cardId=BG_M1 player=1] tag=ZONE value=GRAVEYARD ',
+      ),
+      flush,
+    ],
+    false,
+  );
+  assert.equal(row()?.seen, 1, '战斗中阵亡战后会回到场上，回补会让「余 n」每场来回跳');
+});
+
+test('B1: 我方手牌里的随从也占池份，打出去不重复计', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    card({ id: 'BG_M1', name: '淘气的地精', techLevel: 1, races: ['MECH'], bgPool: true, cost: 1 }),
+    card({ id: 'BG_SPELL', name: '酒馆法术', techLevel: 1, bgPool: false, cost: 1 }),
+    card({ id: 'TB_BaconShop_HERO_01', name: '英雄甲', cost: 0 }),
+  ]);
+  const bg = new Tracker(db, () => defaultSettings('zh-CN'));
+  const flush = P('TAG_CHANGE Entity=GameEntity tag=TURN value=2');
+  const row = () => bg.bgPoolVM()?.tiers.find((x) => x.tier === 1)?.minions[0];
+  bg.feedPower(
+    [
+      ...bgGameHeader({ zonePlay: false }),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      // 买入：进我方手牌即已从池里拿走
+      ...fullEntity(40, 'BG_M1', 'HAND', 1, 'MINION'),
+      // 酒馆法术同样进手牌，但不占随从池
+      ...fullEntity(41, 'BG_SPELL', 'HAND', 1, 'SPELL'),
+      flush,
+    ],
+    false,
+  );
+  assert.equal(row()?.seen, 1, '买进手牌即占 1 份');
+  bg.feedPower(
+    [
+      P(
+        'TAG_CHANGE Entity=[entityName=地精 id=40 zone=HAND zonePos=1 cardId=BG_M1 player=1] tag=ZONE value=PLAY ',
+      ),
+      flush,
+    ],
+    false,
+  );
+  assert.equal(row()?.seen, 1, '手牌打到场上是同一实体，不得再计一份');
+});
+
+test('B1: 随从池按本局可用部落过滤；Duo 下「余 n」隐藏并给出原因', () => {
+  const db = new CardsDb(os.tmpdir());
+  db.loadFromArray([
+    card({ id: 'BG_MECH', name: '机械', techLevel: 1, races: ['MECH'], bgPool: true, cost: 1 }),
+    card({ id: 'BG_NAGA', name: '娜迦', techLevel: 1, races: ['NAGA'], bgPool: true, cost: 1 }),
+    card({ id: 'BG_NEUTRAL', name: '中立', techLevel: 1, bgPool: true, cost: 1 }),
+    card({ id: 'TB_BaconShop_HERO_01', name: '英雄甲', cost: 0 }),
+  ]);
+  const head = [
+    ...bgGameHeader({ zonePlay: false }),
+    ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+    G('PlayerID=1, PlayerName=Me#123'),
+  ];
+  const solo = new Tracker(db, () => defaultSettings('zh-CN'));
+  solo.feedPower([...head, G('GameType=GT_BATTLEGROUNDS')], false);
+  assert.deepEqual(
+    solo.bgPoolVM()?.tiers[0]?.minions.map((m) => m.cardId),
+    ['BG_MECH', 'BG_NAGA', 'BG_NEUTRAL'],
+    '部落未知时不过滤：宁可多列也不要凭空藏起半个池子',
+  );
+
+  solo.feedPower(
+    [
+      P('TAG_CHANGE Entity=GameEntity tag=BACON_SUBSET_MECHANICAL value=1'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  assert.deepEqual(
+    solo.bgPoolVM()?.tiers[0]?.minions.map((m) => m.cardId),
+    ['BG_MECH', 'BG_NEUTRAL'],
+    '轮出的部落不再出现在酒馆，不该继续占着列表；中立不受轮换影响',
+  );
+  assert.equal(solo.bgPoolVM()?.remainingDoubt, undefined);
+  assert.equal(solo.bgPoolVM()?.tiers[0]?.minions[0]?.remaining, 15);
+
+  const duo = new Tracker(db, () => defaultSettings('zh-CN'));
+  duo.feedPower([...head, G('GameType=GT_BATTLEGROUNDS_DUO')], false);
+  const duoPool = duo.bgPoolVM();
+  assert.equal(duoPool?.remainingDoubt, 'duo', 'Duo 份数另有一套，必须说明「余 n」不可信');
+  assert.equal(
+    duoPool?.tiers[0]?.minions[0]?.remaining,
+    undefined,
+    '不可信时隐藏数字，不能拿单人表去减出一个看着精确的错数',
+  );
 });

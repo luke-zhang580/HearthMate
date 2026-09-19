@@ -658,6 +658,12 @@ export interface BgBoardCardVM extends BgMinionTraits {
    * 来自 enchParent→enchCards；上限 8，供 pro 引擎 enchantments 建模。
    */
   enchantCardIds?: string[];
+  /**
+   * B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1（引擎
+   * BoardEnchantment.tagScriptDataNum1，如「获得 +N/+N」类附魔的 N）。
+   * 读不到的位置为 0。长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
+   */
+  enchantScriptNums?: number[];
 }
 
 /** 酒馆战棋：单次交手阵容快照 */
@@ -698,18 +704,73 @@ export interface BgSimResultVM {
   trinketsUnknown?: boolean;
   /** 最优站位：原输入 mine 的下标排列；缺省表示未搜索 */
   bestMine?: number[];
+  /**
+   * B3：bestMine 是**启发式**结果——候选由简化引擎低迭代打分筛出（它不建模亡语召唤 /
+   * 光环 / 开战，而站位价值主要来自这些机制），官方引擎只复评前几名。
+   * UI 必须据此说明排序仅供参考，不得让用户以为是穷举最优。
+   */
+  bestMineHeuristic?: boolean;
   /** B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注 */
   proFallback?: boolean;
   /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */
   damageCapUnknown?: boolean;
+  /**
+   * 官方引擎的一局样本回放摘要（includeOutcomeSamples）：按占比最高的结局取一局，
+   * 压成「谁打谁 / 掉多少血 / 谁死了」的扁平步骤表。UI 折叠展示。
+   */
+  sample?: BgSimSampleVM;
+}
+
+/** 样本回放的单步 */
+export interface BgSimSampleStepVM {
+  type: string;
+  source?: string;
+  target?: string;
+  damage?: number;
+  deaths?: string[];
+}
+
+/** 一局样本回放摘要 */
+export interface BgSimSampleVM {
+  outcome: 'won' | 'lost' | 'tied';
+  steps: BgSimSampleStepVM[];
+  /** 步骤被截断（原始动作数超过上限） */
+  truncated?: boolean;
+}
+
+/**
+ * B4：模拟输入中被默认值顶替的未知项。
+ * 'oppGlobalInfo' 是结构性未知：对手招募阶段日志不可见，其引擎全局计数恒为 0。
+ */
+export type BgSimUnknownInput =
+  'myTier' | 'myHealth' | 'myHero' | 'oppTier' | 'oppHealth' | 'oppHero' | 'oppGlobalInfo';
+
+/** 英雄选择阶段的候选行：身份 + 云端场均（字段与 BgHeroVM 的云端段同名，便于共用合并函数） */
+export interface BgHeroPickVM {
+  heroCardId: string;
+  name: string;
+  /** Firestone 公开统计：场均名次（可选） */
+  avgPlace?: number;
+  /** Firestone 公开统计：前四率百分比 0–100（可选） */
+  top4Pct?: number;
+  /** Firestone 公开统计：冠军率百分比 0–100（可选） */
+  top1Pct?: number;
+  /** Firestone 公开统计样本量 */
+  cloudN?: number;
 }
 
 /** 酒馆战棋：单个英雄行 */
 export interface BgHeroVM {
   heroCardId: string;
   name: string;
+  /** 展示用剩余生命（HEALTH − DAMAGE，不含护甲） */
   health: number;
   armor: number;
+  /**
+   * 有效生命（生命 − 伤害 + 护甲）。由主进程用与自动模拟、存活判定同一套算法算出，
+   * 手动模拟的生命输入应优先用它；生命未知或已出局时缺省。
+   */
+  effectiveHealth?: number;
   techLevel?: number;
   place?: number;
   /** 当前本地玩家；用于重摆时选择正确英雄/等级/生命 */
@@ -757,6 +818,16 @@ export interface BgVM {
    */
   simUnsupportedReason?: 'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury';
   /**
+   * B2：导致 `simUnsupportedReason==='trinket'` 的具体饰品（官方引擎 cardMappings 无实现）。
+   * 引擎卡表尚未就绪导致的保守 fail-close 不填——那属于「未知」，不该点名某张牌。
+   */
+  simUnsupportedTrinkets?: { cardId: string; name: string }[];
+  /**
+   * B4：本次模拟里被引擎默认值顶替的未知输入（酒馆等级→1 / 英雄生命→40 /
+   * 英雄身份→占位英雄 / 对手全局计数→全 0）。有值即说明结果带系统性偏差，UI 必须明示。
+   */
+  simUnknownInputs?: BgSimUnknownInput[];
+  /**
    * 伤害上限所需上下文；缺省时致死率必须隐藏。
    * partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）。
    */
@@ -792,16 +863,38 @@ export interface BgVM {
   hpCurve?: { turn: number; mine: number; opp?: number }[];
   /** 鲍勃商店随从（控制者为 Bob） */
   shop?: CardLiteVM[];
-  /** 官方榜命中的对手 MMR；未命中或缺网缺省 */
-  oppMmr?: { name: string; rating: number; rank?: number }[];
+  /**
+   * 官方榜命中的对手 MMR；未命中或缺网缺省。
+   * B9：approx=true 表示只按 `#` 前昵称匹配上（公开榜不返回 discriminator，现实中几乎恒为真），
+   * UI 必须标「疑似」，不得把可能张冠李戴的分数当事实。
+   */
+  oppMmr?: { name: string; rating: number; rank?: number; approx?: boolean }[];
+  /**
+   * 英雄选择阶段的候选英雄（叠云端 avgPlace/top4/top1）。
+   * 只在选人阶段有值；选定后清空。云端字段由 main 的 mergeBgHeroCloudStats 注入。
+   */
+  heroPicks?: BgHeroPickVM[];
 }
 
 /** 战棋随从池浏览器；非战棋对局为 null */
 export interface BgPoolVM {
   tiers: {
     tier: number;
-    minions: { cardId: string; name: string; races: string[]; seen?: number; remaining?: number }[];
+    minions: {
+      cardId: string;
+      name: string;
+      races: string[];
+      /** B1：**我方当前占用**的份数（金卡算 3），不是「本局见过的份数」 */
+      seen?: number;
+      /** 份数表未知（表外等级）或口径不可信（见 remainingDoubt）时缺省 */
+      remaining?: number;
+    }[];
   }[];
+  /**
+   * B1：「余 n」口径不可信的原因。'duo' = 每等级份数表是单人口径，Duos 另有一套，
+   * 用单人表去减会给出看着精确、实际系统性偏小的数字 → 隐藏数字并说明。
+   */
+  remainingDoubt?: 'duo';
 }
 
 export interface GameVM {
@@ -1634,6 +1727,8 @@ export interface SimMinion extends BgMinionTraits {
    * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
    */
   enchantCardIds?: string[];
+  /** B5：与 enchantCardIds 逐下标对齐的 tagScriptDataNum1；长度不符即整体丢弃 */
+  enchantScriptNums?: number[];
 }
 
 /* ---------------- 共享基础形状（E-08 / E-14；追加于文件末尾，避免移动既有声明） ---------------- */
@@ -1671,4 +1766,9 @@ export interface BgMinionTraits {
   cleave?: boolean;
   /** 超级风怒：一轮攻击 4 次 */
   megaWindfury?: boolean;
+  /**
+   * B5：与 enchantCardIds 逐下标对齐的 TAG_SCRIPT_DATA_NUM_1（引擎
+   * BoardEnchantment.tagScriptDataNum1）。长度不符即整体丢弃，不错配到别的附魔上。
+   */
+  enchantScriptNums?: number[];
 }

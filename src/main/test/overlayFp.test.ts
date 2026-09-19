@@ -27,6 +27,7 @@ import {
   turnTickDelayMs,
   turnTimerShouldRun,
 } from '../../shared/overlay.js';
+import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
 
 /**
  * O-03：切片的入参类型不再单独导出（导出只保留有生产消费者的名字），
@@ -135,6 +136,70 @@ test('bgMainFpSlice：lang / bg / 开关 / MMR 与时间切片 / 战斗本地状
     bgTimeSlice: (s) => (s.bgTimeSlice = 'past-seven'),
     'combat.bgResimStatus': (s) => (s.combat.bgResimStatus = 'error'),
     'combat.bgCombatCollapsed': (s) => (s.combat.bgCombatCollapsed = true),
+  });
+});
+
+/* ---------- docs/12 §4.4：战棋主区结构 / 数值双指纹 ---------- */
+
+type StructInput = Parameters<
+  typeof bgMainStructureSlice<
+    {
+      heroes: string[];
+      gold?: number;
+      goldNext?: number;
+      hpCurve?: { turn: number; mine: number }[];
+    },
+    CombatState
+  >
+>[0];
+const structBase = (): StructInput => ({
+  lang: 'zh-CN',
+  bg: { heroes: ['H1'], gold: 3, hpCurve: [{ turn: 1, mine: 40 }] },
+  showBgPanel: true,
+  showBgSim: true,
+  bgMmrSlice: 'mmr-100',
+  bgTimeSlice: 'last-patch',
+  combat: combatBase(),
+});
+
+test('bgMainStructureSlice：结构字段进指纹，纯数值变化不进', () => {
+  assertEveryFieldChangesFp('bgMainStructureSlice', structBase, bgMainStructureSlice, {
+    lang: (s) => (s.lang = 'en-US'),
+    bg: (s) => (s.bg = { ...s.bg, heroes: ['H1', 'H2'] }),
+    showBgPanel: (s) => (s.showBgPanel = false),
+    showBgSim: (s) => (s.showBgSim = false),
+    bgMmrSlice: (s) => (s.bgMmrSlice = 'mmr-50'),
+    bgTimeSlice: (s) => (s.bgTimeSlice = 'past-seven'),
+    'combat.bgResimStatus': (s) => (s.combat.bgResimStatus = 'error'),
+    // 数值行的「有无」属于结构：首次出现 / 消失必须整建
+    hasGold: (s) => (s.bg = { ...s.bg, gold: undefined, goldNext: undefined }),
+    hasCurve: (s) => (s.bg = { ...s.bg, hpCurve: [] }),
+  });
+
+  // 本体：金币 / 血线数字变了不翻结构指纹（否则招募阶段几乎每次操作都整建英雄列表）
+  const base = fp(bgMainStructureSlice(structBase()));
+  const goldChanged = structBase();
+  goldChanged.bg = { ...goldChanged.bg, gold: 7, goldNext: 9 };
+  assert.equal(fp(bgMainStructureSlice(goldChanged)), base, '金币变化不得整建');
+  const curveChanged = structBase();
+  curveChanged.bg = { ...curveChanged.bg, hpCurve: [{ turn: 1, mine: 31 }] };
+  assert.equal(fp(bgMainStructureSlice(curveChanged)), base, '血线数值变化不得整建');
+});
+
+test('bgMainValuesSlice：金币 / 血宝石 / 血线数值全部进数值指纹', () => {
+  const valueBase = () => ({
+    gold: 3,
+    goldNext: 4,
+    bloodGemAtk: 1,
+    bloodGemHealth: 1,
+    hpCurve: [{ turn: 1, mine: 40 }],
+  });
+  assertEveryFieldChangesFp('bgMainValuesSlice', valueBase, bgMainValuesSlice, {
+    gold: (s) => (s.gold = 9),
+    goldNext: (s) => (s.goldNext = 9),
+    bloodGemAtk: (s) => (s.bloodGemAtk = 5),
+    bloodGemHealth: (s) => (s.bloodGemHealth = 5),
+    hpCurve: (s) => (s.hpCurve = [{ turn: 1, mine: 30 }]),
   });
 });
 

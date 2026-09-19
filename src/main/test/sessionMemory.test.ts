@@ -209,7 +209,7 @@ test('T-23：随从池计数挂战棋会话——构筑局不写、跨局不累�
   const db = new CardsDb(os.tmpdir());
   db.loadFromArray([
     { id: 'CS2_120', dbfId: 2001, name: '河爪豺狼人', cost: 2, type: 'MINION' },
-    { id: 'BG_OPP_A', dbfId: 2002, name: '对手随从', cost: 1, type: 'MINION', techLevel: 1 },
+    { id: 'BG_MY_A', dbfId: 2002, name: '我方随从', cost: 1, type: 'MINION', techLevel: 1 },
     { id: 'TB_BaconShop_HERO_01', dbfId: 2003, name: '我方英雄', cost: 0, type: 'HERO' },
     { id: 'TB_BaconShop_HERO_02', dbfId: 2004, name: '对手英雄', cost: 0, type: 'HERO' },
   ]);
@@ -230,18 +230,19 @@ test('T-23：随从池计数挂战棋会话——构筑局不写、跨局不累�
     G('GameType=GT_BATTLEGROUNDS'),
     G('PlayerID=1, PlayerName=Me#123'),
     G('PlayerID=2, PlayerName=RivalA#1'),
-    ...fullEntity(60, 'BG_OPP_A', 'PLAY', 2, 'MINION'),
+    // B1：池计数只记我方占用，故这里用我方随从（controller=1）驱动
+    ...fullEntity(60, 'BG_MY_A', 'PLAY', 1, 'MINION'),
     P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
   ];
 
   tracker.feedPower(bgGame(), false);
   const afterFirst = new Map(tracker.bg.bgPoolSeen);
-  assert.deepEqual([...afterFirst.entries()], [['BG_OPP_A', 1]], '战棋局写入战棋会话');
+  assert.deepEqual([...afterFirst.entries()], [['BG_MY_A', 1]], '战棋局写入战棋会话');
 
   tracker.feedPower(bgGame(), false);
   assert.deepEqual(
     [...tracker.bg.bgPoolSeen.entries()],
-    [['BG_OPP_A', 1]],
+    [['BG_MY_A', 1]],
     '新一局 resetBg 换新集合，计数不跨局累积',
   );
   assert.equal(tracker.bg.bgPoolCounted.size, 1);

@@ -526,6 +526,10 @@ function buildState(): AppStateWire {
   // 注入 Firestone 战棋英雄场均/前四（仅展示用，不影响本地模拟）
   if (instancePresent(bg)) {
     bg = withMergedBgHeroCloud(bg, mergeBgHeroCloudStats(bg.heroes, appCtx.cloudBgHeroes));
+    // 英雄选择阶段的候选也要叠同一份云端场均，决策就发生在选之前（WP-D）
+    if (bg.heroPicks?.length) {
+      bg = { ...bg, heroPicks: mergeBgHeroCloudStats(bg.heroPicks, appCtx.cloudBgHeroes) };
+    }
     const memShop = appCtx.memoryReader?.current?.bgShop;
     if (memShop?.length) {
       bg = {

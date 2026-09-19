@@ -713,11 +713,6 @@ export class Tracker
     const unsupported = unsupportedGameMode(ev.gameType);
     if (unsupported) this.cs.game.unsupportedMode = unsupported;
     if (isBattlegroundsType(ev.gameType)) this.bg.bgMode = true;
-    this.bg.bgDarkGiftSeason =
-      isBattlegroundsType(ev.gameType) &&
-      (ev.buildNumber ?? 0) >= 248348 &&
-      (ev.buildNumber ?? 0) < 250000;
-    if (this.bg.bgDarkGiftSeason) this.bgOps.failCloseBgDarkGift();
     // 乱斗常为随机/预设卡组：本局没有新的排队事件时不得沿用上一局的 lastQueued。
     // 合成重连局例外（L-28）：allowStaleBind 刚刚特意放行了同一局的 lastQueued，
     // 这里再按 seq 判"陈旧"就会把重连回来的乱斗卡组第二次解绑，两个守卫意图相反。

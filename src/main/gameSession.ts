@@ -4,7 +4,13 @@
  * Tracker 持有 cs / bg 两块，不再把字段摊在类上。
  */
 import type { PowerEvent } from './hs/powerLog';
-import type { BgBoardCardVM, BgSimResultVM, GameVM, MatchTimelinePlay } from './types';
+import type {
+  BgBoardCardVM,
+  BgSimResultVM,
+  BgSimUnknownInput,
+  GameVM,
+  MatchTimelinePlay,
+} from './types';
 import type {
   BgBoardSnap,
   BgHeroEntry,
@@ -253,8 +259,10 @@ export interface BgSession {
    * + 超级风怒，basic 引擎不懂异常、pro 引擎无该字段，两边都不能出结果。
    */
   bgSimUnsupportedReason: 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury' | undefined;
+  /** B4：本次模拟吃到引擎默认值的未知输入；与 bgSimResult 同批产生 */
+  bgSimUnknownInputs: BgSimUnknownInput[];
+  /** 本局真出现过噩梦礼品实体/附魔（B2：判定只看实体存在性，不再按 build 号开窗） */
   bgDarkGiftSeen: boolean;
-  bgDarkGiftSeason: boolean;
   bgSimTiers: { mine: number; opp: number } | null;
   bgAnomalyCardId: string | null;
   bgMyTrinkets: Map<number, string>;
@@ -262,11 +270,15 @@ export interface BgSession {
   bgSeenRaces: Set<string>;
   bgAvailableRaces: Set<string>;
   /**
-   * 随从池计数（T-23）：本局见过的基础随从 id → 张数（金卡算 3），与已计数过的实体 id。
-   * 只有战棋局写，故挂 BgSession；构筑会话不再背这两个集合。
+   * 随从池占用（T-23 / B1）：基础随从 id → **我方当前占着**的份数（金卡算 3）。
+   * 口径见 BgOps.noteBgPoolHolding：只记我方 PLAY/HAND 的持有，离场即回补。
+   * 只有战棋局写，故挂 BgSession；构筑会话不再背这几个集合。
    */
   bgPoolSeen: Map<string, number>;
+  /** 当前被记为占用的实体 id（= bgPoolHeld 的键集，供快速判活） */
   bgPoolCounted: Set<number>;
+  /** 实体 id → 它占用的池份（base + 份数）；释放时按这里回补，不再反查卡库 */
+  bgPoolHeld: Map<number, { base: string; copies: number }>;
   bgGold: Map<number, number>;
   bgGoldNext: Map<number, number>;
   bgBloodGemAtk: Map<number, number>;
@@ -278,6 +290,27 @@ export interface BgSession {
   bgHeroPowerByPid: Map<number, { cardId: string; entityId: number; exhausted?: boolean }>;
   /** 任务奖励实体（BATTLEGROUND_QUEST_REWARD 进 PLAY）；按 eid 键便于离场清理（D5） */
   bgQuestRewardEids: Map<number, { pid: number; cardId: string }>;
+  /**
+   * 英雄选择阶段的候选英雄（entityId → cardId）。
+   * 选人时候选以 CARDTYPE=HERO 进我方 HAND；选定后候选离开 HAND（选中的进 PLAY，
+   * 其余移出对局），届时清空。只在对局早期收集，避免把局中换皮肤之类当候选。
+   */
+  bgHeroPicks: Map<number, string>;
+  /**
+   * B5：我方出牌流水推导的引擎全局计数（BgsPlayerGlobalInfo 子集）。
+   * 只记我方——对手的招募阶段日志不可见，对手侧一律留 0 并在 VM 里标注为未知。
+   * turn 字段是「本回合」类计数的归属回合，回合推进时惰性清零。
+   */
+  bgGlobalCounts: {
+    goldenPlayed: number;
+    piratesPlayed: number;
+    beastsPlayed: number;
+    tavernSpellsGame: number;
+    turn: number;
+    cardsPlayedTurn: number;
+    elementalsPlayedTurn: number;
+    tavernSpellsTurn: number;
+  };
 }
 
 export function emptyConstructedSession(): ConstructedSession {
@@ -481,8 +514,8 @@ export function emptyBgSession(): BgSession {
     bgSimResult: null,
     bgDuoDataReady: false,
     bgSimUnsupportedReason: undefined,
+    bgSimUnknownInputs: [],
     bgDarkGiftSeen: false,
-    bgDarkGiftSeason: false,
     bgSimTiers: null,
     bgAnomalyCardId: null,
     bgMyTrinkets: new Map(),
@@ -491,6 +524,7 @@ export function emptyBgSession(): BgSession {
     bgAvailableRaces: new Set(),
     bgPoolSeen: new Map(),
     bgPoolCounted: new Set(),
+    bgPoolHeld: new Map(),
     bgGold: new Map(),
     bgGoldNext: new Map(),
     bgBloodGemAtk: new Map(),
@@ -499,6 +533,17 @@ export function emptyBgSession(): BgSession {
     bgShop: new Map(),
     bgHeroPowerByPid: new Map(),
     bgQuestRewardEids: new Map(),
+    bgHeroPicks: new Map(),
+    bgGlobalCounts: {
+      goldenPlayed: 0,
+      piratesPlayed: 0,
+      beastsPlayed: 0,
+      tavernSpellsGame: 0,
+      turn: 0,
+      cardsPlayedTurn: 0,
+      elementalsPlayedTurn: 0,
+      tavernSpellsTurn: 0,
+    },
   };
 }
 

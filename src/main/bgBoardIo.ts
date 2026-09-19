@@ -18,40 +18,28 @@ import {
   sanitizeSimPositiveInt,
 } from './bgSimSanitize';
 import { isBgTribeRace } from '../shared/bgTribes.js';
+import {
+  BG_BOARD_EXPORT_VERSION,
+  MAX_BG_BOARD_JSON_CHARS,
+  bgBoardJsonBoards,
+  bgBoardMinionToJson,
+  type BgBoardJsonFailure,
+} from '../shared/bgView.js';
 import type { BgBoardCardVM, BgVM, MatchBgCombat, MatchBgCombatMinion } from './types';
 
-export const BG_BOARD_EXPORT_VERSION = 2;
-export const MAX_BG_BOARD_JSON_CHARS = 32_000;
+// B8：格式版本与长度上限的单源在 shared/bgView（悬浮层导入导出共用同一套定义）
+export { BG_BOARD_EXPORT_VERSION, MAX_BG_BOARD_JSON_CHARS };
 
 export type BgBoardExportMinion = MatchBgCombatMinion;
 export type BgBoardExport = MatchBgCombat & { v: number };
 
 /** 解析失败原因（B-24）：超长不再先截断再假装「解析失败」，各原因分开报告 */
-export type BgBoardParseFailure = 'empty' | 'too-long' | 'not-json' | 'shape' | 'no-minions';
+export type BgBoardParseFailure = BgBoardJsonFailure;
 export type BgBoardParseResult =
   { ok: true; value: BgBoardExport } | { ok: false; reason: BgBoardParseFailure };
 
-/** 盘面卡 / 模拟器随从 → 导出行：只写有值的字段 */
-function compactMinion(c: Partial<BgBoardExportMinion> & { cardId: string }): BgBoardExportMinion {
-  const out: BgBoardExportMinion = {
-    cardId: c.cardId,
-    atk: c.atk ?? 0,
-    health: c.health ?? 0,
-  };
-  if (c.name) out.name = c.name;
-  if (c.cost != null) out.cost = c.cost;
-  if (c.taunt) out.taunt = true;
-  if (c.divineShield) out.divineShield = true;
-  if (c.poisonous) out.poisonous = true;
-  if (c.venomous) out.venomous = true;
-  if (c.windfury) out.windfury = true;
-  if (c.reborn) out.reborn = true;
-  if (c.techLevel != null) out.techLevel = c.techLevel;
-  if (c.cleave) out.cleave = true;
-  if (c.megaWindfury) out.megaWindfury = true;
-  if (c.enchantCardIds?.length) out.enchantCardIds = c.enchantCardIds.slice();
-  return out;
-}
+/** 盘面卡 / 模拟器随从 → 导出行（B8：字段映射单源在 shared/bgView） */
+const compactMinion = bgBoardMinionToJson;
 
 export function boardCardsToExport(cards: readonly BgBoardCardVM[]): BgBoardExportMinion[] {
   return cards.map((c) => compactMinion(c));
@@ -74,6 +62,9 @@ export function exportMinionsToBoardCards(rows: readonly BgBoardExportMinion[]):
     cleave: c.cleave,
     megaWindfury: c.megaWindfury,
     ...(c.enchantCardIds?.length ? { enchantCardIds: c.enchantCardIds.slice() } : {}),
+    ...(c.enchantScriptNums?.length === c.enchantCardIds?.length && c.enchantScriptNums?.length
+      ? { enchantScriptNums: c.enchantScriptNums.slice() }
+      : {}),
   }));
 }
 
@@ -130,20 +121,11 @@ function sanitizeExportBoard(raw: unknown): BgBoardExportMinion[] {
  * 之前把「太长」伪装成「不是 JSON」。
  */
 export function parseBgBoardExportDetailed(raw: unknown): BgBoardParseResult {
-  let src: unknown = raw;
-  if (typeof raw === 'string') {
-    const t = raw.trim();
-    if (!t) return { ok: false, reason: 'empty' };
-    if (t.length > MAX_BG_BOARD_JSON_CHARS) return { ok: false, reason: 'too-long' };
-    if (t[0] !== '{') return { ok: false, reason: 'not-json' };
-    try {
-      src = JSON.parse(t) as unknown;
-    } catch {
-      return { ok: false, reason: 'not-json' };
-    }
-  }
-  if (!src || typeof src !== 'object' || Array.isArray(src)) return { ok: false, reason: 'shape' };
-  const obj = src as Record<string, unknown>;
+  // B8：文本 → 结构的那一层与悬浮层共用（shared/bgView），这里只在其上再叠主进程的
+  // sanitize（引擎载荷校验）。两边各写一份解析正是「两套盘面 JSON 并存」的来源。
+  const shape = bgBoardJsonBoards(raw);
+  if (!shape.ok) return { ok: false, reason: shape.reason };
+  const obj = shape.obj;
   const mine = sanitizeExportBoard(obj.mine);
   const opp = sanitizeExportBoard(obj.opp);
   if (!mine.length && !opp.length) return { ok: false, reason: 'no-minions' };

@@ -1,6 +1,8 @@
 /**
  * 战棋官方模拟 Worker：卡牌懒加载一次，按 job 跑 simulateBattle。
- * 消息协议：{ type:'run', jobId, battleInfo, cachePath } → { jobId, result }
+ * 消息协议：
+ * - { type:'run', jobId, battleInfo, cachePath } → { jobId, result }
+ * - { type:'warm', cachePath } → { type:'warm', cardIds } 并在后台预载卡库（B6）
  */
 
 import { parentPort } from 'node:worker_threads';
@@ -8,9 +10,11 @@ import * as fs from 'node:fs';
 import { AllCardsService } from '@firestone-hs/reference-data';
 import { simulateBattle } from '@firestone-hs/simulate-bgs-battle';
 import { CardsData } from '@firestone-hs/simulate-bgs-battle/dist/cards/cards-data';
+import { cardMappings } from '@firestone-hs/simulate-bgs-battle/dist/cards/impl/_card-mappings';
 import type { BgsBattleInfo } from '@firestone-hs/simulate-bgs-battle/dist/bgs-battle-info';
 import type { SimulationResult } from '@firestone-hs/simulate-bgs-battle/dist/simulation-result';
 import { BG_SIM_CARDS_TTL_MS, bgSimCardsNeedRefresh } from './bgSimCards';
+import { summarizeOutcomeSamples, type BgSimSample } from './bgSimSample';
 import type { SimResult } from './bgSim';
 import { writeFileAtomic } from './fsSafe';
 
@@ -152,25 +156,109 @@ function toSimResult(r: SimulationResult | null | undefined, iterations: number)
     engine: 'pro',
     ...(cardsFetchedAt ? { cardsFetchedAt } : {}),
     ...(cardsStale ? { cardsStale: true } : {}),
+    // 样本压成扁平步骤表：GameSample 的每个动作都挂着双方完整盘面快照，整份出 worker
+    // 就是几百 KB，而且每帧广播都要 stringify
+    ...((): { sample?: BgSimSample } => {
+      const sample = summarizeOutcomeSamples(r.outcomeSamples, { won, lost, tied });
+      return sample ? { sample } : {};
+    })(),
   };
 }
 
-function runSim(battleInfo: BgsBattleInfo): SimResult | null {
+/**
+ * B6：cardsData 建池缓存键。`CardsData.inititialize` 会按 validTribes / anomalies
+ * 重建整套随从池（每次任务都重建一遍，纯属重复劳动）；同一局里这两项几乎不变。
+ * 卡库对象换了也必须重建，故键里带上卡库抓取时刻。
+ */
+let cardsDataKey: string | null = null;
+
+function cardsDataCacheKey(battleInfo: BgsBattleInfo): string {
+  const tribes = battleInfo.gameState?.validTribes ?? battleInfo.options?.validTribes ?? [];
+  const anomalies = battleInfo.gameState?.anomalies ?? [];
+  return `${cardsFetchedAt}|${[...tribes].sort((a, b) => a - b).join(',')}|${[...anomalies].sort().join(',')}`;
+}
+
+/** B6：已被主进程作废的任务；生成器每个中间结果处检查一次即可提前收工 */
+const cancelledJobs = new Set<number>();
+
+function runSim(jobId: number, battleInfo: BgsBattleInfo): SimResult | null {
   if (!cards || !cardsData) return null;
-  cardsData.inititialize(
-    battleInfo.gameState?.validTribes ?? battleInfo.options?.validTribes,
-    battleInfo.gameState?.anomalies ?? [],
-  );
+  const key = cardsDataCacheKey(battleInfo);
+  if (key !== cardsDataKey) {
+    cardsData.inititialize(
+      battleInfo.gameState?.validTribes ?? battleInfo.options?.validTribes,
+      battleInfo.gameState?.anomalies ?? [],
+    );
+    cardsDataKey = key;
+  }
   const it = simulateBattle(battleInfo, cards, cardsData);
   let step = it.next();
-  while (!step.done) step = it.next();
+  while (!step.done) {
+    // B6：以前是同步把生成器驱动到底，作废的任务照样跑满 2000 次。
+    // 引擎在 intermediateResults 处 yield，这里正好作为取消检查点。
+    if (cancelledJobs.has(jobId)) {
+      it.return?.(undefined as never);
+      return null;
+    }
+    step = it.next();
+  }
   const iters = battleInfo.options?.numberOfSimulations ?? 2000;
   return toSimResult(step.value, iters);
+}
+
+/**
+ * B6：卡库 7 天 TTL 到期后的刷新不再挤在战斗任务里。
+ * 旧实现让「该刷新了」的那一场战斗去等一次网络拉取（断网时还要等超时），
+ * 而陈旧卡库照样能算。现在过期只排一次空闲刷新，本场战斗直接用手上的卡库。
+ */
+let idleRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+const IDLE_REFRESH_DELAY_MS = 5000;
+
+function scheduleIdleCardsRefresh(cachePath: string): void {
+  if (idleRefreshTimer) return;
+  idleRefreshTimer = setTimeout(() => {
+    idleRefreshTimer = null;
+    chain = chain
+      .then(async () => {
+        if (!cardsNeedRefresh()) return;
+        initPromise = loadCards(cachePath);
+        await initPromise;
+      })
+      .catch((e) => {
+        console.warn('[bgSimPro.worker] idle refresh failed', e);
+      });
+  }, IDLE_REFRESH_DELAY_MS);
+  idleRefreshTimer.unref?.();
 }
 
 parentPort.on(
   'message',
   (msg: { type: string; jobId: number; battleInfo: BgsBattleInfo; cachePath: string }) => {
+    // B2 / B6 预热：卡表键集与线程/卡库都无关，立即回帧（不进作业链，不阻塞第一场战斗），
+    // 随后把卡库加载排到链尾，让真正的第一场战斗不必再等 1.0–1.2 s 冷启动。
+    if (msg.type === 'warm') {
+      parentPort!.postMessage({ type: 'warm', cardIds: Object.keys(cardMappings) });
+      chain = chain
+        .then(async () => {
+          if (!cardsNeedRefresh() && cards) return;
+          initPromise = loadCards(msg.cachePath);
+          await initPromise;
+        })
+        .catch((e) => {
+          console.warn('[bgSimPro.worker] warm failed', e);
+        });
+      return;
+    }
+    // B6：作废通知。排队中的任务由主进程自行出队，这里只负责让**正在跑**的生成器提前收工。
+    if (msg.type === 'cancel') {
+      cancelledJobs.add(msg.jobId);
+      // 有界：只保留最近若干个，防单局累积
+      if (cancelledJobs.size > 64) {
+        const oldest = cancelledJobs.values().next().value;
+        if (oldest !== undefined) cancelledJobs.delete(oldest);
+      }
+      return;
+    }
     const reply = (result: SimResult | null) => {
       parentPort!.postMessage({ jobId: msg.jobId, result });
     };
@@ -182,22 +270,24 @@ parentPort.on(
             reply(null);
             return;
           }
-          if (cardsNeedRefresh()) {
+          if (!cards || !initPromise) {
+            // 手上没有可用卡库：只能等这一次加载
             initPromise = loadCards(msg.cachePath);
-          } else if (!initPromise) {
-            initPromise = loadCards(msg.cachePath);
-          } else if (!cards) {
-            initPromise = loadCards(msg.cachePath);
+          } else if (cardsNeedRefresh()) {
+            // 有卡库但已过期：本场战斗照常用它，刷新挪到空闲期（B6）
+            scheduleIdleCardsRefresh(msg.cachePath);
           }
           const ok = await initPromise;
           if (!ok) {
             reply(null);
             return;
           }
-          reply(runSim(msg.battleInfo));
+          reply(runSim(msg.jobId, msg.battleInfo));
         } catch (e) {
           console.warn('[bgSimPro.worker] run failed', e);
           reply(null);
+        } finally {
+          cancelledJobs.delete(msg.jobId);
         }
       })
       .catch((e) => {

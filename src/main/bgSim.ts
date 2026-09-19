@@ -1,3 +1,5 @@
+import { BG_SIM_ITERS } from '../shared/bgView.js';
+import type { BgSimSample } from './bgSimSample';
 import type { SimMinion } from './types';
 
 export type { SimMinion };
@@ -5,6 +7,8 @@ export interface SimResult {
   win: number;
   tie: number;
   loss: number;
+  /** 官方引擎的一局样本回放摘要（仅 includeOutcomeSamples 时有） */
+  sample?: BgSimSample;
   /** basic 引擎达到安全步数上限、无法判定的样本数；绝不能计为平局。 */
   unknown?: number;
   avgDmgDealt: number;
@@ -62,6 +66,8 @@ export interface SimSummary {
   win: number;
   tie: number;
   loss: number;
+  /** 一局样本回放摘要（官方引擎 includeOutcomeSamples）；UI 折叠展示 */
+  sample?: BgSimSample;
   unknown?: number;
   engine?: 'basic' | 'pro';
   cardsFetchedAt?: number;
@@ -166,6 +172,7 @@ export function summarizeSimResult(
   }
   const pct = units.map((value) => value / 100);
   const out: SimSummary = { win: pct[0], tie: pct[1], loss: pct[2], engine: r.engine };
+  if (r.sample) out.sample = r.sample;
   if (r.cardsFetchedAt != null) out.cardsFetchedAt = r.cardsFetchedAt;
   if (r.cardsStale) out.cardsStale = true;
   if ((r.unknown ?? 0) > 0) out.unknown = pct[3];
@@ -238,7 +245,7 @@ interface Fighter {
   tier: number;
 }
 
-export const FULL_BASIC_ITERS = 2000;
+export const FULL_BASIC_ITERS = BG_SIM_ITERS;
 /** 引擎入口自身限流；不能只依赖 IPC 调用方校验。 */
 export const MAX_SIM_ITERATIONS = 5000;
 /**

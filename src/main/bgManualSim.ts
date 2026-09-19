@@ -58,7 +58,9 @@ export interface BgManualSimDeps {
 }
 
 export type BgManualSimReply =
-  (SimSummary & { bestMine?: number[] }) | { ok: false; error: string } | null;
+  | (SimSummary & { bestMine?: number[]; bestMineHeuristic?: boolean })
+  | { ok: false; error: string }
+  | null;
 
 export async function runBgManualSim(
   parsed: SanitizedSimBattle,
@@ -130,10 +132,15 @@ export async function runBgManualSim(
       if (!simProResultReady(pro)) break;
       if (!winner || bgPosScore(pro) > bgPosScore(winner.pro)) winner = { board: candidate, pro };
     }
+    // B3：候选是简化引擎低迭代筛出来的（它不懂亡语召唤 / 光环 / 开战，而站位价值
+    // 主要就来自这些机制），官方引擎只复评前 BG_MANUAL_RECHECK_TOP_K 名。
+    // 把整盘搬进 worker 用 pro 逐候选打分的成本（~121 候选 × 多次单场战斗）放不进
+    // 2.5 s 的交互预算，因此维持启发式，但必须如实标注，见 bestMineHeuristic。
     if (winner) {
       return {
         ...summarizeSimResult(winner.pro, knownHealth, { damageCapKnown }),
         bestMine: toBestMine(winner.board),
+        bestMineHeuristic: true,
       };
     }
     if (!simBasicFallbackAllowed(parsed.anomalies)) return null;
@@ -143,6 +150,7 @@ export async function runBgManualSim(
         proFallback: true,
       }),
       bestMine: toBestMine(found.mine),
+      bestMineHeuristic: true,
     };
   }
 

@@ -4,8 +4,6 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
@@ -129,11 +127,12 @@ test('B 跨模块 1：mega-windfury 进 BgSession 联合类型，megaWindfuryBlo
   await tick();
   assert.equal(tracker.bg.bgSimUnsupportedReason, undefined);
   assert.notEqual(tracker.bgOps.bgLiveSimBlockReason(), 'mega-windfury');
-  const SRC = path.resolve(__dirname, '../../../src');
-  const session = fs.readFileSync(path.join(SRC, 'main/gameSession.ts'), 'utf8');
-  const bgSrc = fs.readFileSync(path.join(SRC, 'main/trackerBg.ts'), 'utf8');
-  assert.match(session, /'trinket' \| 'dark-gift' \| 'anomaly' \| 'mega-windfury' \| undefined/);
-  assert.doesNotMatch(bgSrc, /megaWindfuryBlockSeq/);
+  // 「原因只走一个字段」改为行为断言（docs/12 测试口径）：读源码文本锁不住语义，
+  // 真正要保证的是同一枚 bgSimUnsupportedReason 能被别的原因覆盖并原样上屏。
+  tracker.bg.bgMyTrinkets.set(999, 'BG30_MagicItem_999');
+  tracker.bgOps.refreshBgSim();
+  assert.equal(tracker.bg.bgSimUnsupportedReason, 'trinket');
+  assert.equal(tracker.bgVM()!.simUnsupportedReason, 'trinket', 'VM 与会话同一枚字段');
 });
 
 test('B-13：bgLiveSimBlockReason 与 bgVM 同口径（duo / trinket / 非战棋）', () => {
@@ -336,15 +335,16 @@ test('B-12：随从池 VM 按 bgPoolSeen 修订号记忆化', () => {
   tracker.feedPower(bgHead(), false);
   const a = tracker.bgPoolVM();
   assert.equal(tracker.bgPoolVM(), a, '无新随从时复用');
+  // B1：池计数只记我方占用（对手盘面不计），故用我方随从驱动这条记忆化用例
   tracker.feedPower(
     [
-      ...fullEntity(60, 'BG_OPP_A', 'PLAY', 2, 'MINION'),
+      ...fullEntity(60, 'BG_MY_B', 'PLAY', 1, 'MINION'),
       P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
     ],
     false,
   );
   // T-23：池计数挂 BgSession（构筑热路径不再背这两个集合）
-  assert.deepEqual([...tracker.bg.bgPoolSeen.entries()], [['BG_OPP_A', 1]], '前置：池计数确实变了');
+  assert.deepEqual([...tracker.bg.bgPoolSeen.entries()], [['BG_MY_B', 1]], '前置：池计数确实变了');
   const b = tracker.bgPoolVM();
   assert.notEqual(b, a, '池计数变化后重建');
   assert.equal(tracker.bgPoolVM(), b);
