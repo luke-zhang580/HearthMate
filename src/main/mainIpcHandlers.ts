@@ -64,6 +64,7 @@ import {
   parseMatchFilter,
   parseMatchKey,
   parseMatchNotePayload,
+  parseIncludeArchived,
   parseMatchPageQuery,
   parseOverlayIgnore,
   parsePremium,
@@ -529,17 +530,28 @@ function registerMatchIpc(host: MainIpcHost): void {
       query.limit,
       matchPageFilterOf(query),
       query.before || undefined,
+      { includeArchived: parseIncludeArchived(raw) },
     );
     const visibleRecords = visibleMatchRecords(
       page.records,
       host.ctx.settings.all.streamerMode,
       host.streamerMaskLabels().opponent,
     );
-    return matchPagePayload(page, visibleRecords, matchRecordKey);
+    return {
+      ...matchPagePayload(page, visibleRecords, matchRecordKey),
+      ...(page.archived !== undefined ? { archived: page.archived } : {}),
+    };
   });
   handleIpc('get-match-summary', (_e, raw?: unknown) =>
-    host.ctx.matches.summary(parseMatchFilter(raw)),
+    host.ctx.matches.summary(parseMatchFilter(raw), {
+      includeArchived: parseIncludeArchived(raw),
+    }),
   );
+  // 归档概览（D4）：只读按月聚合索引，不解析整份 JSONL，战绩页据此决定是否露出「含归档」
+  handleIpc('get-archive-summary', () => ({
+    total: host.ctx.matches.archivedCount(),
+    months: host.ctx.matches.archiveMonths(),
+  }));
   handleIpc('get-deck-stats', (_e, raw: unknown) => {
     const q = parseDeckStatsQuery(raw);
     if (!q.deckCode) return ipcBadData();
@@ -927,8 +939,9 @@ function registerOverlayBridgeIpc(host: MainIpcHost): void {
 function registerExportIpc(host: MainIpcHost): void {
   // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
   // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（host.buildState/get-matches 已脱敏）不同。
-  handleIpc('export-matches-csv', async () => {
+  handleIpc('export-matches-csv', async (_e, raw?: unknown) => {
     try {
+      const includeArchived = parseIncludeArchived(raw);
       const opts = matchesCsvSaveDialogOpts();
       const dialogParent = nativeDialogParent(mainWin);
       const res = dialogParent
@@ -936,7 +949,7 @@ function registerExportIpc(host: MainIpcHost): void {
         : await dialog.showSaveDialog(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.list()));
+      writeFileAtomic(filePath, matchesToCsv(host.ctx.matches.allRecords({ includeArchived })));
       return ipcSavedPath(filePath);
     } catch (err) {
       console.warn('[export] csv', err);

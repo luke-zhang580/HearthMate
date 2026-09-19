@@ -1445,6 +1445,8 @@ export interface MatchSummary extends MatchSummaryBucket {
       { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
     >;
   };
+  /** 统计范围（D4）：'active' = 仅活动集，'all' = 含已归档历史；缺省按 'active' 解读 */
+  scope?: 'active' | 'all';
 }
 
 export interface SavedDeck {

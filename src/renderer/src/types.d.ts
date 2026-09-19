@@ -192,7 +192,9 @@ interface MainApi {
     note?: string;
     coinPlay?: string;
     duration?: string;
-  }): Promise<{ records: MatchRecord[]; total: number }>;
+    /** D4：翻到活动集之外时置 true，主进程把已归档历史拼进同一条时间线 */
+    includeArchived?: boolean;
+  }): Promise<{ records: MatchRecord[]; total: number; archived?: number }>;
   getMatchSummary(query: {
     gameType?: string;
     myClass?: string;
@@ -204,7 +206,11 @@ interface MainApi {
     note?: string;
     coinPlay?: string;
     duration?: string;
+    /** D4：摘要是否含已归档历史 */
+    includeArchived?: boolean;
   }): Promise<MatchSummary>;
+  /** 归档概览（D4）：局数与按月胜负，读的是按月聚合索引而非整份归档 */
+  getArchiveSummary(): Promise<{ total: number; months: Record<string, MatchSummaryBucket> }>;
   getArenaRuns(): Promise<ArenaRunVM[]>;
   /** R-21：'ok' 已写入 / 'unchanged' 轮次在但值没变 / 'notfound' 轮次不存在（UI 回滚下拉） */
   setArenaMode(
@@ -212,7 +218,10 @@ interface MainApi {
     mode: 'normal' | 'underground',
   ): Promise<'ok' | 'unchanged' | 'notfound'>;
   setMatchNote(key: string, note: string): Promise<boolean>;
-  exportMatchesCsv(): Promise<{ ok: boolean; path?: string; error?: string }>;
+  exportMatchesCsv(opts?: {
+    /** D4：勾选后导出件含已归档历史 */
+    includeArchived?: boolean;
+  }): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
   /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
   clearMatches(): Promise<{

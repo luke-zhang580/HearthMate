@@ -38,6 +38,72 @@ const MAX_WAL_OPS = 100;
 export function matchArchivePath(file: string): string {
   return `${file.replace(/\.json$/i, '')}.archive.jsonl`;
 }
+/** matches.archive.jsonl → matches.archive.index.json（按月聚合缓存，D4） */
+export function matchArchiveIndexPath(archiveFile: string): string {
+  return `${archiveFile.replace(/\.jsonl$/i, '')}.index.json`;
+}
+
+/** 归档索引格式版本；口径变化时 +1，旧索引直接重建 */
+export const MATCH_ARCHIVE_INDEX_VERSION = 1;
+
+/**
+ * 归档按月聚合索引（D4）。归档文件是 append-only 的，因此**字节数即指纹**：
+ * size 不变就复用索引，不必为了一个「共几局」把整份 JSONL 重读一遍；
+ * clearAll 会把归档截成 0 字节，size 同样变化，不存在「清空后还报旧数字」。
+ */
+export interface MatchArchiveIndex {
+  v: number;
+  size: number;
+  total: number;
+  months: Record<string, MatchSummaryBucket>;
+}
+
+export function emptyArchiveIndex(): MatchArchiveIndex {
+  return { v: MATCH_ARCHIVE_INDEX_VERSION, size: 0, total: 0, months: {} };
+}
+
+/** 索引反序列化：版本/字段不符一律当缺失（重建成本只是一次顺序读） */
+export function decodeArchiveIndex(text: string): MatchArchiveIndex | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  const o = parsed as Record<string, unknown>;
+  if (o.v !== MATCH_ARCHIVE_INDEX_VERSION) return undefined;
+  if (typeof o.size !== 'number' || !Number.isFinite(o.size) || o.size < 0) return undefined;
+  if (typeof o.total !== 'number' || !Number.isFinite(o.total) || o.total < 0) return undefined;
+  if (!o.months || typeof o.months !== 'object' || Array.isArray(o.months)) return undefined;
+  const months: Record<string, MatchSummaryBucket> = {};
+  for (const [key, value] of Object.entries(o.months as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}$/.test(key)) return undefined;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const b = value as Record<string, unknown>;
+    for (const field of ['w', 'l', 'tied', 'total'] as const) {
+      if (typeof b[field] !== 'number' || !Number.isFinite(b[field])) return undefined;
+    }
+    months[key] = {
+      w: b.w as number,
+      l: b.l as number,
+      tied: b.tied as number,
+      total: b.total as number,
+    };
+  }
+  return { v: MATCH_ARCHIVE_INDEX_VERSION, size: o.size, total: o.total, months };
+}
+
+/** 由归档记录算按月聚合（纯函数：索引重建与测试共用） */
+export function archiveIndexFrom(records: readonly MatchRecord[], size: number): MatchArchiveIndex {
+  const months: Record<string, MatchSummaryBucket> = {};
+  for (const rec of records) {
+    const key = matchMonthKey(rec.ts);
+    addSummaryResult((months[key] ??= summaryBucket()), rec.result);
+  }
+  return { v: MATCH_ARCHIVE_INDEX_VERSION, size, total: records.length, months };
+}
+
 /**
  * 归档的清除前备份（P2-19）：matches.archive.jsonl → matches.archive.pre-clear-<ts>.jsonl。
  * 与 matchesClear 的 matches.pre-clear-<ts>.json 同一命名口径，用户改名即可恢复。
@@ -532,8 +598,8 @@ function csvEscape(v: string): string {
   return safe;
 }
 
-/** 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开；只导出活动集（归档不在内） */
-export function matchesToCsv(records: MatchRecord[]): string {
+/** 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开。是否含归档由调用方决定（D4）。 */
+export function matchesToCsv(records: readonly MatchRecord[]): string {
   const lines: string[] = [CSV_HEADERS.join(',')];
   for (const m of records) {
     const row = [
@@ -635,6 +701,9 @@ export class MatchStore {
   private summaryCache = new Map<string, MatchSummary>();
   private deckStatsCache = new Map<string, DeckStats>();
   private pendingFile: string | undefined;
+  /** 归档记录的惰性缓存（D4）：按归档文件字节数失效；只有用户显式要「含归档」才建 */
+  private archiveCache: { size: number; records: MatchRecord[] } | null = null;
+  private archiveIndexCache: MatchArchiveIndex | null = null;
 
   constructor(
     private file: string,
@@ -744,10 +813,90 @@ export class MatchStore {
     this.revision++;
     this.summaryCache.clear();
     this.deckStatsCache.clear();
+    // 归档缓存按文件字节数自失效，这里不必清；清空战绩走 clearAll 显式重置
   }
 
   list(): MatchRecord[] {
     return this.records;
+  }
+
+  /* ------------------------------------------------------------------
+   * 归档可查（D4）：此前归档只写不读，超过 2000 局的历史在 UI/摘要/CSV 里彻底消失
+   * ---------------------------------------------------------------- */
+
+  private archiveSize(): number {
+    try {
+      return fs.statSync(this.archiveFile).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * 归档按月聚合索引：归档是 append-only 的，size 即指纹，命中就不必重读整份 JSONL。
+   * 索引缺失 / 版本不符 / size 对不上时顺序读一遍重建并写回（best-effort）。
+   */
+  archiveIndex(): MatchArchiveIndex {
+    const size = this.archiveSize();
+    if (size === 0) {
+      this.archiveIndexCache = emptyArchiveIndex();
+      return this.archiveIndexCache;
+    }
+    if (this.archiveIndexCache?.size === size) return this.archiveIndexCache;
+    const indexFile = matchArchiveIndexPath(this.archiveFile);
+    if (!this.archiveCache || this.archiveCache.size !== size) {
+      try {
+        const onDisk = decodeArchiveIndex(fs.readFileSync(indexFile, 'utf8'));
+        if (onDisk && onDisk.size === size) {
+          this.archiveIndexCache = onDisk;
+          return onDisk;
+        }
+      } catch {
+        /* 索引缺失 / 不可读：重建 */
+      }
+    }
+    const index = archiveIndexFrom(this.archiveRecords(), size);
+    this.archiveIndexCache = index;
+    try {
+      writeJsonAtomic(indexFile, index);
+    } catch (error) {
+      // 索引只是加速件，写不进去不影响本次查询
+      this.noteIssue({ kind: 'persist-failed', detail: `archive index: ${errorMessage(error)}` });
+    }
+    return index;
+  }
+
+  /** 归档局数（不读全文，只看索引） */
+  archivedCount(): number {
+    return this.archiveIndex().total;
+  }
+
+  /** 归档按月胜负（战绩页「含归档」月份筛选与摘要用） */
+  archiveMonths(): Record<string, MatchSummaryBucket> {
+    return { ...this.archiveIndex().months };
+  }
+
+  /** 惰性读全份归档；按 size 记忆化，避免翻页/摘要/CSV 各读一遍 */
+  private archiveRecords(): readonly MatchRecord[] {
+    const size = this.archiveSize();
+    if (size === 0) return [];
+    if (this.archiveCache?.size === size) return this.archiveCache.records;
+    const records = readMatchArchive(this.archiveFile).sort((a, b) => a.ts - b.ts);
+    this.archiveCache = { size, records };
+    return records;
+  }
+
+  /** 归档 + 活动集，按 ts 升序拼接（归档整体早于活动集；仍各自排序保证不变量） */
+  private recordsInScope(includeArchived: boolean): readonly MatchRecord[] {
+    if (!includeArchived) return this.records;
+    const archived = this.archiveRecords();
+    if (archived.length === 0) return this.records;
+    return [...archived, ...this.records];
+  }
+
+  /** CSV / 工具用：按需含归档的全量记录（副本，调用方可自由排序） */
+  allRecords(opts?: { includeArchived?: boolean }): MatchRecord[] {
+    return [...this.recordsInScope(!!opts?.includeArchived)];
   }
 
   /**
@@ -842,6 +991,13 @@ export class MatchStore {
       this.records = [];
       this.snapshotLoadFailed = false;
       this.walOps = 0;
+      this.archiveCache = null;
+      this.archiveIndexCache = null;
+      try {
+        fs.rmSync(matchArchiveIndexPath(this.archiveFile), { force: true });
+      } catch {
+        /* 索引残留会在下次 archiveIndex() 因 size 不符而重建 */
+      }
       this.bumpRevision();
       try {
         fs.rmSync(journalFile, { force: true });
@@ -884,7 +1040,8 @@ export class MatchStore {
     limit = MATCH_PAGE_DEFAULT_LIMIT,
     filter?: MatchFilter,
     before?: string,
-  ): { records: MatchRecord[]; total: number } {
+    opts?: { includeArchived?: boolean },
+  ): { records: MatchRecord[]; total: number; archived?: number } {
     const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
     const rawLimit = Number(limit);
     const safeLimit = Math.max(
@@ -894,9 +1051,10 @@ export class MatchStore {
         Number.isFinite(rawLimit) ? Math.floor(rawLimit) : MATCH_PAGE_DEFAULT_LIMIT,
       ),
     );
-    const records = filter
-      ? this.records.filter((record) => matchesFilter(record, filter))
-      : this.records;
+    // D4：勾了「含归档」才把归档拼进来——不勾就一行都不读，翻页仍是纯内存操作
+    const includeArchived = !!opts?.includeArchived;
+    const scope = this.recordsInScope(includeArchived);
+    const records = filter ? scope.filter((record) => matchesFilter(record, filter)) : scope;
     let end = Math.max(0, records.length - safeOffset);
     if (before) {
       // 游标通常在尾部附近（客户端缓存的是最新 N 条），从尾部倒着找
@@ -908,19 +1066,26 @@ export class MatchStore {
       }
     }
     const start = Math.max(0, end - safeLimit);
-    return { records: records.slice(start, end), total: records.length };
+    return {
+      records: records.slice(start, end),
+      total: records.length,
+      // 不含归档时也把归档局数告诉前端，「加载更早」才知道后面还有东西可翻
+      ...(includeArchived ? {} : { archived: this.archivedCount() }),
+    };
   }
 
   /**
    * 汇总统计。byClass/vsClass/months/byDeck 均只统计筛选后的记录（同一口径）；
    * facets 刻意为全集（筛选下拉需要列出所有出现过的模式/职业，与聚合口径无关）。
    */
-  summary(filter?: MatchFilter): MatchSummary {
-    // 记忆化（D-10）：同一筛选在记录不变时直接复用（返回值视为只读）
-    const cacheKey = filter ? JSON.stringify(filter) : '';
+  summary(filter?: MatchFilter, opts?: { includeArchived?: boolean }): MatchSummary {
+    const includeArchived = !!opts?.includeArchived;
+    // 记忆化（D-10）：同一筛选在记录不变时直接复用（返回值视为只读）。
+    // 范围必须进缓存键，否则「含归档」与「只看活动集」会互相串味（D4）。
+    const cacheKey = `${includeArchived ? 'all' : 'active'}|${filter ? JSON.stringify(filter) : ''}`;
     const cached = this.summaryCache.get(cacheKey);
     if (cached) return cached;
-    const out = this.computeSummary(filter);
+    const out = this.computeSummary(filter, includeArchived);
     if (this.summaryCache.size >= SUMMARY_CACHE_MAX) {
       this.summaryCache.delete(this.summaryCache.keys().next().value!);
     }
@@ -968,7 +1133,8 @@ export class MatchStore {
     return out;
   }
 
-  private computeSummary(filter?: MatchFilter): MatchSummary {
+  private computeSummary(filter?: MatchFilter, includeArchived = false): MatchSummary {
+    const scope = this.recordsInScope(includeArchived);
     const out: MatchSummary = {
       ...summaryBucket(),
       byClass: summaryDictionary(),
@@ -997,7 +1163,8 @@ export class MatchStore {
     const formatTypes = new Set<string>();
     const monthKeys = new Set<string>();
     const oppClasses = new Set<string>();
-    for (const record of this.records) {
+    out.scope = includeArchived ? 'all' : 'active';
+    for (const record of scope) {
       if (record.gameType) gameTypes.add(record.gameType);
       if (record.myClass) myClasses.add(record.myClass);
       if (record.oppClass) oppClasses.add(record.oppClass);
@@ -1072,7 +1239,7 @@ export class MatchStore {
       coinPlay: filter?.coinPlay,
       duration: filter?.duration,
     };
-    const newest = this.records
+    const newest = scope
       .filter((record) => matchesFilter(record, streakFilter))
       .sort((a, b) => b.ts - a.ts);
     const streak = streakOfNewestFirst(newest);
