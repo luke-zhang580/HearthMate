@@ -94,28 +94,6 @@ export function mullTone(keepRate: number): MullTone {
   return 'mid';
 }
 
-/** 既有调用方的 high/mid/low 口径 → §3.5 的 keep/swap/mid（同一阈值，只是命名） */
-const LEGACY_MULL_TONE: Readonly<Record<'high' | 'mid' | 'low' | 'none', MullTone>> = {
-  high: 'keep',
-  mid: 'mid',
-  low: 'swap',
-  none: 'none',
-};
-
-const MULL_LABEL_KEY: Readonly<Record<MullTone, string>> = {
-  keep: 'overlay.mullAdvKeep',
-  swap: 'overlay.mullAdvSwap',
-  mid: 'overlay.mullAdvMid',
-  none: 'overlay.mullNoData',
-};
-
-const MULL_SHAPE: Readonly<Record<MullTone, ShapeTone>> = {
-  keep: 'good',
-  swap: 'bad',
-  mid: 'neutral',
-  none: 'unknown',
-};
-
 /** `.marks` 槽里的一枚 14px 图标（§6.3；最多 2 枚，其余进「+n」） */
 export interface RowMark {
   /** icons.svg 里存在的 symbol id（如 i-sparkle / i-gift / i-forge / i-steal / i-buff / i-link） */
@@ -155,11 +133,6 @@ export interface CardRowOpts {
   cntUpper?: boolean;
   /** marks 槽来源标记；品质 / 关联由本模块按优先级自动前置（品质 > 关联 > 来源） */
   marks?: readonly RowMark[];
-  /** 调度期留牌率（如 61%）；有值才渲染 `.mull-pill`（悬浮层用） */
-  mullKeepBadge?: string;
-  mullKeepTitle?: string;
-  /** high≥55 / mid / low≤45（口径单源 mullTone） */
-  mullKeepTone?: 'high' | 'mid' | 'low' | 'none';
 }
 
 export interface CardRowStyle {
@@ -195,25 +168,6 @@ function buildMarks(marks: readonly RowMark[]): HTMLElement {
     host.append(more);
   }
   return host;
-}
-
-/** 留 / 换 / 中胶囊（§3.5）：留牌率 tabular 34px 在左，胶囊占 pct 槽 */
-function appendMullPill(row: HTMLElement, opts: CardRowOpts): void {
-  const tone = LEGACY_MULL_TONE[opts.mullKeepTone ?? 'mid'];
-  row.classList.add('mull-row');
-  const rate = document.createElement('div');
-  rate.className = 'keep-rate';
-  rate.textContent = opts.mullKeepBadge ?? '';
-  const pill = document.createElement('div');
-  pill.className = `mull-pill ${tone}`;
-  const label = document.createElement('span');
-  label.textContent = t(MULL_LABEL_KEY[tone]);
-  pill.append(label, shapeMark(MULL_SHAPE[tone]));
-  if (opts.mullKeepTitle) {
-    setTip(pill, opts.mullKeepTitle);
-    setTip(rate, opts.mullKeepTitle);
-  }
-  row.append(rate, pill);
 }
 
 /**
@@ -274,20 +228,15 @@ export function buildCardRow(
     row.dataset.premium = String(p);
     setTip(name, style.premiumNameTitle(opts.name, t(`quality.${p}`)));
   }
-  // 空 pct 槽平时保留 34px 占位（不抖动）；有留换胶囊时胶囊本身就占这个槽，
-  // 再留一个空占位会把行右端撑宽，故只在真有数值时才建节点（§3.5 / §6.3）
-  if (opts.pct || !opts.mullKeepBadge) {
-    const pct = document.createElement('div');
-    pct.className =
-      'pct' +
-      (opts.pctClass ? ` ${opts.pctClass}` : '') +
-      (opts.pctUnreliable ? ' unreliable' : '');
-    pct.textContent = opts.pct ?? '';
-    if (opts.pctTitle) setTip(pct, opts.pctTitle);
-    row.append(pct);
-  }
-  // 调度指导：留 / 换 / 中胶囊（占 pct 槽，留牌率 tabular 在其左 34px）
-  if (opts.mullKeepBadge) appendMullPill(row, opts);
+  // 空 pct 槽平时保留 34px 占位（不抖动）（§3.5 / §6.3）
+  const pct = document.createElement('div');
+  pct.className =
+    'pct' +
+    (opts.pctClass ? ` ${opts.pctClass}` : '') +
+    (opts.pctUnreliable ? ' unreliable' : '');
+  pct.textContent = opts.pct ?? '';
+  if (opts.pctTitle) setTip(pct, opts.pctTitle);
+  row.append(pct);
   return row;
 }
 

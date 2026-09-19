@@ -7,7 +7,12 @@ import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import { lookupArchetypeStat } from '../overlayMath.js';
-import { oppDeckGuessVisible, timesCountLabel, oppPanelFpSlice } from '../../../shared/overlay.js';
+import {
+  gravePanelVisible,
+  oppDeckGuessVisible,
+  timesCountLabel,
+  oppPanelFpSlice,
+} from '../../../shared/overlay.js';
 import { MARKER_I18N } from '../../../shared/cardMarkers.js';
 import { ui, lastFp } from './state.js';
 import { setTip, setTipKv } from '../ui/tip.js';
@@ -55,7 +60,11 @@ function oppContentSlice(): unknown {
       grave: s.grave?.opp ?? null,
       // 奥秘助手与手牌推测普通模式不出：指纹按「开关关闭」计，口径与渲染处早退一致
       // （settings 本身不改，只是喂给纯函数的那份副本——纯函数签名有测试锁，不动）
-      settings: normal ? { ...st, showSecrets: false } : st,
+      settings: {
+        ...st,
+        showGrave: gravePanelVisible(s.settings.uiMode, st.showGrave),
+        ...(normal ? { showSecrets: false } : {}),
+      },
       graveCollapsed: ui.graveOppCollapsed,
       overlayFold: ui.overlayFold,
       archStat: archStat ?? null,
@@ -304,7 +313,7 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
     }
     orderAll(summonedBlock, OPP_ORDER.summoned);
   }
-  if (s.showGrave) {
+  if (gravePanelVisible(s.uiMode, s.showGrave)) {
     const gOpp = ui.graveSection('opp');
     if (gOpp) {
       setOrder(gOpp, OPP_ORDER.grave);

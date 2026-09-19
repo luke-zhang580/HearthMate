@@ -366,6 +366,10 @@ test('OVERLAY_IGNORE_CLOSEST_SEL：固定态提示条 .pop-pin-hint 可点击', 
   assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.split(',').some((s) => s.trim() === '.pop-pin-hint'));
 });
 
+test('OVERLAY_IGNORE_CLOSEST_SEL：衍生牌完整卡面 .pop-rel-card 可点击', () => {
+  assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.split(',').some((s) => s.trim() === '.pop-rel-card'));
+});
+
 /* ---------- R-08 / O-11：懒加载器作用域槽位 ---------- */
 
 test('makeScopedSlot：嵌套按层恢复，body 抛出也不泄漏槽位', () => {

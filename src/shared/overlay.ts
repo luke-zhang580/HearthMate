@@ -628,10 +628,12 @@ export function nextJadeSize(jadeTag: number): number {
 /** 弹窗相关卡上限 / 生成池每页（overlay 与主窗同口径） */
 export const POP_REL_MAX = 16;
 export const GEN_PAGE = 16;
-const POP_REL_TWO_COL_MIN = 8;
+/** 收藏式完整卡面网格：最多 4 列，对齐官服收藏相关卡 */
+const POP_REL_GALLERY_MAX_COLS = 4;
 
-export function popRelTwoCol(count: number, threshold = POP_REL_TWO_COL_MIN): boolean {
-  return count > threshold;
+export function popRelGalleryCols(count: number, maxCols = POP_REL_GALLERY_MAX_COLS): number {
+  if (count <= 0) return 1;
+  return Math.min(maxCols, count);
 }
 
 export function genPoolPageCount(shown: number, pageSize = GEN_PAGE): number {
@@ -786,7 +788,7 @@ export function mulliganSectionVisible(
  */
 export function mulliganOfferCards<
   T extends { cardId: string; pos?: number; cost?: number; name?: string },
->(hand: readonly T[] | undefined, _coinPlay?: 'coin' | 'play'): T[] {
+>(hand: readonly T[] | undefined): T[] {
   const cards = (hand ?? []).filter((c) => !isTheCoin(c.cardId));
   cards.sort((a, b) => {
     const pos = (a.pos ?? 99) - (b.pos ?? 99);
@@ -816,8 +818,16 @@ export function mullKeepAdviceTrusted(opts: {
   cloudAggregate: boolean;
   reliable?: boolean;
   n?: number;
+  /** 从非切片顶层补回的指标不得当切片可信建议 */
+  sliced?: boolean;
 }): boolean {
-  return !opts.sample && !opts.cloudAggregate && opts.reliable === true && !!opts.n;
+  return (
+    !opts.sample &&
+    !opts.cloudAggregate &&
+    opts.reliable === true &&
+    !!opts.n &&
+    opts.sliced !== false
+  );
 }
 
 export function bgPanelShouldShow(hasBg: boolean, showBgPanel: boolean | undefined): boolean {
@@ -970,6 +980,15 @@ export function weaponAtkDurability(
 
 export function graveTotalCount(cards: readonly { count: number }[]): number {
   return cards.reduce((s, c) => s + c.count, 0);
+}
+
+/**
+ * 墓地不是专家专属：普通模式（含「简洁」档）必显；专家模式才认 showGrave 开关。
+ * 与留牌舞台同一产品口径——记牌信息不能藏进专家档。
+ */
+export function gravePanelVisible(uiMode: string | undefined, showGrave: boolean): boolean {
+  if (uiMode !== 'expert') return true;
+  return showGrave;
 }
 
 export const GRAVE_POOL_KEYS = ['resurrect', 'deathrattle', 'murloc'] as const;
@@ -1348,7 +1367,7 @@ export function genPoolSearchEnabled(soloPanel: string | null | undefined): bool
 
 /** 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10） */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint';
+  '.panel, .arena-draft-handle, .mulligan-handle, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
 
 /* ---- 2026-09 扩充计数器的 Auto 口径（renderer overlayHud COUNTER_SPECS 同口径）---- */
 

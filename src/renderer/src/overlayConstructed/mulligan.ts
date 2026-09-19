@@ -1,5 +1,6 @@
 /**
  * 留牌助手：评分叠在游戏换牌展示牌上方（全屏舞台），正式进入回合后收起。
+ * 普通 / 专家、战棋 / 竞技场均展示（产品决定）；战棋仍受「起手 ≥3 张」门槛约束。
  */
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
@@ -85,20 +86,23 @@ function mulliganAdvice(cardId: string): {
         mullKeep: metaNum(k),
         mullWr: meta.mullWr != null ? metaNum(meta.mullWr) : '—',
       }) +
-      metaSampleSuffix(keepSource) +
+      metaSampleSuffix(keepSource, { sliced: meta.mullKeepSliced }) +
       (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
     const trusted = mullKeepAdviceTrusted({
       sample: !!state.metaStatsSample,
       cloudAggregate: keepSource === 'cloud' && !!state.cloud?.constructed?.aggregate,
       reliable: meta.mullKeepReliable,
       n: meta.mullKeepN,
+      sliced: meta.mullKeepSliced,
     });
     if (!trusted) {
       advKey = state.metaStatsSample
         ? 'overlay.mullSample'
-        : meta.mullKeepReliable !== true || !meta.mullKeepN
-          ? 'overlay.mullLowSample'
-          : 'overlay.mullAggregate';
+        : meta.mullKeepSliced === false
+          ? 'overlay.mullAggregate'
+          : meta.mullKeepReliable !== true || !meta.mullKeepN
+            ? 'overlay.mullLowSample'
+            : 'overlay.mullAggregate';
       advCls = 'mull-adv-none';
     } else {
       lowData = false;
@@ -126,7 +130,7 @@ function keepValueClass(advCls: string): string | undefined {
   return undefined;
 }
 
-function renderMulliganUnderCards(
+function renderMulliganOnCards(
   cards: { cardId: string; name: string; cost: number; pos?: number }[],
   fontScale: number,
 ): boolean {
@@ -182,7 +186,7 @@ export function renderMulliganStage(): { active: boolean; dirty: boolean } {
     lastFp.mulligan = '';
     return { active: false, dirty: false };
   }
-  const offer = mulliganOfferCards(state.deck?.mulliganHand, state.game.coinPlay);
+  const offer = mulliganOfferCards(state.deck?.mulliganHand);
   const active = mulliganSectionVisible(
     state.game.inGame,
     state.game.duringMulligan,
@@ -221,7 +225,7 @@ export function renderMulliganStage(): { active: boolean; dirty: boolean } {
   if (fp === lastFp.mulligan) return { active: true, dirty: false };
   lastFp.mulligan = fp;
 
-  if (renderMulliganUnderCards(offer, fontScale)) return { active: true, dirty: true };
+  if (renderMulliganOnCards(offer, fontScale)) return { active: true, dirty: true };
   hideMulliganStage();
   return { active: true, dirty: true };
 }

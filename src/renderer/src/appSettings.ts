@@ -1984,10 +1984,9 @@ const DETAIL_EXPERT_ONLY: readonly string[] = [
 
 /**
  * 两档语义（累进；档位越高开的模块越多）：
- * · lite     只留我方卡组面板 —— 13 个 show* 全关；
- * · standard 加对手与战棋 —— 对手面板 / 奥秘 / 对手手牌 / 手牌弧标 / 墓地 / 计时 /
- *            牌库推算 / 战棋面板 / 战棋估算 开，持续物、入场顺序、发现助手、
- *            机制计数器 关（与 uiModeShowPatch('normal') 同一口径，切模式后正好落在这里）。
+ * · lite     我方卡组面板（含墓地）—— 其余 show* 关；墓地不藏进专家档，也不被简洁关掉；
+ * · standard 加对手与战棋 —— 对手面板 / 奥秘 / 计时 / 牌库推算 / 战棋面板 / 战棋估算 开，
+ *            持续物、入场顺序、发现助手、机制计数器 关（与 uiModeShowPatch('normal') 同口径）。
  *
  * **没有「全部」档**：普通模式下关键牌 / 奥秘候选 / 对手手牌推测 / 调度助手 / 抽牌概率
  * 由渲染层直接不进面板，开关再全开也不会回来——那种「全部」名不副实，比少一个选择更伤。
@@ -1997,7 +1996,7 @@ const DETAIL_EXPERT_ONLY: readonly string[] = [
  * 档位只决定「显不显示计数器区块」，越权覆盖会把人家调好的表冲掉。
  */
 const DETAIL_ON: Record<DetailLevel, readonly string[]> = {
-  lite: [],
+  lite: ['showGrave'],
   standard: DETAIL_KEYS.filter((key) => !DETAIL_EXPERT_ONLY.includes(key)),
 };
 

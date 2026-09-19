@@ -3615,6 +3615,15 @@ body.solo-panel .resize-grip {
 #card-pop.two-col {
   width: 400px;
 }
+#card-pop.has-related {
+  width: auto;
+}
+.pop-main,
+.pop-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 #card-pop.is-pinned {
   box-shadow:
     0 0 0 1px var(--hm-accent),
@@ -3666,6 +3675,43 @@ body.solo-panel .resize-grip {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.pop-rel-grid.gallery {
+  display: grid;
+  gap: 4px 6px;
+  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
+  width: calc(var(--pop-rel-cols, 4) * 92px + (var(--pop-rel-cols, 4) - 1) * 6px);
+  max-width: 100%;
+}
+.pop-rel-card {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  display: block;
+  width: 100%;
+  line-height: 0;
+  pointer-events: auto;
+  border-radius: var(--hm-radius-sm);
+}
+.pop-rel-card:hover {
+  filter: brightness(1.08);
+}
+.pop-rel-card:focus-visible {
+  outline: 2px solid var(--hm-accent);
+  outline-offset: 1px;
+}
+.pop-rel-card img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.pop-rel-card .pop-fallback {
+  min-height: 0;
+  padding: 8px 4px;
+  font-size: 0.75em;
 }
 .pop-cost-chips {
   display: flex;

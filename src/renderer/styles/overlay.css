@@ -306,8 +306,6 @@ body.solo-panel .resize-grip {
   order: -2;
 }
 
-.panel-body > .mull-block,
-.panel-body > .hand-block,
 .panel-body > .discover-block,
 .panel-body > .secret-block {
   order: -1;
@@ -318,10 +316,6 @@ body.solo-panel .resize-grip {
 .panel-body > .grave-block,
 .panel-body > .bg-pool-block {
   order: 1;
-}
-
-.panel-body > .sideboard-block {
-  order: 2;
 }
 
 /* 底栏 26 高 / padding / 底与线在 tokens.css；这里只留换行与两端对齐。 */
@@ -408,7 +402,6 @@ body.solo-panel .resize-grip {
    A 主列表（无标题 / `.sep.primary`，tokens.css 已给 .885em + --hm-text）
    B 阶段区块标题：accent-text
    C 辅助区块标题：text-2（= .sep 默认），只在 hover 时提亮 */
-.sep.mull-head,
 .sep.hand-head,
 .sep.discover-head,
 .sep.secret-head {
@@ -826,6 +819,23 @@ body.solo-panel .resize-grip {
   max-width: 400px;
 }
 
+#card-pop.has-related {
+  max-width: min(720px, calc(100vw - 16px));
+  width: max-content;
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+#card-pop.has-related .pop-side {
+  min-width: 0;
+}
+
+#card-pop.has-related .pop-main {
+  flex: 0 0 auto;
+  width: 256px;
+  max-width: 100%;
+}
+
 #card-pop.hidden {
   display: none;
 }
@@ -868,6 +878,11 @@ body.solo-panel .resize-grip {
 
 #card-pop .pop-rel-grid.two-col {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#card-pop .pop-rel-grid.gallery {
+  gap: 4px 6px;
+  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
 }
 
 /* 弹层 26px 行：骨架 / --row-h 26 / --gem-w 22 / shade 全在 tokens.css `.pop-rel-row`，
@@ -931,7 +946,8 @@ body.solo-panel .resize-grip {
 #card-pop .pop-gen-search,
 #card-pop .pop-cost-chips,
 #card-pop .pop-gen-pager,
-#card-pop .pop-cost-chip {
+#card-pop .pop-cost-chip,
+#card-pop .pop-rel-card {
   pointer-events: auto;
 }
 
@@ -1774,39 +1790,7 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-.mull-block,
-.hand-block {
-  display: flex;
-  flex-direction: column;
-  gap: calc(2px * var(--body-zoom, 1));
-  padding-bottom: calc(6px * var(--body-zoom, 1));
-  margin-bottom: calc(4px * var(--body-zoom, 1));
-  border-bottom: 1px solid var(--hm-line);
-  flex-shrink: 0;
-}
-
-.mull-row .cnt,
-.mull-row .pct {
-  display: none;
-}
-
-/* §3.5 留 / 换 / 中：三态带字胶囊，占 pct 槽 */
-.mull-adv {
-  position: relative;
-  flex-shrink: 0;
-  margin-right: calc(6px * var(--body-zoom, 1));
-  padding: 0 calc(5px * var(--body-zoom, 1));
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 600;
-  line-height: 1.35;
-  border-radius: 999px;
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
+/* §3.5 留 / 换 / 中：舞台徽章沿用同一套色阶 class */
 .mull-adv-keep {
   color: var(--hm-ok-text);
 }
@@ -2012,7 +1996,7 @@ body.solo-panel .resize-grip {
   color: rgba(220, 228, 240, 0.55);
 }
 
-/* 留牌助手：与竞技场同舞台几何，评分叠在换牌展示牌上方（top:18vh）。
+/* 留牌助手：与竞技场同舞台几何，评分叠在换牌展示牌上方（选项区 top:16vh）。
    [LOCK] 本规则体不得含 max-width / transform:，且必须含 pointer-events: none。 */
 .mulligan-stage {
   position: absolute;

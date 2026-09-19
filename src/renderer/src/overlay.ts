@@ -408,8 +408,11 @@ type ScenePhase = 'wait' | 'mull' | 'mine' | 'opp';
 let lastMatchKey = '';
 let lastScenePhase: ScenePhase | '' = '';
 
-function setAllFolds(collapsed: boolean): void {
-  for (const key of Object.keys(overlayFold) as OverlayFoldKey[]) overlayFold[key] = collapsed;
+function setAllFolds(collapsed: boolean, except?: ReadonlySet<OverlayFoldKey>): void {
+  for (const key of Object.keys(overlayFold) as OverlayFoldKey[]) {
+    if (except?.has(key)) continue;
+    overlayFold[key] = collapsed;
+  }
 }
 
 /**
@@ -417,7 +420,8 @@ function setAllFolds(collapsed: boolean): void {
  *   · 自动展开本局只发生一次且只增不减——这里只会把 collapsed 置 false，从不置 true；
  *   · 手动折叠 / 展开本局优先（写的是同一批 collapse 键，下一帧不会被覆盖，因为场景没变）；
  *   · 跨局重置为默认集；
- *   · 专家模式全部自动展开；普通模式按 lean 档（多余区块本就不渲染）；
+ *   · 专家模式全部自动展开；普通模式按 lean 档（持续物 / 入场序等不进面板）；
+ *   · 墓地两档都渲染，不跟 lean 一起藏；
  *   · 锁定穿透时按 more 档渲染：B 级展开、C 级标题全可见（计数器另见 patchCounters）。
  */
 function applyDefaultBlockSets(s: AppSettings): void {
@@ -430,6 +434,8 @@ function applyDefaultBlockSets(s: AppSettings): void {
     // 备牌默认展开（允许手动收起），不跟 C 级助手区块一起折起来。
     setAllFolds(true);
     overlayFold.spare = false;
+    setGraveCollapsed('mine', false);
+    setGraveCollapsed('opp', false);
   }
   const phase: ScenePhase = !g?.inGame ? 'wait' : g.turn <= 1 ? 'mull' : g.myTurn ? 'mine' : 'opp';
   const locked = !!s.clickThroughLocked;
@@ -437,7 +443,8 @@ function applyDefaultBlockSets(s: AppSettings): void {
   lastScenePhase = phase;
   const expert = s.uiMode === 'expert';
   if (expert || locked) {
-    setAllFolds(false);
+    // 备牌允许手动收起，场景切换不得把 spare 重新展开。
+    setAllFolds(false, new Set(['spare']));
     return;
   }
   // 普通模式按最精简档：助手区块（调度 / 抽牌概率 / 关键牌）根本不进面板，
@@ -1108,6 +1115,7 @@ const cardPopCtl = createCardPop({
   hideWhenDetailAnchorLost: true,
   // 全屏悬浮层窗口 focusable:false，搜索框永远收不到键盘（P2-24）：只在独立面板窗渲染
   genPoolSearch: genPoolSearchEnabled(soloPanel),
+  clickToPin: true,
 });
 
 function hideCardPop(): void {
@@ -1150,7 +1158,7 @@ async function applyMemHover(dirty: boolean): Promise<void> {
 
 /**
  * 把弹窗内容压进视口高度：弹窗大体鼠标穿透无法滚动，故超高时
- * 先把相关卡网格切成双列，再从尾部逐行裁掉并累加到「还有 N 张」提示。
+ * 先把卡条网格切成双列（收藏式完整卡面已是多列，跳过），再从尾部逐行裁掉并累加到「还有 N 张」。
  * 生成池浏览器已分页，禁止再裁行，以免搜索/分页失效。
  * 布局读取有上限：切列后 1 次、批量删行后 1 次、校正后 1 次、卡图压缩后 1 次（O-15）。
  */
@@ -1158,9 +1166,9 @@ function fitPopToViewport(): void {
   const limit = innerHeight - 16;
   let h = cardPop.offsetHeight;
   if (h <= limit) return;
-  // 1) 所有相关卡网格切双列（行数减半）
+  // 1) 卡条网格切双列（行数减半）；收藏式完整卡面已是多列，不再改列
   cardPop
-    .querySelectorAll('.pop-rel-grid:not(.two-col)')
+    .querySelectorAll('.pop-rel-grid:not(.two-col):not(.gallery)')
     .forEach((g) => g.classList.add('two-col'));
   h = cardPop.offsetHeight;
   if (h <= limit) return;
@@ -1172,8 +1180,13 @@ function fitPopToViewport(): void {
   ) as HTMLElement[];
   let trimmed = 0;
   let lastRowH = 26 + 3;
+  const colsOf = (grid: HTMLElement): number => {
+    const n = Number(grid.dataset.cols);
+    if (Number.isFinite(n) && n > 0) return n;
+    return grid.classList.contains('two-col') ? 2 : 1;
+  };
   const trimRows = (grid: HTMLElement, rowsToDrop: number): number => {
-    const cols = grid.classList.contains('two-col') ? 2 : 1;
+    const cols = colsOf(grid);
     const items = grid.children.length;
     // 行数 → 保留张数换算单源：shared/overlay.fitPopKeepItems（rowH=1 时 overflow 即行数）
     const { needRows, keepItems } = fitPopKeepItems({ items, cols, overflow: rowsToDrop, rowH: 1 });
@@ -1189,7 +1202,9 @@ function fitPopToViewport(): void {
     const grid = grids[gi];
     if (grid.children.length === 0) continue;
     const firstRow = grid.firstElementChild as HTMLElement | null;
-    const rowH = (firstRow?.offsetHeight || 26) + 3; // 3 = 网格 gap
+    const measured = firstRow?.offsetHeight ?? 0;
+    const fallbackH = grid.classList.contains('gallery') ? 140 : 26;
+    const rowH = (measured > 8 ? measured : fallbackH) + 3; // 3 = 网格 gap
     lastRowH = rowH;
     const dropped = trimRows(grid, Math.ceil((h - limit) / rowH));
     h -= dropped * rowH;

@@ -94,8 +94,8 @@ export interface OverlayHudHost {
 let ui: OverlayHudHost;
 /** §6.2：生命低于此值时生命胶囊转 err 态并补 ▼ 形状 */
 const HP_LOW_THRESHOLD = 15;
-let graveMineCollapsed = true;
-let graveOppCollapsed = true;
+let graveMineCollapsed = false;
+let graveOppCollapsed = false;
 /** 回合秒表：对齐整秒边界的 setTimeout 链（O-16），局外不空跑 */
 let turnElapsedTimer: ReturnType<typeof setTimeout> | null = null;
 const STREAMER_MASK_DEF: OverlayRatioPos = { x: 0.72, y: 0.58 };

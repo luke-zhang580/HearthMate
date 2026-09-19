@@ -1246,6 +1246,24 @@ tr.match-detail-row td {
     var(--hm-shadow-pop);
 }
 
+#main-card-pop.has-related {
+  max-width: min(720px, calc(100vw - 16px));
+  width: max-content;
+  flex-direction: row;
+  align-items: flex-start;
+  overflow: auto;
+}
+
+#main-card-pop.has-related .pop-side {
+  min-width: 0;
+}
+
+#main-card-pop.has-related .pop-main {
+  flex: 0 0 auto;
+  width: 256px;
+  max-width: 100%;
+}
+
 #main-card-pop .pop-art img {
   width: 100%;
   display: block;
@@ -1266,6 +1284,11 @@ tr.match-detail-row td {
 
 #main-card-pop .pop-rel-grid.two-col {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#main-card-pop .pop-rel-grid.gallery {
+  gap: 4px 6px;
+  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
 }
 
 /* .pop-rel-row 的行基样式（26px / gem 22 / shade / z-index）在 tokens.css；这里只补卡名。 */

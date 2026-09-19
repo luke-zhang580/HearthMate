@@ -38,8 +38,8 @@ export type UiModeShowKey = (typeof UI_MODE_SHOW_KEYS)[number];
 
 /**
  * 普通模式关掉的模块：持续物 / 入场顺序 / 发现助手 / 机制计数器。
- * 其余助手类内容（关键牌、奥秘候选、对手手牌推测、调度、抽牌概率）不靠开关，
- * 而是由渲染层在普通模式下直接不进面板 —— 见 overlayConstructed/deck.ts 与 opp.ts。
+ * 墓地不在此列：普通 / 专家都显示（`gravePanelVisible`），简洁档也不得关掉。
+ * 其余助手类内容（奥秘候选、调度舞台）不靠这张表——见 overlayConstructed/deck.ts 与 opp.ts。
  */
 export const NORMAL_MODULE_OFF: readonly UiModeShowKey[] = [
   'showEffects',

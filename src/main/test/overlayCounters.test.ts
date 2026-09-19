@@ -77,7 +77,7 @@ import {
   weaponAtkDurability,
   POP_REL_MAX,
   GEN_PAGE,
-  popRelTwoCol,
+  popRelGalleryCols,
   genPoolPageCount,
   genPoolPageSlice,
   i18nKeyOrRaw,
@@ -96,6 +96,7 @@ import {
   bgHeroHpText,
   bgTrinketNames,
   bgRecentBoards,
+  gravePanelVisible,
   graveTotalCount,
   GRAVE_POOL_KEYS,
   gravePoolBadgeVisible,
@@ -325,8 +326,11 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(fatigueNextDamage(2), 3);
   assert.equal(POP_REL_MAX, 16);
   assert.equal(GEN_PAGE, 16);
-  assert.equal(popRelTwoCol(8), false);
-  assert.equal(popRelTwoCol(9), true);
+  assert.equal(popRelGalleryCols(0), 1);
+  assert.equal(popRelGalleryCols(1), 1);
+  assert.equal(popRelGalleryCols(3), 3);
+  assert.equal(popRelGalleryCols(4), 4);
+  assert.equal(popRelGalleryCols(9), 4);
   assert.equal(genPoolPageCount(0), 1);
   assert.equal(genPoolPageCount(17), 2);
   assert.deepEqual(genPoolPageSlice(['a', 'b', 'c'], 1, 2), ['c']);
@@ -348,38 +352,29 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(mulliganSectionVisible(true, undefined, 3, 0), true);
   assert.equal(mulliganSectionVisible(true, undefined, 3, 2), false);
   assert.deepEqual(
-    mulliganOfferCards(
-      [
-        { cardId: 'GAME_005', name: '幸运币', cost: 0 },
-        { cardId: 'A1', name: '甲', cost: 1, pos: 2 },
-        { cardId: 'B2', name: '乙', cost: 2, pos: 1 },
-        { cardId: 'C3', name: '丙', cost: 3, pos: 3 },
-      ],
-      'play',
-    ).map((c) => c.cardId),
+    mulliganOfferCards([
+      { cardId: 'GAME_005', name: '幸运币', cost: 0 },
+      { cardId: 'A1', name: '甲', cost: 1, pos: 2 },
+      { cardId: 'B2', name: '乙', cost: 2, pos: 1 },
+      { cardId: 'C3', name: '丙', cost: 3, pos: 3 },
+    ]).map((c) => c.cardId),
     ['B2', 'A1', 'C3'],
   );
   assert.deepEqual(
-    mulliganOfferCards(
-      [
-        { cardId: 'A1', name: '甲', cost: 1 },
-        { cardId: 'B2', name: '乙', cost: 2 },
-        { cardId: 'C3', name: '丙', cost: 3 },
-      ],
-      'coin',
-    ).map((c) => c.cardId),
+    mulliganOfferCards([
+      { cardId: 'A1', name: '甲', cost: 1 },
+      { cardId: 'B2', name: '乙', cost: 2 },
+      { cardId: 'C3', name: '丙', cost: 3 },
+    ]).map((c) => c.cardId),
     ['A1', 'B2', 'C3'],
   );
   assert.equal(
-    mulliganOfferCards(
-      [
-        { cardId: 'A1', name: '甲', cost: 1 },
-        { cardId: 'B2', name: '乙', cost: 2 },
-        { cardId: 'C3', name: '丙', cost: 3 },
-        { cardId: 'D4', name: '丁', cost: 4 },
-      ],
-      'coin',
-    ).length,
+    mulliganOfferCards([
+      { cardId: 'A1', name: '甲', cost: 1 },
+      { cardId: 'B2', name: '乙', cost: 2 },
+      { cardId: 'C3', name: '丙', cost: 3 },
+      { cardId: 'D4', name: '丁', cost: 4 },
+    ]).length,
     4,
   );
   assert.equal(mullKeepTone(55), 'high');
@@ -388,6 +383,16 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(
     mullKeepAdviceTrusted({ sample: false, cloudAggregate: false, reliable: true, n: 80 }),
     true,
+  );
+  assert.equal(
+    mullKeepAdviceTrusted({
+      sample: false,
+      cloudAggregate: false,
+      reliable: true,
+      n: 80,
+      sliced: false,
+    }),
+    false,
   );
   assert.equal(
     mullKeepAdviceTrusted({ sample: true, cloudAggregate: false, reliable: true, n: 80 }),
@@ -403,6 +408,10 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     [4, 2],
   );
   assert.equal(graveTotalCount([{ count: 2 }, { count: 3 }]), 5);
+  assert.equal(gravePanelVisible('normal', false), true, '普通模式关开关也显示墓地');
+  assert.equal(gravePanelVisible(undefined, false), true, '缺 uiMode 按普通，必显');
+  assert.equal(gravePanelVisible('expert', false), false);
+  assert.equal(gravePanelVisible('expert', true), true);
   assert.deepEqual([...GRAVE_POOL_KEYS], ['resurrect', 'deathrattle', 'murloc']);
   assert.equal(gravePoolBadgeVisible(0), false);
   assert.equal(timesCountLabel(4), '×4');

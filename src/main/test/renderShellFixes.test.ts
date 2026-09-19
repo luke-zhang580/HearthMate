@@ -163,6 +163,17 @@ test('P2-24：生成池搜索框只在可聚焦的独立面板窗渲染', () => 
   assert.match(win, /focusable: false/);
 });
 
+test('记牌器衍生牌用收藏式完整卡面，不再拼 pop-rel-row', () => {
+  const pop = readSrc('src/renderer/src/shared/cardPop.ts');
+  assert.match(pop, /pop-rel-card/);
+  assert.match(pop, /pop-rel-grid gallery/);
+  assert.match(pop, /clickToPin/);
+  assert.doesNotMatch(pop, /pop-rel-row/);
+  const overlay = readSrc('src/renderer/src/overlay.ts');
+  assert.match(overlay, /clickToPin: true/);
+  assert.match(overlay, /:not\(\.gallery\)/);
+});
+
 /* ───────────────────────── P2-25 / P2-26 / P2-27：主窗样式三条 ───────────────────── */
 
 test('P2-25：组卡器搜索框吃到深色输入框样式，且不改动战绩筛选区的行内尺寸', () => {

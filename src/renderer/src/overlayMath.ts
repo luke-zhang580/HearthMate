@@ -60,7 +60,10 @@ export function constructedSliceSuffix(
   return bits.length ? ` · ${bits.join(' · ')}` : '';
 }
 
-export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): string {
+export function metaSampleSuffix(
+  metricSource?: 'sample' | 'local' | 'cloud',
+  opts?: { sliced?: boolean },
+): string {
   const state = currentState();
   if (metricSource === 'sample' || (metricSource == null && state?.metaStatsSample)) {
     return `\n${t('meta.sampleTag')}`;
@@ -74,12 +77,13 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
   const fetched = source.fetchedAt
     ? new Date(source.fetchedAt).toLocaleString(state?.lang || undefined)
     : '—';
+  const slice = opts?.sliced === false ? '' : constructedSliceSuffix(source);
   if (!source.aggregate && source.archetypeName) {
     return `\n${fmt('meta.cloudSourceArchetype', {
       source: source.source,
       archetype: source.archetypeName,
       matched: source.matchedCards ?? 0,
-      slice: constructedSliceSuffix(source),
+      slice,
       format: source.format,
       rank: source.rank,
       time: source.time,
@@ -89,7 +93,7 @@ export function metaSampleSuffix(metricSource?: 'sample' | 'local' | 'cloud'): s
   }
   return `\n${fmt('meta.cloudSource', {
     source: source.source,
-    slice: constructedSliceSuffix(source),
+    slice,
     format: source.format,
     rank: source.rank,
     time: source.time,

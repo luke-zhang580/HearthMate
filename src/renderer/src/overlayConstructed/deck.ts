@@ -12,6 +12,7 @@ import {
   deckTrackerVisibleCards,
   deckRunesVisible,
   gameRound,
+  gravePanelVisible,
   oppCreatedLinkKeySet,
   pendingOverflowShouldShow,
   secretsFallbackToDeck,
@@ -119,7 +120,8 @@ function deckStructureSlice(): unknown {
     for (const c of deck.createdCards) ids.push(c.cardId);
     for (const g of deck.sideboards) for (const c of g.cards) ids.push(c.cardId);
   }
-  if (st.showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
+  const showGrave = gravePanelVisible(s.settings.uiMode, st.showGrave);
+  if (showGrave && s.grave?.mine) for (const c of s.grave.mine) ids.push(c.cardId);
   if (st.showEffects && s.effects?.mine) for (const e of s.effects.mine) ids.push(e.cardId);
   const secretsOnDeck = st.showSecrets && !normal && !st.showOpponentPanel;
   if (secretsOnDeck && s.secrets) {
@@ -175,7 +177,7 @@ function deckStructureSlice(): unknown {
     effects: st.showEffects ? (s.effects?.mine ?? null) : null,
     session: st.showSession ? (s.session ?? null) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
-    grave: st.showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
+    grave: showGrave ? { mine: s.grave?.mine ?? null, pools: s.grave?.pools ?? null } : null,
     // 发现区块：整段显隐 + 卡序 / 展示字段（sourceName、wr、inArenaPool）；不回退 metaStats
     discover: st.showDiscover ? (s.discover ?? null) : null,
     showDiscover: st.showDiscover,
@@ -184,7 +186,7 @@ function deckStructureSlice(): unknown {
     showOpponentPanel: st.showOpponentPanel,
     showEffects: st.showEffects,
     showPlayOrder: st.showPlayOrder,
-    showGrave: st.showGrave,
+    showGrave,
     overlayFold: { ...ui.overlayFold },
     metaSample: s.metaStatsSample,
     metaSources: ui.metaSourcesForIds(ids),
@@ -363,9 +365,8 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
   }
 
-  // 普通模式只回答「牌库里还剩什么」：调度助手 / 抽牌概率 / 关键牌 / 奥秘候选 /
-  // 衍生牌这几段一律不进面板——助手信息要么搬去贴屏竖条，要么只对专家有意义。
-  // 早退放在渲染处，shared/overlay 的可见性纯函数（有测试锁）一个都不动。
+  // 普通模式只回答「牌库里还剩什么」：奥秘候选 / 衍生牌不进面板。
+  // 墓地两边都渲染（gravePanelVisible），不跟专家档绑在一起。
   const normal = liveState()!.settings.uiMode !== 'expert';
   // §6.4 阶段区块（B 级）：发现。调度助手已搬到换牌展示牌上方的贴牌舞台。
   // 我方手牌、我方奥秘都不展示（游戏里能看见）；传说任务不得再冒充奥秘上屏。
@@ -431,7 +432,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     ph.textContent = t('overlay.noDeck');
     setOrder(ph, DECK_ORDER.placeholder);
     body.append(ph);
-    if (liveState()!.settings.showGrave) {
+    if (gravePanelVisible(liveState()!.settings.uiMode, liveState()!.settings.showGrave)) {
       const gEmpty = ui.graveSection('mine');
       if (gEmpty) {
         setOrder(gEmpty, DECK_ORDER.grave);
@@ -535,7 +536,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     }
     orderAll(gained, DECK_ORDER.gained);
   }
-  if (liveState()!.settings.showGrave) {
+  if (gravePanelVisible(liveState()!.settings.uiMode, liveState()!.settings.showGrave)) {
     const g = ui.graveSection('mine');
     if (g) {
       setOrder(g, DECK_ORDER.grave);

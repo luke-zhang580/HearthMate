@@ -232,6 +232,24 @@ test('模式补丁只有一份 —— 两个调用点都吃 shared/uiMode，不�
 
 /* ───────────────── 「显示内容」只有两档（D14） ───────────────── */
 
+test('墓地不进普通模式关掉的模块清单，简洁档也必须打开', () => {
+  assert.ok(!NORMAL_MODULE_OFF.includes('showGrave'), '普通模式补丁不得关墓地');
+  assert.equal(uiModeShowPatch('normal').showGrave, true);
+  const src = read('src/renderer/src/appSettings.ts');
+  const lite = /lite:\s*\[([^\]]*)\]/.exec(src);
+  assert.ok(lite, '找不到 DETAIL_ON.lite');
+  assert.match(lite[1]!, /showGrave/, '简洁档必须打开 showGrave，不能把墓地藏进专家');
+  const deck = read('src/renderer/src/overlayConstructed/deck.ts');
+  const opp = read('src/renderer/src/overlayConstructed/opp.ts');
+  assert.match(deck, /gravePanelVisible/, '卡组面板墓地须走 gravePanelVisible，不得只认 showGrave');
+  assert.match(opp, /gravePanelVisible/, '对手面板墓地须走 gravePanelVisible');
+  assert.doesNotMatch(
+    deck.slice(deck.indexOf('function buildDeckBody')),
+    /if\s*\(\s*!normal[\s\S]{0,200}showGrave/,
+    '卡组面板不得用 !normal 包墓地',
+  );
+});
+
 test('普通模式「显示内容」只有 简洁 / 标准 —— 没有名不副实的「全部」', () => {
   const src = read('src/renderer/src/appSettings.ts');
   const m = /const DETAIL_LEVELS: readonly DetailLevel\[\] = \[([^\]]*)\]/.exec(src);
