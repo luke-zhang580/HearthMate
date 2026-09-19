@@ -59,6 +59,7 @@ export const SETTING_SCHEMA = {
   showGrave: 'bool',
   showTimer: 'bool',
   showOppDeckGuess: 'bool',
+  overlayShowDrawn: 'bool',
   showEffects: 'bool',
   showPlayOrder: 'bool',
   showBgPanel: 'bool',

@@ -58,6 +58,8 @@ export function defaultSettings(osLocale: string): AppSettings {
     showGrave: true,
     showTimer: true,
     showOppDeckGuess: true,
+    // 已抽走的牌默认灰显留在原位（不是模块开关，不进 uiModeShowPatch）
+    overlayShowDrawn: true,
     showEffects: false,
     showPlayOrder: false,
     showBgPanel: true,

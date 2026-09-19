@@ -314,6 +314,8 @@
   "settings.showGrave": "Show graveyard",
   "settings.showTimer": "Show turn timer & think time",
   "settings.showOppDeckGuess": "Show opponent deck guess",
+  "settings.overlayShowDrawn": "Dim drawn cards",
+  "settings.overlayShowDrawnHint": "Off hides the row; on keeps it in place dimmed, so the list length stays put",
   "settings.showEffects": "Show board effects",
   "settings.showPlayOrder": "Show minion play order (deathrattle order)",
   "settings.showBgPanel": "Show Battlegrounds panel",

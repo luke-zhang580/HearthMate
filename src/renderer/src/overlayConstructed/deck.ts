@@ -145,7 +145,9 @@ function deckStructureSlice(): unknown {
           createdCards: normal ? null : deck.createdCards,
           // 主列表只渲染 remaining>0：抽光（在手/离库）进出列表是结构性的；
           // 仍可见行的张数变化走数值指纹。
-          cards: deckTrackerVisibleCards(deck.cards).map((c) => [
+          // 灰显档下 remaining=0 的行留在列表里：进出列表的口径由 overlayShowDrawn 决定，
+          // 两个指纹与两条渲染路径必须用同一个值，否则整建与原位 patch 会对不上行
+          cards: deckTrackerVisibleCards(deck.cards, st.overlayShowDrawn).map((c) => [
             c.cardId,
             c.name,
             c.cost,
@@ -187,6 +189,7 @@ function deckStructureSlice(): unknown {
     showEffects: st.showEffects,
     showPlayOrder: st.showPlayOrder,
     showGrave,
+    overlayShowDrawn: !!st.overlayShowDrawn,
     overlayFold: { ...ui.overlayFold },
     metaSample: s.metaStatsSample,
     metaSources: ui.metaSourcesForIds(ids),
@@ -201,7 +204,9 @@ function deckValueSlice(): unknown {
   const deck = liveState()?.deck;
   if (!deck) return null;
   return {
-    r: deckTrackerVisibleCards(deck.cards).map((c) => c.remaining),
+    r: deckTrackerVisibleCards(deck.cards, liveState()?.settings.overlayShowDrawn).map(
+      (c) => c.remaining,
+    ),
     total: deck.totalRemaining,
     hand: deck.handSize,
     // 对手生成/衍生物可能牌变化时原位刷新「卡组联动」高亮
@@ -443,7 +448,7 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   }
 
   const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
-  for (const c of deckTrackerVisibleCards(deck.cards)) {
+  for (const c of deckTrackerVisibleCards(deck.cards, liveState()!.settings.overlayShowDrawn)) {
     const { pct, pctTitle } = deckRowPct(c);
     const rowEl = ui.mkRow({
       cost: c.cost,
@@ -582,7 +587,7 @@ function renderDeckFooter(deck: DeckVM): void {
 export function patchDeckPanelValues(deck: DeckVM): boolean {
   // 空卡组走占位分支（底栏为空），与主列表路径结构不同：交回整建处理
   if (deck.cards.length === 0) return false;
-  const visible = deckTrackerVisibleCards(deck.cards);
+  const visible = deckTrackerVisibleCards(deck.cards, liveState()?.settings.overlayShowDrawn);
   const body = ui.$('#deck-body');
   const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
   if (rows.length !== visible.length) return false;

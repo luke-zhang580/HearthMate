@@ -299,11 +299,17 @@ export function timesCountLabel(count: number): string {
 }
 
 /**
- * 我方记牌器主列表：只展示仍在牌库里的牌。
- * remaining=0（已抽到手或已离开牌库）整行隐藏；同名还有剩余时继续显示。
+ * 我方记牌器主列表的两档（设置项 `overlayShowDrawn`，docs/12 §4.2）：
+ *   · 灰显（默认）：remaining=0 的牌**留在原位**压暗，回答「我已经抽过什么」。
+ *     位置是记忆锚点，抽一张就让整列上移会让人对错行；列表长度恒定也不再随抽牌抖动。
+ *   · 隐藏：只留仍在牌库里的牌（旧行为）。面板高度吃紧、或只想看「还剩什么」时用。
+ * 两档都不会合并同名卡：同名还有剩余时那一行本来就还在。
  */
-export function deckTrackerVisibleCards<T extends { remaining: number }>(cards: readonly T[]): T[] {
-  return cards.filter((c) => c.remaining > 0);
+export function deckTrackerVisibleCards<T extends { remaining: number }>(
+  cards: readonly T[],
+  showDrawn = false,
+): T[] {
+  return showDrawn ? [...cards] : cards.filter((c) => c.remaining > 0);
 }
 
 export function pendingOverflowShouldShow(inGame: boolean, overflow?: boolean): boolean {

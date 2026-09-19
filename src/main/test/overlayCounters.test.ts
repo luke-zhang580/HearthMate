@@ -427,7 +427,19 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
       { cardId: 'TWO_LEFT', remaining: 2 },
     ]).map((c) => c.cardId),
     ['IN_DECK', 'TWO_LEFT'],
-    '已在手/离库（remaining=0）不进我方记牌器；同名剩余仍显示',
+    '隐藏档：已在手/离库（remaining=0）不进我方记牌器；同名剩余仍显示',
+  );
+  assert.deepEqual(
+    deckTrackerVisibleCards(
+      [
+        { cardId: 'IN_HAND', remaining: 0 },
+        { cardId: 'IN_DECK', remaining: 1 },
+        { cardId: 'TWO_LEFT', remaining: 2 },
+      ],
+      true,
+    ).map((c) => c.cardId),
+    ['IN_HAND', 'IN_DECK', 'TWO_LEFT'],
+    '灰显档：已抽走的牌留在**原位**，不沉底、不移除（位置是记忆锚点）',
   );
   assert.equal(pendingOverflowShouldShow(true, true), true);
   assert.equal(pendingOverflowShouldShow(false, true), false);

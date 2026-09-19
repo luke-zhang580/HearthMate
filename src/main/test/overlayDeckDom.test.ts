@@ -1,0 +1,170 @@
+/**
+ * 我方卡组面板的行为测试（happy-dom）：在真 overlay.html 的 `<body>` 里跑真 renderDeckPanel。
+ *
+ * 锁的是 docs/12 §4.2 两条「README 承诺过但代码里没有」的表现：
+ *   · 已抽走的牌灰显（设置 `overlayShowDrawn`，默认开）——此前 remaining=0 整行隐藏，
+ *     玩家看不到「我已经抽过什么」，列表长度还随抽牌抖动，`depleted` 分支成了死代码；
+ * （下一抽概率列的用例见本文件后续提交）
+ *
+ * 同 overlayOppDom：只开一次窗口（deck.ts 顶层就建了 IntersectionObserver，绑死在首次
+ * import 的窗口上），窗口内按场景多次渲染，每次前 invalidateOverlayFps 作废指纹。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { HTMLElement } from 'happy-dom';
+import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
+import type { AppState, CardVM } from '../../shared/types';
+
+const ROOT = path.resolve(__dirname, '../../..');
+const ZH: Record<string, string> = JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'locales/zh-CN.json'), 'utf8'),
+) as Record<string, string>;
+
+interface ContextModule {
+  initSharedState(getter: () => AppState | null): void;
+}
+interface StateModule {
+  initOverlayConstructed(host: Record<string, unknown>): void;
+  invalidateOverlayFps(keys?: readonly string[]): string[];
+}
+interface DeckModule {
+  renderDeckPanel(): boolean;
+}
+interface CardRowModule {
+  buildCardRow(style: unknown, opts: unknown): HTMLElement;
+}
+interface Doc {
+  querySelector(sel: string): HTMLElement | null;
+  querySelectorAll(sel: string): ArrayLike<HTMLElement>;
+}
+
+const card = (cardId: string, cost: number, name: string, remaining: number): CardVM =>
+  ({ cardId, cost, name, remaining, initial: 2 }) as CardVM;
+
+function makeState(cards: CardVM[], settings: Record<string, unknown> = {}): AppState {
+  return {
+    lang: 'zh-CN',
+    i18n: ZH,
+    settings: {
+      uiMode: 'normal',
+      overlayShowDrawn: true,
+      showSecrets: false,
+      showOpponentPanel: true,
+      showEffects: false,
+      showPlayOrder: false,
+      showGrave: false,
+      showTimer: false,
+      showDiscover: false,
+      showSession: false,
+      overlayPreview: false,
+      ...settings,
+    },
+    game: { inGame: true, turn: 3, myTurn: true, gameType: 'GT_RANKED' },
+    deck: {
+      name: '测试卡组',
+      source: 'manual',
+      unknownCount: 0,
+      sideboards: [],
+      createdCards: [],
+      cards,
+      totalRemaining: cards.reduce((n, c) => n + c.remaining, 0),
+      handSize: 4,
+    },
+    opp: { handSize: 0, deckCount: 20, played: [], summoned: [], hand: [], deck: [] },
+    secrets: null,
+    grave: null,
+    board: null,
+    effects: null,
+    discover: null,
+    session: null,
+    bg: null,
+    cloud: null,
+    metaStatsSample: false,
+  } as unknown as AppState;
+}
+
+/** 主列表行：[卡名, ×剩余, pct 列文本, 是否 depleted] */
+function mainRows(doc: Doc): [string, string, string, boolean][] {
+  return [
+    ...(doc.querySelectorAll('#deck-body .row[data-deck-main]') as unknown as HTMLElement[]),
+  ].map((el) => [
+    el.querySelector('.name')?.textContent ?? '',
+    el.querySelector('.cnt')?.textContent ?? '',
+    el.querySelector('.pct')?.textContent ?? '',
+    el.classList.contains('depleted'),
+  ]);
+}
+
+test('卡组面板：已抽走的牌灰显留位 / 隐藏两档', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document }) => {
+    const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+    const { initOverlayConstructed, invalidateOverlayFps } = await importRenderer<StateModule>(
+      'overlayConstructed/state.js',
+    );
+    const { buildCardRow } = await importRenderer<CardRowModule>('shared/cardRow.js');
+    const { renderDeckPanel } = await importRenderer<DeckModule>('overlayConstructed/deck.js');
+
+    let state: AppState | null = null;
+    initSharedState(() => state);
+    const none = (): null => null;
+    initOverlayConstructed({
+      soloPanel: null,
+      deckPanel: document.querySelector('#deck-panel'),
+      oppPanel: document.querySelector('#opp-panel'),
+      $: (sel: string) => document.querySelector(sel),
+      mkRow: (opts: unknown) =>
+        buildCardRow({ rowClass: 'row', premiumNameTitle: (n: string) => n }, opts),
+      tEnum: (prefix: string, raw?: string) => ZH[`${prefix}.${raw}`] ?? raw ?? '',
+      discoverSection: none,
+      secretSection: none,
+      graveSection: none,
+      effectsSection: none,
+      playOrderSection: none,
+      sessionFootPill: none,
+      unknownRow: () => document.createElement('div'),
+      fillFooterThink: () => {},
+      updateTurnElapsed: () => {},
+      ensureTurnElapsedTimer: () => {},
+      bindOverlayFold: () => {},
+      overlayFoldMark: () => '',
+      overlayFold: {},
+      graveMineCollapsed: false,
+      metaForIds: () => ({}),
+      metaSourcesForIds: () => ({}),
+    });
+
+    const render = (s: AppState): void => {
+      state = s;
+      invalidateOverlayFps(['deck']);
+      renderDeckPanel();
+    };
+
+    const cards = [
+      card('A', 1, '奥术飞弹', 2),
+      card('B', 4, '火球术', 0),
+      card('C', 10, '炎爆术', 1),
+    ];
+
+    /* ① 灰显档（默认）：抽光的牌留在**原位**并挂 .depleted，列表长度不随抽牌抖动 */
+    render(makeState(cards));
+    const dimmed = mainRows(document as unknown as Doc);
+    assert.deepEqual(
+      dimmed.map((r) => [r[0], r[1], r[3]]),
+      [
+        ['奥术飞弹', '×2', false],
+        ['火球术', '×0', true],
+        ['炎爆术', '×1', false],
+      ],
+      '灰显档：三行都在，抽光那行留在第 2 位并 depleted',
+    );
+
+    /* ② 隐藏档：回到旧行为，只留牌库里还有的 */
+    render(makeState(cards, { overlayShowDrawn: false }));
+    assert.deepEqual(
+      mainRows(document as unknown as Doc).map((r) => r[0]),
+      ['奥术飞弹', '炎爆术'],
+    );
+  });
+});

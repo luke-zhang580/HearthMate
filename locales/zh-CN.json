@@ -314,6 +314,8 @@
   "settings.showGrave": "显示墓地",
   "settings.showTimer": "显示回合计时与思考时间",
   "settings.showOppDeckGuess": "显示对手牌库推算",
+  "settings.overlayShowDrawn": "已抽走的牌灰显",
+  "settings.overlayShowDrawnHint": "关闭后整行隐藏；开启时留在原位压暗，列表长度不随抽牌抖动",
   "settings.showEffects": "显示场上持续物",
   "settings.showPlayOrder": "显示随从入场顺序（亡语顺序参考）",
   "settings.showBgPanel": "显示酒馆战棋面板",
