@@ -1,0 +1,400 @@
+//! 卡图地址与磁盘缓存键的**唯一纯函数实现**（`src/shared/cardArt.ts`）。
+//!
+//! 主进程协议处理与渲染层共用：渲染层拿 `card-art://<key>.png`，主进程按键落盘到
+//! `<userData>/cards/art`，未命中时按 [`card_art_upstream_urls`] 依次回源。
+//!
+//! # 协议路径形态
+//!
+//! hm-app 注册 `card-art` 自定义协议时，两个 WebView 实现给出的 URL 形态不同
+//! （WebKitGTK `card-art://localhost/tile/X.png`、WebView2 `http://card-art.localhost/tile/X.png`），
+//! 但**缓存键整段都在 pathname 里**。协议处理器取 `request.uri().path()` 原样传给
+//! [`parse_card_art_key`] 即可，不必分平台判 host——本函数会剥掉前导 `/` 与 `.png` 后缀。
+//!
+//! # 键的维度
+//!
+//! 小图（tile）没有语言也没有品质维度，键里不带这两项——否则同一张小图会被按
+//! 语言 × 品质缓存出 8 份。
+
+use serde::{Deserialize, Serialize};
+
+/// 自定义协议名。
+pub const CARD_ART_SCHEME: &str = "card-art";
+
+/// 卡图种类：列表行背景小图 / 整卡渲染图。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CardArtKind {
+    Tile,
+    #[default]
+    Render,
+}
+
+/// 品质：0 普通、1 金色、2 钻石、3 异画。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CardArtPremium {
+    #[default]
+    Plain,
+    Golden,
+    Diamond,
+    Signature,
+}
+
+impl CardArtPremium {
+    /// 数值 → 品质；非 1/2/3 一律普通。
+    #[must_use]
+    pub fn from_code(premium: Option<i64>) -> Self {
+        match premium {
+            Some(1) => Self::Golden,
+            Some(2) => Self::Diamond,
+            Some(3) => Self::Signature,
+            _ => Self::Plain,
+        }
+    }
+
+    /// 品质后缀（Firestone CDN 文件名约定）；普通无后缀。
+    #[must_use]
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::Plain => "",
+            Self::Golden => "_golden",
+            Self::Diamond => "_diamond",
+            Self::Signature => "_signature",
+        }
+    }
+}
+
+/// 允许的语言码（与 `CardsDb::locale_of` 同口径）。
+pub const CARD_ART_LOCALES: [&str; 2] = ["zhCN", "enUS"];
+/// 允许的 render 尺寸；其余一律夹到 256。
+pub const CARD_ART_SIZES: [i64; 2] = [256, 512];
+
+/// 归一化后的请求：所有派生值（键、URL、文件名）都只由它决定。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalizedCardArt {
+    pub card_id: String,
+    pub kind: CardArtKind,
+    pub premium: CardArtPremium,
+    pub locale: &'static str,
+    pub size: i64,
+}
+
+/// cardId 白名单：HearthstoneJSON id 只含大小写字母、数字与下划线，1–64 位。
+fn is_valid_card_art_id(card_id: &str) -> bool {
+    let len = card_id.chars().count();
+    (1..=64).contains(&len)
+        && card_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn locale_of(locale: Option<&str>) -> &'static str {
+    if locale == Some("enUS") {
+        "enUS"
+    } else {
+        "zhCN"
+    }
+}
+
+fn size_of(size: Option<i64>) -> i64 {
+    if size == Some(512) {
+        512
+    } else {
+        256
+    }
+}
+
+/// 归一化一次请求；cardId 非法返回 `None`。
+#[must_use]
+pub fn normalize_card_art(
+    card_id: &str,
+    kind: CardArtKind,
+    premium: Option<i64>,
+    locale: Option<&str>,
+    size: Option<i64>,
+) -> Option<NormalizedCardArt> {
+    let card_id = card_id.trim();
+    if !is_valid_card_art_id(card_id) {
+        return None;
+    }
+    // tile 没有语言与品质维度：强制归一
+    let is_tile = kind == CardArtKind::Tile;
+    Some(NormalizedCardArt {
+        card_id: card_id.to_string(),
+        kind,
+        premium: if is_tile {
+            CardArtPremium::Plain
+        } else {
+            CardArtPremium::from_code(premium)
+        },
+        locale: if is_tile { "zhCN" } else { locale_of(locale) },
+        size: if is_tile { 256 } else { size_of(size) },
+    })
+}
+
+/// 缓存键 = 协议 URL 的路径部分，也是磁盘文件名的来源。
+///
+/// tile：`tile/<cardId>`；render：`render/<locale>/<size>/<cardId><品质后缀>`。
+#[must_use]
+pub fn card_art_cache_key(art: &NormalizedCardArt) -> String {
+    if art.kind == CardArtKind::Tile {
+        return format!("tile/{}", art.card_id);
+    }
+    format!(
+        "render/{}/{}/{}{}",
+        art.locale,
+        art.size,
+        art.card_id,
+        art.premium.suffix()
+    )
+}
+
+/// 磁盘文件名：把键里的 `/` 压平（键本身已受白名单约束）。
+#[must_use]
+pub fn card_art_file_name(key: &str) -> String {
+    format!("{}.png", key.replace('/', "_"))
+}
+
+/// 反解协议 URL 的路径为请求；非法路径返回 `None`（协议处理器据此 400）。
+#[must_use]
+pub fn parse_card_art_key(pathname: &str) -> Option<NormalizedCardArt> {
+    let trimmed = pathname.trim_start_matches('/');
+    let trimmed = if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".png")
+    {
+        &trimmed[..trimmed.len() - 4]
+    } else {
+        trimmed
+    };
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    match parts.as_slice() {
+        ["tile", card_id] => normalize_card_art(card_id, CardArtKind::Tile, None, None, None),
+        ["render", locale, size_text, file] => {
+            if !CARD_ART_LOCALES.contains(locale) {
+                return None;
+            }
+            let size: i64 = size_text.parse().ok()?;
+            if !CARD_ART_SIZES.contains(&size) {
+                return None;
+            }
+            for (code, premium) in [
+                (3, CardArtPremium::Signature),
+                (2, CardArtPremium::Diamond),
+                (1, CardArtPremium::Golden),
+            ] {
+                let suffix = premium.suffix();
+                if let Some(base) = file.strip_suffix(suffix) {
+                    return normalize_card_art(
+                        base,
+                        CardArtKind::Render,
+                        Some(code),
+                        Some(locale),
+                        Some(size),
+                    );
+                }
+            }
+            normalize_card_art(file, CardArtKind::Render, Some(0), Some(locale), Some(size))
+        }
+        _ => None,
+    }
+}
+
+const HS_ART_TILE_BASE: &str = "https://art.hearthstonejson.com/v1/tiles/";
+const HS_ART_RENDER_BASE: &str = "https://art.hearthstonejson.com/v1/render/latest/";
+const FIRESTONE_CARD_RENDER_BASE: &str = "https://static.firestoneapp.com/cards/";
+
+/// 回源候选（按优先级）。
+///
+/// 品质卡先试 Firestone 的品质渲染图，再退回 HearthstoneJSON 普图——与渲染层现有的
+/// `bindImgSrcFallback` 链同一口径，只是把「逐个试」搬到了主进程。
+#[must_use]
+pub fn card_art_upstream_urls(art: &NormalizedCardArt) -> Vec<String> {
+    // cardId 已受 `[A-Za-z0-9_]` 白名单约束，encodeURIComponent 对它是恒等映射
+    if art.kind == CardArtKind::Tile {
+        return vec![format!("{HS_ART_TILE_BASE}{}.png", art.card_id)];
+    }
+    let plain = format!(
+        "{HS_ART_RENDER_BASE}{}/{}x/{}.png",
+        art.locale, art.size, art.card_id
+    );
+    let suffix = art.premium.suffix();
+    if suffix.is_empty() {
+        return vec![plain];
+    }
+    let premium_file = format!("{}{suffix}.png", art.card_id);
+    vec![
+        format!(
+            "{FIRESTONE_CARD_RENDER_BASE}{}/512/{premium_file}",
+            art.locale
+        ),
+        format!(
+            "{FIRESTONE_CARD_RENDER_BASE}{}/256/{premium_file}",
+            art.locale
+        ),
+        plain,
+    ]
+}
+
+/// 渲染层用的卡图地址。
+///
+/// `direct = false` 给 `card-art://` 协议地址（主进程命中磁盘缓存即本地读，离线也有图）；
+/// `direct = true` 直接给上游 CDN 地址。参数非法返回空串。
+#[must_use]
+pub fn card_art_url(art: Option<&NormalizedCardArt>, direct: bool) -> String {
+    let Some(art) = art else {
+        return String::new();
+    };
+    if direct {
+        return card_art_upstream_urls(art)
+            .first()
+            .cloned()
+            .unwrap_or_default();
+    }
+    format!("{CARD_ART_SCHEME}://{}.png", card_art_cache_key(art))
+}
+
+/// 背景图 CSS 值。
+///
+/// 双引号包裹的理由同 `shared/overlay.hsArtTileCss`：`encodeURIComponent` 不转义
+/// `(` `)` `'`，裸 `url(...)` 里一个 `)` 就能截断声明。
+#[must_use]
+pub fn card_art_css(art: Option<&NormalizedCardArt>, direct: bool) -> String {
+    let url = card_art_url(art, direct);
+    if url.is_empty() {
+        String::new()
+    } else {
+        format!("url(\"{url}\")")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(card_id: &str, premium: i64, locale: &str, size: i64) -> NormalizedCardArt {
+        normalize_card_art(
+            card_id,
+            CardArtKind::Render,
+            Some(premium),
+            Some(locale),
+            Some(size),
+        )
+        .expect("normalize")
+    }
+
+    #[test]
+    fn tile_drops_locale_and_premium_dimensions() {
+        let art = normalize_card_art(
+            "CS2_029",
+            CardArtKind::Tile,
+            Some(2),
+            Some("enUS"),
+            Some(512),
+        )
+        .expect("normalize");
+        assert_eq!(art.premium, CardArtPremium::Plain);
+        assert_eq!(art.locale, "zhCN");
+        assert_eq!(art.size, 256);
+        assert_eq!(card_art_cache_key(&art), "tile/CS2_029");
+    }
+
+    #[test]
+    fn invalid_card_ids_are_rejected() {
+        assert!(normalize_card_art("", CardArtKind::Tile, None, None, None).is_none());
+        assert!(normalize_card_art("../etc", CardArtKind::Tile, None, None, None).is_none());
+        assert!(normalize_card_art("a/b", CardArtKind::Tile, None, None, None).is_none());
+        assert!(normalize_card_art(&"x".repeat(65), CardArtKind::Tile, None, None, None).is_none());
+        assert!(normalize_card_art("  CS2_029  ", CardArtKind::Tile, None, None, None).is_some());
+    }
+
+    #[test]
+    fn render_key_encodes_all_dimensions() {
+        let art = render("CS2_029", 1, "enUS", 512);
+        assert_eq!(card_art_cache_key(&art), "render/enUS/512/CS2_029_golden");
+        assert_eq!(
+            card_art_file_name(&card_art_cache_key(&art)),
+            "render_enUS_512_CS2_029_golden.png"
+        );
+        let plain = render("CS2_029", 0, "zhCN", 256);
+        assert_eq!(card_art_cache_key(&plain), "render/zhCN/256/CS2_029");
+    }
+
+    #[test]
+    fn unknown_locale_and_size_clamp_to_defaults() {
+        let art = render("X", 9, "frFR", 1024);
+        assert_eq!(art.locale, "zhCN");
+        assert_eq!(art.size, 256);
+        assert_eq!(art.premium, CardArtPremium::Plain);
+    }
+
+    #[test]
+    fn protocol_path_round_trips_with_and_without_leading_slash() {
+        for art in [
+            render("CS2_029", 3, "enUS", 512),
+            render("CS2_029", 0, "zhCN", 256),
+            normalize_card_art("CS2_029", CardArtKind::Tile, None, None, None).expect("tile"),
+        ] {
+            let key = card_art_cache_key(&art);
+            // WebKitGTK / WebView2 两种形态下 pathname 都带前导 `/`
+            assert_eq!(
+                parse_card_art_key(&format!("/{key}.png")).as_ref(),
+                Some(&art)
+            );
+            assert_eq!(
+                parse_card_art_key(&format!("{key}.png")).as_ref(),
+                Some(&art)
+            );
+            assert_eq!(
+                parse_card_art_key(&key).as_ref(),
+                Some(&art),
+                "无 .png 后缀也认"
+            );
+        }
+    }
+
+    #[test]
+    fn protocol_path_rejects_bad_shapes() {
+        assert!(parse_card_art_key("/tile").is_none());
+        assert!(parse_card_art_key("/tile/a/b.png").is_none());
+        assert!(parse_card_art_key("/render/frFR/256/X.png").is_none());
+        assert!(parse_card_art_key("/render/zhCN/1024/X.png").is_none());
+        assert!(parse_card_art_key("/render/zhCN/256/../etc.png").is_none());
+        assert!(parse_card_art_key("").is_none());
+    }
+
+    #[test]
+    fn upstream_urls_try_premium_then_plain() {
+        let urls = card_art_upstream_urls(&render("CS2_029", 1, "zhCN", 256));
+        assert_eq!(urls.len(), 3);
+        assert!(urls[0].starts_with("https://static.firestoneapp.com/cards/zhCN/512/"));
+        assert!(urls[1].contains("/256/CS2_029_golden.png"));
+        assert_eq!(
+            urls[2],
+            "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/CS2_029.png"
+        );
+        assert_eq!(
+            card_art_upstream_urls(&render("CS2_029", 0, "zhCN", 256)).len(),
+            1
+        );
+        let tile =
+            normalize_card_art("CS2_029", CardArtKind::Tile, None, None, None).expect("tile");
+        assert_eq!(
+            card_art_upstream_urls(&tile),
+            vec!["https://art.hearthstonejson.com/v1/tiles/CS2_029.png".to_string()]
+        );
+    }
+
+    #[test]
+    fn url_and_css_helpers() {
+        let art = render("CS2_029", 0, "zhCN", 256);
+        assert_eq!(
+            card_art_url(Some(&art), false),
+            "card-art://render/zhCN/256/CS2_029.png"
+        );
+        assert!(card_art_url(Some(&art), true).starts_with("https://art.hearthstonejson.com/"));
+        assert_eq!(
+            card_art_css(Some(&art), false),
+            r#"url("card-art://render/zhCN/256/CS2_029.png")"#
+        );
+        assert_eq!(card_art_url(None, false), "");
+        assert_eq!(card_art_css(None, false), "");
+    }
+}
