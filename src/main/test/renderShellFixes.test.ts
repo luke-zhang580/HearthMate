@@ -247,11 +247,11 @@ test('X-07：组卡器标准过滤过期提示接线', () => {
   }
 });
 
-test('N02：ensureDeckStats 失败有记忆，locale 含 decklib.recordFailed', () => {
-  const src = readSrc('src/renderer/src/appDeckLib.ts');
-  assert.match(src, /const deckStatsFailed = new Map<string, number>\(\)/);
-  assert.match(src, /decklib\.recordFailed/);
-  assert.match(src, /reloadDeckLib[\s\S]*deckStatsFailed\.clear\(\)/);
+test('N02：卡组统计失败的两条文案齐备（失败有记忆本身由 DOM 用例覆盖）', () => {
+  // 原先这里用正则盯 `const deckStatsFailed = new Map<string, number>()` 与
+  // `reloadDeckLib[\s\S]*deckStatsFailed.clear()` 两条源码形状。U8 把统计键从「卡组码」
+  // 改成「卡组码\0卡组名」之后，这种形状匹配既拦不住真问题也挡不住改名，
+  // 行为改由 rendererDeckLib.test.ts「单套卡组的统计失败会被记住」覆盖；这里只留文案。
   for (const lang of ['zh-CN', 'en-US']) {
     const dict = locale(lang);
     assert.ok(dict['decklib.recordFailed'], `${lang} 缺 decklib.recordFailed`);

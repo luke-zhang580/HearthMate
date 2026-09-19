@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from 'happy-dom';
+import { Event } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
 import { SETTING_ROWS, type SettingRowMeta } from '../../shared/settingsMeta';
 
@@ -384,5 +385,102 @@ test('端到端：普通模式把 12 行搬进平铺容器，切回专家原位�
       doc.querySelector('[data-setting-rows="system"] #set-lang'),
       '#set-lang 没回到系统组的宿主里',
     );
+  });
+});
+
+/* ───────────── 声明式绑定的写回路径（docs/12 §5.2 Q3：把正则锁换成行为断言） ───────────── */
+
+test('bindDataSettings：开关 / 下拉 / 数字 / 文本各按自己的类型写回；热键框不挂通用 change', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const writes: Record<string, unknown>[] = [];
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    const settings = fakeSettings();
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      settings,
+      hs: { updateSourceConfigured: true },
+      game: {},
+      cloud: {},
+    }));
+    const mod = await importRenderer<AppSettingsModule>('appSettings.js');
+    mod.initAppSettings({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        setSetting: (patch: Record<string, unknown>) => {
+          writes.push(patch);
+          return Promise.resolve({ ok: true });
+        },
+        setLang: () => Promise.resolve({ ok: true }),
+        getMatchSummary: () => new Promise(() => {}),
+      },
+      scheduleRender: () => {},
+      getHttpOverlayUrl: () => null,
+      setHttpOverlayUrl: () => {},
+      clearHttpOverlayUrlKey: () => {},
+      maskedHttpOverlayUrl: (u: string) => u,
+      syncCounterModesUi: () => {},
+      replaceState: () => {},
+    });
+    mod.bindSettingsEvents();
+
+    const fire = (id: string, type = 'change'): void => {
+      doc.getElementById(id)!.dispatchEvent(new Event(type, { bubbles: true }));
+    };
+
+    const box = doc.getElementById('set-showopp') as unknown as HTMLInputElement;
+    box.checked = false;
+    fire('set-showopp');
+    assert.deepEqual(writes.at(-1), { showOpponentPanel: false }, '开关写的是 checked');
+
+    const sel = doc.getElementById('set-skin-bg-fit') as unknown as HTMLSelectElement;
+    sel.value = 'tile';
+    fire('set-skin-bg-fit');
+    assert.deepEqual(writes.at(-1), { skinBgFit: 'tile' });
+
+    const port = doc.getElementById('set-http-overlay-port') as unknown as HTMLInputElement;
+    port.value = '4455';
+    fire('set-http-overlay-port');
+    assert.deepEqual(writes.at(-1), { httpOverlayPort: 4455 }, '数字框写的是数，不是字符串');
+    // 清空 → 回落到 data-setting-default，而不是写 NaN
+    port.value = '';
+    fire('set-http-overlay-port');
+    assert.deepEqual(writes.at(-1), { httpOverlayPort: 9666 });
+
+    const text = doc.getElementById('set-obs-url') as unknown as HTMLInputElement;
+    text.value = '  ws://host:1  ';
+    fire('set-obs-url');
+    assert.deepEqual(writes.at(-1), { obsUrl: 'ws://host:1' }, '文本框写回前要 trim');
+
+    // 热键框只读：通用 change 不得挂上去（值只能由捕获逻辑写）
+    const before = writes.length;
+    const hotkey = doc.getElementById('set-hotkey') as unknown as HTMLInputElement;
+    hotkey.value = '乱输的';
+    fire('set-hotkey');
+    assert.equal(writes.length, before, '只读热键框不该被通用 change 写回');
+  });
+});
+
+test('applyDataSettingsFromState：从 state 铺值，但不覆盖正在编辑的输入框与在途写入', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const settings = fakeSettings({ obsUrl: 'ws://from-state:4455', showOpponentPanel: true });
+    const mod = await bootSettings(doc, settings);
+    mod.bindSettingsEvents();
+    mod.renderSettings();
+    const text = doc.getElementById('set-obs-url') as unknown as HTMLInputElement;
+    assert.equal(text.value, 'ws://from-state:4455');
+
+    // 焦点在输入框里时，后到的 state 不许把用户打了一半的内容顶掉
+    text.value = '用户打到一半';
+    (text as unknown as { focus(): void }).focus();
+    settings.obsUrl = 'ws://later:4455';
+    mod.renderSettings();
+    assert.equal(text.value, '用户打到一半', '编辑中的输入框被 state 覆盖了');
+
+    // 移开焦点后照常跟随
+    (doc.getElementById('set-showopp') as unknown as { focus(): void }).focus();
+    settings.obsUrl = 'ws://after-blur:4455';
+    mod.renderSettings();
+    assert.equal(text.value, 'ws://after-blur:4455');
   });
 });
