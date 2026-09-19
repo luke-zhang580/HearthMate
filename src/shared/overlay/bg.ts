@@ -270,6 +270,8 @@ const SIM_UNSUPPORTED_REASONS: ReadonlySet<string> = new Set([
   'dark-gift',
   'anomaly',
   'mega-windfury',
+  // Rust 版：本构建不提供战斗模拟（docs/rust/00-架构与阶段.md §0.1）
+  'unsupported',
 ]);
 
 export function simUnsupportedI18nKey(reason: string | undefined): string {

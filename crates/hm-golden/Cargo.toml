@@ -13,6 +13,8 @@ hm-data = { path = "../hm-data" }
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
+# 随包卡库快照是 gzip（`data/cards-snapshot-*.json.gz`）；金标重放要按原样读它。
+flate2 = "1"
 
 [[test]]
 name = "golden"
@@ -37,3 +39,7 @@ path = "tests/time_vectors.rs"
 [[test]]
 name = "power_events"
 path = "tests/power_events.rs"
+
+[[test]]
+name = "bg_vm"
+path = "tests/bg_vm.rs"

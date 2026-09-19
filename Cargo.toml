@@ -25,6 +25,12 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = { version = "2", features = ["serde"] }
+# 卡名定序（hm-core::collate）：TS 侧 `Intl.Collator(['zh-Hans-CN','zh'])` 的等价物。
+# 卡名排序进 VM（战棋随从池 / 英雄行 / 商店 / 三连提示），不是展示层可选项，
+# 用码点序会与金标逐条对不上；ICU4X 的 zh 默认（拼音）整理与 Node ICU 逐字一致
+# （24796 个快照卡名全量对拍通过）。
+icu_collator = { version = "2", features = ["compiled_data"] }
+icu_locale_core = "2"
 regex = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }

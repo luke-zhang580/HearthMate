@@ -1,0 +1,206 @@
+//! 战棋随从池（`src/main/hs/specialCounters.ts` 的 `bgPool*` + `BgOps.noteBgPoolHolding`
+//! / `bgPoolVM`）。
+//!
+//! # 占用口径（B1）
+//!
+//! 「我方当前实际占着的份数」，不是「本局见过的份数」。旧口径按「任何非 Bob 控制、进 PLAY
+//! 的随从都计一次」，有两处按设计就会失真：对手每场战斗的盘面都是新建实体，同一只随从每
+//! 交手一次多扣一份；我方卖出从不回补。新口径只记我方占用（进我方 PLAY 或 HAND 即占用，
+//! 离开即释放），因此：
+//!
+//! - Bob 商店与对手战斗盘面天然不计（控制者不是我）；
+//! - 卖出 / 回手自动回补，无需识别日志里并不存在的「卖出」事件；
+//! - 三连自然守恒：3 张普通离场 −3，金卡入场 +3，净 0。
+//!
+//! 代价（已在 UI 标注）：其他 7 位玩家的消耗日志不可见，「余 n」只是上界。
+//! 战斗窗口内不释放：战斗中随从进墓地是过程态，战后会回到场上。
+
+use std::sync::Arc;
+
+use crate::bg::session::{is_golden_card_id, BgSession};
+use crate::bg::view::{bg_minion_in_available_races, bg_pool_remaining_doubt};
+use crate::cards_db::{BgCard, BgMinionPool};
+use crate::types::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
+
+/// 战棋共享池每酒馆等级份数（T1–T7）。
+///
+/// 出处（2026-09-09 核对）：Hearthstone Wiki「Battlegrounds」条目的
+/// 「Tavern Tier / Copies of each minion」表，本日抓取实读为
+/// 1→15、2→15、3→13、4→11、5→9、6→7、7→5。
+/// `@firestone-hs/reference-data` 与 `simulate-bgs-battle` 均未收录每等级份数常量，
+/// 无法交叉核对；本表为单一来源，改版后需重新核对。
+/// 单人模式份数；Duos 另有一套（见 [`bg_pool_remaining_doubt`]）。
+pub const BG_POOL_COPIES_BY_TIER: [(i64, i64); 7] =
+    [(1, 15), (2, 15), (3, 13), (4, 11), (5, 9), (6, 7), (7, 5)];
+
+/// 表内最高酒馆等级；更高等级视为未知，不再按 T1 口径估计。
+pub const BG_POOL_MAX_TIER: i64 = 7;
+
+/// 酒馆等级未知（无 `techLevel`）时的份数：取 T1 口径。
+pub const BG_POOL_DEFAULT_COPIES: i64 = BG_POOL_COPIES_BY_TIER[0].1;
+
+/// 战棋随从根 id：剥金色后缀 `_G`（TS `bgPoolBaseId`）。
+#[must_use]
+pub fn bg_pool_base_id(card_id: &str) -> String {
+    if is_golden_card_id(card_id) {
+        card_id[..card_id.len() - 2].to_string()
+    } else {
+        card_id.to_string()
+    }
+}
+
+/// 某等级的池份数。`tier` 缺省 → 默认份数；表外等级（0、8+）→ `None`，
+/// 调用方应当隐藏「剩余」而不是拿 T1 份数去减。
+#[must_use]
+pub fn bg_pool_copies_for_tier(tier: Option<i64>) -> Option<i64> {
+    let Some(tier) = tier else {
+        return Some(BG_POOL_DEFAULT_COPIES);
+    };
+    BG_POOL_COPIES_BY_TIER
+        .iter()
+        .find(|(t, _)| *t == tier)
+        .map(|(_, copies)| *copies)
+}
+
+/// 剩余份数；份数未知（表外等级）→ `None`，调用方不显示「剩余」。
+#[must_use]
+pub fn bg_pool_remaining(seen: i64, copies: Option<i64>) -> Option<i64> {
+    copies.map(|copies| (copies - seen.max(0)).max(0))
+}
+
+/// [`build_bg_pool_vm`] 的记忆化缓存（B-12）：按卡库池身份 + 占用修订号 + 部落键 +
+/// Duo 口径命中。由 [`crate::bg::ops::BgOps`] 持有，一局一份。
+#[derive(Debug, Clone)]
+pub struct BgPoolCache {
+    by_tier: BgMinionPool,
+    seen_rev: u64,
+    /// B1：部落过滤与 Duo 口径都会改变整份 VM，命中缓存前必须一起比对
+    races_key: String,
+    duo: bool,
+    vm: BgPoolVM,
+}
+
+impl BgPoolCache {
+    fn hits(&self, by_tier: &BgMinionPool, seen_rev: u64, races_key: &str, duo: bool) -> bool {
+        Arc::ptr_eq(&self.by_tier, by_tier)
+            && self.seen_rev == seen_rev
+            && self.races_key == races_key
+            && self.duo == duo
+    }
+}
+
+/// 组装随从池 VM（TS `BgOps.bgPoolVM`）。非战棋局由调用方返回 `None`。
+///
+/// 组内序**原样沿用** [`crate::cards_db::CardsDb::bg_minions_by_tier`]（= TS 的 cost→卡名），
+/// 档位按 tier 升序；过滤后为空的档整档不出。
+pub fn build_bg_pool_vm(
+    session: &BgSession,
+    by_tier: &BgMinionPool,
+    seen_rev: u64,
+    is_duo: bool,
+    cache: &mut Option<BgPoolCache>,
+) -> BgPoolVM {
+    // B1：本局轮出的部落不该继续占着列表——它们已经不会再出现在酒馆里。
+    // 部落未知（BACON_SUBSET_* 未到）时不过滤，见 bg_minion_in_available_races。
+    let races_key = session
+        .bg_available_races
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(",");
+    if let Some(cached) = cache.as_ref() {
+        if cached.hits(by_tier, seen_rev, &races_key, is_duo) {
+            return cached.vm.clone();
+        }
+    }
+    // B1：份数表是单人口径，Duo 另有一套 → 不可信时隐藏数字并给出原因
+    let doubt = bg_pool_remaining_doubt(is_duo);
+    let mut tier_keys: Vec<i64> = by_tier.keys().copied().collect();
+    tier_keys.sort_unstable();
+    let mut tiers = Vec::new();
+    for tier in tier_keys {
+        let Some(cards) = by_tier.get(&tier) else {
+            continue;
+        };
+        let copies = if doubt.is_some() {
+            None
+        } else {
+            bg_pool_copies_for_tier(Some(tier))
+        };
+        let minions: Vec<BgPoolMinionVM> = cards
+            .iter()
+            .filter(|c| bg_minion_in_available_races(&c.races, &session.bg_available_races))
+            .map(|c| pool_minion_vm(session, c, copies))
+            .collect();
+        if minions.is_empty() {
+            continue;
+        }
+        tiers.push(BgPoolTierVM { tier, minions });
+    }
+    let vm = BgPoolVM {
+        tiers,
+        remaining_doubt: doubt,
+    };
+    *cache = Some(BgPoolCache {
+        by_tier: Arc::clone(by_tier),
+        seen_rev,
+        races_key,
+        duo: is_duo,
+        vm: vm.clone(),
+    });
+    vm
+}
+
+fn pool_minion_vm(session: &BgSession, card: &BgCard, copies: Option<i64>) -> BgPoolMinionVM {
+    let mine = session
+        .bg_pool_seen
+        .get(&bg_pool_base_id(&card.id))
+        .copied()
+        .unwrap_or(0);
+    BgPoolMinionVM {
+        card_id: card.id.clone(),
+        name: card.name.clone(),
+        races: card.races.clone(),
+        // TS：`mine > 0 ? { seen: mine, remaining: bgPoolRemaining(mine, copies) } : { remaining: copies }`
+        seen: (mine > 0).then_some(mine),
+        remaining: if mine > 0 {
+            bg_pool_remaining(mine, copies)
+        } else {
+            copies
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_id_strips_golden_suffix() {
+        assert_eq!(bg_pool_base_id("BG26_135_G"), "BG26_135");
+        assert_eq!(bg_pool_base_id("BG26_135_g"), "BG26_135");
+        assert_eq!(bg_pool_base_id("BG26_135"), "BG26_135");
+    }
+
+    #[test]
+    fn copies_table_is_single_sourced() {
+        assert_eq!(bg_pool_copies_for_tier(Some(1)), Some(15));
+        assert_eq!(bg_pool_copies_for_tier(Some(7)), Some(5));
+        assert_eq!(
+            bg_pool_copies_for_tier(Some(8)),
+            None,
+            "表外等级不得按 T1 估计"
+        );
+        assert_eq!(bg_pool_copies_for_tier(Some(0)), None);
+        assert_eq!(bg_pool_copies_for_tier(None), Some(BG_POOL_DEFAULT_COPIES));
+        assert_eq!(BG_POOL_COPIES_BY_TIER.len() as i64, BG_POOL_MAX_TIER);
+    }
+
+    #[test]
+    fn remaining_never_goes_negative_and_hides_when_unknown() {
+        assert_eq!(bg_pool_remaining(3, Some(15)), Some(12));
+        assert_eq!(bg_pool_remaining(99, Some(15)), Some(0));
+        assert_eq!(bg_pool_remaining(-1, Some(15)), Some(15));
+        assert_eq!(bg_pool_remaining(3, None), None);
+    }
+}

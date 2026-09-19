@@ -17,6 +17,8 @@ ts-export = ["dep:ts-rs"]
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
+icu_collator.workspace = true
+icu_locale_core.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 ts-rs = { workspace = true, optional = true }

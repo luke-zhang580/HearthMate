@@ -9,11 +9,12 @@
 //! | 模块 | TS 对应 | 阶段 |
 //! | --- | --- | --- |
 //! | [`types`]  | `src/shared/types.ts` | P0-A（本包） |
+//! | [`collate`] | `src/main/collate.ts` | W1-bg（卡名 / 键定序，VM 序即契约） |
 //! | [`events`] | `src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A（本包） |
 //! | `log`      | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | W1-parser |
 //! | `tracker`  | `gameSession` / `tracker*` | W1-tracker |
 //! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | W1-rules |
-//! | `bg`       | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | W1-bg |
+//! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | W1-bg |
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | W1-rules |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
@@ -23,7 +24,9 @@
 #![deny(missing_debug_implementations)]
 
 // 波次 1 才填的模块占位。保留模块路径，使并行分支落地时不必再改 `lib.rs`。
+pub mod bg;
 pub mod cards_db;
+pub mod collate;
 pub mod events;
 pub mod types;
 
@@ -37,10 +40,6 @@ pub mod tracker {
 
 /// 规则表与 DSL（`hs/ruleData` / `secrets` / `poolRules` / `oracles` …）。W1-rules。
 pub mod rules;
-
-pub mod bg {
-    //! 酒馆战棋追踪（**不含**战斗模拟，用户已定案不移植）。W1-bg 填充。
-}
 
 /// 卡组码编解码（`src/main/deckstring.ts`）。W1-rules。
 pub mod deckstring;
