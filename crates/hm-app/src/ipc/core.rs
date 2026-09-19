@@ -143,7 +143,7 @@ pub enum SideEffect {
     SyncObs,
     SyncTwitch,
     SyncHttpOverlay,
-    /// W2：代理 / 云统计 / 演示模式 / 内存读取
+    /// 数据层：代理 / 云统计 / 演示模式 / 内存读取
     ApplyProxy,
     SyncCloudStats,
     SyncMetaDemoMode,
@@ -262,7 +262,7 @@ fn run_side_effects(
     ctx: &State<'_, AppContext>,
     steps: &[SideEffect],
 ) -> Vec<String> {
-    // W2-engine：`Tracker::settings` 由宿主推（TS 里是每次 `getSettings()` 现读）。
+    // `Tracker::settings` 由宿主推（TS 里是每次 `getSettings()` 现读）。
     // 设置此刻已落盘，先同步再跑副作用，免得副作用里读到旧值。
     ctx.with(|c| {
         let typed = c.settings.typed();

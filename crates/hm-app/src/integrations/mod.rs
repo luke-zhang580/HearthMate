@@ -133,7 +133,7 @@ pub struct WinrateSummary {
 /// - 集成任务在自己的 tokio 任务里跑，需要 `Send + Sync + 'static`；
 /// - 单测可以塞一个固定值的假实现。
 ///
-/// W2 装配时由 hm-app 的 `AppContext` 实现本 trait 并以 `Arc<dyn IntegrationHost>` 注入。
+/// 装配由 hm-app 的 `integrations::host` 做：实现本 trait 后以 `Arc<dyn IntegrationHost>` 注入。
 ///
 /// # 方法表
 ///

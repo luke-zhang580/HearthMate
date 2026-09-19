@@ -14,8 +14,9 @@
 //! | `UPDATE_CHECK_DELAY_MS` / `UPDATE_CHECK_TIMEOUT_MS` | 同名常量 |
 //!
 //! **默认关**：`checkUpdates` 出厂 false，且 `hearthmate.updateRepo` 为空时整条路径禁用
-//! （设置页开关呈禁用态）。HTTP 那一段由 [`JsonFetcher`] 注入——W2 换 `hm_data::net`
-//! 的受限 fetch（重定向白名单 / 5 跳 / 体积上限 / 超时），本波次是不发网的占位实现。
+//! （设置页开关呈禁用态；这一位经 `app::DataPlane::update_source_configured` 进
+//! `hs.updateSourceConfigured`）。HTTP 那一段由 [`JsonFetcher`] 注入，生产实现是
+//! [`NetFetcher`]（`hm_data::net` 的受限 fetch：重定向白名单 / 5 跳 / 体积上限 / 超时）。
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _};
@@ -208,7 +209,8 @@ pub struct UpdateCheckResult {
 
 /// HTTP 那一段的注入点。
 ///
-/// W2 换 `hm_data::net::fetch_json_limited`（重定向白名单 / 5 跳 / 体积上限 / 超时）。
+/// 生产实现是 [`NetFetcher`]（`hm_data::net` 的受限 fetch：重定向白名单 / 5 跳 /
+/// 体积上限 / 超时）；测试用假实现。
 /// 返回 `Err(status)` 表示 HTTP 状态码错误，`Err(0)` 表示传输层失败。
 pub trait JsonFetcher {
     /// 拉一份 JSON。

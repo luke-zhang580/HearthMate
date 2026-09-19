@@ -270,7 +270,7 @@ impl AppContext {
             inner: Mutex::new(Ctx {
                 settings,
                 i18n,
-                // W2-engine: 换 hm_core::tracker::Tracker
+                // `app::install_engine` 随即换成 `engine::Engine`（这里只是装配前的占位）
                 tracker: Box::new(StubTracker),
                 hs_process_running: false,
                 hs_process_detection_error: false,

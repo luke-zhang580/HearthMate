@@ -224,7 +224,7 @@ pub fn boot_runtime(app: &AppHandle) {
     // 7. 常驻服务
     tracing::debug!("[boot] 常驻服务");
     ctx.with(|c| crate::log_config::ensure_hs_log_config(c, smoke));
-    // W2-engine：日志轮询 / 内存读取 / 引擎定时器
+    // 日志轮询 / 内存读取 / 引擎定时器
     crate::watcher::spawn_log_watcher(app);
     crate::engine::spawn_engine_timers(app);
     crate::memory::spawn_memory_reader(app);
@@ -490,7 +490,7 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
 /// `data` 是锁外先算好的数据面快照：`Ctx` 锁内禁止 IO，而存储调用会读写磁盘。
 #[must_use]
 pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, Value> {
-    // W2-engine：真实 `hm_core::tracker` 快照（game / deck / opp / secrets / grave /
+    // 真实 `hm_core::tracker` 快照（game / deck / opp / secrets / grave /
     // board / counters / effects / discover / session / bg / bgPool / cardsDb）；
     // 其中 `cardsDb` 随即被数据面那一份整体覆盖（它多 source / build / firestone 几项）。
     let mut state = match serde_json::to_value(c.tracker.state_snapshot()) {
@@ -653,7 +653,7 @@ fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
     put(
         &mut hs,
         "logIngestError",
-        // W2-engine：`hm_core::log::tail::log_ingest_error_text(watcher 降级, 本局解析异常)`；
+        // `hm_core::log::tail::log_ingest_error_text(watcher 降级, 本局解析异常)`；
         // 引擎未装配时退回 `Ctx` 上那份（波次 1 的占位写入点）
         c.tracker
             .as_engine()

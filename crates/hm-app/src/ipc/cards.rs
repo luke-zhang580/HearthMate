@@ -227,7 +227,7 @@ pub fn toggle_secret(
     if id.is_empty() {
         return Value::Null;
     }
-    // W2-engine：`hm_core::tracker::Tracker::toggle_secret`（经 `TrackerLike`）
+    // `hm_core::tracker::Tracker::toggle_secret`（经 `TrackerLike`）
     ctx.with(|c| c.tracker.toggle_secret(&id));
     crate::app::broadcast(&app);
     Value::Null

@@ -76,7 +76,7 @@ pub async fn open_logs_dir(
     }
     // tauri-plugin-shell 的 open 已标记 deprecated（官方推荐 tauri-plugin-opener）。
     // 暂不换：多一个插件依赖就要多一份 capability 权限，而这里只用到「打开目录」这一件事。
-    // W2: 随集成包一起切到 tauri-plugin-opener。
+    // TODO(后续)：随集成包一起切到 tauri-plugin-opener。
     #[allow(deprecated)]
     let opened = app.shell().open(&dir, None);
     match opened {
@@ -325,6 +325,7 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
     if !parsed.is_object() {
         return Ok(reply::bad_data());
     }
-    // W2: shared/skin.validateSkin 的语义校验（颜色白名单 / 对比度兜底）后提交设置
+    // TODO(后续)：shared/skin.validateSkin 的语义校验（颜色白名单 / 对比度兜底）后提交设置；
+    // 目前只做形状校验（合法 JSON 对象），语义不合法的皮肤会原样回给渲染层
     Ok(json!({ "ok": true, "error": null, "json": text }))
 }
