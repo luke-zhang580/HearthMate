@@ -1955,6 +1955,21 @@ body.solo-panel .resize-grip {
   background: var(--hm-surface-hover);
 }
 
+/* 切换卡组弹层里「当前这一套」：accent 字 + 左缘 2px，与卡牌行通道 ① 同一套说法。
+   不用勾图标——弹层行右侧那一格给的是「下一套」的箭头，两种图标并列会互相抢。 */
+.trow.clickable.on {
+  color: var(--hm-accent-text);
+  box-shadow: inset 2px 0 0 var(--hm-accent);
+}
+
+/* 卡组名可能很长（「快攻猎（标准 · 2026-09）」），弹层宽度有限：单行截断 */
+.tools-pop .trow > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 战棋模拟的「+N 条不确定」chip：形状由 .bg-chip 给，这里只补 warn 副通道
    （图标 i-warn-f 是主通道，§4.1 颜色不单独承载语义） */
 .bg-chip.bg-sim-warn {

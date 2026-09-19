@@ -146,6 +146,7 @@ import {
   oppHandKnown,
   oppHandTurnLabel,
   OPP_HAND_AGED_TURNS,
+  nextDeckIndex,
 } from '../../shared/overlay.js';
 
 test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
@@ -715,4 +716,22 @@ test('oppHandKnown：cardId 与卡名齐全才算已知身份', () => {
   assert.equal(oppHandKnown({ cardId: 'EX1_277' }), false);
   assert.equal(oppHandKnown({ name: '奥术飞弹' }), false);
   assert.equal(oppHandKnown({}), false);
+});
+
+/* ───────────────────────── 悬浮层内切换卡组（docs/12 §4.3） ───────────────────────── */
+
+test('nextDeckIndex：按卡组码认身份、到底回绕、不在库里从第一套开始', () => {
+  const lib = [{ code: 'AAA' }, { code: 'BBB' }, { code: 'CCC' }];
+  assert.equal(nextDeckIndex(lib, 'AAA'), 1);
+  assert.equal(nextDeckIndex(lib, 'BBB'), 2);
+  assert.equal(nextDeckIndex(lib, 'CCC'), 0, '到底要回绕，不能停在最后一套');
+  // 手动粘贴的临时牌表 / 竞技场套牌不在库里：「下一套」唯一合理的解释是「库里第一套」
+  assert.equal(nextDeckIndex(lib, 'ZZZ'), 0);
+  assert.equal(nextDeckIndex(lib, undefined), 0);
+  assert.equal(nextDeckIndex(lib, null), 0);
+  // 空库返回 -1，调用方据此提示，而不是假装换成功了
+  assert.equal(nextDeckIndex([], 'AAA'), -1);
+  assert.equal(nextDeckIndex([]), -1);
+  // 名字重复、码不同：认码不认名（同名两套各自独立）
+  assert.equal(nextDeckIndex([{ code: 'X' }, { code: 'Y' }], 'Y'), 0);
 });

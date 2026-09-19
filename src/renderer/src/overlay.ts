@@ -1,5 +1,5 @@
 import { initSharedState } from './shared/context.js';
-import { t, fmt, fmtOr, tEnumOr, tOr } from './shared/i18n.js';
+import { t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
 import { applySkinFromSettings } from './skin.js';
 import { installTips, setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
@@ -22,6 +22,7 @@ import {
   genPoolSearchEnabled,
   graveTotalCount,
   isSoloPanelName,
+  nextDeckIndex,
   SOLO_PANEL_NAMES,
   type SoloPanelName,
   overlayFontPx,
@@ -813,6 +814,99 @@ function renderAdjustPop(pop: HTMLElement, name: ToolPanelName): void {
   );
 }
 
+/* ---------- 悬浮层内切换卡组（docs/12 §4.3：OverlayApi 原本没有 deck 通道） ---------- */
+
+/** 卡组库缓存：弹层与热键共用；换过卡组或再次打开弹层时刷新 */
+let deckLibCache: SavedDeck[] | null = null;
+
+async function loadDeckLib(): Promise<SavedDeck[]> {
+  try {
+    deckLibCache = await api.deckLibList();
+  } catch {
+    // 主进程不在 / 通道未开放：当作空库，按钮给「卡组库为空」而不是静默什么都不做
+    deckLibCache = [];
+  }
+  return deckLibCache;
+}
+
+/** 当前生效卡组在库里的下标（按卡组码认身份）；不在库里返回 -1 */
+function currentDeckIndex(decks: readonly SavedDeck[]): number {
+  const code = state?.deck?.code;
+  if (!code) return -1;
+  return decks.findIndex((d) => d.code === code);
+}
+
+/** 换上指定卡组；失败时不做局部回滚——state 回推是唯一事实来源 */
+async function applyDeck(deck: SavedDeck): Promise<void> {
+  try {
+    await api.importDeck(deck.code);
+  } catch {
+    // 通道失败没有 state 回推：静默即可，面板仍显示原卡组，不会出现「显示换了实际没换」
+  }
+}
+
+/**
+ * 切到卡组库的下一套（工具条按钮与 WP-A 的 next-deck 热键共用）。
+ * 空库直接返回 false，调用方据此给提示而不是假装成功。
+ */
+export async function switchToNextDeck(): Promise<boolean> {
+  const decks = await loadDeckLib();
+  const at = nextDeckIndex(decks, state?.deck?.code);
+  if (at < 0) return false;
+  await applyDeck(decks[at]!);
+  return true;
+}
+
+/** 切换卡组弹层：首行「下一套」，其后是卡组库逐套（当前那套标 .on） */
+function renderDeckPickPop(pop: HTMLElement): void {
+  pop.replaceChildren();
+  const loading = toolRow(t('tools.deckLoading'));
+  pop.append(loading);
+  void loadDeckLib().then((decks) => {
+    // 异步回来时弹层可能已被关掉 / 改渲染成别的：认节点还在不在
+    if (!pop.isConnected || !loading.isConnected) return;
+    pop.replaceChildren();
+    if (!decks.length) {
+      pop.append(toolRow(t('tools.deckLibEmpty')));
+      pop.append(
+        toolMoreLink(t('tools.deckLibOpen'), () => {
+          void api.focusMain('decklib');
+        }),
+      );
+      return;
+    }
+    const cur = currentDeckIndex(decks);
+    const nextRow = toolRow(t('tools.deckNext'));
+    nextRow.classList.add('clickable');
+    makeKeyboardClickable(nextRow);
+    nextRow.append(icon('i-chevron-right'));
+    nextRow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeToolPops();
+      void switchToNextDeck();
+    });
+    pop.append(nextRow);
+    for (let i = 0; i < decks.length; i++) {
+      const d = decks[i]!;
+      const row = toolRow(displayDeckName(d.name, undefined, t('overlay.myDeck')));
+      row.classList.add('clickable');
+      if (i === cur) row.classList.add('on');
+      makeKeyboardClickable(row);
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeToolPops();
+        void applyDeck(d);
+      });
+      pop.append(row);
+    }
+    pop.append(
+      toolMoreLink(t('tools.deckLibOpen'), () => {
+        void api.focusMain('decklib');
+      }),
+    );
+  });
+}
+
 function renderBlocksPop(pop: HTMLElement, name: ToolPanelName): void {
   pop.replaceChildren();
   for (const item of blockToggles(name)) {
@@ -976,6 +1070,7 @@ function onToolClick(
   }
   if (kind === 'adjust') renderAdjustPop(pop, name);
   else if (kind === 'blocks') renderBlocksPop(pop, name);
+  else if (kind === 'deck') renderDeckPickPop(pop);
   else return;
   pop.classList.remove('hidden');
 }

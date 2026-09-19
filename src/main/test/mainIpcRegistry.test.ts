@@ -144,6 +144,37 @@ test('handleIpc：角色白名单按通道生效——overlay 拿不到主窗专
   assert.deepEqual(clearMatches(main.event), { ok: true });
   assert.equal(cleared, 1);
 
+  // 悬浮层内切换卡组（docs/12 §4.3）：只读列表与换卡组两条对悬浮层开放，
+  // 但卡组库的**写**操作仍只对主窗开放——开放的是「谁能发」，不是整个卡组库 CRUD
+  let listed = 0;
+  mainIpc.handleIpc('deck-lib-list', () => {
+    listed++;
+    return [];
+  });
+  const deckLibList = handlers.get('deck-lib-list')!;
+  assert.deepEqual(deckLibList(overlay.event), []);
+  assert.deepEqual(deckLibList(main.event), []);
+  assert.equal(listed, 2);
+  let imported = 0;
+  mainIpc.handleIpc('import-deck', () => {
+    imported++;
+    return { ok: true, error: null };
+  });
+  const importDeck = handlers.get('import-deck')!;
+  assert.deepEqual(importDeck(overlay.event, 'AAECAQ=='), { ok: true, error: null });
+  assert.equal(imported, 1, '悬浮层必须能换上一副卡组');
+  let saved = 0;
+  mainIpc.handleIpc('deck-lib-save', () => {
+    saved++;
+    return { ok: true };
+  });
+  const deckLibSave = handlers.get('deck-lib-save')!;
+  assert.deepEqual(
+    quiet(() => deckLibSave(overlay.event, { name: 'x', code: 'y' })),
+    FORBIDDEN,
+  );
+  assert.equal(saved, 0, '悬浮层不得写卡组库');
+
   // 反向：悬浮层专属通道对主窗关闭（OVERLAY_WINDOWS 白名单不含 main）
   let toggled = 0;
   mainIpc.handleIpc('toggle-secret', () => {

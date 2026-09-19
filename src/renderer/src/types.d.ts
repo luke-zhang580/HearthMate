@@ -340,6 +340,10 @@ interface OverlayApi {
   notifyMain(kind: string, key: string): Promise<{ ok: boolean; error?: string | null }>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
+  /** 悬浮层内切换卡组：列出卡组库（只读） */
+  deckLibList(): Promise<SavedDeck[]>;
+  /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
+  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
   /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */
   simulateBgBattle(payload: {
     mine: SimPayloadMinion[];

@@ -591,9 +591,11 @@ const OVERLAY_WINDOWS = ['overlay', 'extra'] as const;
  * 通道策略表：channel → { 注册方式, 允许角色, 入参校验器 }。
  * - 新增通道必须先在此登记：main.ts 的 handleIpc/onIpc 只接受本表键（编译期 keyof 约束），
  *   测试再扫描 main.ts / preload* 源码锁定集合一致，防"注册了通道却漏登记/漏校验"。
- * - overlay/extra 的授权面与 preload-overlay.ts 的 7 个通道一一对应（8 个成员里 onState 是
- *   推送订阅、不走 invoke），其余通道仅主窗口可调
- *   （文件对话框、CSV 导出、备份、清除战绩、卡组库 CRUD、httpOverlay token 等特权面不下发悬浮层）。
+ * - overlay/extra 的授权面与 preload-overlay.ts 暴露的成员一一对应（onState 是推送订阅、
+ *   不走 invoke），其余通道仅主窗口可调（文件对话框、CSV 导出、备份、清除战绩、
+ *   卡组库写操作、httpOverlay token 等特权面不下发悬浮层）。
+ *   2026-09-19 为「悬浮层内切换卡组」新增两条：deck-lib-list（只读列表）与
+ *   import-deck（换上某副卡组，入参仍过 parseDeckText）。
  * - set-setting 虽对悬浮层开放，但 main 侧还会按角色过滤键（settingsSchema.ts
  *   restrictSettingsPatchToOverlayKeys：仅 overlayPos* 与 overlaySize*），与 preload 过滤构成纵深。
  */
@@ -603,7 +605,11 @@ export const IPC_CHANNEL_POLICY = {
   'renderer-ready': { kind: 'on', roles: ALL_WINDOWS, validators: 'none' },
   'set-lang': { kind: 'handle', roles: MAIN_ONLY, validators: [normalizeLang] },
   'set-setting': { kind: 'handle', roles: ALL_WINDOWS, validators: [sanitizeSettingsPatch] },
-  'import-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
+  /**
+   * 跨包（WP-G 悬浮层内切换卡组）：对悬浮层开放。入参仍过 parseDeckText，
+   * 主进程侧照旧只认合法卡组码 / 卡组文本，开放的只是「谁能发」。
+   */
+  'import-deck': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseDeckText] },
   'clear-deck': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'import-opp-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'clear-opp-deck': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
@@ -613,7 +619,8 @@ export const IPC_CHANNEL_POLICY = {
   'get-arena-runs': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'set-arena-mode': { kind: 'handle', roles: MAIN_ONLY, validators: [parseArenaModePayload] },
   'set-match-note': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchNotePayload] },
-  'deck-lib-list': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  /** 跨包（WP-G）：悬浮层要列出卡组库才能「切到下一套」；只读，无副作用 */
+  'deck-lib-list': { kind: 'handle', roles: ALL_WINDOWS, validators: 'none' },
   'analyze-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'deck-lib-save': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckLibSave] },
   'deck-lib-update': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckLibUpdate] },

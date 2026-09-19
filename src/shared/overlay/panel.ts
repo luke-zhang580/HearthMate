@@ -579,3 +579,21 @@ export function oppHandTurnLabel(card: {
   if (oppHandSource(card) === 'start') return { kind: 'start' };
   return { kind: 'turn', round: gameRound(card.turn) };
 }
+
+/* ---- 悬浮层内切换卡组（docs/12 §4.3：OverlayApi 原本没有 deck 通道） ---- */
+
+/**
+ * 「下一套」在卡组库里的下标。
+ *
+ * 身份认**卡组码**而不是名字：名字可以重复、可以随时改，码是牌表本身。
+ * 当前这套不在库里（手动粘贴的临时牌表、竞技场套牌）时返回 0——此时「下一套」
+ * 的唯一合理解释就是「库里的第一套」。空库返回 -1，调用方据此提示而不是假装成功。
+ */
+export function nextDeckIndex(
+  decks: readonly { code: string }[],
+  currentCode?: string | null,
+): number {
+  if (!decks.length) return -1;
+  const at = currentCode ? decks.findIndex((d) => d.code === currentCode) : -1;
+  return at < 0 ? 0 : (at + 1) % decks.length;
+}

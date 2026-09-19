@@ -2131,6 +2131,17 @@
           <span class="panel-sub" id="deck-sub"></span>
           <!-- 工具条：绝对定位锚在副标题行右端，内容由 overlay.ts 绑定（§6.1 槽②） -->
           <div class="panel-tools" tabindex="-1">
+            <!-- 切换卡组（§6.1 槽②，2026-09-19 新增）：只有卡组面板有，列出卡组库换上一套 -->
+            <button
+              type="button"
+              class="btn icon xs"
+              id="deck-tool-deck"
+              data-tool="deck"
+              aria-label="Switch deck"
+              tabindex="-1"
+            >
+              <svg class="ic" aria-hidden="true"><use href="#i-library"></use></svg>
+            </button>
             <button
               type="button"
               class="btn icon xs"
