@@ -266,6 +266,33 @@ test('docs/12 §6-E：.prettierignore 只按目录划线，不再逐文件点名
   }
 });
 
+test('WP-H：.nvmrc / engines / README 的 Node 与 npm 版本同源，.gitignore 覆盖三类产物', () => {
+  const nvmrc = readText('.nvmrc').trim();
+  const pkg = readJson<PkgJson & { engines: { node: string }; packageManager: string }>(
+    'package.json',
+  );
+  // engines 只放宽下界，不改版本本身
+  assert.equal(pkg.engines.node, `>=${nvmrc}`);
+  const npmVersion = /^npm@(.+)$/.exec(pkg.packageManager)?.[1];
+  assert.ok(npmVersion, `packageManager 写法异常：${pkg.packageManager}`);
+  // README 中英两段各写一次版本；升 Node 时忘了同步文档，这里会红
+  const readme = readText('README.md');
+  const nodeHits = [...readme.matchAll(/Node\.js `([\d.]+)`/g)].map((m) => m[1]);
+  assert.ok(nodeHits.length >= 2, 'README 中英两段都应写明 Node 版本');
+  for (const v of nodeHits) assert.equal(v, nvmrc, 'README 的 Node 版本与 .nvmrc 不一致');
+  const npmHits = [...readme.matchAll(/npm `([\d.]+)`/g)].map((m) => m[1]);
+  assert.ok(npmHits.length >= 2);
+  for (const v of npmHits) assert.equal(v, npmVersion);
+  assert.ok(readme.includes(`>=${nvmrc}`), 'README 未同步 engines 的下界写法');
+  // 构建 / 测试 / Rust 侧车三类产物都不得进版本库
+  const rules = readText('.gitignore')
+    .split('\n')
+    .map((l) => l.trim());
+  for (const rule of ['dist/', 'build/', '.test-dist/', 'coverage/', 'sidecar-rs/target/']) {
+    assert.ok(rules.includes(rule), `.gitignore 缺 ${rule}`);
+  }
+});
+
 test('R-01：typecheck:dts 门禁接入 build / CI / pre-push', () => {
   const pkg = readJson<PkgJson>('package.json');
   assert.match(pkg.scripts['typecheck:dts'], /tsconfig\.dts\.json/);

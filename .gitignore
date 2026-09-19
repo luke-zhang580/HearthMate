@@ -10,12 +10,12 @@ coverage/
 *.log
 !src/main/test/fixtures/**/*.log
 .DS_Store
-sidecar/*.exe
-sidecar/*.pdb
 # Rust 侧车构建产物（发布产物由 scripts/build-sidecar.mjs 落到 build/sidecar-dist）
 sidecar-rs/target/
 data/archetypes.draft.json
 
 # tsc -b 在仓库根留下的增量信息（正常流程不产生）
 *.tsbuildinfo
+# 末尾这条不是上面 node_modules/ 的重复：带斜杠的规则只匹配真目录，
+# 而 git worktree 里 node_modules 常是指向主仓库的符号链接（此时只有无斜杠写法能忽略它）。
 node_modules
