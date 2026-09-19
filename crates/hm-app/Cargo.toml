@@ -7,18 +7,40 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# 库 + 可执行：tauri 的移动端入口约定（run() 在 lib，main.rs 只调用它）。
+# 名字用下划线，`hm-app` 作 crate 名时 rustc 会自动改写，显式写出免得两处不一致。
 [lib]
 name = "hm_app"
 path = "src/lib.rs"
 
+[[bin]]
+name = "hearthmate"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { workspace = true, features = [] }
+
 [dependencies]
 hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
+hm-memory = { path = "../hm-memory" }
+tauri = { workspace = true, features = [] }
+tauri-plugin-autostart.workspace = true
+tauri-plugin-clipboard-manager.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-global-shortcut.workspace = true
+tauri-plugin-log.workspace = true
+tauri-plugin-shell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
-# 契约守卫（tests/ts_contract.rs）：只在跑测试时把 hm-core 的 ts-export feature 打开，
-# 平时编译不把 ts-rs（syn/quote 一整套过程宏）拉进依赖图。
+# 单实例插件只在桌面端有意义（也只在桌面端编译）
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance.workspace = true
+
 [dev-dependencies]
 hm-core = { path = "../hm-core", features = ["ts-export"] }
 ts-rs.workspace = true
