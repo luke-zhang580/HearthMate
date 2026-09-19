@@ -846,6 +846,8 @@ export function bindSecretInput(input: HTMLInputElement, key: string): void {
 
 /** 隐私域：主播模式开关。开启必须本地 fail-close——先清 DOM/缓存，再等主进程持久化与脱敏快照 */
 export function bindPrivacyEvents(): void {
+  // 与 bindSettingsEvents 同理：行由 SETTING_ROWS 生成，不先落地这里就是 null（fill 幂等）
+  fillAllSettingRows();
   const input = ui.$('#set-streamer-mode') as HTMLInputElement;
   input.addEventListener('change', () => {
     const checked = input.checked;

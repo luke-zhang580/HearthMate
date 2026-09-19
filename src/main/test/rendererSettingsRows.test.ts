@@ -227,6 +227,7 @@ test('未知控件不会让整组停摆：宿主里已有内容时直接返回�
 interface AppSettingsModule {
   initAppSettings(host: Record<string, unknown>): void;
   bindSettingsEvents(): void;
+  bindPrivacyEvents(): void;
   renderSettings(): void;
   revealSettingAnchor(anchorId: string): boolean;
 }
@@ -482,5 +483,14 @@ test('applyDataSettingsFromState：从 state 铺值，但不覆盖正在编辑�
     settings.obsUrl = 'ws://after-blur:4455';
     mod.renderSettings();
     assert.equal(text.value, 'ws://after-blur:4455');
+  });
+});
+
+test('bindPrivacyEvents 单独调用也能自己把行生成出来（主播模式开关不走声明式绑定）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const mod = await bootSettings(doc, fakeSettings());
+    // 故意不先调 bindSettingsEvents：隐私开关是 fail-close 的手工段，不能因为顺序就拿到 null
+    mod.bindPrivacyEvents();
+    assert.ok(doc.getElementById('set-streamer-mode'), '主播模式开关没被生成出来');
   });
 });
