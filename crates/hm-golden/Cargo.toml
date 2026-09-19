@@ -62,3 +62,16 @@ path = "tests/arena.rs"
 [[test]]
 name = "matches_interop"
 path = "tests/matches_interop.rs"
+
+# W1-cards-cloud 的三组对拍
+[[test]]
+name = "cloud_parse"
+path = "tests/cloud_parse.rs"
+
+[[test]]
+name = "cards_snapshot"
+path = "tests/cards_snapshot.rs"
+
+[[test]]
+name = "archetypes"
+path = "tests/archetypes.rs"

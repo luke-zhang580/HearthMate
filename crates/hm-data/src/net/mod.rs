@@ -5,11 +5,15 @@
 //! [`policy`] 里一行网络 IO 都没有：重定向白名单、重试判据、指数退避时长、
 //! 体积上限、代理规则全是可单测的纯函数。
 //!
-//! **`net/http_client.rs`（`HttpClient` trait 与 reqwest 实现）归 W1-cards-cloud**：
-//! 那边已落地 `fetch_bytes_limited(url, opts) -> Result<FetchResult>`，
+//! [`http_client`]（`HttpClient` trait 与 reqwest 实现）由 W1-cards-cloud 落地，
+//! 提供 `fetch_bytes_limited(req) -> Result<Vec<u8>, HttpError>`，
 //! 含 `StubHttpClient` / `OfflineHttpClient`，真实传输在 `reqwest-client` feature 后。
-//! 本包（W1-stores）刻意不再写同名文件，避免两份 trait 打架；
-//! 该实现按下表调用这里的纯函数即可拿到与 TS 完全一致的策略行为。
+//!
+//! **两者的分工（集成时定案）**：[`policy`] 是唯一的策略来源，[`http_client`] 只管传输。
+//! `ReqwestHttpClient` 把每次请求的 [`HttpRequest`] 投影成 [`FetchPolicy`]
+//! （[`HttpRequest::fetch_policy`]），再逐步调用这里的纯函数——
+//! 头部合并、重定向判定与目标校验、重试判据、退避时长、尝试次数上限全部走 [`policy`]，
+//! 传输层不再有第二份同名逻辑。
 //!
 //! # 实现方该怎么用
 //!
@@ -46,7 +50,13 @@
 //! | `fetchBytesLimited` / `fetchJsonLimited` / `setDefaultFetch` | W1-cards-cloud 的 `http_client.rs` |
 //! | `parseMaybeGzJson` | 同上（gzip 解码属云缓存路径） |
 
+pub mod http_client;
 pub mod policy;
+
+pub use http_client::{
+    gunzip_limited, parse_maybe_gz_json, HttpClient, HttpError, HttpRequest, OfflineHttpClient,
+    RedirectPolicy, StubHttpClient,
+};
 
 pub use policy::{
     is_redirect_status, proxy_config_summary, redirect_target, resolve_proxy_config, retryable,

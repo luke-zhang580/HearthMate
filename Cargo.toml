@@ -35,6 +35,10 @@ regex = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
 tracing = "0.1"
+flate2 = "1"
+# 受限 fetch 的生产实现（hm-data 的 `reqwest-client` feature 才启用）。
+# rustls：不依赖系统 OpenSSL，Windows 交叉编译一条命令就能出 exe。
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip", "http2", "system-proxy"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ts-rs = { version = "11", features = ["indexmap-impl", "no-serde-warnings"] }
 windows-sys = "0.60"
