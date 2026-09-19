@@ -1,19 +1,28 @@
 # 最小 CI（2026-09-09 Q3 裁决 b：GitHub Actions 免费额度内只跑 lint + test + build）。
-# 成本控制：单个 ubuntu 作业（1x 计费）、只在 master push / PR 触发、同一分支的旧运行自动取消、15 分钟硬上限。
-# 不下载 electron 二进制（--ignore-scripts），不打包、不跑侧车、不 smoke —— 这些需要 Windows 真机（REVIEW §8）。
+# 成本控制：ubuntu 作业（1x 计费，windows 才是 2x）、同一分支的旧运行自动取消、15 分钟硬上限。
+# 不下载 electron 二进制（--ignore-scripts），不打包、不跑侧车、不 smoke —— 这些需要 Windows 真机（REVIEW §8）；
+# 例外是下面的 electron-node 作业：它只用 Electron 的内置 Node 跑单测，不起 Chromium。
 # 历史上的完整 Windows 双矩阵 + 打包 + smoke 版本见 `git show ca826d8:.github/workflows/ci.yml`。
+#
+# 2026-09-19（docs/12 §5 Q1 / Q2）两处放宽：
+#   · 触发范围从「只 master push / PR」扩到全部分支——feature 分支推送此前零 CI，
+#     作者连续三次提交前未跑 format:check 一次都没被拦住；
+#   · 新增 electron-node 作业——1862 个用例此前只在工具链 Node 26.8.1 上验过，
+#     而生产运行时是 Electron 43 内置的 Node 24.18.1。
 name: CI
 
 on:
   push:
-    branches: [master]
+    branches: ['**']
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # PR 运行的 github.ref 是 refs/pull/N/merge，与分支 push 的 refs/heads/X 不同，两者不会互相取消。
+  # 用 head_ref 兜底把同一分支的 push 与 PR 运行归进同一组，开 PR 后每次推送只跑一次。
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -34,5 +43,41 @@ jobs:
       - run: npm run format:check
       # R-01 门禁：对项目自己的 .d.ts 用 skipLibCheck=false 查重复声明（也在 npm run build 里，这里提前快速失败）
       - run: npm run typecheck:dts
-      - run: npm test
+      # --coverage 只产出 lcov，不设阈值、不参与判绿：渲染层现状是零执行测试（docs/12 §5 Q3），
+      # 设阈值只会逼出为达标而写的测试。artifact 供人看趋势。
+      # 口径提示：测试树不产 sourcemap，lcov 里的 SF: 指向 .test-dist 下的编译产物而非 src/。
+      # 本机实测带 --coverage 的一次完整跑约 48 s（不带约 46 s）。
+      - run: npm test -- --coverage
+      - name: Upload coverage (lcov, no threshold)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-lcov
+          path: coverage/lcov.info
+          if-no-files-found: warn
+          retention-days: 14
       - run: npm run build
+
+  electron-node:
+    name: Tests on Electron's bundled Node
+    # check 红时不必再下载 ~100 MB 的 electron 二进制跑第二遍，省额度
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # 与 check 的 `npm ci --ignore-scripts` 不同：这里要跑 electron 的 postinstall 下载二进制
+      - run: npm ci
+      - run: npm run build:test
+      # ELECTRON_RUN_AS_NODE=1 让 electron 二进制以普通 Node 进程启动：不初始化 Chromium，
+      # 因此既不需要 X 显示（无须 xvfb），也碰不到 chrome-sandbox 的 SUID 位问题——那个
+      # "SUID sandbox helper binary ... is not configured correctly" 只在启动浏览器/zygote 进程时才出现。
+      # 本机（Linux、DISPLAY 未设置、dist/chrome-sandbox 为 0755 非 root）实测：
+      # 整套 1862 个用例在 Electron 43.4.0 的内置 Node 24.18.1 上全绿，未加任何 --no-sandbox。
+      # run-tests.mjs 用 process.execPath 拉子进程，ELECTRON_RUN_AS_NODE 会被继承，子进程同样是 Node 模式。
+      - name: Run unit tests with Electron's Node (no xvfb, no sandbox needed)
+        run: ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron scripts/run-tests.mjs

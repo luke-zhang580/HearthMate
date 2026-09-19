@@ -134,6 +134,27 @@ test('E-06：no-misused-promises / no-unused-expressions / switch-exhaustiveness
   }
 });
 
+test('docs/12 §5：no-unused-vars / no-floating-promises / await-thenable 已升 error 且退出账本', () => {
+  const cfg = readText('eslint.config.mjs');
+  // 三条在 2026-09-19 实测均为 0 命中；warn 级的规则只会让新债务悄悄堆起来
+  assert.match(cfg, /'@typescript-eslint\/no-unused-vars': \[\s*'error',/);
+  assert.match(cfg, /'@typescript-eslint\/no-floating-promises': 'error'/);
+  assert.match(cfg, /'@typescript-eslint\/await-thenable': 'error'/);
+  // 豁免写法（前缀 _）必须保留，否则「有意不用的参数」无处安放
+  assert.match(cfg, /argsIgnorePattern: '\^_'/);
+  // node:test 的顶层 test() 返回 Promise 是框架惯用写法：测试目录仍关掉 no-floating-promises，
+  // 否则这条规则一升 error 就会把整棵测试树变红
+  assert.match(
+    cfg,
+    /files: \['src\/main\/test\/\*\*\/\*\.ts'\],\s*rules: \{\s*'@typescript-eslint\/no-floating-promises': 'off',/,
+  );
+  const ledger = /LINT_BASELINE_BEGIN[\s\S]*?LINT_BASELINE_END/.exec(cfg);
+  assert.ok(ledger, '账本块缺失');
+  for (const rule of ['no-unused-vars', 'no-floating-promises', 'await-thenable']) {
+    assert.equal(ledger[0].includes(rule), false, `${rule} 已是 error，不该留在 warn 账本里`);
+  }
+});
+
 test('E-09：三个根 tsconfig 开启 noUnusedLocals / noUnusedParameters', () => {
   for (const rel of ['tsconfig.shared.json', 'tsconfig.main.json', 'tsconfig.renderer.json']) {
     const co = readJson<TsConfig>(rel).compilerOptions ?? {};
@@ -159,6 +180,116 @@ test('E-09：prod / test 变体靠 extends 继承根配置，不得自行关掉�
       false,
       `${rel} 覆盖了 noUnusedParameters`,
     );
+  }
+});
+
+test('Q1：pre-push 与 CI 的门禁口径逐条一致（format:check 不得只在 CI 跑）', () => {
+  const ci = readText('.github/workflows/ci.yml');
+  const prePush = readText('scripts/pre-push.sh');
+  // CI 里跑到的每个 npm 脚本，本地钩子必须也跑——否则「推上去才发现红」（docs/12 Q1：
+  // 作者连续三次提交前未跑 format:check）。build 与 build:test 是 CI 专属的兜底/前置步骤。
+  const ciOnly = new Set(['build', 'build:test']);
+  const scripts = new Set<string>();
+  for (const m of ci.matchAll(/npm run ([\w:-]+)/g)) scripts.add(m[1]!);
+  if (/^\s*-\s*(run:\s*)?npm test\b/m.test(ci)) scripts.add('test');
+  assert.ok(scripts.has('format:check'), 'ci.yml 自己都不跑 format:check 了？');
+  for (const name of scripts) {
+    if (ciOnly.has(name)) continue;
+    const cmd = name === 'test' ? 'npm test' : `npm run ${name}`;
+    assert.ok(prePush.includes(cmd), `pre-push.sh 缺少 CI 有的门禁步骤：${cmd}`);
+  }
+});
+
+test('Q1：CI 在所有分支的 push 上触发，且 push 与 PR 归并到同一 concurrency 组', () => {
+  const ci = readText('.github/workflows/ci.yml');
+  // 只在 master push / PR 上跑意味着 feature 分支推送零 CI（docs/12 §5 Q1）
+  assert.match(ci, /on:\s*\n\s*push:\s*\n\s*branches:\s*\['\*\*'\]/);
+  assert.match(ci, /\n\s*pull_request:/);
+  // PR 运行的 github.ref 是 refs/pull/N/merge，不用 head_ref 兜底就会与分支 push 各跑一次
+  assert.match(
+    ci,
+    /group:\s*ci-\$\{\{ github\.workflow \}\}-\$\{\{ github\.head_ref \|\| github\.ref \}\}/,
+  );
+  assert.match(ci, /cancel-in-progress:\s*true/);
+});
+
+test('Q2：CI 有一个用 Electron 内置 Node 跑单测的作业（不起 Chromium，不需要 xvfb）', () => {
+  const ci = readText('.github/workflows/ci.yml');
+  const job = ci.slice(ci.indexOf('electron-node:'));
+  assert.ok(job.length > 0, 'ci.yml 缺少 electron-node 作业');
+  // 工具链 Node 26.8.1 ≠ 运行时 Node 24.18.1（Electron 43）：这个作业就是那段覆盖
+  assert.match(
+    job,
+    /ELECTRON_RUN_AS_NODE=1 node_modules\/electron\/dist\/electron scripts\/run-tests\.mjs/,
+  );
+  // 这个作业必须装 electron 二进制，不能沿用 check 作业的 --ignore-scripts
+  //（只看 `- run:` 行，注释里提到 --ignore-scripts 是说明而不是步骤）
+  const runs = [...job.matchAll(/^\s*- run: (.+)$/gm)].map((m) => m[1]!.trim());
+  assert.ok(runs.includes('npm ci'), `electron-node 作业的 run 步骤：${runs.join(' | ')}`);
+  assert.equal(runs.includes('npm ci --ignore-scripts'), false);
+  assert.ok(runs.includes('npm run build:test'));
+  // check 作业仍然不下载二进制（省额度）
+  assert.match(ci.slice(0, ci.indexOf('electron-node:')), /run: npm ci --ignore-scripts/);
+  // 依据必须留在注释里，否则下一个人会以为漏了 xvfb / --no-sandbox
+  assert.match(job, /chrome-sandbox/);
+});
+
+test('docs/12 §6-E：.prettierignore 只按目录划线，不再逐文件点名', () => {
+  const lines = readText('.prettierignore')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  for (const line of lines) {
+    // 允许两种形态：目录规则（以 / 结尾）与仓库根上的单文件（如 package-lock.json）。
+    // 点名某个子目录里的具体文件 = 隐形特权名单，加一份文档就得改一次名单。
+    const isDir = line.endsWith('/');
+    const isRootFile = !line.includes('/');
+    assert.ok(isDir || isRootFile, `.prettierignore 逐文件点名了子目录内容：${line}`);
+  }
+  // 目录级豁免必须真的存在，避免留下指向已删目录的死规则
+  for (const line of lines.filter((l) => l.endsWith('/') && !l.includes('*'))) {
+    // 构建产物 / 本地缓存：干净检出上可以不存在
+    const artifacts = [
+      'node_modules/',
+      'dist/',
+      '.test-dist/',
+      'release/',
+      'build/',
+      'coverage/',
+      '.cache/',
+    ];
+    if (artifacts.includes(line)) continue;
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, line)),
+      `.prettierignore 指向不存在的目录：${line}`,
+    );
+  }
+});
+
+test('WP-H：.nvmrc / engines / README 的 Node 与 npm 版本同源，.gitignore 覆盖三类产物', () => {
+  const nvmrc = readText('.nvmrc').trim();
+  const pkg = readJson<PkgJson & { engines: { node: string }; packageManager: string }>(
+    'package.json',
+  );
+  // engines 只放宽下界，不改版本本身
+  assert.equal(pkg.engines.node, `>=${nvmrc}`);
+  const npmVersion = /^npm@(.+)$/.exec(pkg.packageManager)?.[1];
+  assert.ok(npmVersion, `packageManager 写法异常：${pkg.packageManager}`);
+  // README 中英两段各写一次版本；升 Node 时忘了同步文档，这里会红
+  const readme = readText('README.md');
+  const nodeHits = [...readme.matchAll(/Node\.js `([\d.]+)`/g)].map((m) => m[1]);
+  assert.ok(nodeHits.length >= 2, 'README 中英两段都应写明 Node 版本');
+  for (const v of nodeHits) assert.equal(v, nvmrc, 'README 的 Node 版本与 .nvmrc 不一致');
+  const npmHits = [...readme.matchAll(/npm `([\d.]+)`/g)].map((m) => m[1]);
+  assert.ok(npmHits.length >= 2);
+  for (const v of npmHits) assert.equal(v, npmVersion);
+  assert.ok(readme.includes(`>=${nvmrc}`), 'README 未同步 engines 的下界写法');
+  // 构建 / 测试 / Rust 侧车三类产物都不得进版本库
+  const rules = readText('.gitignore')
+    .split('\n')
+    .map((l) => l.trim());
+  for (const rule of ['dist/', 'build/', '.test-dist/', 'coverage/', 'sidecar-rs/target/']) {
+    assert.ok(rules.includes(rule), `.gitignore 缺 ${rule}`);
   }
 });
 

@@ -28,7 +28,6 @@ export default tseslint.config(
       '.cache/**',
       'data/**',
       'locales/**',
-      'sidecar/**',
       // 对抗审阅附件：一次性 CommonJS 复现脚本，不进生产门禁口径
       'docs/09-附件/**',
     ],
@@ -45,15 +44,18 @@ export default tseslint.config(
       // 账本由 scripts/lint-baseline.mjs 机器生成 / 比对（含下面类型感知块的 warn）：
       //   npm run lint:baseline         逐规则比对，高于账本即失败
       //   npm run lint:baseline:write   实测下降后刷新账本
-      // 勿手改标记块内的数字。prefer-const / no-useless-assignment（第二波）与
+      // 勿手改标记块内的数字。prefer-const / no-useless-assignment（第二波）、
       // no-misused-promises / no-unused-expressions / switch-exhaustiveness-check（2026-09-10）
-      // 已全部清零并升回 error（E-06）；账本目前为空，仍保留标记块供下次降级记账。
+      // 与 no-unused-vars / no-floating-promises / await-thenable（2026-09-19，docs/12 §5）
+      // 已全部清零并升回 error；账本目前为空，仍保留标记块供下次降级记账。
       // LINT_BASELINE_BEGIN 2026-09-10
       // LINT_BASELINE_END
       'no-useless-assignment': 'error',
       'prefer-const': 'error',
+      // 实测 0 命中，2026-09-19 升 error：警告级的「未使用变量」只会越积越多，而它
+      // 恰恰是重构删代码时最容易留下的残骸。前缀 _ 仍是显式「有意不用」的豁免写法。
       '@typescript-eslint/no-unused-vars': [
-        'warn',
+        'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },
       ],
       '@typescript-eslint/no-unused-expressions': 'error',
@@ -73,8 +75,10 @@ export default tseslint.config(
   },
   {
     // TS 源码（main + renderer + shared）：启用类型感知规则。
-    // 这些规则对本库价值高（fail-close 哲学 + 大量 async 边界）；no-misused-promises 与
-    // switch-exhaustiveness-check 已清零升 error（E-06），其余两条实测 0 条、先维持 warn 记账。
+    // 这些规则对本库价值高（fail-close 哲学 + 大量 async 边界）；四条均已清零并升 error
+    //（no-misused-promises / switch-exhaustiveness-check 见 E-06；no-floating-promises /
+    // await-thenable 2026-09-19 实测 0 命中后升级，docs/12 §5 Q1 段的门禁收口）。
+    // 未 await 的 Promise 在主进程里意味着错误被静默吞掉，值得阻断而不是记账。
     // 注意：src 下每个 .ts 必须归属于下列某个 tsconfig，否则此处会报
     // "not found in any of the provided project(s)"——这是特性：孤儿文件意味着它未被任何工程编译。
     files: ['src/**/*.ts'],
@@ -85,9 +89,9 @@ export default tseslint.config(
       },
     },
     rules: {
-      '@typescript-eslint/no-floating-promises': 'warn',
+      '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-misused-promises': 'error',
-      '@typescript-eslint/await-thenable': 'warn',
+      '@typescript-eslint/await-thenable': 'error',
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
     },
   },
