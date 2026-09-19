@@ -29,10 +29,7 @@ pub mod types;
 
 pub use cards_db::CardsDb;
 
-pub mod log {
-    //! 日志解析（`hs/powerLog` / `logTime` / `decksLog` / `arenaLog` / `loadingScreen` / tail 算法）。
-    //! W1-parser 填充。
-}
+pub mod log;
 
 pub mod tracker {
     //! 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。W1-tracker 填充。

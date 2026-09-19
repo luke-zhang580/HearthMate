@@ -17,3 +17,8 @@ indexmap.workspace = true
 [[test]]
 name = "golden"
 path = "tests/golden.rs"
+
+[[test]]
+name = "time_vectors"
+path = "tests/time_vectors.rs"
+
