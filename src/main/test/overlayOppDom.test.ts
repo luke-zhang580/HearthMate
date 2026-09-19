@@ -248,5 +248,37 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
     assert.equal(playedRowBefore.querySelector('.cnt')?.textContent, '×2', '已使用计数没原位更新');
     const foot = document.querySelector('#opp-footer')?.textContent ?? '';
     assert.ok(foot.includes('19'), `底栏牌库数没原位更新：${foot}`);
+    /* ⑧ 锻造 / 礼物 / 增益三种标记同时出现时都要有出口（P2-29 的后继：
+       当年 chip 版的 box-shadow 会把它们抹掉，行版走 marks 槽 + 「+n」溢出） */
+    render(
+      makeState({
+        handSize: 1,
+        hand: [
+          card({
+            cardId: 'M',
+            name: '锻造牌',
+            cost: 3,
+            origin: 'created',
+            forged: true,
+            gift: true,
+            buffs: [{ cardId: 'B1', name: '增益' }],
+            turnsInHand: 6,
+          }),
+        ],
+      }),
+    );
+    const marked = document.querySelector(
+      '#opp-body .row[data-opp-hand]',
+    ) as unknown as HTMLElement;
+    const shown = [...marked.querySelectorAll('.marks use')].map((u) => u.getAttribute('href'));
+    const overflow = marked.querySelector('.marks .more');
+    // marks 槽最多摆 2 枚，其余进「+n」——但一枚都不能丢
+    assert.deepEqual(shown, ['#i-sparkle', '#i-forge'], `前两枚标记不对：${shown.join(',')}`);
+    assert.ok(overflow, '溢出的标记必须进「+n」，不能被悄悄吃掉');
+    assert.equal(
+      overflow?.textContent,
+      '+3',
+      `礼物 / 增益 / 久持三枚应进溢出：${overflow?.textContent}`,
+    );
   });
 });

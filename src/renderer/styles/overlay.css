@@ -349,89 +349,22 @@ body.solo-panel .resize-grip {
   font-variant-numeric: tabular-nums;
 }
 
-.hand-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: calc(4px * var(--body-zoom, 1));
-  padding: calc(2px * var(--body-zoom, 1)) 6px calc(6px * var(--body-zoom, 1));
-  flex-shrink: 0;
-}
+/* 面板内手牌 chip（`.hand-chip*`，约 190 行）随对手手牌逐张改用卡牌行 `.row` 一并删除：
+   34e2bb7 删渲染代码时留下了整套样式，2026-09-19 恢复功能时选的是行式而不是 chip 式
+   （280px 面板里一行读得完，30px chip 只装得下一个数字），于是这套样式确定无人再用。
+   它当年承载的五通道映射现在由 `.row` 那套承担：来源 / 锻造 / 礼物 / 增益走 marks 槽的
+   单色图标，「身份已知」走 `.row.known` 的左缘 2px accent，久持走 `.row.age-old`。 */
 
-/* §6.5 五通道：面板内手牌 chip 的底 / 边 / 圆角 / 角标槽在 tokens.css；
-   这里只保留悬浮层要吃 --body-zoom 的尺寸，以及工程实际用到的修饰类。
-   修饰类一律「不改边框颜色、不加彩色环」：来源走 marks 图标（单色 --hm-mark），
-   关系走左缘 2px accent 线（通道 ①），焦点走 1px inset 外框（通道 ⑤）。 */
-.hand-chip {
-  min-width: calc(22px * var(--body-zoom, 1));
-  width: auto;
-  height: calc(22px * var(--body-zoom, 1));
-  padding: 0 calc(5px * var(--body-zoom, 1));
-  font-variant-numeric: tabular-nums;
-  transition:
-    background var(--hm-motion-fast) ease,
-    border-color var(--hm-motion-fast) ease,
-    opacity var(--hm-motion-fast) ease;
-}
-.hand-chip .chip-label {
-  position: relative;
-  z-index: 1;
-}
-.hand-chip .chip-marks {
-  position: absolute;
-  left: 1px;
-  right: 1px;
-  bottom: 1px;
-  /* 22px chip 底部的装饰字条：不套 9px 下限，否则会顶出 chip（§2.2 兜底公式只针对正文级） */
-  font-size: calc(0.54em * var(--body-zoom, 1));
-  font-weight: 700;
-  line-height: 1;
-  text-align: center;
-  color: var(--hm-mark);
-  text-shadow: var(--hm-text-shadow);
-  pointer-events: none;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.hand-chip:has(.chip-marks) {
-  height: calc(30px * var(--body-zoom, 1));
-  padding-top: calc(3px * var(--body-zoom, 1));
-  padding-bottom: calc(9px * var(--body-zoom, 1));
-  align-items: flex-start;
-}
-
-.hand-chip.origin-start {
-  color: var(--hm-text-2);
-}
-
-/* 生成 ≠ good：不用 ok 色，只把标记交给 marks 槽（§6.5 / 原则 2） */
-.hand-chip.origin-created {
-  color: var(--hm-text);
-}
-
-/* [LOCK] .hand-chip.forged / .buffed / .gift / .known / .derived 选择器保留且不得含 box-shadow */
-.hand-chip.forged {
-  color: var(--hm-text);
-}
-.hand-chip.stolen {
-  color: var(--hm-text);
-}
-.hand-chip.gift,
 .row.gift {
   color: var(--hm-text);
 }
-.hand-chip.pool {
-  color: var(--hm-unknown);
-}
-.hand-chip.buffed {
-  color: var(--hm-text);
-}
+
 /* 通道 ①：关联 / 已知 = 左缘 2px accent 竖线（不改布局，用伪元素贴边）。
    `.row.known` 是对手手牌里「身份已确认」的那档：与 .linked 同一通道、同一表现，
    分成两个类名是因为语义不同（linked = 与我方卡组联动，known = 这张牌是什么已经知道了），
    marks 槽也因此不挂 i-link。 */
 .row.linked::before,
-.row.known::before,
-.hand-chip.linked::before {
+.row.known::before {
   content: '';
   position: absolute;
   left: 0;
@@ -448,35 +381,6 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
   /* 只用 background-color：background 简写会清掉行上的卡图 background-image */
   background-color: var(--hm-accent-soft);
-}
-
-/* 已知牌（有卡图）：左缘 2px accent 线由 tokens.css `.hand-chip.known` 给；
-   这里只补卡图 tile 的铺法，并保持 `:not(.derived)` 让位关系（P2-29）。 */
-.hand-chip.known:not(.derived) {
-  color: var(--hm-text);
-  background-size: cover;
-  background-position: right center;
-  text-shadow: var(--hm-text-shadow);
-}
-
-.hand-chip[data-slot] {
-  position: relative;
-}
-.hand-chip[data-slot]::after {
-  content: attr(data-slot);
-  position: absolute;
-  top: -5px;
-  right: -4px;
-  min-width: 10px;
-  padding: 0 3px;
-  border-radius: var(--hm-radius-xs);
-  --fs: 0.7em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  line-height: 12px;
-  font-weight: 700;
-  color: var(--hm-text-on-tile);
-  background: rgba(0, 0, 0, 0.78);
-  text-shadow: none;
 }
 
 .placeholder {
@@ -1430,18 +1334,6 @@ body.solo-panel .resize-grip {
   outline-offset: -2px;
 }
 
-/* 衍生入手（§6.5）：创建者卡图 + 右下 i-sparkle 单色角标（--hm-mark），
-   chip 底与边都不变——生成 ≠ good，不用 ok 色。
-   [LOCK] 本规则体不得含 box-shadow：压 known 左缘线的活由
-   `.hand-chip.known:not(.derived)` 自己让位（P2-29）。 */
-.hand-chip.derived {
-  color: var(--hm-text);
-  font-weight: 700;
-  background-size: cover;
-  background-position: right center;
-  text-shadow: var(--hm-text-shadow);
-}
-
 /* ===== 主播模式遮罩贴片 =====
    §6.15：必须完全不透明（遮住游戏内对手名），故不吃 --panel-alpha、不吃皮肤底图；
    底 --hm-mask-bg + 1px --hm-line-strong + --hm-text（无木纹 / 无金边 / 无发光）——
@@ -1907,11 +1799,6 @@ body.solo-panel .resize-grip {
 
 .foot-pill.hand {
   color: var(--hm-text-2);
-}
-
-/* 对手手牌久持（≥4 回合）：回合数字降为 --hm-text-3（§6.5 通道 ④），不再挂发光角标 */
-.hand-chip.age-old {
-  color: var(--hm-text-3);
 }
 
 /* 手牌行的久持档：只压暗右端那枚「入手回合」胶囊，卡名与卡图照常
