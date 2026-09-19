@@ -32,7 +32,7 @@ import {
 } from '../memoryReader';
 import { ArenaStore } from '../arenaStore';
 
-/** 写入临时假侧车脚本（测试不依赖真实内存 / csc） */
+/** 写入临时假侧车脚本（测试不依赖真实内存与 Rust 工具链） */
 function writeFakeSidecar(mode: 'ok' | 'fail' | 'crash' | 'hello' | 'diag'): string {
   const file = path.join(os.tmpdir(), `hm-fake-sidecar-${mode}-${process.pid}.js`);
   const body = `
@@ -119,7 +119,7 @@ test('resolveSidecarManifest: 只解析目录内不可变产物', () => {
 });
 
 test('sidecarArtifactStale: 无源码或尚无产物时不误报', () => {
-  // 打包态无 HmReader.cs，或受信根下尚无 current.json 时，不得强制重编
+  // 打包态无侧车源码（sidecar/HmReader.cs 已随 Rust 版删除），或受信根下尚无 current.json 时，不得强制重编
   assert.equal(typeof sidecarArtifactStale(), 'boolean');
 });
 
@@ -140,7 +140,7 @@ test('parseSidecarLine: 合法 JSON / 非法行', () => {
 });
 
 test('parseSidecarHandshake: 握手行解析 / 快照行返回 null / 畸形字段单独忽略', () => {
-  // 与 HmReader.cs SidecarInfo.HelloLine() 输出逐字对应
+  // 与侧车握手行输出逐字对应（sidecar-rs/src/protocol.rs hello_line；v1 的 C# 版同形）
   const hello = parseSidecarLine(
     '{"ok":true,"hello":true,"sidecarVersion":"0.2.0","offsetsSchema":"unity2019-22/v1","capabilities":["scene","rank","bgRating","arenaDraft"]}',
   );
@@ -556,7 +556,7 @@ test('MemoryReaderService: 错误 JSON 降级路径', async (t) => {
   assert.equal(svc.current.error, 'simulated failure');
 });
 
-test('MemoryReaderService: 缺失 exe 静默降级（不调用真实 csc）', (t) => {
+test('MemoryReaderService: 缺失 exe 静默降级（不调用真实构建脚本）', (t) => {
   const missing = path.join(os.tmpdir(), `hm-missing-${process.pid}.exe`);
   const svc = new MemoryReaderService({
     spawnCommand: missing,
