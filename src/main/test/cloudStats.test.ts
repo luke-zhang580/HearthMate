@@ -2091,3 +2091,34 @@ test('parseConstructedCardStats: 跨原型聚合按剥前缀后的 id 累加（D
   assert.equal(cards.CS2_029.wrN, 400);
   assert.equal(cards.CS2_029.wr, 50);
 });
+
+/* ---------- D7 邻项：端点分类修正 ---------- */
+
+test('inferEndpointKind：配置端点与聚合件不再错分，认不出的键返回 unknown', () => {
+  const svc = new CloudStatsService(fs.mkdtempSync(path.join(os.tmpdir(), 'hm-kind-')), {
+    enabled: true,
+  });
+  const kindOf = (name: string): string =>
+    (svc as unknown as { inferEndpointKind(n: string): string }).inferEndpointKind(name);
+
+  assert.equal(kindOf('arena-meta-patch'), 'arenaMetaPatch', 'patches.json 是配置端点，不是卡表');
+  assert.equal(
+    kindOf('constructed-cards-agg-standard-legend-diamond-last-patch'),
+    'constructedOverview',
+    '合并聚合件属 overview 级，不是单原型明细',
+  );
+  assert.equal(
+    kindOf('constructed-archetypes-standard-legend-diamond-last-patch'),
+    'constructedOverview',
+  );
+  assert.equal(
+    kindOf('constructed-archetype-standard-legend-diamond-last-patch-42'),
+    'constructedDetail',
+  );
+  assert.equal(kindOf('bg-hero-stats-mmr-100-last-patch'), 'bgHero');
+  assert.equal(kindOf('arena-draft-arena-last-patch-ctx'), 'arenaDraft');
+  assert.equal(kindOf('arena-cards-arena-last-patch-ctx'), 'arenaCards');
+  assert.equal(kindOf('arena-classes-arena-last-patch'), 'arenaCards');
+  assert.equal(kindOf('arena-discover-latest'), 'arenaCards');
+  assert.equal(kindOf('something-new'), 'unknown', '兜底不得再一律算成竞技场卡表');
+});

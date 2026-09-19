@@ -99,6 +99,7 @@ export const SETTING_SCHEMA = {
   httpOverlayEnabled: 'bool',
   httpOverlayPort: 'num',
   cloudStatsEnabled: 'bool',
+  metaDemoMode: 'bool',
   constructedRank: 'str',
   constructedTime: 'str',
   bgMmrSlice: 'str',

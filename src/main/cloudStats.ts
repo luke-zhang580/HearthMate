@@ -145,7 +145,15 @@ export {
 /* ---------- 每端点结构化状态（P2-20c） ---------- */
 
 export type CloudEndpointKind =
-  'bgHero' | 'arenaCards' | 'arenaDraft' | 'constructedOverview' | 'constructedDetail';
+  | 'bgHero'
+  | 'arenaCards'
+  | 'arenaDraft'
+  /** patches.json 配置端点：既不是卡表也不是榜单，单列一类，出问题时一眼看出是配置面 */
+  | 'arenaMetaPatch'
+  | 'constructedOverview'
+  | 'constructedDetail'
+  /** 未登记的缓存键：分类不得再悄悄冒充 arenaCards */
+  | 'unknown';
 
 export type CloudEndpointFailReason = 'network' | 'http' | 'invalid-payload';
 
@@ -606,14 +614,30 @@ export class CloudStatsService {
     }
   }
 
+  /**
+   * 由缓存键反推端点类别（只在「还没有显式类别就先写盘失败」的路径上用到）。
+   *
+   * 修正三处错分：
+   * - `arena-meta-patch` 是 patches.json 配置端点，此前落进兜底的 arenaCards；
+   * - `constructed-cards-agg-<slice>` 是合并后的聚合件（overview 级），此前被
+   *   `constructed-cards-` 前缀吃成 constructedDetail；
+   * - `constructed-archetypes-<slice>` 此前只是靠「archetypes- 第 11 个字符不是 -」
+   *   这种巧合躲开明细分支，改为显式判定；
+   * - 兜底不再一律 arenaCards：认不出的键返回 unknown，免得状态页把陌生端点的故障
+   *   记到竞技场卡表头上。
+   */
   private inferEndpointKind(name: string): CloudEndpointKind {
     if (name.startsWith('bg-hero')) return 'bgHero';
+    if (name === 'arena-meta-patch') return 'arenaMetaPatch';
     if (name.startsWith('arena-draft')) return 'arenaDraft';
+    if (name.startsWith('arena-')) return 'arenaCards';
+    if (name.startsWith('constructed-archetypes-')) return 'constructedOverview';
+    if (name.startsWith('constructed-cards-agg-')) return 'constructedOverview';
     if (name.startsWith('constructed-archetype-') || name.startsWith('constructed-cards-')) {
       return 'constructedDetail';
     }
     if (name.startsWith('constructed-')) return 'constructedOverview';
-    return 'arenaCards';
+    return 'unknown';
   }
 
   /** 写缓存（带 fetchedAt，异步原子写）。成功 true；失败 warn（每会话每端点一次）并记 persistFailed。 */

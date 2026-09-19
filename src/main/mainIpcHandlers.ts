@@ -309,6 +309,17 @@ function registerCoreIpc(host: MainIpcHost): void {
     if (settingsPatchHasAny(patch, SETTINGS_CLOUD_SYNC_KEYS)) {
       steps.push(['syncCloudStats', () => host.syncCloudStats()]);
     }
+    if (settingsPatchHasKey(patch, 'metaDemoMode')) {
+      // D5：演示模式即时生效，不必重启；样本已解析在内存里，只是可见视图重建
+      steps.push([
+        'syncMetaDemoMode',
+        () => {
+          if (host.ctx.metaStats.setDemoMode(host.ctx.settings.all.metaDemoMode)) {
+            host.ctx.metaStatsRevision++;
+          }
+        },
+      ]);
+    }
     if (settingsPatchHasKey(patch, 'memoryReaderEnabled')) {
       steps.push(['syncMemoryReader', () => host.syncMemoryReader()]);
     }
@@ -628,7 +639,9 @@ function registerCardIpc(host: MainIpcHost): void {
       host.ctx.arenaRevision++;
     }
     // 重新加载本地 meta 表现（用户目录优先）；内容版本 +1 让 buildState 的 memo 失效
-    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'));
+    host.ctx.metaStats.loadFromFiles(host.bundledDataFiles('meta-stats.json'), {
+      demoMode: host.ctx.settings.all.metaDemoMode,
+    });
     host.ctx.metaStatsHasCloud = false;
     host.ctx.metaStatsRevision++;
     host.broadcast();

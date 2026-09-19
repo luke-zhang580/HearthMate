@@ -168,7 +168,7 @@ test('mergeExternal: CORE/VAN 别名重复时新 value 不继承旧指标元数�
 test('内置 data/meta-stats.json 覆盖圣甲虫年原型核心卡，不再是经典演示 8 张', () => {
   const file = path.join(__dirname, '..', '..', '..', 'data', 'meta-stats.json');
   const db = new MetaStatsDb();
-  db.loadFromFiles([file]);
+  db.loadFromFiles([file], { demoMode: true });
   assert.equal(db.isEmpty(), false);
   assert.ok(db.get('JAIL_732')?.mullKeep != null, '虚空瞎核心卡应有调度样本');
   assert.ok(db.get('TLC_830')?.mullKeep != null, '任务猎核心卡应有调度样本');
@@ -185,7 +185,7 @@ test('isSample: 合入云端真实统计后翻转为 false', () => {
     'utf8',
   );
   const db = new MetaStatsDb();
-  db.loadFromFiles([file]);
+  db.loadFromFiles([file], { demoMode: true });
   assert.equal(db.isSample(), true);
   db.mergeExternal({ CLOUD_1: { wr: 52 } });
   assert.equal(db.isSample(), false, '云端统计合入后不再是纯样本');
@@ -206,7 +206,7 @@ test('mergeExternal: 部分真实数据清理未覆盖样本及样本残留字�
     }),
   );
   const db = new MetaStatsDb();
-  db.loadFromFiles([file]);
+  db.loadFromFiles([file], { demoMode: true });
   db.mergeExternal({
     CARD_A: { wr: 55 },
     CORE_CLOUD_NEW: { mullKeep: 47 },
@@ -231,7 +231,7 @@ test('mergeExternal: 无有效云字段时保留样本 provenance', () => {
     JSON.stringify({ version: 1, _sample: true, cards: { CORE_CARD_A: { wr: 40 } } }),
   );
   const db = new MetaStatsDb();
-  db.loadFromFiles([file]);
+  db.loadFromFiles([file], { demoMode: true });
   db.mergeExternal({ CARD_A: { wr: Number.NaN } });
   assert.equal(db.isSample(), true);
   assert.equal(db.get('CARD_A')?.wr, 40);
@@ -250,7 +250,7 @@ test('_sample 在导出结构上可判别：全局标志 + 指标级 sample 来�
     }),
   );
   const db = new MetaStatsDb();
-  db.loadFromFiles([file]);
+  db.loadFromFiles([file], { demoMode: true });
   // 消费端两条判别通道都必须成立：
   // 1) 全局标志（AppState.metaStatsSample 的取值口径）
   assert.equal(metaStatsSampleFlag(db.isEmpty(), db.isSample()), true);
@@ -299,10 +299,48 @@ test('discoverWrFromStats / attachDiscoverWr：样本库与 wrReliable=false 不
     'utf8',
   );
   const db = new MetaStatsDb();
-  db.loadFromFiles([file]);
+  // 演示模式下样本才进可见视图（D5）；即便如此发现助手也不拿样本下分
+  db.loadFromFiles([file], { demoMode: true });
   assert.equal(db.isSample(), true);
   const rows = db.attachDiscoverWr<{ cardId: string; wr?: number }>([{ cardId: 'CS2_029' }]);
   assert.equal(rows[0]?.wr, undefined);
+});
+
+test('D5：内置样本 meta 默认不上屏，只有显式演示模式才显示', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-meta-demo-'));
+  const file = path.join(dir, 'sample.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ version: 1, _sample: true, cards: { CS2_029: { wr: 50, mullKeep: 60 } } }),
+    'utf8',
+  );
+  const db = new MetaStatsDb();
+  db.loadFromFiles([file]);
+  assert.equal(db.isEmpty(), true, '默认不上屏：样本库对消费端等同于空库');
+  assert.equal(db.get('CS2_029'), undefined, '不得给出伪造胜率');
+  assert.equal(db.isSample(), false, '既然不上屏，就不该再挂「示例数据」标注');
+  assert.deepEqual(db.toMap(), {});
+  assert.deepEqual(db.toSourceMap(), {});
+  assert.equal(metaStatsSampleFlag(db.isEmpty(), db.isSample()), false);
+
+  // 打开演示模式：同一份已解析数据即时可见，不必重新读盘
+  assert.equal(db.setDemoMode(true), true);
+  assert.equal(db.isEmpty(), false);
+  assert.equal(db.get('CS2_029')?.wr, 50);
+  assert.equal(db.isSample(), true);
+  assert.equal(db.setDemoMode(true), false, '无变化不报变更（调用方据此决定是否抬版本号）');
+
+  // 关回去：重新隐藏
+  assert.equal(db.setDemoMode(false), true);
+  assert.equal(db.isEmpty(), true);
+
+  // 真实（非 _sample）数据不受开关影响
+  const real = path.join(dir, 'real.json');
+  fs.writeFileSync(real, JSON.stringify({ version: 1, cards: { EX1_116: { wr: 52 } } }), 'utf8');
+  const realDb = new MetaStatsDb();
+  realDb.loadFromFiles([real]);
+  assert.equal(realDb.get('EX1_116')?.wr, 52);
+  assert.equal(realDb.isEmpty(), false);
 });
 
 test('metaStatsOrNull / metaStatsSampleFlag：空库不下发', () => {

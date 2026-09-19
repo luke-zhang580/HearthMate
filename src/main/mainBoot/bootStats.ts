@@ -27,7 +27,10 @@ export function initStatsServices(
   archetypes.loadFromFiles(userThenBundledJson(userData, appPath, 'archetypes.json'));
   // 本地 meta 表现：用户目录优先，内置模板兜底（cards 为空则功能隐藏）
   ctx.metaStats = new MetaStatsDb();
-  ctx.metaStats.loadFromFiles(userThenBundledJson(userData, appPath, 'meta-stats.json'));
+  // D5：内置样本 meta 默认不上屏，只有显式打开演示模式才显示
+  ctx.metaStats.loadFromFiles(userThenBundledJson(userData, appPath, 'meta-stats.json'), {
+    demoMode: ctx.settings.all.metaDemoMode,
+  });
   // Firestone 公开统计（默认开启；缓存目录 cloud-cache）
   // 端点模板：内置默认 + 用户覆盖文件（cloud-endpoints.json，逐字段校验非法回退）。
   // 上游改路径时用户可热修而不必等版本更新（P2-20b）。

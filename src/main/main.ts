@@ -446,6 +446,11 @@ function buildState(): AppStateWire {
   if (cloudIsDegraded) {
     (cloud ??= {}).degraded = true;
   }
+  // D12：原型库按补丁比对给过期提醒——archetypes.json 的 patch 与上游 currentArenaMetaPatch
+  // 主版本不同即视为过期（小版本只动数值平衡，不算）。信息不全时不下结论。
+  if (appCtx.tracker?.archetypes?.isStale(appCtx.upstreamPatchNumber)) {
+    (cloud ??= {}).archetypesStale = true;
+  }
   const state: AppStateWire = {
     seq: ++appCtx.stateSeq,
     arenaRevision: appCtx.arenaRevision,
@@ -508,6 +513,7 @@ function buildState(): AppStateWire {
       ),
       cloudStatsUpdatedAt: appCtx.cloudStatsUpdatedAt,
       cloudStatsFetchedAt: appCtx.cloudStatsFetchedAt,
+      cloudStatsStaleAt: appCtx.cloudStatsStaleAt,
       memReader: whenEnabled(
         appCtx.settings.all.memoryReaderEnabled,
         withArenaDeckFrameStats(

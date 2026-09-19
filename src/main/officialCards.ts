@@ -39,6 +39,51 @@ const cache = new Map<string, CacheEntry>();
 /** 同卡并发悬停共用一次请求（D-21）；完成后移除 */
 const inflight = new Map<string, Promise<OfficialImages | null>>();
 
+/* ---------- D7：重试 / 退避 / 熔断 ---------- */
+
+/**
+ * 这是官网**内部**未公开端点：会改路径、会限流、也会整段不可用。
+ * 此前 maxAttempts:1 且失败不写缓存 → 端点一挂，每次悬停都要等满 15 s 超时，
+ * 卡牌详情弹窗跟着卡 15 s。现在：
+ * - 传输层失败按指数退避重试 2 次（确定性 4xx 由 fetchSafe 自己判为不可重试）；
+ * - 连续失败到阈值即熔断，冷却期内直接降级返回 null（走 HSJSON 普图），不再发请求；
+ * - 任何一次成功立刻复位计数与熔断。
+ */
+export const OFFICIAL_IMAGES_MAX_ATTEMPTS = 2;
+export const OFFICIAL_IMAGES_RETRY_BASE_MS = 400;
+/** 连续失败多少次熔断（同卡重试只算一次） */
+export const OFFICIAL_IMAGES_BREAKER_THRESHOLD = 5;
+/** 熔断冷却；到期后放一次请求试探，成功即复位 */
+export const OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS = 5 * 60 * 1000;
+
+const breaker = { failures: 0, openUntil: 0 };
+
+/** 熔断状态（状态页 / 测试）：open 表示当前正降级，不发请求 */
+export function officialImagesBreakerStatus(nowMs = Date.now()): {
+  open: boolean;
+  failures: number;
+  openUntil: number;
+} {
+  return {
+    open: breaker.openUntil > nowMs,
+    failures: breaker.failures,
+    openUntil: breaker.openUntil,
+  };
+}
+
+function noteOfficialImagesFailure(nowMs: number): void {
+  breaker.failures++;
+  if (breaker.failures >= OFFICIAL_IMAGES_BREAKER_THRESHOLD) {
+    breaker.openUntil = nowMs + OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS;
+    breaker.failures = 0;
+  }
+}
+
+function noteOfficialImagesSuccess(): void {
+  breaker.failures = 0;
+  breaker.openUntil = 0;
+}
+
 function cacheSet(key: string, entry: CacheEntry): void {
   if (cache.has(key)) cache.delete(key);
   cache.set(key, entry);
@@ -58,6 +103,8 @@ export function officialImagesCacheSize(): number {
 export function clearOfficialImagesCache(): void {
   cache.clear();
   inflight.clear();
+  breaker.failures = 0;
+  breaker.openUntil = 0;
 }
 
 /** 测试用：当前在途请求数 */
@@ -112,6 +159,8 @@ export async function officialImages(
   }
   const pending = inflight.get(key);
   if (pending) return pending;
+  // 熔断打开：直接降级（调用方回退 HSJSON 普图），不让弹窗替一个已知挂掉的端点等超时
+  if (breaker.openUntil > now()) return null;
   const run = fetchOfficialImages(key, dbfId, name, locale, opts?.timeoutMs ?? 15_000, now);
   inflight.set(key, run);
   try {
@@ -133,12 +182,14 @@ async function fetchOfficialImages(
     const url = `https://hearthstone.blizzard.com/en-us/api/cards?locale=${locale}&collectible=0,1&textFilter=${encodeURIComponent(
       name,
     )}&pageSize=100`;
-    // 统一网络入口（P2-20a）：UA + 超时；不重试——传输失败不写缓存，下次调用天然重试
+    // 统一网络入口（P2-20a）：UA + 超时 + 指数退避重试（D7）。
+    // 传输失败仍不写负缓存，下次调用天然重试；连续失败由熔断兜底，不至于每次悬停都等满超时。
     const raw = await fetchJsonLimited(url, {
       maxBytes: OFFICIAL_IMAGES_MAX_RESPONSE_BYTES,
       timeoutMs,
       userAgent: HEARTHMATE_USER_AGENT,
-      maxAttempts: 1,
+      maxAttempts: OFFICIAL_IMAGES_MAX_ATTEMPTS,
+      retryBaseDelayMs: OFFICIAL_IMAGES_RETRY_BASE_MS,
     });
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
       throw new Error('invalid cards root');
@@ -213,9 +264,12 @@ async function fetchOfficialImages(
         ? { images: null, expiresAt: now() + OFFICIAL_IMAGES_NEGATIVE_TTL_MS }
         : { images: out },
     );
+    noteOfficialImagesSuccess();
     return out;
   } catch {
-    // 传输错误（超时/HTTP 错误/断网）不写负缓存，下次调用重试，避免卡图长期空白
+    // 传输错误（超时/HTTP 错误/断网）不写负缓存，下次调用重试，避免卡图长期空白；
+    // 但要计入熔断，端点整段不可用时冷却期内直接降级。
+    noteOfficialImagesFailure(now());
     return null;
   }
 }
