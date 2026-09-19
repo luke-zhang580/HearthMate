@@ -84,7 +84,7 @@ use super::record::{
     match_duration_bucket, match_month_key, match_rate_from_wl, match_record_key,
     record_matches_key, records_snapshot_hash, same_match_fingerprint, same_stable_source_match,
     sanitize_match_rank, sanitize_match_record, streak_of_newest_first, MATCH_ACTIVE_RECORDS_MAX,
-    MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT,
+    MATCH_PAGE_MAX_LIMIT,
 };
 use super::{DeckFingerprint, NoDeckFingerprint};
 use crate::clock::{Clock, LocalTz};
@@ -603,12 +603,11 @@ impl MatchStore {
         before: Option<&str>,
         include_archived: bool,
     ) -> MatchPage {
+        // TS 还要先把 `Number(limit)` 里的 NaN / 非整数挡掉（缺省回
+        // MATCH_PAGE_DEFAULT_LIMIT）；Rust 的入参已经是 i64，缺省值由调用方
+        // （IPC 层）用 [`MATCH_PAGE_DEFAULT_LIMIT`] 填，这里只做同样的夹紧。
         let safe_offset = offset.max(0) as usize;
-        let safe_limit = limit
-            .clamp(1, MATCH_PAGE_MAX_LIMIT as i64)
-            .max(1)
-            .min(MATCH_PAGE_MAX_LIMIT as i64) as usize;
-        let _ = MATCH_PAGE_DEFAULT_LIMIT; // 缺省值由调用方（IPC 层）填
+        let safe_limit = limit.clamp(1, MATCH_PAGE_MAX_LIMIT as i64) as usize;
         let scope = self.records_in_scope(include_archived);
         let tz = self.tz;
         let records: Vec<MatchRecord> = match filter {

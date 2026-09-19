@@ -28,3 +28,7 @@ path = "tests/matches.rs"
 [[test]]
 name = "arena"
 path = "tests/arena.rs"
+
+[[test]]
+name = "matches_interop"
+path = "tests/matches_interop.rs"
