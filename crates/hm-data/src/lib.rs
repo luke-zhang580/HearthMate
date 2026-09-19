@@ -7,13 +7,36 @@
 //! 反过来 hm-core 不认识这里的任何类型。
 //!
 //! 模块划分见 `docs/rust/00-架构与阶段.md` §3，均由波次 1 填充。
+//!
+//! ## 存储包（W1-stores）的文件全景
+//!
+//! ```text
+//! %APPDATA%\HearthMate\
+//!   matches.json                    活动集快照（JSON 数组，JSON.stringify(_, null, 1)）
+//!   matches.json.wal                WAL：每条前置换行，见 matches::store
+//!   matches.archive.jsonl           滚动归档（append-only JSONL，批次前置换行）
+//!   matches.archive.index.json      归档按月聚合索引（v1；size 即指纹）
+//!   matches.clear-journal.json      clearAll 事务日志（崩溃后启动时回滚）
+//!   matches.pre-clear-<ts>.json     清除前备份（用户改名即可恢复）
+//!   pending-matches.json            落库失败的受控重试队列（v1）
+//!   decks.json / decks.json.wal     卡组库快照 + 增量
+//!   arena.json                      竞技场轮次（{ runs: [...] }；旧版裸数组也读）
+//!   quality.json                    品质档案 v2（{ version: 2, global: { dbfId: premium } }）
+//!   <任意上述文件>.corrupt-<ts>     损坏备份（最多保留 5 份）
+//!   .<文件名>.<pid>.<hex8>.tmp      原子写临时文件（启动期清理超龄的）
+//! ```
+//!
+//! **向后兼容是硬约束**（规格 §0.1 第 3 条）：上面每个文件的字节级格式都与 TS 版一致，
+//! 老用户升级零迁移。逐项字节说明见各子模块的模块级文档。
 
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
+pub mod clock;
+
 pub mod cards {
-    //! 卡库 / 内置快照 / 卡牌系列 / 官方卡表 / 衍生关系 / 品质 / 卡组分析 / 卡组库。
-    //! W1-cards-cloud 与 W1-stores 填充。
+    //! 卡库 / 内置快照 / 卡牌系列 / 官方卡表 / 衍生关系 / 品质 / 卡组分析。
+    //! W1-cards-cloud 填充（卡组库见 [`crate::decklib`]，品质档案见 [`crate::quality`]）。
 }
 
 pub mod art {
@@ -32,18 +55,9 @@ pub mod archetypes {
     //! 原型库与刷新（`data/archetypes.json`）。W1-cards-cloud 填充。
 }
 
-pub mod matches {
-    //! 战绩存储：WAL v2 检查点、归档索引、受控重试队列。W1-stores 填充。
-}
-
-pub mod arena {
-    //! 竞技场轮次存储与修复、赛季窗口、开局码绑定。W1-stores 填充。
-}
-
-pub mod fs {
-    //! 原子写 + fsync 档位 + `.corrupt-<ts>` 备份口径（`src/main/fsSafe.ts`）。W1-stores 填充。
-}
-
-pub mod net {
-    //! 受限 fetch：重定向白名单 / 5 跳 / 体积上限 / 超时（`src/main/fetchSafe.ts`）。W1-stores 填充。
-}
+pub mod arena;
+pub mod decklib;
+pub mod fs;
+pub mod matches;
+pub mod net;
+pub mod quality;

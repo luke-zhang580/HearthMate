@@ -1,0 +1,1767 @@
+//! 竞技场轮次存储（TS：`src/main/arenaStore.ts` 的 `ArenaStore`）。
+//!
+//! # 文件格式（`arena.json`）
+//!
+//! ```text
+//! {"runs":[{"id":"…","runKey":"draft:1000000003","startTs":1789767416190,
+//!           "heroCardId":"HERO_01q","picks":[{"cardId":"…","name":"…"}],
+//!           "deck":[{"cardId":"…","count":1}],"deckCodes":["AAEB…"],
+//!           "mode":"underground","redrafting":true,"redrafted":true,"done":true}]}
+//! ```
+//!
+//! 写出用 `JSON.stringify({runs}, null, 1)`。**读**兼容两种根：新版 `{runs: [...]}`
+//! 与旧版**裸数组** `[...]`——升级零迁移正是靠这一条。
+//!
+//! # 轮次状态机
+//!
+//! ```text
+//!            OnBegin(runKey?)                     OnRedraftBegin
+//!  ┌──────────────────────────┐            ┌────────────────────────┐
+//!  │                          ▼            │                        ▼
+//! (无)  ──►  进行中的 run ──►  快照批次（OnChoicesAndContents）──►  权威牌集
+//!                │                                │
+//!                │  Client chooses → picks        │  contains → staging
+//!                │                                ▼
+//!                └──►  SetDraftMode=IN_REWARDS / NO_ACTIVE_DRAFT  ──►  done
+//! ```
+//!
+//! 几条不显然但要命的规则：
+//!
+//! - **快照按稳定键绑定轮次，不借用 `current()`**：延迟到达的旧快照绝不能切走活跃新轮
+//!   （`staging_run_id`）。
+//! - **`mode` 与 `contains` 按日志顺序一一对应**（`mode_run_ids` 队列）：
+//!   连续延迟快照必须逐个消费，不能让后者覆盖前者；相邻
+//!   `IN_REWARDS → NO_ACTIVE_DRAFT` 属同一结束边沿，只消费一个 run。
+//! - **非重抽的 contains 快照走合并**（张数只升不降、不删未列出的牌）：
+//!   快照往往缺套牌包复份，26 行不得把 30 张权威牌组压短。重抽快照 /
+//!   侧车 slots / 完整开局码一律整表替换（错一帧下一帧即纠正）。
+//! - **拒写闸门**：读盘 I/O 失败（`load_failed`）或损坏未备份（`snapshot_unprotected`）
+//!   时一律不写盘——否则净化后的内存会把原始坏档或完整历史覆盖掉。
+//!
+//! # 与 TS 的一处结构差异：防抖定时器
+//!
+//! TS 用 `setTimeout` 做 250 ms 写盘防抖。Rust 侧存储不自带事件循环，
+//! [`ArenaStoreOptions::persist_debounce_ms`] 为 0 时与 TS 一样**立即写**；
+//! 非 0 时只置脏标志，由 hm-app 在 Tauri 的事件循环里择机调用 [`ArenaStore::flush`]。
+//! 语义（写什么、什么时候拒写）完全一致，只是「谁来掐表」换了人。
+//!
+//! # TS → Rust 对应表
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `new ArenaStore(file, opts)` | [`ArenaStore::open`] |
+//! | `list` / `current` / `issues` | [`ArenaStore::list`] / [`ArenaStore::current`] / [`ArenaStore::issues`] |
+//! | `beginRun` / `beginRedraft` / `markDone` | 同名 snake_case |
+//! | `setHero` / `addPick` | [`ArenaStore::set_hero`] / [`ArenaStore::add_pick`] |
+//! | `beginContains` / `addContains` / `finishContains` | 同名 snake_case |
+//! | `applyAuthoritativeCardIds` / `applyAuthoritativeSlots` | 同名 snake_case |
+//! | `noteQueuedArenaDeckCode` / `applyQueuedArenaDeck` / `flushPendingQueuedDecks` | 同名 snake_case |
+//! | `setRunMode` / `setCurrentMode` / `runForMatchTs` | 同名 snake_case |
+//! | `clearCompletedRuns` / `flush` / `dispose` | 同名 snake_case |
+//! | `setRarityOf` / `setPackageMembersOf` / `clampAllPicks` | 同名 snake_case |
+//! | `beginReplaySession` / `endReplaySession` | 同名 snake_case |
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use hm_core::types::{
+    ArenaDeckEntry, ArenaMode, ArenaPick, ArenaRun, StoreIssue, StoreIssueKind, StoreKind,
+    ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
+};
+use indexmap::{IndexMap, IndexSet};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::deck_sync::{arena_pick_max_copies, deckstring_covers_deck, normalize_arena_picks};
+use crate::clock::Clock;
+use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
+use crate::fs::{
+    cleanup_stale_temp_files, copy_exclusive, prune_corrupt_backups, write_json_atomic,
+    AtomicWriteOptions,
+};
+
+/// 挂起中的开局码上限：轮次还没建起来时先攒着，超出丢最旧（TS `MAX_PENDING_QUEUED_CODES`）。
+const MAX_PENDING_QUEUED_CODES: usize = 16;
+/// 写盘防抖缺省（TS `DEFAULT_PERSIST_DEBOUNCE_MS`）。
+pub const DEFAULT_PERSIST_DEBOUNCE_MS: u64 = 250;
+/// 单轮选牌上限（TS 里硬编码的 `run.picks.length >= 100`）。
+const MAX_PICKS_PER_RUN: usize = 100;
+
+/// 稀有度查询（TS `opts.rarityOf`）：卡库未就绪时可缺省。
+///
+/// 只影响「传说团队预览折叠」与「张数上限」，与磁盘格式无关。
+pub trait RarityLookup: std::fmt::Debug + Send + Sync {
+    /// 卡的稀有度（`LEGENDARY` / `EPIC` / …）；查不到返回 `None`。
+    fn rarity_of(&self, card_id: &str) -> Option<String>;
+}
+
+/// 面卡 → 礼包子卡（TS `setPackageMembersOf`）。
+pub trait PackageMembers: std::fmt::Debug + Send + Sync {
+    /// 该面卡带的子卡 id 列表。
+    fn members_of(&self, face_card_id: &str) -> Option<Vec<String>>;
+}
+
+/// `setRunMode` 的三态结果（TS `SetRunModeResult`，规格 R-21）。
+///
+/// 调用方（IPC → 渲染层下拉）**只在 `NotFound` 时回滚显示值**。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetRunModeResult {
+    /// 已写入。
+    Ok,
+    /// 轮次在，但值没变（UI 不必回滚下拉）。
+    Unchanged,
+    /// 轮次已不存在（UI 必须回滚，否则显示一个从未生效的选择）。
+    NotFound,
+}
+
+/// [`ArenaStore::open`] 的可选参数（TS 构造函数的 `opts`）。
+#[derive(Debug, Clone, Default)]
+pub struct ArenaStoreOptions {
+    /// 0 = 立即写（TS 的 `persistDebounceMs: 0`）；非 0 = 只置脏，等 [`ArenaStore::flush`]。
+    pub persist_debounce_ms: u64,
+    /// 墙钟（issue 的 ts、`.corrupt-<ts>` / `.pre-clear-<ts>` 文件名）。
+    pub clock: Clock,
+    /// 稀有度查询。
+    pub rarity_of: Option<Arc<dyn RarityLookup>>,
+}
+
+/// `clearCompletedRuns` 的备份文件名：`<arena.json 去掉扩展名>.pre-clear-<ts>.json`
+/// （TS `arenaPreClearBackupFile`）。
+#[must_use]
+pub fn arena_pre_clear_backup_file(file: &Path, ts: i64) -> PathBuf {
+    let text = file.to_string_lossy();
+    let base = text
+        .strip_suffix(".json")
+        .map_or_else(|| text.to_string(), str::to_string);
+    PathBuf::from(format!("{base}.pre-clear-{ts}.json"))
+}
+
+/// 磁盘根形状（TS 里读的时候兼容两种）。
+#[derive(Debug, Serialize)]
+struct ArenaFile<'a> {
+    runs: &'a [ArenaRun],
+}
+
+fn clip(text: &str, max: usize) -> String {
+    crate::matches::record::clip_utf16(text, max)
+}
+
+/// 一条轮次记录的清洗（TS `sanitizeArenaRun`）。`None` = 整条丢弃。
+fn sanitize_arena_run(raw: &Value) -> Option<ArenaRun> {
+    let v = raw.as_object()?;
+    let id = v.get("id")?.as_str().filter(|s| !s.is_empty())?;
+    // 旧存档可能缺 startTs；缺省为 0。类型非法则整条丢弃。
+    let start_ts = match v.get("startTs") {
+        None | Some(Value::Null) if !v.contains_key("startTs") => 0,
+        None => 0,
+        Some(Value::Null) => return None,
+        Some(value) => value.as_f64().filter(|n| n.is_finite())? as i64,
+    };
+    let picks: Vec<ArenaPick> = v
+        .get("picks")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|pick| {
+                    let obj = pick.as_object()?;
+                    let card_id = obj.get("cardId")?.as_str()?;
+                    let name = obj.get("name")?.as_str()?;
+                    Some(ArenaPick {
+                        card_id: clip(card_id, 128),
+                        name: clip(name, 500),
+                    })
+                })
+                .take(100)
+                .collect()
+        })
+        .unwrap_or_default();
+    let deck: Option<Vec<ArenaDeckEntry>> = v.get("deck").and_then(Value::as_array).map(|rows| {
+        rows.iter()
+            .filter_map(|card| {
+                let obj = card.as_object()?;
+                let card_id = obj.get("cardId")?.as_str()?;
+                let count = obj.get("count")?.as_f64().filter(|n| n.is_finite())?;
+                Some(ArenaDeckEntry {
+                    card_id: clip(card_id, 128),
+                    count: count.floor().clamp(0.0, 100.0) as i64,
+                })
+            })
+            .take(200)
+            .filter(|card| card.count > 0)
+            .collect()
+    });
+    let run_key_aliases = v
+        .get("runKeyAliases")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|k| k.as_str().filter(|s| !s.is_empty()))
+                .take(20)
+                .map(|k| clip(k, 256))
+                .collect::<Vec<_>>()
+        });
+    let deck_codes = v
+        .get("deckCodes")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            let codes: Vec<String> = rows
+                .iter()
+                .filter_map(|c| c.as_str().filter(|s| !s.is_empty()))
+                .map(|c| clip(c, 2048))
+                .collect();
+            let tail = codes.len().saturating_sub(ARENA_RUN_MAX_DECK_CODES);
+            let codes = codes[tail..].to_vec();
+            (!codes.is_empty()).then_some(codes)
+        });
+    Some(ArenaRun {
+        id: clip(id, 128),
+        run_key: v
+            .get("runKey")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|k| clip(k, 256)),
+        run_key_aliases,
+        start_ts,
+        hero_card_id: v
+            .get("heroCardId")
+            .and_then(Value::as_str)
+            .map(|h| clip(h, 128)),
+        picks,
+        deck,
+        redrafting: (v.get("redrafting") == Some(&Value::Bool(true))).then_some(true),
+        redrafted: (v.get("redrafted") == Some(&Value::Bool(true))).then_some(true),
+        deck_codes,
+        mode: match v.get("mode").and_then(Value::as_str) {
+            Some("normal") => Some(ArenaMode::Normal),
+            Some("underground") => Some(ArenaMode::Underground),
+            _ => None,
+        },
+        done: (v.get("done") == Some(&Value::Bool(true))).then_some(true),
+    })
+}
+
+/// 快照张数合并（TS `mergeArenaSnapshotCounts`，规格 X-01）。
+///
+/// 重抽才整表替换。非重抽：空 contains / 缺套牌包复份**不得**把更完整的权威牌组改短。
+#[must_use]
+pub fn merge_arena_snapshot_counts(
+    incoming: &IndexMap<String, i64>,
+    existing: Option<&[ArenaDeckEntry]>,
+    replace: bool,
+) -> IndexMap<String, i64> {
+    if replace {
+        return incoming.clone();
+    }
+    let mut prev: IndexMap<String, i64> = IndexMap::new();
+    for row in existing.unwrap_or_default() {
+        if row.card_id.is_empty() {
+            continue;
+        }
+        prev.insert(row.card_id.clone(), row.count.max(0));
+    }
+    if incoming.is_empty() {
+        return prev;
+    }
+    if prev.is_empty() {
+        return incoming.clone();
+    }
+    let mut out = prev;
+    for (id, n) in incoming {
+        let cur = out.get(id).copied().unwrap_or(0);
+        out.insert(id.clone(), (*n).max(cur));
+    }
+    out
+}
+
+/// 竞技场轮抽记录（`arena.json`）。
+#[derive(Debug)]
+pub struct ArenaStore {
+    file: PathBuf,
+    runs: Vec<ArenaRun>,
+    /// `OnChoicesAndContents` 快照暂存；`None` = 没有批次，`Some(vec![])` = 权威空快照。
+    staging: Option<Vec<String>>,
+    /// 当前快照明确绑定的 run；**不能借用 `current()`**，延迟旧快照不得切走活跃新轮。
+    staging_run_id: Option<String>,
+    /// 当前快照批次的日志时间；`finish_contains` 兜底新建 run 时作 `startTs`。
+    staging_ts: Option<i64>,
+    /// Decks.log 开局码已解出、但对应 `draft:id` 轮次尚未出现。
+    pending_queued_slots: IndexMap<String, Vec<ArenaDeckEntry>>,
+    /// 轮次尚未出现时挂起的开局码（规格 D3）：deckId → 卡组码。
+    pending_queued_codes: IndexMap<String, String>,
+    /// 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。
+    mode_run_ids: Vec<String>,
+    /// 相邻 `IN_REWARDS → NO_ACTIVE_DRAFT` 属于同一结束边沿，不能消费两个 run。
+    last_mode_signal: Option<String>,
+    dirty: bool,
+    load_failed: bool,
+    snapshot_unprotected: bool,
+    issue_list: Vec<StoreIssue>,
+    persist_warned: bool,
+    persist_debounce_ms: u64,
+    clock: Clock,
+    rarity_of: Option<Arc<dyn RarityLookup>>,
+    package_members_of: Option<Arc<dyn PackageMembers>>,
+    /// 传说团队预览缓冲：连续不同传说的 `Client chooses` 先不落盘，
+    /// 直到出现非传说选牌 / 快照 / 结束时，只提交最后确认的那一队。
+    legendary_browse: Vec<ArenaPick>,
+    /// 一次性日志重放期（规格 A-22）。
+    replaying: bool,
+    rarity_blind_run_ids: IndexSet<String>,
+    /// `Arena.log SetDraftMode`；仅进程内，不落盘。
+    draft_mode: Option<String>,
+    /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
+    ///
+    /// 类型是 `ArenaOfferVM`（W1-cards-cloud 的 `arenaPickScore`），本包只中转，
+    /// 因此存成未解释的 JSON。
+    live_offer: Option<Value>,
+    id_seq: u64,
+    /// 最近一次 `clear_completed_runs` 的备份失败原因（TS `lastClearError`）。
+    pub last_clear_error: Option<String>,
+}
+
+impl ArenaStore {
+    /// 打开（或首次创建）竞技场存储。构造过程永不失败，问题记进 [`ArenaStore::issues`]。
+    #[must_use]
+    pub fn open(file: &Path, opts: ArenaStoreOptions) -> Self {
+        let mut store = Self {
+            file: file.to_path_buf(),
+            runs: Vec::new(),
+            staging: None,
+            staging_run_id: None,
+            staging_ts: None,
+            pending_queued_slots: IndexMap::new(),
+            pending_queued_codes: IndexMap::new(),
+            mode_run_ids: Vec::new(),
+            last_mode_signal: None,
+            dirty: false,
+            load_failed: false,
+            snapshot_unprotected: false,
+            issue_list: Vec::new(),
+            persist_warned: false,
+            persist_debounce_ms: opts.persist_debounce_ms,
+            clock: opts.clock,
+            rarity_of: opts.rarity_of,
+            package_members_of: None,
+            legendary_browse: Vec::new(),
+            replaying: false,
+            rarity_blind_run_ids: IndexSet::new(),
+            draft_mode: None,
+            live_offer: None,
+            id_seq: 0,
+            last_clear_error: None,
+        };
+        // 与 MatchStore 同口径：清掉上次崩溃遗留的原子写临时文件
+        let base = file
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let _ = cleanup_stale_temp_files(
+            &parent_dir(file),
+            &StaleTempOptions {
+                base_name: Some(&base),
+                ..StaleTempOptions::default()
+            },
+        );
+        store.load_from_disk();
+        // 旧存档可能叠了多份传说：有稀有度表时立即裁剪
+        if store.rarity_of.is_some() {
+            store.clamp_all_picks();
+        }
+        store
+    }
+
+    /* ─────────────────────────── 读盘 ─────────────────────────── */
+
+    fn load_from_disk(&mut self) {
+        if !self.file.exists() {
+            return;
+        }
+        let text = match read_text_file_with_retry(&self.file) {
+            Ok(text) => text,
+            Err(error) => {
+                // 瞬时 / 持续 I/O 故障不等于 JSON 损坏；不得改名合法存档。
+                self.load_failed = true;
+                self.note_issue(
+                    StoreIssueKind::ReadError,
+                    None,
+                    None,
+                    None,
+                    Some(error.to_string()),
+                );
+                return;
+            }
+        };
+        let Ok(raw) = serde_json::from_str::<Value>(&text) else {
+            self.runs = Vec::new();
+            self.on_root_corrupt();
+            return;
+        };
+        // 兼容旧版「裸数组」与新版 {runs} 两种格式
+        let candidates = match (&raw, raw.get("runs")) {
+            (_, Some(Value::Array(rows))) => rows.clone(),
+            (Value::Array(rows), _) => rows.clone(),
+            _ => {
+                self.on_root_corrupt();
+                return;
+            }
+        };
+        self.adopt_sanitized_runs(&candidates);
+    }
+
+    /// 清洗后采纳（TS `adoptSanitizedRuns`）。
+    ///
+    /// **备份先行**：复制成功才允许用净化结果重写原文件；复制失败时磁盘上没有第二份副本，
+    /// 本次启动一律拒写（规格 P2-15）——否则构造函数末尾的 `clamp_all_picks`
+    /// 或第一次 `add_pick` 就会把丢条后的 runs 原子写回，被丢掉的轮次再也找不回来。
+    ///
+    /// 超上限的滚动裁剪只是容量策略，**不是损坏**。
+    fn adopt_sanitized_runs(&mut self, candidates: &[Value]) {
+        let sane: Vec<ArenaRun> = candidates.iter().filter_map(sanitize_arena_run).collect();
+        let dropped = candidates.len() - sane.len();
+        self.runs = if sane.len() > MAX_ARENA_RUNS {
+            sane[sane.len() - MAX_ARENA_RUNS..].to_vec()
+        } else {
+            sane
+        };
+        if self.runs.len() == candidates.len() {
+            return;
+        }
+        let backup = self.copy_corrupt();
+        match &backup {
+            Some(_) => {
+                // 原文件仍在（原子写失败不破坏目标）；内存继续使用通过校验的项目
+                let _ = write_json_atomic(
+                    &self.file,
+                    &ArenaFile { runs: &self.runs },
+                    Some(1),
+                    AtomicWriteOptions::durable(),
+                );
+            }
+            None => self.snapshot_unprotected = true,
+        }
+        if dropped > 0 {
+            let name = backup.as_deref().map(base_name);
+            self.note_issue(
+                StoreIssueKind::Corrupt,
+                name,
+                Some(dropped as i64),
+                Some(candidates.len() as i64),
+                None,
+            );
+        }
+    }
+
+    /// 根级损坏（形状不认识 / JSON 解析失败）：先改名备份让位，备份失败即进入拒写模式。
+    fn on_root_corrupt(&mut self) {
+        let backup = self.backup_corrupt();
+        if backup.is_none() {
+            self.snapshot_unprotected = true;
+        }
+        let name = backup.as_deref().map(base_name);
+        self.note_issue(StoreIssueKind::Corrupt, name, None, None, None);
+    }
+
+    fn corrupt_dest(&self) -> PathBuf {
+        let mut name = self.file.as_os_str().to_os_string();
+        name.push(format!(".corrupt-{}", self.clock.now_ms()));
+        PathBuf::from(name)
+    }
+
+    /// 损坏档案改名备份（不阻断启动）；成功返回备份路径。
+    fn backup_corrupt(&self) -> Option<PathBuf> {
+        if !self.file.exists() {
+            return None;
+        }
+        let dest = self.corrupt_dest();
+        fs::rename(&self.file, &dest).ok()?;
+        let _ = prune_corrupt_backups(&self.file, crate::fs::CORRUPT_BACKUP_KEEP);
+        Some(dest)
+    }
+
+    /// 部分记录损坏时先复制备份；原文件保留到净化后的原子写成功。
+    fn copy_corrupt(&self) -> Option<PathBuf> {
+        if !self.file.exists() {
+            return None;
+        }
+        let dest = self.corrupt_dest();
+        // 没有可恢复副本时绝不覆盖原始坏档。
+        copy_exclusive(&self.file, &dest).ok()?;
+        let _ = prune_corrupt_backups(&self.file, crate::fs::CORRUPT_BACKUP_KEEP);
+        Some(dest)
+    }
+
+    fn note_issue(
+        &mut self,
+        kind: StoreIssueKind,
+        backup: Option<String>,
+        dropped: Option<i64>,
+        total: Option<i64>,
+        detail: Option<String>,
+    ) {
+        self.issue_list.retain(|item| item.kind != kind);
+        self.issue_list.push(StoreIssue {
+            store: StoreKind::Arena,
+            kind,
+            ts: self.clock.now_ms(),
+            backup,
+            dropped,
+            total,
+            detail,
+        });
+    }
+
+    fn clear_issue(&mut self, kind: StoreIssueKind) {
+        self.issue_list.retain(|item| item.kind != kind);
+    }
+
+    /// 本次启动以来的存档问题（TS `issues()`，规格 P2-16）。
+    #[must_use]
+    pub fn issues(&self) -> Vec<StoreIssue> {
+        self.issue_list.clone()
+    }
+
+    /* ─────────────────────────── 读接口 ─────────────────────────── */
+
+    /// 全部轮次（按操作顺序；统计窗口请先用 `super::runs::sort_arena_runs_chronologically`）。
+    #[must_use]
+    pub fn list(&self) -> &[ArenaRun] {
+        &self.runs
+    }
+
+    /// 当前未完成的 run（最后一个 `done != true` 的）。
+    #[must_use]
+    pub fn current(&self) -> Option<&ArenaRun> {
+        self.runs.iter().rev().find(|r| r.done != Some(true))
+    }
+
+    fn current_index(&self) -> Option<usize> {
+        self.runs.iter().rposition(|r| r.done != Some(true))
+    }
+
+    /// `Arena.log SetDraftMode` 的最近值（仅进程内）。
+    #[must_use]
+    pub fn draft_mode(&self) -> Option<&str> {
+        self.draft_mode.as_deref()
+    }
+
+    /// 写入 `SetDraftMode`（TS `setDraftMode`）：非 `DRAFTING` 时清掉直播三选一。
+    pub fn set_draft_mode(&mut self, mode: Option<&str>) {
+        self.draft_mode = mode.filter(|m| !m.is_empty()).map(str::to_string);
+        if let Some(mode) = mode.filter(|m| !m.is_empty()) {
+            if mode != "DRAFTING" {
+                self.live_offer = None;
+            }
+        }
+    }
+
+    /// 本进程最近一次内存读到的三选一评分（TS `liveOffer`）。
+    #[must_use]
+    pub fn live_offer(&self) -> Option<&Value> {
+        self.live_offer.as_ref()
+    }
+
+    /// 写入直播三选一（TS `setLiveOffer`）；不落盘。
+    pub fn set_live_offer(&mut self, offer: Option<Value>) {
+        self.live_offer = offer;
+    }
+
+    /// 时间窗包含 `match_ts` 的轮次；早于首轮返回 `None`（TS `runForMatchTs`）。
+    #[must_use]
+    pub fn run_for_match_ts(&self, match_ts: i64) -> Option<&ArenaRun> {
+        let ordered = super::runs::sort_arena_runs_chronologically(&self.runs);
+        ordered
+            .into_iter()
+            .rev()
+            .find(|r| r.start_ts <= match_ts)
+            .and_then(|r| self.runs.iter().find(|x| x.id == r.id))
+    }
+
+    /* ─────────────────────────── 状态机 ─────────────────────────── */
+
+    fn note_run_activity(&mut self) {
+        self.last_mode_signal = None;
+    }
+
+    /// `startTs` 口径（规格 P1-5）：优先日志事件时间——W/L 窗口按对局日志时间过滤，
+    /// 两者必须同钟，否则冷启动 catchup 快放历史日志时轮次窗口整体错位、W/L 绑错轮。
+    fn run_start_ts(&self, ts: Option<i64>) -> i64 {
+        ts.filter(|n| *n > 0).unwrap_or_else(|| self.clock.now_ms())
+    }
+
+    fn new_id(&mut self) -> String {
+        self.id_seq += 1;
+        // TS 是 Date.now().toString(36) + 随机；这里用时钟 + 进程内序号，
+        // 同样只是本地存档主键（金标会按时间序归一为 run-N）。
+        format!("{:x}{:04x}", self.clock.now_ms(), self.id_seq)
+    }
+
+    /// 新建 run 的内部原语；调用方负责处理旧 run 和持久化（TS `appendRun`）。
+    fn append_run(&mut self, run_key: Option<&str>, start_ts: Option<i64>) -> String {
+        let key = run_key.map(str::trim).filter(|k| !k.is_empty());
+        let run = ArenaRun {
+            id: self.new_id(),
+            run_key: key.map(str::to_string),
+            start_ts: self.run_start_ts(start_ts),
+            picks: Vec::new(),
+            ..ArenaRun::default()
+        };
+        let id = run.id.clone();
+        self.runs.push(run);
+        if self.runs.len() > MAX_ARENA_RUNS {
+            self.runs.drain(..self.runs.len() - MAX_ARENA_RUNS);
+        }
+        id
+    }
+
+    fn has_run_key(run: &ArenaRun, key: &str) -> bool {
+        run.run_key.as_deref() == Some(key)
+            || run
+                .run_key_aliases
+                .as_ref()
+                .is_some_and(|a| a.iter().any(|k| k == key))
+    }
+
+    fn find_by_key(&self, key: &str) -> Option<usize> {
+        self.runs.iter().rposition(|r| Self::has_run_key(r, key))
+    }
+
+    /// 开始新一轮（TS `beginRun`）。
+    ///
+    /// 传了稳定 `run_key` 则对已有轮次 upsert；不传保持旧 API 语义：
+    /// 总是开始新轮并结束此前未完成轮次。
+    ///
+    /// `reset_picks`：catchup 整文件重放时清空 picks / deck / redrafting / redrafted，
+    /// 避免多次启动把同一选择叠成传说多份。
+    pub fn begin_run(
+        &mut self,
+        run_key: Option<&str>,
+        ts: Option<i64>,
+        reset_picks: bool,
+    ) -> String {
+        self.note_run_activity();
+        self.commit_legendary_browse();
+        self.finish_contains();
+        let key = run_key.map(str::trim).filter(|k| !k.is_empty());
+        if let Some(key) = key {
+            if let Some(found) = self.find_by_key(key) {
+                let id = self.runs[found].id.clone();
+                let mut changed = false;
+                for (i, other) in self.runs.iter_mut().enumerate() {
+                    if i != found && other.done != Some(true) {
+                        other.done = Some(true);
+                        changed = true;
+                    }
+                }
+                // 重放期间让后续 hero/pick/contains 仍落到同一 run；结算 mode 会恢复 done。
+                if self.runs[found].done == Some(true) {
+                    self.runs[found].done = None;
+                    changed = true;
+                }
+                if reset_picks {
+                    let run = &mut self.runs[found];
+                    if !run.picks.is_empty()
+                        || run.deck.is_some()
+                        || run.redrafting.is_some()
+                        || run.redrafted.is_some()
+                    {
+                        run.picks = Vec::new();
+                        run.deck = None;
+                        run.redrafting = None;
+                        run.redrafted = None;
+                        changed = true;
+                    }
+                }
+                if found != self.runs.len() - 1 {
+                    let run = self.runs.remove(found);
+                    self.runs.push(run);
+                    changed = true;
+                }
+                if changed {
+                    self.persist();
+                }
+                self.flush_pending_queued_decks();
+                return id;
+            }
+        }
+        if let Some(cur) = self.current_index() {
+            self.runs[cur].done = Some(true);
+        }
+        let id = self.append_run(key, ts);
+        self.persist();
+        self.flush_pending_queued_decks();
+        id
+    }
+
+    /// 当前 run 结束（`IN_REWARDS` / `NO_ACTIVE_DRAFT`；TS `markDone`）。
+    pub fn mark_done(&mut self, mode: Option<&str>) {
+        self.commit_legendary_browse();
+        // 先提交当前快照，mode_run_ids 才能反映本信号到达时真正可消费的队列。
+        self.finish_contains();
+        if let Some(mode) = mode {
+            if self.last_mode_signal.as_deref() == Some("IN_REWARDS") && mode == "NO_ACTIVE_DRAFT" {
+                self.last_mode_signal = Some(mode.to_string());
+                return;
+            }
+            // 相邻轮的同类信号在队列仍有项时必须继续消费；队列已空则是同轮重复，
+            // 不得回退 current() 误结束一个尚无快照的新 run。
+            if self.last_mode_signal.as_deref() == Some(mode) && self.mode_run_ids.is_empty() {
+                return;
+            }
+            self.last_mode_signal = Some(mode.to_string());
+        } else {
+            self.last_mode_signal = None;
+        }
+        // mode 与 contains 按日志顺序对应；连续延迟快照必须逐个消费，不能让后者覆盖前者。
+        let pending_run_id = if self.mode_run_ids.is_empty() {
+            None
+        } else {
+            Some(self.mode_run_ids.remove(0))
+        };
+        let index = match pending_run_id {
+            Some(id) => self.runs.iter().position(|item| item.id == id),
+            None => self.current_index(),
+        };
+        let Some(index) = index else { return };
+        self.runs[index].done = Some(true);
+        self.persist();
+    }
+
+    /// 写英雄（TS `setHero`）。`within_contains` = 来自快照头行。
+    pub fn set_hero(&mut self, hero_card_id: &str, within_contains: bool, ts: Option<i64>) {
+        self.note_run_activity();
+        if !within_contains {
+            self.finish_contains();
+        }
+        let index = if within_contains {
+            match self.staging_run_id.clone() {
+                Some(id) => self.runs.iter().position(|item| item.id == id),
+                None => self.current_index(),
+            }
+        } else {
+            self.current_index()
+        };
+        let index = match index {
+            Some(i) => i,
+            None => {
+                let id = self.begin_run(None, ts, false);
+                match self.runs.iter().position(|r| r.id == id) {
+                    Some(i) => i,
+                    None => return,
+                }
+            }
+        };
+        if self.runs[index].hero_card_id.as_deref() == Some(hero_card_id) {
+            return;
+        }
+        self.runs[index].hero_card_id = Some(hero_card_id.to_string());
+        self.persist();
+    }
+
+    fn is_legendary(&self, card_id: &str) -> bool {
+        self.rarity_of
+            .as_ref()
+            .and_then(|r| r.rarity_of(card_id))
+            .is_some_and(|r| r.to_uppercase() == "LEGENDARY")
+    }
+
+    /// 记一次选牌（TS `addPick`）。
+    pub fn add_pick(&mut self, card_id: &str, name: &str, ts: Option<i64>) {
+        self.note_run_activity();
+        self.finish_contains();
+        let safe_card_id = clip(card_id, 128);
+        if safe_card_id.is_empty() {
+            return;
+        }
+        // 卡库未就绪时无法识别传说：直接落盘，待 clamp_all_picks / 日志重放纠正
+        if self.rarity_of.is_some() && self.is_legendary(&safe_card_id) {
+            if self.current_index().is_none() {
+                self.begin_run(None, ts, false);
+            }
+            self.legendary_browse.push(ArenaPick {
+                card_id: safe_card_id,
+                name: clip(name, 500),
+            });
+            if self.legendary_browse.len() > 40 {
+                let drop = self.legendary_browse.len() - 40;
+                self.legendary_browse.drain(..drop);
+            }
+            return;
+        }
+        self.commit_legendary_browse();
+        if self.current_index().is_none() {
+            self.begin_run(None, ts, false);
+        }
+        self.push_pick_raw(&safe_card_id, name, None);
+    }
+
+    /// 直接写入当前 run（已过团队预览判断）；仍受张数上限约束（TS `pushPickRaw`）。
+    fn push_pick_raw(&mut self, card_id: &str, name: &str, ts: Option<i64>) {
+        // 不用 begin_run：避免再次 commit_legendary_browse 打断正在结算的缓冲
+        let index = match self.current_index() {
+            Some(i) => i,
+            None => {
+                let id = self.append_run(None, ts);
+                self.persist();
+                match self.runs.iter().position(|r| r.id == id) {
+                    Some(i) => i,
+                    None => return,
+                }
+            }
+        };
+        let safe_card_id = clip(card_id, 128);
+        if safe_card_id.is_empty() || self.runs[index].picks.len() >= MAX_PICKS_PER_RUN {
+            return;
+        }
+        // A-22：重放期卡库还没就绪，读不到稀有度；记下该轮，set_rarity_of 后补做折叠
+        if self.replaying
+            && self
+                .rarity_of
+                .as_ref()
+                .is_none_or(|r| r.rarity_of(&safe_card_id).is_none())
+        {
+            let id = self.runs[index].id.clone();
+            self.rarity_blind_run_ids.insert(id);
+        }
+        let max = arena_pick_max_copies(
+            self.rarity_of
+                .as_ref()
+                .and_then(|r| r.rarity_of(&safe_card_id))
+                .as_deref(),
+        );
+        let have = self.runs[index]
+            .picks
+            .iter()
+            .filter(|p| p.card_id == safe_card_id)
+            .count();
+        if have >= max {
+            return;
+        }
+        self.runs[index].picks.push(ArenaPick {
+            card_id: safe_card_id,
+            name: clip(name, 500),
+        });
+        self.persist();
+    }
+
+    /// 把缓冲中的传说团队预览结算为「最后确认的那一队」（TS `commitLegendaryBrowse`）。
+    pub fn commit_legendary_browse(&mut self) {
+        if self.legendary_browse.is_empty() {
+            return;
+        }
+        let buffered = std::mem::take(&mut self.legendary_browse);
+        let unique: IndexSet<&str> = buffered.iter().map(|p| p.card_id.as_str()).collect();
+        if unique.len() >= 2 {
+            let Some(face) = buffered.last().cloned() else {
+                return;
+            };
+            self.push_pick_raw(&face.card_id, &face.name, None);
+            let members = self
+                .package_members_of
+                .as_ref()
+                .and_then(|p| p.members_of(&face.card_id))
+                .unwrap_or_default();
+            for id in members {
+                if id.is_empty() || id == face.card_id {
+                    continue;
+                }
+                self.push_pick_raw(&id, "", None);
+            }
+            return;
+        }
+        for p in buffered {
+            self.push_pick_raw(&p.card_id, &p.name, None);
+        }
+    }
+
+    /// 重抽开始（TS `beginRedraft`）：当前 run 置位 `redrafting`（快照替换牌集时自动清除），
+    /// 并永久标记 `redrafted`（供开局码重抽守卫使用，只在 `reset_picks` 重放时删掉）。
+    pub fn begin_redraft(&mut self, ts: Option<i64>) {
+        self.note_run_activity();
+        self.commit_legendary_browse();
+        self.finish_contains();
+        let index = match self.current_index() {
+            Some(i) => i,
+            None => {
+                let id = self.begin_run(None, ts, false);
+                match self.runs.iter().position(|r| r.id == id) {
+                    Some(i) => i,
+                    None => return,
+                }
+            }
+        };
+        self.runs[index].mode = Some(ArenaMode::Underground);
+        self.runs[index].redrafted = Some(true);
+        if self.runs[index].redrafting == Some(true) {
+            self.persist();
+            return;
+        }
+        self.runs[index].redrafting = Some(true);
+        self.persist();
+    }
+
+    /// 对局 `gameType` 回写轮次模式（TS `setCurrentMode`）。
+    ///
+    /// 给了 `match_ts` 时按时间窗定位轮次（与 W/L 归档同口径），
+    /// 冷启动 catchup 重放历史对局也能回写；早于首轮的对局不落任何轮。
+    pub fn set_current_mode(&mut self, mode: ArenaMode, match_ts: Option<i64>) -> bool {
+        let index = match match_ts {
+            Some(ts) => {
+                let id = self.run_for_match_ts(ts).map(|r| r.id.clone());
+                id.and_then(|id| self.runs.iter().position(|r| r.id == id))
+            }
+            None => self.current_index(),
+        };
+        let Some(index) = index else { return false };
+        if self.runs[index].mode == Some(mode) {
+            return false;
+        }
+        self.runs[index].mode = Some(mode);
+        self.persist();
+        true
+    }
+
+    /// UI 显式选择轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次（TS `setRunMode`）。
+    pub fn set_run_mode(&mut self, run_id: &str, mode: ArenaMode) -> SetRunModeResult {
+        let Some(index) = self.runs.iter().position(|item| item.id == run_id) else {
+            return SetRunModeResult::NotFound;
+        };
+        if self.runs[index].mode == Some(mode) {
+            return SetRunModeResult::Unchanged;
+        }
+        self.runs[index].mode = Some(mode);
+        self.persist();
+        SetRunModeResult::Ok
+    }
+
+    /* ─────────────────────── 牌集快照（contains） ─────────────────────── */
+
+    /// 开始一批牌集快照（TS `beginContains`）。
+    ///
+    /// 新批次会显式提交上一批；`run_key` 供调用方把仅有快照的恢复日志绑定到稳定轮次。
+    pub fn begin_contains(
+        &mut self,
+        run_key: Option<&str>,
+        related_run_key: Option<&str>,
+        ts: Option<i64>,
+    ) {
+        self.note_run_activity();
+        self.commit_legendary_browse();
+        self.finish_contains();
+        self.staging_ts = ts;
+        let key = run_key.map(str::trim).filter(|k| !k.is_empty());
+        if let Some(key) = key {
+            if let Some(keyed) = self.find_by_key(key) {
+                // 先记住目标 id：下面可能删掉一个匿名 run，下标会前移
+                let keyed_id = self.runs[keyed].id.clone();
+                let cur = self.current_index();
+                // 只有快照头、没有 OnBegin 的恢复日志会先由 hero 事件建一个匿名 run。
+                // 若稳定键已存在，把这个瞬时匿名 run 合回原轮次，避免重放留下空重复轮次。
+                if let Some(cur) = cur {
+                    let mergeable = cur != keyed
+                        && self.runs[cur].run_key.is_none()
+                        && self.runs[cur].deck.is_none()
+                        && self.runs[cur].redrafting.is_none();
+                    if mergeable {
+                        let hero = self.runs[cur].hero_card_id.clone();
+                        let picks = std::mem::take(&mut self.runs[cur].picks);
+                        if let Some(hero) = hero {
+                            self.runs[keyed].hero_card_id = Some(hero);
+                        }
+                        if !picks.is_empty() {
+                            self.runs[keyed].picks.extend(picks);
+                        }
+                        self.runs.remove(cur);
+                    }
+                }
+                self.staging_run_id = Some(keyed_id);
+            } else {
+                let cur = self.current_index();
+                let related = related_run_key
+                    .map(str::trim)
+                    .filter(|k| !k.is_empty())
+                    .and_then(|k| self.find_by_key(k));
+                if let Some(related) = related {
+                    if !Self::has_run_key(&self.runs[related], key) {
+                        let aliases = self.runs[related]
+                            .run_key_aliases
+                            .get_or_insert_with(Vec::new);
+                        aliases.push(key.to_string());
+                        self.persist();
+                    }
+                    self.staging_run_id = Some(self.runs[related].id.clone());
+                } else if let Some(cur) = cur {
+                    if self.runs[cur].run_key.is_none() {
+                        self.runs[cur].run_key = Some(key.to_string());
+                        self.staging_run_id = Some(self.runs[cur].id.clone());
+                        self.persist();
+                    } else if !Self::has_run_key(&self.runs[cur], key) {
+                        // 无同轮关联证据的新 key 必须新建轮次，不能污染当前 run 的 alias。
+                        self.staging_run_id = Some(self.begin_run(Some(key), ts, false));
+                    }
+                } else {
+                    self.staging_run_id = Some(self.begin_run(Some(key), ts, false));
+                }
+            }
+        }
+        if self.staging_run_id.is_none() {
+            self.staging_run_id = self.current().map(|r| r.id.clone());
+        }
+        self.staging = Some(Vec::new());
+        self.flush_pending_queued_decks();
+    }
+
+    /// 追加快照中的一张牌（TS `addContains`）。
+    pub fn add_contains(&mut self, card_id: &str) {
+        let staging = self.staging.get_or_insert_with(Vec::new);
+        let safe = clip(card_id, 128);
+        if !safe.is_empty() && staging.len() < 100 {
+            staging.push(safe);
+        }
+    }
+
+    /// 显式结束当前 contains 批次并写入权威牌集（TS `finishContains`）。
+    ///
+    /// 重抽：整表替换（空批次会清空旧 deck/picks），并结束 `redrafting`。
+    /// 非重抽：按 [`merge_arena_snapshot_counts`] 合并——空快照保留旧牌组；
+    /// 非空则张数只升不降、不删未列出的牌。**合并语义只在这条路径使用**（规格 X-01）。
+    pub fn finish_contains(&mut self) {
+        let Some(ids) = self.staging.take() else {
+            return;
+        };
+        let staging_ts = self.staging_ts.take();
+        let run_index = self
+            .staging_run_id
+            .clone()
+            .and_then(|id| self.runs.iter().position(|item| item.id == id));
+        if let Some(index) = run_index {
+            let id = self.runs[index].id.clone();
+            if !self.mode_run_ids.contains(&id) {
+                self.mode_run_ids.push(id);
+            }
+        }
+        self.staging_run_id = None;
+        // 日志快照是权威来源：没有可绑定的轮次时兜底新建（内存侧车路径不建轮，见 A-01）。
+        let target = run_index.or_else(|| self.current_index());
+        let replace = target.is_some_and(|i| self.runs[i].redrafting == Some(true));
+        let run_id = run_index.map(|i| self.runs[i].id.clone());
+        self.apply_authoritative_card_ids(&ids, run_id.as_deref(), staging_ts, true, true, replace);
+        self.flush_pending_queued_decks();
+    }
+
+    /// 用权威 cardId 列表写入 run 的 `deck`，并按数量对齐 `picks`
+    /// （TS `applyAuthoritativeCardIds`）。返回是否写入。
+    ///
+    /// `replace = true` 是默认：整表替换，错一帧下一帧即纠正（规格 X-01）；
+    /// 只有 `finish_contains` 的非重抽快照传 `false` 走合并。
+    /// `create_run = false`（缺省）时不新建轮次——侧车每帧调用，
+    /// 无进行中轮次时建幽灵轮会截胡后续 `add_pick`（规格 A-01）。
+    pub fn apply_authoritative_card_ids(
+        &mut self,
+        ids: &[String],
+        run_id: Option<&str>,
+        ts: Option<i64>,
+        clear_redrafting: bool,
+        create_run: bool,
+        replace: bool,
+    ) -> bool {
+        let mut index = run_id.and_then(|id| self.runs.iter().position(|r| r.id == id));
+        if index.is_none() {
+            index = self.current_index();
+        }
+        let index = match index {
+            Some(i) => i,
+            None => {
+                if !create_run {
+                    return false;
+                }
+                let id = self.append_run(None, ts);
+                match self.runs.iter().position(|r| r.id == id) {
+                    Some(i) => i,
+                    None => return false,
+                }
+            }
+        };
+        let mut incoming: IndexMap<String, i64> = IndexMap::new();
+        for id in ids
+            .iter()
+            .map(|id| clip(id, 128))
+            .filter(|id| !id.is_empty())
+            .take(100)
+        {
+            *incoming.entry(id).or_insert(0) += 1;
+        }
+        let counts =
+            merge_arena_snapshot_counts(&incoming, self.runs[index].deck.as_deref(), replace);
+        let next_deck: Vec<ArenaDeckEntry> = counts
+            .iter()
+            .map(|(card_id, count)| ArenaDeckEntry {
+                card_id: card_id.clone(),
+                count: *count,
+            })
+            .collect();
+        let fingerprint = |deck: &[ArenaDeckEntry]| {
+            deck.iter()
+                .map(|d| format!("{}x{}", d.card_id, d.count))
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        let prev_fp = fingerprint(self.runs[index].deck.as_deref().unwrap_or_default());
+        let next_fp = fingerprint(&next_deck);
+        // 快照是权威牌集：按数量裁掉不在牌集中的 picks，再把缺失的补到尾部。
+        let mut budget = counts.clone();
+        let mut next_picks: Vec<ArenaPick> = Vec::new();
+        for pick in &self.runs[index].picks {
+            let left = budget.get(&pick.card_id).copied().unwrap_or(0);
+            if left <= 0 {
+                continue;
+            }
+            budget.insert(pick.card_id.clone(), left - 1);
+            next_picks.push(pick.clone());
+        }
+        for (card_id, left) in &budget {
+            let mut i = 0;
+            while i < *left && next_picks.len() < MAX_PICKS_PER_RUN {
+                next_picks.push(ArenaPick {
+                    card_id: card_id.clone(),
+                    name: String::new(),
+                });
+                i += 1;
+            }
+        }
+        let picks_same = next_picks.len() == self.runs[index].picks.len()
+            && next_picks
+                .iter()
+                .zip(&self.runs[index].picks)
+                .all(|(a, b)| a.card_id == b.card_id);
+        let cleared_redraft = clear_redrafting && self.runs[index].redrafting == Some(true);
+        if prev_fp == next_fp && picks_same && !cleared_redraft {
+            return false;
+        }
+        self.runs[index].deck = Some(next_deck);
+        self.runs[index].picks = next_picks;
+        if cleared_redraft {
+            self.runs[index].redrafting = None;
+        }
+        self.persist();
+        true
+    }
+
+    /// 按 Firestone slots（cardId × count）写入权威牌集（TS `applyAuthoritativeSlots`）。
+    pub fn apply_authoritative_slots(
+        &mut self,
+        slots: &[ArenaDeckEntry],
+        run_id: Option<&str>,
+        clear_redrafting: bool,
+        replace: bool,
+    ) -> bool {
+        let mut ids: Vec<String> = Vec::new();
+        for s in slots {
+            let id = clip(&s.card_id, 128);
+            if id.is_empty() {
+                continue;
+            }
+            let n = s.count.clamp(0, 30);
+            let mut i = 0;
+            while i < n && ids.len() < 100 {
+                ids.push(id.clone());
+                i += 1;
+            }
+        }
+        self.apply_authoritative_card_ids(&ids, run_id, None, clear_redrafting, false, replace)
+    }
+
+    /* ─────────────────────── Decks.log 开局码（D3） ─────────────────────── */
+
+    /// 记下某个 Draft Deck ID 排队时用的开局卡组码（TS `noteQueuedArenaDeckCode`，规格 D3）。
+    ///
+    /// **只存码，不解牌**——因此卡库未就绪、一次性修复重放时都能用。
+    pub fn note_queued_arena_deck_code(&mut self, deck_id: &str, code: &str) -> bool {
+        let id = deck_id.trim();
+        let deck_code = code.trim();
+        if id.is_empty() || deck_code.is_empty() {
+            return false;
+        }
+        self.pending_queued_codes
+            .insert(id.to_string(), deck_code.to_string());
+        if self.pending_queued_codes.len() > MAX_PENDING_QUEUED_CODES {
+            self.pending_queued_codes.shift_remove_index(0);
+        }
+        self.flush_pending_queued_codes()
+    }
+
+    /// 把挂起的开局码落到对应轮次；同一码不重复追加，超过上限丢最旧。
+    fn flush_pending_queued_codes(&mut self) -> bool {
+        if self.pending_queued_codes.is_empty() {
+            return false;
+        }
+        let mut any = false;
+        let snapshot: Vec<(String, String)> = self
+            .pending_queued_codes
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (deck_id, code) in snapshot {
+            let key = format!("draft:{deck_id}");
+            let Some(index) = self.find_by_key(&key) else {
+                continue;
+            };
+            self.pending_queued_codes.shift_remove(&deck_id);
+            let codes = self.runs[index].deck_codes.get_or_insert_with(Vec::new);
+            if codes.contains(&code) {
+                continue;
+            }
+            codes.push(code);
+            if codes.len() > ARENA_RUN_MAX_DECK_CODES {
+                let drop = codes.len() - ARENA_RUN_MAX_DECK_CODES;
+                codes.drain(..drop);
+            }
+            any = true;
+        }
+        if any {
+            self.persist();
+        }
+        any
+    }
+
+    /// 已解出的开局码牌集（TS `applyQueuedArenaDeck`）。
+    pub fn apply_queued_arena_deck(&mut self, deck_id: &str, slots: &[ArenaDeckEntry]) -> bool {
+        let id = deck_id.trim();
+        if id.is_empty() || slots.is_empty() {
+            return false;
+        }
+        self.pending_queued_slots
+            .insert(id.to_string(), slots.to_vec());
+        self.flush_pending_queued_decks()
+    }
+
+    /// 把已解出的开局码牌集整表落到 `draft:<Deck ID>` 轮次（TS `flushPendingQueuedDecks`）。
+    ///
+    /// - `redrafting` 期间保持挂起，等重抽快照落地后再冲刷；
+    /// - **重抽守卫**（规格 X-01）：轮次重抽过且已有牌组时，开局码必须按张数覆盖当前牌组
+    ///   （只允许补复份 / 补全）；否则是重抽前的陈旧开局码，直接丢弃，
+    ///   不得把换掉的牌加回来。
+    pub fn flush_pending_queued_decks(&mut self) -> bool {
+        // 开局码与牌集来自同一条 Decks.log 记录，冲刷时机一致
+        let codes_written = self.flush_pending_queued_codes();
+        if self.pending_queued_slots.is_empty() {
+            return codes_written;
+        }
+        let mut any = false;
+        let snapshot: Vec<(String, Vec<ArenaDeckEntry>)> = self
+            .pending_queued_slots
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (deck_id, slots) in snapshot {
+            let key = format!("draft:{deck_id}");
+            let Some(index) = self.find_by_key(&key) else {
+                continue;
+            };
+            if self.runs[index].redrafting == Some(true) {
+                continue;
+            }
+            self.pending_queued_slots.shift_remove(&deck_id);
+            let run = &self.runs[index];
+            let stale = run.redrafted == Some(true)
+                && run.deck.as_ref().is_some_and(|d| !d.is_empty())
+                && !deckstring_covers_deck(&slots, run.deck.as_deref());
+            if stale {
+                continue;
+            }
+            let run_id = run.id.clone();
+            if self.apply_authoritative_slots(&slots, Some(&run_id), false, true) {
+                any = true;
+            }
+        }
+        any || codes_written
+    }
+
+    /* ─────────────────────── 稀有度 / 重放 ─────────────────────── */
+
+    /// 卡库就绪后注入 / 更新稀有度查询，并裁剪已有选牌（TS `setRarityOf`）。
+    pub fn set_rarity_of(&mut self, rarity_of: Option<Arc<dyn RarityLookup>>) -> bool {
+        self.rarity_of = rarity_of;
+        if self.rarity_of.is_none() {
+            return false;
+        }
+        // 先补做重放期缺失的团队预览折叠（A-22），再走常规裁剪
+        let renormalized = self.renormalize_rarity_blind_runs();
+        self.clamp_all_picks() || renormalized
+    }
+
+    /// 内存侧车礼包表：面卡 id → 子卡 id 列表（TS `setPackageMembersOf`）。
+    pub fn set_package_members_of(&mut self, lookup: Option<Arc<dyn PackageMembers>>) {
+        self.package_members_of = lookup;
+    }
+
+    /// 重放期读不到稀有度的轮次：卡库就绪后按同口径补折叠（TS `renormalizeRarityBlindRuns`，A-22）。
+    fn renormalize_rarity_blind_runs(&mut self) -> bool {
+        let Some(rarity) = self.rarity_of.clone() else {
+            return false;
+        };
+        if self.rarity_blind_run_ids.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for run in &mut self.runs {
+            if !self.rarity_blind_run_ids.contains(&run.id) {
+                continue;
+            }
+            let next = normalize_arena_picks(&run.picks, rarity.as_ref(), None, true);
+            if next.len() != run.picks.len()
+                || next
+                    .iter()
+                    .zip(&run.picks)
+                    .any(|(a, b)| a.card_id != b.card_id)
+            {
+                run.picks = next;
+                changed = true;
+            }
+        }
+        self.rarity_blind_run_ids.clear();
+        if changed {
+            self.persist();
+        }
+        changed
+    }
+
+    /// 对全部 run：折叠传说团队预览 + 张数上限（TS `clampAllPicks`）；有改动则落盘并返回 true。
+    pub fn clamp_all_picks(&mut self) -> bool {
+        let Some(rarity) = self.rarity_of.clone() else {
+            return false;
+        };
+        self.commit_legendary_browse();
+        let mut changed = false;
+        for run in &mut self.runs {
+            let next = normalize_arena_picks(&run.picks, rarity.as_ref(), None, false);
+            if next.len() != run.picks.len()
+                || next
+                    .iter()
+                    .zip(&run.picks)
+                    .any(|(a, b)| a.card_id != b.card_id)
+            {
+                run.picks = next;
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist();
+        }
+        changed
+    }
+
+    /// 开始一份日志文件的重放（TS `beginReplaySession`，规格 A-22）。
+    pub fn begin_replay_session(&mut self) {
+        self.replaying = true;
+    }
+
+    /// 结束一份日志文件的重放（TS `endReplaySession`）。
+    ///
+    /// 提交缓冲，并清掉只在单个会话内有意义的状态——mode 队列、结束边沿、
+    /// 传说预览、快照暂存——避免相邻会话的信号串连。
+    pub fn end_replay_session(&mut self) {
+        self.replaying = false;
+        self.commit_legendary_browse();
+        self.finish_contains();
+        self.mode_run_ids.clear();
+        self.last_mode_signal = None;
+        self.legendary_browse.clear();
+        self.staging = None;
+        self.staging_run_id = None;
+        self.staging_ts = None;
+    }
+
+    /* ─────────────────────── 清理 / 落盘 ─────────────────────── */
+
+    /// 移除已结束轮次的历史记录（保留进行中）；返回删除条数（TS `clearCompletedRuns`）。
+    ///
+    /// 破坏性操作：先把当前全量写到 `<file>.pre-clear-<ts>.json`，
+    /// **备份失败即放弃**（返回 0，`last_clear_error` 透出原因），
+    /// 绝不在无备份的情况下删数据（规格 §3.1）。
+    pub fn clear_completed_runs(&mut self) -> usize {
+        self.last_clear_error = None;
+        let doomed = self.runs.iter().filter(|r| r.done == Some(true)).count();
+        if doomed == 0 {
+            return 0;
+        }
+        let backup_file = arena_pre_clear_backup_file(&self.file, self.clock.now_ms());
+        if let Err(error) = write_json_atomic(
+            &backup_file,
+            &ArenaFile { runs: &self.runs },
+            Some(1),
+            AtomicWriteOptions::durable(),
+        ) {
+            let text = error.to_string();
+            tracing::warn!("[arena] clearCompletedRuns: backup failed, nothing removed: {text}");
+            self.last_clear_error = Some(text);
+            return 0;
+        }
+        let before = self.runs.len();
+        self.runs.retain(|r| r.done != Some(true));
+        let removed = before - self.runs.len();
+        if removed > 0 {
+            self.persist();
+        }
+        removed
+    }
+
+    /// 立即同步写盘并结算所有缓冲（TS `flush`）。
+    pub fn flush(&mut self) -> bool {
+        self.commit_legendary_browse();
+        self.finish_contains();
+        if !self.dirty {
+            return true;
+        }
+        self.write_now()
+    }
+
+    /// 冲刷并释放（TS `dispose`）。Rust 侧 [`Drop`] 也会做同样的事。
+    pub fn dispose(&mut self) {
+        self.flush();
+    }
+
+    /// 是否有未落盘的改动。
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn persist(&mut self) {
+        self.dirty = true;
+        if self.persist_debounce_ms == 0 {
+            self.write_now();
+        }
+        // 非 0：只置脏，由 hm-app 在事件循环里择机 flush（见模块文档）
+    }
+
+    fn write_now(&mut self) -> bool {
+        // 未成功加载原存档、或损坏档案没能留下备份时，禁止以空 / 部分内存覆盖它（P2-15）；
+        // 留待下次启动恢复，用户也还能从原文件 / .corrupt-<ts> 里捞回历史轮次。
+        if self.load_failed || self.snapshot_unprotected {
+            return false;
+        }
+        match write_json_atomic(
+            &self.file,
+            &ArenaFile { runs: &self.runs },
+            Some(1),
+            AtomicWriteOptions::durable(),
+        ) {
+            Ok(()) => {
+                self.dirty = false;
+                self.clear_issue(StoreIssueKind::PersistFailed);
+                self.persist_warned = false;
+                true
+            }
+            Err(error) => {
+                let text = error.to_string();
+                self.dirty = true;
+                self.note_issue(
+                    StoreIssueKind::PersistFailed,
+                    None,
+                    None,
+                    None,
+                    Some(text.clone()),
+                );
+                if !self.persist_warned {
+                    self.persist_warned = true;
+                    tracing::warn!("[arena] persist failed: {text}");
+                }
+                false
+            }
+        }
+    }
+}
+
+impl Drop for ArenaStore {
+    /// 与 TS 的 `process.on('exit', flush)` 同口径：析构时尽力把缓冲落盘。
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+fn base_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn opts() -> ArenaStoreOptions {
+        ArenaStoreOptions {
+            persist_debounce_ms: 0,
+            clock: Clock::Fixed(1_789_819_200_000),
+            rarity_of: None,
+        }
+    }
+
+    #[test]
+    fn legacy_bare_array_root_is_accepted() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        std::fs::write(
+            &file,
+            json!([{ "id": "a", "startTs": 1, "picks": [] }]).to_string(),
+        )
+        .expect("写");
+        let store = ArenaStore::open(&file, opts());
+        assert_eq!(store.list().len(), 1, "旧版裸数组必须照读（升级零迁移）");
+        assert!(store.issues().is_empty());
+    }
+
+    #[test]
+    fn element_corruption_backs_up_before_rewriting() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        std::fs::write(
+            &file,
+            json!({ "runs": [{ "id": "a", "startTs": 1, "picks": [] }, { "nope": 1 }, null] })
+                .to_string(),
+        )
+        .expect("写");
+        let store = ArenaStore::open(&file, opts());
+        assert_eq!(store.list().len(), 1);
+        let issue = &store.issues()[0];
+        assert_eq!(issue.kind, StoreIssueKind::Corrupt);
+        assert_eq!(issue.dropped, Some(2));
+        assert_eq!(issue.total, Some(3));
+        assert!(issue.backup.is_some(), "必须先复制备份再重写");
+        assert!(dir.path().join("arena.json.corrupt-1789819200000").exists());
+    }
+
+    #[test]
+    fn root_corruption_refuses_writes_when_backup_fails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        std::fs::write(&file, b"{ not json").expect("写");
+        // 先占住备份名，让改名备份失败（EEXIST 之外的路径由 rename 覆盖，这里用目录占位）
+        std::fs::create_dir(dir.path().join("arena.json.corrupt-1789819200000")).expect("占位");
+        let mut store = ArenaStore::open(&file, opts());
+        assert!(store.snapshot_unprotected, "没备份成功必须拒写");
+        store.begin_run(None, Some(5), false);
+        assert!(!store.write_now(), "拒写模式下不得落盘");
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("读回"),
+            "{ not json",
+            "原始坏档必须原样保留"
+        );
+    }
+
+    #[test]
+    fn begin_run_upserts_by_stable_key_and_ends_others() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        let a = store.begin_run(Some("draft:1"), Some(100), false);
+        let b = store.begin_run(Some("draft:2"), Some(200), false);
+        assert_ne!(a, b);
+        assert_eq!(store.list()[0].done, Some(true), "开新轮结束旧轮");
+        // 同键再来一次：复用原轮次并把它挪到尾部、清掉 done
+        let again = store.begin_run(Some("draft:1"), Some(300), false);
+        assert_eq!(again, a);
+        assert_eq!(store.list().len(), 2);
+        assert_eq!(store.current().map(|r| r.id.clone()), Some(a));
+        assert_eq!(
+            store.list()[0].start_ts,
+            200,
+            "已有轮次的 startTs 不被改写（不改历史）"
+        );
+    }
+
+    #[test]
+    fn contains_merge_never_shortens_an_authoritative_deck() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        // 侧车整表写入 30 张里的两种
+        store.apply_authoritative_slots(
+            &[
+                ArenaDeckEntry {
+                    card_id: "A".into(),
+                    count: 2,
+                },
+                ArenaDeckEntry {
+                    card_id: "B".into(),
+                    count: 1,
+                },
+            ],
+            None,
+            false,
+            true,
+        );
+        // contains 快照只报了 A×1（缺复份）：不得把 A 压回 1，也不得删掉 B
+        store.begin_contains(None, None, Some(200));
+        store.add_contains("A");
+        store.finish_contains();
+        let deck = store
+            .current()
+            .and_then(|r| r.deck.clone())
+            .expect("有牌集");
+        assert_eq!(deck.len(), 2);
+        assert_eq!(deck[0].count, 2, "张数只升不降");
+        assert!(deck.iter().any(|d| d.card_id == "B"), "未列出的牌不得删");
+    }
+
+    #[test]
+    fn redraft_snapshot_replaces_the_whole_deck() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        store.apply_authoritative_slots(
+            &[ArenaDeckEntry {
+                card_id: "A".into(),
+                count: 2,
+            }],
+            None,
+            false,
+            true,
+        );
+        store.begin_redraft(Some(150));
+        assert_eq!(store.current().and_then(|r| r.redrafting), Some(true));
+        store.begin_contains(None, None, Some(200));
+        store.add_contains("C");
+        store.finish_contains();
+        let run = store.current().expect("有轮次");
+        assert_eq!(run.deck.as_ref().map(Vec::len), Some(1));
+        assert_eq!(
+            run.deck
+                .as_ref()
+                .and_then(|d| d.first())
+                .map(|d| d.card_id.clone()),
+            Some("C".to_string())
+        );
+        assert_eq!(run.redrafting, None, "快照落地即清 redrafting");
+        assert_eq!(run.redrafted, Some(true), "redrafted 是永久标记");
+        assert_eq!(run.mode, Some(ArenaMode::Underground));
+    }
+
+    #[test]
+    fn stale_deckstring_after_redraft_is_discarded() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        store.begin_redraft(Some(150));
+        store.begin_contains(None, None, Some(200));
+        store.add_contains("NEW");
+        store.finish_contains();
+        // 重抽前的陈旧开局码没有 NEW：必须丢弃
+        store.apply_queued_arena_deck(
+            "1",
+            &[ArenaDeckEntry {
+                card_id: "OLD".into(),
+                count: 1,
+            }],
+        );
+        let deck = store
+            .current()
+            .and_then(|r| r.deck.clone())
+            .expect("有牌集");
+        assert_eq!(deck.len(), 1);
+        assert_eq!(deck[0].card_id, "NEW");
+        // 能覆盖当前牌组的完整开局码则允许写入
+        store.apply_queued_arena_deck(
+            "1",
+            &[
+                ArenaDeckEntry {
+                    card_id: "NEW".into(),
+                    count: 1,
+                },
+                ArenaDeckEntry {
+                    card_id: "EXTRA".into(),
+                    count: 1,
+                },
+            ],
+        );
+        let deck = store
+            .current()
+            .and_then(|r| r.deck.clone())
+            .expect("有牌集");
+        assert_eq!(deck.len(), 2);
+    }
+
+    #[test]
+    fn queued_codes_wait_for_their_run() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        assert!(
+            !store.note_queued_arena_deck_code("1", "AAEB"),
+            "轮次还没出现时先挂起"
+        );
+        store.begin_run(Some("draft:1"), Some(100), false);
+        assert_eq!(
+            store.current().and_then(|r| r.deck_codes.clone()),
+            Some(vec!["AAEB".to_string()]),
+            "beginRun 后应冲刷"
+        );
+        // 同码不重复追加
+        store.note_queued_arena_deck_code("1", "AAEB");
+        assert_eq!(
+            store
+                .current()
+                .and_then(|r| r.deck_codes.as_ref().map(Vec::len)),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn adjacent_end_signals_consume_one_run() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        store.begin_run(Some("draft:2"), Some(200), false);
+        // 两份快照按日志顺序排进 mode 队列
+        store.begin_contains(Some("draft:1"), None, Some(150));
+        store.add_contains("A");
+        store.finish_contains();
+        store.begin_contains(Some("draft:2"), None, Some(250));
+        store.add_contains("B");
+        store.finish_contains();
+        let run1 = store.list()[1].id.clone();
+        store.mark_done(Some("IN_REWARDS"));
+        assert_eq!(
+            store
+                .list()
+                .iter()
+                .find(|r| r.id == run1)
+                .and_then(|r| r.done),
+            None,
+            "第一条结束信号只消费队首那一轮"
+        );
+        // 紧随其后的 NO_ACTIVE_DRAFT 属同一结束边沿，不得再消费一轮
+        store.mark_done(Some("NO_ACTIVE_DRAFT"));
+        assert_eq!(
+            store
+                .list()
+                .iter()
+                .find(|r| r.id == run1)
+                .and_then(|r| r.done),
+            None
+        );
+        // 换一个信号（且队列仍有项）才继续消费
+        store.mark_done(Some("IN_REWARDS"));
+        assert_eq!(
+            store
+                .list()
+                .iter()
+                .find(|r| r.id == run1)
+                .and_then(|r| r.done),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn clear_completed_runs_backs_up_first() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let mut store = ArenaStore::open(&file, opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        store.begin_run(Some("draft:2"), Some(200), false);
+        assert_eq!(store.clear_completed_runs(), 1);
+        assert_eq!(store.list().len(), 1);
+        assert!(arena_pre_clear_backup_file(&file, 1_789_819_200_000).exists());
+        assert!(store.last_clear_error.is_none());
+    }
+}

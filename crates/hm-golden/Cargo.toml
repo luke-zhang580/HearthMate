@@ -16,6 +16,9 @@ indexmap.workspace = true
 # 随包卡库快照是 gzip（`data/cards-snapshot-*.json.gz`）；金标重放要按原样读它。
 flate2 = "1"
 
+[dev-dependencies]
+tempfile = "3"
+
 [[test]]
 name = "golden"
 path = "tests/golden.rs"
@@ -47,3 +50,15 @@ path = "tests/bg_vm.rs"
 [[test]]
 name = "tracker_vm"
 path = "tests/tracker_vm.rs"
+
+[[test]]
+name = "matches"
+path = "tests/matches.rs"
+
+[[test]]
+name = "arena"
+path = "tests/arena.rs"
+
+[[test]]
+name = "matches_interop"
+path = "tests/matches_interop.rs"

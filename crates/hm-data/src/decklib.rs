@@ -1,0 +1,687 @@
+//! 卡组库（TS：`src/main/deckLibrary.ts` 的 `DeckLibrary`）。
+//!
+//! # 磁盘格式
+//!
+//! ```text
+//! decks.json       JSON 数组，JSON.stringify(decks, null, 1)
+//!                  [{"id":"…","name":"…","code":"AAEB…","klass":"MAGE",
+//!                    "tags":["天梯"],"notes":"…","createdAt":…,"updatedAt":…}]
+//! decks.json.wal   增量：每条 "\n" + {"op":"put","deck":{…}} | {"op":"remove","id":"…"} + "\n"
+//! ```
+//!
+//! # 为什么要 WAL（规格 D-22）
+//!
+//! 「写盘成功再改内存」是本包所有存储的共同不变量。卡组库上限是
+//! 1000 副 × `notes` ≤ 100K 字符——每次点「保存」都全量重写一遍快照，
+//! 最坏情况是上百 MB 的序列化落在一次点击上。改成每次只 fsync 追加**这一条**操作，
+//! 攒够 [`MAX_DECK_WAL_OPS`] 条再压成快照：单次写入量与库规模无关，
+//! 不变量一点没松（追加失败即返回错误、内存不动）。
+//!
+//! # 拒写闸门
+//!
+//! 读盘 I/O 失败、内容损坏未备份、或元素级损坏备份了却没能重写——
+//! 三种情况都置位 `load_failed`，此后 `save` / `update` / `remove` 一律返回
+//! [`DeckLibraryError::LoadFailed`]，`compact` 直接跳过。内存里那份是**不完整**的，
+//! 写回去就等于用它覆盖用户真实的 `decks.json`。
+//!
+//! # TS → Rust 对应表
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `new DeckLibrary(file)` | [`DeckLibrary::open`] |
+//! | `list` / `save` / `update` / `remove` | 同名 snake_case |
+//! | `issues()` | [`DeckLibrary::issues`] |
+//! | `deckLibraryWalPath` | [`deck_library_wal_path`] |
+//! | `DECK_LIBRARY_LOAD_FAILED` | [`DeckLibraryError::LoadFailed`] |
+//! | `MAX_SAVED_DECKS` / `MAX_DECK_WAL_OPS` | 同名大写常量 |
+//! | `deckLibDisplayName` / `deckHeroClassFromDbf` | [`deck_lib_display_name`] / [`deck_hero_class_from_dbf`] |
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use hm_core::types::{SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
+use serde_json::{json, Value};
+
+use crate::clock::Clock;
+use crate::fs::atomic::{parent_dir, StaleTempOptions};
+use crate::fs::{
+    cleanup_stale_temp_files, is_not_found_error, read_json_array_safe, write_file_atomic,
+    write_json_atomic, ArrayReadOptions, AtomicWriteOptions, FsError, JsonCorruptKind,
+};
+use crate::matches::record::clip_utf16;
+
+/// 卡组库条数上限（TS `MAX_SAVED_DECKS`）。
+pub const MAX_SAVED_DECKS: usize = 1000;
+/// WAL 累计到这么多条就压成快照（TS `MAX_DECK_WAL_OPS`，规格 D-22）。
+pub const MAX_DECK_WAL_OPS: usize = 50;
+
+/// 快照文件 → WAL 文件名（TS `deckLibraryWalPath`）。
+///
+/// 名字进了备份白名单 [`crate::fs::backup::BACKUP_USER_DATA_FILES`]：
+/// 不备份 WAL 等于丢掉最近几次保存 / 删除。
+#[must_use]
+pub fn deck_library_wal_path(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_os_string();
+    name.push(".wal");
+    PathBuf::from(name)
+}
+
+/// 卡组库错误。
+#[derive(Debug, thiserror::Error)]
+pub enum DeckLibraryError {
+    /// 读盘未确认磁盘内容安全，禁止再用内存覆盖 `decks.json`
+    /// （TS `DECK_LIBRARY_LOAD_FAILED`，IPC 原样回传该前缀）。
+    #[error("deck-library-load-failed")]
+    LoadFailed,
+    /// 已达 [`MAX_SAVED_DECKS`]。
+    #[error("deck limit reached")]
+    LimitReached,
+    /// 记录本身非法（缺 id / code，或 name 不是字符串）。
+    #[error("invalid deck")]
+    InvalidDeck,
+    /// 底层文件操作失败。
+    #[error(transparent)]
+    Fs(#[from] FsError),
+}
+
+/// 空名用时间戳兜底；已有名只 trim（TS `deckLibDisplayName`）。
+#[must_use]
+pub fn deck_lib_display_name(name: Option<&str>, fallback: &str) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None => fallback.to_string(),
+    }
+}
+
+/// 英雄 dbfId → 职业（TS `deckHeroClassFromDbf`）。
+#[must_use]
+pub fn deck_hero_class_from_dbf(
+    hero_dbf: Option<i64>,
+    lookup: &dyn Fn(i64) -> Option<String>,
+) -> Option<String> {
+    lookup(hero_dbf?)
+}
+
+/// 一条卡组的清洗（TS `sanitizeSavedDeck`）。
+///
+/// `now_ms` 用于补缺省的 `createdAt` / `updatedAt`。
+#[must_use]
+pub fn sanitize_saved_deck(raw: &Value, now_ms: i64) -> Option<SavedDeck> {
+    let v = raw.as_object()?;
+    let id = v.get("id")?.as_str().filter(|s| !s.is_empty())?;
+    let code = v.get("code")?.as_str().filter(|s| !s.is_empty())?;
+    let name = v.get("name")?.as_str()?;
+    let created_at = v
+        .get("createdAt")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(now_ms, |n| n as i64);
+    let updated_at = v
+        .get("updatedAt")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(created_at, |n| n as i64);
+    Some(SavedDeck {
+        id: clip_utf16(id, 128),
+        name: clip_utf16(name, 500),
+        code: clip_utf16(code, 20_000),
+        klass: v
+            .get("klass")
+            .and_then(Value::as_str)
+            .map(|k| clip_utf16(k, 100)),
+        tags: v
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .take(100)
+                    .map(|t| clip_utf16(t, 100))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        notes: v
+            .get("notes")
+            .and_then(Value::as_str)
+            .map_or_else(String::new, |n| clip_utf16(n, 100_000)),
+        created_at,
+        updated_at,
+    })
+}
+
+/// 新增 / 修改卡组时的可写字段（TS `save` / `update` 的 `partial` / `patch`）。
+#[derive(Debug, Clone, Default)]
+pub struct DeckPatch {
+    /// 卡组名。
+    pub name: Option<String>,
+    /// 卡组码。
+    pub code: Option<String>,
+    /// 职业。
+    pub klass: Option<String>,
+    /// 标签。
+    pub tags: Option<Vec<String>>,
+    /// 备注。
+    pub notes: Option<String>,
+}
+
+/// WAL 行（TS `DeckWalOp`）。
+#[derive(Debug, Clone)]
+enum DeckWalOp {
+    Put(Box<SavedDeck>),
+    Remove(String),
+}
+
+impl DeckWalOp {
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Put(deck) => json!({ "op": "put", "deck": deck }),
+            Self::Remove(id) => json!({ "op": "remove", "id": id }),
+        }
+    }
+}
+
+/// 卡组库。
+#[derive(Debug)]
+pub struct DeckLibrary {
+    file: PathBuf,
+    wal_file: PathBuf,
+    decks: Vec<SavedDeck>,
+    load_failed: bool,
+    issue_list: Vec<StoreIssue>,
+    wal_ops: usize,
+    clock: Clock,
+    id_seq: u64,
+}
+
+fn base_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+impl DeckLibrary {
+    /// 打开（或首次创建）卡组库。构造过程永不失败，问题记进 [`DeckLibrary::issues`]。
+    #[must_use]
+    pub fn open(file: &Path, clock: Clock) -> Self {
+        let mut lib = Self {
+            file: file.to_path_buf(),
+            wal_file: deck_library_wal_path(file),
+            decks: Vec::new(),
+            load_failed: false,
+            issue_list: Vec::new(),
+            wal_ops: 0,
+            clock,
+            id_seq: 0,
+        };
+        let dir = parent_dir(file);
+        for base in [base_name(file), base_name(&lib.wal_file)] {
+            let _ = cleanup_stale_temp_files(
+                &dir,
+                &StaleTempOptions {
+                    base_name: Some(&base),
+                    ..StaleTempOptions::default()
+                },
+            );
+        }
+        let now = clock.now_ms();
+        let read = read_json_array_safe(
+            file,
+            &ArrayReadOptions {
+                rewrite: true,
+                indent: Some(1),
+                clock,
+            },
+            |raw| sanitize_saved_deck(raw, now),
+        );
+        lib.decks = read.value;
+        if let Some(error) = read.read_error {
+            lib.load_failed = true;
+            lib.note_issue(
+                StoreIssueKind::ReadError,
+                None,
+                None,
+                None,
+                Some(error.to_string()),
+            );
+        }
+        if let Some(info) = read.corrupt {
+            if info.backup.is_none() || (info.kind == JsonCorruptKind::Elements && !info.rewritten)
+            {
+                lib.load_failed = true;
+            }
+            lib.note_issue(
+                StoreIssueKind::Corrupt,
+                info.backup.as_deref().map(base_name),
+                info.dropped.map(|n| n as i64),
+                info.total.map(|n| n as i64),
+                None,
+            );
+        }
+        // 快照之后的增量操作（D-22）；**读失败时也重放**——
+        // 这些是比快照更新的真实卡组，且此后一律拒写。
+        lib.replay_wal(now);
+        lib
+    }
+
+    fn note_issue(
+        &mut self,
+        kind: StoreIssueKind,
+        backup: Option<String>,
+        dropped: Option<i64>,
+        total: Option<i64>,
+        detail: Option<String>,
+    ) {
+        self.issue_list.retain(|item| item.kind != kind);
+        self.issue_list.push(StoreIssue {
+            store: StoreKind::Decks,
+            kind,
+            ts: self.clock.now_ms(),
+            backup,
+            dropped,
+            total,
+            detail,
+        });
+    }
+
+    /// 本次启动以来的存档问题（TS `issues()`）。
+    #[must_use]
+    pub fn issues(&self) -> Vec<StoreIssue> {
+        self.issue_list.clone()
+    }
+
+    /// 是否已进入拒写模式。
+    #[must_use]
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
+    /// 快照拷贝（TS `list()`）：调用方改动不会污染内部状态。
+    #[must_use]
+    pub fn list(&self) -> Vec<SavedDeck> {
+        self.decks.clone()
+    }
+
+    /// 条数。
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.decks.len()
+    }
+
+    /// 是否为空。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.decks.is_empty()
+    }
+
+    fn assert_writable(&self) -> Result<(), DeckLibraryError> {
+        if self.load_failed {
+            return Err(DeckLibraryError::LoadFailed);
+        }
+        Ok(())
+    }
+
+    /// 时间前缀便于排查 + 48 位随机（TS `newId`，规格 D-34）。
+    ///
+    /// Rust 侧用「时钟 + 进程内序号」代替 `randomBytes(6)`：
+    /// 这个 id 只是本地存档主键，不跨进程比对。
+    fn new_id(&mut self) -> String {
+        self.id_seq += 1;
+        format!("{:x}{:012x}", self.clock.now_ms(), self.id_seq)
+    }
+
+    /// 新增一套卡组（TS `save`）。
+    ///
+    /// # Errors
+    /// 拒写模式、已达上限、或记录非法 / 落盘失败。
+    pub fn save(&mut self, patch: &DeckPatch) -> Result<SavedDeck, DeckLibraryError> {
+        self.assert_writable()?;
+        if self.decks.len() >= MAX_SAVED_DECKS {
+            return Err(DeckLibraryError::LimitReached);
+        }
+        let now = self.clock.now_ms();
+        let id = self.new_id();
+        let deck = sanitize_saved_deck(
+            &json!({
+                "id": id,
+                "name": patch.name.clone().unwrap_or_default(),
+                "code": patch.code.clone().unwrap_or_default(),
+                "klass": patch.klass,
+                "tags": patch.tags.clone().unwrap_or_default(),
+                "notes": patch.notes.clone().unwrap_or_default(),
+                "createdAt": now,
+                "updatedAt": now,
+            }),
+            now,
+        )
+        .ok_or(DeckLibraryError::InvalidDeck)?;
+        let mut next = self.decks.clone();
+        next.push(deck.clone());
+        self.commit(&DeckWalOp::Put(Box::new(deck.clone())), next)?;
+        Ok(deck)
+    }
+
+    /// 改一套卡组（TS `update`）；id 不存在返回 `Ok(None)`。
+    ///
+    /// `id` 与 `createdAt` 不可改，`updatedAt` 由本方法打。
+    ///
+    /// # Errors
+    /// 拒写模式、记录非法或落盘失败。
+    pub fn update(
+        &mut self,
+        id: &str,
+        patch: &DeckPatch,
+    ) -> Result<Option<SavedDeck>, DeckLibraryError> {
+        self.assert_writable()?;
+        let Some(idx) = self.decks.iter().position(|d| d.id == id) else {
+            return Ok(None);
+        };
+        let cur = self.decks[idx].clone();
+        let now = self.clock.now_ms();
+        let merged = json!({
+            "id": cur.id,
+            "name": patch.name.clone().unwrap_or(cur.name),
+            "code": patch.code.clone().unwrap_or(cur.code),
+            "klass": patch.klass.clone().or(cur.klass),
+            "tags": patch.tags.clone().unwrap_or(cur.tags),
+            "notes": patch.notes.clone().unwrap_or(cur.notes),
+            "createdAt": cur.created_at,
+            "updatedAt": now,
+        });
+        let next_deck = sanitize_saved_deck(&merged, now).ok_or(DeckLibraryError::InvalidDeck)?;
+        let mut next = self.decks.clone();
+        next[idx] = next_deck.clone();
+        self.commit(&DeckWalOp::Put(Box::new(next_deck.clone())), next)?;
+        Ok(Some(next_deck))
+    }
+
+    /// 删一套卡组（TS `remove`）；返回是否真的删掉了。
+    ///
+    /// # Errors
+    /// 拒写模式或落盘失败。
+    pub fn remove(&mut self, id: &str) -> Result<bool, DeckLibraryError> {
+        self.assert_writable()?;
+        let next: Vec<SavedDeck> = self.decks.iter().filter(|d| d.id != id).cloned().collect();
+        if next.len() == self.decks.len() {
+            return Ok(false);
+        }
+        self.commit(&DeckWalOp::Remove(id.to_string()), next)?;
+        Ok(true)
+    }
+
+    /// 增量写盘（TS `commit`，规格 D-22）：**先追加 WAL 再改内存**。
+    fn commit(&mut self, op: &DeckWalOp, next: Vec<SavedDeck>) -> Result<(), DeckLibraryError> {
+        self.assert_writable()?;
+        self.append_wal(op)?;
+        self.decks = next;
+        if self.wal_ops >= MAX_DECK_WAL_OPS {
+            self.compact();
+        }
+        Ok(())
+    }
+
+    fn append_wal(&mut self, op: &DeckWalOp) -> Result<(), DeckLibraryError> {
+        let dir = parent_dir(&self.wal_file);
+        fs::create_dir_all(&dir).map_err(|e| FsError::io("mkdir", &dir, e))?;
+        let mut handle = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.wal_file)
+            .map_err(|e| FsError::io("open", &self.wal_file, e))?;
+        // 每条前置换行：上次崩溃留下半行时，本条仍是独立可恢复的 JSON 行
+        let line = format!("\n{}\n", op.to_json());
+        handle
+            .write_all(line.as_bytes())
+            .map_err(|e| FsError::io("write", &self.wal_file, e))?;
+        handle
+            .sync_all()
+            .map_err(|e| FsError::io("fsync", &self.wal_file, e))?;
+        self.wal_ops += 1;
+        Ok(())
+    }
+
+    /// 把 WAL 逐条套到快照上（TS `replayWal`）；坏行跳过，末尾坏行会被去掉。
+    fn replay_wal(&mut self, now_ms: i64) {
+        let text = match fs::read_to_string(&self.wal_file) {
+            Ok(text) => text,
+            Err(error) => {
+                // ENOENT = 首次使用；其它读失败按快照读失败同口径拒写，
+                // 禁止用不完整内存压缩覆盖 WAL。
+                if is_not_found_error(&error) {
+                    return;
+                }
+                self.load_failed = true;
+                self.note_issue(
+                    StoreIssueKind::ReadError,
+                    None,
+                    None,
+                    None,
+                    Some(format!("wal: {error}")),
+                );
+                return;
+            }
+        };
+        let mut valid_lines: Vec<&str> = Vec::new();
+        let mut invalid = false;
+        for raw_line in text.split('\n') {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if line.trim().is_empty() {
+                continue;
+            }
+            let parsed = serde_json::from_str::<Value>(line)
+                .ok()
+                .and_then(|value| parse_deck_wal_op(&value, now_ms));
+            match parsed {
+                None => {
+                    invalid = true;
+                    continue;
+                }
+                Some(DeckWalOp::Put(deck)) => {
+                    match self.decks.iter().position(|d| d.id == deck.id) {
+                        Some(idx) => self.decks[idx] = *deck,
+                        None => self.decks.push(*deck),
+                    }
+                }
+                Some(DeckWalOp::Remove(id)) => self.decks.retain(|d| d.id != id),
+            }
+            valid_lines.push(line);
+            self.wal_ops += 1;
+        }
+        if invalid {
+            // 原 WAL 仍在；本次已按合法行恢复，下次启动再试
+            let body = if valid_lines.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n", valid_lines.join("\n"))
+            };
+            let _ = write_file_atomic(
+                &self.wal_file,
+                body.as_bytes(),
+                AtomicWriteOptions::durable(),
+            );
+        }
+    }
+
+    /// 快照压缩（TS `compact`）：全量原子重写 `decks.json`，成功后清空 WAL。
+    ///
+    /// 读失败时不压缩（内存可能不完整，绝不覆盖磁盘）；压缩失败只记 issue——
+    /// 操作已在 WAL 里落盘，数据仍完整，下次操作会再试。
+    pub fn compact(&mut self) {
+        if self.load_failed {
+            return;
+        }
+        let result = write_json_atomic(
+            &self.file,
+            &self.decks,
+            Some(1),
+            AtomicWriteOptions::durable(),
+        )
+        .and_then(|()| write_file_atomic(&self.wal_file, b"", AtomicWriteOptions::durable()));
+        match result {
+            Ok(()) => self.wal_ops = 0,
+            Err(error) => self.note_issue(
+                StoreIssueKind::PersistFailed,
+                None,
+                None,
+                None,
+                Some(error.to_string()),
+            ),
+        }
+    }
+}
+
+fn parse_deck_wal_op(value: &Value, now_ms: i64) -> Option<DeckWalOp> {
+    let obj = value.as_object()?;
+    match obj.get("op")?.as_str()? {
+        "put" => Some(DeckWalOp::Put(Box::new(sanitize_saved_deck(
+            obj.get("deck")?,
+            now_ms,
+        )?))),
+        "remove" => {
+            let id = obj.get("id")?.as_str().filter(|s| !s.is_empty())?;
+            Some(DeckWalOp::Remove(id.to_string()))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(name: &str, code: &str) -> DeckPatch {
+        DeckPatch {
+            name: Some(name.to_string()),
+            code: Some(code.to_string()),
+            ..DeckPatch::default()
+        }
+    }
+
+    fn clock() -> Clock {
+        Clock::Fixed(1_768_478_400_000)
+    }
+
+    #[test]
+    fn save_update_remove_round_trip_through_wal() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("decks.json");
+        let id = {
+            let mut lib = DeckLibrary::open(&file, clock());
+            let deck = lib.save(&patch("速攻猎", "AAEB")).expect("保存");
+            lib.update(
+                &deck.id,
+                &DeckPatch {
+                    notes: Some("改过".into()),
+                    ..DeckPatch::default()
+                },
+            )
+            .expect("修改");
+            lib.save(&patch("要删的", "AAEC")).expect("保存");
+            deck.id
+        };
+        // 没 compact：快照还不存在，全靠 WAL 重放
+        assert!(!file.exists());
+        let mut lib = DeckLibrary::open(&file, clock());
+        assert_eq!(lib.len(), 2);
+        assert_eq!(lib.list()[0].notes, "改过");
+        let extra = lib.list()[1].id.clone();
+        assert!(lib.remove(&extra).expect("删除"));
+        assert!(!lib.remove("nope").expect("删不存在的"));
+        drop(lib);
+        let lib = DeckLibrary::open(&file, clock());
+        assert_eq!(lib.len(), 1);
+        assert_eq!(lib.list()[0].id, id);
+    }
+
+    #[test]
+    fn wal_frames_are_newline_wrapped_and_compaction_clears_them() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("decks.json");
+        let mut lib = DeckLibrary::open(&file, clock());
+        lib.save(&patch("a", "AAEB")).expect("保存");
+        let wal = fs::read_to_string(deck_library_wal_path(&file)).expect("读 WAL");
+        assert!(wal.starts_with('\n'), "每条前置换行");
+        lib.compact();
+        assert_eq!(
+            fs::read_to_string(deck_library_wal_path(&file)).expect("读 WAL"),
+            "",
+            "压缩后清空 WAL"
+        );
+        assert!(fs::read_to_string(&file)
+            .expect("读快照")
+            .starts_with("[\n {"));
+    }
+
+    #[test]
+    fn broken_wal_lines_are_dropped_and_healed() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("decks.json");
+        let wal = deck_library_wal_path(&file);
+        fs::write(
+            &wal,
+            "\n{\"op\":\"put\",\"deck\":{\"id\":\"a\",\"name\":\"n\",\"code\":\"AAEB\"}}\n\n{\"op\":\"put\",\"deck\":{\n\n{\"op\":\"nope\"}\n\n{\"op\":\"put\",\"deck\":{\"id\":\"b\",\"name\":\"m\",\"code\":\"AAEC\"}}\n",
+        )
+        .expect("写 WAL");
+        let lib = DeckLibrary::open(&file, clock());
+        assert_eq!(lib.len(), 2);
+        let healed = fs::read_to_string(&wal).expect("读回");
+        assert_eq!(
+            healed.lines().filter(|l| !l.trim().is_empty()).count(),
+            2,
+            "坏行应被剔除并原子重写"
+        );
+    }
+
+    #[test]
+    fn element_corruption_without_backup_blocks_writes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("decks.json");
+        fs::write(&file, r#"[{"id":"a","name":"n","code":"AAEB"},null]"#).expect("写");
+        // 占住备份名，让复制备份失败
+        fs::create_dir(dir.path().join("decks.json.corrupt-1768478400000")).expect("占位");
+        let mut lib = DeckLibrary::open(&file, clock());
+        assert!(lib.load_failed(), "没备份成功必须拒写");
+        let err = lib.save(&patch("x", "AAEB")).expect_err("必须拒绝");
+        assert_eq!(err.to_string(), "deck-library-load-failed");
+        assert_eq!(
+            fs::read_to_string(&file).expect("读回"),
+            r#"[{"id":"a","name":"n","code":"AAEB"},null]"#,
+            "原始文件必须原样保留"
+        );
+    }
+
+    #[test]
+    fn sanitize_requires_id_code_and_name() {
+        let now = 7;
+        assert!(sanitize_saved_deck(&json!({ "id": "a", "code": "c", "name": "" }), now).is_some());
+        assert!(sanitize_saved_deck(&json!({ "id": "", "code": "c", "name": "n" }), now).is_none());
+        assert!(sanitize_saved_deck(&json!({ "id": "a", "name": "n" }), now).is_none());
+        assert!(sanitize_saved_deck(&json!({ "id": "a", "code": "c" }), now).is_none());
+        // 缺时间戳时用 now 补，updatedAt 跟随 createdAt
+        let deck = sanitize_saved_deck(&json!({ "id": "a", "code": "c", "name": "n" }), now)
+            .expect("清洗");
+        assert_eq!((deck.created_at, deck.updated_at), (now, now));
+    }
+
+    #[test]
+    fn display_name_falls_back_on_blank() {
+        assert_eq!(deck_lib_display_name(Some("  x  "), "fb"), "x");
+        assert_eq!(deck_lib_display_name(Some("   "), "fb"), "fb");
+        assert_eq!(deck_lib_display_name(None, "fb"), "fb");
+    }
+
+    #[test]
+    fn limit_is_enforced() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut lib = DeckLibrary::open(&dir.path().join("decks.json"), clock());
+        lib.decks = (0..MAX_SAVED_DECKS)
+            .map(|i| SavedDeck {
+                id: format!("d{i}"),
+                code: "AAEB".into(),
+                ..SavedDeck::default()
+            })
+            .collect();
+        let err = lib.save(&patch("x", "AAEB")).expect_err("必须拒绝");
+        assert_eq!(err.to_string(), "deck limit reached");
+    }
+}

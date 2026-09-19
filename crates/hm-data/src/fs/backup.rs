@@ -1,0 +1,447 @@
+//! 备份包与恢复入口（TS：`src/main/fsSafe.ts` 的 `BACKUP_*` / `backup*` /
+//! `listCorruptBackups` / `restoreUserDataFiles` / `userDataFile`）。
+//!
+//! # 备份包长什么样
+//!
+//! ```text
+//! <用户选的父目录>/hearthmate-backup-2026-09-19T12-00-00-000Z/
+//!   matches.json           ← BACKUP_USER_DATA_FILES 逐个复制（缺文件跳过，不造空档）
+//!   matches.json.wal
+//!   matches.archive.jsonl
+//!   …
+//!   skins/…                ← BACKUP_USER_DATA_TREES 整树复制
+//!   manifest.json          ← { format, version, createdAt, files, entries?, note }
+//! ```
+//!
+//! 写入过程先落在 `.hearthmate-backup-<pid>-<nowMs>.tmp` 暂存目录，成功后整体改名——
+//! 与单文件原子写同一思路（中途失败不会留下半个备份包）。
+//!
+//! # TS → Rust 对应表
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `BACKUP_USER_DATA_FILES` | [`BACKUP_USER_DATA_FILES`] |
+//! | `BACKUP_USER_DATA_TREES` | [`BACKUP_USER_DATA_TREES`] |
+//! | `backupDirStamp(iso)` | [`backup_dir_stamp`] |
+//! | `backupDestDir(parent, stamp)` | [`backup_dest_dir`] |
+//! | `backupStagingDir(parent, pid, nowMs)` | [`backup_staging_dir`] |
+//! | `isBackupDirName(name)` | [`is_backup_dir_name`] |
+//! | `backupCopyUserDataFiles` | [`backup_copy_user_data_files`] |
+//! | `backupCopyUserDataTree` | [`backup_copy_user_data_tree`] |
+//! | `restoreUserDataFiles` | [`restore_user_data_files`] |
+//! | `listCorruptBackups` | [`list_corrupt_backups`] / [`list_corrupt_backups_from`] |
+//! | `backupDigestOf` / `backupFileDigest` | [`BackupManifestEntry`]（sha256 由调用方提供，见下） |
+//! | `backupManifestJson` | [`backup_manifest_json`] |
+//! | `userDataFile` / `backupJoin` | [`user_data_file`] / [`backup_join`] |
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::FsError;
+
+/// 用户目录里可进备份包的文件名；缺文件跳过，不造空档（TS `BACKUP_USER_DATA_FILES`）。
+///
+/// 顺序即 TS 里的顺序，manifest 的 `files` 逐字节可比。
+pub const BACKUP_USER_DATA_FILES: [&str; 13] = [
+    "matches.json",
+    "matches.json.wal",
+    // 只追加的战绩归档与退出时 spill 的待重投队列：不备份等于备份包缺一段历史
+    "matches.archive.jsonl",
+    "pending-matches.json",
+    "decks.json",
+    // 卡组库的增量 WAL（D-22）：不备份等于丢掉最近几次保存 / 删除
+    "decks.json.wal",
+    "settings.json",
+    "arena.json",
+    "quality.json",
+    "meta-stats.json",
+    "archetypes.json",
+    "http-overlay.token",
+    "cloud-endpoints.json",
+];
+
+/// 需要整树复制的用户资源（皮肤底图等）；相对 userData 的单层目录名。
+pub const BACKUP_USER_DATA_TREES: [&str; 1] = ["skins"];
+
+/// 备份清单格式版本（TS `BACKUP_MANIFEST_FORMAT`）。
+pub const BACKUP_MANIFEST_FORMAT: u32 = 2;
+
+/// 清单末尾的固定提示（TS `BACKUP_MANIFEST_NOTE`）。
+pub const BACKUP_MANIFEST_NOTE: &str =
+    "Integration secrets use machine-bound safeStorage and may require re-entry.";
+
+/// 备份目录名前缀（TS `BACKUP_DIR_PREFIX`）。
+const BACKUP_DIR_PREFIX: &str = "hearthmate-backup-";
+
+/// ISO 时间戳改成目录名安全片段（TS `backupDirStamp`）：`:` 与 `.` 换成 `-`。
+#[must_use]
+pub fn backup_dir_stamp(iso: &str) -> String {
+    iso.chars()
+        .map(|c| if c == ':' || c == '.' { '-' } else { c })
+        .collect()
+}
+
+/// 备份包目录（TS `backupDestDir`）。
+#[must_use]
+pub fn backup_dest_dir(parent: &Path, stamp: &str) -> PathBuf {
+    parent.join(format!("{BACKUP_DIR_PREFIX}{stamp}"))
+}
+
+/// 备份写入过程的暂存目录（TS `backupStagingDir`）。
+#[must_use]
+pub fn backup_staging_dir(parent: &Path, pid: u32, now_ms: i64) -> PathBuf {
+    parent.join(format!(".hearthmate-backup-{pid}-{now_ms}.tmp"))
+}
+
+/// 目录名是否是本应用产出的备份包（TS `isBackupDirName`）。
+#[must_use]
+pub fn is_backup_dir_name(name: &str) -> bool {
+    name.starts_with(BACKUP_DIR_PREFIX)
+}
+
+/// 用户目录下的**单层**文件/目录名；拒绝 `../` 与子路径（TS `userDataFile`）。
+///
+/// # Errors
+/// `file_name` 不是单层文件名时返回 [`FsError::EscapesUserData`]。
+pub fn user_data_file(user_data: &Path, file_name: &str) -> Result<PathBuf, FsError> {
+    let single = !file_name.is_empty()
+        && Path::new(file_name).file_name().and_then(|n| n.to_str()) == Some(file_name);
+    if !single {
+        return Err(FsError::EscapesUserData {
+            rel: file_name.to_string(),
+        });
+    }
+    Ok(user_data.join(file_name))
+}
+
+/// 用户目录下的相对路径（备份皮肤树用）；拒绝 `.` / `..` 与绝对路径（TS `userDataRel`）。
+///
+/// # Errors
+/// 段里含 `.` / `..`、为空、或结果逃出 `user_data` 时返回 [`FsError::EscapesUserData`]。
+pub fn user_data_rel(user_data: &Path, rel: &str) -> Result<PathBuf, FsError> {
+    let parts: Vec<&str> = rel
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    let bad = parts.is_empty() || parts.iter().any(|p| *p == "." || *p == "..");
+    if bad {
+        return Err(FsError::EscapesUserData {
+            rel: rel.to_string(),
+        });
+    }
+    let mut dest = user_data.to_path_buf();
+    for part in parts {
+        dest.push(part);
+    }
+    Ok(dest)
+}
+
+/// 备份包内的路径拼接（TS `backupJoin`）：含分隔符走相对路径校验，否则走单层文件名校验。
+///
+/// # Errors
+/// 同 [`user_data_file`] / [`user_data_rel`]。
+pub fn backup_join(root: &Path, name: &str) -> Result<PathBuf, FsError> {
+    if name.contains('/') || name.contains('\\') {
+        user_data_rel(root, name)
+    } else {
+        user_data_file(root, name)
+    }
+}
+
+/// 逐个复制白名单文件（TS `backupCopyUserDataFiles`）；返回实际复制的文件名。
+///
+/// 缺文件跳过（不造空档），任一复制失败即整体返回错误（调用方据此放弃并清暂存目录）。
+///
+/// # Errors
+/// 名称越界或复制失败。
+pub fn backup_copy_user_data_files(
+    names: &[&str],
+    user_data: &Path,
+    dest_dir: &Path,
+) -> Result<Vec<String>, FsError> {
+    let mut copied = Vec::new();
+    for name in names {
+        let src = backup_join(user_data, name)?;
+        if !src.exists() {
+            continue;
+        }
+        let dest = backup_join(dest_dir, name)?;
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+        }
+        fs::copy(&src, &dest).map_err(|e| FsError::io("copy", &src, e))?;
+        copied.push((*name).to_string());
+    }
+    Ok(copied)
+}
+
+/// 从备份目录恢复到目标 userData（TS `restoreUserDataFiles`）：只拷白名单文件。
+///
+/// 旧版备份包里多出的文件（如已废弃的 `history-wiped-v1` 标记）一律不搬。
+///
+/// # Errors
+/// 同 [`backup_copy_user_data_files`]。
+pub fn restore_user_data_files(
+    names: &[&str],
+    backup_dir: &Path,
+    user_data: &Path,
+) -> Result<Vec<String>, FsError> {
+    backup_copy_user_data_files(names, backup_dir, user_data)
+}
+
+/// 复制 userData 下的一棵目录树（TS `backupCopyUserDataTree`）；返回 POSIX 相对路径。缺目录跳过。
+///
+/// # Errors
+/// 路径越界或复制失败。
+pub fn backup_copy_user_data_tree(
+    rel_dir: &str,
+    user_data: &Path,
+    dest_dir: &Path,
+) -> Result<Vec<String>, FsError> {
+    let mut copied = Vec::new();
+    walk_tree(
+        &rel_dir.replace('\\', "/"),
+        user_data,
+        dest_dir,
+        &mut copied,
+    )?;
+    Ok(copied)
+}
+
+fn walk_tree(
+    rel: &str,
+    user_data: &Path,
+    dest_dir: &Path,
+    copied: &mut Vec<String>,
+) -> Result<(), FsError> {
+    let src = user_data_rel(user_data, rel)?;
+    let Ok(meta) = fs::metadata(&src) else {
+        return Ok(()); // 缺目录跳过
+    };
+    if meta.is_dir() {
+        let dest = user_data_rel(dest_dir, rel)?;
+        fs::create_dir_all(&dest).map_err(|e| FsError::io("mkdir", &dest, e))?;
+        let entries = fs::read_dir(&src).map_err(|e| FsError::io("readdir", &src, e))?;
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .filter(|n| n != "." && n != "..")
+            .collect();
+        names.sort();
+        for name in names {
+            walk_tree(&format!("{rel}/{name}"), user_data, dest_dir, copied)?;
+        }
+        return Ok(());
+    }
+    if !meta.is_file() {
+        return Ok(());
+    }
+    let dest = user_data_rel(dest_dir, rel)?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+    }
+    fs::copy(&src, &dest).map_err(|e| FsError::io("copy", &src, e))?;
+    copied.push(rel.to_string());
+    Ok(())
+}
+
+/// 备份清单里的一条（TS `BackupManifestEntry`）。
+///
+/// `sha256` 由调用方（hm-app）算——本包不引 sha2 依赖；
+/// 战绩存储自己的指纹口径见 `matches::store`（v2 检查点用「条数 + 字节数」，不再哈希）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupManifestEntry {
+    /// 备份包内的相对名。
+    pub name: String,
+    /// 字节数。
+    pub bytes: u64,
+    /// 内容 sha256（小写十六进制）。
+    pub sha256: String,
+}
+
+/// 备份清单（TS `backupManifestJson` 的入参 + 固定字段）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupManifest<'a> {
+    format: u32,
+    version: &'a str,
+    created_at: &'a str,
+    files: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entries: Option<&'a [BackupManifestEntry]>,
+    note: &'static str,
+}
+
+/// 备份清单 JSON 文本（TS `backupManifestJson`）：2 空格缩进 + 末尾换行。
+///
+/// # Errors
+/// 序列化失败。
+pub fn backup_manifest_json(
+    version: &str,
+    created_at: &str,
+    files: &[String],
+    entries: Option<&[BackupManifestEntry]>,
+) -> Result<String, FsError> {
+    let manifest = BackupManifest {
+        format: BACKUP_MANIFEST_FORMAT,
+        version,
+        created_at,
+        files,
+        entries,
+        note: BACKUP_MANIFEST_NOTE,
+    };
+    let bytes = super::atomic::to_json_bytes(&manifest, Some(2))?;
+    let mut text = String::from_utf8(bytes).map_err(|_| FsError::InvalidPath {
+        path: PathBuf::from("manifest.json"),
+    })?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// 一个目标文件的全部 `.corrupt-<ts>` 残留（TS `listCorruptBackups` 的元素）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorruptBackupGroup {
+    /// 目标文件名（如 `matches.json`）。
+    pub target: String,
+    /// 备份文件名，**新→旧**。
+    pub backups: Vec<String>,
+}
+
+/// 恢复入口的候选（TS `listCorruptBackups`）：把 `.corrupt-<ts>` 残留按目标文件归类。
+///
+/// 目标按名字升序，每组内部按时间戳降序（新的在前）。
+#[must_use]
+pub fn list_corrupt_backups_from(names: &[String]) -> Vec<CorruptBackupGroup> {
+    use indexmap::IndexMap;
+    let mut by_target: IndexMap<String, Vec<(u128, String)>> = IndexMap::new();
+    for name in names {
+        let Some(idx) = name.rfind(".corrupt-") else {
+            continue;
+        };
+        let (target, rest) = name.split_at(idx);
+        let stamp = &rest[".corrupt-".len()..];
+        if target.is_empty() || stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(ts) = stamp.parse::<u128>() else {
+            continue;
+        };
+        by_target
+            .entry(target.to_string())
+            .or_default()
+            .push((ts, name.clone()));
+    }
+    let mut groups: Vec<CorruptBackupGroup> = by_target
+        .into_iter()
+        .map(|(target, mut list)| {
+            list.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+            CorruptBackupGroup {
+                target,
+                backups: list.into_iter().map(|(_, n)| n).collect(),
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| a.target.cmp(&b.target));
+    groups
+}
+
+/// [`list_corrupt_backups_from`] 的磁盘版；读目录失败返回空表。
+#[must_use]
+pub fn list_corrupt_backups(user_data: &Path) -> Vec<CorruptBackupGroup> {
+    let Ok(entries) = fs::read_dir(user_data) else {
+        return Vec::new();
+    };
+    let names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    list_corrupt_backups_from(&names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_replaces_colon_and_dot() {
+        assert_eq!(
+            backup_dir_stamp("2026-09-19T12:00:00.000Z"),
+            "2026-09-19T12-00-00-000Z"
+        );
+    }
+
+    #[test]
+    fn single_segment_names_only() {
+        let root = Path::new("/u");
+        assert!(user_data_file(root, "matches.json").is_ok());
+        assert!(user_data_file(root, "../x").is_err());
+        assert!(user_data_file(root, "a/b").is_err());
+        assert!(user_data_file(root, "").is_err());
+    }
+
+    #[test]
+    fn rel_paths_reject_dotdot() {
+        let root = Path::new("/u");
+        assert_eq!(
+            user_data_rel(root, "skins/a.png").expect("合法"),
+            Path::new("/u/skins/a.png")
+        );
+        assert!(user_data_rel(root, "skins/../../etc").is_err());
+        assert!(user_data_rel(root, "").is_err());
+    }
+
+    #[test]
+    fn corrupt_backups_group_newest_first() {
+        let names = vec![
+            "matches.json.corrupt-2".to_string(),
+            "matches.json.corrupt-10".to_string(),
+            "arena.json.corrupt-5".to_string(),
+            "matches.json".to_string(),
+            "x.corrupt-abc".to_string(),
+        ];
+        let groups = list_corrupt_backups_from(&names);
+        assert_eq!(
+            groups,
+            vec![
+                CorruptBackupGroup {
+                    target: "arena.json".to_string(),
+                    backups: vec!["arena.json.corrupt-5".to_string()],
+                },
+                CorruptBackupGroup {
+                    target: "matches.json".to_string(),
+                    backups: vec![
+                        "matches.json.corrupt-10".to_string(),
+                        "matches.json.corrupt-2".to_string(),
+                    ],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn manifest_matches_ts_shape() {
+        let files = vec!["matches.json".to_string()];
+        let text =
+            backup_manifest_json("0.9.0", "2026-09-19T12:00:00.000Z", &files, None).expect("清单");
+        assert!(text.ends_with("}\n"));
+        assert!(text.contains("\"format\": 2"));
+        assert!(text.contains("\"createdAt\": \"2026-09-19T12:00:00.000Z\""));
+        assert!(!text.contains("\"entries\""), "entries 缺省时不出现");
+    }
+
+    #[test]
+    fn copy_skips_missing_files() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("u");
+        let dest = dir.path().join("d");
+        fs::create_dir_all(&user).expect("建目录");
+        fs::write(user.join("matches.json"), b"[]").expect("写");
+        let copied =
+            backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, &dest).expect("复制");
+        assert_eq!(copied, vec!["matches.json".to_string()]);
+        assert!(dest.join("matches.json").exists());
+        assert!(!dest.join("settings.json").exists());
+    }
+}

@@ -1,0 +1,841 @@
+//! 单条战绩的清洗、身份键与纯汇总（TS：`src/main/stats.ts` 的 `sanitizeMatchRecord` /
+//! `matchRecordKey` / `matchIdentityPayload` 一组，外加 `src/shared/matches.ts` 的纯函数）。
+//!
+//! # 身份键有三套，互不替代
+//!
+//! | 键 | 形状 | 谁用 |
+//! | --- | --- | --- |
+//! | `sourceKey` | 日志会话目录 + CREATE_GAME 时刻 | 冷启动 catchup 幂等；由 tracker 生成 |
+//! | [`match_record_key`] | `source:<sourceKey>` 或 `legacy:<sha256(身份载荷)>` | WAL 的 note / sidecar / trim 行、归档去重 |
+//! | `matchUiRecordKey` | `source:<sourceKey>` 或 `ts:<ts>` | 渲染层行键（**不是**上面那个，两者不要合并） |
+//!
+//! `legacy:` 的 sha256 会写进 WAL 并被 TS 版读回，因此
+//! [`match_identity_payload`] 必须与 TS 的 `JSON.stringify([...])` **逐字节相同**：
+//! 字段顺序、`undefined → null`、整数不带小数点，一处都不能改。
+//!
+//! # 字符串截断口径
+//!
+//! TS 用 `String.prototype.slice(0, n)`，n 是 **UTF-16 码元数**。这里的
+//! [`clip_utf16`] 按码元计数但只在字符边界切断：正好切开一个代理对时 Rust 少留一个
+//! 字符（JS 会留下一个孤立代理）。除了「恰好在上限处劈开一个星际平面字符」这一种情况，
+//! 两边结果完全一致。
+//!
+//! # TS → Rust 对应表
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `sanitizeMatchRecord` | [`sanitize_match_record`] |
+//! | `sanitizeMatchRank` | [`sanitize_match_rank`] |
+//! | `matchRecordKey` | [`match_record_key`] |
+//! | `recordMatchesKey` | [`record_matches_key`] |
+//! | `matchIdentityPayload` | [`match_identity_payload`] |
+//! | `sameMatchFingerprint` | [`same_match_fingerprint`] |
+//! | `sameStableSourceMatch` | [`same_stable_source_match`] |
+//! | `likelySameLegacyMatch` | [`likely_same_legacy_match`] |
+//! | `collisionFamilyPrefix` / `collisionSourceKey` | [`collision_family_prefix`] / [`collision_source_key`] |
+//! | `stableStringify` / `recordsSnapshotHash` | [`stable_stringify`] / [`records_snapshot_hash`] |
+//! | `matchMonthKey` / `matchDurationBucket` | [`match_month_key`] / [`match_duration_bucket`] |
+//! | `matchOppNameHits` / `matchNoteHits` | [`match_opp_name_hits`] / [`match_note_hits`] |
+//! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
+//! | `matchStreakFrom` / `todayRecordFrom` | [`match_streak_from`] / [`today_record_from`] |
+//! | `matchRankScore` | [`match_rank_score`] |
+
+use hm_core::types::{
+    CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchPlayedCard, MatchRecord, MatchSide,
+    MatchTimelinePlay, RankMedal, StreakResult, StreakVM,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::clock::{civil_from_ms, local_day_start_ms, LocalTz};
+
+/// 战绩活动集上限（TS `MATCH_ACTIVE_RECORDS_MAX` / `MAX_RECORDS`，规格 D-01）。
+pub const MATCH_ACTIVE_RECORDS_MAX: usize = 2000;
+/// 分页 IPC 单页缺省条数（TS `MATCH_PAGE_DEFAULT_LIMIT`）。
+pub const MATCH_PAGE_DEFAULT_LIMIT: usize = 500;
+/// 分页 IPC 单页上限（TS `MATCH_PAGE_MAX_LIMIT`）。
+pub const MATCH_PAGE_MAX_LIMIT: usize = 1000;
+
+/// 按 UTF-16 码元数截断，只在字符边界切（见模块文档）。
+#[must_use]
+pub fn clip_utf16(text: &str, max_units: usize) -> String {
+    let mut units = 0usize;
+    let mut end = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let w = ch.len_utf16();
+        if units + w > max_units {
+            end = idx;
+            return text[..end].to_string();
+        }
+        units += w;
+        end = idx + ch.len_utf8();
+    }
+    text[..end].to_string()
+}
+
+/// `cleanString(value, max)`：非字符串 → `None`；字符串按 UTF-16 截断。
+fn clean_string(value: Option<&Value>, max: usize) -> Option<String> {
+    Some(clip_utf16(value?.as_str()?, max))
+}
+
+/// `finite(value, fallback)`：非有限数 → fallback。
+fn finite(value: Option<&Value>, fallback: f64) -> f64 {
+    value
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .unwrap_or(fallback)
+}
+
+/// 有限数则取，否则 `None`（TS 的 `typeof x === 'number' && Number.isFinite(x)`）。
+fn finite_opt(value: Option<&Value>) -> Option<f64> {
+    value.and_then(Value::as_f64).filter(|n| n.is_finite())
+}
+
+/// `Math.max(0, Math.floor(n))` → i64。
+fn floor_at_least_zero(n: f64) -> i64 {
+    let v = n.floor();
+    if v <= 0.0 {
+        0
+    } else {
+        v as i64
+    }
+}
+
+/// `Math.min(max, Math.max(min, Math.floor(n)))`。
+fn clamp_floor(n: f64, min: i64, max: i64) -> i64 {
+    let v = n.floor();
+    // f64 → i64 前先夹到范围内，避免 NaN/超界转换（NaN 已被 finite 过滤）
+    if v <= min as f64 {
+        min
+    } else if v >= max as f64 {
+        max
+    } else {
+        v as i64
+    }
+}
+
+/// `MatchRecord.myPlayed` / `oppPlayed` 的清洗（TS 里的内联 `played()`）。
+fn sanitize_played(value: Option<&Value>) -> Option<Vec<MatchPlayedCard>> {
+    let arr = value?.as_array()?;
+    let out: Vec<MatchPlayedCard> = arr
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let card_id = obj.get("cardId")?.as_str()?;
+            let name = obj.get("name")?.as_str()?;
+            let count = finite_opt(obj.get("count"))?;
+            Some((card_id, name, count))
+        })
+        .take(500)
+        .map(|(card_id, name, count)| MatchPlayedCard {
+            card_id: clip_utf16(card_id, 200),
+            name: clip_utf16(name, 500),
+            count: floor_at_least_zero(count),
+        })
+        .collect();
+    Some(out)
+}
+
+/// `MatchRecord.timeline` 的清洗。
+fn sanitize_timeline(value: Option<&Value>) -> Option<Vec<MatchTimelinePlay>> {
+    let arr = value?.as_array()?;
+    let out: Vec<MatchTimelinePlay> = arr
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let side = match obj.get("side")?.as_str()? {
+                "me" => MatchSide::Me,
+                "opp" => MatchSide::Opp,
+                _ => return None,
+            };
+            let turn = finite_opt(obj.get("turn"))?;
+            let card_id = obj.get("cardId")?.as_str()?;
+            let name = obj.get("name")?.as_str()?;
+            Some((turn, side, card_id, name))
+        })
+        .take(400)
+        .map(|(turn, side, card_id, name)| MatchTimelinePlay {
+            turn: floor_at_least_zero(turn),
+            side,
+            card_id: clip_utf16(card_id, 200),
+            name: clip_utf16(name, 500),
+        })
+        .collect();
+    Some(out)
+}
+
+/// 段位徽章清洗（TS `sanitizeMatchRank`）：三项全缺即 `None`。
+#[must_use]
+pub fn sanitize_match_rank(raw: Option<&Value>) -> Option<RankMedal> {
+    let obj = raw?.as_object()?;
+    let league = finite_opt(obj.get("league")).map(|n| clamp_floor(n, 0, 10));
+    let stars = finite_opt(obj.get("stars")).map(|n| clamp_floor(n, 0, 10));
+    let legend = finite_opt(obj.get("legend")).map(|n| clamp_floor(n, 1, 20_000));
+    if league.is_none() && stars.is_none() && legend.is_none() {
+        return None;
+    }
+    Some(RankMedal {
+        league,
+        stars,
+        legend,
+    })
+}
+
+/// 战棋「上次战斗」阵容的清洗。
+///
+/// **与 TS 的已知差异**：TS 走 `parseBgBoardExport` → `bgSimSanitize.sanitizeSimBoard`，
+/// 而 `bgSimSanitize` 属于用户已定案**不移植**的战斗模拟一族（规格 §0.1 第 1 条）。
+/// 这里只做与存储相关的结构校验（双方阵容、英雄、等级、有效生命、异常、部落），
+/// 语义等价、不做模拟器专用的深度校验。完整口径待波次 2 与 W1-bg 对齐。
+fn sanitize_bg_last_combat(raw: Option<&Value>) -> Option<MatchBgCombat> {
+    let raw = raw?;
+    // TS 也接受「文本形式」的盘面导出；先尝试按 JSON 文本解析。
+    let owned;
+    let obj = match raw {
+        Value::String(text) => {
+            owned = serde_json::from_str::<Value>(text).ok()?;
+            owned.as_object()?
+        }
+        Value::Object(map) => map,
+        _ => return None,
+    };
+    let board = |key: &str| -> Vec<MatchBgCombatMinion> {
+        obj.get(key)
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(sanitize_bg_minion)
+                    .take(14)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mine = board("mine");
+    let opp = board("opp");
+    if mine.is_empty() && opp.is_empty() {
+        return None; // TS: reason 'no-minions'
+    }
+    let hero = |key: &str| clean_string(obj.get(key), 200).filter(|s| !s.is_empty());
+    let tier = |key: &str| finite_opt(obj.get(key)).map(|n| clamp_floor(n, 1, 7));
+    let health = |key: &str| {
+        finite_opt(obj.get(key))
+            .map(|n| n.floor() as i64)
+            .filter(|n| *n > 0)
+    };
+    let mut available_races: Option<Vec<String>> = obj
+        .get("availableRaces")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            let mut races: Vec<String> = rows
+                .iter()
+                .filter_map(|r| r.as_str().map(|s| clip_utf16(s, 100)))
+                .filter(|s| !s.is_empty())
+                .collect();
+            races.sort();
+            races.dedup();
+            races
+        });
+    if available_races.as_ref().is_some_and(Vec::is_empty) {
+        available_races = None;
+    }
+    Some(MatchBgCombat {
+        mine,
+        opp,
+        my_hero: hero("myHero"),
+        opp_hero: hero("oppHero"),
+        my_tier: tier("myTier"),
+        opp_tier: tier("oppTier"),
+        my_health: health("myHealth"),
+        opp_health: health("oppHealth"),
+        anomaly: clean_string(obj.get("anomaly"), 200).filter(|s| !s.is_empty()),
+        available_races,
+    })
+}
+
+fn sanitize_bg_minion(raw: &Value) -> Option<MatchBgCombatMinion> {
+    let obj = raw.as_object()?;
+    let card_id = clip_utf16(obj.get("cardId")?.as_str()?, 200);
+    if card_id.is_empty() {
+        return None;
+    }
+    let flag = |key: &str| obj.get(key).and_then(Value::as_bool).filter(|b| *b);
+    let int = |key: &str| finite_opt(obj.get(key)).map(|n| n.floor() as i64);
+    let ids = |key: &str| -> Option<Vec<String>> {
+        let rows = obj.get(key)?.as_array()?;
+        let out: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.as_str().map(|s| clip_utf16(s, 200)))
+            .collect();
+        (!out.is_empty()).then_some(out)
+    };
+    let nums = |key: &str| -> Option<Vec<i64>> {
+        let rows = obj.get(key)?.as_array()?;
+        let out: Vec<i64> = rows
+            .iter()
+            .map(|r| r.as_f64().filter(|n| n.is_finite()).unwrap_or(0.0).floor() as i64)
+            .collect();
+        (!out.is_empty()).then_some(out)
+    };
+    Some(MatchBgCombatMinion {
+        cost: int("cost"),
+        taunt: flag("taunt"),
+        divine_shield: flag("divineShield"),
+        poisonous: flag("poisonous"),
+        venomous: flag("venomous"),
+        windfury: flag("windfury"),
+        reborn: flag("reborn"),
+        tech_level: int("techLevel"),
+        cleave: flag("cleave"),
+        mega_windfury: flag("megaWindfury"),
+        enchant_script_nums: nums("enchantScriptNums"),
+        enchant_script_nums2: nums("enchantScriptNums2"),
+        card_id,
+        name: clean_string(obj.get("name"), 500).filter(|s| !s.is_empty()),
+        atk: floor_at_least_zero(finite(obj.get("atk"), 0.0)),
+        health: floor_at_least_zero(finite(obj.get("health"), 0.0)),
+        enchant_card_ids: ids("enchantCardIds"),
+    })
+}
+
+/// 一条战绩的清洗（TS `sanitizeMatchRecord`）。返回 `None` = 该条整体丢弃。
+///
+/// 硬性必填只有两项：有限数 `ts` 与 `result ∈ {WON, LOST, TIED}`。
+#[must_use]
+pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
+    let v = raw.as_object()?;
+    let ts = finite_opt(v.get("ts"))? as i64;
+    // result 必须先是字符串（TS 的早退），再落到三个字面量之一
+    let result = match v.get("result")?.as_str()? {
+        r @ ("WON" | "LOST" | "TIED") => r.to_string(),
+        _ => return None,
+    };
+    Some(MatchRecord {
+        ts,
+        source_key: clean_string(v.get("sourceKey"), 128),
+        game_type: clean_string(v.get("gameType"), 100),
+        format_type: clean_string(v.get("formatType"), 100),
+        scenario_id: finite_opt(v.get("scenarioId")).map(|n| n as i64),
+        my_class: clean_string(v.get("myClass"), 100),
+        opp_class: clean_string(v.get("oppClass"), 100),
+        my_name: clean_string(v.get("myName"), 500),
+        opp_name: clean_string(v.get("oppName"), 500),
+        result,
+        turns: floor_at_least_zero(finite(v.get("turns"), 0.0)),
+        deck_name: clean_string(v.get("deckName"), 500),
+        deck_code: clean_string(v.get("deckCode"), 20_000),
+        duration_sec: floor_at_least_zero(finite(v.get("durationSec"), 0.0)),
+        my_played: sanitize_played(v.get("myPlayed")),
+        opp_played: sanitize_played(v.get("oppPlayed")),
+        timeline: sanitize_timeline(v.get("timeline")),
+        note: clean_string(v.get("note"), 100_000),
+        bg_place: finite_opt(v.get("bgPlace")).map(|n| clamp_floor(n, 1, 8)),
+        bg_hero_card_id: clean_string(v.get("bgHeroCardId"), 200),
+        bg_hero_name: clean_string(v.get("bgHeroName"), 500),
+        bg_rating: finite_opt(v.get("bgRating")).map(|n| clamp_floor(n, 0, 30_000)),
+        bg_last_combat: sanitize_bg_last_combat(v.get("bgLastCombat")),
+        rank: sanitize_match_rank(v.get("rank")),
+        coin_play: match v.get("coinPlay").and_then(Value::as_str) {
+            Some("coin") => Some(CoinPlay::Coin),
+            Some("play") => Some(CoinPlay::Play),
+            _ => None,
+        },
+    })
+}
+
+/// 便捷入口：先清洗再序列化回 `Value`（WAL 重放与测试用）。
+#[must_use]
+pub fn sanitize_match_record_value(raw: &Value) -> Option<Value> {
+    serde_json::to_value(sanitize_match_record(raw)?).ok()
+}
+
+fn opt_str(value: &Option<String>) -> Value {
+    value.as_ref().map_or(Value::Null, |s| json!(s))
+}
+
+fn opt_num(value: Option<i64>) -> Value {
+    value.map_or(Value::Null, |n| json!(n))
+}
+
+/// 对局身份载荷（TS `matchIdentityPayload`）：与 TS 的 `JSON.stringify([...])` 逐字节相同。
+///
+/// 数组里的 `undefined` 会被 `JSON.stringify` 写成 `null`——这里用 [`Value::Null`] 表达同一件事。
+#[must_use]
+pub fn match_identity_payload(record: &MatchRecord) -> String {
+    let played = |rows: &Option<Vec<MatchPlayedCard>>| -> Value {
+        rows.as_ref().map_or(Value::Null, |v| {
+            serde_json::to_value(v).unwrap_or(Value::Null)
+        })
+    };
+    let payload = Value::Array(vec![
+        json!(record.ts),
+        json!(record.result),
+        json!(record.turns),
+        json!(record.duration_sec),
+        opt_str(&record.game_type),
+        opt_str(&record.format_type),
+        opt_num(record.scenario_id),
+        opt_str(&record.my_class),
+        opt_str(&record.opp_class),
+        opt_str(&record.my_name),
+        opt_str(&record.opp_name),
+        opt_str(&record.deck_name),
+        opt_str(&record.deck_code),
+        played(&record.my_played),
+        played(&record.opp_played),
+        opt_num(record.bg_place),
+        opt_str(&record.bg_hero_card_id),
+        opt_str(&record.bg_hero_name),
+    ]);
+    payload.to_string()
+}
+
+fn sha256_hex(input: &str) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// WAL / 归档去重用的稳定键（TS `matchRecordKey`）。
+#[must_use]
+pub fn match_record_key(record: &MatchRecord) -> String {
+    match &record.source_key {
+        Some(key) if !key.is_empty() => format!("source:{key}"),
+        _ => format!("legacy:{}", sha256_hex(&match_identity_payload(record))),
+    }
+}
+
+/// 记录是否命中某个键（TS `recordMatchesKey`）：旧记录额外接受 `ts:<ts>`。
+#[must_use]
+pub fn record_matches_key(record: &MatchRecord, key: &str) -> bool {
+    if match_record_key(record) == key {
+        return true;
+    }
+    record.source_key.as_ref().is_none_or(String::is_empty) && key == format!("ts:{}", record.ts)
+}
+
+/// 指纹相同（TS `sameMatchFingerprint`）：身份载荷相同且 timeline 逐字段相同。
+#[must_use]
+pub fn same_match_fingerprint(left: &MatchRecord, right: &MatchRecord) -> bool {
+    match_identity_payload(left) == match_identity_payload(right) && left.timeline == right.timeline
+}
+
+/// `a == null || b == null || a === b`（TS 里三处 `compatible` 的共同口径）。
+///
+/// **缺失字段是「未知」而不是通配授权**——这条注释在 TS 里写在 `appendUnique` 上，
+/// 正因为如此，多个候选同时兼容时调用方必须放弃合并而不是随便挑一条。
+fn compatible<T: PartialEq>(left: Option<&T>, right: Option<&T>) -> bool {
+    match (left, right) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
+}
+
+/// 同一局的稳定来源判定（TS `sameStableSourceMatch`）。
+#[must_use]
+pub fn same_stable_source_match(left: &MatchRecord, right: &MatchRecord) -> bool {
+    (left.ts - right.ts).abs() <= 30_000
+        && left.result == right.result
+        && left.turns == right.turns
+        && compatible(left.game_type.as_ref(), right.game_type.as_ref())
+        && compatible(left.format_type.as_ref(), right.format_type.as_ref())
+        && compatible(
+            left.bg_hero_card_id.as_ref(),
+            right.bg_hero_card_id.as_ref(),
+        )
+        && compatible(left.my_class.as_ref(), right.my_class.as_ref())
+        && compatible(left.opp_class.as_ref(), right.opp_class.as_ref())
+        && compatible(left.opp_name.as_ref(), right.opp_name.as_ref())
+        && compatible(left.deck_code.as_ref(), right.deck_code.as_ref())
+}
+
+/// 无 sourceKey 的旧记录与新记录是否同一局（TS `likelySameLegacyMatch`）。
+#[must_use]
+pub fn likely_same_legacy_match(legacy: &MatchRecord, incoming: &MatchRecord) -> bool {
+    legacy.source_key.as_ref().is_none_or(String::is_empty)
+        && incoming.source_key.as_ref().is_some_and(|k| !k.is_empty())
+        && (legacy.ts - incoming.ts).abs() <= 30_000
+        && legacy.result == incoming.result
+        && legacy.turns == incoming.turns
+        && compatible(legacy.game_type.as_ref(), incoming.game_type.as_ref())
+        && compatible(legacy.format_type.as_ref(), incoming.format_type.as_ref())
+        && compatible(legacy.deck_code.as_ref(), incoming.deck_code.as_ref())
+        && compatible(legacy.opp_name.as_ref(), incoming.opp_name.as_ref())
+        && compatible(legacy.my_class.as_ref(), incoming.my_class.as_ref())
+        && compatible(legacy.opp_class.as_ref(), incoming.opp_class.as_ref())
+}
+
+/// 碰撞族前缀（TS `collisionFamilyPrefix`）：`collision:v2:<sha256(sourceKey)[0..16]>:`。
+#[must_use]
+pub fn collision_family_prefix(source_key: &str) -> String {
+    let root_hash = &sha256_hex(source_key)[..16];
+    format!("collision:v2:{root_hash}:")
+}
+
+/// 碰撞分流键（TS `collisionSourceKey`）：族前缀 + `sha256(rootKey \0 身份载荷)`。
+#[must_use]
+pub fn collision_source_key(record: &MatchRecord, root_source_key: &str) -> String {
+    let payload = format!("{root_source_key}\u{0}{}", match_identity_payload(record));
+    format!(
+        "{}{}",
+        collision_family_prefix(root_source_key),
+        sha256_hex(&payload)
+    )
+}
+
+/// 键序无关的 JSON 序列化（TS `stableStringify`，规格 D-26）。
+///
+/// 语义对齐 `JSON.stringify`：`undefined` / 函数属性跳过，数组里的 `undefined` 写成 `null`。
+/// Rust 侧没有 `undefined`，[`Value::Null`] 在对象里保留、在数组里也是 `null`——
+/// 两边对本 crate 会产生的值（`serde_json::to_value(MatchRecord)`，可选字段已被
+/// `skip_serializing_if` 省掉）结果相同。
+#[must_use]
+pub fn stable_stringify(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys
+                .into_iter()
+                .map(|k| format!("{}:{}", Value::String(k.clone()), stable_stringify(&map[k])))
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(stable_stringify).collect();
+            format!("[{}]", parts.join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
+/// v1 检查点的全量快照哈希（TS `recordsSnapshotHash`）。只在读到旧 WAL 时才付这个代价。
+#[must_use]
+pub fn records_snapshot_hash(records: &[MatchRecord]) -> String {
+    let value = serde_json::to_value(records).unwrap_or(Value::Null);
+    sha256_hex(&stable_stringify(&value))
+}
+
+/* ───────────────────────── src/shared/matches.ts 的纯函数 ───────────────────────── */
+
+/// `ts → YYYY-MM`（**本地**时区；TS `matchMonthKey`）。
+#[must_use]
+pub fn match_month_key(ts: i64, tz: LocalTz) -> String {
+    let civil = civil_from_ms(ts, tz.offset_minutes(ts));
+    format!("{}-{:02}", civil.year, civil.month)
+}
+
+/// 战绩时长桶（TS `matchDurationBucket`）：<5 分钟 / 5–15 分钟 / >15 分钟。
+#[must_use]
+pub fn match_duration_bucket(sec: i64) -> &'static str {
+    if sec < 300 {
+        "short"
+    } else if sec <= 900 {
+        "mid"
+    } else {
+        "long"
+    }
+}
+
+/// 对手名筛选（TS `matchOppNameHits`）：大小写不敏感子串；`Foo` 能打上 `Foo#1234`。
+#[must_use]
+pub fn match_opp_name_hits(opp_name: Option<&str>, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let Some(name) = opp_name else { return false };
+    let full = name.to_lowercase();
+    if full.contains(&q) {
+        return true;
+    }
+    full.split('#').next().unwrap_or("").contains(&q)
+}
+
+/// 笔记筛选（TS `matchNoteHits`）：空查询恒真；缺笔记按空串比。
+#[must_use]
+pub fn match_note_hits(note: Option<&str>, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    note.unwrap_or("").to_lowercase().contains(&q)
+}
+
+/// 已汇总 W/L 的胜率（TS `matchRateFromWl`）：平局不进分母。
+#[must_use]
+pub fn match_rate_from_wl(w: i64, l: i64) -> i64 {
+    let decided = w + l;
+    if decided == 0 {
+        return 0;
+    }
+    ((w as f64 / decided as f64) * 100.0).round() as i64
+}
+
+/// 一组记录的战绩汇总（TS `matchWlOf`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MatchWl {
+    /// 胜。
+    pub w: i64,
+    /// 负。
+    pub l: i64,
+    /// 平。
+    pub tied: i64,
+    /// 分出胜负的场次（w + l）。
+    pub decided: i64,
+    /// 总场次。
+    pub total: i64,
+    /// 胜率（百分比整数）。
+    pub rate: i64,
+}
+
+/// TS `matchWlOf`。
+#[must_use]
+pub fn match_wl_of(results: &[&str]) -> MatchWl {
+    let mut wl = MatchWl {
+        total: results.len() as i64,
+        ..MatchWl::default()
+    };
+    for r in results {
+        match *r {
+            "WON" => wl.w += 1,
+            "LOST" => wl.l += 1,
+            "TIED" => wl.tied += 1,
+            _ => {}
+        }
+    }
+    wl.decided = wl.w + wl.l;
+    wl.rate = match_rate_from_wl(wl.w, wl.l);
+    wl
+}
+
+/// 已按 ts **降序**的记录求连胜 / 连败（TS `streakOfNewestFirst`）。平局打断。
+#[must_use]
+pub fn streak_of_newest_first(newest: &[&str]) -> Option<StreakVM> {
+    let first = *newest.first()?;
+    let result = match first {
+        "WON" => StreakResult::Won,
+        "LOST" => StreakResult::Lost,
+        _ => return None,
+    };
+    let count = newest.iter().take_while(|r| **r == first).count() as i64;
+    (count > 0).then_some(StreakVM { result, count })
+}
+
+/// 从最新记录往回数同结果次数（TS `matchStreakFrom`）；内部先按 ts 降序排。
+#[must_use]
+pub fn match_streak_from(records: &[MatchRecord]) -> Option<StreakVM> {
+    let mut ordered: Vec<&MatchRecord> = records.iter().collect();
+    // TS 用 Array.prototype.sort（稳定排序），这里用 sort_by 同样稳定
+    ordered.sort_by_key(|r| std::cmp::Reverse(r.ts));
+    let results: Vec<&str> = ordered.iter().map(|r| r.result.as_str()).collect();
+    streak_of_newest_first(&results)
+}
+
+/// 今日战绩（TS `todayRecordFrom`）：按**本地**日历日（now 所在日 00:00）过滤。
+#[must_use]
+pub fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> (i64, i64) {
+    let start = local_day_start_ms(now_ms, tz);
+    let mut w = 0;
+    let mut l = 0;
+    for m in records {
+        if m.ts < start {
+            continue;
+        }
+        match m.result.as_str() {
+            "WON" => w += 1,
+            "LOST" => l += 1,
+            _ => {}
+        }
+    }
+    (w, l)
+}
+
+/// 传奇名次的 sanitize 上限（TS `MATCH_RANK_LEGEND_MAX`）。
+const MATCH_RANK_LEGEND_MAX: i64 = 20_000;
+/// 非传奇分域上界（TS `MATCH_RANK_LEAGUE_SCORE_MAX`）。
+const MATCH_RANK_LEAGUE_SCORE_MAX: i64 = 100;
+/// 传奇分基数（TS `MATCH_RANK_LEGEND_BASE`，规格 P2-31）。
+pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + MATCH_RANK_LEAGUE_SCORE_MAX + 1;
+
+/// 段位曲线分（TS `matchRankScore`）：两个分域互不重叠（传奇恒 ≥ 101，非传奇恒 ≤ 100）。
+#[must_use]
+pub fn match_rank_score(rank: Option<&RankMedal>) -> Option<i64> {
+    let rank = rank?;
+    if let Some(legend) = rank.legend.filter(|n| *n > 0) {
+        return Some(MATCH_RANK_LEGEND_BASE - legend.min(MATCH_RANK_LEGEND_MAX));
+    }
+    let league = rank.league?;
+    Some(league * 10 - rank.stars.unwrap_or(0))
+}
+
+/// 是否战棋类对局（TS `isBattlegroundsType`）：覆盖全部战棋变体。
+#[must_use]
+pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
+    game_type.is_some_and(|g| g.starts_with("GT_BATTLEGROUNDS"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(ts: i64) -> MatchRecord {
+        MatchRecord {
+            ts,
+            source_key: Some(format!("m-{ts}")),
+            result: "LOST".to_string(),
+            turns: 8,
+            duration_sec: 300,
+            my_class: Some("MAGE".to_string()),
+            opp_class: Some("ROGUE".to_string()),
+            game_type: Some("GT_RANKED".to_string()),
+            format_type: Some("FT_STANDARD".to_string()),
+            ..MatchRecord::default()
+        }
+    }
+
+    #[test]
+    fn identity_payload_matches_js_json_stringify() {
+        // node -e 'console.log(JSON.stringify([1,"LOST",8,300,"GT_RANKED","FT_STANDARD",
+        //   null,"MAGE","ROGUE",null,null,null,null,null,null,null,null,null]))'
+        let payload = match_identity_payload(&rec(1));
+        assert_eq!(
+            payload,
+            r#"[1,"LOST",8,300,"GT_RANKED","FT_STANDARD",null,"MAGE","ROGUE",null,null,null,null,null,null,null,null,null]"#
+        );
+    }
+
+    #[test]
+    fn record_key_prefers_source_key() {
+        assert_eq!(match_record_key(&rec(7)), "source:m-7");
+        let legacy = MatchRecord {
+            source_key: None,
+            ..rec(7)
+        };
+        let key = match_record_key(&legacy);
+        assert!(key.starts_with("legacy:"));
+        assert_eq!(key.len(), "legacy:".len() + 64);
+        assert!(record_matches_key(&legacy, "ts:7"), "旧记录可用 ts: 回退键");
+        assert!(
+            !record_matches_key(&rec(7), "ts:7"),
+            "有 sourceKey 时不接受 ts:"
+        );
+    }
+
+    #[test]
+    fn collision_family_is_stable() {
+        let prefix = collision_family_prefix("m-1");
+        assert!(prefix.starts_with("collision:v2:"));
+        assert_eq!(prefix.len(), "collision:v2:".len() + 16 + 1);
+        let key = collision_source_key(&rec(1), "m-1");
+        assert!(key.starts_with(&prefix));
+        assert_eq!(key.len(), prefix.len() + 64);
+    }
+
+    #[test]
+    fn sanitize_rejects_bad_shape_and_clamps() {
+        assert!(sanitize_match_record(&json!(null)).is_none());
+        assert!(sanitize_match_record(&json!([1, 2])).is_none());
+        assert!(sanitize_match_record(&json!({ "ts": "x", "result": "WON" })).is_none());
+        assert!(sanitize_match_record(&json!({ "ts": 1, "result": "NOPE" })).is_none());
+        let clean = sanitize_match_record(&json!({
+            "ts": 1, "result": "WON", "turns": -3.9, "durationSec": 12.7,
+            "bgPlace": 99, "bgRating": -5, "coinPlay": "nope",
+            "rank": { "league": 99, "stars": -1, "legend": 0 },
+        }))
+        .expect("应通过");
+        assert_eq!(clean.turns, 0, "Math.max(0, Math.floor(-3.9))");
+        assert_eq!(clean.duration_sec, 12);
+        assert_eq!(clean.bg_place, Some(8));
+        assert_eq!(clean.bg_rating, Some(0));
+        assert_eq!(clean.coin_play, None);
+        assert_eq!(
+            clean.rank,
+            Some(RankMedal {
+                league: Some(10),
+                stars: Some(0),
+                legend: Some(1)
+            })
+        );
+    }
+
+    #[test]
+    fn played_and_timeline_are_filtered_then_capped() {
+        let mut played = Vec::new();
+        for i in 0..600 {
+            played.push(json!({ "cardId": format!("C{i}"), "name": "x", "count": 1 }));
+        }
+        played.push(json!({ "cardId": 1 })); // 非法元素
+        let clean = sanitize_match_record(&json!({
+            "ts": 1, "result": "WON",
+            "myPlayed": played,
+            "timeline": [
+                { "turn": 1, "side": "me", "cardId": "A", "name": "a" },
+                { "turn": 1, "side": "x", "cardId": "B", "name": "b" },
+            ],
+        }))
+        .expect("应通过");
+        assert_eq!(clean.my_played.as_ref().map(Vec::len), Some(500));
+        assert_eq!(clean.timeline.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn clip_counts_utf16_units() {
+        assert_eq!(clip_utf16("abcdef", 3), "abc");
+        assert_eq!(clip_utf16("中文字符", 2), "中文");
+        // 星际平面字符占 2 个码元：上限 1 时一个都放不下
+        assert_eq!(clip_utf16("\u{1F600}a", 1), "");
+        assert_eq!(clip_utf16("\u{1F600}a", 2), "\u{1F600}");
+    }
+
+    #[test]
+    fn month_key_follows_timezone() {
+        // 2026-01-31T23:00Z 在 UTC 是 1 月，在 UTC+8 已是 2 月
+        let ts = 1_769_900_400_000;
+        assert_eq!(match_month_key(ts, LocalTz::Fixed(0)), "2026-01");
+        assert_eq!(match_month_key(ts, LocalTz::Fixed(480)), "2026-02");
+    }
+
+    #[test]
+    fn duration_buckets_match_ts_thresholds() {
+        assert_eq!(match_duration_bucket(299), "short");
+        assert_eq!(match_duration_bucket(300), "mid");
+        assert_eq!(match_duration_bucket(900), "mid");
+        assert_eq!(match_duration_bucket(901), "long");
+    }
+
+    #[test]
+    fn opp_name_hits_nickname_before_hash() {
+        assert!(match_opp_name_hits(Some("Foo#1234"), "foo"));
+        assert!(match_opp_name_hits(Some("Foo#1234"), "#12"));
+        assert!(!match_opp_name_hits(None, "foo"));
+        assert!(match_opp_name_hits(None, "  "), "空查询恒真");
+    }
+
+    #[test]
+    fn rank_score_domains_do_not_overlap() {
+        let legend = RankMedal {
+            legend: Some(12_000),
+            ..RankMedal::default()
+        };
+        let bronze = RankMedal {
+            league: Some(1),
+            stars: Some(0),
+            ..RankMedal::default()
+        };
+        let a = match_rank_score(Some(&legend)).expect("传奇有分");
+        let b = match_rank_score(Some(&bronze)).expect("青铜有分");
+        assert!(a > b, "传奇 #12000 必须高于青铜（P2-31）");
+        assert!(a >= 101 && b <= 100);
+    }
+
+    #[test]
+    fn stable_stringify_sorts_keys() {
+        assert_eq!(
+            stable_stringify(&json!({ "b": 1, "a": [2, { "d": 3, "c": 4 }] })),
+            r#"{"a":[2,{"c":4,"d":3}],"b":1}"#
+        );
+    }
+}
