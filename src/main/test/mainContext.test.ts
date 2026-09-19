@@ -98,11 +98,12 @@ test('main.ts：启动兜底 / 跟屏节流 / 每帧只取一次 gameVM / 字典
     cloud.indexOf('export function scheduleConstructedDeckRefresh('),
     cloud.indexOf('export async function refreshCloudStats('),
   );
-  assert.doesNotMatch(
+  assert.match(
     deckRefresh,
-    /reloadLocalMetaStats\(/,
-    '换牌切片刷新不得立刻清掉已有构筑留牌率',
+    /constructedRefreshIdentityKey/,
+    '换牌切片变化只比牌表段，不得整键作废旧云数据',
   );
+  assert.match(deckRefresh, /reloadLocalMetaStats\(/, '牌表 / 格式 / 职业变了才作废旧云数据');
   const offer = cloud.slice(cloud.indexOf('export function buildArenaOffer('));
   assert.doesNotMatch(
     offer.slice(0, offer.indexOf('resolveArenaLiveOffer')),

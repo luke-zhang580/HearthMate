@@ -91,6 +91,7 @@ export {
   constructedCloudFormat,
   constructedCacheSliceKey,
   buildConstructedRefreshKey,
+  constructedRefreshIdentityKey,
   mergeConstructedSliceFallback,
   cloudArchetypesRecord,
   cloudStateShouldAttach,
@@ -1083,10 +1084,13 @@ export class CloudStatsService {
     // 早退判断先做：覆盖率不足时下面两个时间戳的归并是白算的（D-34）
     if (coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE) return fallbackToAggregate();
     const freshCoverage = hotDetails.filter((item) => item.fresh).length / top.length;
-    const fetchedAt = Math.min(overviewResult.fetchedAt, ...details.map((item) => item.fetchedAt));
+    const fetchedAt = Math.min(
+      overviewResult.fetchedAt,
+      ...hotDetails.map((item) => item.fetchedAt),
+    );
     const sourceUpdatedAt = earliestSourceUpdatedAt(
       overviewResult.sourceUpdatedAt,
-      ...details.map((item) => item.sourceUpdatedAt),
+      ...hotDetails.map((item) => item.sourceUpdatedAt),
     );
 
     if (preferred.size > 0) {
@@ -1138,9 +1142,18 @@ export class CloudStatsService {
           return selectedMap;
         }
       }
-      // 未命中单一原型：用热门+本职业明细合并供留牌查询，不得写入跨职业聚合缓存。
+      // 未命中单一原型：用热门+本职业明细合并供留牌查询。
+      // 聚合缓存仍只写热门 12（键里没有职业维度）；本轮返回值用 combined。
       const combined = parseConstructedCardStats(details.map((item) => item.rows));
       if (isValidConstructedCardMap(combined)) {
+        const hotMap = parseConstructedCardStats(hotDetails.map((item) => item.rows));
+        if (
+          overviewResult.fresh &&
+          freshCoverage >= CONSTRUCTED_MIN_DETAIL_COVERAGE &&
+          isValidConstructedCardMap(hotMap)
+        ) {
+          await this.writeCache(aggKey, { stats: hotMap, sourceUpdatedAt }, fetchedAt);
+        }
         localUpdatedAt = fetchedAt;
         localSourceUpdatedAt = sourceUpdatedAt;
         commit({

@@ -15,6 +15,7 @@ import {
   constructedMulliganSliceFrom,
   constructedCloudFormat,
   buildConstructedRefreshKey,
+  constructedRefreshIdentityKey,
   cloudFetchHasAny,
   cloudFetchIncomplete,
   cloudMapIfNonEmpty,
@@ -202,7 +203,19 @@ export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   );
   if (host.ctx.cloudConstructedDeckKey === key) return;
   // 卡组 / 环境变化立刻作废旧异步请求；500ms 仅合并新请求。
-  // 不得在这里重读本地 meta：换牌一开始先后手切片一变，已有留牌率会被打成「无统计」。
+  // 切片段（先后手 / 对阵）变化保留旧云数据，避免换牌一开始把留牌率打成「无统计」。
+  // 牌表 / 格式 / 职业变了才作废，否则刷新失败会永久展示上一套卡组的原型。
+  const prevKey = host.ctx.cloudConstructedDeckKey;
+  if (
+    prevKey &&
+    constructedRefreshIdentityKey(prevKey) !== constructedRefreshIdentityKey(key)
+  ) {
+    host.ctx.cloudConstructedLoaded = false;
+    host.ctx.cloudConstructedSelection = undefined;
+    host.ctx.cloudStatsUpdatedAt = undefined;
+    host.ctx.cloudStatsFetchedAt = undefined;
+    reloadLocalMetaStats();
+  }
   host.ctx.cloudRefreshGeneration++;
   host.ctx.cloudConstructedDeckKey = key;
   if (hasActiveTimer(host.ctx.cloudDeckRefreshTimer)) clearTimeout(host.ctx.cloudDeckRefreshTimer);

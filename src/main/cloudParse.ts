@@ -73,7 +73,7 @@ export function constructedCloudFormat(
   if (gt === 'GT_ARENA' || gt === 'GT_UNDERGROUND_ARENA') return CONSTRUCTED_FORMAT;
   if (gt.startsWith('GT_BATTLEGROUNDS')) return CONSTRUCTED_FORMAT;
   if (gt === 'GT_TAVERNBRAWL') return CONSTRUCTED_FORMAT;
-  return formatType === 'FT_STANDARD' ? 'standard' : 'wild';
+  return formatType === 'FT_WILD' ? 'wild' : CONSTRUCTED_FORMAT;
 }
 
 /** 标准沿用旧缓存键；狂野加 wild- 前缀，避免两套表互相覆盖。 */
@@ -739,6 +739,11 @@ export function buildConstructedRefreshKey(
   return `${format}\0${cardIds.join('\0')}\0#slice:${slice.coinPlay ?? ''}:${slice.opponentClass ?? ''}\0#class:${normalizeConstructedClassKey(heroClass)}`;
 }
 
+/** 刷新键去掉切片段，只留牌表 / 环境 / 职业。切片变化不得作废旧云数据。 */
+export function constructedRefreshIdentityKey(key: string): string {
+  return key.replace(/\0#slice:[^\0]*/, '');
+}
+
 /** 跨原型聚合只看热门 12；当前卡组职业再补若干原型，否则小众套的留牌率进不了表。 */
 export const CONSTRUCTED_HOT_ARCHETYPE_LIMIT = 12;
 export const CONSTRUCTED_CLASS_ARCHETYPE_LIMIT = 8;
@@ -814,7 +819,12 @@ export function mergeConstructedSliceFallback(
   for (const [id, base] of Object.entries(unsliced)) {
     const cur = out[id];
     if (!cur) {
-      out[id] = { ...base };
+      out[id] = {
+        ...base,
+        ...(base.wr != null ? { wrSliced: false } : {}),
+        ...(base.mullKeep != null ? { mullKeepSliced: false } : {}),
+        ...(base.mullWr != null ? { mullWrSliced: false } : {}),
+      };
       continue;
     }
     const next = { ...cur };
@@ -822,16 +832,18 @@ export function mergeConstructedSliceFallback(
       valueKey: 'wr' | 'mullKeep' | 'mullWr',
       nKey: 'wrN' | 'mullKeepN' | 'mullWrN',
       reliableKey: 'wrReliable' | 'mullKeepReliable' | 'mullWrReliable',
+      slicedKey: 'wrSliced' | 'mullKeepSliced' | 'mullWrSliced',
     ) => {
       if (next[valueKey] == null && base[valueKey] != null) {
         next[valueKey] = base[valueKey];
         if (base[nKey] != null) next[nKey] = base[nKey];
         if (base[reliableKey] != null) next[reliableKey] = base[reliableKey];
+        next[slicedKey] = false;
       }
     };
-    fill('wr', 'wrN', 'wrReliable');
-    fill('mullKeep', 'mullKeepN', 'mullKeepReliable');
-    fill('mullWr', 'mullWrN', 'mullWrReliable');
+    fill('wr', 'wrN', 'wrReliable', 'wrSliced');
+    fill('mullKeep', 'mullKeepN', 'mullKeepReliable', 'mullKeepSliced');
+    fill('mullWr', 'mullWrN', 'mullWrReliable', 'mullWrSliced');
     out[id] = next;
   }
   return out;
@@ -1019,6 +1031,10 @@ export interface ConstructedCardCloudStat extends MetaCardStats {
   wrReliable?: boolean;
   mullKeepReliable?: boolean;
   mullWrReliable?: boolean;
+  /** false：该指标从原型顶层补回，不得当切片样本可信 */
+  wrSliced?: boolean;
+  mullKeepSliced?: boolean;
+  mullWrSliced?: boolean;
 }
 
 /**

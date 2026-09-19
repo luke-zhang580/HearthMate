@@ -45,6 +45,7 @@ import {
   constructedCloudFormat,
   constructedCacheSliceKey,
   buildConstructedRefreshKey,
+  constructedRefreshIdentityKey,
   mergeConstructedSliceFallback,
   selectConstructedArchetypesToLoad,
   cloudFetchHasAny,
@@ -700,6 +701,37 @@ test('CloudStatsService：过期原型即使命中当前卡组也不得作为单
   assert.equal(svc.constructedUpdatedAt, now - CLOUD_CACHE_TTL_MS - 1);
 });
 
+test('CloudStatsService：有卡组但未命中单一原型时仍用热门明细写聚合缓存', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-agg-hot-'));
+  const now = 1_700_000_000_000;
+  const overview = {
+    archetypeStats: Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      name: `arch-${i + 1}`,
+      winrate: 0.5,
+      totalGames: 2000 - i,
+    })),
+  };
+  const row = (cardId: string) => ({ cardId, drawn: 1000, drawnThenWin: 550 });
+  const svc = new CloudStatsService(dir, {
+    enabled: true,
+    now: () => now,
+    fetchFn: async (url: string) => {
+      if (url.includes('overview-from-hourly')) {
+        return new Response(JSON.stringify(overview), { status: 200 });
+      }
+      return new Response(JSON.stringify({ cardsData: [row('HOT'), row('RARE_CLASS')] }), {
+        status: 200,
+      });
+    },
+  });
+  const cards = await svc.getConstructedCardStats(['NO_MATCH_A', 'NO_MATCH_B']);
+  assert.ok(cards?.HOT);
+  assert.deepEqual(svc.constructedSelection, { aggregate: true });
+  const aggFile = path.join(dir, 'constructed-cards-agg-legend-diamond-last-patch.json');
+  assert.ok(fs.existsSync(aggFile), '有卡组时也要用热门 12 写聚合缓存');
+});
+
 test('CloudStatsService：构筑更新时间不被其它数据集缓存命中覆盖', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cloud-constructed-time-'));
   const now = 1_700_000_000_000;
@@ -1294,6 +1326,21 @@ test('constructedDeckCardIds / buildConstructedRefreshKey：只计 initial>0，�
   assert.notEqual(buildConstructedRefreshKey(ids, {}, 'wild'), base);
   assert.equal(buildConstructedRefreshKey(ids, {}, 'standard'), base);
   assert.notEqual(buildConstructedRefreshKey(ids, {}, 'standard', 'PRIEST'), base);
+  const sliced = buildConstructedRefreshKey(ids, { coinPlay: 'play' }, 'standard', 'MAGE');
+  const unsliced = buildConstructedRefreshKey(ids, {}, 'standard', 'MAGE');
+  assert.equal(
+    constructedRefreshIdentityKey(sliced),
+    constructedRefreshIdentityKey(unsliced),
+    '切片段不得进入作废比较',
+  );
+  assert.notEqual(
+    constructedRefreshIdentityKey(buildConstructedRefreshKey(['X'], {}, 'standard', 'MAGE')),
+    constructedRefreshIdentityKey(unsliced),
+  );
+  assert.notEqual(
+    constructedRefreshIdentityKey(buildConstructedRefreshKey(ids, {}, 'wild', 'MAGE')),
+    constructedRefreshIdentityKey(unsliced),
+  );
 });
 
 test('selectConstructedArchetypesToLoad：热门 12 之外再补本职业原型', () => {
@@ -1380,6 +1427,9 @@ test('constructedCloudFormat：只在构筑对局跟对局走，非构筑模式�
   assert.equal(constructedCloudFormat(true, 'GT_ARENA', 'FT_WILD'), 'standard');
   assert.equal(constructedCloudFormat(true, 'GT_BATTLEGROUNDS', 'FT_WILD'), 'standard');
   assert.equal(constructedCloudFormat(true, 'GT_TAVERNBRAWL', 'FT_WILD'), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', undefined), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', null), 'standard');
+  assert.equal(constructedCloudFormat(true, 'GT_RANKED', 'FT_TWIST'), 'standard');
 });
 
 test('constructedCacheSliceKey：标准沿用旧键，狂野加前缀', () => {
@@ -1412,7 +1462,9 @@ test('mergeConstructedSliceFallback：切片缺留牌率时从原型顶层补回
   assert.equal(merged.A?.wr, 80);
   assert.equal(merged.A?.mullKeep, 61);
   assert.equal(merged.A?.mullKeepN, 80);
+  assert.equal(merged.A?.mullKeepSliced, false, '补回的留牌率不得标成切片可信');
   assert.equal(merged.B?.mullKeep, 44);
+  assert.equal(merged.B?.mullKeepSliced, false);
 });
 
 test('mergeBgHeroCloudStats：按 heroCardId 贴场均/前四；无云数据保留原数组', () => {
