@@ -10,6 +10,17 @@
 //! | `analyze-deck` | `hm_core::deckstring::decode` + `hm_data::cards::analysis::analyze_deck` |
 //! | `encode-deck` / `decode-deck` | `hm_core::deckstring::{encode,decode}_deckstring` |
 //! | `deck-lib-*` | **W2-data**（`hm_data::decklib::DeckLibrary`） |
+//!
+//! # 与 W2-data 合并时要动的三处（本包按波次 1 的 `Ctx` 形态写）
+//!
+//! W2-data 删掉了 `context::DeckLibLike` / `Ctx::deck_lib`，卡组库改由
+//! `AppContext::stores()` 持有。合并后：
+//!
+//! 1. [`deck_lib_list`]：`c.deck_lib.list()` → `ctx.stores().with_deck_lib(|d| d.list())`
+//!    （在 `ctx.with(..)` 闭包**之外**调，`Stores` 在 `Ctx` 锁以外）；
+//! 2. [`deck_lib_save_current`]：卡组码仍来自 `TrackerLike::deck_code`，落库那一步走
+//!    `Stores::with_deck_lib`；
+//! 3. [`cards_db`]：`Engine::cards` → `Stores::cards()` 的不可变快照（见该函数注释）。
 
 use std::sync::Arc;
 
@@ -86,7 +97,7 @@ pub fn clear_opp_deck(app: AppHandle, window: Window, ctx: State<'_, AppContext>
 #[tauri::command]
 pub fn deck_lib_list(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "deck-lib-list");
-    // W2-data: hm_data::decklib::DeckLibrary::list
+    // W2-data: `ctx.stores().with_deck_lib(|d| d.list())`（合并须知第 1 条）
     Value::Array(ctx.with(|c| c.deck_lib.list()))
 }
 
