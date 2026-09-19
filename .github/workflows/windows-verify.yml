@@ -70,6 +70,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # Electron 43 去掉了 postinstall；electron-builder 需要 node_modules/electron/dist
+      - run: node node_modules/electron/install.js
       # npm run dist 里的 build:sidecar 走 cargo，打包作业同样需要 Rust 目标
       - name: Add Rust Windows target
         run: rustup target add x86_64-pc-windows-msvc
