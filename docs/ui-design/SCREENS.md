@@ -136,14 +136,13 @@
 - 规范：§6.7、§6.8、§6.5（chip 映射）、§4.2（疑似原型 / 未知牌）、§9.4（`.hand-chip.derived` 无 box-shadow）。
 - 必须出现：空心职业点、疑似 chip、excluded 两种、cond、manual、derived chip、age-old、≤N、示例 chip、0.4 小样。
 
-### O-03 `OvlMulligan.dc.html` — 调度助手态 · 400×720 · (960, 4200)
-`#deck-panel` MAGE，回合 0（turn ≤1）：
-- `#turn-line`「回合 0」+ `.turn-who.mine`「调度中」+ 无进度；
-- B 级 `.block.stage`：sep「调度助手 · 对 猎人」accent-text + 右「样本 1.2k」text-3 + 「示例」sample chip；4 行 `.mull-row`（起手 3 张 + 硬币位）：镜像 — 留牌率 71% + `.mull-pill.keep`「留 ▲」/ 火球术 — 38% `.swap`「换 ▼」/ 巫师学徒 — 52% `.mid`「中 ●」/ 变形术 — `.none`「— ?」（无数据）。
-- 主列表 27px 全 23 种（局外：pct 槽显示 cnt，pct 空占位 34px），抽牌概率折叠。
-- counters 空（折 0）；footer「30」「0」「今日 3-1」。
-- 规范：§3.5、§6.4（调度场景）、§6.3（pct 占位）、§4.2（示例）。
-- 必须出现：留 / 换 / 中 / 无数据四态、样本量、示例 chip、pct 空占位、0.4 小样。
+### O-03 `OvlMulligan.dc.html` — 留牌舞台态 · 1600×900 · (960, 4200)
+全屏战场示意 + `#mulligan-stage`（与竞技场舞台同几何，默认居中，可拖）：
+- 3 或 4 列评分叠在游戏换牌展示牌上方（选项区 `top: 16vh`）；去掉幸运币。
+- 每列：建议留 / 建议换 / 均可 / 无统计徽章 + 留牌率 / 留牌胜率。
+- `#deck-panel` 仍在侧边，不再挂 B 级 `mull-block` / 我方手牌 / 我方奥秘。
+- 规范：§3.5、§6.4（调度场景）。
+- 必须出现：留 / 换 / 中 / 无数据四态、三张与四张两种列距。
 
 ### O-04 `OvlWaitingResult.dc.html` — 等待态 + 结算态 · 760×520 · (1440, 4200)
 左右两块 `#deck-panel` MAGE：

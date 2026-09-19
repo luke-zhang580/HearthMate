@@ -320,9 +320,9 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 `--hm-cost-down #7ee2a0`（11.5:1）宝石数字变绿 + 宝石内下角 6px ▼；`--hm-cost-up #ff8a80`（8.0:1）变红 + 上角 ▲。手牌 chip 同色同形。宝石底不换色（否决 C 的「宝石底 = 费用变化」大面积绿，改为数字 + 形状——通道 ③ 的载体是**数字色 + 角标**）。
 
-### 3.5 留 / 换 / 中（调度助手，B 三态带字）
+### 3.5 留 / 换 / 中（全屏留牌舞台，三态带字）
 
-keep `--hm-ok-text` 胶囊「留」+ ▲；swap `--hm-err-text` 胶囊「换」+ ▼；mid `--hm-text-2` 胶囊「中」+ ●；无数据 `--hm-unknown` 「—」+ ?。胶囊占 pct 槽；留牌率 tabular 在胶囊左 34px；样本量 `.81em --hm-text-3` 进 B 级标题右侧「样本 1.2k」。阈值主窗与悬浮层同一函数 `mullTone(keepRate)`：≥.55 留 / ≤.45 换 / 其余中。
+换牌期 `#mulligan-stage` 叠在游戏展示牌上方：keep `--hm-ok-text`「建议留」；swap `--hm-err-text`「建议换」；mid `--hm-text-2`「均可」；无数据 / 不可信 `--hm-unknown`「无统计」。阈值与 `mullKeepTone` 同口径：≥55 留 / ≤45 换 / 其余中。普通模式与专家模式都显示；样本量与切片来源进 tooltip，不造假切片标签。卡组面板不再挂 B 级 `mull-block`。
 
 ### 3.6 胜 / 负 / 平与胜率阈值
 
@@ -487,7 +487,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 组 | 成员 |
 |---|---|
 | 外观（新） | 主题画廊 → `#set-skin-base` → `#set-skin-bg-mode` / `#set-skin-bg-color` / `#btn-skin-bg-pick` / `#set-skin-bg-mask` / `#set-skin-bg-blur` / `#set-skin-bg-fit` → `#set-skin-accent` + 6 色点 → **`#set-opacity` / `#set-scale` / `#set-font-scale`（连同 `-v` 数值节点从悬浮层组 DOM 移入，不复制）** → `#set-skin-class-scheme` → `#set-skin-semantic-scheme` → 高级 JSON `#set-skin-json` 折叠 → 「全部重置外观」「另存为预设」；右侧 sticky `.skin-preview` 240×140 |
-| 悬浮层 | `#set-overlay`、**`#set-extra-windows`**（留在此组——引导评审）、`#set-showopp`、`#set-clickthrough`、`#set-hotkey`（捕获框）、`#set-notify-turn`、`#set-turn-sound`、`#set-turn-volume`、`#btn-reset-overlay`（从数据组移入）；组尾静态「图例与说明」折叠面板（收录 `overlay.handLegend / oppHandLegend / secretHint / turnBudgetTip / turnRope / matchClock` 与 54 条 `counterTip`——锁定态兜底） |
+| 悬浮层 | `#set-overlay`、**`#set-extra-windows`**（留在此组——引导评审）、`#set-showopp`、`#set-clickthrough`、`#set-hotkey`（捕获框）、`#set-notify-turn`、`#set-turn-sound`、`#set-turn-volume`、`#btn-reset-overlay`（从数据组移入）；组尾静态「图例与说明」折叠面板（收录 `overlay.secretHint / turnBudgetTip / turnRope / matchClock` 与 54 条 `counterTip`——锁定态兜底） |
 | 模块 | 14 个 show*：卡组面板小节 `#set-show-counters / -grave / -timer / -effects / -playorder / -discover / -session / -handmarks`；对手与战棋小节 `#set-show-secrets / -opphand / -oppdeckguess / -bg / -bgsim` |
 | 计数器 | `fieldset.counter-modes-wrap`：54 行按 tone 五小节（回合 / 对局 / 资源 / 部落 / 卡牌）可折叠，默认只展开「已改动 n 项」（D）；每行 36：label 13 + `i-question`（`data-tip` = counterTip）+ 两个 select 88（我方 / 对手，`aria-label` 保留；对手不可用「—」disabled）；`#counter-modes-search` 常驻；表头 sticky；select `.seg-like`（always 字 accent-text、never 字 text-3） |
 | 系统 | `#set-lang`、`#set-autodetect`、`#set-hspath`（失败原因「仅支持本地盘符绝对路径（如 D:\Hearthstone）」）、`#set-tray`、`#set-autolaunch`、`#set-clipboard`、`#set-updates`（+`#set-updates-nosource`）、`#set-cloud-stats` + `#set-constructed-rank / -constructed-time / -bg-time / -arena-time`（子项 `.dep-cloud`；`settings.bgMmrHint` 作 `#set-bg-time` 的 hint、`settings.arenaTimeSliceHint` 作 `#set-arena-time` 的 hint）、`#set-memory-reader`（「实验」sample 徽章）；小节「引导」：「重新显示引导」「恢复上次设置」「信息量：精简 / 推荐 / 全部」`.seg`（与首启第 5 步同源；**设置页里每次切换都改写 show* / counterModes，且每次改写前先把被改动键刷新进 `prevSettingsSnapshot`**——§5.2 的「只在首次」限制只针对首启卡片） |
@@ -560,9 +560,9 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 **三级**（A）：
 - **A 主列表**：无标题（卡组面板）/ 「已使用的牌」（对手面板 `.sep.primary` .885em/600 `--hm-text`）。
-- **B 阶段区块**（只在特定阶段出现，出现即置顶于主列表之上，**卡组面板同一时刻最多 1 个、互斥**；对手面板不适用互斥：奥秘助手是 B 级，手牌 chips 是 L1 常显区而非 B 级，二者可并存）：调度助手 `mull-block`（turn ≤1）/ 当前手牌 `own-hand-block`（turn >1 且用户开启）/ 发现 `discover-block`（**发现期间常显**，否决 D 的 5 秒）。B 级 `.sep` .81em/600 `--hm-accent-text` + 右侧计数胶囊 + 「示例」sample chip（如适用）；块底 `--hm-accent-soft` 2%（radius 8）。
+- **B 阶段区块**（只在特定阶段出现，出现即置顶于主列表之上，**卡组面板同一时刻最多 1 个、互斥**；对手面板不适用互斥：奥秘助手是 B 级，手牌 chips 是 L1 常显区而非 B 级，二者可并存）：发现 `discover-block`（**发现期间常显**，否决 D 的 5 秒）。调度留牌已改到全屏 `#mulligan-stage`，不再占卡组面板 B 槽；我方手牌 / 我方奥秘区块已移除。B 级 `.sep` .81em/600 `--hm-accent-text` + 右侧计数胶囊 + 「示例」sample chip（如适用）；块底 `--hm-accent-soft` 2%（radius 8）。
 - **告警**：`.alert-line` 22px（合并 4 个 `.placeholder`）：`i-warn-f / i-err-f / i-unknown` + 最紧要一条 ≤12 字 + 「+n」（hover 列全部）；空则折 0。
-- **C 辅助区块**（默认折叠，标题 20px：`.sep` .81em/600 `--hm-text-2` + `i-chevron-right/down` 12 + 计数 `--hm-text-3`；折叠键保留）：抽牌概率 `.draw-stats`（展开时一行 7 个 badge 20px「1 费 15.8%」…+ 曲线 36px）、备牌、获得 / 洗入、关键牌、场上持续物、入场序、我方奥秘、墓地（含 pool badges）。每个 C 级标题右 `i-question` → 图例说明。
+- **C 辅助区块**（默认折叠，标题 20px：`.sep` .81em/600 `--hm-text-2` + `i-chevron-right/down` 12 + 计数 `--hm-text-3`；折叠键保留）：抽牌概率 `.draw-stats`（展开时一行 7 个 badge 20px「1 费 15.8%」…+ 曲线 36px）、备牌（默认展开，允许手动收起；专家模式场景切换不得把备牌重新展开）、获得 / 洗入、关键牌、场上持续物、入场序、墓地（含 pool badges；**普通 / 专家都显示**，简洁档也不得关掉；默认展开，允许手动收起）。每个 C 级标题右 `i-question` → 图例说明。
 - **顺序（卡组面板）**：告警 → 阶段区块 → 主列表 → 抽牌概率 → 备牌 → 获得 / 洗入 → 关键牌 → 场上 → 入场序 → 墓地（第一档 CSS `order` 于 flex column；第三档 TS 调整 `shared/overlay.ts` 拼接顺序）。**对手面板**：告警 → 奥秘助手 → 手牌 chips（L1 常显）→ 已使用（L2）→ 牌库推算 / 原型（L3 折）→ 衍生 / 召唤 → 墓地。
 - 视觉分隔：C 级区块间 6px + 上 1px `--hm-line`；B 级底块；A 级无框。
 
@@ -571,7 +571,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 场景 | 默认展开 | 说明 |
 |---|---|---|
 | 等待（预览 / solo 局外） | 全折，只有 `.waiting-card` | |
-| 调度（turn ≤1） | 调度助手（B）+ 主列表 | 抽牌概率折 |
+| 调度（turn ≤1） | 全屏留牌舞台 + 主列表 | 抽牌概率折；舞台不占面板 B 槽 |
 | 我方回合 | 抽牌概率 + 主列表 + 发现（如有）+ 关键牌（非空） | 第一次进入我方回合时展开抽牌概率 |
 | 对方回合 | 主列表 + 奥秘（对手面板 L1 + 奥秘展开） | **不折叠**我方回合已展开的区块（只增不减） |
 
@@ -592,7 +592,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 手牌 chip（面板与弧形）同映射：known = 卡图 + 左缘 2px accent；derived = 创建者卡图 + 右下 `i-sparkle` 角标（`--hm-mark` 单色）；origin-created（无创建者卡图）= 同一 `i-sparkle` 角标 `--hm-mark`，chip 底不变（生成 ≠ good，不用 ok 色——原则 2 / 0.1 #6）；buffed = `i-buff` 角标（不再橙边）；gift = `i-gift`；forged = `i-forge`；stolen = `i-steal`；age-old = 回合数字 `--hm-text-3`。**`.hand-chip.derived / .forged / .buffed / .gift / .known` 选择器保留且无 `box-shadow` 声明**（测试锁）。
 
-**图例**：工具条 `i-question` → `#card-pop` 文字模式「图例」：5 条通道 + 6 枚标记 + 形状 ▲▼●?○ 各一行（14px 图标 + ≤10 字）；主窗设置 → 悬浮层组底部同一图例静态版；`overlay.handLegend / oppHandLegend` 长文案拆到这里。
+**图例**：工具条 `i-question` → `#card-pop` 文字模式「图例」：5 条通道 + 6 枚标记 + 形状 ▲▼●?○ 各一行（14px 图标 + ≤10 字）；主窗设置 → 悬浮层组底部同一图例静态版。
 
 ### 6.6 计数器
 
@@ -605,7 +605,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 - 手牌 `.hand-block`（L1 常显）：B 级标题「手牌 4」+ `i-question`；chips 行 flex-wrap gap 4，`.hand-chip` 22×22 radius 4：中心回合数字 .885em/700 或卡图 tile；角标 10px；`.chip-label '✦N'` → `i-sparkle` + N（TS）；可能池「?n」；`data-tip`「回合 3 入手 · 来自 X · 可能 5 张」。示例：#1「M」（起手，久持 ≥4 回合 → 数字 `--hm-text-3`）· #2「3」· #3 食腐鬣狗卡图 + `i-sparkle`（动物伙伴生成）· #4「6」。
 - 已使用的牌（L2，A 级列表）：奥术射击 ×1 · 食腐鬣狗 ×1 · 动物伙伴 ×1 · 杀戮命令 ×1 · 饥饿的秃鹫 ×1。
 - 牌库推算 / 原型（L3 默认折，`sep-count`「推算 ×12 · 已见 3」）：已见 / 未见用通道 ④；导入卡组行右「×N / ≤N」；不可靠 `.alert-line` unknown。
-- 衍生 / 召唤（≤5 默认展开）、墓地（折）。
+- 衍生 / 召唤（≤5 默认展开）、墓地（默认展开，可手动收起；普通 / 专家都显示）。
 - 底栏顺序（手牌左、牌库右）保留；只在 `showOpponentPanel` 时显示；solo=opp 强制显示；`data-klass` 驱动色带。
 
 ### 6.8 奥秘助手
