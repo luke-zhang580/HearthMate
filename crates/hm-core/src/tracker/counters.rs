@@ -260,7 +260,9 @@ impl Tracker {
             return None;
         }
         let (my_ceaseless, opp_ceaseless) = self.apply_synergies(&mut vm);
-        vm.ceaseless_synergy = (my_ceaseless || opp_ceaseless).then_some(true);
+        // 同上：TS 写的是 `myCeaselessSynergy || oppCeaselessSynergy`，两边都是布尔，
+        // 结果恒为布尔（可能是 `false`），不会缺省。
+        vm.ceaseless_synergy = Some(my_ceaseless || opp_ceaseless);
         Some(vm)
     }
 
@@ -551,24 +553,27 @@ impl Tracker {
             |cards: &[SynergyCard]| -> Vec<String> { cards.iter().map(|c| c.id.clone()).collect() };
         let my_ids = ids(&my_cards);
         let opp_ids = ids(&opp_cards);
+        // TS 的 `mySynergies()` / `oppSynergies()` 给每个协同位都赋一个**布尔**
+        // （`touches` / `mech` / `race` / `school` 的返回类型就是 `boolean`），
+        // `JSON.stringify` 因此把 `false` 也写进 `vm.json`。`CountersVM` 上这些字段
+        // 带 `?` 只是为了让 `Pick` 拼得出类型，运行期从不是 `undefined`——
+        // 所以这里一律 `Some(...)`，不能写成 `.then_some(true)`（那会让 81 个
+        // `false` 变成缺省，和金标逐个对不上）。
         let touches = |ids: &[String], table: T| -> Option<bool> {
             let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-            r.ids_touch_counter(&refs, table).then_some(true)
+            Some(r.ids_touch_counter(&refs, table))
         };
         let mech = |cards: &[SynergyCard], m: &str| -> Option<bool> {
-            cards.iter().any(|c| c.has_mechanic(m)).then_some(true)
+            Some(cards.iter().any(|c| c.has_mechanic(m)))
         };
         let race = |cards: &[SynergyCard], x: &str| -> Option<bool> {
-            cards.iter().any(|c| c.has_race(x)).then_some(true)
+            Some(cards.iter().any(|c| c.has_race(x)))
         };
         let school = |cards: &[SynergyCard], s: &str| -> Option<bool> {
-            cards
-                .iter()
-                .any(|c| c.is_spell_of_school(s))
-                .then_some(true)
+            Some(cards.iter().any(|c| c.is_spell_of_school(s)))
         };
         let or = |a: Option<bool>, b: Option<bool>| -> Option<bool> {
-            (a == Some(true) || b == Some(true)).then_some(true)
+            Some(a == Some(true) || b == Some(true))
         };
 
         vm.my_overload_synergy = mech(&my_cards, "OVERLOAD");
