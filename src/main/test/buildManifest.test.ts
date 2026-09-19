@@ -73,6 +73,20 @@ interface GlobFilterLib {
     createFilter(): (file: string, stat: { isDirectory(): boolean }) => boolean;
   };
 }
+interface UnusedExportsLib {
+  groupByFile(report: {
+    zero: { file: string; name: string }[];
+    testOnly: { file: string; name: string; tests: string[] }[];
+  }): { file: string; zero: string[]; testOnly: string[]; total: number }[];
+  renderText(
+    report: {
+      zero: { file: string; name: string }[];
+      testOnly: { file: string; name: string; tests: string[] }[];
+      totalExports: number;
+    },
+    opts?: { byFile?: boolean },
+  ): string;
+}
 interface TestDistLib {
   TEST_DIST_TREES: { out: string; src: string }[];
   productSourcePath(rel: string): string | null;
@@ -85,6 +99,8 @@ const loadBuildTree = () => import(scriptUrl('lib/buildTree.mjs')) as Promise<Bu
 const loadTestDist = () => import(scriptUrl('lib/testDist.mjs')) as Promise<TestDistLib>;
 const loadRunTests = () => import(scriptUrl('run-tests.mjs')) as Promise<RunTestsLib>;
 const loadGlobFilter = () => import(scriptUrl('lib/globFilter.mjs')) as Promise<GlobFilterLib>;
+const loadUnusedExports = () =>
+  import(scriptUrl('unused-exports.mjs')) as Promise<UnusedExportsLib>;
 
 const readPkg = () =>
   JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
@@ -344,6 +360,54 @@ test('Q8：与 app-builder-lib 的实现逐条比对（解析得到内部模块�
     }
   }
   assert.ok(compared >= 300, `差分语料太小：${compared}`);
+});
+
+/* ---------------- E-10：unused-exports 的按文件分组（WP-H2 的输入） ---------------- */
+
+test('E-10：unused-exports 可被 import（加载不触发分析），按文件分组按条数降序', async () => {
+  // 模块加载本身若跑分析并 console.log，会把 TAP 流冲掉——所以 CLI 必须有直接执行守卫
+  const lib = await loadUnusedExports();
+  const report = {
+    zero: [
+      { file: 'src/a.ts', name: 'x' },
+      { file: 'src/a.ts', name: 'y' },
+      { file: 'src/b.ts', name: 'z' },
+    ],
+    testOnly: [
+      { file: 'src/b.ts', name: 'w', tests: ['src/main/test/t.test.ts'] },
+      { file: 'src/c.ts', name: 'q', tests: ['src/main/test/t.test.ts'] },
+    ],
+    totalExports: 10,
+  };
+  const groups = lib.groupByFile(report);
+  assert.deepEqual(
+    groups.map((g) => [g.file, g.total]),
+    [
+      ['src/a.ts', 2],
+      ['src/b.ts', 2],
+      ['src/c.ts', 1],
+    ],
+    '按条数降序、同条数按路径升序（输出要稳定可 diff）',
+  );
+  assert.deepEqual(groups[1], {
+    file: 'src/b.ts',
+    zero: ['z'],
+    testOnly: ['w'],
+    total: 2,
+  });
+  // 两类合计不得丢条目
+  assert.equal(
+    groups.reduce((n, g) => n + g.total, 0),
+    report.zero.length + report.testOnly.length,
+  );
+
+  const byCategory = lib.renderText(report);
+  assert.match(byCategory, /零 import 的导出：3/);
+  assert.match(byCategory, /只被测试 import 的导出：2/);
+  const byFile = lib.renderText(report, { byFile: true });
+  assert.match(byFile, /src\/a\.ts {2}\[2\]/);
+  assert.match(byFile, /仅测试 import：w/);
+  assert.match(byFile, /有死导出的文件：3/);
 });
 
 /* ---------------- E-03：源码树 ↔ 产物树 ---------------- */
